@@ -72,6 +72,11 @@ import java.util.function.Supplier;
  *     (사용자 결정 2026-11-28 "기존 세션은 건들지 않게 한다"). 그 인스턴스의 주 세션이 아직 없으면 Object Explorer가 그 데이터베이스를 펼칠 때와 같은 길
  *     ({@code DBSInstanceLazy#checkInstanceConnection})로 연다. 묶은 인스턴스는 데이터 소스 동안 유지하고, 연결의 기본 인스턴스가 바뀌어도
  *     ("기본값으로 설정") 따라가지 않는다. 묶지 않은 창(인스턴스 null)은 전처럼 연결의 기본 인스턴스를 따라간다.</li>
+ *     <li>주 세션을 함께 쓰던 창의 자기 세션({@link #openOwn}): 서버 세션 하나가 모든 데이터베이스·스키마를 다루는 연결(SQL Server·MySQL/MariaDB의
+ *     {@code USE}, Oracle의 현재 스키마)에서 창의 실행이 다른 DB/스키마에서 돌아야 하면(Query Library 머리말, 프로시저 실행 창) 함께 쓰는 세션을 옮기지 않고
+ *     그 창만 자기 세션을 연다(사용자 결정 2026-11-29 "그 창만 자기 세션으로 고친다"). 실행마다 버리는 세션이 아니다: 결과 다시 읽기(필터·정렬·다음 쪽·
+ *     내보내기)가 같은 세션을 써야 한다. 그래서 그 창은 그때부터 자기 세션 창과 같다(탭의 세션 번호, 닫을 때와 연결을 바꿀 때의 트랜잭션 질문, DB 선택).
+ *     연결을 끊었다 다시 연결해도 자기 세션을 연다({@link #open}). 연결을 바꾸면({@link #release}) 새 서버의 설정을 따른다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -87,6 +92,8 @@ import java.util.function.Supplier;
  *   (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-11-29 {@link #shareInstance}: 다른 DB에 묶인 창은 연결의 기본 인스턴스에도 묶음(Query Library 머리말 DB가 기본 DB인 실행). 전에는
  *   아무것도 바꾸지 않아 실행이 묶인 DB에서 돌았다(docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
+ * - 2026-11-29 {@link #openOwn}: 주 세션을 함께 쓰는 창이 그때부터 자기 세션을 씀(다시 연결해도). 전에는 SQL Server·MariaDB의 Query Library 머리말
+ *   DB와 SQL Server 프로시저 실행 글의 {@code USE}가 함께 쓰는 세션을 옮겼다(docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  */
 final class QueryWindowContext {
 
@@ -113,6 +120,9 @@ final class QueryWindowContext {
     // Guarded by openLock: the only server a session opens on; null while the window has none or after release
     @Nullable
     private DBPDataSourceContainer server;
+    // Guarded by openLock: the window took a session of its own on this server (openOwn) and opens one again after a
+    // reconnect, until release
+    private boolean ownChosen;
 
     /**
      * @param windowName the window's file name, for the context name
@@ -145,7 +155,7 @@ final class QueryWindowContext {
 
     /**
      * The context the window runs in on this data source, opening the window's own session first when the setting says so
-     * (job thread). Decides once per data source.
+     * or the window took one on this server before ({@link #openOwn}) (job thread). Decides once per data source.
      *
      * @throws DBException also when the data source is not the window's server now (a job started for the server the window
      *                     had before it changed its connection or closed): no session opens for it
@@ -161,12 +171,8 @@ final class QueryWindowContext {
             Binding current = binding;
             if (current == null || current.dataSource() != dataSource) {
                 // First use, or the connection was opened again: the old data source closed its contexts when it disconnected
-                DBCExecutionContext own = null;
-                if (isSeparate(dataSource.getContainer())) {
-                    DBSInstance instance = dataSource.getDefaultInstance();
-                    own = instance.openIsolatedContext(monitor, "SQLEditor <" + windowName.get() + ">", //$NON-NLS-1$ //$NON-NLS-2$
-                        DBUtils.getDefaultContext(instance, false));
-                }
+                DBCExecutionContext own = ownChosen || isSeparate(dataSource.getContainer())
+                    ? openIsolated(monitor, dataSource.getDefaultInstance()) : null;
                 current = new Binding(dataSource, own, null);
                 binding = current;
             }
@@ -179,6 +185,42 @@ final class QueryWindowContext {
             }
             return context;
         }
+    }
+
+    /**
+     * A window that shares a main context runs in a session of its own from now on (job thread), opened on the instance whose
+     * main context it shared, which gives it its first defaults: a run that must be in another database/schema of a
+     * connection whose one server session holds them all. The shared session is left as it is (its transaction too).
+     * Call after {@link #open} on the same data source.
+     *
+     * @return the window's own context: opened now, or the one it has already
+     * @throws DBException also when the window does not run on that data source any more (released since): nothing opens
+     */
+    @NotNull
+    DBCExecutionContext openOwn(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSource dataSource) throws DBException {
+        synchronized (openLock) {
+            Binding current = binding;
+            if (current == null || current.dataSource() != dataSource) {
+                throw new DBException("The query window '" + windowName.get() + "' does not run on '" + dataSource.getContainer().getName() //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' any more; no session is opened there"); //$NON-NLS-1$
+            }
+            if (current.own() != null) {
+                return current.own();
+            }
+            DBCExecutionContext own = openIsolated(monitor, current.instance() != null ? current.instance() : dataSource.getDefaultInstance());
+            binding = new Binding(dataSource, own, null);
+            ownChosen = true;
+            return own;
+        }
+    }
+
+    /**
+     * Opens the window's own session on the instance, starting from the defaults of its main context (SWT {@code initFrom}).
+     */
+    @NotNull
+    private DBCExecutionContext openIsolated(@NotNull DBRProgressMonitor monitor, @NotNull DBSInstance instance) throws DBException {
+        return instance.openIsolatedContext(monitor, "SQLEditor <" + windowName.get() + ">", //$NON-NLS-1$ //$NON-NLS-2$
+            DBUtils.getDefaultContext(instance, false));
     }
 
     /**
@@ -277,7 +319,8 @@ final class QueryWindowContext {
 
     /**
      * Forgets the window's context (the window closes or changes its connection) and closes its own session in a job.
-     * The caller asked about its transaction before. No session opens again until the window sets its next server.
+     * The caller asked about its transaction before. No session opens again until the window sets its next server, which
+     * decides by its own setting (also after {@link #openOwn}).
      */
     void release() {
         Binding current;
@@ -285,6 +328,7 @@ final class QueryWindowContext {
             current = binding;
             binding = null;
             server = null;
+            ownChosen = false;
         }
         // A disconnect already closed the contexts of its data source
         if (current != null && current.own() != null && current.dataSource() == current.dataSource().getContainer().getDataSource()) {

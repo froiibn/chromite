@@ -162,7 +162,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     <li>실행 문맥(세션): 설정이 켜져 있으면(기본, SWT와 같음) 쿼리 창마다 자기 격리 문맥을 연다({@link QueryWindowContext}). 그래서 창마다 트랜잭션이
  *     따로다. 실행, 계획, 기본 DB/스키마, 커밋 방식과 열린 트랜잭션 표시, Commit / Roll Back, 트랜잭션 로그, 자동완성이 모두 이 창의 문맥을 쓴다
  *     ({@link #getExecutionContext}). 결과 표의 편집·저장과 {@code @export}는 실행한 문맥을 넘겨받으므로 따라온다. 설정이 꺼져 있거나 "단일 연결"
- *     연결이면 예전처럼 연결의 주 문맥을 같은 연결의 창들과 함께 쓴다. 자기 세션을 끝내는 동작(창 닫기, 연결 변경, 다른 DB 인스턴스로 바꾸기)은
+ *     연결이면 예전처럼 연결의 주 문맥을 같은 연결의 창들과 함께 쓴다(실행이 다른 DB/스키마여야 해서 자기 세션을 연 창은 빼고, {@link #getRunContext}). 자기 세션을 끝내는 동작(창 닫기, 연결 변경, 다른 DB 인스턴스로 바꾸기)은
  *     커밋하지 않은 트랜잭션이 있으면 먼저 묻는다({@link #confirmEndSession}, 트랜잭션 안전 규칙).</li>
  *     <li>서버(앱 변경 #69·#73, 사용자 결정 2026-11-12): 창의 서버는 명시적인 명령 하나, 연결 변경({@link #changeConnection}: SQL Editor 도구 막대의 첫 단추,
  *     문서 탭 메뉴, Query 메뉴)으로만 바뀐다. 목록에서 고르고 "변경"을 눌러야 하고, 열린 트랜잭션은 먼저 묻는다. 클릭이나 방향키 하나로 같은 글이
@@ -398,6 +398,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-11-29 {@link #setRunDefaults}: 프로시저 실행 창은 실행마다 루틴의 스키마를 본다. 주 문맥을 함께 쓰는 PostgreSQL 창의 스키마가 다르면
  *   Query Library와 같은 글로 실행하지 않는다(사용자가 창의 스키마 목록에서 고름). 전에는 루틴 본문의 스키마 없는 이름이 공유 세션의 스키마로 풀렸다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-11-29 서버 세션 하나가 모든 DB/스키마를 다루는 연결(SQL Server·MySQL/MariaDB·Oracle)에서 주 세션을 함께 쓰는 창의 실행이 다른 DB/스키마여야 하면
+ *   (Query Library 머리말, 프로시저 실행 창) 그 창이 그때부터 자기 세션을 씀({@link #getRunContext}, {@link #takesOwnSession}). 전에는 바인딩의
+ *   {@code USE}·{@code ALTER SESSION}과 SQL Server 프로시저 호출 글의 {@code USE}가 함께 쓰는 세션을 옮겨 다른 창이 모두 따라갔다
+ *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1381,8 +1385,9 @@ final class SqlEditorPanel extends JPanel {
      * The window's script is meant to run in this database/schema (Execute Procedure's call: the body of a PostgreSQL routine
      * finds its unqualified names by the caller's search_path). Every run checks it as a Query Library header
      * ({@link #getRunContext}): a window that shares a PostgreSQL main context whose schema is another one does not run and
-     * asks the user to pick the schema in the window, which the window's picker may change; other windows run as before.
-     * Not kept across a restart. EDT.
+     * asks the user to pick the schema in the window, which the window's picker may change; a window that shares the main
+     * context of a connection whose one session holds every database/schema (SQL Server, MySQL, Oracle) and is elsewhere
+     * runs in a session of its own there; own sessions run as before. Not kept across a restart. EDT.
      */
     void setRunDefaults(@NotNull DefaultObjectNames names) {
         runDefaults = names;
@@ -2159,10 +2164,15 @@ final class SqlEditorPanel extends JPanel {
      * session to it ({@code PostgreDataSource.setActiveDatabase}, every window that shares it follows, an open transaction
      * stays behind unseen) while the run still took the context it had. The schema is not set on a shared session (the
      * windows that share it would move): when it differs, the run stops with an error and the user picks the schema in
-     * the window. Own sessions and other drivers get the defaults from the binding as before. Job thread.
+     * the window. On a connection whose one server session holds every database/schema (SQL Server, MySQL {@code USE},
+     * Oracle current schema) a window that shares the main context and must run elsewhere takes a session of its own
+     * ({@link QueryWindowContext#openOwn}) with that database/schema, and keeps it: the defaults would otherwise move the
+     * shared session, and every window that shares it with it (user decision 2026-11-29). Own sessions get the defaults
+     * from the binding as before. Job thread.
      *
      * @param context the window's context ({@link #openWindowContext})
-     * @throws DBException the query's schema is not the shared session's
+     * @throws DBException the query's schema is not the shared session's, or the window's own session does not open or
+     *                     does not take the database/schema
      */
     @NotNull
     private DBCExecutionContext getRunContext(
@@ -2175,8 +2185,20 @@ final class SqlEditorPanel extends JPanel {
         if (names == null) {
             names = runDefaults;
         }
-        if (names == null || context == windowContext.getOwn(dataSource.getContainer()) || !(context.getOwnerInstance() instanceof DBSCatalog)) {
+        if (names == null || context == windowContext.getOwn(dataSource.getContainer())) {
             return context;
+        }
+        if (!(context.getOwnerInstance() instanceof DBSCatalog)) {
+            if (!changesDefaults(context, names)) {
+                return context;
+            }
+            DBCExecutionContext own = windowContext.openOwn(monitor, dataSource);
+            DBCExecutionContextDefaults<?, ?> ownDefaults = own.getContextDefaults();
+            DBSCatalog ownCatalog = ownDefaults != null ? ownDefaults.getDefaultCatalog() : null;
+            String ownCatalogName = ownCatalog != null ? ownCatalog.getName() : null;
+            DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
+                names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
+            return own;
         }
         DBCExecutionContext runContext = context;
         if (names.catalog() != null) {
@@ -2197,6 +2219,34 @@ final class SqlEditorPanel extends JPanel {
             throw new DBException(NLS.bind(EditorMessages.editor_sql_query_schema_shared, names.schema()));
         }
         return runContext;
+    }
+
+    /**
+     * Whether a run with this database/schema takes a session of the window's own ({@link #getRunContext}): the window
+     * shares a main context of a connection whose one server session holds every database/schema, and the names differ
+     * from that session's. In-memory model data only (EDT: the Query Library window asks about the transaction it
+     * leaves before the run).
+     */
+    boolean takesOwnSession(@Nullable DefaultObjectNames names) {
+        DBCExecutionContext context = getExecutionContext();
+        return names != null && context != null && context != windowContext.getOwn(dataSourceContainer)
+            && !(context.getOwnerInstance() instanceof DBSCatalog) && changesDefaults(context, names);
+    }
+
+    /**
+     * Whether making the names the context's defaults would change them, as {@code DBExecUtils.changeDefaultObject} does: a
+     * database where the context changes databases, a schema where it changes schemas (names compared ignoring case, as
+     * the Query Library binding does). In-memory model data only.
+     */
+    private static boolean changesDefaults(@NotNull DBCExecutionContext context, @NotNull DefaultObjectNames names) {
+        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+        if (defaults == null) {
+            return false;
+        }
+        DBSCatalog catalog = defaults.getDefaultCatalog();
+        DBSSchema schema = defaults.getDefaultSchema();
+        return names.catalog() != null && defaults.supportsCatalogChange() && (catalog == null || !names.catalog().equalsIgnoreCase(catalog.getName()))
+            || names.schema() != null && defaults.supportsSchemaChange() && (schema == null || !names.schema().equalsIgnoreCase(schema.getName()));
     }
 
     /**
