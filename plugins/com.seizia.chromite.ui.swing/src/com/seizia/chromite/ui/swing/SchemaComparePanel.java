@@ -87,10 +87,11 @@ import java.util.Objects;
  *     <li>결과 트리: 원본에만, 대상에만, 다름 세 묶음. 확인란을 누르거나 Space로 스크립트에 넣을 항목을 고른다. 대상에만 있는 항목(DROP)은
  *     처음에 꺼져 있다({@link SchemaCompareItem}). 항목을 고르면 그 객체(열·키는 그 테이블)의 원본·대상 DDL을 나란히 보이고 다른 줄을
  *     칠한다(텍스트 비교와 함께 쓰는 {@link TextDiffView}, 줄 앞뒤 공백 무시). 같은 종류 DB면 원본 DDL의 스키마 이름을 대상 이름으로 바꿔 보인다(비교와 같은 기준).</li>
- *     <li>안전: 스크립트는 대상 연결의 새 쿼리 창에 열기만 하고 실행하지 않는다({@code openScript(…, execute=false)}).
+ *     <li>안전: 스크립트는 대상 연결의 새 쿼리 창에 열기만 하고 실행하지 않는다({@code openPlacedScript}).
  *     쿼리 창의 실행 확인·트랜잭션 규칙이 그대로 적용된다. 스크립트 글은 Modify와 같은 {@link SourceScripts#generateContainerScript}가
  *     구분자(SQL Server {@code GO}, MySQL {@code DELIMITER})와 SQL Server {@code USE} 배치를 정한다. 쿼리 창은 개체에서 연 창과 같이
- *     대상 DB/스키마에서 열린다(어느 세션도 옮기지 않음).</li>
+ *     대상 DB/스키마에서 열리고, 글이 대상으로 옮겨 가므로({@code USE}) 창의 실행도 늘 그곳에서 돈다: 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle
+ *     창은 그곳으로 연 자기 세션에서 돈다(어느 세션도 옮기지 않음, {@code SqlEditorPanel.setScriptPlace}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -103,6 +104,8 @@ import java.util.Objects;
  *   다른 DB로 옮길 때만) (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 다른 DB로 옮기기 전 트랜잭션 질문")
  * - 2026-11-29 위 질문과 주 세션 옮기기를 지움: 스크립트 창이 대상 DB/스키마에서 열린다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-11-30 스크립트 창을 {@code openPlacedScript}로 엶: 주 세션을 함께 쓰는 창에서 글의 {@code USE}가 그 세션을 대상 DB로 옮기던 것을
+ *   그 창의 자기 세션에서 돌게 함(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -716,7 +719,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         }
         DBPDataSource dataSource = Objects.requireNonNull(compared.getTarget().getDataSource());
         // Never run here: the user reviews the script in the query window (opened in the target database/schema) and runs it there
-        host.openScript(dataSource.getContainer(), compared.getTarget(), script, 0, false);
+        host.openPlacedScript(dataSource.getContainer(), compared.getTarget(), script);
     }
 
     private void showError(@NotNull String message, @NotNull DBException e) {

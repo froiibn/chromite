@@ -110,9 +110,10 @@ SQL Server는 DEFAULT 제약 조건이 걸린 열을 `ALTER COLUMN`으로 바꾸
   키·인덱스의 열과 외래 키의 참조 테이블은 짝지은 대상 객체의 이름을 쓴다.
 - 머리말 주석: 원본, 대상, "실행 전에 검토하세요. 아직 아무것도 실행하지 않았습니다. 지우는 문장은 데이터를 잃을 수 있습니다."
 - 쿼리 창: `SourceScripts.generateContainerScript`가 구분자를 정하고 SQL Server는 `USE <db>`로 시작한다. 창은 개체에서 연 창과 같이 대상 DB·스키마에서
-  열린다(`openScript(연결, 대상, …)`, Modify와 같다). 어느 세션도 옮기지 않는다([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
+  열린다(`openPlacedScript(연결, 대상, 글)`, Modify와 같다). 글이 대상으로 옮겨 가므로(`USE`) 창의 실행도 늘 그곳에서 돈다: 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle
+  창은 그곳으로 연 자기 세션에서 돈다(2026-11-30, 앱 변경 #197). 어느 세션도 옮기지 않는다([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
   "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창"). 문장은 `SchemaScriptGenerator`가 대상 개체의 DB 인스턴스 주 문맥을 그대로 써서 만든다(전과 같다).
-  `openScript(…, execute=false)`라서 실행은 사용자가 쿼리 창에서 한다. 쿼리 창의 실행 확인(DROP 확인 등)과 트랜잭션 규칙이 그대로 적용된다.
+  창은 열기만 하므로 실행은 사용자가 쿼리 창에서 한다. 쿼리 창의 실행 확인(DROP 확인 등)과 트랜잭션 규칙이 그대로 적용된다.
 
 ## 설계 결정
 
@@ -178,3 +179,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)). 스키마 비교 화면에서는 확인하지 않았다(같은 확인 코드). 회귀 테스트는 실행하지 않았다.
 - 2026-11-29 스크립트가 주 세션을 옮기지 않음: 창이 대상 DB·스키마에서 열리고 위 질문은 지움(`chromite/commands-keep-main-session`,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-11-30 스크립트 창을 `openPlacedScript`로 엶: 주 세션을 함께 쓰는 창에서 글의 `USE`가 그 세션을 대상 DB로 옮기던 것을 그 창의 자기 세션에서 돌게 함
+  (`chromite/shared-modify-own-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글"). 화면에서 비교를 돌려 확인하지 않았다(코드 읽기와 빌드).
+  회귀 테스트는 실행하지 않았다.

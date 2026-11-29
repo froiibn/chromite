@@ -310,6 +310,8 @@ import java.util.regex.Pattern;
  * - 2026-11-29 {@link QueryWindows#openCallScript}: 프로시저 실행 창은 실행마다 루틴의 스키마를 본다(같은 문서 같은 절)
  * - 2026-11-29 {@link QueryWindows#openSourceScript}가 창이 돌 개체를 받음: Modify·새 개체 틀·Go to Source 창도 개체의 DB/스키마에서 열린다.
  *   전에는 명령이 연결의 주 세션을 개체의 곳으로 옮겼다(docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-11-30 {@link QueryWindows#openPlacedScript}(Schema Compare 스크립트), {@link QueryWindows#openSourceScript} 설명: 글이 옮겨 가는 개체의 곳에서
+ *   창의 실행이 돈다(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -371,6 +373,15 @@ final class ObjectExplorerPanel extends JPanel {
         void openCallScript(@NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject routine, @NotNull String script, boolean execute);
 
         /**
+         * Opens a query window, without running it, with a script that moves its session to the object's database/schema
+         * (Schema Compare's script: SQL Server {@code USE}, the object managers' switch statements), as
+         * {@link #openScript(DBPDataSourceContainer, DBSObject, String, long, boolean)}, and every run of the window happens
+         * there ({@link SqlEditorPanel#setScriptPlace}): a window that shares the main session of a connection whose one
+         * session holds every database/schema runs in a session of its own there instead of moving that session.
+         */
+        void openPlacedScript(@NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject location, @NotNull String script);
+
+        /**
          * Shows an object definition in a read-only tab ("View DDL").
          *
          * @param dataSource connection of the object (its SQL dialect highlights the text)
@@ -406,10 +417,12 @@ final class ObjectExplorerPanel extends JPanel {
         void viewDiagram(@NotNull DBSObject root);
 
         /**
-         * Opens a query window with an object's ALTER script or a new object's template ("Modify", "New View").
+         * Opens a query window with an object's ALTER script or a new object's template ("Modify", "New View"). The script
+         * moves its session to the object's database/schema, so every run of the window happens there, as
+         * {@link #openPlacedScript}.
          *
-         * @param location    the object whose database/schema the window runs in (as {@link #openScript(DBPDataSourceContainer,
-         *                    DBSObject, String, long, boolean)}), or null for the connection's default
+         * @param location    the object whose database/schema the window runs in (as {@link #openPlacedScript}), or null for
+         *                    the connection's default
          * @param refreshNode node read again from the database after each run of the window (the object, or the folder)
          * @param position    the place to show (a routine of a package, compile errors), or null for the start
          */

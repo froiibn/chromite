@@ -373,6 +373,10 @@ import java.util.function.Supplier;
  * - 2026-11-29 {@link #openSourceScript}(Modify, 새 개체 틀, Go to Source, 오류로 가기)도 개체의 DB/스키마에서 돈다({@link #runWhereObjectIs}).
  *   전에는 명령이 연결의 주 세션을 개체의 곳으로 옮겨 새 창이 따라갔다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-11-30 {@link #openSourceScript}와 새 {@link #openPlacedScript}(Schema Compare)의 창은 개체의 곳을 글이 옮겨 가는 곳으로 가진다
+ *   ({@link #runWhereScriptGoes}, {@link SqlEditorPanel#setScriptPlace}): 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서
+ *   돈다. 전에는 글의 {@code USE}·{@code ALTER SESSION}이 함께 쓰는 세션을 옮겼다(앱 변경 #197,
+ *   docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1413,10 +1417,32 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     @Override
+    public void openPlacedScript(@NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject location, @NotNull String script) {
+        SqlEditorPanel editor = openQueryEditor(dataSource, null);
+        runWhereScriptGoes(editor, location);
+        editor.setContent(SqlFileContent.newFile(script), null);
+    }
+
+    /**
+     * A window whose script moves its session to the object's database/schema (an object's ALTER script, a new object's
+     * template, Schema Compare's script: SQL Server and MySQL {@code USE}, Oracle {@code ALTER SESSION SET CURRENT_SCHEMA})
+     * opens there as {@link #runWhereObjectIs}, and every run of it happens there ({@link SqlEditorPanel#setScriptPlace}):
+     * a window that shares the connection's main session runs in a session of its own there instead of moving that session
+     * with the script, which a failed statement would leave there before the script's switch back.
+     */
+    private static void runWhereScriptGoes(@NotNull SqlEditorPanel editor, @Nullable DBSObject location) {
+        SqlEditorPanel.DefaultObjectNames names = getObjectPlace(location);
+        if (names != null) {
+            editor.setRestoredDefaults(names);
+            editor.setScriptPlace(names);
+        }
+    }
+
+    @Override
     public void openSourceScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script,
                                  @NotNull DBNDatabaseNode refreshNode, @Nullable SqlEditorPanel.SourcePosition position) {
         SqlEditorPanel editor = openQueryEditor(dataSource, null);
-        runWhereObjectIs(editor, location);
+        runWhereScriptGoes(editor, location);
         editor.setContent(SqlFileContent.newFile(script), null);
         editor.setExecutionFinishedListener(() -> SourceScripts.refreshAfterRun(refreshNode));
         // Modify: Query > Debug… and Trace Execution… use the routine of the window (a New window's node is its folder: neither applies)

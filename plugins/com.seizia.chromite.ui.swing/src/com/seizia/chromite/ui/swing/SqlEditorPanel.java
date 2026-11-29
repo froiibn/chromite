@@ -402,6 +402,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *   (Query Library 머리말, 프로시저 실행 창) 그 창이 그때부터 자기 세션을 씀({@link #getRunContext}, {@link #takesOwnSession}). 전에는 바인딩의
  *   {@code USE}·{@code ALTER SESSION}과 SQL Server 프로시저 호출 글의 {@code USE}가 함께 쓰는 세션을 옮겨 다른 창이 모두 따라갔다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
+ * - 2026-11-30 {@link #setScriptPlace}: 글이 개체의 DB/스키마로 옮겨 가는 창(Modify·Go to Source·오류로 가기·새 개체 틀·Schema Compare)도 그 곳을
+ *   실행 기준으로 가진다. 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서 돈다(PostgreSQL은 그대로).
+ *   전에는 글의 {@code USE}·{@code ALTER SESSION}이 함께 쓰는 세션을 옮기고, 가운데 문장이 실패하면 돌아오는 문장이 돌지 않아 그 세션이 개체의 곳에 남았다
+ *   (앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -620,6 +624,13 @@ final class SqlEditorPanel extends JPanel {
      */
     @Nullable
     private volatile DefaultObjectNames runDefaults;
+    /**
+     * The database/schema the window's script moves its session to ({@link #setScriptPlace}: a Modify, Go to Source, New
+     * template or Schema Compare window), checked by every run that has no other database/schema ({@link #getRunContext});
+     * null for other windows.
+     */
+    @Nullable
+    private volatile DefaultObjectNames scriptPlace;
 
     /**
      * @param dataSourceContainer server (connection) of the query window, or null to choose it once later ({@link #chooseServer})
@@ -1391,6 +1402,19 @@ final class SqlEditorPanel extends JPanel {
      */
     void setRunDefaults(@NotNull DefaultObjectNames names) {
         runDefaults = names;
+    }
+
+    /**
+     * The window's script moves its session to this database/schema (a script made for an object: SQL Server and MySQL
+     * {@code USE}, Oracle {@code ALTER SESSION SET CURRENT_SCHEMA}). Every run checks it ({@link #getRunContext}): a window
+     * that shares the main context of a connection whose one session holds every database/schema (SQL Server, MySQL,
+     * Oracle) and is elsewhere runs in a session of its own there, so that no statement of the script moves the shared
+     * session, also when a statement fails before the script's switch back. PostgreSQL scripts cannot switch databases:
+     * a window that shares a main context runs as before (the restored defaults gave it that database's main context),
+     * with no schema check (the scripts name their schema). Not kept across a restart. EDT.
+     */
+    void setScriptPlace(@NotNull DefaultObjectNames names) {
+        scriptPlace = names;
     }
 
     /**
@@ -2167,8 +2191,9 @@ final class SqlEditorPanel extends JPanel {
      * the window. On a connection whose one server session holds every database/schema (SQL Server, MySQL {@code USE},
      * Oracle current schema) a window that shares the main context and must run elsewhere takes a session of its own
      * ({@link QueryWindowContext#openOwn}) with that database/schema, and keeps it: the defaults would otherwise move the
-     * shared session, and every window that shares it with it (user decision 2026-11-29). Own sessions get the defaults
-     * from the binding as before. Job thread.
+     * shared session, and every window that shares it with it (user decision 2026-11-29). The same holds for the place a
+     * window's script moves its session to ({@link #setScriptPlace}), used when neither of the others is set; on
+     * PostgreSQL it changes nothing. Own sessions get the defaults from the binding as before. Job thread.
      *
      * @param context the window's context ({@link #openWindowContext})
      * @throws DBException the query's schema is not the shared session's, or the window's own session does not open or
@@ -2185,6 +2210,11 @@ final class SqlEditorPanel extends JPanel {
         if (names == null) {
             names = runDefaults;
         }
+        boolean scriptPlaceOnly = false;
+        if (names == null) {
+            names = scriptPlace;
+            scriptPlaceOnly = names != null;
+        }
         if (names == null || context == windowContext.getOwn(dataSource.getContainer())) {
             return context;
         }
@@ -2199,6 +2229,10 @@ final class SqlEditorPanel extends JPanel {
             DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
                 names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
             return own;
+        }
+        if (scriptPlaceOnly) {
+            // A PostgreSQL script does not switch databases and names its schema: the window runs where it is
+            return context;
         }
         DBCExecutionContext runContext = context;
         if (names.catalog() != null) {
