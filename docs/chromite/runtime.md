@@ -100,7 +100,7 @@ java tools/jre/BundleJre.java windows-x64 osx-aarch64
   Windows WebView2·macOS WebKit을 쓴다). JCEF 판은 훨씬 크다.
 - **b508 계열을 고른 이유**: 25.0.4.1이 b329, b508, b635 세 계열로 나온다(IntelliJ 제품 계열별). 처음 고정할 때(2026-11-07) 이 PC의 빌드용 JDK
   (`D:\Tools\jbrsdk-25`, `JBR-25.0.4.1+1-508.41`)와 같은 빌드라서 빌드 JDK와 실행 런타임이 같았다. 25.0.5.1로 올린 뒤에도 같은 계열을 쓴다.
-  빌드용 JDK는 그대로 25.0.4.1이다. 아래처럼 기능 릴리스(25)만 같으면 링크할 수 있고, 런타임 내용은 고정한 jmod에서 나온다.
+  2026-11-30에 이 PC의 빌드용 JDK(`D:\Tools\jbrsdk-25`)도 25.0.5.1 b508.47로 바꿔서 빌드 JDK와 내장 런타임이 다시 같은 빌드다. 아래처럼 기능 릴리스(25)만 같으면 링크할 수 있고, 런타임 내용은 고정한 jmod에서 나온다.
 - jlink는 자기와 같은 기능 릴리스(25)의 jmod만 링크한다. 그래서 `BundleJre.java`는 실행 중인 JDK가 25인지 먼저 확인한다.
   CI의 JDK(`actions/setup-java`, JBR 25 최신)는 빌드 번호가 다를 수 있지만 25이면 링크할 수 있고, 런타임 내용은 고정한 jmod에서 나온다.
 
@@ -314,3 +314,5 @@ Swing 제품, 이 PC(논리 프로세서 12개). 프로세스 시작부터 주 �
 - 2026-11-07 `jdk.crypto.mscapi` 근거를 SWT `ChromiteApplication`(삭제됨)에서 Swing 앱 시작으로 고쳤다([platform-startup.md](platform-startup.md)). 내장 런타임에 이미 들어 있어 모듈 목록은 그대로다.
 - 2026-11-28 CVE-2026-114938(OpenJDK x86-64 Base64 내장 함수의 메모리 손상, OpenJDK 25.0.5.1에서 수정) 때문에 고정한 JBR SDK를
   25.0.4.1 b508.41에서 같은 계열의 25.0.5.1 b508.47로 올렸다(`jbr.properties`, "고정한 JBR", `NOTICE`). 모듈 목록은 그대로다.
+- 2026-11-30 CVE-2026-114938 수정이 빌드용 JDK에도 들어가도록 이 PC의 빌드용 JDK(`D:\Tools\jbrsdk-25`)를 고정한 것과 같은
+  JBR SDK 25.0.5.1 b508.47로 바꿨다("b508 계열을 고른 이유"). 2026-11-28 확인 기록의 빌드 JDK 값은 그때 기록으로 둔다.
