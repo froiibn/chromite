@@ -102,6 +102,9 @@ import java.util.Objects;
  * - 2026-11-29 {@link #confirmLeaveSession}: 주 세션을 함께 쓰는 창이 머리말 DB의 주 세션으로 옮겨 갈 때, 떠나는 세션에 열린 트랜잭션이 있고
  *   그 세션에 남는 쿼리 창이 없으면 먼저 물음({@link ExitTransactionCheck#confirmWindowMove}, 취소하면 실행하지 않음). 묻지 않으면 그 트랜잭션이 어느 창에도 보이지 않게 남았다
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
+ * - 2026-11-29 {@link #prepareExecution}: 주 세션을 함께 쓰는 창이 머리말 DB/스키마로 자기 세션을 열 때도({@link SqlEditorPanel#takesOwnSession},
+ *   SQL Server·MySQL/MariaDB·Oracle) 같은 질문. 질문의 옮겨 갈 곳은 Database가 없으면 Schema
+ *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  */
 final class QueryLibraryEditor implements SqlEditorExtension {
 
@@ -630,10 +633,12 @@ final class QueryLibraryEditor implements SqlEditorExtension {
         applyFields(current, editor.getContent().text());
         SqlParameterBinding binding = askParameters(editor, current, container, sql);
         // The query's database in another database instance (PostgreSQL) moves the window off its session when it runs:
-        // its own session is reopened there, a shared one is left (SqlEditorPanel.getRunContext). Asked first
+        // its own session is reopened there, a shared one is left (SqlEditorPanel.getRunContext). A shared session is also
+        // left for a session of the window's own where one session holds every database/schema. Asked first
         if (binding instanceof QueryParameterBinder binder) {
             DBCExecutionContext context = editor.getExecutionContext();
-            if (context != null && binder.changesInstance(context) && !confirmLeaveSession(editor, context, current)) {
+            if (context != null && (binder.changesInstance(context) || editor.takesOwnSession(binder.getDefaultObjectNames()))
+                && !confirmLeaveSession(editor, context, current)) {
                 return null;
             }
         }
@@ -641,10 +646,11 @@ final class QueryLibraryEditor implements SqlEditorExtension {
     }
 
     /**
-     * Before the run moves the window off its session to the query's database (EDT). An own session is reopened there, which
-     * ends its transaction: the window's database picker's question ({@link SqlEditorPanel#confirmEndSession}). A shared
-     * main session stays open with its transaction; that transaction stays seen while another query window runs in the
-     * session (its status line, its close question). With none left it would stay behind unseen, so it is asked about first
+     * Before the run moves the window off its session to the query's database or schema (EDT). An own session is reopened
+     * there, which ends its transaction: the window's database picker's question ({@link SqlEditorPanel#confirmEndSession}).
+     * A shared main session (left for another database's main session, or for a session of the window's own) stays open
+     * with its transaction; that transaction stays seen while another query window runs in the session (its status line,
+     * its close question). With none left it would stay behind unseen, so it is asked about first
      * ({@link ExitTransactionCheck#confirmWindowMove}). Commit and roll back only as answered; Cancel stops the run.
      *
      * @return true when the run may move the window
@@ -658,7 +664,9 @@ final class QueryLibraryEditor implements SqlEditorExtension {
                 return true;
             }
         }
-        return ExitTransactionCheck.confirmWindowMove(editor, context, CommonUtils.notEmpty(query.getDatabase()));
+        // Where the window goes: the database, or the schema of a header without one (Oracle)
+        return ExitTransactionCheck.confirmWindowMove(editor, context,
+            CommonUtils.isEmpty(query.getDatabase()) ? CommonUtils.notEmpty(query.getSchema()) : query.getDatabase());
     }
 
     /**

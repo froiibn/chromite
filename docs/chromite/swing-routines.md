@@ -61,7 +61,8 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
 - **기본 단추:** 실행 단추가 루틴을 실행하므로 기본 단추는 취소다(확인의 취소 기본 규칙). "Open in Query Window"는 실행하지 않고 연다.
 - **DB·스키마:** 새 창은 개체에서 연 다른 창과 같은 길(`openCallScript(연결, 루틴, …)`, 그 안에서 `setRestoredDefaults`)로 루틴의 DB·스키마에서 열린다.
   어느 세션도 옮기지 않는다. 창마다 자기 세션이면 그 세션을 루틴의 DB·스키마로 열고(PostgreSQL은 다른 DB의 루틴도 그 DB에서), 주 세션을 함께 쓰는
-  PostgreSQL 창은 그 DB의 주 세션을 함께 쓴다(스키마는 바꾸지 않음). 호출문은 루틴 이름을 스키마까지 쓰므로 맞는 루틴을 부른다. PostgreSQL 루틴 본문의 스키마 없는
+  PostgreSQL 창은 그 DB의 주 세션을 함께 쓴다(스키마는 바꾸지 않음). 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 루틴의 DB/스키마가 그 세션과 다르면
+  첫 실행에서 그 창만 자기 세션을 연다(2026-11-29, SQL Server 호출 글의 `USE` 배치가 공유 세션을 옮기던 것). 호출문은 루틴 이름을 스키마까지 쓰므로 맞는 루틴을 부른다. PostgreSQL 루틴 본문의 스키마 없는
   이름은 호출한 세션의 `search_path`로 풀리므로, 공유 세션의 스키마가 루틴의 스키마가 아니면 창은 실행하지 않고 "먼저 창의 스키마 목록에서 {0}을(를) 고르십시오."를
   낸다(실행마다, F5 포함, `SqlEditorPanel.setRunDefaults`)
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창").
@@ -231,3 +232,6 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
 - 2026-11-29 프로시저 실행·Go to Source Code·오류로 가기가 주 세션을 옮기지 않음: 창이 루틴(패키지, 개체)의 DB·스키마에서 열리고, 위 질문은 지움
   (`chromite/commands-keep-main-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창").
   회귀 테스트는 실행하지 않았다.
+- 2026-11-29 프로시저 실행 창: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창이 루틴의 DB/스키마가 그 세션과 다르면 첫 실행에서 자기 세션을 열어
+  거기서 돎(`chromite/shared-window-own-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 함께 쓰는 창의 자기 세션").
+  전에는 SQL Server 호출 글의 `USE` 배치가 공유 세션을 옮겼다. 회귀 테스트는 실행하지 않았다.

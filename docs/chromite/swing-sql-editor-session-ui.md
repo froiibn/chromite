@@ -823,7 +823,8 @@ PR 398의 질문(`QueryLibraryEditor.prepareExecution` → `SqlEditorPanel.confi
 - 고르지 않은 것: 새 질문(새 대화상자), 실행만을 위한 세션(설정 "쿼리 창마다 별도 연결"과 어긋나는 새 동작). 사용자가 SQL Server·MySQL/MariaDB의 `USE`처럼
   "공유 세션 대신 자기 세션"을 정하면 스키마도 그 결정을 따라 다시 볼 수 있다.
 
-**SQL Server·MariaDB(·MySQL) 공유 창(바꾸지 않음, 사용자 결정 대기):** 머리말 Database가 다른 DB이면 `applyDefaults`가 공유 주 세션에 `USE`를 보낸다.
+**SQL Server·MariaDB(·MySQL) 공유 창:** 2026-11-29 사용자 결정 "그 창만 자기 세션으로 고친다"로 고쳤다(아래 "주 세션을 함께 쓰는 창의 자기 세션").
+아래는 그 전의 기록이다. 머리말 Database가 다른 DB이면 `applyDefaults`가 공유 주 세션에 `USE`를 보낸다.
 같은 서버 세션이라 열린 트랜잭션은 끝나지 않고 창들이 계속 보인다(`open_transaction_count` 1, `INNODB_TRX` `RUNNING`). 실행은 그 DB에서 돌지만, 같은 연결의 모든 공유 창이
 말없이 그 DB로 옮겨진다(W1의 다음 실행이 B). 결정(공유 세션에 `USE` vs 실행 창의 자기 세션)이 나기 전이라 그대로 두었다. Oracle 등 스키마만 있는 드라이버의 머리말 Schema도
 공유 세션에 `ALTER SESSION SET CURRENT_SCHEMA`를 보내는 같은 모양이다(코드 읽기, 시험하지 않음).
@@ -909,17 +910,82 @@ DB도)를 이름에 쓰거나 앞에서 옮기므로(Oracle `ALTER SESSION`, SQL
   Oracle은 정의자 권한 루틴의 이름을 컴파일할 때 소유자 스키마로 풀고, 호출은 스키마를 쓴 익명 블록이다. 그래서 셋은 공유 세션의 현재 스키마에 영향받지 않는다
   (호출자 권한(`AUTHID CURRENT_USER`) Oracle 루틴은 현재 스키마로 풀 수 있으나 시험하지 않았고 이번 범위 밖).
 
-**SQL Server·MariaDB 공유 창의 프로시저 실행(바꾸지 않음, 사용자 결정 대기):** SQL Server 호출 글은 `USE B` 배치로 시작하므로 창을 열자마자 실행하면 그 문장이 공유 세션을
+**SQL Server·MariaDB 공유 창의 프로시저 실행:** 2026-11-29에 고쳤다(아래 "주 세션을 함께 쓰는 창의 자기 세션": 창이 루틴의 DB/스키마로 자기 세션을 연다).
+아래는 그 전의 기록이다. SQL Server 호출 글은 `USE B` 배치로 시작하므로 창을 열자마자 실행하면 그 문장이 공유 세션을
 B로 옮긴다(시스템이 아니라 글의 문장이지만 명령이 곧바로 실행한다). W1의 다음 `DB_NAME()`이 B였다. 트랜잭션은 같은 세션에 남는다(`open_transaction_count` 1).
 MariaDB 호출 글(`CALL b.p(…)`)은 세션을 옮기지 않는다(W1은 A, 루틴은 B에서 돎). Oracle 호출(익명 블록, 스키마를 씀)도 옮기지 않는다.
 
 **남은 것:**
 - ~~자기 세션 창의 끝 문장~~: 2026-11-29 고침(위 표, `OPTION_SKIP_DEFAULTS_RESTORE`).
 - ~~PostgreSQL 공유 창에서 다른 스키마 루틴의 프로시저 실행~~: 2026-11-29 고침(위 "프로시저 실행 창의 스키마").
-- SQL Server 공유 창의 프로시저 실행 `USE`: 공유 창의 자기 세션 결정과 함께.
+- ~~SQL Server 공유 창의 프로시저 실행 `USE`~~: 2026-11-29 고침(아래 "주 세션을 함께 쓰는 창의 자기 세션").
 - SQL Server 자기 세션 창의 글은 맨 앞 `USE B` 배치가 둘이다(`getDatabaseSwitch`와 관리자의 가기 문장). 해는 없어 그대로 두었다.
 
 **확인:** 아래 "확인 기록 (2026-11-29, 주 세션을 옮기던 명령)".
+
+## 주 세션을 함께 쓰는 창의 자기 세션 (2026-11-29, 앱 변경 #196)
+
+**사용자 결정(2026-11-29, "SQL Server·MariaDB 공유 창의 라이브러리 기본 DB는 어떻게 할까요? (그 창만 자기 세션 / 지금처럼 USE)"에):** "그 창만 자기 세션으로 고친다".
+규칙은 2026-11-28의 "기존 세션은 건들지 않게 한다. 의도치 않게 시스템이 세션을 바꿔버리면 위험하다."다.
+
+**고치기 전 사실(`origin/command` `752446b056` 빌드, 시험 VM SQL Server 2022·MariaDB 11.8·Oracle 26ai(1521), 연결 수동 커밋, "쿼리 창마다 별도 연결" 안 함,
+기본 DB/스키마 `chr_196_a`(A), 다른 DB/스키마 `chr_196_b`(B), 같은 이름 표 `chr_196_t`(A: 3행, B: 250행), B의 프로시저 `chr_196_p`).** W1이 A에 `INSERT`(커밋 안 함),
+W2는 같은 주 세션을 쓰는 창.
+
+| 길 | SQL Server | MariaDB | Oracle |
+|---|---|---|---|
+| Query Library 머리말 Database B(Oracle은 Schema B) | 주 세션(53)이 `USE B`. W1·W2의 다음 `DB_NAME()` B, 탭 번호는 모두 53 | 주 세션 `USE B`, W1·W2 `DATABASE()` B | 주 세션 `ALTER SESSION SET CURRENT_SCHEMA`, W1의 `CURRENT_SCHEMA` B |
+| 위 실행의 결과 다시 읽기(다음 쪽·필터) | B(공유 세션이 B에 남아서) | B | B |
+| 프로시저 실행(B의 루틴) | 호출 글의 `USE chr_196_b` 배치가 주 세션을 B로, W1 B | `CALL chr_196_b.chr_196_p()`: 옮기지 않음(W1 A, 결과 B) | 익명 블록 `CHR_196_B.CHR_196_P`: 옮기지 않음 |
+| 개체에서 연 창(B 표의 상위 1000개 행 선택) | 옮기지 않음. 창은 주 세션(A)을 보이고 글이 `chr_196_b.dbo.chr_196_t`라 B의 행 | 같음(`chr_196_b.chr_196_t`) | 같음(`CHR_196_B.CHR_196_T`) |
+
+W1의 트랜잭션은 모든 경우 같은 서버 세션에 남았다(`open_transaction_count` 1, `INNODB_TRX` `RUNNING`, `v$transaction`).
+
+**원인:** 주 세션을 함께 쓰는 창의 실행 문맥은 그 주 문맥이다(`QueryWindowContext.open`). `SqlEditorPanel.getRunContext`는 PostgreSQL(데이터베이스가 인스턴스)만 다른 문맥을
+골랐고, 그 밖의 드라이버에서는 그 문맥을 그대로 돌려주었다. 그러면 `QueryParameterBinder.applyDefaults`가 그 문맥에 `DBExecUtils.setExecutionContextDefaults`를
+부르고, SQL Server·MySQL은 같은 서버 세션에 `USE`, Oracle은 `ALTER SESSION SET CURRENT_SCHEMA`를 보낸다(`SQLServerExecutionContext`·`MySQLExecutionContext`·
+`OracleExecutionContext`의 `setDefaultCatalog`/`setDefaultSchema`). 프로시저 실행은 바인딩이 이름을 주지 않지만 SQL Server 호출 글(`ProcedureCallScript.generate`,
+SSMS와 같은 `USE` 배치)이 같은 세션을 옮긴다.
+
+**고친 것:**
+- 실행이 문맥을 잡을 때(`SqlEditorPanel.getRunContext`, 작업 스레드) 실행의 DB/스키마(머리말, 없으면 프로시저 실행 창의 `setRunDefaults`)가 함께 쓰는 주 세션의 것과
+  다르고(`changesDefaults`: 문맥이 DB를 바꾸는 드라이버면 DB, 스키마를 바꾸는 드라이버면 스키마를 이름으로 비교, 바인딩과 같이 대소문자 무시) 그 세션의 인스턴스가
+  데이터베이스가 아니면(PostgreSQL이 아님), 창이 자기 세션을 연다(`QueryWindowContext.openOwn`: 쿼리 창마다 별도 연결의 세션과 같은 `openIsolatedContext`,
+  이름 `SQLEditor <파일>`, 주 문맥의 기본값에서 시작). 그 세션에만 DB/스키마를 정하고(`setExecutionContextDefaults`) 실행한다. 함께 쓰던 세션에는 아무것도 보내지 않는다.
+- 그 창은 그때부터 자기 세션 창이다: 결과 다시 읽기·내보내기·다음 실행(F5)이 같은 세션, 탭 번호는 그 세션, 상태 줄·DB 선택·커밋 방식은 그 세션, 창을 닫거나
+  연결을 바꿀 때 그 세션의 열린 트랜잭션을 묻는다(`confirmEndSession`). 연결을 끊었다 다시 연결해도 자기 세션을 열고 보이던 DB/스키마를 준다(`ownChosen`,
+  `keepDefaultsOfEndedSession`). 연결을 바꾸면 새 서버의 설정을 따른다. 다시 시작한 뒤에는 공유 창으로 복원된다(묶음은 저장하지 않음, 다음 머리말 실행이 다시 연다).
+- 실행마다 버리는 세션은 고르지 않았다: 결과 다시 읽기(필터·정렬·다음 쪽·내보내기)가 실행한 세션을 다시 써야 한다.
+- 떠나는 공유 세션의 열린 트랜잭션: 커밋·롤백하지 않는다. 그 세션에 그대로 남고 그 세션을 쓰는 다른 창(W1)이 계속 보인다(상태 줄의 "열린 트랜잭션", 연결 끊기 질문).
+  옮겨 간 창의 상태 줄은 자기 세션의 상태다(트랜잭션 없음). 그 창을 닫을 때의 질문은 자기 세션의 트랜잭션만 본다. Query Library 창이 떠날 때 그 세션에 남는 쿼리 창이
+  없으면 PostgreSQL과 같은 질문을 한다(`QueryLibraryEditor.confirmLeaveSession` → `ExitTransactionCheck.confirmWindowMove`, 새 글 없음). 옮겨 갈 곳 `{2}`는 Database,
+  없으면 Schema다(Oracle 머리말은 Schema만 있어 전에는 빈 이름이 들어갈 수 있었다). 프로시저 실행 창은 새 창이라 떠나는 트랜잭션이 자기 것이 아니다.
+- PostgreSQL은 바꾸지 않았다(PR 402: 그 DB의 주 세션을 함께 씀, 스키마가 다르면 실행하지 않음).
+- 새 화면 요소·설정·글은 없다.
+
+**프로시저 실행 창:** 창이 루틴의 DB/스키마를 실행 기준으로 가지므로(`setRunDefaults`, PR 403) 첫 실행에서 같은 규칙으로 자기 세션을 연다. SQL Server 호출 글의
+`USE <db>` 배치는 그대로 두었다: 이미 그 DB인 자기 세션에서는 아무것도 바꾸지 않고("Changed database context" 메시지만), 글을 복사해 다른 창에 붙여도 맞는 DB에서 돈다.
+MariaDB·Oracle의 호출은 공유 세션을 옮기지 않았지만 같은 길이라 함께 자기 세션을 연다(고른 것: UI에 드라이버 판단을 두지 않고, 창이 "루틴의 DB/스키마에서 돈다"는
+PR 403의 설계와 맞음. 대가는 그런 창마다 서버 세션 하나).
+
+**바꾸지 않은 길:**
+- 개체에서 연 창(상위 N개, 스크립팅, SQL 생성, 새 쿼리, 수정 창 등 `MainFrame.runWhereObjectIs`): 공유 세션을 옮기지 않는다. 창은 주 세션의 DB를 보이고 그 DB에서
+  돌며, 만든 글이 DB/스키마를 쓴다(위 "개체에서 연 창의 DB"). 수정(Modify) 글은 SQL Server·MariaDB 트리거·Oracle에서 개체의 곳으로 갔다가 끝에 원래 자리로 돌아오는 쌍이다
+  (PR 403의 공유 창 모양).
+- 쿼리 기록 다시 실행(`QueryHistoryDialog`·`QueryRunHistoryDialog`)은 DB를 정하지 않는다. 창의 DB 선택·"기본값으로 설정"은 사용자가 직접 하는 세션 바꾸기다.
+- 예약 실행(`QueryScheduler`)은 실행마다 자기 격리 세션이다. Agent(`AgentSql`)는 격리 세션에만 스키마를 정하고 "단일 연결"의 공유 세션에는 정하지 않는다. 데이터 내보내기
+  (`DatabaseTransferProducer`)는 새 연결일 때만 기본값을 정한다.
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `QueryWindowContext` | `openOwn`(공유 창을 자기 세션으로), `ownChosen`(다시 연결해도 자기 세션, `release`에서 지움), `openIsolated`(창 세션 열기를 한 곳에) |
+| `SqlEditorPanel` | `getRunContext`의 새 갈래, `takesOwnSession`(EDT, 메모리만), `changesDefaults` |
+| `QueryLibraryEditor` | `prepareExecution`이 `takesOwnSession`에도 떠나는 세션 질문, 질문의 옮겨 갈 곳 |
+| `QueryParameterBinder` | 주석만 |
+
+**확인:** 아래 "확인 기록 (2026-11-29, 주 세션을 함께 쓰는 창의 자기 세션)".
 
 ## upstream 대비 변경점
 
@@ -1236,6 +1302,33 @@ Oracle 자기 세션 창, 다시 시작·연결 끊기 뒤의 수정 창(개체�
 DDL(트리거·프로시저 다시 만들기, 같은 본문)은 서버가 바로 커밋한다. 시험 개체는 끝에 지우고 카탈로그로 확인했다(네 서버 모두 0개).
 캡처(내 앱 창만): `…\s\after2\shots\pg2-execute-schema-message.png`(프로시저 실행 창의 Messages 글), `pg2-execute-after-pick.png`(스키마를 고른 뒤 결과).
 
+### 확인 기록 (2026-11-29, 주 세션을 함께 쓰는 창의 자기 세션)
+
+Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(Query Library 트리의 Run과 같은 `QueryLibraryEditor.run`,
+Object Explorer 메뉴 항목, F5, OS 입력 없음). 고치기 전 `752446b056` 빌드, 고친 빌드는 이 브랜치. 시험 개체와 연결은 위 절의 사실과 같다(MS·MA·ORA, 모두 공유·수동 커밋).
+서버 쪽은 따로 연 관리 세션에서 읽었다(`sys.dm_exec_sessions`, `PROCESSLIST`+`INNODB_TRX`, `v$session`+`v$transaction`, 시험 DB/스키마의 세션만).
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MS: W1 `INSERT`(A), 라이브러리 L 머리말 B | 주 세션 53이 B, 탭 `SQLQuery1 (53)`·`SQLQuery2 (53)`·`chr196q (53)`, W1·W2 `DB_NAME()` B | 주 세션 59는 A, L만 새 세션 62(B). 탭 `(59)`·`(59)`·`chr196q (62)`, W1·W2 A, L의 `DB_NAME()` B·62 |
+| MS: L의 다음 200행·필터 `id = 25` | B(공유 세션이 B) | 250행, `25`(B에만 있음): 같은 세션 62 |
+| MS: L에서 `INSERT`, 창 닫기 질문 | — | "쿼리 창 chr196q.sql의 세션에 커밋하지 않은 트랜잭션"(L 자기 세션만). 롤백 → 62 트랜잭션 없음, 주 세션 59의 W1 트랜잭션 그대로 |
+| MS: B 프로시저 실행 | 글의 `USE` 배치로 주 세션 B, W1 B | 창 세션 63(B), 결과 `chr_196_b, 250`, W1 `DB_NAME()` A·59 |
+| MS: B 표의 상위 1000개 행 선택 | 주 세션에서(A 표시), B의 행 | 같음(바꾸지 않은 길) |
+| MS: 연결 끊기 → 연결 | — | L은 새 자기 세션 56(B), W1은 새 주 세션 54(A), 프로시저 실행 창 58(B) |
+| MA: 같은 순서 | 주 세션 52927이 B, W1·W2 B | 주 세션 52978 A, L 52990(B), 프로시저 실행 창 52993(B, `CALL` 결과 B), W1 A. 다음 200행·필터 B |
+| MA·ORA: 라이브러리 창 L2만 공유 세션에서 `INSERT` 뒤 머리말 B(Oracle은 Schema `CHR_196_B`)로 F5 | — | ORA: 질문 "이 창이 CHR_196_B(으)로 옮겨 가면 …". 취소 → 실행 안 함, 세션 그대로. (MA는 시험 에이전트의 Run이 창의 옛 글을 다시 실행해 이 경우를 만들지 못함) |
+| ORA: W1 `INSERT`(A), L 머리말 Schema B | 주 세션 108의 `CURRENT_SCHEMA` B, W1 B | 주 세션 111 A, L 98(`CHR_196_B`), 프로시저 실행 창 245(B), W1 A, `v$transaction` 주 세션만 |
+
+시험에서 연 트랜잭션은 모두 명시적으로 롤백했다(질문의 롤백, 남은 것은 시험 에이전트가 앱의 `IdleTransactionMonitor.commitOrRollback`으로). 커밋된 행은 처음 그대로였다
+(A 3행, B 250행). 시험 개체는 끝에 지우고 카탈로그로 확인했다(`sys.databases`·`information_schema.SCHEMATA` `chr_196%` 0개, Oracle `dba_users`·`dba_objects` `CHR_196%` 0개).
+캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\196\s\before\shots\ms-before-2-after-library.png`(탭 번호가 모두 53, DB 선택 B),
+`…\s\after\shots\ms-after-2-after-library.png`(탭 `(59)`·`(59)`·`(62)`), `ms-after-3-close-question.png`(L 닫기 질문), `ms-after-4-tabs.png`, `ms-after-5-reconnect.png`,
+`ora-after-0-leave-question.png`(떠나는 세션 질문), `ma-after-2-after-library.png`. 로그: 같은 폴더의 `*.txt.log`.
+
+**확인하지 못한 것:** MySQL 8.4(3307, MariaDB와 같은 `MySQLExecutionContext`), Invalidate/Reconnect(같은 문맥 객체를 다시 열어 묶음이 그대로, 코드 읽기),
+연결 바꾸기 뒤 새 서버의 설정을 따르는 것(코드 읽기: `release`가 `ownChosen`을 지움), 다시 시작 복원. 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-11 최초 작성: #33(현재 DB 따라가기), #44(실행 중 표시), #40(자동완성 창 닫기), #50(단축키를 도구 설명에), #57(닫기 단추 모양)
@@ -1312,3 +1405,7 @@ DDL(트리거·프로시저 다시 만들기, 같은 본문)은 서버가 바로
   프로시저 실행 창은 실행마다 루틴의 스키마를 보고(`QueryWindows.openCallScript`, `SqlEditorPanel.setRunDefaults`, PR 402의 검사), 공유 PostgreSQL 세션의 스키마가 다르면
   실행하지 않는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SWT에서 온 객체 저장 경로(옵션 없으면 전과 같은 글), SQL Server·MySQL·Oracle·Altibase·generic·PostgreSQL
   트리거 관리자의 만들기·고치기(`SQLTriggerManager`의 새 메서드를 거침), 프로시저 실행 창의 모든 실행(F5 포함).
+- 2026-11-29 `chromite/shared-window-own-session`(앱 변경 #196, 사용자 결정 "그 창만 자기 세션으로 고친다"): 서버 세션 하나가 모든 DB/스키마를 다루는 연결(SQL Server·MySQL/MariaDB·Oracle)에서
+  주 세션을 함께 쓰는 창의 실행이 다른 DB/스키마여야 하면(Query Library 머리말, 프로시저 실행 창) 그 창만 자기 세션을 열고 그때부터 쓴다. 공유 세션의 `USE`·`ALTER SESSION`이 없어짐.
+  "주 세션을 함께 쓰는 창의 자기 세션" 절과 확인 기록, "Query Library 머리말 DB"·"주 세션을 옮기던 명령" 절의 대기 표시를 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  Query Library 창의 실행(Run, Run on…, F5)과 그 질문, 프로시저 실행 창(SQL Server·MariaDB·Oracle 공유 연결), 주 세션을 함께 쓰는 창의 다시 연결.

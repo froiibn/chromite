@@ -78,7 +78,8 @@ import java.util.regex.Matcher;
  *     <li>쿼리의 기본 DB/스키마가 있으면 실행 전에 실행할 문맥에 설정한다(쿼리 창의 DB/스키마 콤보와 같은 API). 창의 자기 세션을 다른
  *     DB 인스턴스로 옮기면(PostgreSQL) 세션을 다시 열어 트랜잭션이 끝나므로, 창이 실행 전에 묻는다({@link #changesInstance}).
  *     주 세션을 함께 쓰는 PostgreSQL 창은 그 세션을 옮기지 않도록 실행 전에 그 DB의 주 세션을 고르고({@link #getDefaultObjectNames},
- *     {@code SqlEditorPanel.getRunContext}), 여기서는 이미 맞는 기본값을 바꾸지 않는다.</li>
+ *     {@code SqlEditorPanel.getRunContext}), 여기서는 이미 맞는 기본값을 바꾸지 않는다. 서버 세션 하나가 모든 DB/스키마를 다루는 연결(SQL Server·
+ *     MySQL/MariaDB·Oracle)에서 주 세션을 함께 쓰는 창은 그 세션 대신 그 DB/스키마로 연 자기 세션에서 돈다(같은 메서드). 여기서는 역시 바꿀 것이 없다.</li>
  *     <li>실행 전(EDT)의 매개변수 목록은 연결 없이 만들어야 하므로 {@link #detect}가 같은 규칙을 간단히 따르는 문자 단위 검사로 찾는다.
  *     실행할 때 파서가 찾은 이름에 값이 없으면 실행하지 않고 오류를 낸다.</li>
  *     <li>결과를 다시 읽을 때(필터, 서버 정렬, 다음 페이지, Export Data)도 같은 값을 바인딩한다({@link #createDataContainer}). 데이터 컨테이너는
@@ -107,6 +108,8 @@ import java.util.regex.Matcher;
  * - 2026-11-29 {@link #getDefaultObjectNames}: 머리말 DB/스키마를 창에 알림. 주 세션을 함께 쓰는 PostgreSQL 창에서 {@link #applyDefaults}가
  *   그 세션(연결의 기본 DB)을 옮기던 것을 창이 그 DB의 주 세션에서 실행하게 함
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
+ * - 2026-11-29 주석만: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창은 머리말 DB/스키마로 연 자기 세션에서 돎({@link #applyDefaults}
+ *   설명, docs/chromite/swing-sql-editor-session-ui.md "주 세션을 함께 쓰는 창의 자기 세션")
  */
 final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataContainer.ParameterBinder {
 
@@ -332,8 +335,9 @@ final class QueryParameterBinder implements SqlParameterBinding, SQLQueryDataCon
 
     /**
      * Makes the query's default database/schema the default of the execution context, as the database combo of a
-     * query window does ({@code DBExecUtils.setExecutionContextDefaults}). On PostgreSQL a window that shares a main
-     * context is in that database's main context and schema already ({@code SqlEditorPanel.getRunContext}): nothing changes.
+     * query window does ({@code DBExecUtils.setExecutionContextDefaults}). A window that shares a main context is in that
+     * database's main context and schema already on PostgreSQL, and elsewhere in a session of its own with them
+     * ({@code SqlEditorPanel.getRunContext}): nothing changes.
      */
     private void applyDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) throws DBException {
         if (database == null && schema == null) {
