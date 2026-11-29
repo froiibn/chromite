@@ -879,13 +879,16 @@ DB/스키마로 옮겼다(`SourceScripts.bindDefaultContext` → `DBExecUtils.se
 더해진 문장은 개체의 곳으로 갔다가 문맥의 원래 자리로 돌아오는 쌍이다(DBeaver 개체 편집기의 저장과 같은 글). 글은 어느 경우에도 개체의 곳에서 실행된다(이름이 DB/스키마를
 쓰거나 앞의 `USE`·`ALTER SESSION`). 창이 실행 뒤 있을 곳에 맞춰 두 모양을 만든다(사용자 결정 2026-11-29 "둘 다 고친다"):
 - 주 세션을 함께 쓰는 창: 끝의 문장이 공유 세션을 원래 자리(A)로 돌려 놓는다(그대로 둠). 고치기 전 글이었다면 앞의 `USE B`·`ALTER SESSION`이 공유 세션을 B에 남겼다.
+  2026-11-30에 바꿨다: 가운데 문장이 실패해 스크립트가 멈추면 돌아오는 문장이 돌지 않아 공유 세션이 B에 남았다. 지금은 이 창도 B로 연 자기 세션에서 돌고 글은
+  자기 세션 창의 모양이다(아래 "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
 - 자기 세션 창(B에서 열림): 창은 개체의 곳에 남아야 하므로 끝의 문장을 뺀다. 앞의 `USE B`·`ALTER SESSION`(개체의 곳으로 가기)은 둔다: 이미 B인 세션에서는
   아무것도 바꾸지 않고, SQL Server는 맨 앞의 `getDatabaseSwitch` `USE` 배치도 그대로다. 실행 뒤 창의 세션은 B다(SQL Server `DB_NAME()`, MariaDB `DATABASE()`,
   Oracle 창의 스키마 선택·`v$session.schemaname`으로 확인). 고친 첫 빌드(`2c887213cc`)는 끝의 문장을 넣어 창이 A로 옮겨졌다.
 - ALTER 대상 ▸ 클립보드: 어디에 붙여 실행할지 모르므로 스스로 완결된 글(가기와 돌아오기 쌍)을 그대로 둔다. 붙여 실행한 세션은 실행 뒤 주 세션의 자리(A)로 간다.
 
-어느 모양인지는 새 창이 세션을 정하는 것과 같은 판단으로 정한다(`QueryWindowContext.isSeparate`: 연결의 "쿼리 창마다 별도 연결" 설정, 기본은 단일 연결·내장 DB 빼고 자기 세션).
-UI에는 드라이버 판단이 없다: `SourceScripts.generateAlter(…, forQueryWindow)`가 자기 세션 창의 글이면 명령 옵션 `DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`를 넣고,
+어느 모양인지는 새 창이 세션을 정하는 것과 같은 판단으로 정했다(`QueryWindowContext.isSeparate`: 연결의 "쿼리 창마다 별도 연결" 설정, 기본은 단일 연결·내장 DB 빼고 자기 세션).
+2026-11-30부터는 쿼리 창의 글이면 늘 자기 세션 창의 모양이다(아래 절).
+UI에는 드라이버 판단이 없다: `SourceScripts.generateAlter(…, forQueryWindow)`가 쿼리 창의 글이면 명령 옵션 `DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`를 넣고,
 끝에 돌아가는 문장을 넣는 관리자가 그 옵션을 본다: `SQLServerObjectManager.addDatabaseSwitchAction2`(옵션을 받는 것, 프로시저 관리자가 씀), `SQLServerViewManager`,
 `SQLServerTableTriggerManager`, `MySQLTriggerManager`, `OracleUtils.addSchemaChangeActions`(옵션을 받는 것, Oracle 프로시저·패키지·테이블 트리거 관리자가 씀).
 트리거 관리자는 명령 옵션이 닿도록 `SQLTriggerManager`에 옵션을 받는 `createOrReplaceTriggerQuery`를 더했다(기본은 옵션 없는 것과 같음, 다른 드라이버의 트리거 관리자는 그대로).
@@ -971,7 +974,7 @@ PR 403의 설계와 맞음. 대가는 그런 창마다 서버 세션 하나).
 **바꾸지 않은 길:**
 - 개체에서 연 창(상위 N개, 스크립팅, SQL 생성, 새 쿼리, 수정 창 등 `MainFrame.runWhereObjectIs`): 공유 세션을 옮기지 않는다. 창은 주 세션의 DB를 보이고 그 DB에서
   돌며, 만든 글이 DB/스키마를 쓴다(위 "개체에서 연 창의 DB"). 수정(Modify) 글은 SQL Server·MariaDB 트리거·Oracle에서 개체의 곳으로 갔다가 끝에 원래 자리로 돌아오는 쌍이다
-  (PR 403의 공유 창 모양).
+  (PR 403의 공유 창 모양). 2026-11-30에 수정·새 개체 틀·Go to Source·오류로 가기·Schema Compare 창은 바꿨다(아래 "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
 - 쿼리 기록 다시 실행(`QueryHistoryDialog`·`QueryRunHistoryDialog`)은 DB를 정하지 않는다. 창의 DB 선택·"기본값으로 설정"은 사용자가 직접 하는 세션 바꾸기다.
 - 예약 실행(`QueryScheduler`)은 실행마다 자기 격리 세션이다. Agent(`AgentSql`)는 격리 세션에만 스키마를 정하고 "단일 연결"의 공유 세션에는 정하지 않는다. 데이터 내보내기
   (`DatabaseTransferProducer`)는 새 연결일 때만 기본값을 정한다.
@@ -986,6 +989,82 @@ PR 403의 설계와 맞음. 대가는 그런 창마다 서버 세션 하나).
 | `QueryParameterBinder` | 주석만 |
 
 **확인:** 아래 "확인 기록 (2026-11-29, 주 세션을 함께 쓰는 창의 자기 세션)".
+
+## 개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창 (2026-11-30, 앱 변경 #197)
+
+**보고(#196 작업 중 코드 읽기, 중간 확신):** 주 세션을 함께 쓰는 창("쿼리 창마다 별도 연결" 안 함)의 수정(Modify) 글은 SQL Server·MariaDB/MySQL 트리거·Oracle에서
+"개체의 DB/스키마로 가기 … 원래 자리로 돌아오기" 쌍이다(PR 403의 공유 창 모양). 가운데 문장이 실패해 스크립트가 멈추면 끝의 `USE <기본>`·`ALTER SESSION SET
+CURRENT_SCHEMA=<기본>`이 돌지 않아 공유 세션이 개체의 곳에 남고, 그 세션을 쓰는 창이 모두 따라간다.
+
+**고치기 전 사실(`origin/command` `a1ad12f6f8` 빌드, 시험 VM SQL Server 2022·MariaDB 11.8·Oracle 26ai(1521), 연결 수동 커밋, "쿼리 창마다 별도 연결" 안 함,
+기본 DB/스키마 `chr_197_a`(A), 개체는 `chr_197_b`(B)).** W1이 A의 표에 `INSERT`(커밋 안 함)한 뒤 탐색기에서 B 개체의 수정 창을 열고, 글의 가운데 문장을 틀리게 고쳐
+(사용자의 편집과 같음) F5, 그다음 W1의 `DB_NAME()`/`DATABASE()`/현재 스키마:
+
+| DB | 수정 창 글(고치기 전) | 실패한 문장 | 실행 뒤 W1·공유 세션 |
+|---|---|---|---|
+| SQL Server(프로시저) | `USE chr_197_b` / `USE chr_197_b` / `ALTER PROCEDURE …` / `USE chr_197_a`(배치마다 `GO`) | `ALTER PROCEDUR …`(오류 343) | **W1 `DB_NAME()` B**, 같은 세션 55, `dm_exec_sessions` 55 B·`open_transaction_count` 1 |
+| MariaDB(트리거) | `DROP TRIGGER IF EXISTS b.t;` / `USE b;` / `DELIMITER $$` `CREATE … TRIGGER …$$` `DELIMITER ;` / `USE a;` | `CREAT …`(오류 1064) | **W1 `DATABASE()` B**. 앞의 `DROP TRIGGER`(DDL)가 서버의 암묵 커밋으로 **W1의 `INSERT`를 커밋**(A 커밋된 행 1 → 2) |
+| Oracle(프로시저) | `ALTER SESSION SET CURRENT_SCHEMA=CHR_197_B;` / `CREATE OR REPLACE PROCEDURE …;` / `ALTER SESSION SET CURRENT_SCHEMA=CHR_197_A;` | `CREATE OR REPLACE PROCEDUR …`(ORA-00922) | **W1 현재 스키마 `CHR_197_B`**, `v$session` 같은 세션 B·`tx open` |
+
+- 오류 처리 설정 "무시하고 계속"(`script.error.handling` = `IGNORE`, SQL Server에서 확인): 실패한 문장 뒤 끝의 `USE chr_197_a`가 돌아 W1이 A로 돌아왔다. 기본 "멈춤"에서만 남는다.
+  실행 취소도 멈춤과 같다(코드 읽기).
+- 같은 원인의 다른 길: SQL Server 새 뷰 틀(`USE chr_197_b` / `CREATE VIEW dbo.NewView …`)을 공유 창에서 실행하면 **성공해도** W1이 B에 남았다(틀에는 돌아오는 문장이 없다).
+  그 `CREATE VIEW`는 W1의 열린 트랜잭션 안에서 돌았다(SQL Server DDL은 트랜잭션에 들어감, W1을 롤백하자 뷰도 없어짐).
+- 공유 창에서 개체의 글을 실행하면 그 문장이 W1의 트랜잭션에 섞인다(SQL Server: 그 트랜잭션에 들어감, MariaDB·Oracle: DDL이 W1의 트랜잭션을 커밋). 위 표의 MariaDB 줄.
+
+**근본 원인:** 글이 개체의 곳으로 세션을 옮기는 창(`QueryWindows.openSourceScript`: 수정·Go to Source·오류로 가기·새 개체 틀, `SchemaComparePanel`의 스크립트 창)도 다른 개체 창과
+같이 `MainFrame.runWhereObjectIs`로 열렸다(`MainFrame.java` 옛 1416–1419행, Schema Compare는 `SchemaComparePanel.java` 옛 719행의 `openScript`). 이 길은 공유 창에 이름을
+적용하지 않으므로 실행 문맥은 공유 주 문맥 그대로다(`SqlEditorPanel.getRunContext`는 바인딩·`runDefaults`가 없으면 문맥을 그대로 돌려줌, 옛 2178–2180행). 그래서 글의
+`USE`·`ALTER SESSION`이 공유 세션에 간다. PR 403은 그것을 글 끝의 돌아오기 문장으로 덮었고(`SourceScripts.generateAlter`가 `QueryWindowContext.isSeparate`일 때만
+`OPTION_SKIP_DEFAULTS_RESTORE`, 옛 264–267행), 그 문장은 앞 문장이 실패하면 돌지 않는다. 쌍은 원자적이지 않다.
+
+**고친 것(PR 404와 같은 길, 사용자 결정 2026-11-29 "그 창만 자기 세션으로 고친다"):**
+- 글이 개체의 곳으로 옮겨 가는 창은 그 곳을 실행 기준으로 가진다(`SqlEditorPanel.setScriptPlace`, `MainFrame.runWhereScriptGoes` = `setRestoredDefaults` + `setScriptPlace`).
+  실행마다 `getRunContext`가 본다: 바인딩의 DB/스키마(Query Library)·`runDefaults`(프로시저 실행)가 없으면 이 곳을 쓴다. 서버 세션 하나가 모든 DB/스키마를 다루는
+  연결(SQL Server·MySQL/MariaDB·Oracle 등, 문맥의 인스턴스가 데이터베이스가 아님)에서 공유 창의 DB/스키마가 이 곳과 다르면 그 창만 자기 세션을 열어 그때부터 쓴다
+  (`QueryWindowContext.openOwn`, PR 404와 같음). 같으면 공유 세션에서 그대로 돈다(글에 돌아오기 문장도 없음).
+- 쓰는 창: `openSourceScript`(수정, Go to Source, 오류로 가기, 새 뷰·프로시저·함수, "새 &lt;종류&gt;" 틀)와 새 `QueryWindows.openPlacedScript`(Schema Compare 스크립트).
+- 쿼리 창의 수정 글은 늘 돌아오기 문장을 뺀다(`SourceScripts.generateAlter(…, true)` → `OPTION_SKIP_DEFAULTS_RESTORE`). 창의 실행이 늘 개체의 곳에서 돌기 때문이다.
+  ALTER 대상 ▸ 클립보드 글은 그대로 쌍이다(붙일 곳을 모름).
+- PostgreSQL: 바꾸지 않았다. 글에 세션을 옮기는 문장이 없다(DB는 바꿀 수 없고 이름이 스키마를 씀: `CREATE OR REPLACE FUNCTION chr_197_s.chr_197_f() …`).
+  공유 창은 전처럼 개체의 DB의 주 세션을 함께 쓴다(`shareInstance`). `runDefaults`의 스키마 검사(프로시저 실행)는 이 곳에는 하지 않는다: 하면 다른 스키마 함수의
+  수정 창이 "먼저 창의 스키마 목록에서 …을(를) 고르십시오."로 멈춘다.
+- 세션을 옮기거나 끝내는 질문, 커밋·롤백은 더하지 않았다. 떠나는 공유 세션은 아무것도 받지 않고 그 트랜잭션은 W1에 그대로 보인다. 수정 창은 새 창이라 떠나는
+  트랜잭션이 자기 것이 아니다(PR 404의 프로시저 실행 창과 같음).
+
+**보이는 것:** 공유 창이 개체의 곳과 다른 곳에 있으면 수정·틀·Schema Compare 창은 첫 실행에서 자기 세션을 연다: 탭의 세션 번호가 그 세션의 것이 되고(예: `SQLQuery2.sql - MS (55)`,
+W1은 `(53)`), DB 선택·상태 줄은 그 세션(B)을 보이고, 닫을 때 그 세션의 열린 트랜잭션을 묻는다. 실행하기 전에는 주 세션의 곳(A)을 보인다(PR 404의 Query Library 창과 같음).
+새 화면 요소·설정·글은 없다.
+
+**스크립트 글(같은 개체, 주 세션 A, 개체 B):**
+
+| 드라이버·개체 | 고치기 전: 주 세션을 함께 쓰는 창 | 고친 뒤: 주 세션을 함께 쓰는 창 | 자기 세션 창, ALTER 대상 ▸ 클립보드 |
+|---|---|---|---|
+| SQL Server 프로시저 | `USE chr_197_b` / `USE chr_197_b` / `ALTER PROCEDURE …` / `USE chr_197_a` | `USE chr_197_b` / `USE chr_197_b` / `ALTER PROCEDURE …` | 바뀌지 않음(자기 세션 창은 끝 문장 없음, 클립보드는 쌍) |
+| SQL Server A의 프로시저(공유 세션의 DB) | `USE chr_197_a` / `ALTER PROCEDURE …` | 같음(공유 세션에서 돎) | 같음 |
+| SQL Server 새 뷰 틀 | `USE chr_197_b` / `CREATE VIEW dbo.NewView …` | 같음(창의 실행이 B의 자기 세션) | 같음 |
+| MariaDB 트리거 | `DROP TRIGGER IF EXISTS …;` / `USE chr_197_b;` / 트리거 / `USE chr_197_a;` | 끝의 `USE chr_197_a;` 없음 | 바뀌지 않음 |
+| Oracle 프로시저 | `ALTER SESSION SET CURRENT_SCHEMA=CHR_197_B;` / `CREATE OR REPLACE …;` / `ALTER SESSION SET CURRENT_SCHEMA=CHR_197_A;` | 끝의 `ALTER SESSION …=CHR_197_A` 없음 | 바뀌지 않음 |
+| PostgreSQL 함수(다른 DB, 같은 DB의 다른 스키마) | `CREATE OR REPLACE FUNCTION 스키마.이름() …` | 같음 | 같음 |
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `SqlEditorPanel` | `scriptPlace`, `setScriptPlace`, `getRunContext`가 바인딩·`runDefaults` 다음으로 그 곳을 봄(PostgreSQL은 그대로) |
+| `MainFrame` | `runWhereScriptGoes`, `openSourceScript`가 그것을 씀, `openPlacedScript`(새) |
+| `ObjectExplorerPanel.QueryWindows` | `openPlacedScript`(새), `openSourceScript` 설명 |
+| `SchemaComparePanel` | 스크립트 창을 `openPlacedScript`로 엶 |
+| `SourceScripts` | `generateAlter`: 쿼리 창의 글이면 늘 `OPTION_SKIP_DEFAULTS_RESTORE`(`QueryWindowContext.isSeparate` 판단을 지움) |
+
+**바꾸지 않은 길(같은 부류, 범위 밖):**
+- 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창, SQL 생성 ▸ DDL(SQL Server는 `SourceScripts.inObjectDatabase`의 `USE <db>` 배치로 시작): 공유 창에서 실행하면 그 `USE`가 공유 세션을
+  옮긴다(돌아오는 문장 없음). 위 "주 세션을 함께 쓰는 창: 개체의 DB의 주 세션"에서 "사용자가 실행한 글"로 두었던 것이라 이번에 바꾸지 않았다. 같은 `openPlacedScript`로 고칠 수 있다.
+- Schema Compare 글 안의 쌍: SQL Server 프로시저·동의어를 지우는 문장은 관리자가 `USE <대상>` … `USE <주 세션의 DB>` 쌍으로 만든다(`SQLServerProcedureManager.addObjectDeleteActions`,
+  `SQLServerSynonymManager`, 옵션을 보지 않음). 지우기가 만들기보다 앞이라, 글 가운데의 `USE <주 세션의 DB>` 뒤 만들기 문장(`CREATE PROCEDURE dbo.…` 등 DB를 쓰지 않는 정의)이
+  주 세션의 DB에서 돌 수 있다(자기 세션 창에서도, 코드 읽기만). 고치려면 `SchemaScriptGenerator`가 옵션을 넘기고 SQL Server 지우기 관리자가 그것을 봐야 한다(번들 둘 더).
+
+**확인:** 아래 "확인 기록 (2026-11-30, 개체의 곳으로 옮겨 가는 글)".
 
 ## upstream 대비 변경점
 
@@ -1329,6 +1408,37 @@ Object Explorer 메뉴 항목, F5, OS 입력 없음). 고치기 전 `752446b056`
 **확인하지 못한 것:** MySQL 8.4(3307, MariaDB와 같은 `MySQLExecutionContext`), Invalidate/Reconnect(같은 문맥 객체를 다시 열어 묶음이 그대로, 코드 읽기),
 연결 바꾸기 뒤 새 서버의 설정을 따르는 것(코드 읽기: `release`가 `ownChosen`을 지움), 다시 시작 복원. 회귀 테스트는 실행하지 않았다.
 
+### 확인 기록 (2026-11-30, 개체의 곳으로 옮겨 가는 글)
+
+Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(Object Explorer 메뉴 항목 "수정"·"새 뷰"를 그대로 누름,
+창의 글을 고친 뒤 F5와 같은 `SqlEditorPanel.execute`, OS 입력 없음). 고치기 전 `a1ad12f6f8` 빌드, 고친 빌드는 이 브랜치. 연결 MS·MA·ORA·PGS 모두 수동 커밋,
+"쿼리 창마다 별도 연결" 안 함, PGS는 "모든 데이터베이스 표시". 서버 쪽은 따로 연 관리 세션에서 읽었다(`sys.dm_exec_sessions`, `PROCESSLIST`+`INNODB_TRX`, `v$session`+`v$transaction`).
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MS: W1 `INSERT`(A), B 프로시저 수정 글의 `ALTER`를 틀리게 고쳐 F5 | 오류 343, 스크립트 멈춤. 수정 창·W1 모두 세션 55, W1 `DB_NAME()` **B**, 서버 55 B·열린 트랜잭션 1 | 오류 343. 수정 창은 새 세션 55(B), W1은 세션 53 **A**, W1의 트랜잭션 그대로(`txOpen=true`) |
+| MS: 같은 창에서 글을 바로잡아 F5 | — | 같은 세션 55에서 성공, 창 `DB_NAME()` B, W1 A |
+| MS: 오류 처리 "무시하고 계속" | 끝의 `USE chr_197_a`가 돌아 W1 A | (고친 글에는 끝 문장이 없고 공유 세션은 아무것도 받지 않음, 시험하지 않음) |
+| MS: A의 프로시저 수정(공유 세션의 DB) | — | 글 `USE chr_197_a` / `ALTER …`, 공유 세션 53에서 돎, 새 세션 없음 |
+| MS: B의 새 뷰 틀 실행(성공) | W1 **B**에 남음, `CREATE VIEW`가 W1의 트랜잭션 안 | 틀 창은 새 세션 63(B, 그 세션의 트랜잭션), W1 A |
+| MA: W1 `INSERT`(A), B 트리거 수정 글의 `CREATE`를 틀리게 고쳐 F5(DROP 확인에 실행) | 오류 1064. W1 `DATABASE()` **B**, `DROP TRIGGER`가 **W1의 INSERT를 커밋**(A 1 → 2행) | 오류 1064. 수정 창 새 세션 54510(B), W1 54476 A, `INNODB_TRX` 54476 `RUNNING`·1행(커밋 안 됨) |
+| ORA: W1 `INSERT`(A), B 프로시저 수정 글의 `CREATE OR REPLACE PROCEDURE`를 틀리게 고쳐 F5 | ORA-00922. W1 현재 스키마 **CHR_197_B**, 같은 세션 72·`tx open` | ORA-00922. 수정 창 새 세션 83(`CHR_197_B`), W1 240 `CHR_197_A`·`tx open` |
+| PGS: A의 `chr_197_s.chr_197_f()`, B의 `public.chr_197_f()` 수정 F5 | (바뀐 것 없음) | 둘 다 실행됨(스키마 검사로 멈추지 않음). A의 것은 A 주 세션, B의 것은 B 주 세션(`Main <chr_197_b>`), 새 세션 없음 |
+| ALTER 대상 ▸ 클립보드 글(MS·ORA, `generateAlter(…, false)`, 시스템 클립보드는 쓰지 않음) | 쌍 | 같음(끝 `USE chr_197_a`·`ALTER SESSION …=CHR_197_A`) |
+
+SQL Server는 수동 커밋에서 `ALTER PROCEDURE`·`CREATE VIEW`가 실행한 세션의 트랜잭션에 들어가, 그 세션의 트랜잭션이 끝나기까지 실행 뒤 새로 고침(메타데이터 세션)이 기다린다
+(고치기 전에도 같음: 공유 창이면 W1의 트랜잭션, 지금은 그 창의 세션). 시험에서는 그 트랜잭션을 롤백해 풀었다.
+시험에서 연 트랜잭션은 모두 앱의 `IdleTransactionMonitor.commitOrRollback`으로 명시적으로 롤백했다. 고치기 전 MariaDB에서 커밋된 행(위 표)은 시험 개체에서 지우고 트리거를 다시 만들었다.
+시험 개체는 끝에 지우고 카탈로그로 확인했다(`sys.databases`·`information_schema.SCHEMATA`·`pg_database` `chr_197%` 0개, Oracle `dba_users`·`dba_objects` `CHR_197%` 0개).
+글: `D:\Tools\_scratch\197\s\before\*.sql`, `…\s\after\*.sql`. 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
+`…\s\before\shots\ms-before-1-after-failed-modify.png`(수정 창·W1 모두 B), `ms-before-2-w1.png`, `ma-before-*.png`, `ora-before-*.png`,
+`…\s\after\shots\ms-after-1-after-failed-modify.png`(수정 창 탭 `(55)` B, W1 탭 `(53)`), `ms-after-2-w1.png`(W1 A·열린 트랜잭션), `ms-after-3-tabs.png`, `ma-after-1-*.png`, `ora-after-*.png`.
+로그: 같은 폴더의 `*.txt.log`.
+
+**확인하지 못한 것:** Schema Compare 스크립트 창(화면에서 비교를 돌리지 않음, 코드 읽기와 빌드만), Go to Source·오류로 가기(Oracle 패키지, 같은 `openSourceScript` 길),
+MySQL 8.4(MariaDB와 같은 `MySQLExecutionContext`), "단일 연결" 연결(PR 404와 같이 자기 세션을 연다, 코드 읽기), 연결 끊기·다시 연결 뒤의 수정 창(PR 404의 `ownChosen`).
+회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-11 최초 작성: #33(현재 DB 따라가기), #44(실행 중 표시), #40(자동완성 창 닫기), #50(단축키를 도구 설명에), #57(닫기 단추 모양)
@@ -1409,3 +1519,7 @@ Object Explorer 메뉴 항목, F5, OS 입력 없음). 고치기 전 `752446b056`
   주 세션을 함께 쓰는 창의 실행이 다른 DB/스키마여야 하면(Query Library 머리말, 프로시저 실행 창) 그 창만 자기 세션을 열고 그때부터 쓴다. 공유 세션의 `USE`·`ALTER SESSION`이 없어짐.
   "주 세션을 함께 쓰는 창의 자기 세션" 절과 확인 기록, "Query Library 머리말 DB"·"주 세션을 옮기던 명령" 절의 대기 표시를 고침. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   Query Library 창의 실행(Run, Run on…, F5)과 그 질문, 프로시저 실행 창(SQL Server·MariaDB·Oracle 공유 연결), 주 세션을 함께 쓰는 창의 다시 연결.
+- 2026-11-30 `chromite/shared-modify-own-session`(앱 변경 #197): 글이 개체의 곳으로 옮겨 가는 창(수정·Go to Source·오류로 가기·새 개체 틀·Schema Compare)은 그 곳을
+  실행 기준으로 가지고(`SqlEditorPanel.setScriptPlace`), 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서 돈다. 쿼리 창의 수정 글은 늘 돌아오기
+  문장을 뺀다. 전에는 가운데 문장이 실패하면 공유 세션이 개체의 곳에 남았다. "개체의 곳으로 옮겨 가는 글" 절과 확인 기록, PR 403·#196 절에 표시. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 수정·새 개체 틀·Go to Source·오류로 가기·Schema Compare 창의 실행과 세션 번호·닫기 질문(주 세션을 함께 쓰는 연결), 그 창들의 실행 뒤 새로 고침.
