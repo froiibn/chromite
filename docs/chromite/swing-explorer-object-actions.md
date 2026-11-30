@@ -12,6 +12,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
 - **SQL 생성**(메뉴 "SQL 생성" ▸ SELECT, INSERT, UPDATE, DELETE, MERGE, SIMPLE JOIN, INNER JOIN, CALL, DDL, PostgreSQL INSERT ON CONFLICT·UPDATE FROM·DELETE USING 등):
   결과는 새 쿼리 창에 연다(실행하지 않음). SQL Server에서 객체 하나의 DDL은 DDL 보기·Script as ▸ CREATE 대상과 같이 `USE <db>` / `GO` 배치로 시작하고
   `GO`로 끝난다: 어느 DB의 창에 붙여 실행해도 객체의 DB에서 실행된다([swing-query-commands.md](swing-query-commands.md) "저장 루틴 DDL 글을 그대로 실행").
+  그 글을 연 새 쿼리 창도 객체의 DB에서 돈다: 주 세션을 함께 쓰는 창은 그 `USE`로 공유 세션을 옮기지 않고 그곳으로 연 자기 세션에서 돈다(2026-12-01, 앱 변경 #199,
+  [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창"). 객체 여럿의 DDL은 `USE`가 없어 전과 같다.
 
 ## 화면
 
@@ -491,3 +493,6 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 2026-11-28 새 쿼리·상위 1000개 행 선택·스크립팅 ▸ 새 쿼리 편집기 창·SQL 생성·삭제와 이름 바꾸기의 "쿼리 창에서 열기"가 연 창이 개체의 DB/스키마에서 돎
   (`chromite/postgres-open-in-object-database`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체에서 연 창의 DB"). 전에는 연결의 기본 DB에서 열려
   PostgreSQL에서 다른 데이터베이스 표의 SELECT가 기본 DB의 같은 이름 표를 읽었다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-01 SQL 생성 ▸ DDL(SQL Server 객체 하나)·스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창이 연 창이 객체의 DB에서 돎(`QueryWindows.openPlacedScript`,
+  `chromite/scripting-create-own-session`, 앱 변경 #199, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
+  전에는 주 세션을 함께 쓰는 창에서 글의 `USE`가 공유 세션을 옮겼다. 회귀 테스트는 실행하지 않았다.

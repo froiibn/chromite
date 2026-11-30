@@ -548,6 +548,9 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - **나누기를 고친 이유(`DELIMITER`를 글에 넣지 않은 이유):** 글에 `DELIMITER`를 넣으면 앱이 만든 글만 실행되고, 사용자가 직접 쓰거나 다른 곳에서 붙인 루틴은 여전히
   잘린다. 방언이 본문을 알아보면 둘 다 된다. `DELIMITER`를 쓴 스크립트는 전과 같다(구분자가 `$$`면 본문의 `;`는 처음부터 구분자가 아님).
 - **창의 DB는 숨겨 바꾸지 않는다:** CREATE 대상 창은 전처럼 기본 DB에 열린다. 글의 `USE`를 실행하면 창의 세션이 그 DB로 가고 상태 줄이 그 DB를 보인다.
+  2026-12-01(앱 변경 #199): CREATE 대상·SQL 생성 ▸ DDL(객체 하나) 창은 객체의 DB를 실행 기준으로 가진다(`QueryWindows.openPlacedScript`). 주 세션을 함께 쓰는 창에서
+  그 `USE`가 공유 세션을 옮겨 그 세션을 쓰는 창이 모두 따라갔기 때문이다. 그런 창은 그 DB로 연 자기 세션에서 돌고, 글의 `USE`는 그대로 둔다
+  ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
 - **남은 것:** Ctrl+Enter(현재 문장)는 커서 줄 앞의 구분자 줄부터 문장을 찾으므로(`extractQueryAtPos`, upstream) 본문 가운데에 커서를 두면 본문 조각을 실행한다.
   Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 저장 프로그램이 아니라 전처럼 나뉜다.
   Generate SQL DDL에서 SQL Server 루틴 여러 개를 고르면 문장 사이에 `GO`가 없다(생성기 `SQLGeneratorDDL`, 이 변경 전과 같음).
@@ -680,3 +683,5 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   있는 기능: Oracle·YashanDB·OceanBase(Oracle 모드)의 익명 블록·트리거·루틴·패키지 본문 나누기(쿼리 창 F5·Ctrl+Enter, 스크립트 실행, Agent 실행 도구)
 - 2026-11-25 "Oracle 스크립트 나누기 3"의 1, Altibase: 패키지 본문의 `AS|IS`가 선언부 머리를 엶(`AltibaseSQLDialect`)(`chromite/oracle-script-split-blocks`).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지 본문 나누기
+- 2026-12-01 "저장 루틴 DDL 글을 그대로 실행"의 "창의 DB는 숨겨 바꾸지 않는다"에 CREATE 대상·SQL 생성 ▸ DDL 창의 실행 기준을 더함(`chromite/scripting-create-own-session`,
+  앱 변경 #199). 회귀 테스트는 실행하지 않았다.

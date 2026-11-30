@@ -377,6 +377,8 @@ import java.util.function.Supplier;
  *   ({@link #runWhereScriptGoes}, {@link SqlEditorPanel#setScriptPlace}): 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서
  *   돈다. 전에는 글의 {@code USE}·{@code ALTER SESSION}이 함께 쓰는 세션을 옮겼다(앱 변경 #197,
  *   docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 {@link #runWhereScriptGoes} 설명: SQL Server 개체의 CREATE 글(CREATE 대상, SQL 생성 ▸ DDL)도 {@link #openPlacedScript}로 열림
+ *   (주석만, 앱 변경 #199, 같은 문서 같은 절)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1425,7 +1427,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     /**
      * A window whose script moves its session to the object's database/schema (an object's ALTER script, a new object's
-     * template, Schema Compare's script: SQL Server and MySQL {@code USE}, Oracle {@code ALTER SESSION SET CURRENT_SCHEMA})
+     * template, Schema Compare's script, a SQL Server object's CREATE text: SQL Server and MySQL {@code USE}, Oracle
+     * {@code ALTER SESSION SET CURRENT_SCHEMA})
      * opens there as {@link #runWhereObjectIs}, and every run of it happens there ({@link SqlEditorPanel#setScriptPlace}):
      * a window that shares the connection's main session runs in a session of its own there instead of moving that session
      * with the script, which a failed statement would leave there before the script's switch back.

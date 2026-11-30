@@ -406,6 +406,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   실행 기준으로 가진다. 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서 돈다(PostgreSQL은 그대로).
  *   전에는 글의 {@code USE}·{@code ALTER SESSION}이 함께 쓰는 세션을 옮기고, 가운데 문장이 실패하면 돌아오는 문장이 돌지 않아 그 세션이 개체의 곳에 남았다
  *   (앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 {@link #scriptPlace} 설명: SQL Server 개체의 CREATE 글 창(CREATE 대상, SQL 생성 ▸ DDL)도 그 곳을 가진다(주석만, 앱 변경 #199, 같은 문서 같은 절)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -626,8 +627,8 @@ final class SqlEditorPanel extends JPanel {
     private volatile DefaultObjectNames runDefaults;
     /**
      * The database/schema the window's script moves its session to ({@link #setScriptPlace}: a Modify, Go to Source, New
-     * template or Schema Compare window), checked by every run that has no other database/schema ({@link #getRunContext});
-     * null for other windows.
+     * template, Schema Compare or SQL Server CREATE text window), checked by every run that has no other database/schema
+     * ({@link #getRunContext}); null for other windows.
      */
     @Nullable
     private volatile DefaultObjectNames scriptPlace;

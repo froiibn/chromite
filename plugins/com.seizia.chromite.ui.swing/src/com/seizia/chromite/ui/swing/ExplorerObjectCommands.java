@@ -142,6 +142,9 @@ import java.util.function.Supplier;
  * - 2026-11-28 Generate SQL과 {@link #runChange}의 "쿼리 창에서 열기"가 개체를 창에 넘김: 창이 개체의 DB/스키마에서 돈다. 전에는 연결의 기본 DB에서
  *   열려, PostgreSQL에서 다른 데이터베이스 개체의 DROP·DML이 기본 DB의 같은 이름 개체에 닿을 수 있었다
  *   (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-01 Generate SQL ▸ DDL(SQL Server 객체 하나, 글이 {@code USE}로 시작)의 창을 {@code openPlacedScript}로 엶: 창이 그 객체의 DB에서 돈다.
+ *   전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md
+ *   "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class ExplorerObjectCommands {
 
@@ -530,7 +533,7 @@ final class ExplorerObjectCommands {
         @NotNull List<DBSObject> objects,
         @NotNull DBPDataSourceContainer container
     ) {
-        String script;
+        ObjectScripts.GeneratedScript script;
         try {
             script = ProgressDialog.runTask(NavigatorMessages.navigator_generate_sql + " - " + generator.getLabel(), //$NON-NLS-1$
                 monitor -> ObjectScripts.generate(monitor, generator, objects));
@@ -540,8 +543,13 @@ final class ExplorerObjectCommands {
             DBWorkbench.getPlatformUI().showError(NavigatorMessages.navigator_generate_sql, ObjectScripts.errorMessage(e, NavigatorMessages.navigator_generate_sql_error), e);
             return;
         }
-        // Several objects of one connection: the window runs where the first one is (a script can run in one database only)
-        queryWindows.openScript(container, objects.getFirst(), script, 0, false);
+        if (script.place() != null) {
+            // The script moves its session to the object's database (SQL Server USE): every run of the window happens there
+            queryWindows.openPlacedScript(container, script.place(), script.text());
+        } else {
+            // Several objects of one connection: the window runs where the first one is (a script can run in one database only)
+            queryWindows.openScript(container, objects.getFirst(), script.text(), 0, false);
+        }
     }
 
     //////////////////////////////////////////////////////////

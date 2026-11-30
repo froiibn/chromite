@@ -591,7 +591,8 @@ PostgreSQL(데이터베이스마다 세션이 따로)에서는 새 창이 개체
 | MariaDB 11.8 · MySQL 8.4 | 같은 주 세션, `DATABASE()` A | `20`, `21`(글이 `` …_b.… ``) | 그대로(`INNODB_TRX` `RUNNING`) |
 
 SQL Server·MariaDB·MySQL 공유 창에는 `USE`가 가지 않고, 상위 N개·SELECT 글이 DB를 쓰므로 결과가 맞다. 바꾸지 않았다. "SQL 생성 ▸ DDL" 글은 SQL Server가
-`USE …_b` / `GO`로 시작하고(실행하면 그 글이 공유 세션을 옮긴다: 사용자가 실행한 글), MariaDB·MySQL은 `` CREATE TABLE `…_t` ``로 DB가 없다(공유 창에서 실행하면 A에
+`USE …_b` / `GO`로 시작하고(실행하면 그 글이 공유 세션을 옮긴다: 사용자가 실행한 글. 2026-12-01에 그 창이 B로 연 자기 세션에서 돌게 고침, 아래 "개체의 곳으로 옮겨 가는 글:
+주 세션을 함께 쓰는 창"의 "CREATE 대상·SQL 생성 ▸ DDL 창"), MariaDB·MySQL은 `` CREATE TABLE `…_t` ``로 DB가 없다(공유 창에서 실행하면 A에
 만든다, 범위 밖으로 보고).
 
 **원인:** 공유 창의 문맥은 늘 연결의 기본 인스턴스의 주 문맥이었다(`QueryWindowContext.open`·`get`의 `DBUtils.getDefaultContext(dataSource.getDefaultInstance(), false)`).
@@ -975,6 +976,7 @@ PR 403의 설계와 맞음. 대가는 그런 창마다 서버 세션 하나).
 - 개체에서 연 창(상위 N개, 스크립팅, SQL 생성, 새 쿼리, 수정 창 등 `MainFrame.runWhereObjectIs`): 공유 세션을 옮기지 않는다. 창은 주 세션의 DB를 보이고 그 DB에서
   돌며, 만든 글이 DB/스키마를 쓴다(위 "개체에서 연 창의 DB"). 수정(Modify) 글은 SQL Server·MariaDB 트리거·Oracle에서 개체의 곳으로 갔다가 끝에 원래 자리로 돌아오는 쌍이다
   (PR 403의 공유 창 모양). 2026-11-30에 수정·새 개체 틀·Go to Source·오류로 가기·Schema Compare 창은 바꿨다(아래 "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
+  2026-12-01에 SQL Server 스크립팅 ▸ CREATE 대상·SQL 생성 ▸ DDL 창도 바꿨다(같은 절 "CREATE 대상·SQL 생성 ▸ DDL 창").
 - 쿼리 기록 다시 실행(`QueryHistoryDialog`·`QueryRunHistoryDialog`)은 DB를 정하지 않는다. 창의 DB 선택·"기본값으로 설정"은 사용자가 직접 하는 세션 바꾸기다.
 - 예약 실행(`QueryScheduler`)은 실행마다 자기 격리 세션이다. Agent(`AgentSql`)는 격리 세션에만 스키마를 정하고 "단일 연결"의 공유 세션에는 정하지 않는다. 데이터 내보내기
   (`DatabaseTransferProducer`)는 새 연결일 때만 기본값을 정한다.
@@ -1059,12 +1061,79 @@ W1은 `(53)`), DB 선택·상태 줄은 그 세션(B)을 보이고, 닫을 때 �
 
 **바꾸지 않은 길(같은 부류, 범위 밖):**
 - 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창, SQL 생성 ▸ DDL(SQL Server는 `SourceScripts.inObjectDatabase`의 `USE <db>` 배치로 시작): 공유 창에서 실행하면 그 `USE`가 공유 세션을
-  옮긴다(돌아오는 문장 없음). 위 "주 세션을 함께 쓰는 창: 개체의 DB의 주 세션"에서 "사용자가 실행한 글"로 두었던 것이라 이번에 바꾸지 않았다. 같은 `openPlacedScript`로 고칠 수 있다.
+  옮긴다(돌아오는 문장 없음). 위 "주 세션을 함께 쓰는 창: 개체의 DB의 주 세션"에서 "사용자가 실행한 글"로 두었던 것이라 이번에 바꾸지 않았다. 2026-12-01에 고쳤다(아래 "CREATE 대상·SQL 생성 ▸ DDL 창").
 - Schema Compare 글 안의 쌍: SQL Server 프로시저·동의어를 지우는 문장은 관리자가 `USE <대상>` … `USE <주 세션의 DB>` 쌍으로 만든다(`SQLServerProcedureManager.addObjectDeleteActions`,
   `SQLServerSynonymManager`, 옵션을 보지 않음). 지우기가 만들기보다 앞이라, 글 가운데의 `USE <주 세션의 DB>` 뒤 만들기 문장(`CREATE PROCEDURE dbo.…` 등 DB를 쓰지 않는 정의)이
   주 세션의 DB에서 돌 수 있다(자기 세션 창에서도, 코드 읽기만). 고치려면 `SchemaScriptGenerator`가 옵션을 넘기고 SQL Server 지우기 관리자가 그것을 봐야 한다(번들 둘 더).
+  2026-12-01(#199)에 다시 봄: 아래 "CREATE 대상·SQL 생성 ▸ DDL 창"의 "바꾸지 않은 길".
 
-**확인:** 아래 "확인 기록 (2026-11-30, 개체의 곳으로 옮겨 가는 글)".
+### CREATE 대상·SQL 생성 ▸ DDL 창 (2026-12-01, 앱 변경 #199)
+
+**사용자 결정(2026-12-01, "SQL Server 스크립팅 ▸ CREATE도 그 창만 자기 세션을 쓰게 고칠까요, 아니면 지금대로 둘까요?"에):** "자기 세션을 쓰게 한다".
+규칙은 위와 같다(2026-11-28 "기존 세션은 건들지 않게 한다").
+
+**고치기 전 사실(`origin/command` `1fe670c433` 빌드, 시험 VM SQL Server 2022, 연결 수동 커밋, "쿼리 창마다 별도 연결" 안 함, 기본 DB `chr_199_a`(A),
+B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이 A의 표에 `INSERT`(커밋 안 함)한 뒤 탐색기에서 B 개체의 창을 열어 F5, 그다음 W1의 `DB_NAME()`:
+
+| 길 | 창의 글 | 실행 뒤 |
+|---|---|---|
+| 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창(B의 뷰) | `USE chr_199_b` / `GO` / `-- dbo.chr_199_v 소스` / `ALTER VIEW dbo.chr_199_v AS …;` / `GO` (뷰의 정의 글은 모델이 `ALTER VIEW`로 줌) | 성공. 두 창 모두 탭 `(63)`, **W1 `DB_NAME()` B**, 서버 63 B·`open_transaction_count` 1. `ALTER VIEW`가 **W1의 트랜잭션 안에서** 돌아 63이 B의 Sch-M·X 잠금을 쥐었고, 다음 탐색기 명령(B의 프로시저 목록 읽기, 메타데이터 세션 64)이 63을 기다리며 멈췄다(`LCK_M_S`). W1을 롤백해 풀었다 |
+| SQL 생성 ▸ DDL(B의 프로시저, W1을 DB 선택으로 A로 되돌린 뒤) | `USE chr_199_b` / `GO` / `CREATE PROCEDURE dbo.chr_199_p …;` / `GO` | 2714(이미 있음). **W1 `DB_NAME()` B**, 같은 세션 63 |
+| SQL 생성 ▸ DDL(뷰와 프로시저 둘) | `ALTER VIEW …;` / `CREATE PROCEDURE …;`(`USE` 없음, 사이에 `GO` 없음) | 실행하지 않음(세션을 옮기는 문장 없음) |
+| 삭제 ▸ 미리 보기 ▸ 쿼리 창에서 열기(B의 프로시저) | `USE chr_199_b;` / `DROP PROCEDURE dbo.chr_199_p;` / `USE chr_199_a;` | 실행하지 않음(아래 "바꾸지 않은 길") |
+
+다른 DB의 CREATE 대상·SQL 생성 ▸ DDL 글(같은 시험, 고치기 전 빌드): MariaDB 11.8 `` CREATE OR REPLACE ALGORITHM = UNDEFINED VIEW `chr_199_b`.`chr_199_v` … ``,
+`` CREATE DEFINER=`root`@`%` PROCEDURE `chr_199_b`.`chr_199_p`() … ``, Oracle 26ai `CREATE OR REPLACE FORCE EDITIONABLE VIEW "CHR_199_B"."CHR_199_V" …`,
+`CREATE OR REPLACE PROCEDURE CHR_199_B.chr_199_p …`, PostgreSQL 17 `CREATE OR REPLACE VIEW public.chr_199_v …`, `CREATE OR REPLACE FUNCTION public.chr_199_f() …`.
+`USE`·`ALTER SESSION`·`SET search_path`가 없어 세션을 옮기지 않는다(이름이 DB/스키마를 씀). 고친 빌드에서 MariaDB 뷰 글을 공유 창에서 실행해도 같은 세션, `DATABASE()` A였다.
+
+**근본 원인:** `SourceScripts.inObjectDatabase`(옛 388–394행)는 SQL Server 개체의 CREATE 글 앞에 `USE <개체의 DB>` 배치를 붙여 글이 어디서든 개체의 DB에서 돌게 한다(2026-11-25).
+그런데 그 글을 여는 창은 다른 개체 창과 같은 `QueryWindows.openScript` → `MainFrame.runWhereObjectIs`로 열렸다(`ObjectExplorerPanel.scriptSelected` 옛 1242행,
+`ExplorerObjectCommands.generateSql` 옛 544행). 이 길은 창에 실행 기준(`SqlEditorPanel.setScriptPlace`)을 두지 않으므로 `SqlEditorPanel.getRunContext`가 공유 주 문맥을
+그대로 돌려주고, 글의 `USE`가 그 세션에 간다. 글에 돌아오는 문장이 없어 성공해도 공유 세션이 B에 남고, 글의 DDL은 그 세션의 트랜잭션(W1의 것)에 들어간다.
+#197과 같은 원인(글이 옮겨 가는 곳을 창이 모름)의 다른 길이다.
+
+**고친 것(#197과 같은 길):**
+- `SourceScripts.switchesToObjectDatabase`(새): `inObjectDatabase`가 `USE`를 붙이는 개체인지(SQL Server, DB 안의 개체, DB 자신은 아님). `inObjectDatabase`도 이것으로 판단한다(판단 한 곳).
+- 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창: 그런 개체면 `QueryWindows.openPlacedScript(연결, 개체, 글)`로 연다(`ObjectExplorerPanel.scriptSelected`). SELECT 대상과 다른 DB 종류는 전처럼 `openScript`.
+- SQL 생성: `ObjectScripts.generate`가 글과 함께 글이 옮겨 가는 개체를 돌려준다(`ObjectScripts.GeneratedScript.place`: DDL 생성기, 적용되는 개체 하나, `switchesToObjectDatabase`).
+  있으면 `openPlacedScript`, 없으면 전처럼 첫 개체로 `openScript`(`ExplorerObjectCommands.generateSql`).
+- 그 창은 수정·Schema Compare 창과 같다: 공유 창의 DB가 개체의 DB와 다르면 첫 실행에서 그 DB로 연 자기 세션(`QueryWindowContext.openOwn`)을 그때부터 쓴다. 같으면 공유 세션에서 돈다.
+- **글의 `USE`는 둔다(고른 것):** 창이 도는 세션은 이미 개체의 DB다(자기 세션은 B로 열림, 공유 세션에서 도는 것은 그 세션이 이미 B일 때뿐). 그래서 `USE`는 아무것도 바꾸지 않고
+  "Changed database context" 메시지만 낸다(확인 기록). 사용자가 그 창의 DB 선택으로 다른 DB를 고른 뒤 실행해도 `USE`는 그 창의 세션만 옮기고 창이 그것을 보인다.
+  빼면 창의 글이 DDL 보기·클립보드 글과 달라지고, 창에서 복사해 다른 곳에 붙인 글이 DB를 잃는다. 프로시저 실행 창의 `USE`(#196)와 같은 판단이다.
+- 클립보드·DDL 보기·선택하여 복사(DDL) 글은 그대로 `USE`로 시작한다(붙일 곳을 모름).
+- 객체 여럿의 SQL 생성 ▸ DDL: 생성기(`SQLGeneratorDDL`)가 한 글로 만들어 `USE`가 없으므로 세션을 옮기지 않는다. 바꾸지 않았다: 창은 전처럼 첫 개체로 `openScript`이고,
+  공유 창이면 공유 세션의 DB에서 돈다(DB 이름이 없는 루틴 정의는 그 DB에 만들어질 수 있음. 여러 DB의 개체를 골라도 같음. 루틴 사이에 `GO`가 없는 것은
+  [swing-query-commands.md](swing-query-commands.md) "저장 루틴 DDL 글을 그대로 실행"의 남은 것).
+- PostgreSQL·MariaDB/MySQL·Oracle: CREATE 글이 세션을 옮기지 않으므로(위) 바꾸지 않았다(`switchesToObjectDatabase`가 거짓).
+- 새 화면 요소·설정·글은 없다.
+
+**보이는 것:** 공유 창이 A에 있으면 CREATE 대상·SQL 생성 ▸ DDL 창은 실행하기 전에는 공유 세션의 탭 번호와 A를 보이고(예: `SQLQuery2.sql - MS (53)`), 첫 실행에서 자기 세션을 열어
+탭 번호가 그 세션의 것(`(52)`)이 되고 DB 선택·상태 줄이 B를 보인다. 닫을 때 그 세션의 트랜잭션만 묻는다.
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `SourceScripts` | `switchesToObjectDatabase`(새), `inObjectDatabase`가 그것을 씀 |
+| `ObjectScripts` | `GeneratedScript`(새 레코드), `generate`가 그것을 돌려줌 |
+| `ObjectExplorerPanel` | `scriptSelected`: CREATE 대상 창을 `openPlacedScript`로, `QueryWindows.openPlacedScript` 설명 |
+| `ExplorerObjectCommands` | `generateSql`: `place`가 있으면 `openPlacedScript` |
+| `MainFrame`, `SqlEditorPanel` | 주석만(`runWhereScriptGoes`, `scriptPlace`의 창 목록) |
+
+**바꾸지 않은 길(보고만):**
+- 삭제·이름 바꾸기 등의 미리 보기 ▸ 쿼리 창에서 열기(`ExplorerObjectCommands.runChange` → `openScript`): SQL Server 프로시저·동의어·표 트리거를 지우는 글은 관리자가
+  `USE <개체의 DB>` … `USE <주 세션의 DB>` 쌍으로 만든다(위 표). 공유 창에서 실행하면 #197 전의 수정 글과 같이 가운데 문장이 실패할 때 공유 세션이 B에 남고, 문장이 W1의
+  트랜잭션에 들어간다(실행하지 않음, 글과 코드로 판단). `runChange`는 모든 드라이버의 바꾸기(이름 바꾸기, 속성, 새 개체)에 쓰이고 글이 세션을 옮기는지는 관리자마다 달라,
+  이 원인의 판단(`switchesToObjectDatabase`)으로 덮을 수 없다. 고치려면 바꾸기 결과가 글이 옮겨 가는 곳을 알려야 한다.
+- 보안 대화상자의 스크립트 ▸ 쿼리 창에서 열기(`SecurityCommands` → `openScript`): SQL Server 글이 DB마다 `USE <db>`를 담을 수 있다(`SQLServerSecurityDialect.formatUse`).
+  DB 여럿이 섞일 수 있어 실행 기준 하나로 덮을 수 없다(코드 읽기만).
+- Schema Compare 글 안의 지우기 쌍(위 #197 보고): PR 405 뒤에도 문제다. 스크립트 창은 대상 DB(B)로 연 자기 세션에서 돌지만, 글 가운데의 `USE <주 세션의 DB>`(관리자가
+  `OPTION_SKIP_DEFAULTS_RESTORE`를 보지 않고, `SchemaScriptGenerator`도 그 옵션을 넘기지 않음)가 **그 창의 세션**을 주 세션의 DB로 옮긴다. 그 뒤의 만들기 문장 중
+  원본 정의를 그대로 쓰는 뷰·루틴·트리거(`SchemaScriptGenerator.createFromDefinition`·`replaceDefinition`, 스키마 이름만 바꿈)는 그 DB에 만들어질 수 있다. 공유 세션은 이제
+  옮겨지지 않는다. 쌍은 스크립트를 만들 때 주 문맥의 DB가 대상과 다를 때만 생긴다. 코드 읽기만(Schema Compare를 화면에서 돌리지 않음). 고치려면 `cmp.simple`(옵션 넘기기)과
+  `ext.mssql`(지우기 관리자가 옵션을 봄) 두 번들을 바꿔야 해 이번에 하지 않았다.
+
+**확인:** 아래 "확인 기록 (2026-11-30, 개체의 곳으로 옮겨 가는 글)", "확인 기록 (2026-12-01, CREATE 대상·SQL 생성 ▸ DDL 창)".
 
 ## upstream 대비 변경점
 
@@ -1439,6 +1508,34 @@ SQL Server는 수동 커밋에서 `ALTER PROCEDURE`·`CREATE VIEW`가 실행한 
 MySQL 8.4(MariaDB와 같은 `MySQLExecutionContext`), "단일 연결" 연결(PR 404와 같이 자기 세션을 연다, 코드 읽기), 연결 끊기·다시 연결 뒤의 수정 창(PR 404의 `ownChosen`).
 회귀 테스트는 실행하지 않았다.
 
+### 확인 기록 (2026-12-01, CREATE 대상·SQL 생성 ▸ DDL 창)
+
+Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(Object Explorer 메뉴 항목 "스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창"·
+"SQL 생성 ▸ DDL"을 그대로 누름, F5와 같은 `SqlEditorPanel.execute`, 닫기 질문은 `confirmEndSession`, OS 입력 없음). 고치기 전 `1fe670c433` 빌드, 고친 빌드는 이 브랜치.
+연결 MS·MA·ORA·PGS 모두 수동 커밋, "쿼리 창마다 별도 연결" 안 함. 서버 쪽은 따로 연 관리 세션에서 읽었다(`sys.dm_exec_sessions`, `sys.dm_exec_requests`, `sys.dm_tran_locks`).
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MS: W1 `INSERT`(A), B 뷰의 CREATE 대상 창 F5 | 창·W1 탭 모두 `(63)`. W1 `DB_NAME()` **B**, 서버 63 B·열린 트랜잭션 1. `ALTER VIEW`가 W1의 트랜잭션에 들어가 다음 메타데이터 읽기가 63을 기다림 | 실행 전 창 탭 `(53)`·A, 실행 뒤 창 탭 `(52)`·B(새 세션 `SQLEditor <SQLQuery2.sql>`, 그 세션의 트랜잭션). W1 탭 `(53)`, `DB_NAME()` A, W1의 트랜잭션 그대로. 서버 52 B·1, 53 A·1 |
+| MS: 그 창의 닫기 질문 | — | "쿼리 창 SQLQuery2.sql의 세션에 커밋하지 않은 트랜잭션이 있습니다." 목록은 `MS (SQLQuery2.sql)` 하나. 롤백을 눌러 52만 끝남, W1(53) `txOpen=true` 그대로 |
+| MS: B 프로시저의 SQL 생성 ▸ DDL 창 F5 | 2714. W1 `DB_NAME()` **B**, 같은 세션 63 | 2714. 창은 새 세션 58(B), W1 53 A |
+| MS: 뷰·프로시저 둘의 SQL 생성 ▸ DDL | 글에 `USE` 없음, 창은 공유 세션 | 같음(`openScript`, 공유 세션 `(53)`) |
+| MS: B 표의 SELECT 대상 | — | 전과 같은 공유 창 `(53)`, A |
+| MS: 연결 새로 고침 뒤 B 프로시저 CREATE 대상 창 F5, 앞의 CREATE 대상 창 다시 F5 | — | 새 창은 새 세션 60(B), 앞 창은 같은 세션 52(B). W1 53 A |
+| MA: B 뷰의 CREATE 대상 창 F5 | (글에 `USE` 없음) | 같은 공유 세션 60724, 창·W1 `DATABASE()` A |
+| ORA·PGS: CREATE 대상 창 | (글에 `ALTER SESSION`·`SET search_path` 없음) | 공유 창 그대로(실행하지 않음) |
+
+창의 글은 고치기 전후 같다(`USE chr_199_b` / `GO` / 정의 / `GO`). 고친 창에서 `USE`는 "Changed database context to 'chr_199_b'."만 냈다(세션은 이미 B).
+시험에서 연 트랜잭션은 모두 명시적으로 롤백했다(닫기 질문의 롤백, 앱의 `IdleTransactionMonitor.commitOrRollback`). 시험 개체는 끝에 지우고 카탈로그로 확인했다
+(`sys.databases`·`information_schema.SCHEMATA`·`pg_database` `chr_199%` 0개, Oracle `dba_users`·`dba_objects` `CHR_199%` 0개).
+글과 로그: `D:\Tools\_scratch\scripting-create-own-session\s\before\`, `…\s\after\`(`*.sql`, `*.txt.log`). 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
+`…\s\before\shots\ms-before-1-create-window-after-run.png`(CREATE 대상 창 탭 `(63)`, B), `ms-before-2-w1.png`(W1 `chr_199_b, 63`, 열린 트랜잭션),
+`…\s\after\shots\ms-after-0-create-window-before-run.png`(실행 전 `(53)`), `ms-after-1-create-window-after-run.png`(창 탭 `(52)`, B), `ms-after-2-w1.png`(W1 `(53)` `chr_199_a, 53`, 열린 트랜잭션),
+`ms-after-3-close-question.png`(닫기 질문, 그 창의 세션만), `ms-after-4-gensql-window-after-run.png`(SQL 생성 ▸ DDL 창 탭 `(58)`).
+
+**확인하지 못한 것:** 연결 끊기·다시 연결 뒤의 창(#196의 `ownChosen`, 같은 길), MySQL 8.4·"단일 연결" 연결(코드 읽기), 탭을 실제로 닫는 동작(질문은 `confirmEndSession`을 직접 불러 봄),
+삭제 미리 보기 글과 Schema Compare 글의 실행(위 "바꾸지 않은 길", 실행하지 않음). 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-11 최초 작성: #33(현재 DB 따라가기), #44(실행 중 표시), #40(자동완성 창 닫기), #50(단축키를 도구 설명에), #57(닫기 단추 모양)
@@ -1523,3 +1620,8 @@ MySQL 8.4(MariaDB와 같은 `MySQLExecutionContext`), "단일 연결" 연결(PR 
   실행 기준으로 가지고(`SqlEditorPanel.setScriptPlace`), 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서 돈다. 쿼리 창의 수정 글은 늘 돌아오기
   문장을 뺀다. 전에는 가운데 문장이 실패하면 공유 세션이 개체의 곳에 남았다. "개체의 곳으로 옮겨 가는 글" 절과 확인 기록, PR 403·#196 절에 표시. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 수정·새 개체 틀·Go to Source·오류로 가기·Schema Compare 창의 실행과 세션 번호·닫기 질문(주 세션을 함께 쓰는 연결), 그 창들의 실행 뒤 새로 고침.
+- 2026-12-01 `chromite/scripting-create-own-session`(앱 변경 #199): SQL Server 개체의 CREATE 글(`USE <db>`로 시작)을 연 창(스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창,
+  SQL 생성 ▸ DDL의 객체 하나)도 개체의 DB를 실행 기준으로 가진다(`QueryWindows.openPlacedScript`): 주 세션을 함께 쓰는 창은 그 DB로 연 자기 세션에서 돈다. 글의 `USE`는 둠.
+  전에는 그 `USE`가 공유 세션을 옮기고 글의 DDL이 W1의 트랜잭션에 들어갔다. "개체의 곳으로 옮겨 가는 글"의 "CREATE 대상·SQL 생성 ▸ DDL 창"과 확인 기록, #196·#197·"개체의 DB의 주 세션" 절에
+  표시, 삭제 미리 보기·보안 스크립트·Schema Compare 지우기 쌍을 보고만 함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 CREATE 대상·SQL 생성 ▸ DDL 창의
+  실행과 세션 번호·닫기 질문(주 세션을 함께 쓰는 연결), SQL 생성의 다른 생성기 창(바뀌지 않아야 함), DDL 보기·클립보드·선택하여 복사(DDL) 글(바뀌지 않아야 함).
