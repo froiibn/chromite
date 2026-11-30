@@ -52,12 +52,12 @@ import java.util.Locale;
  * 설계:
  * <ul>
  *     <li>메뉴: 저장, 이름 바꾸기 │ 연결 변경(쿼리 창, {@link SqlEditorPanel#changeConnection}) │ 닫기, 모든 탭 닫기, 다른 탭 닫기 │ 닫은 탭 다시 열기 │ 전체 경로 복사, 상위 폴더 열기 │ 탭 고정 │
- *     새 창으로 이동(쿼리 창, {@link Host#moveToNewWindow}), 탭 위치 ▸, 여러 행에 탭 표시. 탭 줄의 빈 곳에서는 닫은 탭 다시 열기와 배치 항목만 보인다.
+ *     우측 표시(쿼리 창, {@link Host#moveToRight}), 새 창으로 이동(쿼리 창, {@link Host#moveToNewWindow}), 탭 위치 ▸, 여러 행에 탭 표시. 탭 줄의 빈 곳에서는 닫은 탭 다시 열기와 배치 항목만 보인다.
  *     열 때마다 누른 탭으로 만든다.
  *     쿼리 창의 항목(저장, 이름 바꾸기, 연결 변경, 경로 복사, 상위 폴더 열기)은 쿼리 창 탭에서만 보이고, 저장 전 창의 경로 항목과 실행 중인
  *     창의 연결 변경은 꺼진다({@link ContextMenus}의 규칙).</li>
  *     <li>닫기는 모두 메인 창의 닫기 경로({@link Host#closeDocument}: 저장하지 않은 변경 질문, 결과 표 변경, 열린 트랜잭션 질문)를 탭마다
- *     지난다. 모든 탭·다른 탭 닫기는 고정 탭을 빼고 왼쪽부터 닫고, 하나라도 취소하면 거기서 멈춘다(끝내기·모두 저장과 같은 규칙).</li>
+ *     지난다. 모든 탭·다른 탭 닫기는 고정 탭을 빼고 왼쪽부터, 그다음 오른쪽 칸의 쿼리 창을 닫고, 하나라도 취소하면 거기서 멈춘다(끝내기·모두 저장과 같은 규칙).</li>
  *     <li>저장은 쿼리 창만, Ctrl+S와 같은 경로({@link Host#saveQueryWindow}). 이름 바꾸기는 파일이 있으면 Scripts 창의 이름 바꾸기처럼
  *     같은 폴더에서 파일 이름을 바꾸고(확장자 유지, 같은 이름이 있으면 " (2)"), 저장 전 창은 이름(탭 제목, 저장할 때 제안하는 파일 이름)만
  *     바꾼다. Query Library 창은 확장의 이름 바꾸기({@link SqlEditorExtension#rename})다.</li>
@@ -77,6 +77,10 @@ import java.util.Locale;
  *     <li>별도 창의 탭 하나에도 이 메뉴를 쓴다({@link #showQueryWindowMenu}, 앱 변경 #178): 같은 항목·순서·문구에서 메인 창의 탭 묶음에 대한 것
  *     (다른 탭 닫기, 닫은 탭 다시 열기, 고정, 탭 위치, 여러 행)을 빼고, 새 창으로 이동 자리에 주 창으로 이동, 저장 뒤에 다른 이름으로 저장(메뉴 막대가
  *     없는 창에서 마우스로 가는 길)을 둔다. 한 메뉴가 두 곳을 맡아 항목이 갈라지지 않는다.</li>
+ *     <li>우측 표시(앱 변경 #200): 쿼리 창 탭의 "우측 표시"는 그 쿼리 창을 메인 창 문서 영역의 오른쪽 칸({@link QueryWindowPane})으로 옮긴다
+ *     ({@link Host#moveToRight}). 오른쪽 칸의 탭 하나도 이 메뉴를 쓰며({@link #showQueryWindowMenu}), "우측 표시" 자리에 "우측 표시 해제"(탭으로
+ *     돌아가고 나누기가 풀림)를 두고 새 창으로 이동은 남긴다. 오른쪽 칸은 메인 창 안이라 모든 탭 닫기·다른 탭 닫기·닫은 탭 다시 열기가 있고, 모든
+ *     탭 닫기와 다른 탭 닫기는 오른쪽 칸의 쿼리 창도 닫는다(사용자 결정 2026-12-01). 고정과 탭 배치 항목은 없다(탭 줄의 탭이 아님).</li>
  * </ul>
  *
  * 변경 이력:
@@ -90,6 +94,8 @@ import java.util.Locale;
  *   "쿼리 창을 별도 창으로")
  * - 2026-11-23 별도 창의 탭 메뉴({@link #showQueryWindowMenu}), 탭 끌기를 메인 창이 받도록 {@link #getTabDrag} (별도 창을 주 창으로 끌어 넣기,
  *   앱 변경 #178, docs/chromite/swing-frontend.md "쿼리 창을 별도 창으로")
+ * - 2026-12-01 쿼리 창 탭의 "우측 표시", 오른쪽 칸 탭 메뉴("우측 표시 해제", 새 창으로 이동), 모든 탭·다른 탭 닫기가 오른쪽 칸의 쿼리 창도 닫음
+ *   (앱 변경 #200, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  */
 final class DocumentTabMenu {
 
@@ -135,11 +141,23 @@ final class DocumentTabMenu {
         void moveToNewWindow(@NotNull SqlEditorPanel editor, @Nullable Point drop);
 
         /**
-         * Moves a separate query window back into the document tabs (app change #173).
+         * Moves a separate query window (app change #173) or the right pane's (app change #200) back into the document
+         * tabs.
          *
          * @param index the place among the tabs, or -1 for after the last tab
          */
         void moveToMainWindow(@NotNull SqlEditorPanel editor, int index);
+
+        /**
+         * Shows a query window's tab on the right of the document area (app change #200).
+         */
+        void moveToRight(@NotNull SqlEditorPanel editor);
+
+        /**
+         * The query window on the right of the document area, or null.
+         */
+        @Nullable
+        SqlEditorPanel getRightQueryWindow();
 
         /**
          * Closes a query window, in a tab or in a window of its own, through the questions of closing its tab.
@@ -275,7 +293,7 @@ final class DocumentTabMenu {
         Component document = index >= 0 ? tabs.getComponentAt(index) : null;
         JPopupMenu menu = new JPopupMenu();
         if (document != null) {
-            addDocumentItems(menu, document, false);
+            addDocumentItems(menu, document, Place.TAB);
         } else {
             menu.add(new JMenuItem(reopenAction));
             menu.addSeparator();
@@ -295,31 +313,44 @@ final class DocumentTabMenu {
     }
 
     /**
-     * The menu of a separate query window's one tab (app change #178): this menu's items that apply to a window with one
-     * tab, in the same order, with Move to Main Window in the place of Move to New Window, and Save As, the window's one
-     * way to it with the mouse (it has no menu bar). The items about the main window's tabs are left out: closing other
-     * tabs, Reopen Closed Tab (it opens a tab there), pinning, tab position and rows.
+     * The menu of the one tab of a separate query window (app change #178) or of the right pane (app change #200): this
+     * menu's items that apply to it, in the same order. A separate window has Move to Main Window in the place of Move to
+     * New Window, and Save As, the window's one way to it with the mouse (it has no menu bar); the items about the main
+     * window's tabs are left out: closing other tabs, Reopen Closed Tab (it opens a tab there), pinning, tab position and
+     * rows. The right pane is in the main window: it keeps closing all or other tabs (the right pane is one of them) and
+     * Reopen Closed Tab, has Stop Showing on Right in the place of Show on Right, and leaves out pinning and the tab
+     * arrangement (its one tab is not in the tab strip).
      */
     void showQueryWindowMenu(@NotNull SqlEditorPanel editor, @NotNull Component invoker, int x, int y) {
         JPopupMenu menu = new JPopupMenu();
-        addDocumentItems(menu, editor, true);
+        addDocumentItems(menu, editor, editor == host.getRightQueryWindow() ? Place.RIGHT : Place.WINDOW);
         ContextMenus.tidy(menu);
         menu.show(invoker, x, y);
     }
 
     /**
-     * The items of a document's tab, before the tab arrangement items; separators are tidied by the caller.
-     *
-     * @param separate the query window is in a window of its own
+     * Where the document of a tab menu is.
      */
-    private void addDocumentItems(@NotNull JPopupMenu menu, @NotNull Component document, boolean separate) {
+    private enum Place {
+        // In the main window's tab strip
+        TAB,
+        // On the right of the main window's document area (app change #200)
+        RIGHT,
+        // In a window of its own (app change #173)
+        WINDOW
+    }
+
+    /**
+     * The items of a document's tab, before the tab arrangement items; separators are tidied by the caller.
+     */
+    private void addDocumentItems(@NotNull JPopupMenu menu, @NotNull Component document, @NotNull Place place) {
         SqlEditorPanel editor = document instanceof SqlEditorPanel queryWindow ? queryWindow : null;
         Path file = editor != null ? editor.getFile() : null;
         // Query window commands apply to query windows only; a window not saved yet has no file to copy or show (now)
         boolean queryWindow = editor != null;
         JMenuItem saveItem = addItem(menu, DocumentTabMessages.tab_save, queryWindow, true, () -> host.saveQueryWindow(editor));
         saveItem.setAccelerator((KeyStroke) host.getSaveAction().getValue(Action.ACCELERATOR_KEY));
-        if (separate) {
+        if (place == Place.WINDOW) {
             // File > Save As acts on the active editor: the separate window is active once its tab was clicked
             menu.add(new JMenuItem(host.getSaveAsAction()));
         }
@@ -327,23 +358,24 @@ final class DocumentTabMenu {
         menu.addSeparator();
         // The query window's one way to another server; it comes to the front first, so its tool bar shows what changes
         addItem(menu, EditorMessages.editor_sql_change_connection, queryWindow, queryWindow && editor.canChangeConnection(), () -> {
-            if (!separate) {
+            if (place == Place.TAB) {
                 tabs.setSelectedComponent(editor);
             }
             editor.changeConnection();
         });
         menu.addSeparator();
         addItem(menu, DocumentTabMessages.tab_close, true, true, () -> {
-            if (separate) {
-                host.closeQueryWindow(editor);
-            } else {
+            if (place == Place.TAB) {
                 host.closeDocument(document);
+            } else {
+                host.closeQueryWindow(editor);
             }
         });
-        addItem(menu, DocumentTabMessages.tab_close_all, !separate, hasUnpinned(null), () -> closeUnpinned(null));
-        addItem(menu, DocumentTabMessages.tab_close_others, !separate, hasUnpinned(document), () -> closeUnpinned(document));
+        boolean mainWindow = place != Place.WINDOW;
+        addItem(menu, DocumentTabMessages.tab_close_all, mainWindow, hasUnpinned(null), () -> closeUnpinned(null));
+        addItem(menu, DocumentTabMessages.tab_close_others, mainWindow, hasUnpinned(document), () -> closeUnpinned(document));
         menu.addSeparator();
-        if (!separate) {
+        if (mainWindow) {
             menu.add(new JMenuItem(reopenAction));
         }
         menu.addSeparator();
@@ -353,13 +385,19 @@ final class DocumentTabMenu {
             && Desktop.getDesktop().isSupported(Desktop.Action.OPEN), file != null, () -> openFolder(file));
         menu.addSeparator();
         boolean pinned = isPinned(document);
-        addItem(menu, pinned ? DocumentTabMessages.tab_unpin : DocumentTabMessages.tab_pin, !separate, true, () -> setPinned(document, !pinned));
+        addItem(menu, pinned ? DocumentTabMessages.tab_unpin : DocumentTabMessages.tab_pin, place == Place.TAB, true, () -> setPinned(document, !pinned));
         menu.addSeparator();
-        if (separate) {
-            addItem(menu, DocumentTabMessages.tab_move_to_main, true, true, () -> host.moveToMainWindow(editor, -1));
-        } else {
-            // With the tab arrangement items; query windows only (the other documents follow the main window's tab)
-            addItem(menu, DocumentTabMessages.tab_move_to_window, queryWindow, true, () -> host.moveToNewWindow(editor, null));
+        switch (place) {
+            case TAB -> {
+                // With the tab arrangement items; query windows only (the other documents follow the main window's tab)
+                addItem(menu, DocumentTabMessages.tab_show_right, queryWindow, true, () -> host.moveToRight(editor));
+                addItem(menu, DocumentTabMessages.tab_move_to_window, queryWindow, true, () -> host.moveToNewWindow(editor, null));
+            }
+            case RIGHT -> {
+                addItem(menu, DocumentTabMessages.tab_stop_showing_right, true, true, () -> host.moveToMainWindow(editor, -1));
+                addItem(menu, DocumentTabMessages.tab_move_to_window, true, true, () -> host.moveToNewWindow(editor, null));
+            }
+            case WINDOW -> addItem(menu, DocumentTabMessages.tab_move_to_main, true, true, () -> host.moveToMainWindow(editor, -1));
         }
     }
 
@@ -392,12 +430,14 @@ final class DocumentTabMenu {
                 return true;
             }
         }
-        return false;
+        SqlEditorPanel right = host.getRightQueryWindow();
+        return right != null && right != except;
     }
 
     /**
-     * Close All Tabs / Close Other Tabs: each tab through its own close questions, left to right, pinned tabs stay; the
-     * first tab that is not closed (canceled) stops the others.
+     * Close All Tabs / Close Other Tabs: each tab through its own close questions, left to right, pinned tabs stay, then
+     * the right pane's query window (user decision 2026-12-01: it is one of the main window's tabs here); the first one
+     * that is not closed (canceled) stops the others.
      */
     private void closeUnpinned(@Nullable Component except) {
         List<Component> documents = new ArrayList<>();
@@ -412,6 +452,10 @@ final class DocumentTabMenu {
             if (tabs.indexOfComponent(document) >= 0 && !host.closeDocument(document)) {
                 return;
             }
+        }
+        SqlEditorPanel right = host.getRightQueryWindow();
+        if (right != null && right != except) {
+            host.closeQueryWindow(right);
         }
     }
 

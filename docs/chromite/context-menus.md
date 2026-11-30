@@ -463,3 +463,6 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
 - 2026-11-22 Import Data…, Generate SQL의 행을 쓰는 항목(탐색기·결과 그리드)이 객체의 데이터 기능을 물음: 큐에는 숨음(앱 변경 #157, [altibase.md](altibase.md)
   "큐에 맞지 않는 데이터 명령")
 - 2026-11-22 문서 탭: 쿼리 창 탭에 "새 창으로 이동"(배치 항목 묶음의 맨 앞), 다른 탭에서는 숨음(앱 변경 #173, `chromite/document-tab-detach`).
+- 2026-12-01 문서 탭: 쿼리 창 탭에 "우측 표시"(새 창으로 이동 앞), 다른 탭에서는 숨음. 오른쪽 칸의 탭 메뉴는 같은 메뉴에서 "우측 표시 해제"·새 창으로 이동,
+  모든 탭·다른 탭 닫기, 닫은 탭 다시 열기를 두고 고정·탭 배치 항목은 뺌(앱 변경 #200, `chromite/query-split-right`,
+  [swing-frontend.md](swing-frontend.md) "쿼리 창을 오른쪽에 나란히").

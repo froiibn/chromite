@@ -97,6 +97,8 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
 
 - **별도 쿼리 창**(앱 변경 #173, [swing-frontend.md](swing-frontend.md) "쿼리 창을 별도 창으로"): 위 표의 File·Edit·Query·Window 키(Alt+X 포함)가 별도 창에서도
   그 창의 쿼리 창에 적용된다. View·Tools 키(Ctrl+R, Ctrl+Shift+R, F8, F4, Ctrl+Alt+…, 작업 모니터)는 메인 창 것이라 별도 창에서는 아무 일도 없다.
+- **오른쪽 칸**(우측 표시, 앱 변경 #200, [swing-frontend.md](swing-frontend.md) "쿼리 창을 오른쪽에 나란히"): 메인 창 안이라 키는 메인 창 것 그대로이고, 쿼리 창 키는
+  키보드 초점이 있는 쪽(오른쪽 칸 또는 왼쪽 탭)의 쿼리 창에 적용된다. View 키(Ctrl+R 등)는 왼쪽의 Results 카드 것이다.
 
 ### 쿼리 편집기
 
@@ -228,3 +230,4 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   니모닉이라 흉내에 쓰지 않음). 가드 없이는 같은 순서에서 'π'가 편집기에 들어감.
   Windows에는 설치되지 않음(키 디스패처 목록). 실제 Mac은 확인하지 않음. 회귀 테스트는 실행하지 않았다.
 - 2026-11-22 별도 쿼리 창에서 쓰는 키(앱 변경 #173, `chromite/document-tab-detach`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-01 오른쪽 칸(우측 표시)에서 쓰는 키: 초점이 있는 쪽의 쿼리 창(앱 변경 #200, `chromite/query-split-right`). 회귀 테스트는 실행하지 않았다.

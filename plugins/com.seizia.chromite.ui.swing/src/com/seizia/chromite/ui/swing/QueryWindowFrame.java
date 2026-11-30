@@ -16,7 +16,6 @@
  */
 package com.seizia.chromite.ui.swing;
 
-import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.DocumentTabMessages;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -26,10 +25,7 @@ import org.jkiss.code.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.dnd.DragSource;
 import java.awt.event.ActionEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.HashSet;
@@ -41,18 +37,12 @@ import java.util.Set;
  *
  * 설계:
  * <ul>
- *     <li>새 쿼리 창을 만들지 않고 탭에 있던 {@link SqlEditorPanel} 객체를 그대로 옮겨 온다. 편집기, 그 결과 탭 줄({@link QueryResultsView}),
- *     상태 칸({@link QueryStatusLine}), DB 콤보는 원래 쿼리 창마다의 컴포넌트라 메인 창이 활성 탭의 것을 끼워 보여 주던 것을 이 창이 늘 끼워 둔다.
- *     그래서 옮겨도 세션, 실행 중인 쿼리, 결과, 트랜잭션, 고침 상태가 같은 객체로 남고 다시 연결하거나 문장을 보내지 않는다.</li>
- *     <li>배치는 메인 창의 쿼리 창 부분과 같다: 위에 SQL Editor 도구 막대({@link SqlEditorToolBar}, Query 메뉴 동작의 이 창만의 사본을 쓰는 둘째
- *     인스턴스라 켜짐·선택·도구 설명과 DB 콤보는 이 창 편집기의 것이고, 누르면 이 창의 쿼리 창에 적용된다), 가운데 편집기 카드와 그 아래 결과 카드(분할선), 아래 상태 표시줄(연결 색 띠). Islands 캔버스·카드
- *     모양도 메인 창과 같다.</li>
- *     <li>편집기 카드는 메인 창의 문서 카드처럼 위에 탭 줄을 두고 그 탭 하나가 이 창의 쿼리 창이다(앱 변경 #178). 탭 줄은 메인 창과 같은
- *     {@link MainFrame.EditorTabbedPane}({@code MainFrame#createDocumentTabs}: 같은 UI·스타일·닫기 단추·가운데 단추 닫기)이라 탭이 메인 창에서와 같게
- *     그려지고, 제목·아이콘·도구 설명은 메인 창이 탭에 하는 것처럼 {@link #updateTitle}이 맞춘다. 메인 창의 탭 위치·여러 행 설정은 따르지 않는다(탭이
- *     하나라 늘 위쪽 한 행). 나가는 길(탭 메뉴, 탭 줄 밖으로 끌기)과 같게 돌아오는 길도 탭에 있다: 탭을 메인 창의 탭 줄로 끌어 놓으면 그 자리로
- *     돌아가고({@link Host#queryTabDropped}), 오른쪽 클릭은 메인 창의 탭 메뉴({@link DocumentTabMenu#showQueryWindowMenu}, 주 창으로 이동 포함)다.
- *     예전의 도구 막대 ⋮ 단추와 그 메뉴는 같은 항목이 탭 메뉴에 있어 지웠다(한 메뉴는 한 곳에).</li>
+ *     <li>내용(SQL Editor 도구 막대, 탭 하나의 탭 줄, 편집기 카드와 그 아래 결과 카드, 상태 표시줄, 탭 끌기와 탭 메뉴)은 {@link QueryWindowPane}이고,
+ *     메인 창 문서 영역의 오른쪽 칸(우측 표시, 앱 변경 #200)도 같은 칸을 쓴다. 탭에 있던 {@link SqlEditorPanel} 객체를 그대로 옮겨 오므로 세션,
+ *     실행 중인 쿼리, 결과, 트랜잭션, 고침 상태가 같은 객체로 남고 다시 연결하거나 문장을 보내지 않는다. 이 창은 그 칸을 담고 창만의 일(제목,
+ *     아이콘, 크기·자리, 단축키, 창 닫기)을 맡는다. 탭 제목·아이콘·도구 설명은 {@link #updateTitle}이 창 제목과 함께 맞춘다. 메인 창의 탭 위치·여러 행
+ *     설정은 따르지 않는다(탭이 하나라 늘 위쪽 한 행). 탭의 오른쪽 클릭은 메인 창의 탭 메뉴({@link DocumentTabMenu#showQueryWindowMenu}, 주 창으로
+ *     이동 포함)다.</li>
  *     <li>단축키: 메뉴 막대는 메인 창에만 있으므로, 메인 창의 File·Edit·Query·Window 메뉴 항목의 단축키를 이 창의 루트 창에 같은 항목으로 건다
  *     (항목이 꺼져 있으면 아무것도 하지 않음). Execute의 Alt+X처럼 메인 창 루트 창에 따로 건 키도 같은 동작이면 건다. 그 동작들은 "활성 편집기"
  *     ({@link MainFrame}: 마지막으로 활성이 된 창의 쿼리 창)에 적용되므로 이 창에서 누르면 이 창의 쿼리 창에 적용된다. View·Tools 메뉴(메인 창의
@@ -77,46 +67,21 @@ import java.util.Set;
  *   앱 변경 #175, docs/chromite/swing-frontend.md "쿼리 창을 별도 창으로")
  * - 2026-11-23 편집기 카드 위에 탭 하나의 탭 줄(메인 창의 문서 탭과 같은 것), 탭을 메인 창 탭 줄로 끌어 넣기, 탭의 오른쪽 클릭 메뉴는 메인 창의
  *   탭 메뉴, ⋮ 단추와 창 메뉴 삭제, 창이 탭 줄만큼 높아짐 (앱 변경 #178, docs/chromite/swing-frontend.md "쿼리 창을 별도 창으로")
+ * - 2026-12-01 창의 내용(도구 막대, 탭 줄, 편집기·결과 카드, 상태 표시줄, 탭 끌기)을 {@link QueryWindowPane}으로 꺼냄: 메인 창의 오른쪽 칸이 같은
+ *   칸을 씀. Host는 칸의 Host에 창 활성만 더함 (앱 변경 #200, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  */
 final class QueryWindowFrame extends JFrame {
 
     /**
-     * The main window side.
+     * The main window side: the pane's ({@link QueryWindowPane.Host}) and the window's activation.
      */
-    interface Host {
+    interface Host extends QueryWindowPane.Host {
         /**
          * This window became the active window: its query window is the active editor now.
          */
         void queryWindowActivated(@NotNull QueryWindowFrame frame);
-
-        /**
-         * Closes the query window through the questions of closing its tab; the window is disposed when it closes.
-         *
-         * @return false if the user canceled
-         */
-        boolean closeQueryWindow(@NotNull SqlEditorPanel editor);
-
-        /**
-         * The window's tab is dragged to a screen point: the main window shows where it would land there.
-         */
-        void queryTabDragged(@NotNull SqlEditorPanel editor, @NotNull Point screen);
-
-        /**
-         * The window's tab was dropped at a screen point: over the main window's tab strip the query window goes back
-         * there, at that place; anywhere else nothing happens.
-         */
-        void queryTabDropped(@NotNull SqlEditorPanel editor, @NotNull Point screen);
-
-        /**
-         * Shows the tab menu of the window's tab.
-         */
-        void showQueryTabMenu(@NotNull SqlEditorPanel editor, @NotNull Component invoker, int x, int y);
     }
 
-    /**
-     * Share of a change of the window's height that goes to the editor above the results (resize weight).
-     */
-    private static final double EDITOR_SHARE = 0.6;
     /**
      * Lines of the editor and rows of the result grid a new window shows at least, and the size of a card the main window
      * does not give (the results when the Results card is hidden or beside the documents, both cards when the main window
@@ -136,16 +101,10 @@ final class QueryWindowFrame extends JFrame {
     private static final double SCREEN_SHARE = 2.0 / 3;
     private static final int CASCADE_STEP = 32;
 
-    private final SqlEditorPanel editor;
-    private final SqlEditorToolBar toolBar;
-    // The tab strip with the query window's one tab, the main window's kind of document tabs
-    private final MainFrame.EditorTabbedPane tabs;
-    private final JPanel editorCard;
-    private final JPanel resultsCard;
-    private final JSplitPane split;
-    private final MainFrame.StatusBar statusBar;
-    // The results card's height when the window was sized (place), applied by the divider once it is shown
-    private int resultsCardHeight;
+    // The tool bar, the query window's tab, its editor and results, the status bar
+    private final QueryWindowPane pane;
+    // The results' height when the window was sized (place), applied by the divider once it is shown
+    private int resultsHeight;
 
     /**
      * @param toolBar      a SQL Editor tool bar of its own, with its own copies of the main window's Query actions
@@ -154,38 +113,13 @@ final class QueryWindowFrame extends JFrame {
      */
     QueryWindowFrame(@NotNull SqlEditorPanel editor, @NotNull SqlEditorToolBar toolBar, @NotNull Host host, @NotNull List<JMenu> menus,
                      @NotNull JRootPane mainRootPane) {
-        this.editor = editor;
-        this.toolBar = toolBar;
         setIconImages(ChromiteIcons.getWindowIcons());
         // Closing asks the questions of closing the tab first
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
 
-        toolBar.setActiveEditor(editor);
-        // The close button and a middle click close the window as its X does
-        tabs = MainFrame.createDocumentTabs(() -> { }, index -> host.closeQueryWindow(editor));
-        tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        editor.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
-        tabs.addTab(editor.getTitle(), editor.getTabIcon(), editor);
-        installTabDrag(host);
-
-        editorCard = new IslandPanel(tabs);
-        resultsCard = new IslandPanel(editor.getResultsView().getComponent());
-        split = new MainFrame.LineSplitPane(JSplitPane.VERTICAL_SPLIT);
-        split.setContinuousLayout(true);
-        split.setResizeWeight(EDITOR_SHARE);
-        split.setTopComponent(editorCard);
-        split.setBottomComponent(resultsCard);
-        // The canvas gap at the sides, as around the main window's cards (the divider size)
-        int gap = UIScale.scale(UIManager.getInt("SplitPane.dividerSize")); //$NON-NLS-1$
-        split.setBorder(BorderFactory.createEmptyBorder(0, gap, 0, gap));
-
-        statusBar = new MainFrame.StatusBar(""); //$NON-NLS-1$
-        statusBar.setLine(editor.getStatusLine());
-
+        pane = new QueryWindowPane(editor, toolBar, host, true);
         JPanel content = new MainFrame.CanvasPanel(new BorderLayout());
-        content.add(toolBar.getComponent(), BorderLayout.NORTH);
-        content.add(split, BorderLayout.CENTER);
-        content.add(statusBar, BorderLayout.SOUTH);
+        content.add(pane, BorderLayout.CENTER);
         setContentPane(content);
         bindShortcuts(menus, mainRootPane);
         updateTitle();
@@ -205,84 +139,19 @@ final class QueryWindowFrame extends JFrame {
             public void windowOpened(WindowEvent e) {
                 // The divider where place() put it. A window the screen made lower takes the height from the editor: the
                 // results keep their rows, which the editor (the larger card when the window does not fit) can spare
-                split.setDividerLocation(Math.max(0, split.getHeight() - split.getDividerSize() - resultsCardHeight));
+                pane.setResultsHeight(resultsHeight);
             }
         });
     }
 
-    /**
-     * The tab's right click menu (the main window's tab menu, {@link Host#showQueryTabMenu}) and its dragging: a left
-     * press on the tab, not on its close button, moved past the platform's drag threshold, as on the main window's strip
-     * ({@link DocumentTabDrag}). While it is dragged the main window shows where it lands; the release decides there.
-     */
-    private void installTabDrag(@NotNull Host host) {
-        MouseAdapter listener = new MouseAdapter() {
-            @Nullable
-            private Point pressedPoint;
-            private boolean dragging;
-
-            @Override
-            public void mousePressed(MouseEvent e) {
-                pressedPoint = null;
-                dragging = false;
-                if (e.isPopupTrigger()) {
-                    showMenu(e);
-                    return;
-                }
-                int index = tabs.indexAtLocation(e.getX(), e.getY());
-                if (SwingUtilities.isLeftMouseButton(e) && index >= 0 && !tabs.isCloseButtonAt(index, e.getPoint())) {
-                    pressedPoint = e.getPoint();
-                }
-            }
-
-            @Override
-            public void mouseDragged(MouseEvent e) {
-                if (pressedPoint == null) {
-                    return;
-                }
-                if (!dragging) {
-                    if (pressedPoint.distance(e.getPoint()) < DragSource.getDragThreshold()) {
-                        return;
-                    }
-                    dragging = true;
-                }
-                host.queryTabDragged(editor, e.getLocationOnScreen());
-            }
-
-            @Override
-            public void mouseReleased(MouseEvent e) {
-                if (e.isPopupTrigger()) {
-                    showMenu(e);
-                }
-                if (!SwingUtilities.isLeftMouseButton(e)) {
-                    return;
-                }
-                boolean dropped = dragging;
-                pressedPoint = null;
-                dragging = false;
-                if (dropped) {
-                    host.queryTabDropped(editor, e.getLocationOnScreen());
-                }
-            }
-
-            private void showMenu(@NotNull MouseEvent e) {
-                if (tabs.indexAtLocation(e.getX(), e.getY()) >= 0) {
-                    host.showQueryTabMenu(editor, tabs, e.getX(), e.getY());
-                }
-            }
-        };
-        tabs.addMouseListener(listener);
-        tabs.addMouseMotionListener(listener);
-    }
-
     @NotNull
     SqlEditorPanel getEditor() {
-        return editor;
+        return pane.getEditor();
     }
 
     @NotNull
-    SqlEditorToolBar getToolBar() {
-        return toolBar;
+    QueryWindowPane getPane() {
+        return pane;
     }
 
     /**
@@ -290,24 +159,8 @@ final class QueryWindowFrame extends JFrame {
      * main window sets a tab ({@code MainFrame#titleChanged}).
      */
     void updateTitle() {
-        setTitle(NLS.bind(DocumentTabMessages.tab_window_title, editor.getTitle(), GeneralUtils.getProductName()));
-        int index = tabs.indexOfComponent(editor);
-        if (index >= 0) {
-            tabs.setTitleAt(index, editor.getTitle());
-            tabs.setToolTipTextAt(index, editor.getToolTip());
-            tabs.setIconAt(index, editor.getTabIcon());
-        }
-    }
-
-    /**
-     * Lets the query window's components go, before they go back to the main window or the window closes: the picker
-     * leaves the tool bar, the status cells the status bar, the editor its tab and the results their card.
-     */
-    void release() {
-        toolBar.setActiveEditor(null);
-        statusBar.setLine(null);
-        tabs.remove(editor);
-        resultsCard.remove(editor.getResultsView().getComponent());
+        setTitle(NLS.bind(DocumentTabMessages.tab_window_title, getEditor().getTitle(), GeneralUtils.getProductName()));
+        pane.updateTab();
     }
 
     /**
@@ -333,7 +186,7 @@ final class QueryWindowFrame extends JFrame {
         int resultsHeight = Math.max(resultsSize != null ? resultsSize.height : 0, getMinResultsHeight());
         int editorHeight = editorSize == null ? 0 : resultsSize != null ? editorSize.height
             // The results come out of the column the editor had alone
-            : editorSize.height - resultsHeight - split.getDividerSize();
+            : editorSize.height - resultsHeight - pane.getDividerSize();
         editorHeight = Math.max(editorHeight, minEditorHeight);
         Point location;
         if (drop != null) {
@@ -351,7 +204,7 @@ final class QueryWindowFrame extends JFrame {
             // pack() keeps the tool bar row's and status bar's width; the results keep their height
             packCards(Math.max(0, width - Math.max(0, extraWidth)), Math.max(minEditorHeight, editorHeight - Math.max(0, extraHeight)), resultsHeight);
         }
-        resultsCardHeight = resultsHeight + resultsCard.getInsets().top + resultsCard.getInsets().bottom;
+        this.resultsHeight = resultsHeight;
         setBounds(fitToScreen(new Rectangle(location, getSize()), main.getGraphicsConfiguration()));
     }
 
@@ -361,6 +214,8 @@ final class QueryWindowFrame extends JFrame {
      * tab pane adds the strip, so the window is higher by it and the editor keeps the size it had in the main window.
      */
     private void packCards(int width, int editorHeight, int resultsHeight) {
+        SqlEditorPanel editor = getEditor();
+        JPanel resultsCard = pane.getResultsCard();
         Insets resultsInsets = resultsCard.getInsets();
         Dimension editorPreferred = editor.isPreferredSizeSet() ? editor.getPreferredSize() : null;
         editor.setPreferredSize(new Dimension(width, editorHeight));
@@ -375,6 +230,7 @@ final class QueryWindowFrame extends JFrame {
      * header) as it was laid out in the main window.
      */
     private int getMinEditorHeight() {
+        SqlEditorPanel editor = getEditor();
         SqlEditorPanel.SqlTextArea textArea = editor.getTextArea();
         Component scrollPane = SwingUtilities.getAncestorOfClass(JScrollPane.class, textArea);
         int other = scrollPane != null ? Math.max(0, editor.getHeight() - scrollPane.getHeight()) : 0;
