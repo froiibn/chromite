@@ -312,6 +312,8 @@ import java.util.regex.Pattern;
  *   전에는 명령이 연결의 주 세션을 개체의 곳으로 옮겼다(docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-11-30 {@link QueryWindows#openPlacedScript}(Schema Compare 스크립트), {@link QueryWindows#openSourceScript} 설명: 글이 옮겨 가는 개체의 곳에서
  *   창의 실행이 돈다(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 CREATE 대상 ▸ 새 쿼리 창: 글이 {@code USE}로 시작하면(SQL Server) {@link QueryWindows#openPlacedScript}로 엶. 전에는 주 세션을 함께 쓰는
+ *   창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, 같은 문서 같은 절)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -374,7 +376,8 @@ final class ObjectExplorerPanel extends JPanel {
 
         /**
          * Opens a query window, without running it, with a script that moves its session to the object's database/schema
-         * (Schema Compare's script: SQL Server {@code USE}, the object managers' switch statements), as
+         * (Schema Compare's script: SQL Server {@code USE}, the object managers' switch statements; an object's CREATE text
+         * from Script as or Generate SQL that starts with SQL Server {@code USE}), as
          * {@link #openScript(DBPDataSourceContainer, DBSObject, String, long, boolean)}, and every run of the window happens
          * there ({@link SqlEditorPanel#setScriptPlace}): a window that shares the main session of a connection whose one
          * session holds every database/schema runs in a session of its own there instead of moving that session.
@@ -1238,6 +1241,9 @@ final class ObjectExplorerPanel extends JPanel {
         }
         if (toClipboard) {
             DBWorkbench.getPlatformUI().copyTextToClipboard(script, false);
+        } else if (!select && SourceScripts.switchesToObjectDatabase(object)) {
+            // The CREATE text moves its session to the object's database (SQL Server USE): every run of the window happens there
+            queryWindows.openPlacedScript(dataSource, object, script);
         } else {
             queryWindows.openScript(dataSource, object, script, 0, false);
         }

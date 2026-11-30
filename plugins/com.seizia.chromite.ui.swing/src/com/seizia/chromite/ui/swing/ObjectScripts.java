@@ -61,7 +61,8 @@ import java.util.List;
  *     그 밖의 객체는 {@link DBPScriptObject#getObjectDefinitionText}로 만든다. 생성기 기본 옵션(완전한 이름, 주석 포함)을 쓴다.
  *     이 생성기는 {@code OPTION_INCLUDE_OBJECT_DROP}을 켜므로, 이 옵션을 읽는 MySQL 테이블은 DROP 문이 앞에 붙는다(SWT와 같음).
  *     글은 복사해 다른 쿼리 창에 붙여 실행하는 데 쓰이므로, 그 창이 어느 DB에 있든 객체의 DB에서 실행되게 만든다
- *     ({@link SourceScripts#inObjectDatabase}: SQL Server는 Modify처럼 {@code USE} 배치로 시작). Generate SQL의 DDL도 객체가 하나면 같다.</li>
+ *     ({@link SourceScripts#inObjectDatabase}: SQL Server는 Modify처럼 {@code USE} 배치로 시작). Generate SQL의 DDL도 객체가 하나면 같다.
+ *     그 글을 연 쿼리 창은 그 객체의 DB에서 돈다({@link GeneratedScript#place}, {@link SourceScripts#switchesToObjectDatabase}).</li>
  *     <li>SELECT: {@link SQLGeneratorSelect}("Generate SQL > SELECT", 숨은 열을 뺀 열 목록). 데이터 검색의 "행 열기"는 같은 SELECT에
  *     모델의 조건 생성기로 만든 WHERE를 붙인다({@link #generateFilteredSelect}).</li>
  *     <li>행 수 제한(Select Top N Rows): 방언마다 다른 문법을 직접 쓰지 않고 연결의 {@link DBCQueryTransformProvider}에 묻는다.
@@ -89,6 +90,9 @@ import java.util.List;
  * - 2026-11-25 CREATE(DDL) 글을 객체의 DB에서 실행되는 스크립트로({@link SourceScripts#inObjectDatabase}): SQL Server의 DDL 보기·
  *   CREATE 대상 글을 master 창에 붙여 실행하면 master에 만들어졌다(docs/chromite/swing-query-commands.md
  *   "저장 루틴 DDL 글을 그대로 실행 (MySQL·MariaDB, SQL Server)")
+ * - 2026-12-01 {@link #generate}가 글이 옮겨 가는 객체도 돌려줌({@link GeneratedScript}): SQL 생성 ▸ DDL 창이 그 객체의 DB에서 돈다. 전에는 주 세션을
+ *   함께 쓰는 창에서 글의 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md
+ *   "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class ObjectScripts {
 
@@ -186,11 +190,19 @@ final class ObjectScripts {
     }
 
     /**
+     * A Generate SQL script, and the object whose database it moves its session to ({@link SourceScripts#inObjectDatabase}:
+     * the DDL of one SQL Server object), else null. A query window opened with such a script runs there
+     * ({@code QueryWindows.openPlacedScript}).
+     */
+    record GeneratedScript(@NotNull String text, @Nullable DBSObject place) {
+    }
+
+    /**
      * Runs a Generate SQL generator on the objects it applies to. The others are left out: a generator casts each object
      * to its type (a SELECT generator to a table), so a mixed selection (tables and procedures) would fail.
      */
     @NotNull
-    static String generate(
+    static GeneratedScript generate(
         @NotNull DBRProgressMonitor monitor,
         @NotNull SQLGeneratorDescriptor descriptor,
         @NotNull List<DBSObject> objects
@@ -205,8 +217,9 @@ final class ObjectScripts {
         String script = runGenerator(monitor, generator);
         // The DDL of one object is the text of View DDL; several objects make one text without batches between them
         return generator instanceof SQLGeneratorDDL && applicable.size() == 1 && applicable.getFirst() instanceof DBSObject object
-            ? SourceScripts.inObjectDatabase(object, script)
-            : script;
+            && SourceScripts.switchesToObjectDatabase(object)
+            ? new GeneratedScript(SourceScripts.inObjectDatabase(object, script), object)
+            : new GeneratedScript(script, null);
     }
 
     /**

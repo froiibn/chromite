@@ -118,8 +118,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *     전에는 스크립트를 만들기 전에 주 문맥을 개체의 곳으로 옮겨(PostgreSQL은 연결의 기본 인스턴스까지) 주 세션을 함께 쓰는 창이 모두 따라갔다.
  *     SQL Server는 SSMS처럼 맨 앞에 {@code USE} 배치를 넣어,
  *     나중에 기본 DB를 바꿔도 객체의 DB에서 실행되게 한다(문장은 {@code SQLServerObjectManager.addDatabaseSwitchAction1}과 같음).
- *     DDL 보기·CREATE 대상의 글도 같은 {@code USE} 배치로 시작한다({@link #inObjectDatabase}): 그 글은 쿼리 창을 객체의 DB에 맞추지 않고,
- *     복사해 다른 창에 붙이는 데 쓴다.</li>
+ *     DDL 보기·CREATE 대상의 글도 같은 {@code USE} 배치로 시작한다({@link #inObjectDatabase}): 그 글은 복사해 다른 창에 붙이는 데도 쓴다.
+ *     그 글을 여는 쿼리 창(CREATE 대상 ▸ 새 쿼리 창, SQL 생성 ▸ DDL의 객체 하나)은 Modify 창처럼 개체의 DB를 실행 기준으로 가진다
+ *     ({@link #switchesToObjectDatabase}, {@code QueryWindows.openPlacedScript}): 주 세션을 함께 쓰는 창은 그 {@code USE}로 공유 세션을 옮기지 않고
+ *     그곳으로 연 자기 세션에서 돈다. 글의 {@code USE}는 둔다: 창이 도는 세션은 이미 개체의 DB라 아무것도 바꾸지 않고, 글을 복사해도 맞는 DB에서 돈다.</li>
  *     <li>새 객체 템플릿(New View/Procedure/Function): 객체를 모델에 미리 만들지 않고(탐색기에 저장 안 된 노드가 생기지 않게) 바로 실행할 수 있는
  *     CREATE 문을 만든다. 모델에 같은 기본 본문이 있는 것은 그것을 따랐다({@code MySQLProcedure#getDeclaration}의 새 객체 본문,
  *     SWT 구성기 {@code PostgreProcedureConfigurator}·{@code OracleProcedureConfigurator}의 본문). 이름은 폴더에 없는 기본 이름이다.
@@ -159,6 +161,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-11-30 {@link #generateAlter}: 주 세션을 함께 쓰는 창의 글도 돌아가기 문장을 뺀다(창의 실행이 개체의 곳으로 연 자기 세션에서 돎).
  *   전에는 가운데 문장이 실패하면 공유 세션이 개체의 곳에 남았다(앱 변경 #197,
  *   docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 {@link #switchesToObjectDatabase}: {@link #inObjectDatabase}가 {@code USE}를 붙이는 개체인지 창을 여는 명령이 묻는다.
+ *   그 글을 연 쿼리 창(CREATE 대상, SQL 생성 ▸ DDL)이 개체의 DB에서 돈다. 전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다
+ *   (앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  */
 final class SourceScripts {
 
@@ -386,11 +391,19 @@ final class SourceScripts {
      */
     @NotNull
     static String inObjectDatabase(@NotNull DBSObject object, @NotNull String ddl) {
-        String databaseSwitch = object instanceof DBSCatalog ? null : getDatabaseSwitch(object);
-        if (databaseSwitch == null || object.getDataSource() == null || CommonUtils.isEmptyTrimmed(ddl)) {
+        if (!switchesToObjectDatabase(object) || object.getDataSource() == null || CommonUtils.isEmptyTrimmed(ddl)) {
             return ddl;
         }
-        return renderScript(object.getDataSource(), databaseSwitch, List.of(new SQLDatabasePersistAction(ddl)));
+        return renderScript(object.getDataSource(), getDatabaseSwitch(object), List.of(new SQLDatabasePersistAction(ddl)));
+    }
+
+    /**
+     * Whether {@link #inObjectDatabase} starts the object's DDL text with a switch to the object's database (SQL Server: an
+     * object inside a database). A query window opened with that text runs in the object's database
+     * ({@code QueryWindows.openPlacedScript}), so that the switch does not move a session the window shares with others.
+     */
+    static boolean switchesToObjectDatabase(@NotNull DBSObject object) {
+        return !(object instanceof DBSCatalog) && getDatabaseSwitch(object) != null;
     }
 
     /**

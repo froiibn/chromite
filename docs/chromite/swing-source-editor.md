@@ -122,7 +122,8 @@ DB에 생긴 개체를 보여 준다. 본문은 모델·SWT 구성기에 있는 
   ALTER 대상 ▸ 클립보드 글은 둔다(붙여 실행한 세션이 제자리로 돌아옴). 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 개체의 곳이 공유 세션의 곳과 다르면
   그곳으로 연 자기 세션에서 돈다(`MainFrame.runWhereScriptGoes` → `SqlEditorPanel.setScriptPlace`, 2026-11-30). 그 전에는 공유 창의 글이 돌아오는 문장을 두어 공유 세션을
   옮겼다 돌려놓았고, 가운데 문장이 실패해 스크립트가 멈추면 공유 세션이 개체의 곳에 남았다
-  ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창"). 2026-11-28까지는 스크립트를 만들기 전에 주 세션을 개체의 곳으로 옮겨 주 세션을 함께 쓰는 창이 모두 따라갔다
+  ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창"). SQL Server 개체의 CREATE 글(DDL 보기와 같은
+  `USE <db>` 배치로 시작)을 연 창(CREATE 대상, SQL 생성 ▸ DDL의 객체 하나)도 2026-12-01부터 같은 길이다(`QueryWindows.openPlacedScript`, 앱 변경 #199). 2026-11-28까지는 스크립트를 만들기 전에 주 세션을 개체의 곳으로 옮겨 주 세션을 함께 쓰는 창이 모두 따라갔다
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창").
 - **실행 뒤 다시 읽기:** 실행이 끝날 때마다(성공 여부와 상관없이) 다시 읽는다. MySQL처럼 `DROP` 뒤 `CREATE`가 실패하면 개체가 사라지므로 트리가 그 상태를 보여야 한다.
   Modify는 개체 노드만 다시 읽어 가볍다. 개체가 없어졌으면 모델이 노드를 지운다. New는 폴더를 다시 읽는데, 모델은 폴더의 부모(스키마)를 다시 읽는다
@@ -189,3 +190,7 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - 2026-11-30 수정·새 개체 틀 창은 글이 옮겨 가는 개체의 곳에서 실행한다: 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 그곳으로 연 자기 세션에서 돌고,
   쿼리 창의 수정 글은 늘 돌아가기 문장을 뺀다(`chromite/shared-modify-own-session`, 앱 변경 #197, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)).
   "창이 도는 DB/스키마"를 고쳐 씀. 회귀 테스트는 실행하지 않았다.
+- 2026-12-01 SQL Server 개체의 CREATE 글(`SourceScripts.inObjectDatabase`, 맨 앞 `USE <db>`)을 연 쿼리 창(스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창,
+  SQL 생성 ▸ DDL의 객체 하나)도 수정 창과 같이 개체의 DB에서 돈다(`SourceScripts.switchesToObjectDatabase` → `QueryWindows.openPlacedScript`). "창이 도는 DB/스키마"에
+  한 줄 더함(`chromite/scripting-create-own-session`, 앱 변경 #199, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
+  "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창"). 회귀 테스트는 실행하지 않았다.
