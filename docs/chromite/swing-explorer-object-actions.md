@@ -33,6 +33,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
   단추: 복사, 쿼리 창에서 열기(실행하지 않고 새 쿼리 창으로), 실행, 취소.
   바꾸는 개체가 주 세션의 DB/스키마 밖이면(관리자가 그곳으로 가고 돌아오는 문장을 넣는 경우) 그 창은 주 세션을 함께 쓸 때 자기 세션에서 돈다(2026-12-01, 앱 변경 #202,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창"). SQL 생성 ▸ CALL(SQL Server)의 창도 프로시저의 DB에서 돈다(같은 절).
+  데이터베이스·스키마를 지우는 창은 지우는 그 곳이 아니라 그것이 든 곳(스키마의 DB, DB면 연결의 기본값)에서 돈다. 자기 세션을 가진 PostgreSQL DB의 "실행"은 연결의
+  기본 DB에서 한다(2026-12-02, 앱 변경 #216, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창").
 - 실행을 고르면 그 연결에 커밋하지 않은 트랜잭션이 있을 때 먼저 커밋 / 롤백 / 취소를 묻는다("트랜잭션").
 
 ## 구조
@@ -501,3 +503,7 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 2026-12-01 삭제·이름 바꾸기·속성·새 개체 미리 보기의 "쿼리 창에서 열기"와 SQL 생성 ▸ CALL(SQL Server): 글이 주 세션의 곳 밖으로 세션을 옮기면 창이
   `QueryWindows.openMovingScript`·`openPlacedScript`로 열려 주 세션을 함께 쓸 때 자기 세션에서 돎(`chromite/preview-scripts-own-session`, 앱 변경 #202,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창"). 전에는 가운데 문장이 취소·실패하면 공유 세션이 개체의 곳에 남았다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 데이터베이스·스키마 삭제의 "쿼리 창에서 열기" 창이 그것이 든 곳에서 돎(`ExplorerObjectCommands.getWindowPlace`), 자기 세션을 가진 PostgreSQL DB의
+  삭제 "실행"이 연결의 기본 DB의 문맥에서 함(`getDropContextObject`) (`chromite/drop-database-preview-window`, 앱 변경 #216,
+  [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창"). 전에는 SQL Server 창이 3702, PostgreSQL 창이 "cannot drop the currently
+  open database", PostgreSQL 실행이 "연결이 닫혔습니다"로 실패했다. 회귀 테스트는 실행하지 않았다.

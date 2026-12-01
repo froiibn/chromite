@@ -549,7 +549,7 @@ DB 선택·상태 줄은 그 뒤 세션에서 읽는다. 연결의 주 세션과
 | 상위 N개 행 선택(Object Explorer, ERD, 데이터베이스 복사 뒤 표 열기), 데이터 검색의 행 열기 | 그 표 |
 | 스크립팅 ▸ CREATE·SELECT 대상 ▸ 새 쿼리 편집기 창 | 선택한 개체 |
 | SQL 생성 | 첫 개체(한 글은 한 DB에서만 돈다) |
-| 바꾸기 미리 보기의 "쿼리 창에서 열기"(삭제·이름 바꾸기·새 개체·속성 바꾸기 `runChange`, 유지 관리 명령, 테이블 디자이너의 스크립트·저장) | 첫 변경의 개체, 첫 개체, 그 표. 실행 단추는 전부터 개체의 문맥에서 돈다 |
+| 바꾸기 미리 보기의 "쿼리 창에서 열기"(삭제·이름 바꾸기·새 개체·속성 바꾸기 `runChange`, 유지 관리 명령, 테이블 디자이너의 스크립트·저장) | 첫 변경의 개체, 첫 개체, 그 표. 실행 단추는 전부터 개체의 문맥에서 돈다. 지우는 DB·스키마면 그것이 든 곳(2026-12-02, 아래 "지우는 DB·스키마의 미리 보기 창") |
 | 결과 그리드 ▸ SQL 생성 ▸ 쿼리 창에서 열기(`ResultSetGenerateSql.show` → `ResultSetGrid.Host`·`QueryResultsView.Listener`·`SqlEditorPanel.Host`의 `openScript`) | 결과 세션의 기본 스키마(없으면 DB). 원본 표 대신 세션을 고른 이유: CREATE TABLE(결과를 담을 표)은 원본 표가 없을 수 있고 그 세션의 기본 스키마에 만든다(`getTargetContainer`). 행 문장은 원본 표 하나에서 오며 PostgreSQL에서는 그 표가 세션의 DB에만 있을 수 있고, 스키마는 글이 쓴다 |
 | 사용 권한·로그인/사용자/역할 대화상자의 스크립트(`SecurityCommands.showScript`·`applyScript`) | 대화상자를 연 개체(`SecurityDialect.getContext`, 실행 `SecurityDialect.execute`도 그 개체의 인스턴스에서 돈다) |
 | 작업 스케줄러 스크립트(`SchedulerCommands` 삭제, `SchedulerScriptDialog`) | `Backend.location`: pg_cron은 설치된 DB(`PostgreCronScheduler.getDatabase`, 실행도 그 DB), MySQL 이벤트는 그 DB. Oracle은 없음(전과 같음) |
@@ -1270,6 +1270,60 @@ getDefaultInstance()`), 같은 문맥에서 도는 다른 쿼리 창이 없으�
 
 **확인:** 아래 "확인 기록 (2026-12-02, 다른 DB에 묶인 마지막 창이 떠날 때)".
 
+## 지우는 DB·스키마의 미리 보기 창 (2026-12-02, 앱 변경 #216)
+
+**보고(#202 작업 중 코드 읽기, 중간 확신):** 창마다 자기 세션인 기본 설정에서 데이터베이스 삭제 ▸ 미리 보기 ▸ "쿼리 창에서 열기" 창이 그 데이터베이스에서 열려,
+창의 `DROP DATABASE X`가 창 자신의 세션 때문에 실패한다. 사용자 원칙(2026-12-01): "SSMS처럼 USE를 통해 연결 DATABASE를 변경하거나 DBNAME.DBO.TABLE 과같이 쓰는 UX여야 한다".
+
+**고치기 전 사실(`origin/command` `a04d903820` 빌드, 시험 VM, 연결 자동 커밋, 기본 DB/스키마 `chr_216_a`, 지울 것 `chr_216_x…`, 아래 확인 기록).** 지울 DB/스키마 X의
+삭제 ▸ 미리 보기 ▸ "쿼리 창에서 열기" 창을 실행(F5, 위험한 문 확인에서 실행):
+
+| DB | 창마다 자기 세션(기본값) | 주 세션을 함께 씀 | 미리 보기의 "실행" |
+|---|---|---|---|
+| SQL Server 2022 | 창 DB X. **3702** "Cannot drop database … because it is currently in use", X 남음 | 창은 주 세션(A)에서 돎, 성공(다른 세션이 X에 없을 때) | 성공(주 세션, A) |
+| PostgreSQL 17("모든 데이터베이스 표시") | 창 세션이 X로 다시 연결됨(`instance=X`). **55006** "cannot drop the currently open database" | 창이 X의 주 세션에 묶임(`Main <X>`). 같은 55006 | **실패**: "변경을 저장하는 중에 연결이 끊겼습니다 … 08003 이 연결은 닫혔습니다", X 남음 |
+| MariaDB 11.8, MySQL 8.4 | 창 DB X. 성공, 그 뒤 창 세션의 `DATABASE()` NULL, 창 DB 표시 빈칸 | 창은 주 세션(A), 성공 | (실행하지 않음, 코드 같은 길) |
+| Oracle 26ai(사용자/스키마) | 창 현재 스키마 X. `DROP USER X CASCADE` 성공, 그 뒤 창이 지운 스키마 X를 보임 | 창은 주 세션(A), 성공 | (실행하지 않음) |
+
+- SQL Server 이름 바꾸기(`ALTER DATABASE X MODIFY NAME`)는 X 안의 세션에서도 성공했다(관리 세션으로 확인). 데이터베이스 속성(SQL Server 설명)은 X 안의 문맥이어야
+  만들어진다(`SQLServerDatabaseManager.addObjectExtraActions`의 `isExtendedPropertyAddressable`). 그래서 지우기만 고쳤다.
+- PostgreSQL은 Object Explorer에서 X를 고르기만 해도 X의 `Main <X>`·`Metadata <X>` 세션이 열린다(`pg_stat_activity`). 기본 DB(A)의 창에서 같은 `DROP DATABASE X`를 보내면
+  **55006** "database … is being accessed by other users / There are 2 other sessions" — Chromite 자신의 그 두 세션이다.
+
+**근본 원인:**
+- 창: `ExplorerObjectCommands.runChange`가 첫 변경의 개체를 창의 곳으로 넘기고(옛 832–839행) `MainFrame.getObjectPlace`(1487–1495행)는 개체가 DB/스키마 **자신**이면 그것을
+  이름으로 쓴다. 그래서 지우는 DB/스키마의 창이 그 안에서 열렸다(자기 세션은 `setRestoredDefaults` → `openWindowContext`, PostgreSQL 공유 창은 `shareInstance`). 개체 안의 표·루틴에는
+  맞는 규칙이지만, 지우는 그 DB/스키마는 문장이 돌 곳이 아니다.
+- PostgreSQL 실행: 삭제의 명령 문맥이 `DBUtils.getDefaultContext(X)`(`ExplorerObjectCommands.createCommandContext`)이고, PostgreSQL DB는 자기 인스턴스라 그것이 X의 주 세션이다.
+  삭제 동작(`PostgreDatabaseManager.DeleteDatabaseAction.beforeExecute` → `database.shutdown`)이 X의 세션을 닫은 뒤 그 닫힌 세션에서 `DROP`을 보냈다.
+
+**고친 것(`ui.swing`만, `ExplorerObjectCommands`):**
+- `getWindowPlace`(새): 첫 변경이 DB(`DBSCatalog`)나 스키마(`DBSSchema`) 자신을 지우는 명령(`DBECommandDeleteObject`)이면 창의 곳은 그 부모다(스키마의 DB, DB는 데이터 소스 =
+  곳 없음 → 연결의 기본값). 그 밖의 변경은 전처럼 첫 변경의 개체. 명령은 미리 보기를 닫으면 버려지므로 스크립트를 만들 때(`prepare`) 정해 `PreparedChange.place`에 둔다.
+  창은 전처럼 `openScript`/`openMovingScript`로 열린다: 자기 세션은 그곳에서 열리고, 공유 창은 공유 세션(기본 DB의 주 세션)을 그대로 쓴다. 어느 세션도 옮기지 않는다.
+- `getDropContextObject`(새): 지우는 개체가 자기 세션을 가진 DB(`DBSInstance`, 연결의 기본 인스턴스가 아님: PostgreSQL 계열)면 삭제 명령 문맥을 그 부모(데이터 소스)의 것으로
+  만든다. 새 DB를 만들 때(`NewObjectCommands`)와 같은 문맥, 곧 연결의 기본 DB의 주 세션이다. 삭제 동작이 X의 세션을 닫고 그 문맥에서 `DROP DATABASE X`를 보낸다.
+- 창의 글은 바꾸지 않았다(미리 보기·복사와 같은 글, `USE master` 같은 문장을 넣지 않음). 새 화면 요소·설정·글·질문은 없다.
+
+**고친 뒤(같은 시험):** SQL Server·MariaDB·MySQL·Oracle 창은 기본 DB/스키마 A에서 열리고 실행이 성공하며, 실행 뒤에도 창은 A를 보인다(자기 세션·공유 모두). PostgreSQL 실행은
+성공한다(X의 세션을 닫고 A의 주 세션에서 `DROP`). PostgreSQL 창은 A에서 열리지만(자기 세션 `instance=chr_216_a`, 공유 창 `Main <chr_216_a>`) 실행은 위의 55006 "being accessed by
+other users"로 실패한다(Chromite의 `Main <X>`·`Metadata <X>`). PostgreSQL 스키마 삭제 창은 그 DB(A)의 `public`에서 돌고 성공했다.
+
+**남은 것(PostgreSQL 창, 고르지 않음, 사용자 결정 필요):** 창의 `DROP DATABASE`를 막는 것은 Chromite 자신의 X 세션이다. 고칠 길:
+1. 모델: PostgreSQL DB 삭제에 "기존 연결 닫기"(`FEATURE_CLOSE_EXISTING_CONNECTIONS`)를 주고 글을 `DROP DATABASE X WITH (FORCE)`(PostgreSQL 13 이상)로 만든다
+   (`ext.postgresql`, SQL Server의 `SET SINGLE_USER WITH ROLLBACK IMMEDIATE`와 같은 자리). 다른 사용자의 세션도 끊는다.
+2. 창을 열 때(또는 그 창의 실행 전에) X의 인스턴스 세션을 닫는다(실행의 `shutdown`과 같음). 그 사이 탐색기가 X를 다시 열 수 있고, X에 묶인 다른 창의 세션도 닫히므로
+   트랜잭션 질문이 더 필요하다.
+3. 그대로 둔다: 미리 보기의 "실행"은 이제 된다.
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `ExplorerObjectCommands` | `getWindowPlace`·`getDropContextObject`(새), `PreparedChange.place`, `runChange`가 그 곳으로 창을 엶, `delete`가 `getDropContextObject`의 문맥을 씀 |
+
+**확인:** 아래 "확인 기록 (2026-12-02, 지우는 DB·스키마의 미리 보기 창)".
+
 ## upstream 대비 변경점
 
 - SWT 편집기는 실행 뒤 기본 DB/스키마 다시 읽기가 설정(기본 꺼짐)이었다. Swing은 설정 없이 늘 읽는다(사용자 요구 "실제 세션 값과 콤보가 늘 같아야 함").
@@ -1739,6 +1793,40 @@ PGO(같은 서버, 창마다 자기 세션), MS(SQL Server 2022)·MA(MariaDB 11.
 **확인하지 못한 것:** PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase` 인스턴스라 같은 길, 코드 읽기), 100% 배율, 영어 글(키만 추가, 화면에서 보지 않음),
 Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테스트는 실행하지 않았다.
 
+### 확인 기록 (2026-12-02, 지우는 DB·스키마의 미리 보기 창)
+
+Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(탐색기 메뉴 "삭제", 삭제 확인의 "삭제", 미리 보기의 "쿼리 창에서 열기"·"실행",
+위험한 문 확인의 "실행"을 그대로 누름. F5는 `SqlEditorPanel.execute`, 창 닫기는 `MainFrame.closeQueryWindow`, OS 입력 없음). 고치기 전 `a04d903820` 빌드, 고친 빌드는 이 브랜치.
+연결 9개(모두 자동 커밋, 기본 DB/스키마 `chr_216_a`): MS·PG·MA·MY·ORA(창마다 자기 세션), MSN·PGN·MAN·ORAN("쿼리 창마다 별도 연결" 안 함). PG·PGN은 "모든 데이터베이스 표시".
+서버 쪽은 따로 연 관리 세션에서 읽었다(`sys.databases`, `pg_database`·`pg_stat_activity`, `information_schema.SCHEMATA`, `dba_users`).
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MS 자기 세션, X 삭제 창 | 창 `(60)` DB `chr_216_x1`, F5 3702, X 남음 | 창 `(80)` DB `chr_216_a`, 성공, X 없음 |
+| MSN 공유, X 삭제 창 | 창 = 주 세션 `(55)` A. 자기 세션 창 `(60)`이 X에 있는 동안 3702, 그 창을 닫은 뒤 성공 | 창 = 주 세션 `(58)` A, 성공 |
+| MS 미리 보기 "실행" | 성공(`MS/META_DDL`) | 성공 |
+| MS 연결 새로 고침 뒤, 연결 끊기 → 연결 뒤 X 삭제 창 | — | 창 `(86)`·`(90)` A, 둘 다 성공 |
+| PG 자기 세션, X 삭제 창 | 창 `instance=chr_216_x1`, 55006 "cannot drop the currently open database" | 창 `instance=chr_216_a`, 55006 "being accessed by other users"(`Main <X>`·`Metadata <X>`) |
+| PGN 공유, X 삭제 창 | 창 = `Main <chr_216_x1>`, 55006 "currently open" | 창 = `Main <chr_216_a>`, 55006 "being accessed by other users" |
+| PG 미리 보기 "실행" | 실패 "연결이 닫혔습니다"(08003), X 남음 | 성공(`PG/META_DDL`), X의 세션 닫힘, X 없음 |
+| PG `chr_216_a`의 스키마 삭제 창 | — | 창 `chr_216_a`·`public`, `DROP SCHEMA … CASCADE` 성공 |
+| MA·MY 자기 세션, X 삭제 창 | 창 DB X, 성공, 뒤에 창 DB 빈칸(세션 DB NULL) | 창 DB A, 성공, 뒤에도 A |
+| MAN 공유 | 창 = 주 세션 A, 성공 | 같음 |
+| ORA 자기 세션, X 삭제 창 | 창 현재 스키마 `CHR_216_X1`, 성공, 뒤에도 지운 `CHR_216_X1` | 창 `CHR_216_A`, 성공, 뒤에도 A |
+| ORAN 공유 | 창 = 주 세션 `CHR_216_A`, 성공 | 같음 |
+
+시험 연결은 모두 자동 커밋이라 연 트랜잭션이 없었다. 시험 DB·사용자는 끝에 앱을 멈춘 뒤 지우고 카탈로그로 확인했다(`sys.databases`·`pg_database`·두 `SCHEMATA`의 `chr_216%` 0개,
+Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_scratch\drop-database-preview-window\s\before\`, `…\s\after\`(`*-window.sql`, `*.txt.log`),
+지우기 증거 `…\cleanup-proof.log`. 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림): `…\s\before\shots\ms-before-1-own-window-after-run.png`(창 `(60)` `chr_216_x1`, 3702),
+`pg-before-1-own-window-after-run.png`, `pgn-before-shared-window-after-run.png`, `ma-before-own-window-after-run.png`(창 DB 빈칸), `ora-before-own-window-after-run.png`(`CHR_216_X1`),
+`…\s\after\shots\ms-after-own-window-before-run.png`·`ms-after-own-window-after-run.png`(창 `(80)` `chr_216_a`, 성공), `msn-after-shared-window-after-run.png`,
+`pg-after-own-window-after-run.png`·`pgn-after-shared-window-after-run.png`(A, 55006 "being accessed"), `ma-after-own-window-after-run.png`, `my-after-own-window-after-run.png`,
+`ora-after-own-window-after-run.png`, `oran-after-shared-window-after-run.png`.
+
+**확인하지 못한 것:** 수동 커밋 연결(SQL Server `DROP DATABASE`는 사용자 트랜잭션 안에서 돌 수 없음: 수동 커밋 창에서의 실행은 시험하지 않음), 연결의 기본 DB가 지우는 X인 경우
+(창·실행 모두 X에서 돌아 전처럼 실패할 것, 코드 읽기), "기존 연결 닫기"를 고른 SQL Server 삭제 창, PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase`, 코드 읽기),
+여러 DB를 한 번에 지우는 창(첫 개체로 정함, 코드 읽기), 100% 배율. 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-11 최초 작성: #33(현재 DB 따라가기), #44(실행 중 표시), #40(자동완성 창 닫기), #50(단축키를 도구 설명에), #57(닫기 단추 모양)
@@ -1847,3 +1935,9 @@ Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테�
   "프로시저 실행 창의 스키마"·"주 세션을 함께 쓰는 창의 자기 세션"·"개체의 곳으로 옮겨 가는 글"의 복원 문장을 고침. 확인 기록은
   [swing-query-window-recovery.md](swing-query-window-recovery.md) "확인 기록 (2026-12-02, 실행 기준)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다시 시작 복원과
   닫은 탭 다시 열기로 돌아온 위 창들의 실행 세션(주 세션을 함께 쓰는 연결), PostgreSQL 프로시저 실행 창의 복원 뒤 스키마 검사(전에는 복원 뒤에 없었음).
+- 2026-12-02 `chromite/drop-database-preview-window`(앱 변경 #216): "지우는 DB·스키마의 미리 보기 창"과 그 확인 기록, "개체에서 연 창의 DB" 표의 미리 보기 줄. 데이터베이스·스키마
+  삭제의 "쿼리 창에서 열기" 창이 그것이 든 곳(스키마의 DB, DB면 연결의 기본값)에서 돌고(`ExplorerObjectCommands.getWindowPlace`), 자기 세션을 가진 PostgreSQL DB의 삭제 "실행"이
+  연결의 기본 DB의 문맥에서 한다(`getDropContextObject`). 전에는 SQL Server 창이 3702, PostgreSQL 창이 "cannot drop the currently open database", PostgreSQL 실행이 닫힌 세션으로
+  실패했고, MySQL·Oracle 창은 지운 DB/스키마에 남았다. PostgreSQL 창은 Chromite 자신의 그 DB 세션 때문에 여전히 실패한다("남은 것"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 삭제 미리 보기의 "쿼리 창에서 열기" 창이 여는 곳(DB·스키마 삭제, 모든 드라이버), PostgreSQL 계열 DB 삭제의 실행 문맥, 다른 개체의 삭제·이름 바꾸기·속성·새 개체
+  미리 보기 창(바뀌지 않아야 함).
