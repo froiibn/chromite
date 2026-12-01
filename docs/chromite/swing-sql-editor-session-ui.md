@@ -1226,6 +1226,7 @@ B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이
 **바꾸지 않은 길(보고만):**
 - Schema Compare 글 안의 지우기 쌍(위 #197·#199 보고): 이 변경 밖에서 2026-12-02(#204)에 고쳤다([schema-compare.md](schema-compare.md) "SQL Server: 지우기 뒤의 USE").
 - SQL 생성 ▸ CALL(SQL Server, 프로시저 여럿): 글이 한 배치에 `DECLARE @return_value`를 여러 번 써 134 오류로 실행되지 않는다(사이에 `GO`가 없음, 확인 기록).
+  이 변경 밖에서 2026-12-02(#215)에 고쳤다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 ▸ CALL의 SQL Server 글").
 
 **확인:** 아래 "확인 기록 (2026-12-01, 여러 곳으로 옮겨 가는 글)".
 
