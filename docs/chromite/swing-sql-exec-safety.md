@@ -143,16 +143,17 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 - **고친 것.** 준비 Job이 문장을 나눈 뒤 `SqlExecutionSafety.checkReadOnly`가 읽기 전용 연결이면 문장마다(`GO` 배치는 다시 문장으로) SWT와 같은 판단에
   TRUNCATE와 위험한 문 확인의 DROP 판단을 더해 본다: `SQLQuery.isMutatingStatement()`(INSERT, UPDATE, DELETE, MERGE, CREATE, ALTER, DROP, `SELECT … INTO`,
   쓰는 WITH), `isTruncate()`, `isDrop`, LSM 파서가 객체 작업으로 읽는 문장(`recognizeAll`: JSQLParser가 읽지 못하는 `ALTER PROCEDURE`, `CREATE PACKAGE`,
-  `RENAME` 등). 하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
+  `RENAME` 등), 그리고 `GRANT`·`REVOKE`·`DENY`(문장 첫 낱말, `isPermissionStatement`, 사용자 결정 2026-12-02: 두 파서 모두 바꾸는 문장으로 보지 않음).
+  하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
   사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
   objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
   위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
-- **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음).** 두 파서가 쓰기로 읽지 못하는 문장(프로시저 호출 `EXEC`·`CALL`, PL/SQL·T-SQL 블록, `GRANT`·`REVOKE`,
-  `DECLARE`·`SET`·`USE`·`SHOW`·`DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다. 그래서 SQL Server·Oracle에서는
-  쓰는 프로시저의 호출, 블록 안의 쓰기, `GRANT`, 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`, 파서가 한 문장으로 봄)이 여전히 실행된다.
-  이것을 막을지(예: Chromite Agent처럼 "읽기로 증명하지 못하면 쓰기", `AgentSqlClassifier`)는 사용자 결정으로 남겼다(아래 "남은 것").
+- **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
+  PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·`DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
+  **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기, 구분자 없이 이어 쓴
+  T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`, 파서가 한 문장으로 봄)이 실행된다. PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안).
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
   (`ObjectMaintenanceCommands`), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
@@ -230,9 +231,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
-- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 필요).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·`GRANT`·구분자 없는 T-SQL은
-  SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 `SET [SESSION] TRANSACTION READ WRITE` 뒤에는 그렇다. 막으려면 무엇을 쓰기로 볼지
-  (프로시저 호출 전부? 읽기로 증명되지 않은 모든 문장?)와 그때의 문구를 정해야 한다.
+- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·구분자 없는
+  T-SQL은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 `SET [SESSION] TRANSACTION READ WRITE`를 따로 실행한 뒤에는 그렇다.
 - **데이터 가져오기는 읽기 전용 연결을 막지 않는다.** 읽기 전용은 `PERMISSION_IMPORT_DATA`를 없애지 않고(`DataSourceDescriptor.hasModifyPermission`),
   가져오기는 그 권한만 본다(`DatabaseTransferConsumer.initExporter`). 고치는 곳이 `registry` 또는 `data.transfer` 번들이라 이 작업에서 바꾸지 않았다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
@@ -251,3 +251,4 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-02 읽기 전용 연결의 변경 문 거절(앱 변경 213, `chromite/readonly-connection-exec`): SWT에 있던 실행 전 검사를 쿼리 창·`@include`·Query Library 예약 실행에 옮김
   (`SqlExecutionSafety.checkReadOnly`). 전에는 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다. 분류하지 못하는 문장과 데이터 가져오기는 "남은 것".
 - 2026-12-02 읽기 전용 연결의 거절 글을 따로 둠(`editor_sql_read_only_refused`, 사용자 결정): 실행 제한 글을 빌려 쓰던 것을 바꿈. 쿼리 창·`@include`·예약 실행이 같은 글
+- 2026-12-02 읽기 전용 연결에서 `GRANT`·`REVOKE`·`DENY`도 거절(`SqlExecutionSafety.isPermissionStatement`, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄("분류하지 못하는 문장")
