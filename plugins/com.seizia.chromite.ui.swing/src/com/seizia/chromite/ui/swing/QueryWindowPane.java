@@ -44,12 +44,14 @@ import java.awt.event.MouseEvent;
  *     {@link #updateTab}이 맞춘다. 탭을 메인 창의 탭 줄로 끌어 놓으면 그 자리로 돌아가고({@link Host#queryTabDropped}), 오른쪽 클릭은 메인 창의
  *     탭 메뉴({@link Host#showQueryTabMenu})다. 닫기 단추와 가운데 단추는 탭 닫기와 같은 경로({@link Host#closeQueryWindow})다.</li>
  *     <li>결과 카드의 높이는 담는 쪽이 정한다({@link #setResultsHeight}): 별도 창은 쿼리 창이 메인 창에서 차지하던 결과 크기, 오른쪽 칸은 왼쪽
- *     Results 카드와 같은 높이에서 시작하는 크기(상태 표시줄만큼 낮게, {@link #getStatusBarHeight}: 두 칸의 그리드 행이 나란히 오게).</li>
+ *     Results 카드와 같은 크기(나누는 동안 왼쪽도 아래에 같은 높이의 상태 표시줄이 있어 두 칸의 그리드 행이 나란히 온다, 앱 변경 #203).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-01 최초 작성: {@link QueryWindowFrame}의 내용(도구 막대, 탭 줄, 편집기·결과 카드, 상태 표시줄, 탭 끌기)을 꺼내 별도 창과 메인 창의
  *   오른쪽 칸이 함께 씀(앱 변경 #200, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
+ * - 2026-12-01 오른쪽 칸의 결과 높이가 왼쪽 Results 카드와 같음: 나누는 동안 왼쪽 쿼리 창의 상태 칸이 왼쪽 아래 상태 표시줄로 가서 두 칸 모두 아래에
+ *   상태 표시줄이 있음. 상태 표시줄만큼 낮추던 {@code getStatusBarHeight} 삭제(앱 변경 #203, 같은 문서 같은 절)
  */
 final class QueryWindowPane extends JPanel {
 
@@ -234,14 +236,6 @@ final class QueryWindowPane extends JPanel {
     void setResultsHeight(int height) {
         Insets insets = resultsCard.getInsets();
         split.setDividerLocation(Math.max(0, split.getHeight() - split.getDividerSize() - height - insets.top - insets.bottom));
-    }
-
-    /**
-     * The status bar below the results: what the main window's Results card has not (it ends at the document area's
-     * bottom edge).
-     */
-    int getStatusBarHeight() {
-        return statusBar.getHeight();
     }
 
     /**

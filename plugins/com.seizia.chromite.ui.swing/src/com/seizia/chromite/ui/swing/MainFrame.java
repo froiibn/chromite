@@ -176,7 +176,9 @@ import java.util.function.Supplier;
  *     <li>우측 표시(앱 변경 #200): 쿼리 창 하나를 문서 영역 오른쪽 칸에 둘 수 있다({@link #moveToRight}). 문서 영역은 처음부터 가로 분할
  *     ({@code documentsSplit}: 왼쪽 = 문서 탭과 Results 카드, 오른쪽 = 칸)이고, 칸이 없으면 오른쪽이 숨고 분할선이 없다. 칸은 별도 창의 내용
  *     ({@link QueryWindowPane}: 자기 도구 막대, 탭, 편집기, 결과, 상태 줄)이라 별도 창과 같은 그릇 목록({@link #getQueryPanes})에 들어가 끝내기·모두
- *     저장·복원(탭으로 돌아옴)·Window 메뉴·비교·Agent가 함께 다룬다. 칸은 하나라 다른 탭을 우측 표시하면 있던 것은 그 탭 자리로 돌아간다. 메인 창
+ *     저장·복원(탭으로 돌아옴)·Window 메뉴·비교·Agent가 함께 다룬다. 칸은 하나라 다른 탭을 우측 표시하면 있던 것은 그 탭 자리로 돌아간다. 나누는
+ *     동안 왼쪽 쿼리 창의 상태 칸은 메인 창 상태 표시줄 대신 왼쪽 아래 상태 표시줄({@code leftStatusBar})에 있어 칸마다 자기 줄이 그 아래에 있다
+ *     (앱 변경 #203, 메인 창 표시줄은 작업 공간 글만). 메인 창
  *     안의 활성 편집기는 키보드 초점이 있는 쪽이다({@code focusListener}, {@link #activateMainWindowPane}): 오른쪽 칸 안이면 칸의 쿼리 창, 왼쪽
  *     문서 영역 안이면 선택한 탭, 도구 창이면 그대로. 메인 창이 다시 활성이 되면 마지막으로 일한 쪽으로 돌아가고, 도구 막대 단추를 누르면 그 막대의
  *     쪽이 활성이 되며 초점이 다른 쪽에 있었으면 함께 옮긴다(단축키는 활성 쿼리 창 안에서만 걸리므로 초점과 활성 쪽이 갈라지지 않게).</li>
@@ -391,6 +393,8 @@ import java.util.function.Supplier;
  *   ({@link #showQueryWindow}, {@link #showResultsCard}, {@link #executionStateChanged}, {@link #titleChanged}, {@link #moveToNewWindow},
  *   {@link #moveToMainWindow}, {@link #closeQueryWindow}, 새 탭이 열릴 때)를 칸 기준으로 고침 (앱 변경 #200,
  *   docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
+ * - 2026-12-01 우측 표시 동안 왼쪽 쿼리 창의 상태 칸을 왼쪽 아래 상태 표시줄({@code leftStatusBar}, {@link #attachStatusLine})로: 전에는 메인 창
+ *   상태 표시줄 오른쪽 끝, 곧 오른쪽 칸과 도구 창 아래에 있었다. 오른쪽 칸의 결과는 왼쪽 Results 카드와 같은 높이로 (앱 변경 #203, 같은 문서 같은 절)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -494,6 +498,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * Holds {@link #rightPane}; hidden while there is none.
      */
     private final JPanel rightArea = new JPanel(new BorderLayout());
+    /**
+     * Status bar under the documents and their Results card, shown while the right pane is (app change #203): the left
+     * query window's status cells are there, as the right pane's are under it ({@link #attachStatusLine}).
+     */
+    private final StatusBar leftStatusBar = new StatusBar(""); //$NON-NLS-1$
     /**
      * The pane whose query window is the active editor ({@link #getActiveDocument}): a separate window's (activated last)
      * or the right pane; null for the main window's selected tab.
@@ -709,7 +718,12 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         // Show on Right (app change #200): a query window on the right of the documents and their Results card. Without
         // it the right side is hidden and there is no divider, as for a hidden Results card (ToolWindow.SplitHost)
         documentsSplit.setResizeWeight(0.5);
-        documentsSplit.setLeftComponent(documentSplit);
+        JPanel leftArea = new JPanel(new BorderLayout());
+        leftArea.setOpaque(false);
+        leftArea.add(documentSplit, BorderLayout.CENTER);
+        leftStatusBar.setVisible(false);
+        leftArea.add(leftStatusBar, BorderLayout.SOUTH);
+        documentsSplit.setLeftComponent(leftArea);
         rightArea.setOpaque(false);
         rightArea.setVisible(false);
         documentsSplit.setRightComponent(rightArea);
@@ -1964,11 +1978,13 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         documentsSplit.setDividerSize(UIManager.getInt("SplitPane.dividerSize")); //$NON-NLS-1$
         // Half of the document area each; both keep their share when the window is resized (resize weight)
         documentsSplit.setDividerLocation(Math.max(0, (documentsSplit.getWidth() - documentsSplit.getDividerSize()) / 2));
+        // The tabs' query window's status cells go under the left side
+        attachStatusLine();
         documentsSplit.validate();
         if (resultsHeight > 0) {
-            // Both end at the bottom of the document area, the pane's results above its status bar: lower by it, the
-            // grid starts at the same height as the Results card's
-            pane.setResultsHeight(Math.max(0, resultsHeight - pane.getStatusBarHeight()));
+            // Both sides end in a status bar of the same height and the Results card keeps its height (the documents
+            // above it give up the room of the left one): the same height, the grids start side by side
+            pane.setResultsHeight(resultsHeight);
         }
         textCompareCommand.update();
         activateMainWindowPane(pane, false);
@@ -1992,6 +2008,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         rightArea.remove(pane);
         rightArea.setVisible(false);
         documentsSplit.setDividerSize(0);
+        // The tabs' query window's status cells go back into the main window's status bar
+        attachStatusLine();
         documentsSplit.revalidate();
         documentsSplit.repaint();
         textCompareCommand.update();
@@ -2786,7 +2804,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         // No query window: the card lets go of the last window's tab row (the Results card is hidden)
         attachResults(editor != null ? editor.getResultsView().getComponent() : null);
         resultsSplit.update();
-        attachStatusLine(editor != null ? editor.getStatusLine() : null);
+        attachStatusLine();
         sqlEditorToolBar.setActiveEditor(editor);
         // A window that shares the connection's main context shares its commit mode with the other windows. Reading it
         // opens the window's session, which a query window moving in or out must not do to the tab that becomes selected
@@ -2849,18 +2867,26 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Shows the active query window's status cells in the main window's status bar; other documents (DDL, tool
-     * documents) and the empty document area show the workspace text there.
+     * Shows the status cells of the selected tab's query window in the main window's status bar; other documents (DDL,
+     * tool documents) and the empty document area show the workspace text there. While the right pane is there the
+     * cells are in the status bar under the left side instead, so that each side has its own under it (app change #203),
+     * and the main window's bar keeps the workspace text; under a left side without a query window that bar is empty.
      */
-    private void attachStatusLine(@Nullable QueryStatusLine statusLine) {
+    private void attachStatusLine() {
         // The status bar is made after the document tabs, whose listener calls this
         if (statusBar == null) {
             return;
         }
+        SqlEditorPanel editor = getTabEditor();
+        QueryStatusLine statusLine = editor != null ? editor.getStatusLine() : null;
         if (statusLine != null) {
             updateLookAndFeel(statusLine);
         }
-        statusBar.setLine(statusLine);
+        boolean split = rightPane != null;
+        // The bar that lets go first: a line is in one bar at a time
+        (split ? statusBar : leftStatusBar).setLine(null);
+        (split ? leftStatusBar : statusBar).setLine(statusLine);
+        leftStatusBar.setVisible(split);
     }
 
     private void updateQueryActions() {
