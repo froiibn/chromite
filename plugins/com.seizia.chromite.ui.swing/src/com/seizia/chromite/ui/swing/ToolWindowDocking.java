@@ -90,7 +90,8 @@ import java.util.StringJoiner;
  *     (모르는 이름을 라이브러리에 넘기면 클래스 이름으로 객체를 만들려 하므로 먼저 검사한다). 파일 이름의 숫자는 형식 버전이다.</li>
  *     <li>이전 분할 창 배치의 설정({@code <id>.visible}, {@code <id>.size})은 배치 파일이 없는 첫 실행에서 보이기 여부만 옮기고 지운다.
  *     크기와 Registered Servers가 위였던 순서는 옮기지 않고 기본 배치(Object Explorer 위, Registered Servers 아래)로 시작한다.</li>
- *     <li>Islands 모양: 라이브러리 패널은 투명하게 하고 테두리를 지운다({@link #decorate()}). 루트({@link Root})가 캔버스와 카드 바탕을
+ *     <li>Islands 모양: 라이브러리 패널은 투명하게 하고 테두리를 지운다({@link #decorate()}). 라이브러리가 테마를 바꿀 때마다 다시 넣는
+ *     테두리는 넣는 순간 지운다. 나중에 지우면 그 사이의 배치에서 문서 영역이 줄었다 늘며 분할 창이 움직인다. 루트({@link Root})가 캔버스와 카드 바탕을
  *     칠하고, 자식을 그린 뒤 카드 모서리를 캔버스 색으로 덮는다({@link IslandPanel#paintCorners}). 카드 사이 틈은 라이브러리 분할 창의
  *     분할선({@code SplitPane.dividerSize} 6)이다. 끌어 놓을 자리 표시는 강조색({@code ModernDocking.overlayBackground})이다.</li>
  *     <li>최소 폭: 라이브러리의 분할 창(JSplitPane)은 카드를 최소 폭보다 좁히지 않는다. 내용의 최소 폭(긴 개체 이름 레이블, 도구 막대 전체,
@@ -126,6 +127,9 @@ import java.util.StringJoiner;
  * - 2026-11-12 테마를 바꾸면 카드 밖에 사각형 1px 테두리가 남던 문제: 한 번의 테마 설치가 Look and Feel을 두 번 바꾸면(한국어 화면의 semibold,
  *   앱 변경 #67) 장식이 두 변경 사이에 돌아 라이브러리가 두 번째로 다시 넣은 테두리를 지우지 못했다. 장식 예약을 이번 설치의 작업들 뒤로 미룸
  *   (docs/chromite/swing-frontend.md "테마 전환 뒤 카드 테두리")
+ * - 2026-12-02 테마를 바꿀 때마다 Results 카드가 4px씩 낮아지고 오른쪽 칸 경계가 2px씩 옮겨지던 문제: 라이브러리가 다시 넣은 테두리를
+ *   장식이 지우기 전에 그 테두리로 한 번 배치했다. 장식한 패널의 테두리를 넣는 순간 지움
+ *   (앱 변경 #207, docs/chromite/swing-frontend.md "테마 전환과 분할 창 위치")
  */
 final class ToolWindowDocking {
 
@@ -157,6 +161,18 @@ final class ToolWindowDocking {
      * The text a clipped {@link JLabel} ends with (the label's UI draws it).
      */
     private static final String CLIPPED_TEXT_END = "..."; //$NON-NLS-1$
+    /**
+     * The bound property {@link JComponent#setBorder} fires.
+     */
+    private static final String BORDER_PROPERTY = "border"; //$NON-NLS-1$
+    /**
+     * Takes off a border the library puts on one of its panels at the moment it is put on ({@link #decorate(Container)}).
+     */
+    private static final PropertyChangeListener BORDER_REMOVER = e -> {
+        if (e.getNewValue() != null) {
+            ((JComponent) e.getSource()).setBorder(null);
+        }
+    };
 
     private final JFrame frame;
     private final Docking docking;
@@ -249,13 +265,14 @@ final class ToolWindowDocking {
             scheduleUpdate();
         });
         lookAndFeelListener = e -> {
-            // The library re-adds its panel borders on every look and feel change, in a task it posts then
-            // (DockingInternal.updateLAF -> ActiveDockableHighlighter.setNotSelectedBorder). A theme install can change the
+            // The library updates its panels on every look and feel change, in a task it posts then
+            // (DockingInternal.updateLAF, which also puts their borders back: a decorated panel takes it off at once, see
+            // decorate(Container)). A theme install can change the
             // look and feel twice in one EDT task (ChromiteTheme.install does so only in the first install of the process,
             // before the main window, when the UI language needs the bold semibold font; this keeps the decoration last if an
             // install with the main window open ever does): scheduling the update directly
-            // would coalesce with the first change and run between the library's two tasks, so the second one would put the
-            // borders back. Scheduling it from a task posted now queues the update behind every task of this install.
+            // would coalesce with the first change and run between the library's two tasks, so the second one would undo
+            // the decoration. Scheduling it from a task posted now queues the update behind every task of this install.
             if ("lookAndFeel".equals(e.getPropertyName())) { //$NON-NLS-1$
                 SwingUtilities.invokeLater(this::scheduleUpdate);
             }
@@ -838,6 +855,14 @@ final class ToolWindowDocking {
                 component.setOpaque(false);
                 if (child instanceof DockedSimplePanel || child instanceof DockedTabbedPanel) {
                     component.setBorder(null);
+                    // The library puts the border back on every look and feel change and lays the panel out with it in the
+                    // same task (DockingInternal.updateLAF), before the decoration scheduled for the change runs. That layout
+                    // made the content 2px smaller on each side, and a split in it whose UI the change had just replaced kept
+                    // its divider in pixels there, then gave the room back by its resize weight: the Results card lost 4px
+                    // and the right pane's share moved on every theme switch (app change #207). Taken off as it is put on,
+                    // the border is never laid out. Removed first so that the listener is added once
+                    component.removePropertyChangeListener(BORDER_PROPERTY, BORDER_REMOVER);
+                    component.addPropertyChangeListener(BORDER_PROPERTY, BORDER_REMOVER);
                 }
                 if (child instanceof JTabbedPane tabs) {
                     tabs.putClientProperty(FlatClientProperties.STYLE, UiSizes.TOOL_TABS_STYLE);
