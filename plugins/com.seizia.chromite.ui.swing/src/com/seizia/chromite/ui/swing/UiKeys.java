@@ -40,7 +40,8 @@ import java.util.Map;
  *     <li>마우스 수정자(Ctrl+클릭 다중 선택, Ctrl+휠 확대)도 같은 명령 키를 본다({@link #isCommandDown}). macOS에서 Ctrl+클릭은
  *     오른쪽 클릭(팝업 메뉴)이다.</li>
  *     <li>도움말·안내의 단축키 글자는 {@link KeyStroke}에서 만든다({@link #getText}): Windows "Ctrl+Shift+F", macOS "⇧⌘F"
- *     (Apple 순서 ⌃⌥⇧⌘, 구분 기호 없음). 그래서 .properties에는 키 글자를 적지 않는다.</li>
+ *     (Apple 순서 ⌃⌥⇧⌘, 구분 기호 없음). 그래서 .properties에는 키 글자를 적지 않는다. 메뉴 항목의 단축키 글자도 이 함수다
+ *     ({@link ChromiteMenuItemUI}): 문장 부호 키는 어디서나 글자("Ctrl+/")로 보인다.</li>
  *     <li>플랫폼을 받는 메서드({@link #forPlatform}, {@link #getText(KeyStroke, boolean)}, {@link #isCommandDown(int, int)})는
  *     Mac 없이 macOS 키를 시험하기 위해서다(UiKeysTest).</li>
  * </ul>
@@ -51,6 +52,7 @@ import java.util.Map;
  * - 2026-11-12 쿼리 편집기 열 선택의 키와 마우스 수정자({@link #columnSelect}, {@link #isColumnSelectDown}, 앱 변경 #49,
  *   docs/chromite/swing-sql-column-selection.md)
  * - 2026-12-02 두 키 조합 글자 {@code getChordText} 삭제: 쿼리 편집기에 두 키 조합이 없음(앱 변경 #220, docs/chromite/shortcuts.md)
+ * - 2026-12-02 주석만: 메뉴 항목의 단축키 글자도 {@link #getText}가 만듦({@link ChromiteMenuItemUI}, 앱 변경 #222)
  */
 final class UiKeys {
 

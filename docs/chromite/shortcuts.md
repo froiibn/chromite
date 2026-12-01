@@ -14,6 +14,7 @@ Control 키를 썼다(2026-11-09 devel 기준 Swing UI 19개 파일, `CTRL_DOWN_
 | `UiKeys.columnSelect`, `isColumnSelectDown` | 같은 파일 | 쿼리 편집기 열 선택의 키(Shift+Alt+방향키, macOS는 ⇧⌥+방향키가 단어 선택이라 ⇧⌥⌘+방향키)와 마우스 수정자(Alt/Option, Ctrl·Command 없이) |
 | `UiKeys.MAC_KEYS` | 같은 파일 | macOS에서 Ctrl→Command로만 바꾸면 안 되는 키 표(아래 "macOS에서 다른 키") |
 | `SqlEditorPanel.SqlTextArea.TOGGLE_COMMENT_KEY`, `INSERT_TEMPLATE_KEY` | `SqlEditorPanel.java` | 주석 토글(Ctrl+/)과 템플릿 삽입(Ctrl+Shift+X). 편집기 키와 Edit > Advanced 가속기가 같은 키를 쓴다 |
+| `ChromiteMenuItemUI` (새, 앱 변경 #222) | `ChromiteMenuItemUI.java`, `ChromiteLightLaf`·`ChromiteDarkLaf`가 등록 | 메뉴 항목(보통·체크·라디오)의 단축키 글자를 `UiKeys.getText`로 그림(아래 "단축키 글자") |
 | `UiKeysTest` (새) | `test/com.seizia.chromite.ui.swing.test` | Mac 없이 macOS 키 매핑을 시험(아래 "확인") |
 
 - 단축키는 Windows 키로 적는다: `UiKeys.command(KeyEvent.VK_S, InputEvent.SHIFT_DOWN_MASK)`는 Windows Ctrl+Shift+S, macOS ⇧⌘S다.
@@ -21,7 +22,12 @@ Control 키를 썼다(2026-11-09 devel 기준 Swing UI 19개 파일, `CTRL_DOWN_
 - `.properties`에는 키 글자를 적지 않는다. 키 자리는 `{0}`이고 코드가 단축키에서 만든 글자를 넣는다(`UiKeys.format`). NLS 키 이름은 그대로다.
   마우스 안내("Ctrl+클릭", "Ctrl+휠")는 수정자 이름만 넣는다(`UiKeys.getCommandText()`: "Ctrl" / "⌘").
 - 단축키 글자: Windows는 AWT 이름("Ctrl+Shift+F", 예전 `WelcomePanel.getKeyText`와 같음), macOS는 Apple 순서의 기호를 붙여 쓴다("⇧⌘F",
-  ⌃⌥⇧⌘). 문장 부호 키는 글자로 쓴다(Ctrl+`, AWT 이름 "Back Quote" 대신).
+  ⌃⌥⇧⌘). 문장 부호 키는 글자로 쓴다(Ctrl+`, AWT 이름 "Back Quote" 대신). 숫자 패드 키는 AWT 이름("NumPad -")에 글자가 들어 있어 그대로다.
+- **단축키 글자(앱 변경 #222):** 메뉴 항목의 단축키 글자도 `UiKeys.getText` 하나로 만든다(`ChromiteMenuItemUI`). 그 전에는 FlatLaf가
+  `KeyEvent.getKeyText`(JDK `awt.properties`의 `AWT.slash` 등)로 키 이름을 써서 메뉴에 "Ctrl+Slash"(주석 토글), "Ctrl+Shift+Slash"(블록 주석),
+  "Ctrl+Alt+Quote"(식 계산)가 보였다. 도구 설명·안내 글(`UiKeys.getText`·`format`, `UiIcons.withShortcut`, Options의 서식 안내)은 처음부터
+  글자였다. 이제 Edit > Advanced는 "Ctrl+/", "Ctrl+Shift+/", Query는 "Ctrl+Alt+'"이고 macOS는 "⌘/", "⌥⌘/", "⌥⌘'"이다. 문장 부호가 아닌
+  키(F5, Ctrl+Shift+F, Alt+Page Up)는 FlatLaf와 같은 글자다(같은 수정자 이름과 "+"). 키 바인딩은 바꾸지 않았다.
 - 마우스: Ctrl+클릭(다중 선택, 열 머리글의 선택·정렬 더하기, ERD 선택 토글)과 Ctrl+휠(ERD·실행 계획 확대)은 macOS에서 Command다.
   macOS에서 Control+클릭은 오른쪽 클릭(팝업 메뉴)이라 Control로는 다중 선택을 할 수 없다. `JTable`·`JList`의 기본 다중 선택은 Swing이
   이미 플랫폼 키를 본다(`BasicGraphicsUtils.isMenuShortcutKeyDown`).
@@ -277,3 +283,5 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   Insert Template Ctrl+Shift+X, Format SQL은 Ctrl+Shift+F만. `CHORD_KEY`·`chordPending`·`chordKeyTaken`·`getChordText`·`UiKeys.getChordText`와
   #209의 RSyntaxTextArea 토글 기호(`ClassifyingTokenMaker.getLineCommentStartAndEnd`) 삭제. Ctrl+K는 아무것도 하지 않음.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-02 메뉴의 단축키 글자를 문장 부호 글자로(앱 변경 #222, `chromite/comment-shortcut`, 위 "단축키 글자"): 사용자 보고 "Shlash로 보이는 현상
+  수정한다". `ChromiteMenuItemUI`가 FlatLaf 메뉴 렌더러의 `getTextForAccelerator`를 `UiKeys.getText`로 바꿈. 회귀 테스트는 실행하지 않았다.
