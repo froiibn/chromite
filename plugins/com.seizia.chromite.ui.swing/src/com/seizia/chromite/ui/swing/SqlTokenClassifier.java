@@ -60,6 +60,10 @@ import java.util.function.Supplier;
  * - 2026-11-17 방언의 문장 접두어({@code SQLDialect.getStatementPrefixLength})의 대괄호를 대괄호 이름 하나로 칠하지 않고 부분으로 나눔
  *   ({@link ClassifyingTokenMaker#addToken}): {@code NODE[data('n1')]}이 이름 + 대괄호 이름(PREPROCESSOR)으로 보였다. 무엇이 접두어인지는
  *   방언만 안다(앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
+ * - 2026-12-02 편집기의 줄 주석 토글(Ctrl+/)이 넣는 기호를 방언의 한 줄 주석 기호로({@code ClassifyingTokenMaker.getLineCommentStartAndEnd}):
+ *   토크나이저의 고정된 {@code --}는 MySQL·MariaDB에서 주석이 아니라 서버 오류가 났다(앱 변경 #209, docs/chromite/shortcuts.md)
+ * - 2026-12-02 위 줄 주석 기호를 지움: Ctrl+/는 이제 Chromite의 주석 토글({@code SqlEditCommands.toggleComment})이고 RSyntaxTextArea의
+ *   줄 주석 토글(그 기호의 유일한 사용처)은 어떤 키에도 걸려 있지 않다(앱 변경 #220)
  */
 final class SqlTokenClassifier {
 

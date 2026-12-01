@@ -77,6 +77,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 #193, docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호")
  * - 2026-11-29 {@code editor_sql_query_schema_shared}: Query Library 머리말 스키마가 함께 쓰는 세션의 스키마가 아니어서 실행하지 않을 때
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
+ * - 2026-12-02 {@code editor_edit_toggle_comment}: Edit &gt; Advanced의 주석 토글(Ctrl+/, 앱 변경 #220, docs/chromite/shortcuts.md)
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -178,6 +179,7 @@ public class EditorMessages extends NLS {
     public static String editor_edit_indent;
     public static String editor_edit_outdent;
     public static String editor_edit_insert_template;
+    public static String editor_edit_toggle_comment;
     public static String editor_edit_toggle_block_comment;
     public static String editor_edit_trim;
     public static String editor_edit_trim_spaces;

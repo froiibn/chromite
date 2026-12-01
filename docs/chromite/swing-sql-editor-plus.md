@@ -10,7 +10,7 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   탭 안에서 그래픽(연산자 그림) · 트리(속성 표) · 원본(서버가 돌려준 글자) 세 보기로 바꿔 본다(아래 "실행 계획 세 보기").
 - 쿼리 기록: 쿼리 창에서 실행한 모든 문장을 남기고(재시작 뒤에도), **Query > Query History…** 창에서 찾고 다시 열거나 실행한다.
 - SQL 서식과 편집 명령: Format SQL, 대문자·소문자, 주석 넣기·빼기, 들여쓰기.
-- 템플릿: 이름 + Tab(`sel` + Tab), Ctrl+K Ctrl+X 목록, Tools > Options > Templates에서 편집.
+- 템플릿: 이름 + Tab(`sel` + Tab), Ctrl+Shift+X 목록, Tools > Options > Templates에서 편집.
 - 매개변수: `:name`, `${var}`가 있는 문장을 실행하면 값을 묻는다.
 - 상태 줄: 서버, 사용자, DB, 경과 시간, 행 수(이미 있음)에 커서 위치(Ln, Col)를 더한다.
 
@@ -49,13 +49,14 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | 예상 실행 계획 | Ctrl+L | Query > Display Estimated Execution Plan, 메인 창 SQL Editor 도구 막대의 계획 단추 |
 | 실제 실행 계획 포함 | Ctrl+M (macOS ⇧⌘M, 쿼리 창마다 켜고 끔) | Query > Include Actual Execution Plan, SQL Editor 도구 막대의 Actual Plan 토글(메뉴와 같은 동작, 활성 쿼리 창의 값을 보임) |
 | 쿼리 기록 | - | Query > Query History… |
-| SQL 서식 | Ctrl+K Ctrl+D, Ctrl+Shift+F | Edit > Advanced > Format SQL |
+| SQL 서식 | Ctrl+Shift+F | Edit > Advanced > Format SQL |
 | 대문자 / 소문자 | Ctrl+Shift+U / Ctrl+Shift+L | Edit > Advanced > Make Uppercase / Make Lowercase |
-| 주석 넣기 / 빼기 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U | Edit > Advanced > Comment / Uncomment Selection |
+| 주석 토글 | Ctrl+/ | Edit > Advanced > Toggle Comment (Comment / Uncomment Selection 항목은 키 없음) |
 | 들여쓰기 / 내어쓰기 | Tab / Shift+Tab (여러 줄 선택) | Edit > Advanced > Increase / Decrease Indent |
-| 템플릿 | 이름 + Tab, Ctrl+K Ctrl+X(목록) | Edit > Advanced > Insert Template… |
+| 템플릿 | 이름 + Tab, Ctrl+Shift+X(목록) | Edit > Advanced > Insert Template… |
 
-Ctrl+K는 RSyntaxTextArea 기본값(다음 같은 단어로 이동)이었는데 SQL Server 편집기와 같이 두 번 누르는 키의 앞 키로 바꿨다.
+키는 모두 한 번 누르는 키다(앱 변경 #220). 예전의 SQL Server식 두 번 누르는 키(Ctrl+K, Ctrl+C 등)는 없앴고 Ctrl+K는 아무것도 하지
+않는다([shortcuts.md](shortcuts.md) "주석 키와 템플릿 키").
 
 ## 설계 결정과 이유
 
@@ -420,10 +421,11 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   SWT 설정과 같은 플랫폼 설정 키(`sql.format.formatter`, `sql.format.keywordCase`)에 쓰므로 연결별로 따로 정하지 않은 모든 연결에 적용된다.
   기본값은 DBeaver 그대로(Default, Database default: 키워드를 DB가 이름을 저장하는 대소문자로 바꿈)다. 외부 서식기는 명령줄 설정이 필요해 목록에 넣지 않았다.
 - 선택이 있으면 선택만, 없으면 문서 전체를 바꾸고 되돌리기 한 번에 취소된다(`beginAtomicEdit`). 서식기가 지운 선택 끝의 줄바꿈은 되살린다.
-- 주석: 방언의 한 줄 주석 기호(`--`)를 선택한 줄의 가장 작은 들여쓰기 위치에 넣고(빈 줄 제외), 빼기는 줄 앞(들여쓰기 뒤)의 기호를 지운다.
+- 주석: 방언의 한 줄 주석 기호(`--`, MySQL·MariaDB `-- `)를 선택한 줄의 가장 작은 들여쓰기 위치에 넣고(빈 줄 제외), 빼기는 줄 앞(들여쓰기 뒤)의
+  기호를 지운다. Ctrl+/ 토글은 빈 줄이 아닌 모든 줄이 주석이면 빼고 아니면 넣는다(`SqlEditCommands.toggleComment`).
 - 들여쓰기는 RSyntaxTextArea 동작(여러 줄 선택에서 Tab = 들여쓰기, `RSTA.DecreaseIndentAction`)을 그대로 쓴다.
-- 두 번 누르는 키(Ctrl+K, Ctrl+D 등): 편집 영역의 키 리스너가 두 번째 키를 받는다. 키 리스너는 키 바인딩보다 먼저 불리므로 Ctrl+K 뒤의 Ctrl+C가
-  복사로 가지 않는다. 메뉴 단축키는 한 번 누르는 키만 나타낼 수 있어 두 번 누르는 키는 메뉴 항목 글자에 적었다.
+- 편집 명령의 키는 편집 영역의 키 바인딩이고 같은 키가 Edit > Advanced 항목의 가속기다(서식 Ctrl+Shift+F, 주석 토글 Ctrl+/, 블록 주석
+  Ctrl+Shift+/, 템플릿 Ctrl+Shift+X). 2026-12-02까지 있던 두 번 누르는 키(키 리스너가 둘째 키를 받던 구조)는 앱 변경 #220에서 지웠다.
 
 ### 템플릿
 
@@ -439,10 +441,10 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   그 끝 자리에서 세션이 끝난 것과 같아, 거기서 누른 Tab은 보통 Tab이고 템플릿이 자기 이름으로 끝나도 다시 펼치지 않는다. 변수 밖을 고치거나(입력,
   되돌리기 포함) 다른 곳에서 Tab을 누르면 세션이 끝난다. 변수 자리의 오프셋은 Swing `Position` 대신 세션이 편집마다 직접 고친다: `Position`은 바꾼
   변수 자리가 빈 범위로 줄고, 템플릿 끝은 바로 뒤에 친 글까지 늘어 다음 템플릿 이름의 Tab을 가로챘다.
-- Ctrl+K Ctrl+X 목록에서 고른 템플릿은 선택(없으면 캐럿 자리)을 바꾼다. 예전에는 이름을 캐럿에 넣은 뒤 캐럿 앞 낱말을 템플릿 이름으로 보고 지워,
+- 템플릿 목록(Ctrl+Shift+X, 예전 Ctrl+K Ctrl+X)에서 고른 템플릿은 선택(없으면 캐럿 자리)을 바꾼다. 예전에는 이름을 캐럿에 넣은 뒤 캐럿 앞 낱말을 템플릿 이름으로 보고 지워,
   `from` 바로 뒤에서 고르면 `from`까지 사라졌다.
 - Options > Templates: 목록과 이름·설명·내용·사용 여부 편집, New, Remove, Restore Defaults(기본 템플릿을 원래대로, 사용자 템플릿은 그대로). OK에서 저장.
-  내용 칸은 쿼리 창과 같은 SQL 편집 영역이지만 템플릿 키는 끈다(`SqlTextArea.disableTemplates`): Tab은 보통 Tab, Ctrl+K Ctrl+X는 아무것도 하지 않는다.
+  내용 칸은 쿼리 창과 같은 SQL 편집 영역이지만 템플릿 키는 끈다(`SqlTextArea.disableTemplates`): Tab은 보통 Tab, Ctrl+Shift+X(템플릿 목록)는 아무것도 하지 않는다.
   예전에는 내용에 템플릿 이름(자기 이름 포함)을 치고 Tab을 누르면 그 템플릿이 펼쳐져 `${변수}`가 이름 글자로 바뀐 채 저장됐다.
 
 ### 매개변수
@@ -579,3 +581,5 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
 - 2026-11-28 여러 문장 템플릿과 자기 이름이 든 템플릿(VOC V190, "확인 — 여러 문장 템플릿과 자기 이름"): 같은 이름 변수를 함께 고치는 변수 세션
   (`SqlTemplates.Session`, 문서 필터), 마지막 변수 뒤 `${cursor}`/끝에서 세션 끝, 끝 자리의 Tab은 보통 Tab(자기 이름 다시 펼치기 막음), 템플릿 뒤에 친
   글은 세션에 들지 않음. Ctrl+K Ctrl+X는 선택을 바꿈. Options 내용 칸은 템플릿 키를 끔. "미룬 일"의 linked mode 항목을 닫음.
+- 2026-12-02 편집 명령의 키를 한 번 누르는 키로: Ctrl+/ 주석 토글, Ctrl+Shift+X 템플릿 목록, 서식은 Ctrl+Shift+F만(앱 변경 #220,
+  `chromite/comment-shortcut`, [shortcuts.md](shortcuts.md) "주석 키와 템플릿 키"). 회귀 테스트는 실행하지 않았다.

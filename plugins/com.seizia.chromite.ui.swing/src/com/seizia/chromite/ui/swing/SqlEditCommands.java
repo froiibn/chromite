@@ -62,7 +62,8 @@ import java.util.function.UnaryOperator;
  *     연결별로 따로 정하지 않은 연결에 적용된다. 연결이 없으면 표준 SQL 방언이다.</li>
  *     <li>선택이 있으면 선택한 부분만, 없으면 문서 전체를 바꾼다. 바꾸기는 되돌리기 한 번에 취소되도록 한 편집({@code beginAtomicEdit})으로 묶는다.</li>
  *     <li>주석 넣기·빼기는 선택한 줄(또는 커서 줄) 단위로, 방언의 한 줄 주석 기호(대부분 {@code --})를 쓴다. 넣을 때는 빈 줄을 빼고
- *     가장 작은 들여쓰기 위치에 넣는다(SQL Server 편집기와 같은 모양). 들여쓰기는 RSyntaxTextArea의 동작(여러 줄 선택 시 Tab, Shift+Tab)을 그대로 부른다.</li>
+ *     가장 작은 들여쓰기 위치에 넣는다(SQL Server 편집기와 같은 모양). 주석 토글(Ctrl+/)은 빈 줄이 아닌 모든 줄이 주석이면 빼고, 아니면 넣는다:
+ *     넣기와 빼기가 같은 두 메서드라 두 번 누르면 글이 그대로 돌아온다. 들여쓰기는 RSyntaxTextArea의 동작(여러 줄 선택 시 Tab, Shift+Tab)을 그대로 부른다.</li>
  * </ul>
  * 모든 메서드는 EDT에서 부른다.
  *
@@ -74,6 +75,11 @@ import java.util.function.UnaryOperator;
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md), Edit > Advanced의 두 키 조합·접기 키 글자를 키에서 만듦, macOS 블록 주석 ⌥⌘/
  * - 2026-11-12 Edit &gt; Advanced: 글자를 바꾸는 도구(공백 다듬기, 구분 목록)와 선택 영역을 밖으로 보내는 명령(소스 코드로 복사, 웹에서 찾기)
  *   사이에 구분선 (앱 변경 #98, docs/chromite/swing-frontend.md "메뉴 간격과 구분선")
+ * - 2026-12-02 방언의 한 줄 주석 기호({@link #getLineComment})를 편집기의 Ctrl+/(RSyntaxTextArea 줄 주석 토글)도 씀(앱 변경 #209,
+ *   docs/chromite/shortcuts.md)
+ * - 2026-12-02 주석 토글({@link #toggleComment}, Ctrl+/)과 Edit &gt; Advanced의 "주석 토글" 항목, 두 키 조합 글자를 없애고 한 번 누르는 키를
+ *   가속기로(서식 Ctrl+Shift+F, 템플릿 삽입 Ctrl+Shift+X). RSyntaxTextArea의 줄 주석 토글을 쓰지 않으므로 방언 기호는 이 클래스에서만 씀
+ *   (앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
  */
 final class SqlEditCommands {
 
@@ -177,7 +183,7 @@ final class SqlEditCommands {
      * Puts the dialect's line comment before every non-blank selected line (at the smallest indentation).
      */
     static void comment(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
-        String prefix = getLineComment(container);
+        String prefix = getLineComment(getDialect(container));
         int[] lines = getSelectedLines(textArea);
         Element root = textArea.getDocument().getDefaultRootElement();
         String text = textArea.getText();
@@ -212,7 +218,7 @@ final class SqlEditCommands {
      * Removes the dialect's line comment from the start (after indentation) of every selected line.
      */
     static void uncomment(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
-        String prefix = getLineComment(container);
+        String prefix = getLineComment(getDialect(container));
         int[] lines = getSelectedLines(textArea);
         Element root = textArea.getDocument().getDefaultRootElement();
         textArea.beginAtomicEdit();
@@ -254,9 +260,38 @@ final class SqlEditCommands {
         }
     }
 
+    /**
+     * Toggle Comment (Ctrl+/): Uncomment when every non-blank selected line starts with the dialect's line comment (after
+     * its indentation), else Comment. Both are one undoable edit, and one undoes the other: twice gives the text back.
+     */
+    static void toggleComment(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
+        String prefix = getLineComment(getDialect(container));
+        int[] lines = getSelectedLines(textArea);
+        Element root = textArea.getDocument().getDefaultRootElement();
+        String text = textArea.getText();
+        boolean commented = false;
+        for (int line = lines[0]; line <= lines[1]; line++) {
+            String lineText = getLineText(text, root.getElement(line));
+            if (lineText.isBlank()) {
+                continue;
+            }
+            if (!lineText.stripLeading().startsWith(prefix)) {
+                comment(textArea, container);
+                return;
+            }
+            commented = true;
+        }
+        if (commented) {
+            uncomment(textArea, container);
+        }
+    }
+
+    /**
+     * The dialect's line comment ("--", MySQL and MariaDB "-- ": without the space it is no comment there).
+     */
     @NotNull
-    private static String getLineComment(@Nullable DBPDataSourceContainer container) {
-        String[] comments = getDialect(container).getSingleLineComments();
+    private static String getLineComment(@NotNull SQLDialect dialect) {
+        String[] comments = dialect.getSingleLineComments();
         return comments != null && comments.length > 0 && !CommonUtils.isEmpty(comments[0]) ? comments[0] : "--"; //$NON-NLS-1$
     }
 
@@ -341,7 +376,7 @@ final class SqlEditCommands {
         JMenu menu = new JMenu(EditorMessages.editor_edit_advanced);
         menu.setMnemonic(KeyEvent.VK_V);
         List<JMenuItem> items = new ArrayList<>();
-        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_format_sql, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_D),
+        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_format_sql, null,
             UiKeys.command(KeyEvent.VK_F, InputEvent.SHIFT_DOWN_MASK), SqlEditorPanel.SqlTextArea.Command.FORMAT);
         menu.addSeparator();
         addItem(menu, items, activeTextArea, EditorMessages.editor_edit_upper_case, null,
@@ -349,8 +384,10 @@ final class SqlEditCommands {
         addItem(menu, items, activeTextArea, EditorMessages.editor_edit_lower_case, null,
             UiKeys.command(KeyEvent.VK_L, InputEvent.SHIFT_DOWN_MASK), SqlEditorPanel.SqlTextArea.Command.LOWER_CASE);
         menu.addSeparator();
-        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_comment, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_C), null, SqlEditorPanel.SqlTextArea.Command.COMMENT);
-        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_uncomment, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_U), null, SqlEditorPanel.SqlTextArea.Command.UNCOMMENT);
+        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_comment, null, null, SqlEditorPanel.SqlTextArea.Command.COMMENT);
+        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_uncomment, null, null, SqlEditorPanel.SqlTextArea.Command.UNCOMMENT);
+        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_toggle_comment, null,
+            SqlEditorPanel.SqlTextArea.TOGGLE_COMMENT_KEY, SqlEditorPanel.SqlTextArea.Command.TOGGLE_COMMENT);
         addItem(menu, items, activeTextArea, EditorMessages.editor_edit_toggle_block_comment, null,
             UiKeys.command(KeyEvent.VK_SLASH, InputEvent.SHIFT_DOWN_MASK), SqlEditorPanel.SqlTextArea.Command.TOGGLE_BLOCK_COMMENT);
         menu.addSeparator();
@@ -405,7 +442,8 @@ final class SqlEditCommands {
             SqlEditorPanel.SqlTextArea.Command.COLLAPSE_COMMENT_FOLDS);
         menu.add(foldingMenu);
         menu.addSeparator();
-        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_insert_template, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_X), null, SqlEditorPanel.SqlTextArea.Command.INSERT_TEMPLATE);
+        addItem(menu, items, activeTextArea, EditorMessages.editor_edit_insert_template, null,
+            SqlEditorPanel.SqlTextArea.INSERT_TEMPLATE_KEY, SqlEditorPanel.SqlTextArea.Command.INSERT_TEMPLATE);
         menu.addMenuListener(new MenuListener() {
             @Override
             public void menuSelected(MenuEvent e) {
@@ -440,17 +478,17 @@ final class SqlEditCommands {
         @NotNull List<JMenuItem> items,
         @NotNull Supplier<SqlEditorPanel.SqlTextArea> activeTextArea,
         @NotNull String text,
-        @Nullable String chord,
+        @Nullable String keyText,
         @Nullable KeyStroke shortcut,
         @NotNull SqlEditorPanel.SqlTextArea.Command command
     ) {
-        String keys = chord;
+        String keys = keyText;
         if (shortcut != null && shortcut.getKeyCode() == KeyEvent.VK_TAB) {
             // Tab must stay the text area's key: named in the text, not registered as a window accelerator
             keys = shortcut.getModifiers() == 0 ? "Tab" : "Shift+Tab"; //$NON-NLS-1$ //$NON-NLS-2$
             shortcut = null;
         }
-        // A menu accelerator is one key stroke; two-key chords (Ctrl+K, Ctrl+D) are named in the item text
+        // Keys that are not accelerators (the text area's own folding keys, Tab) are named in the item text
         JMenuItem item = new JMenuItem(keys == null ? text : text + "    (" + keys + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         item.setAccelerator(shortcut);
         item.putClientProperty(COMMAND_KEY, command);

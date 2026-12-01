@@ -6,7 +6,7 @@
 비교하는 팝업화면으로 만든다", 팝업을 본 뒤 "그냥 스키마 비교처럼 별도 탭으로 생성하는건 어떤가"(같은 날). 열린 창 두 개(쿼리 창, Modify 창, DDL 탭)의 글을
 나란히 놓고 다른 줄과 다른 낱말을 칠하는 **비교 문서 탭**을 연다. 읽기 전용이다.
 
-같은 요청의 "자동 쿼리 포맷"은 이미 있는 Format SQL(Edit > Advanced, Ctrl+K Ctrl+D 또는 Ctrl+Shift+F, 도구 막대 단추)이라 이 작업에 넣지 않았다.
+같은 요청의 "자동 쿼리 포맷"은 이미 있는 Format SQL(Edit > Advanced, Ctrl+Shift+F, 도구 막대 단추)이라 이 작업에 넣지 않았다.
 
 ## 화면
 
@@ -136,3 +136,4 @@ Swing 객체로만 다뤘다(OS 입력 없음, 클립보드 쓰지 않음). DB: 
   SQL Editor 도구 막대 배치(넘침 메뉴로 가는 순서), Query 메뉴, DDL 탭.
 - 2026-11-23 별도 창(앱 변경 #173)의 쿼리 창도 목록·켜짐·처음 값·새로 고침에 넣고, 활성 창은 메인 창의 활성 문서, 고르기 창은 그 창 위에(앱 변경 #176,
   `chromite/query-window-open-lists`, [swing-frontend.md](swing-frontend.md) "쿼리 창을 별도 창으로"의 "열린 창 목록"). 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번).
+- 2026-12-02 Format SQL의 키는 Ctrl+Shift+F만(두 키 조합 Ctrl+K Ctrl+D 삭제, 앱 변경 #220, [shortcuts.md](shortcuts.md)).
