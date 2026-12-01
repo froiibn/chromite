@@ -69,6 +69,9 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-06 최초 작성: 백업·복원 (docs/chromite/swing-backup-restore.md)
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-01 스크립트 ▸ 새 쿼리 창: 글이 {@code USE [master]}로 시작하므로 주 세션을 함께 쓰는 창은 자기 세션에서 돈다({@link #getScriptActions}).
+ *   전에는 그 {@code USE}가 공유 세션을 master로 옮겼다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
+ *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class SqlServerRestoreDialog extends DatabaseTaskDialog {
 
@@ -445,7 +448,8 @@ final class SqlServerRestoreDialog extends DatabaseTaskDialog {
     @NotNull
     @Override
     protected List<Action> getScriptActions() {
-        return createSqlScriptActions(queryWindows, () -> {
+        // The batches start with USE [master] (SQLServerRestoreSettings.buildBatches)
+        return createSqlScriptActions(queryWindows, null, true, () -> {
             applyOptions();
             String target = settings.getTargetDatabase();
             settings.setTargetExists(ProgressDialog.runTask(BackupRestoreMessages.task_progress_reading,

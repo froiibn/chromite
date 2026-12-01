@@ -31,6 +31,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
 - 스크립트 미리 보기(`ScriptPreviewDialog`, 기본 단추 "취소"): 머리글 "다음 스크립트를 {연결}에서 실행합니다. 지금 실행하시겠습니까?",
   DDL을 바로 커밋하는 DB면 "이 데이터베이스는 DDL 문을 바로 커밋하므로 변경을 롤백할 수 없습니다." 한 줄이 더 붙는다.
   단추: 복사, 쿼리 창에서 열기(실행하지 않고 새 쿼리 창으로), 실행, 취소.
+  바꾸는 개체가 주 세션의 DB/스키마 밖이면(관리자가 그곳으로 가고 돌아오는 문장을 넣는 경우) 그 창은 주 세션을 함께 쓸 때 자기 세션에서 돈다(2026-12-01, 앱 변경 #202,
+  [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창"). SQL 생성 ▸ CALL(SQL Server)의 창도 프로시저의 DB에서 돈다(같은 절).
 - 실행을 고르면 그 연결에 커밋하지 않은 트랜잭션이 있을 때 먼저 커밋 / 롤백 / 취소를 묻는다("트랜잭션").
 
 ## 구조
@@ -496,3 +498,6 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 2026-12-01 SQL 생성 ▸ DDL(SQL Server 객체 하나)·스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창이 연 창이 객체의 DB에서 돎(`QueryWindows.openPlacedScript`,
   `chromite/scripting-create-own-session`, 앱 변경 #199, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
   전에는 주 세션을 함께 쓰는 창에서 글의 `USE`가 공유 세션을 옮겼다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-01 삭제·이름 바꾸기·속성·새 개체 미리 보기의 "쿼리 창에서 열기"와 SQL 생성 ▸ CALL(SQL Server): 글이 주 세션의 곳 밖으로 세션을 옮기면 창이
+  `QueryWindows.openMovingScript`·`openPlacedScript`로 열려 주 세션을 함께 쓸 때 자기 세션에서 돎(`chromite/preview-scripts-own-session`, 앱 변경 #202,
+  [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창"). 전에는 가운데 문장이 취소·실패하면 공유 세션이 개체의 곳에 남았다. 회귀 테스트는 실행하지 않았다.

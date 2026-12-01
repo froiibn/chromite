@@ -95,6 +95,8 @@ Execute를 고르면 실행한다. "스크립트" 단추는 실행 없이 스크
 - **격리 연결에서 실행.** `DBSInstance.openIsolatedContext`로 새 연결을 열어 문을 차례로 실행하고 닫는다. SQL Server의 데이터베이스 안 문
   (사용자, 역할, 권한)은 `USE [db]`가 필요한데, 사용자 쿼리 창이나 탐색기 연결의 현재 데이터베이스를 바꾸지 않기 위해서다.
   스크립트에도 같은 `USE`가 보이므로 쿼리 창으로 열어 실행해도 결과가 같다. 연결이 수동 커밋이면 끝에 커밋하고 실패하면 되돌린다.
+  쿼리 창으로 연 스크립트는 주 세션을 함께 쓰는 창이어도 그 `USE`로 공유 세션을 옮기지 않는다: 대화상자 개체의 DB가 아닌 `USE`가 있으면 자기 세션에서,
+  그 DB뿐이면 그 DB에서 돈다(2026-12-01, 앱 변경 #202, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창").
   DDL이 트랜잭션에 묶이지 않는 DB(MySQL, SQL Server 로그인)는 실패한 문 앞까지 적용되므로, 실패 뒤에도 폴더를 다시 읽고
   실패한 문을 오류 창에 보여 준다.
 - **SQL Server는 로그인 하나에서 모두.** 탐색기에 데이터베이스 사용자·역할 폴더가 없어(ext.mssql `plugin.xml`의 Security 폴더는 Logins뿐)
@@ -270,3 +272,6 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 - 2026-11-08 Oracle 사용자·역할·시스템 권한·객체 권한(`OracleSecurityDialect`), Oracle Free 23ai에서 만들기·부여·회수·삭제 확인.
 - 2026-11-08 삭제 확인과 스크립트 미리 보기의 기본 단추를 취소로 바꿈(모든 DB, 공용 동작 변경): Enter 두 번으로 DROP·GRANT가 실행되지 않게. 삭제 확인 단추는 예/아니요 → 삭제/취소.
 - 2026-11-08 PostgreSQL 열 권한·기본 권한(D-P10), MySQL/MariaDB 자원 제한(D-M5), 실행 전 열린 트랜잭션 질문(모든 DB). PostgreSQL 17·MariaDB 11에서 확인(위 "확인 (2026-11-08, `chromite/privileges-replication`)").
+- 2026-12-01 "쿼리 창에서 열기"의 창: SQL Server 스크립트의 `USE`가 대화상자 개체의 DB 밖으로도 가면 자기 세션에서, 그 DB뿐이면 그 DB에서 돎
+  (`SecurityCommands.openInQueryWindow`, `chromite/preview-scripts-own-session`, 앱 변경 #202, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창").
+  전에는 주 세션을 함께 쓰는 창에서 성공해도 공유 세션이 마지막 `USE`의 DB에 남았다. 회귀 테스트는 실행하지 않았다.

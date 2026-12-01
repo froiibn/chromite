@@ -28,6 +28,7 @@ import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
@@ -145,6 +146,10 @@ import java.util.function.Supplier;
  * - 2026-12-01 Generate SQL ▸ DDL(SQL Server 객체 하나, 글이 {@code USE}로 시작)의 창을 {@code openPlacedScript}로 엶: 창이 그 객체의 DB에서 돈다.
  *   전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md
  *   "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 {@link #runChange}의 "쿼리 창에서 열기": 바꾸는 개체가 주 세션의 DB/스키마 밖에 있으면(관리자가 그곳으로 가고 돌아오는 문장을 넣는 경우)
+ *   {@code openMovingScript}로 엶: 주 세션을 함께 쓰는 창은 자기 세션에서 돈다. 전에는 가운데 문장이 실패하거나 취소되면 공유 세션이 개체의 곳에
+ *   남았다. Generate SQL ▸ CALL(SQL Server, 여러 DB의 프로시저)도 같다({@link ObjectScripts.GeneratedScript#leavesPlace}) (앱 변경 #202,
+ *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class ExplorerObjectCommands {
 
@@ -228,9 +233,10 @@ final class ExplorerObjectCommands {
     /**
      * Changes of one command with their script, built in a job.
      *
-     * @param ddlCommits the database commits DDL statements at once
+     * @param ddlCommits  the database commits DDL statements at once
+     * @param leavesPlace an object is elsewhere than the session the script was made with ({@link #isElsewhere})
      */
-    private record PreparedChange(@NotNull List<Change> changes, @NotNull String script, boolean ddlCommits) {
+    private record PreparedChange(@NotNull List<Change> changes, @NotNull String script, boolean ddlCommits, boolean leavesPlace) {
     }
 
     @FunctionalInterface
@@ -543,7 +549,10 @@ final class ExplorerObjectCommands {
             DBWorkbench.getPlatformUI().showError(NavigatorMessages.navigator_generate_sql, ObjectScripts.errorMessage(e, NavigatorMessages.navigator_generate_sql_error), e);
             return;
         }
-        if (script.place() != null) {
+        if (script.place() != null && script.leavesPlace()) {
+            // The script moves its session to several databases (SQL Server CALL of procedures of several databases)
+            queryWindows.openMovingScript(container, script.place(), script.text());
+        } else if (script.place() != null) {
             // The script moves its session to the object's database (SQL Server USE): every run of the window happens there
             queryWindows.openPlacedScript(container, script.place(), script.text());
         } else {
@@ -822,7 +831,13 @@ final class ExplorerObjectCommands {
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
                 // Where the (first) changed object is: Execute runs the commands there too (the object's context)
                 DBSObject location = prepared.changes().isEmpty() ? null : prepared.changes().getFirst().object();
-                queryWindows.openScript(container, location, prepared.script(), 0, false);
+                if (prepared.leavesPlace()) {
+                    // The script switches to the objects' place and back: in a shared session a failed or canceled statement
+                    // between them would leave that session there
+                    queryWindows.openMovingScript(container, location, prepared.script());
+                } else {
+                    queryWindows.openScript(container, location, prepared.script(), 0, false);
+                }
             }
             return;
         }
@@ -866,9 +881,11 @@ final class ExplorerObjectCommands {
             builder.addCommands(monitor, changes);
             StringBuilder script = new StringBuilder();
             boolean ddlCommits = false;
+            boolean leavesPlace = false;
             for (Change change : changes) {
                 DBCExecutionContext executionContext = change.context().getExecutionContext();
                 DBPDataSource dataSource = executionContext.getDataSource();
+                leavesPlace |= isElsewhere(change.object(), executionContext);
                 for (DBECommand<?> command : change.context().getFinalCommands()) {
                     DBEPersistAction[] actions = command.getPersistActions(monitor, executionContext, change.options());
                     String text = SQLUtils.generateScript(dataSource, actions, false);
@@ -880,11 +897,30 @@ final class ExplorerObjectCommands {
                 }
                 ddlCommits |= isDdlCommitting(monitor, executionContext);
             }
-            return new PreparedChange(changes, script.toString(), ddlCommits);
+            return new PreparedChange(changes, script.toString(), ddlCommits, leavesPlace);
         } catch (DBException | RuntimeException e) {
             discard(changes);
             throw e;
         }
+    }
+
+    /**
+     * Whether the object is in another database/schema than the defaults of the context its script is made with, where
+     * that context changes them (SQL Server and MySQL databases, Oracle schemas): the object managers then write a switch
+     * to the object's place and back around its statements (SQL Server and MySQL {@code USE}, Oracle
+     * {@code ALTER SESSION SET CURRENT_SCHEMA}), where they need one; a statement that names its database needs none, and
+     * is run there just as well. The object's own database/schema (a dropped database) is no place its script goes to.
+     * In-memory model data only.
+     */
+    private static boolean isElsewhere(@NotNull DBSObject object, @NotNull DBCExecutionContext context) {
+        DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
+        if (defaults == null) {
+            return false;
+        }
+        DBSCatalog catalog = DBUtils.getParentOfType(DBSCatalog.class, object);
+        DBSSchema schema = DBUtils.getParentOfType(DBSSchema.class, object);
+        return defaults.supportsCatalogChange() && catalog != null && catalog != defaults.getDefaultCatalog()
+            || defaults.supportsSchemaChange() && schema != null && schema != defaults.getDefaultSchema();
     }
 
     /**

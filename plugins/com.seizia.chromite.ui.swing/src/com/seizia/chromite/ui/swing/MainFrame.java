@@ -395,6 +395,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  * - 2026-12-01 우측 표시 동안 왼쪽 쿼리 창의 상태 칸을 왼쪽 아래 상태 표시줄({@code leftStatusBar}, {@link #attachStatusLine})로: 전에는 메인 창
  *   상태 표시줄 오른쪽 끝, 곧 오른쪽 칸과 도구 창 아래에 있었다. 오른쪽 칸의 결과는 왼쪽 Results 카드와 같은 높이로 (앱 변경 #203, 같은 문서 같은 절)
+ * - 2026-12-01 {@link #openMovingScript}(새): 글이 여러 곳으로 세션을 옮기는 창은 개체의 곳에서 열리고 공유 세션 대신 늘 자기 세션에서 돈다
+ *   (앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-02 오른쪽 칸을 담는 {@code rightArea}의 선호 크기를 0으로: 나눈 동안 도구 창을 다시 보이면 그 열이 좁아졌다(오른쪽 열 636 → 105).
  *   문서 영역의 선호 폭에 오른쪽 칸의 선호 폭이 더해져, 도킹 라이브러리가 새 분할을 기억한 비율 전에 선호 크기로 배치할 때 문서 쪽이 자리를 가져갔다
  *   (앱 변경 #200의 동작, #203 검토, 같은 문서 같은 절)
@@ -1526,6 +1528,14 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             editor.setRestoredDefaults(names);
             editor.setScriptPlace(names);
         }
+    }
+
+    @Override
+    public void openMovingScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script) {
+        SqlEditorPanel editor = openQueryEditor(dataSource, null);
+        runWhereScriptGoes(editor, location);
+        editor.setScriptLeavesPlace();
+        editor.setContent(SqlFileContent.newFile(script), null);
     }
 
     @Override

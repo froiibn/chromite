@@ -29,12 +29,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourcePermission;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
@@ -62,6 +65,10 @@ import java.util.List;
  * - 2026-11-28 "쿼리 창에서 열기"의 창이 실행과 같은 곳(대화상자를 연 개체의 DB/스키마, {@code SecurityDialect.getContext})에서 돈다. 전에는 연결의
  *   기본 DB에서 열려 PostgreSQL에서 다른 데이터베이스 표의 GRANT가 기본 DB의 같은 이름 표에 닿을 수 있었다
  *   (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-01 SQL Server 스크립트의 {@code USE}가 대화상자를 연 개체의 DB 밖으로도 가면(로그인의 사용자 매핑 등) 그 창을 {@code openMovingScript},
+ *   그 DB로만 가면 {@code openPlacedScript}로 엶({@link #openInQueryWindow}): 주 세션을 함께 쓰는 창이 그 {@code USE}로 공유 세션을 옮기지 않고
+ *   자기 세션에서 돈다. 전에는 성공해도 공유 세션이 마지막 {@code USE}의 DB에 남았다(앱 변경 #202,
+ *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class SecurityCommands {
 
@@ -225,7 +232,7 @@ final class SecurityCommands {
         ScriptPreviewDialog.Result choice = ScriptPreviewDialog.confirmChange(owner, NLS.bind(SecurityMessages.security_script_title, title),
             ToolsMessages.script_preview_execute_question, script);
         if (choice == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-            queryWindows.openScript(dialect.getDataSource().getContainer(), dialect.getContext(), script, 0, false);
+            openInQueryWindow(dialect, statements, script, queryWindows);
             return ApplyResult.NOT_EXECUTED;
         }
         if (choice != ScriptPreviewDialog.Result.EXECUTE
@@ -274,7 +281,40 @@ final class SecurityCommands {
         }
         String script = dialect.formatScript(statements);
         if (ScriptPreviewDialog.show(owner, NLS.bind(SecurityMessages.security_script_title, title), script, false) == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-            queryWindows.openScript(dialect.getDataSource().getContainer(), dialect.getContext(), script, 0, false);
+            openInQueryWindow(dialect, statements, script, queryWindows);
+        }
+    }
+
+    /**
+     * Opens the script in a new query window that runs where the execution runs (the database of the object the dialog was
+     * opened for). The statements of a database (SQL Server users, roles and permissions) are shown after a {@code USE}
+     * of it, with no switch back ({@link SecurityDialect#formatScript}): when every such database is the object's, the
+     * window runs there; when another is too, or the object is in no database (a login's user mappings), the window runs
+     * in a session of its own when it shares the main session, which those {@code USE}s would move.
+     */
+    private static void openInQueryWindow(
+        @NotNull SecurityDialect dialect,
+        @NotNull List<SecurityStatement> statements,
+        @NotNull String script,
+        @NotNull ObjectExplorerPanel.QueryWindows queryWindows
+    ) {
+        DBPDataSourceContainer container = dialect.getDataSource().getContainer();
+        DBSObject context = dialect.getContext();
+        DBSCatalog catalog = context instanceof DBSCatalog self ? self : DBUtils.getParentOfType(DBSCatalog.class, context);
+        boolean switches = false;
+        boolean leavesPlace = false;
+        for (SecurityStatement statement : statements) {
+            if (statement.database() != null) {
+                switches = true;
+                leavesPlace |= catalog == null || !statement.database().equals(catalog.getName());
+            }
+        }
+        if (leavesPlace) {
+            queryWindows.openMovingScript(container, context, script);
+        } else if (switches) {
+            queryWindows.openPlacedScript(container, context, script);
+        } else {
+            queryWindows.openScript(container, context, script, 0, false);
         }
     }
 
