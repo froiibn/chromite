@@ -70,6 +70,9 @@ import java.util.List;
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-11-28 스크립트 메뉴의 새 쿼리 창이 돌 곳을 받는 {@link #createSqlScriptActions(ObjectExplorerPanel.QueryWindows, DBSObject, ScriptBuilder)}
  *   (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-01 스크립트가 세션을 다른 DB로 옮기는 대화상자(SQL Server 복원의 {@code USE [master]})의 새 쿼리 창은 주 세션을 함께 쓸 때 자기 세션에서 돈다
+ *   ({@link #createSqlScriptActions(ObjectExplorerPanel.QueryWindows, DBSObject, boolean, ScriptBuilder)}, 앱 변경 #202,
+ *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 abstract class DatabaseTaskDialog extends JDialog {
 
@@ -322,12 +325,34 @@ abstract class DatabaseTaskDialog extends JDialog {
         @Nullable DBSObject location,
         @NotNull ScriptBuilder builder
     ) {
+        return createSqlScriptActions(queryWindows, location, false, builder);
+    }
+
+    /**
+     * Script menu of the SQL dialogs, the window running in a database and schema.
+     *
+     * @param location    where the script runs (the database its statements are for), or null for the connection's default
+     * @param leavesPlace the script moves its session to another database (SQL Server restore: {@code USE [master]}): the
+     *                    window runs in a session of its own when it shares the main session
+     *                    ({@link ObjectExplorerPanel.QueryWindows#openMovingScript})
+     */
+    @NotNull
+    protected final List<Action> createSqlScriptActions(
+        @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
+        @Nullable DBSObject location,
+        boolean leavesPlace,
+        @NotNull ScriptBuilder builder
+    ) {
         Action toWindow = new AbstractAction(BackupRestoreMessages.task_script_new_query) {
             @Override
             public void actionPerformed(ActionEvent e) {
                 String script = buildScript(builder);
                 if (script != null) {
-                    queryWindows.openScript(container, location, script, 0, false);
+                    if (leavesPlace) {
+                        queryWindows.openMovingScript(container, location, script);
+                    } else {
+                        queryWindows.openScript(container, location, script, 0, false);
+                    }
                     dispose();
                 }
             }

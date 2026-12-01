@@ -407,6 +407,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *   전에는 글의 {@code USE}·{@code ALTER SESSION}이 함께 쓰는 세션을 옮기고, 가운데 문장이 실패하면 돌아오는 문장이 돌지 않아 그 세션이 개체의 곳에 남았다
  *   (앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  * - 2026-12-01 {@link #scriptPlace} 설명: SQL Server 개체의 CREATE 글 창(CREATE 대상, SQL 생성 ▸ DDL)도 그 곳을 가진다(주석만, 앱 변경 #199, 같은 문서 같은 절)
+ * - 2026-12-01 {@link #setScriptLeavesPlace}: 글이 시작하는 곳 밖의 DB/스키마로도 세션을 옮기는 창(삭제·이름 바꾸기·속성·새 개체 미리 보기의 창,
+ *   SQL Server 보안·복원 스크립트·여러 DB의 CALL 글)은 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 늘 자기 세션에서 돈다.
+ *   공유 세션이 어디에 있든 그런 글은 그 세션을 옮기기 때문이다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
+ *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -632,6 +636,11 @@ final class SqlEditorPanel extends JPanel {
      */
     @Nullable
     private volatile DefaultObjectNames scriptPlace;
+    /**
+     * The window's script moves its session also to other databases/schemas than {@link #scriptPlace}
+     * ({@link #setScriptLeavesPlace}), checked by every run ({@link #getRunContext}); false for other windows.
+     */
+    private volatile boolean scriptLeavesPlace;
 
     /**
      * @param dataSourceContainer server (connection) of the query window, or null to choose it once later ({@link #chooseServer})
@@ -1419,6 +1428,20 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
+     * The window's script moves its session also to databases/schemas other than where it starts ({@link #setScriptPlace},
+     * or the window's own place when it has none): a change of objects elsewhere than the session it was made with (its
+     * switch to their place and back), a SQL Server security script with a {@code USE} per database, a restore script
+     * that starts with {@code USE [master]}. Every run checks it ({@link #getRunContext}): a window that shares the main
+     * context of a connection whose one session holds every database/schema runs in a session of its own (at the script
+     * place when there is one) wherever the shared session is: no place the shared session could be in keeps such a
+     * script from moving it. PostgreSQL scripts cannot switch databases: such a window runs as before. Not kept across a
+     * restart. EDT.
+     */
+    void setScriptLeavesPlace() {
+        scriptLeavesPlace = true;
+    }
+
+    /**
      * The window's own session ended with the data source it ran on (Disconnect, Reconnect): keeps the default
      * database/schema the window showed, so that its next session gets it when it opens ({@link #openWindowContext}), as
      * after a restart, and the disabled picker shows it meanwhile. Invalidate/Reconnect keeps the data source and reopens
@@ -2194,7 +2217,8 @@ final class SqlEditorPanel extends JPanel {
      * ({@link QueryWindowContext#openOwn}) with that database/schema, and keeps it: the defaults would otherwise move the
      * shared session, and every window that shares it with it (user decision 2026-11-29). The same holds for the place a
      * window's script moves its session to ({@link #setScriptPlace}), used when neither of the others is set; on
-     * PostgreSQL it changes nothing. Own sessions get the defaults from the binding as before. Job thread.
+     * PostgreSQL it changes nothing. A window whose script also goes elsewhere ({@link #setScriptLeavesPlace}) takes the
+     * session of its own wherever the shared session is. Own sessions get the defaults from the binding as before. Job thread.
      *
      * @param context the window's context ({@link #openWindowContext})
      * @throws DBException the query's schema is not the shared session's, or the window's own session does not open or
@@ -2211,24 +2235,28 @@ final class SqlEditorPanel extends JPanel {
         if (names == null) {
             names = runDefaults;
         }
+        boolean leavesPlace = scriptLeavesPlace;
         boolean scriptPlaceOnly = false;
         if (names == null) {
             names = scriptPlace;
-            scriptPlaceOnly = names != null;
+            scriptPlaceOnly = names != null || leavesPlace;
         }
-        if (names == null || context == windowContext.getOwn(dataSource.getContainer())) {
+        if (names == null && !leavesPlace || context == windowContext.getOwn(dataSource.getContainer())) {
             return context;
         }
         if (!(context.getOwnerInstance() instanceof DBSCatalog)) {
-            if (!changesDefaults(context, names)) {
+            // A script that also goes elsewhere moves the shared session from any place it is in
+            if (!leavesPlace && !changesDefaults(context, names)) {
                 return context;
             }
             DBCExecutionContext own = windowContext.openOwn(monitor, dataSource);
-            DBCExecutionContextDefaults<?, ?> ownDefaults = own.getContextDefaults();
-            DBSCatalog ownCatalog = ownDefaults != null ? ownDefaults.getDefaultCatalog() : null;
-            String ownCatalogName = ownCatalog != null ? ownCatalog.getName() : null;
-            DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
-                names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
+            if (names != null) {
+                DBCExecutionContextDefaults<?, ?> ownDefaults = own.getContextDefaults();
+                DBSCatalog ownCatalog = ownDefaults != null ? ownDefaults.getDefaultCatalog() : null;
+                String ownCatalogName = ownCatalog != null ? ownCatalog.getName() : null;
+                DBExecUtils.setExecutionContextDefaults(monitor, dataSource, own,
+                    names.catalog() != null ? names.catalog() : ownCatalogName, ownCatalogName, names.schema());
+            }
             return own;
         }
         if (scriptPlaceOnly) {

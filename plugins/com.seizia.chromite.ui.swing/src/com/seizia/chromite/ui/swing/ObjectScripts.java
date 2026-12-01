@@ -40,17 +40,21 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.generator.SQLGenerator;
 import com.seizia.chromite.model.sql.generator.SQLGeneratorDDL;
+import com.seizia.chromite.model.sql.generator.SQLGeneratorProcedureCall;
 import com.seizia.chromite.model.sql.generator.SQLGeneratorSelect;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorConfigurationRegistry;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorDescriptor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.runtime.DBInterruptedException;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Object Explorer의 "Script as", "Select Top 1000 Rows", "View DDL", "Generate SQL"이 쓰는 SQL 만들기.
@@ -93,6 +97,9 @@ import java.util.List;
  * - 2026-12-01 {@link #generate}가 글이 옮겨 가는 객체도 돌려줌({@link GeneratedScript}): SQL 생성 ▸ DDL 창이 그 객체의 DB에서 돈다. 전에는 주 세션을
  *   함께 쓰는 창에서 글의 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md
  *   "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-01 SQL 생성 ▸ CALL(SQL Server)도 글이 옮겨 가는 객체를 돌려줌: 방언이 프로시저마다 {@code USE <그 DB>}를 앞에 쓴다. 프로시저들의 DB가
+ *   여럿이면 {@link GeneratedScript#leavesPlace}. 전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #202,
+ *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class ObjectScripts {
 
@@ -191,10 +198,12 @@ final class ObjectScripts {
 
     /**
      * A Generate SQL script, and the object whose database it moves its session to ({@link SourceScripts#inObjectDatabase}:
-     * the DDL of one SQL Server object), else null. A query window opened with such a script runs there
-     * ({@code QueryWindows.openPlacedScript}).
+     * the DDL of one SQL Server object; the CALL of SQL Server procedures, the first one), else null. A query window opened
+     * with such a script runs there ({@code QueryWindows.openPlacedScript}), or, when the script also moves its session to
+     * other databases ({@code leavesPlace}: procedures of several databases), in a session of its own
+     * ({@code QueryWindows.openMovingScript}).
      */
-    record GeneratedScript(@NotNull String text, @Nullable DBSObject place) {
+    record GeneratedScript(@NotNull String text, @Nullable DBSObject place, boolean leavesPlace) {
     }
 
     /**
@@ -215,11 +224,20 @@ final class ObjectScripts {
         }
         SQLGenerator<?> generator = descriptor.createGenerator(applicable);
         String script = runGenerator(monitor, generator);
+        // The SQL Server dialect starts the call of each procedure with USE <its database> (SQLServerDialectBase.generateStoredProcedureCall)
+        if (generator instanceof SQLGeneratorProcedureCall && !applicable.isEmpty() && applicable.getFirst() instanceof DBSObject first
+            && SourceScripts.switchesToObjectDatabase(first)) {
+            Set<DBSCatalog> databases = new HashSet<>();
+            for (Object procedure : applicable) {
+                databases.add(DBUtils.getParentOfType(DBSCatalog.class, (DBSObject) procedure));
+            }
+            return new GeneratedScript(script, first, databases.size() > 1);
+        }
         // The DDL of one object is the text of View DDL; several objects make one text without batches between them
         return generator instanceof SQLGeneratorDDL && applicable.size() == 1 && applicable.getFirst() instanceof DBSObject object
             && SourceScripts.switchesToObjectDatabase(object)
-            ? new GeneratedScript(SourceScripts.inObjectDatabase(object, script), object)
-            : new GeneratedScript(script, null);
+            ? new GeneratedScript(SourceScripts.inObjectDatabase(object, script), object, false)
+            : new GeneratedScript(script, null, false);
     }
 
     /**

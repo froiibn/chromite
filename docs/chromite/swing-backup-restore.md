@@ -53,6 +53,7 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
   도구 출력이 줄 단위로 쌓인다. 실행 중에는 페이지 목록을 잠근다(설정은 이미 읽었으므로 고쳐도 소용이 없다). 취소 단추·창 닫기·Esc는 Job을 취소한다.
 - 성공해도 창을 닫지 않는다. 메시지를 다시 볼 수 있게 확인을 끄고 취소를 닫기로 바꾼다. 실패하면 오류 전문을 메시지에 남기고 다시 고쳐 실행할 수 있다.
 - "새 쿼리 창에 작업 스크립트"는 스크립트를 연결의 새 쿼리 창(`QueryWindows.openScript`)에 넣고 대화상자를 닫는다(모달이라 그대로 두면 쿼리 창을 쓸 수 없다).
+  SQL Server 복원의 스크립트는 `USE [master]`로 시작하므로 `QueryWindows.openMovingScript`로 연다: 주 세션을 함께 쓰는 창은 자기 세션에서 돈다(2026-12-01, 앱 변경 #202).
 
 ### SQL Server 백업
 
@@ -318,3 +319,6 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   `pgDatabaseBackupAll` 작업 저장·편집), 개체 페이지(스키마·테이블, 클러스터 데이터베이스, 역할·테이블스페이스, MySQL 테이블), pg_dumpall 옵션,
   MySQL `--compress`, 도구 계정(암호는 환경 변수로만, 작업에 저장하지 않음), 추가 인수. 모델 처리기: 도구 계정에 암호가 없으면 연결의 암호를 넘기지 않음
   (PostgreSQL은 `--no-password`). 명령줄 미리 보기: 실행마다 한 줄, 이미 따옴표로 싼 인수는 그대로. "고급 백업·복원"·"확인 (2026-11-08, 고급 백업·복원)" 절 추가.
+- 2026-12-01 SQL Server 복원 ▸ 스크립트 ▸ 새 쿼리 창: 글이 `USE [master]`로 시작하므로 주 세션을 함께 쓰는 창은 자기 세션에서 돎
+  (`QueryWindows.openMovingScript`, `chromite/preview-scripts-own-session`, 앱 변경 #202, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창").
+  전에는 그 `USE`가 공유 세션을 master로 옮겼다. 화면에서 복원하지 않음(코드 읽기와 빌드만). 회귀 테스트는 실행하지 않았다.

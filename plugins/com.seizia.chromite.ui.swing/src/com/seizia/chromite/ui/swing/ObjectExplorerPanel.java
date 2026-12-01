@@ -314,6 +314,9 @@ import java.util.regex.Pattern;
  *   창의 실행이 돈다(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  * - 2026-12-01 CREATE 대상 ▸ 새 쿼리 창: 글이 {@code USE}로 시작하면(SQL Server) {@link QueryWindows#openPlacedScript}로 엶. 전에는 주 세션을 함께 쓰는
  *   창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #199, 같은 문서 같은 절)
+ * - 2026-12-01 {@link QueryWindows#openMovingScript}: 글이 여러 곳으로 세션을 옮기는 창(삭제 등의 미리 보기, 보안·복원 스크립트, 여러 DB의 CALL 글)은
+ *   주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 늘 자기 세션에서 돈다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
+ *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -383,6 +386,19 @@ final class ObjectExplorerPanel extends JPanel {
          * session holds every database/schema runs in a session of its own there instead of moving that session.
          */
         void openPlacedScript(@NotNull DBPDataSourceContainer dataSource, @NotNull DBSObject location, @NotNull String script);
+
+        /**
+         * Opens a query window, without running it, with a script that moves its session also to other databases/schemas than
+         * where it starts (a change script of objects elsewhere than the main session's place: the managers' switch there and
+         * back; a SQL Server security script with a {@code USE} per database; a SQL Server restore script; a SQL Server CALL
+         * script of procedures of several databases), in the location's database/schema as
+         * {@link #openScript(DBPDataSourceContainer, DBSObject, String, long, boolean)}. Every run of the window happens in a
+         * session of its own when the window shares the main session of a connection whose one session holds every
+         * database/schema ({@link SqlEditorPanel#setScriptLeavesPlace}): wherever that session is, such a script would move it.
+         *
+         * @param location where the script starts (its first object), or null for the connection's default database
+         */
+        void openMovingScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script);
 
         /**
          * Shows an object definition in a read-only tab ("View DDL").
