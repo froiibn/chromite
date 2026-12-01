@@ -21,6 +21,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -97,9 +98,14 @@ import java.util.regex.Pattern;
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
  * </ul>
  * 스크립트는 실행하지 않는다. 화면은 쿼리 창에 열어 사용자가 검토하고 실행한다. 작업 스레드에서 부른다(DB를 읽는다).
+ * 스크립트 전체가 대상 DB/스키마에서 돌고 그곳에 남으므로(글이 대상으로 옮겨 가는 문장으로 시작하고, 창도 그곳에서 돎) 관리자의 동작은
+ * {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}로 만든다: 관리자가 끝에 붙이는 "실행 문맥의 기본 DB/스키마로 돌아가기"가 글 가운데에 있으면
+ * 그 뒤의 문장이 다른 곳에서 돈다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
+ * - 2026-12-02 관리자의 동작을 {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}로 만듦. SQL Server에서 지우기 뒤의 {@code USE <기본 DB>}가
+ *   창의 세션을 옮겨 그 뒤의 만들기가 기본 DB에서 돌았다 (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
  */
 public final class SchemaScriptGenerator {
 
@@ -317,9 +323,14 @@ public final class SchemaScriptGenerator {
     }
 
     private void render(@NotNull DBECommandContext context, @NotNull Map<String, Object> options, @NotNull List<DBEPersistAction> phase) throws DBException {
+        // The whole script runs in the target database/schema and is to stay there (it starts with the switch to the target,
+        // and its query window runs there): a manager's switch back to the execution context's default in the middle of
+        // the script would move the statements after it elsewhere
+        Map<String, Object> actionOptions = new HashMap<>(options);
+        actionOptions.put(DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE, true);
         for (DBECommand<?> command : context.getFinalCommands()) {
-            command.validateCommand(monitor, options);
-            DBEPersistAction[] actions = command.getPersistActions(monitor, executionContext, options);
+            command.validateCommand(monitor, actionOptions);
+            DBEPersistAction[] actions = command.getPersistActions(monitor, executionContext, actionOptions);
             if (actions != null) {
                 phase.addAll(List.of(actions));
             }

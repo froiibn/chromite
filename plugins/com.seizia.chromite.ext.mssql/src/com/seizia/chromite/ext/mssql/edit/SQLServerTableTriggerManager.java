@@ -46,6 +46,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-29 Chromite: 명령 옵션 {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code USE <기본 DB>}를 넣지 않음
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-02 Chromite: 지우기도 같은 옵션을 따름. Schema Compare 글에서 지우기 뒤의 {@code USE <기본 DB>}가 창의 세션을 옮겨
+ *   다음 {@code CREATE TRIGGER}가 기본 DB에서 돌았다 (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
  */
 public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTableTrigger, SQLServerTableBase> {
     @Nullable
@@ -121,7 +123,7 @@ public class SQLServerTableTriggerManager extends SQLTriggerManager<SQLServerTab
 
         super.addObjectDeleteActions(monitor, executionContext, actions, command, options);
 
-        if (defaultDatabase != table.getDatabase()) {
+        if (defaultDatabase != table.getDatabase() && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
             String defaultCatalogName = getDefaultCatalogName((SQLServerExecutionContext) executionContext, defaultDatabase, table);
             actions.add(new SQLDatabasePersistAction("Set current database ",
                 "USE " + defaultCatalogName, false)); //$NON-NLS-1$

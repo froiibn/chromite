@@ -39,6 +39,9 @@ import java.util.Map;
  *   {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code USE <기본 DB>}를 넣지 않는다. Modify 스크립트를 받는 자기 세션 창은
  *   개체의 DB에서 열리는데, 그 문장이 실행 뒤 창의 세션을 기본 DB로 옮겼다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-02 Chromite: 옵션을 받지 않는 {@code addDatabaseSwitchAction2}를 지우고 옵션을 받는 것 하나로 합침. 지우기 동작도 옵션을 넘긴다.
+ *   전에는 프로시저·동의어 지우기가 옵션 없는 것을 불러 Schema Compare 글 가운데에 {@code USE <기본 DB>}가 남았고, 그 뒤의 만들기가 기본 DB에서 돌았다
+ *   (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
  */
 public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
     extends SQLObjectEditor<OBJECT_TYPE, CONTAINER_TYPE> {
@@ -50,16 +53,11 @@ public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONT
         }
     }
 
-    protected void addDatabaseSwitchAction2(DBCExecutionContext executionContext, List<DBEPersistAction> actions, SQLServerDatabase objDatabase) {
-        SQLServerDatabase defaultDatabase = ((SQLServerExecutionContext) executionContext).getDefaultCatalog();
-        if (defaultDatabase != null && defaultDatabase != objDatabase) {
-            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), false)); //$NON-NLS-2$
-        }
-    }
-
     /**
-     * {@link #addDatabaseSwitchAction2(DBCExecutionContext, List, SQLServerDatabase)} unless the command's options keep the session in
-     * the object's database ({@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}).
+     * Puts the switch back to the context's default database last, when {@link #addDatabaseSwitchAction1} switched away
+     * from it, unless the command's options keep the session in the object's database
+     * ({@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}). Create, alter and delete actions all take the options, so a
+     * script that runs in the object's database never leaves it halfway (Schema Compare joins drops and creates).
      */
     protected void addDatabaseSwitchAction2(
         DBCExecutionContext executionContext,
@@ -67,8 +65,9 @@ public abstract class SQLServerObjectManager<OBJECT_TYPE extends DBSObject, CONT
         SQLServerDatabase objDatabase,
         Map<String, Object> options
     ) {
-        if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
-            addDatabaseSwitchAction2(executionContext, actions, objDatabase);
+        SQLServerDatabase defaultDatabase = ((SQLServerExecutionContext) executionContext).getDefaultCatalog();
+        if (defaultDatabase != null && defaultDatabase != objDatabase && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
+            actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), false)); //$NON-NLS-2$
         }
     }
 

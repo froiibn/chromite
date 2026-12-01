@@ -1127,7 +1127,8 @@ B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이
   이 원인의 판단(`switchesToObjectDatabase`)으로 덮을 수 없다. 고치려면 바꾸기 결과가 글이 옮겨 가는 곳을 알려야 한다.
 - 보안 대화상자의 스크립트 ▸ 쿼리 창에서 열기(`SecurityCommands` → `openScript`): SQL Server 글이 DB마다 `USE <db>`를 담을 수 있다(`SQLServerSecurityDialect.formatUse`).
   DB 여럿이 섞일 수 있어 실행 기준 하나로 덮을 수 없다(코드 읽기만).
-- Schema Compare 글 안의 지우기 쌍(위 #197 보고): PR 405 뒤에도 문제다. 스크립트 창은 대상 DB(B)로 연 자기 세션에서 돌지만, 글 가운데의 `USE <주 세션의 DB>`(관리자가
+- ~~Schema Compare 글 안의 지우기 쌍~~: 2026-12-02 고침([schema-compare.md](schema-compare.md) "SQL Server: 지우기 뒤의 USE"). 아래는 고치기 전의 보고다.
+  Schema Compare 글 안의 지우기 쌍(위 #197 보고): PR 405 뒤에도 문제다. 스크립트 창은 대상 DB(B)로 연 자기 세션에서 돌지만, 글 가운데의 `USE <주 세션의 DB>`(관리자가
   `OPTION_SKIP_DEFAULTS_RESTORE`를 보지 않고, `SchemaScriptGenerator`도 그 옵션을 넘기지 않음)가 **그 창의 세션**을 주 세션의 DB로 옮긴다. 그 뒤의 만들기 문장 중
   원본 정의를 그대로 쓰는 뷰·루틴·트리거(`SchemaScriptGenerator.createFromDefinition`·`replaceDefinition`, 스키마 이름만 바꿈)는 그 DB에 만들어질 수 있다. 공유 세션은 이제
   옮겨지지 않는다. 쌍은 스크립트를 만들 때 주 문맥의 DB가 대상과 다를 때만 생긴다. 코드 읽기만(Schema Compare를 화면에서 돌리지 않음). 고치려면 `cmp.simple`(옵션 넘기기)과
@@ -1625,3 +1626,5 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
   전에는 그 `USE`가 공유 세션을 옮기고 글의 DDL이 W1의 트랜잭션에 들어갔다. "개체의 곳으로 옮겨 가는 글"의 "CREATE 대상·SQL 생성 ▸ DDL 창"과 확인 기록, #196·#197·"개체의 DB의 주 세션" 절에
   표시, 삭제 미리 보기·보안 스크립트·Schema Compare 지우기 쌍을 보고만 함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 CREATE 대상·SQL 생성 ▸ DDL 창의
   실행과 세션 번호·닫기 질문(주 세션을 함께 쓰는 연결), SQL 생성의 다른 생성기 창(바뀌지 않아야 함), DDL 보기·클립보드·선택하여 복사(DDL) 글(바뀌지 않아야 함).
+- 2026-12-02 `chromite/mssql-delete-restore-tooltips`(앱 변경 #204): Schema Compare 글 안의 지우기 쌍을 고쳐 "바꾸지 않은 길(보고만)"에 표시
+  ([schema-compare.md](schema-compare.md) "SQL Server: 지우기 뒤의 USE"). 회귀 테스트는 실행하지 않았다.

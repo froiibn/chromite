@@ -37,6 +37,11 @@ import java.util.Map;
 
 /**
  * SQLServerSynonymManager
+ *
+ * 변경 이력:
+ * - 2026-12-02 Chromite: 지우기가 명령 옵션 {@link com.seizia.chromite.model.DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의
+ *   {@code USE <기본 DB>}를 넣지 않음. 개체의 DB에서 도는 글(Schema Compare)에서 그 문장이 세션을 기본 DB로 옮겼다
+ *   (docs/chromite/schema-compare.md "SQL Server: 지우기 뒤의 USE")
  */
 public class SQLServerSynonymManager extends SQLServerObjectManager<SQLServerSynonym, SQLServerSchema> {
 
@@ -79,7 +84,7 @@ public class SQLServerSynonymManager extends SQLServerObjectManager<SQLServerSyn
                 "Drop synonym",
                 "DROP SYNONYM " + command.getObject().getFullyQualifiedName(DBPEvaluationContext.DDL)) //$NON-NLS-2$
         );
-        addDatabaseSwitchAction2(executionContext, actions, command.getObject().getParentObject().getDatabase());
+        addDatabaseSwitchAction2(executionContext, actions, command.getObject().getParentObject().getDatabase(), options);
     }
 
 }
