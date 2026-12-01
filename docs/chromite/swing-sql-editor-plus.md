@@ -421,6 +421,13 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   SWT 설정과 같은 플랫폼 설정 키(`sql.format.formatter`, `sql.format.keywordCase`)에 쓰므로 연결별로 따로 정하지 않은 모든 연결에 적용된다.
   기본값은 DBeaver 그대로(Default, Database default: 키워드를 DB가 이름을 저장하는 대소문자로 바꿈)다. 외부 서식기는 명령줄 설정이 필요해 목록에 넣지 않았다.
 - 선택이 있으면 선택만, 없으면 문서 전체를 바꾸고 되돌리기 한 번에 취소된다(`beginAtomicEdit`). 서식기가 지운 선택 끝의 줄바꿈은 되살린다.
+- 줄바꿈: 편집기 문서는 `\n`만 두고, 저장할 때 파일의 원래 줄바꿈(`SqlFileContent.lineSeparator`, 새 쿼리는 플랫폼 줄바꿈)으로 바꾼다.
+  모델의 서식기와 생성기(`SQLFormatterTokenized`, `IndentFormatter`, `SQLTableManager` 등)는 플랫폼 줄바꿈(`GeneralUtils.getDefaultLineSeparator`,
+  Windows에서 `\r\n`)을 쓰므로 그 글은 문서에 들어가기 전에 `SqlFileContent.toEditorText`로 바꾼다: Format SQL의 결과(`SqlEditCommands.formatSql`),
+  새 쿼리 창에 넣는 모든 글(`SqlFileContent` 생성자: Generate SQL, Script as, 실행 기록·Query Manager·Agent가 여는 글, 파일, 복구한 창),
+  View DDL 탭(`DdlViewerPanel`). 붙여넣기(전송 처리기), 템플릿(`SqlTemplates.expand`), Agent의 창 편집(`AiQueryWindowBridge`),
+  Modify 스크립트(`SourceScripts`)는 원래 바꿔 넣는다. 고치기 전(앱 변경 #217)에는 Format SQL과 Generate SQL ▸ DDL이 문서에 CR을 남겨,
+  CRLF 파일을 저장하면 줄 끝이 `\r\r\n`, LF 파일은 CRLF와 LF가 섞였다.
 - 주석: 방언의 한 줄 주석 기호(`--`, MySQL·MariaDB `-- `)를 선택한 줄의 가장 작은 들여쓰기 위치에 넣고(빈 줄 제외), 빼기는 줄 앞(들여쓰기 뒤)의
   기호를 지운다. Ctrl+/ 토글은 빈 줄이 아닌 모든 줄이 주석이면 빼고 아니면 넣는다(`SqlEditCommands.toggleComment`).
 - 들여쓰기는 RSyntaxTextArea 동작(여러 줄 선택에서 Tab = 들여쓰기, `RSTA.DecreaseIndentAction`)을 그대로 쓴다.
@@ -583,3 +590,5 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
   글은 세션에 들지 않음. Ctrl+K Ctrl+X는 선택을 바꿈. Options 내용 칸은 템플릿 키를 끔. "미룬 일"의 linked mode 항목을 닫음.
 - 2026-12-02 편집 명령의 키를 한 번 누르는 키로: Ctrl+/ 주석 토글, Ctrl+Shift+X 템플릿 목록, 서식은 Ctrl+Shift+F만(앱 변경 #220,
   `chromite/comment-shortcut`, [shortcuts.md](shortcuts.md) "주석 키와 템플릿 키"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 줄바꿈을 `\n`으로 바꿔 문서에 넣음(앱 변경 #217, "SQL 서식과 편집 명령"): Format SQL 결과(`SqlEditCommands.formatSql`), `SqlFileContent` 생성자
+  (`toEditorText`, Generate SQL ▸ DDL 등 새 창의 글과 저장할 글), View DDL 탭. 서식기의 `\r\n`이 문서에 CR로 남아 저장한 파일 줄 끝이 `\r\r\n`·CRLF 섞임이 됐다.
