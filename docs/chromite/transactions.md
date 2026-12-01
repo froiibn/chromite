@@ -148,7 +148,9 @@ A의 Roll Back이 B의 작업도 버렸다. 한 창에서 바꾼 기본 DB/스�
 | 기본 DB 콤보로 다른 인스턴스의 DB 고르기(PostgreSQL) | 같음. 격리 문맥은 다른 DB로 다시 연결한다(`PostgreExecutionContext.setDefaultCatalog`) | 콤보가 이전 DB로 돌아감 |
 | 연결 끊기, 다시 연결, 삭제, Chromite 끝내기 | 기존 질문(#97)이 창마다의 세션을 창 이름으로 보임 | 기존과 같음 |
 
-창들이 주 문맥을 함께 쓰는 설정에서는 창을 닫아도 세션이 끝나지 않으므로 묻지 않는다(예전과 같음).
+창들이 주 문맥을 함께 쓰는 설정에서는 창을 닫아도 세션이 끝나지 않으므로 묻지 않는다(예전과 같음). 예외(2026-12-02): 연결의 기본 DB가 아닌 DB의 주 세션
+(PostgreSQL에서 그 DB의 개체로 연 창)에서 도는 마지막 창을 닫거나 연결을 바꾸면 그 트랜잭션을 보일 창이 없으므로 같은 커밋/롤백/취소를 묻는다
+(`ExitTransactionCheck.confirmWindowLeave`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "다른 DB에 묶인 마지막 창이 떠날 때").
 
 오류 복구(아래 "오류 복구와 열린 트랜잭션", `TransactionRecoveryGuard`)와 함께:
 - 창의 세션은 인스턴스의 문맥 목록(`getAllContexts`)에 들어가므로 복구가 끝낼 문맥을 셀 때 창마다의 세션이 모두 들어간다. 코드를 바꿀 필요가 없었다.
@@ -589,3 +591,5 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
   (`chromite/commands-keep-main-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
 - 2026-11-29 "세션의 수명"에 공유 창의 자기 세션 줄(`chromite/shared-window-own-session`, 앱 변경 #196,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 함께 쓰는 창의 자기 세션")
+- 2026-12-02 "트랜잭션 안전": 함께 쓰는 설정의 예외, 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 창을 닫거나 연결을 바꿀 때의 질문(`chromite/close-shared-db-tx`, 앱 변경 #212,
+  [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "다른 DB에 묶인 마지막 창이 떠날 때")

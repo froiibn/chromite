@@ -110,6 +110,9 @@ import java.util.function.Function;
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
  * - 2026-11-29 주석만: {@link #confirmDefaultChange}는 다시 Set as Default만 씀(Modify 등은 주 세션을 옮기지 않게 되어 그 질문을 지움)
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-02 {@link #confirmWindowLeave}: 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 쿼리 창이 닫히거나 연결을 바꾸기 전 질문.
+ *   전에는 묻지 않아 그 세션의 트랜잭션이 어느 창에도 보이지 않게 남았다(앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md
+ *   "다른 DB에 묶인 마지막 창이 떠날 때")
  */
 final class ExitTransactionCheck {
 
@@ -198,6 +201,19 @@ final class ExitTransactionCheck {
      */
     static boolean confirmWindowMove(@Nullable Component parent, @NotNull DBCExecutionContext context, @NotNull String target) {
         return confirmMainSession(parent, context, target, ConnectionMessages.window_move_txn_message, ConnectionMessages.window_txn_error);
+    }
+
+    /**
+     * Before the last query window that runs in the main session of a database other than the connection's default closes
+     * or changes its connection ({@code SqlEditorPanel.confirmEndSession}): the session stays open and keeps its
+     * transaction, which no window would show any more. The question of {@link #confirmWindowMove}, with its own
+     * explanation. Call in the EDT.
+     *
+     * @return true when the window may leave: no open transaction, or it was committed or rolled back as asked
+     */
+    static boolean confirmWindowLeave(@Nullable Component parent, @NotNull DBCExecutionContext context) {
+        return confirmMainSession(parent, context, context.getOwnerInstance().getName(), ConnectionMessages.window_leave_txn_message,
+            ConnectionMessages.window_txn_error);
     }
 
     /**
