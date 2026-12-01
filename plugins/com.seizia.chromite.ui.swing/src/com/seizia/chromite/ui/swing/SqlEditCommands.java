@@ -74,6 +74,8 @@ import java.util.function.UnaryOperator;
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md), Edit > Advanced의 두 키 조합·접기 키 글자를 키에서 만듦, macOS 블록 주석 ⌥⌘/
  * - 2026-11-12 Edit &gt; Advanced: 글자를 바꾸는 도구(공백 다듬기, 구분 목록)와 선택 영역을 밖으로 보내는 명령(소스 코드로 복사, 웹에서 찾기)
  *   사이에 구분선 (앱 변경 #98, docs/chromite/swing-frontend.md "메뉴 간격과 구분선")
+ * - 2026-12-02 방언의 한 줄 주석 기호({@link #getLineComment})를 편집기의 Ctrl+/(RSyntaxTextArea 줄 주석 토글)도 씀(앱 변경 #209,
+ *   docs/chromite/shortcuts.md)
  */
 final class SqlEditCommands {
 
@@ -177,7 +179,7 @@ final class SqlEditCommands {
      * Puts the dialect's line comment before every non-blank selected line (at the smallest indentation).
      */
     static void comment(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
-        String prefix = getLineComment(container);
+        String prefix = getLineComment(getDialect(container));
         int[] lines = getSelectedLines(textArea);
         Element root = textArea.getDocument().getDefaultRootElement();
         String text = textArea.getText();
@@ -212,7 +214,7 @@ final class SqlEditCommands {
      * Removes the dialect's line comment from the start (after indentation) of every selected line.
      */
     static void uncomment(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
-        String prefix = getLineComment(container);
+        String prefix = getLineComment(getDialect(container));
         int[] lines = getSelectedLines(textArea);
         Element root = textArea.getDocument().getDefaultRootElement();
         textArea.beginAtomicEdit();
@@ -254,9 +256,13 @@ final class SqlEditCommands {
         }
     }
 
+    /**
+     * The dialect's line comment ("--", MySQL and MariaDB "-- ": without the space it is no comment there). Also the prefix
+     * of the text area's Toggle Comment ({@link SqlTokenClassifier.ClassifyingTokenMaker#getLineCommentStartAndEnd}).
+     */
     @NotNull
-    private static String getLineComment(@Nullable DBPDataSourceContainer container) {
-        String[] comments = getDialect(container).getSingleLineComments();
+    static String getLineComment(@NotNull SQLDialect dialect) {
+        String[] comments = dialect.getSingleLineComments();
         return comments != null && comments.length > 0 && !CommonUtils.isEmpty(comments[0]) ? comments[0] : "--"; //$NON-NLS-1$
     }
 

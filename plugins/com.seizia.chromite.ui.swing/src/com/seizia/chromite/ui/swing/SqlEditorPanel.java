@@ -3563,6 +3563,8 @@ final class SqlEditorPanel extends JPanel {
      *   Ctrl+K Ctrl+X 목록은 선택(없으면 캐럿)에 넣는다: 캐럿 앞 낱말까지 지웠다
      * - 2026-11-28 창이 배율이 다른 화면으로 옮겨지면 토큰 너비를 다시 잼({@link TextAreaScale}): 옛 배율의 너비로 자리를 정해 글자가 겹쳤다
      *   (앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
+     * - 2026-12-02 두 키 조합의 둘째 키가 받은 누름의 글자도 버림({@code chordKeyTaken}, 앱 변경 #209, docs/chromite/shortcuts.md "주석 키"):
+     *   Ctrl+K 다음 Ctrl 없이 누른 C가 주석 대신 글자 c로 들어갔다
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -3588,6 +3590,8 @@ final class SqlEditorPanel extends JPanel {
         private DBPDataSourceContainer container;
         // Ctrl+K (Cmd+K on macOS) was pressed; the next key completes the chord (Ctrl+K Ctrl+D etc.)
         private boolean chordPending;
+        // The press of the chord's second key was taken; its character (C after Ctrl+K without Ctrl) must not be typed
+        private boolean chordKeyTaken;
         @Nullable
         private SqlTemplates.Session templateSession;
         // False in the Options page's template text, which holds the variables as written
@@ -3639,11 +3643,27 @@ final class SqlEditorPanel extends JPanel {
             // Ctrl+Enter (Cmd+Enter on macOS, like the text area's own key) is Query > Execute Current Statement (main window);
             // the text area's own word completion would take it
             getInputMap(JComponent.WHEN_FOCUSED).put(UiKeys.command(KeyEvent.VK_ENTER), "none"); //$NON-NLS-1$
-            // Key listeners run before the key bindings: the second key of a chord never reaches them
+            // Key listeners run before the key bindings: the second key of a chord never reaches them. Its character is a
+            // separate key typed event, taken here too: a plain C after Ctrl+K was typed into the text (app change #209)
             addKeyListener(new KeyAdapter() {
                 @Override
                 public void keyPressed(KeyEvent e) {
+                    chordKeyTaken = false;
                     handleChordKey(e);
+                }
+
+                @Override
+                public void keyTyped(KeyEvent e) {
+                    if (chordKeyTaken) {
+                        chordKeyTaken = false;
+                        e.consume();
+                    }
+                }
+
+                @Override
+                public void keyReleased(KeyEvent e) {
+                    // Keys without a character (arrows, F keys) have no key typed event
+                    chordKeyTaken = false;
                 }
             });
             addFocusListener(new FocusAdapter() {
@@ -3866,6 +3886,7 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             chordPending = false;
+            chordKeyTaken = true;
             e.consume();
             if (!UiKeys.isCommandDown(e)) {
                 return;

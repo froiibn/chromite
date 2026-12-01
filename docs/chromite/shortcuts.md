@@ -32,6 +32,8 @@ RSyntaxTextArea 4.0.1의 기본 키맵(`RTADefaultInputMap`, `RSyntaxTextAreaDef
 
 - 기본 수정자는 `RTextArea.getDefaultModifier()`이고 이는 `Toolkit.getMenuShortcutKeyMaskEx()`다. 잘라내기·복사·붙여넣기·실행 취소(⌘Z)·
   다시 실행(⌘Y)·접기(⌘숫자 패드 -, +, /, *)·줄 주석(⌘/)·다음 단어 찾기(⌘K) 등이 모두 이 수정자를 쓴다.
+  쿼리 편집기에서 ⌘K(Ctrl+K)는 두 키 조합의 첫 키라 다음 단어 찾기는 걸리지 않는다. ⌘/(Ctrl+/)는 RSyntaxTextArea의 줄 주석 토글 그대로이고,
+  넣는 기호만 연결 방언의 한 줄 주석 기호다(아래 "주석 키").
 - macOS에서는 여기에 ⇧⌘Z(다시 실행), ⌘←/→(줄 처음·끝), ⌘↑/↓(문서 처음·끝), ⌃F/B/A/E/P/N/O(Emacs식 이동)가 더해진다.
 - 그래서 Chromite가 편집기에 거는 키(찾기, 바꾸기, 두 키 조합, 서식, 대소문자, 블록 주석, 줄 바꿈, Ctrl+Enter를 막는 `none`)도 같은 명령
   키여야 한다. 예전에는 Chromite 키가 Control, 편집기 기본 키가 Command여서 macOS에서 두 키가 함께 걸렸다(⌘Enter는 편집기의 단어 완성,
@@ -109,10 +111,27 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
 | Insert Template | Ctrl+K, Ctrl+X | ⌘K, ⌘X |
 | Upper / Lower Case | Ctrl+Shift+U / Ctrl+Shift+L | ⇧⌘U / ⇧⌘L |
 | Toggle Block Comment | Ctrl+Shift+/ | **⌥⌘/** |
+| 줄 주석 토글(RSyntaxTextArea) | Ctrl+/ | ⌘/ |
 | Word Wrap | Ctrl+Alt+Shift+W | ⌥⇧⌘W |
 | 접기 / 펴기 / 모두 접기 / 모두 펴기(RSyntaxTextArea) | Ctrl+NumPad - / + / / / * | ⌘NumPad - / + / / / * |
 | Indent / Outdent | Tab / Shift+Tab | ⇥ / ⇧⇥ |
 | 열(사각형) 선택(swing-sql-column-selection.md) | Alt+끌기, Shift+Alt+방향키 | ⌥+끌기, **⇧⌥⌘+방향키** |
+
+#### 주석 키
+
+- **Comment / Uncomment는 SSMS의 두 키 조합이다.** Ctrl+K를 누른 뒤 Ctrl을 누른 채 C(또는 U)를 누른다. 둘째 키에서 Ctrl을 떼고 C만 누르면
+  아무 일도 없다(조합이 끝나고 그 키는 누름과 글자를 함께 버린다, `SqlTextArea.chordKeyTaken`). 그 전에는 누름만 버려 글자 `c`가 편집기에
+  들어갔다(앱 변경 #209). Ctrl+K 없이 누른 Ctrl+C는 어디서나 복사다(편집기 키 `RSTA.CopyAsStyledTextAction`).
+  두 키 조합은 메뉴 가속기로 걸 수 없어 Edit &gt; Advanced와 SQL Editor 도구 막대에는 글자("(Ctrl+K, Ctrl+C)")로만 적는다.
+- 넣는 기호는 연결 방언의 첫 한 줄 주석 기호다(`SqlEditCommands.getLineComment`): 대부분 `--`, MySQL·MariaDB는 `-- `(공백까지가 주석 기호,
+  공백이 없으면 서버가 주석으로 읽지 않는다). Comment는 빈 줄을 빼고 가장 작은 들여쓰기 위치에 넣는다.
+- **Ctrl+/(⌘/)**는 RSyntaxTextArea의 줄 주석 토글이다. 줄 맨 앞(0열)에 넣고 빼며 빈 줄에도 넣는다. 기호는 Comment와 같은 방언 기호다
+  (`SqlTokenClassifier.ClassifyingTokenMaker.getLineCommentStartAndEnd`, 앱 변경 #209). 그 전에는 토크나이저의 고정된 `--`를 넣어 MariaDB에서
+  `--SELECT 1`이 서버 오류(1064)가 됐다. 남은 것: RSyntaxTextArea는 줄의 앞뒤 공백을 지운 뒤 기호로 시작하는지 보고 넣을지 뺄지 정한다. 그래서
+  MySQL·MariaDB에서 빈 줄이 든 여러 줄을 Ctrl+/로 주석 처리한 뒤 다시 Ctrl+/를 누르면 빈 줄의 `-- `가 `--`로 읽혀 주석이 한 겹 더 붙는다
+  (붙은 것도 주석이라 실행에는 영향이 없다). 한 겹일 때 Ctrl+K, Ctrl+U는 빈 줄까지 모두 뺀다.
+- Ctrl+Shift+/(블록 주석 토글)는 방언의 여러 줄 주석 기호(`/* */`)로 선택(없으면 커서 줄)을 싸거나 벗긴다.
+- DDL 탭은 읽기 전용이라 주석 키가 글을 바꾸지 않는다. Options &gt; 템플릿 내용 칸은 주석 키가 되고 Ctrl+K, Ctrl+X(템플릿 삽입)만 꺼져 있다.
 
 ### 결과 표와 결과 보기
 
@@ -231,3 +250,9 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   Windows에는 설치되지 않음(키 디스패처 목록). 실제 Mac은 확인하지 않음. 회귀 테스트는 실행하지 않았다.
 - 2026-11-22 별도 쿼리 창에서 쓰는 키(앱 변경 #173, `chromite/document-tab-detach`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-01 오른쪽 칸(우측 표시)에서 쓰는 키: 초점이 있는 쪽의 쿼리 창(앱 변경 #200, `chromite/query-split-right`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 주석 키 확인과 Ctrl+/의 기호(앱 변경 #209, `chromite/comment-shortcut`, 위 "주석 키"). 사용자 보고 "주석처리 단축키가 안먹는거 같다".
+  Ctrl+K, Ctrl+C / Ctrl+K, Ctrl+U, Ctrl+/, Ctrl+Shift+/를 한 줄·선택·여러 줄·빈 줄·줄바꿈 없는 마지막 줄에서, 메인 탭·오른쪽 칸·별도 창·DDL 탭·
+  Options 템플릿 칸, 자동 완성 목록이 열린 때와 닫은 뒤, SQL Server·PostgreSQL·MariaDB 연결에서 눌러 봄(시험 에이전트가 키 이벤트를
+  `Component.dispatchEvent`로 보냄: 키보드 초점 관리자·키 리스너·입력 맵·메뉴 가속기를 지나고, OS 입력과 IME는 지나지 않음). 두 키 조합,
+  Ctrl+Shift+/, 메뉴·도구 막대는 모든 곳에서 됐고 Ctrl+C 혼자는 복사였다. MariaDB에서 Ctrl+/가 `--SELECT 1`을 만들어 실행하면 서버 오류였다:
+  Ctrl+/의 기호를 방언 기호로 바꿈. Ctrl+K 다음 Ctrl 없이 누른 C·U·D·X가 글자로 들어갔다: 둘째 키의 글자도 버림. 회귀 테스트는 실행하지 않았다.
