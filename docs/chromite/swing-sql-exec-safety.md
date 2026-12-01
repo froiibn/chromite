@@ -186,6 +186,12 @@ MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 �
 `navigator_change_restricted`로 멈췄고, 테이블 디자이너는 "읽기 전용 연결" 상태였다. 데이터 가져오기(CSV 한 줄)는 **성공해 커밋됐다**(바로 지움,
 `ms-before-import-read-only-success.png`).
 
+사용자 결정 뒤 확인(2026-12-02, 같은 방식, 한국어 150%, 증거 `D:\Tools\_scratch\readonly-connection-exec\s\decisions\`): SQL Server 읽기 전용 연결에서
+INSERT·`ALTER PROCEDURE`·`GRANT`·주석 뒤 `REVOKE`·`DENY`와 `@include` 파일의 INSERT는 새 글로 거절(`ms-read-only-refusal-text-ko-150.png`),
+SELECT, 문자열에 GRANT가 든 SELECT, `EXEC dbo.chr_213_r`은 실행, 읽기 전용이 아닌 연결의 INSERT·GRANT는 실행. PostgreSQL 읽기 전용 연결의 `GRANT`·`REVOKE`는
+거절, SELECT는 실행. CSV 가져오기는 SQL Server·PostgreSQL 모두 "Error initializing exporter / Data transfer to database [이름] restricted by connection
+configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused.png`, `pg-import-read-only-refused.png`).
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
