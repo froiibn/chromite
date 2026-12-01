@@ -103,6 +103,9 @@ import java.util.StringTokenizer;
  *   연결별 제한만 바꾸면 다시 연결을 묻지 않음(명령마다 읽음) (docs/chromite/swing-conn-advanced.md "연결별 제한과 연결 잠금")
  * - 2026-11-11 Test Connection의 임시 연결 만들기({@link #createTestDataSource})를 설정 화면의 데이터베이스 목록도 씀
  *   (docs/chromite/swing-conn-advanced.md "데이터베이스 목록에서 고르기")
+ * - 2026-12-01 연결 편집에서 사용자 지정 색만 바꾸거나 끄면 저장되지 않던 것(앱 변경 201): 모델의 설정 비교
+ *   ({@code DBPConnectionConfiguration.equals})가 색을 보지 않아 "바뀐 것 없음"으로 끝났다. 비교({@link #equalSettings})에 색을 더하고,
+ *   색은 세션과 관계없어 다시 연결은 묻지 않음 (docs/chromite/swing-conn-advanced.md "4. 일반 설정")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -470,7 +473,7 @@ final class ConnectionDialog extends JDialog {
         try {
             settingsPanel.saveSettings(after, false);
             applyName(after);
-            changed = !before.equalSettings(after);
+            changed = !equalSettings(before, after);
             // EditConnectionWizard: a locked connection needs the lock password for any change but the login
             lockedChange = changed && original.isLocked() && !equalSettingsWithoutLogin(before, after);
             // The commit mode is applied to the open sessions (AutoCommitApplier); anything else needs a reconnect
@@ -490,7 +493,9 @@ final class ConnectionDialog extends JDialog {
             after.setDescription(before.getDescription());
             // Nor the restrictions: each command reads them when it runs (hasModifyPermission)
             after.setModifyPermissions(before.getModifyPermission());
-            otherChanged = !before.equalSettings(after);
+            // Nor the color: the explorer, the servers list and the status lines read it when they paint (registry event)
+            after.getConnectionConfiguration().setConnectionColor(before.getConnectionConfiguration().getConnectionColor());
+            otherChanged = !equalSettings(before, after);
         } finally {
             before.dispose();
             after.dispose();
@@ -540,11 +545,21 @@ final class ConnectionDialog extends JDialog {
                 copy.getConnectionConfiguration().setUserName(null);
                 copy.getConnectionConfiguration().setUserPassword(null);
             }
-            return beforeCopy.equalSettings(afterCopy);
+            return equalSettings(beforeCopy, afterCopy);
         } finally {
             beforeCopy.dispose();
             afterCopy.dispose();
         }
+    }
+
+    /**
+     * {@code DataSourceDescriptor.equalSettings} plus the connection color, which {@code DBPConnectionConfiguration.equals}
+     * leaves out: without it a change of the custom color alone (or turning it off) was taken for "nothing changed" and not
+     * saved (app change 201).
+     */
+    private static boolean equalSettings(@NotNull DataSourceDescriptor before, @NotNull DataSourceDescriptor after) {
+        return before.equalSettings(after) && CommonUtils.equalOrEmptyStrings(
+            before.getConnectionConfiguration().getConnectionColor(), after.getConnectionConfiguration().getConnectionColor());
     }
 
     /**

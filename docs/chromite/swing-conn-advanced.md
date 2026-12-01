@@ -375,6 +375,8 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
   (`DBNDataSource.getNodeDescription`)에 보인다. 세션과 관계없는 값이라 연결된 연결에서 설명만 바꾸면 다시 연결을 묻지 않는다(`ConnectionDialog.save`가 비교에서 뺌).
 - **연결 종류 콤보**: 항목마다 종류 색 견본을 보인다.
 - **Color**: Custom color 확인란 + 색 단추(`JColorChooser`). 켜면 연결 설정 `connectionColor`("r,g,b"), 끄면 지워서 연결 종류의 색을 쓴다(SWT `ConnectionPageGeneral`과 같은 값).
+  편집에서 색만 바꾸거나 꺼도 저장한다: 모델의 설정 비교(`DBPConnectionConfiguration.equals`)는 색을 보지 않으므로 `ConnectionDialog.save`가
+  색을 따로 비교한다(`ConnectionDialog.equalSettings`, 앱 변경 201). 세션과 관계없는 값이라 연결된 연결에서 색만 바꾸면 다시 연결을 묻지 않는다.
 - **연결 색이 보이는 곳**(`ConnectionColors`, SWT `UIUtils.getConnectionColor` 규칙): 쿼리 창 상태 줄(`QueryStatusLine`) 바탕, Registered Servers와 Object Explorer 서버 이름의 알약
   (`ConnectionPill`, 선택·마우스 올림 줄에서도 보임, Production은 1px 테두리. 크기와 규칙은 [swing-registered-servers.md](swing-registered-servers.md) "연결 색 알약").
   연결에 정한 색이 없으면 연결 종류의 라이트/다크 색(Test 214,250,207 / 64,89,66, Production 250,207,207 / 97,61,63)이고, 흰색(Development)은 색 없음이다.
@@ -846,3 +848,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - 2026-11-28 Options 탭의 양식(연결 속성, Oracle 세션 설정, 셸 명령)이 휠 한 칸에 3px만 움직이던 문제: 휠 단위 기본값을 스크롤 창 UI 한 곳에서 줌,
   네트워크 핸들러 탭이 막대에 주던 16은 지움(VOC 192, `chromite/connection-dialog-scroll`,
   [swing-options.md](swing-options.md) "스크롤 단위 기본값 (VOC 192)"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-01 연결 편집에서 사용자 지정 색만 바꾸거나 끄면 저장되지 않던 것(앱 변경 201, `chromite/connection-color-apply`): 모델의 설정 비교가 색을 보지 않아
+  `ConnectionDialog.save`가 "바뀐 것 없음"으로 대화상자를 닫았다. 색을 더한 비교(`ConnectionDialog.equalSettings`)로 저장하고, 다시 연결은 묻지 않음.
+  새 연결과, 다른 설정과 함께 바꾼 색은 전부터 저장되었다. 위 "4. 일반 설정". 회귀 테스트는 실행하지 않았다.
