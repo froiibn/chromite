@@ -32,12 +32,14 @@ import java.awt.event.MouseEvent;
  *
  * 설계:
  * <ul>
- *     <li>별도 창이 갖던 내용을 그대로 꺼낸 것이다. 그래서 별도 창과 오른쪽 칸이 같은 코드로 같은 것을 보인다: 위에 SQL Editor 도구 막대
- *     ({@link SqlEditorToolBar}, Query 메뉴 동작의 이 칸만의 사본이라 켜짐·선택·도구 설명과 DB 콤보는 이 칸 편집기의 것이고, 누르면 이 칸의 쿼리 창에
- *     적용된다), 가운데 편집기 카드와 그 아래 결과 카드(분할선), 아래 상태 표시줄(연결 색 띠). 창만의 일(제목, 크기·자리, 단축키 다시 걸기, 창 닫기)은
+ *     <li>별도 창이 갖던 내용을 그대로 꺼낸 것이다. 그래서 별도 창과 오른쪽 칸이 같은 코드로 같은 것을 보인다: 가운데 편집기 카드와 그 아래 결과
+ *     카드(분할선), 아래 상태 표시줄(연결 색 띠). 별도 창만 위에 SQL Editor 도구 막대({@link SqlEditorToolBar}, Query 메뉴 동작의 이 칸만의 사본이라
+ *     켜짐·선택·도구 설명과 DB 콤보는 이 칸 편집기의 것이고, 누르면 이 칸의 쿼리 창에 적용된다)를 둔다. 메인 창 안의 오른쪽 칸에는 도구 막대가 없고
+ *     메인 창의 도구 막대가 초점이 있는 쪽에 적용된다(앱 변경 #208). 창만의 일(제목, 크기·자리, 단축키 다시 걸기, 창 닫기)은
  *     {@link QueryWindowFrame}에 남는다. 메인 창 안의 오른쪽 칸은 메뉴 막대와 단축키를 메인 창 것으로 쓴다.</li>
  *     <li>새 쿼리 창을 만들지 않고 탭에 있던 {@link SqlEditorPanel} 객체를 그대로 담는다. 편집기, 그 결과 탭 줄({@link QueryResultsView}),
- *     상태 칸({@link QueryStatusLine}), DB 콤보는 쿼리 창마다의 컴포넌트라 메인 창이 선택한 탭의 것을 끼워 보이던 것을 이 칸이 늘 끼워 둔다.
+ *     상태 칸({@link QueryStatusLine}), DB 콤보는 쿼리 창마다의 컴포넌트라 메인 창이 선택한 탭의 것을 끼워 보이던 것을 이 칸이 늘 끼워 둔다
+ *     (DB 콤보는 도구 막대가 있는 별도 창만; 오른쪽 칸의 것은 그 칸이 일하는 쪽일 때 메인 도구 막대에 들어간다).
  *     그래서 옮겨도 세션, 실행 중인 쿼리, 결과, 트랜잭션, 고침 상태가 같은 객체로 남고 다시 연결하거나 문장을 보내지 않는다.</li>
  *     <li>편집기 카드는 메인 창의 문서 카드처럼 위에 탭 줄을 두고 그 탭 하나가 이 칸의 쿼리 창이다(앱 변경 #178). 탭 줄은 메인 창과 같은
  *     {@link MainFrame.EditorTabbedPane}({@code MainFrame#createDocumentTabs})이라 탭이 메인 창에서와 같게 그려지고, 제목·아이콘·도구 설명은
@@ -52,6 +54,7 @@ import java.awt.event.MouseEvent;
  *   오른쪽 칸이 함께 씀(앱 변경 #200, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  * - 2026-12-01 오른쪽 칸의 결과 높이가 왼쪽 Results 카드와 같음: 나누는 동안 왼쪽 쿼리 창의 상태 칸이 왼쪽 아래 상태 표시줄로 가서 두 칸 모두 아래에
  *   상태 표시줄이 있음. 상태 표시줄만큼 낮추던 {@code getStatusBarHeight} 삭제(앱 변경 #203, 같은 문서 같은 절)
+ * - 2026-12-02 도구 막대는 별도 창만({@code toolBar}가 null일 수 있음): 메인 창 안의 오른쪽 칸은 메인 창의 도구 막대를 쓴다(앱 변경 #208, 같은 문서 같은 절)
  */
 final class QueryWindowPane extends JPanel {
 
@@ -89,6 +92,7 @@ final class QueryWindowPane extends JPanel {
     private static final double EDITOR_SHARE = 0.6;
 
     private final SqlEditorPanel editor;
+    @Nullable
     private final SqlEditorToolBar toolBar;
     // The tab strip with the query window's one tab, the main window's kind of document tabs
     private final MainFrame.EditorTabbedPane tabs;
@@ -97,11 +101,12 @@ final class QueryWindowPane extends JPanel {
     private final MainFrame.StatusBar statusBar;
 
     /**
-     * @param toolBar  a SQL Editor tool bar of its own, with its own copies of the main window's Query actions
+     * @param toolBar  a SQL Editor tool bar of its own, with its own copies of the main window's Query actions: a window of
+     *                 its own; none in the main window, whose tool bar serves the part worked in (app change #208)
      * @param sideGaps the canvas gap at the left and right of the cards: a window of its own; the main window's split
      *                 already has it between the documents and this pane
      */
-    QueryWindowPane(@NotNull SqlEditorPanel editor, @NotNull SqlEditorToolBar toolBar, @NotNull Host host, boolean sideGaps) {
+    QueryWindowPane(@NotNull SqlEditorPanel editor, @Nullable SqlEditorToolBar toolBar, @NotNull Host host, boolean sideGaps) {
         super(new BorderLayout());
         // On the canvas of what holds it (the separate window's content, the main window's split). Not a
         // MainFrame.CanvasPanel itself: MainFrame implements this pane's Host, and a nested class of it as the superclass
@@ -110,7 +115,9 @@ final class QueryWindowPane extends JPanel {
         this.editor = editor;
         this.toolBar = toolBar;
 
-        toolBar.setActiveEditor(editor);
+        if (toolBar != null) {
+            toolBar.setActiveEditor(editor);
+        }
         // The close button and a middle click close the query window as closing its tab does
         tabs = MainFrame.createDocumentTabs(() -> { }, index -> host.closeQueryWindow(editor));
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
@@ -136,7 +143,9 @@ final class QueryWindowPane extends JPanel {
         statusBar = new MainFrame.StatusBar(""); //$NON-NLS-1$
         statusBar.setLine(editor.getStatusLine());
 
-        add(toolBar.getComponent(), BorderLayout.NORTH);
+        if (toolBar != null) {
+            add(toolBar.getComponent(), BorderLayout.NORTH);
+        }
         add(split, BorderLayout.CENTER);
         add(statusBar, BorderLayout.SOUTH);
         updateTab();
@@ -212,7 +221,10 @@ final class QueryWindowPane extends JPanel {
         return editor;
     }
 
-    @NotNull
+    /**
+     * The pane's own SQL Editor tool bar, or null in the main window.
+     */
+    @Nullable
     SqlEditorToolBar getToolBar() {
         return toolBar;
     }
@@ -256,7 +268,9 @@ final class QueryWindowPane extends JPanel {
      * results their card.
      */
     void release() {
-        toolBar.setActiveEditor(null);
+        if (toolBar != null) {
+            toolBar.setActiveEditor(null);
+        }
         statusBar.setLine(null);
         tabs.remove(editor);
         resultsCard.remove(editor.getResultsView().getComponent());

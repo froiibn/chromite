@@ -33,7 +33,8 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 
 /**
- * SQL Editor 도구 막대(SSMS): 메인 창 둘째 줄의 것은 선택한 탭의 쿼리 창에, 별도 창({@link QueryWindowFrame})의 것은 그 창의 쿼리 창에 적용한다.
+ * SQL Editor 도구 막대(SSMS): 메인 창 둘째 줄의 것은 선택한 탭의 쿼리 창(우측 표시 동안은 초점이 있는 쪽의 쿼리 창, 앱 변경 #208)에, 별도 창
+ * ({@link QueryWindowFrame})의 것은 그 창의 쿼리 창에 적용한다.
  * [연결 변경] │ [DB/스키마 ▾] │ [▶ Execute] [■] │ [예상 계획] [실제 계획] │ [Commit] [Roll Back] [● 커밋 방식] │ [Comment] [Uncomment] │
  * [Decrease Indent] [Increase Indent] │ [Format SQL] [Compare] │ [Query History].
  *
@@ -93,6 +94,7 @@ import java.util.function.UnaryOperator;
  *   (앱 변경 #175, docs/chromite/swing-frontend.md "쿼리 창을 별도 창으로")
  * - 2026-11-25 편집 명령·Query History 동작과 빈 DB 콤보의 주석을 활성 쿼리 창 대신 이 막대의 쿼리 창으로 바로잡음(#175 뒤 틀린 주석, 앱 변경 #186)
  *   (docs/chromite/swing-frontend.md "SQL Editor 도구 막대")
+ * - 2026-12-02 주석만: 메인 창의 막대는 우측 표시 동안 초점이 있는 쪽의 쿼리 창을 보임(앱 변경 #208, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  */
 final class SqlEditorToolBar {
 
@@ -220,7 +222,8 @@ final class SqlEditorToolBar {
     }
 
     /**
-     * The query window this tool bar shows changed (the main window's selected tab, a separate window's own): puts its
+     * The query window this tool bar shows changed (the main window's part worked in: its selected tab, or the right pane
+     * while the focus was there; a separate window's own): puts its
      * picker into the tool bar, or the empty one when there is no query window. The Query buttons' state is set by the
      * main window for the same query window ({@link #getQueryActions}).
      */
