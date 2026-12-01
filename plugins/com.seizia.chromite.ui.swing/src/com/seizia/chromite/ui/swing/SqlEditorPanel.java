@@ -163,7 +163,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *     따로다. 실행, 계획, 기본 DB/스키마, 커밋 방식과 열린 트랜잭션 표시, Commit / Roll Back, 트랜잭션 로그, 자동완성이 모두 이 창의 문맥을 쓴다
  *     ({@link #getExecutionContext}). 결과 표의 편집·저장과 {@code @export}는 실행한 문맥을 넘겨받으므로 따라온다. 설정이 꺼져 있거나 "단일 연결"
  *     연결이면 예전처럼 연결의 주 문맥을 같은 연결의 창들과 함께 쓴다(실행이 다른 DB/스키마여야 해서 자기 세션을 연 창은 빼고, {@link #getRunContext}). 자기 세션을 끝내는 동작(창 닫기, 연결 변경, 다른 DB 인스턴스로 바꾸기)은
- *     커밋하지 않은 트랜잭션이 있으면 먼저 묻는다({@link #confirmEndSession}, 트랜잭션 안전 규칙).</li>
+ *     커밋하지 않은 트랜잭션이 있으면 먼저 묻는다({@link #confirmEndSession}, 트랜잭션 안전 규칙). 함께 쓰는 주 세션은 남지만, 기본 DB가 아닌 DB의
+ *     주 세션({@link QueryWindowContext#shareInstance})에서 도는 마지막 창이 닫히거나 연결을 바꾸면 그 트랜잭션을 보일 창이 없으므로 같은 자리에서 묻는다.</li>
  *     <li>서버(앱 변경 #69·#73, 사용자 결정 2026-11-12): 창의 서버는 명시적인 명령 하나, 연결 변경({@link #changeConnection}: SQL Editor 도구 막대의 첫 단추,
  *     문서 탭 메뉴, Query 메뉴)으로만 바뀐다. 목록에서 고르고 "변경"을 눌러야 하고, 열린 트랜잭션은 먼저 묻는다. 클릭이나 방향키 하나로 같은 글이
  *     다른 서버에서 돌지 않게 하기 위해서다(그래서 연결 콤보가 없다). 도구 막대는 서버를 보이지 않는다(앱 변경 #74: 문서 탭과 상태 줄이 보인다).
@@ -411,6 +412,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   SQL Server 보안·복원 스크립트·여러 DB의 CALL 글)은 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 늘 자기 세션에서 돈다.
  *   공유 세션이 어디에 있든 그런 글은 그 세션을 옮기기 때문이다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
  *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-02 {@link #confirmEndSession}: 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 창이 닫히거나 연결을 바꾸기 전 그 세션의 열린 트랜잭션을 물음
+ *   ({@link Host#getQueryWindows}로 남는 창을 셈). 전에는 자기 세션만 보아 그 트랜잭션이 어느 창에도 보이지 않게 남았다
+ *   (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -472,6 +476,13 @@ final class SqlEditorPanel extends JPanel {
          */
         void openScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script, long maxRows,
                         boolean execute);
+
+        /**
+         * All query windows: tabs, windows of their own and the right pane's ({@link #confirmEndSession}: whether another
+         * window still runs in a session this one leaves).
+         */
+        @NotNull
+        List<SqlEditorPanel> getQueryWindows();
     }
 
     private static final String NOT_AVAILABLE = "< N/A >"; //$NON-NLS-1$
@@ -1522,14 +1533,30 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * Before the window's own session ends (the window closes, changes its connection or its database instance): asks
-     * Commit / Roll back / Cancel when the session has a transaction that is not committed. Nothing to ask when the
-     * window shares the connection's main context, which stays open. Call in the EDT.
+     * Commit / Roll back / Cancel when the session has a transaction that is not committed. A main context the window
+     * shares stays open. That of the connection's default database is shown again by the next query window, so nothing is
+     * asked. That of another database, which the window was bound to ({@link QueryWindowContext#shareInstance}), is
+     * shown by the query windows that run in it only: when this window is the last one to leave it (closes, changes its
+     * connection), its open transaction is asked about the same way ({@link ExitTransactionCheck#confirmWindowLeave}).
+     * Call in the EDT.
      *
-     * @return true when the session may end
+     * @return true when the window may leave the session
      */
     boolean confirmEndSession() {
         DBCExecutionContext own = windowContext.getOwn(dataSourceContainer);
-        return own == null || ExitTransactionCheck.confirmEndSession(this, own, fileName);
+        if (own != null) {
+            return ExitTransactionCheck.confirmEndSession(this, own, fileName);
+        }
+        DBCExecutionContext shared = getExecutionContext();
+        if (shared == null || shared.getOwnerInstance() == shared.getDataSource().getDefaultInstance()) {
+            return true;
+        }
+        for (SqlEditorPanel window : host.getQueryWindows()) {
+            if (window != this && window.getExecutionContext() == shared) {
+                return true;
+            }
+        }
+        return ExitTransactionCheck.confirmWindowLeave(this, shared);
     }
 
     /**
@@ -1623,8 +1650,9 @@ final class SqlEditorPanel extends JPanel {
      * Change Connection… (the first button of the SQL Editor tool bar, the document tab's menu, the Query menu; app change #73):
      * the one way an open window gets another server. The user picks it from the list (the current one selected) and
      * confirms with Change; the current server or Cancel changes nothing. Then, before anything changes: unsaved result
-     * changes are discarded only when the user says so, and an open transaction of the window's own session is
-     * committed or rolled back only as the user answers (the question closing the window asks, {@link #confirmEndSession});
+     * changes are discarded only when the user says so, and an open transaction of the window's own session (or of
+     * another database's main session the window is the last to run in) is committed or rolled back only as the user
+     * answers (the question closing the window asks, {@link #confirmEndSession});
      * Cancel keeps the window as it was. The old session then closes as when the window closes, and the window becomes a
      * window of the new server. The results, messages and plans of the old server are cleared, pinned ones too: their
      * grids would save to and read again from the old server's session behind a window that now shows another server. The
@@ -1656,7 +1684,8 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
         }
-        // The window's own session on the old server ends: its open transaction is asked about first (Cancel keeps all)
+        // The window's own session on the old server ends (or a main session it was the last to show is left): its open
+        // transaction is asked about first (Cancel keeps all)
         if (!confirmEndSession()) {
             return;
         }

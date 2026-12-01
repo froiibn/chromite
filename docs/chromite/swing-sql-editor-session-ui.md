@@ -608,6 +608,7 @@ Object Explorer가 그 DB를 펼칠 때와 같은 `DBSInstanceLazy.checkInstance
 - 묶은 DB는 데이터 소스 동안 지킨다. 연결 새로 고침은 세션이 있는 DB 객체를 그대로 두므로(`PostgreDataSource.reloadDatabases`) 그대로다. Disconnect → Connect는
   창이 그 DB 이름을 지켜(`SqlEditorPanel.keepDefaultsOfEndedSession`, `QueryWindowContext.isSharedIn`) 새 데이터 소스에서 다시 묶는다. 다시 시작 복원은 저장한 DB로 묶는다.
 - "기본값으로 설정"으로 연결의 기본 DB가 바뀌어도 묶인 창은 따라가지 않는다(묶지 않은 공유 창은 전처럼 따라간다).
+- 그 DB에 묶인 마지막 창이 닫히거나 연결을 바꿀 때 그 DB의 주 세션의 열린 트랜잭션을 묻는다(2026-12-02, 아래 "다른 DB에 묶인 마지막 창이 떠날 때").
 - 묶인 창의 DB 선택(PostgreSQL은 그 DB의 스키마 목록)은 그 DB의 주 세션의 스키마를 바꾼다. 사용자가 그 창에서 직접 고른 것이므로 그대로 둔다. 같은 DB에 묶인 창은
   같은 세션이라 함께 바뀌고, 다른 DB의 창은 바뀌지 않는다.
 - 여러 작업이 동시에 창의 세션을 열 때: 이름을 먼저 가져간 작업이 묶은 뒤 다른 작업은 묶인 문맥을 다시 받는다(`openWindowContext`). 처음 빌드에서 다시 시작 복원 뒤
@@ -1224,6 +1225,47 @@ B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이
 
 **확인:** 아래 "확인 기록 (2026-12-01, 여러 곳으로 옮겨 가는 글)".
 
+## 다른 DB에 묶인 마지막 창이 떠날 때 (2026-12-02, 앱 변경 #212)
+
+**보고:** PR 400 뒤 교차 확인(앱 변경 #206 "결함 3"). PostgreSQL "모든 데이터베이스 표시", 주 세션을 함께 쓰는 설정에서 다른 DB(B)의 개체로 연 창은 B의 주 세션에
+묶인다(위 "주 세션을 함께 쓰는 창: 개체의 DB의 주 세션"). 그 창에서 `INSERT`한 뒤 창을 닫으면 트랜잭션 질문 없이 닫히고, B의 주 세션이 `idle in transaction`으로 남아
+어느 창에도 보이지 않는다.
+
+**고치기 전 사실(`origin/command` `6439d07ef1` 빌드, 시험 VM PostgreSQL 17, 연결 수동 커밋, 아래 확인 기록).** W1(기본 DB A의 주 세션)에서 `INSERT … VALUES (5)`,
+B 표의 "상위 1000개 행 선택" 창(B의 주 세션)에서 `INSERT … VALUES (9)`, 그 창을 닫음: 저장 질문만 나오고 닫혔다. 서버 `pg_stat_activity`의 `Main <chr_212_b>`는
+`idle in transaction`(`backend_xid` 있음), 남은 W1의 상태 줄·탭은 A의 주 세션만 보였다. 같은 창에서 연결 변경(다른 연결로)도 묻지 않았다.
+
+**원인:** 닫기와 연결 변경의 질문(`MainFrame.confirmClose` → `SqlEditorPanel.confirmEndSession`, `changeConnection` → 같은 메서드)은 창의 **자기 세션**만 보았다.
+함께 쓰는 주 세션은 창이 떠나도 열린 채 남으므로 묻지 않았다. PR 400 전에는 공유 창이 늘 연결의 기본 인스턴스의 주 세션에 있었고, 다음 새 창이 그 세션에 붙어
+트랜잭션을 다시 보였다. 다른 DB의 주 세션은 그 DB에 묶인 창만 보이므로, 그 마지막 창이 떠나면 보일 곳이 없다. Query Library 실행이 창을 옮길 때는 같은 경우를 이미
+물었다(`QueryLibraryEditor.confirmLeaveSession` → `ExitTransactionCheck.confirmWindowMove`, 위 "Query Library 머리말 DB: 주 세션을 함께 쓰는 창").
+
+**고친 것:** `SqlEditorPanel.confirmEndSession`이 창이 함께 쓰는 주 문맥도 본다. 그 문맥이 연결의 기본 인스턴스가 아닌 DB의 것이고(`getOwnerInstance() !=
+getDefaultInstance()`), 같은 문맥에서 도는 다른 쿼리 창이 없으면(`Host.getQueryWindows`: 탭·별도 창·오른쪽 칸) 그 문맥의 열린 트랜잭션을 커밋/롤백/취소로 묻는다
+(`ExitTransactionCheck.confirmWindowLeave`, Query Library와 같은 `confirmMainSession`: 제목·목록·단추 같음, 트랜잭션이 열려 있을 때만). 취소하면 창이 그대로 남는다.
+커밋·롤백은 고른 것만 하고, 세션은 닫지 않는다(그 DB의 주 세션은 연결 동안 남는다).
+- 질문 글(`ConnectionMessages.window_leave_txn_message`, 새 키): "{0}의 주 세션에 커밋하지 않은 트랜잭션이 있습니다: (목록) 이 창을 닫거나 연결을 바꾸면 트랜잭션은
+  {2}의 세션에 남고 어느 창에서도 보이지 않습니다. 먼저 커밋하거나 롤백하시겠습니까? 취소하면 창을 그대로 둡니다."(영어 "… If this window closes or changes its
+  connection, the transaction stays in the session of {2} and no window shows it. Commit or roll back first? Cancel keeps the window as it is."). {2}는 그 DB 이름이다.
+  기존 글은 맞지 않았다: `window_txn_message`는 "세션을 끝내면 트랜잭션이 끝납니다"(세션은 끝나지 않음), `window_move_txn_message`는 "취소하면 실행하지 않습니다".
+- 질문이 닿는 길: 창 닫기 하나의 길(`MainFrame.closeQueryWindow`)을 쓰는 탭 닫기 단추·가운데 누름·탭 메뉴, 모든 탭 닫기·다른 탭 닫기(왼쪽부터 하나씩 닫으므로 같은 DB의
+  마지막 창에서 한 번 묻는다), 별도 창의 닫기, 오른쪽 칸의 닫기, 그리고 연결 변경.
+- 묻지 않는 경우(전과 같음): 연결의 기본 DB의 주 세션(다음 새 창이 그 세션을 보인다), 같은 DB에 묶인 다른 창이 남을 때(그 창의 상태 줄·닫기 질문이 보인다), 자기 세션 창
+  (전처럼 `window_txn_message`), DB가 인스턴스가 아닌 드라이버(SQL Server·MySQL/MariaDB·Oracle 등: 공유 창의 문맥은 늘 기본 인스턴스의 것).
+- 다른 길(바꾸지 않음): 연결 끊기·다시 연결·Chromite 끝내기는 모든 인스턴스의 문맥을 보는 기존 질문(`ExitTransactionCheck.findActive`)이 이미 묻는다. 창의 스키마 선택은 같은 DB
+  안이라 세션을 떠나지 않는다. Query Library 실행은 위 절의 질문. 유휴 트랜잭션 알림도 모든 인스턴스를 본다(`IdleTransactionMonitor`, 코드 읽기).
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `SqlEditorPanel` | `confirmEndSession`이 다른 DB의 주 문맥에서 도는 마지막 창도 물음, `Host.getQueryWindows`(MainFrame에 이미 있던 메서드) |
+| `ExitTransactionCheck` | `confirmWindowLeave` |
+| `ConnectionMessages` (`_ko`) | `window_leave_txn_message` |
+| `MainFrame` | 주석만(`confirmClose`) |
+
+**확인:** 아래 "확인 기록 (2026-12-02, 다른 DB에 묶인 마지막 창이 떠날 때)".
+
 ## upstream 대비 변경점
 
 - SWT 편집기는 실행 뒤 기본 DB/스키마 다시 읽기가 설정(기본 꺼짐)이었다. Swing은 설정 없이 늘 읽는다(사용자 요구 "실제 세션 값과 콤보가 늘 같아야 함").
@@ -1663,6 +1705,36 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
 `applyScript`에 넘김, 글 모양은 `SQLServerSecurityDialect`와 같음), 로그인의 사용자 매핑(로그인을 만들지 않음, DB 둘 문장으로 대신함), 이름 바꾸기·새 개체 대화상자의 미리 보기
 (같은 `runChange`), MySQL 8.4(MariaDB와 같은 관리자·문맥), "단일 연결" 연결과 자기 세션 창(코드 읽기: 자기 세션 창은 `getRunContext`가 바로 돌려줌). 회귀 테스트는 실행하지 않았다.
 
+### 확인 기록 (2026-12-02, 다른 DB에 묶인 마지막 창이 떠날 때)
+
+Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(창 닫기는 `MainFrame.closeQueryWindow`, 모든 탭 닫기는
+`DocumentTabMenu.closeUnpinned`, 별도 창은 창 닫기 이벤트, 연결 변경은 `changeConnection`과 그 선택 대화상자의 "변경", 실행은 F5와 같은 `execute`, OS 입력 없음).
+고치기 전 `6439d07ef1` 빌드, 고친 빌드는 이 브랜치. 시험 VM PostgreSQL 17, 연결 PGS(수동 커밋, "쿼리 창마다 별도 연결" 안 함, "모든 데이터베이스 표시", 기본 DB `chr_212_a` = A),
+PGO(같은 서버, 창마다 자기 세션), MS(SQL Server 2022)·MA(MariaDB 11.8)(수동 커밋, 함께 씀, 기본 DB `chr_212_a`). 각 DB에 표 `chr_212_t`(A: 1행, B `chr_212_b`: 2행).
+서버 쪽은 따로 연 관리 세션의 `pg_stat_activity`(`backend_xid`), `sys.dm_exec_sessions.open_transaction_count`, `INNODB_TRX`로 읽었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| W1(A) `INSERT 5`, B 표의 상위 1000개 행 선택 창(B의 주 세션) `INSERT 9`, 그 창 닫기 | 저장 질문만, 창 닫힘. `Main <chr_212_b>` `idle in transaction`, xid 있음 | 저장 질문 뒤 "PGS의 주 세션에 커밋하지 않은 트랜잭션이 있습니다: PGS (SQLQuery2.sql) …". 취소: 창 남음, 서버 그대로. 롤백: 창 닫힘, `Main <chr_212_b>` `idle`, xid 없음, B 2행 |
+| B에 묶인 창의 연결 변경(MS로) | 묻지 않고 바뀜, B 주 세션의 트랜잭션은 열린 채 남음(앱의 쿼리 관리자 상태, 서버는 읽지 않음) | 같은 질문, 롤백 뒤 창이 MS 창, B `idle` |
+| 모든 탭 닫기(W1(A, `INSERT 5`), B 창 둘, 앞 창에서 `INSERT 9`) | — | W1·첫 B 창은 저장 질문만(W1은 기본 DB, 첫 B 창은 같은 세션의 창이 남음), 마지막 B 창에서 한 번 물음. 커밋 뒤 B 3행, `idle` |
+| 별도 창으로 옮긴 B 창 닫기, 오른쪽 칸으로 옮긴 B 창 닫기 | — | 둘 다 같은 질문, 롤백 뒤 B `idle` |
+| 연결 새로 고침 뒤, 연결 끊기 → 연결 뒤(창이 B에 다시 묶임) B 창 닫기 | — | 같은 질문, 롤백 뒤 B `idle` |
+| 기본 DB(A)의 마지막 공유 창 닫기(W1) | (전과 같음) | 묻지 않음. A `idle in transaction`은 남음(다음 새 창이 그 세션을 보인다, 바꾸지 않음). 시험 끝에 앱의 롤백으로 끝냄 |
+| PGO 자기 세션 창 `INSERT 7` 닫기 | (전과 같음) | 전과 같은 "쿼리 창 SQLQuery8.sql의 세션에 커밋하지 않은 트랜잭션이 있습니다." 롤백 |
+| MS·MA 공유 창 `INSERT 3` 닫기 | (전과 같음) | 묻지 않음(기본 인스턴스 하나). MS 60 `open_transaction_count` 1, MA `RUNNING` 1 → 앱의 롤백으로 끝냄 |
+
+연결 끊기 질문은 전처럼 B 창의 트랜잭션(SELECT가 연 조회 트랜잭션)도 물었다. 시험 트랜잭션은 모두 질문의 커밋·롤백이나 앱의 `IdleTransactionMonitor.commitOrRollback`
+롤백으로 끝냈다(커밋한 것은 모든 탭 닫기의 B `9` 하나). 시험 DB는 끝에 지우고 카탈로그로 확인했다(`pg_database`·`sys.databases`·`SCHEMATA`의 `chr_212%` 0개).
+로그·캡처: `D:\Tools\_scratch\close-shared-db-tx\s\before\`, `…\s\after\`(`*.txt.log`, `*-server.log`). 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
+`…\s\before\shots\before-after-closing-b-window.png`(B 창을 닫은 뒤 남은 W1: A의 세션만 보임), `…\s\after\shots\after-close-b-window-question.png`(닫기 질문),
+`after-close-all-question.png`, `after-change-connection-question.png`, `after-close-separate-window-question.png`.
+`0fae35f932`(#411·#412·#413 병합 뒤) 위로 옮긴 빌드에서 B 창 닫기를 한 번 더 확인했다: 같은 질문, 롤백 뒤 `Main <chr_212_b>` `idle`, xid 없음, B 2행
+(`…\s\rebased\r-1.txt.log`, `r-1-server.log`, `shots\rebased-close-b-window-question.png`).
+
+**확인하지 못한 것:** PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase` 인스턴스라 같은 길, 코드 읽기), 100% 배율, 영어 글(키만 추가, 화면에서 보지 않음),
+Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-11 최초 작성: #33(현재 DB 따라가기), #44(실행 중 표시), #40(자동완성 창 닫기), #50(단축키를 도구 설명에), #57(닫기 단추 모양)
@@ -1760,3 +1832,8 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
   "쿼리 창에서 열기", SQL Server 복원의 스크립트 메뉴, SQL 생성 ▸ CALL 창, 다른 SQL 생성기와 PostgreSQL 창(바뀌지 않아야 함).
 - 2026-12-02 `chromite/mssql-delete-restore-tooltips`(앱 변경 #204): Schema Compare 글 안의 지우기 쌍을 고쳐 "바꾸지 않은 길(보고만)"에 표시
   ([schema-compare.md](schema-compare.md) "SQL Server: 지우기 뒤의 USE"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 `chromite/close-shared-db-tx`(앱 변경 #212): "다른 DB에 묶인 마지막 창이 떠날 때"와 그 확인 기록. 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 쿼리 창이
+  닫히거나(탭·모든 탭 닫기·별도 창·오른쪽 칸) 연결을 바꾸기 전에 그 세션의 열린 트랜잭션을 커밋/롤백/취소로 묻는다(`SqlEditorPanel.confirmEndSession` →
+  `ExitTransactionCheck.confirmWindowLeave`, 새 글 `window_leave_txn_message`). 전에는 묻지 않아 트랜잭션이 어느 창에도 보이지 않게 남았다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창 닫기·모든 탭 닫기·다른 탭 닫기·별도 창과 오른쪽 칸 닫기·연결 변경의 질문(PostgreSQL 계열 "모든 데이터베이스 표시"의 공유 창),
+  자기 세션 창과 기본 DB 공유 창의 같은 질문(바뀌지 않아야 함).

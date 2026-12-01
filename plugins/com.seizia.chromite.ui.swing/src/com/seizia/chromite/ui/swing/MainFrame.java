@@ -403,6 +403,8 @@ import java.util.function.Supplier;
  * - 2026-12-02 우측 표시의 오른쪽 칸에 도구 막대를 두지 않음: 메인 창의 SQL Editor 도구 막대가 초점이 있는 쪽(마지막으로 일한 쪽)의 쿼리 창을
  *   보이고 그 창에 적용된다({@link #getMainWindowEditor}). 전에는 메인 도구 막대가 늘 왼쪽 선택한 탭의 것이고 누르면 왼쪽으로 초점을 옮겼다
  *   (앱 변경 #208, 같은 문서 같은 절)
+ * - 2026-12-02 주석만: {@link #confirmClose}의 트랜잭션 질문이 다른 DB의 주 세션에서 도는 마지막 창도 물음({@link #getQueryWindows}가
+ *   {@link SqlEditorPanel.Host}의 메서드도 됨) (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -2537,7 +2539,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     /**
      * Asks to save a modified query window before it is closed, then what to do with the uncommitted transaction of its
-     * own session, which closes with the window ({@link SqlEditorPanel#confirmEndSession}).
+     * own session, which closes with the window, or of another database's main session that no window would show after
+     * it ({@link SqlEditorPanel#confirmEndSession}).
      *
      * @return true if the window may be closed
      */
