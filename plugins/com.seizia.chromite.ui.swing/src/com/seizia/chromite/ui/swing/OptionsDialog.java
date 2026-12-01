@@ -38,6 +38,7 @@ import javax.swing.plaf.LayerUI;
 import java.awt.*;
 import java.awt.event.AWTEventListener;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -132,6 +133,7 @@ import java.util.regex.Pattern;
  *   {@link ChromiteScrollPaneUI}가 페이지로 넘김 (앱 변경 #97, docs/chromite/swing-options.md "휠 스크롤 (#97)")
  * - 2026-11-17 목록 렌더러({@link PageListRenderer})를 패키지 안에 열어 연결 대화상자 Settings 탭 목록이 같은 모양을 씀
  *   (앱 변경 #150, docs/chromite/swing-options.md "연결 Settings 탭의 페이지 목록 (#150)")
+ * - 2026-12-02 서식 안내의 키를 두 키 조합 대신 Ctrl+Shift+F로(앱 변경 #220, docs/chromite/shortcuts.md)
  */
 final class OptionsDialog extends JDialog {
 
@@ -753,7 +755,7 @@ final class OptionsDialog extends JDialog {
         keywordCaseCombo.setSelectedIndex(getSavedKeywordCaseIndex());
         row = addSection(form, row, CoreMessages.options_formatting);
         row = addRow(form, row, CoreMessages.options_style, formatterCombo,
-            NLS.bind(CoreMessages.options_style_hint, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_D)));
+            NLS.bind(CoreMessages.options_style_hint, UiKeys.getText(UiKeys.command(KeyEvent.VK_F, InputEvent.SHIFT_DOWN_MASK))));
         row = addRow(form, row, CoreMessages.options_keyword_case, keywordCaseCombo, CoreMessages.options_keyword_case_hint);
         addPreview(form, row, fontPreview);
         updatePreviews();

@@ -106,11 +106,8 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.ActionEvent;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.InputMethodEvent;
-import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.im.InputContext;
@@ -196,10 +193,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *     <li>매개변수: {@code :name}, {@code ${var}}에 값이 없으면 엔진이 {@link QueryParameterBinder.ScriptProvider}로 묻고 값을 SQL 글자로 넣는다.
  *     Query Library 쿼리(확장)와 기록에서 다시 연 바인딩 실행({@link #setRecordedParameters})은 실행 전에 묻고 값을 바인딩한다
  *     ({@link SqlParameterBinding}). 대화상자는 모두 {@link QueryParameterDialog}다.</li>
- *     <li>편집 명령: SQL 서식(Ctrl+K Ctrl+D, Ctrl+Shift+F), 대문자·소문자(Ctrl+Shift+U/L), 주석 넣기·빼기(Ctrl+K Ctrl+C / Ctrl+K Ctrl+U),
+ *     <li>편집 명령: SQL 서식(Ctrl+Shift+F), 대문자·소문자(Ctrl+Shift+U/L), 주석 토글(Ctrl+/, 메뉴에는 주석 넣기·빼기도),
  *     블록 주석 토글(Ctrl+Shift+/), 자동 줄 바꿈(Ctrl+Alt+Shift+W), 들여쓰기({@link SqlEditCommands}, 글자 도구는 {@link SqlTextTools}),
- *     템플릿(이름 + Tab, Ctrl+K Ctrl+X 목록, {@link SqlTemplates})은 편집 영역({@link SqlTextArea})이 직접 키를 받는다.
- *     Ctrl+K로 시작하는 두 번 누르는 키는 편집 영역의 키 리스너가 두 번째 키를 받아 처리한다(키 바인딩보다 먼저 불려 Ctrl+C 복사 등을 막는다).
+ *     템플릿(이름 + Tab, Ctrl+Shift+X 목록, {@link SqlTemplates})은 편집 영역({@link SqlTextArea})이 직접 키를 받는다.
+ *     모두 한 번 누르는 키다(두 번 누르는 키 조합은 2026-12-02에 없앰, 앱 변경 #220).
  *     SQL Editor 도구 막대의 주석·들여쓰기·서식 단추도 같은 명령({@link SqlTextArea#runCommand})을 부른다.</li>
  *     <li>실행 안전 확인({@link SqlExecutionSafety}): 연결의 스크립트 실행 제한은 실행을 시작하기 전에(EDT), WHERE 없는 UPDATE/DELETE와
  *     DROP 확인은 준비 Job이 문장을 나눈 뒤 엔진을 예약하기 전에 한 번 묻는다. 취소하면 아무 문장도 실행하지 않고 취소로 끝난다.</li>
@@ -336,7 +333,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-11-08 연결 콤보 폭 260 → 220(앱 변경 #3), 연결·DB 콤보의 도구 설명에 고른 항목의 전체 이름(긴 이름은 콤보에서 말줄임표)
  *   (docs/chromite/swing-frontend.md "SQL Editor 도구 막대")
  * - 2026-11-09 편집기 키를 플랫폼 명령 키로({@link UiKeys}, macOS Command, Replace ⌥⌘F, 블록 주석 ⌥⌘/), 두 키 조합의 글자는
- *   {@link SqlTextArea#getChordText}가 만듦 (docs/chromite/shortcuts.md)
+ *   {@code SqlTextArea.getChordText}가 만듦 (docs/chromite/shortcuts.md)
  * - 2026-11-09 상태 줄의 조회만 한 트랜잭션: 메뉴의 트랜잭션 끝내기({@link SwingIdleTransactionService#endReadOnlyTransaction}),
  *   자동으로 끝낸 뒤의 짧은 알림 (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-11-11 세션의 현재 DB/스키마를 문장 뒤(조회·DML 제외)와 실행 끝, 실행 밖 트랜잭션 끝에 서버에서 다시 읽음({@link #readSessionDefaults},
@@ -3565,6 +3562,10 @@ final class SqlEditorPanel extends JPanel {
      *   (앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
      * - 2026-12-02 두 키 조합의 둘째 키가 받은 누름의 글자도 버림({@code chordKeyTaken}, 앱 변경 #209, docs/chromite/shortcuts.md "주석 키"):
      *   Ctrl+K 다음 Ctrl 없이 누른 C가 주석 대신 글자 c로 들어갔다
+     * - 2026-12-02 두 키 조합(Ctrl+K 앞 키, {@code chordPending}·{@code chordKeyTaken}·{@code getChordText})을 없애고 한 번 누르는 키로:
+     *   Ctrl+/ 주석 토글({@link Command#TOGGLE_COMMENT}, RSyntaxTextArea의 줄 주석 토글 대신), Ctrl+Shift+X 템플릿 삽입({@link #INSERT_TEMPLATE_KEY}),
+     *   서식은 Ctrl+Shift+F. Ctrl+K는 아무것도 하지 않음(RSyntaxTextArea의 다음 같은 낱말 선택을 막음: 예전 습관의 Ctrl+K, Ctrl+X나 Ctrl+K, Ctrl+D가
+     *   그 다른 자리를 잘라내거나 지운다)(앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -3573,9 +3574,16 @@ final class SqlEditorPanel extends JPanel {
         }
 
         /**
-         * First key of the two-key chords (SSMS Ctrl+K, Ctrl+D; Cmd+K, Cmd+D on macOS).
+         * Toggle Comment (Ctrl+/, Cmd+/ on macOS), also for Edit &gt; Advanced.
          */
-        private static final int CHORD_KEY = KeyEvent.VK_K;
+        static final KeyStroke TOGGLE_COMMENT_KEY = UiKeys.command(KeyEvent.VK_SLASH);
+
+        /**
+         * Insert Template: the templates in a menu (Ctrl+Shift+X, ⇧⌘X on macOS). Free in the application's menus, the
+         * editor's keys and RSyntaxTextArea's key map; the X of SSMS's Insert Snippet (Ctrl+K, Ctrl+X) without the chord
+         * (app change #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키").
+         */
+        static final KeyStroke INSERT_TEMPLATE_KEY = UiKeys.command(KeyEvent.VK_X, InputEvent.SHIFT_DOWN_MASK);
 
         /**
          * One handler for all SQL text areas, as RSyntaxTextArea shares its own: a drag within the text tracks its source
@@ -3588,10 +3596,6 @@ final class SqlEditorPanel extends JPanel {
         // EDT only: connection for the dialect of the editing commands
         @Nullable
         private DBPDataSourceContainer container;
-        // Ctrl+K (Cmd+K on macOS) was pressed; the next key completes the chord (Ctrl+K Ctrl+D etc.)
-        private boolean chordPending;
-        // The press of the chord's second key was taken; its character (C after Ctrl+K without Ctrl) must not be typed
-        private boolean chordKeyTaken;
         @Nullable
         private SqlTemplates.Session templateSession;
         // False in the Options page's template text, which holds the variables as written
@@ -3624,9 +3628,15 @@ final class SqlEditorPanel extends JPanel {
                 () -> FindReplaceDialog.findAgain(this, true));
             bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_F3, InputEvent.SHIFT_DOWN_MASK), "chromite.findPrevious", //$NON-NLS-1$
                 () -> FindReplaceDialog.findAgain(this, false));
-            // Editing commands (Edit > Advanced shows the same keys)
-            bindKey(UiKeys.command(CHORD_KEY), "chromite.chord", //$NON-NLS-1$
-                () -> chordPending = true);
+            // Editing commands (Edit > Advanced shows the same keys). One key stroke each, no two-key chords (app change #220):
+            // Ctrl+/ replaces the text area's own line comment toggle (column 0, blank lines, the tokenizer's "--")
+            bindKey(TOGGLE_COMMENT_KEY, "chromite.toggleComment", //$NON-NLS-1$
+                () -> runCommand(Command.TOGGLE_COMMENT));
+            bindKey(INSERT_TEMPLATE_KEY, "chromite.insertTemplate", //$NON-NLS-1$
+                () -> runCommand(Command.INSERT_TEMPLATE));
+            // Ctrl+K does nothing: it was the first key of the chords, and the text area's own key (select the next occurrence)
+            // would make an old Ctrl+K, Ctrl+X or Ctrl+K, Ctrl+D cut or delete at that other place
+            getInputMap(JComponent.WHEN_FOCUSED).put(UiKeys.command(KeyEvent.VK_K), "none"); //$NON-NLS-1$
             bindKey(UiKeys.command(KeyEvent.VK_F, InputEvent.SHIFT_DOWN_MASK), "chromite.format", //$NON-NLS-1$
                 () -> runCommand(Command.FORMAT));
             bindKey(UiKeys.command(KeyEvent.VK_U, InputEvent.SHIFT_DOWN_MASK), "chromite.upperCase", //$NON-NLS-1$
@@ -3643,35 +3653,6 @@ final class SqlEditorPanel extends JPanel {
             // Ctrl+Enter (Cmd+Enter on macOS, like the text area's own key) is Query > Execute Current Statement (main window);
             // the text area's own word completion would take it
             getInputMap(JComponent.WHEN_FOCUSED).put(UiKeys.command(KeyEvent.VK_ENTER), "none"); //$NON-NLS-1$
-            // Key listeners run before the key bindings: the second key of a chord never reaches them. Its character is a
-            // separate key typed event, taken here too: a plain C after Ctrl+K was typed into the text (app change #209)
-            addKeyListener(new KeyAdapter() {
-                @Override
-                public void keyPressed(KeyEvent e) {
-                    chordKeyTaken = false;
-                    handleChordKey(e);
-                }
-
-                @Override
-                public void keyTyped(KeyEvent e) {
-                    if (chordKeyTaken) {
-                        chordKeyTaken = false;
-                        e.consume();
-                    }
-                }
-
-                @Override
-                public void keyReleased(KeyEvent e) {
-                    // Keys without a character (arrows, F keys) have no key typed event
-                    chordKeyTaken = false;
-                }
-            });
-            addFocusListener(new FocusAdapter() {
-                @Override
-                public void focusLost(FocusEvent e) {
-                    chordPending = false;
-                }
-            });
             // Alt+drag, Shift+Alt+arrows (macOS: Option+drag, Shift+Option+Command+arrows)
             columnSelection = new SqlColumnSelection(this);
             // After the RSyntaxTextArea constructor: its UI installs RSyntaxTextArea's own handler (again on updateUI)
@@ -3688,7 +3669,7 @@ final class SqlEditorPanel extends JPanel {
         }
 
         /**
-         * Tab is a plain Tab and Ctrl+K Ctrl+X does nothing: the text is a template itself (Options &gt; Templates).
+         * Tab is a plain Tab and Insert Template does nothing: the text is a template itself (Options &gt; Templates).
          */
         void disableTemplates() {
             templatesEnabled = false;
@@ -3796,7 +3777,7 @@ final class SqlEditorPanel extends JPanel {
          * Commands of the query editor (Edit &gt; Advanced and the editor keys).
          */
         enum Command {
-            FORMAT, UPPER_CASE, LOWER_CASE, COMMENT, UNCOMMENT, TOGGLE_BLOCK_COMMENT, INDENT, OUTDENT, INSERT_TEMPLATE,
+            FORMAT, UPPER_CASE, LOWER_CASE, COMMENT, UNCOMMENT, TOGGLE_COMMENT, TOGGLE_BLOCK_COMMENT, INDENT, OUTDENT, INSERT_TEMPLATE,
             TRIM, TRIM_LEADING, TRIM_TRAILING, MORPH_LIST,
             // Commands that do not change the text: also for read-only text areas
             WORD_WRAP(false), SEARCH_WEB(false),
@@ -3836,6 +3817,7 @@ final class SqlEditorPanel extends JPanel {
                 case LOWER_CASE -> SqlEditCommands.changeCase(this, false);
                 case COMMENT -> SqlEditCommands.comment(this, container);
                 case UNCOMMENT -> SqlEditCommands.uncomment(this, container);
+                case TOGGLE_COMMENT -> SqlEditCommands.toggleComment(this, container);
                 case TOGGLE_BLOCK_COMMENT -> SqlTextTools.toggleBlockComment(this, container);
                 case INDENT -> SqlEditCommands.indent(this);
                 case OUTDENT -> SqlEditCommands.outdent(this);
@@ -3868,38 +3850,6 @@ final class SqlEditorPanel extends JPanel {
             }
         }
 
-        /**
-         * Text of the chord whose second key is the command key and {@code keyCode} ("Ctrl+K, Ctrl+D", "⌘K, ⌘D"), for menus and
-         * tool tips.
-         */
-        @NotNull
-        static String getChordText(int keyCode) {
-            return UiKeys.getChordText(UiKeys.command(CHORD_KEY), UiKeys.command(keyCode));
-        }
-
-        private void handleChordKey(@NotNull KeyEvent e) {
-            if (!chordPending) {
-                return;
-            }
-            int code = e.getKeyCode();
-            if (code == KeyEvent.VK_CONTROL || code == KeyEvent.VK_SHIFT || code == KeyEvent.VK_ALT || code == KeyEvent.VK_META) {
-                return;
-            }
-            chordPending = false;
-            chordKeyTaken = true;
-            e.consume();
-            if (!UiKeys.isCommandDown(e)) {
-                return;
-            }
-            switch (code) {
-                case KeyEvent.VK_D -> runCommand(Command.FORMAT);
-                case KeyEvent.VK_C -> runCommand(Command.COMMENT);
-                case KeyEvent.VK_U -> runCommand(Command.UNCOMMENT);
-                case KeyEvent.VK_X -> runCommand(Command.INSERT_TEMPLATE);
-                default -> UIManager.getLookAndFeel().provideErrorFeedback(this);
-            }
-        }
-
         private void tab() {
             Action defaultTab = getActionMap().get(DefaultEditorKit.insertTabAction);
             // A column selection takes the tab on every line (replaceSelection)
@@ -3924,7 +3874,7 @@ final class SqlEditorPanel extends JPanel {
         }
 
         /**
-         * Ctrl+K Ctrl+X: the templates in a menu at the caret; the chosen one replaces the selection (inserted at the caret
+         * Insert Template ({@link #INSERT_TEMPLATE_KEY}): the templates in a menu at the caret; the chosen one replaces the selection (inserted at the caret
          * when there is none).
          */
         private void showTemplateMenu() {

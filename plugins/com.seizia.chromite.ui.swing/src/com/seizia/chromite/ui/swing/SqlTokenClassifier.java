@@ -60,8 +60,10 @@ import java.util.function.Supplier;
  * - 2026-11-17 방언의 문장 접두어({@code SQLDialect.getStatementPrefixLength})의 대괄호를 대괄호 이름 하나로 칠하지 않고 부분으로 나눔
  *   ({@link ClassifyingTokenMaker#addToken}): {@code NODE[data('n1')]}이 이름 + 대괄호 이름(PREPROCESSOR)으로 보였다. 무엇이 접두어인지는
  *   방언만 안다(앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
- * - 2026-12-02 편집기의 줄 주석 토글(Ctrl+/)이 넣는 기호를 방언의 한 줄 주석 기호로({@link ClassifyingTokenMaker#getLineCommentStartAndEnd}):
+ * - 2026-12-02 편집기의 줄 주석 토글(Ctrl+/)이 넣는 기호를 방언의 한 줄 주석 기호로({@code ClassifyingTokenMaker.getLineCommentStartAndEnd}):
  *   토크나이저의 고정된 {@code --}는 MySQL·MariaDB에서 주석이 아니라 서버 오류가 났다(앱 변경 #209, docs/chromite/shortcuts.md)
+ * - 2026-12-02 위 줄 주석 기호를 지움: Ctrl+/는 이제 Chromite의 주석 토글({@code SqlEditCommands.toggleComment})이고 RSyntaxTextArea의
+ *   줄 주석 토글(그 기호의 유일한 사용처)은 어떤 키에도 걸려 있지 않다(앱 변경 #220)
  */
 final class SqlTokenClassifier {
 
@@ -187,18 +189,6 @@ final class SqlTokenClassifier {
 
         ClassifyingTokenMaker(@NotNull Supplier<Words> words) {
             this.words = words;
-        }
-
-        /**
-         * The line comment of the text area's Toggle Comment (Ctrl+/, RSyntaxTextArea's key), the only user of this: the
-         * dialect's, as for Comment Selection. The SQL tokenizer's fixed {@code --} is no comment for MySQL and MariaDB,
-         * which need a space after it, so the toggled line was sent to the server and failed (app change #209). The action
-         * decides between adding and removing on the trimmed line text: a blank line commented with "-- " reads as not
-         * commented, so toggling such a range again adds one more comment (still a comment; Uncomment removes it).
-         */
-        @Override
-        public String[] getLineCommentStartAndEnd(int languageIndex) {
-            return new String[]{SqlEditCommands.getLineComment(words.get().dialect), null};
         }
 
         @Override

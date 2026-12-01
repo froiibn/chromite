@@ -10,10 +10,10 @@ Control 키를 썼다(2026-11-09 devel 기준 Swing UI 19개 파일, `CTRL_DOWN_
 
 | 구성 | 위치 | 하는 일 |
 |---|---|---|
-| `UiKeys` (새) | `plugins/com.seizia.chromite.ui.swing/.../UiKeys.java` | 명령 키(`Toolkit.getMenuShortcutKeyMaskEx()`: Windows·Linux Ctrl, macOS Command), Windows 키 → 플랫폼 키(`command`), 모든 플랫폼에서 Control인 키(`control`), 마우스 수정자(`isCommandDown`), 단축키 글자(`getText`, `getChordText`, `format`, `formatDescription`) |
+| `UiKeys` (새) | `plugins/com.seizia.chromite.ui.swing/.../UiKeys.java` | 명령 키(`Toolkit.getMenuShortcutKeyMaskEx()`: Windows·Linux Ctrl, macOS Command), Windows 키 → 플랫폼 키(`command`), 모든 플랫폼에서 Control인 키(`control`), 마우스 수정자(`isCommandDown`), 단축키 글자(`getText`, `format`, `formatDescription`) |
 | `UiKeys.columnSelect`, `isColumnSelectDown` | 같은 파일 | 쿼리 편집기 열 선택의 키(Shift+Alt+방향키, macOS는 ⇧⌥+방향키가 단어 선택이라 ⇧⌥⌘+방향키)와 마우스 수정자(Alt/Option, Ctrl·Command 없이) |
 | `UiKeys.MAC_KEYS` | 같은 파일 | macOS에서 Ctrl→Command로만 바꾸면 안 되는 키 표(아래 "macOS에서 다른 키") |
-| `SqlEditorPanel.SqlTextArea.getChordText` | `SqlEditorPanel.java` | 두 키 조합(Ctrl+K, Ctrl+D)의 글자. 첫 키는 `CHORD_KEY`, 두 번째 키도 명령 키를 본다 |
+| `SqlEditorPanel.SqlTextArea.TOGGLE_COMMENT_KEY`, `INSERT_TEMPLATE_KEY` | `SqlEditorPanel.java` | 주석 토글(Ctrl+/)과 템플릿 삽입(Ctrl+Shift+X). 편집기 키와 Edit > Advanced 가속기가 같은 키를 쓴다 |
 | `UiKeysTest` (새) | `test/com.seizia.chromite.ui.swing.test` | Mac 없이 macOS 키 매핑을 시험(아래 "확인") |
 
 - 단축키는 Windows 키로 적는다: `UiKeys.command(KeyEvent.VK_S, InputEvent.SHIFT_DOWN_MASK)`는 Windows Ctrl+Shift+S, macOS ⇧⌘S다.
@@ -32,10 +32,10 @@ RSyntaxTextArea 4.0.1의 기본 키맵(`RTADefaultInputMap`, `RSyntaxTextAreaDef
 
 - 기본 수정자는 `RTextArea.getDefaultModifier()`이고 이는 `Toolkit.getMenuShortcutKeyMaskEx()`다. 잘라내기·복사·붙여넣기·실행 취소(⌘Z)·
   다시 실행(⌘Y)·접기(⌘숫자 패드 -, +, /, *)·줄 주석(⌘/)·다음 단어 찾기(⌘K) 등이 모두 이 수정자를 쓴다.
-  쿼리 편집기에서 ⌘K(Ctrl+K)는 두 키 조합의 첫 키라 다음 단어 찾기는 걸리지 않는다. ⌘/(Ctrl+/)는 RSyntaxTextArea의 줄 주석 토글 그대로이고,
-  넣는 기호만 연결 방언의 한 줄 주석 기호다(아래 "주석 키").
+  쿼리 편집기에서 ⌘/(Ctrl+/)는 RSyntaxTextArea의 줄 주석 토글 대신 Chromite의 주석 토글이다(아래 "주석 키와 템플릿 키"). ⌘K(Ctrl+K)는
+  아무것도 하지 않는다(2026-12-02까지는 두 키 조합의 첫 키였다).
 - macOS에서는 여기에 ⇧⌘Z(다시 실행), ⌘←/→(줄 처음·끝), ⌘↑/↓(문서 처음·끝), ⌃F/B/A/E/P/N/O(Emacs식 이동)가 더해진다.
-- 그래서 Chromite가 편집기에 거는 키(찾기, 바꾸기, 두 키 조합, 서식, 대소문자, 블록 주석, 줄 바꿈, Ctrl+Enter를 막는 `none`)도 같은 명령
+- 그래서 Chromite가 편집기에 거는 키(찾기, 바꾸기, 주석 토글, 템플릿 삽입, 서식, 대소문자, 블록 주석, 줄 바꿈, Ctrl+Enter를 막는 `none`)도 같은 명령
   키여야 한다. 예전에는 Chromite 키가 Control, 편집기 기본 키가 Command여서 macOS에서 두 키가 함께 걸렸다(⌘Enter는 편집기의 단어 완성,
   Control+Enter는 실행). 이제 둘 다 Command다.
 - FlatLaf는 macOS에서 `JTextField`·`JTextArea` 등의 기본 키를 Command로 둔다(Chromite가 덮지 않는다).
@@ -106,32 +106,47 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
 
 | 명령 | Windows | macOS |
 |---|---|---|
-| Format SQL | Ctrl+Shift+F, 또는 Ctrl+K, Ctrl+D | ⇧⌘F, 또는 ⌘K, ⌘D |
-| Comment / Uncomment | Ctrl+K, Ctrl+C / Ctrl+K, Ctrl+U | ⌘K, ⌘C / ⌘K, ⌘U |
-| Insert Template | Ctrl+K, Ctrl+X | ⌘K, ⌘X |
+| Format SQL | Ctrl+Shift+F | ⇧⌘F |
+| Toggle Comment(주석 넣기·빼기) | Ctrl+/ | ⌘/ |
+| Insert Template | Ctrl+Shift+X | ⇧⌘X |
 | Upper / Lower Case | Ctrl+Shift+U / Ctrl+Shift+L | ⇧⌘U / ⇧⌘L |
 | Toggle Block Comment | Ctrl+Shift+/ | **⌥⌘/** |
-| 줄 주석 토글(RSyntaxTextArea) | Ctrl+/ | ⌘/ |
 | Word Wrap | Ctrl+Alt+Shift+W | ⌥⇧⌘W |
 | 접기 / 펴기 / 모두 접기 / 모두 펴기(RSyntaxTextArea) | Ctrl+NumPad - / + / / / * | ⌘NumPad - / + / / / * |
 | Indent / Outdent | Tab / Shift+Tab | ⇥ / ⇧⇥ |
 | 열(사각형) 선택(swing-sql-column-selection.md) | Alt+끌기, Shift+Alt+방향키 | ⌥+끌기, **⇧⌥⌘+방향키** |
 
-#### 주석 키
+#### 주석 키와 템플릿 키
 
-- **Comment / Uncomment는 SSMS의 두 키 조합이다.** Ctrl+K를 누른 뒤 Ctrl을 누른 채 C(또는 U)를 누른다. 둘째 키에서 Ctrl을 떼고 C만 누르면
-  아무 일도 없다(조합이 끝나고 그 키는 누름과 글자를 함께 버린다, `SqlTextArea.chordKeyTaken`). 그 전에는 누름만 버려 글자 `c`가 편집기에
-  들어갔다(앱 변경 #209). Ctrl+K 없이 누른 Ctrl+C는 어디서나 복사다(편집기 키 `RSTA.CopyAsStyledTextAction`).
-  두 키 조합은 메뉴 가속기로 걸 수 없어 Edit &gt; Advanced와 SQL Editor 도구 막대에는 글자("(Ctrl+K, Ctrl+C)")로만 적는다.
+- **키는 모두 한 번 누르는 키다(앱 변경 #220, 사용자 결정 2026-12-02).** 두 키 조합(SSMS의 Ctrl+K, Ctrl+C 등)은 없앴다: 메뉴에
+  "(Ctrl+K, Ctrl+C)"로 적힌 것을 Ctrl+C로 읽어 복사가 되거나, Ctrl+K 뒤에 Ctrl 없이 누른 키가 글자로 들어갔다. Ctrl+C는 어디서나 복사다
+  (편집기 키 `RSTA.CopyAsStyledTextAction`).
+- **Ctrl+/(⌘/)는 주석 토글이다**(`SqlEditCommands.toggleComment`, Edit &gt; Advanced &gt; Toggle Comment). 고른 줄(없으면 커서 줄) 중 빈 줄이 아닌
+  모든 줄이 주석 기호로 시작하면(들여쓰기 뒤) 주석 빼기(Uncomment), 하나라도 아니면 주석 넣기(Comment)다. 넣기는 빈 줄을 빼고 가장 작은
+  들여쓰기 위치에 넣고, 빼기는 줄마다 들여쓰기 뒤의 기호 하나를 지운다. 두 메서드가 서로를 되돌리므로 Ctrl+/를 두 번 누르면 글이 그대로
+  돌아온다(주석인 줄과 아닌 줄이 섞여 있으면 넣기에서 주석인 줄도 한 겹 더 받고, 빼기에서 그 한 겹이 빠진다). 한 번이 Ctrl+Z 한 번이다.
+  다만 처음부터 주석이던 글의 기호가 줄마다 다른 열에 있으면(`--a`와 `  -- b`) 빼기 뒤의 넣기는 기호를 가장 작은 들여쓰기 열에 넣으므로 기호의
+  자리가 처음과 달라진다(주석인 것은 같다). 빼기는 어느 열에서 뺐는지 기억하지 않는다.
+  RSyntaxTextArea의 줄 주석 토글(0열에 넣음, 빈 줄에도 넣음, 줄을 다듬은 뒤 기호를 봐서 MySQL의 `-- `에서는 빈 줄이 든 범위를 다시 누르면 주석이
+  한 겹 더 붙었다)은 어떤 키에도 걸지 않는다.
+- Comment / Uncomment(Edit &gt; Advanced, SQL Editor 도구 막대 단추)는 그대로 있고 자기 키가 없다(토글이 Ctrl+/).
 - 넣는 기호는 연결 방언의 첫 한 줄 주석 기호다(`SqlEditCommands.getLineComment`): 대부분 `--`, MySQL·MariaDB는 `-- `(공백까지가 주석 기호,
-  공백이 없으면 서버가 주석으로 읽지 않는다). Comment는 빈 줄을 빼고 가장 작은 들여쓰기 위치에 넣는다.
-- **Ctrl+/(⌘/)**는 RSyntaxTextArea의 줄 주석 토글이다. 줄 맨 앞(0열)에 넣고 빼며 빈 줄에도 넣는다. 기호는 Comment와 같은 방언 기호다
-  (`SqlTokenClassifier.ClassifyingTokenMaker.getLineCommentStartAndEnd`, 앱 변경 #209). 그 전에는 토크나이저의 고정된 `--`를 넣어 MariaDB에서
-  `--SELECT 1`이 서버 오류(1064)가 됐다. 남은 것: RSyntaxTextArea는 줄의 앞뒤 공백을 지운 뒤 기호로 시작하는지 보고 넣을지 뺄지 정한다. 그래서
-  MySQL·MariaDB에서 빈 줄이 든 여러 줄을 Ctrl+/로 주석 처리한 뒤 다시 Ctrl+/를 누르면 빈 줄의 `-- `가 `--`로 읽혀 주석이 한 겹 더 붙는다
-  (붙은 것도 주석이라 실행에는 영향이 없다). 한 겹일 때 Ctrl+K, Ctrl+U는 빈 줄까지 모두 뺀다.
+  공백이 없으면 서버가 주석으로 읽지 않는다, 앱 변경 #209).
 - Ctrl+Shift+/(블록 주석 토글)는 방언의 여러 줄 주석 기호(`/* */`)로 선택(없으면 커서 줄)을 싸거나 벗긴다.
-- DDL 탭은 읽기 전용이라 주석 키가 글을 바꾸지 않는다. Options &gt; 템플릿 내용 칸은 주석 키가 되고 Ctrl+K, Ctrl+X(템플릿 삽입)만 꺼져 있다.
+- Format SQL은 Ctrl+Shift+F 하나다(Ctrl+K, Ctrl+D는 없앰).
+- **Insert Template은 Ctrl+Shift+X(⇧⌘X)다.** 고른 근거: Chromite의 메뉴·창 단축키(`UiKeys.command`/`control`로 건 키 전체), 편집기 키,
+  RSyntaxTextArea 4.0.1 기본 키맵(`RSyntaxTextAreaDefaultInputMap`을 만들어 키를 모두 출력해 확인), `UiKeys.MAC_KEYS` 어디에도 없는 키이고,
+  SSMS의 Insert Snippet(Ctrl+K, Ctrl+X)의 X를 남겼다. 다른 SQL 도구에서 흔한 키는 DataGrip(JetBrains)의 Insert Live Template Ctrl+J인데,
+  RSyntaxTextArea 기본 키맵에서 Ctrl+J는 줄 합치기(`RTA.JoinLinesAction`)라 쓰지 않았다. 사용자가 바꿀 수 있는 선택이다
+  (`SqlEditorPanel.SqlTextArea.INSERT_TEMPLATE_KEY` 한 곳). 참고: DBeaver에서 Ctrl+Shift+X는 대문자로 바꾸기다(Chromite는 Ctrl+Shift+U).
+- 메뉴 가속기: Toggle Comment(Ctrl+/), Toggle Block Comment(Ctrl+Shift+/), Format SQL(Ctrl+Shift+F), Insert Template(Ctrl+Shift+X)은
+  Edit &gt; Advanced 항목의 가속기라 초점이 결과 표 등에 있어도 활성 쿼리 창에 적용된다(예전부터 서식·블록 주석이 그랬다).
+- **Ctrl+K(⌘K)는 쿼리 편집기에서 아무것도 하지 않는다**(편집기 키 맵의 `none`). RSyntaxTextArea 기본값은 다음 같은 낱말 선택
+  (`RTA.NextOccurrenceAction`)인데, 그러면 예전 습관의 Ctrl+K, Ctrl+X가 그 다른 자리를 잘라내고 Ctrl+K, Ctrl+D가 그 줄을 지웠다(시험 에이전트로 봄:
+  Ctrl+K가 선택을 7–8에서 22–23으로 옮김). 이제 Ctrl+K 뒤의 키는 Ctrl+K 없이 누른 것과 같다(Ctrl+K, Ctrl+C는 복사, Ctrl+K 뒤 C는 글자 c).
+  Ctrl+Shift+K(이전 같은 낱말)는 RSyntaxTextArea 그대로다. 메인 창의 커밋 Ctrl+Alt+Shift+K와는 다른 키다.
+- DDL 탭은 읽기 전용이라 주석 키가 글을 바꾸지 않는다. Options &gt; 템플릿 내용 칸은 주석 키가 되고 Insert Template(Ctrl+Shift+X)만 꺼져 있다.
+- 열(사각형) 선택 중의 Ctrl+/는 사각형이 걸친 줄을 보통 선택으로 바꾼 뒤 토글한다(`SqlColumnSelection.runCommand`).
 
 ### 결과 표와 결과 보기
 
@@ -185,7 +200,8 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
   메뉴 항목은 단축키를 하나만 가지므로 메뉴·도구 설명은 F5를 보이고, Alt+X는 루트 창의 `WHEN_IN_FOCUSED_WINDOW` 키 맵(메뉴 단축키와 같은 창 전체 수준)에
   걸었다(`MainFrame.createEditorAction`의 추가 키). F5처럼 초점이 쿼리 창(편집기와 결과)에 있을 때만 실행한다(`isShortcutFromOutside`가 동작의 모든 키를 봄).
   - 겹침 확인: 주 메뉴 니모닉은 File F, Edit E, View V, Query Q, Tools T, Window W, Help H라 X가 없다(File > Exit의 X는 File 메뉴가 열려 있을 때만).
-    RSyntaxTextArea 기본 키맵의 X는 잘라내기(명령 키 + X)뿐이고, Chromite의 X 키는 잘라내기(Ctrl+X)와 두 키 조합 Ctrl+K, Ctrl+X(Insert Template)뿐이다.
+    RSyntaxTextArea 기본 키맵의 X는 잘라내기(명령 키 + X)뿐이고, Chromite의 X 키는 잘라내기(Ctrl+X)와 Insert Template(Ctrl+Shift+X, 2026-12-02 전에는
+    두 키 조합 Ctrl+K, Ctrl+X)뿐이다.
   - Windows에서는 Alt+X의 글자 이벤트가 입력되지 않는다(`SunToolkit.isPrintableCharacterModifiersMask`: Alt만 누른 글자는 인쇄 글자가 아님, 실행해 확인). Alt+P와 같다.
   - macOS ⌥X는 ⌥P와 같은 방식(Swing 키 바인딩이 키 누름을 받음)이다. 그 글자("≈", "π")는 아래 "Option 단축키의 글자"가 막는다.
 - **Option 단축키의 글자(macOS, 2026-11-15, 앱 변경 #122):** 단축키가 처리한 Option 키 누름의 글자 이벤트는 텍스트 구성 요소에 가지 않는다.
@@ -256,3 +272,8 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   `Component.dispatchEvent`로 보냄: 키보드 초점 관리자·키 리스너·입력 맵·메뉴 가속기를 지나고, OS 입력과 IME는 지나지 않음). 두 키 조합,
   Ctrl+Shift+/, 메뉴·도구 막대는 모든 곳에서 됐고 Ctrl+C 혼자는 복사였다. MariaDB에서 Ctrl+/가 `--SELECT 1`을 만들어 실행하면 서버 오류였다:
   Ctrl+/의 기호를 방언 기호로 바꿈. Ctrl+K 다음 Ctrl 없이 누른 C·U·D·X가 글자로 들어갔다: 둘째 키의 글자도 버림. 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 두 키 조합을 없애고 한 번 누르는 키로(앱 변경 #220, 사용자 결정 "Ctrl + /를 주석으로 한다 … 이중단축키 구조가 아니고 바로 적용되는
+  단축키로", `chromite/comment-shortcut`, 위 "주석 키와 템플릿 키"): Ctrl+/ 주석 토글(RSyntaxTextArea의 토글 대신), Edit > Advanced > Toggle Comment,
+  Insert Template Ctrl+Shift+X, Format SQL은 Ctrl+Shift+F만. `CHORD_KEY`·`chordPending`·`chordKeyTaken`·`getChordText`·`UiKeys.getChordText`와
+  #209의 RSyntaxTextArea 토글 기호(`ClassifyingTokenMaker.getLineCommentStartAndEnd`) 삭제. Ctrl+K는 아무것도 하지 않음.
+  회귀 테스트는 실행하지 않았다.

@@ -88,6 +88,8 @@ import java.util.function.UnaryOperator;
  * - 2026-11-15 열 선택 중 편집기 키가 아닌 키(F5, Alt+P, Ctrl+S 등)에서 {@code Set.of(...).contains(null)}이 예외를 던져 그 키의 창 단축키가
  *   동작하지 않던 결함: 편집기 바인딩이 없는 키는 그대로 넘기고 열 선택은 남긴다. Ctrl+Enter(현재 문장 실행)도 Enter처럼 열 선택을 끝내
  *   캐럿의 문장을 실행했다: 명령 키와 누른 Enter는 넘기고 열 선택은 남긴다 (docs/chromite/swing-sql-column-selection.md "창 단축키")
+ * - 2026-12-02 {@link #LINE_ACTIONS}에서 RSyntaxTextArea의 줄 주석 토글을 뺌: Ctrl+/는 편집기 명령(주석 토글)이 되어 {@link #runCommand}로
+ *   온다(앱 변경 #220)
  */
 final class SqlColumnSelection {
 
@@ -105,7 +107,6 @@ final class SqlColumnSelection {
      * Actions that work on the lines of the selection: they get the rectangle's lines as a normal selection.
      */
     private static final Set<String> LINE_ACTIONS = Set.of(
-        RSyntaxTextAreaEditorKit.rstaToggleCommentAction,
         RSyntaxTextAreaEditorKit.rstaDecreaseIndentAction,
         RTextAreaEditorKit.rtaLineUpAction,
         RTextAreaEditorKit.rtaLineDownAction,

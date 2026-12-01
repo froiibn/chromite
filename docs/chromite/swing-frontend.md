@@ -2186,7 +2186,7 @@ Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\sw
 | Undo / Redo / Find | `EditMenu`의 Undo·Redo·Find… 동작(`getUndoAction` 등으로 내줌) | Ctrl+Z / Ctrl+Y / Ctrl+F (macOS ⌘Z / ⇧⌘Z / ⌘F) |
 | Activity Monitor | Tools > Activity Monitor를 `Action`으로 바꿔 같이 씀(`openActivityMonitor`) | Ctrl+Alt+A (새로 붙임, SSMS) |
 | 도구 창 4개 | `ToolWindow#getToggleAction`(View 메뉴 체크 항목과 같은 동작, `SELECTED_KEY`로 눌린 모양이 따라감) | Ctrl+Alt+G, F8, Ctrl+Alt+T, F4 |
-| Comment ~ Format SQL | `SqlTextArea#runCommand`(Edit > Advanced와 같은 `SqlEditCommands`) | Ctrl+K Ctrl+C, Ctrl+K Ctrl+U, Shift+Tab, Tab, Ctrl+K Ctrl+D |
+| Comment ~ Format SQL | `SqlTextArea#runCommand`(Edit > Advanced와 같은 `SqlEditCommands`) | (Comment·Uncomment는 키 없음, 토글 Ctrl+/), Shift+Tab, Tab, Ctrl+Shift+F |
 | Query History | Query > Query History…와 같은 `MainFrame#openQueryHistory`(`SqlEditorPanel.Host`에 추가) | 없음(메뉴에도 없음) |
 
 도구 설명은 `ToolbarMessages`(영어 + `_ko`)에 있고 끝에 메뉴와 같은 단축키를 적는다(2026-11-12부터 아이콘 단추는 메뉴의 이름과 단축키: "아이콘 단추의 도구 설명"). 아이콘은 생성기로 13개를 새로 만들었고(`save-all`, `undo`, `redo`, `activity-monitor`,
@@ -2294,7 +2294,7 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
   DB 콤보 자리에는 같은 폭의 빈 콤보(꺼짐)를 두어 막대가 움직이지 않는다(2026-11-12 #74까지는 서버 표시 자리의 빈 칸도).
 - **단축키:** 그대로다. F5(Execute), Alt+Break(Stop), Ctrl+L(예상 계획), Ctrl+M(실제 계획, macOS ⇧⌘M)은 Query 메뉴 단축키이고, 2줄 단추는 같은 메뉴 동작을
   그 막대 창의 쿼리 창에 실행하는 사본이다(2026-11-23 #175, "쿼리 창을 별도 창으로"의 "활성 편집기" 규칙).
-  편집 명령의 키(Ctrl+K Ctrl+C 등)는 편집 영역이 직접 받는다.
+  편집 명령의 키(Ctrl+/ 주석 토글 등)는 편집 영역이 직접 받는다.
 - **좁은 창:** 두 줄 모두 `OverflowToolBar`다. 폭이 모자라면 2줄의 콤보가 먼저 줄고(최소 100·100), 그래도 넘치는 뒤쪽 단추는 오른쪽 끝 » 메뉴로 간다.
   콤보는 메뉴에 넣을 수 없어 넘치면 보이지 않는다(창을 넓히면 다시 보임).
 - **크기·모양:** 두 줄 모두 캔버스 위 투명 도구 막대(주 도구 막대 모양)이고 높이는 밀도 B 32다. 1줄은 `size.toolbar.main`(단추 24 + 위아래 4),
@@ -3937,7 +3937,7 @@ scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connect
 | 구성 | 하는 일 |
 |---|---|
 | `UiIcons.createActionButton` (`ShortcutTipButton`) | 아이콘 단추의 도구 설명 = 동작 이름(끝 "…" 뺌) + 단축키. 동작의 설명(`SHORT_DESCRIPTION`)은 같은 동작을 쓰는 메뉴 항목용이라 단추에는 보이지 않는다 |
-| `UiIcons.DESCRIPTION_TIP` (단추 속성) | 예외: 동작 설명이 도구 설명(꺼진 이유·상태). 설명이 없으면 이름. 작업 모니터(꺼졌을 때만 이유), 연결 변경("연결 변경"/"서버 선택"), 데이터베이스 작업의 편집(편집기가 없는 작업이면 이름 + 이유 두 줄), Query Manager의 보일 항목, SQL Editor 편집 명령(이름 + 두 키 조합) |
+| `UiIcons.DESCRIPTION_TIP` (단추 속성) | 예외: 동작 설명이 도구 설명(꺼진 이유·상태). 설명이 없으면 이름. 작업 모니터(꺼졌을 때만 이유), 연결 변경("연결 변경"/"서버 선택"), 데이터베이스 작업의 편집(편집기가 없는 작업이면 이름 + 이유 두 줄), Query Manager의 보일 항목, SQL Editor 편집 명령(이름 + 단축키, 주석 넣기·빼기는 이름만) |
 | `UiIcons.TIP_SHORTCUT` (`createActionButton(action, icon, key)`) | 동작의 가속기가 아니라 패널이 묶은 키(F5, Enter, Shift+F5, Ctrl+C, Ctrl+S)를 도구 설명에 적는다 |
 | `MainFrame.createToolWindowButton` | 도구 창 토글의 도구 설명 = 창 제목(View 메뉴 이름) + 단축키 |
 | 기호 단추(결과 ←/→, 레코드 보기 ◀/▶) | 동작 설명을 이름 + 단축키로(`UiIcons.withShortcut`) |
@@ -4274,3 +4274,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   "쿼리 창을 오른쪽에 나란히" "도구 창 폭"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-02 우측 표시의 오른쪽 칸에서 도구 막대를 뺌: 메인 창의 SQL Editor 도구 막대가 초점이 있는 쪽의 쿼리 창에 적용됨(앱 변경 #208,
   "쿼리 창을 오른쪽에 나란히" "도구 막대"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 SQL Editor 도구 막대 편집 명령의 도구 설명: 두 키 조합 대신 Format SQL Ctrl+Shift+F, 주석 넣기·빼기는 이름만(앱 변경 #220,
+  [shortcuts.md](shortcuts.md) "주석 키와 템플릿 키").

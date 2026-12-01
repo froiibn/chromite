@@ -50,6 +50,7 @@ import java.util.Map;
  *   (docs/chromite/shortcuts.md)
  * - 2026-11-12 쿼리 편집기 열 선택의 키와 마우스 수정자({@link #columnSelect}, {@link #isColumnSelectDown}, 앱 변경 #49,
  *   docs/chromite/swing-sql-column-selection.md)
+ * - 2026-12-02 두 키 조합 글자 {@code getChordText} 삭제: 쿼리 편집기에 두 키 조합이 없음(앱 변경 #220, docs/chromite/shortcuts.md)
  */
 final class UiKeys {
 
@@ -193,14 +194,6 @@ final class UiKeys {
     @NotNull
     static String getText(@NotNull KeyStroke keyStroke) {
         return getText(keyStroke, isMac());
-    }
-
-    /**
-     * Two-key chord text ("Ctrl+K, Ctrl+D").
-     */
-    @NotNull
-    static String getChordText(@NotNull KeyStroke first, @NotNull KeyStroke second) {
-        return getText(first) + ", " + getText(second); //$NON-NLS-1$
     }
 
     /**

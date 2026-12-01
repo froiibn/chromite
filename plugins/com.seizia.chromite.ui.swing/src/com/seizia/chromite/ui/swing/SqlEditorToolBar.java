@@ -95,6 +95,7 @@ import java.util.function.UnaryOperator;
  * - 2026-11-25 편집 명령·Query History 동작과 빈 DB 콤보의 주석을 활성 쿼리 창 대신 이 막대의 쿼리 창으로 바로잡음(#175 뒤 틀린 주석, 앱 변경 #186)
  *   (docs/chromite/swing-frontend.md "SQL Editor 도구 막대")
  * - 2026-12-02 주석만: 메인 창의 막대는 우측 표시 동안 초점이 있는 쪽의 쿼리 창을 보임(앱 변경 #208, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
+ * - 2026-12-02 두 키 조합 글자를 뺌: 주석 넣기·빼기 단추는 이름만(키는 Ctrl+/ 토글), Format SQL은 Ctrl+Shift+F(앱 변경 #220, docs/chromite/shortcuts.md)
  */
 final class SqlEditorToolBar {
 
@@ -175,10 +176,11 @@ final class SqlEditorToolBar {
         commitModeButton = createCommitModeButton(queryActions.commitMode());
         toolBar.add(commitModeButton);
         toolBar.addSeparator();
-        // The Edit > Advanced names; the editor's two-key chords (SqlEditorPanel.SqlTextArea) and Tab keys are not accelerators
-        toolBar.add(createCommandButton(EditorMessages.editor_edit_comment, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_C), "comment", //$NON-NLS-1$
+        // The Edit > Advanced names and keys. Comment and Uncomment have no key of their own: Ctrl+/ toggles (Edit > Advanced >
+        // Toggle Comment)
+        toolBar.add(createCommandButton(EditorMessages.editor_edit_comment, null, "comment", //$NON-NLS-1$
             SqlEditorPanel.SqlTextArea.Command.COMMENT));
-        toolBar.add(createCommandButton(EditorMessages.editor_edit_uncomment, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_U), "uncomment", //$NON-NLS-1$
+        toolBar.add(createCommandButton(EditorMessages.editor_edit_uncomment, null, "uncomment", //$NON-NLS-1$
             SqlEditorPanel.SqlTextArea.Command.UNCOMMENT));
         toolBar.addSeparator();
         toolBar.add(createCommandButton(EditorMessages.editor_edit_outdent, UiKeys.getText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK)),
@@ -186,7 +188,7 @@ final class SqlEditorToolBar {
         toolBar.add(createCommandButton(EditorMessages.editor_edit_indent, UiKeys.getText(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0)), "indent", //$NON-NLS-1$
             SqlEditorPanel.SqlTextArea.Command.INDENT));
         toolBar.addSeparator();
-        toolBar.add(createCommandButton(EditorMessages.editor_edit_format_sql, SqlEditorPanel.SqlTextArea.getChordText(KeyEvent.VK_D), "format", //$NON-NLS-1$
+        toolBar.add(createCommandButton(EditorMessages.editor_edit_format_sql, UiKeys.getText(UiKeys.command(KeyEvent.VK_F, InputEvent.SHIFT_DOWN_MASK)), "format", //$NON-NLS-1$
             SqlEditorPanel.SqlTextArea.Command.FORMAT));
         // Next to Format SQL (app change #105): enabled with two open windows of text, not by the active query window. Its
         // tool tip is the name, or the name and why it is off (the action's description)
@@ -326,12 +328,13 @@ final class SqlEditorToolBar {
 
     /**
      * Icon button of an editing command on this tool bar's query window's text (the text area gets the focus back). Its tool tip
-     * is the name with the key of the text area ("Comment Selection (Ctrl+K, Ctrl+C)"): the key is not an accelerator.
+     * is the name with the key of the text area ("Format SQL (Ctrl+Shift+F)"), or the name alone for a command without a key
+     * of its own (Comment and Uncomment: Ctrl+/ toggles).
      */
     @NotNull
-    private JButton createCommandButton(@NotNull String name, @NotNull String keyText, @NotNull String iconId,
+    private JButton createCommandButton(@NotNull String name, @Nullable String keyText, @NotNull String iconId,
                                         @NotNull SqlEditorPanel.SqlTextArea.Command command) {
-        JButton button = UiIcons.createActionButton(createEditorAction(name, NLS.bind(CoreMessages.common_tip_shortcut, name, keyText), () -> {
+        JButton button = UiIcons.createActionButton(createEditorAction(name, keyText == null ? name : NLS.bind(CoreMessages.common_tip_shortcut, name, keyText), () -> {
             if (editor != null) {
                 editor.getTextArea().requestFocusInWindow();
                 editor.getTextArea().runCommand(command);
