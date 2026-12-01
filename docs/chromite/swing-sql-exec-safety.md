@@ -157,7 +157,11 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
   (`ObjectMaintenanceCommands`), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
-  Schema Compare 스크립트는 쿼리 창에 열리므로 이 검사를 탄다. 데이터 가져오기는 막지 않는다(아래 "남은 것").
+  Schema Compare 스크립트는 쿼리 창에 열리므로 이 검사를 탄다.
+- **데이터 가져오기(사용자 결정 2026-12-02).** 읽기 전용 연결은 데이터 가져오기 권한도 없다(`DataSourceDescriptor.hasModifyPermission`: 데이터 편집·구조 편집과
+  함께 `PERMISSION_IMPORT_DATA`). DB로 가는 모든 전송(데이터 가져오기 CSV·Excel·JSON·XML 등, 데이터베이스·테이블 복사, 저장된 가져오기 작업)은
+  `DatabaseTransferConsumer.initExporter`에서 그 권한을 보고 행을 쓰기 전에 멈춘다("Data transfer to database [이름] restricted by connection configuration").
+  전에는 읽기 전용이 그 권한을 없애지 않아 SQL Server에서 가져온 행이 커밋됐다. 결과 그리드 편집이 막히는 것과 같은 자리다.
 
 ### 확인 (2026-12-02)
 
@@ -233,8 +237,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·구분자 없는
   T-SQL은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 `SET [SESSION] TRANSACTION READ WRITE`를 따로 실행한 뒤에는 그렇다.
-- **데이터 가져오기는 읽기 전용 연결을 막지 않는다.** 읽기 전용은 `PERMISSION_IMPORT_DATA`를 없애지 않고(`DataSourceDescriptor.hasModifyPermission`),
-  가져오기는 그 권한만 본다(`DatabaseTransferConsumer.initExporter`). 고치는 곳이 `registry` 또는 `data.transfer` 번들이라 이 작업에서 바꾸지 않았다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -252,3 +254,4 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   (`SqlExecutionSafety.checkReadOnly`). 전에는 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다. 분류하지 못하는 문장과 데이터 가져오기는 "남은 것".
 - 2026-12-02 읽기 전용 연결의 거절 글을 따로 둠(`editor_sql_read_only_refused`, 사용자 결정): 실행 제한 글을 빌려 쓰던 것을 바꿈. 쿼리 창·`@include`·예약 실행이 같은 글
 - 2026-12-02 읽기 전용 연결에서 `GRANT`·`REVOKE`·`DENY`도 거절(`SqlExecutionSafety.isPermissionStatement`, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄("분류하지 못하는 문장")
+- 2026-12-02 읽기 전용 연결은 데이터 가져오기도 막음(`DataSourceDescriptor.hasModifyPermission`의 `PERMISSION_IMPORT_DATA`, 사용자 결정), 연결 설정의 제한 도구 설명을 맞춤
