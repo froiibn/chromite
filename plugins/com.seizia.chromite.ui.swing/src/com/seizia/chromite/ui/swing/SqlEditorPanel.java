@@ -238,7 +238,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *     다만 데이터베이스마다 세션이 따로인 연결(PostgreSQL)에서는 그 데이터베이스의 주 문맥을 함께 쓴다({@link QueryWindowContext#shareInstance}, 세션은 옮기지 않음).
  *     연결 전에는 DB 콤보(꺼짐)와 상태 줄에 복원할 이름을 보인다. New Query도 활성 쿼리 창의 DB/스키마를 같은 길로 새 창에 넘긴다
  *     ({@code MainFrame.newQuery}): 활성 창의 세션에는 아무것도 하지 않고, 새 창의 세션이 열릴 때 그 세션에만 정한다.
- *     개체에서 연 창(Object Explorer의 New Query·Select Top N·Script as 등)도 개체의 DB/스키마를 같은 길로 받는다({@code MainFrame.runWhereObjectIs}).</li>
+ *     개체에서 연 창(Object Explorer의 New Query·Select Top N·Script as 등)도 개체의 DB/스키마를 같은 길로 받는다({@code MainFrame.runWhereObjectIs}).
+ *     창의 실행 기준({@link #setRunDefaults}, {@link #setScriptPlace}, {@link #setScriptLeavesPlace})은 한 묶음({@link RunPlace})으로 복원 파일에 들어가고 복원할 때 같은
+ *     메서드로 다시 정한다: 기본 DB/스키마는 주 문맥을 함께 쓰는 창에 적용되지 않으므로, 실행 기준이 없으면 복원한 창의 글이 함께 쓰는 세션을 옮긴다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -415,6 +417,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-02 {@link #confirmEndSession}: 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 창이 닫히거나 연결을 바꾸기 전 그 세션의 열린 트랜잭션을 물음
  *   ({@link Host#getQueryWindows}로 남는 창을 셈). 전에는 자기 세션만 보아 그 트랜잭션이 어느 창에도 보이지 않게 남았다
  *   (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
+ * - 2026-12-02 {@link RunPlace}, {@link #getRunPlace}, {@link #setRunPlace}: 창의 실행 기준({@link #runDefaults}, {@link #scriptPlace},
+ *   {@link #scriptLeavesPlace})이 다시 시작 뒤 복원과 닫은 탭 다시 열기에 남는다({@link QueryWindowRecovery}). 전에는 저장하지 않아, 복원한 프로시저 실행·수정·
+ *   CREATE 대상·SQL 생성 ▸ DDL·미리 보기 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 자기 세션을 열지 않고 글의 {@code USE}·
+ *   {@code ALTER SESSION}으로 함께 쓰는 세션을 옮겼다(앱 변경 #211, docs/chromite/swing-query-window-recovery.md "실행 기준")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1419,7 +1425,7 @@ final class SqlEditorPanel extends JPanel {
      * ({@link #getRunContext}): a window that shares a PostgreSQL main context whose schema is another one does not run and
      * asks the user to pick the schema in the window, which the window's picker may change; a window that shares the main
      * context of a connection whose one session holds every database/schema (SQL Server, MySQL, Oracle) and is elsewhere
-     * runs in a session of its own there; own sessions run as before. Not kept across a restart. EDT.
+     * runs in a session of its own there; own sessions run as before. Kept across a restart ({@link #getRunPlace}). EDT.
      */
     void setRunDefaults(@NotNull DefaultObjectNames names) {
         runDefaults = names;
@@ -1432,7 +1438,7 @@ final class SqlEditorPanel extends JPanel {
      * Oracle) and is elsewhere runs in a session of its own there, so that no statement of the script moves the shared
      * session, also when a statement fails before the script's switch back. PostgreSQL scripts cannot switch databases:
      * a window that shares a main context runs as before (the restored defaults gave it that database's main context),
-     * with no schema check (the scripts name their schema). Not kept across a restart. EDT.
+     * with no schema check (the scripts name their schema). Kept across a restart ({@link #getRunPlace}). EDT.
      */
     void setScriptPlace(@NotNull DefaultObjectNames names) {
         scriptPlace = names;
@@ -1445,11 +1451,46 @@ final class SqlEditorPanel extends JPanel {
      * that starts with {@code USE [master]}. Every run checks it ({@link #getRunContext}): a window that shares the main
      * context of a connection whose one session holds every database/schema runs in a session of its own (at the script
      * place when there is one) wherever the shared session is: no place the shared session could be in keeps such a
-     * script from moving it. PostgreSQL scripts cannot switch databases: such a window runs as before. Not kept across a
-     * restart. EDT.
+     * script from moving it. PostgreSQL scripts cannot switch databases: such a window runs as before. Kept across a
+     * restart ({@link #getRunPlace}). EDT.
      */
     void setScriptLeavesPlace() {
         scriptLeavesPlace = true;
+    }
+
+    /**
+     * Where the window's runs are meant to go apart from its default database/schema: the fields set by
+     * {@link #setRunDefaults}, {@link #setScriptPlace} and {@link #setScriptLeavesPlace}, null / false when not set.
+     */
+    record RunPlace(@Nullable DefaultObjectNames runDefaults, @Nullable DefaultObjectNames scriptPlace, boolean scriptLeavesPlace) {
+    }
+
+    /**
+     * The window's run place for the restart recovery and the reopening of a closed tab ({@link QueryWindowRecovery}), or
+     * null for a window that has none. The restored default database/schema alone does not bring it back: a window that
+     * shares a main context does not apply it, and its script would move the shared session. EDT.
+     */
+    @Nullable
+    RunPlace getRunPlace() {
+        DefaultObjectNames run = runDefaults;
+        DefaultObjectNames place = scriptPlace;
+        boolean leaves = scriptLeavesPlace;
+        return run == null && place == null && !leaves ? null : new RunPlace(run, place, leaves);
+    }
+
+    /**
+     * Sets a saved run place again through the setters the opening commands use ({@link #getRunPlace}). EDT.
+     */
+    void setRunPlace(@NotNull RunPlace place) {
+        if (place.runDefaults() != null) {
+            setRunDefaults(place.runDefaults());
+        }
+        if (place.scriptPlace() != null) {
+            setScriptPlace(place.scriptPlace());
+        }
+        if (place.scriptLeavesPlace()) {
+            setScriptLeavesPlace();
+        }
     }
 
     /**
