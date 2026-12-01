@@ -37,6 +37,15 @@ import java.util.*;
 
 /**
  * SQLServerView
+ *
+ * 설계: 정의 글({@link #getObjectDefinitionText})은 서버의 {@code CREATE VIEW}(sys.sql_modules) 그대로다. DDL 보기·CREATE 대상·
+ * SQL 생성 ▸ DDL·스키마 비교가 이 글을 만들기 글로 쓰고, 바꾸기 글({@code ALTER VIEW})은 수정·ALTER 대상이 지나는 객체 관리자
+ * ({@code SQLServerViewManager}, {@code changeCreateToAlterDDL})가 만든다. 프로시저·함수·트리거와 같은 나눔이다.
+ *
+ * 변경 이력:
+ * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
+ *   (스키마 비교의 대상, 지운 뒤 다시 만들기) 208 오류였다 (앱 변경 #219, docs/chromite/swing-explorer-object-actions.md
+ *   "SQL Server 뷰의 CREATE 글")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -135,8 +144,9 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
         }
         if (ddl == null) {
             if (isPersisted()) {
-                String ddl1 = SQLServerUtils.extractSource(monitor, this);
-                ddl = SQLServerUtils.changeCreateToAlterDDL(getDataSource(), ddl1);
+                // The server's CREATE VIEW, as View DDL and Script as CREATE show it; Modify's ALTER comes from the
+                // manager (SQLServerViewManager), as for procedures and triggers
+                ddl = SQLServerUtils.extractSource(monitor, this);
             } else {
                 String createOrAlter = getDataSource().isAtLeastV16() ? "CREATE OR ALTER" : "ALTER";
                 ddl = createOrAlter + " VIEW " + this.getFullyQualifiedName(DBPEvaluationContext.DDL) + " AS\n";

@@ -523,6 +523,54 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 
 - 확인하지 않은 것: Sybase(같은 방언 바탕 클래스, 코드로 판단), MySQL 8.4(MariaDB와 같은 방언), `]`가 든 DB·프로시저 이름(글은 전처럼 `[이름]`을 그대로 씀).
 
+## SQL Server 뷰의 CREATE 글 (2026-12-02, 앱 변경 #219)
+
+### 보고와 재현
+
+앱 변경 #211에서 SQL Server 뷰의 "스크립팅 ▸ CREATE 대상"이 `ALTER VIEW`를 보였다(SSMS "Script View as ▸ CREATE To"는 `CREATE VIEW`).
+`origin/command` a04d903820 빌드(사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 한국어 150 %, 시험 DB `chr_219_a`·`chr_219_b`)에서 확인했다.
+
+| 명령 | 뷰 | 프로시저·함수·트리거 |
+|---|---|---|
+| 스크립팅 ▸ CREATE 대상, DDL 보기(같은 생성기), SQL 생성 ▸ DDL | **`ALTER VIEW`** | `CREATE …` |
+| 스크립팅 ▸ ALTER 대상, 수정 | `ALTER VIEW` | `ALTER …` |
+| 스키마 비교(원본에만 있는 뷰) | **`ALTER VIEW`** | `CREATE …` |
+
+- 뷰를 지운 뒤 CREATE 대상 글을 실행하면 208 `Invalid object name 'dbo.chr_219_v'`.
+- 스키마 비교 `chr_219_a.dbo` → 빈 `chr_219_b.dbo` 스크립트는 표·트리거를 만든 뒤 `ALTER VIEW`에서 208로 멈춰 프로시저·함수도 만들지 않았다.
+  두 곳 다 뷰가 있으나 다르면 스크립트가 뷰를 지운 뒤 같은 `ALTER VIEW`를 쓰므로(`SchemaScriptGenerator.replaceDefinition`) 대상의 뷰를 잃는다(코드로 판단, 전 빌드에서는 실행하지 않음).
+
+### 근본 원인
+
+`SQLServerView.getObjectDefinitionText`가 서버의 정의(`sys.sql_modules`, `CREATE VIEW …`)를 읽자마자 `SQLServerUtils.changeCreateToAlterDDL`로 `ALTER VIEW`
+(jTDS 등 SQL Server 2016 이상의 다른 드라이버는 `CREATE OR ALTER VIEW`)로 바꿔 두었다(upstream 그대로, SWT 소스 탭에서 저장하던 글). 이 정의 글은 DDL 보기·
+CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 수정·ALTER 대상은 객체 관리자(`SQLServerViewManager`의 "Alter view")가 같은 함수로 다시
+`ALTER`로 바꾼다. 프로시저·함수·트리거는 정의 글이 `CREATE`이고 관리자만 바꾸므로 같은 혼동이 없다(`SQLServerProcedure`·`SQLServerTriggerBase`).
+
+### 고친 것
+
+`SQLServerView.getObjectDefinitionText`는 서버의 `CREATE VIEW`를 그대로 둔다. `ALTER`는 수정·ALTER 대상이 지나는 관리자 길(`SQLServerViewManager`)이
+전처럼 만든다. 새 선택 사항이나 길은 더하지 않았다: 만들기와 바꾸기는 이미 관리자의 동작(`CREATE`/`ALTER`)으로 나뉘어 있고, 프로시저·트리거와 같은 나눔이다.
+모델에서 새로 만드는 뷰(저장되지 않은 객체)의 기본 글(`CREATE OR ALTER`/`ALTER VIEW … AS`)은 그대로다(Swing의 새 뷰는 `SourceScripts` 틀을 씀).
+
+### 확인
+
+2026-12-02, "전" = `origin/command` a04d903820 빌드, "후" = 이 브랜치 빌드(`origin/command` ea2465d615 바탕), 같은 작업 공간·시험 개체. 후는 연결을
+주 세션 함께 쓰기(`NEVER`)로 둔 채였다(글은 세션 설정과 무관). 증거는 `D:\Tools\_scratch\mssql-call-several\s\before|after\`(글 `219-*.sql`, 로그 `*.txt.log`, 캡처 `shots\`).
+
+| 확인 | 전 | 후 |
+|---|---|---|
+| 뷰 CREATE 대상, SQL 생성 ▸ DDL | `ALTER VIEW` | `CREATE VIEW`(나머지 글은 같음) |
+| 뷰 ALTER 대상, 수정 | `ALTER VIEW` | 전과 바이트까지 같음 |
+| 프로시저·함수·트리거 CREATE·ALTER 대상 | `CREATE`/`ALTER` | 전과 바이트까지 같음 |
+| 뷰를 지운 뒤 CREATE 대상 글 F5 | 208 | 성공, 뷰가 다시 생김(`sys.sql_modules`) |
+| 수정 글에 열을 더해 F5 | (같은 글 F5 성공) | 성공, 서버 정의에 그 열(`chr_219_mark`) |
+| 스키마 비교, 대상에 없는 뷰 | `ALTER VIEW`에서 208, 뒤 문장 실행 안 됨 | `CREATE VIEW`, 다섯 객체 모두 생김 |
+| 스키마 비교, 두 곳의 뷰가 다름 | (실행하지 않음) | `DROP VIEW` + `CREATE VIEW` 성공(위험한 문 확인에서 실행) |
+| 연결 새로 고침 뒤, 다시 연결 뒤 | — | CREATE 대상 `CREATE VIEW`, 수정 `ALTER VIEW`(F5 성공) |
+
+- 확인하지 않은 것: jTDS 드라이버(전에는 `CREATE OR ALTER VIEW`, 코드로 판단), Babelfish·Azure SQL, ShardSphere 등 다른 드라이버의 뷰(이 클래스가 아님).
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -561,3 +609,5 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 2026-12-02 SQL 생성 ▸ CALL(SQL Server): 루틴마다 `USE` 배치와 호출 배치를 `GO`로 끝냄, OUTPUT 매개 변수를 변수로 넘김, 함수는 SELECT로 부름
   (`chromite/mssql-call-several`, 앱 변경 #215, 위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 프로시저 둘 이상이면 134, OUTPUT이 있으면 201, 함수는 8114·2809였다.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-02 SQL Server 뷰의 DDL 보기·CREATE 대상·SQL 생성 ▸ DDL·스키마 비교 글이 `CREATE VIEW`(전에는 `ALTER VIEW`), 수정·ALTER 대상은 그대로 `ALTER VIEW`
+  (`chromite/mssql-view-create-to`, 앱 변경 #219, 위 "SQL Server 뷰의 CREATE 글"). 회귀 테스트는 실행하지 않았다.
