@@ -40,6 +40,9 @@ import java.nio.file.Path;
  * BOM이 없으면 UTF-8로 엄격하게 읽고(잘못된 바이트가 있으면 실패), UTF-8이 아니면 운영체제 기본 문자 집합
  * ({@code native.encoding}, 예: 한국어 Windows의 MS949)으로 읽는다. 대체 문자로 읽은 뒤 저장해 원본을 망가뜨리지 않기 위해서다.
  * 저장도 같은 이유로 그 문자 집합으로 표현할 수 없는 글자가 있으면 쓰지 않고 실패한다.
+ * {@code \n}만 두는 규칙은 생성자가 지킨다: 파일에서 읽은 글뿐 아니라 새 창에 넣는 생성 스크립트({@link #newFile})와 저장할 편집기 글
+ * ({@link #withText})도 모델이 플랫폼 줄바꿈({@code \r\n})으로 만든 것일 수 있다. 그대로 두면 문서에 CR이 남고, 저장할 때
+ * {@code \n}을 파일 줄바꿈으로 바꾸므로 CRLF 파일에는 {@code \r\r\n}, LF 파일에는 CRLF가 섞여 들어갔다.
  *
  * 변경 이력:
  * - 2026-11-06 E단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — E단계")
@@ -50,12 +53,26 @@ import java.nio.file.Path;
  * @param lineSeparator line separator of the file
  * - 2026-11-06 화면 문구를 CoreMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 {@link #parse}: 디스크에 없는 파일 바이트(Query Library 묶음 파일의 항목)도 같은 규칙으로 읽음 (docs/chromite/swing-query-library.md "공유")
+ * - 2026-12-02 생성자가 글의 줄바꿈을 {@code \n}으로 바꿈({@link #toEditorText}, 앱 변경 #217): Generate SQL ▸ DDL 같은 생성 스크립트의 CR이
+ *   편집기 문서에 들어가고, 저장한 파일의 줄바꿈이 {@code \r\r\n}이나 CRLF·LF 섞임이 됐다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @NotNull String lineSeparator) {
 
     private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
     private static final byte[] UTF16LE_BOM = {(byte) 0xFF, (byte) 0xFE};
     private static final byte[] UTF16BE_BOM = {(byte) 0xFE, (byte) 0xFF};
+
+    SqlFileContent {
+        text = toEditorText(text);
+    }
+
+    /**
+     * The text with the editor's line breaks: {@code \r\n} and {@code \r} become {@code \n}.
+     */
+    @NotNull
+    static String toEditorText(@NotNull String text) {
+        return text.replace("\r\n", "\n").replace('\r', '\n'); //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
     /**
      * Format of a new (never saved) query: UTF-8 without BOM, platform line separator (CRLF on Windows, as SSMS).
@@ -110,8 +127,7 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
         if (lineBreak >= 0) {
             lineSeparator = lineBreak > 0 && text.charAt(lineBreak - 1) == '\r' ? "\r\n" : "\n";
         }
-        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
-        return new SqlFileContent(normalized, charset, bomLength > 0, lineSeparator);
+        return new SqlFileContent(text, charset, bomLength > 0, lineSeparator);
     }
 
     /**

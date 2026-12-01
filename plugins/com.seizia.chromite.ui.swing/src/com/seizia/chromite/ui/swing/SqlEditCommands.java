@@ -59,7 +59,9 @@ import java.util.function.UnaryOperator;
  *     연결 방언과 연결 설정 저장소로 {@link SQLSyntaxManager}를 만들고 {@link SQLFormatUtils#formatSQL}이 설정의 서식기
  *     ({@link SQLModelPreferences#SQL_FORMAT_FORMATTER}: default, compact)와 키워드 대소문자({@link ModelPreferences#SQL_FORMAT_KEYWORD_CASE})를 적용한다.
  *     두 설정은 플랫폼 설정 저장소에 두고(SWT 설정과 같은 키) Tools &gt; Options에서 바꾼다. 연결 설정 저장소는 플랫폼 저장소를 부모로 가지므로
- *     연결별로 따로 정하지 않은 연결에 적용된다. 연결이 없으면 표준 SQL 방언이다.</li>
+ *     연결별로 따로 정하지 않은 연결에 적용된다. 연결이 없으면 표준 SQL 방언이다. 서식기는 줄을 플랫폼 줄바꿈(Windows에서 {@code \r\n})으로
+ *     나누므로 결과를 문서에 넣기 전에 {@code \n}으로 바꾼다({@link SqlFileContent#toEditorText}): 문서는 {@code \n}만 두고, 저장할 때 파일의
+ *     줄바꿈으로 되돌린다.</li>
  *     <li>선택이 있으면 선택한 부분만, 없으면 문서 전체를 바꾼다. 바꾸기는 되돌리기 한 번에 취소되도록 한 편집({@code beginAtomicEdit})으로 묶는다.</li>
  *     <li>주석 넣기·빼기는 선택한 줄(또는 커서 줄) 단위로, 방언의 한 줄 주석 기호(대부분 {@code --})를 쓴다. 넣을 때는 빈 줄을 빼고
  *     가장 작은 들여쓰기 위치에 넣는다(SQL Server 편집기와 같은 모양). 주석 토글(Ctrl+/)은 빈 줄이 아닌 모든 줄이 주석이면 빼고, 아니면 넣는다:
@@ -80,6 +82,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-02 주석 토글({@link #toggleComment}, Ctrl+/)과 Edit &gt; Advanced의 "주석 토글" 항목, 두 키 조합 글자를 없애고 한 번 누르는 키를
  *   가속기로(서식 Ctrl+Shift+F, 템플릿 삽입 Ctrl+Shift+X). RSyntaxTextArea의 줄 주석 토글을 쓰지 않으므로 방언 기호는 이 클래스에서만 씀
  *   (앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
+ * - 2026-12-02 Format SQL 결과의 줄바꿈을 {@code \n}으로 바꿈(앱 변경 #217): 서식기의 {@code \r\n}이 문서에 들어가 저장한 CRLF 파일의 줄 끝이
+ *   {@code \r\r\n}, LF 파일은 CRLF·LF 섞임이 됐다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
  */
 final class SqlEditCommands {
 
@@ -109,7 +113,8 @@ final class SqlEditCommands {
         SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
         syntaxManager.init(dialect, preferences);
         try {
-            String formatted = SQLFormatUtils.formatSQL(dataSource, syntaxManager, text, getIndent());
+            // The formatter writes the platform line separator (CRLF on Windows); the document holds "\n" only
+            String formatted = SqlFileContent.toEditorText(SQLFormatUtils.formatSQL(dataSource, syntaxManager, text, getIndent()));
             // The formatter drops trailing line breaks of the selection; keep them so the following line stays apart
             String trailing = text.substring(text.stripTrailing().length());
             return formatted.stripTrailing() + (trailing.contains("\n") ? trailing : ""); //$NON-NLS-1$ //$NON-NLS-2$

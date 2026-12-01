@@ -42,6 +42,8 @@ import java.util.function.IntFunction;
  * - 2026-11-08 DDL 형식 콤보({@link Formats}): Oracle 테이블·뷰·구체화된 뷰의 전체 / 저장소 제외 / 간단히, SWT DDL 탭과 같음
  *   (SWT 감사 O14, docs/chromite/swing-routines.md)
  * - 2026-11-12 객체의 연결 접근자: 텍스트 비교가 창 목록과 머리글에 연결을 보임 (docs/chromite/text-compare.md)
+ * - 2026-12-02 DDL의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #217): 모델이 만든 DDL의 {@code \r\n}이
+ *   문서에 CR로 남았다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
  */
 final class DdlViewerPanel extends JPanel {
 
@@ -70,7 +72,8 @@ final class DdlViewerPanel extends JPanel {
         this.title = objectName + " [DDL]";
         this.dataSource = dataSource;
         textArea.setDataSourceContainer(dataSource);
-        textArea.setText(ddl);
+        // The DDL comes with the platform line separator (CRLF on Windows); the document holds "\n" only
+        textArea.setText(SqlFileContent.toEditorText(ddl));
         textArea.setCaretPosition(0);
         textArea.setEditable(false);
         textArea.discardAllEdits();
@@ -100,7 +103,7 @@ final class DdlViewerPanel extends JPanel {
                     return;
                 }
                 shown[0] = index;
-                textArea.setText(formatted);
+                textArea.setText(SqlFileContent.toEditorText(formatted));
                 textArea.setCaretPosition(0);
                 textArea.discardAllEdits();
             });
