@@ -47,6 +47,9 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-02 글 상자에 넣을 때 줄바꿈을 {@code \n}으로 바꾸고({@link SqlFileContent#toEditorText}), 서버로 보낼 때 원래 글의
+ *   줄바꿈으로 되돌림({@link SqlFileContent#fromEditorText}, 앱 변경 #223): CRLF로 저장된 cron 명령의 CR이 문서에 남아 End가 CR 뒤에 섰고,
+ *   입력한 줄만 LF가 되어 CRLF·LF가 섞여 저장됐다. 고치지 않으면 서버에 보내는 글이 그대로다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class PgCronJobDialog extends SchedulerScriptDialog {
 
@@ -104,7 +107,8 @@ final class PgCronJobDialog extends SchedulerScriptDialog {
         activeCheck.setSelected(definition.isActive());
         // New inactive jobs and changes both go through cron.alter_job
         activeCheck.setEnabled(scheduler.hasActive() && scheduler.hasAlterJob());
-        commandText.setText(definition.getCommand());
+        // A command scheduled with CRLF line breaks: the document holds "\n" only, the command keeps its line breaks (buildStatements)
+        commandText.setText(SqlFileContent.toEditorText(definition.getCommand()));
         commandText.setCaretPosition(0);
         commandText.discardAllEdits();
         commandText.setEditable(editable);
@@ -206,7 +210,7 @@ final class PgCronJobDialog extends SchedulerScriptDialog {
             definition.setName(nameField.getText());
         }
         definition.setSchedule(scheduleField.getText());
-        definition.setCommand(commandText.getText());
+        definition.setCommand(SqlFileContent.fromEditorText(commandText.getText(), definition.getCommand()));
         Object database = databaseCombo.getSelectedItem();
         if (database != null) {
             definition.setDatabase(database.toString());

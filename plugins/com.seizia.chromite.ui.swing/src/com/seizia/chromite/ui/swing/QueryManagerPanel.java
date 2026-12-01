@@ -120,6 +120,8 @@ import java.util.TreeMap;
  *   ({@link ContextMenus}, 앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-11-25 앱이 취소한 실행({@link QMMStatementExecuteInfo#isCanceledByApplication}, 다른 노드를 보이게 된 Properties 창의 읽기)은 결과 열에
  *   기록 창과 같은 "취소됨", 오류 색 없음. 사용자의 취소는 전과 같이 오류 글과 오류 색 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-02 문장(모델이 만든 문장은 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -658,7 +660,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     private void selectionChanged() {
         List<Row> selected = getSelectedRows();
         Row lead = selected.isEmpty() ? null : selected.getFirst();
-        String text = lead == null ? "" : lead.getPreviewText(); //$NON-NLS-1$
+        // Statements the model generated have the platform line separator (CRLF on Windows); the document holds "\n" only
+        String text = lead == null ? "" : SqlFileContent.toEditorText(lead.getPreviewText()); //$NON-NLS-1$
         if (!text.equals(preview.getText())) {
             QMMConnectionInfo connection = lead == null ? null : lead.getConnection();
             // Highlighting in the connection's dialect

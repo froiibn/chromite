@@ -55,6 +55,8 @@ import java.nio.file.Path;
  * - 2026-11-07 {@link #parse}: 디스크에 없는 파일 바이트(Query Library 묶음 파일의 항목)도 같은 규칙으로 읽음 (docs/chromite/swing-query-library.md "공유")
  * - 2026-12-02 생성자가 글의 줄바꿈을 {@code \n}으로 바꿈({@link #toEditorText}, 앱 변경 #217): Generate SQL ▸ DDL 같은 생성 스크립트의 CR이
  *   편집기 문서에 들어가고, 저장한 파일의 줄바꿈이 {@code \r\r\n}이나 CRLF·LF 섞임이 됐다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
+ * - 2026-12-02 {@link #fromEditorText}: 작업 단계·이벤트 본문처럼 서버 글을 고쳐 돌려보내는 대화상자가 원래 글의 줄바꿈으로 되돌림(앱 변경 #223).
+ *   고치지 않은 글은 원래 글 그대로라 서버에 바뀐 것이 없다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bom, @NotNull String lineSeparator) {
 
@@ -72,6 +74,20 @@ record SqlFileContent(@NotNull String text, @NotNull Charset charset, boolean bo
     @NotNull
     static String toEditorText(@NotNull String text) {
         return text.replace("\r\n", "\n").replace('\r', '\n'); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Editor text that goes back where {@code original} came from (a job step, an event body): {@code original} itself
+     * when the text is unchanged, else the text with the line break of {@code original} (CRLF if its first line break is
+     * {@code \r\n}).
+     */
+    @NotNull
+    static String fromEditorText(@NotNull String text, @NotNull String original) {
+        if (text.equals(toEditorText(original))) {
+            return original;
+        }
+        int lineBreak = original.indexOf('\n');
+        return lineBreak > 0 && original.charAt(lineBreak - 1) == '\r' ? text.replace("\n", "\r\n") : text; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

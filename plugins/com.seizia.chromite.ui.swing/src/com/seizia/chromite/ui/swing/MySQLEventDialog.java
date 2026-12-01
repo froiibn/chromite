@@ -46,6 +46,9 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-02 글 상자에 넣을 때 줄바꿈을 {@code \n}으로 바꾸고({@link SqlFileContent#toEditorText}), 서버로 보낼 때 원래 글의
+ *   줄바꿈으로 되돌림({@link SqlFileContent#fromEditorText}, 앱 변경 #223): CRLF로 저장된 이벤트 본문의 CR이 문서에 남아 End가 CR 뒤에 섰고,
+ *   입력한 줄만 LF가 되어 CRLF·LF가 섞여 저장됐다. 고치지 않으면 서버에 보내는 글이 그대로다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class MySQLEventDialog extends SchedulerScriptDialog {
 
@@ -98,7 +101,8 @@ final class MySQLEventDialog extends SchedulerScriptDialog {
         }
         preserveCheck.setSelected(definition.isPreserve());
         commentField.setText(CommonUtils.notEmpty(definition.getComment()));
-        bodyText.setText(definition.getBody());
+        // A body created with CRLF line breaks: the document holds "\n" only, the body keeps its line breaks (buildStatements)
+        bodyText.setText(SqlFileContent.toEditorText(definition.getBody()));
         bodyText.setCaretPosition(0);
         bodyText.discardAllEdits();
         RTextScrollPane bodyScroll = new RTextScrollPane(bodyText, true);
@@ -258,7 +262,7 @@ final class MySQLEventDialog extends SchedulerScriptDialog {
         }
         definition.setPreserve(preserveCheck.isSelected());
         definition.setComment(commentField.getText());
-        definition.setBody(bodyText.getText());
+        definition.setBody(SqlFileContent.fromEditorText(bodyText.getText(), definition.getBody()));
         definition.setRecurring(recurringRadio.isSelected());
         definition.setIntervalValue(intervalField.getText());
         Object unit = unitCombo.getSelectedItem();
