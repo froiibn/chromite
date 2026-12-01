@@ -395,6 +395,9 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
  * - 2026-12-01 우측 표시 동안 왼쪽 쿼리 창의 상태 칸을 왼쪽 아래 상태 표시줄({@code leftStatusBar}, {@link #attachStatusLine})로: 전에는 메인 창
  *   상태 표시줄 오른쪽 끝, 곧 오른쪽 칸과 도구 창 아래에 있었다. 오른쪽 칸의 결과는 왼쪽 Results 카드와 같은 높이로 (앱 변경 #203, 같은 문서 같은 절)
+ * - 2026-12-02 오른쪽 칸을 담는 {@code rightArea}의 선호 크기를 0으로: 나눈 동안 도구 창을 다시 보이면 그 열이 좁아졌다(오른쪽 열 636 → 105).
+ *   문서 영역의 선호 폭에 오른쪽 칸의 선호 폭이 더해져, 도킹 라이브러리가 새 분할을 기억한 비율 전에 선호 크기로 배치할 때 문서 쪽이 자리를 가져갔다
+ *   (앱 변경 #200의 동작, #203 검토, 같은 문서 같은 절)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -495,7 +498,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      */
     private final JSplitPane documentsSplit = createSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     /**
-     * Holds {@link #rightPane}; hidden while there is none.
+     * Holds {@link #rightPane}; hidden while there is none. Its preferred size is none, as without the pane.
      */
     private final JPanel rightArea = new JPanel(new BorderLayout());
     /**
@@ -726,6 +729,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         documentsSplit.setLeftComponent(leftArea);
         rightArea.setOpaque(false);
         rightArea.setVisible(false);
+        // No preferred size of its own: the split's halves set the pane's width. Otherwise the document area's preferred
+        // size grows by the pane's (its tool bar and editor), and a tool window docked again while the area is split
+        // (shown again, back from floating) took the room from its column: the docking library lays a new split out by
+        // the preferred sizes before it applies the remembered proportion (app change #203 review)
+        rightArea.setPreferredSize(new Dimension(0, 0));
         documentsSplit.setRightComponent(rightArea);
         documentsSplit.setDividerSize(0);
         // The document area (documents, results card and right pane) is the fixed center of the docking layout
