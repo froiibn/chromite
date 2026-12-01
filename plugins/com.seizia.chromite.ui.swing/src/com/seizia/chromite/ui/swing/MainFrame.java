@@ -162,12 +162,12 @@ import java.util.function.Supplier;
  *     <li>도구 막대는 SSMS처럼 두 줄이다(2026-11-07 사용자 결정): 위는 Standard, 아래는 활성 쿼리 창에 적용하는 SQL Editor 도구 막대
  *     ({@link SqlEditorToolBar}: 연결 변경, DB 콤보, 실행, 중지, 계획, 커밋·롤백·커밋 방식, 편집 명령, Query History). 쿼리 창마다의 도구 막대는 없다.
  *     실행·중지·계획 단추는 Query 메뉴 동작의 막대마다의 사본이고({@link #createSqlEditorToolBar}), 그 켜짐은 {@link #updateQueryActions()}가
- *     메뉴와 같은 규칙으로 그 막대 창의 쿼리 창(메인 창은 선택한 탭)에서 정한다. 선택한 탭이 바뀌면 그 창의 DB 콤보를 끼우고, 쿼리 창이 아니면
- *     막대는 보인 채 모두 꺼진다.</li>
+ *     메뉴와 같은 규칙으로 그 막대 창의 쿼리 창(메인 창은 {@link #getMainWindowEditor}: 선택한 탭, 우측 표시 동안은 마지막으로 초점이 있던 쪽)에서
+ *     정한다. 그 쿼리 창이 바뀌면 그 창의 DB 콤보를 끼우고, 쿼리 창이 아니면 막대는 보인 채 모두 꺼진다.</li>
  *     <li>쿼리 창은 별도 창({@link QueryWindowFrame})으로 옮길 수 있다(앱 변경 #173). "활성 편집기" 규칙은 {@link #getActiveDocument} 한 곳이다:
  *     마지막으로 활성이 된 별도 창의 쿼리 창, 그 뒤에 메인 창이 활성이 되었으면 메인 창의 선택한 탭(오른쪽 칸이 있으면 아래 우측 표시). Query 메뉴 동작과 단축키, 메뉴의 켜짐, Find,
- *     Outline, Link with Editor, Chromite Agent, Query Library, New Query의 연결이 이 규칙을 따른다. 결과 카드, 상태 표시줄, 메인 도구 막대의
- *     DB 콤보와 켜짐은 늘 메인 창의 선택한 탭의 것이고({@link #getTabEditor}), 별도 창의 도구 막대는 그 창의 것이다(앱 변경 #175: 도구 막대 단추를
+ *     Outline, Link with Editor, Chromite Agent, Query Library, New Query의 연결이 이 규칙을 따른다. 결과 카드와 상태 표시줄은 늘 메인 창의
+ *     선택한 탭의 것이고({@link #getTabEditor}), 메인 도구 막대는 메인 창 안에서 일하는 쪽의 것(아래 우측 표시), 별도 창의 도구 막대는 그 창의 것이다(앱 변경 #175: 도구 막대 단추를
  *     누르면 그 창의 쿼리 창을 먼저 활성 편집기로 한다). 별도 창은 탭 목록({@link #getEditors})에 들어가 끝내기·모두 저장·
  *     다시 시작 후 복원(탭으로 돌아옴)·연결 변경 알림이 함께 다루고, 닫기는 탭 닫기와 같은 {@link #closeQueryWindow}다. 열린 창 목록인 비교의
  *     고르기({@link TextCompareCommand})와 Window 메뉴도 탭 뒤에 별도 창을 넣는다({@link #getSeparateEditors}, 앱 변경 #176). 별도 창의 탭 줄은
@@ -175,11 +175,13 @@ import java.util.function.Supplier;
  *     ({@link #queryTabDropped}, 앱 변경 #178).</li>
  *     <li>우측 표시(앱 변경 #200): 쿼리 창 하나를 문서 영역 오른쪽 칸에 둘 수 있다({@link #moveToRight}). 문서 영역은 처음부터 가로 분할
  *     ({@code documentsSplit}: 왼쪽 = 문서 탭과 Results 카드, 오른쪽 = 칸)이고, 칸이 없으면 오른쪽이 숨고 분할선이 없다. 칸은 별도 창의 내용
- *     ({@link QueryWindowPane}: 자기 도구 막대, 탭, 편집기, 결과, 상태 줄)이라 별도 창과 같은 그릇 목록({@link #getQueryPanes})에 들어가 끝내기·모두
- *     저장·복원(탭으로 돌아옴)·Window 메뉴·비교·Agent가 함께 다룬다. 칸은 하나라 다른 탭을 우측 표시하면 있던 것은 그 탭 자리로 돌아간다. 메인 창
+ *     ({@link QueryWindowPane}: 탭, 편집기, 결과, 상태 줄. 도구 막대는 없다, 앱 변경 #208)라 별도 창과 같은 그릇 목록({@link #getQueryPanes})에 들어가 끝내기·모두
+ *     저장·복원(탭으로 돌아옴)·Window 메뉴·비교·Agent가 함께 다룬다. 칸은 하나라 다른 탭을 우측 표시하면 있던 것은 그 탭 자리로 돌아간다. 나누는
+ *     동안 왼쪽 쿼리 창의 상태 칸은 메인 창 상태 표시줄 대신 왼쪽 아래 상태 표시줄({@code leftStatusBar})에 있어 칸마다 자기 줄이 그 아래에 있다
+ *     (앱 변경 #203, 메인 창 표시줄은 작업 공간 글만). 메인 창
  *     안의 활성 편집기는 키보드 초점이 있는 쪽이다({@code focusListener}, {@link #activateMainWindowPane}): 오른쪽 칸 안이면 칸의 쿼리 창, 왼쪽
- *     문서 영역 안이면 선택한 탭, 도구 창이면 그대로. 메인 창이 다시 활성이 되면 마지막으로 일한 쪽으로 돌아가고, 도구 막대 단추를 누르면 그 막대의
- *     쪽이 활성이 되며 초점이 다른 쪽에 있었으면 함께 옮긴다(단축키는 활성 쿼리 창 안에서만 걸리므로 초점과 활성 쪽이 갈라지지 않게).</li>
+ *     문서 영역 안이면 선택한 탭, 도구 창이면 그대로. 메인 창이 다시 활성이 되면 마지막으로 일한 쪽으로 돌아간다. 메인 창의 SQL Editor 도구 막대는
+ *     그 쪽의 쿼리 창을 보이고 그 창에 적용된다(앱 변경 #208, {@link #getMainWindowEditor}): 누르면 그 쪽이 활성 편집기가 되고 초점은 옮기지 않는다.</li>
  * </ul>
  * 창을 닫으면 dispose되고, {@link ChromiteSwingApplication}이 windowClosed 이벤트로 앱을 종료한다.
  * 창 아이콘은 Java 런타임(JBR) 기본 아이콘 대신 Chromite 아이콘을 쓴다({@link ChromiteIcons}).
@@ -391,6 +393,14 @@ import java.util.function.Supplier;
  *   ({@link #showQueryWindow}, {@link #showResultsCard}, {@link #executionStateChanged}, {@link #titleChanged}, {@link #moveToNewWindow},
  *   {@link #moveToMainWindow}, {@link #closeQueryWindow}, 새 탭이 열릴 때)를 칸 기준으로 고침 (앱 변경 #200,
  *   docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
+ * - 2026-12-01 우측 표시 동안 왼쪽 쿼리 창의 상태 칸을 왼쪽 아래 상태 표시줄({@code leftStatusBar}, {@link #attachStatusLine})로: 전에는 메인 창
+ *   상태 표시줄 오른쪽 끝, 곧 오른쪽 칸과 도구 창 아래에 있었다. 오른쪽 칸의 결과는 왼쪽 Results 카드와 같은 높이로 (앱 변경 #203, 같은 문서 같은 절)
+ * - 2026-12-02 오른쪽 칸을 담는 {@code rightArea}의 선호 크기를 0으로: 나눈 동안 도구 창을 다시 보이면 그 열이 좁아졌다(오른쪽 열 636 → 105).
+ *   문서 영역의 선호 폭에 오른쪽 칸의 선호 폭이 더해져, 도킹 라이브러리가 새 분할을 기억한 비율 전에 선호 크기로 배치할 때 문서 쪽이 자리를 가져갔다
+ *   (앱 변경 #200의 동작, #203 검토, 같은 문서 같은 절)
+ * - 2026-12-02 우측 표시의 오른쪽 칸에 도구 막대를 두지 않음: 메인 창의 SQL Editor 도구 막대가 초점이 있는 쪽(마지막으로 일한 쪽)의 쿼리 창을
+ *   보이고 그 창에 적용된다({@link #getMainWindowEditor}). 전에는 메인 도구 막대가 늘 왼쪽 선택한 탭의 것이고 누르면 왼쪽으로 초점을 옮겼다
+ *   (앱 변경 #208, 같은 문서 같은 절)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -491,9 +501,14 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      */
     private final JSplitPane documentsSplit = createSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     /**
-     * Holds {@link #rightPane}; hidden while there is none.
+     * Holds {@link #rightPane}; hidden while there is none. Its preferred size is none, as without the pane.
      */
     private final JPanel rightArea = new JPanel(new BorderLayout());
+    /**
+     * Status bar under the documents and their Results card, shown while the right pane is (app change #203): the left
+     * query window's status cells are there, as the right pane's are under it ({@link #attachStatusLine}).
+     */
+    private final StatusBar leftStatusBar = new StatusBar(""); //$NON-NLS-1$
     /**
      * The pane whose query window is the active editor ({@link #getActiveDocument}): a separate window's (activated last)
      * or the right pane; null for the main window's selected tab.
@@ -709,9 +724,19 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         // Show on Right (app change #200): a query window on the right of the documents and their Results card. Without
         // it the right side is hidden and there is no divider, as for a hidden Results card (ToolWindow.SplitHost)
         documentsSplit.setResizeWeight(0.5);
-        documentsSplit.setLeftComponent(documentSplit);
+        JPanel leftArea = new JPanel(new BorderLayout());
+        leftArea.setOpaque(false);
+        leftArea.add(documentSplit, BorderLayout.CENTER);
+        leftStatusBar.setVisible(false);
+        leftArea.add(leftStatusBar, BorderLayout.SOUTH);
+        documentsSplit.setLeftComponent(leftArea);
         rightArea.setOpaque(false);
         rightArea.setVisible(false);
+        // No preferred size of its own: the split's halves set the pane's width. Otherwise the document area's preferred
+        // size grows by the pane's (its editor and results), and a tool window docked again while the area is split
+        // (shown again, back from floating) took the room from its column: the docking library lays a new split out by
+        // the preferred sizes before it applies the remembered proportion (app change #203 review)
+        rightArea.setPreferredSize(new Dimension(0, 0));
         documentsSplit.setRightComponent(rightArea);
         documentsSplit.setDividerSize(0);
         // The document area (documents, results card and right pane) is the fixed center of the docking layout
@@ -1042,8 +1067,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         textCompareCommand = new TextCompareCommand(this, this, documentTabs, this::getSeparateEditors);
         queryActions = new SqlEditorToolBar.QueryActions(changeConnectionAction, executeQueryAction, cancelQueryAction, estimatedPlanAction,
             actualPlanAction, commitAction, rollbackAction, commitModeAction);
-        // A click on the main window's tool bar acts on its selected tab's query window
-        sqlEditorToolBar = createSqlEditorToolBar(() -> activateMainWindowPane(null, true));
+        // A click on the main window's tool bar acts on the query window of the part worked in last (app change #208): its
+        // window's activation may come after the click
+        sqlEditorToolBar = createSqlEditorToolBar(() -> setActiveQueryPane(mainWindowPane));
         editMenu = new EditMenu(this::getActiveTextArea);
         documentTabs.addChangeListener(e -> activeEditorChanged());
         // A tab that opens while a separate query window is active (New Query or Open File there, a statement opened from
@@ -1956,19 +1982,21 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         } finally {
             movingQueryWindow = false;
         }
-        QueryWindowPane pane = new QueryWindowPane(editor, createSqlEditorToolBar(() -> activateMainWindowPane(getQueryPane(editor), true)),
-            this, false);
+        // No tool bar of its own: the main window's serves the part worked in (app change #208)
+        QueryWindowPane pane = new QueryWindowPane(editor, null, this, false);
         rightPane = pane;
         rightArea.add(pane, BorderLayout.CENTER);
         rightArea.setVisible(true);
         documentsSplit.setDividerSize(UIManager.getInt("SplitPane.dividerSize")); //$NON-NLS-1$
         // Half of the document area each; both keep their share when the window is resized (resize weight)
         documentsSplit.setDividerLocation(Math.max(0, (documentsSplit.getWidth() - documentsSplit.getDividerSize()) / 2));
+        // The tabs' query window's status cells go under the left side
+        attachStatusLine();
         documentsSplit.validate();
         if (resultsHeight > 0) {
-            // Both end at the bottom of the document area, the pane's results above its status bar: lower by it, the
-            // grid starts at the same height as the Results card's
-            pane.setResultsHeight(Math.max(0, resultsHeight - pane.getStatusBarHeight()));
+            // Both sides end in a status bar of the same height and the Results card keeps its height (the documents
+            // above it give up the room of the left one): the same height, the grids start side by side
+            pane.setResultsHeight(resultsHeight);
         }
         textCompareCommand.update();
         activateMainWindowPane(pane, false);
@@ -1992,6 +2020,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         rightArea.remove(pane);
         rightArea.setVisible(false);
         documentsSplit.setDividerSize(0);
+        // The tabs' query window's status cells go back into the main window's status bar
+        attachStatusLine();
         documentsSplit.revalidate();
         documentsSplit.repaint();
         textCompareCommand.update();
@@ -2000,6 +2030,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         }
         if (activeQueryPane == pane) {
             setActiveQueryPane(null);
+        } else {
+            // The main window's tool bar showed the pane's query window while a separate window is active
+            activeDocumentChanged();
         }
         if (hadFocus) {
             // Not the next component of the focus cycle (a tool bar combo, a filter field): the tabs are the active part
@@ -2028,9 +2061,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * The part of the main window the user works in (app change #200): the right pane, or null for the documents on the
      * left. Its query window is the active editor, also once the main window is activated again.
      *
-     * @param moveFocus a tool bar was clicked: a keyboard focus in the other part moves to this part's query window, so
-     *                  that the focus and the active editor stay in the same part (a shortcut acts only inside the active
-     *                  query window, {@link #isShortcutFromOutside})
+     * @param moveFocus the part was chosen without the focus (a tab opened, a tab picked in the Window menu): a keyboard
+     *                  focus in the other part moves to this part's query window, so that the focus and the active editor
+     *                  stay in the same part (a shortcut acts only inside the active query window, {@link #isShortcutFromOutside})
      */
     private void activateMainWindowPane(@Nullable QueryWindowPane pane, boolean moveFocus) {
         mainWindowPane = pane;
@@ -2767,6 +2800,15 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
+     * The query window the main window's SQL Editor tool bar shows and acts on (app change #208): the right pane's while it
+     * is the part worked in last (the keyboard focus was there), else the selected tab's. A focus in a tool window keeps it.
+     */
+    @Nullable
+    private SqlEditorPanel getMainWindowEditor() {
+        return mainWindowPane != null ? mainWindowPane.getEditor() : getTabEditor();
+    }
+
+    /**
      * Text of the active document (query window or DDL tab, {@link #getActiveDocument}), for Edit &gt; Find / Replace.
      */
     @Nullable
@@ -2779,15 +2821,15 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * The main window's selected tab changed: its query window's results, status cells and picker go into the main window.
+     * The main window's selected tab changed: its query window's results and status cells go into the main window, and
+     * its picker into the main tool bar unless the right pane is the part worked in ({@link #activeDocumentChanged}).
      */
     private void activeEditorChanged() {
         SqlEditorPanel editor = getTabEditor();
         // No query window: the card lets go of the last window's tab row (the Results card is hidden)
         attachResults(editor != null ? editor.getResultsView().getComponent() : null);
         resultsSplit.update();
-        attachStatusLine(editor != null ? editor.getStatusLine() : null);
-        sqlEditorToolBar.setActiveEditor(editor);
+        attachStatusLine();
         // A window that shares the connection's main context shares its commit mode with the other windows. Reading it
         // opens the window's session, which a query window moving in or out must not do to the tab that becomes selected
         if (editor != null && (!movingQueryWindow || editor.getExecutionContext() != null)) {
@@ -2798,10 +2840,12 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     /**
      * The active document changed ({@link #getActiveDocument}): Outline, the Query actions, Link with Editor and Compare's
-     * first choices follow it.
+     * first choices follow it, and the main tool bar takes the query window of the main window's part worked in
+     * ({@link #getMainWindowEditor}).
      * Switching between windows reads nothing from the server.
      */
     private void activeDocumentChanged() {
+        sqlEditorToolBar.setActiveEditor(getMainWindowEditor());
         textCompareCommand.activeDocumentChanged(getActiveDocument());
         outlinePanel.setTextArea(getActiveTextArea());
         updateQueryActions();
@@ -2849,18 +2893,26 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Shows the active query window's status cells in the main window's status bar; other documents (DDL, tool
-     * documents) and the empty document area show the workspace text there.
+     * Shows the status cells of the selected tab's query window in the main window's status bar; other documents (DDL,
+     * tool documents) and the empty document area show the workspace text there. While the right pane is there the
+     * cells are in the status bar under the left side instead, so that each side has its own under it (app change #203),
+     * and the main window's bar keeps the workspace text; under a left side without a query window that bar is empty.
      */
-    private void attachStatusLine(@Nullable QueryStatusLine statusLine) {
+    private void attachStatusLine() {
         // The status bar is made after the document tabs, whose listener calls this
         if (statusBar == null) {
             return;
         }
+        SqlEditorPanel editor = getTabEditor();
+        QueryStatusLine statusLine = editor != null ? editor.getStatusLine() : null;
         if (statusLine != null) {
             updateLookAndFeel(statusLine);
         }
-        statusBar.setLine(statusLine);
+        boolean split = rightPane != null;
+        // The bar that lets go first: a line is in one bar at a time
+        (split ? statusBar : leftStatusBar).setLine(null);
+        (split ? leftStatusBar : statusBar).setLine(statusLine);
+        leftStatusBar.setVisible(split);
     }
 
     private void updateQueryActions() {
@@ -2868,9 +2920,12 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         // The Query menu (and its shortcuts in every window) follows the active editor; each SQL Editor tool bar shows its
         // own window's query window by the same rule, on its own copies of the actions
         updateQueryActions(queryActions, editor);
-        updateToolBarState(sqlEditorToolBar, getTabEditor());
+        updateToolBarState(sqlEditorToolBar, getMainWindowEditor());
         for (QueryWindowPane pane : getQueryPanes()) {
-            updateToolBarState(pane.getToolBar(), pane.getEditor());
+            SqlEditorToolBar toolBar = pane.getToolBar();
+            if (toolBar != null) {
+                updateToolBarState(toolBar, pane.getEditor());
+            }
         }
         statementRunActions.forEach(action -> action.setEnabled(editor != null && editor.canExecute()));
         statementEditActions.forEach(action -> action.setEnabled(editor != null));
@@ -3020,7 +3075,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     @Override
     public void executionStateChanged(@NotNull SqlEditorPanel editor) {
-        // Also a window whose tool bar shows it without being active (the main window's tab, the right pane, a separate window)
+        // Also a window whose tool bar shows it without being active (the main window's part, a separate window)
         if (editor == getActiveEditor() || editor == getTabEditor() || getQueryPane(editor) != null) {
             updateQueryActions();
         }
