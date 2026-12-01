@@ -115,6 +115,39 @@ SQL Server는 DEFAULT 제약 조건이 걸린 열을 `ALTER COLUMN`으로 바꾸
   "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창"). 문장은 `SchemaScriptGenerator`가 대상 개체의 DB 인스턴스 주 문맥을 그대로 써서 만든다(전과 같다).
   창은 열기만 하므로 실행은 사용자가 쿼리 창에서 한다. 쿼리 창의 실행 확인(DROP 확인 등)과 트랜잭션 규칙이 그대로 적용된다.
 
+### SQL Server: 지우기 뒤의 USE (2026-12-02)
+
+스크립트를 만드는 문맥(대상 연결의 주 문맥)의 기본 DB(A)가 대상 DB(B)와 다르면, SQL Server 관리자는 문장을 `USE [B]` … `USE [A]` 쌍으로 감싼다.
+끝의 `USE [A]`는 그 문맥에서 실행해도 제자리로 돌아오게 하는 문장이다. 만들기·고치기는 2026-11-29부터 명령 옵션 `DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`가
+있으면 이 문장을 빼지만, 프로시저·동의어·표 트리거의 **지우기**는 옵션을 보지 않았고 `SchemaScriptGenerator`도 옵션을 넘기지 않았다. 그래서 B의 프로시저와
+트리거를 바꾸는(지우고 다시 만드는) 스크립트가 이렇게 되었다.
+
+```
+USE chr_204_b / GO / … / DROP TRIGGER dbo.chr_204_tr / GO / USE chr_204_a / GO / USE chr_204_b / GO / DROP PROCEDURE dbo.chr_204_p / GO /
+USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / GO / CREATE PROCEDURE dbo.chr_204_p … / GO
+```
+
+원본 정의를 그대로 쓰는 만들기(`createFromDefinition`·`replaceDefinition`, DB 이름이 없음)가 A에서 돌았다. 실제로 실행하면 B의 트리거와 프로시저는 지워지고,
+`CREATE TRIGGER`는 A에서 "dbo.chr_204_t가 없음"(8197)으로 실패해 스크립트가 멈췄다. 창의 세션도 A에 남았다. 표가 A에도 있었다면 트리거와 프로시저가 A에 만들어졌다.
+
+- `SchemaScriptGenerator.render`가 관리자의 모든 동작(지우기, 새 테이블·열, 열 바꾸기)을 이 옵션으로 만든다. 글은 대상으로 옮겨 가는 문장으로 시작하고 창도 그곳에서
+  돌므로, 글 가운데에서 돌아가는 문장은 늘 틀리다.
+- `ext.mssql`: 프로시저·동의어 지우기(`SQLServerObjectManager.addDatabaseSwitchAction2`, 옵션을 받지 않는 같은 이름 메서드는 지움), 표 트리거 지우기
+  (`SQLServerTableTriggerManager`), 일반 드라이버의 SQL Server 트리거 지우기(`SQLServerGenericTriggerManager`)가 옵션을 따른다. 뷰 지우기는 이미 따랐다.
+- 옵션이 없는 길은 그대로 돌아간다: Object Explorer의 Delete와 그 미리 보기, 테이블 디자이너는 주 문맥에서 실행하므로 `USE [A]`가 남는다.
+- 같은 원인을 본 다른 길: SQL Server 이름 바꾸기(`sp_rename`, DB를 붙인 시스템 프로시저 이름)와 다른 지우기는 `USE`를 넣지 않는다. MySQL/MariaDB·Oracle의 지우기·이름 바꾸기는
+  DB/스키마를 옮기는 문장을 넣지 않는다(정규화한 이름). 같은 옵션을 보지 않는 만들기·고치기 길은 남아 있다: MySQL 이벤트(`MySQLEventManager.makeEventActions`),
+  MariaDB 시퀀스 고치기(`MySQLSequenceManager.addObjectModifyActions`), Oracle 형식(`OracleDataTypeManager.createOrReplaceProcedureQuery`). 이번 범위(지우기·이름 바꾸기) 밖이라 고치지 않았다.
+
+확인(2026-12-02, 시험 VM SQL Server 2022, 연결 기본 DB `chr_204_a`, 원본 `chr_204_src.dbo`, 대상 `chr_204_b.dbo`, 앱 사본과 프로세스 안 시험 에이전트):
+
+- 고치기 전: 위 글. 실행(F5, DROP 확인에서 실행)하면 B의 트리거·프로시저 둘이 지워지고 `CREATE TRIGGER`가 A에서 8197로 실패, 창의 세션과 상태 줄이 `chr_204_a`.
+- 고친 뒤: 글에 `USE chr_204_a`가 없다(`USE chr_204_b` 다음 DROP 셋, 그다음 CREATE 둘). 실행하면 오류 없이 끝나고 B의 정의가 원본의 것(`SELECT 2`, `SET NOCOUNT ON`),
+  A에는 아무것도 없고, 창의 세션과 상태 줄이 `chr_204_b`, 주 세션은 `chr_204_a` 그대로.
+- 관리자가 만드는 지우기 글(옵션 없음 / 옵션 있음): 프로시저·동의어·표 트리거 모두 고치기 전에는 둘 다 `USE chr_204_b; DROP …; USE chr_204_a;`, 고친 뒤 옵션 있음은
+  `USE chr_204_b; DROP …;`, 옵션 없음(Object Explorer Delete와 같은 길)은 그대로 `USE chr_204_a`로 끝난다. 뷰는 전후 같다(이미 옵션을 따름).
+- 일반 드라이버의 SQL Server 트리거(`SQLServerGenericTriggerManager`)는 화면에서 확인하지 않았다(코드와 빌드만).
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -182,3 +215,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-11-30 스크립트 창을 `openPlacedScript`로 엶: 주 세션을 함께 쓰는 창에서 글의 `USE`가 그 세션을 대상 DB로 옮기던 것을 그 창의 자기 세션에서 돌게 함
   (`chromite/shared-modify-own-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글"). 화면에서 비교를 돌려 확인하지 않았다(코드 읽기와 빌드).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-02 SQL Server 스크립트 가운데의 `USE <주 문맥의 DB>`를 없앰: 관리자의 동작을 `OPTION_SKIP_DEFAULTS_RESTORE`로 만들고, SQL Server 지우기 관리자가 그 옵션을 따름
+  (앱 변경 #204, `chromite/mssql-delete-restore-tooltips`, 위 "SQL Server: 지우기 뒤의 USE"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Schema Compare 스크립트(모든 드라이버의
+  관리자 동작에 옵션이 붙음), SQL Server 프로시저·동의어·트리거 지우기.
