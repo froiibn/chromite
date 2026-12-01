@@ -908,7 +908,8 @@ DB도)를 이름에 쓰거나 앞에서 옮기므로(Oracle `ALTER SESSION`, SQL
   기억한다(`SqlEditorPanel.setRunDefaults`, 바인딩이 이름을 주지 않을 때 쓰임). 그래서 명령의 첫 실행과 그 뒤의 F5가 같은 검사를 거친다. 창을 열 때 한 번만 막는 방법
   (실행하지 않고 열기 + 글)은 사용자가 고르지 않고 F5를 누르면 다른 스키마에서 돌아 고르지 않았다. 검사가 쓰는 판단·조회·글은 Query Library와 같다: 창이 주 세션을 함께
   쓰고 그 세션의 인스턴스가 데이터베이스(`DBSCatalog`, PostgreSQL 계열)이며 그 DB의 스키마가 지금 스키마가 아니고 시스템 스키마가 아닐 때만 멈춘다.
-- 기억은 창의 동안만이다(다시 시작해 복원한 창에는 없음). 창의 글을 다른 문장으로 바꿔도 검사는 남는다(그 창은 루틴의 창이다). 자기 세션 창은 루틴의 스키마로 열려
+- 기억은 창이 있는 동안이고, 2026-12-02부터 다시 시작 뒤 복원과 닫은 탭 다시 열기에도 남는다(복원 파일의 실행 기준, 앱 변경 #211,
+  [swing-query-window-recovery.md](swing-query-window-recovery.md) "실행 기준"; 전에는 복원한 창에 없었다). 창의 글을 다른 문장으로 바꿔도 검사는 남는다(그 창은 루틴의 창이다). 자기 세션 창은 루틴의 스키마로 열려
   검사에 걸리지 않는다(`A s chr_ckms_a.chr_ckms_s 6`, 전과 같음).
 - 드라이버별: PostgreSQL 계열만 해당한다(호출자의 `search_path`로 본문 이름을 푼다, 위 판단도 그 계열만 고름). SQL Server 프로시저는 본문의 스키마 없는 이름을 프로시저의
   스키마에서 먼저 찾고, 호출 글이 `USE <db>`·스키마를 쓴다. MySQL/MariaDB 루틴은 실행하는 동안 루틴의 DB가 기본 DB가 된다(시험: 공유 창 A에서 `CALL b.p` → `DATABASE()` B).
@@ -960,6 +961,8 @@ SSMS와 같은 `USE` 배치)이 같은 세션을 옮긴다.
 - 그 창은 그때부터 자기 세션 창이다: 결과 다시 읽기·내보내기·다음 실행(F5)이 같은 세션, 탭 번호는 그 세션, 상태 줄·DB 선택·커밋 방식은 그 세션, 창을 닫거나
   연결을 바꿀 때 그 세션의 열린 트랜잭션을 묻는다(`confirmEndSession`). 연결을 끊었다 다시 연결해도 자기 세션을 열고 보이던 DB/스키마를 준다(`ownChosen`,
   `keepDefaultsOfEndedSession`). 연결을 바꾸면 새 서버의 설정을 따른다. 다시 시작한 뒤에는 공유 창으로 복원된다(묶음은 저장하지 않음, 다음 머리말 실행이 다시 연다).
+  프로시저 실행 창은 2026-12-02부터 실행 기준(`runDefaults`)이 복원 파일에 남아 복원한 창의 첫 실행이 다시 루틴의 곳으로 자기 세션을 연다(앱 변경 #211).
+  전에는 실행 기준 없이 복원되어 SQL Server 호출 글의 `USE`가 함께 쓰는 세션을 옮겼다.
 - 실행마다 버리는 세션은 고르지 않았다: 결과 다시 읽기(필터·정렬·다음 쪽·내보내기)가 실행한 세션을 다시 써야 한다.
 - 떠나는 공유 세션의 열린 트랜잭션: 커밋·롤백하지 않는다. 그 세션에 그대로 남고 그 세션을 쓰는 다른 창(W1)이 계속 보인다(상태 줄의 "열린 트랜잭션", 연결 끊기 질문).
   옮겨 간 창의 상태 줄은 자기 세션의 상태다(트랜잭션 없음). 그 창을 닫을 때의 질문은 자기 세션의 트랜잭션만 본다. Query Library 창이 떠날 때 그 세션에 남는 쿼리 창이
@@ -1023,7 +1026,8 @@ CURRENT_SCHEMA=<기본>`이 돌지 않아 공유 세션이 개체의 곳에 남�
 
 **고친 것(PR 404와 같은 길, 사용자 결정 2026-11-29 "그 창만 자기 세션으로 고친다"):**
 - 글이 개체의 곳으로 옮겨 가는 창은 그 곳을 실행 기준으로 가진다(`SqlEditorPanel.setScriptPlace`, `MainFrame.runWhereScriptGoes` = `setRestoredDefaults` + `setScriptPlace`).
-  실행마다 `getRunContext`가 본다: 바인딩의 DB/스키마(Query Library)·`runDefaults`(프로시저 실행)가 없으면 이 곳을 쓴다. 서버 세션 하나가 모든 DB/스키마를 다루는
+  실행마다 `getRunContext`가 본다: 바인딩의 DB/스키마(Query Library)·`runDefaults`(프로시저 실행)가 없으면 이 곳을 쓴다. 이 곳은 다시 시작 뒤 복원과 닫은 탭
+  다시 열기에도 남는다(2026-12-02, 앱 변경 #211, 복원 파일의 `runPlace`; 전에는 복원한 창에 없어 글의 `USE`·`ALTER SESSION`이 함께 쓰는 세션을 옮겼다). 서버 세션 하나가 모든 DB/스키마를 다루는
   연결(SQL Server·MySQL/MariaDB·Oracle 등, 문맥의 인스턴스가 데이터베이스가 아님)에서 공유 창의 DB/스키마가 이 곳과 다르면 그 창만 자기 세션을 열어 그때부터 쓴다
   (`QueryWindowContext.openOwn`, PR 404와 같음). 같으면 공유 세션에서 그대로 돈다(글에 돌아오기 문장도 없음).
 - 쓰는 창: `openSourceScript`(수정, Go to Source, 오류로 가기, 새 뷰·프로시저·함수, "새 &lt;종류&gt;" 틀)와 새 `QueryWindows.openPlacedScript`(Schema Compare 스크립트).
@@ -1837,3 +1841,9 @@ Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테�
   `ExitTransactionCheck.confirmWindowLeave`, 새 글 `window_leave_txn_message`). 전에는 묻지 않아 트랜잭션이 어느 창에도 보이지 않게 남았다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 창 닫기·모든 탭 닫기·다른 탭 닫기·별도 창과 오른쪽 칸 닫기·연결 변경의 질문(PostgreSQL 계열 "모든 데이터베이스 표시"의 공유 창),
   자기 세션 창과 기본 DB 공유 창의 같은 질문(바뀌지 않아야 함).
+- 2026-12-02 `chromite/restore-run-place`(앱 변경 #211, 교차 확인 #206 "결함 1"): 창의 실행 기준(`SqlEditorPanel.RunPlace`: `runDefaults`, `scriptPlace`, `scriptLeavesPlace`)을 복원 파일에
+  저장하고 복원할 때 다시 정한다(`QueryWindowRecovery`, `SqlEditorPanel.getRunPlace`·`setRunPlace`). 전에는 다시 시작해 복원한 프로시저 실행·수정(고친 창)·미리 보기의 쿼리 창·CREATE 대상·
+  SQL 생성 ▸ DDL 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 자기 세션을 열지 않고 글의 `USE`·`ALTER SESSION SET CURRENT_SCHEMA`로 함께 쓰는 세션을 옮겼다.
+  "프로시저 실행 창의 스키마"·"주 세션을 함께 쓰는 창의 자기 세션"·"개체의 곳으로 옮겨 가는 글"의 복원 문장을 고침. 확인 기록은
+  [swing-query-window-recovery.md](swing-query-window-recovery.md) "확인 기록 (2026-12-02, 실행 기준)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 다시 시작 복원과
+  닫은 탭 다시 열기로 돌아온 위 창들의 실행 세션(주 세션을 함께 쓰는 연결), PostgreSQL 프로시저 실행 창의 복원 뒤 스키마 검사(전에는 복원 뒤에 없었음).

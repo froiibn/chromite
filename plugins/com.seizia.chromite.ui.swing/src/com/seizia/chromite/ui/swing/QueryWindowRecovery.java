@@ -60,7 +60,11 @@ import java.util.concurrent.Executors;
  *     어떤 문장도 다시 실행하지 않는다. 묻는 동안과 그 전에는 주기 저장을 시작하지 않아 지난 세션의 파일을 덮어쓰지 않는다.</li>
  *     <li>Discard(또는 대화상자 닫기)는 파일을 {@code query-windows.discarded.json}으로 옮겨 한 번 더 남긴다(잘못 누른 경우 손으로 되살릴 수 있게).</li>
  *     <li>넣지 않는 창: Query Library 쿼리 창(확장, 라이브러리에 저장된다), 고치지 않은 Modify 창(개체 정의가 그 사이 바뀌었을 수 있어 옛 정의를
- *     실행할 위험). 고친 Modify 창은 사용자의 글을 잃지 않도록 평범한 쿼리 창으로 복원한다.</li>
+ *     실행할 위험). 고친 Modify 창은 사용자의 글을 잃지 않도록 평범한 쿼리 창으로 복원한다(실행 기준은 남는다, 아래).</li>
+ *     <li>창의 실행 기준({@link SqlEditorPanel.RunPlace}: 프로시저 실행 창의 루틴 DB/스키마, 수정·CREATE 대상·SQL 생성 ▸ DDL 창처럼 글이 옮겨 가는 곳,
+ *     미리 보기·보안·복원 스크립트 창처럼 글이 여러 곳으로 옮겨 가는지)을
+ *     {@link Window#runPlace}로 저장하고 복원할 때 다시 정한다({@link SqlEditorPanel#setRunPlace}). 기본 DB/스키마만으로는 주 문맥을 함께 쓰는 창이
+ *     그곳에서 돌지 않는다(적용하지 않음): 저장하지 않으면 복원한 창의 글이 함께 쓰는 세션을 옮긴다. 칸이 없는 옛 파일은 실행 기준 없음으로 읽는다(여러 곳으로 옮겨 감은 거짓).</li>
  *     <li>연결은 프로젝트 이름과 연결 ID로 찾는다(이름이 바뀌어도 찾는다). 없어진 연결이면 연결 없이 연다.</li>
  * </ul>
  *
@@ -70,6 +74,9 @@ import java.util.concurrent.Executors;
  *   이미 멈춘 쓰기 실행기에 저장을 넣어 {@code RejectedExecutionException}이 났다. 이제 그때는 복원도 버리기도 하지 않고 파일을 그대로 둔다
  * - 2026-11-12 탭 고정({@link Window#pinned}, 없는 옛 파일은 고정 안 함)을 저장·복원하고, 창 하나의 기록({@link #capture})과 복원({@link #restore(Window)})을
  *   문서 탭 메뉴의 닫은 탭 다시 열기({@link DocumentTabMenu})가 함께 씀(앱 변경 #42) (docs/chromite/swing-query-window-recovery.md "탭 고정과 닫은 탭")
+ * - 2026-12-02 창의 실행 기준({@link Window#runPlace}, 없는 옛 파일은 없음)을 저장·복원. 전에는 복원한 프로시저 실행·수정·CREATE 대상·SQL 생성 ▸ DDL·
+ *   미리 보기 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 글의 {@code USE}·{@code ALTER SESSION}으로 그 세션을 옮겼다(앱 변경 #211,
+ *   docs/chromite/swing-query-window-recovery.md "실행 기준")
  */
 final class QueryWindowRecovery {
 
@@ -119,6 +126,7 @@ final class QueryWindowRecovery {
      * @param text       the text when it is not in the file (modified, or never saved); null otherwise
      * @param caret      caret offset
      * @param pinned     the document tab is pinned ({@link DocumentTabMenu#isPinned}); false in files written before
+     * @param runPlace   where the window's runs go ({@link SqlEditorPanel#getRunPlace}); null without one and in files written before
      */
     record Window(
         @NotNull String name,
@@ -130,7 +138,8 @@ final class QueryWindowRecovery {
         boolean modified,
         @Nullable String text,
         int caret,
-        boolean pinned
+        boolean pinned,
+        @Nullable SqlEditorPanel.RunPlace runPlace
     ) {
     }
 
@@ -281,7 +290,8 @@ final class QueryWindowRecovery {
             modified,
             modified || file == null ? editor.getContent().text() : null,
             editor.getTextArea().getCaretPosition(),
-            DocumentTabMenu.isPinned(editor));
+            DocumentTabMenu.isPinned(editor),
+            editor.getRunPlace());
     }
 
     /**
@@ -338,6 +348,10 @@ final class QueryWindowRecovery {
         editor.getTextArea().setCaretPosition(Math.clamp(window.caret(), 0, editor.getTextArea().getDocument().getLength()));
         if (window.catalog() != null || window.schema() != null) {
             editor.setRestoredDefaults(new SqlEditorPanel.DefaultObjectNames(window.catalog(), window.schema()));
+        }
+        if (window.runPlace() != null) {
+            // Before anything runs: a window that shares a main context runs there in a session of its own, as before the restart
+            editor.setRunPlace(window.runPlace());
         }
         if (window.pinned()) {
             host.pinQueryWindow(editor);
