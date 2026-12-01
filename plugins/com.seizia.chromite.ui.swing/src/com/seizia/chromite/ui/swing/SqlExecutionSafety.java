@@ -17,7 +17,6 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
-import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import org.eclipse.osgi.util.NLS;
@@ -67,7 +66,7 @@ import java.util.Set;
  *     <li>읽기 전용 연결: SWT {@code SQLEditor.processQueries}처럼 데이터나 개체를 바꾸는 문장이 하나라도 있으면 실행 전체를 거절한다
  *     ({@link #checkReadOnly}). 연결의 읽기 전용은 JDBC {@code setReadOnly}로만 전해지는데 SQL Server 드라이버는 그것을 무시하고
  *     Oracle 드라이버는 막지 않아 서버가 쓰기와 DDL을 실행했다. 판단은 위험한 문과 같은 두 파서이고, 둘 다 분류하지 못하는 문장
- *     (프로시저 호출, 블록, GRANT 등)은 SWT처럼 서버로 보낸다. 글은 실행 제한과 같은 문구에 설정 이름(읽기 전용 연결)을 넣는다.</li>
+ *     (프로시저 호출, 블록, GRANT 등)은 SWT처럼 서버로 보낸다. 거절 글은 따로 둔다({@code editor_sql_read_only_refused}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -78,6 +77,7 @@ import java.util.Set;
  *   (docs/chromite/swing-query-commands.md "@include")
  * - 2026-12-02 {@link #checkReadOnly}: 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 보내기 전에 거절(SWT에 있던 검사, 앱 변경 213,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-02 거절 글을 {@code editor_sql_read_only_refused}로 따로 둠(사용자 결정, 전에는 실행 제한 글을 빌려 씀)
  */
 final class SqlExecutionSafety {
 
@@ -151,7 +151,7 @@ final class SqlExecutionSafety {
         syntaxManager.init(dataSource.getSQLDialect(), container.getPreferenceStore());
         for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
             if (isWriting(dataSource, syntaxManager, statement.query())) {
-                return NLS.bind(EditorMessages.editor_sql_execution_restricted, container.getName(), ConnectionMessages.settings_read_only);
+                return EditorMessages.editor_sql_read_only_refused;
             }
         }
         return null;

@@ -143,8 +143,10 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 - **고친 것.** 준비 Job이 문장을 나눈 뒤 `SqlExecutionSafety.checkReadOnly`가 읽기 전용 연결이면 문장마다(`GO` 배치는 다시 문장으로) SWT와 같은 판단에
   TRUNCATE와 위험한 문 확인의 DROP 판단을 더해 본다: `SQLQuery.isMutatingStatement()`(INSERT, UPDATE, DELETE, MERGE, CREATE, ALTER, DROP, `SELECT … INTO`,
   쓰는 WITH), `isTruncate()`, `isDrop`, LSM 파서가 객체 작업으로 읽는 문장(`recognizeAll`: JSQLParser가 읽지 못하는 `ALTER PROCEDURE`, `CREATE PACKAGE`,
-  `RENAME` 등). 하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 실행 제한과 같은 글에 설정 이름을 넣은 것이다:
-  `연결 "MS" 또는 그 연결 유형의 설정(읽기 전용 연결)으로 쿼리 실행이 제한되어 있습니다.` 위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
+  `RENAME` 등). 하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
+  사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
+  objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
+  위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음).** 두 파서가 쓰기로 읽지 못하는 문장(프로시저 호출 `EXEC`·`CALL`, PL/SQL·T-SQL 블록, `GRANT`·`REVOKE`,
@@ -248,3 +250,4 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-11-17 접두어 SELECT의 다시 읽기는 방언의 하위 질의 형태로 감쌈(앱 변경 #139 작업 6b), 위 "문장 접두어"의 규칙 문구를 맞춤
 - 2026-12-02 읽기 전용 연결의 변경 문 거절(앱 변경 213, `chromite/readonly-connection-exec`): SWT에 있던 실행 전 검사를 쿼리 창·`@include`·Query Library 예약 실행에 옮김
   (`SqlExecutionSafety.checkReadOnly`). 전에는 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다. 분류하지 못하는 문장과 데이터 가져오기는 "남은 것".
+- 2026-12-02 읽기 전용 연결의 거절 글을 따로 둠(`editor_sql_read_only_refused`, 사용자 결정): 실행 제한 글을 빌려 쓰던 것을 바꿈. 쿼리 창·`@include`·예약 실행이 같은 글
