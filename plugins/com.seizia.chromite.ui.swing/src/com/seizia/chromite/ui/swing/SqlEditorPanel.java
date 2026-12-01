@@ -418,6 +418,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   {@link #scriptLeavesPlace})이 다시 시작 뒤 복원과 닫은 탭 다시 열기에 남는다({@link QueryWindowRecovery}). 전에는 저장하지 않아, 복원한 프로시저 실행·수정·
  *   CREATE 대상·SQL 생성 ▸ DDL·미리 보기 창이 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 자기 세션을 열지 않고 글의 {@code USE}·
  *   {@code ALTER SESSION}으로 함께 쓰는 세션을 옮겼다(앱 변경 #211, docs/chromite/swing-query-window-recovery.md "실행 기준")
+ * - 2026-12-02 읽기 전용 연결은 데이터나 개체를 바꾸는 문장이 있는 실행을 보내기 전에 거절({@code SqlExecutionSafety.checkReadOnly}, {@code @include} 파일 포함).
+ *   전에는 드라이버의 {@code setReadOnly}에만 맡겨 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다
+ *   (앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2214,6 +2217,13 @@ final class SqlEditorPanel extends JPanel {
                 return;
             }
             run.elements = List.copyOf(elements);
+            // A read-only connection refuses writing statements here: some drivers take setReadOnly only as a hint
+            // (SQL Server, Oracle). Like the question below, it needs the statements split with the connection's dialect
+            String readOnlyRefusal = SqlExecutionSafety.checkReadOnly(dataSource, elements);
+            if (readOnlyRefusal != null) {
+                stopPreparation(run, errorStatus(readOnlyRefusal));
+                return;
+            }
             // Asked here, not in execute(): the statements are known only after splitting with the connection's dialect
             if (!SqlExecutionSafety.confirmDangerousStatements(this, dataSource, run.text, elements, null)) {
                 stopPreparation(run, Status.CANCEL_STATUS);
@@ -2975,6 +2985,14 @@ final class SqlEditorPanel extends JPanel {
         public boolean confirmIncludedScript(@NotNull SQLIncludedScript script) {
             // Its statements report errors at lines of the file (describeError), and are checked like the run's own ones
             run.includedScripts.put(script.getScriptContext(), script);
+            String readOnlyRefusal = SqlExecutionSafety.checkReadOnly(context.getDataSource(), script.getScriptElements());
+            if (readOnlyRefusal != null) {
+                // The script stops as if canceled (the engine's only stop here), so the refusal is reported as an error
+                run.hasErrors = true;
+                String message = NLS.bind(QueryCommandMessages.query_include_location, script.getFile().getFileName(), readOnlyRefusal);
+                post(run, () -> resultsView.appendError(message));
+                return false;
+            }
             return SqlExecutionSafety.confirmDangerousStatements(SqlEditorPanel.this, context.getDataSource(), script.getText(),
                 script.getScriptElements(), String.valueOf(script.getFile().getFileName()));
         }

@@ -440,6 +440,8 @@ Parameters 열 폭(2026-11-12, 앱 변경 #81): 표가 목록 폭을 두 열에 
     쿼리의 기본 DB/스키마 설정이 쿼리 창의 것을 바꾸므로 분리했다.
   - 대상 연결이 끊겨 있으면 **저장된 자격 증명이 있을 때만** 연결한다(`isCredentialsSaved`). 백그라운드에서 비밀번호 대화상자를 띄우지 않기 위해서다. 없으면 `SKIPPED`("password is not saved").
   - 확인이 필요한 문장(운영 연결 유형의 변경 문장, `confirmQueryExecution`)은 묻지 않고 실행하지 않는다(오류로 기록). 결과 집합이 너무 많을 때도 묻지 않고 멈춘다.
+  - 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있는 쿼리는 아무 문장도 보내지 않고 오류로 기록한다(쿼리 창과 같은 `SqlExecutionSafety.checkReadOnly`,
+    2026-12-02, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 변경 문 거절").
   - 첫 결과 집합의 행 수와 열 이름 + 앞 20행(글자)만 받는다. 행 수는 연결의 최대 행 수 설정까지다.
 - 조건이 맞으면(`ALERT`) 알림 토스트(`DBPPlatformUI.showNotification`, 오류 모양, 누르면 History…)를 띄우고, 트리 노드에 빨간 점 배지를 단다
   (`queryLibrary.alert.<id>`, History…를 열면 지움). 실행 오류는 경고 토스트로 알린다. 메일 등 외부 발송은 없다.
@@ -721,3 +723,4 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query Library 창의 실행(Run, Run on…, F5)과 그 질문.
 - 2026-12-02 `chromite/mssql-delete-restore-tooltips`(앱 변경 #204): 머리말 Database·Schema 칸의 도구 설명을 실제 동작에 맞춤("실행 전에 전환할…, 비워 두면 연결의 설정" →
   "쿼리를 실행할…, 비워 두면 쿼리 창의 것"), 칸을 끄는 이유 문구에서 "전환할"을 뺌. "머리말 DB/스키마 목록". 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 `chromite/readonly-connection-exec`(앱 변경 213): 예약 실행도 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있으면 실행하지 않고 오류로 기록("예약 실행" ▸ 스케줄러). 회귀 테스트는 실행하지 않았다.

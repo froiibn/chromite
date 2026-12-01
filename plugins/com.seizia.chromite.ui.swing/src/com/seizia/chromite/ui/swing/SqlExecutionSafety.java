@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
+import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import org.eclipse.osgi.util.NLS;
@@ -44,7 +45,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한"과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
+ * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한", 읽기 전용 연결의 변경 문 거절과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
  *
  * 설계:
  * <ul>
@@ -63,6 +64,10 @@ import java.util.Set;
  *     두 값 모두 묻지 않고 실행했으며, 그 밖의 값(비어 있음, {@code prompt})은 물었다. 새 키를 만들지 않은 것은 모델에 이미 있는 상수와
  *     확인 등록({@code model.sql}의 {@code com.seizia.chromite.confirmations})을 그대로 쓰기 위해서다. 기본값은 묻기이고
  *     Options 대화상자(General ▸ Query editor)에서 켜고 끈다.</li>
+ *     <li>읽기 전용 연결: SWT {@code SQLEditor.processQueries}처럼 데이터나 개체를 바꾸는 문장이 하나라도 있으면 실행 전체를 거절한다
+ *     ({@link #checkReadOnly}). 연결의 읽기 전용은 JDBC {@code setReadOnly}로만 전해지는데 SQL Server 드라이버는 그것을 무시하고
+ *     Oracle 드라이버는 막지 않아 서버가 쓰기와 DDL을 실행했다. 판단은 위험한 문과 같은 두 파서이고, 둘 다 분류하지 못하는 문장
+ *     (프로시저 호출, 블록, GRANT 등)은 SWT처럼 서버로 보낸다. 글은 실행 제한과 같은 문구에 설정 이름(읽기 전용 연결)을 넣는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -71,6 +76,8 @@ import java.util.Set;
  *   (docs/chromite/swing-sql-exec-safety.md "DROP 판단의 근본 원인")
  * - 2026-11-08 {@code @include}로 읽은 파일의 문장도 끼우기 전에 검사하고, 목록에 파일 이름을 붙임(줄 번호는 그 파일의 줄)
  *   (docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-02 {@link #checkReadOnly}: 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 보내기 전에 거절(SWT에 있던 검사, 앱 변경 213,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  */
 final class SqlExecutionSafety {
 
@@ -127,6 +134,41 @@ final class SqlExecutionSafety {
                 container.getName(), DBPDataSourcePermission.PERMISSION_EXECUTE_SCRIPTS.getLabel())),
             EditorMessages.editor_sql_execution_restricted_title, JOptionPane.ERROR_MESSAGE);
         return false;
+    }
+
+    /**
+     * Job thread, after the text was split into the elements to execute. On a read-only connection, the message that
+     * refuses the whole run when one of its statements changes data or database objects ({@link #isWriting}), before
+     * any statement is sent; otherwise null.
+     */
+    @Nullable
+    static String checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull List<SQLScriptElement> elements) {
+        DBPDataSourceContainer container = dataSource.getContainer();
+        if (!container.isConnectionReadOnly()) {
+            return null;
+        }
+        SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
+        syntaxManager.init(dataSource.getSQLDialect(), container.getPreferenceStore());
+        for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
+            if (isWriting(dataSource, syntaxManager, statement.query())) {
+                return NLS.bind(EditorMessages.editor_sql_execution_restricted, container.getName(), ConnectionMessages.settings_read_only);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A statement that changes data or database objects, as the SWT editor refused it on a read-only connection
+     * ({@code SQLEditor.processQueries}): {@link SQLQuery#isMutatingStatement()} (INSERT, UPDATE, DELETE, MERGE, CREATE,
+     * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
+     * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
+     * and TRUNCATE and DROP as {@link #confirmDangerousStatements} finds them. Statements neither parser classifies
+     * (procedure calls, blocks, GRANT, statements of other kinds) go to the server, which then decides by the driver's
+     * read-only setting.
+     */
+    private static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
+        return query.isMutatingStatement() || query.isTruncate() || isDrop(dataSource, syntaxManager, query)
+            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, query).isEmpty();
     }
 
     /**
