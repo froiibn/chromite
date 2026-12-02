@@ -33,6 +33,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -40,6 +41,7 @@ import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.Pair;
 
 import java.io.InputStream;
 import java.io.Reader;
@@ -54,6 +56,21 @@ import java.util.regex.Pattern;
 /**
  * Manageable base statement.
  * Stores information about execution in query manager and operated progress monitor.
+ *
+ * Design: OUT parameters are found through the driver's {@link ParameterMetaData}, registered, and read back after the
+ * execution under the same index. JDBC says that metadata describes the {@code ?} markers in order, but for a call
+ * MariaDB Connector/J 3.5 (and mssql-jdbc 13.4) describes every declared parameter of the procedure in declaration order
+ * ({@code { CALL p(5, ?) }}: two parameters, the 2nd one OUT). Registering marker 2, which does not exist, left marker 1
+ * unset, and the call failed (MariaDB: 07004 "Parameter at position 1 is not set"; SQL Server: index 2 out of range).
+ * So when the metadata's count differs from
+ * the statement's marker count and equals the call's argument count, metadata parameter n is taken to describe the
+ * n-th argument, and is registered and read under that argument's marker when the argument is a single {@code ?}
+ * ({@link #parameterMarkers}). This is not keyed on a driver id: it holds for any driver whose metadata has that shape.
+ * With equal counts, or an argument list that cannot be matched, the metadata index is the marker index as before.
+ *
+ * Change history:
+ * - 2026-12-03 OUT markers follow the argument positions when the driver's metadata describes the declared parameters
+ *   (MariaDB, SQL Server; app change 236, docs/chromite/callable-out-parameters.md)
  */
 public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<CallableStatement> implements JDBCCallableStatement {
 
@@ -62,6 +79,12 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
 
     private DBSProcedure procedure;
     private final JDBCResultSetCallable procResults;
+    /**
+     * The 1-based {@code ?} marker of each parameter the driver's ParameterMetaData describes (0: that argument is not
+     * a single marker), or null when the metadata describes the markers themselves.
+     */
+    @Nullable
+    private int[] parameterMarkers;
 
     public JDBCCallableStatementImpl(
         @NotNull JDBCSession connection,
@@ -84,6 +107,7 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
         try {
             ParameterMetaData paramsMeta = getOriginal().getParameterMetaData();
             if (paramsMeta != null) {
+                parameterMarkers = mapParametersToMarkers(connection.getDataSource().getSQLDialect(), query, paramsMeta.getParameterCount());
                 int paramsCount = bindProcedureFromJDBC(paramsMeta);
                 if (procedure != null && paramsCount == 0 && hasOutputParameters()) {
                     try {
@@ -126,10 +150,11 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
         if (metaOutputParameters != null && jdbcOutputParameters != null && metaOutputParameters.size() == jdbcOutputParameters.size()) {
             for (int index = 0, localIndex = 0; index < metaOutputParameters.size(); index++) {
                 final DBSProcedureParameter param = metaOutputParameters.get(index);
-                if (isParameterCursor(dataSource, paramsMeta, jdbcOutputParameters.get(index))) {
+                final int marker = markerOf(jdbcOutputParameters.get(index));
+                if (marker == 0 || isParameterCursor(dataSource, paramsMeta, jdbcOutputParameters.get(index))) {
                     continue;
                 }
-                procResults.addColumn(param.getName(), param.getParameterType(), localIndex++, jdbcOutputParameters.get(index));
+                procResults.addColumn(param.getName(), param.getParameterType(), localIndex++, marker);
             }
         } else if (metaOutputParameters != null) {
             for (int index = 0; index < metaOutputParameters.size(); index++) {
@@ -141,15 +166,16 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
             try {
                 int localIndex = 0;
                 for (int index : jdbcOutputParameters) {
-                    if (isParameterCursor(dataSource, paramsMeta, index)) {
+                    final int marker = markerOf(index);
+                    if (marker == 0 || isParameterCursor(dataSource, paramsMeta, index)) {
                         continue;
                     }
                     final DBSDataType dataType = dataSource.getLocalDataType(paramsMeta.getParameterTypeName(index));
                     if (dataType == null) {
                         final DBPDataKind dataKind = JDBCUtils.resolveDataKind(dataSource, paramsMeta.getParameterTypeName(index), paramsMeta.getParameterType(index));
-                        procResults.addColumn(String.valueOf(index), dataKind, localIndex++, index);
+                        procResults.addColumn(String.valueOf(marker), dataKind, localIndex++, marker);
                     } else {
-                        procResults.addColumn(String.valueOf(index), dataType, localIndex++, index);
+                        procResults.addColumn(String.valueOf(marker), dataType, localIndex++, marker);
                     }
                 }
             } catch (Throwable e) {
@@ -222,7 +248,12 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
                 for (int index = 0; index < parameterCount; index++) {
                     int parameterMode = paramsMeta.getParameterMode(index + 1);
                     if (parameterMode == ParameterMetaData.parameterModeOut || parameterMode == ParameterMetaData.parameterModeInOut) {
-                        registerOutParameter(index + 1, paramsMeta.getParameterType(index + 1));
+                        // An OUT argument that is not a marker (a literal or a variable) has nothing to register,
+                        // but it still counts: the metadata did describe the outputs, so no guess from procedure meta
+                        int marker = markerOf(index + 1);
+                        if (marker > 0) {
+                            registerOutParameter(marker, paramsMeta.getParameterType(index + 1));
+                        }
                         outParameters++;
                     }
                 }
@@ -232,6 +263,127 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
         } catch (SQLException e) {
             throw new DBException("Error binding callable statement parameters from metadata: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * The {@code ?} marker the parameter of the driver's ParameterMetaData with this 1-based index stands for, 0 if none.
+     */
+    private int markerOf(int metaIndex) {
+        if (parameterMarkers == null) {
+            return metaIndex;
+        }
+        return metaIndex <= parameterMarkers.length ? parameterMarkers[metaIndex - 1] : 0;
+    }
+
+    /**
+     * When the driver's ParameterMetaData describes the routine's declared parameters (one per argument of the call)
+     * instead of the {@code ?} markers, maps each of them to the marker of its argument (0 when the argument is not a
+     * single marker). Returns null when the metadata describes the markers (same count) or the call's argument list
+     * cannot be matched with it; the metadata index is then the marker index.
+     */
+    @Nullable
+    static int[] mapParametersToMarkers(@NotNull SQLDialect dialect, @Nullable String query, int metaCount) {
+        if (CommonUtils.isEmpty(query)) {
+            return null;
+        }
+        List<String[][]> quotes = new ArrayList<>();
+        quotes.add(dialect.getStringQuoteStrings());
+        quotes.add(dialect.getIdentifierQuoteStrings());
+        Pair<String, String> mlComment = dialect.getMultiLineComments();
+        String[] slComments = dialect.getSingleLineComments();
+        char escape = dialect.getStringEscapeCharacter();
+
+        int markers = 0;
+        int depth = 0;
+        // argument list of the call: the first parenthesis at the top level
+        boolean inArgs = false;
+        boolean argsDone = false;
+        List<Integer> argMarkers = new ArrayList<>();
+        StringBuilder arg = new StringBuilder();
+        int argMarker = 0;
+        int length = query.length();
+        int pos = 0;
+        scan:
+        while (pos < length) {
+            if (mlComment != null && query.startsWith(mlComment.getFirst(), pos)) {
+                int end = query.indexOf(mlComment.getSecond(), pos + mlComment.getFirst().length());
+                pos = end < 0 ? length : end + mlComment.getSecond().length();
+                continue;
+            }
+            if (slComments != null) {
+                for (String sl : slComments) {
+                    if (!CommonUtils.isEmpty(sl) && query.startsWith(sl, pos)) {
+                        int end = query.indexOf('\n', pos);
+                        pos = end < 0 ? length : end + 1;
+                        continue scan;
+                    }
+                }
+            }
+            for (String[][] pairs : quotes) {
+                if (pairs == null) {
+                    continue;
+                }
+                for (String[] pair : pairs) {
+                    if (pair.length < 2 || CommonUtils.isEmpty(pair[0]) || !query.startsWith(pair[0], pos)) {
+                        continue;
+                    }
+                    // a quoted string or name: its text is part of the argument, never a marker
+                    int end = pos + pair[0].length();
+                    while (end < length && !query.startsWith(pair[1], end)) {
+                        end += escape != 0 && query.charAt(end) == escape ? 2 : 1;
+                    }
+                    end = Math.min(length, end + pair[1].length());
+                    if (inArgs) {
+                        arg.append(query, pos, end);
+                    }
+                    pos = end;
+                    continue scan;
+                }
+            }
+            char c = query.charAt(pos++);
+            if (c == '?') {
+                markers++;
+                if (inArgs && depth == 1) {
+                    argMarker = markers;
+                }
+            } else if (c == '(') {
+                depth++;
+                if (depth == 1 && !argsDone && !inArgs) {
+                    inArgs = true;
+                    continue;
+                }
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0 && inArgs) {
+                    if (!arg.toString().isBlank() || !argMarkers.isEmpty()) {
+                        argMarkers.add(isSingleMarker(arg) ? argMarker : 0);
+                    }
+                    inArgs = false;
+                    argsDone = true;
+                    continue;
+                }
+            } else if (c == ',' && inArgs && depth == 1) {
+                argMarkers.add(isSingleMarker(arg) ? argMarker : 0);
+                arg.setLength(0);
+                argMarker = 0;
+                continue;
+            }
+            if (inArgs) {
+                arg.append(c);
+            }
+        }
+        if (markers == metaCount || !argsDone || argMarkers.size() != metaCount) {
+            return null;
+        }
+        int[] result = new int[metaCount];
+        for (int i = 0; i < metaCount; i++) {
+            result[i] = argMarkers.get(i);
+        }
+        return result;
+    }
+
+    private static boolean isSingleMarker(@NotNull CharSequence arg) {
+        return arg.toString().strip().equals("?");
     }
 
     private boolean hasOutputParameters() throws DBException {
