@@ -40,6 +40,14 @@ import java.util.Map;
 
 /**
  * Procedure result set
+ * <p>
+ * 설계: 호출 문의 OUT·INOUT 매개변수를 한 행짜리 결과로 보인다. 값은 행에 담지 않고 getter마다 문장(CallableStatement)에서 읽으므로,
+ * NULL 여부({@link #wasNull()})도 마지막으로 읽은 매개변수를 아는 문장에 묻는다. 값 처리기는 기본형 getter(getLong 등) 뒤에
+ * wasNull로 NULL을 가린다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-03 Chromite: wasNull이 늘 false라 NULL인 정수(INTEGER·SMALLINT·TINYINT 등) OUT 값이 0으로 보이던 것을 문장의 wasNull로 고침
+ *   (앱 변경 #237, docs/chromite/model-fixes.md "호출 문 OUT 매개변수의 NULL")
  */
 public class JDBCResultSetCallable extends LocalResultSet<JDBCCallableStatement> implements JDBCResultSet {
 
@@ -91,7 +99,8 @@ public class JDBCResultSetCallable extends LocalResultSet<JDBCCallableStatement>
 
     @Override
     public boolean wasNull() throws SQLException {
-        return false;
+        // Every getter reads the OUT parameter from the statement, so the statement knows whether that value was NULL
+        return statement.wasNull();
     }
 
     @Override

@@ -5,6 +5,7 @@
 작은 수의 표시(#53)는 [swing-result-viewer.md](swing-result-viewer.md) "아주 작은 수의 표시"에 있다.
 2026-11-08의 작은 모델·안전·라이선스 수정 여섯 가지는 아래 "작은 모델·안전·라이선스 수정 (2026-11-08)", 그 뒤의 후속 과제 열 가지는 "후속 수정 3 (2026-11-08)",
 속성 편집에서 드러난 DDL 결함 두 가지(후속 2026-11-07 저녁 #35)는 "모델 DDL 수정 (2026-11-08)"에 있다.
+호출 문의 NULL OUT 값이 0으로 보이던 것(앱 변경 #237)은 "호출 문 OUT 매개변수의 NULL (2026-12-03)"에 있다.
 항목마다 증상, 근본 원인(파일:줄, 고치기 전 기준), 같은 원인의 다른 경우, 고친 방법을 적는다. 모두 DBeaver에서 온 코드라 SWT(DBeaver)에도 같은 결함이 있다.
 
 ## SQL Server 매개변수 종류 (#47)
@@ -348,6 +349,62 @@ PostgreSQL 17(DB `chr_model_ddl_fixes`)에 이 작업이 만든 개체만 썼고
 - 새 테이블의 Partition by(테이블 디자이너·새 테이블 만들기)는 코드로만 확인했다(`editable`은 그대로, CREATE는 `PostgreServerExtensionBase.getTableModifiers`).
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Oracle 시퀀스 만들기·DDL 보기·속성 편집, PostgreSQL 테이블·파티션 속성 편집과 DDL.
 
+## 호출 문 OUT 매개변수의 NULL (2026-12-03, 앱 변경 #237)
+
+앱 변경 #236에서 찾은 것(`chromite/null-out-param`). 고치기 전 기준 `origin/command` 880842994b.
+
+- 증상: 쿼리 창에서 OUT 자리가 `?`인 호출 문(SQL 생성 ▸ CALL의 MySQL·MariaDB 글 `{ CALL db.p(?, …) };`, 직접 쓴 SQL Server `{call db.dbo.p(?, …)}`)을
+  F5나 Ctrl+Enter로 실행하면, NULL인 정수 OUT·INOUT 값이 결과 표에 `0`으로 보였다. 같은 프로시저의 DECIMAL·VARCHAR·DATE OUT은 NULL로 보였고 Oracle은 모두 NULL이었다.
+- 근본 원인: 호출 문의 OUT 값은 `JDBCCallableStatementImpl`이 만든 한 행짜리 결과 `JDBCResultSetCallable`로 보인다. 이 결과의 getter는 값을 행에 담지 않고
+  문장(`CallableStatement`)에서 그때 읽는데, `wasNull()`만 늘 `false`를 돌려줬다(고치기 전 `JDBCResultSetCallable.java:92-95`). 값 처리기
+  `JDBCNumberValueHandler.fetchColumnValue`는 `Types.INTEGER`를 `getLong`(SMALLINT는 `getInt`, TINYINT는 `getShort`, 한 비트 BIT은 `getByte`)으로 읽고
+  `wasNull()`로 NULL을 가린다(`:108-131`, `:202`). 기본형 getter는 NULL을 0으로 돌려주므로 0이 남았다. DECIMAL·VARCHAR·DATE와 BIGINT는 `getObject` 등
+  객체를 돌려주는 getter라 NULL이 그대로 왔다. Oracle 드라이버는 INTEGER 매개변수를 NUMERIC으로 알려 `getObject` 길로 가서 드러나지 않았다.
+- 같은 원인의 다른 경우: `wasNull()`로 NULL을 가리는 처리기 모두. `JDBCBooleanValueHandler`(`getBoolean`), MySQL의 DOUBLE(`MySQLNumberValueHandler`가
+  `isReadDecimalsAsDouble`라 `getDouble`), `MySQLDateTimeValueHandler`의 YEAR(`getInt`), `ClickhouseBoolValueHandler`, `AltibaseBitSetValueHandler`,
+  `JDBCContentValueHandler`(NULL인 내용을 "드라이버가 null을 잘못 줌"으로 보고 다시 읽음). 아래 확인 표의 SMALLINT·TINYINT·BOOLEAN·DOUBLE·bit가 이 경우다.
+  OUT 값을 같은 방법으로 읽는 다른 결과는 없다(`extends LocalResultSet`·`implements JDBCResultSet` 검색: JDBC 결과는 이것과 `JDBCResultSetImpl`뿐이고, 후자는
+  드라이버 결과의 `wasNull`을 부름. `StatResultSet`은 JDBC 결과가 아니라 처리기가 `getAttributeValue`로 읽음).
+- 고친 것: `JDBCResultSetCallable.wasNull()`이 문장의 `wasNull()`을 돌려준다. getter가 모두 문장에서 읽으므로 마지막으로 읽은 매개변수의 NULL 여부가 맞다.
+  JDBC는 `CallableStatement.wasNull`을 getter 뒤에만 부르라고 하고, 이 메서드를 부르는 처리기는 모두 getter 뒤에 부른다(`.wasNull()` 검색).
+  드라이버·방언 분기는 없다. `model.jdbc` 한 파일만 바꿨다.
+- 이 결과를 쓰는 곳: `JDBCCallableStatementImpl.getResultSet`이 드라이버 결과가 없을 때 돌려주고, `JDBCConnectionImpl.prepareStatement`는 실행 문(`EXEC` 종류)에
+  `?`가 있을 때만 호출 문을 만든다. 그래서 쿼리 창 실행(`SQLQueryExecuteJob`), SQL 스크립트 작업(`SQLScriptProcessor`), 쿼리 결과 내보내기·다시 읽기
+  (`SQLQueryDataContainer`)의 `?` 호출 문이다. 실행 프로시저 대화상자의 글(MySQL `SET @…`/`CALL`/`SELECT @…`, SQL Server `DECLARE`/`EXEC`/`SELECT`, Oracle·Altibase 블록)과
+  SQL Server·PostgreSQL의 SQL 생성 ▸ CALL 글은 `?`가 없어 보통 결과로 읽히므로 이 결함과 관계없었다(아래 표).
+
+### 확인 (2026-12-03)
+
+"전" = `origin/command` 880842994b 빌드, "후" = 이 브랜치 빌드. 둘 다 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 한국어 150 %, 자동 커밋.
+시험 VM MariaDB 11.8(3306)·MySQL 8.4(3307)·SQL Server 2022(1433)·Oracle 26ai(1521)·PostgreSQL 17(5432)에 같은 꼴의 프로시저 셋을 만들었다:
+`chr_237_pnull`(OUT 정수, 소수(DECIMAL(10,2)/NUMBER/numeric), 문자열, 날짜, INOUT 정수를 모두 NULL로), `chr_237_pval`(42, 12.34, `abc`, 2026-12-03, INOUT은 입력+7),
+`chr_237_pzero`(0, 0, 빈 문자열(Oracle은 공백 하나), 2000-01-01, 0). 값은 결과 표의 열 순서(o_int, o_dec, o_vc, o_dt, io_int)다. 한 줄짜리 호출 문은 F5와 Ctrl+Enter의 결과가 전후 모두 같았다. SQL Server 생성 글은
+Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내므로 F5로만 비교했다.
+증거는 `D:\Tools\_scratch\null-out-param\s\before|after\`(글 `*.sql`, 로그 `*.txt.log`, 캡처 `shots\`).
+
+| DB, 실행한 글 | 경우 | 전 | 후 |
+|---|---|---|---|
+| MySQL 8.4·MariaDB 11.8, SQL 생성 ▸ CALL `{ CALL chr_237.p(?, ?, ?, ?, ?) };` | pnull | `0, NULL, NULL, NULL, 0` | `NULL, NULL, NULL, NULL, NULL` |
+| 〃 | pval | `42, 12.34, abc, 2026-12-03, 7` | 같음 |
+| 〃 | pzero | `0, 0, (빈 문자열), 2000-01-01, 0` | 같음 |
+| SQL Server, 직접 쓴 `{call chr_237.dbo.p(?, ?, ?, ?, ?)}` | pnull | `0, NULL, NULL, NULL, 0` | `NULL, NULL, NULL, NULL, NULL` |
+| 〃 | pval / pzero | `42, 12.34, abc, 2026-12-03, 7` / `0, 0, (빈 문자열), 2000-01-01, 0` | 같음 |
+| SQL Server, SQL 생성 ▸ CALL(`DECLARE`/`EXEC`/`SELECT @…`, `?` 없음) | pnull / pval / pzero | NULL 다섯 / 값 / 0 | 같음 |
+| Oracle, SQL 생성 ▸ CALL `CALL CHR_237.P(?, ?, ?, ?, ?);` | pnull / pval / pzero | NULL 다섯 / 값(날짜는 `2026-12-03 00:00:00.000`) / 0 | 같음 |
+| PostgreSQL, SQL 생성 ▸ CALL `CALL public.p(NULL, NULL, NULL, NULL, :io_int);`(`:io_int`를 NULL로) | pnull / pval | NULL 다섯 / 값 | 같음 |
+| MySQL·MariaDB, `{ CALL chr_237.pnull2(?, …) };`(SMALLINT, TINYINT, BOOLEAN, BIGINT, DOUBLE 모두 NULL) | pnull2 | `0, 0, 0, NULL, 0` | NULL 다섯 |
+| SQL Server, `{call chr_237.dbo.pnull2(?, …)}`(smallint, tinyint, bit, bigint, float 모두 NULL) | pnull2 | `0, 0, 0, NULL, NULL` | NULL 다섯 |
+| MySQL·MariaDB·SQL Server, 위 형식의 값(5, 0, 참/1, 9000000000, 0.5) | pval2 | `5, 0, 1, 9,000,000,000, 0.5` | 같음 |
+| MySQL·MariaDB·SQL Server, 실행 프로시저 대화상자의 글(`ProcedureCallScript`) | pnull | NULL 다섯 | 같음 |
+
+- 후 빌드에서 MySQL 연결을 새로 고친 뒤와 다시 연결한 뒤, SQL Server를 다시 연결한 뒤에도 pnull이 NULL 다섯이었다.
+- MariaDB: OUT 자리가 모두 `?`인 이 프로시저들은 전에도 실행되었다. IN 자리를 값으로 바꾼 `p(6, ?)` 꼴은 #429(앱 변경 #236, 아직 합치지 않음) 전까지
+  07004로 실패하므로 그 꼴은 이 확인에 넣지 않았다.
+- PostgreSQL은 생성된 글에 `?`가 없어 이 결과를 쓰지 않는다. 직접 쓴 `CALL public.p(?, ?, ?, ?, ?)`는 전후 모두 드라이버 오류 22023이다(범위 밖, 바꾸지 않음).
+- 확인하지 않은 것: 결과 내보내기·SQL 스크립트 작업에서의 호출 문(같은 결과 객체, 코드로 판단), MariaDB 외 MySQL 계열(TiDB 등)과 그 밖의 드라이버.
+- 시험 DB·사용자(`chr_237`)는 끝에 지웠다(다섯 DB 카탈로그 조회 0건).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창·SQL 스크립트 작업·쿼리 결과 내보내기에서 `?` OUT 자리가 있는 호출 문의 결과 표(모든 JDBC 드라이버).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -384,3 +441,5 @@ PostgreSQL 17(DB `chr_model_ddl_fixes`)에 이 작업이 만든 개체만 썼고
 - 2026-11-08 "모델 DDL 수정"(`chromite/model-ddl-fixes`, 후속 저녁 #35): Oracle ALTER SEQUENCE는 바꾼 절만, PostgreSQL Partition by·파티션 식은 저장된 객체에서 읽기 전용.
 - 2026-11-22 Oracle View DDL의 ORA-38802(#30) 고침(앱 변경 #162, `chromite/oracle-getddl-23ai`): 23ai 이상에서 메타데이터 세션의 기본 옵티마이저 버전 11.2.0.4,
   사실 표, 설정이 얻는 시간, 고르지 않은 방법, 앱 확인. 회귀 테스트는 실행하지 않았다.
+- 2026-12-03 "호출 문 OUT 매개변수의 NULL"(앱 변경 #237, `chromite/null-out-param`): `JDBCResultSetCallable.wasNull`이 문장의 `wasNull`을 돌려줌.
+  NULL인 정수·BOOLEAN 등 OUT 값이 0으로 보이던 것. 회귀 테스트는 실행하지 않았다.
