@@ -27,6 +27,7 @@ import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
@@ -44,6 +45,7 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorDescriptor;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
@@ -89,7 +91,8 @@ import java.util.function.Supplier;
  *     <li>삭제·이름 바꾸기는 SWT {@code NavigatorObjectsDeleter}·{@code NavigatorHandlerObjectRename}처럼 모델의 객체 관리자
  *     ({@link DBEObjectMaker#deleteObject}, {@link DBEObjectRenamer#renameObject})로 명령을 만들고 명령 묶음
  *     ({@link DBECommandContext#saveChanges})으로 실행한다. SWT처럼 객체마다 연결의 기본 실행 문맥
- *     ({@code DBUtils.getDefaultContext(object, false)})으로 원자적 명령 묶음({@code SimpleCommandContext(context, true)}과 같은
+ *     ({@code DBUtils.getDefaultContext(object, false)}, 자기 세션을 가진 DB의 삭제는 부모의 것: {@link #getDropContextObject})으로
+ *     원자적 명령 묶음({@code SimpleCommandContext(context, true)}과 같은
  *     {@link AbstractCommandContext})을 만든다. 원자적 묶음은 저장이 끝난 뒤에야 모델과 탐색기를 바꾸므로(이름, 캐시, 노드 제거),
  *     미리 보기에서 취소하면 아무것도 바뀌지 않는다. 저장 뒤 모델이 객체 이벤트를 보내 탐색기 노드가 빠지거나 이름이 바뀐다.</li>
  *     <li>실행 전에는 언제나 스크립트를 보여 준다({@link ScriptPreviewDialog#confirmChange}: 실행, 쿼리 창으로 열기, 취소; 취소가 기본).
@@ -150,6 +153,11 @@ import java.util.function.Supplier;
  *   {@code openMovingScript}로 엶: 주 세션을 함께 쓰는 창은 자기 세션에서 돈다. 전에는 가운데 문장이 실패하거나 취소되면 공유 세션이 개체의 곳에
  *   남았다. Generate SQL ▸ CALL(SQL Server, 여러 DB의 프로시저)도 같다({@link ObjectScripts.GeneratedScript#leavesPlace}) (앱 변경 #202,
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-02 데이터베이스·스키마 삭제의 "쿼리 창에서 열기" 창이 지우는 그 곳이 아니라 그것이 든 곳(스키마의 DB, DB면 연결의 기본값)에서 돎
+ *   ({@link #getWindowPlace}): 전에는 창의 세션이 지울 DB에서 열려 SQL Server는 3702("currently in use"), PostgreSQL은 "cannot drop the
+ *   currently open database"로 실패했다. 자기 세션을 가진 PostgreSQL DB의 삭제 실행도 기본 DB의 문맥에서 함({@link #getDropContextObject}):
+ *   전에는 삭제 동작이 닫은 그 DB의 세션에서 돌아 "연결이 닫혔습니다"로 실패했다 (앱 변경 #216,
+ *   docs/chromite/swing-sql-editor-session-ui.md "지우는 DB·스키마의 미리 보기 창")
  */
 final class ExplorerObjectCommands {
 
@@ -235,8 +243,15 @@ final class ExplorerObjectCommands {
      *
      * @param ddlCommits  the database commits DDL statements at once
      * @param leavesPlace an object is elsewhere than the session the script was made with ({@link #isElsewhere})
+     * @param place       where the "Open in query window" window runs ({@link #getWindowPlace}), null for the connection's default
      */
-    private record PreparedChange(@NotNull List<Change> changes, @NotNull String script, boolean ddlCommits, boolean leavesPlace) {
+    private record PreparedChange(
+        @NotNull List<Change> changes,
+        @NotNull String script,
+        boolean ddlCommits,
+        boolean leavesPlace,
+        @Nullable DBSObject place
+    ) {
     }
 
     @FunctionalInterface
@@ -687,7 +702,7 @@ final class ExplorerObjectCommands {
                         options.put(option.optionKey, Boolean.TRUE);
                     }
                 }
-                DBECommandContext context = createCommandContext(object);
+                DBECommandContext context = createCommandContext(getDropContextObject(object));
                 changes.add(new Change(object, context, options));
                 maker.deleteObject(context, object, options);
             }
@@ -829,8 +844,7 @@ final class ExplorerObjectCommands {
         if (result != ScriptPreviewDialog.Result.EXECUTE || !ExitTransactionCheck.confirmObjectChange(window, container)) {
             discard(prepared.changes());
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-                // Where the (first) changed object is: Execute runs the commands there too (the object's context)
-                DBSObject location = prepared.changes().isEmpty() ? null : prepared.changes().getFirst().object();
+                DBSObject location = prepared.place();
                 if (prepared.leavesPlace()) {
                     // The script switches to the objects' place and back: in a shared session a failed or canceled statement
                     // between them would leave that session there
@@ -897,11 +911,52 @@ final class ExplorerObjectCommands {
                 }
                 ddlCommits |= isDdlCommitting(monitor, executionContext);
             }
-            return new PreparedChange(changes, script.toString(), ddlCommits, leavesPlace);
+            // Before a canceled preview discards the commands, which tell a drop
+            DBSObject place = changes.isEmpty() ? null : getWindowPlace(changes.getFirst());
+            return new PreparedChange(changes, script.toString(), ddlCommits, leavesPlace, place);
         } catch (DBException | RuntimeException e) {
             discard(changes);
             throw e;
         }
+    }
+
+    /**
+     * Where the "Open in query window" window of a change runs: the (first) changed object's database/schema, where the
+     * window's own session opens ({@code QueryWindows.openScript}). A database or schema the change drops is no such place:
+     * a session in it cannot drop it (SQL Server 3702 "currently in use", PostgreSQL "cannot drop the currently open
+     * database"), and where the drop is allowed (MySQL, Oracle) the session stays in nothing or in a dropped schema. That
+     * window runs where the dropped object is (the database of a schema, or the connection's default database), as SSMS
+     * scripts a database drop in master and the preview's Execute runs it in the connection's main session. In-memory
+     * model data only.
+     *
+     * @return the object whose place the window gets, null for the connection's default
+     */
+    @Nullable
+    private static DBSObject getWindowPlace(@NotNull Change change) {
+        DBSObject object = change.object();
+        if (object instanceof DBSCatalog || object instanceof DBSSchema) {
+            for (DBECommand<?> command : change.context().getFinalCommands()) {
+                if (command instanceof DBECommandDeleteObject<?> && command.getObject() == object) {
+                    return object.getParentObject();
+                }
+            }
+        }
+        return object;
+    }
+
+    /**
+     * The object whose default execution context drops this one ({@link #createCommandContext}): the object itself, except
+     * a database with sessions of its own ({@link DBSInstance}, PostgreSQL) that is not the connection's default database.
+     * Its object's context is one of its own sessions, which its delete action closes before the {@code DROP DATABASE}
+     * ({@code PostgreDatabaseManager}): the statement then failed (the connection was closed). It is dropped from the
+     * context its connection creates a database in (its parent's, as {@code NewObjectCommands}).
+     */
+    @NotNull
+    private static DBSObject getDropContextObject(@NotNull DBSObject object) {
+        DBPDataSource dataSource = object.getDataSource();
+        DBSObject parent = object.getParentObject();
+        return object instanceof DBSInstance && dataSource != null && object != dataSource.getDefaultInstance() && parent != null
+            ? parent : object;
     }
 
     /**
