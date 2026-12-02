@@ -27,6 +27,16 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 import java.util.List;
 
+/**
+ * The VACUUM tool of a table or a database.
+ *
+ * 설계: VACUUM은 트랜잭션 블록 안에서 실행할 수 없다. DBeaver는 이 도구만 {@code isRunInAutoCommit}으로 실행 문맥을 잠시 자동 커밋으로 바꿨는데,
+ * 그 문맥이 주 세션이라 그 세션의 열린 트랜잭션을 커밋했다. 이제 모든 SQL 도구가 자기 격리된 자동 커밋 문맥에서 실행되므로
+ * ({@code SQLToolExecuteHandler}) 이 도구만의 설정이 없다.
+ *
+ * 변경 이력:
+ * - 2026-12-02 Chromite: {@code isRunInAutoCommit} 재정의 삭제(앱 변경 235, docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 실행 문맥")
+ */
 public class PostgreToolBaseVacuum extends PostgreToolWithStatus<DBSObject, PostgreToolBaseVacuumSettings> {
     @Override
     public PostgreToolBaseVacuumSettings createToolSettings() {
@@ -50,10 +60,5 @@ public class PostgreToolBaseVacuum extends PostgreToolWithStatus<DBSObject, Post
             sql += " " + postObject.getFullyQualifiedName(DBPEvaluationContext.DDL);
         }
         queries.add(new SQLDatabasePersistAction(sql));
-    }
-
-    @Override
-    public boolean isRunInAutoCommit() {
-        return true;
     }
 }

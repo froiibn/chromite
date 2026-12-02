@@ -467,37 +467,37 @@
 
         <!-- SQL tools -->
         <task id="altibaseToolTableTruncate" name="%tasks.table.truncate.node.name" description="%tasks.table.truncate.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolTableTruncate">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolTableTruncate" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseTable"/>
         </task>
         <task id="altibaseToolMViewRefresh" name="%tasks.mview.refresh.node.name" description="%tasks.mview.refresh.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolMViewRefresh">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolMViewRefresh" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseMaterializedView"/>
         </task>
         <task id="altibaseToolViewCompile" name="%tasks.view.compile.node.name" description="%tasks.view.compile.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolViewCompile">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolViewCompile" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseView"/>
         </task>
         <task id="altibaseToolProcedureCompile" name="%tasks.procedure.compile.node.name" description="%tasks.procedure.compile.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolProcedureCompile">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolProcedureCompile" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseProcedureStandAlone"/>
         </task>
         <task id="altibaseToolPackageCompile" name="%tasks.package.compile.node.name" description="%tasks.package.compile.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolPackageCompile">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolPackageCompile" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibasePackage"/>
         </task>
         <task id="altibaseToolReplicationStart" name="%tasks.replication.start.node.name" description="%tasks.replication.start.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolReplicationStart">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolReplicationStart" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseReplication"/>
         </task>
         <task id="altibaseToolReplicationStop" name="%tasks.replication.stop.node.name" description="%tasks.replication.stop.node.description" 
-        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolReplicationStop">
+        type="altibaseTool" handler="com.seizia.chromite.ext.altibase.tasks.AltibaseToolReplicationStop" requiresMutability="true">
             <datasource id="altibase"/>
             <objectType name="com.seizia.chromite.ext.altibase.model.AltibaseReplication"/>
         </task>

@@ -525,7 +525,7 @@
         <category id="db2Tool" parent="db2" name="Tools" description="DB2 database tools" icon="icons/db2_icon.svg"/>
 
         <!-- SQL tools -->
-        <task id="db2ToolTableTruncate" name="%tasks.truncate.node.name" description="%tasks.truncate.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2ToolTableTruncate">
+        <task id="db2ToolTableTruncate" name="%tasks.truncate.node.name" description="%tasks.truncate.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2ToolTableTruncate" requiresMutability="true">
             <datasource id="db2"/>
             <objectType name="com.seizia.chromite.ext.db2.model.DB2TableBase"/>
         </task>
@@ -533,11 +533,11 @@
             <datasource id="db2"/>
             <objectType name="com.seizia.chromite.ext.db2.model.DB2TableBase"/>
         </task>
-        <task id="db2ToolTableReorgIndex" name="%tasks.reorgindex.node.name" description="%tasks.reorgindex.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2ReorgIndexTool">
+        <task id="db2ToolTableReorgIndex" name="%tasks.reorgindex.node.name" description="%tasks.reorgindex.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2ReorgIndexTool" requiresMutability="true">
             <datasource id="db2"/>
             <objectType name="com.seizia.chromite.ext.db2.model.DB2TableBase"/>
         </task>
-        <task id="db2ToolTableRunstats" name="%tasks.runstats.node.name" description="%tasks.runstats.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2RunstatsTool">
+        <task id="db2ToolTableRunstats" name="%tasks.runstats.node.name" description="%tasks.runstats.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="db2Tool" handler="com.seizia.chromite.ext.db2.tasks.DB2RunstatsTool" requiresMutability="true">
             <datasource id="db2"/>
             <objectType name="com.seizia.chromite.ext.db2.model.DB2TableBase"/>
         </task>
