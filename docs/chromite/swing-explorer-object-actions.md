@@ -506,6 +506,7 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
   `SELECT * FROM [dbo].[f](:_a)`다(구분은 `isCallStatementTarget`, 실행 프로시저 대화상자 `ProcedureCallScript`와 같음).
 - 다른 방언(코드와 앱에서 확인, 바꾸지 않음): PostgreSQL·Oracle은 루틴마다 `CALL …;` 한 문장이라 둘을 함께 실행해도 된다. MySQL/MariaDB는 루틴마다
   `{ CALL … }`이고 사이에 구분자가 없어 둘이 한 문장으로 보내져 드라이버 오류(`Invalid escape sequence`)다. 원인이 다르고 다른 번들이라 보고만 했다.
+  이 변경 밖에서 2026-12-03(#228)에 고쳤다(아래 "SQL 생성 ▸ CALL의 MySQL·MariaDB 글").
 
 ### 확인
 
@@ -631,6 +632,62 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
 - 수동 커밋 창에서 `DROP DATABASE`는 PostgreSQL이 트랜잭션 블록 안이라 거절한다(25001). 그래서 #216의 창 경우는 자동 커밋 연결로 확인했다.
 - 회귀 테스트는 실행하지 않았다.
 
+## SQL 생성 ▸ CALL의 MySQL·MariaDB 글 (2026-12-03, 앱 변경 #228)
+
+### 보고와 재현
+
+앱 변경 #215에서 MariaDB/MySQL 루틴 둘 이상의 "SQL 생성 ▸ CALL" 글이 실행되지 않는다고 보고만 했다. `origin/command` 11b17c1e7c 빌드(사설 작업 공간·설정·데이터 폴더,
+앱 안 시험 에이전트, 한국어 150 %, 자동 커밋, 시험 VM MariaDB 11.8(3306)·MySQL 8.4(3307), 시험 DB `chr_228_a`·`chr_228_b`)에서 F5로 다시 봤다.
+루틴은 `chr_228_a`의 `p0()`, `p1(IN a INT, OUT b INT)`, `p2(INOUT c VARCHAR(20))`, `f0()`, `f1(a INT)`와 `chr_228_b`의 `p3()`다.
+
+| 고른 것 | 글 | F5 (MariaDB / MySQL) |
+|---|---|---|
+| 프로시저 하나(`p0`) | `{ CALL chr_228_a.chr_228_p0() }` | 성공 / 성공 |
+| 두 DB의 프로시저 둘(`a.p0`, `b.p3`) | 위 꼴 두 줄, 사이에 빈 줄만 | 1064 `near 'CALL chr_228_b.chr_228_p3()'` / 같은 1064 |
+| 프로시저 + 함수(`p0`, `f0`) | `SELECT chr_228_a.chr_228_f0();` 다음 `{ CALL … p0() }` | 성공 / 성공(함수가 먼저 나오고 그 줄에 `;`가 있어서) |
+| 프로시저 셋(`a.p0`, `a.p1`, `b.p3`), `:a`는 값으로 바꿈 | `{ CALL … }` 세 줄 | 한 문장으로 `Invalid escape sequence` / 재지 않음(두 DB 둘과 같은 원인) |
+| `f1`·`p1`·`p2`(IN·OUT·INOUT), `:a`는 값으로 바꿈 | `SELECT …f1(5);` 다음 `{ CALL …p1(6, ?) }`, `{ CALL …p2(?) }` | 함수만 성공, 나머지 둘이 한 문장으로 `Invalid escape sequence` / `No value specified for parameter 2` |
+
+Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄이 문장을 나눔). 실패는 스크립트 실행(F5)에서다: 쿼리 창의 분리기(`split`)가 위 두 DB 글을
+문장 하나로 돌려준다.
+
+### 근본 원인
+
+`AbstractSQLDialect.generateStoredProcedureCall`은 괄호(JDBC escape)를 쓰는 호출을 `{ CALL … }`으로 끝내고 문장 구분자를 붙이지 않는다. 괄호가 아닌 호출(함수의
+`SELECT f(…)`)에만 `;`를 붙인다. 괄호는 `MySQLDialect.useBracketsForExec`가 프로시저에만 켠다(이 메서드를 켜는 방언은 MySQL 계열뿐이다). 생성기(`SQLGenerator.run`)는
+고른 루틴마다 이 메서드를 불러 글을 잇기만 하므로, 프로시저 뒤에 다른 루틴이 오면 다음 `;`까지 한 문장이 된다. 하나만 고르면 글 끝이 문장 끝이라 드러나지 않았다.
+
+### 고친 것
+
+`MySQLDialect.generateStoredProcedureCall`이 바탕 메서드의 글 뒤, 프로시저의 `{ CALL … }` 닫는 괄호 바로 뒤에 `;`를 둔다(함수 줄과 같은 꼴). `model` 번들은 바꾸지 않았다.
+
+- 루틴마다 글이 `;`로 끝나므로 F5가 루틴마다 한 문장씩 보낸다. 서버로 가는 문장은 전과 같다(쿼리 창이 구분자를 떼고 보냄, Query Manager의 `{ CALL chr_228_a.chr_228_p0() }`).
+- 하나만 고른 글은 끝에 `;` 한 글자만 늘었다(`{ CALL chr_228_a.chr_228_p0() };`). 실행되는 문장과 결과는 전과 같다.
+- 함수 줄, `:a` 자리 표시, OUT·INOUT의 `?`는 바꾸지 않았다.
+- SQL 생성 ▸ CALL은 탐색기에서 글을 바로 새 쿼리 창에 연다(`ExplorerObjectCommands.generateSql`). 실행 프로시저 대화상자의 "쿼리 창에서 열기"는 다른 생성기(`ProcedureCallScript`)라
+  이 변경과 관계없다.
+
+### 확인
+
+2026-12-03, "전" = `origin/command` 11b17c1e7c 빌드, "후" = 이 브랜치 빌드, 같은 시험 개체. 매개 변수 바인딩 창은 취소하고 글에서 `:a`를 값으로 바꿔 실행했다.
+증거는 `D:\Tools\_scratch\mysql-generate-call-many\s\before|after\`(글 `*.sql`, 로그 `*.txt.log`, 캡처 `shots\`).
+
+| 고른 것 | 전 (MariaDB / MySQL) | 후 (MariaDB / MySQL) |
+|---|---|---|
+| 프로시저 하나(`p0`) | 성공 / 성공 | 성공 / 성공(보내는 문장 같음) |
+| 두 DB의 프로시저 둘 | 1064 / 1064 | 성공(결과 `1`, `b`) / 성공. 분리기가 문장 2개를 돌려줌 |
+| 두 DB의 프로시저 둘, Ctrl+Enter 줄마다 | 성공 / 성공 | 성공 / 성공 |
+| 프로시저 + 함수 | 성공 / 성공 | 성공 / 성공 |
+| 프로시저 셋(`a.p0`, `a.p1`, `b.p3`) | 한 문장으로 실패 / 재지 않음 | `p0` 성공, `p1` 07004(아래)에서 실행 멈춤 / 셋 다 성공(`1`, `12`, `b`) |
+| `f1`·`p1`·`p2` | 함수만 성공 / 함수만 성공 | `f1` 성공, `p1` 07004, 실행 멈춤 / 셋 다 성공(`6`, `12`, `NULL`) |
+| `p1` 하나(IN·OUT), `p2` 하나(INOUT) | 07004, 성공 / 성공(`10`), 성공 | 같음 |
+| 연결 새로 고침 뒤, 연결 끊기·다시 연결 뒤 두 DB 프로시저 | — | 성공 / 성공 |
+
+- MariaDB에서 OUT 매개 변수가 있는 프로시저(`p1`)는 하나만 골라도 전부터 `Parameter at position 1 is not set`(07004)으로 실패한다. 이 변경 전후가 같고, 원인은
+  호출문의 OUT 바인딩(`model.jdbc` `JDBCCallableStatementImpl`)으로 보이나 확인하지 않았다. 범위 밖이라 보고만 했다. MySQL은 같은 글이 성공한다.
+- 확인하지 않은 것: TiDB(`MySQLDialect`를 물려받음, 코드로 판단), 사용자가 바꾼 스크립트 구분자(`DELIMITER`)가 있는 창.
+- 시험 DB는 끝에 지웠다(카탈로그 조회 0건). 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -675,3 +732,6 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
   #216의 `getDropContextObject`를 함께 씀, `getWindowPlace`), 실행 전에 그 DB의 Chromite 세션을 닫음(`PostgreDatabaseManager.RenameDatabaseAction`)
   (`chromite/pg-rename-database-context`, 앱 변경 #227, "PostgreSQL 데이터베이스 이름 바꾸기"). 전에는 "current database cannot be renamed"로 실패했다.
   창의 실행은 여전히 그 DB의 세션 때문에 거절된다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-03 SQL 생성 ▸ CALL(MySQL·MariaDB): 프로시저의 `{ CALL … }` 뒤에 `;`를 둠(`MySQLDialect.generateStoredProcedureCall`)
+  (`chromite/mysql-generate-call-many`, 앱 변경 #228, 위 "SQL 생성 ▸ CALL의 MySQL·MariaDB 글"). 전에는 프로시저 뒤에 루틴이 더 오면 F5가 한 문장으로 보내
+  1064 등으로 실패했다. 회귀 테스트는 실행하지 않았다.
