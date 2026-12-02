@@ -83,6 +83,8 @@ import java.util.Map;
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-12 타이머·겹침·일시 정지·시작과 정지를 {@link RunScheduler}로 옮김(저장된 작업 예약과 스케줄러 하나, 앱 변경 #104,
  *   docs/chromite/task-scheduling.md "하나의 스케줄러"). 시작과 정지는 Query Library 창이 아니라 메인 창이 부름
+ * - 2026-12-02 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있는 쿼리는 실행하지 않고 오류로 기록(쿼리 창과 같은
+ *   {@code SqlExecutionSafety.checkReadOnly}, 앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  */
 final class QueryScheduler {
 
@@ -327,6 +329,11 @@ final class QueryScheduler {
                 SQLScriptBatches.extractQueries(dataSource, item.getSql(), 0, item.getSql().length()));
             if (elements.isEmpty()) {
                 return failed(start, server, 0, ToolsMessages.scheduler_query_empty);
+            }
+            // The same refusal as the query window's: the own connection is read-only only as far as the driver enforces it
+            String readOnlyRefusal = SqlExecutionSafety.checkReadOnly(dataSource, elements);
+            if (readOnlyRefusal != null) {
+                return failed(start, server, 0, readOnlyRefusal);
             }
             Collector collector = new Collector();
             SQLScriptContext scriptContext = new SQLScriptContext(null, () -> context, null, new StringWriter(), null);

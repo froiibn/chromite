@@ -1,7 +1,8 @@
 # Swing 쿼리 실행 안전 확인
 
-쿼리 창(F5)과 스크립트의 `@ai` 명령이 SQL을 실행하기 전에 묻거나 막는 세 가지를 정리한다.
-SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순위 항목 B-S7, B-S8, C-58을 고친 기록이다.
+쿼리 창(F5)과 스크립트의 `@ai` 명령이 SQL을 실행하기 전에 묻거나 막는 네 가지를 정리한다.
+SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순위 항목 B-S7, B-S8, C-58을 고친 기록과,
+읽기 전용 연결의 변경 문 거절(앱 변경 213, 아래 "읽기 전용 연결의 변경 문 거절")이다.
 
 ## 목적
 
@@ -11,6 +12,8 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
   (`SQLEditor.java:3106`). Swing에는 검사가 없어 제한해 둔 연결에서도 실행됐다(조용히 끊김).
 - **`@ai` 명령 실행 확인(C-58).** AI가 만든 SQL을 실행하기 전 `AIUtils.confirmExecute`(`AIUtils.java:332-346`)는 `UIServiceSQL`이 있으면
   SQL을 보여 주는 확인을, 없으면 `confirmAction(제목, 문구)`를 쓴다. Swing에는 이 서비스가 없어 SQL 없이 "계속할까요"만 물었다.
+- **읽기 전용 연결의 변경 문 거절(앱 변경 213).** SWT 편집기는 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 실행 전에 거절했다
+  (`SQLEditor.java:3115-3124`). Swing 쿼리 창은 그 검사 없이 JDBC `setReadOnly`에만 맡겨, SQL Server·Oracle에서 쓰기와 DDL이 실행됐다.
 
 ## 구조
 
@@ -20,7 +23,8 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 | `ui.swing/SqlConfirmDialog.java` (새 파일) | 질문 문구 + 읽기 전용 SQL(편집기와 같은 구문 강조) + 실행/취소. 기본 단추와 Esc는 취소 |
 | `ui.swing/SwingSqlService.java` (새 파일) | `UIServiceSQL`의 Swing 구현. `confirmQueryExecution`만 구현 |
 | `ui.swing/plugin.xml` | `com.seizia.chromite.service` 확장에 `UIServiceSQL` → `SwingSqlService` 등록 |
-| `ui.swing/SqlEditorPanel.java` | `execute()`에서 실행 제한 검사, 준비 Job(`prepareAndSchedule`)에서 문장을 나눈 뒤 위험한 문 확인 |
+| `ui.swing/SqlEditorPanel.java` | `execute()`에서 실행 제한 검사, 준비 Job(`prepareAndSchedule`)에서 문장을 나눈 뒤 읽기 전용 연결 검사와 위험한 문 확인 |
+| `ui.swing/QueryScheduler.java` | Query Library 예약 실행에도 읽기 전용 연결 검사(2026-12-02) |
 | `ui.swing/OptionsDialog.java` | 일반 ▸ 쿼리 편집기에 확인란 두 개 |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 화면 문구(영어, 한국어) |
 | `model/SQLQuery` | `isDropDangerous`, `isDeleteUpdateDangerous`, `isTruncate`(2026-11-07) — JSQLParser 판단 |
@@ -31,7 +35,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 1. F5(선택 또는 전체) → `SqlEditorPanel.execute()`(EDT): 연결을 고른 뒤 `SqlExecutionSafety.checkExecutePermission`.
    연결(또는 연결 유형)이 `edit.execute`를 막으면 오류 대화상자("쿼리를 실행할 수 없음")를 띄우고 끝낸다. 연결하지 않는다.
 2. 준비 Job: 연결 → 실행 문맥 → `SQLScriptBatches.extractQueries`로 문장(또는 `GO` 배치)을 나눔 → Query Library 바인딩
-   → `SqlExecutionSafety.confirmDangerousStatements`. 위험한 문이 있으면 EDT에서 `SqlConfirmDialog`를 띄우고 기다린다.
+   → 읽기 전용 연결이면 `SqlExecutionSafety.checkReadOnly`(바꾸는 문장이 있으면 엔진을 예약하지 않고 오류로 끝냄) → `SqlExecutionSafety.confirmDangerousStatements`. 위험한 문이 있으면 EDT에서 `SqlConfirmDialog`를 띄우고 기다린다.
    취소하면 엔진을 예약하지 않고 실행을 취소 상태로 끝낸다(상태 줄 "쿼리가 취소되었습니다.", 메시지 탭 "사용자가 쿼리를 취소했습니다.").
 3. 엔진(`SQLQueryExecuteJob`) 안에서 `@ai` 명령 → `SQLCommandAI` → `AIUtils.confirmExecutionIfNeeded` → `SwingSqlService.confirmQueryExecution`
    → `SqlConfirmDialog`(AI가 만든 SQL을 보여 줌). 취소하면 명령이 실패 결과를 돌려주고 생성된 SQL은 실행되지 않는다.
@@ -115,6 +119,79 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 접두어가 있는 COMMIT·ROLLBACK은 UNKNOWN으로 둔다(쿼리 창이 세션 전체를 커밋·롤백하지 않게). 규칙과 확인: [shardsphere.md](shardsphere.md) "문장 접두어",
 "접두어 문장 다시 읽기".
 
+## 읽기 전용 연결의 변경 문 거절 (2026-12-02, 앱 변경 213)
+
+교차 확인(앱 변경 206)에서 SQL Server의 "읽기 전용 연결"에 묶인 쿼리 창이 `ALTER PROCEDURE`를 실행한 것이 발견됐다.
+
+- **연결 옵션이 뜻하는 것.** 연결 설정의 "읽기 전용 연결"(`ConnectionMessages.settings_read_only`, `DataSourceDescriptor.connectionReadOnly`)은
+  데이터 편집과 구조 편집 권한을 없애고(`DataSourceDescriptor.hasModifyPermission`: `PERMISSION_EDIT_DATA`·`PERMISSION_EDIT_METADATA`),
+  JDBC 연결에 `setReadOnly(true)`를 건다(`JDBCDataSource.openConnection`, PostgreSQL은 `readOnlyMode=always`). SWT 편집기는 그에 더해
+  데이터나 개체를 바꾸는 문장을 실행 전에 거절했다("Mutating statement execution is prohibited in read-only connection",
+  `SQLEditor.java:3115-3124`, 판단 `isMutatingStatement() || isDDL`(LSM `SQLObjectOperationRecognizer.recognizeAll`), 기준 `c6253e0c61^`).
+- **원인.** #100이 쿼리 창을 Swing으로 옮길 때 그 검사를 옮기지 않았고, 이 문서도 "드라이버의 읽기 전용 연결 설정이 서버에서 막는다"고 적었다.
+  드라이버마다 다르다(앱과 같은 드라이버로 `setReadOnly(true)`, 수동 커밋, 끝에 롤백해 확인, `D:\Tools\_scratch\readonly-connection-exec\jdbc-baseline.log`):
+
+  | DB(드라이버) | `isReadOnly()` | INSERT·UPDATE·DELETE | CREATE·ALTER·DROP·TRUNCATE | 프로시저 호출 |
+  |---|---|---|---|---|
+  | SQL Server(mssql-jdbc 13.4) | 거짓(무시) | 실행됨 | 실행됨 | 실행됨 |
+  | Oracle(ojdbc11 23.2) | 참 | 실행됨 | 실행됨(DDL은 바로 커밋) | 실행됨 |
+  | PostgreSQL(pgjdbc 42.7) | 참 | 서버가 거절(25006) | 서버가 거절 | 서버가 거절 |
+  | MariaDB 11.8·MySQL 8.4(MariaDB 드라이버 3.5) | 참 | 서버가 거절(1792) | 서버가 거절 | 서버가 거절 |
+
+  PostgreSQL은 트랜잭션 첫 문장으로 `SET TRANSACTION READ WRITE`, MariaDB·MySQL은 트랜잭션 밖에서 `SET SESSION TRANSACTION READ WRITE`를
+  실행하면 그 뒤의 쓰기가 실행된다(쿼리 창에서도 확인).
+- **고친 것.** 준비 Job이 문장을 나눈 뒤 `SqlExecutionSafety.checkReadOnly`가 읽기 전용 연결이면 문장마다(`GO` 배치는 다시 문장으로) SWT와 같은 판단에
+  TRUNCATE와 위험한 문 확인의 DROP 판단을 더해 본다: `SQLQuery.isMutatingStatement()`(INSERT, UPDATE, DELETE, MERGE, CREATE, ALTER, DROP, `SELECT … INTO`,
+  쓰는 WITH), `isTruncate()`, `isDrop`, LSM 파서가 객체 작업으로 읽는 문장(`recognizeAll`: JSQLParser가 읽지 못하는 `ALTER PROCEDURE`, `CREATE PACKAGE`,
+  `RENAME` 등), 그리고 `GRANT`·`REVOKE`·`DENY`(문장 접두어와 앞의 공백·주석을 한 번 훑어 건너뛴 첫 낱말, `isPermissionStatement`, 사용자 결정 2026-12-02: 두 파서 모두 바꾸는 문장으로 보지 않음).
+  하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
+  사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
+  objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
+  위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
+  `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
+  같은 검사로 실행하지 않고 오류로 기록한다.
+- **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
+  PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·`DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
+  **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기, 구분자 없이 이어 쓴
+  T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`, 파서가 한 문장으로 봄)이 실행된다. PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안).
+- **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
+  `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
+  (`ObjectMaintenanceCommands`), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
+  Schema Compare 스크립트는 쿼리 창에 열리므로 이 검사를 탄다.
+- **데이터 가져오기(사용자 결정 2026-12-02).** 읽기 전용 연결은 데이터 가져오기 권한도 없다(`DataSourceDescriptor.hasModifyPermission`: 데이터 편집·구조 편집과
+  함께 `PERMISSION_IMPORT_DATA`). DB로 가는 모든 전송(데이터 가져오기 CSV·Excel·JSON·XML 등, 데이터베이스·테이블 복사, 저장된 가져오기 작업)은
+  `DatabaseTransferConsumer.initExporter`에서 그 권한을 보고 행을 쓰기 전에 멈춘다("Data transfer to database [이름] restricted by connection configuration").
+  전에는 읽기 전용이 그 권한을 없애지 않아 SQL Server에서 가져온 행이 커밋됐다. 결과 그리드 편집이 막히는 것과 같은 자리다.
+
+### 확인 (2026-12-02)
+
+`origin/command` `f421f9cee0`의 빌드(전)와 이 브랜치의 빌드(후)를 같은 작업 공간에서 실행하고, 앱 안 시험 에이전트(Swing 개체를 직접 부름)가 쿼리 창에
+문장마다 F5를 했다. 연결은 모두 "읽기 전용 연결", 수동 커밋, 공유 세션(쿼리 창마다 별도 연결 안 함)과 자기 세션(항상) 둘씩: SQL Server 2022, PostgreSQL 17,
+MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 연결의 모든 트랜잭션을 명시적으로 롤백했다. 증거:
+`D:\Tools\_scratch\readonly-connection-exec\s\before|after\*.txt.log`, `shots\*.png`.
+
+| 문장 | SQL Server 전 → 후 | Oracle 전 → 후 | PostgreSQL 전 → 후 | MariaDB·MySQL 전 → 후 |
+|---|---|---|---|---|
+| SELECT, `SHOW`, `EXEC sp_who`, `DBCC USEROPTIONS`, `DECLARE`+SELECT, `SET`, `USE`, `ALTER SESSION`, `BEGIN NULL; END;`, COMMIT | 실행 → 실행 | 실행 → 실행 | 실행 → 실행 | 실행 → 실행 |
+| INSERT, UPDATE, DELETE, MERGE | **실행됨** → 거절 | **실행됨** → 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| CREATE TABLE, ALTER TABLE/PROCEDURE, TRUNCATE, DROP, `SELECT … INTO`, CTAS | **실행됨** → 거절 | **실행되고 커밋됨** → 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| `SET [SESSION] TRANSACTION READ WRITE` 뒤 INSERT(한 실행) | - | - | **실행됨** → 거절 | **실행됨** → 거절 |
+| 쓰는 프로시저 호출(`EXEC`, `CALL`, PL/SQL 블록) | **실행됨** → **실행됨** | **실행됨** → **실행됨** | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
+| `GRANT`, 구분자 없는 `SELECT 1` + `INSERT`(T-SQL) | **실행됨** → **실행됨** | - | 서버 거절 → 서버 거절 | - |
+| 쓰는 함수의 `SELECT f()`(PostgreSQL), `REPLACE INTO`(MariaDB·MySQL) | - | - | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
+
+공유 세션과 자기 세션은 결과가 같았다. 그 밖에(SQL Server, 후 빌드): SELECT와 UPDATE가 섞인 스크립트·`GO` 배치 속 `ALTER PROCEDURE`는 아무것도
+보내지 않고 거절, `@include` 파일의 INSERT는 앞의 SELECT만 실행한 뒤 파일 이름을 붙인 거절, 읽기 전용이 아닌 연결의 INSERT·`ALTER PROCEDURE`는 그대로 실행.
+전 빌드의 SQL Server에서 결과 그리드는 "Connection is in read-only state"로 편집이 꺼졌고, Object Explorer 삭제·이름 바꾸기·새 테이블은
+`navigator_change_restricted`로 멈췄고, 테이블 디자이너는 "읽기 전용 연결" 상태였다. 데이터 가져오기(CSV 한 줄)는 **성공해 커밋됐다**(바로 지움,
+`ms-before-import-read-only-success.png`).
+
+사용자 결정 뒤 확인(2026-12-02, 같은 방식, 한국어 150%, 증거 `D:\Tools\_scratch\readonly-connection-exec\s\decisions\`): SQL Server 읽기 전용 연결에서
+INSERT·`ALTER PROCEDURE`·`GRANT`·주석 뒤 `REVOKE`·`DENY`와 `@include` 파일의 INSERT는 새 글로 거절(`ms-read-only-refusal-text-ko-150.png`),
+SELECT, 문자열에 GRANT가 든 SELECT, `EXEC dbo.chr_213_r`은 실행, 읽기 전용이 아닌 연결의 INSERT·GRANT는 실행. PostgreSQL 읽기 전용 연결의 `GRANT`·`REVOKE`는
+거절, SELECT는 실행. CSV 가져오기는 SQL Server·PostgreSQL 모두 "Error initializing exporter / Data transfer to database [이름] restricted by connection
+configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused.png`, `pg-import-read-only-refused.png`).
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -124,7 +201,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 | TRUNCATE | 묻지 않음 | 위험한 SQL 확인으로 물음 |
 | `GO` 배치 | 배치로 묶지 않음 | 배치를 다시 문장으로 나눠 검사 |
 | 스크립트 실행 제한 | `processQueries`에서 모두 거절 | 같음(`execute()`에서 연결 전에 거절) |
-| 읽기 전용 연결의 변경 문 거절(`SQLEditor.java:3115-3124`) | 있음 | 이 작업 범위 밖(남은 것 참고) |
+| 읽기 전용 연결의 변경 문 거절(`SQLEditor.java:3115-3124`) | 실행 전 오류 대화상자 | 같은 판단 + TRUNCATE·LSM DROP, 준비 Job에서 메시지 탭 오류로 거절(2026-12-02) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
 
 ## 검증 (2026-11-07)
@@ -164,7 +241,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
-- **읽기 전용 연결에서 변경 문을 미리 거절**(SWT `SQLEditor.java:3115-3124`)은 Swing에 없다. 드라이버의 읽기 전용 연결 설정이 서버에서 막는다.
+- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·구분자 없는
+  T-SQL은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 `SET [SESSION] TRANSACTION READ WRITE`를 따로 실행한 뒤에는 그렇다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -178,3 +256,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   실행 제한 설명을 문장 명령에 맞춤 ([swing-query-commands.md](swing-query-commands.md))
 - 2026-11-17 문장 접두어(`SQLDialect.getStatementPrefixLength`): 접두어가 있는 WHERE 없는 UPDATE·DELETE, TRUNCATE, DROP도 묻는다(앱 변경 #139 작업 6a), 위 "문장 접두어"
 - 2026-11-17 접두어 SELECT의 다시 읽기는 방언의 하위 질의 형태로 감쌈(앱 변경 #139 작업 6b), 위 "문장 접두어"의 규칙 문구를 맞춤
+- 2026-12-02 읽기 전용 연결의 변경 문 거절(앱 변경 213, `chromite/readonly-connection-exec`): SWT에 있던 실행 전 검사를 쿼리 창·`@include`·Query Library 예약 실행에 옮김
+  (`SqlExecutionSafety.checkReadOnly`). 전에는 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다. 분류하지 못하는 문장과 데이터 가져오기는 "남은 것".
+- 2026-12-02 읽기 전용 연결의 거절 글을 따로 둠(`editor_sql_read_only_refused`, 사용자 결정): 실행 제한 글을 빌려 쓰던 것을 바꿈. 쿼리 창·`@include`·예약 실행이 같은 글
+- 2026-12-02 읽기 전용 연결에서 `GRANT`·`REVOKE`·`DENY`도 거절(`SqlExecutionSafety.isPermissionStatement`, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄("분류하지 못하는 문장")
+- 2026-12-02 읽기 전용 연결은 데이터 가져오기도 막음(`DataSourceDescriptor.hasModifyPermission`의 `PERMISSION_IMPORT_DATA`, 사용자 결정), 연결 설정의 제한 도구 설명을 맞춤
+- 2026-12-02 `GRANT`·`REVOKE`·`DENY` 판단의 앞 공백·주석 건너뛰기를 정규식에서 한 번 훑는 코드로 바꿈(CodeQL `java/redos`: 반복 안의 반복이 긴 공백이나 블록 주석이 이어진 글에서 지수 시간). 판단은 같음

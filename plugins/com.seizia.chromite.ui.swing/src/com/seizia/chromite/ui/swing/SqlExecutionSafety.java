@@ -44,7 +44,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한"과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
+ * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한", 읽기 전용 연결의 변경 문 거절과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
  *
  * 설계:
  * <ul>
@@ -63,6 +63,11 @@ import java.util.Set;
  *     두 값 모두 묻지 않고 실행했으며, 그 밖의 값(비어 있음, {@code prompt})은 물었다. 새 키를 만들지 않은 것은 모델에 이미 있는 상수와
  *     확인 등록({@code model.sql}의 {@code com.seizia.chromite.confirmations})을 그대로 쓰기 위해서다. 기본값은 묻기이고
  *     Options 대화상자(General ▸ Query editor)에서 켜고 끈다.</li>
+ *     <li>읽기 전용 연결: SWT {@code SQLEditor.processQueries}처럼 데이터나 개체를 바꾸는 문장이 하나라도 있으면 실행 전체를 거절한다
+ *     ({@link #checkReadOnly}). 연결의 읽기 전용은 JDBC {@code setReadOnly}로만 전해지는데 SQL Server 드라이버는 그것을 무시하고
+ *     Oracle 드라이버는 막지 않아 서버가 쓰기와 DDL을 실행했다. 판단은 위험한 문과 같은 두 파서에 GRANT·REVOKE·DENY를 더한 것이고,
+ *     그 밖의 문장(프로시저 호출, 블록 등)은 SWT처럼 서버로 보낸다: 불린 프로시저가 하는 일은 읽기 전용 설정이 막을 수 없다(사용자 결정
+ *     2026-12-02). 거절 글은 따로 둔다({@code editor_sql_read_only_refused}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -71,6 +76,12 @@ import java.util.Set;
  *   (docs/chromite/swing-sql-exec-safety.md "DROP 판단의 근본 원인")
  * - 2026-11-08 {@code @include}로 읽은 파일의 문장도 끼우기 전에 검사하고, 목록에 파일 이름을 붙임(줄 번호는 그 파일의 줄)
  *   (docs/chromite/swing-query-commands.md "@include")
+ * - 2026-12-02 {@link #checkReadOnly}: 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 보내기 전에 거절(SWT에 있던 검사, 앱 변경 213,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-02 거절 글을 {@code editor_sql_read_only_refused}로 따로 둠(사용자 결정, 전에는 실행 제한 글을 빌려 씀)
+ * - 2026-12-02 읽기 전용 연결에서 GRANT·REVOKE·DENY도 거절({@link #isPermissionStatement}, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄
+ * - 2026-12-02 첫 낱말 앞의 공백과 주석을 정규식 대신 한 번 훑어 건너뜀({@link #skipSpaceAndComments}). 반복 안에 반복이 있는 정규식이
+ *   긴 공백이나 블록 주석의 열기·닫기가 길게 이어진 글에서 지수 시간 되짚기를 할 수 있었다(CodeQL java/redos). 판단은 같다
  */
 final class SqlExecutionSafety {
 
@@ -78,6 +89,9 @@ final class SqlExecutionSafety {
     private static final String ALWAYS = "always"; //$NON-NLS-1$
     private static final String NEVER = "never"; //$NON-NLS-1$
     private static final String PROMPT = "prompt"; //$NON-NLS-1$
+
+    // The first words of a statement that grants or takes away permissions: no parser of the product reads REVOKE or DENY
+    private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private SqlExecutionSafety() {
     }
@@ -127,6 +141,100 @@ final class SqlExecutionSafety {
                 container.getName(), DBPDataSourcePermission.PERMISSION_EXECUTE_SCRIPTS.getLabel())),
             EditorMessages.editor_sql_execution_restricted_title, JOptionPane.ERROR_MESSAGE);
         return false;
+    }
+
+    /**
+     * Job thread, after the text was split into the elements to execute. On a read-only connection, the message that
+     * refuses the whole run when one of its statements changes data or database objects ({@link #isWriting}), before
+     * any statement is sent; otherwise null.
+     */
+    @Nullable
+    static String checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull List<SQLScriptElement> elements) {
+        DBPDataSourceContainer container = dataSource.getContainer();
+        if (!container.isConnectionReadOnly()) {
+            return null;
+        }
+        SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
+        syntaxManager.init(dataSource.getSQLDialect(), container.getPreferenceStore());
+        for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
+            if (isWriting(dataSource, syntaxManager, statement.query())) {
+                return EditorMessages.editor_sql_read_only_refused;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A statement that changes data or database objects, as the SWT editor refused it on a read-only connection
+     * ({@code SQLEditor.processQueries}): {@link SQLQuery#isMutatingStatement()} (INSERT, UPDATE, DELETE, MERGE, CREATE,
+     * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
+     * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
+     * TRUNCATE and DROP as {@link #confirmDangerousStatements} finds them, and GRANT, REVOKE and DENY
+     * ({@link #isPermissionStatement}). Statements none of these classify (procedure calls, blocks, statements of other
+     * kinds) go to the server, which then decides by the driver's read-only setting: what a called procedure does cannot
+     * be seen here.
+     */
+    private static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
+        return query.isMutatingStatement() || query.isTruncate() || isDrop(dataSource, syntaxManager, query) || isPermissionStatement(dataSource, query)
+            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, query).isEmpty();
+    }
+
+    /**
+     * GRANT, REVOKE or DENY (SQL Server), read from the first word of the statement after the dialect's statement prefix and
+     * leading comments. They change the database's permissions, but neither parser classifies them as a change: JSQLParser 5.3
+     * has a {@code Grant} statement that {@link SQLQuery#isMutatingStatement()} does not count, and no REVOKE or DENY; the LSM
+     * grammar has none of them.
+     */
+    private static boolean isPermissionStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        String text = query.getText();
+        return startsWithPermissionWord(text, dataSource.getSQLDialect().getStatementPrefixLength(text));
+    }
+
+    /**
+     * Whether the text from {@code from} on starts, after spaces and comments, with GRANT, REVOKE or DENY as a whole word
+     * (any case; a letter, digit or underscore right after it makes it another word).
+     */
+    private static boolean startsWithPermissionWord(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        for (String word : PERMISSION_WORDS) {
+            int end = start + word.length();
+            if (text.regionMatches(true, start, word, 0, word.length()) && (end == text.length() || !isWordChar(text.charAt(end)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The offset of the first character from {@code from} on that is not a space, part of a {@code --} line comment or of a
+     * closed block comment. One pass with no backtracking, so a long run of spaces or comments costs linear time. An
+     * unclosed block comment is not skipped (the text then does not start with a word).
+     */
+    private static int skipSpaceAndComments(@NotNull String text, int from) {
+        int i = from;
+        int length = text.length();
+        while (i < length) {
+            char c = text.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B') {
+                i++;
+            } else if (c == '-' && i + 1 < length && text.charAt(i + 1) == '-') {
+                int lineEnd = text.indexOf('\n', i + 2);
+                i = lineEnd < 0 ? length : lineEnd + 1;
+            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
+                int commentEnd = text.indexOf("*/", i + 2); //$NON-NLS-1$
+                if (commentEnd < 0) {
+                    return i;
+                }
+                i = commentEnd + 2;
+            } else {
+                return i;
+            }
+        }
+        return i;
+    }
+
+    private static boolean isWordChar(char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_';
     }
 
     /**

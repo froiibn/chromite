@@ -86,6 +86,9 @@ import java.util.*;
  *   바꿔 실행하지 않게 함(fail closed), 승인을 연결 범위로 기억 (docs/chromite/shell-command-approval.md)
  * - 2026-11-16 Properties의 Address를 공급자의 {@code getConnectionAddress}로: Oracle TNS 연결은 저장된 호스트(예전 대화상자의 자리 값
  *   localhost) 대신 네트워크 별칭 (앱 변경 #135, docs/chromite/swing-conn-advanced.md "Oracle TNS 연결")
+ * - 2026-12-02 {@link #hasModifyPermission}: 읽기 전용 연결은 데이터 가져오기 권한도 없음. 가져오기(데이터 가져오기, 데이터베이스 복사, 저장된
+ *   가져오기 작업)가 그 권한만 보아 SQL Server처럼 드라이버가 읽기 전용을 막지 않는 연결에 행을 쓰고 커밋했다(앱 변경 213, 사용자 결정,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  */
 public class DataSourceDescriptor
     implements
@@ -513,8 +516,10 @@ public class DataSourceDescriptor
 
     @Override
     public boolean hasModifyPermission(@NotNull DBPDataSourcePermission permission) {
+        // Importing writes rows like editing data does; the drivers' read-only flag alone does not stop it (SQL Server)
         if ((permission == DBPDataSourcePermission.PERMISSION_EDIT_DATA ||
-            permission == DBPDataSourcePermission.PERMISSION_EDIT_METADATA) && connectionReadOnly) {
+            permission == DBPDataSourcePermission.PERMISSION_EDIT_METADATA ||
+            permission == DBPDataSourcePermission.PERMISSION_IMPORT_DATA) && connectionReadOnly) {
             return false;
         }
         if (CommonUtils.isEmpty(connectionModifyRestrictions)) {
