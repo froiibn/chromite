@@ -54,6 +54,27 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.1.10">
+    <h2>26.1.10</h2>
+    <div class="body">
+      <p>Safer handling of read-only connections and open transactions, and query windows opened from an object now run in that object's database. Also a security update of the bundled Java runtime.</p>
+      <ul>
+        <li>Security · Bundled Java runtime: updated to JBR 25.0.5.1 for CVE-2026-114938.</li>
+        <li>Safety · Read-only connections: statements that change data or objects are refused before they are sent, in the query window, @include and scheduled runs, and data import is withheld. Native-client script runs and restores, maintenance and saved SQL tool tasks (TRUNCATE, VACUUM, trigger enable/disable and the like) are refused too. Backups and checks still run.</li>
+        <li>Safety · Open transactions: a saved SQL tool task no longer commits or joins a query window's open transaction without asking. The app asks about an open transaction before the main session moves to another database, and when the last window using another database's main session is closed.</li>
+        <li>Change · Query windows opened from an object: windows opened by Modify, Execute procedure, CREATE scripts, Schema Compare scripts and the like run in the object's database. A window that shares a session opens a session of its own when it must run elsewhere, so other windows' session does not move. A window's run place is kept across a restart.</li>
+        <li>New · The query tab shows the server session ID.</li>
+        <li>New · A connection type setting that lifts its editing restrictions (restricted by default).</li>
+        <li>Fix · Generate SQL ▸ CALL: the text for several SQL Server procedures and for several MySQL · MariaDB routines runs as it is. The "CREATE to" text of a SQL Server view no longer comes out as ALTER VIEW.</li>
+        <li>Fix · Database actions: the drop preview window of a database or schema opens outside it, and renaming a PostgreSQL database runs. SQL Server Schema Compare scripts run in the target database.</li>
+        <li>Change · Editor: Ctrl+/ toggles comments, and the comment and template keys work without a two-key chord. Menus show keys as symbols such as "/". On MySQL · MariaDB, --SELECT, which the server does not read as a comment, is no longer coloured as one, and # comments are coloured.</li>
+        <li>Fix · Editor text: text overlapped after the window moved to a monitor of another scale, CR characters got into formatted SQL and dialog text, SQL templates with several queries misbehaved, and an indented / line did not end an Oracle · Altibase statement.</li>
+        <li>Fix · Copying results: a value with line breaks stays in one cell when pasted into Excel.</li>
+        <li>Fix · Screen: a query tab can be shown on the right with a status line per side. Split positions are kept when the theme changes; settings page scrolling, saving a connection's custom color and the Query Library tooltips are fixed.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.1.9">
     <h2>26.1.9</h2>
     <div class="body">
