@@ -65,6 +65,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, CHECK TABLE만 아님. 읽기 전용 연결의 거절,
+ *   앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public class MySQLMaintenanceDialect extends MaintenanceDialect {
 
@@ -392,7 +394,8 @@ public class MySQLMaintenanceDialect extends MaintenanceDialect {
         } else if (OP_REPAIR.equals(operationId)) {
             warnings.add(MaintenanceMessages.maint_my_warn_repair);
         }
-        return MaintenanceCommand.of(statements, ";", warnings); //$NON-NLS-1$
+        // CHECK TABLE only reads; ANALYZE writes the statistics, OPTIMIZE and REPAIR rebuild the table
+        return MaintenanceCommand.of(statements, ";", warnings, !OP_CHECK.equals(operationId)); //$NON-NLS-1$
     }
 
     @NotNull

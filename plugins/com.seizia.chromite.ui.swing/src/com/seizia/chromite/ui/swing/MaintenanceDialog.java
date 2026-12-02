@@ -40,6 +40,7 @@ import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import javax.swing.*;
 import java.awt.*;
@@ -74,6 +75,8 @@ import java.util.Map;
  *   낱말 가운데서 끊었다(앱 변경 #82, docs/chromite/swing-options.md "잘리던 한 줄 안내")
  * - 2026-11-13 대상 상태 칸을 {@link WrappingNote.MessageArea}로: Swing 단어 줄 바꿈이 한국어 낱말 가운데서 끊었다(선택·복사 그대로)
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-02 읽기 전용 연결에서 거절될 명령(데이터베이스를 바꾸는 동작)은 실행 확인을 묻지 않고 실행해 거절을 메시지에 보임
+ *   ({@link MaintenanceRunner#checkReadOnly}, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 final class MaintenanceDialog extends JDialog {
 
@@ -438,7 +441,14 @@ final class MaintenanceDialog extends JDialog {
         if (runCommand == null || runCommand.statements().isEmpty() || runningJob != null) {
             return;
         }
-        if (!confirm(runCommand)) {
+        boolean refused = false;
+        try {
+            MaintenanceRunner.checkReadOnly(instance, runCommand);
+        } catch (DBException e) {
+            refused = true;
+        }
+        // A run refused on a read-only connection is not asked about: the run shows the refusal in the messages
+        if (!refused && !confirm(runCommand)) {
             return;
         }
         resultTabs.setSelectedIndex(0);

@@ -63,6 +63,7 @@ import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskType;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
 import com.seizia.chromite.registry.driver.RemoteNativeClientLocation;
+import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import com.seizia.chromite.registry.task.TaskPreferenceStore;
 import com.seizia.chromite.tasks.nativetool.AbstractNativeToolHandler;
 import com.seizia.chromite.tasks.nativetool.AbstractNativeToolSettings;
@@ -113,6 +114,9 @@ import java.util.Set;
  * - 2026-11-08 고급 백업: pg_dumpall 작업 형식(전역 개체, 전체 클러스터), 실행마다 한 줄인 명령줄(스키마·테이블 고르기),
  *   작업에 도구 계정 암호를 저장하지 않음, 처리기가 이미 따옴표로 싼 인수는 미리 보기에서 다시 싸지 않음
  *   (docs/chromite/swing-backup-restore.md "고급 백업·복원")
+ * - 2026-12-02 읽기 전용 연결에서 복원과 스크립트 실행(작업 형식의 {@code requiresMutability})을 도구를 시작하기 전에 거절
+ *   ({@link #checkReadOnly}, 작업 실행기를 거치지 않는 대화상자·Chromite Agent 경로. 앱 변경 226,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public final class NativeBackupRestore {
 
@@ -508,6 +512,29 @@ public final class NativeBackupRestore {
     }
 
     /**
+     * Refuses a restore or script run on a read-only connection: the tool connects on its own, so the connection's read-only
+     * setting does not reach it. The task type says whether it changes the database ({@code requiresMutability}); a backup
+     * runs.
+     *
+     * @throws DBException the run would change the database of a read-only connection
+     */
+    public static void checkReadOnly(@NotNull AbstractNativeToolSettings<?> settings) throws DBException {
+        if (ReadOnlyConnectionGuard.requiresMutableDatabase(getTaskType(settings))) {
+            ReadOnlyConnectionGuard.checkWritable(settings.getDataSourceContainer());
+        }
+    }
+
+    @NotNull
+    private static DBTTaskType getTaskType(@NotNull AbstractNativeToolSettings<?> settings) throws DBException {
+        String taskTypeId = getTaskTypeId(settings);
+        DBTTaskType taskType = settings.getDataSourceContainer().getProject().getTaskManager().getRegistry().getTaskType(taskTypeId);
+        if (taskType == null) {
+            throw new DBException("Task type " + taskTypeId + " is not registered"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return taskType;
+    }
+
+    /**
      * Runs the backup, restore or script in the calling thread: saves the settings into a temporary task, as the SWT wizards do, and
      * runs the task type's handler. The handler writes the command line (password masked), the tool's output and its own log
      * to {@code logStream}. The monitor's cancel stops the tool process.
@@ -524,10 +551,9 @@ public final class NativeBackupRestore {
     ) throws Exception {
         DBPProject project = settings.getDataSourceContainer().getProject();
         String taskTypeId = getTaskTypeId(settings);
-        DBTTaskType taskType = project.getTaskManager().getRegistry().getTaskType(taskTypeId);
-        if (taskType == null) {
-            throw new DBException("Task type " + taskTypeId + " is not registered"); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        DBTTaskType taskType = getTaskType(settings);
+        // This path calls the handler without the task runner: the same refusal as a saved task's run
+        checkReadOnly(settings);
         DBTTask task = project.getTaskManager().createTemporaryTask(taskType, title);
         MonitorRunnableContext context = new MonitorRunnableContext(monitor);
         // As the SWT wizards: the settings are saved into the task and the handler loads them from it

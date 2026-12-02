@@ -120,6 +120,8 @@ import java.util.function.Predicate;
  *   도구 계정, 추가 인수 (docs/chromite/swing-backup-restore.md "고급 백업·복원")
  * - 2026-11-22 개체 목록 읽기를 사용자가 취소하면({@link ErrorText#isUserCancel}) "개체를 읽지 못했습니다" 경고 상자를 띄우지 않음
  *   (앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-02 읽기 전용 연결에서 거절될 스크립트 실행({@link NativeBackupRestore#checkReadOnly})은 명령줄 확인을 묻지 않고 실행해
+ *   거절을 메시지 페이지에 보임(복원과 같음. 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -1272,9 +1274,16 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         if (!script) {
             return true;
         }
+        AbstractNativeToolSettings<?> settings = createSettings();
+        try {
+            NativeBackupRestore.checkReadOnly(settings);
+        } catch (DBException e) {
+            // A run refused on a read-only connection is not asked about: the run shows the refusal, as a restore's does
+            return true;
+        }
         String command;
         try {
-            command = describeCommand(createSettings());
+            command = describeCommand(settings);
         } catch (Exception e) {
             log.debug("Can't build the command line", e);
             return false;

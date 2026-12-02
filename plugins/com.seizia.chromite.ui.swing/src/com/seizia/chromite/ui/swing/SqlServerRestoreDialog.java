@@ -72,6 +72,8 @@ import java.util.List;
  * - 2026-12-01 스크립트 ▸ 새 쿼리 창: 글이 {@code USE [master]}로 시작하므로 주 세션을 함께 쓰는 창은 자기 세션에서 돈다({@link #getScriptActions}).
  *   전에는 그 {@code USE}가 공유 세션을 master로 옮겼다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
  *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-02 실행은 {@link SQLServerBackupRestore#restore}: 읽기 전용 연결이면 RESTORE를 보내기 전에 거절하고 메시지 페이지에 보임
+ *   (앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 final class SqlServerRestoreDialog extends DatabaseTaskDialog {
 
@@ -391,7 +393,7 @@ final class SqlServerRestoreDialog extends DatabaseTaskDialog {
         return monitor -> {
             settings.setTargetExists(SQLServerBackupRestore.readDatabaseInfo(monitor, dataSource, target) != null);
             List<String> batches = settings.buildBatches();
-            SQLServerBackupRestore.execute(monitor, dataSource, batches, (number, text, percent) -> {
+            SQLServerBackupRestore.restore(monitor, dataSource, batches, (number, text, percent) -> {
                 appendMessage(text);
                 if (percent >= 0) {
                     reportProgress(percent);

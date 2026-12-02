@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
@@ -61,6 +62,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성: 백업·복원 (docs/chromite/swing-backup-restore.md)
+ * - 2026-12-02 복원은 {@link #restore}로: 읽기 전용 연결이면 일괄 처리를 보내기 전에 거절(드라이버가 읽기 전용 설정을 무시해 RESTORE가
+ *   실행됐다. 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절"). 백업은 그대로 {@link #execute}
  */
 public final class SQLServerBackupRestore {
 
@@ -345,6 +348,22 @@ public final class SQLServerBackupRestore {
             throw new DBDatabaseException(e, dataSource);
         }
         return files;
+    }
+
+    /**
+     * Runs restore batches as {@link #execute} does, after refusing a read-only connection: the SQL Server driver ignores
+     * the connection's read-only setting, so RESTORE would run.
+     *
+     * @throws DBException the connection is read-only, or the failing batch's error
+     */
+    public static void restore(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLServerDataSource dataSource,
+        @NotNull List<String> batches,
+        @NotNull MessageListener listener
+    ) throws DBException {
+        ReadOnlyConnectionGuard.checkWritable(dataSource.getContainer());
+        execute(monitor, dataSource, batches, listener);
     }
 
     /**

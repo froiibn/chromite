@@ -25,6 +25,7 @@ import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSInstance;
+import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 
@@ -39,10 +40,15 @@ import org.jkiss.dbeaver.DBException;
  *     <li>새 컨텍스트가 수동 커밋 모드면(연결 설정의 기본값) 자동 커밋으로 바꾼다. 방금 연 연결이라 끝나지 않은 트랜잭션이 없어
  *     트랜잭션 안전 규칙(커밋/롤백을 묻기)의 대상이 아니다. VACUUM, REINDEX CONCURRENTLY, REINDEX DATABASE는 트랜잭션 블록 안에서 실행할 수 없다.</li>
  *     <li>PostgreSQL은 대상의 데이터베이스 인스턴스({@code PostgreDatabase})에서 연다. REINDEX DATABASE와 테이블 문장은 그 데이터베이스에 연결해야 한다.</li>
+ *     <li>읽기 전용 연결에서는 데이터베이스를 바꾸는 명령을 연결을 열기 전에 거절한다({@link #checkReadOnly}). 연결의 읽기 전용 설정은
+ *     VACUUM·ANALYZE(PostgreSQL), 인덱스 다시 작성·통계 갱신(SQL Server), 통계 수집·컴파일(Oracle)을 막지 못했다. 검사(DBCC CHECKDB,
+ *     CHECK TABLE, VALIDATE STRUCTURE)는 실행한다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-02 읽기 전용 연결에서 데이터베이스를 바꾸는 명령을 거절({@link #checkReadOnly}, 앱 변경 226,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public final class MaintenanceRunner {
 
@@ -69,11 +75,23 @@ public final class MaintenanceRunner {
     }
 
     /**
-     * Runs a command on its own auto-commit connection.
+     * Refuses a command that changes the database on a read-only connection. A check that only reads runs.
+     *
+     * @throws DBException the command changes the database of a read-only connection
+     */
+    public static void checkReadOnly(@NotNull DBSInstance instance, @NotNull MaintenanceCommand command) throws DBException {
+        if (command.changesDatabase()) {
+            ReadOnlyConnectionGuard.checkWritable(instance.getDataSource().getContainer());
+        }
+    }
+
+    /**
+     * Runs a command on its own auto-commit connection, after {@link #checkReadOnly}.
      */
     @NotNull
     public static MaintenanceResult run(@NotNull DBRProgressMonitor monitor, @NotNull DBSInstance instance, @NotNull MaintenanceDialect dialect,
                                         @NotNull MaintenanceCommand command) throws DBException {
+        checkReadOnly(instance, command);
         return withSession(monitor, instance, "Maintenance", session -> dialect.execute(monitor, session, command)); //$NON-NLS-1$
     }
 

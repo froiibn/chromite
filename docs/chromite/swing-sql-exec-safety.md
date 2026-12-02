@@ -2,7 +2,8 @@
 
 쿼리 창(F5)과 스크립트의 `@ai` 명령이 SQL을 실행하기 전에 묻거나 막는 네 가지를 정리한다.
 SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순위 항목 B-S7, B-S8, C-58을 고친 기록과,
-읽기 전용 연결의 변경 문 거절(앱 변경 213, 아래 "읽기 전용 연결의 변경 문 거절")이다.
+읽기 전용 연결의 변경 문 거절(앱 변경 213, 아래 "읽기 전용 연결의 변경 문 거절"),
+쿼리 창 밖에서 데이터베이스를 바꾸는 작업(네이티브 도구, 복원, 유지 관리)의 거절(앱 변경 226, 아래 "읽기 전용 연결의 작업 거절")이다.
 
 ## 목적
 
@@ -25,6 +26,9 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 | `ui.swing/plugin.xml` | `com.seizia.chromite.service` 확장에 `UIServiceSQL` → `SwingSqlService` 등록 |
 | `ui.swing/SqlEditorPanel.java` | `execute()`에서 실행 제한 검사, 준비 Job(`prepareAndSchedule`)에서 문장을 나눈 뒤 읽기 전용 연결 검사와 위험한 문 확인 |
 | `ui.swing/QueryScheduler.java` | Query Library 예약 실행에도 읽기 전용 연결 검사(2026-12-02) |
+| `registry/task/ReadOnlyConnectionGuard.java` (새 파일), `TaskRunJob` | 데이터베이스를 바꾸는 작업 형식(`requiresMutability`)·관리 작업의 읽기 전용 연결 거절(2026-12-02, 앱 변경 226) |
+| `tasks.native` `AbstractNativeToolHandler`, `model.admin` `NativeBackupRestore`·`SQLServerBackupRestore`·`MaintenanceRunner`·`MaintenanceCommand`·방언 넷 | 작업의 연결 알림, 복원·스크립트·유지 관리 경로의 같은 거절(앱 변경 226) |
+| `ext.postgresql`·`ext.mysql`·`ext.oracle`·`ext.mssql` `plugin.xml` | 바꾸는 작업 형식에 `requiresMutability="true"`(앱 변경 226) |
 | `ui.swing/OptionsDialog.java` | 일반 ▸ 쿼리 편집기에 확인란 두 개 |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 화면 문구(영어, 한국어) |
 | `model/SQLQuery` | `isDropDangerous`, `isDeleteUpdateDangerous`, `isTruncate`(2026-11-07) — JSQLParser 판단 |
@@ -156,7 +160,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`, 파서가 한 문장으로 봄)이 실행된다. PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안).
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
-  (`ObjectMaintenanceCommands`), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
+  (`ObjectMaintenanceCommands`, Object Explorer의 TRUNCATE·트리거·컴파일 등. 유지 관리 대화상자와 네이티브 도구는 아래 "읽기 전용 연결의 작업 거절"), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
   Schema Compare 스크립트는 쿼리 창에 열리므로 이 검사를 탄다.
 - **데이터 가져오기(사용자 결정 2026-12-02).** 읽기 전용 연결은 데이터 가져오기 권한도 없다(`DataSourceDescriptor.hasModifyPermission`: 데이터 편집·구조 편집과
   함께 `PERMISSION_IMPORT_DATA`). DB로 가는 모든 전송(데이터 가져오기 CSV·Excel·JSON·XML 등, 데이터베이스·테이블 복사, 저장된 가져오기 작업)은
@@ -191,6 +195,83 @@ INSERT·`ALTER PROCEDURE`·`GRANT`·주석 뒤 `REVOKE`·`DENY`와 `@include` �
 SELECT, 문자열에 GRANT가 든 SELECT, `EXEC dbo.chr_213_r`은 실행, 읽기 전용이 아닌 연결의 INSERT·GRANT는 실행. PostgreSQL 읽기 전용 연결의 `GRANT`·`REVOKE`는
 거절, SELECT는 실행. CSV 가져오기는 SQL Server·PostgreSQL 모두 "Error initializing exporter / Data transfer to database [이름] restricted by connection
 configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused.png`, `pg-import-read-only-refused.png`).
+
+## 읽기 전용 연결의 작업 거절 (2026-12-02, 앱 변경 226)
+
+앱 변경 213의 검토에서 읽기 전용 PostgreSQL 연결의 "네이티브 클라이언트로 스크립트 실행"이 `psql`로 테이블을 만든 것이 재현됐다.
+쿼리 창 밖에서 데이터베이스를 바꾸는 작업 전체를 재고 같은 자리에서 막았다.
+
+- **원인.** 읽기 전용 설정은 Chromite의 JDBC 연결에 `setReadOnly(true)`로만 걸린다. (1) 네이티브 도구(psql, mysql, sqlplus, pg_restore)는 따로 접속하는 새
+  세션이라 그 설정을 모른다. (2) 작업 실행기를 거치지 않는 관리 경로(SQL Server 복원 `SQLServerBackupRestore.execute`, 유지 관리 대화상자
+  `MaintenanceRunner.run`)에는 검사가 없었고, SQL Server·Oracle 드라이버는 읽기 전용을 무시하거나 DDL을 막지 않으며, PostgreSQL의 VACUUM·ANALYZE·REINDEX는
+  자동 커밋 연결에서 읽기 전용 설정과 상관없이 실행됐다. (3) 작업 형식의 `requiresMutability`(`TaskTypeDescriptor.requiresMutableDatabase()`)는 DBeaver에서 온
+  속성인데 두 형식(`pgDatabaseRestore`, `mysqlDatabaseRestore`)에만 붙어 있었고 아무도 읽지 않았다. 두 복원은 처리기의 `validateTaskParameters`
+  (`DBUtils.isReadOnly`, 작업 ID를 코드에 적음)가 막았지만, 화면에는 "Task parameters validation failed"만 나왔고 저장된 작업은 그 전에 "데이터베이스가 손상될 수
+  있습니다. 계속하시겠습니까?"를 물었다.
+- **고친 것.**
+  - `registry` `ReadOnlyConnectionGuard`(새 파일): `checkWritable(연결)`은 읽기 전용 연결이면 `DBException`(`RegistryMessages.task_read_only_refused`)을 던진다.
+    `checkTask(작업, 처리기)`는 작업 형식이 `requiresMutability`이면 처리기가 알려 주는 연결(`DBTTaskInfoCollector`, 저장된 설정에서 읽음, 연결하지 않음)을
+    `checkWritable`로 본다. 코드에 작업 ID를 적지 않는다.
+  - 작업 실행기(`TaskRunJob.executeTask`)가 처리기를 만든 뒤 예약 실행의 사전 확인·작업 확인보다 먼저 `checkTask`를 부른다. Database Tasks 창의 실행과
+    예약 실행이 모두 이 길이다. 거절된 실행은 묻지 않는다(확인 질문, 셸 명령 승인 모두).
+  - 네이티브 도구 처리기(`tasks.native` `AbstractNativeToolHandler`)가 `DBTTaskInfoCollector`를 구현해 저장된 설정의 `dataSource`로 연결을 알려 준다.
+  - 작업 실행기를 거치지 않는 경로: 백업·복원·스크립트 대화상자와 Chromite Agent 도구의 `NativeBackupRestore.execute`가 `checkReadOnly`(작업 형식의
+    `requiresMutability`를 보고 `checkWritable`)를, SQL Server 복원 대화상자가 새 `SQLServerBackupRestore.restore`(검사 + `execute`)를, 유지 관리 대화상자의
+    `MaintenanceRunner.run`이 `checkReadOnly`(명령의 `MaintenanceCommand.changesDatabase`가 참일 때만)를 부른다. 연결을 열거나 도구를 시작하기 전이다.
+  - `requiresMutability="true"`: `pgScriptExecute`, `mysqlScriptExecute`, `oracleScriptExecute`와 바꾸는 SQL 도구 형식 전부(`pgTool*` 중 MView 새로 고침·
+    ANALYZE·VACUUM·TRUNCATE·트리거 사용/사용 안 함, `mysqlTool*` 중 REPAIR·ANALYZE·OPTIMIZE·TRUNCATE, `oracleTool*` 중 TRUNCATE·통계 수집 둘·MView 새로 고침·
+    트리거 둘, `mssqlTool*` 셋). 검사만 하는 `mysqlToolCheckTable`, `oracleToolValidateStructure`와 백업 형식에는 붙이지 않는다.
+  - 유지 관리 명령은 각 방언이 바꾸는 명령인지 정한다: 검사(SQL Server DBCC CHECKDB, MySQL·MariaDB CHECK TABLE, Oracle VALIDATE STRUCTURE)만 아니고
+    나머지(VACUUM·ANALYZE·REINDEX·CLUSTER, 인덱스 다시 작성·다시 구성·통계 업데이트, ANALYZE·OPTIMIZE·REPAIR TABLE, 통계 수집·인덱스 다시 작성·컴파일)는 바꾼다.
+- **문구.** 쿼리 창 거절(`editor_sql_read_only_refused`)과 같은 꼴: `읽기 전용 연결이라 데이터나 개체를 바꾸는 작업은 실행하지 않습니다.` /
+  `Read-only connection: tasks that change data or objects are not run.` 모델 번들에서 던지므로 `registry`의 `RegistryMessages`에 두었다(영어, 한국어).
+- **화면(켜 두고 거절, 기존 흐름).** 메뉴 항목(작업 ▸ 복원, 네이티브 클라이언트로 스크립트 실행, 유지 관리, Database Tasks의 실행)은 읽기 전용 연결에서도
+  켜져 있고 실행할 때 거절한다. Object Explorer의 삭제·이름 바꾸기·TRUNCATE·트리거 명령과 데이터 가져오기(앱 변경 213)가 그렇게 한다.
+  대화상자는 실행을 시작해 거절을 진행 상태 "실패"와 메시지 페이지(유지 관리는 메시지 칸)에 보인다. 스크립트 실행의 명령줄 확인과 유지 관리의 실행 확인은
+  거절될 실행이면 묻지 않는다(`NativeBackupRestore.checkReadOnly`, `MaintenanceRunner.checkReadOnly`를 먼저 봄). 저장된 작업은 실패한 실행으로 기록되고
+  실패 알림에 같은 문구가 나온다.
+- **그대로 둔 것.** 백업(pg_dump, mysqldump, SQL Server BACKUP)과 검사는 읽기 전용 연결에서도 실행된다. 처리기의 `validateTaskParameters` 복원 검사는
+  `DBUtils.isReadOnly`(메타데이터 변경 권한이 없는 연결 유형도 포함)라 남겼다. 읽기 전용 연결에서는 그 전에 위 검사가 거절한다.
+
+### 작업 형식별 전·후
+
+"전"은 `origin/command` `aeab6fd22d`, "후"는 이 브랜치. 연결은 모두 "읽기 전용 연결"(자동 커밋). 증거 `D:\Tools\_scratch\readonly-native-tasks\s\before|after\*.txt.log`, `shots\*.png`.
+
+| 형식 / 경로 | DB | 전 | 후 |
+|---|---|---|---|
+| 스크립트 실행(대화상자) `pgScriptExecute` | PostgreSQL | 명령줄 확인 뒤 psql이 `CREATE TABLE` 실행 | 묻지 않고 거절, 도구 시작 안 함 |
+| 스크립트 실행(대화상자) `mysqlScriptExecute` | MariaDB | mysql이 테이블 만듦 | 거절 |
+| 스크립트 실행(대화상자) `mysqlScriptExecute` | MySQL 8.4 | mysql 시작(이 PC의 MariaDB 클라이언트가 `caching_sha2_password`가 없어 로그인 실패) | 거절, 도구 시작 안 함 |
+| 저장된 스크립트 작업 `pgScriptExecute`·`mysqlScriptExecute` | PostgreSQL, MariaDB(후는 MySQL 8.4도) | 셸 명령 승인 뒤 테이블 만듦 | 승인을 묻지 않고 거절(실패한 실행) |
+| 읽기 전용을 끈 같은 연결의 저장된 스크립트 작업, 유지 관리 인덱스 다시 작성 | PostgreSQL, SQL Server | 실행 | 실행(다시 켜고 다시 연결한 뒤에는 거절) |
+| 저장된 스크립트 작업 `oracleScriptExecute` | Oracle | 거절 없이 sqlplus 명령줄을 만듦(이 PC에 sqlplus가 없어 실패) | 거절 |
+| 복원(대화상자) `pgDatabaseRestore`·`mysqlDatabaseRestore` | PostgreSQL, MariaDB | "Task parameters validation failed" | 새 거절 문구 |
+| 저장된 복원 작업 | PostgreSQL, MariaDB | "데이터베이스가 손상될 수 있습니다" 확인 뒤 "Task parameters validation failed" | 묻지 않고 거절 |
+| SQL Server 복원(대화상자) | SQL Server | 새 데이터베이스로 RESTORE 완료 | 거절, RESTORE 보내지 않음 |
+| 백업 pg_dump·SQL Server BACKUP | PostgreSQL, SQL Server | 실행 | 실행 |
+| 유지 관리 VACUUM·ANALYZE·REINDEX | PostgreSQL | 실행됨 | 거절 |
+| 유지 관리 인덱스 다시 작성·통계 업데이트·모든 통계 업데이트 | SQL Server | 실행됨 | 거절 |
+| 유지 관리 DBCC CHECKDB | SQL Server | 실행 | 실행 |
+| 유지 관리 ANALYZE TABLE | MariaDB, MySQL | 실행됨 | 거절 |
+| 유지 관리 OPTIMIZE·REPAIR TABLE | MariaDB, MySQL | 서버가 거절(1792) | 거절(서버에 보내지 않음) |
+| 유지 관리 CHECK TABLE | MariaDB, MySQL | 실행 | 실행 |
+| 유지 관리 통계 수집·스키마 컴파일 | Oracle | 실행됨 | 거절 |
+| 유지 관리 VALIDATE STRUCTURE | Oracle | 실행 | 실행 |
+| Object Explorer TRUNCATE·트리거 사용 안 함 | PostgreSQL, SQL Server | 전부터 거절(`navigator_change_restricted`) | 같음 |
+| 저장된 SQL 도구 작업(`mssqlToolTriggerDisable`, `oracleToolTriggerDisable`) | SQL Server, Oracle | 트리거를 끔 | **같음**(아래 "남은 것") |
+| 저장된 SQL 도구 작업(`pgToolTableTruncate`, `mysqlToolTruncateTable`) | PostgreSQL, MariaDB | 서버가 거절(25006, 1792) | 같음 |
+
+### 남은 것 (이 작업의 번들 밖)
+
+- **저장된 SQL 도구 작업.** `model.sql` `SQLToolExecuteHandler`가 연결을 알려 주지 않아(`DBTTaskInfoCollector` 아님) 작업 실행기가 판단하지 못한다.
+  Swing에는 이 작업을 만드는 화면이 없고(SWT 도구 마법사에서 저장했거나 `tasks.json`을 옮겨 온 작업만), SQL Server·Oracle에서는 읽기 전용 연결이어도 실행된다.
+  `SQLToolExecuteHandler`가 저장된 `objects`의 개체 ID로 연결을 알려 주면 이 형식들에 붙인 `requiresMutability`가 바로 쓰인다(`model.sql` 변경, 승인 필요).
+- **다른 번들의 작업 형식.** `ext.altibase`(TRUNCATE, MView 새로 고침, 컴파일 셋, 복제 시작·중지), `ext.db2`(TRUNCATE, REORG 인덱스, RUNSTATS),
+  `ext.exasol`(TRUNCATE)의 도구 형식과 `data.transfer`의 SQL 스크립트 작업(`scriptExecute`)에는 붙이지 않았다. SQL 스크립트 작업은 형식 전체를 막기보다
+  쿼리 창처럼 문장마다 판단해야 한다(읽기만 하는 스크립트도 있음).
+- **Chromite Agent의 SQL Server 복원.** `model.ai.tools` `AdminTools`는 여전히 `execute`를 부른다. 에이전트 실행기가 데이터베이스를 쓰는 도구를 읽기 전용
+  연결에서 먼저 거절하므로(`AIToolExecutor`, `READ_ONLY`) 지금 길은 막혀 있다.
+- 일정을 켤 때의 경고(`TaskScheduler.getWarnings`)는 읽기 전용 연결을 말하지 않는다. 예약 실행은 실패한 실행으로 기록되고 실패 알림이 뜬다.
 
 ## upstream(SWT) 대비 변경점
 
@@ -262,3 +343,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-02 읽기 전용 연결에서 `GRANT`·`REVOKE`·`DENY`도 거절(`SqlExecutionSafety.isPermissionStatement`, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄("분류하지 못하는 문장")
 - 2026-12-02 읽기 전용 연결은 데이터 가져오기도 막음(`DataSourceDescriptor.hasModifyPermission`의 `PERMISSION_IMPORT_DATA`, 사용자 결정), 연결 설정의 제한 도구 설명을 맞춤
 - 2026-12-02 `GRANT`·`REVOKE`·`DENY` 판단의 앞 공백·주석 건너뛰기를 정규식에서 한 번 훑는 코드로 바꿈(CodeQL `java/redos`: 반복 안의 반복이 긴 공백이나 블록 주석이 이어진 글에서 지수 시간). 판단은 같음
+- 2026-12-02 읽기 전용 연결의 작업 거절(앱 변경 226, `chromite/readonly-native-tasks`): 네이티브 스크립트 실행·복원, SQL Server 복원, 유지 관리의 바꾸는 동작을
+  시작하기 전에 거절(`ReadOnlyConnectionGuard`, `TaskRunJob`, 작업 형식의 `requiresMutability`). 전에는 psql·mysql이 테이블을 만들고 SQL Server RESTORE, VACUUM, 통계 갱신이 실행됐다.
+  저장된 SQL 도구 작업과 다른 번들의 작업 형식은 "남은 것 (이 작업의 번들 밖)"

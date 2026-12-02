@@ -490,7 +490,7 @@
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLCatalog" if="object.dataSource.supportsNativeClients()"/>
         </task>
-        <task id="mysqlScriptExecute" name="%task.mysqlScriptExecute.name" description="%task.mysqlScriptExecute.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/script.svg" type="mysql" handler="com.seizia.chromite.ext.mysql.tasks.MySQLScriptExecuteHandler">
+        <task id="mysqlScriptExecute" name="%task.mysqlScriptExecute.name" description="%task.mysqlScriptExecute.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/script.svg" type="mysql" handler="com.seizia.chromite.ext.mysql.tasks.MySQLScriptExecuteHandler" requiresMutability="true">
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLCatalog" if="object.dataSource.supportsNativeClients()"/>
         </task>
@@ -500,19 +500,19 @@
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLTable"/>
         </task>
-        <task id="mysqlToolRepairTable" name="%task.mysqlToolRepairTable.name" description="%task.mysqlToolRepairTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableRepair">
+        <task id="mysqlToolRepairTable" name="%task.mysqlToolRepairTable.name" description="%task.mysqlToolRepairTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableRepair" requiresMutability="true">
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLTable"/>
         </task>
-        <task id="mysqlToolAnalyzeTable" name="%task.mysqlToolAnalyzeTable.name" description="%task.mysqlToolAnalyzeTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableAnalyze">
+        <task id="mysqlToolAnalyzeTable" name="%task.mysqlToolAnalyzeTable.name" description="%task.mysqlToolAnalyzeTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableAnalyze" requiresMutability="true">
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLTable"/>
         </task>
-        <task id="mysqlToolOptimizeTable" name="%task.mysqlToolOptimizeTable.name" description="%task.mysqlToolOptimizeTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableOptimize">
+        <task id="mysqlToolOptimizeTable" name="%task.mysqlToolOptimizeTable.name" description="%task.mysqlToolOptimizeTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableOptimize" requiresMutability="true">
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLTable"/>
         </task>
-        <task id="mysqlToolTruncateTable" name="%task.mysqlToolTruncateTable.name" description="%task.mysqlToolTruncateTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableTruncate">
+        <task id="mysqlToolTruncateTable" name="%task.mysqlToolTruncateTable.name" description="%task.mysqlToolTruncateTable.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="mysqlTool" handler="com.seizia.chromite.ext.mysql.tasks.MySQLToolTableTruncate" requiresMutability="true">
             <datasource id="mysql"/>
             <objectType name="com.seizia.chromite.ext.mysql.model.MySQLTable"/>
         </task>

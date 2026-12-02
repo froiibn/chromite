@@ -816,3 +816,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   트리와 같은 크기 문장. [altibase.md](altibase.md) "공간 사용량".
 - 2026-11-17 개요 탭에 Altibase 계열 차트 8개(`model.admin/plugin.xml`, 공급자 `altibase`)와 `DashboardSampler`의 숫자 `STAT_TIMESTAMP`(UTC 밀리초,
   앱 변경 #139 작업 8). 위 "Altibase 계열 개요", 서버 정보는 [altibase.md](altibase.md) "개요 차트와 서버 정보".
+- 2026-12-02 유지 관리 대화상자: 읽기 전용 연결에서 데이터베이스를 바꾸는 동작은 실행 확인 없이 거절하고(`MaintenanceRunner.checkReadOnly`, `MaintenanceCommand.changesDatabase`),
+  검사(DBCC CHECKDB, CHECK TABLE, VALIDATE STRUCTURE)는 실행(앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
