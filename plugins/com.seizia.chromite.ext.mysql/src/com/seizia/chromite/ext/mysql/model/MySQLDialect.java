@@ -43,6 +43,7 @@ import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCon
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
@@ -53,6 +54,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -82,6 +84,9 @@ import java.util.regex.Pattern;
  *   1064 오류가 났다(docs/chromite/swing-query-commands.md "저장 루틴 DDL 글을 그대로 실행 (MySQL·MariaDB, SQL Server)").
  * - 2026-11-28 Chromite: {@link #readServerSessionId}: the connection ID for the query window tab
  *   (docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호").
+ * - 2026-12-03 Chromite: {@link #generateStoredProcedureCall}: 프로시저의 {@code { CALL … }} 뒤에 문장 구분자 {@code ;}를 둔다.
+ *   SQL 생성 ▸ CALL에서 루틴 둘 이상의 글이 구분자 없이 이어져 F5가 한 문장으로 보내 1064 등으로 실패했다(앱 변경 #228,
+ *   docs/chromite/swing-explorer-object-actions.md "SQL 생성 ▸ CALL의 MySQL·MariaDB 글").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -623,6 +628,26 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     protected boolean useBracketsForExec(DBSProcedure procedure) {
         // Use brackets for CallableStatement. Support for procedures only
         return procedure.getProcedureType() == DBSProcedureType.PROCEDURE;
+    }
+
+    /**
+     * Ends a procedure's {@code { CALL … }} with the statement delimiter, as a function's {@code SELECT f(…);} already
+     * is: Generate SQL ▸ CALL joins the calls of the selected routines into one text, and a query window running it as a
+     * script would otherwise send the calls up to the next delimiter as one statement, which the server (1064) or the
+     * driver refuses. The query window leaves the delimiter out of the statement it sends, so the call itself is the same.
+     */
+    @Override
+    public void generateStoredProcedureCall(
+        StringBuilder sql,
+        DBSProcedure proc,
+        Collection<? extends DBSProcedureParameter> parameters,
+        boolean castParams
+    ) {
+        super.generateStoredProcedureCall(sql, proc, parameters, castParams);
+        if (useBracketsForExec(proc)) {
+            // The escape is the last thing written: its closing brace, then a blank line
+            sql.insert(sql.lastIndexOf("}") + 1, SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+        }
     }
 
     @Override
