@@ -60,6 +60,9 @@ import java.util.function.Supplier;
  *     ({@link ClassifyingTokenMaker#addCode}), 코드 토큰이 방언의 주석 기호로 시작하면 거기서 줄 끝까지를 주석으로 둔다. 방언 기호가
  *     공백으로 끝나면 줄 끝도 그 공백이다(줄 바꿈은 공백 문자, 서버도 {@code --} 뒤 줄 바꿈을 주석으로 읽는다). 토크나이저를 방언별로
  *     새로 만들지 않은 것은 문자열·블록 주석·숫자 경계가 이미 맞기 때문이다.</li>
+ *     <li>토크나이저가 모르는 방언의 따옴표 이름({@code SQLDialect.getIdentifierQuoteStrings}, MySQL·MariaDB의 백틱)은 닫는 따옴표까지
+ *     이름 하나로 두고 그 뒤를 코드로 다시 읽는다({@link Words#quotedNameEnd}). 그래야 {@code `a#b`}·{@code `x -- y`} 안의 기호가 주석을
+ *     시작하지 않는다. 토크나이저가 스스로 읽는 {@code "..."}(문자열)와 {@code [...]}(대괄호 이름)는 전과 같다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -74,6 +77,8 @@ import java.util.function.Supplier;
  * - 2026-12-03 한 줄 주석의 시작을 방언의 한 줄 주석 기호로({@link Words#startsLineComment}, {@link ClassifyingTokenMaker#addChecked}):
  *   MySQL·MariaDB에서 {@code --SELECT 1}이 주석 색이었으나 서버는 식으로 실행했고({@code SELECT 5--1} = 6), {@code #} 주석은 주석 색이
  *   아니었다(앱 변경 #218, docs/chromite/design-spec.md "단어 분류")
+ * - 2026-12-03 방언의 따옴표 이름(백틱)을 이름 하나로({@link Words#quotedNameEnd}): 위 변경으로 {@code `a#b`}·{@code `x -- y`} 안의
+ *   기호부터 줄 끝까지가 주석 색이 되었다(앱 변경 #218 검토)
  */
 final class SqlTokenClassifier {
 
@@ -116,11 +121,60 @@ final class SqlTokenClassifier {
         // The dialect's single-line comment starts (MySQL "-- ", "--\t", "#")
         @NotNull
         private final String[] lineComments;
+        // The dialect's identifier quotes the lexer does not read itself (MySQL backtick)
+        private final List<String[]> nameQuotes = new ArrayList<>();
 
         private Words(@NotNull SQLDialect dialect) {
             this.dialect = dialect;
             String[] comments = dialect.getSingleLineComments();
             this.lineComments = comments == null ? new String[0] : comments;
+            String[][] quotes = dialect.getIdentifierQuoteStrings();
+            if (quotes != null) {
+                for (String[] quote : quotes) {
+                    // The lexer reads "..." as a string and [...] as a bracketed name
+                    if (quote != null && quote.length >= 2 && !CommonUtils.isEmpty(quote[0]) && !CommonUtils.isEmpty(quote[1])
+                        && !quote[0].equals("\"") && !quote[0].equals("'") && !quote[0].equals("[")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        nameQuotes.add(quote);
+                    }
+                }
+            }
+        }
+
+        /**
+         * The last index of a quoted name of the dialect that starts at {@code index} (a doubled closing quote is part of the
+         * name), {@code lineEnd - 1} when it is not closed on this line, or -1 when no such name starts there.
+         */
+        int quotedNameEnd(char[] array, int index, int lineEnd) {
+            for (String[] quote : nameQuotes) {
+                if (!startsWith(array, index, lineEnd, quote[0])) {
+                    continue;
+                }
+                int i = index + quote[0].length();
+                while (i < lineEnd) {
+                    if (startsWith(array, i, lineEnd, quote[1])) {
+                        if (!startsWith(array, i + quote[1].length(), lineEnd, quote[1])) {
+                            return i + quote[1].length() - 1;
+                        }
+                        i += 2 * quote[1].length();
+                    } else {
+                        i++;
+                    }
+                }
+                return lineEnd - 1;
+            }
+            return -1;
+        }
+
+        private static boolean startsWith(char[] array, int index, int lineEnd, @NotNull String text) {
+            if (index + text.length() > lineEnd) {
+                return false;
+            }
+            for (int k = 0; k < text.length(); k++) {
+                if (array[index + k] != text.charAt(k)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /**
@@ -289,7 +343,8 @@ final class SqlTokenClassifier {
         }
 
         /**
-         * Adds one token, with the dialect's single-line comments instead of the lexer's {@code --}.
+         * Adds one token, with the dialect's single-line comments instead of the lexer's {@code --} and the dialect's quoted
+         * names the lexer does not know.
          *
          * @return whether the tokens up to the line end were added, so the lexer's further tokens of the line are dropped
          */
@@ -303,7 +358,15 @@ final class SqlTokenClassifier {
                     addCode(array, start + 1, startOffset + 1);
                     return true;
                 }
-                if (canStartLineComment(tokenType) && current.startsLineComment(array, start, lineEnd)) {
+                int nameEnd = isCode(tokenType) ? current.quotedNameEnd(array, start, lineEnd) : -1;
+                if (nameEnd >= 0) {
+                    // A quoted name the lexer does not know (MySQL `a#b`): one name, so nothing in it starts a comment; the rest
+                    // after it is code
+                    addPart(array, start, nameEnd, TokenTypes.IDENTIFIER, startOffset);
+                    addCode(array, nameEnd + 1, startOffset + nameEnd + 1 - start);
+                    return true;
+                }
+                if (isCode(tokenType) && current.startsLineComment(array, start, lineEnd)) {
                     // A comment the lexer does not know (MySQL "#")
                     inLineComment = true;
                     addPart(array, start, lineEnd - 1, TokenTypes.COMMENT_EOL, startOffset);
@@ -319,7 +382,8 @@ final class SqlTokenClassifier {
 
         /**
          * Adds the rest of the line from {@code from} as code: lexed again from the normal state, each token checked again
-         * ({@link #addChecked}), so a later {@code -- } or {@code #} of the dialect is still a comment.
+         * ({@link #addChecked}), so a later {@code -- } or {@code #} of the dialect is still a comment and a later quoted name
+         * still one name.
          */
         private void addCode(char[] array, int from, int startOffset) {
             if (from >= lineEnd) {
@@ -349,10 +413,10 @@ final class SqlTokenClassifier {
         }
 
         /**
-         * Whether a token of this type can start a comment: not a string, comment, bracketed name or white space, whose
-         * text may continue from the line before.
+         * Whether a token of this type is code that can start a comment or a quoted name: not a string, comment, bracketed
+         * name or white space, whose text may continue from the line before.
          */
-        private static boolean canStartLineComment(int tokenType) {
+        private static boolean isCode(int tokenType) {
             return switch (tokenType) {
                 case TokenTypes.NULL, TokenTypes.WHITESPACE, TokenTypes.COMMENT_EOL, TokenTypes.COMMENT_MULTILINE,
                      TokenTypes.COMMENT_DOCUMENTATION, TokenTypes.COMMENT_KEYWORD, TokenTypes.COMMENT_MARKUP,
