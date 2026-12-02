@@ -548,7 +548,7 @@
     <extension point="com.seizia.chromite.task">
         <category id="exasol" name="Exasol" description="Exasol database task" icon="icons/exasol_icon.png"/>
         <category id="exasolTool" parent="exasol" name="Tools" description="Exasol database tools" icon="icons/exasol_icon.png"/>
-        <task id="exasolToolTruncateTable" name="Truncate table" description="Truncate table(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="exasolTool" handler="com.seizia.chromite.ext.exasol.tasks.ExasolToolTableTruncate">
+        <task id="exasolToolTruncateTable" name="Truncate table" description="Truncate table(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="exasolTool" handler="com.seizia.chromite.ext.exasol.tasks.ExasolToolTableTruncate" requiresMutability="true">
             <datasource id="exasol"/>
             <objectType name="com.seizia.chromite.ext.exasol.model.ExasolTable"/>
         </task>

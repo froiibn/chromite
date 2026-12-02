@@ -3,7 +3,8 @@
 쿼리 창(F5)과 스크립트의 `@ai` 명령이 SQL을 실행하기 전에 묻거나 막는 네 가지를 정리한다.
 SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순위 항목 B-S7, B-S8, C-58을 고친 기록과,
 읽기 전용 연결의 변경 문 거절(앱 변경 213, 아래 "읽기 전용 연결의 변경 문 거절"),
-쿼리 창 밖에서 데이터베이스를 바꾸는 작업(네이티브 도구, 복원, 유지 관리)의 거절(앱 변경 226, 아래 "읽기 전용 연결의 작업 거절")이다.
+쿼리 창 밖에서 데이터베이스를 바꾸는 작업(네이티브 도구, 복원, 유지 관리)의 거절(앱 변경 226, 아래 "읽기 전용 연결의 작업 거절"),
+저장된 SQL 도구 작업의 거절과 실행 문맥(앱 변경 233·235, 아래 "저장된 SQL 도구 작업")이다.
 
 ## 목적
 
@@ -29,6 +30,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 | `registry/task/ReadOnlyConnectionGuard.java` (새 파일), `TaskRunJob` | 데이터베이스를 바꾸는 작업 형식(`requiresMutability`)·관리 작업의 읽기 전용 연결 거절(2026-12-02, 앱 변경 226) |
 | `tasks.native` `AbstractNativeToolHandler`, `model.admin` `NativeBackupRestore`·`SQLServerBackupRestore`·`MaintenanceRunner`·`MaintenanceCommand`·방언 넷 | 작업의 연결 알림, 복원·스크립트·유지 관리 경로의 같은 거절(앱 변경 226) |
 | `ext.postgresql`·`ext.mysql`·`ext.oracle`·`ext.mssql` `plugin.xml` | 바꾸는 작업 형식에 `requiresMutability="true"`(앱 변경 226) |
+| `model.sql` `SQLToolExecuteHandler`, `ext.altibase`·`ext.db2`·`ext.exasol` `plugin.xml`, `ext.postgresql` `PostgreToolBaseVacuum` | 저장된 SQL 도구 작업의 연결 알림, 바꾸는 도구 형식의 `requiresMutability`, 도구만의 격리된 자동 커밋 문맥(앱 변경 233·235) |
 | `ui.swing/OptionsDialog.java` | 일반 ▸ 쿼리 편집기에 확인란 두 개 |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 화면 문구(영어, 한국어) |
 | `model/SQLQuery` | `isDropDangerous`, `isDeleteUpdateDangerous`, `isTruncate`(2026-11-07) — JSQLParser 판단 |
@@ -263,15 +265,83 @@ configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused
 
 ### 남은 것 (이 작업의 번들 밖)
 
-- **저장된 SQL 도구 작업.** `model.sql` `SQLToolExecuteHandler`가 연결을 알려 주지 않아(`DBTTaskInfoCollector` 아님) 작업 실행기가 판단하지 못한다.
-  Swing에는 이 작업을 만드는 화면이 없고(SWT 도구 마법사에서 저장했거나 `tasks.json`을 옮겨 온 작업만), SQL Server·Oracle에서는 읽기 전용 연결이어도 실행된다.
-  `SQLToolExecuteHandler`가 저장된 `objects`의 개체 ID로 연결을 알려 주면 이 형식들에 붙인 `requiresMutability`가 바로 쓰인다(`model.sql` 변경, 승인 필요).
-- **다른 번들의 작업 형식.** `ext.altibase`(TRUNCATE, MView 새로 고침, 컴파일 셋, 복제 시작·중지), `ext.db2`(TRUNCATE, REORG 인덱스, RUNSTATS),
-  `ext.exasol`(TRUNCATE)의 도구 형식과 `data.transfer`의 SQL 스크립트 작업(`scriptExecute`)에는 붙이지 않았다. SQL 스크립트 작업은 형식 전체를 막기보다
-  쿼리 창처럼 문장마다 판단해야 한다(읽기만 하는 스크립트도 있음).
+- **저장된 SQL 도구 작업.** 2026-12-02 앱 변경 233에서 고쳤다(아래 "저장된 SQL 도구 작업").
+- **다른 번들의 작업 형식.** `ext.altibase`·`ext.db2`·`ext.exasol`의 도구 형식은 앱 변경 233에서 붙였다(아래). `data.transfer`의 SQL 스크립트 작업
+  (`scriptExecute`)에는 붙이지 않았다. SQL 스크립트 작업은 형식 전체를 막기보다 쿼리 창처럼 문장마다 판단해야 한다(읽기만 하는 스크립트도 있음).
 - **Chromite Agent의 SQL Server 복원.** `model.ai.tools` `AdminTools`는 여전히 `execute`를 부른다. 에이전트 실행기가 데이터베이스를 쓰는 도구를 읽기 전용
   연결에서 먼저 거절하므로(`AIToolExecutor`, `READ_ONLY`) 지금 길은 막혀 있다.
 - 일정을 켤 때의 경고(`TaskScheduler.getWarnings`)는 읽기 전용 연결을 말하지 않는다. 예약 실행은 실패한 실행으로 기록되고 실패 알림이 뜬다.
+
+## 저장된 SQL 도구 작업 (2026-12-02, 앱 변경 233·235)
+
+SQL 도구 작업은 `model.sql` `SQLToolExecuteHandler`를 처리기로 쓰는 작업 형식이다(TRUNCATE, 트리거 사용/사용 안 함, MView 새로 고침, 통계 수집, VACUUM·ANALYZE,
+SQL Server·MySQL·PostgreSQL·DB2 도구, Altibase, Exasol). Swing에는 이 작업을 만드는 화면이 없다. SWT 도구 마법사가 저장했거나 옮겨 온 `tasks.json`의 작업이
+Database Tasks 창과 예약 실행(`TaskRunJob`)으로 실행된다. Chromite Agent는 작업을 만들거나 실행하지 않는다(`model.ai*`에 작업 관리자 호출 없음).
+Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유지 관리 대화상자(`MaintenanceRunner`)는 이 처리기의 실행을 쓰지 않는다(문장 모양만 빌림).
+
+### 저장된 SQL 도구 작업의 읽기 전용 연결
+
+- **원인.** 앱 변경 226의 `ReadOnlyConnectionGuard.checkTask`는 처리기가 `DBTTaskInfoCollector`로 알려 주는 연결만 본다. `SQLToolExecuteHandler`는 그 인터페이스가
+  없어 `requiresMutability`를 붙인 형식도 판단하지 못하고 실행했다.
+- **고친 것.** `SQLToolExecuteHandler.collectTaskInfo`가 저장된 `objects`의 개체 ID(`SQLToolExecuteSettings.saveConfiguration`이 쓰는 `연결 ID/…`)의 첫 부분으로
+  연결을 알려 준다. 연결하지 않는다. 작업 ID를 코드에 적지 않는다.
+- **`requiresMutability="true"`를 새로 붙인 형식.** `ext.altibase`: TRUNCATE, MView 새로 고침, 뷰·프로시저·패키지 컴파일, 복제 시작·중지.
+  `ext.db2`: TRUNCATE, REORG 인덱스(`ADMIN_CMD 'REORG INDEXES …'`), RUNSTATS(`ADMIN_CMD 'RUNSTATS …'`, 카탈로그 통계를 바꿈). `ext.exasol`: TRUNCATE.
+  ext.postgresql·mysql·oracle·mssql의 바꾸는 형식은 앱 변경 226에서 붙였다.
+- **검사만 하는 형식은 그대로 실행한다.** `mysqlToolCheckTable`(CHECK TABLE), `oracleToolValidateStructure`(VALIDATE STRUCTURE), `db2ToolTableReorgCheck`
+  (`SYSPROC.REORGCHK_TB_STATS`: 현재 통계로 재구성 필요 여부를 계산해 세션 임시 표에 돌려줌, 카탈로그를 바꾸지 않음. DB2 서버가 없어 문서로만 판단).
+
+### SQL 도구 작업의 실행 문맥
+
+- **원인.** `executeTool`은 개체마다 `DBUtils.openUtilSession`을 열었다. 이 함수는 메타데이터 연결 설정과 상관없이 인스턴스의 주 문맥
+  (`getOrOpenDefaultContext(object, false)`)을 쓴다. 측정: "별도 메타데이터 연결" 기본값이면 도구 문맥 = 주 문맥 ≠ 메타데이터 문맥, 끄면 셋이 같다.
+  쿼리 창마다 별도 연결을 끈 연결(그리고 단일 연결)의 쿼리 창은 이 주 문맥을 쓴다. 그래서 도구가 그 창의 열린 트랜잭션에 닿았다.
+  - `isRunInAutoCommit()`(PostgreSQL VACUUM)이면 주 문맥을 자동 커밋으로 바꿨다가 되돌렸다. 바꾸는 순간 창의 트랜잭션이 커밋됐다.
+  - MySQL·MariaDB·Oracle의 DDL 도구(TRUNCATE 등)는 같은 세션에서 열린 트랜잭션을 암시적으로 커밋한다. 앱은 여전히 트랜잭션이 열려 있다고 표시했다.
+  - SQL Server·PostgreSQL의 도구 문장은 창의 트랜잭션에 들어갔다. 작업은 성공으로 기록되지만 커밋되지 않았고, 창에서 롤백하면 도구의 변경도 되돌려졌다.
+  - PostgreSQL TRUNCATE의 "Run in separate transaction"(`run_in_separate_transaction`)은 실행 전에 주 문맥을 커밋했다(`PostgreToolTableTruncate.commitChanges`).
+- **고친 것.** 도구 문장은 대상 인스턴스마다 그 실행만의 격리된 문맥(`DBSInstance.openIsolatedContext`, 이름 "SQL tool")에서 자동 커밋으로 실행하고 실행이 끝나면 닫는다.
+  `isRunInAutoCommit`은 쓸 곳이 없어 지웠다(`SQLToolExecuteHandler`, `PostgreToolBaseVacuum`). PostgreSQL TRUNCATE의 "Run in separate transaction"도
+  뜻이 없어져(도구 문맥은 늘 새 자동 커밋 연결이라 커밋할 것이 없고 TRUNCATE는 늘 자기 트랜잭션) 설정, 커밋 코드(`commitChanges`), 모든 언어의 문구 키
+  (`…PostgreToolTableTruncateSettings.running.*`)를 지웠다. 예전 작업에 남은 `run_in_separate_transaction` 키는 읽지 않는다
+  (`PostgreToolTableTruncateSettings.loadConfiguration`은 아는 키만 읽음). 참조는 이 두 클래스와 `bundle*.properties`뿐이었다(plugin.xml·다른 번들 없음).
+  `SQLToolExecuteHandler.isRunInSeparateTransaction`은 이 변경 전부터 부르는 곳이 없던 메서드라 그대로 두었다.
+- **묻기 대신 격리를 고른 이유.** 작업은 예약 실행처럼 화면 없이 돌 수 있어 커밋/롤백/취소를 물을 자리가 없고, 물어도 사용자의 트랜잭션을 끝내야만 작업이 돈다.
+  격리하면 사용자의 트랜잭션은 건드리지 않고 작업도 돈다. 유지 관리 대화상자(`MaintenanceRunner`, 격리 + 자동 커밋)와 Object Explorer 유지 관리 명령
+  (`ObjectMaintenanceActions`, 격리)도 같은 이유로 이미 그렇게 한다. 자동 커밋을 고른 이유: 처리기는 문장마다 성공·오류를 기록하고 다음 문장을 계속하므로,
+  끝에서 한 번 커밋하면 PostgreSQL처럼 오류 뒤 트랜잭션이 중단되는 DB에서 기록된 성공이 되돌려진다. VACUUM은 트랜잭션 블록 안에서 실행할 수 없다.
+  쿼리 창의 실행 문맥이 수동 커밋이어도 도구의 변경은 문장마다 커밋된다(전에는 그 창의 커밋을 기다렸다).
+- **그대로 둔 것.** 사용자의 열린 트랜잭션이 도구가 바꾸는 표의 잠금을 쥐고 있으면 도구 세션은 그 잠금을 기다린다(작업 취소로 멈춤). 데이터를 바꾸지는 않는다.
+
+### 확인 (2026-12-02)
+
+"전"은 `origin/command` `5362dffac6`의 빌드, "후"는 이 브랜치의 빌드. 앱 안 시험 에이전트(Swing 개체를 직접 부름)로 `tasks.json`에 옮겨 온 모양의 작업
+(`objects`/`objectId`)을 만들고 작업 관리자(`scheduleTask`, Database Tasks 창의 길)로 실행했다. 데이터베이스 상태는 앱 밖의 별도 세션에서 읽었다.
+증거: `D:\Tools\_scratch\sql-tool-task-safety\s\before|after\*.txt.log`, `*.state.txt`.
+
+읽기 전용 연결(자동 커밋):
+
+| 형식 | DB | 전 | 후 |
+|---|---|---|---|
+| `pgToolTableVacuum` | PostgreSQL 17 | **실행됨**(`vacuum_count` 0→1) | 거절, 문장 보내지 않음 |
+| `pgToolTableAnalyze` | PostgreSQL 17 | **실행됨**(`analyze_count` 0→1) | 거절 |
+| `pgToolTableTruncate`, `pgToolTriggerDisable` | PostgreSQL 17 | 서버가 거절(25006) | 거절(서버에 보내지 않음) |
+| `mssqlToolTriggerDisable` | SQL Server 2022 | **트리거 꺼짐**(`is_disabled` 0→1) | 거절, 0 그대로 |
+| `mssqlToolTableRebuild` | SQL Server 2022 | **`ALTER INDEX ALL … REBUILD` 성공** | 거절 |
+| `mysqlToolTruncateTable` | MariaDB 11.8 | 서버가 거절(1792, 앱 변경 226 표) | 거절, 100행 그대로 |
+| `mysqlToolCheckTable` | MariaDB 11.8 | (검사, 거절 대상 아님) | 실행(`CHECK TABLE`, 도구 문맥) |
+
+수동 커밋, 쿼리 창마다 별도 연결 안 함(창 = 주 문맥). 창에서 `chr_233_u`에 INSERT(커밋 안 함) 뒤 다른 표 `chr_233_t`에 작업 실행:
+
+| 형식 | DB | 전 | 후 |
+|---|---|---|---|
+| `pgToolTableVacuum` | PostgreSQL 17 | **창의 INSERT가 커밋됨**(밖에서 0→1행, 세션 `idle in transaction`→`idle`) | VACUUM은 "SQL tool" 세션에서 실행(`vacuum_count` +1), 창 트랜잭션 그대로(밖에서 0행), 창 ROLLBACK 뒤 0행 |
+| `pgToolTableTruncate` + `run_in_separate_transaction` | PostgreSQL 17 | (코드) 실행 전 주 문맥을 커밋 | 도구 세션에서 TRUNCATE, 창 트랜잭션 그대로(밖에서 0행). 이 확인 뒤 설정 자체를 지움 |
+| `mssqlToolTriggerDisable` | SQL Server 2022 | **창의 트랜잭션에 들어감**(작업 성공, `sys.triggers` 잠김), 창 ROLLBACK이 트리거 끄기도 되돌림 | 도구 세션에서 커밋(`is_disabled` 1, 잠금 없음), 창 INSERT는 커밋 안 됨, 창 ROLLBACK 뒤 0행·트리거는 꺼진 그대로 |
+| `mysqlToolTruncateTable` | MariaDB 11.8 | **창의 INSERT가 암시적으로 커밋됨**(밖에서 1행), 앱은 트랜잭션이 열렸다고 표시 | 도구 세션에서 TRUNCATE(0행), 창 INSERT 커밋 안 됨(밖에서 0행), ROLLBACK 뒤 0행 |
+| `pgToolTableVacuum`, 쿼리 창 기본 설정(창마다 자기 세션) | PostgreSQL 17 | 창 트랜잭션 그대로(도구는 주 문맥) | (같은 경로, 도구 세션) |
+
+Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코드).
 
 ## upstream(SWT) 대비 변경점
 
@@ -346,3 +416,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-02 읽기 전용 연결의 작업 거절(앱 변경 226, `chromite/readonly-native-tasks`): 네이티브 스크립트 실행·복원, SQL Server 복원, 유지 관리의 바꾸는 동작을
   시작하기 전에 거절(`ReadOnlyConnectionGuard`, `TaskRunJob`, 작업 형식의 `requiresMutability`). 전에는 psql·mysql이 테이블을 만들고 SQL Server RESTORE, VACUUM, 통계 갱신이 실행됐다.
   저장된 SQL 도구 작업과 다른 번들의 작업 형식은 "남은 것 (이 작업의 번들 밖)"
+- 2026-12-02 저장된 SQL 도구 작업(앱 변경 233·235, `chromite/sql-tool-task-safety`): `SQLToolExecuteHandler`가 작업의 연결을 알려 주어 읽기 전용 연결에서 바꾸는
+  형식을 거절(전에는 PostgreSQL VACUUM·ANALYZE, SQL Server 트리거 끄기·인덱스 다시 작성이 실행됨), `ext.altibase`·`ext.db2`·`ext.exasol`의 바꾸는 도구 형식에
+  `requiresMutability`. 도구 문장은 실행만의 격리된 자동 커밋 문맥에서 실행(전에는 주 문맥에서 실행해 그 문맥을 쓰는 쿼리 창의 열린 트랜잭션을 VACUUM·MySQL TRUNCATE가
+  커밋하고 SQL Server 도구 문장이 그 트랜잭션에 섞임), `isRunInAutoCommit` 삭제. 위 "저장된 SQL 도구 작업"
+- 2026-12-02 PostgreSQL TRUNCATE 도구의 "Run in separate transaction"(설정, `commitChanges`, 모든 언어의 문구 키) 삭제: 도구가 늘 실행만의 자동 커밋 문맥에서 돌아
+  뜻이 없어짐. 예전 작업의 키는 무시. 위 "SQL 도구 작업의 실행 문맥"

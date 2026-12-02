@@ -348,3 +348,5 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   (앱 변경 #141, `chromite/small-menus-applicable`, [context-menus.md](context-menus.md)).
 - 2026-12-02 저장된 작업 실행: 데이터베이스를 바꾸는 형식(`requiresMutability`)은 연결이 읽기 전용이면 확인·명령줄 승인 전에 실패한 실행으로 거절
   (`TaskRunJob`, `ReadOnlyConnectionGuard`, 앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
+- 2026-12-02 저장된 SQL 도구 작업(TRUNCATE, VACUUM, 트리거 등)도 읽기 전용 연결에서 같은 거절을 받고, 쿼리 창이 쓰는 주 세션 대신 실행만의 세션에서 돈다
+  (앱 변경 233·235, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "저장된 SQL 도구 작업")
