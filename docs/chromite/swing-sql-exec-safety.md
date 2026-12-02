@@ -143,7 +143,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 - **고친 것.** 준비 Job이 문장을 나눈 뒤 `SqlExecutionSafety.checkReadOnly`가 읽기 전용 연결이면 문장마다(`GO` 배치는 다시 문장으로) SWT와 같은 판단에
   TRUNCATE와 위험한 문 확인의 DROP 판단을 더해 본다: `SQLQuery.isMutatingStatement()`(INSERT, UPDATE, DELETE, MERGE, CREATE, ALTER, DROP, `SELECT … INTO`,
   쓰는 WITH), `isTruncate()`, `isDrop`, LSM 파서가 객체 작업으로 읽는 문장(`recognizeAll`: JSQLParser가 읽지 못하는 `ALTER PROCEDURE`, `CREATE PACKAGE`,
-  `RENAME` 등), 그리고 `GRANT`·`REVOKE`·`DENY`(문장 첫 낱말, `isPermissionStatement`, 사용자 결정 2026-12-02: 두 파서 모두 바꾸는 문장으로 보지 않음).
+  `RENAME` 등), 그리고 `GRANT`·`REVOKE`·`DENY`(문장 접두어와 앞의 공백·주석을 한 번 훑어 건너뛴 첫 낱말, `isPermissionStatement`, 사용자 결정 2026-12-02: 두 파서 모두 바꾸는 문장으로 보지 않음).
   하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
   사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
   objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
@@ -261,3 +261,4 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-02 읽기 전용 연결의 거절 글을 따로 둠(`editor_sql_read_only_refused`, 사용자 결정): 실행 제한 글을 빌려 쓰던 것을 바꿈. 쿼리 창·`@include`·예약 실행이 같은 글
 - 2026-12-02 읽기 전용 연결에서 `GRANT`·`REVOKE`·`DENY`도 거절(`SqlExecutionSafety.isPermissionStatement`, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄("분류하지 못하는 문장")
 - 2026-12-02 읽기 전용 연결은 데이터 가져오기도 막음(`DataSourceDescriptor.hasModifyPermission`의 `PERMISSION_IMPORT_DATA`, 사용자 결정), 연결 설정의 제한 도구 설명을 맞춤
+- 2026-12-02 `GRANT`·`REVOKE`·`DENY` 판단의 앞 공백·주석 건너뛰기를 정규식에서 한 번 훑는 코드로 바꿈(CodeQL `java/redos`: 반복 안의 반복이 긴 공백이나 블록 주석이 이어진 글에서 지수 시간). 판단은 같음

@@ -42,7 +42,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * 쿼리 창(F5)의 실행 전 안전 확인: 연결의 "스크립트 실행 제한", 읽기 전용 연결의 변경 문 거절과 데이터를 잃을 수 있는 문(WHERE 없는 UPDATE/DELETE, TRUNCATE, DROP)의 확인.
@@ -81,6 +80,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  * - 2026-12-02 거절 글을 {@code editor_sql_read_only_refused}로 따로 둠(사용자 결정, 전에는 실행 제한 글을 빌려 씀)
  * - 2026-12-02 읽기 전용 연결에서 GRANT·REVOKE·DENY도 거절({@link #isPermissionStatement}, 사용자 결정). 프로시저 호출과 블록은 그대로 서버로 보냄
+ * - 2026-12-02 첫 낱말 앞의 공백과 주석을 정규식 대신 한 번 훑어 건너뜀({@link #skipSpaceAndComments}). 반복 안에 반복이 있는 정규식이
+ *   긴 공백이나 블록 주석의 열기·닫기가 길게 이어진 글에서 지수 시간 되짚기를 할 수 있었다(CodeQL java/redos). 판단은 같다
  */
 final class SqlExecutionSafety {
 
@@ -89,9 +90,8 @@ final class SqlExecutionSafety {
     private static final String NEVER = "never"; //$NON-NLS-1$
     private static final String PROMPT = "prompt"; //$NON-NLS-1$
 
-    // A statement that grants or takes away permissions, after leading comments: no parser of the product reads REVOKE or DENY
-    private static final Pattern PERMISSION_STATEMENT = Pattern.compile(
-        "(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*(?:GRANT|REVOKE|DENY)\\b", Pattern.CASE_INSENSITIVE | Pattern.DOTALL); //$NON-NLS-1$
+    // The first words of a statement that grants or takes away permissions: no parser of the product reads REVOKE or DENY
+    private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private SqlExecutionSafety() {
     }
@@ -187,7 +187,54 @@ final class SqlExecutionSafety {
      */
     private static boolean isPermissionStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         String text = query.getText();
-        return PERMISSION_STATEMENT.matcher(text).region(dataSource.getSQLDialect().getStatementPrefixLength(text), text.length()).lookingAt();
+        return startsWithPermissionWord(text, dataSource.getSQLDialect().getStatementPrefixLength(text));
+    }
+
+    /**
+     * Whether the text from {@code from} on starts, after spaces and comments, with GRANT, REVOKE or DENY as a whole word
+     * (any case; a letter, digit or underscore right after it makes it another word).
+     */
+    private static boolean startsWithPermissionWord(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        for (String word : PERMISSION_WORDS) {
+            int end = start + word.length();
+            if (text.regionMatches(true, start, word, 0, word.length()) && (end == text.length() || !isWordChar(text.charAt(end)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The offset of the first character from {@code from} on that is not a space, part of a {@code --} line comment or of a
+     * closed block comment. One pass with no backtracking, so a long run of spaces or comments costs linear time. An
+     * unclosed block comment is not skipped (the text then does not start with a word).
+     */
+    private static int skipSpaceAndComments(@NotNull String text, int from) {
+        int i = from;
+        int length = text.length();
+        while (i < length) {
+            char c = text.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B') {
+                i++;
+            } else if (c == '-' && i + 1 < length && text.charAt(i + 1) == '-') {
+                int lineEnd = text.indexOf('\n', i + 2);
+                i = lineEnd < 0 ? length : lineEnd + 1;
+            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
+                int commentEnd = text.indexOf("*/", i + 2); //$NON-NLS-1$
+                if (commentEnd < 0) {
+                    return i;
+                }
+                i = commentEnd + 2;
+            } else {
+                return i;
+            }
+        }
+        return i;
+    }
+
+    private static boolean isWordChar(char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_';
     }
 
     /**
