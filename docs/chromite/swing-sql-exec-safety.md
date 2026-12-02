@@ -301,8 +301,11 @@ Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유
   - SQL Server·PostgreSQL의 도구 문장은 창의 트랜잭션에 들어갔다. 작업은 성공으로 기록되지만 커밋되지 않았고, 창에서 롤백하면 도구의 변경도 되돌려졌다.
   - PostgreSQL TRUNCATE의 "Run in separate transaction"(`run_in_separate_transaction`)은 실행 전에 주 문맥을 커밋했다(`PostgreToolTableTruncate.commitChanges`).
 - **고친 것.** 도구 문장은 대상 인스턴스마다 그 실행만의 격리된 문맥(`DBSInstance.openIsolatedContext`, 이름 "SQL tool")에서 자동 커밋으로 실행하고 실행이 끝나면 닫는다.
-  `isRunInAutoCommit`은 쓸 곳이 없어 지웠다(`SQLToolExecuteHandler`, `PostgreToolBaseVacuum`). PostgreSQL TRUNCATE의 커밋은 이제 자동 커밋인 도구 문맥만 보므로
-  아무것도 커밋하지 않는다.
+  `isRunInAutoCommit`은 쓸 곳이 없어 지웠다(`SQLToolExecuteHandler`, `PostgreToolBaseVacuum`). PostgreSQL TRUNCATE의 "Run in separate transaction"도
+  뜻이 없어져(도구 문맥은 늘 새 자동 커밋 연결이라 커밋할 것이 없고 TRUNCATE는 늘 자기 트랜잭션) 설정, 커밋 코드(`commitChanges`), 모든 언어의 문구 키
+  (`…PostgreToolTableTruncateSettings.running.*`)를 지웠다. 예전 작업에 남은 `run_in_separate_transaction` 키는 읽지 않는다
+  (`PostgreToolTableTruncateSettings.loadConfiguration`은 아는 키만 읽음). 참조는 이 두 클래스와 `bundle*.properties`뿐이었다(plugin.xml·다른 번들 없음).
+  `SQLToolExecuteHandler.isRunInSeparateTransaction`은 이 변경 전부터 부르는 곳이 없던 메서드라 그대로 두었다.
 - **묻기 대신 격리를 고른 이유.** 작업은 예약 실행처럼 화면 없이 돌 수 있어 커밋/롤백/취소를 물을 자리가 없고, 물어도 사용자의 트랜잭션을 끝내야만 작업이 돈다.
   격리하면 사용자의 트랜잭션은 건드리지 않고 작업도 돈다. 유지 관리 대화상자(`MaintenanceRunner`, 격리 + 자동 커밋)와 Object Explorer 유지 관리 명령
   (`ObjectMaintenanceActions`, 격리)도 같은 이유로 이미 그렇게 한다. 자동 커밋을 고른 이유: 처리기는 문장마다 성공·오류를 기록하고 다음 문장을 계속하므로,
@@ -333,7 +336,7 @@ Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유
 | 형식 | DB | 전 | 후 |
 |---|---|---|---|
 | `pgToolTableVacuum` | PostgreSQL 17 | **창의 INSERT가 커밋됨**(밖에서 0→1행, 세션 `idle in transaction`→`idle`) | VACUUM은 "SQL tool" 세션에서 실행(`vacuum_count` +1), 창 트랜잭션 그대로(밖에서 0행), 창 ROLLBACK 뒤 0행 |
-| `pgToolTableTruncate` + `run_in_separate_transaction` | PostgreSQL 17 | (코드) 실행 전 주 문맥을 커밋 | 도구 세션에서 TRUNCATE, 창 트랜잭션 그대로(밖에서 0행) |
+| `pgToolTableTruncate` + `run_in_separate_transaction` | PostgreSQL 17 | (코드) 실행 전 주 문맥을 커밋 | 도구 세션에서 TRUNCATE, 창 트랜잭션 그대로(밖에서 0행). 이 확인 뒤 설정 자체를 지움 |
 | `mssqlToolTriggerDisable` | SQL Server 2022 | **창의 트랜잭션에 들어감**(작업 성공, `sys.triggers` 잠김), 창 ROLLBACK이 트리거 끄기도 되돌림 | 도구 세션에서 커밋(`is_disabled` 1, 잠금 없음), 창 INSERT는 커밋 안 됨, 창 ROLLBACK 뒤 0행·트리거는 꺼진 그대로 |
 | `mysqlToolTruncateTable` | MariaDB 11.8 | **창의 INSERT가 암시적으로 커밋됨**(밖에서 1행), 앱은 트랜잭션이 열렸다고 표시 | 도구 세션에서 TRUNCATE(0행), 창 INSERT 커밋 안 됨(밖에서 0행), ROLLBACK 뒤 0행 |
 | `pgToolTableVacuum`, 쿼리 창 기본 설정(창마다 자기 세션) | PostgreSQL 17 | 창 트랜잭션 그대로(도구는 주 문맥) | (같은 경로, 도구 세션) |
@@ -417,3 +420,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   형식을 거절(전에는 PostgreSQL VACUUM·ANALYZE, SQL Server 트리거 끄기·인덱스 다시 작성이 실행됨), `ext.altibase`·`ext.db2`·`ext.exasol`의 바꾸는 도구 형식에
   `requiresMutability`. 도구 문장은 실행만의 격리된 자동 커밋 문맥에서 실행(전에는 주 문맥에서 실행해 그 문맥을 쓰는 쿼리 창의 열린 트랜잭션을 VACUUM·MySQL TRUNCATE가
   커밋하고 SQL Server 도구 문장이 그 트랜잭션에 섞임), `isRunInAutoCommit` 삭제. 위 "저장된 SQL 도구 작업"
+- 2026-12-02 PostgreSQL TRUNCATE 도구의 "Run in separate transaction"(설정, `commitChanges`, 모든 언어의 문구 키) 삭제: 도구가 늘 실행만의 자동 커밋 문맥에서 돌아
+  뜻이 없어짐. 예전 작업의 키는 무시. 위 "SQL 도구 작업의 실행 문맥"

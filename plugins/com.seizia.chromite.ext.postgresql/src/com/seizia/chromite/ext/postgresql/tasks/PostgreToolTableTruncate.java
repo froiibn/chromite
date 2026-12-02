@@ -18,24 +18,30 @@
 package com.seizia.chromite.ext.postgresql.tasks;
 
 import org.jkiss.code.NotNull;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.model.PostgreServerExtension;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableBase;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerExtensionBase;
 import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
-import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 
+/**
+ * The TRUNCATE tool of PostgreSQL tables.
+ *
+ * 설계: DBeaver의 "Run in separate transaction"(저장 키 {@code run_in_separate_transaction})은 도구 문장 전에 도구 문맥의 열린 트랜잭션을
+ * 커밋했다. 그 문맥이 주 세션이라 쿼리 창의 트랜잭션을 묻지 않고 커밋했다. 이제 SQL 도구는 실행만의 격리된 자동 커밋 문맥에서 돌아
+ * ({@code SQLToolExecuteHandler}) 커밋할 것이 없고 TRUNCATE는 늘 자기 트랜잭션이므로 그 설정이 없다. 예전에 저장된 작업의 키는 읽지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-02 Chromite: "Run in separate transaction"과 그 커밋({@code commitChanges}) 삭제(앱 변경 235,
+ *   docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 실행 문맥")
+ */
 public class PostgreToolTableTruncate extends PostgreToolWithStatus<PostgreTableBase, PostgreToolTableTruncateSettings> {
-
-    private static final Log log = Log.getLog(PostgreToolTableTruncate.class);
 
     @NotNull
     @Override
@@ -45,9 +51,6 @@ public class PostgreToolTableTruncate extends PostgreToolWithStatus<PostgreTable
 
     @Override
     public void generateObjectQueries(DBCSession session, PostgreToolTableTruncateSettings settings, List<DBEPersistAction> queries, PostgreTableBase table) throws DBCException {
-        if (settings.isRunning()) {
-            commitChanges(session);
-        }
         PostgreServerExtension serverType = table.getDataSource().getServerType();
         String sql = "TRUNCATE TABLE";
         if (settings.isOnly() && CommonUtils.isBitSet(serverType.getTruncateToolModes(), PostgreServerExtensionBase.TRUNCATE_TOOL_MODE_SUPPORT_ONLY_ONE_TABLE)) sql += " ONLY";
@@ -65,17 +68,6 @@ public class PostgreToolTableTruncate extends PostgreToolWithStatus<PostgreTable
                 sql += " RESTRICT";
         }
         queries.add(new SQLDatabasePersistAction(sql));
-    }
-
-    private void commitChanges(DBCSession session) {
-        try {
-            DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
-            if (txnManager != null && !txnManager.isAutoCommit()) {
-                txnManager.commit(session);
-            }
-        } catch (Throwable e) {
-            log.error("Error committing transactions", e);
-        }
     }
 
     public boolean needsRefreshOnFinish() {

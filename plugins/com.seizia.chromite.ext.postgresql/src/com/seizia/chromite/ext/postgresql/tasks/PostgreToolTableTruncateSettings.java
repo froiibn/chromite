@@ -32,21 +32,20 @@ import org.jkiss.utils.CommonUtils;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Settings of the PostgreSQL TRUNCATE tool.
+ *
+ * 설계: 옵션마다 저장 키 하나({@link #loadConfiguration}이 아는 키만 읽으므로 예전 작업의 다른 키는 무시된다).
+ *
+ * 변경 이력:
+ * - 2026-12-02 Chromite: "Run in separate transaction"({@code run_in_separate_transaction}) 삭제. 도구가 늘 실행만의 자동 커밋 문맥에서
+ *   돌아 뜻이 없어짐(앱 변경 235, docs/chromite/swing-sql-exec-safety.md "SQL 도구 작업의 실행 문맥")
+ */
 public class PostgreToolTableTruncateSettings extends SQLToolExecuteSettings<PostgreTableBase> {
 
-    private boolean isRunning;
     private boolean isOnly;
     private boolean isRestarting;
     private boolean isCascading;
-
-    @Property(viewable = true, editable = true, updatable = true)
-    public boolean isRunning() {
-        return isRunning;
-    }
-
-    public void setRunning(boolean running) {
-        isRunning = running;
-    }
 
     @Property(viewable = true, editable = true, updatable = true, visibleIf = PostgreSupportTruncateOptionOnlyValidator.class)
     public boolean isOnly() {
@@ -78,7 +77,6 @@ public class PostgreToolTableTruncateSettings extends SQLToolExecuteSettings<Pos
     @Override
     public void loadConfiguration(@NotNull DBRRunnableContext runnableContext, @NotNull Map<String, Object> config, @NotNull DBPProject project) {
         super.loadConfiguration(runnableContext, config, project);
-        isRunning = JSONUtils.getBoolean(config, "run_in_separate_transaction");
         isOnly = JSONUtils.getBoolean(config, "only");
         isRestarting = JSONUtils.getBoolean(config, "restart_identity");
         isCascading = JSONUtils.getBoolean(config, "cascade");
@@ -87,7 +85,6 @@ public class PostgreToolTableTruncateSettings extends SQLToolExecuteSettings<Pos
     @Override
     public void saveConfiguration(Map<String, Object> config) {
         super.saveConfiguration(config);
-        config.put("run_in_separate_transaction", isRunning());
         config.put("only", isOnly);
         config.put("restart_identity", isRestarting);
         config.put("cascade", isCascading);
