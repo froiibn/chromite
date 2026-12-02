@@ -51,6 +51,10 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 CREATE DATABASE에 LC_COLLATE·LC_CTYPE: 새 데이터베이스 대화상자가 고른 값({@link PostgreDatabase#setCollate},
  *   {@link PostgreDatabase#setCtype}). 비어 있으면 템플릿의 값을 따른다 (docs/chromite/swing-create-objects.md)
+ * - 2026-12-02 이름 바꾸기 전에 그 DB의 Chromite 세션을 닫음({@link RenameDatabaseAction}, 삭제의 {@link DeleteDatabaseAction}과 같은 자리):
+ *   PostgreSQL은 그 DB에 세션이 있으면 이름 바꾸기를 거절한다("being accessed by other users"). 탐색기에서 그 DB를 고르기만 해도 속성 읽기가
+ *   그 DB의 세션을 열므로 전에는 화면에서 이름 바꾸기가 늘 거절됐다. 다른 사용자의 세션은 건드리지 않는다. 열린 트랜잭션은 실행 전에
+ *   화면이 묻는다 (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
  */
 public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, PostgreDataSource> implements DBEObjectRenamer<PostgreDatabase> {
 
@@ -132,8 +136,8 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
     @Override
     protected void addObjectRenameActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectRenameCommand command, @NotNull Map<String, Object> options) {
         actions.add(
-            new SQLDatabasePersistAction(
-                "Rename database",
+            new RenameDatabaseAction(
+                command.getObject(),
                 "ALTER DATABASE " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getOldName()) + //$NON-NLS-1$
                     " RENAME TO " + DBUtils.getQuotedIdentifier(command.getObject().getDataSource(), command.getNewName())) //$NON-NLS-1$
         );
@@ -183,6 +187,33 @@ public class PostgreDatabaseManager extends SQLObjectEditor<PostgreDatabase, Pos
         public void beforeExecute(@NotNull DBCSession session) throws DBCException {
             super.beforeExecute(session);
             database.shutdown(session.getProgressMonitor());
+        }
+    }
+
+    /**
+     * Closes the database's own sessions (Chromite's: main, metadata and the query windows' sessions opened in it) before
+     * the rename, as {@link DeleteDatabaseAction} before the drop: PostgreSQL refuses to rename a database that has
+     * sessions ("being accessed by other users"), and selecting the database in the explorer opens them. Other users'
+     * sessions are not touched; the server then refuses as before. Not when the statement runs in one of them (the
+     * connection's default database, which PostgreSQL cannot rename from its own session either): that would close the
+     * session the rename runs in. Its only caller, the Object Explorer's rename, asks about their open transactions
+     * (Commit / Roll back / Cancel) before it runs the rename.
+     */
+    private static class RenameDatabaseAction extends SQLDatabasePersistAction {
+
+        private final PostgreDatabase database;
+
+        RenameDatabaseAction(@NotNull PostgreDatabase database, @NotNull String script) {
+            super("Rename database", script);
+            this.database = database;
+        }
+
+        @Override
+        public void beforeExecute(@NotNull DBCSession session) throws DBCException {
+            super.beforeExecute(session);
+            if (session.getExecutionContext().getOwnerInstance() != database) {
+                database.shutdown(session.getProgressMonitor());
+            }
         }
     }
 

@@ -28,6 +28,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
   - Oracle 테이블스페이스도 같은 세 확인란이다(`DROP TABLESPACE t [INCLUDING CONTENTS [AND DATAFILES] [CASCADE CONSTRAINTS]]`, [oracle-storage.md](oracle-storage.md)).
 - 이름 바꾸기: "{형식} 이름 바꾸기" 입력 창(지금 이름이 들어 있음). 연결 노드의 이름 바꾸기와 같은 모양이다.
   - PostgreSQL 사용자 테이블스페이스도 바뀐다(`ALTER TABLESPACE a RENAME TO b`). pg_default·pg_global은 꺼짐([swing-object-properties.md](swing-object-properties.md) "PostgreSQL 테이블스페이스").
+  - PostgreSQL 데이터베이스(연결의 기본 DB가 아닌 것)는 실행도 "쿼리 창에서 열기" 창도 연결의 기본 DB에서 한다. 실행은 그 DB의 Chromite 세션을 먼저 닫는다
+    (아래 "PostgreSQL 데이터베이스 이름 바꾸기").
 - 스크립트 미리 보기(`ScriptPreviewDialog`, 기본 단추 "취소"): 머리글 "다음 스크립트를 {연결}에서 실행합니다. 지금 실행하시겠습니까?",
   DDL을 바로 커밋하는 DB면 "이 데이터베이스는 DDL 문을 바로 커밋하므로 변경을 롤백할 수 없습니다." 한 줄이 더 붙는다.
   단추: 복사, 쿼리 창에서 열기(실행하지 않고 새 쿼리 창으로), 실행, 취소.
@@ -571,6 +573,64 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
 
 - 확인하지 않은 것: jTDS 드라이버(전에는 `CREATE OR ALTER VIEW`, 코드로 판단), Babelfish·Azure SQL, ShardSphere 등 다른 드라이버의 뷰(이 클래스가 아님).
 
+## PostgreSQL 데이터베이스 이름 바꾸기 (2026-12-02, 앱 변경 #227)
+
+### 문제와 원인
+
+- PostgreSQL은 접속해 있는 DB의 이름을 바꾸지 못하고(`current database cannot be renamed`, SQLSTATE 0A000), 그 DB에 다른 세션이 있어도 거절한다
+  (`database "…" is being accessed by other users`, 55006).
+- "모든 데이터베이스 보기"를 켠 연결에서 기본 DB가 아닌 DB는 자기 세션(Main·Metadata, 그 DB에서 연 쿼리 창의 세션)을 가진다(`PostgreDatabase`, `DBSInstance`).
+  이름 바꾸기는 객체의 기본 실행 문맥(`DBUtils.getDefaultContext(object)`)으로 명령 묶음을 만들었으므로 실행이 그 DB의 Main 세션에서 돌았다.
+  "쿼리 창에서 열기" 창도 그 DB에서 열렸다. 두 길 모두 0A000으로 실패했다. 삭제의 같은 원인은 앱 변경 #216이 고쳤다([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
+  "지우는 DB·스키마의 미리 보기 창").
+- 문맥만 옮기면 55006이 남는다: 탐색기에서 DB 노드를 고르면 속성 읽기(`PropertiesPanel.showNode` → 소유자 속성 `PostgreDatabase.getDBA` →
+  `checkInstanceConnection`)가 그 DB의 Main·Metadata 세션을 연다. 이름 바꾸기는 노드를 골라야 하므로 늘 그 두 세션이 있다.
+
+### 고친 것
+
+- `ExplorerObjectCommands.getChangeContextObject`(#216의 `getDropContextObject`를 이름만 바꿔 삭제와 함께 씀): 기본 DB가 아닌 `DBSInstance`(PostgreSQL DB)의
+  삭제·이름 바꾸기는 부모(데이터 원본)의 문맥, 곧 연결의 기본 DB의 Main 세션에서 한다. 새 DB를 만드는 문맥(`NewObjectCommands`)과 같다.
+- `getWindowPlace`: 그런 DB의 이름 바꾸기의 "쿼리 창에서 열기" 창도 연결의 기본 DB에서 연다(삭제와 같은 규칙).
+- `PostgreDatabaseManager.RenameDatabaseAction`(`ext.postgresql`): `ALTER DATABASE … RENAME` 바로 전에 그 DB의 Chromite 세션을 모두 닫는다(`database.shutdown`:
+  Main·Metadata·그 DB에서 연 쿼리 창의 세션). 삭제의 `DeleteDatabaseAction`과 같은 자리다. 문장이 그 DB의 세션에서 돌 때(연결의 기본 DB)는 닫지 않는다:
+  문장이 돌 세션을 닫게 되기 때문이다. 다른 사용자의 세션은 건드리지 않는다. 그런 세션이 있으면 서버의 55006이 전처럼 오류 창에 나온다.
+- 열린 트랜잭션: 미리 보기의 "실행"은 전부터 그 연결의 모든 세션(그 DB의 세션 포함)의 열린 트랜잭션을 커밋 / 롤백 / 취소로 묻는다
+  (`ExitTransactionCheck.confirmObjectChange`). 취소하면 아무것도 하지 않고 트랜잭션도 그대로다. 그래서 세션을 닫는 것이 트랜잭션을 몰래 끝내지 않는다.
+- 닫힌 쿼리 창은 다음 실행 때 자기 세션을 바뀐 이름의 DB에서 다시 연다.
+
+### 남은 것
+
+- "쿼리 창에서 열기" 창의 실행은 세션을 닫지 않는다: 창의 글은 모델의 동작이 아니라 그냥 SQL이다. 노드를 고른 뒤 창에서 실행하면 이름 바꾸기도 삭제도(#216의 남은 경우)
+  55006이다. 고칠 길과 그 결정은 [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창"의 "남은 것"에 있다.
+- 연결의 기본 DB는 이름을 바꿀 다른 세션이 없어 전과 같이 0A000이다.
+- 수동 커밋 연결에서 문장이 실패하면(기본 DB의 0A000 등) 주 세션의 트랜잭션이 중단된 채 열려 남는다(모델의 저장 경로, 전과 같음, 범위 밖).
+
+### 다른 DB
+
+- SQL Server: DB는 자기 세션을 갖지 않아 바뀐 것이 없다. 실행(`ALTER DATABASE … MODIFY NAME`)은 주 세션에서, 창은 그 DB의 자기 세션에서 돌고 둘 다 성공한다.
+- MariaDB: 객체 관리자가 이름 바꾸기를 거절한다("MySQL에서는 데이터베이스 이름을 직접 바꾸는 기능이 아직 구현되지 않았습니다…", 문장 없음). 바뀐 것이 없다.
+
+### 확인 (전 = `origin/command` 282d1c5323 빌드, 후 = 이 브랜치(341eda3263 위) 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어·150 %)
+
+시험 VM PostgreSQL 17, 연결의 기본 DB `chr_227_a`, "모든 데이터베이스 보기", 후의 연결은 수동 커밋. 모든 경우 DB 노드를 탐색기에서 골라서(그 DB의 세션 2개가 열린 채) 했다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| 실행 | 0A000 (그 DB의 세션에서 돎) | 성공. 세션을 닫고 기본 DB에서 `ALTER`, 탐색기 이름 바뀜 |
+| "쿼리 창에서 열기" 창 실행 | 0A000 (창이 그 DB에서 열림) | 55006 (창은 기본 DB, 그 DB의 Chromite 세션 2개) |
+| 그 DB의 쿼리 창에 커밋 안 한 `INSERT`, 실행 ▸ 커밋 | — | 행 커밋(1행), 이름 바뀜, 창 세션 닫힘, 창의 다음 실행은 새 이름의 DB에서 |
+| 같음, 롤백 | — | 행 없음(0행), 이름 바뀜 |
+| 같음, 취소 | — | 이름 그대로, 트랜잭션 그대로(`idle in transaction`), 세션 그대로 |
+| 연결의 기본 DB 실행 | 0A000 | 0A000 (주 세션은 닫지 않음) |
+| DB 삭제 실행(#216) | — | 성공 |
+| DB 삭제 "쿼리 창에서 열기" 창 실행(#216의 남은 경우, 자동 커밋 연결) | 55006 | 55006 (같음) |
+| SQL Server 실행·창 | 성공 | 성공 (같음) |
+| MariaDB | 관리자가 거절 | 관리자가 거절 (같음) |
+
+- 앱의 세션은 시험 DB `chr_227_*`에만 열렸다(앱 안 문맥 목록). 시험 트랜잭션은 모두 명시적으로 끝냈다. 시험 DB는 끝에 지웠다(카탈로그 조회 0건).
+- 수동 커밋 창에서 `DROP DATABASE`는 PostgreSQL이 트랜잭션 블록 안이라 거절한다(25001). 그래서 #216의 창 경우는 자동 커밋 연결로 확인했다.
+- 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -611,3 +671,7 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
   회귀 테스트는 실행하지 않았다.
 - 2026-12-02 SQL Server 뷰의 DDL 보기·CREATE 대상·SQL 생성 ▸ DDL·스키마 비교 글이 `CREATE VIEW`(전에는 `ALTER VIEW`), 수정·ALTER 대상은 그대로 `ALTER VIEW`
   (`chromite/mssql-view-create-to`, 앱 변경 #219, 위 "SQL Server 뷰의 CREATE 글"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 PostgreSQL 데이터베이스(연결의 기본 DB가 아닌 것) 이름 바꾸기: 실행과 "쿼리 창에서 열기" 창이 연결의 기본 DB에서 돎(`getChangeContextObject`,
+  #216의 `getDropContextObject`를 함께 씀, `getWindowPlace`), 실행 전에 그 DB의 Chromite 세션을 닫음(`PostgreDatabaseManager.RenameDatabaseAction`)
+  (`chromite/pg-rename-database-context`, 앱 변경 #227, "PostgreSQL 데이터베이스 이름 바꾸기"). 전에는 "current database cannot be renamed"로 실패했다.
+  창의 실행은 여전히 그 DB의 세션 때문에 거절된다. 회귀 테스트는 실행하지 않았다.

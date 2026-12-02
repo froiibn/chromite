@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
+import com.seizia.chromite.model.edit.DBECommandRename;
 import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
@@ -91,7 +92,7 @@ import java.util.function.Supplier;
  *     <li>삭제·이름 바꾸기는 SWT {@code NavigatorObjectsDeleter}·{@code NavigatorHandlerObjectRename}처럼 모델의 객체 관리자
  *     ({@link DBEObjectMaker#deleteObject}, {@link DBEObjectRenamer#renameObject})로 명령을 만들고 명령 묶음
  *     ({@link DBECommandContext#saveChanges})으로 실행한다. SWT처럼 객체마다 연결의 기본 실행 문맥
- *     ({@code DBUtils.getDefaultContext(object, false)}, 자기 세션을 가진 DB의 삭제는 부모의 것: {@link #getDropContextObject})으로
+ *     ({@code DBUtils.getDefaultContext(object, false)}, 자기 세션을 가진 DB의 삭제·이름 바꾸기는 부모의 것: {@link #getChangeContextObject})으로
  *     원자적 명령 묶음({@code SimpleCommandContext(context, true)}과 같은
  *     {@link AbstractCommandContext})을 만든다. 원자적 묶음은 저장이 끝난 뒤에야 모델과 탐색기를 바꾸므로(이름, 캐시, 노드 제거),
  *     미리 보기에서 취소하면 아무것도 바뀌지 않는다. 저장 뒤 모델이 객체 이벤트를 보내 탐색기 노드가 빠지거나 이름이 바뀐다.</li>
@@ -155,9 +156,13 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-02 데이터베이스·스키마 삭제의 "쿼리 창에서 열기" 창이 지우는 그 곳이 아니라 그것이 든 곳(스키마의 DB, DB면 연결의 기본값)에서 돎
  *   ({@link #getWindowPlace}): 전에는 창의 세션이 지울 DB에서 열려 SQL Server는 3702("currently in use"), PostgreSQL은 "cannot drop the
- *   currently open database"로 실패했다. 자기 세션을 가진 PostgreSQL DB의 삭제 실행도 기본 DB의 문맥에서 함({@link #getDropContextObject}):
+ *   currently open database"로 실패했다. 자기 세션을 가진 PostgreSQL DB의 삭제 실행도 기본 DB의 문맥에서 함({@code getDropContextObject}):
  *   전에는 삭제 동작이 닫은 그 DB의 세션에서 돌아 "연결이 닫혔습니다"로 실패했다 (앱 변경 #216,
  *   docs/chromite/swing-sql-editor-session-ui.md "지우는 DB·스키마의 미리 보기 창")
+ * - 2026-12-02 자기 세션을 가진 PostgreSQL DB(연결의 기본 DB가 아닌 것)의 이름 바꾸기도 연결의 기본 DB의 문맥에서 실행하고 "쿼리 창에서 열기" 창도
+ *   기본 DB에서 엶: 삭제의 {@code getDropContextObject}를 {@link #getChangeContextObject}로 이름을 바꿔 함께 씀, {@link #getWindowPlace}가 그 이름 바꾸기도
+ *   봄. 전에는 두 길 모두 그 DB의 세션에서 돌아 "current database cannot be renamed"로 실패했다. 실행 전 그 DB의 Chromite 세션은 이름 바꾸기 동작이 닫는다
+ *   ({@code PostgreDatabaseManager}) (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
  */
 final class ExplorerObjectCommands {
 
@@ -616,7 +621,7 @@ final class ExplorerObjectCommands {
             return;
         }
         runChange(title, object.getDataSource().getContainer(), NavigatorMessages.navigator_rename_error, (monitor, changes) -> {
-            DBECommandContext context = createCommandContext(object);
+            DBECommandContext context = createCommandContext(getChangeContextObject(object));
             // Options of the command (the SWT handler passes its UI source); the persist actions get none, as in SWT
             Map<String, Object> commandOptions = new HashMap<>();
             commandOptions.put(DBEObjectManager.OPTION_UI_SOURCE, this);
@@ -702,7 +707,7 @@ final class ExplorerObjectCommands {
                         options.put(option.optionKey, Boolean.TRUE);
                     }
                 }
-                DBECommandContext context = createCommandContext(getDropContextObject(object));
+                DBECommandContext context = createCommandContext(getChangeContextObject(object));
                 changes.add(new Change(object, context, options));
                 maker.deleteObject(context, object, options);
             }
@@ -926,8 +931,9 @@ final class ExplorerObjectCommands {
      * a session in it cannot drop it (SQL Server 3702 "currently in use", PostgreSQL "cannot drop the currently open
      * database"), and where the drop is allowed (MySQL, Oracle) the session stays in nothing or in a dropped schema. That
      * window runs where the dropped object is (the database of a schema, or the connection's default database), as SSMS
-     * scripts a database drop in master and the preview's Execute runs it in the connection's main session. In-memory
-     * model data only.
+     * scripts a database drop in master and the preview's Execute runs it in the connection's main session. A database
+     * with sessions of its own that the change renames ({@link #getChangeContextObject}, PostgreSQL: "current database
+     * cannot be renamed") is no such place either. In-memory model data only.
      *
      * @return the object whose place the window gets, null for the connection's default
      */
@@ -936,7 +942,8 @@ final class ExplorerObjectCommands {
         DBSObject object = change.object();
         if (object instanceof DBSCatalog || object instanceof DBSSchema) {
             for (DBECommand<?> command : change.context().getFinalCommands()) {
-                if (command instanceof DBECommandDeleteObject<?> && command.getObject() == object) {
+                if (command.getObject() == object && (command instanceof DBECommandDeleteObject<?>
+                    || command instanceof DBECommandRename && getChangeContextObject(object) != object)) {
                     return object.getParentObject();
                 }
             }
@@ -945,14 +952,16 @@ final class ExplorerObjectCommands {
     }
 
     /**
-     * The object whose default execution context drops this one ({@link #createCommandContext}): the object itself, except
-     * a database with sessions of its own ({@link DBSInstance}, PostgreSQL) that is not the connection's default database.
-     * Its object's context is one of its own sessions, which its delete action closes before the {@code DROP DATABASE}
-     * ({@code PostgreDatabaseManager}): the statement then failed (the connection was closed). It is dropped from the
-     * context its connection creates a database in (its parent's, as {@code NewObjectCommands}).
+     * The object whose default execution context drops or renames this one ({@link #createCommandContext}): the object
+     * itself, except a database with sessions of its own ({@link DBSInstance}, PostgreSQL) that is not the connection's
+     * default database. Its object's context is one of its own sessions: its delete action closes them before the
+     * {@code DROP DATABASE} and its rename action before the {@code ALTER DATABASE … RENAME} ({@code PostgreDatabaseManager}),
+     * and PostgreSQL cannot rename the database a session is in ("current database cannot be renamed"). It is changed from
+     * the context its connection creates a database in (its parent's, as {@code NewObjectCommands}). The connection's
+     * default database has no other session to be renamed from.
      */
     @NotNull
-    private static DBSObject getDropContextObject(@NotNull DBSObject object) {
+    private static DBSObject getChangeContextObject(@NotNull DBSObject object) {
         DBPDataSource dataSource = object.getDataSource();
         DBSObject parent = object.getParentObject();
         return object instanceof DBSInstance && dataSource != null && object != dataSource.getDefaultInstance() && parent != null

@@ -1317,6 +1317,9 @@ other users"로 실패한다(Chromite의 `Main <X>`·`Metadata <X>`). PostgreSQL
    트랜잭션 질문이 더 필요하다.
 3. 그대로 둔다: 미리 보기의 "실행"은 이제 된다.
 
+2026-12-02(앱 변경 #227): 이름 바꾸기의 실행도 그 DB의 Chromite 세션을 닫게 됐지만(삭제와 같은 모델 동작, [swing-explorer-object-actions.md](swing-explorer-object-actions.md)
+"PostgreSQL 데이터베이스 이름 바꾸기") 창의 실행은 여전히 이 경우다(이름 바꾸기 창도 55006). 창의 글은 모델의 동작을 거치지 않기 때문이다.
+
 **구조:**
 
 | 자리 | 바뀐 것 |
@@ -1942,3 +1945,5 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_sc
   실패했고, MySQL·Oracle 창은 지운 DB/스키마에 남았다. PostgreSQL 창은 Chromite 자신의 그 DB 세션 때문에 여전히 실패한다("남은 것"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 삭제 미리 보기의 "쿼리 창에서 열기" 창이 여는 곳(DB·스키마 삭제, 모든 드라이버), PostgreSQL 계열 DB 삭제의 실행 문맥, 다른 개체의 삭제·이름 바꾸기·속성·새 개체
   미리 보기 창(바뀌지 않아야 함).
+- 2026-12-02 "지우는 DB·스키마의 미리 보기 창"의 "남은 것"에 앱 변경 #227의 결과를 적음: PostgreSQL DB 이름 바꾸기의 실행은 그 DB의 Chromite 세션을 닫지만
+  창의 실행은 삭제처럼 여전히 55006이다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "PostgreSQL 데이터베이스 이름 바꾸기").
