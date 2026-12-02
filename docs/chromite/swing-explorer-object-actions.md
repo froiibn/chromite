@@ -472,6 +472,57 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - CREATE 대상 창도 이름 줄 한 줄. Modify 글은 서버 정의 그대로(`USE` 배치 뒤 이름 줄 한 벌)다. SQL Server 프로시저의 DDL 글에는 전후 모두 이름 줄이 없다.
 - 확인하지 않은 것: ShardSphere(카탈로그 원본 길, 코드로 판단), MySQL 8.4(MariaDB와 같은 `SHOW CREATE VIEW` 길), 다른 언어로 저장된 이름 줄.
 
+## SQL 생성 ▸ CALL의 SQL Server 글 (2026-12-02, 앱 변경 #215)
+
+### 보고와 재현
+
+앱 변경 #202에서 SQL Server 프로시저 둘 이상의 "SQL 생성 ▸ CALL" 글이 실행되지 않았다. `origin/command` a04d903820 빌드(사설 작업 공간·설정·데이터 폴더,
+앱 안 시험 에이전트, 한국어 150 %, 자동 커밋, 시험 DB `chr_215_a`·`chr_215_b`)에서 F5로 다시 봤다.
+
+| 고른 것 | 글 | F5 |
+|---|---|---|
+| 프로시저 하나(매개 변수 없음) | `USE [db]` / `DECLARE @return_value int` / `EXEC @return_value = [dbo].[p]` / `SELECT 'Return Value' = …` (`GO` 없음) | 성공 |
+| 한 DB의 프로시저 둘, 두 DB의 프로시저 둘 | 위 글 두 벌, 사이에 `GO` 없음 | 134 `The variable name '@return_value' has already been declared` |
+| OUTPUT 매개 변수가 있는 프로시저 | IN 매개 변수만 `@a = :_a`, OUTPUT은 빠짐 | 201 `expects parameter '@b', which was not supplied` |
+| 스칼라 함수(`nvarchar` 반환) | `EXEC @return_value = [dbo].[f] @a = …` | 8114 `Error converting data type nvarchar to int` |
+| 테이블 반환 함수 | 같은 `EXEC` | 2809 `… is a table valued function object` |
+
+### 근본 원인
+
+`SQLServerDialectBase.generateStoredProcedureCall`은 프로시저 하나의 글을 `GO` 없이 만들었다(upstream에서 `GO` 두 줄이 주석으로 막혀 있었음).
+생성기(`SQLGenerator.run`)는 고른 루틴마다 이 메서드를 불러 글을 잇기만 하므로, 둘 이상이면 한 배치에 같은 변수 선언이 여럿 생겼다. 쿼리 창은 `GO`가 없는 글을
+한 배치로 보낸다. 또 매개 변수는 IN만 썼고(`getMaxParameterLength`가 IN만 모음), 이 생성기는 함수에도 나오는데(`DBSProcedure`) 함수에도 `EXEC`를 썼다.
+
+### 고친 것
+
+같은 메서드가 SSMS "Execute Stored Procedure" 글처럼 루틴마다 `USE [db]` / `GO` 배치와 호출 배치를 만들고 호출 배치를 `GO`로 끝낸다. 그래서 루틴 여럿의 글은
+배치마다 `@return_value`를 한 번 선언한다. 한 DB든 여러 DB든 같다(여러 DB 글은 전처럼 자기 세션 창에서 돎, #413 `openMovingScript`).
+
+- OUTPUT 매개 변수: 매개 변수마다 같은 이름의 변수를 선언형(`nvarchar(20)` 등 길이 포함)으로 선언하고 `@b = @b OUTPUT`으로 넘기며, 호출 뒤 `SELECT @b AS N'@b'`로 보인다.
+  IN 매개 변수 줄(`:_a` 자리 표시와 주석)은 전과 같다.
+- 함수: `EXEC` 대신 SSMS "Script Function as SELECT To"처럼 스칼라 함수는 `SELECT [dbo].[f](:_a) AS 'Return Value'`, 테이블 반환 함수는
+  `SELECT * FROM [dbo].[f](:_a)`다(구분은 `isCallStatementTarget`, 실행 프로시저 대화상자 `ProcedureCallScript`와 같음).
+- 다른 방언(코드와 앱에서 확인, 바꾸지 않음): PostgreSQL·Oracle은 루틴마다 `CALL …;` 한 문장이라 둘을 함께 실행해도 된다. MySQL/MariaDB는 루틴마다
+  `{ CALL … }`이고 사이에 구분자가 없어 둘이 한 문장으로 보내져 드라이버 오류(`Invalid escape sequence`)다. 원인이 다르고 다른 번들이라 보고만 했다.
+
+### 확인
+
+2026-12-02, "전" = `origin/command` a04d903820 빌드, "후" = 이 브랜치 빌드, 같은 작업 공간·시험 개체. IN 자리 표시(`:_a`, `:_c`)는 F5의 매개 변수 바인딩 창
+(후에도 `_a`·`_c`만 묻고 OUTPUT은 묻지 않음)을 취소하고 글에서 값으로 바꿔 실행했다. 증거는 `D:\Tools\_scratch\mssql-call-several\s\before|after\`(글 `*.sql`,
+로그 `*.txt.log`, 캡처 `shots\`).
+
+| 고른 것 | 전 | 후 |
+|---|---|---|
+| 프로시저 하나(매개 변수 없음) | 성공 | 성공(결과 `1`, Return Value `0`) |
+| 한 DB의 프로시저 둘(`p0`, OUTPUT만 있는 `p3`) | 134 | 성공(`1`/`0`, `@b` `42`/`7`) |
+| 두 DB의 프로시저 둘 | 134 | 성공, 창 DB `chr_215_b`, 주 세션은 `chr_215_a` 그대로 |
+| OUTPUT만 있는 프로시저, IN·OUTPUT이 섞인 프로시저 | 201 | 성공(`@b` `42`/`7`, `@b` `x1`/`3`) |
+| 스칼라 함수, 테이블 반환 함수 | 8114, 2809 | 성공(`f1`, `n` `1`) |
+| A의 `p1`·`p3`와 B의 `p2` 셋 | — | 성공, 결과 6개 |
+| 연결 새로 고침 뒤, 연결 끊기·다시 연결(주 세션 함께 쓰기 `NEVER`) 뒤 두 DB | — | 성공. `NEVER`에서는 창이 자기 세션(54, `chr_215_b`)에서 돌고 주 세션은 `chr_215_a` |
+
+- 확인하지 않은 것: Sybase(같은 방언 바탕 클래스, 코드로 판단), MySQL 8.4(MariaDB와 같은 방언), `]`가 든 DB·프로시저 이름(글은 전처럼 `[이름]`을 그대로 씀).
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -507,3 +558,6 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
   삭제 "실행"이 연결의 기본 DB의 문맥에서 함(`getDropContextObject`) (`chromite/drop-database-preview-window`, 앱 변경 #216,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창"). 전에는 SQL Server 창이 3702, PostgreSQL 창이 "cannot drop the currently
   open database", PostgreSQL 실행이 "연결이 닫혔습니다"로 실패했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 SQL 생성 ▸ CALL(SQL Server): 루틴마다 `USE` 배치와 호출 배치를 `GO`로 끝냄, OUTPUT 매개 변수를 변수로 넘김, 함수는 SELECT로 부름
+  (`chromite/mssql-call-several`, 앱 변경 #215, 위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 프로시저 둘 이상이면 134, OUTPUT이 있으면 201, 함수는 8114·2809였다.
+  회귀 테스트는 실행하지 않았다.

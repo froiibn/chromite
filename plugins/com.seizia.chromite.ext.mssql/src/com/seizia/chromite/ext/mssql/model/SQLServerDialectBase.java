@@ -39,6 +39,7 @@ import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.model.text.parser.TPRule;
 import com.seizia.chromite.model.text.parser.TPRuleProvider;
@@ -54,6 +55,10 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-07 Chromite: {@link #isCallStatementTarget}에서 스칼라 함수(FN, FS)도 EXEC 대상으로 둠. 자동완성이 EXEC 뒤에
  *   프로시저와 함께 제안한다 (docs/chromite/swing-sql-completion.md)
+ * - 2026-12-02 Chromite: {@link #generateStoredProcedureCall}(SQL 생성 ▸ CALL)이 SSMS "Execute Stored Procedure"처럼 프로시저마다
+ *   {@code USE} 배치와 호출 배치를 {@code GO}로 끝낸다. 프로시저 여럿의 글이 한 배치에 {@code @return_value}를 두 번 선언해 134 오류였다.
+ *   OUTPUT 매개 변수는 변수로 넘기고(빠지면 201 오류), 함수는 EXEC 대신 SELECT로 부른다
+ *   (앱 변경 #215, docs/chromite/swing-explorer-object-actions.md "SQL 생성 ▸ CALL의 SQL Server 글")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -292,6 +297,12 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
     }
 
+    /**
+     * The script of SSMS "Execute Stored Procedure" for one routine, ending its last batch with {@code GO}, so that the
+     * scripts of several routines (Generate SQL ▸ CALL) follow one another in one text: the {@code USE} batch of the
+     * routine's database, then {@code @return_value} and a variable per OUTPUT parameter, the {@code EXEC} with
+     * {@code :name} placeholders for the IN values, and the SELECT of the variables. A function is called with SELECT.
+     */
     @Override
     public void generateStoredProcedureCall(
         StringBuilder sql,
@@ -301,25 +312,89 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
     ) {
         List<DBSProcedureParameter> inParameters = new ArrayList<>();
         int maxParamLength = getMaxParameterLength(parameters, inParameters);
+        // IN parameters take a value, OUTPUT parameters a variable of their own (SSMS "Execute Stored Procedure")
+        List<DBSProcedureParameter> callParameters = new ArrayList<>();
+        List<DBSProcedureParameter> outParameters = new ArrayList<>();
+        for (DBSProcedureParameter parameter : parameters) {
+            if (inParameters.contains(parameter)) {
+                callParameters.add(parameter);
+            } else if (isOutputVariable(parameter)) {
+                callParameters.add(parameter);
+                outParameters.add(parameter);
+            }
+        }
         String schemaName = proc.getContainer().getParentObject().getName();
         sql.append("USE [").append(schemaName).append("]\n");
-        //sql.append("GO\n\n");
-        sql.append("DECLARE @return_value int\n\n");
-        sql.append("EXEC\t@return_value = [").append(proc.getContainer().getName()).append("].[").append(proc.getName()).append("]\n");
-        for (int i = 0; i < inParameters.size(); i++) {
-            String name = inParameters.get(i).getName();
+        sql.append("GO\n\n");
+        String procName = "[" + proc.getContainer().getName() + "].[" + proc.getName() + "]";
+        if (proc.getProcedureType() == DBSProcedureType.FUNCTION) {
+            // EXEC runs scalar functions only, and its int @return_value can't hold other result types: SELECT, as SSMS
+            // "Script Function as SELECT To"
+            StringBuilder arguments = new StringBuilder();
+            for (DBSProcedureParameter parameter : inParameters) {
+                if (!arguments.isEmpty()) {
+                    arguments.append(", ");
+                }
+                arguments.append(':').append(CommonUtils.escapeIdentifier(parameter.getName()));
+            }
+            if (isCallStatementTarget(proc)) {
+                sql.append("SELECT\t").append(procName).append("(").append(arguments).append(") AS 'Return Value'\n");
+            } else {
+                sql.append("SELECT\t* FROM ").append(procName).append("(").append(arguments).append(")\n");
+            }
+            sql.append("GO\n\n");
+            return;
+        }
+        sql.append("DECLARE @return_value int\n");
+        for (DBSProcedureParameter parameter : outParameters) {
+            sql.append("DECLARE ").append(parameter.getName()).append(' ').append(getDeclaredTypeName(parameter)).append('\n');
+        }
+        sql.append("\nEXEC\t@return_value = ").append(procName).append("\n");
+        for (int i = 0; i < callParameters.size(); i++) {
+            DBSProcedureParameter parameter = callParameters.get(i);
+            String name = parameter.getName();
+            if (outParameters.contains(parameter)) {
+                sql.append("\t\t").append(name).append(" = ").append(name).append(" OUTPUT");
+                sql.append(i < (callParameters.size() - 1) ? ",\n" : "\n");
+                continue;
+            }
             sql.append("\t\t").append(name).append(" = :").append(CommonUtils.escapeIdentifier(name));
-            if (i < (inParameters.size() - 1)) {
+            if (i < (callParameters.size() - 1)) {
                 sql.append(", ");
             } else {
                 sql.append(" ");
             }
             int width = maxParamLength + 70 - name.length() / 2;
-            String typeName = inParameters.get(i).getParameterType().getFullTypeName();
+            String typeName = parameter.getParameterType().getFullTypeName();
             sql.append(CommonUtils.fixedLengthString("-- put the " + name + " parameter value instead of '?' (" + typeName + ")\n", width));
         }
-        sql.append("\nSELECT\t'Return Value' = @return_value\n\n");
-        //sql.append("GO\n\n");
+        if (!outParameters.isEmpty()) {
+            StringBuilder values = new StringBuilder();
+            for (DBSProcedureParameter parameter : outParameters) {
+                if (!values.isEmpty()) {
+                    values.append(", ");
+                }
+                values.append(parameter.getName()).append(" AS N'").append(parameter.getName()).append("'");
+            }
+            sql.append("\nSELECT\t").append(values).append("\n");
+        }
+        sql.append("\nSELECT\t'Return Value' = @return_value\n");
+        // Each procedure's call is a batch of its own: the CALL of several procedures declares @return_value once per
+        // procedure (error 134 when two declarations share a batch), and its USE starts the next batch as in SSMS
+        sql.append("GO\n\n");
+    }
+
+    private static boolean isOutputVariable(@NotNull DBSProcedureParameter parameter) {
+        DBSProcedureParameterKind kind = parameter.getParameterKind();
+        return kind == DBSProcedureParameterKind.OUT || kind == DBSProcedureParameterKind.INOUT;
+    }
+
+    /**
+     * The parameter's type with its length or precision ({@code nvarchar(20)}), as its variable is declared.
+     */
+    @NotNull
+    private static String getDeclaredTypeName(@NotNull DBSProcedureParameter parameter) {
+        return parameter instanceof DBSTypedObject typed ? typed.getFullTypeName() : parameter.getParameterType().getFullTypeName();
     }
 
     /**
