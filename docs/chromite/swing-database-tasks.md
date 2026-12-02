@@ -346,3 +346,5 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   영향받을 수 있는 기능: SQL 스크립트 작업의 실행 전·후 질문(수동 커밋 세션 포함), 그 질문의 커밋·롤백.
 - 2026-11-17 편집 화면이 없는 작업 형식에서는 오른쪽 클릭 메뉴의 편집을 숨기고 꺼진 이유 도구 설명(`tasks_edit_unsupported`)을 지움
   (앱 변경 #141, `chromite/small-menus-applicable`, [context-menus.md](context-menus.md)).
+- 2026-12-02 저장된 작업 실행: 데이터베이스를 바꾸는 형식(`requiresMutability`)은 연결이 읽기 전용이면 확인·명령줄 승인 전에 실패한 실행으로 거절
+  (`TaskRunJob`, `ReadOnlyConnectionGuard`, 앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")

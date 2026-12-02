@@ -24,6 +24,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-06 드라이버 오프라인 모드 안내 문구(driver_offline_*) 추가, 한국어 번역 파일(_ko) 신설
  * - 2026-11-07 SWT 프런트엔드 삭제로 쓰는 곳이 없어진 문구 삭제(docs/chromite/swt-removal.md)
  * - 2026-11-07 오프라인 드라이버 설치 묶음 문구(driver_bundle_*) 추가(docs/chromite/driver-offline-bundle.md)
+ * - 2026-12-02 읽기 전용 연결에서 데이터베이스를 바꾸는 작업을 거절하는 문구(task_read_only_refused) 추가
+ *   (docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public class RegistryMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.registry.internal.RegistryMessages"; //$NON-NLS-1$
@@ -85,6 +87,8 @@ public class RegistryMessages extends NLS {
     public static String driver_bundle_outside_folder;
     public static String driver_bundle_write_failed;
     public static String driver_bundle_install_failed;
+
+    public static String task_read_only_refused;
 
     static {
         // initialize resource bundle

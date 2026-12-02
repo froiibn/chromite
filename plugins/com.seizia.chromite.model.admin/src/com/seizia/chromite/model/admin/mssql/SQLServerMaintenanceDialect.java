@@ -68,6 +68,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, DBCC CHECKDB만 아님. 읽기 전용 연결의 거절,
+ *   앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public class SQLServerMaintenanceDialect extends MaintenanceDialect {
 
@@ -450,7 +452,8 @@ public class SQLServerMaintenanceDialect extends MaintenanceDialect {
             default -> {
             }
         }
-        return MaintenanceCommand.of(statements, ";", warnings); //$NON-NLS-1$
+        // DBCC CHECKDB without a REPAIR option only reads
+        return MaintenanceCommand.of(statements, ";", warnings, !OP_CHECKDB.equals(operationId)); //$NON-NLS-1$
     }
 
     @NotNull

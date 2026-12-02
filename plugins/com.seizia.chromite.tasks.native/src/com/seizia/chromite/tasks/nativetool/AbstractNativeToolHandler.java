@@ -66,14 +66,28 @@ import java.util.*;
  *   ({@link UIServiceShellCommands#validate})으로 묻는다({@link #approveSavedTaskCommand}). 저장된 작업의 설정은 사용자가 방금 입력한
  *   것이 아니므로 연결 이벤트 명령과 같이 다룬다. 대화상자와 Chromite Agent 도구가 만든 임시 작업은 묻지 않는다(사용자가 그 자리에서
  *   설정을 보고 실행함) (docs/chromite/shell-command-approval.md "저장된 네이티브 도구 작업")
+ * - 2026-12-02 Chromite: 작업의 연결을 저장된 설정에서 알려 줌({@link DBTTaskInfoCollector}). 작업 실행기가 데이터베이스를 바꾸는 형식의
+ *   작업(복원, 스크립트 실행)을 읽기 전용 연결에서 도구를 시작하기 전에 거절한다(앱 변경 226,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
-public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer {
+public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
     private String taskErrorMessage;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
         return DBTTaskImportTransformer.remapProjectReference(state, projectNames);
+    }
+
+    /**
+     * The connection the task's tool connects to, from its saved settings (the key {@link AbstractNativeToolSettings#saveSettings}
+     * writes), without connecting: the task runner refuses a task that changes the database on a read-only connection with it.
+     */
+    @Override
+    public void collectTaskInfo(@NotNull DBTTask task, @NotNull TaskInformation information) {
+        if (task.getProperties().get("dataSource") instanceof String dataSourceId) { //$NON-NLS-1$
+            information.addDataSource(task.getProject().getDataSourceRegistry().getDataSource(dataSourceId));
+        }
     }
 
     @Override

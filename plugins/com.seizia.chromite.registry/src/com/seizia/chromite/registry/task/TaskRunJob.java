@@ -56,6 +56,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   알림의 사전 확인({@link DBTTaskExecutionListener#checkBeforeRun})을 부름. 알림이 이미 확인을 받았다고 하면
  *   ({@link DBTTaskExecutionListener#isTaskConfirmed}, 일정을 켤 때 받은 확인) 작업 확인을 다시 묻지 않음(앱 변경 #104,
  *   docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-02 데이터베이스를 바꾸는 형식({@code requiresMutability})의 작업은 처리기가 알려 주는 연결이 읽기 전용이면 확인을 묻기 전에
+ *   거절({@link ReadOnlyConnectionGuard#checkTask}, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
 
@@ -187,13 +189,15 @@ public class TaskRunJob extends AbstractJob implements DBRRunnableContext {
         @NotNull PrintStream logWriter
     ) throws DBException, InterruptedException {
         activeMonitor = monitor;
+        DBTTaskHandler taskHandler = task.getType().createHandler();
+        // Before the scheduler's checks and the confirmation: a refused run is not asked about
+        ReadOnlyConnectionGuard.checkTask(task, taskHandler);
         executionListener.checkBeforeRun(task);
         if (executionListener.isTaskConfirmed(task)) {
             taskLog.info("The task's confirmation was given when its schedule was turned on");
         } else {
             DBTaskUtils.confirmTaskOrThrow(task, taskLog, logWriter);
         }
-        DBTTaskHandler taskHandler = task.getType().createHandler();
         DBTTaskRunStatus taskStatus = taskHandler.executeTask(this, task, locale, taskLog, logWriter, executionListener);
         if (monitor.isCanceled()) {
             if (canceledByTimeOut.get()) {

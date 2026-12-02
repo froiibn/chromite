@@ -322,3 +322,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
 - 2026-12-01 SQL Server 복원 ▸ 스크립트 ▸ 새 쿼리 창: 글이 `USE [master]`로 시작하므로 주 세션을 함께 쓰는 창은 자기 세션에서 돎
   (`QueryWindows.openMovingScript`, `chromite/preview-scripts-own-session`, 앱 변경 #202, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창").
   전에는 그 `USE`가 공유 세션을 master로 옮겼다. 화면에서 복원하지 않음(코드 읽기와 빌드만). 회귀 테스트는 실행하지 않았다.
+- 2026-12-02 읽기 전용 연결에서 복원(SQL Server `SQLServerBackupRestore.restore`, PostgreSQL·MySQL `NativeBackupRestore.checkReadOnly`)과 네이티브 스크립트 실행을 시작하기 전에 거절,
+  명령줄 확인도 묻지 않음. 백업은 그대로(앱 변경 226, `chromite/readonly-native-tasks`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")

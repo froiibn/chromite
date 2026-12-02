@@ -632,15 +632,15 @@
         <category id="sqlServerTool" parent="sqlserver" name="Tools" description="SQL Server database tools" icon="icons/mssql_icon.png"/>
 
         <!-- SQL tools -->
-        <task id="mssqlToolTableRebuild" name="%tasks.rebuild.table.node.name" description="%tasks.rebuild.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableRebuild">
+        <task id="mssqlToolTableRebuild" name="%tasks.rebuild.table.node.name" description="%tasks.rebuild.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableRebuild" requiresMutability="true">
             <datasource id="sqlserver"/>
             <objectType name="com.seizia.chromite.ext.mssql.model.SQLServerTableBase"/>
         </task>
-        <task id="mssqlToolTriggerEnable" name="Enable trigger" description="Enable trigger(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableTriggerEnable">
+        <task id="mssqlToolTriggerEnable" name="Enable trigger" description="Enable trigger(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableTriggerEnable" requiresMutability="true">
             <datasource id="sqlserver"/>
             <objectType name="com.seizia.chromite.ext.mssql.model.SQLServerTableTrigger" if="object.canEnable()"/>
         </task>
-        <task id="mssqlToolTriggerDisable" name="Disable trigger" description="Disable trigger(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableTriggerDisable">
+        <task id="mssqlToolTriggerDisable" name="Disable trigger" description="Disable trigger(s)" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="sqlServerTool" handler="com.seizia.chromite.ext.mssql.tasks.SQLServerToolTableTriggerDisable" requiresMutability="true">
             <datasource id="sqlserver"/>
             <objectType name="com.seizia.chromite.ext.mssql.model.SQLServerTableTrigger" if="object.canDisable()"/>
         </task>

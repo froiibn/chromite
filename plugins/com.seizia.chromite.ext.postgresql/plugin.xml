@@ -887,41 +887,41 @@
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreDatabase" if="object.dataSource.serverType.supportsNativeClient()"/>
         </task>
-        <task id="pgScriptExecute" name="%task.pgScriptExecute.name" description="%task.pgScriptExecute.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/script.svg" type="postgresql" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreScriptExecuteHandler">
+        <task id="pgScriptExecute" name="%task.pgScriptExecute.name" description="%task.pgScriptExecute.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/script.svg" type="postgresql" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreScriptExecuteHandler" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreDatabase" if="object.dataSource.serverType.supportsNativeClient()"/>
         </task>
 
         <!-- SQL tools -->
-        <task id="pgToolRefreshMView" name="%tasks.mview.refresh.node.name" description="%tasks.mview.refresh.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolMViewRefresh">
+        <task id="pgToolRefreshMView" name="%tasks.mview.refresh.node.name" description="%tasks.mview.refresh.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolMViewRefresh" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreMaterializedView"/>
         </task>
-        <task id="pgToolTableAnalyze" name="%tasks.analyze.table.node.name" description="%tasks.analyze.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseAnalyze">
+        <task id="pgToolTableAnalyze" name="%tasks.analyze.table.node.name" description="%tasks.analyze.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseAnalyze" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
         </task>
-        <task id="pgToolDatabaseAnalyze" name="%tasks.analyze.database.node.name" description="%tasks.analyze.database.node.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseAnalyze">
+        <task id="pgToolDatabaseAnalyze" name="%tasks.analyze.database.node.name" description="%tasks.analyze.database.node.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseAnalyze" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreDatabase"/>
         </task>
-        <task id="pgToolTableTruncate" name="%tasks.truncate.node.name" description="%tasks.truncate.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTruncate">
+        <task id="pgToolTableTruncate" name="%tasks.truncate.node.name" description="%tasks.truncate.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTruncate" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
         </task>
-        <task id="pgToolTableVacuum" name="%tasks.vacuum.table.node.name" description="%tasks.vacuum.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseVacuum">
+        <task id="pgToolTableVacuum" name="%tasks.vacuum.table.node.name" description="%tasks.vacuum.table.node.description" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseVacuum" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTableBase"/>
         </task>
-        <task id="pgToolDatabaseVacuum" name="%tasks.vacuum.database.node.name" description="%tasks.vacuum.database.node.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseVacuum">
+        <task id="pgToolDatabaseVacuum" name="%tasks.vacuum.database.node.name" description="%tasks.vacuum.database.node.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolBaseVacuum" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreDatabase"/>
         </task>
-        <task id="pgToolTriggerEnable" name="%task.pgToolTriggerEnable.name" description="%task.pgToolTriggerEnable.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerEnable">
+        <task id="pgToolTriggerEnable" name="%task.pgToolTriggerEnable.name" description="%task.pgToolTriggerEnable.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerEnable" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTriggerBase" if="object.enabledState == 'D'"/>
         </task>
-        <task id="pgToolTriggerDisable" name="%task.pgToolTriggerDisable.name" description="%task.pgToolTriggerDisable.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerDisable">
+        <task id="pgToolTriggerDisable" name="%task.pgToolTriggerDisable.name" description="%task.pgToolTriggerDisable.name" icon="platform:/plugin/com.seizia.chromite.model/icons/tree/admin.svg" type="postgreTool" handler="com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerDisable" requiresMutability="true">
             <datasource id="postgresql"/>
             <objectType name="com.seizia.chromite.ext.postgresql.model.PostgreTriggerBase" if="object.enabledState != 'D'"/>
         </task>

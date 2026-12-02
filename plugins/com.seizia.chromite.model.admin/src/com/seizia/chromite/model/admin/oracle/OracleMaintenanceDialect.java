@@ -72,6 +72,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-07 최초 작성: DB 관리 축 4 유지 관리 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-08 테이블 구조 검증(VALIDATE STRUCTURE, SWT 감사 O20) (docs/chromite/swing-admin-tools.md)
+ * - 2026-12-02 명령이 데이터베이스를 바꾸는지 알림({@link MaintenanceCommand#changesDatabase}, VALIDATE STRUCTURE만 아님. 읽기 전용 연결의
+ *   거절, 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  */
 public class OracleMaintenanceDialect extends MaintenanceDialect {
 
@@ -501,7 +503,8 @@ public class OracleMaintenanceDialect extends MaintenanceDialect {
             }
             preview.append(statement).append(statement.startsWith("BEGIN ") ? "\n/\n" : ";\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        return new MaintenanceCommand(List.copyOf(statements), preview.toString(), List.copyOf(warnings));
+        // VALIDATE STRUCTURE only checks; gathering statistics, rebuilding and compiling change the database
+        return new MaintenanceCommand(List.copyOf(statements), preview.toString(), List.copyOf(warnings), !OP_VALIDATE.equals(operationId));
     }
 
     /**
