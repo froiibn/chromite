@@ -81,6 +81,8 @@ import java.util.function.IntFunction;
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
  * - 2026-11-22 실행 오류의 취소 검사를 지움: 오류 창이 사용자의 취소를 스스로 건너뛰고, 열린 추적 세션의 정리는 전처럼 늘 함(앱 변경 #168,
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-02 원본의 CRLF만 {@code \n}으로 바꿔 넣음(앱 변경 #223): CR이 문서에 남아 End가 CR 뒤에 섰다. 홀로 있는 CR은 두는데,
+ *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 XE의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class ExecutionTracePanel extends JPanel implements ToolDocument {
 
@@ -508,7 +510,10 @@ final class ExecutionTracePanel extends JPanel implements ToolDocument {
             shownModule = key;
             clearExecutedLines();
             clearSelectedLine();
-            sourceArea.setText(module.source() != null ? module.source() : NLS.bind(TraceMessages.trace_source_unavailable, module.name()));
+            // CRLF becomes "\n" (the document's line break); a lone CR stays: the server does not count it as a line break,
+            // and the traced line numbers are the document's lines
+            sourceArea.setText(module.source() != null ? module.source().replace("\r\n", "\n") //$NON-NLS-1$ //$NON-NLS-2$
+                : NLS.bind(TraceMessages.trace_source_unavailable, module.name()));
             sourceArea.setCaretPosition(0);
             sourceArea.discardAllEdits();
             paintExecutedLines(key);

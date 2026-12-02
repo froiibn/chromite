@@ -52,6 +52,8 @@ import java.awt.event.KeyEvent;
  *   (docs/chromite/swing-result-generate-sql.md)
  * - 2026-11-16 주인으로 창을 넘기면 그 창이 대화상자의 주인이다(전에는 그 창의 주인 창). Object Explorer의 개체 변경이 탐색기 패널 대신
  *   메인 창을 넘겨 미리 보기가 창 가운데에 뜸(앱 변경 #132, docs/chromite/swing-create-objects.md "대화상자 크기와 위치")
+ * - 2026-12-02 스크립트(SQLUtils.generateScript는 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -91,7 +93,8 @@ final class ScriptPreviewDialog extends JDialog {
         setIconImages(ChromiteIcons.getWindowIcons());
 
         SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
-        textArea.setText(script);
+        // Scripts of SQLUtils.generateScript have the platform line separator (CRLF on Windows); the document holds "\n" only
+        textArea.setText(SqlFileContent.toEditorText(script));
         textArea.setCaretPosition(0);
         textArea.setEditable(false);
         textArea.discardAllEdits();

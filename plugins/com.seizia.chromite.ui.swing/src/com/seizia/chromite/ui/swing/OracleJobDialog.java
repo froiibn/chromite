@@ -47,6 +47,9 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-02 글 상자에 넣을 때 줄바꿈을 {@code \n}으로 바꾸고({@link SqlFileContent#toEditorText}), 서버로 보낼 때 원래 글의
+ *   줄바꿈으로 되돌림({@link SqlFileContent#fromEditorText}, 앱 변경 #223): CRLF로 저장된 PL/SQL 블록의 CR이 문서에 남아 End가 CR 뒤에 섰고,
+ *   입력한 줄만 LF가 되어 CRLF·LF가 섞여 저장됐다. 고치지 않으면 서버에 보내는 글이 그대로다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class OracleJobDialog extends SchedulerScriptDialog {
 
@@ -111,7 +114,8 @@ final class OracleJobDialog extends SchedulerScriptDialog {
         boolean procedureType = OracleSchedulerJobDefinition.TYPE_STORED_PROCEDURE.equals(definition.getJobType());
         procedureCombo.setSelectedItem(procedureType ? definition.getJobAction() : procedures.isEmpty() ? "" : procedures.get(0)); //$NON-NLS-1$
         procedureCombo.setEnabled(actionEditable);
-        blockText.setText(procedureType ? "" : definition.getJobAction()); //$NON-NLS-1$
+        // A block created with CRLF line breaks: the document holds "\n" only, the action keeps its line breaks (getAction)
+        blockText.setText(procedureType ? "" : SqlFileContent.toEditorText(definition.getJobAction())); //$NON-NLS-1$
         blockText.setCaretPosition(0);
         blockText.discardAllEdits();
         blockText.setEditable(actionEditable);
@@ -284,7 +288,7 @@ final class OracleJobDialog extends SchedulerScriptDialog {
             Object selected = procedureCombo.getEditor().getItem();
             return selected == null ? "" : selected.toString().trim(); //$NON-NLS-1$
         }
-        return blockText.getText();
+        return SqlFileContent.fromEditorText(blockText.getText(), definition.getJobAction());
     }
 
     @NotNull

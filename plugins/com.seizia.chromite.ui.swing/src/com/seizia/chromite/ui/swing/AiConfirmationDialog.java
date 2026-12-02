@@ -79,6 +79,8 @@ import java.util.function.Supplier;
  * - 2026-11-08 미리 보기 종류에 맞는 제목과 첫 줄: 쿼리 창 글 고치기는 "바뀌는 글"(지운 줄·넣은 줄 색 표시)이고 DB를 바꾸지 않는다고 알림
  *   (docs/chromite/ai-agent.md "편집기 도구")
  * - 2026-11-12 항상 허용·위험 도구 안내 옆에 Options의 Chromite Agent 페이지를 여는 링크(B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
+ * - 2026-12-02 미리 보기 SQL의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class AiConfirmationDialog extends JDialog {
 
@@ -343,7 +345,8 @@ final class AiConfirmationDialog extends JDialog {
     @NotNull
     private static JComponent createPreview(@NotNull String sql, boolean textChange) {
         SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
-        textArea.setText(sql);
+        // A tool's SQL may come with CRLF line breaks; the document holds "\n" only (the line indexes below stay the same)
+        textArea.setText(SqlFileContent.toEditorText(sql));
         textArea.setCaretPosition(0);
         textArea.setEditable(false);
         textArea.discardAllEdits();

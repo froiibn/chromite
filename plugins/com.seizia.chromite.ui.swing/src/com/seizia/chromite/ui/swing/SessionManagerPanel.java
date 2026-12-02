@@ -89,6 +89,8 @@ import java.util.Map;
  * - 2026-11-08 세션 상세의 암호 속성 가리기({@link ObjectListTable#maskPassword}, docs/chromite/password-handling.md)
  * - 2026-11-09 명령 실행 중 상태 문구를 명령 이름 + "…" 대신 NLS 문구로 만듦(한국어 문구 끝에 말줄임표를 쓰지 않음, docs/chromite/swing-l10n.md)
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-02 세션의 쿼리(서버가 받은 글 그대로)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class SessionManagerPanel extends JPanel {
 
@@ -383,7 +385,8 @@ final class SessionManagerPanel extends JPanel {
 
     private void showSession(@Nullable DBAServerSession session) {
         currentSession = session;
-        String query = session == null ? "" : CommonUtils.notEmpty(session.getActiveQuery());
+        // The server keeps the query as the client sent it (CRLF from Windows clients); the document holds "\n" only
+        String query = session == null ? "" : SqlFileContent.toEditorText(CommonUtils.notEmpty(session.getActiveQuery()));
         if (!query.equals(sqlText.getText())) {
             sqlText.setText(query);
             sqlText.setCaretPosition(0);

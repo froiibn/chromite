@@ -103,6 +103,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-22 세션 시작 오류의 취소 검사를 지움: 오류 창이 사용자의 취소를 스스로 건너뛰고, 컨트롤러 정리는 전처럼 늘 함(앱 변경 #168,
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-02 원본의 CRLF만 {@code \n}으로 바꿔 넣음(앱 변경 #223): CR이 문서에 남아 End가 CR 뒤에 섰다. 홀로 있는 CR은 두는데,
+ *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 디버거의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEventHandler {
 
@@ -800,7 +802,9 @@ final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEv
         }
         clearCurrentLine();
         shownSourceId = sourceId;
-        sourceArea.setText(CommonUtils.notEmpty(sources.get(sourceId)));
+        // CRLF becomes "\n" (the document's line break); a lone CR stays: the server does not count it as a line break,
+        // and the debugger's line numbers are the document's lines
+        sourceArea.setText(CommonUtils.notEmpty(sources.get(sourceId)).replace("\r\n", "\n")); //$NON-NLS-1$ //$NON-NLS-2$
         sourceArea.setCaretPosition(0);
         sourceArea.discardAllEdits();
         paintBreakpoints();

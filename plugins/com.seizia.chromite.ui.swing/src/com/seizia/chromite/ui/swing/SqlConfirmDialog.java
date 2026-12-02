@@ -40,6 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sql-exec-safety.md)
+ * - 2026-12-02 확인할 SQL의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class SqlConfirmDialog extends JDialog {
 
@@ -59,7 +61,8 @@ final class SqlConfirmDialog extends JDialog {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
         SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
-        textArea.setText(sql);
+        // The text may come with CRLF line breaks (an included file); the document holds "\n" only
+        textArea.setText(SqlFileContent.toEditorText(sql));
         textArea.setCaretPosition(0);
         textArea.setEditable(false);
         textArea.discardAllEdits();

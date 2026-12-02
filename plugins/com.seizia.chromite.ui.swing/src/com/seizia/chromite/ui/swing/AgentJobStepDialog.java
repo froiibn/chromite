@@ -40,6 +40,9 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sqlserver-agent.md)
+ * - 2026-12-02 글 상자에 넣을 때 줄바꿈을 {@code \n}으로 바꾸고({@link SqlFileContent#toEditorText}), 서버로 보낼 때 원래 글의
+ *   줄바꿈으로 되돌림({@link SqlFileContent#fromEditorText}, 앱 변경 #223): CRLF로 저장된 작업 단계 명령의 CR이 문서에 남아 End가 CR 뒤에 섰고,
+ *   입력한 줄만 LF가 되어 CRLF·LF가 섞여 저장됐다. 고치지 않으면 서버에 보내는 글이 그대로다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class AgentJobStepDialog extends JDialog {
 
@@ -126,7 +129,8 @@ final class AgentJobStepDialog extends JDialog {
         databaseCombo.setSelectedItem(database);
         typeCombo.addActionListener(e -> databaseCombo.setEnabled(isTransactSql()));
         databaseCombo.setEnabled(isTransactSql());
-        commandText.setText(step.getCommand());
+        // A command saved by SSMS has CRLF line breaks: the document holds "\n" only, the command keeps its line breaks (accept)
+        commandText.setText(SqlFileContent.toEditorText(step.getCommand()));
         commandText.setCaretPosition(0);
         commandText.discardAllEdits();
         RTextScrollPane commandScroll = new RTextScrollPane(commandText, true);
@@ -311,7 +315,7 @@ final class AgentJobStepDialog extends JDialog {
             step.setSubsystem(choice.subsystem());
         }
         step.setDatabaseName(isTransactSql() ? (String) databaseCombo.getSelectedItem() : null);
-        step.setCommand(commandText.getText());
+        step.setCommand(SqlFileContent.fromEditorText(commandText.getText(), step.getCommand()));
         ActionChoice success = (ActionChoice) successCombo.getSelectedItem();
         ActionChoice failure = (ActionChoice) failureCombo.getSelectedItem();
         if (success != null) {

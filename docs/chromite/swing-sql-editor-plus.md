@@ -434,6 +434,31 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 - 편집 명령의 키는 편집 영역의 키 바인딩이고 같은 키가 Edit > Advanced 항목의 가속기다(서식 Ctrl+Shift+F, 주석 토글 Ctrl+/, 블록 주석
   Ctrl+Shift+/, 템플릿 Ctrl+Shift+X). 2026-12-02까지 있던 두 번 누르는 키(키 리스너가 둘째 키를 받던 구조)는 앱 변경 #220에서 지웠다.
 
+### 대화상자와 패널의 줄바꿈
+
+편집기 밖의 `SqlTextArea`(대화상자의 글 상자, 패널의 원본·미리 보기)도 문서에 `\n`만 둔다(앱 변경 #223). Swing 문서(`setText`)는 줄바꿈을 바꾸지
+않으므로, 서버 글이나 모델이 만든 글이 CRLF이면 CR이 문서에 남아 End가 CR 뒤에 서고(Col이 하나 큼) 입력한 줄만 LF가 된다.
+
+- 서버로 돌려보내는 글 상자: SQL Server 에이전트 작업 단계 명령(`AgentJobStepDialog`), MySQL·MariaDB 이벤트 본문(`MySQLEventDialog`),
+  Oracle 작업의 PL/SQL 블록(`OracleJobDialog`), pg_cron 명령(`PgCronJobDialog`). 넣을 때 `SqlFileContent.toEditorText`, 보낼 때
+  `SqlFileContent.fromEditorText(글, 원래 글)`: 고치지 않았으면 원래 글 그대로(서버에 보내는 문장이 없다), 고쳤으면 원래 글의 줄바꿈(첫 줄바꿈이
+  `\r\n`이면 CRLF)으로 되돌린다. SSMS 등 Windows 도구가 저장한 CRLF 글을 고치면 서버에 CRLF로 가고, LF 글은 LF로 간다.
+  고치기 전에는 입력한 줄만 LF라 CRLF·LF가 섞여 저장됐다. 문서 필터로 모든 `SqlTextArea`에서 바꾸지 않은 것은 이 대화상자들이 서버 글을 그대로
+  비교해(문자열 같음) 바뀐 것만 보내기 때문이다: 바꾸기만 하면 열고 OK만 눌러도 SQL Server는 모든 단계를 지우고 다시 만들고, MySQL은
+  `ALTER EVENT … DO`, Oracle은 `job_action`을 다시 쓴다.
+- 읽기 전용 미리 보기: 스크립트 미리 보기(`ScriptPreviewDialog`, `SQLUtils.generateScript`는 플랫폼 줄바꿈), 실행 확인(`SqlConfirmDialog`),
+  Agent 확인(`AiConfirmationDialog`), 세션 관리자의 쿼리(`SessionManagerPanel`, 서버가 받은 글 그대로), Query Manager와 트랜잭션 기록의 문장
+  (`QueryManagerPanel`, `TransactionLogDialog`)은 `toEditorText`로 바꿔 넣는다. 같은 글이면 다시 넣지 않는 비교도 바꾼 글로 한다.
+- 줄 번호를 서버와 맞추는 원본: 실행 추적(`ExecutionTracePanel`, `sys.sql_modules.definition`)과 프로시저 디버거(`ProcedureDebuggerPanel`)는
+  CRLF만 `\n`으로 바꾸고 홀로 있는 CR은 둔다. SQL Server(`ERROR_LINE`)와 PostgreSQL(오류 문맥의 line)은 홀로 있는 CR을 줄로 세지 않으므로
+  (CR로만 줄을 나눈 루틴에서 1/0의 줄이 둘 다 1), CR까지 바꾸면 추적·중단점 줄이 문서의 줄과 어긋난다.
+- 바꾸지 않은 곳(CR이 들어올 곳이 없음): 유지 관리 미리 보기(`MaintenanceCommand`가 `\n`으로 잇고 문장은 코드가 만듦), 실행 기록·매개변수
+  창(편집기 글), 템플릿 패턴(XML로 읽음), Options 미리 보기(고정 글), 텍스트 비교(`TextDiff`가 `\R`로 줄을 나눔). Agent 답의 코드 블록(`AiMarkdownView`)은
+  공급자의 답 글이라 확인하지 않았다.
+- 서식기 들여쓰기(`IndentFormatter.formatSpace`, model.sql): 주석 뒤 공백 토큰에서 마지막 줄바꿈을 `System.lineSeparator()`로 찾아, Windows에서
+  `\n`만 있는 편집기 글은 한 줄 주석 다음 줄이 사용자의 들여쓰기를 그대로 남겼다(`SELECT a, -- c` 다음 `   b`가 Default 서식에서 4칸이 아니라
+  3칸, Compact에서 0칸이 아니라 3칸). `\n`으로 찾도록 고쳤다(`\r\n`도 `\n`으로 끝나므로 CRLF 글의 결과는 같다).
+
 ### 템플릿
 
 - SWT 템플릿(`SQLTemplatesRegistry`, `SQLTemplateStore`)은 JFace 템플릿 저장소라 SWT UI 플러그인에만 있다. 필요한 부분만 `SqlTemplates`로 다시 만들었다.
@@ -478,7 +503,8 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 ## upstream·기존 코드 대비 변경점
 
 - DBeaver 파일: `SQLServerDataSource.getAdapter`에 계획기 어댑터(저작권 줄 아래 Chromite 수정 표시, 클래스 Javadoc 추가),
-  `BasePlatformImpl.getLocalConfigurationFile`이 작업 공간 설정 폴더를 만듦(위 "매개변수").
+  `BasePlatformImpl.getLocalConfigurationFile`이 작업 공간 설정 폴더를 만듦(위 "매개변수"), `IndentFormatter.formatSpace`가 주석 뒤 줄바꿈을
+  `\n`으로 찾음(위 "대화상자와 패널의 줄바꿈", 클래스 Javadoc 추가).
 - Chromite 기존 파일(작은 연결 지점):
   - `SqlEditorPanel`: 실행 계획(도구 막대 단추, Ctrl+L 동작, 실제 계획 켜기·끄기, 수신기 감싸기), 기록 남기기, 매개변수 제공자, 편집 영역 키(편집 명령, 두 번 누르는 키, 템플릿 Tab), 커서 위치.
   - `MainFrame`: Execution plan 탭, Query 메뉴 3항목(예상 계획, 실제 계획 포함, Query History…), Edit > Advanced 하위 메뉴, `Host.showPlan`.
@@ -592,3 +618,6 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
   `chromite/comment-shortcut`, [shortcuts.md](shortcuts.md) "주석 키와 템플릿 키"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-02 줄바꿈을 `\n`으로 바꿔 문서에 넣음(앱 변경 #217, "SQL 서식과 편집 명령"): Format SQL 결과(`SqlEditCommands.formatSql`), `SqlFileContent` 생성자
   (`toEditorText`, Generate SQL ▸ DDL 등 새 창의 글과 저장할 글), View DDL 탭. 서식기의 `\r\n`이 문서에 CR로 남아 저장한 파일 줄 끝이 `\r\r\n`·CRLF 섞임이 됐다.
+- 2026-12-02 대화상자와 패널의 줄바꿈(앱 변경 #223, `chromite/dialog-sql-crlf`, "대화상자와 패널의 줄바꿈"): 작업 단계·이벤트·Oracle 작업·pg_cron
+  글 상자는 `\n`으로 넣고 고친 글만 원래 줄바꿈으로 되돌려 보냄(`SqlFileContent.fromEditorText`), 스크립트 미리 보기·실행 확인·Agent 확인·세션 쿼리·
+  Query Manager·트랜잭션 기록은 `\n`으로, 실행 추적·디버거 원본은 CRLF만 바꿈. `IndentFormatter`가 주석 뒤 줄바꿈을 `\n`으로 찾음. 회귀 테스트는 실행하지 않았다.

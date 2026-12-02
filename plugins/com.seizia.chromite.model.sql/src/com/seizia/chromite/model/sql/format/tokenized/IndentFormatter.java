@@ -31,6 +31,14 @@ import org.jkiss.utils.Pair;
 
 import java.util.*;
 
+/**
+ * 설계: DBeaver의 들여쓰기 서식기 그대로다. 출력 줄바꿈은 플랫폼 줄바꿈이고, 편집기가 받을 때 {@code \n}으로 바꾼다.
+ *
+ * 변경 이력:
+ * - 2026-12-02 주석 뒤 공백 토큰의 줄바꿈을 {@code \n}으로 찾음({@code formatSpace}, 앱 변경 #223): Swing 편집기 글은 {@code \n}만 있어
+ *   Windows에서 {@code System.lineSeparator()}({@code \r\n})를 못 찾고, 한 줄 주석 다음 줄이 사용자의 들여쓰기를 그대로 남겼다
+ *   (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ */
 class IndentFormatter {
     private static final Log log = Log.getLog(SQLFormatterTokenized.class);
 
@@ -347,11 +355,12 @@ class IndentFormatter {
             return index;
         }
         String tokenString = token.getString();
-        int indexOfLastSeparator = tokenString.lastIndexOf(System.lineSeparator());
+        // "\n" ends both line breaks: the Swing editor's text has "\n" only, not the platform's "\r\n"
+        int indexOfLastSeparator = tokenString.lastIndexOf('\n');
         if (indexOfLastSeparator == -1) {
             return index;
         }
-        int indexAfterLastSeparator = indexOfLastSeparator + System.lineSeparator().length();
+        int indexAfterLastSeparator = indexOfLastSeparator + 1;
         StringBuilder stringBuilder = new StringBuilder();
         for (int i = 0; i < indent; i++) {
             stringBuilder.append(formatterCfg.getIndentString());

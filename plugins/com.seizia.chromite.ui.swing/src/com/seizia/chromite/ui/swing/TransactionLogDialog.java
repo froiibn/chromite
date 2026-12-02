@@ -68,6 +68,8 @@ import java.util.Map;
  * - 2026-11-08 지난 트랜잭션 보이기와 트랜잭션 열 (docs/chromite/connection-lifecycle.md "트랜잭션 로그의 지난 트랜잭션")
  * - 2026-11-25 앱이 취소한 실행({@code QMMStatementExecuteInfo#isCanceledByApplication})은 오류가 없으므로 "성공" 대신 기록 창과 같은 "취소됨"
  *   (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-02 문장(모델이 만든 문장은 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
+ *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  */
 final class TransactionLogDialog extends JDialog {
 
@@ -209,7 +211,8 @@ final class TransactionLogDialog extends JDialog {
 
     private void showSelected() {
         QMMStatementExecuteInfo selected = getSelected();
-        String text = selected == null ? "" : CommonUtils.notEmpty(selected.getQueryString());
+        // Statements the model generated have the platform line separator (CRLF on Windows); the document holds "\n" only
+        String text = selected == null ? "" : SqlFileContent.toEditorText(CommonUtils.notEmpty(selected.getQueryString()));
         if (!text.equals(preview.getText())) {
             preview.setText(text);
             preview.setCaretPosition(0);
