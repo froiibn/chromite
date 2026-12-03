@@ -39,6 +39,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -175,6 +176,8 @@ import java.util.UUID;
  * - 2026-11-28 복사(Ctrl+C)가 Swing 기본 표 복사 대신 {@link ResultSetCopyFormats#copySelection}을 씀(필요할 때 따옴표, 이스케이프한 HTML),
  *   머리글 포함 복사도 같은 글자와 HTML 표. 복사하는 동안 모델이 LOB 전문을 주던 {@code copyTexts}를 지우고 {@link #getCopyData}의 행을 씀
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-04 {@link Host#readStarted}, {@link Host#readFinished}: 결과 뷰어가 결과를 다시 읽는 Job을 쿼리 창에 알려, 창이 첫 실행처럼
+ *   실행 중으로 보이고 Stop으로 취소한다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -270,6 +273,26 @@ final class ResultSetGrid extends JPanel {
          * read more rows.
          */
         default void rowsChanged() {
+        }
+
+        /**
+         * A result viewer started a job that reads its result again after the query ran (Fetch next, Fetch all, a
+         * re-read with a filter or a server sort, a foreign key navigation, Count Rows). The query window shows it as it
+         * shows a run of the query (running state with the elapsed time, tab spinner, Stop) until {@link #readFinished};
+         * Stop cancels the job. A host without a query window shows nothing more.
+         *
+         * @param text what the running state says ("Reading…", "Counting…")
+         */
+        default void readStarted(@NotNull AbstractJob job, @NotNull String text) {
+        }
+
+        /**
+         * The job given to {@link #readStarted} ended (EDT).
+         *
+         * @param failed   it ended with an error, which the viewer shows
+         * @param canceled it was canceled; the viewer did not show what it read
+         */
+        default void readFinished(@NotNull AbstractJob job, boolean failed, boolean canceled) {
         }
 
         /**

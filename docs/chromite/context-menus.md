@@ -209,7 +209,8 @@ p2-*.tsv), `D:\Tools\_scratch\explorer-menu-applicable\sheets\`(menus-v2-before-
 | Query Manager(기록) | `QueryManagerPanel.java:731` | 세션·트랜잭션 행만 고르면 열기·복사가 꺼짐, 트랜잭션 없는 행의 Show Transaction | 바꿈(2026-11-17): 행 종류로 숨김, 이미 그 트랜잭션을 보는 중이면 꺼짐 |
 | Database Tasks | `DatabaseTasksPanel.java:354` | 편집할 수 없는 작업 종류의 Edit가 꺼짐(도구 설명) | 바꿈(2026-11-17): 숨김, 도구 설명과 그 메시지 키를 지움 |
 | 작업 대화상자 Script, Data Search 결과, ERD 배경·내보내기, 대시보드, 도구 창 ⋮, 도구 막대 넘침, 업데이트 단추, Agent 플레이북·모델·기록, SQL 템플릿 고르기 | 각 파일 | 늘 해당하거나 지금 상태로만 꺼짐 | 맞음 |
-| Text·Server Output·실행 계획 탭, 테이블 디자이너, Properties, Object Details, Find Objects, Activity Monitor, 결과 행 머리글, 레코드 보기 | – | 오른쪽 클릭 메뉴 없음 | – |
+| Object Details 목록 탭 | `ObjectDetailsPanel`의 `ListView.showMenu` | (2026-12-04 전에는 메뉴 없음) | 개체 탐색기 메뉴를 그 행(빈 곳이면 그 탭의 폴더)에 대해 받아 씀(`ObjectExplorerPanel.createContextMenu`): 보이는 항목·켜짐·여러 개 선택이 트리와 같음. 키는 이 목록이 묶은 F2·Delete만 보임(앱 변경 #249, [swing-explorer-productivity.md](swing-explorer-productivity.md) "Object Details") |
+| Text·Server Output·실행 계획 탭, 테이블 디자이너, Properties, Object Details의 속성·DDL 탭, Find Objects, Activity Monitor, 결과 행 머리글, 레코드 보기 | – | 오른쪽 클릭 메뉴 없음(DDL 탭은 읽기 전용 글 영역의 메뉴) | – |
 
 메뉴 막대(`MainFrame`)의 Query 메뉴(Debug, Trace, Native Script는 활성 편집기의 개체로 켬), Window 메뉴(열린 탭), File ▸ Recent는 선택에 따라 바뀌지만
 메뉴 막대이므로 숨기지 않는다(규칙 참고).
@@ -466,3 +467,4 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
 - 2026-12-01 문서 탭: 쿼리 창 탭에 "우측 표시"(새 창으로 이동 앞), 다른 탭에서는 숨음. 오른쪽 칸의 탭 메뉴는 같은 메뉴에서 "우측 표시 해제"·새 창으로 이동,
   모든 탭·다른 탭 닫기, 닫은 탭 다시 열기를 두고 고정·탭 배치 항목은 뺌(앱 변경 #200, `chromite/query-split-right`,
   [swing-frontend.md](swing-frontend.md) "쿼리 창을 오른쪽에 나란히").
+- 2026-12-04 Object Details 목록 탭에 개체 탐색기와 같은 오른쪽 클릭 메뉴(행, 빈 곳은 그 탭의 폴더)(앱 변경 #249, `chromite/object-details-ddl-menu`).

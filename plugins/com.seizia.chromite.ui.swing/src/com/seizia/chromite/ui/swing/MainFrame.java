@@ -405,6 +405,8 @@ import java.util.function.Supplier;
  *   (앱 변경 #208, 같은 문서 같은 절)
  * - 2026-12-02 주석만: {@link #confirmClose}의 트랜잭션 질문이 다른 DB의 주 세션에서 도는 마지막 창도 물음({@link #getQueryWindows}가
  *   {@link SqlEditorPanel.Host}의 메서드도 됨) (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
+ * - 2026-12-04 Object Details 문서에 Object Explorer를 넘김: 목록 탭의 메뉴와 F2·Delete가 탐색기의 명령을 씀 (앱 변경 #249,
+ *   docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1632,7 +1634,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             // Object Explorer is the first tool window
             toolWindows.get(0).setShown(true);
             explorerPanel.revealNode(target);
-        }, this));
+        }, this, explorerPanel));
     }
 
     @Override
