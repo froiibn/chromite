@@ -54,6 +54,19 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.0">
+    <h2>26.2.0</h2>
+    <div class="body">
+      <p>Object Details opens straight from the query window and shows DDL and a menu, and reading more rows of a result shows that a read is running. Chromite Agent no longer accepts its former tool names.</p>
+      <ul>
+        <li>New · Ctrl+click an object name in the query window to open its Object Details. The object is selected in Object Explorer too.</li>
+        <li>New · Object Details: a DDL tab, and right-clicking a list tab opens the same menu as Object Explorer (rename, delete, scripts and so on; F2 · Delete).</li>
+        <li>Change · While a result reads its next rows, fetches all rows, counts rows or reads again with a filter or sort, the status line and the tab show it as running, as the first run does, and Stop stops it.</li>
+        <li>Change · Chromite Agent: the former tool and argument names changed in 26.1.0 are no longer accepted. A call with a former name is an unknown tool. SQL Server Agent job history is getAgentJobHistory.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.1.11">
     <h2>26.1.11</h2>
     <div class="body">
