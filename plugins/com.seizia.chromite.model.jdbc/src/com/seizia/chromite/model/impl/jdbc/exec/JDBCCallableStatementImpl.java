@@ -67,15 +67,27 @@ import java.util.regex.Pattern;
  * n-th argument, and is registered and read under that argument's marker when the argument is a single {@code ?}
  * ({@link #parameterMarkers}). This is not keyed on a driver id: it holds for any driver whose metadata has that shape.
  * With equal counts, or an argument list that cannot be matched, the metadata index is the marker index as before.
+ * A call is read in two forms: {@code name(args)} (JDBC escape, CALL) and, only when the text has no parenthesized
+ * argument list, a dialect's own form with the arguments right after the routine name (T-SQL {@code EXEC p 5, ?},
+ * {@link #BARE_CALL_PATTERN}). Both the argument list and the procedure lookup (the fallback when the driver cannot
+ * describe the parameters, as mssql-jdbc cannot for a procedure of another database) read the second form too; reading
+ * only the first one registered an EXEC's OUT markers under the wrong index, or none at all.
  *
  * Change history:
  * - 2026-12-03 OUT markers follow the argument positions when the driver's metadata describes the declared parameters
  *   (MariaDB, SQL Server; app change 236, docs/chromite/callable-out-parameters.md)
+ * - 2026-12-03 A call without parentheses (T-SQL EXEC/EXECUTE) is read too: its arguments for the marker mapping and
+ *   its routine name for the procedure lookup (app change 238, docs/chromite/callable-out-parameters.md)
  */
 public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<CallableStatement> implements JDBCCallableStatement {
 
     private static final Log log = Log.getLog(JDBCCallableStatementImpl.class);
     private static final Pattern EXEC_PATTERN = Pattern.compile("[\\w_\\.]+\\s+([^(]+)\\s*\\(");
+    /**
+     * A call keyword and a routine name that no parenthesized argument list follows (T-SQL {@code EXEC db.dbo.p 5, ?}).
+     * The name is possessive so that it never gives back characters to dodge a following '('.
+     */
+    private static final Pattern BARE_CALL_PATTERN = Pattern.compile("^\\s*\\w+\\s+([^\\s(),;]++)(?!\\s*\\()");
 
     private DBSProcedure procedure;
     private final JDBCResultSetCallable procResults;
@@ -189,8 +201,16 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
         DBPDataSource dataSource = session.getDataSource();
         if (!CommonUtils.isEmpty(queryString)) {
             Matcher matcher = EXEC_PATTERN.matcher(queryString);
+            String procName = null;
             if (matcher.find()) {
-                String procName = matcher.group(1);
+                procName = matcher.group(1);
+            } else {
+                Matcher bare = BARE_CALL_PATTERN.matcher(queryString);
+                if (bare.find()) {
+                    procName = bare.group(1);
+                }
+            }
+            if (procName != null) {
                 char divChar = dataSource.getSQLDialect().getStructSeparator();
                 if (procName.indexOf(divChar) != -1) {
                     return findProcedureByNames(session, procName.split("\\" + divChar));
@@ -280,12 +300,45 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
      * instead of the {@code ?} markers, maps each of them to the marker of its argument (0 when the argument is not a
      * single marker). Returns null when the metadata describes the markers (same count) or the call's argument list
      * cannot be matched with it; the metadata index is then the marker index.
+     * The argument list is the first top-level parenthesis; only when there is none, the text after the routine name
+     * of {@link #BARE_CALL_PATTERN}, so that a call with parentheses is read as before.
      */
     @Nullable
     static int[] mapParametersToMarkers(@NotNull SQLDialect dialect, @Nullable String query, int metaCount) {
         if (CommonUtils.isEmpty(query)) {
             return null;
         }
+        ArgumentScan scan = scanArguments(dialect, query, -1);
+        if (scan.argMarkers == null) {
+            Matcher bare = BARE_CALL_PATTERN.matcher(query);
+            if (bare.find()) {
+                scan = scanArguments(dialect, query, bare.end(1));
+            }
+        }
+        if (scan.markers == metaCount || scan.argMarkers == null || scan.argMarkers.size() != metaCount) {
+            return null;
+        }
+        int[] result = new int[metaCount];
+        for (int i = 0; i < metaCount; i++) {
+            result[i] = scan.argMarkers.get(i);
+        }
+        return result;
+    }
+
+    /**
+     * The statement's {@code ?} marker count and, per argument of the call, the marker the argument consists of (0 if
+     * it is not a single marker); argMarkers is null when no argument list was found.
+     */
+    private record ArgumentScan(int markers, @Nullable List<Integer> argMarkers) {
+    }
+
+    /**
+     * Counts the markers and splits the call's argument list at its top-level commas, skipping the dialect's quotes and
+     * comments. bareStart &lt; 0: the list is the first top-level parenthesis; otherwise it starts at that offset (right
+     * after the routine name) at the top level and ends at the end of the text or at a top-level ';'.
+     */
+    @NotNull
+    private static ArgumentScan scanArguments(@NotNull SQLDialect dialect, @NotNull String query, int bareStart) {
         List<String[][]> quotes = new ArrayList<>();
         quotes.add(dialect.getStringQuoteStrings());
         quotes.add(dialect.getIdentifierQuoteStrings());
@@ -295,7 +348,9 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
 
         int markers = 0;
         int depth = 0;
-        // argument list of the call: the first parenthesis at the top level
+        boolean bare = bareStart >= 0;
+        // the nesting depth of the list's own commas and markers: inside its parenthesis, or at the top level
+        int argDepth = bare ? 0 : 1;
         boolean inArgs = false;
         boolean argsDone = false;
         List<Integer> argMarkers = new ArrayList<>();
@@ -305,6 +360,9 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
         int pos = 0;
         scan:
         while (pos < length) {
+            if (bare && !inArgs && !argsDone && pos >= bareStart) {
+                inArgs = true;
+            }
             if (mlComment != null && query.startsWith(mlComment.getFirst(), pos)) {
                 int end = query.indexOf(mlComment.getSecond(), pos + mlComment.getFirst().length());
                 pos = end < 0 ? length : end + mlComment.getSecond().length();
@@ -343,26 +401,29 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
             char c = query.charAt(pos++);
             if (c == '?') {
                 markers++;
-                if (inArgs && depth == 1) {
+                if (inArgs && depth == argDepth) {
                     argMarker = markers;
                 }
             } else if (c == '(') {
                 depth++;
-                if (depth == 1 && !argsDone && !inArgs) {
+                if (!bare && depth == 1 && !argsDone && !inArgs) {
                     inArgs = true;
                     continue;
                 }
             } else if (c == ')') {
                 depth--;
-                if (depth == 0 && inArgs) {
-                    if (!arg.toString().isBlank() || !argMarkers.isEmpty()) {
-                        argMarkers.add(isSingleMarker(arg) ? argMarker : 0);
-                    }
+                if (!bare && depth == 0 && inArgs) {
+                    addLastArgument(argMarkers, arg, argMarker);
                     inArgs = false;
                     argsDone = true;
                     continue;
                 }
-            } else if (c == ',' && inArgs && depth == 1) {
+            } else if (c == ';' && bare && inArgs && depth == 0) {
+                addLastArgument(argMarkers, arg, argMarker);
+                inArgs = false;
+                argsDone = true;
+                continue;
+            } else if (c == ',' && inArgs && depth == argDepth) {
                 argMarkers.add(isSingleMarker(arg) ? argMarker : 0);
                 arg.setLength(0);
                 argMarker = 0;
@@ -372,14 +433,19 @@ public class JDBCCallableStatementImpl extends JDBCPreparedStatementImpl<Callabl
                 arg.append(c);
             }
         }
-        if (markers == metaCount || !argsDone || argMarkers.size() != metaCount) {
-            return null;
+        if (bare && inArgs) {
+            // the list runs to the end of the text
+            addLastArgument(argMarkers, arg, argMarker);
+            argsDone = true;
         }
-        int[] result = new int[metaCount];
-        for (int i = 0; i < metaCount; i++) {
-            result[i] = argMarkers.get(i);
+        return new ArgumentScan(markers, argsDone ? argMarkers : null);
+    }
+
+    /** Adds the list's last argument; an empty list ({@code p()}) has none. */
+    private static void addLastArgument(@NotNull List<Integer> argMarkers, @NotNull CharSequence arg, int argMarker) {
+        if (!arg.toString().isBlank() || !argMarkers.isEmpty()) {
+            argMarkers.add(isSingleMarker(arg) ? argMarker : 0);
         }
-        return result;
     }
 
     private static boolean isSingleMarker(@NotNull CharSequence arg) {
