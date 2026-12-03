@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-explorer-productivity.md)
  * - 2026-11-12 "더 읽기" 줄의 메뉴 항목 Page Size Settings (B12)
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-04 Object Details의 DDL 탭 이름 {@code oe_details_ddl} (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 public class ObjectExplorerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages"; //$NON-NLS-1$
@@ -100,6 +101,7 @@ public class ObjectExplorerMessages extends NLS {
     public static String oe_details_count;
     public static String oe_details_reading_values;
     public static String oe_details_error;
+    public static String oe_details_ddl;
 
     // Set as Default, Ctrl+9 / Ctrl+0
     public static String oe_set_default;

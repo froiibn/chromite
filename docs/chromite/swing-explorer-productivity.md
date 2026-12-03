@@ -14,7 +14,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 | C-9 | 긴 폴더 나눠 보이기: 자식이 N개(기본 5000, 최소 100)보다 많으면 N개와 "더 읽기… (전체 중 보인 수)" 행 | 같은 옵션 절, "더 읽기" 행 두 번 클릭·Enter |
 | C-12 | 선택하여 복사(이름·정규화된 이름·DDL, 구분자)와 연결 복제 | 오른쪽 클릭 "선택하여 복사", 연결의 "연결 복제" |
 | C-16 | 폴더 내용 표(SSMS "개체 탐색기 세부 정보"): 자식 목록을 속성 열로 | 오른쪽 클릭 "개체 세부 정보", F7 |
-| B-E7 | 개체 편집기의 목록 탭: 테이블이면 열·제약·외래 키·인덱스·참조·종속성·트리거·파티션 탭 | 객체의 "개체 세부 정보"(F7) |
+| B-E7 | 개체 편집기의 목록 탭: 테이블이면 열·제약·외래 키·인덱스·참조·종속성·트리거·파티션 탭, 목록의 오른쪽 클릭 메뉴(2026-12-04) | 객체의 "개체 세부 정보"(F7) |
+| B-E3 | 개체 편집기의 DDL 탭(2026-12-04) | 객체의 "개체 세부 정보"(F7) 마지막 탭 "DDL" |
 | C-18 | 트리에서 기본 데이터베이스·스키마 지정, 기본값은 굵게 | 데이터베이스·스키마의 "기본값으로 설정" |
 | C-19 | Ctrl+9 연결 선택·Ctrl+0 데이터베이스/스키마 선택(걸러 고르는 목록) | 쿼리 메뉴 |
 
@@ -22,17 +23,17 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 
 | 위치 | 역할 |
 |---|---|
-| `ObjectExplorerPanel` | 메뉴 항목·키(F7, Ctrl+F, Enter), 도구 막대(편집기와 연결 토글), 빠른 거르기 입력란, 두 번 클릭(`openDefault`), 자식 나누기·거르기(`setTreeChildren`, `replaceChildrenPreserving`, `ExplorerNode.allChildren`), "더 읽기" 행(`MoreItem`), `activeDocumentChanged`, 기본 데이터베이스·스키마 굵게, 필터가 걸린 폴더의 "필터됨" |
+| `ObjectExplorerPanel` | 트리 밖 노드의 메뉴·키(`createContextMenu`, `runKey`, `runFor`: 개체 세부 정보 목록이 씀), 메뉴 항목·키(F7, Ctrl+F, Enter), 도구 막대(편집기와 연결 토글), 빠른 거르기 입력란, 두 번 클릭(`openDefault`), 자식 나누기·거르기(`setTreeChildren`, `replaceChildrenPreserving`, `ExplorerNode.allChildren`), "더 읽기" 행(`MoreItem`), `activeDocumentChanged`, 기본 데이터베이스·스키마 굵게, 필터가 걸린 폴더의 "필터됨" |
 | `ObjectFilterDialog`(새 파일) | 필터 대화상자. 모델 `DBSObjectFilter`를 폴더(`DBNDatabaseNode#setNodeFilter`) 또는 연결 전체(`DBPDataSourceContainer#setObjectFilter`의 부모 null)에 저장 |
 | `ExplorerPreferences`(새 파일) | 두 번 클릭·긴 폴더·편집기와 연결 설정(SWT와 같은 키 이름) |
-| `ObjectDetailsPanel`(새 파일) | 개체 세부 정보 문서 탭(`ToolDocument`): 폴더면 목록 하나, 객체면 자식 폴더·항목 묶음마다 탭 |
+| `ObjectDetailsPanel`(새 파일) | 개체 세부 정보 문서 탭(`ToolDocument`): 폴더면 목록 하나, 객체면 속성 탭, 자식 폴더·항목 묶음마다 탭, DDL 탭(`DdlView`). 목록의 메뉴·키(`ListView.showMenu`), 내비게이터 사건으로 목록 다시 읽기 |
 | `CopySpecialDialog`(새 파일) | 선택하여 복사 |
 | `DefaultObjectCommands`(새 파일) | 기본값으로 설정(연결 주 세션) |
 | `DBNUtils.isDefaultElement`, `DBCExecutionContextDefaults.isDefaultSchemaLoaded`(Oracle·SQL Server·Snowflake 구현) | 기본값 굵게 표시: DB를 읽지 않고 답함("기본값 굵게 표시") |
 | `ObjectChooserDialog`(새 파일) | Ctrl+9 / Ctrl+0의 걸러 고르는 목록 |
 | `ConnectionCommands.duplicate` | 연결 복제 |
 | `ExitTransactionCheck.confirmDefaultChange` | 기본값을 다른 데이터베이스 인스턴스로 옮기기 전 트랜잭션 질문 |
-| `MainFrame` | 개체 세부 정보 탭 열기(같은 노드면 열린 탭), 활성 문서를 탐색기에 알림, 쿼리 > 연결 선택(Ctrl+9)·데이터베이스/스키마 선택(Ctrl+0), 기본값 변경 뒤 쿼리 창 DB 콤보 다시 읽기 |
+| `MainFrame` | 개체 세부 정보 탭 열기(같은 노드면 열린 탭, 탐색기를 넘김), 활성 문서를 탐색기에 알림, 쿼리 > 연결 선택(Ctrl+9)·데이터베이스/스키마 선택(Ctrl+0), 기본값 변경 뒤 쿼리 창 DB 콤보 다시 읽기 |
 | `OptionsDialog` | 일반 탭의 개체 탐색기 절 |
 | `internal/ObjectExplorerMessages`(+`_ko`, 새 파일) | 화면 문구(`oe_*`). 같은 파일을 고치는 다른 작업과 메시지 파일에서 부딪히지 않게 따로 둠 |
 | `icons/ui/*/*/link.svg`, `tools/branding/gen_ui_icons.py` | 편집기와 연결 아이콘(Tabler "link"를 16px 격자에, 생성기로 만듦) |
@@ -82,6 +83,25 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
   인라인 자식(`inline="true"`: 인덱스·키 열, Oracle 종속성 묶음의 개체)은 그 항목 아래 들여 쓴 행으로 넣는다(SWT 목록도 항목 아래에 보였다). 그런 목록은 정렬하지 않는다.
   값은 작업 스레드에서 읽고, 게으른 속성(값마다 DB 조회)은 두 번째로 읽어 행이 먼저 보인다.
   행을 두 번 누르거나 Enter를 누르면 트리에서 그 노드를 고른다. 연결 노드의 세부 정보는 연결된 연결에서만 켠다(데이터베이스 목록을 읽으면 연결되므로).
+- **DDL 탭(2026-12-04, 앱 변경 #249).** 사용자 결정(2026-12-04): DBeaver 개체 편집기와 견주어 "DDL 탭과 메뉴만" 더한다(데이터 탭·ER 탭·목록 안 편집·저장 흐름은 없음).
+  DDL 보기로 DDL을 볼 수 있는 객체(`ObjectScripts.canScriptCreate`, 폴더 아님)는 마지막 탭이 "DDL"이다. 새 생성기를 쓰지 않고 DDL 보기와 같은
+  `ObjectScripts.generateCreate`와 `DdlViewerPanel`(Oracle 테이블·뷰의 DDL 형식 콤보 포함, `ObjectExplorerPanel.createDdlFormats`)을 쓴다. 그래서 글이 같고
+  SQL Server는 `USE`/`GO`로 시작한다. 처음 볼 때 작업 스레드에서 읽고, 문서를 닫거나 새로 고치면 읽기를 취소하며, 새로 고침이 다시 읽는다. 오류는 탭 가운데에
+  DDL 보기 오류 창의 첫 줄(권한이 없으면 "권한이 없어 개체 정의를 읽을 수 없습니다", 아니면 "스크립트를 생성할 수 없습니다")과 서버의 글로 보인다.
+  DDL이 없는 객체(SQL Server 시퀀스 등, 탐색기에 DDL 보기가 없는 것)는 탭이 없다. 탭 이름은 `oe_details_ddl`("DDL", 두 언어 같음).
+- **목록 탭의 메뉴(2026-12-04, 앱 변경 #249).** 행을 오른쪽 클릭하면 개체 탐색기가 그 노드에 보이는 메뉴, 빈 곳이면 그 탭 폴더의 메뉴(새 열 등)가 뜬다.
+  메뉴를 따로 만들지 않고 탐색기가 그 노드들에 맞춰 정한 트리 메뉴를 복사해 준다(`ObjectExplorerPanel.createContextMenu`). 항목을 누르면 트리 메뉴의 같은 명령이
+  그 노드들에 대해 돈다(`runFor`: 메뉴를 만들 때와 명령이 도는 동안만 트리 선택 대신 그 노드들). 그래서 보이는 항목·켜짐·여러 개 선택 규칙·삭제 확인·스크립트
+  미리 보기·열린 트랜잭션 질문·연 쿼리 창의 세션이 트리와 같고, 트리의 선택·속성 창·도구 막대는 바뀌지 않는다.
+  다른 길을 쓰지 않은 이유: 노드를 트리에서 고른 뒤 트리 메뉴를 띄우면 트리가 그 노드를 아직 읽지 않았거나 필터로 숨겼을 때 고를 수 없고 트리 선택과 속성 창이 바뀐다.
+  메뉴가 닫힌 뒤에도 바꾼 선택을 두면 그동안 탐색기 도구 막대(연결 끊기 등)와 주 창 명령이 다른 노드에 닿는다. 따로 만든 메뉴는 탐색기 메뉴가 바뀔 때마다 어긋난다.
+  그 노드들의 새로 고침·필터는 트리 노드 대신 내비게이터에서 노드를 다시 읽는다(트리가 그 노드를 읽었으면 트리의 새로 고침과 같음).
+  메뉴 키·Shift+F10은 고른 첫 행 아래에서 메뉴를 연다. F2·Delete는 트리가 그 키에 묶은 명령(이름 바꾸기·삭제)을 부른다(`runKey`). 메뉴에는 이 두 키만 보인다:
+  트리의 다른 키(F5·F7·Ctrl+C)는 목록에서 다른 일을 하거나 아무 일도 하지 않는다. 행은 여러 개 고를 수 있다(전에는 하나).
+  폴더 없이 묶인 항목 탭(루틴 매개 변수 등)의 빈 곳에는 메뉴가 없다: 그 자리의 폴더가 없고, 객체 자신의 메뉴(삭제 등)를 빈 곳에 두면 잘못 누르기 쉽다.
+- **명령 뒤 목록(2026-12-04).** 문서는 개체 탐색기처럼 내비게이터 사건을 받는다. 사건의 노드가 목록의 폴더·행이거나 폴더의 새 자식이면 그 목록을 모델에서
+  다시 읽고(DB를 다시 읽지 않음), 그 객체 자신이나 바로 아래 자식이면 탭을 다시 만든다. 이 문서의 새로 고침이 낸 사건과 연결 끊기·잠금 사건은 뺀다.
+  그래서 메뉴로 지우거나 이름을 바꾼 행, 다른 곳(탐색기, 디자이너, 쿼리 창의 DDL 뒤 새로 고침)에서 바뀐 객체가 목록에 반영된다.
 - **기본값으로 설정은 주 세션만.** Swing 쿼리 창은 대개 자기 세션을 가지며(쿼리 창마다 별도 연결) 창의 DB 콤보와 Ctrl+0이 그 세션을 바꾼다.
   그래서 이 명령은 SWT와 달리 활성 편집기 문맥은 바꾸지 않고 주 세션만 바꾼다. 주 세션을 같이 쓰는 쿼리 창과 새로 여는 쿼리 창(주 세션의 기본값을 복사)이 따른다. 바꾼 뒤 그 연결의 쿼리 창 DB 콤보를 다시 읽는다.
 - **기본값 굵게 표시(2026-11-22, 앱 변경 #164).** 트리는 줄을 그릴 때마다(이벤트 스레드) `DBNUtils.isDefaultElement`로 그 데이터베이스·스키마가
@@ -137,8 +157,28 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
   쿼리 > 롤백으로 끝냄.
 - Ctrl+9 / Ctrl+0: 편집기에서 Ctrl+0 → 목록에서 `p4_ex` → `chr_p4_explorer` → 창의 DB 콤보가 바뀜. Ctrl+9 → `postgre` → 창의 연결이 PostgreSQL로 바뀜.
 
+## 확인 (2026-12-04, 앱 변경 #249)
+
+`-Pproduct-chromite-swing` 빌드를 scratch 작업 공간·설정·데이터 폴더의 앱 하나로 띄우고(한국어, 150%), 같은 프로세스 안의 스크립트로 Swing 객체를 눌러 확인했다(OS 입력 없음).
+테스트 VM의 자기 객체만 썼다: SQL Server 데이터베이스 `chr_249`, PostgreSQL 스키마 `chr_249`, MariaDB 데이터베이스 `chr_249`, Oracle 스키마 전용 사용자 `CHR_249`
+(`NO AUTHENTICATION`)에 테이블 `chr_249_t`(기본 키 `chr_249_pk`, 인덱스 `chr_249_ix`)·뷰·프로시저(PostgreSQL은 함수)·시퀀스. 끝난 뒤 모두 지웠다.
+
+- 전: 테이블의 탭에 DDL이 없고(SQL Server `[속성, 열, 고유 키, 제약 조건, 외래 키, 인덱스, 참조, 트리거, 확장 속성]`), 열 행·빈 곳 오른쪽 클릭에 메뉴가 없고,
+  Shift+F10·Delete 바인딩이 없고 F2는 표의 `startEditing`이었다. 선택은 한 행만.
+- DDL 탭: 네 DB의 테이블·뷰·프로시저/함수·시퀀스 16개 중 탭이 있는 15개에서 탭 글이 DDL 보기 문서 글과 바이트까지 같았다(SQL Server 테이블은 `USE chr_249`/`GO`로 시작).
+  SQL Server 시퀀스는 DDL 보기가 해당하지 않아 탭도 없다. 폴더(테이블 폴더)에는 탭이 없고, 스키마(SQL Server `dbo`, Oracle `CHR_249`)에는 DDL 보기처럼 있다.
+  Oracle 테이블은 DDL 형식 콤보가 보인다. PostgreSQL 테이블에 밖에서 열을 더하고 새로 고치면 DDL 탭이 그 열을 담아 다시 읽힌다.
+- 메뉴: 네 DB의 열·인덱스 행(PostgreSQL·Oracle은 제약 조건 행도)과 열 탭 빈 곳에서, 문서의 메뉴 항목·순서·켜짐이 같은 노드를 트리에서 골랐을 때의 트리 메뉴와 같았다(키 표시만 F2·Delete).
+  MariaDB 열 두 개를 함께 고른 메뉴도 트리에서 둘을 고른 메뉴와 같았다(SQL 생성·이름 복사·삭제 등). 빈 곳 메뉴는 "새 열"·"필터"를 보이고 "새 열"은 테이블 디자이너를 연다.
+  메뉴 키·Shift+F10은 고른 행에서 메뉴를 연다.
+- 명령: 열의 "개체 세부 정보"는 열의 세부 정보를 열고, 인덱스의 "스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창"은 `chr_249`에서 도는 자기 세션 쿼리 창을 연다.
+  이름 바꾸기(메뉴, F2)는 입력 → 미리 보기 → 실행 뒤 행 이름이 바뀌고, 삭제(메뉴, Delete)는 확인 → 미리 보기에서 취소하면 그대로, 실행하면 행이 빠진다
+  (SQL Server 열, PostgreSQL 인덱스, Oracle 열; Oracle 미리 보기에는 DDL이 바로 커밋된다는 줄). 각 결과는 카탈로그 조회로 확인했고, SQL Server·PostgreSQL에서 조회한 열린 트랜잭션은 0이었다.
+- 캡처: `D:\Tools\_scratch\object-details-ddl-menu\before\`, `...\after\`(저장소 밖).
+
 ## 남긴 것
 
+- 개체 세부 정보의 데이터 탭·ER 탭·목록 안 편집과 저장 흐름(사용자 결정 2026-12-04 "DDL 탭과 메뉴만"). 지운 객체의 세부 정보 문서는 열린 채 남는다.
 - SQL Server 종속성 탭: 모델(`ext.mssql`)에 종속성 폴더가 없다. `sys.sql_expression_dependencies`를 읽는 모델 객체와 `plugin.xml` 폴더가 필요하다.
 - 필터: 이름 붙인 저장 필터, "선택한 개체로 포함/제외 추가", "연결된 것만"·객체 종류 거르기.
 - 긴 폴더: 통계 렌더러(테이블 크기 막대).
@@ -156,3 +196,4 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
 - 2026-11-22 "기본값 굵게 표시"(앱 변경 #164): 트리 그리기가 기본 스키마 목록을 서버에서 읽지 않음(`DBCExecutionContextDefaults.isDefaultSchemaLoaded`, Oracle·SQL Server·Snowflake). 바쁜 메타데이터 연결에서 창이 멈추던 것과 무효화와의 교착을 고침. 작업 스레드끼리의 교착은 "남긴 것".
 - 2026-11-22 "남긴 것"의 작업 스레드끼리 교착: Oracle·SQL Server는 고침(앱 변경 #165, [cancel-busy-connection.md](cancel-busy-connection.md)), PostgreSQL은 남김.
 - 2026-11-22 PostgreSQL의 같은 교착을 고침(앱 변경 #170, [cancel-busy-connection.md](cancel-busy-connection.md) "세션을 다시 열 때의 교착"). 그리기는 그대로 메모리의 목록만 본다.
+- 2026-12-04 개체 세부 정보의 DDL 탭과 목록 탭의 오른쪽 클릭 메뉴·메뉴 키·F2·Delete(개체 탐색기의 명령), 여러 행 선택, 내비게이터 사건으로 목록 다시 읽기(앱 변경 #249, `chromite/object-details-ddl-menu`). "확인 (2026-12-04)".
