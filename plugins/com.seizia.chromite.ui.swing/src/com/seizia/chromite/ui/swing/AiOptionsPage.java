@@ -127,6 +127,8 @@ import java.util.Set;
  * - 2026-11-15 감사 기록: 도구 열에 합친 도구의 작업을 붙이고, 글자 거르기가 옛 ID의 기록을 지금 ID로도 찾음(옛 기록은 옛 ID 그대로)
  *   (도구 정리, docs/chromite/ai-agent.md "감사 기록")
  * - 2026-11-16 컨텍스트 크기 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142). 쉼표를 지우던 읽기도 없앰(쉼표가 들어오지 않음)
+ * - 2026-12-04 감사 기록의 글자 거르기가 옛 ID의 기록을 지금 ID로 찾던 것을 지움(26.2.0에서 별칭이 없어짐). 옛 기록은 옛 ID로 찾는다
+ *   (docs/chromite/ai-agent.md "감사 기록")
  */
 final class AiOptionsPage extends JPanel {
 
@@ -1241,7 +1243,7 @@ final class AiOptionsPage extends JPanel {
                 if (!ALL.equals(outcome) && !outcome.equals(get(record, "outcome"))) { //$NON-NLS-1$
                     continue;
                 }
-                if (!text.isEmpty() && !searchText(record).contains(text)) {
+                if (!text.isEmpty() && !record.toString().toLowerCase(Locale.ROOT).contains(text)) {
                     continue;
                 }
                 rows.add(record);
@@ -1259,23 +1261,6 @@ final class AiOptionsPage extends JPanel {
             JsonObject record = model.rows.get(table.convertRowIndexToModel(viewRow));
             detailArea.setText(new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(record));
             detailArea.setCaretPosition(0);
-        }
-
-        /**
-         * What the text filter searches: the record and, for a record written under a former tool id, the tool it became, so
-         * that the current id finds the old records too (the old id finds them by the record itself).
-         */
-        @NotNull
-        private static String searchText(@NotNull JsonObject record) {
-            String text = record.toString();
-            String tool = get(record, "tool"); //$NON-NLS-1$
-            if (!tool.isEmpty()) {
-                String current = AIToolCatalog.canonicalId(tool);
-                if (!current.equals(tool)) {
-                    text += ' ' + current;
-                }
-            }
-            return text.toLowerCase(Locale.ROOT);
         }
 
         @NotNull

@@ -22,8 +22,6 @@ import com.seizia.chromite.model.ai.AIFunctionCall;
 import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.AIMessage;
-import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
-import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.tools.AgentJson;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -65,6 +63,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   (앱 변경 #64, docs/chromite/ai-agent.md "도구 묶음")
  * - 2026-11-15 옛 도구 ID로 저장된 호출은 지금 도구 이름·인수로 보내고, 찾은 도구의 옛 ID는 지금 ID로 읽음. 저장된 대화와 화면은 그대로다
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-04 그 바꾸기를 지움(26.2.0): 저장된 호출은 저장된 이름·인수 그대로 보내고, 찾은 도구의 옛 ID는 어느 도구도 아니라 보내지 않는다
+ *   (docs/chromite/ai-agent.md "별칭")
  */
 public final class AIAgentChat {
 
@@ -341,28 +341,9 @@ public final class AIAgentChat {
      */
     @NotNull
     public List<String> getFoundTools() {
-        if (foundTools == null) {
-            return List.of();
-        }
-        // Conversations saved before a tool was renamed or merged keep its former id
-        List<String> ids = new ArrayList<>();
-        for (String id : foundTools) {
-            String current = canonicalId(id);
-            if (!ids.contains(current)) {
-                ids.add(current);
-            }
-        }
-        return ids;
-    }
-
-    @NotNull
-    private static String canonicalId(@NotNull String id) {
-        try {
-            return AIToolCatalog.canonicalId(id);
-        } catch (RuntimeException e) {
-            // No tool registry (outside the application): the id as saved
-            return id;
-        }
+        // A conversation saved before 26.1.0 may keep the former id of a renamed or merged tool: no tool has it, so the tool
+        // sets do not send it (docs/chromite/ai-agent.md "별칭")
+        return foundTools == null ? List.of() : List.copyOf(foundTools);
     }
 
     /**
@@ -372,7 +353,7 @@ public final class AIAgentChat {
         if (foundTools == null) {
             foundTools = new ArrayList<>();
         }
-        if (getFoundTools().contains(canonicalId(toolId))) {
+        if (foundTools.contains(toolId)) {
             return false;
         }
         foundTools.add(toolId);
@@ -539,10 +520,9 @@ public final class AIAgentChat {
             case USER -> AIMessage.userMessage(entry.getText());
             case ASSISTANT -> AIMessage.assistantMessage(entry.getText(), null);
             default -> {
-                SentCall sent = sentCall(entry);
                 AIFunctionCall call = new AIFunctionCall(
-                    sent.name(),
-                    new LinkedHashMap<>(sent.arguments()),
+                    entry.function == null ? "" : entry.function,
+                    new LinkedHashMap<>(entry.getArguments()),
                     entry.metadata == null ? null : new LinkedHashMap<>(entry.metadata));
                 String result = shortResult != null ? shortResult : resultText(entry);
                 boolean error = entry.outcome == null || !entry.outcome.equals("SUCCESS"); //$NON-NLS-1$
@@ -551,33 +531,6 @@ public final class AIAgentChat {
                     : new AIFunctionResult(AIFunctionType.INFORMATION, result));
             }
         };
-    }
-
-    /**
-     * A tool call as a request carries it.
-     */
-    private record SentCall(@NotNull String name, @NotNull Map<String, Object> arguments) {
-    }
-
-    /**
-     * The call of a tool entry under the current tool name and argument names: a call saved with a former tool id
-     * ({@code db_listIndexes}) is sent as the tool it became ({@code db_describeTable}, with the operation a merged tool needs),
-     * so that the history names only tools the request offers. The pairing metadata (tool_use id, call id) stays.
-     */
-    @NotNull
-    private static SentCall sentCall(@NotNull Entry entry) {
-        String name = entry.function == null ? "" : entry.function;
-        try {
-            AIToolCatalog.Call call = name.isEmpty() ? null : AIToolCatalog.resolveCall(name, entry.getArguments());
-            if (call != null) {
-                String current = name.equals(call.tool().getId()) || name.endsWith("_" + call.tool().getId()) ? name
-                    : name.startsWith(call.tool().getToolbox().getToolboxId() + "_") ? call.tool().getFullId() : call.tool().getId();
-                return new SentCall(current, call.arguments());
-            }
-        } catch (AIToolArgumentException | RuntimeException e) {
-            // Conflicting former and current argument names, or no tool registry: send the call as saved
-        }
-        return new SentCall(name, entry.getArguments());
     }
 
     @NotNull
@@ -613,9 +566,8 @@ public final class AIAgentChat {
     private static int size(@NotNull Entry entry, @Nullable String shortResult) {
         int size = entry.getText().length();
         if (entry.kind == Kind.TOOL) {
-            SentCall sent = sentCall(entry);
-            int name = sent.name().length();
-            size += name + AgentJson.GSON.toJson(sent.arguments()).length() +
+            int name = entry.function == null ? 0 : entry.function.length();
+            size += name + AgentJson.GSON.toJson(entry.getArguments()).length() +
                 name + RESULT_HEADER.length() + (shortResult != null ? shortResult : resultText(entry)).length();
         }
         return size;
@@ -625,9 +577,8 @@ public final class AIAgentChat {
     private static int tokens(@NotNull Entry entry, @Nullable String shortResult) {
         int tokens = AIAgentToolSets.estimateTokens(entry.getText());
         if (entry.kind == Kind.TOOL) {
-            SentCall sent = sentCall(entry);
-            int name = AIAgentToolSets.estimateTokens(sent.name());
-            tokens += name + AIAgentToolSets.estimateTokens(AgentJson.GSON.toJson(sent.arguments())) +
+            int name = AIAgentToolSets.estimateTokens(entry.function);
+            tokens += name + AIAgentToolSets.estimateTokens(AgentJson.GSON.toJson(entry.getArguments())) +
                 name + AIAgentToolSets.estimateTokens(RESULT_HEADER) +
                 AIAgentToolSets.estimateTokens(shortResult != null ? shortResult : resultText(entry));
         }

@@ -32,10 +32,7 @@ import com.seizia.chromite.registry.RegistryConstants;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * AI function declared in the {@value #EXTENSION_ID} extension point.
@@ -45,6 +42,7 @@ import java.util.Map;
  * - 2026-11-07 {@code access}, {@code writes} 속성 읽기(에이전트 도구 권한 정책, docs/chromite/ai-agent.md)
  * - 2026-11-12 {@code toolSet}, {@code shortDescription} 속성 읽기(채팅의 도구 묶음, docs/chromite/ai-agent.md "도구 묶음")
  * - 2026-11-12 {@code alwaysConfirmed} 속성 읽기(권한 정책 표의 "늘 확인", 앱 변경 #71 g, docs/chromite/ai-agent.md "권한 정책")
+ * - 2026-12-04 {@code <alias>}, {@code addedIn} 읽기를 지움: 26.2.0에서 옛 도구 ID를 받지 않는다 (docs/chromite/ai-agent.md "별칭")
  */
 public class AIFunctionInternalDescriptor extends AbstractDescriptor implements AIFunctionDescriptor {
 
@@ -78,11 +76,8 @@ public class AIFunctionInternalDescriptor extends AbstractDescriptor implements 
     private final String userDescription;
     private final String categoryId;
     private final AIFunctionInternalParameter[] parameters;
-    private final List<AIFunctionAlias> aliases;
     @Nullable
     private final String operationParameter;
-    @Nullable
-    private final String addedIn;
     private final AIFunctionImplementationDescriptor implementation;
     private transient AIFunction instance;
 
@@ -135,17 +130,6 @@ public class AIFunctionInternalDescriptor extends AbstractDescriptor implements 
         this.writes = AIToolWrites.fromId(config.getAttribute("writes"));
 
         this.operationParameter = config.getAttribute("operationParameter");
-        this.addedIn = config.getAttribute("addedIn");
-        List<AIFunctionAlias> aliasList = new ArrayList<>();
-        for (IConfigurationElement ae : config.getChildren("alias")) {
-            aliasList.add(new AIFunctionAlias(
-                ae.getAttribute(RegistryConstants.ATTR_ID),
-                CommonUtils.valueOf(AIToolAccess.class, ae.getAttribute("access"), null),
-                parsePairs(ae.getAttribute("arguments")),
-                parsePairs(ae.getAttribute("defaults")),
-                ae.getAttribute("removeIn")));
-        }
-        this.aliases = List.copyOf(aliasList);
 
         List<AIFunctionInternalParameter> params = new ArrayList<>();
         for (IConfigurationElement pe : config.getChildren("parameter")) {
@@ -163,41 +147,16 @@ public class AIFunctionInternalDescriptor extends AbstractDescriptor implements 
         }
     }
 
-    // "a=1,b=x" of an <alias>; values never contain commas
-    @NotNull
-    private static Map<String, String> parsePairs(@Nullable String text) {
-        Map<String, String> pairs = new LinkedHashMap<>();
-        for (String pair : CommonUtils.splitString(text, ',')) {
-            int eq = pair.indexOf('=');
-            if (eq > 0) {
-                pairs.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
-            }
-        }
-        return Collections.unmodifiableMap(pairs);
-    }
-
     @NotNull
     @Override
     public AIToolbox getToolbox() {
         return toolbox;
     }
 
-    @NotNull
-    @Override
-    public List<AIFunctionAlias> getAliases() {
-        return aliases;
-    }
-
     @Nullable
     @Override
     public String getOperationParameter() {
         return operationParameter;
-    }
-
-    @Nullable
-    @Override
-    public String getAddedIn() {
-        return addedIn;
     }
 
     @NotNull

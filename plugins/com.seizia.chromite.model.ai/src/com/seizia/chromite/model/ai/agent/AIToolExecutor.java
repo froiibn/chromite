@@ -74,9 +74,11 @@ import java.util.function.Consumer;
  *   (docs/chromite/ai-agent.md "배치의 부분 실패")
  * - 2026-11-12 그 오류 JSON이 너무 길면 큰 멤버(행 데이터)만 줄임. 글 전체를 자르면 뒤에 있는 ranAfterError·트랜잭션 상태가 사라졌다
  *   (docs/chromite/ai-agent.md "배치의 부분 실패" 자르기)
- * - 2026-11-15 옛 도구 ID·인수 이름을 맨 먼저 지금 도구·인수로 바꿈({@link AIToolCatalog#resolveCall}). 분류·정책·확인·감사는 지금 도구로 하고,
+ * - 2026-11-15 옛 도구 ID·인수 이름을 맨 먼저 지금 도구·인수로 바꿈({@code AIToolCatalog.resolveCall}). 분류·정책·확인·감사는 지금 도구로 하고,
  *   감사 기록에 부른 옛 ID({@code calledAs})와 합친 도구의 작업({@code operation})을 남김 (docs/chromite/ai-agent.md "별칭")
  * - 2026-11-15 읽기 전용 연결 검사가 호출마다 쓰는 대상({@link AIToolWritesClassifier})을 봄: 합친 백업 도구의 덤프는 이 컴퓨터의 파일만 쓴다
+ * - 2026-12-04 옛 도구 ID·인수 이름 바꾸기와 감사 기록의 {@code calledAs}를 지움(26.2.0): 옛 ID는 "Unknown tool"(INVALID), 옛 인수 이름은
+ *   도구의 인수가 아니다 (docs/chromite/ai-agent.md "별칭")
  */
 public final class AIToolExecutor {
 
@@ -133,22 +135,13 @@ public final class AIToolExecutor {
     ) {
         long start = System.currentTimeMillis();
         Map<String, Object> args = new LinkedHashMap<>(arguments);
-        AIToolCatalog.Call call;
-        try {
-            // A former tool id or argument name (one edition): the current tool, arguments and policy
-            call = AIToolCatalog.resolveCall(toolId, args);
-        } catch (AIToolArgumentException e) {
-            AIFunctionDescriptor known = AIToolCatalog.getTool(toolId);
-            return finish(Audit.of(client, known == null ? toolId : known.getId(), null, null), AIToolAccess.READ, null, args,
-                null, AIToolOutcome.INVALID, start, e.getMessage(), null, null);
-        }
-        if (call == null) {
-            return finish(Audit.of(client, toolId, null, null), AIToolAccess.READ, null, args, null, AIToolOutcome.INVALID, start,
+        // A removed tool and a former id of a renamed or merged one (accepted until 26.1.x) are unknown tools alike
+        AIFunctionDescriptor tool = AIToolCatalog.getTool(toolId);
+        if (tool == null) {
+            return finish(Audit.of(client, toolId, null), AIToolAccess.READ, null, args, null, AIToolOutcome.INVALID, start,
                 "Unknown tool '" + toolId + "'", null, null);
         }
-        AIFunctionDescriptor tool = call.tool();
-        args = call.arguments();
-        Audit audit = Audit.of(client, tool.getId(), call.calledAs(), operationOf(tool, args));
+        Audit audit = Audit.of(client, tool.getId(), operationOf(tool, args));
         DBPDataSourceContainer connection = null;
         AIToolAccess access = tool.getAccess();
         AIToolDecision decision = null;
@@ -383,14 +376,13 @@ public final class AIToolExecutor {
     /**
      * Who called which tool, as the audit log records it.
      *
-     * @param tool      the current tool id
-     * @param calledAs  the former tool id the call used (an alias), or null
+     * @param tool      the tool id
      * @param operation the operation of a merged tool's call ({@link AIFunctionDescriptor#getOperationParameter()}), or null
      */
-    private record Audit(@NotNull AIToolClient client, @NotNull String tool, @Nullable String calledAs, @Nullable String operation) {
+    private record Audit(@NotNull AIToolClient client, @NotNull String tool, @Nullable String operation) {
         @NotNull
-        static Audit of(@NotNull AIToolClient client, @NotNull String tool, @Nullable String calledAs, @Nullable String operation) {
-            return new Audit(client, tool, calledAs, operation);
+        static Audit of(@NotNull AIToolClient client, @NotNull String tool, @Nullable String operation) {
+            return new Audit(client, tool, operation);
         }
     }
 
@@ -436,7 +428,7 @@ public final class AIToolExecutor {
         long duration = System.currentTimeMillis() - start;
         String toolId = audit.tool();
         AIToolAuditLog.getInstance().append(AIToolAuditLog.newEntry(
-            audit.client(), toolId, audit.calledAs(), audit.operation(), access, connection, args, decision, outcome, duration, error,
+            audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, error,
             resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count()));
         if (outcome == AIToolOutcome.SUCCESS && text != null) {
             if (text.length() > MAX_RESULT_CHARS) {

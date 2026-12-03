@@ -48,8 +48,8 @@ import java.util.stream.Collectors;
  *     <li>모든 문장이 실패하면 오류로 끝낸다(감사 기록에 ERROR로 남게).</li>
  *     <li>해석이 필요한 결과(블로킹 트리, 교착 상태 XML, 계획 XML, 줄 번호)는 {@link DiagnosticPostProcessor}가 다듬는다.</li>
  *     <li>SQL 자원은 도구 ID의 파일이다. 합친 도구는 인수로 자원을 고른다: {@code getTopQueries}의 {@code source=queryStore}는
- *     {@code getQueryStoreTopQueries.sql}(26.1.0 전에는 따로 있던 도구). {@code getJobHistory}는 26.1.0부터 SQL Server에서 채팅에 보내지 않는다
- *     ({@code getAgentJobHistory}가 맡음). 그 SQL Server 블록은 직접 부르는 호출(MCP, 저장된 대화)을 위해 26.2.0까지 둔다.</li>
+ *     {@code getQueryStoreTopQueries.sql}(26.1.0 전에는 따로 있던 도구). SQL Server 에이전트 작업 기록은 {@code getAgentJobHistory}가 맡아
+ *     {@code getJobHistory.sql}에는 SQL Server 블록이 없다(26.2.0에서 지움).</li>
  * </ul>
  *
  * 변경 이력:
@@ -58,6 +58,8 @@ import java.util.stream.Collectors;
  * - 2026-11-15 getQueryStoreTopQueries를 getTopQueries(source=queryStore)에 합침, getJobHistory의 SQL Server 부분은 getAgentJobHistory로,
  *   listLocks의 session은 killSession과 같은 글 형식(Oracle sid,serial#도 받음, {@link #normalizeSession})
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-04 {@code getJobHistory}의 SQL Server 블록과 그것을 채팅에서 빼던 {@link #supports} 예외를 지움(26.2.0): SQL Server에서
+ *   부르면 다른 지원하지 않는 DB와 같은 오류다 (docs/chromite/ai-agent.md "별칭")
  */
 public class DiagnosticSqlTool extends AgentTool {
 
@@ -66,7 +68,6 @@ public class DiagnosticSqlTool extends AgentTool {
     private static final String QUERY_STORE_TOP_QUERIES = "getQueryStoreTopQueries"; //$NON-NLS-1$
     private static final String SOURCE_CACHE = "cache"; //$NON-NLS-1$
     private static final String SOURCE_QUERY_STORE = "queryStore"; //$NON-NLS-1$
-    private static final String JOB_HISTORY = "getJobHistory"; //$NON-NLS-1$
     private static final String PARAM_SESSION = "session"; //$NON-NLS-1$
 
     @NotNull
@@ -152,13 +153,9 @@ public class DiagnosticSqlTool extends AgentTool {
         throw new AIToolArgumentException("Argument 'source' must be " + SOURCE_CACHE + " or " + SOURCE_QUERY_STORE);
     }
 
-    // The families with a block in the tool's SQL resource: the same rule call() applies. getJobHistory keeps a SQL Server
-    // block for direct calls until 26.2.0, but the chat sends getAgentJobHistory there
+    // The families with a block in the tool's SQL resource: the same rule call() applies
     @Override
     public boolean supports(@NotNull AIFunctionDescriptor tool, @NotNull DbFamily family) {
-        if (tool.getId().equals(JOB_HISTORY) && family == DbFamily.SQLSERVER) {
-            return false;
-        }
         try {
             DiagnosticScript script = DiagnosticScript.load(tool.getId());
             return script != null && script.getBlock(family) != null;

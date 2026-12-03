@@ -92,12 +92,12 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 
 ### 읽기 전용 보호
 
-읽기 도구(진단 SQL, `runSelect`, `runReadOnlySql`, 읽기 전용 쿼리의 실제 계획)는 아래 세 겹으로 보호한다.
+읽기 도구(진단 SQL, `runReadOnlySql`, 읽기 전용 쿼리의 실제 계획)는 아래 세 겹으로 보호한다.
 
 1. **문장 분류기** (`AgentSqlClassifier`): JSQLParser 결과(`SQLQuery.getType() == SELECT`, `isMutatingStatement() == false`, `INTO`·`FOR UPDATE` 없음)이거나,
    읽기 전용으로 알려진 명령(`SHOW`, `DESCRIBE`, `EXPLAIN`(ANALYZE 없이), `DBCC SHOW_STATISTICS|SQLPERF|INPUTBUFFER|OPENTRAN|USEROPTIONS|TRACESTATUS`,
    `EXEC sp_who|sp_who2|sp_lock|sp_helpindex|sp_helptext|sp_help|sp_helpdb|sp_spaceused`(인수 없이))만 읽기로 본다.
-   **읽기라고 증명하지 못한 문장(해석 실패 포함)은 쓰기로 본다.** `runSelect`·`runReadOnlySql`은 이런 문장을 거부하고 `runSql`(WRITE)을 쓰라고 알려 준다.
+   **읽기라고 증명하지 못한 문장(해석 실패 포함)은 쓰기로 본다.** `runReadOnlySql`(26.1.0 전에는 `runSelect`도)은 이런 문장을 거부하고 `runSql`(WRITE)을 쓰라고 알려 준다.
 2. **읽기 전용 트랜잭션**: 자동 커밋을 끄고 `Connection.setReadOnly(true)`, 그리고 DB별 문장
    (PostgreSQL·Oracle `SET TRANSACTION READ ONLY`, MySQL/MariaDB `START TRANSACTION READ ONLY`). SQL Server는 읽기 전용 트랜잭션이 없다.
 3. **항상 롤백**: 실행이 끝나면(성공이든 실패든) 롤백하고 자동 커밋·읽기 전용 상태를 되돌린다. SQL Server의 DDL·DML은 트랜잭션 안이라 롤백된다.
@@ -138,11 +138,11 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 - 쓰기 도구는 연결의 "읽기 전용" 설정(`DBPDataSourceContainer.isConnectionReadOnly()`)이면 실행하지 않는다(`writes="database"`인 도구만. 파일로 내보내기는 허용).
 - DB 종류 표기: MS = SQL Server, PG = PostgreSQL(같은 드라이버 계열 포함), MY = MySQL/MariaDB, OR = Oracle, G = 모델 계층으로 모든 연결.
   표에 없는 DB에서 부르면 `unsupported` 오류와 함께 대신 쓸 도구(대개 `runReadOnlySql`)를 알려 준다. 2026-11-15 도구 정리로 합치거나 이름을 바꾼 도구는
-  아래 표에 지금 ID로 적었다. 옛 ID와 그 행은 아래 "도구 정리"의 별칭 표.
+  아래 표에 지금 ID로 적었다. 옛 ID와 그 행은 아래 "도구 정리"의 별칭 표(26.1.x까지 받았고 26.2.0에서 지움).
 - 분류: R = READ, W = WRITE, D = DANGEROUS. "R→W"는 호출별로 바뀐다(문장이 읽기라고 증명되지 않으면 WRITE, `DROP`·`TRUNCATE`·WHERE 없는 `DELETE/UPDATE`면 DANGEROUS).
 - 인수 이름(2026-11-15 통일): 행 수 상한은 `limit`, 이름 거르기는 `contains`, 아무 개체나 받는 대상은 `object`(표만이면 `table`), 결과 모양은 `rowFormat`,
   파일 형식은 `fileFormat`, 덤프 형식은 `dumpFormat`, 열 형식은 `columnType`, 백업 종류는 `backupType`, 열거값 정렬은 `sortBy`(`sampleRows`의 `orderBy`는
-  SQL 조각이라 그대로). 옛 이름은 26.2.0까지 받는다(아래 "별칭").
+  SQL 조각이라 그대로). 옛 이름은 26.1.x까지 받았고 26.2.0에서 지웠다(아래 "별칭").
 - 단계: 1 = 1단계 작업, 1b = 1b단계 작업(2026-11-08, 아래 "1b단계 도구"). "1 (OR 1b)"는 1단계에서 만들고 1b단계에서 그 DB를 더한 것이다.
   아직 하지 않은 것은 "미룸"으로 적고 아래 "1b단계 (미룬 것)"에 둔다.
 
@@ -153,7 +153,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 | `listConnections` | 연결 목록: 폴더, 드라이버, 연결 종류, 색, 운영 여부, 읽기 전용, 연결 상태 | R | `contains` | `connections[]` | G | 1 |
 | `getConnectionInfo` | 연결 상세(주소 `address`: 화면과 같은 `호스트:포트`, Oracle TNS 연결은 네트워크 별칭(앱 변경 #135), DB, 사용자 이름, 종류, 드라이버, 네트워크 처리기 종류, 자동 커밋). 비밀번호·토큰·SSH 키는 없음 | R | `connection` | 객체 | G | 1 |
 | `disconnect` | 연결을 끊는다(사용자 창의 열린 트랜잭션도 끊기므로 확인) | W (`writes="none"`) | `connection` | 상태 | G | 1 |
-| `testConnection` | 연결해서(닫혀 있으면 엶) 왕복 시간과 서버 버전을 잰다. 26.1.0에서 `connect`를 합침(별칭) | R | `connection` | `ok`, `roundTripMs`, `server` | G | 1 |
+| `testConnection` | 연결해서(닫혀 있으면 엶) 왕복 시간과 서버 버전을 잰다. 26.1.0에서 `connect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection` | `ok`, `roundTripMs`, `server` | G | 1 |
 | `getCurrentDatabase` | 에이전트 문맥과 기본 문맥의 기본 DB/스키마 | R | `connection` | 객체 | G | 1 |
 | `setCurrentDatabase` | 에이전트 문맥의 기본 DB/스키마를 바꾼다(사용자 화면은 그대로) | R | `connection`, `database`, `schema` | 객체 | G | 1 |
 | `getServerInfo` | 제품, 버전, 에디션, 가동 시간, 호스트, 주요 사실(DB가 고를 시스템 뷰를 정할 근거) | R | `connection` | 객체 | MS PG MY OR, G(버전만) | 1 |
@@ -166,7 +166,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 | `listDatabases` | 카탈로그(DB) 목록 | R | `connection` | `databases[]` | G | 1 |
 | `listSchemas` | 스키마 목록 | R | `connection`, `database` | `schemas[]` | G | 1 |
 | `listTables` | 테이블·뷰(종류, 이름 거르기) | R | `connection`, `database`, `schema`, `contains`, `types` | `tables[]` | G | 1 |
-| `describeTable` | 열(형식, NULL, 기본값, 설명), 기본 키, 고유 키, 외래 키(나가는 `foreignKeys`·들어오는 `referencedBy`), 인덱스. 26.1.0에서 `listIndexes`·`listForeignKeys`를 합침(별칭) | R | `connection`, `table` | 객체 | G | 1 |
+| `describeTable` | 열(형식, NULL, 기본값, 설명), 기본 키, 고유 키, 외래 키(나가는 `foreignKeys`·들어오는 `referencedBy`), 인덱스. 26.1.0에서 `listIndexes`·`listForeignKeys`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `table` | 객체 | G | 1 |
 | `listRoutines` | 프로시저·함수와 매개변수 | R | `connection`, `database`, `schema`, `contains` | `routines[]` | G | 1 |
 | `getRoutineSource` | 프로시저·함수·트리거·뷰 원문(**줄 번호 붙음**)과 매개변수 | R | `connection`, `object` | `source`(줄 번호), `lineCount`, `parameters[]` | MS PG MY OR | 1 |
 | `listTriggers` | 테이블 또는 스키마의 트리거(시점, 이벤트, 사용 여부) | R | `connection`, `table` 또는 `schema` | `triggers[]` | MS PG MY OR | 1 |
@@ -181,7 +181,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
-| `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). 26.1.0에서 `runSelect`를 합침(별칭, `offset` 0) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
+| `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). 26.1.0에서 `runSelect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
 | `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql` | `updateCount` 또는 표, `transactionOpen`. 실패는 아래 "배치의 부분 실패" | G | 1 |
 | `runScript` | 스크립트(여러 문장, 드라이버의 구분자 규칙. 쿼리 창과 같은 단위: SQL Server `GO` 배치는 한 번에, 2026-11-12). 커밋 방식은 `runSql`과 같다 | W (W/D) | `connection`, `script`, `stopOnError` | 문장별 결과, `transactionOpen`. 실패한 문장이 있으면 오류(아래 "배치의 부분 실패") | G | 1 |
 | `getTransactionStatus` | 에이전트 문맥의 열린 트랜잭션(DB에 직접 확인: 쿼리 창과 같은 방언 질의 `JDBCTransactionProbe`, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태")과 이 연결의 쿼리 창 트랜잭션(`otherOpenTransactions`, DB에 확인할 수 없는 것은 `otherUnverifiedTransactions`) | R | `connection` | 객체 | MS PG MY OR, G | 1 |
@@ -213,7 +213,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
 | `previewDdl` | `changeSchema` 호출의 DDL만 만든다(실행하지 않음)(26.1.0 전 `generateDdl`) | R | `operation` + 해당 인수 | `sql` | MS PG MY OR | 1 |
-| `changeSchema` | 테이블·뷰·인덱스 만들기·바꾸기·지우기를 `operation`으로 고름: `createTable`(`columns`, `primaryKey`), `alterTable`(`action`, `column`, `columnType`, `nullable`, `default`, `newName`), `dropTable`, `createView`(`view`, `select`, `replace`), `dropView`, `createIndex`(`table`, `index`, `columns`, `unique`, `include`), `dropIndex`. 26.1.0에서 작업별 도구 7개를 합침(별칭) | W (호출마다: 지우기 3개는 D) | `connection`, `operation` + 해당 인수 | `operation`, `sql`, 결과 | MS PG MY OR | 1 |
+| `changeSchema` | 테이블·뷰·인덱스 만들기·바꾸기·지우기를 `operation`으로 고름: `createTable`(`columns`, `primaryKey`), `alterTable`(`action`, `column`, `columnType`, `nullable`, `default`, `newName`), `dropTable`, `createView`(`view`, `select`, `replace`), `dropView`, `createIndex`(`table`, `index`, `columns`, `unique`, `include`), `dropIndex`. 26.1.0에서 작업별 도구 7개를 합침(옛 ID는 26.1.x까지 별칭) | W (호출마다: 지우기 3개는 D) | `connection`, `operation` + 해당 인수 | `operation`, `sql`, 결과 | MS PG MY OR | 1 |
 
 `changeSchema`는 실행 전 확인 요청에 만든 DDL을 그대로 보여 준다(`AIToolPreviewProvider`). 분류는 호출마다 작업으로 정한다(`DdlTools.classify`):
 `dropTable`·`dropView`·`dropIndex`는 DANGEROUS, 나머지는 WRITE(모르는 작업은 DANGEROUS). `dropIndex`는 26.1.0 전에 WRITE였다(`runSql`은 모든 DROP을 DANGEROUS로
@@ -247,7 +247,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 | `getDatabaseSizes` | DB 크기(데이터·로그) | R | `connection` | `databases[]` | MS PG MY OR | 1 |
 | `getSpaceUsage` | 파일·로그·테이블스페이스 사용량과 여유 | R | `connection`, `database` | `files[]` | MS PG MY OR | 1 |
 | `getBackupHistory` | 백업 기록과 DB별 마지막 백업 나이 | R | `connection` | `databases[]`, `backups[]` | MS (PG: 아카이버 상태) | 1 |
-| `getJobHistory` | 작업 실패·최근 실행(PG: pg_cron 있으면, MY: 이벤트, OR: 스케줄러). SQL Server는 26.1.0부터 `getAgentJobHistory`(채팅에 보내지 않음, 직접 부르는 호출을 위해 SQL Server 블록은 26.2.0까지 둠) | R | `connection`, `failedOnly` | `jobs[]` | PG MY OR (MS 직접 호출만) | 1 |
+| `getJobHistory` | 작업 실패·최근 실행(PG: pg_cron 있으면, MY: 이벤트, OR: 스케줄러). SQL Server는 26.1.0부터 `getAgentJobHistory`(26.1.x는 직접 부르는 호출을 위해 SQL Server 블록을 두었고 26.2.0에서 지움) | R | `connection`, `failedOnly` | `jobs[]` | PG MY OR | 1 |
 | `getErrorLog` | 서버 오류 로그 최근 항목(MS: `sp_readerrorlog`, PG: `pg_current_logfile`+`pg_read_file`, MY: `performance_schema.error_log`, OR: `v$diag_alert_ext`) | R | `connection`, `contains`, `limit` | `entries[]` | MS PG MY OR | 1 |
 | `getServerConfig` | 기본값과 다른 설정과 상식 검사(예: MAXDOP, 비용 임계값, shared_buffers, work_mem) | R | `connection` | `settings[]`, `findings[]` | MS PG MY OR | 1 |
 | `backupDatabase` | 백업. SQL Server: T-SQL `BACKUP DATABASE`(`model.admin`의 `SQLServerBackupSettings`), 파일은 **DB 서버의** 경로. PostgreSQL·MySQL/MariaDB: 로컬 클라이언트 도구(pg_dump, mysqldump)로 **이 컴퓨터의 새 파일**(있는 파일을 덮어쓰지 않음, 26.1.0 전 `dumpDatabase`). 결과의 `fileLocation`이 `databaseServer` / `thisComputer` | W (`writes`는 호출마다: SQL Server `database`, PG·MY `file`) | `connection`, `database`, `file`, MS `backupType`·`copyOnly`, PG `dumpFormat`·`schemas`·`noOwner`·`noPrivileges`·`inserts`·`clean`·`create`, MY `tables`·`method`·`noData`·`routines`·`events`·`removeDefiner` | MS 메시지, PG·MY `file`, `bytes`, `durationMs`, `command`, `log[]` | MS PG MY | 1 (PG MY 1b) |
@@ -407,7 +407,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | `client` | `CHAT` / `MCP` |
 | `tool`, `access` | 도구 ID(26.1.0부터 늘 지금 ID), 실제 분류 |
 | `operation` | 합친 도구의 작업(`plugin.xml`의 `operationParameter`: `changeSchema`의 `operation`, `getTopQueries`의 `source`). 2026-11-15부터 |
-| `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 2026-11-15부터 |
+| `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 26.1.x의 기록에만 있다(26.2.0에서 별칭과 함께 지움) |
 | `connectionId`, `connectionName` | 연결(없으면 생략) |
 | `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 긴 문자열은 2,000자에서 자름 |
 | `permission`, `reason` | 정책 판정과 이유 |
@@ -417,9 +417,9 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 
 파일이 10 MB를 넘으면 `audit.1.jsonl`로 바꾸고 새로 시작한다(하나만 보관).
 
-옛 기록(옛 ID, `operation`·`calledAs` 없음)은 그대로 읽힌다. Options의 Audit Log는 도구 열에 작업을 붙여 보이고(`changeSchema (dropTable)`), 글자
-거르기는 기록 전체에 더해 옛 ID 기록이 된 지금 ID로도 찾는다: `describeTable`로 거르면 옛 `listIndexes` 기록도, `listIndexes`로 거르면 옛 기록과
-그 별칭으로 부른 새 기록(`calledAs`)이 나온다.
+옛 기록(26.1.0 전의 옛 ID, `operation`·`calledAs` 없음)과 26.1.x의 별칭 호출 기록(`calledAs`)은 그대로 읽힌다. Options의 Audit Log는 도구 열에 작업을
+붙여 보이고(`changeSchema (dropTable)`), 글자 거르기는 기록 전체에서 찾는다: 26.1.0 전 기록은 그 옛 ID(`listIndexes`)로, 26.1.x의 별칭 호출 기록은
+지금 ID와 `calledAs`의 옛 ID 둘 다로 찾힌다. 26.1.x는 지금 ID(`describeTable`)로 26.1.0 전 기록도 찾았지만 26.2.0에서 그 바꾸기를 지웠다(아래 "별칭").
 
 ## 로컬 MCP 서버
 
@@ -438,7 +438,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | 요청 크기 | 본문 최대 4 MB |
 | 도구 | `tools/list`는 카탈로그 전체(`inputSchema`, `annotations.readOnlyHint` = READ, `destructiveHint` = DANGEROUS, `title`). 호출마다 분류하는 도구는
 가장 높은 분류(`AIToolAccessClassifier.getHighestAccess`)로 정한다(2026-11-15): `changeSchema`, `runSql`, `runScript`, `getActualPlan`, `runLibraryQuery`는
-`destructiveHint: true`, `readOnlyHint: false`. 옛 ID(별칭)는 목록에 없고 `tools/call`에서는 받는다. `tools/call`은 실행기(`AIToolClient.MCP`)를 거쳐 정책·확인·감사가 채팅과 같다. 결과는 `content[0].text`(JSON 텍스트)와 `structuredContent`(같은 JSON 객체), 실패는 `isError: true` |
+`destructiveHint: true`, `readOnlyHint: false`. 26.1.0 도구 정리의 옛 ID는 목록에 없고, `tools/call`에서도 26.2.0부터 "Unknown tool"이다(아래 "별칭"). `tools/call`은 실행기(`AIToolClient.MCP`)를 거쳐 정책·확인·감사가 채팅과 같다. 결과는 `content[0].text`(JSON 텍스트)와 `structuredContent`(같은 JSON 객체), 실패는 `isError: true` |
 | 프롬프트 | 아래 플레이북 6개를 MCP 프롬프트로 낸다(`prompts/get`의 인수: `connection`, 시나리오별 `sql`·`object`·`folder`) |
 
 ### Claude Code 연결
@@ -570,26 +570,26 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 
 2단계는 이 절을 채팅의 프롬프트(스킬)로, MCP는 `prompts/get`으로 쓴다. 모든 플레이북에 공통:
 
-- 처음에 `getServerInfo`(버전·에디션 → 쓸 시스템 뷰)와 `probePermissions`(안 되는 검사를 미리 앎)를 부른다.
+- 처음에 `getServerInfo`(버전·에디션 → 쓸 시스템 뷰)와 `checkDiagnosticAccess`(안 되는 검사를 미리 앎)를 부른다.
 - 권한이 없어 건너뛴 검사는 이유와 필요한 권한(예: `VIEW SERVER STATE`, `pg_monitor`, `PROCESS`, `SELECT_CATALOG_ROLE`)을 말한다.
 - 쓰기가 필요하면 먼저 DDL·SQL을 보여 주고 사용자에게 묻는다(멈춤 지점). 실행은 WRITE 도구로 하고 정책이 확인을 받는다.
 - 근거(도구 결과의 수치, 계획 연산자, 원문 줄 번호)를 답에 붙인다.
 
 ### 1. "이 쿼리 너무 느린데 분석해서 튜닝해 줘"
 
-1. `getServerInfo`, `probePermissions`.
+1. `getServerInfo`, `checkDiagnosticAccess`.
 2. `explainQuery` → 비싼 연산자, 스캔·키 조회, 경고(암시적 변환, 통계 없음), 누락 인덱스.
 3. 쿼리가 읽기 전용이면 `getActualPlan`(실제 행·시간·I/O). 읽기가 아니면 **멈춤**: 실제 실행은 WRITE이므로 사용자에게 묻는다.
-4. `describeTable`, `getTableStatistics`(행 수, 통계 갱신 시각, 변경 수), `listIndexes`, `getIndexUsage`, `getMissingIndexes`, `getIndexFragmentation`.
+4. `describeTable`(인덱스 포함), `getTableStatistics`(행 수, 통계 갱신 시각, 변경 수), `getIndexUsage`, `getMissingIndexes`, `getIndexFragmentation`.
 5. 다시 쓴 쿼리 또는 인덱스 후보를 만든다. `comparePlans`로 전후 비용 비교(인덱스 후보는 PG hypopg가 있으면 `whatIfIndex`, 없으면 예상 근거만).
-6. **멈춤**: 바꿀 DDL(`generateDdl`)과 기대 효과를 보여 준다. 사용자가 원하면 `createIndex`(WRITE, 확인) 후 `getActualPlan`·`comparePlans`로 효과를 잰다.
+6. **멈춤**: 바꿀 DDL(`previewDdl`)과 기대 효과를 보여 준다. 사용자가 원하면 `changeSchema` `createIndex`(WRITE, 확인) 후 `getActualPlan`·`comparePlans`로 효과를 잰다.
 
 ### 2. "지금 DB 상태 어때?"
 
-1. `getServerInfo`, `probePermissions`.
+1. `getServerInfo`, `checkDiagnosticAccess`.
 2. 권한 되는 것만: `listSessions`, `getBlockingChain`, `getLongRunningQueries`, `listOpenTransactions`, `getWaitStats`, `getTopQueries`,
    `getDatabaseSizes`, `getSpaceUsage`, `getBackupHistory`, `getJobHistory`(실패), `getErrorLog`(최근 오류), `getServerConfig`.
-   SQL Server는 `getQueryStoreTopQueries`·`getQueryStoreRegressions`(Query Store가 켜져 있을 때, 꺼져 있으면 도구가 그렇게 말함)와 `listAgentJobs`(에이전트 상태, 마지막 결과)도.
+   SQL Server는 `getTopQueries`(`source=queryStore`)·`getQueryStoreRegressions`(Query Store가 켜져 있을 때, 꺼져 있으면 도구가 그렇게 말함)와 `listAgentJobs`(에이전트 상태, 마지막 결과)도.
 3. 항목별 정상·주의·위험과 근거, 건너뛴 항목과 이유. 아무것도 바꾸지 않는다.
 
 ### 3. "지금 이 쿼리가 너무 느린데 원인을 분석해 줘" (변경 없음)
@@ -607,10 +607,10 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 
 ### 5. 블로킹·잠금 원인 분석
 
-1. `getServerInfo`, `probePermissions`.
+1. `getServerInfo`, `checkDiagnosticAccess`.
 2. `getBlockingChain`: 머리 블로커, 대기자 트리, 머리 블로커의 마지막 SQL·트랜잭션 나이·격리 수준·열린 트랜잭션 수, 소견.
 3. `listLocks`(머리 블로커 세션): 잡은 잠금 → 개체·인덱스, 잠금 수(에스컬레이션).
-4. 필요하면 머리 블로커 문장의 `explainQuery`(스캔이면 잠금 범위가 넓다), 관련 테이블 `listIndexes`.
+4. 필요하면 머리 블로커 문장의 `explainQuery`(스캔이면 잠금 범위가 넓다), 관련 테이블 `describeTable`(인덱스).
 5. `listOpenTransactions`(idle in transaction), `getDeadlocks`(최근 교착 상태 그래프).
 6. 답: **왜** 막히는지(예: "앱 X(host Y)의 세션 57이 10:02부터 트랜잭션을 연 채 sleeping, `UPDATE dbo.Orders …`가 잡은 키 잠금에 세션 61·64가 대기"),
    해결 제안(인덱스, 트랜잭션 짧게, 격리 수준 RCSI, 앱 수정). **멈춤**: 세션 끝내기는 `killSession`(DANGEROUS, 확인)이고 마지막 수단이라고 밝힌다.
@@ -1390,6 +1390,9 @@ Providers의 Test가 가짜 서버에 닿은 것(`GET /anthropic/v1/models`, `GE
 (1) 어느 호출도 덜 보호되지 않는다(합친 도구는 호출마다 분류). (2) 사용자가 저장한 정책은 더 느슨해지지 않는다. (3) 옛 ID·인수 이름은 한 판(26.2.0까지)
 받는다. (4) 감사 기록은 읽히고 찾힌다. (5) 실제 AI 제공자에는 닿지 않는다(확인은 가짜 서버만).
 
+보장 (3)의 한 판이 끝나 26.2.0에서 별칭과 `getJobHistory`의 SQL Server 블록을 지웠다(2026-12-04, 아래 "별칭"의 "26.2.0에서 지운 것"). 아래 표와 확인은
+26.1.0 때의 기록이다.
+
 ### 표의 행별 결과
 
 | 행 | 결과 |
@@ -1414,14 +1417,14 @@ Providers의 Test가 가짜 서버에 닿은 것(`GET /anthropic/v1/models`, `GE
 두어야 하는데, 그러면 정책 표·도구 고르기·MCP 힌트가 쓰기 도구를 읽기로 보인다. WRITE로 두면 운영·읽기 전용 연결에서 미리 보기까지 막힌다. 그래서 READ
 `previewDdl`(같은 인수)과 WRITE `changeSchema`로 나눴다.
 
-### 별칭 (`plugin.xml` 한 곳)
+### 별칭 (26.1.0 ~ 26.1.x, 26.2.0에서 지움)
 
-옛 도구 ID는 지금 도구의 `<alias id=".." access="옛 분류" arguments="고르는 작업" defaults="없을 때 값" removeIn="26.2.0"/>`, 옛 인수 이름은 인수의
-`aliases=".."`로 적는다(확장점 스키마 `com.seizia.chromite.ai.function.exsd`). 26.1.0에서 새로 생긴 도구는 `addedIn="26.1.0"`, 합친 도구의 작업 인수는
-`operationParameter`. `AIToolCatalog.resolveCall`이 옛 ID·인수를 지금 도구·인수로 바꾼다. 이것을 쓰는 곳: 실행기(맨 먼저, 그래서 분류·정책·확인·감사가 지금
-도구), 저장된 대화를 보낼 때(`AIAgentChat.sentCall`: 옛 호출을 지금 이름·인수로 보내고 `tool_use_id`/`tool_call_id` 짝은 그대로), 대화가 찾은 도구(`getFoundTools`),
-사용자 글·플레이북이 부른 도구(`addNamedTools`), `findTools` 점수(옛 ID도 ID로 셈), 감사 기록 보기. 레지스트리는 옛 ID가 다른 함수와 겹치면 둘 다 등록하지
-않는다(`legacyId`와 같은 규칙). `tools/list`에는 지금 도구만 있다. **26.2.0에서 `<alias>`, `aliases`, `getJobHistory`의 SQL Server 블록을 지운다.**
+26.1.x까지의 구조(기록): 옛 도구 ID는 지금 도구의 `<alias id=".." access="옛 분류" arguments="고르는 작업" defaults="없을 때 값" removeIn="26.2.0"/>`, 옛 인수
+이름은 인수의 `aliases=".."`로 적었다(확장점 스키마 `com.seizia.chromite.ai.function.exsd`). 26.1.0에서 새로 생긴 도구는 `addedIn="26.1.0"`, 합친 도구의 작업
+인수는 `operationParameter`. `AIToolCatalog.resolveCall`이 옛 ID·인수를 지금 도구·인수로 바꿨다. 이것을 쓰던 곳: 실행기(맨 먼저, 그래서 분류·정책·확인·감사가
+지금 도구), 저장된 대화를 보낼 때(`AIAgentChat.sentCall`: 옛 호출을 지금 이름·인수로 보내고 `tool_use_id`/`tool_call_id` 짝은 그대로), 대화가 찾은 도구
+(`getFoundTools`), 사용자 글·플레이북이 부른 도구(`addNamedTools`), `findTools` 점수(옛 ID도 ID로 셈), 감사 기록 보기. 레지스트리는 옛 ID가 다른 함수와
+겹치면 둘 다 등록하지 않았다(`legacyId`와 같은 규칙). `tools/list`에는 지금 도구만 있었다. 아래 두 표는 그때 받던 옛 이름이다.
 
 | 옛 ID | 지금 | 고르는 인수 |
 |---|---|---|
@@ -1446,13 +1449,68 @@ Providers의 Test가 가짜 서버에 닿은 것(`GET /anthropic/v1/models`, `GE
 | `type` | `columnType` / `backupType` | `changeSchema`, `previewDdl` / `backupDatabase` |
 | `orderBy` | `sortBy` | `getTopQueries` |
 
-옛 이름과 지금 이름을 다른 값으로 함께 주면 INVALID다(어느 쪽인지 추측하지 않는다). `listLocks.session`은 이름은 그대로이고 형식만 글로 바뀌었다(옛 정수도 받음).
+옛 이름과 지금 이름을 다른 값으로 함께 주면 INVALID였다(어느 쪽인지 추측하지 않는다). `listLocks.session`은 이름은 그대로이고 형식만 글로 바뀌었다(옛 정수도
+받음, 별칭이 아니라 26.2.0에서도 그대로).
+
+#### 26.2.0에서 지운 것 (앱 변경 250, 2026-12-04, `chromite/agent-alias-removal`)
+
+사용자 결정(2026-12-04): "예전 이름은 이제 안쓴다 지워도 상관없다", "2 이름 지우고 26.2.0". 26.1.0 변경 내역이 약속한 대로("예전 도구 이름과 인자
+이름은 26.2.0 전까지 그대로 받고") 26.2.0 전에 지운다.
+
+- 지운 것: `plugin.xml`의 `<alias>` 19개와 인수의 `aliases` 26개, 확장점 스키마의 `alias` 요소·`aliases`·`removeIn`, `AIFunctionAlias`,
+  `AIFunctionDescriptor.getAliases`·`AIFunctionParameter.getAliases`와 그 읽기·넘기기(`AIFunctionInternalDescriptor`, `AIFunctionInternalParameter`,
+  `AIAgentToolSets`), `AIToolCatalog.resolveCall`·`canonicalId`, 실행기의 옛 이름 바꾸기와 감사 기록의 `calledAs`, `AIAgentChat`의 기록 보내기 바꾸기
+  (`sentCall`)와 찾은 도구의 옛 ID 읽기, `addNamedTools`·`findTools` 점수의 옛 ID, Audit Log 거르기의 지금 ID 찾기, 레지스트리의 옛 ID 겹침 규칙,
+  `getJobHistory.sql`의 SQL Server 블록과 그것을 채팅에서 빼던 `DiagnosticSqlTool.supports`의 예외, `PermissionProbe`의 `msdb_jobs` 검사와
+  `checkDiagnosticAccess.sql`의 `msdb_jobs` 열(그 블록만 썼다. 에이전트 작업 기록 `getAgentJobHistory`는 `sp_help_jobhistory`라 `msdb_agent` 검사가 본다).
+- `addedIn`도 지웠다: 읽는 곳이 정책 옮기기 하나뿐이었고, 그 정보는 아래 표로 옮겼다. `operationParameter`는 남겼다: 감사 기록의 `operation`
+  (`AIToolExecutor.operationOf`)이 쓴다(`changeSchema`의 `operation`, `getTopQueries`의 `source`).
+- **정책 옮기기는 남겼다**(결정): 26.0.x에서 26.2.0으로 바로 올라오는 작업 공간(26.0.x도 배포되었다, [distribution.md](distribution.md) 릴리스 기록)은 아직 옮기지 않았다. 옮기기를 지우면
+  그 작업 공간의 옛 ID 규칙이 버려져 합친 도구가 전보다 느슨하게 판정될 수 있다(위 보장 2). 그래서 옛 ID와 옛 분류, 도구가 26.1.0 전부터 있었는지를
+  `AIToolPolicy.MERGES_26_1` 표로 옮겼다(`<alias>`와 `addedIn`이 주던 것과 같은 값). 옛 정책 키는 지우지 않는다(위 "정책 옮기기" 4).
+- 옛 이름으로 부르면: 옛 도구 ID는 등록된 함수가 아니므로 `AIToolCatalog.getTool`이 null이고 실행기가 다른 모르는 도구와 같이
+  `{"error":"Unknown tool '<id>'","outcome":"INVALID"}`로 답한다(감사 기록 INVALID, 예외·멈춤 없음). 옛 인수 이름은 그 도구의 인수가 아니다. 실행기는
+  모르는 인수를 검사하지 않으므로(26.1.0 전에도 그랬다) 그 값은 쓰이지 않는다: 필수 인수의 옛 이름만 주면 `Argument '<지금 이름>' is required`(INVALID),
+  선택 인수면 그 인수의 기본값으로 실행한다(예: `getWaitStats`의 `top: 2` → 기본 20행). 옛 이름과 지금 이름을 함께 준 호출은 옛 이름을 무시한다.
+  쓰기 도구에서 옛 인수가 무시되면(예: `backupDatabase`의 `type`) 그 결과가 달라질 수 있다. 정책이 확인(쓰기의 기본값)이면 확인 대화상자가 만든 문장을
+  보인다. 모르는 인수를 거절하는 검사는 이 작업에 넣지 않았다(아래 "남은 것").
+- 저장된 대화: 옛 ID로 저장된 호출은 저장된 이름·인수 그대로 다시 보낸다(26.1.x는 지금 이름으로 바꿔 보냈다). `tool_use`/`tool_call` 짝은 그대로라
+  짝 오류는 없다. 요청의 도구 목록에 없는 이름이 기록에 있는 것은 묶음 밖 도구의 옛 호출과 같은 모양이다(위 "확인 (2026-11-15)"). 찾은 도구
+  (`foundTools`)의 옛 ID는 어느 도구와도 같지 않아 요청에 더해지지 않는다. 모델이 기록을 보고 옛 ID를 다시 부르면 "Unknown tool"을 받고 다른 도구를 고른다.
+- SQL Server `getJobHistory`: 채팅은 26.1.0부터 보내지도 찾지도 않았고(그대로), 직접 부르면 이제 다른 지원하지 않는 DB와 같은 오류
+  ("getJobHistory is not available for SQL Server (supported: PostgreSQL, MySQL, Oracle) …", ERROR)다. `getAgentJobHistory`는 그대로다.
+
+확인(2026-12-04): 같은 커밋 위에서 고치기 전(`5501e46900`)과 뒤를 각각 빌드하고, 빈 작업 공간·설정·`CHROMITE_DATA`의 앱에서 앱 안 시험 에이전트(실행기를
+MCP 클라이언트로 직접 부름), 앱의 MCP 서버(`tools/list`, `tools/call`), 가짜 vLLM 채팅으로 같은 순서를 돌렸다. 시험 DB는 터널의 SQL Server 2022(`master`)와
+PostgreSQL 17(`postgres`)이고 읽기만 했다(쓰기 별칭은 확인을 거부로 답해 실행되지 않음, 만든 개체 없음). 실제 AI 제공자에는 닿지 않았다(가짜 서버 기록만).
+
+| 확인 | 전(26.1.x) | 뒤(26.2.0) |
+|---|---|---|
+| MCP `tools/list` | 87개 | 87개, 응답 JSON이 바이트까지 같음 |
+| 채팅 카탈로그·묶음 | 88개, 최소 13(5,667 B)·핵심 43(28,076 B)·전체 87(62,089 B) | 같음 |
+| 지금 ID(`testConnection`, `runReadOnlySql`, `describeTable`, `getWaitStats`, `getTopQueries`, `getRoutineSource`, `listSchemas`) | 성공 | 같은 결과(왕복 시간 말고 글자 수까지 같음) |
+| 옛 ID 19개(`tools/call`·실행기) | 지금 도구로 실행(읽기 성공, 쓰기는 확인 → 거부), 감사 `calledAs` | 모두 `Unknown tool '<id>'` INVALID, 감사 `tool`=옛 ID |
+| 옛 인수: `getWaitStats` `top: 2` | 2행 | `top` 무시, 기본 20행 |
+| 옛 인수: `listSchemas` `pattern: pg_` | `pg_catalog` | 거르지 않음(스키마 3개) |
+| 옛 인수: `getRoutineSource` `name`, `searchObjects` `pattern`(필수 인수) | 실행 | `Argument 'object' / 'contains' is required` INVALID |
+| 옛·지금 인수를 다른 값으로 함께(`format` + `rowFormat`) | INVALID(어느 쪽인지 추측하지 않음) | 옛 이름은 무시, 성공 |
+| SQL Server `getJobHistory` | `msdb` 작업 기록(`runs`, `jobs`) | ERROR "not available for SQL Server" |
+| SQL Server `getAgentJobHistory` | 성공 | 같음 |
+| `checkDiagnosticAccess`(SQL Server) | `msdb_jobs` 열과 검사 | 그 열·검사 없음, 나머지 같음 |
+| SQL Server 연결에서 `findTools("job history failures")` | — | `getAgentJobHistory` 첫째, `getJobHistory` 없음 |
+| 정책 옮기기(26.0.x 형식 파일: 표시 없음, 전역·연결 2개·없는 연결에 옛 ID 규칙) | 옮긴 파일과 판정 17개 | 같음(로그 151줄이 한 글자도 다르지 않음) |
+| 채팅: 모델이 옛 ID(`runSelect`, `listIndexes`)를 부름 | 지금 도구로 실행(정책 판정) | 카드 INVALID "Unknown tool", 대화 계속, 다음 요청 짝 오류 0 |
+| 채팅: 사용자 글 "Please run listIndexes and getQueryStoreTopQueries" | `describeTable`, `getTopQueries`가 대화에 더해짐 | 더해지지 않음 |
+| 채팅: `findTools("dump database")` | `backupDatabase` 첫째 | `backupDatabase` 첫째(순서 2~4만 바뀜) |
+| 저장된 26.0.8·0.1.4 형식 대화 이어 가기 | 기록의 옛 호출을 지금 이름으로, 찾은 도구 `backupDatabase`·`listGrants`·`getTopQueries` | 기록은 저장된 이름 그대로, 찾은 도구의 옛 ID는 보내지 않음, 짝 오류 0 |
+| Audit Log 거르기 `describeTable`(26.1.0 전 `listIndexes` 기록 있음) | 그 옛 기록도 나옴 | 나오지 않음(`listIndexes`로는 나옴). 26.1.x 별칭 기록(`calledAs`)은 두 이름 다로 나옴 |
 
 ### 정책 옮기기 (`AIToolPolicy.migrate`)
 
 처음 읽을 때 한 번(표시 `migrations: ["tool-aliases-26.1.0"]`) 옛 ID의 규칙을 지금 ID로 옮긴다. 범위(전역, 연결마다)마다:
 
-1. 지금 도구의 구성원 = 별칭들(옛 분류는 `<alias access>`) + 도구 자신(26.1.0에 새로 생긴 것이 아니면).
+1. 지금 도구의 구성원 = 옛 ID들(옛 분류와 함께. 26.1.x는 `plugin.xml`의 `<alias access>`, 26.2.0부터는 `AIToolPolicy.MERGES_26_1`) + 도구 자신(26.1.0에
+   새로 생긴 것이 아니면. 26.1.x는 `addedIn`이 없으면, 26.2.0부터는 같은 표의 `existedBefore`).
 2. 구성원마다 옛 규칙이 그 범위에서 실제로 판정되던 권한(분류 규칙, 운영 연결 막기, 전역 규칙, 기본값까지)을 계산한다.
 3. 지금 도구에 그 범위의 규칙을 쓴다 — 구성원에게 그 범위의 규칙이 있었거나, 지금 도구에 이미 규칙이 있거나(다시 돌 때), 규칙 없이 두면 어느 구성원의 호출이
    전보다 느슨하게 판정될 때(합치며 분류가 올라간 경우, 예: WRITE를 막은 범위의 `dropIndex`가 DANGEROUS 기본 확인으로). 값은 구성원의 옛 권한과 지금 규칙
@@ -1532,8 +1590,12 @@ DANGEROUS 호출을 AUTO로 만들지 않는다. 옛 `dropTable`·`dropView`에 
 - 정책을 작업별로 두지 않았다. 합친 `changeSchema`는 규칙이 하나라 "인덱스 만들기만 자동"을 따로 둘 수 없고, 지우기는 자동이 될 수 없다. 작업별 규칙이 필요하면
   정책 모델을 바꿔야 한다(사용자 결정).
 - `formatSql`은 별칭 없이 지웠다(부르면 Unknown tool). MCP 클라이언트가 쓰고 있었다면 한 판 동안 남길지는 사용자 결정.
-- 26.2.0에서 지울 것: `<alias>`, 인수 `aliases`, `getJobHistory`의 SQL Server 블록, `PermissionProbe`의 `msdb_jobs` 검사(그 블록을 위한 것), 옛 정책 키는 그대로 둬도 된다.
-- 실제 Anthropic이 요청의 `tools`에 없는 이름의 옛 `tool_use`(지운 `formatSql`)를 받는지는 실제 API로 확인하지 않았다.
+- ~~26.2.0에서 지울 것: `<alias>`, 인수 `aliases`, `getJobHistory`의 SQL Server 블록, `PermissionProbe`의 `msdb_jobs` 검사(그 블록을 위한 것), 옛 정책 키는 그대로 둬도 된다.~~
+  2026-12-04 지움(위 "별칭"의 "26.2.0에서 지운 것"). 옛 정책 키와 정책 옮기기는 남김.
+- 실제 Anthropic이 요청의 `tools`에 없는 이름의 옛 `tool_use`(지운 `formatSql`)를 받는지는 실제 API로 확인하지 않았다. 26.2.0부터는 저장된 대화의 옛 ID
+  호출(`db_listIndexes` 등)도 같은 모양으로 간다(가짜 서버로만 확인).
+- 실행기는 모르는 인수를 거절하지 않는다(26.1.0 전부터). 26.2.0에서 옛 인수 이름은 모르는 인수가 되어 선택 인수면 조용히 기본값으로 실행된다. 거절하려면
+  모든 도구에 새 검사가 들어가고(모델·MCP 클라이언트가 덤으로 보내는 인수도 막힘) 사용자 결정이 필요하다.
 
 ## 배치의 부분 실패 (앱 변경 #83, 2026-11-12)
 
@@ -2243,6 +2305,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-04 26.1.0 도구 정리의 별칭을 지움(앱 변경 250, `chromite/agent-alias-removal`, 사용자 결정): `<alias>`·인수 `aliases`·`addedIn`과 그것을 읽고
+  쓰던 코드, `getJobHistory`의 SQL Server 블록, `PermissionProbe`의 `msdb_jobs` 검사. 옛 ID는 "Unknown tool", 정책 옮기기는 `AIToolPolicy.MERGES_26_1`
+  표로 남김. 위 "별칭"의 "26.2.0에서 지운 것". "시나리오 플레이북"·"구조"에 남아 있던 옛 ID를 지금 ID로(플레이북 자원은 26.1.0에 이미 바뀜).
+  회귀 테스트는 실행하지 않았다.
 - 2026-11-17 분류기가 문장 접두어를 뺀 본문을 봄(앱 변경 #139 작업 6a): 접두어가 있는 SELECT는 읽기, 접두어가 있는 쓰기는 같은 문장과 같은 분류. 위 "문장 접두어".
 - 2026-11-16 `getConnectionInfo`의 `host`·`port`를 `address` 한 칸으로(앱 변경 #135, `chromite/oracle-tns-localhost`): 모델 공급자의
   `getConnectionAddress`, 화면·Properties 창과 같은 글. Oracle TNS 연결은 네트워크 별칭이고 저장된 호스트는 예전 연결 대화상자가 넣은 자리 값
