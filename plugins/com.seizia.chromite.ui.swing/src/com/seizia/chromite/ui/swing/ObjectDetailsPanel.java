@@ -20,17 +20,22 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPNamedObject;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
+import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
+import com.seizia.chromite.model.navigator.INavigatorListener;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.navigator.meta.DBXTreeNode;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.DataSourcePropertyFilter;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
@@ -52,6 +57,7 @@ import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -87,7 +93,17 @@ import java.util.stream.Stream;
  *     <li>읽기는 탭을 처음 볼 때 작업 스레드에서 한다. 게으른 속성(값마다 DB 조회)은 두 번째로 읽어 행이 먼저 보이고 값이 채워진다(SWT
  *     {@code ObjectListControl}의 지연 읽기와 같은 순서). 문서를 닫거나 새로 고치면 읽기를 취소하고 늦게 온 결과는 번호로 버린다.</li>
  *     <li>행을 두 번 누르거나 Enter를 누르면 Object Explorer에서 그 노드를 고른다. 찾기 상자는 어느 열 글자에든 들어 있는 행만 남긴다.</li>
- *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음).</li>
+ *     <li>DDL 탭: View DDL로 DDL을 볼 수 있는 객체({@link ObjectScripts#canScriptCreate})는 마지막 탭이 DDL이다. View DDL과 같은 생성기와
+ *     보기({@link DdlViewerPanel}, Oracle DDL 형식 포함)를 써서 글이 같다(SQL Server는 {@code USE}/{@code GO}로 시작). 처음 볼 때 작업 스레드에서
+ *     읽고, 오류는 View DDL 오류 창의 첫 줄(권한 없음 등)과 서버의 글로 보인다. SWT 객체 편집기의 DDL 탭에 해당한다.</li>
+ *     <li>목록 탭의 메뉴: 행을 오른쪽 클릭하면 Object Explorer가 그 노드에 보이는 메뉴, 빈 곳이면 그 탭 폴더의 메뉴(New Column… 등)다.
+ *     메뉴를 따로 만들지 않고 탐색기 메뉴를 그 노드들에 대해 받아 쓴다({@link ObjectExplorerPanel#createContextMenu}): 명령·켜짐·여러 개 선택 규칙·
+ *     확인·스크립트 미리 보기·트랜잭션 질문이 탐색기와 같아야 하고, 따로 두면 탐색기 메뉴가 바뀔 때마다 어긋나기 때문이다. 메뉴 키·Shift+F10은
+ *     고른 행에서 메뉴를 열고, F2·Delete는 탐색기 트리의 그 키를 부른다({@link ObjectExplorerPanel#runKey}). 폴더 없이 묶인 항목 탭(루틴 매개 변수 등)의
+ *     빈 곳에는 메뉴가 없다: 그 자리의 폴더가 없고, 객체 자신의 메뉴(삭제 등)를 빈 곳에 두면 잘못 누르기 쉽다.</li>
+ *     <li>다른 곳에서 바뀐 객체: Object Explorer처럼 내비게이터 사건을 받아, 그 노드·폴더를 보이는 목록을 모델에서 다시 읽는다. 이 객체나 바로 아래
+ *     자식의 사건이면 탭을 다시 만든다. 메뉴의 명령으로 지우거나 이름을 바꾼 행이 이렇게 사라지거나 바뀐다.</li>
+ *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음). DDL 탭도 다시 읽는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -97,6 +113,8 @@ import java.util.stream.Stream;
  * - 2026-11-08 객체의 첫 탭으로 속성 탭(고칠 수 있는 속성 편집, {@link PropertiesPanel}, SWT 객체 편집기의 Properties 탭, C-15).
  *   자식이 없는 객체(시퀀스)도 속성 탭으로 열린다 (docs/chromite/swing-object-properties.md)
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-04 DDL 탭({@link DdlView}), 목록 탭의 오른쪽 클릭 메뉴·메뉴 키·F2·Delete(Object Explorer의 명령), 여러 행 선택, 다른 곳의 변경을
+ *   내비게이터 사건으로 반영 (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -111,9 +129,19 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      */
     private static final int LAZY_BATCH = 25;
     private static final int MAX_COLUMN_WIDTH = 320;
+    /**
+     * Keys of a list that run Object Explorer's binding of the same key on the selected rows (Rename, Delete); the menu shows
+     * only these keys.
+     */
+    private static final List<KeyStroke> EXPLORER_KEYS = List.of(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
 
     private final DBNDatabaseNode node;
     private final Consumer<DBNNode> reveal;
+    /**
+     * Gives the rows and the lists their Object Explorer context menu and keys.
+     */
+    private final ObjectExplorerPanel explorer;
+    private final INavigatorListener navigatorListener = this::navigatorNodeChanged;
     /**
      * The Properties tab of an object (not of a folder), first as in the SWT object editor.
      */
@@ -125,19 +153,31 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     private final List<ListView> views = new ArrayList<>();
     @Nullable
     private JTabbedPane tabs;
+    /**
+     * The DDL tab of an object whose DDL View DDL shows, the last tab; null for none.
+     */
+    @Nullable
+    private DdlView ddlView;
     @Nullable
     private AbstractJob groupsJob;
     private int groupsSerial;
+    /**
+     * The tabs are read again from the model once the current batch of navigator events is handled.
+     */
+    private boolean groupsReloadPending;
     private boolean disposed;
 
     /**
      * @param reveal       selects a node in Object Explorer (double click on a row)
      * @param queryWindows opens a property change script in a query window
+     * @param explorer     the context menu and keys of the rows and lists (Object Explorer's commands)
      */
-    ObjectDetailsPanel(@NotNull DBNDatabaseNode node, @NotNull Consumer<DBNNode> reveal, @NotNull ObjectExplorerPanel.QueryWindows queryWindows) {
+    ObjectDetailsPanel(@NotNull DBNDatabaseNode node, @NotNull Consumer<DBNNode> reveal, @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
+                       @NotNull ObjectExplorerPanel explorer) {
         super(new BorderLayout());
         this.node = node;
         this.reveal = reveal;
+        this.explorer = explorer;
         propertiesPanel = node instanceof DBNDatabaseFolder ? null : new PropertiesPanel(queryWindows, false);
 
         JLabel titleLabel = new JLabel(ObjectExplorerPanel.getNodeText(node), NodeIcons.getNodeIcon(node, false), SwingConstants.LEADING);
@@ -193,6 +233,8 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         add(body, BorderLayout.CENTER);
         add(statusLabel, BorderLayout.SOUTH);
         build();
+        // Objects created, changed or dropped elsewhere (a command of a row's menu, Object Explorer, a query window)
+        DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
     }
 
     /**
@@ -223,9 +265,13 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     @Override
     public void dispose() {
+        if (!disposed) {
+            DBWorkbench.getPlatform().getNavigatorModel().removeListener(navigatorListener);
+        }
         disposed = true;
         cancelGroups();
         views.forEach(ListView::cancel);
+        cancelDdl();
         if (propertiesPanel != null) {
             // Cancels its reading
             propertiesPanel.showNode(null);
@@ -239,6 +285,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         body.removeAll();
         views.forEach(ListView::cancel);
         views.clear();
+        cancelDdl();
         tabs = null;
         if (node instanceof DBNDatabaseFolder) {
             ListView view = new ListView(node, null);
@@ -260,7 +307,15 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             }
         } else {
             views.forEach(ListView::cancel);
+            cancelDdl();
             loadGroups(true);
+        }
+    }
+
+    private void cancelDdl() {
+        if (ddlView != null) {
+            ddlView.cancel();
+            ddlView = null;
         }
     }
 
@@ -317,7 +372,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         }
         int selectedIndex = tabs != null ? tabs.getSelectedIndex() : 0;
         body.removeAll();
+        views.forEach(ListView::cancel);
         views.clear();
+        cancelDdl();
         if (error != null || groups.isEmpty() && propertiesPanel == null) {
             tabs = null;
             String message = error != null
@@ -338,25 +395,76 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                 views.add(view);
                 groupTabs.addTab(group.label(), group.folder() != null ? NodeIcons.getNodeIcon(group.folder(), false) : null, view);
             }
-            // A tab reads its list the first time it is shown
-            groupTabs.addChangeListener(e -> {
-                if (groupTabs.getSelectedComponent() instanceof ListView view) {
-                    view.showing();
-                } else {
-                    statusLabel.setText(" ");
-                }
-            });
+            if (propertiesPanel != null && ObjectScripts.canScriptCreate(node.getObject())) {
+                // The object's DDL as View DDL shows it, last as in the SWT object editor
+                ddlView = new DdlView();
+                groupTabs.addTab(ObjectExplorerMessages.oe_details_ddl, ddlView);
+            }
+            // A tab reads its list or DDL the first time it is shown
+            groupTabs.addChangeListener(e -> tabShown(groupTabs));
             tabs = groupTabs;
             body.add(groupTabs, BorderLayout.CENTER);
             groupTabs.setSelectedIndex(Math.clamp(selectedIndex, 0, groupTabs.getTabCount() - 1));
-            if (groupTabs.getSelectedComponent() instanceof ListView view) {
-                view.showing();
-            } else {
-                statusLabel.setText(" ");
-            }
+            tabShown(groupTabs);
         }
         body.revalidate();
         body.repaint();
+    }
+
+    /**
+     * The selected tab reads its list or DDL the first time it is shown; the status line is the list's.
+     */
+    private void tabShown(@NotNull JTabbedPane groupTabs) {
+        if (groupTabs.getSelectedComponent() instanceof ListView view) {
+            view.showing();
+        } else {
+            statusLabel.setText(" ");
+            if (groupTabs.getSelectedComponent() instanceof DdlView ddl) {
+                ddl.showing();
+            }
+        }
+    }
+
+    /**
+     * A navigator event, as Object Explorer gets it (a command of a row's menu dropped or renamed an object, a designer added
+     * a column, Object Explorer refreshed a folder): a list that shows the node, its folder or its parent is read again from
+     * the model; a change of this node itself or of its direct children reads the tabs again. Events of this document's own
+     * refresh are left out (that refresh shows its result), as are a connection's unload and lock events. EDT.
+     */
+    private void navigatorNodeChanged(@NotNull DBNEvent event) {
+        if (disposed || event.getSource() == this || event.getAction() == DBNEvent.Action.UPDATE
+            && event.getNodeChange() != DBNEvent.NodeChange.REFRESH && event.getNodeChange() != DBNEvent.NodeChange.STRUCT_REFRESH) {
+            return;
+        }
+        DBNNode changed = event.getNode();
+        boolean shown = false;
+        for (ListView view : views) {
+            if (view.shows(changed)) {
+                view.reloadLater();
+                shown = true;
+            }
+        }
+        if (!shown && !(node instanceof DBNDatabaseFolder) && (changed == node || changed.getParentNode() == node)) {
+            reloadGroupsLater();
+        }
+    }
+
+    /**
+     * Reads the tabs again from the model (not from the database) once the current batch of navigator events is handled.
+     */
+    private void reloadGroupsLater() {
+        if (groupsReloadPending) {
+            return;
+        }
+        groupsReloadPending = true;
+        SwingUtilities.invokeLater(() -> {
+            groupsReloadPending = false;
+            if (!disposed) {
+                views.forEach(ListView::cancel);
+                cancelDdl();
+                loadGroups(false);
+            }
+        });
     }
 
     @NotNull
@@ -460,6 +568,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         private AbstractJob job;
         private int serial;
         private boolean loaded;
+        private boolean reloadPending;
         private String searchText = "";
         private String status = " ";
 
@@ -473,12 +582,36 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             table.setShowHorizontalLines(false);
             table.setShowVerticalLines(false);
             table.setIntercellSpacing(new Dimension(0, 0));
-            table.getSelectionModel().setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            // Several rows for the commands that take several objects (Delete, Copy Name, Generate SQL), as the tree
+            table.getSelectionModel().setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
             table.addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
                         revealSelected();
+                    }
+                }
+
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    // The menu acts on the row under the mouse (a row of a multi-selection keeps it), on empty space on the list's folder
+                    if (SwingUtilities.isRightMouseButton(e)) {
+                        int row = table.rowAtPoint(e.getPoint());
+                        if (row < 0) {
+                            table.clearSelection();
+                        } else if (!table.isRowSelected(row)) {
+                            table.setRowSelectionInterval(row, row);
+                        }
+                    }
+                    if (e.isPopupTrigger()) {
+                        showMenu(e.getPoint());
+                    }
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e) {
+                    if (e.isPopupTrigger()) {
+                        showMenu(e.getPoint());
                     }
                 }
             });
@@ -489,6 +622,30 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                     revealSelected();
                 }
             });
+            // The context menu key and Shift+F10 show the menu at the selected row
+            for (KeyStroke key : List.of(KeyStroke.getKeyStroke(KeyEvent.VK_CONTEXT_MENU, 0), KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK))) {
+                table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, "chromite.menu"); //$NON-NLS-1$
+            }
+            table.getActionMap().put("chromite.menu", new AbstractAction() { //$NON-NLS-1$
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    showMenu(null);
+                }
+            });
+            // Rename and Delete as on Object Explorer's tree (its bindings of these keys)
+            for (KeyStroke key : EXPLORER_KEYS) {
+                String actionKey = "chromite.explorerKey." + key.getKeyCode(); //$NON-NLS-1$
+                table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, actionKey);
+                table.getActionMap().put(actionKey, new AbstractAction() {
+                    @Override
+                    public void actionPerformed(ActionEvent e) {
+                        List<DBNNode> selected = getSelectedNodes();
+                        if (!selected.isEmpty()) {
+                            explorer.runKey(selected, key);
+                        }
+                    }
+                });
+            }
             JScrollPane scrollPane = new JScrollPane(table);
             scrollPane.setBorder(BorderFactory.createEmptyBorder());
             add(scrollPane, BorderLayout.CENTER);
@@ -507,6 +664,78 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                 job.cancel();
                 job = null;
             }
+        }
+
+        /**
+         * Whether a navigator event about the node concerns this list: the node is its folder, one of its rows, or a new
+         * child of its folder.
+         */
+        boolean shows(@NotNull DBNNode changed) {
+            if (folder != null && (changed == folder || changed.getParentNode() == folder)) {
+                return true;
+            }
+            return model.rows.stream().anyMatch(row -> row.node() == changed);
+        }
+
+        /**
+         * Reads the list again from the model once the current batch of navigator events is handled (a list not read yet
+         * reads when it is shown).
+         */
+        void reloadLater() {
+            if (!loaded || reloadPending) {
+                return;
+            }
+            reloadPending = true;
+            SwingUtilities.invokeLater(() -> {
+                reloadPending = false;
+                if (!disposed && views.contains(this)) {
+                    if (items != null) {
+                        // A group of items is made when the tabs are read: a dropped or added item regroups them
+                        reloadGroupsLater();
+                    } else {
+                        load(false);
+                    }
+                }
+            });
+        }
+
+        /**
+         * The nodes of the selected rows, in the order shown.
+         */
+        @NotNull
+        private List<DBNNode> getSelectedNodes() {
+            List<DBNNode> selected = new ArrayList<>();
+            for (int viewRow : table.getSelectedRows()) {
+                selected.add(model.rows.get(table.convertRowIndexToModel(viewRow)).node());
+            }
+            return selected;
+        }
+
+        /**
+         * Object Explorer's context menu for the selected rows, or with no row selected for the list's folder (a group of
+         * items without a folder has none): the same commands, enabled states and confirmations
+         * ({@link ObjectExplorerPanel#createContextMenu}).
+         *
+         * @param at the mouse position, or null for the keyboard (at the first selected row)
+         */
+        private void showMenu(@Nullable Point at) {
+            List<DBNNode> selected = getSelectedNodes();
+            List<DBNNode> nodes = !selected.isEmpty() ? selected : folder != null ? List.of(folder) : List.of();
+            if (nodes.isEmpty()) {
+                return;
+            }
+            JPopupMenu menu = explorer.createContextMenu(nodes, EXPLORER_KEYS);
+            if (menu.getComponentCount() == 0) {
+                return;
+            }
+            Point location = at;
+            if (location == null) {
+                int row = table.getSelectedRow();
+                Rectangle cell = row >= 0 ? table.getCellRect(row, 0, true) : null;
+                Rectangle visible = table.getVisibleRect();
+                location = cell != null ? new Point(cell.x + UIScale.scale(20), cell.y + cell.height) : new Point(visible.x, visible.y);
+            }
+            menu.show(table, location.x, location.y);
         }
 
         private void setStatus(@NotNull String text) {
@@ -776,6 +1005,81 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                 }
                 table.getColumnModel().getColumn(column).setPreferredWidth(Math.min(width, UIScale.scale(MAX_COLUMN_WIDTH)));
             }
+        }
+    }
+
+    /**
+     * The DDL tab: the text View DDL shows (the same generator, {@link ObjectScripts#generateCreate}, and viewer,
+     * {@link DdlViewerPanel} with its DDL formats), read in a job the first time the tab is shown. An error shows the first
+     * line of View DDL's error window (no privilege, or that the script cannot be generated) and the server's message.
+     */
+    private final class DdlView extends JPanel {
+        @Nullable
+        private AbstractJob job;
+        private int serial;
+        private boolean loaded;
+
+        DdlView() {
+            super(new BorderLayout());
+        }
+
+        void showing() {
+            if (!loaded) {
+                load();
+            }
+        }
+
+        void cancel() {
+            serial++;
+            if (job != null) {
+                job.cancel();
+                job = null;
+            }
+        }
+
+        private void load() {
+            cancel();
+            loaded = true;
+            int loadSerial = serial;
+            DBSObject object = node.getObject();
+            setContent(createMessage(CoreMessages.common_loading));
+            if (object == null) {
+                return;
+            }
+            job = new AbstractJob("Read DDL of " + node.getNodeDisplayName()) {
+                @NotNull
+                @Override
+                protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                    try {
+                        String ddl = ObjectScripts.generateCreate(monitor, object);
+                        SwingUtilities.invokeLater(() -> {
+                            if (loadSerial == serial && !disposed) {
+                                setContent(new DdlViewerPanel(node.getDataSourceContainer(), DBUtils.getObjectFullName(object, DBPEvaluationContext.UI),
+                                    ddl, ObjectExplorerPanel.createDdlFormats(object)));
+                            }
+                        });
+                    } catch (Throwable e) {
+                        log.debug("Error reading the DDL of " + node.getNodeDisplayName(), e);
+                        String message = (e instanceof DBException dbException
+                            ? ObjectScripts.errorMessage(dbException, CoreMessages.explorer_cant_generate)
+                            : CoreMessages.explorer_cant_generate) + " " + ErrorText.describeLine(e);
+                        SwingUtilities.invokeLater(() -> {
+                            if (loadSerial == serial && !disposed) {
+                                setContent(createMessage(message));
+                            }
+                        });
+                    }
+                    return Status.OK_STATUS;
+                }
+            };
+            job.schedule();
+        }
+
+        private void setContent(@NotNull JComponent content) {
+            removeAll();
+            add(content, BorderLayout.CENTER);
+            revalidate();
+            repaint();
         }
     }
 

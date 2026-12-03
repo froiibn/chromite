@@ -102,6 +102,7 @@ import java.awt.geom.RoundRectangle2D;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
@@ -204,6 +205,12 @@ import java.util.regex.Pattern;
  *     지금 할 수 없는 명령(연결 안 됨, 이미 그 상태, 시스템 개체 등)은 꺼진 채 보인다. {@link #updateActions}가 명령마다 두 답을 정하고,
  *     팝업이 열릴 때 {@link ContextMenus#tidy}가 보임과 구분선을 맞춘다. 도구 막대·두 번 클릭은 전처럼 켜짐만 보고, 트리의 키는 전처럼
  *     명령을 부르며 명령이 스스로 조건을 확인한다.</li>
+ *     <li>트리 밖에 나열된 노드의 메뉴(Object Details 목록 탭의 행과 그 탭의 폴더, {@link #createContextMenu}): 트리 메뉴를 그 노드들에 맞춰
+ *     정한 뒤 보이는 항목만 복사한 팝업이다. 항목은 트리 메뉴의 같은 명령을 그 노드들에 대해 부른다({@link #runFor}: 메뉴를 만들 때와 명령이
+ *     도는 동안만 선택 대신 그 노드들). 그래서 명령·켜짐·여러 개 선택 규칙·확인·스크립트 미리 보기가 트리와 같고, 트리의 선택·속성 창·도구 막대는
+ *     그대로다. 노드를 트리에서 고른 뒤 트리 메뉴를 띄우지 않은 것은, 트리가 그 노드를 읽지 않았거나 필터로 숨겼으면 고를 수 없고 트리의 선택과 속성
+ *     창이 바뀌기 때문이다. 바꾼 선택을 메뉴가 닫힌 뒤에도 두지 않은 것은, 그동안 도구 막대와 주 창의 명령이 다른 노드에 닿기 때문이다.
+ *     F2·Delete도 트리의 키 바인딩을 같은 방식으로 부른다({@link #runKey}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -317,6 +324,9 @@ import java.util.regex.Pattern;
  * - 2026-12-01 {@link QueryWindows#openMovingScript}: 글이 여러 곳으로 세션을 옮기는 창(삭제 등의 미리 보기, 보안·복원 스크립트, 여러 DB의 CALL 글)은
  *   주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 연결에서 늘 자기 세션에서 돈다(앱 변경 #202, docs/chromite/swing-sql-editor-session-ui.md
  *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-04 트리 밖에 나열된 노드의 오른쪽 클릭 메뉴와 F2·Delete({@link #createContextMenu}, {@link #runKey}): Object Details의 목록 탭이 트리와
+ *   같은 명령을 쓴다. 그 노드들의 Refresh·Filter는 트리 대신 내비게이터에서 노드를 다시 읽음. View DDL의 형식 목록을 DDL 탭도 씀
+ *   ({@link #createDdlFormats}) (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -558,6 +568,20 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action duplicateConnectionAction;
     private final Action linkWithEditorAction;
     private final QueryWindows queryWindows;
+    /**
+     * The tree's context menu; {@link #createContextMenu} copies it for nodes listed outside the tree.
+     */
+    private final JPopupMenu popupMenu = new JPopupMenu();
+    /**
+     * Only on "Load more…": how many objects a long folder shows is a setting (General &gt; Object Explorer).
+     */
+    private final JMenuItem pageSizeItem = new JMenuItem(ObjectExplorerMessages.oe_page_size_settings);
+    /**
+     * Nodes listed outside the tree (Object Details) that the commands act on instead of the tree's selection: set only
+     * while the menu of such nodes is built or one of its commands or keys runs ({@link #runFor}); null for the tree's selection.
+     */
+    @Nullable
+    private List<DBNNode> outsideNodes;
     /**
      * Quick filter box below the tool bar: object folders show only the children whose names match.
      */
@@ -990,9 +1014,6 @@ final class ObjectExplorerPanel extends JPanel {
         bindKey(UiKeys.command(KeyEvent.VK_F), "chromite.quickFilter", //$NON-NLS-1$
             quickFilterField::requestFocusInWindow);
 
-        JPopupMenu popupMenu = new JPopupMenu();
-        // Only on "Load more…": how many objects a long folder shows is a setting (General > Object Explorer)
-        JMenuItem pageSizeItem = new JMenuItem(ObjectExplorerMessages.oe_page_size_settings);
         pageSizeItem.addActionListener(e -> OptionsLinks.open(tree, OptionsLinks.PAGE_GENERAL));
         popupMenu.add(pageSizeItem);
         popupMenu.addSeparator();
@@ -1056,13 +1077,7 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.addPopupMenuListener(new PopupMenuListener() {
             @Override
             public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
-                // The connection state may have changed since the selection did
-                updateActions();
-                TreePath path = tree.getSelectionPath();
-                boolean more = path != null && path.getLastPathComponent() instanceof ExplorerNode node && node.getUserObject() instanceof MoreItem;
-                ContextMenus.set(pageSizeItem, more, true);
-                // Only the commands that apply to the node, then no separator at either end or twice in a row
-                ContextMenus.tidy(popupMenu);
+                prepareContextMenu();
             }
 
             @Override
@@ -1241,6 +1256,124 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     /**
+     * The tree's menu as it opens: the commands' two answers for the selection, the "Load more…" item, then only the items
+     * that apply and no separator at either end or twice in a row.
+     */
+    private void prepareContextMenu() {
+        // The connection state may have changed since the selection did
+        updateActions();
+        TreePath path = tree.getSelectionPath();
+        boolean more = outsideNodes == null && path != null && path.getLastPathComponent() instanceof ExplorerNode node
+            && node.getUserObject() instanceof MoreItem;
+        ContextMenus.set(pageSizeItem, more, true);
+        ContextMenus.tidy(popupMenu);
+    }
+
+    /**
+     * The context menu of navigator nodes listed outside the tree (Object Details: its rows, or the folder of a list): the
+     * items the tree's menu shows for these nodes, in its order, with the same enabled states. Each item runs the tree
+     * menu's own command on these nodes ({@link #runFor}), so commands, confirmations and script previews are the same. A
+     * copy, built now: the tree's items and actions belong to the tree's selection, which they show again right after.
+     *
+     * @param keys the keys the menu's owner runs as the tree does ({@link #runKey}): only items with these keys show them
+     */
+    @NotNull
+    JPopupMenu createContextMenu(@NotNull List<DBNNode> nodes, @NotNull Collection<KeyStroke> keys) {
+        JPopupMenu menu = new JPopupMenu();
+        runFor(nodes, () -> {
+            prepareContextMenu();
+            copyMenuItems(popupMenu.getComponents(), menu, nodes, keys);
+        });
+        return menu;
+    }
+
+    /**
+     * Runs the tree's binding of a key (F2 Rename, Delete) on navigator nodes listed outside the tree, as the key does on
+     * the tree. A key the tree does not bind does nothing.
+     */
+    void runKey(@NotNull List<DBNNode> nodes, @NotNull KeyStroke keyStroke) {
+        Object actionKey = tree.getInputMap(JComponent.WHEN_FOCUSED).get(keyStroke);
+        Action action = actionKey == null ? null : tree.getActionMap().get(actionKey);
+        if (action != null) {
+            runFor(nodes, () -> action.actionPerformed(new ActionEvent(tree, ActionEvent.ACTION_PERFORMED, String.valueOf(actionKey))));
+        }
+    }
+
+    /**
+     * Runs a task with the nodes in place of the tree's selection ({@link #getSelectedNavigatorNodes}), then gives the
+     * commands their answers for the tree's selection again (its tool bar and menu). The nodes count only while the task
+     * runs, including the dialogs it shows: a command that is still busy afterwards (a job) took what it needs before.
+     */
+    private void runFor(@NotNull List<DBNNode> nodes, @NotNull Runnable task) {
+        List<DBNNode> previous = outsideNodes;
+        outsideNodes = List.copyOf(nodes);
+        try {
+            task.run();
+        } finally {
+            outsideNodes = previous;
+            updateActions();
+        }
+    }
+
+    /**
+     * Copies the visible items of the tree's menu ({@link #prepareContextMenu} decided them for the outside nodes). An item
+     * runs its source item for the nodes; the source is clicked only after the commands were given their answers for the
+     * nodes again (a disabled item does not run). Recent Scripts is filled when it opens, so its copy is too. A key shows
+     * only where the owner binds it: the tree's other keys (F5, F7, Ctrl+C) do something else there or nothing.
+     */
+    private void copyMenuItems(@NotNull Component[] components, @NotNull JComponent target, @NotNull List<DBNNode> nodes,
+                               @NotNull Collection<KeyStroke> keys) {
+        for (Component component : components) {
+            if (!component.isVisible()) {
+                continue;
+            }
+            if (component instanceof JSeparator) {
+                target.add(new JPopupMenu.Separator());
+            } else if (component instanceof JMenu source) {
+                JMenu copy = new JMenu(source.getText());
+                copy.setIcon(source.getIcon());
+                copy.setToolTipText(source.getToolTipText());
+                copy.setEnabled(source.isEnabled());
+                if (source == recentScriptsMenu) {
+                    copy.addMenuListener(new MenuListener() {
+                        @Override
+                        public void menuSelected(MenuEvent e) {
+                            copy.removeAll();
+                            runFor(nodes, () -> {
+                                fillRecentScriptsMenu();
+                                copyMenuItems(recentScriptsMenu.getMenuComponents(), copy, nodes, keys);
+                            });
+                        }
+
+                        @Override
+                        public void menuDeselected(MenuEvent e) {
+                        }
+
+                        @Override
+                        public void menuCanceled(MenuEvent e) {
+                        }
+                    });
+                } else {
+                    copyMenuItems(source.getMenuComponents(), copy, nodes, keys);
+                }
+                target.add(copy);
+            } else if (component instanceof JMenuItem source) {
+                JMenuItem copy = new JMenuItem(source.getText(), source.getIcon());
+                copy.setToolTipText(source.getToolTipText());
+                if (source.getAccelerator() != null && keys.contains(source.getAccelerator())) {
+                    copy.setAccelerator(source.getAccelerator());
+                }
+                copy.setEnabled(source.isEnabled());
+                copy.addActionListener(e -> runFor(nodes, () -> {
+                    updateActions();
+                    source.doClick(0);
+                }));
+                target.add(copy);
+            }
+        }
+    }
+
+    /**
      * "Script as > CREATE To / SELECT To": a new query window with the script, or the clipboard.
      */
     private void scriptSelected(@NotNull QueryWindows queryWindows, boolean select, boolean toClipboard) {
@@ -1270,7 +1403,7 @@ final class ObjectExplorerPanel extends JPanel {
      * failed or was canceled.
      */
     @Nullable
-    private String generate(@NotNull String title, @NotNull DBRRunnableWithReturn<String> generator) {
+    private static String generate(@NotNull String title, @NotNull DBRRunnableWithReturn<String> generator) {
         try {
             return ProgressDialog.runTask(title, generator);
         } catch (DBInterruptedException e) {
@@ -1282,10 +1415,11 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     /**
-     * The DDL formats View DDL offers for the object (Oracle tables, views, materialized views), or null.
+     * The DDL formats View DDL and the DDL tab of Object Details offer for the object (Oracle tables, views, materialized
+     * views), or null.
      */
     @Nullable
-    private DdlViewerPanel.Formats createDdlFormats(@NotNull DBSObject object) {
+    static DdlViewerPanel.Formats createDdlFormats(@NotNull DBSObject object) {
         if (!ObjectScripts.hasDdlFormats(object)) {
             return null;
         }
@@ -1434,7 +1568,7 @@ final class ObjectExplorerPanel extends JPanel {
         });
         // Nothing selected (the empty area) or only connection nodes: there are no folders of connections in this tree
         List<DBNNode> selectedNodes = getSelectedNavigatorNodes();
-        boolean projectPlace = project && (tree.getSelectionCount() == 0
+        boolean projectPlace = project && (outsideNodes == null && tree.getSelectionCount() == 0
             || !selectedNodes.isEmpty() && selectedNodes.stream().allMatch(node -> node instanceof DBNDataSource));
         ContextMenus.setApplies(newConnectionAction, projectPlace);
         newConnectionAction.setEnabled(project);
@@ -1790,22 +1924,42 @@ final class ObjectExplorerPanel extends JPanel {
      * The folder reads its children again; a connection-wide filter makes every loaded folder of that type do so.
      */
     private void filterSelectedFolder() {
+        if (outsideNodes != null) {
+            // A folder listed outside the tree (Object Details): the same dialog, then the folder is read again
+            if (getSelectedNavigatorNode() instanceof DBNDatabaseFolder folder && filterFolder(folder)) {
+                refreshOutsideNode(folder);
+            }
+            return;
+        }
         TreePath path = tree.getSelectionPath();
         if (path == null || !(path.getLastPathComponent() instanceof ExplorerNode node)
             || !(node.getUserObject() instanceof DBNDatabaseFolder folder)) {
             return;
         }
+        if (filterFolder(folder)) {
+            loadChildren(node, true);
+            tree.expandPath(path);
+        }
+    }
+
+    /**
+     * The filter dialog of a folder. A filter for all folders of its kind reads the other such folders of the tree again;
+     * the caller reads the folder itself again.
+     *
+     * @return false if canceled
+     */
+    private boolean filterFolder(@NotNull DBNDatabaseFolder folder) {
         Boolean global = ObjectFilterDialog.open(this, folder);
         if (global == null) {
-            return;
+            return false;
         }
         if (global) {
             Class<?> childrenClass = folder.getChildrenClass();
             List<ExplorerNode> folders = new ArrayList<>();
             Enumeration<TreeNode> nodes = rootNode.breadthFirstEnumeration();
             while (nodes.hasMoreElements()) {
-                if (nodes.nextElement() instanceof ExplorerNode other && other != node && other.state != LoadState.NOT_LOADED
-                    && other.getUserObject() instanceof DBNDatabaseFolder otherFolder
+                if (nodes.nextElement() instanceof ExplorerNode other && other.state != LoadState.NOT_LOADED
+                    && other.getUserObject() instanceof DBNDatabaseFolder otherFolder && otherFolder != folder
                     && otherFolder.getDataSourceContainer() == folder.getDataSourceContainer()
                     && otherFolder.getChildrenClass() == childrenClass) {
                     folders.add(other);
@@ -1813,8 +1967,7 @@ final class ObjectExplorerPanel extends JPanel {
             }
             folders.forEach(other -> loadChildren(other, true));
         }
-        loadChildren(node, true);
-        tree.expandPath(path);
+        return true;
     }
 
     /**
@@ -1989,7 +2142,7 @@ final class ObjectExplorerPanel extends JPanel {
         if (path != null && path.getLastPathComponent() instanceof ExplorerNode node) {
             treeModel.nodeChanged(node);
         }
-        notifySelection(getSelectedNavigatorNode());
+        notifySelection(getTreeSelectedNode());
     }
 
     /**
@@ -2003,7 +2156,7 @@ final class ObjectExplorerPanel extends JPanel {
             // The read after the refresh shows the selection as it is then
             return;
         }
-        DBNNode node = getSelectedNavigatorNode();
+        DBNNode node = getTreeSelectedNode();
         if (node != notifiedNode || getNodeObject(node) != notifiedObject) {
             notifySelection(node);
         }
@@ -2024,7 +2177,7 @@ final class ObjectExplorerPanel extends JPanel {
         selectionRefreshPending = true;
         SwingUtilities.invokeLater(() -> {
             selectionRefreshPending = false;
-            notifySelection(getSelectedNavigatorNode());
+            notifySelection(getTreeSelectedNode());
         });
     }
 
@@ -2041,10 +2194,22 @@ final class ObjectExplorerPanel extends JPanel {
 
     /**
      * The selected navigator node; null when nothing or several nodes are selected, so that the commands for one node
-     * (and the Properties window) are off with a multi-selection.
+     * are off with a multi-selection. While a command runs on nodes listed outside the tree ({@link #runFor}), those nodes.
      */
     @Nullable
     private DBNNode getSelectedNavigatorNode() {
+        if (outsideNodes != null) {
+            return outsideNodes.size() == 1 ? outsideNodes.getFirst() : null;
+        }
+        return getTreeSelectedNode();
+    }
+
+    /**
+     * The node selected in the tree (null for none or several), whatever the commands act on: the Properties window shows
+     * it.
+     */
+    @Nullable
+    private DBNNode getTreeSelectedNode() {
         TreePath path = tree.getSelectionCount() == 1 ? tree.getSelectionPath() : null;
         if (path != null && path.getLastPathComponent() instanceof ExplorerNode node && node.getUserObject() instanceof DBNNode navigatorNode) {
             return navigatorNode;
@@ -2053,10 +2218,14 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     /**
-     * All selected navigator nodes in tree order (not the "Loading…" placeholders).
+     * All selected navigator nodes in tree order (not the "Loading…" placeholders), or the nodes listed outside the tree
+     * that a command runs on ({@link #runFor}).
      */
     @NotNull
     private List<DBNNode> getSelectedNavigatorNodes() {
+        if (outsideNodes != null) {
+            return new ArrayList<>(outsideNodes);
+        }
         List<DBNNode> nodes = new ArrayList<>();
         int[] rows = tree.getSelectionRows();
         if (rows == null) {
@@ -2072,6 +2241,12 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     private void refreshSelection() {
+        if (outsideNodes != null) {
+            if (!outsideNodes.isEmpty()) {
+                refreshOutsideNode(outsideNodes.getFirst());
+            }
+            return;
+        }
         TreePath path = tree.getSelectionPath();
         ExplorerNode node = rootNode;
         if (path != null && path.getLastPathComponent() instanceof ExplorerNode selected) {
@@ -2087,6 +2262,24 @@ final class ObjectExplorerPanel extends JPanel {
             return;
         }
         loadChildren(node, node != rootNode);
+    }
+
+    /**
+     * Refresh of a node listed outside the tree (Object Details): as Refresh on it in the tree when the tree has read it,
+     * else the navigator reads it again in a progress dialog, as the commands that change objects do
+     * ({@code ObjectMaintenanceCommands}). Either way the navigator's event shows the result in the tree and in Object Details.
+     */
+    private void refreshOutsideNode(@NotNull DBNNode node) {
+        if (refreshNavigatorNode(node)) {
+            return;
+        }
+        try {
+            ProgressDialog.runTask(CoreMessages.explorer_refresh, monitor -> node.refreshNode(monitor, DBNEvent.FORCE_REFRESH));
+        } catch (DBInterruptedException e) {
+            // Canceled
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(CoreMessages.explorer_refresh, null, e);
+        }
     }
 
     /**
