@@ -87,7 +87,8 @@ import java.util.function.Consumer;
  *     처음 올렸을 때는 분석을 시작하고 아무것도 보이지 않다가 결과가 오면 같은 이름 위에 마우스가 그대로 있을 때 도구 설명 관리자에게
  *     다시 묻게 한다. 결과는 문서가 바뀔 때까지 이름 위치별로 기억한다. 연결되지 않은 창에서는 연결을 열지 않고 아무것도 하지 않는다.</li>
  *     <li>Ctrl+클릭은 RSyntaxTextArea의 링크({@link LinkGenerator}, Ctrl을 누르고 이름 위에 가면 밑줄)다. 누르면 같은 분석을 하고
- *     데이터베이스 개체면 Object Explorer에서 그 노드를 펼쳐 고른다(Swing에는 개체 편집기가 없고 Properties 창이 선택을 따른다).
+ *     데이터베이스 개체면 Object Explorer에서 그 노드를 펼쳐 고른 뒤 그 노드의 Object Details를 연다. SWT가 개체 편집기를 여는 자리이고,
+ *     Swing에서 개체 편집기에 해당하는 것이 Object Details(F7)라 같은 길({@link Host#openObjectDetails}, 같은 노드면 열린 탭)을 쓴다.
  *     별칭·CTE 같은 문장 안의 이름이면 그 정의를 편집기에서 고른다(SWT와 같음). 찾지 못하면 상태 줄에 알린다.</li>
  *     <li>도구 설명은 RSyntaxTextArea의 포커스 가능한 도구 설명(HTML)이다. 색은 테마의 도구 설명 색을 따른다.</li>
  * </ul>
@@ -95,6 +96,8 @@ import java.util.function.Consumer;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-11-08 루틴 설명의 매개 변수 형식이 매개 변수 자신의 길이·정밀도를 보임(evening #31, docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-04 Ctrl+클릭한 데이터베이스 개체는 Object Explorer에서 고른 뒤 Object Details(F7과 같은 길)도 연다. 전에는 고르기만 했다
+ *   (앱 변경 242, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -119,6 +122,11 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
          * Shows a navigator node in Object Explorer.
          */
         void revealNode(@NotNull DBNDatabaseNode node);
+
+        /**
+         * Opens (or shows) the Object Details document of a navigator node, as F7 in Object Explorer does.
+         */
+        void openObjectDetails(@NotNull DBNDatabaseNode node);
 
         /**
          * A short message for the status line (nothing found).
@@ -271,7 +279,9 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
             textArea.select(target.definitionStart(), target.definitionEnd());
             textArea.requestFocusInWindow();
         } else if (target.node() != null) {
+            // The object's place in the tree, then its details document (SWT opens the object editor here)
             host.revealNode(target.node());
+            host.openObjectDetails(target.node());
         } else {
             host.showMessage(NLS.bind(EditorMessages.editor_nav_not_found, request.text().substring(request.nameStart(), request.nameEnd())));
             UIManager.getLookAndFeel().provideErrorFeedback(textArea);

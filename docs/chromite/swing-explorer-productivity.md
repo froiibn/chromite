@@ -14,7 +14,7 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 | C-9 | 긴 폴더 나눠 보이기: 자식이 N개(기본 5000, 최소 100)보다 많으면 N개와 "더 읽기… (전체 중 보인 수)" 행 | 같은 옵션 절, "더 읽기" 행 두 번 클릭·Enter |
 | C-12 | 선택하여 복사(이름·정규화된 이름·DDL, 구분자)와 연결 복제 | 오른쪽 클릭 "선택하여 복사", 연결의 "연결 복제" |
 | C-16 | 폴더 내용 표(SSMS "개체 탐색기 세부 정보"): 자식 목록을 속성 열로 | 오른쪽 클릭 "개체 세부 정보", F7 |
-| B-E7 | 개체 편집기의 목록 탭: 테이블이면 열·제약·외래 키·인덱스·참조·종속성·트리거·파티션 탭, 목록의 오른쪽 클릭 메뉴(2026-12-04) | 객체의 "개체 세부 정보"(F7) |
+| B-E7 | 개체 편집기의 목록 탭: 테이블이면 열·제약·외래 키·인덱스·참조·종속성·트리거·파티션 탭, 목록의 오른쪽 클릭 메뉴(2026-12-04) | 객체의 "개체 세부 정보"(F7), 쿼리 창에서 개체 이름 Ctrl+클릭(2026-12-04, [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)) |
 | B-E3 | 개체 편집기의 DDL 탭(2026-12-04) | 객체의 "개체 세부 정보"(F7) 마지막 탭 "DDL" |
 | C-18 | 트리에서 기본 데이터베이스·스키마 지정, 기본값은 굵게 | 데이터베이스·스키마의 "기본값으로 설정" |
 | C-19 | Ctrl+9 연결 선택·Ctrl+0 데이터베이스/스키마 선택(걸러 고르는 목록) | 쿼리 메뉴 |
@@ -197,3 +197,4 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
 - 2026-11-22 "남긴 것"의 작업 스레드끼리 교착: Oracle·SQL Server는 고침(앱 변경 #165, [cancel-busy-connection.md](cancel-busy-connection.md)), PostgreSQL은 남김.
 - 2026-11-22 PostgreSQL의 같은 교착을 고침(앱 변경 #170, [cancel-busy-connection.md](cancel-busy-connection.md) "세션을 다시 열 때의 교착"). 그리기는 그대로 메모리의 목록만 본다.
 - 2026-12-04 개체 세부 정보의 DDL 탭과 목록 탭의 오른쪽 클릭 메뉴·메뉴 키·F2·Delete(개체 탐색기의 명령), 여러 행 선택, 내비게이터 사건으로 목록 다시 읽기(앱 변경 #249, `chromite/object-details-ddl-menu`). "확인 (2026-12-04)".
+- 2026-12-04 쿼리 창에서 개체 이름을 Ctrl+클릭하면 F7과 같은 길(`openObjectDetails`, 열린 탭이면 그 탭)로 Object Details가 열림(앱 변경 242, [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)).
