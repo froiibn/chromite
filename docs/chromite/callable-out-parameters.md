@@ -82,7 +82,8 @@ SQL Server 데이터베이스)와 Oracle 1521 `SYSTEM`의 `CHR_236_*` 프로시�
   확인한 원인: 글의 이름이 스키마를 붙인 `chr_236_a.chr_236_in_out`이라 프로시저를 찾지 못해서다(아래 "괄호 없는 호출"의 "PostgreSQL"). 이 길과 다른 문제다.
 - SQL Server의 결과 열 이름은 전과 같이 `?` 자리 번호(`1`, `2`)다. 번호 이름은 프로시저 메타데이터의 OUT 목록이 없을 때(`procedure`를
   찾지 못했거나 매개 변수를 읽지 못함) 드라이버 메타데이터로 열을 만드는 갈래에서만 쓴다. 이번 변경과 관계없다.
-- INOUT `?`의 값 0은 NULL이다(아래 한계).
+- INOUT `?`의 값 0은 NULL이었다. 그때는 NULL인 정수 OUT이 0으로 보였고, 2026-12-03 앱 변경 237(`JDBCResultSetCallable.wasNull()`,
+  docs/chromite/model-fixes.md "호출 문 OUT 매개변수의 NULL")부터 NULL로 보인다.
 
 ## 괄호 없는 호출 (앱 변경 238)
 
@@ -183,8 +184,6 @@ PostgreSQL의 22023은 SQL Server의 원인과 다르다. PgJDBC는 `CALL`의 `?
 - 인수 목록을 맞출 수 없는 호출(메타데이터 개수와 인수 개수가 다름)은 전과 같이 메타데이터 번호로 등록한다.
 - `?`가 식 안에 있는 인수(`? + 1`)는 IN이므로 등록하지 않는다. 이런 인수와 OUT `?`가 섞이고 `?` 개수가 메타데이터 개수와 우연히 같으면
   전과 같이 메타데이터 번호로 등록한다.
-- 값이 NULL인 정수 OUT은 MariaDB·MySQL·SQL Server에서 0으로 보인다(INOUT `?`에 값을 넣지 않은 경우). OUT 값의 결과 집합
-  `JDBCResultSetCallable.wasNull()`이 늘 `false`를 돌려주기 때문으로 보이며, 이번 변경 전에도 같았다(Oracle은 NULL로 보임). 고치지 않았다.
 - `{ CALL }`로 부르는 SQL 생성 ▸ CALL 글은 INOUT을 `?`로 만들어 넣을 값을 받을 자리가 없다. 고치지 않았다.
 - 호출문의 `?`는 OUT 자리다. IN 자리에 쓴 `?`(`EXEC p ?, ?`의 1번, PostgreSQL `CALL p(?, ?)`)는 값을 받을 길이 없어 "값 없음"으로
   실패한다. 묻게 할지, NULL로 넣을지는 정하지 않았다(앱 변경 238).
@@ -204,3 +203,5 @@ upstream `JDBCCallableStatementImpl`은 메타데이터 번호를 그대로 `?` 
   (`chromite/mariadb-out-param-call`, 앱 변경 236). 회귀 테스트는 실행하지 않았다.
 - 2026-12-03 괄호 없는 호출(T-SQL `EXEC`·`EXECUTE`)의 인수 목록과 프로시저 이름을 읽음. PostgreSQL 22023의 원인(스키마를 붙인 이름)을
   확인해 적음(`chromite/exec-out-markers`, 앱 변경 238). 회귀 테스트는 실행하지 않았다.
+- 2026-12-03 NULL인 정수 OUT이 0으로 보인다는 한계를 지움. 앱 변경 237(`JDBCResultSetCallable.wasNull()`이 문장의 `wasNull()`을 돌려줌,
+  docs/chromite/model-fixes.md)이 고쳤다. INOUT `?`의 0에 대한 설명도 그에 맞춤(`chromite/exec-out-markers`).
