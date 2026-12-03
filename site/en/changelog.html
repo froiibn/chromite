@@ -54,6 +54,18 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.1.11">
+    <h2>26.1.11</h2>
+    <div class="body">
+      <p>OUT parameters of procedure calls are read correctly.</p>
+      <ul>
+        <li>Fix · MariaDB: a CALL mixing IN values and OUT ? markers (e.g. { CALL p(5, ?) }) no longer fails with "Parameter at position 1 is not set". The same text on SQL Server returns the right OUT values too.</li>
+        <li>Fix · SQL Server: EXEC p 5, ? written without parentheses, and EXEC db.dbo.p ?, ? for another database, return their OUT values.</li>
+        <li>Fix · A NULL integer or boolean OUT parameter no longer shows as 0 on MySQL · MariaDB · SQL Server.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.1.10">
     <h2>26.1.10</h2>
     <div class="body">
