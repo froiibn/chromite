@@ -24,7 +24,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.ai.AIFunctionAlias;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.connection.DBPConnectionType;
@@ -55,10 +54,11 @@ import java.util.function.Predicate;
  *     <li>그 자체는 DANGEROUS가 아닌 도구의 연결별 도구 규칙(AUTO)도 그 도구의 DANGEROUS 호출(인수로 올라간 분류: {@code runSql}의 DROP,
  *     {@code changeSchema}의 dropTable)은 자동 실행하지 않는다(2026-11-15). 확인 대화상자의 "이 연결에서 항상 허용"은 WRITE 호출에서만 보이므로,
  *     이것이 없으면 합친 DDL 도구에서 인덱스 만들기를 허용한 것이 테이블 지우기까지 자동으로 만들었다.</li>
- *     <li>도구를 합치거나 이름을 바꾸면(2026-11-15, {@code plugin.xml}의 {@code <alias>}) 처음 읽을 때 한 번 옛 ID의 규칙을 지금 ID로 옮긴다
- *     ({@link #migrate}). 옮긴 규칙은 그 범위(전역, 연결마다)에서 옛 도구들이 실제로 판정되던 권한 가운데 가장 엄격한 것이다. 옛 키는 지우지 않는다:
- *     26.0.8로 돌아가면 그 판이 옛 키를 전처럼 읽는다. 옮긴 표시({@code migrations})는 26.0.8이 모르는 필드라 무시한다. 다시 돌면(표시가 사라진 뒤)
- *     지금 규칙과 옛 규칙 가운데 엄격한 쪽을 쓰므로 느슨해지지 않는다(멱등).</li>
+ *     <li>26.1.0에서 도구를 합치거나 이름을 바꿨으므로({@link #MERGES_26_1}) 처음 읽을 때 한 번 옛 ID의 규칙을 지금 ID로 옮긴다
+ *     ({@link #migrate}). 옛 ID로 부르는 것은 26.2.0에서 없앴지만 이 표는 남긴다: 26.0.x에서 바로 올라온 작업 공간의 규칙이 버려지면
+ *     합친 도구가 전보다 느슨하게 판정될 수 있다. 옮긴 규칙은 그 범위(전역, 연결마다)에서 옛 도구들이 실제로 판정되던 권한 가운데
+ *     가장 엄격한 것이다. 옛 키는 지우지 않는다: 26.0.8로 돌아가면 그 판이 옛 키를 전처럼 읽는다. 옮긴 표시({@code migrations})는
+ *     26.0.8이 모르는 필드라 무시한다. 다시 돌면(표시가 사라진 뒤) 지금 규칙과 옛 규칙 가운데 엄격한 쪽을 쓰므로 느슨해지지 않는다(멱등).</li>
  * </ul>
  *
  * 변경 이력:
@@ -67,6 +67,8 @@ import java.util.function.Predicate;
  *   {@link #setSettings} (docs/chromite/ai-agent.md "2단계")
  * - 2026-11-15 합치거나 이름을 바꾼 도구의 규칙 옮기기({@link #migrate}), DANGEROUS가 아닌 도구의 연결별 규칙은 그 도구의 DANGEROUS 호출을
  *   자동 실행하지 않음 (도구 정리, docs/chromite/ai-agent.md "정책 옮기기")
+ * - 2026-12-04 옮기기의 옛 ID 목록을 {@code plugin.xml}의 {@code <alias>}에서 이 클래스의 표({@link #MERGES_26_1})로 옮김: 26.2.0에서
+ *   별칭을 지웠다. 옮긴 결과는 같다 (docs/chromite/ai-agent.md "별칭")
  */
 public final class AIToolPolicy {
 
@@ -354,17 +356,54 @@ public final class AIToolPolicy {
     }
 
     /**
-     * One former tool id (or the tool itself) of a tool with aliases, and the class its calls had.
+     * One former tool id (or the tool itself) of a renamed or merged tool, and the class its calls had.
      */
     private record Member(@NotNull String id, @NotNull AIToolAccess access) {
     }
 
     /**
-     * Moves the rules of former tool ids ({@code <alias>} of renamed and merged tools) to the current tool ids, once
-     * (docs/chromite/ai-agent.md "정책 옮기기"). The settings never become more permissive:
+     * A tool of the 26.1.0 tool cleanup and the former ids that became it.
+     *
+     * @param tool          the current tool id
+     * @param existedBefore whether the tool itself existed before 26.1.0, so that its own rules count too
+     * @param formerIds     the former ids with the class each had
+     */
+    private record Merge(@NotNull String tool, boolean existedBefore, @NotNull List<Member> formerIds) {
+    }
+
+    // The renames and merges of the 26.1.0 tool cleanup, as the <alias> elements of plugin.xml listed them until 26.1.x. They
+    // stay here after 26.2.0 removed the aliases: a workspace that comes from 26.0.x straight to a later edition still gets
+    // its rules moved instead of losing them (docs/chromite/ai-agent.md "별칭")
+    private static final List<Merge> MERGES_26_1 = List.of(
+        new Merge("testConnection", true, List.of(new Member("connect", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("checkDiagnosticAccess", false, List.of(new Member("probePermissions", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("getAgentToolPolicy", false, List.of(new Member("getToolPolicy", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("describeTable", true, List.of( //$NON-NLS-1$
+            new Member("listIndexes", AIToolAccess.READ), //$NON-NLS-1$
+            new Member("listForeignKeys", AIToolAccess.READ))), //$NON-NLS-1$
+        new Merge("listGrants", false, List.of(new Member("listPermissions", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("runReadOnlySql", true, List.of(new Member("runSelect", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("getEditorHistory", false, List.of(new Member("getQueryHistory", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("previewDdl", false, List.of(new Member("generateDdl", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("changeSchema", false, List.of( //$NON-NLS-1$
+            new Member("createTable", AIToolAccess.WRITE), //$NON-NLS-1$
+            new Member("alterTable", AIToolAccess.WRITE), //$NON-NLS-1$
+            new Member("dropTable", AIToolAccess.DANGEROUS), //$NON-NLS-1$
+            new Member("createView", AIToolAccess.WRITE), //$NON-NLS-1$
+            new Member("dropView", AIToolAccess.DANGEROUS), //$NON-NLS-1$
+            new Member("createIndex", AIToolAccess.WRITE), //$NON-NLS-1$
+            new Member("dropIndex", AIToolAccess.WRITE))), //$NON-NLS-1$
+        new Merge("getTopQueries", true, List.of(new Member("getQueryStoreTopQueries", AIToolAccess.READ))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("backupDatabase", true, List.of(new Member("dumpDatabase", AIToolAccess.WRITE))), //$NON-NLS-1$ //$NON-NLS-2$
+        new Merge("restoreDatabase", true, List.of(new Member("restoreDump", AIToolAccess.DANGEROUS))) //$NON-NLS-1$ //$NON-NLS-2$
+    );
+
+    /**
+     * Moves the rules of former tool ids (renamed and merged tools of the 26.1.0 cleanup, {@link #MERGES_26_1}) to the
+     * current tool ids, once (docs/chromite/ai-agent.md "정책 옮기기"). The settings never become more permissive:
      * <ul>
      *     <li>In each scope (the global rules, each connection's rules) the old rules are resolved for every member of a tool
-     *     (its former ids with the class they had, and the tool itself unless it is new in this edition) as the old catalog
+     *     (its former ids with the class they had, and the tool itself unless it is new in 26.1.0) as the old catalog
      *     resolved them, class rules, production blocking and defaults included.</li>
      *     <li>The tool gets a rule of its own in that scope when a member had a rule there, when it already has one (a
      *     second run), or when a member's calls would otherwise resolve to something less strict than before (a class
@@ -384,14 +423,12 @@ public final class AIToolPolicy {
             return false;
         }
         for (AIFunctionDescriptor tool : tools) {
-            if (tool.getAliases().isEmpty()) {
+            Merge merge = MERGES_26_1.stream().filter(m -> m.tool().equals(tool.getId())).findFirst().orElse(null);
+            if (merge == null) {
                 continue;
             }
-            List<Member> members = new ArrayList<>();
-            for (AIFunctionAlias alias : tool.getAliases()) {
-                members.add(new Member(alias.id(), alias.access() != null ? alias.access() : tool.getAccess()));
-            }
-            if (tool.getAddedIn() == null) {
+            List<Member> members = new ArrayList<>(merge.formerIds());
+            if (merge.existedBefore()) {
                 // A tool that existed before: its own calls had their rules too
                 members.add(new Member(tool.getId(), tool.getAccess()));
             }

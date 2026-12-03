@@ -39,6 +39,8 @@ import java.util.TreeMap;
  * - 2026-11-07 최초 작성
  * - 2026-11-08 1b단계 도구: SQL Server 에이전트 작업 프로시저, Query Store(VIEW DATABASE STATE), Oracle V$ 도구와 경고 로그 권한
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): SQL 자원 이름 checkDiagnosticAccess, Query Store 상위 쿼리는 getTopQueries
+ * - 2026-12-04 SQL Server의 {@code msdb_jobs} 검사를 지움: 그것이 열던 {@code getJobHistory}의 SQL Server 블록이 26.2.0에서 없어졌다.
+ *   에이전트 작업 기록 권한은 {@code msdb_agent}가 본다
  */
 final class PermissionProbe {
 
@@ -129,7 +131,6 @@ final class PermissionProbe {
                     List.of("getRoutineSource", "getObjectDependencies", "getObjectDdl")));
                 checks.add(new Check("alter_any_connection", "ALTER ANY CONNECTION: end other sessions", List.of("killSession")));
                 checks.add(new Check("msdb_backupset", "SELECT on msdb.dbo.backupset", List.of("getBackupHistory")));
-                checks.add(new Check("msdb_jobs", "SELECT on msdb job tables (SQLAgentReaderRole)", List.of("getJobHistory")));
                 checks.add(new Check("msdb_agent", "EXECUTE on the msdb job procedures (SQLAgentUserRole: own jobs, SQLAgentReaderRole: read all, " +
                     "SQLAgentOperatorRole: start, stop, enable all)",
                     List.of("listAgentJobs", "getAgentJob", "getAgentJobHistory", "startAgentJob", "stopAgentJob", "setAgentJobEnabled")));

@@ -15,12 +15,9 @@
     description. A new tool without toolSet is reached through findTools; give it core only when common questions need it.
     Display names (name) are shown to the user only (chat cards, confirmation, tool policy list, MCP "title"), so they are
     %keys in OSGI-INF/l10n/bundle*.properties and follow the UI language (docs/chromite/swing-l10n.md).
-    Former ids and argument names (26.1.0 tool cleanup, docs/chromite/ai-agent.md "별칭"): a renamed or merged tool lists its
-    former ids as <alias id=".." access="class the former tool had" arguments="what the former id selects"/> and a renamed
-    parameter its former names in aliases="..". AIToolCatalog.resolveCall maps calls with them (MCP, saved conversations, found
-    tools, playbooks) to the current tool; tools/list shows only current ids; the tool policy moves their rules once
-    (AIToolPolicy.migrate). A tool added by the cleanup has addedIn="26.1.0". Remove every alias and aliases="..." in 26.2.0
-    (removeIn), together with the getJobHistory SQL Server block kept for direct calls.
+    The former ids and argument names of the 26.1.0 tool cleanup were accepted until 26.1.x and removed in 26.2.0
+    (docs/chromite/ai-agent.md "별칭"): a call with a former id is an unknown tool like any other. Only the tool policy still
+    moves rules saved under former ids, from its own table (AIToolPolicy.migrate).
 -->
 <plugin>
 
@@ -55,7 +52,7 @@
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.ConnectionTools"
             shortDescription="Lists the connections: id, name, driver, production, readOnly. Use when no connection is set or the user names one."
             description="Lists the connections configured in Chromite: id, name, folder, driver, family, connection type, production, readOnly, color, connected. Use it when no connection is set or the user names one; pass the id or name as the 'connection' argument of other tools. For one connection's host, user and versions use getConnectionInfo.">
-            <parameter name="contains" type="string" aliases="filter" description="Optional text the name, driver or folder contains" shortDescription="Text in name, driver or folder"/>
+            <parameter name="contains" type="string" description="Optional text the name, driver or folder contains" shortDescription="Text in name, driver or folder"/>
         </function>
         <function id="getConnectionInfo" name="%tool.getConnectionInfo.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.ConnectionTools"
@@ -70,7 +67,6 @@
         <function id="testConnection" name="%tool.testConnection.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.ConnectionTools"
             description="Checks that a connection works: connects if it is closed, makes one round trip and returns ok, roundTripMs and the server product and version. Other tools connect on demand, so call it only when the user asks whether a connection works or is slow to reach. For connection settings use getConnectionInfo.">
-            <alias id="connect" access="READ" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
         </function>
         <function id="getCurrentDatabase" name="%tool.getCurrentDatabase.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
@@ -90,10 +86,9 @@
             description="Server product, version, edition, uptime, host facts and key settings. Call it first on a connection before diagnosing: the version decides which system views and tools work. For connection settings (host, user) use getConnectionInfo; for setting checks use getServerConfig. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
             <parameter name="connection" type="string" description="Connection id or name"/>
         </function>
-        <function id="checkDiagnosticAccess" name="%tool.checkDiagnosticAccess.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" addedIn="26.1.0" toolSet="core"
+        <function id="checkDiagnosticAccess" name="%tool.checkDiagnosticAccess.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="What this login may read for diagnosis: system views, server permissions and extensions (VIEW SERVER STATE, pg_monitor, PROCESS, V$ access, pg_stat_statements, ...) and which tools are limited without them. Call it before a health check or after a diagnostic tool fails on permissions. Not for database users and grants (listPrincipals, listGrants) nor Chromite's tool permissions (getAgentToolPolicy). SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
-            <alias id="probePermissions" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
         </function>
         <function id="getTransactionStatus" name="%tool.getTransactionStatus.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="minimal"
@@ -119,10 +114,9 @@
             description="Rolls back the agent's open transaction on the connection, discarding the agent's uncommitted changes. The user confirms. Never touches the user's query windows.">
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
         </function>
-        <function id="getAgentToolPolicy" name="%tool.getAgentToolPolicy.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" addedIn="26.1.0"
+        <function id="getAgentToolPolicy" name="%tool.getAgentToolPolicy.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.connections" class="com.seizia.chromite.model.ai.tools.ConnectionTools"
             description="Chromite's permission for every agent tool on a connection: AUTO (runs), CONFIRM (asks the user), BLOCKED or READ_ONLY, with the reason, plus the production and read-only flags. Plan around blocked tools instead of calling them. Not the database's own permissions: use listGrants or checkDiagnosticAccess.">
-            <alias id="getToolPolicy" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name (empty: rules without a connection)"/>
         </function>
 
@@ -138,7 +132,7 @@
             description="Schemas of a database and the current schema. MySQL/MariaDB have no schemas inside a database: use listDatabases there. For the tables of a schema use listTables.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
-            <parameter name="contains" type="string" aliases="pattern" description="Text the schema name contains"/>
+            <parameter name="contains" type="string" description="Text the schema name contains"/>
         </function>
         <function id="listTables" name="%tool.listTables.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="minimal"
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.MetadataTools"
@@ -147,7 +141,7 @@
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
             <parameter name="schema" type="string" description="Schema (MySQL/MariaDB: database); default: current" shortDescription="Schema; default: current"/>
-            <parameter name="contains" type="string" aliases="pattern" description="Text the table name contains" shortDescription="Text in the table name"/>
+            <parameter name="contains" type="string" description="Text the table name contains" shortDescription="Text in the table name"/>
             <parameter name="types" type="string" description="Comma-separated: TABLE, VIEW (default both)" shortDescription="TABLE, VIEW or both (default)"/>
             <parameter name="limit" type="integer" description="Max rows (default 1000)" shortDescription="Max rows (default 1000)"/>
         </function>
@@ -155,8 +149,6 @@
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.MetadataTools"
             shortDescription="Columns, primary key, indexes and foreign keys of one table or view."
             description="Full structure of one table or view: columns (type, size, nullable, default, auto-increment, comment), primary key, indexes, foreign keys and the foreign keys of other tables that reference it. Use it first for any question about a table's structure, its indexes or its foreign keys. For the CREATE statement use getObjectDdl.">
-            <alias id="listIndexes" access="READ" removeIn="26.2.0"/>
-            <alias id="listForeignKeys" access="READ" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
             <parameter name="table" type="string" required="true" description="Table or view: name, schema.name or database.schema.name" shortDescription="Table: name or schema.name"/>
@@ -167,14 +159,14 @@
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="schema" type="string" description="Schema; default: current"/>
-            <parameter name="contains" type="string" aliases="pattern" description="Text the routine name contains"/>
+            <parameter name="contains" type="string" description="Text the routine name contains"/>
         </function>
         <function id="getRoutineSource" name="%tool.getRoutineSource.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="Source of one procedure, function, trigger or view with LINE NUMBERS (cite them), plus parameters and properties. Use to review or explain logic. For the generated CREATE DDL of a table or other object use getObjectDdl. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
-            <parameter name="object" type="string" aliases="name" required="true" description="Routine, trigger or view: name or schema.name"/>
+            <parameter name="object" type="string" required="true" description="Routine, trigger or view: name or schema.name"/>
         </function>
         <function id="listTriggers" name="%tool.listTriggers.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
@@ -197,10 +189,9 @@
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
         </function>
-        <function id="listGrants" name="%tool.listGrants.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" addedIn="26.1.0"
+        <function id="listGrants" name="%tool.listGrants.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="Granted and denied permissions on an object or schema, or of a user or role (give object, principal or both). For logins, users and role memberships use listPrincipals; for the agent's own login checkDiagnosticAccess; for Chromite's tool permissions getAgentToolPolicy. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
-            <alias id="listPermissions" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="object" type="string" description="Object (table, view, routine) or schema; give this, principal, or both"/>
@@ -227,7 +218,7 @@
             description="Finds tables, views, routines (and columns when types includes column) whose name contains a text, in all schemas of one database. Use when the user names an object without its schema, or asks which table has a column. To list one schema use listTables.">
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
-            <parameter name="contains" type="string" aliases="pattern" required="true" description="Text the name contains" shortDescription="Text in the name"/>
+            <parameter name="contains" type="string" required="true" description="Text the name contains" shortDescription="Text in the name"/>
             <parameter name="types" type="string" description="Comma-separated: table, view, routine, column (default: tables, views, routines)" shortDescription="Comma-separated: table, view, routine, column"/>
             <parameter name="limit" type="integer" description="Max results (default 200)" shortDescription="Max results (default 200)"/>
         </function>
@@ -238,13 +229,12 @@
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
             shortDescription="Runs one read-only statement you write (SELECT, system views, SHOW) and returns its result sets; with offset, one page of rows. Refuses statements that may write."
             description="Runs one read-only statement you write (SELECT, system views, SHOW, read-only DBCC, sp_who/sp_help* procedures) in a rolled-back read-only transaction. Without offset it returns every result set, update counts and server messages; with offset (0 for the first page) it returns one page of rows (columns, rows, hasMore, nextOffset) to page through data. Use it for data with joins, filters or aggregates and for diagnosis no specific tool covers. For a table's rows without SQL use sampleRows. Statements not provably read-only are refused (use runSql).">
-            <alias id="runSelect" access="READ" defaults="offset=0" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
             <parameter name="sql" type="string" required="true" description="One read-only statement" shortDescription="One read-only statement"/>
             <parameter name="limit" type="integer" description="Rows per result set or page (default 100, max 10000)" shortDescription="Rows per result (default 100)"/>
             <parameter name="offset" type="integer" description="Rows to skip; give it (0 for the first page) to get one page of rows with hasMore and nextOffset" shortDescription="Rows to skip; gives one page of rows"/>
-            <parameter name="rowFormat" type="string" aliases="format" validValues="objects,arrays" description="objects (default) or arrays (columns + row arrays, smaller)" shortDescription="objects (default) or arrays"/>
+            <parameter name="rowFormat" type="string" validValues="objects,arrays" description="objects (default) or arrays (columns + row arrays, smaller)" shortDescription="objects (default) or arrays"/>
             <parameter name="maxCellChars" type="integer" description="Characters per value (default 4000)" shortDescription="Characters per value (default 4000)"/>
         </function>
         <function id="runSql" name="%tool.runSql.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true" toolSet="minimal"
@@ -301,10 +291,9 @@
             <parameter name="sql" type="string" required="true" description="One statement"/>
             <parameter name="server" type="boolean" description="Also check on the server (default true)"/>
         </function>
-        <function id="getEditorHistory" name="%tool.getEditorHistory.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" addedIn="26.1.0"
+        <function id="getEditorHistory" name="%tool.getEditorHistory.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
             description="Statements the user ran in Chromite's query windows (not server statistics), newest first, with time, duration, rows and errors. Use for what the user ran before or to find a statement they mention. For the server's most expensive statements use getTopQueries.">
-            <alias id="getQueryHistory" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Only this connection (in the chat: the chat's connection)"/>
             <parameter name="contains" type="string" description="Text the statement contains"/>
             <parameter name="limit" type="integer" description="Max entries (default 50)"/>
@@ -322,7 +311,7 @@
             <parameter name="orderBy" type="string" description="ORDER BY fragment without the keyword, for example created_at DESC"/>
             <parameter name="limit" type="integer" description="Rows (default 20)"/>
             <parameter name="offset" type="integer" description="Rows to skip"/>
-            <parameter name="rowFormat" type="string" aliases="format" validValues="objects,arrays" description="objects (default) or arrays"/>
+            <parameter name="rowFormat" type="string" validValues="objects,arrays" description="objects (default) or arrays"/>
         </function>
         <function id="countRows" name="%tool.countRows.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
@@ -351,7 +340,7 @@
             <parameter name="connectionB" type="string" description="Connection of sqlB (default: the same)"/>
             <parameter name="databaseB" type="string" description="Database of sqlB"/>
             <parameter name="keyColumns" type="string" description="Comma-separated key columns (default: compare whole rows)"/>
-            <parameter name="limit" type="integer" aliases="maxRows" description="Rows read per query (default 10000)"/>
+            <parameter name="limit" type="integer" description="Rows read per query (default 10000)"/>
         </function>
         <function id="insertRows" name="%tool.insertRows.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.data" class="com.seizia.chromite.model.ai.tools.DataTools"
@@ -381,10 +370,9 @@
 
         <!-- ============================================================ DDL -->
 
-        <function id="previewDdl" name="%tool.previewDdl.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" addedIn="26.1.0"
+        <function id="previewDdl" name="%tool.previewDdl.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.ddl" class="com.seizia.chromite.model.ai.tools.DdlTools"
             description="Builds the DDL of a changeSchema call without running it: the same operation and arguments, returns sql. Use it to show the user the exact DDL before changeSchema. For the DDL of an existing object use getObjectDdl.">
-            <alias id="generateDdl" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="operation" type="string" required="true" validValues="createTable,alterTable,dropTable,createView,dropView,createIndex,dropIndex" description="DDL operation"/>
@@ -394,7 +382,7 @@
             <parameter name="primaryKey" type="string" description="createTable: comma-separated primary key columns"/>
             <parameter name="action" type="string" validValues="addColumn,dropColumn,renameColumn,alterColumnType" description="alterTable: the change"/>
             <parameter name="column" type="string" description="alterTable: column"/>
-            <parameter name="columnType" type="string" aliases="type" description="alterTable addColumn, alterColumnType: column type"/>
+            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type"/>
             <parameter name="nullable" type="boolean" description="alterTable: nullable"/>
             <parameter name="default" type="string" description="alterTable addColumn: default value or expression"/>
             <parameter name="newName" type="string" description="alterTable renameColumn: new name"/>
@@ -406,16 +394,9 @@
         </function>
         <!-- One tool for the DDL changes (26.1.0, docs/chromite/ai-agent.md "별칭"): classified per call by operation
              (DdlTools.classify): dropTable, dropView and dropIndex are DANGEROUS, the rest WRITE -->
-        <function id="changeSchema" name="%tool.changeSchema.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true" addedIn="26.1.0" operationParameter="operation"
+        <function id="changeSchema" name="%tool.changeSchema.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true" operationParameter="operation"
             categoryId="agent.ddl" class="com.seizia.chromite.model.ai.tools.DdlTools"
             description="Creates, alters or drops a table, view or index, chosen by operation: createTable (columns, primaryKey), alterTable (action addColumn, dropColumn, renameColumn or alterColumnType of one column), dropTable, createView (a read-only select, replace), dropView, createIndex (key columns, unique, include), dropIndex. The user sees the DDL and confirms; dropTable, dropView and dropIndex are DANGEROUS, the rest WRITE. To show the DDL without running it use previewDdl; check getObjectDependencies before a drop and getIndexUsage or getUnusedIndexes before dropIndex; on PostgreSQL try an index with whatIfIndex first. For DDL these arguments cannot express (constraints, routines) use runSql or runScript.">
-            <alias id="createTable" access="WRITE" arguments="operation=createTable" removeIn="26.2.0"/>
-            <alias id="alterTable" access="WRITE" arguments="operation=alterTable" removeIn="26.2.0"/>
-            <alias id="dropTable" access="DANGEROUS" arguments="operation=dropTable" removeIn="26.2.0"/>
-            <alias id="createView" access="WRITE" arguments="operation=createView" removeIn="26.2.0"/>
-            <alias id="dropView" access="DANGEROUS" arguments="operation=dropView" removeIn="26.2.0"/>
-            <alias id="createIndex" access="WRITE" arguments="operation=createIndex" removeIn="26.2.0"/>
-            <alias id="dropIndex" access="WRITE" arguments="operation=dropIndex" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="operation" type="string" required="true" validValues="createTable,alterTable,dropTable,createView,dropView,createIndex,dropIndex" description="DDL operation"/>
@@ -425,7 +406,7 @@
             <parameter name="primaryKey" type="string" description="createTable: comma-separated primary key columns"/>
             <parameter name="action" type="string" validValues="addColumn,dropColumn,renameColumn,alterColumnType" description="alterTable: the change"/>
             <parameter name="column" type="string" description="alterTable: column"/>
-            <parameter name="columnType" type="string" aliases="type" description="alterTable addColumn, alterColumnType: column type"/>
+            <parameter name="columnType" type="string" description="alterTable addColumn, alterColumnType: column type"/>
             <parameter name="nullable" type="boolean" description="alterTable: nullable"/>
             <parameter name="default" type="string" description="alterTable addColumn: default value or expression"/>
             <parameter name="newName" type="string" description="alterTable renameColumn: new name"/>
@@ -445,11 +426,11 @@
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sql" type="string" description="SELECT to export (or give table)"/>
             <parameter name="table" type="string" description="Table to export (or give sql)"/>
-            <parameter name="fileFormat" type="string" aliases="format" validValues="csv,json,xlsx" description="File format (default csv)"/>
+            <parameter name="fileFormat" type="string" validValues="csv,json,xlsx" description="File format (default csv)"/>
             <parameter name="file" type="string" required="true" description="Absolute path of the file to write on this computer"/>
             <parameter name="overwrite" type="boolean" description="Replace an existing file (default false)"/>
             <parameter name="delimiter" type="string" description="CSV delimiter (default ,)"/>
-            <parameter name="limit" type="integer" aliases="maxRows" description="Max rows (default 100000, max 1000000)"/>
+            <parameter name="limit" type="integer" description="Max rows (default 100000, max 1000000)"/>
         </function>
         <function id="importCsv" name="%tool.importCsv.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.transfer" class="com.seizia.chromite.model.ai.tools.TransferTools"
@@ -460,7 +441,7 @@
             <parameter name="table" type="string" required="true" description="Target table"/>
             <parameter name="delimiter" type="string" description="Delimiter (default ,)"/>
             <parameter name="encoding" type="string" description="File encoding (default UTF-8)"/>
-            <parameter name="limit" type="integer" aliases="maxRows" description="Max rows (default 100000)"/>
+            <parameter name="limit" type="integer" description="Max rows (default 100000)"/>
         </function>
         <function id="copyTable" name="%tool.copyTable.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.transfer" class="com.seizia.chromite.model.ai.tools.TransferTools"
@@ -472,7 +453,7 @@
             <parameter name="table" type="string" required="true" description="Source table"/>
             <parameter name="targetTable" type="string" description="Target table (default: same name)"/>
             <parameter name="createTarget" type="boolean" description="Create the target table from the source columns (default false)"/>
-            <parameter name="limit" type="integer" aliases="maxRows" description="Max rows (default 100000)"/>
+            <parameter name="limit" type="integer" description="Max rows (default 100000)"/>
         </function>
 
         <!-- ============================================================ Health and administration -->
@@ -526,17 +507,16 @@
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="What the server waits on: cumulative wait types since restart without benign ones (SQL Server, MySQL, Oracle) or current session waits (PostgreSQL). Use for a server-wide bottleneck (CPU, I/O, locks, memory). For the waits of blocked sessions use getBlockingChain.">
             <parameter name="connection" type="string" description="Connection id or name"/>
-            <parameter name="limit" type="integer" aliases="top" description="Number of wait types (default 20)"/>
+            <parameter name="limit" type="integer" description="Number of wait types (default 20)"/>
         </function>
         <function id="getTopQueries" name="%tool.getTopQueries.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core" operationParameter="source"
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
             description="Most expensive statements, ordered by cpu, io, duration or executions. source=cache (default): the server's cumulative statistics since the restart: SQL Server plan cache, PostgreSQL pg_stat_statements, MySQL performance_schema digests, Oracle V$SQL. source=queryStore: the SQL Server Query Store of a database for the last hours, which survives restarts and plan cache eviction, with plan counts; it says clearly when Query Store is off. Use to find what to tune. For statements running now use getLongRunningQueries; for queries that got slower getQueryStoreRegressions.">
-            <alias id="getQueryStoreTopQueries" access="READ" arguments="source=queryStore" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current (source=queryStore: the database whose Query Store is read)"/>
             <parameter name="source" type="string" defaultValue="cache" validValues="cache,queryStore" description="cache (default: cumulative statistics, every database) or queryStore (SQL Server Query Store)"/>
-            <parameter name="sortBy" type="string" aliases="orderBy" defaultValue="cpu" validValues="cpu,io,duration,executions" description="Sort key (default cpu)"/>
-            <parameter name="limit" type="integer" aliases="top" description="Number of statements (default 20)"/>
+            <parameter name="sortBy" type="string" defaultValue="cpu" validValues="cpu,io,duration,executions" description="Sort key (default cpu)"/>
+            <parameter name="limit" type="integer" description="Number of statements (default 20)"/>
             <parameter name="hours" type="integer" defaultValue="24" description="source=queryStore: hours back (default 24)"/>
         </function>
         <function id="getDatabaseSizes" name="%tool.getDatabaseSizes.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
@@ -585,13 +565,12 @@
         <function id="backupDatabase" name="%tool.backupDatabase.name" type="ACTION" access="WRITE" purpose="ALL" enabledByDefault="true"
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.AdminTools"
             description="Backs up a database. SQL Server: BACKUP DATABASE or LOG to a file path ON THE DATABASE SERVER (the server writes it; COPY_ONLY and CHECKSUM by default, so the backup chain is not changed). PostgreSQL (pg_dump) and MySQL/MariaDB (mysqldump): the whole database, some schemas (PostgreSQL) or tables (MySQL) to a NEW file ON THIS COMPUTER, where Chromite runs, with the client tools of the connection's Local Client setting; never overwrites a file. The result says where the file is (fileLocation: databaseServer or thisComputer). WRITE: the user sees the T-SQL or command line and confirms. Long runs report progress. For past backups use getBackupHistory; to export query rows exportData.">
-            <alias id="dumpDatabase" access="WRITE" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" required="true" description="Database to back up"/>
             <parameter name="file" type="string" required="true" description="SQL Server: backup file path on the database server, not this computer. PostgreSQL, MySQL: absolute path of the new backup file (a folder for dumpFormat=directory) on this computer; it must not exist, its folder must"/>
-            <parameter name="backupType" type="string" aliases="type" validValues="FULL,DIFFERENTIAL,LOG" description="SQL Server: backup type (default FULL)"/>
+            <parameter name="backupType" type="string" validValues="FULL,DIFFERENTIAL,LOG" description="SQL Server: backup type (default FULL)"/>
             <parameter name="copyOnly" type="boolean" description="SQL Server: COPY_ONLY (default true)"/>
-            <parameter name="dumpFormat" type="string" aliases="format" validValues="custom,plain,directory,tar" description="PostgreSQL output format (default custom; plain is a SQL script). MySQL always writes a SQL script"/>
+            <parameter name="dumpFormat" type="string" validValues="custom,plain,directory,tar" description="PostgreSQL output format (default custom; plain is a SQL script). MySQL always writes a SQL script"/>
             <parameter name="schemas" type="string" description="PostgreSQL: comma-separated schemas to back up (default: the whole database)"/>
             <parameter name="tables" type="string" description="MySQL: comma-separated tables to back up (default: the whole database)"/>
             <parameter name="noOwner" type="boolean" description="PostgreSQL: --no-owner (default false)"/>
@@ -608,12 +587,11 @@
         <function id="restoreDatabase" name="%tool.restoreDatabase.name" type="ACTION" access="DANGEROUS" purpose="ALL" enabledByDefault="true"
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.AdminTools"
             description="Restores a database from a backup. SQL Server: from a backup file ON THE DATABASE SERVER (the latest full backup set and the sets after it), moving files to the server's default folders; a new database or, with replace, an existing one. PostgreSQL (pg_restore, or psql for a plain SQL script; the format is detected from the file) and MySQL/MariaDB (mysql): from a backup file ON THIS COMPUTER, where Chromite runs, into an EXISTING database, with the client tools of the connection's Local Client setting. The result says where the file was (fileLocation). DANGEROUS: the user sees the T-SQL or command line and confirms.">
-            <alias id="restoreDump" access="DANGEROUS" removeIn="26.2.0"/>
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" required="true" description="Target database (PostgreSQL, MySQL: an existing one)"/>
             <parameter name="file" type="string" required="true" description="SQL Server: backup file path on the database server, not this computer. PostgreSQL, MySQL: absolute path of the backup file (or directory-format folder) on this computer"/>
             <parameter name="replace" type="boolean" description="SQL Server: overwrite an existing database (default false)"/>
-            <parameter name="dumpFormat" type="string" aliases="format" validValues="custom,plain,directory,tar" description="PostgreSQL: the backup's format (default: detected from the file)"/>
+            <parameter name="dumpFormat" type="string" validValues="custom,plain,directory,tar" description="PostgreSQL: the backup's format (default: detected from the file)"/>
             <parameter name="clean" type="boolean" description="PostgreSQL pg_restore: drop objects before recreating them (default false)"/>
             <parameter name="noOwner" type="boolean" description="PostgreSQL pg_restore: do not restore ownership (default false)"/>
             <parameter name="stopOnError" type="boolean" description="PostgreSQL: stop at the first error (psql ON_ERROR_STOP, pg_restore --exit-on-error; default false)"/>
@@ -626,7 +604,7 @@
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.AgentJobTools"
             description="SQL Server Agent: the agent service state and the jobs with enabled flag, current status and step, last run outcome and time, next run, category, owner. Use for which jobs exist or are running. For one job's steps and schedules use getAgentJob; for run history and failures of all jobs getAgentJobHistory.">
             <parameter name="connection" type="string" description="Connection id or name"/>
-            <parameter name="contains" type="string" aliases="filter" description="Optional text the job name or category contains"/>
+            <parameter name="contains" type="string" description="Optional text the job name or category contains"/>
         </function>
         <function id="getAgentJob" name="%tool.getAgentJob.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.health" class="com.seizia.chromite.model.ai.tools.AgentJobTools"
@@ -711,7 +689,7 @@
             description="Run-time statistics of one procedure, function or trigger and of each statement inside it with its start line (SQL Server, Oracle V$SQL PROGRAM_LINE#); function statistics and nested statements (PostgreSQL); program statistics (MySQL). Use to find the slow statement inside a routine, then getRoutineSource for its code and getCachedPlans (SQL Server) for its plans.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
-            <parameter name="object" type="string" aliases="name" required="true" description="Procedure, function or trigger: name or schema.name"/>
+            <parameter name="object" type="string" required="true" description="Procedure, function or trigger: name or schema.name"/>
             <parameter name="limit" type="integer" description="Max statements (default 100)"/>
         </function>
         <function id="getCachedPlans" name="%tool.getCachedPlans.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
@@ -719,9 +697,9 @@
             description="SQL Server only: plans in the plan cache for each statement of a routine (by start line) or of statements containing a text, parsed like explainQuery (operators, warnings, compiled parameter values). Use to see the plan the server actually uses, for example for parameter sniffing. For a fresh estimate use explainQuery.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
-            <parameter name="object" type="string" aliases="name" description="Routine: name or schema.name (or give contains)"/>
+            <parameter name="object" type="string" description="Routine: name or schema.name (or give contains)"/>
             <parameter name="contains" type="string" description="Text the statement contains"/>
-            <parameter name="limit" type="integer" aliases="top" description="Max statements (default 10)"/>
+            <parameter name="limit" type="integer" description="Max statements (default 10)"/>
         </function>
         <function id="getQueryStoreRegressions" name="%tool.getQueryStoreRegressions.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"
@@ -731,7 +709,7 @@
             <parameter name="recentMinutes" type="integer" defaultValue="1440" description="Recent window in minutes (default 1440 = 24 hours)"/>
             <parameter name="historyMinutes" type="integer" defaultValue="10080" description="Earlier window in minutes before the recent one (default 10080 = 7 days)"/>
             <parameter name="minExecutions" type="integer" defaultValue="2" description="Executions needed in each window (default 2)"/>
-            <parameter name="limit" type="integer" aliases="top" description="Number of queries (default 20)"/>
+            <parameter name="limit" type="integer" description="Number of queries (default 20)"/>
         </function>
         <function id="getQueryStoreForcedPlans" name="%tool.getQueryStoreForcedPlans.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.performance" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"

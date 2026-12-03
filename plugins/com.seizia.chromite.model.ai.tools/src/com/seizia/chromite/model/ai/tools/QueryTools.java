@@ -87,6 +87,7 @@ import java.util.Map;
  *   SQL Server는 {@code SET NOEXEC OFF}를 배치를 해석할 때 적용해 뒤 문장이 실행된다 (docs/chromite/ai-agent.md "읽기 판정의 토큰 검사")
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): getQueryHistory → getEditorHistory, runSelect를 runReadOnlySql로 합침, formatSql을 지움(모델이 직접 정리한다),
  *   MCP 힌트용 가장 높은 분류(runSql·runScript는 DANGEROUS까지)
+ * - 2026-12-04 runReadOnlySql 주석에서 runSelect 호출이 여기로 온다는 말을 지움(26.2.0에서 별칭이 없어짐)
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -115,7 +116,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
 
     /**
      * One read-only statement: every result set and message, or with {@code offset} one page of rows (what runSelect returned
-     * before 26.1.0; its calls come here with offset 0).
+     * before 26.1.0).
      */
     @NotNull
     private static JsonElement runReadOnlySql(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {

@@ -106,8 +106,9 @@ Chromite Agent는 도구 87개(+ 채팅 전용 `findTools`, 2026-11-15 도구 �
 - 최소 묶음에서 맞는 질문 가운데 44(`importCsv`), 45(`previewDdl`·`changeSchema`), 47(`exportData`)은 허용 칸의 `describeTable`로 시작할 수 있을
   뿐 실제 작업 도구는 `findTools`로 찾아야 한다. 42·43은 `runSql`(조건 기반 변경)로 끝낼 수 있다.
 - 60은 도구 없이 답하는 것이 맞다(`formatSql`은 26.1.0에서 빠짐). 도구를 부르면 틀림 칸이다.
-- 2026-11-15 도구 정리로 6(`runSelect` → `runReadOnlySql`, 최소 묶음)과 60이 최소 칸으로 옮겼다. 옛 ID를 부르는 모델은 별칭으로 같은 도구에 닿으므로,
-  옛 ID로 부른 첫 도구는 그 도구가 된 지금 ID로 판정한다([ai-agent.md](ai-agent.md) "별칭").
+- 2026-11-15 도구 정리로 6(`runSelect` → `runReadOnlySql`, 최소 묶음)과 60이 최소 칸으로 옮겼다. 26.1.x에서는 옛 ID가 별칭으로 같은 도구에 닿아
+  옛 ID로 부른 첫 도구를 그 도구가 된 지금 ID로 판정했다. 26.2.0부터 옛 ID는 없는 도구라 "Unknown tool"로 실패하고 허용·틀림 칸에 없으니 중립이다.
+  옛 인수 이름(`top`, `pattern` 등)은 그 도구의 인수가 아니므로 틀린 인수로 센다([ai-agent.md](ai-agent.md) "별칭").
 - 플레이북으로 시작한 대화는 플레이북 글이 이름으로 부르는 도구가 그 대화에 더해진다(ai-agent.md "도구 묶음"). 이 표는 자유 질문 기준이다.
 - 이 묶음 구성으로 재면 "전체" 칸의 18개는 `findTools` 한 번(왕복 하나)이 더 든다. 그 질문들의 정확도가 떨어지면 해당 도구를 핵심으로
   올릴 근거다(`plugin.xml`의 `toolSet`).
@@ -125,7 +126,7 @@ ai-agent.md "도구 선택 점검"에 적는다.
 
 `plugins/com.seizia.chromite.model.ai.tools/plugin.xml`에서 뽑았다(도구 정리 뒤 87개 + `findTools`). 분류 R = READ, W = WRITE, D = DANGEROUS(괄호는 `writes`).
 `changeSchema`는 정적 분류 W이고 호출마다 작업으로 정한다(dropTable·dropView·dropIndex는 D). 인수 칸은 거의 모든 도구가 받는 `connection`, `database`를
-뺐다(백업·복원은 둠). 옛 ID 칸은 26.2.0까지 받는 별칭이다. 설명 전문과 DB별 지원은 plugin.xml이 원본이다.
+뺐다(백업·복원은 둠). 옛 ID 칸은 26.1.x까지 받던 별칭이다(26.2.0에서 지움). 설명 전문과 DB별 지원은 plugin.xml이 원본이다.
 
 | ID | 분야 | 분류 | 하는 일(설명 첫 문장) | 인수 (\* 필수) | 옛 ID |
 |---|---|---|---|---|---|
@@ -225,3 +226,4 @@ ai-agent.md "도구 선택 점검"에 적는다.
   질문별 필요한 묶음 표, 결과 기록에 묶음 칸. 부록에 `findTools`.
 - 2026-11-15 도구 정리(앱 변경 #64 나머지, `chromite/agent-tool-cleanup`): 질문의 허용·틀림 칸을 새 ID로(합친 도구, 이름 바꾼 도구, 빠진 `formatSql`·`connect`),
   묶음별 필요 표(최소 23·핵심 20·전체 17), 부록을 plugin.xml에서 다시 뽑음(옛 ID 칸). 질문 자체는 그대로.
+- 2026-12-04 26.2.0에서 별칭을 지움(`chromite/agent-alias-removal`): 옛 ID 호출은 중립, 옛 인수 이름은 틀린 인수로 셈. 부록의 옛 ID 칸은 기록으로 둠.

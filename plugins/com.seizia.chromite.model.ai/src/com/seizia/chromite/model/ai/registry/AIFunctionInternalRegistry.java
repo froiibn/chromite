@@ -34,6 +34,7 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-15 합치거나 이름을 바꾼 에이전트 도구의 옛 ID({@code <alias>})로도 함수를 찾음. 옛 ID가 다른 함수의 ID·별칭과 겹치면 legacyId와
  *   같이 둘 다 등록하지 않음 (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-04 옛 ID({@code <alias>})로 찾기를 지움(26.2.0). ID와 legacyId가 겹치는 함수를 등록하지 않는 규칙은 그대로
  */
 public class AIFunctionInternalRegistry {
     private static final Log log = Log.getLog(AIFunctionInternalRegistry.class);
@@ -93,7 +94,7 @@ public class AIFunctionInternalRegistry {
         }
     }
 
-    // The id, the legacy id and the former ids of renamed or merged agent tools (<alias>): one function each
+    // The id and the legacy id: one function each
     @NotNull
     private static Set<String> identities(@NotNull AIFunctionInternalDescriptor descriptor) {
         Set<String> identities = new LinkedHashSet<>();
@@ -101,9 +102,6 @@ public class AIFunctionInternalRegistry {
         String legacyId = descriptor.getLegacyId();
         if (legacyId != null) {
             identities.add(legacyId);
-        }
-        for (AIFunctionAlias alias : descriptor.getAliases()) {
-            identities.add(alias.id());
         }
         return identities;
     }
