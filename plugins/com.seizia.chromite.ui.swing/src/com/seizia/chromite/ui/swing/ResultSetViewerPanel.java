@@ -27,6 +27,8 @@ import com.seizia.chromite.ui.swing.internal.GridVirtualMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -115,7 +117,9 @@ import java.util.function.Consumer;
  *     (줄을 새로 두지 않고, 도구 설명은 {@link SQLUtils#appendConditionString}으로 만든 SQL 조건, ✕는 모든 필터 지우기).</li>
  *     <li><b>다음 페이지</b>(SWT {@code readNextSegment}, {@code readAllData}): 표를 끝까지 내리면(SWT 설정 {@code resultset.autofetch.next.segment},
  *     기본 켬) 또는 상태 줄의 "Fetch next"를 누르면 같은 쿼리를 지금 행 수부터 한 번에 읽는 행 수만큼 더 읽어 붙인다. "Fetch all"은 확인한 뒤 나머지를 모두 읽는다.</li>
- *     <li>다시 읽기는 모두 백그라운드 Job({@link DataSourceJob})에서 {@link DBSDataContainer#readData}로 한다. 저장하지 않은 변경이 있으면
+ *     <li>다시 읽기는 모두 백그라운드 Job({@link DataSourceJob})에서 {@link DBSDataContainer#readData}로 한다. 쿼리 창은 그 Job(행 수 세기 포함)을
+ *     쿼리 실행처럼 실행 중으로 보이고 Stop으로 취소한다({@link ResultSetGrid.Host#readStarted}): 결과 뷰어의 "읽는 중" 글자만으로는 읽는 줄 몰랐다.
+ *     취소한 읽기는 행의 일부만 읽었을 수 있어 보이지 않고 표는 읽기 전 행을 그대로 둔다. 저장하지 않은 변경이 있으면
  *     SWT {@code checkForChanges}처럼 먼저 저장하거나 취소해야 한다(자동 다음 페이지는 묻지 않고 건너뛴다).</li>
  *     <li><b>값 패널</b>({@link ResultSetValuePanel}, F7)과 <b>레코드 보기</b>({@link ResultSetRecordView})는 지금 선택한 칸·행을 보여 준다.
  *     값 패널을 연 상태는 다음 결과에도 이어진다(이 실행 동안).</li>
@@ -190,6 +194,10 @@ import java.util.function.Consumer;
  * - 2026-11-22 표에 칸의 LOB가 값 전체를 보이지 않는지 알림({@link ResultSetGrid.Host#getPartialContent}): 표가 그 칸을 링크로 그리고
  *   누르면 값 패널을 연다 (앱 변경 #160, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-11-22 Copy As가 고른 칸의 이미 읽은 LOB 전문을 씀({@link ResultSetGrid#getCopyData}, 앱 변경 #160 후속)
+ * - 2026-12-04 다시 읽기(다음 행, 모두 가져오기, 필터·서버 정렬, 외래 키 따라가기)와 행 수 세기의 Job을 쿼리 창에 알림
+ *   ({@link ResultSetGrid.Host#readStarted}, {@code readFinished}): 창이 첫 실행처럼 실행 중으로 보이고 Stop이 취소한다. 취소한 읽기는
+ *   보이지 않고 읽은 칸 값을 놓아 준다(실패한 읽기도). 읽기 Job 본문({@code ReadTask})이 읽은 행을 넘기고 보일 일을 돌려줌
+ *   (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -2121,15 +2129,10 @@ final class ResultSetViewerPanel extends JPanel {
         DBDDataFilter readFilter = ResultSetVirtualColumns.withoutVirtualColumns(filter);
         DBDDataFilter viewFilter = new DBDDataFilter(readFilter);
         long segmentSize = source.segmentSize();
-        startRead("Read results", context, (monitor, done) -> {
-            ResultSetGrid.Fetched[] result = new ResultSetGrid.Fetched[1];
-            ResultSetGridReceiver receiver = new ResultSetGridReceiver(source.dataContainer(), fetchedResult -> result[0] = fetchedResult);
+        startRead("Read results", context, (monitor, received) -> {
+            ResultSetGridReceiver receiver = new ResultSetGridReceiver(source.dataContainer(), received);
             readData(monitor, context, source.dataContainer(), receiver, readFilter, 0, segmentSize > 0 ? segmentSize : -1, this);
-            done.accept(() -> {
-                if (result[0] != null) {
-                    applyRequery(result[0], viewFilter);
-                }
-            });
+            return requeried -> applyRequery(requeried, viewFilter);
         });
     }
 
@@ -2239,16 +2242,10 @@ final class ResultSetViewerPanel extends JPanel {
         DBDDataFilter readFilter = ResultSetVirtualColumns.withoutVirtualColumns(dataFilter);
         DBDAttributeBinding[] bindings = fetched.data().bindings();
         int offset = fetched.editModel() != null ? fetched.editModel().getRowCount() : fetched.data().rows().size();
-        startRead("Read next rows", context, (monitor, done) -> {
-            ResultSetGrid.Fetched[] result = new ResultSetGrid.Fetched[1];
-            ResultSetGridReceiver receiver = ResultSetGridReceiver.forNextSegment(source.dataContainer(), bindings,
-                fetchedResult -> result[0] = fetchedResult);
+        startRead("Read next rows", context, (monitor, received) -> {
+            ResultSetGridReceiver receiver = ResultSetGridReceiver.forNextSegment(source.dataContainer(), bindings, received);
             readData(monitor, context, source.dataContainer(), receiver, readFilter, offset, maxRows, this);
-            done.accept(() -> {
-                if (result[0] != null) {
-                    applySegment(result[0]);
-                }
-            });
+            return this::applySegment;
         });
     }
 
@@ -2367,10 +2364,12 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * A read job body: reads in the job thread, then hands the EDT work to {@code done}.
+     * A read job body (job thread): reads the rows, giving what was read to {@code received}, and returns the EDT work
+     * that shows them.
      */
     private interface ReadTask {
-        void run(@NotNull DBRProgressMonitor monitor, @NotNull Consumer<Runnable> done) throws Exception;
+        @NotNull
+        Consumer<ResultSetGrid.Fetched> run(@NotNull DBRProgressMonitor monitor, @NotNull Consumer<ResultSetGrid.Fetched> received) throws Exception;
     }
 
     private void startRead(@NotNull String name, @NotNull DBCExecutionContext context, @NotNull ReadTask task) {
@@ -2378,30 +2377,78 @@ final class ResultSetViewerPanel extends JPanel {
         statusMessage = null;
         updateStatus();
         repaintHeader();
-        new DataSourceJob(name, context) {
+        ReadOutcome outcome = new ReadOutcome();
+        DataSourceJob job = new DataSourceJob(name, context) {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                Runnable[] edtWork = new Runnable[1];
-                Throwable error = null;
                 try {
-                    task.run(monitor, work -> edtWork[0] = work);
+                    outcome.show = task.run(monitor, fetchedResult -> outcome.read = fetchedResult);
                 } catch (Throwable e) {
-                    error = e;
+                    outcome.error = e;
                 }
-                Throwable readError = error;
-                SwingUtilities.invokeLater(() -> finishRead(edtWork[0], readError));
                 return Status.OK_STATUS;
             }
-        }.schedule();
+        };
+        scheduleRead(job, EditorMessages.editor_common_reading, canceled -> finishRead(job, outcome, canceled));
     }
 
-    private void finishRead(@Nullable Runnable work, @Nullable Throwable error) {
+    /**
+     * What a read job read: written in the job thread, read in the EDT once the job is over.
+     */
+    private static final class ReadOutcome {
+        @Nullable
+        volatile ResultSetGrid.Fetched read;
+        // The EDT work that shows the rows; null if the read failed
+        @Nullable
+        volatile Consumer<ResultSetGrid.Fetched> show;
+        @Nullable
+        volatile Throwable error;
+    }
+
+    /**
+     * Schedules a read job that the query window shows as running until it is over ({@link ResultSetGrid.Host#readStarted};
+     * {@code ended} tells it the end). {@code ended} runs in the EDT with whether Stop canceled the job: while it ran (the
+     * fetch stops without an error after the rows it has, or the driver fails the canceled statement) or before it ran
+     * (then its run never comes, so the end is taken from the job's done event).
+     */
+    private void scheduleRead(@NotNull DataSourceJob job, @NotNull String text, @NotNull Consumer<Boolean> ended) {
+        job.addJobChangeListener(new JobChangeAdapter() {
+            @Override
+            public void done(@NotNull IJobChangeEvent event) {
+                boolean canceled = job.isCanceled() || event.getResult() != null && event.getResult().getSeverity() == IStatus.CANCEL;
+                SwingUtilities.invokeLater(() -> ended.accept(canceled));
+            }
+        });
+        host.readStarted(job, text);
+        job.schedule();
+    }
+
+    /**
+     * @param canceled the read was canceled: its rows may be only a part, so the grid keeps the rows it has
+     */
+    private void finishRead(@NotNull DataSourceJob job, @NotNull ReadOutcome outcome, boolean canceled) {
+        ResultSetGrid.Fetched read = outcome.read;
+        Consumer<ResultSetGrid.Fetched> show = outcome.show;
+        Throwable error = outcome.error;
         reading = false;
+        host.readFinished(job, error != null && !canceled, canceled);
+        boolean shown = !canceled && error == null && show != null && read != null && isDisplayable();
+        if (!shown && read != null) {
+            releaseContents(read.source().cellValues());
+        }
         if (!isDisplayable()) {
             return;
         }
         repaintHeader();
+        if (canceled) {
+            if (error != null) {
+                log.debug("Result read canceled", error);
+            }
+            statusMessage = EditorMessages.editor_sql_query_canceled;
+            updateStatus();
+            return;
+        }
         if (error != null) {
             String message = ErrorText.describe(error);
             statusMessage = NLS.bind(EditorMessages.editor_viewer_read_failed, CommonUtils.truncateString(message.replace('\n', ' '), 200));
@@ -2411,8 +2458,8 @@ final class ResultSetViewerPanel extends JPanel {
             updateStatus();
             return;
         }
-        if (work != null) {
-            work.run();
+        if (shown) {
+            show.accept(read);
         }
         updateStatus();
     }
@@ -2776,17 +2823,12 @@ final class ResultSetViewerPanel extends JPanel {
         }
         String title = NLS.bind(referencing ? GridNavMessages.gridnav_title_referencing : GridNavMessages.gridnav_title_referenced, label);
         long segmentSize = fetched.source().segmentSize();
-        startRead("Navigate foreign key", context, (monitor, done) -> {
+        startRead("Navigate foreign key", context, (monitor, received) -> {
             DBDReferenceNavigation navigation = ResultSetReferences.resolve(monitor, association, referencing, selected.model(), selected.rows());
             DBSDataContainer target = (DBSDataContainer) navigation.getTargetEntity();
-            ResultSetGrid.Fetched[] result = new ResultSetGrid.Fetched[1];
-            ResultSetGridReceiver receiver = new ResultSetGridReceiver(target, fetchedResult -> result[0] = fetchedResult);
+            ResultSetGridReceiver receiver = new ResultSetGridReceiver(target, received);
             readData(monitor, context, target, receiver, navigation.getTargetFilter(), 0, segmentSize > 0 ? segmentSize : -1, this);
-            done.accept(() -> {
-                if (result[0] != null) {
-                    showNavigated(result[0], navigation.getTargetFilter(), title);
-                }
-            });
+            return navigated -> showNavigated(navigated, navigation.getTargetFilter(), title);
         });
     }
 
@@ -3020,37 +3062,41 @@ final class ResultSetViewerPanel extends JPanel {
         DBDDataFilter countedFilter = serverFilter;
         DBDDataFilter filter = new DBDDataFilter(serverFilter);
         DBSDataContainer container = source.dataContainer();
-        new DataSourceJob("Count rows", context) {
+        // Written in the job thread, read in the EDT once the job is over
+        long[] count = {-1};
+        Throwable[] error = new Throwable[1];
+        DataSourceJob job = new DataSourceJob("Count rows", context) {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                long count = -1;
-                Throwable error = null;
                 try {
-                    count = DBUtils.readRowCount(monitor, context, container, filter.hasConditions() ? filter : null, ResultSetViewerPanel.this);
+                    count[0] = DBUtils.readRowCount(monitor, context, container, filter.hasConditions() ? filter : null, ResultSetViewerPanel.this);
                 } catch (Throwable e) {
-                    error = e;
+                    error[0] = e;
                 }
-                long counted = count;
-                Throwable countError = error;
-                SwingUtilities.invokeLater(() -> {
-                    counting = false;
-                    if (countError != null || counted < 0) {
-                        // A container may not know its count (-1)
-                        statusMessage = GridNavMessages.gridnav_count_failed;
-                        if (countError != null) {
-                            host.appendError(NLS.bind(GridNavMessages.gridnav_count_failed_detail, ErrorText.describe(countError)));
-                            log.debug("Row count failed", countError);
-                        }
-                    } else if (serverFilter == countedFilter) {
-                        // The same rows as when the count started (no new filter or navigation since)
-                        totalRowCount = counted;
-                    }
-                    updateStatus();
-                });
                 return Status.OK_STATUS;
             }
-        }.schedule();
+        };
+        scheduleRead(job, GridNavMessages.gridnav_counting, canceled -> {
+            long counted = count[0];
+            Throwable countError = error[0];
+            counting = false;
+            host.readFinished(job, !canceled && (countError != null || counted < 0), canceled);
+            if (canceled) {
+                statusMessage = EditorMessages.editor_sql_query_canceled;
+            } else if (countError != null || counted < 0) {
+                // A container may not know its count (-1)
+                statusMessage = GridNavMessages.gridnav_count_failed;
+                if (countError != null) {
+                    host.appendError(NLS.bind(GridNavMessages.gridnav_count_failed_detail, ErrorText.describe(countError)));
+                    log.debug("Row count failed", countError);
+                }
+            } else if (serverFilter == countedFilter) {
+                // The same rows as when the count started (no new filter or navigation since)
+                totalRowCount = counted;
+            }
+            updateStatus();
+        });
     }
 
     /**

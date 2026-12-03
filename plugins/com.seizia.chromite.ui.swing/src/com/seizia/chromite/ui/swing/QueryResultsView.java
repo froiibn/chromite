@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.struct.DBSObject;
 
 import javax.swing.*;
@@ -104,6 +105,8 @@ import java.util.function.IntConsumer;
  * - 2026-11-16 Messages 메뉴의 "오류 위치로 가기"는 위치를 아는 오류 글자에서만 보임(전에는 꺼짐, 앱 변경 #137, docs/chromite/context-menus.md)
  * - 2026-11-28 {@link Listener#openScript}가 새 창이 돌 곳(결과 세션의 기본 스키마·DB)을 넘김 (docs/chromite/swing-sql-editor-session-ui.md
  *   "개체에서 연 창의 DB")
+ * - 2026-12-04 결과 뷰어가 결과를 다시 읽는 Job을 쿼리 창에 넘김({@link Listener#resultReadStarted}, {@link Listener#resultReadFinished}):
+ *   창이 그 읽기를 실행처럼 보인다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  */
 final class QueryResultsView {
 
@@ -126,6 +129,16 @@ final class QueryResultsView {
          * again (filter, sort, more rows).
          */
         void resultsRowsChanged();
+
+        /**
+         * A result viewer started reading its result again ({@link ResultSetGrid.Host#readStarted}).
+         */
+        void resultReadStarted(@NotNull AbstractJob job, @NotNull String text);
+
+        /**
+         * The read given to {@link #resultReadStarted} ended ({@link ResultSetGrid.Host#readFinished}).
+         */
+        void resultReadFinished(@NotNull AbstractJob job, boolean failed, boolean canceled);
 
         /**
          * Go to Error: a double click on an error that knows its position in the query window's text.
@@ -215,6 +228,16 @@ final class QueryResultsView {
         public void rowsChanged() {
             refreshTextIfShown();
             listener.resultsRowsChanged();
+        }
+
+        @Override
+        public void readStarted(@NotNull AbstractJob job, @NotNull String text) {
+            listener.resultReadStarted(job, text);
+        }
+
+        @Override
+        public void readFinished(@NotNull AbstractJob job, boolean failed, boolean canceled) {
+            listener.resultReadFinished(job, failed, canceled);
         }
 
         @Override

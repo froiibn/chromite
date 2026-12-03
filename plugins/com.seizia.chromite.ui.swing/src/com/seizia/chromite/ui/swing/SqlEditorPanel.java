@@ -122,6 +122,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -145,6 +146,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *     ({@link SQLScriptBatches}: SQL Server 등은 {@code GO} 배치 단위)를 하고, 실행 엔진 {@link SQLQueryExecuteJob}을 예약한다.
  *     엔진을 직접 실행하지 않고 예약하는 것은 {@code DataSourceJob}이 실행 중 연결을 잡아 두는 동작({@code acquire/release})을 그대로 쓰기 위해서다.
  *     EDT는 기다리지 않는다. Cancel은 지금 돌고 있는 Job을 취소한다(엔진 Job은 실행 중인 문장을 취소한다).</li>
+ *     <li>실행이 끝난 뒤 결과 뷰어가 결과를 다시 읽는 Job(모두 가져오기, 다음 행, 필터·정렬로 다시 읽기, 행 수 세기)도 창의 세션을 쓴다.
+ *     그래서 창은 그 Job을 실행처럼 보인다({@link #resultReads}, {@link #isSessionBusy}): 상태 칸의 스피너와 "읽는 중 · 00:00:05", 탭 스피너,
+ *     Stop(그 Job을 취소), 실행·실행 계획·DB 선택·연결 바꾸기·커밋 방식은 끝날 때까지 꺼짐. 끝나면 실행이 끝날 때처럼 상태와 경과 시간을 보인다.
+ *     사용자 요청(앱 변경 #243): 무엇을 읽든 첫 조회처럼 조회 중인 것을 알아야 한다.</li>
  *     <li>엔진의 콜백({@link SQLQueryExecuteHandler}, {@link SQLQueryListener})은 Job 스레드에서 불리므로, 화면 변경은 모두
  *     {@link SwingUtilities#invokeLater}로 EDT에 넘긴다. 각 실행은 {@link Execution} 객체로 구분해, 끝난 실행의 늦은 결과가 다음 실행 화면에 섞이지 않게 한다.</li>
  *     <li>오류는 대화상자 대신 Messages 탭에 쓰고(오류 위치 = 편집기의 줄·열), 엔진의 "계속할까요" 질문
@@ -421,6 +426,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-02 읽기 전용 연결은 데이터나 개체를 바꾸는 문장이 있는 실행을 보내기 전에 거절({@code SqlExecutionSafety.checkReadOnly}, {@code @include} 파일 포함).
  *   전에는 드라이버의 {@code setReadOnly}에만 맡겨 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다
  *   (앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-04 결과를 다시 읽는 동안(모두 가져오기, 다음 행, 필터·정렬, 행 수 세기) 실행처럼 보임: 상태 칸 스피너와 경과 시간, 탭 스피너,
+ *   Stop이 그 읽기를 취소, 세션을 쓰는 명령은 꺼짐({@link #startResultRead}, {@link #finishResultRead}, {@link #isSessionBusy}). 전에는 결과 뷰어의
+ *   "읽는 중" 글자만 바뀌고 상태 표시줄은 앞 실행의 "쿼리를 실행했습니다."와 시간에 머물렀으며 Stop이 꺼져 있었다
+ *   (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -550,6 +559,16 @@ final class SqlEditorPanel extends JPanel {
         }
 
         @Override
+        public void resultReadStarted(@NotNull AbstractJob job, @NotNull String text) {
+            startResultRead(job, text);
+        }
+
+        @Override
+        public void resultReadFinished(@NotNull AbstractJob job, boolean failed, boolean canceled) {
+            finishResultRead(job, failed, canceled);
+        }
+
+        @Override
         public void goToSource(int offset) {
             // Go to Error (SWT GoToErrorAction): the position the error names, its line marked
             int length = textArea.getDocument().getLength();
@@ -572,6 +591,12 @@ final class SqlEditorPanel extends JPanel {
     // EDT only: rows the last run read (all its results), shown while no result tab is selected; null while not known yet
     @Nullable
     private Long runRows;
+    /**
+     * Reads of result rows after the run that go on now (Fetch next, Fetch all, a re-read with a filter or sort, Count
+     * Rows), oldest first (EDT only). They use the window's session as a run does, so the window shows them as running
+     * and Stop cancels them ({@link #startResultRead}).
+     */
+    private final Map<AbstractJob, ResultRead> resultReads = new LinkedHashMap<>();
     // EDT only: Query > Include Actual Execution Plan for this window
     private boolean includeActualPlan;
     // EDT only
@@ -713,7 +738,7 @@ final class SqlEditorPanel extends JPanel {
         add(scrollPane, BorderLayout.CENTER);
 
         elapsedTimer = new Timer(250, e -> {
-            if (execution != null) {
+            if (isSessionBusy()) {
                 showRunState();
             }
         });
@@ -1000,11 +1025,17 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * The state cell while a run goes on (EDT): the spinner and "Executing 2/3 · 00:00:12", or the preparation or cancel
-     * text with the elapsed time.
+     * text with the elapsed time. Without a run, the oldest read of result rows the same way ("Reading… · 00:00:05").
      */
     private void showRunState() {
         Execution run = execution;
         if (run == null) {
+            if (!resultReads.isEmpty()) {
+                ResultRead read = resultReads.values().iterator().next();
+                statusLine.setState(QueryStatusLine.State.EXECUTING, NLS.bind(EditorMessages.editor_sql_state_elapsed,
+                    read.cancelRequested ? EditorMessages.editor_sql_canceling : read.text,
+                    formatElapsed(System.currentTimeMillis() - read.startTime, false)));
+            }
             return;
         }
         String elapsed = formatElapsed(System.currentTimeMillis() - run.startTime, false);
@@ -1267,6 +1298,65 @@ final class SqlEditorPanel extends JPanel {
 
     boolean isExecuting() {
         return execution != null;
+    }
+
+    /**
+     * Whether a run or a read of result rows uses the window's session now (EDT): the window shows it as running, and
+     * the commands that would use the session (Execute, plans, the pickers, Change Connection, the commit mode) wait.
+     */
+    private boolean isSessionBusy() {
+        return execution != null || !resultReads.isEmpty();
+    }
+
+    /**
+     * A result viewer started reading rows of its result after the run (EDT): the window shows the read as it shows a
+     * run (the spinner with "Reading… · 00:00:05" in the state cell, the elapsed segment hidden, the tab spinner, Stop on,
+     * Execute off) until {@link #finishResultRead}. During a run the run's state stays in front; the read shows when the
+     * run ends.
+     *
+     * @param text what the state says
+     */
+    private void startResultRead(@NotNull AbstractJob job, @NotNull String text) {
+        resultReads.put(job, new ResultRead(text));
+        if (execution != null) {
+            return;
+        }
+        showRunState();
+        statusLine.setElapsed(null);
+        elapsedTimer.start();
+        tabSpinner.start();
+        host.titleChanged(this);
+        updateActions();
+    }
+
+    /**
+     * A read of {@link #startResultRead} ended (EDT). When it was the last, the state says how it ended as the end of a
+     * run does, with the read's time in the elapsed segment; a canceled read says so in Messages too.
+     */
+    private void finishResultRead(@NotNull AbstractJob job, boolean failed, boolean canceled) {
+        ResultRead read = resultReads.remove(job);
+        if (read == null || execution != null) {
+            // The run's end shows the state
+            return;
+        }
+        if (!resultReads.isEmpty()) {
+            showRunState();
+            updateActions();
+            return;
+        }
+        elapsedTimer.stop();
+        tabSpinner.stop();
+        host.titleChanged(this);
+        if (canceled) {
+            resultsView.appendMessage(EditorMessages.editor_sql_canceled_by_user);
+            statusLine.setState(QueryStatusLine.State.CANCELED, EditorMessages.editor_sql_query_canceled);
+        } else if (failed) {
+            statusLine.setState(QueryStatusLine.State.ERROR, EditorMessages.editor_sql_completed_with_errors);
+        } else {
+            statusLine.setState(QueryStatusLine.State.SUCCESS, EditorMessages.editor_sql_executed_successfully);
+        }
+        statusLine.setElapsed(formatElapsed(System.currentTimeMillis() - read.startTime, true));
+        updateActions();
     }
 
     /**
@@ -1606,7 +1696,7 @@ final class SqlEditorPanel extends JPanel {
      */
     @NotNull
     Icon getTabIcon() {
-        if (execution != null) {
+        if (isSessionBusy()) {
             return tabSpinner;
         }
         Icon extensionIcon = extension != null ? extension.getTabIcon() : null;
@@ -1679,11 +1769,12 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * Whether Change Connection… can start now: nothing of this window uses its session (a run, a plan, a result save, a
-     * commit mode switch, a statement of its open transaction). The main window asks it for the command's three places.
+     * Whether Change Connection… can start now: nothing of this window uses its session (a run, a read of result rows, a
+     * plan, a result save, a commit mode switch, a statement of its open transaction). The main window asks it for the
+     * command's three places.
      */
     boolean canChangeConnection() {
-        return execution == null && !explaining && !resultsView.isSaving() && !switchingCommitMode
+        return !isSessionBusy() && !explaining && !resultsView.isSaving() && !switchingCommitMode
             && (openTransaction == null || !openTransaction.isExecuting());
     }
 
@@ -1834,7 +1925,7 @@ final class SqlEditorPanel extends JPanel {
      * dialect ({@link SqlQueryCommands#extractElements}).
      */
     void execute(@NotNull SqlQueryCommands.ExecuteMode mode) {
-        if (execution != null || explaining) {
+        if (isSessionBusy() || explaining) {
             return;
         }
         if (resultsView.isSaving()) {
@@ -1953,11 +2044,23 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * Cancels the running job: the preparation (connecting) or the query execution.
+     * Cancels the running job: the preparation (connecting) or the query execution, and the reads of result rows.
      */
     void cancel() {
+        boolean readsCanceled = false;
+        for (Map.Entry<AbstractJob, ResultRead> read : resultReads.entrySet()) {
+            if (!read.getValue().cancelRequested) {
+                read.getValue().cancelRequested = true;
+                read.getKey().cancel();
+                readsCanceled = true;
+            }
+        }
         Execution run = execution;
         if (run == null) {
+            if (readsCanceled) {
+                showRunState();
+                host.executionStateChanged(this);
+            }
             return;
         }
         synchronized (jobLock) {
@@ -1976,26 +2079,27 @@ final class SqlEditorPanel extends JPanel {
      * Whether Execute can start now (the main window's Query menu and SQL Editor tool bar ask).
      */
     boolean canExecute() {
-        return execution == null && !explaining && !resultsView.isSaving();
+        return !isSessionBusy() && !explaining && !resultsView.isSaving();
     }
 
     /**
-     * Whether a run is going on that was not asked to stop yet.
+     * Whether a run or a read of result rows is going on that was not asked to stop yet.
      */
     boolean canCancel() {
-        return execution != null && !execution.cancelRequested;
+        return execution != null && !execution.cancelRequested
+            || resultReads.values().stream().anyMatch(read -> !read.cancelRequested);
     }
 
     /**
      * Whether Display Estimated Execution Plan can start now.
      */
     boolean canExplain() {
-        return execution == null && !explaining;
+        return !isSessionBusy() && !explaining;
     }
 
     private void updateActions() {
         // The defaults stay as they are while a query runs on them
-        schemaCombo.setEnabled(execution == null && schemaChangeSupported);
+        schemaCombo.setEnabled(!isSessionBusy() && schemaChangeSupported);
         host.executionStateChanged(this);
     }
 
@@ -2007,10 +2111,12 @@ final class SqlEditorPanel extends JPanel {
             return;
         }
         execution = null;
-        elapsedTimer.stop();
         // The statement marks of errors stay until the next run; the running one goes
         clearRunningStatement();
-        tabSpinner.stop();
+        if (resultReads.isEmpty()) {
+            elapsedTimer.stop();
+            tabSpinner.stop();
+        }
         host.titleChanged(this);
         long elapsed = System.currentTimeMillis() - run.startTime;
 
@@ -2044,6 +2150,11 @@ final class SqlEditorPanel extends JPanel {
         // The run may have connected: server version and the connected icon
         statusLine.setConnection(run.dataSourceContainer);
         statusLine.setElapsed(formatElapsed(elapsed, true));
+        if (!resultReads.isEmpty()) {
+            // A result was read again while the run went on (Fetch all on its first result): that read runs still
+            statusLine.setElapsed(null);
+            showRunState();
+        }
         runRows = run.rowsFetched.get();
         updateRowCount();
         refreshOpenTransaction();
@@ -2106,7 +2217,7 @@ final class SqlEditorPanel extends JPanel {
      * Query &gt; Display Estimated Execution Plan (Ctrl+L): the plans of the selected statements, or of the whole script.
      */
     void explainEstimatedPlan() {
-        if (execution != null || explaining) {
+        if (isSessionBusy() || explaining) {
             return;
         }
         // A column selection is explained as a selection, as Execute runs it
@@ -2828,6 +2939,19 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
+     * A read of result rows the window shows as running ({@link #resultReads}); EDT only.
+     */
+    private static final class ResultRead {
+        final String text;
+        final long startTime = System.currentTimeMillis();
+        boolean cancelRequested;
+
+        ResultRead(@NotNull String text) {
+            this.text = text;
+        }
+    }
+
+    /**
      * State of one F5 run. Fields written in job threads are only read in the EDT after the job is done
      * (the done event is posted after all their updates), except the cancel flag which is guarded by {@code jobLock}.
      */
@@ -3362,10 +3486,11 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * Whether Query &gt; Auto-Commit can switch the session's mode now: the mode is known and nothing of this window runs
-     * in the session (a run, a plan, a result save, a statement of the open transaction). Never mid-execution.
+     * in the session (a run, a read of result rows, a plan, a result save, a statement of the open transaction). Never
+     * mid-execution.
      */
     boolean canSwitchCommitMode() {
-        return shownAutoCommit != null && !switchingCommitMode && execution == null && !explaining && !resultsView.isSaving()
+        return shownAutoCommit != null && !switchingCommitMode && !isSessionBusy() && !explaining && !resultsView.isSaving()
             && (openTransaction == null || !openTransaction.isExecuting());
     }
 
@@ -3544,7 +3669,7 @@ final class SqlEditorPanel extends JPanel {
             updatingCombos = false;
         }
         schemaChangeSupported = supported;
-        schemaCombo.setEnabled(execution == null && supported);
+        schemaCombo.setEnabled(!isSessionBusy() && supported);
         statusLine.setDatabase(selected instanceof DBSObject object ? object.getName() : selected != NOT_AVAILABLE ? selected.toString() : null);
     }
 

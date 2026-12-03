@@ -256,6 +256,8 @@ PostgreSQL(`SET search_path` 뒤 `CREATE TABLE`, `CREATE SCHEMA` 뒤 `SET search
 - **아이콘 열:** 편집 영역 줄 번호 옆에 아이콘 열을 늘 켠다(IDE의 중단점 열과 같은 자리). 실행 중에만 켜면 글자가 좌우로 움직이기 때문이다.
 - **움직임 줄이기:** Windows "애니메이션 효과" 끔(`SPI_GETCLIENTAREAANIMATION`), macOS "동작 줄이기"(`NSWorkspace.accessibilityDisplayShouldReduceMotion`)면 같은 모양으로 멈춰 있다.
 - Windows 작업 표시줄 진행 표시는 하지 않는다(사용자 "windows까지는 할 필요 없다").
+- **결과 다시 읽기(#243):** 실행이 끝난 뒤 결과 뷰어의 모두 가져오기·다음 행·필터·정렬·행 수 세기도 같은 표시를 쓴다("읽는 중 · 00:00:05", 탭 스피너, Stop이 취소).
+  [swing-result-viewer.md](swing-result-viewer.md) "다시 읽는 동안의 표시".
 
 ### 실행 중 문장 색 (#99)
 
@@ -1947,3 +1949,4 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_sc
   미리 보기 창(바뀌지 않아야 함).
 - 2026-12-02 "지우는 DB·스키마의 미리 보기 창"의 "남은 것"에 앱 변경 #227의 결과를 적음: PostgreSQL DB 이름 바꾸기의 실행은 그 DB의 Chromite 세션을 닫지만
   창의 실행은 삭제처럼 여전히 55006이다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "PostgreSQL 데이터베이스 이름 바꾸기").
+- 2026-12-04 "실행 중 표시"에 결과 다시 읽기의 표시(앱 변경 #243, [swing-result-viewer.md](swing-result-viewer.md) "다시 읽는 동안의 표시").
