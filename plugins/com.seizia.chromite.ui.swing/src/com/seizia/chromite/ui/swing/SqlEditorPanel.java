@@ -227,7 +227,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *     <li>DDL 뒤 탐색기 갱신({@link SqlMetadataRefresh}): 성공한 문장마다 바뀐 개체의 그릇을 모으고, 실행이 끝나고 세션에 열린 트랜잭션이
  *     없을 때(수동 커밋이면 커밋·롤백 뒤) Object Explorer를 다시 읽는다.</li>
  *     <li>편집 편의(docs/chromite/swing-sql-editor-ergonomics.md): 코드 접기({@link SqlFoldParser}), 커서가 있는 이름의 다른 자리 강조
- *     (RSyntaxTextArea의 같은 단어 표시), 이름 위 마우스 올림 설명과 Ctrl+클릭 이동({@link SqlObjectNavigation}, 이 창의 연결과 세션),
+ *     (RSyntaxTextArea의 같은 단어 표시), 이름 위 마우스 올림 설명과 Ctrl+클릭 이동({@link SqlObjectNavigation}, 이 창의 연결과 세션;
+ *     데이터베이스 개체는 Object Explorer에서 고르고 Object Details를 연다),
  *     결과 고정({@link #pinResults}).</li>
  *     <li>다시 시작 뒤 복원({@link QueryWindowRecovery}): 복원한 창은 연결하지 않고 열리고, 예전 기본 DB/스키마
  *     ({@link #setRestoredDefaults})는 창의 세션이 처음 열릴 때 적용한다. 세션을 여는 작업(실행, 계획, 기본 DB·커밋 방식 읽기)은 모두
@@ -421,6 +422,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-02 읽기 전용 연결은 데이터나 개체를 바꾸는 문장이 있는 실행을 보내기 전에 거절({@code SqlExecutionSafety.checkReadOnly}, {@code @include} 파일 포함).
  *   전에는 드라이버의 {@code setReadOnly}에만 맡겨 SQL Server·Oracle에서 쓰기와 DDL이 실행됐다
  *   (앱 변경 213, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-04 Ctrl+클릭한 데이터베이스 개체의 Object Details를 여는 {@link Host#openObjectDetails}(F7과 같은 길). 전에는 Object Explorer에서
+ *   고르기만 했다(앱 변경 242, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -456,6 +459,12 @@ final class SqlEditorPanel extends JPanel {
          * Shows a database object of the editor's text in Object Explorer (Ctrl+click on its name).
          */
         void revealNode(@NotNull DBNDatabaseNode node);
+
+        /**
+         * Opens (or shows) the Object Details document of a database object of the editor's text (Ctrl+click on its
+         * name), as {@link ObjectExplorerPanel.QueryWindows#openObjectDetails} does for F7.
+         */
+        void openObjectDetails(@NotNull DBNDatabaseNode node);
 
         /**
          * The tab title or tool tip changed (file name, connection, modified marker).
@@ -693,6 +702,11 @@ final class SqlEditorPanel extends JPanel {
             @Override
             public void revealNode(@NotNull DBNDatabaseNode node) {
                 host.revealNode(node);
+            }
+
+            @Override
+            public void openObjectDetails(@NotNull DBNDatabaseNode node) {
+                host.openObjectDetails(node);
             }
 
             @Override

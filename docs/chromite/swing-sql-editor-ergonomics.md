@@ -21,13 +21,13 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | `SqlOutlinePanel` (새) | Outline 도구 창. 활성 쿼리 창(또는 DDL 탭)의 문장 목록, 고르면 편집기에서 그 문장을 선택 |
 | `SqlObjectNavigation` (새) | 이름 위 마우스 올림 설명(`ToolTipSupplier`), Ctrl+클릭(`LinkGenerator`), 개체 설명 HTML(`describe`, 자동완성 설명 창도 씀) |
 | `SqlTextTools` (새) | 블록 주석 토글, 공백 다듬기, 구분 목록 바꾸기(설정 대화상자), 소스 코드로 복사, 웹에서 찾기 |
-| `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode` |
+| `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode`, `Host.openObjectDetails` |
 | `SqlEditCommands` | Edit &gt; Advanced에 새 항목(블록 주석, 공백 다듬기, 구분 목록, 소스 코드로 복사, 웹에서 찾기, 자동 줄 바꿈, 접기) |
 | `SqlCompletionPopup` | 제안 설명 창(목록 옆 두 번째 창) |
 | `SqlCompletionAnalysis` | 문장의 의미 모델 만들기를 `recognizeStatement`로 떼어 자동완성과 이름 탐색이 같이 씀. `Proposal.getObject()` |
 | `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`) |
 | `ToolWindow.SplitHost` | Results를 문서 옆에 놓기(`setBeside`), 최대화(`setMaximized`) |
-| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이기 |
+| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`) |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 새 문구(영어·한국어) |
 
 ### 메뉴와 키
@@ -92,8 +92,19 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   결과가 오면 마우스가 그 이름 위에 그대로 있을 때 도구 설명 관리자에게 다시 묻게 한다. 결과는 문서가 바뀔 때까지 기억한다.
 - 마우스 올림은 연결을 열지 않는다. Ctrl+클릭은 자동완성(Ctrl+Space)처럼 필요하면 연결한다.
 - Ctrl+클릭: 별칭·CTE 같은 문장 안의 이름이면 그 정의를 편집기에서 고른다(SWT와 같음). 데이터베이스 개체면 Object Explorer에서 그 노드를
-  펼쳐 고른다. Swing에는 개체 편집기가 없고(`SwingPlatformUI.openEntityEditor`는 아무것도 하지 않음) Properties 창이 Object Explorer 선택을
-  따르므로 이것이 가장 가까운 동작이다. 찾지 못하면 상태 줄에 알린다.
+  펼쳐 고른 뒤 그 노드의 Object Details 문서를 연다(2026-12-04, 앱 변경 242). 찾지 못하면 전처럼 상태 줄에 알린다.
+  - SWT(DBeaver)는 이 자리에서 개체 편집기를 연다. Swing에서 개체 편집기에 해당하는 것은 Object Details(F7, "개체 세부 정보": 첫 탭이
+    속성 탭이고 하위 개체 목록 탭이 붙음, [swing-explorer-productivity.md](swing-explorer-productivity.md),
+    [swing-object-properties.md](swing-object-properties.md))라 그것을 연다. 2026-11-08에는 Object Details가 없어 고르기만 했다.
+  - 두 번째 문서 화면을 만들지 않고 F7과 같은 길(`MainFrame.openObjectDetails`, `ObjectExplorerPanel.QueryWindows`)을 쓴다:
+    `SqlObjectNavigation.Host.openObjectDetails` → `SqlEditorPanel.Host.openObjectDetails`(`MainFrame`이 F7의 같은 메서드로 구현).
+    같은 노드의 세부 정보 탭이 이미 열려 있으면 새로 열지 않고 그 탭을 앞으로 가져온다.
+  - 열은 하위 개체가 없어 속성 탭만 있는 세부 정보가 열린다(F7이 시퀀스·열에서 하는 것과 같음).
+  - 고르기는 전과 같이 Object Explorer를 보이고 트리에 포커스를 청한다. 세부 정보 탭은 메인 창의 문서 탭으로 열려 앞에 오고, 쿼리 창은 그 뒤
+    탭으로 남는다. 포커스는 쿼리 창을 떠나 트리나 세부 정보 문서(검색 칸)에 간다. 어느 쪽인지는 트리 펼치기와 탭 바꾸기의 순서에 따른다.
+  - 별도 창으로 옮긴 쿼리 창에서 누르면 F7처럼 메인 창에 열린다. 별도 창은 앞에 남는다(전의 고르기도 메인 창의 트리였다).
+  - 이름 찾기는 창의 세션 기본값을 읽기만 한다. 창의 데이터베이스·스키마를 바꾸거나(`USE`, 기본값 설정) 커밋·롤백하지 않는다. 다른 데이터베이스의
+    세 부분 이름(`db.schema.table`)을 Ctrl+클릭해도 창은 원래 데이터베이스에 남는다(아래 "확인 (2026-12-04)").
 - 노드는 모델의 노드 찾기(`DBNUtils.getNodeByObject(monitor, object, …)` → `DBNModel`)가 객체의 부모를 따라 찾는다(2026-11-22, 앱 변경 #166).
   - 이름으로 찾은 객체가 트리에 없는 목록 객체(개체 목록에만 있는 객체)이면 그 객체가 `DBSNavigatorObjectProvider.getNavigatorObject()`로 알려 주는
     트리 객체의 노드를 고른다. 마우스 올림의 종류 글도 그 노드의 것이다. 지금 구현은 ShardSphere 스트림 테이블·연속 테이블의 목록 객체 하나다
@@ -150,7 +161,8 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 ## upstream 대비 변경점
 
 - SWT의 Outline은 나무(문장 안 구조), Swing은 문장 목록이다.
-- Ctrl+클릭한 데이터베이스 개체는 개체 편집기 대신 Object Explorer에서 고른다. SWT의 F3(개체 열기)은 SSMS의 Find Next라 넣지 않았다.
+- Ctrl+클릭한 데이터베이스 개체는 개체 편집기 대신 Object Details(F7과 같은 문서)를 열고, Object Explorer에서도 그 노드를 고른다.
+  SWT의 F3(개체 열기)은 SSMS의 Find Next라 넣지 않았다.
 - 소스 코드로 복사는 미리 보기·옵션 대화상자 없이 기본 옵션의 형식별 메뉴다.
 - 결과 고정은 탭 이름 바꾸기·분리를 하지 않는다. "새 탭에서 실행"(SWT `run.statementNew`) 명령은 없다.
 - 같은 이름 강조는 대소문자가 같은 이름만 표시한다(위 "같은 이름 강조").
@@ -177,7 +189,28 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   "웹에서 찾기"는 사용자 PC에 영향이 있어 변환 함수만 확인했다.
 - 회귀 테스트는 실행하지 않았다(요청 없음).
 
+## 확인 (2026-12-04, 앱 변경 242)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`.
+- 앱 사본(빈 작업 공간)에서 테스트 에이전트로 편집 영역의 `LinkGenerator`(Ctrl+클릭 때 RSyntaxTextArea가 부르는 것)를 직접 실행했다.
+  SQL Server 2022, PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 23ai(1521)에서 임시 개체(`chr_242_*`)로 확인하고 지웠다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| 테이블·뷰·열·프로시저·함수(5개 DB), PostgreSQL 시퀀스 | 트리에서 노드만 고름 | 트리에서 고르고 그 노드의 세부 정보 탭이 열려 앞에 옴(테이블은 속성·열·인덱스… 탭, 열은 속성 탭) |
+| 같은 개체를 다시 Ctrl+클릭 | 같음 | 새 탭 없이 열린 세부 정보 탭을 앞으로 |
+| 다른 DB 창의 세 부분 이름(SQL Server `chr_242.dbo.chr_242_t`를 master 창에서, PostgreSQL `chr_242.public.…`를 postgres 창에서), MySQL·MariaDB·Oracle의 `chr_242.…` | 노드를 고름 | 세부 정보가 열림. 창의 데이터베이스·스키마는 그대로(master, postgres, mysql, SYSTEM) |
+| 별칭 `t`, CTE `c` | 편집기에서 정의를 고름 | 같음(세부 정보 안 열림) |
+| 없는 이름 | 상태 줄 "…찾지 못했습니다" | 같음 |
+| SQL Server 시퀀스·시노님·인덱스, Oracle 시퀀스·시노님·인덱스, PostgreSQL 인덱스 | "찾지 못했습니다" | 같음(이름 찾기가 이 종류를 찾지 않음, 아래 "남긴 것") |
+
+- 모든 경우 창의 세션에 `USE`·`ALTER SESSION`·`SET search_path`·커밋·롤백이 가지 않았고(쿼리 관리자 기록), 열린 트랜잭션은 없었다.
+- 연결 새로 고침 뒤에도 같다. 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
+
+- 이름 찾기(`SQLSearchUtils.findObjectsByFQN`)는 스키마의 `getChild`(대개 테이블)와 루틴만 찾는다. SQL Server·Oracle의 시퀀스·시노님·인덱스,
+  PostgreSQL 인덱스는 Ctrl+클릭에서 "찾지 못했습니다"다(2026-12-04 확인).
 
 - Outline의 문장 안 구조(SELECT 목록, FROM 표), 연결 방언 파서 기반 문장 경계.
 - 결과 탭 이름 바꾸기·분리, "새 탭에서 실행".
@@ -195,3 +228,5 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-11-12 결과 최대화 키를 Ctrl+Shift+T에서 Ctrl+Shift+R(⇧⌘R)로: Ctrl+Shift+T는 닫은 탭 다시 열기(앱 변경 #66, `chromite/small-fixes-r2`, [shortcuts.md](shortcuts.md))
 - 2026-11-22 Ctrl+클릭·마우스 올림의 노드: 트리에 없는 목록 객체는 탐색기가 대신 보이는 객체의 노드(`DBSNavigatorObjectProvider`), 항목 형식이 없는 폴더의 객체도 찾음
   (앱 변경 #166, `chromite/nav-list-object`, [shardsphere.md](shardsphere.md) "목록 객체의 탐색기 노드")
+- 2026-12-04 Ctrl+클릭한 데이터베이스 개체는 Object Explorer에서 고른 뒤 F7과 같은 길로 Object Details를 엶(같은 노드면 열린 탭). 사용자: "쿼리편집창에서
+  객체를 Ctrl한 상탱에서 클릭하면 기존 DBeaver같이 상세 페이지를 표시해 달라". 별칭·CTE·찾지 못함은 그대로(앱 변경 242, `chromite/ctrl-click-details`)
