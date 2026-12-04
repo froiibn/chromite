@@ -26,6 +26,23 @@
 
 PowerShell 7.3 이상에서 실행한다(`#requires -Version 7.3`). 배포 자체는 그 태그의 `deploy-chromite-site.ps1`이 한다. 하네스는 그 스크립트를 고치지 않고 부르기만 한다.
 
+### 필요한 프로그램
+
+PowerShell에서 시작하든 Git Bash에서 시작하든(`pwsh -File …`) 같게 동작한다. Git Bash는 PATH 앞에 Git의 `usr/bin`과 `mingw64/bin`을 두고 pwsh가 그 PATH를 물려받으므로,
+같은 이름의 다른 프로그램이 잡히는 것은 하네스가 전체 경로로 부른다(`Common.ps1`의 `Get-WindowsTool`, `Invoke-WithWindowsTools`).
+
+| 프로그램 | 찾는 방법 | 쓰는 곳 |
+|---|---|---|
+| `tar.exe`(bsdtar) | `%SystemRoot%\System32\tar.exe` | `rehearse`: 태그의 스크립트 풀기(`Export-TagScripts`) |
+| `curl.exe` 8.x(Schannel) | `%SystemRoot%\System32\curl.exe` | `Get-Http`, `Get-HttpHead`(피드, `verify`, 이웃 스냅숏, 리허설 사이트) |
+| `ssh`, `scp`, `curl.exe`(태그의 배포 스크립트 안) | 배포 스크립트를 실행하는 동안 PATH 맨 앞에 `System32\OpenSSH`와 `System32` | `rehearse`의 씨앗·리허설 배포, `deploy`의 운영 배포 |
+| `ssh`, `scp`, `ssh-keygen`, `ssh-keyscan`(리허설 호스트) | 설정 `rehearsal.sshExe`와 같은 폴더 | `rehearse`, `deploy` 배포 전 확인 |
+| Git의 `ssh-keyscan` | `git`의 위치에서 `usr/bin/ssh-keyscan.exe` | `deploy` 배포 전 확인: Windows OpenSSH 9.5가 새 서버의 키 교환을 못 할 때의 두 번째 선택(일부러 둔 것) |
+| `git`, `gh`, `pwsh`, `powershell.exe` | PATH | 같은 이름의 다른 프로그램이 없다. Git Bash의 `git`은 `mingw64/bin/git.exe`, PowerShell의 `git`은 `cmd/git.exe`로 같은 Git 설치다 |
+
+System32의 프로그램이 없으면 그 경로를 적고 멈춘다(`… is missing: the harness uses Windows' own tar.exe`). 배포 스크립트의 PATH 바꾸기는 그 실행 동안만이고 끝나면 되돌린다.
+PowerShell에서는 이 폴더들이 이미 앞에 있어 달라지는 것이 없다. 이전 태그의 배포 스크립트는 고칠 수 없으므로(`ssh`, `scp`, `curl.exe`를 PATH로 찾는다) 하네스 쪽 PATH로 맞춘다.
+
 ### 작업 폴더, 설정, 기록
 
 - 작업 폴더: 주 체크아웃의 `.local`(git 무시). `git rev-parse --git-common-dir`로 찾으므로 어느 worktree에서 실행해도 같다. `-WorkRoot`로 바꿀 수 있다(시험용).
@@ -140,7 +157,7 @@ PowerShell 7.3 이상에서 실행한다(`#requires -Version 7.3`). 배포 자�
 
 ## 처음 쓰는 에이전트를 위한 순서
 
-PowerShell 도구에서 실행한다(Git Bash에서 실행하지 않는다). `<버전>`은 `26.1.8` 같은 값, `<n>`은 데이터 세대, `<말>`은 사용자가 이 대화에서 한 말 그대로다.
+PowerShell에서 실행한다. Git Bash에서 `pwsh -NoProfile -File …`로 실행해도 같다("필요한 프로그램"). `<버전>`은 `26.1.8` 같은 값, `<n>`은 데이터 세대, `<말>`은 사용자가 이 대화에서 한 말 그대로다.
 
 ```powershell
 # 0. 상태
@@ -228,6 +245,11 @@ pwsh -NoProfile -File tools/release/release.ps1 -Stage cleanup -Version <버전>
 - `merge`가 MERGEABLE이 아닌 PR(충돌, 계산 중)을 기다리거나 멈추는 부분, 검사 실패로 멈추는 부분: 26.1.8의 기록에는 검사가 다 등록되기를 기다린 것만 있다.
 - `update-notice`의 영어 화면("New version"): 시험 사본이 한국어로 떴다. 영어 문구는 가짜 OCR 줄로만 확인했다.
 - `update-notice`의 OCR 판정에는 한계가 있다: 점이 빠지면 숫자가 같은 버전(26.1.11과 26.11.1의 "26.111")을 구별하지 못한다.
+- Windows 프로그램 전체 경로(2026-12-05): `rehearse`와 `deploy` 자체는 이 변경 뒤 돌지 않았다. 바뀐 경로만 PowerShell과 Git Bash 두 곳에서 따로 돌렸다:
+  `git archive` 뒤 System32 tar로 풀기(`Export-TagScripts 26.2.0`, 파일 76개), 자식 pwsh가 찾는 `ssh`·`scp`·`curl.exe`(`Invoke-WithWindowsTools` 안에서 System32 쪽, 끝난 뒤 PATH 그대로),
+  `Get-Http`·`Get-HttpHead`(운영 피드 200), 없는 프로그램의 멈춤, `-Stage status`(다른 작업 폴더). 같은 Git Bash에서 예전 호출(맨 이름 `tar.exe`)은
+  `/usr/bin/tar: Cannot connect to C: resolve failed`(exit 128)로 재현됐다. Git의 `scp`는 이 PC에서 `C:\…` 로컬 경로를 제대로 읽었다: `ssh`·`scp`는 실패가 확인된 것이 아니라
+  다른 OpenSSH(Git의 9.0p1, Windows의 9.5p2)라서 맞춘 것이다.
 
 ## upstream 대비 변경점
 
@@ -250,3 +272,7 @@ DBeaver에는 없다. 모두 Chromite에서 새로 만들었다(`tools/release/r
 - 2026-11-25 gh 밖의 네트워크 읽기(curl의 `Get-Http`·`Get-HttpHead`, `git fetch`·`git ls-remote`, 배포 전 확인의 `ssh-keyscan`과 DNS)가 저절로 지나가는 실패 한 번에
   단계를 멈추거나 BAD를 찍었다(검토에서 찾음): 답이 없을 때만 세 번까지 다시 묻는 `Invoke-ReadAgain`을 넣음. 답(404, 다른 크기·해시·키·주소)은 다시 묻지 않음.
   이웃 스냅숏은 5xx를 답으로 두고, 다시 물은 시도를 비교하지 않는 `retried`에 남김. 리허설 사이트 기다리기는 한 번씩만 읽음.
+- 2026-12-05 Git Bash에서 시작한 26.1.11 `rehearse`가 `tar -x failed (exit 128): /usr/bin/tar: Cannot connect to D: resolve failed`로 멈췄다(2026-12-04, PowerShell에서는 통과).
+  원인: `Rehearse.ps1`이 `tar.exe`를 맨 이름으로 불렀고, Git Bash에서 물려받은 PATH에서는 Git의 GNU tar 1.34가 먼저 잡혀 `D:\…`를 원격 호스트 `D`로 읽었다.
+  같은 원인으로 `curl.exe`(Git의 curl 7.84, OpenSSL)와 태그 배포 스크립트의 `ssh`·`scp`(Git의 MSYS OpenSSH)도 다른 프로그램이 잡혔다. Windows의 tar·curl을 전체 경로로 부르고
+  (`Get-WindowsTool`), 배포 스크립트는 `System32\OpenSSH`와 `System32`를 PATH 앞에 둔 채 실행한다(`Invoke-WithWindowsTools`). 없으면 경로를 적고 멈춘다. 단계가 하는 일은 같다.

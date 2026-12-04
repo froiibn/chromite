@@ -27,6 +27,9 @@
 #   through it (they stopped at once on a passing error) and removes what a failed try wrote.
 # - 2026-11-25 The other network reads ask again on "no answer" too (Invoke-ReadAgain): curl (Get-Http, Get-HttpHead),
 #   git fetch and ls-remote (Invoke-GitRead); a review found that one passing failure stopped a stage or printed BAD.
+# - 2026-12-05 Windows' own tar, curl, ssh and scp by full path (Get-WindowsTool, Invoke-WithWindowsTools): started
+#   from Git Bash, PATH found Git's GNU tar first and the 26.1.11 rehearse stopped ("Cannot connect to D: resolve
+#   failed"); curl, ssh and scp had the same exposure.
 
 $script:Repo = 'froiibn/chromite'
 $script:RepoUrlPattern = '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)froiibn/chromite(\.git)?/?$'
@@ -208,6 +211,32 @@ function Invoke-Process([string]$Exe, [string[]]$Arguments) {
     $err = $p.StandardError.ReadToEndAsync()
     $p.WaitForExit()
     return [pscustomobject]@{ Code = $p.ExitCode; Out = $out.Result; Err = $err.Result }
+}
+
+# ---- Windows programs
+# The harness must behave the same whether pwsh was started from PowerShell or from Git Bash. Git Bash puts Git's
+# usr/bin and mingw64/bin before System32 on PATH, and pwsh inherits that PATH: a bare 'tar.exe' then is GNU tar,
+# which reads "D:\..." as host "D" (the 26.1.11 rehearse stopped on it); 'curl.exe' is Git's curl (another TLS
+# library and CA list than the System32 curl whose exit codes Get-HttpNoAnswer lists); 'ssh'/'scp' are Git's MSYS
+# OpenSSH. So the harness names Windows' own programs by full path, and a missing one stops with its path.
+# (The Git ssh-keyscan fallback of the deploy preflight is a deliberate second choice and stays.)
+function Get-WindowsTool([string]$RelativePath) {
+    $p = [IO.Path]::Combine("$env:SystemRoot", 'System32', $RelativePath)
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+        Stop-Harness "$p is missing: the harness uses Windows' own $([IO.Path]::GetFileName($RelativePath)) (docs/chromite/release-harness.md)"
+    }
+    return $p
+}
+
+# Runs $Run with System32\OpenSSH and System32 first on PATH, for a tag's deploy-chromite-site.ps1 (run in a child
+# pwsh): it finds ssh, scp and curl.exe through PATH, and the copies of earlier tags cannot be changed. From PowerShell
+# these folders already come first, so nothing changes there; PATH is restored afterwards.
+function Invoke-WithWindowsTools([scriptblock]$Run) {
+    $dirs = @(Split-Path (Get-WindowsTool 'OpenSSH\ssh.exe')) + @(Split-Path (Get-WindowsTool 'curl.exe'))
+    Get-WindowsTool 'OpenSSH\scp.exe' | Out-Null
+    $saved = $env:PATH
+    $env:PATH = (@($dirs) + $saved) -join [IO.Path]::PathSeparator
+    try { return (& $Run) } finally { $env:PATH = $saved }
 }
 
 # The only place that runs a command changing something outside this PC (tag push, workflow run, re-run, merge,
@@ -401,7 +430,7 @@ function Get-ProcessPathChanges([string]$From, [string]$To) {
     return , $changed
 }
 
-# ---- HTTP (curl.exe, as the deploy script; public URLs only)
+# ---- HTTP (System32 curl.exe by full path (Get-WindowsTool), as the deploy script; public URLs only)
 
 function Get-HttpTempFile {
     $dir = Join-Path $script:WorkRoot 'release/tmp'
@@ -409,7 +438,7 @@ function Get-HttpTempFile {
     return (Join-Path $dir ("http-" + [Guid]::NewGuid().ToString('N') + '.tmp'))
 }
 
-# Exit codes of curl.exe (8.x in System32, which pwsh finds first) that mean no answer, seen on this PC against
+# Exit codes of curl.exe (8.x in System32, named by full path) that mean no answer, seen on this PC against
 # local fakes: 6 "Could not resolve host", 7 "Failed to connect ... Could not connect to server", 28 "Operation timed
 # out" / "Connection timed out", 52 "Empty reply from server", 56 "Recv failure: Connection was reset", 35 a TLS
 # handshake that did not finish ("schannel: ..."); from curl's list of exit codes: 5 proxy name lookup, 16 HTTP/2
@@ -427,10 +456,11 @@ function Get-HttpNoAnswer($R, [bool]$Keep5xx) {
 # that polls by itself. -Keep5xx: a 5xx is an answer (the neighbour snapshot records the neighbour's own state).
 # When curl got no status, Code holds curl's message and '000', as before.
 function Get-Http([string]$Url, [switch]$Once, [switch]$Keep5xx) {
+    $httpCurl = Get-WindowsTool 'curl.exe'
     $read = {
         $tmp = Get-HttpTempFile
         try {
-            $code = (& curl.exe -sS -m 60 -A $script:UserAgent -o $tmp -w '%{http_code}' $Url 2>&1) -join ' '
+            $code = (& $httpCurl -sS -m 60 -A $script:UserAgent -o $tmp -w '%{http_code}' $Url 2>&1) -join ' '
             $rc = $LASTEXITCODE
             $body = if (Test-Path $tmp) { [IO.File]::ReadAllText($tmp, [Text.UTF8Encoding]::new($false)) } else { '' }
             [pscustomobject]@{ Code = "$code".Trim(); Body = $body; Exit = $rc }
@@ -443,8 +473,9 @@ function Get-Http([string]$Url, [switch]$Once, [switch]$Keep5xx) {
 # HEAD: status code and Content-Length, asked again on no answer (Invoke-ReadAgain). When curl got no status, Code
 # holds curl's message.
 function Get-HttpHead([string]$Url) {
+    $httpCurl = Get-WindowsTool 'curl.exe'
     return Invoke-ReadAgain "HEAD $Url" {
-        $lines = @(& curl.exe -sS -m 60 -A $script:UserAgent -I $Url 2>&1 | ForEach-Object { "$_" })
+        $lines = @(& $httpCurl -sS -m 60 -A $script:UserAgent -I $Url 2>&1 | ForEach-Object { "$_" })
         $rc = $LASTEXITCODE
         $code = ''; $len = -1
         foreach ($l in $lines) {
