@@ -54,6 +54,19 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.1">
+    <h2>26.2.1</h2>
+    <div class="body">
+      <p>Fixes for finding and opening objects from the query window and for sequences in Schema Compare.</p>
+      <ul>
+        <li>Fix · Ctrl+click and the hover description in the query window find sequences, synonyms and indexes (SQL Server · Oracle · PostgreSQL · MySQL · MariaDB). Oracle public synonyms are not looked up.</li>
+        <li>Fix · Opening an Object Details, diagram, Activity Monitor or similar document that is already open, from a separate query window, brings the main window to the front. A minimized main window is restored.</li>
+        <li>Fix · "Open table when done" of a data transfer task opens the table's Object Details.</li>
+        <li>Fix · Schema Compare · MariaDB sequences: differences in increment, minimum and maximum are found, and the generated text names the database, so it creates the sequence in the target even when run in a window of another database. The cycle value in a sequence's properties is fixed too.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.0">
     <h2>26.2.0</h2>
     <div class="body">
