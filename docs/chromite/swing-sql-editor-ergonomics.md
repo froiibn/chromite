@@ -27,7 +27,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | `SqlCompletionAnalysis` | 문장의 의미 모델 만들기를 `recognizeStatement`로 떼어 자동완성과 이름 탐색이 같이 씀. `Proposal.getObject()` |
 | `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`) |
 | `ToolWindow.SplitHost` | Results를 문서 옆에 놓기(`setBeside`), 최대화(`setMaximized`) |
-| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`) |
+| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`), 열린 탭을 다시 보일 때도 별도 창 뒤의 메인 창을 앞으로(`showDocumentTab`) |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 새 문구(영어·한국어) |
 
 ### 메뉴와 키
@@ -102,7 +102,11 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 열은 하위 개체가 없어 속성 탭만 있는 세부 정보가 열린다(F7이 시퀀스·열에서 하는 것과 같음).
   - 고르기는 전과 같이 Object Explorer를 보이고 트리에 포커스를 청한다. 세부 정보 탭은 메인 창의 문서 탭으로 열려 앞에 오고, 쿼리 창은 그 뒤
     탭으로 남는다. 포커스는 쿼리 창을 떠나 트리나 세부 정보 문서(검색 칸)에 간다. 어느 쪽인지는 트리 펼치기와 탭 바꾸기의 순서에 따른다.
-  - 별도 창으로 옮긴 쿼리 창에서 누르면 F7처럼 메인 창에 열린다. 별도 창은 앞에 남는다(전의 고르기도 메인 창의 트리였다).
+  - 별도 창에서 Ctrl+클릭: 별도 창으로 옮긴 쿼리 창에서 누르면 F7처럼 메인 창에 열리고, 메인 창이 앞으로 온다(최소화돼 있으면 되살림).
+    새 문서 탭이 열릴 때 메인 창을 앞으로 가져오는 기존 규칙(New Query·파일 열기, 앱 변경 #200, [swing-frontend.md](swing-frontend.md))과 같은
+    `MainFrame.showDocumentTabs`다. 같은 노드의 세부 정보 탭이 이미 열려 있어 그 탭을 고르기만 할 때도 이 규칙을 따른다(2026-12-05, 앱 변경 247).
+    전에는 새 탭에만 이 규칙이 있어, 이미 열린 탭은 메인 창 뒤에서 골라지고 별도 창이 앞에 남아 아무 일도 없는 것처럼 보였다.
+    메인 창 안(탭)에서 누를 때는 창을 옮기지 않으므로 초점은 전과 같다. 쿼리 창의 세션은 그대로다.
   - 이름 찾기는 창의 세션 기본값을 읽기만 한다. 창의 데이터베이스·스키마를 바꾸거나(`USE`, 기본값 설정) 커밋·롤백하지 않는다. 다른 데이터베이스의
     세 부분 이름(`db.schema.table`)을 Ctrl+클릭해도 창은 원래 데이터베이스에 남는다(아래 "확인 (2026-12-04)").
 - 노드는 모델의 노드 찾기(`DBNUtils.getNodeByObject(monitor, object, …)` → `DBNModel`)가 객체의 부모를 따라 찾는다(2026-11-22, 앱 변경 #166).
@@ -207,6 +211,30 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 모든 경우 창의 세션에 `USE`·`ALTER SESSION`·`SET search_path`·커밋·롤백이 가지 않았고(쿼리 관리자 기록), 열린 트랜잭션은 없었다.
 - 연결 새로 고침 뒤에도 같다. 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-05, 앱 변경 247·248)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(고치기 전·후 둘 다).
+- 고치기 전(`origin/command` c41cf62ddf)과 후의 앱 사본(빈 작업 공간, 150%)에서 테스트 에이전트로 Ctrl+클릭(편집 영역의 `LinkGenerator`), 별도 창 옮기기,
+  메인 창 최소화(`Frame.setExtendedState`), Window 메뉴 항목, Database Tasks 실행을 Swing API로 했다. 창의 앞뒤 순서는 앱 JVM 프로세스의 창만
+  `EnumWindows`로 읽었다. SQL Server 2022, PostgreSQL 17의 임시 개체(`chr_247` 데이터베이스, `chr_247_t`)로 확인하고 지웠다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| 메인 창 탭의 쿼리 창에서 Ctrl+클릭(새 탭, 열린 탭) | 세부 정보 탭이 앞에, 메인 창 그대로 | 같음(창을 옮기지 않음) |
+| 별도 창에서 Ctrl+클릭, 세부 정보 탭이 아직 없음(SQL Server 열, PostgreSQL 테이블·열) | 메인 창이 앞으로 | 같음 |
+| 별도 창에서 Ctrl+클릭, 같은 노드의 탭이 이미 열림(SQL Server·PostgreSQL 테이블) | 메인 창 뒤에서 탭만 골라짐, 별도 창이 맨 앞·활성 | 메인 창이 앞으로·활성, 그 탭이 골라짐 |
+| 메인 창을 최소화한 채 별도 창에서 Ctrl+클릭(열린 탭) | 메인 창이 최소화된 채로 남음 | 메인 창이 되살아나 앞으로 |
+| 메인 창을 최소화한 채 별도 창에서 Ctrl+클릭(새 탭) | 되살아나 앞으로 | 같음 |
+| 별도 창 Window 메뉴의 탭 항목 | 메인 창 뒤에서 탭만 골라짐 | 메인 창이 앞으로 |
+| 별도 창이 활성일 때 이미 열린 작업 모니터를 다시 엶 | (확인 안 함) | 메인 창이 앞으로 |
+| SWT 형식 복사 작업(SQL Server `chr_247_t` → PostgreSQL 새 테이블 `chr_247_copy`, "끝나면 테이블 열기" 켜짐)을 Database Tasks에서 실행 | 성공, 트리에서 `chr_247_copy`만 골라짐 | 성공, 골라지고 그 세부 정보 탭이 열림 |
+| `openEntityEditor`(노드 판, 객체 판)를 이미 열린 노드로 | 트리에서만 골라짐 | 열린 세부 정보 탭이 앞으로 |
+| `openEntityEditor`에 노드가 없는 객체 | 오류 없이 아무것도 안 함 | 같음 |
+
+- 모든 경우 쿼리 창의 세션(데이터베이스 `chr_247`, 스키마)은 그대로였고 열린 트랜잭션은 없었다. 연결 새로 고침 뒤에도 별도 창의 Ctrl+클릭이 메인 창을 앞으로 가져왔다.
+- 캡처: `D:\Tools\_scratch\open-object-details-paths\s\before\shots\`, `...\after\shots\`(앱 창만 Swing으로 그려 실제 앞뒤 순서대로 겹침).
+- 두 번째 모니터는 이 PC에서 흉내 내지 못해 확인하지 않았다. 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
 
 - 이름 찾기(`SQLSearchUtils.findObjectsByFQN`)는 스키마의 `getChild`(대개 테이블)와 루틴만 찾는다. SQL Server·Oracle의 시퀀스·시노님·인덱스,
@@ -230,3 +258,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   (앱 변경 #166, `chromite/nav-list-object`, [shardsphere.md](shardsphere.md) "목록 객체의 탐색기 노드")
 - 2026-12-04 Ctrl+클릭한 데이터베이스 개체는 Object Explorer에서 고른 뒤 F7과 같은 길로 Object Details를 엶(같은 노드면 열린 탭). 사용자: "쿼리편집창에서
   객체를 Ctrl한 상탱에서 클릭하면 기존 DBeaver같이 상세 페이지를 표시해 달라". 별칭·CTE·찾지 못함은 그대로(앱 변경 242, `chromite/ctrl-click-details`)
+- 2026-12-05 별도 창에서 Ctrl+클릭한 개체의 세부 정보 탭이 이미 열려 있으면 메인 창이 뒤에 남던 것: 열린 탭을 고를 때도 새 탭처럼 메인 창을 앞으로
+  (`MainFrame.showDocumentTab`, 같은 자리의 Window 메뉴 탭 항목·다이어그램·테이블 디자이너·작업 모니터·도구 문서도). "별도 창에서 Ctrl+클릭",
+  "확인 (2026-12-05, 앱 변경 247·248)" 절(앱 변경 247, `chromite/open-object-details-paths`)

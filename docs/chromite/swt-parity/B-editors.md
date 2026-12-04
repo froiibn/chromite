@@ -47,6 +47,7 @@
 8. **E12 `openEntityEditor`가 아무것도 하지 않는다.** `SwingPlatformUI.java:496-505`는 디버그 로그만 남긴다. 호출하는 곳: 데이터 전송 뒤 새 테이블 열기(`DatabaseTransferConsumer.java:815`). 영향은 작다.
    (2026-11-08 다시 확인: 남은 유일한 조용히 끊김. Swing 마법사는 그 옵션을 끄고 시작하지만 SWT에서 저장한 전송 작업은 여기에 닿는다. 표의 E12)
    (2026-11-08 고침: 개체 탐색기에서 그 테이블을 보인다, `chromite/transfer-tasks`, [swing-database-tasks.md](../swing-database-tasks.md) "데이터 전송 작업")
+   (2026-12-05: 고른 뒤 Object Details를 연다, 앱 변경 248, `chromite/open-object-details-paths`)
 
 ## A. SQL 편집기 (`ui.editors.sql`, `ui.editors.sql.terminal`, 트랜잭션 도구는 `core`)
 
@@ -149,7 +150,7 @@
 | E9 | 개체 만들기 대화상자(열·제약·FK·인덱스·시퀀스·프로시저 이름, 사전) | `EditObjectDialog`, `Edit*Page`, `CreateSequencePage`, `EditDictionaryPage` | 일부 | `DesignerDialogs`(PostgreSQL·SQL Server·MySQL/MariaDB·Oracle), New View/Procedure/Function 틀, 2026-11-08 폴더의 New Sequence… 등 틀과 이름·데이터베이스 대화상자([swing-create-objects.md](../swing-create-objects.md)) | 중간 | 사전(가상 모델 설명 열) 없음: Swing에 쓰는 곳이 없음. 조사 당시: 시퀀스·사전 없음 |
 | E10 | 저장 흐름과 스크립트 미리 보기 | `EntityEditor` 저장 확인 | 있음 | `ScriptPreviewDialog`(Execute / Open in Query Window / Copy) | 높음 | 디자이너·보안 창에서 |
 | E11 | 개체 삭제·이름 바꾸기(스크립트 미리 보기, 연쇄 옵션) | `DBEObjectMaker.deleteObject`, `DBEObjectRenamer` | **있음** (2026-11-07, #119: Object Explorer의 Delete·Rename(F2)이 객체 관리자가 있는 DB 객체에서 켜짐, 연쇄 삭제·기존 연결 닫기 옵션, 늘 스크립트 미리 보기(`ExplorerObjectCommands.java`:318-420, :530), C-10·C-11, [swing-explorer-object-actions.md](../swing-explorer-object-actions.md)). 조사 당시: 없음 | Delete는 연결·로그인·사용자·역할만(swing-security.md), Rename은 연결만 | 중간 | DROP은 쿼리로 직접. 영역 A(탐색기)와 겹칠 수 있음 |
-| E12 | `openEntityEditor` 호출 | `DesktopUI.openEntityEditor` | 수정함(2026-11-08, `chromite/transfer-tasks`) | 위 요약 8 | 낮음 | `SwingPlatformUI.openEntityEditor`가 개체 탐색기에서 그 객체를 보임(Swing에는 객체 편집기가 없음). SWT에서 저장한 복사 작업("끝나면 테이블 열기" 켜짐)을 Database Tasks에서 실행하면 새 테이블이 개체 탐색기에서 골라짐을 확인. 그 작업은 데이터 전송 마법사로도 열림([swing-database-tasks.md](../swing-database-tasks.md) "데이터 전송 작업"). 조사 당시: 조용히 끊김(디버그 로그만) |
+| E12 | `openEntityEditor` 호출 | `DesktopUI.openEntityEditor` | 수정함(2026-11-08, `chromite/transfer-tasks`; 2026-12-05 Object Details, `chromite/open-object-details-paths`) | 위 요약 8 | 낮음 | `SwingPlatformUI.openEntityEditor`가 개체 탐색기에서 그 객체를 고르고 Object Details를 엶(F7·Ctrl+클릭과 같은 `MainFrame.openObjectDetails`, 같은 노드면 열린 탭, 앱 변경 248). 2026-12-05 SWT 형식 복사 작업(SQL Server → PostgreSQL 새 테이블, "끝나면 테이블 열기" 켜짐)을 Database Tasks에서 실행하면 새 테이블이 골라지고 그 세부 정보 탭이 열림을 확인([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"). 2026-11-08에는 개체 탐색기에서 고르기만 했다(그때 Swing에는 객체 편집기가 없었음). 그 작업은 데이터 전송 마법사로도 열림([swing-database-tasks.md](../swing-database-tasks.md) "데이터 전송 작업"). 조사 당시: 조용히 끊김(디버그 로그만) |
 
 ## D. 연결 편집기 (`ui.editors.connection`)
 
@@ -229,3 +230,4 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
   요약 수: 결과 뷰어 있음 17 → 19, 일부 7 → 5(합계 있음 79, 일부 27).
 - 2026-11-08 S27 비고: 실제 계획 토글을 Oracle·Altibase로 넓히고 그 밖의 연결은 끔(`chromite/actual-plan-more-dbs`). 상태는 그대로, 요약 수는 고치지 않음.
 - 2026-11-08 S3 근거: 결과 집합마다 탭, 고정은 고른 결과 탭 하나(앱 변경 #7, `chromite/result-tabs`). 상태는 그대로, 요약 수는 고치지 않음.
+- 2026-12-05 E12 근거: `openEntityEditor`가 고른 뒤 Object Details를 엶(앱 변경 248, `chromite/open-object-details-paths`). 상태는 그대로, 요약 수는 고치지 않음.

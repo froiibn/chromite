@@ -85,7 +85,8 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
     - 이 마법사들이 보여 주지 않는 작업(여러 파일 가져오기, 다른 원본 종류)은 "이 창이 보여 주지 않는 방식"이라고 알리고 열지 않는다. 실행·삭제는 된다.
   - **삭제**: 다른 작업과 같다(삭제 / 취소, 취소가 기본).
 - **SWT에서 저장한 작업**: 저장 형식이 같아 목록에 나오고 위와 같이 실행·편집·삭제된다. SWT 작업의 "끝나면 테이블 열기"(Swing 마법사는 끔)는
-  이제 그 테이블을 개체 탐색기에서 보여 준다(전에는 아무 일도 하지 않음, swt-parity B-E12). 화면에 칸이 없는 SWT 설정(날짜·숫자 형식 프로필,
+  그 테이블을 개체 탐색기에서 고르고 Object Details를 연다(F7과 같은 문서, 2026-12-05부터. 그 전에는 고르기만 했고 2026-11-08 전에는 아무 일도
+  하지 않음, swt-parity B-E12). 화면에 칸이 없는 SWT 설정(날짜·숫자 형식 프로필,
   내보낸 뒤 명령)은 편집 후 다시 저장해도 남는다.
 - 연결 열: 내보내기·복사는 원본 연결, 가져오기는 대상 연결(저장된 설정에서 읽음, 연결하지 않음).
 
@@ -131,7 +132,7 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 | `ui.swing` `DataImportWizard`, `DataImportTargetPage` | 가져오기 작업 편집(`openForTask`, 열 선택 다시 적용), 새 테이블 이름·스키마 미리 고르기 |
 | `ui.swing` `DataTransferObjects` | 저장된 형식 속성을 속성 형식으로 바꾸기(`convertProcessorProperties`) |
 | `ui.swing` `SqlScriptTaskDialog` (새) | SQL 스크립트 작업 만들기·고치기 |
-| `ui.swing` `SwingPlatformUI` | `openEntityEditor`: 개체 탐색기에서 그 객체를 보임(B-E12) |
+| `ui.swing` `SwingPlatformUI` | `openEntityEditor`: 개체 탐색기에서 그 객체를 고르고 Object Details를 엶(B-E12, `MainFrame.openObjectDetails`) |
 
 작업은 모델의 작업 관리자(`DBTTaskManager`, 프로젝트의 `.dbeaver/tasks.json`)에 저장되고, 실행 기록과 로그도 모델이 남긴다(`TaskRunJob`, 작업 통계 폴더).
 작업 형식은 모델에 이미 있는 것을 그대로 쓴다: `pgDatabaseBackup`, `pgDatabaseRestore`, `pgScriptExecute`, `mysqlDatabaseBackup`, `mysqlDatabaseRestore`,
@@ -194,8 +195,12 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 - **복사 단계의 건너뛴 테이블.** 전에는 마침에서 건너뛴 테이블의 파이프를 설정에서 지웠다(모델이 그 원본도 읽기 때문). 작업으로 저장한 뒤에도 마법사를
   계속 쓰므로, 지우기 전 파이프를 기억해 단계로 돌아오거나 다시 저장·실행할 때 되살린다.
 - **B-E12.** 모델은 새 테이블로 옮긴 뒤 "끝나면 테이블 열기"가 켜져 있으면 객체 편집기를 연다(`openEntityEditor`). Swing에는 객체 편집기가 없어
-  디버그 로그만 남겼고, SWT에서 저장한 작업은 이 옵션이 켜져 있어 조용히 아무 일도 하지 않았다. Swing에서 객체를 여는 가장 가까운 동작인
-  개체 탐색기에서 보이기로 바꿨다(오류 탐색기의 "개체 탐색기에서 보기"와 같은 `revealNode`).
+  디버그 로그만 남겼고, SWT에서 저장한 작업은 이 옵션이 켜져 있어 조용히 아무 일도 하지 않았다. 2026-11-08에는 Swing에서 객체를 여는 가장 가까운
+  동작인 개체 탐색기에서 보이기로 바꿨다(오류 탐색기의 "개체 탐색기에서 보기"와 같은 `revealNode`).
+  2026-12-05(앱 변경 248)부터는 Swing의 개체 편집기에 해당하는 Object Details가 있으므로, F7과 Ctrl+클릭이 쓰는 같은 길로 연다: 트리에서 노드를
+  고른 뒤 `MainFrame.openObjectDetails`(같은 노드의 탭이 열려 있으면 그 탭을 앞으로). 두 번째 문서 화면을 만들지 않는다. 노드를 찾지 못한 객체는
+  전과 같이 디버그 로그만 남긴다. 노드 판(`openEntityEditor(DBNNode, pageId)`)도 같고, 페이지 ID(SWT 편집기의 페이지)는 쓰지 않는다. 예약 실행(무인)은
+  전과 같이 열지 않고 로그에만 남긴다.
 
 ### SQL 스크립트 작업
 
@@ -226,7 +231,7 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 | 데이터 전송 작업 저장·편집 | 작업 설정 마법사(작업 페이지, 작업 변수) | 각 마법사의 작업으로 저장…(이름만 물음), 편집은 같은 마법사. 저장 형식은 같음. 작업 변수·폴더 없음 |
 | 작업 실행 확인 | 묻지 않음 | 실행 / 취소(취소가 기본), 대상 비우기·다시 만들기와 스크립트 목록을 적음 |
 | SQL 스크립트 작업의 커밋 | 자동 커밋을 끄면 끝에 커밋, 오류면 롤백. 자동 커밋 세션은 수동으로 바꿨다 되돌림 | 세션의 커밋 방식을 바꾸지 않음. 세션에 열린 트랜잭션(자동 커밋의 명시적 트랜잭션 포함)이 있으면 실행 전·후에 커밋 / 롤백을 물음 |
-| SWT 작업의 "끝나면 테이블 열기" | 객체 편집기 | 개체 탐색기에서 그 테이블을 보임 |
+| SWT 작업의 "끝나면 테이블 열기" | 객체 편집기 | 개체 탐색기에서 그 테이블을 고르고 Object Details를 엶 |
 
 ## 확인 (2026-11-08)
 
@@ -350,3 +355,5 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   (`TaskRunJob`, `ReadOnlyConnectionGuard`, 앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
 - 2026-12-02 저장된 SQL 도구 작업(TRUNCATE, VACUUM, 트리거 등)도 읽기 전용 연결에서 같은 거절을 받고, 쿼리 창이 쓰는 주 세션 대신 실행만의 세션에서 돈다
   (앱 변경 233·235, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "저장된 SQL 도구 작업")
+- 2026-12-05 SWT 작업의 "끝나면 테이블 열기"(`openEntityEditor`)가 개체 탐색기에서 고른 뒤 Object Details를 엶(F7·Ctrl+클릭과 같은 길). 앱 변경 248,
+  `chromite/open-object-details-paths`. 확인: [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"

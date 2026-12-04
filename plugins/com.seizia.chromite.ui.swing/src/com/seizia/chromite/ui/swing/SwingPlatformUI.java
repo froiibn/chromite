@@ -76,7 +76,7 @@ import java.util.function.Supplier;
  * 기다린다(이미 EDT이면 바로 실행). A단계는 {@link JOptionPane} 기반의 단순한 대화상자로 구현했고,
  * B단계에서 진행 표시({@link ProgressDialog})와 비모달 알림({@link NotificationToast})을 더했다.
  * 아직 화면이 없는 기능(객체 선택 등)은 {@code ConsoleUserInterface}와 같은 안전한 기본값을
- * 돌려주며 {@code // Phase C:} 주석으로 무엇이 빠졌는지 표시한다. 객체 편집기 요청은 Object Explorer에서 그 객체를 보여 준다.
+ * 돌려주며 {@code // Phase C:} 주석으로 무엇이 빠졌는지 표시한다. 객체 편집기 요청은 그 객체의 Object Details를 연다(F7과 같은 길).
  * {@code ConsoleUserInterface}를 상속하지 않은 것은, 어떤 메서드가 아직 콘솔 동작인지 이 클래스만 보고 알 수 있게 하기 위해서다.
  *
  * 변경 이력:
@@ -104,6 +104,9 @@ import java.util.function.Supplier;
  *   개체 탐색기·파일 탐색기·연결 편집 열기는 로그에만 남김(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
  * - 2026-11-22 {@code showError}가 사용자 자신의 취소({@link ErrorText#isUserCancel})는 오류 창 없이 디버그 로그에만 남김. 취소를 따로
  *   잡지 않는 호출이 취소 예외의 영어 문구를 오류 창에 보이던 것(앱 변경 #167, docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-05 {@code openEntityEditor}가 Object Explorer에서 고르기만 하던 것: 고른 뒤 그 노드의 Object Details를 엶(F7·Ctrl+클릭과 같은
+ *   {@link MainFrame#openObjectDetails}, 같은 노드면 열린 탭). 고르기만 한 것은 Swing에 개체 편집기가 없던 때의 대신이었다. 노드가 없는
+ *   객체는 그대로 디버그 로그만 (앱 변경 248, docs/chromite/swing-database-tasks.md "데이터 전송 작업")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -629,13 +632,14 @@ public class SwingPlatformUI implements DBPPlatformUI {
     }
 
     /**
-     * Swing has no object editor: the object is shown in Object Explorer instead. The model asks for it after a data transfer
-     * into a new table when "open the table when done" is set, which data transfer tasks saved by SWT have (the Swing wizards
-     * turn it off). Called from a background job; the node is looked up there.
+     * The object editor of Swing is the Object Details document: the object's node is selected in Object Explorer and its
+     * details open, as F7 and Ctrl+click in a query window do. The model asks for it after a data transfer into a new table
+     * when "open the table when done" is set, which data transfer tasks saved by SWT have (the Swing wizards turn it off and
+     * open query windows instead). Called from a background job; the node is looked up there.
      */
     @Override
     public void openEntityEditor(@NotNull DBSObject object) {
-        if (UnattendedRuns.skip(null, "Show in Object Explorer: " + object.getName())) { //$NON-NLS-1$
+        if (UnattendedRuns.skip(null, "Open Object Details: " + object.getName())) { //$NON-NLS-1$
             return;
         }
         DBNDatabaseNode node = DBNUtils.getNodeByObject(object);
@@ -647,26 +651,31 @@ public class SwingPlatformUI implements DBPPlatformUI {
             log.debug("No navigator node to show for " + object.getName());
             return;
         }
-        revealInExplorer(node);
+        openObjectDetails(node);
     }
 
+    /**
+     * The page id names a page of an SWT object editor, which Object Details does not have: it is not used.
+     */
     @Override
     public void openEntityEditor(@NotNull DBNNode selectedNode, @Nullable String defaultPageId) {
-        if (UnattendedRuns.skip(null, "Show in Object Explorer: " + selectedNode.getNodeDisplayName())) { //$NON-NLS-1$
+        if (UnattendedRuns.skip(null, "Open Object Details: " + selectedNode.getNodeDisplayName())) { //$NON-NLS-1$
             return;
         }
         if (selectedNode instanceof DBNDatabaseNode node) {
-            revealInExplorer(node);
+            openObjectDetails(node);
         } else {
             log.debug("No object to show for " + selectedNode.getNodeDisplayName());
         }
     }
 
-    private static void revealInExplorer(@NotNull DBNDatabaseNode node) {
+    private static void openObjectDetails(@NotNull DBNDatabaseNode node) {
         SwingUtilities.invokeLater(() -> {
             for (Frame frame : Frame.getFrames()) {
                 if (frame instanceof MainFrame mainFrame && mainFrame.isDisplayable()) {
+                    // The object's place in the tree, then its details document (an open one comes to the front)
                     mainFrame.revealNode(node);
+                    mainFrame.openObjectDetails(node);
                     return;
                 }
             }
