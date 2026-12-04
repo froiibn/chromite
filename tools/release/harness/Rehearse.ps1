@@ -23,6 +23,9 @@
 #   file removed.
 # - 2026-11-25 The wait for the rehearsal site reads once per round (Get-Http -Once): it is its own loop, and the
 #   new retry of Get-Http would stretch its 20 seconds to minutes.
+# - 2026-12-05 The tag's scripts are unpacked with System32 tar.exe by full path, and each tag's deploy script runs with
+#   Windows' OpenSSH and curl first on PATH (Invoke-WithWindowsTools): started from Git Bash, 'tar.exe' was GNU tar
+#   and the 26.1.11 rehearse stopped with "Cannot connect to D: resolve failed".
 
 function Get-OpenSshTool([string]$Name) {
     $ssh = Get-Cfg 'rehearsal.sshExe'
@@ -47,7 +50,7 @@ function Get-HostLines([string]$Command) {
 # Runs a deploy script (a tag's own copy) and reads its result lines.
 function Invoke-DeployScript([string]$Script, [string[]]$Arguments, [string]$What) {
     Say "running $What"
-    $r = Invoke-Native -Exe 'pwsh' -Arguments (@('-NoProfile', '-File', $Script) + $Arguments) -AllowFail -What $What
+    $r = Invoke-WithWindowsTools { Invoke-Native -Exe 'pwsh' -Arguments (@('-NoProfile', '-File', $Script) + $Arguments) -AllowFail -What $What }
     return Read-DeployOutput $r
 }
 
@@ -84,7 +87,7 @@ function Export-TagScripts([string]$Ver, [string]$Dir) {
     New-Item -ItemType Directory -Force $Dir | Out-Null
     $tar = "$Dir.tar"
     Invoke-Git @('archive', '--format=tar', '-o', $tar, "v$Ver", 'tools/release', 'site') -Quiet | Out-Null
-    Invoke-Native -Exe 'tar.exe' -Arguments @('-xf', $tar, '-C', $Dir) -Quiet -What 'tar -x' | Out-Null
+    Invoke-Native -Exe (Get-WindowsTool 'tar.exe') -Arguments @('-xf', $tar, '-C', $Dir) -Quiet -What 'tar -x' | Out-Null
     Remove-Item -LiteralPath $tar -Force
     return (Join-Path $Dir 'tools/release/deploy-chromite-site.ps1')
 }
