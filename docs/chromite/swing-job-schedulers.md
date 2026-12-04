@@ -76,6 +76,13 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 - **pg_cron 노드는 늘 보인다.** pg_cron은 `cron.database_name` 데이터베이스 한 곳에만 설치되고, 설치는 `shared_preload_libraries`와 서버 재시작이
   필요하다(확장을 설치하지 않는다). 노드는 모든 데이터베이스에 두고 보조 글자로 "설치되지 않음" / "권한 없음" / 버전을 알리며, 설치되지 않았으면
   아래 폴더를 숨기고(`visibleIf="object.installed"`) 명령을 도구 설명과 함께 끈다.
+- **pgAgent가 없는 데이터베이스.** 관리 폴더의 pgAgent "작업"(DBeaver 폴더)은 `pgagent.pga_job`을 바로 읽어서, pgAgent가 없는 데이터베이스에서는
+  42P01(`relation "pgagent.pga_job" does not exist`)로 실패하고 쿼리 관리자에 ERROR를 남기며 "Error accessing pgAgent jobs" 대화상자를 띄웠다.
+  폴더를 한 번 연 뒤에는 연결·데이터베이스를 새로 고칠 때마다(스키마 비교 뒤의 새로 고침 포함) 사용자가 폴더를 건드리지 않아도 다시 떴다.
+  이제 `PostgreDatabase.JobCache`가 목록을 읽기 전에 카탈로그(`pg_class`·`pg_namespace`)에서 `pgagent.pga_job`이 있는지 보고, 없으면 읽지 않고
+  빈 목록을 둔다(폴더는 그대로 보이고 비어 있다). pg_cron처럼 확장 목록(`pg_extension`)을 보지 않는 것은 pgAgent가 확장이 아닌 설치 스크립트로
+  들어간 데이터베이스도 있어서다. 카탈로그 확인은 pgagent 스키마 권한이 필요 없어서, 표는 있는데 권한이 없거나 표가 망가진 경우는 전처럼 표를 읽고
+  서버 오류를 대화상자로 알린다. 새로 고치면 다시 확인하므로 나중에 설치한 pgAgent도 보인다.
 - **pg_cron 버전 차이는 카탈로그에서 읽는다.** 작업 이름(1.3), `cron.alter_job`·`cron.job_run_details`·`active` 열·`cron.schedule_in_database`(1.4)가 실제로
   있는지 `pg_proc`·`pg_attribute`로 확인해 칸과 명령을 켜고 끈다. 사용 안 함으로 새 작업을 만들 때는 `cron.alter_job(job_id := cron.schedule(...), active := false)`
   한 문으로 만든다(새 작업 번호를 따로 읽지 않으려고). 같은 이름으로 `cron.schedule`을 부르면 pg_cron이 그 작업을 덮어써서 창이 이름이 겹치는지 먼저 막는다.
@@ -129,7 +136,7 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 
 - 새 파일: `ext.oracle/.../model/scheduler/*`(Java 9 + 문구 2), `ext.postgresql/.../model/cron/*`(Java 8 + 문구 2), `ext.mysql/.../model/scheduler/*`(Java 4 + 문구 2),
   Swing 번들 `Scheduler*.java` 3개·`ScheduleBuilderDialog`·`OracleJobDialog`·`PgCronJobDialog`·`MySQLEventDialog`, `internal/SchedulerMessages`(+ properties 2).
-- 고친 파일(DBeaver 원본): `OracleSchema`(게터·새로 고침), `PostgreDatabase`(게터·새로 고침), Oracle·PostgreSQL `plugin.xml`(트리), 세 ext의 `MANIFEST.MF`(패키지 내보내기),
+- 고친 파일(DBeaver 원본): `OracleSchema`(게터·새로 고침), `PostgreDatabase`(게터·새로 고침, pgAgent 작업 표 확인), Oracle·PostgreSQL `plugin.xml`(트리), 세 ext의 `MANIFEST.MF`(패키지 내보내기),
   Oracle·PostgreSQL `OSGI-INF/l10n/bundle(_ko).properties`.
 - 고친 파일(Chromite): `ObjectExplorerPanel`, `NodeIcons`.
 
@@ -169,3 +176,5 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 ## 변경 이력
 
 - 2026-11-07 최초 작성: Oracle 스케줄러(일정, 작업 실행 기록, 실행 중인 작업, 작업 창·명령), pg_cron 노드와 작업, MySQL/MariaDB 이벤트 창·명령·이벤트 스케줄러 상태.
+- 2026-12-05 pgAgent가 없는 데이터베이스의 관리 > 작업은 빈 목록: 표가 있는지 카탈로그에서 먼저 보고 없으면 읽지 않는다. 작업 폴더를 연 채 새로 고칠
+  때마다 42P01 오류 대화상자가 뜨던 것(앱 변경 255, "설계 결정과 이유"의 "pgAgent가 없는 데이터베이스").

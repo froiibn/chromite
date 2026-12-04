@@ -62,6 +62,8 @@ import java.util.*;
  * - 2026-11-07 pg_cron 노드 {@link #getCronScheduler}, 새로 고침 때 다시 만듦 (docs/chromite/swing-job-schedulers.md)
  * - 2026-11-08 {@link #setCollate}·{@link #setCtype}: 새 데이터베이스 대화상자가 고른 LC_COLLATE·LC_CTYPE를 CREATE DATABASE에 넘김
  *   (docs/chromite/swing-create-objects.md)
+ * - 2026-12-05 {@link JobCache}: pgAgent 작업 표가 없는 데이터베이스는 빈 목록(읽지 않음). 작업 폴더를 연 채 새로 고칠 때마다
+ *   42P01 오류 대화상자가 뜨던 것 (앱 변경 255, docs/chromite/swing-job-schedulers.md "pgAgent가 없는 데이터베이스")
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -1463,6 +1465,35 @@ public class PostgreDatabase extends JDBCRemoteInstance
     }
 
     public static class JobCache extends JDBCObjectLookupCache<PostgreDatabase, PostgreJob> {
+        /**
+         * pgAgent is optional (an extension, or the schema of its older install script): a database without its job table
+         * has no pgAgent jobs, so the list is empty and the job table is not read. Reading it anyway failed with 42P01,
+         * logged an ERROR in the query manager and opened the error dialog on every Refresh while the Jobs folder was open.
+         * The check reads the catalog only, so it needs no privilege on the pgagent schema: a login without one still
+         * reads the table and gets its real error (permission denied).
+         */
+        @Override
+        protected synchronized void loadObjects(DBRProgressMonitor monitor, PostgreDatabase database) throws DBException {
+            if (!isFullyCached() && !monitor.isForceCacheUsage() && !monitor.isCanceled()
+                && !DBWorkbench.getPlatform().isUnitTestMode() && !hasJobTable(monitor, database)) {
+                setCache(Collections.emptyList());
+                return;
+            }
+            super.loadObjects(monitor, database);
+        }
+
+        private static boolean hasJobTable(@NotNull DBRProgressMonitor monitor, @NotNull PostgreDatabase database) throws DBException {
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, database, "Check pgAgent job table");
+                 JDBCStatement statement = session.createStatement();
+                 JDBCResultSet resultSet = statement.executeQuery(
+                     "SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+                         "WHERE n.nspname = 'pgagent' AND c.relname = 'pga_job'")) {
+                return resultSet.next();
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, database.getDataSource());
+            }
+        }
+
         @NotNull
         @Override
         public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull PostgreDatabase database, @Nullable PostgreJob object, @Nullable String objectName) throws SQLException {
@@ -1481,7 +1512,7 @@ public class PostgreDatabase extends JDBCRemoteInstance
 
         @Override
         protected boolean handleCacheReadError(@NotNull Exception error) {
-            DBWorkbench.getPlatformUI().showError("Error accessing pgAgent jobs", "Can't access pgAgent jobs.\n\nThis database may not have the extension installed or you don't have sufficient permissions to access them.\n\nIf you believe that this is Chromite's fault, please report it.", error);
+            DBWorkbench.getPlatformUI().showError("Error accessing pgAgent jobs", "Can't access pgAgent jobs.\n\nYou may not have sufficient permissions to access them, or the pgagent schema may be incomplete.\n\nIf you believe that this is Chromite's fault, please report it.", error);
             setCache(Collections.emptyList());
             return true;
         }
