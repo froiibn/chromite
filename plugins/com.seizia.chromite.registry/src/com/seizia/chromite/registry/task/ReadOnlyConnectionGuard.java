@@ -37,12 +37,13 @@ import org.jkiss.dbeaver.DBException;
  *     데이터베이스를 바꾸는 형식을 정한다. 코드에 작업 ID를 적지 않는다. 작업의 연결은 처리기가 저장된 설정에서 알려 준다
  *     ({@link DBTTaskInfoCollector}, 연결하지 않음). 연결을 알려 주지 않는 처리기의 작업은 여기서 판단할 수 없어 그대로 실행된다.</li>
  *     <li>작업 실행기를 거치지 않는 일(SQL Server 복원, 유지 관리 대화상자의 바꾸는 동작)은 {@link #checkWritable}을 직접 부른다.</li>
- *     <li>거절 문구는 쿼리 창의 읽기 전용 거절(앱 변경 213, {@code editor_sql_read_only_refused})과 같은 꼴이다.</li>
+ *     <li>거절 문구는 쿼리 창의 읽기 전용 거절(앱 변경 213, {@code ModelSQLMessages.model_sql_exec_read_only_refused})과 같은 꼴이다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-02 최초 작성: 읽기 전용 연결에서 네이티브 도구 작업·복원·유지 관리가 데이터베이스를 바꾸던 것을 막음(앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-05 주석만: 쿼리 창 거절 글의 키 이름을 고침(글이 model.sql로 옮겨짐, 앱 변경 234)
  */
 public final class ReadOnlyConnectionGuard {
 

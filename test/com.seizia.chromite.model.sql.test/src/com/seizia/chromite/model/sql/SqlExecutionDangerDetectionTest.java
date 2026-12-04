@@ -38,6 +38,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "SQL 실행 안전")
+ * - 2026-12-05 주석만: 쿼리 창의 DROP 판단이 {@code SQLReadOnlyCheck.isDrop}으로 옮겨짐(앱 변경 234)
  */
 public class SqlExecutionDangerDetectionTest extends ChromiteUnitTest {
 
@@ -107,7 +108,7 @@ public class SqlExecutionDangerDetectionTest extends ChromiteUnitTest {
     }
 
     /**
-     * The decision of {@code SqlExecutionSafety.isDrop}: JSQLParser first, the LSM parser for what it cannot read.
+     * The decision of {@code SQLReadOnlyCheck.isDrop} that the query window uses: JSQLParser first, the LSM parser for what it cannot read.
      */
     private boolean isDrop(@NotNull String sql) {
         SQLQuery query = new SQLQuery(null, sql);
