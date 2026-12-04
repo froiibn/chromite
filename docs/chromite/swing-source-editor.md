@@ -78,13 +78,20 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
   [swing-query-commands.md](swing-query-commands.md) "저장 루틴 DDL 글을 그대로 실행") 쿼리 창에는 `DELIMITER`가 없어도 되지만, 클립보드로 mysql 클라이언트
   등에 붙여도 실행되도록 그대로 둔다. 쿼리 창은 `DELIMITER` 줄을 처리한다(실행 엔진의 구문 분석기가 구분자를 바꿈). `generateScript`와 달리
   `DELIMITER $$` 뒤의 빈 `$$` 문장은 넣지 않고, 줄 끝은 편집기와 같은 LF다.
-- **DB/스키마 맞추기:** 쿼리 창은 연결의 기본(주) 실행 문맥에서 실행한다. 스크립트를 만들기 전에 그 문맥의 기본 카탈로그·스키마를 개체가 있는 곳으로 바꾼다
-  (편집기의 기본 DB/스키마 콤보와 같은 `DBExecUtils.setExecutionContextDefaults`). 그래서
-  - PostgreSQL은 다른 DB의 개체도 그 DB에서 실행된다(DB를 바꾸면 `PostgreDataSource.setActiveDatabase`로 기본 인스턴스가 바뀜).
-  - 관리자가 DB·스키마 전환 문장(`USE`, `ALTER SESSION`)을 "기본값과 다를 때만" 넣고 끝에 원래대로 되돌리는 문장을 붙이는데, 맞춘 뒤 만들므로 되돌리는 문장이 없다.
-  - 창의 기본 DB/스키마 콤보와 상태 줄이 개체의 DB/스키마를 보인다(SSMS에서 Modify 창이 `USE`로 그 DB에 있는 것과 같음).
-- **SQL Server `USE`:** SSMS의 Modify처럼 맨 앞에 `USE <db>` 배치를 늘 넣는다(문장은 `SQLServerObjectManager.addDatabaseSwitchAction1` 39행과 같다).
+- **DB/스키마 맞추기:** 2026-11-29부터 스크립트를 만들기 전에 주 문맥을 옮기지 않는다(아래 "창이 도는 DB/스키마"). 그래서 주 문맥의 기본 DB/스키마가
+  개체의 것과 다르면 관리자가 DB·스키마 전환 문장(`USE`, `ALTER SESSION`)을 앞에 넣고 끝에 되돌리는 문장을 붙인다. 쿼리 창 글은 되돌리는 문장을 뺀다
+  (`OPTION_SKIP_DEFAULTS_RESTORE`). 창의 기본 DB/스키마 콤보와 상태 줄은 개체의 DB/스키마를 보인다(SSMS에서 Modify 창이 `USE`로 그 DB에 있는 것과 같음).
+- **SQL Server `USE`:** SSMS의 Modify처럼 맨 앞에 `USE <db>` 배치를 늘 넣는다(문장은 `SQLServerObjectManager.addDatabaseSwitchAction1`과 같다).
   창을 연 뒤 기본 DB를 바꿔도 개체의 DB에서 실행되게 하기 위해서다. 다른 방언은 관리자의 문장이 스키마(MySQL은 DB)까지 붙인 이름을 쓴다.
+  개체의 DB로 가는 문장은 이 맨 앞 배치가 맡는다(`SourceScripts.renderScript`): 관리자가 같은 `USE <db>`를 넣었으면 글로 옮길 때 뺀다. 관리자의 문장은
+  탐색기의 삭제·이름 바꾸기·새 개체처럼 주 문맥에서 바로 실행하는 길에 필요하므로 관리자에 둔다. 빼는 것은 다른 `USE`(클립보드 글 끝의 기본 DB로 돌아가기)가
+  나오기 전까지다. 2026-11-29부터 12-05까지는 주 문맥의 기본 DB(보통 `master`)가 개체의 DB와 다르면 Modify·ALTER 대상(창·클립보드) 글이
+  `USE <db>` / `GO`를 두 번, Schema Compare 글은 맨 앞과 개체마다 한 번 더 가졌다(앱 변경 #229). 실행 결과는 같았다.
+- **Oracle 형식 머리의 CREATE OR REPLACE (앱 변경 #256):** `OracleDataTypeManager`가 형식 머리에 `CREATE OR REPLACE`를 붙일 때
+  `OracleUtils.insertCreateReplace`를 쓴다(이미 있으면 그대로). 읽은 선언(`OracleDataType.getObjectDefinitionText`, `getSource(…, insertCreateReplace=true)`)은
+  이미 `CREATE OR REPLACE TYPE …`이라 전에는 `CREATE OR REPLACE CREATE OR REPLACE TYPE …`가 되었다. 지금 화면에서는 이 길에 닿지 않는다:
+  Modify는 프로시저·뷰·트리거·패키지만(`appliesModify`), 새 형식은 틀(`generateNew`), 이름만 만들기는 형식을 빼고, 속성 창은 숨은 정의 속성을 보이지 않으며,
+  Schema Compare는 형식을 비교하지 않는다. 다른 Oracle 관리자(프로시저·패키지·뷰·트리거·구체화된 뷰)는 읽은 정의를 그대로 쓰거나 `CREATE`가 없을 때만 붙여 같은 겹침이 없다.
 
 ### 템플릿 (New View/Procedure/Function)
 
@@ -194,3 +201,6 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   SQL 생성 ▸ DDL의 객체 하나)도 수정 창과 같이 개체의 DB에서 돈다(`SourceScripts.switchesToObjectDatabase` → `QueryWindows.openPlacedScript`). "창이 도는 DB/스키마"에
   한 줄 더함(`chromite/scripting-create-own-session`, 앱 변경 #199, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
   "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 SQL Server 스크립트의 겹친 `USE <db>` / `GO`를 없앰(`SourceScripts.renderScript`가 맨 앞 배치와 같은 관리자의 `USE`를 뺌),
+  Oracle 형식 머리의 겹친 `CREATE OR REPLACE`를 없앰(`OracleDataTypeManager`). "DB/스키마 맞추기"를 2026-11-29 뒤의 동작으로 고쳐 씀
+  (`chromite/duplicate-script-prefix`, 앱 변경 #229·#256). 회귀 테스트는 실행하지 않았다.

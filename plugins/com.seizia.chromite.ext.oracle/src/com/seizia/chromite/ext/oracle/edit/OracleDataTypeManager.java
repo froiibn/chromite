@@ -39,6 +39,12 @@ import java.util.Map;
 
 /**
  * OracleDataTypeManager
+ *
+ * 변경 이력:
+ * - 2026-12-05 Chromite: 형식 머리의 {@code CREATE OR REPLACE}를 {@link OracleUtils#insertCreateReplace}로 붙임(이미 있으면 그대로).
+ *   읽은 선언({@code OracleDataType#getObjectDefinitionText})은 이미 {@code CREATE OR REPLACE TYPE …}이라 앞에 또 붙어
+ *   {@code CREATE OR REPLACE CREATE OR REPLACE TYPE …}가 되었다. 새 형식의 선언({@code TYPE … AS OBJECT})에는 전처럼 붙는다
+ *   (앱 변경 #256, docs/chromite/swing-source-editor.md "Oracle 형식 머리의 CREATE OR REPLACE")
  */
 public class OracleDataTypeManager extends SQLObjectEditor<OracleDataType, OracleSchema> {
 
@@ -116,7 +122,7 @@ public class OracleDataTypeManager extends SQLObjectEditor<OracleDataType, Oracl
             actionList.add(
                 new SQLDatabasePersistAction(
                     "Create type header",
-                    "CREATE OR REPLACE " + header)); //$NON-NLS-1$
+                    OracleUtils.insertCreateReplace(dataType, false, header)));
         }
         String body = OracleUtils.normalizeSourceName(monitor, dataType, true);
         if (!CommonUtils.isEmpty(body)) {
