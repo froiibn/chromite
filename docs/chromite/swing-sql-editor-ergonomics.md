@@ -85,6 +85,13 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   파서로 찾아 자동완성과 같은 인자로 의미 모델을 만들고(`SqlCompletionAnalysis.recognizeStatement`), 그 위치 기호의 정의를 따라간다.
   그래서 별칭(`e.salary`)과 열 이름도 실제 열·테이블로 풀린다. 의미 분석이 풀지 못하면(EXEC 뒤 프로시저, DDL) 이름으로 찾는다
   (`SQLSearchUtils.findObjectsByFQN`, 연결의 기본 카탈로그·스키마 기준, 루틴 포함).
+  - 시퀀스(`NEXT VALUE FOR s`, `s.NEXTVAL`), 시노님(FROM), 인덱스(`DROP INDEX`, `ALTER INDEX`, 인덱스 힌트)도 찾는다(2026-12-05, 앱 변경 246).
+    이 종류는 드라이버마다 스키마의 `getChild`에 있기도 하고 없기도 해서, 테이블·뷰·루틴을 찾지 못했을 때만 이름이 가리키는 컨테이너
+    (한 부분 이름은 창의 기본 스키마·카탈로그, 한정한 이름은 그 한정자가 가리키는 스키마·데이터베이스)의 시퀀스·시노님·인덱스 목록을 이 순서로 본다.
+    어느 목록인지는 드라이버의 Object Explorer 트리 항목(plugin.xml의 `property`)으로 알아내므로 드라이버를 가리지 않는다.
+    같은 이름의 테이블·뷰가 있으면 전처럼 그것이다. 목록은 모델 캐시라 스키마마다 종류별로 처음 한 번만 읽는다(아래 "확인 (2026-12-05)").
+  - Oracle 공용 시노님(`PUBLIC`)은 찾지 않는다. 공용 시노님은 연결 전체에 하나의 목록이고(시험 DB 13,557개) 이름 하나를 위해 그것을
+    모두 읽으면 마우스 올림이 무거워진다.
 - 의미 모델에서 위치로 기호를 찾으려면 문장의 기호를 문맥에 등록해야 한다(SWT `SQLBackgroundParsingJob`이 `registerToken`으로 함).
   `recognizeStatement`가 등록한다. 자동완성 문맥은 이 등록을 읽지 않으므로 자동완성 동작은 바뀌지 않는다.
 - 이름 토큰: 일반 이름, 따옴표 이름(`"이름"`, 역따옴표), SQL Server `[이름]`(SQL 토큰 생성기가 전처리기 토큰으로 읽음), 함수 이름.
@@ -206,7 +213,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | 다른 DB 창의 세 부분 이름(SQL Server `chr_242.dbo.chr_242_t`를 master 창에서, PostgreSQL `chr_242.public.…`를 postgres 창에서), MySQL·MariaDB·Oracle의 `chr_242.…` | 노드를 고름 | 세부 정보가 열림. 창의 데이터베이스·스키마는 그대로(master, postgres, mysql, SYSTEM) |
 | 별칭 `t`, CTE `c` | 편집기에서 정의를 고름 | 같음(세부 정보 안 열림) |
 | 없는 이름 | 상태 줄 "…찾지 못했습니다" | 같음 |
-| SQL Server 시퀀스·시노님·인덱스, Oracle 시퀀스·시노님·인덱스, PostgreSQL 인덱스 | "찾지 못했습니다" | 같음(이름 찾기가 이 종류를 찾지 않음, 아래 "남긴 것") |
+| SQL Server 시퀀스·시노님·인덱스, Oracle 시퀀스·시노님·인덱스, PostgreSQL 인덱스 | "찾지 못했습니다" | 같음(이름 찾기가 이 종류를 찾지 않았음. 2026-12-05 고침, 아래 "확인 (2026-12-05, 앱 변경 246)") |
 
 - 모든 경우 창의 세션에 `USE`·`ALTER SESSION`·`SET search_path`·커밋·롤백이 가지 않았고(쿼리 관리자 기록), 열린 트랜잭션은 없었다.
 - 연결 새로 고침 뒤에도 같다. 회귀 테스트는 작성·실행하지 않았다.
@@ -235,10 +242,34 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 캡처: `D:\Tools\_scratch\open-object-details-paths\s\before\shots\`, `...\after\shots\`(앱 창만 Swing으로 그려 실제 앞뒤 순서대로 겹침).
 - 두 번째 모니터는 이 PC에서 흉내 내지 못해 확인하지 않았다. 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-05, 앱 변경 246)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(고치기 전 `origin/command` c41cf62ddf, 고친 뒤 둘 다).
+- 앱 사본(빈 작업 공간)에서 테스트 에이전트로 편집 영역의 `ToolTipSupplier`(마우스 올림)와 `LinkGenerator`(Ctrl+클릭)를 직접 불렀다.
+  SQL Server 2022, PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 23ai(1521)에서 임시 개체(`chr_246_*`, Oracle 사용자 `CHR_246`과 공용 시노님
+  `CHR_246_PSYN`)로 확인하고 지웠다. 같은 이름 확인용으로 SQL Server·MariaDB·MySQL·Oracle에 뷰와 이름이 같은 인덱스 `chr_246_v`를 두었다.
+
+| 종류 × DB | 전 | 후 |
+|---|---|---|
+| 테이블·뷰(5개 DB, 한 부분·스키마 한정·SQL Server 세 부분) | 설명, 세부 정보 열림 | 같음 |
+| 시퀀스: SQL Server `NEXT VALUE FOR s`/`dbo.s`/`chr_246.dbo.s`, Oracle `s.NEXTVAL`/`chr_246.s.NEXTVAL`, MariaDB `NEXT VALUE FOR s`/`NEXTVAL(chr_246.s)` | 설명 없음, "찾지 못했습니다" | "시퀀스" 설명, 시퀀스 세부 정보 |
+| 시퀀스: PostgreSQL(`FROM s`, 세 가지 이름) | 찾음(테이블 캐시) | 같음 |
+| 시노님: SQL Server `FROM syn`/`dbo.syn`/`chr_246.dbo.syn`, Oracle 개인 시노님 `syn`/`chr_246.syn` | 설명 없음, "찾지 못했습니다" | "동의어" 설명, 시노님 세부 정보 |
+| 인덱스: SQL Server `ALTER INDEX ix ON …`·`WITH (INDEX(ix))`, Oracle `ALTER INDEX ix`·`DROP INDEX chr_246.ix`, PostgreSQL `REINDEX INDEX ix`·`DROP INDEX public.ix`, MariaDB·MySQL `USE INDEX (ix)`·`DROP INDEX ix ON …` | 설명 없음, "찾지 못했습니다" | "인덱스" 설명, 인덱스 세부 정보 |
+| 뷰와 같은 이름의 인덱스가 있는 `chr_246_v`(SQL Server 세 부분, MariaDB·MySQL·Oracle 두 부분) | 뷰 | 뷰(바뀌지 않음) |
+| Oracle 공용 시노님 `chr_246_psyn`, `dual`, `NVL` | 찾지 못함 | 같음(의도, 위 S35) |
+| 없는 이름 | "찾지 못했습니다" | 같음 |
+
+- 질의(쿼리 관리자 기록): 테이블·뷰·루틴에서 찾지 못한 이름을 처음 찾을 때 그 스키마의 시퀀스·시노님·인덱스 목록을 한 번씩 읽는다
+  (SQL Server `sys.sequences`·`sys.synonyms`·`sys.indexes`, Oracle `ALL_SEQUENCES`·`ALL_SYNONYMS`·`ALL_INDEXES`). 목록은 모델 캐시에 남아
+  그 뒤의 마우스 올림(없는 이름, `getdate`, `NVL` 포함)은 질의를 더 보내지 않았다. Object Explorer에서 그 폴더를 펼쳐 이미 읽었으면 질의가 없다.
+  연결을 새로 열지 않고(마우스 올림은 연결된 창에서만), 창의 세션에 `USE`·`ALTER SESSION`·커밋·롤백이 가지 않았으며 열린 트랜잭션은 없었다.
+- 연결 새로 고침 뒤(SQL Server, Oracle)와 다시 연결 뒤(SQL Server)에도 시퀀스·시노님·인덱스를 찾았다. 새로 고침은 캐시를 비우므로 처음처럼 한 번 읽는다.
+- 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
 
-- 이름 찾기(`SQLSearchUtils.findObjectsByFQN`)는 스키마의 `getChild`(대개 테이블)와 루틴만 찾는다. SQL Server·Oracle의 시퀀스·시노님·인덱스,
-  PostgreSQL 인덱스는 Ctrl+클릭에서 "찾지 못했습니다"다(2026-12-04 확인).
+- Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
 
 - Outline의 문장 안 구조(SELECT 목록, FROM 표), 연결 방언 파서 기반 문장 경계.
 - 결과 탭 이름 바꾸기·분리, "새 탭에서 실행".
@@ -261,3 +292,5 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-12-05 별도 창에서 Ctrl+클릭한 개체의 세부 정보 탭이 이미 열려 있으면 메인 창이 뒤에 남던 것: 열린 탭을 고를 때도 새 탭처럼 메인 창을 앞으로
   (`MainFrame.showDocumentTab`, 같은 자리의 Window 메뉴 탭 항목·다이어그램·테이블 디자이너·작업 모니터·도구 문서도). "별도 창에서 Ctrl+클릭",
   "확인 (2026-12-05, 앱 변경 247·248)" 절(앱 변경 247, `chromite/open-object-details-paths`)
+- 2026-12-05 마우스 올림·Ctrl+클릭의 이름 찾기가 시퀀스·시노님·인덱스도 찾음(SQL Server·Oracle·MariaDB·MySQL·PostgreSQL). 테이블·뷰·루틴을 찾지 못했을 때만
+  이름이 가리키는 컨테이너의 목록을 봄, Oracle 공용 시노님은 제외(앱 변경 246, `chromite/name-lookup-kinds`, [model-fixes.md](model-fixes.md))

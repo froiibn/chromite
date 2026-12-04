@@ -82,7 +82,7 @@ import java.util.function.Consumer;
  *     <li>이름이 무엇을 가리키는지는 SWT 편집기({@code SQLHyperlinkDetector.findLocalScopeReference}, {@code SQLContextInformer})처럼
  *     모델의 의미 분석으로 찾는다. 이름이 있는 문장 하나를 파서로 찾아 의미 모델을 만들고({@link SqlCompletionAnalysis#recognizeStatement},
  *     자동완성과 같은 인자) 그 위치의 기호 정의를 읽는다. 그래서 별칭({@code e.name})과 열 이름도 실제 테이블·열로 풀린다.
- *     의미 분석이 풀지 못하는 이름(EXEC 뒤의 프로시저, DDL 문)은 {@link SQLSearchUtils#findObjectsByFQN}으로 이름을 찾는다(기본 카탈로그·스키마 기준, 루틴 포함).</li>
+ *     의미 분석이 풀지 못하는 이름(EXEC 뒤의 프로시저, DDL 문)은 {@link SQLSearchUtils#findObjectsByFQN}으로 이름을 찾는다(기본 카탈로그·스키마 기준, 루틴·시퀀스·시노님·인덱스 포함).</li>
  *     <li>분석은 메타데이터를 읽을 수 있어 작업 스레드({@link AbstractJob})에서 한다. 도구 설명은 동기로 글자를 돌려줘야 하므로,
  *     처음 올렸을 때는 분석을 시작하고 아무것도 보이지 않다가 결과가 오면 같은 이름 위에 마우스가 그대로 있을 때 도구 설명 관리자에게
  *     다시 묻게 한다. 결과는 문서가 바뀔 때까지 이름 위치별로 기억한다. 연결되지 않은 창에서는 연결을 열지 않고 아무것도 하지 않는다.</li>
@@ -98,6 +98,7 @@ import java.util.function.Consumer;
  * - 2026-11-08 루틴 설명의 매개 변수 형식이 매개 변수 자신의 길이·정밀도를 보임(evening #31, docs/chromite/model-fixes.md "후속 수정 3")
  * - 2026-12-04 Ctrl+클릭한 데이터베이스 개체는 Object Explorer에서 고른 뒤 Object Details(F7과 같은 길)도 연다. 전에는 고르기만 했다
  *   (앱 변경 242, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-05 이름 찾기가 시퀀스·시노님·인덱스도 찾음(모델 {@link SQLSearchUtils}, 앱 변경 246, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -421,7 +422,7 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
             return null;
         }
         DBSObjectContainer objectContainer = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
-        // Any object: routines too (EXEC dbo.proc, schema.func(...)), not only tables and other children of a container
+        // Any object: routines (EXEC dbo.proc, schema.func(...)), sequences, synonyms and indexes too, not only tables and other children of a container
         List<? extends DBSObject> objects = SQLSearchUtils.findObjectsByFQN(monitor, objectContainer, executionContext, names, false, detector, true);
         return objects.isEmpty() ? null : objects.getFirst();
     }
