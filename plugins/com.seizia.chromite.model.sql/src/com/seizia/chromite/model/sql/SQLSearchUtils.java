@@ -22,10 +22,13 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPIdentifierCase;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
+import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
+import com.seizia.chromite.model.navigator.meta.DBXTreeNode;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.sql.completion.SQLCompletionRequest;
@@ -33,17 +36,42 @@ import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
+import com.seizia.chromite.model.struct.rdb.DBSSequence;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Metadata search utils
+ *
+ * 설계: 이름 찾기는 컨테이너의 {@link DBSObjectContainer#getChild}(테이블·뷰 등)와 루틴을 본다. 문장에서 이름으로 쓰는 시퀀스·시노님·인덱스는
+ * 드라이버마다 getChild에 들어 있기도 하고 빠져 있기도 해서(SQL Server는 시노님·시퀀스·인덱스, Oracle은 설정에 따라 시노님·시퀀스,
+ * PostgreSQL은 인덱스, MariaDB·MySQL은 시퀀스·인덱스가 빠짐), 아무 개체나 찾는 조회({@code anyObject})에서만 기존 조회가 모두 실패한 뒤
+ * 이름이 가리키는 컨테이너의 시퀀스·시노님·인덱스 목록을 본다. 어느 목록인지는 드라이버의 Object Explorer 트리(plugin.xml)의
+ * 항목 속성으로 알아내므로 드라이버를 구분하지 않고, getChild를 바꾸지 않아 트리와 다른 조회의 결과는 그대로다.
+ *
+ * 변경 이력:
+ * - 2026-12-05 아무 개체 조회(쿼리 편집기 마우스 설명·Ctrl+클릭)가 시퀀스·시노님·인덱스도 찾음
+ *   (앱 변경 246, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 public class SQLSearchUtils {
     private static final Log log = Log.getLog(SQLSearchUtils.class);
+
+    // Kinds of objects named in statements that are not getChild children in most drivers, in lookup order
+    private static final List<Class<? extends DBSObject>> NAMED_NON_CHILD_KINDS = List.of(DBSSequence.class, DBSAlias.class, DBSTableIndex.class);
+
+    private record GetterKey(@NotNull DBXTreeNode navigatorRoot, @NotNull Class<?> containerClass) {
+    }
+
+    private static final Map<GetterKey, List<Method>> NAMED_NON_CHILD_GETTERS = new ConcurrentHashMap<>();
 
     @Nullable
     public static DBSObject findObjectByFQN(
@@ -235,6 +263,7 @@ public class SQLSearchUtils {
             }
 
             // Find structu containers
+            DBSObjectContainer originalContainer = sc;
             List<? extends DBSObject> childObject = null;
             while (childObject == null) {
                 childObject = findNestedObjects(monitor, executionContext, sc, nameList, anyObject);
@@ -244,6 +273,12 @@ public class SQLSearchUtils {
                         break;
                     }
                     sc = parentSc;
+                }
+            }
+            if (childObject.isEmpty() && anyObject && !nameList.isEmpty()) {
+                List<? extends DBSObject> namedObjects = findNamedNonChildObjects(monitor, executionContext, originalContainer, nameList);
+                if (!namedObjects.isEmpty()) {
+                    return namedObjects;
                 }
             }
             if (childObject.isEmpty() && nameList.size() <= 1) {
@@ -315,6 +350,131 @@ public class SQLSearchUtils {
             }
         }
         return Collections.emptyList();
+    }
+
+    /**
+     * Sequences, synonyms and indexes by name ({@code anyObject} lookups only). They are named in statements
+     * ({@code NEXT VALUE FOR s}, {@code s.NEXTVAL}, {@code FROM synonym}, {@code DROP INDEX i}, index hints) but are not
+     * {@link DBSObjectContainer#getChild} children in most drivers. They are looked for only where the name points:
+     * a one-part name in the default schema and catalog, a qualified name in the container its qualifier names.
+     */
+    @NotNull
+    private static List<? extends DBSObject> findNamedNonChildObjects(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull DBSObjectContainer sc,
+        @NotNull List<String> nameList
+    ) throws DBException {
+        List<String> path = nameList.subList(0, nameList.size() - 1);
+        List<DBSObjectContainer> containers = new ArrayList<>();
+        DBCExecutionContextDefaults<?, ?> contextDefaults = executionContext.getContextDefaults();
+        if (contextDefaults != null) {
+            if (path.isEmpty()) {
+                addContainer(containers, contextDefaults.getDefaultSchema());
+                addContainer(containers, contextDefaults.getDefaultCatalog());
+            } else if (path.size() == 1 && contextDefaults.getDefaultCatalog() != null) {
+                addContainer(containers, contextDefaults.getDefaultCatalog().getChild(monitor, path.getFirst()));
+            }
+        }
+        if (!path.isEmpty()) {
+            // The qualifier from the given container or its parents, as findNestedObjects reads it
+            for (DBSObjectContainer parent = sc; parent != null; parent = DBUtils.getParentAdapter(DBSObjectContainer.class, parent)) {
+                DBSObject container = parent;
+                for (String part : path) {
+                    container = container instanceof DBSObjectContainer oc ? oc.getChild(monitor, part) : null;
+                }
+                addContainer(containers, container);
+            }
+        }
+        String name = nameList.getLast();
+        for (DBSObjectContainer container : containers) {
+            List<DBSObject> objects = findNamedNonChildObjects(monitor, container, name);
+            if (!objects.isEmpty()) {
+                return objects;
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private static void addContainer(@NotNull List<DBSObjectContainer> containers, @Nullable DBSObject object) {
+        if (object instanceof DBSObjectContainer container && !containers.contains(container)) {
+            containers.add(container);
+        }
+    }
+
+    @NotNull
+    private static List<DBSObject> findNamedNonChildObjects(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObjectContainer container,
+        @NotNull String name
+    ) {
+        DBPDataSource dataSource = container.getDataSource();
+        if (dataSource == null) {
+            return Collections.emptyList();
+        }
+        // The rule of the model caches (AbstractObjectCache): names of databases that keep unquoted names as written are case-insensitive
+        boolean ignoreCase = dataSource.getSQLDialect().storesUnquotedCase() == DBPIdentifierCase.MIXED;
+        for (Method getter : getNamedNonChildGetters(dataSource.getContainer().getDriver().getNavigatorRoot(), container.getClass())) {
+            Object items;
+            try {
+                items = getter.getParameterCount() == 0 ? getter.invoke(container) : getter.invoke(container, monitor);
+            } catch (Exception e) {
+                log.debug("Can't read " + getter.getName() + " of " + container.getName(), e);
+                continue;
+            }
+            if (items instanceof Collection<?> collection) {
+                List<DBSObject> objects = new ArrayList<>();
+                for (Object item : collection) {
+                    if (item instanceof DBSObject object && (ignoreCase ? name.equalsIgnoreCase(object.getName()) : name.equals(object.getName()))) {
+                        objects.add(object);
+                    }
+                }
+                if (!objects.isEmpty()) {
+                    return objects;
+                }
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * The getters of a container class that list its sequences, synonyms and indexes, in that order. The getters are the
+     * properties of the driver's Object Explorer tree items (plugin.xml), so every driver that shows these objects is
+     * covered without knowing the driver, and only those lists are read (each a model cache, read once).
+     */
+    @NotNull
+    private static List<Method> getNamedNonChildGetters(@Nullable DBXTreeNode navigatorRoot, @NotNull Class<?> containerClass) {
+        if (navigatorRoot == null) {
+            return Collections.emptyList();
+        }
+        // One tree per data source provider; generic drivers share container classes between providers
+        return NAMED_NON_CHILD_GETTERS.computeIfAbsent(new GetterKey(navigatorRoot, containerClass), key -> {
+            Class<?> cls = key.containerClass();
+            List<DBXTreeItem> items = new ArrayList<>();
+            collectTreeItems(navigatorRoot, Collections.newSetFromMap(new IdentityHashMap<>()), items);
+            List<Method> getters = new ArrayList<>();
+            for (Class<?> kind : NAMED_NON_CHILD_KINDS) {
+                for (DBXTreeItem item : items) {
+                    Class<?> itemType = item.getPropertyName().contains(".") ? null : item.getPropertyOrCollectionItemType(cls);
+                    Method getter = itemType != null && kind.isAssignableFrom(itemType) ? item.getPropertyReadMethod(cls) : null;
+                    if (getter != null && Collection.class.isAssignableFrom(getter.getReturnType()) && !getters.contains(getter)) {
+                        getters.add(getter);
+                    }
+                }
+            }
+            return getters;
+        });
+    }
+
+    private static void collectTreeItems(@NotNull DBXTreeNode node, @NotNull Set<DBXTreeNode> visited, @NotNull List<DBXTreeItem> items) {
+        for (DBXTreeNode child : node.getChildren(null)) {
+            if (visited.add(child)) {
+                if (child instanceof DBXTreeItem item) {
+                    items.add(item);
+                }
+                collectTreeItems(child, visited, items);
+            }
+        }
     }
 
     @NotNull

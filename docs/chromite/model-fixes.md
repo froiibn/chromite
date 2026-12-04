@@ -6,6 +6,7 @@
 2026-11-08의 작은 모델·안전·라이선스 수정 여섯 가지는 아래 "작은 모델·안전·라이선스 수정 (2026-11-08)", 그 뒤의 후속 과제 열 가지는 "후속 수정 3 (2026-11-08)",
 속성 편집에서 드러난 DDL 결함 두 가지(후속 2026-11-07 저녁 #35)는 "모델 DDL 수정 (2026-11-08)"에 있다.
 호출 문의 NULL OUT 값이 0으로 보이던 것(앱 변경 #237)은 "호출 문 OUT 매개변수의 NULL (2026-12-03)"에 있다.
+이름 찾기가 시퀀스·시노님·인덱스를 찾지 못하던 것(앱 변경 246)은 "이름 찾기의 시퀀스·시노님·인덱스 (2026-12-05)"에 있다.
 항목마다 증상, 근본 원인(파일:줄, 고치기 전 기준), 같은 원인의 다른 경우, 고친 방법을 적는다. 모두 DBeaver에서 온 코드라 SWT(DBeaver)에도 같은 결함이 있다.
 
 ## SQL Server 매개변수 종류 (#47)
@@ -405,6 +406,32 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 시험 DB·사용자(`chr_237`)는 끝에 지웠다(다섯 DB 카탈로그 조회 0건).
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창·SQL 스크립트 작업·쿼리 결과 내보내기에서 `?` OUT 자리가 있는 호출 문의 결과 표(모든 JDBC 드라이버).
 
+## 이름 찾기의 시퀀스·시노님·인덱스 (2026-12-05, 앱 변경 246)
+
+앱 변경 242에서 찾은 것(`chromite/name-lookup-kinds`). 고치기 전 기준 `origin/command` c41cf62ddf.
+
+- 증상: 쿼리 편집기의 마우스 올림 설명과 Ctrl+클릭이 SQL Server·Oracle의 시퀀스·시노님·인덱스, PostgreSQL 인덱스, MariaDB 시퀀스, MySQL·MariaDB 인덱스를
+  찾지 못했다("…에 해당하는 데이터베이스 개체를 찾지 못했습니다", 설명 없음). Oracle 개인 시노님도 같다(앱 변경 #166에서도 봄).
+- 근본 원인: 이름 찾기 `SQLSearchUtils.findObjectsByPath`(고치기 전 `SQLSearchUtils.java:192`, `:206`, `:213`)와 `findNestedObjects`(`:293`)는
+  컨테이너의 `DBSObjectContainer.getChild`와 루틴(`findProcedures`)만 본다. `getChild`에 무엇이 들어 있는지는 드라이버마다 다르다:
+  `SQLServerSchema.getChild`(`:290-305`)는 테이블 캐시만(시노님은 `getChildren`에는 있는데 `getChild`에는 없음), `OracleSchema.getChild`(`:515-534`)는
+  연결 설정(`PROP_SEARCH_METADATA_IN_SYNONYMS`/`…_SEQUENCES`, 기본 꺼짐)일 때만 시노님·시퀀스, `PostgreSchema.getChild`(`:407-409`)는 테이블 캐시
+  (시퀀스는 있고 인덱스는 없음), `MySQLCatalog.getChild`(`:416-420`)는 테이블 캐시(시퀀스·인덱스 없음).
+- 같은 원인의 다른 경우: `findObjectsByPath`를 부르는 곳은 마우스 올림·Ctrl+클릭(`SqlObjectNavigation.findByName`, `anyObject` true), 의미 분석
+  (`SQLQueryConnectionRealContext.findRealObjectsImpl`, `anyObject` = `validateFunctions`, Swing은 늘 false), 자동완성(`findObjectByFQN`, `anyObject` false)이다.
+- 고친 것: `anyObject` 조회에서 기존 조회(getChild, 루틴, 부모 컨테이너)가 모두 실패한 뒤에만 이름이 가리키는 컨테이너의 시퀀스·시노님·인덱스 목록을 이 순서로
+  본다(`findNamedNonChildObjects`). 컨테이너는 한 부분 이름이면 창의 기본 스키마·기본 카탈로그, 한정한 이름이면 한정자를 기본 카탈로그나 주어진 컨테이너와
+  그 부모에서 `getChild`로 따라간 컨테이너다. 목록을 돌려주는 getter는 드라이버의 Object Explorer 트리(plugin.xml의 `items property`) 항목 가운데
+  그 컨테이너 클래스에 있고 원소 형식이 `DBSSequence`·`DBSAlias`·`DBSTableIndex`인 것이다(트리와 컨테이너 클래스별로 한 번 찾아 기억). 이름 비교는 모델
+  캐시와 같은 규칙(방언이 이름을 쓴 대로 두면 대소문자 무시, `AbstractObjectCache`)이다. 드라이버·방언 분기는 없다.
+- 고르지 않은 방법: 드라이버의 `getChild`에 이 종류를 넣기(Object Explorer 트리와 다른 조회가 함께 바뀌고 네 번들을 고침), `DBSStructureAssistant`
+  (드라이버마다 지원 종류가 달라 SQL Server 시퀀스·인덱스, PostgreSQL 인덱스가 없고, 이름마다 질의를 보냄), Oracle 공용 시노님까지 보기
+  (연결의 공용 시노님 목록 전체, 시험 DB 13,557개를 마우스 올림 한 번에 읽게 됨).
+- 바뀌지 않는 것: 같은 이름의 테이블·뷰·루틴이 있으면 전과 같이 그것이다(목록은 그 뒤에만 봄). 자동완성과 Swing 의미 분석은 `anyObject`가 false라 그대로다.
+- 바꾼 번들: `model.sql`(`SQLSearchUtils`), `ui.swing`은 `SqlObjectNavigation`의 주석만. 확인은 [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)
+  "확인 (2026-12-05, 앱 변경 246)".
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 편집기의 마우스 올림 설명과 Ctrl+클릭(모든 드라이버), `validateFunctions`를 켠 의미 분석(지금 Swing에는 없음).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -443,3 +470,5 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   사실 표, 설정이 얻는 시간, 고르지 않은 방법, 앱 확인. 회귀 테스트는 실행하지 않았다.
 - 2026-12-03 "호출 문 OUT 매개변수의 NULL"(앱 변경 #237, `chromite/null-out-param`): `JDBCResultSetCallable.wasNull`이 문장의 `wasNull`을 돌려줌.
   NULL인 정수·BOOLEAN 등 OUT 값이 0으로 보이던 것. 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 "이름 찾기의 시퀀스·시노님·인덱스"(앱 변경 246, `chromite/name-lookup-kinds`): 아무 개체 조회가 기존 조회 실패 뒤 이름이 가리키는 컨테이너의
+  시퀀스·시노님·인덱스 목록(Object Explorer 트리 항목의 getter)을 봄. 회귀 테스트는 실행하지 않았다.
