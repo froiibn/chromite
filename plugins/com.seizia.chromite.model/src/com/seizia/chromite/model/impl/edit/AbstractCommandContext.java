@@ -26,8 +26,10 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.messages.ModelMessages;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.runtime.jobs.TransactionRecoveryGuard;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -41,6 +43,10 @@ import java.util.*;
  *   실행된 명령 정보만 지워서 합쳐진 원래 명령이 남았고, 다음 저장이 이미 적용한 변경을 다시 실행했으며 편집기는 모든 변경을 대기로 보였다.
  *   저장한 문장({@link #getAppliedActions})도 기록해 편집기가 무엇이 적용됐는지 보일 수 있게 함
  *   (docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
+ * - 2026-12-05 Chromite: 저장이 실패한 뒤의 롤백. 서버가 오류로 트랜잭션을 중단했으면(PostgreSQL, SQL Server의 커밋할 수 없는 트랜잭션,
+ *   드라이버가 알려 주는 세션 상태) 롤백하지 않고 사용자에게 알려 롤백을 고르게 한다(사용자 결정, 트랜잭션 안전). 그 밖의 롤백은
+ *   쿼리 관리자에 기록한다: 전에는 기록하지 않아 열린 트랜잭션 표시가 서버에 없는 트랜잭션(중단됨, 변경 있음)을 계속 보였다(앱 변경 #230,
+ *   docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -147,13 +153,19 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             // Clear commands. We can't undo after save
             clearCommandQueues();
         } catch (Throwable e) {
-            // Rollback changes of last command
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
-                try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Rollback script transaction")) {
-                    session.enableLogging(false);
-                    txnManager.rollback(session, null);
-                } catch (DBCException e1) {
-                    log.warn("Can't rollback transaction after error", e);
+                if (QMUtils.refreshTransactionState(executionContext).getHolds().contains(DBCServerTransaction.Hold.ABORTED)) {
+                    // The server aborted the transaction at the error (PostgreSQL, a doomed SQL Server transaction): nothing
+                    // in it can be committed. Not rolled back here (transaction safety): the user is told and rolls it back
+                    TransactionRecoveryGuard.holdAbortedTransactionRollback(executionContext.getDataSource(), executionContext, null);
+                } else {
+                    // Rollback changes of last command. Recorded like any rollback, so that the open transaction
+                    // indicators do not keep showing the state the database reported right after the error
+                    try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Rollback script transaction")) {
+                        txnManager.rollback(session, null);
+                    } catch (DBCException e1) {
+                        log.warn("Can't rollback transaction after error", e);
+                    }
                 }
             }
             throw e;

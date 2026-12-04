@@ -74,6 +74,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-08 끊긴 격리 문맥만 다시 열기({@link #reopenLostSession}), 세션이 끊겼는지 확인({@link #isSessionLost}), 끊긴 세션의
  *   트랜잭션을 쿼리 관리자에 롤백으로 기록({@link #discardLostTransaction}) (docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
  * - 2026-11-08 주석만: 열린 트랜잭션의 기준이 DB의 답으로 바뀜 (docs/chromite/idle-transactions.md "트랜잭션 상태")
+ * - 2026-12-05 주석만: {@link #holdAbortedTransactionRollback}을 실패한 개체 저장도 씀(앱 변경 #230,
+ *   docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  */
 public final class TransactionRecoveryGuard {
 
@@ -101,7 +103,9 @@ public final class TransactionRecoveryGuard {
 
     /**
      * Before the recovery rolls back a transaction the server aborted after an error (PostgreSQL 25P02). The recovery
-     * rolls back the failed context, or all contexts of the data source when the error does not name one.
+     * rolls back the failed context, or all contexts of the data source when the error does not name one. Also after a
+     * failed object save whose transaction the server aborted ({@code AbstractCommandContext.saveChanges}), which used
+     * to roll it back without telling.
      *
      * @param attempt the context of the failed attempt and its transaction before it, or null when not known
      * @return true when the recovery must stop: one of those contexts has the user's statements (the user was told)
