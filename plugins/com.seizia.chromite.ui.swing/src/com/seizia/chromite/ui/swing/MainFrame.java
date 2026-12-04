@@ -407,6 +407,10 @@ import java.util.function.Supplier;
  *   {@link SqlEditorPanel.Host}의 메서드도 됨) (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
  * - 2026-12-04 Object Details 문서에 Object Explorer를 넘김: 목록 탭의 메뉴와 F2·Delete가 탐색기의 명령을 씀 (앱 변경 #249,
  *   docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-05 이미 열린 문서를 다시 보일 때({@link #openObjectDetails} 등 같은 문서면 그 탭을 고르는 곳, Window 메뉴의 탭 항목)도 새 탭이 열릴
+ *   때와 같이 별도 창이 활성이면 메인 창을 앞으로, 오른쪽 칸이 활성이면 탭을 활성 쪽으로({@link #showDocumentTabs}). 전에는 새 탭에만 있어서
+ *   별도 창에서 Ctrl+클릭한 개체의 세부 정보 탭이 이미 열려 있으면 메인 창 뒤에서 골라지고 아무 일도 없는 것처럼 보였다 (앱 변경 247,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "별도 창에서 Ctrl+클릭")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1079,18 +1083,13 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         editMenu = new EditMenu(this::getActiveTextArea);
         documentTabs.addChangeListener(e -> activeEditorChanged());
         // A tab that opens while a separate query window is active (New Query or Open File there, a statement opened from
-        // its results, Move to Main Window): the main window comes to the front to show it. While the right pane is
-        // active, the tabs become the part worked in (app change #200)
+        // its results, Move to Main Window) is shown (app change #200)
         documentTabs.addContainerListener(new ContainerAdapter() {
             @Override
             public void componentAdded(ContainerEvent e) {
                 // A document, not a part of the tab row the look and feel adds
-                if (activeQueryPane != null && documentTabs.indexOfComponent(e.getChild()) >= 0) {
-                    if (activeQueryPane == rightPane) {
-                        SwingUtilities.invokeLater(() -> activateMainWindowPane(null, true));
-                    } else {
-                        SwingUtilities.invokeLater(MainFrame.this::toFront);
-                    }
+                if (documentTabs.indexOfComponent(e.getChild()) >= 0) {
+                    showDocumentTabs();
                 }
             }
         });
@@ -1572,7 +1571,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     public void openActivityMonitor(@NotNull DBPDataSourceContainer dataSource, int tab) {
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof ActivityMonitorPanel monitor && monitor.getContainer() == dataSource) {
-                documentTabs.setSelectedIndex(i);
+                showDocumentTab(i);
                 monitor.showTab(tab);
                 return;
             }
@@ -1595,7 +1594,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     public void viewDiagram(@NotNull DBSObject root) {
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof ErdDiagramPanel diagram && diagram.getRoot() == root) {
-                documentTabs.setSelectedIndex(i);
+                showDocumentTab(i);
                 return;
             }
         }
@@ -1612,7 +1611,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof ToolDocument document
                 && key.equals(((JComponent) document).getClientProperty(TOOL_DOCUMENT_KEY))) {
-                documentTabs.setSelectedIndex(i);
+                showDocumentTab(i);
                 return document;
             }
         }
@@ -1626,7 +1625,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     public void openObjectDetails(@NotNull DBNDatabaseNode node) {
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof ObjectDetailsPanel details && details.getNode() == node) {
-                documentTabs.setSelectedIndex(i);
+                showDocumentTab(i);
                 return;
             }
         }
@@ -1738,6 +1737,33 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
+     * An open document asked for again (the same object's details, diagram, designer, monitor or tool document): its tab,
+     * selected and shown as a new tab is ({@link #showDocumentTabs}). Selecting the tab alone happens behind a separate
+     * query window that is in front (app change 247).
+     */
+    private void showDocumentTab(int index) {
+        documentTabs.setSelectedIndex(index);
+        showDocumentTabs();
+    }
+
+    /**
+     * Shows the document tabs after a tab opened or was selected for a command: while a separate query window is active,
+     * the main window comes to the front (restored if minimized); while the right pane is active, the tabs become the
+     * part worked in (app change #200). While the tabs are active already nothing moves, so the focus stays where the
+     * command left it.
+     */
+    private void showDocumentTabs() {
+        if (activeQueryPane == null) {
+            return;
+        }
+        if (activeQueryPane == rightPane) {
+            SwingUtilities.invokeLater(() -> activateMainWindowPane(null, true));
+        } else {
+            SwingUtilities.invokeLater(this::toFront);
+        }
+    }
+
+    /**
      * Tools menu and the tool bar: the Activity Monitor of the connection selected in Object Explorer (or of the active editor).
      */
     private void openActivityMonitor(int tab) {
@@ -1758,7 +1784,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     public void designTable(@NotNull DBSEntity table) {
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof TableDesignerPanel designer && designer.getSession().getTable() == table) {
-                documentTabs.setSelectedIndex(i);
+                showDocumentTab(i);
                 return;
             }
         }
@@ -3388,7 +3414,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                 documentTabs.getComponentAt(i) == activeDocument);
             item.addActionListener(e -> {
                 if (index < documentTabs.getTabCount()) {
-                    documentTabs.setSelectedIndex(index);
+                    // Also from a separate query window's Window menu: the main window comes to the front (app change 247)
+                    showDocumentTab(index);
                     // The tabs become the part worked in, also while the right pane was (app change #200)
                     activateMainWindowPane(null, true);
                 }
