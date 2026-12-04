@@ -23,6 +23,8 @@
 # - 2026-11-25 ssh-keyscan, the DNS lookup and the neighbour reads ask again on no answer (one passing failure made a
 #   preflight BAD or, after the deploy, a false "neighbour changed"). A neighbour's 5xx stays an answer, and the tries
 #   that got none are printed and kept in neighbor-*.json outside the compared part.
+# - 2026-12-05 The tag's deploy script runs with Windows' OpenSSH and curl first on PATH (Invoke-WithWindowsTools):
+#   started from Git Bash it found Git's ssh, scp and curl.
 
 $script:NeighborChangedCode = 3
 
@@ -198,7 +200,7 @@ function Invoke-StageDeploy {
         $dirty = (Invoke-Git @('status', '--porcelain') -Dir $checkout -Quiet).Lines
         if ($head -ne $tc -or $dirty) { Stop-Harness "the clean checkout is not v$ver ($head) or not clean" }
         Say "clean sparse checkout of v$ver in $checkout"
-        $r = Invoke-Change "deploy v$ver to production" 'pwsh' $args0 -AllowFail
+        $r = Invoke-WithWindowsTools { Invoke-Change "deploy v$ver to production" 'pwsh' $args0 -AllowFail }
         $res = Read-DeployOutput $r
     } finally {
         Invoke-Git @('worktree', 'remove', '--force', $checkout) -AllowFail -Quiet -Dir $main | Out-Null

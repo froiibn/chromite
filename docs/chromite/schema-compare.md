@@ -75,7 +75,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 외래 키 규칙: `RESTRICT`와 `NO ACTION`(그리고 알 수 없음)은 같게 본다. DB마다 둘 중 하나로 보고한다.
 - 인덱스: 기본 키 인덱스(`isPrimary`)와 이름이 테이블 제약 조건과 같은 인덱스(PK·UNIQUE 제약이 만든 인덱스)는 뺀다.
 - 정의(뷰·루틴·트리거)와 시퀀스(증가값·최솟값·최댓값, 현재 값은 데이터라 뺌)는 **같은 종류 DB일 때만** 비교한다.
-  시퀀스 값은 정의를 먼저 읽어 불러온다. PostgreSQL은 값을 모니터를 받는 지연 읽기로만 채우고(`PostgreSequence.getAdditionalInfo`) `DBSSequence` 조회는 읽지 않은 0을 돌려준다. 원본 정의의 스키마 이름을 대상 이름으로 바꾸고
+  시퀀스 값은 정의를 먼저 읽어 불러온다. PostgreSQL은 값을 모니터를 받는 지연 읽기로만 채우고(`PostgreSequence.getAdditionalInfo`) `DBSSequence` 조회는 읽지 않은 0을 돌려준다.
+  MariaDB도 같은 지연 읽기이고 2026-12-05부터 정의를 읽을 때 값도 읽는다(아래 "MariaDB 시퀀스"). 시작값·캐시·순환은 `DBSSequence`에 없어 비교하지 않는다. 원본 정의의 스키마 이름을 대상 이름으로 바꾸고
   공백을 하나로 모아 비교한다. 다른 종류 DB 사이에는 문법이 달라 비교하지 않고 "비교하지 않은 객체" 수로 센다.
 - "같은 종류"는 데이터 소스 클래스가 같은 것이다(`mapTargetDataType`과 같은 기준).
 
@@ -148,6 +149,46 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
   `USE chr_204_b; DROP …;`, 옵션 없음(Object Explorer Delete와 같은 길)은 그대로 `USE chr_204_a`로 끝난다. 뷰는 전후 같다(이미 옵션을 따름).
 - 일반 드라이버의 SQL Server 트리거(`SQLServerGenericTriggerManager`)는 화면에서 확인하지 않았다(코드와 빌드만).
 
+### MariaDB 시퀀스 (2026-12-05, 앱 변경 #224·#225)
+
+**보고:** MariaDB 시퀀스의 증가값 차이를 찾지 못함(#224, 앱 변경 210에서 재현), 만들기 글에 DB 이름이 없음(#225).
+
+**고치기 전(`origin/command` `c41cf62ddf` 빌드, MariaDB 11.8, 원본 `chr_224_s`, 대상 `chr_224_b`, 연결 기본 DB `chr_224_a`, 앱 안 시험 에이전트):**
+- 증가값 2/1, 최솟값 5/1, 최댓값 1000/기본인 시퀀스가 모두 "같은 객체"였다. 모델로 보면 정의를 읽은 뒤에도 `getIncrementBy()`·`getMinValue()`·`getMaxValue()`가 null이었다.
+- Object Explorer에서 대상 쪽만 고른 시퀀스(`chr_224_cycle`, 선택이 속성을 읽어 값이 채워짐)는 "다름: 증가값 null → 1, 최솟값 null → 1, 최댓값 null → 100"으로 나왔고,
+  스크립트에 절 없는 `ALTER SEQUENCE chr_224_b.chr_224_cycle;`이 들어가 실행하면 1064로 멈췄다(뒤의 표·뷰 만들기는 실행되지 않음).
+- 원본에만 있는 시퀀스는 ``CREATE OR REPLACE SEQUENCE `chr_224_src` …``(DB 이름 없음)였다. 같은 스크립트의 시퀀스 지우기(`DROP SEQUENCE chr_224_b.…`),
+  표(`CREATE TABLE chr_224_b.…`), 뷰(`` `chr_224_b`.`chr_224_v` ``)는 DB 이름이 붙는다. 그 글을 `chr_224_a` 창에 붙여 실행하면 시퀀스가 `chr_224_a`에 만들어졌다(카탈로그로 확인).
+
+**근본 원인:** `MySQLSequence`의 값은 시퀀스 표를 읽는 `loadInfo`가 채우는데, 이것을 부르는 것은 모니터를 받는 속성 조회(`getIncrementBy(monitor)` 등)뿐이었다.
+`DBSSequence` 조회(`MySQLSequence.java` 고치기 전 114-116, 127-129, 140-142)는 필드를 그대로 돌려주고, 비교기가 값을 불러오려고 먼저 읽는 정의(`getObjectDefinitionText`)는
+`SHOW CREATE SEQUENCE`만 읽었다(`SchemaComparer.compareSequence`). 정의는 서버 글 그대로라 시퀀스 이름에 DB가 없었다(고치기 전 231).
+같은 원인: `isCycle(monitor)`(고치기 전 168-171)도 값을 읽지 않아, 다른 속성보다 먼저 읽으면 `CYCLE` 시퀀스가 false였다(모델로 확인). 시작값·캐시는 모니터 조회가 읽는다.
+다른 드라이버의 시퀀스(Oracle, PostgreSQL, SQL Server, Altibase, DB2, 일반 드라이버 등)는 목록을 읽을 때 값을 채우거나 PostgreSQL처럼 정의를 만들며 읽어 같은 문제가 없다(코드로 확인).
+
+**고친 것(`ext.mysql` `MySQLSequence`만):** 정의를 읽을 때 값도 읽는다(PostgreSQL과 같은 약속). `isCycle(monitor)`도 값을 읽는다. 정의의 시퀀스 이름에 DB 이름이 없으면 붙인다
+(트리거·프로시저·이벤트의 DDL 글과 같음). 비교기·스크립트 생성기는 바꾸지 않았다. 원본 DB 이름은 다른 정의처럼 `SchemaNameMapper`가 대상 이름으로 바꾼다.
+
+**고친 뒤(같은 시험):**
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 증가값 2/1 | 같음 | 다름(증가값 2 → 1), `ALTER SEQUENCE chr_224_b.chr_224_inc INCREMENT BY 2` |
+| 최솟값 5/1 | 같음 | 다름, `… MINVALUE 5` |
+| 최댓값 1000/기본 | 같음 | 다름, `… MAXVALUE 1000` |
+| 시작값·캐시·순환만 다름 | 같음(Object Explorer에서 본 쪽은 null 차이와 절 없는 ALTER) | 같음(비교 대상 아님, 위 "정의와 시퀀스") |
+| 같은 시퀀스 | 같음 | 같음 |
+| 원본에만 | `` CREATE OR REPLACE SEQUENCE `chr_224_src` … `` | `` CREATE OR REPLACE SEQUENCE chr_224_b.`chr_224_src` … `` |
+| 대상에만 | `DROP SEQUENCE chr_224_b.chr_224_tgt` | 같음 |
+| 스크립트를 `chr_224_a` 창에서 실행 | `chr_224_src`가 `chr_224_a`에, ALTER에서 1064 | 시퀀스 셋 바뀌고 `chr_224_src`는 `chr_224_b`에 |
+| 스크립트를 대상 창에서 실행 | ALTER에서 1064 | 시퀀스는 모두 실행됨, 다시 비교하면 시퀀스 8개 같음 |
+
+두 실행 모두 뒤의 ``ALTER TABLE … ADD CONSTRAINT `PRIMARY` PRIMARY KEY``가 1280으로 멈췄다. 이 고침과 다른 원인이고 고치기 전에는 그 앞의 ALTER에서 멈춰 드러나지 않았다
+(아래 "알려진 한계"). PostgreSQL 17(같은 시퀀스 짝)은 전후 같다: 증가값·최솟값·최댓값만 다름, `CREATE SEQUENCE chr_224_b.chr_224_src …`가 `public` 창에서도 대상 스키마에 만들어짐.
+MySQL 8.4는 시퀀스 폴더가 없고 표 비교·스크립트가 전후 같다. 증거: `D:\Tools\_scratch\schema-compare-sequences\`(`s\before`, `s\after`).
+
+영향받을 수 있는 기능: MariaDB 시퀀스의 DDL 보기(이름에 DB가 붙고, 볼 때 시퀀스 표를 한 번 더 읽음), Object Explorer 시퀀스 속성(순환), Schema Compare의 MariaDB 시퀀스 비교·스크립트.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -169,6 +210,9 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
 - 새 테이블의 NOT NULL 열을 데이터가 있는 기존 테이블에 더하면(기본값 없이) DB가 거부할 수 있다. 형식 바꾸기가 데이터를 자를 수 있는지는 검사하지 않는다.
 - PostgreSQL처럼 서버가 정의를 정규화해 돌려주는 DB는 서버 버전이 다르면 같은 뷰도 다르게 보일 수 있다.
 - 드라이버에 객체 관리자가 없거나 관리자가 그 종류를 만들거나 지우지 못하면 "직접 하세요" 주석을 남긴다.
+- MariaDB에서 원본에만 있는 표의 기본 키는 ``ALTER TABLE … ADD CONSTRAINT `PRIMARY` PRIMARY KEY (…)``로 나와 1280(Incorrect index name 'PRIMARY')으로 실패한다
+  (같은 종류 DB에서 제약 조건 이름을 옮김, 2026-12-05 발견, 고치지 않음).
+- 시퀀스의 차이 값이 원본 쪽에서 null이면 절 없는 `ALTER SEQUENCE …`가 나온다(`SchemaScriptGenerator.alterSequence`). 지금 아는 경우는 위 MariaDB 결함뿐이었다.
 
 ## 확인 (2026-11-08)
 
@@ -218,3 +262,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-02 SQL Server 스크립트 가운데의 `USE <주 문맥의 DB>`를 없앰: 관리자의 동작을 `OPTION_SKIP_DEFAULTS_RESTORE`로 만들고, SQL Server 지우기 관리자가 그 옵션을 따름
   (앱 변경 #204, `chromite/mssql-delete-restore-tooltips`, 위 "SQL Server: 지우기 뒤의 USE"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Schema Compare 스크립트(모든 드라이버의
   관리자 동작에 옵션이 붙음), SQL Server 프로시저·동의어·트리거 지우기.
+- 2026-12-05 MariaDB 시퀀스의 증가값·최솟값·최댓값 비교와 만들기 글의 DB 이름(앱 변경 #224·#225, `chromite/schema-compare-sequences`, 위 "MariaDB 시퀀스"): `MySQLSequence`가
+  정의를 읽을 때 값을 읽고 이름에 DB를 붙임. 알려진 한계에 MariaDB 기본 키 이름(1280)과 절 없는 ALTER SEQUENCE. 회귀 테스트는 실행하지 않았다.

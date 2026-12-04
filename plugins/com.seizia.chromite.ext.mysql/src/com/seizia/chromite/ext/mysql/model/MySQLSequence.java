@@ -40,10 +40,33 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+/**
+ * MySQLSequence (MariaDB)
+ *
+ * 설계:
+ * <ul>
+ *     <li>값(증가값·최솟값·최댓값·시작값·캐시·순환)은 시퀀스 표를 읽어({@link #loadInfo}) 늦게 채운다. 모니터를 받는 속성 조회(Object Explorer)와
+ *     정의 읽기({@link #getObjectDefinitionText})가 읽는다. 모니터가 없는 {@link DBSSequence} 조회(Schema Compare)는 정의를 먼저 읽고 부르므로
+ *     읽은 값을 돌려준다. PostgreSQL 시퀀스가 정의를 만들며 값을 읽는 것({@code PostgreSequence#getAdditionalInfo})과 같다.</li>
+ *     <li>DDL 글은 서버의 SHOW CREATE SEQUENCE 글이고, 시퀀스 이름에 DB 이름이 없으면 붙인다. 프로시저·트리거·이벤트의 DDL 글
+ *     ({@code MySQLProcedure#normalizeCreateStatement}, {@link MySQLTrigger})과 같아, 어느 DB의 쿼리 창에 붙여 실행해도 이 시퀀스의 DB에 만들어진다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-05 Chromite: 정의를 읽을 때 값도 읽음. Schema Compare가 모니터 없는 조회로 양쪽 null을 받아 증가값·최솟값·최댓값 차이를 찾지 못했고,
+ *   한쪽만 Object Explorer에서 본 시퀀스는 다르다고 나와 절 없는 ALTER SEQUENCE(1064)를 만들었다. 순환 여부 조회도 값을 읽음.
+ *   DDL 글의 시퀀스 이름에 DB 이름을 붙임: 다른 DB의 창에 붙이면 그 DB에 만들어졌다(docs/chromite/schema-compare.md "MariaDB 시퀀스").
+ */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
     private static final Log log = Log.getLog(MySQLSequence.class);
+
+    // The sequence name after CREATE [OR REPLACE] SEQUENCE [IF NOT EXISTS], and the dot that follows a database name
+    private static final Pattern SEQUENCE_NAME = Pattern.compile(
+        "^(.*?\\bSEQUENCE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)(`(?:[^`]|``)+`|[\\w$]+)(\\s*\\.)?", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private final long MAX_SEQUENCE_VALUE = 9223372036854775806L;
     private final long MIN_SEQUENCE_VALUE = -9223372036854775807L;
@@ -167,6 +190,9 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
 
     @Property(viewable = true, order = 7)
     public boolean isCycle(DBRProgressMonitor monitor) {
+        if (isPersisted) {
+            loadInfo(monitor);
+        }
         return isCycle;
     }
 
@@ -221,6 +247,10 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
     @Override
     @Property(hidden = true, editable = true, updatable = true)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (isPersisted) {
+            // The values the monitor-less DBSSequence getters return (Schema Compare reads the definition first)
+            loadInfo(monitor);
+        }
         if (body == null && isPersisted) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read sequence declaration")) {
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW CREATE SEQUENCE " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
@@ -228,7 +258,7 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
                         if (dbResult.next()) {
                             String sequenceDDL = JDBCUtils.safeGetString(dbResult, "Create Table");
                             if (!CommonUtils.isEmpty(sequenceDDL)) {
-                                body = sequenceDDL.replaceAll("CREATE SEQUENCE", "CREATE OR REPLACE SEQUENCE");
+                                body = qualifySequenceName(sequenceDDL.replaceAll("CREATE SEQUENCE", "CREATE OR REPLACE SEQUENCE"));
                             }
                         } else {
                             body = "-- Sequence definition not found in catalog";
@@ -262,6 +292,17 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
             return sb.toString();
         }
         return body;
+    }
+
+    /**
+     * The statement with the sequence's database before the sequence name, unless the statement names a database already.
+     */
+    private String qualifySequenceName(String statement) {
+        Matcher matcher = SEQUENCE_NAME.matcher(statement);
+        if (!matcher.find() || matcher.group(3) != null) {
+            return statement;
+        }
+        return statement.substring(0, matcher.start(2)) + DBUtils.getQuotedIdentifier(sequenceCatalog) + "." + statement.substring(matcher.start(2));
     }
 
     public MySQLCatalog getCatalog() {
