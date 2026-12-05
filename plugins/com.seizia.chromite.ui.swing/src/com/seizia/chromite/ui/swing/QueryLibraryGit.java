@@ -45,6 +45,9 @@ import java.util.concurrent.TimeUnit;
  *     원격 명령은 제한 시간(5분)이 지나면 끝낸다.</li>
  *     <li>Git이 없으면({@link #isAvailable}) 명령을 끄고 이유를 도구 설명으로 보인다. 확인은 처음 한 번 작업 스레드에서 한다.</li>
  *     <li>작업 사본인지는 루트 폴더부터 위로 {@code .git}을 찾아 정한다(프로세스를 띄우지 않음). 루트가 저장소의 하위 폴더여도 된다.
+ *     다만 하위 폴더는 Git이 추적하는 파일이 있을 때만 그 저장소의 것으로 본다({@link #isTracked}). 무시된 폴더나 추적하지 않는 폴더
+ *     (예: 저장소 안의 작업 공간에 있는 기본 루트)에서 상태를 읽으면 바깥 저장소의 브랜치·뒤처짐이 보이고, Pull·Commit &amp; Push가 바깥 저장소를
+ *     당기거나 그 폴더를 바깥 저장소에 커밋해 올린다.
  *     상태는 {@code git status --porcelain=v2 --branch -z}(사람용 문구가 아니라 기계용 형식, 경로는 저장소 최상위 기준)를 읽는다.
  *     {@code --no-optional-locks}로 상태를 읽는 동안 색인 파일을 다시 쓰지 않는다.</li>
  *     <li>Pull은 {@code git pull --no-rebase --no-edit}이다. 겹치지 않는 변경은 Git이 합치고, 같은 줄을 고친 충돌은 Git이 충돌 표시를 남긴 채 멈춘다.
@@ -57,6 +60,8 @@ import java.util.concurrent.TimeUnit;
  *
  * 변경 이력:
  * - 2026-11-07 Query Library ④ 공유: 최초 작성 (docs/chromite/swing-query-library.md "공유")
+ * - 2026-12-05 {@link #isTracked}: 저장소의 무시된·추적하지 않는 폴더인 루트가 바깥 저장소의 Git 상태와 명령을 갖던 문제
+ *   (앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
  */
 final class QueryLibraryGit {
 
@@ -140,6 +145,24 @@ final class QueryLibraryGit {
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a root belongs to the working copy found by {@link #findWorkTree}: it is the working copy's top folder,
+     * or Git tracks at least one file under it. An ignored or untracked folder is not part of the repository, so its
+     * Git state and commands would be the enclosing repository's. A subfolder that git can't check is not taken.
+     */
+    static boolean isTracked(@NotNull Path root, @NotNull Path workTree) {
+        if (root.toAbsolutePath().normalize().equals(workTree)) {
+            return true;
+        }
+        try {
+            // Exit code 0: some index entry is under the root; 1: none; anything else: git failed
+            return run(root, LOCAL_TIMEOUT_SECONDS, null, "ls-files", "--error-unmatch", "--", ".").ok(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        } catch (IOException e) {
+            log.debug("Can't check whether " + root + " is tracked: " + e.getMessage());
+            return false;
+        }
     }
 
     /**

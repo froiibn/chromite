@@ -109,6 +109,8 @@ import java.util.Set;
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-17 오른쪽 클릭 메뉴: Rename·Delete는 루트가 아닌 폴더·쿼리에서, Export는 폴더에서, Open Folder는 데스크톱이 폴더를 열 수 있을 때만 보임.
  *   읽기 전용 루트는 Library Roots에서 바꿀 수 있어 쓰기 명령은 전처럼 꺼짐({@link ContextMenus}, 앱 변경 #141, docs/chromite/context-menus.md)
+ * - 2026-12-05 저장소의 무시된·추적하지 않는 폴더인 루트는 Git 작업 사본이 아님: 바깥 저장소의 상태를 보이거나 그 저장소에 Pull·Commit &amp; Push하지 않음
+ *   ({@link QueryLibraryGit#isTracked}, 앱 변경 245, docs/chromite/swing-query-library.md "Git 루트")
  */
 final class QueryLibraryPanel extends JPanel {
 
@@ -427,7 +429,8 @@ final class QueryLibraryPanel extends JPanel {
 
     /**
      * The Git state of a root in a Git working copy (job thread). Without git the root is still marked as a working
-     * copy, so that the Git commands show why they are off.
+     * copy, so that the Git commands show why they are off. A root that is ignored by or not tracked in the enclosing
+     * repository is not a working copy: its state and Pull / Commit &amp; Push would be the enclosing repository's.
      */
     private static void readGitStatus(@NotNull QueryLibrary.Folder folder) {
         if (folder.missing) {
@@ -435,6 +438,10 @@ final class QueryLibraryPanel extends JPanel {
         }
         folder.workTree = QueryLibraryGit.findWorkTree(folder.path);
         if (folder.workTree == null || !QueryLibraryGit.checkAvailable()) {
+            return;
+        }
+        if (!QueryLibraryGit.isTracked(folder.path, folder.workTree)) {
+            folder.workTree = null;
             return;
         }
         try {

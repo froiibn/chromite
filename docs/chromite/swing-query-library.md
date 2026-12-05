@@ -493,6 +493,13 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
 ### Git 루트 (`QueryLibraryGit`)
 
 - 루트 폴더부터 위로 `.git`이 있으면 Git 작업 사본이다(루트가 저장소의 하위 폴더여도 됨). 오른쪽 클릭 메뉴에 **Pull**과 **Commit & Push…**가 붙는다.
+- **하위 폴더는 Git이 추적하는 파일이 있을 때만** 그 저장소의 루트로 본다(`git ls-files --error-unmatch -- .`, `QueryLibraryGit.isTracked`). 저장소 최상위 폴더인 루트는 확인하지 않는다.
+  저장소가 무시하는 폴더(`.gitignore`)나 추적하지 않는 폴더인 루트는 Git 상태를 보이지 않고 Pull·Commit & Push도 붙지 않는다.
+  예: 작업 공간(`-data`)이 어떤 저장소의 무시된 폴더 안에 있으면 기본 루트 "My Queries"에 그 저장소의 브랜치와 뒤처짐(`command ↓1`)이 보였고,
+  Pull은 바깥 저장소를 당겼다. 추적하지 않는 폴더에서는 Commit & Push가 그 폴더의 쿼리를 바깥 저장소에 커밋해 올렸다(2026-12-05까지).
+  추적하지 않는 폴더를 빼는 이유: 그 저장소로 공유되는 것이 아직 하나도 없는 폴더이고, 관계없는 저장소 안에 둔 작업 공간의 개인 쿼리를 그 저장소에 올리지 않기 위해서다.
+  저장소의 새 하위 폴더를 공유하려면 저장소 최상위를 루트로 쓰거나, 첫 파일을 Git으로 커밋한 뒤 다시 읽는다(Refresh).
+  Git이 없으면 추적 여부를 알 수 없으므로 예전처럼 `.git`만으로 정하고, 명령은 꺼진 채 이유를 보인다(실행될 수 없음).
 - 시스템 `git`을 쓴다. 대상 플랫폼에 JGit이 없고(2026-11-07 `org.eclipse.jgit` 검색 결과 없음) 새 의존성을 넣지 않기 위해서다.
   Git이 없으면 두 명령을 끄고 도구 설명에 이유("Git was not found. Install Git and make sure git is on the PATH.")를 보인다. 있는지는 처음 한 번 작업 스레드에서 `git --version`으로 본다.
 - **자격 증명을 저장하지 않는다.** 사용자의 Git 설정(이름·메일, 자격 증명 도우미, SSH 키, 프록시)을 그대로 쓴다. `GIT_TERMINAL_PROMPT=0`이라 Git이 보이지 않는 터미널에서
@@ -724,3 +731,6 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-02 `chromite/mssql-delete-restore-tooltips`(앱 변경 #204): 머리말 Database·Schema 칸의 도구 설명을 실제 동작에 맞춤("실행 전에 전환할…, 비워 두면 연결의 설정" →
   "쿼리를 실행할…, 비워 두면 쿼리 창의 것"), 칸을 끄는 이유 문구에서 "전환할"을 뺌. "머리말 DB/스키마 목록". 회귀 테스트는 실행하지 않았다.
 - 2026-12-02 `chromite/readonly-connection-exec`(앱 변경 213): 예약 실행도 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장이 있으면 실행하지 않고 오류로 기록("예약 실행" ▸ 스케줄러). 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 `chromite/query-library-git-root`(앱 변경 245): 저장소의 무시된 폴더나 추적하지 않는 폴더인 루트가 바깥 저장소의 브랜치·뒤처짐을 보이고
+  Pull·Commit & Push가 바깥 저장소에 작용하던 문제. 하위 폴더 루트는 추적하는 파일이 있을 때만 Git 루트(`QueryLibraryGit.isTracked`). "Git 루트".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query Library 루트의 Git 보조 글자, Pull·Commit & Push 메뉴, 충돌 표시.
