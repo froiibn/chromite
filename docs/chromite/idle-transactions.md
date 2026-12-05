@@ -88,8 +88,8 @@
 - 마지막 문장 시각 = 마지막 사용자 문장이 끝난 시각(실행 중이면 시작 시각).
 - 실행 중(`isExecuting`) = 목적과 관계없이 그 문맥에서 끝나지 않은 문장이 있음.
 
-에디터에 `COMMIT`/`ROLLBACK`을 입력해 실행하면 수동 커밋에서는 실행 엔진이 트랜잭션 관리자로 끝내고(`SQLQueryExecuteJob.handleTransactionStatements`),
-자동 커밋에서는 문장이 서버에서 실행된다. 어느 쪽이든 작업이 끝날 때 DB에 다시 묻는다.
+에디터에 `COMMIT`/`ROLLBACK`을 입력해 실행하면 수동 커밋에서는 실행 엔진이 문장이 성공한 뒤 한 번 트랜잭션 관리자로 끝내고
+(`SQLQueryExecuteJob.handleTransactionStatements`, [transactions.md](transactions.md) "COMMIT/ROLLBACK 문장"), 자동 커밋에서는 문장이 서버에서 실행된다. 어느 쪽이든 작업이 끝날 때 DB에 다시 묻는다.
 
 #### 문장 분류 (`QMStatementClassifier`)
 
@@ -696,3 +696,5 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-11-15 "앱이 사용자 세션에 연 트랜잭션"(앱 변경 #111 (c), `chromite/refresh-followups`): PostgreSQL 수동 커밋 창에서 커밋·롤백 뒤와 DDL 뒤 새로 고침 뒤의
   기본 스키마 읽기가 BEGIN을 보내 세션을 `idle in transaction`(xmin, pg_settings 잠금)으로 두던 것을 고침(BEGIN 없이 읽음). 사용자 SELECT의 조회 트랜잭션 표시는
   결정대로임을 확인, 엔진별 표. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 쿼리 창의 DB/스키마 선택 상자, DDL 뒤 기본값 다시 맞추기, Agent의 기본 스키마
+- 2026-12-06 "트랜잭션 상태"의 COMMIT/ROLLBACK 문장 줄: 수동 커밋의 끝내기는 문장이 성공한 뒤 한 번(앱 변경 270, `chromite/query-manager-records`,
+  [transactions.md](transactions.md) "COMMIT/ROLLBACK 문장")
