@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBPStatefulObject;
@@ -51,8 +52,10 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-06 {@link StepCache}·{@link ScheduleCache}: 이름으로 찾을 때 이름을 무시하고 작업의 첫 행을 돌려주던 것을 고침. 목록을 읽기 전에는
  *   새 이름이 늘 쓰인 것으로 보여 이름 고르기가 끝나지 않았다 (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ * - 2026-12-06 {@link DBPNamedObject2}: 단계·일정처럼 이름을 바꿀 수 있는 개체로 둠. "새 작업" 이름 대화상자가 이름을 넣지 못해 늘 실패했고,
+ *   이름 바꾸기는 서버의 행만 바꾸고 탐색기·캐시의 이름은 그대로 두었다 (앱 변경 264, swing-job-schedulers.md "pgAgent 작업 이름 조회")
  */
-public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefreshableObject, DBPSaveableObject, DBPSystemInfoObject {
+public class PostgreJob implements PostgreObject, DBPNamedObject2, DBPStatefulObject, DBPRefreshableObject, DBPSaveableObject, DBPSystemInfoObject {
     private static final Log log = Log.getLog(PostgreJob.class);
 
     private final PostgreDatabase database;
@@ -105,6 +108,7 @@ public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefresha
         return name;
     }
 
+    @Override
     public void setName(@NotNull String name) {
         this.name = name;
     }
