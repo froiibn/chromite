@@ -1356,6 +1356,8 @@ MariaDB·MySQL `SELECT SLEEP(30)`, Oracle `BEGIN DBMS_SESSION.SLEEP(30); END;`)�
 안쪽 블록(중지한 문장)을 한 번만 취소한다. 실행 끝의 읽기(`QueryListener.onEndSqlJob` → `readSessionDefaults`)는 세션의 모니터, 곧 이 취소된 모니터로 문장을
 실행했다. 쿼리 관리자 모델(`QMMConnectionInfo.isExecutionCanceled`)은 문장의 모니터가 취소되었으면 문장이 성공했어도 사용자의 취소로 기록한다. 그래서 성공한 읽기가
 ERROR 행이 되었다. 또 모델의 개체 캐시는 취소된 모니터에서 읽지 않는다(`JDBCObjectCache.loadObjects`).
+2026-12-06부터 쿼리 관리자는 이미 취소된 모니터로 시작한 문장을 취소로 기록하지 않는다(앱 변경 269, [swing-query-manager.md](swing-query-manager.md)
+"이미 취소된 모니터의 문장"). 아래 고침은 개체 캐시 때문에 그대로 둔다.
 
 **고침:** `readSessionDefaults`는 받은 모니터가 취소되었으면 자기 모니터(`VoidProgressMonitor`)로 읽는다. 읽기는 빼지 않는다. 중지한 배치도 `USE`를 이미 실행했을 수
 있기 때문이다(고친 뒤 SQL Server에서 `USE tempdb` 뒤 `WAITFOR DELAY`인 배치 하나를 중지: DB 선택과 상태 표시줄 DB 칸이 `tempdb`, 읽기와 tempdb 스키마 목록
@@ -2000,3 +2002,5 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_sc
 - 2026-12-05 "중지한 실행 끝의 읽기"(앱 변경 221, `chromite/cancel-after-effects`): 중지한 실행 끝의 현재 DB/스키마 읽기를 취소된 모니터 대신 자기 모니터로 해
   쿼리 관리자에 ERROR로 남지 않게 함. 확인 창이 열린 동안의 중지는 사용자가 누를 수 없어 바꾸지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   쿼리 창 실행 끝의 DB/스키마 읽기(모든 DB, 중지한 실행), DB 선택·상태 표시줄 DB 칸, 쿼리 관리자 기록과 SQL 로그 파일.
+- 2026-12-06 "중지한 실행 끝의 읽기"의 근본 원인에 앱 변경 269를 적음: 쿼리 관리자 쪽 이유는 없어졌고 자기 모니터 읽기는 개체 캐시 때문에 그대로
+  (`chromite/query-manager-records`).
