@@ -27,6 +27,8 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
+ * - 2026-12-06 {@code script_auto_generated_not_set}: 드라이버가 자동 생성을 스크립트로 쓰지 못하는 열(예: 이미 있는 열의 SQL Server
+ *   IDENTITY)을 알리는 주석
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -40,6 +42,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_other_database;
     public static String script_no_definition;
     public static String script_default_not_copied;
+    public static String script_auto_generated_not_set;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);
