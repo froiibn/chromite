@@ -605,7 +605,7 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
   55006이다. 고칠 길과 그 결정은 [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창"의 "남은 것"에 있다.
 - 연결의 기본 DB는 이름을 바꿀 다른 세션이 없어 전과 같이 0A000이다.
 - ~~수동 커밋 연결에서 문장이 실패하면(기본 DB의 0A000 등) 주 세션의 트랜잭션이 중단된 채 열려 남는다.~~ 2026-12-05(앱 변경 #230) 다시 보니 서버의 세션은
-  모델이 묻지 않고 롤백했고, 기록되지 않은 그 롤백 때문에 앱의 표시만 중단된 트랜잭션을 보였다. 이제 롤백하지 않고 알림의 롤백을 고르게 한다
+  모델이 롤백해 중단된 트랜잭션이 남지 않았고, 기록되지 않은 그 롤백 때문에 앱의 표시만 중단된 트랜잭션을 보였다. 이제 그 롤백을 기록해 표시도 트랜잭션 없음이다
   ([transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션").
 
 ### 다른 DB
@@ -737,5 +737,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
 - 2026-12-03 SQL 생성 ▸ CALL(MySQL·MariaDB): 프로시저의 `{ CALL … }` 뒤에 `;`를 둠(`MySQLDialect.generateStoredProcedureCall`)
   (`chromite/mysql-generate-call-many`, 앱 변경 #228, 위 "SQL 생성 ▸ CALL의 MySQL·MariaDB 글"). 전에는 프로시저 뒤에 루틴이 더 오면 F5가 한 문장으로 보내
   1064 등으로 실패했다. 회귀 테스트는 실행하지 않았다.
-- 2026-12-05 "PostgreSQL 데이터베이스 이름 바꾸기"의 "남은 것"에서 중단된 채 남는다는 줄을 고침: 실제로는 기록되지 않은 롤백 때문에 표시만 그랬다. 실패한 저장의
-  처리는 [transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230)
+- 2026-12-05 "PostgreSQL 데이터베이스 이름 바꾸기"의 "남은 것"에서 중단된 채 남는다는 줄을 고침: 실제로는 기록되지 않은 롤백 때문에 표시만 그랬고, 이제 그 롤백을
+  기록한다. [transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230)
