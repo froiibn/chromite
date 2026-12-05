@@ -433,6 +433,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  * - 2026-12-04 Ctrl+클릭한 데이터베이스 개체의 Object Details를 여는 {@link Host#openObjectDetails}(F7과 같은 길). 전에는 Object Explorer에서
  *   고르기만 했다(앱 변경 242, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-05 이름 탐색의 {@code clearMessage}: 성공한 Ctrl+클릭이 앞의 "찾지 못했습니다"가 아직 상태 줄에 있으면 "준비"로 되돌림. 전에는 남았다
+ *   (앱 변경 257, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -738,6 +740,13 @@ final class SqlEditorPanel extends JPanel {
             public void showMessage(@NotNull String message) {
                 if (execution == null) {
                     statusLine.setState(QueryStatusLine.State.READY, message);
+                }
+            }
+
+            @Override
+            public void clearMessage(@NotNull String message) {
+                if (statusLine.isShowingState(message)) {
+                    statusLine.setState(QueryStatusLine.State.READY, EditorMessages.editor_status_ready);
                 }
             }
         });

@@ -122,6 +122,8 @@ import java.util.regex.Pattern;
  *   글은 모델 공급자의 {@code getConnectionAddress}(Properties·에이전트와 같은 출처): Oracle TNS 연결은 저장된 호스트 대신 네트워크 별칭
  *   (앱 변경 #135, docs/chromite/swing-conn-advanced.md "Oracle TNS 연결")
  * - 2026-12-01 주석만: 우측 표시 동안 줄이 왼쪽 아래 상태 표시줄에 있음(앱 변경 #203, docs/chromite/swing-frontend.md "쿼리 창을 오른쪽에 나란히")
+ * - 2026-12-05 {@link #isShowingState}: 알림을 지우기 전에 그 사이 다른 글이 대신했는지 봄(Ctrl+클릭의 "찾지 못했습니다", 앱 변경 257,
+ *   docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class QueryStatusLine extends JPanel {
 
@@ -289,6 +291,13 @@ final class QueryStatusLine extends JPanel {
         this.state = state;
         stateLabel.setText(text);
         updateStateIcon();
+    }
+
+    /**
+     * Whether the state segment still shows this text: a message nothing has replaced since.
+     */
+    boolean isShowingState(@NotNull String text) {
+        return text.equals(stateLabel.getText());
     }
 
     /**
