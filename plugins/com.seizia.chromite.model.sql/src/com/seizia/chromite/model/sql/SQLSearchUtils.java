@@ -57,10 +57,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * PostgreSQL은 인덱스, MariaDB·MySQL은 시퀀스·인덱스가 빠짐), 아무 개체나 찾는 조회({@code anyObject})에서만 기존 조회가 모두 실패한 뒤
  * 이름이 가리키는 컨테이너의 시퀀스·시노님·인덱스 목록을 본다. 어느 목록인지는 드라이버의 Object Explorer 트리(plugin.xml)의
  * 항목 속성으로 알아내므로 드라이버를 구분하지 않고, getChild를 바꾸지 않아 트리와 다른 조회의 결과는 그대로다.
+ * 세션이 아직 없는 데이터베이스({@link DBSInstanceLazy}, PostgreSQL)는 어느 조회도 들여다보지 않는다({@link DBStructUtils#isConnectedContainer}):
+ * 그 데이터베이스에 자식을 물으면 세션이 열린다. 여는 것은 호출한 쪽이 정한다(쿼리 편집기의 Ctrl+클릭은 열고 마우스 올림은 열지 않음).
  *
  * 변경 이력:
  * - 2026-12-05 아무 개체 조회(쿼리 편집기 마우스 설명·Ctrl+클릭)가 시퀀스·시노님·인덱스도 찾음
  *   (앱 변경 246, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-05 시퀀스·시노님·인덱스 조회가 아직 열지 않은 PostgreSQL 데이터베이스에 스키마를 물어 그 데이터베이스의 세션을 열던 것
+ *   (마우스 올림만으로 열림): {@code findNestedObjects}처럼 건너뜀 (앱 변경 252, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 public class SQLSearchUtils {
     private static final Log log = Log.getLog(SQLSearchUtils.class);
@@ -377,11 +381,12 @@ public class SQLSearchUtils {
             }
         }
         if (!path.isEmpty()) {
-            // The qualifier from the given container or its parents, as findNestedObjects reads it
+            // The qualifier from the given container or its parents, as findNestedObjects reads it: a database not opened yet
+            // (DBSInstanceLazy) is skipped there, and asking it for a child would open its sessions (a hover must not)
             for (DBSObjectContainer parent = sc; parent != null; parent = DBUtils.getParentAdapter(DBSObjectContainer.class, parent)) {
                 DBSObject container = parent;
                 for (String part : path) {
-                    container = container instanceof DBSObjectContainer oc ? oc.getChild(monitor, part) : null;
+                    container = container instanceof DBSObjectContainer oc && DBStructUtils.isConnectedContainer(oc) ? oc.getChild(monitor, part) : null;
                 }
                 addContainer(containers, container);
             }
@@ -397,7 +402,8 @@ public class SQLSearchUtils {
     }
 
     private static void addContainer(@NotNull List<DBSObjectContainer> containers, @Nullable DBSObject object) {
-        if (object instanceof DBSObjectContainer container && !containers.contains(container)) {
+        // Reading the lists of a database not opened yet would open its sessions
+        if (object instanceof DBSObjectContainer container && DBStructUtils.isConnectedContainer(container) && !containers.contains(container)) {
             containers.add(container);
         }
     }

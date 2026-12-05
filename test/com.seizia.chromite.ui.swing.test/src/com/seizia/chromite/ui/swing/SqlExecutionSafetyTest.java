@@ -22,6 +22,7 @@ import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
+import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.registry.confirmation.ConfirmationConstants;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.code.NotNull;
@@ -39,13 +40,14 @@ import java.util.Map;
  * Regression tests of the query window's safety check before execution ({@link SqlExecutionSafety}): which statements
  * count as DROP, and how the confirmation settings shared with the SWT editor are read.
  *
- * 설계: DROP 판단은 쿼리 창이 쓰는 private 메서드({@code isDrop})를 그대로 부른다(JSQLParser 다음에 LSM 파서). 확인 설정의 값은 SWT 확인
+ * 설계: DROP 판단은 쿼리 창이 쓰는 모델의 메서드({@link SQLReadOnlyCheck#isDrop})를 그대로 부른다(JSQLParser 다음에 LSM 파서). 확인 설정의 값은 SWT 확인
  * 대화상자의 뜻을 따른다: {@code always}·{@code never}는 묻지 않음, 그 밖의 값은 물음. 이 번들은 자기 앱 정의를 가지고 있어 시험 런타임에서
  * 헤드리스 시험 앱이 시작되지 않으므로, 설정 저장소는 메모리 저장소로 주고 플랫폼은 시험 스레드에서만 바꾼다. 대화상자를 띄우는
  * 경로(묻기, 실행 제한 알림)는 화면 확인 목록(docs/chromite/regression-tests.md)에서 본다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "SQL 실행 안전")
+ * - 2026-12-05 DROP 판단이 {@code SqlExecutionSafety}의 private 메서드에서 모델의 {@link SQLReadOnlyCheck#isDrop}으로 옮겨져 그것을 부름(앱 변경 234)
  */
 public class SqlExecutionSafetyTest {
 
@@ -55,15 +57,12 @@ public class SqlExecutionSafetyTest {
         Mockito.when(dataSource.getSQLDialect()).thenReturn(BasicSQLDialect.INSTANCE);
         SQLSyntaxManager syntaxManager = new SQLSyntaxManager(preferences(new HashMap<>()));
         syntaxManager.init(BasicSQLDialect.INSTANCE, preferences(new HashMap<>()));
-        Method isDrop = SqlExecutionSafety.class.getDeclaredMethod("isDrop", DBPDataSource.class, SQLSyntaxManager.class, SQLQuery.class);
-        isDrop.setAccessible(true);
-
         for (String sql : List.of("DROP DATABASE shop", "DROP USER 'app'@'%'", "DROP TABLESPACE ts", "DROP PROCEDURE p", "DROP TRIGGER trg",
             "DROP TABLE IF EXISTS a, b", "DROP TABLE a")) {
-            Assertions.assertTrue((boolean) isDrop.invoke(null, dataSource, syntaxManager, new SQLQuery(null, sql)), sql);
+            Assertions.assertTrue(SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, new SQLQuery(null, sql)), sql);
         }
         for (String sql : List.of("ALTER TABLE a DROP COLUMN b", "SELECT 'DROP TABLE a'", "DELETE FROM a WHERE id = 1")) {
-            Assertions.assertFalse((boolean) isDrop.invoke(null, dataSource, syntaxManager, new SQLQuery(null, sql)), sql);
+            Assertions.assertFalse(SQLReadOnlyCheck.isDrop(dataSource, syntaxManager, new SQLQuery(null, sql)), sql);
         }
     }
 

@@ -92,7 +92,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
     `fullTypeName`(PostgreSQL), `dataType`+`maxLength`·`precision`·`scale`(SQL Server), `typeName` 순서로 편집할 수 있는 것을 쓴다. `required`, `defaultValue`.
 - 관리자가 없는 것은 표준 SQL로 만든다: `ALTER TABLE … ADD [CONSTRAINT n] PRIMARY KEY (…)`, `… FOREIGN KEY (…) REFERENCES … (…) [ON DELETE …] [ON UPDATE …]`,
   `CREATE [UNIQUE] INDEX n ON t (…)`(같은 종류 DB에서 원본 인덱스 정의가 있으면 그 정의), `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`.
-  제약 조건 이름은 같은 종류 DB에서만 옮긴다(SQL Server `PK__…` 같은 자동 이름은 다른 DB에서 뜻이 없다).
+  제약 조건 이름은 같은 종류 DB에서만 옮긴다(SQL Server `PK__…` 같은 자동 이름은 다른 DB에서 뜻이 없다). 그것도 원본 테이블의 DDL이 그 이름으로 키를
+  선언할 때만이다(아래 "키 이름", 2026-12-05).
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
   "직접 만드세요" 주석을 남긴다. 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
   뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다, 뷰를 지워도 데이터는 잃지 않는다).
@@ -184,10 +185,49 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
 | 스크립트를 대상 창에서 실행 | ALTER에서 1064 | 시퀀스는 모두 실행됨, 다시 비교하면 시퀀스 8개 같음 |
 
 두 실행 모두 뒤의 ``ALTER TABLE … ADD CONSTRAINT `PRIMARY` PRIMARY KEY``가 1280으로 멈췄다. 이 고침과 다른 원인이고 고치기 전에는 그 앞의 ALTER에서 멈춰 드러나지 않았다
-(아래 "알려진 한계"). PostgreSQL 17(같은 시퀀스 짝)은 전후 같다: 증가값·최솟값·최댓값만 다름, `CREATE SEQUENCE chr_224_b.chr_224_src …`가 `public` 창에서도 대상 스키마에 만들어짐.
+(아래 "키 이름"에서 고침). PostgreSQL 17(같은 시퀀스 짝)은 전후 같다: 증가값·최솟값·최댓값만 다름, `CREATE SEQUENCE chr_224_b.chr_224_src …`가 `public` 창에서도 대상 스키마에 만들어짐.
 MySQL 8.4는 시퀀스 폴더가 없고 표 비교·스크립트가 전후 같다. 증거: `D:\Tools\_scratch\schema-compare-sequences\`(`s\before`, `s\after`).
 
 영향받을 수 있는 기능: MariaDB 시퀀스의 DDL 보기(이름에 DB가 붙고, 볼 때 시퀀스 표를 한 번 더 읽음), Object Explorer 시퀀스 속성(순환), Schema Compare의 MariaDB 시퀀스 비교·스크립트.
+
+### 키 이름 (2026-12-05, 앱 변경 #254)
+
+**보고:** MariaDB에서 원본에만 있는 표의 기본 키가 ``ALTER TABLE … ADD CONSTRAINT `PRIMARY` PRIMARY KEY (…)``로 나와 1280(Incorrect index name 'PRIMARY')으로
+실패하고 스크립트가 멈춘다(뒤의 뷰가 만들어지지 않음, #224 시험에서 발견).
+
+**고치기 전(`origin/command` `125e0e8012` 빌드, 앱 안 시험 에이전트, 원본에만 있는 표 4개(단일 키, 복합 키, AUTO_INCREMENT 키, 외래 키 둘), 키가 없는 표,
+키 열이 다른 표, 뷰 하나):**
+- MariaDB 11.8: 기본 키 여섯이 모두 ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY``. 대상 창에서 실행하면 앞의 ``DROP PRIMARY KEY``와 `CREATE TABLE` 넷은 실행되고
+  첫 ``ADD CONSTRAINT `PRIMARY` ``에서 1280으로 멈췄다. 표는 키 없이 남고(키를 지운 표 포함) 외래 키·인덱스·뷰는 만들어지지 않았다. 다시 비교하면 표 여섯이 다름, 뷰는 원본에만.
+- MySQL 8.4: 같은 글이 끝까지 돈다. MySQL은 기본 키에 준 이름을 버리고 늘 `PRIMARY`로 둔다(`ADD CONSTRAINT chr_254_mypk PRIMARY KEY`도 `PRIMARY`가 됨, 확인함).
+- PostgreSQL 17, SQL Server 2022(같은 DB의 두 스키마): 키 이름(`chr_254_d_pkey`, 사용자 이름 `chr_254_c_pk`, SQL Server 자동 이름 `PK__chr_254___…`)을 옮긴 글이 끝까지 돌고
+  다시 비교하면 같은 객체 6개.
+
+**근본 원인:** 스크립트 생성기가 같은 종류 DB면 카탈로그가 알려 준 제약 조건 이름을 그대로 `CONSTRAINT <이름>`으로 썼다
+(`SchemaScriptGenerator.appendConstraintName`, 고치기 전 680-688). 그러나 카탈로그의 이름이 늘 DB가 되돌려 받는 이름은 아니다.
+- MySQL 계열: 기본 키에는 이름이 없다. 카탈로그(`information_schema`, `SHOW INDEX`)는 모든 기본 키를 `PRIMARY`로 알려 주고(`MySQLCatalog`의 키 읽기도 이 이름으로
+  기본 키를 알아본다), MariaDB는 그 이름을 거절하고(1280) MySQL은 받은 이름을 버린다. 서버의 표 DDL(`SHOW CREATE TABLE`)은 `PRIMARY KEY (…)`로 이름을 쓰지 않는다.
+- Oracle: 이름 없이 만든 제약 조건은 `SYS_C…`가 된다. 옮기면 대상에서 사용자 이름이 되고, 다른 DB로 옮기면 그곳의 다른 제약 조건과 이름이 겹칠 수 있다(ORA-02264).
+  `DBMS_METADATA`(View DDL과 같은 길)는 자동 이름 키를 `PRIMARY KEY ("ID")`로, 사용자 이름 키를 `CONSTRAINT "MES_AREA_PK" PRIMARY KEY`로 쓴다(시험 VM에서 읽기만 해서 확인).
+- PostgreSQL `…_pkey`, SQL Server `PK__…`: 옮겨도 된다(이름은 스키마 안에서만 겹치면 안 되고, 대상 표의 키는 먼저 지운다). Chromite가 만드는 두 DB의 표 DDL은 키를 이름으로 선언한다.
+
+**고친 것(`cmp.simple` `SchemaScriptGenerator`만):** 같은 종류 DB에서 키(기본 키·외래 키) 이름은 **원본 테이블의 DDL**(View DDL과 같은 `getObjectDefinitionText`)이
+`CONSTRAINT <이름>`(그대로 또는 방언의 식별자 따옴표 안)으로 선언할 때만 쓴다. 아니면 이름 없이 써서 대상 DB가 이름 없는 키처럼 이름을 붙인다.
+DB마다 예약된 이름(`PRIMARY`, `SYS_C…`)을 코드에 적지 않고 DB(드라이버)의 DDL이 하는 대로 따른다. 표마다 DDL을 한 번 읽는다(키를 만드는 표만).
+DDL을 읽지 못하거나 없는 드라이버는 전처럼 이름을 옮긴다. 다른 종류 DB는 전처럼 이름을 옮기지 않는다.
+
+**고친 뒤(같은 시험, 스크립트·캡처: `D:\Tools\_scratch\schema-compare-primary-key\s\before`, `s\after`):**
+
+| DB | 기본 키 글(고치기 전 → 고친 뒤) | 외래 키 | 대상 창에서 실행 | 다시 비교 |
+|---|---|---|---|---|
+| MariaDB 11.8 | ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY (id)`` → `ADD PRIMARY KEY (id)`(여섯 모두, 복합 키 `(a, b)` 포함) | `chr_254_f_fk`, `chr_254_f_ibfk_1` 이름 그대로(전후 같음) | 1280에서 멈춤 → 끝까지 돎 | 표 6개 다름·뷰 원본에만 → 표 6개 같음 |
+| MySQL 8.4 | 같음 | 같음 | 전후 모두 끝까지 돎 | 전후 표 6개 같음 |
+| PostgreSQL 17 | `ADD CONSTRAINT chr_254_d_pkey …`, `chr_254_c_pk` 그대로(전후 글이 같음) | 그대로 | 끝까지 돎 | 같은 객체 6개 |
+| SQL Server 2022 | `ADD CONSTRAINT PK__chr_254___3213E83FA51C6E6D …`, `chr_254_c_pk` 그대로(전후 글이 같음, 대상 쪽 지우는 키 이름만 다시 만든 표라 다름) | 그대로 | 끝까지 돎 | 같은 객체 6개 |
+
+- MariaDB·MySQL에서 다시 비교하면 뷰 `chr_254_v`가 "다름"으로 남는다(전후 같음, 서버의 `SHOW CREATE VIEW`는 DB 이름 말고 같음). 이 고침과 다른 원인이고 살펴보지 않았다.
+- Oracle은 앱에서 확인하지 않았다(시험 VM의 Oracle 1521에서 `DBMS_METADATA` 글만 읽어 확인). 고친 뒤에는 자동 이름 키를 이름 없이, 사용자 이름 키를 이름과 함께 만든다.
+- 영향받을 수 있는 기능: Schema Compare 스크립트의 기본 키·외래 키 이름(같은 종류 DB). 키를 만드는 원본 표마다 DDL을 한 번 더 읽는다.
 
 ## 설계 결정
 
@@ -210,8 +250,8 @@ MySQL 8.4는 시퀀스 폴더가 없고 표 비교·스크립트가 전후 같�
 - 새 테이블의 NOT NULL 열을 데이터가 있는 기존 테이블에 더하면(기본값 없이) DB가 거부할 수 있다. 형식 바꾸기가 데이터를 자를 수 있는지는 검사하지 않는다.
 - PostgreSQL처럼 서버가 정의를 정규화해 돌려주는 DB는 서버 버전이 다르면 같은 뷰도 다르게 보일 수 있다.
 - 드라이버에 객체 관리자가 없거나 관리자가 그 종류를 만들거나 지우지 못하면 "직접 하세요" 주석을 남긴다.
-- MariaDB에서 원본에만 있는 표의 기본 키는 ``ALTER TABLE … ADD CONSTRAINT `PRIMARY` PRIMARY KEY (…)``로 나와 1280(Incorrect index name 'PRIMARY')으로 실패한다
-  (같은 종류 DB에서 제약 조건 이름을 옮김, 2026-12-05 발견, 고치지 않음).
+- 키 이름을 옮길지는 원본 표 DDL의 글에서 `CONSTRAINT <이름>`을 찾아 정한다(위 "키 이름"). 이름 안에 따옴표가 겹쳐 들어간 이름(`"a""b"`)은 찾지 못해
+  대상 DB가 이름을 붙인다.
 - 시퀀스의 차이 값이 원본 쪽에서 null이면 절 없는 `ALTER SEQUENCE …`가 나온다(`SchemaScriptGenerator.alterSequence`). 지금 아는 경우는 위 MariaDB 결함뿐이었다.
 
 ## 확인 (2026-11-08)
@@ -264,3 +304,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   관리자 동작에 옵션이 붙음), SQL Server 프로시저·동의어·트리거 지우기.
 - 2026-12-05 MariaDB 시퀀스의 증가값·최솟값·최댓값 비교와 만들기 글의 DB 이름(앱 변경 #224·#225, `chromite/schema-compare-sequences`, 위 "MariaDB 시퀀스"): `MySQLSequence`가
   정의를 읽을 때 값을 읽고 이름에 DB를 붙임. 알려진 한계에 MariaDB 기본 키 이름(1280)과 절 없는 ALTER SEQUENCE. 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 키 이름은 원본 테이블의 DDL이 선언할 때만 옮김(앱 변경 #254, `chromite/schema-compare-primary-key`, 위 "키 이름"): MariaDB의
+  ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY``(1280)가 `ADD PRIMARY KEY`가 되어 스크립트가 끝까지 돎, Oracle 자동 이름(`SYS_C…`)도 옮기지 않음. 알려진 한계의
+  MariaDB 기본 키 줄을 지움. 회귀 테스트는 실행하지 않았다.

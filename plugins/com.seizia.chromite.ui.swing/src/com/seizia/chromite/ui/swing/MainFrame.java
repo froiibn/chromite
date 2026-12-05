@@ -411,6 +411,9 @@ import java.util.function.Supplier;
  *   때와 같이 별도 창이 활성이면 메인 창을 앞으로, 오른쪽 칸이 활성이면 탭을 활성 쪽으로({@link #showDocumentTabs}). 전에는 새 탭에만 있어서
  *   별도 창에서 Ctrl+클릭한 개체의 세부 정보 탭이 이미 열려 있으면 메인 창 뒤에서 골라지고 아무 일도 없는 것처럼 보였다 (앱 변경 247,
  *   docs/chromite/swing-sql-editor-ergonomics.md "별도 창에서 Ctrl+클릭")
+ * - 2026-12-05 탭에 있는 쿼리 창을 보이는 {@link #showQueryWindow}와 Save All·끝내기가 묻기 전에 테이블 디자이너 탭을 고르는 곳도
+ *   {@link #showDocumentTab}을 씀. 전에는 탭만 골라, 별도 창에서 Save All·Ctrl+O(이미 연 파일)·끝내기를 하면 메인 창이 최소화된 채로
+ *   그 탭의 저장 대화상자가 뜨거나 메인 창이 별도 창 뒤에 남았다 (앱 변경 253, docs/chromite/swing-frontend.md "별도 창에서 탭을 보일 때")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1737,9 +1740,10 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * An open document asked for again (the same object's details, diagram, designer, monitor or tool document): its tab,
-     * selected and shown as a new tab is ({@link #showDocumentTabs}). Selecting the tab alone happens behind a separate
-     * query window that is in front (app change 247).
+     * An open document asked for again (the same object's details, diagram, designer, monitor or tool document; a query
+     * window's tab, {@link #showQueryWindow}) or one that Save All or the exit asks about: its tab, selected and shown as a
+     * new tab is ({@link #showDocumentTabs}). Selecting the tab alone happens behind a separate query window that is in
+     * front, or in a minimized main window (app changes 247, 253).
      */
     private void showDocumentTab(int index) {
         documentTabs.setSelectedIndex(index);
@@ -2509,8 +2513,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     /**
      * File &gt; Save All and the tool bar: every modified query window is saved like Save (a query that was never saved
      * asks for its file), every table designer with changes with its own Save (change script preview). Each document is
-     * brought to the front while it is saved; the first one that is not saved (canceled or failed) stops the others. The
-     * tabs come first, then the right pane's and the separate query windows.
+     * brought to the front while it is saved, a tab with its main window also when Save All runs from a separate query window
+     * ({@link #showDocumentTab}); the first one that is not saved (canceled or failed) stops the others. The tabs come
+     * first, then the right pane's and the separate query windows.
      */
     private void saveAll() {
         Component selected = documentTabs.getSelectedComponent();
@@ -2522,7 +2527,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
                     return;
                 }
             } else if (component instanceof TableDesignerPanel designer && designer.isDirty()) {
-                documentTabs.setSelectedComponent(designer);
+                showDocumentTab(i);
                 if (!designer.save()) {
                     return;
                 }
@@ -2634,12 +2639,15 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * changes of their result grids (SSMS lists them in one question), then lets the tool documents end their own
      * sessions ({@link ToolDocument#confirmClose}: the debugger), then what to do with jobs that still run
      * ({@link RunningJobsCheck}), then with uncommitted transactions ({@link ExitTransactionCheck}), then closes the window.
+     * A designer or query window asked about one by one is shown first, with the main window when it is a tab
+     * ({@link #showDocumentTab}, {@link #showQueryWindow}: also when the exit starts while a separate query window is active
+     * or the main window is minimized, app change 253).
      */
     private void requestExit() {
         // Table designers ask one by one: saving shows each change script
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof TableDesignerPanel designer && designer.isDirty()) {
-                documentTabs.setSelectedComponent(designer);
+                showDocumentTab(i);
                 if (!designer.confirmClose()) {
                     return;
                 }
@@ -2775,8 +2783,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Shows a query window: selects its tab, or brings its separate window to the front (restored if minimized). The
-     * right pane's is in view already.
+     * Shows a query window: selects its tab and shows the tabs as for any document asked for ({@link #showDocumentTab}: the
+     * main window comes to the front while a separate window is active, app change 253), or brings its separate window to
+     * the front (restored if minimized). The right pane's is in view already.
      */
     @Override
     public void showQueryWindow(@NotNull SqlEditorPanel editor) {
@@ -2785,7 +2794,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         }
         QueryWindowFrame frame = getQueryFrame(editor);
         if (frame == null) {
-            documentTabs.setSelectedComponent(editor);
+            showDocumentTab(documentTabs.indexOfComponent(editor));
             return;
         }
         if ((frame.getExtendedState() & Frame.ICONIFIED) != 0) {

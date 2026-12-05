@@ -118,6 +118,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *     전에는 스크립트를 만들기 전에 주 문맥을 개체의 곳으로 옮겨(PostgreSQL은 연결의 기본 인스턴스까지) 주 세션을 함께 쓰는 창이 모두 따라갔다.
  *     SQL Server는 SSMS처럼 맨 앞에 {@code USE} 배치를 넣어,
  *     나중에 기본 DB를 바꿔도 객체의 DB에서 실행되게 한다(문장은 {@code SQLServerObjectManager.addDatabaseSwitchAction1}과 같음).
+ *     이 맨 앞 배치가 개체의 DB로 가는 문장을 맡는다: 관리자가 같은 {@code USE}를 넣으면(만드는 문맥의 기본 DB가 개체의 DB와 다를 때)
+ *     글로 옮길 때 뺀다({@link #renderScript}). 관리자의 {@code USE}는 탐색기의 삭제처럼 주 문맥에서 바로 실행하는 길에 필요하므로 관리자에 둔다.
  *     DDL 보기·CREATE 대상의 글도 같은 {@code USE} 배치로 시작한다({@link #inObjectDatabase}): 그 글은 복사해 다른 창에 붙이는 데도 쓴다.
  *     그 글을 여는 쿼리 창(CREATE 대상 ▸ 새 쿼리 창, SQL 생성 ▸ DDL의 객체 하나)은 Modify 창처럼 개체의 DB를 실행 기준으로 가진다
  *     ({@link #switchesToObjectDatabase}, {@code QueryWindows.openPlacedScript}): 주 세션을 함께 쓰는 창은 그 {@code USE}로 공유 세션을 옮기지 않고
@@ -164,6 +166,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-01 {@link #switchesToObjectDatabase}: {@link #inObjectDatabase}가 {@code USE}를 붙이는 개체인지 창을 여는 명령이 묻는다.
  *   그 글을 연 쿼리 창(CREATE 대상, SQL 생성 ▸ DDL)이 개체의 DB에서 돈다. 전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다
  *   (앱 변경 #199, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-05 {@link #renderScript}: 맨 앞 {@code USE} 배치와 같은 관리자의 {@code USE}를 뺀다. 2026-11-29부터 주 문맥을 옮기지 않아
+ *   SQL Server Modify·ALTER 대상·Schema Compare 글이 {@code USE <db>} / {@code GO}를 두 번(Schema Compare는 개체마다) 가졌다
+ *   (앱 변경 #229, docs/chromite/swing-source-editor.md "SQL Server `USE`")
  */
 final class SourceScripts {
 
@@ -241,8 +246,9 @@ final class SourceScripts {
 
     /**
      * Makes the ALTER script of the object (Modify, Script as ALTER) with the main context of the object's database
-     * instance as it is ({@link #getObjectContext}): no session's default database/schema changes. The object managers add a
-     * switch to the object's database/schema and, when that context is elsewhere, a switch back to it at the end. Every run
+     * instance as it is ({@link #getObjectContext}): no session's default database/schema changes. When that context is
+     * elsewhere, the object managers add a switch to the object's database/schema (on SQL Server the script's first
+     * {@code USE} batch already does it, {@link #renderScript}) and a switch back to the context's at the end. Every run
      * of the query window happens in the object's place ({@code MainFrame.runWhereScriptGoes}: its own session opens there,
      * a window that shares a main context and is elsewhere takes a session of its own there) and is to stay there, so its
      * script leaves the switch back out ({@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}). The clipboard text keeps
@@ -329,6 +335,9 @@ final class SourceScripts {
      * window did before its dialect kept stored program bodies whole). Dialects with a batch delimiter (SQL Server {@code GO}) get a batch delimiter line after each
      * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch. Unlike {@code generateScript}, no empty
      * {@code $$} statement follows the {@code DELIMITER} line, and lines end with LF (the editor's line separator).
+     * The prefix owns the switch to the object's database: an action that is the same switch (the SQL Server object
+     * managers add it when the generating context's default database is another one) is left out while no other
+     * {@code USE} has moved the script away, so the script does not switch twice.
      *
      * @param prefix a first statement (SQL Server {@code USE}), or null
      */
@@ -343,12 +352,20 @@ final class SourceScripts {
         if (prefix != null) {
             appendStatement(script, prefix, batchDelimiter, delimiter);
         }
+        boolean inPrefixDatabase = prefix != null;
         for (DBEPersistAction action : actions) {
             String text = action.getScript();
             if (CommonUtils.isEmptyTrimmed(text)) {
                 continue;
             }
             text = text.strip().replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (inPrefixDatabase && text.equals(prefix)) {
+                continue;
+            }
+            if (text.regionMatches(true, 0, "USE ", 0, 4)) { //$NON-NLS-1$
+                // A switch elsewhere (the managers' switch back to the context's default, last in a clipboard script)
+                inPrefixDatabase = false;
+            }
             if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
                 script.append(text).append('\n');
             } else if (batchDelimiter == null && action.isComplex() && redefiner != null && !redefiner.equals(delimiter.strip())) {
