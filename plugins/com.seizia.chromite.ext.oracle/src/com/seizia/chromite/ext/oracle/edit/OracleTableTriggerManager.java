@@ -34,8 +34,8 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * OracleTableTriggerManager
@@ -44,8 +44,17 @@ import java.util.Map;
  * - 2026-11-29 Chromite: 만들기·고치기가 명령 옵션을 {@code OracleUtils.addSchemaChangeActions}에
  *   넘김: {@link com.seizia.chromite.model.DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code ALTER SESSION SET CURRENT_SCHEMA=<기본>}을 넣지 않음
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-06 Chromite: {@code CREATE OR REPLACE}를 붙일지는 글이 (공백·주석 뒤) {@code CREATE}로 시작하는지로 정함.
+ *   전에는 글 어디에든 {@code "CREATE "}가 있으면 붙이지 않아, 이름을 {@code insertCreateReplace}가 알아보지 못한 트리거(한글로 시작하는 이름)의
+ *   본문에 {@code CREATE }가 있으면(주석, 문자열) {@code TRIGGER …}만 보내 ORA-00900이었다 (앱 변경 265, docs/chromite/model-fixes.md)
  */
 public class OracleTableTriggerManager extends SQLTriggerManager<OracleTableTrigger, OracleTableBase> {
+
+    /**
+     * A statement that starts with CREATE, after white space and comments.
+     */
+    private static final Pattern CREATE_STATEMENT = Pattern.compile("(?:\\s|--[^\\n]*|/\\*.*?\\*/)*CREATE\\s",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     @Nullable
     @Override
@@ -105,7 +114,9 @@ public class OracleTableTriggerManager extends SQLTriggerManager<OracleTableTrig
             return;
         }
         String script = source;
-        if (!script.toUpperCase(Locale.ENGLISH).trim().contains("CREATE ")) {
+        // ALL_SOURCE keeps a trigger's text from TRIGGER on; the definition read has CREATE OR REPLACE only when
+        // OracleUtils.insertCreateReplace recognized the name. The first word decides, not a CREATE in the body (a comment, a string)
+        if (!CREATE_STATEMENT.matcher(script).lookingAt()) {
             script = "CREATE OR REPLACE " + script;
         }
         actions.add(new SQLDatabasePersistAction("Create trigger", script, true)); //$NON-NLS-2$

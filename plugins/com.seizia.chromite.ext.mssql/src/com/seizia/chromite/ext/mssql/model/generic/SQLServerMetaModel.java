@@ -27,7 +27,6 @@ import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerObject;
-import com.seizia.chromite.ext.mssql.model.SQLServerView;
 import com.seizia.chromite.ext.mssql.model.ServerType;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
@@ -56,6 +55,12 @@ import java.util.Map;
 
 /**
  * SQLServerMetaModel
+ *
+ * 변경 이력:
+ * - 2026-12-06 Chromite: 소스 읽기({@code extractSource})에서 {@code SQLServerView}일 때 {@code CREATE VIEW}를
+ *   {@code CREATE OR REPLACE VIEW}로 바꾸던 분기를 지움. 이 메타 모델의 개체는 {@code GenericView}·{@code GenericProcedure}·
+ *   {@code GenericTableBase}의 하위 클래스라 {@code SQLServerView}(전용 SQL Server 드라이버의 {@code JDBCTable} 하위 클래스)일 수 없어
+ *   닿지 않는 코드였다. SQL Server에는 {@code CREATE OR REPLACE VIEW}도 없다 (앱 변경 265, docs/chromite/model-fixes.md)
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -340,11 +345,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                     while (dbResult.nextRow()) {
                         sql.append(dbResult.getString(1));
                     }
-                    String ddl = sql.toString();
-                    if (object instanceof SQLServerView) {
-                        ddl = ddl.replaceAll("(?i)CREATE VIEW", "CREATE OR REPLACE VIEW");
-                    }
-                    return ddl;
+                    return sql.toString();
                 }
             }
         } catch (SQLException e) {
