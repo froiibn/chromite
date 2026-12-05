@@ -54,6 +54,26 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.2">
+    <h2>26.2.2</h2>
+    <div class="body">
+      <p>Fixes a problem introduced in 26.2.1 and a safety problem on read-only connections, and tidies transaction indicators and script texts.</p>
+      <ul>
+        <li>Fix · PostgreSQL: merely hovering over a name in a database that was not open yet opened that database from the query window (introduced in 26.2.1). It now opens on Ctrl+click only.</li>
+        <li>Fix · A SQL script task ran statements that change data on a read-only connection. It now refuses those statements by the query window's rule and fails the task.</li>
+        <li>Fix · On a manual commit connection (PostgreSQL · SQL Server), a failed object change such as a rename or a delete was followed by a question about a transaction that did not exist. The rollback of the failed change is recorded in the Query Manager.</li>
+        <li>Improved · When a PostgreSQL query window in manual commit refuses a statement that cannot run inside a transaction, such as VACUUM or CREATE DATABASE, the message says to switch to auto-commit and run it. The transaction question lists a transaction aborted by an error as such.</li>
+        <li>Fix · Every stopped run left one more error row in the Query Manager.</li>
+        <li>Fix · An earlier "not found" message stayed on the status line after Ctrl+click in the query window had found its target.</li>
+        <li>Fix · Schema Compare · MariaDB: the statement that creates a primary key was rejected and the script stopped halfway. A key gets a name only when the source definition names it (MySQL and Oracle too).</li>
+        <li>Fix · SQL Server Modify, Script as ALTER To and Schema Compare texts repeated USE, and Oracle TYPE texts carried CREATE OR REPLACE twice.</li>
+        <li>Fix · Query Library: a root in a folder that Git does not track showed the state of the repository above it and committed into that repository.</li>
+        <li>Fix · When Save All or exit, started from a separate query window, asks about a tab of the main window, the main window comes to the front.</li>
+        <li>Fix · PostgreSQL: on a database without pgAgent, opening the Jobs folder showed an error dialog every time. The folder is shown empty.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.1">
     <h2>26.2.1</h2>
     <div class="body">
