@@ -45,6 +45,7 @@
 - 문장 하나가 끝나면, 조회(`SELECT`)나 DML(`INSERT`/`UPDATE`/`DELETE`/`MERGE`)이 아니고 오류가 없을 때 그 세션에서 다시 읽는다. 다음 문장의 기록(쿼리 기록의 DB)도 맞게 된다.
   조회·DML은 세션의 DB를 바꾸지 않으므로 긴 스크립트에 왕복을 더하지 않는다.
 - 실행이 끝나면(`onEndSqlJob`), 마지막 문장 뒤에 읽지 않았으면 한 번 더 읽는다. 일부가 실패한 배치(`USE x` 뒤 오류)와 `SELECT set_config('search_path', …)` 같은 경우다.
+  중지한 실행도 읽는다. 이때는 실행의 취소된 모니터 대신 자기 모니터로 읽는다(아래 "중지한 실행 끝의 읽기").
 - 실행 밖에서 트랜잭션이 끝나면(상태 줄, Query 메뉴, 유휴 트랜잭션 알림) 다시 읽는다. PostgreSQL은 롤백한 트랜잭션의 `SET search_path`를 되돌린다.
 - 읽기는 실행 작업 스레드에서 그 세션의 연결로 한다(`DBCExecutionPurpose.META`). 실패하면 기록만 하고 알던 값을 둔다.
 - 저장 프로시저 안의 `USE`는 프로시저가 끝나면 세션에 남지 않는다. 서버 값을 읽으므로 표시도 바뀌지 않는다.
@@ -1330,6 +1331,52 @@ other users"로 실패한다(Chromite의 `Main <X>`·`Metadata <X>`). PostgreSQL
 
 **확인:** 아래 "확인 기록 (2026-12-02, 지우는 DB·스키마의 미리 보기 창)".
 
+## 중지한 실행 끝의 읽기 (2026-12-05, 앱 변경 221)
+
+**증상(앱 변경 214 확인 중 발견):** 오래 도는 문장을 중지하면 바로 뒤 쿼리 관리자에 쿼리 창 자신의 현재 DB/스키마 읽기가 ERROR로 남았다. 네 DB 모두 같았다.
+
+**사실(고치기 전, 시험 VM, 스크래치 작업 공간, 자동 커밋):** 각 DB에서 서버 쪽 대기(SQL Server `WAITFOR DELAY '00:00:30'`, PostgreSQL `SELECT pg_sleep(30)`,
+MariaDB·MySQL `SELECT SLEEP(30)`, Oracle `BEGIN DBMS_SESSION.SLEEP(30); END;`)를 3초 뒤 중지했다. 쿼리 관리자 기록(앱 안 시험 드라이버가 쿼리 관리자 모델의
+실행 끝 사건을 그대로 받아 적음):
+
+| DB | 중지한 문장 | 그 뒤의 읽기 (고치기 전) | 고친 뒤 |
+|---|---|---|---|
+| SQL Server 2022 | ERROR "쿼리가 취소되었습니다." | `SELECT db_name(), schema_name(), original_login()` ERROR 코드 0 "Query execution was cancelled by user", 58ms | OK 61ms |
+| PostgreSQL 17 | ERROR "canceling statement due to user request" | `search_path`·`current_schema()` 읽기 둘 다 ERROR 코드 0 "Query execution was cancelled by user", 55·60ms | 둘 다 OK 60·61ms |
+| MariaDB 11.8 | ERROR 1317 "Query execution was interrupted" | `SELECT DATABASE()` ERROR 코드 0 "Query execution was cancelled by user", 61ms | OK 59ms |
+| MySQL 8.4 | ERROR 코드 0 "Query execution was cancelled by user" | `SELECT DATABASE()` ERROR 같은 글, 60ms | OK 58ms |
+| Oracle 26ai | ERROR ORA-01013 | `SYS_CONTEXT('USERENV','CURRENT_SCHEMA')` ERROR 같은 글, 55ms | OK 58ms |
+
+- 읽기는 서버에서 성공했다. 드라이버 오류가 없고(오류 코드 0, 글은 쿼리 관리자 모델의 기본 글), 걸린 시간이 평소 읽기(50–60ms)와 같다.
+- 중지는 중지한 문장에만 닿았다. 다음 실행(`SELECT 1`)과 그 뒤의 읽기는 고치기 전에도 모두 OK였고, DB 선택·상태 표시줄 DB 칸은 그대로였다.
+- 중단된 트랜잭션 때문이 아니다(자동 커밋). PostgreSQL 수동 커밋에서는 중지한 뒤 트랜잭션이 중단되어 읽기가 서버 오류 "current transaction is aborted"로
+  실패한다. 이것은 진짜 오류이고 고친 뒤에도 같다(중단된 트랜잭션의 처리는 앱 변경 230).
+
+**근본 원인:** 중지는 실행 작업을 취소하고(`SqlEditorPanel.cancel` → `Job.cancel`), 작업의 모니터는 끝까지 취소된 채 남는다. `AbstractJob.canceling`은 그때 돌던 가장
+안쪽 블록(중지한 문장)을 한 번만 취소한다. 실행 끝의 읽기(`QueryListener.onEndSqlJob` → `readSessionDefaults`)는 세션의 모니터, 곧 이 취소된 모니터로 문장을
+실행했다. 쿼리 관리자 모델(`QMMConnectionInfo.isExecutionCanceled`)은 문장의 모니터가 취소되었으면 문장이 성공했어도 사용자의 취소로 기록한다. 그래서 성공한 읽기가
+ERROR 행이 되었다. 또 모델의 개체 캐시는 취소된 모니터에서 읽지 않는다(`JDBCObjectCache.loadObjects`).
+
+**고침:** `readSessionDefaults`는 받은 모니터가 취소되었으면 자기 모니터(`VoidProgressMonitor`)로 읽는다. 읽기는 빼지 않는다. 중지한 배치도 `USE`를 이미 실행했을 수
+있기 때문이다(고친 뒤 SQL Server에서 `USE tempdb` 뒤 `WAITFOR DELAY`인 배치 하나를 중지: DB 선택과 상태 표시줄 DB 칸이 `tempdb`, 읽기와 tempdb 스키마 목록
+읽기 모두 OK). 실행 중(취소되지 않은 모니터)의 읽기는 전처럼 실행의 모니터로 하므로 그때 누른 중지는 그 읽기를 멈춘다. 같은 방식은 이미 실제 계획을 끄는
+`disableActualPlan`(오류·취소 뒤에도 실행)이 쓰고 있다. 커밋이나 롤백은 더하지 않았다.
+
+**같은 원인의 다른 경로:** 이 창에서 중지 뒤에 취소된 모니터로 서버에 가는 것은 Oracle 서버 출력 읽기(`readServerOutput`)도 있지만, Oracle 읽기는 드라이버의
+원래 연결(`getOriginal().prepareCall`)로 가서 쿼리 관리자에 기록되지 않는다(중지 뒤 기록 없음). 오류 위치 찾기와 컴파일 오류 읽기는 이번 경우 서버에 가지 않았다.
+
+**확인했지만 고치지 않은 것(같은 앱 변경의 두 번째 발견):** "위험한 문 실행 확인" 창(`SqlConfirmDialog`)이 열린 동안 중지하면 창이 "취소하는 중"에 머문다는 발견.
+시험 드라이버가 창이 열린 동안 `cancel()`을 직접 부르면 그렇다. 그러나 확인 창은 앱 전체 모달이라(`ModalityType.APPLICATION_MODAL`) 그동안 메인 창과 쿼리 창은
+입력을 받지 않는다(`Window.isModalBlocked`: 메인 창 true). 중지 단추, Alt+Pause, Query 메뉴, 창 닫기 어느 것도 사용자가 누를 수 없다. 직접 부른 경우에도 확인 창에서
+"실행" 또는 "취소"를 누르면 실행은 끝나고 "쿼리가 취소되었습니다."가 되며 위험한 문은 서버에 가지 않았다(쿼리 관리자 기록 없음). 확인 창에서 취소한 뒤의 중지는
+꺼져 있고 아무 일도 하지 않는다. 그래서 코드는 바꾸지 않았다.
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `SqlEditorPanel.readSessionDefaults` | 받은 모니터가 취소되었으면 `VoidProgressMonitor`로 `DBUtils.refreshContextDefaultsAndReflect` |
+
 ## upstream 대비 변경점
 
 - SWT 편집기는 실행 뒤 기본 DB/스키마 다시 읽기가 설정(기본 꺼짐)이었다. Swing은 설정 없이 늘 읽는다(사용자 요구 "실제 세션 값과 콤보가 늘 같아야 함").
@@ -1950,3 +1997,6 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_sc
 - 2026-12-02 "지우는 DB·스키마의 미리 보기 창"의 "남은 것"에 앱 변경 #227의 결과를 적음: PostgreSQL DB 이름 바꾸기의 실행은 그 DB의 Chromite 세션을 닫지만
   창의 실행은 삭제처럼 여전히 55006이다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "PostgreSQL 데이터베이스 이름 바꾸기").
 - 2026-12-04 "실행 중 표시"에 결과 다시 읽기의 표시(앱 변경 #243, [swing-result-viewer.md](swing-result-viewer.md) "다시 읽는 동안의 표시").
+- 2026-12-05 "중지한 실행 끝의 읽기"(앱 변경 221, `chromite/cancel-after-effects`): 중지한 실행 끝의 현재 DB/스키마 읽기를 취소된 모니터 대신 자기 모니터로 해
+  쿼리 관리자에 ERROR로 남지 않게 함. 확인 창이 열린 동안의 중지는 사용자가 누를 수 없어 바꾸지 않음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  쿼리 창 실행 끝의 DB/스키마 읽기(모든 DB, 중지한 실행), DB 선택·상태 표시줄 DB 칸, 쿼리 관리자 기록과 SQL 로그 파일.

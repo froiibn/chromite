@@ -435,6 +435,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   고르기만 했다(앱 변경 242, docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-05 이름 탐색의 {@code clearMessage}: 성공한 Ctrl+클릭이 앞의 "찾지 못했습니다"가 아직 상태 줄에 있으면 "준비"로 되돌림. 전에는 남았다
  *   (앱 변경 257, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-05 중지한 실행 끝의 현재 DB/스키마 읽기({@link #readSessionDefaults})를 실행의 취소된 모니터 대신 자기 모니터로 함. 읽기는 서버에서
+ *   성공했지만 쿼리 관리자가 취소된 모니터의 문장을 사용자의 취소 오류로 기록해 네 DB 모두 중지 뒤 ERROR 행이 보였다
+ *   (앱 변경 221, docs/chromite/swing-sql-editor-session-ui.md "중지한 실행 끝의 읽기")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3281,11 +3284,18 @@ final class SqlEditorPanel extends JPanel {
      * really uses after USE, SET search_path or ALTER SESSION SET CURRENT_SCHEMA; a USE inside a stored procedure ends with
      * the procedure and the read value stays. Failures are logged by {@link DBUtils#refreshContextDefaultsAndReflect}
      * and keep the values known before.
+     * <p>
+     * After Stop the run's monitor stays canceled, and the read at the end of the run ({@code onEndSqlJob}) still has to
+     * happen: a canceled batch may have run its USE. Under the canceled monitor the read ran and succeeded, but the Query
+     * Manager records every statement of a canceled monitor as canceled by the user (an ERROR line on every database),
+     * and the model's object caches do not load on a canceled monitor. So it reads with a monitor of its own then. The
+     * Stop has already gone to the canceled statement only ({@code AbstractJob} cancels that block once); nothing cancels
+     * this read.
      */
     private static void readSessionDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();
         if (defaults != null && context.isConnected()) {
-            DBUtils.refreshContextDefaultsAndReflect(monitor, defaults, context);
+            DBUtils.refreshContextDefaultsAndReflect(monitor.isCanceled() ? new VoidProgressMonitor() : monitor, defaults, context);
         }
     }
 
