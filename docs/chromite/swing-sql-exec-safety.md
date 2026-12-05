@@ -412,6 +412,46 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", INSERT·CREATE가 실행됨), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글, 마지막 결과 열 "실패: 읽기 전용 연결이라…").
 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
 
+## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
+
+### 문제
+
+수동 커밋 쿼리 창에서는 드라이버가 문장마다 트랜잭션을 먼저 연다. PostgreSQL은 `VACUUM`, `CREATE DATABASE`, `DROP DATABASE`,
+`CREATE INDEX CONCURRENTLY` 등을 트랜잭션 블록 안에서 거절한다(SQLSTATE 25001 "cannot run inside a transaction block"). 사용자는 서버의 오류만 보았고
+무엇을 하면 되는지(창을 자동 커밋으로 바꾸기) 알 수 없었다. 거절 자체는 맞다. 그 세션의 트랜잭션도 이 오류로 중단된다(다음 문장은 25P02).
+
+### 바꾼 것 (사용자 결정 2026-12-05: 거절은 그대로, 안내만 더함)
+
+- 메시지 탭의 오류 글(`ErrorText.describeMessages`, 메시지 탭만 씀)에 한 줄을 더한다: "쿼리 창을 자동 커밋으로 바꾼 뒤 실행하십시오(쿼리 > 자동 커밋)."
+  / "Switch the query window to auto-commit, then run it (Query > Auto-Commit)."(`ErrorMessages.error_needs_auto_commit`).
+- 조건: 오류의 원인 사슬에 SQLSTATE 25001인 `SQLException`이 있고, 그 문장이 돈 세션(`DBCException.getExecutionContext`)이 수동 커밋이다(쿼리 관리자의 메모리 기록,
+  `QMTransactionState.isTransactionMode`, 서버를 부르지 않음). 오류 글을 읽지 않는다. 자동 커밋 창에서 `BEGIN` 뒤의 25001은 자동 커밋으로 바꿔도 풀리지 않으므로
+  안내하지 않는다. 세션을 모르면 안내하지 않는다.
+- 대화상자, 자동 전환, 다시 실행은 없다. 자동 커밋으로 바꾸는 것은 사용자가 쿼리 메뉴나 도구 막대의 커밋 방식 단추로 하고, 그 전환은 전처럼 열린(중단된) 트랜잭션을
+  커밋 / 롤백 / 취소로 먼저 묻는다([transactions.md](transactions.md) "커밋 방식 전환"). 앱이 스스로 자동 커밋으로 실행하면 묵시적 커밋이 되므로 하지 않는다.
+
+### 다른 DB
+
+- SQL Server: 같은 종류의 거절(`CREATE DATABASE` 등을 트랜잭션 안에서 실행)은 오류 226 "… not allowed within multi-statement transaction", SQLSTATE `S0005`다.
+  25001이 아니라서 안내가 붙지 않는다(수동 커밋 창에서 `SELECT` 뒤 `CREATE DATABASE`로 확인). 오류 번호(226, 574 등)로 붙이는 것은 이번 범위(SQLSTATE) 밖이다.
+- MySQL·MariaDB: DDL이 바로 커밋되어 이런 거절이 없다. 25001은 트랜잭션 중의 `SET TRANSACTION`(1568)에 쓰이고, 자동 커밋에서는 실행되므로 안내가 맞다.
+- PostgreSQL의 `SET TRANSACTION ISOLATION LEVEL`을 트랜잭션의 첫 문장이 아닌 곳에서 실행해도 25001이다. 이때 안내는 정확하지 않다(자동 커밋에서는 경고만 내고
+  효과가 없다). SQLSTATE만으로는 구별할 수 없어 남겼다.
+
+### 확인
+
+| 경우(PostgreSQL 17, 수동 커밋 쿼리 창) | 전 | 후 |
+|---|---|---|
+| `VACUUM t2` | "SQL 오류 [25001]: ERROR: VACUUM cannot run inside a transaction block"만 | 같은 오류 + "쿼리 창을 자동 커밋으로 바꾼 뒤 실행하십시오(쿼리 > 자동 커밋)." |
+| `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`, `DROP DATABASE` | 오류만 | 오류 + 같은 안내 |
+| `SELECT 1/0`(22012) | 오류만 | 오류만(바뀌지 않음) |
+| 쿼리 > 자동 커밋으로 바꾼 뒤 `VACUUM t2` | — | 실행됨 |
+| 자동 커밋 창에서 `BEGIN; VACUUM t2;` | — | 25001 오류만(안내 없음) |
+| SQL Server 수동 커밋 창, `SELECT` 뒤 `CREATE DATABASE` | 226 오류만 | 같음 |
+
+증거: `D:\Tools\_scratch\pg-manual-commit-guidance\s\before\22-25001.txt.log`, `…\s\after\20-window.txt.log`, `21-autocommit.txt.log`,
+그림 `…\s\before\shots\22-vacuum-25001.png`, `…\s\after\shots\21-vacuum-25001-guidance.png`.
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -495,3 +535,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-05 SQL 스크립트 작업(`scriptExecute`)의 읽기 전용 연결(앱 변경 234, `chromite/transfer-script-readonly`): 쿼리 창의 판단과 거절 글을 모델(`SQLReadOnlyCheck`,
   `model_sql_exec_read_only_refused`)로 옮기고 `SQLScriptProcessor`가 바꾸는 문장을 보내기 전에 그 문장만 거절(작업은 실패로 끝남). 전에는 SQL Server·Oracle에서
   작업의 INSERT·UPDATE·DELETE·CREATE TABLE이 실행되고 커밋됐다. 위 "SQL 스크립트 작업의 읽기 전용 연결"
+- 2026-12-05 수동 커밋 세션에서 SQLSTATE 25001로 거절된 문장의 메시지 탭 오류에 자동 커밋 안내 한 줄(`ErrorText`, `ErrorMessages.error_needs_auto_commit`,
+  `chromite/pg-manual-commit-guidance`, 앱 변경 #231). 위 "트랜잭션 안에서 실행할 수 없는 문장". 회귀 테스트는 실행하지 않았다.

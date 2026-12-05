@@ -19,6 +19,8 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -85,8 +87,13 @@ import java.util.regex.Pattern;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-22 {@link #isUserCancel}, {@link #unwrap}: 오류 창이 사용자의 취소를 보이지 않게(앱 변경 #167,
  *   docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-05 {@link #describeMessages}: 수동 커밋 세션에서 트랜잭션 안이라 거절된 문장(SQLSTATE 25001)에 자동 커밋으로 바꾸라는 안내 한 줄
+ *   (앱 변경 #231, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 final class ErrorText {
+
+    // SQL standard "invalid transaction state - active SQL transaction": a statement that cannot run in a transaction
+    private static final String SQL_STATE_ACTIVE_TRANSACTION = "25001"; //$NON-NLS-1$
 
     /**
      * A Java class name at the start of a message ({@code Throwable(Throwable)} uses the cause's {@code toString()}):
@@ -115,12 +122,40 @@ final class ErrorText {
 
     /**
      * {@link #describe} without the {@code Msg 208, State S0002} line, for texts that show the code in a header of
-     * their own (the query Messages tab).
+     * their own (the query Messages tab). A statement that cannot run in the manual commit session's transaction gets
+     * a line that points at the auto-commit switch ({@link #needsAutoCommit}).
      */
     @NotNull
     static String describeMessages(@NotNull Throwable error) {
         List<String> messages = collectMessages(error);
-        return messages.isEmpty() ? genericMessage(error) : String.join("\n", messages); //$NON-NLS-1$
+        if (messages.isEmpty()) {
+            return genericMessage(error);
+        }
+        if (needsAutoCommit(error)) {
+            messages.add(ErrorMessages.error_needs_auto_commit);
+        }
+        return String.join("\n", messages); //$NON-NLS-1$
+    }
+
+    /**
+     * The server refused the statement because a transaction is open (SQLSTATE 25001 "active SQL transaction":
+     * PostgreSQL VACUUM, CREATE/DROP DATABASE, CREATE INDEX CONCURRENTLY…) in a session in manual commit, where the
+     * driver begins a transaction before every statement: only auto-commit runs it. The guidance is not shown in
+     * auto-commit mode (an explicit BEGIN, which auto-commit does not end) or when the session is not known. The mode
+     * is the query manager's in-memory record of the session the statement ran in.
+     */
+    private static boolean needsAutoCommit(@NotNull Throwable error) {
+        boolean refused = false;
+        DBCExecutionContext context = null;
+        for (Throwable throwable : getChain(error)) {
+            if (throwable instanceof SQLException sqlException && SQL_STATE_ACTIVE_TRANSACTION.equals(sqlException.getSQLState())) {
+                refused = true;
+            }
+            if (context == null && throwable instanceof DBCException dbcException) {
+                context = dbcException.getExecutionContext();
+            }
+        }
+        return refused && context != null && QMUtils.getTransactionState(context).isTransactionMode();
     }
 
     /**

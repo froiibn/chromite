@@ -37,6 +37,7 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/auto-update.md "관리자 권한으로 설치")
  * - 2026-11-09 끝낼 때·끊을 때 질문의 트랜잭션 종류 줄({@code exit_txn_read_only_item}, {@code exit_txn_changes_item}, {@code exit_txn_open_item})
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-05 {@code exit_txn_aborted_item}: 오류로 중단된 트랜잭션 줄(앱 변경 #230, docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  */
 public class UpdateMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.UpdateMessages"; //$NON-NLS-1$
@@ -132,6 +133,7 @@ public class UpdateMessages extends NLS {
     public static String exit_txn_agent_item;
     public static String exit_txn_unknown_item;
     public static String exit_txn_read_only_item;
+    public static String exit_txn_aborted_item;
     public static String exit_txn_changes_item;
     public static String exit_txn_open_item;
 

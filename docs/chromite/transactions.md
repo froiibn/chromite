@@ -28,6 +28,7 @@
 | 문구 | `com.seizia.chromite.ui.swing` | `CoreMessages`(`main_commit` 등), `EditorMessages`(`editor_txn_log_*`, `editor_txn_list_*` 등), 영어·한국어 |
 | 오류 복구의 트랜잭션 보호 | `com.seizia.chromite.model` | `runtime.jobs.TransactionRecoveryGuard`(판단, 사용자가 고른 다시 연결), `DBExecUtils.tryExecuteRecover`, `KeepAlivePingJob`, `UIServiceIdleTransactions` |
 | 오류 복구 알림 | `com.seizia.chromite.ui.swing` | `SwingIdleTransactionService`(`showTransactionAborted`, `showReconnectHeld`, `showSessionReopened`), `ConnectionMessages`(`recovery_*`) |
+| 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
@@ -286,6 +287,67 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 | MariaDB: 세션 `KILL` → `SELECT 8` → 다시 연결 | 다시 연결하지 않고 알림("08000 Socket error", 문장 4개) → 다시 연결 뒤 칸 사라짐, 정상 (`maria-d2-…`, `maria-d3-…`) |
 
 연결 유지 핑 경로(`KeepAlivePingJob`)는 같은 판단을 쓰지만 연결 유지 간격을 켜고 실행해 보지는 않았다.
+
+## 실패한 개체 저장의 트랜잭션 (2026-12-05, 앱 변경 #230)
+
+### 보고와 실제
+
+- 보고(앱 변경 #227 중 관찰): PostgreSQL 수동 커밋 연결에서 개체 저장(이름 바꾸기, 속성 편집, 디자이너 저장, 삭제처럼 스크립트 미리 보기를 지나 주 세션에서 도는 명령)이
+  실패하면 주 세션의 트랜잭션이 중단된 채 열려 남고, 뒤 문장이 모두 25P02로 실패하며, 아무도 이유를 알리지 않는다.
+- 다시 보니(`origin/command` 125e0e8012 빌드) **서버에는 중단된 트랜잭션이 남지 않았다.** 표 이름 바꾸기 `t1 → t2`(42P07)와 기본 DB 이름 바꾸기(0A000) 뒤
+  `pg_stat_activity`의 주 세션은 `idle`(트랜잭션 없음)이었다. 모델의 저장(`AbstractCommandContext.saveChanges`)이 오류 뒤에 그 세션을 롤백했기 때문이다.
+  틀린 것은 **앱의 표시뿐**이었다.
+- 그 롤백은 쿼리 관리자에 기록하지 않았다(`session.enableLogging(false)` → `JDBCExecutionContext.rollback`이 `handleTransactionRollback`을 부르지 않음).
+  트랜잭션 상태(`QMTransactionTracker`)는 저장 세션이 닫힐 때 물은 답(pgjdbc `getTransactionState` = `FAILED` → `Hold.ABORTED`)을 그대로 지녀,
+  앱의 모든 열린 트랜잭션 표시가 서버에 없는 "중단된 트랜잭션"을 보였다. 다음 개체 변경은 그 유령 트랜잭션을 두고 커밋 / 롤백 / 취소를 물었고
+  ("잠금 유지 또는 명시적으로 시작함"으로 적힘), 끊기·끝내기 질문과 열린 트랜잭션 목록도 같았다. #227의 "중단된 채 남는다"는 이 표시를 본 것이다.
+- 같은 원인이 SQL Server에도 있었다: 표 이름 바꾸기 실패(15335) 뒤 주 세션은 서버에서 `open_transaction_count` 0인데 앱은 "열린 트랜잭션: 데이터 변경 있음"을 보였다.
+  MariaDB는 DDL이 바로 커밋되어 답이 "트랜잭션 없음"이라 유령이 없었다.
+
+### 바꾼 것 (사용자 결정 2026-12-05, B: 명령이 스스로 롤백한다)
+
+- `AbstractCommandContext.saveChanges`의 오류 처리(수동 커밋 세션, 저장이 세션을 자동 커밋으로 바꾸지 않은 경우): 실패한 명령의 트랜잭션을 전처럼 명령이 직접
+  롤백한다. 모든 DB에서, 서버가 트랜잭션을 중단했어도(PostgreSQL) 같다. 바뀐 것은 그 롤백을 **쿼리 관리자에 기록**하는 것 하나다(`enableLogging(false)` 삭제).
+  그래서 열린 트랜잭션 표시가 롤백 뒤 서버와 같이 "트랜잭션 없음"이 되고, 쿼리 관리자에 그 세션의 "트랜잭션 / 롤백" 행이 남는다.
+- 묻지 않고 롤백해도 되는 이유: 개체 변경 전 질문(`ExitTransactionCheck.confirmObjectChange`)이 그 연결의 열린 트랜잭션을 먼저 커밋·롤백·취소로 끝내게 하므로,
+  이 트랜잭션에는 실패한 명령 자신의 문장만 있다. 중단된 트랜잭션은 롤백으로만 끝나고, 롤백하지 않으면 명령의 반만 커밋할 수 있게 된다(디자이너의
+  "저장이 중간에 실패할 때"도 이 롤백을 전제로 한다). 사용자에게 묻는다면 답할 때까지 그 세션을 쓸 수 없다.
+- 열린 트랜잭션 질문의 목록(`ExitTransactionCheck.describe`): 중단된 트랜잭션을 "오류로 중단된 트랜잭션: 롤백해야 끝남, 커밋해도 저장되지 않음"
+  (`UpdateMessages.exit_txn_aborted_item`)으로 적는다. 전에는 "잠금 유지 또는 명시적으로 시작함"이었다. 개체 저장 뒤에는 이제 이 상태가 남지 않고, 수동 커밋
+  쿼리 창의 문장이 실패해 서버가 트랜잭션을 중단했을 때 보인다(아래 확인 표). 쿼리 창 상태 줄의 열린 트랜잭션 칸은 전부터 도구 설명에 "오류로 중단됨(롤백해야 끝남)"을
+  보인다. 열린 트랜잭션 목록(도구 > 열린 트랜잭션)에는 쥔 것을 보이는 열이 없어 바꾸지 않았다.
+- 같은 저장 경로를 지나는 것: Object Explorer의 이름 바꾸기·삭제·새 개체(`ExplorerObjectCommands.runChange`), 속성 편집(`ObjectPropertyEdits`), 표 디자이너
+  (`TableDesignSession.save`), 데이터 전송의 대상 표 만들기(`DatabaseTransferUtils`). 결과 표 저장(`ResultSetEditPersister`)은 다른 경로다: 수동 커밋 세션이면
+  롤백하지 않고 사용자의 트랜잭션에 두며(쿼리 창의 문맥, 상태 줄과 25P02 알림이 알림), 저장만의 트랜잭션은 기록되는 롤백으로 끝낸다. 바꾸지 않았다.
+- 쿼리 창의 실패한 문장: 원인이 다르다(조용한 롤백이 없고 서버가 실제로 중단). 상태 줄이 열린 트랜잭션(도구 설명 "오류로 중단됨")을 보이고 다음 문장의 25P02에서
+  "서버가 트랜잭션을 중단함" 알림이 뜬다. 바꾸지 않았다.
+
+### 다른 DB
+
+| DB | 문장 오류 뒤 트랜잭션 | 이번 경로 |
+|---|---|---|
+| PostgreSQL(과 같은 방언을 쓰는 서버) | 중단됨(25P02, 롤백만 받음, COMMIT은 롤백이 됨) | 명령이 롤백, 기록됨 |
+| SQL Server | `XACT_ABORT OFF`(기본): 트랜잭션은 그대로(문장만 실패). `XACT_ABORT ON`: 서버가 트랜잭션 전체를 바로 롤백(`@@TRANCOUNT` 0). 커밋할 수 없는(`XACT_STATE() = -1`) 트랜잭션은 그 배치의 CATCH 안에만 있고 배치가 끝나면 서버가 롤백한다 | 명령이 롤백, 기록됨 |
+| MariaDB·MySQL | 문장만 롤백(교착 상태 1213은 트랜잭션 전체). DDL은 바로 커밋 | 유령 없음, 바뀐 것 없음 |
+| Oracle | 문장 단위 롤백, DDL은 바로 커밋 | 확인하지 않음(코드 경로는 같음) |
+
+### 확인
+
+전 = `origin/command` 125e0e8012 빌드, 후 = 이 브랜치 빌드(B). 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트(OS 입력 없음), 한국어 150 %.
+시험 VM PostgreSQL 17 `chr_230`, SQL Server 2022 `chr_230`, 수동 커밋 연결. 서버 상태는 다른 세션에서 `pg_stat_activity`·`sys.dm_exec_sessions`로 읽었다.
+증거: `D:\Tools\_scratch\pg-manual-commit-guidance\s\before\`, `…\s\b\`(스크립트 `*.txt`, 결과 `*.txt.log`, 서버 `*-server.log`, 그림 `shots\`).
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| PostgreSQL 표 이름 바꾸기 `t1 → t2`(42P07) 실행 | 오류 창만. 서버 주 세션 `idle`, 앱 상태 `ABORTED`(유령) (`before\shots\12-rename-error.png`) | 오류 창만(알림 없음). 서버 주 세션 `idle`(마지막 문장 `ROLLBACK`), 앱 트랜잭션 없음, 쿼리 관리자 "Main <chr_230> 트랜잭션 롤백" (`b\shots\11-pg-rename-error.png`, `12-pg-after-error.png`) |
+| 그다음 이름 바꾸기 `t1 → t3`, 되돌리기 `t3 → t1` | 유령 트랜잭션을 두고 커밋/롤백/취소 질문 (`before\shots\13-next-question.png`) | 질문 없이 둘 다 성공, 쿼리 관리자 커밋 두 번, 다른 세션에서 표 `t1` 확인. 연결 끊기·끝내기 질문(`ExitTransactionCheck`)도 묻지 않음 (`b\13-pg-next.txt.log`) |
+| 삭제: 뷰가 기대는 `t1` DROP(2BP01) | — | 오류 창만, 쿼리 관리자 `ROLLBACK`, 앱·서버 트랜잭션 없음, 끝내기 질문 없음 (`b\shots\14-pg-delete-error.png`) |
+| SQL Server 표 이름 바꾸기 실패(15335) | 서버 `open_transaction_count` 0, 앱 "열린 트랜잭션: 데이터 변경 있음"(유령), 다음 변경이 그것을 물음 (`before\shots\31-ms-phantom-question.png`) | 쿼리 관리자 "Main 트랜잭션 롤백", 서버 0, 앱 트랜잭션 없음, 다음 이름 바꾸기와 되돌리기가 질문 없이 성공, 끊기·끝내기 질문 없음 (`b\shots\15-ms-rename-error.png`, `16-ms-after.png`) |
+| 쿼리 창에 커밋하지 않은 `INSERT`가 있을 때 이름 바꾸기 | 질문 | 같은 질문 "… (SQLQuery1.sql) - 열린 트랜잭션: 데이터 변경 있음", 취소 → 이름 바꾸기 안 함, 쿼리 창 트랜잭션 그대로(서버 `idle in transaction`) (`b\shots\20-user-txn-question.png`) |
+| 쿼리 창 `INSERT` → `SELECT 1/0` 뒤 연결 끊기 질문 | 줄 "잠금 유지 또는 명시적으로 시작함" | 줄 "오류로 중단된 트랜잭션: 롤백해야 끝남, 커밋해도 저장되지 않음", 취소 (`b\shots\21-window-aborted-question.png`) |
+
+- 시험 트랜잭션은 모두 쿼리 창의 `ROLLBACK`으로 명시적으로 끝냈다. 시험 DB는 끝에 지웠다(카탈로그 조회 0건, `…\cleanup-proof-b.log`).
+- 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
 
@@ -593,3 +655,6 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 함께 쓰는 창의 자기 세션")
 - 2026-12-02 "트랜잭션 안전": 함께 쓰는 설정의 예외, 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 창을 닫거나 연결을 바꿀 때의 질문(`chromite/close-shared-db-tx`, 앱 변경 #212,
   [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "다른 DB에 묶인 마지막 창이 떠날 때")
+- 2026-12-05 "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230): 실패한 저장 뒤의 롤백을 쿼리 관리자에 기록(전에는 기록하지 않아
+  PostgreSQL·SQL Server에서 서버에 없는 트랜잭션이 표시됨). 롤백은 서버가 트랜잭션을 중단했어도 명령이 직접 한다(사용자 결정 B; 같은 날의 첫 안 "중단되었으면
+  롤백하지 않고 알림"은 버림). 질문 목록의 "오류로 중단된 트랜잭션" 줄(쿼리 창의 실패한 문장). 회귀 테스트는 실행하지 않았다.

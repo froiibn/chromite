@@ -113,6 +113,9 @@ import java.util.function.Function;
  * - 2026-12-02 {@link #confirmWindowLeave}: 기본 DB가 아닌 DB의 주 세션에서 도는 마지막 쿼리 창이 닫히거나 연결을 바꾸기 전 질문.
  *   전에는 묻지 않아 그 세션의 트랜잭션이 어느 창에도 보이지 않게 남았다(앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md
  *   "다른 DB에 묶인 마지막 창이 떠날 때")
+ * - 2026-12-05 목록의 줄 종류에 "오류로 중단된 트랜잭션"(DB가 중단됨이라고 답함, 커밋해도 저장되지 않음)을 더함. 수동 커밋 쿼리 창의 문장이
+ *   실패해 PostgreSQL이 트랜잭션을 중단한 세션이 이렇게 보인다. 전에는 "잠금 유지 또는 명시적으로 시작함"으로 보였다(앱 변경 #230,
+ *   docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  */
 final class ExitTransactionCheck {
 
@@ -404,6 +407,8 @@ final class ExitTransactionCheck {
                 item = UpdateMessages.exit_txn_unknown_item;
             } else if (state.isReadOnly()) {
                 item = UpdateMessages.exit_txn_read_only_item;
+            } else if (state.getHolds().contains(DBCServerTransaction.Hold.ABORTED)) {
+                item = UpdateMessages.exit_txn_aborted_item;
             } else if (state.getHolds().contains(DBCServerTransaction.Hold.CHANGES)) {
                 item = UpdateMessages.exit_txn_changes_item;
             } else {

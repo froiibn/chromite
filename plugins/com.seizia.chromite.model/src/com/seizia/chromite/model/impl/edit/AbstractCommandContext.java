@@ -41,6 +41,11 @@ import java.util.*;
  *   실행된 명령 정보만 지워서 합쳐진 원래 명령이 남았고, 다음 저장이 이미 적용한 변경을 다시 실행했으며 편집기는 모든 변경을 대기로 보였다.
  *   저장한 문장({@link #getAppliedActions})도 기록해 편집기가 무엇이 적용됐는지 보일 수 있게 함
  *   (docs/chromite/swing-table-designer.md "저장이 중간에 실패할 때")
+ * - 2026-12-05 Chromite: 저장이 실패한 뒤의 롤백을 쿼리 관리자에 기록한다. 전에는 기록을 끈 채 롤백해서 서버에는 트랜잭션이 없는데
+ *   열린 트랜잭션 표시가 오류 직후 드라이버가 알린 상태(PostgreSQL 중단됨, SQL Server 변경 있음)를 계속 보였고, 다음 개체 변경·연결 끊기·
+ *   종료 질문이 없는 트랜잭션을 물었다. 롤백은 서버가 트랜잭션을 중단했어도 명령이 직접 한다(사용자 결정 B): 개체 변경 전 질문이 열린
+ *   트랜잭션을 이미 끝내게 하므로 이 트랜잭션에는 이 명령의 문장만 있고, 중단된 트랜잭션은 롤백으로만 끝나며, 묻는 동안 세션을 쓸 수
+ *   없다(앱 변경 #230, docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
  */
 public abstract class AbstractCommandContext implements DBECommandContext {
 
@@ -147,10 +152,13 @@ public abstract class AbstractCommandContext implements DBECommandContext {
             // Clear commands. We can't undo after save
             clearCommandQueues();
         } catch (Throwable e) {
-            // Rollback changes of last command
+            // Rollback changes of last command, also when the server aborted the transaction (PostgreSQL): the question
+            // before an object change already ended any open transaction, so this one holds only the command's own
+            // statements, and an aborted transaction ends only with a rollback (asking would leave the session unusable
+            // until the user answers). Recorded like any rollback, so that the open transaction indicators do not keep
+            // showing the state the database reported right after the error
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
                 try (DBCSession session = executionContext.openSession(monitor, DBCExecutionPurpose.UTIL, "Rollback script transaction")) {
-                    session.enableLogging(false);
                     txnManager.rollback(session, null);
                 } catch (DBCException e1) {
                     log.warn("Can't rollback transaction after error", e);
