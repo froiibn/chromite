@@ -382,8 +382,8 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 | Chromite Agent의 SQL 도구 | 있음(쓰는 도구는 `AIToolExecutor`의 `READ_ONLY`, 읽기 도구는 분류기 + 읽기 전용 트랜잭션 `AgentSql.Mode.READ_ONLY`) |
 | 데이터 가져오기·테이블 복사(저장된 작업 포함) | 있음(`PERMISSION_IMPORT_DATA`, `DatabaseTransferConsumer.initExporter`) |
 | **SQL 스크립트 작업 `scriptExecute`** | **없었음 → 이 변경** |
-| 쿼리를 원본으로 한 데이터 내보내기(저장된 작업 포함) | 없음. 저장된 쿼리 글(`DatabaseTransferProducer` `type=query`)을 `SQLQueryDataContainer.readData`가 그대로 실행한다. 실행해 보지 않음 |
-| 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글) |
+| 쿼리를 원본으로 한 데이터 내보내기(저장된 작업 포함) | 없었음 → 2026-12-06 앱 변경 266(아래 "쿼리 원본 내보내기의 읽기 전용 연결") |
+| 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글). 앱 변경 266에서 조사만 함 |
 
 마지막 두 줄은 이 작업 범위 밖이라 고치지 않았다.
 
@@ -412,7 +412,66 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", INSERT·CREATE가 실행됨), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글, 마지막 결과 열 "실패: 읽기 전용 연결이라…").
 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
 
-## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
+## 쿼리 원본 내보내기의 읽기 전용 연결 (2026-12-06, 앱 변경 266)
+
+앱 변경 234의 "SQL을 실행하는 다른 길"에 남은 것: 원본이 쿼리인 데이터 내보내기에는 읽기 전용 검사가 없었다.
+
+- **원인.** 결과 표의 Export Data…는 바꾸지 않는 SELECT 하나일 때만 켜진다(`DataExportWizard.canExportQuery`, [swing-data-transfer.md](swing-data-transfer.md) "내보내기").
+  이것은 메뉴의 조건일 뿐이다. 저장된 내보내기 작업은 작업 파일의 쿼리 글(`DatabaseTransferProducer`의 `query`, 손으로 고치거나 가져온 `tasks.json`)을
+  `deserializeObject`가 새 `SQLQueryDataContainer`로 만들고, `readData`(행 수 세기 `countData`도 이것을 부름)가 그 글을 `DBUtils.makeStatement`로 그대로 보냈다.
+  쿼리를 실제로 보내는 곳에 판단이 없었으므로 메뉴를 거치지 않는 길은 모두 열려 있었다.
+- **고친 것(근본, `model.sql` 하나).** `SQLQueryDataContainer.readData`가 필터·변수·바인딩을 넣은 최종 글을 보내기 직전에, 연결이 읽기 전용이면
+  `SQLReadOnlyCheck.hasWritingStatement`로 판단하고 바꾸는 문장이면 `DBCException(SQLReadOnlyCheck.getRefusedMessage())`로 실패한다(문장을 보내지 않음).
+  쿼리 창·Query Library 예약 실행·SQL 스크립트 작업과 같은 판단, 같은 글이다. SQL Server `GO` 배치처럼 문장이 여럿이면 다시 나눠 하나라도 바꾸면 거절한다.
+- **동작.** 작업은 실패로 끝나고 Database Tasks의 알림·마지막 결과에 쿼리 창과 같은 글이 나온다. 파일은 만들어지지 않는다(이미 연 출력은 닫힘).
+  커밋·롤백하지 않는다: 문장이 서버에 가지 않아 트랜잭션이 생기지 않는다. 생산자의 기존 트랜잭션 처리(새 연결이면 끝에 롤백)는 바꾸지 않았다.
+  결과 뷰어의 다시 읽기·열 값 목록·저장 뒤 새로 고침도 같은 메서드를 거치지만, 그것들은 이미 실행해 읽은 SELECT를 다시 읽으므로 판단에 걸리지 않는다.
+- **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): `EXEC`, `CALL`, PL/SQL 블록, 쓰는 함수를 부르는 `SELECT`.
+  SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 UNKNOWN으로 읽어(구문 오류는 없음) 쓰는 문장으로 판단되지 않는다.
+  이것은 쿼리 창에서도 같다(아래 표의 쿼리 창 줄). 판단 자체를 고치는 일은 이 변경의 범위 밖이다.
+
+### 확인 (2026-12-06)
+
+"전"은 `origin/command` `415c4c57ac`의 빌드, "후"는 이 브랜치의 빌드. 앱 안 시험 에이전트가 읽기 전용 연결 다섯 개(자동 커밋)에서 SELECT 결과의
+내보내기 마법사로 작업을 저장한 뒤, 그 작업을 복사해 저장된 쿼리 글만 바꾼 작업(손으로 고친 `tasks.json`과 같음)을 작업 관리자로 실행했다.
+각 문장을 생산자의 기본값(새 연결, n)과 연결 자신(`openNewConnections=false`, s)으로 두 번씩 돌렸다. 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖의 별도 세션으로 봤다.
+증거: `D:\Tools\_scratch\readonly-query-export\s\before|after\11-all.*`, `shots\*.png`.
+
+| 저장된 쿼리 | SQL Server 2022 전 → 후 | Oracle 26ai(1521) 전 → 후 | PostgreSQL 17 전 → 후 | MariaDB 11.8·MySQL 8.4 전 → 후 |
+|---|---|---|---|---|
+| 기준 SELECT | 5행 내보냄 → 같음 | 같음 → 같음 | 같음 → 같음 | 같음 → 같음 |
+| INSERT(SQL Server는 `OUTPUT`, PostgreSQL·MariaDB는 `RETURNING`) | **실행, 성공**(n 롤백, s 커밋) → **같음**(판단 못 함) | **실행, 성공**(n 롤백, s 커밋) → 앱 거절, 실패 | 서버 거절(25006) → 앱 거절 | 서버 거절(1792) → 앱 거절 |
+| UPDATE(`OUTPUT`/`RETURNING`) | **실행**(s 커밋) → 앱 거절 | **실행**(s 커밋) → 앱 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| `SELECT … INTO` / `CREATE TABLE … AS` | **표가 생김**(n·s 모두, SQL Server n은 롤백) → 앱 거절 | **표가 생김**(DDL이라 n도 남음) → 앱 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| 쓰는 CTE / DELETE | SQL Server `WITH … DELETE … OUTPUT`: **실행**(s 커밋) → **같음**(판단 못 함) | DELETE **실행**(s 커밋) → 앱 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| 프로시저 호출(`EXEC`·`CALL`·블록) | 실행 → 실행(분류하지 못함) | 실행 → 실행 | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
+| 쓰는 함수 `SELECT f()`(PostgreSQL만, 메뉴도 켜짐) | - | - | 서버 거절 → 서버 거절 | - |
+| 쓰기 뒤 SELECT(`INSERT …; SELECT …`) | **실행**(s 커밋) → 앱 거절 | - | 서버 거절 → 앱 거절 | 구문 오류(1064) → 앱 거절 |
+| 쿼리 창의 같은 INSERT | **실행·커밋**(`OUTPUT`, 판단 못 함) → 같음 | 앱 거절 → 같음 | 앱 거절 → 같음 | 앱 거절 → 같음 |
+
+Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다"), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글).
+후 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
+
+### 부트스트랩 초기 쿼리 (조사만, 바꾸지 않음)
+
+연결 설정의 초기 쿼리는 문맥(Main, Metadata, 쿼리 창마다의 세션, 내보내기의 새 연결)을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이
+실행한다. 드라이버의 `setReadOnly`는 그 전에 걸린다(`JDBCDataSource.openConnection`). 판단은 없다.
+
+- **판단기가 말하는 것.** 흔한 세션 설정은 모두 쓰는 문장이 아니다: SQL Server `SET NOCOUNT ON`·`SET LOCK_TIMEOUT`·`SET TRANSACTION ISOLATION LEVEL`·`USE`·`SET LANGUAGE`,
+  PostgreSQL `SET search_path`·`SET TIME ZONE`·`SET statement_timeout`·`SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE`·`SET default_transaction_read_only = off`,
+  MariaDB·MySQL `SET NAMES`·`SET SESSION sql_mode`·`SET time_zone`·`USE`·`SET SESSION TRANSACTION READ WRITE`, Oracle `ALTER SESSION SET …`·`SET ROLE ALL`
+  (모두 형식 UNKNOWN, 쓰지 않음). `INSERT`는 다섯 DB 모두 쓰는 문장이다.
+- **재현(전 빌드, 읽기 전용 연결).** 초기 쿼리 `설정; INSERT`로 다시 연결하면 SQL Server는 문맥 넷(Main, Metadata, 쿼리 창 둘)에서, Oracle은 셋에서 INSERT가 실행되고
+  커밋됐다(행 4·3). PostgreSQL·MariaDB·MySQL은 서버가 거절했고 연결은 그대로 됐다(오류는 경고로만 남음). 그러나 초기 쿼리 앞에
+  `SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE`(PostgreSQL)나 `SET SESSION TRANSACTION READ WRITE`(MariaDB·MySQL)를 두면 드라이버의 읽기 전용이 풀려
+  INSERT가 문맥마다 실행·커밋됐다(각 3행). 그 세션은 이후에도 읽기·쓰기이므로 판단이 보내는 프로시저 호출도 서버가 막지 않는다.
+- **선택지(결정 필요).**
+  1. 연결할 때 쓰는 초기 쿼리를 거절: `model` 번들의 `initContextBootstrap`은 `model.sql`을 볼 수 없으므로 판단을 부를 수 없다. `model.jdbc`의
+     `JDBCExecutionContext`가 `validateBootstrapQueries`(H2가 이미 쓰는 훅)를 재정의해 `SQLReadOnlyCheck`를 부르면 된다(`model.jdbc` 하나, 이미 `model.sql`에 의존함).
+     `READ WRITE`로 바꾸는 설정은 판단기가 쓰는 문장으로 보지 않으므로 따로 막아야 한다(DB별 문장).
+  2. 경고만: 연결 설정 대화상자(ui.swing)에서 읽기 전용과 쓰는 초기 쿼리를 함께 저장할 때 알림. 연결 때 동작은 그대로.
+  3. 그대로 둠: 초기 쿼리는 연결 소유자가 적는 설정이라고 보고 문서에만 적는다.
+ (2026-12-05, 앱 변경 #231)
 
 ### 문제
 
@@ -537,3 +596,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   작업의 INSERT·UPDATE·DELETE·CREATE TABLE이 실행되고 커밋됐다. 위 "SQL 스크립트 작업의 읽기 전용 연결"
 - 2026-12-05 수동 커밋 세션에서 SQLSTATE 25001로 거절된 문장의 메시지 탭 오류에 자동 커밋 안내 한 줄(`ErrorText`, `ErrorMessages.error_needs_auto_commit`,
   `chromite/pg-manual-commit-guidance`, 앱 변경 #231). 위 "트랜잭션 안에서 실행할 수 없는 문장". 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 원본이 쿼리인 내보내기(저장된 작업 포함)의 읽기 전용 연결(앱 변경 266, `chromite/readonly-query-export`): `SQLQueryDataContainer.readData`가
+  보내기 전에 `SQLReadOnlyCheck`로 판단해 바꾸는 문장을 보내지 않고 같은 글로 실패. 전에는 SQL Server·Oracle에서 저장된 작업의 쓰는 쿼리가 실행되고
+  연결 자신으로 돌리면 커밋됐다. 부트스트랩 초기 쿼리는 조사만 하고 선택지를 적음. 위 "쿼리 원본 내보내기의 읽기 전용 연결". 회귀 테스트는 실행하지 않았다.
