@@ -80,6 +80,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-02 {@code editor_edit_toggle_comment}: Edit &gt; Advanced의 주석 토글(Ctrl+/, 앱 변경 #220, docs/chromite/shortcuts.md)
  * - 2026-12-02 {@code editor_sql_read_only_refused}: 읽기 전용 연결이 바꾸는 문장을 거절하는 글(전에는 실행 제한 글을 빌려 씀, 앱 변경 213,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-05 {@code editor_sql_read_only_refused}를 지움: 그 글은 모델의 {@code ModelSQLMessages.model_sql_exec_read_only_refused}로 옮겼다
+ *   (SQL 스크립트 작업도 같은 글을 씀, 앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -116,7 +118,6 @@ public class EditorMessages extends NLS {
     public static String editor_sql_nothing_to_execute;
     public static String editor_sql_execution_restricted_title;
     public static String editor_sql_execution_restricted;
-    public static String editor_sql_read_only_refused;
     public static String editor_sql_danger_title;
     public static String editor_sql_danger_message_one;
     public static String editor_sql_danger_message_many;
