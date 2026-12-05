@@ -307,3 +307,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-05 키 이름은 원본 테이블의 DDL이 선언할 때만 옮김(앱 변경 #254, `chromite/schema-compare-primary-key`, 위 "키 이름"): MariaDB의
   ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY``(1280)가 `ADD PRIMARY KEY`가 되어 스크립트가 끝까지 돎, Oracle 자동 이름(`SYS_C…`)도 옮기지 않음. 알려진 한계의
   MariaDB 기본 키 줄을 지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 SQL Server 스크립트의 겹친 `USE <대상 DB>` / `GO`를 없앰(앱 변경 #229, PR #453, `chromite/duplicate-script-prefix`): `SourceScripts.renderScript`가
+  맨 앞 `USE` 배치와 같은 관리자의 `USE`를 뺀다. 2026-11-29부터 주 문맥의 기본 DB가 대상 DB와 다르면 관리자 동작 앞에 같은 `USE`가 다시 들어갔다.
+  관리자 동작에는 돌아가는 `USE`가 없으므로(`OPTION_SKIP_DEFAULTS_RESTORE`, 위 "SQL Server: 지우기 뒤의 USE") 글 끝까지 뺀다
+  ([swing-source-editor.md](swing-source-editor.md) "쿼리 창에서 실행할 수 있게 한 것"의 "SQL Server `USE`"). 화면에서 비교를 돌려 확인하지 않았다(코드 읽기). 회귀 테스트는 실행하지 않았다.
