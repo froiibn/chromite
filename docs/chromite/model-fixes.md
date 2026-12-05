@@ -429,6 +429,10 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   (드라이버마다 지원 종류가 달라 SQL Server 시퀀스·인덱스, PostgreSQL 인덱스가 없고, 이름마다 질의를 보냄), Oracle 공용 시노님까지 보기
   (연결의 공용 시노님 목록 전체, 시험 DB 13,557개를 마우스 올림 한 번에 읽게 됨).
 - 바뀌지 않는 것: 같은 이름의 테이블·뷰·루틴이 있으면 전과 같이 그것이다(목록은 그 뒤에만 봄). 자동완성과 Swing 의미 분석은 `anyObject`가 false라 그대로다.
+- 후속 수정(2026-12-05, 앱 변경 252): 한정자를 따라갈 때 아직 열지 않은 PostgreSQL 데이터베이스(`DBSInstanceLazy`)에 `getChild`로 스키마를 물어
+  (`PostgreDatabase.getSchema` → `checkInstanceConnection`) 마우스 올림만으로 그 데이터베이스의 세션이 열렸다. `findNestedObjects`처럼
+  `DBStructUtils.isConnectedContainer`가 거짓인 컨테이너는 따라가지도 목록을 읽지도 않는다. 여는 것은 Ctrl+클릭이 정한다
+  ([swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) "아직 열지 않은 데이터베이스의 이름").
 - 바꾼 번들: `model.sql`(`SQLSearchUtils`), `ui.swing`은 `SqlObjectNavigation`의 주석만. 확인은 [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)
   "확인 (2026-12-05, 앱 변경 246)".
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 편집기의 마우스 올림 설명과 Ctrl+클릭(모든 드라이버), `validateFunctions`를 켠 의미 분석(지금 Swing에는 없음).
@@ -474,3 +478,5 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 2026-12-05 머리말에 MariaDB 시퀀스(앱 변경 #224·#225) 기록의 자리를 더함([schema-compare.md](schema-compare.md)).
 - 2026-12-05 "이름 찾기의 시퀀스·시노님·인덱스"(앱 변경 246, `chromite/name-lookup-kinds`): 아무 개체 조회가 기존 조회 실패 뒤 이름이 가리키는 컨테이너의
   시퀀스·시노님·인덱스 목록(Object Explorer 트리 항목의 getter)을 봄. 회귀 테스트는 실행하지 않았다.
+- 2026-12-05 같은 절의 후속 수정(앱 변경 252, `chromite/ctrl-click-unopened-db`): 그 조회가 아직 열지 않은 PostgreSQL 데이터베이스를 열지 않음.
+  회귀 테스트는 실행하지 않았다.

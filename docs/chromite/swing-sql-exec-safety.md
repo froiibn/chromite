@@ -4,7 +4,8 @@
 SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순위 항목 B-S7, B-S8, C-58을 고친 기록과,
 읽기 전용 연결의 변경 문 거절(앱 변경 213, 아래 "읽기 전용 연결의 변경 문 거절"),
 쿼리 창 밖에서 데이터베이스를 바꾸는 작업(네이티브 도구, 복원, 유지 관리)의 거절(앱 변경 226, 아래 "읽기 전용 연결의 작업 거절"),
-저장된 SQL 도구 작업의 거절과 실행 문맥(앱 변경 233·235, 아래 "저장된 SQL 도구 작업")이다.
+저장된 SQL 도구 작업의 거절과 실행 문맥(앱 변경 233·235, 아래 "저장된 SQL 도구 작업"),
+SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결")이다.
 
 ## 목적
 
@@ -27,6 +28,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 | `ui.swing/plugin.xml` | `com.seizia.chromite.service` 확장에 `UIServiceSQL` → `SwingSqlService` 등록 |
 | `ui.swing/SqlEditorPanel.java` | `execute()`에서 실행 제한 검사, 준비 Job(`prepareAndSchedule`)에서 문장을 나눈 뒤 읽기 전용 연결 검사와 위험한 문 확인 |
 | `ui.swing/QueryScheduler.java` | Query Library 예약 실행에도 읽기 전용 연결 검사(2026-12-02) |
+| `model.sql/exec/SQLReadOnlyCheck.java` (새 파일), `model.sql/exec/SQLScriptProcessor.java`, `ModelSQLMessages` | 읽기 전용 연결의 바꾸는 문장 판단과 거절 글(쿼리 창에서 옮김), SQL 스크립트 작업의 문장마다 거절(2026-12-05, 앱 변경 234) |
 | `registry/task/ReadOnlyConnectionGuard.java` (새 파일), `TaskRunJob` | 데이터베이스를 바꾸는 작업 형식(`requiresMutability`)·관리 작업의 읽기 전용 연결 거절(2026-12-02, 앱 변경 226) |
 | `tasks.native` `AbstractNativeToolHandler`, `model.admin` `NativeBackupRestore`·`SQLServerBackupRestore`·`MaintenanceRunner`·`MaintenanceCommand`·방언 넷 | 작업의 연결 알림, 복원·스크립트·유지 관리 경로의 같은 거절(앱 변경 226) |
 | `ext.postgresql`·`ext.mysql`·`ext.oracle`·`ext.mssql` `plugin.xml` | 바꾸는 작업 형식에 `requiresMutability="true"`(앱 변경 226) |
@@ -151,7 +153,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   쓰는 WITH), `isTruncate()`, `isDrop`, LSM 파서가 객체 작업으로 읽는 문장(`recognizeAll`: JSQLParser가 읽지 못하는 `ALTER PROCEDURE`, `CREATE PACKAGE`,
   `RENAME` 등), 그리고 `GRANT`·`REVOKE`·`DENY`(문장 접두어와 앞의 공백·주석을 한 번 훑어 건너뛴 첫 낱말, `isPermissionStatement`, 사용자 결정 2026-12-02: 두 파서 모두 바꾸는 문장으로 보지 않음).
   하나라도 있으면 아무 문장도 보내지 않고 실행을 오류로 끝낸다(메시지 탭과 상태 줄). 문구는 따로 둔 짧은 글이다(`editor_sql_read_only_refused`,
-  사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
+  2026-12-05부터 모델의 `model_sql_exec_read_only_refused`, 사용자 결정 2026-12-02): `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.` / `Read-only connection: statements that change data or
   objects are not run.` 처음에는 실행 제한 글에 설정 이름을 넣어 빌려 썼는데, 읽기는 실행되므로 "쿼리 실행이 제한"이 맞지 않았다.
   위험한 문 질문보다 먼저 보므로 거절될 실행은 묻지 않는다.
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
@@ -268,6 +270,7 @@ configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused
 - **저장된 SQL 도구 작업.** 2026-12-02 앱 변경 233에서 고쳤다(아래 "저장된 SQL 도구 작업").
 - **다른 번들의 작업 형식.** `ext.altibase`·`ext.db2`·`ext.exasol`의 도구 형식은 앱 변경 233에서 붙였다(아래). `data.transfer`의 SQL 스크립트 작업
   (`scriptExecute`)에는 붙이지 않았다. SQL 스크립트 작업은 형식 전체를 막기보다 쿼리 창처럼 문장마다 판단해야 한다(읽기만 하는 스크립트도 있음).
+  2026-12-05 앱 변경 234에서 그렇게 고쳤다(아래 "SQL 스크립트 작업의 읽기 전용 연결").
 - **Chromite Agent의 SQL Server 복원.** `model.ai.tools` `AdminTools`는 여전히 `execute`를 부른다. 에이전트 실행기가 데이터베이스를 쓰는 도구를 읽기 전용
   연결에서 먼저 거절하므로(`AIToolExecutor`, `READ_ONLY`) 지금 길은 막혀 있다.
 - 일정을 켤 때의 경고(`TaskScheduler.getWarnings`)는 읽기 전용 연결을 말하지 않는다. 예약 실행은 실패한 실행으로 기록되고 실패 알림이 뜬다.
@@ -343,6 +346,72 @@ Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유
 
 Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코드).
 
+## SQL 스크립트 작업의 읽기 전용 연결 (2026-12-05, 앱 변경 234)
+
+앱 변경 226의 남은 것: 데이터 전송 번들의 SQL 스크립트 작업(`scriptExecute`, Database Tasks의 새 SQL 스크립트 작업)에는 읽기 전용 검사가 없었다.
+
+- **원인.** 작업은 `data.transfer` `SQLScriptExecuteHandler.processScript`가 만든 모델의 `SQLScriptProcessor`(`model.sql`)로 문장을 하나씩 보낸다.
+  쿼리 창의 판단(`SqlExecutionSafety.checkReadOnly`)은 `ui.swing` 안의 package-private 코드라 모델 번들이 부를 수 없었고, `SQLScriptProcessor.executeSingleQuery`는
+  읽기 전용 설정을 보지 않고 모든 `SQLQuery`를 `executeStatement`로 보냈다. 작업 형식에는 `requiresMutability`가 없어(`data.transfer` `plugin.xml`의 `scriptExecute`)
+  `ReadOnlyConnectionGuard.checkTask`도 막지 않았다. 그래서 읽기 전용 연결의 JDBC `setReadOnly`만 남아 SQL Server·Oracle에서 쓰기·DDL이 실행되고 커밋됐다.
+- **고친 것(근본).** 쿼리 창의 판단을 모델로 옮겼다: `model.sql` `exec/SQLReadOnlyCheck`(새 파일)에 쓰는 문장 판단(`isWriting`), DROP 판단(`isDrop`),
+  GRANT·REVOKE·DENY, `GO` 배치 다시 나누기(`getStatements`), 거절 글(`getRefusedMessage`, 키 `ModelSQLMessages.model_sql_exec_read_only_refused`, 영어·한국어)을 두고,
+  `SqlExecutionSafety`(쿼리 창, `@include`, Query Library 예약 실행)는 그것을 부른다. 판단과 글은 전과 같다. 옛 키 `EditorMessages.editor_sql_read_only_refused`는 지웠다.
+  `SQLScriptProcessor`는 읽기 전용 연결이면 문장마다(`@include` 파일의 문장, 스크립트 안 스크립트 포함) 보내기 전에 같은 판단을 하고 바꾸는 문장은 보내지 않는다.
+- **동작(사용자 결정 2026-12-05 "권장대로 진행": 쿼리 창을 따르되 문장마다).** 쿼리 창은 바꾸는 문장이 하나라도 있으면 실행 전체를 보내지 않지만, 작업은 그 문장만 거절한다.
+  - 거절한 문장은 그 문장의 오류로 다룬다. "첫 오류에서 멈춤"(기본)이면 앞의 읽기는 실행되고 거기서 멈춘다(다음 스크립트도 실행하지 않음, 다른 오류와 같음).
+    끄면 읽기는 모두 실행되고 바꾸는 문장은 모두 거절된다.
+  - 거절이 있으면 작업은 실패로 끝난다("첫 오류에서 멈춤"을 꺼도). 마지막 결과·실패 알림에 쿼리 창과 같은 글이 나온다:
+    `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.`(Database Tasks의 알림은 가장 안쪽 원인을 보임, `DatabaseTasksPanel.describeError`).
+  - 작업 로그에는 거절한 문장마다 `-----------------> Not executed (read-only connection)`과 그 문장이 남는다(실행한 문장의 `Execute query`와 같은 자리).
+  - 커밋·롤백하지 않는다. 거절한 문장은 서버에 가지 않으므로 트랜잭션이 생기지 않는다. 실행 전·후 열린 트랜잭션 질문은 전과 같다.
+  - 분류하지 못하는 문장(프로시저 호출, PL/SQL·T-SQL 블록)은 쿼리 창처럼 서버로 보낸다(사용자 결정 2026-12-02). SQL Server·Oracle에서 쓰는 프로시저는 여전히 실행된다.
+  - SQL Server `@include` 파일은 배치로 읽혀(`INSERT; UPDATE; DELETE;`가 한 요소) 배치 안에 바꾸는 문장이 있으면 그 배치 전체를 보내지 않는다(쿼리 창의 배치 판단과 같음).
+- **번들.** 코드는 `model.sql`(새 판단, 작업의 거절, 글)과 `ui.swing`(판단을 부르도록 줄임, 옛 키 삭제) 둘이다. `registry` `ReadOnlyConnectionGuard`는 주석의 키 이름만,
+  시험 `ui.swing.test` `SqlExecutionSafetyTest`(옮긴 `isDrop`을 부름)와 `model.sql.test` `SqlExecutionDangerDetectionTest`(주석)는 옮김에 맞췄다. `data.transfer`는 바뀌지 않았다.
+- **대화상자.** SQL 스크립트 작업 대화상자(`SqlScriptTaskDialog`)는 저장만 하고 실행하지 않는다(저장 / 취소). 실행은 Database Tasks의 실행과 예약 실행이고 둘 다 `TaskRunJob`을 거친다.
+
+### SQL을 실행하는 다른 길 (2026-12-05 조사, 코드 기준)
+
+| 길 | 읽기 전용 검사 |
+|---|---|
+| 쿼리 창 F5, `@include` 파일 | 있음(`SqlEditorPanel` `prepareAndSchedule`·`@include`의 `SqlExecutionSafety.checkReadOnly`) |
+| Query Library 예약 실행 | 있음(`QueryScheduler.execute`의 `checkReadOnly`) |
+| 저장된 SQL 도구 작업, 네이티브 스크립트·복원 작업 | 있음(작업 형식 `requiresMutability` + `ReadOnlyConnectionGuard.checkTask`, `TaskRunJob.executeTask`) |
+| 유지 관리 대화상자, 네이티브 도구 대화상자, SQL Server 복원 | 있음(`MaintenanceRunner.checkReadOnly`, `NativeBackupRestore.checkReadOnly`, `SQLServerBackupRestore.restore`) |
+| Chromite Agent의 SQL 도구 | 있음(쓰는 도구는 `AIToolExecutor`의 `READ_ONLY`, 읽기 도구는 분류기 + 읽기 전용 트랜잭션 `AgentSql.Mode.READ_ONLY`) |
+| 데이터 가져오기·테이블 복사(저장된 작업 포함) | 있음(`PERMISSION_IMPORT_DATA`, `DatabaseTransferConsumer.initExporter`) |
+| **SQL 스크립트 작업 `scriptExecute`** | **없었음 → 이 변경** |
+| 쿼리를 원본으로 한 데이터 내보내기(저장된 작업 포함) | 없음. 저장된 쿼리 글(`DatabaseTransferProducer` `type=query`)을 `SQLQueryDataContainer.readData`가 그대로 실행한다. 실행해 보지 않음 |
+| 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글) |
+
+마지막 두 줄은 이 작업 범위 밖이라 고치지 않았다.
+
+### 확인 (2026-12-05)
+
+"전"은 `origin/command` `125e0e8012`의 빌드, "후"는 이 브랜치의 빌드. 같은 작업 공간에서 앱 안 시험 에이전트(Swing 개체를 직접 부름)가 연결 다섯 개(모두
+"읽기 전용 연결", 자동 커밋)에 SQL 스크립트 작업을 대화상자와 같은 저장 경로(`DTSavedTasks.saveScriptTask`, 첫 오류에서 멈춤, 결과를 로그에)로 만들고
+작업 관리자(`scheduleTask`, Database Tasks의 실행과 같은 길)로 실행했다. SQL Server의 혼합 스크립트는 Database Tasks 창의 실행(확인 대화상자 → 실행)으로도 돌렸다.
+보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖의 별도 세션에서 읽었다. 실행마다 표를 처음 상태(1 a, 2 b, 3 c)로 되돌렸다.
+증거: `D:\Tools\_scratch\transfer-script-readonly\s\before|after\*.txt.log`, `*.state.txt`, `shots\*.png`.
+
+스크립트: 읽기(SELECT 셋), DML(INSERT·UPDATE·DELETE), DDL(CREATE TABLE), 프로시저 호출(`EXEC`·`CALL`·PL/SQL 블록, 프로시저는 행 하나를 넣음),
+혼합(SELECT, INSERT, SELECT, CREATE TABLE, SELECT).
+
+| 스크립트 | SQL Server 2022 전 → 후 | Oracle 26ai(1521) 전 → 후 | PostgreSQL 17 전 → 후 | MariaDB 11.8·MySQL 8.4 전 → 후 |
+|---|---|---|---|---|
+| 읽기 | 성공 → 성공 | 성공 → 성공 | 성공 → 성공 | 성공 → 성공 |
+| DML | **세 문장 실행·커밋, 작업 성공** → INSERT를 보내지 않고 거절, 실패, 행 그대로 | **같음(실행·커밋)** → 거절 | 서버 거절(25006) → 앱 거절(보내지 않음) | 서버 거절(1792) → 앱 거절 |
+| DDL | **표가 생김, 성공** → 거절, 표 없음 | **표가 생김** → 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
+| 프로시저 호출 | 실행(행 100) → **실행**(분류하지 못함, 사용자 결정) | 실행 → **실행** | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
+| 혼합(첫 오류에서 멈춤) | **다섯 문장 모두 실행, 성공** → 첫 SELECT만 실행, INSERT에서 거절·멈춤, 실패 | **같음** → 같음(후) | 첫 SELECT, INSERT 서버 거절 → 첫 SELECT, INSERT 앱 거절 | 같음(PostgreSQL과 같은 꼴) |
+| 혼합(오류 무시, 후만) | - | - | - | SELECT 셋 실행, INSERT·CREATE 거절, 작업 실패(다섯 DB 모두) |
+
+그 밖에(후): SQL Server `@include`로 DML 파일을 넣은 스크립트(오류 무시)는 앞뒤 SELECT만 실행하고 포함 파일의 배치를 거절, 작업 실패.
+읽기 전용을 끈 같은 연결의 DML 작업은 세 문장을 실행하고 성공(되돌림). 쿼리 창(SQL Server)은 전처럼 INSERT와 SELECT+INSERT 실행을 아무것도 보내지 않고 같은 글로 거절했다.
+Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", INSERT·CREATE가 실행됨), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글, 마지막 결과 열 "실패: 읽기 전용 연결이라…").
+실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -393,6 +462,7 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 | `GO` 배치 | 배치로 묶지 않음 | 배치를 다시 문장으로 나눠 검사 |
 | 스크립트 실행 제한 | `processQueries`에서 모두 거절 | 같음(`execute()`에서 연결 전에 거절) |
 | 읽기 전용 연결의 변경 문 거절(`SQLEditor.java:3115-3124`) | 실행 전 오류 대화상자 | 같은 판단 + TRUNCATE·LSM DROP, 준비 Job에서 메시지 탭 오류로 거절(2026-12-02) |
+| SQL 스크립트 작업(`scriptExecute`)의 읽기 전용 연결 | 검사 없음(드라이버의 `setReadOnly`만) | 바꾸는 문장만 보내기 전에 거절, 작업 실패(2026-12-05, 앱 변경 234) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
 
 ## 검증 (2026-11-07)
@@ -462,5 +532,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   커밋하고 SQL Server 도구 문장이 그 트랜잭션에 섞임), `isRunInAutoCommit` 삭제. 위 "저장된 SQL 도구 작업"
 - 2026-12-02 PostgreSQL TRUNCATE 도구의 "Run in separate transaction"(설정, `commitChanges`, 모든 언어의 문구 키) 삭제: 도구가 늘 실행만의 자동 커밋 문맥에서 돌아
   뜻이 없어짐. 예전 작업의 키는 무시. 위 "SQL 도구 작업의 실행 문맥"
+- 2026-12-05 SQL 스크립트 작업(`scriptExecute`)의 읽기 전용 연결(앱 변경 234, `chromite/transfer-script-readonly`): 쿼리 창의 판단과 거절 글을 모델(`SQLReadOnlyCheck`,
+  `model_sql_exec_read_only_refused`)로 옮기고 `SQLScriptProcessor`가 바꾸는 문장을 보내기 전에 그 문장만 거절(작업은 실패로 끝남). 전에는 SQL Server·Oracle에서
+  작업의 INSERT·UPDATE·DELETE·CREATE TABLE이 실행되고 커밋됐다. 위 "SQL 스크립트 작업의 읽기 전용 연결"
 - 2026-12-05 수동 커밋 세션에서 SQLSTATE 25001로 거절된 문장의 메시지 탭 오류에 자동 커밋 안내 한 줄(`ErrorText`, `ErrorMessages.error_needs_auto_commit`,
   `chromite/pg-manual-commit-guidance`, 앱 변경 #231). 위 "트랜잭션 안에서 실행할 수 없는 문장". 회귀 테스트는 실행하지 않았다.

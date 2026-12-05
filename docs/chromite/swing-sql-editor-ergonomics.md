@@ -98,8 +98,28 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 분석은 메타데이터를 읽을 수 있어 작업 스레드에서 한다. 도구 설명은 동기로 글자를 돌려줘야 하므로, 처음 올리면 분석을 시작하고
   결과가 오면 마우스가 그 이름 위에 그대로 있을 때 도구 설명 관리자에게 다시 묻게 한다. 결과는 문서가 바뀔 때까지 기억한다.
 - 마우스 올림은 연결을 열지 않는다. Ctrl+클릭은 자동완성(Ctrl+Space)처럼 필요하면 연결한다.
+- 아직 열지 않은 데이터베이스의 이름(2026-12-05, 앱 변경 252): PostgreSQL은 "모든 데이터베이스 표시"일 때 데이터베이스마다 서버 세션이 따로이고
+  (`PostgreDatabase`가 `DBSInstanceLazy`), Object Explorer에서 그 데이터베이스를 처음 펼칠 때 그 데이터베이스의 주 세션과 메타데이터 세션
+  (`Main <db>`, `Metadata <db>`, 연결 설정에 따라 메타데이터 세션은 따로 없을 수 있음)이 열린다(`checkInstanceConnection`).
+  - 모델의 이름 찾기(`SQLSearchUtils`)는 세션이 없는 데이터베이스를 들여다보지 않는다(`DBStructUtils.isConnectedContainer`). 그 데이터베이스에
+    자식을 물으면 세션이 열리기 때문이다. 그래서 마우스 올림은 `chr_x.public.t`의 데이터베이스 `chr_x`를 열지 않고 아무것도 보이지 않는다.
+  - Ctrl+클릭은 먼저 똑같이 찾고, 찾지 못했을 때 이름의 첫 부분이 아직 열지 않은 데이터베이스이면 Object Explorer가 펼칠 때와 같은 길로 그
+    데이터베이스를 연 뒤 한 번 더 찾는다(`SqlObjectNavigation.openNamedInstance`). 열리는 것은 그 데이터베이스의 `Main <db>`·`Metadata <db>`
+    두 세션뿐이고, Object Explorer에서 펼친 것과 같아 연결을 끊을 때까지 남는다. 쿼리 창의 세션은 옮기지 않는다(데이터베이스·스키마·트랜잭션 그대로).
+    처음부터 열지 않는 것은 기본 스키마에서 찾을 이름이 데이터베이스 이름과 같을 때 쓸데없이 세션을 열지 않으려는 것이다.
+  - 그 뒤에는 그 데이터베이스가 열려 있으므로 마우스 올림도 찾는다. Ctrl+클릭이 무언가를 찾으면 앞서 찾지 못했던 마우스 올림 결과를 잊어
+    같은 이름 위에서 다시 찾는다.
+  - 전에는: 앱 변경 246(#445) 전에는 Ctrl+클릭이 "찾지 못했습니다"였고(Object Explorer에서 한 번 펼친 뒤에만 찾음), #445 뒤에는 시퀀스·시노님·인덱스
+    조회가 그 데이터베이스에 스키마를 물어(`PostgreDatabase.getSchema` → `checkInstanceConnection`) 마우스 올림만으로도 데이터베이스가 열렸다.
+  - "모든 데이터베이스 표시"가 꺼져 있으면 연결의 기본 데이터베이스만 목록에 있어 다른 데이터베이스의 이름은 전처럼 찾지 못한다(Object Explorer에도 없음).
+  - SQL Server(`otherdb.dbo.t`), MariaDB·MySQL(`otherdb.t`), Oracle(`OTHER.T`)은 서버 세션 하나가 모든 데이터베이스·스키마를 다뤄 열 것이 없고,
+    마우스 올림·Ctrl+클릭 모두 전처럼 찾는다(아래 "확인 (2026-12-05, 앱 변경 252·257)").
 - Ctrl+클릭: 별칭·CTE 같은 문장 안의 이름이면 그 정의를 편집기에서 고른다(SWT와 같음). 데이터베이스 개체면 Object Explorer에서 그 노드를
   펼쳐 고른 뒤 그 노드의 Object Details 문서를 연다(2026-12-04, 앱 변경 242). 찾지 못하면 전처럼 상태 줄에 알린다.
+  - "찾지 못했습니다"는 다음 Ctrl+클릭이 무언가를 찾으면(개체든 별칭 정의든) "준비"로 돌아간다(2026-12-05, 앱 변경 257). 그 사이 다른 글(실행 결과,
+    결과 고정 알림 등)이 상태 줄을 대신했으면 그 글은 그대로 둔다(`QueryStatusLine.isShowingState`). 전에는 성공한 Ctrl+클릭 뒤에도 남았다.
+  - 글을 고치거나 캐럿을 옮겨도 지우지 않는다. 쿼리 창의 다른 상태 줄 알림("실행할 내용이 없습니다", "결과 고정할 것이 없습니다", 문장 복사 등)도
+    다음 상태(실행, 다른 알림)가 대신할 때까지 남는 것이 기존 흐름이라 그것을 따랐다.
   - SWT(DBeaver)는 이 자리에서 개체 편집기를 연다. Swing에서 개체 편집기에 해당하는 것은 Object Details(F7, "개체 세부 정보": 첫 탭이
     속성 탭이고 하위 개체 목록 탭이 붙음, [swing-explorer-productivity.md](swing-explorer-productivity.md),
     [swing-object-properties.md](swing-object-properties.md))라 그것을 연다. 2026-11-08에는 Object Details가 없어 고르기만 했다.
@@ -267,6 +287,31 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 연결 새로 고침 뒤(SQL Server, Oracle)와 다시 연결 뒤(SQL Server)에도 시퀀스·시노님·인덱스를 찾았다. 새로 고침은 캐시를 비우므로 처음처럼 한 번 읽는다.
 - 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-05, 앱 변경 252·257)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(고치기 전 `origin/command` 125e0e8012, 고친 뒤).
+- 앱 사본(빈 작업 공간, 150%)에서 테스트 에이전트로 편집 영역의 `ToolTipSupplier`(마우스 올림)와 `LinkGenerator`(Ctrl+클릭)를 직접 불렀다.
+  창은 연결의 기본 데이터베이스(PostgreSQL `postgres`, SQL Server `master`, MariaDB·MySQL `mysql`, Oracle `SYSTEM`)에 두고 임시 데이터베이스
+  `chr_252`(Oracle은 사용자 `CHR_252`)의 테이블을 다른 데이터베이스 이름으로 가리켰다. 열린 세션은 모델의 인스턴스 문맥과 서버의
+  `pg_stat_activity`로 확인했다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| PostgreSQL `chr_252.public.chr_252_t` 마우스 올림, `chr_252` 아직 안 엶 | 설명이 뜨고 `chr_252`가 열림(`Main <chr_252>`·`Metadata <chr_252>`) | 설명 없음, `chr_252` 열리지 않음(서버 세션 그대로) |
+| 같은 이름 Ctrl+클릭, 아직 안 엶 | 찾음(위 조회가 열어서) | 찾음: 그때 `Main <chr_252>`·`Metadata <chr_252>`가 열리고 테이블 세부 정보 |
+| Ctrl+클릭 뒤 같은 이름 위 마우스 올림(앞서 아무것도 없던 자리) | — | 설명이 뜸 |
+| 데이터베이스 부분 `chr_252` Ctrl+클릭 | 데이터베이스 세부 정보 | 같음 |
+| 다시 연결 뒤(그 데이터베이스의 세션이 닫힘) 마우스 올림 → Ctrl+클릭 | — | 열지 않음 → 열고 찾음 |
+| SQL Server `chr_252.dbo.t`, MariaDB·MySQL `chr_252.t`, Oracle `CHR_252.T`(마우스 올림·Ctrl+클릭) | 찾음 | 같음 |
+| 257: 없는 이름 Ctrl+클릭 뒤 찾는 이름 Ctrl+클릭(5개 DB) | "…찾지 못했습니다"가 남음 | "준비" |
+| 257: 없는 이름 뒤 캐럿 이동·글 고침 | 남음 | 남음(다른 알림과 같은 기존 흐름) |
+| 257: 없는 이름 → 실행("쿼리를 실행했습니다.") → 찾는 이름 Ctrl+클릭 | — | 실행 글 그대로 |
+
+- 모든 경우 쿼리 창의 세션(데이터베이스·스키마)은 그대로였고 열린 트랜잭션은 없었다. 쿼리 관리자 기록에 창의 세션으로 간 `USE`·`ALTER SESSION`·
+  커밋·롤백은 창을 열 때의 것뿐이었다. 연결 새로 고침 뒤에도 같았다(새로 고침은 연 데이터베이스의 세션을 닫지 않음).
+- "모든 데이터베이스 표시"를 끈 PostgreSQL 연결은 앱에서 확인하지 않았다(코드: 목록에 기본 데이터베이스만 있어 `getChild`가 null, 전과 같음).
+- 캡처: `D:\Tools\_scratch\ctrl-click-unopened-db\s\before\shots\`, `...\after\shots\`, `...\after\shots-run1\`. 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
 
 - Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
@@ -294,3 +339,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   "확인 (2026-12-05, 앱 변경 247·248)" 절(앱 변경 247, `chromite/open-object-details-paths`)
 - 2026-12-05 마우스 올림·Ctrl+클릭의 이름 찾기가 시퀀스·시노님·인덱스도 찾음(SQL Server·Oracle·MariaDB·MySQL·PostgreSQL). 테이블·뷰·루틴을 찾지 못했을 때만
   이름이 가리키는 컨테이너의 목록을 봄, Oracle 공용 시노님은 제외(앱 변경 246, `chromite/name-lookup-kinds`, [model-fixes.md](model-fixes.md))
+- 2026-12-05 아직 열지 않은 PostgreSQL 데이터베이스의 이름: 마우스 올림은 열지 않고(#445의 시퀀스·시노님·인덱스 조회가 열던 것), Ctrl+클릭은 Object Explorer가
+  펼칠 때처럼 그 데이터베이스를 열고 찾음. 성공한 Ctrl+클릭이 앞의 "찾지 못했습니다"를 지움(다른 글이 대신했으면 둠). "아직 열지 않은 데이터베이스의 이름",
+  "확인 (2026-12-05, 앱 변경 252·257)" 절(앱 변경 252·257, `chromite/ctrl-click-unopened-db`)

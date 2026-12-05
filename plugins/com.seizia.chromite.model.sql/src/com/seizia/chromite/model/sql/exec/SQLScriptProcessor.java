@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBFetchProgress;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.*;
@@ -40,6 +41,11 @@ import java.util.List;
 /**
  * SQLScriptProcessor
  *
+ * 설계 (Chromite): 읽기 전용 연결에서는 데이터나 개체를 바꾸는 문장({@link SQLReadOnlyCheck#isWriting})을 보내지 않고 그 문장만 거절한다.
+ * 거절은 그 문장의 오류로 다루어 오류 처리 설정을 따른다(멈춤이면 거기서 멈추고, 무시면 다음 문장을 계속함). 읽는 문장은 실행된다.
+ * 무시로 끝까지 돌았어도 거절한 문장이 있으면 실행을 실패로 끝낸다: 사용자가 바란 변경이 일어나지 않았기 때문이다. 쿼리 창은 실행 전체를
+ * 거절하지만 작업은 사용자 결정(2026-12-05)에 따라 문장마다 판단한다. 커밋·롤백은 하지 않는다(거절한 문장은 서버에 가지 않음).
+ *
  * 변경 이력:
  * - 2026-11-08 {@code @include}가 돌려준 {@link SQLIncludedScript}의 문장을 그 파일의 스크립트 문맥으로 실행한다. 바깥 문맥으로 실행하면
  *   안에서 다시 포함하는 상대 경로의 기준과 포함 고리 검사가 틀린다 (docs/chromite/swing-query-commands.md "@include")
@@ -48,6 +54,9 @@ import java.util.List;
  *   ({@link SQLBatchErrors}, docs/chromite/sql-batch-errors.md)
  * - 2026-11-12 연결이 끊긴 뒤 모든 문장을 다시 실행하던 복구를 SQL 편집기와 같은 허용 목록으로({@link SQLQueryRecovery}, 앱 변경 #86):
  *   읽기만 하는 SELECT 하나만 다시 실행한다 (docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-05 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 보내기 전에 거절({@link SQLReadOnlyCheck}, 쿼리 창과 같은 판단과 글).
+ *   SQL 스크립트 작업이 읽기 전용 연결에서 쓰기와 DDL을 실행했다(SQL Server·Oracle). 앱 변경 234,
+ *   docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결"
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -60,6 +69,10 @@ public class SQLScriptProcessor {
     private final Log log;
 
     private Throwable lastError = null;
+    // Statements not sent because the connection is read-only and they change data or objects
+    private int refusedStatements;
+    // Created when the first statement is checked on a read-only connection
+    private SQLSyntaxManager readOnlySyntaxManager;
     // Statement errors of the running query's batch that the driver reported while the results were read (SQLBatchErrors)
     private final List<Throwable> statementErrors = new ArrayList<>();
 
@@ -172,6 +185,10 @@ public class SQLScriptProcessor {
         if (lastError != null && errorHandling != SQLScriptErrorHandling.IGNORE) {
             throw new DBCException("Script execute failed", lastError);
         }
+        if (refusedStatements > 0) {
+            // The errors were ignored and the rest of the script ran, but the changes it asked for were not made
+            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
+        }
     }
 
     private void executeScript(
@@ -237,6 +254,11 @@ public class SQLScriptProcessor {
         } else if (!(element instanceof SQLQuery sqlQuery)) {
             log.error("Unsupported SQL element type: " + element);
             return false;
+        } else if (isRefusedOnReadOnly(sqlQuery)) {
+            // Not sent: the same rule and text as the query window's refusal on a read-only connection
+            log.debug(STAT_LOG_PREFIX + "Not executed (read-only connection)\n" + sqlQuery.getText());
+            refusedStatements++;
+            lastError = new DBCException(SQLReadOnlyCheck.getRefusedMessage());
         } else {
             scriptContext.fillQueryParameters(sqlQuery, () -> dataReceiver, true);
             lastError = null;
@@ -270,6 +292,22 @@ public class SQLScriptProcessor {
         }
 
         return lastError == null || errorHandling == SQLScriptErrorHandling.IGNORE;
+    }
+
+    /**
+     * A statement that changes data or database objects, on a connection set to read-only ({@link SQLReadOnlyCheck}).
+     * The read-only setting reaches the server only as the driver's {@code setReadOnly}, which SQL Server ignores and
+     * Oracle does not enforce for writes and DDL.
+     */
+    private boolean isRefusedOnReadOnly(@NotNull SQLQuery query) {
+        DBPDataSource dataSource = executionContext.getDataSource();
+        if (!dataSource.getContainer().isConnectionReadOnly()) {
+            return false;
+        }
+        if (readOnlySyntaxManager == null) {
+            readOnlySyntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        }
+        return SQLReadOnlyCheck.hasWritingStatement(dataSource, readOnlySyntaxManager, List.of(query));
     }
 
     private void executeStatement(@NotNull DBCSession session, SQLQuery sqlQuery, long startTime) throws DBException {

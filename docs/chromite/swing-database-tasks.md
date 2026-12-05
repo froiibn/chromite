@@ -105,6 +105,9 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
     열어 둔 트랜잭션은 도구 > 열린 트랜잭션, 유휴 트랜잭션 알림, 연결 끊기 질문이 보인다. 고른 답은 작업 로그에 남는다.
     수동 커밋 세션의 트랜잭션과, 자동 커밋 세션에서 `BEGIN TRAN`·`BEGIN`·`START TRANSACTION`으로 열고 끝내지 않은 트랜잭션 모두다(아래 "열린 트랜잭션 찾기").
   - Chromite는 묻지 않고 커밋하거나 롤백하지 않는다. SWT는 끝에 커밋하고 오류면 롤백했다(아래 "설계 결정").
+  - 읽기 전용 연결(2026-12-05, 앱 변경 234): 데이터나 개체를 바꾸는 문장은 보내지 않고 그 문장만 거절한다(쿼리 창과 같은 판단과 글). 읽는 문장은 실행된다.
+    거절은 그 문장의 오류라 "첫 오류에서 멈춤"이면 거기서 멈추고, 거절이 있으면 작업은 실패로 끝난다. 작업 로그에 거절한 문장이 남는다
+    ([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "SQL 스크립트 작업의 읽기 전용 연결").
 
 ## 구조
 
@@ -357,3 +360,5 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   (앱 변경 233·235, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "저장된 SQL 도구 작업")
 - 2026-12-05 SWT 작업의 "끝나면 테이블 열기"(`openEntityEditor`)가 개체 탐색기에서 고른 뒤 Object Details를 엶(F7·Ctrl+클릭과 같은 길). 앱 변경 248,
   `chromite/open-object-details-paths`. 확인: [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"
+- 2026-12-05 SQL 스크립트 작업이 읽기 전용 연결에서 바꾸는 문장을 보내기 전에 거절(전에는 SQL Server·Oracle에서 실행·커밋됨). 앱 변경 234,
+  `chromite/transfer-script-readonly`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "SQL 스크립트 작업의 읽기 전용 연결"
