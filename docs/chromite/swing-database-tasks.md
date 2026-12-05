@@ -299,6 +299,20 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
 복사 단계의 파이프 되살리기), `@export` 명령(같은 `ExportCommand` 길), SWT에서 저장한 SQL 스크립트 작업(이제 끝에 커밋하지 않고 물음), 모델의
 `openEntityEditor`를 부르는 곳(데이터 전송 뒤 테이블 열기뿐).
 
+## 스크립트 작업 중의 중단된 트랜잭션 (2026-12-06, 앱 변경 282)
+
+PostgreSQL 수동 커밋 연결에서 "첫 오류에서 멈춤"을 끈 SQL 스크립트 작업은 문장이 실패한 뒤 다음 문장의 25P02를 실행 복구가 묻지 않고 롤백하고 다시 보냈다
+(앞의 INSERT가 사라지고 작업은 이어짐). 실행 중 세션이 끊기면 앞 문장의 트랜잭션을 보지 않고 데이터 소스 전체를 다시 연결하고 다시 실행했다.
+
+- 원인: 작업은 스크립트 전체를 세션 하나로 실행하고(`SQLScriptProcessor`), 열린 트랜잭션은 작업이 끝날 때 DB에 묻는다. 실행 중에는 시작 전의 "트랜잭션
+  없음" 답이 남아 복구의 멈춤(`TransactionRecoveryGuard`)이 열린 트랜잭션을 보지 못했다.
+- 고침: 모델의 `QMUtils.getTransactionState`가 그 답 뒤의 변경·실패한 문장·잠그는 읽기·명시적 BEGIN을 문장 분류로 센다. 작업 코드는 바꾸지 않았다.
+- 바뀐 동작: 오류 무시 실행은 이후 문장이 25P02로 실패하고(다시 보내지 않음) 알림 "서버가 트랜잭션을 중단함"이 뜨며, 작업 로그에 "Transaction aborted by the
+  server … not rolled back automatically"와 "Script executed with errors. Changes were not committed."가 남는다. 끝 질문은 전처럼 묻는다. 끊긴 세션은
+  다시 연결·다시 실행하지 않고 오류로 끝난다. SELECT만 한 작업과 자동 커밋 연결은 전처럼 다시 연결해 다시 실행한다.
+- 전·후 표, 확인 방법, 남긴 것(중단된 트랜잭션에 커밋을 골랐을 때의 "Committed …" 로그, 끊긴 세션의 끝 질문)은
+  [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
+
 ## 확인: 자동 커밋 세션의 명시적 트랜잭션 (2026-11-12, 앱 변경 #106)
 
 `chromite/task-defects` 빌드의 앱 한 벌(스크래치 `-data`·`-configuration`·`CHROMITE_DATA`, `-nl en`)에서 앱 안 시험 도구가 저장된 SQL 스크립트 작업을
@@ -362,3 +376,5 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   `chromite/open-object-details-paths`. 확인: [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"
 - 2026-12-05 SQL 스크립트 작업이 읽기 전용 연결에서 바꾸는 문장을 보내기 전에 거절(전에는 SQL Server·Oracle에서 실행·커밋됨). 앱 변경 234,
   `chromite/transfer-script-readonly`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "SQL 스크립트 작업의 읽기 전용 연결"
+- 2026-12-06 "스크립트 작업 중의 중단된 트랜잭션"(앱 변경 282, `chromite/script-task-aborted-transaction`): 실행 중 트랜잭션 상태를 문장으로 세어 복구가
+  묻지 않고 롤백·다시 연결하지 않음. [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"
