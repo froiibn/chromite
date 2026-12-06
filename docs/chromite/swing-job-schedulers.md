@@ -82,7 +82,33 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   이제 `PostgreDatabase.JobCache`가 목록을 읽기 전에 카탈로그(`pg_class`·`pg_namespace`)에서 `pgagent.pga_job`이 있는지 보고, 없으면 읽지 않고
   빈 목록을 둔다(폴더는 그대로 보이고 비어 있다). pg_cron처럼 확장 목록(`pg_extension`)을 보지 않는 것은 pgAgent가 확장이 아닌 설치 스크립트로
   들어간 데이터베이스도 있어서다. 카탈로그 확인은 pgagent 스키마 권한이 필요 없어서, 표는 있는데 권한이 없거나 표가 망가진 경우는 전처럼 표를 읽고
-  서버 오류를 대화상자로 알린다. 새로 고치면 다시 확인하므로 나중에 설치한 pgAgent도 보인다.
+  서버 오류를 알린다(아래 "pgAgent 작업 이름 조회"의 셋째 항목: 알리는 것은 탐색기다). 새로 고치면 다시 확인하므로 나중에 설치한 pgAgent도 보인다.
+- **pgAgent 작업 이름 조회.** 앱 변경 255를 하며 코드에서 본 것을 앱 변경 264에서 재현하고 고쳤다.
+  - 이름으로 찾기: `PostgreDatabase.JobCache`, `PostgreJob.StepCache`·`ScheduleCache`의 조회 문이 이름을 조건에 넣지 않아 `getJob`·`getStep`·`getSchedule`이
+    목록의 첫 행을 돌려줬다. "새 작업"·"새 단계"·"새 일정"은 이 조회로 "Job1", "Job2"…가 쓰였는지 보며 이름을 고르는데(`DBUtils.makeNewObjectName`),
+    폴더를 펼치기 전(목록을 읽기 전)에는 늘 "있음"이라 끝나지 않았다. 작업이 있는 데이터베이스에서 20초에 `SELECT * FROM pgagent.pga_job`이 360번 넘게
+    실행됐고, 진행 창의 취소를 눌러도 반복은 계속됐다. 이제 다른 PostgreSQL 조회 캐시(함수 목록 등)처럼 번호(`jobid`·`jstid`·`jscid`)나 이름
+    (`jobname`·`jstname`·`jscname`)을 매개변수로 묶는다.
+  - "새 작업"을 보이는 곳: 메뉴는 객체 관리자의 `canCreateObject`로 정하는데 `PostgreJobManager`는 늘 만들 수 있다고 답해, pgAgent가 없는 데이터베이스에서도
+    "새 작업"이 보였고 고르면 42P01(`pgagent.pga_jobclass`)로 실패했다. 이제 작업 목록을 읽을 때 작업 표를 찾았으면 기억해 두고(`JobCache.isJobTableFound`,
+    캐시를 비우면 함께 지움) 그때만 "새 작업"을 보인다. 메뉴는 UI 스레드에서 묻기 때문에 질의하지 않고 기억한 값으로 답한다. 그래서 작업 폴더를 한 번
+    펼친(목록을 읽은) 뒤에 보인다.
+  - 읽기 오류: `JobCache`가 오류를 받으면 모델 코드에서 영어 대화상자("Error accessing pgAgent jobs")를 띄우고 빈 목록을 뒀다. 대화상자는 UI 스레드를
+    기다리는 호출이라(`SwingPlatformUI.runOnEdt`) 닫을 때까지 목록을 읽던 작업이 멈췄다(탐색기 행은 "로드하는 중"). 이 처리를 지워 오류는 다른 캐시처럼
+    호출한 쪽으로 간다. 탐색기는 그 오류를 자기 대화상자("'작업'의 내용을 읽을 수 없습니다."와 서버 오류)로 알리고 폴더를 접는다. 읽던 작업은 이미
+    끝났고, 폴더를 다시 펼치면 다시 읽는다. 연결을 새로 고칠 때는 펼친 적 없는(읽지 못한) 폴더를 읽지 않으므로 오류가 다시 뜨지 않는다. 모델의 영어 문구는
+    함께 없어져 묶음으로 옮길 문구가 남지 않았다.
+  - 작업 이름 넣기: 위 셋을 고친 뒤 "새 작업"이 이름 대화상자 다음에 "The name of a new PostgreJob cannot be set"으로 늘 실패했다. 이름 대화상자
+    (`NewObjectDialogs.setName`)와 이름 바꾸기의 반영(`SQLObjectEditor.RenameObjectReflector`)은 개체가 `DBPNamedObject2`일 때만 이름을 넣는데, `PostgreJob`은
+    `setName`이 있으면서 그 인터페이스를 선언하지 않았다(단계·일정은 처음부터 선언, upstream `#6077`부터 그대로). upstream SWT에서는 `FEATURE_EDITOR_ON_CREATE`로
+    "Job1" 이름의 개체 편집기가 열리고 속성 칸(`@Property(editable)`)이 반영으로 `setName`을 불러 이 차이가 드러나지 않았다. 그래서 이름 바꾸기도 서버의 행만
+    바꾸고 탐색기와 캐시의 이름은 새로 고칠 때까지 옛 이름이었다. 이제 `PostgreJob`이 단계·일정처럼 `DBPNamedObject2`를 선언한다.
+  - 확인(같은 날, 임시 데이터베이스의 pgAgent 표 대역): 새 작업 → 이름 → 스크립트 미리 보기(`INSERT ... RETURNING jobid`) → 실행 → 트리와 `pga_job`에 그 이름,
+    그 아래 새 단계·새 일정도 끝까지, 이름 바꾸기(`UPDATE ... SET jobname`, 트리와 캐시도 새 이름), 삭제(`DELETE`, 단계·일정은 FK `ON DELETE CASCADE`로 함께).
+    모두 연결의 기본 실행 문맥에서 자동 커밋으로 실행됐고 끝난 뒤 열린 트랜잭션이 없었다. 대역에는 실제 pgAgent의 트리거(다음 실행 시각 계산 등)가 없어
+    그 동작은 확인하지 못했다.
+  - 확인(2026-12-06, PostgreSQL 17): pgAgent를 설치할 수 없어(`pg_available_extensions`에 없음, 컨테이너는 바꾸지 않음) 앱 변경 255처럼 임시
+    데이터베이스에 pgAgent 표(`pga_jobclass`·`pga_job`·`pga_jobstep`·`pga_schedule`)의 대역을 만들어 확인했고, 끝난 뒤 데이터베이스와 역할을 지웠다.
 - **pg_cron 버전 차이는 카탈로그에서 읽는다.** 작업 이름(1.3), `cron.alter_job`·`cron.job_run_details`·`active` 열·`cron.schedule_in_database`(1.4)가 실제로
   있는지 `pg_proc`·`pg_attribute`로 확인해 칸과 명령을 켜고 끈다. 사용 안 함으로 새 작업을 만들 때는 `cron.alter_job(job_id := cron.schedule(...), active := false)`
   한 문으로 만든다(새 작업 번호를 따로 읽지 않으려고). 같은 이름으로 `cron.schedule`을 부르면 pg_cron이 그 작업을 덮어써서 창이 이름이 겹치는지 먼저 막는다.
@@ -136,7 +162,8 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 
 - 새 파일: `ext.oracle/.../model/scheduler/*`(Java 9 + 문구 2), `ext.postgresql/.../model/cron/*`(Java 8 + 문구 2), `ext.mysql/.../model/scheduler/*`(Java 4 + 문구 2),
   Swing 번들 `Scheduler*.java` 3개·`ScheduleBuilderDialog`·`OracleJobDialog`·`PgCronJobDialog`·`MySQLEventDialog`, `internal/SchedulerMessages`(+ properties 2).
-- 고친 파일(DBeaver 원본): `OracleSchema`(게터·새로 고침), `PostgreDatabase`(게터·새로 고침, pgAgent 작업 표 확인), Oracle·PostgreSQL `plugin.xml`(트리), 세 ext의 `MANIFEST.MF`(패키지 내보내기),
+- 고친 파일(DBeaver 원본): `OracleSchema`(게터·새로 고침), `PostgreDatabase`(게터·새로 고침, pgAgent 작업 표 확인, 작업 이름 조회, 읽기 오류 대화상자 지움),
+  `PostgreJob`(단계·일정 이름 조회, `DBPNamedObject2`), `PostgreJobManager`(새 작업을 보이는 곳), Oracle·PostgreSQL `plugin.xml`(트리), 세 ext의 `MANIFEST.MF`(패키지 내보내기),
   Oracle·PostgreSQL `OSGI-INF/l10n/bundle(_ko).properties`.
 - 고친 파일(Chromite): `ObjectExplorerPanel`, `NodeIcons`.
 
@@ -178,3 +205,7 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 - 2026-11-07 최초 작성: Oracle 스케줄러(일정, 작업 실행 기록, 실행 중인 작업, 작업 창·명령), pg_cron 노드와 작업, MySQL/MariaDB 이벤트 창·명령·이벤트 스케줄러 상태.
 - 2026-12-05 pgAgent가 없는 데이터베이스의 관리 > 작업은 빈 목록: 표가 있는지 카탈로그에서 먼저 보고 없으면 읽지 않는다. 작업 폴더를 연 채 새로 고칠
   때마다 42P01 오류 대화상자가 뜨던 것(앱 변경 255, "설계 결정과 이유"의 "pgAgent가 없는 데이터베이스").
+- 2026-12-06 pgAgent 작업·단계·일정을 이름으로 찾을 때 이름으로 거름(새 이름 고르기가 끝나지 않던 것), "새 작업"은 작업 표를 찾은 데이터베이스에서만,
+  읽기 오류는 모델의 대화상자 대신 탐색기가 알림(앱 변경 264, "설계 결정과 이유"의 "pgAgent 작업 이름 조회").
+- 2026-12-06 `PostgreJob`이 `DBPNamedObject2`를 선언: "새 작업"이 이름을 넣지 못해 늘 실패하던 것, 이름 바꾸기 뒤 탐색기에 옛 이름이 남던 것
+  (앱 변경 264, 같은 항목의 "작업 이름 넣기").

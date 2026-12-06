@@ -106,6 +106,7 @@ import java.util.Objects;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-11-30 스크립트 창을 {@code openPlacedScript}로 엶: 주 세션을 함께 쓰는 창에서 글의 {@code USE}가 그 세션을 대상 DB로 옮기던 것을
  *   그 창의 자기 세션에서 돌게 함(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
+ * - 2026-12-06 UNIQUE 제약 조건 항목과 자동 생성 차이의 이름·아이콘 (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -812,6 +813,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case SEQUENCE -> "sequence"; //$NON-NLS-1$
             case COLUMN -> "column"; //$NON-NLS-1$
             case PRIMARY_KEY -> "primary-key"; //$NON-NLS-1$
+            case UNIQUE_KEY -> "unique"; //$NON-NLS-1$
             case FOREIGN_KEY -> "foreign-key"; //$NON-NLS-1$
             case INDEX -> "index"; //$NON-NLS-1$
             case TRIGGER -> "trigger"; //$NON-NLS-1$
@@ -827,6 +829,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case SEQUENCE -> CompareMessages.compare_kind_sequence;
             case COLUMN -> CompareMessages.compare_kind_column;
             case PRIMARY_KEY -> CompareMessages.compare_kind_primary_key;
+            case UNIQUE_KEY -> CompareMessages.compare_kind_unique_key;
             case FOREIGN_KEY -> CompareMessages.compare_kind_foreign_key;
             case INDEX -> CompareMessages.compare_kind_index;
             case TRIGGER -> CompareMessages.compare_kind_trigger;
@@ -839,6 +842,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case TYPE -> CompareMessages.compare_property_type;
             case NULLABLE -> CompareMessages.compare_property_nullable;
             case DEFAULT -> CompareMessages.compare_property_default;
+            case AUTO_GENERATED -> CompareMessages.compare_property_auto_generated;
             case COLUMNS -> CompareMessages.compare_property_columns;
             case UNIQUE -> CompareMessages.compare_property_unique;
             case REFERENCE -> CompareMessages.compare_property_reference;

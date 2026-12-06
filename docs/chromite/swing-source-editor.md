@@ -92,6 +92,10 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
   이미 `CREATE OR REPLACE TYPE …`이라 전에는 `CREATE OR REPLACE CREATE OR REPLACE TYPE …`가 되었다. 지금 화면에서는 이 길에 닿지 않는다:
   Modify는 프로시저·뷰·트리거·패키지만(`appliesModify`), 새 형식은 틀(`generateNew`), 이름만 만들기는 형식을 빼고, 속성 창은 숨은 정의 속성을 보이지 않으며,
   Schema Compare는 형식을 비교하지 않는다. 다른 Oracle 관리자(프로시저·패키지·뷰·트리거·구체화된 뷰)는 읽은 정의를 그대로 쓰거나 `CREATE`가 없을 때만 붙여 같은 겹침이 없다.
+- **Oracle 원본 글의 이름 (앱 변경 283):** 읽은 정의(ALL_SOURCE, `PROCEDURE 이름 …`)에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을
+  Oracle 규칙대로 알아본다(`OracleUtils.SOURCE_IDENTIFIER`). 2026-12-06 전에는 ASCII만 알아봐 이름이 한글로 시작하는 프로시저·함수·패키지의 Modify 글에
+  `CREATE OR REPLACE`가 없어 F5가 ORA-00900이었고, 스크립트를 만들 때 본문 주석·중첩 루틴의 이름으로 탐색기의 개체 이름이 바뀌었다
+  ([model-fixes.md](model-fixes.md) "Oracle 원본 글의 이름 (앱 변경 283)").
 
 ### 템플릿 (New View/Procedure/Function)
 
@@ -204,3 +208,5 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - 2026-12-05 SQL Server 스크립트의 겹친 `USE <db>` / `GO`를 없앰(`SourceScripts.renderScript`가 맨 앞 배치와 같은 관리자의 `USE`를 뺌),
   Oracle 형식 머리의 겹친 `CREATE OR REPLACE`를 없앰(`OracleDataTypeManager`). "DB/스키마 맞추기"를 2026-11-29 뒤의 동작으로 고쳐 씀
   (`chromite/duplicate-script-prefix`, 앱 변경 #229·#256). 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 Oracle 원본 글의 이름: 이름이 한글로 시작하는 루틴·패키지의 Modify 글에 `CREATE OR REPLACE`가 붙음, 스크립트를 만들 때 개체 이름이 바뀌지 않음
+  (`chromite/oracle-create-replace-names`, 앱 변경 283). 회귀 테스트는 실행하지 않았다.
