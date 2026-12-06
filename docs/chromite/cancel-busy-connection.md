@@ -83,7 +83,13 @@ Object Explorer의 테이블에서 "DDL 보기"와 "디자인"을 누르고 3초
 | `ProgressDialog` | `com.seizia.chromite.ui.swing` | 취소 뒤 1.5초부터 0.25초마다 보고 메타데이터 호출 안이면(`isInMetadataCall`) 창을 닫으며, `runTask`가 `DBInterruptedException`을 던짐. 남은 작업의 결과·오류는 버림 |
 | `JDBCExecutionContext` | `com.seizia.chromite.model.jdbc` | execute 중인 문장 목록(시작 순서)과 `isServingOtherSession` |
 | `JDBCStatementImpl` | 같음 | `beforeExecute`/`afterExecute`에서 목록에 넣고 뺌, `cancelBlock`이 다른 세션 뒤에서 기다리면 드라이버 취소를 보내지 않음 |
-| `JDBCConnectionImpl` | 같음 | `cancelBlock`이 다른 세션 뒤에서 기다리면 `cancelCurrentExecution`을 부르지 않음 |
+| `JDBCConnectionImpl` | 같음 | `cancelBlock`이 다른 세션 뒤에서 기다리면 `cancelCurrentExecution`을 부르지 않음. 2026-12-07부터는 추적하는 호출이 하나라도 진행 중이면 보내지 않는 조건(아래 "늦게 닿는 취소")에 든다 |
+
+## 늦게 닿는 취소 (2026-12-07, 앱 변경 297)
+
+취소는 비동기 작업이 보내므로 대상 블록이 끝난 뒤 같은 세션의 다음 호출에 닿을 수 있었다(MariaDB `KILL QUERY`, PostgreSQL `cancelQuery`). 이제 문맥의 취소 관문
+(`JDBCExecutionContext.sendCancel`, `driverCallStarted`)이 취소와 다음 호출의 시작을 서로 배제한다. 문장 취소는 그 문장이 드라이버 호출 안에 있을 때만,
+세션 취소는 어느 추적 호출도 진행 중이 아닐 때만 보낸다. 규칙, 한계, 전후 측정은 [transactions.md](transactions.md) "늦은 취소".
 
 ## 확인 (2026-11-22, 고친 빌드, 같은 방법)
 
@@ -459,3 +465,5 @@ ShardSphere 서버(코드로만: 같은 공급자와 HY008).
   다시 열기가 배타 잠금 아래에서 목록을 다시 읽지 않게 함(교착 창, 재현하지 못함). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MySQL·MariaDB 읽기 전용
   연결의 Invalidate/Reconnect 뒤 쿼리 창의 DB 선택).
 - 2026-11-25 "남은 것"의 "다른 길": 무효화 중의 다시 열기가 세션을 하나 더 열던 것을 고쳤다는 줄(앱 변경 #186, connection-lifecycle.md "닫힌 세션을 다시 열 때").
+- 2026-12-07 "늦게 닿는 취소"(앱 변경 297, `chromite/late-cancel-next-statement`): 취소 관문, 구조 표의 `JDBCConnectionImpl` 줄. 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 모든 JDBC 문장·세션의 취소, 쿼리 창 중지, 커밋·롤백·저장점 호출).
