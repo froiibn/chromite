@@ -31,6 +31,7 @@
 | 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
+| 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -420,6 +421,56 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   저장된 데이터 전송 작업(테이블 원본, 주 문맥을 함께 쓰는 창에 UPDATE)은 새 연결 끔·켬 모두 오류 없이 끝나고 UPDATE가 남았다. SQL Server에서 새 연결
   읽기는 창의 UPDATE가 쥔 행 잠금을 창이 끝날 때까지 기다린다(`LCK_M_S`, 서버의 잠금 읽기라 이번 변경과 관계없음).
 - PostgreSQL 디버그 로그에 `chromite_txn_probe` 오류가 없다(첫 수정에서는 행 수 실패 뒤 있었다).
+- 회귀 테스트는 실행하지 않았다.
+
+## 데이터 전송 대상 DDL의 트랜잭션 (2026-12-07, 앱 변경 301)
+
+### 문제
+
+테이블 복사·가져오기·데이터 전송 작업이 대상에 새 테이블을 만들 때, DDL은 넣기보다 먼저 메타데이터 세션에서 돈다
+(`DTTaskHandlerTransfer.initializePipes`가 모든 파이프의 `startTransfer`를 작업 실행 전에 부름 → `DatabaseTransferConsumer.createTargetDatabaseObjects`
+→ `DBUtils.openMetaSession`). 끝에서 `DatabaseTransferUtils.executeDDL`(`DatabaseTransferUtils.java:728`)이 그 세션을 커밋한다.
+단일 연결(또는 내장 드라이버)에서는 메타데이터 문맥이 곧 기본 문맥(`getDefaultContext(obj, true) == getDefaultContext(obj, false)`)이라,
+쿼리 창이 함께 쓰는 세션에 사용자가 열어 둔 트랜잭션이 묻지 않고 커밋됐다. "별도 연결 사용"을 끈 넣기의 질문(`endOpenTransaction`)은
+`fetchStart` → `initExporter`에서 묻는데, 이때는 DDL 커밋이 이미 트랜잭션을 끝내 질문도 나오지 않았다.
+
+같은 원인의 다른 경로: 동적 메타데이터 대상(NoSQL)의 `createTargetDynamicTable`(`AbstractCommandContext.saveChanges`의 커밋)도 같은 세션에서 돈다.
+`executeDDL`과 `createTargetDynamicTable`은 이 소비자에서만 부른다(`generateTargetTableDDL`의 `TargetCommandContext`는 DDL 글만 만든다).
+
+### 바꾼 것
+
+`createTargetDatabaseObjects`가 DDL 전에, 메타데이터 문맥이 기본 문맥이고 열린 트랜잭션이 있으면(넣기 질문과 같은 기준
+`QMUtils.isTransactionActive` 또는 `QMTransactionState.isOpen`):
+
+- "대상에 별도 연결 사용"이 켜져 있으면(내장 드라이버·미리 보기 제외, 넣기가 새 연결을 쓰는 조건과 같음) DDL을 그 DDL만의 새 연결
+  ("Data transfer target metadata")에서 실행하고 닫는다. 묻지 않는다. 기존 질문은 "새 연결을 열지 않는다"고 말하므로 이 경우 맞지 않는다.
+- 꺼져 있으면 넣기의 기존 질문(커밋 / 롤백 / 취소, 기본 취소)을 DDL 전에 묻는다. 취소면 테이블을 만들지 않는다. 답한 뒤에는 트랜잭션이 없어 넣기 때 다시 묻지 않는다.
+  아직 없는 테이블의 이름은 대상 컨테이너 이름 + 매핑 이름으로 보인다(`getTargetName`, 전에는 "?"로 보였다).
+
+새 대화상자·문구는 없다. 한 번들(`com.seizia.chromite.data.transfer`)만 바꿨다.
+
+### 확인 (2026-12-07, 시험 VM, 스크래치 작업 공간, PostgreSQL·SQL Server·MariaDB·Oracle 1521)
+
+단일 연결, 수동 커밋 창에서 `UPDATE … SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 Copy Tables로 대상 스키마에 새 테이블. 다른 세션에서 행과 테이블을 읽었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 새 연결 켬(네 DB) | 묻지 않고 커밋, 마법사는 성공 | 묻지 않음, DDL은 새 연결에서, 행 복사, UPDATE 남음(PostgreSQL 같은 xid) |
+| 새 연결 끔(PostgreSQL·SQL Server; 고친 뒤 MariaDB·Oracle도) | 묻지 않고 커밋(넣기 질문도 안 나옴) | DDL 전에 기존 질문 |
+| …취소 | — | 테이블 없음, UPDATE 남음 |
+| …롤백(PostgreSQL·SQL Server) | — | 롤백 뒤 테이블 만들고 넣음, 질문 한 번 |
+| 열린 트랜잭션 없음, 새 연결 끔 | 성공 | 묻지 않고 성공 |
+| 기존 테이블, 새 연결 끔 | 넣기 때 질문, 취소면 남음 | 같은 질문(`startTransfer` 때) |
+| 기존 테이블, 새 연결 켬 | 남음 | 남음 |
+| 단일 연결 끔 | 남음, 묻지 않음 | 같음 |
+| 저장한 작업, 새 연결 끔, 예약 실행처럼 물을 수 없음 | — | "A scheduled run can't ask…"로 실패, 커밋 없음, 테이블 없음 |
+| 저장한 작업, 직접 실행, 취소 | — | "Data load into … not started…"로 실패, UPDATE 남음 |
+
+### 확인하지 못한 것
+
+- 내장 드라이버, 동적 메타데이터(NoSQL) 대상(같은 문맥 고르기, 코드로만), 질문의 "커밋" 답, CSV 가져오기로 새 테이블(같은 소비자, 코드로만).
+- 단일 연결에서 DDL의 카탈로그 전환은 그대로 기본 세션에서 돌고 되돌린다(전부터 있던 것, 범위 밖).
+- 예약 작업의 실행 전 확인(`TaskScheduler.checkBeforeRun`)은 스크립트 작업만 열린 트랜잭션을 본다(범위 밖).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
@@ -917,3 +968,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "데이터 전송 원본의 트랜잭션"(`chromite/data-transfer-source-rollback`, 앱 변경 291): 내보내기·DB 복사·데이터 전송 작업의 원본 읽기가 사용자의
   세션에서 저장점까지만 롤백, 저장점 롤백 뒤 트랜잭션 추적이 곁에서 묻지 않음. 구조 표 줄, 남은 일 두 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   데이터 내보내기·DB 복사·데이터 전송 작업의 원본 읽기, 결과 표 저장의 판단, 적재의 삽입 저장점 롤백 뒤 상태 줄)
+- 2026-12-07 "데이터 전송 대상 DDL의 트랜잭션"(`chromite/transfer-ddl-keeps-user-transaction`, 앱 변경 301): 단일 연결에서 새 대상 테이블의 DDL이
+  기본 세션을 커밋하던 것. 별도 연결이 켜져 있으면 DDL을 새 연결에서, 꺼져 있으면 기존 질문을 DDL 전에. 구조 표 줄. 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 테이블 복사·가져오기·데이터 전송 작업의 새 테이블 만들기와 넣기 전 질문)
