@@ -48,6 +48,7 @@ import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -72,7 +73,7 @@ import java.util.Set;
  * 설계: SWT의 Database Tasks 보기({@code DatabaseTasksView})에서 매일 쓰는 부분만 옮겼다. 작업은 모델의 작업 관리자
  * ({@link DBTTaskManager}, 프로젝트의 tasks.json과 실행 기록)에 있고 이 창은 그것을 표로 보인다.
  * <ul>
- *     <li>열: 이름, 마지막 결과(성공 / 실패와 오류 문구 / 취소 / 실행 중), 마지막 실행 시각, 연결(네이티브 도구 작업은 저장된 설정의
+ *     <li>열: 이름, 마지막 결과(성공과 처리기의 결과 글 / 실패와 오류 문구 / 취소 / 실행 중), 마지막 실행 시각, 연결(네이티브 도구 작업은 저장된 설정의
  *     연결), 형식, 걸린 시간. 좁은 오른쪽 열에서 열리므로 이름과 결과를 앞에 둔다. 실행 기록은 모델이 남긴다({@link DBTTask#getLastRun}).</li>
  *     <li>실행: 백그라운드 작업({@link DBTTaskManager#scheduleTask})으로 돌리고, 끝나면 행을 다시 읽고 알림을 띄운다. 네이티브 도구 작업은
  *     처리기가 도구를 시작하기 전에 실제 명령줄을 셸 명령 승인 대화상자(Cancel이 기본)로 묻는다(저장된 설정이므로,
@@ -100,6 +101,9 @@ import java.util.Set;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-17 편집 화면이 없는 작업 종류에서는 오른쪽 클릭 메뉴의 Edit를 숨기고, 꺼진 이유 도구 설명을 지움(종류 이유. {@link ContextMenus},
  *   앱 변경 #141, docs/chromite/context-menus.md)
+ * - 2026-12-06 마지막 결과: 성공한 실행이 결과 글(처리기의 통계, 스크립트 작업의 무시한 오류 수)을 남겼으면 "성공: 결과 글"로 보임(실패와 같은 꼴, 한 줄).
+ *   전에는 "성공"만 보여 무시한 오류를 표에서 알 수 없었다. 좁은 창에서 잘리므로 결과 칸의 도구 설명이 그 줄 전체다. 앱 변경 267,
+ *   docs/chromite/swing-database-tasks.md "SQL 스크립트 작업"
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -162,6 +166,15 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         }
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        // The result can be longer than the narrow window shows (handler statistics, an error): the whole line as the tool tip
+        table.getColumnModel().getColumn(1).setCellRenderer(new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable t, Object value, boolean selected, boolean focus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(t, value, selected, focus, row, column);
+                setToolTipText(value == null || value.toString().isEmpty() ? null : value.toString());
+                return c;
+            }
+        });
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
@@ -743,16 +756,23 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         @NotNull
         private String describeRunResult(@NotNull DBTTaskRun run) {
             if (run.isRunSuccess()) {
-                return DatabaseTasksMessages.tasks_result_success;
+                // What the handler reported (statistics, errors ignored by a script task); a native tool reports nothing
+                String text = CommonUtils.notEmpty(run.getExtraMessage()).strip();
+                return text.isEmpty() ? DatabaseTasksMessages.tasks_result_success
+                    : NLS.bind(DatabaseTasksMessages.tasks_result_success_text, firstLine(text));
             }
             if ("Canceled".equals(run.getErrorMessage())) { //$NON-NLS-1$
-                // TaskRunJob records a canceled run with this fixed text
+                // TaskRunJob records a canceled run with this fixed text; its result text is TaskRunJob's English reason ("by user")
                 return DatabaseTasksMessages.tasks_result_canceled;
             }
             // One line in the table (psql reports each error over several lines); the whole text is in the toast and the log
-            String error = describeError(run).strip();
-            int lineEnd = error.indexOf('\n');
-            return NLS.bind(DatabaseTasksMessages.tasks_result_failed, lineEnd > 0 ? error.substring(0, lineEnd).strip() : error);
+            return NLS.bind(DatabaseTasksMessages.tasks_result_failed, firstLine(describeError(run).strip()));
+        }
+
+        @NotNull
+        private String firstLine(@NotNull String text) {
+            int lineEnd = text.indexOf('\n');
+            return lineEnd > 0 ? text.substring(0, lineEnd).strip() : text;
         }
     }
 }
