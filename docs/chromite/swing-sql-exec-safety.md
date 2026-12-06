@@ -383,7 +383,7 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 | 데이터 가져오기·테이블 복사(저장된 작업 포함) | 있음(`PERMISSION_IMPORT_DATA`, `DatabaseTransferConsumer.initExporter`) |
 | **SQL 스크립트 작업 `scriptExecute`** | **없었음 → 이 변경** |
 | 쿼리를 원본으로 한 데이터 내보내기(저장된 작업 포함) | 없었음 → 2026-12-06 앱 변경 266(아래 "쿼리 원본 내보내기의 읽기 전용 연결") |
-| 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글). 앱 변경 266에서 조사만 함 |
+| 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글). 앱 변경 266에서 조사만 함 → 2026-12-06 앱 변경 284(아래 "시작 쿼리의 읽기 전용 거절") |
 
 마지막 두 줄은 이 작업 범위 밖이라 고치지 않았다.
 
@@ -453,7 +453,7 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
 후 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
 "판단 못 함"인 세 칸(SQL Server `INSERT … OUTPUT`, `WITH … DELETE … OUTPUT`, 쿼리 창의 같은 INSERT)은 앱 변경 276 뒤 앱 거절이다(아래 "확인 (앱 변경 276)").
 
-### 부트스트랩 초기 쿼리 (조사만, 바꾸지 않음)
+### 부트스트랩 초기 쿼리 (조사만, 바꾸지 않음 → 앱 변경 284에서 선택지 1로 고침)
 
 연결 설정의 초기 쿼리는 문맥(Main, Metadata, 쿼리 창마다의 세션, 내보내기의 새 연결)을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이
 실행한다. 드라이버의 `setReadOnly`는 그 전에 걸린다(`JDBCDataSource.openConnection`). 판단은 없다.
@@ -472,6 +472,9 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
      `READ WRITE`로 바꾸는 설정은 판단기가 쓰는 문장으로 보지 않으므로 따로 막아야 한다(DB별 문장).
   2. 경고만: 연결 설정 대화상자(ui.swing)에서 읽기 전용과 쓰는 초기 쿼리를 함께 저장할 때 알림. 연결 때 동작은 그대로.
   3. 그대로 둠: 초기 쿼리는 연결 소유자가 적는 설정이라고 보고 문서에만 적는다.
+
+  사용자 결정(2026-12-06): 1. 고친 내용은 아래 "시작 쿼리의 읽기 전용 거절". 위 1의 "`validateBootstrapQueries` 재정의"는 그대로 쓰지 않았다
+  (목록 전체를 한 번에 받아 "SQL 오류 무시"를 지킬 수 없음).
 
 ## 형식을 받지 못한 쓰는 문장 (2026-12-06, 앱 변경 276)
 
@@ -541,6 +544,103 @@ MariaDB·MySQL `SHOW TABLES`, `EXPLAIN`, `SET NAMES`, `USE`, `SELECT REPLACE(…
 
 원본이 쿼리인 내보내기(SQL Server, 저장된 작업을 연결 자신으로): `INSERT … OUTPUT`·`WITH … DELETE … OUTPUT` 작업이 앱 변경 266 뒤에도 실행·커밋됐는데, 후에는 같은 글로 실패하고
 파일을 만들지 않는다. 기준 SELECT 작업은 5행을 내보낸다. 후 실행 뒤 다섯 DB의 표·행·주석은 처음 그대로이고 SQL Server·PostgreSQL에 열린 트랜잭션은 없었다.
+
+## 시작 쿼리의 읽기 전용 거절 (2026-12-06, 앱 변경 284)
+
+연결 설정의 시작 쿼리(Bootstrap queries, `bootstrap.initQueries`)는 문맥을 열 때마다 판단 없이 실행됐다. 읽기 전용 연결에서 SQL Server·Oracle은 시작 쿼리의
+INSERT를 문맥(Main, Metadata, 쿼리 창마다의 세션)마다 실행·커밋했다(앱 변경 266의 조사, 위 "부트스트랩 초기 쿼리"). 사용자 결정(2026-12-06): 선택지 1, 연결할 때 거절.
+
+- **시작 쿼리가 가는 길(코드 기준).** `AbstractExecutionContext.initContextBootstrap`(`model`)이 변수를 바꾼 목록을 만들고, 보내기 전에
+  `validateBootstrapQueries`(H2만 재정의)를 부르고, 한 쿼리씩 `prepareStatement(SCRIPT)`로 보낸다. 서버 오류는 "SQL 오류 무시"면 경고 로그를 남기고 다음으로,
+  아니면 `DBCException`을 던져 뒤 쿼리를 보내지 않는다. 이것을 부르는 곳은 `JDBCExecutionContext.connect` 하나이고, 모든 문맥이 거친다: 주 문맥
+  (`JDBCRemoteInstance.initializeMainContext`), 메타데이터 문맥(`initializeMetaContext`), 격리 문맥(`openIsolatedContext`: 쿼리 창 세션, 내보내기·전송의
+  새 연결), Invalidate/Reconnect(`invalidateContext`), 닫힌 세션 다시 열기(`getConnection(monitor, true)`), 다른 DB로 옮기기(`reconnectTo`).
+  `connect`는 시작 쿼리의 오류를 모두 잡아 경고 로그만 남겼다. 그래서 오늘까지 시작 쿼리 오류는 "SQL 오류 무시"와 관계없이 연결을 막지 않았고 사용자에게는
+  쿼리 관리자의 ERROR 줄로만 보였다. 보내기 전에 거절한 문장은 쿼리 관리자에도 남지 않으므로 같은 길로는 사용자에게 아무것도 보이지 않는다.
+  그래서 거절만 이 길에서 꺼냈다(사용자가 고른 안 A).
+- **고친 것(`model`, `model.jdbc` 두 번들).**
+  - `model` `AbstractExecutionContext.filterBootstrapQueries(queries, ignoreErrors)`: 보내기 전에 보낼 목록을 정하는 자리(기본은 그대로). `model` 번들은
+    `model.sql`의 판단기를 볼 수 없어 자리만 둔다. `validateBootstrapQueries`는 거절하고 남은 목록을 받는다.
+  - `model.jdbc` `JDBCExecutionContext.filterBootstrapQueries`: 읽기 전용 연결이면 시작 쿼리마다 `SQLScriptParser.parseScript`로 문장을 나눠
+    `SQLReadOnlyCheck.hasWritingStatement`로 판단한다(쿼리 창과 같은 판단, 한 시작 쿼리에 문장이 여럿일 수 있음). 쓰는 문장이 있는 시작 쿼리는 보내지 않고
+    문장마다 경고 로그(`Read-only connection: bootstrap query not run: …`)를 남긴다.
+    - "SQL 오류 무시"가 꺼져 있으면 `BootstrapRefusedException`(거절 글 `model_sql_exec_read_only_refused`, 데이터베이스 오류 없음)을 던진다. 시작 쿼리는 하나도
+      보내지 않은 상태다. `connect`는 이 예외만 삼키지 않고, 열린 JDBC 연결을 롤백 없이 닫은 뒤 다시 던진다(보낸 사용자 문장이 없으므로 끝낼 작업도 없음).
+    - 켜져 있으면 그 시작 쿼리만 빼고 나머지를 보낸다. 알림(`showWarningNotification`, 제목은 연결 이름, 글은 거절 글 + `model_connection_bootstrap_refused`
+      "실행하지 않은 시작 쿼리: …" / "Bootstrap queries not run: …")은 연결마다 한 번이다(`JDBCDataSource.bootstrapRefusalShown`). 연결하면 주 문맥과
+      메타데이터 문맥이 함께 열리고 쿼리 창은 나중에 열리는데, 설정은 연결할 때 복사본(`resolvedConnectionInfo`)으로 고정되어 같은 연결의 문맥은 모두 같은
+      시작 쿼리를 받는다. 문맥마다 알리면 같은 글이 겹쳐 뜬다. 연결(다시 연결 포함)은 새 데이터 원본을 만드므로 다시 한 번 알리고,
+      Invalidate/Reconnect와 나중의 쿼리 창은 같은 데이터 원본이라 로그만 남긴다.
+  - 서버가 거절한 시작 쿼리(오류)는 전처럼 경고 로그만 남고 연결은 된다. 읽기 전용이 아닌 연결은 `filterBootstrapQueries`가 목록을 그대로 돌려준다(같은 객체).
+- **판단이 보내는 것(바꾸지 않음).** 세션 설정(`SET …`, `ALTER SESSION`, `USE`)과 분류하지 못하는 문장(EXEC, CALL, 블록, 사용자 결정 2026-12-02)은 전처럼 보낸다.
+- **읽기·쓰기로 바꾸는 문장(이 변경 밖, 따로 결정).** 판단기는 PostgreSQL `SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE`·`SET default_transaction_read_only = off`,
+  MariaDB·MySQL `SET SESSION TRANSACTION READ WRITE`, Oracle `SET TRANSACTION READ WRITE`·`SET ROLE ALL`을 모두 쓰지 않는 문장으로 본다(형식 UNKNOWN, 머리가
+  SET). 이것을 막으려면 문장 글을 하나씩 다루는 규칙이 필요해 넣지 않았다. 그래서 PostgreSQL·MariaDB에서 이 설정 뒤의 프로시저 호출은 여전히 서버에서 쓴다
+  (아래 표 (c)). SQL Server에는 세션을 읽기 전용으로 두는 드라이버 동작이 없어 바꿀 문장도 없다.
+- **연결 뒤의 커밋(`JDBCExecutionContext.connect`, 시작 쿼리 뒤 수동 커밋 모드면 `commit`).** 그대로 둔다. 거절된 쓰기는 보내지 않으므로 이 커밋이 커밋할 것은
+  보낸 시작 쿼리(세션 설정, 분류하지 못한 프로시저 호출)뿐이다. 분류하지 못한 호출이 쓴 것은 전처럼 이 커밋으로 남는다(위 "분류하지 못하는 문장" 결정).
+- **문맥 종류마다 사용자가 보는 것("SQL 오류 무시" 꺼짐).** 설정은 연결할 때 고정되어 같은 연결의 문맥은 같은 판단을 받으므로, 실제로는 연결(주 문맥)에서 실패하고
+  다른 문맥까지 가지 않는다. 아래는 연결 뒤 설정 복사본을 시험 에이전트가 바꿔 문맥마다 확인한 것이다.
+  - 주 문맥(연결, 다시 연결): 연결 대화상자의 오류 "'이름'에 연결하지 못했습니다. 읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다."
+    (`DBServiceConnections.initConnection`, 자세히·복사·확인). 연결은 끊긴 상태로 남는다(반쯤 열린 연결 없음). 다시 연결도 연결과 같은 길이다.
+  - 메타데이터 문맥: 연결할 때는 주 문맥 다음에 열리므로 위와 같다. 닫힌 메타데이터 세션을 다시 열 때(`getConnection(monitor, true)`)는
+    `SQLException`(원인은 거절)으로 그 읽기만 실패하고 창은 뜨지 않는다. 메타데이터 문맥은 닫힌 채로 남는다.
+  - 쿼리 창 세션(격리 문맥, `openIsolatedContext`): 창을 열 때는 배경 작업이 디버그 로그만 남겨 창의 DB 표시가 `< N/A >`로 남는다. 실행하면 그 창의
+    메시지 탭에 거절 글이 빨간 줄로 나오고 상태 표시줄이 "쿼리가 완료되었지만 오류가 있습니다."가 된다. 쿼리는 보내지 않는다. 창을 열 때 배경 작업
+    셋(기본값 읽기, 커밋 방식 읽기 등)이 각각 세션을 열려다 거절되지만 같은 판단이라 매번 아무것도 보내지 않는다.
+  - Invalidate/Reconnect: "연결 끊김: 이름" 대화상자(연결 끊기, 다시 시도, 닫기)에 거절 글이 붙는다. 문맥은 모두 닫힌 채로 남는다. 다시 시도는 같은 거절로
+    같은 대화상자를 다시 띄울 뿐 아무것도 보내지 않고, 사용자가 누르지 않으면 다시 시도하지 않는다(30초 동안 추가 시도 없음).
+  - 다른 DB로 옮기기(PostgreSQL 쿼리 창의 데이터베이스 선택): 새 데이터베이스의 주 문맥을 열 때 거절되어, 선택 상자 오류 대화상자
+    (`editor_sql_change_schema_error`)에 "Error changing default database" ← 거절이 나온다. 창은 원래 세션과 데이터베이스에 그대로 남고 거기서 계속 실행된다.
+  - 재시도: `DBExecUtils.tryExecuteRecover`는 연결 끊김·트랜잭션 중단으로 판단한 오류만 다시 하는데, 거절은 데이터베이스 오류가 없어 일반 오류로 끝난다.
+    keep-alive(`KeepAlivePingJob`, 간격을 켠 연결만)는 살아 있는 문맥을 확인하다 끊긴 것을 찾으면 Invalidate를 부르고, 실패가 5번을 넘으면 연결을 끊는다
+    (`DataSourceMonitorJob.MAX_FAILED_ATTEMPTS_BEFORE_DISCONNECT`, 코드로 확인, 실행하지 않음). 어느 시도도 거절된 문장을 보내지 않는다.
+- **번들.** `model`(`AbstractExecutionContext`, `ModelMessages`·`ModelResources`(+`_ko`)), `model.jdbc`(`JDBCExecutionContext`, `JDBCDataSource`).
+- **영향받는 기능.** 읽기 전용 연결의 연결·다시 연결·Invalidate/Reconnect, 쿼리 창 세션 열기, 데이터 내보내기·전송의 새 연결, 닫힌 세션 다시 열기.
+  읽기 전용이 아닌 연결과 시작 쿼리가 없는 연결은 바뀌지 않는다.
+
+### 확인 (앱 변경 284, 2026-12-06)
+
+시작 커밋 776dff6e63(#469 포함) 빌드(전)와 이 변경의 빌드(후)를 같은 시험 설정(임시 작업 공간·설정·데이터 폴더)에서 띄워 비교했다. 연결은 모두 읽기 전용,
+자동 커밋. 경우마다 연결 설정의 시작 쿼리와 "SQL 오류 무시"를 바꾸고 다시 연결해 주 문맥, 메타데이터 문맥, 쿼리 창 하나를 열었다. 쓰는 곳은 시험용 표
+`chr_284_b(note)`와 그 표에 한 행을 넣는 프로시저 `chr_284_p`다. 행 수는 그 경우의 note 값을 가진 행 수(문맥마다 한 행).
+
+| 경우 | 시작 쿼리 |
+|---|---|
+| (a) | 세션 설정 하나(SQL Server `SET NOCOUNT ON`, PostgreSQL `SET search_path`, MariaDB `SET SESSION sql_mode`, Oracle `ALTER SESSION SET NLS_DATE_FORMAT`) |
+| (b) | 세션 설정, `INSERT INTO chr_284_b …`, 세션 설정 |
+| (c) | 읽기·쓰기로 바꾸는 문장, 프로시저 호출(SQL Server에는 없음) |
+| (d) | 프로시저 호출(`EXEC`/`CALL`)만 |
+| (e) | 파서가 형식을 주지 못하는 쓰는 문장(#469): SQL Server `INSERT … OUTPUT inserted.note …`, Oracle `INSERT ALL … SELECT 1 FROM dual` |
+
+| DB·경우 | 전(꺼짐 / 켜짐) | 후 "SQL 오류 무시" 꺼짐 | 후 켜짐 |
+|---|---|---|---|
+| SQL Server (a) | 보냄, 연결됨 | 같음 | 같음 |
+| SQL Server (b) | INSERT 실행·커밋, 3행 / 3행 | 아무것도 보내지 않음, 연결 실패 대화상자, 0행 | SET 둘만 보냄, 알림 한 번, 0행 |
+| SQL Server (d) | 3행 / 3행 | 3행(분류하지 못하는 호출, 그대로) | 3행 |
+| SQL Server (e) | 3행 / 3행 | 연결 실패 대화상자, 0행 | 보낼 것 없음, 알림 한 번, 0행 |
+| PostgreSQL (b) | INSERT가 서버 오류(25006), 꺼짐이면 뒤 SET 안 보냄 / 켜짐이면 보냄, 0행 | 연결 실패 대화상자, 아무것도 보내지 않음 | SET 둘 보냄, 알림 한 번 |
+| PostgreSQL (c) | 3행 / 3행 | 3행(이 변경 밖) | 3행 |
+| PostgreSQL (d) | 서버 오류, 0행 | 같음 | 같음 |
+| MariaDB (b) | INSERT가 서버 오류(1792), 0행 | 연결 실패 대화상자 | SET 둘 보냄, 알림 한 번 |
+| MariaDB (c) | 3행 / 3행 | 3행(이 변경 밖) | 3행 |
+| MariaDB (d) | 서버 오류, 0행 | 같음 | 같음 |
+| Oracle (b) | 3행 / 3행 | 연결 실패 대화상자, 0행 | ALTER SESSION 둘 보냄, 알림 한 번, 0행 |
+| Oracle (c) | 3행 / 3행 | 3행(이 변경 밖) | 3행 |
+| Oracle (d) | 3행 / 3행 | 3행 | 3행 |
+| Oracle (e) | 3행 / 3행 | 연결 실패 대화상자, 0행 | 보낼 것 없음, 알림 한 번, 0행 |
+
+- 전에는 어느 경우에도 대화상자나 알림이 없었다. 후의 연결 실패 대화상자는 "연결" 제목에 "'이름'에 연결하지 못했습니다. 읽기 전용 연결이라 데이터나
+  개체를 바꾸는 문장은 실행하지 않습니다."이고, 실패 뒤 시작 쿼리를 고치고 다시 연결하면 정상으로 열린다. 켜짐의 알림은 "읽기 전용 연결이라 … 실행하지
+  않습니다." 다음 줄에 "실행하지 않은 시작 쿼리: …"이고, 경고 로그는 문맥마다(세 줄) 남지만 알림은 연결마다 한 번 떴다.
+- 문맥 종류(SQL Server, 연결 뒤 설정 복사본에 `INSERT`를 넣고 "SQL 오류 무시" 꺼짐): 전에는 나중에 연 쿼리 창 1행, 메타데이터 세션 다시 열기 1행,
+  Invalidate 5행(문맥 다섯)이 써지고 아무것도 보이지 않았다. 후에는 0행이고 사용자가 보는 것은 위 "문맥 종류마다 사용자가 보는 것"과 같다(쿼리 창 실행의
+  메시지 탭, "연결 끊김" 대화상자와 다시 시도, 메타데이터 다시 열기의 `SQLException`). PostgreSQL 쿼리 창의 데이터베이스 옮기기도 거절되고 창은 원래
+  데이터베이스에 남았다.
+- 읽기 전용이 아닌 연결(PostgreSQL, (b)와 같은 시작 쿼리, 꺼짐·켜짐): 전과 후의 쿼리 관리자 기록(문맥, 문장, 결과 65줄)이 쿼리 창 번호를 빼고 같고,
+  각각 3행이 써졌다.
+- 끝난 뒤 열린 트랜잭션은 SQL Server·PostgreSQL 모두 0. 시험 표·프로시저·데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
+- 증거: `D:\Tools\_scratch\readonly-bootstrap-queries\s\before\`, `…\s\after\`(경우별 로그, `40-state.txt`, `shots\`).
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -673,3 +773,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-06 파서가 형식을 주지 못한 쓰는 문장(앱 변경 276, `chromite/readonly-classifier-output`): `SQLReadOnlyCheck.isUntypedWriting`이 문장 머리 말로 판단.
   전에는 SQL Server `INSERT/DELETE/MERGE … OUTPUT`, `WITH … DELETE … OUTPUT`, Oracle `INSERT ALL/FIRST`·`COMMENT ON`이 읽기 전용 연결의 쿼리 창에서 실행·커밋됐다.
   위 "형식을 받지 못한 쓰는 문장". 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 시작 쿼리의 읽기 전용 거절(앱 변경 284, `chromite/readonly-bootstrap-queries`): 읽기 전용 연결이면 `JDBCExecutionContext`가 시작 쿼리를
+  보내기 전에 `SQLReadOnlyCheck`로 판단. "SQL 오류 무시" 꺼짐이면 문맥을 열지 못하고 거절 글로 실패, 켜짐이면 그 쿼리만 빼고 연결마다 한 번 알림.
+  전에는 SQL Server·Oracle에서 시작 쿼리의 쓰기가 문맥마다 실행·커밋됐다. 위 "시작 쿼리의 읽기 전용 거절". 회귀 테스트는 실행하지 않았다.

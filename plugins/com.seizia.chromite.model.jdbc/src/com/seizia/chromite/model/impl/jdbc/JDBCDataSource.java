@@ -63,6 +63,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * JDBC data source
@@ -76,6 +77,8 @@ import java.util.*;
  * - 2026-11-12 {@link #refreshObject}가 정보를 빈 {@link JDBCDataSourceInfo}로 바꾸지 않음. 탐색기 새로 고침이나 쿼리 창의
  *   DDL 뒤 새로 고침 다음에 SQL Server 배치의 둘째 결과부터와 뒤 문장 오류가 사라지고 실행이 성공으로 끝났다
  *   (앱 변경 #76, docs/chromite/sql-batch-errors.md "새로 고침 뒤 결과와 오류가 사라짐")
+ * - 2026-12-06 읽기 전용 연결에서 보내지 않은 시작 쿼리를 이 연결에 알렸는지({@code bootstrapRefusalShown}): 문맥마다가 아니라 연결마다 한 번
+ *   알린다 (앱 변경 284, docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -103,6 +106,9 @@ public abstract class JDBCDataSource extends AbstractDataSource
 
     private final transient List<Connection> closingConnections = new ArrayList<>();
     protected List<Path> tempFiles;
+    // A read-only refusal of bootstrap queries was shown for this connect (JDBCExecutionContext.filterBootstrapQueries):
+    // a connect makes a new data source, Invalidate/Reconnect and later query windows keep this one
+    final AtomicBoolean bootstrapRefusalShown = new AtomicBoolean();
 
 
     protected JDBCDataSource(
