@@ -25,6 +25,11 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 /**
  * Error assistant
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@link ErrorType#TRANSACTION_NOT_ALLOWED}: 트랜잭션 안에서 실행할 수 없는 문장의 거절. SQLSTATE 25001은 "트랜잭션의 첫 문장이어야 함"
+ *   (SET TRANSACTION)에도 쓰이고 SQL Server는 쓰지 않으므로, 원인은 데이터 원본이 서버의 답(오류 번호, 루틴)으로 가린다(앱 변경 #268,
+ *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 public interface DBPErrorAssistant
 {
@@ -39,7 +44,9 @@ public interface DBPErrorAssistant
         TRANSACTION_ABORTED,    // Txn aborted, PG-specific
         RESULT_SET_MISSING,      // No resultset, Oracle-specific (#8026)
         UNIQUE_KEY_VIOLATION,    // During insert operation
-        PASSWORD_EXPIRED
+        PASSWORD_EXPIRED,
+        // The statement cannot run inside a transaction (PostgreSQL VACUUM, SQL Server CREATE DATABASE): only auto-commit runs it
+        TRANSACTION_NOT_ALLOWED
     }
 
     class ErrorPosition
