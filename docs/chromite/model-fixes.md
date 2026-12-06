@@ -485,7 +485,7 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 근본 원인: `ALL_SOURCE`는 트리거 글을 `TRIGGER <이름>`부터 둔다(시험: `CREATE OR REPLACE`, `NONEDITIONABLE`, 주석, 줄바꿈, 스키마 이름을 붙여 만든 트리거 모두).
   읽은 정의에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을 `"?\w+"?`(ASCII)로만 알아봐 한글로 시작하는 이름에서는 붙이지 않는다.
   그 뒤의 안전장치 `OracleTableTriggerManager.createOrReplaceTriggerQuery`(고치기 전 `:108`)가 글 어디에든 `"CREATE "`가 있으면 붙이지 않았다.
-- 고친 것: 글이 공백·주석 뒤에 `CREATE`로 시작하는지로 정한다(`CREATE_STATEMENT`, `lookingAt`). 본문의 `CREATE`(주석, 문자열, `EXECUTE IMMEDIATE`)는 판단에
+- 고친 것: 글이 공백·주석 뒤에 `CREATE`로 시작하는지로 정한다(`startsWithCreate`). 본문의 `CREATE`(주석, 문자열, `EXECUTE IMMEDIATE`)는 판단에
   들지 않는다. 이미 `CREATE OR REPLACE`로 시작하는 글은 전과 같다.
 
   | 트리거 | 고치기 전 수정 글 / F5 | 고친 뒤 |
@@ -493,6 +493,35 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   | `"트리거_chr_265"`(본문에 `-- CREATE note`) | `TRIGGER "트리거_chr_265" …` / 매개 변수 창, 무시하면 ORA-00900 | `CREATE OR REPLACE TRIGGER "트리거_chr_265" …` / 성공 |
   | `"트리거2_chr_265"`(본문에 `CREATE` 없음) | `CREATE OR REPLACE TRIGGER …` / 성공 | 같음 / 성공 |
   | `CHR_265_TRG1`(ASCII 이름, 본문에 `-- CREATE note`) | `CREATE OR REPLACE TRIGGER CHR_265.chr_265_trg1 …` / 성공 | 같음 / 성공 |
+
+- 판단을 정규식에서 앞에서부터 읽는 코드로 바꿈(PR #467의 CodeQL `java/redos` 경고 25·26): 처음 고친 판단은
+  `(?:\s|--[^\n]*|/\*.*?\*/)*CREATE\s` 정규식이었다. 이 식은 건너뛴 주석 안으로 되돌아가 다시 맞춰 본다. 단독 시험(JBR 25)에서 세 가지가 나왔다.
+  - 틀린 답: `-- CREATE x` 줄 다음에 `TRIGGER …`가 오는 글을 `CREATE`로 시작한다고 보았다(`--[^\n]*`가 `--`에서 멈추고 주석 안의 `CREATE`를 맞춤).
+    주석이 글 끝까지 가는 `-- CREATE x`도 같았다.
+  - 시간: `-`만 1만 개 뒤 `TRIGGER`가 550 ms, 2만 개 2.2 s, 4만 개 8.8 s. `--`를 2만 번 이은 글은 8.7 s, 4만 번은 20 s 안에 끝나지 않았다.
+  - 스택: 앞의 공백·주석 줄·블록 주석이 5천 개쯤이면 StackOverflowError.
+
+  지금은 `startsWithCreate`가 글을 앞에서부터 한 번만 읽는다. 공백은 넘기고, `--`는 줄 끝까지, `/*`는 `*/`까지 넘긴 뒤 그 자리에서 `CREATE`와 공백을 본다.
+  넘긴 주석은 다시 보지 않아 주석 안의 `CREATE`는 판단에 들지 않고, 시간은 글 길이에 비례하고, 되부름이 없다. 닫히지 않은 `/*`나 줄바꿈 없이 끝나는 `--` 주석은
+  문장이 없는 글이라 `CREATE`로 시작하지 않는다고 본다(전 정규식과 같은 답, `CREATE OR REPLACE`를 붙임). 공백은 `Character.isWhitespace`라 정규식 `\s`보다
+  넓다(유니코드 공백 포함). 소유 수량자를 쓴 정규식(`(?:\s|--[^\n]*+|/\*.*?\*/)*+CREATE\s`)도 JBR 25에서 같은 답과 선형 시간이었지만, 맞는지가 정규식 엔진의
+  되돌아가지 않는 규칙과 반복 구현(스택)에 기대고 정적 분석이 그것을 알아보는지도 따로 확인해야 해서, 그런 기댐이 없는 읽기 코드를 골랐다.
+
+  | 글 | 전 정규식 | `startsWithCreate` |
+  |---|---|---|
+  | `-- CREATE x` 줄 + `TRIGGER …` | `CREATE`로 봄(틀림) | 아님 |
+  | `-- CREATE x`(글 끝) | `CREATE`로 봄(틀림) | 아님 |
+  | `/* a */ CREATE TRIGGER …`, `-`×80 줄 + `CREATE …`, `create\tTRIGGER` | 맞음 | 맞음 |
+  | `TRIGGER …`(본문에 `-- CREATE y`), `/* CREATE x */ TRIGGER`, 닫히지 않은 `/*`, `CREATEX`, `CREATE`(글 끝) | 아님 | 아님 |
+  | `-`×4만 + `TRIGGER` | 8.8 s | 0 ms |
+  | `--`×4만 | 20 s 넘음 | 0 ms |
+  | 공백·주석 줄·블록 주석 5천~4만 개 + `TRIGGER`/`CREATE` | StackOverflowError | 2 ms 이하, 맞는 답 |
+
+- 앱에서 이 틀린 답이 났는지: 나지 않는다. 관리자가 받는 글은 수정(`SourceScripts.generateAlter`)이든 스키마 비교든 `OracleTrigger.getObjectDefinitionText`가
+  `ALL_SOURCE`에서 읽은 것이고, Swing에는 트리거 글을 고쳐 관리자에 넘기는 편집기가 없다. Oracle은 `CREATE OR REPLACE` 와 `TRIGGER` 사이의
+  주석 줄(`-- CREATE note`)을 저장하지 않는다. 그렇게 만든 `"트리거3_chr_265"`의 `ALL_SOURCE` 첫 줄은 `TRIGGER "트리거3_chr_265" …`였고,
+  고치기 전 빌드(931a58a240)의 수정 글도 `CREATE OR REPLACE TRIGGER "트리거3_chr_265" …`, F5 성공이었다. 고친 뒤에도 같다.
+  그래서 이 바꿈은 앱 증상이 아니라 판단 코드 자체의 틀린 답·시간·스택을 고친 것이다.
 
 - 같은 꼴을 찾은 곳(ext.oracle 전체): `contains("CREATE ")`는 이 한 곳뿐이다. `OracleMaterializedViewManager`(`:131`)의 `contains("CREATE MATERIALIZED VIEW")`는
   비슷하지만 글이 `DBMS_METADATA`의 전체 DDL이라 늘 그 말로 시작하고, 구체화된 뷰는 Swing의 수정 대상이 아니어서(`DBSView`가 아님) 바꾸지 않았다.
@@ -552,3 +581,5 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 2026-12-06 "코드에서 본 작은 결함 세 가지"(앱 변경 265, `chromite/small-code-findings-265`): 일반 SQL Server 메타 모델의 닿지 않는 `CREATE OR REPLACE VIEW`
   분기를 지움, SQL 생성 ▸ CALL(SQL Server)의 이름을 방언의 `quoteIdentifier`로 씀, Oracle 테이블 트리거 관리자가 글의 첫 낱말로 `CREATE OR REPLACE`를 정함.
   머리말에 자리를 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 같은 절의 후속 수정(앱 변경 265, PR #467 CodeQL `java/redos`): Oracle 테이블 트리거의 `CREATE` 판단을 정규식에서 앞에서부터 읽는
+  `startsWithCreate`로 바꿈. 주석 안으로 되돌아가 생기던 틀린 답, 제곱 시간, StackOverflowError. 앱 증상은 없음을 확인. 회귀 테스트는 실행하지 않았다.
