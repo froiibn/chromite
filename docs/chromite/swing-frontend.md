@@ -1359,6 +1359,7 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
    생성된 키는 SWT `KeyDataReceiver`와 같은 규칙(키 이름 → 자동 생성 열)으로 받아 새 행에 넣는다. 더해서 새 행에 기본 행 식별자의 키 값이 없으면 열이 자동 생성으로
    표시되지 않았어도 생성된 키를 요청하고(SQLite의 `INTEGER` 기본 키는 rowid 별칭이지만 모델이 자동 생성 열로 표시하지 않는다), 드라이버가 붙인 이름(`last_insert_rowid()`)의
    키 값 하나는 그 행에 없는 키 열에 넣는다. 그래야 새 행을 키로 다시 읽고 이어서 고치거나 지울 수 있다(SWT는 이 경우 키가 `NULL`로 남는다).
+   생성된 키가 ROWID(Oracle)이면 키 열에 넣지 않고 그 위치로 키 값을 읽는다(2026-12-06, [swing-grid-editing.md](swing-grid-editing.md) "새 행의 생성된 키와 행 위치").
 5. **끝(EDT):** 성공하면 Messages에 `Saved changes to Artist: 1 inserted, 1 updated, 0 deleted.`와 저장 시간, 0행 문장이 있으면 경고(SWT의 0행 경고 대화상자 대신)를 쓰고,
    지운 행은 빼고 나머지는 저장된 값을 새 기준으로 삼는다. 실패하면 Messages에 오류(무엇이 롤백되었는지와 DB 오류 메시지)를 빨간색으로 쓰고 Messages 탭을 보이며, 바뀐 내용은 그대로 둔다.
 6. **저장 뒤 새로 고침:** SWT 기본값처럼 추가·수정한 행만 키로 다시 읽는다. 원래 쿼리를 키 조건으로 거른 쿼리(`SQLQueryDataContainer.readData` + 방언의 `addFiltersToQuery`)라 열 구성이 같고,
@@ -4331,3 +4332,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
 - 2026-12-05 탭의 쿼리 창을 보이는 `MainFrame.showQueryWindow`와 모두 저장·끝내기의 디자이너 탭 고르기도 같은 규칙(`showDocumentTab`): 별도 창에서 모두 저장·
   끝내기를 할 때 최소화된 메인 창 탭의 저장 대화상자가 메인 창 없이 뜨던 것, Ctrl+O로 이미 연 파일이 메인 창 뒤에서 골라지던 것(앱 변경 253,
   `chromite/separate-window-show-query`). "별도 창에서 탭을 보일 때" 절. 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 G단계 INSERT: 생성된 키가 ROWID이면 그 위치로 새 행의 키 값을 읽음(Oracle 새 행의 키 칸에 ROWID가 보이고 다시 읽기가 ORA-00904로
+  실패하던 것, 앱 변경 288, `chromite/oracle-new-row-generated-key`, [swing-grid-editing.md](swing-grid-editing.md)). 회귀 테스트는 실행하지 않았다.
