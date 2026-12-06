@@ -43,6 +43,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 
+/**
+ * Creates, changes and deletes pgAgent jobs (rows of {@code pgagent.pga_job}).
+ *
+ * 설계(Chromite): 새 작업은 기본 데이터베이스에 pgAgent의 작업 표가 있을 때만 만들 수 있다({@link #canCreateObject}). 메뉴는 UI 스레드에서
+ * 묻기 때문에 질의하지 않고, 작업 목록을 읽을 때 본 결과({@code PostgreDatabase.JobCache#isJobTableFound})로 답한다. 그래서 작업 폴더를
+ * 한 번 펼친(목록을 읽은) 뒤에 "새 작업"이 보인다.
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@link #canCreateObject}: pgAgent가 없는 데이터베이스에도 "새 작업"이 보여 고르면 42P01로 실패하던 것
+ *   (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ */
 public class PostgreJobManager extends SQLStructEditor<PostgreJob, PostgreDataSource> implements DBEObjectRenamer<PostgreJob> {
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         PostgreJobStep.class,
@@ -51,6 +62,12 @@ public class PostgreJobManager extends SQLStructEditor<PostgreJob, PostgreDataSo
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource) {
         return FEATURE_EDITOR_ON_CREATE;
+    }
+
+    @Override
+    public boolean canCreateObject(@NotNull Object container) {
+        return container instanceof PostgreDataSource dataSource && dataSource.getDefaultInstance().jobCache.isJobTableFound()
+            && super.canCreateObject(container);
     }
 
     @NotNull

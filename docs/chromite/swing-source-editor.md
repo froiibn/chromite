@@ -95,6 +95,10 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
 - **Oracle 테이블 트리거의 CREATE OR REPLACE (앱 변경 265):** `OracleTableTriggerManager`는 글이 공백·주석 뒤에 `CREATE`로 시작하지 않을 때 붙인다.
   전에는 글 어디에든 `CREATE `가 있으면 붙이지 않아, 이름이 한글로 시작해 `insertCreateReplace`가 붙이지 못한 트리거의 본문에 `CREATE `(주석 등)가 있으면
   수정 글이 `TRIGGER …`로 시작해 ORA-00900이었다([model-fixes.md](model-fixes.md) "코드에서 본 작은 결함 세 가지").
+- **Oracle 원본 글의 이름 (앱 변경 283):** 읽은 정의(ALL_SOURCE, `PROCEDURE 이름 …`)에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을
+  Oracle 규칙대로 알아본다(`OracleUtils.SOURCE_IDENTIFIER`). 2026-12-06 전에는 ASCII만 알아봐 이름이 한글로 시작하는 프로시저·함수·패키지의 Modify 글에
+  `CREATE OR REPLACE`가 없어 F5가 ORA-00900이었고, 스크립트를 만들 때 본문 주석·중첩 루틴의 이름으로 탐색기의 개체 이름이 바뀌었다
+  ([model-fixes.md](model-fixes.md) "Oracle 원본 글의 이름 (앱 변경 283)").
 
 ### 템플릿 (New View/Procedure/Function)
 
@@ -209,3 +213,5 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   (`chromite/duplicate-script-prefix`, 앱 변경 #229·#256). 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 Oracle 테이블 트리거의 수정 글: 관리자가 글의 첫 낱말로 `CREATE OR REPLACE`를 정함(`chromite/small-code-findings-265`, 앱 변경 265).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-06 Oracle 원본 글의 이름: 이름이 한글로 시작하는 루틴·패키지의 Modify 글에 `CREATE OR REPLACE`가 붙음, 스크립트를 만들 때 개체 이름이 바뀌지 않음
+  (`chromite/oracle-create-replace-names`, 앱 변경 283). 회귀 테스트는 실행하지 않았다.

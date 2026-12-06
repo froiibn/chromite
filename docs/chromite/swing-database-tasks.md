@@ -95,6 +95,8 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 - **새 SQL 스크립트 작업**: Database Tasks 도구 막대와 오른쪽 클릭 메뉴. 대화상자에서 정하는 것:
   - 이름, 연결(목록, 위의 콤보에서 골라 추가), 스크립트 파일(파일 추가, 제거, 위로·아래로; 이 순서로 실행).
   - **첫 오류에서 멈춤**(기본 켬): 스크립트 안의 오류에서 멈추고 다음 스크립트도 실행하지 않는다. 끄면 오류 문장을 건너뛰고 계속한다.
+    건너뛴 오류는 작업 로그에 문장(첫 줄)과 서버 오류로 남고, 스크립트 끝에 실패한 문장 수(`Script executed with errors: N statement(s) failed,
+    errors ignored`)가 남는다. 실행은 성공으로 끝나고 실행 결과 글에 "무시한 오류: N"이 붙는다(아래 "건너뛴 오류").
   - **문장마다 커밋(자동 커밋)**(기본 끔): SWT의 같은 옵션. 켜면 수동 커밋 연결에서도 문장마다 커밋한다(사용자가 고른 것).
   - **쿼리 결과를 작업 로그에 쓰기**(기본 끔).
   - 저장(기본 단추, 실행하지 않음) / 취소. 편집…은 같은 대화상자로 작업을 연다(연결하지 않음).
@@ -220,6 +222,19 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
   끝내기는 다른 질문과 같은 공용 경로(`IdleTransactionMonitor.commitOrRollback`)다. 자동 커밋에서는 `COMMIT`/`ROLLBACK` 문장으로 끝내야 한다
   (드라이버가 `commit()`을 거절함, 같은 문서 "커밋·롤백 공용 경로"). 예약 실행은 이 처리기를 바꾸지 않고 작업 예약 쪽에서 실패로 다룬다.
 - **연결은 목록이다.** 브리프는 한 연결이지만 SWT 작업은 여러 연결을 저장할 수 있고, 한 개만 받으면 그런 작업을 고쳐 저장할 때 연결이 빠진다.
+- **건너뛴 오류(2026-12-06, 앱 변경 267).** "첫 오류에서 멈춤"을 끄면(`SQLScriptErrorHandling.IGNORE`) 실패한 문장의 오류가 작업 로그 어디에도
+  없고 작업이 성공으로 끝나, 문장이 실패한 것을 알 수 없었다. 원인: `SQLScriptProcessor.executeSingleQuery`가 무시일 때 오류가 있어도 "계속"을
+  돌려주어, `executeScript`에서 오류를 쓰는 분기(`log.warn("Query failed…")`)에 닿지 않았다(죽은 코드라 지웠다). 이제 `executeScript`가 문장마다
+  새 오류를 한 번 쓰고(`reportIgnoredError`: 문장 첫 줄과 서버 오류, 포함한 스크립트의 문장은 안쪽 실행이 씀) 스크립트 끝에 실패한 문장 수를 쓴다.
+  읽기 전용 연결에서 거절한 문장도 같이 센다(작업은 전처럼 실패로 끝남).
+  - **끝 상태는 성공 그대로다.** 작업 실행에는 성공·실패·취소만 있다(`DBTTaskRun.isRunSuccess`, `DBTTaskRunRecord.Status` = RUNNING·SUCCESS·FAILED·
+    CANCELED, "경고와 함께 끝남" 같은 상태 없음). 새 상태를 만들지 않고, 사용자가 고른 "오류 무시"가 뜻하는 성공을 두고 실행 결과 글
+    (`DBTTaskRunStatus.resultMessage`, 실행 기록의 `extraMessage`)에 "무시한 오류: N"(`DTMessages.sql_script_task_errors_ignored`)을 붙인다.
+  - 커밋·롤백은 바꾸지 않았다. 처리기는 `AUTOCOMMIT`·`NO_COMMIT`만 쓰므로 프로세서의 끝 커밋 분기는 작업에서 돌지 않는다.
+- **"Node … not found in parent node" 줄(2026-12-06, 앱 변경 267).** `SQLScriptExecuteHandler.readScriptContents`가 스크립트 파일을 먼저 탐색기
+  노드로 찾는데(`DBNProject.findNodeByRelativePath`, SWT 작업의 프로젝트 자원 경로), Swing 대화상자는 절대 파일 경로를 저장하므로 찾기가 늘 실패하고
+  `DBNModel.findNodeByPath`의 디버그 줄이 남았다. 작업 실행 중에는 `TaskRunJob`이 그 스레드의 로그를 모두 작업 로그로 보내므로(`Log.setLogWriter`,
+  스레드별) 디버그 줄도 작업 로그에 들어갔다. 절대 경로는 탐색기에서 찾지 않게 고쳤다(파일은 전처럼 파일 경로로 읽음). 로그 보내기 자체는 바꾸지 않았다.
 
 ## upstream 대비 변경점
 
@@ -317,7 +332,45 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
 연결 Refresh 뒤, 끊었다 다시 연결한 뒤에도 SQL Server `BEGIN TRAN` 스크립트에 끝 질문이 떴다. 질문 뒤 상태(`QMUtils.getTransactionState`, 상태 줄과 열린 트랜잭션
 목록이 읽는 값)는 매번 서버와 같았다. 상태 줄과 열린 트랜잭션 목록 화면 자체는 보지 않았다(같은 값을 읽음).
 
+## 확인: 오류 무시로 건너뛴 오류 (2026-12-06, 앱 변경 267)
+
+`chromite/script-task-ignored-errors` 빌드의 앱 한 벌(고치기 전 = `origin/command` 415c4c57ac, 고친 뒤 같은 작업 공간, 스크래치 `-data`·`-configuration`·
+`CHROMITE_DATA`, `-nl ko`)에서 앱 안 시험 도구가 저장된 SQL 스크립트 작업을 작업 관리자로 실행했다(Database Tasks의 실행과 같은 길). 끝 질문은 "커밋"을 눌렀다.
+표의 행은 다른 세션에서 읽었다. 시험 DB `chr_267`(GCP 테스트 VM, 끝나고 지움). 스크립트(실행마다 표를 `(1, a)` 한 행으로 되돌림):
+
+```sql
+INSERT INTO chr_267_t (id, v) VALUES (10, 'before');
+INSERT INTO chr_267_missing (id) VALUES (1);      -- 없는 테이블
+INSERT INTO chr_267_t (id, v) VALUES (1, 'dup');  -- 기본 키 중복
+INSERT INTO chr_267_t (id, v) VALUES (11, 'after');
+SELECT COUNT(*) AS cnt FROM chr_267_t;
+```
+
+| 연결(작업 커밋 방식) | 오류 무시 | 고치기 전: 로그 / 끝 상태 / 결과 글 | 고친 뒤 | 남은 행(전·후 같음) |
+|---|---|---|---|---|
+| SQL Server 자동 커밋(`AUTOCOMMIT`) | 끔 | 208 오류 로그, 실패 | 같음 | 1, 10 |
+| SQL Server 자동 커밋 | 켬 | 오류 없음, 성공, "가져온 행: 1, 수정한 행: 2, 쿼리: 3" | 두 문장의 "Query failed, error ignored"(첫 줄 + 208, 2627), "2 statement(s) failed", 성공, 결과 글 끝 ", 무시한 오류: 2" | 1, 10, 11 |
+| SQL Server 수동 커밋(`NO_COMMIT`) | 끔 | 208 오류, 끝 질문 → 커밋, 실패 | 같음 | 1, 10 |
+| SQL Server 수동 커밋 | 켬 | 오류 없음, 끝 질문 → 커밋, 성공 | 두 오류와 수, 성공 | 1, 10, 11 |
+| PostgreSQL 자동 커밋 | 끔 | 42P01 오류, 실패 | 같음 | 1, 10 |
+| PostgreSQL 자동 커밋 | 켬 | 오류 없음, 성공 | 두 오류(42P01, 23505)와 수, 성공, "무시한 오류: 2" | 1, 10, 11 |
+| PostgreSQL 수동 커밋 | 끔 | 42P01 오류, 끝 질문 → 커밋, 로그 "Committed", 실패 | 같음 | **1**(10 없음) |
+| PostgreSQL 수동 커밋 | 켬 | 오류 없음, 끝 질문 → 커밋, 성공 | 두 오류와 수, 성공, "무시한 오류: 2" | **1, 11**(10 없음) |
+
+- 모든 실행에서 고치기 전 로그에 있던 `Node '…\ms.sql' not found in parent node 'node://General'.` 두 줄이 고친 뒤 없다(파일은 같이 읽힘).
+- PostgreSQL 수동 커밋의 행 10은 고치기 전에도 없다(커밋·롤백 동작은 바꾸지 않음). 아래 "남긴 것" 참고.
+- Database Tasks의 마지막 결과 칸은 전·후 모두 "성공"이다. 그 칸은 실행 기록의 결과 글을 보이지 않는다(아래 "남긴 것").
+- 증거: `D:\Tools\_scratch\script-task-ignored-errors\s\before-matrix.log`, `after-matrix.log`, 화면 `…\shots\after-database-tasks.png`,
+  `after-task-log-popup0.png`(작업 로그 창). 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
+
+- (2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
+  성공이면 "성공"만 보인다. 칸에 결과 글을 보이려면 `ui.swing`을 고쳐야 해서(세 번째 번들) 이번에는 하지 않았다. 로그 창에는 오류와 수가 보인다.
+- (2026-12-06, 앱 변경 267에서 발견, 고치지 않음) PostgreSQL 수동 커밋 세션에서 스크립트 문장이 트랜잭션을 중단시키면(뒤 문장이 25P02), 실행 복구
+  (`DBExecUtils.tryExecuteRecover`, 스크립트는 모든 문장을 복구)가 "Invalidate context … transactions"로 트랜잭션을 묻지 않고 롤백하고 그 문장을 다시 보낸다.
+  그래서 스크립트의 앞 문장(행 10)이 사라지고 뒤 문장(행 11)만 남는다. "첫 오류에서 멈춤"에서는 중단된 트랜잭션에 끝 질문 "커밋"을 고르면 로그는
+  "Committed"인데 서버는 롤백했다(행 10 없음). 트랜잭션 규칙(묻지 않고 롤백하지 않음)과 맞지 않아 보인다: 사용자 결정 필요.
 
 - 데이터 전송 작업: 여러 파일을 한 번에 가져오는 SWT 작업, 데이터베이스가 아닌 다른 원본 종류는 편집 화면이 없다(실행·삭제만). 결과 표의 필터·정렬이 걸린 쿼리는
   작업으로 저장하지 않는다(모델 `DatabaseTransferProducer` 직렬화기가 필터를 저장하지만 다시 읽지 않음, 모델 수정은 범위 밖). 작업 변수(SWT의 쿼리 매개변수를
@@ -362,3 +415,7 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
   `chromite/open-object-details-paths`. 확인: [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"
 - 2026-12-05 SQL 스크립트 작업이 읽기 전용 연결에서 바꾸는 문장을 보내기 전에 거절(전에는 SQL Server·Oracle에서 실행·커밋됨). 앱 변경 234,
   `chromite/transfer-script-readonly`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "SQL 스크립트 작업의 읽기 전용 연결"
+- 2026-12-06 SQL 스크립트 작업의 오류 무시: 건너뛴 오류를 작업 로그에 문장과 함께 쓰고 끝에 실패한 문장 수, 실행 결과 글에 "무시한 오류: N"(끝 상태는 성공 그대로).
+  절대 경로 스크립트 파일은 탐색기에서 찾지 않아 "Node … not found" 줄이 없어짐. 앱 변경 267, `chromite/script-task-ignored-errors`.
+  "건너뛴 오류", "확인: 오류 무시로 건너뛴 오류", "남긴 것"(마지막 결과 칸, PostgreSQL 중단 트랜잭션 복구). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL 스크립트 작업의 작업 로그와 결과 글(예약 실행 포함), 프로젝트 자원 경로로 저장된 SWT 스크립트 작업의 파일 읽기.

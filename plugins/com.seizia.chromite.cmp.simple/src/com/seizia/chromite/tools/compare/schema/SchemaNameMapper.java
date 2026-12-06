@@ -44,9 +44,14 @@ import java.util.regex.Pattern;
  * 비교할 때도 같은 변환을 거쳐, 스키마 이름만 다른 정의는 같다고 본다. 문자열 안이나 스키마와 이름이 같은 별칭도 바뀔 수 있으므로
  * 스크립트는 검토용이다(문서 "알려진 한계").
  * 다른 종류의 DB로는 정의를 옮기지 않으므로 바꾸지 않고, 이름은 대상의 대소문자 규칙({@link DBObjectNameCaseTransformer})을 따른다.
+ * 비교에서는 대상 스키마·데이터베이스 한정자를 양쪽 글에서 모두 걷어 낸다({@link #unqualify}). DB가 돌려주는 정의는 읽은 세션의
+ * 현재 DB/스키마에 따라 한정자를 넣기도 빼기도 하고(MySQL {@code SHOW CREATE VIEW}는 현재 DB의 이름을 뺀다), 사용자가 쓴 대소문자를
+ * 그대로 두기도 해서(Oracle 뷰 본문의 {@code app_v2.} ↔ 바꾼 이름 {@code APP_V2.}) 한정자만 다른 같은 정의가 다르게 보였다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
+ * - 2026-12-06 비교용 {@link #unqualify} 추가. 스크립트를 돌린 뒤 다시 비교해도 MySQL·MariaDB·Oracle 뷰가 "정의 다름"으로 남았다
+ *   (docs/chromite/schema-compare.md "정의 비교의 한정자")
  */
 public final class SchemaNameMapper {
 
@@ -57,6 +62,10 @@ public final class SchemaNameMapper {
     private final DBPDataSource targetDataSource;
     private final boolean sameDialect;
     private final List<Replacement> replacements = new ArrayList<>();
+    /**
+     * The target's database and schema names with the separator after them, database first (it comes first in a name).
+     */
+    private final List<Pattern> qualifiers = new ArrayList<>();
 
     SchemaNameMapper(@NotNull DBSObjectContainer source, @NotNull DBSObjectContainer target, boolean sameDialect) {
         this.target = target;
@@ -65,6 +74,8 @@ public final class SchemaNameMapper {
         if (sameDialect) {
             addReplacements(getSelfOrParent(DBSSchema.class, source), getSelfOrParent(DBSSchema.class, target));
             addReplacements(getSelfOrParent(DBSCatalog.class, source), getSelfOrParent(DBSCatalog.class, target));
+            addQualifiers(getSelfOrParent(DBSCatalog.class, target));
+            addQualifiers(getSelfOrParent(DBSSchema.class, target));
         }
     }
 
@@ -93,6 +104,26 @@ public final class SchemaNameMapper {
             Matcher.quoteReplacement(DBUtils.getQuotedIdentifier(targetDataSource, targetName))));
     }
 
+    private void addQualifiers(@Nullable DBSObject targetObject) {
+        if (targetObject == null || CommonUtils.isEmpty(targetObject.getName())) {
+            return;
+        }
+        String name = targetObject.getName();
+        SQLDialect dialect = targetDataSource.getSQLDialect();
+        String separator = "\\s*" + Pattern.quote(String.valueOf(dialect.getStructSeparator())) + "\\s*"; //$NON-NLS-1$ //$NON-NLS-2$
+        String[][] quotes = dialect.getIdentifierQuoteStrings();
+        if (quotes != null) {
+            for (String[] pair : quotes) {
+                if (pair.length == 2 && !CommonUtils.isEmpty(pair[0]) && !CommonUtils.isEmpty(pair[1])) {
+                    qualifiers.add(Pattern.compile(Pattern.quote(pair[0] + name + pair[1]) + separator));
+                }
+            }
+        }
+        // Unquoted: case-insensitive, as a definition keeps the case its author typed (Oracle: app_v2. for APP_V2)
+        qualifiers.add(Pattern.compile("(?<![\\w$#@\"`\\[\\]])" + Pattern.quote(name) + separator, //$NON-NLS-1$
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
+    }
+
     @Nullable
     private static <T> T getSelfOrParent(@NotNull Class<T> type, @NotNull DBSObject object) {
         return type.isInstance(object) ? type.cast(object) : DBUtils.getParentOfType(type, object);
@@ -108,6 +139,20 @@ public final class SchemaNameMapper {
             text = replacement.pattern().matcher(text).replaceAll(replacement.replacement());
         }
         return text;
+    }
+
+    /**
+     * A definition without the target's database and schema qualifiers, for comparing (the same database type only).
+     * Apply it to the remapped source text and to the target text alike: whether a database writes those qualifiers
+     * depends on the session that reads the definition, not on the object.
+     */
+    @NotNull
+    String unqualify(@NotNull String text) {
+        String result = text;
+        for (Pattern qualifier : qualifiers) {
+            result = qualifier.matcher(result).replaceAll(""); //$NON-NLS-1$
+        }
+        return result;
     }
 
     /**

@@ -483,7 +483,8 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   `TRIGGER "트리거_chr_265" BEFORE INSERT …`로 시작했다. F5는 이 글을 PL/SQL 블록으로 보지 않아 `:NEW`를 묻는 매개 변수 바인딩 창을 띄우고, "무시"하면
   ORA-00900(SQL 문이 부적합합니다)이었다. 카탈로그의 `LAST_DDL_TIME`도 그대로였다.
 - 근본 원인: `ALL_SOURCE`는 트리거 글을 `TRIGGER <이름>`부터 둔다(시험: `CREATE OR REPLACE`, `NONEDITIONABLE`, 주석, 줄바꿈, 스키마 이름을 붙여 만든 트리거 모두).
-  읽은 정의에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을 `"?\w+"?`(ASCII)로만 알아봐 한글로 시작하는 이름에서는 붙이지 않는다.
+  읽은 정의에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을 `"?\w+"?`(ASCII)로만 알아봐 한글로 시작하는 이름에서는 붙이지 않았다
+  (앱 변경 283에서 고침, 아래 "Oracle 원본 글의 이름").
   그 뒤의 안전장치 `OracleTableTriggerManager.createOrReplaceTriggerQuery`(고치기 전 `:108`)가 글 어디에든 `"CREATE "`가 있으면 붙이지 않았다.
 - 고친 것: 글이 공백·주석 뒤에 `CREATE`로 시작하는지로 정한다(`startsWithCreate`). 본문의 `CREATE`(주석, 문자열, `EXECUTE IMMEDIATE`)는 판단에
   들지 않는다. 이미 `CREATE OR REPLACE`로 시작하는 글은 전과 같다.
@@ -529,11 +530,65 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 
 ### 남긴 것 (앱 변경 265)
 
-- `OracleUtils.insertCreateReplace`(`:713`)의 이름 패턴 `"?\w+"?`는 ASCII라 한글로 시작하는 Oracle 이름을 알아보지 못한다. 그런 프로시저(`"프로시저_chr_265"`)의
-  수정 글은 `PROCEDURE "프로시저_chr_265" IS …`로 시작해 `CREATE`가 없다(고치기 전·뒤 같음, 프로시저 관리자는 붙이지 않음). 따로 고칠 결함이다.
+- `OracleUtils.insertCreateReplace`(`:713`)의 이름 패턴 `"?\w+"?`는 ASCII라 한글로 시작하는 Oracle 이름을 알아보지 못했다. 그런 프로시저(`"프로시저_chr_265"`)의
+  수정 글은 `PROCEDURE "프로시저_chr_265" IS …`로 시작해 `CREATE`가 없었다(이 변경의 고치기 전·뒤 같음, 프로시저 관리자는 붙이지 않음).
+  앱 변경 283에서 고쳤다(아래 "Oracle 원본 글의 이름").
 - 일반 공급자 예전 jTDS 드라이버의 `use [?]`(ext.generic `GenericExecutionContext`가 이름을 그대로 넣음): `]`가 든 DB 이름이면 같은 911이 날 것이다(코드로 판단, 확인하지 않음).
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server "SQL 생성 ▸ CALL"(전용·일반 공급자, Sybase 방언 포함), Oracle·YashanDB 테이블 트리거의
   수정·저장(관리자의 `CREATE OR REPLACE`), 일반 공급자 SQL Server·Sybase 개체의 소스 보기(동작 변화 없음).
+
+## Oracle 원본 글의 이름 (앱 변경 283)
+
+앱 변경 265에서 찾은 것(`chromite/oracle-create-replace-names`). 고치기 전 기준 `origin/command` 415c4c57ac.
+
+- 증상: 이름이 한글로 시작하는 Oracle 프로시저·함수·패키지(헤더와 본문)의 수정(Modify) 글에 `CREATE OR REPLACE`가 없어(`PROCEDURE 프로_283_P IS …`)
+  F5가 ORA-00900으로 실패했다. 형식의 DDL 보기도 `TYPE 형식_283_T AS OBJECT …`였다. 따옴표 이름이 공백·`$`·`#`로 시작해도 같았다(`"#283 p"`).
+  테이블 트리거는 `OracleTableTriggerManager`가 `CREATE`가 없으면 스키마 없이 붙여 실행은 되었다.
+- 근본 원인: `OracleUtils.insertCreateReplace`(고치기 전 `OracleUtils.java:713`)가 이름을 `"?\w+"?`로 알아봤다. Java의 `\w`는 ASCII 글자·숫자·`_`뿐이라
+  이름의 첫 글자가 그 밖이면 맞지 않았다. 이름 가운데에 한글이 있으면 앞부분만 맞고 나머지가 뒤 글에 그대로 붙어 우연히 맞는 글이 되었다
+  (`CHR_283_한_P`, `CHR_283_D$#P`, `"chr 283 $#p"`). 스키마를 붙여 쓴 원본(`CHR_283.프로_283_Q`)은 `"CHR_283".CHR_283.프로_283_Q`가 되었다
+  (23ai의 ALL_SOURCE는 만든 글의 스키마를 공백으로 지워 두어 지금 서버에서는 생기지 않는다).
+- 같은 원인 `OracleUtils.normalizeSourceName`(고치기 전 `:491-503`): 수정 글을 만들 때 원본에서 `\bPROCEDURE\b … ([\w$.\"]+)[\s(]+`를 글 어디에서나
+  찾아 그 이름이 개체 이름과 다르면 메모리의 개체 이름을 바꿨다. 머리의 한글 이름이 맞지 않으면 본문의 주석(`-- calls procedure chr_283_other (1)`)이나
+  중첩 프로시저(`PROCEDURE inner_283(x NUMBER) IS …`)를 이름으로 보았다. 앱에서 재현: 수정을 고른 뒤 F5 전까지 개체 탐색기의 `한글_283_CMT_P`·`트리거_283_CMT_G`가
+  `CHR_283_OTHER`로 바뀌고, 그 노드의 컴파일 미리 보기가 `ALTER PROCEDURE CHR_283.CHR_283_OTHER COMPILE;`이었다(실행하지 않음. 지우기도 같은 이름을 쓴다).
+  따옴표 이름은 따옴표째 견주어 늘 달랐다(형식 본문 `"chr 283 $#t"` → `"chr`, 문자열 확인. 형식은 화면에서 수정할 수 없어 앱으로는 닿지 않음).
+- 같은 원인의 다른 곳: YashanDB(`YashanDBUtils.insertCreateReplace`, Oracle 문법)도 `"{0,1}\w+"{0,1}`였다. ext.oracle의 다른 정규식(분할 간격 식,
+  계획 설정 값, SQL*Plus 명령어, 오류 위치)은 이름이 아니라 키워드·숫자를 읽어 바꾸지 않았다. 뷰는 `DBMS_METADATA`가 만든 글이라 이 길을 지나지 않는다.
+- Oracle 이름 규칙(서버에서 확인, 26ai AL32UTF8): 따옴표 없는 이름은 글자로 시작하고(한글 가능, `1RULE_D`는 PLS-00103, `$RULE_E`·`_RULE_F`는 ORA-00911)
+  글자·숫자·`_`·`$`·`#`로 이뤄진다(`RULE_B$#_283`, `RULE_C한283`). 따옴표 이름은 큰따옴표만 빼고 무엇이든 된다(`"# rule g $"`, `"rule ""h"`는 ORA-25716).
+- 고친 것: 이름 한 부분을 `OracleUtils.SOURCE_IDENTIFIER`(`"[^"]+"` 또는 `[\p{L}\p{M}\p{N}_$#]+`)로 알아본다. `insertCreateReplace`와 YashanDB가 이것을 쓴다.
+  `normalizeSourceName`은 첫 형식 키워드(머리) 바로 뒤의 이름만 읽고, 따옴표 이름은 따옴표를 떼고 그대로(대소문자 구분) 견준다.
+  원본은 이미 서버가 받아들인 글이라 넓게 알아봐도 다른 것을 이름으로 삼지 않는다(이름은 공백·`(`·`.`에서 끝난다).
+- 바뀌지 않는 것: 고치기 전에 맞던 이름(ASCII, 가운데 한글, `$`·`#`가 든 이름, 따옴표 이름)의 글은 글자 하나 다르지 않다(아래 표). 달라지는 ASCII 이름은
+  고치기 전에 실패하던 따옴표 이름(`"#283 p"`처럼 `\w`가 아닌 글자로 시작)뿐이다.
+- 바꾼 번들: `ext.oracle`(`OracleUtils`), `ext.yashandb`(`YashanDBUtils`, 서버가 없어 확인하지 못함).
+
+### 확인 (2026-12-06, 앱 변경 283)
+
+전체 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 고치기 전·후 빌드를 각각 시험용 `-data`·`-configuration`·`CHROMITE_DATA`로 띄우고 앱 안 시험 에이전트로
+개체 탐색기의 수정 → 쿼리 창 F5를 했다. Oracle 26ai(1521, `system`), 스키마 전용 사용자 `CHR_283`(`NO AUTHENTICATION`, 로그인 불가, 끝에 지움).
+
+| 개체 (수정 → F5) | 고치기 전 글의 첫 문장 | 고치기 전 결과 | 고친 뒤 글의 첫 문장 | 고친 뒤 결과 |
+|---|---|---|---|---|
+| 프로시저 `프로_283_P` | `PROCEDURE 프로_283_P IS …` | ORA-00900, `LAST_DDL_TIME` 그대로 | `CREATE OR REPLACE PROCEDURE CHR_283.프로_283_P IS …` | 실행됨, 시각 바뀜 |
+| 프로시저 `한글_283_CMT_P`(본문 주석 `procedure chr_283_other (1)`) | `PROCEDURE 한글_283_CMT_P IS …` | ORA-00900, F5 전 탐색기 이름 `CHR_283_OTHER` | `CREATE OR REPLACE PROCEDURE CHR_283.한글_283_CMT_P IS …` | 실행됨, 이름 그대로 |
+| 프로시저 `"#283 p"` | `PROCEDURE "#283 p" IS …` | ORA-00900 | `CREATE OR REPLACE PROCEDURE CHR_283."#283 p" IS …` | 실행됨 |
+| 함수 `함수_283_F` | `FUNCTION 함수_283_F RETURN …` | ORA-00900 | `CREATE OR REPLACE FUNCTION CHR_283.함수_283_F RETURN …` | 실행됨 |
+| 패키지 `패키지_283_K`(헤더 + 본문) | `PACKAGE 패키지_283_K IS …` / `PACKAGE BODY …` | ORA-00900 | `CREATE OR REPLACE PACKAGE CHR_283.패키지_283_K …` / `CREATE OR REPLACE PACKAGE BODY …` | 두 단위 실행됨 |
+| 테이블 트리거 `트리거_283_G` | `CREATE OR REPLACE TRIGGER 트리거_283_G …`(관리자가 붙임, 스키마 없음) | 실행됨 | `CREATE OR REPLACE TRIGGER CHR_283.트리거_283_G …` | 실행됨 |
+| 테이블 트리거 `트리거_283_CMT_G`(본문 주석 `trigger chr_283_other (b)`) | 위와 같은 모양 | 실행됨, F5 전 탐색기 이름 `CHR_283_OTHER` | `CREATE OR REPLACE TRIGGER CHR_283.트리거_283_CMT_G …` | 실행됨, 이름 그대로 |
+| 형식 `형식_283_T` DDL 보기 | `TYPE 형식_283_T AS OBJECT …` | (수정 없음) | `CREATE OR REPLACE TYPE CHR_283.형식_283_T AS OBJECT …` | — |
+| 가운데 한글·ASCII·`$#`·따옴표 이름: 프로시저 `CHR_283_한_P`·`CHR_283_P`·`CHR_283_D$#P`·`"chr 283 $#p"`·`"chr_283_lp"`, 함수·패키지·트리거·형식 같은 이름들, 뷰 `뷰_283_V` | `CREATE OR REPLACE … CHR_283.<이름> …` | 실행됨 | 고치기 전과 바이트까지 같음(수정 글 15개, 형식 DDL 보기 3개) | 실행됨 |
+
+- 연결 새로 고침 뒤(`프로_283_P`), 연결을 끊고 다시 연 뒤(`함수_283_F`, `트리거_283_CMT_G`)에도 같았다. 모든 쿼리 창 세션에 열린 트랜잭션이 없었다.
+- 같은 글을 두 번째 실행하면 Oracle은 바뀐 것이 없어 `LAST_DDL_TIME`을 바꾸지 않는다(ASCII 개체의 고친 뒤 시각이 고치기 전 실행 시각 그대로인 까닭).
+
+- 문자열 확인(같은 정규식을 앱 밖에서, 26건): ASCII 이름 13건(따옴표·`$#`·소문자·스키마 붙은 원본 포함)과 가운데 한글 1건은 고치기 전·후 글이 같고,
+  `"#283 p"`와 한글로 시작하는 이름만 달라진다. 한글 이름 프로시저의 중첩 프로시저 `PROCEDURE inner_283(…)`·본문 주석은 고치기 전 이름 바꾸기, 고친 뒤 그대로.
+- 확인하지 못한 것: YashanDB(서버 없음), 스키마 트리거·Java 원본(같은 함수, 코드로만 판단), 23ai보다 낮은 서버(원본에 스키마가 남는 경우는 문자열 확인만).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·YashanDB 프로시저·함수·패키지·형식·트리거의 수정·ALTER 대상 글, DDL 보기·CREATE 대상의 원본 글,
+  Oracle 프로시저·트리거·형식 저장 때의 이름 맞추기(`normalizeSourceName`).
 
 ## 확인 (2026-11-07)
 
@@ -583,3 +638,5 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   머리말에 자리를 더함. 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 같은 절의 후속 수정(앱 변경 265, PR #467 CodeQL `java/redos`): Oracle 테이블 트리거의 `CREATE` 판단을 정규식에서 앞에서부터 읽는
   `startsWithCreate`로 바꿈. 주석 안으로 되돌아가 생기던 틀린 답, 제곱 시간, StackOverflowError. 앱 증상은 없음을 확인. 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 "Oracle 원본 글의 이름"(앱 변경 283, `chromite/oracle-create-replace-names`): `insertCreateReplace`·`normalizeSourceName`·YashanDB가
+  이름을 Oracle 규칙대로 알아봄(한글로 시작하는 이름의 수정 글에 `CREATE OR REPLACE`, 본문 주석·중첩 루틴으로 개체 이름이 바뀌던 것). 회귀 테스트는 실행하지 않았다.

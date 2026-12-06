@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 결과를 모르는 행으로 넣기를 멈출 때의 문구(database_transfer_consumer_in_doubt*)와 넣기 트랜잭션이 끝나 멈출 때의 문구
  *   (database_transfer_consumer_txn_ended, 전에는 영어로만 된 예외 문구), 원본 읽기가 행을 넘긴 뒤 실패했을 때의 문구
  *   (database_transfer_producer_read_failed) 추가 (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
+ * - 2026-12-06 SQL 스크립트 작업의 실행 결과에 붙는 무시한 오류 수(sql_script_task_errors_ignored) 추가 (docs/chromite/swing-database-tasks.md)
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -120,6 +121,7 @@ public class DTMessages extends NLS {
     public static String sql_script_task_txn_cancel;
     public static String sql_script_task_txn_keep;
     public static String sql_script_task_txn_error;
+    public static String sql_script_task_errors_ignored;
 
     public static String database_transfer_consumer_txn_before;
     public static String database_transfer_consumer_rolled_back_title;

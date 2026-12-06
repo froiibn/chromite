@@ -64,6 +64,9 @@ import java.util.*;
  *   (docs/chromite/swing-create-objects.md)
  * - 2026-12-05 {@link JobCache}: pgAgent 작업 표가 없는 데이터베이스는 빈 목록(읽지 않음). 작업 폴더를 연 채 새로 고칠 때마다
  *   42P01 오류 대화상자가 뜨던 것 (앱 변경 255, docs/chromite/swing-job-schedulers.md "pgAgent가 없는 데이터베이스")
+ * - 2026-12-06 {@link JobCache}: 이름으로 찾을 때 이름을 조건으로 묶음(첫 행을 돌려줘 "새 작업"의 이름 고르기가 끝나지 않던 것), 작업 표를
+ *   찾았는지 기억({@link JobCache#isJobTableFound}, "새 작업"은 그때만), 읽기 오류를 모델이 대화상자로 띄우던 것을 지우고 호출한 쪽에 넘김
+ *   (대화상자를 닫을 때까지 읽던 작업이 멈췄음) (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
  */
 public class PostgreDatabase extends JDBCRemoteInstance
     implements
@@ -1465,21 +1468,41 @@ public class PostgreDatabase extends JDBCRemoteInstance
     }
 
     public static class JobCache extends JDBCObjectLookupCache<PostgreDatabase, PostgreJob> {
+        // The last list read found the job table; cleared with the cache (read again on refresh)
+        private volatile boolean jobTableFound;
+
         /**
          * pgAgent is optional (an extension, or the schema of its older install script): a database without its job table
-         * has no pgAgent jobs, so the list is empty and the job table is not read. Reading it anyway failed with 42P01,
-         * logged an ERROR in the query manager and opened the error dialog on every Refresh while the Jobs folder was open.
+         * has no pgAgent jobs, so the list is empty and the job table is not read. Reading it anyway failed with 42P01 and
+         * logged an ERROR in the query manager on every Refresh while the Jobs folder was open.
          * The check reads the catalog only, so it needs no privilege on the pgagent schema: a login without one still
-         * reads the table and gets its real error (permission denied).
+         * reads the table and gets its real error (permission denied), which goes to the caller like any other cache's.
          */
         @Override
         protected synchronized void loadObjects(DBRProgressMonitor monitor, PostgreDatabase database) throws DBException {
             if (!isFullyCached() && !monitor.isForceCacheUsage() && !monitor.isCanceled()
-                && !DBWorkbench.getPlatform().isUnitTestMode() && !hasJobTable(monitor, database)) {
-                setCache(Collections.emptyList());
-                return;
+                && !DBWorkbench.getPlatform().isUnitTestMode()) {
+                jobTableFound = hasJobTable(monitor, database);
+                if (!jobTableFound) {
+                    setCache(Collections.emptyList());
+                    return;
+                }
             }
             super.loadObjects(monitor, database);
+        }
+
+        /**
+         * True when the last list read found pgAgent's job table, so jobs can be created ({@code PostgreJobManager}).
+         * Answers from memory (the menu asks on the UI thread): false until the list has been read.
+         */
+        public boolean isJobTableFound() {
+            return jobTableFound;
+        }
+
+        @Override
+        public void clearCache() {
+            super.clearCache();
+            jobTableFound = false;
         }
 
         private static boolean hasJobTable(@NotNull DBRProgressMonitor monitor, @NotNull PostgreDatabase database) throws DBException {
@@ -1499,22 +1522,23 @@ public class PostgreDatabase extends JDBCRemoteInstance
         public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull PostgreDatabase database, @Nullable PostgreJob object, @Nullable String objectName) throws SQLException {
             final StringBuilder sql = new StringBuilder("SELECT * FROM pgagent.pga_job");
             if (object != null) {
-                sql.append(" WHERE jobid=").append(object.getObjectId());
+                sql.append(" WHERE jobid=?");
+            } else if (objectName != null) {
+                sql.append(" WHERE jobname=?");
             }
-            return session.prepareStatement(sql.toString());
+            final JDBCPreparedStatement stmt = session.prepareStatement(sql.toString());
+            if (object != null) {
+                stmt.setLong(1, object.getObjectId());
+            } else if (objectName != null) {
+                stmt.setString(1, objectName);
+            }
+            return stmt;
         }
 
         @Nullable
         @Override
         protected PostgreJob fetchObject(@NotNull JDBCSession session, @NotNull PostgreDatabase database, @NotNull JDBCResultSet resultSet) throws SQLException, DBException {
             return new PostgreJob(session.getProgressMonitor(), database, resultSet);
-        }
-
-        @Override
-        protected boolean handleCacheReadError(@NotNull Exception error) {
-            DBWorkbench.getPlatformUI().showError("Error accessing pgAgent jobs", "Can't access pgAgent jobs.\n\nYou may not have sufficient permissions to access them, or the pgagent schema may be incomplete.\n\nIf you believe that this is Chromite's fault, please report it.", error);
-            setCache(Collections.emptyList());
-            return true;
         }
     }
 

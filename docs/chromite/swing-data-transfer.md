@@ -103,6 +103,10 @@ DBeaver의 데이터 전송(`com.seizia.chromite.data.transfer` 모델 + `.ui` S
   SELECT 하나인 결과에서 이유를 잘못 알렸다. 2026-11-16부터 SELECT 하나가 아닌 결과에서는 메뉴가 보이지 않고(`DataExportWizard.appliesExportQuery`,
   [context-menus.md](context-menus.md) "결과 그리드"), 쿼리의 데이터 원본이 없어 문장을 셀 수 없을 때만 꺼진 채 "연결 안 됨" 이유를 보인다. "SELECT 하나인 쿼리만" 문구는 지웠다. Query Library가 값을 바인딩한 실행도 2026-11-08부터 같은 값을 바인딩해 내보낸다
   ([swing-query-library.md](swing-query-library.md) "매개변수 대화상자와 바인딩 하나로", 그 전에는 "parameter values bound for this run only"로 꺼짐).
+- **읽기 전용 연결 (2026-12-06, 앱 변경 266):** 위 조건은 마법사를 여는 메뉴만 막는다. 저장된 내보내기 작업의 쿼리 원본(`DatabaseTransferProducer`의 `query`)은
+  작업 파일에서 그대로 읽혀 이 조건을 거치지 않는다. 그래서 쿼리를 실제로 보내는 `SQLQueryDataContainer.readData`가 읽기 전용 연결이면 쿼리 창과 같은
+  판단(`SQLReadOnlyCheck`)으로 바꾸는 문장을 보내지 않고 같은 글로 실패한다. 행 수 세기(`countData`)도 `readData`를 거친다.
+  [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "쿼리 원본 내보내기의 읽기 전용 연결".
 - **기존 "Export to CSV… / Export to Excel (XLSX)…"는 남겼다.** 이 둘은 표에 보이는 행(편집 중인 값 포함, 다시 실행할 수 없는 결과 포함)을 바로 쓰는 기능이고,
   마법사는 쿼리를 다시 실행한다. 표는 값을 표시 문자열로만 들고 있어(C단계 설계) 모델의 스트림 내보내기(값 처리기로 결과 집합에서 다시 읽음)에 "가져온 행"을 넣을 수 없으므로
   마법사가 두 항목을 대신하지 못한다. 그래서 `ResultSetExport`는 지우지 않았다(CLAUDE.md 4번: 쓸모없어진 코드가 아님).
@@ -1070,3 +1074,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   행을 받지 않는 객체(큐)에는 Import Data…가 숨고 대상 목록에 나오지 않으며 그 이름은 대상 오류가 됨. 위 "행을 받지 않는 객체".
 - 2026-11-22 앱 변경 #163(`chromite/shardsphere-stream-completion`): 객체 관리자가 없는 기존 대상에 다시 만들기·새 열을 내지 않고, 잘라내기·지우기를 받지 않는
   대상은 비우지 않음(`isStructureEditable`, `acceptsEmptying`). 위 "구조를 바꿀 수 없는 대상".
+- 2026-12-06 앱 변경 266(`chromite/readonly-query-export`): 읽기 전용 연결에서 원본이 쿼리인 내보내기(저장된 작업 포함)가 바꾸는 문장을 보내지 않음
+  (`SQLQueryDataContainer.readData`). 위 "내보내기"의 "읽기 전용 연결".

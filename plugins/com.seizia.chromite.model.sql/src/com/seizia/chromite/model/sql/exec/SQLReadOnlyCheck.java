@@ -33,7 +33,8 @@ import java.util.Set;
 
 /**
  * 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장인지의 판단. 쿼리 창(F5)·Query Library 예약 실행(ui.swing {@code SqlExecutionSafety.checkReadOnly})과
- * SQL 스크립트 작업({@link SQLScriptProcessor})이 같은 판단을 쓴다.
+ * SQL 스크립트 작업({@link SQLScriptProcessor}), 쿼리를 다시 읽는 데이터 컨테이너({@code SQLQueryDataContainer.readData}: 원본이 쿼리인
+ * 내보내기와 그 저장된 작업)가 같은 판단을 쓴다.
  *
  * 설계:
  * <ul>
@@ -50,6 +51,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-05 최초 작성: ui.swing {@code SqlExecutionSafety}의 읽기 전용 판단(쓰는 문장, DROP, GRANT·REVOKE·DENY, 배치 다시 나누기)을
  *   옮김. SQL 스크립트 작업도 같은 판단으로 문장마다 거절한다(앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
+ * - 2026-12-06 원본이 쿼리인 내보내기({@code SQLQueryDataContainer.readData})도 같은 판단과 글로 거절한다(앱 변경 266,
+ *   docs/chromite/swing-sql-exec-safety.md "쿼리 원본 내보내기의 읽기 전용 연결"). 판단은 바뀌지 않았다
  */
 public final class SQLReadOnlyCheck {
 
@@ -67,7 +70,7 @@ public final class SQLReadOnlyCheck {
 
     /**
      * The text that refuses statements changing data or objects on a read-only connection, for the query window, its
-     * scheduled runs and SQL script tasks alike (the messages package of this bundle is not exported).
+     * scheduled runs, SQL script tasks and query-source exports alike (the messages package of this bundle is not exported).
      */
     @NotNull
     public static String getRefusedMessage() {
