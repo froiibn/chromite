@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBPStatefulObject;
@@ -42,7 +43,19 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 
-public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefreshableObject, DBPSaveableObject, DBPSystemInfoObject {
+/**
+ * A pgAgent job ({@code pgagent.pga_job}) with its steps and schedules.
+ *
+ * 설계(Chromite): 단계·일정 캐시는 이름으로 찾을 때 이름을 질의 조건으로 묶는다. 새 단계·일정의 이름("Step1", "Schedule1")을 고르는
+ * {@code DBUtils.makeNewObjectName}이 이 조회로 이름이 쓰였는지 보기 때문이다.
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@link StepCache}·{@link ScheduleCache}: 이름으로 찾을 때 이름을 무시하고 작업의 첫 행을 돌려주던 것을 고침. 목록을 읽기 전에는
+ *   새 이름이 늘 쓰인 것으로 보여 이름 고르기가 끝나지 않았다 (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ * - 2026-12-06 {@link DBPNamedObject2}: 단계·일정처럼 이름을 바꿀 수 있는 개체로 둠. "새 작업" 이름 대화상자가 이름을 넣지 못해 늘 실패했고,
+ *   이름 바꾸기는 서버의 행만 바꾸고 탐색기·캐시의 이름은 그대로 두었다 (앱 변경 264, swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ */
+public class PostgreJob implements PostgreObject, DBPNamedObject2, DBPStatefulObject, DBPRefreshableObject, DBPSaveableObject, DBPSystemInfoObject {
     private static final Log log = Log.getLog(PostgreJob.class);
 
     private final PostgreDatabase database;
@@ -95,6 +108,7 @@ public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefresha
         return name;
     }
 
+    @Override
     public void setName(@NotNull String name) {
         this.name = name;
     }
@@ -228,11 +242,15 @@ public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefresha
             final StringBuilder sql = new StringBuilder("SELECT * FROM pgagent.pga_jobstep WHERE jstjobid=?");
             if (step != null) {
                 sql.append(" AND jstid=?");
+            } else if (objectName != null) {
+                sql.append(" AND jstname=?");
             }
             final JDBCPreparedStatement stmt = session.prepareStatement(sql.toString());
             stmt.setLong(1, job.getObjectId());
             if (step != null) {
                 stmt.setLong(2, step.getObjectId());
+            } else if (objectName != null) {
+                stmt.setString(2, objectName);
             }
             return stmt;
         }
@@ -251,11 +269,15 @@ public class PostgreJob implements PostgreObject, DBPStatefulObject, DBPRefresha
             final StringBuilder sql = new StringBuilder("SELECT * FROM pgagent.pga_schedule WHERE jscjobid=?");
             if (schedule != null) {
                 sql.append(" AND jscid=?");
+            } else if (objectName != null) {
+                sql.append(" AND jscname=?");
             }
             final JDBCPreparedStatement stmt = session.prepareStatement(sql.toString());
             stmt.setLong(1, job.getObjectId());
             if (schedule != null) {
                 stmt.setLong(2, schedule.getObjectId());
+            } else if (objectName != null) {
+                stmt.setString(2, objectName);
             }
             return stmt;
         }
