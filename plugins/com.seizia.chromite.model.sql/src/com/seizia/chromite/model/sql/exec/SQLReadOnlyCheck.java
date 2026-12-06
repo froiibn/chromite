@@ -18,17 +18,20 @@ package com.seizia.chromite.model.sql.exec;
 
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.sql.semantics.SQLObjectOperationRecognizer;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -46,6 +49,9 @@ import java.util.Set;
  *     한 곳에 두어 쿼리 창과 작업의 판단이 갈라지지 않게 한다. 거절 글({@link #getRefusedMessage})도 하나다.</li>
  *     <li>SQL Server처럼 배치 구분자({@code GO})가 있는 방언은 쿼리 창의 실행 요소가 배치 단위로 합쳐져 있어({@link SQLScriptBatches})
  *     파서가 한 문장만 읽는다. 그래서 그런 방언은 요소를 다시 문장으로 나눠 판단한다({@link #getStatements}).</li>
+ *     <li>JSQLParser가 형식을 주지 못한 문장({@link SQLQueryType#UNKNOWN}: 문장도 오류도 없이 돌아오거나 {@link SQLQuery}가 형식을 두지 않는
+ *     종류)은 위 판단 어디에도 걸리지 않았다. 그런 문장만 머리 말(첫 낱말, CTE 목록 뒤의 문장과 CTE 본문의 첫 낱말)로 판단한다({@link #isWritingHead}).
+ *     파서가 형식을 준 SELECT·읽는 CTE는 낱말로 판단하지 않으므로 바뀌지 않는다. 분류하지 못하는 호출·블록은 여전히 서버로 보낸다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -53,11 +59,25 @@ import java.util.Set;
  *   옮김. SQL 스크립트 작업도 같은 판단으로 문장마다 거절한다(앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
  * - 2026-12-06 원본이 쿼리인 내보내기({@code SQLQueryDataContainer.readData})도 같은 판단과 글로 거절한다(앱 변경 266,
  *   docs/chromite/swing-sql-exec-safety.md "쿼리 원본 내보내기의 읽기 전용 연결"). 판단은 바뀌지 않았다
+ * - 2026-12-06 파서가 형식을 주지 못한 문장을 머리 말로 판단({@link #isUntypedWriting}). SQL Server {@code INSERT/DELETE/MERGE … OUTPUT},
+ *   CTE 뒤 {@code DELETE … OUTPUT}·{@code MERGE}, {@code BULK INSERT}, Oracle {@code INSERT ALL/FIRST}·{@code COMMENT ON}, MySQL·MariaDB
+ *   {@code REPLACE}·{@code LOAD DATA}, PostgreSQL {@code COPY … FROM}·{@code COMMENT ON}이 쓰는 문장으로 판단되지 않아 읽기 전용 연결에서
+ *   실행됐다(앱 변경 276, docs/chromite/swing-sql-exec-safety.md "형식을 받지 못한 쓰는 문장")
  */
 public final class SQLReadOnlyCheck {
 
     // The first words of a statement that grants or takes away permissions: no parser of the product reads REVOKE or DENY
     private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // First words that only start statements changing data or objects, for statements the parser gave no type (isWritingHead)
+    private static final Set<String> WRITING_WORDS = Set.of(
+        "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE", "TRUNCATE", "RENAME", "CREATE", "DROP"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+
+    // The words that give the direction of a PostgreSQL COPY
+    private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    // WITH inside a CTE body inside a WITH ...: deeper texts are not judged (each level is one more pass over the text)
+    private static final int MAX_WITH_NESTING = 8;
 
     /**
      * A statement and its offset in the text the elements were split from.
@@ -109,13 +129,211 @@ public final class SQLReadOnlyCheck {
      * ({@code SQLEditor.processQueries}): {@link SQLQuery#isMutatingStatement()} (INSERT, UPDATE, DELETE, MERGE, CREATE,
      * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
      * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
-     * TRUNCATE, DROP ({@link #isDrop}), and GRANT, REVOKE and DENY ({@link #isPermissionStatement}). Statements none of
-     * these classify (procedure calls, blocks, statements of other kinds) go to the server, which then decides by the
-     * driver's read-only setting: what a called procedure does cannot be seen here.
+     * TRUNCATE, DROP ({@link #isDrop}), GRANT, REVOKE and DENY ({@link #isPermissionStatement}), and statements the parser
+     * gave no type whose head changes data or objects ({@link #isUntypedWriting}). Statements none of these classify
+     * (procedure calls, blocks, statements of other kinds) go to the server, which then decides by the driver's read-only
+     * setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         return query.isMutatingStatement() || query.isTruncate() || isDrop(dataSource, syntaxManager, query) || isPermissionStatement(dataSource, query)
+            || isUntypedWriting(dataSource, query)
             || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, query).isEmpty();
+    }
+
+    /**
+     * A statement JSQLParser gave no type ({@link SQLQueryType#UNKNOWN}) whose head is a data or object changing verb
+     * ({@link #isWritingHead}). JSQLParser 5.3 returns no statement and no error for many forms it cannot read (SQL Server
+     * {@code INSERT/DELETE/MERGE … OUTPUT}, a CTE before {@code DELETE … OUTPUT} or {@code MERGE}, {@code BULK INSERT},
+     * Oracle {@code INSERT ALL/FIRST}, PostgreSQL {@code COPY … FROM}, MySQL {@code LOAD DATA}) and reads others into kinds
+     * {@link SQLQuery} does not type ({@code Upsert} for {@code REPLACE}, {@code Comment}). Such statements reached none of
+     * the checks above. A statement the parser typed is left to it, so a parsed SELECT or reading CTE is never judged by its
+     * words; an untyped reading CTE (SQL Server {@code … OPTION (MAXRECURSION n)}) has SELECT heads and stays a read.
+     */
+    private static boolean isUntypedWriting(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        if (query.getType() != SQLQueryType.UNKNOWN) {
+            return false;
+        }
+        String text = query.getText();
+        return isWritingHead(text, dataSource.getSQLDialect().getStatementPrefixLength(text), 0);
+    }
+
+    /**
+     * Whether the statement starting at {@code from} (after spaces and comments) changes data or objects by its head:
+     * <ul>
+     *     <li>a first word that only starts such statements in the supported dialects: INSERT, UPDATE, DELETE, MERGE, UPSERT,
+     *     REPLACE (MySQL; the function cannot start a statement), TRUNCATE, RENAME, CREATE, DROP, or the pairs COMMENT ON,
+     *     BULK INSERT, LOAD DATA, LOAD XML. ALTER is not one: Oracle {@code ALTER SESSION} sets the session with the same
+     *     verb, so the head cannot tell;</li>
+     *     <li>COPY whose direction word at the top level (outside parentheses) is FROM (PostgreSQL loads rows); COPY … TO reads;</li>
+     *     <li>WITH: the head of the statement after the CTE list, or the head of a CTE body (PostgreSQL data-changing CTE),
+     *     judged by the same rule. A reading CTE has SELECT (or VALUES, a nested reading WITH) in both places.</li>
+     * </ul>
+     * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER) are not changes here and
+     * still go to the server (user decision 2026-12-02).
+     */
+    private static boolean isWritingHead(@NotNull String text, int from, int nesting) {
+        int start = skipSpaceAndComments(text, from);
+        int end = wordEnd(text, start);
+        if (end == start || nesting > MAX_WITH_NESTING) {
+            return false;
+        }
+        String word = text.substring(start, end).toUpperCase(Locale.ENGLISH);
+        if (WRITING_WORDS.contains(word)) {
+            return true;
+        }
+        String next = nextWord(text, end);
+        return switch (word) {
+            case "COMMENT" -> next.equals("ON"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "BULK" -> next.equals("INSERT"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "LOAD" -> next.equals("DATA") || next.equals("XML"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "COPY" -> "FROM".equals(firstTopLevelWord(text, end, COPY_DIRECTIONS)); //$NON-NLS-1$ //$NON-NLS-2$
+            case "WITH" -> isWritingWith(text, end, nesting); //$NON-NLS-1$
+            default -> false;
+        };
+    }
+
+    /**
+     * The CTE list of a WITH from {@code from} on: each body is the parenthesis after AS (or after MATERIALIZED), and the
+     * statement proper is the first word at the top level after a closed parenthesis that is not followed by a comma or AS
+     * (a column list is followed by AS). Strings, quoted names and comments are skipped.
+     */
+    private static boolean isWritingWith(@NotNull String text, int from, int nesting) {
+        int depth = 0;
+        boolean afterClose = false;
+        String lastTopWord = ""; //$NON-NLS-1$
+        int i = from;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '(') {
+                if (depth == 0 && (lastTopWord.equals("AS") || lastTopWord.equals("MATERIALIZED")) //$NON-NLS-1$ //$NON-NLS-2$
+                    && isWritingHead(text, i + 1, nesting + 1)) {
+                    return true;
+                }
+                depth++;
+                afterClose = false;
+                i++;
+            } else if (c == ')') {
+                depth--;
+                if (depth < 0) {
+                    return false;
+                }
+                afterClose = depth == 0;
+                i++;
+            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                i = quotedEnd(text, i);
+            } else if (isWordStart(c)) {
+                int end = wordEnd(text, i);
+                if (depth == 0) {
+                    String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
+                    if (afterClose && !word.equals("AS")) { //$NON-NLS-1$
+                        return isWritingHead(text, i, nesting + 1);
+                    }
+                    lastTopWord = word;
+                    afterClose = false;
+                }
+                i = end;
+            } else {
+                if (depth == 0 && c != ',') {
+                    lastTopWord = ""; //$NON-NLS-1$
+                }
+                afterClose = false;
+                i++;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The first of {@code words} that appears as a word at the top level (outside parentheses, strings and comments) from
+     * {@code from} on, upper case, or null.
+     */
+    @Nullable
+    private static String firstTopLevelWord(@NotNull String text, int from, @NotNull Set<String> words) {
+        int depth = 0;
+        int i = from;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '(') {
+                depth++;
+                i++;
+            } else if (c == ')') {
+                depth--;
+                i++;
+            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                i = quotedEnd(text, i);
+            } else if (isWordStart(c)) {
+                int end = wordEnd(text, i);
+                String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
+                if (depth == 0 && words.contains(word)) {
+                    return word;
+                }
+                i = end;
+            } else {
+                i++;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The upper-case word after spaces and comments from {@code from} on, or an empty string.
+     */
+    @NotNull
+    private static String nextWord(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        return text.substring(start, wordEnd(text, start)).toUpperCase(Locale.ENGLISH);
+    }
+
+    /**
+     * The offset after a string or quoted name starting at {@code from} (', ", `, or [ … ]); a doubled closing quote stays
+     * inside. An unclosed one ends the text.
+     */
+    private static int quotedEnd(@NotNull String text, int from) {
+        char close = text.charAt(from) == '[' ? ']' : text.charAt(from);
+        int i = from + 1;
+        while (i < text.length()) {
+            if (text.charAt(i) == close) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == close && close != ']') {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        return text.length();
+    }
+
+    private static boolean isWordStart(char c) {
+        return Character.isLetter(c) || c == '_' || c == '@' || c == '#' || c == '$';
+    }
+
+    /**
+     * The end of the name or keyword starting at {@code from}: letters (any language), digits and {@code _ $ # @}.
+     */
+    private static int wordEnd(@NotNull String text, int from) {
+        int i = from;
+        if (i < text.length() && !isWordStart(text.charAt(i))) {
+            return i;
+        }
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '_' && c != '$' && c != '#' && c != '@') {
+                break;
+            }
+            i++;
+        }
+        return i;
     }
 
     /**

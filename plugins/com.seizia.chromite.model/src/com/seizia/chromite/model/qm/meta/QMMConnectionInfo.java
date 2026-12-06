@@ -34,6 +34,10 @@ import org.jkiss.utils.CommonUtils;
  *   ("Query execution was cancelled by user", 오류 코드 0) 대신 앱의 취소로 기록한다({@link QMMStatementExecuteInfo#isCanceledByApplication}).
  *   모델은 취소된 모니터만 보고 누가 취소했는지 모르므로, 문장을 실행하는 스레드의 작업에서 읽는다. 다른 취소(사용자의 중지·진행 창의 취소,
  *   작업 밖의 취소)는 전과 같다 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-06 이미 취소된 모니터로 시작한 문장: 모니터의 취소는 그 실행 중에 왔을 때만 취소로 본다({@link #isExecutionCanceled}). 전에는
+ *   중지 뒤 같은 모니터로 보낸 문장이 서버에서 성공해도 사용자의 취소 오류(오류 코드 0)로 기록됐다. 작업은 취소 순간에 실행 중인 문장만 취소하므로
+ *   그 뒤에 시작한 문장은 서버가 돌려준 대로 남기고, 늦게 닿은 취소는 드라이버의 취소 오류로 판단한다
+ *   (앱 변경 269, docs/chromite/swing-query-manager.md "이미 취소된 모니터의 문장")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -271,7 +275,7 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
                 schema = cachedDefault.schemaName();
                 catalog = cachedDefault.catalogName();
             }
-            return this.executionStack = new QMMStatementExecuteInfo(
+            QMMStatementExecuteInfo exec = new QMMStatementExecuteInfo(
                 stat,
                 savepoint,
                 queryString,
@@ -280,6 +284,8 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
                 schema,
                 catalog
             );
+            exec.setStartedOnCanceledMonitor(statement.getSession().getProgressMonitor().isCanceled());
+            return this.executionStack = exec;
         } else {
             return null;
         }
@@ -290,7 +296,7 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
         QMMStatementExecuteInfo exec = getExecution(statement);
         if (exec != null) {
             exec.close(rowCount, error);
-            if (isExecutionCanceled(statement, error)) {
+            if (isExecutionCanceled(statement, exec, error)) {
                 markExecutionCanceled(statement, exec, error);
             }
         }
@@ -314,7 +320,7 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
         QMMStatementExecuteInfo exec = getExecution(resultSet.getSourceStatement());
         if (exec != null) {
             exec.endFetch(rowCount);
-            if (exec.getErrorMessage() == null && isExecutionCanceled(resultSet.getSourceStatement(), null)) {
+            if (exec.getErrorMessage() == null && isExecutionCanceled(resultSet.getSourceStatement(), exec, null)) {
                 markExecutionCanceled(resultSet.getSourceStatement(), exec, null);
             }
         }
@@ -330,8 +336,15 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
         return execution;
     }
 
-    private boolean isExecutionCanceled(@NotNull DBCStatement statement, @Nullable Throwable error) {
-        return statement.getSession().getProgressMonitor().isCanceled() ||
+    /**
+     * Whether the execution was canceled: its monitor was canceled while it ran (some drivers end a canceled statement
+     * without an error, e.g. MySQL's SLEEP), or the error reports a cancel. A monitor that was already canceled when the
+     * execution began (a caller that goes on with a stopped job's monitor) says nothing about this statement: the job
+     * cancels only the statement that runs at the cancel ({@link AbstractJob}), so such a statement ran as the server
+     * returned it, and a cancel that still reached it comes with the driver's cancel error.
+     */
+    private boolean isExecutionCanceled(@NotNull DBCStatement statement, @NotNull QMMStatementExecuteInfo exec, @Nullable Throwable error) {
+        return statement.getSession().getProgressMonitor().isCanceled() && !exec.isStartedOnCanceledMonitor() ||
             error != null && DBExecUtils.isExecutionCanceled(statement.getSession().getDataSource(), error);
     }
 

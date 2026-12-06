@@ -87,6 +87,9 @@ import java.util.regex.Pattern;
  * - 2026-11-22 {@link #initializeContextState}: 다시 열거나 새로 여는 세션이 같은 데이터베이스의 원본 세션에서 기본 스키마를 이름으로 받고
  *   ({@link PostgreExecutionContext#setDefaultSchemaFrom}) 스키마 목록을 읽지 않음. Invalidate/Reconnect의 배타 잠금 아래에서 그 목록을 쥔 채
  *   잠금을 기다리는 배경 작업과 서로 기다렸다(앱 변경 #170, docs/chromite/cancel-busy-connection.md "세션을 다시 열 때의 교착")
+ * - 2026-12-06 {@link #discoverErrorType}: 트랜잭션 블록 안에서 실행할 수 없는 문장의 거절(25001, 서버 루틴 PreventInTransactionBlock)을
+ *   {@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED}로. 같은 25001인 SET TRANSACTION("must be called before any query")은
+ *   자동 커밋으로 풀리지 않으므로 넣지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 public class PostgreDataSource extends JDBCDataSource implements DBSInstanceContainer, DBPAdaptable,
     DBPObjectStatisticsCollector {
@@ -1081,6 +1084,8 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
                 return ErrorType.CONNECTION_LOST;
             } else if (PostgreConstants.ERROR_TRANSACTION_ABORTED.equals(sqlState)) {
                 return ErrorType.TRANSACTION_ABORTED;
+            } else if (PostgreConstants.ERROR_ACTIVE_SQL_TRANSACTION.equals(sqlState) && isPreventedInTransactionBlock(error)) {
+                return ErrorType.TRANSACTION_NOT_ALLOWED;
             }
         }
         if (getServerType() instanceof DBPErrorAssistant) {
@@ -1091,6 +1096,29 @@ public class PostgreDataSource extends JDBCDataSource implements DBSInstanceCont
         }
 
         return super.discoverErrorType(error);
+    }
+
+    /**
+     * Whether the server refused the statement in its routine PreventInTransactionBlock ("VACUUM cannot run inside a
+     * transaction block"), which only auto-commit avoids. SQLSTATE 25001 also reports a SET TRANSACTION after the first
+     * query of a transaction (routines call_enum_check_hook, call_bool_check_hook, ImportSnapshot), and the error has no
+     * vendor code: the routine field tells them apart and, unlike the message, is not translated. It is read from the first
+     * SQL exception (the one whose SQLSTATE was read) through pgjdbc's ServerErrorMessage by reflection, as the driver is
+     * not a bundle dependency; another driver gives no routine and so no classification.
+     */
+    private static boolean isPreventedInTransactionBlock(@NotNull Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException) {
+                try {
+                    Object serverError = BeanUtils.invokeObjectMethod(cause, "getServerErrorMessage"); //$NON-NLS-1$
+                    return serverError != null && PostgreConstants.ROUTINE_PREVENT_IN_TRANSACTION_BLOCK.equals(
+                        BeanUtils.invokeObjectMethod(serverError, "getRoutine")); //$NON-NLS-1$
+                } catch (Throwable e) {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     @NotNull

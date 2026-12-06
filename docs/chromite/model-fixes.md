@@ -8,6 +8,7 @@
 호출 문의 NULL OUT 값이 0으로 보이던 것(앱 변경 #237)은 "호출 문 OUT 매개변수의 NULL (2026-12-03)"에 있다.
 MariaDB 시퀀스 값의 지연 읽기와 DDL 글의 DB 이름(앱 변경 #224·#225, `MySQLSequence`)은 [schema-compare.md](schema-compare.md) "MariaDB 시퀀스 (2026-12-05)"에 있다.
 이름 찾기가 시퀀스·시노님·인덱스를 찾지 못하던 것(앱 변경 246)은 "이름 찾기의 시퀀스·시노님·인덱스 (2026-12-05)"에 있다.
+앱 변경 229에서 코드로만 본 후보 세 가지(앱 변경 265)는 "코드에서 본 작은 결함 세 가지 (2026-12-06)"에 있다.
 항목마다 증상, 근본 원인(파일:줄, 고치기 전 기준), 같은 원인의 다른 경우, 고친 방법을 적는다. 모두 DBeaver에서 온 코드라 SWT(DBeaver)에도 같은 결함이 있다.
 
 ## SQL Server 매개변수 종류 (#47)
@@ -437,6 +438,105 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   "확인 (2026-12-05, 앱 변경 246)".
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 편집기의 마우스 올림 설명과 Ctrl+클릭(모든 드라이버), `validateFunctions`를 켠 의미 분석(지금 Swing에는 없음).
 
+## 코드에서 본 작은 결함 세 가지 (2026-12-06, 앱 변경 265)
+
+앱 변경 229에서 코드만 읽고 적어 둔 후보 세 가지(`chromite/small-code-findings-265`). 고치기 전 기준 `origin/command` 415c4c57ac. 먼저 시험 DB에서
+재현하고(SQL Server 2022, Oracle 1521 `FREEPDB1`, 사설 작업 공간·설정·데이터 폴더의 앱 사본, 앱 안 시험 에이전트) 실제로 틀린 것만 고쳤다.
+
+### 일반 드라이버 SQL Server 뷰 소스의 `CREATE OR REPLACE VIEW` (닿지 않는 코드, 지움)
+
+- 후보: `SQLServerMetaModel.extractSource`(고치기 전 `:343-345`)가 개체가 `SQLServerView`이면 `CREATE VIEW`를 `CREATE OR REPLACE VIEW`로 바꿨다.
+  SQL Server에는 `CREATE OR REPLACE VIEW`가 없다(`CREATE OR ALTER VIEW`).
+- 확인: 이 메타 모델은 일반(Generic) 공급자 `mssql`(MS SQL Server (Generic): 예전 MS·jTDS 드라이버, Sybase jTDS·jConnect, SAP ASE jConnect, `plugin.xml` 333–560행)의
+  것이다. `extractSource`는 private이고 부르는 곳은 셋뿐이다: `getViewDDL`(`GenericView`), `getProcedureDDL`(`GenericProcedure`), `getTriggerDDL`(트리거의 표,
+  `GenericTableBase`). 이 경로의 뷰는 `createTableOrViewImpl`이 만든 `SQLServerGenericView extends GenericView`다. `SQLServerView`는 전용 SQL Server 드라이버의
+  `SQLServerTableBase extends JDBCTable`의 하위 클래스라 `GenericTableBase`·`GenericProcedure`의 하위 클래스일 수 없다. 그래서 분기는 어떤 드라이버에서도
+  실행되지 않는다(형식으로 확인, 화면 재현 없음).
+- 고친 것: 분기와 쓰지 않게 된 `SQLServerView` 가져오기를 지웠다. 동작은 바뀌지 않는다.
+
+### SQL 생성 ▸ CALL(SQL Server)의 `]`가 든 이름
+
+- 증상: 이름에 `]`가 든 DB·스키마·루틴의 "SQL 생성 ▸ CALL" 글이 실행되지 않았다. 시험: DB `chr_265 db]x`, 스키마 `chr_265]s`, 프로시저 `chr_265 p]1`, 함수 `chr_265 f]1`,
+  대조로 `chr_265`의 `dbo.[chr_265 sp]`(공백만).
+
+  | 고른 것 | 고치기 전 글 / F5 | 고친 뒤 글 / F5 |
+  |---|---|---|
+  | 프로시저 `chr_265 p]1` | `USE [chr_265 db]x]`, `EXEC @return_value = [chr_265]s].[chr_265 p]1]` / 911 `Database 'chr_265 db' does not exist` (`USE` 뒤만 따로 보내면 102 `Incorrect syntax near ']'`) | `USE [chr_265 db]]x]`, `[chr_265]]s].[chr_265 p]]1]` / 성공(1, Return Value 0) |
+  | 함수 `chr_265 f]1` | `SELECT [chr_265]s].[chr_265 f]1]() AS 'Return Value'` / 911 | `[chr_265]]s].[chr_265 f]]1]()` / 성공(7) |
+  | 프로시저 `chr_265 sp`(공백) | `[dbo].[chr_265 sp]` / 성공 | 같음 / 성공 |
+  | 같은 프로시저의 "프로시저 실행 ▸ 쿼리 창에서 열기" | `[chr_265]]s].[chr_265 p]]1]` / 성공 | 같음 / 성공 |
+
+- 근본 원인: `SQLServerDialectBase.generateStoredProcedureCall`(고치기 전 `:326-329`)이 `"USE [" + 이름 + "]"`, `"[" + 스키마 + "].[" + 루틴 + "]"`로
+  손으로 둘렀다. SQL Server 구분 식별자는 이름의 `]`를 `]]`로 써야 한다. 같은 방언의 `quoteIdentifier`(`:441-443`)는 그렇게 하고, "프로시저 실행"
+  (`ProcedureCallScript.sqlServer`)은 `DBUtils.getQuotedIdentifier`를 써서 처음부터 맞았다.
+- 고친 것: 세 이름을 방언의 `quoteIdentifier`로 쓴다. SSMS처럼 늘 대괄호로 두르므로 `]`가 없는 이름의 글은 전과 한 글자도 같다(`DBUtils.getQuotedIdentifier`는
+  필요할 때만 둘러 `[dbo]`가 `dbo`로 바뀌므로 쓰지 않았다).
+- 같은 꼴을 찾은 곳(ext.mssql, ext.mssql.ui 전체에서 `"[" +`, `"]"`, `[%s]`, `[?]` 검색): 위 두 줄 말고는 `quoteIdentifier` 자신(`:442`)과
+  `SQLServerSynonym`·`SQLServerGenericSynonym`의 `"].["` 찾기(서버가 준 대상 이름을 나누는 읽기 코드, 문장을 만들지 않음)뿐이다. 일반 공급자의 예전 jTDS 드라이버
+  매개 변수 `query-set-active-db` = `use [?]`(`plugin.xml:446`)는 `GenericExecutionContext`(ext.generic)가 이름을 그대로 넣는 같은 꼴이지만 이 변경의 두 번들 밖이라
+  고치지 않았다(아래 "남긴 것").
+- 새로 고침 뒤, 다시 연결한 뒤에도 같은 글과 결과였다.
+
+### Oracle 테이블 트리거의 `CREATE OR REPLACE` 판단
+
+- 증상: 이름이 한글로 시작하는 트리거(`CHR_265."트리거_chr_265"`)의 본문에 `CREATE `가 있으면(여기서는 주석 `-- CREATE note`) 수정 창의 글이
+  `TRIGGER "트리거_chr_265" BEFORE INSERT …`로 시작했다. F5는 이 글을 PL/SQL 블록으로 보지 않아 `:NEW`를 묻는 매개 변수 바인딩 창을 띄우고, "무시"하면
+  ORA-00900(SQL 문이 부적합합니다)이었다. 카탈로그의 `LAST_DDL_TIME`도 그대로였다.
+- 근본 원인: `ALL_SOURCE`는 트리거 글을 `TRIGGER <이름>`부터 둔다(시험: `CREATE OR REPLACE`, `NONEDITIONABLE`, 주석, 줄바꿈, 스키마 이름을 붙여 만든 트리거 모두).
+  읽은 정의에 `CREATE OR REPLACE`를 붙이는 `OracleUtils.insertCreateReplace`는 이름을 `"?\w+"?`(ASCII)로만 알아봐 한글로 시작하는 이름에서는 붙이지 않았다
+  (앱 변경 283에서 고침, 아래 "Oracle 원본 글의 이름").
+  그 뒤의 안전장치 `OracleTableTriggerManager.createOrReplaceTriggerQuery`(고치기 전 `:108`)가 글 어디에든 `"CREATE "`가 있으면 붙이지 않았다.
+- 고친 것: 글이 공백·주석 뒤에 `CREATE`로 시작하는지로 정한다(`startsWithCreate`). 본문의 `CREATE`(주석, 문자열, `EXECUTE IMMEDIATE`)는 판단에
+  들지 않는다. 이미 `CREATE OR REPLACE`로 시작하는 글은 전과 같다.
+
+  | 트리거 | 고치기 전 수정 글 / F5 | 고친 뒤 |
+  |---|---|---|
+  | `"트리거_chr_265"`(본문에 `-- CREATE note`) | `TRIGGER "트리거_chr_265" …` / 매개 변수 창, 무시하면 ORA-00900 | `CREATE OR REPLACE TRIGGER "트리거_chr_265" …` / 성공 |
+  | `"트리거2_chr_265"`(본문에 `CREATE` 없음) | `CREATE OR REPLACE TRIGGER …` / 성공 | 같음 / 성공 |
+  | `CHR_265_TRG1`(ASCII 이름, 본문에 `-- CREATE note`) | `CREATE OR REPLACE TRIGGER CHR_265.chr_265_trg1 …` / 성공 | 같음 / 성공 |
+
+- 판단을 정규식에서 앞에서부터 읽는 코드로 바꿈(PR #467의 CodeQL `java/redos` 경고 25·26): 처음 고친 판단은
+  `(?:\s|--[^\n]*|/\*.*?\*/)*CREATE\s` 정규식이었다. 이 식은 건너뛴 주석 안으로 되돌아가 다시 맞춰 본다. 단독 시험(JBR 25)에서 세 가지가 나왔다.
+  - 틀린 답: `-- CREATE x` 줄 다음에 `TRIGGER …`가 오는 글을 `CREATE`로 시작한다고 보았다(`--[^\n]*`가 `--`에서 멈추고 주석 안의 `CREATE`를 맞춤).
+    주석이 글 끝까지 가는 `-- CREATE x`도 같았다.
+  - 시간: `-`만 1만 개 뒤 `TRIGGER`가 550 ms, 2만 개 2.2 s, 4만 개 8.8 s. `--`를 2만 번 이은 글은 8.7 s, 4만 번은 20 s 안에 끝나지 않았다.
+  - 스택: 앞의 공백·주석 줄·블록 주석이 5천 개쯤이면 StackOverflowError.
+
+  지금은 `startsWithCreate`가 글을 앞에서부터 한 번만 읽는다. 공백은 넘기고, `--`는 줄 끝까지, `/*`는 `*/`까지 넘긴 뒤 그 자리에서 `CREATE`와 공백을 본다.
+  넘긴 주석은 다시 보지 않아 주석 안의 `CREATE`는 판단에 들지 않고, 시간은 글 길이에 비례하고, 되부름이 없다. 닫히지 않은 `/*`나 줄바꿈 없이 끝나는 `--` 주석은
+  문장이 없는 글이라 `CREATE`로 시작하지 않는다고 본다(전 정규식과 같은 답, `CREATE OR REPLACE`를 붙임). 공백은 `Character.isWhitespace`라 정규식 `\s`보다
+  넓다(유니코드 공백 포함). 소유 수량자를 쓴 정규식(`(?:\s|--[^\n]*+|/\*.*?\*/)*+CREATE\s`)도 JBR 25에서 같은 답과 선형 시간이었지만, 맞는지가 정규식 엔진의
+  되돌아가지 않는 규칙과 반복 구현(스택)에 기대고 정적 분석이 그것을 알아보는지도 따로 확인해야 해서, 그런 기댐이 없는 읽기 코드를 골랐다.
+
+  | 글 | 전 정규식 | `startsWithCreate` |
+  |---|---|---|
+  | `-- CREATE x` 줄 + `TRIGGER …` | `CREATE`로 봄(틀림) | 아님 |
+  | `-- CREATE x`(글 끝) | `CREATE`로 봄(틀림) | 아님 |
+  | `/* a */ CREATE TRIGGER …`, `-`×80 줄 + `CREATE …`, `create\tTRIGGER` | 맞음 | 맞음 |
+  | `TRIGGER …`(본문에 `-- CREATE y`), `/* CREATE x */ TRIGGER`, 닫히지 않은 `/*`, `CREATEX`, `CREATE`(글 끝) | 아님 | 아님 |
+  | `-`×4만 + `TRIGGER` | 8.8 s | 0 ms |
+  | `--`×4만 | 20 s 넘음 | 0 ms |
+  | 공백·주석 줄·블록 주석 5천~4만 개 + `TRIGGER`/`CREATE` | StackOverflowError | 2 ms 이하, 맞는 답 |
+
+- 앱에서 이 틀린 답이 났는지: 나지 않는다. 관리자가 받는 글은 수정(`SourceScripts.generateAlter`)이든 스키마 비교든 `OracleTrigger.getObjectDefinitionText`가
+  `ALL_SOURCE`에서 읽은 것이고, Swing에는 트리거 글을 고쳐 관리자에 넘기는 편집기가 없다. Oracle은 `CREATE OR REPLACE` 와 `TRIGGER` 사이의
+  주석 줄(`-- CREATE note`)을 저장하지 않는다. 그렇게 만든 `"트리거3_chr_265"`의 `ALL_SOURCE` 첫 줄은 `TRIGGER "트리거3_chr_265" …`였고,
+  고치기 전 빌드(931a58a240)의 수정 글도 `CREATE OR REPLACE TRIGGER "트리거3_chr_265" …`, F5 성공이었다. 고친 뒤에도 같다.
+  그래서 이 바꿈은 앱 증상이 아니라 판단 코드 자체의 틀린 답·시간·스택을 고친 것이다.
+
+- 같은 꼴을 찾은 곳(ext.oracle 전체): `contains("CREATE ")`는 이 한 곳뿐이다. `OracleMaterializedViewManager`(`:131`)의 `contains("CREATE MATERIALIZED VIEW")`는
+  비슷하지만 글이 `DBMS_METADATA`의 전체 DDL이라 늘 그 말로 시작하고, 구체화된 뷰는 Swing의 수정 대상이 아니어서(`DBSView`가 아님) 바꾸지 않았다.
+  프로시저·패키지는 읽은 정의를 그대로 쓰고, 형식 본문은 늘 붙인다(`CREATE`가 없는 글). `YashanDBTableTriggerManager`는 이 관리자를 물려받아 같이 고쳐진다.
+
+### 남긴 것 (앱 변경 265)
+
+- `OracleUtils.insertCreateReplace`(`:713`)의 이름 패턴 `"?\w+"?`는 ASCII라 한글로 시작하는 Oracle 이름을 알아보지 못했다. 그런 프로시저(`"프로시저_chr_265"`)의
+  수정 글은 `PROCEDURE "프로시저_chr_265" IS …`로 시작해 `CREATE`가 없었다(이 변경의 고치기 전·뒤 같음, 프로시저 관리자는 붙이지 않음).
+  앱 변경 283에서 고쳤다(아래 "Oracle 원본 글의 이름").
+- 일반 공급자 예전 jTDS 드라이버의 `use [?]`(ext.generic `GenericExecutionContext`가 이름을 그대로 넣음): `]`가 든 DB 이름이면 같은 911이 날 것이다(코드로 판단, 확인하지 않음).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server "SQL 생성 ▸ CALL"(전용·일반 공급자, Sybase 방언 포함), Oracle·YashanDB 테이블 트리거의
+  수정·저장(관리자의 `CREATE OR REPLACE`), 일반 공급자 SQL Server·Sybase 개체의 소스 보기(동작 변화 없음).
+
 ## Oracle 원본 글의 이름 (앱 변경 283)
 
 앱 변경 265에서 찾은 것(`chromite/oracle-create-replace-names`). 고치기 전 기준 `origin/command` 415c4c57ac.
@@ -533,5 +633,10 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   시퀀스·시노님·인덱스 목록(Object Explorer 트리 항목의 getter)을 봄. 회귀 테스트는 실행하지 않았다.
 - 2026-12-05 같은 절의 후속 수정(앱 변경 252, `chromite/ctrl-click-unopened-db`): 그 조회가 아직 열지 않은 PostgreSQL 데이터베이스를 열지 않음.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-06 "코드에서 본 작은 결함 세 가지"(앱 변경 265, `chromite/small-code-findings-265`): 일반 SQL Server 메타 모델의 닿지 않는 `CREATE OR REPLACE VIEW`
+  분기를 지움, SQL 생성 ▸ CALL(SQL Server)의 이름을 방언의 `quoteIdentifier`로 씀, Oracle 테이블 트리거 관리자가 글의 첫 낱말로 `CREATE OR REPLACE`를 정함.
+  머리말에 자리를 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 같은 절의 후속 수정(앱 변경 265, PR #467 CodeQL `java/redos`): Oracle 테이블 트리거의 `CREATE` 판단을 정규식에서 앞에서부터 읽는
+  `startsWithCreate`로 바꿈. 주석 안으로 되돌아가 생기던 틀린 답, 제곱 시간, StackOverflowError. 앱 증상은 없음을 확인. 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 "Oracle 원본 글의 이름"(앱 변경 283, `chromite/oracle-create-replace-names`): `insertCreateReplace`·`normalizeSourceName`·YashanDB가
   이름을 Oracle 규칙대로 알아봄(한글로 시작하는 이름의 수정 글에 `CREATE OR REPLACE`, 본문 주석·중첩 루틴으로 개체 이름이 바뀌던 것). 회귀 테스트는 실행하지 않았다.

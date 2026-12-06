@@ -438,6 +438,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-05 중지한 실행 끝의 현재 DB/스키마 읽기({@link #readSessionDefaults})를 실행의 취소된 모니터 대신 자기 모니터로 함. 읽기는 서버에서
  *   성공했지만 쿼리 관리자가 취소된 모니터의 문장을 사용자의 취소 오류로 기록해 네 DB 모두 중지 뒤 ERROR 행이 보였다
  *   (앱 변경 221, docs/chromite/swing-sql-editor-session-ui.md "중지한 실행 끝의 읽기")
+ * - 2026-12-06 {@link #readSessionDefaults}의 설명: 쿼리 관리자는 이제 이미 취소된 모니터로 시작한 문장을 취소로 기록하지 않으므로(앱 변경 269)
+ *   자기 모니터로 읽는 이유는 취소된 모니터에서 읽지 않는 개체 캐시(아직 읽지 않은 DB·스키마 목록)뿐이다. 동작은 같다
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3286,11 +3288,10 @@ final class SqlEditorPanel extends JPanel {
      * and keep the values known before.
      * <p>
      * After Stop the run's monitor stays canceled, and the read at the end of the run ({@code onEndSqlJob}) still has to
-     * happen: a canceled batch may have run its USE. Under the canceled monitor the read ran and succeeded, but the Query
-     * Manager records every statement of a canceled monitor as canceled by the user (an ERROR line on every database),
-     * and the model's object caches do not load on a canceled monitor. So it reads with a monitor of its own then. The
-     * Stop has already gone to the canceled statement only ({@code AbstractJob} cancels that block once); nothing cancels
-     * this read.
+     * happen: a canceled batch may have run its USE. The model's object caches do not load on a canceled monitor
+     * ({@code JDBCObjectCache.loadObjects}), so a database or schema list that is not cached yet would not be read for
+     * the name the USE chose. So it reads with a monitor of its own then. The Stop has already gone to the canceled
+     * statement only ({@code AbstractJob} cancels that block once); nothing cancels this read.
      */
     private static void readSessionDefaults(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context) {
         DBCExecutionContextDefaults<?, ?> defaults = context.getContextDefaults();

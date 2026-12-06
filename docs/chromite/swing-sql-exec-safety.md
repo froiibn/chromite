@@ -427,8 +427,8 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
   커밋·롤백하지 않는다: 문장이 서버에 가지 않아 트랜잭션이 생기지 않는다. 생산자의 기존 트랜잭션 처리(새 연결이면 끝에 롤백)는 바꾸지 않았다.
   결과 뷰어의 다시 읽기·열 값 목록·저장 뒤 새로 고침도 같은 메서드를 거치지만, 그것들은 이미 실행해 읽은 SELECT를 다시 읽으므로 판단에 걸리지 않는다.
 - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): `EXEC`, `CALL`, PL/SQL 블록, 쓰는 함수를 부르는 `SELECT`.
-  SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 UNKNOWN으로 읽어(구문 오류는 없음) 쓰는 문장으로 판단되지 않는다.
-  이것은 쿼리 창에서도 같다(아래 표의 쿼리 창 줄). 판단 자체를 고치는 일은 이 변경의 범위 밖이다.
+  이 변경 때 SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 주지 못해(구문 오류도 없음) 쓰는 문장으로 판단되지
+  않았다(아래 표의 "판단 못 함", 쿼리 창도 같음). 앱 변경 276에서 판단을 고쳐 둘 다 거절한다(아래 "형식을 받지 못한 쓰는 문장").
 
 ### 확인 (2026-12-06)
 
@@ -451,6 +451,7 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
 
 Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다"), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글).
 후 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
+"판단 못 함"인 세 칸(SQL Server `INSERT … OUTPUT`, `WITH … DELETE … OUTPUT`, 쿼리 창의 같은 INSERT)은 앱 변경 276 뒤 앱 거절이다(아래 "확인 (앱 변경 276)").
 
 ### 부트스트랩 초기 쿼리 (조사만, 바꾸지 않음)
 
@@ -472,6 +473,75 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
   2. 경고만: 연결 설정 대화상자(ui.swing)에서 읽기 전용과 쓰는 초기 쿼리를 함께 저장할 때 알림. 연결 때 동작은 그대로.
   3. 그대로 둠: 초기 쿼리는 연결 소유자가 적는 설정이라고 보고 문서에만 적는다.
 
+## 형식을 받지 못한 쓰는 문장 (2026-12-06, 앱 변경 276)
+
+읽기 전용 판단(`SQLReadOnlyCheck.isWriting`)이 SQL Server `INSERT … OUTPUT`을 쓰는 문장으로 보지 않아 쿼리 창이 읽기 전용 연결에서 실행·커밋했다(앱 변경 266에서 찾음).
+
+- **근본 원인.** 판단은 JSQLParser가 준 형식에 기댄다: `SQLQuery.isMutatingStatement`(`model` `SQLQuery.java:913-931`)는 파서가 돌려준 문장 객체의
+  종류(Insert, Update, Delete, Merge, Create…)를 본다. JSQLParser 5.3의 `CCJSqlParser.Statement()`(`SQLSemanticProcessor.parseQuery`, `SQLSemanticProcessor.java:151-154`)는
+  읽지 못한 문장 여럿에 **문장도 오류도 없이** null을 돌려주고, `SQLQuery.parseQuery`(`SQLQuery.java:194-336`)는 그것을 형식 UNKNOWN, 구문 오류 없음으로 둔다.
+  또 파서가 읽었어도 `SQLQuery`가 형식을 두지 않는 종류(`Upsert`=REPLACE·UPSERT, `Comment`)도 UNKNOWN이다. 판단의 나머지 길은 이것을 받지 못했다:
+  `isDrop`의 LSM 판단은 구문 오류가 있을 때만 돌고(`SQLReadOnlyCheck.isDrop`), LSM 객체 작업 인식(`SQLObjectOperationRecognizer.recognizeAll`)은
+  CREATE·DROP·ALTER 같은 DDL 머리만 읽는다. 그래서 형식을 받지 못한 DML은 어디에도 걸리지 않았다.
+- **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** 파서가 형식을 주지 못한 문장(`getType() == UNKNOWN`)만 문장의 머리 말로 판단한다(`isUntypedWriting` → `isWritingHead`).
+  - 첫 낱말이 데이터나 개체를 바꾸는 문장만 시작하는 낱말: INSERT, UPDATE, DELETE, MERGE, UPSERT, REPLACE, TRUNCATE, RENAME, CREATE, DROP. 또는 두 낱말
+    COMMENT ON, BULK INSERT, LOAD DATA, LOAD XML.
+  - COPY는 괄호 밖 첫 방향 낱말이 FROM일 때(표에 행을 넣음). `COPY (SELECT …) TO`·`COPY t TO`는 읽기.
+  - WITH는 CTE 목록 뒤의 문장 머리와 각 CTE 본문(AS·MATERIALIZED 뒤 괄호)의 머리를 같은 규칙으로 본다. 문자열·따옴표 이름·주석은 건너뛴다.
+  - ALTER는 넣지 않았다: Oracle `ALTER SESSION`이 같은 낱말로 세션만 바꾸므로 머리로 가릴 수 없다.
+  - **SELECT·읽는 CTE를 잘못 거절할 수 없는 이유.** 파서가 형식을 준 문장(SELECT, 읽는 CTE)은 이 규칙을 타지 않는다. 형식을 받지 못한 읽는 CTE
+    (SQL Server `… OPTION (MAXRECURSION n)`)는 본문과 본문 뒤 문장의 머리가 SELECT라 읽기로 남는다. 규칙의 낱말로 시작하는 읽는 문장은 지원 DB에 없다
+    (REPLACE 함수, `"insert"` 같은 이름은 문장 머리가 아님).
+  - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): EXEC, CALL, BEGIN 블록, DO, 쓰는 함수를 부르는 SELECT는 머리가 규칙의 낱말이 아니라 전처럼 서버로 간다.
+    UNKNOWN을 거절로 바꾸지 않았다.
+- **쓰는 곳.** 같은 판단을 쓰는 쿼리 창(F5, `@include`), Query Library 예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기가 모두 바뀐다. 번들은 `model.sql` 하나.
+- **함께 바뀌는 것.** SQL Server `UPDATE STATISTICS`, PostgreSQL `CREATE EXTENSION`, MySQL `CREATE USER`, `UPSERT`도 이제 거절된다(통계·개체를 바꿈).
+- **남은 것(형식을 받지 못하고 머리로도 가리지 않음, 고치지 않음).** `ALTER USER`(SQL Server), `ALTER DEFAULT PRIVILEGES`(PostgreSQL), 유지 관리 문
+  (`VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `OPTIMIZE TABLE`, `DBCC …`, Oracle `ANALYZE`·`FLASHBACK TABLE`·`PURGE RECYCLEBIN`·`AUDIT`), `LOCK TABLE(S)`,
+  `DISABLE/ENABLE TRIGGER`, `SET IDENTITY_INSERT`, `SECURITY LABEL`, `REFRESH MATERIALIZED VIEW`, `HANDLER`, `SELECT … INTO`가 아닌 SQL Server 임시 표 문장 등.
+  유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다. Oracle `SELECT … FOR UPDATE`는 SELECT로 읽혀 읽기로 판단되고(잠금만 잡음) 바꾸지 않았다.
+  Oracle `EXPLAIN PLAN FOR`는 `PLAN_TABLE`에 행을 쓰지만 머리가 EXPLAIN이라 전처럼 보낸다.
+
+### 확인 (앱 변경 276, 2026-12-06)
+
+"전"은 `chromite/readonly-query-export`(`b7ef810a38`)의 빌드, "후"는 이 브랜치의 빌드. 읽기 전용 연결 다섯 개(자동 커밋)에서 앱 안 시험 에이전트가 문장마다
+판단(`SQLReadOnlyCheck.isWriting`, 파서 결과 포함)을 적고 같은 문장을 쿼리 창 실행 길로 실행했다. 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖 별도 세션으로 봤다.
+증거: `D:\Tools\_scratch\readonly-classifier-output\s\before|after\1*.summary.txt`, `*.state.txt`, `shots\ms-after-qw-insert-output.png`.
+
+쓰는 문장(판단 전 → 후, 쿼리 창에서 일어난 일 전 → 후):
+
+| DB | 문장 | 파서 | 전 | 후 |
+|---|---|---|---|---|
+| SQL Server 2022 | `INSERT … OUTPUT … VALUES` | 없음 | 쓰지 않음, **실행·커밋(행 101)** | 쓰는 문장, 앱 거절 |
+| SQL Server | `INSERT … OUTPUT … INTO tbl` | Insert | 앱 거절 | 같음 |
+| SQL Server | `UPDATE … OUTPUT` | Update | 앱 거절 | 같음 |
+| SQL Server | `DELETE … OUTPUT` | 없음 | **실행·커밋(id 2 지워짐)** | 앱 거절 |
+| SQL Server | `MERGE … OUTPUT $action` | 없음 | **실행·커밋(행 103)** | 앱 거절 |
+| SQL Server | `WITH … INSERT` / `WITH … UPDATE` | Insert/Update | 앱 거절 | 같음 |
+| SQL Server | `WITH … DELETE … OUTPUT` | 없음 | **실행·커밋(id 4 지워짐)** | 앱 거절 |
+| SQL Server | `WITH … MERGE` | 없음 | 보냄(서버 오류 10713: 세미콜론 없음) | 앱 거절 |
+| SQL Server | `SELECT … INTO`, `TRUNCATE` | Select/Truncate | 앱 거절 | 같음 |
+| SQL Server | `BULK INSERT … FROM 'file'` | 없음 | 보냄(서버 오류 4860: 파일 없음) | 앱 거절 |
+| PostgreSQL 17 | 쓰는 CTE, `ON CONFLICT … RETURNING`, `TRUNCATE`, `SELECT … INTO`, `MERGE`, `WITH … INSERT` | 형식 있음 | 앱 거절 | 같음 |
+| PostgreSQL | `COPY t FROM STDIN` | 없음 | 보냄, 서버 거절(25006) | 앱 거절 |
+| PostgreSQL | `COMMENT ON TABLE` | Comment | 보냄, 서버 거절(25006) | 앱 거절 |
+| MariaDB 11.8·MySQL 8.4 | `REPLACE INTO` | Upsert | 보냄, 서버 거절(1792) | 앱 거절 |
+| MariaDB·MySQL | `ON DUPLICATE KEY UPDATE`, `TRUNCATE`, `RENAME TABLE`, `INSERT … RETURNING`, 다중 표 DELETE | 형식 있음 | 앱 거절 | 같음 |
+| MariaDB·MySQL | `LOAD DATA INFILE` | 없음 | 보냄, 서버 거절(1792) | 앱 거절 |
+| Oracle 26ai(1521) | `INSERT ALL … SELECT` | 없음 | **실행·커밋(행 110, 111)** | 앱 거절 |
+| Oracle | `INSERT FIRST …` | 없음 | **실행·커밋(행 113)** | 앱 거절 |
+| Oracle | `MERGE`, `TRUNCATE` | 형식 있음 | 앱 거절 | 같음 |
+| Oracle | `COMMENT ON TABLE` | Comment | **실행(주석이 남음)** | 앱 거절 |
+| Oracle | `SELECT … FOR UPDATE` | Select | 읽기, 실행 | 같음(바꾸지 않음) |
+
+읽는 문장(전·후 모두 판단 "쓰지 않음", 쿼리 창에서 실행됨): SQL Server `SELECT id AS [output], v AS inserted`, 읽는 CTE 셋(열 목록, `OPTION (MAXRECURSION)`로
+파서가 형식을 주지 못한 것 포함), 문자열 안의 `'INSERT INTO x'`, `SET NOCOUNT ON`, `USE`, `EXEC sp_help`. PostgreSQL `EXPLAIN SELECT`, `SHOW`, `SET search_path`
+(파서 결과 없음), 읽는 CTE(`MATERIALIZED`, `RECURSIVE`), `SELECT 1 AS "insert"`, `COPY (SELECT …) TO STDOUT`(판단은 읽기, 드라이버가 0A000으로 못 함, 전과 같음).
+MariaDB·MySQL `SHOW TABLES`, `EXPLAIN`, `SET NAMES`, `USE`, `SELECT REPLACE(…)`, 읽는 CTE. Oracle SELECT, 읽는 CTE·재귀 CTE, `ALTER SESSION SET`, `EXPLAIN PLAN FOR`.
+
+원본이 쿼리인 내보내기(SQL Server, 저장된 작업을 연결 자신으로): `INSERT … OUTPUT`·`WITH … DELETE … OUTPUT` 작업이 앱 변경 266 뒤에도 실행·커밋됐는데, 후에는 같은 글로 실패하고
+파일을 만들지 않는다. 기준 SELECT 작업은 5행을 내보낸다. 후 실행 뒤 다섯 DB의 표·행·주석은 처음 그대로이고 SQL Server·PostgreSQL에 열린 트랜잭션은 없었다.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -484,19 +554,47 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
 
 - 메시지 탭의 오류 글(`ErrorText.describeMessages`, 메시지 탭만 씀)에 한 줄을 더한다: "쿼리 창을 자동 커밋으로 바꾼 뒤 실행하십시오(쿼리 > 자동 커밋)."
   / "Switch the query window to auto-commit, then run it (Query > Auto-Commit)."(`ErrorMessages.error_needs_auto_commit`).
-- 조건: 오류의 원인 사슬에 SQLSTATE 25001인 `SQLException`이 있고, 그 문장이 돈 세션(`DBCException.getExecutionContext`)이 수동 커밋이다(쿼리 관리자의 메모리 기록,
-  `QMTransactionState.isTransactionMode`, 서버를 부르지 않음). 오류 글을 읽지 않는다. 자동 커밋 창에서 `BEGIN` 뒤의 25001은 자동 커밋으로 바꿔도 풀리지 않으므로
-  안내하지 않는다. 세션을 모르면 안내하지 않는다.
+- 조건(2026-12-06부터, 앱 변경 #268): 그 문장이 돈 세션(`DBCException.getExecutionContext`)이 수동 커밋이고(쿼리 관리자의 메모리 기록,
+  `QMTransactionState.isTransactionMode`, 서버를 부르지 않음), 그 세션의 데이터 원본이 오류를 "트랜잭션 안에서 실행할 수 없음"으로 가른다
+  (`DBExecUtils.discoverErrorType` = `DBPErrorAssistant.ErrorType.TRANSACTION_NOT_ALLOWED`). 가르는 것은 서버의 답이다(아래 "원인으로 가름"). 오류 글을 읽지 않는다.
+  자동 커밋 창에서 `BEGIN` 뒤의 거절은 자동 커밋으로 바꿔도 풀리지 않으므로 안내하지 않는다. 세션을 모르면 안내하지 않는다.
+  2026-12-05의 처음 조건은 "원인 사슬에 SQLSTATE 25001"이었다.
 - 대화상자, 자동 전환, 다시 실행은 없다. 자동 커밋으로 바꾸는 것은 사용자가 쿼리 메뉴나 도구 막대의 커밋 방식 단추로 하고, 그 전환은 전처럼 열린(중단된) 트랜잭션을
   커밋 / 롤백 / 취소로 먼저 묻는다([transactions.md](transactions.md) "커밋 방식 전환"). 앱이 스스로 자동 커밋으로 실행하면 묵시적 커밋이 되므로 하지 않는다.
 
-### 다른 DB
+### 원인으로 가름 (2026-12-06, 앱 변경 #268)
 
-- SQL Server: 같은 종류의 거절(`CREATE DATABASE` 등을 트랜잭션 안에서 실행)은 오류 226 "… not allowed within multi-statement transaction", SQLSTATE `S0005`다.
-  25001이 아니라서 안내가 붙지 않는다(수동 커밋 창에서 `SELECT` 뒤 `CREATE DATABASE`로 확인). 오류 번호(226, 574 등)로 붙이는 것은 이번 범위(SQLSTATE) 밖이다.
-- MySQL·MariaDB: DDL이 바로 커밋되어 이런 거절이 없다. 25001은 트랜잭션 중의 `SET TRANSACTION`(1568)에 쓰이고, 자동 커밋에서는 실행되므로 안내가 맞다.
-- PostgreSQL의 `SET TRANSACTION ISOLATION LEVEL`을 트랜잭션의 첫 문장이 아닌 곳에서 실행해도 25001이다. 이때 안내는 정확하지 않다(자동 커밋에서는 경고만 내고
-  효과가 없다). SQLSTATE만으로는 구별할 수 없어 남겼다.
+처음(#231) 조건인 SQLSTATE 25001은 두 원인을 하나로 묶고, SQL Server의 같은 거절은 놓쳤다. 2026-12-06 수동 커밋 쿼리 창과 JDBC로 서버의 답을 확인했다
+(SQL Server 2022, PostgreSQL 17, MySQL 8.4, MariaDB 11.8, Oracle 26ai).
+
+- PostgreSQL: 25001이 둘이다. 오류 번호는 없다(0).
+  - 트랜잭션 블록 안에서 실행할 수 없음: `VACUUM`, `CREATE`·`DROP DATABASE`, `CREATE INDEX CONCURRENTLY`, `ALTER SYSTEM` 등. 서버 루틴(오류 필드 R)은 `PreventInTransactionBlock`.
+    자동 커밋에서 실행된다. 안내가 맞다.
+  - 트랜잭션의 첫 문장이어야 함: 첫 문장 뒤의 `SET TRANSACTION ISOLATION LEVEL`(루틴 `call_enum_check_hook`), `… [NOT] DEFERRABLE`(`call_bool_check_hook`),
+    `… SNAPSHOT`(`ImportSnapshot`), "must be called before any query". 자동 커밋에서는 경고(25P01 "SET TRANSACTION can only be used in transaction blocks")만 내고
+    효과가 없다. 안내가 틀렸다. 수동 커밋 창에서 롤백·커밋 바로 뒤 첫 문장으로 실행하면 된다(확인: 그 뒤 `SHOW transaction_isolation` = serializable).
+  - 루틴 이름은 메시지와 달리 번역되지 않는 서버의 값이라 그것으로 가른다(`PostgreDataSource.discoverErrorType`, `PostgreConstants.ROUTINE_PREVENT_IN_TRANSACTION_BLOCK`).
+    드라이버(pgjdbc)의 `ServerErrorMessage.getRoutine()`을 리플렉션으로 읽는다(드라이버는 번들 의존이 아님, `PostgreServerOutputReader`와 같은 방식).
+- SQL Server: 이런 거절은 25001이 아니라 오류 번호로 온다. 드라이버(mssql-jdbc)의 SQLSTATE는 "S000" + 오류의 상태 번호라 원인을 말하지 않는다
+  (#231 때 이 절은 226을 "SQLSTATE `S0005`"라고 적었으나, 그것은 `CREATE DATABASE`의 상태 5일 뿐이다. `ALTER DATABASE`의 226은 `S0006`).
+  수동 커밋 창(`SELECT` 뒤, `@@TRANCOUNT` = 1)에서 확인한 번호와 `sys.messages`의 글:
+  - 226 "%ls statement not allowed within multi-statement transaction." (`CREATE DATABASE` → S0005, `ALTER DATABASE … SET RECOVERY` → S0006)
+  - 574 "%ls statement cannot be used inside a user transaction." (`DROP DATABASE`, `CREATE FULLTEXT CATALOG` → S0000)
+  - 3021 "Cannot perform a backup or restore operation within a transaction." (`BACKUP DATABASE`, 뒤에 3013; JDBC로만 확인)
+  - 15002 "The procedure '%s' cannot be executed within a transaction." (`sp_monitor` → S0001; `master`의 시스템 프로시저 53개의 정의에 이 번호가 있음)
+
+  `SQLServerDataSource.discoverErrorType`이 이 네 번호(`SQLServerConstants`)를 가른다. 거절 뒤에도 트랜잭션은 열린 채다(`@@TRANCOUNT` = 1, PostgreSQL처럼 중단되지 않음).
+- MySQL·MariaDB: DDL이 바로 커밋되어 이런 거절이 없다. 25001은 트랜잭션 중의 `SET TRANSACTION`(1568 "Transaction characteristics can't be changed while
+  a transaction is in progress")뿐이다. #231 때 이 절은 "자동 커밋에서는 실행되므로 안내가 맞다"고 적었으나 틀렸다. 자동 커밋에서 `SET TRANSACTION`(SESSION 없음)은
+  다음 트랜잭션, 곧 다음 문장 하나에만 걸린다(바로 뒤 `@@transaction_isolation`이 다시 REPEATABLE-READ). PostgreSQL의 둘째 경우와 같은 원인이다.
+  `MySQLDataSource`는 이 오류를 따로 가르지 않으므로 이제 안내가 붙지 않는다(ext.mysql은 바꾸지 않음). 트랜잭션 중의 `SET @@SESSION.sql_log_bin`(1694, HY000)도 같은 종류다.
+- Oracle: DDL이 묵시적으로 커밋되어 이런 거절이 없다. 첫 문장 뒤 `SET TRANSACTION`은 ORA-01453(SQLSTATE 72000), 트랜잭션 중 `ALTER SESSION ENABLE PARALLEL DML`은
+  ORA-12841(72000)이고 둘 다 전에도 후에도 안내가 없다.
+- 둘째 원인("첫 문장이어야 함")에 따로 안내를 두지 않았다. 맞는 안내는 "커밋하거나 롤백한 뒤 첫 문장으로 실행하십시오"이지만 새 글 키가 들고, 서버의 오류 글이 이미
+  그것을 말한다("must be called before any query", "can't be changed while a transaction is in progress").
+- 다른 드라이버(분류가 없는 데이터 원본)의 25001에는 이제 안내가 붙지 않는다.
+- 묵시적 커밋(MySQL·MariaDB·Oracle의 DDL): 쿼리 창의 트랜잭션 상태가 맞게 바뀐다. INSERT 뒤 열림(CHANGES) → `CREATE TABLE` 뒤 닫힘, 이어진 `ROLLBACK` 뒤에도
+  INSERT가 남음(커밋됨). 이 동작은 바꾸지 않았다.
 
 ### 확인
 
@@ -511,6 +609,34 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
 
 증거: `D:\Tools\_scratch\pg-manual-commit-guidance\s\before\22-25001.txt.log`, `…\s\after\20-window.txt.log`, `21-autocommit.txt.log`,
 그림 `…\s\before\shots\22-vacuum-25001.png`, `…\s\after\shots\21-vacuum-25001-guidance.png`.
+
+### 확인 (2026-12-06, 앱 변경 #268)
+
+"전"은 `415c4c57ac`의 빌드, "후"는 이 브랜치의 빌드. 수동 커밋 쿼리 창, 앱 안 시험 에이전트. "안내"는 "쿼리 창을 자동 커밋으로 바꾼 뒤 실행하십시오(쿼리 > 자동 커밋)."
+SQL Server의 후 문장은 `IF @@TRANCOUNT > 0 …`로 감쌌다(트랜잭션이 없으면 아무것도 실행하지 않게; 서버의 답은 같은 번호·상태).
+
+| DB | 문장 | 서버의 답 | 전 | 후 |
+|---|---|---|---|---|
+| PostgreSQL 17 | `SELECT` 뒤 `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` | 25001, 루틴 `call_enum_check_hook` | 오류 + 안내(틀림) | 오류만 |
+| PostgreSQL 17 | `SELECT` 뒤 `SET TRANSACTION DEFERRABLE` | 25001, `call_bool_check_hook` | 오류 + 안내(틀림) | 오류만 |
+| PostgreSQL 17 | `VACUUM chr_268_t` | 25001, `PreventInTransactionBlock` | 오류 + 안내 | 오류 + 안내 |
+| PostgreSQL 17 | `CREATE DATABASE chr_268_x` | 25001, `PreventInTransactionBlock` | (#231에서 안내) | 오류 + 안내 |
+| PostgreSQL 17 | 롤백 뒤 첫 문장 `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` | 성공(`SHOW` = serializable) | 성공 | 성공 |
+| PostgreSQL 17 | `SELECT 1/0` | 22012 | 오류만 | 오류만 |
+| PostgreSQL 17 | 다시 연결 뒤 `VACUUM chr_268_t` | 25001 | — | 오류 + 안내 |
+| SQL Server 2022 | `SELECT`(`@@TRANCOUNT` = 1) 뒤 `CREATE DATABASE chr_268_x` | 226 / S0005 | 오류만 | 오류 + 안내 |
+| SQL Server 2022 | `ALTER DATABASE chr_268 SET RECOVERY FULL` | 226 / S0006 | 오류만 | 오류 + 안내 |
+| SQL Server 2022 | `EXEC sp_monitor` | 15002 / S0001 | 오류만 | 오류 + 안내 |
+| SQL Server 2022 | `CREATE FULLTEXT CATALOG chr_268_ft` | 574 / S0000 | 오류만 | 오류 + 안내 |
+| SQL Server 2022 | `SELECT * FROM chr_268_nope` | 208 / S0002 | 오류만 | 오류만 |
+| SQL Server 2022 | 끊고 다시 연결한 뒤 `CREATE DATABASE chr_268_x` | 226 / S0005 | — | 오류 + 안내 |
+| MySQL 8.4 | `INSERT` 뒤 `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` | 1568 / 25001 | 오류 + 안내(틀림) | 오류만 |
+| MariaDB 11.8 | 같음 | 1568 / 25001 | 오류 + 안내(틀림) | 오류만 |
+| Oracle 26ai(1521, 대조) | `INSERT` 뒤 `SET TRANSACTION READ ONLY` | ORA-01453 / 72000 | 오류만 | 오류만 |
+| MySQL·MariaDB·Oracle | `INSERT` 뒤 `CREATE TABLE`, `ROLLBACK` | 묵시적 커밋 | 창 상태 열림 → 닫힘, INSERT 남음 | 같음 |
+
+BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확인하지 않았다(JDBC로 트랜잭션 안의 3021·3013만 확인). SQL Server에서 자동 커밋으로 바꾼 뒤의 실행은
+새 DB를 만들게 되므로 확인하지 않았다. 증거: `D:\Tools\_scratch\transaction-error-guidance\s\before|after\*.txt.log`, 그림 `…\shots\*.png`.
 
 ## upstream(SWT) 대비 변경점
 
@@ -600,3 +726,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-06 원본이 쿼리인 내보내기(저장된 작업 포함)의 읽기 전용 연결(앱 변경 266, `chromite/readonly-query-export`): `SQLQueryDataContainer.readData`가
   보내기 전에 `SQLReadOnlyCheck`로 판단해 바꾸는 문장을 보내지 않고 같은 글로 실패. 전에는 SQL Server·Oracle에서 저장된 작업의 쓰는 쿼리가 실행되고
   연결 자신으로 돌리면 커밋됐다. 부트스트랩 초기 쿼리는 조사만 하고 선택지를 적음. 위 "쿼리 원본 내보내기의 읽기 전용 연결". 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 파서가 형식을 주지 못한 쓰는 문장(앱 변경 276, `chromite/readonly-classifier-output`): `SQLReadOnlyCheck.isUntypedWriting`이 문장 머리 말로 판단.
+  전에는 SQL Server `INSERT/DELETE/MERGE … OUTPUT`, `WITH … DELETE … OUTPUT`, Oracle `INSERT ALL/FIRST`·`COMMENT ON`이 읽기 전용 연결의 쿼리 창에서 실행·커밋됐다.
+  위 "형식을 받지 못한 쓰는 문장". 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 자동 커밋 안내를 원인으로 붙임(앱 변경 #268, `chromite/transaction-error-guidance`, 사용자 결정 "권장대로"): SQLSTATE 25001 대신
+  `DBPErrorAssistant.ErrorType.TRANSACTION_NOT_ALLOWED`(PostgreSQL 루틴 `PreventInTransactionBlock`, SQL Server 226·574·3021·15002). SET TRANSACTION의 25001
+  (PostgreSQL, MySQL·MariaDB 1568)에 붙던 틀린 안내를 없애고 SQL Server에 안내를 붙임. 226의 "SQLSTATE S0005"와 "1568 안내가 맞다"는 틀린 줄을 고침.
+  위 "원인으로 가름". 회귀 테스트는 실행하지 않았다.
