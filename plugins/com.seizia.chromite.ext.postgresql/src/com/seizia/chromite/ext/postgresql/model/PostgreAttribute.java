@@ -48,6 +48,14 @@ import java.util.function.Function;
 
 /**
  * PostgreAttribute
+ *
+ * 설계(Chromite): identity는 PostgreSQL이 받는 형식(smallint, integer, bigint)의 열에서만 정할 수 있다({@link #isIdentityType()}).
+ * 다른 형식에 정하면 CREATE가 "identity column type must be smallint, integer, or bigint"로 실패한다. 정할 수 없다고 알려 주면
+ * 다른 DB의 자동 생성 열을 옮기는 스키마 비교가 실패할 문장 대신 주석을 남긴다(Oracle NUMBER IDENTITY → numeric).
+ *
+ * 변경 이력:
+ * - 2026-12-06 identity 속성은 정수 형식의 열에서만 편집할 수 있음 (docs/chromite/schema-compare.md
+ *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable
@@ -301,9 +309,21 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
     }
 
     @Nullable
-    @Property(viewable = true, editableExpr = "!object.table.view", order = 28)
+    @Property(viewable = true, editableExpr = "!object.table.view && object.isIdentityType()", order = 28)
     public PostgreAttributeIdentity getIdentity() {
         return identity;
+    }
+
+    /**
+     * Whether the column's type takes an identity: PostgreSQL makes identities of smallint, integer and bigint only
+     * ("identity column type must be smallint, integer, or bigint").
+     */
+    public boolean isIdentityType() {
+        if (dataType == null) {
+            return false;
+        }
+        long typeOid = dataType.getObjectId();
+        return typeOid == PostgreOid.INT2 || typeOid == PostgreOid.INT4 || typeOid == PostgreOid.INT8;
     }
 
     public void setIdentity(PostgreAttributeIdentity identity) {
