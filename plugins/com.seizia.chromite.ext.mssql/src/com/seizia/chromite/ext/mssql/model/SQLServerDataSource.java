@@ -92,6 +92,9 @@ import java.util.Properties;
  * - 2026-11-25 {@link #initializeContextState}: 현재 DB도 원본 세션이 가진 이름으로 정함
  *   ({@link SQLServerExecutionContext#setCurrentDatabaseFrom}). DB 개체를 목록에서 찾지 못하면 아무것도 하지 않아, Invalidate/Reconnect로
  *   다시 연 세션이 옛 이름을 가진 채 로그인 기본 DB에서 실행했다(docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
+ * - 2026-12-06 {@link #discoverErrorType}: 트랜잭션 안에서 실행할 수 없는 문장의 거절(226, 574, 3021, 15002)을
+ *   {@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED}로. 쿼리 창이 자동 커밋 안내를 붙인다(앱 변경 #268,
+ *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -195,6 +198,12 @@ public class SQLServerDataSource
         if (errorCode == SQLServerConstants.EC_SESSION_KILLED) {
             // The session is gone: the driver reports 08S01 (connection closed) only from the next statement on
             return ErrorType.CONNECTION_LOST;
+        }
+        if (errorCode == SQLServerConstants.EC_NOT_ALLOWED_IN_MULTI_STATEMENT_TRANSACTION
+            || errorCode == SQLServerConstants.EC_NOT_ALLOWED_IN_USER_TRANSACTION
+            || errorCode == SQLServerConstants.EC_BACKUP_RESTORE_IN_TRANSACTION
+            || errorCode == SQLServerConstants.EC_PROCEDURE_NOT_ALLOWED_IN_TRANSACTION) {
+            return ErrorType.TRANSACTION_NOT_ALLOWED;
         }
         return super.discoverErrorType(error);
     }

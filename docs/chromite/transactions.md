@@ -562,14 +562,62 @@ PostgreSQL 수동 커밋 연결의 SQL 스크립트 작업에서 문장이 실�
 
 회귀 테스트는 실행하지 않았다.
 
+### 끝 질문의 커밋 로그 (2026-12-06, 앱 변경 282 둘째)
+
+서버가 중단한 트랜잭션에 스크립트 작업의 끝 질문에서 커밋을 고르면 서버는 롤백하는데 작업 로그는 "Committed the transaction in the session of PGM"이라고
+썼다(`SQLScriptExecuteHandler.endTransaction`). 사용자 결정: 안 (a), 로그가 실제 결과를 말한다(질문의 선택지는 그대로).
+
+- **앱이 아는 것.** 드라이버는 COMMIT의 결과를 알려 주지 않는다. pgjdbc 42.7.14의 `commit()`은 프로토콜 상태가 IDLE이 아니면 COMMIT을 보내고, 그 처리기
+  (`PgConnection$TransactionCommandHandler`)는 경고만 받고 명령 태그("ROLLBACK")를 버린다(바이트코드로 확인). 이 판에는 `raiseExceptionOnSilentRollback`
+  설정이 없다. 커밋 뒤 상태는 어느 쪽이든 IDLE이다. 커밋 **전**의 서버 상태는 안다: 끝 질문 때 추적기의 답이 이미 `ABORTED`다(작업 세션이 닫힐 때 물음,
+  pgjdbc 프로토콜 상태 FAILED, 문장을 보내지 않음).
+- **바꾼 것.** 커밋을 고르면 커밋 직전에 `QMUtils.refreshTransactionState`로 DB에 다시 묻고(트랜잭션을 끝내는 문장 없음), 보내는 것은 그대로 사용자가 고른
+  커밋이다. 로그:
+  - DB의 답에 `Hold.ABORTED`(PostgreSQL 실패한 트랜잭션, SQL Server `XACT_STATE() = -1`): "Not committed: the server rolled back the transaction in
+    the session of PGM (an error had aborted it)"
+  - DB의 답이 "변경을 쥔 트랜잭션 없음"(`isServerChecked()`이고 상태 NONE: 서버가 먼저 끝냈거나 아무것도 쥐지 않음): "Nothing to commit: the server held
+    no transaction with changes in the session of MSM"
+  - 그 밖(쥔 것이 있음, 물을 수 없음): 전처럼 "Committed …". 롤백을 고르면 전처럼 "Rolled back …".
+  작업 로그의 다른 줄처럼 영어이며 번역하지 않는다. 커밋 전의 물음은 쿼리 관리자에 행을 남기지 않는다(확인 표).
+  `com.seizia.chromite.data.transfer` 번들 하나만 바뀐다.
+- **DB별.** 드라이버만으로 확인(`TxOther.java`, 수동 커밋, INSERT 뒤 실패한 문장, `commit()`):
+
+  | DB | 커밋 결과 | 앱이 쓰는 것 (전 → 후) |
+  |---|---|---|
+  | PostgreSQL 17 (pgjdbc 42.7.14) | 오류 없이 돌아오고 행 없음(서버가 롤백) | "Committed" → "Not committed: the server rolled back …" |
+  | SQL Server 2022 (`XACT_ABORT ON`, 실행 중 오류) | 서버가 오류 때 이미 롤백(`@@TRANCOUNT` 0), `commit()`은 오류 없이 돌아오고 행 없음. 일괄 처리 사이에 `XACT_STATE() = -1`로 남지 않음 | 끝 질문은 쿼리 관리자 기록으로 뜸: "Committed" → "Nothing to commit …" |
+  | Oracle(FREEPDB1, ojdbc 23.2, 지연 기본 키 위반) | `commit()`이 ORA-02091(SQLState 40000)을 던지고 롤백 | 전과 같음: "Can't end the transaction … ORA-02091" 줄과 오류 대화상자(커밋했다고 쓰지 않음, 코드로 확인, 앱에서 실행하지 않음) |
+  | MariaDB·MySQL(테스트 VM, InnoDB, MariaDB Connector/J 3.5.10) | 문장 오류가 트랜잭션을 끝내지 않음, 커밋 뒤 행 있음 | 전과 같음: "Committed". 교착 상태 희생자(1213)는 서버가 전체를 롤백하므로 DB의 답이 "없음"이면 "Nothing to commit"(실행해 보지 않음) |
+
+- **확인.** 이 브랜치와 origin/command(`9432c06f9e`) 빌드를 각각 자기 작업 공간·설정·데이터 폴더로 실행. PostgreSQL `chr_282`(연결 PGM, 수동 커밋),
+  SQL Server `chr_282`(연결 MSM, 수동 커밋). 스크립트 `INSERT 10; INSERT 없는 표; INSERT 11; SELECT COUNT(*)`(PostgreSQL),
+  `SET XACT_ABORT ON; INSERT 10; SELECT 1/0; SELECT COUNT(*)`(SQL Server), 정상 대조 `INSERT 40; INSERT 41; SELECT COUNT(*)`. 끝 질문은 모두 커밋.
+  증거: `D:\Tools\_scratch\script-task-aborted-transaction\s\`(`cbefore\`, `cafter\`, `cbefore-*.log`, `cafter-all.log`, `cafter-rollback.log`, `txother.log`).
+
+  | 경우 | 작업 로그 (전 → 후) | 쿼리 관리자 (전·후 같음) | 남은 행 (전·후 같음) |
+  |---|---|---|---|
+  | PostgreSQL, 오류에서 멈춤 | "Committed …" → "Not committed: the server rolled back … (an error had aborted it)" | INSERT 10 OK, 없는 표 ERROR, 트랜잭션 기록 COMMITTED | 1 (10 없음) |
+  | PostgreSQL, 오류 무시 | "Committed …" → "Not committed: …" | INSERT 10 OK, ERROR 3개, 트랜잭션 기록 COMMITTED | 1 (10 없음) |
+  | SQL Server, 오류에서 멈춤 | "Committed …" → "Nothing to commit: …" | SET·INSERT·`SELECT 1/0` 모두 OK로 기록, 트랜잭션 기록 COMMITTED | 1 (10 없음) |
+  | SQL Server, 오류 무시 | "Committed …" → "Nothing to commit: …" | 위와 같고 SELECT COUNT OK | 1 (10 없음) |
+  | PostgreSQL 정상 대조 | "Committed …" → 같음 | INSERT 2개·SELECT OK, COMMITTED | 1, 40, 41 |
+  | PostgreSQL, 오류에서 멈춤, 롤백을 고름(후만) | "Rolled back …" | ROLLED BACK | 1 |
+
+  회귀 테스트는 실행하지 않았다.
+
 ### 남긴 것
 
-- "오류에서 멈춤"과 "오류 무시" 모두, 서버가 중단한 트랜잭션에 끝 질문에서 커밋을 고르면 서버는 롤백하는데 작업 로그는 "Committed the transaction in the
-  session of PGM"이라고 쓴다. pgjdbc 42.7.14의 `commit()`은 중단된 트랜잭션에서 오류 없이 돌아오고(`raiseExceptionOnSilentRollback=true`여도 같음, 확인
-  프로그램 `TxCommit.java`), 그 뒤 상태는 IDLE이라 드라이버는 결과를 알려 주지 않는다. 그래서 문구를 바꾸지 않았다. 고칠 수 있는 길:
-  (a) 끝 질문 전에 `QMUtils.refreshTransactionState`로 DB에 물어 `Hold.ABORTED`면 "서버가 롤백함"으로 적기(PostgreSQL 규칙에 기댐),
-  (b) 중단된 트랜잭션이면 끝 질문을 롤백·열어 두기만 보이기(화면 변경), (c) 드라이버 설정은 도움이 되지 않음.
+- 끝 질문의 커밋 로그는 위 "끝 질문의 커밋 로그"로 고쳤다(2026-12-06). 같은 원인으로 아직 "커밋함"이라고 하는 곳(이번 번들 밖):
+  - 쿼리 관리자와 트랜잭션 로그의 트랜잭션 기록은 서버가 롤백한 커밋도 "Committed"다(`JDBCExecutionContext.commit`이 `handleTransactionCommit`으로 기록,
+    모델·쿼리 관리자 기록 클래스).
+  - 쿼리 창의 Commit(Query 메뉴·도구 막대·상태 줄·열린 트랜잭션 목록·알림)은 성공 글을 보이지 않고 디버그 로그에만 "Committed the transaction of …"를 쓴다
+    (`SwingIdleTransactionService.endTransaction`, `ui.swing`). 사용자에게는 앞서 뜬 "서버가 트랜잭션을 중단함 … 커밋해도 저장되지 않습니다" 알림이 있다.
+  - 쿼리 창에 친 COMMIT 문장(#466, `SQLQueryExecuteJob`)과 Chromite Agent의 커밋 도구("Committed N open transaction(s)", `ConnectionTools`)도
+    커밋 전 상태를 보지 않는다. 실행해 보지 않았다.
+  - 결과 표 저장의 커밋과 실패한 개체 저장은 같은 원인이 아니다: 저장 문장이 성공했을 때만 커밋하고, 중단된 트랜잭션에서는 저장 문장이 25P02로 실패한다.
 - 스크립트 작업의 끝 질문은 끊긴 세션에도 커밋/롤백을 묻는다(쿼리 창의 "끊긴 세션의 쿼리 창" 같은 처리가 없음).
+- 중단된 트랜잭션에도 끝 질문이 커밋을 선택지로 보인다(안 (b), 이번에 하지 않음).
+- SQL Server에서 결과를 읽는 중에 난 오류(`SELECT 1/0`)를 쿼리 관리자가 OK로 기록한다(확인 중 발견, 고치지 않음).
 
 ## 커밋 방식 전환
 
@@ -781,3 +829,7 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
   명시적 BEGIN을 문장 분류로 셈(`QMUtils.getTransactionState`). 스크립트 작업의 오류 무시 실행에서 중단된 트랜잭션을 묻지 않고 롤백하고 다시 보내던 것,
   스크립트 작업·쿼리 창 실행 중 끊긴 세션을 묻지 않고 다시 연결하고 다시 실행하던 것을 막음. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 실행 복구,
   연결 유지 핑, 상태 줄·열린 트랜잭션 목록·끝내기 질문의 실행 중 상태)
+- 2026-12-06 "끝 질문의 커밋 로그"(`chromite/script-task-aborted-commit-log`, 앱 변경 282 둘째, 사용자 결정 안 (a)): 스크립트 작업의 끝 질문에서 커밋을 고르면
+  커밋 직전에 DB에 물어 서버가 중단한 트랜잭션은 "Not committed: the server rolled back …", 변경을 쥔 트랜잭션이 없으면 "Nothing to commit …"으로 씀
+  (PostgreSQL·SQL Server에서 확인, Oracle·MariaDB·MySQL은 드라이버만 확인). "남긴 것"의 첫 줄을 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  SQL 스크립트 작업의 실행 전·후 질문에서 고른 커밋과 그 로그)

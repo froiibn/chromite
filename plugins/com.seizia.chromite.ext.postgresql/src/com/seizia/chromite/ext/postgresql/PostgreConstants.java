@@ -33,6 +33,11 @@ import java.util.Map;
 
 /**
  * PostgreConstants
+ *
+ * 변경 이력:
+ * - 2026-12-06 Chromite: {@link #ERROR_ACTIVE_SQL_TRANSACTION}, {@link #ROUTINE_PREVENT_IN_TRANSACTION_BLOCK}: 트랜잭션 블록 안에서
+ *   실행할 수 없는 문장의 거절을 SET TRANSACTION의 25001과 가름(앱 변경 #268,
+ *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 public class PostgreConstants {
 
@@ -162,6 +167,9 @@ public class PostgreConstants {
 
     public static final String ERROR_ADMIN_SHUTDOWN = "57P01";
     public static final String ERROR_TRANSACTION_ABORTED = "25P02";
+    public static final String ERROR_ACTIVE_SQL_TRANSACTION = "25001";
+    // Server routine (error field R) that refuses VACUUM, CREATE/DROP DATABASE, ALTER SYSTEM... inside a transaction block
+    public static final String ROUTINE_PREVENT_IN_TRANSACTION_BLOCK = "PreventInTransactionBlock";
 
     public static final String PSQL_EXCEPTION_CLASS_NAME = "org.postgresql.util.PSQLException";
     public static final String COLLATION_DEFAULT = "default";

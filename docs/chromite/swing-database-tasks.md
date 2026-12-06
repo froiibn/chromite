@@ -325,8 +325,9 @@ PostgreSQL 수동 커밋 연결에서 "첫 오류에서 멈춤"을 끈 SQL 스�
 - 바뀐 동작: 오류 무시 실행은 이후 문장이 25P02로 실패하고(다시 보내지 않음) 알림 "서버가 트랜잭션을 중단함"이 뜨며, 작업 로그에 "Transaction aborted by the
   server … not rolled back automatically"와 "Script executed with errors. Changes were not committed."가 남는다. 끝 질문은 전처럼 묻는다. 끊긴 세션은
   다시 연결·다시 실행하지 않고 오류로 끝난다. SELECT만 한 작업과 자동 커밋 연결은 전처럼 다시 연결해 다시 실행한다.
-- 전·후 표, 확인 방법, 남긴 것(중단된 트랜잭션에 커밋을 골랐을 때의 "Committed …" 로그, 끊긴 세션의 끝 질문)은
-  [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
+- 끝 질문의 커밋 로그(2026-12-06, 둘째): 커밋을 고르면 커밋 직전에 DB에 물어, 서버가 중단한 트랜잭션은 "Not committed: the server rolled back …",
+  변경을 쥔 트랜잭션이 없으면(SQL Server `XACT_ABORT`가 이미 롤백) "Nothing to commit …"으로 쓴다. 보내는 것은 그대로 고른 커밋이다.
+- 전·후 표, 확인 방법, 남긴 것(끊긴 세션의 끝 질문 등)은 [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
 
 ## 확인: 자동 커밋 세션의 명시적 트랜잭션 (2026-11-12, 앱 변경 #106)
 
@@ -373,18 +374,44 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 
 - 모든 실행에서 고치기 전 로그에 있던 `Node '…\ms.sql' not found in parent node 'node://General'.` 두 줄이 고친 뒤 없다(파일은 같이 읽힘).
 - PostgreSQL 수동 커밋의 행 10은 고치기 전에도 없다(커밋·롤백 동작은 바꾸지 않음). 아래 "남긴 것" 참고.
-- Database Tasks의 마지막 결과 칸은 전·후 모두 "성공"이다. 그 칸은 실행 기록의 결과 글을 보이지 않는다(아래 "남긴 것").
+- Database Tasks의 마지막 결과 칸은 전·후 모두 "성공"이었다. 그 칸은 실행 기록의 결과 글을 보이지 않았다(같은 날 고침, 아래 "마지막 결과 칸의 결과 글").
 - 증거: `D:\Tools\_scratch\script-task-ignored-errors\s\before-matrix.log`, `after-matrix.log`, 화면 `…\shots\after-database-tasks.png`,
   `after-task-log-popup0.png`(작업 로그 창). 회귀 테스트는 실행하지 않았다.
 
+## 마지막 결과 칸의 결과 글 (2026-12-06, 앱 변경 267 둘째)
+
+- **무엇:** 성공한 실행이 결과 글을 남겼으면 마지막 결과 칸이 "성공: 결과 글"(`tasks_result_success_text`, 실패의 "실패: {0}"과 같은 꼴, 한 줄)을 보인다.
+  결과 글이 없으면 전처럼 "성공". 실패·취소·실행 중·실행하지 않음, 예약 표시("(예약)")는 그대로다.
+- **결과 글은 어디서 오나:** `TaskRunJob`이 처리기가 돌려준 `DBTTaskRunStatus.getResultMessage()`를 실행 기록의 `extraMessage`로 남긴다(정상으로 돌아왔을 때만,
+  예외면 남기지 않음). 쓰는 처리기: SQL 스크립트 작업(`SQLScriptExecuteHandler`, 통계 + "무시한 오류: N"), 데이터 전송(`DTTaskHandlerTransfer`, 통계),
+  SQL 도구 작업(`SQLToolExecuteHandler`, 통계). 네이티브 도구(`AbstractNativeToolHandler`)는 빈 상태를 돌려주므로 "성공" 그대로다. 예약 실행도 같은
+  `TaskRunJob`을 지나므로 같다. 그래서 특정 작업 형식만 다루지 않고 기록에 결과 글이 있는 모든 성공에 붙였다.
+- **취소에는 붙이지 않는다.** 취소된 실행의 결과 글은 `TaskRunJob`이 쓰는 영어 고정 글("by user", "by timeout reached")이라 한국어 화면에서 오히려 나빠진다.
+- **긴 글:** 이 표는 실패 문구도 한 줄로 자르고 전체는 알림과 로그에 두었다. 좁은 오른쪽 창에서 결과 글 끝(무시한 오류 수)이 잘리므로 결과 칸의
+  도구 설명을 그 줄 전체로 했다(칸 렌더러, 실패 문구도 같이). 새 문구는 없다.
+- **정렬:** 열의 값은 전처럼 글이고 자동 정렬기(`setAutoCreateRowSorter`)가 그대로 글로 비교한다. 성공들이 "성공…"으로 시작하므로 실패와의 묶음은 전과 같고,
+  성공끼리는 결과 글 순서가 된다. 이 창에는 걸러 보기가 없다.
+
+| 작업(PostgreSQL, 자동 커밋) | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 스크립트, 오류 무시(오류 2개) | 성공 | 성공: 가져온 행: 1, 수정한 행: 2, 쿼리: 3, 무시한 오류: 2 |
+| 스크립트, 오류 없음 | 성공 | 성공: 가져온 행: 1, 수정한 행: 1, 쿼리: 2 |
+| 스크립트, 첫 오류에서 멈춤(실패) | 실패: ERROR: duplicate key value violates unique constraint "chr_267_t_pkey" | 같음 |
+| SQL 도구 작업(테이블 분석, `pgToolTableAnalyze`) | 성공 | 성공: 쿼리: 1 |
+
+확인: 앱 한 벌씩(고치기 전 = `origin/command` e9ee027963, 고친 뒤 같은 작업 공간, `-nl ko`), 앱 안 시험 도구가 작업 관리자로 실행하고 패널 표의 값·도구 설명·
+정렬(결과 열 머리 두 번)을 읽었다. 화면: `D:\Tools\_scratch\task-last-result-text\shots\before-database-tasks.png`, `after2-database-tasks.png`.
+도구 설명이 실제로 뜨는 모습은 OS 입력 없이 띄우지 않아 렌더러가 만든 값만 확인했다. 데이터 전송·네이티브 도구 작업은 실행하지 않았다(코드로 확인). 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
-- (2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
-  성공이면 "성공"만 보인다. 칸에 결과 글을 보이려면 `ui.swing`을 고쳐야 해서(세 번째 번들) 이번에는 하지 않았다. 로그 창에는 오류와 수가 보인다.
+- ~~(2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
+  성공이면 "성공"만 보인다.~~ 같은 날 고침(사용자 결정 "권장대로", `chromite/task-last-result-text`): 아래 "마지막 결과 칸의 결과 글".
 - (2026-12-06, 앱 변경 267에서 발견) PostgreSQL 수동 커밋 세션에서 스크립트 문장이 트랜잭션을 중단시키면(뒤 문장이 25P02), 실행 복구
   (`DBExecUtils.tryExecuteRecover`)가 "Invalidate context … transactions"로 트랜잭션을 묻지 않고 롤백하고 그 문장을 다시 보내던 것은 앱 변경 282가 고쳤다
   (위 "스크립트 작업 중의 중단된 트랜잭션": 이제 뒤 문장은 25P02로 실패하고 알림이 뜬다). "첫 오류에서 멈춤"에서 중단된 트랜잭션에 끝 질문 "커밋"을 고르면
-  로그는 "Committed"인데 서버는 롤백하는 것은 남아 있다([transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태 > 남긴 것").
+  로그가 "Committed"인데 서버는 롤백하던 것도 고쳤다: 이제 "Not committed: the server rolled back …"([transactions.md](transactions.md)
+  "실행 중인 작업의 트랜잭션 상태 > 끝 질문의 커밋 로그").
 
 - 데이터 전송 작업: 여러 파일을 한 번에 가져오는 SWT 작업, 데이터베이스가 아닌 다른 원본 종류는 편집 화면이 없다(실행·삭제만). 결과 표의 필터·정렬이 걸린 쿼리는
   작업으로 저장하지 않는다(모델 `DatabaseTransferProducer` 직렬화기가 필터를 저장하지만 다시 읽지 않음, 모델 수정은 범위 밖). 작업 변수(SWT의 쿼리 매개변수를
@@ -435,3 +462,5 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
   영향받을 수 있는 기능: SQL 스크립트 작업의 작업 로그와 결과 글(예약 실행 포함), 프로젝트 자원 경로로 저장된 SWT 스크립트 작업의 파일 읽기.
 - 2026-12-06 "스크립트 작업 중의 중단된 트랜잭션"(앱 변경 282, `chromite/script-task-aborted-transaction`): 실행 중 트랜잭션 상태를 문장으로 세어 복구가
   묻지 않고 롤백·다시 연결하지 않음. [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"
+- 2026-12-06 마지막 결과 칸이 성공한 실행의 결과 글을 "성공: …"으로 보이고 결과 칸 도구 설명이 그 줄 전체(앱 변경 267 둘째, `chromite/task-last-result-text`).
+  "마지막 결과 칸의 결과 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Database Tasks 표의 마지막 결과 칸과 그 정렬(모든 작업 형식).
