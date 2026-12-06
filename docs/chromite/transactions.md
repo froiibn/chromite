@@ -31,6 +31,7 @@
 | 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
+| 실행 계획의 트랜잭션(298) | `com.seizia.chromite.ext.postgresql` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -420,6 +421,57 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   저장된 데이터 전송 작업(테이블 원본, 주 문맥을 함께 쓰는 창에 UPDATE)은 새 연결 끔·켬 모두 오류 없이 끝나고 UPDATE가 남았다. SQL Server에서 새 연결
   읽기는 창의 UPDATE가 쥔 행 잠금을 창이 끝날 때까지 기다린다(`LCK_M_S`, 서버의 잠금 읽기라 이번 변경과 관계없음).
 - PostgreSQL 디버그 로그에 `chromite_txn_probe` 오류가 없다(첫 수정에서는 행 수 실패 뒤 있었다).
+- 회귀 테스트는 실행하지 않았다.
+
+## 실행 계획의 트랜잭션 (2026-12-07, 앱 변경 298)
+
+### 문제
+
+PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 때 실행 계획(Ctrl+L)만 보면 그 변경이 묻지 않고 사라졌다. 서버의 세션은 `idle`(트랜잭션 없음),
+상태 줄은 열린 트랜잭션 없음이었다. 계획을 구한 문장이 SELECT여도, 계획이 실패해도(없는 테이블) 같았다. 창이 주 세션을 함께 쓰면(단일 연결) 연결의 기본 세션이
+같은 일을 겪는다.
+
+- 원인: `PostgreExecutionPlan.explain`이 끝에서 늘 `Connection.rollback()`을 불렀다("EXPLAIN은 문장을 실제로 실행하니 INSERT/UPDATE일 수 있다").
+  세션은 창의 세션(`SqlEditorPanel.explainEstimatedPlan` → `openWindowContext` → `SqlPlanExplainer`의 UTIL 세션)이라 그 트랜잭션 전체가 롤백됐다.
+- 문장을 실행하는 EXPLAIN ANALYZE는 화면 명령으로 보내지 않는다. Ctrl+L은 일반 `EXPLAIN (FORMAT XML)`만 보내고(계획기 설정 `ANALYZE`를 넣는 코드가
+  없음), PostgreSQL 연결은 실제 계획 토글이 꺼져 있다(`SQLActualPlanProvider` 없음, 2026-11-08 사용자 결정). Chromite Agent의 실제 계획(`PlanTools`)은
+  계획기를 쓰지 않고 자기 경로(`AgentSql`)로 간다. 그래도 계획기는 `ANALYZE` 설정을 받으므로 되돌리기는 남긴다.
+
+### 바꾼 것 (앱 변경 290/291과 같은 모양: 명령은 자기 문장만 롤백)
+
+| 경우 | 끝에서 |
+|---|---|
+| 자동 커밋 | 전처럼 자동 커밋을 끄고 EXPLAIN을 실행한 뒤 그 트랜잭션(계획기의 것)을 통째로 롤백하고 자동 커밋을 되돌린다 |
+| 수동 커밋, EXPLAIN 전 잃을 것이 없음(`QMUtils.isNothingToLose`) | 트랜잭션을 통째로 롤백한다(계획기의 것). 세션은 트랜잭션 없이 남는다 |
+| 수동 커밋, 사용자의 일이 있을 수 있음 | EXPLAIN 앞에 저장점을 만들어 보고(`DBCTransactionManager.setSavepoint`, `supportsSavepoints()`는 늘 거짓이라 묻지 않음), 성공·실패 모두 그 저장점까지 롤백하고 놓는다 |
+| 저장점을 만들 수 없음 | 아무것도 롤백하지 않는다. 계획이 한 일(ANALYZE)이 사용자의 트랜잭션에 남거나, 실패한 EXPLAIN이 중단시킨 트랜잭션이 그대로 남는다 |
+
+저장점 롤백은 실행 문맥의 트랜잭션 관리자로 해서 쿼리 관리자에 저장점 롤백으로 기록된다(트랜잭션은 열린 채). 통째 롤백은 전처럼 `JDBCSession.rollback()`이다.
+
+### 같은 원인의 다른 곳
+
+계획기와 그 밖의 기능에서 사용자의 문맥(쿼리 창 세션, 연결의 기본 세션)에 롤백·커밋·자동 커밋 전환을 부르는 곳을 모두 찾았다. 묻지도 지키지도 않는 곳:
+
+- `ExasolPlanAnalyser.explain`(문장을 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋)과 `HANAPlanAnalyser.explain`(`EXPLAIN_PLAN_TABLE`을 지우고 롤백):
+  이 PC에서 실행할 수 없어 보고만 했다(아래 "남은 일").
+- `SQLServerBackupRestore.execute`의 단일 연결 경로(앱 변경 299에서 따로 고침), `DatabaseTransferUtils.executeDDL`(메타데이터 세션 커밋),
+  `PostgreDatabase.supportsSysTypCategoryColumn`(8.4~9.x에서 확인 질의 실패 뒤 메타데이터 세션 롤백): 보고만 했다(아래 "남은 일").
+
+### 확인 (2026-12-07, 시험 VM PostgreSQL 17, 스크래치 작업 공간, DB `chr_298`)
+
+수동 커밋 창에서 `UPDATE chr_298_t SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 각 동작. 서버는 다른 세션의 `pg_stat_activity`(state, `backend_xid`)로,
+앱은 상태 줄과 `QMUtils.getTransactionState`로 보았다. 계획기의 `ANALYZE`는 화면 명령이 없어 시험 도구로 계획기를 창의 세션에서 직접 불렀다.
+
+| 동작 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Ctrl+L, SELECT | 변경 잃음, 세션 `idle`, 앱 상태 트랜잭션 없음 | 변경 남음, 같은 `backend_xid`, 앱 상태 열림(변경) |
+| Ctrl+L, 없는 테이블(실패) | 변경 잃음 | 변경 남음, 트랜잭션이 중단되지 않음(다음 SELECT 성공) |
+| 계획기 `ANALYZE`, `UPDATE … id = 2` | 두 변경 모두 잃음 | id 1 변경 남음, id 2 변경 되돌림 |
+| 주 세션을 함께 쓰는 창(단일 연결), Ctrl+L | (같은 코드) | 변경 남음, 같은 `backend_xid` |
+| 앞선 일 없음: Ctrl+L SELECT·UPDATE·실패, 계획기 `ANALYZE` | 트랜잭션 없음 | 트랜잭션 없음, 표 그대로 |
+| 자동 커밋 창: Ctrl+L, 실패, 계획기 `ANALYZE UPDATE` | 트랜잭션 없음, id 2 그대로 | 같음 |
+
+- 대조(고치기 전·후 같음): MariaDB·SQL Server·Oracle 1521 수동 커밋 창에서 변경 뒤 Ctrl+L, 변경이 남는다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
@@ -854,6 +906,13 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
   `SQLQueryColumnValues`(열 값 읽기)는 저장점을 `supportsSavepoints()`로만 잡아 PostgreSQL에서 실패하면 창의 트랜잭션이 중단된 채 남는다(보고만).
 - 실패한 결과 표 저장: 문장 사이에서 취소하면 "이번 저장의 문만 롤백했습니다"라고 알리지만 앞서 실행된 저장 문장은 트랜잭션에 남는다(291에서 재현, 따로 고칠 것).
 - Chromite Agent 세션(`AgentSql`)은 쿼리 관리자 밖이라 끝내기 전 질문에서 끊긴 세션인지 확인하지 않는다. 그 세션이 끊겼으면 커밋·롤백이 실패해 예전처럼 멈춘다.
+- 실행 계획(앱 변경 298, 보고만): Exasol·HANA 계획기도 쿼리 창의 트랜잭션을 묻지 않고 끝낸다. HANA(`HANAPlanAnalyser.explain`)는 PostgreSQL과 같은 모양
+  (잃을 것이 없을 때만 통째 롤백, 아니면 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE` 앞 저장점까지 롤백, 안쪽의 롤백은 지움)이 맞는다. Exasol(`ExasolPlanAnalyser.explain`)은
+  문장을 실제로 실행한 뒤 `FLUSH STATISTICS`를 커밋해야 하므로 저장점으로는 지킬 수 없다. 수동 커밋에서 잃을 것이 있으면 실행하지 않고 거절해야 한다.
+  두 DB 모두 여기서 실행해 볼 수 없어 바꾸지 않았다(사용자 결정 대기).
+- 같은 찾기에서 나온 것(보고만): `DatabaseTransferUtils.executeDDL`은 대상 테이블을 만든 뒤 메타데이터 세션을 커밋하고, 그 세션이 주 세션이면(단일 연결,
+  별도 메타데이터 연결 없음) 적재 전 질문보다 먼저 사용자의 트랜잭션을 커밋한다. `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
+  질의가 실패하면 메타데이터 세션을 롤백한다(같은 조건에서 주 세션일 수 있음).
 
 ## 변경 이력
 
@@ -917,3 +976,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "데이터 전송 원본의 트랜잭션"(`chromite/data-transfer-source-rollback`, 앱 변경 291): 내보내기·DB 복사·데이터 전송 작업의 원본 읽기가 사용자의
   세션에서 저장점까지만 롤백, 저장점 롤백 뒤 트랜잭션 추적이 곁에서 묻지 않음. 구조 표 줄, 남은 일 두 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   데이터 내보내기·DB 복사·데이터 전송 작업의 원본 읽기, 결과 표 저장의 판단, 적재의 삽입 저장점 롤백 뒤 상태 줄)
+- 2026-12-07 "실행 계획의 트랜잭션"(`chromite/explain-keeps-user-transaction`, 앱 변경 298): PostgreSQL 실행 계획이 사용자의 수동 커밋 트랜잭션을
+  롤백하지 않음(EXPLAIN 앞 저장점까지만, 계획기의 트랜잭션일 때만 통째로). 구조 표 줄, 남은 일 두 줄(Exasol·HANA, 같은 찾기에서 나온 곳). 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: PostgreSQL 계열 연결의 실행 계획(Ctrl+L)과 Chromite Agent explainPlan의 계획기 경로, 계획 뒤 상태 줄의 트랜잭션 표시)
