@@ -234,8 +234,8 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 
 **바꾼 것(모델 `DBDResultSetDataUpdater`, Swing `ResultSetEditPersister`·`ResultSetGrid`·`EditorMessages`).**
 - 트랜잭션 안의 저장(수동 커밋, 또는 저장이 자동 커밋을 잠시 끈 경우)은 문장 앞에 저장점을 **만들어 보고** 잡는다(데이터 전송의 `setInsertSavepoint`와 같은 방법).
-  `supportsSavepoints()`는 바꾸지 않았다: 켜면 데이터 전송 생산자(`DatabaseTransferProducer`, 원본 읽기 뒤 `rollback(session, savepoint)`)와 열 값 목록
-  (`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  `supportsSavepoints()`는 바꾸지 않았다: 켜면 열 값 목록(`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  데이터 전송 원본 읽기(`DatabaseTransferProducer`)는 2026-12-07(앱 변경 291)부터 이 값을 묻지 않고 같은 방법으로 저장점을 만들어 본다.
 - 문장이 실패하면 저장점까지만 롤백한다. 그 전에 DB에 트랜잭션이 아직 있는지 묻고(`DBCTransactionProbe`), 서버가 이미 끝냈으면(SQL Server
   `XACT_ABORT ON` 등) 롤백하지 않는다(SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을 건너뛰어 성공처럼 보인다). 저장점 롤백이 실패해도 트랜잭션 전체를
   롤백하지 않는다. 성공했거나 저장점까지 롤백한 뒤에는 저장점을 놓는다(Oracle·SQL Server 드라이버에는 놓기가 없어 트랜잭션이 끝날 때까지 남는다).
@@ -289,7 +289,7 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 **저장 전에 잃을 것이 없던 트랜잭션(2026-12-06 검토 반영).** 저장점까지만 롤백하면, 저장 전에 트랜잭션이 없던 세션(또는 조회만 한 세션)에 쥔 것 없는 트랜잭션이
 열린 채 남았다. Oracle·SQL Server에서는 앱이 그것을 "변경 있음"으로 보여 창을 닫거나 자동 커밋으로 바꿀 때 커밋·롤백을 물었고, SQL Server에서는 저장점 자체가
 트랜잭션을 열었다. 그런 트랜잭션은 저장의 것이므로 "저장의 문만 되돌리기"는 그 트랜잭션을 끝내는 것이다.
-- 판단: 저장 전에 `isNothingToLoseBeforeSave`가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
+- 판단: 저장 전에 `QMUtils.isNothingToLose`(2026-12-07까지 `isNothingToLoseBeforeSave`, 데이터 전송 원본 읽기와 함께 씀)가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
   NONE이고 서버의 답, 즉 `DBCServerTransaction` NONE 또는 EMPTY이고 명시적 BEGIN이 보이지 않음), (2) DB와 쿼리 관리자가 둘 다 조회만 했다고 할 때
   (`QMTransactionState.isReadOnly()`: DB가 읽기 잠금·스냅숏만 쥐었다고 확인했고 쿼리 관리자가 본 문장에 데이터 변경·잠그는 읽기·명시적 BEGIN이 없음.
   연결 종류 설정에 따라 앱이 이미 스스로 끝내는 트랜잭션과 같은 기준)뿐이다. 그 밖의 모든 경우(질의가 없는 DB, 권한 없음, 질의 실패, 답 뒤에 실행된 문장이
@@ -547,6 +547,8 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   그런 드라이버에서 서버가 실패한 문장과 함께 트랜잭션을 중단시키면(PostgreSQL처럼, 드라이버가 서버 상태를 알려 주지 않을 때) 유지한 트랜잭션은 롤백으로만
   끝나고 그 안의 행도 커밋되지 않지만, 표는 유지한 행을 저장된 것으로 보인다. 고쳐 다시 저장해도 "current transaction is aborted"로 실패해 같은 질문이 다시
   뜬다(위 "확인 (2026-12-07, #293)"의 중단 드라이버). 묶어 둔 드라이버는 모두 저장점을 만들어 이 경우가 없다.
+- 데이터 전송 원본 읽기(앱 변경 291)는 저장점을 만들 수 없는 드라이버에서 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는
+  드라이버면 사용자의 트랜잭션이 중단된 채 남는다(확인하지 않음, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션").
   저장 중 취소(Stop)는 엔진이 롤백하지 않아 앞 문장이 열린 트랜잭션에 남는데
   알림은 "이번 저장의 문만 롤백"을 고른다(이 변경 전부터, 고치지 않음).
 - 불리언·날짜 값 처리기는 글자를 너그럽게 읽는다(예: 붙여넣은 `not-bool` → false, `2026-13-45` → 다음 해 날짜). 셀 편집기와 같은 모델 동작이라 바꾸지 않았다.
@@ -582,3 +584,5 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   저장하고 커밋 뒤 다시 읽기가 연 조회 트랜잭션(PostgreSQL·MariaDB)이 "없음"으로 보이던 것(앱 변경 292, `chromite/save-commit-read-transaction-state`, 위
   "저장 뒤 다시 읽기와 트랜잭션 상태"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 표 저장·저장하고 커밋 뒤 상태 줄·창 닫기 질문·조회만 한
   트랜잭션 자동으로 끝내기, 쿼리 관리자·트랜잭션 로그에 보이는 문장, 커밋·롤백 직후 실행한 문장의 트랜잭션 상태).
+- 2026-12-07 "잃을 것 없음" 판단을 `QMUtils.isNothingToLose`로 옮기고 `supportsSavepoints()` 문장을 고침: 데이터 전송 원본 읽기가 같은 판단과 저장점을 씀
+  (앱 변경 291, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션"). 저장 동작은 그대로다.

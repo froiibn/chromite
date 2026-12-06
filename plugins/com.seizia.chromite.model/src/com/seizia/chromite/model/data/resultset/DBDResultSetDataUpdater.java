@@ -27,7 +27,6 @@ import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.data.messages.DataMessages;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
-import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
@@ -49,7 +48,7 @@ import java.util.Map;
  * 쿼리 관리자가 조회만 했다고 답함) 그 트랜잭션은 저장의 것이므로 저장점 없이 실패할 때 통째로 롤백해 트랜잭션을 남기지 않는다.
  * 저장점을 만들 수 없는 드라이버에서 그 전 작업이 있을 수 있으면 아무것도 롤백하지 않는다({@link FailedSaveRollback#KEPT}): 되돌릴 수 있는 것은
  * 트랜잭션 전체뿐이라 사용자의 그 전 작업까지 지우게 되므로, 화면이 실패 뒤 롤백 / 유지를 묻는다(사용자 결정 2026-12-07 "B: 실패 뒤 묻기").
- * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이고, 켜면 데이터 전송 생산자의 저장점도 함께 켜진다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
+ * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이고, 켜면 그 값을 묻는 다른 코드({@code SQLQueryColumnValues})도 바뀐다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
  * 사실대로 말하게 한다(docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
  *
  * 변경 이력:
@@ -66,6 +65,7 @@ import java.util.Map;
  * - 2026-12-07 저장점을 만들 수 없는 드라이버에서 그 전 작업이 있을 수 있는 트랜잭션은 롤백하지 않고 {@link FailedSaveRollback#KEPT}로 알림
  *   (앱 변경 293, 사용자 결정 "B: 실패 뒤 묻기"). 전에는 묻지 않고 트랜잭션 전체를 롤백하고 {@code TRANSACTION}으로 알렸다(그 값은 지움).
  *   서버가 이미 끝낸 트랜잭션은 이 경우에도 {@link FailedSaveRollback#SERVER_ENDED}
+ * - 2026-12-07 "잃을 것 없음" 판단을 {@link QMUtils#isNothingToLose}로 옮김: 데이터 내보내기 원본 읽기도 같은 판단을 씀(앱 변경 291)
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -441,7 +441,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         this.ownTransaction = false;
         this.failedSaveRollback = FailedSaveRollback.NONE;
         if (!generateScript && txnManager != null && !this.autocommit) {
-            this.ownTransaction = isNothingToLoseBeforeSave(getExecutionContext());
+            // A savepoint would leave an open transaction that holds nothing but is shown and asked about (and on SQL
+            // Server is opened by the savepoint itself): a failure rolls back the whole transaction, the save's own
+            this.ownTransaction = QMUtils.isNothingToLose(getExecutionContext());
             if (!this.ownTransaction) {
                 this.savepoint = setSaveSavepoint(monitor, txnManager);
             }
@@ -547,33 +549,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     }
 
     /**
-     * Whether the session's transaction holds nothing the user could lose before the save: the database says there is
-     * none or one that holds nothing ({@link QMTransactionState.Status#NONE} from a server answer), or the database and the
-     * query manager both say it only read ({@link QMTransactionState#isReadOnly()}, the rule by which Chromite may already
-     * end such a transaction by itself). Then a failed save rolls back the whole transaction, which is the save's own, and
-     * leaves none behind; a savepoint would leave an open transaction that holds nothing but is shown and asked about
-     * (and on SQL Server is opened by the savepoint itself).
-     * The database is asked ({@link QMUtils#refreshTransactionState}, one probe) only when the state the query manager
-     * keeps does not already show a transaction that holds something: a transaction with earlier changes, the usual case
-     * of a second save, costs no round trip. Everything else (no answer, no permission, a failed question, the answer
-     * overridden by statements run since) counts as "may hold something" and keeps the savepoint.
-     */
-    private static boolean isNothingToLoseBeforeSave(@Nullable DBCExecutionContext context) {
-        if (context == null) {
-            return false;
-        }
-        QMTransactionState known = QMUtils.getTransactionState(context);
-        if (known.getStatus() == QMTransactionState.Status.OPEN && !known.isReadOnly()) {
-            return false;
-        }
-        QMTransactionState asked = QMUtils.refreshTransactionState(context);
-        return asked.getStatus() == QMTransactionState.Status.NONE && asked.isServerChecked() || asked.isReadOnly();
-    }
-
-    /**
      * A savepoint before the statements of a save in a transaction, or null when the driver has none. The driver is
      * asked by trying, as {@code DatabaseTransferConsumer.setInsertSavepoint}: {@code supportsSavepoints()} of JDBC data
-     * sources is always false (upstream), and turning it on would also switch on the savepoints of the transfer producer.
+     * sources is always false (upstream), and turning it on would change other code that asks it ({@code SQLQueryColumnValues}).
      */
     @Nullable
     private DBCSavepoint setSaveSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
@@ -638,7 +616,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
      * After a failed statement of a save in a transaction: undoes the statements of this save, and nothing the
      * transaction held before it (the user's earlier work in a manual-commit session).
      * <ul>
-     *     <li>The transaction held nothing to lose before the save ({@link #isNothingToLoseBeforeSave}): the whole
+     *     <li>The transaction held nothing to lose before the save ({@link QMUtils#isNothingToLose}): the whole
      *     transaction is rolled back, and the session is left without one (it had none, or one that only read).</li>
      *     <li>Rolled back to the savepoint taken before the save. Not when the database says it has no transaction any
      *     more ({@link DBCTransactionProbe}): the server ended it with everything in it (SQL Server {@code XACT_ABORT ON},

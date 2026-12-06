@@ -509,6 +509,9 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **원본 읽기 설정 단계(`DataTransferExtractPage`, SWT `DatabaseProducerPageExtractSettings`):** 형식 단계 뒤(Copy Tables…는 원본 단계 뒤)에 두고
   파일 내보내기와 테이블 복사가 함께 쓴다. 별도 연결, 먼저 행 수 세기, 가져오기 크기, 구간으로 나눠 읽기와 구간당 행 수. 기본값은 모델 필드 기본값이다
   (새 연결 켬, 행 수 세기 켬, 10000, 한 쿼리, 100000). 그 전에는 두 경로가 새 연결·행 수 세기를 코드에서 늘 켰다(같은 값). `@export`의 원본 옵션도 이 칸에 들어간다.
+  - 별도 연결을 끄면 원본은 사용자의 세션에서 읽는다: 결과 표와 `@export`는 쿼리 창의 세션, 탐색기의 테이블·테이블 복사와 저장된 작업(테이블·쿼리)은 연결의 기본 세션(그 세션을
+    함께 쓰는 쿼리 창과 Data 탭도 같은 세션). 수동 커밋이면 읽기는 사용자의 트랜잭션 안에서 돈다. 읽기는 그 트랜잭션을 끝내지 않고, 실패하거나 취소된 세기·읽기만
+    읽기 앞에 잡은 저장점까지 되돌린다([transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션", 앱 변경 291).
   - 두지 않은 것: SWT의 동시 추출 수(여러 Job). 진행 페이지가 파이프를 차례로 가져간다고 보고 다음 파이프를 가져가면 앞 파이프를 성공으로 표시하기 때문이다
     (`DataTransferWizard.createSettings`의 `acquireDataPipe`). 결과 표의 "가져온 행만/선택한 행만"은 아래 "남긴 것".
 - **내보내기 출력(`DataExportWizard` 출력 단계, SWT `StreamConsumerPageOutput`):** 시각 형식(`${timestamp}`에 쓰임, `SimpleDateFormat`으로 검사해 잘못된
@@ -657,8 +660,8 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   - 수동 커밋 넣기는 실행마다 저장점을 둔다(`setInsertSavepoint`, 성공하면 해제). 실패하면 묻기 전에 그 저장점으로 되돌리고
     (`keepLoadTransaction`), 그 실행이 이미 넣은 행은 다시 넣는다(`ExecuteBatch.restoreAppliedRows`). 그래서 트랜잭션은 실행 전 상태 그대로이고,
     건너뛰기는 실패한 행만, 다시 시도는 PostgreSQL에서도 통한다(전에는 중단된 트랜잭션이라 다시 실패할 뿐이었다).
-  - 저장점은 실제로 만들어 보고 정한다. JDBC 데이터 소스의 `supportsSavepoints()`는 업스트림부터 늘 거짓이고, 이것을 켜면 결과 표 저장·전송
-    원본 읽기의 저장점까지 켜지므로 건드리지 않았다. 드라이버가 저장점을 못 만들면(연결이 끊긴 경우는 빼고) 그 넣기에서는 다시 시도하지 않고,
+  - 저장점은 실제로 만들어 보고 정한다. JDBC 데이터 소스의 `supportsSavepoints()`는 업스트림부터 늘 거짓이고, 이것을 켜면 그 값을 묻는 다른 코드
+    (`SQLQueryColumnValues`)가 바뀌므로 건드리지 않았다(결과 표 저장과 전송 원본 읽기도 저장점을 직접 만들어 본다). 드라이버가 저장점을 못 만들면(연결이 끊긴 경우는 빼고) 그 넣기에서는 다시 시도하지 않고,
     해제를 못 하면(SQL Server, Oracle 드라이버) 저장점은 커밋까지 남는다.
   - 저장점으로 되돌리기 전에 DB에 트랜잭션이 아직 있는지 묻는다(`DBCTransactionProbe`). SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을
     건너뛰어(`IF @@TRANCOUNT > 0`) 성공한 것처럼 보이기 때문이다. 트랜잭션이 없거나 되돌리기가 실패하면 트랜잭션이 끝난 것이다.
@@ -1076,3 +1079,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   대상은 비우지 않음(`isStructureEditable`, `acceptsEmptying`). 위 "구조를 바꿀 수 없는 대상".
 - 2026-12-06 앱 변경 266(`chromite/readonly-query-export`): 읽기 전용 연결에서 원본이 쿼리인 내보내기(저장된 작업 포함)가 바꾸는 문장을 보내지 않음
   (`SQLQueryDataContainer.readData`). 위 "내보내기"의 "읽기 전용 연결".
+- 2026-12-07 앱 변경 291(`chromite/data-transfer-source-rollback`): 별도 연결을 끈 원본 읽기가 사용자의 수동 커밋 트랜잭션을 롤백하지 않음.
+  전에는 행 수 세기가 실패하면(모든 DB), PostgreSQL에서는 내보내기가 끝날 때마다 쿼리 창·기본 세션의 열린 트랜잭션 전체를 묻지 않고 롤백했다.
+  위 "원본 읽기 설정 단계", [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션".

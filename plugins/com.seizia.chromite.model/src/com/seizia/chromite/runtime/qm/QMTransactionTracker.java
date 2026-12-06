@@ -52,7 +52,8 @@ import java.util.Set;
  *     주기적으로 묻지 않음). 모든 세션을 세지 않는 것은 기록을 끈 세션은 닫힐 때 알려지지 않기 때문이다.</li>
  *     <li>커밋·롤백·커밋 방식 변경 뒤에도 묻는다. 세션 밖에서 일어나면(열린 세션이 없으면) 작은 작업으로 묻는다. 커밋·롤백 직후에는 묻기 전에
  *     "트랜잭션 없음"으로 둔다: 다른 기능(스마트 커밋)이 커밋 직후 상태를 읽기 때문이다. 중첩 BEGIN TRAN처럼 커밋 뒤에도 남는 트랜잭션은
- *     곧 이어 묻는 답이 고친다.</li>
+ *     곧 이어 묻는 답이 고친다. 세이브포인트까지의 롤백은 예외로 "다시 물을 것"만 표시한다: 그 롤백은 세이브포인트를 잡은 작업 안에서
+ *     일어나고 그 작업이 같은 연결을 계속 쓰므로, 곁에서 묻는 작업이 연결을 함께 쓰게 된다.</li>
  *     <li>시작 시각({@link Snapshot#since()}): 트랜잭션이 없다고 확인된 뒤 처음 실행된 사용자 문장의 시작 시각. 서버의 트랜잭션은 그 문장에서
  *     시작했다(쥔 것이 없던 SELECT라도). 쥔 것이 생긴 뒤에도 같은 값을 써서 커밋·롤백 메뉴와 알림이 같은 트랜잭션을 가리킨다.</li>
  *     <li>답이 늦게 오면: 묻는 동안 새 작업이 시작되었으면 답은 저장하되 "다시 물을 것"을 지우지 않고, "없음"이라는 답이어도 시작 시각을
@@ -71,6 +72,8 @@ import java.util.Set;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-07 늦게 온 "없음" 답이 그 사이 시작한 사용자 문장의 시작 시각을 지우지 않음: 커밋 직후 묻는 동안 시작한 저장 뒤 다시 읽기가
  *   세어지지 않던 것(앱 변경 292, docs/chromite/idle-transactions.md "저장하고 커밋 뒤 표의 다시 읽기")
+ * - 2026-12-07 세이브포인트까지 롤백한 뒤에는 작업으로 묻지 않고 "다시 물을 것"만 표시: 내보내기 원본 읽기가 사용자 세션의
+ *   세이브포인트로 되돌린 뒤 곁에서 돈 질문이 PostgreSQL 트랜잭션을 중단시켰다(앱 변경 291, docs/chromite/transactions.md)
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -201,7 +204,13 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         if (savepoint == null) {
             transactionEnded(context);
         } else {
-            changed(context);
+            // Inside the work that set the savepoint, which goes on using the connection on its own thread (an export
+            // reading or a load inserting in an internal session): a job asking now would run beside it, and the
+            // work's RELEASE of its savepoint would drop the PostgreSQL probe's inner one and abort the transaction.
+            // The transaction stays open; the next user work or question asks.
+            synchronized (contexts) {
+                markPending(tracked(context));
+            }
         }
     }
 
