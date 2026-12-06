@@ -72,7 +72,8 @@ import java.util.Map;
  * 쥐지 않음 {@link QMUtils#isNothingToLose})일 때만 끝에서·세기 실패 때 트랜잭션 전체를 롤백한다. 사용자의 수동 커밋 세션(쿼리 창의 세션,
  * 연결의 기본 세션)에서 사용자의 일을 쥔 트랜잭션 안에서 읽으면 읽기 앞에 저장점을 잡아 보고(드라이버에 직접), 세기나 읽기가 실패하거나
  * 취소되면 그 저장점까지만 롤백한다(PostgreSQL은 실패한 문장이 트랜잭션을 중단 상태로 둔다). 저장점이 없으면 아무것도 롤백하지 않는다
- * (트랜잭션 안전 규칙, docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션").
+ * (트랜잭션 안전 규칙, docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션"). 가져온 행만 내보내는 설정({@code FetchedRowsPolicy},
+ * {@code FLAG_USE_FETCHED_ROWS})도 같다: 그 플래그를 읽는 데이터 컨테이너가 없어 세기와 읽기가 DB에 질의를 보낸다.
  *
  * 변경 이력:
  * - 2026-11-08 Chromite: 구간으로 나눠 읽을 때 마지막(덜 찬) 구간의 통계도 더함. 전에는 그 구간의 행이 파일에는 쓰였지만 읽은 행 수에서
@@ -86,6 +87,7 @@ import java.util.Map;
  *   참일 때만 잡아 JDBC에서는 늘 없었고, 세기가 실패하면(모든 DB) 그리고 PostgreSQL에서는 내보내기가 끝날 때마다(성공해도)
  *   {@code Connection.rollback()}으로 쿼리 창의 열린 트랜잭션 전체(사용자의 변경 포함)를 묻지 않고 롤백했다
  *   (docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션")
+ * - 2026-12-07 가져온 행만 내보내는 설정에서도 같은 규칙으로 저장점을 잡음(앱 변경 291 검토 반영): 그 플래그는 질의를 막지 않는다
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -291,8 +293,10 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                         }
 
                     }
-                    if (!selectiveExportFromUI && !ownTransaction) {
-                        // A manual-commit session the producer did not open (a query window's, the connection's main one)
+                    if (!ownTransaction) {
+                        // A manual-commit session the producer did not open (a query window's, the connection's main one).
+                        // Also with fetched rows: no data container reads FLAG_USE_FETCHED_ROWS, so the count and the read
+                        // still send their queries to the database
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
                         try {
                             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
