@@ -59,6 +59,8 @@ import java.util.*;
  *   {@code USE} 배치와 호출 배치를 {@code GO}로 끝낸다. 프로시저 여럿의 글이 한 배치에 {@code @return_value}를 두 번 선언해 134 오류였다.
  *   OUTPUT 매개 변수는 변수로 넘기고(빠지면 201 오류), 함수는 EXEC 대신 SELECT로 부른다
  *   (앱 변경 #215, docs/chromite/swing-explorer-object-actions.md "SQL 생성 ▸ CALL의 SQL Server 글")
+ * - 2026-12-06 Chromite: {@link #generateStoredProcedureCall}의 DB·스키마·루틴 이름을 {@link #quoteIdentifier}로 씀. 손으로 {@code [}·{@code ]}를
+ *   둘러 이름의 {@code ]}가 겹쳐지지 않아 {@code USE}가 911, 호출이 102로 실패했다 (앱 변경 265, docs/chromite/model-fixes.md)
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -323,10 +325,11 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
                 outParameters.add(parameter);
             }
         }
-        String schemaName = proc.getContainer().getParentObject().getName();
-        sql.append("USE [").append(schemaName).append("]\n");
+        // Bracketed as SSMS writes them, with a ']' in the name doubled ([a]]b]), so that any database, schema or routine name runs
+        String[][] quoteStrings = getIdentifierQuoteStrings();
+        sql.append("USE ").append(quoteIdentifier(proc.getContainer().getParentObject().getName(), quoteStrings)).append('\n');
         sql.append("GO\n\n");
-        String procName = "[" + proc.getContainer().getName() + "].[" + proc.getName() + "]";
+        String procName = quoteIdentifier(proc.getContainer().getName(), quoteStrings) + "." + quoteIdentifier(proc.getName(), quoteStrings);
         if (proc.getProcedureType() == DBSProcedureType.FUNCTION) {
             // EXEC runs scalar functions only, and its int @return_value can't hold other result types: SELECT, as SSMS
             // "Script Function as SELECT To"
