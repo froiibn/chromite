@@ -38,6 +38,7 @@ import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLGroupingAttribute;
@@ -75,9 +76,12 @@ import java.util.List;
  *     쿼리 매개변수를 다시 묻지 않고 지난 값을 쓴다. 값을 바인딩한 쿼리(Query Library)는 결과 쿼리의 바인딩 방법도 넘긴다.
  *     행 수 제한도 결과를 읽을 때와 같은 방언 경로({@code DBUtils.makeStatement})다.</li>
  *     <li>행이 많이 나온 값부터 {@code limit}개를 읽고(ORDER BY 개수 DESC), 한 행을 더 읽어 더 있는지 알린다. 화면 순서는 호출하는 쪽이 정한다.</li>
- *     <li>결과의 실행 문맥에서 읽는다(임시 테이블, 세션 설정, 현재 DB가 같아야 한다). 수동 커밋 문맥에서는 저장점을 두고 실패하면 저장점까지만
- *     되돌린다: PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 사용자의 변경은 커밋하거나 되돌리지 않는다.
- *     저장점은 드라이버에 직접 잡아 본다({@code supportsSavepoints()}는 JDBC에서 늘 거짓). 잡지 못하면(드라이버에 없음) 아무것도 되돌리지 않는다.</li>
+ *     <li>결과의 실행 문맥에서 읽는다(임시 테이블, 세션 설정, 현재 DB가 같아야 한다). 수동 커밋 문맥에서 읽기가 실패하면 그 읽기만 되돌린다:
+ *     PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 읽기 전 트랜잭션이 잃을 것을 쥐지 않았으면
+ *     ({@link QMUtils#isNothingToLose}) 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다(그 트랜잭션은 읽기의 것). 저장점은 그 자체로 Oracle·SQL Server에서
+ *     트랜잭션을 열어, 아무것도 없던 창에 값 목록을 열 때마다 열린 트랜잭션이 보였기 때문이다. 쥐었으면 저장점을 드라이버에 직접 잡아 보고
+ *     ({@code supportsSavepoints()}는 JDBC에서 늘 거짓) 실패하면 저장점까지만 되돌린다. 잡지 못하면(드라이버에 없음) 아무것도 되돌리지 않는다.
+ *     사용자의 변경은 커밋하거나 되돌리지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -89,6 +93,9 @@ import java.util.List;
  * - 2026-12-07 값 읽기 앞의 저장점을 드라이버에 직접 잡음(앱 변경 294 B). {@code supportsSavepoints()}가 참일 때만 잡아 JDBC에서는 늘 없었고,
  *   PostgreSQL에서 값 읽기가 실패하면 사용자의 열린 트랜잭션(저장한 변경 포함)이 중단 상태로 남았다. 저장점 해제의 실패(Oracle·SQL Server)는
  *   값 목록의 실패로 만들지 않음 (docs/chromite/swing-grid-column-filters.md, docs/chromite/transactions.md)
+ * - 2026-12-07 읽기 전 트랜잭션이 잃을 것을 쥐지 않았으면 저장점을 잡지 않고, 실패하면 트랜잭션 전체를 롤백(앱 변경 294 B 검토, 290·291과 같은 판단).
+ *   저장점이 아무것도 없던 창에 Oracle은 ACTIVE 트랜잭션을, SQL Server는 BEGIN TRAN을 남겨 값 목록을 열 때마다 열린 트랜잭션으로 보였다
+ *   (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
  */
 public final class SQLQueryColumnValues {
 
@@ -175,9 +182,14 @@ public final class SQLQueryColumnValues {
         ValueReceiver receiver = new ValueReceiver(column);
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read column values")) { //$NON-NLS-1$
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+            boolean ownTransaction = false;
             DBCSavepoint savepoint = null;
             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
-                savepoint = setReadSavepoint(monitor, txnManager);
+                // A savepoint itself opens a transaction on Oracle and SQL Server: taken only when the transaction may hold the user's work
+                ownTransaction = QMUtils.isNothingToLose(context);
+                if (!ownTransaction) {
+                    savepoint = setReadSavepoint(monitor, txnManager);
+                }
             }
             boolean readFailed = true;
             try {
@@ -185,15 +197,16 @@ public final class SQLQueryColumnValues {
                     session, receiver, null, 0, limit + 1L, DBSDataContainer.FLAG_REFRESH, 0);
                 readFailed = false;
             } finally {
-                if (savepoint != null) {
-                    if (readFailed) {
-                        // Only the value read is undone: PostgreSQL leaves the whole transaction aborted after it fails
-                        try {
-                            txnManager.rollback(session, savepoint);
-                        } catch (Throwable rollbackError) {
-                            log.debug("Can't roll back to the savepoint of the value read", rollbackError);
-                        }
+                if (readFailed && (ownTransaction || savepoint != null)) {
+                    // Only the value read is undone (PostgreSQL leaves the whole transaction aborted after it fails): the
+                    // whole transaction when it held nothing to lose before the read, else back to the savepoint
+                    try {
+                        txnManager.rollback(session, ownTransaction ? null : savepoint);
+                    } catch (Throwable rollbackError) {
+                        log.debug("Can't roll back the value read", rollbackError);
                     }
+                }
+                if (savepoint != null) {
                     try {
                         txnManager.releaseSavepoint(monitor, savepoint);
                     } catch (Throwable releaseError) {
