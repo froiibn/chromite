@@ -384,7 +384,7 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
   연결을 편집하면 열린 편집기가 레지스트리 이벤트로 상태 줄을 다시 그린다(`SqlEditorPanel.connectionChanged`).
 - **Bootstrap queries**: Edit… (N) 단추 → `BootstrapQueriesDialog`(목록, Add/Edit/Remove, Ignore SQL errors) → `bootstrap.initQueries`, `bootstrap.ignoreErrors`.
   모델이 연결 직후 이 SQL을 실행한다(`AbstractExecutionContext`의 bootstrap 처리). 서버가 거절한 시작 쿼리는 로그와 쿼리 관리자에만 남고 연결은 된다.
-  읽기 전용 연결에서는 데이터나 개체를 바꾸는 시작 쿼리를 보내지 않는다: Ignore SQL errors가 꺼져 있으면 연결이 읽기 전용 거절 글로 실패하고, 켜져 있으면
+  읽기 전용 연결에서는 데이터나 개체를 바꾸는 시작 쿼리를 보내지 않는다: Ignore SQL errors가 꺼져 있으면 연결이 읽기 전용 거절 글과 그 쿼리로 실패하고, 켜져 있으면
   그 쿼리만 빼고 연결마다 한 번 알린다(2026-12-06, 앱 변경 284, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "시작 쿼리의 읽기 전용 거절").
 
 ### 연결별 제한과 연결 잠금 (2026-11-08)

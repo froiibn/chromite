@@ -80,7 +80,8 @@ import java.util.function.Consumer;
  *   읽어 둠. 쿼리 창 탭이 EDT에서 서버를 부르지 않고 보이게 하려는 것이다. 새 세션의 부트스트랩 문장·상태 초기화보다 먼저, 인스턴스의 배타 잠금 아래에서 읽는다
  *   (앱 변경 #193, docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호")
  * - 2026-12-06 읽기 전용 연결의 시작 쿼리 중 쓰는 문장을 보내기 전에 거절({@link #filterBootstrapQueries}): "SQL 오류 무시"면 빼고 연결마다
- *   한 번 알리며, 아니면 {@link #connect}가 거절로 문맥 열기를 실패시킨다(서버의 시작 쿼리 오류는 전처럼 경고만). 판단이 없어 SQL Server·Oracle은
+ *   한 번 알리며, 아니면 {@link #connect}가 거절로 문맥 열기를 실패시킨다(서버의 시작 쿼리 오류는 전처럼 경고만). 알림과 실패 글 모두 거절한
+ *   시작 쿼리를 적는다. 닫힌 문맥을 다시 열다 거절되면 쿼리 관리자에 닫힘을 알리고 다음 연결에서 다시 열림을 알린다. 판단이 없어 SQL Server·Oracle은
  *   시작 쿼리의 INSERT를 문맥마다 실행·커밋했다 (앱 변경 284, docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
@@ -197,7 +198,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     this.autoCommit = false;
                 }
             }
-            if (reopenInQueryManager) {
+            boolean reportedOpen = reopenInQueryManager;
+            if (reportedOpen) {
                 // Before the bootstrap, which reports the commit mode to the query manager's record of this context
                 QMUtils.getDefaultHandler().handleContextOpen(this, !this.autoCommit);
                 reopenInQueryManager = false;
@@ -215,6 +217,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 this.serverSessionId = null;
                 this.connection = null;
                 dataSource.closeConnection(refusedConnection, purpose, false);
+                if (reportedOpen) {
+                    // A closed context reopening (after disconnect(true): reading a closed session, moving to another
+                    // instance) told the query manager it opened: tell it the close too, and report the open again at
+                    // the next connect, or the query manager keeps a session that is not there and misses the next one.
+                    // A new context's open (constructor) is ended by its caller: the contexts of JDBCRemoteInstance open
+                    // through DBExecUtils.tryOpenContext, which closes them. Invalidate/Reconnect tells the query manager
+                    // neither the close nor the open, so its record stays as after any failed Invalidate
+                    super.closeContext();
+                    reopenInQueryManager = true;
+                }
                 throw e;
             } catch (DBException e) {
                 log.warn("Error while running context bootstrap", e);
@@ -258,7 +270,7 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     /**
      * On a read-only connection the bootstrap queries that change data or objects ({@link SQLReadOnlyCheck}) are not sent, as
      * the query window does not send them. "Ignore SQL errors" keeps its meaning: with it they are left out, logged and
-     * shown once per connect, and the rest run; without it the open fails with the refusal ({@link #connect}) before any
+     * shown once per connect, and the rest run; without it the open fails with the refusal naming them ({@link #connect}) before any
      * of them is sent. Session settings and statements the check cannot judge (procedure calls, blocks) are sent as before.
      */
     @NotNull
@@ -285,24 +297,29 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             log.warn("Read-only connection: bootstrap query not run: " + query);
         }
         if (!ignoreErrors) {
-            throw new BootstrapRefusedException();
+            throw new BootstrapRefusedException(refused);
         }
         // Main and metadata contexts open together, query windows later: one notice for the connection, not one per session
         if (dataSource.bootstrapRefusalShown.compareAndSet(false, true)) {
-            DBWorkbench.getPlatformUI().showWarningNotification(
-                dataSource.getContainer().getName(),
-                SQLReadOnlyCheck.getRefusedMessage() + "\n" + NLS.bind(ModelMessages.model_connection_bootstrap_refused, String.join("\n", refused)));
+            DBWorkbench.getPlatformUI().showWarningNotification(dataSource.getContainer().getName(), getBootstrapRefusedMessage(refused));
         }
         return sent;
     }
 
+    // The refusal and the refused queries: the queries were written into the connection's settings, maybe long ago, and
+    // the refusal alone does not say that they are what failed
+    @NotNull
+    private static String getBootstrapRefusedMessage(@NotNull List<String> refused) {
+        return SQLReadOnlyCheck.getRefusedMessage() + "\n" + NLS.bind(ModelMessages.model_connection_bootstrap_refused, String.join("\n", refused));
+    }
+
     /**
-     * The read-only refusal of a bootstrap query. It carries no database error, so execution recovery does not take it for
-     * a lost connection and open the session again.
+     * The read-only refusal of bootstrap queries, naming them. It carries no database error, so execution recovery does
+     * not take it for a lost connection and open the session again.
      */
     private static class BootstrapRefusedException extends DBCException {
-        BootstrapRefusedException() {
-            super(SQLReadOnlyCheck.getRefusedMessage());
+        BootstrapRefusedException(@NotNull List<String> refused) {
+            super(getBootstrapRefusedMessage(refused));
         }
     }
 
