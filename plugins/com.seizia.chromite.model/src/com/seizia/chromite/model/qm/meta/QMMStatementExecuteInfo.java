@@ -18,6 +18,7 @@
 
 package com.seizia.chromite.model.qm.meta;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -34,6 +35,9 @@ import java.sql.SQLException;
 *   사용자의 취소는 전과 같이 오류로 기록한다 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
 * - 2026-12-06 {@link #isStartedOnCanceledMonitor}: 실행이 시작될 때 문장의 모니터가 이미 취소되어 있었는지. 취소가 실행 중에 온 것인지를
 *   가리는 데만 쓴다(앱 변경 269, docs/chromite/swing-query-manager.md "이미 취소된 모니터의 문장")
+* - 2026-12-06 {@link #setLateError}: 실행 호출이 끝난 뒤 드라이버가 알린 오류(행을 읽다가, 다음 결과로 넘어가다가)를 실행 오류처럼 기록한다.
+*   전에는 실행이 끝날 때 OK로 닫힌 뒤 그 오류가 기록되지 않아 SQL Server {@code SELECT 1/0}이 OK로 남았다
+*   (앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
@@ -150,6 +154,27 @@ public class QMMStatementExecuteInfo extends QMMObject {
     {
         this.errorCode = errorCode;
         this.errorMessage = CommonUtils.nullIfEmpty(errorMessage);
+        this.update();
+    }
+
+    /**
+     * An error that the driver reported for this execution after its execute call returned: while its rows were read or
+     * while it moved to its next result (SQL Server sends a statement's error in place in the result stream). It is the
+     * execution's error as an error at execute would be ({@link #close}): a later error does not replace the first one, and
+     * like any failed statement the execution counts as transactional.
+     */
+    void setLateError(@NotNull Throwable error)
+    {
+        if (hasError()) {
+            return;
+        }
+        if (error instanceof SQLException sqlException) {
+            this.errorCode = sqlException.getErrorCode();
+        }
+        // Never null: an error without a message must still show as one (hasError)
+        this.errorMessage = CommonUtils.notEmpty(error.getMessage());
+        this.canceledByApplication = false;
+        this.transactional = true;
         this.update();
     }
 

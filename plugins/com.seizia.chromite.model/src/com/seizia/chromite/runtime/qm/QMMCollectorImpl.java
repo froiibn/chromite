@@ -42,6 +42,11 @@ import java.util.List;
 
 /**
  * Query manager execution handler implementation
+ *
+ * 변경 이력:
+ * - 2026-12-06 실행 호출이 끝난 뒤 드라이버가 알린 오류(행 읽기 {@link #handleFetchError}, 다음 결과 {@link #handleStatementError})를 그 실행의
+ *   오류로 기록한다. 전에는 행 읽기의 오류 중 취소만 기록하고 나머지는 버려서, 오류를 결과 흐름 안에서 알리는 SQL Server·Oracle의 실패한 문장이
+ *   OK로 남았다(앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  */
 public class QMMCollectorImpl extends DefaultExecutionHandler implements QMMCollector {
 
@@ -449,16 +454,27 @@ public class QMMCollectorImpl extends DefaultExecutionHandler implements QMMColl
 
     @Override
     public void handleFetchError(@NotNull DBCResultSet resultSet, @NotNull Throwable error) {
-        if (!DBExecUtils.isExecutionCanceled(resultSet.getSession().getDataSource(), error)) {
-            return;
-        }
+        handleErrorAfterExecute(resultSet.getSourceStatement(), error);
+    }
 
-        QMMConnectionInfo executionContext = getConnectionInfo(resultSet.getSession().getExecutionContext());
+    @Override
+    public void handleStatementError(@NotNull DBCStatement statement, @NotNull Throwable error) {
+        handleErrorAfterExecute(statement, error);
+    }
 
+    /**
+     * An error of the statement that the driver reported after the execute call returned, when the execution was already
+     * closed as it went: a cancel is recorded as the cancel it is, any other error as the execution's error.
+     */
+    private void handleErrorAfterExecute(@NotNull DBCStatement statement, @NotNull Throwable error) {
+        DBCExecutionContext context = statement.getSession().getExecutionContext();
+        QMMConnectionInfo executionContext = getConnectionInfo(context);
         if (executionContext != null) {
-            QMMStatementExecuteInfo execution = executionContext.execution(resultSet.getSourceStatement(), error);
+            QMMStatementExecuteInfo execution = DBExecUtils.isExecutionCanceled(statement.getSession().getDataSource(), error)
+                ? executionContext.execution(statement, error)
+                : executionContext.lateError(statement, error);
             if (executionContext.isLoggingEnabled() && execution != null) {
-                tryFireMetaEvent(execution, QMEventAction.UPDATE, System.currentTimeMillis(), resultSet.getSession().getExecutionContext());
+                tryFireMetaEvent(execution, QMEventAction.UPDATE, System.currentTimeMillis(), context);
             }
         }
     }
