@@ -232,8 +232,8 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 
 **바꾼 것(모델 `DBDResultSetDataUpdater`, Swing `ResultSetEditPersister`·`ResultSetGrid`·`EditorMessages`).**
 - 트랜잭션 안의 저장(수동 커밋, 또는 저장이 자동 커밋을 잠시 끈 경우)은 문장 앞에 저장점을 **만들어 보고** 잡는다(데이터 전송의 `setInsertSavepoint`와 같은 방법).
-  `supportsSavepoints()`는 바꾸지 않았다: 켜면 데이터 전송 생산자(`DatabaseTransferProducer`, 원본 읽기 뒤 `rollback(session, savepoint)`)와 열 값 목록
-  (`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  `supportsSavepoints()`는 바꾸지 않았다: 켜면 열 값 목록(`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  데이터 전송 원본 읽기(`DatabaseTransferProducer`)는 2026-12-07(앱 변경 291)부터 이 값을 묻지 않고 같은 방법으로 저장점을 만들어 본다.
 - 문장이 실패하면 저장점까지만 롤백한다. 그 전에 DB에 트랜잭션이 아직 있는지 묻고(`DBCTransactionProbe`), 서버가 이미 끝냈으면(SQL Server
   `XACT_ABORT ON` 등) 롤백하지 않는다(SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을 건너뛰어 성공처럼 보인다). 저장점 롤백이 실패해도 트랜잭션 전체를
   롤백하지 않는다. 성공했거나 저장점까지 롤백한 뒤에는 저장점을 놓는다(Oracle·SQL Server 드라이버에는 놓기가 없어 트랜잭션이 끝날 때까지 남는다).
@@ -256,7 +256,7 @@ MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 �
 **저장 전에 잃을 것이 없던 트랜잭션(2026-12-06 검토 반영).** 저장점까지만 롤백하면, 저장 전에 트랜잭션이 없던 세션(또는 조회만 한 세션)에 쥔 것 없는 트랜잭션이
 열린 채 남았다. Oracle·SQL Server에서는 앱이 그것을 "변경 있음"으로 보여 창을 닫거나 자동 커밋으로 바꿀 때 커밋·롤백을 물었고, SQL Server에서는 저장점 자체가
 트랜잭션을 열었다. 그런 트랜잭션은 저장의 것이므로 "저장의 문만 되돌리기"는 그 트랜잭션을 끝내는 것이다.
-- 판단: 저장 전에 `isNothingToLoseBeforeSave`가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
+- 판단: 저장 전에 `QMUtils.isNothingToLose`(2026-12-07까지 `isNothingToLoseBeforeSave`, 데이터 전송 원본 읽기와 함께 씀)가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
   NONE이고 서버의 답, 즉 `DBCServerTransaction` NONE 또는 EMPTY이고 명시적 BEGIN이 보이지 않음), (2) DB와 쿼리 관리자가 둘 다 조회만 했다고 할 때
   (`QMTransactionState.isReadOnly()`: DB가 읽기 잠금·스냅숏만 쥐었다고 확인했고 쿼리 관리자가 본 문장에 데이터 변경·잠그는 읽기·명시적 BEGIN이 없음.
   연결 종류 설정에 따라 앱이 이미 스스로 끝내는 트랜잭션과 같은 기준)뿐이다. 그 밖의 모든 경우(질의가 없는 DB, 권한 없음, 질의 실패, 답 뒤에 실행된 문장이
@@ -434,3 +434,5 @@ MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 �
   결과 표 저장·저장하고 커밋·변경 미리 보기 뒤 저장, 레코드 보기 저장, 창 닫기·끝내기의 저장, 트랜잭션 상태 표시).
 - 2026-12-06 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(DB가 없다거나 쥔 것이 없다고, 또는 조회만 했다고 답함) 저장점 없이 실패할 때 트랜잭션 전체를 롤백해
   쥔 것 없는 트랜잭션을 남기지 않음, 알림 "저장 전에 한 변경은 그대로"(앱 변경 290 검토 반영, 위 "저장 전에 잃을 것이 없던 트랜잭션").
+- 2026-12-07 "잃을 것 없음" 판단을 `QMUtils.isNothingToLose`로 옮기고 `supportsSavepoints()` 문장을 고침: 데이터 전송 원본 읽기가 같은 판단과 저장점을 씀
+  (앱 변경 291, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션"). 저장 동작은 그대로다.
