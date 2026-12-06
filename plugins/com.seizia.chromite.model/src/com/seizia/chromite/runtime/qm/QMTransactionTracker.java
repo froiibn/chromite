@@ -56,7 +56,9 @@ import java.util.Set;
  *     일어나고 그 작업이 같은 연결을 계속 쓰므로, 곁에서 묻는 작업이 연결을 함께 쓰게 된다.</li>
  *     <li>시작 시각({@link Snapshot#since()}): 트랜잭션이 없다고 확인된 뒤 처음 실행된 사용자 문장의 시작 시각. 서버의 트랜잭션은 그 문장에서
  *     시작했다(쥔 것이 없던 SELECT라도). 쥔 것이 생긴 뒤에도 같은 값을 써서 커밋·롤백 메뉴와 알림이 같은 트랜잭션을 가리킨다.</li>
- *     <li>답이 늦게 오면: 묻는 동안 새 작업이 시작되었으면 답은 저장하되 "다시 물을 것"을 지우지 않는다.</li>
+ *     <li>답이 늦게 오면: 묻는 동안 새 작업이 시작되었으면 답은 저장하되 "다시 물을 것"을 지우지 않고, "없음"이라는 답이어도 시작 시각을
+ *     지우지 않는다. 그 답은 새 작업의 문장보다 앞선 것일 수 있고, 지우면 그 문장이 트랜잭션의 문장으로 세어지지 않아 작업 끝의 답이
+ *     조회만 한 트랜잭션을 "문장 0개의 열린 트랜잭션"으로 보이게 한다(저장하고 커밋 뒤 다시 읽기, MariaDB에서 확인, 앱 변경 292).</li>
  *     <li>질의는 문맥의 JDBC 연결에 직접 보내므로 쿼리 관리자에 기록되지 않고 이 처리기를 다시 부르지 않는다.</li>
  *     <li>조회만 한 트랜잭션 자동으로 끝내기(2026-11-09, 앱 변경 #31): 사용자 작업 뒤에 물은 답이 그 사이 새 작업 없이 그대로이면
  *     {@code IdleTransactionMonitor.endReadOnlyAfterWork}가 연결 종류의 설정을 보고 같은 스레드에서 끝낸다. 문장이 끝난 바로 그 자리라서
@@ -68,6 +70,8 @@ import java.util.Set;
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 다시 묻기({@link #refresh}), 조회만 한 트랜잭션 자동으로 끝내기와 끝낸 시각
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-07 늦게 온 "없음" 답이 그 사이 시작한 사용자 문장의 시작 시각을 지우지 않음: 커밋 직후 묻는 동안 시작한 저장 뒤 다시 읽기가
+ *   세어지지 않던 것(앱 변경 292, docs/chromite/idle-transactions.md "저장하고 커밋 뒤 표의 다시 읽기")
  * - 2026-12-07 세이브포인트까지 롤백한 뒤에는 작업으로 묻지 않고 "다시 물을 것"만 표시: 내보내기 원본 읽기가 사용자 세션의
  *   세이브포인트로 되돌린 뒤 곁에서 돈 질문이 PostgreSQL 트랜잭션을 중단시켰다(앱 변경 291, docs/chromite/transactions.md)
  */
@@ -267,16 +271,19 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
             if (tracked == null) {
                 return false;
             }
+            current = tracked.generation == generation;
             tracked.server = answer;
             if (answer != null) {
                 if (answer.kind() == DBCServerTransaction.Kind.NONE) {
-                    tracked.since = 0;
+                    // A late "none" may predate a statement that began while asking: keep its start time then
+                    if (current) {
+                        tracked.since = 0;
+                    }
                 } else if (tracked.since == 0 && answer.kind() != DBCServerTransaction.Kind.EMPTY) {
                     // Still open after a commit (nested BEGIN TRAN), or open without a statement of the user seen
                     tracked.since = asked;
                 }
             }
-            current = tracked.generation == generation;
             if (current) {
                 tracked.pending = false;
             }
