@@ -71,6 +71,9 @@ import java.util.regex.Pattern;
  * 권한이 없어 DBMS_METADATA가 거절한 테이블(ORA-31603)은 업스트림처럼 사전 뷰로 만든 DDL로 대신하되, 서버의 거절과
  * 빠질 수 있다는 것을 머리 주석으로 밝힌다.
  *
+ * 원본 글(ALL_SOURCE, CREATE 문)의 개체 이름은 {@link #SOURCE_IDENTIFIER}로 알아본다: Oracle이 쓰는 그대로(따옴표 이름은 {@code "}만 빼고
+ * 아무 글자, 따옴표 없는 이름은 DB 문자 집합의 글자·숫자·{@code _ $ #}). Java의 {@code \w}는 ASCII만이라 한글 이름을 놓쳤다.
+ *
  * 변경 이력:
  * - 2026-11-08 {@link #quotePassword} 추가: 암호 바꾸기·새 스키마의 암호 따옴표 처리 (docs/chromite/password-handling.md)
  * - 2026-11-22 {@link #getDDL}: 취소면 {@link DBInterruptedException}(대신 만들지 않음), 대신 만든 테이블 DDL에 서버 오류와
@@ -81,10 +84,22 @@ import java.util.regex.Pattern;
  *   {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code ALTER SESSION SET CURRENT_SCHEMA=<기본>}을 넣지 않음. Modify 스크립트를
  *   받는 자기 세션 창은 개체의 스키마에서 열리는데, 그 문장이 실행 뒤 창의 세션을 기본 스키마로 옮겼다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-06 {@link #insertCreateReplace}·{@link #normalizeSourceName}: 이름을 {@link #SOURCE_IDENTIFIER}로 알아봄. 한글로 시작하는 이름
+ *   (따옴표 이름은 공백·{@code $}·{@code #}로 시작하는 것도)의 수정 글에 {@code CREATE OR REPLACE}가 없어 실행이 실패했다.
+ *   {@link #normalizeSourceName}은 머리의 이름만 읽고 따옴표 이름을 따옴표 없이 견줌: 본문의 중첩 루틴·주석({@code procedure x (})이나
+ *   따옴표 이름의 일부를 이름으로 보고 메모리의 개체 이름을 바꿨다 (앱 변경 #283, docs/chromite/model-fixes.md "Oracle 원본 글의 이름 (앱 변경 283)")
  */
 public class OracleUtils {
 
     private static final Log log = Log.getLog(OracleUtils.class);
+
+    /**
+     * One name part as Oracle writes it in a source text (ALL_SOURCE, a CREATE statement): a quoted identifier holds any
+     * character but a double quote (Oracle refuses one, ORA-25716); an unquoted one holds letters of the database character
+     * set, digits, {@code _}, {@code $} and {@code #}. Java's {@code \w} is ASCII only, so it missed names with a Korean
+     * letter (or a space, {@code $}, {@code #} at the start of a quoted name). YashanDB (Oracle syntax) uses it too.
+     */
+    public static final String SOURCE_IDENTIFIER = "(?:\"[^\"]+\"|[\\p{L}\\p{M}\\p{N}_$#]+)";
 
     /**
      * A password as {@code IDENTIFIED BY} and {@code REPLACE} take it: always in double quotes, so every character is
@@ -488,18 +503,24 @@ public class OracleUtils {
             if (source == null) {
                 return null;
             }
-            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
-                "\\b" + object.getSourceType() + "\\b"+ (body ? "\\s+BODY" : "") +
-                "\\s(\\s*)([\\w$\\.\\\"]+)[\\s\\(]+", java.util.regex.Pattern.CASE_INSENSITIVE);
-            final Matcher matcher = pattern.matcher(source);
-            if (matcher.find()) {
-                String objectName = matcher.group(2);
-                if (objectName.indexOf('.') == -1) {
-                    if (!objectName.equalsIgnoreCase(object.getName())) {
-                        object.setName(DBObjectNameCaseTransformer.transformObjectName(object, objectName));
+            // The name is read only after the first type keyword (the header). Searching on through the text took a
+            // nested routine or a comment of the body ("procedure x (") for the name when the header's name was not
+            // recognized, and renamed the object in memory
+            Matcher keyword = Pattern.compile(
+                "\\b" + object.getSourceType() + "\\b" + (body ? "\\s+BODY" : ""), Pattern.CASE_INSENSITIVE).matcher(source);
+            if (keyword.find()) {
+                Matcher matcher = Pattern.compile("\\s+(" + SOURCE_IDENTIFIER + ")(\\." + SOURCE_IDENTIFIER + ")?").matcher(source);
+                matcher.region(keyword.end(), source.length());
+                if (matcher.lookingAt() && matcher.group(2) == null) {
+                    String objectName = matcher.group(1);
+                    // A quoted name is the object's name as it is, without the quotes
+                    boolean quoted = objectName.startsWith("\"");
+                    String name = quoted ? objectName.substring(1, objectName.length() - 1) : objectName;
+                    if (quoted ? !name.equals(object.getName()) : !name.equalsIgnoreCase(object.getName())) {
+                        object.setName(quoted ? name : DBObjectNameCaseTransformer.transformObjectName(object, name));
                         object.getDataSource().getContainer().fireEvent(new DBPEvent(DBPEvent.Action.OBJECT_UPDATE, object));
                     }
-                    return source;//.substring(0, matcher.start(1)) + object.getSchema().getName() + "." + objectName + source.substring(matcher.end(2));
+                    return source;
                 }
             }
             return source.trim();
@@ -710,7 +731,7 @@ public class OracleUtils {
         if (body) {
             sourceType += " BODY";
         }
-        Pattern srcPattern = Pattern.compile("^(" + sourceType + ")\\s+(\"?\\w+\"?)(?:\\.(\"?\\w+\"?))?", Pattern.CASE_INSENSITIVE);
+        Pattern srcPattern = Pattern.compile("^(" + sourceType + ")\\s+(" + SOURCE_IDENTIFIER + ")(?:\\.(" + SOURCE_IDENTIFIER + "))?", Pattern.CASE_INSENSITIVE);
         Matcher matcher = srcPattern.matcher(source);
         if (matcher.find()) {
             if (matcher.group(3) == null) {

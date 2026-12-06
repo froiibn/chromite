@@ -32,6 +32,8 @@ import java.sql.SQLException;
 * - 2026-11-25 {@link #isCanceledByApplication}: 결과가 더는 필요 없어 앱이 취소한 실행(Properties 창이 다른 노드로 바뀐 읽기)은 오류가 아니라
 *   취소로 둔다. 전에는 사용자의 취소처럼 오류 코드 0, "Query execution was cancelled by user"로 남아 Query Manager에 오류로 보였다.
 *   사용자의 취소는 전과 같이 오류로 기록한다 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+* - 2026-12-06 {@link #isStartedOnCanceledMonitor}: 실행이 시작될 때 문장의 모니터가 이미 취소되어 있었는지. 취소가 실행 중에 온 것인지를
+*   가리는 데만 쓴다(앱 변경 269, docs/chromite/swing-query-manager.md "이미 취소된 모니터의 문장")
 */
 public class QMMStatementExecuteInfo extends QMMObject {
 
@@ -45,6 +47,8 @@ public class QMMStatementExecuteInfo extends QMMObject {
     private int errorCode;
     private String errorMessage;
     private boolean canceledByApplication;
+    // The statement's progress monitor was canceled before this execution began (set by QMMConnectionInfo.beginExecution)
+    private transient boolean startedOnCanceledMonitor;
 
     private long fetchBeginTime;
     private long fetchEndTime;
@@ -207,6 +211,20 @@ public class QMMStatementExecuteInfo extends QMMObject {
     public boolean isCanceledByApplication()
     {
         return canceledByApplication;
+    }
+
+    void setStartedOnCanceledMonitor(boolean startedOnCanceledMonitor)
+    {
+        this.startedOnCanceledMonitor = startedOnCanceledMonitor;
+    }
+
+    /**
+     * Whether the statement's progress monitor was already canceled when the execution began: a canceled monitor then
+     * does not tell that this execution was canceled (see {@code QMMConnectionInfo.isExecutionCanceled}).
+     */
+    public boolean isStartedOnCanceledMonitor()
+    {
+        return startedOnCanceledMonitor;
     }
 
     public long getFetchBeginTime()

@@ -96,10 +96,15 @@ import java.util.Set;
  *   (docs/chromite/swing-database-tasks.md "SQL 스크립트 작업")
  * - 2026-11-12 자동 커밋 세션의 명시적 트랜잭션도 실행 전·후에 물음. 수동 커밋 모드의 기록({@code isTransactionActive})만 보아
  *   {@code BEGIN TRAN}을 끝내지 않은 스크립트가 아무 질문 없이 트랜잭션을 열어 두었다(앱 변경 #106, 같은 문서)
+ * - 2026-12-06 오류 무시로 실패한 문장이 있으면 실행 결과 글에 그 수를 더함(실행은 성공 그대로, 작업 실행에 성공·실패 사이 상태가 없음).
+ *   절대 경로 스크립트 파일은 탐색기에서 찾지 않음: 찾기가 늘 실패하며 "Node … not found" 줄을 작업 로그에 남겼다. 앱 변경 267
+ *   (docs/chromite/swing-database-tasks.md "SQL 스크립트 작업")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
     private final DBCStatistics totalStatistics = new DBCStatistics();
+    // Statements of all scripts that failed while errors were ignored
+    private int failedStatements;
 
     @Override
     public boolean transformTaskState(@NotNull Map<String, Object> state, @NotNull Map<String, String> projectNames) {
@@ -126,7 +131,13 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         SQLScriptExecuteSettings settings = new SQLScriptExecuteSettings();
         settings.loadConfiguration(task);
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings);
-        return DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
+        DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
+        if (failedStatements > 0) {
+            // The run succeeds as "ignore errors" asks (a run has no state between success and failure): the result says how many failed
+            String failed = NLS.bind(DTMessages.sql_script_task_errors_ignored, failedStatements);
+            status.setResultMessage(status.getResultMessage() == null ? failed : status.getResultMessage() + ", " + failed); //$NON-NLS-1$
+        }
+        return status;
     }
 
     private void executeWithSettings(
@@ -248,6 +259,7 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         scriptProcessor.runScript(monitor);
 
         totalStatistics.accumulate(scriptProcessor.getTotalStatistics());
+        failedStatements += scriptProcessor.getFailedStatementCount();
     }
 
     private static boolean isManualCommit(@NotNull DBCExecutionContext context) throws DBCException {
@@ -342,7 +354,9 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         @NotNull String filePath
     ) throws DBException, IOException {
         DBNModel navigatorModel = project.getNavigatorModel();
-        if (navigatorModel != null) {
+        // A project resource path (SWT tasks) is looked up in the navigator. An absolute file path (the Swing task dialog
+        // saves those) is never a navigator node: the lookup only failed and wrote "Node ... not found" to the task log
+        if (navigatorModel != null && !new File(filePath).isAbsolute()) {
             DBNProject projectNode = navigatorModel.getRoot().getProjectNode(project);
             if (projectNode != null) {
                 DBNNode fileNode = projectNode.findNodeByRelativePath(monitor, filePath);

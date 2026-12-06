@@ -92,7 +92,8 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 - **이름을 정한 뒤 캐시를 다시 만든다.** 설정 대화상자 없이 만든 객체는 관리자가 기본 이름으로 캐시에 넣은 뒤 이름을 바꾸므로,
   `PropertySourceEditable`이 이름 변경 뒤에 하는 것처럼 캐시를 다시 만든다(`recache`).
 - **PK 확인란.** 저장하지 않은 PK는 열 목록을 바로 고치고, 저장된 PK는 지우고 새 열 목록으로 다시 만든다(SSMS와 같음, 스크립트에 DROP·ADD가 보임).
-  키에 들어가는 열은 NOT NULL로 바꾼다(`required` 속성).
+  키에 들어가는 열은 NOT NULL로 바꾼다(`required` 속성). MySQL·MariaDB는 지우기와 만들기가 한 문장(`DROP PRIMARY KEY, ADD PRIMARY KEY (…)`)이다
+  (아래 "MySQL·MariaDB 기본 키 바꾸기").
 - **편집마다 다시 읽기.** 한 편집이 다른 칸을 바꿀 수 있고(PK → NOT NULL, 형식 → 길이), 값은 모델 캐시에서 읽으므로 DB 왕복이 없다.
   읽기는 진행 대화상자의 작업 스레드에서 하고(300ms 안에 끝나면 창이 뜨지 않음), 게으른 속성도 같은 작업에서 읽는다.
 - **Object Explorer 갱신.** 디자이너는 SWT처럼 모델 노드를 새로 읽고, Object Explorer는 모델 이벤트로 반영한다:
@@ -109,6 +110,7 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
   `SQLServerTableColumnManager`(`sp_rename` 새 이름, 기본값 제약 조건 이름). 모두 SWT에도 있던 결함이다.
   2026-11-09(후속 30 b): `SQLServerBaseTableManager`·`SQLServerProcedureManager`(`sp_rename` 옛 이름), `SQLServerTableIndex`(인덱스 DDL 질의의 이름),
   `SQLServerDatabase`(Babelfish 스키마 목록의 데이터베이스 이름). SWT에도 있던 결함이다.
+  2026-12-06(앱 변경 #280): `MySQLConstraintManager`(기본 키 이름 없음, 바꾸기 한 문장, AUTO_INCREMENT 거절), `MySQLTableColumnManager`(헬퍼 인자).
 
 ## 확인 (2026-11-06)
 
@@ -290,6 +292,72 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 - **기존 테이블:** 칸이 없다. 저장해 기존 테이블이 되면 칸이 사라진다. 기존 테이블의 TTL은 Object Explorer의 "TTL 설정"으로 바꾼다(두 번째 길을 두지 않음).
 - 그 밖의 연결(Altibase, 다른 DB, 메타 노드, 기능을 뺀 제품)에서는 Table 탭이 전과 같은 속성 시트 하나이고 스크립트도 같다(기준 빌드와 비교, shardsphere.md의 확인 표).
 
+## MySQL·MariaDB 기본 키 바꾸기 (2026-12-06, 앱 변경 #280, `chromite/table-designer-mysql-primary-key`)
+
+**보고:** 디자이너에서 MariaDB·MySQL 테이블의 저장된 기본 키를 바꾸면(PK 확인란) ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY``가 나간다.
+MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에 키가 없이 남는다. AUTO_INCREMENT 키는 DROP이 빠져 MySQL이 1068로 실패한다.
+
+**서버 규칙(MariaDB 11.8.9, MySQL 8.4.13에서 확인):**
+- 기본 키에는 이름이 없다. 카탈로그는 모든 기본 키를 `PRIMARY`로 알려 주지만 MariaDB는 ALTER의 ``ADD CONSTRAINT `PRIMARY` ``를 1280으로 거절하고
+  (CREATE TABLE 안에서는 받음), MySQL은 받은 이름을 버린다.
+- `ALTER TABLE … DROP PRIMARY KEY, ADD PRIMARY KEY (…)` 한 문장은 원자적이다: 실패하면 옛 키가 그대로 남는다.
+- AUTO_INCREMENT 열은 어떤 인덱스의 첫 열이어야 한다(1075). `(id,a)`는 되고 `(a,id)`·`(a)`·키 없음은 안 된다. 다른 인덱스가 `id`로 시작하면 된다.
+
+**근본 원인(고치기 전 `415c4c57ac`):**
+- 이름: `MySQLConstraintManager`가 모델 `SQLConstraintManager.getNestedDeclaration`을 그대로 써서(`SQLConstraintManager.java:105`, `CONSTRAINT <이름>`)
+  디자이너가 다시 만드는 키의 옛 이름 `PRIMARY`(`TableDesignSession.java:836-839`)를 썼다. 새 키는 `<테이블>_pk`가 붙었다(MySQL은 버리고 MariaDB는 받음).
+- DROP·ADD가 따로였다: 지우기 명령과 만들기 명령이 각각 `ALTER TABLE`을 내서 두 번째가 실패하면 첫 번째만 커밋된 채 남았다.
+- AUTO_INCREMENT 건너뛰기: `tryGetColumnOfPrimaryKeyConstraintForAutoincrementColumn(…, checkPersisted)`(`MySQLConstraintManager.java:69-86`)이
+  열 하나짜리 AUTO_INCREMENT 키면 저장된 키의 DROP(`:100`)과 새 키의 ADD(`:63`)를 모두 뺐다. 열 문장이 키를 선언하는 새 열(`MySQLTableColumnManager.getNestedDeclaration`)이나
+  열과 함께 지워지는 키만 맞는 경우인데, 키만 바꿀 때도 빠져 DROP 없는 ADD(MySQL 1068, MariaDB 1280)나 아무 문장 없는 저장(키 그대로, 알림 없음)이 됐다.
+
+**고친 것(`MySQLConstraintManager`, `MySQLTableColumnManager` 호출 한 줄):**
+- 기본 키는 `getNestedDeclaration`에서 이름 없이 `PRIMARY KEY (…)`로 쓴다(ALTER, 디자이너의 CREATE TABLE 모두). 서버의 `SHOW CREATE TABLE`과 같다.
+- 같은 명령 묶음에서 저장된 기본 키를 지우고 새 기본 키를 만들면(`findReplacement`) 먼저 오는 명령이 한 문장 `DROP PRIMARY KEY, ADD PRIMARY KEY (…)`를 내고
+  다른 명령은 문장을 내지 않는다.
+- 서버가 거절할 변경은 문장을 만들기 전에 거절한다(`checkPrimaryKeyChange`, 지우기·만들기 명령의 `getPersistActions`): AUTO_INCREMENT 열이 새 키의 첫 열이
+  아니고 그 열로 시작하는 다른 인덱스도 없으면 1075를 설명하는 오류. 같은 저장에서 AUTO_INCREMENT 열을 바꾸면서 키도 바꾸면 열을 먼저 저장하라고 거절한다.
+  `add*Actions`는 `DBException`을 던질 수 없어 명령의 `getPersistActions`에서 검사한다. 그래서 미리 보기, 저장, Object Explorer 지우기, Schema Compare가 같은 검사를 거친다.
+- AUTO_INCREMENT 건너뛰기는 맞는 두 경우로 좁혔다: 열 문장이 키를 선언하는 새 키(그 열의 명령이 같은 묶음에 있을 때), 열과 함께 지워지는 저장된 키.
+  헬퍼의 `checkPersisted` 인자를 없앴다(새 키만 봄).
+
+**고치기 전 / 고친 뒤(디자이너 PK 확인란 → 저장 → 미리 보기 실행, Query Manager에 남은 문장, `SHOW CREATE TABLE`):**
+
+| 경우 | DB | 고치기 전: 나간 것 → 결과 | 고친 뒤: 나간 것 → 결과 |
+|---|---|---|---|
+| `single (id)` +a | MariaDB | `DROP PRIMARY KEY` 성공, ``ADD CONSTRAINT `PRIMARY` PRIMARY KEY (id,a)`` 1280 → **키 없음** | `DROP PRIMARY KEY, ADD PRIMARY KEY (id,a)` → `(id,a)` |
+| | MySQL | DROP·ADD 성공 → `(id,a)` | 같은 한 문장 → `(id,a)` |
+| `comp (a,b)` −b | MariaDB | DROP 성공, ADD 1280 → **키 없음** | 한 문장 → `(a)` |
+| | MySQL | 성공 → `(a)` | 한 문장 → `(a)` |
+| `ai (id AI)` +a | MariaDB | DROP 빠짐, ADD 1280 → `(id)` | 한 문장 → `(id,a)` |
+| | MySQL | DROP 빠짐, ADD 1068 → `(id)` | 한 문장 → `(id,a)` |
+| `ai2 (id AI)` +a −id | MariaDB / MySQL | DROP 빠짐, ADD 1280 / 1068 → `(id)` | 스크립트를 만들 때 거절(1075 설명), 아무것도 안 나감 → `(id)` |
+| `aic (id AI, a)` −a | MariaDB / MySQL | `DROP PRIMARY KEY`만, 1075 → `(id,a)` | 한 문장 → `(id)` |
+| `nokey` +id | MariaDB / MySQL | `ADD CONSTRAINT chr_280_nokey_pk PRIMARY KEY (id)` → `(id)` | `ADD PRIMARY KEY (id)` → `(id)` |
+| `rm (id)` −id | MariaDB / MySQL | `DROP PRIMARY KEY` → 키 없음 | 같음 |
+| `airm (id AI)` −id | MariaDB / MySQL | 빈 스크립트, 키 그대로(알림 없음) | 거절(1075 설명) → `(id)` |
+| `aiidx (id AI, 인덱스 (id,a))` −id | MariaDB / MySQL | (고친 뒤에만 시험) | `DROP PRIMARY KEY` → 키 없음, 인덱스 남음 |
+| Object Explorer 지우기 `xd (id)` PRIMARY | MariaDB | `DROP PRIMARY KEY` → 키 없음 | 같음 |
+| Object Explorer 지우기 `xdai (id AI)` PRIMARY | MariaDB | "SQL 문이 만들어지지 않아 아무것도 바꾸지 않았습니다" | 1075 설명 오류 창, 키 그대로 |
+| 새 테이블 + PK 확인란(CREATE TABLE) | MariaDB | `CONSTRAINT NewTable_pk PRIMARY KEY (Column1)` | `PRIMARY KEY (Column1)` |
+
+**다른 DB와 Schema Compare(전후 비교):**
+- PostgreSQL 17 `single` +a: `DROP CONSTRAINT chr_280_single_pkey; … ADD CONSTRAINT chr_280_single_pkey PRIMARY KEY (id,a);`, `nokey` +id:
+  `ADD CONSTRAINT chr_280_nokey_pk PRIMARY KEY (id);` — 전후 같음.
+- SQL Server 2022 `single` +a: `DROP CONSTRAINT chr_280_single_pk; … ADD CONSTRAINT chr_280_single_pk PRIMARY KEY (id,a);`, `nokey`도 이름 있는 ADD — 전후 같음.
+- Schema Compare MariaDB(원본에만 있는 단일·복합·AUTO_INCREMENT 키 표, 키 없는 표, 키 열이 다른 표): 스크립트가 전후 글자까지 같다
+  (기본 키 지우기는 이 관리자의 `DROP PRIMARY KEY`, 더하기는 생성기의 표준 SQL `ADD PRIMARY KEY (…)`).
+- 바뀐 것 하나: 대상의 AUTO_INCREMENT 키를 그 열이 첫 열이 아닌 키로 바꾸는 항목(`(id)` → `(a,id)`, 대상에 `id`로 시작하는 인덱스 없음). 전에는 DROP이 빠진 채
+  `ADD PRIMARY KEY (a, id)`가 나가 실행하면 1068이었고, 이제는 스크립트 만들기가 1075 설명으로 거절한다(그 항목을 빼면 나머지는 전과 같음).
+
+**같은 원인의 다른 경로:** 기본 키 문장은 모두 이 관리자를 거친다(디자이너, Object Explorer 지우기, Schema Compare의 지우기, 디자이너 CREATE TABLE).
+데이터 전송의 새 테이블(`DatabaseTransferUtils`)과 Schema Compare의 키 더하기는 이미 이름 없는 표준 SQL이라 해당 없다.
+
+**남긴 것:** 키 바꾸기와 AUTO_INCREMENT 열 바꾸기를 한 번에 저장하는 것은 거절한다(열을 먼저 저장). 다른 인덱스를 같은 저장에서 새로 만들어 1075를 피하는 것도
+보지 않는다(인덱스를 먼저 저장). MySQL 계열 외 드라이버는 바꾸지 않았다. 증거: `D:\Tools\_scratch\table-designer-mysql-primary-key\s\before`, `s\after`(`*.log`, `*.ddl.txt`, `shots\`).
+
+- 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: MySQL·MariaDB의 디자이너 키 편집·새 테이블, Object Explorer 기본 키 지우기, Schema Compare의 MySQL 계열 키 변경.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -328,3 +396,5 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 - 2026-11-12 앱 변경 #78(`chromite/small-fixes-r3`): 표 열 폭을 머리글·값·편집 콤보의 실제 폭으로, 편집기가 값의 앞부분을 보임. 위 "열 폭과 편집기".
 - 2026-11-21 앱 변경 #155(`chromite/shardsphere-ttl-create-table`): 새 테이블의 TTL 칸(Table 탭 아래, 서버 확장이 새 테이블에 TTL을 줄 때만, `AltibaseNewTableTtlPart`),
   저장·스크립트 생성 전 TTL 입력 검사. 위 "새 테이블의 TTL".
+- 2026-12-06 앱 변경 #280(`chromite/table-designer-mysql-primary-key`): MySQL·MariaDB 기본 키를 이름 없이 쓰고, 저장된 키를 바꾸면 한 문장
+  `DROP PRIMARY KEY, ADD PRIMARY KEY (…)`, 서버가 거절할 AUTO_INCREMENT 키 변경은 보내기 전에 거절. 위 "MySQL·MariaDB 기본 키 바꾸기".

@@ -46,6 +46,11 @@ import java.util.List;
  * 무시로 끝까지 돌았어도 거절한 문장이 있으면 실행을 실패로 끝낸다: 사용자가 바란 변경이 일어나지 않았기 때문이다. 쿼리 창은 실행 전체를
  * 거절하지만 작업은 사용자 결정(2026-12-05)에 따라 문장마다 판단한다. 커밋·롤백은 하지 않는다(거절한 문장은 서버에 가지 않음).
  *
+ * 설계 (Chromite): 오류 무시({@link SQLScriptErrorHandling#IGNORE})로 건너뛴 오류는 문장마다 한 번 로그에 남기고(문장 첫 줄과 서버 오류)
+ * 스크립트 끝에 실패한 문장 수를 쓴다. 실행은 사용자가 고른 대로 계속하고 성공으로 끝나므로, 로그와 실패 수({@link #getFailedStatementCount})가
+ * 아니면 문장이 실패한 것을 알 수 없다. 한 번만 쓰는 것은 마지막으로 쓴 오류({@code reportedError})와 비교해서다: 포함한 스크립트의 문장은
+ * 안쪽 실행이 쓰고, 성공한 제어 명령은 앞 문장의 {@code lastError}를 그대로 두기 때문이다.
+ *
  * 변경 이력:
  * - 2026-11-08 {@code @include}가 돌려준 {@link SQLIncludedScript}의 문장을 그 파일의 스크립트 문맥으로 실행한다. 바깥 문맥으로 실행하면
  *   안에서 다시 포함하는 상대 경로의 기준과 포함 고리 검사가 틀린다 (docs/chromite/swing-query-commands.md "@include")
@@ -57,6 +62,9 @@ import java.util.List;
  * - 2026-12-05 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장을 보내기 전에 거절({@link SQLReadOnlyCheck}, 쿼리 창과 같은 판단과 글).
  *   SQL 스크립트 작업이 읽기 전용 연결에서 쓰기와 DDL을 실행했다(SQL Server·Oracle). 앱 변경 234,
  *   docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결"
+ * - 2026-12-06 오류 무시로 건너뛴 문장의 오류를 작업 로그에 쓰고 끝에 실패한 문장 수를 씀. 전에는 오류가 로그에 없고 작업이 성공으로 끝나
+ *   문장이 실패한 것을 알 수 없었다(무시일 때 실행을 계속한다고 돌려주어 오류를 쓰는 분기에 닿지 않았음). 앱 변경 267,
+ *   docs/chromite/swing-database-tasks.md "SQL 스크립트 작업"
  */
 public class SQLScriptProcessor {
     private static final String STAT_LOG_PREFIX = "-----------------> ";
@@ -69,6 +77,10 @@ public class SQLScriptProcessor {
     private final Log log;
 
     private Throwable lastError = null;
+    // The last error written to the log as ignored, so that each one is written and counted once
+    private Throwable reportedError;
+    // Statements whose error was ignored (IGNORE), refused ones included
+    private int failedStatements;
     // Statements not sent because the connection is read-only and they change data or objects
     private int refusedStatements;
     // Created when the first statement is checked on a read-only connection
@@ -151,6 +163,9 @@ public class SQLScriptProcessor {
                 monitor.beginTask("Execute queries (" + queries.size() + ")", queries.size());
                 executeScript(session, queries, true);
                 monitor.done();
+                if (failedStatements > 0) {
+                    log.warn("Script executed with errors: " + failedStatements + " statement(s) failed, errors ignored");
+                }
 
                 // Commit data
                 if (txnManager != null && txnManager.isSupportsTransactions() && !oldAutoCommit && commitType != SQLScriptCommitType.AUTOCOMMIT) {
@@ -202,6 +217,9 @@ public class SQLScriptProcessor {
             }
             // Execute query
             boolean runNext = executeSingleQuery(session, query);
+            if (errorHandling == SQLScriptErrorHandling.IGNORE && lastError != null && lastError != reportedError) {
+                reportIgnoredError(query, lastError);
+            }
             if (!runNext) {
                 if (lastError == null) {
                     // Execution cancel
@@ -213,14 +231,24 @@ public class SQLScriptProcessor {
                         log.error(lastError);
                     }
                     break;
-                } else {
-                    log.warn("Query failed: " + lastError.getMessage());
                 }
             }
             if (trackMonitor) {
                 session.getProgressMonitor().worked(1);
             }
         }
+    }
+
+    /**
+     * The statement (its first line) and the server's error, for an error the script goes on after.
+     */
+    private void reportIgnoredError(@NotNull SQLScriptElement element, @NotNull Throwable error) {
+        reportedError = error;
+        failedStatements++;
+        String text = element.getText().strip();
+        int lineEnd = text.indexOf('\n');
+        log.warn(STAT_LOG_PREFIX + "Query failed, error ignored\n" + (lineEnd > 0 ? text.substring(0, lineEnd).strip() + " ..." : text)
+            + "\n" + error.getMessage());
     }
 
     private boolean executeSingleQuery(@NotNull DBCSession session, @NotNull SQLScriptElement element) {
@@ -443,6 +471,13 @@ public class SQLScriptProcessor {
 
     public DBCStatistics getTotalStatistics() {
         return totalStatistics;
+    }
+
+    /**
+     * Statements that failed while errors were ignored ({@link SQLScriptErrorHandling#IGNORE}); each is in the log.
+     */
+    public int getFailedStatementCount() {
+        return failedStatements;
     }
 
 }
