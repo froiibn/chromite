@@ -33,6 +33,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
+ * - 2026-12-06 UNIQUE 제약(UNIQUE_KEY)과 열의 자동 생성(AUTO_GENERATED: AUTO_INCREMENT, IDENTITY) 차이를 추가했다.
+ *   둘 다 전에는 비교하지 않아 스크립트로 만든 테이블에서 빠져도 다시 비교하면 같다고 나왔다.
  */
 public final class SchemaCompareItem {
 
@@ -43,6 +45,7 @@ public final class SchemaCompareItem {
         SEQUENCE,
         COLUMN,
         PRIMARY_KEY,
+        UNIQUE_KEY,
         FOREIGN_KEY,
         INDEX,
         TRIGGER
@@ -61,6 +64,7 @@ public final class SchemaCompareItem {
         TYPE,
         NULLABLE,
         DEFAULT,
+        AUTO_GENERATED,
         COLUMNS,
         UNIQUE,
         REFERENCE,
