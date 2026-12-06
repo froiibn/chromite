@@ -28,6 +28,7 @@ import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.*;
+import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -37,6 +38,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -56,6 +58,12 @@ import java.util.Map;
  * 문장을 정하지 못한 결과는 배치를 그대로 갖되 {@link #readData}와 {@link #countData}가 거절한다: 화면이 다시 읽기를 막지 못한
  * 경로(저장 뒤 새로 고침 등)가 있어도 배치가 다시 실행되지 않는다.
  *
+ * 읽기 전용 연결에서는 {@link #readData}가 보내기 직전의 최종 글자(필터, 변수, 바인딩을 넣은 뒤)를 {@link SQLReadOnlyCheck}로 판단해
+ * 데이터나 개체를 바꾸는 문장이면 보내지 않고 쿼리 창·SQL 스크립트 작업과 같은 글로 실패한다. 화면 경로(결과 표 다시 읽기, 내보내기 마법사,
+ * {@code @export})는 SELECT 하나만 받지만, 원본이 쿼리인 저장된 내보내기 작업(Database Tasks, 예약 실행)은 작업 파일의 글자를 그대로
+ * 이 컨테이너로 읽어서 그 검사를 거치지 않는다. 그래서 화면이 아니라 문장을 보내는 이 자리에서 판단한다. 프로시저 호출처럼 판단이 쓰는
+ * 문장으로 보지 않는 것은 전처럼 보낸다(쿼리 창과 같음).
+ *
  * 변경 이력:
  * - 2026-11-08 {@link ParameterBinder}: 값을 바인딩한 쿼리의 결과도 다시 읽음 (docs/chromite/swing-query-library.md "매개변수 바인딩")
  * - 2026-11-08 {@link #countData}: 쿼리 결과의 전체 행 수(결과 뷰어 "행 수 세기", 데이터 전송의 "행 수 읽기"). 전에는 -1이라 상태 줄에
@@ -66,6 +74,9 @@ import java.util.Map;
  *   접두어를 잃는다(앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
  * - 2026-11-17 {@link #countData}: 방언이 하위 질의 형태를 주는 접두어 SELECT는 셈({@link SQLQuery#hasSubqueryForm()}, COUNT 변환기가
  *   그 형태를 씀). 형태가 없으면 전처럼 거절(앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-06 {@link #readData}: 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장은 보내지 않고 거절({@link SQLReadOnlyCheck}). 원본이 쿼리인
+ *   저장된 내보내기 작업이 SQL Server·Oracle에서 쓰기와 DDL을 실행했다(앱 변경 266, docs/chromite/swing-sql-exec-safety.md
+ *   "쿼리 원본 내보내기의 읽기 전용 연결")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -174,6 +185,13 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
                 // User canceled
                 return statistics;
             }
+        }
+
+        // The final text (filters, variables, bound parameters) is checked right before it is sent: a saved export task
+        // whose source is a query reaches here without the query window's check (see the class comment)
+        if (dataSource.getContainer().isConnectionReadOnly()
+            && SQLReadOnlyCheck.hasWritingStatement(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), List.of(sqlQuery))) {
+            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
         }
 
         final SQLQueryResult curResult = new SQLQueryResult(sqlQuery);
