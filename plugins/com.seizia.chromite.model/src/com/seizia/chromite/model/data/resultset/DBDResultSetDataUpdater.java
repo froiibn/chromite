@@ -47,6 +47,8 @@ import java.util.Map;
  * 롤백한다. 실패한 저장이 되돌리는 것은 그 저장이 보낸 문장뿐이고, 사용자가 그 전에 같은 트랜잭션에서 한 일은 남는다(트랜잭션 안전 규칙,
  * 사용자 결정 2026-12-05 "명령이 자기 문장을 롤백"). 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(DB가 없다거나 쥔 것이 없다고, 또는 DB와
  * 쿼리 관리자가 조회만 했다고 답함) 그 트랜잭션은 저장의 것이므로 저장점 없이 실패할 때 통째로 롤백해 트랜잭션을 남기지 않는다.
+ * 저장점을 만들 수 없는 드라이버에서 그 전 작업이 있을 수 있으면 아무것도 롤백하지 않는다({@link FailedSaveRollback#KEPT}): 되돌릴 수 있는 것은
+ * 트랜잭션 전체뿐이라 사용자의 그 전 작업까지 지우게 되므로, 화면이 실패 뒤 롤백 / 유지를 묻는다(사용자 결정 2026-12-07 "B: 실패 뒤 묻기").
  * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이고, 켜면 데이터 전송 생산자의 저장점도 함께 켜진다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
  * 사실대로 말하게 한다(docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
  *
@@ -61,6 +63,9 @@ import java.util.Map;
  * - 2026-12-06 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(없음, 쥔 것 없음, 조회만 함) 저장점 대신 실패할 때 트랜잭션 전체를 롤백
  *   (앱 변경 290 검토). 저장점까지만 되돌리면 쥔 것 없는 트랜잭션이 열린 채 남아 Oracle·SQL Server에서 "변경 있음"으로 보이고 커밋·롤백을
  *   물었다(SQL Server는 저장점이 트랜잭션을 열었다)
+ * - 2026-12-07 저장점을 만들 수 없는 드라이버에서 그 전 작업이 있을 수 있는 트랜잭션은 롤백하지 않고 {@link FailedSaveRollback#KEPT}로 알림
+ *   (앱 변경 293, 사용자 결정 "B: 실패 뒤 묻기"). 전에는 묻지 않고 트랜잭션 전체를 롤백하고 {@code TRANSACTION}으로 알렸다(그 값은 지움).
+ *   서버가 이미 끝낸 트랜잭션은 이 경우에도 {@link FailedSaveRollback#SERVER_ENDED}
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -84,8 +89,12 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         OWN,
         /** The server had ended the transaction itself, with everything it held before the save. */
         SERVER_ENDED,
-        /** No savepoint: the whole transaction was rolled back, with everything it held before the save. */
-        TRANSACTION,
+        /**
+         * Nothing was undone: no savepoint (the driver has none) and the transaction may hold work from before the save.
+         * The save's statements that ran before the failed one ({@link DBDDataStatementInfo#isExecuted()}) are still in
+         * the open transaction with that work; the caller asks the user whether to roll back the whole transaction.
+         */
+        KEPT,
         /** The rollback failed: the save's statements before the failed one may still be in the transaction. */
         FAILED
     }
@@ -636,9 +645,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
      *     a deadlock victim), and the SQL Server driver skips a rollback to a savepoint without a transaction
      *     ({@code IF @@TRANCOUNT > 0}), so it would look undone. A failed rollback to the savepoint is not followed by a
      *     rollback of the whole transaction.</li>
-     *     <li>No savepoint (the driver has none): the whole transaction is rolled back, as before. That undoes the
-     *     user's earlier work too; what this case should do instead waits for a decision
-     *     (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").</li>
+     *     <li>No savepoint (the driver has none) and the transaction may hold earlier work: nothing is rolled back
+     *     ({@link FailedSaveRollback#KEPT}), since only the whole transaction could be, the user's earlier work with it.
+     *     The caller asks the user (user decision 2026-12-07, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
+     *     Not when the database says it has no transaction any more, as above.</li>
      * </ul>
      */
     private void rollbackChanges(@NotNull DBCSession session, boolean generateScript) {
@@ -658,9 +668,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             return;
         }
         if (savepoint != null) {
-            DBCServerTransaction server = getExecutionContext() instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
-            if (server != null && server.kind() == DBCServerTransaction.Kind.NONE) {
-                log.debug("The server ended the transaction with the failed save statement");
+            if (isEndedByServer()) {
                 failedSaveRollback = FailedSaveRollback.SERVER_ENDED;
                 savepoint = null;
                 return;
@@ -686,13 +694,25 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
             return;
         }
-        try {
-            txnManager.rollback(session, null);
-            failedSaveRollback = FailedSaveRollback.TRANSACTION;
-        } catch (Throwable e) {
-            log.debug("Error during transaction rollback", e);
-            failedSaveRollback = FailedSaveRollback.FAILED;
+        if (isEndedByServer()) {
+            failedSaveRollback = FailedSaveRollback.SERVER_ENDED;
+            return;
         }
+        log.debug("No savepoint before the failed save: the open transaction is left for the user to end");
+        failedSaveRollback = FailedSaveRollback.KEPT;
+    }
+
+    /**
+     * The database says the session has no transaction any more after the failed statement: the server ended it with
+     * everything in it.
+     */
+    private boolean isEndedByServer() {
+        DBCServerTransaction server = getExecutionContext() instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
+        if (server != null && server.kind() == DBCServerTransaction.Kind.NONE) {
+            log.debug("The server ended the transaction with the failed save statement");
+            return true;
+        }
+        return false;
     }
 
     @Nullable

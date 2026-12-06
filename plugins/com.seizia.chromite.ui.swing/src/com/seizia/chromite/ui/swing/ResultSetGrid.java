@@ -22,6 +22,7 @@ import com.seizia.chromite.ext.postgresql.model.data.PostgreBitStringValueHandle
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.GridEditMessages;
 import com.seizia.chromite.ui.swing.internal.GridNavMessages;
+import com.seizia.chromite.ui.swing.internal.UpdateMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -110,6 +111,7 @@ import java.util.UUID;
  *     (저장 전까지 취소선으로 남는다). 바뀐 셀·새 행·지울 행은 배경색으로 구분한다.</li>
  *     <li>저장은 Ctrl+S(포커스가 이 표나 셀 편집기에 있을 때. 편집할 수 있는 표에서는 바뀐 것이 없어도 SQL 파일 저장으로 넘기지 않는다), Save 단추, 메뉴 "Save Changes"다.
  *     {@link ResultSetEditPersister}가 백그라운드 Job에서 한 트랜잭션으로 저장하고, 실패하면 오류를 Messages에 쓰고 바뀐 내용은 그대로 둔다.
+ *     수동 커밋 연결에서 드라이버에 저장점이 없어 엔진이 아무것도 되돌리지 않았으면 롤백 / 유지를 먼저 묻는다({@link #askAfterFailedSave}).
  *     성공하면 저장한 행을 키로 다시 읽는다. Cancel은 바뀐 내용을 모두 되돌린다. 저장 중에는 편집을 막는다.</li>
  *     <li>저장 전 스크립트 미리 보기({@link #confirmSave}): SWT {@code ResultSetViewer.applyChanges}처럼 설정 {@value #PREF_CONFIRM_BEFORE_SAVE}가
  *     켜졌거나 연결 유형의 "데이터 변경 확인"(기본: Test, Production)이 켜졌으면 저장할 문장을 먼저 보여 주고 Save를 눌러야 저장한다.
@@ -183,6 +185,10 @@ import java.util.UUID;
  *   전체를, 롤백 실패. 전에는 늘 "이번 저장의 문을 롤백했다"고 했으나 실제로는 열린 트랜잭션 전체가 롤백되었다. "이번 저장의 문만"은
  *   저장 전 트랜잭션이 없던 경우({@code OWN})도 덮는다
  *   (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 저장점이 없는 드라이버의 실패한 저장 뒤 롤백 / 유지를 물음({@link #askAfterFailedSave}, 사용자 결정 "B: 실패 뒤 묻기").
+ *   전에는 엔진이 묻지 않고 트랜잭션 전체를 롤백했다. 유지면 오류 전에 실행된 행을 저장된 것으로 보임
+ *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 그 질문에 DB 오류의 짧은 글({@code ErrorText.summary})을 넣음: 어느 답이 맞는지는 오류에 달렸다(앱 변경 293 검토)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1389,22 +1395,15 @@ final class ResultSetGrid extends JPanel {
     }
 
     private void finishSave(@NotNull String tableName, @NotNull ResultSetEditPersister.Outcome outcome, long startTime) {
-        editModel.setSaving(false);
         Throwable error = outcome.error();
-        List<ResultSetEditModel.Row> refreshRows = new ArrayList<>();
-        for (ResultSetEditModel.Row row : outcome.executedRows()) {
-            if (row.state != ResultSetEditModel.RowState.REMOVED) {
-                refreshRows.add(row);
-            }
+        if (error != null && outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
+            && outcome.rollback() == DBDResultSetDataUpdater.FailedSaveRollback.KEPT) {
+            // The grid stays in saving state until the answer is carried out: it decides which rows count as saved
+            askAfterFailedSave(tableName, outcome, error);
+            return;
         }
-        int selectedRow = table.getSelectedRow();
-        int selectedColumn = table.getSelectedColumn();
-        editModel.acceptSaved(outcome.executedRows());
-        dataChanged();
-        if (selectedRow >= 0 && selectedColumn >= 0 && gridModel.getRowCount() > 0) {
-            // A data change clears the selection; keep the user's place
-            table.changeSelection(Math.min(selectedRow, gridModel.getRowCount() - 1), selectedColumn, false, false);
-        }
+        editModel.setSaving(false);
+        List<ResultSetEditModel.Row> refreshRows = acceptExecuted(outcome);
         if (error == null) {
             host.appendMessage(NLS.bind(EditorMessages.editor_grid_saved,
                 new Object[]{tableName, outcome.inserted(), outcome.updated(), outcome.deleted()}));
@@ -1433,6 +1432,81 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
+     * Accepts the rows whose statements ran as saved, with their generated keys, and keeps the user's place.
+     *
+     * @return the accepted rows that are still in the grid (not deleted), to be read again
+     */
+    @NotNull
+    private List<ResultSetEditModel.Row> acceptExecuted(@NotNull ResultSetEditPersister.Outcome outcome) {
+        outcome.generatedKeys().run();
+        List<ResultSetEditModel.Row> refreshRows = new ArrayList<>();
+        for (ResultSetEditModel.Row row : outcome.executedRows()) {
+            if (row.state != ResultSetEditModel.RowState.REMOVED) {
+                refreshRows.add(row);
+            }
+        }
+        int selectedRow = table.getSelectedRow();
+        int selectedColumn = table.getSelectedColumn();
+        editModel.acceptSaved(outcome.executedRows());
+        dataChanged();
+        if (selectedRow >= 0 && selectedColumn >= 0 && gridModel.getRowCount() > 0) {
+            // A data change clears the selection; keep the user's place
+            table.changeSelection(Math.min(selectedRow, gridModel.getRowCount() - 1), selectedColumn, false, false);
+        }
+        return refreshRows;
+    }
+
+    /**
+     * After a failed save in the open transaction of a driver without savepoints ({@code FailedSaveRollback.KEPT}):
+     * nothing was undone, and only the whole transaction could be, with the user's work from before the save. Asks
+     * Roll Back / Keep (user decision 2026-12-07 "B: 실패 뒤 묻기") with the title and Roll Back button of the other
+     * uncommitted-transaction questions ({@code ExitTransactionCheck}) and the database's error in short form
+     * ({@link ErrorText#summary}); Keep is the default, and closing the question keeps too. Roll Back takes the common path of Query &gt; Roll Back ({@link SwingIdleTransactionService#endTransaction}),
+     * so the query manager and the transaction state see a user's rollback; the user's edits stay as unsaved changes.
+     * When that path did not end the transaction, the save's statements are still in it and count as kept.
+     */
+    private void askAfterFailedSave(
+        @NotNull String tableName,
+        @NotNull ResultSetEditPersister.Outcome outcome,
+        @NotNull Throwable error
+    ) {
+        DBCExecutionContext session = editModel.getExecutionContext();
+        long transactionStart = QMUtils.getTransactionState(session).getTransactionStartTime();
+        String[] options = {UpdateMessages.exit_txn_rollback, EditorMessages.editor_grid_keep};
+        // The database's error decides the answer (a value to fix: Keep; anything else: Roll Back), so it is in the
+        // question; its short form, in the app's message component (fixed width, a scroll bar for a long text)
+        String question = NLS.bind(EditorMessages.editor_grid_no_savepoint_question, tableName) + "\n\n" + ErrorText.summary(error); //$NON-NLS-1$
+        int answer = JOptionPane.showOptionDialog(this, SwingPlatformUI.createMessageComponent(question),
+            UpdateMessages.exit_txn_title, JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
+        if (answer != 0) {
+            keepAfterFailedSave(tableName, outcome, error);
+            return;
+        }
+        SwingIdleTransactionService.endTransactionAndReport(this, session, transactionStart, false, rolledBack -> {
+            if (!rolledBack) {
+                keepAfterFailedSave(tableName, outcome, error);
+                return;
+            }
+            editModel.setSaving(false);
+            reportSaveError(tableName, error, EditorMessages.editor_grid_rollback_whole);
+        });
+    }
+
+    /**
+     * Nothing is sent: the statements of the failed save that ran before the error stay in the open transaction, so their
+     * rows show as saved; the failed and not run rows stay to be saved.
+     */
+    private void keepAfterFailedSave(
+        @NotNull String tableName,
+        @NotNull ResultSetEditPersister.Outcome outcome,
+        @NotNull Throwable error
+    ) {
+        editModel.setSaving(false);
+        acceptExecuted(outcome);
+        reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
+    }
+
+    /**
      * @param rollback what the failed save undid in the open transaction: the message says whether the user's earlier
      *                 changes in it are still there
      */
@@ -1447,7 +1521,8 @@ final class ResultSetGrid extends JPanel {
             case SAVE_TRANSACTION -> EditorMessages.editor_grid_rollback_save;
             case OPEN_TRANSACTION -> switch (rollback) {
                 case SERVER_ENDED -> EditorMessages.editor_grid_rollback_server;
-                case TRANSACTION -> EditorMessages.editor_grid_rollback_whole;
+                // The user chose Keep (askAfterFailedSave)
+                case KEPT -> partlyApplied ? EditorMessages.editor_grid_kept_partly : EditorMessages.editor_grid_kept;
                 case FAILED -> EditorMessages.editor_grid_rollback_failed;
                 case OWN, NONE -> EditorMessages.editor_grid_rollback_open;
             };
@@ -1455,6 +1530,13 @@ final class ResultSetGrid extends JPanel {
                 ? EditorMessages.editor_grid_partly_applied
                 : EditorMessages.editor_grid_nothing_saved;
         };
+        reportSaveError(tableName, error, applied);
+    }
+
+    /**
+     * @param applied what of the save is applied and what is left in the grid
+     */
+    private void reportSaveError(@NotNull String tableName, @NotNull Throwable error, @NotNull String applied) {
         host.appendError(NLS.bind(EditorMessages.editor_grid_cant_save, tableName, applied) + "\n" + ErrorText.describe(error)); //$NON-NLS-1$
         host.showMessages();
         transientStatus = NLS.bind(EditorMessages.editor_grid_save_failed, getChangeCount());

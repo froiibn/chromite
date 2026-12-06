@@ -1353,7 +1353,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
    - 자동 커밋 연결: 저장 동안 자동 커밋을 끄고(`DBCTransactionManager.setAutoCommit(false)`) 모든 문장을 한 트랜잭션으로 실행한 뒤 커밋한다. 하나라도 실패하면 모두 롤백하고 자동 커밋을 되돌린다.
      SWT는 자동 커밋 연결에서 문장마다 커밋되어 중간에 실패하면 앞 문장만 적용되지만, Swing은 "전부 저장되거나 하나도 저장되지 않음"으로 해서 실패하면 바뀐 내용을 모두 그대로 둘 수 있게 했다.
    - 수동 커밋 연결: SWT처럼 열린 트랜잭션 안에서 실행한다. 엔진이 저장 앞에 저장점을 잡고 실패하면 그 저장점까지만 롤백해 그 전의 작업은 남긴다
-     (2026-12-06부터, 앱 변경 290. 그 전에는 저장점이 없어 열린 트랜잭션 전체를 롤백했다, [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백"). 성공하면 커밋은 사용자 몫이라
+     (2026-12-06부터, 앱 변경 290. 그 전에는 저장점이 없어 열린 트랜잭션 전체를 롤백했다, [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백").
+     저장점을 만들 수 없는 드라이버는 롤백하지 않고 실패 뒤 롤백 / 유지를 묻는다(2026-12-07부터, 앱 변경 293). 성공하면 커밋은 사용자 몫이라
      Messages에 "manual commit mode … until you COMMIT"을 쓴다(Swing에는 아직 커밋 단추가 없으므로 편집기에서 `COMMIT`을 실행한다).
    - 트랜잭션을 지원하지 않는 연결: 문장마다 바로 적용된다. 실패하면 이미 실행한 문장의 행은 저장된 것으로 반영하고 나머지는 남긴다(SWT와 같음).
 4. **INSERT 값:** 원본 테이블 열만 넣는다(`shouldInsertAttribute`). 엔진의 INSERT 묶음이 NULL 값을 빼므로 새 행에서 정하지 않은 열은 DB 기본값·자동 증가 값을 받는다.
@@ -4337,3 +4338,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   실패하던 것, 앱 변경 288, `chromite/oracle-new-row-generated-key`, [swing-grid-editing.md](swing-grid-editing.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 G단계 저장 절차의 "엔진이 저장점까지 롤백" 문장을 고침: 그때까지는 저장점이 없어 열린 트랜잭션 전체를 롤백했고, 이제 저장 앞에 잡은 저장점까지만
   롤백한다(앱 변경 290, `chromite/result-set-save-own-rollback`, [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백").
+- 2026-12-07 G단계 저장 절차: 저장점을 만들 수 없는 드라이버에서 저장이 실패하면 롤백하지 않고 롤백 / 유지를 묻는다(사용자 결정 "B: 실패 뒤 묻기",
+  앱 변경 293, `chromite/save-no-savepoint-ask`, [swing-grid-editing.md](swing-grid-editing.md) "저장점을 만들 수 없는 드라이버"). 회귀 테스트는 실행하지 않았다.
