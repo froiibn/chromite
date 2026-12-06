@@ -314,6 +314,20 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
 복사 단계의 파이프 되살리기), `@export` 명령(같은 `ExportCommand` 길), SWT에서 저장한 SQL 스크립트 작업(이제 끝에 커밋하지 않고 물음), 모델의
 `openEntityEditor`를 부르는 곳(데이터 전송 뒤 테이블 열기뿐).
 
+## 스크립트 작업 중의 중단된 트랜잭션 (2026-12-06, 앱 변경 282)
+
+PostgreSQL 수동 커밋 연결에서 "첫 오류에서 멈춤"을 끈 SQL 스크립트 작업은 문장이 실패한 뒤 다음 문장의 25P02를 실행 복구가 묻지 않고 롤백하고 다시 보냈다
+(앞의 INSERT가 사라지고 작업은 이어짐). 실행 중 세션이 끊기면 앞 문장의 트랜잭션을 보지 않고 데이터 소스 전체를 다시 연결하고 다시 실행했다.
+
+- 원인: 작업은 스크립트 전체를 세션 하나로 실행하고(`SQLScriptProcessor`), 열린 트랜잭션은 작업이 끝날 때 DB에 묻는다. 실행 중에는 시작 전의 "트랜잭션
+  없음" 답이 남아 복구의 멈춤(`TransactionRecoveryGuard`)이 열린 트랜잭션을 보지 못했다.
+- 고침: 모델의 `QMUtils.getTransactionState`가 그 답 뒤의 변경·실패한 문장·잠그는 읽기·명시적 BEGIN을 문장 분류로 센다. 작업 코드는 바꾸지 않았다.
+- 바뀐 동작: 오류 무시 실행은 이후 문장이 25P02로 실패하고(다시 보내지 않음) 알림 "서버가 트랜잭션을 중단함"이 뜨며, 작업 로그에 "Transaction aborted by the
+  server … not rolled back automatically"와 "Script executed with errors. Changes were not committed."가 남는다. 끝 질문은 전처럼 묻는다. 끊긴 세션은
+  다시 연결·다시 실행하지 않고 오류로 끝난다. SELECT만 한 작업과 자동 커밋 연결은 전처럼 다시 연결해 다시 실행한다.
+- 전·후 표, 확인 방법, 남긴 것(중단된 트랜잭션에 커밋을 골랐을 때의 "Committed …" 로그, 끊긴 세션의 끝 질문)은
+  [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
+
 ## 확인: 자동 커밋 세션의 명시적 트랜잭션 (2026-11-12, 앱 변경 #106)
 
 `chromite/task-defects` 빌드의 앱 한 벌(스크래치 `-data`·`-configuration`·`CHROMITE_DATA`, `-nl en`)에서 앱 안 시험 도구가 저장된 SQL 스크립트 작업을
@@ -367,10 +381,10 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 
 - (2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
   성공이면 "성공"만 보인다. 칸에 결과 글을 보이려면 `ui.swing`을 고쳐야 해서(세 번째 번들) 이번에는 하지 않았다. 로그 창에는 오류와 수가 보인다.
-- (2026-12-06, 앱 변경 267에서 발견, 고치지 않음) PostgreSQL 수동 커밋 세션에서 스크립트 문장이 트랜잭션을 중단시키면(뒤 문장이 25P02), 실행 복구
-  (`DBExecUtils.tryExecuteRecover`, 스크립트는 모든 문장을 복구)가 "Invalidate context … transactions"로 트랜잭션을 묻지 않고 롤백하고 그 문장을 다시 보낸다.
-  그래서 스크립트의 앞 문장(행 10)이 사라지고 뒤 문장(행 11)만 남는다. "첫 오류에서 멈춤"에서는 중단된 트랜잭션에 끝 질문 "커밋"을 고르면 로그는
-  "Committed"인데 서버는 롤백했다(행 10 없음). 트랜잭션 규칙(묻지 않고 롤백하지 않음)과 맞지 않아 보인다: 사용자 결정 필요.
+- (2026-12-06, 앱 변경 267에서 발견) PostgreSQL 수동 커밋 세션에서 스크립트 문장이 트랜잭션을 중단시키면(뒤 문장이 25P02), 실행 복구
+  (`DBExecUtils.tryExecuteRecover`)가 "Invalidate context … transactions"로 트랜잭션을 묻지 않고 롤백하고 그 문장을 다시 보내던 것은 앱 변경 282가 고쳤다
+  (위 "스크립트 작업 중의 중단된 트랜잭션": 이제 뒤 문장은 25P02로 실패하고 알림이 뜬다). "첫 오류에서 멈춤"에서 중단된 트랜잭션에 끝 질문 "커밋"을 고르면
+  로그는 "Committed"인데 서버는 롤백하는 것은 남아 있다([transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태 > 남긴 것").
 
 - 데이터 전송 작업: 여러 파일을 한 번에 가져오는 SWT 작업, 데이터베이스가 아닌 다른 원본 종류는 편집 화면이 없다(실행·삭제만). 결과 표의 필터·정렬이 걸린 쿼리는
   작업으로 저장하지 않는다(모델 `DatabaseTransferProducer` 직렬화기가 필터를 저장하지만 다시 읽지 않음, 모델 수정은 범위 밖). 작업 변수(SWT의 쿼리 매개변수를
@@ -419,3 +433,5 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
   절대 경로 스크립트 파일은 탐색기에서 찾지 않아 "Node … not found" 줄이 없어짐. 앱 변경 267, `chromite/script-task-ignored-errors`.
   "건너뛴 오류", "확인: 오류 무시로 건너뛴 오류", "남긴 것"(마지막 결과 칸, PostgreSQL 중단 트랜잭션 복구). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 스크립트 작업의 작업 로그와 결과 글(예약 실행 포함), 프로젝트 자원 경로로 저장된 SWT 스크립트 작업의 파일 읽기.
+- 2026-12-06 "스크립트 작업 중의 중단된 트랜잭션"(앱 변경 282, `chromite/script-task-aborted-transaction`): 실행 중 트랜잭션 상태를 문장으로 세어 복구가
+  묻지 않고 롤백·다시 연결하지 않음. [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"
