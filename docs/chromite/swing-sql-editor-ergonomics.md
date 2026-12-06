@@ -92,6 +92,19 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
     같은 이름의 테이블·뷰가 있으면 전처럼 그것이다. 목록은 모델 캐시라 스키마마다 종류별로 처음 한 번만 읽는다(아래 "확인 (2026-12-05)").
   - Oracle 공용 시노님(`PUBLIC`)은 찾지 않는다. 공용 시노님은 연결 전체에 하나의 목록이고(시험 DB 13,557개) 이름 하나를 위해 그것을
     모두 읽으면 마우스 올림이 무거워진다.
+  - Oracle에서 없는 이름을 처음 찾으면 오래 걸린다(앱 변경 263, 고치지 않음). 보고는 "5초가 넘는다"였고, 2026-12-06 측정에서는 약 3.4초였다:
+    시험 DB에서 창의 스키마 `SYSTEM`에 없는 이름 하나의 첫 마우스 올림이 3,379ms(쿼리 관리자 기록의 쿼리 시간 합계 4,560ms),
+    두 번째부터는 73ms(Ctrl+클릭 51ms)였다. 연결 새로 고침 뒤 첫 Ctrl+클릭은 1,980ms.
+    다른 DB의 첫 마우스 올림은 260~476ms다.
+    - 시간이 드는 곳(쿼리 관리자 기록, 처음 / 새로 고침 뒤): `ALL_SYNONYMS` 스키마 목록 1,741 / 1,468~1,487ms(13행),
+      `ALL_TAB_COLS` 스키마 전체 1,364 / 323~398ms(447행), `ALL_TYPES` SYS 604 / 146~193ms, `ALL_INDEXES`와 열 30 / 20~57ms.
+      인덱스 목록은 `JDBCCompositeCache.loadObjects`가 부모 테이블과 그 열을 모두 읽은 뒤에 읽어서 열 목록이 따라온다.
+      같은 시노님 목록 조회는 JDBC로 직접 하면 430ms(두 번째 36ms)라 앱 안의 시간은 Oracle 사전 뷰와 메타데이터 세션 쪽이다.
+    - 그대로 두는 이유: 목록은 모델 캐시라 스키마마다 처음 한 번만 들고, 없는 이름도 캐시에 남아(`JDBCObjectLookupCache`) 두 번째부터는 빠르다.
+      찾는 순서(시퀀스 → 시노님 → 인덱스)는 처음 찾은 곳에서 멈춘다(`SQLSearchUtils`). 마우스 올림은 작업 스레드에서 하므로 편집기를 막지 않는다.
+    - 버린 방법: 이름 하나씩 묻는 시노님 조회(이름마다 조회 2개쯤, 285~390ms라 두 번째부터의 없는 이름이 70ms에서 600ms쯤으로 느려짐),
+      마우스 올림에서 인덱스 건너뛰기(찾는 것이 달라짐), Oracle 인덱스 캐시가 열을 읽지 않게 하기(`ext.oracle`, Object Explorer에도 영향),
+      `ALL_OBJECTS` 존재 확인(새 찾기 경로, 모든 DB에서 이름마다 조회 하나 늘어남), 창이 연결될 때 미리 읽기(쓰지 않을 목록까지 읽음).
 - 의미 모델에서 위치로 기호를 찾으려면 문장의 기호를 문맥에 등록해야 한다(SWT `SQLBackgroundParsingJob`이 `registerToken`으로 함).
   `recognizeStatement`가 등록한다. 자동완성 문맥은 이 등록을 읽지 않으므로 자동완성 동작은 바뀌지 않는다.
 - 이름 토큰: 일반 이름, 따옴표 이름(`"이름"`, 역따옴표), SQL Server `[이름]`(SQL 토큰 생성기가 전처리기 토큰으로 읽음), 함수 이름.
@@ -143,6 +156,17 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 항목 형식이 없는 폴더(다른 번들이 공급자의 트리에 더해 형식을 적을 수 없는 폴더)의 객체도 찾는다: 객체의 부모 노드에서, 형식 있는 폴더와
     항목에 없을 때만 그 폴더를 읽는다. 전에는 그 폴더를 펼치기 전에는 찾지 못했다.
   - 트리에 노드가 없는 객체(예: 목록 객체의 열)는 전처럼 "찾지 못했습니다"다.
+  - 시스템 객체(2026-12-06, 앱 변경 262): 연결의 "시스템 개체 표시"가 꺼져 있으면(기본값) 트리는 시스템 객체를 빼고 읽는다
+    (`DBNDatabaseNode.loadTreeItems`). 그래서 이름 찾기는 `pg_class`, SQL Server `sys.objects`, MariaDB·MySQL `information_schema.TABLES`,
+    Oracle `SYS.DUAL`을 찾아 마우스 올림에는 보였지만 Ctrl+클릭은 노드가 없어 "찾지 못했습니다"였다.
+    - 이름으로 찾은 객체가 시스템 객체라서만 빠졌으면 객체 필터로 빠진 객체처럼 그 노드를 더한다(`DBNModel.cacheNodeChildren`, `addFiltered`).
+      설정은 읽기만 하고 바꾸지 않으며 연결 설정 파일에도 쓰지 않는다. 숨김 객체(`DBPHiddenObject`)는 전처럼 더하지 않는다.
+    - Object Explorer에는 찾은 객체까지의 노드만 생긴다(PostgreSQL이면 스키마 목록에 `pg_catalog`). 그 스키마를 펼치면 안의 목록은 평소 규칙대로
+      읽힌다(시험 DB에서 `pg_catalog` 테이블 64개, `sys` 뷰 587개, Oracle `SYS` 테이블 2,051개). 부모 폴더나 연결을 새로 고치면 다시 빠지고,
+      다시 Ctrl+클릭하면 다시 생긴다. 시스템 개체를 늘 보려면 전처럼 연결의 "시스템 개체 표시"를 켠다.
+    - 같은 길(`getNodeByObject(…, true)`)을 쓰는 다른 곳: ERD의 "Object Explorer에서 보기"와 가상 외래 키의 참조 테이블 노드
+      (`DBVEntityForeignKey.setReferencedConstraint`)도 시스템 테이블이면 이제 노드를 찾는다(전에는 찾지 못함). Schema Compare는 시스템 스키마를
+      고를 수 없어 그대로다.
 - 설명 내용: 이름과 종류(탐색기 노드 종류 이름), 전체 이름, 열이면 형식·NOT NULL·기본값, 테이블·뷰면 열 목록(30개까지), 루틴이면 매개변수,
   주석(설명). 도구 설명은 RSyntaxTextArea의 포커스 가능한 도구 설명(HTML)이고 색은 테마의 도구 설명 색이다.
 
@@ -312,9 +336,42 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - "모든 데이터베이스 표시"를 끈 PostgreSQL 연결은 앱에서 확인하지 않았다(코드: 목록에 기본 데이터베이스만 있어 `getChild`가 null, 전과 같음).
 - 캡처: `D:\Tools\_scratch\ctrl-click-unopened-db\s\before\shots\`, `...\after\shots\`, `...\after\shots-run1\`. 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-06, 앱 변경 262·263)
+
+- 빌드: 제품 전체 빌드(`-Pproduct-chromite-swing`) → `BUILD SUCCESS`(고치기 전 `origin/command` 415c4c57ac, 고친 뒤).
+- 앱 사본(빈 작업 공간)에서 테스트 에이전트로 편집 영역의 `ToolTipSupplier`(마우스 올림)와 `LinkGenerator`(Ctrl+클릭)를 직접 불렀다. 연결은 모두
+  "시스템 개체 표시" 꺼짐(기본값)이고, 창은 연결의 기본 데이터베이스(PostgreSQL `postgres`의 `public`, SQL Server `master`, MariaDB·MySQL `mysql`,
+  Oracle `SYSTEM`)에 두었다. 비교용 이름은 임시 스키마·데이터베이스 `chr_262`(Oracle은 사용자 `CHR_262`)의 테이블 `chr_262_t`다.
+
+| 경우 | 전 | 후 (Ctrl+클릭 시간) |
+|---|---|---|
+| PostgreSQL `pg_class` | 마우스 올림 보임, Ctrl+클릭 "찾지 못했습니다" | `pg_catalog.pg_class` 세부 정보 (43ms) |
+| SQL Server `sys.objects` | 같음 | `master.sys.objects` 세부 정보 (103ms) |
+| MariaDB `information_schema.TABLES` | 같음 | 세부 정보 (58ms) |
+| MySQL `information_schema.TABLES` | 같음 | 세부 정보 (57ms) |
+| Oracle `sys.dual` | 같음 | `SYS.DUAL` 세부 정보 (30ms, 앞의 마우스 올림 1,396ms가 SYS 목록을 읽음) |
+| 부모 폴더 새로 고침 뒤 다시 Ctrl+클릭 (PG·MS·MA·MY·ORA) | — | 시스템 스키마가 트리에서 빠짐 → 다시 찾음 (148·119·163·219·1,067ms) |
+| 연결 새로 고침 뒤 다시 Ctrl+클릭 | — | 같음 (124·116·137·164·1,158ms) |
+| 비교 이름 `chr_262_t` (5개 DB) | 찾음 | 같음 |
+| 없는 이름 `chr_262_nosuch` (5개 DB) | "찾지 못했습니다" | 같음 |
+
+- 원인 확인: 고치기 전 앱에서 PostgreSQL 연결의 "시스템 개체 표시"를 켜면 `pg_class` Ctrl+클릭이 `pg_catalog.pg_class`를 열었다.
+- 연결의 "시스템 개체 표시"는 확인 내내 꺼짐 그대로였고, 작업 공간의 `data-sources.json`은 Ctrl+클릭 전후 SHA-256이 같았다(쓰지 않음).
+- 쿼리 창의 데이터베이스·스키마는 그대로였고 열린 트랜잭션은 없었다. 쿼리 관리자 기록의 `USE`·`ALTER SESSION`·`SET search_path`는 창을 열 때의
+  것뿐이었다. 마우스 올림의 종류 글은 노드를 `addFiltered` 없이 찾아(`SqlObjectNavigation.describe`) 이번 변경과 관계없다.
+- 263의 시간은 위 S35 "Oracle에서 없는 이름을 처음 찾으면"에 적었다(고치기 전 앱에서 3,379ms, 이번 변경 뒤 앱에서 다시 잰 첫 마우스 올림은 3,308ms).
+- ERD "Object Explorer에서 보기"와 가상 외래 키의 바뀐 동작은 앱에서 확인하지 않았다(코드로만 확인).
+- 캡처: `D:\Tools\_scratch\name-lookup-catalog-oracle\s\before\shots\`, `...\after\shots\`. 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
 
 - Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
+  그래서 Oracle의 한정하지 않은 `dual`, `all_tables`, `NVL`은 마우스 올림·Ctrl+클릭 모두 찾지 못한다(앱 변경 262 확인).
+- 앱 변경 262에서 남긴 것(마우스 올림·Ctrl+클릭 모두 찾지 못함):
+  - 암묵 스키마의 함수(PostgreSQL `now()`, `pg_sleep`, `pg_backend_pid`): 이름으로 찾는 길이 연결의 공용 스코프(`pg_catalog`)를 보지 않는다.
+  - SQL Server의 한정하지 않은 `sys` 객체(`sysobjects`, `sp_who`, `getdate`): 공용 스코프가 `tempdb.dbo`뿐이다.
+  - MariaDB·MySQL 소문자 `information_schema.tables`: 이름 비교가 대소문자를 가린다.
+  - 데이터 형식(`int4`, `text`).
 
 - Outline의 문장 안 구조(SELECT 목록, FROM 표), 연결 방언 파서 기반 문장 경계.
 - 결과 탭 이름 바꾸기·분리, "새 탭에서 실행".
@@ -342,3 +399,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-12-05 아직 열지 않은 PostgreSQL 데이터베이스의 이름: 마우스 올림은 열지 않고(#445의 시퀀스·시노님·인덱스 조회가 열던 것), Ctrl+클릭은 Object Explorer가
   펼칠 때처럼 그 데이터베이스를 열고 찾음. 성공한 Ctrl+클릭이 앞의 "찾지 못했습니다"를 지움(다른 글이 대신했으면 둠). "아직 열지 않은 데이터베이스의 이름",
   "확인 (2026-12-05, 앱 변경 252·257)" 절(앱 변경 252·257, `chromite/ctrl-click-unopened-db`)
+- 2026-12-06 "시스템 개체 표시"가 꺼져 있어도 Ctrl+클릭한 시스템 객체(`pg_class`, `sys.objects`, `information_schema.TABLES`, `SYS.DUAL`)의 노드를 더해
+  세부 정보를 엶(설정은 바꾸지 않음). Oracle에서 없는 이름의 첫 찾기 시간(263, 보고 5초 넘음, 측정 약 3.4초)은 이유와 함께 그대로 둠. "시스템 객체", "확인 (2026-12-06,
+  앱 변경 262·263)" 절, "남긴 것"(앱 변경 262·263, `chromite/name-lookup-catalog-oracle`)

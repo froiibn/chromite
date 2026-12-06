@@ -500,6 +500,8 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 같은 메서드가 SSMS "Execute Stored Procedure" 글처럼 루틴마다 `USE [db]` / `GO` 배치와 호출 배치를 만들고 호출 배치를 `GO`로 끝낸다. 그래서 루틴 여럿의 글은
 배치마다 `@return_value`를 한 번 선언한다. 한 DB든 여러 DB든 같다(여러 DB 글은 전처럼 자기 세션 창에서 돎, #413 `openMovingScript`).
 
+- 이름(2026-12-06, 앱 변경 265): DB·스키마·루틴 이름은 방언의 `quoteIdentifier`로 쓴다. SSMS처럼 늘 대괄호로 두르고 이름의 `]`는 `]]`로 겹친다.
+  전에는 손으로 둘러 `]`가 든 이름이면 `USE`가 911, 호출이 102로 실패했다([model-fixes.md](model-fixes.md) "코드에서 본 작은 결함 세 가지").
 - OUTPUT 매개 변수: 매개 변수마다 같은 이름의 변수를 선언형(`nvarchar(20)` 등 길이 포함)으로 선언하고 `@b = @b OUTPUT`으로 넘기며, 호출 뒤 `SELECT @b AS N'@b'`로 보인다.
   IN 매개 변수 줄(`:_a` 자리 표시와 주석)은 전과 같다.
 - 함수: `EXEC` 대신 SSMS "Script Function as SELECT To"처럼 스칼라 함수는 `SELECT [dbo].[f](:_a) AS 'Return Value'`, 테이블 반환 함수는
@@ -739,3 +741,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   1064 등으로 실패했다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-05 "PostgreSQL 데이터베이스 이름 바꾸기"의 "남은 것"에서 중단된 채 남는다는 줄을 고침: 실제로는 기록되지 않은 롤백 때문에 표시만 그랬고, 이제 그 롤백을
   기록한다. [transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230)
+- 2026-12-06 SQL 생성 ▸ CALL(SQL Server): DB·스키마·루틴 이름을 방언의 `quoteIdentifier`로 씀(`chromite/small-code-findings-265`, 앱 변경 265,
+  위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 이름에 `]`가 있으면 911·102로 실패했다. 회귀 테스트는 실행하지 않았다.

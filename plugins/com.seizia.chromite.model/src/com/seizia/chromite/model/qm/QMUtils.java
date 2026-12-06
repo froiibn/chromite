@@ -70,6 +70,10 @@ import java.util.Set;
  *   세는 문장은 트랜잭션이 없다고 확인된 뒤의 것(자동 커밋 모드 포함) (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 조회만 한 트랜잭션({@link QMTransactionState#isReadOnly()}), 끝내기 직전에 다시 묻기({@link #refreshTransactionState}),
  *   자동으로 끝낸 시각({@link #getReadOnlyEndTime}) (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-06 {@link #getTransactionState}: 한 세션에서 여러 문장을 실행하는 작업(SQL 스크립트 작업) 중에는 DB의 답이 그 문장들보다
+ *   먼저라서, "쥔 것 없음" 답 뒤에 변경·실패한 문장·잠그는 읽기·명시적 BEGIN이 보이면 문장 분류로 정함. 낡은 "없음" 때문에 실행 복구가
+ *   사용자 문장이 든 중단된 트랜잭션을 묻지 않고 롤백하고, 끊긴 연결을 묻지 않고 다시 연결했다 (앱 변경 282,
+ *   docs/chromite/transactions.md "실행 중인 작업의 트랜잭션 상태")
  */
 public class QMUtils {
 
@@ -175,8 +179,10 @@ public class QMUtils {
 
     /**
      * The transaction of the context (see {@link QMTransactionState} for the rule): the database's last answer
-     * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. Reads only
-     * in-memory records, so it is cheap enough for the UI thread.
+     * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. An answer
+     * that nothing is held does not count while user statements that ran after it show a change, a failed statement, a
+     * locking read or an explicit begin (a script still running). Reads only in-memory records, so it is cheap enough
+     * for the UI thread.
      */
     @NotNull
     public static QMTransactionState getTransactionState(@Nullable DBCExecutionContext executionContext) {
@@ -212,6 +218,15 @@ public class QMUtils {
         boolean explicit = Boolean.TRUE.equals(explicitOpen);
         DBCServerTransaction server = tracked == null ? null : tracked.server();
         DBCServerTransaction.Kind kind = server == null ? null : server.kind();
+        if (tracked != null && tracked.pending() && (kind == DBCServerTransaction.Kind.NONE || kind == DBCServerTransaction.Kind.EMPTY)
+            && (txnMode ? !all.holds(explicit).isEmpty() : explicit)) {
+            // The database is asked when the user's work ends (QMTransactionTracker), so while a job runs several
+            // statements in one session (a script) its last answer is from before them. "Nothing held" does not cover
+            // a change, a failed statement, a locking read or an explicit begin seen since: they decide, as when the
+            // database cannot be asked. The answer at the end of the work replaces this.
+            server = null;
+            kind = null;
+        }
         // Auto-commit mode that the database could not be asked about: only an explicit begin keeps a transaction
         boolean classifyAutoCommit = !txnMode && kind != DBCServerTransaction.Kind.NONE && kind != DBCServerTransaction.Kind.HOLDING
             && kind != DBCServerTransaction.Kind.EMPTY && kind != DBCServerTransaction.Kind.UNVERIFIED;
