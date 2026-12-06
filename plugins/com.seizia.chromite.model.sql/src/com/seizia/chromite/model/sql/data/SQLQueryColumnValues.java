@@ -76,7 +76,8 @@ import java.util.List;
  *     행 수 제한도 결과를 읽을 때와 같은 방언 경로({@code DBUtils.makeStatement})다.</li>
  *     <li>행이 많이 나온 값부터 {@code limit}개를 읽고(ORDER BY 개수 DESC), 한 행을 더 읽어 더 있는지 알린다. 화면 순서는 호출하는 쪽이 정한다.</li>
  *     <li>결과의 실행 문맥에서 읽는다(임시 테이블, 세션 설정, 현재 DB가 같아야 한다). 수동 커밋 문맥에서는 저장점을 두고 실패하면 저장점까지만
- *     되돌린다: PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 사용자의 변경은 커밋하거나 되돌리지 않는다.</li>
+ *     되돌린다: PostgreSQL은 문장 하나가 실패하면 열린 트랜잭션 전체를 못 쓰게 만들기 때문이다. 사용자의 변경은 커밋하거나 되돌리지 않는다.
+ *     저장점은 드라이버에 직접 잡아 본다({@code supportsSavepoints()}는 JDBC에서 늘 거짓). 잡지 못하면(드라이버에 없음) 아무것도 되돌리지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -85,6 +86,9 @@ import java.util.List;
  *   (docs/chromite/swing-query-library.md "매개변수 바인딩")
  * - 2026-11-08 결과를 만든 문장을 정하지 못한 배치 결과({@link SQLQueryDataContainer#isWholeBatchOnly()})는 읽지 않음: 쿼리 글자를
  *   감싸 새 컨테이너로 읽으므로 결과 컨테이너의 거절을 거치지 않는다 (docs/chromite/sql-batch-reread.md)
+ * - 2026-12-07 값 읽기 앞의 저장점을 드라이버에 직접 잡음(앱 변경 294 B). {@code supportsSavepoints()}가 참일 때만 잡아 JDBC에서는 늘 없었고,
+ *   PostgreSQL에서 값 읽기가 실패하면 사용자의 열린 트랜잭션(저장한 변경 포함)이 중단 상태로 남았다. 저장점 해제의 실패(Oracle·SQL Server)는
+ *   값 목록의 실패로 만들지 않음 (docs/chromite/swing-grid-column-filters.md, docs/chromite/transactions.md)
  */
 public final class SQLQueryColumnValues {
 
@@ -172,29 +176,51 @@ public final class SQLQueryColumnValues {
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read column values")) { //$NON-NLS-1$
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
             DBCSavepoint savepoint = null;
-            if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit() && txnManager.supportsSavepoints()) {
-                savepoint = txnManager.setSavepoint(monitor, null);
+            if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
+                savepoint = setReadSavepoint(monitor, txnManager);
             }
+            boolean readFailed = true;
             try {
                 valuesContainer.readData(new AbstractExecutionSource(valuesContainer, context, SQLQueryColumnValues.class, valuesQuery),
                     session, receiver, null, 0, limit + 1L, DBSDataContainer.FLAG_REFRESH, 0);
-            } catch (DBException e) {
+                readFailed = false;
+            } finally {
                 if (savepoint != null) {
+                    if (readFailed) {
+                        // Only the value read is undone: PostgreSQL leaves the whole transaction aborted after it fails
+                        try {
+                            txnManager.rollback(session, savepoint);
+                        } catch (Throwable rollbackError) {
+                            log.debug("Can't roll back to the savepoint of the value read", rollbackError);
+                        }
+                    }
                     try {
-                        txnManager.rollback(session, savepoint);
-                    } catch (DBCException rollbackError) {
-                        log.debug("Can't roll back to the savepoint of the value read", rollbackError);
+                        txnManager.releaseSavepoint(monitor, savepoint);
+                    } catch (Throwable releaseError) {
+                        // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
+                        log.debug("Can't release the savepoint of the value read: " + releaseError.getMessage());
                     }
                 }
-                throw e;
-            }
-            if (savepoint != null) {
-                txnManager.releaseSavepoint(monitor, savepoint);
             }
         }
         List<ValueCount> values = receiver.values;
         boolean truncated = values.size() > limit;
         return new Result(truncated ? List.copyOf(values.subList(0, limit)) : List.copyOf(values), truncated);
+    }
+
+    /**
+     * A savepoint before the value read, or null when the driver has none. The driver is asked by trying, as
+     * {@code DBDResultSetDataUpdater} and {@code DatabaseTransferProducer} do: {@code supportsSavepoints()} of JDBC data
+     * sources is always false (upstream).
+     */
+    @Nullable
+    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+        try {
+            return txnManager.setSavepoint(monitor, null);
+        } catch (Throwable e) {
+            log.debug("Can't set a savepoint before the value read: " + e.getMessage());
+            return null;
+        }
     }
 
     /**
