@@ -38,6 +38,11 @@ import java.util.Map;
  * Abstract execution context.
  * All regular DBCExecutionContext implementations should extend this class.
  * It provides bootstrap init functions and QM notifications.
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@link #filterBootstrapQueries}: 시작 쿼리를 보내기 전에 구현이 거절할 문장을 빼거나 거절을 던지는 자리. 이 번들은
+ *   {@code model.sql}의 판단기를 볼 수 없어 JDBC 문맥이 재정의한다. 읽기 전용 연결의 쓰는 시작 쿼리가 문맥마다 실행·커밋됐다
+ *   (앱 변경 284, docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
  */
 public abstract class AbstractExecutionContext<DATASOURCE extends DBPDataSource, INSTANCE extends DBSInstance>
     implements DBCExecutionContext {
@@ -110,6 +115,16 @@ public abstract class AbstractExecutionContext<DATASOURCE extends DBPDataSource,
     }
 
     /**
+     * The bootstrap queries to send, decided before any of them is sent. An implementation that refuses some of them
+     * leaves them out and reports them when bootstrap errors are ignored, and throws the refusal otherwise: a refusal
+     * thrown here means nothing of the bootstrap ran on the new session.
+     */
+    @NotNull
+    protected List<String> filterBootstrapQueries(@NotNull List<String> queries, boolean ignoreErrors) throws DBException {
+        return queries;
+    }
+
+    /**
      * Context boot procedure.
      * Executes bootstrap queries and other init functions.
      * This function must be called by all implementations.
@@ -121,9 +136,9 @@ public abstract class AbstractExecutionContext<DATASOURCE extends DBPDataSource,
         // Execute bootstrap queries
         DBPConnectionBootstrap bootstrap = getBootstrapSettings();
         // validate the exact statements that will execute, even when bootstrap errors are ignored
-        List<String> initQueries = List.copyOf(bootstrap.getInitQueries()).stream()
+        List<String> initQueries = filterBootstrapQueries(List.copyOf(bootstrap.getInitQueries()).stream()
             .map(query -> GeneralUtils.replaceVariables(query, getDataSource().getContainer().getVariablesResolver(true)))
-            .toList();
+            .toList(), bootstrap.isIgnoreErrors());
         validateBootstrapQueries(initQueries);
         if (!CommonUtils.isEmpty(initQueries)) {
             monitor.subTask("Run bootstrap queries");

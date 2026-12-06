@@ -38,6 +38,8 @@ import org.jkiss.utils.CommonUtils;
  *   중지 뒤 같은 모니터로 보낸 문장이 서버에서 성공해도 사용자의 취소 오류(오류 코드 0)로 기록됐다. 작업은 취소 순간에 실행 중인 문장만 취소하므로
  *   그 뒤에 시작한 문장은 서버가 돌려준 대로 남기고, 늦게 닿은 취소는 드라이버의 취소 오류로 판단한다
  *   (앱 변경 269, docs/chromite/swing-query-manager.md "이미 취소된 모니터의 문장")
+ * - 2026-12-06 {@link #lateError}: 실행 호출이 끝난 뒤 드라이버가 알린 오류를 그 실행의 오류로 기록한다(앱 변경 286,
+ *   docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  */
 public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
 
@@ -325,6 +327,20 @@ public class QMMConnectionInfo extends QMMObject implements QMMDataSourceInfo {
             }
         }
         return exec;
+    }
+
+    /**
+     * The driver reported an error of the statement after its execute call returned (its rows or its next result were
+     * being read), so the execution closed without it: it becomes the execution's error
+     * ({@link QMMStatementExecuteInfo#setLateError}). A cancel is recorded by {@link #execution} instead.
+     */
+    @Nullable
+    public QMMStatementExecuteInfo lateError(@NotNull DBCStatement statement, @NotNull Throwable error) {
+        QMMStatementExecuteInfo execution = getExecution(statement);
+        if (execution != null) {
+            execution.setLateError(error);
+        }
+        return execution;
     }
 
     @Nullable

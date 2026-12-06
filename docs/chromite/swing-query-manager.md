@@ -202,6 +202,93 @@ CURRENT_SCHEMA=OUTLN`) 모두 새 DB/스키마를 찾고 기록도 OK였다(DB·
 - 그러나 실행 반복은 문장마다 모니터를 보고 멈추므로(`SQLQueryExecuteJob.java:355`) 같은 작업의 다음 문장은 시작되지 않고, `JobCanceler`는 작업이 끝났으면
   취소하지 않는다(`finished`). 자연스러운 조작으로는 SQL Server·MySQL에서도, PostgreSQL·Oracle에서도 다음 문장에 닿는 경우를 만들지 못했다.
 
+## 결과를 읽다가 난 오류 (2026-12-06, 앱 변경 286, `chromite/query-manager-fetch-error`)
+
+### 문제
+
+SQL Server는 문장의 오류를 실행 호출이 아니라 결과를 읽을 때 보낼 수 있다(`SELECT 1/0`, 셋째 행의 변환 오류, 49행 뒤의 0 나누기, 같은 배치에서
+SELECT 뒤의 `RAISERROR`). 사용자는 메시지 탭에서 오류를 보고 작업도 실패하지만, 쿼리 관리자는 그 실행을 OK로 기록했다. Oracle도 첫 행들을 보낸 뒤의
+오류(`CONNECT BY` 50번째 행의 `1/0`)가 같았다.
+
+### 근본 원인과 고친 것
+
+실행 기록은 실행 호출이 끝날 때 닫힌다(`handleStatementExecuteEnd`). 그 뒤에 온 오류가 기록에 닿는 길이 두 군데에서 끊겨 있었다.
+
+1. 행 읽기: `JDBCResultSetImpl.nextRow`가 `handleFetchError`를 알렸지만(고치기 전 `JDBCResultSetImpl.java:195`), `QMMCollectorImpl.handleFetchError`는
+   취소 오류가 아니면 아무것도 하지 않았다(고치기 전 `QMMCollectorImpl.java:452`–`:454`).
+2. 다음 결과로 넘어가기: `JDBCStatementImpl.nextResults`·`getMoreResults`(고치기 전 `:229`, `:650`, `:695`)는 쿼리 관리자에 아무것도 알리지 않았다.
+   SQL Server는 배치에서 첫 결과 뒤 문장의 오류(`RAISERROR`, 8134)를 여기서 던진다.
+
+고친 것(모델 두 번들, `model`·`model.jdbc`):
+
+- `QMMStatementExecuteInfo.setLateError`: 닫힌 실행에 늦게 온 오류를 남긴다. 이미 오류가 있으면 첫 오류를 둔다. 실행 중 오류처럼 `transactional`이 된다
+  (`close`와 같은 규칙). 앱이 취소한 표시는 지운다. `QMMConnectionInfo.lateError`가 문장의 실행을 찾아 부른다.
+- `QMMCollectorImpl.handleFetchError`와 새 `QMExecutionHandler.handleStatementError`는 같은 `handleErrorAfterExecute`로 간다. 취소 오류는 전처럼
+  `execution(statement, error)`(취소로 기록), 그 밖의 오류는 `lateError`. 기록이 바뀌면 UPDATE 이벤트를 보내므로 쿼리 관리자 창의 행이 빨간 오류 행으로 바뀐다.
+- `JDBCResultSetImpl.next`가 행 읽기 오류를 알린다(`nextRow`에서 옮김). `nextRow`를 쓰지 않고 JDBC API로 행을 읽는 곳도 같은 기록을 얻는다. 한 번만 알린다.
+- `JDBCStatementImpl.getMoreResults`·`getMoreResults(int)`가 오류를 `handleStatementError`로 알린다. `nextResults`는 이 메서드를 거치고,
+  `JDBCCallableStatementImpl.nextResults`는 `super`를 부른다.
+- 커밋·롤백은 하지 않는다. 기록만 바뀐다. 결과 화면은 그대로다(읽은 행은 남고 오류는 메시지 탭에).
+
+### 바뀐 길에 닿는 호출
+
+쿼리 창(Grid와 Text는 같은 읽기), SQL 스크립트 작업(`SQLScriptProcessor`), 쿼리를 원본으로 하는 내보내기(`SQLQueryDataContainer.readData` → `nextRow`),
+결과를 읽는 모든 모델 코드(`JDBCResultSet.next`/`nextRow`), 여러 결과를 넘기는 곳(`SQLBatchErrors`, `SQLQueryExecuteJob`의 `nextResults`).
+
+### 확인 (2026-12-06, 시험 VM, 스크래치 작업 공간, 9432c06f9e 전 / 이 변경 뒤)
+
+사용자가 보는 것은 전후 같다: 읽은 행은 그리드에 남고, 오류는 메시지 탭에, 상태 줄은 "쿼리가 완료되었지만 오류가 있습니다.".
+
+SQL Server 2022 쿼리 창:
+
+| 경우 | 그리드 행 | 메시지 | 기록 (전) | 기록 (뒤) |
+|---|---|---|---|---|
+| 자동 커밋 `SELECT 1/0` | 0 | 8134 | OK fetched=0 | ERROR 8134 fetched=0 transactional |
+| 자동 커밋 `CAST(v AS INT)`, 셋째 행 'x' | 2 | 245 | OK fetched=2 | ERROR 245 fetched=2 |
+| 자동 커밋 49행 뒤 `1/(n-n)` | 49 | 8134 | OK fetched=49 | ERROR 8134 fetched=49 |
+| 자동 커밋 `SELECT 1` + `RAISERROR(...,16,1)` 한 배치 | 1 | 50000 | OK fetched=1 | ERROR 50000 fetched=1 |
+| 수동 커밋 `SELECT 1/0` | 0 | 8134 | OK, 추적 NONE | ERROR, 추적 NONE |
+| 수동 커밋 `SET XACT_ABORT ON; INSERT; SELECT 1/0` 한 문장 | 0 | 8134 | OK upd=1, 추적 NONE, `@@TRANCOUNT` 0 | ERROR 8134 upd=1, 추적 NONE, `@@TRANCOUNT` 0 |
+| 수동 커밋 읽기 뒤 49행 뒤 오류 | 49 | 8134 | 둘 다 OK, 추적 NONE(서버 EMPTY) | 읽기 OK, 실패 ERROR fetched=49, 추적 NONE(서버 EMPTY) |
+
+SQL Server SQL 스크립트 작업(세션 자동 커밋): `SET XACT_ABORT ON; INSERT; SELECT 1/0`은 전후 모두 작업 실패(로그에 8134). 기록은 `SELECT 1/0`이
+OK에서 ERROR 8134로. 49행 뒤 오류(결과 덤프)는 OK fetched=49에서 ERROR 8134 fetched=49로.
+
+다른 DB:
+
+| DB | 경우 | 기록 (전) | 기록 (뒤) |
+|---|---|---|---|
+| Oracle 26ai | `SELECT 1/0 FROM DUAL` | ERROR ORA-01476 (실행 때 옴) | 같음 |
+| Oracle 26ai | `CONNECT BY` 50번째 행부터 `1/0`, 그리드 30행 | OK fetched=30 | ERROR ORA-01476 fetched=30 |
+| Oracle 26ai | 수동 커밋 읽기 뒤 같은 쿼리 | OK, 추적 NONE | ERROR fetched=30, 추적 NONE |
+| PostgreSQL 17 | `SELECT 1/0`, 함수가 5000번째 값에서 오류, 수동 커밋, `DECLARE` 뒤 `FETCH` | ERROR (실행 때 옴) | 같음 |
+| MySQL 8.4, MariaDB 11.8 | 함수가 5000번째 행에서 `SIGNAL`, 자동·수동 커밋 | ERROR 1644 (실행 때 옴) | 같음 |
+
+PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던지므로 처음부터 ERROR였고 바뀌지 않았다.
+
+### 트랜잭션 확인에 주는 영향
+
+- 작업이 끝나면 추적기는 서버에 묻고 그 답이 상태를 정한다. 시험한 경우에서는 OK로 잘못 남은 실패가 열린 트랜잭션이나 이미 롤백된 트랜잭션을 가리지
+  않았다. SQL Server `XACT_ABORT`가 롤백한 W6도 전후 모두 NONE이었다.
+- 기록이 쓰이는 곳은 작업이 도는 동안의 대기 상태, 서버가 HOLDING이고 읽기만 했다고 할 때의 readOnly 판단(`StatementCounts`의 갱신 수),
+  쿼리 관리자만 보는 `QMUtils.isTransactionActive`다. 뒤에는 읽다가 실패한 문장도 실행 때 실패한 문장처럼 `transactional`이다. SQL Server 수동 커밋
+  읽기 뒤 실패에서 갱신 수가 0에서 1이 되었고, 서버가 EMPTY라 상태는 NONE 그대로다. 갱신 수가 늘면 앱이 묻는 쪽(커밋/롤백/취소)으로만 가고
+  저절로 커밋·롤백하지 않는다.
+
+### 확인하지 못한 것
+
+- 쿼리를 원본으로 하는 내보내기는 실행하지 않았다. 같은 `nextRow` → `next` 길이라는 코드 근거만 있다.
+- SQL 로그 파일(`QMLogFileWriter`)은 기본값이 꺼져 있어 보지 못했다. 이 파일은 실행 기록을 END 이벤트에서만 쓰므로(`QMLogFileWriter.java:186`),
+  늦은 오류가 END 묶음이 파일에 쓰이기 전에 오면 오류로, 그 뒤에 오면 "SUCCESS"로 남을 수 있다(전에도 결과를 읽다가 온 취소가 같았다). 바꾸지 않았다.
+- 수동 커밋 세션으로 도는 스크립트 작업은 만들지 못했다(기본 커밋 방식을 바꿔도 이미 연결된 세션에는 닿지 않음).
+
+### 같은 영역, 바꾸지 않은 곳 (보고만)
+
+- 수동 커밋 SQL Server에서 `XACT_ABORT`로 서버가 롤백한 뒤, 입력한 `ROLLBACK`이 3903으로 실패하면 쿼리 관리자의 트랜잭션이 끝나지 않는다. 그러면
+  자동 커밋으로 바꿀 때 `@@TRANCOUNT`가 0인데도 "커밋하지 않은 트랜잭션이 있습니다" 대화상자가 뜬다(`QMUtils.isTransactionActive`는 쿼리 관리자만 봄).
+  전후 같다.
+- 앱 변경 282에서 실행한 SQL 스크립트 작업은 세션의 자동 커밋을 그대로 써서 `INSERT`를 커밋했다(설계대로이지만 실패한 작업의 앞 문장이 남는다).
+
 ## 남은 일
 
 - 열 머리글 정렬, 행 하나씩 지우기, 모든 칸 복사(SWT Copy All Fields).
@@ -218,3 +305,7 @@ CURRENT_SCHEMA=OUTLN`) 모두 새 DB/스키마를 찾고 기록도 OK였다(DB·
 - 2026-12-06 "이미 취소된 모니터의 문장"(앱 변경 269, `chromite/query-manager-records`): 실행이 시작되기 전부터 취소되어 있던 모니터의 문장은 성공했으면 취소로
   기록하지 않음(`QMMConnectionInfo.isExecutionCanceled`, `QMMStatementExecuteInfo.isStartedOnCanceledMonitor`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: 모든 DB의 쿼리 관리자 기록(취소된 실행), SQL 로그 파일, 트랜잭션 로그의 결과 열, 중지한 작업의 모니터로 이어 실행하는 읽기.
+- 2026-12-06 "결과를 읽다가 난 오류"(앱 변경 286, `chromite/query-manager-fetch-error`): 실행이 끝난 뒤 행을 읽거나 다음 결과로 넘어가다가 온 문장의
+  오류를 그 실행의 오류로 기록(`QMMStatementExecuteInfo.setLateError`, `QMExecutionHandler.handleStatementError`, `JDBCResultSetImpl.next`,
+  `JDBCStatementImpl.getMoreResults`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 관리자 창과 트랜잭션 로그의 결과,
+  SQL 로그 파일, 트랜잭션 확인의 갱신 수(`StatementCounts`, `QMUtils.isTransactionActive`), 여러 결과를 넘기는 SQL Server 배치·프로시저 호출.

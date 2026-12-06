@@ -37,6 +37,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-11-22 {@link #OPTIMIZER_VERSION_DEFAULT_23}: 23ai 이상에서 메타데이터 세션의 기본 옵티마이저 버전(10.2.0.5에서는 서버의
  *   DBMS_METADATA가 ORA-38802, 앱 변경 #162, docs/chromite/model-fixes.md #30)
  * - 2026-11-22 취소 오류 코드 {@link #EC_USER_REQUESTED_CANCEL} (앱 변경 #169, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-06 IDENTITY 열과 그 시스템 시퀀스를 읽는 열 이름·뷰 이름({@link #VIEW_TAB_IDENTITY_COLS} 등, 앱 변경 #285,
+ *   docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  */
 public class OracleConstants {
 
@@ -196,6 +198,12 @@ public class OracleConstants {
     static final String RESULT_STATUS_VALID = "VALID";
     static final String RESULT_YES_VALUE = "Y";
     static final String COLUMN_TEMPORARY = "TEMPORARY";
+    // Identity columns (12c and later): the ALL_TAB_COLS flag, and the columns the table and sequence caches join
+    // from ALL_TAB_IDENTITY_COLS under these aliases
+    static final String VIEW_TAB_IDENTITY_COLS = "TAB_IDENTITY_COLS";
+    static final String COLUMN_IDENTITY_COLUMN = "IDENTITY_COLUMN";
+    static final String COLUMN_IDENTITY_GENERATION = "IDENTITY_GENERATION";
+    static final String COLUMN_IDENTITY_OF = "IDENTITY_OF";
 
     public static final String XML_COLUMN_NAME = "XML";
     public static final String OBJECT_VALUE_COLUMN_NAME = "OBJECT_VALUE";

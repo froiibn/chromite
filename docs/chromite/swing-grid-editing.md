@@ -24,7 +24,7 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 |---|---|---|
 | `ResultSetGrid` | 변경 | 저장하고 커밋 단추·메뉴, 변경 미리 보기, 행·셀 명령과 단축키, 붙여넣기, 불리언·ENUM 편집기(`ChoiceCellEditor`), 글자 편집기의 날짜 선택 단추 |
 | `ResultSetEditModel` | 변경 | LOB 열 편집(읽지 않은 값), ENUM 값, 실행 취소 기록, 행 복제, 위·아래 값 복사, 기본값, 셀 되돌리기 |
-| `ResultSetEditPersister` | 변경 | 저장하고 커밋(같은 Job에서 커밋), 커밋 오류를 따로 넘김 |
+| `ResultSetEditPersister` | 변경 | 저장하고 커밋(같은 Job에서 커밋), 커밋 오류를 따로 넘김, 생성된 키가 행 위치(ROWID)이면 그 위치로 새 행의 키 값을 읽음(2026-12-06) |
 | `ResultSetGridReceiver` | 변경 | 편집할 수 있는 결과의 ENUM 값을 Job 스레드에서 읽어 넘김, LOB 값 객체로 받은 열을 알림 |
 | `ResultSetViewerPanel` | 변경 | LOB 칸 F2·두 번 누르기 → 값 패널, 파일에서 불러오기·파일로 저장(메뉴, 값 패널 단추), 레코드 보기는 LOB를 칸에서 고치지 않음 |
 | `ResultSetValuePanel` | 변경 | 글자 LOB 편집, JSON·XML 정리(Format)와 검사, 파일 단추 자리 |
@@ -196,6 +196,31 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - 저장하고 커밋은 자동 커밋 모드에서 숨는다(예외: 커밋 방식은 바뀔 수 있는 "지금"이지만 그 모드에서는 Save가 커밋하므로 쓸모가 없음).
 - 단축키와 Save·Cancel 단추의 켜짐은 바뀌지 않았다(숨은 명령은 전에도 꺼져 있었음).
 
+### 새 행의 생성된 키와 행 위치 (2026-12-06, 앱 변경 #288)
+
+**증상:** Oracle에서 결과 표에 행을 추가하고 키(ID)를 비운 채 저장하면 INSERT는 성공하지만 새 행의 ID 칸에 ROWID(`AAAVUd…`)가 보이고,
+저장 뒤 다시 읽기가 `SELECT * FROM … WHERE ID = AAAVUd… ORDER BY ID` → ORA-00904로 실패했다. 이어서 그 행을 고치거나 지울 수 없었다.
+
+**원인:** `ResultSetEditPersister.KeyDataReceiver.fetchRow`는 드라이버가 돌려준 생성된 키 결과를 늘 "키 열의 값"으로 보고
+① 이름이 같은 열 → ② 자동 생성 열 → ③ 값이 하나면 새 행에 없는 키 열(SQLite `last_insert_rowid()`용) 순서로 넣는다.
+모델은 INSERT를 키 열 이름 없이 `Statement.RETURN_GENERATED_KEYS`로 준비한다(`JDBCConnectionImpl.prepareStatement`). 이렇게 요청하면 Oracle 드라이버는
+키 값이 아니라 새 행의 ROWID 하나(열 이름 `ROWID`, 형식 `ROWID`/-8)를 돌려준다(ojdbc11 23.2로 확인). 결과에 `ROWID` 열이 없으니 ①은 맞지 않고,
+②는 #285 전에는 자동 생성 열이 없어 건너뛰며(#285 뒤에는 ID 열이 자동 생성이라 ②가 ROWID를 ID에 넣음), ③이 ROWID를 비어 있는 ID 칸에 넣었다.
+다른 DB는 같은 요청에 키 값을 준다: PostgreSQL은 행 전체를 열 이름으로(①), MariaDB는 `insert_id`, SQL Server는 `GENERATED_KEYS`로 숫자 하나(② 자동 증가·IDENTITY 열),
+Altibase는 키 열 이름으로 값을 준다.
+
+**고침(Swing 번들만):** 생성된 키 열의 자료형이 `DBPDataKind.ROWID`이면 행 위치로 본다. 결과에 같은 이름의 열이 있을 때만(①) 그 칸에 넣고 ②·③은 쓰지 않는다.
+그리고 그 위치로 새 행의 빈 키 열과 자동 생성 열을 읽는다: `SELECT ID FROM CHR_288_S.CHR_288_RA WHERE ROWID = ?`.
+- 저장의 실행 문맥에서 연 UTIL 세션으로 실행한다. INSERT와 같은 연결·트랜잭션이라 커밋 전 행도 보이고, 커밋·롤백은 하지 않는다. 사용자 문장으로 기록되지 않는다(쿼리 관리자에 `UTIL`).
+- 위치 열 이름은 드라이버가 붙인 이름(`ROWID`) 그대로 쓴다. 따옴표로 감싸면 의사 열이 아니라 보통 열 이름이 된다.
+- 읽기가 실패하면 저장은 그대로 두고 칸은 비운다(키 값이 없으니 다시 읽지 않음, 경고 로그).
+- SELECT가 하나 더 실행된다(새 행마다 하나). 쓰기 문장은 늘지 않는다.
+
+**키 열 이름으로 요청하지 않은 이유:** `prepareStatement(sql, String[] columnNames)`로 요청하면 Oracle은 키 값을 준다. 그러나 모델의 문장 준비 API
+(`DBCSession.prepareStatement(…, boolean returnGeneratedKeys)`)를 바꾸면 모델·JDBC 모델·데이터 전송 번들이 바뀌고, PostgreSQL·SQL Server·MariaDB가 돌려주는 키도 바뀐다.
+
+**확인:** 아래 "확인 (2026-12-06, #288)".
+
 ### 실패한 저장의 롤백 (2026-12-06, 앱 변경 290)
 
 **문제.** 수동 커밋 쿼리 창에서 결과 표 저장이 실패하면, 그 저장의 문장뿐 아니라 그 세션의 열린 트랜잭션 전체(그 전에 표에서 저장한 행, 창에서 실행한
@@ -299,6 +324,7 @@ MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 �
 ## upstream 대비 변경점
 
 - upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다. 예외: 2026-12-06 모델의 `DBDResultSetDataUpdater`(실패한 저장의 저장점 롤백, 위 절).
+- 생성된 키가 ROWID이면 그 위치로 키 값을 읽는다(위 "새 행의 생성된 키와 행 위치"). SWT `ResultSetPersister.KeyDataReceiver`에는 이 규칙이 없다.
 - SWT와 다른 동작:
   - 불리언은 체크 상자 대신 목록(NULL 포함).
   - 복사 형식은 데이터 전송 처리기 대신 표의 값으로 만듦.
@@ -352,6 +378,31 @@ MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 �
 - MariaDB JSON(LONGTEXT)이 편집되지 않던 것 → 위 `lobColumns`.
 - 값 패널 아래 단추가 좁은 패널에서 잘리던 것, 대화상자 제목의 말줄임표.
 
+## 확인 (2026-12-06, #288)
+
+- 빌드: 시작 커밋 `4781719e72`와 고친 뒤 모두 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`.
+- 앱 사본(작업 공간·구성·`CHROMITE_DATA` 모두 임시 폴더)을 앱 안의 시험 에이전트(Swing 객체 조작, OS 입력 없음)로 움직였다. Oracle 1521에
+  시험 사용자 `CHR_288_S`의 표 7개, 대조용으로 PostgreSQL·MariaDB·SQL Server의 `chr_288` DB를 만들고 끝난 뒤 지웠다.
+- 드라이버가 주는 생성된 키(같은 드라이버 판으로 앱 밖에서 확인): Oracle `RETURN_GENERATED_KEYS` → `ROWID`(ROWID/-8) 하나,
+  키 열 이름을 주면 `ID`(NUMBER). PostgreSQL `id`·`v`(행 전체), MariaDB `insert_id`, SQL Server `GENERATED_KEYS`, Altibase `ID`.
+
+| 경우 | 고치기 전 칸 / 다시 읽기 | 고친 뒤 칸 / 다시 읽기 (자동 커밋, 수동 커밋) |
+|---|---|---|
+| IDENTITY ALWAYS | `AAAVUd…` / `WHERE ID = AAAVUd…` ORA-00904 | 6, 9 / `SELECT ID … WHERE ROWID = '…'` → `WHERE ID = 6` 성공, 이어서 UPDATE `WHERE x.ID=6` |
+| IDENTITY BY DEFAULT | `AAAVUg…` / ORA-00904 | 4, 5 / 성공 |
+| BEFORE INSERT 트리거 + 시퀀스 | `AAAVUj…` / ORA-00904 | 1006, 1008 / 성공 |
+| `DEFAULT seq.NEXTVAL` | `AAAVUm…` / ORA-00904 | 1007, 1009 / 성공 |
+| 사용자가 키 입력 | 2 / 성공 | 10, 20 / 성공(위치 읽기 없음, 전과 같음) |
+| 키 없는 표 | 결과가 읽기 전용("고유 키 없음"), 행 추가 불가 | 같음 |
+| 두 열 키(A 입력, B 생성) | B = `AAAVUr…` / `(A = 1) AND (B = AAAVUr…)` ORA-00904 | B = 5, 6 / `SELECT B … WHERE ROWID = '…'` → 성공 |
+| 새 행 두 개 한 번에 | — | 7·8, 10·11 / INSERT마다 위치 읽기 하나, 다시 읽기 둘 다 성공 |
+| INSERT 실패(키 중복) | — | 행이 추가된 상태로 남음("저장 실패: 보류 중인 변경 내용 1개를 유지함"), 위치 읽기 없음 |
+
+- 수동 커밋: 저장 뒤 쿼리 창 세션의 트랜잭션은 열린 채(`txOpen=true holds=[CHANGES]`)이고 위치 읽기는 같은 세션에서 커밋 전 행을 찾았다. 커밋·롤백 없음.
+- 연결 새로 고침 뒤(12)와 다시 연결 뒤(13)에도 같다. 대조(PostgreSQL, MariaDB, SQL Server)의 문장은 고치기 전과 같다(INSERT 뒤 키로 다시 읽기, 위치 읽기 없음).
+- 확인하지 못한 것: #285(Oracle IDENTITY 열을 자동 생성으로 표시)와 함께 쓴 경우. 코드로는 ROWID에는 ② 규칙을 쓰지 않고 위치 읽기가 자동 생성 열도 읽으므로 같은 결과다.
+  인덱스 구성 테이블(IOT, 드라이버가 UROWID를 줄 것으로 보임), 뷰에 INSTEAD OF 트리거로 넣는 경우.
+
 ## 남긴 것
 
 - 연쇄 삭제(Delete cascade, Deep cascade), 커서 보기. 참조 값 고르기, 배열·구조체 편집기, 외부 편집기, UUID 만들기, MySQL `SET` 다중 선택,
@@ -375,6 +426,9 @@ MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 �
 - 2026-11-22 고급 복사·복사 형식이 이미 읽은 LOB의 전문을 씀(앱 변경 #160 후속, 위 "고급 복사와 복사 형식").
 - 2026-11-28 결과 표의 복사·머리글 포함 복사가 고급 복사의 "필요할 때" 따옴표 글자와 이스케이프한 HTML 표를 넣음, 결과 값을 보이는 다른 표(레코드 보기, 집계,
   값 대화상자 항목, 참조 값 고르기)도 같게, 10만·30만 행 측정(앱 변경 #189, `chromite/grid-copy-excel`, 위 "엑셀로 붙여넣는 복사").
+- 2026-12-06 새 행의 생성된 키가 ROWID(Oracle)이면 키 칸에 넣지 않고 그 위치로 DB가 정한 키 값을 읽음: 키 칸에 ROWID가 보이고 다시 읽기가
+  ORA-00904로 실패하던 것(앱 변경 288, `chromite/oracle-new-row-generated-key`, 위 "새 행의 생성된 키와 행 위치", "확인 (2026-12-06, #288)").
+  회귀 테스트는 실행하지 않았다.
 - 2026-12-06 실패한 저장은 저장 앞에 잡은 저장점까지만 롤백하고 무엇을 되돌렸는지 알림(앱 변경 290, `chromite/result-set-save-own-rollback`, 위 "실패한 저장의
   롤백"). "저장하고 커밋"의 "G단계처럼 저장점까지 롤백" 문장을 고침(그때까지는 열린 트랜잭션 전체를 롤백했다). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   결과 표 저장·저장하고 커밋·변경 미리 보기 뒤 저장, 레코드 보기 저장, 창 닫기·끝내기의 저장, 트랜잭션 상태 표시).

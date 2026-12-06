@@ -30,6 +30,9 @@ import java.util.Map;
 /**
  * Default execution handler.
  * Handle methods are no-ops.
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@code handleStatementError}의 빈 구현(앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  */
 public abstract class DefaultExecutionHandler implements QMExecutionHandler {
 
@@ -120,6 +123,11 @@ public abstract class DefaultExecutionHandler implements QMExecutionHandler {
 
     @Override
     public void handleFetchError(@NotNull DBCResultSet resultSet, @NotNull Throwable error) {
+
+    }
+
+    @Override
+    public void handleStatementError(@NotNull DBCStatement statement, @NotNull Throwable error) {
 
     }
 

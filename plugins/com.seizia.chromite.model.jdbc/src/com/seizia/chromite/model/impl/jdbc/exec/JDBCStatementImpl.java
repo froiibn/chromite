@@ -49,6 +49,9 @@ import java.util.List;
  *   규칙에 어긋나고, 설정 파일이나 설정 가져오기로 다시 켜지지 않게 키를 읽지 않는다 (docs/chromite/swing-options.md "Errors and Timeouts")
  * - 2026-11-22 execute 호출 동안 문맥에 알리고, 다른 세션의 문장 뒤에서 연결을 기다리는 문장의 취소는 드라이버에 보내지 않음. PostgreSQL·MariaDB
  *   드라이버의 문장 취소는 연결이 지금 실행하는 문장(다른 세션의 것)을 멈춘다 (앱 변경 #161, docs/chromite/cancel-busy-connection.md)
+ * - 2026-12-06 다음 결과로 넘어가다가 난 오류({@code getMoreResults}, {@link #nextResults})를 쿼리 관리자에 알린다. SQL Server는 배치의 뒤 문장의
+ *   오류(RAISERROR, 0으로 나누기)를 여기서 알리는데, 실행 기록은 이미 OK로 닫혀 있었다 (앱 변경 286, docs/chromite/swing-query-manager.md
+ *   "결과를 읽다가 난 오류")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -226,7 +229,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     @Override
     public boolean nextResults() throws DBCException {
         try {
-            return getOriginal().getMoreResults();
+            return getMoreResults();
         } catch (SQLException e) {
             throw new DBCException(e, connection.getExecutionContext());
         }
@@ -647,7 +650,22 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public boolean getMoreResults() throws SQLException {
-        return getOriginal().getMoreResults();
+        try {
+            return getOriginal().getMoreResults();
+        } catch (SQLException e) {
+            handleMoreResultsError(e);
+            throw e;
+        }
+    }
+
+    /**
+     * The execute call has returned and its execution is already recorded as it ended. SQL Server reports the error of a
+     * later statement of the batch only here, so the query manager records it as the execution's error.
+     */
+    private void handleMoreResultsError(@NotNull SQLException error) {
+        if (isQMLoggingEnabled()) {
+            QMUtils.getDefaultHandler().handleStatementError(this, error);
+        }
     }
 
     @Override
@@ -692,7 +710,12 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     @Override
     public boolean getMoreResults(int current) throws SQLException {
-        return getOriginal().getMoreResults(current);
+        try {
+            return getOriginal().getMoreResults(current);
+        } catch (SQLException e) {
+            handleMoreResultsError(e);
+            throw e;
+        }
     }
 
     @Nullable

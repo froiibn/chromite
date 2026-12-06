@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
@@ -50,10 +51,25 @@ import java.util.Map;
 
 /**
  * PostgreSequence
+ *
+ * 설계: identity 열과 serial 열은 자기 시퀀스를 만든다({@code <테이블>_<열>_seq}, pg_depend의 'i'·'a' 의존). 그 시퀀스는 열 정의의
+ * 일부라 열을 다시 만들면 따라 생긴다. 따로 만들면 열이 이름이 겹치지 않는 둘째 시퀀스({@code …_seq1})를 만든다.
+ * {@link #getIdentityOf}가 그 열을 알려 주어 시퀀스를 따로 다루는 기능(스키마 비교)이 그것을 독립된 객체로 내놓지 않게 한다.
+ * serial 열이 소유한 시퀀스는 열이 serial로 읽힐 때만(이름이 {@code <테이블>_<열>_seq}, {@link PostgreAttribute}) 열의 것으로 본다.
+ * 테이블 이름을 바꾼 뒤처럼 이름이 다르면 열은 {@code int4 DEFAULT nextval('<시퀀스>')}로 읽히고 다시 만들어도 시퀀스를 만들지 않으므로
+ * 시퀀스가 따로 있어야 한다. 탐색기에는 그대로 보인다.
+ *
+ * 변경 이력:
+ * - 2026-12-06 identity·serial 열이 만드는 시퀀스에 그 열을 적음({@link #getIdentityOf}) (docs/chromite/schema-compare.md
+ *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
     private static final Log log = Log.getLog(PostgreSequence.class);
+
+    // pg_depend.deptype of a sequence made by an identity column and of one owned by a column (serial, OWNED BY)
+    private static final String DEPENDENCY_IDENTITY = "i"; //$NON-NLS-1$
+    private static final String DEPENDENCY_AUTO = "a"; //$NON-NLS-1$
 
     public static class AdditionalInfo {
         private volatile boolean loaded = false;
@@ -141,7 +157,18 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
         }
     }
 
+    public static class IdentityOfValidator implements IPropertyCacheValidator<PostgreSequence> {
+        @Override
+        public boolean isPropertyCached(@NotNull PostgreSequence object, @NotNull Object propertyId)
+        {
+            return object.identityOfLoaded;
+        }
+    }
+
     private final AdditionalInfo additionalInfo = new AdditionalInfo();
+    private volatile boolean identityOfLoaded;
+    @Nullable
+    private String identityOf;
 
     public PostgreSequence(PostgreSchema schema, JDBCResultSet dbResult) {
         super(schema, dbResult);
@@ -205,6 +232,58 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
             additionalInfo.loaded = true;
         } catch (Exception e) {
             log.warn("Error reading sequence values", e);
+        }
+    }
+
+    /**
+     * The identity or serial column ({@code table.column}) whose definition makes this sequence, or null for a sequence
+     * of its own (see the class comment).
+     */
+    @Nullable
+    @Property(order = 30)
+    @LazyProperty(cacheValidator = IdentityOfValidator.class)
+    public String getIdentityOf(@NotNull DBRProgressMonitor monitor) {
+        if (!identityOfLoaded && isPersisted()) {
+            identityOf = readIdentityOf(monitor);
+        }
+        identityOfLoaded = true;
+        return identityOf;
+    }
+
+    @Nullable
+    private String readIdentityOf(@NotNull DBRProgressMonitor monitor) {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the column of sequence " + getName())) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT d.refobjid, a.attname, d.deptype FROM pg_catalog.pg_depend d\n" +
+                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\n" +
+                    "WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass\n" +
+                    "AND d.objid = ? AND d.deptype IN ('" + DEPENDENCY_IDENTITY + "','" + DEPENDENCY_AUTO + "')")) {
+                dbStat.setLong(1, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    if (!dbResult.next()) {
+                        return null;
+                    }
+                    long tableId = JDBCUtils.safeGetLong(dbResult, "refobjid");
+                    String columnName = JDBCUtils.safeGetString(dbResult, "attname");
+                    String dependency = JDBCUtils.safeGetString(dbResult, "deptype");
+                    PostgreTableBase table = getSchema().getTable(monitor, tableId);
+                    PostgreTableColumn column = table == null || columnName == null ? null : table.getAttribute(monitor, columnName);
+                    if (column == null) {
+                        return null;
+                    }
+                    if (DEPENDENCY_AUTO.equals(dependency)) {
+                        // Owned only: a column read as int4 DEFAULT nextval(...) does not make the sequence again
+                        PostgreDataType dataType = column.getDataType();
+                        if (dataType == null || !PostgreConstants.SERIAL_TYPES.containsKey(dataType.getName())) {
+                            return null;
+                        }
+                    }
+                    return table.getName() + "." + column.getName();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Error reading the column of sequence " + getName(), e);
+            return null;
         }
     }
 
@@ -353,6 +432,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         additionalInfo.loaded = false;
+        identityOfLoaded = false;
         return super.refreshObject(monitor);
     }
 

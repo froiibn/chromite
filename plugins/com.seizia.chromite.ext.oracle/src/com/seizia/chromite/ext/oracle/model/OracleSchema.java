@@ -60,6 +60,8 @@ import java.util.stream.Collectors;
  *
  * 변경 이력:
  * - 2026-11-07 스케줄러 폴더 항목 {@link #getScheduler}, 새로 고침 때 일정 목록을 지움 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-06 열과 시퀀스를 읽을 때 ALL_TAB_IDENTITY_COLS를 붙임: IDENTITY 열의 종류(ALWAYS/BY DEFAULT)와 시스템 시퀀스의 열
+ *   (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -817,6 +819,8 @@ public class OracleSchema extends OracleGlobalObject implements
             } else {
                 colsView = "TAB_COLS";
             }
+            // ALWAYS / BY DEFAULT of identity columns is only in ALL_TAB_IDENTITY_COLS (12c and later)
+            boolean readIdentity = isIdentityViewAvailable(session.getProgressMonitor(), owner.getDataSource());
             StringBuilder sql = new StringBuilder(500);
             sql
                 .append("SELECT ").append(OracleUtils.getSysCatalogHint(owner.getDataSource())).append("\nc.*, c.TABLE_NAME as OBJECT_NAME");
@@ -825,11 +829,19 @@ public class OracleSchema extends OracleGlobalObject implements
             } else {
                 sql.append(", NULL AS COMMENTS, 0 AS COMMENTS_LOADED\n");
             }
+            if (readIdentity) {
+                sql.append(", ic.GENERATION_TYPE AS ").append(OracleConstants.COLUMN_IDENTITY_GENERATION).append("\n");
+            }
             sql.append("FROM ").append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), colsView)).append(" c\n");
             if (readColumnComments) {
                 sql.append("LEFT OUTER JOIN ")
                     .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), "COL_COMMENTS"))
                     .append(" cc ON cc.OWNER=c.OWNER AND cc.TABLE_NAME=c.TABLE_NAME AND cc.COLUMN_NAME=c.COLUMN_NAME\n");
+            }
+            if (readIdentity) {
+                sql.append("LEFT OUTER JOIN ")
+                    .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), getDataSource(), OracleConstants.VIEW_TAB_IDENTITY_COLS))
+                    .append(" ic ON ic.OWNER=c.OWNER AND ic.TABLE_NAME=c.TABLE_NAME AND ic.COLUMN_NAME=c.COLUMN_NAME\n");
             }
             sql.append("WHERE c.OWNER=?");
             if (forTable != null) {
@@ -1445,15 +1457,30 @@ public class OracleSchema extends OracleGlobalObject implements
     /**
      * Sequence cache implementation
      */
+    /**
+     * Whether the server has identity columns (ALL_TAB_IDENTITY_COLS, 12c and later).
+     */
+    private static boolean isIdentityViewAvailable(@NotNull DBRProgressMonitor monitor, @NotNull OracleDataSource dataSource) {
+        return dataSource.isViewAvailable(monitor, OracleConstants.SCHEMA_SYS, "ALL_" + OracleConstants.VIEW_TAB_IDENTITY_COLS);
+    }
+
     static class SequenceCache extends JDBCObjectCache<OracleSchema, OracleSequence> {
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner) throws SQLException
         {
+            // The table and column of a system sequence made for an identity column (see OracleSequence#getIdentityOf)
+            boolean readIdentity = isIdentityViewAvailable(session.getProgressMonitor(), owner.getDataSource());
             final JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT " + OracleUtils.getSysCatalogHint(owner.getDataSource()) + " * FROM " +
-                    OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SEQUENCES") +
-                    " WHERE SEQUENCE_OWNER=? ORDER BY SEQUENCE_NAME");
+                "SELECT " + OracleUtils.getSysCatalogHint(owner.getDataSource()) + " s.*" +
+                    // Oracle's || takes NULL as '', a sequence of its own would get "."
+                    (readIdentity ? ", CASE WHEN ic.TABLE_NAME IS NOT NULL THEN ic.TABLE_NAME || '.' || ic.COLUMN_NAME END AS " +
+                        OracleConstants.COLUMN_IDENTITY_OF : "") +
+                    " FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SEQUENCES") + " s" +
+                    (readIdentity ? " LEFT OUTER JOIN " +
+                        OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), OracleConstants.VIEW_TAB_IDENTITY_COLS) +
+                        " ic ON ic.OWNER=s.SEQUENCE_OWNER AND ic.SEQUENCE_NAME=s.SEQUENCE_NAME" : "") +
+                    " WHERE s.SEQUENCE_OWNER=? ORDER BY s.SEQUENCE_NAME");
             dbStat.setString(1, owner.getName());
             return dbStat;
         }
