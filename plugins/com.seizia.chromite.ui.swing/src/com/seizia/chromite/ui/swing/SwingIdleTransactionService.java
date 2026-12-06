@@ -45,6 +45,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Swing side of the idle transaction handling ({@link IdleTransactionMonitor}): the reminder with Commit / Roll back /
@@ -83,6 +84,8 @@ import java.util.Map;
  * - 2026-11-08 끊긴 세션만 다시 열었다는 알림({@link #showSessionReopened}) (docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
  * - 2026-11-09 조회만 한 트랜잭션 끝내기({@link #endReadOnlyTransaction}), 유휴 알림이 조회 트랜잭션이라고 적음
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-07 {@link #endTransactionAndReport}: {@link #endTransaction}이 끝냈는지를 넘기는 형태.저장점이 없는 드라이버의 실패한 결과 표 저장 뒤 사용자가 고른 롤백이 이 경로를
+ *   쓰고, 끝내지 못했으면 그리드가 저장의 문을 트랜잭션에 남은 것으로 보인다(앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
@@ -315,6 +318,27 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
         boolean commit,
         @Nullable Runnable afterwards
     ) {
+        endTransactionAndReport(parent, context, transactionStart, commit, ended -> {
+            if (afterwards != null) {
+                afterwards.run();
+            }
+        });
+    }
+
+    /**
+     * {@link #endTransaction(Component, DBCExecutionContext, long, boolean, Runnable)} for a caller that needs to know
+     * whether the transaction was ended (a failed result set save's Roll Back: when it was not, the save's statements are
+     * still in the transaction). A separate name, not an overload: the existing callers pass null for the Runnable.
+     *
+     * @param afterwards run in the EDT when done, with true when the transaction was committed or rolled back
+     */
+    static void endTransactionAndReport(
+        @Nullable Component parent,
+        @NotNull DBCExecutionContext context,
+        long transactionStart,
+        boolean commit,
+        @NotNull Consumer<Boolean> afterwards
+    ) {
         DBPDataSourceContainer container = context.getDataSource().getContainer();
         new AbstractJob((commit ? "Commit transaction of " : "Roll back transaction of ") + container.getName()) { //$NON-NLS-1$ //$NON-NLS-2$
             @NotNull
@@ -344,9 +368,7 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                         log.info((commit ? "Committed" : "Rolled back") + " the transaction of " + container.getName() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                             + " (" + context.getContextName() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
                     }
-                    if (afterwards != null) {
-                        afterwards.run();
-                    }
+                    afterwards.accept(finalError == null && finalDone);
                 });
                 return Status.OK_STATUS;
             }
