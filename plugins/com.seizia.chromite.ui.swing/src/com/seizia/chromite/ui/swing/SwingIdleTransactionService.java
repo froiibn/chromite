@@ -84,7 +84,7 @@ import java.util.function.Consumer;
  * - 2026-11-08 끊긴 세션만 다시 열었다는 알림({@link #showSessionReopened}) (docs/chromite/transactions.md "끊긴 세션의 쿼리 창")
  * - 2026-11-09 조회만 한 트랜잭션 끝내기({@link #endReadOnlyTransaction}), 유휴 알림이 조회 트랜잭션이라고 적음
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
- * - 2026-12-07 {@link #endTransactionAndReport}: {@link #endTransaction}이 끝냈는지를 넘기는 형태.저장점이 없는 드라이버의 실패한 결과 표 저장 뒤 사용자가 고른 롤백이 이 경로를
+ * - 2026-12-07 {@link #endTransactionAndReport}: {@link #endTransaction}이 끝냈는지를 넘기는 형태. 저장점이 없는 드라이버의 실패한 결과 표 저장 뒤 사용자가 고른 롤백이 이 경로를
  *   쓰고, 끝내지 못했으면 그리드가 저장의 문을 트랜잭션에 남은 것으로 보인다(앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {

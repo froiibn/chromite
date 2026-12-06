@@ -188,6 +188,7 @@ import java.util.UUID;
  * - 2026-12-07 저장점이 없는 드라이버의 실패한 저장 뒤 롤백 / 유지를 물음({@link #askAfterFailedSave}, 사용자 결정 "B: 실패 뒤 묻기").
  *   전에는 엔진이 묻지 않고 트랜잭션 전체를 롤백했다. 유지면 오류 전에 실행된 행을 저장된 것으로 보임
  *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 그 질문에 DB 오류의 짧은 글({@code ErrorText.summary})을 넣음: 어느 답이 맞는지는 오류에 달렸다(앱 변경 293 검토)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1458,9 +1459,9 @@ final class ResultSetGrid extends JPanel {
     /**
      * After a failed save in the open transaction of a driver without savepoints ({@code FailedSaveRollback.KEPT}):
      * nothing was undone, and only the whole transaction could be, with the user's work from before the save. Asks
-     * Roll Back / Keep (user decision 2026-12-07 "B: 실패 뒤 묻기") with the question component of the other
-     * uncommitted-transaction questions ({@code ExitTransactionCheck}); Keep is the default, and closing the question
-     * keeps too. Roll Back takes the common path of Query &gt; Roll Back ({@link SwingIdleTransactionService#endTransaction}),
+     * Roll Back / Keep (user decision 2026-12-07 "B: 실패 뒤 묻기") with the title and Roll Back button of the other
+     * uncommitted-transaction questions ({@code ExitTransactionCheck}) and the database's error in short form
+     * ({@link ErrorText#summary}); Keep is the default, and closing the question keeps too. Roll Back takes the common path of Query &gt; Roll Back ({@link SwingIdleTransactionService#endTransaction}),
      * so the query manager and the transaction state see a user's rollback; the user's edits stay as unsaved changes.
      * When that path did not end the transaction, the save's statements are still in it and count as kept.
      */
@@ -1472,7 +1473,10 @@ final class ResultSetGrid extends JPanel {
         DBCExecutionContext session = editModel.getExecutionContext();
         long transactionStart = QMUtils.getTransactionState(session).getTransactionStartTime();
         String[] options = {UpdateMessages.exit_txn_rollback, EditorMessages.editor_grid_keep};
-        int answer = JOptionPane.showOptionDialog(this, NLS.bind(EditorMessages.editor_grid_no_savepoint_question, tableName),
+        // The database's error decides the answer (a value to fix: Keep; anything else: Roll Back), so it is in the
+        // question; its short form, in the app's message component (fixed width, a scroll bar for a long text)
+        String question = NLS.bind(EditorMessages.editor_grid_no_savepoint_question, tableName) + "\n\n" + ErrorText.summary(error); //$NON-NLS-1$
+        int answer = JOptionPane.showOptionDialog(this, SwingPlatformUI.createMessageComponent(question),
             UpdateMessages.exit_txn_title, JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
         if (answer != 0) {
             keepAfterFailedSave(tableName, outcome, error);
