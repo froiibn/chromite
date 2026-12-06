@@ -28,6 +28,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * 변경 이력:
  * - 2026-11-12 Chromite: {@link #EC_SESSION_KILLED}(596). 세션이 KILL되면 실행 중인 문장의 첫 오류가 596이라 연결 끊김으로
  *   분류되지 않았다 (docs/chromite/connection-lifecycle.md "끊긴 세션의 오류 분류")
+ * - 2026-12-06 Chromite: 트랜잭션 안에서 거절되는 문장의 오류 번호 226, 574, 3021, 15002. 드라이버의 SQLState는 "S000" + 오류의
+ *   상태 번호라 원인을 말하지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  */
 public class SQLServerConstants {
 
@@ -164,6 +166,14 @@ public class SQLServerConstants {
     // "Cannot continue the execution because the session is in the kill state": the statement in flight when the
     // session is killed (KILL) gets this before the connection closes
     public static final int EC_SESSION_KILLED = 596;
+    // Statements refused inside a transaction (in manual commit the driver keeps one open): "%ls statement not allowed
+    // within multi-statement transaction" (CREATE/ALTER DATABASE), "%ls statement cannot be used inside a user transaction"
+    // (DROP DATABASE, CREATE FULLTEXT CATALOG), "Cannot perform a backup or restore operation within a transaction",
+    // "The procedure '%s' cannot be executed within a transaction" (sp_monitor, sp_renamedb and other system procedures)
+    public static final int EC_NOT_ALLOWED_IN_MULTI_STATEMENT_TRANSACTION = 226;
+    public static final int EC_NOT_ALLOWED_IN_USER_TRANSACTION = 574;
+    public static final int EC_BACKUP_RESTORE_IN_TRANSACTION = 3021;
+    public static final int EC_PROCEDURE_NOT_ALLOWED_IN_TRANSACTION = 15002;
 
     // Password policy violation errors (returned by ALTER LOGIN when changing password)
     public static final int EC_PASSWORD_TOO_SHORT = 18463;

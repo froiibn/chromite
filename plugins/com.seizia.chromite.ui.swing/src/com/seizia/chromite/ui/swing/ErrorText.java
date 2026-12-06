@@ -18,8 +18,10 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.DBRuntimeException;
+import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
@@ -89,11 +91,11 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-12-05 {@link #describeMessages}: 수동 커밋 세션에서 트랜잭션 안이라 거절된 문장(SQLSTATE 25001)에 자동 커밋으로 바꾸라는 안내 한 줄
  *   (앱 변경 #231, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-06 {@link #needsAutoCommit}: SQLSTATE 25001 대신 데이터 원본의 분류({@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED})로.
+ *   25001인 SET TRANSACTION(PostgreSQL, MySQL·MariaDB 1568)에 맞지 않는 안내가 붙었고 SQL Server(226 등)에는 붙지 않았다
+ *   (앱 변경 #268, 같은 문서 절)
  */
 final class ErrorText {
-
-    // SQL standard "invalid transaction state - active SQL transaction": a statement that cannot run in a transaction
-    private static final String SQL_STATE_ACTIVE_TRANSACTION = "25001"; //$NON-NLS-1$
 
     /**
      * A Java class name at the start of a message ({@code Throwable(Throwable)} uses the cause's {@code toString()}):
@@ -138,24 +140,25 @@ final class ErrorText {
     }
 
     /**
-     * The server refused the statement because a transaction is open (SQLSTATE 25001 "active SQL transaction":
-     * PostgreSQL VACUUM, CREATE/DROP DATABASE, CREATE INDEX CONCURRENTLY…) in a session in manual commit, where the
-     * driver begins a transaction before every statement: only auto-commit runs it. The guidance is not shown in
-     * auto-commit mode (an explicit BEGIN, which auto-commit does not end) or when the session is not known. The mode
-     * is the query manager's in-memory record of the session the statement ran in.
+     * The server refused the statement because it cannot run inside a transaction (PostgreSQL VACUUM, CREATE/DROP
+     * DATABASE, CREATE INDEX CONCURRENTLY; SQL Server CREATE/ALTER/DROP DATABASE, BACKUP…) in a session in manual commit,
+     * where the driver keeps a transaction open: only auto-commit runs it. The cause is the data source's classification
+     * of the server's answer ({@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED}), not SQLSTATE 25001: that
+     * state also reports a SET TRANSACTION after the first statement of a transaction (PostgreSQL, MySQL 1568), which
+     * auto-commit does not fix, and SQL Server does not use it. The guidance is not shown in auto-commit mode (an explicit
+     * BEGIN, which auto-commit does not end) or when the session is not known. The mode is the query manager's in-memory
+     * record of the session the statement ran in.
      */
     private static boolean needsAutoCommit(@NotNull Throwable error) {
-        boolean refused = false;
         DBCExecutionContext context = null;
         for (Throwable throwable : getChain(error)) {
-            if (throwable instanceof SQLException sqlException && SQL_STATE_ACTIVE_TRANSACTION.equals(sqlException.getSQLState())) {
-                refused = true;
-            }
-            if (context == null && throwable instanceof DBCException dbcException) {
+            if (throwable instanceof DBCException dbcException && dbcException.getExecutionContext() != null) {
                 context = dbcException.getExecutionContext();
+                break;
             }
         }
-        return refused && context != null && QMUtils.getTransactionState(context).isTransactionMode();
+        return context != null && QMUtils.getTransactionState(context).isTransactionMode()
+            && DBExecUtils.discoverErrorType(context.getDataSource(), error) == DBPErrorAssistant.ErrorType.TRANSACTION_NOT_ALLOWED;
     }
 
     /**
