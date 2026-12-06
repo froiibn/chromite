@@ -180,7 +180,8 @@ import java.util.UUID;
  * - 2026-12-04 {@link Host#readStarted}, {@link Host#readFinished}: 결과 뷰어가 결과를 다시 읽는 Job을 쿼리 창에 알려, 창이 첫 실행처럼
  *   실행 중으로 보이고 Stop으로 취소한다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  * - 2026-12-06 수동 커밋 연결의 저장 실패 알림을 엔진이 되돌린 것에 따라 고름: 이번 저장의 문만, 서버가 트랜잭션 전체를, 저장점이 없어 트랜잭션
- *   전체를, 롤백 실패. 전에는 늘 "이번 저장의 문을 롤백했다"고 했으나 실제로는 열린 트랜잭션 전체가 롤백되었다
+ *   전체를, 롤백 실패. 전에는 늘 "이번 저장의 문을 롤백했다"고 했으나 실제로는 열린 트랜잭션 전체가 롤백되었다. "이번 저장의 문만"은
+ *   저장 전 트랜잭션이 없던 경우({@code OWN})도 덮는다
  *   (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 final class ResultSetGrid extends JPanel {
@@ -1448,7 +1449,7 @@ final class ResultSetGrid extends JPanel {
                 case SERVER_ENDED -> EditorMessages.editor_grid_rollback_server;
                 case TRANSACTION -> EditorMessages.editor_grid_rollback_whole;
                 case FAILED -> EditorMessages.editor_grid_rollback_failed;
-                case SAVEPOINT, NONE -> EditorMessages.editor_grid_rollback_open;
+                case OWN, NONE -> EditorMessages.editor_grid_rollback_open;
             };
             case NONE -> partlyApplied
                 ? EditorMessages.editor_grid_partly_applied
