@@ -65,6 +65,9 @@ import java.util.stream.Collectors;
  *   (앱 변경 #166, docs/chromite/swing-sql-editor-ergonomics.md). 메모리만 보는 {@link #getNodeByObject(DBSObject)}와 이벤트 처리는 그대로다
  * - 2026-11-22 부모를 따라 내려갈 때(cacheNodeChildren) 항목 형식이 없는 폴더도 읽음: 형식을 적을 수 없는 트리(다른 번들이 공급자의 트리에
  *   더한 폴더)의 객체는 그 폴더가 펼쳐지기 전에는 노드를 찾지 못했다. 객체의 부모 노드에서, 형식 있는 폴더와 항목에 없을 때만 읽는다(앱 변경 #166)
+ * - 2026-12-06 명시적으로 찾은 객체({@code addFiltered})가 시스템 객체라서만 트리에서 빠졌으면("시스템 개체 표시" 꺼짐) 객체 필터로 빠진
+ *   객체처럼 노드를 더함. 쿼리 편집기에서 pg_class, sys.objects, information_schema.TABLES, sys.dual을 Ctrl+클릭하면
+ *   "찾지 못했습니다"였다. 설정은 읽기만 한다 (앱 변경 262, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 public class DBNModel {
 
@@ -445,13 +448,22 @@ public class DBNModel {
                 }
             }
         }
-        if (!cached && addFiltered && node.isFiltered()) {
-            // It seems this object was filtered out
+        if (!cached && addFiltered && (node.isFiltered() || isHiddenSystemObject(node, objectToCache))) {
+            // It seems this object was filtered out, by the node's object filter or because the tree hides system objects
             // As it was requested explicitly - let's add new node
             node.addChildItem(objectToCache);
             return true;
         }
         return false;
+    }
+
+    /**
+     * Whether the tree leaves the object out only because it is a system object and the connection does not show system
+     * objects (DBNDatabaseNode.loadTreeItems). The setting is read, never changed.
+     */
+    private static boolean isHiddenSystemObject(@NotNull DBNDatabaseNode node, @NotNull DBSObject object) {
+        return DBUtils.isSystemObject(object) && !DBUtils.isHiddenObject(object)
+            && !node.getDataSourceContainer().getNavigatorSettings().isShowSystemObjects();
     }
 
     @Nullable
