@@ -325,8 +325,9 @@ PostgreSQL 수동 커밋 연결에서 "첫 오류에서 멈춤"을 끈 SQL 스�
 - 바뀐 동작: 오류 무시 실행은 이후 문장이 25P02로 실패하고(다시 보내지 않음) 알림 "서버가 트랜잭션을 중단함"이 뜨며, 작업 로그에 "Transaction aborted by the
   server … not rolled back automatically"와 "Script executed with errors. Changes were not committed."가 남는다. 끝 질문은 전처럼 묻는다. 끊긴 세션은
   다시 연결·다시 실행하지 않고 오류로 끝난다. SELECT만 한 작업과 자동 커밋 연결은 전처럼 다시 연결해 다시 실행한다.
-- 전·후 표, 확인 방법, 남긴 것(중단된 트랜잭션에 커밋을 골랐을 때의 "Committed …" 로그, 끊긴 세션의 끝 질문)은
-  [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
+- 끝 질문의 커밋 로그(2026-12-06, 둘째): 커밋을 고르면 커밋 직전에 DB에 물어, 서버가 중단한 트랜잭션은 "Not committed: the server rolled back …",
+  변경을 쥔 트랜잭션이 없으면(SQL Server `XACT_ABORT`가 이미 롤백) "Nothing to commit …"으로 쓴다. 보내는 것은 그대로 고른 커밋이다.
+- 전·후 표, 확인 방법, 남긴 것(끊긴 세션의 끝 질문 등)은 [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"에 있다. 회귀 테스트는 실행하지 않았다.
 
 ## 확인: 자동 커밋 세션의 명시적 트랜잭션 (2026-11-12, 앱 변경 #106)
 
@@ -409,7 +410,8 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 - (2026-12-06, 앱 변경 267에서 발견) PostgreSQL 수동 커밋 세션에서 스크립트 문장이 트랜잭션을 중단시키면(뒤 문장이 25P02), 실행 복구
   (`DBExecUtils.tryExecuteRecover`)가 "Invalidate context … transactions"로 트랜잭션을 묻지 않고 롤백하고 그 문장을 다시 보내던 것은 앱 변경 282가 고쳤다
   (위 "스크립트 작업 중의 중단된 트랜잭션": 이제 뒤 문장은 25P02로 실패하고 알림이 뜬다). "첫 오류에서 멈춤"에서 중단된 트랜잭션에 끝 질문 "커밋"을 고르면
-  로그는 "Committed"인데 서버는 롤백하는 것은 남아 있다([transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태 > 남긴 것").
+  로그가 "Committed"인데 서버는 롤백하던 것도 고쳤다: 이제 "Not committed: the server rolled back …"([transactions.md](transactions.md)
+  "실행 중인 작업의 트랜잭션 상태 > 끝 질문의 커밋 로그").
 
 - 데이터 전송 작업: 여러 파일을 한 번에 가져오는 SWT 작업, 데이터베이스가 아닌 다른 원본 종류는 편집 화면이 없다(실행·삭제만). 결과 표의 필터·정렬이 걸린 쿼리는
   작업으로 저장하지 않는다(모델 `DatabaseTransferProducer` 직렬화기가 필터를 저장하지만 다시 읽지 않음, 모델 수정은 범위 밖). 작업 변수(SWT의 쿼리 매개변수를

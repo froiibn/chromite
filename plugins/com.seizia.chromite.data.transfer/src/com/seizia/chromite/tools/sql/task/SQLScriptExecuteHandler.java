@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
 import com.seizia.chromite.model.exec.DBCTransactionManager;
@@ -38,6 +39,7 @@ import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNProject;
 import com.seizia.chromite.model.navigator.DBNStreamData;
+import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.rm.RMControllerProvider;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -99,6 +101,10 @@ import java.util.Set;
  * - 2026-12-06 오류 무시로 실패한 문장이 있으면 실행 결과 글에 그 수를 더함(실행은 성공 그대로, 작업 실행에 성공·실패 사이 상태가 없음).
  *   절대 경로 스크립트 파일은 탐색기에서 찾지 않음: 찾기가 늘 실패하며 "Node … not found" 줄을 작업 로그에 남겼다. 앱 변경 267
  *   (docs/chromite/swing-database-tasks.md "SQL 스크립트 작업")
+ * - 2026-12-06 끝내기 질문에서 커밋을 고르면 커밋 직전에 DB에 트랜잭션을 물어 로그에 실제 결과를 씀: 서버가 오류로 중단한 트랜잭션은
+ *   "Not committed: the server rolled back …", 서버에 변경을 쥔 트랜잭션이 없으면 "Nothing to commit …". 전에는 PostgreSQL이 COMMIT을
+ *   롤백으로 끝내도 "Committed"라고 썼다(드라이버가 오류 없이 돌아옴). 보내는 것은 그대로 사용자가 고른 커밋이다. 앱 변경 282
+ *   (docs/chromite/transactions.md "실행 중인 작업의 트랜잭션 상태")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -335,17 +341,33 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         return QMUtils.isTransactionActive(context) || QMUtils.getTransactionState(context).isOpen();
     }
 
+    /**
+     * Ends the transaction as the user chose and logs what happened. Before a commit the database is asked about the
+     * transaction ({@link QMUtils#refreshTransactionState}, no statement that ends it): the driver does not report what a
+     * COMMIT did (pgjdbc ends a transaction the server aborted with a rollback and no error), so only that answer can
+     * tell that the commit will save nothing. The user's choice is still what is sent.
+     */
     private static void endTransaction(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBCExecutionContext context,
         boolean commit,
         @NotNull PrintStream logStream
     ) throws DBException {
+        QMTransactionState before = commit ? QMUtils.refreshTransactionState(context) : null;
         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "End script task transaction")) { //$NON-NLS-1$
             IdleTransactionMonitor.commitOrRollback(session, commit);
         }
-        logStream.println((commit ? "Committed" : "Rolled back") + " the transaction in the session of " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + context.getDataSource().getContainer().getName());
+        String connection = context.getDataSource().getContainer().getName();
+        if (before != null && before.getHolds().contains(DBCServerTransaction.Hold.ABORTED)) {
+            // Only the database's answer adds ABORTED (PostgreSQL's failed transaction, SQL Server's XACT_STATE() = -1)
+            logStream.println("Not committed: the server rolled back the transaction in the session of " + connection //$NON-NLS-1$
+                + " (an error had aborted it)"); //$NON-NLS-1$
+        } else if (before != null && before.isServerChecked() && before.getStatus() == QMTransactionState.Status.NONE) {
+            // The server ended it before (SQL Server XACT_ABORT, a deadlock victim) or it held nothing
+            logStream.println("Nothing to commit: the server held no transaction with changes in the session of " + connection); //$NON-NLS-1$
+        } else {
+            logStream.println((commit ? "Committed" : "Rolled back") + " the transaction in the session of " + connection); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
     }
 
     public static String readScriptContents(
