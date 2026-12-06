@@ -45,9 +45,15 @@ import java.util.function.Predicate;
  * Oracle은 ALTER SEQUENCE의 절마다 지금 값과 맞는지 검사하므로 바꾸지 않은 절을 다시 적으면 실패할 수 있다(23ai에서 한 번도 쓰지 않은
  * 시퀀스의 MINVALUE를 다시 적으면 ORA-04007).
  *
+ * 설계: IDENTITY 열마다 Oracle이 만드는 시스템 시퀀스({@code ISEQ$$_n})는 그 열 정의의 일부다. 이름으로 만들거나 지울 수 없고
+ * (ORA-32794) 열을 만들면 따라 생긴다. {@link #getIdentityOf()}가 그 열을 알려 주어, 시퀀스를 따로 다루는 기능(스키마 비교)이
+ * 그것을 독립된 객체로 내놓지 않게 한다. 탐색기에는 그대로 보인다(값을 볼 수 있음).
+ *
  * 변경 이력:
  * - 2026-11-08 ALTER SEQUENCE는 바뀐 절만 적음(전에는 MINVALUE·MAXVALUE·CYCLE·CACHE·ORDER를 늘 다시 적어 ORA-04007),
  *   CREATE와 ALTER 문을 나눔 (docs/chromite/model-fixes.md "Oracle ALTER SEQUENCE")
+ * - 2026-12-06 IDENTITY 열의 시스템 시퀀스에 그 열을 적음({@link #getIdentityOf()}) (docs/chromite/schema-compare.md
+ *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  */
 public class OracleSequence extends OracleSchemaObject implements DBSSequence, DBPScriptObject, DBSTypedObjectEx2 {
 
@@ -66,6 +72,8 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     private BigDecimal lastValue;
     private boolean flagCycle;
     private boolean flagOrder;
+    @Nullable
+    private String identityOf;
 
     private String sourceText;
 
@@ -93,6 +101,7 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         this.lastValue = JDBCUtils.safeGetBigDecimal(dbResult, "LAST_NUMBER");
         this.flagCycle = JDBCUtils.safeGetBoolean(dbResult, "CYCLE_FLAG", OracleConstants.RESULT_YES_VALUE);
         this.flagOrder = JDBCUtils.safeGetBoolean(dbResult, "ORDER_FLAG", OracleConstants.RESULT_YES_VALUE);
+        this.identityOf = JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_IDENTITY_OF);
     }
 
     public OracleDataType getValueType() {
@@ -187,6 +196,15 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
 
     public void setOrder(boolean flagOrder) {
         this.flagOrder = flagOrder;
+    }
+
+    /**
+     * The identity column ({@code TABLE.COLUMN}) this system sequence was made for, or null for a sequence of its own.
+     */
+    @Nullable
+    @Property(order = 9)
+    public String getIdentityOf() {
+        return identityOf;
     }
 
     /**
