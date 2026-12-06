@@ -31,6 +31,10 @@ import java.util.Map;
  * Query manager execution handler.
  * Handler methods are invoked right at time of DBC operation, so they should work as fast as possible.
  * Implementers should not invoke any DBC execution function in passed objects - otherwise execution handling may enter infinite recursion.
+ *
+ * 변경 이력:
+ * - 2026-12-06 {@link #handleStatementError}: 실행 호출이 끝난 뒤 다음 결과로 넘어가다가 드라이버가 알린 문장의 오류. 행을 읽다가 난 오류
+ *   ({@link #handleFetchError})처럼 그 실행의 오류로 기록되게 한다(앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  */
 public interface QMExecutionHandler {
 
@@ -79,5 +83,15 @@ public interface QMExecutionHandler {
 
     void handleConnectError(@NotNull DBPDataSource dataSource, @NotNull Throwable error);
 
+    /**
+     * The driver reported an error while the result set's rows were read: an error of its statement that arrived after
+     * the execute call returned (SQL Server, Oracle), or a cancel.
+     */
     void handleFetchError(@NotNull DBCResultSet resultSet, @NotNull Throwable error);
+
+    /**
+     * The driver reported an error of the statement while it moved to the statement's next result, after the execute call
+     * returned (SQL Server reports a later statement's error of a batch there).
+     */
+    void handleStatementError(@NotNull DBCStatement statement, @NotNull Throwable error);
 }

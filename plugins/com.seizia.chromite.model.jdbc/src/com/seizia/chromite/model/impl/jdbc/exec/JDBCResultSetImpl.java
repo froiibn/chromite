@@ -40,6 +40,10 @@ import java.util.Map;
 
 /**
  * Managable result set
+ *
+ * 변경 이력:
+ * - 2026-12-06 행을 읽다가 난 오류를 {@link #next()}에서 쿼리 관리자에 알린다. 전에는 {@link #nextRow()}만 알려 JDBC API로 행을 읽는 곳의 오류는
+ *   빠졌다 (앱 변경 286, docs/chromite/swing-query-manager.md "결과를 읽다가 난 오류")
  */
 public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatement> implements JDBCResultSet {
 
@@ -191,9 +195,7 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
             return this.next();
         }
         catch (SQLException e) {
-            if (!disableLogging) {
-                QMUtils.getDefaultHandler().handleFetchError(this, e);
-            }
+            // next() has told the query manager
             throw new DBCException(e, session.getExecutionContext());
         }
     }
@@ -292,6 +294,15 @@ public class JDBCResultSetImpl extends AbstractResultSet<JDBCSession, JDBCStatem
             }
 
             return fetched;
+        }
+        catch (SQLException e) {
+            // A statement's error that the driver sends in the result stream (SQL Server, Oracle) arrives with the row that
+            // fails; the execution was recorded as it ended. Told here, so every reader of the rows (nextRow, or the JDBC
+            // API) has it recorded as the execution's error
+            if (!disableLogging) {
+                QMUtils.getDefaultHandler().handleFetchError(this, e);
+            }
+            throw e;
         }
         finally {
             this.afterFetch();
