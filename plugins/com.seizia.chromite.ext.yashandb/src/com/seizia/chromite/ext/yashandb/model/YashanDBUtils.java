@@ -45,6 +45,11 @@ import java.util.regex.Pattern;
 
 /**
  * YashanDBUtils
+ *
+ * 변경 이력:
+ * - 2026-12-06 Chromite: {@link #insertCreateReplace}가 이름을 {@link OracleUtils#SOURCE_IDENTIFIER}로 알아봄(Oracle과 같은 원인:
+ *   ASCII만 보는 {@code \w}라 한글로 시작하는 이름에 {@code CREATE OR REPLACE}가 붙지 않음). YashanDB 서버에서는 확인하지 못함
+ *   (앱 변경 #283, docs/chromite/model-fixes.md "Oracle 원본 글의 이름 (앱 변경 283)")
  */
 public class YashanDBUtils extends OracleUtils {
 
@@ -119,7 +124,7 @@ public class YashanDBUtils extends OracleUtils {
             sourceType += " BODY";
         }
         if (source != null) {
-            Pattern srcPattern = Pattern.compile("^(" + sourceType + ")\\s+(\"{0,1}\\w+\"{0,1})",
+            Pattern srcPattern = Pattern.compile("^(" + sourceType + ")\\s+(" + SOURCE_IDENTIFIER + ")",
                 Pattern.CASE_INSENSITIVE);
             Matcher matcher = srcPattern.matcher(source);
             if (matcher.find()) {

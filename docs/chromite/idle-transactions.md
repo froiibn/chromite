@@ -93,8 +93,8 @@
   바꾼다. 문장이 아무것도 보이지 않으면(SELECT만) 전처럼 그 답을 쓴다. 전에는 낡은 "없음" 때문에 실행 중의 오류 복구가 사용자 문장이 든 트랜잭션을 없는 것으로
   보았다([transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태").
 
-에디터에 `COMMIT`/`ROLLBACK`을 입력해 실행하면 수동 커밋에서는 실행 엔진이 트랜잭션 관리자로 끝내고(`SQLQueryExecuteJob.handleTransactionStatements`),
-자동 커밋에서는 문장이 서버에서 실행된다. 어느 쪽이든 작업이 끝날 때 DB에 다시 묻는다.
+에디터에 `COMMIT`/`ROLLBACK`을 입력해 실행하면 수동 커밋에서는 실행 엔진이 문장이 성공한 뒤 한 번 트랜잭션 관리자로 끝내고
+(`SQLQueryExecuteJob.handleTransactionStatements`, [transactions.md](transactions.md) "COMMIT/ROLLBACK 문장"), 자동 커밋에서는 문장이 서버에서 실행된다. 어느 쪽이든 작업이 끝날 때 DB에 다시 묻는다.
 
 #### 문장 분류 (`QMStatementClassifier`)
 
@@ -701,6 +701,8 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-11-15 "앱이 사용자 세션에 연 트랜잭션"(앱 변경 #111 (c), `chromite/refresh-followups`): PostgreSQL 수동 커밋 창에서 커밋·롤백 뒤와 DDL 뒤 새로 고침 뒤의
   기본 스키마 읽기가 BEGIN을 보내 세션을 `idle in transaction`(xmin, pg_settings 잠금)으로 두던 것을 고침(BEGIN 없이 읽음). 사용자 SELECT의 조회 트랜잭션 표시는
   결정대로임을 확인, 엔진별 표. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 쿼리 창의 DB/스키마 선택 상자, DDL 뒤 기본값 다시 맞추기, Agent의 기본 스키마
+- 2026-12-06 "트랜잭션 상태"의 COMMIT/ROLLBACK 문장 줄: 수동 커밋의 끝내기는 문장이 성공한 뒤 한 번(앱 변경 270, `chromite/query-manager-records`,
+  [transactions.md](transactions.md) "COMMIT/ROLLBACK 문장")
 - 2026-12-06 "트랜잭션 상태"에 작업 중의 낡은 답 줄(앱 변경 282, `chromite/script-task-aborted-transaction`): 실행 중인 작업의 문장이 변경·실패·잠금·명시적 BEGIN을
   보이면 그 전의 "없음" 답 대신 문장 분류로 정함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 작업이 도는 동안의 쿼리 창 상태 줄·열린 트랜잭션 목록·질문,
   실행 복구의 멈춤(중단된 트랜잭션 롤백, 다시 연결, 끊긴 읽기의 다시 실행)

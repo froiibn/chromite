@@ -54,6 +54,10 @@ import java.util.Map;
 
 /**
  * MySQL table column manager
+ *
+ * 변경 이력:
+ * - 2026-12-06 Chromite: 새 AUTO_INCREMENT 기본 키 확인({@link MySQLConstraintManager#tryGetColumnOfPrimaryKeyConstraintForAutoincrementColumn})이
+ *   새 키만 보므로 저장 상태 인자를 뺌(앱 변경 #280, docs/chromite/swing-table-designer.md "MySQL·MariaDB 기본 키 바꾸기")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -146,7 +150,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
             Collection<? extends DBSTableConstraint> constraints = command.getObject().getParentObject().getConstraints(monitor);
             if (options.get(DBPScriptObject.OPTION_COMPOSITE_OBJECT) == null &&
                 constraints != null && constraints.stream().anyMatch(c -> c instanceof  MySQLTableConstraint tc &&
-                MySQLConstraintManager.tryGetColumnOfPrimaryKeyConstraintForAutoincrementColumn(monitor, tc, false) == column)
+                MySQLConstraintManager.tryGetColumnOfPrimaryKeyConstraintForAutoincrementColumn(monitor, tc) == column)
             ) {
                 decl.append(" PRIMARY KEY");
             }

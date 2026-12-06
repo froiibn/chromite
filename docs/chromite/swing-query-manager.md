@@ -148,6 +148,60 @@ cancelled by user"(드라이버가 글을 주면 그 글, SQL Server는 "쿼리�
   표와 뷰를 0·30·80ms 간격으로 4번씩 번갈아 골랐다: PostgreSQL에서 취소된 문장 4개, SQL Server 4개가 모두 오류 없이 "취소됨"(결과 열), 빨강 아님, "cancelled by
   user" 0개. 오류 행 0개.
 
+## 이미 취소된 모니터의 문장 (2026-12-06, 앱 변경 269, `chromite/query-manager-records`)
+
+### 문제
+
+쿼리 관리자 모델은 문장의 모니터가 취소되어 있으면 그 실행을 사용자의 취소(오류 코드 0, "Query execution was cancelled by user")로 기록했다. 모니터가 실행이
+시작되기 전부터 취소되어 있었어도 같았다. 중지한 작업의 모니터는 끝까지 취소된 채 남으므로, 그 모니터로 이어서 실행한 문장은 서버에서 성공해도 ERROR 행이 되었다.
+앱 변경 221(#455)은 그런 호출 하나(`SqlEditorPanel.readSessionDefaults`)만 자기 모니터로 바꿔 피했다.
+
+### 근본 원인과 고친 것
+
+- 작업 취소는 그때 돌던 가장 안쪽 블록(문장) 하나만 한 번 취소한다(`AbstractJob.runBlockCanceler`). 취소 뒤에 시작한 문장에는 취소가 가지 않는다. 그런데
+  `QMMConnectionInfo.endExecution`·`endFetch`는 끝날 때 모니터가 취소되어 있는지만 보았다(고치기 전 `QMMConnectionInfo.java:333`–`:336`).
+- `QMMConnectionInfo.beginExecution`이 실행이 시작될 때 모니터가 이미 취소되어 있었는지를 `QMMStatementExecuteInfo.setStartedOnCanceledMonitor`로 남긴다.
+  `isExecutionCanceled`는 모니터가 실행 중에 취소되었을 때(시작 때는 취소되지 않음) 또는 오류가 취소 보고일 때(`DBExecUtils.isExecutionCanceled`)만 취소로 본다.
+- 실행 중에 온 취소는 전과 같다. MySQL처럼 취소된 문장을 오류 없이 끝내는 드라이버(`SELECT SLEEP`)도 모니터가 실행 중에 취소되었으므로 전처럼 취소로 남는다.
+  이미 취소된 모니터로 시작했는데 취소가 닿은 문장은 드라이버의 취소 오류로 남는다.
+- 앱이 취소한 읽기(`isCanceledByApplication`, 위 절)는 그대로다.
+
+### 확인 (2026-12-06, 시험 VM, 스크래치 작업 공간)
+
+시험 드라이버가 늘 취소된 모니터로 UTIL 세션을 열고 `SELECT 1`(Oracle `SELECT 1 FROM DUAL`)을 실행했다. 문장은 모든 DB에서 오류 없이 `[1]`을 돌려주었다.
+
+| DB | 쿼리 관리자 기록 (전) | 뒤 |
+|---|---|---|
+| PostgreSQL 17 | ERROR 코드 0 "Query execution was cancelled by user", 40ms | OK 12ms |
+| SQL Server 2022 | 같은 ERROR, 40ms | OK 10ms |
+| MySQL 8.4 | 같은 ERROR, 8ms | OK 8ms |
+| Oracle 26ai | 같은 ERROR, 55ms | OK 9ms |
+| MariaDB 11.8 | 같은 ERROR, 9ms | OK 8ms |
+
+쿼리 창의 중지(전후 같음, 다섯 DB): 자동 커밋에서 대기 문장 중지, 스크립트의 둘째 문장 중지, 수동 커밋에서 INSERT 뒤 대기 문장 중지. 중지한 문장은 전후 모두
+취소 오류(PostgreSQL "canceling statement due to user request", SQL Server "쿼리가 취소되었습니다.", MariaDB 1317, Oracle ORA-01013, MySQL `SLEEP`은 오류가 없어
+"Query execution was cancelled by user"). 그 뒤의 문장과 읽기는 OK. 수동 커밋의 열린 트랜잭션은 중지 뒤에도 열림(목록 1)이고 입력한 `ROLLBACK`으로 끝냈다.
+PostgreSQL 수동 커밋에서 중지 뒤의 `search_path` 읽기는 서버 오류 "current transaction is aborted"로 전후 같다(진짜 오류).
+
+앱 변경 221의 자기 모니터 읽기(`readSessionDefaults`)는 그대로 두었다. 쿼리 관리자 쪽 이유는 없어졌다. 취소된 모니터로 현재 DB/스키마를 다시 읽는 것을 시험
+드라이버로 해 보니 SQL Server(`USE msdb`, 이 앱에서 처음 연 DB), MySQL(`USE sys`), PostgreSQL(`SET search_path = information_schema`), Oracle(`ALTER SESSION SET
+CURRENT_SCHEMA=OUTLN`) 모두 새 DB/스키마를 찾고 기록도 OK였다(DB·스키마 목록이 이미 읽혀 있었다). 남은 이유는 아직 읽지 않은 목록을 취소된 모니터에서 읽지 않는
+개체 캐시(`JDBCObjectCache.loadObjects`)이고, 그 경우는 만들어 보지 못했다.
+
+### 늦은 취소 (앱 변경 269 b, 재현하지 못해 바꾸지 않음)
+
+`AbstractJob.runBlockCanceler`는 취소할 블록을 고른 뒤 비동기 `JobCanceler`로 취소한다(`AbstractJob.java:229`). 그 사이 문장이 끝나고 다음 문장이 시작되면
+취소가 다음 문장에 닿을 수 있는지 보았다.
+
+- 문장 블록이 늦게 취소될 때(시험 드라이버가 끝난 첫 문장의 블록을 둘째 문장이 도는 동안 취소): SQL Server "문이 닫혔습니다", MySQL·MariaDB "Cannot do an
+  operation on a closed statement"로 취소가 실패하고, PostgreSQL은 취소를 보냈지만 둘째 문장(10초)이 끝까지 돌았다. 네 DB 모두 둘째 문장 OK, 약 10초.
+  문장 취소는 그 문장 객체에 가므로 다음 문장에 닿지 않는다.
+- 문장 사이에 중지하면 가장 안쪽 블록은 세션이다(`JDBCConnectionImpl.cancelBlock` → `JDBCDataSource.cancelCurrentExecution`). 기본은 스레드 인터럽트,
+  PostgreSQL은 `cancelQuery`, Oracle은 `connection.cancel()`로 연결 단위다. 세션 블록을 둘째 문장이 도는 동안 취소해 보니 SQL Server·MySQL은 둘째 문장이 끝까지
+  돌았고(OK, 약 10초), PostgreSQL("canceling statement due to user request")과 Oracle(ORA-01013)은 둘째 문장이 취소되었다.
+- 그러나 실행 반복은 문장마다 모니터를 보고 멈추므로(`SQLQueryExecuteJob.java:355`) 같은 작업의 다음 문장은 시작되지 않고, `JobCanceler`는 작업이 끝났으면
+  취소하지 않는다(`finished`). 자연스러운 조작으로는 SQL Server·MySQL에서도, PostgreSQL·Oracle에서도 다음 문장에 닿는 경우를 만들지 못했다.
+
 ## 남은 일
 
 - 열 머리글 정렬, 행 하나씩 지우기, 모든 칸 복사(SWT Copy All Fields).
@@ -161,3 +215,6 @@ cancelled by user"(드라이버가 글을 주면 그 글, SQL Server는 "쿼리�
 - 2026-11-25 "앱이 취소한 읽기": 앱이 더는 필요 없어 취소한 Properties 창의 읽기를 사용자의 취소 오류 대신 "취소됨"으로 기록·표시(`AbstractJob.cancelUnneeded`,
   `QMMStatementExecuteInfo.isCanceledByApplication`, `chromite/properties-read-once`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 쿼리 관리자 기록
   (취소된 실행), SQL 로그 파일, 트랜잭션 로그의 결과 열, Properties 창의 읽기 취소.
+- 2026-12-06 "이미 취소된 모니터의 문장"(앱 변경 269, `chromite/query-manager-records`): 실행이 시작되기 전부터 취소되어 있던 모니터의 문장은 성공했으면 취소로
+  기록하지 않음(`QMMConnectionInfo.isExecutionCanceled`, `QMMStatementExecuteInfo.isStartedOnCanceledMonitor`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: 모든 DB의 쿼리 관리자 기록(취소된 실행), SQL 로그 파일, 트랜잭션 로그의 결과 열, 중지한 작업의 모니터로 이어 실행하는 읽기.

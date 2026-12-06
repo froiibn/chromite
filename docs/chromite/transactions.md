@@ -634,6 +634,55 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 
 전환 뒤에도 작업 공간의 `data-sources.json`의 세 연결은 `"autocommit": false` 그대로였다(연결의 기본값을 바꾸지 않음). 확인한 뒤 확인용 DB와 표를 지웠다.
 
+## COMMIT/ROLLBACK 문장 (2026-12-06, 앱 변경 270, `chromite/query-manager-records`)
+
+### 문제
+
+수동 커밋에서 쿼리 창에 `ROLLBACK`(또는 `COMMIT`)을 입력해 실행하면 쿼리 관리자에 트랜잭션 끝이 두 행(서로 다른 트랜잭션 번호)으로 남았다. 도구 막대의 Commit·Roll Back은
+한 행이었다. 확인하다가 더 큰 문제를 찾았다: 연결 종류가 실행 확인을 묻는 것(Production)일 때 입력한 `COMMIT`에 "아니오"로 답하면 문장은 서버에 가지 않는데
+앞의 INSERT가 커밋되었다(다른 세션이 `LOCK_TIMEOUT 2000`으로 바로 1행을 읽음). 묻지 않은 커밋이다.
+
+### 근본 원인
+
+`SQLQueryExecuteJob`이 수동 커밋의 COMMIT/ROLLBACK 문장 뒤에 트랜잭션 관리자로 끝내는 `handleTransactionStatements`를 두 곳에서 불렀다.
+
+- `executeSingleElement`(지금 `SQLQueryExecuteJob.java:713`): 문장이 서버에서 성공한 뒤(`SQLQueryRecovery.execute` 다음).
+- `run`의 문장 반복(고치기 전 `:308`–`:313`, `executeSingleQuery` 바로 뒤): 결과와 관계없이. 실패한 문장, 중지한 문장, 실행 확인·매개변수 창에서 거절해 보내지
+  않은 문장 뒤에도 불렀다.
+
+둘 다 upstream `SQLQueryJob`에서 왔다. 한 번 성공한 문장에는 둘 다 불려 JDBC `commit()`/`rollback()`이 두 번 가고(`JDBCExecutionContext.commit`·`rollback`이
+매번 쿼리 관리자에 끝을 알림) 두 행이 되었다. 두 번째 끝은 새로 열린 빈 트랜잭션을 끝내므로 서버 상태는 같았다.
+
+### 고친 것
+
+`run` 반복의 호출을 지웠다. 문장이 성공한 뒤의 호출 하나만 남는다(`handleTransactionStatements` Javadoc에 이유). 트랜잭션 상태를 되돌리는 때는 바꾸지 않았다:
+성공한 COMMIT/ROLLBACK 문장 뒤 같은 자리에서 한 번 끝낸다. 실패·중지·거절한 문장 뒤에는 이제 아무것도 끝내지 않는다(트랜잭션 안전 규칙: 묻지 않고 커밋·롤백하지 않음).
+
+### 확인 (2026-12-06, 시험 VM, 스크래치 작업 공간, 수동 커밋, 표 `chr_269_t`)
+
+쿼리 관리자 기록(앱 안 시험 드라이버가 실행 끝·트랜잭션 끝 사건을 받아 적음)과 상태(열린 트랜잭션 표시 `QMUtils.getTransactionState`, `QMTransactionTracker`,
+`ExitTransactionCheck.findActive`의 목록 수):
+
+| DB | 입력한 ROLLBACK 뒤 트랜잭션 행 (전 / 뒤) | 입력한 COMMIT 뒤 (전 / 뒤) | 도구 막대 Roll Back·Commit (전 / 뒤) |
+|---|---|---|---|
+| PostgreSQL 17 | 2 / 1 | 2 / 1 | 1·1 / 1·1 |
+| SQL Server 2022 | 2 / 1 | 2 / 1 | 1·1 / 1·1 |
+| MySQL 8.4 | 2 / 1 | 2 / 1 | 1·1 / 1·1 |
+| Oracle 26ai | 2 / 1 | 2 / 1 | 1·1 / 1·1 |
+| MariaDB 11.8 | 2 / 1 | 2 / 1 | 1·1 / 1·1 |
+
+- 상태는 다섯 DB 모두 전후 같다: INSERT 뒤 OPEN, 추적기 HOLDING, 끝내기 질문 목록 1 → 끝낸 뒤 NONE, NONE, 0.
+- Production(실행 확인) SQL Server, INSERT에 "예" 뒤 입력한 `COMMIT`에 "아니오": 고치기 전 커밋됨(다른 세션 1행) → 고친 뒤 트랜잭션이 열린 채 남음(OPEN, 목록 1,
+  다른 세션은 `Lock request time out period exceeded`). 그 뒤 입력한 `ROLLBACK`으로 끝내고 다른 세션 0행.
+- 자동 커밋으로 되돌릴 때의 트랜잭션 끝 한 행(`setAutoCommit`)은 전후 같다.
+- 실패하거나 중지한 COMMIT/ROLLBACK 문장 뒤의 끝내기가 없어진 것은 코드로만 확인했다(실행해 보지 않음).
+
+### 같은 원인, 남은 것 (보고만)
+
+SQL Server에서 `INSERT`, `BEGIN TRAN`(`@@TRANCOUNT` 2), `INSERT` 뒤 입력한 `COMMIT`은 서버에서 안쪽 하나를 끝내고, 트랜잭션 관리자의 JDBC `commit()`
+(드라이버의 `IF @@TRANCOUNT > 0 COMMIT TRAN`)이 바깥까지 커밋한다(`@@TRANCOUNT` 0, 두 행 모두 커밋). 고친 뒤에도 JDBC 호출 하나가 남으므로 같다. 알리기만 하는
+API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 이번 범위 밖이다.
+
 ## 설계 결정과 이유
 
 - **한 커밋 경로**: Query 메뉴·도구 막대·단축키·목록이 모두 #97의 `SwingIdleTransactionService.endTransaction`을 쓴다. 오래된 화면이 새 트랜잭션을 끝내지 않는 보호(시작 시각 비교, 실행 중이면 하지 않음)를 그대로 얻는다.
@@ -725,6 +774,9 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 - 2026-12-05 "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230): 실패한 저장 뒤의 롤백을 쿼리 관리자에 기록(전에는 기록하지 않아
   PostgreSQL·SQL Server에서 서버에 없는 트랜잭션이 표시됨). 롤백은 서버가 트랜잭션을 중단했어도 명령이 직접 한다(사용자 결정 B; 같은 날의 첫 안 "중단되었으면
   롤백하지 않고 알림"은 버림). 질문 목록의 "오류로 중단된 트랜잭션" 줄(쿼리 창의 실패한 문장). 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 "COMMIT/ROLLBACK 문장"(앱 변경 270, `chromite/query-manager-records`): 수동 커밋의 COMMIT/ROLLBACK 문장 뒤 트랜잭션 관리자의 끝내기를 성공한 뒤
+  한 번만(`SQLQueryExecuteJob`). 쿼리 관리자에 끝이 두 행이던 것과, 거절·실패·중지한 COMMIT/ROLLBACK 문장 뒤의 묻지 않은 커밋·롤백을 없앰. 회귀 테스트는 실행하지
+  않았다(영향받을 수 있는 기능: 쿼리 창의 수동 커밋 COMMIT/ROLLBACK 문장, 스크립트 실행, 트랜잭션 로그, 열린 트랜잭션 표시)
 - 2026-12-06 "실행 중인 작업의 트랜잭션 상태"(`chromite/script-task-aborted-transaction`, 앱 변경 282): 작업 중에는 DB의 낡은 "없음" 답 뒤의 변경·실패·잠금·
   명시적 BEGIN을 문장 분류로 셈(`QMUtils.getTransactionState`). 스크립트 작업의 오류 무시 실행에서 중단된 트랜잭션을 묻지 않고 롤백하고 다시 보내던 것,
   스크립트 작업·쿼리 창 실행 중 끊긴 세션을 묻지 않고 다시 연결하고 다시 실행하던 것을 막음. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 실행 복구,
