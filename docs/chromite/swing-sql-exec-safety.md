@@ -575,7 +575,7 @@ INSERT를 문맥(Main, Metadata, 쿼리 창마다의 세션)마다 실행·커�
 - **판단이 보내는 것(바꾸지 않음).** 세션 설정(`SET …`, `ALTER SESSION`, `USE`)과 분류하지 못하는 문장(EXEC, CALL, 블록, 사용자 결정 2026-12-02)은 전처럼 보낸다.
 - **읽기·쓰기로 바꾸는 문장(이 변경 밖, 따로 결정).** 판단기는 PostgreSQL `SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE`·`SET default_transaction_read_only = off`,
   MariaDB·MySQL `SET SESSION TRANSACTION READ WRITE`, Oracle `SET TRANSACTION READ WRITE`·`SET ROLE ALL`을 모두 쓰지 않는 문장으로 본다(형식 UNKNOWN, 머리가
-  SET). 이것을 막으려면 문장 글을 하나씩 다루는 규칙이 필요해 넣지 않았다. 그래서 PostgreSQL·MariaDB에서 이 설정 뒤의 프로시저 호출은 여전히 서버에서 쓴다
+  SET). 이것을 막으려면 문장 글을 하나씩 다루는 규칙이 필요해 넣지 않았다. 그래서 PostgreSQL·MariaDB·Oracle에서 이 설정 뒤의 프로시저 호출은 여전히 서버에서 쓴다
   (아래 표 (c)). SQL Server에는 세션을 읽기 전용으로 두는 드라이버 동작이 없어 바꿀 문장도 없다.
 - **연결 뒤의 커밋(`JDBCExecutionContext.connect`, 시작 쿼리 뒤 수동 커밋 모드면 `commit`).** 그대로 둔다. 거절된 쓰기는 보내지 않으므로 이 커밋이 커밋할 것은
   보낸 시작 쿼리(세션 설정, 분류하지 못한 프로시저 호출)뿐이다. 분류하지 못한 호출이 쓴 것은 전처럼 이 커밋으로 남는다(위 "분류하지 못하는 문장" 결정).
