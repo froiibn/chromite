@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.DataSourceContextProvider;
 import com.seizia.chromite.model.meta.DBSerializable;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.model.runtime.DBRRunnableParametrized;
@@ -67,6 +68,13 @@ import java.util.Map;
 /**
  * Data container transfer producer
  *
+ * 설계: 원본 읽기는 자기가 한 일만 되돌린다. 읽기 트랜잭션이 생산자의 것(새 연결, 생산자가 끈 자동 커밋, 또는 읽기 전 트랜잭션이 잃을 것을
+ * 쥐지 않음 {@link QMUtils#isNothingToLose})일 때만 끝에서·세기 실패 때 트랜잭션 전체를 롤백한다. 사용자의 수동 커밋 세션(쿼리 창의 세션,
+ * 연결의 기본 세션)에서 사용자의 일을 쥔 트랜잭션 안에서 읽으면 읽기 앞에 저장점을 잡아 보고(드라이버에 직접), 세기나 읽기가 실패하거나
+ * 취소되면 그 저장점까지만 롤백한다(PostgreSQL은 실패한 문장이 트랜잭션을 중단 상태로 둔다). 저장점이 없으면 아무것도 롤백하지 않는다
+ * (트랜잭션 안전 규칙, docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션"). 가져온 행만 내보내는 설정({@code FetchedRowsPolicy},
+ * {@code FLAG_USE_FETCHED_ROWS})도 같다: 그 플래그를 읽는 데이터 컨테이너가 없어 세기와 읽기가 DB에 질의를 보낸다.
+ *
  * 변경 이력:
  * - 2026-11-08 Chromite: 구간으로 나눠 읽을 때 마지막(덜 찬) 구간의 통계도 더함. 전에는 그 구간의 행이 파일에는 쓰였지만 읽은 행 수에서
  *   빠졌다(1000행을 300행씩 읽으면 900) (docs/chromite/swing-data-transfer.md "고급 옵션")
@@ -75,6 +83,11 @@ import java.util.Map;
  *   원본 쪽 분류로 연결 끊김이 될 때도 같았다 (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
  * - 2026-11-12 Chromite: 원본이 쿼리이면 읽기만 하는 쿼리일 때만 복구로 다시 읽음({@code SQLQueryRecovery.canReadAgain}, 앱 변경 #86).
  *   데이터를 바꾸는 쿼리(배치, 프로시저 호출)를 내보내다 연결이 끊기면 그 쿼리를 다시 실행했다 (docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-07 원본을 사용자의 수동 커밋 세션에서 읽을 때 사용자의 트랜잭션을 끝내지 않음(앱 변경 291). 저장점을 {@code supportsSavepoints()}가
+ *   참일 때만 잡아 JDBC에서는 늘 없었고, 세기가 실패하면(모든 DB) 그리고 PostgreSQL에서는 내보내기가 끝날 때마다(성공해도)
+ *   {@code Connection.rollback()}으로 쿼리 창의 열린 트랜잭션 전체(사용자의 변경 포함)를 묻지 않고 롤백했다
+ *   (docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션")
+ * - 2026-12-07 가져온 행만 내보내는 설정에서도 같은 규칙으로 저장점을 잡음(앱 변경 291 검토 반영): 그 플래그는 질의를 막지 않는다
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -255,7 +268,10 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
 
             try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, contextTask)) {
                 Boolean oldAutoCommit = null;
+                // Whether the read's transaction is the producer's own: then a rollback ends nothing the user had
+                boolean ownTransaction = !selectiveExportFromUI && newConnection;
                 DBCSavepoint savepoint = null;
+                boolean readFailed = true;
                 try {
                     AbstractExecutionSource transferSource = new AbstractExecutionSource(dataContainer, context, consumer);
                     if (!selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
@@ -267,14 +283,31 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                             if (txnManager != null && txnManager.isSupportsTransactions()) {
                                 oldAutoCommit = txnManager.isAutoCommit();
                                 txnManager.setAutoCommit(monitor, false);
-                                if (txnManager.supportsSavepoints()) {
-                                    savepoint = txnManager.setSavepoint(monitor, "Data transfer start");
+                                if (oldAutoCommit) {
+                                    // The transaction starts with the read
+                                    ownTransaction = true;
                                 }
                             }
                         } catch (DBCException e) {
                             log.warn("Can't change auto-commit", e);
                         }
 
+                    }
+                    if (!ownTransaction) {
+                        // A manual-commit session the producer did not open (a query window's, the connection's main one).
+                        // Also with fetched rows: no data container reads FLAG_USE_FETCHED_ROWS, so the count and the read
+                        // still send their queries to the database
+                        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+                        try {
+                            if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
+                                ownTransaction = QMUtils.isNothingToLose(context);
+                                if (!ownTransaction) {
+                                    savepoint = setReadSavepoint(monitor, txnManager);
+                                }
+                            }
+                        } catch (DBCException e) {
+                            log.warn("Can't read the auto-commit state", e);
+                        }
                     }
                     long totalRows = 0;
                     if (settings.isQueryRowCount() && dataContainer.isFeatureSupported(DBSDataContainer.FEATURE_DATA_COUNT)) {
@@ -285,14 +318,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                             checkCanceled(monitor);
                         } catch (Throwable e) {
                             log.warn("Can't retrieve row count from '" + dataContainer.getName() + "'", e);
-                            try {
-                                DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
-                                if (txnManager != null && !txnManager.isAutoCommit()) {
-                                    txnManager.rollback(session, savepoint);
-                                }
-                            } catch (Throwable e1) {
-                                log.warn("Error rolling back transaction", e1);
-                            }
+                            // The read goes on: a failed count may have aborted the transaction (PostgreSQL)
+                            rollbackOwnStatements(session, ownTransaction, savepoint);
                         } finally {
                             monitor.done();
                         }
@@ -339,21 +366,26 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     } finally {
                         monitor.done();
                     }
-
+                    readFailed = false;
                 } finally {
                     if (!selectiveExportFromUI && (newConnection || forceDataReadTransactions)) {
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
                         if (txnManager != null && txnManager.isSupportsTransactions()) {
-                            if (!txnManager.isAutoCommit()) {
-                                txnManager.rollback(session, savepoint);
-                            }
-                            if (savepoint != null) {
-                                txnManager.releaseSavepoint(monitor, savepoint);
+                            if (ownTransaction && !txnManager.isAutoCommit()) {
+                                // Ends the read transaction, the producer's own (a new connection, auto-commit it turned off, or nothing to lose before)
+                                txnManager.rollback(session, null);
                             }
                             if (oldAutoCommit != null) {
                                 txnManager.setAutoCommit(monitor, oldAutoCommit);
                             }
                         }
+                    }
+                    if (savepoint != null) {
+                        if (readFailed) {
+                            // A failed or canceled read may have aborted the user's transaction (PostgreSQL)
+                            rollbackOwnStatements(session, false, savepoint);
+                        }
+                        releaseReadSavepoint(monitor, context, savepoint);
                     }
                     if (!selectiveExportFromUI && newConnection) {
                         context.close();
@@ -437,6 +469,54 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
         @Override
         public String toString() {
             return String.valueOf(consumer);
+        }
+    }
+
+    /**
+     * A savepoint before the read in a manual-commit session whose transaction may hold the user's work, or null when the
+     * driver has none. The driver is asked by trying, as {@code DBDResultSetDataUpdater} and
+     * {@code DatabaseTransferConsumer} do: {@code supportsSavepoints()} of JDBC data sources is always false (upstream).
+     */
+    @Nullable
+    private static DBCSavepoint setReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+        try {
+            return txnManager.setSavepoint(monitor, null);
+        } catch (Throwable e) {
+            log.debug("Can't set a savepoint before the read: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void releaseReadSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext context, @NotNull DBCSavepoint savepoint) {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
+        if (txnManager == null) {
+            return;
+        }
+        try {
+            txnManager.releaseSavepoint(monitor, savepoint);
+        } catch (Throwable e) {
+            // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
+            log.debug("Can't release the savepoint of the read: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Undoes the statements of a failed count or read in a manual-commit session, and nothing the transaction held before
+     * them: the whole transaction when it is the producer's own, else back to the savepoint taken before the read. A
+     * failed statement leaves PostgreSQL's transaction aborted until then. Without a savepoint (the driver has none) the
+     * user's transaction is left as the failed statement left it: ending it would end the user's work with it.
+     */
+    private static void rollbackOwnStatements(@NotNull DBCSession session, boolean ownTransaction, @Nullable DBCSavepoint savepoint) {
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
+        if (txnManager == null || !ownTransaction && savepoint == null) {
+            return;
+        }
+        try {
+            if (!txnManager.isAutoCommit()) {
+                txnManager.rollback(session, ownTransaction ? null : savepoint);
+            }
+        } catch (Throwable e) {
+            log.warn("Error rolling back the statements of the read", e);
         }
     }
 

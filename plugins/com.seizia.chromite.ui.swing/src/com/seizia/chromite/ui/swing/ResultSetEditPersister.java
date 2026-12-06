@@ -106,7 +106,11 @@ import java.util.function.Consumer;
  *     원래 쿼리를 키 조건으로 걸러 다시 실행하므로({@code SQLQueryDataContainer.readData}) 열 구성이 같다. 스크립트 전체를 다시 실행하지 않는 것은
  *     스크립트에 다른 문장(DML 포함)이 있을 수 있고, 다른 결과 표와 화면 위치를 그대로 두기 위해서다. 정렬·필터처럼 다시 읽을 수 있는 결과
  *     ({@link ResultSetSource#getRequeryBlocker})만 다시 읽는다: 배치 결과는 그 결과를 만든 SELECT로 읽고, 그 문장을 정하지 못한 결과나
- *     SELECT가 아닌 쿼리(프로시저 호출 등)의 결과는 다시 읽지 않고 입력한 값을 그대로 둔다.</li>
+ *     SELECT가 아닌 쿼리(프로시저 호출 등)의 결과는 다시 읽지 않고 입력한 값을 그대로 둔다.
+ *     다시 읽기는 사용자의 쿼리에 키 조건을 더한 것이라 사용자 문장({@code USER_FILTERED})으로 실행한다. 수동 커밋에서 저장하고 커밋한 뒤에는
+ *     이 읽기가 새 트랜잭션을 열어 표를 쥐므로(PostgreSQL 잠금, MariaDB 읽기 뷰·메타데이터 잠금), 쿼리 관리자의 트랜잭션 추적이 읽기가 끝날 때
+ *     DB에 다시 묻게 하기 위해서다. 커밋 앞에서 읽지 않은 것은 그 읽기가 실패하거나 취소되면 PostgreSQL 트랜잭션이 중단되어 커밋할 저장이
+ *     사라지기 때문이다(docs/chromite/swing-grid-editing.md "저장 뒤 다시 읽기와 트랜잭션 상태").</li>
  *     <li>저장 전 미리 보기 스크립트({@link #createScriptJob}): 엔진의 스크립트 생성 모드로 저장과 같은 문장을 만든다(SWT
  *     {@code ResultSetViewer.generateChangesScript}). 저장 Job은 문장을 다시 준비하므로({@code prepareStatements}가 이전 문장과
  *     동작을 지움) 같은 객체로 미리 보기와 저장을 차례로 해도 미리 보기의 상태가 저장에 남지 않는다.</li>
@@ -129,6 +133,9 @@ import java.util.function.Consumer;
  * - 2026-12-07 저장점이 없어 엔진이 아무것도 되돌리지 않은 실패({@link FailedSaveRollback#KEPT})는 오류 전에 실행된 행과 생성된 키를
  *   넘기고 받아들이기는 그리드의 롤백 / 유지 답에 맡김. 생성된 키를 넣는 일을 {@link Outcome#generatedKeys}로 옮김(앱 변경 293,
  *   docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 저장 뒤 다시 읽기를 내부 작업(UTIL)에서 사용자 문장(USER_FILTERED)으로: 저장하고 커밋한 뒤 그 읽기가 연 트랜잭션을
+ *   아무도 DB에 묻지 않아, DB는 표를 쥐고 있는데 앱은 트랜잭션 없음으로 보였다
+ *   (앱 변경 292, docs/chromite/swing-grid-editing.md "저장 뒤 다시 읽기와 트랜잭션 상태")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -674,6 +681,9 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     /**
      * Reads the given rows again by their key (SWT {@code ResultSetPersister.refreshInsertedRows}): the original
      * query filtered by the key values. {@code done} gets, in the EDT, the new values and display strings by row.
+     * The read is the user's query with a filter ({@link DBCExecutionPurpose#USER_FILTERED}), not internal work: in manual
+     * commit mode after Save and Commit it starts a new transaction that holds the table (PostgreSQL, MariaDB), and only a
+     * user statement makes the query manager's transaction tracker ask the database when the read ends.
      */
     static void refreshRows(
         @NotNull ResultSetEditModel model,
@@ -726,7 +736,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 Map<ResultSetEditModel.Row, Object[][]> refreshed = new LinkedHashMap<>();
-                try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Refresh row(s) after insert/update")) {
+                try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.USER_FILTERED, "Refresh row(s) after insert/update")) {
                     AbstractExecutionSource source = new AbstractExecutionSource(dataContainer, context, model);
                     for (int i = 0; i < keyedRows.size(); i++) {
                         DisplayRowReceiver receiver = new DisplayRowReceiver(bindings);

@@ -74,6 +74,9 @@ import java.util.Set;
  *   먼저라서, "쥔 것 없음" 답 뒤에 변경·실패한 문장·잠그는 읽기·명시적 BEGIN이 보이면 문장 분류로 정함. 낡은 "없음" 때문에 실행 복구가
  *   사용자 문장이 든 중단된 트랜잭션을 묻지 않고 롤백하고, 끊긴 연결을 묻지 않고 다시 연결했다 (앱 변경 282,
  *   docs/chromite/transactions.md "실행 중인 작업의 트랜잭션 상태")
+ * - 2026-12-07 {@link #isNothingToLose}: 명령이 자기 문장을 실행하기 전 트랜잭션이 잃을 것을 쥐지 않았는지(앱 변경 290의 결과 집합 저장 판단을
+ *   옮김). 데이터 내보내기 원본 읽기도 같은 판단으로 자기 트랜잭션인지 정함 (앱 변경 291, docs/chromite/transactions.md
+ *   "데이터 전송 원본의 트랜잭션")
  */
 public class QMUtils {
 
@@ -293,6 +296,29 @@ public class QMUtils {
             tracker.refresh(executionContext);
         }
         return getTransactionState(executionContext);
+    }
+
+    /**
+     * Whether the context's transaction holds nothing the user could lose, before a command runs its own statements in
+     * it: the database says there is none or one that holds nothing ({@link QMTransactionState.Status#NONE} from a server
+     * answer), or the database and the query manager both say it only read ({@link QMTransactionState#isReadOnly()}, the
+     * rule by which Chromite may already end such a transaction by itself). Then the transaction the command leaves is its
+     * own, and the command may roll it back as a whole.
+     * The database is asked ({@link #refreshTransactionState}, one probe) only when the state the query manager keeps does
+     * not already show a transaction that holds something: a transaction with earlier changes costs no round trip.
+     * Everything else (no answer, no permission, a failed question, the answer overridden by statements run since) counts
+     * as "may hold something". Runs a server round trip; never call in the UI thread.
+     */
+    public static boolean isNothingToLose(@Nullable DBCExecutionContext executionContext) {
+        if (executionContext == null) {
+            return false;
+        }
+        QMTransactionState known = getTransactionState(executionContext);
+        if (known.getStatus() == QMTransactionState.Status.OPEN && !known.isReadOnly()) {
+            return false;
+        }
+        QMTransactionState asked = refreshTransactionState(executionContext);
+        return asked.getStatus() == QMTransactionState.Status.NONE && asked.isServerChecked() || asked.isReadOnly();
     }
 
     /**

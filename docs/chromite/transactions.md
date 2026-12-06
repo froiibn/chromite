@@ -30,6 +30,7 @@
 | 오류 복구 알림 | `com.seizia.chromite.ui.swing` | `SwingIdleTransactionService`(`showTransactionAborted`, `showReconnectHeld`, `showSessionReopened`), `ConnectionMessages`(`recovery_*`) |
 | 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
+| 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -363,6 +364,63 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   않는다. 그 전에는 묻지 않고 전체를 롤백했다). 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(DB가 없다거나 쥔 것이 없다고, 또는 DB와 쿼리 관리자가 조회만 했다고 답함) 저장점 없이
   실패할 때 트랜잭션 전체를 롤백해 쥔 것 없는 트랜잭션을 남기지 않는다(검토 반영). 자세한 것과 DB별 확인 표: [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백".
 - 쿼리 관리자: 저장점 만들기·롤백은 기록되지 않는다. 실패한 저장 뒤 트랜잭션은 열린 채이고(맞음), 데이터 변경 수는 되돌려진 문장까지 센다(앱 변경 287 관련, 고치지 않음).
+
+## 데이터 전송 원본의 트랜잭션 (2026-12-07, 앱 변경 291)
+
+### 문제
+
+데이터 내보내기(데이터베이스 복사·저장된 데이터 전송 작업 포함)의 원본 읽기(`DatabaseTransferProducer.transferData`)가 사용자의 수동 커밋 세션에서 읽을 때
+그 세션의 열린 트랜잭션 전체(사용자가 실행하고 커밋하지 않은 UPDATE 등)를 묻지 않고 롤백했다. 내보내기는 "성공"으로 끝나고 알림이 없었다.
+
+- 원인: 롤백할 저장점을 `supportsSavepoints()`가 참일 때만 잡았는데 JDBC에서는 늘 거짓(`JDBCDataSourceInfo`)이라, `rollback(session, null)` =
+  `Connection.rollback()`이었다. 두 곳이다. 행 수 세기(`SELECT COUNT(*) FROM (…)`)가 실패한 뒤(어느 DB든), 그리고 끝에서 "새 연결 열기"가 꺼졌어도
+  LOB에 트랜잭션이 필요한 DB(`FEATURE_LOB_REQUIRE_TRANSACTIONS`, PostgreSQL·Derby)이면 늘.
+- 사용자의 세션에 닿는 경로("새 연결 열기"를 끈 경우. 켜 두면(기본값) 원본은 자기 연결에서 읽는다):
+
+  | 진입 | 원본 세션 |
+  |---|---|
+  | 결과 표의 데이터 내보내기(`ResultSetGrid`, `ResultSetViewerPanel` → `DataExportWizard.openForQuery`) | 그 쿼리 창의 세션 |
+  | `@export` 명령(`SqlExportPragma` → `openForExportCommand`) | 그 쿼리 창의 세션(코드로 확인) |
+  | 탐색기 테이블의 데이터 내보내기(`ObjectExplorerPanel` → `openForObject`), 데이터베이스 복사(`DatabaseCopyPages`) | 연결의 기본 세션(주 문맥). 별도 연결 NEVER인 쿼리 창과 테이블 데이터 탭이 함께 쓴다 |
+  | 저장된 데이터 전송 작업(쿼리·테이블 원본) | 연결의 기본 세션(`DataSourceContextProvider`, `DBUtils.getDefaultContext`) |
+
+  Chromite Agent 도구는 데이터 전송을 부르지 않는다.
+
+### 바꾼 것 (앱 변경 290과 같은 모양: 명령은 자기 문장만 롤백)
+
+- 읽기가 자기 트랜잭션에서 하는 경우(새 연결, 또는 자동 커밋이던 세션을 이 읽기가 수동으로 바꾼 경우)는 전처럼 끝에서 전체를 롤백한다.
+- 사용자의 수동 커밋 세션에서 읽으면 읽기 앞에서 트랜잭션이 잃을 것을 쥐었는지 본다(`QMUtils.isNothingToLose`, 290의 결과 표 저장 판단을 옮김). 쥐지 않았으면
+  전처럼 자기 트랜잭션으로 보고 롤백한다. 쥐었으면 저장점을 만들어 보고(`supportsSavepoints()`는 켜지 않는다: `SQLQueryColumnValues`가 묻는다), 행 수 세기
+  실패 뒤와 읽기 실패·취소 뒤에는 그 저장점까지만 롤백하고, 끝에서 저장점을 놓는다(Oracle·SQL Server는 놓기가 없어 디버그 로그만). 성공한 읽기 뒤에는
+  롤백하지 않는다. 저장점을 만들 수 없는 드라이버에서는 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는 드라이버면 사용자의
+  트랜잭션이 중단된 채 남는다(확인하지 않음).
+- 가져온 행만 내보내는 설정(`FetchedRowsPolicy`, 저장된 작업 설정의 `fetchedRowsOnly`·`selectedRowsOnly`·`selectedColumnsOnly`에서만 켜지고 화면은 켜지
+  않는다)도 같은 규칙으로 저장점을 잡는다(검토 반영). 그 설정은 새 연결을 끄지만 `FLAG_USE_FETCHED_ROWS`를 읽는 데이터 컨테이너가 없어 세기와 읽기가
+  사용자의 세션에 질의를 보낸다.
+- 쿼리 관리자의 트랜잭션 추적(`QMTransactionTracker`): 저장점까지의 롤백 뒤에는 작은 작업으로 DB에 묻지 않고 "다시 물을 것"만 표시한다. 첫 수정 뒤
+  PostgreSQL 행 수 실패에서 내보내기는 성공했지만 창의 트랜잭션이 중단되었다(디버그 로그 `savepoint "chromite_txn_probe" does not exist`). 저장점 롤백이
+  부른 묻기 작업이 내보내기와 같은 연결에서 동시에 돌았고, 내보내기가 자기 저장점을 놓으며 질의의 안쪽 저장점을 지워 질의의 `RELEASE`가 실패했다. 같은
+  모양이 적재의 삽입 저장점(`DatabaseTransferConsumer.keepLoadTransaction`)에도 있었다. 다음 사용자 작업이나 질문(`refreshTransactionState`)이 묻는다.
+
+### 확인 (2026-12-07, 시험 VM, 스크래치 작업 공간, Oracle 1521·PostgreSQL·SQL Server·MariaDB)
+
+수동 커밋 쿼리 창에서 `UPDATE chr_291_t SET v = 'typed' WHERE id = 3`(커밋하지 않음) 뒤 그 창의 결과 표에서 내보내기("새 연결 열기" 끔). 각 경우 뒤 창의 세션에서
+트랜잭션 ID(`pg_current_xact_id_if_assigned`, `dbms_transaction.local_transaction_id`, `@@TRANCOUNT`, `innodb_trx`)와 행 3을 읽고, 창에서 명시적으로 롤백했다.
+행 수 세기 실패: Oracle 시퀀스 `NEXTVAL`(ORA-02287), PostgreSQL `WITH TIES`(ORDER BY가 빠짐), SQL Server 같은 열 이름 두 번(8156), MariaDB `GROUP BY id, id`(1060).
+중간 실패: 900번째 행에서 여러 행을 내는 하위 질의. 취소: 교차 조인 읽기 중 Cancel.
+
+| DB | 성공 | 행 수 실패 | 중간 실패 | 취소 |
+|---|---|---|---|---|
+| PostgreSQL, 고치기 전 | 잃음("성공") | 잃음("성공") | 잃음(읽기 실패 알림) | 잃음("취소됨") |
+| Oracle·SQL Server·MariaDB, 고치기 전 | 남음 | 잃음("성공") | 남음 | 남음 |
+| 네 DB, 고친 뒤 | 남음, 같은 트랜잭션 ID | 남음, 같은 ID | 남음, 같은 ID | 남음, 같은 ID |
+
+- 주 문맥(별도 연결 NEVER인 창, 탐색기 테이블 내보내기): 고치기 전 PostgreSQL 잃음, 나머지 남음. 고친 뒤 네 DB 모두 남음.
+- 바뀌지 않은 경우(고친 뒤): 새 연결 내보내기(성공·행 수 실패)는 창의 트랜잭션이 그대로이고, 자동 커밋 창의 내보내기는 트랜잭션 없이 끝난다(네 DB).
+  저장된 데이터 전송 작업(테이블 원본, 주 문맥을 함께 쓰는 창에 UPDATE)은 새 연결 끔·켬 모두 오류 없이 끝나고 UPDATE가 남았다. SQL Server에서 새 연결
+  읽기는 창의 UPDATE가 쥔 행 잠금을 창이 끝날 때까지 기다린다(`LCK_M_S`, 서버의 잠금 읽기라 이번 변경과 관계없음).
+- PostgreSQL 디버그 로그에 `chromite_txn_probe` 오류가 없다(첫 수정에서는 행 수 실패 뒤 있었다).
+- 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
 
@@ -791,6 +849,10 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 주 문맥(창들이 세션을 함께 쓰는 설정)이나 메타데이터 문맥이 끊기면 여전히 데이터 소스 전체를 다시 연결하고, 다른 창에 열린 트랜잭션이 있으면 #120의 멈춤이 막는다.
   끊긴 격리 세션은 2026-11-08부터 그 세션만 다시 연다("끊긴 세션의 쿼리 창").
 - "연결 끊김" 알림(#120)의 목록은 끊긴 세션의 트랜잭션도 "다시 연결하면 끝나는 트랜잭션"으로 센다. 끊긴 세션은 이미 끝났으므로 그 목록에서 빼는 것이 더 정확하다.
+- 데이터 전송 원본 읽기(앱 변경 291)는 저장점을 만들 수 없는 드라이버에서 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는
+  드라이버면 사용자의 트랜잭션이 중단된 채 남는다(확인하지 않음). 결과 표 저장은 같은 드라이버에서 실패 뒤 롤백 / 유지를 묻는다(앱 변경 293).
+  `SQLQueryColumnValues`(열 값 읽기)는 저장점을 `supportsSavepoints()`로만 잡아 PostgreSQL에서 실패하면 창의 트랜잭션이 중단된 채 남는다(보고만).
+- 실패한 결과 표 저장: 문장 사이에서 취소하면 "이번 저장의 문만 롤백했습니다"라고 알리지만 앞서 실행된 저장 문장은 트랜잭션에 남는다(291에서 재현, 따로 고칠 것).
 - Chromite Agent 세션(`AgentSql`)은 쿼리 관리자 밖이라 끝내기 전 질문에서 끊긴 세션인지 확인하지 않는다. 그 세션이 끊겼으면 커밋·롤백이 실패해 예전처럼 멈춘다.
 
 ## 변경 이력
@@ -852,3 +914,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "실패한 결과 표 저장의 트랜잭션"(`chromite/save-no-savepoint-ask`, 앱 변경 293, 사용자 결정 "B: 실패 뒤 묻기"): 저장점을 만들 수 없는 드라이버는
   롤백하지 않고 실패 뒤 롤백 / 유지를 물음. "남긴 것"의 결정 대기 줄을 지움. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 표 저장, 저장하고 커밋,
   쿼리 > 롤백, 트랜잭션 상태 표시)
+- 2026-12-07 "데이터 전송 원본의 트랜잭션"(`chromite/data-transfer-source-rollback`, 앱 변경 291): 내보내기·DB 복사·데이터 전송 작업의 원본 읽기가 사용자의
+  세션에서 저장점까지만 롤백, 저장점 롤백 뒤 트랜잭션 추적이 곁에서 묻지 않음. 구조 표 줄, 남은 일 두 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  데이터 내보내기·DB 복사·데이터 전송 작업의 원본 읽기, 결과 표 저장의 판단, 적재의 삽입 저장점 롤백 뒤 상태 줄)

@@ -88,6 +88,8 @@ import java.util.Map;
  *   끊긴 경우도 같다. 수동 커밋 넣기는 트랜잭션에 이번 실행의 행만 있을 때만 자동 복구한다(다시 연결하면 앞 실행의 행·비우기를 조용히
  *   잃었다). 다시 시도는 같은 읽기에서 복구가 한 번 실패했어도 다시 연결할 수 있다({@code DBExecUtils.allowRecoveryAgain})
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
+ * - 2026-12-07 {@code setInsertSavepoint} 주석: 결과 집합 저장과 원본 읽기도 저장점을 직접 만들어 보므로 {@code supportsSavepoints()}를 켜도
+ *   그들의 저장점이 켜지지 않음(앱 변경 291)
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -719,8 +721,8 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
     /**
      * A savepoint before an insert execution of a manual-commit load, or null when the driver has none. The driver is
-     * asked by trying: {@code supportsSavepoints()} of JDBC data sources is always false (upstream), and turning it on
-     * would also switch on the savepoints of other features (result set saves, the transfer producer).
+     * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
+     * is always false (upstream), and turning it on would change other code that asks it ({@code SQLQueryColumnValues}).
      */
     @Nullable
     private DBCSavepoint setInsertSavepoint(@NotNull DBCTransactionManager txnManager) {

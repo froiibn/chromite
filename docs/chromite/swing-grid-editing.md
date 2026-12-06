@@ -234,8 +234,8 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 
 **바꾼 것(모델 `DBDResultSetDataUpdater`, Swing `ResultSetEditPersister`·`ResultSetGrid`·`EditorMessages`).**
 - 트랜잭션 안의 저장(수동 커밋, 또는 저장이 자동 커밋을 잠시 끈 경우)은 문장 앞에 저장점을 **만들어 보고** 잡는다(데이터 전송의 `setInsertSavepoint`와 같은 방법).
-  `supportsSavepoints()`는 바꾸지 않았다: 켜면 데이터 전송 생산자(`DatabaseTransferProducer`, 원본 읽기 뒤 `rollback(session, savepoint)`)와 열 값 목록
-  (`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  `supportsSavepoints()`는 바꾸지 않았다: 켜면 열 값 목록(`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  데이터 전송 원본 읽기(`DatabaseTransferProducer`)는 2026-12-07(앱 변경 291)부터 이 값을 묻지 않고 같은 방법으로 저장점을 만들어 본다.
 - 문장이 실패하면 저장점까지만 롤백한다. 그 전에 DB에 트랜잭션이 아직 있는지 묻고(`DBCTransactionProbe`), 서버가 이미 끝냈으면(SQL Server
   `XACT_ABORT ON` 등) 롤백하지 않는다(SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을 건너뛰어 성공처럼 보인다). 저장점 롤백이 실패해도 트랜잭션 전체를
   롤백하지 않는다. 성공했거나 저장점까지 롤백한 뒤에는 저장점을 놓는다(Oracle·SQL Server 드라이버에는 놓기가 없어 트랜잭션이 끝날 때까지 남는다).
@@ -289,7 +289,7 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 **저장 전에 잃을 것이 없던 트랜잭션(2026-12-06 검토 반영).** 저장점까지만 롤백하면, 저장 전에 트랜잭션이 없던 세션(또는 조회만 한 세션)에 쥔 것 없는 트랜잭션이
 열린 채 남았다. Oracle·SQL Server에서는 앱이 그것을 "변경 있음"으로 보여 창을 닫거나 자동 커밋으로 바꿀 때 커밋·롤백을 물었고, SQL Server에서는 저장점 자체가
 트랜잭션을 열었다. 그런 트랜잭션은 저장의 것이므로 "저장의 문만 되돌리기"는 그 트랜잭션을 끝내는 것이다.
-- 판단: 저장 전에 `isNothingToLoseBeforeSave`가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
+- 판단: 저장 전에 `QMUtils.isNothingToLose`(2026-12-07까지 `isNothingToLoseBeforeSave`, 데이터 전송 원본 읽기와 함께 씀)가 묻는다. 참이 되는 것은 (1) DB가 트랜잭션이 없거나 쥔 것이 없다고 답했을 때(`QMTransactionState` 상태
   NONE이고 서버의 답, 즉 `DBCServerTransaction` NONE 또는 EMPTY이고 명시적 BEGIN이 보이지 않음), (2) DB와 쿼리 관리자가 둘 다 조회만 했다고 할 때
   (`QMTransactionState.isReadOnly()`: DB가 읽기 잠금·스냅숏만 쥐었다고 확인했고 쿼리 관리자가 본 문장에 데이터 변경·잠그는 읽기·명시적 BEGIN이 없음.
   연결 종류 설정에 따라 앱이 이미 스스로 끝내는 트랜잭션과 같은 기준)뿐이다. 그 밖의 모든 경우(질의가 없는 DB, 권한 없음, 질의 실패, 답 뒤에 실행된 문장이
@@ -379,6 +379,82 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 저장점을 만드는 드라이버(묶어 둔 PostgreSQL, MariaDB)의 c1·c2·c3·저장하고 커밋과 PostgreSQL 자동 커밋 저장은 전과 같다(묻지 않음, "이번 저장의 문만 롤백했습니다 …",
 같은 xid·`trx_id`, 그 전 작업 남음, c3은 트랜잭션 없음). 질문은 EDT에서 띄우고 롤백은 작업 Job에서 보낸다(코드로 확인, EDT에서 DB를 기다리는지는 재지 않음).
 회귀 테스트는 실행하지 않았다.
+
+### 저장 뒤 다시 읽기와 트랜잭션 상태 (2026-12-07, 앱 변경 292)
+
+**문제.** PostgreSQL·MariaDB 수동 커밋 쿼리 창에서 표를 고쳐 "저장하고 커밋"하면, 앱은 트랜잭션이 없다고 보이는데 DB는 그 세션에 조회 트랜잭션을 쥐고
+있었다(PostgreSQL `idle in transaction`, 표의 AccessShareLock, xmin / MariaDB `innodb_trx` RUNNING, 메타데이터 잠금). 다른 세션의
+`ALTER TABLE … ADD COLUMN`이 잠금 대기로 끝났고, 상태 줄·창 닫기 질문·쿼리 > 커밋은 아무것도 없다고 보았다. "조회만 한 트랜잭션 자동으로 끝내기"를
+켜도 끝나지 않았다. 원칙([idle-transactions.md](idle-transactions.md) "트랜잭션 상태")의 "쥐고 있는데 안 보임"이다.
+
+**근본 원인.**
+- 저장하고 커밋은 저장 Job 안에서 커밋하고(`ResultSetEditPersister.SaveJob.executeUpdate`), 저장한 행의 다시 읽기는 그 Job이 끝난 뒤 그리드가 새 Job으로
+  한다(`ResultSetGrid.finishSave` → `ResultSetEditPersister.refreshRows`). 그래서 다시 읽기는 커밋 **뒤**, 트랜잭션 밖에서 실행되고, 수동 커밋 세션에서
+  새 트랜잭션을 연다(pgjdbc는 트랜잭션 밖의 문장 앞에 BEGIN을 보내고, InnoDB는 표를 읽으면 읽기 뷰와 메타데이터 잠금을 트랜잭션 끝까지 쥔다).
+- 다시 읽기 세션은 내부 작업(`DBCExecutionPurpose.UTIL`)이었다. 쿼리 관리자의 트랜잭션 추적(`QMTransactionTracker.handleStatementExecuteBegin`)은
+  META·UTIL 문장을 건너뛰어 "다시 물을 것"으로 표시하지 않는다. 커밋 직후 추적은 "없음"으로 두고 한 번 묻는데, 그 답이 다시 읽기보다 먼저 오면
+  그 뒤에는 아무도 묻지 않는다.
+- 쿼리 > 커밋은 결과를 다시 읽지 않으므로(아래 표 b) 같은 문제가 없다. 그냥 저장(수동 커밋)은 다시 읽기가 이미 열린 저장의 트랜잭션 안이라 상태가 맞다.
+
+**바꾼 것.** 다시 읽기 세션의 목적을 `USER_FILTERED`(사용자 쿼리에 조건을 더한 것, 모델 열거의 뜻 그대로)로 바꿨다. 다시 읽기는 사용자의 쿼리를
+키 조건으로 다시 실행하는 것이고, 그리드의 다른 읽기(결과 더 읽기·정렬·필터, `ResultSetViewerPanel` "Read result rows")도 사용자 문장이다.
+이제 추적이 그 문장을 보고 읽기 세션이 닫힐 때 DB에 묻는다. 남은 조회 트랜잭션은 사용자의 SELECT가 연 것과 똑같이 보이고(상태 줄 "조회 트랜잭션 · 잠금 유지"),
+연결 유형 설정 "조회만 한 트랜잭션은 문장이 끝나면 자동으로 끝내기"가 켜져 있으면 그 자리에서 끝난다. 커밋·롤백을 하나도 더하지 않았다.
+
+이것만 바꾼 첫 실행에서 MariaDB는 "열린 트랜잭션 (문장 0개)"로 보였고 자동으로 끝내기가 듣지 않았다: 커밋 직후의 확인 답("없음")이 다시 읽기가 시작된
+뒤에 와서 추적의 시작 시각을 지웠다. 그래서 추적(`QMTransactionTracker.probe`, 모델 번들)이 현재가 아닌 "없음" 답으로는 시작 시각을 지우지 않게 했다
+([idle-transactions.md](idle-transactions.md) "저장하고 커밋 뒤 표의 다시 읽기").
+
+**고르지 않은 것과 이유.**
+- 커밋 앞에서 다시 읽기(트랜잭션을 남기지 않음): 다시 읽기가 실패하거나 사용자가 취소하면 PostgreSQL은 트랜잭션을 중단시키고, 그 뒤 커밋은 롤백이 되어
+  저장(과 함께 커밋하려던 그 전 변경)이 사라진다. 저장점으로 감싸면 왕복이 두 번 늘고 SQL Server `XACT_ABORT ON`의 중단된 트랜잭션은 저장점으로도 살릴 수 없다.
+- 다시 읽은 뒤 앱이 롤백·커밋으로 끝내기: 트랜잭션 안전 규칙(묻지 않고 끝내지 않음)이 막는다. 메타데이터 연결로 읽기: 창 세션의 기본 DB·스키마·임시 표를
+  모른다.
+- 추적이 UTIL 문장 뒤에도 묻게 하기: 모든 내부 작업에 왕복이 늘고, 사용자 문장이 0개라 조회 트랜잭션으로 판단되지 않는다(`isReadOnly`는 사용자 문장 1개
+  이상을 요구) — 자동으로 끝내기 설정이 듣지 않는다.
+
+**비용.** 다시 읽기가 끝날 때 트랜잭션 확인 질의 1번(시험 VM 터널에서 PostgreSQL 20~130 ms, MariaDB 약 100~300 ms, SQL Server 약 10 ms, Oracle 약 60 ms.
+`probetime` 측정값). 다시 읽기가 없는 저장(삭제만, 다시 읽을 수 없는 결과)은 그대로다. 추적의 고침은 왕복을 더하지 않는다.
+
+**한계.** 쿼리 관리자 화면과 트랜잭션 로그에 다시 읽기 SELECT가 사용자 문장으로 보인다(그리드의 다른 읽기와 같다). 자동으로 끝내기가 꺼져 있으면
+저장하고 커밋 뒤에도 조회 트랜잭션이 보인다: DB가 실제로 쥐고 있기 때문이다.
+
+**같은 원인의 다른 경로**(수동 커밋 세션에서 표를 읽는 UTIL 문장, 이 변경에서 고치지 않았고 실행으로 확인하지 않음, 코드로 찾음):
+- 실행 계획(`SqlPlanExplainer.explain`, 창 문맥의 "Explain query" UTIL 세션): PostgreSQL `EXPLAIN`도 pgjdbc가 BEGIN을 보내고 계획이 표 잠금을 잡는다.
+- 열 값 목록(`SQLQueryColumnValues`, "Read column values" UTIL 세션, 필터 팝업): 결과 문맥에서 표를 읽는다.
+- 쿼리 매개변수 값 목록(`QueryParameterDialog`, 연결 기본 문맥의 "Read parameter values" UTIL 세션).
+- 같은 원인이 아닌 것: 새 행의 위치 읽기(`readByRowLocator`, UTIL)는 저장의 트랜잭션 안이라 남기는 것이 없다.
+
+**확인 (2026-12-07, #292).** 시험 VM(PostgreSQL 17, MariaDB 11.8, SQL Server 2022, Oracle 26ai Free)의 내 시험 표 하나(id 키, v, 지연 고유 w)에 수동 커밋
+쿼리 창으로 실행했다. 각 순서 뒤에 앱 상태(`QMUtils.getTransactionState`, 상태 줄 열린 트랜잭션 칸, 창 닫기 질문)와 다른 연결에서 본 서버(PostgreSQL
+`pg_stat_activity`·`pg_locks`, MariaDB `processlist`·`innodb_trx`, SQL Server `dm_exec_sessions`·`dm_tran_locks`, Oracle `v$transaction`·`v$lock`)를 적고,
+둘째 세션이 `ALTER TABLE … ADD COLUMN`을 2초 잠금 제한으로 시도했다(Oracle은 `LOCK TABLE … EXCLUSIVE MODE WAIT 2`, 시도 뒤 되돌림).
+순서: a 조회·편집·저장하고 커밋(자동으로 끝내기 끔), b 조회·편집·저장(= 그냥 저장) 뒤 쿼리 > 커밋, c a와 같되 자동으로 끝내기 켬, f 커밋에서 실패하는
+저장하고 커밋(지연 고유 위반, PostgreSQL·Oracle), g 문장에서 실패하는 저장(CHECK 위반), h 연결 새로 고침·끊기·연결 뒤 새 창에서 a, e 자동 커밋 연결(대조).
+
+| DB | 순서 | 고치기 전: 앱 / 서버 / 둘째 세션 ALTER | 고친 뒤: 앱 / 서버 / 둘째 세션 ALTER |
+|---|---|---|---|
+| PostgreSQL | a | 없음, 닫을 때 묻지 않음 / `idle in transaction`, 표·키·고유 인덱스 AccessShareLock, xmin / 잠금 대기 | 조회 트랜잭션 · 잠금 유지(readOnly), 닫을 때 물음 / 같음 / 잠금 대기 |
+| PostgreSQL | c | 없음(끝나지 않음) / a와 같음 / 잠금 대기 | "조회 트랜잭션을 끝냈습니다" / idle / 통과 |
+| PostgreSQL | f | 없음 / a와 같음 / 잠금 대기 | 조회 트랜잭션 · 잠금 유지 / a와 같음 / 잠금 대기 |
+| PostgreSQL | b | 저장 뒤 열린 트랜잭션(변경 있음) / 행 잠금 / 대기 → 커밋 뒤 없음 / idle / 통과 | 같음 |
+| PostgreSQL | g, e | 없음 / idle / 통과 | 같음 |
+| PostgreSQL | h | (실행하지 않음) | a와 같음 |
+| MariaDB | a | 없음 / `innodb_trx` RUNNING(trx_id 0) / 1205 잠금 대기 | 조회 트랜잭션 · 잠금 유지(readOnly) / 같음 / 1205 |
+| MariaDB | c | 없음(끝나지 않음) / RUNNING / 1205 | "조회 트랜잭션을 끝냈습니다" / 트랜잭션 없음 / 통과 |
+| MariaDB | b | 저장 뒤 열린 트랜잭션(변경 있음) / 대기 → 커밋 뒤 없음 / 통과 | 같음 |
+| MariaDB | g, e | 없음 / 없음 / 통과 | 같음 |
+| MariaDB | h | (실행하지 않음) | a와 같음 |
+| SQL Server | a, c, g, e, h | 없음 / open_transaction_count 1, 잠금 0(암시적 트랜잭션의 빈 트랜잭션, 설계대로 없음) / 통과 | 같음 |
+| SQL Server | b | 저장 뒤 열린 트랜잭션(변경 있음) / 대기 → 커밋 뒤 없음 / 통과 | 같음 |
+| Oracle | a, c, f, g, e, h | 없음 / 트랜잭션 없음(읽기는 트랜잭션을 열지 않음) / 통과 | 같음 |
+| Oracle | b | 저장 뒤 열린 트랜잭션(변경 있음) / TM 잠금 / (둘째 세션의 `ALTER TABLE`이 `ddl_lock_timeout`을 넘겨 멈춰 내 세션을 끊고 `LOCK TABLE … WAIT 2`로 바꿈) → 커밋 뒤 없음 / 통과 | 저장 뒤 같음 / 대기 → 커밋 뒤 없음 / 통과 |
+
+- 다시 읽기는 쿼리 관리자에 `[PG/USER_FILTERED] SELECT * FROM chr_292_t WHERE id = 2 ORDER BY id`로 기록된다.
+- 앱 변경 290의 실패 알림은 그대로다: f "변경 내용은 열린 트랜잭션에 저장했지만 커밋하지 못했습니다"(PostgreSQL 23505, Oracle ORA-02091), g "이번 저장의 문만
+  롤백했습니다. 저장 전에 한 변경은 그대로 있습니다"(4개 DB). 그리드의 행 값도 고치기 전과 같다.
+- MariaDB a·c는 다시 읽기 목적만 바꾼 첫 실행에서 "열린 트랜잭션 00:00:05 (문장 0개)"(readOnly 아님)였고 c에서 끝나지 않았다. 추적을 고친 뒤 위 표대로다.
+- 시험 도구가 연결 새로 고침 뒤 다시 연결에서 암호 대화상자에 막혀 h는 끊기·연결·새 창으로 바꿨다(연결이 암호를 저장하지 않으므로 앱 동작이 아님).
 
 ## upstream 대비 변경점
 
@@ -471,6 +547,8 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   그런 드라이버에서 서버가 실패한 문장과 함께 트랜잭션을 중단시키면(PostgreSQL처럼, 드라이버가 서버 상태를 알려 주지 않을 때) 유지한 트랜잭션은 롤백으로만
   끝나고 그 안의 행도 커밋되지 않지만, 표는 유지한 행을 저장된 것으로 보인다. 고쳐 다시 저장해도 "current transaction is aborted"로 실패해 같은 질문이 다시
   뜬다(위 "확인 (2026-12-07, #293)"의 중단 드라이버). 묶어 둔 드라이버는 모두 저장점을 만들어 이 경우가 없다.
+- 데이터 전송 원본 읽기(앱 변경 291)는 저장점을 만들 수 없는 드라이버에서 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는
+  드라이버면 사용자의 트랜잭션이 중단된 채 남는다(확인하지 않음, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션").
   저장 중 취소(Stop)는 엔진이 롤백하지 않아 앞 문장이 열린 트랜잭션에 남는데
   알림은 "이번 저장의 문만 롤백"을 고른다(이 변경 전부터, 고치지 않음).
 - 불리언·날짜 값 처리기는 글자를 너그럽게 읽는다(예: 붙여넣은 `not-bool` → false, `2026-13-45` → 다음 해 날짜). 셀 편집기와 같은 모델 동작이라 바꾸지 않았다.
@@ -502,3 +580,9 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   레코드 보기 저장, 창 닫기·끝내기의 저장, 쿼리 > 롤백, 트랜잭션 상태 표시).
 - 2026-12-07 그 질문에 DB 오류의 짧은 글을 넣음(앱 변경 293 검토 반영, 위 "저장점을 만들 수 없는 드라이버", "확인 (2026-12-07, #293)"). 창 닫기·끝내기의 저장은
   답과 관계없이 닫기·끝내기를 멈춤을 코드로 확인. 회귀 테스트는 실행하지 않았다.
+- 2026-12-07 저장 뒤 다시 읽기를 사용자 문장(`USER_FILTERED`)으로 실행하고, 커밋 뒤 늦게 온 "없음" 답이 그 사이 시작한 문장의 시작 시각을 지우지 않게 함:
+  저장하고 커밋 뒤 다시 읽기가 연 조회 트랜잭션(PostgreSQL·MariaDB)이 "없음"으로 보이던 것(앱 변경 292, `chromite/save-commit-read-transaction-state`, 위
+  "저장 뒤 다시 읽기와 트랜잭션 상태"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 표 저장·저장하고 커밋 뒤 상태 줄·창 닫기 질문·조회만 한
+  트랜잭션 자동으로 끝내기, 쿼리 관리자·트랜잭션 로그에 보이는 문장, 커밋·롤백 직후 실행한 문장의 트랜잭션 상태).
+- 2026-12-07 "잃을 것 없음" 판단을 `QMUtils.isNothingToLose`로 옮기고 `supportsSavepoints()` 문장을 고침: 데이터 전송 원본 읽기가 같은 판단과 저장점을 씀
+  (앱 변경 291, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션"). 저장 동작은 그대로다.
