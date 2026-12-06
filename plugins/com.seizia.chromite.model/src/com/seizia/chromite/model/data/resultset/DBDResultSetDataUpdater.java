@@ -50,6 +50,9 @@ import java.util.Map;
  * 트랜잭션 전체뿐이라 사용자의 그 전 작업까지 지우게 되므로, 화면이 실패 뒤 롤백 / 유지를 묻는다(사용자 결정 2026-12-07 "B: 실패 뒤 묻기").
  * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이고, 켜면 그 값을 묻는 다른 코드({@code SQLQueryColumnValues})도 바뀐다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
  * 사실대로 말하게 한다(docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
+ * 취소된 저장도 실패한 저장으로 끝낸다: 문장 사이나 마지막 문장 뒤에 취소를 알아채거나 취소가 저장점 놓기를 멈추면 같은 규칙으로 되돌리고
+ * 취소 오류를 돌려준다.
+ * 오류 없이 끝내면 실행된 문은 열린 트랜잭션에 남는데 호출한 쪽은 취소를 보고 모든 변경을 다시 저장할 것으로 남긴다.
  *
  * 변경 이력:
  * - 2026-11-12 Chromite: 저장 중 연결이 끊기면 다시 연결만 하고 저장을 다시 실행하지 않음({@code DBExecUtils.tryExecuteReconnectOnly},
@@ -66,6 +69,11 @@ import java.util.Map;
  *   (앱 변경 293, 사용자 결정 "B: 실패 뒤 묻기"). 전에는 묻지 않고 트랜잭션 전체를 롤백하고 {@code TRANSACTION}으로 알렸다(그 값은 지움).
  *   서버가 이미 끝낸 트랜잭션은 이 경우에도 {@link FailedSaveRollback#SERVER_ENDED}
  * - 2026-12-07 "잃을 것 없음" 판단을 {@link QMUtils#isNothingToLose}로 옮김: 데이터 내보내기 원본 읽기도 같은 판단을 씀(앱 변경 291)
+ * - 2026-12-07 취소된 저장을 실패한 저장처럼 되돌림({@link #cancelStatements}, 앱 변경 295). 전에는 문장 사이에서 취소를 알아채면 오류 없이
+ *   돌아가 아무것도 되돌리지 않았다: 실행된 문이 수동 커밋 세션의 열린 트랜잭션에 남았는데 화면은 "이번 저장의 문만 롤백"이라 알리고
+ *   모든 변경을 보류로 남겨, 다시 저장하면 같은 문을 또 보냈다. 마지막 문장 뒤의 취소와 저장점 놓기를 멈춘 취소(PostgreSQL은 그때
+ *   트랜잭션을 중단시켰고 엔진은 성공으로 돌아갔다)도 같은 길로 끝낸다. 성공한 저장의 저장점은 그래서 finally가 아니라 성공 길에서 놓는다
+ *   (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -451,7 +459,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         try {
             for (DBDDataStatementInfo statement : deleteStatements) {
                 if (monitor.isCanceled()) {
-                    return null;
+                    return cancelStatements(session, generateScript);
                 }
                 try {
                     DBSDataManipulator dataContainer = getDataManipulator(statement.getEntity());
@@ -474,7 +482,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
             for (DBDDataStatementInfo statement : insertStatements) {
                 if (monitor.isCanceled()) {
-                    return null;
+                    return cancelStatements(session, generateScript);
                 }
                 try {
                     DBSDataManipulator dataContainer = getDataManipulator(statement.getEntity());
@@ -507,7 +515,7 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
             for (DBDDataStatementInfo statement : updateStatements) {
                 if (monitor.isCanceled()) {
-                    return null;
+                    return cancelStatements(session, generateScript);
                 }
                 try {
                     DBSDataManipulator dataContainer = getDataManipulator(statement.getEntity());
@@ -534,14 +542,30 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 }
                 monitor.worked(1);
             }
-
-            return null;
-        } finally {
+            if (monitor.isCanceled()) {
+                // Canceled after the last statement, while the savepoint is still there: undone as a cancel between statements
+                return cancelStatements(session, generateScript);
+            }
             if (!generateScript && txnManager != null && this.savepoint != null) {
                 try {
                     txnManager.releaseSavepoint(monitor, this.savepoint);
                 } catch (Throwable e) {
+                    if (monitor.isCanceled()) {
+                        // The cancel stopped the release (PostgreSQL then aborts the transaction); the savepoint is still there
+                        return cancelStatements(session, generateScript);
+                    }
                     // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
+                    log.debug("Can't release the savepoint of the save: " + e.getMessage());
+                }
+                this.savepoint = null;
+            }
+            return null;
+        } finally {
+            if (!generateScript && txnManager != null && this.savepoint != null) {
+                // After a failed or canceled save, once it was rolled back to the savepoint
+                try {
+                    txnManager.releaseSavepoint(monitor, this.savepoint);
+                } catch (Throwable e) {
                     log.debug("Can't release the savepoint of the save: " + e.getMessage());
                 }
             }
@@ -613,8 +637,22 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     }
 
     /**
-     * After a failed statement of a save in a transaction: undoes the statements of this save, and nothing the
-     * transaction held before it (the user's earlier work in a manual-commit session).
+     * The save was canceled between its statements, after the last one, or the cancel stopped the release of its
+     * savepoint (a statement the cancel stopped while it ran fails and goes through {@link #processStatementError}):
+     * it ends as a failed save, so the statements it ran are undone by the same rules ({@link #rollbackChanges}) and the
+     * caller learns what was undone. Ending without an error would leave the statements that ran in the open
+     * transaction while the caller, seeing a cancel, keeps every change to be saved again.
+     */
+    @NotNull
+    private DBCException cancelStatements(@NotNull DBCSession session, boolean generateScript) {
+        rollbackChanges(session, generateScript);
+        return new DBCException(generateScript ? "Script generation was canceled" : "Save was canceled");
+    }
+
+    /**
+     * After a failed statement of a save in a transaction, or a canceled save ({@link #cancelStatements}): undoes the
+     * statements of this save, and nothing the transaction held before it (the user's earlier work in a manual-commit
+     * session).
      * <ul>
      *     <li>The transaction held nothing to lose before the save ({@link QMUtils#isNothingToLose}): the whole
      *     transaction is rolled back, and the session is left without one (it had none, or one that only read).</li>
