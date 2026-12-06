@@ -85,7 +85,10 @@ import java.util.function.Consumer;
  *     <li>저장 전 검사({@link #checkEntityIdentifiers})는 SWT와 같은 규칙이다. 다만 키가 없을 때 가상 키를 정하는 대화상자는 없고 오류로 끝낸다.</li>
  *     <li>트랜잭션: 연결이 자동 커밋이면 저장하는 동안 자동 커밋을 끄고 모든 문장을 한 트랜잭션으로 실행한 뒤 커밋한다. 하나라도 실패하면 모두 롤백하고
  *     자동 커밋을 되돌린다(전부 저장되거나 하나도 저장되지 않음, 바뀐 내용은 화면에 남는다). 연결이 수동 커밋이면 SWT처럼 열린 트랜잭션 안에서 실행하고
- *     (엔진이 저장점을 잡고 실패하면 저장점까지 롤백) 커밋은 사용자에게 맡긴다. 트랜잭션을 지원하지 않는 연결은 문장마다 바로 적용된다.</li>
+ *     커밋은 사용자에게 맡긴다. 문장이 실패하면 엔진이 저장 앞에 잡은 저장점까지만 롤백해, 그 전에 같은 트랜잭션에 있던 사용자의 작업은 남는다.
+ *     저장 전 트랜잭션이 잃을 것을 쥐지 않았으면 엔진은 저장점 없이 트랜잭션 전체를 롤백해 트랜잭션을 남기지 않는다.
+ *     엔진이 무엇을 되돌렸는지({@link FailedSaveRollback}: 저장의 문만, 서버가 이미 트랜잭션 전체를, 저장점이 없어 트랜잭션 전체를, 롤백 실패)는
+ *     {@link Outcome#rollback}으로 넘겨 그리드의 알림이 고른다. 트랜잭션을 지원하지 않는 연결은 문장마다 바로 적용된다.</li>
  *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서 사용자가 고른 명령일 때만 같은 Job에서 저장 문장 뒤에 커밋한다.
  *     따로 Commit 명령을 부르지 않은 것은 저장 Job이 끝나기 전에는 Commit 명령이 "실행 중"으로 보고 아무것도 하지 않기 때문이다.
  *     커밋이 실패하면 저장 문장은 열린 트랜잭션에 남으므로 행은 저장된 것으로 반영하고 커밋 오류만 따로 알린다({@link Outcome#commitError}):
@@ -118,6 +121,9 @@ import java.util.function.Consumer;
  *   (docs/chromite/sql-batch-reread.md)
  * - 2026-12-06 Oracle 새 행: 드라이버가 생성된 키로 준 ROWID를 키 열에 넣어 다시 읽기가 ORA-00904로 실패했다. ROWID 형식의 생성된 키는
  *   행 위치로 보고, 그 위치로 DB가 정한 키 값을 읽어 넣는다 (docs/chromite/swing-grid-editing.md "새 행의 생성된 키와 행 위치")
+ * - 2026-12-06 수동 커밋의 실패한 저장이 무엇을 되돌렸는지 {@link Outcome#rollback}으로 넘김. "엔진이 저장점까지 롤백"한다던 설명을 고침:
+ *   전에는 저장점이 없어 열린 트랜잭션 전체를 롤백했다. 저장 전 잃을 것이 없던 트랜잭션은 통째로 롤백함(검토 반영)
+ *   (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -130,6 +136,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      * @param executedRows   rows whose statements ran and stay applied
      * @param zeroRowChanges statements that changed no rows
      * @param transaction    how the changes were committed
+     * @param rollback       what a failed save in a transaction undid
      * @param committed      Save and Commit committed the open transaction
      * @param commitError    Save and Commit saved the changes but the commit failed: they stay in the open transaction
      */
@@ -141,6 +148,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         int deleted,
         int zeroRowChanges,
         @NotNull TransactionMode transaction,
+        @NotNull FailedSaveRollback rollback,
         boolean committed,
         @Nullable Throwable commitError
     ) {
@@ -501,7 +509,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 deleted = (int) Math.max(0, getDeleteStats().getRowsUpdated());
             }
             List<StatementInfo> keyStatements = keepExecuted ? new ArrayList<>(insertStatements) : List.of();
-            Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted, zeroRowChanges, transaction, committed, commitError);
+            Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted, zeroRowChanges, transaction,
+                getFailedSaveRollback(), committed, commitError);
             SwingUtilities.invokeLater(() -> {
                 // Generated keys of the inserted rows, as SWT reflectKeysUpdate
                 for (StatementInfo statement : keyStatements) {
