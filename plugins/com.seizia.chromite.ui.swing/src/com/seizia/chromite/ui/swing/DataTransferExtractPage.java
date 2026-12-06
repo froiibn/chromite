@@ -43,10 +43,15 @@ import java.util.Map;
  *     <li>SWT의 "동시 추출 수"(여러 Job)는 두지 않았다. 진행 페이지가 파이프를 차례로 가져간다고 보고 앞 파이프를 성공으로 표시하기 때문이다
  *     ({@link DataTransferWizard}의 {@code acquireDataPipe}). 결과 표의 "가져온 행만/선택한 행만"은 표가 값을 표시 문자열로만 들고 있어 두지 않았다
  *     (docs/chromite/swing-data-transfer.md "남긴 것").</li>
+ *     <li>요약의 "별도 연결 없이 읽음" 줄은 어느 세션인지 말하지 않는다. 결과 표·{@code @export}는 그 쿼리 창의 세션, 탐색기 테이블·
+ *     데이터베이스 복사·저장된 작업은 연결의 주 문맥에서 읽는데, 이 페이지는 어느 진입인지 모르고 쿼리 원본만으로는 가를 수 없다
+ *     (저장된 쿼리 작업은 주 문맥).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-transfer.md "고급 옵션")
+ * - 2026-12-07 요약 줄 "연결의 기본 세션으로 읽음"이 결과 표·{@code @export}(쿼리 창의 세션)에서 틀려 "별도 연결 없이 읽음"으로,
+ *   키 {@code summary_extract_no_new_connection} (앱 변경 296, docs/chromite/swing-data-transfer.md "고급 옵션")
  */
 final class DataTransferExtractPage implements DataTransferWizard.Page {
 
@@ -138,7 +143,7 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
      */
     void appendSummary(@NotNull StringBuilder summary) {
         if (!newConnectionCheck.isSelected()) {
-            summary.append(TransferOptionsMessages.summary_extract_main_session).append('\n');
+            summary.append(TransferOptionsMessages.summary_extract_no_new_connection).append('\n');
         }
         if (!rowCountCheck.isSelected()) {
             summary.append(TransferOptionsMessages.summary_extract_no_count).append('\n');

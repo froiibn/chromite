@@ -509,6 +509,21 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **원본 읽기 설정 단계(`DataTransferExtractPage`, SWT `DatabaseProducerPageExtractSettings`):** 형식 단계 뒤(Copy Tables…는 원본 단계 뒤)에 두고
   파일 내보내기와 테이블 복사가 함께 쓴다. 별도 연결, 먼저 행 수 세기, 가져오기 크기, 구간으로 나눠 읽기와 구간당 행 수. 기본값은 모델 필드 기본값이다
   (새 연결 켬, 행 수 세기 켬, 10000, 한 쿼리, 100000). 그 전에는 두 경로가 새 연결·행 수 세기를 코드에서 늘 켰다(같은 값). `@export`의 원본 옵션도 이 칸에 들어간다.
+  - 요약 줄(2026-12-07, 앱 변경 296): "별도 연결"을 끄면 요약에 "원본은 별도 연결 없이 읽습니다"(`summary_extract_no_new_connection`)를 적는다.
+    전에는 "연결의 기본 세션으로 읽습니다"였는데 결과 표의 내보내기와 `@export`에서 틀렸다. 원본 읽기(`DatabaseTransferProducer.transferData`)는
+    원본이 `DBPContextProvider`면 그 문맥을, 아니면 `DBUtils.getDefaultContext`(주 문맥)를 쓴다:
+
+    | 진입 | 원본 세션("별도 연결" 끔) |
+    |---|---|
+    | 결과 표 Export Data…(`DataExportWizard.openForQuery`) | 그 쿼리 창의 문맥(`SqlEditorPanel.createGridReceiver`가 결과 쿼리에 창의 `context`를 줌) |
+    | `@export`(`openForExportCommand`) | 그 쿼리 창의 문맥(`SQLQueryExecuteJob`이 실행 작업의 문맥을 줌) |
+    | 탐색기 테이블, 데이터베이스 복사(`openForObject`, `openForCopy`) | 연결의 주 문맥(테이블은 `DBPContextProvider`가 아님) |
+    | 저장된 작업 편집(`openForTask`) | 연결의 주 문맥(`DataSourceContextProvider`) |
+
+    쿼리 창의 문맥은 창마다 별도 연결이면 주 문맥과 다르고, 별도 연결 NEVER면 같다. 이 페이지는 어느 진입인지 모르고, 쿼리 원본이라는 것만으로는
+    가를 수 없어(저장된 쿼리 작업도 쿼리 원본) 어느 세션인지 말하지 않는 한 문장으로 했다. 체크 상자 문구("열린 쿼리 창의 세션을 쓰지 않음")는 켰을 때의 설명이라
+    그대로 둔다. 확인: 고치기 전·뒤 PostgreSQL 결과 표와 탐색기 테이블의 요약(한국어·영어). 고치기 전 실행 중 앱에서 결과 쿼리의 문맥은
+    `SQLEditor <…>`(주 문맥 아님), 테이블은 `Main <…>`(주 문맥)이었다.
   - 두지 않은 것: SWT의 동시 추출 수(여러 Job). 진행 페이지가 파이프를 차례로 가져간다고 보고 다음 파이프를 가져가면 앞 파이프를 성공으로 표시하기 때문이다
     (`DataTransferWizard.createSettings`의 `acquireDataPipe`). 결과 표의 "가져온 행만/선택한 행만"은 아래 "남긴 것".
 - **내보내기 출력(`DataExportWizard` 출력 단계, SWT `StreamConsumerPageOutput`):** 시각 형식(`${timestamp}`에 쓰임, `SimpleDateFormat`으로 검사해 잘못된
@@ -1076,3 +1091,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   대상은 비우지 않음(`isStructureEditable`, `acceptsEmptying`). 위 "구조를 바꿀 수 없는 대상".
 - 2026-12-06 앱 변경 266(`chromite/readonly-query-export`): 읽기 전용 연결에서 원본이 쿼리인 내보내기(저장된 작업 포함)가 바꾸는 문장을 보내지 않음
   (`SQLQueryDataContainer.readData`). 위 "내보내기"의 "읽기 전용 연결".
+- 2026-12-07 앱 변경 296(`chromite/export-summary-source-session`): "별도 연결"을 끈 요약 줄이 "연결의 기본 세션으로 읽습니다"라 결과 표·`@export`
+  (쿼리 창의 세션)에서 틀리던 것을 "별도 연결 없이 읽습니다"로, 키 `summary_extract_main_session` → `summary_extract_no_new_connection`.
+  위 "고급 옵션"의 요약 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 데이터 내보내기·테이블 복사 마법사의 요약).
