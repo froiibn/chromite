@@ -82,6 +82,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
  * - 2026-12-05 {@code editor_sql_read_only_refused}를 지움: 그 글은 모델의 {@code ModelSQLMessages.model_sql_exec_read_only_refused}로 옮겼다
  *   (SQL 스크립트 작업도 같은 글을 씀, 앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
+ * - 2026-12-06 수동 커밋 연결의 실패한 저장이 무엇을 되돌렸는지 알리는 글 {@code editor_grid_rollback_server}, {@code _whole}, {@code _failed},
+ *   {@code editor_grid_rollback_open}은 "이번 저장의 문만"으로 고침 (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -397,6 +399,9 @@ public class EditorMessages extends NLS {
     public static String editor_grid_save_time;
     public static String editor_grid_rollback_save;
     public static String editor_grid_rollback_open;
+    public static String editor_grid_rollback_server;
+    public static String editor_grid_rollback_whole;
+    public static String editor_grid_rollback_failed;
     public static String editor_grid_partly_applied;
     public static String editor_grid_nothing_saved;
     public static String editor_grid_cant_save;

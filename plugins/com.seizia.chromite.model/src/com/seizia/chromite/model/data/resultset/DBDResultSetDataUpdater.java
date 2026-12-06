@@ -41,10 +41,20 @@ import java.util.Map;
 /**
  * Saves the edited rows of a result set: generates and runs their INSERT, UPDATE and DELETE statements.
  *
+ * 설계: 트랜잭션 안의 저장(수동 커밋 세션, 또는 저장이 자동 커밋을 잠시 끈 세션)은 문장 앞에 저장점을 잡고, 문장이 실패하면 그 저장점까지만
+ * 롤백한다. 실패한 저장이 되돌리는 것은 그 저장이 보낸 문장뿐이고, 사용자가 그 전에 같은 트랜잭션에서 한 일은 남는다(트랜잭션 안전 규칙,
+ * 사용자 결정 2026-12-05 "명령이 자기 문장을 롤백"). 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘
+ * 거짓이고, 켜면 데이터 전송 생산자의 저장점도 함께 켜진다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
+ * 사실대로 말하게 한다(docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
+ *
  * 변경 이력:
  * - 2026-11-12 Chromite: 저장 중 연결이 끊기면 다시 연결만 하고 저장을 다시 실행하지 않음({@code DBExecUtils.tryExecuteReconnectOnly},
  *   앱 변경 #86). 전에는 복구가 모든 문장을 다시 실행해, 자동 커밋이면 끊기기 전에 반영된 INSERT가 두 번 들어갔다
  *   (docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-06 실패한 저장은 저장 앞에 잡은 저장점까지만 롤백(앱 변경 290). 전에는 저장점을 {@code supportsSavepoints()}가 참일 때만
+ *   잡아 JDBC에서는 늘 없었고, 실패하면 {@code Connection.rollback()}으로 수동 커밋 세션의 열린 트랜잭션 전체(그 전의 작업 포함)를 묻지 않고
+ *   롤백했다. 저장점 필드를 실행마다 비우고, 서버가 이미 끝낸 트랜잭션은 롤백하지 않으며, 무엇을 되돌렸는지 알린다
+ *   (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -55,10 +65,28 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         }
     }
 
+    /**
+     * What a failed save in a transaction undid ({@link #rollbackChanges}).
+     */
+    public enum FailedSaveRollback {
+        /** Nothing: no failure, no transaction (auto-commit), or a script. */
+        NONE,
+        /** Rolled back to the savepoint taken before the save: only the save's statements are undone. */
+        SAVEPOINT,
+        /** The server had ended the transaction itself, with everything it held before the save. */
+        SERVER_ENDED,
+        /** No savepoint: the whole transaction was rolled back, with everything it held before the save. */
+        TRANSACTION,
+        /** The rollback failed: the save's statements before the failed one may still be in the transaction. */
+        FAILED
+    }
+
     private final DBCExecutionContext executionContext;
     private final List<DBEPersistAction> actions;
     protected boolean autocommit = true;
     protected DBCSavepoint savepoint;
+    @NotNull
+    private FailedSaveRollback failedSaveRollback = FailedSaveRollback.NONE;
     protected final M model;
     protected final List<R> deletedRows = new ArrayList<>();
     protected final List<R> addedRows = new ArrayList<>();
@@ -389,15 +417,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
             }
         }
         monitor.worked(1);
-        if (!generateScript && txnManager != null) {
-            if (!this.autocommit && txnManager.supportsSavepoints()) {
-                try {
-                    this.savepoint = txnManager.setSavepoint(monitor, null);
-                } catch (Throwable e) {
-                    // May be savepoints not supported
-                    log.debug("Can't set savepoint", e);
-                }
-            }
+        this.savepoint = null;
+        this.failedSaveRollback = FailedSaveRollback.NONE;
+        if (!generateScript && txnManager != null && !this.autocommit) {
+            this.savepoint = setSaveSavepoint(monitor, txnManager);
         }
         try {
             for (DBDDataStatementInfo statement : deleteStatements) {
@@ -492,11 +515,34 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 try {
                     txnManager.releaseSavepoint(monitor, this.savepoint);
                 } catch (Throwable e) {
-                    // Maybe savepoints not supported
-                    log.debug("Can't release savepoint", e);
+                    // Oracle and SQL Server have no release: their savepoint stays until the transaction ends
+                    log.debug("Can't release the savepoint of the save: " + e.getMessage());
                 }
             }
         }
+    }
+
+    /**
+     * A savepoint before the statements of a save in a transaction, or null when the driver has none. The driver is
+     * asked by trying, as {@code DatabaseTransferConsumer.setInsertSavepoint}: {@code supportsSavepoints()} of JDBC data
+     * sources is always false (upstream), and turning it on would also switch on the savepoints of the transfer producer.
+     */
+    @Nullable
+    private DBCSavepoint setSaveSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+        try {
+            return txnManager.setSavepoint(monitor, null);
+        } catch (Throwable e) {
+            log.debug("Can't set a savepoint before the save: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * How the failed save of the last execution ended its own statements.
+     */
+    @NotNull
+    public FailedSaveRollback getFailedSaveRollback() {
+        return failedSaveRollback;
     }
 
     public boolean isAutoCommitEnabled() {
@@ -540,18 +586,60 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         rollbackChanges(session, generateScript);
     }
 
+    /**
+     * After a failed statement of a save in a transaction: undoes the statements of this save, and nothing the
+     * transaction held before it (the user's earlier work in a manual-commit session).
+     * <ul>
+     *     <li>Rolled back to the savepoint taken before the save. Not when the database says it has no transaction any
+     *     more ({@link DBCTransactionProbe}): the server ended it with everything in it (SQL Server {@code XACT_ABORT ON},
+     *     a deadlock victim), and the SQL Server driver skips a rollback to a savepoint without a transaction
+     *     ({@code IF @@TRANCOUNT > 0}), so it would look undone. A failed rollback to the savepoint is not followed by a
+     *     rollback of the whole transaction.</li>
+     *     <li>No savepoint (the driver has none): the whole transaction is rolled back, as before. That undoes the
+     *     user's earlier work too; what this case should do instead waits for a decision
+     *     (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").</li>
+     * </ul>
+     */
     private void rollbackChanges(@NotNull DBCSession session, boolean generateScript) {
-        if (!generateScript) {
-            DBCTransactionManager txnManager = DBUtils.getTransactionManager(getExecutionContext());
-            if (txnManager != null) {
-                try {
-                    if (!txnManager.isAutoCommit()) {
-                        txnManager.rollback(session, savepoint);
-                    }
-                } catch (Throwable e) {
-                    log.debug("Error during transaction rollback", e);
-                }
+        if (generateScript) {
+            return;
+        }
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(getExecutionContext());
+        if (txnManager == null) {
+            return;
+        }
+        try {
+            if (txnManager.isAutoCommit()) {
+                return;
             }
+        } catch (Throwable e) {
+            log.debug("Can't determine auto-commit state", e);
+            return;
+        }
+        if (savepoint != null) {
+            DBCServerTransaction server = getExecutionContext() instanceof DBCTransactionProbe probe ? probe.probeTransaction() : null;
+            if (server != null && server.kind() == DBCServerTransaction.Kind.NONE) {
+                log.debug("The server ended the transaction with the failed save statement");
+                failedSaveRollback = FailedSaveRollback.SERVER_ENDED;
+                savepoint = null;
+                return;
+            }
+            try {
+                txnManager.rollback(session, savepoint);
+                failedSaveRollback = FailedSaveRollback.SAVEPOINT;
+            } catch (Throwable e) {
+                log.debug("Can't roll back to the savepoint of the save: " + e.getMessage());
+                failedSaveRollback = FailedSaveRollback.FAILED;
+                savepoint = null;
+            }
+            return;
+        }
+        try {
+            txnManager.rollback(session, null);
+            failedSaveRollback = FailedSaveRollback.TRANSACTION;
+        } catch (Throwable e) {
+            log.debug("Error during transaction rollback", e);
+            failedSaveRollback = FailedSaveRollback.FAILED;
         }
     }
 

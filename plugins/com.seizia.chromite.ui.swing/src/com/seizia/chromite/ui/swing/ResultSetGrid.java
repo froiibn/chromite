@@ -33,6 +33,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.resultset.DBDResultSetDataUpdater;
 import com.seizia.chromite.model.data.resultset.DataUpdaterJob;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -178,6 +179,9 @@ import java.util.UUID;
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-04 {@link Host#readStarted}, {@link Host#readFinished}: 결과 뷰어가 결과를 다시 읽는 Job을 쿼리 창에 알려, 창이 첫 실행처럼
  *   실행 중으로 보이고 Stop으로 취소한다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
+ * - 2026-12-06 수동 커밋 연결의 저장 실패 알림을 엔진이 되돌린 것에 따라 고름: 이번 저장의 문만, 서버가 트랜잭션 전체를, 저장점이 없어 트랜잭션
+ *   전체를, 롤백 실패. 전에는 늘 "이번 저장의 문을 롤백했다"고 했으나 실제로는 열린 트랜잭션 전체가 롤백되었다
+ *   (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1304,7 +1308,7 @@ final class ResultSetGrid extends JPanel {
         try {
             persister.checkEntityIdentifiers();
         } catch (DBException e) {
-            reportSaveError(tableName, e, ResultSetEditPersister.TransactionMode.NONE, false);
+            reportSaveError(tableName, e, ResultSetEditPersister.TransactionMode.NONE, DBDResultSetDataUpdater.FailedSaveRollback.NONE, false);
             return false;
         }
         if ((preview || isSavePreviewRequired()) && !confirmSave(persister, tableName)) {
@@ -1368,7 +1372,7 @@ final class ResultSetGrid extends JPanel {
         DataUpdaterJob job = persister.createScriptJob();
         ProgressDialog.waitForJob(EditorMessages.editor_grid_preview_job, job);
         if (job.getError() != null) {
-            reportSaveError(tableName, job.getError(), ResultSetEditPersister.TransactionMode.NONE, false);
+            reportSaveError(tableName, job.getError(), ResultSetEditPersister.TransactionMode.NONE, DBDResultSetDataUpdater.FailedSaveRollback.NONE, false);
             return false;
         }
         String header = NLS.bind(EditorMessages.editor_grid_preview_header, new Object[]{
@@ -1423,19 +1427,29 @@ final class ResultSetGrid extends JPanel {
                 });
             }
         } else {
-            reportSaveError(tableName, error, outcome.transaction(), !outcome.executedRows().isEmpty());
+            reportSaveError(tableName, error, outcome.transaction(), outcome.rollback(), !outcome.executedRows().isEmpty());
         }
     }
 
+    /**
+     * @param rollback what the failed save undid in the open transaction: the message says whether the user's earlier
+     *                 changes in it are still there
+     */
     private void reportSaveError(
         @NotNull String tableName,
         @NotNull Throwable error,
         @NotNull ResultSetEditPersister.TransactionMode transaction,
+        @NotNull DBDResultSetDataUpdater.FailedSaveRollback rollback,
         boolean partlyApplied
     ) {
         String applied = switch (transaction) {
             case SAVE_TRANSACTION -> EditorMessages.editor_grid_rollback_save;
-            case OPEN_TRANSACTION -> EditorMessages.editor_grid_rollback_open;
+            case OPEN_TRANSACTION -> switch (rollback) {
+                case SERVER_ENDED -> EditorMessages.editor_grid_rollback_server;
+                case TRANSACTION -> EditorMessages.editor_grid_rollback_whole;
+                case FAILED -> EditorMessages.editor_grid_rollback_failed;
+                case SAVEPOINT, NONE -> EditorMessages.editor_grid_rollback_open;
+            };
             case NONE -> partlyApplied
                 ? EditorMessages.editor_grid_partly_applied
                 : EditorMessages.editor_grid_nothing_saved;

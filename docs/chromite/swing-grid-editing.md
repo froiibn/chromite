@@ -18,7 +18,7 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 
 ## 구조
 
-모두 `com.seizia.chromite.ui.swing` 번들이다. 새 번들·새 의존은 없다(PostgreSQL·MySQL 모델 번들 의존은 원래 있었다).
+아래 표의 마지막 줄(모델 번들)을 빼면 모두 `com.seizia.chromite.ui.swing` 번들이다. 새 번들·새 의존은 없다(PostgreSQL·MySQL 모델 번들 의존은 원래 있었다).
 
 | 클래스 | 새/변경 | 역할 |
 |---|---|---|
@@ -35,7 +35,8 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 | `ResultSetPaste` | 새 | 클립보드 글자 나누기, 특수 붙여넣기 설정 |
 | `ResultSetLobFiles` | 새 | LOB 파일 대화상자(마지막 폴더 기억), 파일 읽기·쓰기 |
 | `internal/GridEditMessages` (+ `.properties`, `_ko.properties`) | 새 | 이 기능의 화면 문구(영어·한국어) |
-| `internal/EditorMessages*.properties` | 변경 | 수동 커밋 안내 문구가 새 명령을 가리킴 |
+| `internal/EditorMessages*.properties` | 변경 | 수동 커밋 안내 문구가 새 명령을 가리킴. 실패한 저장이 무엇을 되돌렸는지 알리는 글(2026-12-06) |
+| `DBDResultSetDataUpdater` (model) | 변경(2026-12-06) | 저장 앞 저장점, 실패하면 저장점까지만 롤백, 무엇을 되돌렸는지(`FailedSaveRollback`) ("실패한 저장의 롤백") |
 
 ## 설계 결정과 이유
 
@@ -50,7 +51,7 @@ SWT: `ResultSetHandlerMain` `CMD_APPLY_AND_COMMIT_CHANGES`(저장 뒤 `Connectio
   "열린 트랜잭션에 이 세션에서 먼저 한 변경 N개가 있습니다… 함께 커밋됩니다"를 먼저 묻는다. 기본 단추는 취소다. 그 전 변경이 없으면 묻지 않는다(명령 자체가 답).
 - **같은 Job에서 커밋한다.** 저장 Job(`DataUpdaterJob`, 문맥의 `DataSourceJob`)이 끝나기 전에 Query > Commit 경로(`IdleTransactionMonitor.endTransaction`)를 부르면
   "문맥에서 Job이 실행 중"이라 아무것도 하지 않는다. 그래서 저장 문장이 모두 성공한 뒤 같은 Job에서 `DBCTransactionManager.commit`을 부른다.
-  저장 문장이 실패하면 G단계처럼 저장점까지 롤백하고 커밋하지 않는다.
+  저장 문장이 실패하면 저장 앞에 잡은 저장점까지만 롤백하고 커밋하지 않는다(아래 "실패한 저장의 롤백". 2026-12-06 전에는 저장점이 없어 열린 트랜잭션 전체를 롤백했다).
 - **커밋이 실패하면** 저장 문장은 열린 트랜잭션에 남는다. 표는 그 행들을 저장된 것으로 반영하고(바뀐 내용으로 두면 다시 저장할 때 같은 INSERT가 두 번 실행됨),
   Messages에 "열린 트랜잭션에 저장했지만 커밋하지 못했습니다. 쿼리 > 커밋 또는 롤백으로 끝내세요"와 오류를 빨간색으로 쓴다.
 - **변경 미리 보기(SWT "Generate Script")**: 설정·연결 유형과 관계없이 저장할 문장을 #98의 미리 보기 대화상자(`ScriptPreviewDialog.confirmSave`, 기본 단추 Cancel)로 보여 주고
@@ -195,9 +196,78 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - 저장하고 커밋은 자동 커밋 모드에서 숨는다(예외: 커밋 방식은 바뀔 수 있는 "지금"이지만 그 모드에서는 Save가 커밋하므로 쓸모가 없음).
 - 단축키와 Save·Cancel 단추의 켜짐은 바뀌지 않았다(숨은 명령은 전에도 꺼져 있었음).
 
+### 실패한 저장의 롤백 (2026-12-06, 앱 변경 290)
+
+**문제.** 수동 커밋 쿼리 창에서 결과 표 저장이 실패하면, 그 저장의 문장뿐 아니라 그 세션의 열린 트랜잭션 전체(그 전에 표에서 저장한 행, 창에서 실행한
+UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤백했습니다"라고 했고, 표는 사라진 앞 저장의 행을 저장된 것으로 계속 보였다.
+
+**근본 원인.** 저장 엔진 `DBDResultSetDataUpdater.executeStatements`는 `txnManager.supportsSavepoints()`가 참일 때만 저장점을 잡는데, JDBC 데이터 소스는
+업스트림부터 늘 거짓이다(`JDBCDataSourceInfo.supportsSavepoints`). 그래서 저장점이 늘 null이었고, 실패한 문장 뒤 `rollbackChanges`가
+`rollback(session, null)`을 불러 `JDBCExecutionContext.rollback`이 `Connection.rollback()`(트랜잭션 전체)을 했다. 저장점 필드도 실행마다 비우지 않았다.
+
+**바꾼 것(모델 `DBDResultSetDataUpdater`, Swing `ResultSetEditPersister`·`ResultSetGrid`·`EditorMessages`).**
+- 트랜잭션 안의 저장(수동 커밋, 또는 저장이 자동 커밋을 잠시 끈 경우)은 문장 앞에 저장점을 **만들어 보고** 잡는다(데이터 전송의 `setInsertSavepoint`와 같은 방법).
+  `supportsSavepoints()`는 바꾸지 않았다: 켜면 데이터 전송 생산자(`DatabaseTransferProducer`, 원본 읽기 뒤 `rollback(session, savepoint)`)와 열 값 목록
+  (`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+- 문장이 실패하면 저장점까지만 롤백한다. 그 전에 DB에 트랜잭션이 아직 있는지 묻고(`DBCTransactionProbe`), 서버가 이미 끝냈으면(SQL Server
+  `XACT_ABORT ON` 등) 롤백하지 않는다(SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을 건너뛰어 성공처럼 보인다). 저장점 롤백이 실패해도 트랜잭션 전체를
+  롤백하지 않는다. 성공했거나 저장점까지 롤백한 뒤에는 저장점을 놓는다(Oracle·SQL Server 드라이버에는 놓기가 없어 트랜잭션이 끝날 때까지 남는다).
+- 엔진이 무엇을 되돌렸는지(`FailedSaveRollback`: `SAVEPOINT`, `SERVER_ENDED`, `TRANSACTION`, `FAILED`)를 `Outcome.rollback`으로 넘기고, 그리드가 알림을 고른다.
+
+| 되돌린 것 | 알림(한국어) |
+|---|---|
+| 저장점까지 | 이번 저장의 문만 롤백했습니다. 그 전의 변경은 열린 트랜잭션에 그대로 있습니다. 변경 내용은 표에 남아 있습니다. |
+| 서버가 트랜잭션을 끝냄 | 서버가 트랜잭션 전체를 롤백했습니다(이 저장 전의 변경 포함). 변경 내용은 표에 남아 있습니다. |
+| 저장점 없음(드라이버가 거절) | 드라이버에 저장점이 없어 열린 트랜잭션 전체를 롤백했습니다(이 저장 전의 변경 포함). 변경 내용은 표에 남아 있습니다. |
+| 롤백 실패 | 이번 저장의 문을 롤백하지 못했습니다. 오류 전의 문이 열린 트랜잭션에 남아 있을 수 있습니다. 변경 내용은 표에 남아 있습니다. |
+
+자동 커밋 연결의 저장(저장만의 트랜잭션)은 전과 같다: 저장점까지 롤백한 뒤 저장 트랜잭션 전체를 롤백하고 자동 커밋을 되돌린다("아무것도 저장하지 않았습니다").
+
+**결정을 기다리는 것: 저장점을 만들 수 없는 드라이버.** 그 경우는 전처럼 트랜잭션 전체를 롤백하고, 이제는 그렇다고 알린다. 트랜잭션 안전 규칙을 지키는
+안은 둘 이상이라(손대지 않고 무엇이 적용되었는지 알리기 / 롤백·유지를 먼저 묻기) 사용자 결정을 기다린다. 묶어 둔 드라이버(Oracle, PostgreSQL, SQL Server,
+MariaDB, Altibase)는 모두 저장점을 만든다(2026-12-06 드라이버로 직접 확인).
+
+**DB별.**
+
+| DB | 저장점 | 실패 뒤 트랜잭션 |
+|---|---|---|
+| Oracle | 만듦, 놓기 없음(ORA-17023) | 같은 트랜잭션 ID, 그 전 작업 남음 |
+| PostgreSQL | 만듦·놓음 | 실패가 트랜잭션을 중단시키지만 저장점 롤백으로 다시 쓸 수 있음(그다음 SELECT·저장·UPDATE 성공), 같은 xid |
+| SQL Server | 만듦, 놓기 없음. 트랜잭션이 없으면 저장점이 트랜잭션을 연다(`@@TRANCOUNT` 1) | `XACT_ABORT OFF`(기본): 그 전 작업 남음. `XACT_ABORT ON`: 서버가 실패한 문장과 함께 트랜잭션 전체를 롤백(`@@TRANCOUNT` 0) → 엔진은 롤백하지 않고 "서버가 트랜잭션 전체를 롤백"을 알림 |
+| MariaDB | 만듦·놓음 | 같은 `trx_id`, 그 전 작업 남음 |
+
+#### 확인 (2026-12-06)
+
+전 = `origin/command` 4781719e72 빌드, 후 = 이 브랜치 빌드. 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트(OS 입력 없음), 한국어. 시험 VM의 Oracle(1521)
+`CHR_290_S.CHR_290_T`, PostgreSQL·SQL Server·MariaDB DB `chr_290`의 `chr_290_t`(`id` 기본 키, `v`에 `'bad'`를 거부하는 CHECK). 저장 실패 = 행 2의 `v`를
+`'bad'`로 고친 UPDATE. (a) 그 UPDATE 하나, (b) 새 행 50의 INSERT(성공) 뒤 그 UPDATE. 그 전 작업 = 표에서 저장한 새 행 10, 또는 창에서 실행한
+`UPDATE … SET v = 'typed' WHERE id = 3`. 세션이 보는 값과 서버 트랜잭션(Oracle `dbms_transaction.local_transaction_id`, PostgreSQL
+`pg_current_xact_id_if_assigned()`, SQL Server `@@TRANCOUNT`, MariaDB `information_schema.innodb_trx`)은 창의 JDBC 연결에서 직접 읽었다(쿼리 관리자 기록 없음).
+증거: `D:\Tools\_scratch\result-set-save-own-rollback\s\before\`, `…\s\after\`(스크립트 `*.txt`, 결과 `*.txt.log`, 그림 `shots\`).
+
+| 경우(수동 커밋) | 전(네 DB 같음) | 후(네 DB 같음) |
+|---|---|---|
+| 표 저장 행 10 → 실패 (a) | 행 10 사라짐, 서버 트랜잭션 없음, 앱 "트랜잭션 없음". 표는 행 10을 저장된 행으로 보임. 알림 "이번 저장의 문을 롤백했습니다" | 행 10 남음, 같은 트랜잭션(ID 같음), 알림 "이번 저장의 문만 롤백 … 그 전의 변경은 열린 트랜잭션에 그대로" |
+| 표 저장 행 10 → 실패 (b) | 행 10·50 모두 사라짐, 트랜잭션 없음 | 행 10 남음, 행 50 되돌려짐, 같은 트랜잭션 |
+| 실행한 UPDATE → 실패 (a) | `typed` 사라짐(표는 `typed`를 보임), 트랜잭션 없음 | `typed` 남음, 같은 트랜잭션 |
+| 실행한 UPDATE → 실패 (b) | `typed`·행 50 사라짐 | `typed` 남음, 행 50 되돌려짐 |
+| 자동 커밋, 실패 (b) | 행 50 되돌려짐, "아무것도 저장하지 않았습니다"(맞음) | 같음 |
+| 실행한 UPDATE → 저장 성공 | — | 둘 다 열린 트랜잭션에 있음, 같은 트랜잭션 |
+| 실행한 UPDATE → 저장하고 커밋 | — | 그 전 변경 1개를 묻고(답: 저장하고 커밋) 둘 다 커밋, 서버 트랜잭션 없음, "변경 내용을 커밋했습니다" |
+| 그 전 작업 없음 → 실패 (a)·(b) | (MariaDB) 트랜잭션 없음 | 값은 그대로(행 50 되돌려짐). 서버에 빈 트랜잭션이 남는다(Oracle·SQL Server는 트랜잭션 ID·`@@TRANCOUNT` 1, PostgreSQL·MariaDB는 잠금만). 아래 "남긴 것" |
+| 저장 → 실패한 저장 → 고쳐 다시 저장 → 실행한 UPDATE | (MariaDB) 실패에서 행 10 사라짐, 표는 행 10을 계속 보임 | 행 10·`fixed`·`typed` 모두 같은 트랜잭션에 있음(PostgreSQL도 실패 뒤 계속 쓸 수 있음) |
+| SQL Server `SET XACT_ABORT ON` → 실행한 UPDATE → 실패 (b) | — | 서버가 전체 롤백(`@@TRANCOUNT` 0, `typed` 사라짐), 알림 "서버가 트랜잭션 전체를 롤백했습니다(이 저장 전의 변경 포함)" |
+
+쿼리 관리자 기록:
+- 저장점 만들기·놓기·저장점 롤백은 쿼리 관리자에 남지 않는다(`JDBCExecutionContext.setSavepoint`·`releaseSavepoint`는 기록하지 않고, 저장점 롤백의
+  `handleTransactionRollback(context, savepoint)`는 기록된 저장점이 없어 트랜잭션 행을 만들지 않는다). 성공한 저장 뒤 기록은 전과 같다(저장 문장만).
+- 실패한 저장 뒤 트랜잭션 상태(`QMUtils.getTransactionState`)는 열림이고, 데이터 변경 수에 되돌려진 INSERT와 실패한 UPDATE까지 센다(예: 그 전 작업 1개 + (b) 저장
+  → 3개). 서버의 답(변경 있음)은 그 전 작업이 있으므로 맞다. 앱 변경 287과 관련된 부분이라 이 변경에서는 고치지 않았다.
+- 회귀 테스트는 실행하지 않았다.
+
 ## upstream 대비 변경점
 
-- upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다.
+- upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다. 예외: 2026-12-06 모델의 `DBDResultSetDataUpdater`(실패한 저장의 저장점 롤백, 위 절).
 - SWT와 다른 동작:
   - 불리언은 체크 상자 대신 목록(NULL 포함).
   - 복사 형식은 데이터 전송 처리기 대신 표의 값으로 만듦.
@@ -256,6 +326,10 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - 연쇄 삭제(Delete cascade, Deep cascade), 커서 보기. 참조 값 고르기, 배열·구조체 편집기, 외부 편집기, UUID 만들기, MySQL `SET` 다중 선택,
   hstore·bit string 편집기, 16진수 편집은 2026-11-08 [swing-value-editors.md](swing-value-editors.md)에서 넣었다.
 - 수동 커밋 연결에서 Save 뒤 쿼리 > 롤백을 하면 DB는 되돌아가지만 표는 저장한 값을 그대로 보인다(G단계부터 같음, 다시 실행하면 DB 값). 롤백 명령이 결과 표에 알리는 길이 필요하다.
+- 실패한 저장(2026-12-06, 위 "실패한 저장의 롤백"): 저장점을 만들 수 없는 드라이버의 경우는 결정을 기다린다(지금은 트랜잭션 전체 롤백과 그 알림).
+  그 전 작업이 없는 세션에서 저장이 실패하면 저장점까지 롤백한 뒤 빈 트랜잭션이 남고, Oracle·SQL Server에서는 앱이 "열린 트랜잭션(변경 있음)"으로 보인다.
+  그 경우 알림의 "그 전의 변경은 열린 트랜잭션에 그대로"도 할 말이 없는 문장이다. 저장 중 취소(Stop)는 엔진이 롤백하지 않아 앞 문장이 열린 트랜잭션에 남는데
+  알림은 "이번 저장의 문만 롤백"을 고른다(이 변경 전부터, 고치지 않음).
 - 불리언·날짜 값 처리기는 글자를 너그럽게 읽는다(예: 붙여넣은 `not-bool` → false, `2026-13-45` → 다음 해 날짜). 셀 편집기와 같은 모델 동작이라 바꾸지 않았다.
 
 ## 변경 이력
@@ -271,3 +345,6 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - 2026-11-22 고급 복사·복사 형식이 이미 읽은 LOB의 전문을 씀(앱 변경 #160 후속, 위 "고급 복사와 복사 형식").
 - 2026-11-28 결과 표의 복사·머리글 포함 복사가 고급 복사의 "필요할 때" 따옴표 글자와 이스케이프한 HTML 표를 넣음, 결과 값을 보이는 다른 표(레코드 보기, 집계,
   값 대화상자 항목, 참조 값 고르기)도 같게, 10만·30만 행 측정(앱 변경 #189, `chromite/grid-copy-excel`, 위 "엑셀로 붙여넣는 복사").
+- 2026-12-06 실패한 저장은 저장 앞에 잡은 저장점까지만 롤백하고 무엇을 되돌렸는지 알림(앱 변경 290, `chromite/result-set-save-own-rollback`, 위 "실패한 저장의
+  롤백"). "저장하고 커밋"의 "G단계처럼 저장점까지 롤백" 문장을 고침(그때까지는 열린 트랜잭션 전체를 롤백했다). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  결과 표 저장·저장하고 커밋·변경 미리 보기 뒤 저장, 레코드 보기 저장, 창 닫기·끝내기의 저장, 트랜잭션 상태 표시).
