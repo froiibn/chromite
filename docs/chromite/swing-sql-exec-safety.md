@@ -427,8 +427,8 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
   커밋·롤백하지 않는다: 문장이 서버에 가지 않아 트랜잭션이 생기지 않는다. 생산자의 기존 트랜잭션 처리(새 연결이면 끝에 롤백)는 바꾸지 않았다.
   결과 뷰어의 다시 읽기·열 값 목록·저장 뒤 새로 고침도 같은 메서드를 거치지만, 그것들은 이미 실행해 읽은 SELECT를 다시 읽으므로 판단에 걸리지 않는다.
 - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): `EXEC`, `CALL`, PL/SQL 블록, 쓰는 함수를 부르는 `SELECT`.
-  SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 UNKNOWN으로 읽어(구문 오류는 없음) 쓰는 문장으로 판단되지 않는다.
-  이것은 쿼리 창에서도 같다(아래 표의 쿼리 창 줄). 판단 자체를 고치는 일은 이 변경의 범위 밖이다.
+  이 변경 때 SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 주지 못해(구문 오류도 없음) 쓰는 문장으로 판단되지
+  않았다(아래 표의 "판단 못 함", 쿼리 창도 같음). 앱 변경 276에서 판단을 고쳐 둘 다 거절한다(아래 "형식을 받지 못한 쓰는 문장").
 
 ### 확인 (2026-12-06)
 
@@ -451,6 +451,7 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
 
 Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다"), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글).
 후 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
+"판단 못 함"인 세 칸(SQL Server `INSERT … OUTPUT`, `WITH … DELETE … OUTPUT`, 쿼리 창의 같은 INSERT)은 앱 변경 276 뒤 앱 거절이다(아래 "확인 (앱 변경 276)").
 
 ### 부트스트랩 초기 쿼리 (조사만, 바꾸지 않음)
 
@@ -471,6 +472,75 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
      `READ WRITE`로 바꾸는 설정은 판단기가 쓰는 문장으로 보지 않으므로 따로 막아야 한다(DB별 문장).
   2. 경고만: 연결 설정 대화상자(ui.swing)에서 읽기 전용과 쓰는 초기 쿼리를 함께 저장할 때 알림. 연결 때 동작은 그대로.
   3. 그대로 둠: 초기 쿼리는 연결 소유자가 적는 설정이라고 보고 문서에만 적는다.
+
+## 형식을 받지 못한 쓰는 문장 (2026-12-06, 앱 변경 276)
+
+읽기 전용 판단(`SQLReadOnlyCheck.isWriting`)이 SQL Server `INSERT … OUTPUT`을 쓰는 문장으로 보지 않아 쿼리 창이 읽기 전용 연결에서 실행·커밋했다(앱 변경 266에서 찾음).
+
+- **근본 원인.** 판단은 JSQLParser가 준 형식에 기댄다: `SQLQuery.isMutatingStatement`(`model` `SQLQuery.java:913-931`)는 파서가 돌려준 문장 객체의
+  종류(Insert, Update, Delete, Merge, Create…)를 본다. JSQLParser 5.3의 `CCJSqlParser.Statement()`(`SQLSemanticProcessor.parseQuery`, `SQLSemanticProcessor.java:151-154`)는
+  읽지 못한 문장 여럿에 **문장도 오류도 없이** null을 돌려주고, `SQLQuery.parseQuery`(`SQLQuery.java:194-336`)는 그것을 형식 UNKNOWN, 구문 오류 없음으로 둔다.
+  또 파서가 읽었어도 `SQLQuery`가 형식을 두지 않는 종류(`Upsert`=REPLACE·UPSERT, `Comment`)도 UNKNOWN이다. 판단의 나머지 길은 이것을 받지 못했다:
+  `isDrop`의 LSM 판단은 구문 오류가 있을 때만 돌고(`SQLReadOnlyCheck.isDrop`), LSM 객체 작업 인식(`SQLObjectOperationRecognizer.recognizeAll`)은
+  CREATE·DROP·ALTER 같은 DDL 머리만 읽는다. 그래서 형식을 받지 못한 DML은 어디에도 걸리지 않았다.
+- **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** 파서가 형식을 주지 못한 문장(`getType() == UNKNOWN`)만 문장의 머리 말로 판단한다(`isUntypedWriting` → `isWritingHead`).
+  - 첫 낱말이 데이터나 개체를 바꾸는 문장만 시작하는 낱말: INSERT, UPDATE, DELETE, MERGE, UPSERT, REPLACE, TRUNCATE, RENAME, CREATE, DROP. 또는 두 낱말
+    COMMENT ON, BULK INSERT, LOAD DATA, LOAD XML.
+  - COPY는 괄호 밖 첫 방향 낱말이 FROM일 때(표에 행을 넣음). `COPY (SELECT …) TO`·`COPY t TO`는 읽기.
+  - WITH는 CTE 목록 뒤의 문장 머리와 각 CTE 본문(AS·MATERIALIZED 뒤 괄호)의 머리를 같은 규칙으로 본다. 문자열·따옴표 이름·주석은 건너뛴다.
+  - ALTER는 넣지 않았다: Oracle `ALTER SESSION`이 같은 낱말로 세션만 바꾸므로 머리로 가릴 수 없다.
+  - **SELECT·읽는 CTE를 잘못 거절할 수 없는 이유.** 파서가 형식을 준 문장(SELECT, 읽는 CTE)은 이 규칙을 타지 않는다. 형식을 받지 못한 읽는 CTE
+    (SQL Server `… OPTION (MAXRECURSION n)`)는 본문과 본문 뒤 문장의 머리가 SELECT라 읽기로 남는다. 규칙의 낱말로 시작하는 읽는 문장은 지원 DB에 없다
+    (REPLACE 함수, `"insert"` 같은 이름은 문장 머리가 아님).
+  - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): EXEC, CALL, BEGIN 블록, DO, 쓰는 함수를 부르는 SELECT는 머리가 규칙의 낱말이 아니라 전처럼 서버로 간다.
+    UNKNOWN을 거절로 바꾸지 않았다.
+- **쓰는 곳.** 같은 판단을 쓰는 쿼리 창(F5, `@include`), Query Library 예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기가 모두 바뀐다. 번들은 `model.sql` 하나.
+- **함께 바뀌는 것.** SQL Server `UPDATE STATISTICS`, PostgreSQL `CREATE EXTENSION`, MySQL `CREATE USER`, `UPSERT`도 이제 거절된다(통계·개체를 바꿈).
+- **남은 것(형식을 받지 못하고 머리로도 가리지 않음, 고치지 않음).** `ALTER USER`(SQL Server), `ALTER DEFAULT PRIVILEGES`(PostgreSQL), 유지 관리 문
+  (`VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `OPTIMIZE TABLE`, `DBCC …`, Oracle `ANALYZE`·`FLASHBACK TABLE`·`PURGE RECYCLEBIN`·`AUDIT`), `LOCK TABLE(S)`,
+  `DISABLE/ENABLE TRIGGER`, `SET IDENTITY_INSERT`, `SECURITY LABEL`, `REFRESH MATERIALIZED VIEW`, `HANDLER`, `SELECT … INTO`가 아닌 SQL Server 임시 표 문장 등.
+  유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다. Oracle `SELECT … FOR UPDATE`는 SELECT로 읽혀 읽기로 판단되고(잠금만 잡음) 바꾸지 않았다.
+  Oracle `EXPLAIN PLAN FOR`는 `PLAN_TABLE`에 행을 쓰지만 머리가 EXPLAIN이라 전처럼 보낸다.
+
+### 확인 (앱 변경 276, 2026-12-06)
+
+"전"은 `chromite/readonly-query-export`(`b7ef810a38`)의 빌드, "후"는 이 브랜치의 빌드. 읽기 전용 연결 다섯 개(자동 커밋)에서 앱 안 시험 에이전트가 문장마다
+판단(`SQLReadOnlyCheck.isWriting`, 파서 결과 포함)을 적고 같은 문장을 쿼리 창 실행 길로 실행했다. 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖 별도 세션으로 봤다.
+증거: `D:\Tools\_scratch\readonly-classifier-output\s\before|after\1*.summary.txt`, `*.state.txt`, `shots\ms-after-qw-insert-output.png`.
+
+쓰는 문장(판단 전 → 후, 쿼리 창에서 일어난 일 전 → 후):
+
+| DB | 문장 | 파서 | 전 | 후 |
+|---|---|---|---|---|
+| SQL Server 2022 | `INSERT … OUTPUT … VALUES` | 없음 | 쓰지 않음, **실행·커밋(행 101)** | 쓰는 문장, 앱 거절 |
+| SQL Server | `INSERT … OUTPUT … INTO tbl` | Insert | 앱 거절 | 같음 |
+| SQL Server | `UPDATE … OUTPUT` | Update | 앱 거절 | 같음 |
+| SQL Server | `DELETE … OUTPUT` | 없음 | **실행·커밋(id 2 지워짐)** | 앱 거절 |
+| SQL Server | `MERGE … OUTPUT $action` | 없음 | **실행·커밋(행 103)** | 앱 거절 |
+| SQL Server | `WITH … INSERT` / `WITH … UPDATE` | Insert/Update | 앱 거절 | 같음 |
+| SQL Server | `WITH … DELETE … OUTPUT` | 없음 | **실행·커밋(id 4 지워짐)** | 앱 거절 |
+| SQL Server | `WITH … MERGE` | 없음 | 보냄(서버 오류 10713: 세미콜론 없음) | 앱 거절 |
+| SQL Server | `SELECT … INTO`, `TRUNCATE` | Select/Truncate | 앱 거절 | 같음 |
+| SQL Server | `BULK INSERT … FROM 'file'` | 없음 | 보냄(서버 오류 4860: 파일 없음) | 앱 거절 |
+| PostgreSQL 17 | 쓰는 CTE, `ON CONFLICT … RETURNING`, `TRUNCATE`, `SELECT … INTO`, `MERGE`, `WITH … INSERT` | 형식 있음 | 앱 거절 | 같음 |
+| PostgreSQL | `COPY t FROM STDIN` | 없음 | 보냄, 서버 거절(25006) | 앱 거절 |
+| PostgreSQL | `COMMENT ON TABLE` | Comment | 보냄, 서버 거절(25006) | 앱 거절 |
+| MariaDB 11.8·MySQL 8.4 | `REPLACE INTO` | Upsert | 보냄, 서버 거절(1792) | 앱 거절 |
+| MariaDB·MySQL | `ON DUPLICATE KEY UPDATE`, `TRUNCATE`, `RENAME TABLE`, `INSERT … RETURNING`, 다중 표 DELETE | 형식 있음 | 앱 거절 | 같음 |
+| MariaDB·MySQL | `LOAD DATA INFILE` | 없음 | 보냄, 서버 거절(1792) | 앱 거절 |
+| Oracle 26ai(1521) | `INSERT ALL … SELECT` | 없음 | **실행·커밋(행 110, 111)** | 앱 거절 |
+| Oracle | `INSERT FIRST …` | 없음 | **실행·커밋(행 113)** | 앱 거절 |
+| Oracle | `MERGE`, `TRUNCATE` | 형식 있음 | 앱 거절 | 같음 |
+| Oracle | `COMMENT ON TABLE` | Comment | **실행(주석이 남음)** | 앱 거절 |
+| Oracle | `SELECT … FOR UPDATE` | Select | 읽기, 실행 | 같음(바꾸지 않음) |
+
+읽는 문장(전·후 모두 판단 "쓰지 않음", 쿼리 창에서 실행됨): SQL Server `SELECT id AS [output], v AS inserted`, 읽는 CTE 셋(열 목록, `OPTION (MAXRECURSION)`로
+파서가 형식을 주지 못한 것 포함), 문자열 안의 `'INSERT INTO x'`, `SET NOCOUNT ON`, `USE`, `EXEC sp_help`. PostgreSQL `EXPLAIN SELECT`, `SHOW`, `SET search_path`
+(파서 결과 없음), 읽는 CTE(`MATERIALIZED`, `RECURSIVE`), `SELECT 1 AS "insert"`, `COPY (SELECT …) TO STDOUT`(판단은 읽기, 드라이버가 0A000으로 못 함, 전과 같음).
+MariaDB·MySQL `SHOW TABLES`, `EXPLAIN`, `SET NAMES`, `USE`, `SELECT REPLACE(…)`, 읽는 CTE. Oracle SELECT, 읽는 CTE·재귀 CTE, `ALTER SESSION SET`, `EXPLAIN PLAN FOR`.
+
+원본이 쿼리인 내보내기(SQL Server, 저장된 작업을 연결 자신으로): `INSERT … OUTPUT`·`WITH … DELETE … OUTPUT` 작업이 앱 변경 266 뒤에도 실행·커밋됐는데, 후에는 같은 글로 실패하고
+파일을 만들지 않는다. 기준 SELECT 작업은 5행을 내보낸다. 후 실행 뒤 다섯 DB의 표·행·주석은 처음 그대로이고 SQL Server·PostgreSQL에 열린 트랜잭션은 없었다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -600,3 +670,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-06 원본이 쿼리인 내보내기(저장된 작업 포함)의 읽기 전용 연결(앱 변경 266, `chromite/readonly-query-export`): `SQLQueryDataContainer.readData`가
   보내기 전에 `SQLReadOnlyCheck`로 판단해 바꾸는 문장을 보내지 않고 같은 글로 실패. 전에는 SQL Server·Oracle에서 저장된 작업의 쓰는 쿼리가 실행되고
   연결 자신으로 돌리면 커밋됐다. 부트스트랩 초기 쿼리는 조사만 하고 선택지를 적음. 위 "쿼리 원본 내보내기의 읽기 전용 연결". 회귀 테스트는 실행하지 않았다.
+- 2026-12-06 파서가 형식을 주지 못한 쓰는 문장(앱 변경 276, `chromite/readonly-classifier-output`): `SQLReadOnlyCheck.isUntypedWriting`이 문장 머리 말로 판단.
+  전에는 SQL Server `INSERT/DELETE/MERGE … OUTPUT`, `WITH … DELETE … OUTPUT`, Oracle `INSERT ALL/FIRST`·`COMMENT ON`이 읽기 전용 연결의 쿼리 창에서 실행·커밋됐다.
+  위 "형식을 받지 못한 쓰는 문장". 회귀 테스트는 실행하지 않았다.
