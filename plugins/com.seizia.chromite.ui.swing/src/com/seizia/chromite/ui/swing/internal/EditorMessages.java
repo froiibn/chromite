@@ -84,6 +84,9 @@ import org.eclipse.osgi.util.NLS;
  *   (SQL 스크립트 작업도 같은 글을 씀, 앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
  * - 2026-12-06 수동 커밋 연결의 실패한 저장이 무엇을 되돌렸는지 알리는 글 {@code editor_grid_rollback_server}, {@code _whole}, {@code _failed},
  *   {@code editor_grid_rollback_open}은 "이번 저장의 문만, 저장 전에 한 변경은 그대로"로 고침(그 전의 변경이 없어도 참) (앱 변경 290, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 저장점이 없는 드라이버의 실패한 저장 뒤 질문 {@code editor_grid_no_savepoint_question}과 단추 {@code editor_grid_keep},
+ *   유지 뒤의 글 {@code editor_grid_kept}, {@code editor_grid_kept_partly}. {@code editor_grid_rollback_whole}은 사용자가 고른 롤백 뒤의 글이 됨
+ *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -401,6 +404,10 @@ public class EditorMessages extends NLS {
     public static String editor_grid_rollback_open;
     public static String editor_grid_rollback_server;
     public static String editor_grid_rollback_whole;
+    public static String editor_grid_no_savepoint_question;
+    public static String editor_grid_keep;
+    public static String editor_grid_kept;
+    public static String editor_grid_kept_partly;
     public static String editor_grid_rollback_failed;
     public static String editor_grid_partly_applied;
     public static String editor_grid_nothing_saved;
