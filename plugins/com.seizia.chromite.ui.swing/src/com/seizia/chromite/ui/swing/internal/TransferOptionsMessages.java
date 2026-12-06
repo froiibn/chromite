@@ -29,6 +29,8 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-transfer.md "고급 옵션")
+ * - 2026-12-07 {@code summary_extract_main_session}을 {@code summary_extract_no_new_connection}으로: 결과 표·{@code @export}는
+ *   연결의 기본 세션이 아니라 쿼리 창의 세션에서 읽는다 (앱 변경 296)
  */
 public class TransferOptionsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.TransferOptionsMessages"; //$NON-NLS-1$
@@ -92,7 +94,7 @@ public class TransferOptionsMessages extends NLS {
     public static String confirm_truncate;
     public static String confirm_recreate;
     public static String confirm_question;
-    public static String summary_extract_main_session;
+    public static String summary_extract_no_new_connection;
     public static String summary_extract_no_count;
     public static String summary_extract_fetch_size;
     public static String summary_extract_segments;
