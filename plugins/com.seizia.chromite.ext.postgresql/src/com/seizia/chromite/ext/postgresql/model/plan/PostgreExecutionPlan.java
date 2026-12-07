@@ -21,8 +21,11 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.DBCTransactionManager;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
@@ -31,6 +34,8 @@ import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerConfiguration;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
+import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.xml.XMLException;
 import org.jkiss.utils.xml.XMLUtils;
@@ -45,6 +50,16 @@ import java.util.Map;
 
 /**
  * Postgre execution plan analyser
+ *
+ * 설계: {@link #explain}은 자기가 한 일만 되돌린다. EXPLAIN ANALYZE는 문장을 실제로 실행하고(INSERT/UPDATE일 수 있음), 실패한 EXPLAIN은
+ * PostgreSQL 트랜잭션을 중단 상태로 둔다. 그래서 끝에서 늘 되돌리되, 세션은 쿼리 창의 세션(공유하면 연결의 기본 세션)이라 그 트랜잭션에
+ * 사용자의 저장하지 않은 일이 있을 수 있다. 트랜잭션이 계획기의 것(자동 커밋을 계획기가 껐거나, EXPLAIN 전 트랜잭션이 잃을 것을 쥐지 않음
+ * {@link QMUtils#isNothingToLose})일 때만 트랜잭션 전체를 롤백하고, 그 밖에는 EXPLAIN 앞에 잡은 저장점까지만 롤백한다(앱 변경 290/291과
+ * 같은 꼴, docs/chromite/transactions.md "실행 계획의 트랜잭션"). 저장점을 잡을 수 없으면 아무것도 롤백하지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-07 수동 커밋 세션에서 사용자의 트랜잭션을 롤백하지 않음(앱 변경 298). 전에는 끝에서 늘 {@code Connection.rollback()}을 불러
+ *   쿼리 창에서 저장하지 않은 변경이 실행 계획(Ctrl+L, 일반 EXPLAIN)만으로 묻지 않고 사라졌다
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -148,15 +163,38 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         return rootNodes;
     }
 
+    /**
+     * Runs EXPLAIN in the session and reads the plan. Afterwards undoes what the explained statement did (EXPLAIN ANALYZE
+     * executes it; a failed EXPLAIN aborts the transaction), and nothing the transaction held before it:
+     * <ul>
+     *     <li>Auto-commit: it is turned off for the EXPLAIN, and the transaction, the explainer's own, is rolled back.</li>
+     *     <li>Manual commit and the transaction held nothing to lose before ({@link QMUtils#isNothingToLose}): the whole
+     *     transaction is rolled back, the explainer's own.</li>
+     *     <li>Manual commit and the transaction may hold the user's work: rolled back to a savepoint taken before the
+     *     EXPLAIN, which is released then.</li>
+     *     <li>No savepoint (the driver has none): nothing is rolled back, since only the whole transaction could be, the
+     *     user's work with it.</li>
+     * </ul>
+     */
     public void explain(DBCSession session)
         throws DBCException
     {
         JDBCSession connection = (JDBCSession) session;
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
         boolean oldAutoCommit = false;
+        // Whether the transaction the EXPLAIN runs in is the explainer's own: then it is rolled back as a whole
+        boolean ownTransaction = false;
+        DBCSavepoint savepoint = null;
         try {
             oldAutoCommit = connection.getAutoCommit();
             if (oldAutoCommit) {
                 connection.setAutoCommit(false);
+                ownTransaction = true;
+            } else {
+                ownTransaction = QMUtils.isNothingToLose(session.getExecutionContext());
+                if (!ownTransaction && txnManager != null) {
+                    savepoint = setExplainSavepoint(session.getProgressMonitor(), txnManager);
+                }
             }
             try (JDBCStatement dbStat = connection.createStatement()) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery(getPlanQueryString())) {
@@ -184,15 +222,48 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         } catch (SQLException e) {
             throw new DBCException(e, session.getExecutionContext());
         } finally {
-            // Rollback changes because EXPLAIN actually executes query and it could be INSERT/UPDATE
+            // Rollback changes because EXPLAIN ANALYZE actually executes query and it could be INSERT/UPDATE,
+            // only as far as the transaction is the explainer's own (see the method comment)
             try {
-                connection.rollback();
+                if (ownTransaction) {
+                    connection.rollback();
+                } else if (savepoint != null) {
+                    txnManager.rollback(session, savepoint);
+                    releaseExplainSavepoint(session.getProgressMonitor(), txnManager, savepoint);
+                }
                 if (oldAutoCommit) {
                     connection.setAutoCommit(true);
                 }
-            } catch (SQLException e) {
+            } catch (SQLException | DBCException e) {
                 log.error("Error closing plan analyser", e);
             }
+        }
+    }
+
+    /**
+     * A savepoint before the EXPLAIN in a manual-commit transaction that may hold the user's work, or null when the
+     * driver has none. The driver is asked by trying, as {@code DBDResultSetDataUpdater} does: {@code supportsSavepoints()}
+     * of JDBC data sources is always false (upstream).
+     */
+    @Nullable
+    private static DBCSavepoint setExplainSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
+        try {
+            return txnManager.setSavepoint(monitor, null);
+        } catch (Throwable e) {
+            log.debug("Can't set a savepoint before the EXPLAIN: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void releaseExplainSavepoint(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCTransactionManager txnManager,
+        @NotNull DBCSavepoint savepoint
+    ) {
+        try {
+            txnManager.releaseSavepoint(monitor, savepoint);
+        } catch (Throwable e) {
+            log.debug("Can't release the savepoint of the EXPLAIN: " + e.getMessage());
         }
     }
 
