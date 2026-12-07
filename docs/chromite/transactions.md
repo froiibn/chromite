@@ -33,6 +33,7 @@
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
 | 실행 계획의 트랜잭션(298) | `com.seizia.chromite.ext.postgresql` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백) |
 | SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
+| 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -458,7 +459,8 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 
 - `ExasolPlanAnalyser.explain`(문장을 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋)과 `HANAPlanAnalyser.explain`(`EXPLAIN_PLAN_TABLE`을 지우고 롤백):
   이 PC에서 실행할 수 없어 보고만 했다(아래 "남은 일").
-- `SQLServerBackupRestore.execute`의 단일 연결 경로(앱 변경 299에서 따로 고침), `DatabaseTransferUtils.executeDDL`(메타데이터 세션 커밋),
+- `SQLServerBackupRestore.execute`의 단일 연결 경로(앱 변경 299에서 따로 고침), `DatabaseTransferUtils.executeDDL`(메타데이터 세션 커밋,
+  앱 변경 301에서 따로 고침: 아래 "데이터 전송 대상 DDL의 트랜잭션"),
   `PostgreDatabase.supportsSysTypCategoryColumn`(8.4~9.x에서 확인 질의 실패 뒤 메타데이터 세션 롤백): 보고만 했다(아래 "남은 일").
 
 ### 확인 (2026-12-07, 시험 VM PostgreSQL 17, 스크래치 작업 공간, DB `chr_298`)
@@ -510,6 +512,61 @@ BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 수동 커�
 
 - 확인하지 못한 것: 복원 대화상자의 질문(백업 파일을 만들 수 없어 화면에서 복원을 시작하지 못함, 같은 `confirmRun`이고 모델 `restore`의 거절은 확인),
   질문에서 커밋을 고른 경우(다른 명령과 같은 공용 경로).
+- 회귀 테스트는 실행하지 않았다.
+
+## 데이터 전송 대상 DDL의 트랜잭션 (2026-12-07, 앱 변경 301)
+
+### 문제
+
+테이블 복사·가져오기·데이터 전송 작업이 대상에 새 테이블을 만들 때, DDL은 넣기보다 먼저 메타데이터 세션에서 돈다
+(`DTTaskHandlerTransfer.initializePipes`가 모든 파이프의 `startTransfer`를 작업 실행 전에 부름 → `DatabaseTransferConsumer.createTargetDatabaseObjects`
+→ `DBUtils.openMetaSession`). 끝에서 `DatabaseTransferUtils.executeDDL`(`DatabaseTransferUtils.java:728`)이 그 세션을 커밋한다.
+단일 연결(또는 내장 드라이버)에서는 메타데이터 문맥이 곧 기본 문맥(`getDefaultContext(obj, true) == getDefaultContext(obj, false)`)이라,
+쿼리 창이 함께 쓰는 세션에 사용자가 열어 둔 트랜잭션이 묻지 않고 커밋됐다. "별도 연결 사용"을 끈 넣기의 질문(`endOpenTransaction`)은
+`fetchStart` → `initExporter`에서 묻는데, 이때는 DDL 커밋이 이미 트랜잭션을 끝내 질문도 나오지 않았다.
+
+같은 원인의 다른 경로: 동적 메타데이터 대상(NoSQL)의 `createTargetDynamicTable`(`AbstractCommandContext.saveChanges`의 커밋)도 같은 세션에서 돈다.
+`executeDDL`과 `createTargetDynamicTable`은 이 소비자에서만 부른다(`generateTargetTableDDL`의 `TargetCommandContext`는 DDL 글만 만든다).
+
+### 바꾼 것
+
+`createTargetDatabaseObjects`가 DDL 전에, 메타데이터 문맥이 기본 문맥이고 열린 트랜잭션이 있으면(넣기 질문과 같은 기준
+`QMUtils.isTransactionActive` 또는 `QMTransactionState.isOpen`):
+
+- "대상에 별도 연결 사용"이 켜져 있으면(내장 드라이버·미리 보기 제외, 넣기가 새 연결을 쓰는 조건과 같음) DDL을 그 DDL만의 새 연결
+  ("Data transfer target metadata")에서 실행하고 닫는다. 묻지 않는다. 기존 질문은 "새 연결을 열지 않는다"고 말하므로 이 경우 맞지 않는다.
+- 꺼져 있으면 넣기의 기존 질문(커밋 / 롤백 / 취소, 기본 취소)을 DDL 전에 묻는다. 취소면 테이블을 만들지 않는다. 답한 뒤에는 트랜잭션이 없어 넣기 때 다시 묻지 않는다.
+  아직 없는 테이블의 이름은 대상 컨테이너 이름 + 매핑 이름으로 보인다(`getTargetName`, 전에는 "?"로 보였다).
+
+새 대화상자·문구는 없다. 한 번들(`com.seizia.chromite.data.transfer`)만 바꿨다.
+
+### 확인 (2026-12-07, 시험 VM, 스크래치 작업 공간, PostgreSQL·SQL Server·MariaDB·Oracle 1521)
+
+단일 연결, 수동 커밋 창에서 `UPDATE … SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 Copy Tables로 대상 스키마에 새 테이블. 다른 세션에서 행과 테이블을 읽었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 새 연결 켬(네 DB) | 묻지 않고 커밋, 마법사는 성공 | 묻지 않음, DDL은 새 연결에서, 행 복사, UPDATE 남음(PostgreSQL 같은 xid) |
+| 새 연결 끔(PostgreSQL·SQL Server; 고친 뒤 MariaDB·Oracle도) | 묻지 않고 커밋(넣기 질문도 안 나옴) | DDL 전에 기존 질문 |
+| …취소 | — | 테이블 없음, UPDATE 남음 |
+| …롤백(PostgreSQL·SQL Server) | — | 롤백 뒤 테이블 만들고 넣음, 질문 한 번 |
+| 열린 트랜잭션 없음, 새 연결 끔 | 성공 | 묻지 않고 성공 |
+| 기존 테이블, 새 연결 끔 | 넣기 때 질문, 취소면 남음 | 같은 질문(`startTransfer` 때) |
+| 기존 테이블, 새 연결 켬 | 남음 | 남음 |
+| 단일 연결 끔 | 남음, 묻지 않음 | 같음 |
+| 저장한 작업, 새 연결 끔, 예약 실행처럼 물을 수 없음 | — | "A scheduled run can't ask…"로 실패, 커밋 없음, 테이블 없음 |
+| 저장한 작업, 직접 실행, 취소 | — | "Data load into … not started…"로 실패, UPDATE 남음 |
+
+- 다시 확인(같은 날, 앱 변경 297·298·299와 #483~#485를 합친 빌드, PostgreSQL·SQL Server): 내부 읽기가 트랜잭션 상태를 남기는 변경(#484)
+  뒤에도 질문은 DDL 전에 한 번뿐이다. 롤백을 고르면 주 문맥의 `QMUtils.getTransactionState`가 곧 `NONE`(`isTransactionActive` 거짓)이 되고
+  DDL·모델 새로 고침·넣기 동안 그대로라 넣기 때 다시 묻지 않는다. 열린 트랜잭션이 없으면 마법사의 메타데이터 읽기 전후 모두 `NONE`이라 묻지 않는다.
+  취소는 테이블을 만들지 않고 UPDATE가 남으며, 새 연결 켬은 묻지 않고 UPDATE가 남는다(PostgreSQL 같은 `backend_xid`). 느려지거나 멈춘 것은 없었다.
+
+### 확인하지 못한 것
+
+- 내장 드라이버, 동적 메타데이터(NoSQL) 대상(같은 문맥 고르기, 코드로만), 질문의 "커밋" 답, CSV 가져오기로 새 테이블(같은 소비자, 코드로만).
+- 단일 연결에서 DDL의 카탈로그 전환은 그대로 기본 세션에서 돌고 되돌린다(전부터 있던 것, 범위 밖).
+- 예약 작업의 실행 전 확인(`TaskScheduler.checkBeforeRun`)은 스크립트 작업만 열린 트랜잭션을 본다(범위 밖).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
@@ -1003,9 +1060,9 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
   (잃을 것이 없을 때만 통째 롤백, 아니면 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE` 앞 저장점까지 롤백, 안쪽의 롤백은 지움)이 맞는다. Exasol(`ExasolPlanAnalyser.explain`)은
   문장을 실제로 실행한 뒤 `FLUSH STATISTICS`를 커밋해야 하므로 저장점으로는 지킬 수 없다. 수동 커밋에서 잃을 것이 있으면 실행하지 않고 거절해야 한다.
   두 DB 모두 여기서 실행해 볼 수 없어 바꾸지 않았다(사용자 결정 대기).
-- 같은 찾기에서 나온 것(보고만): `DatabaseTransferUtils.executeDDL`은 대상 테이블을 만든 뒤 메타데이터 세션을 커밋하고, 그 세션이 주 세션이면(단일 연결,
-  별도 메타데이터 연결 없음) 적재 전 질문보다 먼저 사용자의 트랜잭션을 커밋한다. `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
-  질의가 실패하면 메타데이터 세션을 롤백한다(같은 조건에서 주 세션일 수 있음).
+- 같은 찾기에서 나온 것(보고만): `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
+  질의가 실패하면 메타데이터 세션을 롤백한다(단일 연결, 별도 메타데이터 연결 없음이면 주 세션일 수 있음). 같은 찾기의 `DatabaseTransferUtils.executeDDL`
+  (대상 테이블을 만든 뒤 주 세션일 수 있는 메타데이터 세션을 커밋)은 앱 변경 301에서 고쳤다(위 "데이터 전송 대상 DDL의 트랜잭션").
 
 ## 변경 이력
 
@@ -1084,3 +1141,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "늦은 취소"(`chromite/late-cancel-next-statement`, 앱 변경 297): 취소 관문(`JDBCExecutionContext`), 문장 취소는 문장이 드라이버 호출 안에 있을 때만,
   세션 취소는 추적 호출이 없을 때만, 트랜잭션 제어 호출을 추적. 네 DB 전후 측정, 규칙과 한계. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 쿼리 창 중지,
   결과 표 저장 취소, 데이터 전송 취소, 탐색기·메타데이터 읽기 취소, 진행 창 취소, MCP·Agent 작업 취소, 커밋·롤백·저장점 호출)
+- 2026-12-07 "데이터 전송 대상 DDL의 트랜잭션"(`chromite/transfer-ddl-keeps-user-transaction`, 앱 변경 301): 단일 연결에서 새 대상 테이블의 DDL이
+  기본 세션을 커밋하던 것. 별도 연결이 켜져 있으면 DDL을 새 연결에서, 꺼져 있으면 기존 질문을 DDL 전에. 구조 표 줄. 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 테이블 복사·가져오기·데이터 전송 작업의 새 테이블 만들기와 넣기 전 질문)
