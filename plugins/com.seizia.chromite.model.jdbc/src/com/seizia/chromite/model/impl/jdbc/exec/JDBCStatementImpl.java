@@ -52,6 +52,9 @@ import java.util.List;
  * - 2026-12-06 다음 결과로 넘어가다가 난 오류({@code getMoreResults}, {@link #nextResults})를 쿼리 관리자에 알린다. SQL Server는 배치의 뒤 문장의
  *   오류(RAISERROR, 0으로 나누기)를 여기서 알리는데, 실행 기록은 이미 OK로 닫혀 있었다 (앱 변경 286, docs/chromite/swing-query-manager.md
  *   "결과를 읽다가 난 오류")
+ * - 2026-12-07 execute와 결과 열기를 문맥의 취소 관문으로 추적하고, 이 문장의 취소는 문장이 아직 드라이버 호출 안에 있을 때만 관문을 쥔 채
+ *   보낸다. 블록 스레드는 추적하는 호출 안에서만 둔다. 비동기 취소 작업이 문장이 끝난 뒤에 도착하면 MariaDB의 {@code KILL QUERY}가 같은 세션의
+ *   다음 문장을 멈췄다 (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -68,6 +71,8 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     private long updateCount;
     private Throwable executeError;
     private boolean closed;
+    // In a tracked driver call (execute or result open): only then a cancel for this statement goes to the driver
+    private volatile boolean inDriverCall;
 
     public JDBCStatementImpl(
         @NotNull JDBCSession connection,
@@ -123,7 +128,22 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             log.debug("Statement waits for the connection behind another session; cancel not sent");
             return;
         }
-        getConnection().getDataSource().cancelStatementExecute(monitor, this);
+        // Once the statement left its driver call, MariaDB's cancel (KILL QUERY) would stop the session's next statement
+        if (!connection.getExecutionContext().sendCancel(
+            () -> inDriverCall,
+            () -> getConnection().getDataSource().cancelStatementExecute(monitor, this))
+        ) {
+            log.debug("Statement is no longer in its driver call; cancel not sent");
+        }
+    }
+
+    private void driverCallStarted() {
+        connection.getExecutionContext().driverCallStarted(() -> inDriverCall = true);
+    }
+
+    private void driverCallEnded() {
+        inDriverCall = false;
+        connection.getExecutionContext().driverCallEnded();
     }
 
     @NotNull
@@ -192,7 +212,12 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         // So let's start the block
         this.startBlock();
         try {
-            return getResultSet();
+            this.driverCallStarted();
+            try {
+                return getResultSet();
+            } finally {
+                this.driverCallEnded();
+            }
         } catch (SQLException e) {
             throw new DBCException(e, connection.getExecutionContext());
         } finally {
@@ -308,7 +333,6 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         this.updateCount = -1;
         this.executeError = null;
         this.connection.getExecutionContext().lockStatementExecution(this);
-        this.connection.setBlockThread(Thread.currentThread());
 
         if (isQMLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleStatementExecuteBegin(this);
@@ -317,12 +341,16 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             JDBCTrace.traceQueryBegin(getQueryString());
         }
         this.startBlock();
+        this.driverCallStarted();
+        // Set only inside the tracked call: a session cancel that is being sent never sees this thread
+        this.connection.setBlockThread(Thread.currentThread());
         this.connection.getExecutionContext().statementExecuteStarted(this);
     }
 
     protected void afterExecute() {
         this.connection.getExecutionContext().statementExecuteEnded(this);
         this.connection.setBlockThread(null);
+        this.driverCallEnded();
         if (JDBCUtils.LOG_JDBC_WARNINGS) {
             try {
                 JDBCUtils.reportWarnings(getSession(), this.getWarnings());

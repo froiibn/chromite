@@ -77,6 +77,9 @@ import java.util.Set;
  * - 2026-12-07 {@link #isNothingToLose}: 명령이 자기 문장을 실행하기 전 트랜잭션이 잃을 것을 쥐지 않았는지(앱 변경 290의 결과 집합 저장 판단을
  *   옮김). 데이터 내보내기 원본 읽기도 같은 판단으로 자기 트랜잭션인지 정함 (앱 변경 291, docs/chromite/transactions.md
  *   "데이터 전송 원본의 트랜잭션")
+ * - 2026-12-07 {@link #getTransactionState}: 사용자 문장 없이 앱의 내부 읽기만 연 트랜잭션은 그 내부 문장으로 "조회만" 여부를 봄. 전에는
+ *   사용자 문장 1개 이상이 조건이라 DB가 조회만 했다고 답해도 "열린 트랜잭션 (문장 0개)"였고 자동으로 끝내기가 듣지 않았다. 세는 문장 수는
+ *   그대로 사용자 문장만 (앱 변경 294, docs/chromite/idle-transactions.md "앱의 내부 읽기가 연 트랜잭션")
  */
 public class QMUtils {
 
@@ -205,11 +208,14 @@ public class QMUtils {
         // whether an explicit begin is still open; in auto-commit mode only the statements after it are in a transaction.
         StatementCounts all = new StatementCounts();
         StatementCounts recent = new StatementCounts();
+        // The app's own statements (metadata reads, internal work): not counted, only looked at for "reads only"
+        StatementCounts internal = new StatementCounts();
         Boolean explicitOpen = null;
         int looked = 0;
         for (QMMStatementExecuteInfo exec = lastExec; since > 0 && exec != null && exec.getOpenTime() >= since
             && looked < MAX_TRANSACTION_STATEMENTS; exec = exec.getPrevious(), looked++) {
             if (!isUserStatement(exec)) {
+                internal.add(exec);
                 continue;
             }
             all.add(exec);
@@ -267,9 +273,11 @@ public class QMUtils {
         } else {
             status = QMTransactionState.Status.UNKNOWN;
         }
-        // Ending it discards nothing only when both the database and the statements say so (and some were seen)
+        // Ending it discards nothing only when both the database and the statements say so (and some were seen). The
+        // app's own statements speak only for a transaction that no user statement is in (an internal read opened it).
+        StatementCounts judged = counts.count > 0 ? counts : internal;
         boolean readOnly = status == QMTransactionState.Status.OPEN && kind == DBCServerTransaction.Kind.HOLDING && server.readsOnly()
-            && !explicit && counts.count > 0 && counts.updates == 0 && !counts.lockingRead;
+            && !explicit && judged.count > 0 && judged.updates == 0 && !judged.lockingRead;
         int execCount = counts.count;
         int updateCount = counts.updates;
         long txnStartTime = counts.start;

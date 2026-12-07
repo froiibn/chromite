@@ -90,6 +90,8 @@ import java.util.Map;
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
  * - 2026-12-07 {@code setInsertSavepoint} 주석: 결과 집합 저장과 원본 읽기도 저장점을 직접 만들어 보므로 {@code supportsSavepoints()}를 켜도
  *   그들의 저장점이 켜지지 않음(앱 변경 291)
+ * - 2026-12-07 {@code setInsertSavepoint} 주석: 열 값 목록 읽기도 {@code supportsSavepoints()}를 묻지 않음(앱 변경 294 B). 전에는 그 값을 켜면
+ *   열 값 목록의 저장점이 바뀐다고 적었다 (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
  * - 2026-12-07 Chromite: 대상 테이블 DDL이 사용자의 열린 트랜잭션을 묻지 않고 커밋하지 않음(앱 변경 301). DDL은 메타데이터 세션에서 실행되고
  *   커밋되는데({@code DatabaseTransferUtils.executeDDL}, MariaDB·Oracle은 DDL이 스스로 커밋), 단일 연결·내장 드라이버에서는 그 세션이 쿼리 창이
  *   함께 쓰는 주 세션이다. 그 세션에 열린 트랜잭션이 있으면 새 연결로 넣을 때는 DDL도 자기 연결에서 실행하고, 아니면 넣기의 질문을 DDL 전에
@@ -727,7 +729,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     /**
      * A savepoint before an insert execution of a manual-commit load, or null when the driver has none. The driver is
      * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
-     * is always false (upstream), and turning it on would change other code that asks it ({@code SQLQueryColumnValues}).
+     * is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries a
+     * savepoint only when the transaction holds something to lose, and otherwise reads without one and rolls the whole
+     * transaction back if the read fails.
      */
     @Nullable
     private DBCSavepoint setInsertSavepoint(@NotNull DBCTransactionManager txnManager) {
