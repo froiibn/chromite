@@ -235,7 +235,8 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 
 **바꾼 것(모델 `DBDResultSetDataUpdater`, Swing `ResultSetEditPersister`·`ResultSetGrid`·`EditorMessages`).**
 - 트랜잭션 안의 저장(수동 커밋, 또는 저장이 자동 커밋을 잠시 끈 경우)은 문장 앞에 저장점을 **만들어 보고** 잡는다(데이터 전송의 `setInsertSavepoint`와 같은 방법).
-  `supportsSavepoints()`는 바꾸지 않았다: 켜면 열 값 목록(`SQLQueryColumnValues`)의 저장점도 켜지고, 그 동작은 이 변경과 따로 확인해야 한다.
+  `supportsSavepoints()`는 바꾸지 않았다. 열 값 목록(`SQLQueryColumnValues`)도 2026-12-07(앱 변경 294 B)부터 그 값을 묻지 않고, 트랜잭션이 잃을 것을
+  쥐었을 때만 저장점을 만들어 보며, 쥐지 않았으면 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다.
   데이터 전송 원본 읽기(`DatabaseTransferProducer`)는 2026-12-07(앱 변경 291)부터 이 값을 묻지 않고 같은 방법으로 저장점을 만들어 본다.
 - 문장이 실패하면 저장점까지만 롤백한다. 그 전에 DB에 트랜잭션이 아직 있는지 묻고(`DBCTransactionProbe`), 서버가 이미 끝냈으면(SQL Server
   `XACT_ABORT ON` 등) 롤백하지 않는다(SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을 건너뛰어 성공처럼 보인다). 저장점 롤백이 실패해도 트랜잭션 전체를

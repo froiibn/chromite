@@ -48,7 +48,8 @@ import java.util.Map;
  * 쿼리 관리자가 조회만 했다고 답함) 그 트랜잭션은 저장의 것이므로 저장점 없이 실패할 때 통째로 롤백해 트랜잭션을 남기지 않는다.
  * 저장점을 만들 수 없는 드라이버에서 그 전 작업이 있을 수 있으면 아무것도 롤백하지 않는다({@link FailedSaveRollback#KEPT}): 되돌릴 수 있는 것은
  * 트랜잭션 전체뿐이라 사용자의 그 전 작업까지 지우게 되므로, 화면이 실패 뒤 롤백 / 유지를 묻는다(사용자 결정 2026-12-07 "B: 실패 뒤 묻기").
- * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이고, 켜면 그 값을 묻는 다른 코드({@code SQLQueryColumnValues})도 바뀐다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
+ * 저장점은 드라이버에 직접 만들어 보고 정한다({@code supportsSavepoints()}는 JDBC에서 늘 거짓이다. 열 값 목록 읽기({@code SQLQueryColumnValues})도 그 값을 묻지 않고,
+ * 트랜잭션이 잃을 것을 쥐었을 때만 저장점을 만들어 보며, 쥐지 않았으면 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다). 무엇을 되돌렸는지는 {@link #getFailedSaveRollback()}로 넘겨 화면 알림이
  * 사실대로 말하게 한다(docs/chromite/swing-grid-editing.md "실패한 저장의 롤백").
  * 취소된 저장도 실패한 저장으로 끝낸다: 문장 사이나 마지막 문장 뒤에 취소를 알아채거나 취소가 저장점 놓기를 멈추면 같은 규칙으로 되돌리고
  * 취소 오류를 돌려준다.
@@ -74,6 +75,8 @@ import java.util.Map;
  *   모든 변경을 보류로 남겨, 다시 저장하면 같은 문을 또 보냈다. 마지막 문장 뒤의 취소와 저장점 놓기를 멈춘 취소(PostgreSQL은 그때
  *   트랜잭션을 중단시켰고 엔진은 성공으로 돌아갔다)도 같은 길로 끝낸다. 성공한 저장의 저장점은 그래서 finally가 아니라 성공 길에서 놓는다
  *   (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 클래스 설명과 {@code setSaveSavepoint} 주석: 열 값 목록 읽기도 {@code supportsSavepoints()}를 묻지 않는다(앱 변경 294 B). 전에는
+ *   그 값을 켜면 열 값 목록의 저장점이 바뀐다고 적었다 (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -575,7 +578,9 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     /**
      * A savepoint before the statements of a save in a transaction, or null when the driver has none. The driver is
      * asked by trying, as {@code DatabaseTransferConsumer.setInsertSavepoint}: {@code supportsSavepoints()} of JDBC data
-     * sources is always false (upstream), and turning it on would change other code that asks it ({@code SQLQueryColumnValues}).
+     * sources is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries
+     * a savepoint only when the transaction holds something to lose, and otherwise reads without one and rolls the whole
+     * transaction back if the read fails.
      */
     @Nullable
     private DBCSavepoint setSaveSavepoint(@NotNull DBRProgressMonitor monitor, @NotNull DBCTransactionManager txnManager) {
