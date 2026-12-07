@@ -50,6 +50,12 @@ import java.util.Set;
  *     표시하고, 사용자 문장을 실행한 세션이 모두 닫힐 때 묻는다. SQL 실행 작업, 결과 더 읽기, 표 저장이 모두 세션을 열고 닫으므로 작업 하나가
  *     끝날 때 한 번이고, 스크립트의 문장 사이나 그 안에서 열고 닫는 내부 세션 뒤에는 묻지 않는다. 그 스레드는 실행 작업 스레드다(EDT가 아님,
  *     주기적으로 묻지 않음). 모든 세션을 세지 않는 것은 기록을 끈 세션은 닫힐 때 알려지지 않기 때문이다.</li>
+ *     <li>내부 세션(메타데이터 읽기·내부 작업, 2026-12-07 앱 변경 294): 수동 커밋 문맥에서 문장을 실행한 내부 세션이 모두 닫힐 때도 묻는다.
+ *     실행 계획, 필터 값 목록, 매개변수 값 목록, 새 연결 없이 내보내기, 단일 연결의 메타데이터 읽기가 창 세션에 트랜잭션(pgjdbc BEGIN, InnoDB
+ *     읽기 뷰, 메타데이터 잠금, Oracle PLAN_TABLE)을 남기는데, 기능마다 고치지 않고 여기서 한 번에 묻는다(어느 기능이든 같은 원인). 사용자
+ *     작업이 진행 중이면 그 끝에 묻고, 이미 열린 트랜잭션을 알고 있으면 묻지 않는다(읽기는 열린 트랜잭션을 닫지 않음). 그래서 왕복은 트랜잭션이
+ *     없다고 알 때 내부 세션마다 한 번이다. 자동 커밋 문맥의 내부 문장은 보지 않는다(문장과 함께 끝남). 내부 문장도 "다시 물을 것"으로 표시해
+ *     묻는 중인 답을 현재가 아니게 하고, 시작 시각이 없으면 정한다. 문장 수·쿼리 관리자·트랜잭션 로그는 그대로 사용자 문장만 센다.</li>
  *     <li>커밋·롤백·커밋 방식 변경 뒤에도 묻는다. 세션 밖에서 일어나면(열린 세션이 없으면) 작은 작업으로 묻는다. 커밋·롤백 직후에는 묻기 전에
  *     "트랜잭션 없음"으로 둔다: 다른 기능(스마트 커밋)이 커밋 직후 상태를 읽기 때문이다. 중첩 BEGIN TRAN처럼 커밋 뒤에도 남는 트랜잭션은
  *     곧 이어 묻는 답이 고친다. 세이브포인트까지의 롤백은 예외로 "다시 물을 것"만 표시한다: 그 롤백은 세이브포인트를 잡은 작업 안에서
@@ -74,6 +80,8 @@ import java.util.Set;
  *   세어지지 않던 것(앱 변경 292, docs/chromite/idle-transactions.md "저장하고 커밋 뒤 표의 다시 읽기")
  * - 2026-12-07 세이브포인트까지 롤백한 뒤에는 작업으로 묻지 않고 "다시 물을 것"만 표시: 내보내기 원본 읽기가 사용자 세션의
  *   세이브포인트로 되돌린 뒤 곁에서 돈 질문이 PostgreSQL 트랜잭션을 중단시켰다(앱 변경 291, docs/chromite/transactions.md)
+ * - 2026-12-07 수동 커밋 문맥의 내부 세션이 끝날 때도 DB에 물음: 실행 계획·값 목록·내보내기 읽기가 연 트랜잭션이 보이지 않고 닫을 때
+ *   묻지 않던 것(앱 변경 294, docs/chromite/idle-transactions.md "앱의 내부 읽기가 연 트랜잭션")
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -83,8 +91,10 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      * What is known about the transaction of one context.
      *
      * @param server  the database's last answer; null when it has none (no probe for this database, or not asked yet)
-     * @param pending user work, a commit, a rollback or a commit mode change happened after the last answer
-     * @param since   start time of the first user statement since the transaction was last seen ended, 0 when none
+     * @param pending user work, an internal statement in manual-commit mode, a commit, a rollback or a commit mode change
+     *                happened after the last answer
+     * @param since   start time of the first user statement (or internal statement in manual-commit mode) since the
+     *                transaction was last seen ended, 0 when none
      * @param readOnlyEnded when a read-only transaction was ended automatically after the user's work, 0 when not since
      *                      the last user statement
      */
@@ -95,6 +105,8 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         // Open sessions that ran user statements. Not a count of all sessions: a session whose logging is turned off
         // is not reported when it closes.
         final Set<DBCSession> workingSessions = Collections.newSetFromMap(new IdentityHashMap<>());
+        // Open internal (metadata, utility) sessions that ran statements in manual-commit mode
+        final Set<DBCSession> internalSessions = Collections.newSetFromMap(new IdentityHashMap<>());
         boolean pending;
         long generation;
         @Nullable
@@ -141,7 +153,20 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         long generation;
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
-            if (tracked == null || !tracked.workingSessions.remove(session) || !tracked.workingSessions.isEmpty() || !tracked.pending) {
+            if (tracked == null) {
+                return;
+            }
+            if (tracked.workingSessions.remove(session)) {
+                if (!tracked.workingSessions.isEmpty() || !tracked.pending) {
+                    return;
+                }
+            } else if (tracked.internalSessions.remove(session)) {
+                // The user's work asks at its own end, and a transaction already seen open stays open after a read
+                if (!tracked.internalSessions.isEmpty() || !tracked.workingSessions.isEmpty() || !tracked.pending
+                    || isKnownOpen(tracked.server)) {
+                    return;
+                }
+            } else {
                 return;
             }
             generation = tracked.generation;
@@ -175,18 +200,25 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     public void handleStatementExecuteBegin(@NotNull DBCStatement statement) {
         DBCSession session = statement.getSession();
         DBCExecutionPurpose purpose = session.getPurpose();
-        if (purpose == DBCExecutionPurpose.META || purpose == DBCExecutionPurpose.UTIL) {
-            return;
-        }
+        boolean internal = purpose == DBCExecutionPurpose.META || purpose == DBCExecutionPurpose.UTIL;
         DBCExecutionContext context = session.getExecutionContext();
         // The query manager recorded the execution just before this handler (it was registered first)
         QMMConnectionInfo connectionInfo = QMUtils.getCurrentConnection(context);
+        if (internal && (connectionInfo == null || !connectionInfo.isTransactional())) {
+            // In auto-commit mode an internal statement ends with itself
+            return;
+        }
         QMMStatementExecuteInfo exec = connectionInfo == null ? null : connectionInfo.getExecutionStack();
         long start = exec != null ? exec.getOpenTime() : System.currentTimeMillis();
         synchronized (contexts) {
             Tracked tracked = tracked(context);
-            tracked.workingSessions.add(session);
-            tracked.readOnlyEnded = 0;
+            if (internal) {
+                tracked.internalSessions.add(session);
+            } else {
+                tracked.workingSessions.add(session);
+                tracked.readOnlyEnded = 0;
+            }
+            // Also for an internal statement: an answer being asked now predates it (the race of app change 292)
             markPending(tracked);
             if (tracked.since == 0) {
                 tracked.since = start;
@@ -293,6 +325,10 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 + ": " + (answer == null ? "no probe" : answer.kind() + " " + answer.holds() + (answer.readsOnly() ? " reads only" : "")));
         }
         return current;
+    }
+
+    private static boolean isKnownOpen(@Nullable DBCServerTransaction server) {
+        return server != null && (server.kind() == DBCServerTransaction.Kind.HOLDING || server.kind() == DBCServerTransaction.Kind.UNVERIFIED);
     }
 
     private static void markPending(@NotNull Tracked tracked) {

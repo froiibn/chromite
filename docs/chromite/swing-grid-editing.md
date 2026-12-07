@@ -478,6 +478,9 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 - 쿼리 매개변수 값 목록(`QueryParameterDialog`, 연결 기본 문맥의 "Read parameter values" UTIL 세션).
 - 같은 원인이 아닌 것: 새 행의 위치 읽기(`readByRowLocator`, UTIL)는 저장의 트랜잭션 안이라 남기는 것이 없다.
 
+위 세 경로는 앱 변경 294에서 추적기 한 곳으로 고쳤다(수동 커밋 문맥의 내부 세션이 끝날 때 DB에 물음,
+[idle-transactions.md](idle-transactions.md) "앱의 내부 읽기가 연 트랜잭션").
+
 **확인 (2026-12-07, #292).** 시험 VM(PostgreSQL 17, MariaDB 11.8, SQL Server 2022, Oracle 26ai Free)의 내 시험 표 하나(id 키, v, 지연 고유 w)에 수동 커밋
 쿼리 창으로 실행했다. 각 순서 뒤에 앱 상태(`QMUtils.getTransactionState`, 상태 줄 열린 트랜잭션 칸, 창 닫기 질문)와 다른 연결에서 본 서버(PostgreSQL
 `pg_stat_activity`·`pg_locks`, MariaDB `processlist`·`innodb_trx`, SQL Server `dm_exec_sessions`·`dm_tran_locks`, Oracle `v$transaction`·`v$lock`)를 적고,
