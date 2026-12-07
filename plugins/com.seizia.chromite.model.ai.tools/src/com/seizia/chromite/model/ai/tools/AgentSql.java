@@ -98,7 +98,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *     문장을 취소한다. 취소는 쿼리 창 문장과 같은 문맥의 취소 관문({@link JDBCExecutionContext#sendCancel})을 지나 문장이 아직 실행 중일
  *     때만 {@link Statement#cancel()}로 간다({@link StatementBlock}). 문장의 실행부터 결과를 다 읽을 때까지가 관문이 추적하는 호출 하나다.
  *     끝은 관문에서 기다리므로 보내는 중인 취소가 같은 세션의 다음 호출(다음 문장, 읽기 호출의 롤백·자동 커밋 복원, 트랜잭션 확인 질의)에
- *     닿지 않는다(docs/chromite/transactions.md "늦은 취소").</li>
+ *     닿지 않는다(docs/chromite/transactions.md "늦은 취소"). 그 구간은 문맥의 실행 중인 문장이기도 해서(#161,
+ *     {@link JDBCExecutionContext#isServingOtherSession}) 다른 세션의 문장 뒤에서 연결을 기다리는 문장에는 취소를 보내지 않는다.
+ *     "단일 연결 사용" 연결에서 에이전트 취소가 사용자 쿼리 창의 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않게 하려는 것이다.</li>
  *     <li>"단일 연결 사용" 연결은 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이때는 사용자 트랜잭션을 건드리지 않도록 자동 커밋을 바꾸지 않고,
  *     읽기 보호는 분류기만 한다. 호출 뒤에는 그 세션의 트랜잭션을 쿼리 창과 같은 규칙으로 DB에 물어 기록하고(상태 줄·Query 메뉴·
  *     getTransactionStatus가 보게), 결과에 열림을 알린다. 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
@@ -138,6 +140,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-07 문장 취소(채팅 중지, MCP 취소 알림, {@code cancelQuery})가 문맥의 취소 관문을 지남({@link StatementBlock}): 문장이 아직
  *   실행 중일 때만 보내고, 문장의 끝은 보내는 중인 취소가 돌아올 때까지 기다린다. 전에는 {@link Statement#cancel()}을 바로 불러, 문장이 끝난
  *   뒤 도착한 MariaDB {@code KILL QUERY}가 같은 세션의 다음 문장을 멈췄다 (앱 변경 303, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-07 문장의 구간을 호출 세션의 실행 중인 문장으로 문맥에 알리고, 다른 세션의 문장 뒤에서 기다리는 문장에는 취소를 보내지 않음
+ *   ({@link StatementBlock}, #161 규칙). "단일 연결 사용" 연결에서 에이전트 취소(세 경로 모두)가 사용자 쿼리 창의 문장을 멈추고, 쿼리 창 중지가
+ *   에이전트 문장을 멈췄다(PostgreSQL·MariaDB) (앱 변경 308, docs/chromite/transactions.md "늦은 취소")
  */
 public final class AgentSql {
 
@@ -353,7 +358,7 @@ public final class AgentSql {
                 autoCommit = connection.getAutoCommit();
                 // Whether what the call runs may stay (no rollback of its own): then even a lone error says what became of it
                 boolean keepsChanges = !agentContext.isolated || mode == Mode.NATIVE || mode == Mode.ATOMIC || agentContext.pending;
-                Runner runner = new Runner(monitor, container, session.getExecutionContext(), keepsChanges);
+                Runner runner = new Runner(monitor, container, session, keepsChanges);
                 if (!agentContext.isolated) {
                     // The user's own context: never touch its transaction mode, its database or its schema
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, source);
@@ -1004,7 +1009,8 @@ public final class AgentSql {
      * Cancels the statements the agent is running on a connection, through the cancel gate of their context
      * ({@link StatementBlock#cancel}).
      *
-     * @return the number of statements a cancel was sent to (a statement that ended meanwhile gets none)
+     * @return the number of statements a cancel was sent to (a statement that ended meanwhile, or that waits for the
+     * connection behind another session's statement, gets none)
      */
     public static int cancelRunning(@NotNull DBPDataSourceContainer container) {
         Set<StatementBlock> statements = running.get(container.getId());
@@ -1055,6 +1061,8 @@ public final class AgentSql {
     public static final class Runner {
         private final DBRProgressMonitor monitor;
         private final DBPDataSourceContainer container;
+        // The call's session: on a "single connection" connection its context is the query windows' one too
+        private final JDBCSession session;
         private final JDBCExecutionContext context;
         // A lone error also goes out as a PartialResultException, so that the result says the transaction state
         private final boolean keepsChanges;
@@ -1062,12 +1070,13 @@ public final class AgentSql {
         Runner(
             @NotNull DBRProgressMonitor monitor,
             @NotNull DBPDataSourceContainer container,
-            @NotNull JDBCExecutionContext context,
+            @NotNull JDBCSession session,
             boolean keepsChanges
         ) {
             this.monitor = monitor;
             this.container = container;
-            this.context = context;
+            this.session = session;
+            this.context = session.getExecutionContext();
             this.keepsChanges = keepsChanges;
         }
 
@@ -1353,7 +1362,7 @@ public final class AgentSql {
         private void trackStatement(@NotNull Statement statement, boolean start) {
             Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
             if (start) {
-                StatementBlock block = new StatementBlock(context, statement);
+                StatementBlock block = new StatementBlock(session, statement);
                 block.started();
                 statements.add(block);
                 monitor.startBlock(block, "Agent statement"); //$NON-NLS-1$
@@ -1456,20 +1465,32 @@ public final class AgentSql {
      * results were read). Its cancel goes through the cancel gate of the statement's context like the cancel of a query
      * window statement ({@link JDBCExecutionContext#sendCancel}, docs/chromite/transactions.md "늦은 취소"): it is sent only
      * while the statement is still in this span, and the span counts as one tracked driver call of the context.
+     * <p>
+     * The span is also an executing statement of the call's session in the context
+     * ({@link JDBCExecutionContext#isServingOtherSession}, app change #161): on a "single connection" connection the agent
+     * shares the connection with the user's query windows, and the drivers' statement cancel (PostgreSQL backend cancel,
+     * MariaDB {@code KILL QUERY}) reaches whatever the connection runs. A statement that waits behind another session's
+     * statement gets no cancel, in both directions: the agent's cancel does not stop the window's statement, and the window's
+     * Stop does not stop the agent's statement (the window statement's cancel sees this one first).
      */
     private static final class StatementBlock implements DBRBlockingObject {
+        private final JDBCSession session;
         private final JDBCExecutionContext context;
         private final Statement statement;
         // In the span: only then a cancel for this statement goes to the driver
         private volatile boolean inSpan;
 
-        StatementBlock(@NotNull JDBCExecutionContext context, @NotNull Statement statement) {
-            this.context = context;
+        StatementBlock(@NotNull JDBCSession session, @NotNull Statement statement) {
+            this.session = session;
+            this.context = session.getExecutionContext();
             this.statement = statement;
         }
 
         void started() {
-            context.driverCallStarted(() -> inSpan = true);
+            context.driverCallStarted(() -> {
+                inSpan = true;
+                context.statementExecuteStarted(statement, session);
+            });
         }
 
         void ended() {
@@ -1478,16 +1499,20 @@ public final class AgentSql {
             // (the rollback and auto-commit restore of a read-only call, the transaction probe after a write), so waiting at
             // the start of the agent's next statement would not be enough. Passing the gate counts as a tracked call of its own,
             // hence the two ends.
-            context.driverCallStarted(() -> inSpan = false);
+            context.driverCallStarted(() -> {
+                inSpan = false;
+                context.statementExecuteEnded(statement);
+            });
             context.driverCallEnded();
             context.driverCallEnded();
         }
 
         /**
-         * @return whether the cancel was sent (false: the statement left its span first)
+         * @return whether the cancel was sent (false: the statement left its span first, or it waits for the connection
+         * behind another session's statement)
          */
         boolean cancel() throws DBException {
-            return context.sendCancel(() -> inSpan, () -> {
+            return context.sendCancel(() -> inSpan && !context.isServingOtherSession(session), () -> {
                 try {
                     statement.cancel();
                 } catch (SQLException e) {
@@ -1499,7 +1524,7 @@ public final class AgentSql {
         @Override
         public void cancelBlock(@NotNull DBRProgressMonitor monitor, @Nullable Thread blockThread) throws DBException {
             if (!cancel()) {
-                log.debug("Agent statement is no longer running; cancel not sent");
+                log.debug("Agent statement is no longer running or waits behind another session; cancel not sent");
             }
         }
     }
