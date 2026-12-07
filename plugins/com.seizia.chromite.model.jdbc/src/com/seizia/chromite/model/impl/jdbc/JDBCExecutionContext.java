@@ -57,6 +57,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -93,6 +94,11 @@ import java.util.function.Consumer;
  * - 2026-12-07 실행 중인 문장 목록이 {@link DBCStatement}가 아닌 문장도 세션과 함께 받음({@code statementExecuteStarted(Object, DBCSession)}):
  *   Chromite Agent의 JDBC 문장이 "단일 연결 사용" 연결에서 쿼리 창 문장과 같은 연결을 쓰는데 목록에 없어, 에이전트 취소가 쿼리 창 문장을,
  *   쿼리 창 중지가 에이전트 문장을 멈췄다(PostgreSQL·MariaDB) (앱 변경 308, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-08 다른 세션의 문장이 실행 중이면 새 문장은 드라이버가 아니라 앱에서 기다린다({@link #statementExecuteStarted}: 확인과 등록이
+ *   한 단계, {@link #awaitConnection}: Oracle의 문장 열기 앞). 기다리는 세션의 취소({@link #cancelWaiting})는 드라이버에 아무것도 보내지 않고
+ *   기다림을 끝내며, 그 문장은 실행되지 않는다. 전에는 드라이버의 연결 잠금에서 기다리는 문장에 취소를 보낼 수 없어(다른 세션의 문장을
+ *   멈추므로) 취소된 문장이 앞 문장이 끝난 뒤 서버에서 실행됐다. 같은 스레드가 연 다른 세션의 문장은 기다리지 않는다(자기를 기다리게 됨)
+ *   (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -123,11 +129,17 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private volatile boolean reopenInQueryManager;
 
     private StatementLock statementLock = NoOpLock.INSTANCE;
-    // Statements inside a driver execute call, oldest first, with the session each one runs for. The connection serves one
-    // call at a time, so the oldest is the one the server runs and the later ones wait for the driver's connection lock.
+    // Statements inside a driver execute call, oldest first, with the session and thread each one runs for. A statement of
+    // another session waits in the app until none is left (statementExecuteStarted), so the entries are of one session, apart
+    // from a session that runs a call of another session on its own thread.
     // The Chromite Agent's raw JDBC statements are here too, for their tracked span: on a "single connection" connection
     // they share the connection with the query window's statements (app change 308).
     private final Queue<ExecutingStatement> executingStatements = new ConcurrentLinkedQueue<>();
+    // Guards the check and the registration of a statement that may start ({@link #statementExecuteStarted}) and the waiting
+    // sessions. Never held while taking the cancel gate, and never held during a driver call.
+    private final ReentrantLock connectionLock = new ReentrantLock();
+    private final Condition connectionFree = connectionLock.newCondition();
+    private final List<Waiter> waiters = new ArrayList<>();
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute or result open,
     // transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
     // cancel checked its target. Fair, so a call queued behind one cancel starts before a later cancel checks it.
@@ -789,34 +801,134 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         statementLock.unlock(stmt);
     }
 
-    private record ExecutingStatement(@NotNull Object statement, @NotNull DBCSession session) {
+    private record ExecutingStatement(@NotNull Object statement, @NotNull DBCSession session, @NotNull Thread thread) {
+    }
+
+    // A session that waits in the app for the connection ({@link #awaitConnection}); canceled by cancelWaiting
+    private static final class Waiter {
+        final DBCSession session;
+        boolean canceled;
+
+        Waiter(@NotNull DBCSession session) {
+            this.session = session;
+        }
     }
 
     /**
-     * A statement of this context enters a driver execute call.
+     * Waits until no statement of another session runs on the connection, then counts the statement as executing
+     * ({@link #statementExecuteEnded} with the same object ends it). The statement may be a {@link DBCStatement} or a raw JDBC
+     * statement of the Chromite Agent.
+     * <p>
+     * The wait is in the app, not in the driver: a statement that waited for the driver's connection lock could not be
+     * canceled (the driver's cancel reaches the statement the connection runs, the other session's one) and ran on the server
+     * after its cancel (app change 309). A waiting statement is canceled with {@link #cancelWaiting}; it then never reaches the
+     * driver. The check and the registration are one step, so of several waiting statements one goes on and the others wait
+     * behind it.
+     *
+     * @throws SQLException the wait was canceled; the statement did not run
      */
-    public void statementExecuteStarted(@NotNull DBCStatement stmt) {
-        statementExecuteStarted(stmt, stmt.getSession());
+    public void statementExecuteStarted(@NotNull Object stmt, @NotNull DBCSession session) throws SQLException {
+        connectionLock.lock();
+        try {
+            awaitOtherSessions(session);
+            executingStatements.add(new ExecutingStatement(stmt, session, Thread.currentThread()));
+        } finally {
+            connectionLock.unlock();
+        }
     }
 
     /**
-     * A statement of a session of this context that is not a {@link DBCStatement} (a raw JDBC statement of the Chromite
-     * Agent) enters its driver call. {@link #statementExecuteEnded} with the same object ends it.
+     * Waits, like {@link #statementExecuteStarted}, until no statement of another session runs on the connection, for a
+     * driver call that blocks on the driver's connection lock before any statement executes (Oracle {@code createStatement}
+     * and {@code prepareStatement}). Nothing is registered: the statement that follows waits again at its execute.
+     *
+     * @throws SQLException the wait was canceled
      */
-    public void statementExecuteStarted(@NotNull Object stmt, @NotNull DBCSession session) {
-        executingStatements.add(new ExecutingStatement(stmt, session));
+    public void awaitConnection(@NotNull DBCSession session) throws SQLException {
+        connectionLock.lock();
+        try {
+            awaitOtherSessions(session);
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    // Called holding connectionLock
+    private void awaitOtherSessions(@NotNull DBCSession session) throws SQLException {
+        if (!isRunningOtherSession(session)) {
+            return;
+        }
+        Waiter waiter = new Waiter(session);
+        waiters.add(waiter);
+        try {
+            // A thread interrupt does not end the wait (a stale one would drop the statement); a cancel does
+            while (!waiter.canceled && isRunningOtherSession(session)) {
+                connectionFree.awaitUninterruptibly();
+            }
+        } finally {
+            waiters.remove(waiter);
+        }
+        if (waiter.canceled) {
+            throw new SQLException("Canceled while waiting for the connection, which another session's statement was using; " +
+                "the statement did not run");
+        }
+    }
+
+    // A statement of another session executes, other than one of this thread (a session that runs another session's call
+    // inside its own would wait for itself)
+    private boolean isRunningOtherSession(@NotNull DBCSession session) {
+        Thread current = Thread.currentThread();
+        for (ExecutingStatement e : executingStatements) {
+            if (e.session() != session && e.thread() != current) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
-     * A statement of this context left its driver execute call.
+     * Cancels the waits of a session in {@link #statementExecuteStarted} and {@link #awaitConnection}: the waiting calls throw
+     * and their statements never reach the driver. Nothing is sent to the driver, so the other session's running statement
+     * is not touched.
+     *
+     * @return whether the session was waiting
+     */
+    public boolean cancelWaiting(@NotNull DBCSession session) {
+        connectionLock.lock();
+        try {
+            boolean found = false;
+            for (Waiter waiter : waiters) {
+                if (waiter.session == session) {
+                    waiter.canceled = true;
+                    found = true;
+                }
+            }
+            if (found) {
+                connectionFree.signalAll();
+            }
+            return found;
+        } finally {
+            connectionLock.unlock();
+        }
+    }
+
+    /**
+     * A statement of this context left its driver execute call; sessions waiting for the connection check again.
      */
     public void statementExecuteEnded(@NotNull Object stmt) {
-        executingStatements.removeIf(e -> e.statement() == stmt);
+        connectionLock.lock();
+        try {
+            executingStatements.removeIf(e -> e.statement() == stmt);
+            connectionFree.signalAll();
+        } finally {
+            connectionLock.unlock();
+        }
     }
 
     /**
      * Whether the connection serves a statement of another session that entered its execute call first. A call of the given
-     * session then waits for the driver's connection lock, and a cancel sent to the driver now would stop that other
+     * session then waits (in {@link #statementExecuteStarted}, or for the driver's connection lock in a call the app does not
+     * track), and a cancel sent to the driver now would stop that other
      * statement: Oracle {@code Connection.cancel}, the PostgreSQL backend cancel and MariaDB {@code KILL QUERY} reach whatever the
      * connection runs. Without executing statements (the session's own {@code DatabaseMetaData} call or result reading) this is
      * false, so such a cancel works as before.

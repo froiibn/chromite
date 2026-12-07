@@ -52,6 +52,9 @@ import java.util.concurrent.Executor;
  *   제어)도 진행 중이 아닐 때만 보낸다. 위 2026-11-22의 판단(다른 세션의 문장 뒤에서 기다림)도 이 조건에 든다. 세이브포인트·커밋·롤백 호출을
  *   관문으로 추적한다. 비동기 취소 작업이 늦게 도착하면 PostgreSQL {@code cancelQuery}가 취소를 요청한 뒤에 시작한 다음 문장을 멈췄고,
  *   {@code RELEASE SAVEPOINT}도 멈춰 사용자의 트랜잭션을 중단시킬 수 있었다 (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-08 {@link #cancelBlock}: 이 세션의 호출이 다른 세션의 문장 뒤에서 앱에서 기다리면 그 기다림을 끝낸다(호출은 실행되지 않음).
+ *   Oracle은 문장을 열 때 연결 잠금을 기다리는데, 그때 안쪽 블록이 이 세션이다 (앱 변경 309, docs/chromite/transactions.md
+ *   "기다리는 문장의 취소")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -771,6 +774,11 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
 
     @Override
     public void cancelBlock(@NotNull DBRProgressMonitor monitor, @Nullable Thread blockThread) throws DBException {
+        if (context.cancelWaiting(this)) {
+            // A call of this session waited in the app behind another session's statement (Oracle: before opening its
+            // statement): it ends there and never runs
+            return;
+        }
         Connection connection = context.getConnectionOrNull();
         if (connection == null) {
             return;
