@@ -70,7 +70,8 @@ import java.util.function.Function;
  *     <li>묻기: SWT는 문맥마다 물었지만 끝낼 때는 목록을 한 번에 보이고 답 하나를 모두에 적용한다(편집기 저장 질문과 같은 방식).
  *     취소하면 앱이 닫히지 않는다.</li>
  *     <li>끝내기: 다른 커밋·롤백과 같은 경로({@link IdleTransactionMonitor#commitOrRollback})를 진행 대화상자에서 한다. 하나라도 실패하면 오류를 보이고
- *     앱을 닫지 않는다(사용자가 직접 정하게).</li>
+ *     앱을 닫지 않는다(사용자가 직접 정하게). 실패한 것이 커밋이면 오류 글은 그 뒤 DB에 물은 답을 따른다: 트랜잭션이 남았으면 "끝내지 못했다",
+ *     DB가 롤백했으면 변경이 저장되지 않았다, 알 수 없으면 그렇다고 쓴다.</li>
  *     <li>연결 끊기({@link #confirmDisconnect}): 연결을 끊으면 JDBC 연결을 닫으며 열린 트랜잭션이 롤백된다
  *     ({@code JDBCExecutionContext.close}). SWT는 끊기 전에 {@code DataSourceHandler.checkAndCloseActiveTransaction}으로 물었다.
  *     같은 찾기·질문·끝내기를 그 연결 하나에 한다. 취소하면 끊지 않고 트랜잭션도 그대로 둔다. 끊기, 다시 연결, 삭제,
@@ -116,6 +117,9 @@ import java.util.function.Function;
  * - 2026-12-05 목록의 줄 종류에 "오류로 중단된 트랜잭션"(DB가 중단됨이라고 답함, 커밋해도 저장되지 않음)을 더함. 수동 커밋 쿼리 창의 문장이
  *   실패해 PostgreSQL이 트랜잭션을 중단한 세션이 이렇게 보인다. 전에는 "잠금 유지 또는 명시적으로 시작함"으로 보였다(앱 변경 #230,
  *   docs/chromite/transactions.md "실패한 개체 저장의 트랜잭션")
+ * - 2026-12-07 커밋이 실패하면 DB에 트랜잭션이 남았는지 묻고({@code SwingIdleTransactionService.checkFailedCommit}) 그 답으로 알림:
+ *   DB가 롤백했으면 변경이 저장되지 않았다고, 알 수 없으면 둘 다 주장하지 않는다. 전에는 늘 "트랜잭션을 끝내지 못했습니다"였다
+ *   (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  */
 final class ExitTransactionCheck {
 
@@ -314,8 +318,9 @@ final class ExitTransactionCheck {
                     continue;
                 }
                 log.warn("Cannot end the transaction of " + context.getDataSource().getContainer().getName(), e); //$NON-NLS-1$
-                ErrorDialog.show(parent, UpdateMessages.exit_txn_title,
-                    NLS.bind(error, context.getDataSource().getContainer().getName()), e);
+                ErrorDialog.show(parent, UpdateMessages.exit_txn_title, SwingIdleTransactionService.describeFailedEnd(
+                    commit ? checkFailedCommit(context) : SwingIdleTransactionService.FailedCommit.OPEN,
+                    context.getDataSource().getContainer().getName(), error), e);
                 return false;
             }
         }
@@ -330,6 +335,20 @@ final class ExitTransactionCheck {
         }
         discard(lost);
         return true;
+    }
+
+    /**
+     * After the user's Commit failed: what the database says about the transaction now, asked in the progress dialog
+     * ({@link SwingIdleTransactionService#checkFailedCommit}); unknown when the question itself cannot run.
+     */
+    @NotNull
+    private static SwingIdleTransactionService.FailedCommit checkFailedCommit(@NotNull DBCExecutionContext context) {
+        try {
+            return ProgressDialog.runTask(UpdateMessages.exit_txn_progress, monitor -> SwingIdleTransactionService.checkFailedCommit(context));
+        } catch (DBException e) {
+            log.debug("Cannot ask the transaction of " + context.getDataSource().getContainer().getName() + ": " + e.getMessage()); //$NON-NLS-1$ //$NON-NLS-2$
+            return SwingIdleTransactionService.FailedCommit.UNKNOWN;
+        }
     }
 
     /**

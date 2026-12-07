@@ -119,6 +119,8 @@ import java.util.UUID;
  *     <li>복사와 내보내기는 지금 표에 보이는 내용({@link #getCurrentData})을 쓴다.</li>
  *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서만 보인다. 그 연결에서 Save는 변경을 열린 트랜잭션에 두고(사용자 규칙:
  *     묻지 않고 커밋하지 않음) 이 명령만 저장 뒤 커밋한다. 트랜잭션에 그 전 변경이 있으면 함께 커밋된다고 먼저 묻는다(기본 단추 Cancel).
+ *     커밋이 실패하면 알림은 저장 Job이 DB에 물은 답을 따른다: 트랜잭션이 남았으면 행은 저장된 것이고 사용자가 끝내며, DB가 롤백했으면
+ *     저장 실패처럼 변경을 보류로 남긴다. 아무것도 커밋하거나 롤백하지 않는다.
  *     변경 미리 보기(SWT "Generate Script")는 설정과 관계없이 저장할 문장을 보여 주고 Save를 누르면 저장한다.</li>
  *     <li>형식별 칸 편집기: 불리언·ENUM 열은 값 목록({@link ChoiceCellEditor}), 날짜·시각 열은 글자 편집기에 달력 단추({@link ResultSetDateTimePicker}).
  *     LOB 열은 칸에서 고치지 않고 F2·두 번 누르기로 값 패널을 연다({@link Host#editInValuePanel}).</li>
@@ -189,6 +191,10 @@ import java.util.UUID;
  *   전에는 엔진이 묻지 않고 트랜잭션 전체를 롤백했다. 유지면 오류 전에 실행된 행을 저장된 것으로 보임
  *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  * - 2026-12-07 그 질문에 DB 오류의 짧은 글({@code ErrorText.summary})을 넣음: 어느 답이 맞는지는 오류에 달렸다(앱 변경 293 검토)
+ * - 2026-12-07 저장하고 커밋의 커밋이 실패하면 저장 Job이 DB에 물은 답({@code Outcome.failedCommit})에 따라 알림: 트랜잭션이 남았으면 전과 같고,
+ *   DB가 롤백했으면 저장하지 못한 것으로 알리고 변경을 보류로 남기며, 알 수 없으면 둘 다 주장하지 않는다. 전에는 늘 "열린 트랜잭션에
+ *   저장했다"고 하고 행을 저장된 것으로 받아들였다(PostgreSQL·Oracle의 지연 제약) (앱 변경 300, docs/chromite/swing-grid-editing.md
+ *   "커밋이 실패한 저장하고 커밋")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1404,7 +1410,12 @@ final class ResultSetGrid extends JPanel {
         }
         editModel.setSaving(false);
         List<ResultSetEditModel.Row> refreshRows = acceptExecuted(outcome);
-        if (error == null) {
+        Throwable commitError = outcome.commitError();
+        SwingIdleTransactionService.FailedCommit failedCommit = outcome.failedCommit();
+        if (error == null && commitError != null && failedCommit == SwingIdleTransactionService.FailedCommit.ROLLED_BACK) {
+            // The database ended the transaction at the failed commit: nothing was saved, the changes stay pending
+            reportSaveError(tableName, commitError, GridEditMessages.gridedit_commit_rolled_back);
+        } else if (error == null) {
             host.appendMessage(NLS.bind(EditorMessages.editor_grid_saved,
                 new Object[]{tableName, outcome.inserted(), outcome.updated(), outcome.deleted()}));
             if (outcome.zeroRowChanges() > 0) {
@@ -1412,11 +1423,16 @@ final class ResultSetGrid extends JPanel {
             }
             if (outcome.committed()) {
                 host.appendMessage(GridEditMessages.gridedit_committed);
-            } else if (outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION) {
+            } else if (outcome.transaction() == ResultSetEditPersister.TransactionMode.OPEN_TRANSACTION
+                && failedCommit == SwingIdleTransactionService.FailedCommit.OPEN) {
                 host.appendMessage(EditorMessages.editor_grid_manual_commit);
             }
-            if (outcome.commitError() != null) {
-                host.appendError(GridEditMessages.gridedit_commit_failed + "\n" + ErrorText.describe(outcome.commitError())); //$NON-NLS-1$
+            if (commitError != null) {
+                // Only what the database said after the failed commit (SwingIdleTransactionService.checkFailedCommit)
+                String failed = failedCommit == SwingIdleTransactionService.FailedCommit.OPEN
+                    ? GridEditMessages.gridedit_commit_failed
+                    : GridEditMessages.gridedit_commit_failed_unknown;
+                host.appendError(failed + "\n" + ErrorText.describe(commitError)); //$NON-NLS-1$
                 host.showMessages();
             }
             host.appendMessage(NLS.bind(EditorMessages.editor_grid_save_time, System.currentTimeMillis() - startTime));
