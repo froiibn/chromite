@@ -48,6 +48,10 @@ import java.util.concurrent.Executor;
  * - 2026-11-22 {@link #cancelBlock}: 이 세션의 호출이 다른 세션의 문장 뒤에서 연결을 기다리면 드라이버의 연결 취소를 부르지 않음. Oracle
  *   {@code Connection.cancel}·PostgreSQL {@code cancelQuery}는 연결이 지금 실행하는 다른 세션의 문장(쿼리 창의 문장일 수도 있음)을 멈췄다
  *   (앱 변경 #161, docs/chromite/cancel-busy-connection.md)
+ * - 2026-12-07 {@link #cancelBlock}: 연결 취소는 문맥의 취소 관문을 쥔 채, 어느 세션의 추적하는 드라이버 호출(문장 실행·결과 열기·트랜잭션
+ *   제어)도 진행 중이 아닐 때만 보낸다. 위 2026-11-22의 판단(다른 세션의 문장 뒤에서 기다림)도 이 조건에 든다. 세이브포인트·커밋·롤백 호출을
+ *   관문으로 추적한다. 비동기 취소 작업이 늦게 도착하면 PostgreSQL {@code cancelQuery}가 취소를 요청한 뒤에 시작한 다음 문장을 멈췄고,
+ *   {@code RELEASE SAVEPOINT}도 멈춰 사용자의 트랜잭션을 중단시킬 수 있었다 (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -294,7 +298,13 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void setAutoCommit(boolean autoCommit)
         throws SQLException
     {
-        getOriginal().setAutoCommit(autoCommit);
+        Connection original = getOriginal();
+        context.driverCallStarted(null);
+        try {
+            original.setAutoCommit(autoCommit);
+        } finally {
+            context.driverCallEnded();
+        }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionAutocommit(context, autoCommit);
@@ -312,7 +322,13 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void commit()
         throws SQLException
     {
-        getOriginal().commit();
+        Connection original = getOriginal();
+        context.driverCallStarted(null);
+        try {
+            original.commit();
+        } finally {
+            context.driverCallEnded();
+        }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionCommit(context);
@@ -323,7 +339,13 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void rollback()
         throws SQLException
     {
-        getOriginal().rollback();
+        Connection original = getOriginal();
+        context.driverCallStarted(null);
+        try {
+            original.rollback();
+        } finally {
+            context.driverCallEnded();
+        }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionRollback(context, null);
@@ -482,7 +504,14 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public Savepoint setSavepoint()
         throws SQLException
     {
-        Savepoint savepoint = getOriginal().setSavepoint();
+        Connection original = getOriginal();
+        Savepoint savepoint;
+        context.driverCallStarted(null);
+        try {
+            savepoint = original.setSavepoint();
+        } finally {
+            context.driverCallEnded();
+        }
 
         JDBCSavepointImpl jdbcSavepoint = new JDBCSavepointImpl(context, savepoint);
 
@@ -497,7 +526,14 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public Savepoint setSavepoint(String name)
         throws SQLException
     {
-        Savepoint savepoint = getOriginal().setSavepoint(name);
+        Connection original = getOriginal();
+        Savepoint savepoint;
+        context.driverCallStarted(null);
+        try {
+            savepoint = original.setSavepoint(name);
+        } finally {
+            context.driverCallEnded();
+        }
 
         JDBCSavepointImpl jdbcSavepoint = new JDBCSavepointImpl(context, savepoint);
 
@@ -515,7 +551,13 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         if (savepoint instanceof JDBCSavepointImpl) {
             savepoint = ((JDBCSavepointImpl)savepoint).getOriginal();
         }
-        getOriginal().rollback(savepoint);
+        Connection original = getOriginal();
+        context.driverCallStarted(null);
+        try {
+            original.rollback(savepoint);
+        } finally {
+            context.driverCallEnded();
+        }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionRollback(context, savepoint instanceof DBCSavepoint ? (DBCSavepoint) savepoint : null);
@@ -529,7 +571,13 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         if (savepoint instanceof JDBCSavepointImpl) {
             savepoint = ((JDBCSavepointImpl)savepoint).getOriginal();
         }
-        getOriginal().releaseSavepoint(savepoint);
+        Connection original = getOriginal();
+        context.driverCallStarted(null);
+        try {
+            original.releaseSavepoint(savepoint);
+        } finally {
+            context.driverCallEnded();
+        }
     }
 
     @NotNull
@@ -723,15 +771,19 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
 
     @Override
     public void cancelBlock(@NotNull DBRProgressMonitor monitor, @Nullable Thread blockThread) throws DBException {
-        if (context.isServingOtherSession(this)) {
-            // This session's call waits for the connection: a connection cancel would stop the other session's statement
-            log.debug("Session waits for the connection behind another session; cancel not sent");
+        Connection connection = context.getConnectionOrNull();
+        if (connection == null) {
             return;
         }
-        // Let's try with driver implementation
-        Connection connection = context.getConnectionOrNull();
-        if (connection != null) {
-            getDataSource().cancelCurrentExecution(connection, blockThread);
+        // The session is the innermost block only while none of its statements is in a driver call. A tracked call running
+        // when the cancel is sent started after the cancel was asked for, or belongs to another session (app change #161):
+        // the connection cancel would stop it. Untracked calls (DatabaseMetaData, result reading) are still canceled.
+        // The block thread is read under the gate: it is set only inside a tracked call.
+        if (!context.sendCancel(
+            () -> !context.hasDriverCallsInProgress(),
+            () -> getDataSource().cancelCurrentExecution(connection, this.blockThread))
+        ) {
+            log.debug("A statement or transaction call runs on the connection; session cancel not sent");
         }
     }
 

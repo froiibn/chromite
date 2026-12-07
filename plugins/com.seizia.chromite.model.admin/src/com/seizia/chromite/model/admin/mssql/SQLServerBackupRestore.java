@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.registry.task.ReadOnlyConnectionGuard;
 import org.jkiss.utils.CommonUtils;
@@ -53,7 +54,8 @@ import java.util.List;
  *     <li>실행({@link #execute})은 따로 연 격리 문맥에서 한다({@code DBSInstance#openIsolatedContext}, Activity Monitor와 같음).
  *     긴 백업이 쿼리 창의 연결을 붙잡지 않고, 복원 일괄 처리의 {@code USE [master]}가 쿼리 창의 현재 데이터베이스를 바꾸지 않게 하려는
  *     것이다. 연결 설정이 "단일 연결"이면 기본 문맥을 쓴다. BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 자동 커밋으로
- *     실행한다.</li>
+ *     실행한다. 자동 커밋을 켜면 JDBC가 열린 트랜잭션을 커밋하므로, 기본 문맥(사용자의 쿼리 창이 함께 쓰는 세션)에 잃을 것이 있는
+ *     트랜잭션({@link QMUtils#isNothingToLose})이 있으면 켜지 않고 거절한다. 대화상자는 그 전에 커밋/롤백/취소를 묻는다.</li>
  *     <li>진행 메시지: {@code STATS}가 보내는 "N percent processed."(메시지 3211)와 완료 메시지는 JDBC 경고로 온다. 드라이버는
  *     응답을 읽으면서 경고를 문장에 붙이므로, 실행하는 동안 다른 스레드에서 경고 사슬을 짧은 간격으로 읽어 새 것만 넘긴다.
  *     진행률은 메시지 번호(언어와 상관없음)로 알아낸다({@link #PROGRESS_MESSAGE}).</li>
@@ -64,6 +66,8 @@ import java.util.List;
  * - 2026-11-06 최초 작성: 백업·복원 (docs/chromite/swing-backup-restore.md)
  * - 2026-12-02 복원은 {@link #restore}로: 읽기 전용 연결이면 일괄 처리를 보내기 전에 거절(드라이버가 읽기 전용 설정을 무시해 RESTORE가
  *   실행됐다. 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절"). 백업은 그대로 {@link #execute}
+ * - 2026-12-07 단일 연결의 수동 커밋 기본 문맥에 잃을 것이 있는 트랜잭션이 있으면 {@link #execute}가 자동 커밋을 켜지 않고 거절(앱 변경 299).
+ *   전에는 {@code setAutoCommit(true)}가 쿼리 창의 커밋하지 않은 변경을 묻지 않고 커밋했다 (docs/chromite/swing-backup-restore.md "실행과 진행 메시지")
  */
 public final class SQLServerBackupRestore {
 
@@ -386,6 +390,10 @@ public final class SQLServerBackupRestore {
             Connection connection = session.getOriginal();
             boolean autoCommit = connection.getAutoCommit();
             if (!autoCommit) {
+                if (!ownContext && !QMUtils.isNothingToLose(context)) {
+                    // Turning auto-commit on commits the open transaction (JDBC): the user's work in the shared main session
+                    throw new DBException("The connection's session has a transaction that is not committed. Commit or roll it back first."); //$NON-NLS-1$
+                }
                 connection.setAutoCommit(true);
             }
             try {

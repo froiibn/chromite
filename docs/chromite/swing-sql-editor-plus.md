@@ -68,6 +68,9 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   `OPTION_KEEP_ORIGINAL`, TABLE_SCAN 오류 색·INDEX_SCAN 경고 색). 그래서 PostgreSQL(`PostgreQueryPlaner`, `EXPLAIN (FORMAT XML)`)과
   MySQL/MariaDB(`MySQLPlanAnalyser`, `EXPLAIN FORMAT=JSON`)는 새 코드 없이 같은 화면에 나온다. 계획기 설정 대화상자
   (`DBEObjectConfigurator`, SWT UI 플러그인)는 쓰지 않고 기본 설정으로 계획한다.
+- **계획은 창의 세션에서 구하고 그 트랜잭션을 끝내지 않는다(2026-12-07, 앱 변경 298).** PostgreSQL 계획기(`PostgreExecutionPlan.explain`)는 끝에서 늘
+  트랜잭션 전체를 롤백해 수동 커밋 창에서 저장하지 않은 변경이 Ctrl+L만으로 사라졌다. 이제 계획기의 트랜잭션(자동 커밋을 껐거나 EXPLAIN 전 잃을 것이 없음)일
+  때만 통째로, 그 밖에는 EXPLAIN 앞 저장점까지만 롤백한다([transactions.md](transactions.md) "실행 계획의 트랜잭션"). Exasol·HANA 계획기의 같은 모양은 보고만 했다.
 - **SQL Server 계획기를 모델 플러그인에 추가했다.** DBeaver CE의 `ext.mssql`에는 계획기가 없다. UI 번들에서 SQL을 실행하지 않는다는
   아키텍처 규칙(AGENTS-Architecture.md)에 따라 Swing 번들이 아니라 `ext.mssql`에 Chromite 패키지로 넣고, 다른 DB와 같이 `getAdapter`로 노출했다.
   SWT 편집기에서도 SQL Server 계획을 볼 수 있게 된다.
@@ -621,3 +624,5 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
 - 2026-12-02 대화상자와 패널의 줄바꿈(앱 변경 #223, `chromite/dialog-sql-crlf`, "대화상자와 패널의 줄바꿈"): 작업 단계·이벤트·Oracle 작업·pg_cron
   글 상자는 `\n`으로 넣고 고친 글만 원래 줄바꿈으로 되돌려 보냄(`SqlFileContent.fromEditorText`), 스크립트 미리 보기·실행 확인·Agent 확인·세션 쿼리·
   Query Manager·트랜잭션 기록은 `\n`으로, 실행 추적·디버거 원본은 CRLF만 바꿈. `IndentFormatter`가 주석 뒤 줄바꿈을 `\n`으로 찾음. 회귀 테스트는 실행하지 않았다.
+- 2026-12-07 실행 계획이 창의 트랜잭션을 끝내지 않음(`chromite/explain-keeps-user-transaction`, 앱 변경 298, "실행 계획" 절): PostgreSQL 계획기가 EXPLAIN 앞
+  저장점까지만 롤백. 회귀 테스트는 실행하지 않았다.

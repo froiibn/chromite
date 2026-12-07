@@ -589,6 +589,13 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   (`QMUtils.isTransactionActive` 또는 `QMTransactionState.isOpen`, 열린 트랜잭션 목록과 같은 기준) 넣기 전에 커밋 / 롤백 / 취소(기본 취소)를 묻는다.
   취소는 그 테이블을 넣지 않고 "Data load into … not started: the session of connection … has a transaction that is not committed" 오류로 끝낸다.
   문구는 SQL 스크립트 작업의 질문(`sql_script_task_txn_*`)의 제목·단추를 같이 쓴다.
+- **새 테이블을 만드는 DDL(2026-12-07, 앱 변경 301):** 대상 테이블을 만드는 DDL은 넣기보다 먼저(`DTTaskHandlerTransfer.initializePipes` → `startTransfer`
+  → `createTargetDatabaseObjects`) 메타데이터 세션에서 돌고, `DatabaseTransferUtils.executeDDL`이 끝에서 그 세션을 커밋한다.
+  단일 연결(또는 내장 드라이버)에서는 메타데이터 세션이 곧 기본 세션이라, 사용자가 열어 둔 트랜잭션이 묻지 않고 커밋됐다(위 질문보다 먼저라 질문도 나오지 않음).
+  이제 메타데이터 세션이 기본 세션이고 열린 트랜잭션이 있으면: "대상에 별도 연결 사용"이 켜져 있으면 DDL을 그 DDL만의 새 연결에서 실행하고 닫는다(묻지 않음,
+  사용자 트랜잭션 그대로). 꺼져 있으면 위의 같은 질문을 DDL 전에 묻는다(취소면 테이블을 만들지 않음, 넣기 때 다시 묻지 않음).
+  저장한 작업도 같은 경로다. 예약 실행처럼 물을 수 없으면 "A scheduled run can't ask…"로 실패하고 아무것도 커밋하지 않는다.
+  [transactions.md](transactions.md) "데이터 전송 대상 DDL의 트랜잭션".
 - 문구: `DTMessages`의 `database_transfer_consumer_txn_before`, `_rolled_back_title`, `_rolled_back`, `_rolled_back_truncate`, `_rolled_back_rows`, `_rollback_failed`(영어, 한국어).
 
 ### 확인 (2026-11-08, `chromite/followups-4`)
@@ -675,8 +682,9 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   - 수동 커밋 넣기는 실행마다 저장점을 둔다(`setInsertSavepoint`, 성공하면 해제). 실패하면 묻기 전에 그 저장점으로 되돌리고
     (`keepLoadTransaction`), 그 실행이 이미 넣은 행은 다시 넣는다(`ExecuteBatch.restoreAppliedRows`). 그래서 트랜잭션은 실행 전 상태 그대로이고,
     건너뛰기는 실패한 행만, 다시 시도는 PostgreSQL에서도 통한다(전에는 중단된 트랜잭션이라 다시 실패할 뿐이었다).
-  - 저장점은 실제로 만들어 보고 정한다. JDBC 데이터 소스의 `supportsSavepoints()`는 업스트림부터 늘 거짓이고, 이것을 켜면 그 값을 묻는 다른 코드
-    (`SQLQueryColumnValues`)가 바뀌므로 건드리지 않았다(결과 표 저장과 전송 원본 읽기도 저장점을 직접 만들어 본다). 드라이버가 저장점을 못 만들면(연결이 끊긴 경우는 빼고) 그 넣기에서는 다시 시도하지 않고,
+  - 저장점은 실제로 만들어 보고 정한다. JDBC 데이터 소스의 `supportsSavepoints()`는 업스트림부터 늘 거짓이고 건드리지 않았다(결과 표 저장과 전송 원본 읽기도
+    저장점을 직접 만들어 본다. 열 값 목록 읽기(`SQLQueryColumnValues`)도 그 값을 묻지 않고, 트랜잭션이 잃을 것을 쥐었을 때만 저장점을 만들어 보며,
+    쥐지 않았으면 저장점 없이 읽고 실패하면 트랜잭션 전체를 롤백한다). 드라이버가 저장점을 못 만들면(연결이 끊긴 경우는 빼고) 그 넣기에서는 다시 시도하지 않고,
     해제를 못 하면(SQL Server, Oracle 드라이버) 저장점은 커밋까지 남는다.
   - 저장점으로 되돌리기 전에 DB에 트랜잭션이 아직 있는지 묻는다(`DBCTransactionProbe`). SQL Server 드라이버는 트랜잭션이 없으면 저장점 롤백을
     건너뛰어(`IF @@TRANCOUNT > 0`) 성공한 것처럼 보이기 때문이다. 트랜잭션이 없거나 되돌리기가 실패하면 트랜잭션이 끝난 것이다.
@@ -1100,3 +1108,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-07 앱 변경 296(`chromite/export-summary-source-session`): "별도 연결"을 끈 요약 줄이 "연결의 기본 세션으로 읽습니다"라 결과 표·`@export`
   (쿼리 창의 세션)에서 틀리던 것을 "별도 연결 없이 읽습니다"로, 키 `summary_extract_main_session` → `summary_extract_no_new_connection`.
   위 "고급 옵션"의 요약 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 데이터 내보내기·테이블 복사 마법사의 요약).
+- 2026-12-07 앱 변경 301(`chromite/transfer-ddl-keeps-user-transaction`): 단일 연결에서 새 대상 테이블의 DDL이 기본 세션을 커밋해 사용자의 열린 트랜잭션을
+  묻지 않고 커밋하던 것. 별도 연결이 켜져 있으면 DDL을 새 연결에서, 꺼져 있으면 기존 질문을 DDL 전에. 위 "취소·실패 때 넣기 트랜잭션",
+  [transactions.md](transactions.md) "데이터 전송 대상 DDL의 트랜잭션".
