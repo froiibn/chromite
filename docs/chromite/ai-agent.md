@@ -87,7 +87,12 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   호출(다음 문장, 읽기 호출의 롤백·자동 커밋 복원, 쓰기 뒤 트랜잭션 확인 질의)에 닿지 않는다. 다음 호출의 시작이 아니라 구간의 끝에서 기다리는 이유는
   그 다음 호출들 대부분이 관문이 추적하지 않는 JDBC 직접 호출이기 때문이다. 전에는 `Statement.cancel()`을 바로 불러, 끝난 문장에 늦게 도착한 취소가
   다음 문장을 멈췄다([transactions.md](transactions.md) "늦은 취소"의 "Chromite Agent 문장").
-- 연결이 "단일 연결 사용"(`isForceUseSingleConnection`)이면 격리 문맥을 열 수 없어 기본 문맥을 쓴다.
+- 연결이 "단일 연결 사용"(`isForceUseSingleConnection`)이면 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이 문맥은 사용자 쿼리 창의 것이기도 해서
+  에이전트 문장과 쿼리 창 문장이 한 JDBC 연결을 함께 쓴다. 에이전트의 문맥별 잠금은 에이전트 호출끼리만 막으므로, 쿼리 창 문장이 실행 중일 때 시작한
+  에이전트 문장은 드라이버 안에서 연결을 기다린다(반대도 같음). 문장 취소의 구간은 그 세션의 실행 중인 문장으로 문맥에 알려지고
+  (`JDBCExecutionContext.statementExecuteStarted`), 다른 세션의 문장 뒤에서 연결을 기다리는 문장에는 취소를 보내지 않는다(#161 규칙, 2026-12-07 앱 변경 308).
+  PostgreSQL·MariaDB의 문장 취소는 연결이 지금 실행하는 것을 멈추므로, 전에는 에이전트 취소가 사용자의 문장을, 쿼리 창 중지가 에이전트 문장을 멈췄다
+  ([transactions.md](transactions.md) "늦은 취소"의 "공유 세션의 에이전트 문장"). 기다리던 문장은 취소되지 않은 채 앞 문장이 끝나면 실행된다.
 - 에이전트의 열린 트랜잭션 안에서 실행하는 호출은(PostgreSQL) 먼저 `pg_stat_clear_snapshot()`을 부른다(`AgentSql.clearStatisticsSnapshot`, 2026-11-08).
   PostgreSQL은 트랜잭션에서 처음 읽은 `pg_stat_activity`·통계 뷰를 트랜잭션이 끝날 때까지 그대로 돌려주므로, 수동 커밋 연결에 쓰고 트랜잭션을 열어 둔 동안
   `getBlockingChain`·`listSessions` 같은 진단이 그 뒤에 생긴 세션과 대기를 보지 못했다(Activity Monitor 잠금 탭과 같은 원인,
@@ -2312,6 +2317,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-07 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤에서 기다리는 에이전트 문장·쿼리 창 문장에 취소를 보내지 않음(앱 변경 308,
+  `chromite/agent-cancel-shared-session`): 위 "실행 문맥". 측정은 [transactions.md](transactions.md) "늦은 취소"의 "공유 세션의 에이전트 문장".
 - 2026-12-07 에이전트 문장의 취소가 문맥의 취소 관문을 지남(앱 변경 303, `chromite/agent-sql-cancel-gate`): 위 "실행 문맥"의 "문장 취소".
   측정은 [transactions.md](transactions.md) "늦은 취소"의 "Chromite Agent 문장"(MariaDB 늦은 취소 6–7/17 → 0/17).
 - 2026-12-04 26.1.0 도구 정리의 별칭을 지움(앱 변경 250, `chromite/agent-alias-removal`, 사용자 결정): `<alias>`·인수 `aliases`·`addedIn`과 그것을 읽고

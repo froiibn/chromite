@@ -90,6 +90,9 @@ import java.util.function.Consumer;
  *   보내고, 추적하는 드라이버 호출(문장 실행·결과 열기, 이 클래스와 세션의 트랜잭션 제어)은 보내는 동안 시작하지 않는다. 기다림은 둘 다
  *   {@link #CANCEL_GATE_TIMEOUT_MS}까지다. 비동기 취소 작업이 문장이 끝난 뒤에 도착해 같은 세션의 다음 문장을 멈췄다(MariaDB {@code KILL QUERY},
  *   PostgreSQL {@code cancelQuery}가 세이브포인트 문장을 멈추면 트랜잭션이 중단됨) (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-07 실행 중인 문장 목록이 {@link DBCStatement}가 아닌 문장도 세션과 함께 받음({@code statementExecuteStarted(Object, DBCSession)}):
+ *   Chromite Agent의 JDBC 문장이 "단일 연결 사용" 연결에서 쿼리 창 문장과 같은 연결을 쓰는데 목록에 없어, 에이전트 취소가 쿼리 창 문장을,
+ *   쿼리 창 중지가 에이전트 문장을 멈췄다(PostgreSQL·MariaDB) (앱 변경 308, docs/chromite/transactions.md "늦은 취소")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -120,9 +123,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private volatile boolean reopenInQueryManager;
 
     private StatementLock statementLock = NoOpLock.INSTANCE;
-    // Statements inside a driver execute call, oldest first. The connection serves one call at a time, so the oldest is the
-    // one the server runs and the later ones wait for the driver's connection lock.
-    private final Queue<DBCStatement> executingStatements = new ConcurrentLinkedQueue<>();
+    // Statements inside a driver execute call, oldest first, with the session each one runs for. The connection serves one
+    // call at a time, so the oldest is the one the server runs and the later ones wait for the driver's connection lock.
+    // The Chromite Agent's raw JDBC statements are here too, for their tracked span: on a "single connection" connection
+    // they share the connection with the query window's statements (app change 308).
+    private final Queue<ExecutingStatement> executingStatements = new ConcurrentLinkedQueue<>();
     // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute or result open,
     // transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
     // cancel checked its target. Fair, so a call queued behind one cancel starts before a later cancel checks it.
@@ -784,18 +789,29 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         statementLock.unlock(stmt);
     }
 
+    private record ExecutingStatement(@NotNull Object statement, @NotNull DBCSession session) {
+    }
+
     /**
      * A statement of this context enters a driver execute call.
      */
     public void statementExecuteStarted(@NotNull DBCStatement stmt) {
-        executingStatements.add(stmt);
+        statementExecuteStarted(stmt, stmt.getSession());
+    }
+
+    /**
+     * A statement of a session of this context that is not a {@link DBCStatement} (a raw JDBC statement of the Chromite
+     * Agent) enters its driver call. {@link #statementExecuteEnded} with the same object ends it.
+     */
+    public void statementExecuteStarted(@NotNull Object stmt, @NotNull DBCSession session) {
+        executingStatements.add(new ExecutingStatement(stmt, session));
     }
 
     /**
      * A statement of this context left its driver execute call.
      */
-    public void statementExecuteEnded(@NotNull DBCStatement stmt) {
-        executingStatements.remove(stmt);
+    public void statementExecuteEnded(@NotNull Object stmt) {
+        executingStatements.removeIf(e -> e.statement() == stmt);
     }
 
     /**
@@ -806,8 +822,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * false, so such a cancel works as before.
      */
     public boolean isServingOtherSession(@NotNull DBCSession session) {
-        DBCStatement oldest = executingStatements.peek();
-        return oldest != null && oldest.getSession() != session;
+        ExecutingStatement oldest = executingStatements.peek();
+        return oldest != null && oldest.session() != session;
     }
 
     /**
