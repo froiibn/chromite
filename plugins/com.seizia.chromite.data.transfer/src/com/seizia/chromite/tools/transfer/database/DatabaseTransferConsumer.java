@@ -90,6 +90,8 @@ import java.util.Map;
  *   (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
  * - 2026-12-07 {@code setInsertSavepoint} 주석: 결과 집합 저장과 원본 읽기도 저장점을 직접 만들어 보므로 {@code supportsSavepoints()}를 켜도
  *   그들의 저장점이 켜지지 않음(앱 변경 291)
+ * - 2026-12-07 {@code setInsertSavepoint} 주석: 열 값 목록 읽기도 {@code supportsSavepoints()}를 묻지 않음(앱 변경 294 B). 전에는 그 값을 켜면
+ *   열 값 목록의 저장점이 바뀐다고 적었다 (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -722,7 +724,9 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     /**
      * A savepoint before an insert execution of a manual-commit load, or null when the driver has none. The driver is
      * asked by trying, as result set saves and the transfer producer do: {@code supportsSavepoints()} of JDBC data sources
-     * is always false (upstream), and turning it on would change other code that asks it ({@code SQLQueryColumnValues}).
+     * is always false (upstream). The column value read ({@code SQLQueryColumnValues}) does not ask it either: it tries a
+     * savepoint only when the transaction holds something to lose, and otherwise reads without one and rolls the whole
+     * transaction back if the read fails.
      */
     @Nullable
     private DBCSavepoint setInsertSavepoint(@NotNull DBCTransactionManager txnManager) {
