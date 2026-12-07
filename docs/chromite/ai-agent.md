@@ -80,6 +80,13 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 - 한 문맥에서는 한 번에 한 호출만 실행한다(문맥별 잠금). 바쁜 문맥이 있으면 풀에서 다른 문맥을 쓰거나 새로 연다. 문맥이 하나뿐이던 첫 구현에서는
   잠금에 걸린 에이전트 DDL(블로킹된 `CREATE INDEX`) 하나가 그 연결의 진단·`cancelQuery`까지 막았다(아래 "확인"). 쓰기는 열린 에이전트 트랜잭션이 있는
   문맥을 이어서 써야 하므로 그 문맥을 기다리고, 읽기는 그 문맥이 비어 있으면 그것을(커밋 전 변경이 보이게), 아니면 다른 문맥을 쓴다.
+- 문장 취소(2026-12-07, 앱 변경 303): 채팅 중지와 MCP 취소 알림은 모니터의 블록으로, `cancelQuery`는 연결별 실행 중 문장 목록으로 에이전트 문장을
+  취소한다(`AgentSql.StatementBlock`). 취소는 쿼리 창 문장과 같은 문맥의 취소 관문(`JDBCExecutionContext.sendCancel`)을 지나, 문장이 아직 실행 중일
+  때만(`Runner.track`의 true부터 false까지: 실행과 결과 읽기) JDBC `Statement.cancel()`로 간다. 이 구간은 관문이 추적하는 드라이버 호출 하나로 센다.
+  구간의 끝은 관문에서 기다리므로, 보내는 중인 취소(MariaDB `KILL QUERY`, PostgreSQL 취소 요청은 두 번째 연결로 0.1초쯤 뒤에 닿음)가 같은 세션의 다음
+  호출(다음 문장, 읽기 호출의 롤백·자동 커밋 복원, 쓰기 뒤 트랜잭션 확인 질의)에 닿지 않는다. 다음 호출의 시작이 아니라 구간의 끝에서 기다리는 이유는
+  그 다음 호출들 대부분이 관문이 추적하지 않는 JDBC 직접 호출이기 때문이다. 전에는 `Statement.cancel()`을 바로 불러, 끝난 문장에 늦게 도착한 취소가
+  다음 문장을 멈췄다([transactions.md](transactions.md) "늦은 취소"의 "Chromite Agent 문장").
 - 연결이 "단일 연결 사용"(`isForceUseSingleConnection`)이면 격리 문맥을 열 수 없어 기본 문맥을 쓴다.
 - 에이전트의 열린 트랜잭션 안에서 실행하는 호출은(PostgreSQL) 먼저 `pg_stat_clear_snapshot()`을 부른다(`AgentSql.clearStatisticsSnapshot`, 2026-11-08).
   PostgreSQL은 트랜잭션에서 처음 읽은 `pg_stat_activity`·통계 뷰를 트랜잭션이 끝날 때까지 그대로 돌려주므로, 수동 커밋 연결에 쓰고 트랜잭션을 열어 둔 동안
@@ -2305,6 +2312,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-07 에이전트 문장의 취소가 문맥의 취소 관문을 지남(앱 변경 303, `chromite/agent-sql-cancel-gate`): 위 "실행 문맥"의 "문장 취소".
+  측정은 [transactions.md](transactions.md) "늦은 취소"의 "Chromite Agent 문장"(MariaDB 늦은 취소 6–7/17 → 0/17).
 - 2026-12-04 26.1.0 도구 정리의 별칭을 지움(앱 변경 250, `chromite/agent-alias-removal`, 사용자 결정): `<alias>`·인수 `aliases`·`addedIn`과 그것을 읽고
   쓰던 코드, `getJobHistory`의 SQL Server 블록, `PermissionProbe`의 `msdb_jobs` 검사. 옛 ID는 "Unknown tool", 정책 옮기기는 `AIToolPolicy.MERGES_26_1`
   표로 남김. 위 "별칭"의 "26.2.0에서 지운 것". "시나리오 플레이북"·"구조"에 남아 있던 옛 ID를 지금 ID로(플레이북 자원은 26.1.0에 이미 바뀜).
