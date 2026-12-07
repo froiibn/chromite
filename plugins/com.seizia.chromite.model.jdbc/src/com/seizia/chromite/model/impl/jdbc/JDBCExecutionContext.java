@@ -55,7 +55,10 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -83,6 +86,10 @@ import java.util.function.Consumer;
  *   한 번 알리며, 아니면 {@link #connect}가 거절로 문맥 열기를 실패시킨다(서버의 시작 쿼리 오류는 전처럼 경고만). 알림과 실패 글 모두 거절한
  *   시작 쿼리를 적는다. 닫힌 문맥을 다시 열다 거절되면 쿼리 관리자에 닫힘을 알리고 다음 연결에서 다시 열림을 알린다. 판단이 없어 SQL Server·Oracle은
  *   시작 쿼리의 INSERT를 문맥마다 실행·커밋했다 (앱 변경 284, docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
+ * - 2026-12-07 취소 관문({@link #sendCancel}, {@link #driverCallStarted}): 취소는 관문을 쥔 채 대상 호출이 아직 진행 중일 때만 드라이버에
+ *   보내고, 추적하는 드라이버 호출(문장 실행·결과 열기, 이 클래스와 세션의 트랜잭션 제어)은 보내는 동안 시작하지 않는다. 기다림은 둘 다
+ *   {@link #CANCEL_GATE_TIMEOUT_MS}까지다. 비동기 취소 작업이 문장이 끝난 뒤에 도착해 같은 세션의 다음 문장을 멈췄다(MariaDB {@code KILL QUERY},
+ *   PostgreSQL {@code cancelQuery}가 세이브포인트 문장을 멈추면 트랜잭션이 중단됨) (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -95,6 +102,9 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
 
     // Time to wait for txn level/auto-commit detection
     static final int TXN_INFO_READ_TIMEOUT = 5000;
+    // Longest wait at the cancel gate, for a driver call and for a cancel. The PostgreSQL driver gives up sending a cancel
+    // after 10 s (cancelSignalTimeout); a cancel that hangs longer must not hold the session.
+    static final long CANCEL_GATE_TIMEOUT_MS = 10_000;
 
     private volatile Connection connection;
     // The server's number of the session of this connection (JDBCServerSessionIdReader), read once when it opens
@@ -113,6 +123,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // Statements inside a driver execute call, oldest first. The connection serves one call at a time, so the oldest is the
     // one the server runs and the later ones wait for the driver's connection lock.
     private final Queue<DBCStatement> executingStatements = new ConcurrentLinkedQueue<>();
+    // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute or result open,
+    // transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
+    // cancel checked its target. Fair, so a call queued behind one cancel starts before a later cancel checks it.
+    private final ReentrantLock cancelGate = new ReentrantLock(true);
+    // Tracked driver calls in progress on this connection, of any session
+    private final AtomicInteger driverCallsInProgress = new AtomicInteger();
 
     public JDBCExecutionContext(@NotNull JDBCRemoteInstance instance, String purpose) {
         super(instance, purpose);
@@ -562,7 +578,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         monitor.subTask("Set JDBC connection auto-commit " + autoCommit);
         try {
             Connection dbCon = getConnection();
-            dbCon.setAutoCommit(autoCommit);
+            driverCallStarted(null);
+            try {
+                dbCon.setAutoCommit(autoCommit);
+            } finally {
+                driverCallEnded();
+            }
             this.autoCommit = dbCon.getAutoCommit();
             if (!this.autoCommit) {
                 try {
@@ -588,10 +609,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         Savepoint savepoint;
         try {
             Connection dbCon = getConnection();
-            if (name == null) {
-                savepoint = dbCon.setSavepoint();
-            } else {
-                savepoint = dbCon.setSavepoint(name);
+            driverCallStarted(null);
+            try {
+                if (name == null) {
+                    savepoint = dbCon.setSavepoint();
+                } else {
+                    savepoint = dbCon.setSavepoint(name);
+                }
+            } finally {
+                driverCallEnded();
             }
         } catch (SQLException e) {
             throw new DBCException(e, this);
@@ -609,12 +635,17 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         throws DBCException {
         try {
             Connection dbCon = getConnection();
-            if (savepoint instanceof JDBCSavepointImpl) {
-                dbCon.releaseSavepoint(((JDBCSavepointImpl) savepoint).getOriginal());
-            } else if (savepoint instanceof Savepoint) {
-                dbCon.releaseSavepoint((Savepoint) savepoint);
-            } else {
-                throw new SQLFeatureNotSupportedException(ModelMessages.model_jdbc_exception_bad_savepoint_object);
+            driverCallStarted(null);
+            try {
+                if (savepoint instanceof JDBCSavepointImpl) {
+                    dbCon.releaseSavepoint(((JDBCSavepointImpl) savepoint).getOriginal());
+                } else if (savepoint instanceof Savepoint) {
+                    dbCon.releaseSavepoint((Savepoint) savepoint);
+                } else {
+                    throw new SQLFeatureNotSupportedException(ModelMessages.model_jdbc_exception_bad_savepoint_object);
+                }
+            } finally {
+                driverCallEnded();
             }
         } catch (SQLException e) {
             throw new JDBCException(e, this);
@@ -625,7 +656,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     public void commit(@NotNull DBCSession session)
         throws DBCException {
         try {
-            getConnection().commit();
+            Connection dbCon = getConnection();
+            driverCallStarted(null);
+            try {
+                dbCon.commit();
+            } finally {
+                driverCallEnded();
+            }
         } catch (SQLException e) {
             throw new JDBCException(e, this);
         } finally {
@@ -641,16 +678,21 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         throws DBCException {
         try {
             Connection dbCon = getConnection();
-            if (savepoint != null) {
-                if (savepoint instanceof JDBCSavepointImpl) {
-                    dbCon.rollback(((JDBCSavepointImpl) savepoint).getOriginal());
-                } else if (savepoint instanceof Savepoint) {
-                    dbCon.rollback((Savepoint) savepoint);
+            driverCallStarted(null);
+            try {
+                if (savepoint != null) {
+                    if (savepoint instanceof JDBCSavepointImpl) {
+                        dbCon.rollback(((JDBCSavepointImpl) savepoint).getOriginal());
+                    } else if (savepoint instanceof Savepoint) {
+                        dbCon.rollback((Savepoint) savepoint);
+                    } else {
+                        throw new SQLFeatureNotSupportedException(ModelMessages.model_jdbc_exception_bad_savepoint_object);
+                    }
                 } else {
-                    throw new SQLFeatureNotSupportedException(ModelMessages.model_jdbc_exception_bad_savepoint_object);
+                    dbCon.rollback();
                 }
-            } else {
-                dbCon.rollback();
+            } finally {
+                driverCallEnded();
             }
         } catch (SQLException e) {
             if (JDBCUtils.isRollbackWarning(e)) {
@@ -766,6 +808,93 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     public boolean isServingOtherSession(@NotNull DBCSession session) {
         DBCStatement oldest = executingStatements.peek();
         return oldest != null && oldest.getSession() != session;
+    }
+
+    /**
+     * A tracked driver call of this context starts: a statement execute or result open, or a transaction control call.
+     * Waits while a cancel is being sent ({@link #sendCancel}), at most {@link #CANCEL_GATE_TIMEOUT_MS}, then starts anyway.
+     * Every call must be followed by {@link #driverCallEnded}.
+     *
+     * @param atStart runs while the gate is held (the statement marks itself as in its call there)
+     */
+    public void driverCallStarted(@Nullable Runnable atStart) {
+        // An interrupt left on the thread must not skip the wait; it is kept for the caller
+        boolean interrupted = Thread.interrupted();
+        boolean locked = false;
+        try {
+            locked = cancelGate.tryLock(CANCEL_GATE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            interrupted = true;
+        }
+        try {
+            if (!locked) {
+                log.debug("A cancel is still being sent; the driver call starts without waiting longer");
+            }
+            driverCallsInProgress.incrementAndGet();
+            if (atStart != null) {
+                atStart.run();
+            }
+        } finally {
+            if (locked) {
+                cancelGate.unlock();
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * A tracked driver call of this context ended.
+     */
+    public void driverCallEnded() {
+        driverCallsInProgress.decrementAndGet();
+    }
+
+    /**
+     * Whether a tracked driver call of any session runs on this connection.
+     */
+    public boolean hasDriverCallsInProgress() {
+        return driverCallsInProgress.get() > 0;
+    }
+
+    /**
+     * Sends a cancel to the driver if its target still holds, and starts no tracked driver call of this context until the
+     * driver's cancel returned. A cancel reaches whatever the connection runs when it arrives (MariaDB
+     * {@code KILL QUERY} and PostgreSQL {@code cancelQuery} arrive 0.1 s or more later over a second connection, and return
+     * once the server took them), so the next call must not start while the cancel is on its way.
+     *
+     * @param target checked under the gate: the call the cancel was asked for is still in progress
+     * @return false if not sent (the target ended, or another cancel held the gate longer than {@link #CANCEL_GATE_TIMEOUT_MS})
+     */
+    public boolean sendCancel(@NotNull BooleanSupplier target, @NotNull CancelSender sender) throws DBException {
+        boolean locked;
+        try {
+            locked = cancelGate.tryLock(CANCEL_GATE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        if (!locked) {
+            return false;
+        }
+        try {
+            if (!target.getAsBoolean()) {
+                return false;
+            }
+            sender.send();
+            return true;
+        } finally {
+            cancelGate.unlock();
+        }
+    }
+
+    /**
+     * The driver's cancel, sent by {@link #sendCancel}.
+     */
+    @FunctionalInterface
+    public interface CancelSender {
+        void send() throws DBException;
     }
 
     ///////////////////////
