@@ -90,7 +90,9 @@ import java.util.function.Consumer;
  *     엔진이 무엇을 되돌렸는지({@link FailedSaveRollback}: 저장의 문만, 서버가 이미 트랜잭션 전체를, 저장점이 없어 아무것도, 롤백 실패)는
  *     {@link Outcome#rollback}으로 넘겨 그리드의 알림이 고른다. 저장점이 없어 아무것도 되돌리지 않았으면 오류 전에 실행된 문의 행을
  *     {@link Outcome#executedRows}로 넘기고(문장마다 바로 적용되는 연결처럼), 그리드가 롤백 / 유지를 물은 뒤 답에 따라 받아들인다.
- *     생성된 키도 그래서 바로 넣지 않고 {@link Outcome#generatedKeys}로 넘긴다. 트랜잭션을 지원하지 않는 연결은 문장마다 바로 적용된다.</li>
+ *     생성된 키도 그래서 바로 넣지 않고 {@link Outcome#generatedKeys}로 넘긴다. 트랜잭션을 지원하지 않는 연결은 문장마다 바로 적용된다.
+ *     취소한 저장은 실패한 저장이다: 엔진이 같은 규칙으로 되돌리고 취소 오류를 돌려준다. 엔진이 모든 문장을 실행한 뒤에 온 취소는 저장 트랜잭션이면
+ *     통째로 롤백하고, 수동 커밋이면 문장을 열린 트랜잭션에 둔 채 저장된 것으로 반영하며 저장하고 커밋의 커밋만 하지 않는다({@link Outcome#commitError}).</li>
  *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서 사용자가 고른 명령일 때만 같은 Job에서 저장 문장 뒤에 커밋한다.
  *     따로 Commit 명령을 부르지 않은 것은 저장 Job이 끝나기 전에는 Commit 명령이 "실행 중"으로 보고 아무것도 하지 않기 때문이다.
  *     커밋이 실패하면 저장 문장은 열린 트랜잭션에 남으므로 행은 저장된 것으로 반영하고 커밋 오류만 따로 알린다({@link Outcome#commitError}):
@@ -136,6 +138,9 @@ import java.util.function.Consumer;
  * - 2026-12-07 저장 뒤 다시 읽기를 내부 작업(UTIL)에서 사용자 문장(USER_FILTERED)으로: 저장하고 커밋한 뒤 그 읽기가 연 트랜잭션을
  *   아무도 DB에 묻지 않아, DB는 표를 쥐고 있는데 앱은 트랜잭션 없음으로 보였다
  *   (앱 변경 292, docs/chromite/swing-grid-editing.md "저장 뒤 다시 읽기와 트랜잭션 상태")
+ * - 2026-12-07 취소한 저장: 엔진이 실패한 저장처럼 되돌리므로 저장 Job이 취소를 오류로 바꾸던 일을 저장 트랜잭션에만 남김. 전에는 수동 커밋에서
+ *   실행된 문이 열린 트랜잭션에 남았는데 "이번 저장의 문만 롤백"이라 알리고 모든 변경을 보류로 남겼다. 엔진이 끝난 뒤의 취소는 저장하고 커밋의
+ *   커밋만 하지 않음. 미리 보기 스크립트 Job의 같은 변환은 엔진이 하므로 지움 (앱 변경 295, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -265,12 +270,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 } catch (DBException e) {
                     return e;
                 }
-                Throwable error = super.executeUpdate(monitor, options);
-                if (error == null && monitor.isCanceled()) {
-                    // The engine stops between statements without an error when canceled; the script is incomplete
-                    error = new DBCException("Script generation was canceled");
-                }
-                return error;
+                return super.executeUpdate(monitor, options);
             }
         };
     }
@@ -449,13 +449,18 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             } catch (DBCException e) {
                 return e;
             }
+            // A cancel during the statements ends them as a failed save: the engine undid what they did and says what
             Throwable error = super.executeUpdate(monitor, options);
-            if (error == null && monitor.isCanceled()) {
-                // The engine stops between statements without an error when canceled; the save is incomplete
-                error = new DBCException("Save was canceled");
-            }
             if (switchedAutoCommit) {
+                if (error == null && monitor.isCanceled()) {
+                    // Canceled after every statement ran, before the commit: the save transaction is rolled back whole
+                    error = new DBCException("Save was canceled");
+                }
                 error = endSaveTransaction(monitor, context, txnManager, error);
+            } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION && monitor.isCanceled()) {
+                // Canceled after every statement ran, before the commit: the statements stay in the open transaction
+                // (saved there, as after a failed commit) and nothing is committed
+                commitError = new DBCException("Commit was canceled");
             } else if (error == null && commit && transaction == TransactionMode.OPEN_TRANSACTION) {
                 // Save and Commit: the user's command commits the open transaction, the saved statements with it
                 try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Commit results save")) {

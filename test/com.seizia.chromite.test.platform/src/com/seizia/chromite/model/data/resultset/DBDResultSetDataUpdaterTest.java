@@ -137,7 +137,7 @@ public class DBDResultSetDataUpdaterTest {
     }
 
     @Test
-    public void canceledExecutionLeavesStatementPendingWithoutError() throws Exception {
+    public void canceledExecutionLeavesStatementPendingWithCancelError() throws Exception {
         DBDResultSetModel model = Mockito.mock(DBDResultSetModel.class);
         DBDValueRow row = Mockito.mock(DBDValueRow.class);
         DBSEntity entity = Mockito.mock(DBSEntity.class);
@@ -160,7 +160,10 @@ public class DBDResultSetDataUpdaterTest {
         TestDataUpdater updater = new TestDataUpdater(model, row, executionContext);
         updater.prepareStatements(monitor, new ResultSetSaveSettings());
 
-        Assertions.assertNull(updater.executeStatements(monitor, Map.of(), null, false));
+        // A cancel ends the save as a failed one (app change 295): the caller gets the error, not a silent stop
+        Throwable error = updater.executeStatements(monitor, Map.of(), null, false);
+        Assertions.assertInstanceOf(DBCException.class, error);
+        Assertions.assertEquals("Save was canceled", error.getMessage());
         Assertions.assertFalse(updater.getInsertStatements().getFirst().isExecuted());
     }
 
