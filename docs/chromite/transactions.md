@@ -31,6 +31,8 @@
 | 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
+| 실행 계획의 트랜잭션(298) | `com.seizia.chromite.ext.postgresql` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백) |
+| SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -363,6 +365,9 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   실패 뒤 롤백 / 유지를 묻는다(사용자 결정 2026-12-07 "B: 실패 뒤 묻기", 앱 변경 293. 롤백은 쿼리 > 롤백의 공용 경로로 트랜잭션 전체를, 유지는 아무것도 보내지
   않는다. 그 전에는 묻지 않고 전체를 롤백했다). 저장 전 트랜잭션이 잃을 것을 쥐지 않았으면(DB가 없다거나 쥔 것이 없다고, 또는 DB와 쿼리 관리자가 조회만 했다고 답함) 저장점 없이
   실패할 때 트랜잭션 전체를 롤백해 쥔 것 없는 트랜잭션을 남기지 않는다(검토 반영). 자세한 것과 DB별 확인 표: [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백".
+- 취소한 저장(2026-12-07, 앱 변경 295): 저장 중 취소는 실패한 저장과 같은 규칙으로 끝난다(저장점까지, 잃을 것이 없던 트랜잭션은 통째로, 저장점이 없으면
+  롤백 / 유지를 물음). 전에는 문장 사이의 취소가 아무것도 되돌리지 않아 실행된 저장 문장이 열린 트랜잭션에 남았는데 알림은 "이번 저장의 문만 롤백"이었고,
+  표는 모든 변경을 남겨 다시 저장하면 같은 문장을 또 보냈다. 자세한 것: [swing-grid-editing.md](swing-grid-editing.md) "취소한 저장".
 - 쿼리 관리자: 저장점 만들기·롤백은 기록되지 않는다. 실패한 저장 뒤 트랜잭션은 열린 채이고(맞음), 데이터 변경 수는 되돌려진 문장까지 센다(앱 변경 287 관련, 고치지 않음).
 
 ## 데이터 전송 원본의 트랜잭션 (2026-12-07, 앱 변경 291)
@@ -390,7 +395,7 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 
 - 읽기가 자기 트랜잭션에서 하는 경우(새 연결, 또는 자동 커밋이던 세션을 이 읽기가 수동으로 바꾼 경우)는 전처럼 끝에서 전체를 롤백한다.
 - 사용자의 수동 커밋 세션에서 읽으면 읽기 앞에서 트랜잭션이 잃을 것을 쥐었는지 본다(`QMUtils.isNothingToLose`, 290의 결과 표 저장 판단을 옮김). 쥐지 않았으면
-  전처럼 자기 트랜잭션으로 보고 롤백한다. 쥐었으면 저장점을 만들어 보고(`supportsSavepoints()`는 켜지 않는다: `SQLQueryColumnValues`가 묻는다), 행 수 세기
+  전처럼 자기 트랜잭션으로 보고 롤백한다. 쥐었으면 저장점을 만들어 보고(`supportsSavepoints()`는 켜지 않는다. 그때는 `SQLQueryColumnValues`가 그 값을 물었다. 앱 변경 294 B부터 그것도 만들어 본다), 행 수 세기
   실패 뒤와 읽기 실패·취소 뒤에는 그 저장점까지만 롤백하고, 끝에서 저장점을 놓는다(Oracle·SQL Server는 놓기가 없어 디버그 로그만). 성공한 읽기 뒤에는
   롤백하지 않는다. 저장점을 만들 수 없는 드라이버에서는 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는 드라이버면 사용자의
   트랜잭션이 중단된 채 남는다(확인하지 않음).
@@ -420,6 +425,91 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   저장된 데이터 전송 작업(테이블 원본, 주 문맥을 함께 쓰는 창에 UPDATE)은 새 연결 끔·켬 모두 오류 없이 끝나고 UPDATE가 남았다. SQL Server에서 새 연결
   읽기는 창의 UPDATE가 쥔 행 잠금을 창이 끝날 때까지 기다린다(`LCK_M_S`, 서버의 잠금 읽기라 이번 변경과 관계없음).
 - PostgreSQL 디버그 로그에 `chromite_txn_probe` 오류가 없다(첫 수정에서는 행 수 실패 뒤 있었다).
+- 회귀 테스트는 실행하지 않았다.
+
+## 실행 계획의 트랜잭션 (2026-12-07, 앱 변경 298)
+
+### 문제
+
+PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 때 실행 계획(Ctrl+L)만 보면 그 변경이 묻지 않고 사라졌다. 서버의 세션은 `idle`(트랜잭션 없음),
+상태 줄은 열린 트랜잭션 없음이었다. 계획을 구한 문장이 SELECT여도, 계획이 실패해도(없는 테이블) 같았다. 창이 주 세션을 함께 쓰면(단일 연결) 연결의 기본 세션이
+같은 일을 겪는다.
+
+- 원인: `PostgreExecutionPlan.explain`이 끝에서 늘 `Connection.rollback()`을 불렀다("EXPLAIN은 문장을 실제로 실행하니 INSERT/UPDATE일 수 있다").
+  세션은 창의 세션(`SqlEditorPanel.explainEstimatedPlan` → `openWindowContext` → `SqlPlanExplainer`의 UTIL 세션)이라 그 트랜잭션 전체가 롤백됐다.
+- 문장을 실행하는 EXPLAIN ANALYZE는 화면 명령으로 보내지 않는다. Ctrl+L은 일반 `EXPLAIN (FORMAT XML)`만 보내고(계획기 설정 `ANALYZE`를 넣는 코드가
+  없음), PostgreSQL 연결은 실제 계획 토글이 꺼져 있다(`SQLActualPlanProvider` 없음, 2026-11-08 사용자 결정). Chromite Agent의 실제 계획(`PlanTools`)은
+  계획기를 쓰지 않고 자기 경로(`AgentSql`)로 간다. 그래도 계획기는 `ANALYZE` 설정을 받으므로 되돌리기는 남긴다.
+
+### 바꾼 것 (앱 변경 290/291과 같은 모양: 명령은 자기 문장만 롤백)
+
+| 경우 | 끝에서 |
+|---|---|
+| 자동 커밋 | 전처럼 자동 커밋을 끄고 EXPLAIN을 실행한 뒤 그 트랜잭션(계획기의 것)을 통째로 롤백하고 자동 커밋을 되돌린다 |
+| 수동 커밋, EXPLAIN 전 잃을 것이 없음(`QMUtils.isNothingToLose`) | 트랜잭션을 통째로 롤백한다(계획기의 것). 세션은 트랜잭션 없이 남는다 |
+| 수동 커밋, 사용자의 일이 있을 수 있음 | EXPLAIN 앞에 저장점을 만들어 보고(`DBCTransactionManager.setSavepoint`, `supportsSavepoints()`는 늘 거짓이라 묻지 않음), 성공·실패 모두 그 저장점까지 롤백하고 놓는다 |
+| 저장점을 만들 수 없음 | 아무것도 롤백하지 않는다. 계획이 한 일(ANALYZE)이 사용자의 트랜잭션에 남거나, 실패한 EXPLAIN이 중단시킨 트랜잭션이 그대로 남는다 |
+
+저장점 롤백은 실행 문맥의 트랜잭션 관리자로 해서 쿼리 관리자에 저장점 롤백으로 기록된다(트랜잭션은 열린 채). 통째 롤백은 전처럼 `JDBCSession.rollback()`이다.
+
+### 같은 원인의 다른 곳
+
+계획기와 그 밖의 기능에서 사용자의 문맥(쿼리 창 세션, 연결의 기본 세션)에 롤백·커밋·자동 커밋 전환을 부르는 곳을 모두 찾았다. 묻지도 지키지도 않는 곳:
+
+- `ExasolPlanAnalyser.explain`(문장을 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋)과 `HANAPlanAnalyser.explain`(`EXPLAIN_PLAN_TABLE`을 지우고 롤백):
+  이 PC에서 실행할 수 없어 보고만 했다(아래 "남은 일").
+- `SQLServerBackupRestore.execute`의 단일 연결 경로(앱 변경 299에서 따로 고침), `DatabaseTransferUtils.executeDDL`(메타데이터 세션 커밋),
+  `PostgreDatabase.supportsSysTypCategoryColumn`(8.4~9.x에서 확인 질의 실패 뒤 메타데이터 세션 롤백): 보고만 했다(아래 "남은 일").
+
+### 확인 (2026-12-07, 시험 VM PostgreSQL 17, 스크래치 작업 공간, DB `chr_298`)
+
+수동 커밋 창에서 `UPDATE chr_298_t SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 각 동작. 서버는 다른 세션의 `pg_stat_activity`(state, `backend_xid`)로,
+앱은 상태 줄과 `QMUtils.getTransactionState`로 보았다. 계획기의 `ANALYZE`는 화면 명령이 없어 시험 도구로 계획기를 창의 세션에서 직접 불렀다.
+
+| 동작 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Ctrl+L, SELECT | 변경 잃음, 세션 `idle`, 앱 상태 트랜잭션 없음 | 변경 남음, 같은 `backend_xid`, 앱 상태 열림(변경) |
+| Ctrl+L, 없는 테이블(실패) | 변경 잃음 | 변경 남음, 트랜잭션이 중단되지 않음(다음 SELECT 성공) |
+| 계획기 `ANALYZE`, `UPDATE … id = 2` | 두 변경 모두 잃음 | id 1 변경 남음, id 2 변경 되돌림 |
+| 주 세션을 함께 쓰는 창(단일 연결), Ctrl+L | (같은 코드) | 변경 남음, 같은 `backend_xid` |
+| 앞선 일 없음: Ctrl+L SELECT·UPDATE·실패, 계획기 `ANALYZE` | 트랜잭션 없음 | 트랜잭션 없음, 표 그대로 |
+| 자동 커밋 창: Ctrl+L, 실패, 계획기 `ANALYZE UPDATE` | 트랜잭션 없음, id 2 그대로 | 같음 |
+
+- 대조(고치기 전·후 같음): MariaDB·SQL Server·Oracle 1521 수동 커밋 창에서 변경 뒤 Ctrl+L, 변경이 남는다.
+- 회귀 테스트는 실행하지 않았다.
+
+## SQL Server 백업·복원의 트랜잭션 (2026-12-07, 앱 변경 299)
+
+### 문제
+
+연결 설정이 "단일 연결"이면 SQL Server 백업·복원(`SQLServerBackupRestore.execute`)은 기본 문맥, 곧 쿼리 창이 함께 쓰는 주 세션에서 실행한다.
+BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 수동 커밋이면 `Connection.setAutoCommit(true)`를 부르는데, JDBC는 이때 열린 트랜잭션을 커밋한다.
+그래서 창의 커밋하지 않은 변경이 묻지 않고 커밋됐다. 백업이 실패해도(경로 오류) 커밋은 이미 끝났고, 앱의 상태 줄은 여전히 "열린 트랜잭션"이었다.
+
+### 바꾼 것
+
+- 백업·복원 대화상자(`SqlServerBackupDialog`, `SqlServerRestoreDialog`)는 단일 연결이면 실행 전에(`DatabaseTaskDialog.confirmRun`) 개체 변경과 같은 질문
+  (`ExitTransactionCheck.confirmObjectChange`: 커밋 / 롤백 / 취소)을 묻는다. 취소하면 아무것도 실행하지 않는다. 사용자가 고른 커밋·롤백만 한다.
+- 모델(`SQLServerBackupRestore.execute`, `restore`도 거침)은 기본 문맥에 잃을 것이 있는 트랜잭션(`QMUtils.isNothingToLose`가 거짓)이 있으면 자동 커밋을 켜지 않고
+  `DBException`으로 거절한다. 묻지 않는 호출 경로(AI 도구 `AdminTools`)도 커밋하지 않는다.
+- 열린 트랜잭션이 없으면, 그리고 단일 연결이 아니면(격리 문맥) 전과 같다. 수동 커밋 모드는 실행 뒤 되돌린다(전과 같음).
+
+### 확인 (2026-12-07, 시험 VM, 스크래치 작업 공간, SQL Server)
+
+수동 커밋 연결의 쿼리 창에서 `UPDATE chr_299_t SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 백업 대화상자 OK. 백업 경로는 서버에 없는 폴더라
+백업 파일은 만들어지지 않는다. 서버 쪽은 다른 세션에서 `open_transaction_count`와 `LOCK_TIMEOUT 0` 읽기로 봤다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 단일 연결, 변경 열림, 백업 OK | 묻지 않음, 백업 실패, 변경이 커밋됨(다른 세션에서 `changed` 읽힘) | 질문이 뜸 |
+| 위에서 취소 | — | 아무것도 실행하지 않음, 트랜잭션 그대로(잠금 시간 초과), 수동 커밋 |
+| 위에서 롤백 | — | 롤백 뒤 백업 실행(경로 오류로 실패), 행 1 `one`, 수동 커밋 |
+| 대화상자 없이 모델 호출(`execute`, `restore`) | — | 거절, 트랜잭션 그대로 |
+| 단일 연결, 열린 트랜잭션 없음 | 묻지 않음 | 묻지 않음, 전과 같은 실패 메시지, 수동 커밋 |
+| 단일 연결 끔(대조) | 묻지 않음, 변경 남음 | 같음 |
+
+- 확인하지 못한 것: 복원 대화상자의 질문(백업 파일을 만들 수 없어 화면에서 복원을 시작하지 못함, 같은 `confirmRun`이고 모델 `restore`의 거절은 확인),
+  질문에서 커밋을 고른 경우(다른 명령과 같은 공용 경로).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
@@ -854,8 +944,8 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 위 표의 "고친 뒤". 취소를 요청하기 전에 시작한 문장은 네 DB 모두 전처럼 멈췄다(PostgreSQL·MariaDB·SQL Server·Oracle 각 1–5건).
 - 긴 문장의 쿼리 창 중지(10초 대기 문장, 1.5초에 중지 → 다시 실행할 수 있게 되기까지): PostgreSQL 115 → 121 ms, MariaDB 217 → 204 ms, SQL Server 201 → 128 ms,
   Oracle 4783 → 4766 ms(Oracle은 대기 함수가 끝나는 틈에 멈춤).
-- 결과 표 저장 취소(30행 추가, 마지막 문장에서 취소, PostgreSQL 3번): 고치기 전과 같다(같은 트랜잭션이 열린 채 30행, 표는 변경 30개를 유지).
-  앱 변경 295("취소한 저장")는 origin/command에 없다(290·293만 있음).
+- 결과 표 저장 취소(30행 추가, 마지막 문장에서 취소, PostgreSQL 3번): 측정한 빌드에서 고치기 전과 같았다(같은 트랜잭션이 열린 채 30행, 표는 변경 30개를 유지).
+  측정한 빌드(10415c236a)에는 앱 변경 295("취소한 저장")가 없었다(290·293만 있었음). 295가 바꾼 취소한 저장의 끝은 이 측정에 들지 않는다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## 설계 결정과 이유
@@ -906,9 +996,16 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - "연결 끊김" 알림(#120)의 목록은 끊긴 세션의 트랜잭션도 "다시 연결하면 끝나는 트랜잭션"으로 센다. 끊긴 세션은 이미 끝났으므로 그 목록에서 빼는 것이 더 정확하다.
 - 데이터 전송 원본 읽기(앱 변경 291)는 저장점을 만들 수 없는 드라이버에서 아무것도 롤백하지 않고 묻지도 않는다. 읽기 실패가 트랜잭션을 중단시키는
   드라이버면 사용자의 트랜잭션이 중단된 채 남는다(확인하지 않음). 결과 표 저장은 같은 드라이버에서 실패 뒤 롤백 / 유지를 묻는다(앱 변경 293).
-  `SQLQueryColumnValues`(열 값 읽기)는 저장점을 `supportsSavepoints()`로만 잡아 PostgreSQL에서 실패하면 창의 트랜잭션이 중단된 채 남는다(보고만).
-- 실패한 결과 표 저장: 문장 사이에서 취소하면 "이번 저장의 문만 롤백했습니다"라고 알리지만 앞서 실행된 저장 문장은 트랜잭션에 남는다(291에서 재현, 따로 고칠 것).
+  `SQLQueryColumnValues`(열 값 읽기)도 2026-12-07(앱 변경 294 B)부터 같은 판단이다: 잃을 것이 없으면 저장점 없이 읽고 실패하면 전체를, 있으면 저장점을
+  만들어 보고 실패하면 그 저장점까지만 롤백한다([swing-grid-column-filters.md](swing-grid-column-filters.md) "같은 실행 문맥인 이유").
 - Chromite Agent 세션(`AgentSql`)은 쿼리 관리자 밖이라 끝내기 전 질문에서 끊긴 세션인지 확인하지 않는다. 그 세션이 끊겼으면 커밋·롤백이 실패해 예전처럼 멈춘다.
+- 실행 계획(앱 변경 298, 보고만): Exasol·HANA 계획기도 쿼리 창의 트랜잭션을 묻지 않고 끝낸다. HANA(`HANAPlanAnalyser.explain`)는 PostgreSQL과 같은 모양
+  (잃을 것이 없을 때만 통째 롤백, 아니면 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE` 앞 저장점까지 롤백, 안쪽의 롤백은 지움)이 맞는다. Exasol(`ExasolPlanAnalyser.explain`)은
+  문장을 실제로 실행한 뒤 `FLUSH STATISTICS`를 커밋해야 하므로 저장점으로는 지킬 수 없다. 수동 커밋에서 잃을 것이 있으면 실행하지 않고 거절해야 한다.
+  두 DB 모두 여기서 실행해 볼 수 없어 바꾸지 않았다(사용자 결정 대기).
+- 같은 찾기에서 나온 것(보고만): `DatabaseTransferUtils.executeDDL`은 대상 테이블을 만든 뒤 메타데이터 세션을 커밋하고, 그 세션이 주 세션이면(단일 연결,
+  별도 메타데이터 연결 없음) 적재 전 질문보다 먼저 사용자의 트랜잭션을 커밋한다. `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
+  질의가 실패하면 메타데이터 세션을 롤백한다(같은 조건에서 주 세션일 수 있음).
 
 ## 변경 이력
 
@@ -972,6 +1069,18 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "데이터 전송 원본의 트랜잭션"(`chromite/data-transfer-source-rollback`, 앱 변경 291): 내보내기·DB 복사·데이터 전송 작업의 원본 읽기가 사용자의
   세션에서 저장점까지만 롤백, 저장점 롤백 뒤 트랜잭션 추적이 곁에서 묻지 않음. 구조 표 줄, 남은 일 두 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   데이터 내보내기·DB 복사·데이터 전송 작업의 원본 읽기, 결과 표 저장의 판단, 적재의 삽입 저장점 롤백 뒤 상태 줄)
+- 2026-12-07 "실패한 결과 표 저장의 트랜잭션"(`chromite/canceled-save-own-statements`, 앱 변경 295): 취소한 저장을 실패한 저장의 규칙으로 되돌림. "남은 일"의
+  취소 줄을 지움. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 표 저장·저장하고 커밋·변경 미리 보기의 취소, 창 닫기·끝내기 저장의 취소,
+  트랜잭션 상태 표시)
+- 2026-12-07 열 필터 값 목록의 저장점(`chromite/column-values-savepoint`, 앱 변경 294 B): `SQLQueryColumnValues`가 저장점을 드라이버에 직접 만들어 봄.
+  읽기 전 잃을 것이 없으면 저장점 없이 읽고 실패하면 전체를 롤백(검토 반영, 290·291과 같은 판단).
+  "데이터 전송 원본의 트랜잭션"의 괄호와 남은 일 줄을 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 수동 커밋 연결의 열 필터 값 목록)
+- 2026-12-07 "실행 계획의 트랜잭션"(`chromite/explain-keeps-user-transaction`, 앱 변경 298): PostgreSQL 실행 계획이 사용자의 수동 커밋 트랜잭션을
+  롤백하지 않음(EXPLAIN 앞 저장점까지만, 계획기의 트랜잭션일 때만 통째로). 구조 표 줄, 남은 일 두 줄(Exasol·HANA, 같은 찾기에서 나온 곳). 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: PostgreSQL 계열 연결의 실행 계획(Ctrl+L)과 Chromite Agent explainPlan의 계획기 경로, 계획 뒤 상태 줄의 트랜잭션 표시)
+- 2026-12-07 "SQL Server 백업·복원의 트랜잭션"(`chromite/backup-restore-open-transaction`, 앱 변경 299): 단일 연결의 백업·복원이 주 세션의 열린 트랜잭션을
+  묻지 않고 커밋하던 것. 대화상자는 실행 전에 커밋 / 롤백 / 취소를 묻고, 모델은 잃을 것이 있으면 거절. 구조 표 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  SQL Server 백업·복원 대화상자, AI 도구의 백업·복원)
 - 2026-12-07 "늦은 취소"(`chromite/late-cancel-next-statement`, 앱 변경 297): 취소 관문(`JDBCExecutionContext`), 문장 취소는 문장이 드라이버 호출 안에 있을 때만,
   세션 취소는 추적 호출이 없을 때만, 트랜잭션 제어 호출을 추적. 네 DB 전후 측정, 규칙과 한계. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 쿼리 창 중지,
   결과 표 저장 취소, 데이터 전송 취소, 탐색기·메타데이터 읽기 취소, 진행 창 취소, MCP·Agent 작업 취소, 커밋·롤백·저장점 호출)
