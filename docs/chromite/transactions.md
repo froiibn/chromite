@@ -557,6 +557,11 @@ BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 수동 커�
 | 저장한 작업, 새 연결 끔, 예약 실행처럼 물을 수 없음 | — | "A scheduled run can't ask…"로 실패, 커밋 없음, 테이블 없음 |
 | 저장한 작업, 직접 실행, 취소 | — | "Data load into … not started…"로 실패, UPDATE 남음 |
 
+- 다시 확인(같은 날, 앱 변경 297·298·299와 #483~#485를 합친 빌드, PostgreSQL·SQL Server): 내부 읽기가 트랜잭션 상태를 남기는 변경(#484)
+  뒤에도 질문은 DDL 전에 한 번뿐이다. 롤백을 고르면 주 문맥의 `QMUtils.getTransactionState`가 곧 `NONE`(`isTransactionActive` 거짓)이 되고
+  DDL·모델 새로 고침·넣기 동안 그대로라 넣기 때 다시 묻지 않는다. 열린 트랜잭션이 없으면 마법사의 메타데이터 읽기 전후 모두 `NONE`이라 묻지 않는다.
+  취소는 테이블을 만들지 않고 UPDATE가 남으며, 새 연결 켬은 묻지 않고 UPDATE가 남는다(PostgreSQL 같은 `backend_xid`). 느려지거나 멈춘 것은 없었다.
+
 ### 확인하지 못한 것
 
 - 내장 드라이버, 동적 메타데이터(NoSQL) 대상(같은 문맥 고르기, 코드로만), 질문의 "커밋" 답, CSV 가져오기로 새 테이블(같은 소비자, 코드로만).
