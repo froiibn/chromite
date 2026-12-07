@@ -99,6 +99,8 @@ import java.util.function.Consumer;
  *   기다림을 끝내며, 그 문장은 실행되지 않는다. 전에는 드라이버의 연결 잠금에서 기다리는 문장에 취소를 보낼 수 없어(다른 세션의 문장을
  *   멈추므로) 취소된 문장이 앞 문장이 끝난 뒤 서버에서 실행됐다. 같은 스레드가 연 다른 세션의 문장은 기다리지 않는다(자기를 기다리게 됨)
  *   (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
+ * - 2026-12-08 주석만: {@link #statementExecuteStarted}에 기다림의 범위(두 세션이 쓰는 모든 문맥)와 문장을 나누지 않는 드라이버에서 바뀌는 점을 적음
+ *   (앱 변경 309 검토, docs/chromite/transactions.md "기다리는 문장의 취소"의 "적용 범위"·"한계")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -824,6 +826,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * after its cancel (app change 309). A waiting statement is canceled with {@link #cancelWaiting}; it then never reaches the
      * driver. The check and the registration are one step, so of several waiting statements one goes on and the others wait
      * behind it.
+     * <p>
+     * This holds on any context two sessions use from different threads, not only on a "single connection" one: the metadata
+     * context (navigator loads run as parallel jobs) and a main context that query windows share. For a driver that runs one
+     * statement per connection at a time this is the order its connection lock gave; a driver that ran two statements of one
+     * connection at once now runs them one after the other (docs/chromite/transactions.md "기다리는 문장의 취소").
      *
      * @throws SQLException the wait was canceled; the statement did not run
      */
