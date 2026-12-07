@@ -95,8 +95,11 @@ import java.util.function.Consumer;
  *     통째로 롤백하고, 수동 커밋이면 문장을 열린 트랜잭션에 둔 채 저장된 것으로 반영하며 저장하고 커밋의 커밋만 하지 않는다({@link Outcome#commitError}).</li>
  *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서 사용자가 고른 명령일 때만 같은 Job에서 저장 문장 뒤에 커밋한다.
  *     따로 Commit 명령을 부르지 않은 것은 저장 Job이 끝나기 전에는 Commit 명령이 "실행 중"으로 보고 아무것도 하지 않기 때문이다.
- *     커밋이 실패하면 저장 문장은 열린 트랜잭션에 남으므로 행은 저장된 것으로 반영하고 커밋 오류만 따로 알린다({@link Outcome#commitError}):
- *     바뀐 내용으로 남기면 다시 저장할 때 같은 INSERT가 두 번 실행된다.</li>
+ *     커밋이 실패하면 트랜잭션이 남았다고 짐작하지 않고 같은 Job에서 DB에 묻는다({@code SwingIdleTransactionService.checkFailedCommit},
+ *     쿼리 관리자의 트랜잭션 질의). 남았으면 저장 문장이 그 트랜잭션에 있으므로 행은 저장된 것으로 반영하고 커밋 오류만 따로 알린다
+ *     ({@link Outcome#commitError}): 바뀐 내용으로 남기면 다시 저장할 때 같은 INSERT가 두 번 실행된다. DB가 실패한 커밋에서 트랜잭션을
+ *     롤백했으면(PostgreSQL·Oracle의 지연 제약) 저장된 것이 없으므로 실행된 행을 넘기지 않아 변경이 보류로 남는다. DB가 답하지 못하면
+ *     전처럼 저장된 것으로 반영하고 그리드가 알 수 없다고 알린다({@link Outcome#failedCommit}).</li>
  *     <li>INSERT: 원본 테이블 열만 넣고({@link #shouldInsertAttribute}), 생성된 키는 SWT와 같은 규칙으로 받는다. 새 행에 키 값이 없으면 열이 자동 생성으로
  *     표시되지 않았어도 생성된 키를 요청한다(SQLite {@code INTEGER} 기본 키 = rowid 별칭). 그래야 새 행을 키로 다시 읽고 이어서 고칠 수 있다.
  *     드라이버가 생성된 키 대신 새 행의 위치(ROWID 형식 값, Oracle은 키 열 이름 없이 요청하면 이것을 준다)를 돌려주면 그 값을 키 열에 넣지 않고,
@@ -141,6 +144,9 @@ import java.util.function.Consumer;
  * - 2026-12-07 취소한 저장: 엔진이 실패한 저장처럼 되돌리므로 저장 Job이 취소를 오류로 바꾸던 일을 저장 트랜잭션에만 남김. 전에는 수동 커밋에서
  *   실행된 문이 열린 트랜잭션에 남았는데 "이번 저장의 문만 롤백"이라 알리고 모든 변경을 보류로 남겼다. 엔진이 끝난 뒤의 취소는 저장하고 커밋의
  *   커밋만 하지 않음. 미리 보기 스크립트 Job의 같은 변환은 엔진이 하므로 지움 (앱 변경 295, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 저장하고 커밋의 커밋이 실패하면 DB에 트랜잭션이 남았는지 묻고({@link Outcome#failedCommit}) DB가 롤백했으면 실행된 행을
+ *   넘기지 않음. 전에는 늘 열린 트랜잭션에 남았다고 보고 행을 저장된 것으로 넘겼다 (앱 변경 300, docs/chromite/swing-grid-editing.md
+ *   "커밋이 실패한 저장하고 커밋")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -155,7 +161,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      * @param transaction    how the changes were committed
      * @param rollback       what a failed save in a transaction undid
      * @param committed      Save and Commit committed the open transaction
-     * @param commitError    Save and Commit saved the changes but the commit failed: they stay in the open transaction
+     * @param commitError    Save and Commit ran the save's statements but the commit failed or was canceled
+     * @param failedCommit   what the database said about the transaction after a failed commit: still open (the save's
+     *                       statements stay in it, also after a canceled commit), rolled back (nothing was saved; no
+     *                       executed rows) or unknown; {@code OPEN} when no commit failed
      * @param generatedKeys  puts the generated keys of the executed INSERTs into their rows; run in the EDT before the
      *                       executed rows are accepted as saved, and not when they are not (a failed save rolled back)
      */
@@ -170,6 +179,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @NotNull FailedSaveRollback rollback,
         boolean committed,
         @Nullable Throwable commitError,
+        @NotNull SwingIdleTransactionService.FailedCommit failedCommit,
         @NotNull Runnable generatedKeys
     ) {
     }
@@ -415,6 +425,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         private boolean committed;
         @Nullable
         private Throwable commitError;
+        private SwingIdleTransactionService.FailedCommit failedCommit = SwingIdleTransactionService.FailedCommit.OPEN;
 
         SaveJob(@NotNull ResultSetSaveSettings settings, boolean commit, @NotNull Consumer<Outcome> done) {
             super(ResultSetEditPersister.this, false, settings, null, model.getExecutionContext());
@@ -469,6 +480,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 } catch (Throwable e) {
                     commitError = e;
                 }
+                if (commitError != null) {
+                    // The database may have ended the transaction at the failed commit (a deferred constraint): ask it
+                    failedCommit = SwingIdleTransactionService.checkFailedCommit(context);
+                }
             }
             return error;
         }
@@ -510,8 +525,10 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
         @Override
         protected void handleCompletion(@Nullable Throwable error) {
             // Statements of a rolled back save transaction are not applied, whatever ran before the error. Without a
-            // savepoint the statements before the error stay in the open transaction until the user's answer (KEPT)
-            boolean keepExecuted = error == null || transaction == TransactionMode.NONE
+            // savepoint the statements before the error stay in the open transaction until the user's answer (KEPT).
+            // A failed commit that the database answered with a rollback took every statement of the save with it.
+            boolean keepExecuted = error == null && failedCommit != SwingIdleTransactionService.FailedCommit.ROLLED_BACK
+                || transaction == TransactionMode.NONE
                 || transaction == TransactionMode.OPEN_TRANSACTION && getFailedSaveRollback() == FailedSaveRollback.KEPT;
             List<ResultSetEditModel.Row> executedRows = new ArrayList<>();
             int inserted = 0;
@@ -532,7 +549,7 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             }
             List<StatementInfo> keyStatements = keepExecuted ? new ArrayList<>(insertStatements) : List.of();
             Outcome outcome = new Outcome(error, executedRows, inserted, updated, deleted, zeroRowChanges, transaction,
-                getFailedSaveRollback(), committed, commitError, () -> {
+                getFailedSaveRollback(), committed, commitError, failedCommit, () -> {
                     // Generated keys of the inserted rows, as SWT reflectKeysUpdate
                     for (StatementInfo statement : keyStatements) {
                         if (statement.isExecuted()) {
