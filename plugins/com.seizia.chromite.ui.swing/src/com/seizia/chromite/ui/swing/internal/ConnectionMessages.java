@@ -60,6 +60,8 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/swing-sql-editor-session-ui.md "Query Library 머리말 DB: 주 세션을 함께 쓰는 창")
  * - 2026-12-02 다른 DB의 주 세션에서 도는 마지막 쿼리 창이 닫히거나 연결을 바꾸기 전 질문({@code window_leave_txn_message})
  *   (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
+ * - 2026-12-07 커밋이 실패한 뒤 DB가 트랜잭션을 롤백한 때와 확인하지 못한 때의 문구({@code idle_txn_commit_rolled_back},
+ *   {@code idle_txn_commit_unknown}) (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  */
 public class ConnectionMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionMessages"; //$NON-NLS-1$
@@ -506,6 +508,8 @@ public class ConnectionMessages extends NLS {
     public static String idle_txn_not_ended;
     public static String idle_txn_read_only_changed;
     public static String idle_txn_error;
+    public static String idle_txn_commit_rolled_back;
+    public static String idle_txn_commit_unknown;
     public static String recovery_aborted_title;
     public static String recovery_aborted_message;
     public static String recovery_reconnect_title;

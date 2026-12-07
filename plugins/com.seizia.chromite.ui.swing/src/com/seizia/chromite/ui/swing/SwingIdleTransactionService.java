@@ -21,6 +21,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.qm.QMTransactionState;
+import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.jobs.IdleTransactionMonitor;
@@ -86,6 +87,9 @@ import java.util.function.Consumer;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-12-07 {@link #endTransactionAndReport}: {@link #endTransaction}이 끝냈는지를 넘기는 형태. 저장점이 없는 드라이버의 실패한 결과 표 저장 뒤 사용자가 고른 롤백이 이 경로를
  *   쓰고, 끝내지 못했으면 그리드가 저장의 문을 트랜잭션에 남은 것으로 보인다(앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-07 커밋이 실패하면 트랜잭션이 남았다고 짐작하지 않고 DB에 묻는다({@link #checkFailedCommit}): PostgreSQL·Oracle은 커밋에서
+ *   지연 제약이 실패하면 트랜잭션을 롤백하는데 "끝내지 못했습니다"라고 알리고 다시 알릴 것으로 두었다. 롤백되었으면 변경이 저장되지 않았다고,
+ *   알 수 없으면 둘 다 주장하지 않는 글로 알린다(앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
@@ -306,7 +310,8 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
      * Commits or rolls back the transaction shown to the user, in a job, as the explicit answer of the reminder, of
      * the query window's open transaction indicator, of Query &gt; Commit / Roll Back (menu, tool bar, shortcut) or of
      * the open transactions list. Tells the user when nothing was done (the transaction already
-     * ended or changed, or a statement runs in it) or when it failed. Call in the EDT.
+     * ended or changed, or a statement runs in it) or when it failed; after a failed commit, what the database says about
+     * the transaction ({@link #checkFailedCommit}). Call in the EDT.
      *
      * @param transactionStart the shown transaction ({@link QMTransactionState#getTransactionStartTime()})
      * @param afterwards       run in the EDT when done (also when nothing was done), or null
@@ -346,20 +351,27 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 boolean done = false;
                 Exception error = null;
+                FailedCommit failedCommit = FailedCommit.OPEN;
                 try {
                     done = IdleTransactionMonitor.endTransaction(monitor, context, transactionStart, commit);
                 } catch (Exception e) {
                     error = e;
+                    if (commit) {
+                        failedCommit = checkFailedCommit(context);
+                    }
                 }
                 boolean finalDone = done;
                 Exception finalError = error;
+                FailedCommit finalFailedCommit = failedCommit;
                 SwingUtilities.invokeLater(() -> {
                     if (finalError != null) {
                         log.warn("Cannot end the transaction of " + container.getName(), finalError); //$NON-NLS-1$
-                        // The transaction is still open: remind again after another period
-                        IdleTransactionMonitor.keepOpen(context, transactionStart);
+                        if (finalFailedCommit != FailedCommit.ROLLED_BACK) {
+                            // The transaction may still be open: remind again after another period
+                            IdleTransactionMonitor.keepOpen(context, transactionStart);
+                        }
                         ErrorDialog.show(parent, ConnectionMessages.idle_txn_title,
-                            NLS.bind(ConnectionMessages.idle_txn_error, container.getName()), finalError);
+                            describeFailedEnd(finalFailedCommit, container.getName(), ConnectionMessages.idle_txn_error), finalError);
                     } else if (!finalDone) {
                         IdleTransactionMonitor.keepOpen(context, transactionStart);
                         JOptionPane.showMessageDialog(parent, ConnectionMessages.idle_txn_not_ended, ConnectionMessages.idle_txn_title,
@@ -373,6 +385,52 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                 return Status.OK_STATUS;
             }
         }.schedule();
+    }
+
+    /**
+     * What a failed commit left ({@link #checkFailedCommit}).
+     */
+    enum FailedCommit {
+        /** The database still has the transaction. */
+        OPEN,
+        /** The database ended the transaction at the failed commit: nothing of it was saved. */
+        ROLLED_BACK,
+        /** The database could not tell (no transaction probe for it, or the question failed). */
+        UNKNOWN
+    }
+
+    /**
+     * After a commit failed, asks the database whether the transaction is still there ({@link QMUtils#refreshTransactionState},
+     * the query manager's transaction probe) instead of assuming it is: a database may end it at the failed commit
+     * (PostgreSQL and Oracle when a deferred constraint fails, SQL Server when it already rolled the transaction back).
+     * Nothing is committed or rolled back here. Runs a server round trip; never call in the EDT.
+     */
+    @NotNull
+    static FailedCommit checkFailedCommit(@NotNull DBCExecutionContext context) {
+        QMTransactionState state = QMUtils.refreshTransactionState(context);
+        if (!state.isServerChecked()) {
+            return FailedCommit.UNKNOWN;
+        }
+        return switch (state.getStatus()) {
+            case OPEN -> FailedCommit.OPEN;
+            case NONE -> FailedCommit.ROLLED_BACK;
+            default -> FailedCommit.UNKNOWN;
+        };
+    }
+
+    /**
+     * The message of a commit or rollback that failed: what the database said about the transaction after a failed commit
+     * ({@link #checkFailedCommit}), else the caller's text that the transaction could not be ended.
+     *
+     * @param notEnded the caller's text, {@code {0}} = the connection
+     */
+    @NotNull
+    static String describeFailedEnd(@NotNull FailedCommit failedCommit, @NotNull String connection, @NotNull String notEnded) {
+        return NLS.bind(switch (failedCommit) {
+            case OPEN -> notEnded;
+            case ROLLED_BACK -> ConnectionMessages.idle_txn_commit_rolled_back;
+            case UNKNOWN -> ConnectionMessages.idle_txn_commit_unknown;
+        }, connection);
     }
 
     /**
