@@ -92,6 +92,11 @@ import java.util.Map;
  *   그들의 저장점이 켜지지 않음(앱 변경 291)
  * - 2026-12-07 {@code setInsertSavepoint} 주석: 열 값 목록 읽기도 {@code supportsSavepoints()}를 묻지 않음(앱 변경 294 B). 전에는 그 값을 켜면
  *   열 값 목록의 저장점이 바뀐다고 적었다 (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
+ * - 2026-12-07 Chromite: 대상 테이블 DDL이 사용자의 열린 트랜잭션을 묻지 않고 커밋하지 않음(앱 변경 301). DDL은 메타데이터 세션에서 실행되고
+ *   커밋되는데({@code DatabaseTransferUtils.executeDDL}, MariaDB·Oracle은 DDL이 스스로 커밋), 단일 연결·내장 드라이버에서는 그 세션이 쿼리 창이
+ *   함께 쓰는 주 세션이다. 그 세션에 열린 트랜잭션이 있으면 새 연결로 넣을 때는 DDL도 자기 연결에서 실행하고, 아니면 넣기의 질문을 DDL 전에
+ *   묻는다({@link #createTargetDatabaseObjects}). 전에는 넣기의 질문({@link #endOpenTransaction})보다 DDL의 커밋이 먼저라 질문이 나오지 않았다.
+ *   DDL 전에는 대상 테이블이 모델에 없으므로 질문에 대상 컨테이너와 새 이름을 보임({@link #getTargetName}) (docs/chromite/swing-data-transfer.md "취소·실패 때 넣기 트랜잭션")
  */
 @DBSerializable(DatabaseTransferConsumer.NODE_ID)
 public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseConsumerSettings, IDataTransferProcessor>,
@@ -871,7 +876,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
 
         try {
-            useIsolatedConnection = !isPreview && settings.isOpenNewConnections() && !dataSourceContainer.getDriver().isEmbedded();
+            useIsolatedConnection = isLoadInNewConnection(dataSourceContainer);
             targetContext = useIsolatedConnection ?
                 DBUtils.getObjectOwnerInstance(targetDB).openIsolatedContext(monitor, "Data transfer consumer", null) : DBUtils.getDefaultContext(targetDB, false);
         } catch (DBException e) {
@@ -882,7 +887,7 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
 
         if (!isPreview) {
             if (!useIsolatedConnection) {
-                endOpenTransaction();
+                endOpenTransaction(targetContext, targetSession);
             }
             DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetSession.getExecutionContext());
             if (txnManager != null && txnManager.isSupportsTransactions()) {
@@ -901,15 +906,27 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     }
 
     /**
+     * Whether the load runs in a connection of its own ("open new connections"; embedded drivers have only one).
+     */
+    private boolean isLoadInNewConnection(@NotNull DBPDataSourceContainer dataSourceContainer) {
+        return !isPreview && settings.isOpenNewConnections() && !dataSourceContainer.getDriver().isEmbedded();
+    }
+
+    private static boolean hasOpenTransaction(@NotNull DBCExecutionContext context) {
+        return QMUtils.isTransactionActive(context) || QMUtils.getTransactionState(context).isOpen();
+    }
+
+    /**
      * Without a new connection the load runs in a session of the connection itself, and its commits and its rollback on
      * a cancel would end a transaction the user left open there. That transaction is ended first by the user's answer:
-     * Commit / Roll back / Cancel (the default; nothing is loaded).
+     * Commit / Roll back / Cancel (the default; nothing is loaded). Also asked before the target DDL when it runs in that
+     * session ({@link #createTargetDatabaseObjects}).
      */
-    private void endOpenTransaction() throws DBException {
-        if (!QMUtils.isTransactionActive(targetContext) && !QMUtils.getTransactionState(targetContext).isOpen()) {
+    private void endOpenTransaction(@NotNull DBCExecutionContext context, @NotNull DBCSession session) throws DBException {
+        if (!hasOpenTransaction(context)) {
             return;
         }
-        String connection = targetContext.getDataSource().getContainer().getName();
+        String connection = context.getDataSource().getContainer().getName();
         String target = getTargetName();
         List<String> labels = List.of(DTMessages.sql_script_task_txn_commit, DTMessages.sql_script_task_txn_rollback,
             DTMessages.sql_script_task_txn_cancel);
@@ -919,12 +936,12 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
             throw new DBCException("Data load into " + target + " not started: the session of connection " + connection
                 + " has a transaction that is not committed");
         }
-        DBCTransactionManager txnManager = DBUtils.getTransactionManager(targetContext);
+        DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
         if (txnManager != null) {
             if (choice == 0) {
-                txnManager.commit(targetSession);
+                txnManager.commit(session);
             } else {
-                txnManager.rollback(targetSession, null);
+                txnManager.rollback(session, null);
             }
         }
     }
@@ -932,7 +949,15 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
     @NotNull
     private String getTargetName() {
         DBSDataManipulator targetObject = getTargetObject();
-        return targetObject != null ? DBUtils.getObjectFullName(targetObject, DBPEvaluationContext.UI) : "?"; //$NON-NLS-1$
+        if (targetObject != null) {
+            return DBUtils.getObjectFullName(targetObject, DBPEvaluationContext.UI);
+        }
+        // A table the transfer creates: not in the model yet
+        DBSObjectContainer targetContainer = settings == null ? null : settings.getContainer();
+        if (containerMapping != null && targetContainer != null) {
+            return DBUtils.getObjectFullName(targetContainer, DBPEvaluationContext.UI) + "." + containerMapping.getTargetName(); //$NON-NLS-1$
+        }
+        return "?"; //$NON-NLS-1$
     }
 
     /**
@@ -1058,8 +1083,28 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
         }
     }
 
+    /**
+     * The target DDL runs in the metadata session and is committed there ({@link DatabaseTransferUtils#executeDDL}; MariaDB
+     * and Oracle also commit DDL themselves). Where that session is the main session the query windows share (single
+     * connection, embedded driver) and holds a transaction the user left open, the DDL must not end it: with new
+     * connections the DDL runs in its own connection like the load, else the load's question is asked first (the load
+     * runs in that session too).
+     */
     private boolean createTargetDatabaseObjects(DBRProgressMonitor monitor, DBSObject dbObject) throws DBException {
-        try (DBCSession session = DBUtils.openMetaSession(monitor, dbObject, "Create target metadata")) {
+        DBCExecutionContext metaContext = DBUtils.getDefaultContext(dbObject, true);
+        DBCExecutionContext ddlContext = null;
+        if (metaContext != null && metaContext == DBUtils.getDefaultContext(dbObject, false) && hasOpenTransaction(metaContext)) {
+            if (isLoadInNewConnection(dbObject.getDataSource().getContainer())) {
+                ddlContext = DBUtils.getObjectOwnerInstance(dbObject).openIsolatedContext(monitor, "Data transfer target metadata", null);
+            } else {
+                try (DBCSession session = metaContext.openSession(monitor, DBCExecutionPurpose.UTIL, "End active transaction")) {
+                    endOpenTransaction(metaContext, session);
+                }
+            }
+        }
+        try (DBCSession session = ddlContext != null
+            ? ddlContext.openSession(monitor, DBCExecutionPurpose.META, "Create target metadata")
+            : DBUtils.openMetaSession(monitor, dbObject, "Create target metadata")) {
             // We may need to change active catalog to create target object in the proper location
             DBSCatalog oldCatalog = null;
             DBSSchema oldSchema = null;
@@ -1090,6 +1135,10 @@ public class DatabaseTransferConsumer implements IDataTransferConsumer<DatabaseC
                         log.debug(e);
                     }
                 }
+            }
+        } finally {
+            if (ddlContext != null) {
+                DBUtils.closeSafely(ddlContext);
             }
         }
     }
