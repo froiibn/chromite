@@ -990,6 +990,7 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 문맥(연결)마다 취소 관문이 있다. 취소는 관문을 쥔 채 대상이 아직 진행 중인지 보고 보낸다. 추적하는 드라이버 호출(문장 실행·결과 열기, 트랜잭션 관리자와
   세션의 자동 커밋·저장점·저장점 해제·커밋·롤백)은 관문을 지나서 시작하므로, 보내는 동안 다음 호출이 시작하지 않는다.
 - 문장 블록의 취소: 그 문장이 아직 드라이버 호출 안에 있을 때만 보낸다.
+- Chromite Agent 문장의 취소(채팅 중지, MCP 취소 알림, `cancelQuery`)도 같은 관문을 지난다(2026-12-07, 앱 변경 303, 아래 "Chromite Agent 문장").
 - 세션 블록의 취소(`cancelCurrentExecution`: PostgreSQL `cancelQuery`, Oracle `Connection.cancel`): 어느 세션의 추적 호출도 진행 중이 아닐 때만 보낸다.
   세션이 가장 안쪽 블록이면 그 세션의 문장은 실행 중이 아니었으므로, 그때 도는 추적 호출은 취소를 요청한 뒤에 시작했거나 다른 세션의 것이다(#161).
   추적하지 않는 호출(`DatabaseMetaData`, 결과 읽기)은 전처럼 취소된다.
@@ -1004,7 +1005,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
   ·Oracle은 전에도 멈추지 않음). 쿼리 창 스크립트는 문장마다 취소를 보고 멈춘다(`SQLQueryExecuteJob`).
 - 기본 `cancelCurrentExecution`의 스레드 인터럽트는 이제 일어나지 않는다(블록 스레드는 추적 호출 안에서만 있고, 세션 취소는 추적 호출이 없을 때만 감).
   드라이버 시험에서 인터럽트는 PostgreSQL·MariaDB·SQL Server 문장을 멈추지 못하고 다음 호출의 스레드에 인터럽트 표시만 남겼다.
-- Chromite Agent의 문장(`AgentSql.StatementBlock`, `model.ai.tools`)은 JDBC 문장을 직접 취소해 이 관문을 거치지 않는다(MariaDB에서 같은 위험, 보고만).
 - 관문은 문맥 안의 연결에만 적용된다. 쿼리 창마다 별도 연결이면 다른 창의 문장은 원래 닿지 않는다.
 
 ### 확인 (2026-12-07, 고친 빌드, 같은 방법)
@@ -1014,6 +1014,39 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
   Oracle 4783 → 4766 ms(Oracle은 대기 함수가 끝나는 틈에 멈춤).
 - 결과 표 저장 취소(30행 추가, 마지막 문장에서 취소, PostgreSQL 3번): 측정한 빌드에서 고치기 전과 같았다(같은 트랜잭션이 열린 채 30행, 표는 변경 30개를 유지).
   측정한 빌드(10415c236a)에는 앱 변경 295("취소한 저장")가 없었다(290·293만 있었음). 295가 바꾼 취소한 저장의 끝은 이 측정에 들지 않는다.
+- 회귀 테스트는 실행하지 않았다.
+
+### Chromite Agent 문장 (2026-12-07, 앱 변경 303, `chromite/agent-sql-cancel-gate`)
+
+에이전트 SQL 도구(`AgentSql`, `model.ai.tools`)는 `JDBCSession.getOriginal()`의 JDBC 연결에 직접 문장을 만들어 실행한다. 그래서 그 문장은
+`JDBCStatementImpl`을 지나지 않고 관문의 추적 호출로 잡히지 않았으며, 취소 셋(채팅 중지: `AbstractJob`의 가장 안쪽 블록을 비동기 "Operation cancel"로,
+MCP `notifications/cancelled`: `AIMcpServer.cancel`이 모니터의 모든 블록을, `cancelQuery`: `AgentSql.cancelRunning`)이 모두 `Statement.cancel()`을
+바로 불렀다. 문장이 끝난 뒤 도착한 MariaDB `KILL QUERY`가 같은 에이전트 세션의 다음 문장을 멈췄다.
+
+- 규칙: 문장마다 `Runner.track`의 true부터 false까지(실행과 결과 읽기)가 관문이 추적하는 호출 하나다(`AgentSql.StatementBlock`). 취소는 관문을 쥔 채
+  그 구간 안일 때만 `Statement.cancel()`로 간다(`JDBCExecutionContext.sendCancel`, 세 취소 모두). 구간의 끝도 관문을 지나므로, 보내는 중인 취소가
+  돌아올 때까지 문장이 끝나지 않는다. 에이전트가 문장 뒤에 부르는 것(다음 문장, 읽기 호출의 롤백·자동 커밋 복원, 쓰기 뒤 트랜잭션 확인 질의)은 대부분
+  관문이 추적하지 않는 JDBC 직접 호출이라, 다음 호출의 시작에서 기다리는 쿼리 창 방식만으로는 막지 못한다.
+- 구간이 추적 호출이므로, 그동안 같은 문맥의 세션 취소(MCP 취소가 함께 보내는 에이전트 세션 블록의 취소, 공유 세션이면 쿼리 창 세션의 취소)는 보내지
+  않는다. 문장 취소가 그 문장을 멈춘다.
+- 결과 읽기(`getMoreResults` 포함)도 구간 안이라 전처럼 취소된다(쿼리 창 문장은 실행과 결과 열기만 추적한다). 에이전트 취소가 전에 닿던 곳을 줄이지 않으려는 것이다.
+- 보내는 것은 전과 같은 `Statement.cancel()`이다(데이터 원본의 `cancelStatementExecute`는 래퍼 문장을 받으므로 쓰지 않음).
+
+측정(시험 VM, 스크래치 작업 공간, 도구 코드 경로를 직접 부름(`AgentSql.run` NATIVE, `Runner.execute`로 A = 0.5초 대기, 바로 뒤 B = 2초 대기), AI 공급자 없음,
+A 시작 뒤 400–560 ms에 10 ms 간격으로 17번씩 취소). "늦은 취소"는 A가 실행 중일 때 요청한 취소로 A는 정상으로 끝나고 B가 멈춘 경우다:
+
+| DB | 채팅 중지(작업) | MCP 취소 | `cancelQuery` |
+|---|---|---|---|
+| MariaDB | 7 → 0 | 6 → 0 | 6 → 0 |
+| PostgreSQL | 0 → 0 | 3 → 0 (세션 블록의 `cancelQuery`) | 0 → 0 |
+| SQL Server | 0 → 0 | 0 → 0 | 0 → 0 |
+| Oracle | 0 → 0 | 0 → 0 | 0 → 0 |
+
+- 고친 뒤 B를 추적하지 않는 JDBC 직접 호출로 바꿔도(롤백·확인 질의와 같은 처지) MariaDB 작업·MCP, PostgreSQL MCP 모두 0/17.
+- A 실행 중에 보낸 취소가 A가 끝난 뒤 닿으면 이제 아무것도 멈추지 않는다("효과 없음", MariaDB 11–12/17). B 실행 중에 요청한 취소는 B를 멈춘다(네 DB 모두).
+- 긴 문장(10초 대기, 1.5초에 취소 → 호출이 돌아오기까지, 작업/MCP/`cancelQuery`): MariaDB 165/139/139 → 189/213/206 ms(끝에서 `KILL QUERY`가
+  돌아오기를 기다림), PostgreSQL 124/61/125 → 89/119/120 ms, SQL Server 123/15/117 → 16/127/126 ms, Oracle 4571/1664/1658 → 1576/770/1672 ms
+  (Oracle은 대기 함수가 끝나는 틈에 멈춰 흩어짐). 에이전트 SQL 경로에는 도구 자체의 시간 제한이 없다(`setQueryTimeout`도 쓰지 않음).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 설계 결정과 이유
@@ -1158,3 +1191,7 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "실패한 커밋 뒤의 트랜잭션"(`chromite/commit-failed-says-what-is-true`, 앱 변경 300): 실패한 커밋 뒤 DB에 물어 롤백되었으면 그렇게 알림(결과 표의
   저장하고 커밋, 쿼리 > 커밋, 끝내기 질문의 커밋). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 저장하고 커밋, 쿼리 > 커밋, 창 닫기·끊기·끝내기 질문의 커밋,
   트랜잭션 상태 표시)
+- 2026-12-07 "늦은 취소"의 "Chromite Agent 문장"(`chromite/agent-sql-cancel-gate`, 앱 변경 303): 에이전트 문장의 취소(채팅 중지, MCP 취소, `cancelQuery`)가
+  관문을 지나고, 문장의 끝은 보내는 중인 취소를 기다림. "한계"의 `AgentSql.StatementBlock` 줄을 지우고 "규칙"에 한 줄. 네 DB 전후 측정. 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: Chromite Agent 채팅 중지, MCP 도구 취소, `cancelQuery`, 에이전트 SQL 도구 전부의 실행과 그 뒤 롤백·커밋·확인 질의,
+  "단일 연결" 연결에서 에이전트와 쿼리 창이 같은 세션을 쓸 때의 취소)
