@@ -32,6 +32,7 @@
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
 | 실행 계획의 트랜잭션(298) | `com.seizia.chromite.ext.postgresql` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백) |
+| SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
 
 ## Commit / Roll Back 명령
@@ -475,6 +476,40 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | 자동 커밋 창: Ctrl+L, 실패, 계획기 `ANALYZE UPDATE` | 트랜잭션 없음, id 2 그대로 | 같음 |
 
 - 대조(고치기 전·후 같음): MariaDB·SQL Server·Oracle 1521 수동 커밋 창에서 변경 뒤 Ctrl+L, 변경이 남는다.
+- 회귀 테스트는 실행하지 않았다.
+
+## SQL Server 백업·복원의 트랜잭션 (2026-12-07, 앱 변경 299)
+
+### 문제
+
+연결 설정이 "단일 연결"이면 SQL Server 백업·복원(`SQLServerBackupRestore.execute`)은 기본 문맥, 곧 쿼리 창이 함께 쓰는 주 세션에서 실행한다.
+BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 수동 커밋이면 `Connection.setAutoCommit(true)`를 부르는데, JDBC는 이때 열린 트랜잭션을 커밋한다.
+그래서 창의 커밋하지 않은 변경이 묻지 않고 커밋됐다. 백업이 실패해도(경로 오류) 커밋은 이미 끝났고, 앱의 상태 줄은 여전히 "열린 트랜잭션"이었다.
+
+### 바꾼 것
+
+- 백업·복원 대화상자(`SqlServerBackupDialog`, `SqlServerRestoreDialog`)는 단일 연결이면 실행 전에(`DatabaseTaskDialog.confirmRun`) 개체 변경과 같은 질문
+  (`ExitTransactionCheck.confirmObjectChange`: 커밋 / 롤백 / 취소)을 묻는다. 취소하면 아무것도 실행하지 않는다. 사용자가 고른 커밋·롤백만 한다.
+- 모델(`SQLServerBackupRestore.execute`, `restore`도 거침)은 기본 문맥에 잃을 것이 있는 트랜잭션(`QMUtils.isNothingToLose`가 거짓)이 있으면 자동 커밋을 켜지 않고
+  `DBException`으로 거절한다. 묻지 않는 호출 경로(AI 도구 `AdminTools`)도 커밋하지 않는다.
+- 열린 트랜잭션이 없으면, 그리고 단일 연결이 아니면(격리 문맥) 전과 같다. 수동 커밋 모드는 실행 뒤 되돌린다(전과 같음).
+
+### 확인 (2026-12-07, 시험 VM, 스크래치 작업 공간, SQL Server)
+
+수동 커밋 연결의 쿼리 창에서 `UPDATE chr_299_t SET v = 'changed' WHERE id = 1`(커밋하지 않음) 뒤 백업 대화상자 OK. 백업 경로는 서버에 없는 폴더라
+백업 파일은 만들어지지 않는다. 서버 쪽은 다른 세션에서 `open_transaction_count`와 `LOCK_TIMEOUT 0` 읽기로 봤다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 단일 연결, 변경 열림, 백업 OK | 묻지 않음, 백업 실패, 변경이 커밋됨(다른 세션에서 `changed` 읽힘) | 질문이 뜸 |
+| 위에서 취소 | — | 아무것도 실행하지 않음, 트랜잭션 그대로(잠금 시간 초과), 수동 커밋 |
+| 위에서 롤백 | — | 롤백 뒤 백업 실행(경로 오류로 실패), 행 1 `one`, 수동 커밋 |
+| 대화상자 없이 모델 호출(`execute`, `restore`) | — | 거절, 트랜잭션 그대로 |
+| 단일 연결, 열린 트랜잭션 없음 | 묻지 않음 | 묻지 않음, 전과 같은 실패 메시지, 수동 커밋 |
+| 단일 연결 끔(대조) | 묻지 않음, 변경 남음 | 같음 |
+
+- 확인하지 못한 것: 복원 대화상자의 질문(백업 파일을 만들 수 없어 화면에서 복원을 시작하지 못함, 같은 `confirmRun`이고 모델 `restore`의 거절은 확인),
+  질문에서 커밋을 고른 경우(다른 명령과 같은 공용 경로).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 끊긴 세션의 쿼리 창
@@ -988,3 +1023,6 @@ API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 
 - 2026-12-07 "실행 계획의 트랜잭션"(`chromite/explain-keeps-user-transaction`, 앱 변경 298): PostgreSQL 실행 계획이 사용자의 수동 커밋 트랜잭션을
   롤백하지 않음(EXPLAIN 앞 저장점까지만, 계획기의 트랜잭션일 때만 통째로). 구조 표 줄, 남은 일 두 줄(Exasol·HANA, 같은 찾기에서 나온 곳). 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: PostgreSQL 계열 연결의 실행 계획(Ctrl+L)과 Chromite Agent explainPlan의 계획기 경로, 계획 뒤 상태 줄의 트랜잭션 표시)
+- 2026-12-07 "SQL Server 백업·복원의 트랜잭션"(`chromite/backup-restore-open-transaction`, 앱 변경 299): 단일 연결의 백업·복원이 주 세션의 열린 트랜잭션을
+  묻지 않고 커밋하던 것. 대화상자는 실행 전에 커밋 / 롤백 / 취소를 묻고, 모델은 잃을 것이 있으면 거절. 구조 표 줄. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  SQL Server 백업·복원 대화상자, AI 도구의 백업·복원)

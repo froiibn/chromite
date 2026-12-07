@@ -91,6 +91,11 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - 연결의 **격리 문맥**(`openIsolatedContext`, Activity Monitor와 같음)에서 일괄 처리마다 따로 실행하고 닫는다. 긴 백업이 쿼리 창의 연결을 붙잡지 않고,
   복원의 `USE [master]`가 쿼리 창의 현재 DB를 바꾸지 않게 하려는 것이다. "단일 연결" 설정이면 기본 문맥을 쓴다. BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로
   자동 커밋으로 실행한다(수동 커밋 연결이면 이 실행 동안만 켠다).
+- 단일 연결의 열린 트랜잭션(2026-12-07, 앱 변경 299): JDBC는 자동 커밋을 켤 때 열린 트랜잭션을 커밋한다. 단일 연결이면 그 기본 문맥은 쿼리 창이 함께 쓰는
+  주 세션이라, 전에는 창의 커밋하지 않은 변경이 백업·복원을 시작하는 순간 묻지 않고 커밋됐다(백업이 실패해도). 이제 두 대화상자는 실행 전에
+  개체 변경과 같은 질문(`ExitTransactionCheck.confirmObjectChange`: 커밋 / 롤백 / 취소)을 묻고, 취소하면 아무것도 실행하지 않는다. 모델도
+  기본 문맥에 잃을 것이 있는 트랜잭션(`QMUtils.isNothingToLose`가 거짓)이 있으면 자동 커밋을 켜지 않고 거절한다(AI 도구처럼 묻지 않는 호출 경로).
+  수동 커밋 모드는 실행 뒤 그대로 되돌린다. 단일 연결이 아니면(격리 문맥) 묻지 않고 전과 같다.
 - `STATS` 메시지는 JDBC 경고로 온다. 드라이버는 응답을 읽으면서 경고를 문장에 붙이므로, 실행하는 동안 감시 스레드가 200ms마다 경고 사슬에서 새 것만 넘긴다.
   진행률은 메시지 번호 3211(언어와 상관없음)의 첫 숫자다. 일괄 처리의 나머지 결과(`getMoreResults`)도 읽어 뒤 문장의 메시지를 받는다.
 - 취소: 모니터가 취소되면 감시 스레드가 `Statement.cancel()`을 보낸다.
@@ -324,3 +329,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   전에는 그 `USE`가 공유 세션을 master로 옮겼다. 화면에서 복원하지 않음(코드 읽기와 빌드만). 회귀 테스트는 실행하지 않았다.
 - 2026-12-02 읽기 전용 연결에서 복원(SQL Server `SQLServerBackupRestore.restore`, PostgreSQL·MySQL `NativeBackupRestore.checkReadOnly`)과 네이티브 스크립트 실행을 시작하기 전에 거절,
   명령줄 확인도 묻지 않음. 백업은 그대로(앱 변경 226, `chromite/readonly-native-tasks`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
+- 2026-12-07 단일 연결이면 백업·복원 전에 주 세션의 열린 트랜잭션을 물음(커밋 / 롤백 / 취소), 모델은 잃을 것이 있으면 자동 커밋을 켜지 않고 거절(앱 변경 299,
+  `chromite/backup-restore-open-transaction`, [transactions.md](transactions.md) "SQL Server 백업·복원의 트랜잭션"). 회귀 테스트는 실행하지 않았다

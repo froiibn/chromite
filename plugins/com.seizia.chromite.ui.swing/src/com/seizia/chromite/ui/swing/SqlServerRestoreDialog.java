@@ -74,6 +74,8 @@ import java.util.List;
  *   "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
  * - 2026-12-02 실행은 {@link SQLServerBackupRestore#restore}: 읽기 전용 연결이면 RESTORE를 보내기 전에 거절하고 메시지 페이지에 보임
  *   (앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-07 단일 연결이면 실행 전에 열린 트랜잭션의 커밋/롤백/취소를 물음({@link #confirmRun}): 복원은 주 세션에서 자동 커밋으로
+ *   실행되어 쿼리 창의 커밋하지 않은 변경을 커밋했다(앱 변경 299, docs/chromite/swing-backup-restore.md "실행과 진행 메시지")
  */
 final class SqlServerRestoreDialog extends DatabaseTaskDialog {
 
@@ -383,6 +385,12 @@ final class SqlServerRestoreDialog extends DatabaseTaskDialog {
         settings.setReplace(replaceCheck.isSelected());
         settings.setRecovery(recoveryCombo.getSelectedIndex() == 0);
         settings.setCloseConnections(closeConnectionsCheck.isSelected());
+    }
+
+    @Override
+    protected boolean confirmRun() {
+        // With a single connection RESTORE runs in the main session in auto-commit; turning it on would commit an open transaction
+        return !getContainer().isForceUseSingleConnection() || ExitTransactionCheck.confirmObjectChange(this, getContainer());
     }
 
     @NotNull
