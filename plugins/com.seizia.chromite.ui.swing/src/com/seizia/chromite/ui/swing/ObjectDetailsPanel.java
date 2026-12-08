@@ -105,7 +105,9 @@ import java.util.stream.Stream;
  *     스크립트 미리 보기 → 열린 트랜잭션 질문 → 실행, 취소·오류면 모델을 되돌림). 판단·편집기·저장은 속성 탭과 같은 {@link ObjectPropertyEdits}다:
  *     편집 길을 따로 두면 규칙이 어긋나기 때문이다. 행마다 속성 탭처럼 편집 가능한 속성 원본을 만들고 목록 열과 속성 ID로 맞춘다(그 열의 속성이
  *     행 객체 클래스에 없으면 고칠 수 없다). 원본 만들기와 가능한 값 읽기는 DB를 읽을 수 있어 그리는 중이나 EDT가 아니라 게으른 값과 함께 읽기
- *     작업의 두 번째 단계에서 한다. 편집기는 행을 잡아 두므로 정렬·찾기 상자·다시 읽기 뒤에도 누른 행이 바뀐다. 저장한 뒤에는 속성 탭처럼 목록을
+ *     작업의 두 번째 단계에서 한다. 고친 값은 편집을 시작한 행에 간다: 여러 줄 대화상자는 시작할 때 행을 잡아 두고, 칸 편집기는 JTable이
+ *     정렬 중에도 편집 행을 같은 모델 행으로 옮겨 주며(찾기 상자가 그 행을 숨기면 편집을 버림), 목록을 다시 읽기 전에는 열린 편집을 취소한다
+ *     ({@code setContent}). 열 머리글을 누르거나 포커스가 다른 곳(찾기 상자)으로 가면 편집이 먼저 끝나 바뀐 값은 저장 흐름을 탄다. 저장한 뒤에는 속성 탭처럼 목록을
  *     모델에서 다시 읽고 DDL 탭도 다시 읽는다. 속성 탭처럼 고칠 수 있는 값이 있는 행의 읽기 전용 값은 흐리게 보인다. 이름은 칸에서 고치지 않는다
  *     (F2 이름 바꾸기). 칸 편집은 두 번 누르기로만 시작하고(글자를 쳐서 시작하지 않음), 편집기가 열려 있는 동안 Enter·F2·Delete·메뉴 키는
  *     탐색기 명령을 부르지 않는다.</li>
@@ -136,6 +138,8 @@ import java.util.stream.Stream;
  *   내비게이터 사건으로 반영 (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
  * - 2026-12-09 목록 탭의 칸 편집(속성 탭과 같은 규칙과 저장)과 도구 막대의 디자인 단추. 12-04(#249)에 목록 안 편집을 뺀 결정을 사용자가 바꿈
  *   (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
+ * - 2026-12-09 주석만: 고친 값이 편집한 행에 가는 이유를 실제 보장(대화상자는 시작 때 행을 잡음, 칸 편집기는 JTable의 편집 행 옮기기와
+ *   다시 읽기 전 취소)대로 고침. 전에는 두 길 모두 행을 잡아 둔다고 적었다 (앱 변경 #310)
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -1060,7 +1064,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
          * list is read again from the model (the saved value, or the old one when the change was canceled or failed) and
          * the DDL tab reads the object's DDL again when shown. EDT.
          *
-         * @param row the row edited, kept from the start of the edit (the list may be sorted, filtered or read again)
+         * @param row the row edited: the multi-line dialog keeps it from the start of the edit; for a cell editor it is the
+         *            model row JTable passes when the edit stops (JTable keeps its editing row on that model row while the
+         *            list is sorted and drops the edit when the row is filtered out; reading the list again cancels the edit)
          */
         private void commitEdit(@NotNull Row row, @NotNull ObjectPropertyEdits.Edit edit, @Nullable Object input) {
             if (!(row.node() instanceof DBNDatabaseNode databaseNode) || databaseNode.getObject() == null) {
@@ -1259,7 +1265,8 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     }
 
     /**
-     * Saves a value edited in a list: the row (kept from the start of the edit), the value's editor and the editor's value.
+     * Saves a value edited in a list: the row (see {@code ListView.commitEdit} for why it is the row being edited), the
+     * value's editor and the editor's value.
      */
     @FunctionalInterface
     private interface EditListener {
