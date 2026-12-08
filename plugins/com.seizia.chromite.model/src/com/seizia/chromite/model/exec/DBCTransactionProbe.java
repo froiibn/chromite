@@ -27,8 +27,20 @@ import org.jkiss.code.Nullable;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "트랜잭션 상태")
+ * - 2026-12-08 {@link #isTransactionAborted}, {@link #ABORTED_COMMIT_MESSAGE}: 앱이 보내는 커밋은 드라이버가 이미 중단됐다고 아는
+ *   트랜잭션에 보내지 않는다. 자동 커밋 모드의 COMMIT 문장(유휴 트랜잭션 끝내기)도 모델 계층에서 같은 판단을 쓰려고 여기에 둠.
+ *   PostgreSQL은 중단된 트랜잭션의 커밋을 오류 없이 롤백으로 끝내, 앱이 커밋했다고 기록하고 보였다 (앱 변경 287,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public interface DBCTransactionProbe {
+
+    /**
+     * Why a commit the app was asked to send was not sent ({@link #isTransactionAborted}). English: exception text. It
+     * says nothing of the transaction's state after the refusal: a caller may roll back on any failure of its own work
+     * (an object editor's save does).
+     */
+    String ABORTED_COMMIT_MESSAGE = "Not committed: an earlier error aborted the transaction, and the database would roll it " //$NON-NLS-1$
+        + "back instead of committing it. Nothing was sent. Only a rollback ends an aborted transaction."; //$NON-NLS-1$
 
     /**
      * Asks the database about the session's transaction. Runs a server round trip; never call in the UI thread.
@@ -38,4 +50,12 @@ public interface DBCTransactionProbe {
      */
     @Nullable
     DBCServerTransaction probeTransaction();
+
+    /**
+     * Whether the driver already knows, without a round trip, that an error aborted the session's transaction: a commit
+     * would end it with a rollback. False when the driver cannot tell. Does not throw.
+     */
+    default boolean isTransactionAborted() {
+        return false;
+    }
 }

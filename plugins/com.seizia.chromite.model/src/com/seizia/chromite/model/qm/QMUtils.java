@@ -90,9 +90,12 @@ import java.util.Set;
  *   전에는 알려지지 않아, 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 상태 줄·닫기·끊기·자동 커밋 전환이 열린 트랜잭션을 보였다
  *   (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 {@link #handleUnloggedTransactionEnd} 주석: 실패한 호출은 묻는 쪽으로 가지 않고 그 전 답을 둔다고 바로잡음
- * - 2026-12-08 {@link #handleUnloggedTransactionFailure}: 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 DB에 한 번 묻는다. 앞선
+ * - 2026-12-08 {@code handleUnloggedTransactionFailure}: 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 DB에 한 번 묻는다. 앞선
  *   커밋 뒤 정한 "없음"이 남아, 적재 끝의 롤백이 실패하고 연결이 살아 있을 때 커밋하지 않은 행을 가렸다 (앱 변경 306,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@code handleUnloggedTransactionFailure}를 {@link #handleTransactionEndFailure}로 바꿈: 기록을 켠 세션의 실패한 커밋·롤백도
+ *   묻고, DB에 트랜잭션이 없으면 기록을 롤백으로 끝낸다. 전에는 문맥의 커밋이 실패해도 커밋으로 기록되어(PostgreSQL 지연 제약,
+ *   Oracle ORA-02091) 쿼리 관리자가 "committed"로 보였다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class QMUtils {
 
@@ -337,7 +340,7 @@ public class QMUtils {
      * manager's record of the context and tells the transaction tracker, without an event and without the other
      * handlers: logging off stays off for what the user sees (no Query Manager row, no transaction log line) and for
      * the handlers that act on a commit (smart commit's return to auto-commit). Call only after the call succeeded;
-     * a failed one leaves the record as it was and asks the database ({@link #handleUnloggedTransactionFailure}).
+     * a failed one asks the database ({@link #handleTransactionEndFailure}).
      *
      * @param savepoint the savepoint rolled back to; null for a commit or a rollback of the whole transaction
      */
@@ -361,20 +364,42 @@ public class QMUtils {
     }
 
     /**
-     * A commit or rollback that a session with logging off made failed: asks the database now, on the calling thread,
-     * once. The answer before the call may be the "none" assumed after an earlier commit of that session
-     * ({@link #handleUnloggedTransactionEnd}), which would hide what the session left open (the rows a data load inserted
-     * after its last commit, when its final rollback fails). Asked here, not in a job: the failing call's own thread
-     * asks after its driver call ended, so nothing runs beside it. A lost connection gives no answer (its transaction
-     * ended with it). Never throws: the caller goes on with the original failure.
+     * A commit or rollback failed, or a commit was not sent because an error had aborted the transaction: asks the
+     * database now, on the calling thread, once, and records what it says. Nothing was reported for the call: a commit
+     * or rollback is reported only after it succeeded.
+     * <ul>
+     *     <li>No transaction any more (the database rolled it back: PostgreSQL at a deferred constraint, Oracle
+     *     ORA-02091): the record ends it as rolled back (with logging off without an event, as
+     *     {@link #handleUnloggedTransactionEnd}).</li>
+     *     <li>Still there, or no answer (a lost connection, a database without a probe, a failed question, an answer that
+     *     a statement begun meanwhile made stale): the record keeps it open and the tracker keeps the answer. Shown open
+     *     when it is gone, the app asks once more about a transaction that holds nothing; shown ended when it is open, the
+     *     app would let it end without asking.</li>
+     * </ul>
+     * The answer before the call may be the "none" assumed after an earlier commit of a session with logging off, which
+     * would hide what that session left open (the rows a data load inserted after its last commit, when its final
+     * rollback fails). Asked here, not in a job: the failing call's own thread asks after its driver call ended, so
+     * nothing runs beside it. Never throws: the caller goes on with the original failure.
+     *
+     * @param logged whether the session that called it has logging on ({@link DBCSession#isLoggingEnabled})
      */
-    public static void handleUnloggedTransactionFailure(@NotNull DBCExecutionContext executionContext) {
+    public static void handleTransactionEndFailure(@NotNull DBCExecutionContext executionContext, boolean logged) {
         QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
         if (tracker == null) {
             return;
         }
         try {
             tracker.refresh(executionContext);
+            QMTransactionTracker.Snapshot answer = tracker.get(executionContext);
+            if (answer == null || answer.pending() || answer.server() == null
+                || answer.server().kind() != DBCServerTransaction.Kind.NONE) {
+                return;
+            }
+            if (logged) {
+                getDefaultHandler().handleTransactionRollback(executionContext, null);
+            } else {
+                handleUnloggedTransactionEnd(executionContext, false, null);
+            }
         } catch (Throwable e) {
             log.debug("Can't ask about the transaction after a failed commit or rollback: " + e.getMessage());
         }

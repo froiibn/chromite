@@ -105,7 +105,16 @@ import java.util.function.Consumer;
  *   ({@link QMUtils#handleUnloggedTransactionEnd}, 이벤트 없음). 전에는 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 앱이 열린 트랜잭션을
  *   보이고 닫기·끊기·자동 커밋 전환에서 물었다 (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 {@link #commit}·{@link #rollback}: 기록을 끈 세션의 커밋·롤백이 실패하면 예외를 넘기기 전에 이 스레드에서 DB에 한 번 묻는다
- *   ({@link QMUtils#handleUnloggedTransactionFailure}). 앞선 커밋 뒤 정한 "없음"이 남아 커밋하지 않은 행을 가렸다(롤백 경고는 성공)
+ *   ({@code QMUtils.handleUnloggedTransactionFailure}). 앞선 커밋 뒤 정한 "없음"이 남아 커밋하지 않은 행을 가렸다(롤백 경고는 성공)
+ * - 2026-12-08 {@link #commit}·{@link #rollback}: 성공한 뒤에만 커밋·롤백으로 기록한다(전에는 {@code finally}에서 실패해도 기록). 실패하면
+ *   기록을 켠 세션도 DB에 묻고 트랜잭션이 없으면 롤백으로 기록한다({@link QMUtils#handleTransactionEndFailure}). 드라이버가 중단됐다고 아는
+ *   트랜잭션에는 커밋을 보내지 않고 실패시키며({@link #isTransactionAborted}), 바로 앞 COMMIT 문장이 중단된 트랜잭션을 끝내 롤백으로
+ *   기록했으면({@link #abortedTransactionEndedByStatement}) 뒤따르는 커밋은 아무것도 하지 않는다. 문맥을 열 때의 커밋은 시작 쿼리가
+ *   트랜잭션을 중단시켰으면 롤백으로 끝낸다. PostgreSQL에서 중단된 트랜잭션의 커밋과 지연 제약으로 실패한 커밋이 "committed"로 기록되고,
+ *   커밋이 실제로는 롤백했는데 성공으로 보였다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #abortedTransactionEndedByStatement}의 표시를 문장을 실행한 세션에 묶고, 그 세션의 다음 문장이나 닫기에서 지운다
+ *   ({@link #abortedEndMarkExpired}). 문맥 전체의 표시가 커밋이 따르지 않는 경로(스크립트 작업의 COMMIT)에서 남아, 다른 세션이 정말 커밋한
+ *   COMMIT 문장 뒤의 커밋을 기록하지 않고 롤백으로 알렸다 (앱 변경 287 검토 뒤)
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -134,6 +143,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // The query manager was told this context closed (disconnect(true)): the next connect opens a new server session,
     // which it must track again (handleContextOpen)
     private volatile boolean reopenInQueryManager;
+    // The session whose last statement ended an aborted transaction and recorded the rollback
+    // (abortedTransactionEndedByStatement); null when no commit of that session may follow it
+    @Nullable
+    private volatile DBCSession abortedEndSession;
 
     private StatementLock statementLock = NoOpLock.INSTANCE;
     // Statements inside a driver execute call, oldest first, with the session and thread each one runs for. A statement of
@@ -297,7 +310,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 if (!this.autoCommit) {
                     try (JDBCSession session = openSession(monitor, DBCExecutionPurpose.META, "Start transaction")) {
                         session.enableLogging(false); // Disable logging to avoid smart commit recovery activation
-                        session.commit();
+                        if (JDBCTransactionProbe.isAborted(dataSource, session.getOriginal())) {
+                            // A bootstrap query failed and aborted the app's own start transaction (no user statement in
+                            // it): the commit is refused there, and the database would have rolled it back anyway
+                            session.rollback();
+                        } else {
+                            session.commit();
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -676,11 +695,25 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         }
     }
 
+    /**
+     * Reported only after it succeeded: a failed commit may have left the transaction open, or the database may have
+     * rolled it back; {@link QMUtils#handleTransactionEndFailure} asks which. Not sent when the driver knows that an error
+     * aborted the transaction ({@link JDBCTransactionProbe#isAborted}): the database would roll it back and report
+     * success, so the user would take it for a commit. The transaction then stays as it was, for the user to roll back.
+     */
     @Override
     public void commit(@NotNull DBCSession session)
         throws DBCException {
+        if (takeAbortedEndByStatement(session)) {
+            // The session's statement just before ended the aborted transaction, recorded as rolled back: nothing is left
+            notifyTransactionListeners(listener -> listener.transactionRolledBack(null));
+            return;
+        }
         try {
             Connection dbCon = getConnection();
+            if (JDBCTransactionProbe.isAborted(dataSource, dbCon)) {
+                throw JDBCTransactionProbe.abortedCommitError();
+            }
             driverCallStarted(null);
             try {
                 dbCon.commit();
@@ -688,20 +721,53 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 driverCallEnded();
             }
         } catch (SQLException e) {
-            if (!session.isLoggingEnabled()) {
-                QMUtils.handleUnloggedTransactionFailure(this);
-            }
+            QMUtils.handleTransactionEndFailure(this, session.isLoggingEnabled());
             throw new JDBCException(e, this);
-        } finally {
-            if (session.isLoggingEnabled()) {
-                QMUtils.getDefaultHandler().handleTransactionCommit(this);
-            }
         }
-        if (!session.isLoggingEnabled()) {
-            // Only after it succeeded: a failed one may have left the transaction open
+        if (session.isLoggingEnabled()) {
+            QMUtils.getDefaultHandler().handleTransactionCommit(this);
+        } else {
             QMUtils.handleUnloggedTransactionEnd(this, true, null);
         }
         notifyTransactionListeners(DBCTransactionListener::transactionCommitted);
+    }
+
+    /**
+     * A statement of the session (a typed COMMIT or END) ended a transaction that an error had aborted, and recorded it
+     * as rolled back ({@code JDBCStatementImpl}). A commit the same session sends next, before any other statement of
+     * it (the query window commits after a statement it classifies as COMMIT), has nothing left to end and must not
+     * record a second end, as committed. The mark belongs to that session alone: whether such a commit follows depends on
+     * the caller (the query window's commit type and classification, a script task never follows), so a mark that no
+     * commit takes must not reach a later commit of another session, nor one after the session's next statement, where
+     * the driver's "no transaction" may come from a COMMIT that really committed.
+     */
+    public void abortedTransactionEndedByStatement(@NotNull DBCSession session) {
+        this.abortedEndSession = session;
+    }
+
+    /**
+     * Drops the mark of {@link #abortedTransactionEndedByStatement} when the session runs its next statement or closes.
+     */
+    public void abortedEndMarkExpired(@NotNull DBCSession session) {
+        if (abortedEndSession == session) {
+            abortedEndSession = null;
+        }
+    }
+
+    // Takes the mark of abortedTransactionEndedByStatement for the committing session: true while the session still has
+    // no transaction (work sent past the statement layer, such as the Chromite Agent's on a shared session, may have
+    // begun a new one since). A mark of another session stays for that session.
+    private boolean takeAbortedEndByStatement(@NotNull DBCSession session) {
+        if (abortedEndSession != session) {
+            return false;
+        }
+        abortedEndSession = null;
+        Connection dbCon = this.connection;
+        if (dbCon == null) {
+            return false;
+        }
+        DBCServerTransaction state = JDBCTransactionProbe.readDriver(dataSource, dbCon);
+        return state != null && state.kind() == DBCServerTransaction.Kind.NONE;
     }
 
     @Override
@@ -729,17 +795,14 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             if (JDBCUtils.isRollbackWarning(e)) {
                 log.debug("Rollback warning: " + e.getMessage());
             } else {
-                if (!session.isLoggingEnabled()) {
-                    QMUtils.handleUnloggedTransactionFailure(this);
-                }
+                // Not reported as a rollback: the database is asked whether the transaction is still there
+                QMUtils.handleTransactionEndFailure(this, session.isLoggingEnabled());
                 throw new JDBCException(e, this);
             }
-        } finally {
-            if (session.isLoggingEnabled()) {
-                QMUtils.getDefaultHandler().handleTransactionRollback(this, savepoint);
-            }
         }
-        if (!session.isLoggingEnabled()) {
+        if (session.isLoggingEnabled()) {
+            QMUtils.getDefaultHandler().handleTransactionRollback(this, savepoint);
+        } else {
             QMUtils.handleUnloggedTransactionEnd(this, false, savepoint);
         }
         notifyTransactionListeners(listener -> listener.transactionRolledBack(savepoint));
@@ -759,6 +822,12 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             return DBCServerTransaction.NONE;
         }
         return JDBCTransactionProbe.probe(dataSource, dbCon);
+    }
+
+    @Override
+    public boolean isTransactionAborted() {
+        Connection dbCon = this.connection;
+        return dbCon != null && JDBCTransactionProbe.isAborted(dataSource, dbCon);
     }
 
     @NotNull

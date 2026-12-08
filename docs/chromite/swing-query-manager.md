@@ -295,7 +295,17 @@ PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던
   않는다. 2026-12-08부터 그 세션의 커밋·롤백이 성공하면 `QMUtils.handleUnloggedTransactionEnd`가 문맥의 기록(`QMMConnectionInfo.commit/rollback`)을
   끝내고 추적기에 알린다. 이벤트(`tryFireMetaEvent`)를 내지 않으므로 이 창·SQL 로그 파일에 행이 생기지 않고, 처리기 목록을 거치지 않으므로 스마트 커밋도
   듣지 않는다. 트랜잭션 로그에는 끝난 트랜잭션의 문장이 더는 지금 트랜잭션으로 보이지 않는다. 실패하면 기록은 그대로 두고, 실패한 호출의 스레드가
-  DB에 한 번 물어 추적기의 답을 고친다(`QMUtils.handleUnloggedTransactionFailure`, 이 창에는 행이 생기지 않음).
+  DB에 한 번 물어 추적기의 답을 고친다(`QMUtils.handleTransactionEndFailure`, 이 창에는 행이 생기지 않음).
+
+### 실패한 커밋과 중단된 트랜잭션 (2026-12-08, 앱 변경 287)
+
+- 커밋·롤백 이벤트는 호출이 성공한 뒤에만 낸다. 전에는 `JDBCExecutionContext.commit/rollback`이 `finally`에서 알려, 실패한 커밋(지연 제약 위반)이
+  "transaction END committed=true"로 이 창에 남았다. 이제 실패하면 그 스레드가 DB에 묻고, 서버가 트랜잭션을 롤백했으면 롤백(committed=false)을 낸다.
+  남았거나 답이 없으면 이벤트가 없다(트랜잭션은 열린 채).
+- PostgreSQL 중단된 트랜잭션: 앱이 보내는 커밋은 보내지 않으므로 이벤트가 없다. 입력한 `COMMIT`·`END`는 문장 행(성공) 뒤에 롤백 이벤트가 한 번 나오고,
+  쿼리 창의 메시지 탭에 "An earlier error had aborted the transaction: the database rolled it back. Nothing was committed."가 붙는다
+  ([transactions.md](transactions.md) "기록과 서버가 다를 때"의 "287").
+- 남은 것(보고만): 취소한 저장의 문장이 `ERROR 0`으로 기록·집계되는 것, 서버가 끝낸 트랜잭션의 로그 행이 "없음" 요약 아래 보이는 것.
 - 세이브포인트까지의 롤백은 쿼리 관리자 기록에서 트랜잭션을 닫지 않는다(`QMMTransactionInfo.rollback`, 앱 변경 302). 전에는 수집기가 세이브포인트를 기록하지
   않아 트랜잭션 전체를 "롤백됨"으로 닫았다.
 - 앱 변경 282에서 실행한 SQL 스크립트 작업은 세션의 자동 커밋을 그대로 써서 `INSERT`를 커밋했다(설계대로이지만 실패한 작업의 앞 문장이 남는다).
@@ -325,3 +335,5 @@ PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던
   트랜잭션 행, 트랜잭션 로그(지난 트랜잭션 포함), 데이터 적재, 표 저장의 세이브포인트 롤백, 스마트 커밋.
 - 2026-12-08 "기록을 끈 세션" 검토 뒤: 그 세션의 커밋·롤백이 실패하면 실패한 호출의 스레드가 DB에 한 번 묻는다(앱 변경 306). 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: 데이터 적재의 실패한 커밋·롤백, 무효화한 연결의 롤백, 상태 줄과 닫기·끊기·종료 질문.
+- 2026-12-08 "실패한 커밋과 중단된 트랜잭션"(앱 변경 287): 성공한 커밋·롤백만 이벤트를 내고, 실패하면 DB에 물어 롤백을 낸다. PostgreSQL 중단된 트랜잭션의
+  입력한 COMMIT·END는 롤백 이벤트. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 커밋·롤백 이벤트 행, 스마트 커밋, 트랜잭션 로그, 상태 줄.

@@ -22,6 +22,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
@@ -92,6 +93,9 @@ import java.util.Map;
  *   (docs/chromite/idle-transactions.md "트랜잭션 상태")
  * - 2026-11-09 조회만 한 트랜잭션 끝내기: 한 번에 끝내기({@link #endReadOnlyTransaction})와 연결 종류 설정의 자동으로 끝내기
  *   ({@link #endReadOnlyAfterWork}) (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
+ * - 2026-12-08 {@link #commitOrRollback}: 자동 커밋 모드에서도 드라이버가 트랜잭션이 오류로 중단됐다고 하면 COMMIT 문장을 보내지 않고
+ *   실패한다(수동 커밋 모드의 트랜잭션 관리자 커밋과 같은 규칙). PostgreSQL은 중단된 트랜잭션의 COMMIT을 롤백하고 성공으로 답해, 커밋으로
+ *   기록했다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public final class IdleTransactionMonitor {
 
@@ -440,6 +444,10 @@ public final class IdleTransactionMonitor {
         }
         for (int i = 0; i < MAX_NESTED_COMMITS; i++) {
             if (txnManager.isAutoCommit()) {
+                if (commit && context instanceof DBCTransactionProbe probe && probe.isTransactionAborted()) {
+                    // As the transaction manager's commit in manual commit mode: the database would roll back and report success
+                    throw new DBCException(DBCTransactionProbe.ABORTED_COMMIT_MESSAGE);
+                }
                 try (DBCStatement statement = DBUtils.createStatement(session, commit ? "COMMIT" : "ROLLBACK", false)) { //$NON-NLS-1$ //$NON-NLS-2$
                     statement.executeStatement();
                 }

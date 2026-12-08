@@ -35,6 +35,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/transactions.md "연결이 끊긴 쿼리")
  * - 2026-12-06 읽기 전용 연결에서 보내지 않은 시작 쿼리 알림 문구(model_connection_bootstrap_refused) 추가 (앱 변경 284,
  *   docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
+ * - 2026-12-08 직접 입력한 COMMIT·END가 중단된 트랜잭션을 끝냈을 때 그 문장의 메시지(model_jdbc_aborted_transaction_rolled_back) 추가
+ *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -90,6 +92,7 @@ public class ModelMessages extends NLS {
     public static String model_jdbc_drop_index;
     public static String model_jdbc_drop_table;
     public static String model_jdbc_drop_table_column;
+    public static String model_jdbc_aborted_transaction_rolled_back;
     public static String model_jdbc_exception_bad_savepoint_object;
     public static String model_jdbc_exception_could_not_bind_statement_parameter;
     public static String model_jdbc_exception_internal_jdbc_driver_error;

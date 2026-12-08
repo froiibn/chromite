@@ -19,6 +19,7 @@ package com.seizia.chromite.model.exec.jdbc;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCTransactionProbe;
 import com.seizia.chromite.model.sql.SQLDialect;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -42,6 +43,10 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/idle-transactions.md "트랜잭션 상태")
+ * - 2026-12-08 {@link #readDriverTransaction}, {@link #readDriver}, {@link #isAborted}, {@link #abortedCommitError}: 왕복 없이 드라이버가
+ *   아는 트랜잭션 상태(PostgreSQL 프로토콜 상태). 앱이 보내는 커밋은 중단된 트랜잭션에 보내지 않고, 직접 입력한 COMMIT·END가 중단된
+ *   트랜잭션을 끝냈으면 롤백으로 기록한다. 판단을 한곳(방언)에 두어 문맥·세션·Chromite Agent가 같은 규칙을 쓴다 (앱 변경 287,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public interface JDBCTransactionProbe {
 
@@ -54,6 +59,55 @@ public interface JDBCTransactionProbe {
      */
     @Nullable
     DBCServerTransaction probeTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException;
+
+    /**
+     * What the driver already knows about the session's transaction, without a round trip and without starting one.
+     * Must not throw.
+     *
+     * @return {@link DBCServerTransaction#NONE} (no transaction), a holding answer with
+     * {@link DBCServerTransaction.Hold#ABORTED} (an error aborted it: a commit would roll it back), or null when the
+     * driver cannot tell or the transaction is open and not aborted
+     */
+    @Nullable
+    default DBCServerTransaction readDriverTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
+        return null;
+    }
+
+    /**
+     * {@link #readDriverTransaction} through the data source's dialect, without throwing.
+     *
+     * @return the answer, or null when the dialect or the driver cannot tell
+     */
+    @Nullable
+    static DBCServerTransaction readDriver(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
+        if (!(dataSource.getSQLDialect() instanceof JDBCTransactionProbe probe)) {
+            return null;
+        }
+        try {
+            return probe.readDriverTransaction(dataSource, connection);
+        } catch (Throwable e) {
+            Log.getLog(JDBCTransactionProbe.class).debug("Can't read the driver's transaction state: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Whether the driver knows that an error aborted the session's transaction (a commit would end it with a rollback).
+     * False when it cannot tell.
+     */
+    static boolean isAborted(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
+        DBCServerTransaction state = readDriver(dataSource, connection);
+        return state != null && state.holds().contains(DBCServerTransaction.Hold.ABORTED);
+    }
+
+    /**
+     * The failure of a commit that was not sent because the transaction is aborted ({@link #isAborted}). No SQL state:
+     * PostgreSQL's 25P02 would send the error to the execution recovery, which ends an aborted transaction.
+     */
+    @NotNull
+    static SQLException abortedCommitError() {
+        return new SQLException(DBCTransactionProbe.ABORTED_COMMIT_MESSAGE);
+    }
 
     /**
      * Asks through the data source's dialect, without throwing.
