@@ -149,6 +149,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   {@link Runner}의 문장은 문장을 열기 전에도 기다림({@link Runner#awaitConnection}, Oracle은 문장을 열 때 연결 잠금을 기다림).
  *   세 경로의 취소가 기다림을 끝내 문장·호출이 실행되지 않는다. 전에는 드라이버의 연결 잠금에서 기다리는 문장에 취소를 보내지 않아, 취소한 문장(쓰기 포함)이 앞 문장이 끝난 뒤 실행되고 호출은 정상 결과를 돌려줬다. {@link Runner#track}은
  *   기다림이 취소되면 {@link SQLException}을 던진다 (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
+ * - 2026-12-08 {@link #endTransaction}의 커밋과 {@link #runAtomic}의 커밋은 드라이버가 트랜잭션이 오류로 중단됐다고 하면 보내지 않는다
+ *   ({@link JDBCTransactionProbe#isAborted}). PostgreSQL은 중단된 트랜잭션의 커밋을 롤백하고 성공으로 답해, commitTransaction이 "끝냄"으로
+ *   답했다. commitTransaction은 실패하고 트랜잭션은 열린 채 남으며, 원자 호출은 다른 실패처럼 롤백한다 (앱 변경 287,
+ *   docs/chromite/ai-agent.md "트랜잭션 안전")
  */
 public final class AgentSql {
 
@@ -253,6 +257,9 @@ public final class AgentSql {
         "the user's query windows would switch with it"; //$NON-NLS-1$
     private static final String SHARED_SWITCH_INSTEAD = "Qualify the names in the SQL with their database and schema instead, " + //$NON-NLS-1$
         "or ask the user to switch the database in a query window; getCurrentDatabase shows the session's database and schema."; //$NON-NLS-1$
+    // An atomic call whose transaction an error aborted: its work is rolled back, as on any failure of the call
+    private static final String ATOMIC_ABORTED_MESSAGE = "Not committed: an error aborted the call's transaction, " + //$NON-NLS-1$
+        "so none of its work was kept (rolled back)."; //$NON-NLS-1$
 
     private static final int MAX_CONTEXTS = 4;
     // Errors in a row while moving to the next result, after which the reading stops (a driver that keeps throwing)
@@ -391,7 +398,7 @@ public final class AgentSql {
                             : runReadOnly(connection, family, runner, work);
                         case NATIVE -> work.run(connection, runner);
                         case ATOMIC -> connection.getAutoCommit()
-                            ? runAtomic(connection, runner, work)
+                            ? runAtomic(dataSource, connection, runner, work)
                             : work.run(connection, runner);
                         case ROLLBACK -> runRolledBack(connection, runner, work);
                     };
@@ -581,11 +588,19 @@ public final class AgentSql {
 
     // Auto-commit context, nothing pending: the call's own statements in one transaction (what auto-commit would keep anyway,
     // without half-applied batches); a failure rolls back only this call's own work
-    private static <T> T runAtomic(@NotNull Connection connection, @NotNull Runner runner, @NotNull Work<T> work)
-        throws Exception {
+    private static <T> T runAtomic(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Connection connection,
+        @NotNull Runner runner,
+        @NotNull Work<T> work
+    ) throws Exception {
         try {
             connection.setAutoCommit(false);
             T result = work.run(connection, runner);
+            if (JDBCTransactionProbe.isAborted(dataSource, connection)) {
+                // PostgreSQL would roll the aborted transaction back and report success: the call must not say it committed
+                throw new SQLException(ATOMIC_ABORTED_MESSAGE);
+            }
             connection.commit();
             return result;
         } catch (Exception e) {
@@ -705,6 +720,10 @@ public final class AgentSql {
                     DBPDataSource dataSource = agentContext.context.getDataSource();
                     // Commit until the database has no transaction left (SQL Server: one COMMIT per nested BEGIN TRAN)
                     for (int i = 0; i < MAX_NESTED_COMMITS && (i == 0 || isStillOpen(dataSource, connection)); i++) {
+                        if (commit && JDBCTransactionProbe.isAborted(dataSource, connection)) {
+                            // PostgreSQL would roll the aborted transaction back and report success; it stays pending
+                            throw JDBCTransactionProbe.abortedCommitError();
+                        }
                         if (connection.getAutoCommit()) {
                             // A transaction begun explicitly (BEGIN TRAN, BEGIN): the drivers refuse commit() in auto-commit mode
                             try (Statement statement = connection.createStatement()) {

@@ -60,7 +60,11 @@ import java.util.concurrent.Executor;
  *   기록을 끈 세션의 커밋·롤백도 성공하면 {@link QMUtils#handleUnloggedTransactionEnd}로 기록과 추적기에 반영 (앱 변경 306,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 기록을 끈 세션의 {@link #commit()}·{@link #rollback()}·{@link #rollback(Savepoint)}이 실패하면 예외를 그대로 넘기기 전에 이
- *   스레드에서 DB에 한 번 묻는다({@link QMUtils#handleUnloggedTransactionFailure}): 앞선 커밋 뒤 정한 "없음"이 남은 행을 가렸다
+ *   스레드에서 DB에 한 번 묻는다({@code QMUtils.handleUnloggedTransactionFailure}): 앞선 커밋 뒤 정한 "없음"이 남은 행을 가렸다
+ * - 2026-12-08 {@link #commit()}: 드라이버가 트랜잭션이 이미 실패(PostgreSQL 중단)라고 하면 커밋을 보내지 않고 영어 예외로 실패한다.
+ *   pgjdbc는 중단된 트랜잭션의 커밋을 오류 없이 롤백으로 바꿔, 앱이 커밋했다고 기록했다. 커밋·롤백이 실패하면 기록을 켠 세션도 DB에
+ *   묻는다({@link QMUtils#handleTransactionEndFailure}): 트랜잭션이 없어졌으면 롤백으로 기록하고, 남았거나 답이 없으면 열린 채 둔다
+ *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -333,6 +337,10 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     {
         Connection original = getOriginal();
         try {
+            if (JDBCTransactionProbe.isAborted(context.getDataSource(), original)) {
+                // Not sent: the database would roll the aborted transaction back and report success
+                throw JDBCTransactionProbe.abortedCommitError();
+            }
             context.driverCallStarted(null);
             try {
                 original.commit();
@@ -340,7 +348,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 context.driverCallEnded();
             }
         } catch (SQLException | RuntimeException e) {
-            unloggedTransactionFailed();
+            QMUtils.handleTransactionEndFailure(context, isLoggingEnabled());
             throw e;
         }
 
@@ -364,7 +372,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 context.driverCallEnded();
             }
         } catch (SQLException | RuntimeException e) {
-            unloggedTransactionFailed();
+            QMUtils.handleTransactionEndFailure(context, isLoggingEnabled());
             throw e;
         }
 
@@ -583,7 +591,7 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 context.driverCallEnded();
             }
         } catch (SQLException | RuntimeException e) {
-            unloggedTransactionFailed();
+            QMUtils.handleTransactionEndFailure(context, isLoggingEnabled());
             throw e;
         }
 
@@ -591,13 +599,6 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
             QMUtils.getDefaultHandler().handleTransactionRollback(context, qmSavepoint);
         } else {
             QMUtils.handleUnloggedTransactionEnd(context, false, qmSavepoint);
-        }
-    }
-
-    // A failed commit or rollback with logging off: the database is asked now, after the driver call ended
-    private void unloggedTransactionFailed() {
-        if (!isLoggingEnabled()) {
-            QMUtils.handleUnloggedTransactionFailure(context);
         }
     }
 

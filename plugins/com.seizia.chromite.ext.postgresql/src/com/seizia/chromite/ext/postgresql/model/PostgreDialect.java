@@ -77,6 +77,9 @@ import java.util.*;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기").
  * - 2026-11-28 Chromite: {@link #readServerSessionId}: the backend PID for the query window tab, from the driver without a
  *   statement (docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호").
+ * - 2026-12-08 Chromite: {@link #readDriverTransaction}: the protocol state {@link #probeTransaction} reads (one read, shared
+ *   helpers), alone, for a commit the app must not send to an aborted transaction and for a typed COMMIT/END that ended
+ *   one with a rollback (app change 287, docs/chromite/transactions.md "기록과 서버가 다를 때").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -146,22 +149,19 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
     @Nullable
     @Override
     public DBCServerTransaction probeTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) throws SQLException {
-        if (!(dataSource instanceof PostgreDataSource pgDataSource) || !(pgDataSource.getServerType() instanceof PostgreServerPostgreSQL)) {
+        if (!isPostgreSQLServer(dataSource)) {
             return null;
         }
         String state;
         try {
-            Object value = connection.getClass().getMethod("getTransactionState").invoke(connection); //$NON-NLS-1$
-            state = value == null ? null : value.toString();
+            state = readProtocolState(connection);
         } catch (ReflectiveOperationException | RuntimeException e) {
             // Not pgjdbc: without the protocol state a query could start a transaction
             return null;
         }
-        if ("IDLE".equals(state)) { //$NON-NLS-1$
-            return DBCServerTransaction.NONE;
-        }
-        if ("FAILED".equals(state)) { //$NON-NLS-1$
-            return DBCServerTransaction.holding(EnumSet.of(DBCServerTransaction.Hold.ABORTED));
+        DBCServerTransaction known = fromProtocolState(state);
+        if (known != null) {
+            return known;
         }
         if (!"OPEN".equals(state)) { //$NON-NLS-1$
             return DBCServerTransaction.FAILED;
@@ -199,6 +199,48 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         // Reads only: no changes, not begun explicitly (auto-commit), and the locks are those of plain reads
         return DBCServerTransaction.holding(holds, readLocksOnly && !holds.contains(DBCServerTransaction.Hold.CHANGES)
             && !holds.contains(DBCServerTransaction.Hold.EXPLICIT));
+    }
+
+    /**
+     * The protocol state {@link #probeTransaction} reads first, alone: no transaction, or one an error aborted (the server
+     * ends it with a rollback at COMMIT). Only PostgreSQL servers, as {@link #probeTransaction}; another server type or
+     * driver behind this dialect answers null (not known to be aborted).
+     */
+    @Nullable
+    @Override
+    public DBCServerTransaction readDriverTransaction(@NotNull DBPDataSource dataSource, @NotNull Connection connection) {
+        if (!isPostgreSQLServer(dataSource)) {
+            return null;
+        }
+        try {
+            return fromProtocolState(readProtocolState(connection));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // Not pgjdbc
+            return null;
+        }
+    }
+
+    private static boolean isPostgreSQLServer(@NotNull DBPDataSource dataSource) {
+        return dataSource instanceof PostgreDataSource pgDataSource && pgDataSource.getServerType() instanceof PostgreServerPostgreSQL;
+    }
+
+    // pgjdbc's TransactionState (IDLE, OPEN, FAILED): the server's last ReadyForQuery status, kept by the driver
+    @Nullable
+    private static String readProtocolState(@NotNull Connection connection) throws ReflectiveOperationException {
+        Object value = connection.getClass().getMethod("getTransactionState").invoke(connection); //$NON-NLS-1$
+        return value == null ? null : value.toString();
+    }
+
+    // The answer the protocol state gives by itself; null for OPEN (the locks decide) and anything unknown
+    @Nullable
+    private static DBCServerTransaction fromProtocolState(@Nullable String state) {
+        if ("IDLE".equals(state)) { //$NON-NLS-1$
+            return DBCServerTransaction.NONE;
+        }
+        if ("FAILED".equals(state)) { //$NON-NLS-1$
+            return DBCServerTransaction.holding(EnumSet.of(DBCServerTransaction.Hold.ABORTED));
+        }
+        return null;
     }
 
     private static class DialectFeatures extends SQLDialectFeatures {

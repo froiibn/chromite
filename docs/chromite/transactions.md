@@ -381,6 +381,10 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   "트랜잭션이 아직 열려 있는지 확인하지 못했습니다". 커밋·롤백을 더하지 않는다. 결과 표 저장은 롤백된 변경을 보류 중으로 남긴다. 자세한 것과 DB별 확인:
   [swing-grid-editing.md](swing-grid-editing.md) "커밋이 실패한 저장하고 커밋".
 - 롤백이 실패한 경우의 글("끝내지 못했습니다")은 바꾸지 않았다.
+- 2026-12-08(앱 변경 287): 쿼리 관리자 기록도 같은 답을 따른다. 전에는 `JDBCExecutionContext.commit`이 `finally`에서 커밋을 알려, 실패한 커밋이
+  "transaction END committed=true"로 남았다(스마트 커밋도 그 커밋을 들었다). 이제 성공한 커밋만 커밋으로 알리고, 실패하면 예외를 넘기기 전에 같은 스레드가
+  DB에 묻는다(`QMUtils.handleTransactionEndFailure`): 없음 = 기록을 롤백으로 끝냄, 열림·답 없음 = 기록을 연 채 둠. 위 글은 바뀌지 않았다
+  (아래 "기록과 서버가 다를 때"의 "287").
 
 ## 데이터 전송 원본의 트랜잭션 (2026-12-07, 앱 변경 291)
 
@@ -1259,12 +1263,13 @@ B는 드라이버가 아니라 **앱에서** 기다린다(`JDBCExecutionContext`
     곳(스크립트 작업의 커밋, Agent, 실패한 커밋 뒤, 조회만 한 트랜잭션 끝내기)과 `isNothingToLose`를 부르는 곳(표 저장, 값 목록, 실행 계획, 내보내기
     읽기, 백업). 닫기·연결 끊기·종료·커밋 방식 전환·자동 커밋 적용·예약 작업의 질문은 기억된 답만 읽고 묻지 않는다.
   - 실패한 호출(2026-12-08 검토 뒤): 기록은 그대로 두고, 예외를 넘기기 전에 실패한 호출의 스레드가 DB에 한 번 묻는다
-    (`QMUtils.handleUnloggedTransactionFailure` → `QMTransactionTracker.refresh`; `JDBCExecutionContext.commit/rollback`,
+    (그때 `QMUtils.handleUnloggedTransactionFailure`, 287부터 기록을 켠 세션과 함께 `QMUtils.handleTransactionEndFailure`
+    → `QMTransactionTracker.refresh`; `JDBCExecutionContext.commit/rollback`,
     `JDBCConnectionImpl.commit/rollback/rollback(Savepoint)`). 앞선 커밋 뒤 정한 "없음"이 남으면 적재 끝의 롤백이 실패하고 연결이 살아 있을 때
     커밋하지 않은 행을 가렸다(열린 트랜잭션을 숨기지 않는다는 원칙). 작업이 아니라 그 호출의 스레드가 드라이버 호출이 끝난 뒤 묻으므로 곁에서
     도는 것이 없다. 질의는 연결에 직접 보내는 방언의 질의라 문장 등록(`statementExecuteStarted`, 앱 변경 309의 기다림)을 거치지 않고, 같은
     스레드라 자기를 기다리지도 않는다. 끊긴 연결은 답이 없다(트랜잭션도 함께 끝남). 원래 예외는 그대로 넘어가고 질의의 실패는 debug로 남긴다.
-    롤백 경고(`JDBCUtils.isRollbackWarning`)는 성공이다. 기록을 켠 경로는 바꾸지 않았다(실패한 커밋을 커밋으로 기록하는 것은 287의 일).
+    롤백 경고(`JDBCUtils.isRollbackWarning`)는 성공이다. 기록을 켠 경로는 이때 바꾸지 않았고 287에서 고쳤다(아래 "287").
 
 고르지 않은 방법: (1) 기록을 끈 세션에서도 `handleTransactionCommit`을 처리기 목록으로 보내기 — 스마트 커밋이 듣고 자동 커밋으로 바꿀 수 있다(세션 변경).
 (2) 추적기에만 알리기 — 상태 줄은 맞지만 트랜잭션 로그가 끝난 문장을 지금 트랜잭션으로 보이고 다음 문장과 섞는다. (3) 289를 호출하는 곳마다
@@ -1295,12 +1300,101 @@ SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
   끝내므로 답이 맞아진다. 그 롤백이 실패하고 연결이 살아 있으면 실패한 호출이 묻는 답(위 "실패한 호출")이 남은 행을 열린 트랜잭션으로 보인다.
 - 적재 끝 롤백이 실패하면 `closeExporter`가 `setAutoCommit` 되돌리기(1021)도 건너뛴다(자동 커밋 연결에서 시작한 적재는 수동 커밋으로 남음).
   이 작업에서 고치지 않았다(보고만).
-- 트랜잭션 로그의 행은 여전히 기록에서 온다. 289에서 서버가 롤백한 뒤에도 실패한 `ROLLBACK`·롤백된 `UPDATE`가 "없음" 요약 아래 행으로 보인다. 287의
-  결정(커밋할 때 서버에 묻기)과 함께 정한다.
-- 287·305(서버가 커밋을 롤백으로 끝냄, 그 전에 스스로 롤백함)는 고치지 않았다(사용자 결정 대기). 측정과 선택지는 이 작업의 보고에 있다. 요약:
-  pgjdbc 42.7.14는 중단된 트랜잭션의 `commit()`을 오류 없이 보내고(`raiseExceptionOnSilentRollback` 같은 설정은 이 판에 없음) 상태를 왕복 없이
-  `BaseConnection.getTransactionState()`(IDLE/OPEN/FAILED)로 준다. MariaDB는 `getContext().getServerStatus()`(이미 `MySQLDialect`의 질의가 씀),
-  ojdbc는 내부 `oracle.jdbc.internal.OracleConnection.getTransactionState()`, mssql-jdbc는 공개 API가 없다(`IF @@TRANCOUNT > 0 COMMIT TRAN`이라 조용함).
+- 트랜잭션 로그의 행은 여전히 기록에서 온다. 289에서 서버가 롤백한 뒤에도 실패한 `ROLLBACK`·롤백된 `UPDATE`가 "없음" 요약 아래 행으로 보인다
+  (287에서도 고치지 않음, 보고만).
+- 287은 아래 "287"에서 고쳤다. 305(서버가 스스로 끝낸 트랜잭션의 알림, 선택지 (f))는 사용자 결정(2026-12-08)으로 하지 않는다: 추적기가 바뀔 때의
+  알림도, "커밋 없이 끝났습니다" 같은 글도 없다. 드라이버 API 조사(그때 기록): pgjdbc 42.7.14는 중단된 트랜잭션의 `commit()`을 오류 없이 보내고
+  (`raiseExceptionOnSilentRollback` 같은 설정은 이 판에 없음) 상태를 왕복 없이 `BaseConnection.getTransactionState()`(IDLE/OPEN/FAILED)로 준다.
+  MariaDB는 `getContext().getServerStatus()`(이미 `MySQLDialect`의 질의가 씀), ojdbc는 내부 `oracle.jdbc.internal.OracleConnection.getTransactionState()`,
+  mssql-jdbc는 공개 API가 없다(`IF @@TRANCOUNT > 0 COMMIT TRAN`이라 조용함).
+
+### 287: 커밋은 커밋했을 때만 (2026-12-08, `chromite/commit-says-what-happened`)
+
+사용자 결정(2026-12-08): 위 조사의 셋 중 확실한 둘만 고친다. ② PostgreSQL 중단된 트랜잭션의 커밋, ③ 성공한 커밋만 커밋으로 기록. ①(305의 알림)은 하지 않는다.
+
+재현(시작 커밋 38772fb4fc, 시험 VM PostgreSQL 17·Oracle, 스크래치 작업 공간, 수동 커밋, 시험 개체 `chr_tx`; 중단은 CHECK 제약 위반 UPDATE, 커밋 실패는
+지연 UNIQUE 제약):
+
+- ② Query > Commit, 입력한 `COMMIT`, 닫기 질문의 Commit, "커밋하고 전환", 스크립트 작업 끝 질문의 Commit: 모두 기록 "END committed=true", 추적기 없음,
+  서버는 롤백(행 그대로, `idle`). 오류 창은 없었다(닫기 질문은 그 전에 "중단된 트랜잭션: 롤백만 끝낸다"고 말함). Chromite Agent의 commitTransaction은 "1개 끝냄",
+  서버에는 COMMIT이 가고 행은 그대로. 입력한 `END`는 기록이 열린 채 남았다(서버는 끝남, `END`는 COMMIT으로 분류되지 않음).
+- ③ 결과 표의 저장하고 커밋·Query > Commit의 커밋이 지연 제약으로 실패(PostgreSQL 23505, Oracle ORA-02091): 기록 "END committed=true". 화면 글(#490의
+  "커밋하지 못해 DB가 트랜잭션을 롤백했습니다")은 맞았다. 자동 커밋 세션의 `BEGIN` 트랜잭션에 문맥 커밋(드라이버가 25P01로 거절, 트랜잭션은 남음): 추적기의
+  시작 시각이 지워졌다(실패한 커밋을 알렸음).
+
+근본 원인:
+
+- ② pgjdbc는 중단된(FAILED) 트랜잭션의 `commit()`에 COMMIT을 보내고, 서버는 롤백하며 오류 없이 답한다. 앱이 보내는 커밋
+  (`JDBCExecutionContext.commit`, `JDBCConnectionImpl.commit()`, `AgentSql.endTransaction`·`runAtomic`, 자동 커밋 모드의 `IdleTransactionMonitor.commitOrRollback`)은
+  성공으로 끝나 커밋으로 기록·보고했다. 입력한 COMMIT·END도 서버의 답은 성공이라, 쿼리 창이 COMMIT 뒤 부르는 트랜잭션 관리자 커밋이 커밋으로 기록했다.
+- ③ `JDBCExecutionContext.commit`·`rollback`이 `finally`에서 `handleTransactionCommit`/`handleTransactionRollback`을 불러, 실패한 호출도 끝난 것으로 기록했다.
+  `JDBCConnectionImpl.commit()/rollback()`은 이미 성공한 뒤에만 알렸다(306 이후).
+
+고친 것(번들 넷: `model`, `model.jdbc`, `ext.postgresql`, `model.ai.tools`):
+
+- 드라이버가 아는 상태를 한곳에 둠: `JDBCTransactionProbe.readDriverTransaction`(기본 null = 모름), `readDriver`, `isAborted`. PostgreSQL 구현
+  (`PostgreDialect.readDriverTransaction`)은 `probeTransaction`이 이미 읽는 `getTransactionState()`를 같은 도우미로 읽는다(왕복 없음, 둘째 반영 경로 없음).
+  문맥은 `DBCTransactionProbe.isTransactionAborted`로 내보낸다(모델 번들의 `IdleTransactionMonitor`용).
+- ② 앱이 보내는 커밋은 `isAborted`이면 보내지 않고 영어 예외로 실패한다(`DBCTransactionProbe.ABORTED_COMMIT_MESSAGE`, SQL 상태 없음: 25P02면 실행 복구가 중단된
+  트랜잭션을 롤백한다). 트랜잭션은 그대로 남고 사용자가 롤백한다. 문맥을 처음 열 때의 커밋(검색 경로 설정 뒤)은 중단됐으면 롤백한다(그 세션에는 사용자의 일이 없음).
+- ② 입력한 문장: `JDBCStatementImpl`이 실행 전 중단 여부를 읽고, 성공한 뒤 드라이버가 "없음"이면(`COMMIT`·`END` 등, `ROLLBACK`은 제외해 전처럼 호출한 쪽이
+  기록) 기록을 롤백으로 끝내고 문장의 출력에 경고(SQL 상태 01000)를 붙인다. 수동 커밋의 `COMMIT`이면 문맥에 표시해, 쿼리 창이 이어 부르는 커밋이 커밋을 한 번 더
+  기록하지 않게 한다(`JDBCExecutionContext.abortedTransactionEndedByStatement`; 그때 드라이버가 여전히 "없음"일 때만 따름). PostgreSQL의 `ABORT`도 기록을 롤백으로
+  끝내되 경고는 붙이지 않는다(물은 대로 끝남).
+- ③ 성공한 커밋·롤백만 기록한다. 실패하면 예외를 넘기기 전에 그 스레드가 DB에 묻는다(`QMUtils.handleTransactionEndFailure`, 306의 실패한 호출과 같은 길,
+  기록을 켠 세션까지): 서버에 트랜잭션이 없으면 기록을 롤백으로 끝내고(기록하는 세션은 처리기 목록으로, 끄면 306의 직접 기록) 추적기는 없음, 남았으면 기록은
+  열린 채이고 추적기는 그 답, 답이 없으면(끊긴 연결, 질의가 없는 DB, 질의 실패) 기록은 열린 채 둔다. 묻는 쪽으로 틀리는 이유: 열린 트랜잭션을 "없음"으로 보이면
+  닫기·끊기·종료 질문이 묻지 않고 지나가 커밋하지 않은 일을 조용히 잃게 한다. 열림으로 남은 것은 다음 질문이나 다음 답이 바로잡는다.
+  같은 스레드가 드라이버 호출이 끝난 뒤 묻으므로 곁에서 도는 작업이 없다. 롤백도 같다(롤백 경고는 성공).
+- `IdleTransactionMonitor.commitOrRollback`(자동 커밋 모드의 COMMIT 문장)은 성공한 뒤에만 알렸다(그대로). `TransactionRecoveryGuard`의 두 롤백 알림은 연결이 끊긴
+  세션(트랜잭션도 끝남)에 대한 것이라 맞다(그대로).
+- 스마트 커밋(`SmartCommit.RecoverHandler`)은 알린 커밋을 듣고 자동 커밋으로 돌아간다. 전에는 실패한 커밋도 들었다(실패한 저장하고 커밋 뒤 자동 커밋으로 돌아갈
+  수 있었음). 이제 실패한 커밋은 듣지 않고, 서버가 롤백했으면 롤백으로 듣는다.
+
+새 글:
+
+- 예외(영어): "Not committed: an earlier error aborted the transaction, and the database would roll it back instead of committing it. Nothing was sent.
+  Only a rollback ends an aborted transaction." 거절 뒤의 상태는 말하지 않는다: 개체 편집기 저장(`AbstractCommandContext`)은 실패하면 스스로 롤백한다(앱 변경
+  #230의 결정).
+- Chromite Agent 원자 호출(영어): "Not committed: an error aborted the call's transaction, so none of its work was kept (rolled back)."
+- 문장 출력(`ModelMessages.model_jdbc_aborted_transaction_rolled_back`): "An earlier error had aborted the transaction: the database rolled it back. Nothing was
+  committed." / "앞선 오류로 중단된 트랜잭션이라 DB가 롤백했습니다. 커밋된 것은 없습니다."
+
+부르는 곳에서 보이는 것(거절된 커밋 뒤): Query > Commit·도구 막대·목록 = "PG의 트랜잭션을 끝내지 못했습니다"(예외는 자세히), 닫기·끊기·종료 질문의 Commit =
+"…끝내지 못했습니다. 세션이 열린 채 남습니다"(닫지 않음), 커밋하고 전환 = 커밋 방식을 바꾸지 못했다는 글(수동 커밋 그대로), 자동 커밋 적용 = 그 세션의 이유,
+스크립트 작업 끝 질문 = "트랜잭션을 끝내지 못했습니다. 아직 열려 있습니다" + 예외, 데이터 적재 전 질문 = 적재가 예외로 실패(트랜잭션 그대로),
+Chromite Agent commitTransaction = "Commit failed: " + 예외(열린 것으로 남음). 모두 맞다. 결과 표의 저장하고 커밋은 중단된 트랜잭션에서 저장 문장이 먼저
+실패해 커밋에 닿지 않는다(전후 같음). 개체 편집기 저장은 선택적 동작이 실패해 트랜잭션이 중단된 경우에 닿을 수 있고, 거절 뒤 스스로 롤백한다
+(전에는 커밋으로 보고되었으나 서버는 롤백). 예외 글이 상태를 말하지 않는 이유다.
+
+DB별 적용: 드라이버 상태는 `PostgreServerPostgreSQL`(그 하위 Google Cloud·Timescale 포함)일 때만 읽는다. Greenplum, Redshift, CockroachDB, YugabyteDB,
+Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들을 다시 쓰는 서버 형식과 pgjdbc가 아닌 드라이버는 "모름"(중단 아님)이라 전과 같다
+(같은 프로토콜이라도 서버의 COMMIT 동작을 확인하지 않았으므로 넓히지 않음). 다른 DB의 방언은 읽기를 두지 않아 전과 같다. ③은 모든 DB에 적용된다.
+
+고르지 않은 방법: (1) 드라이버 설정으로 오류 내기 — 번들 pgjdbc 판에 없음. (2) 중단된 트랜잭션의 커밋을 롤백으로 바꿔 보내기 — 사용자가 고른 것이 아닌
+롤백이다(묵시적 롤백 금지). (3) 입력한 COMMIT을 보내지 않기 — 사용자의 문장이다. (4) 커밋 실패 뒤 추적기의 작업으로 묻기 — 실패한 호출 곁에서 도는
+작업이 생긴다(306과 같은 이유). (5) 오류 번호(23505, ORA-02091)로 롤백을 정하기 — DB마다 다르고 서버에 남은 경우를 못 가린다.
+
+확인(고친 빌드, 같은 방법; 관찰 세션의 서버 답):
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| ② Query > Commit (PG) | END committed=true, 없음, 서버 롤백(`idle`) | 이벤트 없음, "끝내지 못했습니다", 기록·추적기 열림(ABORTED), 상태 줄 열림, 서버 `idle in transaction (aborted)` |
+| ② 입력한 COMMIT | END committed=true, 글 없음 | END committed=false 한 번, 메시지 탭에 새 글, 상태 줄 숨김, 서버 `idle`(롤백) |
+| ② 입력한 END | 기록 열림(3문장), 추적기 없음 | END committed=false, 새 글, 기록·추적기 없음, 서버 `idle` |
+| ② 닫기 질문 Commit | END committed=true, 창 닫힘 | "…세션이 열린 채 남습니다", 창 그대로, 서버 중단된 채 |
+| ② 커밋하고 전환 | END committed=true, 자동 커밋 | 전환 실패 글, 수동 커밋 그대로, 서버 중단된 채 |
+| ② 스크립트 작업 끝 질문 Commit | END committed=true, 작업 로그 "서버가 롤백" | 예외를 붙인 "끝내지 못했습니다. 아직 열려 있습니다", 작업 로그 같은 이유, 서버 중단된 채 |
+| ② Agent commitTransaction | "1개 끝냄", 서버 COMMIT(롤백) | "Commit failed: Not committed: …", 열린 것 그대로, 서버 중단된 채(그 뒤 롤백으로 정리) |
+| ② 결과 표 저장하고 커밋 | 저장 문장 실패, 롤백/유지 질문 | 같음 |
+| ② 입력한 ROLLBACK, ROLLBACK TO SAVEPOINT | END committed=false / 추적기 EMPTY | 같음 |
+| ③ 저장하고 커밋, Query > Commit 지연 제약 (PG·Oracle) | END committed=true, #490 글 | END committed=false, #490 글 그대로("…DB가 트랜잭션을 롤백했습니다"), 추적기 없음, 서버 행 그대로 |
+| ③ 자동 커밋 + BEGIN 뒤 문맥 커밋(25P01, PG) | 추적기 시작 시각 지워짐 | 시작 시각 그대로, HOLDING, 서버 `idle in transaction` |
+
+대조(같은 빌드): 네 DB의 Query > Commit/Roll Back과 입력한 COMMIT/ROLLBACK(END committed=true/false 순서 그대로), 302(PG: 기록 열림, 로그 2행), 289(SQL Server:
+전환·끊기·표 복사 질문 없음), 306 적재 질문 Commit(PG: 상태 숨김, 닫기·끊기 묻지 않음), 스마트 커밋의 성공한 커밋(자동 커밋으로 돌아감)이 모두 전과 같았다.
+확인하지 못한 것: 한국어 글은 화면에서 보지 않았다(영어 UI로 시험). `ABORT`는 시험 도구가 문장을 거절해 실행하지 못했다. 스크립트 작업 안의 입력한 COMMIT과
+개체 편집기의 선택적 동작 실패, 답이 없는 실패(끊긴 연결)는 재현하지 않았다.
 
 ## 설계 결정과 이유
 
@@ -1342,9 +1436,9 @@ SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
 - 서버가 스스로 트랜잭션 전체를 롤백하는 경우(SQL Server 교착 상태 희생자 1205·`XACT_ABORT ON`, MariaDB 교착 상태 1213)는 Chromite의 복구가 아니라서
   알리지 않는다. 상태 줄은 2026-11-08부터 실행이 끝날 때 서버에 묻으므로 닫힘으로 바뀐다(SQL Server `XACT_ABORT` 확인,
   [idle-transactions.md](idle-transactions.md) "확인: DB별 경우표"). 롤백되었다는 알림은 아직 없다.
-- PostgreSQL의 중단된 트랜잭션에 Query > Commit을 누르면 서버가 롤백하고 오류가 없다. 번들 pgjdbc 42.7.14에는 이것을 오류로 바꾸는 설정이 없다
-  (2026-12-08 확인, 전에 적은 `raiseExceptionOnSilentRollback`은 이 판에 없음). 2026-12-08 시험에서 대화상자 없이 "커밋됨"으로 기록되었다
-  (앱 변경 287, 위 "기록과 서버가 다를 때").
+- PostgreSQL의 중단된 트랜잭션에 Query > Commit을 누르면 서버가 롤백하고 오류가 없었다(번들 pgjdbc 42.7.14에는 이것을 오류로 바꾸는 설정이 없음).
+  2026-12-08(앱 변경 287)부터 앱이 보내는 커밋은 보내지 않고 실패하며, 입력한 COMMIT·END는 롤백으로 기록된다(위 "기록과 서버가 다를 때"의 "287").
+  PostgreSQL 번들을 다시 쓰는 다른 서버 형식(Greenplum, Redshift, CockroachDB 등)은 드라이버 상태를 읽지 않아 전과 같다.
 - 사용자가 고른 다시 연결 뒤 Chromite Agent의 열린 트랜잭션 기록(`AgentSql`)은 지우지 않는다(모델에서 위 번들을 알 수 없다). 에이전트가 끝내거나 끊을 때 정리된다.
 - 주 문맥(창들이 세션을 함께 쓰는 설정)이나 메타데이터 문맥이 끊기면 여전히 데이터 소스 전체를 다시 연결하고, 다른 창에 열린 트랜잭션이 있으면 #120의 멈춤이 막는다.
   끊긴 격리 세션은 2026-11-08부터 그 세션만 다시 연다("끊긴 세션의 쿼리 창").
@@ -1470,3 +1564,8 @@ SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
 - 2026-12-08 "기록과 서버가 다를 때" 검토 뒤: 기록을 끈 세션의 커밋·롤백이 실패하면 실패한 호출의 스레드가 DB에 한 번 묻는다
   (`QMUtils.handleUnloggedTransactionFailure`). "남은 것"의 롤백 실패 경우를 "실패한 호출"로 옮기고, 적재 중의 "없음"은 한계로 남김. 네 DB 전후 확인,
   306·289 재확인. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 데이터 적재의 실패한 커밋·롤백, 무효화한 연결의 롤백, 상태 줄과 닫기·끊기·종료 질문)
+- 2026-12-08 "기록과 서버가 다를 때"에 "287" 절(`chromite/commit-says-what-happened`, 앱 변경 287 ②③): PostgreSQL 중단된 트랜잭션에 앱이 보내는 커밋은 보내지
+  않고 실패, 입력한 COMMIT·END는 롤백으로 기록하고 문장 출력에 알림, 성공한 커밋·롤백만 기록하고 실패하면 DB에 물어 정함. "실패한 커밋 뒤의 트랜잭션"에
+  한 줄, "남은 것"(305는 사용자 결정으로 하지 않음)과 "남은 일"의 PostgreSQL 줄을 고침. 전후 표와 네 DB 대조. 회귀 테스트는 실행하지 않았다(영향받을 수
+  있는 기능: 모든 커밋·롤백 경로의 쿼리 관리자 기록과 상태 줄, 스마트 커밋, 쿼리 창의 COMMIT/END/ROLLBACK 문장, 문장 실행마다 드라이버 상태 읽기,
+  닫기·끊기·종료·커밋 방식 전환 질문의 Commit, 스크립트 작업 끝 질문, 데이터 적재, 개체 편집기 저장, Chromite Agent commitTransaction·원자 호출)

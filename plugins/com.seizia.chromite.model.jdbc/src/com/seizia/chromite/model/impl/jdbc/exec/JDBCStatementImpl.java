@@ -23,17 +23,24 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCObjectSupplier;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.impl.AbstractStatement;
+import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCTrace;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.DBSQLException;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.SQLQueryType;
+import com.seizia.chromite.model.sql.SQLState;
+import com.seizia.chromite.model.sql.SQLUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.*;
@@ -59,10 +66,16 @@ import java.util.List;
  *   위해 문장 열기 앞의 생성자). 기다리는 동안의 취소는 기다림을 끝내고 문장을 실행하지 않는다. 전에는 드라이버의 연결 잠금에서 기다려
  *   취소를 보낼 수 없었고(다른 세션의 문장을 멈추므로), 취소된 문장이 그 문장이 끝난 뒤 서버에서 실행됐다
  *   (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
+ * - 2026-12-08 오류로 중단된 트랜잭션을 이 문장(직접 입력한 COMMIT·END 등)이 끝내면({@link #recordAbortedTransactionEnd}) 롤백으로 기록하고
+ *   문장의 출력에 DB가 롤백했다고 알린다. PostgreSQL은 중단된 트랜잭션의 COMMIT을 성공으로 답하고 롤백해, 쿼리 창이 커밋으로
+ *   기록했고(END는 기록이 열린 채 남음) 화면에는 아무 말이 없었다. ROLLBACK 문장은 전처럼 호출한 쪽이 기록한다 (앱 변경 287,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
     private static final Log log = Log.getLog(JDBCStatementImpl.class);
+    // PostgreSQL's synonym of ROLLBACK, which the parser does not classify: it ended the transaction as asked
+    private static final String ABORT_KEYWORD = "ABORT";
 
     protected final STATEMENT original;
     protected String query;
@@ -74,6 +87,11 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     private long updateCount;
     private Throwable executeError;
+    // The driver said before the execute that an error had aborted the session's transaction (PostgreSQL)
+    private boolean startedAborted;
+    // Says that this statement ended an aborted transaction with a rollback (getStatementWarnings), once
+    @Nullable
+    private SQLWarning abortedEndWarning;
     private boolean closed;
     // In a tracked driver call (execute or result open): only then a cancel for this statement goes to the driver
     private volatile boolean inDriverCall;
@@ -358,6 +376,8 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     protected void beforeExecute() throws SQLException {
         this.updateCount = -1;
         this.executeError = null;
+        this.startedAborted = false;
+        this.abortedEndWarning = null;
         this.connection.getExecutionContext().lockStatementExecution(this);
 
         if (isQMLoggingEnabled()) {
@@ -380,6 +400,8 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
                 throw e;
             }
         }
+        // Read after the wait: another session's statement on the connection may have aborted or ended the transaction
+        this.startedAborted = isTransactionAborted();
         this.driverCallStarted();
         // Set only inside the tracked call: a session cancel that is being sent never sees this thread
         this.connection.setBlockThread(Thread.currentThread());
@@ -400,6 +422,55 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         this.endBlock();
         if (isQMLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleStatementExecuteEnd(this, this.updateCount, this.executeError);
+        }
+        if (startedAborted && executeError == null) {
+            recordAbortedTransactionEnd();
+        }
+    }
+
+    private boolean isTransactionAborted() {
+        try {
+            return JDBCTransactionProbe.isAborted(connection.getDataSource(), connection.getOriginal());
+        } catch (Throwable e) {
+            log.debug("Can't read the driver's transaction state: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * An aborted transaction accepts only statements that end it. PostgreSQL ends it with a rollback for COMMIT and END
+     * too, and reports success, so the record would stay open (END) or end as committed (the query window commits after
+     * a COMMIT statement). Here the record ends as rolled back and the statement's output says why. A ROLLBACK statement
+     * is left to its caller, as before; ROLLBACK TO SAVEPOINT keeps the transaction, so the driver does not say NONE.
+     */
+    private void recordAbortedTransactionEnd() {
+        JDBCExecutionContext context = connection.getExecutionContext();
+        try {
+            Connection driverConnection = connection.getOriginal();
+            DBCServerTransaction state = JDBCTransactionProbe.readDriver(connection.getDataSource(), driverConnection);
+            String queryString = getQueryString();
+            if (state == null || state.kind() != DBCServerTransaction.Kind.NONE || queryString == null) {
+                return;
+            }
+            SQLQueryType queryType = new SQLQuery(connection.getDataSource(), queryString).getType();
+            if (queryType == SQLQueryType.ROLLBACK) {
+                return;
+            }
+            if (isQMLoggingEnabled()) {
+                QMUtils.getDefaultHandler().handleTransactionRollback(context, null);
+            } else {
+                QMUtils.handleUnloggedTransactionEnd(context, false, null);
+            }
+            if (queryType == SQLQueryType.COMMIT && !driverConnection.getAutoCommit()) {
+                // The query window commits after a COMMIT statement in manual commit: that commit has nothing left to end
+                context.abortedTransactionEndedByStatement();
+            }
+            if (!ABORT_KEYWORD.equalsIgnoreCase(SQLUtils.getFirstKeyword(connection.getDataSource().getSQLDialect(), queryString))) {
+                abortedEndWarning = new SQLWarning(
+                    ModelMessages.model_jdbc_aborted_transaction_rolled_back, SQLState.SQL_01000.getCode());
+            }
+        } catch (Throwable e) {
+            log.debug("Can't record the end of the aborted transaction: " + e.getMessage());
         }
     }
 
@@ -643,6 +714,12 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     public Throwable[] getStatementWarnings() throws DBCException {
         try {
             List<Throwable> warnings = null;
+            SQLWarning abortedEnd = abortedEndWarning;
+            if (abortedEnd != null) {
+                abortedEndWarning = null;
+                warnings = new ArrayList<>();
+                warnings.add(abortedEnd);
+            }
             for (SQLWarning warning = getWarnings(); warning != null; warning = warning.getNextWarning()) {
                 if (warning.getMessage() == null && warning.getErrorCode() == 0) {
                     // Skip trash [Excel driver]

@@ -414,6 +414,12 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
   (직렬화 세션에서 트랜잭션을 시작함)이었고, 수동 커밋 문맥에서만 물었다.
 - 커밋·롤백(`AgentSql.endTransaction`): 자동 커밋 문맥의 명시적 트랜잭션은 `COMMIT`/`ROLLBACK` 문장으로 끝낸다(드라이버가 `commit()`을 거절). 커밋은 DB가 아직
   트랜잭션이 있다고 답하는 동안 되풀이한다(SQL Server 중첩 `BEGIN TRAN`). 쿼리 창의 트랜잭션(`disconnect` 답)은 공용 경로 `IdleTransactionMonitor.commitOrRollback`.
+- 중단된 트랜잭션의 커밋(2026-12-08, 앱 변경 287): PostgreSQL에서 오류가 트랜잭션을 중단시켰으면 `commitTransaction`(그리고 `disconnect` 답의 Commit)은
+  커밋을 보내지 않고 실패한다. 모델이 받는 글: "Commit failed: Not committed: an earlier error aborted the transaction, and the database would roll it back
+  instead of committing it. Nothing was sent. Only a rollback ends an aborted transaction." 트랜잭션은 열린 것으로 남고(`rollbackTransaction`으로 끝냄),
+  전에는 서버가 롤백했는데 "1개 끝냄"으로 답했다. 자동 커밋 연결의 원자 호출은 끝에 중단됐으면 커밋하지 않고 다른 실패처럼 롤백한다: "Not committed: an error
+  aborted the call's transaction, so none of its work was kept (rolled back)." 판단은 쿼리 창과 같은 드라이버 상태다(`JDBCTransactionProbe.isAborted`,
+  [transactions.md](transactions.md) "기록과 서버가 다를 때"의 "287").
 
 ### 감사 기록
 
@@ -2323,6 +2329,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-08 PostgreSQL 중단된 트랜잭션에 `commitTransaction`·원자 호출이 커밋을 보내지 않음(앱 변경 287, `chromite/commit-says-what-happened`): 위
+  "트랜잭션 안전". 측정은 [transactions.md](transactions.md) "기록과 서버가 다를 때"의 "287".
 - 2026-12-08 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤의 에이전트 호출·문장이 앱에서 기다리고, 기다리는 동안의 취소가 그것을 실행하지 않고
   끝냄(앱 변경 309, `chromite/cancel-waiting-statement`): 위 "실행 문맥". 측정은 [transactions.md](transactions.md) "기다리는 문장의 취소".
 - 2026-12-07 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤에서 기다리는 에이전트 문장·쿼리 창 문장에 취소를 보내지 않음(앱 변경 308,
