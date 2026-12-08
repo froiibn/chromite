@@ -42,6 +42,9 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 
 - 진입점: `ObjectExplorerPanel`의 오른쪽 클릭 메뉴 Design(테이블, 뷰 제외)·New Table…(Tables 폴더) → `QueryWindows.designTable/newTable` → `MainFrame`이 탭을 연다.
   같은 테이블의 디자이너가 열려 있으면 그 탭을 보여 준다.
+- 진입점(2026-12-09, 앱 변경 #310): 테이블의 개체 세부 정보 문서(F7, 쿼리 창의 테이블 이름 Ctrl+클릭) 도구 막대의 **디자인** 단추. 탐색기 Design과 같은
+  글자·설명(`explorer_design`, `explorer_design_tip`)·조건(`TableDesignSession.canDesign`)이고 같은 `QueryWindows.designTable`을 부르므로 열린 디자이너는 그 탭을
+  고른다. 아이콘은 디자이너 문서 탭의 테이블 아이콘이다. 디자이너로 열 수 없는 객체(뷰, 스키마, 열, 폴더)의 문서에는 단추가 없다([swing-object-properties.md](swing-object-properties.md) "목록 탭의 칸 편집").
 - `MainFrame`: 디자이너 탭 닫기 확인, Ctrl+S(File > Save)를 활성 디자이너의 Save로, 끝낼 때 확인.
 - MANIFEST: `com.seizia.chromite.model.jdbc`(외래 키 규칙 설정이 `JDBCTableForeignKey`에 있음)를 추가. 세 드라이버 번들(`ext.postgresql`, `ext.mssql`, `ext.mysql`)은
   처음에 선택 의존(`resolution:=optional`)으로 넣었으나, 고급 연결 설정([swing-conn-advanced.md](swing-conn-advanced.md))이 같은 번들을 필수 의존으로 넣어
@@ -398,3 +401,4 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
   저장·스크립트 생성 전 TTL 입력 검사. 위 "새 테이블의 TTL".
 - 2026-12-06 앱 변경 #280(`chromite/table-designer-mysql-primary-key`): MySQL·MariaDB 기본 키를 이름 없이 쓰고, 저장된 키를 바꾸면 한 문장
   `DROP PRIMARY KEY, ADD PRIMARY KEY (…)`, 서버가 거절할 AUTO_INCREMENT 키 변경은 보내기 전에 거절. 위 "MySQL·MariaDB 기본 키 바꾸기".
+- 2026-12-09 앱 변경 #310(`chromite/details-list-edit`): 개체 세부 정보 도구 막대의 디자인 단추를 진입점에 더함. 위 "구조"의 진입점.

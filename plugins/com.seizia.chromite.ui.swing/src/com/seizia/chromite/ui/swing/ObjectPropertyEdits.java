@@ -41,18 +41,25 @@ import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.EventObject;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
  * Editing the properties of a database object in the Properties grid ({@link PropertiesPanel}: the Properties tool window
- * and the Properties tab of Object Details): which properties may be edited, their cell editors, and saving a change.
+ * and the Properties tab of Object Details) and in the list tabs of Object Details ({@link ObjectDetailsPanel}): which
+ * properties may be edited, their cell editors, and saving a change.
  *
  * 설계:
  * <ul>
+ *     <li>속성 그리드와 Object Details 목록 탭이 이 클래스 하나로 편집한다. 목록의 칸은 그 행 객체의 속성 탭에서 고칠 수 있을 때만 고칠 수 있고,
+ *     고치면 속성 탭에서 고친 것과 똑같이 저장된다: 편집 가능 판단({@link #createSource}, {@link #describe}), 편집기({@link #createCellEditor},
+ *     {@link #editInDialog}), 값 읽기·변경 확인·저장({@link #commit})이 같은 코드라서 두 곳이 어긋날 수 없다.</li>
  *     <li>무엇을 고칠 수 있는지는 모델이 정한다. SWT 객체 편집기의 속성 탭처럼 {@link PropertySourceEditable}로 속성을 모으고
  *     {@link ObjectPropertyDescriptor#isEditable}을 묻는다: 객체 관리자({@link DBEObjectEditor})가 있고 편집을 허락하며, 저장된 객체에서는
  *     {@code @Property(updatable = true)}(또는 {@code updatableExpr})인 속성이다. 여기서 더 빼는 것은 이름(Rename, F2가 이름 바꾸기 명령을
@@ -76,6 +83,8 @@ import java.util.function.Function;
  * - 2026-11-08 최초 작성: 속성 창과 Object Details 속성 탭의 속성 편집(SWT 감사 B-E1, B-E2, C-15) (docs/chromite/swing-object-properties.md)
  * - 2026-11-16 숫자 속성의 글 상자가 숫자, 앞의 빼기 부호, (소수 형식이면) 점 하나만 받음({@link NumberInputFilter}, 앱 변경 #142).
  *   지수(1e3)는 받지 않는다: 같은 값을 소수로 쓸 수 있다. 지금 값은 지수 모양이어도 그대로 보인다
+ * - 2026-12-09 Object Details 목록 탭의 칸 편집이 같은 길을 쓰도록 속성 창에 있던 여러 줄 대화상자 열기({@link #editInDialog})와
+ *   값 읽기·변경 확인·저장 순서({@link #commit})를 이리로 옮김 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  */
 final class ObjectPropertyEdits {
 
@@ -258,6 +267,29 @@ final class ObjectPropertyEdits {
     }
 
     /**
+     * A multi-line value is edited in a dialog ({@link #editMultiline}), not in the cell: a double click, or a key that
+     * starts editing, opens it after the event, and a changed text goes to {@code commit}. Called from the table's
+     * {@code editCellAt}. EDT.
+     *
+     * @param event the event that starts editing (a single click does not), null for a key or a call
+     * @return true for a multi-line value: the table starts no cell editor
+     */
+    static boolean editInDialog(@NotNull Component parent, @NotNull Edit edit, @Nullable EventObject event, @NotNull Consumer<String> commit) {
+        if (edit.kind() != Kind.MULTILINE) {
+            return false;
+        }
+        if (!(event instanceof MouseEvent mouseEvent) || mouseEvent.getClickCount() >= 2) {
+            SwingUtilities.invokeLater(() -> {
+                String text = editMultiline(parent, edit);
+                if (text != null) {
+                    commit.accept(text);
+                }
+            });
+        }
+        return true;
+    }
+
+    /**
      * Cell editor that starts from a given value (the property's own value) and needs a double click, as the grid's
      * single click selects the row.
      */
@@ -356,6 +388,41 @@ final class ObjectPropertyEdits {
 
     //////////////////////////////////////////////////////////
     // Save
+
+    /**
+     * A value was edited in a cell: an input that is no value of the property's type is refused with a message, an
+     * unchanged value does nothing, else the change is saved ({@link #apply}) after the cell editor has closed, and
+     * {@code afterSave} reads the shown values again (the saved value, or the old one when the change was canceled or
+     * failed). EDT.
+     */
+    static void commit(
+        @NotNull Component parent,
+        @NotNull ExplorerObjectCommands commands,
+        @NotNull DBNNode node,
+        @NotNull DBSObject object,
+        @NotNull Edit edit,
+        @Nullable Object input,
+        @NotNull Runnable afterSave
+    ) {
+        Object value;
+        try {
+            value = parse(edit, input);
+        } catch (IllegalArgumentException e) {
+            // After the cell editor has closed, as the save below
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(parent),
+                NLS.bind(CoreMessages.properties_invalid_value, input, edit.name()),
+                NLS.bind(CoreMessages.properties_change_title, edit.name()), JOptionPane.WARNING_MESSAGE));
+            return;
+        }
+        if (!isChanged(edit, value)) {
+            return;
+        }
+        // After the cell editor has closed: the save shows dialogs
+        SwingUtilities.invokeLater(() -> {
+            apply(commands, node, object, edit, value);
+            afterSave.run();
+        });
+    }
 
     /**
      * Changes the property and saves it the way the Object Explorer commands do: the script first (Cancel is the default

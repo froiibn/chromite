@@ -32,13 +32,17 @@ import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.navigator.INavigatorListener;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.navigator.meta.DBXTreeNode;
+import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
+import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.DataSourcePropertyFilter;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
+import com.seizia.chromite.runtime.properties.PropertySourceEditable;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -54,6 +58,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
@@ -64,11 +69,13 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EventObject;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -92,7 +99,19 @@ import java.util.stream.Stream;
  *     빼면 Oracle 종속성 탭이 묶음 이름 두 줄만 남는다. 들여 쓴 행이 있는 목록은 정렬하지 않는다(행이 항목에서 떨어지지 않게).</li>
  *     <li>읽기는 탭을 처음 볼 때 작업 스레드에서 한다. 게으른 속성(값마다 DB 조회)은 두 번째로 읽어 행이 먼저 보이고 값이 채워진다(SWT
  *     {@code ObjectListControl}의 지연 읽기와 같은 순서). 문서를 닫거나 새로 고치면 읽기를 취소하고 늦게 온 결과는 번호로 버린다.</li>
- *     <li>행을 두 번 누르거나 Enter를 누르면 Object Explorer에서 그 노드를 고른다. 찾기 상자는 어느 열 글자에든 들어 있는 행만 남긴다.</li>
+ *     <li>행을 두 번 누르거나 Enter를 누르면 Object Explorer에서 그 노드를 고른다. 고칠 수 있는 값의 칸을 두 번 누르면 대신 그 값을 고친다(아래).
+ *     찾기 상자는 어느 열 글자에든 들어 있는 행만 남긴다.</li>
+ *     <li>목록 칸 편집: 칸은 그 행 객체의 속성 탭에서 같은 속성을 고칠 수 있을 때만 고칠 수 있고, 고치면 속성 탭과 똑같이 저장된다(값 하나마다
+ *     스크립트 미리 보기 → 열린 트랜잭션 질문 → 실행, 취소·오류면 모델을 되돌림). 판단·편집기·저장은 속성 탭과 같은 {@link ObjectPropertyEdits}다:
+ *     편집 길을 따로 두면 규칙이 어긋나기 때문이다. 행마다 속성 탭처럼 편집 가능한 속성 원본을 만들고 목록 열과 속성 ID로 맞춘다(그 열의 속성이
+ *     행 객체 클래스에 없으면 고칠 수 없다). 원본 만들기와 가능한 값 읽기는 DB를 읽을 수 있어 그리는 중이나 EDT가 아니라 게으른 값과 함께 읽기
+ *     작업의 두 번째 단계에서 한다. 편집기는 행을 잡아 두므로 정렬·찾기 상자·다시 읽기 뒤에도 누른 행이 바뀐다. 저장한 뒤에는 속성 탭처럼 목록을
+ *     모델에서 다시 읽고 DDL 탭도 다시 읽는다. 속성 탭처럼 고칠 수 있는 값이 있는 행의 읽기 전용 값은 흐리게 보인다. 이름은 칸에서 고치지 않는다
+ *     (F2 이름 바꾸기). 칸 편집은 두 번 누르기로만 시작하고(글자를 쳐서 시작하지 않음), 편집기가 열려 있는 동안 Enter·F2·Delete·메뉴 키는
+ *     탐색기 명령을 부르지 않는다.</li>
+ *     <li>디자인 단추: 문서의 객체가 테이블 디자이너로 열 수 있는 테이블({@link TableDesignSession#canDesign})이면 도구 막대에 Object Explorer의
+ *     디자인 명령(같은 글자·설명, 이미 열린 디자이너는 그 탭을 고름)이 있다. 다른 객체(스키마, 뷰, 열, 폴더)의 문서에는 이 단추를 두지 않는다:
+ *     문서의 객체는 바뀌지 않으므로, 세션 관리자의 스크립트 단추처럼 그 문서에서 쓸 수 없는 명령은 도구 막대에 넣지 않는다.</li>
  *     <li>DDL 탭: View DDL로 DDL을 볼 수 있는 객체({@link ObjectScripts#canScriptCreate})는 마지막 탭이 DDL이다. View DDL과 같은 생성기와
  *     보기({@link DdlViewerPanel}, Oracle DDL 형식 포함)를 써서 글이 같다(SQL Server는 {@code USE}/{@code GO}로 시작). 처음 볼 때 작업 스레드에서
  *     읽고, 오류는 View DDL 오류 창의 첫 줄(권한 없음 등)과 서버의 글로 보인다. SWT 객체 편집기의 DDL 탭에 해당한다.</li>
@@ -115,6 +134,8 @@ import java.util.stream.Stream;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-04 DDL 탭({@link DdlView}), 목록 탭의 오른쪽 클릭 메뉴·메뉴 키·F2·Delete(Object Explorer의 명령), 여러 행 선택, 다른 곳의 변경을
  *   내비게이터 사건으로 반영 (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-09 목록 탭의 칸 편집(속성 탭과 같은 규칙과 저장)과 도구 막대의 디자인 단추. 12-04(#249)에 목록 안 편집을 뺀 결정을 사용자가 바꿈
+ *   (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -141,6 +162,10 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * Gives the rows and the lists their Object Explorer context menu and keys.
      */
     private final ObjectExplorerPanel explorer;
+    /**
+     * Saves a value edited in a list (script preview, transaction question, execution), as the Properties tab does.
+     */
+    private final ExplorerObjectCommands objectCommands;
     private final INavigatorListener navigatorListener = this::navigatorNodeChanged;
     /**
      * The Properties tab of an object (not of a folder), first as in the SWT object editor.
@@ -169,7 +194,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     /**
      * @param reveal       selects a node in Object Explorer (double click on a row)
-     * @param queryWindows opens a property change script in a query window
+     * @param queryWindows opens a property change script in a query window, and the table designer (Design)
      * @param explorer     the context menu and keys of the rows and lists (Object Explorer's commands)
      */
     ObjectDetailsPanel(@NotNull DBNDatabaseNode node, @NotNull Consumer<DBNNode> reveal, @NotNull ObjectExplorerPanel.QueryWindows queryWindows,
@@ -178,6 +203,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         this.node = node;
         this.reveal = reveal;
         this.explorer = explorer;
+        objectCommands = new ExplorerObjectCommands(this, List::of, queryWindows);
         propertiesPanel = node instanceof DBNDatabaseFolder ? null : new PropertiesPanel(queryWindows, false);
 
         JLabel titleLabel = new JLabel(ObjectExplorerPanel.getNodeText(node), NodeIcons.getNodeIcon(node, false), SwingConstants.LEADING);
@@ -220,6 +246,21 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         toolBar.setOpaque(false);
         toolBar.setBorder(UiSizes.createPadding(UiSizes.TOOL_WINDOW_TOOL_BAR_PADDING));
         toolBar.add(UiIcons.createActionButton(refreshAction, "refresh")); //$NON-NLS-1$
+        if (TableDesignSession.canDesign(node.getObject())) {
+            // Object Explorer's Design (its text, description and rule); a document of any other object has no such button, as
+            // a tool bar leaves out a command its document never offers (the session script button of Session Manager)
+            Action designAction = new AbstractAction(CoreMessages.explorer_design) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    if (node.getObject() instanceof DBSEntity table) {
+                        queryWindows.designTable(table);
+                    }
+                }
+            };
+            designAction.putValue(Action.SHORT_DESCRIPTION, CoreMessages.explorer_design_tip);
+            // The table icon of the designer's own document tab
+            toolBar.add(UiIcons.createToolButton(designAction, "table")); //$NON-NLS-1$
+        }
         toolBar.addSeparator();
         toolBar.add(searchField);
         toolBar.add(Box.createHorizontalGlue());
@@ -529,9 +570,18 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     /**
      * One row: the child node and its property values (raw for sorting, {@link #PENDING} while a lazy value is read).
      *
+     * @param edits per value, its editor where the row object's Properties tab edits that property, else null (all null
+     *              until read with the lazy values)
      * @param depth 1 for an inline child of the row above it
      */
-    private record Row(@NotNull DBNNode node, @NotNull Object[] values, int depth) {
+    private record Row(@NotNull DBNNode node, @NotNull Object[] values, @NotNull ObjectPropertyEdits.Edit[] edits, int depth) {
+
+        /**
+         * Some value of the row may be edited (its other values are dimmed, as in the Properties tab).
+         */
+        boolean isEditable() {
+            return Stream.of(edits).anyMatch(Objects::nonNull);
+        }
     }
 
     /**
@@ -558,6 +608,37 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                 super.updateUI();
                 // The renderer is not in the component tree; a new one picks up the colors of a new theme
                 setDefaultRenderer(Object.class, new ValueRenderer(model));
+            }
+
+            @Override
+            public TableCellEditor getCellEditor(int row, int column) {
+                ObjectPropertyEdits.Edit edit = getEdit(row, column);
+                return edit != null ? ObjectPropertyEdits.createCellEditor(edit, ObjectDetailsPanel::formatValue) : super.getCellEditor(row, column);
+            }
+
+            @Override
+            public boolean editCellAt(int row, int column, EventObject e) {
+                ObjectPropertyEdits.Edit edit = getEdit(row, column);
+                if (edit != null) {
+                    // Multi-line text (comments) is edited in a dialog, as in the Properties tab
+                    Row editedRow = model.rows.get(convertRowIndexToModel(row));
+                    if (ObjectPropertyEdits.editInDialog(ObjectDetailsPanel.this, edit, e, text -> commitEdit(editedRow, edit, text))) {
+                        return false;
+                    }
+                }
+                return super.editCellAt(row, column, e);
+            }
+
+            /**
+             * The editor of the value in a view cell, null for the name column and for a value the user may not change.
+             */
+            @Nullable
+            private ObjectPropertyEdits.Edit getEdit(int row, int column) {
+                if (row < 0 || column < 0 || row >= getRowCount() || column >= getColumnCount()) {
+                    return null;
+                }
+                int modelColumn = convertColumnIndexToModel(column);
+                return modelColumn == 0 ? null : model.rows.get(convertRowIndexToModel(row)).edits()[modelColumn - 1];
             }
         };
         @Nullable
@@ -587,7 +668,11 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             table.addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseClicked(MouseEvent e) {
-                    if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
+                    // A value the user may change is edited by the double click (its cell editor); the name and the other
+                    // values select the node in Object Explorer
+                    int row = table.rowAtPoint(e.getPoint());
+                    int column = table.columnAtPoint(e.getPoint());
+                    if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && !(row >= 0 && column >= 0 && table.isCellEditable(row, column))) {
                         revealSelected();
                     }
                 }
@@ -619,7 +704,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             table.getActionMap().put("chromite.reveal", new AbstractAction() { //$NON-NLS-1$
                 @Override
                 public void actionPerformed(ActionEvent e) {
-                    revealSelected();
+                    if (!table.isEditing()) {
+                        revealSelected();
+                    }
                 }
             });
             // The context menu key and Shift+F10 show the menu at the selected row
@@ -629,10 +716,13 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             table.getActionMap().put("chromite.menu", new AbstractAction() { //$NON-NLS-1$
                 @Override
                 public void actionPerformed(ActionEvent e) {
-                    showMenu(null);
+                    if (!table.isEditing()) {
+                        showMenu(null);
+                    }
                 }
             });
-            // Rename and Delete as on Object Explorer's tree (its bindings of these keys)
+            // Rename and Delete as on Object Explorer's tree (its bindings of these keys). A key the open cell editor does
+            // not use itself (F2 in a text field, Delete in a combo box) reaches these bindings too: it does nothing then
             for (KeyStroke key : EXPLORER_KEYS) {
                 String actionKey = "chromite.explorerKey." + key.getKeyCode(); //$NON-NLS-1$
                 table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, actionKey);
@@ -640,12 +730,16 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                     @Override
                     public void actionPerformed(ActionEvent e) {
                         List<DBNNode> selected = getSelectedNodes();
-                        if (!selected.isEmpty()) {
+                        if (!selected.isEmpty() && !table.isEditing()) {
                             explorer.runKey(selected, key);
                         }
                     }
                 });
             }
+            // Only a double click edits a value: a typed key does not start the cell editor (F2 renames, as before)
+            table.putClientProperty("JTable.autoStartsEdit", Boolean.FALSE); //$NON-NLS-1$
+            table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
+            model.setEditListener(this::commitEdit);
             JScrollPane scrollPane = new JScrollPane(table);
             scrollPane.setBorder(BorderFactory.createEmptyBorder());
             add(scrollPane, BorderLayout.CENTER);
@@ -776,7 +870,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         log.debug("Error reading the list of " + node.getNodeDisplayName(), e);
                         SwingUtilities.invokeLater(() -> {
                             if (loadSerial == serial) {
-                                model.setContent(List.of(), List.of());
+                                setContent(List.of(), List.of());
                                 setStatus(NLS.bind(ObjectExplorerMessages.oe_details_error,
                                     folder != null ? ObjectExplorerPanel.getNodeText(folder) : ObjectExplorerPanel.getNodeText(node), ErrorText.describe(e)));
                             }
@@ -845,7 +939,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         values[i] = readValue(monitor, property, object);
                     }
                 }
-                rows.add(new Row(child, values, depths.get(entry)));
+                rows.add(new Row(child, values, new ObjectPropertyEdits.Edit[columns.size()], depths.get(entry)));
             }
             // As ObjectListControl: an optional property is a column only if some row has a value (lazy ones are kept)
             List<Integer> keep = new ArrayList<>();
@@ -857,12 +951,12 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             }
             List<ObjectPropertyDescriptor> keptColumns = keep.stream().map(columns::get).toList();
             List<Row> keptRows = rows.stream()
-                .map(row -> new Row(row.node(), keep.stream().map(i -> row.values()[i]).toArray(), row.depth()))
+                .map(row -> new Row(row.node(), keep.stream().map(i -> row.values()[i]).toArray(), new ObjectPropertyEdits.Edit[keep.size()], row.depth()))
                 .toList();
             boolean readLazy = anyLazy;
             SwingUtilities.invokeLater(() -> {
                 if (loadSerial == serial) {
-                    model.setContent(keptColumns, keptRows);
+                    setContent(keptColumns, keptRows);
                     installComparators();
                     packColumns();
                     applySearch();
@@ -870,10 +964,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         : NLS.bind(ObjectExplorerMessages.oe_details_count, keptRows.size()));
                 }
             });
-            if (!readLazy) {
-                return;
-            }
-            // Second pass: the lazy values (one database read each), shown in batches
+            // Second pass: the lazy values (one database read each) and the editors of the values the user may change (as
+            // the row object's Properties tab reads them, with their possible values), shown in batches. Not while painting:
+            // building a property source and reading possible values may read the database
             List<Runnable> batch = new ArrayList<>();
             for (int rowIndex = 0; rowIndex < keptRows.size(); rowIndex++) {
                 if (monitor.isCanceled()) {
@@ -887,9 +980,11 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         lazyValues[i] = object == null ? null : readValue(monitor, keptColumns.get(i), object);
                     }
                 }
+                ObjectPropertyEdits.Edit[] edits = readEdits(monitor, row.node(), object, keptColumns);
                 int finalRow = rowIndex;
                 batch.add(() -> {
                     System.arraycopy(lazyValues, 0, row.values(), 0, lazyValues.length);
+                    System.arraycopy(edits, 0, row.edits(), 0, edits.length);
                     model.fireTableRowsUpdated(finalRow, finalRow);
                 });
                 if (batch.size() >= LAZY_BATCH || rowIndex == keptRows.size() - 1) {
@@ -958,6 +1053,74 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             if (viewRow >= 0) {
                 reveal.accept(model.rows.get(table.convertRowIndexToModel(viewRow)).node());
             }
+        }
+
+        /**
+         * A value of a row was edited: saved as its Properties tab saves it ({@link ObjectPropertyEdits#commit}), then the
+         * list is read again from the model (the saved value, or the old one when the change was canceled or failed) and
+         * the DDL tab reads the object's DDL again when shown. EDT.
+         *
+         * @param row the row edited, kept from the start of the edit (the list may be sorted, filtered or read again)
+         */
+        private void commitEdit(@NotNull Row row, @NotNull ObjectPropertyEdits.Edit edit, @Nullable Object input) {
+            if (!(row.node() instanceof DBNDatabaseNode databaseNode) || databaseNode.getObject() == null) {
+                return;
+            }
+            ObjectPropertyEdits.commit(ObjectDetailsPanel.this, objectCommands, databaseNode, databaseNode.getObject(), edit, input, () -> {
+                if (!disposed && views.contains(this)) {
+                    load(false);
+                }
+                if (ddlView != null) {
+                    ddlView.readAgain();
+                }
+            });
+        }
+
+        /**
+         * Job thread: the editors of a row's values, as the row object's own Properties tab has them: its editable property
+         * source ({@link ObjectPropertyEdits#createSource}) and, for each column whose property the object has, that source's
+         * property with the column's id ({@link ObjectPropertyEdits#describe}). Nothing is editable when that fails.
+         */
+        @NotNull
+        private ObjectPropertyEdits.Edit[] readEdits(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull DBNNode child,
+            @Nullable Object object,
+            @NotNull List<ObjectPropertyDescriptor> columns
+        ) {
+            ObjectPropertyEdits.Edit[] edits = new ObjectPropertyEdits.Edit[columns.size()];
+            // An object that is its own property source shows read-only properties in its Properties tab
+            if (object == null || object instanceof DBPPropertySource) {
+                return edits;
+            }
+            try {
+                PropertySourceEditable source = ObjectPropertyEdits.createSource(child, object);
+                if (source == null) {
+                    return edits;
+                }
+                for (int i = 0; i < columns.size(); i++) {
+                    ObjectPropertyDescriptor column = columns.get(i);
+                    // A column of another class's property shows no value for this row
+                    DBPPropertyDescriptor property = column.getDeclaringClass().isInstance(object) ? source.getProperty(column.getId()) : null;
+                    if (property != null && !property.isHidden()) {
+                        edits[i] = ObjectPropertyEdits.describe(monitor, source, property);
+                    }
+                }
+            } catch (Throwable e) {
+                log.debug("Can't read the editable properties of " + child.getNodeDisplayName(), e);
+                return new ObjectPropertyEdits.Edit[columns.size()];
+            }
+            return edits;
+        }
+
+        /**
+         * Replaces the rows; a value being edited belongs to the rows that are replaced.
+         */
+        private void setContent(@NotNull List<ObjectPropertyDescriptor> columns, @NotNull List<Row> rows) {
+            if (table.isEditing()) {
+                table.getCellEditor().cancelCellEditing();
+            }
+            model.setContent(columns, rows);
         }
 
         /**
@@ -1037,6 +1200,18 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             }
         }
 
+        /**
+         * The object changed (a value edited in a list): the DDL is read again when the tab is shown next, at once when it
+         * is shown now.
+         */
+        void readAgain() {
+            cancel();
+            loaded = false;
+            if (isShowing()) {
+                load();
+            }
+        }
+
         private void load() {
             cancel();
             loaded = true;
@@ -1084,11 +1259,41 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     }
 
     /**
-     * Columns: the node text with its icon, then the properties. Sorting uses the raw values (numbers, dates).
+     * Saves a value edited in a list: the row (kept from the start of the edit), the value's editor and the editor's value.
+     */
+    @FunctionalInterface
+    private interface EditListener {
+        void valueEdited(@NotNull Row row, @NotNull ObjectPropertyEdits.Edit edit, @Nullable Object input);
+    }
+
+    /**
+     * Columns: the node text with its icon, then the properties. Sorting uses the raw values (numbers, dates). A value
+     * is editable where its row has an editor for it ({@link Row#edits}).
      */
     private static final class DetailsModel extends AbstractTableModel {
         private List<ObjectPropertyDescriptor> columns = List.of();
         private List<Row> rows = List.of();
+        @Nullable
+        private EditListener editListener;
+
+        void setEditListener(@NotNull EditListener editListener) {
+            this.editListener = editListener;
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex > 0 && rows.get(rowIndex).edits()[columnIndex - 1] != null;
+        }
+
+        @Override
+        public void setValueAt(Object value, int rowIndex, int columnIndex) {
+            Row row = rows.get(rowIndex);
+            ObjectPropertyEdits.Edit edit = columnIndex > 0 ? row.edits()[columnIndex - 1] : null;
+            if (edit != null && editListener != null) {
+                // The list keeps showing the old value until it is read again after the save
+                editListener.valueEdited(row, edit, value);
+            }
+        }
 
         void setContent(@NotNull List<ObjectPropertyDescriptor> columns, @NotNull List<Row> rows) {
             boolean structure = !columns.equals(this.columns);
@@ -1147,6 +1352,14 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             int modelRow = table.convertRowIndexToModel(row);
             int depth = column == 0 && modelRow >= 0 && modelRow < model.rows.size() ? model.rows.get(modelRow).depth() : 0;
             setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(6 + depth * 18), 0, UIScale.scale(6)));
+            if (!isSelected) {
+                // As the Properties tab: in an object with values the user may change, its read-only values are dimmed
+                int modelColumn = table.convertColumnIndexToModel(column);
+                boolean dimmed = modelColumn > 0 && modelRow >= 0 && modelRow < model.rows.size() && model.rows.get(modelRow).isEditable()
+                    && !model.isCellEditable(modelRow, modelColumn);
+                Color foreground = dimmed ? UIManager.getColor("Label.disabledForeground") : null; //$NON-NLS-1$
+                setForeground(foreground != null ? foreground : table.getForeground());
+            }
             setToolTipText(text.length() > 40 ? text : null);
             return this;
         }
