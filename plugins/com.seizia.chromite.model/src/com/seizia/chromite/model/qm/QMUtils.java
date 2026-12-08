@@ -89,6 +89,7 @@ import java.util.Set;
  * - 2026-12-08 {@link #handleUnloggedTransactionEnd}: 기록을 끈 세션(데이터 적재 등)의 커밋·롤백도 기록과 추적기에 반영(이벤트 없이).
  *   전에는 알려지지 않아, 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 상태 줄·닫기·끊기·자동 커밋 전환이 열린 트랜잭션을 보였다
  *   (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #handleUnloggedTransactionEnd} 주석: 실패한 호출은 묻는 쪽으로 가지 않고 그 전 답을 둔다고 바로잡음
  */
 public class QMUtils {
 
@@ -333,7 +334,7 @@ public class QMUtils {
      * manager's record of the context and tells the transaction tracker, without an event and without the other
      * handlers: logging off stays off for what the user sees (no Query Manager row, no transaction log line) and for
      * the handlers that act on a commit (smart commit's return to auto-commit). Call only after the call succeeded;
-     * a failed one leaves the record as it was, which keeps asking.
+     * a failed one leaves the record and the tracker's answer as they were.
      *
      * @param savepoint the savepoint rolled back to; null for a commit or a rollback of the whole transaction
      */

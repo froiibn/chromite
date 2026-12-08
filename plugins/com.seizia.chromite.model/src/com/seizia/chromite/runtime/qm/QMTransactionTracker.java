@@ -60,7 +60,9 @@ import java.util.Set;
  *     "트랜잭션 없음"으로 둔다: 다른 기능(스마트 커밋)이 커밋 직후 상태를 읽기 때문이다. 중첩 BEGIN TRAN처럼 커밋 뒤에도 남는 트랜잭션은
  *     곧 이어 묻는 답이 고친다. 세이브포인트까지의 롤백은 예외로 "다시 물을 것"만 표시한다: 그 롤백은 세이브포인트를 잡은 작업 안에서
  *     일어나고 그 작업이 같은 연결을 계속 쓰므로, 곁에서 묻는 작업이 연결을 함께 쓰게 된다. 기록을 끈 세션(데이터 적재)의 커밋·롤백도
- *     같은 이유로 "트랜잭션 없음"과 "다시 물을 것"만 둔다: 그 세션은 문장을 알리지 않아 언제 끝나는지 알 수 없다.</li>
+ *     같은 이유로 "트랜잭션 없음"과 "다시 물을 것"만 둔다: 그 세션은 문장을 알리지 않아 언제 끝나는지 알 수 없다. 그 "없음"은 묻지 않고
+ *     정한 답이라 적재가 도는 동안(중간 커밋 뒤 넣은 행이 있어도) 그대로이고, 다음 사용자 작업·수동 커밋 문맥의 내부 세션이 끝나거나 기록되는
+ *     커밋·롤백·커밋 방식 변경, {@code refreshTransactionState}가 있을 때 묻는다. 닫기·끊기·종료 질문은 읽기만 한다.</li>
  *     <li>시작 시각({@link Snapshot#since()}): 트랜잭션이 없다고 확인된 뒤 처음 실행된 사용자 문장의 시작 시각. 서버의 트랜잭션은 그 문장에서
  *     시작했다(쥔 것이 없던 SELECT라도). 쥔 것이 생긴 뒤에도 같은 값을 써서 커밋·롤백 메뉴와 알림이 같은 트랜잭션을 가리킨다.</li>
  *     <li>답이 늦게 오면: 묻는 동안 새 작업이 시작되었으면 답은 저장하되 "다시 물을 것"을 지우지 않고, "없음"이라는 답이어도 시작 시각을
@@ -86,6 +88,8 @@ import java.util.Set;
  * - 2026-12-08 기록을 끈 세션의 커밋·롤백({@link #handleUnloggedTransactionEnd}): 보고된 것처럼 "트랜잭션 없음"으로 두되 작업으로 묻지
  *   않음. 데이터 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 앞서 받은 "쥠" 답이 남아 열린 트랜잭션으로 보였다 (앱 변경 306,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 위 "없음"이 묻지 않고 정한 답이며 무엇이 실제로 다시 묻는지 주석을 바로잡음(전에는 "다음 작업이나 질문이 묻는다"였으나
+ *   닫기·끊기·종료 질문은 묻지 않고 읽기만 함)
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -259,8 +263,12 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      * A commit or rollback by a session with logging off ({@link QMUtils#handleUnloggedTransactionEnd}), after it
      * succeeded. Ended like a reported one, but never asked in a job: such a session (a data transfer load) goes on
      * using the connection on its own thread without reporting its statements, so this tracker cannot tell when it is
-     * done, and a job asking now would run beside it (as after a rollback to a savepoint). The next user work or
-     * question asks.
+     * done, and a job asking now would run beside it (as after a rollback to a savepoint). So this "none" is assumed,
+     * not asked, and {@link QMUtils#getTransactionState} reports it as a server answer. What really asks next: the end
+     * of the next user work in the context or of an internal session in manual-commit mode ({@link #handleSessionClose}),
+     * a reported commit, rollback or commit mode change ({@code changed}), and the callers of
+     * {@link QMUtils#refreshTransactionState} and {@link QMUtils#isNothingToLose}. The questions on close, disconnect,
+     * exit and commit mode change only read it. A failed commit or rollback is not reported: the answer before it stays.
      *
      * @param savepoint the savepoint rolled back to (the transaction stays open); null when the transaction ended
      */
