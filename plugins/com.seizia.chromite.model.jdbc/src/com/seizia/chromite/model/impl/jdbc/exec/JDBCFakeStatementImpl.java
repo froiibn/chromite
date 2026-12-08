@@ -29,6 +29,10 @@ import java.sql.SQLException;
 /**
  * ResultSet container.
  * May be used as "fake" statement to wrap result sets returned by connection metadata or something.
+ *
+ * 변경 이력:
+ * - 2026-12-08 다른 세션의 문장 뒤에서 앱이 기다리게 하는 대기({@link #waitsForConnection})에서 뺌. 이 문장은 쿼리 관리자 기록용이고
+ *   드라이버 호출이 없다 (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
  */
 public class JDBCFakeStatementImpl extends JDBCPreparedStatementImpl<PreparedStatement> {
 
@@ -41,6 +45,11 @@ public class JDBCFakeStatementImpl extends JDBCPreparedStatementImpl<PreparedSta
         boolean disableLogging
     ) throws SQLException {
         super(connection, () -> JDBCVoidStatementImpl.INSTANCE, queryText, disableLogging);
+    }
+
+    @Override
+    protected boolean waitsForConnection() {
+        return false;
     }
 
     @Override

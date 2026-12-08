@@ -89,8 +89,14 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   다음 문장을 멈췄다([transactions.md](transactions.md) "늦은 취소"의 "Chromite Agent 문장").
 - 연결이 "단일 연결 사용"(`isForceUseSingleConnection`)이면 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이 문맥은 사용자 쿼리 창의 것이기도 해서
   에이전트 문장과 쿼리 창 문장이 한 JDBC 연결을 함께 쓴다. 에이전트의 문맥별 잠금은 에이전트 호출끼리만 막으므로, 쿼리 창 문장이 실행 중일 때 시작한
-  에이전트 문장은 드라이버 안에서 연결을 기다린다(반대도 같음). 문장 취소의 구간은 그 세션의 실행 중인 문장으로 문맥에 알려지고
-  (`JDBCExecutionContext.statementExecuteStarted`), 다른 세션의 문장 뒤에서 연결을 기다리는 문장에는 취소를 보내지 않는다(#161 규칙, 2026-12-07 앱 변경 308).
+  에이전트 문장은 연결을 기다린다(반대도 같음). 기다림은 드라이버가 아니라 앱에서 한다(2026-12-08 앱 변경 309): 호출은 첫 드라이버 호출 전에,
+  `Runner`의 `execute`·`queryPage`·`update`는 문장을 열기 전에(`Runner.awaitConnection`, Oracle은 문장을 열 때 연결 잠금을 기다리므로), 문장은 구간의
+  시작에서(`StatementBlock.started` →
+  `JDBCExecutionContext.statementExecuteStarted`) 다른 세션의 문장이 끝나기를 기다린다. 기다리는 동안의 취소(채팅 중지, MCP 취소, `cancelQuery`)는
+  드라이버에 아무것도 보내지 않고 기다림을 끝내며, 문장·호출은 실행되지 않는다(호출은 "Canceled while waiting for the connection…" 오류로 끝남).
+  드라이버의 취소는 구간 안의 문장에만 간다. 그래서 에이전트 취소가 쿼리 창 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않는다(#161 규칙, 앱 변경 308).
+  전에는 기다리는 문장에 취소를 보낼 수 없어(다른 세션의 문장을 멈추므로) 취소한 문장이 앞 문장이 끝난 뒤 실행됐다
+  ([transactions.md](transactions.md) "기다리는 문장의 취소").
   PostgreSQL·MariaDB의 문장 취소는 연결이 지금 실행하는 것을 멈추므로, 전에는 에이전트 취소가 사용자의 문장을, 쿼리 창 중지가 에이전트 문장을 멈췄다
   ([transactions.md](transactions.md) "늦은 취소"의 "공유 세션의 에이전트 문장"). 기다리던 문장은 취소되지 않은 채 앞 문장이 끝나면 실행된다.
 - 에이전트의 열린 트랜잭션 안에서 실행하는 호출은(PostgreSQL) 먼저 `pg_stat_clear_snapshot()`을 부른다(`AgentSql.clearStatisticsSnapshot`, 2026-11-08).
@@ -2317,6 +2323,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-08 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤의 에이전트 호출·문장이 앱에서 기다리고, 기다리는 동안의 취소가 그것을 실행하지 않고
+  끝냄(앱 변경 309, `chromite/cancel-waiting-statement`): 위 "실행 문맥". 측정은 [transactions.md](transactions.md) "기다리는 문장의 취소".
 - 2026-12-07 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤에서 기다리는 에이전트 문장·쿼리 창 문장에 취소를 보내지 않음(앱 변경 308,
   `chromite/agent-cancel-shared-session`): 위 "실행 문맥". 측정은 [transactions.md](transactions.md) "늦은 취소"의 "공유 세션의 에이전트 문장".
 - 2026-12-07 에이전트 문장의 취소가 문맥의 취소 관문을 지남(앱 변경 303, `chromite/agent-sql-cancel-gate`): 위 "실행 문맥"의 "문장 취소".

@@ -44,6 +44,10 @@ Object Explorer의 테이블에서 "DDL 보기"와 "디자인"을 누르고 3초
    있는 문장을 시작한 순서로 기억한다. 연결은 한 번에 한 호출만 처리하므로 가장 먼저 시작한 문장이 서버가 처리 중인 문장이다. 그 문장이 **다른 세션**의 것이면
    취소하려는 세션의 호출은 연결을 기다리는 중이므로, 문장 블록 취소(`Statement.cancel`)와 세션 블록 취소(`cancelCurrentExecution`)를 드라이버에 보내지 않는다.
    그 밖의 경우(자기 문장이 가장 먼저 시작함, 실행 중인 문장 없음: 자기 `DatabaseMetaData` 호출이나 결과 읽기)는 전과 같이 보낸다.
+   2026-12-08(앱 변경 309)부터 `JDBCStatementImpl`의 문장은 다른 세션의 문장이 실행 중이면 드라이버가 아니라 앱에서 기다리고(execute 앞, Oracle을 위해
+   문장 열기 앞), 그 기다림은 세션·문장 블록의 취소로 끝나 문장이 실행되지 않는다([transactions.md](transactions.md) "기다리는 문장의 취소").
+   "단일 연결"만이 아니라 두 세션이 함께 쓰는 모든 문맥(메타데이터 문맥, 쿼리 창들이 함께 쓰는 주 문맥)에서 그렇다(같은 문서 "적용 범위").
+   `DatabaseMetaData` 호출은 여전히 드라이버 안에서 기다린다.
 
 ### 왜 이것이 가장 작은가 (대안과 크기)
 
@@ -69,6 +73,8 @@ Object Explorer의 테이블에서 "DDL 보기"와 "디자인"을 누르고 3초
 ### 다른 문장과 사용자 세션
 
 - 먼저 돌던 다른 작업의 문장은 끝까지 돈다(어느 DB에서도 취소를 받지 않음). 기다리던 요청은 그 뒤에 연결을 얻어 문장을 하나 실행하고 취소된 모니터를 보고 끝난다.
+  2026-12-08(앱 변경 309)부터 앱에서 기다리던 `JDBCStatementImpl` 문장은 취소에서 바로 끝나 실행되지 않는다. 드라이버 안에서 기다리던 `DatabaseMetaData`
+  호출만 전처럼 연결을 얻은 뒤 실행된다.
 - 쿼리 창의 세션·트랜잭션은 건드리지 않는다. 세션을 닫거나 커밋·롤백하지 않는다.
 
 ### 응답하지 않는 연결
@@ -82,7 +88,7 @@ Object Explorer의 테이블에서 "DDL 보기"와 "디자인"을 누르고 3초
 |---|---|---|
 | `ProgressDialog` | `com.seizia.chromite.ui.swing` | 취소 뒤 1.5초부터 0.25초마다 보고 메타데이터 호출 안이면(`isInMetadataCall`) 창을 닫으며, `runTask`가 `DBInterruptedException`을 던짐. 남은 작업의 결과·오류는 버림 |
 | `JDBCExecutionContext` | `com.seizia.chromite.model.jdbc` | execute 중인 문장 목록(시작 순서)과 `isServingOtherSession` |
-| `JDBCStatementImpl` | 같음 | `beforeExecute`/`afterExecute`에서 목록에 넣고 뺌, `cancelBlock`이 다른 세션 뒤에서 기다리면 드라이버 취소를 보내지 않음 |
+| `JDBCStatementImpl` | 같음 | `beforeExecute`/`afterExecute`에서 목록에 넣고 뺌, `cancelBlock`이 다른 세션 뒤에서 기다리면 드라이버 취소를 보내지 않음. 2026-12-08(앱 변경 309)부터 넣기 전에 앱에서 기다리고, `cancelBlock`은 그 기다림을 끝낸다 |
 | `JDBCConnectionImpl` | 같음 | `cancelBlock`이 다른 세션 뒤에서 기다리면 `cancelCurrentExecution`을 부르지 않음. 2026-12-07부터는 추적하는 호출이 하나라도 진행 중이면 보내지 않는 조건(아래 "늦게 닿는 취소")에 든다 |
 
 ## 늦게 닿는 취소 (2026-12-07, 앱 변경 297)
@@ -102,7 +108,8 @@ Object Explorer의 테이블에서 "DDL 보기"와 "디자인"을 누르고 3초
 | Altibase | 1.62초 | 1.61초 | 끝까지 | 없음(모델의 NPE는 디버그 로그에만) | 정상(같음) |
 
 - 남은 작업은 다른 문장이 끝난 뒤 조용히 끝났다(디버그 로그 "Canceled task '…' ended after its dialog was closed"). 기다리는 동안의 취소는 디버그 로그
-  "… waits for the connection behind another session; cancel not sent"로 남는다.
+  "… waits for the connection behind another session; cancel not sent"로 남았다(2026-12-08 앱 변경 309부터 앱에서 기다리는 문장의 취소는 로그 없이
+  기다림을 끝내고, 이 로그는 "Statement is about to wait for the connection behind another session; cancel not sent"로 바뀌어 기다리기 직전의 틈에만 남는다).
 - **쿼리 창과 세션을 함께 쓰는 설정**(다섯 DB 모두, 수동 커밋): 쿼리 창이 INSERT한 뒤 40초 문장(Oracle 대기 함수 SELECT, `pg_sleep`, `SLEEP`, `WAITFOR`,
   `DBMS_LOCK.SLEEP`)을 실행하는 동안 DDL 보기를 취소 → 창 1.61초 뒤 닫힘, 쿼리 창의 문장은 40초 끝까지 돌고 결과를 보임, 트랜잭션은 열린 채(창 안에서 1행,
   다른 세션에서 0행, Oracle `v$transaction` 1, PostgreSQL `idle in transaction`과 xid, MariaDB `innodb_trx` RUNNING 1행, SQL Server `open_transaction_count` 1).
@@ -467,3 +474,6 @@ ShardSphere 서버(코드로만: 같은 공급자와 HY008).
 - 2026-11-25 "남은 것"의 "다른 길": 무효화 중의 다시 열기가 세션을 하나 더 열던 것을 고쳤다는 줄(앱 변경 #186, connection-lifecycle.md "닫힌 세션을 다시 열 때").
 - 2026-12-07 "늦게 닿는 취소"(앱 변경 297, `chromite/late-cancel-next-statement`): 취소 관문, 구조 표의 `JDBCConnectionImpl` 줄. 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 모든 JDBC 문장·세션의 취소, 쿼리 창 중지, 커밋·롤백·저장점 호출).
+- 2026-12-08 앱에서 기다리는 문장(앱 변경 309, `chromite/cancel-waiting-statement`): "설계" 2번, "다른 문장과 사용자 세션", 구조 표의 `JDBCStatementImpl` 줄,
+  "확인"의 로그 문구에 309 뒤의 동작을 덧붙임. 규칙과 측정은 transactions.md "기다리는 문장의 취소".
+- 2026-12-08 309 검토 뒤: "설계" 2번에 기다림의 범위(두 세션이 함께 쓰는 모든 문맥, transactions.md "적용 범위")를 한 줄 덧붙임.

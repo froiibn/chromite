@@ -55,6 +55,10 @@ import java.util.List;
  * - 2026-12-07 execute와 결과 열기를 문맥의 취소 관문으로 추적하고, 이 문장의 취소는 문장이 아직 드라이버 호출 안에 있을 때만 관문을 쥔 채
  *   보낸다. 블록 스레드는 추적하는 호출 안에서만 둔다. 비동기 취소 작업이 문장이 끝난 뒤에 도착하면 MariaDB의 {@code KILL QUERY}가 같은 세션의
  *   다음 문장을 멈췄다 (앱 변경 297, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-08 다른 세션의 문장이 연결을 쓰는 동안 이 문장은 드라이버가 아니라 앱에서 기다린다(execute 앞 {@link #beforeExecute}, Oracle을
+ *   위해 문장 열기 앞의 생성자). 기다리는 동안의 취소는 기다림을 끝내고 문장을 실행하지 않는다. 전에는 드라이버의 연결 잠금에서 기다려
+ *   취소를 보낼 수 없었고(다른 세션의 문장을 멈추므로), 취소된 문장이 그 문장이 끝난 뒤 서버에서 실행됐다
+ *   (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -91,6 +95,11 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         // We signal statement open BEFORE we get actual one
         // because opening a statement may take a time and we have to measure it
         try {
+            if (waitsForConnection()) {
+                // Oracle opens a statement under its connection lock: while another session's statement runs, wait here,
+                // where the session's cancel ends the wait (JDBCConnectionImpl.cancelBlock), not in the driver
+                connection.getExecutionContext().awaitConnection(connection);
+            }
             this.original = original.get();
         } catch (SQLException e) {
             if (isQMLoggingEnabled()) {
@@ -108,6 +117,15 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         return !disableLogging;
     }
 
+    /**
+     * Whether the statement waits in the app while another session's statement runs on the connection
+     * ({@link com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext#statementExecuteStarted}). False for a statement that
+     * makes no driver call of its own.
+     */
+    protected boolean waitsForConnection() {
+        return true;
+    }
+
 
     protected void startBlock() {
         this.connection.getProgressMonitor().startBlock(
@@ -123,9 +141,13 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         @NotNull DBRProgressMonitor monitor,
         @Nullable Thread blockThread
     ) throws DBException {
+        if (connection.getExecutionContext().cancelWaiting(connection)) {
+            // It waited in the app behind another session's statement: it ends there and never runs
+            return;
+        }
         if (connection.getExecutionContext().isServingOtherSession(connection)) {
-            // Still waiting for the connection: the driver's cancel would stop the other session's statement
-            log.debug("Statement waits for the connection behind another session; cancel not sent");
+            // Not yet waiting or registered, while another session's statement runs: the driver's cancel would stop that one
+            log.debug("Statement is about to wait for the connection behind another session; cancel not sent");
             return;
         }
         // Once the statement left its driver call, MariaDB's cancel (KILL QUERY) would stop the session's next statement
@@ -329,7 +351,11 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         }
     }
 
-    protected void beforeExecute() {
+    /**
+     * @throws SQLException the statement was canceled while it waited for the connection behind another session's statement;
+     *                      it did not run and {@link #afterExecute} must not follow
+     */
+    protected void beforeExecute() throws SQLException {
         this.updateCount = -1;
         this.executeError = null;
         this.connection.getExecutionContext().lockStatementExecution(this);
@@ -341,10 +367,22 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             JDBCTrace.traceQueryBegin(getQueryString());
         }
         this.startBlock();
+        if (waitsForConnection()) {
+            // Waits in the app, under this statement's block, while another session's statement runs
+            try {
+                this.connection.getExecutionContext().statementExecuteStarted(this, connection);
+            } catch (SQLException e) {
+                this.executeError = e;
+                this.endBlock();
+                if (isQMLoggingEnabled()) {
+                    QMUtils.getDefaultHandler().handleStatementExecuteEnd(this, this.updateCount, e);
+                }
+                throw e;
+            }
+        }
         this.driverCallStarted();
         // Set only inside the tracked call: a session cancel that is being sent never sees this thread
         this.connection.setBlockThread(Thread.currentThread());
-        this.connection.getExecutionContext().statementExecuteStarted(this);
     }
 
     protected void afterExecute() {

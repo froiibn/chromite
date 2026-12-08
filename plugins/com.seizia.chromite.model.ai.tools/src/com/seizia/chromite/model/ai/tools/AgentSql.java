@@ -99,8 +99,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *     때만 {@link Statement#cancel()}로 간다({@link StatementBlock}). 문장의 실행부터 결과를 다 읽을 때까지가 관문이 추적하는 호출 하나다.
  *     끝은 관문에서 기다리므로 보내는 중인 취소가 같은 세션의 다음 호출(다음 문장, 읽기 호출의 롤백·자동 커밋 복원, 트랜잭션 확인 질의)에
  *     닿지 않는다(docs/chromite/transactions.md "늦은 취소"). 그 구간은 문맥의 실행 중인 문장이기도 해서(#161,
- *     {@link JDBCExecutionContext#isServingOtherSession}) 다른 세션의 문장 뒤에서 연결을 기다리는 문장에는 취소를 보내지 않는다.
- *     "단일 연결 사용" 연결에서 에이전트 취소가 사용자 쿼리 창의 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않게 하려는 것이다.</li>
+ *     {@link JDBCExecutionContext#statementExecuteStarted}) 다른 세션의 문장이 연결을 쓰는 동안 문장은 드라이버가 아니라 앱에서 기다리고,
+ *     "단일 연결 사용" 연결의 호출은 첫 드라이버 호출 전에도 기다린다({@link Runner#awaitConnection}, Oracle은 문장을 열 때 연결 잠금을 기다림).
+ *     기다리는 동안의 취소는 기다림을 끝내고 문장·호출을 실행하지 않는다. 드라이버의 취소는 구간 안의 문장, 곧 연결이 실행하는 문장에만 가서
+ *     에이전트 취소가 사용자 쿼리 창의 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않는다(앱 변경 308, 309).</li>
  *     <li>"단일 연결 사용" 연결은 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이때는 사용자 트랜잭션을 건드리지 않도록 자동 커밋을 바꾸지 않고,
  *     읽기 보호는 분류기만 한다. 호출 뒤에는 그 세션의 트랜잭션을 쿼리 창과 같은 규칙으로 DB에 물어 기록하고(상태 줄·Query 메뉴·
  *     getTransactionStatus가 보게), 결과에 열림을 알린다. 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
@@ -143,6 +145,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-07 문장의 구간을 호출 세션의 실행 중인 문장으로 문맥에 알리고, 다른 세션의 문장 뒤에서 기다리는 문장에는 취소를 보내지 않음
  *   ({@link StatementBlock}, #161 규칙). "단일 연결 사용" 연결에서 에이전트 취소(세 경로 모두)가 사용자 쿼리 창의 문장을 멈추고, 쿼리 창 중지가
  *   에이전트 문장을 멈췄다(PostgreSQL·MariaDB) (앱 변경 308, docs/chromite/transactions.md "늦은 취소")
+ * - 2026-12-08 다른 세션의 문장 뒤에서는 문장이 앱에서 기다리고({@link StatementBlock#started}), 공유 세션의 호출은 첫 드라이버 호출 전에,
+ *   {@link Runner}의 문장은 문장을 열기 전에도 기다림({@link Runner#awaitConnection}, Oracle은 문장을 열 때 연결 잠금을 기다림).
+ *   세 경로의 취소가 기다림을 끝내 문장·호출이 실행되지 않는다. 전에는 드라이버의 연결 잠금에서 기다리는 문장에 취소를 보내지 않아, 취소한 문장(쓰기 포함)이 앞 문장이 끝난 뒤 실행되고 호출은 정상 결과를 돌려줬다. {@link Runner#track}은
+ *   기다림이 취소되면 {@link SQLException}을 던진다 (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
  */
 public final class AgentSql {
 
@@ -355,10 +361,15 @@ public final class AgentSql {
                 monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)
             ) {
                 Connection connection = session.getOriginal();
-                autoCommit = connection.getAutoCommit();
                 // Whether what the call runs may stay (no rollback of its own): then even a lone error says what became of it
                 boolean keepsChanges = !agentContext.isolated || mode == Mode.NATIVE || mode == Mode.ATOMIC || agentContext.pending;
                 Runner runner = new Runner(monitor, container, session, keepsChanges);
+                if (!agentContext.isolated) {
+                    // The user's query windows share the connection: wait here, where a cancel ends the call, rather than in
+                    // the driver behind a window's statement
+                    runner.awaitConnection();
+                }
+                autoCommit = connection.getAutoCommit();
                 if (!agentContext.isolated) {
                     // The user's own context: never touch its transaction mode, its database or its schema
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, source);
@@ -1009,8 +1020,8 @@ public final class AgentSql {
      * Cancels the statements the agent is running on a connection, through the cancel gate of their context
      * ({@link StatementBlock#cancel}).
      *
-     * @return the number of statements a cancel was sent to (a statement that ended meanwhile, or that waits for the
-     * connection behind another session's statement, gets none)
+     * @return the number of statements and calls canceled: a wait for the connection behind another session's statement
+     * ended, or the driver's cancel sent (a statement that ended meanwhile gets none)
      */
     public static int cancelRunning(@NotNull DBPDataSourceContainer container) {
         Set<StatementBlock> statements = running.get(container.getId());
@@ -1108,6 +1119,7 @@ public final class AgentSql {
         ) throws SQLException {
             BatchReport report = new BatchReport();
             List<String> messages = new ArrayList<>();
+            awaitConnection();
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
                 track(statement, true);
                 try {
@@ -1257,6 +1269,7 @@ public final class AgentSql {
             @NotNull AgentLimits limits,
             boolean objects
         ) throws SQLException {
+            awaitConnection();
             try (Statement statement = connection.createStatement()) {
                 statement.setMaxRows(offset + limits.maxRows() + 1);
                 track(statement, true);
@@ -1286,8 +1299,12 @@ public final class AgentSql {
         /**
          * Registers a statement the caller runs itself, for cancelQuery and the monitor; call again with false when done (in a
          * finally block: until then the statement counts as a tracked driver call of its context, {@link StatementBlock}).
+         * The start waits while another session's statement runs on the connection.
+         *
+         * @throws SQLException at the start: the statement was canceled while it waited; it must not be executed, and no
+         *                      call with false follows
          */
-        public void track(@NotNull Statement statement, boolean start) {
+        public void track(@NotNull Statement statement, boolean start) throws SQLException {
             trackStatement(statement, start);
         }
 
@@ -1323,6 +1340,7 @@ public final class AgentSql {
          * Runs an update with parameters and returns the update count.
          */
         public int update(@NotNull Connection connection, @NotNull String sql, @Nullable List<Object> parameters) throws SQLException {
+            awaitConnection();
             try (PreparedStatement statement = prepare(connection, sql, parameters == null ? List.of() : parameters)) {
                 track(statement, true);
                 try {
@@ -1359,13 +1377,40 @@ public final class AgentSql {
             return statement;
         }
 
-        private void trackStatement(@NotNull Statement statement, boolean start) {
+        /**
+         * Waits, before the call's first driver call and before this runner opens a statement, while another session's
+         * statement runs on the shared connection ({@link JDBCExecutionContext#awaitConnection}). Oracle opens a statement
+         * under its connection lock, so the wait at the statement's start ({@link StatementBlock#started}) comes too late
+         * there. A cancel of the call (cancelQuery, the monitor) ends the wait, and the statement or call does not run.
+         * Returns at once when no other session's statement runs (always in an isolated context).
+         */
+        void awaitConnection() throws SQLException {
+            Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
+            StatementBlock block = new StatementBlock(session, null);
+            statements.add(block);
+            monitor.startBlock(block, "Agent call"); //$NON-NLS-1$
+            try {
+                context.awaitConnection(session);
+            } finally {
+                statements.remove(block);
+                monitor.endBlock();
+            }
+        }
+
+        private void trackStatement(@NotNull Statement statement, boolean start) throws SQLException {
             Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
             if (start) {
                 StatementBlock block = new StatementBlock(session, statement);
-                block.started();
+                // Registered before it may wait, so that cancelQuery and the monitor reach the waiting statement
                 statements.add(block);
                 monitor.startBlock(block, "Agent statement"); //$NON-NLS-1$
+                try {
+                    block.started();
+                } catch (SQLException e) {
+                    statements.remove(block);
+                    monitor.endBlock();
+                    throw e;
+                }
             } else {
                 for (StatementBlock block : List.copyOf(statements)) {
                     if (block.statement == statement) {
@@ -1469,28 +1514,35 @@ public final class AgentSql {
      * The span is also an executing statement of the call's session in the context
      * ({@link JDBCExecutionContext#isServingOtherSession}, app change #161): on a "single connection" connection the agent
      * shares the connection with the user's query windows, and the drivers' statement cancel (PostgreSQL backend cancel,
-     * MariaDB {@code KILL QUERY}) reaches whatever the connection runs. A statement that waits behind another session's
-     * statement gets no cancel, in both directions: the agent's cancel does not stop the window's statement, and the window's
-     * Stop does not stop the agent's statement (the window statement's cancel sees this one first).
+     * MariaDB {@code KILL QUERY}) reaches whatever the connection runs. So a statement does not start while another session's
+     * statement runs: it waits in the app ({@link JDBCExecutionContext#statementExecuteStarted}), where its cancel ends the wait
+     * and it never runs (app change 309). The driver's cancel goes only to a statement in its span, which is then the one the
+     * connection runs: the agent's cancel does not stop the window's statement, and the window's Stop does not stop the
+     * agent's statement.
+     * <p>
+     * Without a statement the block stands for a call that waits before its first driver call ({@link Runner#awaitConnection}).
      */
     private static final class StatementBlock implements DBRBlockingObject {
         private final JDBCSession session;
         private final JDBCExecutionContext context;
+        @Nullable
         private final Statement statement;
         // In the span: only then a cancel for this statement goes to the driver
         private volatile boolean inSpan;
 
-        StatementBlock(@NotNull JDBCSession session, @NotNull Statement statement) {
+        StatementBlock(@NotNull JDBCSession session, @Nullable Statement statement) {
             this.session = session;
             this.context = session.getExecutionContext();
             this.statement = statement;
         }
 
-        void started() {
-            context.driverCallStarted(() -> {
-                inSpan = true;
-                context.statementExecuteStarted(statement, session);
-            });
+        /**
+         * @throws SQLException the statement was canceled while it waited behind another session's statement
+         */
+        void started() throws SQLException {
+            // The wait is outside the cancel gate: a cancel of the other session's statement must pass it meanwhile
+            context.statementExecuteStarted(statement, session);
+            context.driverCallStarted(() -> inSpan = true);
         }
 
         void ended() {
@@ -1508,10 +1560,17 @@ public final class AgentSql {
         }
 
         /**
-         * @return whether the cancel was sent (false: the statement left its span first, or it waits for the connection
-         * behind another session's statement)
+         * @return whether the statement or call was canceled: its wait for the connection ended, or the driver's cancel was
+         * sent (false: the statement left its span first, or it is about to wait behind another session's statement)
          */
         boolean cancel() throws DBException {
+            if (context.cancelWaiting(session)) {
+                return true;
+            }
+            Statement statement = this.statement;
+            if (statement == null) {
+                return false;
+            }
             return context.sendCancel(() -> inSpan && !context.isServingOtherSession(session), () -> {
                 try {
                     statement.cancel();
@@ -1524,7 +1583,7 @@ public final class AgentSql {
         @Override
         public void cancelBlock(@NotNull DBRProgressMonitor monitor, @Nullable Thread blockThread) throws DBException {
             if (!cancel()) {
-                log.debug("Agent statement is no longer running or waits behind another session; cancel not sent");
+                log.debug("Agent statement is no longer running or is about to wait behind another session; cancel not sent");
             }
         }
     }
