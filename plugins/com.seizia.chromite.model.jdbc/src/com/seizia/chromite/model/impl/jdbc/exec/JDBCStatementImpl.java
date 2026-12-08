@@ -70,6 +70,9 @@ import java.util.List;
  *   문장의 출력에 DB가 롤백했다고 알린다. PostgreSQL은 중단된 트랜잭션의 COMMIT을 성공으로 답하고 롤백해, 쿼리 창이 커밋으로
  *   기록했고(END는 기록이 열린 채 남음) 화면에는 아무 말이 없었다. ROLLBACK 문장은 전처럼 호출한 쪽이 기록한다 (앱 변경 287,
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 그 표시는 문장을 실행한 세션의 것이고(수동 커밋, ROLLBACK 아닌 모든 문장), 그 세션의 다음 문장이 시작하면 지운다. 전에는
+ *   COMMIT으로 분류된 문장에만 문맥 전체의 표시를 남기고 다음 커밋만 지워, 커밋이 따르지 않는 경로(스크립트 작업)에서 남은 표시가 나중에
+ *   정말 커밋한 COMMIT 문장 뒤의 커밋을 롤백으로 바꿨다 (앱 변경 287 검토 뒤)
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -378,6 +381,8 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         this.executeError = null;
         this.startedAborted = false;
         this.abortedEndWarning = null;
+        // A commit that follows the session's earlier statement can no longer come
+        this.connection.getExecutionContext().abortedEndMarkExpired(connection);
         this.connection.getExecutionContext().lockStatementExecution(this);
 
         if (isQMLoggingEnabled()) {
@@ -461,9 +466,10 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
             } else {
                 QMUtils.handleUnloggedTransactionEnd(context, false, null);
             }
-            if (queryType == SQLQueryType.COMMIT && !driverConnection.getAutoCommit()) {
-                // The query window commits after a COMMIT statement in manual commit: that commit has nothing left to end
-                context.abortedTransactionEndedByStatement();
+            if (!driverConnection.getAutoCommit()) {
+                // The query window commits after a statement it classifies as COMMIT in manual commit: that commit has
+                // nothing left to end. Marked whatever this side's classification says, as the caller's may differ
+                context.abortedTransactionEndedByStatement(connection);
             }
             if (!ABORT_KEYWORD.equalsIgnoreCase(SQLUtils.getFirstKeyword(connection.getDataSource().getSQLDialect(), queryString))) {
                 abortedEndWarning = new SQLWarning(

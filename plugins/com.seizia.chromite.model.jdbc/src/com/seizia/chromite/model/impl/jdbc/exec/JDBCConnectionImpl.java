@@ -65,6 +65,8 @@ import java.util.concurrent.Executor;
  *   pgjdbc는 중단된 트랜잭션의 커밋을 오류 없이 롤백으로 바꿔, 앱이 커밋했다고 기록했다. 커밋·롤백이 실패하면 기록을 켠 세션도 DB에
  *   묻는다({@link QMUtils#handleTransactionEndFailure}): 트랜잭션이 없어졌으면 롤백으로 기록하고, 남았거나 답이 없으면 열린 채 둔다
  *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #close()}: 닫는 세션의 "중단된 트랜잭션을 문장이 끝냄" 표시를 지운다. 표시는 그 세션의 바로 다음 커밋에만 쓰인다
+ *   (앱 변경 287 검토 뒤)
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -399,6 +401,8 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
                 log.debug("Can't check for connection warnings", e);
             }
         }
+        // No commit of this session can follow its last statement any more
+        context.abortedEndMarkExpired(this);
 
         super.close();
     }

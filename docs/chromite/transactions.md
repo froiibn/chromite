@@ -1338,8 +1338,8 @@ SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
 - ② 앱이 보내는 커밋은 `isAborted`이면 보내지 않고 영어 예외로 실패한다(`DBCTransactionProbe.ABORTED_COMMIT_MESSAGE`, SQL 상태 없음: 25P02면 실행 복구가 중단된
   트랜잭션을 롤백한다). 트랜잭션은 그대로 남고 사용자가 롤백한다. 문맥을 처음 열 때의 커밋(검색 경로 설정 뒤)은 중단됐으면 롤백한다(그 세션에는 사용자의 일이 없음).
 - ② 입력한 문장: `JDBCStatementImpl`이 실행 전 중단 여부를 읽고, 성공한 뒤 드라이버가 "없음"이면(`COMMIT`·`END` 등, `ROLLBACK`은 제외해 전처럼 호출한 쪽이
-  기록) 기록을 롤백으로 끝내고 문장의 출력에 경고(SQL 상태 01000)를 붙인다. 수동 커밋의 `COMMIT`이면 문맥에 표시해, 쿼리 창이 이어 부르는 커밋이 커밋을 한 번 더
-  기록하지 않게 한다(`JDBCExecutionContext.abortedTransactionEndedByStatement`; 그때 드라이버가 여전히 "없음"일 때만 따름). PostgreSQL의 `ABORT`도 기록을 롤백으로
+  기록) 기록을 롤백으로 끝내고 문장의 출력에 경고(SQL 상태 01000)를 붙인다. 수동 커밋이면 그 문장의 세션에 표시해, 쿼리 창이 이어 부르는 커밋이 커밋을 한 번 더
+  기록하지 않게 한다(`JDBCExecutionContext.abortedTransactionEndedByStatement`; 그때 드라이버가 여전히 "없음"일 때만 따름, 규칙은 아래 "검토 뒤"). PostgreSQL의 `ABORT`도 기록을 롤백으로
   끝내되 경고는 붙이지 않는다(물은 대로 끝남).
 - ③ 성공한 커밋·롤백만 기록한다. 실패하면 예외를 넘기기 전에 그 스레드가 DB에 묻는다(`QMUtils.handleTransactionEndFailure`, 306의 실패한 호출과 같은 길,
   기록을 켠 세션까지): 서버에 트랜잭션이 없으면 기록을 롤백으로 끝내고(기록하는 세션은 처리기 목록으로, 끄면 306의 직접 기록) 추적기는 없음, 남았으면 기록은
@@ -1393,8 +1393,52 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
 
 대조(같은 빌드): 네 DB의 Query > Commit/Roll Back과 입력한 COMMIT/ROLLBACK(END committed=true/false 순서 그대로), 302(PG: 기록 열림, 로그 2행), 289(SQL Server:
 전환·끊기·표 복사 질문 없음), 306 적재 질문 Commit(PG: 상태 숨김, 닫기·끊기 묻지 않음), 스마트 커밋의 성공한 커밋(자동 커밋으로 돌아감)이 모두 전과 같았다.
-확인하지 못한 것: 한국어 글은 화면에서 보지 않았다(영어 UI로 시험). `ABORT`는 시험 도구가 문장을 거절해 실행하지 못했다. 스크립트 작업 안의 입력한 COMMIT과
-개체 편집기의 선택적 동작 실패, 답이 없는 실패(끊긴 연결)는 재현하지 않았다.
+확인하지 못한 것: 한국어 글은 화면에서 보지 않았다(영어 UI로 시험). 개체 편집기의 선택적 동작 실패, 답이 없는 실패(끊긴 연결)는 재현하지 않았다.
+`ABORT`와 스크립트 작업 안의 입력한 COMMIT은 아래 "검토 뒤"에서 확인했다.
+
+#### 검토 뒤: 표시는 그 문장의 세션에 바로 이은 커밋만 (2026-12-08)
+
+처음의 표시는 문맥 전체에 걸린 값이라, 커밋이 따르지 않는 경로에서 남았다. 남은 표시는 같은 문맥의 다음 커밋이 드라이버가 "없음"일 때 그 커밋을 지웠다.
+드라이버가 "없음"인지만 보는 것으로는 막지 못한다. 입력한 COMMIT이 정말 커밋해도 드라이버는 "없음"이 되기 때문이다.
+
+- 표시가 남던 경로(코드): 스크립트 작업(`SQLScriptProcessor`는 `handleTransactionStatements`를 부르지 않고 따로 연 USER_SCRIPT 세션을 쓴다. 작업은 커밋 방식을
+  `NO_COMMIT`이나 `AUTOCOMMIT`으로 두어 171-177의 커밋에 닿지 않는다). 쿼리 창의 문장 중에는 PostgreSQL `END`(COMMIT으로 분류되지 않음)와
+  커밋 방식 `AUTOCOMMIT`이 있었다.
+- 재현(고치기 전 빌드 6a0a2bcbb9):
+  1. 중단된 트랜잭션에서 스크립트 작업이 `COMMIT`을 실행했다.
+  2. 같은 창에서 UPDATE를 하고 입력한 `COMMIT`을 실행했다.
+  3. 결과: 서버에는 커밋됐지만(행 바뀜) 기록은 열린 채였다. END committed=true가 없었고, 그 뒤의 롤백 정리까지 한 트랜잭션으로 묶였다.
+- 규칙: 표시는 문장을 실행한 세션(`JDBCConnectionImpl`)에 묶는다(`JDBCExecutionContext.abortedTransactionEndedByStatement(session)`).
+  - 그 세션이 다음 문장을 시작하거나(`JDBCStatementImpl.beforeExecute`) 닫히면 지운다(`abortedEndMarkExpired`).
+  - 그 세션의 커밋 한 번이 가져간다(`takeAbortedEndByStatement`). 이때 드라이버가 여전히 "없음"일 때만 그 커밋을 건너뛴다.
+  - 다른 세션의 커밋은 표시를 보지도 지우지도 않는다.
+  - 문맥의 아무 문장에서나 지우는 규칙은 쓰지 않았다. 공유 문맥에서 문장과 쿼리 창의 커밋 사이에 다른 세션의 문장이 끼면 표시가 지워져, 기록에 끝이 두 번 남는다.
+  - 쿼리 창은 같은 세션으로 문장을 실행하고 이어 커밋한다(`SQLQueryExecuteJob` 709-714). 그 사이에 이 세션의 다른 문장은 없다.
+- 반대로 어긋나는 경우(쿼리 창은 COMMIT으로 분류하고 문장 쪽은 아님): 이제 표시는 문장 쪽 분류와 상관없이, 수동 커밋에서 `ROLLBACK`이 아닌 모든 문장에 붙는다.
+  따라서 END committed=true가 두 번째로 나올 수 없다. 두 쪽은 같은 글을 같은 `SQLQuery`로 분류하므로, ROLLBACK을 두고 어긋나는 경우는 닿지 않는다.
+- 확인(고친 빌드):
+  - 같은 순서에서 입력한 `COMMIT`이 END committed=true를 한 번 기록했고, 서버도 커밋했다.
+  - 스크립트 작업의 `COMMIT`은 작업 로그에 새 글을 남기고, END committed=false를 한 번 기록했다(전후 같음).
+  - 대조: 쿼리 창의 입력한 `COMMIT`은 END committed=false 한 번과 메시지 탭의 새 글을 남겼다. `ABORT`는 END committed=false 한 번이고 글이 없다.
+
+더 본 부르는 곳(중단된 PostgreSQL 트랜잭션에서 커밋하는 곳):
+
+| 부르는 곳 | 닿는가 | 전 | 후 |
+|---|---|---|---|
+| `SQLQueryExecuteJob` 367-372, `SQLScriptProcessor` 171-177 | 아니오. 커밋 방식이 `NO_COMMIT`이나 `AUTOCOMMIT`이라 커밋하지 않는다. 쿼리 창과 예약 실행은 커밋 방식을 바꾸지 않는다 | 작업이 스스로 커밋하지 않음 | 같음 |
+| `DatabaseTransferConsumer` 942(사용자 세션에서 오류를 무시하는 적재, 적재 자체의 커밋) | 예 | 적재가 성공으로 끝나고 사용자의 문장은 롤백되어 사라짐 | 적재가 거절 글로 실패하고, 트랜잭션은 중단된 채 남아 사용자가 롤백한다(글이 맞음) |
+| `DatabaseTransferConsumer` 619 | 저장점을 지원하지 않을 때만(743-746). 보통은 행마다 저장점을 두고 `keepLoadTransaction`(792-800)을 쓴다 | "성공", 행 잃음 | 실패 글, 그 뒤 `closeExporter`의 롤백("Data Load Rolled Back") |
+| `DatabaseTransferUtils` 728, `DBExecUtils.commitContextTransaction`(부르는 곳 `PostgreDataSource`), `PostgreCopyLoader` 222, `PostgreCronManager` 203, `ObjectMaintenanceActions` 552, `SecurityDialect` 434 | 중단된 상태로는 닿지 않는다(바로 앞 문장이 실패하면 커밋하지 않거나 다른 세션) | - | - |
+| 디버그 세션(PostgreSQL 686, Oracle 683) | PostgreSQL은 FAILED에서 롤백만 고르게 한다. Oracle에는 중단 상태가 없다 | - | - |
+
+네 번들 밖의 글 중에 틀린 것은 없었다.
+
+끊긴 연결에서 커밋이 실패할 때(코드로 확인): `handleTransactionEndFailure`가 다시 묻지만, 네트워크 시간 제한을 두 번 기다리지는 않는다.
+- pgjdbc는 실행 중 IOException이 나면 연결을 닫는다(`abort`). 묻기는 `checkClosed`에서 바로 실패하고, 트랜잭션 상태는 남은 값(FAILED 또는 OPEN)이라 기록은 열린 채다.
+- SQL Server(mssql-jdbc)도 입출력 실패에서 연결을 끝내므로, 다음 호출이 "The connection is closed."로 바로 실패한다.
+- 문맥이 이미 연결을 놓았으면 묻기는 "없음"을 돌려주고, 기록을 롤백으로 끝낸다.
+- 고치기 전에도 #490의 화면 경로(`checkFailedCommit`)가 실패한 커밋 뒤 같은 묻기를 했다. 화면을 더 오래 잡지 않으므로 바꾸지 않았다.
+- 실제 끊김(방화벽·터널 차단)은 시험 규칙상 재현하지 않았다.
 
 ## 설계 결정과 이유
 
@@ -1569,3 +1613,7 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
   한 줄, "남은 것"(305는 사용자 결정으로 하지 않음)과 "남은 일"의 PostgreSQL 줄을 고침. 전후 표와 네 DB 대조. 회귀 테스트는 실행하지 않았다(영향받을 수
   있는 기능: 모든 커밋·롤백 경로의 쿼리 관리자 기록과 상태 줄, 스마트 커밋, 쿼리 창의 COMMIT/END/ROLLBACK 문장, 문장 실행마다 드라이버 상태 읽기,
   닫기·끊기·종료·커밋 방식 전환 질문의 Commit, 스크립트 작업 끝 질문, 데이터 적재, 개체 편집기 저장, Chromite Agent commitTransaction·원자 호출)
+- 2026-12-08 "287" 검토 뒤: 입력한 문장이 중단된 트랜잭션을 끝냈다는 표시를 그 문장의 세션에 묶었다. 그 세션의 다음 문장이나 닫기에서 지운다.
+  수동 커밋의 `ROLLBACK`이 아닌 모든 문장에 붙인다. 스크립트 작업의 COMMIT 뒤에 남은 표시가 정말 한 커밋을 기록에서 지우던 것을 전후로 재현했다.
+  더 본 부르는 곳의 표, 스크립트 작업과 `ABORT` 확인, 끊긴 연결의 실패를 추가했다. 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 쿼리 창의 COMMIT/END 뒤 커밋 기록, 스크립트 작업, 공유 문맥의 문장 실행)
