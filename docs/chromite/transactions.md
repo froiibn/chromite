@@ -1214,6 +1214,94 @@ B는 드라이버가 아니라 **앱에서** 기다린다(`JDBCExecutionContext`
   잠금은 살피지 않았다. 고칠 방법(드라이버별로 기다림을 끄는 설정 등)은 선택지로만 남기고 코드는 넣지 않았다.
 - 회귀 테스트는 실행하지 않았다.
 
+## 기록과 서버가 다를 때 (2026-12-08, 앱 변경 287·289·302·305·306, `chromite/transaction-record-follows-server`)
+
+앱은 연결의 트랜잭션을 두 곳에 둔다. 쿼리 관리자 기록(`QMMConnectionInfo`·`QMMTransactionInfo`: 트랜잭션 로그의 행, `QMUtils.isTransactionActive`)은 앱이
+부른 커밋·롤백과 실행한 문장으로 만든다. 추적기(`QMTransactionTracker`)는 DB에 물은 답을 둔다(상태 줄, 닫기·끊기·종료 질문). 서버가 스스로 트랜잭션을
+끝내거나, 호출이 실패하거나, 호출이 알려지지 않으면 기록이 틀린다.
+
+### 재현 (고치기 전, 시작 커밋 ce8e12fc90, 시험 VM, 스크래치 작업 공간, 수동 커밋, 시험 개체 `chr_tx`)
+
+- **302** PostgreSQL: `UPDATE` 뒤 `SELECT ROW(1, 'a') AS r`. 익명 레코드의 속성을 읽는 `PostgreStructValueHandler`가 저장점을 잡고 되돌리는데
+  (`JDBCTransactionSavepoint`), `JDBCConnectionImpl.rollback(Savepoint)`가 드라이버의 저장점으로 바꾼 변수를 넘겨 쿼리 관리자는 늘 `null`을 받았다.
+  기록은 트랜잭션 전체의 롤백("transaction END committed=false", 새 트랜잭션 시작)이 되어 트랜잭션 로그가 비고 `isTransactionActive`가 거짓, 시작 시각이
+  바뀌었다. 서버는 `idle in transaction`(xid 그대로). 상태 줄과 닫기 질문은 추적기의 답(HOLDING) 덕분에 맞았다. 이 경로를 부르는 곳은 PostgreSQL뿐이다.
+  같은 원인의 둘째: 저장점을 넘겨도 `QMMTransactionInfo.rollback`이 찾는 저장점이 없으면(수집기는 저장점을 기록하지 않음) 트랜잭션을 "롤백됨"으로 닫았다.
+  표 저장의 저장점 롤백(#479/#481) 뒤 열린 트랜잭션이 "지난 트랜잭션"에서 "롤백됨"으로 보였다.
+- **289** SQL Server: 아무것도 없을 때 입력한 `ROLLBACK`(3903), `XACT_ABORT ON`에서 실패한 문장 뒤의 `ROLLBACK`(3903)·`COMMIT`(3902). Oracle: 첫 DML이
+  실패(ORA-02290, 서버에 트랜잭션 없음). 실패한 문장은 늘 `transactional`이라 `isTransactionActive`가 참으로 남고, 추적기는 서버 확인 `NONE`인데도 자동 커밋
+  전환이 "커밋하지 않은 트랜잭션이 있습니다", 새 연결 없는 표 복사가 "Uncommitted Transaction"을 물었다. 닫기·끊기는 추적기만 보아 묻지 않았다.
+  PostgreSQL·MariaDB의 입력한 `ROLLBACK`은 오류가 아니라 해당 없음. PostgreSQL 중단된 트랜잭션, MariaDB 실패 문장은 서버에 트랜잭션이 남아 맞게 물었다.
+- **306** 새 연결 없는 데이터 적재가 창의 세션을 쓸 때(창이 주 문맥을 함께 쓰고 메타데이터 문맥은 따로: "단일 연결" 끔 + 쿼리 창 별도 연결 "사용 안 함").
+  적재 세션은 기록이 꺼져 있어(`DatabaseTransferConsumer.initExporter`, `enableLogging(settings.isEnableQmLogging())`) 사용자가 질문에 "Commit"/"Roll Back"으로
+  답해 끝낸 트랜잭션을 기록도 추적기도 듣지 못했다. 네 DB 모두 서버는 끝났는데(관찰 세션: 행이 커밋되었거나 되돌려짐, 트랜잭션 없음) 상태 줄 "열린 트랜잭션
+  (변경)", 트랜잭션 로그 1행, 닫기·끊기·자동 커밋 전환 질문이 모두 떴다. 다음 문장이 이미 끝난 문장과 한 트랜잭션으로 세어졌다. "단일 연결"이면 대상 DDL 전
+  질문이 기록하는 세션으로 먼저 묻기 때문에 이 경로에 닿지 않았다.
+
+### 고친 것 (모델 번들 두 개: `com.seizia.chromite.model`, `com.seizia.chromite.model.jdbc`)
+
+- 302: `JDBCConnectionImpl.rollback(Savepoint)`는 받은 저장점(`JDBCSavepointImpl`, 아니면 감싼 것)을 쿼리 관리자에 넘긴다. `QMMTransactionInfo.rollback`은
+  저장점까지의 롤백이면 트랜잭션을 닫지 않고, 기록된 저장점이 있을 때만 그 뒤의 저장점을 닫는다.
+- 289: `QMUtils.isTransactionActive`는 `getTransactionState`가 서버 확인 `NONE`이면 거짓이다. #484/#490의 같은 판단(추적기의 서버 확인 답)을 다시 쓴다.
+  그 답은 뒤에 실행된 문장이 "다시 물을 것"으로 만들고 변경·실패한 문장이 보이면 무시되므로(2026-12-06 "실행 중인 작업의 트랜잭션 상태") 새 트랜잭션을
+  가리지 않는다. 답할 수 없는 DB(질의 없음, 권한 없음)는 전처럼 기록을 본다.
+- 306: 기록을 끈 세션의 커밋·롤백이 성공하면(`JDBCExecutionContext.commit/rollback`, `JDBCConnectionImpl.commit/rollback/rollback(Savepoint)`)
+  `QMUtils.handleUnloggedTransactionEnd`가 문맥의 기록을 끝내고(`QMMConnectionInfo.commit/rollback`) 추적기에 알린다
+  (`QMTransactionTracker.handleUnloggedTransactionEnd`: "없음", 시작 시각 지움, "다시 물을 것"; 저장점이면 "다시 물을 것"만).
+  - 보이는 것과 떼어 둔 방법: 처리기 목록(`QMUtils.getDefaultHandler()`)을 거치지 않고 기록 객체와 추적기를 직접 부른다. 수집기의 `tryFireMetaEvent`를
+    거치지 않으므로 Query Manager 창·SQL 로그 파일에 행이 생기지 않고, 스마트 커밋(`SmartCommit.RecoverHandler`)도 듣지 않는다(문맥을 연 뒤의 커밋과
+    무효화의 롤백이 기록을 끈 이유가 바로 스마트 커밋이었다). 그 세션의 문장은 전처럼 기록되지 않으므로 트랜잭션 로그에도 나오지 않는다.
+  - 작업으로 묻지 않는 이유: 기록을 끈 세션은 문장을 알리지 않아 언제 끝나는지 모르고, 적재는 커밋 뒤에도 같은 연결로 계속 넣는다. 곁에서 묻는 작업은
+    저장점 롤백 뒤와 같은 위험이 있다(앱 변경 291). 그래서 그 "없음"은 DB에 묻지 않고 정한 답인데, `getTransactionState`는 서버의 답처럼
+    `serverChecked`로 준다. 실제로 다시 묻는 것은 다음 중 먼저 오는 것이다: 그 문맥에서 다음 사용자 작업의 세션이 닫힐 때와 수동 커밋 문맥의
+    내부 세션(메타데이터 읽기 등)이 닫힐 때(`QMTransactionTracker.handleSessionClose`), 기록되는 커밋·롤백·커밋 방식 변경(`changed`의 작업; 적재가
+    시작할 때 커밋 방식을 바꿨으면 끝에 되돌리는 `DatabaseTransferConsumer.closeExporter`의 `setAutoCommit`), `refreshTransactionState`를 부르는
+    곳(스크립트 작업의 커밋, Agent, 실패한 커밋 뒤, 조회만 한 트랜잭션 끝내기)과 `isNothingToLose`를 부르는 곳(표 저장, 값 목록, 실행 계획, 내보내기
+    읽기, 백업). 닫기·연결 끊기·종료·커밋 방식 전환·자동 커밋 적용·예약 작업의 질문은 기억된 답만 읽고 묻지 않는다.
+  - 실패한 호출(2026-12-08 검토 뒤): 기록은 그대로 두고, 예외를 넘기기 전에 실패한 호출의 스레드가 DB에 한 번 묻는다
+    (`QMUtils.handleUnloggedTransactionFailure` → `QMTransactionTracker.refresh`; `JDBCExecutionContext.commit/rollback`,
+    `JDBCConnectionImpl.commit/rollback/rollback(Savepoint)`). 앞선 커밋 뒤 정한 "없음"이 남으면 적재 끝의 롤백이 실패하고 연결이 살아 있을 때
+    커밋하지 않은 행을 가렸다(열린 트랜잭션을 숨기지 않는다는 원칙). 작업이 아니라 그 호출의 스레드가 드라이버 호출이 끝난 뒤 묻으므로 곁에서
+    도는 것이 없다. 질의는 연결에 직접 보내는 방언의 질의라 문장 등록(`statementExecuteStarted`, 앱 변경 309의 기다림)을 거치지 않고, 같은
+    스레드라 자기를 기다리지도 않는다. 끊긴 연결은 답이 없다(트랜잭션도 함께 끝남). 원래 예외는 그대로 넘어가고 질의의 실패는 debug로 남긴다.
+    롤백 경고(`JDBCUtils.isRollbackWarning`)는 성공이다. 기록을 켠 경로는 바꾸지 않았다(실패한 커밋을 커밋으로 기록하는 것은 287의 일).
+
+고르지 않은 방법: (1) 기록을 끈 세션에서도 `handleTransactionCommit`을 처리기 목록으로 보내기 — 스마트 커밋이 듣고 자동 커밋으로 바꿀 수 있다(세션 변경).
+(2) 추적기에만 알리기 — 상태 줄은 맞지만 트랜잭션 로그가 끝난 문장을 지금 트랜잭션으로 보이고 다음 문장과 섞는다. (3) 289를 호출하는 곳마다
+(`CommitModeSwitch`, `DatabaseTransferConsumer`, `SQLScriptExecuteHandler` 등 7곳) 고치기 — 같은 원인이 남는다. (4) 3903/3902 오류 번호로 기록을 끝내기 —
+SQL Server 전용이고 Oracle의 첫 DML 실패를 못 다룬다.
+
+### 확인 (고친 빌드, 같은 방법)
+
+| 경우 | PostgreSQL | SQL Server | MariaDB | Oracle |
+|---|---|---|---|---|
+| 302 익명 레코드 읽기 뒤 기록 | 전: END committed=false, 로그 0행 / 후: 트랜잭션 열림, 로그 2행, 시작 시각 그대로, 서버 `idle in transaction` | 경로 없음 | 경로 없음 | 경로 없음 |
+| 289 입력한 ROLLBACK(3903) 뒤 자동 커밋 전환 | 해당 없음(오류 아님) | 전: 트랜잭션 질문 / 후: 공유 세션 안내만 | 해당 없음 | 해당 없음 |
+| 289 `XACT_ABORT` 롤백 뒤 ROLLBACK, 전환·표 복사 | - | 전: 두 질문 / 후: 질문 없이 적재 | - | - |
+| 289 첫 DML 실패 뒤 자동 커밋 전환 | 묻는다(중단된 트랜잭션, 서버 OPEN), 전후 같음 | 묻는다(서버 OPEN), 전후 같음 | 묻는다(서버 LOCKS), 전후 같음 | 전: 트랜잭션 질문 / 후: 안내만(서버 NONE) |
+| 306 적재 질문에 Commit 뒤 상태 줄·닫기·끊기·전환 | 전: 열림·셋 다 물음 / 후: 숨김·묻지 않음 | 같음 | 같음 | 같음 |
+| 306 적재 질문에 Roll Back (PostgreSQL) | 전: 열림·셋 다 물음 / 후: 숨김·묻지 않음 | - | - | - |
+| 기록을 끈 세션: 커밋 뒤 넣은 행, 롤백 실패(연결 살아 있음) | 전(ddcba0e7ab): `NONE`·닫기·끊기 묻지 않음, 서버 `idle in transaction` / 후: `OPEN`(CHANGES, LOCKS)·닫기·끊기·전환 물음 | 같음(서버 열린 트랜잭션 1, 행 12) | 같음(INNODB_TRX RUNNING, 바뀐 행 1) | 같음(답 HOLDING) |
+
+대조(고친 빌드): 쿼리 창의 커밋·롤백(기록 END committed=true/false, 상태 줄), 표 저장의 저장점 롤백 뒤 사용자 트랜잭션이 열림으로 남음(기록도 "열림",
+전에는 "롤백됨"), 정말 열린 트랜잭션에서 닫기·끊기·전환 질문(물음)과 없을 때(묻지 않음), "새 연결 열기" 켬(사용자 트랜잭션 그대로 열림, 닫기 질문)과
+끔(열린 것 없을 때 질문 없이 적재)은 네 DB 모두 전과 같았다. 적재 뒤 유휴 알림(PostgreSQL, 알림 15초): 적재 뒤 상태는 `NONE`이라 유휴 감시가 볼 트랜잭션이
+없고 45초 동안 알림 창이 없었다. 다만 열린 트랜잭션을 45초 둔 대조에서도 대화상자를 찾지 못해, 알림이 뜨는 모양은 이 시험으로 확인하지 못했다.
+
+### 남은 것
+
+- 306의 정한 "없음"(위 "작업으로 묻지 않는 이유"): 새 연결 없는 적재가 도는 동안 창의 문맥은 묻지 않은 "없음"이다. 적재의 중간 커밋 뒤 넣은 행이
+  서버에 남아 있어도 상태 줄은 숨고, 그 사이 닫기·끊기·종료·전환 질문은 묻지 않는다. 적재가 끝나면 `closeExporter`의 롤백이 실제로 트랜잭션을
+  끝내므로 답이 맞아진다. 그 롤백이 실패하고 연결이 살아 있으면 실패한 호출이 묻는 답(위 "실패한 호출")이 남은 행을 열린 트랜잭션으로 보인다.
+- 적재 끝 롤백이 실패하면 `closeExporter`가 `setAutoCommit` 되돌리기(1021)도 건너뛴다(자동 커밋 연결에서 시작한 적재는 수동 커밋으로 남음).
+  이 작업에서 고치지 않았다(보고만).
+- 트랜잭션 로그의 행은 여전히 기록에서 온다. 289에서 서버가 롤백한 뒤에도 실패한 `ROLLBACK`·롤백된 `UPDATE`가 "없음" 요약 아래 행으로 보인다. 287의
+  결정(커밋할 때 서버에 묻기)과 함께 정한다.
+- 287·305(서버가 커밋을 롤백으로 끝냄, 그 전에 스스로 롤백함)는 고치지 않았다(사용자 결정 대기). 측정과 선택지는 이 작업의 보고에 있다. 요약:
+  pgjdbc 42.7.14는 중단된 트랜잭션의 `commit()`을 오류 없이 보내고(`raiseExceptionOnSilentRollback` 같은 설정은 이 판에 없음) 상태를 왕복 없이
+  `BaseConnection.getTransactionState()`(IDLE/OPEN/FAILED)로 준다. MariaDB는 `getContext().getServerStatus()`(이미 `MySQLDialect`의 질의가 씀),
+  ojdbc는 내부 `oracle.jdbc.internal.OracleConnection.getTransactionState()`, mssql-jdbc는 공개 API가 없다(`IF @@TRANCOUNT > 0 COMMIT TRAN`이라 조용함).
+
 ## 설계 결정과 이유
 
 - **한 커밋 경로**: Query 메뉴·도구 막대·단축키·목록이 모두 #97의 `SwingIdleTransactionService.endTransaction`을 쓴다. 오래된 화면이 새 트랜잭션을 끝내지 않는 보호(시작 시각 비교, 실행 중이면 하지 않음)를 그대로 얻는다.
@@ -1254,8 +1342,9 @@ B는 드라이버가 아니라 **앱에서** 기다린다(`JDBCExecutionContext`
 - 서버가 스스로 트랜잭션 전체를 롤백하는 경우(SQL Server 교착 상태 희생자 1205·`XACT_ABORT ON`, MariaDB 교착 상태 1213)는 Chromite의 복구가 아니라서
   알리지 않는다. 상태 줄은 2026-11-08부터 실행이 끝날 때 서버에 묻으므로 닫힘으로 바뀐다(SQL Server `XACT_ABORT` 확인,
   [idle-transactions.md](idle-transactions.md) "확인: DB별 경우표"). 롤백되었다는 알림은 아직 없다.
-- PostgreSQL의 중단된 트랜잭션에 Query > Commit을 누르면 서버가 롤백하고 오류가 없다(pgjdbc `raiseExceptionOnSilentRollback` 기본 꺼짐). 알림이 그것을 말하지만
-  커밋 명령 자체는 막지 않는다.
+- PostgreSQL의 중단된 트랜잭션에 Query > Commit을 누르면 서버가 롤백하고 오류가 없다. 번들 pgjdbc 42.7.14에는 이것을 오류로 바꾸는 설정이 없다
+  (2026-12-08 확인, 전에 적은 `raiseExceptionOnSilentRollback`은 이 판에 없음). 2026-12-08 시험에서 대화상자 없이 "커밋됨"으로 기록되었다
+  (앱 변경 287, 위 "기록과 서버가 다를 때").
 - 사용자가 고른 다시 연결 뒤 Chromite Agent의 열린 트랜잭션 기록(`AgentSql`)은 지우지 않는다(모델에서 위 번들을 알 수 없다). 에이전트가 끝내거나 끊을 때 정리된다.
 - 주 문맥(창들이 세션을 함께 쓰는 설정)이나 메타데이터 문맥이 끊기면 여전히 데이터 소스 전체를 다시 연결하고, 다른 창에 열린 트랜잭션이 있으면 #120의 멈춤이 막는다.
   끊긴 격리 세션은 2026-11-08부터 그 세션만 다시 연다("끊긴 세션의 쿼리 창").
@@ -1371,3 +1460,13 @@ B는 드라이버가 아니라 **앱에서** 기다린다(`JDBCExecutionContext`
 - 2026-12-08 "기다리는 문장의 취소" 검토 뒤 문서·주석만(앱 변경 309): "적용 범위"를 새로 씀(기다림은 "단일 연결 사용"만이 아니라 두 세션이 다른
   스레드에서 문장을 실행하는 모든 문맥: 메타데이터 문맥, 함께 쓰는 주 문맥. 실행 순서는 드라이버 잠금과 같음). "규칙" 줄을 같이 고치고, "한계"에 문장을
   나누지 않는 드라이버에서의 동작 변경(측정하지 않음)을 넣음. 등록 뒤 끝내지 못하는 경로가 없음을 코드로 확인(코드 변경 없음)
+- 2026-12-08 "기록과 서버가 다를 때"(`chromite/transaction-record-follows-server`, 앱 변경 287·289·302·305·306): 저장점까지의 롤백이 쿼리 관리자 기록에서
+  트랜잭션을 끝내지 않음(302), `isTransactionActive`가 DB의 "없음" 답을 따름(289), 기록을 끈 세션의 커밋·롤백을 이벤트 없이 기록·추적기에 반영(306).
+  287·305는 재현·측정만(사용자 결정 대기). "남은 일"의 pgjdbc 설정 이름을 고침(번들 판에 없음). 네 DB 전후 표와 대조. 회귀 테스트는 실행하지 않았다(영향받을 수
+  있는 기능: 자동 커밋 전환·새 연결 없는 데이터 적재·SQL 스크립트 작업·작업 예약·오류 복구·스마트 커밋·유휴 연결 닫기의 질문, 상태 줄과 닫기·끊기·종료 질문,
+  트랜잭션 로그와 지난 트랜잭션, 표 저장의 저장점 롤백, PostgreSQL 익명 레코드 읽기, 데이터 적재 뒤 유휴 알림)
+- 2026-12-08 "기록과 서버가 다를 때" 검토 뒤 문서·주석만: 306의 "없음"이 묻지 않고 정한 답이며 실제로 다시 묻는 것을 적음, "남은 것"에 적재 중의
+  "없음"과 적재 끝 롤백이 실패한 경우(고르지 않은 방법 포함)를 넣음, "확인"에서 로컬 증거 경로를 뺌(코드 변경 없음)
+- 2026-12-08 "기록과 서버가 다를 때" 검토 뒤: 기록을 끈 세션의 커밋·롤백이 실패하면 실패한 호출의 스레드가 DB에 한 번 묻는다
+  (`QMUtils.handleUnloggedTransactionFailure`). "남은 것"의 롤백 실패 경우를 "실패한 호출"로 옮기고, 적재 중의 "없음"은 한계로 남김. 네 DB 전후 확인,
+  306·289 재확인. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 데이터 적재의 실패한 커밋·롤백, 무효화한 연결의 롤백, 상태 줄과 닫기·끊기·종료 질문)

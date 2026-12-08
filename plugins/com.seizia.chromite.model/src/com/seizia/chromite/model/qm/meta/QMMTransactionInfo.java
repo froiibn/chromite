@@ -22,6 +22,11 @@ import com.seizia.chromite.model.exec.DBCSavepoint;
 
 /**
  * QM Transaction info
+ *
+ * 변경 이력:
+ * - 2026-12-08 {@link #rollback}: 세이브포인트까지의 롤백은 트랜잭션을 닫지 않음. 수집기는 세이브포인트를 기록하지 않아 스택에 찾는
+ *   세이브포인트가 없으므로 전에는 트랜잭션 전체를 "롤백됨"으로 닫았고, 표 저장의 세이브포인트 롤백 뒤 아직 열린 트랜잭션이 트랜잭션 로그의
+ *   지난 트랜잭션에서 "롤백됨"으로 보였다 (앱 변경 302, docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class QMMTransactionInfo extends QMMObject {
 
@@ -55,12 +60,19 @@ public class QMMTransactionInfo extends QMMObject {
 
     void rollback(DBCSavepoint toSavepoint)
     {
+        if (toSavepoint != null) {
+            // The transaction goes on: only the savepoints set after it end. Savepoints that were not recorded (the
+            // collector does not record them) end nothing.
+            if (getSavepoint(toSavepoint) != null) {
+                for (QMMTransactionSavepointInfo sp = savepointStack; sp != null && sp.getReference() != toSavepoint; sp = sp.getPrevious()) {
+                    sp.close(false);
+                }
+            }
+            return;
+        }
         this.committed = false;
         for (QMMTransactionSavepointInfo sp = savepointStack; sp != null; sp = sp.getPrevious()) {
             sp.close(false);
-            if (toSavepoint != null && sp.getReference() == toSavepoint) {
-                break;
-            }
         }
         super.close();
     }

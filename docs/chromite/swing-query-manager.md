@@ -286,7 +286,18 @@ PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던
 
 - 수동 커밋 SQL Server에서 `XACT_ABORT`로 서버가 롤백한 뒤, 입력한 `ROLLBACK`이 3903으로 실패하면 쿼리 관리자의 트랜잭션이 끝나지 않는다. 그러면
   자동 커밋으로 바꿀 때 `@@TRANCOUNT`가 0인데도 "커밋하지 않은 트랜잭션이 있습니다" 대화상자가 뜬다(`QMUtils.isTransactionActive`는 쿼리 관리자만 봄).
-  전후 같다.
+  전후 같다. 2026-12-08(앱 변경 289)에 고침: `isTransactionActive`가 DB의 "없음" 답을 따른다. 쿼리 관리자 창과 트랜잭션 로그의 행은 그대로 실패한 문장을
+  보인다([transactions.md](transactions.md) "기록과 서버가 다를 때").
+
+### 기록을 끈 세션 (2026-12-08, 앱 변경 306)
+
+- 기록을 끈 세션(`DBCSession.enableLogging(false)`: 데이터 적재의 기본값, 무효화한 연결의 롤백, 비밀번호 바꾸기 등)의 문장·커밋·롤백은 이 창에 보이지
+  않는다. 2026-12-08부터 그 세션의 커밋·롤백이 성공하면 `QMUtils.handleUnloggedTransactionEnd`가 문맥의 기록(`QMMConnectionInfo.commit/rollback`)을
+  끝내고 추적기에 알린다. 이벤트(`tryFireMetaEvent`)를 내지 않으므로 이 창·SQL 로그 파일에 행이 생기지 않고, 처리기 목록을 거치지 않으므로 스마트 커밋도
+  듣지 않는다. 트랜잭션 로그에는 끝난 트랜잭션의 문장이 더는 지금 트랜잭션으로 보이지 않는다. 실패하면 기록은 그대로 두고, 실패한 호출의 스레드가
+  DB에 한 번 물어 추적기의 답을 고친다(`QMUtils.handleUnloggedTransactionFailure`, 이 창에는 행이 생기지 않음).
+- 세이브포인트까지의 롤백은 쿼리 관리자 기록에서 트랜잭션을 닫지 않는다(`QMMTransactionInfo.rollback`, 앱 변경 302). 전에는 수집기가 세이브포인트를 기록하지
+  않아 트랜잭션 전체를 "롤백됨"으로 닫았다.
 - 앱 변경 282에서 실행한 SQL 스크립트 작업은 세션의 자동 커밋을 그대로 써서 `INSERT`를 커밋했다(설계대로이지만 실패한 작업의 앞 문장이 남는다).
 
 ## 남은 일
@@ -309,3 +320,8 @@ PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던
   오류를 그 실행의 오류로 기록(`QMMStatementExecuteInfo.setLateError`, `QMExecutionHandler.handleStatementError`, `JDBCResultSetImpl.next`,
   `JDBCStatementImpl.getMoreResults`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 관리자 창과 트랜잭션 로그의 결과,
   SQL 로그 파일, 트랜잭션 확인의 갱신 수(`StatementCounts`, `QMUtils.isTransactionActive`), 여러 결과를 넘기는 SQL Server 배치·프로시저 호출.
+- 2026-12-08 "기록을 끈 세션"(앱 변경 302·306, `chromite/transaction-record-follows-server`): 기록을 끈 세션의 커밋·롤백을 이벤트 없이 기록·추적기에 반영,
+  세이브포인트까지의 롤백이 트랜잭션을 닫지 않음, "보고만"의 3903 항목을 고침(앱 변경 289). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 관리자 창의
+  트랜잭션 행, 트랜잭션 로그(지난 트랜잭션 포함), 데이터 적재, 표 저장의 세이브포인트 롤백, 스마트 커밋.
+- 2026-12-08 "기록을 끈 세션" 검토 뒤: 그 세션의 커밋·롤백이 실패하면 실패한 호출의 스레드가 DB에 한 번 묻는다(앱 변경 306). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: 데이터 적재의 실패한 커밋·롤백, 무효화한 연결의 롤백, 상태 줄과 닫기·끊기·종료 질문.

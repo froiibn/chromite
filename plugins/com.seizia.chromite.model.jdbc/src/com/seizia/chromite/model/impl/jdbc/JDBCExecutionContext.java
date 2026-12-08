@@ -101,6 +101,11 @@ import java.util.function.Consumer;
  *   (앱 변경 309, docs/chromite/transactions.md "기다리는 문장의 취소")
  * - 2026-12-08 주석만: {@link #statementExecuteStarted}에 기다림의 범위(두 세션이 쓰는 모든 문맥)와 문장을 나누지 않는 드라이버에서 바뀌는 점을 적음
  *   (앱 변경 309 검토, docs/chromite/transactions.md "기다리는 문장의 취소"의 "적용 범위"·"한계")
+ * - 2026-12-08 {@link #commit}·{@link #rollback}: 기록을 끈 세션(데이터 적재)의 커밋·롤백도 성공하면 기록과 추적기에 반영
+ *   ({@link QMUtils#handleUnloggedTransactionEnd}, 이벤트 없음). 전에는 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 앱이 열린 트랜잭션을
+ *   보이고 닫기·끊기·자동 커밋 전환에서 물었다 (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #commit}·{@link #rollback}: 기록을 끈 세션의 커밋·롤백이 실패하면 예외를 넘기기 전에 이 스레드에서 DB에 한 번 묻는다
+ *   ({@link QMUtils#handleUnloggedTransactionFailure}). 앞선 커밋 뒤 정한 "없음"이 남아 커밋하지 않은 행을 가렸다(롤백 경고는 성공)
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -683,11 +688,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 driverCallEnded();
             }
         } catch (SQLException e) {
+            if (!session.isLoggingEnabled()) {
+                QMUtils.handleUnloggedTransactionFailure(this);
+            }
             throw new JDBCException(e, this);
         } finally {
             if (session.isLoggingEnabled()) {
                 QMUtils.getDefaultHandler().handleTransactionCommit(this);
             }
+        }
+        if (!session.isLoggingEnabled()) {
+            // Only after it succeeded: a failed one may have left the transaction open
+            QMUtils.handleUnloggedTransactionEnd(this, true, null);
         }
         notifyTransactionListeners(DBCTransactionListener::transactionCommitted);
     }
@@ -717,12 +729,18 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             if (JDBCUtils.isRollbackWarning(e)) {
                 log.debug("Rollback warning: " + e.getMessage());
             } else {
+                if (!session.isLoggingEnabled()) {
+                    QMUtils.handleUnloggedTransactionFailure(this);
+                }
                 throw new JDBCException(e, this);
             }
         } finally {
             if (session.isLoggingEnabled()) {
                 QMUtils.getDefaultHandler().handleTransactionRollback(this, savepoint);
             }
+        }
+        if (!session.isLoggingEnabled()) {
+            QMUtils.handleUnloggedTransactionEnd(this, false, savepoint);
         }
         notifyTransactionListeners(listener -> listener.transactionRolledBack(savepoint));
     }

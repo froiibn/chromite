@@ -55,6 +55,12 @@ import java.util.concurrent.Executor;
  * - 2026-12-08 {@link #cancelBlock}: 이 세션의 호출이 다른 세션의 문장 뒤에서 앱에서 기다리면 그 기다림을 끝낸다(호출은 실행되지 않음).
  *   Oracle은 문장을 열 때 연결 잠금을 기다리는데, 그때 안쪽 블록이 이 세션이다 (앱 변경 309, docs/chromite/transactions.md
  *   "기다리는 문장의 취소")
+ * - 2026-12-08 {@link #rollback(Savepoint)}: 쿼리 관리자에 세이브포인트를 그대로 알림. 드라이버의 세이브포인트로 바꾼 변수를 넘겨 늘 null이
+ *   되어, PostgreSQL 익명 레코드 읽기의 세이브포인트 롤백이 트랜잭션 전체의 롤백으로 기록되고 트랜잭션 로그가 비었다 (앱 변경 302).
+ *   기록을 끈 세션의 커밋·롤백도 성공하면 {@link QMUtils#handleUnloggedTransactionEnd}로 기록과 추적기에 반영 (앱 변경 306,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 기록을 끈 세션의 {@link #commit()}·{@link #rollback()}·{@link #rollback(Savepoint)}이 실패하면 예외를 그대로 넘기기 전에 이
+ *   스레드에서 DB에 한 번 묻는다({@link QMUtils#handleUnloggedTransactionFailure}): 앞선 커밋 뒤 정한 "없음"이 남은 행을 가렸다
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -326,15 +332,22 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         throws SQLException
     {
         Connection original = getOriginal();
-        context.driverCallStarted(null);
         try {
-            original.commit();
-        } finally {
-            context.driverCallEnded();
+            context.driverCallStarted(null);
+            try {
+                original.commit();
+            } finally {
+                context.driverCallEnded();
+            }
+        } catch (SQLException | RuntimeException e) {
+            unloggedTransactionFailed();
+            throw e;
         }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionCommit(context);
+        } else {
+            QMUtils.handleUnloggedTransactionEnd(context, true, null);
         }
     }
 
@@ -343,15 +356,22 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         throws SQLException
     {
         Connection original = getOriginal();
-        context.driverCallStarted(null);
         try {
-            original.rollback();
-        } finally {
-            context.driverCallEnded();
+            context.driverCallStarted(null);
+            try {
+                original.rollback();
+            } finally {
+                context.driverCallEnded();
+            }
+        } catch (SQLException | RuntimeException e) {
+            unloggedTransactionFailed();
+            throw e;
         }
 
         if (isLoggingEnabled()) {
             QMUtils.getDefaultHandler().handleTransactionRollback(context, null);
+        } else {
+            QMUtils.handleUnloggedTransactionEnd(context, false, null);
         }
     }
 
@@ -551,19 +571,33 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     public void rollback(Savepoint savepoint)
         throws SQLException
     {
-        if (savepoint instanceof JDBCSavepointImpl) {
-            savepoint = ((JDBCSavepointImpl)savepoint).getOriginal();
-        }
+        // The query manager is told the savepoint itself: a null one would record the end of the whole transaction
+        DBCSavepoint qmSavepoint = savepoint instanceof JDBCSavepointImpl wrapped ? wrapped : new JDBCSavepointImpl(context, savepoint);
+        Savepoint driverSavepoint = savepoint instanceof JDBCSavepointImpl wrapped ? wrapped.getOriginal() : savepoint;
         Connection original = getOriginal();
-        context.driverCallStarted(null);
         try {
-            original.rollback(savepoint);
-        } finally {
-            context.driverCallEnded();
+            context.driverCallStarted(null);
+            try {
+                original.rollback(driverSavepoint);
+            } finally {
+                context.driverCallEnded();
+            }
+        } catch (SQLException | RuntimeException e) {
+            unloggedTransactionFailed();
+            throw e;
         }
 
         if (isLoggingEnabled()) {
-            QMUtils.getDefaultHandler().handleTransactionRollback(context, savepoint instanceof DBCSavepoint ? (DBCSavepoint) savepoint : null);
+            QMUtils.getDefaultHandler().handleTransactionRollback(context, qmSavepoint);
+        } else {
+            QMUtils.handleUnloggedTransactionEnd(context, false, qmSavepoint);
+        }
+    }
+
+    // A failed commit or rollback with logging off: the database is asked now, after the driver call ended
+    private void unloggedTransactionFailed() {
+        if (!isLoggingEnabled()) {
+            QMUtils.handleUnloggedTransactionFailure(context);
         }
     }
 

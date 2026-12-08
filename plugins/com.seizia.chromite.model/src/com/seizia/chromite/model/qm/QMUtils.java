@@ -32,7 +32,9 @@ import com.seizia.chromite.model.auth.SMSessionContext;
 import com.seizia.chromite.model.auth.SMSessionPersistent;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
+import com.seizia.chromite.model.exec.DBCSavepoint;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.qm.filters.QMEventCriteria;
 import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
@@ -80,6 +82,17 @@ import java.util.Set;
  * - 2026-12-07 {@link #getTransactionState}: 사용자 문장 없이 앱의 내부 읽기만 연 트랜잭션은 그 내부 문장으로 "조회만" 여부를 봄. 전에는
  *   사용자 문장 1개 이상이 조건이라 DB가 조회만 했다고 답해도 "열린 트랜잭션 (문장 0개)"였고 자동으로 끝내기가 듣지 않았다. 세는 문장 수는
  *   그대로 사용자 문장만 (앱 변경 294, docs/chromite/idle-transactions.md "앱의 내부 읽기가 연 트랜잭션")
+ * - 2026-12-08 {@link #isTransactionActive}: DB가 "열린 트랜잭션 없음"이라고 답했으면(서버 확인 {@code NONE}) 기록의 트랜잭션 문장보다
+ *   그 답을 따름. SQL Server에서 서버가 이미 롤백한 뒤 직접 입력한 ROLLBACK이 3903으로 실패하거나, Oracle에서 첫 DML이 실패하면 그
+ *   실패한 문장 때문에 자동 커밋 전환과 새 연결 없는 데이터 적재가 열린 트랜잭션이 있다고 물었다 (앱 변경 289,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #handleUnloggedTransactionEnd}: 기록을 끈 세션(데이터 적재 등)의 커밋·롤백도 기록과 추적기에 반영(이벤트 없이).
+ *   전에는 알려지지 않아, 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 상태 줄·닫기·끊기·자동 커밋 전환이 열린 트랜잭션을 보였다
+ *   (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-08 {@link #handleUnloggedTransactionEnd} 주석: 실패한 호출은 묻는 쪽으로 가지 않고 그 전 답을 둔다고 바로잡음
+ * - 2026-12-08 {@link #handleUnloggedTransactionFailure}: 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 DB에 한 번 묻는다. 앞선
+ *   커밋 뒤 정한 "없음"이 남아, 적재 끝의 롤백이 실패하고 연결이 살아 있을 때 커밋하지 않은 행을 가렸다 (앱 변경 306,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class QMUtils {
 
@@ -139,10 +152,22 @@ public class QMUtils {
         return isTransactionActive(executionContext, true);
     }
 
+    /**
+     * Whether the query manager's record shows a transaction statement (a change or a failed statement) since the
+     * context's last commit or rollback. The record is built from the calls the app made, so it cannot see the server
+     * end a transaction by itself (SQL Server XACT_ABORT, a failed typed ROLLBACK, an Oracle DML that failed as the
+     * first statement): when the database itself answered that nothing is open ({@link #getTransactionState},
+     * server-checked {@link QMTransactionState.Status#NONE}), that answer wins, because it reflects every statement
+     * run since (later statements make it pending and override it).
+     */
     public static boolean isTransactionActive(@Nullable DBCExecutionContext executionContext, boolean checkQueries) {
         if (executionContext == null || qmRegistry == null) {
             return false;
         } else {
+            QMTransactionState state = getTransactionState(executionContext);
+            if (state.getStatus() == QMTransactionState.Status.NONE && state.isServerChecked()) {
+                return false;
+            }
             QMMConnectionInfo sessionInfo = getCurrentConnection(executionContext);
             if (sessionInfo != null && sessionInfo.isTransactional()) {
                 QMMTransactionInfo txnInfo = sessionInfo.getTransaction();
@@ -304,6 +329,55 @@ public class QMUtils {
             tracker.refresh(executionContext);
         }
         return getTransactionState(executionContext);
+    }
+
+    /**
+     * A commit or rollback that a session with logging off ({@link DBCSession#enableLogging}) made: the data
+     * transfer load, the rollback of an invalidated connection, the commit after a context opens. Updates the query
+     * manager's record of the context and tells the transaction tracker, without an event and without the other
+     * handlers: logging off stays off for what the user sees (no Query Manager row, no transaction log line) and for
+     * the handlers that act on a commit (smart commit's return to auto-commit). Call only after the call succeeded;
+     * a failed one leaves the record as it was and asks the database ({@link #handleUnloggedTransactionFailure}).
+     *
+     * @param savepoint the savepoint rolled back to; null for a commit or a rollback of the whole transaction
+     */
+    public static void handleUnloggedTransactionEnd(@NotNull DBCExecutionContext executionContext, boolean commit,
+        @Nullable DBCSavepoint savepoint) {
+        if (qmRegistry == null) {
+            return;
+        }
+        QMMConnectionInfo sessionInfo = getCurrentConnection(executionContext);
+        if (sessionInfo != null) {
+            if (commit) {
+                sessionInfo.commit();
+            } else {
+                sessionInfo.rollback(savepoint);
+            }
+        }
+        QMTransactionTracker tracker = qmRegistry.getTransactionTracker();
+        if (tracker != null) {
+            tracker.handleUnloggedTransactionEnd(executionContext, commit ? null : savepoint);
+        }
+    }
+
+    /**
+     * A commit or rollback that a session with logging off made failed: asks the database now, on the calling thread,
+     * once. The answer before the call may be the "none" assumed after an earlier commit of that session
+     * ({@link #handleUnloggedTransactionEnd}), which would hide what the session left open (the rows a data load inserted
+     * after its last commit, when its final rollback fails). Asked here, not in a job: the failing call's own thread
+     * asks after its driver call ended, so nothing runs beside it. A lost connection gives no answer (its transaction
+     * ended with it). Never throws: the caller goes on with the original failure.
+     */
+    public static void handleUnloggedTransactionFailure(@NotNull DBCExecutionContext executionContext) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        if (tracker == null) {
+            return;
+        }
+        try {
+            tracker.refresh(executionContext);
+        } catch (Throwable e) {
+            log.debug("Can't ask about the transaction after a failed commit or rollback: " + e.getMessage());
+        }
     }
 
     /**
