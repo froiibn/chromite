@@ -62,7 +62,9 @@ import java.util.Set;
  *     일어나고 그 작업이 같은 연결을 계속 쓰므로, 곁에서 묻는 작업이 연결을 함께 쓰게 된다. 기록을 끈 세션(데이터 적재)의 커밋·롤백도
  *     같은 이유로 "트랜잭션 없음"과 "다시 물을 것"만 둔다: 그 세션은 문장을 알리지 않아 언제 끝나는지 알 수 없다. 그 "없음"은 묻지 않고
  *     정한 답이라 적재가 도는 동안(중간 커밋 뒤 넣은 행이 있어도) 그대로이고, 다음 사용자 작업·수동 커밋 문맥의 내부 세션이 끝나거나 기록되는
- *     커밋·롤백·커밋 방식 변경, {@code refreshTransactionState}가 있을 때 묻는다. 닫기·끊기·종료 질문은 읽기만 한다.</li>
+ *     커밋·롤백·커밋 방식 변경, {@code refreshTransactionState}가 있을 때 묻는다. 닫기·끊기·종료 질문은 읽기만 한다. 그 세션의 커밋·롤백이
+ *     실패하면 실패한 호출의 스레드가 곧바로 묻는다({@code QMUtils.handleUnloggedTransactionFailure}): 곁에서 도는 작업이 아니고, 정한 "없음"이
+ *     남은 행을 가리지 않게 한다.</li>
  *     <li>시작 시각({@link Snapshot#since()}): 트랜잭션이 없다고 확인된 뒤 처음 실행된 사용자 문장의 시작 시각. 서버의 트랜잭션은 그 문장에서
  *     시작했다(쥔 것이 없던 SELECT라도). 쥔 것이 생긴 뒤에도 같은 값을 써서 커밋·롤백 메뉴와 알림이 같은 트랜잭션을 가리킨다.</li>
  *     <li>답이 늦게 오면: 묻는 동안 새 작업이 시작되었으면 답은 저장하되 "다시 물을 것"을 지우지 않고, "없음"이라는 답이어도 시작 시각을
@@ -90,6 +92,8 @@ import java.util.Set;
  *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 위 "없음"이 묻지 않고 정한 답이며 무엇이 실제로 다시 묻는지 주석을 바로잡음(전에는 "다음 작업이나 질문이 묻는다"였으나
  *   닫기·끊기·종료 질문은 묻지 않고 읽기만 함)
+ * - 2026-12-08 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 {@link #refresh}로 묻는다(QMUtils): 적재 끝의 롤백이 실패하고 연결이
+ *   살아 있으면 앞선 커밋 뒤 정한 "없음"이 커밋하지 않은 행을 가렸다
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -268,7 +272,8 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      * of the next user work in the context or of an internal session in manual-commit mode ({@link #handleSessionClose}),
      * a reported commit, rollback or commit mode change ({@code changed}), and the callers of
      * {@link QMUtils#refreshTransactionState} and {@link QMUtils#isNothingToLose}. The questions on close, disconnect,
-     * exit and commit mode change only read it. A failed commit or rollback is not reported: the answer before it stays.
+     * exit and commit mode change only read it. A failed commit or rollback is asked about at once, on its own thread
+     * ({@link QMUtils#handleUnloggedTransactionFailure}, through {@link #refresh}): what the session left open shows.
      *
      * @param savepoint the savepoint rolled back to (the transaction stays open); null when the transaction ended
      */

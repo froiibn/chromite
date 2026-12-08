@@ -90,6 +90,9 @@ import java.util.Set;
  *   전에는 알려지지 않아, 적재가 사용자의 답대로 트랜잭션을 끝낸 뒤에도 상태 줄·닫기·끊기·자동 커밋 전환이 열린 트랜잭션을 보였다
  *   (앱 변경 306, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 {@link #handleUnloggedTransactionEnd} 주석: 실패한 호출은 묻는 쪽으로 가지 않고 그 전 답을 둔다고 바로잡음
+ * - 2026-12-08 {@link #handleUnloggedTransactionFailure}: 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 DB에 한 번 묻는다. 앞선
+ *   커밋 뒤 정한 "없음"이 남아, 적재 끝의 롤백이 실패하고 연결이 살아 있을 때 커밋하지 않은 행을 가렸다 (앱 변경 306,
+ *   docs/chromite/transactions.md "기록과 서버가 다를 때")
  */
 public class QMUtils {
 
@@ -334,7 +337,7 @@ public class QMUtils {
      * manager's record of the context and tells the transaction tracker, without an event and without the other
      * handlers: logging off stays off for what the user sees (no Query Manager row, no transaction log line) and for
      * the handlers that act on a commit (smart commit's return to auto-commit). Call only after the call succeeded;
-     * a failed one leaves the record and the tracker's answer as they were.
+     * a failed one leaves the record as it was and asks the database ({@link #handleUnloggedTransactionFailure}).
      *
      * @param savepoint the savepoint rolled back to; null for a commit or a rollback of the whole transaction
      */
@@ -354,6 +357,26 @@ public class QMUtils {
         QMTransactionTracker tracker = qmRegistry.getTransactionTracker();
         if (tracker != null) {
             tracker.handleUnloggedTransactionEnd(executionContext, commit ? null : savepoint);
+        }
+    }
+
+    /**
+     * A commit or rollback that a session with logging off made failed: asks the database now, on the calling thread,
+     * once. The answer before the call may be the "none" assumed after an earlier commit of that session
+     * ({@link #handleUnloggedTransactionEnd}), which would hide what the session left open (the rows a data load inserted
+     * after its last commit, when its final rollback fails). Asked here, not in a job: the failing call's own thread
+     * asks after its driver call ended, so nothing runs beside it. A lost connection gives no answer (its transaction
+     * ended with it). Never throws: the caller goes on with the original failure.
+     */
+    public static void handleUnloggedTransactionFailure(@NotNull DBCExecutionContext executionContext) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        if (tracker == null) {
+            return;
+        }
+        try {
+            tracker.refresh(executionContext);
+        } catch (Throwable e) {
+            log.debug("Can't ask about the transaction after a failed commit or rollback: " + e.getMessage());
         }
     }
 
