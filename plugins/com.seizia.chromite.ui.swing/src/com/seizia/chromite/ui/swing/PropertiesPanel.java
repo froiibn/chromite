@@ -106,6 +106,8 @@ import java.util.stream.Stream;
  *   (앱 변경 #139 수정 6, docs/chromite/altibase.md "기존 객체의 추가 속성")
  * - 2026-11-25 다른 노드를 보이게 되어 그만두는 읽기를 {@link AbstractJob#cancelUnneeded}로 취소: Query Manager가 그 문장을 사용자의 취소 오류
  *   ("Query execution was cancelled by user")로 기록하던 것을 앱의 취소로 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
+ * - 2026-12-09 여러 줄 값의 대화상자 열기와 값 저장 순서를 {@link ObjectPropertyEdits#editInDialog}, {@link ObjectPropertyEdits#commit}으로 옮김:
+ *   Object Details 목록 탭의 칸 편집이 같은 코드를 쓴다. 동작은 그대로다 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  */
 final class PropertiesPanel extends JPanel {
 
@@ -180,16 +182,8 @@ final class PropertiesPanel extends JPanel {
             @Override
             public boolean editCellAt(int row, int column, EventObject e) {
                 ObjectPropertyEdits.Edit edit = row >= 0 && column == 1 && row < gridModel.getRowCount() ? gridModel.getRow(row).edit() : null;
-                if (edit != null && edit.kind() == ObjectPropertyEdits.Kind.MULTILINE) {
-                    // Multi-line text is edited in a dialog: a double click, F2 or typing opens it
-                    if (!(e instanceof MouseEvent mouseEvent) || mouseEvent.getClickCount() >= 2) {
-                        SwingUtilities.invokeLater(() -> {
-                            String text = ObjectPropertyEdits.editMultiline(PropertiesPanel.this, edit);
-                            if (text != null) {
-                                commitEdit(edit, text);
-                            }
-                        });
-                    }
+                // Multi-line text is edited in a dialog: a double click, F2 or typing opens it
+                if (edit != null && ObjectPropertyEdits.editInDialog(PropertiesPanel.this, edit, e, text -> commitEdit(edit, text))) {
                     return false;
                 }
                 return super.editCellAt(row, column, e);
@@ -391,22 +385,7 @@ final class PropertiesPanel extends JPanel {
         if (node == null || !(getObject(node) instanceof DBSObject object)) {
             return;
         }
-        Object value;
-        try {
-            value = ObjectPropertyEdits.parse(edit, input);
-        } catch (IllegalArgumentException e) {
-            // After the cell editor has closed, as the save below
-            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(this),
-                NLS.bind(CoreMessages.properties_invalid_value, input, edit.name()),
-                NLS.bind(CoreMessages.properties_change_title, edit.name()), JOptionPane.WARNING_MESSAGE));
-            return;
-        }
-        if (!ObjectPropertyEdits.isChanged(edit, value)) {
-            return;
-        }
-        // After the cell editor has closed: the save shows dialogs
-        SwingUtilities.invokeLater(() -> {
-            ObjectPropertyEdits.apply(objectCommands, node, object, edit, value);
+        ObjectPropertyEdits.commit(this, objectCommands, node, object, edit, input, () -> {
             if (shownNode == node) {
                 showNode(node);
             }

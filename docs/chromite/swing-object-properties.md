@@ -19,6 +19,7 @@ SWT 전수 조사의 "개체 속성 편집"(B-E1, B-E2, C-15)을 옮긴다. 테�
   - 여러 줄 글(주석·설명): "{속성} 편집" 대화상자(여러 줄 글 상자, 확인/취소).
 - **Object Details**(F7): 객체(폴더가 아닌 노드)를 열면 첫 탭이 **속성** 탭이다(SWT 객체 편집기의 Properties 탭). 같은 그리드를 머리말 없이 쓰고,
   자식 목록 탭(열, 인덱스 등)은 그 뒤에 온다. 자식이 없는 객체(시퀀스)도 이제 Object Details를 열 수 있다(전에는 메뉴가 꺼졌다).
+  목록 탭의 칸도 같은 규칙으로 고친다(아래 "목록 탭의 칸 편집").
 - **저장**: 값을 하나 바꾸면 바로
   1. 스크립트 미리 보기 "속성 바꾸기: {속성}"(복사, 쿼리 창에서 열기, 실행, **취소가 기본 단추와 처음 포커스**). DDL을 바로 커밋하는 DB(MariaDB·Oracle)는 그 한 줄이 붙는다.
   2. 실행을 고르면 그 연결에 커밋하지 않은 트랜잭션이 있을 때 커밋 / 롤백 / 취소 질문.
@@ -30,9 +31,9 @@ SWT 전수 조사의 "개체 속성 편집"(B-E1, B-E2, C-15)을 옮긴다. 테�
 
 | 위치 | 역할 |
 |---|---|
-| `ObjectPropertyEdits`(새 파일) | 고칠 수 있는지 판단(`createSource`, `describe`), 칸 편집기(글·콤보), 여러 줄 대화상자, 값 변환(`parse`)·변경 비교(`isChanged`), 저장(`apply`) |
+| `ObjectPropertyEdits`(새 파일) | 고칠 수 있는지 판단(`createSource`, `describe`), 칸 편집기(글·콤보), 여러 줄 대화상자(`editInDialog`), 값 변환(`parse`)·변경 비교(`isChanged`), 값 하나 저장(`commit` → `apply`). 그리드와 목록 탭이 함께 쓴다 |
 | `PropertiesPanel` | 그리드에 편집기를 붙임: `isCellEditable`/`setValueAt`, 행마다 `getCellEditor`, 여러 줄은 `editCellAt`에서 대화상자, F2, 읽기 전용 값 흐리게, 저장 뒤 다시 읽기. 머리말 없이 Object Details에 넣는 생성자 인자 |
-| `ObjectDetailsPanel` | 객체 노드의 첫 탭으로 `PropertiesPanel`(새로 고침 때 다시 읽음, 닫을 때 읽기 취소) |
+| `ObjectDetailsPanel` | 객체 노드의 첫 탭으로 `PropertiesPanel`(새로 고침 때 다시 읽음, 닫을 때 읽기 취소). 목록 탭의 칸 편집(`readEdits`, `DetailsModel.isCellEditable`/`setValueAt`, `commitEdit`)과 디자인 단추 |
 | `ObjectExplorerPanel` | Object Details(F7) 메뉴를 자식이 없는 객체에서도 켬(폴더는 전처럼 자식이 있을 때만) |
 | `ExplorerObjectCommands.runChange` | 미리 보기 → 트랜잭션 질문 → 실행 → 취소·오류면 `resetChanges(true)`. 문장이 없는 변경 알림을 더함 |
 | `MainFrame` | Properties 창·Object Details에 쿼리 창 호스트를 넘김(미리 보기의 "쿼리 창에서 열기") |
@@ -248,12 +249,82 @@ MariaDB의 뷰에는 주석 속성이 없어 표와 루틴만 쟀다. 칸은 "�
 
 - Altibase·ShardSphere·Oracle에서는 재지 않았다(Oracle 1522는 쓰지 않음). 고친 곳은 DB와 상관없는 탐색기 코드다.
 
+## 목록 탭의 칸 편집 (2026-12-09, 앱 변경 #310)
+
+### 규칙
+
+Object Details 목록 탭(열, 제약 조건, 스키마의 테이블 등)의 칸은 **그 행 객체의 속성 탭에서 같은 속성을 고칠 수 있을 때만** 고칠 수 있고,
+고치면 **그 속성 탭에서 고친 것과 똑같이** 저장된다. 목록 칸만의 규칙, DB별 분기, 탭별 목록은 없다.
+
+- 판단: 행마다 속성 탭과 같은 `ObjectPropertyEdits.createSource`로 편집 가능한 속성 원본을 만들고, 목록 열의 속성 ID로 `getProperty` → `describe`.
+  `describe`가 이름·암호·편집기를 줄 수 없는 형식·읽기 전용 연결을 빼므로 속성 탭과 같은 답이 나온다. 열의 속성이 그 행 클래스의 속성이 아니면
+  (제약 조건 아래 열 행처럼) 그 칸은 고치지 않는다. 자기 자신이 속성 원본인 객체(`DBPPropertySource`)는 속성 탭에서도 읽기 전용이라 목록에서도 그렇다.
+- 저장: 속성 탭과 같은 `ObjectPropertyEdits.commit`(값 변환 → 바뀌었을 때만 → `apply` → `ExplorerObjectCommands.runChange`).
+  미리 보기, 열린 트랜잭션 질문, 실행, 취소·오류면 `resetChanges(true)`도 같다. 새 대화상자·문구는 없다(여러 줄 값은 속성 탭의 "{속성} 편집").
+- 칸 편집기: 속성 탭과 같은 `createCellEditor`(글 상자, 참·거짓·가능한 값 콤보). 콤보 항목 글은 목록의 값 글(`formatValue`)과 같게 보인다.
+- 표시: 고칠 수 있는 값이 있는 행에서 고칠 수 없는 값 칸은 흐린 글자(속성 탭과 같은 `Label.disabledForeground`). 이름 열은 흐리지 않는다.
+- 저장 뒤: 목록을 다시 읽고(서버의 답), 같은 문서의 DDL 탭도 다시 읽는다. 다른 문서·탐색기는 `DBUtils.fireObjectUpdate`의 탐색기 알림으로 따라온다.
+
+### 마우스와 키
+
+- 고칠 수 있는 칸을 두 번 누르면 고친다. 이름 열이나 고칠 수 없는 칸을 두 번 누르면 전처럼 탐색기에서 그 노드를 고른다.
+- 글자를 치면 편집이 시작되지 않는다(`JTable.autoStartsEdit` 끔). 목록에서 글자는 검색·이동에 쓰이고, 두 번 누르기 말고 편집이 시작되면 F2(이름 바꾸기)와 겹친다.
+- Enter(탐색기에서 고르기), F2(이름 바꾸기), Delete(삭제), 메뉴 키·Shift+F10은 편집 중이 아닐 때 전과 같다. 편집 중에는 편집기가 쓰지 않는 키(글 상자의 F2,
+  콤보의 Delete)가 목록의 이 동작으로 가지 않는다(`table.isEditing()`). Esc는 편집만 취소한다. 포커스를 잃으면 편집을 끝낸다.
+- 목록을 다시 읽을 때 열려 있던 편집은 취소한다(그 값은 바뀌는 행의 것).
+
+### 디자인 단추
+
+도구 모음의 새로 고침 뒤에 "디자인" 단추. 탐색기의 "디자인" 명령과 같은 글·설명·판단(`TableDesignSession.canDesign`)·동작(`designTable`, 이미 열린 디자이너 탭은 그 탭을 고름)이다.
+디자이너로 열 수 없는 객체(뷰, 스키마, 열)의 문서에는 단추를 두지 않는다(그 문서가 결코 쓰지 않는 명령이라 꺼 두지 않고 뺌, 세션 관리자의 스크립트 단추와 같음).
+탐색기 명령에 아이콘이 없어 디자이너 문서 탭의 테이블 아이콘을 쓴다.
+
+### 결정과 이유
+
+- 2026-12-04에는 목록을 읽기 전용으로 두었다([swing-explorer-productivity.md](swing-explorer-productivity.md)). 이번에 사용자가 목록에서 고치기를 원해 바꿨다.
+  규칙을 "속성 탭과 같음"으로 묶어 목록 쪽에 새 판단을 두지 않았다.
+- 모아 두었다가 저장(Save 단추)은 하지 않았다. 속성 탭과 같은 값마다 미리 보기를 쓴다("바로 저장" 위).
+- 버린 안: 목록 열마다 고칠 수 있는지 표를 두는 것(드라이버마다 어긋남), 목록에서 바로 속성 원본에 쓰는 것(미리 보기·되돌리기가 빠짐).
+
+### 알려진 점 (범위 밖, 보고만)
+
+- 목록에서 고친 뒤 Properties 창(F4)은 그 노드를 다시 고를 때까지 옛 값을 보인다. 열려 있는 테이블 디자이너도 새로 읽지 않는다.
+- MariaDB에서 기본값이 `NULL`로 읽히는 열에 NOT NULL을 켜면 모델이 `DEFAULT NULL NOT NULL`을 만들어 서버가 거절한다(공통 `SQLTableColumnManager`의 기본값 절). 속성 탭도 같다.
+- PostgreSQL 뷰의 열 주석은 속성 탭에서 고칠 수 있으므로 목록에서도 고칠 수 있다(뷰 문서에 디자인 단추는 없음).
+
+### 확인 기록 (2026-12-09, Windows, 이 브랜치 빌드, 스크래치 작업 공간, 시험 서버의 임시 개체 `chr_details_edit`·`CHR_DETAILS_EDIT`)
+
+| DB | 열 탭에서 고친 것 | 미리 보기 문장 | 카탈로그 |
+|---|---|---|---|
+| PostgreSQL | 주석 / NOT NULL(NULL 행 있음) / 기본값 / 형식 varchar → 취소, varchar(20) | `COMMENT ON COLUMN …note IS …` / `ALTER … SET NOT NULL` / `ALTER … SET DEFAULT 7` / `ALTER … TYPE varchar(20) USING code::varchar(20)` | 주석 반영 / 23502 거절·목록 false / 기본값 7 / 취소는 그대로, 실행 뒤 길이 20 |
+| SQL Server | 설명 / NOT NULL / 기본값 / 길이 | `sp_addextendedproperty 'MS_Description' …` / `ALTER COLUMN note varchar(50) … NOT NULL` / 기본값 제약 DROP·ADD / `ALTER COLUMN code varchar(20) …` | 설명 반영 / 515 거절 / `((7))` / max_length 20 |
+| MariaDB | 주석 / NOT NULL / 기본값 / 형식 | `MODIFY COLUMN … COMMENT …` / `… DEFAULT NULL NOT NULL …` / `… DEFAULT 7` / `… varchar(20) …` | 반영 / 1067 거절(위 "알려진 점") / 7 / varchar(20) |
+| MySQL 8.4 | 같음 | `MODIFY COLUMN … CHARACTER SET … COMMENT …` 등 | 반영 / 1138 거절 / 7 / varchar(20) |
+| Oracle | 주석 / NOT NULL / 기본값 / 형식 | `COMMENT ON COLUMN …` / `MODIFY NOTE VARCHAR2(50) NOT NULL` / `MODIFY QTY NUMBER(10,0) DEFAULT 7` / `MODIFY CODE VARCHAR2(20)` | 반영 / ORA-02296 거절 / 7 / 20 |
+
+- 다섯 DB 모두: 수동 커밋 쿼리 창에 데이터 변경 트랜잭션을 둔 채 목록에서 고침 → 실행 → "커밋하지 않은 트랜잭션" 질문 → 취소: 목록·카탈로그 값 그대로,
+  쿼리 창 트랜잭션도 그대로 열림(PostgreSQL·SQL Server·MariaDB·MySQL은 서버 세션 목록, Oracle은 앱의 트랜잭션 상태로 확인). PostgreSQL에서 질문의 롤백도 확인(트랜잭션이 롤백된 뒤 변경 실행).
+- 이름 내림차순 정렬 + 검색 `o`로 두 행만 보일 때 둘째 행(code)의 기본값을 고침 → 미리 보기와 카탈로그 모두 code.
+- 제약 조건 탭의 주석(`COMMENT ON CONSTRAINT …`), 스키마의 테이블 탭(테이블스페이스·행 수준 보안·주석)은 고칠 수 있고, PostgreSQL 인덱스 탭은 모두 읽기 전용(속성 탭과 같음).
+- 읽기 전용 연결: 목록 칸 모두 읽기 전용, 두 번 누르면 탐색기에서 고름. 디자인 단추와 탐색기 "디자인" 메뉴는 둘 다 보인다(`canDesign`이 같은 답).
+- 이름 칸·고칠 수 없는 칸 두 번 누르기, Enter, F2(이름 바꾸기 입력 창), Delete(삭제 확인), 한 행·여러 행 메뉴는 전과 같다. 편집 중 F2·Delete·Enter는 목록 동작을 부르지 않는다.
+- 디자인 단추: 디자이너 탭이 열리고, 다시 누르면 같은 탭을 고름. 탐색기 "디자인"도 같은 탭을 고름. 뷰·스키마·열 문서에는 단추 없음.
+- 속성 탭에서 주석을 고치면 전처럼 저장되고, 열려 있던 테이블 문서의 열 목록도 새 값을 보인다. 목록에서 고친 뒤 DDL 탭은 새 기본값·주석을 보인다.
+- 편집 중 열 머리글 누르기: 정렬보다 편집이 먼저 끝나 편집한 행(c0002)의 미리 보기가 뜬다. 바뀐 값으로 찾기 상자에 포커스: 같은 행(내림차순의 c0298)의
+  미리 보기, 바뀌지 않은 값이면 아무것도 뜨지 않는다. 포커스 없이 찾기 글이 바뀌어 편집 행이 숨으면 JTable이 편집을 버린다(창 없음, 실행 없음).
+- 긴 목록의 비용(시작 커밋 → 이 변경, 목록 탭을 고른 때부터 마지막 묶음까지 ms, 같은 앱 세션의 두 번째 열기): PostgreSQL 스키마의 테이블 2,001행
+  232 → 719(처음 열기 298 → 1,255), 300열 테이블의 열 탭 224 → 218, SQL Server 테이블 2,000행 206 → 365~400, MariaDB 테이블 2,000행 217 → 266
+  (처음 222 → 509). 서버 문장 수는 같다(PostgreSQL 테이블 2, 열 2, SQL Server 2,001(행마다 읽는 통계는 전부터 있던 게으른 값), MariaDB 3, 두 번째 열기 0).
+  행이 먼저 보이는 시점은 같고, 읽는 동안 EDT 대기는 최대 14 ms, 문서를 닫으면 읽기가 55 ms 안에 끝난다. 가능한 값 배열은 행마다 새로 받는다
+  (PostgreSQL 열 300행의 데이터 형식: 배열 300개, 참조 69,000개).
+
 ## upstream 대비 변경점
 
 - SWT `EntityEditor`의 Properties 탭(편집·Save·Revert·View Script)을 Properties 창과 Object Details 속성 탭의 바로 저장으로 바꿨다.
   미리 보기는 SWT에서 설정에 따라 선택이었지만 여기서는 늘 보인다(삭제·이름 바꾸기와 같음).
 - SWT 속성 창은 엔터티 편집기 안에서만 편집되었다. Swing은 탐색기 선택의 Properties 창에서도 고친다.
 - upstream의 PostgreSQL 테이블스페이스는 이름 바꾸기·편집이 없었다(`canEditObject` false, 이름 바꾸기 관리자 없음). Chromite는 사용자 테이블스페이스에 둘 다 연다.
+- Object Details 목록 탭의 칸 편집과 디자인 단추는 Chromite Swing에서 더한 것이다. 저장은 속성 탭과 같은 값마다 저장이다("목록 탭의 칸 편집").
 
 ## 확인
 
@@ -320,3 +391,7 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   선택 유지, Altibase 계열 작업 실행 뒤 다시 보이기.
 - 2026-11-25 "새로 고침 뒤의 값": 고른 노드나 그 위 노드를 새로 고치면 객체가 같아도 속성을 한 번 다시 읽음(`ObjectExplorerPanel.selectionRefreshed`). 둘째 세션에서
   주석을 바꾸고 펼친 노드의 F5·폴더·스키마·연결 새로 고침 뒤 값을 세 빌드에서 잼(`chromite/properties-read-once`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-09 "목록 탭의 칸 편집": Object Details 목록 탭의 칸을 그 행 객체의 속성 탭과 같은 규칙·저장으로 고침, 디자인 단추(앱 변경 #310,
+  `chromite/details-list-edit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Properties 창·속성 탭 편집, 목록 탭의 두 번 누르기·키·메뉴·읽기, DDL 탭.
+- 2026-12-09 긴 목록(2,000행)에서 두 번째 읽기 단계의 비용을 잼, 칸 편집기가 편집한 행에 저장하는 이유를 실제대로 적음(확인 기록 마지막 세 줄).
+  회귀 테스트는 실행하지 않았다.
