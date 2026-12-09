@@ -115,6 +115,11 @@ import java.util.function.Consumer;
  * - 2026-12-08 {@link #abortedTransactionEndedByStatement}의 표시를 문장을 실행한 세션에 묶고, 그 세션의 다음 문장이나 닫기에서 지운다
  *   ({@link #abortedEndMarkExpired}). 문맥 전체의 표시가 커밋이 따르지 않는 경로(스크립트 작업의 COMMIT)에서 남아, 다른 세션이 정말 커밋한
  *   COMMIT 문장 뒤의 커밋을 기록하지 않고 롤백으로 알렸다 (앱 변경 287 검토 뒤)
+ * - 2026-12-10 {@link #transactionEndedByStatement}: 입력한 COMMIT·ROLLBACK 문장이 끝낸 트랜잭션은 드라이버가 뒤따르는 커밋·롤백을 거절해도
+ *   끝난 것으로 기록하고, 드라이버의 수동 커밋을 되살린다({@link #restoreManualCommit}). SQLite 드라이버는 거절하며 다음 트랜잭션의 BEGIN을
+ *   보내지 않아, 문장은 오류로 보이고 기록은 열린 채였으며 그 뒤 문장은 사용자가 모르게 하나씩 커밋되고 Commit·Roll Back은 다시 연결할
+ *   때까지 거절됐다. 받아들이는 드라이버(PostgreSQL·MariaDB·SQL Server·Oracle)에는 전과 같은 호출이 간다 (앱 변경 313,
+ *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -704,6 +709,25 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Override
     public void commit(@NotNull DBCSession session)
         throws DBCException {
+        commit(session, false);
+    }
+
+    /**
+     * Sends the commit or rollback as {@link #commit} and {@link #rollback} do, so the databases whose drivers accept it see
+     * the same calls. A refusal of the driver does not fail it: the statement ended the transaction, and the driver's
+     * manual commit is restored ({@link #restoreManualCommit}). It is then recorded as committed or rolled back.
+     */
+    @Override
+    public void transactionEndedByStatement(@NotNull DBCSession session, boolean commit) throws DBCException {
+        if (commit) {
+            commit(session, true);
+        } else {
+            rollback(session, null, true);
+        }
+    }
+
+    private void commit(@NotNull DBCSession session, boolean endedByStatement)
+        throws DBCException {
         if (takeAbortedEndByStatement(session)) {
             // The session's statement just before ended the aborted transaction, recorded as rolled back: nothing is left
             notifyTransactionListeners(listener -> listener.transactionRolledBack(null));
@@ -717,6 +741,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             driverCallStarted(null);
             try {
                 dbCon.commit();
+            } catch (SQLException e) {
+                if (!endedByStatement || !restoreManualCommit(dbCon, e)) {
+                    throw e;
+                }
             } finally {
                 driverCallEnded();
             }
@@ -773,6 +801,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     @Override
     public void rollback(@NotNull DBCSession session, DBCSavepoint savepoint)
         throws DBCException {
+        rollback(session, savepoint, false);
+    }
+
+    private void rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint, boolean endedByStatement)
+        throws DBCException {
         try {
             Connection dbCon = getConnection();
             driverCallStarted(null);
@@ -787,6 +820,11 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                     }
                 } else {
                     dbCon.rollback();
+                }
+            } catch (SQLException e) {
+                // A rollback warning is a rollback already (below)
+                if (!endedByStatement || JDBCUtils.isRollbackWarning(e) || !restoreManualCommit(dbCon, e)) {
+                    throw e;
                 }
             } finally {
                 driverCallEnded();
@@ -806,6 +844,38 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
             QMUtils.handleUnloggedTransactionEnd(this, false, savepoint);
         }
         notifyTransactionListeners(listener -> listener.transactionRolledBack(savepoint));
+    }
+
+    /**
+     * The session's COMMIT or ROLLBACK statement ended the transaction, and the driver then refused its own commit or
+     * rollback. SQLite's driver does ("cannot commit - no transaction is active"): its commit and rollback send COMMIT or
+     * ROLLBACK and then BEGIN, so after the refusal the BEGIN is never sent. The database then runs the session's next
+     * statements in auto-commit, each committed at once while the driver and the app say manual commit, and every later
+     * commit or rollback is refused the same way, until the connection is opened again. Switching the driver to
+     * auto-commit and back makes it begin a transaction again (JDBC has no other way to ask for it). The switch commits
+     * nothing: the statement has just ended the transaction, and the driver has just said there is none. SQLite's driver
+     * switches and then gets the same refusal for the COMMIT it sends; only whether it switched counts.
+     * Called inside the driver call of the commit or rollback.
+     *
+     * @return true when the driver is in manual commit again after it switched; false leaves the refusal to the caller
+     */
+    private boolean restoreManualCommit(@NotNull Connection dbCon, @NotNull SQLException refusal) {
+        log.debug("The driver refused to end the transaction that a statement ended: " + refusal.getMessage());
+        try {
+            try {
+                dbCon.setAutoCommit(true);
+            } catch (SQLException e) {
+                log.debug("Switch to auto-commit after a statement ended the transaction: " + e.getMessage());
+            }
+            if (!dbCon.getAutoCommit()) {
+                return false;
+            }
+            dbCon.setAutoCommit(false);
+            return !dbCon.getAutoCommit();
+        } catch (SQLException e) {
+            log.debug("Can't return the connection to manual commit: " + e.getMessage());
+            return false;
+        }
     }
 
     @Override

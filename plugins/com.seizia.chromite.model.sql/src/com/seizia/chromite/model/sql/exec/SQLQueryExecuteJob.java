@@ -94,6 +94,9 @@ import java.util.Map;
  * - 2026-12-06 수동 커밋의 COMMIT/ROLLBACK 문장 뒤 트랜잭션 관리자의 커밋·롤백({@link #handleTransactionStatements})은 문장이 성공한 뒤 한 번만
  *   한다. 스크립트 루프도 같은 호출을 해서 쿼리 관리자에 트랜잭션 끝이 두 번 남았고, 루프의 호출은 문장이 실패·중지되었거나 실행 확인에서
  *   거절되어 보내지 않았어도 커밋·롤백했다(거절한 COMMIT이 앞의 변경을 커밋함) (앱 변경 270, docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
+ * - 2026-12-10 그 끝내기를 커밋·롤백 요청이 아니라 문장이 끝냈다는 알림({@link DBCTransactionManager#transactionEndedByStatement})으로 한다.
+ *   SQLite 드라이버가 뒤따르는 커밋·롤백을 거절해 성공한 문장이 "Query completed with errors"가 되고 기록이 열린 채 남았다 (앱 변경 313,
+ *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -439,7 +442,9 @@ public class SQLQueryExecuteJob extends DataSourceJob {
      * Ends the transaction in the transaction manager after a COMMIT or ROLLBACK statement ran without an error in manual
      * commit mode, so that the Query Manager, the transaction listeners and the transaction tracker see it ended. Called
      * once per statement, only after it succeeded: a statement that failed, was stopped, was refused in the execution
-     * confirmation or did not run must not commit or roll back.
+     * confirmation or did not run must not commit or roll back. The statement ended the transaction, so the manager is told
+     * so ({@link DBCTransactionManager#transactionEndedByStatement}) instead of being asked to commit or roll back: a driver
+     * that refuses its own commit or rollback after it (SQLite's) must not turn the statement into an error.
      */
     protected void handleTransactionStatements(
         @NotNull DBCTransactionManager txnManager,
@@ -447,9 +452,9 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         @NotNull SQLQuery query
     ) throws DBCException {
         if (query.getType().equals(SQLQueryType.COMMIT)) {
-            txnManager.commit(session);
+            txnManager.transactionEndedByStatement(session, true);
         } else if (query.getType().equals(SQLQueryType.ROLLBACK)) {
-            txnManager.rollback(session, null);
+            txnManager.transactionEndedByStatement(session, false);
         }
     }
 
