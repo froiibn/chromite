@@ -521,13 +521,14 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
     다음 Ctrl+L은 진행한다. 그래서 거절 문구의 "Commit or roll back first"가 사실이다.
 - 거절 문구(영어, 예외 문구는 이 코드베이스에서 영어): "Commit or roll back first: the plan would end the open transaction." 할 일을 앞에 두고 짧게 했다
   (계획 탭 줄의 "No plan: "을 붙여 76자, 기본 창 폭에서 끝까지 보인다). 수동 커밋의 HANA·Exasol은 SELECT 하나로도 트랜잭션을 시작하므로(두 DB의 일반
-  동작, 서버로 확인하지 않음) "UNKNOWN"에서도 "open transaction"은 맞다. 앞의 문구("The execution plan was not started: … Commit or roll it back first.")는 기본 창 폭에서 뒤가 잘렸다.
+  동작, 서버로 확인하지 않음) "UNKNOWN"에서도 "open transaction"은 맞다.
 - 거절은 `getAutoCommit()`을 읽은 바로 뒤, 롤백하는 `finally`를 가진 `try` 앞에서 던진다. 그래서 그 `finally`의 롤백이 돌지 않는다. 자동 커밋 읽기가
   실패할 때도 이제 그 `try` 밖에서 끝나 롤백하지 않는다(전에는 `finally`가 롤백했다).
 - 저장점이 아닌 이유: Exasol은 중간에 커밋해야 해서 저장점으로 지킬 수 없고, 두 DB 모두 실행해 볼 서버가 없어 오래 써 온 upstream 문장의 동작을
   바꾸지 않기로 했다. 거절은 문장을 바꾸지 않는다.
-- 처음(같은 날 첫 커밋)에는 `QMUtils.isNothingToLose`만 보았다. 두 DB에는 묻는 방법이 없어 추적기의 서버 답이 늘 비고 그 값이 늘 거짓이라, 수동 커밋에서는
-  커밋한 뒤에도 늘 거절되어 "Commit or roll it back first"가 사실이 아니었다(검토에서 지적). 그래서 물을 수 없을 때는 위의 앱 기록으로 정한다.
+- 물을 수 없는 DB에서 `QMUtils.isNothingToLose`만 조건으로 쓰지 않는 이유: 그 값은 서버의 답("없음", "읽기만 함")이 있어야 참이다. 묻는 방법이 없으면
+  추적기의 서버 답이 늘 비어 늘 거짓이므로, 수동 커밋에서는 커밋한 뒤에도 늘 거절하고 "Commit or roll back first"가 사실이 아니게 된다. 그래서 물을 수
+  없을 때는 위의 앱 기록으로 정한다.
 - 기록이 "없음"(서버 확인 아님)인데 세션에 사용자의 일이 있을 수 있는 경우. 두 호출(Ctrl+L의 창 문맥 `SqlEditorPanel` → `SqlPlanExplainer.explain`,
   Agent `explainQuery`의 `PlanTools.genericPlan` → 연결의 기본 문맥 `DBUtils.getDefaultContext`) 모두 같은 기록을 읽는다.
 
@@ -1699,11 +1700,8 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
   더 본 부르는 곳의 표, 스크립트 작업과 `ABORT` 확인, 끊긴 연결의 실패를 추가했다. 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 쿼리 창의 COMMIT/END 뒤 커밋 기록, 스크립트 작업, 공유 문맥의 문장 실행)
 - 2026-12-10 "실행 계획의 트랜잭션"에 "Exasol·HANA: 실행 전 거절"(`chromite/plan-refuses-open-transaction`, 앱 변경 312, 사용자 결정 "실행 전에 막기"):
-  두 계획기가 수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절. 구조 표 줄, "같은 원인의 다른 곳" 줄, 남은 일의 Exasol·HANA 줄(실제 서버 확인과
-  표시 문제로 바꿈). Exasol·HANA 서버가 없어 실행해 보지 않았고 표시 경로만 PostgreSQL로 보았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Exasol·HANA
-  연결의 실행 계획(Ctrl+L)과 Chromite Agent `explainQuery`의 계획기 경로, 특히 수동 커밋 세션에서는 늘 거절됨)
-- 2026-12-10 위 거절의 조건을 고침(앱 변경 312 검토): DB에 물을 수 없으면 상태 줄·닫기 질문과 같은 앱의 기록(`QMUtils.getTransactionState`가 수동 커밋이고
-  `NONE`)으로 진행한다. 전에는 커밋한 뒤에도 늘 거절되어 문구가 사실이 아니었다. 문구를 "Commit or roll back first: the plan would end the open
-  transaction."으로 줄임. "기록이 없음인데 일이 있을 수 있는" 경우의 표, SQLite로 앱 안에서 본 조건 확인, 남은 일의 Exasol·HANA 줄(남은 위험)을 갱신.
-  Exasol·HANA 서버가 없어 두 계획기는 실행해 보지 않았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Exasol·HANA 연결의 실행 계획(Ctrl+L)과
-  Chromite Agent `explainQuery`의 계획기 경로)
+  두 계획기가 수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 "Commit or roll back first: the plan would end the open transaction."으로 거절.
+  DB에 물을 수 없으면 상태 줄·닫기 질문과 같은 앱의 기록(`QMUtils.getTransactionState`가 수동 커밋이고 `NONE`)일 때만 진행. 구조 표 줄, "같은 원인의
+  다른 곳" 줄, 남은 일의 Exasol·HANA 줄(실제 서버 확인, 남은 위험, 표시 문제), "기록이 없음인데 일이 있을 수 있는" 경우의 표, SQLite로 앱 안에서 본 조건
+  확인. Exasol·HANA 서버가 없어 두 계획기는 실행해 보지 않았고 표시 경로만 PostgreSQL로 보았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  Exasol·HANA 연결의 실행 계획(Ctrl+L)과 Chromite Agent `explainQuery`의 계획기 경로)

@@ -628,7 +628,5 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
   Query Manager·트랜잭션 기록은 `\n`으로, 실행 추적·디버거 원본은 CRLF만 바꿈. `IndentFormatter`가 주석 뒤 줄바꿈을 `\n`으로 찾음. 회귀 테스트는 실행하지 않았다.
 - 2026-12-07 실행 계획이 창의 트랜잭션을 끝내지 않음(`chromite/explain-keeps-user-transaction`, 앱 변경 298, "실행 계획" 절): PostgreSQL 계획기가 EXPLAIN 앞
   저장점까지만 롤백. 회귀 테스트는 실행하지 않았다.
-- 2026-12-10 Exasol·HANA 계획기가 수동 커밋 세션의 트랜잭션을 끝내지 않고 거절(`chromite/plan-refuses-open-transaction`, 앱 변경 312, "실행 계획" 절).
-  실제 서버에서 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
-- 2026-12-10 위 거절의 조건을 앱의 기록으로 바꾸고(커밋한 뒤에도 늘 거절되던 것) 문구를 "Commit or roll back first: …"로 줄임(앱 변경 312 검토).
-  실제 서버에서 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-10 Exasol·HANA 계획기가 수동 커밋 세션에 잃을 것이 있을 수 있으면(상태 줄과 같은 앱의 기록) 트랜잭션을 끝내지 않고 거절
+  (`chromite/plan-refuses-open-transaction`, 앱 변경 312, "실행 계획" 절). 실제 서버에서 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
