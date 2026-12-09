@@ -26,11 +26,13 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.local.CachedResultSet;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
+import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 
 import java.sql.SQLException;
@@ -41,15 +43,19 @@ import java.util.Map;
 /**
  * 설계: {@link #explain}은 프로파일을 켜고 문장을 실제로 실행한 뒤(INSERT/UPDATE일 수 있음) 롤백하고, {@code FLUSH STATISTICS}를 커밋한 다음
  * 프로파일을 읽고, 끝에서 다시 롤백한다. 세션은 쿼리 창의 세션(공유하면 연결의 기본 세션)이라 수동 커밋이면 그 트랜잭션에 사용자의 저장하지 않은
- * 일이 있을 수 있다. 그래서 수동 커밋이고 트랜잭션이 잃을 것을 쥐지 않았다고 확인되지 않으면({@link QMUtils#isNothingToLose}) 문장을 보내기 전,
+ * 일이 있을 수 있다. 그래서 수동 커밋이고 트랜잭션이 잃을 것을 쥐지 않았다고 알 수 없으면({@link #isNothingToLose}) 문장을 보내기 전,
  * 자동 커밋을 건드리기 전에 거절한다. 거절은 롤백하는 {@code finally}가 있는 {@code try} 앞에서 던진다. 저장점(PostgreSQL 계획기, 앱 변경 298)이
  * 아니라 거절인 이유: 중간의 커밋은 저장점으로 지킬 수 없고, 실행해 볼 Exasol 서버가 없어 오래 써 온 upstream 문장을 그대로 두고 그 앞에서 막는
  * 것만 바꿨다(사용자 결정 2026-12-10, docs/chromite/transactions.md "실행 계획의 트랜잭션"). Exasol에는 트랜잭션을 묻는 방법
- * ({@code JDBCTransactionProbe})이 없어 수동 커밋에서는 늘 거절된다.
+ * ({@code JDBCTransactionProbe})이 없어 앱의 기록으로 정한다: 상태 줄과 닫기·끊기 질문이 읽는 그 기록이 수동 커밋이고 마지막 커밋·롤백 뒤 사용자
+ * 문장이 없을 때만 진행한다. 그래서 앱의 Commit·Roll Back 뒤에는 진행하고, SELECT만 했어도 거절한다(그 트랜잭션이 쥔 것을 알 수 없음). 기록에
+ * 남지 않는 일(기록을 끈 세션, 단일 연결의 에이전트 문장)은 이 기록으로 보이지 않는다(docs/chromite/transactions.md "Exasol·HANA: 실행 전 거절").
  *
  * 변경 이력:
  * - 2026-12-10 수동 커밋 세션에서 잃을 것이 있을 수 있으면 실행 계획을 거절(앱 변경 312). 전에는 중간의 롤백·커밋과 끝의 롤백이 사용자의
  *   트랜잭션을 묻지 않고 끝냈다. Exasol 서버에서 실행해 보지 않았다
+ * - 2026-12-10 거절 조건을 앱의 기록으로 바꿈(앱 변경 312 검토): DB에 물을 수 없어 수동 커밋이면 커밋한 뒤에도 늘 거절되어 "Commit or roll it
+ *   back first"가 사실이 아니었다. 문구도 동작부터 짧게 바꿈. Exasol 서버에서 실행해 보지 않았다
  *
  * @author Karl
  */
@@ -58,7 +64,7 @@ public class ExasolPlanAnalyser extends AbstractExecutionPlan {
     private static final Log LOG = Log.getLog(ExasolPlanAnalyser.class);
 
     private static final String PLAN_REFUSED_OPEN_TRANSACTION =
-        "The execution plan was not started: the session has a transaction that is not committed. Commit or roll it back first."; //$NON-NLS-1$
+        "Commit or roll back first: the plan would end the open transaction."; //$NON-NLS-1$
 
     private final ExasolDataSource dataSource;
     private final String query;
@@ -106,7 +112,7 @@ public class ExasolPlanAnalyser extends AbstractExecutionPlan {
         }
         // Refused before the try: the statements below roll back and commit the session's transaction, and its finally
         // rolls back again; here that transaction may hold the user's work
-        if (!oldAutoCommit && !QMUtils.isNothingToLose(session.getExecutionContext())) {
+        if (!oldAutoCommit && !isNothingToLose(connection)) {
             throw new DBCException(PLAN_REFUSED_OPEN_TRANSACTION);
         }
         try {
@@ -156,6 +162,20 @@ public class ExasolPlanAnalyser extends AbstractExecutionPlan {
                 LOG.error("Error closing plan analyser", e);
             }
         }
+    }
+
+    /**
+     * Whether ending the manual-commit session's transaction loses nothing of the user's. A database that can be asked
+     * ({@link JDBCTransactionProbe}) must say so ({@link QMUtils#isNothingToLose}). Exasol cannot be asked, so the app's
+     * own record decides, the one the status line and the close and disconnect questions read: a record in manual-commit
+     * mode with no user statement since its last commit or rollback. No record, or one in auto-commit mode, does not tell.
+     */
+    private static boolean isNothingToLose(@NotNull JDBCSession session) {
+        if (session.getDataSource().getSQLDialect() instanceof JDBCTransactionProbe) {
+            return QMUtils.isNothingToLose(session.getExecutionContext());
+        }
+        QMTransactionState state = QMUtils.getTransactionState(session.getExecutionContext());
+        return state.isTransactionMode() && state.getStatus() == QMTransactionState.Status.NONE;
     }
 
     @NotNull
