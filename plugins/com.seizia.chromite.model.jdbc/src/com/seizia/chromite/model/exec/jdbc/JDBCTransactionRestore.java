@@ -54,7 +54,7 @@ public interface JDBCTransactionRestore {
      * begins a transaction again, so that the next statements are not committed by themselves. Must commit and roll back
      * nothing, and must not throw.
      *
-     * @param query the statement's text, or null when it is not known (the Chromite Agent's statements)
+     * @param query the statement's text, or null when it is not known (statements a Chromite Agent tool ran itself)
      * @param error the statement's execute error, or null when it succeeded or is not known
      * @return how the transaction ended when one was begun again; null when the transaction was not ended (or the
      * connection is in auto-commit)

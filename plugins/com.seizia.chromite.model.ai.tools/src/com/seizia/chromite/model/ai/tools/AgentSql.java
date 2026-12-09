@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
@@ -109,7 +110,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *     기록에 알린다({@link #recordSharedWork}, {@code QMUtils.handleUnloggedWork}): DB에 물을 수 없는 연결(방언의 질의가 없는 SQLite)은
  *     상태를 문장으로 정하는데, 알리지 않으면 남긴 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않았다. 쿼리 관리자 행이나
  *     트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙). 문장은 쿼리 창과 같은 기준으로 센다: 읽기는 읽기(사용자 SELECT처럼
- *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
+ *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 문장의 끝에는 문장의 글과 오류를 문맥에 넘긴다. SQLite에서 그 문장이 트랜잭션을
+ *     끝냈으면(드라이버가 다음 트랜잭션을 스스로 시작하므로 엔진이 자동 커밋이 됨) 문맥이 다시 시작하고 끝을 글대로 커밋·롤백으로 기록하며,
+ *     알림은 마지막 끝 뒤의 문장만 센다(끝난 트랜잭션의 문장을 새 트랜잭션에 세지 않도록). 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
  *     않고 사용자에게 맡긴다. 롤백에 기대어 쓰는 호출({@link Mode#ROLLBACK})은 그 세션에서 자기 트랜잭션을 열고 되돌릴 수 없으므로
  *     실행하지 않고 거절한다({@link #sharedSessionRefusal}). 모드를 무시하고 실행하면 측정한 DML이 사용자 세션에서 그대로 실행됐다.
  *     세션의 커밋 방식을 바꾸거나 트랜잭션을 열어 롤백하는 방법은 쓰지 않는다: 그 세션은 사용자의 것이다.
@@ -160,6 +163,11 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-10 "단일 연결 사용" 연결의 수동 커밋 세션에서 호출이 실행한 문장을 기록에 알림({@link #recordSharedWork}). 방언의 질의가 없는
  *   SQLite에서 에이전트의 UPDATE가 상태 줄에 보이지 않고, commitTransaction이 상태를 답하며, 끊기·종료가 묻지 않아 변경을 잃었다
  *   (앱 변경 314, docs/chromite/ai-agent.md "공유 세션의 작업과 기록")
+ * - 2026-12-10 문장의 끝에 글과 오류를 문맥에 넘기고({@link Runner}의 {@code endTracking}), 문장이 트랜잭션을 끝냈다는 답이면
+ *   {@link #recordSharedWork}가 그 뒤 문장만 셈. SQLite에서 에이전트의 COMMIT·ROLLBACK 뒤 엔진이 자동 커밋이 되어 뒤 사용자 문장이
+ *   모르게 커밋됐고, 끝을 고친 뒤에도 COMMIT이 변경으로 세어 빈 새 트랜잭션이 열림·"not committed"로 보였다. 도구가 스스로 실행한 문장
+ *   ({@link Runner#track})은 글이 없어 끝이 있으면 롤백으로 기록된다 (앱 변경 315, docs/chromite/transactions.md
+ *   "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  */
 public final class AgentSql {
 
@@ -449,6 +457,10 @@ public final class AgentSql {
      * connection directly, untracked, counts as one change (also when it failed before any, which may over-report but
      * never hides); a reading one that did (metadata reads) counts as nothing, like the app's own metadata reads in the
      * query windows.
+     * <p>
+     * When a statement of the call ended the transaction (a COMMIT or ROLLBACK on SQLite, whose context then began it again
+     * and recorded the end, {@link JDBCTransactionRestore}), only the statements after the last such end count: the ones
+     * before it are in the ended transaction. Nothing after it leaves nothing to tell.
      *
      * @param failed whether the work threw (a failed statement, a cancel, a lost connection)
      */
@@ -459,15 +471,19 @@ public final class AgentSql {
         boolean failed,
         long start
     ) {
-        int statements = runner.started;
-        int changes = runner.started - runner.reads;
+        int statements = runner.started - runner.endedStarted;
+        int changes = statements - (runner.reads - runner.endedReads);
+        boolean ended = runner.endedTime != 0;
+        if (ended && statements == 0) {
+            return;
+        }
         if (mode == Mode.READ_ONLY) {
             changes = failed && statements > 0 ? Math.max(1, changes) : 0;
         } else if (statements == 0) {
             statements = 1;
             changes = 1;
         }
-        QMUtils.handleUnloggedWork(context, statements, changes, start, System.currentTimeMillis());
+        QMUtils.handleUnloggedWork(context, statements, changes, ended ? runner.endedTime : start, System.currentTimeMillis());
     }
 
     /**
@@ -1146,6 +1162,10 @@ public final class AgentSql {
         // the shared session, run())
         private int started;
         private int reads;
+        // started and reads when a statement of the call last ended the session's transaction (endTracking), and when
+        private int endedStarted;
+        private int endedReads;
+        private long endedTime;
 
         Runner(
             @NotNull DBRProgressMonitor monitor,
@@ -1189,8 +1209,10 @@ public final class AgentSql {
             BatchReport report = new BatchReport();
             List<String> messages = new ArrayList<>();
             awaitConnection();
+            JDBCTransactionRestore.End end = null;
             try (Statement statement = parameters == null ? connection.createStatement() : prepare(connection, sql, parameters)) {
-                track(statement, true);
+                startTracking(statement);
+                Throwable thrown = null;
                 try {
                     // null: the reading stopped at an error that can't be read past
                     Boolean isResultSet;
@@ -1223,8 +1245,12 @@ public final class AgentSql {
                         }
                         isResultSet = nextResult(statement, report);
                     }
+                } catch (Throwable e) {
+                    thrown = e;
+                    throw e;
                 } finally {
-                    track(statement, false);
+                    Throwable error = thrown != null ? thrown : report.errors.isEmpty() ? null : report.errors.getFirst();
+                    end = endTracking(statement, sql, error);
                 }
             }
             if (!report.errors.isEmpty()) {
@@ -1239,8 +1265,9 @@ public final class AgentSql {
                 }
                 throw failure(report, messages, sql);
             }
-            if (report.updateCounts.isEmpty() && !context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql)) {
-                // Read only, by the rule of the query manager's record (no update count, not a data-changing statement)
+            if (end == null && report.updateCounts.isEmpty() && !context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql)) {
+                // Read only, by the rule of the query manager's record (no update count, not a data-changing statement); a
+                // statement that ended the transaction belongs to the ended one
                 reads++;
             }
             JsonObject result = new JsonObject();
@@ -1345,7 +1372,8 @@ public final class AgentSql {
             awaitConnection();
             try (Statement statement = connection.createStatement()) {
                 statement.setMaxRows(offset + limits.maxRows() + 1);
-                track(statement, true);
+                startTracking(statement);
+                Throwable thrown = null;
                 try (ResultSet rs = statement.executeQuery(sql)) {
                     for (int i = 0; i < offset && rs.next(); i++) {
                         // skip
@@ -1364,8 +1392,11 @@ public final class AgentSql {
                     }
                     reads++;
                     return table;
+                } catch (Throwable e) {
+                    thrown = e;
+                    throw e;
                 } finally {
-                    track(statement, false);
+                    endTracking(statement, sql, thrown);
                 }
             }
         }
@@ -1379,7 +1410,13 @@ public final class AgentSql {
          *                      call with false follows
          */
         public void track(@NotNull Statement statement, boolean start) throws SQLException {
-            trackStatement(statement, start);
+            if (start) {
+                startTracking(statement);
+            } else {
+                // The tools' own statements (inserts, exports, plans, server checks) cannot end a transaction but by an error,
+                // which is not passed here: the context asks after each (SQLite) and records an end as rolled back
+                endTracking(statement, null, null);
+            }
         }
 
         /**
@@ -1416,11 +1453,15 @@ public final class AgentSql {
         public int update(@NotNull Connection connection, @NotNull String sql, @Nullable List<Object> parameters) throws SQLException {
             awaitConnection();
             try (PreparedStatement statement = prepare(connection, sql, parameters == null ? List.of() : parameters)) {
-                track(statement, true);
+                startTracking(statement);
+                Throwable thrown = null;
                 try {
                     return statement.executeUpdate();
+                } catch (Throwable e) {
+                    thrown = e;
+                    throw e;
                 } finally {
-                    track(statement, false);
+                    endTracking(statement, sql, thrown);
                 }
             }
         }
@@ -1471,30 +1512,55 @@ public final class AgentSql {
             }
         }
 
-        private void trackStatement(@NotNull Statement statement, boolean start) throws SQLException {
+        private void startTracking(@NotNull Statement statement) throws SQLException {
             Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
-            if (start) {
-                StatementBlock block = new StatementBlock(session, statement);
-                // Registered before it may wait, so that cancelQuery and the monitor reach the waiting statement
-                statements.add(block);
-                monitor.startBlock(block, "Agent statement"); //$NON-NLS-1$
-                try {
-                    block.started();
-                } catch (SQLException e) {
+            StatementBlock block = new StatementBlock(session, statement);
+            // Registered before it may wait, so that cancelQuery and the monitor reach the waiting statement
+            statements.add(block);
+            monitor.startBlock(block, "Agent statement"); //$NON-NLS-1$
+            try {
+                block.started();
+            } catch (SQLException e) {
+                statements.remove(block);
+                monitor.endBlock();
+                throw e;
+            }
+            this.started++;
+        }
+
+        /**
+         * Ends the span of a statement. When the statement ended the session's transaction and the context began it again
+         * (SQLite, {@link JDBCTransactionRestore}), what the call ran so far is in the ended transaction: the record of the
+         * shared session counts only what follows ({@link #recordSharedWork}).
+         *
+         * @param sql   the statement's text, or null for a statement the tool ran itself ({@link #track})
+         * @param error the statement's error, or null
+         * @return how the statement ended the transaction, or null
+         */
+        @Nullable
+        private JDBCTransactionRestore.End endTracking(
+            @NotNull Statement statement,
+            @Nullable String sql,
+            @Nullable Throwable error
+        ) {
+            Set<StatementBlock> statements = running.computeIfAbsent(container.getId(), id -> ConcurrentHashMap.newKeySet());
+            JDBCTransactionRestore.End end = null;
+            for (StatementBlock block : List.copyOf(statements)) {
+                if (block.statement == statement) {
                     statements.remove(block);
-                    monitor.endBlock();
-                    throw e;
-                }
-                this.started++;
-            } else {
-                for (StatementBlock block : List.copyOf(statements)) {
-                    if (block.statement == statement) {
-                        statements.remove(block);
-                        block.ended();
+                    JDBCTransactionRestore.End blockEnd = block.ended(sql, error);
+                    if (blockEnd != null) {
+                        end = blockEnd;
                     }
                 }
-                monitor.endBlock();
             }
+            monitor.endBlock();
+            if (end != null) {
+                endedStarted = started;
+                endedReads = reads;
+                endedTime = System.currentTimeMillis();
+            }
+            return end;
         }
     }
 
@@ -1620,18 +1686,26 @@ public final class AgentSql {
             context.driverCallStarted(() -> inSpan = true);
         }
 
-        void ended() {
+        /**
+         * @param sql   the statement's text, or null when the tool ran it itself ({@link Runner#track})
+         * @param error the statement's error, or null
+         * @return how the statement ended the session's transaction when the context began it again (SQLite), else null
+         */
+        @Nullable
+        JDBCTransactionRestore.End ended(@Nullable String sql, @Nullable Throwable error) {
             // The span ends at the gate: a cancel of this statement that is being sent holds the gate until the driver's
             // cancel returned, so it reaches the server before the session's next call. That call is often not a tracked one
             // (the rollback and auto-commit restore of a read-only call, the transaction probe after a write), so waiting at
             // the start of the agent's next statement would not be enough. Passing the gate counts as a tracked call of its own,
             // hence the two ends.
+            JDBCTransactionRestore.End[] end = new JDBCTransactionRestore.End[1];
             context.driverCallStarted(() -> {
                 inSpan = false;
-                context.statementExecuteEnded(statement);
+                end[0] = context.statementExecuteEnded(statement, sql, error);
             });
             context.driverCallEnded();
             context.driverCallEnded();
+            return end[0];
         }
 
         /**

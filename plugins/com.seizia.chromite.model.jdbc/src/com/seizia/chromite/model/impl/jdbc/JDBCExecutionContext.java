@@ -1108,10 +1108,20 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * A raw JDBC statement of the Chromite Agent ({@link #statementExecuteStarted}) left its driver execute call and its
      * results were read; sessions waiting for the connection check again. If the statement ended the transaction where
      * the driver begins the next one itself ({@link JDBCTransactionRestore}, SQLite), a transaction is begun again and the
-     * end is recorded for the statement's session. The statement's text is not known here, so the end is recorded as
-     * rolled back: it is not known to have committed.
+     * end is recorded for the statement's session. The agent's statements are not recorded, so there is no statement record
+     * that the end must follow.
+     *
+     * @param query the statement's text, or null when the caller does not know it (then the end, if any, is recorded as
+     *              rolled back: it is not known to have committed)
+     * @param error the statement's error, or null when it succeeded or is not known
+     * @return how the statement ended the transaction when it was begun again, else null
      */
-    public void statementExecuteEnded(@NotNull Object stmt) {
+    @Nullable
+    public JDBCTransactionRestore.End statementExecuteEnded(
+        @NotNull Object stmt,
+        @Nullable String query,
+        @Nullable Throwable error
+    ) {
         DBCSession session = null;
         for (ExecutingStatement e : executingStatements) {
             if (e.statement() == stmt) {
@@ -1119,13 +1129,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
                 break;
             }
         }
+        JDBCTransactionRestore.End end = null;
         if (session != null) {
-            JDBCTransactionRestore.End end = restoreEndedTransaction(null, null);
+            end = restoreEndedTransaction(query, error);
             if (end != null) {
                 recordTransactionEnd(session, session.isLoggingEnabled(), end == JDBCTransactionRestore.End.COMMITTED);
             }
         }
         removeExecutingStatement(stmt);
+        return end;
     }
 
     /**
