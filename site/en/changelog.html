@@ -54,6 +54,31 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.3">
+    <h2>26.2.3</h2>
+    <div class="body">
+      <p>Closes the paths where the app ended the user's open transaction without asking, and makes transaction indicators and commit results follow what the server really did. Closes more gaps on read-only connections, and values can be edited in place in the Object Details lists.</p>
+      <ul>
+        <li>Added · Object Details: values can be edited in the cells of the list tabs. A value is editable exactly when that object's Properties tab edits it, and it is saved the same way (script preview, open transaction question). The tool bar of a table's Object Details has a Design button.</li>
+        <li>Safety · Result set save: in a manual commit query window, a failed or canceled save undoes only that save's own statements. It used to roll back the whole transaction without asking, with rows saved earlier and typed statements, and a canceled save left its statements in the transaction. On a driver without savepoints the app asks Roll Back or Keep after the failure.</li>
+        <li>Safety · Open transactions: a data export that reads in the query window's session and a PostgreSQL execution plan rolled back that window's whole transaction; a failed value list read in a filter left a PostgreSQL transaction aborted; on a single connection, SQL Server backup and restore and a data transfer creating its target table committed the query window's transaction. All fixed. Backup and restore ask Commit, Roll Back or Cancel first; a data transfer creates the table in a connection of its own or asks first.</li>
+        <li>Fix · Commit results: committing a PostgreSQL transaction that an error had aborted made the server roll back while the app said it committed. A commit the app sends is now refused and the transaction is kept; a typed COMMIT is recorded as a rollback and its output says so. After a failed commit the app asks the database and says whether the transaction was rolled back or is still open (PostgreSQL deferred constraints, Oracle ORA-02091). The SQL script task log says what the server did as well.</li>
+        <li>Fix · Typed COMMIT and ROLLBACK: in manual commit, the app ended the transaction even when a typed COMMIT or ROLLBACK failed, was stopped or was refused in the execution confirmation (a refused COMMIT committed the earlier changes). The Query Manager also recorded the transaction end twice.</li>
+        <li>Fix · Transaction indicators: the transaction opened by the re-read after Save and Commit and by internal reads such as a value list is shown in the window (PostgreSQL · MariaDB · Oracle). A rollback to a savepoint was recorded as the end of the transaction, the app asked about a transaction the server did not have (SQL Server · Oracle), and the commits and rollbacks of a data load were not reflected. A SQL script task took its running transaction for none, rolled it back without asking after an error and sent the statement again.</li>
+        <li>Fix · Stopping a run: a cancel from Stop arrived late and stopped the session's next statement (MariaDB · PostgreSQL, Chromite Agent statements included). On a single connection, canceling a Chromite Agent statement stopped the query window's statement, and the other way round. A statement that waits behind another session's statement now ends without running when it is canceled.</li>
+        <li>Safety · Read-only connections: saved export tasks whose source is a query, the connection's bootstrap queries, and writing statements that were not caught before are refused, such as SQL Server INSERT · DELETE · MERGE with OUTPUT, BULK INSERT, Oracle INSERT ALL, PostgreSQL COPY … FROM, MySQL LOAD DATA, REPLACE and COMMENT ON.</li>
+        <li>Fix · Query Manager: on SQL Server and Oracle an error that arrived while the result was read stayed recorded as a success, and a statement the server did run in a stopped job was recorded as an error.</li>
+        <li>Improved · The auto-commit guidance for statements that cannot run inside a transaction also appears on SQL Server, and no longer on refusals that auto-commit does not help (SET TRANSACTION in the middle of a transaction).</li>
+        <li>Fix · SQL script tasks: with errors ignored, a failed statement left nothing in the log. Ignored errors are now written to the task log and counted in the run result. The Last result column of the task list also shows the result text of a successful run.</li>
+        <li>Fix · Schema Compare: column auto-generation (AUTO_INCREMENT, IDENTITY) and UNIQUE constraints are compared and scripted. Views of the same definition were reported as different on MySQL · MariaDB · Oracle. Sequences made by an Oracle identity column or a PostgreSQL identity or serial column are no longer compared on their own, so the script does not stop at such a sequence or create a second one.</li>
+        <li>Fix · Table designer: changing a primary key on MySQL · MariaDB failed or left the table without a key. Oracle identity columns are read as auto-generated, and a new identity column can be saved.</li>
+        <li>Fix · Oracle: saving a new row from the result grid into a table whose key gets its value automatically showed the ROWID in the key cell, and the re-read failed with ORA-00904. The Modify text of a procedure, function, package or type whose name starts with a Korean letter, and of a trigger with CREATE in its body, failed with ORA-00900.</li>
+        <li>Fix · PostgreSQL pgAgent: New Job always failed, choosing a name for a new job or step never ended, and a renamed job kept its old name in the explorer. New Job is not offered on a database without pgAgent.</li>
+        <li>Fix · Ctrl+click in the query window found system objects such as pg_class, sys.objects or information_schema.TABLES and still ended with "not found". Generate SQL ▸ CALL quotes SQL Server names that contain ].</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.2">
     <h2>26.2.2</h2>
     <div class="body">
