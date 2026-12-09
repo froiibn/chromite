@@ -2242,7 +2242,13 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
 - **끝**: 기록되는 커밋·롤백(쿼리 창의 Commit/Roll Back, 닫기·끊기·종료 질문의 답), 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재
   "없음" 답, 연결 다시 열기가 지운다. DB에 물을 수 있는
   연결은 DB의 답이 그대로 정한다(알림은 답이 없을 때만 쓰임).
-- **남는 것**: 에이전트가 `runSql`로 직접 `COMMIT`·`ROLLBACK`을 보내 공유 세션의 트랜잭션을 끝내도 기록은 열린 채다(숨기지 않고 한 번 더 묻는 쪽).
+- **호출 안의 끝**: SQLite에서 호출의 문장(`COMMIT`·`END`·`ROLLBACK`, 트랜잭션을 롤백하는 실패)이 트랜잭션을 끝내면, 문장의 끝에서 문맥이
+  트랜잭션을 다시 시작하고 끝을 문장의 글대로 커밋·롤백으로 기록한다(`Runner`가 글과 첫 오류를 넘김, 앱 변경 315). 알림은 그 호출의 마지막 끝 뒤 문장만
+  센다. 그래서 `runSql` `COMMIT` 하나 뒤에는 기록이 "없음", `sharedOpen`과 결과의 `transactionOpen`이 false이고, `runScript` `UPDATE; COMMIT; UPDATE`
+  뒤에는 마지막 `UPDATE` 하나만 열림이다. 도구가 스스로 만든 문장(`Runner.track`)은 글이 없어 끝이 있으면 롤백으로 기록된다. 측정은
+  [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN".
+- **남는 것**: SQLite가 아닌, DB에 물을 수 없는 연결에서는 에이전트가 `runSql`로 직접 `COMMIT`·`ROLLBACK`을 보내 공유 세션의 트랜잭션을 끝내도
+  기록은 열린 채다(숨기지 않고 한 번 더 묻는 쪽).
   자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다. 측정과 대조는
   [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
 
@@ -2351,6 +2357,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-10 SQLite에서 에이전트가 보낸 `COMMIT`·`ROLLBACK`(`runSql`, `runScript`) 뒤 트랜잭션을 다시 시작하고 끝을 글대로 기록하며, 공유 세션
+  알림은 마지막 끝 뒤의 문장만 셈(앱 변경 315, `chromite/sqlite-transaction-end-by-statement`): 위 "공유 세션의 작업과 기록"의 "호출 안의 끝". 전에는
+  공유 세션의 뒤 사용자 문장이 모르게 커밋됐고, 결과는 커밋한 `COMMIT` 뒤에도 `transactionOpen` true와 "not committed"였다. 측정은
+  [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트 SQL
+  도구 문장의 끝(`Runner`)과 그 뒤 공유 세션 기록·상태 줄·`transactionOpen`, SQLite 연결에서 도구가 스스로 만든 문장 뒤의 `BEGIN`)
 - 2026-12-10 "단일 연결 사용" 연결의 수동 커밋 세션에서 에이전트 호출이 실행한 문장을 기록에 알림(앱 변경 314, `chromite/agent-work-seen-without-probe`):
   위 "공유 세션의 작업과 기록". DB에 물을 수 없는 SQLite에서 에이전트의 UPDATE가 상태 줄에 보이지 않고 끊기·종료가 묻지 않아 잃었다. 측정은
   [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: "단일 연결 사용" 연결의
