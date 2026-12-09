@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.AbstractStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCTrace;
@@ -73,6 +74,9 @@ import java.util.List;
  * - 2026-12-08 그 표시는 문장을 실행한 세션의 것이고(수동 커밋, ROLLBACK 아닌 모든 문장), 그 세션의 다음 문장이 시작하면 지운다. 전에는
  *   COMMIT으로 분류된 문장에만 문맥 전체의 표시를 남기고 다음 커밋만 지워, 커밋이 따르지 않는 경로(스크립트 작업)에서 남은 표시가 나중에
  *   정말 커밋한 COMMIT 문장 뒤의 커밋을 롤백으로 바꿨다 (앱 변경 287 검토 뒤)
+ * - 2026-12-10 실행 끝에서 문맥에 문장의 글과 오류를 넘겨, 문장이 끝낸 트랜잭션을 드라이버 대신 다시 시작하게 하고(SQLite) 그 끝을 문장의 기록
+ *   뒤에 기록한다. 쿼리 창의 {@code END}, 스크립트 작업의 {@code ROLLBACK} 뒤 문장이 하나씩 커밋됐다 (앱 변경 315,
+ *   docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -413,7 +417,9 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     }
 
     protected void afterExecute() {
-        this.connection.getExecutionContext().statementExecuteEnded(this);
+        // Before the other session's statements may run: a transaction this statement ended is begun again (SQLite)
+        JDBCTransactionRestore.End restoredEnd =
+            this.connection.getExecutionContext().statementExecuteEnded(this, getQueryString(), executeError);
         this.connection.setBlockThread(null);
         this.driverCallEnded();
         if (JDBCUtils.LOG_JDBC_WARNINGS) {
@@ -430,6 +436,11 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         }
         if (startedAborted && executeError == null) {
             recordAbortedTransactionEnd();
+        }
+        if (restoredEnd != null) {
+            // After the statement's own record, so that it counts in the transaction it ended
+            connection.getExecutionContext().transactionEndedAtStatement(
+                connection, restoredEnd == JDBCTransactionRestore.End.COMMITTED, isQMLoggingEnabled());
         }
     }
 

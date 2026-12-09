@@ -30,6 +30,7 @@ import com.seizia.chromite.model.exec.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
+import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.AbstractExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCSavepointImpl;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -120,6 +121,11 @@ import java.util.function.Consumer;
  *   보내지 않아, 문장은 오류로 보이고 기록은 열린 채였으며 그 뒤 문장은 사용자가 모르게 하나씩 커밋되고 Commit·Roll Back은 다시 연결할
  *   때까지 거절됐다. 받아들이는 드라이버(PostgreSQL·MariaDB·SQL Server·Oracle)에는 전과 같은 호출이 간다 (앱 변경 313,
  *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
+ * - 2026-12-10 문장의 실행 끝({@link #statementExecuteEnded})에서 방언({@link JDBCTransactionRestore}, SQLite)에 그 문장이 트랜잭션을 끝냈는지
+ *   묻고, 끝냈으면 방언이 트랜잭션을 다시 시작한 뒤 끝을 기록한다({@link #transactionEndedAtStatement}, Chromite Agent 문장은 바로). 쿼리 창의
+ *   {@code END}·{@code COMMIT TRANSACTION}, 스크립트 작업의 {@code ROLLBACK}, Agent의 {@code COMMIT}처럼 드라이버를 다시 부르지 않는 경로에서
+ *   SQLite 드라이버의 {@code begin;}이 없어 뒤 문장이 사용자가 모르게 하나씩 커밋됐다. 그 끝을 기록한 세션의 {@link #transactionEndedByStatement}는
+ *   아무것도 보내지 않는다. 다른 DB에는 보내는 것이 없다 (앱 변경 315, docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -152,6 +158,10 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     // (abortedTransactionEndedByStatement); null when no commit of that session may follow it
     @Nullable
     private volatile DBCSession abortedEndSession;
+    // The session whose last statement ended the transaction, which was begun again and recorded at the statement's end
+    // (transactionEndedAtStatement); null when no transactionEndedByStatement of that session may follow it
+    @Nullable
+    private volatile DBCSession restoredEndSession;
 
     private StatementLock statementLock = NoOpLock.INSTANCE;
     // Statements inside a driver execute call, oldest first, with the session and thread each one runs for. A statement of
@@ -716,9 +726,21 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * Sends the commit or rollback as {@link #commit} and {@link #rollback} do, so the databases whose drivers accept it see
      * the same calls. A refusal of the driver does not fail it: the statement ended the transaction, and the driver's
      * manual commit is restored ({@link #restoreManualCommit}). It is then recorded as committed or rolled back.
+     * Nothing is sent when the statement's end already began the transaction again and recorded the end
+     * ({@link #transactionEndedAtStatement}, SQLite): a commit or rollback now would end that new transaction and record a
+     * second end.
      */
     @Override
     public void transactionEndedByStatement(@NotNull DBCSession session, boolean commit) throws DBCException {
+        if (restoredEndSession == session) {
+            restoredEndSession = null;
+            if (commit) {
+                notifyTransactionListeners(DBCTransactionListener::transactionCommitted);
+            } else {
+                notifyTransactionListeners(listener -> listener.transactionRolledBack(null));
+            }
+            return;
+        }
         if (commit) {
             commit(session, true);
         } else {
@@ -774,11 +796,15 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * Drops the mark of {@link #abortedTransactionEndedByStatement} when the session runs its next statement or closes.
+     * Drops the marks of {@link #abortedTransactionEndedByStatement} and {@link #transactionEndedAtStatement} when the
+     * session runs its next statement or closes.
      */
     public void abortedEndMarkExpired(@NotNull DBCSession session) {
         if (abortedEndSession == session) {
             abortedEndSession = null;
+        }
+        if (restoredEndSession == session) {
+            restoredEndSession = null;
         }
     }
 
@@ -855,6 +881,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * auto-commit and back makes it begin a transaction again (JDBC has no other way to ask for it). The switch commits
      * nothing: the statement has just ended the transaction, and the driver has just said there is none. SQLite's driver
      * switches and then gets the same refusal for the COMMIT it sends; only whether it switched counts.
+     * On SQLite the statement's end has usually begun the transaction again already ({@link #transactionEndedAtStatement}),
+     * so that nothing is sent; this remains for an end that could not begin it, and for a driver that refuses the same way.
      * Called inside the driver call of the commit or rollback.
      *
      * @return true when the driver is in manual commit again after it switched; false leaves the refusal to the caller
@@ -1077,9 +1105,95 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * A statement of this context left its driver execute call; sessions waiting for the connection check again.
+     * A raw JDBC statement of the Chromite Agent ({@link #statementExecuteStarted}) left its driver execute call and its
+     * results were read; sessions waiting for the connection check again. If the statement ended the transaction where
+     * the driver begins the next one itself ({@link JDBCTransactionRestore}, SQLite), a transaction is begun again and the
+     * end is recorded for the statement's session. The statement's text is not known here, so the end is recorded as
+     * rolled back: it is not known to have committed.
      */
     public void statementExecuteEnded(@NotNull Object stmt) {
+        DBCSession session = null;
+        for (ExecutingStatement e : executingStatements) {
+            if (e.statement() == stmt) {
+                session = e.session();
+                break;
+            }
+        }
+        if (session != null) {
+            JDBCTransactionRestore.End end = restoreEndedTransaction(null, null);
+            if (end != null) {
+                recordTransactionEnd(session, session.isLoggingEnabled(), end == JDBCTransactionRestore.End.COMMITTED);
+            }
+        }
+        removeExecutingStatement(stmt);
+    }
+
+    /**
+     * A statement of the statement layer left its driver execute call; sessions waiting for the connection check again.
+     * Before that, while no other session's statement can run on the connection, a transaction that the statement ended
+     * where the driver begins the next one itself ({@link JDBCTransactionRestore}, SQLite) is begun again. The caller
+     * records the end after it recorded the statement ({@link #transactionEndedAtStatement}): recorded before it, the
+     * statement would count in the new transaction.
+     *
+     * @return how the statement ended the transaction when it was begun again, else null
+     */
+    @Nullable
+    public JDBCTransactionRestore.End statementExecuteEnded(
+        @NotNull DBCStatement stmt,
+        @Nullable String query,
+        @Nullable Throwable error
+    ) {
+        JDBCTransactionRestore.End end = restoreEndedTransaction(query, error);
+        removeExecutingStatement(stmt);
+        return end;
+    }
+
+    /**
+     * Records the end of a transaction that the session's statement ended and that its end began again
+     * ({@link #statementExecuteEnded(DBCStatement, String, Throwable)}). The query window tells the manager after a
+     * COMMIT or ROLLBACK statement that the statement ended the transaction ({@link #transactionEndedByStatement}); that
+     * finds the end recorded and sends nothing.
+     *
+     * @param logged whether the statement is recorded in the query manager
+     */
+    public void transactionEndedAtStatement(@NotNull DBCSession session, boolean commit, boolean logged) {
+        recordTransactionEnd(session, logged, commit);
+        restoredEndSession = session;
+    }
+
+    private void recordTransactionEnd(@NotNull DBCSession session, boolean logged, boolean commit) {
+        if (logged) {
+            if (commit) {
+                QMUtils.getDefaultHandler().handleTransactionCommit(this);
+            } else {
+                QMUtils.getDefaultHandler().handleTransactionRollback(this, null);
+            }
+        } else {
+            QMUtils.handleUnloggedTransactionEnd(this, commit, null);
+        }
+        log.debug("A statement of " + session.getTaskTitle() + " ended the transaction (" + (commit ? "committed" : "rolled back")
+            + "); a transaction was begun again");
+    }
+
+    // Asks the dialect after a statement whether it ended the transaction where the driver begins the next one itself
+    @Nullable
+    private JDBCTransactionRestore.End restoreEndedTransaction(@Nullable String query, @Nullable Throwable error) {
+        if (!(dataSource.getSQLDialect() instanceof JDBCTransactionRestore restore)) {
+            return null;
+        }
+        Connection dbCon = this.connection;
+        if (dbCon == null) {
+            return null;
+        }
+        try {
+            return restore.restoreTransaction(dataSource, dbCon, query, error);
+        } catch (Throwable e) {
+            log.debug("Can't check whether a statement ended the transaction: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private void removeExecutingStatement(@NotNull Object stmt) {
         connectionLock.lock();
         try {
             executingStatements.removeIf(e -> e.statement() == stmt);

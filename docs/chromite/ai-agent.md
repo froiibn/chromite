@@ -2243,6 +2243,8 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
   "없음" 답, 연결 다시 열기가 지운다. DB에 물을 수 있는
   연결은 DB의 답이 그대로 정한다(알림은 답이 없을 때만 쓰임).
 - **남는 것**: 에이전트가 `runSql`로 직접 `COMMIT`·`ROLLBACK`을 보내 공유 세션의 트랜잭션을 끝내도 기록은 열린 채다(숨기지 않고 한 번 더 묻는 쪽).
+  SQLite는 그 문장의 실행 끝이 트랜잭션을 다시 시작하고 끝을 롤백으로 기록한 뒤 이 알림이 변경 하나로 센다([transactions.md](transactions.md)
+  "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN", 앱 변경 315).
   자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다. 측정과 대조는
   [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
 
@@ -2351,6 +2353,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-10 SQLite에서 에이전트가 보낸 `COMMIT`·`ROLLBACK`(`runSql`, `runScript`) 뒤 트랜잭션을 다시 시작함(앱 변경 315,
+  `chromite/sqlite-transaction-end-by-statement`): 위 "공유 세션의 작업과 기록"의 "남는 것". 전에는 공유 세션의 뒤 사용자 문장이 모르게 커밋됐다. 측정은
+  [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQLite 연결의
+  에이전트 SQL 도구 문장 뒤 기록과 상태 줄)
 - 2026-12-10 "단일 연결 사용" 연결의 수동 커밋 세션에서 에이전트 호출이 실행한 문장을 기록에 알림(앱 변경 314, `chromite/agent-work-seen-without-probe`):
   위 "공유 세션의 작업과 기록". DB에 물을 수 없는 SQLite에서 에이전트의 UPDATE가 상태 줄에 보이지 않고 끊기·종료가 묻지 않아 잃었다. 측정은
   [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: "단일 연결 사용" 연결의
