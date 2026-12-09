@@ -26,6 +26,14 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 /**
 * Transaction manager.
  * It can be implemented by execution context.
+ *
+ * 설계: 사용자가 입력한 COMMIT·ROLLBACK 문장이 트랜잭션을 끝낸 것을 알리는 {@link #transactionEndedByStatement}를 커밋·롤백과 따로 둔다.
+ * 끝낸 것은 문장이라 관리자의 커밋·롤백이 드라이버에서 거절되어도 트랜잭션은 끝났고, 그 판단은 연결을 아는 구현(JDBC 문맥)이 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-10 {@link #transactionEndedByStatement} 추가. 쿼리 창이 입력한 COMMIT·ROLLBACK 뒤에 부르던 {@link #commit}·{@link #rollback}을
+ *   SQLite 드라이버가 "no transaction is active"로 거절해, 성공한 문장이 오류로 보이고 기록이 열린 채 남았다 (앱 변경 313,
+ *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
  */
 public interface DBCTransactionManager {
     DBPTransactionIsolation getTransactionIsolation() throws DBCException;
@@ -46,6 +54,21 @@ public interface DBCTransactionManager {
     void commit(@NotNull DBCSession session) throws DBCException;
 
     void rollback(@NotNull DBCSession session, @Nullable DBCSavepoint savepoint) throws DBCException;
+
+    /**
+     * A COMMIT or ROLLBACK statement of the session ran without an error in manual commit mode and ended the transaction in
+     * the database. Ends it in this manager too, as committed or rolled back, so that the Query Manager, the transaction
+     * listeners and the transaction tracker see it ended. The default ends it with {@link #commit} or {@link #rollback}.
+     *
+     * @param commit true after a COMMIT statement, false after a ROLLBACK statement
+     */
+    default void transactionEndedByStatement(@NotNull DBCSession session, boolean commit) throws DBCException {
+        if (commit) {
+            commit(session);
+        } else {
+            rollback(session, null);
+        }
+    }
 
     boolean isSupportsTransactions();
 

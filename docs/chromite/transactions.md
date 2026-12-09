@@ -540,7 +540,7 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | 단일 연결의 Chromite Agent 문장 | "단일 연결 사용" 연결에서 `AgentSql`은 기본 문맥을 JDBC로 직접 쓰지만, 수동 커밋 호출이 실행한 문장을 기록에 알린다(`QMUtils.handleUnloggedWork`, 아래 "에이전트의 공유 세션 작업과 기록") | 변경·실패는 거절, 읽기만은 "확인할 수 없음"이라 거절 | 열림으로 보임 |
 | 다시 연결(Invalidate/Reconnect) 전의 일 | 다시 연결은 연결을 닫으며 롤백하고(`disconnect` 396) 새 서버 세션을 연다. 기록은 알리지 않아 그대로 남는다 | 앞의 일은 서버에 없다. 기록이 남아 있으면 거절(지나친 거절) | 같은 기록이 열림으로 보인다. 다시 연결 전 질문(`confirmReconnect`)이 먼저 묻는다 |
 | 다른 창과 함께 쓰는 세션(단일 연결, 주 세션) | 같은 문맥이라 그 창들의 문장도 같은 기록에 있다 | 거절 | 열림으로 보임 |
-| 입력한 COMMIT·ROLLBACK | 성공하면 트랜잭션 관리자가 커밋·롤백을 알린다(`SQLQueryExecuteJob.handleTransactionStatements` 444-453) → 기록이 끝남 | 진행. 그 알림의 드라이버 호출이 실패하면 기록이 열린 채라 거절(지나친 거절) | 같음 |
+| 입력한 COMMIT·ROLLBACK | 성공하면 트랜잭션 관리자에 문장이 끝냈다고 알린다(`SQLQueryExecuteJob.handleTransactionStatements` → `transactionEndedByStatement`) → 기록이 끝남. 드라이버가 뒤따르는 커밋·롤백을 거절해도(SQLite) 끝난 것으로 기록한다(앱 변경 313, "드라이버가 뒤따르는 커밋·롤백을 거절할 때") | 진행. 거절한 드라이버를 수동 커밋으로 되돌리지 못하면 기록이 열린 채라 거절(지나친 거절) | 같음 |
 | 실패한 문장 | 기록에 "변경"으로 남는다(`QMMStatementExecuteInfo.close` 125-134) | 거절 | 열림 |
 | DDL | `isTransactionModifyingQuery`로 변경(92행) | 거절(HANA처럼 DDL을 스스로 커밋하는 DB에서는 지나친 거절) | 열림 |
 
@@ -564,7 +564,7 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | (c) SELECT만 | UNKNOWN, 문장 1 | 거절 | Transaction unverified (1 statement) |
 | Query > Roll Back 뒤 | NONE | 진행 | 표시 없음 |
 | UPDATE 뒤 | OPEN | 거절 | Open transaction (changes) |
-| (e) 입력한 ROLLBACK 뒤 | OPEN, 문장 2 | 거절 | Open transaction (changes) |
+| (e) 입력한 ROLLBACK 뒤(앱 변경 313 전에 잰 값, 아래) | OPEN, 문장 2 | 거절 | Open transaction (changes) |
 | 실패한 문장 뒤 | OPEN | 거절 | Open transaction (changes) |
 | (f) 자동 커밋 연결, 새 창·INSERT 뒤 | 수동 커밋 아님 | 진행(조건을 보지 않음, 전처럼 자동 커밋을 끄고 계획) | Auto-commit |
 
@@ -572,6 +572,8 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
   "cannot rollback - no transaction is active"로 거절해 기록이 열린 채 남았다. 그 뒤 Query > Roll Back도 같은 오류로 실패해("The transaction of … could not
   be ended.") 다시 연결할 때까지 열림으로 보이고 거절된다(지나친 거절이지 잃는 쪽이 아님). 코드로 보면 드라이버의 `rollback()`이 성공하는 DB에서는
   `handleTransactionStatements` → `transactionEnded`로 기록이 끝나 진행한다. HANA·Exasol 드라이버가 어느 쪽인지는 확인하지 못했다.
+  앱 변경 313부터는 드라이버가 거절해도 기록을 끝내고 드라이버의 수동 커밋을 되살린다. 313의 SQLite 확인에서 입력한 `ROLLBACK` 뒤 기록은 NONE이고 상태 줄
+  표시가 없었다("드라이버가 뒤따르는 커밋·롤백을 거절할 때"). (e)의 조건은 313 뒤에 다시 재지 않았다. 같은 기록을 읽으므로 위 조건대로면 진행이다.
 - 회귀 테스트는 실행하지 않았다.
 
 ## SQL Server 백업·복원의 트랜잭션 (2026-12-07, 앱 변경 299)
@@ -1041,8 +1043,96 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 ### 같은 원인, 남은 것 (보고만)
 
 SQL Server에서 `INSERT`, `BEGIN TRAN`(`@@TRANCOUNT` 2), `INSERT` 뒤 입력한 `COMMIT`은 서버에서 안쪽 하나를 끝내고, 트랜잭션 관리자의 JDBC `commit()`
-(드라이버의 `IF @@TRANCOUNT > 0 COMMIT TRAN`)이 바깥까지 커밋한다(`@@TRANCOUNT` 0, 두 행 모두 커밋). 고친 뒤에도 JDBC 호출 하나가 남으므로 같다. 알리기만 하는
-API로 바꾸려면 model, model.jdbc, model.sql 세 번들을 고쳐야 해서 이번 범위 밖이다.
+(드라이버의 `IF @@TRANCOUNT > 0 COMMIT TRAN`)이 바깥까지 커밋한다(`@@TRANCOUNT` 0, 두 행 모두 커밋). 고친 뒤에도 JDBC 호출 하나가 남으므로 같다. 끝내기는
+아래 "드라이버가 뒤따르는 커밋·롤백을 거절할 때"부터 문장이 끝냈다는 알림(`transactionEndedByStatement`)으로 하지만, 받아들이는 드라이버에는 전과 같은
+JDBC `commit()`을 보내므로 이것도 같다.
+
+### 드라이버가 뒤따르는 커밋·롤백을 거절할 때 (2026-12-10, 앱 변경 313, `chromite/typed-transaction-end-driver-refuses`)
+
+#### 문제
+
+SQLite(번들 드라이버 Xerial sqlite-jdbc 3.54.1.0), 수동 커밋 쿼리 창에서 `UPDATE` 뒤 입력한 `ROLLBACK`(또는 `COMMIT`)은 DB에서 트랜잭션을 끝내는데
+쿼리 창에는 "Query completed with errors."와 `SQL Error [1]: [SQLITE_ERROR] … (cannot rollback - no transaction is active)`가 나오고, 상태 줄은
+`Open transaction … (changes)`를 계속 보였다. 쿼리 관리자에는 문장 행(성공)만 있고 트랜잭션 끝 행이 없었다. 더 큰 문제는 그 뒤다. 같은 창의 다음
+`UPDATE`는 바로 커밋되었다(다른 연결이 새 값을 읽고 `BEGIN IMMEDIATE`가 성공, 파일에 쓰기 트랜잭션 없음). 상태 줄은 `Manual commit`과 열린 트랜잭션을
+보이는데 사용자가 커밋하지 않은 변경이 이미 커밋된 것이다. Query > Roll Back은 "The transaction of … could not be ended.", Query > Commit은 "The commit
+… failed. Whether the transaction is still open could not be determined."로 거절되고, 끊기 질문의 Roll Back도 "… could not be ended. The connection
+stays open."으로 끝났다. 다시 연결할 때까지 그대로였다. 같은 창에서 문장 여러 개를 F5로 실행하면 `ROLLBACK`에서 오류로 멈춰 뒤 문장은 실행되지 않았다.
+
+#### 원인
+
+- 쿼리 창은 수동 커밋의 COMMIT/ROLLBACK 문장이 성공한 뒤 기록에 끝을 알리려고 트랜잭션 관리자의 `commit()`/`rollback()`을 한 번 더 불렀다
+  (`SQLQueryExecuteJob.handleTransactionStatements`). 이것이 JDBC `Connection.commit()`/`rollback()`이 된다(`JDBCExecutionContext.commit`·`rollback`).
+- SQLite 드라이버의 `commit()`/`rollback()`은 `commit;`/`rollback;`을 보내고 이어 다음 트랜잭션의 `begin;`을 보낸다(`SQLiteConnection.commit`·`rollback`,
+  드라이버 바이트코드). 입력한 문장이 이미 트랜잭션을 끝냈으므로 첫 문장을 SQLite가 거절하고, 예외로 빠져 `begin;`은 가지 않는다. 드라이버는 여전히 수동
+  커밋(`getAutoCommit()`이 false)이지만 SQLite 엔진은 자동 커밋이 되어, 뒤 문장이 하나씩 커밋되고 앱과 드라이버의 커밋·롤백은 모두 같은 이유로 거절된다.
+- 실패한 커밋·롤백은 기록을 끝내지 않고 DB에 묻는다(`QMUtils.handleTransactionEndFailure`, 앱 변경 287). SQLite에는 `JDBCTransactionProbe`가 없어 답이
+  없으므로 기록은 열린 채 남는다. 실패를 그대로 넘겨 성공한 문장이 오류가 되었다.
+- 다른 DB의 드라이버는 같은 호출을 받아들인다. PostgreSQL(pgjdbc)은 트랜잭션 밖이면 아무것도 보내지 않고, MariaDB는 서버가 트랜잭션 없는 `ROLLBACK`·`COMMIT`을
+  받아들이며, SQL Server(mssql-jdbc)는 `IF @@TRANCOUNT > 0 …`을 보내고, Oracle은 트랜잭션 없는 커밋·롤백을 받아들인다. 이 DB들은 다음 문장에서 트랜잭션을
+  스스로 시작하므로(서버 쪽 수동 커밋) 드라이버의 BEGIN이 필요 없다.
+
+#### 고친 것 (`com.seizia.chromite.model`, `com.seizia.chromite.model.jdbc`, `com.seizia.chromite.model.sql`)
+
+- `DBCTransactionManager.transactionEndedByStatement(session, commit)`: 세션의 COMMIT/ROLLBACK 문장이 트랜잭션을 끝냈다는 알림. 기본 구현은 `commit`·`rollback`.
+- `SQLQueryExecuteJob.handleTransactionStatements`가 커밋·롤백 대신 이 알림을 부른다(부르는 때와 조건은 그대로: 수동 커밋, 성공한 COMMIT/ROLLBACK 문장 뒤 한 번).
+- `JDBCExecutionContext.transactionEndedByStatement`는 전과 같은 드라이버 호출(`commit()`/`rollback()`)을 보낸다. 받아들이는 드라이버에는 아무것도 바뀌지 않는다.
+  드라이버가 거절하면 실패로 넘기지 않는다. 문장이 이미 끝냈기 때문이다. 대신 드라이버의 수동 커밋을 되살린다(`restoreManualCommit`: 드라이버를 자동 커밋으로
+  바꿨다가 다시 수동으로 바꿔 드라이버가 새 트랜잭션을 시작하게 함). 그 뒤 입력한 문장대로 커밋·롤백으로 기록한다(쿼리 관리자 행, 추적기, 듣는 쪽).
+  - 바꾸기는 아무것도 커밋하지 않는다. 문장이 방금 트랜잭션을 끝냈고 드라이버도 트랜잭션이 없다고 답했다. SQLite 드라이버는 자동 커밋으로 바꾼 뒤 `commit;`이
+    같은 이유로 거절되어 예외를 던지므로, 바꿨는지(`getAutoCommit()`)만 본다.
+  - 드라이버가 바꾸지 않거나 수동으로 돌아오지 않으면 전처럼 원래 거절을 넘긴다(DB에 묻고, 기록은 열린 채, 문장은 오류).
+  - 롤백 경고(PostgreSQL `25P01`)는 전처럼 롤백으로 본다.
+- 새 설정·대화상자·문구는 없다.
+
+고르지 않은 방법:
+
+- 드라이버를 부르지 않고 기록만 끝내기: SQLite는 드라이버의 커밋·롤백이 다음 트랜잭션을 시작하는 유일한 길이라, 기록만 끝내면 뒤 문장이 모르게 커밋된다.
+  받아들이는 DB에서도 보내는 것이 바뀐다(SQL Server의 중첩 `BEGIN TRAN`이 위 "같은 원인, 남은 것"과 달라짐).
+- SQLite 방언에서 `BEGIN`을 보내기: `ext.sqlite` 번들을 고쳐야 하고, 다른 드라이버가 같은 방식이면 다시 고쳐야 한다. JDBC의 자동 커밋 바꾸기는 드라이버마다의
+  SQL 없이 같은 일을 한다.
+- 거절 문구로 판단하기: 드라이버마다 다르고 SQL 상태가 없다(SQLite는 오류 코드 1).
+
+#### 확인 (고치기 전 시작 커밋 f58eb1c7a8, 고친 빌드, 같은 앱 사본, 스크래치 작업 공간, 시험 개체 `chr_313_t`, AI 공급자 없음)
+
+SQLite는 스크래치 파일, 진실은 같은 파일의 두 번째 연결(자동 커밋)이 읽은 값과 `BEGIN IMMEDIATE` 성공 여부(쓰기 트랜잭션이 있으면 `SQLITE_BUSY`).
+
+| SQLite 단계 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `UPDATE` → 입력한 `ROLLBACK` | "Query completed with errors.", 상태 줄 열림(changes), 쿼리 관리자 문장 행만, 다른 연결은 원래 값 | "Query executed successfully.", 상태 줄 숨김, 롤백 행 하나(committed=false), 다른 연결 원래 값 |
+| 그 뒤 `UPDATE` | 바로 커밋됨(다른 연결이 새 값, 쓰기 트랜잭션 없음) | 트랜잭션 안(다른 연결은 원래 값, `SQLITE_BUSY`) |
+| Query > Roll Back | 거절 대화상자, 기록 열림, 커밋된 값 남음 | 롤백됨(행 하나, 원래 값, 잠금 없음) |
+| `UPDATE` → 입력한 `COMMIT` → `UPDATE` → Query > Commit/Roll Back | 같은 오류, 뒤 `UPDATE`가 바로 커밋, Commit·Roll Back 거절 | 커밋 행 하나, 상태 줄 숨김, 뒤 `UPDATE`는 트랜잭션 안, Commit은 커밋 |
+| F5 `UPDATE; ROLLBACK; UPDATE; SELECT` | `ROLLBACK`에서 오류로 멈춤(뒤 두 문장 실행 안 함) | 네 문장 모두 성공, 롤백 행 하나, 뒤 `UPDATE`는 트랜잭션 안 |
+| F5 `UPDATE; COMMIT; UPDATE` | (고친 뒤에만 실행) | 커밋 행 하나, 첫 값만 커밋, 뒤 `UPDATE`는 트랜잭션 안 |
+| `SAVEPOINT` … `ROLLBACK TO SAVEPOINT` | (고친 뒤에만 실행, 이 경로를 지나지 않음) | 트랜잭션 끝 행 없음, 열린 채, Commit으로 커밋 |
+| 입력한 `ROLLBACK` 뒤 `UPDATE`, 끊기 질문 Roll Back | "could not be ended. The connection stays open.", 값은 커밋된 채 | 롤백되고 끊김 |
+| 자동 커밋 창의 `COMMIT`·`ROLLBACK` | (이 경로를 지나지 않음) | 전처럼 SQLite가 문장을 거절("no transaction is active") |
+
+대조(PostgreSQL 17, MariaDB 11, SQL Server 2022, Oracle 26ai 1521; 수동 커밋 창 + 두 번째 연결): 입력한 `ROLLBACK`·`COMMIT`, 그 뒤 `UPDATE`와 Query > Roll Back·Commit,
+F5 스크립트, 저장점 롤백(`ROLLBACK TO SAVEPOINT`·SQL Server `ROLLBACK TRANSACTION sp1`), 끊기 질문, 자동 커밋 창의 `COMMIT`·`ROLLBACK`. 상태 줄, 메시지, 쿼리
+관리자의 사용자 문장 행과 트랜잭션 끝 행, 기록, 다른 세션이 읽은 값이 고치기 전과 같았다(시간을 지운 요약 줄 비교에서 차이 0줄: PostgreSQL·MariaDB·Oracle
+107줄, SQL Server 103줄). 입력한 `ROLLBACK`·`COMMIT` 뒤에는 네 DB 모두 전후 같이 끝 행 하나, 상태 줄 숨김, 뒤 `UPDATE`는 트랜잭션 안이다. SQL Server의 F5 스크립트는
+문장 하나(배치)로 가서 이 경로를 지나지 않는다(전후 같음).
+
+#### 같은 원인의 다른 곳
+
+- 앱이 문장 뒤에 드라이버를 다시 부르는 곳은 쿼리 창(`SQLQueryExecuteJob.handleTransactionStatements`) 하나다. SQL 스크립트 작업(`SQLScriptProcessor`)은 문장 뒤에
+  부르지 않고 끝에만 커밋·롤백한다. Chromite Agent(`AgentSql`)는 문장 뒤에 부르지 않는다.
+- 드라이버를 다시 부르지 않는 경로에서 SQLite 문장이 트랜잭션을 끝내면 드라이버의 `begin;`이 없는 것은 같다. 아래 "남은 것"에 적었다.
+
+#### 남은 것 (보고만)
+
+드라이버를 다시 부르지 않는 경로에서는 SQLite 문장이 트랜잭션을 끝내면 드라이버의 `begin;`이 없는 채로 남는다. 고친 빌드에서 확인했다(이번에 바꾸지 않음).
+
+- 쿼리 창에 입력한 `END`(`END TRANSACTION`, `COMMIT TRANSACTION`, `ROLLBACK TRANSACTION`도 문장 종류가 UNKNOWN이라 같은 길): `UPDATE` → `END` 뒤 상태 줄은 열린
+  트랜잭션, 다음 `UPDATE`는 바로 커밋, Query > Roll Back은 거절.
+- SQL 스크립트 작업(`SQLScriptProcessor`)의 `UPDATE; ROLLBACK; UPDATE`: 뒤 `UPDATE`가 바로 커밋되고 기록은 열린 채.
+- Chromite Agent의 SQL 도구가 `COMMIT`·`ROLLBACK` 문장을 보내는 경우: 코드로만 봄(실행하지 않음).
+
+고치는 방법은 둘이다. (가) SQLite 번들(`com.seizia.chromite.ext.sqlite`)이 문장 뒤 드라이버 상태를 되살림. (나) 문장 계층(`JDBCStatementImpl`)이 성공한 트랜잭션 끝
+문장을 알아보고 이 절의 되살리기를 부름. 이때 `END` 등을 끝 문장으로 분류해야 하고, 모든 DB의 문장 실행에 판단이 붙는다. 둘 다 이번 범위(쿼리 창이 드라이버를 다시
+부르는 경로) 밖이라 하지 않았다.
 
 ## 늦은 취소 (2026-12-07, 앱 변경 297, `chromite/late-cancel-next-statement`)
 
@@ -1589,7 +1679,8 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 - `AgentSql`의 격리 문맥(단일 연결이 아닌 연결)은 DB에 물을 수 없으면 수동 커밋에서 늘 `pending`이다(묻는 쪽, 바꾸지 않음). MCP 도구 호출은 같은
   `AgentSql.run`을 지나므로 같이 고쳐진다. "새 연결 없이" 데이터 적재가 사용자 세션에 남기는 행도 같은 원인(기록을 끈 문장)일 수 있으나 보지 않았다.
 - 고치기 전부터: SQLite 드라이버는 수동 커밋 세션에서 직접 입력한 `COMMIT`·`ROLLBACK` 뒤 다음 커밋까지 문장마다 커밋한다(드라이버의 `BEGIN`이
-  끝나므로). 측정 중 그렇게 커밋된 행을 보았다.
+  끝나므로). 측정 중 그렇게 커밋된 행을 보았다. 쿼리 창에 입력한 `COMMIT`·`ROLLBACK`은 앱 변경 313부터 드라이버의 수동 커밋을 되살린다. `END`, 스크립트 작업,
+  에이전트가 보낸 것은 그대로다("드라이버가 뒤따르는 커밋·롤백을 거절할 때"의 "남은 것").
 
 ## 설계 결정과 이유
 
@@ -1645,7 +1736,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 - Chromite Agent 세션(`AgentSql`)은 쿼리 관리자 밖이라 끝내기 전 질문에서 끊긴 세션인지 확인하지 않는다. 그 세션이 끊겼으면 커밋·롤백이 실패해 예전처럼 멈춘다.
 - 실행 계획(앱 변경 312): Exasol·HANA 계획기의 실행 전 거절은 실제 서버에서 확인하지 않았다(조건은 SQLite로 앱 안에서 확인, 위 "Exasol·HANA: 실행 전
   거절"). 확인할 것: 수동 커밋 창에서 변경 뒤 Ctrl+L과 `explainQuery`가 거절되고 변경이 남는지, Commit·Roll Back 뒤와 새 창에서는 계획이 나오고 트랜잭션이
-  남지 않는지, 입력한 ROLLBACK 뒤 기록이 끝나는지(드라이버의 `rollback()`), 자동 커밋 창의 계획이 전처럼 나오는지. 남은 위험(앱의 기록이 "없음"인데
+  남지 않는지, 입력한 ROLLBACK 뒤 기록이 끝나는지(`transactionEndedByStatement`: 드라이버의 `rollback()`, 거절하면 수동 커밋 되살리기, 앱 변경 313), 자동 커밋 창의 계획이 전처럼 나오는지. 남은 위험(앱의 기록이 "없음"인데
   사용자의 일이 있을 수 있음): "새 연결 없이" 데이터 전송 적재가 도는 동안이나 끝의 롤백이 실패한 뒤. 상태 줄과 닫기 질문도 보지 못한다("단일 연결 사용"
   연결의 Chromite Agent 문장은 기록에 닿는다, 위 "에이전트의 공유 세션 작업과 기록"). 표시(보고만): 실행 계획 탭의 Raw 보기는 계획기 오류(거절 포함) 때 오류 대신 "The server
   returned no plan text for this statement."를 보이고, 세부 정보의 Error 칸은 기본 창 폭에서 문구가 잘린다(문장 줄에는 새 문구가 다 보임).
@@ -1780,3 +1871,9 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   기록을 끈 채 추적기에 알리고, DB에 물을 수 없을 때 트랜잭션 상태가 사용자 문장과 함께 센다. SQLite에서 에이전트의 변경이 보이지 않고 끊기·종료가
   묻지 않아 사라지던 것. 전후 표와 네 DB 대조. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: DB에 물을 수 없는 연결의 상태 줄 문장 수와
   열림, 닫기·끊기·종료 질문, 유휴 연결 닫기, Chromite Agent 도구 결과의 transactionOpen과 commitTransaction·rollbackTransaction의 공유 세션 거절)
+- 2026-12-10 "COMMIT/ROLLBACK 문장"에 "드라이버가 뒤따르는 커밋·롤백을 거절할 때"(`chromite/typed-transaction-end-driver-refuses`, 앱 변경 313): 쿼리 창이
+  입력한 COMMIT·ROLLBACK 뒤 트랜잭션 관리자에 문장이 끝냈다고 알리고(`transactionEndedByStatement`), 드라이버가 뒤따르는 커밋·롤백을 거절하면(SQLite) 끝난 것으로
+  기록하고 드라이버의 수동 커밋을 되살린다. 전에는 문장이 오류로 보이고 기록이 열린 채였으며, 그 뒤 문장이 모르게 하나씩 커밋되고 Commit·Roll Back이 다시 연결할
+  때까지 거절됐다. 받아들이는 드라이버에는 같은 호출을 보낸다(네 DB 대조). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 쿼리 창의 수동 커밋
+  COMMIT·ROLLBACK 문장과 그 뒤 쿼리 관리자 기록·상태 줄·트랜잭션 로그, 스마트 커밋, F5 스크립트의 COMMIT·ROLLBACK, 모든 커밋·롤백 경로가 지나는
+  `JDBCExecutionContext.commit`·`rollback`)
