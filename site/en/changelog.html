@@ -54,6 +54,19 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.4">
+    <h2>26.2.4</h2>
+    <div class="body">
+      <p>Fixes statements being committed without the user knowing, and open transactions not being shown, on databases that cannot be asked about their transaction state, such as SQLite. Execution plans on SAP HANA and Exasol no longer end an open transaction.</p>
+      <ul>
+        <li>Fix · SQLite in manual commit: after a statement ended the transaction, every later statement was committed at once, and Commit and Roll Back were refused until a reconnect. This covers a typed COMMIT · ROLLBACK · END, a COMMIT · ROLLBACK inside a multi-statement run or a SQL script task, a failure that rolls the transaction back (INSERT OR ROLLBACK), and a COMMIT · ROLLBACK sent by Chromite Agent. A transaction is now begun again after such a statement, and its end is recorded.</li>
+        <li>Fix · SQLite query window: in manual commit, a typed COMMIT or ROLLBACK that succeeded was shown as an error and the status line kept an open transaction, and a multi-statement run stopped at that statement.</li>
+        <li>Safety · Execution plans: on SAP HANA and Exasol the execution plan ends by rolling back the session's transaction. When a manual commit session may hold uncommitted work, the plan is not run and a message says to commit or roll back first. After a commit or rollback, and in auto-commit, the plan works as before.</li>
+        <li>Fix · Chromite Agent: on a single connection in manual commit, changes run by Chromite Agent were not shown in the status line on databases that cannot be asked about their transaction state (such as SQLite), and disconnecting or quitting did not ask, so they were lost. They now show as an open transaction, and disconnecting or quitting asks Commit · Roll Back · Cancel.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.3">
     <h2>26.2.3</h2>
     <div class="body">
