@@ -31,7 +31,7 @@
 | 실패한 개체 저장의 트랜잭션(#230) | `com.seizia.chromite.model`, `ui.swing` | `AbstractCommandContext.saveChanges`(실패한 명령의 트랜잭션을 늘 롤백하고 쿼리 관리자에 기록), `ExitTransactionCheck.describe`, `UpdateMessages.exit_txn_aborted_item`(중단된 트랜잭션의 질문 줄) |
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
-| 실행 계획의 트랜잭션(298) | `com.seizia.chromite.ext.postgresql` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백) |
+| 실행 계획의 트랜잭션(298, 312) | `com.seizia.chromite.ext.postgresql`, `ext.hana`, `ext.exasol` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백), `HANAPlanAnalyser.explain`·`ExasolPlanAnalyser.explain`(수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절) |
 | SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
@@ -473,7 +473,7 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 계획기와 그 밖의 기능에서 사용자의 문맥(쿼리 창 세션, 연결의 기본 세션)에 롤백·커밋·자동 커밋 전환을 부르는 곳을 모두 찾았다. 묻지도 지키지도 않는 곳:
 
 - `ExasolPlanAnalyser.explain`(문장을 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋)과 `HANAPlanAnalyser.explain`(`EXPLAIN_PLAN_TABLE`을 지우고 롤백):
-  이 PC에서 실행할 수 없어 보고만 했다(아래 "남은 일").
+  이때는 보고만 했고, 2026-12-10(앱 변경 312)에 실행 전 거절로 고쳤다(아래 "Exasol·HANA: 실행 전 거절").
 - `SQLServerBackupRestore.execute`의 단일 연결 경로(앱 변경 299에서 따로 고침), `DatabaseTransferUtils.executeDDL`(메타데이터 세션 커밋,
   앱 변경 301에서 따로 고침: 아래 "데이터 전송 대상 DDL의 트랜잭션"),
   `PostgreDatabase.supportsSysTypCategoryColumn`(8.4~9.x에서 확인 질의 실패 뒤 메타데이터 세션 롤백): 보고만 했다(아래 "남은 일").
@@ -493,6 +493,38 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | 자동 커밋 창: Ctrl+L, 실패, 계획기 `ANALYZE UPDATE` | 트랜잭션 없음, id 2 그대로 | 같음 |
 
 - 대조(고치기 전·후 같음): MariaDB·SQL Server·Oracle 1521 수동 커밋 창에서 변경 뒤 Ctrl+L, 변경이 남는다.
+- 회귀 테스트는 실행하지 않았다.
+
+### Exasol·HANA: 실행 전 거절 (2026-12-10, 앱 변경 312)
+
+- 문제: `HANAPlanAnalyser.explain`은 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE`, `EXPLAIN PLAN FOR …` 뒤 읽고 롤백하고, `finally`에서 다시 롤백한다.
+  `ExasolPlanAnalyser.explain`은 프로파일을 켜고 문장을 실제로 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋하고, `finally`에서 롤백한다. 세션은 PostgreSQL과
+  같이 창의 세션(Ctrl+L) 또는 연결의 기본 세션(Chromite Agent `explainQuery`의 계획기 경로, `PlanTools.genericPlan`)이라 수동 커밋이면 사용자의 저장하지 않은
+  일이 묻지 않고 롤백(HANA)되거나 롤백·커밋(Exasol)됐다. 두 파일은 upstream `devel`과 같고 upstream에도 고침이 없다.
+- 사용자 결정(2026-12-10, "실행 전에 막기"): 두 계획기가 보내는 문장은 그대로 두고, 그 앞에서 막는다.
+
+| 경우 | 동작 |
+|---|---|
+| 자동 커밋 | 전과 같다: 자동 커밋을 끄고 문장을 보내고, 그 트랜잭션(계획기의 것)을 끝낸 뒤 자동 커밋을 되돌린다 |
+| 수동 커밋, 잃을 것이 없음(`QMUtils.isNothingToLose`) | 전과 같다(트랜잭션이 계획기의 것). 다만 아래처럼 지금은 이 경우가 생기지 않는다 |
+| 수동 커밋, 사용자의 일이 있을 수 있음 | 문장을 하나도 보내지 않고, 자동 커밋을 건드리지 않고, 커밋·롤백 없이 `DBCException`으로 거절한다 |
+
+- 거절 문구(영어, 예외 문구는 이 코드베이스에서 영어): "The execution plan was not started: the session has a transaction that is not committed. Commit or roll it
+  back first." 백업·복원의 거절(앱 변경 299, `SQLServerBackupRestore.execute`)과 같은 모양이다.
+- 거절은 `getAutoCommit()`을 읽은 바로 뒤, 롤백하는 `finally`를 가진 `try` 앞에서 던진다. 그래서 그 `finally`의 롤백이 돌지 않는다. 자동 커밋 읽기가
+  실패할 때도 이제 그 `try` 밖에서 끝나 롤백하지 않는다(전에는 `finally`가 롤백했다).
+- 저장점이 아닌 이유: Exasol은 중간에 커밋해야 해서 저장점으로 지킬 수 없고, 두 DB 모두 실행해 볼 서버가 없어 오래 써 온 upstream 문장의 동작을
+  바꾸지 않기로 했다. 거절은 문장을 바꾸지 않는다.
+- 이 두 DB에는 트랜잭션을 묻는 방법(`JDBCTransactionProbe`를 구현한 방언)이 없다. 그러면 추적기의 서버 답이 늘 비어 `isNothingToLose`가 늘 거짓이다
+  (`QMUtils.getTransactionState`의 `serverChecked`가 거짓, 읽기 전용 판단은 서버 답이 있어야 함). 쿼리 관리자가 꺼져 있어도 같다. 그래서 수동 커밋 세션에서는
+  트랜잭션에 아무것도 없어도 늘 거절된다. 잘못 거절할 수는 있어도 잘못 통과시키지는 않는다. 수동 커밋에서 계획을 보려면 자동 커밋으로 바꾸거나 자동 커밋 연결을 쓴다.
+- 보이는 곳: Ctrl+L은 실행 계획 탭의 문장 줄에 빨간 "No plan: …"과 세부 정보의 Error 칸(`SqlPlanExplainer` → `ErrorText.describe`), Chromite Agent는 도구 결과의
+  `error`(`AIToolExecutor.describe`, 대화의 도구 카드는 160자까지 보임; 이 문구는 그보다 짧다). 연결 복구는 다시 시도하지 않는다(오류 종류가 연결 끊김·중단된
+  트랜잭션이 아님).
+- 확인: Exasol·HANA 서버가 없어 고친 코드를 실행해 보지 못했다. 빌드만 했다. 표시 경로만 PostgreSQL로 대신 보았다(시험 VM PostgreSQL, 스크래치 작업 공간,
+  만든 개체 없음): 없는 테이블의 Ctrl+L과 `explainQuery`가 실패한 계획기의 오류 문구를 그대로 보이고, 창의 계획 작업에 이 거절 예외를 던지는 대신 계획기를 넣으면
+  Ctrl+L 탭에 그 문구가 빨갛게 보인다. 창이 좁으면 문장 줄과 Error 칸에서 문구 끝("Commit or roll it back first.")이 잘린다(가로 스크롤). Raw 보기는 오류 대신
+  "The server returned no plan text for this statement."를 보인다(아래 "남은 일").
 - 회귀 테스트는 실행하지 않았다.
 
 ## SQL Server 백업·복원의 트랜잭션 (2026-12-07, 앱 변경 299)
@@ -1492,10 +1524,10 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
   `SQLQueryColumnValues`(열 값 읽기)도 2026-12-07(앱 변경 294 B)부터 같은 판단이다: 잃을 것이 없으면 저장점 없이 읽고 실패하면 전체를, 있으면 저장점을
   만들어 보고 실패하면 그 저장점까지만 롤백한다([swing-grid-column-filters.md](swing-grid-column-filters.md) "같은 실행 문맥인 이유").
 - Chromite Agent 세션(`AgentSql`)은 쿼리 관리자 밖이라 끝내기 전 질문에서 끊긴 세션인지 확인하지 않는다. 그 세션이 끊겼으면 커밋·롤백이 실패해 예전처럼 멈춘다.
-- 실행 계획(앱 변경 298, 보고만): Exasol·HANA 계획기도 쿼리 창의 트랜잭션을 묻지 않고 끝낸다. HANA(`HANAPlanAnalyser.explain`)는 PostgreSQL과 같은 모양
-  (잃을 것이 없을 때만 통째 롤백, 아니면 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE` 앞 저장점까지 롤백, 안쪽의 롤백은 지움)이 맞는다. Exasol(`ExasolPlanAnalyser.explain`)은
-  문장을 실제로 실행한 뒤 `FLUSH STATISTICS`를 커밋해야 하므로 저장점으로는 지킬 수 없다. 수동 커밋에서 잃을 것이 있으면 실행하지 않고 거절해야 한다.
-  두 DB 모두 여기서 실행해 볼 수 없어 바꾸지 않았다(사용자 결정 대기).
+- 실행 계획(앱 변경 312): Exasol·HANA 계획기의 실행 전 거절은 실제 서버에서 확인하지 않았다. 확인할 것: 수동 커밋 창에서 변경 뒤 Ctrl+L과 `explainQuery`가
+  거절되고 변경이 남는지, 자동 커밋 창의 계획이 전처럼 나오고 트랜잭션이 남지 않는지. 두 DB에 트랜잭션을 묻는 방법이 없어 수동 커밋에서는 늘 거절된다
+  (위 "Exasol·HANA: 실행 전 거절"). 실행 계획 탭의 Raw 보기는 계획기 오류(거절 포함) 때 오류 대신 "The server returned no plan text for this statement."를
+  보이고, 좁은 창에서는 문장 줄과 Error 칸의 오류 끝이 잘린다(보고만).
 - 같은 찾기에서 나온 것(보고만): `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
   질의가 실패하면 메타데이터 세션을 롤백한다(단일 연결, 별도 메타데이터 연결 없음이면 주 세션일 수 있음). 같은 찾기의 `DatabaseTransferUtils.executeDDL`
   (대상 테이블을 만든 뒤 주 세션일 수 있는 메타데이터 세션을 커밋)은 앱 변경 301에서 고쳤다(위 "데이터 전송 대상 DDL의 트랜잭션").
@@ -1617,3 +1649,7 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
   수동 커밋의 `ROLLBACK`이 아닌 모든 문장에 붙인다. 스크립트 작업의 COMMIT 뒤에 남은 표시가 정말 한 커밋을 기록에서 지우던 것을 전후로 재현했다.
   더 본 부르는 곳의 표, 스크립트 작업과 `ABORT` 확인, 끊긴 연결의 실패를 추가했다. 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 쿼리 창의 COMMIT/END 뒤 커밋 기록, 스크립트 작업, 공유 문맥의 문장 실행)
+- 2026-12-10 "실행 계획의 트랜잭션"에 "Exasol·HANA: 실행 전 거절"(`chromite/plan-refuses-open-transaction`, 앱 변경 312, 사용자 결정 "실행 전에 막기"):
+  두 계획기가 수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절. 구조 표 줄, "같은 원인의 다른 곳" 줄, 남은 일의 Exasol·HANA 줄(실제 서버 확인과
+  표시 문제로 바꿈). Exasol·HANA 서버가 없어 실행해 보지 않았고 표시 경로만 PostgreSQL로 보았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Exasol·HANA
+  연결의 실행 계획(Ctrl+L)과 Chromite Agent `explainQuery`의 계획기 경로, 특히 수동 커밋 세션에서는 늘 거절됨)

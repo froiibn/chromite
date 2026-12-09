@@ -31,15 +31,34 @@ import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.local.CachedResultSet;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
+import com.seizia.chromite.model.qm.QMUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * HANA execution plan analyser
+ *
+ * 설계: {@link #explain}은 {@code SYS.EXPLAIN_PLAN_TABLE}을 지우고 {@code EXPLAIN PLAN}으로 채운 뒤 읽고, 끝에서 트랜잭션 전체를 롤백해 그 표의
+ * 내용을 되돌린다. 세션은 쿼리 창의 세션(공유하면 연결의 기본 세션)이라 수동 커밋이면 그 트랜잭션에 사용자의 저장하지 않은 일이 있을 수 있다.
+ * 그래서 수동 커밋이고 트랜잭션이 잃을 것을 쥐지 않았다고 확인되지 않으면({@link QMUtils#isNothingToLose}) 문장을 보내기 전, 자동 커밋을 건드리기
+ * 전에 거절한다. 거절은 롤백하는 {@code finally}가 있는 {@code try} 앞에서 던진다. 저장점(PostgreSQL 계획기, 앱 변경 298)이 아니라 거절인 이유:
+ * 실행해 볼 HANA 서버가 없어, 오래 써 온 upstream 문장과 롤백을 그대로 두고 그 앞에서 막는 것만 바꿨다(사용자 결정 2026-12-10,
+ * docs/chromite/transactions.md "실행 계획의 트랜잭션"). HANA에는 트랜잭션을 묻는 방법({@code JDBCTransactionProbe})이 없어 수동 커밋에서는
+ * 늘 거절된다.
+ *
+ * 변경 이력:
+ * - 2026-12-10 수동 커밋 세션에서 잃을 것이 있을 수 있으면 실행 계획을 거절(앱 변경 312). 전에는 끝의 롤백이 사용자의 트랜잭션을 묻지 않고
+ *   롤백했다. HANA 서버에서 실행해 보지 않았다
+ */
 public class HANAPlanAnalyser extends AbstractExecutionPlan {
 
     private static final Log log = Log.getLog(HANAPlanAnalyser.class);
+
+    private static final String PLAN_REFUSED_OPEN_TRANSACTION =
+        "The execution plan was not started: the session has a transaction that is not committed. Commit or roll it back first."; //$NON-NLS-1$
 
     private final HANADataSource dataSource;
     private final String query;
@@ -73,9 +92,17 @@ public class HANAPlanAnalyser extends AbstractExecutionPlan {
         rootNodes = new ArrayList<>();
         List<HANAPlanNode> allNodes = new ArrayList<>();
         JDBCSession connection = (JDBCSession) session;
-        boolean oldAutoCommit = false;
+        boolean oldAutoCommit;
         try {
             oldAutoCommit = connection.getAutoCommit();
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
+        }
+        // Refused before the try: its finally rolls back the whole transaction, which here may hold the user's work
+        if (!oldAutoCommit && !QMUtils.isNothingToLose(session.getExecutionContext())) {
+            throw new DBCException(PLAN_REFUSED_OPEN_TRANSACTION);
+        }
+        try {
             if (oldAutoCommit)
                 connection.setAutoCommit(false);
 

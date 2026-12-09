@@ -70,7 +70,9 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   (`DBEObjectConfigurator`, SWT UI 플러그인)는 쓰지 않고 기본 설정으로 계획한다.
 - **계획은 창의 세션에서 구하고 그 트랜잭션을 끝내지 않는다(2026-12-07, 앱 변경 298).** PostgreSQL 계획기(`PostgreExecutionPlan.explain`)는 끝에서 늘
   트랜잭션 전체를 롤백해 수동 커밋 창에서 저장하지 않은 변경이 Ctrl+L만으로 사라졌다. 이제 계획기의 트랜잭션(자동 커밋을 껐거나 EXPLAIN 전 잃을 것이 없음)일
-  때만 통째로, 그 밖에는 EXPLAIN 앞 저장점까지만 롤백한다([transactions.md](transactions.md) "실행 계획의 트랜잭션"). Exasol·HANA 계획기의 같은 모양은 보고만 했다.
+  때만 통째로, 그 밖에는 EXPLAIN 앞 저장점까지만 롤백한다([transactions.md](transactions.md) "실행 계획의 트랜잭션"). Exasol·HANA 계획기는 2026-12-10(앱 변경 312)부터 수동 커밋
+  세션에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절하고 그 까닭을 계획 탭의 오류로 보인다(두 DB는 트랜잭션을 물을 수 없어 수동 커밋에서는 늘 거절,
+  실제 서버에서 확인하지 않음).
 - **SQL Server 계획기를 모델 플러그인에 추가했다.** DBeaver CE의 `ext.mssql`에는 계획기가 없다. UI 번들에서 SQL을 실행하지 않는다는
   아키텍처 규칙(AGENTS-Architecture.md)에 따라 Swing 번들이 아니라 `ext.mssql`에 Chromite 패키지로 넣고, 다른 DB와 같이 `getAdapter`로 노출했다.
   SWT 편집기에서도 SQL Server 계획을 볼 수 있게 된다.
@@ -626,3 +628,5 @@ PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽),
   Query Manager·트랜잭션 기록은 `\n`으로, 실행 추적·디버거 원본은 CRLF만 바꿈. `IndentFormatter`가 주석 뒤 줄바꿈을 `\n`으로 찾음. 회귀 테스트는 실행하지 않았다.
 - 2026-12-07 실행 계획이 창의 트랜잭션을 끝내지 않음(`chromite/explain-keeps-user-transaction`, 앱 변경 298, "실행 계획" 절): PostgreSQL 계획기가 EXPLAIN 앞
   저장점까지만 롤백. 회귀 테스트는 실행하지 않았다.
+- 2026-12-10 Exasol·HANA 계획기가 수동 커밋 세션의 트랜잭션을 끝내지 않고 거절(`chromite/plan-refuses-open-transaction`, 앱 변경 312, "실행 계획" 절).
+  실제 서버에서 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
