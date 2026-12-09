@@ -96,6 +96,10 @@ import java.util.Set;
  * - 2026-12-08 {@code handleUnloggedTransactionFailure}를 {@link #handleTransactionEndFailure}로 바꿈: 기록을 켠 세션의 실패한 커밋·롤백도
  *   묻고, DB에 트랜잭션이 없으면 기록을 롤백으로 끝낸다. 전에는 문맥의 커밋이 실패해도 커밋으로 기록되어(PostgreSQL 지연 제약,
  *   Oracle ORA-02091) 쿼리 관리자가 "committed"로 보였다 (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-10 {@link #handleUnloggedWork}: 기록을 끈 세션(공유 세션의 Chromite Agent)이 수동 커밋 문맥에서 실행한 문장을 추적기에 알리고,
+ *   DB에 물을 수 없을 때 {@link #getTransactionState}가 사용자 문장처럼 셈(이벤트·쿼리 관리자 행·트랜잭션 로그 줄 없이). 방언의 질의가 없는
+ *   SQLite의 "단일 연결 사용" 연결에서 에이전트의 커밋하지 않은 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않아 잃었다
+ *   (앱 변경 314, docs/chromite/transactions.md "에이전트의 공유 세션 작업과 기록")
  */
 public class QMUtils {
 
@@ -215,8 +219,9 @@ public class QMUtils {
      * The transaction of the context (see {@link QMTransactionState} for the rule): the database's last answer
      * ({@link QMTransactionTracker}) with the user statements run since the transaction was last seen ended. An answer
      * that nothing is held does not count while user statements that ran after it show a change, a failed statement, a
-     * locking read or an explicit begin (a script still running). Reads only in-memory records, so it is cheap enough
-     * for the UI thread.
+     * locking read or an explicit begin (a script still running). When the database could not answer, the statements that
+     * sessions with logging off ran in manual-commit mode ({@link #handleUnloggedWork}) count with the user's. Reads only
+     * in-memory records, so it is cheap enough for the UI thread.
      */
     @NotNull
     public static QMTransactionState getTransactionState(@Nullable DBCExecutionContext executionContext) {
@@ -255,6 +260,13 @@ public class QMUtils {
         boolean explicit = Boolean.TRUE.equals(explicitOpen);
         DBCServerTransaction server = tracked == null ? null : tracked.server();
         DBCServerTransaction.Kind kind = server == null ? null : server.kind();
+        // Statements of sessions with logging off (handleUnloggedWork) count with the user's in manual-commit mode when the
+        // database could not answer (no probe, no permission, a failed question): only the record can tell then, and it
+        // does not have them. An answer of the database (NONE, HOLDING, EMPTY) decides alone, as before.
+        QMTransactionTracker.UnloggedWork unlogged = tracked == null ? null : tracked.unlogged();
+        if (unlogged != null && txnMode && (kind == null || kind == DBCServerTransaction.Kind.UNVERIFIED)) {
+            all.add(unlogged);
+        }
         if (tracked != null && tracked.pending() && (kind == DBCServerTransaction.Kind.NONE || kind == DBCServerTransaction.Kind.EMPTY)
             && (txnMode ? !all.holds(explicit).isEmpty() : explicit)) {
             // The database is asked when the user's work ends (QMTransactionTracker), so while a job runs several
@@ -360,6 +372,29 @@ public class QMUtils {
         QMTransactionTracker tracker = qmRegistry.getTransactionTracker();
         if (tracker != null) {
             tracker.handleUnloggedTransactionEnd(executionContext, commit ? null : savepoint);
+        }
+    }
+
+    /**
+     * Statements that a session with logging off ran in the context in manual-commit mode, where they stay in the
+     * transaction: the Chromite Agent on a "single connection" connection, whose calls run in the query windows' session.
+     * Tells the transaction tracker only, without an event, a Query Manager row or a transaction log line, so the
+     * transaction state ({@link #getTransactionState}) counts them like the user's statements when the database cannot be
+     * asked about the transaction; without them a change left there showed no open transaction and closing, disconnecting
+     * and exiting did not ask. Kept until the transaction is seen ended (a commit, a rollback, a commit mode change, the
+     * database answering that none is open, the context reopened). Call after the statements ran, also when they failed.
+     *
+     * @param statements statements that reached the driver
+     * @param changes    those of them that may have changed data or failed (as the record classifies a statement:
+     *                   a data-changing statement, an update count, an error)
+     * @param start      when the first of them started
+     * @param last       when the last of them ended
+     */
+    public static void handleUnloggedWork(@NotNull DBCExecutionContext executionContext, int statements, int changes,
+        long start, long last) {
+        QMTransactionTracker tracker = qmRegistry == null ? null : qmRegistry.getTransactionTracker();
+        if (tracker != null && statements > 0) {
+            tracker.handleUnloggedWork(executionContext, statements, changes, start, last);
         }
     }
 
@@ -514,6 +549,14 @@ public class QMUtils {
                 last = exec.isClosed() ? exec.getCloseTime() : exec.getOpenTime();
             }
             start = exec.getOpenTime();
+        }
+
+        // Statements the record does not have (QMTransactionTracker.handleUnloggedWork), their times merged with the others'
+        void add(@NotNull QMTransactionTracker.UnloggedWork work) {
+            count += work.statements();
+            updates += work.changes();
+            start = start == 0 ? work.start() : Math.min(start, work.start());
+            last = Math.max(last, work.last());
         }
 
         @NotNull

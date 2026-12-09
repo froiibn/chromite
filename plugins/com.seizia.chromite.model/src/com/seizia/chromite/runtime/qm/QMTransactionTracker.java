@@ -76,6 +76,12 @@ import java.util.Set;
  *     {@code IdleTransactionMonitor.endReadOnlyAfterWork}가 연결 종류의 설정을 보고 같은 스레드에서 끝낸다. 문장이 끝난 바로 그 자리라서
  *     다른 작업이 끼어들 틈이 가장 작고, 별도 작업으로 미루면 끝나 가는 실행 작업 자신 때문에 늘 "실행 중"으로 보이기 때문이다. 끝낸 시각은
  *     다음 사용자 문장까지 남겨 상태 줄이 짧게 알린다({@link Snapshot#readOnlyEnded()}).</li>
+ *     <li>기록을 끈 세션의 작업({@link #handleUnloggedWork}, 앱 변경 314): "단일 연결 사용" 연결에서 Chromite Agent는 쿼리 창과 같은
+ *     세션에서 기록을 끄고 문장을 실행한다. DB에 물을 수 없으면(방언의 질의가 없는 SQLite 등) 상태는 사용자 문장으로 정해지는데 그 문장이
+ *     기록에 없어, 수동 커밋 세션에 남은 에이전트의 변경이 "트랜잭션 없음"으로 보이고 닫기·끊기·종료가 묻지 않은 채 잃었다. 그래서 그 작업의
+ *     문장 수·변경 문장 수·시각만 따로 둔다({@link Snapshot#unlogged()}). 이벤트·쿼리 관리자 행·트랜잭션 로그 줄은 만들지 않고, 묻지도
+ *     "다시 물을 것"으로 표시하지도 않는다(DB에 물을 수 있는 연결은 그 답이 그대로 정한다). 트랜잭션이 끝난 것을 볼 때 지운다: 기록되는
+ *     커밋·롤백, 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재 "없음" 답, 문맥을 다시 열거나 닫을 때.</li>
  * </ul>
  *
  * 변경 이력:
@@ -96,6 +102,9 @@ import java.util.Set;
  * - 2026-12-08 기록을 끈 세션의 커밋·롤백이 실패하면 그 스레드에서 {@link #refresh}로 묻는다(QMUtils): 적재 끝의 롤백이 실패하고 연결이
  *   살아 있으면 앞선 커밋 뒤 정한 "없음"이 커밋하지 않은 행을 가렸다
  * - 2026-12-08 주석만: 실패한 커밋·롤백은 기록을 켠 세션도 그 스레드에서 묻는다({@code QMUtils.handleTransactionEndFailure}, 앱 변경 287)
+ * - 2026-12-10 기록을 끈 세션의 작업({@link #handleUnloggedWork}, {@link Snapshot#unlogged()}): 방언의 질의가 없는 DB의 "단일 연결 사용"
+ *   연결에서 에이전트가 남긴 변경이 보이지 않고 끊기·종료가 묻지 않던 것 (앱 변경 314, docs/chromite/transactions.md
+ *   "에이전트의 공유 세션 작업과 기록")
  */
 public class QMTransactionTracker extends DefaultExecutionHandler {
 
@@ -111,8 +120,23 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
      *                transaction was last seen ended, 0 when none
      * @param readOnlyEnded when a read-only transaction was ended automatically after the user's work, 0 when not since
      *                      the last user statement
+     * @param unlogged what sessions with logging off ran since the transaction was last seen ended ({@link #handleUnloggedWork}),
+     *                 null when nothing
      */
-    public record Snapshot(@Nullable DBCServerTransaction server, boolean pending, long since, long readOnlyEnded) {
+    public record Snapshot(@Nullable DBCServerTransaction server, boolean pending, long since, long readOnlyEnded,
+        @Nullable UnloggedWork unlogged) {
+    }
+
+    /**
+     * Statements that sessions with logging off ran in a context in manual-commit mode, since its transaction was last
+     * seen ended.
+     *
+     * @param statements statements run
+     * @param changes    those of them that may have changed data or failed (the record's "transactional" statements)
+     * @param start      when the first of them started
+     * @param last       when the last of them ended
+     */
+    public record UnloggedWork(int statements, int changes, long start, long last) {
     }
 
     private static final class Tracked {
@@ -127,6 +151,8 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
         DBCServerTransaction server;
         long since;
         long readOnlyEnded;
+        @Nullable
+        UnloggedWork unlogged;
     }
 
     // Guarded by itself
@@ -142,7 +168,8 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
     public Snapshot get(@NotNull DBCExecutionContext context) {
         synchronized (contexts) {
             Tracked tracked = contexts.get(context);
-            return tracked == null ? null : new Snapshot(tracked.server, tracked.pending, tracked.since, tracked.readOnlyEnded);
+            return tracked == null ? null : new Snapshot(tracked.server, tracked.pending, tracked.since, tracked.readOnlyEnded,
+                tracked.unlogged);
         }
     }
 
@@ -262,7 +289,28 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
 
     @Override
     public void handleTransactionAutocommit(@NotNull DBCExecutionContext context, boolean autoCommit) {
+        // Switching to auto-commit mode commits; in manual-commit mode nothing ran yet
+        synchronized (contexts) {
+            tracked(context).unlogged = null;
+        }
         changed(context);
+    }
+
+    /**
+     * Statements that a session with logging off ran in the context in manual-commit mode ({@link QMUtils#handleUnloggedWork}):
+     * kept apart from the record ({@link Snapshot#unlogged()}) until the transaction is seen ended, for
+     * {@link QMUtils#getTransactionState} when the database cannot be asked. Does not ask and does not mark the answer
+     * pending: where the database can be asked its answer decides, as before.
+     */
+    public void handleUnloggedWork(@NotNull DBCExecutionContext context, int statements, int changes, long start, long last) {
+        synchronized (contexts) {
+            Tracked tracked = tracked(context);
+            UnloggedWork known = tracked.unlogged;
+            tracked.unlogged = known == null
+                ? new UnloggedWork(statements, changes, start, last)
+                : new UnloggedWork(known.statements() + statements, known.changes() + changes, Math.min(known.start(), start),
+                    Math.max(known.last(), last));
+        }
     }
 
     /**
@@ -287,6 +335,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                     tracked.server = DBCServerTransaction.NONE;
                 }
                 tracked.since = 0;
+                tracked.unlogged = null;
             }
             markPending(tracked);
         }
@@ -299,6 +348,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                 tracked.server = DBCServerTransaction.NONE;
             }
             tracked.since = 0;
+            tracked.unlogged = null;
         }
         changed(context);
     }
@@ -351,6 +401,7 @@ public class QMTransactionTracker extends DefaultExecutionHandler {
                     // A late "none" may predate a statement that began while asking: keep its start time then
                     if (current) {
                         tracked.since = 0;
+                        tracked.unlogged = null;
                     }
                 } else if (tracked.since == 0 && answer.kind() != DBCServerTransaction.Kind.EMPTY) {
                     // Still open after a commit (nested BEGIN TRAN), or open without a statement of the user seen

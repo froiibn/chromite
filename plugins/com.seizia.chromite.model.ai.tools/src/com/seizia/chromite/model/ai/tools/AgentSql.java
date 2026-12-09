@@ -105,7 +105,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *     에이전트 취소가 사용자 쿼리 창의 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않는다(앱 변경 308, 309).</li>
  *     <li>"단일 연결 사용" 연결은 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이때는 사용자 트랜잭션을 건드리지 않도록 자동 커밋을 바꾸지 않고,
  *     읽기 보호는 분류기만 한다. 호출 뒤에는 그 세션의 트랜잭션을 쿼리 창과 같은 규칙으로 DB에 물어 기록하고(상태 줄·Query 메뉴·
- *     getTransactionStatus가 보게), 결과에 열림을 알린다. 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
+ *     getTransactionStatus가 보게), 결과에 열림을 알린다. 에이전트 세션은 기록을 끄므로, 수동 커밋이면 먼저 호출이 실행한 문장을
+ *     기록에 알린다({@link #recordSharedWork}, {@code QMUtils.handleUnloggedWork}): DB에 물을 수 없는 연결(방언의 질의가 없는 SQLite)은
+ *     상태를 문장으로 정하는데, 알리지 않으면 남긴 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않았다. 쿼리 관리자 행이나
+ *     트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙). 문장은 쿼리 창과 같은 기준으로 센다: 읽기는 읽기(사용자 SELECT처럼
+ *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
  *     않고 사용자에게 맡긴다. 롤백에 기대어 쓰는 호출({@link Mode#ROLLBACK})은 그 세션에서 자기 트랜잭션을 열고 되돌릴 수 없으므로
  *     실행하지 않고 거절한다({@link #sharedSessionRefusal}). 모드를 무시하고 실행하면 측정한 DML이 사용자 세션에서 그대로 실행됐다.
  *     세션의 커밋 방식을 바꾸거나 트랜잭션을 열어 롤백하는 방법은 쓰지 않는다: 그 세션은 사용자의 것이다.
@@ -153,6 +157,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   ({@link JDBCTransactionProbe#isAborted}). PostgreSQL은 중단된 트랜잭션의 커밋을 롤백하고 성공으로 답해, commitTransaction이 "끝냄"으로
  *   답했다. commitTransaction은 실패하고 트랜잭션은 열린 채 남으며, 원자 호출은 다른 실패처럼 롤백한다 (앱 변경 287,
  *   docs/chromite/ai-agent.md "트랜잭션 안전")
+ * - 2026-12-10 "단일 연결 사용" 연결의 수동 커밋 세션에서 호출이 실행한 문장을 기록에 알림({@link #recordSharedWork}). 방언의 질의가 없는
+ *   SQLite에서 에이전트의 UPDATE가 상태 줄에 보이지 않고, commitTransaction이 상태를 답하며, 끊기·종료가 묻지 않아 변경을 잃었다
+ *   (앱 변경 314, docs/chromite/ai-agent.md "공유 세션의 작업과 기록")
  */
 public final class AgentSql {
 
@@ -380,9 +387,16 @@ public final class AgentSql {
                 if (!agentContext.isolated) {
                     // The user's own context: never touch its transaction mode, its database or its schema
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, source);
+                    long start = System.currentTimeMillis();
+                    boolean failed = true;
                     try {
-                        return work.run(connection, runner);
+                        T result = work.run(connection, runner);
+                        failed = false;
+                        return result;
                     } finally {
+                        if (!autoCommit) {
+                            recordSharedWork(agentContext.context, runner, mode, failed, start);
+                        }
                         // Asked from the database with the query windows' rule and recorded for them, so that their status
                         // line, Query menu and getTransactionStatus show what the agent left in the shared session
                         agentContext.sharedOpen = QMUtils.refreshTransactionState(agentContext.context).isOpen();
@@ -422,6 +436,38 @@ public final class AgentSql {
             lastUse.put(container.getId(), System.currentTimeMillis());
             agentContext.lock.unlock();
         }
+    }
+
+    /**
+     * Tells the query windows' record what a call ran in the shared session in manual-commit mode, where it stays in the
+     * session's transaction ({@link QMUtils#handleUnloggedWork}): the agent's session has logging off, so without it a
+     * database that can't be asked about the transaction (SQLite) showed none. The statements of the {@link Runner} count
+     * as the record counts a user's: a read stays a read (a SELECT shows as an unverified transaction, not as changes),
+     * and a statement that changed data, returned an update count or failed counts as a change. A statement the tool ran
+     * itself ({@link Runner#track}) counts as a change, except in a {@link Mode#READ_ONLY} call, which the classifier let
+     * through only as reads: there only a failed statement is a change. A writing call that ran its statements on the
+     * connection directly, untracked, counts as one change (also when it failed before any, which may over-report but
+     * never hides); a reading one that did (metadata reads) counts as nothing, like the app's own metadata reads in the
+     * query windows.
+     *
+     * @param failed whether the work threw (a failed statement, a cancel, a lost connection)
+     */
+    private static void recordSharedWork(
+        @NotNull DBCExecutionContext context,
+        @NotNull Runner runner,
+        @NotNull Mode mode,
+        boolean failed,
+        long start
+    ) {
+        int statements = runner.started;
+        int changes = runner.started - runner.reads;
+        if (mode == Mode.READ_ONLY) {
+            changes = failed && statements > 0 ? Math.max(1, changes) : 0;
+        } else if (statements == 0) {
+            statements = 1;
+            changes = 1;
+        }
+        QMUtils.handleUnloggedWork(context, statements, changes, start, System.currentTimeMillis());
     }
 
     /**
@@ -1096,6 +1142,10 @@ public final class AgentSql {
         private final JDBCExecutionContext context;
         // A lone error also goes out as a PartialResultException, so that the result says the transaction state
         private final boolean keepsChanges;
+        // Statements of the call that reached the driver, and those of them known to have only read (for the record of
+        // the shared session, run())
+        private int started;
+        private int reads;
 
         Runner(
             @NotNull DBRProgressMonitor monitor,
@@ -1188,6 +1238,10 @@ public final class AgentSql {
                     throw new PartialResultException(CommonUtils.notEmpty(error.getMessage()), error, new JsonObject(), true);
                 }
                 throw failure(report, messages, sql);
+            }
+            if (report.updateCounts.isEmpty() && !context.getDataSource().getSQLDialect().isTransactionModifyingQuery(sql)) {
+                // Read only, by the rule of the query manager's record (no update count, not a data-changing statement)
+                reads++;
             }
             JsonObject result = new JsonObject();
             result.add("results", report.results);
@@ -1308,6 +1362,7 @@ public final class AgentSql {
                         messages.forEach(json::add);
                         table.add("messages", json);
                     }
+                    reads++;
                     return table;
                 } finally {
                     track(statement, false);
@@ -1430,6 +1485,7 @@ public final class AgentSql {
                     monitor.endBlock();
                     throw e;
                 }
+                this.started++;
             } else {
                 for (StatementBlock block : List.copyOf(statements)) {
                     if (block.statement == statement) {
