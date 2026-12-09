@@ -1673,7 +1673,8 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
     `transactionOpen: false`, 실패 때는 "nothing … is waiting for a commit"이었고, 쿼리 창 상태 줄도 그 트랜잭션을 몰랐다(쿼리 관리자는 에이전트 문장을 보지 못함).
     이 트랜잭션은 사용자의 것이기도 하므로 `pending`으로 두지 않는다. 그래서 `commitTransaction`·`rollbackTransaction`은 묻지 않고(정책의 Allow/Deny만) 아무것도
     끝내지 않는다. 2026-11-12(앱 변경 #92)부터 이때 결과는 성공이 아니라 오류다(아래 "공유 세션의 commitTransaction·rollbackTransaction"). `getTransactionStatus`도 `agentTransactionOpen: false`,
-    `otherOpenTransactions: ["Main"]`이다. 끝내는 것은 사용자가 쿼리 창(상태 줄, Query 메뉴)에서 한다.
+    `otherOpenTransactions: ["Main"]`이다. 끝내는 것은 사용자가 쿼리 창(상태 줄, Query 메뉴)에서 한다. DB에 물을 수 없는 연결(SQLite)에서는 호출이
+    실행한 문장을 기록에 알려 그것으로 정한다(아래 "공유 세션의 작업과 기록").
 - **자르기**: 오류 결과가 실행기 한도(`AIToolExecutor.MAX_RESULT_CHARS`, 1 MB)를 넘으면 글 전체를 자르지 않고(전에는 `truncatedText` 하나만 남아 뒤쪽의
   `ranAfterError`·`transactionOpen`·`transactionNote`·`steps`가 잘렸다) JSON을 먼저 읽어 가장 큰 멤버부터 줄인다(`fitResult`): 객체는 큰 멤버를, 배열은 앞
   항목을 남기고 넘치는 첫 항목을 다시 줄인다(표는 앞 행을 남김). 작은 멤버는 그대로이고, 무엇을 줄였는지 `cut`에 적는다
@@ -2224,6 +2225,27 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
 - 격리 PostgreSQL에서 `setCurrentDatabase {}`로 지운 뒤에도 그 에이전트 문맥의 search_path는 앞서 바꾼 스키마로 남는다(`agentSchema: s_b`, 바꾸지 않음).
 - PostgreSQL에서 "모든 데이터베이스 보기"를 켠 공유 세션 연결의 다른 DB는 그 DB 인스턴스의 기본 세션에서 실행된다(바꾸는 것이 없어 통과). 시험은 하지 않았다(코드 읽기).
 
+## 공유 세션의 작업과 기록 (앱 변경 314, 2026-12-10)
+
+"단일 연결 사용" 연결에서 에이전트는 쿼리 창과 같은 세션(기본 문맥)에서 기록을 끈 UTIL 세션으로 실행한다(위 "실행 문맥"). 쿼리 창의 상태 줄, Query
+메뉴, 닫기·끊기·종료 질문, 유휴 연결 닫기, `commitTransaction`의 공유 세션 거절(#92)은 모두 그 문맥의 트랜잭션 상태(`QMUtils.getTransactionState`)를 읽는다.
+그 상태는 DB의 답이 있으면 답으로, 없으면(방언의 질의 `JDBCTransactionProbe`가 없는 SQLite 등, 권한이 없거나 묻기가 실패한 경우) 기록된 사용자 문장으로
+정한다. 에이전트 문장은 기록에 없어서, DB에 물을 수 없는 연결의 수동 커밋 세션에 남은 에이전트의 변경이 "트랜잭션 없음"으로 보였다.
+
+- **알림**: 수동 커밋 세션이면 호출이 끝날 때(실패·취소·끊김 포함) `AgentSql.recordSharedWork`가 실행한 문장 수와 그중 변경 문장 수를
+  `QMUtils.handleUnloggedWork`로 알린다. 이벤트, 쿼리 관리자 행, 트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙, #494와 같음). 그 뒤
+  `refreshTransactionState`가 상태를 다시 읽으므로 `sharedOpen`, 결과의 `transactionOpen`·`transactionNote`도 같은 상태를 따른다.
+- **세는 법**: 쿼리 창의 사용자 문장과 같은 기준이다. `Runner`의 문장 중 결과 집합만 돌려준 읽기는 읽기(사용자 SELECT처럼 "확인할 수 없는
+  트랜잭션"), 변경 문장·행 수·오류는 변경("열린 트랜잭션 (변경)"). 도구가 스스로 실행한 문장(`Runner.track`)은 변경으로 세되, `READ_ONLY` 호출은
+  분류기가 읽기만 통과시키므로 실패한 문장만 변경으로 센다. 쓰기 호출이 추적하지 않는 문장만 실행했으면 변경 하나로 센다. 읽기 호출의 메타데이터
+  읽기는 세지 않는다(쿼리 창의 메타데이터 읽기와 같음). 공유 세션의 시작 대기에서 취소되면 아무것도 실행하지 않았으므로 알리지 않는다.
+- **끝**: 기록되는 커밋·롤백(쿼리 창의 Commit/Roll Back, 닫기·끊기·종료 질문의 답), 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재
+  "없음" 답, 연결 다시 열기가 지운다. DB에 물을 수 있는
+  연결은 DB의 답이 그대로 정한다(알림은 답이 없을 때만 쓰임).
+- **남는 것**: 에이전트가 `runSql`로 직접 `COMMIT`·`ROLLBACK`을 보내 공유 세션의 트랜잭션을 끝내도 기록은 열린 채다(숨기지 않고 한 번 더 묻는 쪽).
+  자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다. 측정과 대조는
+  [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
+
 ## 설계 결정과 이유
 
 - **확장점 하나, 레지스트리 하나**: 새 도구도 기존 `com.seizia.chromite.ai.function`에 등록해 채팅과 MCP가 같은 목록을 본다. 분류를 위해 `access`, `writes` 속성만 더했다.
@@ -2329,6 +2351,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-10 "단일 연결 사용" 연결의 수동 커밋 세션에서 에이전트 호출이 실행한 문장을 기록에 알림(앱 변경 314, `chromite/agent-work-seen-without-probe`):
+  위 "공유 세션의 작업과 기록". DB에 물을 수 없는 SQLite에서 에이전트의 UPDATE가 상태 줄에 보이지 않고 끊기·종료가 묻지 않아 잃었다. 측정은
+  [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: "단일 연결 사용" 연결의
+  에이전트 도구 결과의 `transactionOpen`, 쿼리 창 상태 줄, 닫기·끊기·종료 질문, 유휴 연결 닫기, `commitTransaction`·`rollbackTransaction`의 공유 세션 거절)
 - 2026-12-08 PostgreSQL 중단된 트랜잭션에 `commitTransaction`·원자 호출이 커밋을 보내지 않음(앱 변경 287, `chromite/commit-says-what-happened`): 위
   "트랜잭션 안전". 측정은 [transactions.md](transactions.md) "기록과 서버가 다를 때"의 "287".
 - 2026-12-08 "단일 연결 사용" 연결에서 다른 세션의 문장 뒤의 에이전트 호출·문장이 앱에서 기다리고, 기다리는 동안의 취소가 그것을 실행하지 않고

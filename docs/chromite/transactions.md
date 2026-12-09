@@ -537,15 +537,14 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 | 쿼리 관리자 기록 없음(`getCurrentConnection` 없음·닫힘) | JDBC 문맥은 열 때 늘 기록된다(`JDBCExecutionContext.connect` → `handleContextOpen`). 닫힌 문맥은 연결이 없어 계획도 실패 | 거절(`isTransactionMode()` 거짓) | 표시 없음, 묻지 않음 |
 | `tracked == null`·`since == 0` | 추적기는 기록과 같은 `handleContextOpen`에서 만들어지고 레지스트리 생성 때 등록된다(`QMRegistryImpl`). `since`는 커밋·롤백 뒤 0이고 첫 사용자 문장(수동 커밋의 내부 문장 포함)에서 정해진다 | 그 뒤 사용자 문장이 없으면 진행(잃을 것 없음) | 같음 |
 | 기록을 끈 세션의 문장 | 데이터 전송 "새 연결 없이" 적재(`DatabaseTransferConsumer` 885-886, 기본 문맥, `enableQmLogging` 끔): 적재 중 넣은 행은 기록에 없다. 끝에는 늘 롤백한다(995-1021). 그 롤백이 실패하고 연결이 살아 있으면 앞선 커밋 뒤의 행이 남는데 기록은 "없음" | **진행(남은 위험)**: 적재가 도는 동안, 또는 끝의 롤백이 실패한 뒤 | 같이 보이지 않음(변경 306·287의 알려진 한계) |
-| 단일 연결의 Chromite Agent 문장 | "단일 연결 사용" 연결에서 `AgentSql`은 기본 문맥을 JDBC로 직접 쓴다(910-911, 쿼리 관리자 밖). 호출 뒤 `refreshTransactionState`(388)는 물을 수 없는 DB에서 기록만 읽는다 | **진행(남은 위험)**: 에이전트가 커밋하지 않은 변경을 계획의 롤백이 지운다 | 같이 보이지 않음 |
+| 단일 연결의 Chromite Agent 문장 | "단일 연결 사용" 연결에서 `AgentSql`은 기본 문맥을 JDBC로 직접 쓰지만, 수동 커밋 호출이 실행한 문장을 기록에 알린다(`QMUtils.handleUnloggedWork`, 아래 "에이전트의 공유 세션 작업과 기록") | 변경·실패는 거절, 읽기만은 "확인할 수 없음"이라 거절 | 열림으로 보임 |
 | 다시 연결(Invalidate/Reconnect) 전의 일 | 다시 연결은 연결을 닫으며 롤백하고(`disconnect` 396) 새 서버 세션을 연다. 기록은 알리지 않아 그대로 남는다 | 앞의 일은 서버에 없다. 기록이 남아 있으면 거절(지나친 거절) | 같은 기록이 열림으로 보인다. 다시 연결 전 질문(`confirmReconnect`)이 먼저 묻는다 |
 | 다른 창과 함께 쓰는 세션(단일 연결, 주 세션) | 같은 문맥이라 그 창들의 문장도 같은 기록에 있다 | 거절 | 열림으로 보임 |
 | 입력한 COMMIT·ROLLBACK | 성공하면 트랜잭션 관리자가 커밋·롤백을 알린다(`SQLQueryExecuteJob.handleTransactionStatements` 444-453) → 기록이 끝남 | 진행. 그 알림의 드라이버 호출이 실패하면 기록이 열린 채라 거절(지나친 거절) | 같음 |
 | 실패한 문장 | 기록에 "변경"으로 남는다(`QMMStatementExecuteInfo.close` 125-134) | 거절 | 열림 |
 | DDL | `isTransactionModifyingQuery`로 변경(92행) | 거절(HANA처럼 DDL을 스스로 커밋하는 DB에서는 지나친 거절) | 열림 |
 
-  기록으로 가릴 수 있는 경우는 모두 거절한다. 남은 두 위험(기록을 끈 적재, 단일 연결의 Agent 문장)은 두 번들 안에서 알 방법이 없다(`AgentSql`의 상태는
-  `model.ai.tools` 번들 안이고 `DBServiceUnrecordedSessions`(`AgentSql.isInUse` 784행의 `sharedOpen`)도 물을 수 없는 DB에서는 같은 기록에서 온다). 상태 줄과 닫기 질문도 같은 이유로 보지 못한다.
+  기록으로 가릴 수 있는 경우는 모두 거절한다. 남은 위험(기록을 끈 적재)은 두 번들 안에서 알 방법이 없고, 상태 줄과 닫기 질문도 같은 이유로 보지 못한다.
 - 보이는 곳: Ctrl+L은 실행 계획 탭의 문장 줄에 빨간 "No plan: …"과 세부 정보의 Error 칸(`SqlPlanExplainer` → `ErrorText.describe`), Chromite Agent는 도구 결과의
   `error`(`AIToolExecutor.describe`, 대화의 도구 카드는 160자까지 보임; 이 문구는 그보다 짧다). 연결 복구는 다시 시도하지 않는다(오류 종류가 연결 끊김·중단된
   트랜잭션이 아님).
@@ -1520,6 +1519,78 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
 - 고치기 전에도 #490의 화면 경로(`checkFailedCommit`)가 실패한 커밋 뒤 같은 묻기를 했다. 화면을 더 오래 잡지 않으므로 바꾸지 않았다.
 - 실제 끊김(방화벽·터널 차단)은 시험 규칙상 재현하지 않았다.
 
+## 에이전트의 공유 세션 작업과 기록 (2026-12-10, 앱 변경 314, `chromite/agent-work-seen-without-probe`)
+
+### 문제
+
+"단일 연결 사용" 연결에서 Chromite Agent는 쿼리 창과 같은 세션(기본 문맥)에서 실행한다([ai-agent.md](ai-agent.md) "공유 세션의 작업과 기록").
+DB에 트랜잭션을 물을 수 없는 연결(방언의 질의가 없는 SQLite)의 수동 커밋 세션에서 에이전트의 UPDATE는 커밋되지 않은 채 남았는데, 앱은 그것을 몰랐다:
+상태 줄에 열린 트랜잭션이 없고, `commitTransaction`은 오류 대신 상태를 답했고, 종료·끊기가 묻지 않아 변경이 사라졌다.
+
+### 근본 원인
+
+- 에이전트는 기록을 끈 UTIL 세션에서 JDBC로 직접 실행한다(`AgentSql.run`의 공유 세션 분기). 쿼리 관리자의 기록에도, `QMTransactionTracker`에도
+  그 문장이 없다.
+- `QMUtils.getTransactionState`는 DB의 답이 없으면(`JDBCTransactionProbe`가 null) 트랜잭션이 끝난 뒤의 사용자 문장으로 정한다. 사용자 문장이 0개라
+  `NONE`이었다. 호출 뒤의 `refreshTransactionState`도 같은 값을 읽어 `sharedOpen`이 거짓이었다.
+- 같은 상태를 읽는 곳이 모두 따라 틀렸다: 상태 줄, `ExitTransactionCheck`(종료·끊기), 유휴 연결 닫기(`DataSourceMonitorJob.isInUse`), #92의 공유 세션
+  거절(`ConnectionTools.endTransaction`), 결과의 `transactionOpen`. `DBServiceUnrecordedSessions`(`AgentSql.isInUse`)는 에이전트 자신의 `pending`과
+  잠금만 보며 공유 세션의 트랜잭션은 위 상태에 맡긴다.
+- DB에 물을 수 있는 연결(PostgreSQL, SQL Server, MariaDB, Oracle)은 호출 뒤 묻는 답이 정하므로 보였다.
+
+### 바꾼 것 (모델 번들 두 개: `com.seizia.chromite.model`, `com.seizia.chromite.model.ai.tools`)
+
+- `QMUtils.handleUnloggedWork` → `QMTransactionTracker.handleUnloggedWork`: 기록을 끈 세션이 수동 커밋 문맥에서 실행한 문장 수, 그중 변경 문장 수,
+  처음·마지막 시각을 문맥마다 따로 둔다(`Snapshot.unlogged`). 이벤트, 쿼리 관리자 행, 트랜잭션 로그 줄을 만들지 않고, 묻거나 "다시 물을 것"으로
+  표시하지도 않는다(#494의 기록을 끈 커밋·롤백과 같은 규칙).
+- `getTransactionState`는 수동 커밋이고 DB의 답이 없거나 `UNVERIFIED`일 때만 그것을 사용자 문장과 함께 센다. `NONE`·`HOLDING`·`EMPTY` 답은 그대로
+  혼자 정한다. 그래서 변경은 "열린 트랜잭션 (변경)", 읽기만은 사용자 SELECT처럼 "확인할 수 없는 트랜잭션"이다.
+- 지우는 때: 기록되는 커밋·롤백, 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재 "없음" 답, 문맥을 다시 열거나 닫을 때.
+- `AgentSql`: 공유 세션의 수동 커밋 호출이 끝나면(실패·취소·끊김 포함) `recordSharedWork`가 알리고, 그 뒤 원래대로 `refreshTransactionState`로
+  `sharedOpen`을 정한다. 시작 대기에서 취소되면 아무것도 실행하지 않았으므로 알리지 않는다. 세는 법은 ai-agent.md에 있다.
+- 받아들인 차이: 상태 줄의 문장 수에는 에이전트 문장이 들어가고, 트랜잭션 로그에는 기록된 문장만 나온다.
+
+버린 방법:
+- 에이전트 문장을 기록을 켠 세션으로 실행하기: 쿼리 관리자 행과 트랜잭션 로그 줄이 생긴다(설계가 일부러 빼 둔 것).
+- 기록에 가짜 `QMMStatementExecuteInfo`를 넣기: 같은 이유로 트랜잭션 로그 줄이 생기고, 커밋·롤백 기록을 바꾼다.
+- 추적기에 "쥠"이라는 DB 답을 지어 넣기: 다음 묻기(SQLite는 null)가 지우고, 묻는 DB에서는 DB의 답과 섞인다.
+- `AgentSql.isInUse`에 `sharedOpen`을 더하기: 유휴 연결 닫기만 고치고 상태 줄·종료·끊기·#92는 그대로 틀린다.
+
+### 확인 (고치기 전 시작 커밋 f58eb1c7a8과 고친 빌드, 시험 VM과 스크래치 SQLite 파일, 스크래치 작업 공간, 도구는 `AIToolExecutor.execute` CHAT)
+
+"단일 연결 사용"은 연결의 설정(`setForceUseSingleConnection(true)`)으로 켰다. SQLite 드라이버(`sqlite_jdbc`)는 기본이 단일 연결이 아니다. 사실은 단일
+연결이 아닌 자동 커밋 연결 하나로 같은 파일을 읽어 확인했다.
+
+| 단계 (SQLite, 수동 커밋) | 전 | 후 |
+|---|---|---|
+| 1. 에이전트 `runSql` UPDATE | `transactionOpen: false`, 상태 줄 없음, 상태 `NONE` | `transactionOpen: true`와 공유 세션 글, "Open transaction (changes)", `OPEN [CHANGES]` |
+| 2. `getTransactionStatus` | `otherOpenTransactions: []` | `["Main"]` |
+| 4. `commitTransaction`·`rollbackTransaction` | 성공처럼 상태를 답함(커밋하지 않음) | #92 오류 "Nothing was committed/rolled back…", 트랜잭션 그대로 |
+| 3. 종료·끊기 질문 | 묻지 않음, 끊으면 변경이 사라짐 | Commit/Roll Back/Cancel로 물음 |
+| 3. 쿼리 창 닫기 | 묻지 않음 | 묻지 않음(공유 기본 문맥의 창은 닫아도 세션이 남으므로 설계대로) |
+| 5. 사용자 UPDATE 뒤 에이전트 UPDATE, Commit | 열림, 둘 다 커밋 | 같음(문장 수 2, 변경 2) |
+| 5. Commit 뒤 에이전트 UPDATE, 사용자 SELECT | 상태 없음 → SELECT 뒤 "unverified (1 statement)" | "Open transaction (changes)", Roll Back이 그 변경을 되돌림 |
+| 사용자 SELECT만 | "unverified (1 statement)" | 같음 |
+| 에이전트 SELECT만(`runReadOnlySql`, `runSql`) | 상태 없음 | "unverified (1 statement)", "(2 statements)" |
+| 에이전트의 실패한 INSERT | 상태 없음, "No transaction is open…" | "Open transaction (changes)" |
+| 에이전트 DDL(CREATE TABLE) | 상태 없음, 끊기가 묻지 않고 표가 사라짐 | "Open transaction (changes)", 끊기가 물음 |
+| 문장 중 취소(SQLITE_INTERRUPT) | 상태 없음 | "Open transaction (changes)" |
+| 끊긴 연결의 호출 | 상태 없음, 끊기가 묻지 않음 | 끊기가 "These sessions lost their connection…"으로 물음 |
+| 대조: SQLite 자동 커밋 | 열린 것 없음, 묻지 않음 | 같음 |
+
+DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521, "단일 연결 사용", 수동 커밋)의 UPDATE, `getTransactionStatus`,
+`commitTransaction`, 종료·끊기 질문, Roll Back, SELECT, 실패한 INSERT는 전후가 같았다(상태, 쥔 것, 문장 수, 질문 글).
+
+### 남은 것
+
+- 에이전트가 `runSql`로 직접 보낸 `COMMIT`·`ROLLBACK`은 기록을 끝내지 않는다. 트랜잭션이 끝났어도 열린 것으로 남아 한 번 더 묻는다(숨기지는 않음).
+- 자동 커밋 세션에서 에이전트가 직접 연 `BEGIN`은 DB에 물을 수 없으면 보이지 않는다.
+- 쓰기 호출이 공유 세션의 시작 대기가 아니라 호출 안의 대기에서 취소되면 실행한 것이 없어도 변경 하나로 센다(묻는 쪽).
+- `AgentSql`의 격리 문맥(단일 연결이 아닌 연결)은 DB에 물을 수 없으면 수동 커밋에서 늘 `pending`이다(묻는 쪽, 바꾸지 않음). MCP 도구 호출은 같은
+  `AgentSql.run`을 지나므로 같이 고쳐진다. "새 연결 없이" 데이터 적재가 사용자 세션에 남기는 행도 같은 원인(기록을 끈 문장)일 수 있으나 보지 않았다.
+- 고치기 전부터: SQLite 드라이버는 수동 커밋 세션에서 직접 입력한 `COMMIT`·`ROLLBACK` 뒤 다음 커밋까지 문장마다 커밋한다(드라이버의 `BEGIN`이
+  끝나므로). 측정 중 그렇게 커밋된 행을 보았다.
+
 ## 설계 결정과 이유
 
 - **한 커밋 경로**: Query 메뉴·도구 막대·단축키·목록이 모두 #97의 `SwingIdleTransactionService.endTransaction`을 쓴다. 오래된 화면이 새 트랜잭션을 끝내지 않는 보호(시작 시각 비교, 실행 중이면 하지 않음)를 그대로 얻는다.
@@ -1575,8 +1646,8 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
 - 실행 계획(앱 변경 312): Exasol·HANA 계획기의 실행 전 거절은 실제 서버에서 확인하지 않았다(조건은 SQLite로 앱 안에서 확인, 위 "Exasol·HANA: 실행 전
   거절"). 확인할 것: 수동 커밋 창에서 변경 뒤 Ctrl+L과 `explainQuery`가 거절되고 변경이 남는지, Commit·Roll Back 뒤와 새 창에서는 계획이 나오고 트랜잭션이
   남지 않는지, 입력한 ROLLBACK 뒤 기록이 끝나는지(드라이버의 `rollback()`), 자동 커밋 창의 계획이 전처럼 나오는지. 남은 위험(앱의 기록이 "없음"인데
-  사용자의 일이 있을 수 있음): "새 연결 없이" 데이터 전송 적재가 도는 동안이나 끝의 롤백이 실패한 뒤, "단일 연결 사용" 연결에서 Chromite Agent가 커밋하지
-  않은 변경. 두 경우 모두 상태 줄과 닫기 질문도 보지 못한다. 표시(보고만): 실행 계획 탭의 Raw 보기는 계획기 오류(거절 포함) 때 오류 대신 "The server
+  사용자의 일이 있을 수 있음): "새 연결 없이" 데이터 전송 적재가 도는 동안이나 끝의 롤백이 실패한 뒤. 상태 줄과 닫기 질문도 보지 못한다("단일 연결 사용"
+  연결의 Chromite Agent 문장은 기록에 닿는다, 위 "에이전트의 공유 세션 작업과 기록"). 표시(보고만): 실행 계획 탭의 Raw 보기는 계획기 오류(거절 포함) 때 오류 대신 "The server
   returned no plan text for this statement."를 보이고, 세부 정보의 Error 칸은 기본 창 폭에서 문구가 잘린다(문장 줄에는 새 문구가 다 보임).
 - 같은 찾기에서 나온 것(보고만): `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
   질의가 실패하면 메타데이터 세션을 롤백한다(단일 연결, 별도 메타데이터 연결 없음이면 주 세션일 수 있음). 같은 찾기의 `DatabaseTransferUtils.executeDDL`
@@ -1705,3 +1776,7 @@ Materialize, CrateDB, RisingWave, Kingbase, GaussDB, EDB 등 PostgreSQL 번들�
   다른 곳" 줄, 남은 일의 Exasol·HANA 줄(실제 서버 확인, 남은 위험, 표시 문제), "기록이 없음인데 일이 있을 수 있는" 경우의 표, SQLite로 앱 안에서 본 조건
   확인. Exasol·HANA 서버가 없어 두 계획기는 실행해 보지 않았고 표시 경로만 PostgreSQL로 보았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   Exasol·HANA 연결의 실행 계획(Ctrl+L)과 Chromite Agent `explainQuery`의 계획기 경로)
+- 2026-12-10 "에이전트의 공유 세션 작업과 기록" 추가(앱 변경 314): "단일 연결 사용" 연결의 수동 커밋 세션에서 에이전트 호출이 실행한 문장을
+  기록을 끈 채 추적기에 알리고, DB에 물을 수 없을 때 트랜잭션 상태가 사용자 문장과 함께 센다. SQLite에서 에이전트의 변경이 보이지 않고 끊기·종료가
+  묻지 않아 사라지던 것. 전후 표와 네 DB 대조. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: DB에 물을 수 없는 연결의 상태 줄 문장 수와
+  열림, 닫기·끊기·종료 질문, 유휴 연결 닫기, Chromite Agent 도구 결과의 transactionOpen과 commitTransaction·rollbackTransaction의 공유 세션 거절)
