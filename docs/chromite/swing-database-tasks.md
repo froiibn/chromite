@@ -96,7 +96,7 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
   - 이름, 연결(목록, 위의 콤보에서 골라 추가), 스크립트 파일(파일 추가, 제거, 위로·아래로; 이 순서로 실행).
   - **첫 오류에서 멈춤**(기본 켬): 스크립트 안의 오류에서 멈추고 다음 스크립트도 실행하지 않는다. 끄면 오류 문장을 건너뛰고 계속한다.
     건너뛴 오류는 작업 로그에 문장(첫 줄)과 서버 오류로 남고, 스크립트 끝에 실패한 문장 수(`Script executed with errors: N statement(s) failed,
-    errors ignored`)가 남는다. 실행은 성공으로 끝나고 실행 결과 글에 "무시한 오류: N"이 붙는다(아래 "건너뛴 오류").
+    errors ignored`)가 남는다. 실행은 성공으로 끝나고 실행 결과 글 맨 앞에 "무시한 오류: N"이 온다(아래 "건너뛴 오류").
   - **문장마다 커밋(자동 커밋)**(기본 끔): SWT의 같은 옵션. 켜면 수동 커밋 연결에서도 문장마다 커밋한다(사용자가 고른 것).
   - **쿼리 결과를 작업 로그에 쓰기**(기본 끔).
   - 저장(기본 단추, 실행하지 않음) / 취소. 편집…은 같은 대화상자로 작업을 연다(연결하지 않음).
@@ -229,7 +229,13 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
   읽기 전용 연결에서 거절한 문장도 같이 센다(작업은 전처럼 실패로 끝남).
   - **끝 상태는 성공 그대로다.** 작업 실행에는 성공·실패·취소만 있다(`DBTTaskRun.isRunSuccess`, `DBTTaskRunRecord.Status` = RUNNING·SUCCESS·FAILED·
     CANCELED, "경고와 함께 끝남" 같은 상태 없음). 새 상태를 만들지 않고, 사용자가 고른 "오류 무시"가 뜻하는 성공을 두고 실행 결과 글
-    (`DBTTaskRunStatus.resultMessage`, 실행 기록의 `extraMessage`)에 "무시한 오류: N"(`DTMessages.sql_script_task_errors_ignored`)을 붙인다.
+    (`DBTTaskRunStatus.resultMessage`, 실행 기록의 `extraMessage`) 맨 앞에 "무시한 오류: N"(`DTMessages.sql_script_task_errors_ignored`)을 두고
+    통계를 뒤에 붙인다: "무시한 오류: 2, 가져온 행: 1, 수정한 행: 2, 쿼리: 3"(영어 "2 error(s) ignored, rows fetched: 1, …").
+  - **수가 맨 앞인 까닭(2026-12-11, 앱 변경 318).** 마지막 결과 칸은 "성공: 결과 글"을 한 줄로 보이고 기본 너비에서 끝을 자른다. 수가 통계 뒤에
+    있으면 기본 크기의 창에서 "성공: 가져온 행: 1, 수정"까지만 보여, 오류를 건너뛴 실행이 깨끗한 성공처럼 보였다. 사용자가 놓치면 안 되는 것은 수다.
+    영어 문구도 같은 까닭으로 수가 먼저 오는 꼴("{0} error(s) ignored")이다. "errors ignored: 2"를 앞에 두면 기본 너비에서 "Succeeded: errors ignor"까지만
+    보여 수가 잘린다. 결과 글을 쓰는 곳은 처리기 하나이고 칸, 도구 설명, 실행 기록이 모두 그 글을 그대로 쓰므로 처리기만 고쳤다. 고치기 전에 저장된
+    실행 기록은 옛 순서 그대로다(다시 쓰지 않음).
   - 커밋·롤백은 바꾸지 않았다. 처리기는 `AUTOCOMMIT`·`NO_COMMIT`만 쓰므로 프로세서의 끝 커밋 분기는 작업에서 돌지 않는다.
 - **"Node … not found in parent node" 줄(2026-12-06, 앱 변경 267).** `SQLScriptExecuteHandler.readScriptContents`가 스크립트 파일을 먼저 탐색기
   노드로 찾는데(`DBNProject.findNodeByRelativePath`, SWT 작업의 프로젝트 자원 경로), Swing 대화상자는 절대 파일 경로를 저장하므로 찾기가 늘 실패하고
@@ -364,7 +370,7 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 | 연결(작업 커밋 방식) | 오류 무시 | 고치기 전: 로그 / 끝 상태 / 결과 글 | 고친 뒤 | 남은 행(전·후 같음) |
 |---|---|---|---|---|
 | SQL Server 자동 커밋(`AUTOCOMMIT`) | 끔 | 208 오류 로그, 실패 | 같음 | 1, 10 |
-| SQL Server 자동 커밋 | 켬 | 오류 없음, 성공, "가져온 행: 1, 수정한 행: 2, 쿼리: 3" | 두 문장의 "Query failed, error ignored"(첫 줄 + 208, 2627), "2 statement(s) failed", 성공, 결과 글 끝 ", 무시한 오류: 2" | 1, 10, 11 |
+| SQL Server 자동 커밋 | 켬 | 오류 없음, 성공, "가져온 행: 1, 수정한 행: 2, 쿼리: 3" | 두 문장의 "Query failed, error ignored"(첫 줄 + 208, 2627), "2 statement(s) failed", 성공, 결과 글 맨 앞 "무시한 오류: 2, " | 1, 10, 11 |
 | SQL Server 수동 커밋(`NO_COMMIT`) | 끔 | 208 오류, 끝 질문 → 커밋, 실패 | 같음 | 1, 10 |
 | SQL Server 수동 커밋 | 켬 | 오류 없음, 끝 질문 → 커밋, 성공 | 두 오류와 수, 성공 | 1, 10, 11 |
 | PostgreSQL 자동 커밋 | 끔 | 42P01 오류, 실패 | 같음 | 1, 10 |
@@ -383,18 +389,18 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 - **무엇:** 성공한 실행이 결과 글을 남겼으면 마지막 결과 칸이 "성공: 결과 글"(`tasks_result_success_text`, 실패의 "실패: {0}"과 같은 꼴, 한 줄)을 보인다.
   결과 글이 없으면 전처럼 "성공". 실패·취소·실행 중·실행하지 않음, 예약 표시("(예약)")는 그대로다.
 - **결과 글은 어디서 오나:** `TaskRunJob`이 처리기가 돌려준 `DBTTaskRunStatus.getResultMessage()`를 실행 기록의 `extraMessage`로 남긴다(정상으로 돌아왔을 때만,
-  예외면 남기지 않음). 쓰는 처리기: SQL 스크립트 작업(`SQLScriptExecuteHandler`, 통계 + "무시한 오류: N"), 데이터 전송(`DTTaskHandlerTransfer`, 통계),
+  예외면 남기지 않음). 쓰는 처리기: SQL 스크립트 작업(`SQLScriptExecuteHandler`, "무시한 오류: N" + 통계), 데이터 전송(`DTTaskHandlerTransfer`, 통계),
   SQL 도구 작업(`SQLToolExecuteHandler`, 통계). 네이티브 도구(`AbstractNativeToolHandler`)는 빈 상태를 돌려주므로 "성공" 그대로다. 예약 실행도 같은
   `TaskRunJob`을 지나므로 같다. 그래서 특정 작업 형식만 다루지 않고 기록에 결과 글이 있는 모든 성공에 붙였다.
 - **취소에는 붙이지 않는다.** 취소된 실행의 결과 글은 `TaskRunJob`이 쓰는 영어 고정 글("by user", "by timeout reached")이라 한국어 화면에서 오히려 나빠진다.
-- **긴 글:** 이 표는 실패 문구도 한 줄로 자르고 전체는 알림과 로그에 두었다. 좁은 오른쪽 창에서 결과 글 끝(무시한 오류 수)이 잘리므로 결과 칸의
-  도구 설명을 그 줄 전체로 했다(칸 렌더러, 실패 문구도 같이). 새 문구는 없다.
+- **긴 글:** 이 표는 실패 문구도 한 줄로 자르고 전체는 알림과 로그에 두었다. 좁은 오른쪽 창에서 결과 글 끝이 잘리므로 결과 칸의
+  도구 설명을 그 줄 전체로 했다(칸 렌더러, 실패 문구도 같이). 새 문구는 없다. 무시한 오류 수는 결과 글 맨 앞이라 기본 너비에서도 보인다(위 "건너뛴 오류").
 - **정렬:** 열의 값은 전처럼 글이고 자동 정렬기(`setAutoCreateRowSorter`)가 그대로 글로 비교한다. 성공들이 "성공…"으로 시작하므로 실패와의 묶음은 전과 같고,
   성공끼리는 결과 글 순서가 된다. 이 창에는 걸러 보기가 없다.
 
 | 작업(PostgreSQL, 자동 커밋) | 고치기 전 | 고친 뒤 |
 |---|---|---|
-| 스크립트, 오류 무시(오류 2개) | 성공 | 성공: 가져온 행: 1, 수정한 행: 2, 쿼리: 3, 무시한 오류: 2 |
+| 스크립트, 오류 무시(오류 2개) | 성공 | 성공: 무시한 오류: 2, 가져온 행: 1, 수정한 행: 2, 쿼리: 3 |
 | 스크립트, 오류 없음 | 성공 | 성공: 가져온 행: 1, 수정한 행: 1, 쿼리: 2 |
 | 스크립트, 첫 오류에서 멈춤(실패) | 실패: ERROR: duplicate key value violates unique constraint "chr_267_t_pkey" | 같음 |
 | SQL 도구 작업(테이블 분석, `pgToolTableAnalyze`) | 성공 | 성공: 쿼리: 1 |
@@ -402,6 +408,25 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 확인: 앱 한 벌씩(고치기 전 = `origin/command` e9ee027963, 고친 뒤 같은 작업 공간, `-nl ko`), 앱 안 시험 도구가 작업 관리자로 실행하고 패널 표의 값·도구 설명·
 정렬(결과 열 머리 두 번)을 읽었다. 화면: `D:\Tools\_scratch\task-last-result-text\shots\before-database-tasks.png`, `after2-database-tasks.png`.
 도구 설명이 실제로 뜨는 모습은 OS 입력 없이 띄우지 않아 렌더러가 만든 값만 확인했다. 데이터 전송·네이티브 도구 작업은 실행하지 않았다(코드로 확인). 회귀 테스트는 실행하지 않았다.
+
+## 확인: 무시한 오류 수를 맨 앞에 (2026-12-11, 앱 변경 318)
+
+앱 한 벌씩(고치기 전 = `origin/command` e1abb0abff, 고친 뒤 같은 작업 공간, 스크래치 `-data`·`-configuration`·`CHROMITE_DATA`, 150%), `-nl ko`와 `-nl en`에서
+앱 안 시험 도구가 저장된 SQL 스크립트 작업을 작업 관리자로 실행하고, Database Tasks 창을 기본 자리·기본 크기로 열어 표의 값·도구 설명·실행 기록
+(`DBTTask.getAllRuns`)을 읽고 창을 찍었다. 시험 DB `chr_318`(PostgreSQL 17, SQL Server 2022, 끝나고 지움). 스크립트는 위 "확인: 오류 무시로 건너뛴 오류"와 같다.
+
+| 작업(PostgreSQL·SQL Server 같음) | 고치기 전 마지막 결과 | 고친 뒤 마지막 결과 |
+|---|---|---|
+| 오류 무시(오류 2개) | 성공: 가져온 행: 1, 수정한 행: 2, 쿼리: 3, 무시한 오류: 2 | 성공: 무시한 오류: 2, 가져온 행: 1, 수정한 행: 2, 쿼리: 3 |
+| 같은 작업, 영어 | Succeeded: rows fetched: 1, rows modified: 2, queries: 3, errors ignored: 2 | Succeeded: 2 error(s) ignored, rows fetched: 1, rows modified: 2, queries: 3 |
+| 오류 없음 | 성공: 가져온 행: 1, 수정한 행: 1, 쿼리: 2 | 같음 |
+| 첫 오류에서 멈춤(실패) | 실패: ERROR: duplicate key value violates unique constraint "chr_318_t_pkey" | 같음 |
+
+- 기본 너비의 칸에 보인 글: 고치기 전 "성공: 가져온 행: 1, 수정" / "Succeeded: rows fetche"(수 안 보임), 고친 뒤 "성공: 무시한 오류: 2, 가" /
+  "Succeeded: 2 error(s) ig"(수 보임). 도구 설명과 실행 기록의 결과 글은 칸과 같은 글이다. 작업 로그는 결과 글을 쓰지 않으므로 바뀌지 않았다
+  (건너뛴 오류 줄과 "Script executed with errors: 2 statement(s) failed, errors ignored"는 그대로).
+- 실패한 실행은 결과 글이 없고(`extraMessage` 없음) 마지막 결과·알림은 오류 글이라 전과 같다. 예약 실행의 알림은 실패일 때만 뜨고 오류 글을 쓴다.
+  회귀 테스트는 실행하지 않았다.
 
 ## 남긴 것
 
@@ -464,3 +489,6 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
   묻지 않고 롤백·다시 연결하지 않음. [transactions.md](transactions.md) "실행 중인 작업의 트랜잭션 상태"
 - 2026-12-06 마지막 결과 칸이 성공한 실행의 결과 글을 "성공: …"으로 보이고 결과 칸 도구 설명이 그 줄 전체(앱 변경 267 둘째, `chromite/task-last-result-text`).
   "마지막 결과 칸의 결과 글". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Database Tasks 표의 마지막 결과 칸과 그 정렬(모든 작업 형식).
+- 2026-12-11 SQL 스크립트 작업의 실행 결과 글 맨 앞에 무시한 오류 수(기본 너비의 마지막 결과 칸에서 잘리지 않게), 영어 문구 "{0} error(s) ignored"
+  (앱 변경 318, `chromite/script-result-ignored-first`). "건너뛴 오류", "확인: 무시한 오류 수를 맨 앞에". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: SQL 스크립트 작업의 결과 글을 보이는 곳(마지막 결과 칸과 도구 설명, 그 칸의 글 정렬, 실행 기록, 예약 실행 포함).

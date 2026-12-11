@@ -30,6 +30,8 @@ import org.eclipse.osgi.util.NLS;
  *   (database_transfer_consumer_txn_ended, 전에는 영어로만 된 예외 문구), 원본 읽기가 행을 넘긴 뒤 실패했을 때의 문구
  *   (database_transfer_producer_read_failed) 추가 (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
  * - 2026-12-06 SQL 스크립트 작업의 실행 결과에 붙는 무시한 오류 수(sql_script_task_errors_ignored) 추가 (docs/chromite/swing-database-tasks.md)
+ * - 2026-12-11 sql_script_task_errors_ignored 영어 문구를 수가 먼저 오는 "{0} error(s) ignored"로 바꿈: 결과 글 맨 앞에 와도 기본 너비의
+ *   마지막 결과 칸에서 수가 잘리지 않게(앱 변경 318, docs/chromite/swing-database-tasks.md "건너뛴 오류")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
