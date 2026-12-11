@@ -3813,6 +3813,8 @@ final class SqlEditorPanel extends JPanel {
      *   Ctrl+/ 주석 토글({@link Command#TOGGLE_COMMENT}, RSyntaxTextArea의 줄 주석 토글 대신), Ctrl+Shift+X 템플릿 삽입({@link #INSERT_TEMPLATE_KEY}),
      *   서식은 Ctrl+Shift+F. Ctrl+K는 아무것도 하지 않음(RSyntaxTextArea의 다음 같은 낱말 선택을 막음: 예전 습관의 Ctrl+K, Ctrl+X나 Ctrl+K, Ctrl+D가
      *   그 다른 자리를 잘라내거나 지운다)(앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
+     * - 2026-12-12 결과 표 머리글에서 끈 열 이름도 {@link ExplorerDropHandler}가 같은 길로 넣음(주석만, 앱 변경 330,
+     *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4189,8 +4191,8 @@ final class SqlEditorPanel extends JPanel {
         }
 
         /**
-         * RSyntaxTextArea's text transfer, unchanged for every other transfer. Names dragged from Object Explorer
-         * ({@link ExplorerObjectCommands#DRAG_FLAVOR}) go in at the drop position like a paste: one undo step of their own,
+         * RSyntaxTextArea's text transfer, unchanged for every other transfer. Names dragged from Object Explorer or out of
+         * a result grid header ({@link ExplorerObjectCommands#DRAG_FLAVOR}) go in at the drop position like a paste: one undo step of their own,
          * and the text area takes the focus. A query window's own text area gets the names for its connection and current
          * database (a name loses its database when the window is in it); other SQL text areas (dialogs) get the full names.
          * A read-only text area takes no drop (the handler's own check).
