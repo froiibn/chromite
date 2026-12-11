@@ -487,11 +487,12 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
   `isDrop`의 LSM 판단은 구문 오류가 있을 때만 돌고(`SQLReadOnlyCheck.isDrop`), LSM 객체 작업 인식(`SQLObjectOperationRecognizer.recognizeAll`)은
   CREATE·DROP·ALTER 같은 DDL 머리만 읽는다. 그래서 형식을 받지 못한 DML은 어디에도 걸리지 않았다.
 - **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** 파서가 형식을 주지 못한 문장(`getType() == UNKNOWN`)만 문장의 머리 말로 판단한다(`isUntypedWriting` → `isWritingHead`).
-  - 첫 낱말이 데이터나 개체를 바꾸는 문장만 시작하는 낱말: INSERT, UPDATE, DELETE, MERGE, UPSERT, REPLACE, TRUNCATE, RENAME, CREATE, DROP. 또는 두 낱말
-    COMMENT ON, BULK INSERT, LOAD DATA, LOAD XML.
+  - 첫 낱말이 데이터·개체·데이터베이스 설정을 바꾸는 문장만 시작하는 낱말: INSERT, UPDATE, DELETE, MERGE, UPSERT, REPLACE, TRUNCATE, RENAME, CREATE, DROP,
+    VACUUM, CLUSTER, REINDEX, OPTIMIZE, FLASHBACK, PURGE, AUDIT, NOAUDIT. 또는 두 낱말 COMMENT ON, BULK INSERT, LOAD DATA, LOAD XML, REFRESH MATERIALIZED,
+    SECURITY LABEL, SET IDENTITY_INSERT, DISABLE TRIGGER, ENABLE TRIGGER.
+  - ALTER는 둘째 낱말이 SESSION이 아니면 바꾸는 문장이다(아래 "바꾸는 문장과 보내는 문장의 선").
   - COPY는 괄호 밖 첫 방향 낱말이 FROM일 때(표에 행을 넣음). `COPY (SELECT …) TO`·`COPY t TO`는 읽기.
   - WITH는 CTE 목록 뒤의 문장 머리와 각 CTE 본문(AS·MATERIALIZED 뒤 괄호)의 머리를 같은 규칙으로 본다. 문자열·따옴표 이름·주석은 건너뛴다.
-  - ALTER는 넣지 않았다: Oracle `ALTER SESSION`이 같은 낱말로 세션만 바꾸므로 머리로 가릴 수 없다.
   - **SELECT·읽는 CTE를 잘못 거절할 수 없는 이유.** 파서가 형식을 준 문장(SELECT, 읽는 CTE)은 이 규칙을 타지 않는다. 형식을 받지 못한 읽는 CTE
     (SQL Server `… OPTION (MAXRECURSION n)`)는 본문과 본문 뒤 문장의 머리가 SELECT라 읽기로 남는다. 규칙의 낱말로 시작하는 읽는 문장은 지원 DB에 없다
     (REPLACE 함수, `"insert"` 같은 이름은 문장 머리가 아님).
@@ -499,11 +500,72 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
     UNKNOWN을 거절로 바꾸지 않았다.
 - **쓰는 곳.** 같은 판단을 쓰는 쿼리 창(F5, `@include`), Query Library 예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기가 모두 바뀐다. 번들은 `model.sql` 하나.
 - **함께 바뀌는 것.** SQL Server `UPDATE STATISTICS`, PostgreSQL `CREATE EXTENSION`, MySQL `CREATE USER`, `UPSERT`도 이제 거절된다(통계·개체를 바꿈).
-- **남은 것(형식을 받지 못하고 머리로도 가리지 않음, 고치지 않음).** `ALTER USER`(SQL Server), `ALTER DEFAULT PRIVILEGES`(PostgreSQL), 유지 관리 문
-  (`VACUUM`, `ANALYZE`, `CLUSTER`, `REINDEX`, `OPTIMIZE TABLE`, `DBCC …`, Oracle `ANALYZE`·`FLASHBACK TABLE`·`PURGE RECYCLEBIN`·`AUDIT`), `LOCK TABLE(S)`,
-  `DISABLE/ENABLE TRIGGER`, `SET IDENTITY_INSERT`, `SECURITY LABEL`, `REFRESH MATERIALIZED VIEW`, `HANDLER`, `SELECT … INTO`가 아닌 SQL Server 임시 표 문장 등.
-  유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다. Oracle `SELECT … FOR UPDATE`는 SELECT로 읽혀 읽기로 판단되고(잠금만 잡음) 바꾸지 않았다.
-  Oracle `EXPLAIN PLAN FOR`는 `PLAN_TABLE`에 행을 쓰지만 머리가 EXPLAIN이라 전처럼 보낸다.
+- **보내는 것(사용자 결정 2026-12-11).** 잠그기만 하거나 통계·실행 계획만 쓰는 문장: `LOCK TABLE(S)`, `SELECT … FOR UPDATE`(SELECT로 읽힘),
+  `ANALYZE`(PostgreSQL·MySQL·MariaDB·Oracle), Oracle `EXPLAIN PLAN FOR`(`PLAN_TABLE`에 행을 씀), MySQL·MariaDB `HANDLER`. SQL Server `DBCC`는
+  하위 명령마다 바꾸는 것(SHRINKFILE, CHECKIDENT RESEED 등)과 읽기만 하는 것(SHOW_STATISTICS, OPENTRAN 등)이 섞여 있어 아직 정하지 않았고 전처럼 보낸다. 유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다.
+
+### 바꾸는 문장과 보내는 문장의 선 (2026-12-11, 앱 변경 279)
+
+앱 변경 276이 남긴 것: 파서가 형식을 주지 못하고 머리 말에도 없던 `ALTER USER`(SQL Server), `ALTER DEFAULT PRIVILEGES`(PostgreSQL), 유지 관리 문 등이
+읽기 전용 연결에서 서버로 갔다. 사용자 결정(2026-12-11): 데이터·개체·데이터베이스 설정을 **바꾸는** 문장은 거절하고, 잠그기만 하거나 통계·실행 계획만 쓰는
+문장은 보낸다.
+
+- **근본 원인(276과 같음).** JSQLParser 5.3은 이 문장들을 형식 없이 돌려준다: ALTER TABLE·VIEW·SEQUENCE 밖의 ALTER는 `UnsupportedStatement`, `ALTER SYSTEM`은
+  `AlterSystemStatement`, `PURGE`는 `PurgeStatement`, `REFRESH MATERIALIZED VIEW`는 `RefreshMaterializedViewStatement`, `VACUUM`·`CLUSTER`·`REINDEX`·`OPTIMIZE`·
+  `FLASHBACK`·`AUDIT`·`SET IDENTITY_INSERT`·`DISABLE TRIGGER`·`SECURITY LABEL`은 문장도 오류도 없음(null). 모두 형식 UNKNOWN, 구문 오류 없음이다(아래 표의 시험
+  에이전트 기록). LSM 인식기는 ALTER 중 `ALTER DATABASE`, `ALTER SCHEMA`, `ALTER PROCEDURE`, PostgreSQL·Oracle `ALTER INDEX`, `ALTER MATERIALIZED VIEW`만 객체
+  작업으로 읽고, `ALTER USER`·`ROLE`·`LOGIN`·`AUTHORIZATION`·`SERVER CONFIGURATION`·`SYSTEM`·`DEFAULT PRIVILEGES`·`EVENT`·`SERVER`·`INSTANCE`·`PROFILE`, Oracle
+  `ALTER TRIGGER`, SQL Server `ALTER INDEX ALL`은 읽지 못한다.
+- **ALTER의 규칙.** 다섯 방언의 ALTER 가운데 세션만 바꾸는 것은 Oracle(과 Altibase)의 `ALTER SESSION` 하나다. SQL Server·PostgreSQL·MySQL·MariaDB는 세션
+  설정을 SET으로 하고 ALTER는 모두 개체·계정·데이터베이스나 서버 설정을 바꾼다(`ALTER SYSTEM`도 인스턴스 설정을 바꾸므로 거절). 그래서 예시 두 개가 아니라
+  "ALTER이고 둘째 낱말이 SESSION이 아님"으로 정했다. 파서가 형식을 준 ALTER(TABLE·VIEW·SEQUENCE, DDL)는 전처럼 `isMutatingStatement`가 거절한다.
+- **새 낱말과 방언 확인.** 한 낱말: VACUUM·CLUSTER·REINDEX(PostgreSQL만 문장 머리로 씀, 표나 인덱스를 다시 씀), OPTIMIZE(MySQL·MariaDB `OPTIMIZE TABLE`, 표를
+  다시 씀), FLASHBACK(Oracle `FLASHBACK TABLE/DATABASE`, 되돌리는 질의는 `SELECT … AS OF`라 머리가 SELECT), PURGE(Oracle 휴지통 비움, MySQL·MariaDB
+  `PURGE BINARY LOGS`는 로그 파일을 지움), AUDIT·NOAUDIT(Oracle 감사 설정. 다섯 방언에서 읽는 문장을 시작하지 않음). 두 낱말(첫 낱말만으로는 읽는 문장도
+  시작함): `REFRESH MATERIALIZED`(PostgreSQL. 다른 DB의 캐시 `REFRESH`는 그대로), `SET IDENTITY_INSERT`(SQL Server. 다른 SET은 그대로), `SECURITY LABEL`
+  (PostgreSQL), `DISABLE TRIGGER`·`ENABLE TRIGGER`(SQL Server). ANALYZE는 넣지 않았다(통계만 씀, 사용자 결정).
+- **바뀌지 않는 것.** 판단은 여전히 형식 UNKNOWN인 문장만 머리 말로 본다. SELECT, 읽는 CTE, SET(IDENTITY_INSERT 밖), USE, SHOW, EXPLAIN, EXEC·CALL, 블록,
+  `ALTER SESSION`, 읽기 전용이 아닌 연결은 전과 같다. 거절 글도 같다.
+- **쓰는 곳.** 판단은 `SQLReadOnlyCheck.isWriting` 하나이고 쿼리 창(`SqlExecutionSafety.checkReadOnly`), Query Library 예약 실행, SQL 스크립트 작업
+  (`SQLScriptProcessor.isRefusedOnReadOnly`), 원본이 쿼리인 내보내기(`SQLQueryDataContainer.readData`), 시작 쿼리(`JDBCExecutionContext.filterBootstrapQueries`)가
+  모두 `hasWritingStatement`로 부른다. 그래서 모두 같이 바뀐다. 번들은 `model.sql` 하나.
+- **영향받을 수 있는 기능.** 읽기 전용 연결의 쿼리 창(F5, `@include`), Query Library 예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리
+  (`SET IDENTITY_INSERT`나 ALTER를 시작 쿼리에 둔 읽기 전용 연결은 이제 연결할 때 거절된다).
+
+#### 확인 (앱 변경 279, 2026-12-11)
+
+"전"은 `origin/command` `e1abb0abff`의 빌드, "후"는 이 변경의 빌드. 같은 시험 설정(임시 작업 공간·설정·데이터 폴더)에서 읽기 전용 연결 다섯 개(SQL Server 2022,
+PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 26ai 1521, 자동 커밋)와 읽기 전용이 아닌 연결 넷을 만들고, 앱 안 시험 에이전트가 문장마다 판단(파서 결과 포함)을
+적은 뒤 쿼리 창 실행 길로 실행했다. 보낸 문장은 쿼리 관리자 기록으로, 개체 상태는 앱 밖 별도 세션으로 봤다. 시험 서버에 보내면 안 되는 문장(`ALTER SYSTEM`,
+`AUDIT`, `PURGE RECYCLEBIN`, 데이터베이스 전체 `VACUUM` 등)은 앱이 거절할 때만 실행했다(전에는 건너뜀).
+
+| DB | 문장 | 파서 | 전 | 후 |
+|---|---|---|---|---|
+| SQL Server | `ALTER USER … DEFAULT_SCHEMA`, `ALTER ROLE … ADD MEMBER` | Unsupported | **실행됨(기본 스키마·역할이 바뀜)** | 앱 거절, 보낸 것 없음 |
+| SQL Server | `ALTER INDEX ALL … REBUILD` | Unsupported | **실행됨** | 앱 거절 |
+| SQL Server | `SET IDENTITY_INSERT … ON`, `DISABLE TRIGGER`, `ENABLE TRIGGER` | 없음 | **실행됨** | 앱 거절 |
+| SQL Server | `ALTER LOGIN`, `ALTER AUTHORIZATION`, `ALTER SERVER CONFIGURATION` | Unsupported | 쓰지 않음(보내지 않고 판단만) | 앱 거절 |
+| PostgreSQL | `ALTER DEFAULT PRIVILEGES`, `ALTER ROLE … SET`, `REFRESH MATERIALIZED VIEW`, `SECURITY LABEL` | Unsupported·Refresh…·없음 | 보냄, 서버 거절(25006) | 앱 거절 |
+| PostgreSQL | `VACUUM t`, `VACUUM (ANALYZE) t`, `CLUSTER t USING …`, `REINDEX TABLE t` | 없음 | **실행됨(자동 커밋, 표·인덱스 파일이 바뀜)** | 앱 거절 |
+| PostgreSQL | `ALTER SYSTEM`, 인자 없는 `VACUUM` | AlterSystem·없음 | 쓰지 않음(판단만) | 앱 거절 |
+| MariaDB·MySQL | `ALTER USER`, `OPTIMIZE [NO_WRITE_TO_BINLOG] TABLE` | Unsupported·없음 | 보냄, 서버 거절(1792) | 앱 거절 |
+| MariaDB·MySQL | `ALTER EVENT`, `ALTER SERVER`, `ALTER INSTANCE`, `PURGE BINARY LOGS` | Unsupported·없음 | 쓰지 않음(판단만) | 앱 거절 |
+| Oracle | `ALTER USER … QUOTA`, `ALTER TRIGGER … DISABLE/ENABLE` | Unsupported | **실행됨(할당량이 바뀜)** | 앱 거절 |
+| Oracle | `FLASHBACK TABLE … TO BEFORE DROP`, `PURGE TABLE` | 없음·Purge | **실행됨(표가 되살아나고 휴지통에서 지워짐)** | 앱 거절 |
+| Oracle | `ALTER SYSTEM`, `ALTER PROFILE`, `PURGE RECYCLEBIN/DBA_RECYCLEBIN`, `AUDIT`, `NOAUDIT`, `FLASHBACK DATABASE` | AlterSystem·Unsupported·Purge·없음 | 쓰지 않음(판단만) | 앱 거절 |
+| 모두 | `ALTER TABLE`(형식 DDL), LSM이 읽는 ALTER(`ALTER DATABASE`, `ALTER SCHEMA`, `ALTER PROCEDURE`, PostgreSQL·Oracle `ALTER INDEX`, `ALTER MATERIALIZED VIEW`) | | 앱 거절 | 같음 |
+
+- 보내는 것(전·후 같음, 쓰지 않음): `LOCK TABLE(S)`(PostgreSQL은 자동 커밋이라 서버 오류 25P01), `SELECT … FOR UPDATE`(PostgreSQL·MariaDB·MySQL은 서버 거절
+  25006/1792, Oracle·SQL Server `WITH (UPDLOCK)`는 실행), `ANALYZE`(PostgreSQL·MariaDB·MySQL·Oracle, 통계가 갱신됨), `EXPLAIN`, Oracle `EXPLAIN PLAN FOR`, `HANDLER … OPEN/READ/CLOSE`.
+- 그대로인 것(전·후 같음): SELECT, 읽는 CTE, `SET NOCOUNT ON`, `SET search_path`, `SET NAMES`, `USE`, `SHOW`, `EXEC`·`EXECUTE`·`CALL`, `DO`, Oracle 블록,
+  `ALTER SESSION SET`. 후 실행 뒤 앱 밖 세션에서 본 개체 상태는 처음 그대로였다(ANALYZE의 통계 시각만 바뀜).
+- SQL 스크립트 작업(SQL Server 읽기 전용, `SELECT`; `ALTER USER`; `SELECT`): 전에는 셋 다 실행돼 기본 스키마가 바뀌고 작업 성공, 후에는 첫 SELECT만 보내고
+  `ALTER USER`에서 거절 글로 작업 실패("Not executed (read-only connection)"), 기본 스키마 그대로.
+- 시작 쿼리(SQL Server 읽기 전용, `SET NOCOUNT ON` / `ALTER USER …`, "SQL 오류 무시" 꺼짐): 전에는 주 문맥과 쿼리 창 세션에서 `ALTER USER`가 실행됐다. 후에는
+  아무것도 보내지 않고 연결 실패 대화상자("'MS'에 연결하지 못했습니다." / 거절 글 / "실행하지 않은 시작 쿼리: ALTER USER …").
+- 읽기 전용이 아닌 연결(SQL Server, PostgreSQL, MariaDB, Oracle): 거절 대상이 된 문장을 전·후 모두 서버로 보냈다(후의 판단은 "쓰는 문장"이지만 검사하지 않음).
+- 쿼리 창(SQL Server 읽기 전용, `DISABLE TRIGGER`): 전에는 메시지 탭에 "명령이 완료되었습니다."가 나왔고, 후에는 메시지 탭에 빨간 거절 글이 나오고
+  상태 줄이 "쿼리가 완료되었지만 오류가 있습니다."다.
 
 ### 확인 (앱 변경 276, 2026-12-06)
 
@@ -860,3 +922,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   전에는 SQL Server·Oracle에서 시작 쿼리의 쓰기가 문맥마다 실행·커밋됐다. 위 "시작 쿼리의 읽기 전용 거절". 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 시작 쿼리 거절의 검토 반영(앱 변경 284): 실패 글(연결 대화상자, 쿼리 창 메시지, "연결 끊김", DB 옮기기 오류)이 알림처럼 거절한 시작 쿼리를 적음.
   닫힌 문맥을 다시 열다 거절되면 쿼리 관리자에 닫힘을 알리고 다음 연결에서 다시 열림을 알림(전에는 세션 없이 열림으로 남음). 회귀 테스트는 실행하지 않았다.
+- 2026-12-11 바꾸는 문장과 보내는 문장의 선(앱 변경 279, `chromite/readonly-more-writing-statements`, 사용자 결정): `SQLReadOnlyCheck.isWritingHead`에 ALTER
+  (`ALTER SESSION` 제외), VACUUM, CLUSTER, REINDEX, OPTIMIZE, FLASHBACK, PURGE, AUDIT, NOAUDIT, REFRESH MATERIALIZED, SECURITY LABEL, SET IDENTITY_INSERT,
+  DISABLE/ENABLE TRIGGER. 전에는 SQL Server `ALTER USER`·`ALTER ROLE`·`SET IDENTITY_INSERT`·`DISABLE TRIGGER`, PostgreSQL `VACUUM`·`CLUSTER`·`REINDEX`,
+  Oracle `ALTER USER`·`ALTER TRIGGER`·`FLASHBACK TABLE`·`PURGE TABLE`이 읽기 전용 연결에서 실행됐다. LOCK, ANALYZE, HANDLER, EXPLAIN PLAN은 그대로 보냄.
+  위 "바꾸는 문장과 보내는 문장의 선". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 읽기 전용 연결의 쿼리 창, 예약 실행, SQL 스크립트 작업,
+  쿼리 원본 내보내기, 시작 쿼리

@@ -52,6 +52,9 @@ import java.util.Set;
  *     <li>JSQLParser가 형식을 주지 못한 문장({@link SQLQueryType#UNKNOWN}: 문장도 오류도 없이 돌아오거나 {@link SQLQuery}가 형식을 두지 않는
  *     종류)은 위 판단 어디에도 걸리지 않았다. 그런 문장만 머리 말(첫 낱말, CTE 목록 뒤의 문장과 CTE 본문의 첫 낱말)로 판단한다({@link #isWritingHead}).
  *     파서가 형식을 준 SELECT·읽는 CTE는 낱말로 판단하지 않으므로 바뀌지 않는다. 분류하지 못하는 호출·블록은 여전히 서버로 보낸다.</li>
+ *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행 계획만
+ *     쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN)은 보낸다. ALTER는 세션만 바꾸는 {@code ALTER SESSION}을 빼고 모두 바꾸는 문장이다.
+ *     다른 방언에서 읽는 문장도 시작하는 낱말(SET, REFRESH, ENABLE/DISABLE, SECURITY)은 둘째 낱말까지 본다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -63,15 +66,22 @@ import java.util.Set;
  *   CTE 뒤 {@code DELETE … OUTPUT}·{@code MERGE}, {@code BULK INSERT}, Oracle {@code INSERT ALL/FIRST}·{@code COMMENT ON}, MySQL·MariaDB
  *   {@code REPLACE}·{@code LOAD DATA}, PostgreSQL {@code COPY … FROM}·{@code COMMENT ON}이 쓰는 문장으로 판단되지 않아 읽기 전용 연결에서
  *   실행됐다(앱 변경 276, docs/chromite/swing-sql-exec-safety.md "형식을 받지 못한 쓰는 문장")
+ * - 2026-12-11 머리 말에 ALTER({@code ALTER SESSION} 제외), VACUUM, CLUSTER, REINDEX, OPTIMIZE, FLASHBACK, PURGE, AUDIT, NOAUDIT과
+ *   두 낱말 REFRESH MATERIALIZED, SET IDENTITY_INSERT, SECURITY LABEL, DISABLE/ENABLE TRIGGER를 더함. {@code ALTER USER}, {@code ALTER ROLE},
+ *   {@code ALTER DEFAULT PRIVILEGES}, Oracle {@code ALTER TRIGGER}·{@code FLASHBACK TABLE}·{@code PURGE}, SQL Server {@code DISABLE TRIGGER},
+ *   PostgreSQL {@code VACUUM}·{@code CLUSTER}·{@code REINDEX}가 읽기 전용 연결에서 실행됐다(앱 변경 279,
+ *   docs/chromite/swing-sql-exec-safety.md "형식을 받지 못한 쓰는 문장")
  */
 public final class SQLReadOnlyCheck {
 
     // The first words of a statement that grants or takes away permissions: no parser of the product reads REVOKE or DENY
     private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-    // First words that only start statements changing data or objects, for statements the parser gave no type (isWritingHead)
+    // First words that only start statements changing data, objects or settings of the database, for statements the parser
+    // gave no type (isWritingHead). No supported dialect starts a reading statement with one of them
     private static final Set<String> WRITING_WORDS = Set.of(
-        "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE", "TRUNCATE", "RENAME", "CREATE", "DROP"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+        "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE", "TRUNCATE", "RENAME", "CREATE", "DROP", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+        "VACUUM", "CLUSTER", "REINDEX", "OPTIMIZE", "FLASHBACK", "PURGE", "AUDIT", "NOAUDIT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
 
     // The words that give the direction of a PostgreSQL COPY
     private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -130,8 +140,8 @@ public final class SQLReadOnlyCheck {
      * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
      * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
      * TRUNCATE, DROP ({@link #isDrop}), GRANT, REVOKE and DENY ({@link #isPermissionStatement}), and statements the parser
-     * gave no type whose head changes data or objects ({@link #isUntypedWriting}). Statements none of these classify
-     * (procedure calls, blocks, statements of other kinds) go to the server, which then decides by the driver's read-only
+     * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}). Statements
+     * none of these classify (procedure calls, blocks, statements of other kinds) go to the server, which then decides by the driver's read-only
      * setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
@@ -141,13 +151,17 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * A statement JSQLParser gave no type ({@link SQLQueryType#UNKNOWN}) whose head is a data or object changing verb
-     * ({@link #isWritingHead}). JSQLParser 5.3 returns no statement and no error for many forms it cannot read (SQL Server
-     * {@code INSERT/DELETE/MERGE … OUTPUT}, a CTE before {@code DELETE … OUTPUT} or {@code MERGE}, {@code BULK INSERT},
-     * Oracle {@code INSERT ALL/FIRST}, PostgreSQL {@code COPY … FROM}, MySQL {@code LOAD DATA}) and reads others into kinds
-     * {@link SQLQuery} does not type ({@code Upsert} for {@code REPLACE}, {@code Comment}). Such statements reached none of
-     * the checks above. A statement the parser typed is left to it, so a parsed SELECT or reading CTE is never judged by its
-     * words; an untyped reading CTE (SQL Server {@code … OPTION (MAXRECURSION n)}) has SELECT heads and stays a read.
+     * A statement JSQLParser gave no type ({@link SQLQueryType#UNKNOWN}) whose head changes data, objects or settings of the
+     * database ({@link #isWritingHead}). JSQLParser 5.3 returns no statement and no error for many forms it cannot read (SQL
+     * Server {@code INSERT/DELETE/MERGE … OUTPUT}, a CTE before {@code DELETE … OUTPUT} or {@code MERGE}, {@code BULK INSERT},
+     * Oracle {@code INSERT ALL/FIRST}, PostgreSQL {@code COPY … FROM} and {@code VACUUM}, MySQL {@code LOAD DATA} and
+     * {@code OPTIMIZE}, Oracle {@code FLASHBACK}, SQL Server {@code DISABLE TRIGGER}), keeps most ALTER forms other than
+     * ALTER TABLE, VIEW and SEQUENCE as an {@code UnsupportedStatement}, and reads others into kinds {@link SQLQuery} does
+     * not type ({@code Upsert} for {@code REPLACE}, {@code Comment}, {@code AlterSystemStatement}, {@code PurgeStatement},
+     * {@code RefreshMaterializedViewStatement}). Such statements reached none of the checks above; the LSM recognizer reads
+     * only some ALTER forms (ALTER DATABASE, ALTER SCHEMA, ALTER PROCEDURE, PostgreSQL and Oracle ALTER INDEX), not
+     * ALTER USER, ROLE, LOGIN, SYSTEM, TRIGGER or DEFAULT PRIVILEGES. A statement the parser typed is left to it, so a
+     * parsed SELECT or reading CTE is never judged by its words; an untyped reading CTE (SQL Server {@code … OPTION (MAXRECURSION n)}) has SELECT heads and stays a read.
      */
     private static boolean isUntypedWriting(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         if (query.getType() != SQLQueryType.UNKNOWN) {
@@ -158,18 +172,27 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * Whether the statement starting at {@code from} (after spaces and comments) changes data or objects by its head:
+     * Whether the statement starting at {@code from} (after spaces and comments) changes data, objects or settings of the
+     * database by its head:
      * <ul>
      *     <li>a first word that only starts such statements in the supported dialects: INSERT, UPDATE, DELETE, MERGE, UPSERT,
-     *     REPLACE (MySQL; the function cannot start a statement), TRUNCATE, RENAME, CREATE, DROP, or the pairs COMMENT ON,
-     *     BULK INSERT, LOAD DATA, LOAD XML. ALTER is not one: Oracle {@code ALTER SESSION} sets the session with the same
-     *     verb, so the head cannot tell;</li>
+     *     REPLACE (MySQL; the function cannot start a statement), TRUNCATE, RENAME, CREATE, DROP; the maintenance that
+     *     rewrites tables or indexes, VACUUM, CLUSTER, REINDEX (PostgreSQL) and OPTIMIZE (MySQL, MariaDB); FLASHBACK, PURGE
+     *     (Oracle; MySQL {@code PURGE BINARY LOGS} deletes log files), AUDIT and NOAUDIT (Oracle);</li>
+     *     <li>ALTER, except {@code ALTER SESSION}: that one only sets the session (Oracle), every other ALTER of the supported
+     *     dialects changes an object, an account or a setting of the database or server ({@code ALTER USER},
+     *     {@code ALTER DEFAULT PRIVILEGES}, {@code ALTER SYSTEM}, {@code ALTER INDEX}, …);</li>
+     *     <li>the pairs COMMENT ON, BULK INSERT, LOAD DATA, LOAD XML, REFRESH MATERIALIZED (PostgreSQL), SECURITY LABEL
+     *     (PostgreSQL), SET IDENTITY_INSERT, DISABLE TRIGGER and ENABLE TRIGGER (SQL Server). The first words alone also
+     *     start statements that do not change the database (other SET statements, a REFRESH of a cache), so the second
+     *     word decides;</li>
      *     <li>COPY whose direction word at the top level (outside parentheses) is FROM (PostgreSQL loads rows); COPY … TO reads;</li>
      *     <li>WITH: the head of the statement after the CTE list, or the head of a CTE body (PostgreSQL data-changing CTE),
      *     judged by the same rule. A reading CTE has SELECT (or VALUES, a nested reading WITH) in both places.</li>
      * </ul>
-     * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER) are not changes here and
-     * still go to the server (user decision 2026-12-02).
+     * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER SESSION) are not
+     * changes here and still go to the server (user decision 2026-12-02), and so do statements that only lock or only
+     * write statistics or a plan (LOCK, ANALYZE, HANDLER, Oracle {@code EXPLAIN PLAN}; user decision 2026-12-11).
      */
     private static boolean isWritingHead(@NotNull String text, int from, int nesting) {
         int start = skipSpaceAndComments(text, from);
@@ -183,9 +206,14 @@ public final class SQLReadOnlyCheck {
         }
         String next = nextWord(text, end);
         return switch (word) {
+            case "ALTER" -> !next.equals("SESSION"); //$NON-NLS-1$ //$NON-NLS-2$
             case "COMMENT" -> next.equals("ON"); //$NON-NLS-1$ //$NON-NLS-2$
             case "BULK" -> next.equals("INSERT"); //$NON-NLS-1$ //$NON-NLS-2$
             case "LOAD" -> next.equals("DATA") || next.equals("XML"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "REFRESH" -> next.equals("MATERIALIZED"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "SET" -> next.equals("IDENTITY_INSERT"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "SECURITY" -> next.equals("LABEL"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "DISABLE", "ENABLE" -> next.equals("TRIGGER"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             case "COPY" -> "FROM".equals(firstTopLevelWord(text, end, COPY_DIRECTIONS)); //$NON-NLS-1$ //$NON-NLS-2$
             case "WITH" -> isWritingWith(text, end, nesting); //$NON-NLS-1$
             default -> false;
