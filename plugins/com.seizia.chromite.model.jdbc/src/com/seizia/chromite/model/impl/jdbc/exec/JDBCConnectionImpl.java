@@ -39,6 +39,8 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import java.sql.*;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
 /**
@@ -67,6 +69,10 @@ import java.util.concurrent.Executor;
  *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-08 {@link #close()}: 닫는 세션의 "중단된 트랜잭션을 문장이 끝냄" 표시를 지운다. 표시는 그 세션의 바로 다음 커밋에만 쓰인다
  *   (앱 변경 287 검토 뒤)
+ * - 2026-12-12 {@link #cancelBlock}: 드라이버에 연결 취소가 없으면({@link JDBCDataSource#cancelCurrentExecution}이 false) 이 세션이 연
+ *   문장들의 취소를 보낸다({@link #cancelOpenStatements}). 결과를 읽는 동안의 중지는 가장 안쪽 블록이 세션이라 여기로 오는데, SQL Server와
+ *   MariaDB/MySQL에서는 스레드 인터럽트뿐이라 서버의 요청이 끝까지 돌았다(값·행을 기다리는 {@code ResultSet.getObject}·{@code next})
+ *   (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
  */
 public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, DBRBlockingObject {
 
@@ -76,6 +82,8 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
     final JDBCExecutionContext context;
     private volatile Thread blockThread;
     private volatile JDBCDatabaseMetaDataImpl metaData;
+    // Statements of this session with a driver statement, from open to close: the session cancel reaches their result reading
+    private final Set<JDBCStatementImpl<?>> openStatements = ConcurrentHashMap.newKeySet();
 
     public JDBCConnectionImpl(
         @NotNull JDBCExecutionContext context,
@@ -824,14 +832,50 @@ public class JDBCConnectionImpl extends AbstractSession implements JDBCSession, 
         }
         // The session is the innermost block only while none of its statements is in a driver call. A tracked call running
         // when the cancel is sent started after the cancel was asked for, or belongs to another session (app change #161):
-        // the connection cancel would stop it. Untracked calls (DatabaseMetaData, result reading) are still canceled.
+        // the connection cancel would stop it. Untracked calls (DatabaseMetaData, result reading) are still canceled: by the
+        // driver's connection cancel, or else by the cancel of this session's open statements (result reading only).
         // The block thread is read under the gate: it is set only inside a tracked call.
         if (!context.sendCancel(
             () -> !context.hasDriverCallsInProgress(),
-            () -> getDataSource().cancelCurrentExecution(connection, this.blockThread))
+            () -> {
+                if (!getDataSource().cancelCurrentExecution(connection, this.blockThread)) {
+                    cancelOpenStatements(monitor);
+                }
+            })
         ) {
             log.debug("A statement or transaction call runs on the connection; session cancel not sent");
         }
+    }
+
+    /**
+     * The session cancel of a driver without a connection cancel ({@link JDBCDataSource#cancelCurrentExecution} returned false):
+     * the cancel of each statement this session has open. Runs under the cancel gate with no tracked call in progress, so a
+     * statement is either reading its result (SQL Server reads values and rows from the stream, MariaDB/MySQL with a fetch
+     * size stream the rows) or idle. An idle statement's cancel stopped nothing later in the measured drivers (SQL Server,
+     * MariaDB {@code KILL QUERY} on MariaDB and MySQL, PostgreSQL, Oracle).
+     */
+    private void cancelOpenStatements(@NotNull DBRProgressMonitor monitor) {
+        for (JDBCStatementImpl<?> statement : openStatements) {
+            try {
+                getDataSource().cancelStatementExecute(monitor, statement);
+            } catch (DBException e) {
+                log.debug("Statement cancel failed: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * A statement of this session that makes driver calls was opened ({@link JDBCStatementImpl}).
+     */
+    void statementOpened(@NotNull JDBCStatementImpl<?> statement) {
+        openStatements.add(statement);
+    }
+
+    /**
+     * Called inside the statement's tracked close call, so that the session cancel never sees a closed statement.
+     */
+    void statementClosed(@NotNull JDBCStatementImpl<?> statement) {
+        openStatements.remove(statement);
     }
 
     @Override
