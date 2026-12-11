@@ -428,6 +428,32 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 - 실패한 실행은 결과 글이 없고(`extraMessage` 없음) 마지막 결과·알림은 오류 글이라 전과 같다. 예약 실행의 알림은 실패일 때만 뜨고 오류 글을 쓴다.
   회귀 테스트는 실행하지 않았다.
 
+## 실행 기록의 시작 시각 (2026-12-12, 앱 변경 321)
+
+- **저장 위치:** 작업마다 작업 공간 메타데이터의 `task-stats/<작업 ID>/meta.json`(`{"runs":[…]}`, 최근 100개)과 실행마다 `run_<실행 ID>.log`.
+  쓰는 곳은 `TaskRunJob` 하나다(손 실행·예약 실행 모두 `TaskManagerImpl.runTask`/`scheduleTask` → `TaskRunJob` → `TaskImpl.addNewRun`/`updateRun`).
+  읽는 곳: `TaskImpl.loadRunStatistics`(시작 시각, 같으면 실행 ID 순으로 정렬), `getLastRun`(정렬의 끝)을 쓰는 마지막 결과·마지막 실행·걸린 시간 칸,
+  로그 창 제목, 작업이 끝난 알림, 예약의 `TaskScheduler.findLastScheduledRun`(간격 일정이 다시 시작한 뒤에도 마지막 예약 실행을 기준으로 돎).
+  로그 파일 이름은 실행 ID(UUID)라 시각과 상관없다. 실행 기록 저장소(`DBTTaskRunStorage`)의 구현은 Chromite에 없어 이 파일만 쓴다.
+- **원인:** 작업의 Gson이 날짜를 `GeneralUtils.DEFAULT_TIMESTAMP_PATTERN`(`yyyyMMddHHmm`, upstream에서 온 저장 형식)으로 써서 시작 시각의 초가 사라졌다.
+  다시 읽으면(앱 재시작) 10:13:31에 시작한 실행이 10:13:00이 됐고, 같은 분에 시작한 실행들은 실행 ID(무작위 UUID) 순으로 정렬돼 `getLastRun`이
+  실제 마지막 실행이 아닐 수 있었다(확인: 같은 분의 손 실행 두 번(성공)과 예약 실행(실패) 뒤 재시작하면 마지막 결과 칸이 "성공").
+- **고침:** 실행 기록에 `startTimeMillis`(epoch 밀리초)를 더해 쓴다(`TaskRunImpl`). `startTime`은 예전 형식 그대로 쓴다.
+  `getStartTime`은 `startTimeMillis`가 있으면 그것을, 없으면(이 필드 전의 기록) `startTime`을 돌려준다. 날짜 형식 상수는 다른 저장 형식과 파일 이름
+  (`tasks.json`의 만든·고친 시각, 내보내기의 `${timestamp}`, 빌드 시각)에도 쓰이므로 바꾸지 않았다. 시작할 때 예전 기록을 다시 쓰지 않는다.
+
+  ```
+  전: {"id":"…","startTime":"202612121013","startUser":"…","startedBy":"Chromite","duration":13}
+  후: {"id":"…","startTime":"202612121013","startTimeMillis":1797038011456,"startUser":"…","startedBy":"Chromite","duration":13}
+  ```
+- **예전 기록:** `startTimeMillis`가 없으므로 전과 같은 값(분)으로 읽는다. 새 실행이 파일을 다시 쓸 때도 예전 기록은 그 필드 없이 그대로 남는다.
+- **이전 버전(26.2.4까지):** 같은 Gson 설정이 모르는 필드 `startTimeMillis`를 건너뛰고 `startTime`을 분으로 읽는다. 실행 목록은 그대로 읽히고 값은 고치기 전과 같다.
+  이전 버전이 새 실행을 더하며 파일을 다시 쓰면 그 필드가 빠져, 그 뒤 이 버전에서 그 기록들은 분으로 읽힌다(그 밖에 잃는 것 없음).
+  `startTime` 자체를 초까지 쓰는 방법은 쓰지 않았다: 이전 버전의 느슨한 날짜 읽기(`SimpleDateFormat`, 마지막 숫자 칸이 남은 숫자를 모두 읽음)가
+  `20261212101331`을 분 1331로 읽어 다음 날 08:11로 조용히 잘못 읽는다.
+- **화면:** 마지막 실행 칸과 로그 창 제목은 원래 초까지 보이는 형식(`DateFormat.MEDIUM`)이라 고친 뒤 초가 보인다. 다음 실행·놓침 칸("11-13 02:00")은
+  설계상 분까지 보이므로 그대로다.
+
 ## 남긴 것
 
 - ~~(2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
@@ -492,3 +518,6 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 - 2026-12-11 SQL 스크립트 작업의 실행 결과 글 맨 앞에 무시한 오류 수(기본 너비의 마지막 결과 칸에서 잘리지 않게), 영어 문구 "{0} error(s) ignored"
   (앱 변경 318, `chromite/script-result-ignored-first`). "건너뛴 오류", "확인: 무시한 오류 수를 맨 앞에". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL 스크립트 작업의 결과 글을 보이는 곳(마지막 결과 칸과 도구 설명, 그 칸의 글 정렬, 실행 기록, 예약 실행 포함).
+- 2026-12-12 실행 기록의 시작 시각이 다시 읽을 때 분으로 잘리던 것을 고침: `startTimeMillis`를 함께 씀, 예전 기록·이전 버전은 `startTime`(분)을 그대로 읽음
+  (앱 변경 321, `chromite/task-run-seconds`). "실행 기록의 시작 시각". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 실행 기록 읽기·쓰기,
+  실행 순서와 마지막 실행(마지막 결과·마지막 실행·걸린 시간 칸, 로그 창, 끝난 알림), 간격 일정의 다음 실행.
