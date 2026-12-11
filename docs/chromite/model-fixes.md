@@ -9,6 +9,7 @@
 MariaDB 시퀀스 값의 지연 읽기와 DDL 글의 DB 이름(앱 변경 #224·#225, `MySQLSequence`)은 [schema-compare.md](schema-compare.md) "MariaDB 시퀀스 (2026-12-05)"에 있다.
 이름 찾기가 시퀀스·시노님·인덱스를 찾지 못하던 것(앱 변경 246)은 "이름 찾기의 시퀀스·시노님·인덱스 (2026-12-05)"에 있다.
 앱 변경 229에서 코드로만 본 후보 세 가지(앱 변경 265)는 "코드에서 본 작은 결함 세 가지 (2026-12-06)"에 있다.
+새 개체 이름 고르기가 취소를 보지 않던 것(앱 변경 278)은 "새 개체 이름 고르기의 취소 (2026-12-11)"에 있다.
 항목마다 증상, 근본 원인(파일:줄, 고치기 전 기준), 같은 원인의 다른 경우, 고친 방법을 적는다. 모두 DBeaver에서 온 코드라 SWT(DBeaver)에도 같은 결함이 있다.
 
 ## SQL Server 매개변수 종류 (#47)
@@ -590,6 +591,57 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·YashanDB 프로시저·함수·패키지·형식·트리거의 수정·ALTER 대상 글, DDL 보기·CREATE 대상의 원본 글,
   Oracle 프로시저·트리거·형식 저장 때의 이름 맞추기(`normalizeSourceName`).
 
+## 새 개체 이름 고르기의 취소 (2026-12-11, 앱 변경 278)
+
+앱 변경 264(pgAgent 작업 이름 조회, [swing-job-schedulers.md](swing-job-schedulers.md))에서 본 것(`chromite/new-object-name-cancel`).
+고치기 전 기준 `origin/command` e1abb0abff.
+
+- 쓰는 곳: `DBUtils.makeNewObjectName`은 새 개체의 기본 이름(`Column1`, `Column2`…)을 고른다. 부르는 곳은 다섯이다: 열 관리자
+  `SQLTableColumnManager.getNewColumnName`(테이블 디자이너의 새 열, 데이터 전송·스키마 비교가 만드는 열. PostgreSQL·MySQL/MariaDB·SQL Server·Oracle·
+  DB2·Exasol·Mimer·일반 공급자의 열 관리자가 씀), PostgreSQL 정책(`PostgreTablePolicyManager`), pgAgent 작업·단계·일정(`PostgreJobManager`·
+  `PostgreJobStepManager`·`PostgreJobScheduleManager`). 개체 탐색기의 "새 …"는 이름 대화상자의 이름으로 바꾸므로 이 이름은 테이블 디자이너의 새 열에서 보인다.
+- 증상: 이 함수는 `while (true)`로 이름을 하나씩 조회하며(고치기 전 `DBUtils.java:2727-2754`) 진행 표시의 취소를 보지 않았다.
+  1. 조회가 모든 이름에 "있음"을 답하면 취소해도 끝나지 않았다. 앱 변경 264 전의 pgAgent 조회가 그랬다(조회 문이 이름을 조건에 넣지 않아 첫 행을 돌려줌).
+     그 조회는 264에서 이름으로 거르게 고쳐(`PostgreDatabase.JobCache.prepareLookupStatement`, `PostgreJob.StepCache`·`ScheduleCache`) 지금 앱에서는
+     이 모양이 생기지 않는다. 다섯 곳의 다른 조회(`DBSEntity.getAttribute`의 구현들, `PostgreTable.getPolicy`)도 이름으로 찾는다.
+  2. 취소한 뒤의 "없음"을 믿었다. 목록 캐시는 취소된 진행 표시로는 목록을 읽지 않고(`JDBCObjectCache.loadObjects:155`, `JDBCStructCache.getChildren:76`)
+     캐시에 없는 이름에 null을 답한다. 그래서 열 목록·정책 목록을 아직 읽지 않은 테이블에서 취소하면 이미 있는 `column1`·`policy1`을 새 이름으로 골랐다.
+     조회 오류도 경고만 남기고 그 이름을 돌려줘, 취소로 끊긴 조회도 확인하지 않은 이름이 되었다.
+- 근본 원인: 취소된 진행 표시로 한 조회는 이름이 쓰였는지 알려 주지 않는데, 함수가 그 답으로 끝내거나 이어 갔다. 캐시가 취소된 진행 표시로 읽지 않는 것은
+  취소를 빨리 끝내려는 설계라 그대로 둔다.
+- 고친 것: 이름을 조회한 뒤 진행 표시가 취소되었으면, 조회가 무엇을 답했든(있음·없음·오류) `DBInterruptedException`으로 끝낸다. 조회가
+  `DBInterruptedException`을 던져도 같다. 취소가 아닌 조회 오류는 전처럼 경고를 남기고 그 이름을 쓴다. 이름 번호에 상한을 두지 않았다: 취소로 끝낼 수 있고,
+  이름으로 거르는 조회는 쓰인 이름 수만큼만 돈다. `SQLTableColumnManager.getNewColumnName`이 이 예외를 선언한다(부르는 열 관리자의 `createDatabaseObject`는
+  모두 `DBException`을 던지므로 그대로다).
+- 취소한 뒤 부르는 쪽: 관리자의 `createNewObject`가 개체·명령을 만들기 전에 예외로 끝나 명령 문맥에 아무것도 남지 않는다. 개체 탐색기의 "새 …"
+  (`ExplorerObjectCommands.runChange`)와 테이블 디자이너(`TableDesignerPanel.run`)는 `DBInterruptedException`을 취소로 받아 오류 창 없이 끝낸다
+  (`ProgressDialog.runTask`가 작업의 `DBException`을 그대로 넘긴다). 데이터 전송·스키마 비교의 열 만들기는 그 작업의 취소로 끝난다.
+- 같은 원인의 다른 곳(고치지 않음, 범위 밖 번들): CUBRID 열 관리자(`CubridTableColumnManager.getNewColumnName`, ext.cubrid `:193-205`)는 같은 반복을 따로 두어
+  취소를 보지 않는다. 새 개체 탐색기의 Altibase 서버 확장 템플릿 이름(`NewObjectCommands.openExtensionTemplate`)은 이미 읽은 목록에서 고르고 조회하지 않는다.
+- 바꾼 번들: `com.seizia.chromite.model`(`DBUtils`, `SQLTableColumnManager`).
+
+### 확인 (2026-12-11, 앱 변경 278)
+
+전체 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 고치기 전·후 빌드를 시험용 `-data`·`-configuration`·`CHROMITE_DATA`로 띄우고 앱 안 시험 에이전트로
+모델을 불렀다. PostgreSQL 17 임시 데이터베이스 `chr_278`(pgAgent 표 대역 `pgagent.pga_jobclass`·`pga_job`·`pga_jobstep`·`pga_schedule`, 작업 `chr_278_job`,
+표 `public.chr_278_t`), MariaDB 11 임시 데이터베이스 `chr_278`(표 `chr_278_t`). 먼저 각 곳의 첫 이름(`column1`, `policy1`, `job1`, `step1`, `schedule1`,
+MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 했다. 캐시는 매번 비웠다(연결을 새로 열거나 새로 고친 뒤와 같음).
+"관리자"는 그 개체 관리자의 `createNewObject`(탐색기·테이블 디자이너가 부르는 길)다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 모든 이름에 "있음"을 답하는 조회, 취소된 진행 표시 | 20만 번 조회해도 끝나지 않음(시험 에이전트가 끊음) | 조회 1번 뒤 `DBInterruptedException` |
+| 취소: PostgreSQL 열(`column1` 있음) | `column1`(이미 있는 이름), 관리자도 `column1` 개체와 명령 1개 | `DBInterruptedException`, 명령 0개 |
+| 취소: PostgreSQL 정책(`policy1` 있음) | `policy1`(이미 있는 이름), 관리자도 같음 | `DBInterruptedException`, 명령 0개 |
+| 취소: pgAgent 작업·단계·일정 | `job2`·`step2`·`schedule2`(조회 캐시는 취소돼도 질의함) | `DBInterruptedException`, 명령 0개 |
+| 취소: MariaDB 열(`Column1` 있음) | `Column1`(이미 있는 이름), 관리자도 같음 | `DBInterruptedException`, 명령 0개 |
+| 취소하지 않음: 위 여섯 곳(이름·관리자) | `column2`, `policy2`, `job2`, `step2`, `schedule2`, MariaDB `Column2` | 고치기 전과 같음 |
+
+- 확인하지 못한 것: 실제 진행 창의 취소 단추(조회가 짧아 누를 틈이 없다. 같은 진행 표시를 취소된 채 넘겨 확인했다), 데이터 전송·스키마 비교의 취소 표시,
+  SQL Server·Oracle 등 다른 열 관리자(같은 함수를 지나므로 코드로 판단).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열, 개체 탐색기의 새 열·새 정책(PostgreSQL)·pgAgent 새 작업·단계·일정,
+  데이터 전송(새 테이블·새 열)과 스키마 비교 스크립트의 열 만들기(취소했을 때).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -640,3 +692,6 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
   `startsWithCreate`로 바꿈. 주석 안으로 되돌아가 생기던 틀린 답, 제곱 시간, StackOverflowError. 앱 증상은 없음을 확인. 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 "Oracle 원본 글의 이름"(앱 변경 283, `chromite/oracle-create-replace-names`): `insertCreateReplace`·`normalizeSourceName`·YashanDB가
   이름을 Oracle 규칙대로 알아봄(한글로 시작하는 이름의 수정 글에 `CREATE OR REPLACE`, 본문 주석·중첩 루틴으로 개체 이름이 바뀌던 것). 회귀 테스트는 실행하지 않았다.
+- 2026-12-11 "새 개체 이름 고르기의 취소"(앱 변경 278, `chromite/new-object-name-cancel`): `DBUtils.makeNewObjectName`이 취소되면 조회의 답과 상관없이
+  `DBInterruptedException`으로 끝남(모든 이름에 "있음"을 답하는 조회에서 끝나지 않던 것, 취소 뒤 읽지 않은 캐시의 "없음"을 믿고 이미 있는 이름을 고르던 것).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열, PostgreSQL 새 정책, pgAgent 새 작업·단계·일정, 데이터 전송·스키마 비교의 열 만들기.

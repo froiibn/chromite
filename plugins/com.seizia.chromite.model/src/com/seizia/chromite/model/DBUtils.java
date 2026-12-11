@@ -51,6 +51,7 @@ import com.seizia.chromite.model.virtual.DBVEntity;
 import com.seizia.chromite.model.virtual.DBVEntityAttribute;
 import com.seizia.chromite.model.virtual.DBVEntityConstraint;
 import com.seizia.chromite.model.virtual.DBVUtils;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBServiceConnections;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.IVariableResolver;
@@ -75,6 +76,9 @@ import java.util.*;
  *   getEntityFromMetaData: 모델에 없는 카탈로그만 있고 스키마가 없는 결과 집합 메타데이터는 테이블로 찾지 않음.
  *   별칭·파생 테이블 이름이 기본 스키마의 같은 이름 테이블에 묶여 편집이 엉뚱한 테이블에 쓰던 결함(앱 변경 #121,
  *   docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
+ * - 2026-12-11 makeNewObjectName: 취소하면 조회가 무엇을 답하든 {@link DBInterruptedException}으로 끝남. 모든 이름에 "있음"을 답하는
+ *   조회에서 끝나지 않던 것, 취소된 진행 표시로 목록을 읽지 않은 캐시의 "없음"을 믿고 이미 있는 이름을 고르던 것(앱 변경 278,
+ *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
  */
 public final class DBUtils {
 
@@ -2714,6 +2718,16 @@ public final class DBUtils {
         return new Pair<>(name, mods);
     }
 
+    /**
+     * The first name of {@code template} with a numeric suffix (1, 2, ...) that neither the parent nor the context's
+     * edited objects have yet.
+     * <p>
+     * A lookup made after the user canceled proves nothing either way: the object caches skip reading for a canceled
+     * monitor and answer "no such object" for a name in use, and an extractor that answers "exists" for every name would
+     * never let the loop end. So a cancel ends the search with {@link DBInterruptedException}, whatever the lookup answered.
+     *
+     * @throws DBInterruptedException when the monitor was canceled before a free name was proven
+     */
     @NotNull
     public static <PARENT extends DBSObject, CHILD extends DBSObject> String makeNewObjectName(
         @NotNull DBRProgressMonitor monitor,
@@ -2721,32 +2735,39 @@ public final class DBUtils {
         @NotNull PARENT parent,
         @NotNull Class<? extends CHILD> type,
         @NotNull ChildExtractor<PARENT, CHILD> extractor,
-        @NotNull DBECommandContext context) {
+        @NotNull DBECommandContext context) throws DBInterruptedException {
         int suffix = 1;
 
         while (true) {
             final String name = Objects.requireNonNull(
                 DBObjectNameCaseTransformer.transformName(parent.getDataSource(), NLS.bind(template, suffix)));
 
+            boolean exists;
             try {
-                boolean exists = extractor.extract(parent, monitor, name) != null;
+                exists = extractor.extract(parent, monitor, name) != null;
+            } catch (DBException e) {
+                if (monitor.isCanceled() || e instanceof DBInterruptedException) {
+                    throw new DBInterruptedException("Canceled while choosing a new object name", e);
+                }
+                log.warn(e);
+                return name;
+            }
+            if (monitor.isCanceled()) {
+                throw new DBInterruptedException("Canceled while choosing a new object name");
+            }
 
-                if (!exists) {
-                    for (DBPObject object : context.getEditedObjects()) {
-                        if (object instanceof DBSObject dbsObject && type.isInstance(object) &&
-                            dbsObject.getParentObject() == parent && name.equalsIgnoreCase(dbsObject.getName())
-                        ) {
-                            exists = true;
-                            break;
-                        }
+            if (!exists) {
+                for (DBPObject object : context.getEditedObjects()) {
+                    if (object instanceof DBSObject dbsObject && type.isInstance(object) &&
+                        dbsObject.getParentObject() == parent && name.equalsIgnoreCase(dbsObject.getName())
+                    ) {
+                        exists = true;
+                        break;
                     }
                 }
+            }
 
-                if (!exists) {
-                    return name;
-                }
-            } catch (DBException e) {
-                log.warn(e);
+            if (!exists) {
                 return name;
             }
 

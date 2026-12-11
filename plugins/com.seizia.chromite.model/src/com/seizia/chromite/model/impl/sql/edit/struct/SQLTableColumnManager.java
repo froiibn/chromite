@@ -36,12 +36,21 @@ import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
 
 /**
  * Table column manager. Fits for all composite entities including NoSQL.
+ * <p>
+ * Design (Chromite): a new column's default name ("Column1", "Column2", ...) comes from {@link DBUtils#makeNewObjectName},
+ * which ends with a cancel instead of a name it could not check; the cancel reaches the callers as
+ * {@link DBInterruptedException}, which the table designer and the Explorer treat as a cancel, not as an error.
+ * <p>
+ * Change history:
+ * - 2026-12-11 getNewColumnName declares the cancel of the name search (app change 278,
+ *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
  */
 public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribute, TABLE_TYPE extends DBSEntity>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE> implements DBEObjectWithDependencies
@@ -178,8 +187,12 @@ public abstract class SQLTableColumnManager<OBJECT_TYPE extends DBSEntityAttribu
         );
     }
 
+    /**
+     * @throws DBInterruptedException when the user canceled before a free name was proven ({@link DBUtils#makeNewObjectName})
+     */
     @NotNull
-    protected String getNewColumnName(@NotNull DBRProgressMonitor monitor, @NotNull DBECommandContext context, @NotNull TABLE_TYPE table) {
+    protected String getNewColumnName(@NotNull DBRProgressMonitor monitor, @NotNull DBECommandContext context, @NotNull TABLE_TYPE table)
+        throws DBInterruptedException {
         return DBUtils.makeNewObjectName(monitor, "Column{0}", table, DBSEntityAttribute.class, DBSEntity::getAttribute, context);
     }
 
