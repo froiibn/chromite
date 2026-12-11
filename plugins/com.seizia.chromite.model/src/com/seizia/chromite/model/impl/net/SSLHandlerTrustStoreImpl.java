@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.app.DBACertificateStorage;
-import com.seizia.chromite.model.impl.app.CertificateGenHelper;
 import com.seizia.chromite.model.impl.app.DefaultCertificateStorage;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -42,17 +41,22 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
-import java.security.KeyStore;
-import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-import javax.net.ssl.*;
-
 /**
  * Default Java SSL Handler. Saves certificate in local trust store
+ *
+ * Design: the data sources hand the certificate and keystore settings read here to their JDBC drivers, which build
+ * the TLS context and validate the server certificate. This class offers no SSL context or socket factory of its
+ * own, so it cannot turn that validation off.
+ *
+ * Change history:
+ * - 2026-12-12 Removed createTrustStoreSslContext, createTrustStoreSslSocketFactory and
+ *   createNonValidatingSslSocketFactory with the ssl.forceTls12 key: nothing called them, and they could install
+ *   a trust manager that accepts every certificate (code scanning java/insecure-trustmanager).
  */
 public class SSLHandlerTrustStoreImpl extends SSLHandlerImpl {
 
@@ -71,7 +75,6 @@ public class SSLHandlerTrustStoreImpl extends SSLHandlerImpl {
 
     public static final String PROP_SSL_SELF_SIGNED_CERT = "ssl.self-signed-cert";
     public static final String PROP_SSL_METHOD = "ssl.method";
-    public static final String PROP_SSL_FORCE_TLS12 = "ssl.forceTls12";
 
     private static final int PRIVATE_KEY_HEADER_SCAN_BYTES = 64 * 1024;
     private static final String PKCS1_PRIVATE_KEY_HEADER = "-----BEGIN RSA PRIVATE KEY-----";
@@ -188,36 +191,6 @@ public class SSLHandlerTrustStoreImpl extends SSLHandlerImpl {
         oldProps.put(propName, oldValue);
     }
 
-    public static SSLContext createTrustStoreSslContext(DBPDataSource dataSource, DBWHandlerConfiguration sslConfig) throws Exception {
-        final DBACertificateStorage securityManager = DBWorkbench.getPlatform().getCertificateStorage();
-        KeyStore trustStore = securityManager.getKeyStore(dataSource.getContainer(), SSLConstants.SSL_CERT_TYPE);
-        char[] keyStorePass = securityManager.getKeyStorePassword(dataSource.getContainer(), SSLConstants.SSL_CERT_TYPE);
-
-        KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance("SunX509");
-        keyManagerFactory.init(trustStore, keyStorePass);
-        KeyManager[] keyManagers = keyManagerFactory.getKeyManagers();
-
-        TrustManager[] trustManagers;
-        if (sslConfig.getBooleanProperty(PROP_SSL_SELF_SIGNED_CERT)) {
-            trustManagers = CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS;
-        } else {
-            TrustManagerFactory trustManagerFactory = TrustManagerFactory.getInstance("PKIX");
-            trustManagerFactory.init(trustStore);
-            trustManagers = trustManagerFactory.getTrustManagers();
-        }
-
-        final boolean forceTLS12 = sslConfig.getBooleanProperty(PROP_SSL_FORCE_TLS12);
-
-
-        SSLContext sslContext = forceTLS12 ? SSLContext.getInstance(SSLConstants.TLS_1_2_VERSION) : SSLContext.getInstance("SSL");
-        sslContext.init(keyManagers, trustManagers, new SecureRandom());
-        return sslContext;
-    }
-
-    public static SSLSocketFactory createTrustStoreSslSocketFactory(DBPDataSource dataSource, DBWHandlerConfiguration sslConfig) throws Exception {
-        return createTrustStoreSslContext(dataSource, sslConfig).getSocketFactory();
-    }
-
     public static boolean loadDerFromPem(
         final @NotNull DBWHandlerConfiguration handler,
         final @NotNull Path tempDerFile
@@ -329,17 +302,6 @@ public class SSLHandlerTrustStoreImpl extends SSLHandlerImpl {
             Files.write(path, contents, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE);
         }
-    }
-
-    /**
-     * Creates a non-validating SSL socket factory.
-     */
-    @NotNull
-    public static SSLSocketFactory createNonValidatingSslSocketFactory() throws Exception {
-        final SSLContext context = SSLContext.getInstance("SSL");
-        context.init(null, CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS, new SecureRandom());
-
-        return context.getSocketFactory();
     }
 
     /**

@@ -207,6 +207,9 @@ SSH 시험 직후 Windows 방화벽이 앱(`chromite-swing.exe`)의 네트워크
   확인란을 보여 끌 수 있게 했다(보이지 않는 값이 SSL 탭 전체를 무시하게 두지 않으려고). 끄면 속성을 지운다. 값이 없던 연결은 그대로 없다.
 - 데스크톱 경로만 옮겼다. 분산 제품용 `.value` 비밀 속성(인증서 내용 자체)은 쓰지 않는다(SWT도 데스크톱에서는 경로를 일반 속성에 둔다).
 - PostgreSQL SSL factory: SWT는 드라이버 jar에서 `SSLSocketFactory` 구현을 찾아 콤보에 넣지만 여기서는 클래스 이름을 직접 입력한다.
+- 서버 인증서 검증은 JDBC 드라이버가 한다. 모델(`SSLHandlerTrustStoreImpl`)은 인증서·키스토어 설정을 읽어 데이터 소스가 드라이버 속성으로 넘기게 할 뿐,
+  SSL 컨텍스트나 소켓 팩토리를 만들지 않는다. upstream에서 온, 모든 인증서를 받아들이는 신뢰 관리자(`CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS`)와
+  그것을 쓰던 팩토리 메서드는 부르는 곳이 없어 지웠다(2026-12-12). 저장된 `ssl.forceTls12` 값은 읽는 곳이 없어 무시된다.
 
 ## 3. DB별 주 양식 칸 (`ConnectionDriverFields`)
 
@@ -855,3 +858,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
   새 연결과, 다른 설정과 함께 바꾼 색은 전부터 저장되었다. 위 "4. 일반 설정". 회귀 테스트는 실행하지 않았다.
 - 2026-12-06 Bootstrap queries 설명에 읽기 전용 연결의 거절을 더함(앱 변경 284, `chromite/readonly-bootstrap-queries`). 위 "4. 일반 설정",
   [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "시작 쿼리의 읽기 전용 거절". 회귀 테스트는 실행하지 않았다.
+- 2026-12-12 부르는 곳이 없는 인증서 검증 끄기 코드를 지움(앱 변경 319, code scanning `java/insecure-trustmanager`, `chromite/remove-dead-trust-code`):
+  `SSLHandlerTrustStoreImpl`의 `createTrustStoreSslContext`·`createTrustStoreSslSocketFactory`·`createNonValidatingSslSocketFactory`, `ssl.forceTls12` 상수,
+  `CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS`, `SSLConstants.TLS_1_2_VERSION`. 연결 동작은 바뀌지 않는다. 위 "SSL". 회귀 테스트는 실행하지 않았다.

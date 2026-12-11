@@ -19,9 +19,11 @@ package com.seizia.chromite.model.impl.net;
 
 /**
  * Constants for SSL
+ *
+ * Change history:
+ * - 2026-12-12 Removed TLS_1_2_VERSION: its only user was the removed SSLHandlerTrustStoreImpl.createTrustStoreSslContext.
  */
 public class SSLConstants {
 
     public static final String SSL_CERT_TYPE = "ssl";
-    public static final String TLS_1_2_VERSION = "TLSv1.2";
 }
