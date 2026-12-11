@@ -186,3 +186,8 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   가상 열이 붙은 테이블의 수신기·다음 페이지·저장 뒤 다시 읽기 문제를 고침.
 - 2026-11-16 테이블 하나에서 오지 않은 결과에서 저장한 필터·가상 열 메뉴를, 가상 열 칸에서 Filter by Value를 숨김(앱 변경 #137, `chromite/result-grid-menu`,
   [context-menus.md](context-menus.md) "결과 그리드").
+- 2026-12-11 읽기 전용 연결에서 저장한 필터·최근 필터의 조건 글이 테이블 읽기·행 수 세기 문장에 데이터나 개체를 바꾸는 문장을 더하면 보내지 않고
+  읽기 오류(상태 줄 "읽기 실패: 읽기 전용 연결이라…")로 거절(앱 변경 277, `chromite/readonly-other-query-paths`, `JDBCTable.checkReadOnly`).
+  조건 글은 연결 설정(`chromite.savedFilters`)에 저장되어 가져오거나 고칠 수 있고, 전에는 SQL Server에서 `= 1; INSERT …`가 읽을 때와 셀 때 실행·커밋됐다.
+  [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "사용자가 쓴 SQL을 보내는 다른 길". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 읽기 전용 연결에서 필터를 건 테이블 데이터 읽기·행 수 세기(필터 없는 읽기는 판단하지 않음).

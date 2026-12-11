@@ -203,3 +203,8 @@ SQL Server 갱신·조회 루프 4개(150초)와 `WAITFOR DELAY` 차단 + 대기
 - 2026-11-07 PostgreSQL "Block IO" 정의의 단위를 바이트에서 정수(블록/초)로(`ext.postgresql` `plugin.xml`, #50).
 - 2026-11-08 `LICENSE.md`의 "JFreeChart - Apache 2.0" 줄 삭제(제품에 없음, 실제 라이선스는 LGPL 2.1) 기록(#49).
 - 2026-11-17 Altibase 계열 차트 8개와 숫자 `STAT_TIMESTAMP`(UTC 밀리초) (앱 변경 #139 작업 8, [swing-admin-tools.md](swing-admin-tools.md) "Altibase 계열 개요").
+- 2026-12-11 읽기 전용 연결에서 데이터나 개체를 바꾸는 차트 질의(사용자 정의 차트, `dashboards.xml`)를 보내지 않고 그 차트의 오류
+  ("이 차트를 읽지 못했습니다. 읽기 전용 연결이라…")로 거절(앱 변경 277, `chromite/readonly-other-query-paths`, `DashboardSampler.checkReadOnly`).
+  전에는 SQL Server·Oracle에서 새로 고칠 때마다 실행·커밋됐다. 맵 질의는 플러그인 정의에만 있어 판단하지 않는다.
+  [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "사용자가 쓴 SQL을 보내는 다른 길". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 읽기 전용 연결의 대시보드 차트(읽기 차트는 그대로).

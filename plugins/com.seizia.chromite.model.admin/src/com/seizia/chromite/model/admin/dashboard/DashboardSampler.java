@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.dashboard.DBDashboardCalcType;
 import com.seizia.chromite.model.dashboard.DBDashboardFetchType;
 import com.seizia.chromite.model.dashboard.DBDashboardMapQuery;
@@ -35,6 +36,8 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -65,12 +68,18 @@ import java.util.Map;
  *     밀리초)도 받는다. 서버가 통계를 몇 초마다 모아 그 시각을 초 수로 주는 경우(Altibase 계열 {@code V$SYSSTAT}의 {@code base time in second})
  *     그 시각으로 나누어야 초당 값이 고르다. 날짜로 바꾸면 서버의 시간대 없는 시각이 클라이언트 시간대로 읽혀 시간 축이 어긋난다.
  *     시각이 그대로면(서버가 아직 다시 모으지 않음) 차분 점을 만들지 않는다.</li>
+ *     <li>차트 질의는 사용자가 쓴 글일 수 있다(작업 공간 설정의 {@code dashboards.xml}에 있는 사용자 정의 차트). 그래서 읽기 전용 연결이면
+ *     차트 질의를 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck})을 거치고, 데이터나 개체를 바꾸는 질의는 그 차트의 오류로
+ *     거절한다({@link #checkReadOnly}). SQL Server는 연결의 읽기 전용 설정을 무시하고 Oracle은 막지 않아, 전에는 새로 고칠 때마다 실행·커밋됐다.
+ *     맵 질의({@link DBDashboardMapQuery})는 플러그인 정의에만 있어 사용자가 쓸 수 없으므로 판단하지 않는다.</li>
  * </ul>
  * 같은 작업 안에서만 부른다(직전 값을 들고 있어 여러 스레드에서 동시에 부르지 않는다).
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
  * - 2026-11-17 숫자 {@code STAT_TIMESTAMP}(UTC 밀리초)를 받음: Altibase 계열 개요 차트 (docs/chromite/swing-admin-tools.md "Altibase 계열 개요")
+ * - 2026-12-11 읽기 전용 연결에서 데이터나 개체를 바꾸는 차트 질의를 보내지 않고 그 차트의 오류로 거절(앱 변경 277,
+ *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
  */
 public final class DashboardSampler {
 
@@ -83,6 +92,11 @@ public final class DashboardSampler {
      * Last raw values of the delta charts, by chart id.
      */
     private final Map<String, RawPoint> lastRaw = new HashMap<>();
+
+    /**
+     * Whether a chart query text changes data or objects ({@link #checkReadOnly}), by text.
+     */
+    private final Map<String, Boolean> writingQueries = new HashMap<>();
 
     /**
      * Reads the current values of the charts.
@@ -252,7 +266,7 @@ public final class DashboardSampler {
      * Runs the queries of a chart (SWT {@code updateDashboard} and {@code fetchDashboardData}).
      */
     @NotNull
-    private static List<RawPoint> readQueries(
+    private List<RawPoint> readQueries(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBCSession session,
         @NotNull DashboardItemConfiguration item
@@ -262,6 +276,7 @@ public final class DashboardSampler {
             if (monitor.isCanceled()) {
                 break;
             }
+            checkReadOnly(session.getDataSource(), query.getQueryText());
             try (DBCStatement dbStat = session.prepareStatement(DBCStatementType.QUERY, query.getQueryText(), false, false, false)) {
                 if (dbStat.executeStatement()) {
                     try (DBCResultSet dbResults = dbStat.openResultSet()) {
@@ -277,6 +292,23 @@ public final class DashboardSampler {
             }
         }
         return rows;
+    }
+
+    /**
+     * On a read-only connection, refuses a chart query that changes data or objects ({@link SQLReadOnlyCheck}) before it is
+     * sent: the refusal becomes the chart's error. The verdict of a text is kept, as the same queries are read again at
+     * every refresh.
+     */
+    private void checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull String queryText) throws DBCException {
+        if (!dataSource.getContainer().isConnectionReadOnly()) {
+            return;
+        }
+        // The text is split as a script: one chart query may hold several statements
+        boolean writing = writingQueries.computeIfAbsent(queryText, text -> SQLReadOnlyCheck.hasWritingStatement(
+            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, text)));
+        if (writing) {
+            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
+        }
     }
 
     @NotNull

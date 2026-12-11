@@ -385,7 +385,8 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 | 쿼리를 원본으로 한 데이터 내보내기(저장된 작업 포함) | 없었음 → 2026-12-06 앱 변경 266(아래 "쿼리 원본 내보내기의 읽기 전용 연결") |
 | 연결의 부트스트랩 초기 쿼리 | 없음. 문맥을 열 때마다 `AbstractExecutionContext.initContextBootstrap`이 실행한다(사용자가 연결 설정에 적은 글). 앱 변경 266에서 조사만 함 → 2026-12-06 앱 변경 284(아래 "시작 쿼리의 읽기 전용 거절") |
 
-마지막 두 줄은 이 작업 범위 밖이라 고치지 않았다.
+마지막 두 줄은 이 작업 범위 밖이라 고치지 않았다. 이 표에 없던 길(Query Library 조회 쿼리, 대시보드 사용자 정의 차트, 테이블 필터 조건)은
+2026-12-11 앱 변경 277(아래 "사용자가 쓴 SQL을 보내는 다른 길").
 
 ### 확인 (2026-12-05)
 
@@ -726,6 +727,67 @@ INSERT를 문맥(Main, Metadata, 쿼리 창마다의 세션)마다 실행·커�
 - 증거: `D:\Tools\_scratch\readonly-bootstrap-queries\s\review\`(`50-qm-before.txt.log`(쿼리 관리자 고치기 전 빌드), `50-qm-after.txt.log`, `60-caps.txt.log`,
   `40-state.txt`, `shots\review-MS-*.png`).
 
+## 사용자가 쓴 SQL을 보내는 다른 길 (2026-12-11, 앱 변경 277)
+
+앱 변경 234의 "SQL을 실행하는 다른 길" 표 뒤에 남은 세 길: 사용자가 쓴 SQL 글을 읽기 전용 연결에 판단 없이 보냈다.
+SQL Server는 연결의 읽기 전용 설정을 무시하고(드라이버가 `setReadOnly`를 받기만 함), Oracle은 자동 커밋 연결의 DML·DDL을 막지 않는다.
+그래서 세 길 모두 SQL Server·Oracle에서 쓰는 글이 실행·커밋됐다. PostgreSQL·MariaDB·MySQL은 서버가 거절했다(25006·1792).
+
+- **원인.** 읽기 전용 판단(`SQLReadOnlyCheck`)은 쿼리 창, 예약 실행, 작업, 쿼리 원본 데이터(`SQLQueryDataContainer`), 시작 쿼리에만 있었다.
+  아래 세 길은 사용자가 쓴 글을 `prepareStatement`로 바로 보낸다.
+- **고친 것.** 세 길 모두 보내기 전에 같은 판단(`hasWritingStatement`, 글을 스크립트로 나눠 문장마다)을 묻고 같은 거절 글
+  (`SQLReadOnlyCheck.getRefusedMessage()`, "읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.")을 그 길이 오류를 보이던 자리에 보인다.
+  새 대화상자나 새 문구는 없다. 읽기 글과 읽기 전용이 아닌 연결은 전과 같다. 판단은 연결이 읽기 전용일 때만 한다.
+
+| 길 | 사용자가 쓴 글 | 고친 곳 | 거절이 보이는 곳 |
+|---|---|---|---|
+| Query Library 매개 변수의 조회 쿼리(LOOKUP) | 쿼리 파일의 매개 변수 설정 | `QueryParameterDialog.loadLookupValues`(ui.swing, `SqlExecutionSafety.checkReadOnly`) | 목록 칸의 도구 설명 "값을 읽지 못했습니다: 읽기 전용 연결이라…" |
+| 대시보드 사용자 정의 차트 | 작업 공간 설정의 `dashboards.xml` | `DashboardSampler.checkReadOnly`(model.admin, 새로 고칠 때마다 같은 글이라 판단을 글마다 기억) | 그 차트의 "이 차트를 읽지 못했습니다. 읽기 전용 연결이라…" |
+| 테이블 데이터의 필터 조건(저장한 필터·최근 필터, FK 이동·참조 패널로 연 테이블) | 연결 설정의 `chromite.savedFilters`(가져오거나 고칠 수 있음) | `JDBCTable.checkReadOnly`(model.jdbc, `readData`·`countData`, 필터가 있을 때만) | 결과 표 상태 줄 "읽기 실패: 읽기 전용 연결이라…", 행 수 세기 오류 |
+
+부르는 곳이 없던 `DBUtils.countDataFromQuery`(쿼리 글을 판단 없이 보내는 행 수 세기)는 지웠다.
+
+### 조사한 길 (코드 기준, 2026-12-11)
+
+| 길 | 판정 | 근거 |
+|---|---|---|
+| 쿼리 창 F5·`@include`, Query Library 예약 실행, SQL 도구·스크립트 작업, 쿼리 원본 내보내기, 시작 쿼리 | 확인됨(이미 판단) | 위 앱 변경 213·226·234·266·284 |
+| 쿼리 결과의 필터·값 목록(`SQLQueryColumnValues`)·쿼리 결과 내보내기 | 확인됨 | `SQLQueryDataContainer.readData`가 판단 |
+| Chromite Agent의 SQL 도구 | 확인됨(바꾸지 않음) | 쓰는 도구 `READ_ONLY`, 읽기 도구는 분류기 + 읽기 전용 트랜잭션 |
+| 그리드 편집, 개체 탐색기·디자이너, 유지 관리, 가져오기, 네이티브 도구 | 확인됨 | 각자의 읽기 전용 검사(위 표) |
+| 예상 실행 계획 | 닿지 않음 | 문장을 실행하지 않음. 실제 계획은 F5 길(확인됨) |
+| 데이터 검색(DataSearch) | 닿지 않음 | 찾는 값은 매개 변수(`?`)로 묶임 |
+| FK 값 고르기(`JDBCTable` 사전 읽기) | 닿지 않음 | 그리드 편집에서만 열리고, 읽기 전용 연결에서는 편집이 꺼짐 |
+| Generic 드라이버의 활성 DB 질의(`query-get/set-active-db`) | 닿지 않음 | 드라이버 정의 값이며 다섯 DB에서 쓰지 않음 |
+| 대시보드 맵 질의(`DBDashboardMapQuery`) | 닿지 않음 | 플러그인 정의(`plugin.xml`)에만 있어 사용자가 쓸 수 없음 |
+| PostgreSQL `SELECT f()` | 바꾸지 않음 | 사용자 결정 2026-12-02(위 앱 변경 213) |
+| Query Library 조회 쿼리, 대시보드 사용자 차트, 테이블 필터 조건 | 없었음 → 이 변경 | 위 표 |
+
+### 남은 것
+
+- 문장 구분자 없는 T-SQL(`… WHERE id = 1 INSERT INTO …`)은 공유 판단이 문장 하나(형식 UNKNOWN)로 보아 거절하지 않는다. 필터 조건에 이렇게 쓰면
+  SQL Server에서 전처럼 실행된다(쿼리 창도 같음). 판단은 `com.seizia.chromite.model.sql`의 `SQLReadOnlyCheck`에 있어 이 변경에서 고치지 않았다.
+
+### 확인 (2026-12-11)
+
+"전"은 `origin/command` `e1abb0abff`의 빌드, "후"는 이 브랜치의 빌드. 앱 안 시험 에이전트가 연결 다섯 개(MS·ORA·PG·MA는 "읽기 전용 연결", MSW는
+같은 SQL Server의 읽기 전용이 아닌 연결, 모두 자동 커밋)에서 화면과 같은 길을 불렀다: `QueryParameterDialog.open`(LOOKUP 매개 변수 하나),
+`dashboards.xml`에 사용자 정의 차트를 쓰고 작업 모니터의 개요 탭을 10초 열기, 결과에서 FK로 테이블을 연 뒤 저장한 필터를 적용하고 행 수 세기.
+쓰인 행은 앱 밖의 별도 연결로 `chr_277_w`를 세어 확인했다(Oracle은 1521만).
+
+| 경우 | SQL Server 전 → 후 | Oracle 전 → 후 | PostgreSQL·MariaDB 전 → 후 |
+|---|---|---|---|
+| 조회 쿼리 `INSERT` | **실행·커밋** → 거절, 행 없음 | **실행·커밋** → 거절 | 서버 거절 → 앱 거절 |
+| 조회 쿼리 `INSERT … OUTPUT`, `SELECT …; INSERT …` | **실행·커밋(값 1개·2개)** → 거절 | - | - |
+| 조회 쿼리 `CREATE TABLE … AS SELECT` | - | **표가 생김** → 거절, 표 없음 | - |
+| 차트 질의 `INSERT` | **10초에 6행** → 차트 오류로 거절, 행 없음 | **6행** → 거절 | 서버 거절 → 앱 거절 |
+| 필터 `= 1; INSERT …`(읽기·행 수) | **읽기와 셀 때 실행(2행)** → 읽기 실패로 거절, 행 없음 | ORA-03405 → 앱 거절 | 서버 거절(25006)·구문 오류(1064) → 앱 거절 |
+| `countData`에 같은 필터(직접) | - → 거절 | - → 거절 | - |
+| 읽기 조회·읽기 차트·`= 1` 필터 | 그대로 | 그대로 | 그대로 |
+| MSW(읽기 전용 아님) | 실행 → 실행(그대로) | - | - |
+
+모든 실행 뒤 SQL Server·PostgreSQL에 열린 트랜잭션은 0.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -928,3 +990,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   Oracle `ALTER USER`·`ALTER TRIGGER`·`FLASHBACK TABLE`·`PURGE TABLE`이 읽기 전용 연결에서 실행됐다. LOCK, ANALYZE, HANDLER, EXPLAIN PLAN은 그대로 보냄.
   위 "바꾸는 문장과 보내는 문장의 선". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 읽기 전용 연결의 쿼리 창, 예약 실행, SQL 스크립트 작업,
   쿼리 원본 내보내기, 시작 쿼리
+- 2026-12-11 사용자가 쓴 SQL을 보내는 다른 길(앱 변경 277, `chromite/readonly-other-query-paths`): 읽기 전용 연결에서 Query Library 조회 쿼리,
+  대시보드 사용자 정의 차트, 테이블 데이터의 필터 조건(읽기·행 수 세기)이 데이터나 개체를 바꾸면 보내기 전에 같은 글로 거절. 부르는 곳이 없던
+  `DBUtils.countDataFromQuery` 삭제. 전에는 SQL Server·Oracle에서 실행·커밋됐다. 위 "사용자가 쓴 SQL을 보내는 다른 길". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 매개 변수 대화상자의 조회 목록, 작업 모니터의 대시보드 차트, 필터를 건 테이블 데이터 읽기·행 수 세기(읽기 전용 연결에서만).
