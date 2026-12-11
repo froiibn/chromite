@@ -28,6 +28,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-source-editor.md)
+ * - 2026-12-11 {@code source_error_no_definition}: 서버가 정의를 주지 않는 개체의 수정 (앱 변경 322)
  */
 public class SourceEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SourceEditMessages"; //$NON-NLS-1$
@@ -45,6 +46,7 @@ public class SourceEditMessages extends NLS {
     public static String source_new_tip;
     public static String source_error_not_modifiable;
     public static String source_error_no_script;
+    public static String source_error_no_definition;
     public static String source_error_not_connected;
     public static String source_error_no_template;
 

@@ -121,6 +121,8 @@ import java.util.regex.Pattern;
  *   PostgreSQL에서 {@code …_seq1}을 남겼다 (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-11 같은 종류 DB에서 IDENTITY의 시작값·증가값도 비교함. 전에는 SQL Server {@code IDENTITY(5,2)}와 {@code IDENTITY(1,1)}이
  *   같다고 나왔다 (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
+ * - 2026-12-11 {@link #readDefinition}: 주석뿐인 글(드라이버가 읽을 수 없는 정의 자리에 두는 주석)은 정의가 아님. 전에는 SQL Server의
+ *   암호화된 모듈이 글 "null"로 같다고 나오고 스크립트에 문장으로 들어갔다 (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  */
 public final class SchemaComparer {
 
@@ -460,7 +462,9 @@ public final class SchemaComparer {
     }
 
     /**
-     * The object's CREATE statement as the "View DDL" command shows it, or null if the object has none.
+     * The object's CREATE statement as the "View DDL" command shows it, or null if the object has none. A text that is
+     * only comments is none: drivers put a comment in place of a definition the server does not give (SQL Server
+     * encrypted modules, "-- … definition not available"), and it is neither compared nor written as a statement.
      */
     @Nullable
     public static String readDefinition(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
@@ -468,7 +472,11 @@ public final class SchemaComparer {
             return null;
         }
         String text = scriptObject.getObjectDefinitionText(monitor, new HashMap<>());
-        return CommonUtils.isEmptyTrimmed(text) ? null : text.strip();
+        if (CommonUtils.isEmptyTrimmed(text)
+            || (object.getDataSource() != null && CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(object.getDataSource().getSQLDialect(), text)))) {
+            return null;
+        }
+        return text.strip();
     }
 
     @NotNull

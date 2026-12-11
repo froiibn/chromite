@@ -174,6 +174,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-11 {@link #renderScript}: 배치 구분자가 있는 방언에서 주석 동작 뒤 문장 앞에 배치 구분자 줄. Schema Compare 스크립트의 머리말과
  *   "직접 하세요" 주석이 뒤의 {@code CREATE VIEW} 등과 한 배치로 실행되어 SQL Server가 그 주석을 뷰의 정의로 저장했다
  *   (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server: 주석과 모듈의 배치")
+ * - 2026-12-11 {@link #generateAlter}: 읽은 정의가 비었거나 주석뿐이면(서버가 정의를 주지 않음, SQL Server 암호화된 모듈) 스크립트를
+ *   만들지 않고 오류로 알림. 전에는 수정 창에 {@code null} 문장이 열렸다 (앱 변경 322, docs/chromite/swing-source-editor.md "읽을 수 없는 정의")
  */
 final class SourceScripts {
 
@@ -273,6 +275,12 @@ final class SourceScripts {
         // Reads the definition as the SWT source tab shows it (SQLSourceViewer#getSourceOptions); the object managers build
         // their statements from the definition read here
         String source = ((DBPScriptObject) object).getObjectDefinitionText(monitor, Map.of(DBPScriptObject.OPTION_DDL_SOURCE, true));
+        // A definition the server does not give is a comment in its place (SQL Server encrypted modules): a script made from
+        // it has no definition to apply (SQL Server: a comment where the ALTER goes; managers that drop first would drop only)
+        if (!monitor.isCanceled() && (CommonUtils.isEmptyTrimmed(source)
+            || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(dataSource.getSQLDialect(), source)))) {
+            throw new DBException(NLS.bind(SourceEditMessages.source_error_no_definition, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
+        }
 
         AbstractCommandContext commandContext = new AbstractCommandContext(context, false) {
         };

@@ -147,6 +147,11 @@ DB에 생긴 개체를 보여 준다. 본문은 모델·SWT 구성기에 있는 
   JDBC 연결의 기본값이 둘 다 ON이라 실행 결과는 같다). SSMS 템플릿의 `<매개 변수, 형식, 값>` 자리표시자(Ctrl+Shift+M)는 없고 바로 실행되는 이름·본문을 넣었다.
 - **취소와 권한 오류(2026-11-22, 앱 변경 #159):** 정의 읽기를 취소하면 모델은 읽은 데까지 돌려주므로 `SourceScripts.generateAlter`는 취소된 모니터면
   스크립트를 만들지 않는다. 권한 오류면 오류 창 첫 줄이 "권한이 없어 개체 정의를 읽을 수 없습니다."다([swing-routines.md](swing-routines.md) "DDL 권한과 취소").
+- **읽을 수 없는 정의(2026-12-11, 앱 변경 322):** 서버가 정의를 주지 않으면(SQL Server `WITH ENCRYPTION` 모듈, VIEW DEFINITION 권한 없음) 드라이버는 정의 자리에
+  주석 한 줄을 둔다(`-- <개체>의 원본을 읽을 수 없습니다(암호화되었거나 VIEW DEFINITION 권한이 없습니다).`, [schema-compare.md](schema-compare.md) "읽을 수 없는 정의").
+  DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다. 수정·ALTER 대상은 읽은 정의가 비었거나 주석뿐이면 스크립트를 만들지 않고 오류 창
+  "스크립트를 생성할 수 없습니다. / <개체>의 정의를 읽을 수 없습니다."를 띄운다. 그 정의로 만든 글은 개체를 아무것도 아닌 것으로 바꾸려 하기 때문이다
+  (SQL Server는 `ALTER` 자리에 주석, 먼저 지우는 관리자는 지우기만). 전에는 JDBC의 NULL이 글 `null`로 이어져 수정 창에 `null` 문장이 열렸다.
 
 ## upstream 대비 변경점
 
@@ -215,3 +220,7 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   회귀 테스트는 실행하지 않았다.
 - 2026-12-06 Oracle 원본 글의 이름: 이름이 한글로 시작하는 루틴·패키지의 Modify 글에 `CREATE OR REPLACE`가 붙음, 스크립트를 만들 때 개체 이름이 바뀌지 않음
   (`chromite/oracle-create-replace-names`, 앱 변경 283). 회귀 테스트는 실행하지 않았다.
+- 2026-12-11 읽을 수 없는 정의: SQL Server 암호화된 뷰·프로시저·함수·트리거의 DDL 보기가 읽을 수 없다는 주석을 보이고, 수정·ALTER 대상은 오류 창을 띄움
+  (`chromite/mssql-encrypted-module-null`, 앱 변경 322, 위 "설계 결정과 이유"). 고치기 전과 고친 빌드에서 화면으로 확인했다(암호화하지 않은 뷰·프로시저의 글은 같음).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버의 수정·ALTER 대상(정의가 주석뿐인 개체, 예: MySQL "-- Trigger definition not found in catalog"),
+  SQL Server DDL 보기·SQL 생성 ▸ DDL·스키마 비교.
