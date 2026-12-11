@@ -26,6 +26,7 @@ import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
+import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -59,6 +60,11 @@ import java.util.regex.Pattern;
  *     <li>파서의 판정만으로는 증명이 아니다. 쿼리 창의 토크나이저(방언 규칙, 문자열·따옴표·대괄호 식별자·주석은 건너뜀)로 읽은 맨 단어 중
  *     첫 단어 뒤에 문장을 시작하는 단어({@link #STATEMENT_WORDS})가 있으면 읽기가 아니다. T-SQL은 문장 사이에 {@code ;}가 없어도 되고
  *     JSQLParser는 {@code DELETE}·{@code COMMIT}을 별칭으로 읽기 때문이다. 그런 이름의 열은 따옴표로 감싸야 통과한다(잘못된 거절은 받아들임).</li>
+ *     <li>세션이나 그 트랜잭션을 읽기·쓰기로 바꾸는 문장은 읽기가 아니다. 판단은 사용자가 쓴 SQL을 보내는 다른 길과 같은
+ *     {@link SQLReadOnlyCheck#hasReadWriteSwitch}이다(형식을 이 번들에 옮기지 않음). SELECT로 해석되는 것은 PostgreSQL
+ *     {@code set_config('default_transaction_read_only', 'off', false)}이다. "단일 연결" 연결에서는 읽기 도구가 사용자의 공유 세션에서
+ *     읽기 전용 트랜잭션 없이 돌아 이 분류기만 막으므로, 연결이 읽기 전용이 아니어도 읽기로 보지 않는다.
+ *     읽기 전용으로 바꾸는 쪽({@code 'on'})은 그 판단에 없어 그대로 통과한다.</li>
  *     <li>위험 분류: {@code DROP}, {@code TRUNCATE}, WHERE 없는 {@code DELETE}/{@code UPDATE}({@link SQLQuery#isDropDangerous()},
  *     {@link SQLQuery#isDeleteUpdateDangerous()}), 그리고 되돌릴 수 없는 서버 명령({@code SHUTDOWN}, {@code KILL}, {@code RESTORE} 등).
  *     글의 모든 문장(파서가 나눈 것)을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 위험 단어가 어디에 있든, 또는 첫 단어 뒤의
@@ -83,6 +89,10 @@ import java.util.regex.Pattern;
  *   이제 읽기(전에는 해석 실패라 쓰기), 접두어가 있는 쓰기는 접두어 없는 같은 문장과 같은 분류(전에는 접두어 뒤의 DELETE·UPDATE를 둘째
  *   낱말로 보아 DANGEROUS). 접두어가 있는 문장은 파싱한 문장이 없으므로 INTO·FOR UPDATE를 {@link SQLQuery#isModifying()}으로 봄
  *   (앱 변경 #139, docs/chromite/ai-agent.md "문장 접두어")
+ * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 문장은 읽기가 아님({@link SQLReadOnlyCheck#hasReadWriteSwitch}). "단일 연결" PostgreSQL 연결에서
+ *   runReadOnlySql의 {@code SELECT set_config('default_transaction_read_only', 'off', false)}가 공유 세션을 읽기·쓰기로 남겨 쿼리 창의
+ *   프로시저 호출이 썼다. 그 문장을 runSql·runLibraryQuery로 보내면 READ가 아니라 WRITE다 (앱 변경 332,
+ *   docs/chromite/ai-agent.md "읽기 도구의 읽기·쓰기 전환")
  */
 public final class AgentSqlClassifier {
 
@@ -283,6 +293,12 @@ public final class AgentSqlClassifier {
         String upper = text.toUpperCase(Locale.ROOT);
         if (upper.matches("(?s).*\\bINTO\\s+(OUTFILE|DUMPFILE)\\b.*")) {
             return new Verdict(false, type, "SELECT ... INTO OUTFILE writes a file");
+        }
+        // A read must not lift the session's read-only state (PostgreSQL set_config is a function, called from a SELECT): the
+        // judgement of every other path that sends SQL, not a copy of its forms
+        if (dataSource != null && SQLReadOnlyCheck.hasReadWriteSwitch(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource),
+            SQLScriptParser.parseScript(dataSource, text))) {
+            return new Verdict(false, type, "the statement switches the session or its transactions to read-write");
         }
         return new Verdict(true, type, null);
     }
