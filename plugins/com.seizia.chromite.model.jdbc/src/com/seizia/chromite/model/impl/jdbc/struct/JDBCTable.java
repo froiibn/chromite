@@ -65,11 +65,13 @@ import java.util.stream.Collectors;
  * 설계 (Chromite): 데이터 필터의 조건 글(저장한 필터·최근 필터의 조건, 연결 설정에 저장되어 가져오거나 손으로 고칠 수 있음)은 SQL 글자
  * 그대로 테이블 읽기({@link #readData})와 행 수 세기({@link #countData})의 문장에 붙는다. SQL Server처럼 한 번의 호출로 문장 여럿을
  * 실행하는 드라이버에서는 조건 뒤의 두 번째 문장이 실행되고, 그 드라이버는 연결의 읽기 전용 설정을 무시한다. 그래서 필터가 있는
- * 문장은 읽기 전용 연결이면 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck})을 거친다({@link #checkReadOnly}).
+ * 문장은 읽기 전용 연결이면 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck#getRefusal})을 거친다({@link #checkReadOnly}).
  *
  * 변경 이력:
  * - 2026-12-11 읽기 전용 연결에서 필터를 붙인 읽기·행 수 세기 문장이 데이터나 개체를 바꾸면 보내지 않고 거절(앱 변경 277,
  *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
+ * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 문장이 있는 필터 문장도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}, 앱 변경 326,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER extends DBSObject>
     extends AbstractTable<DATASOURCE, CONTAINER>
@@ -303,18 +305,20 @@ public abstract class JDBCTable<DATASOURCE extends DBPDataSource, CONTAINER exte
     }
 
     /**
-     * On a read-only connection, refuses a query with a data filter when one of its statements changes data or objects
-     * ({@link SQLReadOnlyCheck}), before it is sent. The filter's conditions are SQL text appended as it is (see the class
-     * comment); a query without a filter is the table's own SELECT and is not judged.
+     * On a read-only connection, refuses a query with a data filter when one of its statements changes data or objects or
+     * switches the session to read-write ({@link SQLReadOnlyCheck#getRefusal}), before it is sent. The filter's conditions
+     * are SQL text appended as it is (see the class comment); a query without a filter is the table's own SELECT and is not
+     * judged.
      */
     private static void checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull String query, @Nullable DBDDataFilter dataFilter) throws DBCException {
         if (dataFilter == null || !dataFilter.hasFilters() || !dataSource.getContainer().isConnectionReadOnly()) {
             return;
         }
         // The text is split as a script: a statement after the condition is a statement of its own
-        if (SQLReadOnlyCheck.hasWritingStatement(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource),
-            SQLScriptParser.parseScript(dataSource, query))) {
-            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
+        String refusal = SQLReadOnlyCheck.getRefusal(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource),
+            SQLScriptParser.parseScript(dataSource, query));
+        if (refusal != null) {
+            throw new DBCException(refusal);
         }
     }
 

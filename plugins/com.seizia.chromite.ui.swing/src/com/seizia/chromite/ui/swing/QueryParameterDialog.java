@@ -59,8 +59,8 @@ import java.util.Map;
  *     <li>처음 값은 부르는 쪽이 정한다: 라이브러리 쿼리는 이 PC의 마지막 입력값({@link QueryLibraryState}), 없으면 정의의 기본값,
  *     평범한 쿼리 창은 DBeaver의 매개변수 기록({@code SQLQueryParameterRegistry}), 기록에서 연 실행은 기록된 값이다.</li>
  *     <li>조회 쿼리 목록은 대상 연결에서 작업 스레드로 읽는다(필요하면 연결한다). 읽는 동안에도 값을 입력할 수 있다. 조회 쿼리는 사용자가
- *     쓴 글이라 읽기 전용 연결이면 쿼리 창과 같은 판단({@link SqlExecutionSafety#checkReadOnly})을 먼저 거치고, 데이터나 개체를 바꾸는
- *     쿼리는 보내지 않고 다른 읽기 오류처럼 목록 칸의 도구 설명에 거절 글을 보인다. SQL Server·Oracle은 연결의 읽기 전용 설정이 막지 않는다.</li>
+ *     쓴 글이라 읽기 전용 연결이면 쿼리 창과 같은 판단({@link SqlExecutionSafety#checkReadOnly})을 먼저 거치고, 데이터나 개체를 바꾸거나
+ *     세션을 읽기·쓰기로 바꾸는 쿼리는 보내지 않고 다른 읽기 오류처럼 목록 칸의 도구 설명에 거절 글을 보인다. SQL Server·Oracle은 연결의 읽기 전용 설정이 막지 않는다.</li>
  *     <li>실행 단추를 누르면 형식·필수 검사({@link QueryLibraryParameter#validate})를 하고, 틀리면 대화상자 안에 오류를 보여 준다.</li>
  *     <li>스크립트 모드({@link #openForScript})는 엔진이 문장 하나에서 값을 물을 때라 그 문장을 위에 보이고, SWT와 같은 Ignore 단추
  *     (이 스크립트 끝까지 매개변수를 무시)를 둔다. 처음에는 쿼리 창에 별도 대화상자({@code SqlParameterDialog}, 이름·값 표)가 있었으나
@@ -76,6 +76,8 @@ import java.util.Map;
  * - 2026-11-16 숫자 형식 매개 변수 칸이 숫자, 앞의 빼기 부호, 점 하나만 받음({@link NumberInputFilter}, 앱 변경 #142)
  * - 2026-12-11 읽기 전용 연결에서 데이터나 개체를 바꾸는 조회 쿼리는 보내지 않고 거절(앱 변경 277,
  *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
+ * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 조회 쿼리도 그 거절 글로 거절(같은 판단, 앱 변경 326,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 final class QueryParameterDialog extends JDialog {
 

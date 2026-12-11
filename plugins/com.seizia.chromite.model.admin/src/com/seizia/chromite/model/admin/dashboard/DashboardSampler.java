@@ -49,6 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 서버 대시보드 차트의 값을 읽는다(연결 하나, 차트 여러 개).
@@ -69,8 +70,8 @@ import java.util.Map;
  *     그 시각으로 나누어야 초당 값이 고르다. 날짜로 바꾸면 서버의 시간대 없는 시각이 클라이언트 시간대로 읽혀 시간 축이 어긋난다.
  *     시각이 그대로면(서버가 아직 다시 모으지 않음) 차분 점을 만들지 않는다.</li>
  *     <li>차트 질의는 사용자가 쓴 글일 수 있다(작업 공간 설정의 {@code dashboards.xml}에 있는 사용자 정의 차트). 그래서 읽기 전용 연결이면
- *     차트 질의를 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck})을 거치고, 데이터나 개체를 바꾸는 질의는 그 차트의 오류로
- *     거절한다({@link #checkReadOnly}). SQL Server는 연결의 읽기 전용 설정을 무시하고 Oracle은 막지 않아, 전에는 새로 고칠 때마다 실행·커밋됐다.
+ *     차트 질의를 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck#getRefusal})을 거치고, 데이터나 개체를 바꾸거나 세션을
+ *     읽기·쓰기로 바꾸는 질의는 그 차트의 오류로 거절한다({@link #checkReadOnly}). SQL Server는 연결의 읽기 전용 설정을 무시하고 Oracle은 막지 않아, 전에는 새로 고칠 때마다 실행·커밋됐다.
  *     맵 질의({@link DBDashboardMapQuery})는 플러그인 정의에만 있어 사용자가 쓸 수 없으므로 판단하지 않는다.</li>
  * </ul>
  * 같은 작업 안에서만 부른다(직전 값을 들고 있어 여러 스레드에서 동시에 부르지 않는다).
@@ -80,6 +81,9 @@ import java.util.Map;
  * - 2026-11-17 숫자 {@code STAT_TIMESTAMP}(UTC 밀리초)를 받음: Altibase 계열 개요 차트 (docs/chromite/swing-admin-tools.md "Altibase 계열 개요")
  * - 2026-12-11 읽기 전용 연결에서 데이터나 개체를 바꾸는 차트 질의를 보내지 않고 그 차트의 오류로 거절(앱 변경 277,
  *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
+ * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 차트 질의도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}). 차트가 그 질의를 새로 고칠
+ *   때마다 보내 차트 세션이 읽기·쓰기가 되고 다음 질의의 프로시저 호출이 썼다(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
+ *   "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 public final class DashboardSampler {
 
@@ -94,9 +98,9 @@ public final class DashboardSampler {
     private final Map<String, RawPoint> lastRaw = new HashMap<>();
 
     /**
-     * Whether a chart query text changes data or objects ({@link #checkReadOnly}), by text.
+     * The read-only refusal of a chart query text, empty when it is sent ({@link #checkReadOnly}), by text.
      */
-    private final Map<String, Boolean> writingQueries = new HashMap<>();
+    private final Map<String, Optional<String>> refusals = new HashMap<>();
 
     /**
      * Reads the current values of the charts.
@@ -295,19 +299,19 @@ public final class DashboardSampler {
     }
 
     /**
-     * On a read-only connection, refuses a chart query that changes data or objects ({@link SQLReadOnlyCheck}) before it is
-     * sent: the refusal becomes the chart's error. The verdict of a text is kept, as the same queries are read again at
-     * every refresh.
+     * On a read-only connection, refuses a chart query that changes data or objects or switches the session to read-write
+     * ({@link SQLReadOnlyCheck#getRefusal}) before it is sent: the refusal becomes the chart's error. The verdict of a text
+     * is kept, as the same queries are read again at every refresh.
      */
     private void checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull String queryText) throws DBCException {
         if (!dataSource.getContainer().isConnectionReadOnly()) {
             return;
         }
         // The text is split as a script: one chart query may hold several statements
-        boolean writing = writingQueries.computeIfAbsent(queryText, text -> SQLReadOnlyCheck.hasWritingStatement(
-            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, text)));
-        if (writing) {
-            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
+        Optional<String> refusal = refusals.computeIfAbsent(queryText, text -> Optional.ofNullable(SQLReadOnlyCheck.getRefusal(
+            dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), SQLScriptParser.parseScript(dataSource, text))));
+        if (refusal.isPresent()) {
+            throw new DBCException(refusal.get());
         }
     }
 
