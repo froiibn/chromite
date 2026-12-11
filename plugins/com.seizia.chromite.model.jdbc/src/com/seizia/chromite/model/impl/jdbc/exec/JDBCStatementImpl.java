@@ -77,6 +77,10 @@ import java.util.List;
  * - 2026-12-10 실행 끝에서 문맥에 문장의 글과 오류를 넘겨, 문장이 끝낸 트랜잭션을 드라이버 대신 다시 시작하게 하고(SQLite) 그 끝을 문장의 기록
  *   뒤에 기록한다. 쿼리 창의 {@code END}, 스크립트 작업의 {@code ROLLBACK} 뒤 문장이 하나씩 커밋됐다 (앱 변경 315,
  *   docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
+ * - 2026-12-12 다음 결과로 넘어가기({@link #getMoreResults()})와 닫기({@link #close()})도 이 문장의 추적하는 드라이버 호출로 둔다.
+ *   SQL Server는 execute가 돌아온 뒤에도 배치의 나머지를 실행하며 보내고, 드라이버는 그 응답을 이 호출들 안에서 읽는다(닫기는 끝까지
+ *   읽는다). 추적하지 않아 그동안의 중지가 세션 취소로 가서 아무것도 보내지 않았고, 끝나지 않는 배치(오류가 나는 문장의 무한 루프)는
+ *   연결을 끊어야 멈췄다 (앱 변경 325, docs/chromite/transactions.md "실행이 돌아온 뒤의 중지")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -191,6 +195,30 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     private void driverCallEnded() {
         inDriverCall = false;
         connection.getExecutionContext().driverCallEnded();
+    }
+
+    /**
+     * Runs a driver call of this statement after its execute returned, under the statement's block and as its tracked call,
+     * so that a cancel reaches the driver as the statement's cancel. The driver may still run the statement there: SQL Server
+     * sends the rest of a batch while the driver reads it, and closing the statement reads it to the end.
+     */
+    private <T> T callTracked(@NotNull DriverCall<T> call) throws SQLException {
+        this.startBlock();
+        try {
+            this.driverCallStarted();
+            try {
+                return call.call();
+            } finally {
+                this.driverCallEnded();
+            }
+        } finally {
+            this.endBlock();
+        }
+    }
+
+    @FunctionalInterface
+    private interface DriverCall<T> {
+        T call() throws SQLException;
     }
 
     @NotNull
@@ -642,7 +670,14 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         // Close statement
         Throwable closeError = null;
         try {
-            getOriginal().close();
+            if (waitsForConnection()) {
+                callTracked(() -> {
+                    getOriginal().close();
+                    return null;
+                });
+            } else {
+                getOriginal().close();
+            }
         } catch (Throwable e) {
             closeError = e;
         }
@@ -811,7 +846,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     @Override
     public boolean getMoreResults() throws SQLException {
         try {
-            return getOriginal().getMoreResults();
+            return callTracked(() -> getOriginal().getMoreResults());
         } catch (SQLException e) {
             handleMoreResultsError(e);
             throw e;
@@ -871,7 +906,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
     @Override
     public boolean getMoreResults(int current) throws SQLException {
         try {
-            return getOriginal().getMoreResults(current);
+            return callTracked(() -> getOriginal().getMoreResults(current));
         } catch (SQLException e) {
             handleMoreResultsError(e);
             throw e;

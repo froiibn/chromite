@@ -1256,8 +1256,9 @@ Oracle은 첫 실행에서 `runScript` 뒤 Query > Roll Back이 아무것도 하
 
 취소는 **요청한 그 호출에만** 닿는다(`JDBCExecutionContext.sendCancel`).
 
-- 문맥(연결)마다 취소 관문이 있다. 취소는 관문을 쥔 채 대상이 아직 진행 중인지 보고 보낸다. 추적하는 드라이버 호출(문장 실행·결과 열기, 트랜잭션 관리자와
-  세션의 자동 커밋·저장점·저장점 해제·커밋·롤백)은 관문을 지나서 시작하므로, 보내는 동안 다음 호출이 시작하지 않는다.
+- 문맥(연결)마다 취소 관문이 있다. 취소는 관문을 쥔 채 대상이 아직 진행 중인지 보고 보낸다. 추적하는 드라이버 호출(문장 실행·결과 열기·다음 결과로 넘어가기·
+  문장 닫기(2026-12-12, 아래 "실행이 돌아온 뒤의 중지"), 트랜잭션 관리자와 세션의 자동 커밋·저장점·저장점 해제·커밋·롤백)은 관문을 지나서 시작하므로,
+  보내는 동안 다음 호출이 시작하지 않는다.
 - 문장 블록의 취소: 그 문장이 아직 드라이버 호출 안에 있을 때만 보낸다.
 - Chromite Agent 문장의 취소(채팅 중지, MCP 취소 알림, `cancelQuery`)도 같은 관문을 지난다(2026-12-07, 앱 변경 303, 아래 "Chromite Agent 문장").
   에이전트 문장도 문맥의 실행 중인 문장 목록에 들어, 다른 세션의 문장 뒤에서 기다리는 문장에는 쿼리 창 문장처럼 취소를 보내지 않는다(#161 규칙,
@@ -1288,6 +1289,58 @@ Oracle은 첫 실행에서 `runScript` 뒤 Query > Roll Back이 아무것도 하
   Oracle 4783 → 4766 ms(Oracle은 대기 함수가 끝나는 틈에 멈춤).
 - 결과 표 저장 취소(30행 추가, 마지막 문장에서 취소, PostgreSQL 3번): 측정한 빌드에서 고치기 전과 같았다(같은 트랜잭션이 열린 채 30행, 표는 변경 30개를 유지).
   측정한 빌드(10415c236a)에는 앱 변경 295("취소한 저장")가 없었다(290·293만 있었음). 295가 바꾼 취소한 저장의 끝은 이 측정에 들지 않는다.
+- 회귀 테스트는 실행하지 않았다.
+
+### 실행이 돌아온 뒤의 중지 (2026-12-12, 앱 변경 325, `chromite/query-cancel-running-statement`)
+
+#### 문제
+
+SQL Server 쿼리 창에서 문장마다 오류가 나는 끝나지 않는 루프(예: `SET IDENTITY_INSERT … ON` 뒤 열 목록에 ID가 없는 `INSERT`를 되풀이하는 `WHILE`)를
+중지하면 창이 "취소하는 중"에 머물고 중지 단추가 꺼진 채 서버의 요청이 계속 돌았다. 다른 세션에서 그 세션을 끝내야(`KILL`) 멈췄다.
+
+#### 원인
+
+- SQL Server는 execute가 돌아온 뒤에도 배치의 나머지를 실행하며 결과와 오류를 보낸다. 드라이버는 그것을 `Statement.getMoreResults`, 결과 읽기,
+  `Statement.close`(남은 응답을 끝까지 읽음) 안에서 읽는다. 끝나지 않는 배치에서는 이 호출들이 끝나지 않는다.
+- 중지는 그 순간 가장 안쪽 블록 하나에만 한 번 취소를 보낸다(`AbstractJob.canceling`). 문장의 블록과 추적하는 드라이버 호출은 execute와 결과 열기에만
+  있었으므로 위 호출 중에는 가장 안쪽 블록이 세션이었다. 세션 취소(`JDBCConnectionImpl.cancelBlock` → `cancelCurrentExecution`)는 SQL Server와
+  MariaDB/MySQL에서 블록 스레드 인터럽트뿐이고 그 스레드는 추적 호출 안에서만 있으므로 아무것도 보내지 않았다. 드라이버의 `Statement.cancel()`은 이때도
+  배치를 멈출 수 있었다(mssql-jdbc는 지금 명령에 attention을 보냄).
+- 스크립트의 오류 넘어 읽기(`SQLBatchErrors`)는 취소된 모니터를 보고 다음 결과 읽기를 멈추지만, 이어지는 닫기가 남은 응답을 끝없이 읽었다(스레드 덤프:
+  `SQLQueryExecuteJob.closeStatement` → `JDBCStatementImpl.close` → `SQLServerStatement.closeInternal` → `TDSCommand.close` → `getNextResult`).
+- PostgreSQL·Oracle은 세션 취소가 연결 단위 취소(`cancelQuery`, `Connection.cancel`)라 같은 자리에서도 멈췄다.
+
+#### 고친 것 (`com.seizia.chromite.model.jdbc`)
+
+`JDBCStatementImpl.getMoreResults()`·`getMoreResults(int)`와 `close()`의 드라이버 닫기를 execute·결과 열기처럼 그 문장의 블록 안, 추적하는 드라이버 호출로
+부른다(`callTracked`). 그동안의 중지는 문장 블록의 취소가 되어 관문 아래에서 `Statement.cancel()`을 보낸다(297 규칙 그대로: 그 호출이 진행 중일 때만).
+드라이버 호출이 없는 문장(`JDBCFakeStatementImpl`, `waitsForConnection()`이 false)의 닫기는 전처럼 추적하지 않는다. 세션을 닫거나 커밋·롤백하지 않는다.
+
+이 문장을 쓰는 모든 경로가 같다: 쿼리 창 실행(F5)과 SQL 스크립트 작업(`SQLScriptProcessor`의 `SQLBatchErrors.nextResults`), 데이터 내보내기와 결과 표 읽기의
+문장 닫기, `JDBCStatement`로 `getMoreResults`를 부르는 SQL Server 실행 계획(`SQLServerQueryPlanner`)·SQL Server Agent 작업 읽기(`SQLServerAgentSql`)·
+유지 관리(`MaintenanceDialect`). 드라이버 문장을 직접 쓰는 곳(SQL Server 실행 추적·백업 복원, Chromite Agent 도구)은 이 경로를 지나지 않아 바뀌지 않는다.
+
+#### 확인 (시험 VM, 스크래치 작업 공간, 시험 DB `chr_325`, 자동 커밋, 실행 8초 뒤 중지, 서버 요청은 다른 세션에서 2초마다 봄)
+
+| DB | 문장 | 고치기 전 | 고친 뒤 |
+|---|---|---|---|
+| SQL Server 2022 | 오류가 나는 루프(위), 단추·메뉴·Alt+Pause | 45초 넘게 "취소하는 중", 중지 꺼짐, 메시지 없음, 서버 요청 계속(열린 트랜잭션 0). 다른 세션에서 끝냄 | 셋 다 0.3초에 "쿼리가 취소되었습니다", 다음 폴링부터 요청 없음, 같은 세션(SPID)으로 다음 문장 실행, 행 0 |
+| SQL Server | 같은 루프, `BEGIN TRANSACTION`과 `INSERT` 1행 뒤 | (측정 안 함) | 0.3초에 멈춤, `@@TRANCOUNT` 1, 행 1 그대로(롤백되지 않음), 상태 표시줄 "열린 트랜잭션 (변경 있음)". 입력한 `ROLLBACK`으로 끝냄 |
+| SQL Server | `WAITFOR DELAY '00:01:00'`, 큰 교차 조인 `COUNT_BIG`, 오류 없는 `WHILE 1 = 1` | 0.3초(단추·메뉴·키) | 0.3초 |
+| SQL Server | 여러 결과와 중간 오류(`SELECT 1`, `SELECT 1/0`, `SELECT 2`) | — | 결과 2개, 오류 메시지 8134, 전과 같음 |
+| PostgreSQL 17 | `pg_sleep(60)`, `generate_series` 교차 조인, 끝없는 `DO` 루프 | 0.3초 | 0.3초 |
+| MariaDB 11.8 | `SLEEP(60)`, 시퀀스 교차 조인, 끝없는 `BEGIN NOT ATOMIC` 루프 | 0.3–0.5초 | 0.5초 |
+| Oracle 26ai | `DBMS_SESSION.SLEEP(60)`, `CONNECT BY` 교차 조인, 끝없는 PL/SQL 루프 | 4.4초, 0.3초, 0.3초 | 1.3초, 0.3초, 0.3초 |
+
+#### 한계
+
+- **결과 값을 읽는 중의 중지는 여전히 SQL Server·MariaDB/MySQL에서 드라이버에 닿지 않는다.** 결과 읽기(`ResultSet.next`, `getObject` 등)는 추적하지 않아
+  그때의 가장 안쪽 블록은 세션이다. 행 사이에서는 읽기 반복이 취소를 보고 멈추지만, 서버가 다음 행이나 긴 값(`varchar(max)`)의 나머지를 늦게 보내면 그 읽기
+  안에서 기다린다(측정: 긴 값 3행 뒤에 오래 걸리는 집계 행이 오는 `UNION ALL`, 중지 20초 뒤에도 실행 중, 고치기 전과 같음, 스레드 덤프
+  `SQLServerResultSet.getObject` → `PLPInputStream`). 결과 읽기를 추적하려면 행·값마다 관문을 지나야 하고, 메타데이터 읽기의 세션 취소(#161)도 바뀌므로
+  이번에 넣지 않았다.
+- 문장의 두 호출 사이(다음 결과 읽기가 돌아오고 다음 호출이나 닫기가 시작하기 전)에 눌린 중지는 세션 블록에 가므로 297 "한계"의 "문장 사이"와 같이 보내지
+  않는다. 끝없는 배치에서는 스레드가 거의 늘 호출 안에 있어 측정에서는 일어나지 않았다(단추·메뉴·키·트랜잭션 안 4번 모두 멈춤).
 - 회귀 테스트는 실행하지 않았다.
 
 ### Chromite Agent 문장 (2026-12-07, 앱 변경 303, `chromite/agent-sql-cancel-gate`)
@@ -1982,3 +2035,8 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   (영향받을 수 있는 기능: SQLite 수동 커밋 연결의 모든 문장 실행 끝과 그 뒤 쿼리 관리자 기록·상태 줄·트랜잭션 로그, 쿼리 창의 COMMIT·ROLLBACK 문장,
   스크립트 작업, 데이터 전송·적재, Chromite Agent SQL 도구와 "단일 연결 사용" 연결의 공유 세션 알림·`transactionOpen`, 모든 DB의
   `JDBCStatementImpl.afterExecute`와 `JDBCExecutionContext.statementExecuteEnded`)
+- 2026-12-12 "늦은 취소"에 "실행이 돌아온 뒤의 중지" 추가(`chromite/query-cancel-running-statement`, 앱 변경 325): 문장의 다음 결과로 넘어가기와 닫기를
+  그 문장의 추적하는 드라이버 호출로 둬, 그동안의 중지가 `Statement.cancel()`을 보낸다. SQL Server에서 오류가 나는 끝나지 않는 루프가 중지로 멈추지 않고
+  닫기가 남은 응답을 끝없이 읽던 것. "규칙"의 추적 호출 목록을 고침. 결과 값을 읽는 중의 중지는 한계로 남김. 회귀 테스트는 실행하지 않았다(영향받을 수 있는
+  기능: 모든 DB의 쿼리 창 실행·중지와 여러 결과 배치, SQL 스크립트 작업, 결과 표·데이터 내보내기의 문장 닫기, SQL Server 실행 계획·Agent 작업·유지 관리,
+  취소 관문을 지나는 다른 호출의 시작)
