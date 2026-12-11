@@ -18,6 +18,7 @@
 
 package com.seizia.chromite.ext.mssql;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
@@ -26,6 +27,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
@@ -57,6 +59,11 @@ import java.util.regex.Pattern;
 
 /**
  * SQLServerUtils
+ *
+ * 변경 이력:
+ * - 2026-12-11 Chromite: 정의 읽기({@link #extractSource})가 NULL 행(암호화된 모듈, VIEW DEFINITION 권한 없음)을 글 "null"로 잇지 않고,
+ *   정의가 없으면 읽을 수 없다는 주석을 돌려줌. 전에는 DDL 보기·수정·스키마 비교가 "null"을 정의로 쓰고 비교 스크립트가 156 오류로 멈췄다
+ *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  */
 public class SQLServerUtils {
 
@@ -265,11 +272,11 @@ public class SQLServerUtils {
         SQLServerDataSource dataSource = object.getDataSource();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read source code")) {
             String sqlQuery = selectObjectDefinitionDescriptionSQL(monitor, object, false);
-            return doRequestObjectDefinition(session, sqlQuery);
+            return doRequestObjectDefinition(session, object, sqlQuery);
         } catch (SQLException e) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read source code fallback to default function")) {
                 String sqlQuery = selectObjectDefinitionDescriptionSQL(monitor, object, true);
-                return doRequestObjectDefinition(session, sqlQuery);
+                return doRequestObjectDefinition(session, object, sqlQuery);
             } catch (SQLException secondException) {
                 throw new DBDatabaseException(secondException, dataSource);
             }
@@ -559,17 +566,41 @@ public class SQLServerUtils {
         return null;
     }
 
+    /**
+     * The definition of the object, or a comment saying it can't be read when the server gives none (a module created
+     * {@code WITH ENCRYPTION}, or no VIEW DEFINITION permission), as other drivers put a "-- … not available" comment in its
+     * place: the DDL view shows why, and readers that need a statement (Schema Compare, Modify) see only a comment.
+     */
     @NotNull
-    private static String doRequestObjectDefinition(@NotNull JDBCSession session, @NotNull String sqlQuery)
-    throws DBCException, SQLException {
+    private static String doRequestObjectDefinition(
+        @NotNull JDBCSession session,
+        @NotNull SQLServerObject object,
+        @NotNull String sqlQuery
+    ) throws DBCException, SQLException {
         try (JDBCPreparedStatement dbStat = session.prepareStatement(sqlQuery)) {
             try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                StringBuilder sql = new StringBuilder();
-                while (dbResult.nextRow()) {
-                    sql.append(dbResult.getString(1));
+                String definition = readDefinitionRows(dbResult);
+                if (!CommonUtils.isEmptyTrimmed(definition)) {
+                    return definition;
                 }
-                return sql.toString();
+                return NLS.bind(SQLServerMessages.source_unavailable, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI));
             }
         }
+    }
+
+    /**
+     * The definition text of the rows of a definition query (first column), joined. A NULL row adds nothing: the catalog
+     * gives NULL for an encrypted module ({@code sys.sql_modules.definition}, {@code OBJECT_DEFINITION}, {@code syscomments.text}).
+     */
+    @NotNull
+    public static String readDefinitionRows(@NotNull JDBCResultSet dbResult) throws DBCException, SQLException {
+        StringBuilder sql = new StringBuilder();
+        while (dbResult.nextRow()) {
+            String part = dbResult.getString(1);
+            if (part != null) {
+                sql.append(part);
+            }
+        }
+        return sql.toString();
     }
 }

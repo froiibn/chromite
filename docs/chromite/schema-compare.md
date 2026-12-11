@@ -431,6 +431,21 @@ SQL Server는 뷰·프로시저·함수·트리거의 글(`sys.sql_modules.defin
   표를 만들고 `idb.id`에 주석 하나. 실행 뒤 `sys.identity_columns`가 원본과 같고, 다시 비교하면 같은 객체 3, `idb`만 `자동 생성: 원본 true (5, 2), 대상 true (1, 1)`.
   고치기 전에는 세 표 모두 `IDENTITY(1,1)`이었고 `idb`를 포함해 같은 객체 4였다.
 
+### 읽을 수 없는 정의 (2026-12-11, 앱 변경 322)
+
+SQL Server는 `WITH ENCRYPTION`으로 만든 뷰·프로시저·함수·트리거의 정의를 주지 않는다(`sys.sql_modules.definition`, `OBJECT_DEFINITION`이 NULL).
+VIEW DEFINITION 권한이 없을 때도 같다.
+
+- 드라이버(`SQLServerUtils.extractSource`)는 NULL 행을 잇지 않고, 정의가 비면 정의 자리에 주석 한 줄을 돌려준다:
+  `-- <개체>의 원본을 읽을 수 없습니다(암호화되었거나 VIEW DEFINITION 권한이 없습니다).` 문구는 실행 추적의 같은 경우 문구와 같다.
+  다른 드라이버가 정의 자리에 두는 `-- View definition not available` 같은 주석과 같은 길이다. DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다.
+  전에는 JDBC의 NULL이 글 `null`로 이어져 DDL 보기에 `null;`, 스크립트에 `null` 문장이 들어갔다.
+- 비교(`SchemaComparer.readDefinition`)는 주석뿐인 글을 정의가 없는 것으로 본다(그 객체 DB의 방언으로 주석을 걷어 내고 남는 글이 없으면).
+  - 정의 비교: 양쪽 중 하나라도 정의가 없으면 같다고도 다르다고도 하지 않고 "비교하지 않은 객체"로 센다. 전에는 암호화된 두 모듈이 본문이 달라도 `null` = `null`로 같게 나왔다.
+  - 스크립트: 문장을 쓰지 않고 `-- <개체>: 원본에 복사할 정의가 없습니다.` 주석을 남긴다(정의가 빈 객체와 같은 주석). 대상의 객체는 지우지 않는다.
+    전에는 `null` / `GO`가 들어가 실행이 156 오류("Incorrect syntax near the keyword 'null'")로 멈췄다.
+  - 주석뿐인 정의를 돌려주는 다른 드라이버의 객체도 같이 다룬다(전에는 주석이 "정의"로 비교되고 스크립트에 주석만 남은 만들기가 들어갔다).
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -536,3 +551,8 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   SQL Server IDENTITY 시작값·증가값을 비교하고 새 열에 옮김(`ext.mssql` `SQLServerTableColumn`·`SQLServerTableColumnManager`, `cmp.simple`). 위 "SQL Server: 주석과 모듈의 배치",
   "SQL Server IDENTITY 시작값·증가값". 알려진 한계의 IDENTITY 줄을 고침. 회귀 테스트는 실행하지 않았다. 영향을 받을 수 있는 기능: SQL Server의 Schema Compare 스크립트 글,
   SQL Server 열의 DDL 보기·테이블 디자이너의 새 IDENTITY 열 DDL(시작값·증가값을 읽은 그대로 씀), 같은 종류 DB 비교의 자동 생성 차이.
+- 2026-12-11 SQL Server 암호화된 모듈의 정의가 글 `null`로 비교·복사되던 것을 고침(앱 변경 322, `chromite/mssql-encrypted-module-null`, 위 "읽을 수 없는 정의"):
+  드라이버가 정의 자리에 읽을 수 없다는 주석을 두고, 비교는 주석뿐인 정의를 정의 없음으로 본다. `ext.mssql`·`cmp.simple`·`ui.swing`.
+  고치기 전과 고친 빌드에서 화면으로 확인했다(암호화된 뷰·프로시저·함수·트리거, 대조로 암호화하지 않은 뷰·프로시저와 MariaDB 비교 스크립트는 같음).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버의 정의 비교와 정의 객체 만들기·바꾸기(주석뿐인 정의), SQL Server 정의 읽기
+  (DDL 보기, SQL 생성 ▸ DDL, Modify, 일반 메타 모델의 프로시저·트리거 소스).

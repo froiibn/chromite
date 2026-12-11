@@ -61,6 +61,8 @@ import java.util.Map;
  *   {@code CREATE OR REPLACE VIEW}로 바꾸던 분기를 지움. 이 메타 모델의 개체는 {@code GenericView}·{@code GenericProcedure}·
  *   {@code GenericTableBase}의 하위 클래스라 {@code SQLServerView}(전용 SQL Server 드라이버의 {@code JDBCTable} 하위 클래스)일 수 없어
  *   닿지 않는 코드였다. SQL Server에는 {@code CREATE OR REPLACE VIEW}도 없다 (앱 변경 265, docs/chromite/model-fixes.md)
+ * - 2026-12-11 Chromite: 소스 읽기가 NULL 행(암호화된 모듈)을 글 "null"로 잇지 않음({@code SQLServerUtils.readDefinitionRows})
+ *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -341,11 +343,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                     dbStat.setString(2, name);
                 }
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                    StringBuilder sql = new StringBuilder();
-                    while (dbResult.nextRow()) {
-                        sql.append(dbResult.getString(1));
-                    }
-                    return sql.toString();
+                    return SQLServerUtils.readDefinitionRows(dbResult);
                 }
             }
         } catch (SQLException e) {
