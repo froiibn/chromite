@@ -109,11 +109,10 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 원인 1(고침): `SQLSearchUtils.findObjectsByFQN`은 따옴표를 뗀 이름으로 한 번, DB의 대소문자로 바꾼 이름으로 한 번 찾는다. 두 이름이 같아도
     (이미 소문자인 PostgreSQL 이름, 이미 대문자인 Oracle 이름) 두 번째를 다시 해서 같은 조회가 두 번 나갔다. 지금은 바꾼 이름이 같으면 두 번째를
     하지 않는다. 이 함수를 쓰는 자동완성·의미 분석의 이름 찾기도 같이 줄어든다.
-  - 원인 2(남김, 아래 "남긴 것"): 남은 4개는 빈 스키마(또는 인덱스·제약 조건이 없는 스키마)의 목록을 읽은 결과가 비었을 때 모델 캐시가 "다 읽었다"고
-    기억하지 않아서다(`JDBCCompositeCache.loadObjects`, `JDBCStructCache.loadChildren`, `com.seizia.chromite.model.jdbc`). PostgreSQL은 인덱스 캐시가
-    다 읽히지 않았으면 제약 조건 캐시를 먼저 읽어서(`PostgreSchema.IndexCache.loadObjects`) 둘 다 다시 나간다. MariaDB·MySQL은 빈 데이터베이스에서
-    없는 이름마다 `COLUMNS`·`STATISTICS` 조회가 다시 나간다. 이번 범위(`model.sql`, `ui.swing`, 드라이버 하나)를 넘어 고치지 않았다.
-  - SQL Server·Oracle과 테이블·인덱스가 있는 스키마는 처음 한 번만 읽고 다시 묻지 않는다(아래 "확인 (2026-12-11, 앱 변경 274)").
+  - 원인 2(앱 변경 323에서 고침): 남은 4개는 빈 스키마(또는 인덱스·제약 조건이 없는 스키마)의 목록을 읽은 결과가 비었을 때 모델 캐시가 "다 읽었다"고
+    기억하지 않아서였다(`JDBCCompositeCache.loadObjects`, `JDBCStructCache.loadChildren`, `com.seizia.chromite.model.jdbc`). 지금은 오류 없이 끝난
+    빈 읽기도 기억해, 빈 스키마에서도 없는 이름의 목록 조회는 스키마마다 처음 한 번뿐이다(PostgreSQL·MariaDB·MySQL 두 번째부터 0개, Oracle은 이름 하나씩
+    묻는 패키지 조회 1개). 자세한 것은 [model-fixes.md](model-fixes.md) "성공한 빈 읽기".
 - 의미 모델에서 위치로 기호를 찾으려면 문장의 기호를 문맥에 등록해야 한다(SWT `SQLBackgroundParsingJob`이 `registerToken`으로 함).
   `recognizeStatement`가 등록한다. 자동완성 문맥은 이 등록을 읽지 않으므로 자동완성 동작은 바뀌지 않는다.
 - 이름 토큰: 일반 이름, 따옴표 이름(`"이름"`, 역따옴표), SQL Server `[이름]`(SQL 토큰 생성기가 전처리기 토큰으로 읽음), 함수 이름.
@@ -419,10 +418,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 
 ## 남긴 것
 
-- 빈 목록을 다시 읽는 조회(앱 변경 274): 빈 스키마·데이터베이스나 인덱스·제약 조건이 없는 스키마에서 없는 이름을 찾을 때마다 PostgreSQL은 조회 2~4개,
-  MariaDB·MySQL은 8개를 다시 보낸다(위 S35 "없는 이름의 메타데이터 조회"). 고치려면 `com.seizia.chromite.model.jdbc`의 `JDBCCompositeCache`·
-  `JDBCStructCache`가 성공한 빈 읽기를 "다 읽었다"로 기억해야 한다(모든 JDBC 드라이버에 영향, 따로 결정).
-
 - Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
   그래서 Oracle의 한정하지 않은 `dual`, `all_tables`, `NVL`은 마우스 올림·Ctrl+클릭 모두 찾지 못한다(앱 변경 262 확인).
 - 앱 변경 262에서 남긴 것(마우스 올림·Ctrl+클릭 모두 찾지 못함):
@@ -464,3 +459,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   이름이 같으면 하지 않아 PostgreSQL 없는 이름의 조회가 8개에서 4개로. 빈 목록을 다시 읽는 캐시 원인은 "남긴 것". "키워드·자료형 색의 단어",
   "없는 이름의 메타데이터 조회", "확인 (2026-12-11, 앱 변경 274)" 절(앱 변경 274, `chromite/name-lookup-not-found`). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 마우스 올림, Ctrl+클릭, `findObjectsByFQN`을 쓰는 자동완성·의미 분석의 이름 찾기
+- 2026-12-12 S35 "없는 이름의 메타데이터 조회"의 원인 2를 고침: 모델 캐시가 오류 없이 끝난 빈 목록 읽기도 기억해 빈 스키마에서 없는 이름마다 목록을 다시
+  읽지 않음. "남긴 것"에서 그 항목을 지움(앱 변경 323, `chromite/jdbc-cache-empty-read`, [model-fixes.md](model-fixes.md) "성공한 빈 읽기").
+  회귀 테스트는 실행하지 않았다.

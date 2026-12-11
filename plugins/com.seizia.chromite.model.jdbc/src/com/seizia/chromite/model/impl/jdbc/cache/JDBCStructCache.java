@@ -42,6 +42,11 @@ import java.util.*;
 /**
  * JDBC structured objects cache.
  * Stores objects themselves and their child objects.
+ *
+ * 변경 이력:
+ * - 2026-12-12 Chromite: 모든 객체의 자식을 한 번에 읽은 결과가 비어도 "읽었다"를 기억함({@link #loadChildren}, forObject 없음).
+ *   빈 스키마에서 없는 이름을 찾을 때마다 열 목록 조회가 다시 나갔다. 결과가 빈데 객체가 있으면(한 번에 읽지 못하는 드라이버) 객체마다
+ *   빈 자식 목록을 두지 않아 객체별 읽기는 그대로다(앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
  */
 public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT>
@@ -149,18 +154,19 @@ public abstract class JDBCStructCache<OWNER extends DBSObject, OBJECT extends DB
                             }
                         }
                         if (forObject == null) {
-                            if (objectMap.isEmpty()) {
-                                // Nothing was read. May be it means empty list of children
-                                // but possibly this feature is not supported [JDBC: SQLite]
-                            } else {
+                            // Nothing read may also mean that the driver cannot read the children of all objects at
+                            // once [JDBC: SQLite]: then the objects get no empty children list here and each object
+                            // still reads its own (forObject). The read itself is remembered either way, also in an
+                            // empty container, so that every lookup does not run it again
+                            if (!objectMap.isEmpty()) {
                                 // Now set empty column list for other tables
                                 for (OBJECT tmpObject : getAllObjects(monitor, owner)) {
                                     if (!isChildrenCached(tmpObject) && !objectMap.containsKey(tmpObject)) {
                                         cacheChildren(tmpObject, new ArrayList<>());
                                     }
                                 }
-                                this.childrenCached = true;
                             }
+                            this.childrenCached = true;
                         } else if (!objectMap.containsKey(forObject)) {
                             cacheChildren(forObject, new ArrayList<>());
                         }

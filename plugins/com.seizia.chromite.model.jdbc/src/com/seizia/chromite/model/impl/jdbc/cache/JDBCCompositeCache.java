@@ -48,6 +48,11 @@ import java.util.*;
  * Each row object name is unique within main object.
  * <p>
  * Examples: table index, constraint.
+ *
+ * 변경 이력:
+ * - 2026-12-12 Chromite: 소유자 전체를 읽은 결과가 비어도 전체 목록으로 기억함({@link #loadObjects}, forParent 없음). 빈 스키마나 인덱스·
+ *   제약 조건이 없는 스키마에서 없는 이름을 찾을 때마다 목록 조회가 다시 나갔다. 드라이버가 지원하지 않는다고 거절한 읽기는 기억하지 않음
+ *   (앱 변경 323, docs/chromite/model-fixes.md "성공한 빈 읽기")
  */
 public abstract class JDBCCompositeCache<
     OWNER extends DBSObject,
@@ -291,6 +296,7 @@ public abstract class JDBCCompositeCache<
         }
 
         Map<PARENT, Map<String, ObjectInfo>> parentObjectMap = new LinkedHashMap<>();
+        boolean readNotSupported = false;
 
         // Load index columns
         DBPDataSource dataSource = owner.getDataSource();
@@ -379,6 +385,7 @@ public abstract class JDBCCompositeCache<
         } catch (SQLException ex) {
             if (JDBCUtils.isFeatureNotSupportedError(dataSource, ex)) {
                 log.debug("Error reading cache " + getClass().getSimpleName() + ", feature not supported: " + ex.getMessage());
+                readNotSupported = true;
             } else {
                 throw new DBDatabaseException(ex, dataSource);
             }
@@ -393,7 +400,10 @@ public abstract class JDBCCompositeCache<
         // Fill global cache
         synchronized (this) {
             synchronized (objectCache) {
-                if (forParent != null || !parentObjectMap.isEmpty()) {
+                // A read of the whole owner that ended without error is the global list, also when it found nothing
+                // (an empty schema, a schema without indexes): otherwise every lookup by name runs it again. A read the
+                // driver refused as not supported is not remembered
+                if (forParent != null || !readNotSupported) {
                     if (forParent == null) {
                         // Cache global object list
                         List<OBJECT> globalCache = new ArrayList<>();
@@ -415,9 +425,6 @@ public abstract class JDBCCompositeCache<
                         this.invalidateObjects(monitor, owner, new CacheIterator());
                     }
                 }
-
-                // Cache data in individual objects only if we have read something or have certain parent object
-                // Otherwise we assume that this function is not supported for mass data reading
 
                 // All objects are read. Now assign them to parents
                 for (Map.Entry<PARENT, Map<String, ObjectInfo>> colEntry : parentObjectMap.entrySet()) {
