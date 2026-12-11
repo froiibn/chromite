@@ -105,6 +105,8 @@ import java.util.Set;
  *   "Not committed: the server rolled back …", 서버에 변경을 쥔 트랜잭션이 없으면 "Nothing to commit …". 전에는 PostgreSQL이 COMMIT을
  *   롤백으로 끝내도 "Committed"라고 썼다(드라이버가 오류 없이 돌아옴). 보내는 것은 그대로 사용자가 고른 커밋이다. 앱 변경 282
  *   (docs/chromite/transactions.md "실행 중인 작업의 트랜잭션 상태")
+ * - 2026-12-11 무시한 오류 수를 실행 결과 글의 맨 앞에 둠: Database Tasks의 마지막 결과 칸이 결과 글을 한 줄로 보이고 기본 너비에서
+ *   끝을 잘라, 오류를 건너뛴 실행이 깨끗한 성공처럼 보였다. 앱 변경 318 (docs/chromite/swing-database-tasks.md "건너뛴 오류")
  */
 public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTransformer {
 
@@ -139,9 +141,10 @@ public class SQLScriptExecuteHandler implements DBTTaskHandler, DBTTaskImportTra
         executeWithSettings(runnableContext, task, locale, log, logStream, listener, settings);
         DBTTaskRunStatus status = DBTTaskRunStatus.makeStatisticsStatus(totalStatistics);
         if (failedStatements > 0) {
-            // The run succeeds as "ignore errors" asks (a run has no state between success and failure): the result says how many failed
+            // The run succeeds as "ignore errors" asks (a run has no state between success and failure): the result says how many failed.
+            // The count goes first: the Database Tasks table shows the text in one line and cuts its end at the column's default width
             String failed = NLS.bind(DTMessages.sql_script_task_errors_ignored, failedStatements);
-            status.setResultMessage(status.getResultMessage() == null ? failed : status.getResultMessage() + ", " + failed); //$NON-NLS-1$
+            status.setResultMessage(status.getResultMessage() == null ? failed : failed + ", " + status.getResultMessage()); //$NON-NLS-1$
         }
         return status;
     }
