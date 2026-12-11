@@ -55,6 +55,9 @@ import java.util.List;
  * - 2026-11-17 Chromite: {@link #getPrefixedStatementSubquery}, {@link #getStatementPrefixProposals}를 추가. 접두어가 있는 SELECT를 하위
  *   질의로 감싸는 형태(서버마다 다름, 괄호 안 접두어는 거절됨)와 입력 중인 접두어의 자동 완성을 방언이 알린다. 기본은 "없음"이라 다른
  *   데이터베이스는 그대로다(앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-12 Chromite: {@link #getExecutableCommentPrefixes}를 추가. 서버가 내용을 문장으로 실행하는 주석(MySQL·MariaDB 실행 주석)을 방언이
+ *   알려, 읽기 전용 판단이 그 내용을 주석으로 건너뛰지 않게 한다. 기본은 없음(다른 데이터베이스는 그대로)
+ *   (앱 변경 327, docs/chromite/swing-sql-exec-safety.md "MariaDB·MySQL 실행 주석과 SET STATEMENT")
  */
 public interface SQLDialect {
 
@@ -476,6 +479,18 @@ public interface SQLDialect {
      * @return comment prefixes or null if single line comments are nto supported
      */
     String[] getSingleLineComments();
+
+    /**
+     * The openings of block comments whose content the server runs as statement text (MySQL and MariaDB {@code /*!},
+     * MariaDB {@code /*M!}). A version number (digits) may follow the opening; the content ends where the block comment
+     * ends. Checks that judge what a statement does read such content as part of the statement, not as a comment.
+     *
+     * @return an empty array when the server runs no comment content (every dialect unless it declares some)
+     */
+    @NotNull
+    default String[] getExecutableCommentPrefixes() {
+        return new String[0];
+    }
 
     /**
      * True if anonymous SQL blocks must be finished with delimiter

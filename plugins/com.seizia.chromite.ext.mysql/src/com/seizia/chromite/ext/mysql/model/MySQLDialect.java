@@ -87,6 +87,9 @@ import java.util.regex.Pattern;
  * - 2026-12-03 Chromite: {@link #generateStoredProcedureCall}: 프로시저의 {@code { CALL … }} 뒤에 문장 구분자 {@code ;}를 둔다.
  *   SQL 생성 ▸ CALL에서 루틴 둘 이상의 글이 구분자 없이 이어져 F5가 한 문장으로 보내 1064 등으로 실패했다(앱 변경 #228,
  *   docs/chromite/swing-explorer-object-actions.md "SQL 생성 ▸ CALL의 MySQL·MariaDB 글").
+ * - 2026-12-12 Chromite: {@link #getExecutableCommentPrefixes}: 서버가 실행하는 주석({@code /*!}, MariaDB {@code /*M!})을 알린다. 읽기 전용
+ *   판단이 그 안의 쓰는 문장과 읽기·쓰기 전환을 주석으로 건너뛰어 보냈다(앱 변경 327, docs/chromite/swing-sql-exec-safety.md
+ *   "MariaDB·MySQL 실행 주석과 SET STATEMENT").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -607,6 +610,17 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     @Override
     public String[] getSingleLineComments() {
         return new String[] { "-- ", "--\t", "#" };
+    }
+
+    /**
+     * MySQL and MariaDB run the content of {@code /*!} comments (with or without a version number), MariaDB also of
+     * {@code /*M!} comments. MariaDB uses this dialect too, so a MySQL connection declares the MariaDB form as well: MySQL
+     * keeps it a comment, and the read-only check then only refuses a statement the server would not run.
+     */
+    @NotNull
+    @Override
+    public String[] getExecutableCommentPrefixes() {
+        return new String[] { "/*!", "/*M!" };
     }
 
     @Override

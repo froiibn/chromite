@@ -6,7 +6,8 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 쿼리 창 밖에서 데이터베이스를 바꾸는 작업(네이티브 도구, 복원, 유지 관리)의 거절(앱 변경 226, 아래 "읽기 전용 연결의 작업 거절"),
 저장된 SQL 도구 작업의 거절과 실행 문맥(앱 변경 233·235, 아래 "저장된 SQL 도구 작업"),
 SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결"),
-읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리")이다.
+읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
+MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT")이다.
 
 ## 목적
 
@@ -893,9 +894,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
     "읽기 전용 연결이라 세션을 읽기·쓰기로 바꾸는 문장은 실행하지 않습니다." / "Read-only connection: statements that switch the session to read-write are not run."
     (`ModelSQLMessages.model_sql_exec_read_only_switch_refused`). 두 종류를 함께 거절하면 두 글을 모두 적는다.
   - 읽기 전용이 아닌 연결은 바뀌지 않는다. 읽기 전용으로 바꾸는 문장(`READ ONLY`, `= on`)과 다른 SET·RESET·DISCARD는 전처럼 보낸다.
-- **판단이 놓치는 것.** MariaDB·MySQL의 실행 주석(`/*!50605 SET SESSION TRANSACTION READ WRITE */`)은 서버가 실행하지만 판단기는 주석으로 건너뛴다.
-  이것은 판단기 전체(쓰는 문장 판단 포함)의 문제라 이 변경에서 고치지 않았다. Oracle 블록 안의 `SET TRANSACTION READ WRITE`(`BEGIN … END;`)는
-  `BEGIN` 머리 때문에 바꾸는 문장으로 잡힌다.
+- **실행 주석.** MariaDB·MySQL의 실행 주석 안의 바꾸는 문장(`/*!50605 SET SESSION TRANSACTION READ WRITE */`)도 거절한다(앱 변경 327, 아래
+  "MariaDB·MySQL 실행 주석과 SET STATEMENT"). Oracle 블록 안의 `SET TRANSACTION READ WRITE`(`BEGIN … END;`)는 `BEGIN` 머리 때문에 바꾸는 문장으로 잡힌다.
 
 ### 남은 결정: 쿼리 창과 다른 경로
 
@@ -942,8 +942,73 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
   "실행하지 않은 시작 쿼리: …"이고, 켜짐의 알림은 연결 이름 제목에 같은 두 줄이다.
 - 판단 확인(후 빌드, 실행하지 않고 판단만): 위 "바꾸는 형식"은 다섯 DB에서 모두 바꾸는 문장으로, `READ ONLY`·`= on`·`TO 'on'`, 다른 변수의 SET·`set_config`,
   `SET @transaction_read_only`(사용자 변수), `SELECT 'READ WRITE'`, `BEGIN`, `START TRANSACTION [READ ONLY]`, `RESET search_path`, `DISCARD PLANS`, `USE`,
-  SQL Server의 SET 넷은 바꾸지 않는 문장으로 나왔다. 실행 주석 형식만 놓친다(위 "판단이 놓치는 것").
+  SQL Server의 SET 넷은 바꾸지 않는 문장으로 나왔다. 실행 주석 형식만 놓쳤다(앱 변경 327에서 고침, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT").
 - 끝난 뒤 열린 트랜잭션은 SQL Server·PostgreSQL·MariaDB·MySQL 모두 0. 시험 표·프로시저·데이터베이스·사용자는 지우고 카탈로그에서 없음을 확인했다.
+
+## MariaDB·MySQL 실행 주석과 SET STATEMENT (2026-12-12, 앱 변경 327)
+
+MariaDB·MySQL은 `/*! … */`(뒤에 버전 번호가 붙을 수 있음)의 내용을 문장으로 실행하고, MariaDB는 `/*M! … */`도 실행한다. 덤프 파일이 쓰는 형식이다.
+판단기(`SQLReadOnlyCheck`)는 이것을 주석으로 건너뛰어, 읽기 전용 연결에서 그 안의 쓰는 문장과 읽기·쓰기 전환을 모든 경로(쿼리 창, 예약 실행, 스크립트 작업,
+내보내기, 조회 쿼리, 대시보드 차트, 테이블 필터, 시작 쿼리)에서 보냈다. MariaDB `SET STATEMENT 변수=값 FOR <문장>`도 머리가 SET이라 뒤의 문장을 보지 않았다.
+
+- **서버가 실행하는가(관찰, MariaDB 11.8, MySQL 8.4, 읽기·쓰기 세션, 쓴 행 수).**
+
+  | 글 | MariaDB | MySQL |
+  |---|---|---|
+  | `/*! INSERT … */`, `/*!50605 INSERT … */`, `/*!*/ INSERT …` | 씀 | 씀 |
+  | `/*!80000 INSERT … */` | 건너뜀(MariaDB는 MySQL 5.7 이후 번호 50700–99999를 건너뜀) | 씀 |
+  | `/*!110800 INSERT … */` | 씀 | 건너뜀(서버보다 높은 번호) |
+  | `/*!99999 INSERT … */`, `/*M!999999 INSERT … */` | 건너뜀 | 건너뜀 |
+  | `/*M! INSERT … */`, `/*M!100100 INSERT … */` | 씀 | 건너뜀(보통 주석) |
+  | `/*m! …`, `/*+ … */` | 건너뜀 | 건너뜀 |
+  | `INSERT /*! INTO t */ VALUES …`, `/*! INSERT INTO t */ SELECT …` | 씀 | 씀 |
+  | `SET STATEMENT max_statement_time=10 FOR INSERT …` | 씀 | 문법 오류(1064, 없는 문장) |
+  | `SELECT /*! STRAIGHT_JOIN */ …`, `SELECT /*+ MAX_EXECUTION_TIME(1000) */ …`, `/*!40101 SET NAMES utf8mb4 */`, `SET STATEMENT … FOR SELECT …` | 실행(쓰지 않음) | 실행(`SET STATEMENT`는 1064) |
+
+- **근본 원인.** 두 파서 모두 실행 주석을 주석으로 읽는다. JSQLParser는 `/*! INSERT … */`에 문장을 주지 못하고(형식 없음, 머리말 판단도 주석 뒤를 본다),
+  `/*! INSERT INTO t */ SELECT …`는 SELECT로 읽는다. 머리말 판단(`skipSpaceAndComments`)은 닫힌 블록 주석을 모두 건너뛴다. `hasReadWriteSwitch`도 같은
+  건너뛰기를 쓴다. 그래서 형식이 있는 문장도, 없는 문장도, 전환 판단도 주석 안을 보지 못했다.
+- **고친 것.**
+  - 방언 속성 `SQLDialect.getExecutableCommentPrefixes()`(기본은 없음)와 `MySQLDialect`의 `/*!`, `/*M!`. MariaDB와 MySQL은 같은 방언 클래스를 쓰므로 둘 다
+    두 형식을 알린다(TiDB 방언도 물려받는다). 드라이버 이름으로 가르지 않는다.
+  - `SQLReadOnlyCheck.getExecutedQuery`: 실행 주석이 있으면 주석 표시(여는 표시, 버전 번호, 닫는 `*/`)만 공백으로 바꾼 글을 다시 파싱해 판단한다.
+    문자열(방언의 이스케이프 문자 포함), 따옴표 이름, 방언의 한 줄 주석, 보통 블록 주석 안의 `/*!`는 보지 않는다. 쓰는 문장 판단 전체(`isWriting`),
+    DROP 판단(`isDrop`), 전환 판단(`hasReadWriteSwitch`)이 이 글을 본다.
+  - 버전 번호는 보지 않는다. 서버 종류와 버전을 묻지 않고는 어느 주석을 건너뛸지 알 수 없어, 실행 주석은 늘 실행되는 것으로 판단한다. 서버가 건너뛸
+    주석(위 표의 "건너뜀")의 쓰는 문장도 읽기 전용 연결에서 거절된다. 놓치는 쪽이 아니라 많이 거절하는 쪽이다.
+  - `SET STATEMENT … FOR <문장>`: 괄호·문자열·주석 밖의 첫 `FOR` 뒤를 한 문장으로 판단한다(`hasWritingSetStatementTarget`). 전환(`transaction_read_only=0`,
+    `FOR SET SESSION TRANSACTION READ WRITE`)은 앱 변경 317의 판단이 이미 글 전체에서 찾는다. MySQL 등에서는 서버가 이 문장을 거절하므로 바뀌는 것이 없다.
+  - 사용자 결정은 그대로다: 프로시저 호출은 실행 주석 안에서도 보내고(2026-12-02), 읽기·쓰기 전환은 시작 쿼리에서만 거절한다(`isWriting`에 넣지 않음, 2026-12-11).
+- **그대로 보내는 것(대조, 전·후 같음).** `/* INSERT … */ SELECT 1`, `-- DROP …`, `# DELETE …`(MySQL 한 줄 주석), `SELECT /*+ MAX_EXECUTION_TIME(1000) */ …`,
+  `SELECT /*! STRAIGHT_JOIN */ …`, `/*!40101 SET NAMES utf8mb4 */`, `/*!40103 SET TIME_ZONE='+00:00' */`, `SET STATEMENT max_statement_time=1 FOR SELECT …`,
+  ``SELECT `/*!` FROM …``(따옴표 이름), `SELECT 1 /*! INTO OUTFILE '…' */`(주석 없는 `SELECT … INTO OUTFILE`도 보내므로 같음), `/*!50605 CALL … */`.
+- **다른 DB.** PostgreSQL·SQL Server·Oracle은 방언이 실행 주석을 알리지 않아 판단이 그대로다. 앱 변경 279·320의 판단 글 전부(192개)와 세 DB의 `/*!` 대조를
+  전·후 빌드에서 판단만 해 비교했다: 바뀐 것은 MariaDB·MySQL의 실행 주석과 `SET STATEMENT … FOR` 줄(42개)뿐이다.
+- **다른 읽는 곳.**
+  - 쿼리 창의 위험한 문 확인(`SqlExecutionSafety.confirmDangerousStatements`)의 DROP은 `SQLReadOnlyCheck.isDrop`이라 이제 실행 주석 안의 DROP도 묻는다.
+    WHERE 없는 UPDATE·DELETE와 TRUNCATE는 `SQLQuery`(JSQLParser)의 판단이라 주석 안을 보지 않는다("남은 것").
+  - 스크립트 파서(`SQLScriptParser`)는 실행 주석을 주석 토큰으로 읽는다. MySQL 방언은 주석만 있는 문장도 문장으로 두므로(`supportsCommentQuery`)
+    `/*! INSERT … */`는 자기 문장으로 나뉘어 판단을 받는다. 문장 나누기는 바꾸지 않았다.
+
+### 확인 (앱 변경 327, 2026-12-12)
+
+시작 커밋 5c46466d9e 빌드(전)와 이 변경의 빌드(후). 읽기 전용·자동 커밋 연결 MariaDB 11.8(MariaDB 드라이버), MySQL 8.4(Connector/J), 시험용 데이터베이스
+`chr_327`의 표와 한 행을 넣는 프로시저.
+
+| 경로·글 | 전 | 후 |
+|---|---|---|
+| 쿼리 창 MariaDB `/*! INSERT … */`, `/*!50605 …`, `/*M!100100 …`, `/*! INSERT INTO t */ SELECT …`, `SET STATEMENT max_statement_time=10 FOR INSERT …` | 보냄, 서버 거절(1792) | 거절 글, 보내지 않음 |
+| 쿼리 창 MariaDB `SET STATEMENT transaction_read_only=0 FOR INSERT …`, `/*M!100100 SET STATEMENT transaction_read_only=0 FOR INSERT … */` | 보냄, **씀** | 거절 글, 0행 |
+| 쿼리 창 MariaDB `INSERT /*! INTO t */ VALUES …` | 거절 글 | 거절 글 |
+| 쿼리 창 MySQL `/*! INSERT … */`, `/*! INSERT INTO t */ SELECT …` | 보냄, 드라이버 거절(S1009) | 거절 글 |
+| 쿼리 창 `/*!50605 SET SESSION TRANSACTION READ WRITE */` 뒤 `/*! INSERT … */` | 보냄, 씀 | 전환은 보냄(앱 변경 317 "남은 결정"), INSERT는 거절 글, 뒤의 `CALL`은 씀(같은 결정) |
+| 테이블 필터 `id = 1; /*! INSERT … */`(MariaDB) | 보냄, 서버 문법 오류 | 거절 글 |
+| SQL 스크립트 작업 `/*! INSERT … */; SELECT 1`(MariaDB) | 보냄, 서버 거절, 작업 실패 | 거절 글, 작업 실패 |
+| 시작 쿼리 `/*!50605 SET SESSION TRANSACTION READ WRITE */` + `CALL`(MariaDB·MySQL, "SQL 오류 무시" 꺼짐) | 문맥마다 풀림, 3행씩 | 연결 실패 대화상자(전환 거절 글), 0행 |
+| 시작 쿼리 `/*! INSERT … */`, `SET STATEMENT … FOR INSERT …` | 보냄, 서버 오류 | 연결 실패 대화상자(바꾸는 문장 거절 글) |
+| 대조(위 "그대로 보내는 것") | 보냄 | 보냄 |
+
+- 끝난 뒤 열린 트랜잭션은 MariaDB·MySQL 모두 0. 시험 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1095,8 +1160,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·조건
   (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 읽기·쓰기로 바꾸는 문장을
   쿼리 창이나 스크립트 작업에서 따로 실행한 뒤에는 그렇다(시작 쿼리에서는 거절, 다른 경로는 결정 대기: 위 "남은 결정: 쿼리 창과 다른 경로").
-- **MariaDB·MySQL 실행 주석.** `/*! … */`(버전 번호가 붙은 것 포함) 안의 문장은 서버가 실행하지만 판단기는 주석으로 건너뛴다. 쓰는 문장도 바꾸는 문장도 그 안에
-  두면 판단을 받지 않는다(모든 경로). MariaDB `SET STATEMENT … FOR <문장>`의 뒤 문장도 쓰는 문장 판단을 받지 않는다(머리가 SET).
+- **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
+  SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
+- **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
+  `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -1165,3 +1232,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   앱 변경 284와 같은 흐름으로 거절(글 `model_sql_exec_read_only_switch_refused`). 전에는 PostgreSQL·MariaDB·MySQL에서 이 시작 쿼리가 모든 문맥의 읽기 전용을
   풀어 프로시저 호출이 문맥마다 썼다. 쿼리 창·스크립트 작업은 결정 대기. 위 "읽기·쓰기로 바꾸는 시작 쿼리". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 읽기 전용 연결의 연결·다시 연결·Invalidate/Reconnect, 쿼리 창 세션 열기, 데이터 내보내기·전송의 새 연결(시작 쿼리가 있는 연결만)
+- 2026-12-12 MariaDB·MySQL 실행 주석과 SET STATEMENT(앱 변경 327, `chromite/readonly-executable-comments`): 방언 속성 `SQLDialect.getExecutableCommentPrefixes`
+  (MySQL 방언 `/*!`, `/*M!`), `SQLReadOnlyCheck.getExecutedQuery`가 실행 주석의 내용을 문장으로 판단(쓰는 문장, DROP, 읽기·쓰기 전환),
+  `hasWritingSetStatementTarget`이 `SET STATEMENT … FOR` 뒤 문장을 판단. 전에는 읽기 전용 MariaDB에서 `SET STATEMENT transaction_read_only=0 FOR INSERT …`가 쿼리 창에서
+  쓰고, 시작 쿼리의 `/*!50605 SET SESSION TRANSACTION READ WRITE */`가 MariaDB·MySQL의 모든 문맥을 풀어 프로시저 호출이 썼다. 버전 번호는 보지 않는다.
+  위 "MariaDB·MySQL 실행 주석과 SET STATEMENT". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(MariaDB·MySQL·TiDB 연결): 읽기 전용 연결의 쿼리 창,
+  예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 조회 쿼리, 대시보드 차트, 테이블 필터, 모든 연결의 쿼리 창 DROP 확인
