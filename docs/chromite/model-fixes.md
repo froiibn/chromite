@@ -699,6 +699,6 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   이름을 Oracle 규칙대로 알아봄(한글로 시작하는 이름의 수정 글에 `CREATE OR REPLACE`, 본문 주석·중첩 루틴으로 개체 이름이 바뀌던 것). 회귀 테스트는 실행하지 않았다.
 - 2026-12-11 "새 개체 이름 고르기의 취소"(앱 변경 278, `chromite/new-object-name-cancel`): `DBUtils.makeNewObjectName`이 취소되면 조회의 답과 상관없이
   `DBInterruptedException`으로 끝남(모든 이름에 "있음"을 답하는 조회에서 끝나지 않던 것, 취소 뒤 읽지 않은 캐시의 "없음"을 믿고 이미 있는 이름을 고르던 것).
-  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열, PostgreSQL 새 정책, pgAgent 새 작업·단계·일정, 데이터 전송·스키마 비교의 열 만들기.
-- 2026-12-11 같은 절의 후속 수정(앱 변경 278): CUBRID 열 관리자의 따로 둔 이름 반복에 같은 취소 규칙(이름은 그대로 소문자 `column1`…). 회귀 테스트는 실행하지
-  않았다. 영향받을 수 있는 기능: CUBRID 테이블 디자이너의 새 열, CUBRID로 가는 데이터 전송·스키마 비교의 열 만들기.
+  CUBRID 열 관리자의 따로 둔 이름 반복(`CubridTableColumnManager.getNewColumnName`)에도 같은 취소 규칙(이름은 그대로 소문자 `column1`…).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열(CUBRID 포함), PostgreSQL 새 정책, pgAgent 새 작업·단계·일정,
+  데이터 전송·스키마 비교의 열 만들기(CUBRID 포함).
