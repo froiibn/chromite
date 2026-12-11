@@ -116,6 +116,10 @@ import java.util.Set;
  *   {@code EXPLAIN ANALYZE}·MariaDB {@code ANALYZE} 등을 거절하고, T-SQL {@code UPDATE STATISTICS}는 통계만 써서 보낸다. 이것들이
  *   읽기 전용 연결에서 실행되거나(DBCC CHECKIDENT RESEED, REPAIR TABLE, EXPLAIN ANALYZE DELETE 등) 통계만 쓰는데 거절됐다(앱 변경 320 둘째,
  *   docs/chromite/swing-sql-exec-safety.md "DBCC와 서버 명령")
+ * - 2026-12-12 함께 배포하는 다른 방언의 문장 목록으로 새 머리 말을 다시 봄: ADD는 SIGNATURE·COUNTER, INSTALL·UNINSTALL은 PLUGIN·COMPONENT·SONAME,
+ *   ASSOCIATE는 STATISTICS가 뒤따를 때만(Hive·Spark {@code ADD JAR}, DuckDB {@code INSTALL}, DB2 {@code ASSOCIATE LOCATORS}는 세션만 바꿈),
+ *   FLUSH는 STATISTICS가 아닐 때만(Exasol {@code FLUSH STATISTICS}는 통계만),
+ *   CHECK는 {@code FOR UPGRADE} 짝일 때만({@code CHECK TABLE upgrade}), DBCC 인자는 둘째부터 봄({@code DBCC CHECKTABLE(clear)})
  */
 public final class SQLReadOnlyCheck {
 
@@ -123,13 +127,22 @@ public final class SQLReadOnlyCheck {
     private static final String[] PERMISSION_WORDS = {"GRANT", "REVOKE", "DENY"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     // First words that only start statements changing data, objects or settings of the database or server, for statements the
-    // parser gave no type (isWritingHead). No supported dialect starts a reading statement with one of them
+    // parser gave no type (isWritingHead). The judgement runs for every dialect the product ships, not only the five tested
+    // ones: a word is here only when no shipped dialect starts a reading or session statement with it (checked against the
+    // vendors' statement lists). A word that starts a session statement elsewhere is a two-word rule in isWritingHead
+    // (ADD: Hive and Spark ADD JAR; INSTALL: DuckDB extensions; ASSOCIATE: DB2 ASSOCIATE LOCATORS)
     private static final Set<String> WRITING_WORDS = Set.of(
         "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE", "TRUNCATE", "RENAME", "CREATE", "DROP", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
         "VACUUM", "CLUSTER", "REINDEX", "OPTIMIZE", "FLASHBACK", "PURGE", "AUDIT", "NOAUDIT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
-        "CHECKPOINT", "KILL", "SHUTDOWN", "RESTART", "RECONFIGURE", "FLUSH", "BINLOG", "CHANGE", "CLONE", "INSTALL", "UNINSTALL", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
-        "IMPORT", "REPAIR", "REASSIGN", "NOTIFY", "WRITETEXT", "UPDATETEXT", "ADD", "SEND", "RECEIVE", "ADMINISTER", "ASSOCIATE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
-        "DISASSOCIATE"); //$NON-NLS-1$
+        "CHECKPOINT", "KILL", "SHUTDOWN", "RESTART", "RECONFIGURE", "BINLOG", "CHANGE", "CLONE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        "IMPORT", "REPAIR", "REASSIGN", "NOTIFY", "WRITETEXT", "UPDATETEXT", "SEND", "RECEIVE", "ADMINISTER", "DISASSOCIATE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
+
+    // The words after INSTALL or UNINSTALL of MySQL and MariaDB (a server plugin or component); DuckDB INSTALL name only
+    // downloads an extension into the user's extension folder
+    private static final Set<String> SERVER_EXTENSION_WORDS = Set.of("PLUGIN", "COMPONENT", "SONAME"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // The words after ADD of SQL Server ADD [COUNTER] SIGNATURE; Hive and Spark ADD JAR, FILE, ARCHIVE add a session resource
+    private static final Set<String> SIGNATURE_WORDS = Set.of("SIGNATURE", "COUNTER"); //$NON-NLS-1$ //$NON-NLS-2$
 
     // T-SQL words that start a statement changing data, objects, settings or permissions (isWritingHead, startsWithPermissionWord)
     // and that T-SQL reserves, so no unquoted name or alias can be one of them: at the top level after the first statement they
@@ -185,8 +198,6 @@ public final class SQLReadOnlyCheck {
     // The values of an EXPLAIN option that turn it off (PostgreSQL EXPLAIN (ANALYZE false))
     private static final Set<String> OFF_VALUES = Set.of("FALSE", "OFF", "0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-    // The word of MySQL and MariaDB CHECK TABLE that marks the table as checked for the server's version
-    private static final Set<String> CHECK_UPGRADE = Set.of("UPGRADE"); //$NON-NLS-1$
 
     // The option of SQL Server RESTORE VERIFYONLY that writes the backup history
     private static final Set<String> LOAD_HISTORY = Set.of("LOADHISTORY"); //$NON-NLS-1$
@@ -201,7 +212,7 @@ public final class SQLReadOnlyCheck {
     private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
 
     // The word of MariaDB SET STATEMENT … FOR that ends the settings and starts the statement they apply to; in MySQL
-    // SET RESOURCE GROUP … FOR it names the other threads the group is given to
+    // SET RESOURCE GROUP … FOR it names the other threads the group is given to, in CHECK TABLE … FOR UPGRADE it starts the option
     private static final Set<String> SET_STATEMENT_TARGET = Set.of("FOR"); //$NON-NLS-1$
 
     // WITH inside a CTE body inside a WITH ...: deeper texts are not judged (each level is one more pass over the text)
@@ -638,16 +649,23 @@ public final class SQLReadOnlyCheck {
      * Whether the statement starting at {@code from} (after spaces and comments) changes data, objects or settings of the
      * database or server by its head ({@code transactSql}: the dialect is of the T-SQL family, {@link #isTransactSql}):
      * <ul>
-     *     <li>a first word that only starts such statements in the supported dialects: INSERT, UPDATE, DELETE, MERGE, UPSERT,
-     *     REPLACE (MySQL; the function cannot start a statement), TRUNCATE, RENAME, CREATE, DROP; the maintenance that
-     *     rewrites tables or indexes, VACUUM, CLUSTER, REINDEX (PostgreSQL), OPTIMIZE and REPAIR (MySQL, MariaDB); FLASHBACK,
-     *     PURGE (Oracle; MySQL {@code PURGE BINARY LOGS} deletes log files), AUDIT and NOAUDIT (Oracle); the commands of the
-     *     server or instance, which change what every session sees: CHECKPOINT (SQL Server, PostgreSQL), KILL, SHUTDOWN
-     *     (SQL Server, MySQL, MariaDB), RESTART, CLONE (MySQL), RECONFIGURE (SQL Server), FLUSH, BINLOG, CHANGE (replication
-     *     source and filters), INSTALL and UNINSTALL (plugins, components) (MySQL, MariaDB); IMPORT (MySQL {@code IMPORT TABLE},
-     *     PostgreSQL {@code IMPORT FOREIGN SCHEMA}), REASSIGN ({@code REASSIGN OWNED}) and NOTIFY (PostgreSQL); WRITETEXT,
-     *     UPDATETEXT, ADD ({@code ADD [COUNTER] SIGNATURE}), SEND and RECEIVE (Service Broker queues) (SQL Server); ADMINISTER
-     *     ({@code ADMINISTER KEY MANAGEMENT}), ASSOCIATE and DISASSOCIATE ({@code … STATISTICS}) (Oracle);</li>
+     *     <li>a first word that only starts such statements in every dialect the product ships ({@link #WRITING_WORDS}):
+     *     INSERT, UPDATE, DELETE, MERGE, UPSERT, REPLACE (MySQL; the function cannot start a statement), TRUNCATE, RENAME,
+     *     CREATE, DROP; the maintenance that rewrites tables or indexes, VACUUM, CLUSTER, REINDEX (PostgreSQL), OPTIMIZE and
+     *     REPAIR (MySQL, MariaDB; Spark {@code REPAIR TABLE} writes partitions to the metastore); FLASHBACK, PURGE (Oracle;
+     *     MySQL {@code PURGE BINARY LOGS} deletes log files), AUDIT and NOAUDIT (Oracle); the commands of the server or
+     *     instance, which change what every session sees: CHECKPOINT (SQL Server, PostgreSQL, H2, HSQLDB, DuckDB, Teradata),
+     *     KILL (SQL Server, MySQL, MariaDB, TiDB, ClickHouse, Hive), SHUTDOWN (SQL Server, MySQL, MariaDB, H2, HSQLDB),
+     *     RESTART, CLONE (MySQL), RECONFIGURE (SQL Server), BINLOG, CHANGE (replication source and filters) (MySQL,
+     *     MariaDB), FLUSH (MySQL, MariaDB, TiDB) except Exasol {@code FLUSH STATISTICS}, which only publishes statistics;
+     *     IMPORT (MySQL {@code IMPORT TABLE}, PostgreSQL {@code IMPORT FOREIGN SCHEMA}, DuckDB {@code IMPORT DATABASE},
+     *     Hive {@code IMPORT TABLE}, Exasol {@code IMPORT INTO}: all load data or create objects), REASSIGN
+     *     ({@code REASSIGN OWNED}) and NOTIFY (PostgreSQL); WRITETEXT, UPDATETEXT, SEND and RECEIVE (Service Broker queues)
+     *     (SQL Server); ADMINISTER ({@code ADMINISTER KEY MANAGEMENT}) and DISASSOCIATE ({@code … STATISTICS}) (Oracle);</li>
+     *     <li>words that start a session statement in another shipped dialect count only with their second word: ADD with
+     *     SIGNATURE or COUNTER (SQL Server; Hive and Spark {@code ADD JAR|FILE|ARCHIVE} add a session resource), INSTALL and
+     *     UNINSTALL with PLUGIN, COMPONENT or SONAME (MySQL, MariaDB; DuckDB {@code INSTALL name} downloads an extension file),
+     *     ASSOCIATE with STATISTICS (Oracle; DB2 {@code ASSOCIATE LOCATORS} assigns result set locators);</li>
      *     <li>ALTER, except {@code ALTER SESSION}: that one only sets the session (Oracle), every other ALTER of the supported
      *     dialects changes an object, an account or a setting of the database or server ({@code ALTER USER},
      *     {@code ALTER DEFAULT PRIVILEGES}, {@code ALTER SYSTEM}, {@code ALTER INDEX}, …);</li>
@@ -659,15 +677,17 @@ public final class SQLReadOnlyCheck {
      *     PREPARED (PostgreSQL) or FORCE (Oracle), XA PREPARE, COMMIT and ROLLBACK (MySQL, MariaDB), RESET of a server
      *     state ({@link #SERVER_RESET_WORDS}), START and STOP of replication ({@link #REPLICATION_WORDS}). The first words
      *     alone also start statements that do not change the database (a REFRESH of a cache, PostgreSQL MOVE and END,
-     *     PREPARE of a statement, the session's own COMMIT, RESET of a session setting, START TRANSACTION), so the second
-     *     word decides;</li>
+     *     PREPARE of a statement, the session's own COMMIT, RESET of a session setting, START TRANSACTION; in the other
+     *     shipped dialects Spark {@code CACHE TABLE}, Spark {@code RESET}, Trino {@code RESET SESSION} and {@code PREPARE … FROM},
+     *     Vertica {@code END}, Teradata {@code END TRANSACTION}), so the second word decides;</li>
      *     <li>SET ({@link #isWritingSet}) of IDENTITY_INSERT (SQL Server), of an account's password or default role, of a
      *     resource group for other threads, or of a server setting (MySQL, MariaDB GLOBAL, PERSIST); other SET statements
      *     set the session;</li>
      *     <li>BACKUP, except the locks of MariaDB ({@link #BACKUP_LOCK_WORDS}); RESTORE, except the forms that read a backup's
      *     description ({@link #READING_RESTORE_WORDS}, VERIFYONLY without LOADHISTORY) (SQL Server);</li>
      *     <li>DBCC whose sub-command is not one that only reads or checks, or that repairs or clears ({@link #isWritingDbcc});</li>
-     *     <li>CHECK with UPGRADE at the top level (MySQL, MariaDB {@code CHECK TABLE … FOR UPGRADE}); other CHECK TABLE reads;</li>
+     *     <li>CHECK with FOR UPGRADE at the top level (MySQL, MariaDB {@code CHECK TABLE … FOR UPGRADE}, {@link #hasTopLevelForUpgrade});
+     *     other CHECK TABLE reads (also ClickHouse);</li>
      *     <li>EXPLAIN (MySQL DESCRIBE, DESC) with ANALYZE, and MariaDB ANALYZE of a statement, which run the statement after
      *     their options: a writing one is a change ({@link #isWritingExplained});</li>
      *     <li>COPY whose direction word at the top level (outside parentheses) is FROM (PostgreSQL loads rows); COPY … TO reads;</li>
@@ -703,6 +723,11 @@ public final class SQLReadOnlyCheck {
             case "SECURITY" -> next.equals("LABEL"); //$NON-NLS-1$ //$NON-NLS-2$
             case "DISABLE", "ENABLE" -> next.equals("TRIGGER"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             case "CACHE" -> next.equals("INDEX"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "ADD" -> SIGNATURE_WORDS.contains(next); //$NON-NLS-1$
+            case "INSTALL", "UNINSTALL" -> SERVER_EXTENSION_WORDS.contains(next); //$NON-NLS-1$ //$NON-NLS-2$
+            case "ASSOCIATE" -> next.equals("STATISTICS"); //$NON-NLS-1$ //$NON-NLS-2$
+            // Exasol FLUSH STATISTICS only publishes the collected statistics; every MySQL and MariaDB FLUSH resets server state
+            case "FLUSH" -> !next.equals("STATISTICS"); //$NON-NLS-1$ //$NON-NLS-2$
             case "MOVE", "END" -> next.equals("CONVERSATION"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             // PostgreSQL PREPARE TRANSACTION 'id'; a prepared statement's name is not followed by a string
             case "PREPARE" -> next.equals("TRANSACTION") && text.startsWith("'", skipSpaceAndComments(text, wordEnd(text, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -714,7 +739,7 @@ public final class SQLReadOnlyCheck {
             case "BACKUP" -> !next.isEmpty() && !BACKUP_LOCK_WORDS.contains(next); //$NON-NLS-1$
             case "RESTORE" -> !READING_RESTORE_WORDS.contains(next) || topLevelWordStart(text, end, LOAD_HISTORY) >= 0; //$NON-NLS-1$
             case "DBCC" -> isWritingDbcc(text, end); //$NON-NLS-1$
-            case "CHECK" -> topLevelWordStart(text, end, CHECK_UPGRADE) >= 0; //$NON-NLS-1$
+            case "CHECK" -> hasTopLevelForUpgrade(text, end); //$NON-NLS-1$
             case "EXPLAIN", "DESCRIBE", "DESC", "ANALYZE" -> isWritingExplained(text, word, end, nesting, transactSql); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             case "COPY" -> { //$NON-NLS-1$
                 int direction = topLevelWordStart(text, end, COPY_DIRECTIONS);
@@ -790,9 +815,10 @@ public final class SQLReadOnlyCheck {
     /**
      * SQL Server DBCC (sub-command after {@code end}) that changes something: a sub-command that is not one of
      * {@link #READING_DBCC} (caches, trace flags, shrinking, index and space maintenance, undocumented and unknown ones), or one
-     * whose arguments (the parenthesis after the sub-command, outside strings and comments) repair or clear
-     * ({@link #CHANGING_DBCC_ARGUMENTS}), or CHECKIDENT without NORESEED: with RESEED, and also without a second argument,
-     * it corrects the table's identity value. The WITH options of the reading sub-commands only shape their output.
+     * whose arguments after the first (the parenthesis after the sub-command, outside strings and comments; the repair
+     * options of the checks, SQLPERF's CLEAR and CHECKIDENT's NORESEED are never the first argument) repair or clear
+     * ({@link #CHANGING_DBCC_ARGUMENTS}), or CHECKIDENT without NORESEED there: with RESEED, and also without a second
+     * argument, it corrects the table's identity value. The WITH options of the reading sub-commands only shape their output.
      */
     private static boolean isWritingDbcc(@NotNull String text, int end) {
         int start = skipSpaceAndComments(text, end);
@@ -801,10 +827,13 @@ public final class SQLReadOnlyCheck {
         if (!READING_DBCC.contains(subCommand)) {
             return true;
         }
+        // The words of the second and later arguments: the first one names the database, table or constraint, so a table
+        // named fix, clear or noreseed is not taken for the option
         Set<String> arguments = new HashSet<>();
         int i = skipSpaceAndComments(text, subEnd);
         if (i < text.length() && text.charAt(i) == '(') {
             int depth = 0;
+            boolean afterFirst = false;
             int length = text.length();
             while (i < length) {
                 char c = text.charAt(i);
@@ -818,8 +847,13 @@ public final class SQLReadOnlyCheck {
                     i = quotedEnd(text, i);
                 } else if (isWordStart(c)) {
                     int after = wordEnd(text, i);
-                    arguments.add(text.substring(i, after).toUpperCase(Locale.ENGLISH));
+                    if (afterFirst) {
+                        arguments.add(text.substring(i, after).toUpperCase(Locale.ENGLISH));
+                    }
                     i = after;
+                } else if (c == ',' && depth == 1) {
+                    afterFirst = true;
+                    i++;
                 } else {
                     int next = skipSpaceAndComments(text, i);
                     i = next == i ? i + 1 : next;
@@ -912,6 +946,25 @@ public final class SQLReadOnlyCheck {
         }
         char next = charAt(text, skipSpaceAndComments(text, end));
         return isWordStart(next) || next == '`' || next == '"' || next == '[';
+    }
+
+    /**
+     * MySQL and MariaDB {@code CHECK TABLE … FOR UPGRADE} (marks the tables with the server's version): FOR followed by
+     * UPGRADE at the top level after {@code from}. The pair, not UPGRADE alone, so a table named upgrade
+     * ({@code CHECK TABLE upgrade}) stays a check.
+     */
+    private static boolean hasTopLevelForUpgrade(@NotNull String text, int from) {
+        int i = from;
+        while (true) {
+            int forStart = topLevelWordStart(text, i, SET_STATEMENT_TARGET);
+            if (forStart < 0) {
+                return false;
+            }
+            i = wordEnd(text, forStart);
+            if (nextWord(text, i).equals("UPGRADE")) { //$NON-NLS-1$
+                return true;
+            }
+        }
     }
 
     // PostgreSQL also takes the spelling ANALYSE
