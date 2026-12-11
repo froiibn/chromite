@@ -26,6 +26,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 Chromite: 실행 중 연결이 끊긴 쿼리의 문구(model_sql_exec_lost_*) 추가 (앱 변경 #86, docs/chromite/transactions.md "연결이 끊긴 쿼리")
  * - 2026-12-05 읽기 전용 연결의 거절 글(model_sql_exec_read_only_refused)을 ui.swing의 editor_sql_read_only_refused에서 옮김.
  *   쿼리 창과 SQL 스크립트 작업이 같은 글을 쓴다 (앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
+ * - 2026-12-12 세션을 읽기·쓰기로 바꾸는 시작 쿼리의 거절 글(model_sql_exec_read_only_switch_refused) 추가. 바꾸는 문장의 거절 글은 그런
+ *   문장에 맞지 않는다 (앱 변경 317, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기로 바꾸는 시작 쿼리")
  */
 public class ModelSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.sql.messages.ModelSQLResources"; //$NON-NLS-1$
@@ -66,6 +68,7 @@ public class ModelSQLMessages extends NLS {
 
     // A statement refused on a read-only connection (com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck)
     public static String model_sql_exec_read_only_refused;
+    public static String model_sql_exec_read_only_switch_refused;
 
     static {
         // initialize resource bundle
