@@ -75,7 +75,9 @@ import javax.swing.event.ListSelectionListener;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
+import javax.swing.table.TableColumnModel;
 import java.awt.*;
+import java.awt.datatransfer.Transferable;
 import java.awt.dnd.DragSource;
 import java.awt.event.ActionEvent;
 import java.awt.event.AdjustmentEvent;
@@ -104,7 +106,8 @@ import java.util.function.Consumer;
  *     <li><b>머리글</b>({@link ResultSetHeaderRenderer}): 열 아이콘, 이름, 오른쪽 끝에 필터(깔때기)·정렬 아이콘. 깔때기는 열 필터 팝업을 열고,
  *     정렬 아이콘은 정렬을 바꾼다. 이름 자리를 누르면 엑셀처럼 그 열 전체를 선택한다(Ctrl+클릭은 열을 더하거나 이미 선택된 열을 빼고,
  *     Shift+클릭은 기준 열부터 범위). 선택은 단추를 뗄 때 하고, 끌기 문턱 안에서 움직인 누르기도 클릭으로 본다.
- *     정렬과 필터는 아이콘에서만 바뀌게 해 열을 고르려다 쿼리를 다시 읽는 일이 없게 했다.</li>
+ *     정렬과 필터는 아이콘에서만 바뀌게 해 열을 고르려다 쿼리를 다시 읽는 일이 없게 했다. 이름 자리에서 시작한 끌기가 머리글 줄 위나 아래로 벗어나면
+ *     열 이름을 쿼리 편집기로 끄는 끌기가 된다(개체 탐색기 이름과 같은 놓기 경로).</li>
  *     <li><b>정렬</b>(SWT {@code ResultSetViewer.toggleSortOrder}): 머리글의 정렬 아이콘을 누르면 오름차순 → 내림차순 → 정렬 없음 순서로 바뀐다.
  *     Ctrl을 누르고 누르면 다른 열의 정렬을 두고 이 열을 더한다. 서버에서 정렬할지는 SWT 설정 {@code resultset.order.mode}
  *     ({@link OrderingStrategy}: SMART면 아직 읽지 않은 행이 있을 때만 서버, CLIENT_SIDE는 항상 표 안에서, SERVER_SIDE는 항상 서버)와
@@ -203,6 +206,9 @@ import java.util.function.Consumer;
  * - 2026-12-12 머리글 이름 자리의 열 선택을 클릭 대신 단추를 뗄 때 함: Windows는 누르고 떼는 사이 포인터가 한 픽셀이라도 움직이면 클릭을
  *   보내지 않고, 끌기 이벤트가 하나라도 오면 클릭을 버렸으므로 조금 움직인 클릭(Ctrl·Shift 포함)은 아무것도 하지 않았다. 끌기 문턱을 넘은 누르기는 열 이동이다. Ctrl+클릭이 이미 선택된 열을 빼고,
  *   행 기준을 마지막 행에 두어 열 선택 뒤 Shift+←/→가 모든 행을 유지한다 (앱 변경 329, docs/chromite/swing-grid-column-filters.md "머리글 누르기")
+ * - 2026-12-12 머리글 이름을 머리글 줄 위나 아래로(줄 높이보다 멀리) 끌면 열 이름(여러 열을 고른 열이면 고른 열 모두, 필요할 때만 따옴표)을 쿼리 편집기로 끌어 놓음
+ *   ({@link #createColumnNames}, 개체 탐색기의 {@link ExplorerObjectCommands.DragNames}와 같은 놓기 경로). 줄 안에서 옮긴 열은 줄을 벗어날 때
+ *   제자리로 돌아감 (앱 변경 330, docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -852,7 +858,8 @@ final class ResultSetViewerPanel extends JPanel {
     /**
      * Column headers with the column icon, the filter and sort icons ({@link ResultSetHeaderRenderer}); a click on the
      * funnel opens the column's filter popup, on the sort icon it sorts (Ctrl adds the column to the sort), on the name
-     * it selects the whole column when the button is released ({@link #selectColumns}).
+     * it selects the whole column when the button is released ({@link #selectColumns}). A name dragged above or below the
+     * header strip is dragged to a query editor as text ({@link #createColumnNames}); inside the strip the drag moves the column.
      */
     private void installHeader(@NotNull JTable table) {
         JTableHeader header = table.getTableHeader();
@@ -897,11 +904,36 @@ final class ResultSetViewerPanel extends JPanel {
         boolean[] dragged = {false};
         // Where the left button went down, while the press is still a click (it has not moved the drag threshold)
         Point[] clickPoint = {null};
+        // The column pressed on its name and its view index then, while its drag may still leave the strip; the index
+        // stays for the transferable of a drag that left it
+        TableColumn[] nameDrag = {null};
+        int[] nameDragIndex = {-1};
+        header.setTransferHandler(new TransferHandler() {
+            @Override
+            public int getSourceActions(JComponent c) {
+                return COPY;
+            }
+
+            @Nullable
+            @Override
+            protected Transferable createTransferable(JComponent c) {
+                int column = nameDragIndex[0];
+                return column < 0 || column >= table.getColumnCount() ? null : createColumnNames(table, column);
+            }
+        });
         header.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
                 dragged[0] = false;
                 clickPoint[0] = SwingUtilities.isLeftMouseButton(e) ? e.getPoint() : null;
+                nameDrag[0] = null;
+                nameDragIndex[0] = -1;
+                int column = header.columnAtPoint(e.getPoint());
+                if (SwingUtilities.isLeftMouseButton(e) && column >= 0 && header.getCursor().getType() != Cursor.E_RESIZE_CURSOR
+                    && !isNearColumnBorder(header, column, e.getX()) && renderer.zoneAt(header, column, e.getPoint()) == ResultSetHeaderRenderer.Zone.NAME) {
+                    nameDrag[0] = header.getColumnModel().getColumn(column);
+                    nameDragIndex[0] = column;
+                }
             }
 
             /**
@@ -954,12 +986,39 @@ final class ResultSetViewerPanel extends JPanel {
             }
         });
         header.addMouseMotionListener(new MouseAdapter() {
+            /**
+             * A drag that started on a name and goes above or below the header strip by more than the strip's height
+             * becomes a drag of the column names to a query editor. While the pointer was in the strip the header moved
+             * the column (BasicTableHeaderUI moves it as the pointer passes half of the next column), so the column goes
+             * back to where the press found it and the header forgets the move before the names are dragged: the column
+             * order is as before the press. Only the height counts: a move that overshoots the strip's left or right end
+             * stays a move, as before (the header does not scroll while a column is dragged), and the tolerance keeps a
+             * move that wanders a little off the strip a move.
+             */
             @Override
             public void mouseDragged(MouseEvent e) {
                 dragged[0] = true;
                 if (clickPoint[0] != null && clickPoint[0].distance(e.getPoint()) >= DragSource.getDragThreshold()) {
                     clickPoint[0] = null;
                 }
+                TableColumn column = nameDrag[0];
+                int height = header.getHeight();
+                if (column == null || (e.getY() >= -height && e.getY() < 2 * height)) {
+                    return;
+                }
+                nameDrag[0] = null;
+                clickPoint[0] = null;
+                TableColumnModel columns = header.getColumnModel();
+                for (int i = 0; i < columns.getColumnCount(); i++) {
+                    if (columns.getColumn(i) == column) {
+                        columns.moveColumn(i, nameDragIndex[0]);
+                        break;
+                    }
+                }
+                header.setDraggedColumn(null);
+                header.setDraggedDistance(0);
+                header.repaint();
+                header.getTransferHandler().exportAsDrag(header, e, TransferHandler.COPY);
             }
 
             @Override
@@ -1067,6 +1126,28 @@ final class ResultSetViewerPanel extends JPanel {
         }
         table.getSelectionModel().setSelectionInterval(rowCount - 1, 0);
         table.requestFocusInWindow();
+    }
+
+    /**
+     * The names a drag of a column name out of the header strip gives a query editor: the dragged column, or every
+     * selected column in the order shown when the dragged one is part of a selection of several. A name is the header's
+     * text, quoted by the data source's rules only when it needs quotes. They go as Object Explorer names
+     * ({@link ExplorerObjectCommands.DragNames}), so the editor inserts them on the same drop path and in the same form
+     * (joined by ", "). Null when that drag flavor is missing, as for the explorer.
+     */
+    @Nullable
+    private Transferable createColumnNames(@NotNull JTable table, int viewColumn) {
+        if (ExplorerObjectCommands.DRAG_FLAVOR == null) {
+            return null;
+        }
+        int[] columns = table.isColumnSelected(viewColumn) && table.getSelectedColumnCount() > 1 ? table.getSelectedColumns() : new int[]{viewColumn};
+        DBPDataSource dataSource = getDataSource();
+        List<ExplorerObjectCommands.DragName> names = new ArrayList<>(columns.length);
+        for (int column : columns) {
+            String name = table.getColumnName(column);
+            names.add(new ExplorerObjectCommands.DragName(dataSource == null ? name : DBUtils.getQuotedIdentifier(dataSource, name), null, null, null));
+        }
+        return new ExplorerObjectCommands.DragNames(names);
     }
 
     /**

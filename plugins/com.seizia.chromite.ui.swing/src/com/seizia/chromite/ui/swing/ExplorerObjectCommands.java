@@ -163,6 +163,8 @@ import java.util.function.Supplier;
  *   기본 DB에서 엶: 삭제의 {@code getDropContextObject}를 {@link #getChangeContextObject}로 이름을 바꿔 함께 씀, {@link #getWindowPlace}가 그 이름 바꾸기도
  *   봄. 전에는 두 길 모두 그 DB의 세션에서 돌아 "current database cannot be renamed"로 실패했다. 실행 전 그 DB의 Chromite 세션은 이름 바꾸기 동작이 닫는다
  *   ({@code PostgreDatabaseManager}) (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
+ * - 2026-12-12 결과 표 머리글에서 끈 열 이름도 {@link DragNames}로 옴(DB 부분 없음): 편집기가 같은 놓기 경로로 넣는다(주석만, 앱 변경 330,
+ *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
  */
 final class ExplorerObjectCommands {
 
@@ -174,7 +176,8 @@ final class ExplorerObjectCommands {
     private static final int DELETE_LIST_ROWS = 10;
 
     /**
-     * Marks names dragged from Object Explorer ({@link DragNames}); JVM-local, so it never reaches another application.
+     * Marks names dragged from Object Explorer or a result grid header ({@link DragNames}); JVM-local, so it never reaches
+     * another application.
      * Null if the flavor cannot be created (then nothing is dragged).
      */
     @Nullable
@@ -376,6 +379,8 @@ final class ExplorerObjectCommands {
     /**
      * Names dragged from the tree: the full names as plain text for any drop target, and {@link #DRAG_FLAVOR} (this object)
      * so that the query editor knows the drop comes from Object Explorer and picks the names for its own window.
+     * Result grid column names dragged out of the header come as these too ({@code ResultSetViewerPanel.createColumnNames},
+     * without a database part), so the editor drops them on the same path.
      */
     static final class DragNames extends StringSelection {
         private final List<DragName> names;

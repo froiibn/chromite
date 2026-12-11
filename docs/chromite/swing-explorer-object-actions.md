@@ -225,6 +225,8 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
   합쳐지지 않게, 붙여넣기와 같음) 편집기에 초점을 준다. 나머지 전송(편집기 안 글 끌기, 다른 프로그램의 글, 파일, 복사·붙여넣기)은 상속한 처리 그대로다.
   RSyntaxTextArea의 UI가 생성자와 `updateUI`에서 자기 처리기를 다시 넣으므로 두 곳에서 처리기를 다시 놓는다. 처리기는 RSyntaxTextArea처럼
   모든 SQL 편집 영역이 한 인스턴스를 같이 쓴다(편집기 안 끌기가 원본을 처리기에 기억하므로).
+  결과 표 머리글에서 끈 열 이름도 같은 끌기 데이터(DB 부분 없는 `DragName`)로 와서 이 길로 들어간다(2026-12-12, 앱 변경 330,
+  [swing-grid-column-filters.md](swing-grid-column-filters.md) "열 이름을 편집기로 끌기").
 - **놓는 창에 맞춘 이름(2026-11-13 검토 후 결정).** SSMS처럼, 창이 이미 그 DB에 있으면 DB 이름은 지울 군더더기다. 규칙(엔진 중립):
   DB(카탈로그) 부분은 (1) 놓는 쿼리 창이 개체와 같은 연결이고 창의 현재 DB가 개체의 DB이며 (2) DB를 빼도 스키마 부분이 남을 때(DB > 스키마 > 개체:
   SQL Server, 카탈로그와 스키마가 있는 Generic 엔진)만 뺀다. 그 밖은 그대로: 다른 DB·다른 연결·연결 없는 창은 전체 이름, MySQL/MariaDB는 `db.table`
@@ -743,3 +745,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   기록한다. [transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230)
 - 2026-12-06 SQL 생성 ▸ CALL(SQL Server): DB·스키마·루틴 이름을 방언의 `quoteIdentifier`로 씀(`chromite/small-code-findings-265`, 앱 변경 265,
   위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 이름에 `]`가 있으면 911·102로 실패했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-12 결과 표 머리글에서 끈 열 이름도 `DragNames`로 와서 같은 놓기 길로 들어감(앱 변경 330, 위 "끌어서 이름 넣기" 편집기 항목,
+  [swing-grid-column-filters.md](swing-grid-column-filters.md) "열 이름을 편집기로 끌기"). 회귀 테스트는 실행하지 않았다.
