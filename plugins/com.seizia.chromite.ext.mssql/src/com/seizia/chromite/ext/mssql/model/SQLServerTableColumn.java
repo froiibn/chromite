@@ -49,6 +49,12 @@ import java.util.List;
 
 /**
  * SQLServerTableColumn
+ *
+ * 변경 이력:
+ * - 2026-12-11 Chromite: IDENTITY 시작값·증가값({@link IdentityInfo})을 숨은 속성으로 내놓고 새 열에서 정할 수 있게 함. 새 열은 SQL Server의
+ *   기본값(1, 1)에서 시작하고 저장되지 않은 열은 DB를 읽지 않는다. 전에는 새 열에 값을 넣을 길이 없어 Schema Compare가 만든 표가 원본
+ *   {@code IDENTITY(5,2)}에도 {@code IDENTITY(1,1)}이었고, 시작값·증가값을 비교하지도 않았다 (앱 변경 #281,
+ *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -69,18 +75,33 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
 
     private final SQLServerExtendedPropertyCache extendedPropertyCache = new SQLServerExtendedPropertyCache();
 
+    /**
+     * IDENTITY(seed, increment) of the column. A new column starts with SQL Server's defaults (1, 1), so a seed of 0 or a
+     * negative increment read or set is written as it is. Seed and increment are hidden properties: Schema Compare
+     * compares them and sets them on a new column (they can't change on a saved column).
+     */
     public static class IdentityInfo {
-        private long seedValue;
-        private long incrementValue;
+        private long seedValue = 1;
+        private long incrementValue = 1;
         private long lastValue;
         private boolean loaded;
 
+        @Property(hidden = true, editable = true, order = 58)
         public long getSeedValue() {
             return seedValue;
         }
 
+        public void setSeedValue(long seedValue) {
+            this.seedValue = seedValue;
+        }
+
+        @Property(hidden = true, editable = true, order = 59)
         public long getIncrementValue() {
             return incrementValue;
+        }
+
+        public void setIncrementValue(long incrementValue) {
+            this.incrementValue = incrementValue;
         }
 
         @Property(viewable = false, order = 60)
@@ -395,7 +416,8 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     @LazyProperty(cacheValidator = IdentityInfoValidator.class)
     public IdentityInfo getIdentityInfo(DBRProgressMonitor monitor) throws DBCException {
         if (!identityInfo.loaded) {
-            if (!isIdentity()) {
+            // A column not saved yet has nothing stored: it keeps the values set on it
+            if (!isIdentity() || !isPersisted()) {
                 identityInfo.loaded = true;
             } else {
                 loadIdentityInfo(monitor);

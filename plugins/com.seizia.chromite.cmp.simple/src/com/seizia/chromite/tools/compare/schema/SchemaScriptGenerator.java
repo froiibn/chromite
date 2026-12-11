@@ -92,7 +92,8 @@ import java.util.regex.Pattern;
  *     같은 종류 DB에서는 원본 값을, 다른 종류 사이에서는 "DB가 값을 만드는가"를 대상 속성의 형식(참/거짓, PostgreSQL의 종류)으로 바꿔 넣는다.
  *     저장된 열에서도 바꿀 수 있는 속성(MySQL)은 키를 만든 뒤 열 변경으로 쓴다. MySQL은 키가 아닌 열의 AUTO_INCREMENT를 받지 않는데(1075)
  *     이 스크립트는 키를 CREATE TABLE 뒤에 더하기 때문이다. 새 열에서만 정할 수 있는 속성(SQL Server IDENTITY, PostgreSQL·Oracle identity)은
- *     CREATE에 넣고, 이미 있는 열은 바꾸지 못한다는 주석을 남긴다.</li>
+ *     CREATE에 넣고, 이미 있는 열은 바꾸지 못한다는 주석을 남긴다. 같은 종류 DB에서는 드라이버가 알려 주는 시작값·증가값
+ *     (SQL Server {@code IDENTITY(seed, increment)})도 새 열에 넣는다.</li>
  *     <li>관리자가 없는 것은 표준 SQL로 만든다: 기본 키·UNIQUE·외래 키 더하기({@code ALTER TABLE … ADD [CONSTRAINT] PRIMARY KEY/UNIQUE/FOREIGN KEY}),
  *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의), 시퀀스 바꾸기
  *     ({@code ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE}). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
@@ -123,6 +124,9 @@ import java.util.regex.Pattern;
  *   (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
  * - 2026-12-06 새 열의 자동 생성 값이 "없음"이면 속성을 정할 수 있는지 보기 전에 끝냄. PostgreSQL identity를 정수 형식에서만 정하게 되자
  *   serial 열(serial4)에 "직접 설정하세요" 주석이 잘못 붙었다. Oracle도 IDENTITY를 새 열에서만 정한다는 설명 (앱 변경 #285)
+ * - 2026-12-11 같은 종류 DB의 새 열에 IDENTITY 시작값·증가값을 넣음. 전에는 원본 {@code IDENTITY(5,2)}가 {@code IDENTITY(1,1)}로 만들어졌다.
+ *   이미 있는 열의 자동 생성 주석을 열 단계에 두던 이유(SQL Server에서 뒤의 {@code CREATE VIEW}와 한 배치가 됨)는 스크립트 글이 주석을 따로
+ *   배치로 나누게 되어 없어졌다 (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server: 주석과 모듈의 배치", "SQL Server IDENTITY 시작값·증가값")
  */
 public final class SchemaScriptGenerator {
 
@@ -547,7 +551,8 @@ public final class SchemaScriptGenerator {
      * Sets a new column's auto-generation like the source column's. A property the driver can change on a saved column
      * too waits until the table's keys exist ({@link #setAutoGenerationLater}): MySQL takes AUTO_INCREMENT only on a key
      * column (1075), and this script adds the keys after CREATE TABLE. A property only a new column takes goes into its
-     * CREATE (SQL Server IDENTITY, PostgreSQL and Oracle GENERATED … AS IDENTITY).
+     * CREATE (SQL Server IDENTITY, PostgreSQL and Oracle GENERATED … AS IDENTITY). In the same database type the
+     * identity's first value and step go with it ({@link SchemaComparer#AUTO_GENERATION_OPTION_PROPERTIES}).
      */
     private void defineAutoGeneration(
         @NotNull DBECommandContext context,
@@ -575,6 +580,15 @@ public final class SchemaScriptGenerator {
             pending.add(new PendingGeneration(column, property.getId(), value));
         } else {
             properties.setPropertyValue(monitor, column, property, value);
+        }
+        if (result.isSameDialect()) {
+            // The first value and the step (SQL Server IDENTITY(seed, increment)): the driver's own properties
+            for (Map.Entry<String, Object> option : SchemaComparer.readAutoGenerationOptions(monitor, sourceColumn).entrySet()) {
+                ObjectPropertyDescriptor optionProperty = SchemaComparer.findAutoGenerationOption(properties, column, option.getKey());
+                if (optionProperty != null && optionProperty.isEditable(column)) {
+                    properties.setPropertyValue(monitor, column, optionProperty, option.getValue());
+                }
+            }
         }
     }
 
@@ -681,9 +695,8 @@ public final class SchemaScriptGenerator {
 
     /**
      * Changes an existing column's auto-generation, after the keys (see {@link #defineAutoGeneration}); a note where the
-     * driver changes it on a new column only (SQL Server IDENTITY, PostgreSQL and Oracle identity) or has no such property. The note
-     * goes with the other column notes: a comment just before a CREATE VIEW in the same SQL Server batch becomes part of
-     * the view's stored text.
+     * driver changes it on a new column only (SQL Server IDENTITY and its seed and increment, PostgreSQL and Oracle
+     * identity) or has no such property. The note goes with the other notes of the column.
      */
     private void changeAutoGeneration(
         @NotNull DBSEntityAttribute sourceColumn,

@@ -52,18 +52,18 @@ import java.util.Map;
  *   제약 조건이 남아 있으면 ALTER COLUMN이 실패했다(오류 5074, 4922) (docs/chromite/schema-compare.md "SQL Server 기본값 제약 조건")
  * - 2026-11-08 Chromite: 다시 만드는 기본값 제약 조건에 원래 이름을 붙임(이름이 시스템 이름 DF__…로 바뀌었다). sp_rename의 새 열 이름을
  *   대괄호 없는 문자열로 넘김(대괄호가 이름의 일부가 되었다) (docs/chromite/swing-table-designer.md "저장된 열 이름 바꾸기")
+ * - 2026-12-11 Chromite: IDENTITY의 시작값·증가값을 읽거나 정한 그대로 씀. 0 이하를 1로 바꿔 {@code IDENTITY(0,1)}·{@code IDENTITY(100,-1)}이
+ *   DDL 보기와 Schema Compare 스크립트에서 {@code IDENTITY(1,1)}·{@code IDENTITY(100,1)}이 되었다 (앱 변경 #281,
+ *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         if (column.isIdentity() && !column.isTimestamp()) {
             try {
+                // As read or set: a seed of 0 and a negative increment are valid (a new column starts with 1, 1)
                 SQLServerTableColumn.IdentityInfo identityInfo = column.getIdentityInfo(monitor);
-                long incrementValue = identityInfo.getIncrementValue();
-                if (incrementValue <= 0) incrementValue = 1;
-                long seedValue = identityInfo.getSeedValue();
-                if (seedValue <= 0) seedValue = 1;
-                sql.append(" IDENTITY(").append(seedValue).append(",").append(incrementValue).append(")");
+                sql.append(" IDENTITY(").append(identityInfo.getSeedValue()).append(",").append(identityInfo.getIncrementValue()).append(")");
             } catch (DBCException e) {
                 log.error("Error reading identity information", e); //$NON-NLS-1$
             }
