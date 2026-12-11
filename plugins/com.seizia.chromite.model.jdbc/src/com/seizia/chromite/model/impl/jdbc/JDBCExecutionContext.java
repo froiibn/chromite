@@ -126,6 +126,8 @@ import java.util.function.Consumer;
  *   {@code END}·{@code COMMIT TRANSACTION}, 스크립트 작업의 {@code ROLLBACK}, Agent의 {@code COMMIT}처럼 드라이버를 다시 부르지 않는 경로에서
  *   SQLite 드라이버의 {@code begin;}이 없어 뒤 문장이 사용자가 모르게 하나씩 커밋됐다. 그 끝을 기록한 세션의 {@link #transactionEndedByStatement}는
  *   아무것도 보내지 않는다. 다른 DB에는 보내는 것이 없다 (앱 변경 315, docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
+ * - 2026-12-12 주석만: 추적하는 드라이버 호출에 문장의 다음 결과로 넘어가기와 닫기를 더해 적음 (앱 변경 325, docs/chromite/transactions.md
+ *   "실행이 돌아온 뒤의 중지")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -175,8 +177,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     private final ReentrantLock connectionLock = new ReentrantLock();
     private final Condition connectionFree = connectionLock.newCondition();
     private final List<Waiter> waiters = new ArrayList<>();
-    // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute or result open,
-    // transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
+    // A cancel goes to the driver only while holding the gate, and a tracked driver call (statement execute, result open, next
+    // result or close, transaction control) starts only after passing it: a cancel being sent cannot reach a call that started after the
     // cancel checked its target. Fair, so a call queued behind one cancel starts before a later cancel checks it.
     private final ReentrantLock cancelGate = new ReentrantLock(true);
     // Tracked driver calls in progress on this connection, of any session
@@ -1229,7 +1231,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * A tracked driver call of this context starts: a statement execute or result open, or a transaction control call.
+     * A tracked driver call of this context starts: a statement execute, result open, next result or close, or a transaction
+     * control call.
      * Waits while a cancel is being sent ({@link #sendCancel}), at most {@link #CANCEL_GATE_TIMEOUT_MS}, then starts anyway.
      * Every call must be followed by {@link #driverCallEnded}.
      *
