@@ -101,6 +101,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *     명령 묶음은 저장하지 않고 버리며, 객체의 값을 쓰지 않는다(속성 쓰기 없이 명령만 만든다).</li>
  *     <li>스크립트 글: {@code SQLUtils.generateScript}처럼 동작을 차례로 잇되, 쿼리 창이 실행할 수 있게 구분자를 정한다.
  *     배치 구분자가 있는 방언(SQL Server의 {@code GO})은 동작마다 {@code GO} 줄을 둔다({@code CREATE/ALTER PROCEDURE}는 배치의 첫 문장이어야 한다).
+ *     주석 동작(Schema Compare의 머리말·"직접 하세요" 주석)이 이어지다 문장이 오면 그 앞에도 {@code GO} 줄을 둬 주석만의 배치로 만든다.
+ *     SQL Server는 모듈(뷰·프로시저·함수·트리거)의 글을 배치의 처음부터 저장하므로, 같은 배치의 주석이 객체 정의의 일부가 되었다.
  *     그 밖에는 {@code generateScript}와 같이 기본 구분자({@code ;})를 붙이고, 복합 동작(루틴 본문)은 구분자를 바꾸는 방언(MySQL)에서
  *     {@code DELIMITER $$} … {@code DELIMITER ;} 사이에 둔다. 처음에는 쿼리 창의 구문 분석기가 본문 안의 {@code ;}에서 나눴기 때문이다.
  *     2026-11-25부터 MySQL 방언이 저장 프로그램 본문을 한 문장으로 두지만({@code MySQLDialect#makeDialectSkipTokenPredicatesImpl}),
@@ -169,6 +171,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-05 {@link #renderScript}: 맨 앞 {@code USE} 배치와 같은 관리자의 {@code USE}를 뺀다. 2026-11-29부터 주 문맥을 옮기지 않아
  *   SQL Server Modify·ALTER 대상·Schema Compare 글이 {@code USE <db>} / {@code GO}를 두 번(Schema Compare는 개체마다) 가졌다
  *   (앱 변경 #229, docs/chromite/swing-source-editor.md "SQL Server `USE`")
+ * - 2026-12-11 {@link #renderScript}: 배치 구분자가 있는 방언에서 주석 동작 뒤 문장 앞에 배치 구분자 줄. Schema Compare 스크립트의 머리말과
+ *   "직접 하세요" 주석이 뒤의 {@code CREATE VIEW} 등과 한 배치로 실행되어 SQL Server가 그 주석을 뷰의 정의로 저장했다
+ *   (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server: 주석과 모듈의 배치")
  */
 final class SourceScripts {
 
@@ -333,7 +338,8 @@ final class SourceScripts {
      * each action, and a complex action (a routine body) between {@code DELIMITER $$} and {@code DELIMITER ;} lines for
      * dialects that redefine the delimiter (MySQL: the mysql client splits a body without them at {@code ;}, as the query
      * window did before its dialect kept stored program bodies whole). Dialects with a batch delimiter (SQL Server {@code GO}) get a batch delimiter line after each
-     * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch. Unlike {@code generateScript}, no empty
+     * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch, and comment actions before a statement end
+     * with one too (SQL Server stores a module's text from the start of its batch). Unlike {@code generateScript}, no empty
      * {@code $$} statement follows the {@code DELIMITER} line, and lines end with LF (the editor's line separator).
      * The prefix owns the switch to the object's database: an action that is the same switch (the SQL Server object
      * managers add it when the generating context's default database is another one) is left out while no other
@@ -353,6 +359,7 @@ final class SourceScripts {
             appendStatement(script, prefix, batchDelimiter, delimiter);
         }
         boolean inPrefixDatabase = prefix != null;
+        boolean commentsBefore = false;
         for (DBEPersistAction action : actions) {
             String text = action.getScript();
             if (CommonUtils.isEmptyTrimmed(text)) {
@@ -368,7 +375,16 @@ final class SourceScripts {
             }
             if (action.getType() == DBEPersistAction.ActionType.COMMENT) {
                 script.append(text).append('\n');
-            } else if (batchDelimiter == null && action.isComplex() && redefiner != null && !redefiner.equals(delimiter.strip())) {
+                commentsBefore = true;
+                continue;
+            }
+            if (commentsBefore && batchDelimiter != null) {
+                // Comment lines are a batch of their own: SQL Server stores a module's text from the start of its batch,
+                // so a comment in the batch of CREATE VIEW/PROCEDURE/FUNCTION/TRIGGER would become part of the object
+                script.append(batchDelimiter).append("\n\n"); //$NON-NLS-1$
+            }
+            commentsBefore = false;
+            if (batchDelimiter == null && action.isComplex() && redefiner != null && !redefiner.equals(delimiter.strip())) {
                 script.append(redefiner).append(' ').append(BLOCK_DELIMITER).append('\n');
                 script.append(text);
                 if (!text.endsWith(BLOCK_DELIMITER)) {
