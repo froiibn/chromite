@@ -37,6 +37,7 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.exec.SQLReadOnlyCheck;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
@@ -128,6 +129,11 @@ import java.util.function.Consumer;
  *   아무것도 보내지 않는다. 다른 DB에는 보내는 것이 없다 (앱 변경 315, docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  * - 2026-12-12 주석만: 추적하는 드라이버 호출에 문장의 다음 결과로 넘어가기와 닫기를 더해 적음 (앱 변경 325, docs/chromite/transactions.md
  *   "실행이 돌아온 뒤의 중지")
+ * - 2026-12-12 {@link #filterBootstrapQueries}: 읽기 전용 연결의 시작 쿼리 중 세션이나 트랜잭션을 읽기·쓰기로 바꾸는 것도
+ *   ({@link SQLReadOnlyCheck#hasReadWriteSwitch}) 쓰는 문장과 같은 길로 거절하고, 알림과 실패 글은 찾은 종류마다 거절 글을 적는다.
+ *   {@code SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE}, {@code SET SESSION TRANSACTION READ WRITE} 같은 시작 쿼리가 드라이버의
+ *   읽기 전용을 풀어, 뒤따르는 프로시저 호출이 PostgreSQL·MariaDB·MySQL에서 썼다 (앱 변경 317, docs/chromite/swing-sql-exec-safety.md
+ *   "읽기·쓰기로 바꾸는 시작 쿼리")
  */
 public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSource, JDBCRemoteInstance>
     implements DBCTransactionManager, DBCTransactionProbe, DBPAdaptable {
@@ -344,10 +350,13 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
     }
 
     /**
-     * On a read-only connection the bootstrap queries that change data or objects ({@link SQLReadOnlyCheck}) are not sent, as
-     * the query window does not send them. "Ignore SQL errors" keeps its meaning: with it they are left out, logged and
-     * shown once per connect, and the rest run; without it the open fails with the refusal naming them ({@link #connect}) before any
-     * of them is sent. Session settings and statements the check cannot judge (procedure calls, blocks) are sent as before.
+     * On a read-only connection the bootstrap queries that change data or objects ({@link SQLReadOnlyCheck#hasWritingStatement})
+     * are not sent, as the query window does not send them, and neither are those that switch the session or its
+     * transactions to read-write ({@link SQLReadOnlyCheck#hasReadWriteSwitch}): the drivers of PostgreSQL, MySQL and MariaDB
+     * make the session read-only on the server, and such a query lifts that for every later statement of the session.
+     * "Ignore SQL errors" keeps its meaning: with it they are left out, logged and shown once per connect, and the rest
+     * run; without it the open fails with the refusal naming them ({@link #connect}) before any of them is sent. Other
+     * session settings and statements the check cannot judge (procedure calls, blocks) are sent as before.
      */
     @NotNull
     @Override
@@ -358,9 +367,16 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
         List<String> sent = new ArrayList<>(queries.size());
         List<String> refused = new ArrayList<>();
+        boolean writing = false;
+        boolean switching = false;
         for (String query : queries) {
             // One bootstrap query is sent as one text: it may hold several statements
-            if (SQLReadOnlyCheck.hasWritingStatement(dataSource, syntaxManager, SQLScriptParser.parseScript(dataSource, query))) {
+            List<SQLScriptElement> statements = SQLScriptParser.parseScript(dataSource, query);
+            if (SQLReadOnlyCheck.hasWritingStatement(dataSource, syntaxManager, statements)) {
+                writing = true;
+                refused.add(query);
+            } else if (SQLReadOnlyCheck.hasReadWriteSwitch(dataSource, syntaxManager, statements)) {
+                switching = true;
                 refused.add(query);
             } else {
                 sent.add(query);
@@ -372,21 +388,29 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
         for (String query : refused) {
             log.warn("Read-only connection: bootstrap query not run: " + query);
         }
+        String message = getBootstrapRefusedMessage(refused, writing, switching);
         if (!ignoreErrors) {
-            throw new BootstrapRefusedException(refused);
+            throw new BootstrapRefusedException(message);
         }
         // Main and metadata contexts open together, query windows later: one notice for the connection, not one per session
         if (dataSource.bootstrapRefusalShown.compareAndSet(false, true)) {
-            DBWorkbench.getPlatformUI().showWarningNotification(dataSource.getContainer().getName(), getBootstrapRefusedMessage(refused));
+            DBWorkbench.getPlatformUI().showWarningNotification(dataSource.getContainer().getName(), message);
         }
         return sent;
     }
 
-    // The refusal and the refused queries: the queries were written into the connection's settings, maybe long ago, and
-    // the refusal alone does not say that they are what failed
+    // The refusal of each kind found and the refused queries: the queries were written into the connection's settings,
+    // maybe long ago, and the refusal alone does not say that they are what failed
     @NotNull
-    private static String getBootstrapRefusedMessage(@NotNull List<String> refused) {
-        return SQLReadOnlyCheck.getRefusedMessage() + "\n" + NLS.bind(ModelMessages.model_connection_bootstrap_refused, String.join("\n", refused));
+    private static String getBootstrapRefusedMessage(@NotNull List<String> refused, boolean writing, boolean switching) {
+        StringBuilder message = new StringBuilder();
+        if (writing) {
+            message.append(SQLReadOnlyCheck.getRefusedMessage()).append('\n');
+        }
+        if (switching) {
+            message.append(SQLReadOnlyCheck.getReadWriteSwitchRefusedMessage()).append('\n');
+        }
+        return message.append(NLS.bind(ModelMessages.model_connection_bootstrap_refused, String.join("\n", refused))).toString();
     }
 
     /**
@@ -394,8 +418,8 @@ public class JDBCExecutionContext extends AbstractExecutionContext<JDBCDataSourc
      * not take it for a lost connection and open the session again.
      */
     private static class BootstrapRefusedException extends DBCException {
-        BootstrapRefusedException(@NotNull List<String> refused) {
-            super(getBootstrapRefusedMessage(refused));
+        BootstrapRefusedException(@NotNull String message) {
+            super(message);
         }
     }
 

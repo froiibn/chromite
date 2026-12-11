@@ -62,6 +62,8 @@ import java.util.Set;
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행 계획만
  *     쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN)은 보낸다. ALTER는 세션만 바꾸는 {@code ALTER SESSION}을 빼고 모두 바꾸는 문장이다.
  *     다른 방언에서 읽는 문장도 시작하는 낱말(SET, REFRESH, ENABLE/DISABLE, SECURITY)은 둘째 낱말까지 본다.</li>
+ *     <li>세션을 읽기·쓰기로 바꾸는 문장({@link #hasReadWriteSwitch})은 바꾸는 문장이 아니라 따로 판단한다. 지금은 시작 쿼리만 이것으로
+ *     거절한다(사용자 결정 2026-12-11). 같은 문장을 쿼리 창·작업에서 막을지는 정하지 않았으므로 {@link #isWriting}에 넣지 않았다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -82,6 +84,9 @@ import java.util.Set;
  *   {@code DECLARE … SET … INSERT …}, {@code USE db INSERT …}, {@code SET NOCOUNT ON TRUNCATE …}, {@code PRINT … DROP …}, 형식 SELECT로 읽힌
  *   {@code SELECT 1 DELETE FROM t}와 이런 필터 조건이 읽기 전용 SQL Server 연결에서 실행됐다(앱 변경 320,
  *   docs/chromite/swing-sql-exec-safety.md "구분자 없이 이어 쓴 T-SQL 문장")
+ * - 2026-12-12 {@link #hasReadWriteSwitch}, {@link #getReadWriteSwitchRefusedMessage}: 세션이나 트랜잭션을 읽기·쓰기로 바꾸는 문장(READ WRITE,
+ *   읽기 전용 설정에 끄는 값, RESET·DISCARD ALL, {@code set_config}). 시작 쿼리의 이런 문장이 드라이버의 읽기 전용을 풀어, 뒤따르는
+ *   프로시저 호출이 PostgreSQL·MariaDB·MySQL에서 썼다(앱 변경 317, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기로 바꾸는 시작 쿼리")
  */
 public final class SQLReadOnlyCheck {
 
@@ -114,6 +119,14 @@ public final class SQLReadOnlyCheck {
     // WITH inside a CTE body inside a WITH ...: deeper texts are not judged (each level is one more pass over the text)
     private static final int MAX_WITH_NESTING = 8;
 
+    // The session settings that keep transactions read-only: PostgreSQL default_transaction_read_only and
+    // transaction_read_only, MySQL and MariaDB transaction_read_only and its old name tx_read_only (isReadWriteSwitch)
+    private static final Set<String> READ_ONLY_SETTINGS = Set.of(
+        "DEFAULT_TRANSACTION_READ_ONLY", "TRANSACTION_READ_ONLY", "TX_READ_ONLY"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // Values of those settings that keep read-only; any other value (OFF, 0, FALSE, DEFAULT, a variable) may lift it
+    private static final Set<String> READ_ONLY_VALUES = Set.of("ON", "TRUE", "YES", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
     /**
      * A statement and its offset in the text the elements were split from.
      */
@@ -130,6 +143,15 @@ public final class SQLReadOnlyCheck {
     @NotNull
     public static String getRefusedMessage() {
         return ModelSQLMessages.model_sql_exec_read_only_refused;
+    }
+
+    /**
+     * The text that refuses statements switching the session to read-write ({@link #hasReadWriteSwitch}) on a read-only
+     * connection: they change no data, so the text of {@link #getRefusedMessage} does not fit them.
+     */
+    @NotNull
+    public static String getReadWriteSwitchRefusedMessage() {
+        return ModelSQLMessages.model_sql_exec_read_only_switch_refused;
     }
 
     /**
@@ -157,6 +179,153 @@ public final class SQLReadOnlyCheck {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether one of the statements of the elements switches the session or its transactions to read-write
+     * ({@link #isReadWriteSwitch}). Batches are split into their statements first ({@link #getStatements}).
+     */
+    public static boolean hasReadWriteSwitch(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull List<? extends SQLScriptElement> elements
+    ) {
+        for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
+            String text = statement.query().getText();
+            if (isReadWriteSwitch(text, dataSource.getSQLDialect().getStatementPrefixLength(text))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the statement starting at {@code from} lifts the read-only state the driver's {@code setReadOnly} gave the
+     * session (PostgreSQL {@code default_transaction_read_only}, MySQL and MariaDB {@code transaction_read_only}) or starts
+     * a read-write transaction. These are session settings, not changes, so {@link #isWriting} lets them through; after them
+     * the server no longer refuses what the check cannot judge (procedure calls, blocks):
+     * <ul>
+     *     <li>SET, START or BEGIN with the words READ WRITE: PostgreSQL {@code SET SESSION CHARACTERISTICS AS TRANSACTION
+     *     READ WRITE}, {@code BEGIN/START TRANSACTION … READ WRITE}, MySQL and MariaDB {@code SET [SESSION] TRANSACTION …
+     *     READ WRITE} (without SESSION it is the next transaction, which then writes), {@code START TRANSACTION READ WRITE},
+     *     Oracle {@code SET TRANSACTION READ WRITE};</li>
+     *     <li>SET giving a read-only setting ({@link #READ_ONLY_SETTINGS}, also as {@code @@session.…}, in a list or in
+     *     MariaDB {@code SET STATEMENT … FOR}) a value that does not keep it ({@link #READ_ONLY_VALUES}); DEFAULT is the
+     *     server's default, read-write;</li>
+     *     <li>PostgreSQL RESET of a read-only setting, RESET ALL and DISCARD ALL, which return the session to the server's
+     *     default;</li>
+     *     <li>PostgreSQL {@code set_config} of a read-only setting with such a value, anywhere in the statement (it is a
+     *     function, called from SELECT).</li>
+     * </ul>
+     * A value that is not a literal (a variable, an expression) counts as lifting: it cannot be judged here.
+     */
+    private static boolean isReadWriteSwitch(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        int end = wordEnd(text, start);
+        String head = text.substring(start, end).toUpperCase(Locale.ENGLISH);
+        if (head.equals("RESET")) { //$NON-NLS-1$
+            String next = nextWord(text, end);
+            return next.equals("ALL") || READ_ONLY_SETTINGS.contains(next); //$NON-NLS-1$
+        }
+        if (head.equals("DISCARD")) { //$NON-NLS-1$
+            return nextWord(text, end).equals("ALL"); //$NON-NLS-1$
+        }
+        boolean set = head.equals("SET"); //$NON-NLS-1$
+        boolean transactionHead = set || head.equals("START") || head.equals("BEGIN"); //$NON-NLS-1$ //$NON-NLS-2$
+        String previous = ""; //$NON-NLS-1$
+        int i = end;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                i = quotedEnd(text, i);
+                previous = ""; //$NON-NLS-1$
+            } else if (isWordStart(c)) {
+                int after = wordEnd(text, i);
+                String word = text.substring(i, after).toUpperCase(Locale.ENGLISH);
+                // MySQL and MariaDB name a system variable also as @@name (a single @ is a user variable)
+                String setting = word.startsWith("@@") ? word.substring(2) : word; //$NON-NLS-1$
+                if (transactionHead && previous.equals("READ") && word.equals("WRITE") //$NON-NLS-1$ //$NON-NLS-2$
+                    || set && READ_ONLY_SETTINGS.contains(setting) && liftsReadOnly(assignedValue(text, after))
+                    || word.equals("SET_CONFIG") && liftsReadOnly(setConfigValue(text, after))) { //$NON-NLS-1$
+                    return true;
+                }
+                previous = word;
+                i = after;
+            } else {
+                previous = ""; //$NON-NLS-1$
+                i++;
+            }
+        }
+        return false;
+    }
+
+    // null: no value is given there (the name is not assigned)
+    private static boolean liftsReadOnly(@Nullable String value) {
+        return value != null && !READ_ONLY_VALUES.contains(value);
+    }
+
+    /**
+     * The value assigned after a setting name ending at {@code from}: {@code = value}, {@code := value} or {@code TO value}
+     * (upper case, {@link #valueAt}); null when no assignment follows.
+     */
+    @Nullable
+    private static String assignedValue(@NotNull String text, int from) {
+        int i = skipSpaceAndComments(text, from);
+        if (text.startsWith("=", i)) { //$NON-NLS-1$
+            return valueAt(text, i + 1);
+        }
+        if (text.startsWith(":=", i)) { //$NON-NLS-1$
+            return valueAt(text, i + 2);
+        }
+        if (nextWord(text, i).equals("TO")) { //$NON-NLS-1$
+            return valueAt(text, wordEnd(text, i));
+        }
+        return null;
+    }
+
+    /**
+     * The value of {@code set_config('name', value, …)} after the function name ending at {@code from} when the name is a
+     * read-only setting ({@link #READ_ONLY_SETTINGS}); null otherwise.
+     */
+    @Nullable
+    private static String setConfigValue(@NotNull String text, int from) {
+        int i = skipSpaceAndComments(text, from);
+        if (!text.startsWith("(", i)) { //$NON-NLS-1$
+            return null;
+        }
+        i = skipSpaceAndComments(text, i + 1);
+        if (!text.startsWith("'", i)) { //$NON-NLS-1$
+            return null;
+        }
+        int nameEnd = quotedEnd(text, i);
+        if (!READ_ONLY_SETTINGS.contains(text.substring(i + 1, Math.max(i + 1, nameEnd - 1)).trim().toUpperCase(Locale.ENGLISH))) {
+            return null;
+        }
+        i = skipSpaceAndComments(text, nameEnd);
+        return text.startsWith(",", i) ? valueAt(text, i + 1) : null; //$NON-NLS-1$
+    }
+
+    /**
+     * The value starting at {@code from} (after spaces and comments), upper case: the content of a quoted string, or a run of
+     * letters, digits and {@code _ $ # @} (a word, a number, a variable). Empty when neither starts there.
+     */
+    @NotNull
+    private static String valueAt(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        if (start < text.length() && (text.charAt(start) == '\'' || text.charAt(start) == '"')) {
+            int end = quotedEnd(text, start);
+            return text.substring(start + 1, Math.max(start + 1, end - 1)).trim().toUpperCase(Locale.ENGLISH);
+        }
+        int end = start;
+        while (end < text.length() && (Character.isLetterOrDigit(text.charAt(end)) || "_$#@".indexOf(text.charAt(end)) >= 0)) { //$NON-NLS-1$
+            end++;
+        }
+        return text.substring(start, end).toUpperCase(Locale.ENGLISH);
     }
 
     /**
