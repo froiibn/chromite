@@ -36,6 +36,7 @@ import com.seizia.chromite.model.exec.DBCStatement;
 import com.seizia.chromite.model.exec.DBCStatementType;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -57,7 +58,9 @@ import java.util.Map;
  *     평범한 쿼리 창의 매개변수)은 "SQL text"로 표시한다. 이름의 도구 설명은 SQL에 쓴 표식({@code :name}, {@code ${name}}, {@code ?})이다.</li>
  *     <li>처음 값은 부르는 쪽이 정한다: 라이브러리 쿼리는 이 PC의 마지막 입력값({@link QueryLibraryState}), 없으면 정의의 기본값,
  *     평범한 쿼리 창은 DBeaver의 매개변수 기록({@code SQLQueryParameterRegistry}), 기록에서 연 실행은 기록된 값이다.</li>
- *     <li>조회 쿼리 목록은 대상 연결에서 작업 스레드로 읽는다(필요하면 연결한다). 읽는 동안에도 값을 입력할 수 있다.</li>
+ *     <li>조회 쿼리 목록은 대상 연결에서 작업 스레드로 읽는다(필요하면 연결한다). 읽는 동안에도 값을 입력할 수 있다. 조회 쿼리는 사용자가
+ *     쓴 글이라 읽기 전용 연결이면 쿼리 창과 같은 판단({@link SqlExecutionSafety#checkReadOnly})을 먼저 거치고, 데이터나 개체를 바꾸는
+ *     쿼리는 보내지 않고 다른 읽기 오류처럼 목록 칸의 도구 설명에 거절 글을 보인다. SQL Server·Oracle은 연결의 읽기 전용 설정이 막지 않는다.</li>
  *     <li>실행 단추를 누르면 형식·필수 검사({@link QueryLibraryParameter#validate})를 하고, 틀리면 대화상자 안에 오류를 보여 준다.</li>
  *     <li>스크립트 모드({@link #openForScript})는 엔진이 문장 하나에서 값을 물을 때라 그 문장을 위에 보이고, SWT와 같은 Ignore 단추
  *     (이 스크립트 끝까지 매개변수를 무시)를 둔다. 처음에는 쿼리 창에 별도 대화상자({@code SqlParameterDialog}, 이름·값 표)가 있었으나
@@ -71,6 +74,8 @@ import java.util.Map;
  * - 2026-11-08 쿼리 창의 매개변수 대화상자({@code SqlParameterDialog})를 합침: 스크립트 모드(문장 미리 보기, Ignore), 줄마다 SQL 글자 여부와
  *   표식, 열 때 첫 입력 칸에 초점 (docs/chromite/swing-query-library.md "매개변수 대화상자와 바인딩 하나로")
  * - 2026-11-16 숫자 형식 매개 변수 칸이 숫자, 앞의 빼기 부호, 점 하나만 받음({@link NumberInputFilter}, 앱 변경 #142)
+ * - 2026-12-11 읽기 전용 연결에서 데이터나 개체를 바꾸는 조회 쿼리는 보내지 않고 거절(앱 변경 277,
+ *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
  */
 final class QueryParameterDialog extends JDialog {
 
@@ -392,8 +397,13 @@ final class QueryParameterDialog extends JDialog {
                     }
                     DBPDataSource dataSource = container.getDataSource();
                     DBCExecutionContext context = dataSource == null ? null : DBUtils.getDefaultContext(dataSource.getDefaultInstance(), true);
+                    // The lookup query is text the user wrote: the query window's refusal on a read-only connection, before it is sent
+                    String readOnlyRefusal = context == null ? null
+                        : SqlExecutionSafety.checkReadOnly(dataSource, SQLScriptParser.parseScript(dataSource, lookupSql));
                     if (context == null) {
                         error = ToolsMessages.library_not_connected;
+                    } else if (readOnlyRefusal != null) {
+                        error = readOnlyRefusal;
                     } else {
                         try (DBCSession session = context.openSession(monitor, DBCExecutionPurpose.UTIL, "Read parameter values");
                              DBCStatement statement = session.prepareStatement(DBCStatementType.QUERY, lookupSql, false, false, false)) {

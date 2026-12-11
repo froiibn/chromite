@@ -79,6 +79,8 @@ import java.util.*;
  * - 2026-12-11 makeNewObjectName: 취소하면 조회가 무엇을 답하든 {@link DBInterruptedException}으로 끝남. 모든 이름에 "있음"을 답하는
  *   조회에서 끝나지 않던 것, 취소된 진행 표시로 목록을 읽지 않은 캐시의 "없음"을 믿고 이미 있는 이름을 고르던 것(앱 변경 278,
  *   docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
+ * - 2026-12-11 부르는 곳이 없던 {@code countDataFromQuery}를 지움(쿼리 글을 읽기 전용 판단 없이 보내는 길이 남지 않게, 앱 변경 277,
+ *   docs/chromite/swing-sql-exec-safety.md "사용자가 쓴 SQL을 보내는 다른 길")
  */
 public final class DBUtils {
 
@@ -2882,51 +2884,6 @@ public final class DBUtils {
             }
         });
         return result[0];
-    }
-
-    public static long countDataFromQuery(
-        @NotNull DBCExecutionSource source,
-        @NotNull DBCSession session,
-        @NotNull SQLQuery query
-    ) throws DBException {
-        try (DBCStatement dbStatement = makeStatement(source, session, DBCStatementType.SCRIPT, query, 0, 0)) {
-            if (dbStatement.executeStatement()) {
-                try (DBCResultSet rs = dbStatement.openResultSet()) {
-                    if (rs != null && rs.nextRow()) {
-                        List<? extends DBCAttributeMetaData> resultAttrs = rs.getMeta().getAttributes();
-                        Object countValue = null;
-                        if (resultAttrs.size() == 1) {
-                            countValue = rs.getAttributeValue(0);
-                        } else {
-                            // In some databases (Influx?) SELECT count(*) produces multiple columns. Try to find first one with 'count' in its name.
-                            for (int i = 0; i < resultAttrs.size(); i++) {
-                                DBCAttributeMetaData ma = resultAttrs.get(i);
-                                if (ma.getName().toLowerCase(Locale.ENGLISH).contains("count")) {
-                                    countValue = rs.getAttributeValue(i);
-                                    break;
-                                }
-                            }
-                        }
-                        if (countValue instanceof Map<?, ?> map && map.size() == 1) {
-                            // For document-based DBs
-                            Object singleValue = map.values().iterator().next();
-                            if (singleValue instanceof Number) {
-                                countValue = singleValue;
-                            }
-                        }
-                        if (countValue instanceof Number number) {
-                            return number.longValue();
-                        } else {
-                            throw new DBCException("Unexpected row count value: " + countValue);
-                        }
-                    } else {
-                        throw new DBCException("Row count result is empty");
-                    }
-                }
-            } else {
-                throw new DBCException("Row count query didn't return any value");
-            }
-        }
     }
 
     // FIXME: use real parser (nested arrays, quotes escape, etc)

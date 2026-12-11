@@ -734,3 +734,7 @@ DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, 
 - 2026-12-05 `chromite/query-library-git-root`(앱 변경 245): 저장소의 무시된 폴더나 추적하지 않는 폴더인 루트가 바깥 저장소의 브랜치·뒤처짐을 보이고
   Pull·Commit & Push가 바깥 저장소에 작용하던 문제. 하위 폴더 루트는 추적하는 파일이 있을 때만 Git 루트(`QueryLibraryGit.isTracked`). "Git 루트".
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Query Library 루트의 Git 보조 글자, Pull·Commit & Push 메뉴, 충돌 표시.
+- 2026-12-11 `chromite/readonly-other-query-paths`(앱 변경 277): 매개 변수 대화상자의 조회 쿼리(LOOKUP)가 읽기 전용 연결에서 데이터나 개체를 바꾸면
+  보내지 않고 목록 칸의 도구 설명에 쿼리 창과 같은 거절 글을 보임(`QueryParameterDialog.loadLookupValues`, `SqlExecutionSafety.checkReadOnly`).
+  전에는 SQL Server·Oracle에서 실행·커밋됐다. [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "사용자가 쓴 SQL을 보내는 다른 길".
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 매개 변수 대화상자의 조회 목록(읽기 조회는 그대로).
