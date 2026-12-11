@@ -774,7 +774,6 @@ SQL Server는 연결의 읽기 전용 설정을 무시하고(드라이버가 `se
 같은 SQL Server의 읽기 전용이 아닌 연결, 모두 자동 커밋)에서 화면과 같은 길을 불렀다: `QueryParameterDialog.open`(LOOKUP 매개 변수 하나),
 `dashboards.xml`에 사용자 정의 차트를 쓰고 작업 모니터의 개요 탭을 10초 열기, 결과에서 FK로 테이블을 연 뒤 저장한 필터를 적용하고 행 수 세기.
 쓰인 행은 앱 밖의 별도 연결로 `chr_277_w`를 세어 확인했다(Oracle은 1521만).
-증거: `D:\Tools\_scratch\readonly-other-query-paths-277\s\before|after\*.txt.log`, `shots\*.png`.
 
 | 경우 | SQL Server 전 → 후 | Oracle 전 → 후 | PostgreSQL·MariaDB 전 → 후 |
 |---|---|---|---|
