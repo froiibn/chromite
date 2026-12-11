@@ -537,8 +537,7 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
 "전"은 `origin/command` `e1abb0abff`의 빌드, "후"는 이 변경의 빌드. 같은 시험 설정(임시 작업 공간·설정·데이터 폴더)에서 읽기 전용 연결 다섯 개(SQL Server 2022,
 PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 26ai 1521, 자동 커밋)와 읽기 전용이 아닌 연결 넷을 만들고, 앱 안 시험 에이전트가 문장마다 판단(파서 결과 포함)을
 적은 뒤 쿼리 창 실행 길로 실행했다. 보낸 문장은 쿼리 관리자 기록으로, 개체 상태는 앱 밖 별도 세션으로 봤다. 시험 서버에 보내면 안 되는 문장(`ALTER SYSTEM`,
-`AUDIT`, `PURGE RECYCLEBIN`, 데이터베이스 전체 `VACUUM` 등)은 앱이 거절할 때만 실행했다(전에는 건너뜀). 증거:
-`D:\Tools\_scratch\readonly-more-writing-statements-279\s\before|after\`(`10-cls.summary.txt`, `11-state-after-ro.txt`, `20-rw.summary.txt`, `30-task-boot.txt.log`, `shots\`).
+`AUDIT`, `PURGE RECYCLEBIN`, 데이터베이스 전체 `VACUUM` 등)은 앱이 거절할 때만 실행했다(전에는 건너뜀).
 
 | DB | 문장 | 파서 | 전 | 후 |
 |---|---|---|---|---|
@@ -563,10 +562,10 @@ PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 26ai 1521, 자동 커밋)와 읽�
 - SQL 스크립트 작업(SQL Server 읽기 전용, `SELECT`; `ALTER USER`; `SELECT`): 전에는 셋 다 실행돼 기본 스키마가 바뀌고 작업 성공, 후에는 첫 SELECT만 보내고
   `ALTER USER`에서 거절 글로 작업 실패("Not executed (read-only connection)"), 기본 스키마 그대로.
 - 시작 쿼리(SQL Server 읽기 전용, `SET NOCOUNT ON` / `ALTER USER …`, "SQL 오류 무시" 꺼짐): 전에는 주 문맥과 쿼리 창 세션에서 `ALTER USER`가 실행됐다. 후에는
-  아무것도 보내지 않고 연결 실패 대화상자("'MS'에 연결하지 못했습니다." / 거절 글 / "실행하지 않은 시작 쿼리: ALTER USER …", `after\shots\ms-boot-refused-popup0.png`).
+  아무것도 보내지 않고 연결 실패 대화상자("'MS'에 연결하지 못했습니다." / 거절 글 / "실행하지 않은 시작 쿼리: ALTER USER …").
 - 읽기 전용이 아닌 연결(SQL Server, PostgreSQL, MariaDB, Oracle): 거절 대상이 된 문장을 전·후 모두 서버로 보냈다(후의 판단은 "쓰는 문장"이지만 검사하지 않음).
-- 쿼리 창 캡처: `before\shots\ms-ro-disable-trigger.png`(전: 읽기 전용 연결에서 `DISABLE TRIGGER`가 "명령이 완료되었습니다."),
-  `after\shots\ms-ro-disable-trigger.png`(후: 메시지 탭에 거절 글, 상태 줄 "쿼리가 완료되었지만 오류가 있습니다.").
+- 쿼리 창(SQL Server 읽기 전용, `DISABLE TRIGGER`): 전에는 메시지 탭에 "명령이 완료되었습니다."가 나왔고, 후에는 메시지 탭에 빨간 거절 글이 나오고
+  상태 줄이 "쿼리가 완료되었지만 오류가 있습니다."다.
 
 ### 확인 (앱 변경 276, 2026-12-06)
 
