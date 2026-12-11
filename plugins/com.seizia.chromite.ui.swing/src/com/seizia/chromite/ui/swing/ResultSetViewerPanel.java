@@ -88,7 +88,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -126,7 +128,9 @@ import java.util.function.Consumer;
  *     <li><b>차트 보기</b>({@link ResultSetChartView})와 <b>공간 보기</b>({@link ResultSetSpatialView})는 레코드 보기처럼 표 자리에 바꿔 보인다
  *     (한 번에 하나, 같은 단추를 다시 누르면 표). 둘 다 표에 읽혀 있는 행을 그리고, 행이 바뀌면 다시 그린다. Spatial 단추는 기하 열이 있을 때만 보인다.</li>
  *     <li><b>상태 줄</b>: 읽은 행 수("200 rows fetched — more available"), 다음 페이지 링크, 선택한 칸의 집계(SSMS 상태 줄처럼 개수·합계·평균·최솟값·최댓값,
- *     모델 계층의 {@code com.seizia.chromite.model.data.aggregate} 함수 사용, {@link ResultSetAggregates}).</li>
+ *     모델 계층의 {@code com.seizia.chromite.model.data.aggregate} 함수 사용, {@link ResultSetAggregates}). 폭이 모자라도 한 줄이다
+ *     ({@link StatusLineLayout}): 다른 곳에서도 보이는 것부터 줄임표로 줄어들고(집계, 정렬·필터 요약, 따라간 테이블 이름, 보기 단추, 링크)
+ *     행 수가 맨 나중이다.</li>
  *     <li><b>외래 키 따라가기</b>(SWT {@code navigateAssociation}/{@code navigateReference}): 칸의 외래 키(Ctrl+B)나 "Navigate" 메뉴의 참조 테이블·참조하는 테이블로
  *     고른 행의 관련 행을 이 뷰어에서 읽는다(대상 테이블을 데이터 컨테이너로, 모델이 만든 필터로). 떠난 결과는 그대로 기록에 남겨({@code HistoryState})
  *     뒤로·앞으로(Alt+←/→, 상태 줄 ←/→)가 다시 읽지 않고 돌려놓는다. 관계 목록은 처음 쓸 때 한 번 읽는다({@link ResultSetReferences}).</li>
@@ -162,7 +166,7 @@ import java.util.function.Consumer;
  * - 2026-11-08 LOB 칸 편집: F2·두 번 누르기로 값 패널을 열고, 글자 LOB는 패널에서 고치며, 파일에서 불러오기·파일로 저장(메뉴와 값 패널 단추).
  *   그리드가 모르는(읽지 않은) LOB 값만 받은 내용으로 보이고, 고치거나 저장한 값은 편집 모델의 값을 보임 (docs/chromite/swing-grid-editing.md)
  * - 2026-11-08 상태 줄의 정렬 요약: 정렬한 열, 쿼리의 ORDER BY를 바꿨는지, 쿼리 순서로 되돌리기(✕). 상태 줄 왼쪽이 넘치면 두 줄로 늘어남
- *   ({@link WrapFlowLayout}: 전에는 넘친 요약이 상태 줄 밖으로 밀려 가려짐) (docs/chromite/swing-grid-column-filters.md "정렬과 쿼리의 ORDER BY")
+ *   ({@code WrapFlowLayout}: 전에는 넘친 요약이 상태 줄 밖으로 밀려 가려짐) (docs/chromite/swing-grid-column-filters.md "정렬과 쿼리의 ORDER BY")
  * - 2026-11-08 차트 보기·공간 보기와 상태 줄 Chart / Spatial 단추. 레코드 보기 여부(boolean)를 보기 방식({@code ViewMode})으로 바꿈.
  *   기하 값은 값 패널에도 보이고 "Filter by Value"에는 넣지 않음 (docs/chromite/swing-result-charts-spatial.md)
  * - 2026-11-08 끝까지 내리면 더 읽기({@link #isAutoFetchNextSegment}): 기본값을 전역 설정에 두고 연결의 저장소로 읽음. 전에는 연결 자신의 값만
@@ -198,6 +202,9 @@ import java.util.function.Consumer;
  *   ({@link ResultSetGrid.Host#readStarted}, {@code readFinished}): 창이 첫 실행처럼 실행 중으로 보이고 Stop이 취소한다. 취소한 읽기는
  *   보이지 않고 읽은 칸 값을 놓아 준다(실패한 읽기도). 읽기 Job 본문({@code ReadTask})이 읽은 행을 넘기고 보일 일을 돌려줌
  *   (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
+ * - 2026-12-12 상태 줄을 늘 한 줄로({@link StatusLineLayout}, {@code WrapFlowLayout}과 좌우 패널 삭제): 좁은 결과에서 줄이 두세 줄로
+ *   늘어 표가 움직였고, 오른쪽(집계·보기 단추)이 제 폭을 다 가져가 행 수가 글자 중간에서 잘렸다. 이제 정한 순서로 줄임표가 붙으며 줄어든다
+ *   (앱 변경 #331, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -277,9 +284,9 @@ final class ResultSetViewerPanel extends JPanel {
     private final JLabel rowsLabel = new JLabel();
     private final JButton fetchNextButton;
     private final JButton fetchAllButton;
-    private final JPanel filterSummary = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+    private final JPanel filterSummary = new JPanel();
     private final JLabel filterSummaryLabel = new JLabel();
-    private final JPanel sortSummary = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+    private final JPanel sortSummary = new JPanel();
     private final JLabel sortSummaryLabel = new JLabel();
     private final JLabel aggregateLabel = new JLabel();
     private final JToggleButton valuePanelToggle;
@@ -587,55 +594,49 @@ final class ResultSetViewerPanel extends JPanel {
 
     @NotNull
     private JComponent createStatusBar() {
-        JPanel bar = new JPanel(new BorderLayout());
-        bar.setBorder(UiSizes.createPadding(UiSizes.VIEWER_STATUS_PADDING));
-        // Wraps to a second line when the row count, filter and sort summaries don't fit: a plain FlowLayout wrapped
-        // them below the one-line status bar, where they were cut off (sort summary next to filters in a narrow result)
-        JPanel left = new JPanel(new WrapFlowLayout(FlowLayout.LEFT, 4, 0));
-        left.setOpaque(false);
         rowsLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-        // Foreign key navigation: back, forward and the table it reached, only after a navigation
-        left.add(backButton);
-        left.add(forwardButton);
-        left.add(navigationLabel);
-        left.add(rowsLabel);
-        left.add(fetchNextButton);
-        left.add(fetchAllButton);
-        left.add(countButton);
         // Active filters: only when there are any, so the status line keeps its height and no row is added
         filterSummary.setOpaque(false);
-        filterSummary.add(new JLabel(ResultSetHeaderRenderer.createActiveFilterIcon()));
-        filterSummary.add(filterSummaryLabel);
+        JLabel filterIcon = new JLabel(ResultSetHeaderRenderer.createActiveFilterIcon());
         Action clearFilters = createAction(GridFilterMessages.gridfilter_clear_all, null, this::clearAllFilters);
         JButton clearFiltersButton = UiIcons.createActionButton(clearFilters, "close"); //$NON-NLS-1$
         // As high as the status line's text (an icon button's 24 would make the line grow while there are filters)
         clearFiltersButton.setMargin(new Insets(1, 1, 1, 1));
-        filterSummary.add(clearFiltersButton);
+        addToStatusLine(filterSummary, new StatusLineLayout(2, 0, List.of(filterIcon, filterSummaryLabel, clearFiltersButton),
+            List.of(), List.of(filterSummaryLabel)));
         filterSummary.setVisible(false);
-        left.add(filterSummary);
         // Active sort: the columns, whether the sort replaced the query's ORDER BY, and the way back to the query's order
         sortSummary.setOpaque(false);
-        sortSummary.add(sortSummaryLabel);
         Action restoreOrder = createAction(GridFilterMessages.gridfilter_sort_restore, null, this::clearSorting);
         JButton restoreOrderButton = UiIcons.createActionButton(restoreOrder, "close"); //$NON-NLS-1$
         restoreOrderButton.setMargin(new Insets(1, 1, 1, 1));
-        sortSummary.add(restoreOrderButton);
+        addToStatusLine(sortSummary, new StatusLineLayout(2, 0, List.of(sortSummaryLabel, restoreOrderButton),
+            List.of(), List.of(sortSummaryLabel)));
         sortSummary.setVisible(false);
-        left.add(sortSummary);
         aggregateLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
-        right.setOpaque(false);
-        right.add(aggregateLabel);
-        right.add(valuePanelToggle);
-        right.add(recordToggle);
-        right.add(textToggle);
-        right.add(chartToggle);
-        right.add(spatialToggle);
-        right.add(referencesToggle);
-        right.add(aggregatesToggle);
-        bar.add(left, BorderLayout.CENTER);
-        bar.add(right, BorderLayout.EAST);
+        JPanel bar = new JPanel();
+        // Leading: foreign key navigation (back, forward and the table it reached, only after a navigation), the row
+        // count with its links, the filter and sort summaries. Trailing: the selection aggregates and the view toggles.
+        // What gives way first is what the line repeats from elsewhere: the aggregates (the aggregates panel), the sort
+        // and filter summaries (the column headers, Clear Sorting and Clear Filter), the reached table's name (its tool
+        // tip), the view toggles from the right (the grid's context menu); then the links (Count Rows and the arrows are
+        // in the Navigate menu too) and the row count last, readable as long as anything is.
+        addToStatusLine(bar, new StatusLineLayout(4, 2,
+            List.of(backButton, forwardButton, navigationLabel, rowsLabel, fetchNextButton, fetchAllButton, countButton,
+                filterSummary, sortSummary),
+            List.of(aggregateLabel, valuePanelToggle, recordToggle, textToggle, chartToggle, spatialToggle, referencesToggle,
+                aggregatesToggle),
+            List.of(aggregateLabel, sortSummary, filterSummary, navigationLabel, aggregatesToggle, referencesToggle,
+                spatialToggle, chartToggle, textToggle, recordToggle, valuePanelToggle, countButton, fetchAllButton,
+                fetchNextButton, forwardButton, backButton, rowsLabel)));
+        bar.setBorder(UiSizes.createPadding(UiSizes.VIEWER_STATUS_PADDING));
         return bar;
+    }
+
+    private static void addToStatusLine(@NotNull JPanel panel, @NotNull StatusLineLayout layout) {
+        panel.setLayout(layout);
+        layout.leading.forEach(panel::add);
+        layout.trailing.forEach(panel::add);
     }
 
     @NotNull
@@ -3721,15 +3722,39 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * A flow layout whose preferred height counts the lines it wraps to at the container's width (FlowLayout reports one
-     * line, so the wrapped components fell outside the status bar). When the line count changes on a resize, the
-     * container is validated again so the status bar takes the new height.
+     * The status line's layout: one line, the leading components from the left and the trailing ones from the right,
+     * at their preferred widths and at the places a left and a right FlowLayout gave them (a gap before, between and
+     * after the components of each side; each side's components centred on that side's tallest one) while the line is
+     * wide enough. When it is narrower, the components of the give-way order are narrowed one after the other, each
+     * down to nothing before the next one is touched: a label or button cuts its text with an ellipsis, a panel of this
+     * layout narrows its own give-way component first and then cuts its other components at its right end. So the line
+     * stays one line high at every width (the grid does not move when a selection or a summary appears) and no
+     * component is laid over another. Before, a wrapping flow layout made the line two to four lines high, and the
+     * BorderLayout around both sides gave the trailing side its full width, so the row count was cut off mid-character
+     * next to the aggregates and, still narrower, the aggregates lost their start.
      */
-    private static final class WrapFlowLayout extends FlowLayout {
-        private int lastHeight = -1;
+    private static final class StatusLineLayout implements LayoutManager {
+        private final int leadingGap;
+        private final int trailingGap;
+        private final List<Component> leading;
+        private final List<Component> trailing;
+        private final List<Component> giveWay;
 
-        WrapFlowLayout(int align, int hgap, int vgap) {
-            super(align, hgap, vgap);
+        StatusLineLayout(int leadingGap, int trailingGap, @NotNull List<Component> leading, @NotNull List<Component> trailing,
+                         @NotNull List<Component> giveWay) {
+            this.leadingGap = leadingGap;
+            this.trailingGap = trailingGap;
+            this.leading = leading;
+            this.trailing = trailing;
+            this.giveWay = giveWay;
+        }
+
+        @Override
+        public void addLayoutComponent(String name, Component component) {
+        }
+
+        @Override
+        public void removeLayoutComponent(Component component) {
         }
 
         @Override
@@ -3744,45 +3769,88 @@ final class ResultSetViewerPanel extends JPanel {
 
         @Override
         public void layoutContainer(Container target) {
-            super.layoutContainer(target);
-            int height = preferredLayoutSize(target).height;
-            if (height != lastHeight) {
-                lastHeight = height;
-                SwingUtilities.invokeLater(target::revalidate);
+            synchronized (target.getTreeLock()) {
+                Map<Component, Integer> widths = new IdentityHashMap<>();
+                for (Component component : target.getComponents()) {
+                    if (component.isVisible()) {
+                        widths.put(component, component.getPreferredSize().width);
+                    }
+                }
+                int excess = layoutSize(target, true).width - target.getWidth();
+                for (Component component : giveWay) {
+                    Integer width = widths.get(component);
+                    if (excess <= 0) {
+                        break;
+                    } else if (width != null) {
+                        int narrowed = Math.min(excess, width);
+                        widths.put(component, width - narrowed);
+                        excess -= narrowed;
+                    }
+                }
+                Insets insets = target.getInsets();
+                int x = place(leading, widths, insets.left + leadingGap, insets.top, leadingGap);
+                int trailingWidth = -trailingGap;
+                for (Component component : trailing) {
+                    if (component.isVisible()) {
+                        trailingWidth += widths.get(component) + trailingGap;
+                    }
+                }
+                // Ends at the right edge; starts after the leading side when even the narrowed line is too wide
+                place(trailing, widths, Math.max(target.getWidth() - insets.right - trailingGap - trailingWidth, x + trailingGap),
+                    insets.top, trailingGap);
             }
         }
 
+        /**
+         * Places the visible components of one side from x on; returns where the next component would start.
+         */
+        private static int place(@NotNull List<Component> components, @NotNull Map<Component, Integer> widths, int x, int y, int gap) {
+            int rowHeight = 0;
+            for (Component component : components) {
+                if (component.isVisible()) {
+                    rowHeight = Math.max(rowHeight, component.getPreferredSize().height);
+                }
+            }
+            for (Component component : components) {
+                if (component.isVisible()) {
+                    int height = component.getPreferredSize().height;
+                    int width = widths.get(component);
+                    component.setBounds(x, y + (rowHeight - height) / 2, width, height);
+                    x += width + gap;
+                }
+            }
+            return x;
+        }
+
+        /**
+         * The preferred size, or the minimum (every give-way component narrowed to nothing): one line high either way.
+         */
         @NotNull
         private Dimension layoutSize(@NotNull Container target, boolean preferred) {
             synchronized (target.getTreeLock()) {
                 Insets insets = target.getInsets();
-                // Before the first layout the width is 0: one line, as FlowLayout
-                int width = target.getWidth();
-                int maxWidth = width > 0 ? width - insets.left - insets.right - 2 * getHgap() : Integer.MAX_VALUE;
-                int totalWidth = 0;
-                int totalHeight = 0;
-                int rowWidth = 0;
-                int rowHeight = 0;
+                int width = insets.left + insets.right + sideWidth(leading, leadingGap, preferred)
+                    + sideWidth(trailing, trailingGap, preferred);
+                int height = 0;
                 for (Component component : target.getComponents()) {
-                    if (!component.isVisible()) {
-                        continue;
+                    if (component.isVisible()) {
+                        height = Math.max(height, component.getPreferredSize().height);
                     }
-                    Dimension size = preferred ? component.getPreferredSize() : component.getMinimumSize();
-                    // The same test as FlowLayout.layoutContainer, so both break the lines at the same components
-                    if (rowWidth > 0 && rowWidth + size.width > maxWidth) {
-                        totalWidth = Math.max(totalWidth, rowWidth);
-                        totalHeight += rowHeight + getVgap();
-                        rowWidth = 0;
-                        rowHeight = 0;
-                    }
-                    rowWidth += (rowWidth > 0 ? getHgap() : 0) + size.width;
-                    rowHeight = Math.max(rowHeight, size.height);
                 }
-                totalWidth = Math.max(totalWidth, rowWidth);
-                totalHeight += rowHeight;
-                return new Dimension(totalWidth + insets.left + insets.right + 2 * getHgap(),
-                    totalHeight + insets.top + insets.bottom + 2 * getVgap());
+                return new Dimension(width, height + insets.top + insets.bottom);
             }
+        }
+
+        private int sideWidth(@NotNull List<Component> components, int gap, boolean preferred) {
+            int width = gap;
+            boolean any = false;
+            for (Component component : components) {
+                if (component.isVisible()) {
+                    any = true;
+                    width += (preferred || !giveWay.contains(component) ? component.getPreferredSize().width : 0) + gap;
+                }
+            }
+            return any ? width : 0;
         }
     }
 }
