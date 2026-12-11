@@ -129,7 +129,7 @@ import java.util.function.Consumer;
  *     (한 번에 하나, 같은 단추를 다시 누르면 표). 둘 다 표에 읽혀 있는 행을 그리고, 행이 바뀌면 다시 그린다. Spatial 단추는 기하 열이 있을 때만 보인다.</li>
  *     <li><b>상태 줄</b>: 읽은 행 수("200 rows fetched — more available"), 다음 페이지 링크, 선택한 칸의 집계(SSMS 상태 줄처럼 개수·합계·평균·최솟값·최댓값,
  *     모델 계층의 {@code com.seizia.chromite.model.data.aggregate} 함수 사용, {@link ResultSetAggregates}). 폭이 모자라도 한 줄이다
- *     ({@link StatusLineLayout}): 다른 곳에서도 보이는 것부터 줄임표로 줄어들고(집계, 정렬·필터 요약, 따라간 테이블 이름, 보기 단추, 링크)
+ *     ({@link StatusLineLayout}): 다른 곳에서도 보이는 것부터 줄임표로 줄어들고(정렬·필터 요약, 집계, 따라간 테이블 이름, 보기 단추, 링크)
  *     행 수가 맨 나중이다.</li>
  *     <li><b>외래 키 따라가기</b>(SWT {@code navigateAssociation}/{@code navigateReference}): 칸의 외래 키(Ctrl+B)나 "Navigate" 메뉴의 참조 테이블·참조하는 테이블로
  *     고른 행의 관련 행을 이 뷰어에서 읽는다(대상 테이블을 데이터 컨테이너로, 모델이 만든 필터로). 떠난 결과는 그대로 기록에 남겨({@code HistoryState})
@@ -205,6 +205,7 @@ import java.util.function.Consumer;
  * - 2026-12-12 상태 줄을 늘 한 줄로({@link StatusLineLayout}, {@code WrapFlowLayout}과 좌우 패널 삭제): 좁은 결과에서 줄이 두세 줄로
  *   늘어 표가 움직였고, 오른쪽(집계·보기 단추)이 제 폭을 다 가져가 행 수가 글자 중간에서 잘렸다. 이제 정한 순서로 줄임표가 붙으며 줄어든다
  *   (앱 변경 #331, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
+ * - 2026-12-12 줄어드는 순서: 정렬·필터 요약이 선택 집계보다 먼저(요약은 바로 위 머리글이 늘 보이고, 집계 패널은 기본으로 닫혀 있음, 앱 변경 #331 검토)
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -617,16 +618,17 @@ final class ResultSetViewerPanel extends JPanel {
         JPanel bar = new JPanel();
         // Leading: foreign key navigation (back, forward and the table it reached, only after a navigation), the row
         // count with its links, the filter and sort summaries. Trailing: the selection aggregates and the view toggles.
-        // What gives way first is what the line repeats from elsewhere: the aggregates (the aggregates panel), the sort
-        // and filter summaries (the column headers, Clear Sorting and Clear Filter), the reached table's name (its tool
-        // tip), the view toggles from the right (the grid's context menu); then the links (Count Rows and the arrows are
-        // in the Navigate menu too) and the row count last, readable as long as anything is.
+        // What gives way first is what the line repeats from elsewhere: the sort and filter summaries (always on screen in
+        // the column headers' arrows and funnels; "(filtered)" stays in the row count), the aggregates (the aggregates
+        // panel, closed by default, so they come after the summaries the user sees anyway), the reached table's name (its
+        // tool tip), the view toggles from the right (the grid's context menu); then the links (Count Rows and the arrows
+        // are in the Navigate menu too) and the row count last, readable as long as anything is.
         addToStatusLine(bar, new StatusLineLayout(4, 2,
             List.of(backButton, forwardButton, navigationLabel, rowsLabel, fetchNextButton, fetchAllButton, countButton,
                 filterSummary, sortSummary),
             List.of(aggregateLabel, valuePanelToggle, recordToggle, textToggle, chartToggle, spatialToggle, referencesToggle,
                 aggregatesToggle),
-            List.of(aggregateLabel, sortSummary, filterSummary, navigationLabel, aggregatesToggle, referencesToggle,
+            List.of(sortSummary, filterSummary, aggregateLabel, navigationLabel, aggregatesToggle, referencesToggle,
                 spatialToggle, chartToggle, textToggle, recordToggle, valuePanelToggle, countButton, fetchAllButton,
                 fetchNextButton, forwardButton, backButton, rowsLabel)));
         bar.setBorder(UiSizes.createPadding(UiSizes.VIEWER_STATUS_PADDING));
