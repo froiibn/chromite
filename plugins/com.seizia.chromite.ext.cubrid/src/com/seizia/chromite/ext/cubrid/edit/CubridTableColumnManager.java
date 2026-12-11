@@ -42,11 +42,24 @@ import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
 
+/**
+ * CUBRID table column manager.
+ * <p>
+ * Design (Chromite): new column names stay lower case ("column1", "column2", ...) from this class's own search. The shared
+ * {@link DBUtils#makeNewObjectName} passes its names through {@code DBObjectNameCaseTransformer}, and the CUBRID driver is
+ * declared with {@code stored-unquoted-case=UPPER} (plugin.xml), so it would turn them into "COLUMN1". The search keeps the
+ * shared method's cancel rule instead.
+ * <p>
+ * Change history:
+ * - 2026-12-11 getNewColumnName ends with {@link DBInterruptedException} when the user canceled, instead of trusting the
+ *   lookup of a canceled monitor (app change 278, docs/chromite/model-fixes.md "새 개체 이름 고르기의 취소")
+ */
 public class CubridTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
     public ColumnModifier<GenericTableColumn> CubridDataTypeModifier = (monitor, column, sql, command) -> {
         final String typeName = column.getTypeName();
@@ -189,6 +202,12 @@ public class CubridTableColumnManager extends GenericTableColumnManager implemen
         }
     }
 
+    /**
+     * A lookup made after the user canceled proves nothing (the column cache skips reading for a canceled monitor and
+     * answers "no such column"), so a cancel ends the search, as in {@link DBUtils#makeNewObjectName}.
+     *
+     * @throws DBInterruptedException when the user canceled before a free name was proven
+     */
     @NotNull
     protected String getNewColumnName(
         @NotNull DBRProgressMonitor monitor,
@@ -198,7 +217,19 @@ public class CubridTableColumnManager extends GenericTableColumnManager implemen
         int suffix = 1;
         while (true) {
             String name = "column" + suffix++;
-            if (parent.getAttribute(monitor, name) == null) {
+            boolean exists;
+            try {
+                exists = parent.getAttribute(monitor, name) != null;
+            } catch (DBException e) {
+                if (monitor.isCanceled() && !(e instanceof DBInterruptedException)) {
+                    throw new DBInterruptedException("Canceled while choosing a new column name", e);
+                }
+                throw e;
+            }
+            if (monitor.isCanceled()) {
+                throw new DBInterruptedException("Canceled while choosing a new column name");
+            }
+            if (!exists) {
                 return name;
             }
         }
