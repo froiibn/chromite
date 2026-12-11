@@ -4091,6 +4091,8 @@ final class SqlEditorPanel extends JPanel {
      *   docs/chromite/swing-sql-editor-ergonomics.md "코드 편집 설정", docs/chromite/swing-sql-editor-plus.md "템플릿")
      * - 2026-12-16 템플릿 세션 안의 Shift+Tab은 앞 변수({@link #BACK_TAB_ACTION}, 밖에서는 그대로 내어쓰기), 캐럿이 변수나 끝 자리에 있을 때의 Esc는
      *   세션을 끝냄(이름·완성 목록이 떠 있으면 첫 Esc는 목록이 받음, 세션이 없거나 캐럿이 템플릿을 떠났으면 그대로)(작업 422, docs/chromite/swing-sql-editor-plus.md "템플릿")
+     * - 2026-12-18 결과 표 머리글에서 끈 열 이름도 {@link ExplorerDropHandler}가 같은 길로 넣음(주석만, 앱 변경 330,
+     *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4556,8 +4558,8 @@ final class SqlEditorPanel extends JPanel {
         }
 
         /**
-         * RSyntaxTextArea's text transfer, unchanged for every other transfer. Names dragged from Object Explorer
-         * ({@link ExplorerObjectCommands#DRAG_FLAVOR}) go in at the drop position like a paste: one undo step of their own,
+         * RSyntaxTextArea's text transfer, unchanged for every other transfer. Names dragged from Object Explorer or out of
+         * a result grid header ({@link ExplorerObjectCommands#DRAG_FLAVOR}) go in at the drop position like a paste: one undo step of their own,
          * and the text area takes the focus. A query window's own text area gets the names for its connection and current
          * database (a name loses its database when the window is in it); other SQL text areas (dialogs) get the full names.
          * A read-only text area takes no text drop (the handler's own check). Files dropped on a text area of the main window or

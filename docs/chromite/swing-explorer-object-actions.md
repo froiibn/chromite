@@ -508,6 +508,8 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
   합쳐지지 않게, 붙여넣기와 같음) 편집기에 초점을 준다. 나머지 전송(편집기 안 글 끌기, 다른 프로그램의 글, 파일, 복사·붙여넣기)은 상속한 처리 그대로다.
   RSyntaxTextArea의 UI가 생성자와 `updateUI`에서 자기 처리기를 다시 넣으므로 두 곳에서 처리기를 다시 놓는다. 처리기는 RSyntaxTextArea처럼
   모든 SQL 편집 영역이 한 인스턴스를 같이 쓴다(편집기 안 끌기가 원본을 처리기에 기억하므로).
+  결과 표 머리글에서 끈 열 이름도 같은 끌기 데이터(DB 부분 없는 `DragName`)로 와서 이 길로 들어간다(2026-12-12, 앱 변경 330,
+  [swing-grid-column-filters.md](swing-grid-column-filters.md) "열 이름을 편집기로 끌기").
 - **놓는 창에 맞춘 이름(2026-11-13 검토 후 결정).** SSMS처럼, 창이 이미 그 DB에 있으면 DB 이름은 지울 군더더기다. 규칙(엔진 중립):
   DB(카탈로그) 부분은 (1) 놓는 쿼리 창이 개체와 같은 연결이고 창의 현재 DB가 개체의 DB이며 (2) DB를 빼도 스키마 부분이 남을 때(DB > 스키마 > 개체:
   SQL Server, 카탈로그와 스키마가 있는 Generic 엔진)만 뺀다. 그 밖은 그대로: 다른 DB·다른 연결·연결 없는 창은 전체 이름, MySQL/MariaDB는 `db.table`
@@ -1170,3 +1172,5 @@ MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이
 - 2026-12-15 지운 개체가 스키마의 가상 Indexes·Triggers 폴더에 새로 고칠 때까지 남던 것을 고침: 제거 이벤트가 그 개체와 딸린 개체의 노드를 모두 뺌,
   추가 이벤트(취소한 삭제)는 그 개체를 담는 읽은 폴더에 다시 넣음(`DBNModel`, `DBNProjectDatabases`, `DBNDatabaseNode`,
   `chromite/mssql-schema-index-folder-after-drop`, 앱 변경 386, 위 "스키마의 가상 폴더에 남던 지운 개체"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-18 결과 표 머리글에서 끈 열 이름도 `DragNames`로 와서 같은 놓기 길로 들어감(앱 변경 330, 위 "끌어서 이름 넣기" 편집기 항목,
+  [swing-grid-column-filters.md](swing-grid-column-filters.md) "열 이름을 편집기로 끌기"). 회귀 테스트는 실행하지 않았다.

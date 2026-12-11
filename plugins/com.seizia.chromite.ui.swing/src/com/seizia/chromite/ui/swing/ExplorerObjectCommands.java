@@ -210,6 +210,8 @@ import java.util.function.Supplier;
  *   전에는 이름 바꾸기·이동에서도 "삭제"였다
  * - 2026-12-16 맨 위로 이동·맨 아래로 이동과 여러 개 옮기기({@link #getMoveSiblings}, {@link #getMovedOrder}, {@link #getMoveSteps};
  *   SWT 이식, 앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 관리자에 그 걸음 뒤의 형제 순서를 줌
+ * - 2026-12-18 결과 표 머리글에서 끈 열 이름도 {@link DragNames}로 옴(DB 부분 없음): 편집기가 같은 놓기 경로로 넣는다(주석만, 앱 변경 330,
+ *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
  */
 final class ExplorerObjectCommands {
 
@@ -221,7 +223,8 @@ final class ExplorerObjectCommands {
     private static final int DELETE_LIST_ROWS = 10;
 
     /**
-     * Marks names dragged from Object Explorer ({@link DragNames}); JVM-local, so it never reaches another application.
+     * Marks names dragged from Object Explorer or a result grid header ({@link DragNames}); JVM-local, so it never reaches
+     * another application.
      * Null if the flavor cannot be created (then nothing is dragged).
      */
     @Nullable
@@ -473,6 +476,8 @@ final class ExplorerObjectCommands {
     /**
      * Names dragged from the tree: the full names as plain text for any drop target, and {@link #DRAG_FLAVOR} (this object)
      * so that the query editor knows the drop comes from Object Explorer and picks the names for its own window.
+     * Result grid column names dragged out of the header come as these too ({@code ResultSetViewerPanel.createColumnNames},
+     * without a database part), so the editor drops them on the same path.
      */
     static final class DragNames extends StringSelection {
         private final List<DragName> names;
