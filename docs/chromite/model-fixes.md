@@ -616,9 +616,13 @@ Ctrl+Enter가 커서가 있는 문단(`USE` 배치, `DECLARE` 묶음)만 보내�
 - 취소한 뒤 부르는 쪽: 관리자의 `createNewObject`가 개체·명령을 만들기 전에 예외로 끝나 명령 문맥에 아무것도 남지 않는다. 개체 탐색기의 "새 …"
   (`ExplorerObjectCommands.runChange`)와 테이블 디자이너(`TableDesignerPanel.run`)는 `DBInterruptedException`을 취소로 받아 오류 창 없이 끝낸다
   (`ProgressDialog.runTask`가 작업의 `DBException`을 그대로 넘긴다). 데이터 전송·스키마 비교의 열 만들기는 그 작업의 취소로 끝난다.
-- 같은 원인의 다른 곳(고치지 않음, 범위 밖 번들): CUBRID 열 관리자(`CubridTableColumnManager.getNewColumnName`, ext.cubrid `:193-205`)는 같은 반복을 따로 두어
-  취소를 보지 않는다. 새 개체 탐색기의 Altibase 서버 확장 템플릿 이름(`NewObjectCommands.openExtensionTemplate`)은 이미 읽은 목록에서 고르고 조회하지 않는다.
-- 바꾼 번들: `com.seizia.chromite.model`(`DBUtils`, `SQLTableColumnManager`).
+- 같은 원인의 다른 곳: CUBRID 열 관리자(`CubridTableColumnManager.getNewColumnName`)는 같은 반복(`"column" + 번호`)을 따로 두어 취소를 보지 않고
+  취소된 조회의 "없음"을 믿었다. 따로 둔 까닭은 이름의 대소문자로 보인다: 공용 함수는 이름을 `DBObjectNameCaseTransformer`에 넣는데 CUBRID 드라이버는
+  `plugin.xml`에 `stored-unquoted-case=UPPER`로 선언되어 `column1`이 `COLUMN1`이 된다. 공용 함수로 옮기면 지금 사용자가 받는 이름이 바뀌므로, 그 반복에
+  같은 취소 규칙(조회 뒤 취소되었으면 `DBInterruptedException`, 취소로 끊긴 조회 오류도 같음)만 넣었다. 이름은 전과 같다(`column1`, `column2`…).
+  편집 중인 개체를 따로 보지 않는 것은 그대로 두었다: 만든 새 열은 만들 때 테이블의 열 캐시에 들어가(`AbstractObjectManager.CreateObjectReflector`)
+  조회가 이미 본다. 새 개체 탐색기의 Altibase 서버 확장 템플릿 이름(`NewObjectCommands.openExtensionTemplate`)은 이미 읽은 목록에서 고르고 조회하지 않는다.
+- 바꾼 번들: `com.seizia.chromite.model`(`DBUtils`, `SQLTableColumnManager`), `com.seizia.chromite.ext.cubrid`(`CubridTableColumnManager`).
 
 ### 확인 (2026-12-11, 앱 변경 278)
 
@@ -638,8 +642,9 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 | 취소하지 않음: 위 여섯 곳(이름·관리자) | `column2`, `policy2`, `job2`, `step2`, `schedule2`, MariaDB `Column2` | 고치기 전과 같음 |
 
 - 확인하지 못한 것: 실제 진행 창의 취소 단추(조회가 짧아 누를 틈이 없다. 같은 진행 표시를 취소된 채 넘겨 확인했다), 데이터 전송·스키마 비교의 취소 표시,
-  SQL Server·Oracle 등 다른 열 관리자(같은 함수를 지나므로 코드로 판단).
-- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열, 개체 탐색기의 새 열·새 정책(PostgreSQL)·pgAgent 새 작업·단계·일정,
+  SQL Server·Oracle 등 다른 열 관리자(같은 함수를 지나므로 코드로 판단). CUBRID는 시험 서버가 없어 빌드(컴파일)만 했고, 취소·보통 경우 모두 앱에서
+  실행하지 못했다(이름 글과 반복은 고치기 전과 같아 보통 경우의 이름은 코드로 판단).
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열(CUBRID 포함), 개체 탐색기의 새 열·새 정책(PostgreSQL)·pgAgent 새 작업·단계·일정,
   데이터 전송(새 테이블·새 열)과 스키마 비교 스크립트의 열 만들기(취소했을 때).
 
 ## 확인 (2026-11-07)
@@ -695,3 +700,5 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 2026-12-11 "새 개체 이름 고르기의 취소"(앱 변경 278, `chromite/new-object-name-cancel`): `DBUtils.makeNewObjectName`이 취소되면 조회의 답과 상관없이
   `DBInterruptedException`으로 끝남(모든 이름에 "있음"을 답하는 조회에서 끝나지 않던 것, 취소 뒤 읽지 않은 캐시의 "없음"을 믿고 이미 있는 이름을 고르던 것).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열, PostgreSQL 새 정책, pgAgent 새 작업·단계·일정, 데이터 전송·스키마 비교의 열 만들기.
+- 2026-12-11 같은 절의 후속 수정(앱 변경 278): CUBRID 열 관리자의 따로 둔 이름 반복에 같은 취소 규칙(이름은 그대로 소문자 `column1`…). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: CUBRID 테이블 디자이너의 새 열, CUBRID로 가는 데이터 전송·스키마 비교의 열 만들기.
