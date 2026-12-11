@@ -65,6 +65,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   (앱 변경 246, docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-05 시퀀스·시노님·인덱스 조회가 아직 열지 않은 PostgreSQL 데이터베이스에 스키마를 물어 그 데이터베이스의 세션을 열던 것
  *   (마우스 올림만으로 열림): {@code findNestedObjects}처럼 건너뜀 (앱 변경 252, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-11 {@code findObjectsByFQN}의 두 번째 찾기(대소문자를 데이터베이스에 맞춘 이름)가 첫 번째와 이름이 같으면 하지 않음: 없는 이름마다
+ *   같은 메타데이터 조회를 두 번 보냈다 (앱 변경 274, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 public class SQLSearchUtils {
     private static final Log log = Log.getLog(SQLSearchUtils.class);
@@ -158,8 +160,9 @@ public class SQLSearchUtils {
         }
         DBRProgressMonitor mdMonitor = dataSource.getContainer().isExtraMetadataReadEnabled() ?
             monitor : new LocalCacheProgressMonitor(monitor);
+        List<String> unquotedNames = null;
         if (!mdMonitor.isForceCacheUsage()) {
-            List<String> unquotedNames = new ArrayList<>(nameList.size());
+            unquotedNames = new ArrayList<>(nameList.size());
             for (String name : nameList) {
                 unquotedNames.add(DBUtils.getUnQuotedIdentifier(dataSource, name));
             }
@@ -183,6 +186,11 @@ public class SQLSearchUtils {
                     name = DBObjectNameCaseTransformer.transformName(objectContainer.getDataSource(), name);
                 }
                 transformedNameList.set(i, name);
+            }
+            if (transformedNameList.equals(unquotedNames)) {
+                // The same names were just looked up and not found (already in the database's case): looking again
+                // would only send the same metadata queries again
+                return Collections.emptyList();
             }
             return findObjectsByPath(mdMonitor, executionContext, objectContainer, transformedNameList, identifierDetector, useAssistant, isGlobalSearch, anyObject);
         }

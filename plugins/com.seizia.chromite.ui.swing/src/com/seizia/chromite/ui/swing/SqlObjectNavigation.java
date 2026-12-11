@@ -36,6 +36,7 @@ import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.sql.semantics.SQLDocumentSyntaxContext;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolByDbObjectDefinition;
+import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolClass;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolDefinition;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolEntry;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsTableDataModel;
@@ -97,6 +98,10 @@ import java.util.function.Consumer;
  *     Ctrl+클릭으로 찾지 못한 이름의 첫 부분이 그런 데이터베이스이면 Object Explorer가 그 데이터베이스를 펼칠 때와 같은 길
  *     ({@code checkInstanceConnection})로 연 뒤 한 번 더 찾는다. 처음에 열지 않는 것은 기본 스키마에서 찾을 이름 때문에 세션을 열지 않으려는 것이다.
  *     마우스 올림은 연결을 열지 않으므로 열지 않는다. 창의 세션은 바꾸지 않는다.</li>
+ *     <li>키워드·자료형 색의 단어({@code user}, {@code type}, {@code data}, {@code date})도 개체 이름일 수 있다. 색은 방언의 단어 목록으로
+ *     정해져 문장 안의 자리를 모르므로, 이런 단어는 문장의 의미 모델이 그 자리에 자료형이 아닌 기호를 둘 때만 이름으로 따라간다. 의미 모델이
+ *     기호를 두지 않은 키워드({@code SELECT})는 이름으로 찾지 않아 마우스 올림이 메타데이터를 읽지 않는다. Ctrl+클릭 링크(밑줄)는 그 분석이
+ *     이름이라고 한 뒤에만 보인다: 키워드에 밑줄을 긋지 않으려는 것이고, 분석이 도는 동안은 링크가 없다가 다음 마우스 움직임에 생긴다.</li>
  *     <li>도구 설명은 RSyntaxTextArea의 포커스 가능한 도구 설명(HTML)이다. 색은 테마의 도구 설명 색을 따른다.</li>
  * </ul>
  *
@@ -109,6 +114,8 @@ import java.util.function.Consumer;
  * - 2026-12-05 Ctrl+클릭이 아직 열지 않은 PostgreSQL 데이터베이스의 이름({@code db.schema.table})을 그 데이터베이스를 열어 찾음({@link #openNamedInstance}),
  *   찾으면 앞의 "찾지 못했습니다"를 지움({@link Host#clearMessage}), 찾지 못했던 마우스 올림 결과를 잊음
  *   (앱 변경 252·257, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-11 키워드·자료형 색의 단어도 문장이 이름으로 쓰면 찾음({@code FROM user}의 MariaDB·MySQL {@code mysql.user}, 열 {@code data}).
+ *   전에는 색만 보고 이름이 아니라고 해 아무것도 하지 않았다(앱 변경 274, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
 
@@ -170,6 +177,7 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         int offset,
         int nameStart,
         int nameEnd,
+        boolean keyword,
         boolean navigate
     ) {
     }
@@ -243,11 +251,15 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
             return null;
         }
         lastMouseEvent = e;
+        startHover(container, name, viewToModel(e.getPoint()));
+        return null;
+    }
+
+    private void startHover(@NotNull DBPDataSourceContainer container, @NotNull int[] name, int offset) {
         if (waitingNameStart != name[0]) {
             waitingNameStart = name[0];
-            start(new Request(container, host.getExecutionContext(), textArea.getText(), viewToModel(e.getPoint()), name[0], name[1], false));
+            start(new Request(container, host.getExecutionContext(), textArea.getText(), offset, name[0], name[1], name[2] == 1, false));
         }
-        return null;
     }
 
     private void hoverDone(@NotNull Request request, @NotNull Target target) {
@@ -277,11 +289,23 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         if (name == null || container == null) {
             return null;
         }
+        if (name[2] == 1) {
+            // A keyword or type word is a link only once its statement is known to use it as a name: most of them are
+            // keywords, which must not be underlined. The analysis is the hover's (no connection is opened); while it
+            // runs there is no link, the next mouse move over the word asks again.
+            Target cached = hoverCache.get(name[0]);
+            if (cached == null && container.isConnected()) {
+                startHover(container, name, offset);
+            }
+            if (cached == null || cached.object() == null && cached.definitionStart() < 0) {
+                return null;
+            }
+        }
         return new LinkGeneratorResult() {
             @Nullable
             @Override
             public HyperlinkEvent execute() {
-                start(new Request(container, host.getExecutionContext(), textArea.getText(), offset, name[0], name[1], true));
+                start(new Request(container, host.getExecutionContext(), textArea.getText(), offset, name[0], name[1], name[2] == 1, true));
                 return null;
             }
 
@@ -399,9 +423,13 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         int definitionStart = -1;
         int definitionEnd = -1;
         SQLScriptElement element = SQLScriptParser.extractQueryAtPos(parserContext, offset, false);
+        boolean usedAsName = false;
         if (element instanceof SQLQuery query && !monitor.isCanceled()) {
             SQLDocumentSyntaxContext syntaxContext = SqlCompletionAnalysis.recognizeStatement(monitor, parserContext, executionContext, query);
             SQLQuerySymbolEntry token = syntaxContext != null ? syntaxContext.findToken(offset) : null;
+            // A keyword or type word is a name where the statement has a symbol for it other than a data type
+            // (CAST(x AS int4) stays a type)
+            usedAsName = token != null && token.getSymbolClass() != SQLQuerySymbolClass.TYPE;
             if (token != null) {
                 // Follow local definitions (alias -> its table) to a database object; the first local one is where Ctrl+click goes
                 SQLQuerySymbolDefinition definition = token.getDefinition();
@@ -421,6 +449,10 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
                     break;
                 }
             }
+        }
+        if (request.keyword() && !usedAsName) {
+            // A keyword (SELECT, FROM) or a type: not looked up by name, so hovering keywords reads no metadata
+            return Target.NONE;
         }
         if (object == null && definitionStart < 0 && !monitor.isCanceled()) {
             object = findByName(monitor, dataSource, executionContext, request);
@@ -630,8 +662,10 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
     }
 
     /**
-     * Start and end of the name token at an offset: a plain or quoted identifier ({@code "x"}, {@code `x`}, {@code [x]}),
-     * or a function name (a user function); keywords, literals and comments are not names.
+     * Start and end of the name token at an offset, and whether it is colored as a keyword or a type (1) or not (0): a plain
+     * or quoted identifier ({@code "x"}, {@code `x`}, {@code [x]}), a function name (a user function), or a keyword or type
+     * word, which may name an object ({@code FROM user}, a column {@code data}) and is followed only where its statement uses
+     * it as a name ({@link #resolve}); literals and comments are not names.
      */
     @Nullable
     private int[] findNameAtOffset(int offset) {
@@ -644,14 +678,15 @@ final class SqlObjectNavigation implements ToolTipSupplier, LinkGenerator {
         }
         int type = token.getType();
         String lexeme = token.getLexeme();
+        boolean keyword = type == TokenTypes.RESERVED_WORD || type == TokenTypes.RESERVED_WORD_2 || type == TokenTypes.DATA_TYPE;
         // The SQL token maker reads a SQL Server [name] as a preprocessor token
-        boolean name = type == TokenTypes.IDENTIFIER || type == TokenTypes.LITERAL_STRING_DOUBLE_QUOTE
+        boolean name = keyword || type == TokenTypes.IDENTIFIER || type == TokenTypes.LITERAL_STRING_DOUBLE_QUOTE
             || type == TokenTypes.LITERAL_BACKQUOTE || type == TokenTypes.FUNCTION
             || type == TokenTypes.PREPROCESSOR && lexeme.startsWith("["); //$NON-NLS-1$
         if (!name || lexeme.isEmpty() || !(Character.isLetter(lexeme.charAt(0)) || lexeme.charAt(0) == '_'
             || lexeme.charAt(0) == '"' || lexeme.charAt(0) == '`' || lexeme.charAt(0) == '[')) {
             return null;
         }
-        return new int[]{token.getOffset(), token.getEndOffset()};
+        return new int[]{token.getOffset(), token.getEndOffset(), keyword ? 1 : 0};
     }
 }
