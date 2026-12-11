@@ -17,6 +17,7 @@
 package com.seizia.chromite.model.sql.exec;
 
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
@@ -51,7 +52,13 @@ import java.util.Set;
  *     파서가 한 문장만 읽는다. 그래서 그런 방언은 요소를 다시 문장으로 나눠 판단한다({@link #getStatements}).</li>
  *     <li>JSQLParser가 형식을 주지 못한 문장({@link SQLQueryType#UNKNOWN}: 문장도 오류도 없이 돌아오거나 {@link SQLQuery}가 형식을 두지 않는
  *     종류)은 위 판단 어디에도 걸리지 않았다. 그런 문장만 머리 말(첫 낱말, CTE 목록 뒤의 문장과 CTE 본문의 첫 낱말)로 판단한다({@link #isWritingHead}).
- *     파서가 형식을 준 SELECT·읽는 CTE는 낱말로 판단하지 않으므로 바뀌지 않는다. 분류하지 못하는 호출·블록은 여전히 서버로 보낸다.</li>
+ *     파서가 형식을 준 SELECT·읽는 CTE는 낱말로 판단하지 않으므로 바뀌지 않는다(아래 T-SQL의 다음 문장만 예외). 분류하지 못하는 호출·블록은
+ *     여전히 서버로 보낸다.</li>
+ *     <li>T-SQL(배치 구분자가 있는 방언: SQL Server, Azure SQL, Sybase)은 문장 사이에 구분자가 없어도 되어, 파서의 한 문장이 여러 문장일 수 있다
+ *     ({@code SELECT 1 INSERT INTO t …}). JSQLParser는 그런 글에 형식을 주지 않거나 다음 문장을 별칭으로 읽어 SELECT로 준다({@code SELECT 1 DELETE FROM t}).
+ *     그래서 이 방언만, 형식과 관계없이 첫 문장 뒤의 문장 머리도 판단한다({@link #hasWritingNextStatement}). 머리로 보는 낱말은 T-SQL이 예약해
+ *     따옴표 없는 이름이 될 수 없는 쓰는 문장의 첫 낱말뿐이고, 함수 호출·{@code FOR UPDATE}·{@code MERGE JOIN} 힌트·한정 이름의 일부는 빼므로 읽는 글은
+ *     그대로다. 블록과 조건({@code BEGIN … END}, IF, WHILE)은 그 안을 판단하지 않고 보낸다(사용자 결정 2026-12-02). 다른 방언은 구분자가 있어야 해 바뀌지 않는다.</li>
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행 계획만
  *     쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN)은 보낸다. ALTER는 세션만 바꾸는 {@code ALTER SESSION}을 빼고 모두 바꾸는 문장이다.
  *     다른 방언에서 읽는 문장도 시작하는 낱말(SET, REFRESH, ENABLE/DISABLE, SECURITY)은 둘째 낱말까지 본다.</li>
@@ -71,6 +78,10 @@ import java.util.Set;
  *   {@code ALTER DEFAULT PRIVILEGES}, Oracle {@code ALTER TRIGGER}·{@code FLASHBACK TABLE}·{@code PURGE}, SQL Server {@code DISABLE TRIGGER},
  *   PostgreSQL {@code VACUUM}·{@code CLUSTER}·{@code REINDEX}가 읽기 전용 연결에서 실행됐다(앱 변경 279,
  *   docs/chromite/swing-sql-exec-safety.md "형식을 받지 못한 쓰는 문장")
+ * - 2026-12-12 T-SQL에서 구분자 없이 이어 쓴 문장의 머리도 판단({@link #hasWritingNextStatement}). {@code SELECT 1 INSERT …},
+ *   {@code DECLARE … SET … INSERT …}, {@code USE db INSERT …}, {@code SET NOCOUNT ON TRUNCATE …}, {@code PRINT … DROP …}, 형식 SELECT로 읽힌
+ *   {@code SELECT 1 DELETE FROM t}와 이런 필터 조건이 읽기 전용 SQL Server 연결에서 실행됐다(앱 변경 320,
+ *   docs/chromite/swing-sql-exec-safety.md "구분자 없이 이어 쓴 T-SQL 문장")
  */
 public final class SQLReadOnlyCheck {
 
@@ -82,6 +93,20 @@ public final class SQLReadOnlyCheck {
     private static final Set<String> WRITING_WORDS = Set.of(
         "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE", "TRUNCATE", "RENAME", "CREATE", "DROP", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$
         "VACUUM", "CLUSTER", "REINDEX", "OPTIMIZE", "FLASHBACK", "PURGE", "AUDIT", "NOAUDIT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+
+    // T-SQL words that start a statement changing data, objects, settings or permissions (isWritingHead, startsWithPermissionWord)
+    // and that T-SQL reserves, so no unquoted name or alias can be one of them: at the top level after the first statement they
+    // start the next statement (hasWritingNextStatement). DISABLE and ENABLE are not reserved, but they count only before the
+    // reserved TRIGGER
+    private static final Set<String> TSQL_WRITING_HEADS = Set.of(
+        "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER", "BULK", "SET", "DISABLE", "ENABLE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+        "GRANT", "REVOKE", "DENY"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // T-SQL words that start a block or a condition (BEGIN … END, BEGIN TRY, IF, WHILE): the statements in them are not judged
+    private static final Set<String> TSQL_BLOCK_WORDS = Set.of("BEGIN", "IF", "WHILE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // The words after BEGIN that make it a transaction statement, not a block
+    private static final Set<String> TSQL_TRANSACTION_WORDS = Set.of("TRAN", "TRANSACTION", "DISTRIBUTED"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     // The words that give the direction of a PostgreSQL COPY
     private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -140,13 +165,14 @@ public final class SQLReadOnlyCheck {
      * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
      * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
      * TRUNCATE, DROP ({@link #isDrop}), GRANT, REVOKE and DENY ({@link #isPermissionStatement}), and statements the parser
-     * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}). Statements
-     * none of these classify (procedure calls, blocks, statements of other kinds) go to the server, which then decides by the driver's read-only
-     * setting: what a called procedure does cannot be seen here.
+     * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}), and in the
+     * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}).
+     * Statements none of these classify (procedure calls, blocks, statements of other kinds) go to the server, which then
+     * decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         return query.isMutatingStatement() || query.isTruncate() || isDrop(dataSource, syntaxManager, query) || isPermissionStatement(dataSource, query)
-            || isUntypedWriting(dataSource, query)
+            || isUntypedWriting(dataSource, query) || hasWritingNextStatement(dataSource, query)
             || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, query).isEmpty();
     }
 
@@ -160,8 +186,9 @@ public final class SQLReadOnlyCheck {
      * not type ({@code Upsert} for {@code REPLACE}, {@code Comment}, {@code AlterSystemStatement}, {@code PurgeStatement},
      * {@code RefreshMaterializedViewStatement}). Such statements reached none of the checks above; the LSM recognizer reads
      * only some ALTER forms (ALTER DATABASE, ALTER SCHEMA, ALTER PROCEDURE, PostgreSQL and Oracle ALTER INDEX), not
-     * ALTER USER, ROLE, LOGIN, SYSTEM, TRIGGER or DEFAULT PRIVILEGES. A statement the parser typed is left to it, so a
-     * parsed SELECT or reading CTE is never judged by its words; an untyped reading CTE (SQL Server {@code … OPTION (MAXRECURSION n)}) has SELECT heads and stays a read.
+     * ALTER USER, ROLE, LOGIN, SYSTEM, TRIGGER or DEFAULT PRIVILEGES. A statement the parser typed is left to it, so this
+     * check never judges a parsed SELECT or reading CTE by its words (only {@link #hasWritingNextStatement} looks past the
+     * first T-SQL statement); an untyped reading CTE (SQL Server {@code … OPTION (MAXRECURSION n)}) has SELECT heads and stays a read.
      */
     private static boolean isUntypedWriting(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         if (query.getType() != SQLQueryType.UNKNOWN) {
@@ -274,6 +301,100 @@ public final class SQLReadOnlyCheck {
             }
         }
         return false;
+    }
+
+    /**
+     * In the T-SQL family (SQL Server, Azure SQL, Sybase: the dialects with batch delimiters, {@code GO}), whether the text
+     * holds, after its first statement, another statement that changes data, objects, settings or permissions. T-SQL needs
+     * no separator between statements, so the parser's statement ({@code SELECT 1 INSERT INTO t …}) may be several. JSQLParser
+     * gives such texts no type, or reads the next statement into the first ({@code SELECT 1 DELETE FROM t} is a SELECT with
+     * the alias DELETE), and the server runs them all. The judgement does not depend on the type the parser gave. Other
+     * dialects need a separator and are not judged here.
+     */
+    private static boolean hasWritingNextStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        // The dialect, not the syntax manager: ignoring the native delimiters (a preference) changes how the editor splits
+        // a script, not what the server runs
+        if (dialect.getBatchDelimiters().length == 0) {
+            return false;
+        }
+        String text = query.getText();
+        return hasWritingNextHead(text, dialect.getStatementPrefixLength(text));
+    }
+
+    /**
+     * Whether a word at the top level (outside parentheses, strings, quoted names and comments) after the first word from
+     * {@code from} on starts a statement that changes data, objects, settings or permissions: one of
+     * {@link #TSQL_WRITING_HEADS} judged by {@link #isWritingHead} or {@link #startsWithPermissionWord}. These words are
+     * reserved in T-SQL, so outside a name they are a statement head, except where a statement holds them:
+     * <ul>
+     *     <li>a function call, the word before an opening parenthesis ({@code UPDATE(col)} in a trigger);</li>
+     *     <li>a word right after FOR (cursor {@code FOR UPDATE}, trigger {@code FOR INSERT});</li>
+     *     <li>the join hint MERGE before JOIN ({@code INNER MERGE JOIN});</li>
+     *     <li>a part of a qualified name ({@code t.update}).</li>
+     * </ul>
+     * Blocks and conditions are still sent (user decision 2026-12-02): a text that starts with BEGIN (not BEGIN TRAN),
+     * IF or WHILE is not judged, and the judgement stops at such a word, because the statements after it belong to the
+     * block or the condition as far as the text can tell without a parser.
+     */
+    private static boolean hasWritingNextHead(@NotNull String text, int from) {
+        int first = skipSpaceAndComments(text, from);
+        int depth = 0;
+        String previous = ""; //$NON-NLS-1$
+        int i = first;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '(' || c == ')') {
+                depth += c == '(' ? 1 : -1;
+                previous = ""; //$NON-NLS-1$
+                i++;
+            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                i = quotedEnd(text, i);
+                previous = ""; //$NON-NLS-1$
+            } else if (isWordStart(c)) {
+                int end = wordEnd(text, i);
+                if (depth == 0 && !isNamePart(text, i, end)) {
+                    String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
+                    if (TSQL_BLOCK_WORDS.contains(word) && !(word.equals("BEGIN") && TSQL_TRANSACTION_WORDS.contains(nextWord(text, end)))) { //$NON-NLS-1$
+                        return false;
+                    }
+                    if (i != first && TSQL_WRITING_HEADS.contains(word) && isNextStatementHead(text, word, previous, end)
+                        && (isWritingHead(text, i, 0) || startsWithPermissionWord(text, i))) {
+                        return true;
+                    }
+                    previous = word;
+                }
+                i = end;
+            } else {
+                previous = ""; //$NON-NLS-1$
+                i++;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the reserved word ending at {@code end} starts a statement rather than standing in one (see
+     * {@link #hasWritingNextHead}): not a function call, not after FOR, not the join hint MERGE JOIN.
+     */
+    private static boolean isNextStatementHead(@NotNull String text, @NotNull String word, @NotNull String previous, int end) {
+        int next = skipSpaceAndComments(text, end);
+        if (next < text.length() && text.charAt(next) == '(' || previous.equals("FOR")) { //$NON-NLS-1$
+            return false;
+        }
+        return !(word.equals("MERGE") && nextWord(text, end).equals("JOIN")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether the word from {@code start} to {@code end} is a part of a qualified name (a dot right before or after it).
+     */
+    private static boolean isNamePart(@NotNull String text, int start, int end) {
+        return start > 0 && text.charAt(start - 1) == '.' || end < text.length() && text.charAt(end) == '.';
     }
 
     /**

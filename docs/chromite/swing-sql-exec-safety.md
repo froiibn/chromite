@@ -160,8 +160,9 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
   PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·`DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
-  **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기, 구분자 없이 이어 쓴
-  T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`, 파서가 한 문장으로 봄)이 실행된다. PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안).
+  **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기가 실행된다.
+  PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안). 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`)은
+  앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장").
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
   (`ObjectMaintenanceCommands`, Object Explorer의 TRUNCATE·트리거·컴파일 등. 유지 관리 대화상자와 네이티브 도구는 아래 "읽기 전용 연결의 작업 거절"), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
@@ -494,7 +495,8 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
   - ALTER는 둘째 낱말이 SESSION이 아니면 바꾸는 문장이다(아래 "바꾸는 문장과 보내는 문장의 선").
   - COPY는 괄호 밖 첫 방향 낱말이 FROM일 때(표에 행을 넣음). `COPY (SELECT …) TO`·`COPY t TO`는 읽기.
   - WITH는 CTE 목록 뒤의 문장 머리와 각 CTE 본문(AS·MATERIALIZED 뒤 괄호)의 머리를 같은 규칙으로 본다. 문자열·따옴표 이름·주석은 건너뛴다.
-  - **SELECT·읽는 CTE를 잘못 거절할 수 없는 이유.** 파서가 형식을 준 문장(SELECT, 읽는 CTE)은 이 규칙을 타지 않는다. 형식을 받지 못한 읽는 CTE
+  - **SELECT·읽는 CTE를 잘못 거절할 수 없는 이유.** 파서가 형식을 준 문장(SELECT, 읽는 CTE)은 이 규칙을 타지 않는다(T-SQL에서 구분자 없이 이어 쓴
+    다음 문장의 머리만 따로 본다, 아래 "구분자 없이 이어 쓴 T-SQL 문장"). 형식을 받지 못한 읽는 CTE
     (SQL Server `… OPTION (MAXRECURSION n)`)는 본문과 본문 뒤 문장의 머리가 SELECT라 읽기로 남는다. 규칙의 낱말로 시작하는 읽는 문장은 지원 DB에 없다
     (REPLACE 함수, `"insert"` 같은 이름은 문장 머리가 아님).
   - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): EXEC, CALL, BEGIN 블록, DO, 쓰는 함수를 부르는 SELECT는 머리가 규칙의 낱말이 아니라 전처럼 서버로 간다.
@@ -525,7 +527,7 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-don
   `PURGE BINARY LOGS`는 로그 파일을 지움), AUDIT·NOAUDIT(Oracle 감사 설정. 다섯 방언에서 읽는 문장을 시작하지 않음). 두 낱말(첫 낱말만으로는 읽는 문장도
   시작함): `REFRESH MATERIALIZED`(PostgreSQL. 다른 DB의 캐시 `REFRESH`는 그대로), `SET IDENTITY_INSERT`(SQL Server. 다른 SET은 그대로), `SECURITY LABEL`
   (PostgreSQL), `DISABLE TRIGGER`·`ENABLE TRIGGER`(SQL Server). ANALYZE는 넣지 않았다(통계만 씀, 사용자 결정).
-- **바뀌지 않는 것.** 판단은 여전히 형식 UNKNOWN인 문장만 머리 말로 본다. SELECT, 읽는 CTE, SET(IDENTITY_INSERT 밖), USE, SHOW, EXPLAIN, EXEC·CALL, 블록,
+- **바뀌지 않는 것.** 판단은 여전히 형식 UNKNOWN인 문장만 머리 말로 본다(T-SQL에서 구분자 없이 이어 쓴 다음 문장은 앱 변경 320에서 따로 본다). SELECT, 읽는 CTE, SET(IDENTITY_INSERT 밖), USE, SHOW, EXPLAIN, EXEC·CALL, 블록,
   `ALTER SESSION`, 읽기 전용이 아닌 연결은 전과 같다. 거절 글도 같다.
 - **쓰는 곳.** 판단은 `SQLReadOnlyCheck.isWriting` 하나이고 쿼리 창(`SqlExecutionSafety.checkReadOnly`), Query Library 예약 실행, SQL 스크립트 작업
   (`SQLScriptProcessor.isRefusedOnReadOnly`), 원본이 쿼리인 내보내기(`SQLQueryDataContainer.readData`), 시작 쿼리(`JDBCExecutionContext.filterBootstrapQueries`)가
@@ -765,8 +767,8 @@ SQL Server는 연결의 읽기 전용 설정을 무시하고(드라이버가 `se
 
 ### 남은 것
 
-- 문장 구분자 없는 T-SQL(`… WHERE id = 1 INSERT INTO …`)은 공유 판단이 문장 하나(형식 UNKNOWN)로 보아 거절하지 않는다. 필터 조건에 이렇게 쓰면
-  SQL Server에서 전처럼 실행된다(쿼리 창도 같음). 판단은 `com.seizia.chromite.model.sql`의 `SQLReadOnlyCheck`에 있어 이 변경에서 고치지 않았다.
+- 문장 구분자 없는 T-SQL(`… WHERE id = 1 INSERT INTO …`)은 이 변경 때 공유 판단이 문장 하나(형식 UNKNOWN)로 보아 거절하지 않았다. 앱 변경 320에서
+  판단을 고쳐 필터 조건·쿼리 창 모두 거절한다(아래 "구분자 없이 이어 쓴 T-SQL 문장").
 
 ### 확인 (2026-12-11)
 
@@ -787,6 +789,74 @@ SQL Server는 연결의 읽기 전용 설정을 무시하고(드라이버가 `se
 | MSW(읽기 전용 아님) | 실행 → 실행(그대로) | - | - |
 
 모든 실행 뒤 SQL Server·PostgreSQL에 열린 트랜잭션은 0.
+
+## 구분자 없이 이어 쓴 T-SQL 문장 (2026-12-12, 앱 변경 320)
+
+T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INSERT INTO t …`(쿼리 창)나 테이블 필터 `= 1 INSERT INTO t …`는 스크립트 요소 하나가 되고,
+읽기 전용 판단이 첫 문장만 보아 보냈다. SQL Server는 연결의 읽기 전용 설정을 따르지 않으므로 INSERT가 실행·커밋됐다.
+
+- **근본 원인.** 판단(`SQLReadOnlyCheck.isWriting`)은 요소 하나를 문장 하나로 본다. JSQLParser 5.3은 구분자 없이 이어 쓴 글 대부분에 문장도 오류도 없이
+  null을 돌려주고(형식 UNKNOWN), 머리 말 판단(`isUntypedWriting` → `isWritingHead`)은 첫 문장의 머리만 본다. `SELECT 1 DELETE FROM t WHERE …`는 파서가
+  `DELETE`를 별칭으로 읽어 형식 SELECT(`PlainSelect`)를 주므로 머리 말 판단도 타지 않는다. 두 경우 모두 같은 결함이라 함께 고쳤다.
+- **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** `isWriting`에 `hasWritingNextStatement`를 더했다. T-SQL 방언에서는 파서가 준 형식과 상관없이
+  글 전체를 처음부터 훑어, 괄호 밖에서 첫 문장 뒤에 나온 낱말이 바꾸는 문장의 머리이면 그 자리부터 기존 머리 말 판단(`isWritingHead`, 권한 문은
+  `startsWithPermissionWord`)으로 본다. 문자열, 따옴표·대괄호 이름, 주석은 건너뛴다.
+  - 다음 문장의 머리로 보는 낱말: INSERT, UPDATE, DELETE, MERGE, TRUNCATE, CREATE, DROP, ALTER, BULK, SET, DISABLE, ENABLE, GRANT, REVOKE, DENY.
+    DISABLE·ENABLE 밖은 모두 T-SQL 예약어라 따옴표 없는 이름이나 별칭이 될 수 없다. 그래서 첫 문장 뒤 괄호 밖에 나오면 다음 문장의 머리다.
+    DISABLE·ENABLE은 예약어 TRIGGER가 뒤따를 때만(머리 말 판단의 두 낱말 규칙) 거절된다. SET은 IDENTITY_INSERT만 거절된다(다른 SET은 그대로).
+  - 머리가 아닌 자리: 바로 뒤에 `(`가 오는 낱말(함수 `UPDATE(col)`, `REPLACE(…)`), FOR 바로 뒤(`FOR UPDATE`), MERGE JOIN 힌트(`INNER MERGE JOIN`,
+    `OPTION (MERGE JOIN)`은 괄호 안), 점으로 이어진 이름의 한 부분(`k.update`).
+  - **T-SQL만.** 방언이 배치 구분자(GO)를 선언하면 T-SQL로 본다(`SQLDialect.getBatchDelimiters()`). SQL Server(Azure 포함)와 Sybase 방언만 선언한다.
+    드라이버 ID를 쓰지 않았다. 구문 관리자의 배치 구분자는 "네이티브 구분자 무시" 설정으로 비므로 쓰지 않았다(설정은 편집기가 나누는 방식만 바꾸고
+    서버가 실행하는 것은 바꾸지 않는다). PostgreSQL·MySQL·MariaDB·Oracle 방언은 배치 구분자를 선언하지 않으므로 판단이 바뀌지 않는다.
+  - **블록과 조건은 그대로 보낸다(사용자 결정 2026-12-02).** 괄호 밖에서 `BEGIN`(뒤가 TRAN·TRANSACTION·DISTRIBUTED가 아닐 때), `IF`, `WHILE`을 만나면
+    훑기를 멈춘다. 그래서 블록·조건 안의 쓰기, 그리고 블록·조건 뒤의 문장은 판단하지 않는다(아래 표).
+  - DBCC, KILL, RESTORE, BACKUP, RECONFIGURE, SHUTDOWN, CHECKPOINT는 낱말에 넣지 않았다. 따로 쓴 문장처럼 구분자 없이 이어 써도 전처럼 보낸다.
+- **쓰는 곳.** 판단은 `SQLReadOnlyCheck.hasWritingStatement` 하나이고 쿼리 창(`SqlExecutionSafety.checkReadOnly`: F5, `@include`, Query Library 예약 실행,
+  매개 변수 대화상자), SQL 스크립트 작업(`SQLScriptProcessor`), 원본이 쿼리인 내보내기(`SQLQueryDataContainer`), 시작 쿼리(`JDBCExecutionContext`),
+  테이블 필터 읽기·행 수 세기(`JDBCTable`), 조회 쿼리, 대시보드 차트(`DashboardSampler`)가 모두 부른다. 그래서 모두 같이 바뀐다.
+
+### 확인 (2026-12-12)
+
+"전"은 `origin/command` `9e065f954d`와 같은 트리의 빌드, "후"는 이 변경의 빌드. 같은 시험 설정(임시 작업 공간·설정·데이터 폴더)에서 SQL Server 2022
+읽기 전용 연결(자동 커밋)의 시험용 데이터베이스에, 앱 안 시험 에이전트가 글마다 판단(파서 결과 포함)을 적고 쿼리 창 실행 길로 실행했다.
+보낸 문장은 쿼리 관리자 기록으로, 행·개체 수는 앱 밖 별도 세션으로 봤다. 전 실행 뒤마다 데이터를 처음 상태로 되돌렸다.
+
+| 글(SQL Server 읽기 전용, 쿼리 창) | 파서 | 전 | 후 |
+|---|---|---|---|
+| `SELECT 1 INSERT INTO w …`, 줄바꿈·주석 사이 같은 글, `SELECT id FROM t INSERT …`, `SELECT v FROM t WHERE id = 1 INSERT …` | 없음 | **실행·커밋(행이 들어감)** | 앱 거절, 보낸 것 없음 |
+| `SELECT 1 SELECT 2 DELETE FROM d …` | 없음 | **실행(행 지워짐)** | 앱 거절 |
+| `SELECT 1 DELETE FROM d WHERE id = 2` | **SELECT**(PlainSelect) | **실행(행 지워짐)** | 앱 거절 |
+| `SELECT id FROM t UPDATE t SET …` | 없음 | **실행(값이 바뀜)** | 앱 거절 |
+| `DECLARE @x int SET @x = 1 INSERT …`, `USE db INSERT …`, `EXEC p INSERT …`, `WAITFOR DELAY … INSERT …`, `BEGIN TRAN INSERT … COMMIT` | 없음 | **실행·커밋** | 앱 거절 |
+| `SET NOCOUNT ON TRUNCATE TABLE x`, `PRINT 'x' DROP TABLE y` | 없음 | **실행(행이 비고 표가 지워짐)** | 앱 거절 |
+| `SELECT 1 CREATE TABLE …`, `SELECT 1 ALTER TABLE … ADD …`, `SELECT 1 GRANT …`, `SELECT 1 SET IDENTITY_INSERT … ON`, `SELECT 1 UPDATE STATISTICS …` | 없음 | **실행(표·열·권한·설정이 바뀜)** | 앱 거절 |
+| `SELECT 1 DISABLE TRIGGER …`, `SELECT 1 MERGE …` | 없음 | 보냄, 서버 오류(156, 10713) | 앱 거절 |
+| `SELECT 1 BULK INSERT`, `DENY`, `REVOKE`, `ENABLE TRIGGER`, `DROP INDEX`, `TRUNCATE TABLE`, `BEGIN DISTRIBUTED TRANSACTION INSERT` | 없음 | 쓰는 문장 아님(판단만) | 쓰는 문장 |
+
+- 테이블 필터(외래 키로 연 시험 표, 읽기 전용): `= 1 INSERT INTO w …`로 읽기·행 수 세기를 하면 전에는 둘 다 실행돼 행이 두 번 들어갔고, 후에는
+  데이터 창 아래에 "읽기 실패: 읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다."가 나오고 보낸 것이 없다. 직접 행 수 세기
+  (`id = 1 INSERT …`, `id = 1 SELECT 2 DELETE …`)도 전에는 실행, 후에는 같은 글로 실패.
+- SQL 스크립트 작업(`SELECT 1 INSERT …` / `SELECT 2`): 전에는 실행돼 행이 들어가고 작업 성공, 후에는 "Not executed (read-only connection)"로 작업 실패, 행 없음.
+- 시작 쿼리(`SET NOCOUNT ON` / `SELECT 1 INSERT …`, "SQL 오류 무시" 꺼짐): 전에는 문맥마다 실행돼 행 다섯 개가 들어갔고, 후에는 아무것도 보내지 않고 연결 실패.
+- 그대로인 것(전·후 모두 보냄, 판단 "쓰지 않음"): `INNER MERGE JOIN`, `LEFT OUTER MERGE JOIN`, `OPTION (MERGE JOIN)`, `WITH (UPDLOCK)`, `WITH (NOLOCK) SELECT 2`,
+  `DECLARE c CURSOR … FOR UPDATE [OF v]`, 커서 열고 닫기, `SELECT REPLACE(…)`, `SELECT UPDATE(v)`, `[delete]`·`insert_date`·`AS [update]`·`"insert"` 같은 이름,
+  `k.update`, 문자열·주석·괄호 안의 낱말, `FOR XML`/`FOR JSON`, `SET NOCOUNT/LOCK_TIMEOUT/TRANSACTION ISOLATION LEVEL … SELECT`, `SET SHOWPLAN_ALL OFF SELECT`,
+  `DECLARE @update int = 1 SELECT`, `EXEC p SELECT`, `EXEC('SELECT …')`, `USE db SELECT`, `WAITFOR … SELECT`, `PRINT … SELECT`, `OPTION (MAXRECURSION n)`의 읽는 CTE,
+  `OPTION (RECOMPILE)`, `HAS_PERMS_BY_NAME(…, 'UPDATE')`. 앱 변경 276·279의 SQL Server 판단(형식 문장, ALTER, DBCC 등 59개)은 위 표의 구분자 없는 글 일곱 개만 바뀌었다.
+- 읽기 전용이 아닌 SQL Server 연결: 같은 쓰는 글을 전·후 모두 보냈고 행 수가 같았다.
+- PostgreSQL 17, MariaDB 11.8, Oracle 26ai(1521) 읽기 전용: 앱 변경 279의 판단 96개가 전·후 같고, SELECT 한 개는 전·후 모두 실행됐다.
+
+블록·조건·동적 SQL 안의 쓰기(SQL Server 읽기 전용, 사용자 결정 2026-12-02로 보냄, 전·후 같음):
+
+| 글 | 파서 | 판단 | 서버에서 일어난 일 |
+|---|---|---|---|
+| `BEGIN INSERT … END` | 없음 | 쓰지 않음 | 실행·커밋 |
+| `BEGIN TRY INSERT … END TRY BEGIN CATCH … END CATCH` | 없음 | 쓰지 않음 | 실행·커밋 |
+| `IF 1 = 1 INSERT …` | IfElseStatement | 쓰지 않음 | 실행·커밋 |
+| `WHILE 1 = 1 BEGIN INSERT … BREAK END` | 없음 | 쓰지 않음 | 실행·커밋 |
+| `EXEC('INSERT …')`, `EXEC sp_executesql N'INSERT …'` | 없음·Execute | 쓰지 않음 | 실행·커밋 |
+| `SELECT 1 IF 1 = 1 INSERT …`, `IF 1 = 1 SELECT 1 INSERT …`, `SELECT 1 BEGIN INSERT … END` | 없음·IfElseStatement | 쓰지 않음(블록에서 훑기를 멈춤) | 실행·커밋 |
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -929,13 +999,14 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   (예: 문장 앞 레이블, `EXEC('DROP …')` 같은 동적 SQL)은 찾지 못한다. 동적 SQL은 SWT도 찾지 못했다. Oracle·Altibase는 앱 안에서 실행해 보지 않았다(파서 확인만).
 - **`ALTER TABLE … DROP COLUMN`은 묻지 않는다.** 열의 데이터를 잃지만 SWT도 묻지 않았고 이 작업 범위(문장 단위 DROP) 밖이다.
 - **구분자 없는 T-SQL 여러 문장.** `SELECT 1` 다음 줄에 `DELETE FROM t`처럼 `;` 없이 이어 쓴 문장은 파서가 한 문장으로 보아 위험한 문을 찾지 못한다
-  (SWT도 같은 파서를 썼다). 문장 하나만 있거나 `;`로 나눈 경우는 찾는다. 새 파서를 만들지 않는다는 결정에 따라 남겼다.
+  (SWT도 같은 파서를 썼다). 문장 하나만 있거나 `;`로 나눈 경우는 찾는다. 새 파서를 만들지 않는다는 결정에 따라 남겼다. 읽기 전용 연결의 거절 판단은
+  앱 변경 320부터 이런 글의 다음 문장 머리도 본다(위 "구분자 없이 이어 쓴 T-SQL 문장"). 위험한 문 확인은 그대로다.
 - **`@ai` 확인을 취소하면** 엔진이 명령 실패(`SQLControlResult.failure()`, `SQLQueryExecuteJob.java:467`)를 오류 없이 멈춤으로 처리해 상태 줄이
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
-- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·구분자 없는
-  T-SQL은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 `SET [SESSION] TRANSACTION READ WRITE`를 따로 실행한 뒤에는 그렇다.
+- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·조건
+  (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 `SET [SESSION] TRANSACTION READ WRITE`를 따로 실행한 뒤에는 그렇다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -994,3 +1065,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   대시보드 사용자 정의 차트, 테이블 데이터의 필터 조건(읽기·행 수 세기)이 데이터나 개체를 바꾸면 보내기 전에 같은 글로 거절. 부르는 곳이 없던
   `DBUtils.countDataFromQuery` 삭제. 전에는 SQL Server·Oracle에서 실행·커밋됐다. 위 "사용자가 쓴 SQL을 보내는 다른 길". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 매개 변수 대화상자의 조회 목록, 작업 모니터의 대시보드 차트, 필터를 건 테이블 데이터 읽기·행 수 세기(읽기 전용 연결에서만).
+- 2026-12-12 구분자 없이 이어 쓴 T-SQL 문장(앱 변경 320, `chromite/readonly-tsql-no-separator`): `SQLReadOnlyCheck.hasWritingNextStatement`가 T-SQL 방언
+  (배치 구분자를 선언한 SQL Server·Sybase)에서 첫 문장 뒤 괄호 밖의 바꾸는 문장 머리도 판단. 전에는 읽기 전용 SQL Server 연결에서 `SELECT 1 INSERT …`,
+  `SELECT 1 DELETE …`(파서가 SELECT로 읽음), 필터 `= 1 INSERT …` 등이 실행·커밋됐다. 블록·조건·EXEC 안의 쓰기는 그대로 보냄. 위 "구분자 없이 이어 쓴
+  T-SQL 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(SQL Server·Sybase 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library
+  예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 조회 쿼리, 대시보드 차트, 테이블 필터 읽기·행 수 세기.
