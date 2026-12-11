@@ -421,7 +421,8 @@ SQL Server는 뷰·프로시저·함수·트리거의 글(`sys.sql_modules.defin
 비교는 IDENTITY 여부만 봐서 시작값·증가값만 다른 열을 같다고 했다.
 
 - `IdentityInfo`의 `seedValue`·`incrementValue`를 숨은 속성(`@Property(hidden = true, editable = true)`)으로 내놓는다. 속성 창·디자이너 목록은 숨은 속성을 보이지 않으므로 화면은 그대로다.
-  새 열은 SQL Server의 기본값(1, 1)에서 시작하고, 저장되지 않은 열은 DB를 읽지 않는다. 관리자는 값을 읽은 그대로 쓴다(0과 음수 증가값도 맞는 값이다).
+  새 열은 SQL Server의 기본값(1, 1)에서 시작하고, 저장되지 않은 열은 DB를 읽지 않는다. 카탈로그 값(`sql_variant`)이 NULL이면 기본값을 둔다(SQL Server가 받지 않는 `IDENTITY(0,0)`이 되지 않게).
+  관리자는 값을 읽은 그대로 쓴다(0과 음수 증가값도 맞는 값이다).
 - `SchemaComparer.AUTO_GENERATION_OPTION_PROPERTIES`(`seedValue`, `incrementValue`): 같은 종류 DB에서 IDENTITY 열이면 값을 괄호에 붙여 비교한다(`true (5, 2)`).
   `PropertyCollector`는 숨은 속성을 찾는 목록에 넣지 않으므로(`PropertySourceAbstract.addProperty`) 열 클래스의 주석에서 바로 찾는다(`findAutoGenerationOption`).
 - 새 열(`SchemaScriptGenerator.defineAutoGeneration`): 같은 종류 DB에서 원본의 값을 새 열에 넣어 `CREATE TABLE`에 `IDENTITY(seed,increment)`로 적힌다.

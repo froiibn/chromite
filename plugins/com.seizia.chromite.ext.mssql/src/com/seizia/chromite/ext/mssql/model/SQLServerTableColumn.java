@@ -52,8 +52,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-11 Chromite: IDENTITY 시작값·증가값({@link IdentityInfo})을 숨은 속성으로 내놓고 새 열에서 정할 수 있게 함. 새 열은 SQL Server의
- *   기본값(1, 1)에서 시작하고 저장되지 않은 열은 DB를 읽지 않는다. 전에는 새 열에 값을 넣을 길이 없어 Schema Compare가 만든 표가 원본
- *   {@code IDENTITY(5,2)}에도 {@code IDENTITY(1,1)}이었고, 시작값·증가값을 비교하지도 않았다 (앱 변경 #281,
+ *   기본값(1, 1)에서 시작하고 저장되지 않은 열은 DB를 읽지 않는다. 카탈로그 값이 NULL이면 기본값을 둔다(0이면 {@code IDENTITY(0,0)}).
+ *   전에는 새 열에 값을 넣을 길이 없어 Schema Compare가 만든 표가 원본 {@code IDENTITY(5,2)}에도 {@code IDENTITY(1,1)}이었고, 시작값·증가값을 비교하지도 않았다 (앱 변경 #281,
  *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
@@ -76,13 +76,16 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     private final SQLServerExtendedPropertyCache extendedPropertyCache = new SQLServerExtendedPropertyCache();
 
     /**
-     * IDENTITY(seed, increment) of the column. A new column starts with SQL Server's defaults (1, 1), so a seed of 0 or a
-     * negative increment read or set is written as it is. Seed and increment are hidden properties: Schema Compare
-     * compares them and sets them on a new column (they can't change on a saved column).
+     * IDENTITY(seed, increment) of the column. A new column, and a value the catalog gives as NULL, keep SQL Server's
+     * defaults (1, 1), so a seed of 0 or a negative increment read or set is written as it is. Seed and increment are
+     * hidden properties: Schema Compare compares them and sets them on a new column (they can't change on a saved column).
      */
     public static class IdentityInfo {
-        private long seedValue = 1;
-        private long incrementValue = 1;
+        // SQL Server's IDENTITY without arguments
+        private static final long DEFAULT_VALUE = 1;
+
+        private long seedValue = DEFAULT_VALUE;
+        private long incrementValue = DEFAULT_VALUE;
         private long lastValue;
         private boolean loaded;
 
@@ -434,8 +437,9 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
                 dbStat.setLong(1, getTable().getObjectId());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
-                        identityInfo.seedValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "seed_value"));
-                        identityInfo.incrementValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment_value"));
+                        // Both are nullable sql_variant: a NULL gives the default (1), never IDENTITY(0,0), which SQL Server refuses
+                        identityInfo.seedValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "seed_value"), IdentityInfo.DEFAULT_VALUE);
+                        identityInfo.incrementValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment_value"), IdentityInfo.DEFAULT_VALUE);
                         identityInfo.lastValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "last_value"));
                     }
                     identityInfo.loaded = true;
