@@ -105,9 +105,28 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
     - 버린 방법: 이름 하나씩 묻는 시노님 조회(이름마다 조회 2개쯤, 285~390ms라 두 번째부터의 없는 이름이 70ms에서 600ms쯤으로 느려짐),
       마우스 올림에서 인덱스 건너뛰기(찾는 것이 달라짐), Oracle 인덱스 캐시가 열을 읽지 않게 하기(`ext.oracle`, Object Explorer에도 영향),
       `ALL_OBJECTS` 존재 확인(새 찾기 경로, 모든 DB에서 이름마다 조회 하나 늘어남), 창이 연결될 때 미리 읽기(쓰지 않을 목록까지 읽음).
+- 없는 이름의 메타데이터 조회(2026-12-11, 앱 변경 274): PostgreSQL에서 없는 이름마다 열·제약 조건·열·인덱스 조회 4개가 두 번씩(8개) 나갔다.
+  - 원인 1(고침): `SQLSearchUtils.findObjectsByFQN`은 따옴표를 뗀 이름으로 한 번, DB의 대소문자로 바꾼 이름으로 한 번 찾는다. 두 이름이 같아도
+    (이미 소문자인 PostgreSQL 이름, 이미 대문자인 Oracle 이름) 두 번째를 다시 해서 같은 조회가 두 번 나갔다. 지금은 바꾼 이름이 같으면 두 번째를
+    하지 않는다. 이 함수를 쓰는 자동완성·의미 분석의 이름 찾기도 같이 줄어든다.
+  - 원인 2(남김, 아래 "남긴 것"): 남은 4개는 빈 스키마(또는 인덱스·제약 조건이 없는 스키마)의 목록을 읽은 결과가 비었을 때 모델 캐시가 "다 읽었다"고
+    기억하지 않아서다(`JDBCCompositeCache.loadObjects`, `JDBCStructCache.loadChildren`, `com.seizia.chromite.model.jdbc`). PostgreSQL은 인덱스 캐시가
+    다 읽히지 않았으면 제약 조건 캐시를 먼저 읽어서(`PostgreSchema.IndexCache.loadObjects`) 둘 다 다시 나간다. MariaDB·MySQL은 빈 데이터베이스에서
+    없는 이름마다 `COLUMNS`·`STATISTICS` 조회가 다시 나간다. 이번 범위(`model.sql`, `ui.swing`, 드라이버 하나)를 넘어 고치지 않았다.
+  - SQL Server·Oracle과 테이블·인덱스가 있는 스키마는 처음 한 번만 읽고 다시 묻지 않는다(아래 "확인 (2026-12-11, 앱 변경 274)").
 - 의미 모델에서 위치로 기호를 찾으려면 문장의 기호를 문맥에 등록해야 한다(SWT `SQLBackgroundParsingJob`이 `registerToken`으로 함).
   `recognizeStatement`가 등록한다. 자동완성 문맥은 이 등록을 읽지 않으므로 자동완성 동작은 바뀌지 않는다.
 - 이름 토큰: 일반 이름, 따옴표 이름(`"이름"`, 역따옴표), SQL Server `[이름]`(SQL 토큰 생성기가 전처리기 토큰으로 읽음), 함수 이름.
+  - 키워드·자료형 색의 단어(2026-12-11, 앱 변경 274): 편집기는 방언의 키워드 목록에 있는 단어를 키워드 색으로 칠한다(SQL:2003 예약어인
+    `USER`, `TYPE`, `DATA`, `LEVEL`, `ROLE`, `SESSION`, `POSITION` 등, 자료형 `CHAR`, `date`, `text`). 전에는 이 단어를 이름으로 보지 않아
+    (`SqlObjectNavigation.findNameAtOffset`) MariaDB·MySQL의 `SELECT * FROM user`(`mysql.user`)는 마우스 올림·Ctrl+클릭 모두 아무 일도 없었고,
+    다섯 DB 모두 이 이름의 테이블·열(`data`, `type`, `level` 열, 한정하지 않은 `type` 테이블)을 찾지 못했다. 점 뒤의 단어(`mysql.user`)와 따옴표 이름은
+    일반 이름 토큰이라 찾았다.
+  - 지금은 이 단어도 의미 분석에 넘기고, 의미 분석이 문장에서 이름(테이블·열·별칭)으로 쓰였다고 할 때만 찾는다. 키워드(`SELECT`, `FROM`)와
+    자료형으로 쓰인 단어(`CAST(1 AS int4)`, `CHAR`)는 이름으로 찾지 않아 메타데이터를 읽지 않는다. 키워드 목록으로 가르지 않는 것은 같은 단어가
+    문장에 따라 키워드이기도 이름이기도 하기 때문이다.
+  - 이 단어의 Ctrl+클릭 밑줄은 분석이 이름을 찾은 뒤에만 보인다. 키워드마다 밑줄이 생기지 않게 하려는 것이다. 그래서 마우스 올림 없이 곧바로
+    Ctrl+클릭하면 첫 번은 분석만 시작하고, 마우스를 조금 움직이면 밑줄이 생긴다. 일반 이름 토큰은 전과 같다.
 - 분석은 메타데이터를 읽을 수 있어 작업 스레드에서 한다. 도구 설명은 동기로 글자를 돌려줘야 하므로, 처음 올리면 분석을 시작하고
   결과가 오면 마우스가 그 이름 위에 그대로 있을 때 도구 설명 관리자에게 다시 묻게 한다. 결과는 문서가 바뀔 때까지 기억한다.
 - 마우스 올림은 연결을 열지 않는다. Ctrl+클릭은 자동완성(Ctrl+Space)처럼 필요하면 연결한다.
@@ -363,7 +382,46 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - ERD "Object Explorer에서 보기"와 가상 외래 키의 바뀐 동작은 앱에서 확인하지 않았다(코드로만 확인).
 - 캡처: `D:\Tools\_scratch\name-lookup-catalog-oracle\s\before\shots\`, `...\after\shots\`. 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-11, 앱 변경 274)
+
+- 빌드: 제품 전체 빌드(`-Pproduct-chromite-swing`) → `BUILD SUCCESS`(고치기 전 `origin/command` e1abb0abff, 고친 뒤).
+- 앱 사본 하나(빈 작업 공간)에서 고치기 전·뒤를 같은 스크립트로 쟀다. 테스트 에이전트가 편집 영역의 `ToolTipSupplier`(마우스 올림)와
+  `LinkGenerator`(Ctrl+클릭)를 직접 부르고, 조회 수·시간은 쿼리 관리자 기록이다. 창은 연결의 기본 데이터베이스(PostgreSQL `postgres`의 빈 `public`,
+  SQL Server `master`, MariaDB·MySQL `mysql`, Oracle `SYSTEM`)에 두었고, 임시 개체는 `chr_274`(빈 것 `chr_274_empty`, PostgreSQL 인덱스 없는 스키마
+  `chr_274_noix`)이다.
+
+| 경우 (조회 수, 쿼리 시간 합) | 전 | 후 |
+|---|---|---|
+| PostgreSQL 없는 이름 첫 마우스 올림 | 13개 244ms | 9개 143ms |
+| PostgreSQL 다른 없는 이름·같은 이름 Ctrl+클릭 (빈 기본 스키마) | 매번 8개 74~96ms | 매번 4개 34~45ms |
+| PostgreSQL `chr_274_noix.없는이름` (처음 / 다시) | 9개 / 매번 4개 | 7개 / 매번 2개 |
+| PostgreSQL `chr_274.없는이름` (처음 / 다시) | 6개 / 0개 | 6개 / 0개 |
+| MariaDB 빈 데이터베이스의 없는 이름 (처음 / 다시) | 20개 677ms / 매번 16개 370~424ms | 12개 367ms / 매번 8개 230~243ms |
+| MySQL 빈 데이터베이스의 없는 이름 (처음 / 다시) | 20개 847ms / 매번 16개 716~780ms | 12개 495ms / 매번 8개 354~360ms |
+| MariaDB·MySQL·SQL Server 없는 이름 첫 마우스 올림 / 두 번째부터 | 7·7·15개 / 0개 | 같음 / 0개 |
+| Oracle 없는 이름 첫 마우스 올림 (263) | 17개, 마우스 올림 3,012ms | 17개, 2,019ms (조회 수 같음, 시간은 DB 쪽 차이) |
+| 있는 이름 `chr_274.chr_274_t` (5개 DB) | 찾음 | 찾음 (마우스 올림 92~112ms, Ctrl+클릭 39~58ms) |
+
+| 키워드 색의 이름 | 전 | 후 |
+|---|---|---|
+| MariaDB·MySQL `FROM user` (창 `mysql`) | 아무 일 없음(조회 0개) | `mysql.user` (MariaDB 뷰, MySQL 테이블), 마우스 올림·Ctrl+클릭 |
+| MariaDB·MySQL `` FROM type, event, status, data, `order`, user `` (창 `chr_274`) | 키워드 색인 `type`·`status`·`data`·`user`는 찾지 않음(이 창으로는 재지 않음, 위 `user`와 같은 토큰 규칙) | 모두 `chr_274`의 테이블 |
+| 열 `data`, `type`, `level` (5개 DB) | 찾지 못함 | 열 |
+| `SELECT`, `FROM`, `AS`, `int4`, `CHAR`, `int`, `NUMBER` | 아무 일 없음 | 같음, 마우스 올림에 메타데이터 조회 0개 |
+
+- 키워드 색 단어의 Ctrl+클릭: 마우스 올림 없이 곧바로 누르면 첫 번은 밑줄이 없고(분석 시작), 두 번째는 찾았다(5개 DB).
+- 다른 앱 변경의 경우(한 번씩): 246 PostgreSQL 인덱스 `chr_274_t_pkey`, SQL Server 시퀀스 `chr_274.dbo.chr_274_s`, Oracle 시노님 `chr_274.chr_274_syn` 찾음.
+  252 열지 않은 PostgreSQL 데이터베이스 `chr_274_db.public.chr_274_t2`: 마우스 올림은 열지 않고 아무것도 없음, Ctrl+클릭은 열고 찾음.
+  257 "찾지 못했습니다" 뒤 찾은 Ctrl+클릭에서 "준비". 262 `pg_class`, `sys.objects`, `sys.dual` Ctrl+클릭이 세부 정보.
+- 쿼리 창의 데이터베이스·스키마는 그대로였고 열린 트랜잭션은 없었다. 쿼리 관리자 기록의 `USE`·`ALTER SESSION`·`SET search_path`는 창을 열 때의 것뿐이었다.
+- PostgreSQL `now()` 마우스 올림은 전처럼 찾지 못하고(아래 "남긴 것"), 이제 빈 기본 스키마에서 조회 4개(전 8개)를 보낸다.
+- 회귀 테스트는 작성·실행하지 않았다.
+
 ## 남긴 것
+
+- 빈 목록을 다시 읽는 조회(앱 변경 274): 빈 스키마·데이터베이스나 인덱스·제약 조건이 없는 스키마에서 없는 이름을 찾을 때마다 PostgreSQL은 조회 2~4개,
+  MariaDB·MySQL은 8개를 다시 보낸다(위 S35 "없는 이름의 메타데이터 조회"). 고치려면 `com.seizia.chromite.model.jdbc`의 `JDBCCompositeCache`·
+  `JDBCStructCache`가 성공한 빈 읽기를 "다 읽었다"로 기억해야 한다(모든 JDBC 드라이버에 영향, 따로 결정).
 
 - Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
   그래서 Oracle의 한정하지 않은 `dual`, `all_tables`, `NVL`은 마우스 올림·Ctrl+클릭 모두 찾지 못한다(앱 변경 262 확인).
@@ -402,3 +460,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-12-06 "시스템 개체 표시"가 꺼져 있어도 Ctrl+클릭한 시스템 객체(`pg_class`, `sys.objects`, `information_schema.TABLES`, `SYS.DUAL`)의 노드를 더해
   세부 정보를 엶(설정은 바꾸지 않음). Oracle에서 없는 이름의 첫 찾기 시간(263, 보고 5초 넘음, 측정 약 3.4초)은 이유와 함께 그대로 둠. "시스템 객체", "확인 (2026-12-06,
   앱 변경 262·263)" 절, "남긴 것"(앱 변경 262·263, `chromite/name-lookup-catalog-oracle`)
+- 2026-12-11 키워드·자료형 색의 단어(MariaDB·MySQL `user`, 열 `data`·`type`·`level`)도 의미 분석이 이름이라 하면 찾음. 없는 이름의 두 번째 찾기를
+  이름이 같으면 하지 않아 PostgreSQL 없는 이름의 조회가 8개에서 4개로. 빈 목록을 다시 읽는 캐시 원인은 "남긴 것". "키워드·자료형 색의 단어",
+  "없는 이름의 메타데이터 조회", "확인 (2026-12-11, 앱 변경 274)" 절(앱 변경 274, `chromite/name-lookup-not-found`). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 마우스 올림, Ctrl+클릭, `findObjectsByFQN`을 쓰는 자동완성·의미 분석의 이름 찾기
