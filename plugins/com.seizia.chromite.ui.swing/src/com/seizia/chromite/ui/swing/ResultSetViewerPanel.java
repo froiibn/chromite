@@ -78,6 +78,7 @@ import javax.swing.table.JTableHeader;
 import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
 import java.awt.*;
+import java.awt.dnd.DragSource;
 import java.awt.event.ActionEvent;
 import java.awt.event.AdjustmentEvent;
 import java.awt.event.InputEvent;
@@ -105,7 +106,8 @@ import java.util.function.Consumer;
  *     표를 고치지 않고 바뀐 행으로 새 {@link ResultSetGrid}를 만들어 바꿔 끼운다(열 너비, 스크롤, 선택은 이어받는다).
  *     표가 값을 표시 문자열로 미리 갖는 구조(C단계)와 편집 모델(G단계)을 그대로 두고 기능을 더하기 위해서다.</li>
  *     <li><b>머리글</b>({@link ResultSetHeaderRenderer}): 열 아이콘, 이름, 오른쪽 끝에 필터(깔때기)·정렬 아이콘. 깔때기는 열 필터 팝업을 열고,
- *     정렬 아이콘은 정렬을 바꾼다. 이름 자리를 누르면 엑셀처럼 그 열 전체를 선택한다(Ctrl+클릭은 열을 더하고, Shift+클릭은 기준 열부터 범위).
+ *     정렬 아이콘은 정렬을 바꾼다. 이름 자리를 누르면 엑셀처럼 그 열 전체를 선택한다(Ctrl+클릭은 열을 더하거나 이미 선택된 열을 빼고,
+ *     Shift+클릭은 기준 열부터 범위). 선택은 단추를 뗄 때 하고, 끌기 문턱 안에서 움직인 누르기도 클릭으로 본다.
  *     정렬과 필터는 아이콘에서만 바뀌게 해 열을 고르려다 쿼리를 다시 읽는 일이 없게 했다.</li>
  *     <li><b>정렬</b>(SWT {@code ResultSetViewer.toggleSortOrder}): 머리글의 정렬 아이콘을 누르면 오름차순 → 내림차순 → 정렬 없음 순서로 바뀐다.
  *     Ctrl을 누르고 누르면 다른 열의 정렬을 두고 이 열을 더한다. 서버에서 정렬할지는 SWT 설정 {@code resultset.order.mode}
@@ -221,6 +223,10 @@ import java.util.function.Consumer;
  *   "값 편집"도 편집하지 않는 칸에서는 이것을 부름. 가져온 행 내보내기는 커서 칸을 그 글자(커서 이름)로 씀 (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  * - 2026-12-17 읽기 전용 결과의 배열 칸 값은 정렬에서 전처럼 표시 문자열({@link #getSortValue}). Copy As SQL에 칸의 문장 값을 줌
  *   ({@link #getCopyStatementValue}: SQL 만들기와 같은 값, DB를 읽지 않음) (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-18 머리글 이름 자리의 열 선택을 클릭 대신 단추를 뗄 때 함: Windows는 누르고 떼는 사이 포인터가 한 픽셀이라도 움직이면 클릭을
+ *   보내지 않고, 끌기 이벤트가 하나라도 오면 클릭을 버렸으므로 조금 움직인 클릭(Ctrl·Shift 포함)은 아무것도 하지 않았다. 끌기 문턱을 넘은 누르기는 열 이동이다. Ctrl+클릭이 이미 선택된 열을 빼고,
+ *   현재 칸은 첫 행에 둔 채 행 기준을 마지막 행에 두어 열 선택 뒤 Shift+←/→가 모든 행을 유지한다(Shift+행 번호·Shift+칸은 마지막 행부터)
+ *   (앱 변경 329, docs/chromite/swing-grid-column-filters.md "머리글 누르기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -895,7 +901,7 @@ final class ResultSetViewerPanel extends JPanel {
     /**
      * Column headers with the column icon, the filter and sort icons ({@link ResultSetHeaderRenderer}); a click on the
      * funnel opens the column's filter popup, on the sort icon it sorts (Ctrl adds the column to the sort), on the name
-     * it selects the whole column ({@link #selectColumns}).
+     * it selects the whole column when the button is released ({@link #selectColumns}).
      */
     private void installHeader(@NotNull JTable table) {
         JTableHeader header = table.getTableHeader();
@@ -938,10 +944,34 @@ final class ResultSetViewerPanel extends JPanel {
         // Columns are moved by dragging their header (SWT moveColumnLeft/Right); a drag is not a header click
         header.setReorderingAllowed(true);
         boolean[] dragged = {false};
+        // Where the left button went down, while the press is still a click (it has not moved the drag threshold)
+        Point[] clickPoint = {null};
         header.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
                 dragged[0] = false;
+                clickPoint[0] = SwingUtilities.isLeftMouseButton(e) ? e.getPoint() : null;
+            }
+
+            /**
+             * The name zone selects on release, not on the click: Windows sends no click once the pointer has moved
+             * at all between press and release, so a click that moved by a pixel selected nothing. A press that went
+             * farther than the drag threshold is a column move and selects nothing.
+             */
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                Point point = clickPoint[0];
+                clickPoint[0] = null;
+                if (point == null || !SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 1
+                    || header.getCursor().getType() == Cursor.E_RESIZE_CURSOR) {
+                    return;
+                }
+                int column = header.columnAtPoint(point);
+                if (column < 0 || isNearColumnBorder(header, column, point.x)
+                    || renderer.zoneAt(header, column, point) != ResultSetHeaderRenderer.Zone.NAME) {
+                    return;
+                }
+                selectColumns(table, column, UiKeys.isCommandDown(e), (e.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0);
             }
 
             @Override
@@ -959,7 +989,9 @@ final class ResultSetViewerPanel extends JPanel {
                 switch (renderer.zoneAt(header, column, e.getPoint())) {
                     case FILTER -> openFilterPopup(header, column);
                     case SORT -> toggleSort(table.convertColumnIndexToModel(column), null, ctrl);
-                    case NAME -> selectColumns(table, column, ctrl, (e.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0);
+                    case NAME -> {
+                        // Selected on release (mouseReleased above)
+                    }
                 }
             }
 
@@ -974,6 +1006,9 @@ final class ResultSetViewerPanel extends JPanel {
             @Override
             public void mouseDragged(MouseEvent e) {
                 dragged[0] = true;
+                if (clickPoint[0] != null && clickPoint[0].distance(e.getPoint()) >= DragSource.getDragThreshold()) {
+                    clickPoint[0] = null;
+                }
             }
 
             @Override
@@ -1049,11 +1084,16 @@ final class ResultSetViewerPanel extends JPanel {
 
     /**
      * Selects whole columns from a click on a header name, like Excel: one column, {@code add} (Ctrl) adds the column to
-     * the selected ones, {@code range} (Shift) selects the columns from the anchor column to this one.
+     * the selected ones or takes it out when the whole column is selected already (as Ctrl does on a cell),
+     * {@code range} (Shift) selects the shown columns from the anchor column to this one, {@code add} and {@code range}
+     * add that range.
      * <p>
      * The selection models are set directly instead of {@code changeSelection}: that scrolls to the cell it selects (the
-     * grid would jump to the last row) and toggles a selected cell on Ctrl. The lead and anchor go to the first row, so
-     * the focus cell stays at the top of the column (Excel's active cell) and arrow keys start from there.
+     * grid would jump to the last row) and toggles a selected cell on Ctrl. The row lead goes to the first row, so the
+     * focus cell stays at the top of the column (Excel's active cell): arrow keys, the value panel and a paste of several
+     * lines start there. The row anchor goes to the last row: Shift+Left/Right extend from the anchor to the lead row,
+     * and so keep every row selected, as Shift+Up/Down keep every column after a press on a row number. A Shift press on
+     * a row number or a cell then selects from the last row (the anchor), not from the first.
      */
     private static void selectColumns(@NotNull JTable table, int column, boolean add, boolean range) {
         int rowCount = table.getRowCount();
@@ -1068,16 +1108,14 @@ final class ResultSetViewerPanel extends JPanel {
             } else {
                 columns.setSelectionInterval(anchor, column);
             }
+        } else if (add && columns.isSelectedIndex(column) && table.getSelectedRowCount() == rowCount) {
+            columns.removeSelectionInterval(column, column);
         } else if (add) {
             columns.addSelectionInterval(column, column);
         } else {
             columns.setSelectionInterval(column, column);
         }
-        ListSelectionModel rows = table.getSelectionModel();
-        rows.setSelectionInterval(0, rowCount - 1);
-        if (rows instanceof DefaultListSelectionModel model) {
-            model.moveLeadSelectionIndex(0);
-        }
+        table.getSelectionModel().setSelectionInterval(rowCount - 1, 0);
         table.requestFocusInWindow();
     }
 
