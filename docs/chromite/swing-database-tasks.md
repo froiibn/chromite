@@ -261,11 +261,11 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 
 같은 빌드의 Swing 제품을 개인 작업 공간(`CHROMITE_DATA`와 `-data`가 스크래치 폴더)으로 한 벌 실행하고, 그 프로세스에 붙인 스크래치 시험 도구가
 Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 기본)와 `-nl en`. 공용 Docker 컨테이너에 만든 시험 DB `chr_p4_tasks`(PostgreSQL 17, MariaDB 11)만 썼고
-끝나고 지웠다. 클라이언트는 D: 드라이브에 푼 PostgreSQL 17.11과 MariaDB 11.8 zip. 증거: `D:\Tools\_scratch\chromite-p4-tasks-native\` (`run\*.txt.log`, `shots\`).
+끝나고 지웠다. 클라이언트는 D: 드라이브에 푼 PostgreSQL 17.11과 MariaDB 11.8 zip.
 
 | 순서 | 동작 | 결과 |
 |---|---|---|
-| 1 | 연결 편집 > 연결 속성 > 로컬 클라이언트에서 PostgreSQL 클라이언트 폴더를 고르고 저장 | 연결의 `clientHomeId`가 그 폴더. 다시 열면 그대로 선택됨(`ko-conn-local-client.png`, `en-conn-local-client.png`) |
+| 1 | 연결 편집 > 연결 속성 > 로컬 클라이언트에서 PostgreSQL 클라이언트 폴더를 고르고 저장 | 연결의 `clientHomeId`가 그 폴더. 다시 열면 그대로 선택됨 |
 | 2 | PostgreSQL DB > 네이티브 클라이언트로 스크립트 실행, 확인 | 일반 페이지에 별도 세션 안내. 실행 전 확인에 `psql.exe --host=… --username=postgres --echo-errors chr_p4_tasks < …\pg-ok.sql`, 기본 단추 취소 |
 | 3 | 확인에서 취소 | psql을 실행하지 않음(`to_regclass('p4_native')`가 NULL) |
 | 4 | 다시 확인 → 실행 | 메시지 페이지에 psql 출력(`CREATE TABLE`, `INSERT 0 2`, `rows_now 2`), 완료. 테이블 행 2개 |
@@ -292,7 +292,7 @@ Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). 한국어(OS 
 
 `chromite/transfer-tasks` 빌드의 Swing 제품을 개인 작업 공간(`CHROMITE_DATA`와 `-data`가 스크래치 폴더)으로 한 벌 실행하고, 그 프로세스에 붙인 스크래치
 시험 도구가 Swing 부품을 직접 눌렀다(화면 좌표·OS 입력 없음). `-nl en`과 한국어(OS 기본). 공용 Docker 컨테이너에 만든 시험 DB `chr_transfer_tasks`
-(PostgreSQL 17, SQL Server 2022, MariaDB 11)만 썼고 끝나고 지웠다. 증거: `D:\Tools\_scratch\chromite-transfer-tasks\` (`run\*.txt.log`, `shots\`).
+(PostgreSQL 17, SQL Server 2022, MariaDB 11)만 썼고 끝나고 지웠다.
 
 | 순서 | 동작 | 결과 |
 |---|---|---|
@@ -339,7 +339,6 @@ PostgreSQL 수동 커밋 연결에서 "첫 오류에서 멈춤"을 끈 SQL 스�
 
 `chromite/task-defects` 빌드의 앱 한 벌(스크래치 `-data`·`-configuration`·`CHROMITE_DATA`, `-nl en`)에서 앱 안 시험 도구가 저장된 SQL 스크립트 작업을
 손으로 실행하고(모델의 작업 실행, 예약 아님) 질문 대화상자의 단추를 눌렀다. 서버의 사실은 다른 세션에서 읽었다. 시험 DB `chr_task_defects`(GCP 테스트 VM).
-증거: `D:\Tools\_scratch\task-defects\logs\before-ops.log`(고치기 전), `ops.log`(고친 뒤), `shots\`.
 
 | 엔진(자동 커밋) | 스크립트 | 고치기 전 | 고친 뒤 |
 |---|---|---|---|
@@ -381,8 +380,7 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 - 모든 실행에서 고치기 전 로그에 있던 `Node '…\ms.sql' not found in parent node 'node://General'.` 두 줄이 고친 뒤 없다(파일은 같이 읽힘).
 - PostgreSQL 수동 커밋의 행 10은 고치기 전에도 없다(커밋·롤백 동작은 바꾸지 않음). 아래 "남긴 것" 참고.
 - Database Tasks의 마지막 결과 칸은 전·후 모두 "성공"이었다. 그 칸은 실행 기록의 결과 글을 보이지 않았다(같은 날 고침, 아래 "마지막 결과 칸의 결과 글").
-- 증거: `D:\Tools\_scratch\script-task-ignored-errors\s\before-matrix.log`, `after-matrix.log`, 화면 `…\shots\after-database-tasks.png`,
-  `after-task-log-popup0.png`(작업 로그 창). 회귀 테스트는 실행하지 않았다.
+- 회귀 테스트는 실행하지 않았다.
 
 ## 마지막 결과 칸의 결과 글 (2026-12-06, 앱 변경 267 둘째)
 
@@ -406,7 +404,7 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 | SQL 도구 작업(테이블 분석, `pgToolTableAnalyze`) | 성공 | 성공: 쿼리: 1 |
 
 확인: 앱 한 벌씩(고치기 전 = `origin/command` e9ee027963, 고친 뒤 같은 작업 공간, `-nl ko`), 앱 안 시험 도구가 작업 관리자로 실행하고 패널 표의 값·도구 설명·
-정렬(결과 열 머리 두 번)을 읽었다. 화면: `D:\Tools\_scratch\task-last-result-text\shots\before-database-tasks.png`, `after2-database-tasks.png`.
+정렬(결과 열 머리 두 번)을 읽었다.
 도구 설명이 실제로 뜨는 모습은 OS 입력 없이 띄우지 않아 렌더러가 만든 값만 확인했다. 데이터 전송·네이티브 도구 작업은 실행하지 않았다(코드로 확인). 회귀 테스트는 실행하지 않았다.
 
 ## 확인: 무시한 오류 수를 맨 앞에 (2026-12-11, 앱 변경 318)

@@ -187,7 +187,6 @@ DB가 알려 주지 않는 것에만 쓴다. 잠금·변경은 DB에 물을 수 
 `ROLLBACK`(SQL Server `IF @@TRANCOUNT > 0 ROLLBACK`)을 실행해 닫힘으로 돌아가는지도 보았다. 연결마다 수동 커밋·자동 커밋 두 개를 두었다.
 시험 DB: 공유 컨테이너 SQL Server 2022(`chr_txn_rs`), PostgreSQL 17, MariaDB 11.8, Oracle Free 23ai(FREEPDB1), 이 브랜치가 띄운 MySQL 8.4(끝난 뒤 지움).
 MySQL 서버는 내장된 MariaDB Connector/J로 연결했다(Connector/J는 내장하지 않음, [drivers.md](drivers.md)). Connector/J의 플래그 경로는 JDBC 시험 도구로 확인했다.
-증거: `D:\Tools\_scratch\chromite-txn-real-state\logs\*.log`(경우마다 DB 뷰, 상태 줄 글자·도구 설명, 상태), 상태 줄 화면 `shots\`, JDBC 시험 `probe\`.
 
 모든 경우에서 Chromite 표시(열림·닫힘·확인할 수 없음)가 DB가 쥔 것과 일치했다. 아래 "→"의 왼쪽이 DB 뷰, 오른쪽이 상태 줄(괄호 안은 도구 설명의 "DB가 쥐고 있는 것").
 "끝낸 뒤"는 모든 경우에 DB가 트랜잭션 없음, 상태 줄 숨김이었다.
@@ -430,7 +429,6 @@ Oracle은 쥔 것을 알려 주지 않으므로 도구 설명의 쥔 것은 문�
 쿼리 창에 경우마다 SQL을 실행하고 1.5초 뒤 상태 줄 칸(글자, 점, 도구 설명), 메뉴 항목, 끝낼 때·끊을 때 질문의 줄, 별도 관찰 연결로 읽은 DB 뷰,
 **다른 세션의 `ALTER TABLE … ADD COLUMN`**(PostgreSQL `lock_timeout` 1초, MySQL·MariaDB `lock_wait_timeout` 1초)을 기록했다. 시험 DB: 공유 컨테이너 PostgreSQL 17,
 MariaDB 11, SQL Server 2022, Oracle Free 23ai, 이 브랜치가 띄운 MySQL 8.4(끝난 뒤 지움, MariaDB Connector/J로 연결). 연결은 모두 수동 커밋.
-증거: `D:\Tools\_scratch\chromite-readonly-txn-end\logs\*.log`, 화면 `shots\`.
 
 설정 꺼짐(A):
 
@@ -454,7 +452,7 @@ FOR UPDATE·BEGIN은 "… - 열린 트랜잭션: 잠금 유지 또는 명시적�
   FOR UPDATE·DML·BEGIN + SELECT·`SELECT bump()`·LOCK TABLE: 끝내지 않음(위와 같은 표시, ALTER 막힘).
 - MySQL·MariaDB(PROCESS 있음) 일반 SELECT: 끝냄, ALTER 통과. FOR UPDATE·LOCK IN SHARE MODE·DML·START TRANSACTION·SERIALIZABLE: 끝내지 않음.
   처음 시험에서 앞 경우 바로 뒤의 일반 SELECT가 끝나지 않았다(MySQL·MariaDB 모두 A2: INNODB_TRX 사본에 아직 행이 없음, 안전 쪽). 0.11초 뒤 다시 읽기를 넣고
-  다시 돌리자 두 DB 모두 일반 SELECT가 매번 끝났다(`my-p-on-2.log`, `ma-p-on-2.log`).
+  다시 돌리자 두 DB 모두 일반 SELECT가 매번 끝났다.
 - MySQL·MariaDB(PROCESS 없음): 어느 경우도 끝내지 않음.
 - SQL Server(일반 SELECT 숨김, HOLDLOCK·REPEATABLE READ·DML 열린 트랜잭션), Oracle(일반 SELECT 숨김, FOR UPDATE·SET TRANSACTION READ ONLY·DML 열린 트랜잭션):
   설정을 켜도 끄도 같다. 메뉴는 커밋/롤백.
@@ -464,7 +462,7 @@ FOR UPDATE·BEGIN은 "… - 열린 트랜잭션: 잠금 유지 또는 명시적�
 **보고(#109 작업, 2026-11-13):** PostgreSQL 수동 커밋 쿼리 창에서 커밋한 뒤 서버 세션이 `idle in transaction`(잠금 있음)인데 상태 줄에는 열린 트랜잭션이 없다.
 
 **두 경우를 나눠 확인했다** (PostgreSQL 17, 앱 안 시험 에이전트, 쿼리 관리자 처리기로 창 세션에 간 문장과 보낸 곳을 기록, 따로 연 관찰 연결의
-`pg_stat_activity`·`pg_locks`, 증거 `D:\Tools\_scratch\refresh-followups\run\c-pg*.txt.log`):
+`pg_stat_activity`·`pg_locks`):
 
 1. **사용자의 SELECT가 연 트랜잭션:** 위 "트랜잭션 상태"의 결정대로다. 표를 읽은 SELECT는 그 표의 AccessShareLock을 쥐어 "조회 트랜잭션 · 잠금 유지"로
    보이고(숨기지 않음), `SELECT 1`(쥔 것 없음)은 숨긴다. 끊기 질문 목록에 나오고, 자동 커밋으로 바꾸면 "커밋 방식" 질문(커밋하고 전환 / 롤백하고 전환 /
@@ -500,7 +498,7 @@ FOR UPDATE·BEGIN은 "… - 열린 트랜잭션: 잠금 유지 또는 명시적�
 읽는 동안 자동 커밋으로 바꾸기는 그 사이 사용자 실행이 끼면 그 문장이 바로 커밋될 수 있다. 커밋 뒤 읽기를 건너뛰면 롤백한 `SET search_path`를
 DB 선택 상자가 따라가지 못한다.
 
-고친 뒤 (같은 경우, 증거 `after-pg.txt.log`): 모든 경우에 B는 `idle`(xid·xmin·잠금 없음), 같은 시점의 `VACUUM`이 1000행을 모두 지움(`n_dead_tup` 0),
+고친 뒤 (같은 경우): 모든 경우에 B는 `idle`(xid·xmin·잠금 없음), 같은 시점의 `VACUUM`이 1000행을 모두 지움(`n_dead_tup` 0),
 `SET search_path TO chr_rf_ps` 뒤 선택 상자 `chr_rf_ps` → 롤백 뒤 `public`(롤백을 따라감). 사용자 SELECT는 전처럼 "조회 트랜잭션 · 잠금 유지", 끝내면 `idle`.
 
 **엔진별: 앱 자신의 읽기가 수동 커밋 창 세션에 남기는 것** (고치기 전, 같은 경우: INSERT 뒤 Commit, DDL 뒤 새로 고침, `INSERT; COMMIT`)
@@ -575,8 +573,7 @@ Oracle PLAN_TABLE 쓰기) 그 뒤 아무도 묻지 않았다. 다음 사용자 �
 
 **확인 (2026-12-07).** 시험 VM(PostgreSQL 17, MariaDB 11.8, SQL Server 2022, Oracle 26ai Free)의 내 시험 표, 수동 커밋 쿼리 창, 앱 안 시험 에이전트.
 각 동작 뒤 앱 상태(상태 줄 칸, `QMUtils.getTransactionState`, 창 닫기 질문), 다른 연결에서 본 서버, 둘째 세션의 `ALTER TABLE … ADD COLUMN`(2초 제한,
-Oracle은 `LOCK TABLE … EXCLUSIVE MODE WAIT 2`)을 적었다. 고친 뒤는 origin/command 7b573e2d48(앱 변경 291 포함)을 병합한 빌드다. 증거:
-`D:\Tools\_scratch\util-reads-transaction-state\s\before`, `s\after2`(`*.txt.log`, `*.server.log`, `shots\`).
+Oracle은 `LOCK TABLE … EXCLUSIVE MODE WAIT 2`)을 적었다. 고친 뒤는 origin/command 7b573e2d48(앱 변경 291 포함)을 병합한 빌드다.
 
 | DB | 동작 | 고치기 전 앱 | 고친 뒤 앱(닫기 질문) | 서버 / ALTER(고친 뒤) |
 |---|---|---|---|---|
@@ -717,7 +714,7 @@ Swing의 끊기, 다시 연결, 삭제, 연결 편집 뒤 다시 연결은 이�
 - 설정 도구 설명(`settings_close_idle_tip`): 유휴 시간을 무엇부터 재는지, 열린 트랜잭션이 있으면 닫지 않는다는 것, 다시 쓰면 다시 연결한다는 것.
 - 기본값(2026-11-11부터, 앱 변경 #48): **꺼짐.** 기본 연결 유형(개발·테스트·운영)의 `autoCloseConnections`를 끄고, 기간(개발 4시간, 테스트 2시간,
   운영 1시간)은 사용자가 켤 때의 기본값으로 남겼다. 사용자 요청: "연결된 세션은 계속 유지가 되어야 한다". 전에는 업스트림 기본값(켜짐)이라 2026-11-07에
-  닫기가 동작하게 된 뒤 쓰지 않은 연결이 일정 시간 뒤 끊겼다(재현: 연결에 30초를 주면 30~35초 사이에 끊김, 증거 `D:\Tools\_scratch\chromite-servers-tree\logs\b-idle.log`).
+  닫기가 동작하게 된 뒤 쓰지 않은 연결이 일정 시간 뒤 끊겼다(재현: 연결에 30초를 주면 30~35초 사이에 끊김).
   - 켜는 곳: Options > Connection Types(그 유형의 모든 연결), 또는 연결 편집 > 연결 속성의 "유휴 연결 닫기(초)"(그 연결만).
   - 이미 저장된 연결 유형 설정(`connection-types.xml`)은 그대로 읽는다. 연결 유형을 한 번이라도 저장한 작업 공간은 모든 유형의 값이 파일에 있으므로
     켜진 채로 남는다. 기본값만 바꾸고 사용자 설정은 건드리지 않는다는 결정이다.
@@ -790,7 +787,7 @@ Swing은 처리기를 등록하지 않아 기본 처리기가 `System.out`에만
 - 2026-11-07 최초 작성: 쿼리 창 상태 줄의 열린 트랜잭션 표시, 유휴 트랜잭션 알림(기본)과 자동 롤백(연결에서 켰을 때만), 업스트림 유휴 롤백 경로 교체
 - 2026-11-07 연결 끊기 전 질문: 끊기·다시 연결·삭제·편집 뒤 다시 연결이 열린 트랜잭션을 묻지 않고 롤백하던 것을 막음
 - 2026-11-07 유휴 연결 닫기가 동작하게 함(연결별 마지막 사용 기준, 열린 트랜잭션·실행 중이면 닫지 않음, AI 도우미 세션 포함, 닫은 뒤 경고 알림),
-  모델 알림을 메인 창 알림으로 보임. PostgreSQL·SQL Server에서 실행 확인(증거: `D:\Tools\_scratch\idle-close-notifications\`)
+  모델 알림을 메인 창 알림으로 보임. PostgreSQL·SQL Server에서 실행 확인
 - 2026-11-07 에이전트 기능의 공식 이름을 Chromite Agent로 정함([ai-agent.md](ai-agent.md) "명칭"): 이 문서의 설명에서 "AI 도우미"를 바꿈.
 - 2026-11-07 상태 줄 메뉴에 트랜잭션 로그, 공용 커밋 경로를 Query 메뉴·도구 막대·단축키·열린 트랜잭션 목록도 씀([transactions.md](transactions.md))
 - 2026-11-07 연결 유형 편집기(Options > Connection Types)가 생겨 유형의 알림·기간을 바꿀 수 있음을 반영([swing-options.md](swing-options.md))

@@ -602,7 +602,6 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 
 이 브랜치 빌드의 Swing 제품 한 벌을 개인 데이터 폴더(`CHROMITE_DATA`)·작업 공간으로 실행하고, 같은 프로세스에 붙인 시험 코드가 Swing 부품을 직접 눌렀다(화면 입력 없음).
 공용 Docker DB에 만든 `chr_followups4`(PostgreSQL `public.big` 400,000행·`customers` 1,000행, SQL Server `dbo.big` 기존 1,000행·`customers` 기존 2행)를 썼고 끝나고 지웠다.
-증거: `D:\Tools\_scratch\chromite-followups-4\run\t36*.txt.log`, `shots\36*.png`.
 
 | 경우 | 결과 |
 |---|---|
@@ -652,7 +651,6 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 
 이 브랜치 빌드의 Swing 제품 한 벌(개인 데이터 폴더·작업 공간, 한국어)에 붙인 시험 코드가 마법사 부품을 직접 눌렀다(화면 입력 없음). 공용 Docker DB의
 `chr_followups5`(PostgreSQL `src20` 20행·`mid` 20,000행·`big` 400,000행, SQL Server `src20`·`mid`·`big`), 끝나고 지웠다.
-증거 `D:\Tools\_scratch\chromite-followups-5\run\t*.txt.log`, `shots\b1-row-error.png`, `shots\c*.png`.
 
 | 경우 | 결과 |
 |---|---|
@@ -660,7 +658,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 | 같은 설정, 트랜잭션 켬, 삭제를 하지 않고 다시 시도 | 같은 기본 키 위반으로 다시 질문(실패한 행을 다시 실행함). 중지 → 롤백 알림 "커밋하지 않은 행 10개", 표는 원래 1행 |
 | 같은 설정, **건너뛰기** | 20행, `10 pre-existing`(그 행만 빠지고 11–20은 들어감) |
 | 한 행씩, 트랜잭션 끔, `mid` 20,000행 → SQL Server `mid`, 2,395행째에 넣기 세션을 서버에서 `KILL` | 복구가 넣기 세션만 다시 열고("Session FU5-MS::Data transfer consumer was lost and reopened alone; uncommitted statements lost: 0") 이어서 넣음. 20,000행, 서로 다른 id 20,000개, 1–20,000 |
-| `big` 400,000행 → SQL Server `big`(1,000행), 커밋 1,000,000행마다, 넣는 중(159,619행) **취소** | 질문 없음(기록 "Insert canceled: … 쿼리가 취소되었습니다"), 진행 표 "취소됨", 경고 알림 "데이터 넣기 롤백 … 커밋하지 않은 행 400000개 …"(`shots\c1-after-cancel.png`), 표 1,000행, 넣기 세션 없음 |
+| `big` 400,000행 → SQL Server `big`(1,000행), 커밋 1,000,000행마다, 넣는 중(159,619행) **취소** | 질문 없음(기록 "Insert canceled: … 쿼리가 취소되었습니다"), 진행 표 "취소됨", 경고 알림 "데이터 넣기 롤백 … 커밋하지 않은 행 400000개 …", 표 1,000행, 넣기 세션 없음 |
 
 - 일괄 처리(JDBC batch) 넣기의 복구는 시험에서 세션을 끊기 전에 넣기가 끝나 확인하지 못했다(코드는 위 "고친 것"). 2026-11-09에 느린 대상으로 확인했다
   (아래 "오류가 트랜잭션을 끝내는 DB의 건너뛰기"의 확인).
@@ -705,14 +703,14 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 
 이 브랜치 빌드의 Swing 제품 한 벌(개인 데이터 폴더·작업 공간·구성 폴더, 한국어)에 붙인 시험 코드가 마법사 부품을 직접 눌렀다(화면 입력 없음). 공용 Docker DB의
 `chr_followups6`(PostgreSQL `public.src20`·`srcnull`(6–10번 `v`가 NULL)·`mid` 20,000행과 대상 스키마 `tgt`, SQL Server, MariaDB), 끝나고 지웠다.
-"고치기 전"은 같은 `origin/devel`(918eec24f4)을 고치지 않고 빌드한 것이다. 증거 `D:\Tools\_scratch\chromite-followups-6\run\*.txt.log`, `shots\*.png`.
+"고치기 전"은 같은 `origin/devel`(918eec24f4)을 고치지 않고 빌드한 것이다.
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
 | PostgreSQL → PostgreSQL, 한 행씩, 트랜잭션 켬(10,000행마다 커밋), 대상에 id 10이 있음, **모두 건너뛰기** | 진행 표 "성공 rows=20", 테이블은 `10 pre-existing` 1행(19행 조용히 잃음, 로그에 25P02 10번) | 20행, `9 source 9`, `10 pre-existing`, `11 source 11` |
 | 같은 원본 `srcnull`, 기본 설정(일괄 처리), id 8이 있음(둘째 묶음 6–10 실패), **건너뛰기** | "성공", 테이블 1행(앞 묶음 1–5와 뒤 묶음 11–20 잃음) | 16행: 1–5, `8 pre-existing`, 11–20(실패한 묶음 6–10만 빠짐, 질문이 "일괄 삽입" 오류라고 알림) |
 | 같은 설정, 질문 중 다른 세션에서 id 10을 지우고 **다시 시도** | (중단된 트랜잭션이라 다시 실패) | 20행, `10 source 10` |
-| PostgreSQL → SQL Server, 한 행씩, 트랜잭션 켬, 트리거가 id 10을 `THROW`(트랜잭션 롤백), **모두 건너뛰기** | "성공", 테이블 11–20 10행(1–9 조용히 잃음) | 질문 없이 멈춤: 진행 표 오류 "…(source rows 1-10) are not in the table. The load stopped…", 경고 알림 "…커밋하지 않은 행 10개(원본 1-10번째 행)…"(`shots\a3-after-main.png`), 테이블 0행, 넣기 세션 없음 |
+| PostgreSQL → SQL Server, 한 행씩, 트랜잭션 켬, 트리거가 id 10을 `THROW`(트랜잭션 롤백), **모두 건너뛰기** | "성공", 테이블 11–20 10행(1–9 조용히 잃음) | 질문 없이 멈춤: 진행 표 오류 "…(source rows 1-10) are not in the table. The load stopped…", 경고 알림 "…커밋하지 않은 행 10개(원본 1-10번째 행)…", 테이블 0행, 넣기 세션 없음 |
 | PostgreSQL → MariaDB(문장만 되돌리는 DB), 한 행씩, 트랜잭션 켬, id 10 있음, 모두 건너뛰기 | — | 20행, `10 pre-existing`(전과 같은 결과) |
 
 일괄 처리 넣기의 복구(후속 30 c). 대상 테이블에 행마다 약 4 ms 걸리는 트리거를 달아 10,000행 JDBC 묶음이 40초쯤 걸리게 하고, 묶음 도중 넣기 세션을 끊었다.
@@ -771,7 +769,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 시험 VM의 공용 DB에 만든 `chr_transfer_lost_connection`(PostgreSQL 데이터베이스와 SQL Server 데이터베이스)을 썼고 끝나고 지웠다. 원본 PostgreSQL `public.nopk20k`·`pk20k`
 (20,000행), `nopk2k`(2,000행). 대상은 같은 이름의 키 없는 테이블과 기본 키 테이블이며, 행마다 약 2 ms 걸리는 트리거를 달아 묶음 도중에 끊기게 했다(커밋 간격 1,000 =
 묶음 1,000행). 끊은 것은 내 전송이 연 세션 하나뿐이다(프로그램 이름 "Data transfer consumer/producer" + 내 데이터베이스, 하나일 때만 `KILL`/`pg_terminate_backend`).
-행 수는 다른 세션에서 셌다. "고치기 전"은 같은 `origin/devel`(8b8eca369b)을 고치지 않고 빌드한 것. 증거 `D:\Tools\_scratch\transfer-lost-connection\run\*.txt.log`, `shots\*.png`.
+행 수는 다른 세션에서 셌다. "고치기 전"은 같은 `origin/devel`(8b8eca369b)을 고치지 않고 빌드한 것.
 
 | 경우(대상) | 고치기 전 | 고친 뒤(다른 세션에서 센 대상 행, 중복 id, 빠진 id) |
 |---|---|---|
@@ -793,8 +791,6 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 | 원본 세션 끊김, 트랜잭션 켬, PostgreSQL → SQL Server | — | 같은 멈춤, 10,000행, 중복 0 (a13) |
 
 - 각 줄의 기본 키 쪽은 키 위반이 질문으로 드러나는 것만 다르고 규칙은 같다.
-- 문구 그림: `shots\a1-ko-dark.png`, `a1-ko-light.png`, `a1-ko-light-details.png`, `a1-en-dark.png`, `a1-en-light.png`(결과를 모르는 행),
-  `a12-ko-dark.png`, `a12-en-dark.png`, `a12-en-light.png`(원본 읽기 실패), `a10-ko-dark-close-dialog.png`, `a16-ko-dark-question.png`.
 - 원본 읽기 실패 문구의 오류가 원래 끊김(57P01)이 아니라 08003인 것은 원본 읽기의 `finally`가 끊긴 연결에서 롤백하다 난 오류가 원래 오류를 덮기 때문이다(기존 동작).
 - 확인하지 못한 것: 커밋 문장 자체가 실행되는 도중의 끊김(시간 창이 짧아 맞추지 못함, 코드로만 확인), MariaDB·Oracle·Altibase 대상의 전송(분류만 시험 프로그램으로 확인).
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: 데이터베이스로 넣는 모든 경로(테이블 복사·가져오기·데이터 전송 작업)의 자동 커밋 넣기
@@ -881,7 +877,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
     (내보낸 CSV의 수식 이스케이프 `'`와 NULL → 빈 문자열은 CSV 기본 설정 그대로). 테이블에 없는 열이 있는 CSV(MariaDB)는 그 열이 `[skip]`이 되고 테이블 구조가 바뀌지 않음,
     빈 숫자 칸은 NULL, 따옴표 안 쉼표 유지.
   - **취소:** 300만 행 테이블 내보내기 중 Cancel → "The transfer was canceled", 진행 중 행 Canceled·다음 행 Canceled, 쓰다 만 파일 삭제.
-  - 라이트·다크 테마의 모든 단계 화면(그림은 `D:\Tools\_scratch\data-transfer\shots\`).
+  - 라이트·다크 테마의 모든 단계 화면.
 - 첫 실행에서 찾아 고친 것: 임시 작업 상태 `null`로 인한 NPE(위 "실행"), `GO` 배치 첫 결과 표의 메뉴 켜짐(위 "내보내기"), 오류 문구 칸이 보이지 않던 것, 빈 테이블의 행 수 칸.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번).
 
@@ -900,7 +896,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
     `copy`로 바꾸면 "새로 만들기", 복사 후 `id`로 원본과 행별 비교 1,500 / 1,500행 일치. 다시 같은 대상으로 `customers` "삭제 후 다시 만들기"(확인 대화상자, DDL에 `DROP TABLE` + `CREATE TABLE`),
     `orders` "건너뛰기" → 진행 표에 한 행만, `customers` 1,500행, `orders`는 그대로.
   - **취소:** 30만 행 테이블을 SQL Server 새 테이블로 복사하던 중 Cancel → 모델의 Stop/Retry/Skip 질문 → Stop → "The transfer was canceled", 행 Canceled(커밋된 210,000행은 남음).
-  - 한국어(OS 기본)·`-nl en`, 라이트·다크 화면(그림은 `D:\Tools\_scratch\db-copy\shots\`).
+  - 한국어(OS 기본)·`-nl en`, 라이트·다크 화면.
 
 ### 데이터베이스 노드 (2026-11-06)
 
@@ -922,7 +918,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - **가져오기:** SQL Server 데이터베이스에서 대상 단계로 `dbo.import_target`(기존) → 300행, 금액 267개 합계 50126.25, 한글 42행. `sales`에 새 테이블 `products_new`, 열 탭에서
   `name`을 `nvarchar(100)`, `amount`를 `price`로 바꿈 → DDL 미리 보기와 실제 테이블이 같고 300행. PostgreSQL 기존 `public.import_target` 300행, 이름을 비운 새 테이블은
   `products_2026`으로 만들어짐(300행). MariaDB 기존 `import_target`, 새 `products_new`(금액 형식 `decimal(12,2)`로 바꿈) 모두 300행·합계 같음. 새 테이블이면 테이블 비우기가 꺼짐.
-- 한국어(OS 기본)·`-nl en`, 라이트·다크 화면(그림은 `D:\Tools\_scratch\db-node-transfer\shots\`).
+- 한국어(OS 기본)·`-nl en`, 라이트·다크 화면.
 - 첫 실행에서 찾아 고친 것: 데이터베이스에서 연 가져오기 생성자가 대상 테이블이 없을 때 NPE, 영어 대상 단계 설명이 잘리던 것(문구를 줄임).
 
 ### 새 테이블의 형식 매핑 (2026-11-07)
@@ -932,7 +928,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   Oracle은 `CHR_TM_FROM_PG` 등)를 만들고 위 원본 `type_matrix`를 넣었다. 고치기 전 제품(같은 모델 코드의 이전 빌드)과 고친 빌드에서 같은 시험을 했다.
 - 각 쌍은 시험용 에이전트가 Swing 제품의 Tasks ▸ Copy Tables…를 EDT에서 눌러(대상 연결·데이터베이스·스키마 고르기 → 매핑 → "대상 DDL" 탭 읽기 → 마침) 실행했고,
   DDL은 마법사의 "대상 DDL" 탭에서, 데이터는 위 비교기로 확인했다(위 "데이터 확인" 표). 시각대 있는 값의 비교는 JVM 시각대(Asia/Seoul)에서 했다.
-- UI는 바뀌지 않아 한국어·영어, 라이트·다크 화면은 다시 찍지 않았다. DDL 탭 그림은 `D:\Tools\_scratch\type-mapping\shots\a-*-ddl.png`.
+- UI는 바뀌지 않아 한국어·영어, 라이트·다크 화면은 다시 찍지 않았다.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: 모든 데이터 전송의 새 테이블·새 열 형식(SWT 포함), `datetimeoffset`·`timestamptz`·Oracle
   `TIMESTAMP WITH TIME ZONE` 값 편집과 바인딩(`OffsetDateTime`/`ZonedDateTime`/`Timestamp`), PostgreSQL `text`·`bytea` 열 DDL의 길이.
 
@@ -945,8 +941,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 - sqlplus로 확인: `CHR_OT_FROM_PG.TYPE_MATRIX`의 문자열 열이 `CHAR_USED = 'C'`, 한글 100자 = 300바이트, `c_double` 1.235E+300, `c_time` `1970-01-01 23:59:58`,
   `c_numeric_free` `NUMBER`(`12345678901234567890.123456789` 그대로).
 - Oracle 표 편집: `CHR_ORACLE_TARGET.TYPE_MATRIX`를 "상위 1000개 행 선택"으로 열고 한 행의 `C_DOUBLE`(`BINARY_DOUBLE`)을 `1.5E300`·`-2.5E-300`으로,
-  `C_KOREAN_FULL`(`VARCHAR2(100 CHAR)`)을 한글 100자로 바꿔 저장 → sqlplus에서 값과 100자/300바이트 확인 후 원래 값으로 되돌림
-  (그림 `D:\Tools\_scratch\oracle-target\shots\grid-edit-oracle-final.png`). DDL 탭 그림은 `D:\Tools\_scratch\oracle-target\shots\a-*-ddl.png`.
+  `C_KOREAN_FULL`(`VARCHAR2(100 CHAR)`)을 한글 100자로 바꿔 저장 → sqlplus에서 값과 100자/300바이트 확인 후 원래 값으로 되돌림.
 - UI는 바뀌지 않아 한국어·영어, 라이트·다크 화면은 다시 찍지 않았다.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: 다른 데이터 소스의 LOB·이진·JSON 값을 받는 모든 데이터 전송(내용 객체 변환), 시각 문자열을
   받는 `TIMESTAMP` 열, Oracle `BINARY_FLOAT`/`BINARY_DOUBLE` 값 편집, Oracle 문자 길이(`CHAR`) 열의 DDL·표 디자이너의 형식 입력, Oracle `NUMBER` 새 열의 DDL.
@@ -976,7 +971,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
 
 `-Pproduct-chromite-swing` 빌드를 작업 공간·`CHROMITE_DATA`를 scratch에 둔 앱 하나로 띄우고, 같은 프로세스 안의 시험 코드(Swing API로 칸·단추·표를 다룸,
 화면 좌표·전면 창 입력 없음)로 마법사를 진행했다. Docker DB의 `chr_transfer_adv` 데이터베이스(PostgreSQL `public.customers` 1,000행·`"Order Lines"` 300행·`copy.items`·`copy.tags`,
-MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국어(OS 기본)와 `-nl en`. 그림은 `D:\Tools\_scratch\transfer-advanced-options\shots\`.
+MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국어(OS 기본)와 `-nl en`.
 
 - **PostgreSQL → SQL Server(한국어):** 원본 읽기 가져오기 크기 500, 매핑 규칙 소문자·밑줄 → `"Order Lines"`가 `order_lines`, 열 `line_amount`·`product_name`
   (DDL 탭 `CREATE TABLE chr_transfer_adv.dbo.order_lines …`). `customers.note`에 상수 `(copied)`, 비우기 → DDL 탭에 `-- 복사하기 전에 chr_transfer_adv.dbo.customers의
@@ -1064,7 +1059,7 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   ORA-17004), 텍스트 시각 → `TIMESTAMP`(`JDBCDateTimeValueHandler`, MariaDB → Oracle ORA-01843), `BINARY_FLOAT`/`BINARY_DOUBLE`을 IEEE 값으로 바인딩
   (`OracleBinaryFloatValueHandler`), 다른 DB 문자열 → `VARCHAR2(n CHAR)`/`CHAR(n CHAR)`와 Oracle 열의 문자 길이 단위(`OracleTableColumn`, `OracleSQLDialect`),
   정밀도 없는 소수 → 배정밀도·Oracle `NUMBER`(`DBStructUtils`, `OracleSQLDialect`), MariaDB `uuid` → PostgreSQL `uuid`(`PostgreDialect`). 4×3 복사 다시 확인과 Oracle 표 편집.
-- 2026-11-07 `@export` 명령: 조용히 무시되고 다음 쿼리가 실행되던 것을 고침. Swing pragma 처리기 `SqlExportPragma`가 다음 쿼리를 실행하지 않고 형식·옵션을 채운 Export Data 마법사를 연다(`DataExportWizard.openForExportCommand`). 모르는 형식·옵션, SELECT가 아닌 다음 문장은 오류. PostgreSQL(CSV, 구분자 `;`)·SQL Server(JSON)에서 파일 생성 확인(증거: `D:\Tools\_scratch\p3-transactions-export\`). 위 "@export 명령".
+- 2026-11-07 `@export` 명령: 조용히 무시되고 다음 쿼리가 실행되던 것을 고침. Swing pragma 처리기 `SqlExportPragma`가 다음 쿼리를 실행하지 않고 형식·옵션을 채운 Export Data 마법사를 연다(`DataExportWizard.openForExportCommand`). 모르는 형식·옵션, SELECT가 아닌 다음 문장은 오류. PostgreSQL(CSV, 구분자 `;`)·SQL Server(JSON)에서 파일 생성 확인. 위 "@export 명령".
 - 2026-11-07 남은 매핑과 기본 키(모델·방언, SWT에도 적용): 새 테이블에 원본의 기본 키(`DatabaseTransferUtils`, #39), Oracle 열 복사의 문자 길이 단위
   (`OracleTableColumnManager`, #51), `MAX_STRING_SIZE`에 따른 `VARCHAR2` 한도(`OracleSQLDialect`, #52), 다른 DB의 한 비트 `BIT` → PostgreSQL `boolean`(`PostgreDialect`, #53),
   NULL 열이 바뀌는 행을 행마다 삽입할 때 앞 행의 문장을 쓰던 것(`ExecuteBatchImpl`). `NUMBER(p,0)` → `numeric(p,0)`은 확인만 함.

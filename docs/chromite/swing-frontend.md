@@ -1463,11 +1463,11 @@ Test·Production 연결에서도 확인 없이 저장됐다. 설정값과 연결
 
 **확인 (2026-11-07)**
 
-`product-chromite-swing` 빌드, 복사한 작업 공간(`D:\Tools\_scratch\chromite-grid-save-preview\ws`), PostgreSQL 테스트 DB의 3행짜리 테스트 테이블.
-화면 조작은 실행 중인 앱 안에서 Swing API로 했다(같은 폴더의 `s*.txt`와 `.log`, 그림은 `shots\`).
+`product-chromite-swing` 빌드, 복사한 작업 공간, PostgreSQL 테스트 DB의 3행짜리 테스트 테이블.
+화면 조작은 실행 중인 앱 안에서 Swing API로 했다.
 
 - **Test 유형 연결**(복사본에서 연결 유형만 `test`로 바꿈): 칸 하나를 고치고 저장 → "변경 내용 미리 보기"가 열림.
-  `UPDATE public.p1c_save_preview SET "name"='alpha-edited' WHERE id=1;`, 단추 복사·저장·취소, 기본 단추 취소(`p1c-test-preview-ko.png`).
+  `UPDATE public.p1c_save_preview SET "name"='alpha-edited' WHERE id=1;`, 단추 복사·저장·취소, 기본 단추 취소.
   취소 → 표에 `alpha-edited`가 남고 상태 줄 "저장 취소: 보류 중인 변경 내용 1개를 유지함", DB는 그대로 `alpha`.
   이어서 행 하나를 지우고 저장 → 미리 보기에 DELETE와 UPDATE → 저장 → 보류 0개, DB `1|alpha-edited`, `2|beta`.
 - **Development 유형 연결, 설정 끔**: 고치고 저장 → 미리 보기 없이 바로 저장, DB에 반영.
@@ -1512,7 +1512,7 @@ Test·Production 연결에서도 확인 없이 저장됐다. 설정값과 연결
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C '-Pproduct-chromite-swt,product-chromite-swing'` → `BUILD SUCCESS`.
   Swing 제품의 `plugins/`에 `swt`·`jface`·`org.eclipse.ui`·`e4.ui` 번들 0개. Swing 번들 jar에 `lib/flatlaf-fonts-inter.jar`(1,988,916 bytes), `lib/flatlaf-fonts-jetbrains-mono.jar`(537,127 bytes), SVG 188개, `icons/ui/LICENSE-tabler.txt`가 들어 있다.
-- 실행(작업 공간 사본 `D:\Tools\_smoke\swing-design`, Windows 11, 150%): 라이트·다크 × 아이콘 팩 A·B 네 조합에서 트리(Tables → Album → 컬럼·Unique 키·인덱스, 뷰 폴더), SQL 편집기와 결과 그리드, Properties를 캡처해 사양 값과 비교했다(측정값은 design-spec.md "적용 현황").
+- 실행(작업 공간 사본, Windows 11, 150%): 라이트·다크 × 아이콘 팩 A·B 네 조합에서 트리(Tables → Album → 컬럼·Unique 키·인덱스, 뷰 폴더), SQL 편집기와 결과 그리드, Properties를 캡처해 사양 값과 비교했다(측정값은 design-spec.md "적용 현황").
   테마와 아이콘 팩은 실행 중 메뉴로 바뀌고, 다시 시작해도 저장된 값(`DARK`, `COLOR`)으로 열렸다. 연결 대화상자, 자동완성 목록, Filter(마스크 걸기·풀기와 `data-sources.json` 저장), 한글 트리·편집기·그리드, 연결 상태 점(연결됨 초록, 없는 폴더의 SQLite 파일로 연결 실패 빨강)도 확인했다.
 - 디버그 로그(`.metadata/dbeaver-debug.log`)에 ERROR/WARN/예외 없음, Eclipse 로그(`.metadata/.log`) 없음.
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 편집 색과 행 번호 클릭, 트리 키 조작(Enter, F2, Delete), 도구 창 숨기기, 테마 전환.
@@ -1682,8 +1682,8 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
 | `ChromiteLightLaf.properties`, `ChromiteDarkLaf.properties` | Islands 팔레트(캔버스, 카드, 선택, 글자, 테두리, 강조색 `#3871E1`)와 `Chromite.island.*` 토큰, 제목 표시줄 캔버스색 |
 | `SqlEditorDark.xml` | 편집기 바탕·거터 `#191A1C`, 현재 줄 `#212326` |
 
-- 확인: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS, 작업 공간 사본(`D:\Tools\_smoke\swing-p1`)으로 실행해 라이트·다크 × 아이콘 팩 A 캡처
-  (`D:\Tools\_scratch\swing-p1\islands-light.png`, `islands-dark.png`), 실행 중 테마 전환. 회귀 테스트는 실행하지 않았다(요청 없음).
+- 확인: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS, 작업 공간 사본으로 실행해 라이트·다크 × 아이콘 팩 A 캡처,
+  실행 중 테마 전환. 회귀 테스트는 실행하지 않았다(요청 없음).
   영향받을 수 있는 기능: 도구 창 숨기기·크기 저장(카드 단위로 바뀜), 분할선 끌기(6px 틈), 테마 전환.
 
 ## P1 디자인 적용 (2026-11-06)
@@ -1709,10 +1709,10 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
 
 ### 결과 그리드 머리글이 잘려 보이던 것 (근본 원인)
 
-- 보고: 첫 데이터 열 머리글이 `AlbumId` 대신 `ıld`처럼 보였다(`swing-design/m-light-A-1-0.png`).
-- 원인: 열 너비 계산이 아니라 **가로 스크롤**이다. 같은 결과를 스크롤하지 않은 캡처(`swing-design/w5-query-0.png`)에서는 `AlbumId` 열이 102px로 머리글이 다 보이고,
+- 보고: 첫 데이터 열 머리글이 `AlbumId` 대신 `ıld`처럼 보였다.
+- 원인: 열 너비 계산이 아니라 **가로 스크롤**이다. 같은 결과를 스크롤하지 않은 캡처에서는 `AlbumId` 열이 102px로 머리글이 다 보이고,
   잘린 캡처는 가로 스크롤 막대가 오른쪽으로 옮겨져 있고(막대 시작 525 → 580px) 행 번호 열(행 머리글, 스크롤하지 않음) 옆의 첫 열이 그만큼 가려져 있다.
-  캡처 직전 단계(`scene.ps1`)가 Title 칸에서 Shift+→로 선택을 Artist 열까지 넓혔고, `JTable.changeSelection`이 선택한 칸 전체가 보이도록 표를 오른쪽으로 스크롤했다.
+  캡처 직전 단계가 Title 칸에서 Shift+→로 선택을 Artist 열까지 넓혔고, `JTable.changeSelection`이 선택한 칸 전체가 보이도록 표를 오른쪽으로 스크롤했다.
   키보드로 칸을 고를 때의 이 스크롤은 표의 정상 동작이라 바꾸지 않았다.
 - 같은 원인으로 실제로 잘못된 경우: 행 번호를 누르면 `changeSelection`을 첫 열과 마지막 열에 두 번 불러, 표가 **마지막 열까지 가로로 스크롤**해 앞쪽 열이 가려졌다.
   행 번호 클릭은 자동 스크롤을 잠시 끄고 행을 고르도록 고쳤다(누른 행은 이미 보임).
@@ -1791,8 +1791,8 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     탭도 옮겨짐. 고정 탭 둘: 고정하지 않은 탭을 첫 탭에 놓으면 고정 탭 바로 뒤, 고정 탭끼리 순서 바꿈, 고정 탭을 고정 안 한 탭 쪽에 놓으면 고정 무리의 끝.
     `pg_sleep(20)` 실행 중인 탭을 옮겨도 실행이 이어지고 옮긴 자리에서 중지가 됨("쿼리가 취소되었습니다"). 왼쪽·오른쪽 배치, 여러 행(23개 탭, 첫 행에서 마지막 행으로),
     30개 탭 한 행(포인터를 왼쪽 끝에 두면 탭 줄이 넘어감). 옮기는 동안 Query Manager 문장 0. 복원 파일의 창 순서가 끈 순서, 다시 시작 후 복원이 같은 순서와 고정으로
-    돌아옴. 옮긴 뒤 닫은 탭 다시 열기 됨. 회귀 테스트는 실행하지 않았다. 시트 `D:\Tools\_scratch\document-tab-reorder\sheets\`.
-- **확인(2026-11-12, 150%·100%, 테스트 에이전트, SQLite와 임시 PostgreSQL 17):** 메뉴 항목·켜짐 상태(저장 Ctrl+S 표시, 파일 없는 창은 경로 항목 꺼짐), 고정하면 맨 왼쪽으로 옮겨지고 핀 아이콘·닫기 단추 없음. 모든 탭 닫기에서 고친 창의 저장 질문에 취소 → 거기서 멈춤(고정 탭과 남은 탭 그대로), 다른 탭 닫기에서 저장 안 함 → 닫힘. 닫은 탭 다시 열기 → 저장하지 않은 글이 고침 상태로, 연결 창은 연결과 함께 돌아옴(Window 메뉴 항목도 켜짐/꺼짐이 따라감). 이름 바꾸기: 저장 전 창 → `Report Draft.sql`, 파일 창 → 디스크의 `renamed.sql`로 바뀌고 창이 따라감, Query Library 창 → 파일·`@name` 바뀜, 고친 Library 창 → 이름 칸에 넣고 안내. 전체 경로 복사 → 클립보드에 절대 경로. PostgreSQL 수동 커밋 창에 INSERT 뒤 메뉴의 닫기 → 저장 질문 다음 커밋하지 않은 트랜잭션 질문(커밋 / 롤백 / 취소, 취소가 기본): 취소하면 탭과 트랜잭션이 남고(`idle in transaction`), 롤백하면 닫힘(행 0). 그 창을 다시 열면 고정·글·연결 기본값과 함께 돌아오고 연결·실행하지 않음. 탭 위치 왼쪽과 고정이 다시 시작 뒤 복원됨. 한 행 배치에서 휠을 위로 굴리면 탭 줄이 왼쪽으로 넘어감. 캡처 `D:\Tools\_scratch\chromite-tabs-toolbar\shots\42-*.png`.
+    돌아옴. 옮긴 뒤 닫은 탭 다시 열기 됨. 회귀 테스트는 실행하지 않았다.
+- **확인(2026-11-12, 150%·100%, 테스트 에이전트, SQLite와 임시 PostgreSQL 17):** 메뉴 항목·켜짐 상태(저장 Ctrl+S 표시, 파일 없는 창은 경로 항목 꺼짐), 고정하면 맨 왼쪽으로 옮겨지고 핀 아이콘·닫기 단추 없음. 모든 탭 닫기에서 고친 창의 저장 질문에 취소 → 거기서 멈춤(고정 탭과 남은 탭 그대로), 다른 탭 닫기에서 저장 안 함 → 닫힘. 닫은 탭 다시 열기 → 저장하지 않은 글이 고침 상태로, 연결 창은 연결과 함께 돌아옴(Window 메뉴 항목도 켜짐/꺼짐이 따라감). 이름 바꾸기: 저장 전 창 → `Report Draft.sql`, 파일 창 → 디스크의 `renamed.sql`로 바뀌고 창이 따라감, Query Library 창 → 파일·`@name` 바뀜, 고친 Library 창 → 이름 칸에 넣고 안내. 전체 경로 복사 → 클립보드에 절대 경로. PostgreSQL 수동 커밋 창에 INSERT 뒤 메뉴의 닫기 → 저장 질문 다음 커밋하지 않은 트랜잭션 질문(커밋 / 롤백 / 취소, 취소가 기본): 취소하면 탭과 트랜잭션이 남고(`idle in transaction`), 롤백하면 닫힘(행 0). 그 창을 다시 열면 고정·글·연결 기본값과 함께 돌아오고 연결·실행하지 않음. 탭 위치 왼쪽과 고정이 다시 시작 뒤 복원됨. 한 행 배치에서 휠을 위로 굴리면 탭 줄이 왼쪽으로 넘어감.
 
 ### 쿼리 창을 별도 창으로 (2026-11-22, 앱 변경 #173)
 
@@ -1834,8 +1834,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     메인 창 기본 크기(1280×800)에서 편집기 338·결과 280 → 별도 창도 338·280, 그리드 5행(전: 창 768×480, 결과 152, 0행). 최대화한 메인 창 → 작업 영역의
     2/3(150%에서 1706×928, 결과 280·5행, 전: 1545×844), 최대화+Results 숨김 → 같은 한도, Results 숨김·옆(기본 크기) → 쿼리 창이 차지하던 높이 그대로
     (817×720, 편집기 346·결과 272), 900×600, Messages만, 최대화한 메인 창에서 화면 오른쪽 아래 모서리에 놓기(화면 안), 두 창, 돌아왔다 다시 떼기, 최소화한
-    메인 창. 별도 창에서 실행·더 읽기(200 → 300행)·칸 고쳐 저장(한도를 넣기 전 빌드에서). 옮기기만 한 동안 Query Manager 문장 0. 시트
-    `D:\Tools\_scratch\query-window-default-size\sheets\before|after\`.
+    메인 창. 별도 창에서 실행·더 읽기(200 → 300행)·칸 고쳐 저장(한도를 넣기 전 빌드에서). 옮기기만 한 동안 Query Manager 문장 0.
 - **옮길 때 지키는 것**: 세션, 실행 중인 쿼리(중지는 새 자리에서 됨), 결과·Messages 객체, 트랜잭션, 고침 표시가 같은 객체로 남는다. 다시 연결하거나 세션을 열거나
   문장을 보내지 않는다. 옮기는 동안 선택되는 다른 탭도 세션을 열지 않는다(`movingQueryWindow`: 그 탭의 커밋 방식 읽기는 세션이 이미 있을 때만).
 - **"활성 편집기" 규칙(`MainFrame#getActiveDocument`, 한 곳)**: 마지막으로 활성이 된 별도 창의 쿼리 창. 그 뒤에 메인 창이 활성이 되면 메인 창의 선택한 탭.
@@ -1864,7 +1863,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
       누르기로 그 창이 커밋), SQL Server 별도 창 하나만 실제 계획 켬, 실제 계획이 없는 PostgreSQL·MariaDB 창(후: 꺼짐과 이유), 서버 없는 별도 창(후: 서버 선택),
       메인 창 DDL 탭, 활성이 아닌 창의 문장 끝, 활성이 아닌 창의 연결 끊기(MariaDB). 활성이 아닌 창의 Execute·Stop 한 번 누르기는 활성 이벤트 없음·뒤·앞
       셋 다 그 창에만 적용(전: 없음·뒤는 메인 창의 문장을 실행). Query 메뉴 켜짐·F5·Alt+Break·Ctrl+L은 활성 창 그대로, 활성이 아닌 창의 F5는 문장 0. 돌아왔다
-      다시 뗀 창, 창 바꾸기 10번: Query Manager 문장 0. 회귀 테스트는 실행하지 않았다. 시트 `D:\Tools\_scratch\query-window-toolbar-state\sheets\before|after\`.
+      다시 뗀 창, 창 바꾸기 10번: Query Manager 문장 0. 회귀 테스트는 실행하지 않았다.
   - 단축키: 메뉴 막대는 메인 창에만 있어, 메인 창의 File·Edit·Query·Window 메뉴 항목의 단축키(그리고 Execute의 Alt+X처럼 루트 창에 따로 건 같은 동작의 키)를
     별도 창에 같은 항목으로 건다. View·Tools(결과 카드, 도구 창)는 걸지 않아 별도 창에서는 아무 일도 없다. Execute 등의 "초점이 쿼리 창 안" 검사는 별도 창의
     결과 탭 줄도 쿼리 창으로 본다. 활성이 아닌 창의 쿼리 창에는 단축키가 적용되지 않는다(검사가 막음).
@@ -1910,8 +1909,8 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     뺀 것: 모든 탭·다른 탭 닫기, 닫은 탭 다시 열기(메인 창에 탭을 엶, Ctrl+Shift+T와 메인 창 Window 메뉴에 그대로), 탭 고정, 탭 위치, 여러 행.
     다른 이름으로 저장은 메인 창 탭 메뉴에 없지만 넣었다: 메뉴 막대와 단축키가 없어(Save As는 단축키 없음) 별도 창에서 마우스로 가는 길이 ⋮ 메뉴뿐이었다.
   - ⋮ 단추와 그 메뉴(`QueryWindowFrame#createWindowMenu`)는 지웠다: 같은 항목이 탭 메뉴에 있다(한 메뉴는 한 곳에). 새 문자열은 없다.
-  - 확인(2026-11-23, 150%(어두운·밝은)·100%, 앱 안 시험 에이전트가 만든 이벤트, OS 마우스 아님, 시험 VM PostgreSQL 17·MariaDB 11): 아래 보고와
-    시트 `D:\Tools\_scratch\query-window-tab-strip\sheets\before|after\`. 확인 못 함: 실제 마우스(버튼을 누른 채 창 밖으로 나가는 것, 다른 응용 프로그램 창,
+  - 확인(2026-11-23, 150%(어두운·밝은)·100%, 앱 안 시험 에이전트가 만든 이벤트, OS 마우스 아님, 시험 VM PostgreSQL 17·MariaDB 11): 아래 보고.
+    확인 못 함: 실제 마우스(버튼을 누른 채 창 밖으로 나가는 것, 다른 응용 프로그램 창,
     배율이 다른 두 모니터), 한 행 30개 탭에서 끝에 머물 때 탭 줄 넘기기(합성 이벤트로는 메인 창 안의 끌기도 넘어가지 않아 이 변경과 따로 판단 못 함).
 - **다른 명령과의 관계**: 끝내기는 메인 창 탭을 먼저, 그다음 별도 창을 한 질문에 나열한다(`getEditors` 순서). 취소 하나로 끝내기가 멈춘다. 모두 저장도 탭 다음 별도 창.
   다시 시작 후 복원은 별도 창을 **메인 창의 탭으로** 되살린다(탭 뒤에 이어서). 다른 방법(창으로, 마지막 자리에): 끈 모니터·바뀐 배율에서 창 자리가 틀릴 수 있어
@@ -1935,7 +1934,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     Alt+W는 메인 창의 메뉴 막대 니모닉이라 메인 창에서만 메뉴를 열고(그때도 탭), 별도 창에서는 아무 일도 없다(메뉴 항목의 단축키만 별도 창에 건다). 별도 창 항목에
     표시가 오는 것은 별도 창이 활성인 채 메뉴가 만들어질 때뿐이다(macOS 화면 메뉴 막대, 확인 못 함). 머리 글은 넣지 않았다.
   - 구분선은 넣었다: 제목이 탭과 같은 모양이라 구분선 없이는 어느 것이 별도 창인지 보이지 않는다. 다른 방법: 구분선 없이 이어 붙이기(번호가 이어져 목록 하나로
-    읽히지만 별도 창을 가려낼 수 없음). 두 모양의 캡처 `sheets\after\02-separator-choice.png`.
+    읽히지만 별도 창을 가려낼 수 없음).
   - 탭 목록을 읽는 다른 곳(이 변경에서 고치지 않음): "모든 탭 닫기 / 다른 탭 닫기"와 탭 고정(`DocumentTabMenu`)은 정한 대로 탭만. Reset Window Layout이
     탭의 쿼리 창만 Results 숨김 표시를 지우던 것은 2026-11-25에 고쳤다(아래 "Results 숨김 표시"). 끝내기·모두 저장·저장 여부·도구 문서 정리는 이미 별도
     창을 다루거나(`getEditors`, `queryFrames`) 탭에만 있는 종류(도구 문서, 테이블 디자이너)다.
@@ -1949,12 +1948,11 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
   - 떼는 순간에 표시를 지우지는 않았다: 숨긴 채 떼었다 곧 되돌린 탭은 전처럼 숨은 채다(사용자가 그 창에서 한 선택).
   - 확인(2026-11-25, 150%, 어두운 테마, 앱 안 시험 에이전트, 시험 VM PostgreSQL 17, 시험 개체 없음): 탭의 Results 숨김 → 새 창으로 이동 → 창 레이아웃
     다시 설정 → 주 창으로 이동(전: 숨김, 후: 보임), 숨김 → 이동 → 별도 창에서 실행 → 되돌림(전: 숨김, 후: 보임), 숨김 → 이동 → 바로 되돌림(후에도 숨김). 커밋 방식
-    도구 설명은 메인 창이 활성인 채 수동 커밋 별도 창과 자동 커밋 메인 창의 막대(한국어·영어, transactions.md). 회귀 테스트는 실행하지 않았다. 캡처
-    `D:\Tools\_scratch\separate-window-leftovers\s\before|after\`.
+    도구 설명은 메인 창이 활성인 채 수동 커밋 별도 창과 자동 커밋 메인 창의 막대(한국어·영어, transactions.md). 회귀 테스트는 실행하지 않았다.
   - 확인(2026-11-23, 150%, 어두운·밝은 테마, 앱 안 시험 에이전트, 시험 VM PostgreSQL 17): 탭 ↔ 별도 창, 별도 창 둘(메인 창에 쿼리 탭 없음, 켜짐), 별도 창의 선택
     영역(1–2줄), 별도 창 도구 막대에서 시작(고르기 창 주인이 그 창, 처음 값이 그 창과 그 전 창), 고친 뒤·되돌린 뒤·다시 뗀 뒤·닫은 뒤 새로 고침, 탭 하나와 별도 창
     하나에서 별도 창을 닫으면 꺼짐과 이유, Window 메뉴로 별도 창(앞으로, 초점이 편집기), 최소화한 창(되살림), 되돌린 창(탭 항목), 창 13개(니모닉 1~9).
-    Query Manager 문장 0. 시트 `D:\Tools\_scratch\query-window-open-lists\sheets\before|after\`.
+    Query Manager 문장 0.
 - **쿼리 창만**: DDL 탭, 도구 문서, 테이블 디자이너, ER 다이어그램, Object Details는 항목이 숨고 탭 줄 밖에 놓아도 아무 일이 없다. 그 종류마다 필요한 것: 도구 문서는
   `ToolDocument`의 닫기 확인·정리를 창 닫기에, 테이블 디자이너는 Ctrl+S(`saveAction`)와 끝내기 질문을 별도 창 목록에, DDL 탭은 Find·비교 목록에 넣기.
 - **남은 것**: 없음. 비교(Compare)와 Window 메뉴가 메인 창 탭만 보이던 한계는 2026-11-23에 고쳤다(위 "열린 창 목록", 앱 변경 #176).
@@ -1965,7 +1963,6 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
   연결로 메인 창에 새 탭, 메인 창이 앞으로. PostgreSQL 끊기(개체 탐색기의 Disconnect 경로) → 별도 창의 상태가 따라감. 주 창으로 이동 → 마지막 탭·선택.
   끝내기 → 한 질문에 탭과 별도 창의 파일이 모두, 취소하면 그대로, 저장 안 함 → 끝남 → 다시 시작 후 복원에 별도 창이 탭으로. 화면 밖 자리(-4000, -3000)는 (0, 0)으로,
   (5000, 3000)은 화면 안으로 옮겨짐. 이동 10번(뗌·돌아옴 5번씩)과 옮기며 선택된 쓰지 않은 탭: Query Manager 문장 0. 회귀 테스트는 실행하지 않았다.
-  시트 `D:\Tools\_scratch\document-tab-detach\sheets\before|after\`.
 
 ### 쿼리 창을 오른쪽에 나란히 (2026-12-01, 앱 변경 #200)
 
@@ -1996,7 +1993,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     움직이지 않음), 왼쪽 실행 중("실행 중")과 두 쪽 실행, 왼쪽 DDL 탭(왼쪽 표시줄 비고 메인 표시줄은 작업 공간 글), 도구 창 닫기·열기(표시줄이 칸 폭을 따라감),
     연결 색(PG 주황은 왼쪽, MA 파랑은 오른쪽 표시줄), 테마 전환. 우측 표시 해제·새 창으로 이동·탭을 왼쪽 탭 줄로 끌기·닫기·모든 탭 닫기 뒤에는 왼쪽 표시줄이 숨고
     칸이 메인 표시줄로 돌아옴. 나누기·해제는 문장을 보내지 않음(Query Manager). 다시 시작하면 나누기는 유지되지 않고 다시 나누면 같은 모양. 회귀 테스트는 실행하지
-    않았다. 캡처 `D:\Tools\_scratch\split-status-line\s\before|after\shots\`.
+    않았다.
 - **도구 창 폭(2026-12-01, 앱 변경 #203 검토)**: 나눈 동안 도구 창을 다시 보이면(숨겼다 보이기, 떠 있는 창을 다시 붙이기: 둘 다
   `ToolWindowDocking#show`) 그 열이 기억한 폭 대신 좁아졌다(오른쪽 열 636 → 105, Chromite Agent 글이 한 단어씩 줄바꿈). 우측 표시와 해제만으로는 폭이 바뀌지 않는다.
   - 원인: 문서 영역 분할(`documentsSplit`)의 선호 폭이 왼쪽과 오른쪽 칸(편집기, 결과, 그때는 자기 도구 막대도)의 선호 폭의 합이라 나눈 동안 1226 → 2458이 된다. 도킹
@@ -2010,8 +2007,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     비율 계산의 일이다.
   - 확인(2026-12-02, 150 %, 어두운 테마, 앱 안 시험 에이전트, 연결 없는 쿼리 창): 창 레이아웃 다시 설정 뒤 (A) 우측 표시·해제만 → 폭 그대로(557 / 636),
     (B) 나누지 않고 도구 창 모두 숨김·보임 → 745 / 640, (C) 나눈 채 같은 일 → 전(기준 클래스): 745 / 105, 후: 745 / 640, 해제 뒤에도 그대로, (D) 나눈 채 쿼리
-    라이브러리만 숨김·보임 → 557 / 636. 나눈 채 끝내고 다시 시작 → 556 / 636(반올림), 다시 나눠도 그대로. 회귀 테스트는 실행하지 않았다. 캡처
-    `D:\Tools\_scratch\split-status-line\s\review\base|fix\shots\C1-split-tools-reopened.png`.
+    라이브러리만 숨김·보임 → 557 / 636. 나눈 채 끝내고 다시 시작 → 556 / 636(반올림), 다시 나눠도 그대로. 회귀 테스트는 실행하지 않았다.
 - **구조**: 별도 창(`QueryWindowFrame`)의 내용을 `QueryWindowPane`(새 파일)으로 꺼냈다. 별도 창은 그 칸을 담고 창만의 일(제목, 크기·자리, 단축키 다시 걸기, 창
   닫기)을 하고, 메인 창 오른쪽 칸도 같은 칸을 담는다. 두 번째 장치를 따로 만들지 않았다. 문서 영역은 처음부터 가로 분할(`MainFrame.documentsSplit`: 왼쪽 =
   지금까지의 문서 탭과 Results 카드, 오른쪽 = `rightArea`)이고 오른쪽 칸이 없으면 오른쪽이 숨고 분할선 두께가 0이다(숨긴 Results 카드와 같은 방법). 도킹
@@ -2055,7 +2051,7 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
     켜짐, 중지 → 왼쪽 취소, 오른쪽 막대 상태 그대로. 오른쪽에서 DB 콤보로 information_schema → `use information_schema`가 MA 창 세션에만, 오른쪽 `DATABASE()` =
     information_schema, 왼쪽 `current_database()` = postgres. 수동 커밋 두 창(서로 다른 세션)에 임시 테이블 INSERT로 트랜잭션을 연 뒤 초점 왼쪽에서 롤백 → 왼쪽만
     끝남, 초점 오른쪽에서 커밋 → 오른쪽만 끝남. 기록 단추 → 쿼리 기록 창. 우측 표시 해제 뒤 막대는 선택한 탭. 시험 개체는 세션 임시 테이블뿐(세션이 끝나면 없어짐).
-    확인 못 함: 실제 마우스·키보드와 실제 창 초점(합성 이벤트), macOS. 회귀 테스트는 실행하지 않았다. 캡처 `D:\Tools\_scratch\split-status-line\s\a208\shots\`.
+    확인 못 함: 실제 마우스·키보드와 실제 창 초점(합성 이벤트), macOS. 회귀 테스트는 실행하지 않았다.
 - **목록과 다른 명령**: 별도 창 목록(`getSeparateEditors`)을 그릇 목록(`getQueryPanes`: 오른쪽 칸, 그다음 별도 창)으로 넓혀 오른쪽 칸의 쿼리 창이 끝내기 질문,
   모두 저장, 저장 여부, 다시 시작 후 복원, 연결 변경 알림, Agent 편집기 도구, Scripts, Query Library, Window 메뉴(탭 뒤 구분선 다음), 비교 목록에 들어간다.
   "별도 창이 아니면 탭" 분기를 칸 기준으로 고쳤다: `showQueryWindow`(오른쪽 칸은 이미 보임), `showResultsCard`(결과가 늘 보이는 칸은 숨김 표시만 지움),
@@ -2080,7 +2076,6 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
   칸과 트랜잭션이 남음, 롤백으로 닫음(서버에서 행 0, 열린 트랜잭션 0). 고정 탭 → 고정 풀림. 다른 탭 닫기(왼쪽 탭에서 → 오른쪽 칸까지, 오른쪽에서 → 왼쪽 탭 모두),
   모든 탭 닫기(오른쪽 칸에서 → 전부). Window 메뉴·비교 켜짐·모두 저장 켜짐·Agent 창 목록에 오른쪽 칸. 끝내기 → 한 질문에 두 창 → 다시 시작 → 복원 → 둘 다 탭.
   확인 못 함: 실제 마우스·키보드와 실제 창 초점(초점은 포커스 관리자에 합성 이벤트로 줌), macOS. 회귀 테스트는 실행하지 않았다.
-  캡처 `D:\Tools\_scratch\query-split-right\s\after\shots\`.
 
 ### F5 (SSMS)
 
@@ -2116,15 +2111,15 @@ Object Explorer 오른쪽 클릭 메뉴의 Refresh에 F5를 보인다.
 ### 확인 (2026-11-06)
 
 - 빌드: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Swing 제품의 `plugins/`에 `swt`·`jface`·`org.eclipse.ui`·`e4.ui` 번들 0개.
-- 실행(작업 공간 사본 `D:\Tools\_smoke\swing-p1`, Windows 11, 150%, in-process JVM), 캡처는 `D:\Tools\_scratch\swing-p1\`:
-  - 그리드 머리글 라이트·다크(`grid-light.png`, `grid-dark-0.png`): `AlbumId` 머리글 전체 보임, 행 번호 5를 눌러도 가로 스크롤 막대가 왼쪽 그대로.
-  - 메뉴(`menu-edit2-0.png`, `menu-tools-0.png`, `menu-window2-0.png`, 팝업은 별도 창으로 캡처), Options(`options-0.png`): 테마 Dark·최대 행 500으로 OK →
+- 실행(작업 공간 사본, Windows 11, 150%, in-process JVM):
+  - 그리드 머리글 라이트·다크: `AlbumId` 머리글 전체 보임, 행 번호 5를 눌러도 가로 스크롤 막대가 왼쪽 그대로.
+  - 메뉴(팝업은 별도 창으로 캡처), Options: 테마 Dark·최대 행 500으로 OK →
     창이 다크로 바뀌고 설정 파일에 `ui.theme=DARK`, `resultset.maxrows=500`.
-  - 탭(`tab-hover-crop.png`): 마우스를 올린 탭에만 ×와 옅은 알약, 도구 설명에 경로·연결·`SQLite 3.54.1`. 가운데 단추로 두 번째 탭이 닫힘(`tab-middle-crop.png`).
-  - F5: 사본 DB에 다른 프로그램(sqlite3)으로 테이블을 하나 만든 뒤 트리의 테이블 폴더에서 F5 → 다시 읽어 `테이블 14`와 `P1RefreshCheck`가 보임(`f5-expanded-crop.png`), 쿼리는 실행되지 않음.
-  - 쿼리 상태 줄(`grid-dark-0.png`): 체크 아이콘, `Query executed successfully.` │ `chinook-copy.db` │ 시간 │ `39 rows`(SQLite라 사용자·DB 칸은 숨김).
-  - Properties(`props-crop.png`, `props2-crop.png`): 연결 노드의 Driver·Server 분류, Driver 접기, 고른 속성의 설명 칸.
-  - 자동완성(`completion2-0.png`), 찾기·바꾸기(`find-0.png`: `ar.Name` 찾기, 끝에서 처음으로 이어 찾기).
+  - 탭: 마우스를 올린 탭에만 ×와 옅은 알약, 도구 설명에 경로·연결·`SQLite 3.54.1`. 가운데 단추로 두 번째 탭이 닫힘.
+  - F5: 사본 DB에 다른 프로그램(sqlite3)으로 테이블을 하나 만든 뒤 트리의 테이블 폴더에서 F5 → 다시 읽어 `테이블 14`와 `P1RefreshCheck`가 보임, 쿼리는 실행되지 않음.
+  - 쿼리 상태 줄: 체크 아이콘, `Query executed successfully.` │ `chinook-copy.db` │ 시간 │ `39 rows`(SQLite라 사용자·DB 칸은 숨김).
+  - Properties: 연결 노드의 Driver·Server 분류, Driver 접기, 고른 속성의 설명 칸.
+  - 자동완성, 찾기·바꾸기(`ar.Name` 찾기, 끝에서 처음으로 이어 찾기).
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 열 너비·행 번호 클릭, 메뉴 단축키(Ctrl+Z/Y/X/C/V/A가 초점 컴포넌트에서 처리되지 않을 때),
   편집기 Ctrl+H(이제 바꾸기), Object Explorer F5, 상태 줄 위치(Results 숨김·보임), Properties 키 조작, 자동완성 목록 모양, 모든 스크롤 영역.
 
@@ -2154,11 +2149,11 @@ Object Explorer 오른쪽 클릭 메뉴의 Refresh에 F5를 보인다.
 
 ### 확인 (2026-11-06)
 
-Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\swing-font`(연결 `Chinook Copy (SQLite)`), 창만 캡처(`shot.ps1`). 캡처는 `D:\Tools\_scratch\editor-font\`.
+Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본(연결 `Chinook Copy (SQLite)`), 창만 캡처.
 
 - 시작 로그: `SQL editor font: Cascadia Mono 13 (font Cascadia Mono Regular, requested Cascadia Mono)`.
 - 예문(`SELECT a.AlbumId, COUNT(*) AS cnt, UPPER(a.Title) -- 한글 주석` / `FROM Album a` / `WHERE a.Title LIKE N'%한글%' AND a.AlbumId > 42.5` / `GROUP BY a.AlbumId;`)을
-  붙여 넣고 글자 픽셀의 가장 많은 색을 읽었다(`light-editor2-0.png`, `dark-editor-0.png`, 확대 `light-editor-zoom.png`, `dark-editor-zoom.png`):
+  붙여 넣고 글자 픽셀의 가장 많은 색을 읽었다:
 
   | 토큰 | Light | Dark |
   |---|---|---|
@@ -2171,10 +2166,10 @@ Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\sw
   | `AlbumId` | `#000000` | `#DCDCDC` |
 
   한글은 □ 없이 맑은 고딕으로 보이고, 한글이 있는 1·3행과 없는 2·4행의 줄 간격이 같다(27px, 150%).
-- 사용자 SSMS 사진의 문장을 다크 편집기에 넣어 나란히 비교(`compare-ssms-dark.png`): 키워드·연산자 단어·문자열·`DATEDIFF(SECOND, …)`·숫자 색이 사진과 같은 분류로 칠해진다.
+- 사용자 SSMS 사진의 문장을 다크 편집기에 넣어 나란히 비교: 키워드·연산자 단어·문자열·`DATEDIFF(SECOND, …)`·숫자 색이 사진과 같은 분류로 칠해진다.
   다른 점: 사진에서 파란 `NOLOCK`(테이블 힌트)은 SQLite 연결의 방언에 없는 단어라 글자색이다.
-- Options(`opt-dark-editor-0.png`, `opt-dark-colors-0.png`, `opt-light-editor-0.png`, `opt-light-colors-0.png`): Editor 탭의 글꼴 목록에서 Lucida Sans Typewriter를
-  고르면 미리 보기가 바로 바뀐다(`opt-light-editor-lucida-0.png`, 취소함). Editor Colors에서 Keyword를 Bold로 하고 OK → 열린 편집기의 키워드가 바로 굵게 바뀌고(`dark-editor-keyword-bold-crop.png`)
+- Options: Editor 탭의 글꼴 목록에서 Lucida Sans Typewriter를
+  고르면 미리 보기가 바로 바뀐다(취소함). Editor Colors에서 Keyword를 Bold로 하고 OK → 열린 편집기의 키워드가 바로 굵게 바뀌고
   설정 파일에 `sqlEditor.color.dark.keyword=569cd6,bold`만 저장됨. Reset to Defaults + OK → 그 키가 지워짐. Options에서 테마를 Light로 바꾸면 편집기 색도 라이트 값으로 바뀐다.
 - 빌드: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS, Swing 제품 `plugins/`에 `swt`·`jface`·`org.eclipse.ui`·`e4.ui` 번들 0개, 번들 jar에 `fonts/cascadia-mono/*` 포함.
 - 확인하지 못한 것: macOS(Cascadia Mono 등록, Apple SD Gothic Neo 대체), Windows 10(운영체제 Cascadia Mono 없음 → 번들 글꼴 등록 경로), DDL 탭의 방언 강조(화면 확인 안 함), 연결된 SQL Server 방언.
@@ -2247,8 +2242,8 @@ Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\sw
 
 ### 확인 (2026-11-06)
 
-Windows 11, 150%, JBR 25(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`), 개인 작업 공간 `D:\Tools\_scratch\toolbars\ws`, SQL Server 2022 테스트 DB `chr_toolbars`.
-EDT 에이전트로 단추를 누르고(`doClick`) 결과를 읽었다. 캡처는 창만(`shot.ps1`) `D:\Tools\_scratch\toolbars\`.
+Windows 11, 150%, JBR 25(`-vm …\bin\server\jvm.dll`), 개인 작업 공간, SQL Server 2022 테스트 DB `chr_toolbars`.
+EDT 에이전트로 단추를 누르고(`doClick`) 결과를 읽었다.
 
 - 처음(연결 없음): Activity Monitor 꺼짐, 도구 설명 = 이유. Save·Save All·Undo·Redo·Find 꺼짐. 보이는 도구 창 3개의 단추가 눌린 모양.
 - Activity Monitor: Object Explorer에서 `TB MSSQL`을 고른 뒤 켜지고, 누르면 "작업 모니터 - TB MSSQL" 탭(프로세스·잠금)이 열림. Ctrl+Alt+A는 열린 탭을 앞으로.
@@ -2259,7 +2254,7 @@ EDT 에이전트로 단추를 누르고(`doClick`) 결과를 읽었다. 캡처�
   `SELECT\n    *\nFROM\n    dbo.items\nWHERE\n    id = 1`로 바뀜.
 - Query History: "쿼리 기록" 창이 열림. Find: "찾기" 창이 열림.
 - 도구 창 단추 4개: 누를 때마다 Object Explorer·Registered Servers·Query Library·Properties가 숨었다 나타나고, 단추의 눌린 모양이 따라감.
-- 넘침(캡처 `{ko,en}-{light,dark}-{1920,1280}*.png`, `ko-light-main-overflow-*.png`): 1920px(논리 1280)에서 주 도구 막대는 460(영어 487)만 써서 넘침 없음.
+- 넘침: 1920px(논리 1280)에서 주 도구 막대는 460(영어 487)만 써서 넘침 없음.
   1280px(논리 853)에서도 주 도구 막대는 839 안에 다 들어감(잘림 없음). 600px까지 좁히면 뒤쪽 4개(개체 탐색기·쿼리 라이브러리·속성·찾기)가 » 메뉴로 감.
   쿼리 창 도구 막대(기본 배치: Registered Servers·Object Explorer와 Properties가 열린 상태): 1920px에서 642 폭이라 콤보가 최소(100·100)로 줄고, 한국어는 모두 보이며
   영어는 글자가 길어 Format SQL·Query History가 » 메뉴로 감. 1280px에서는 215 폭이라 Execute·Stop·Estimated Plan 뒤가 모두 » 메뉴(Actual Plan ~ Query History)로 가고,
@@ -2293,7 +2288,7 @@ EDT 에이전트로 단추를 누르고(`doClick`) 결과를 읽었다. 캡처�
 - **삭제:** 오른쪽 끝 정렬만을 위해 넣은 `OverflowToolBar.setTrailing`, 그 표시 키(`chromite.toolBar.trailing`)와 배치 코드. 다른 곳에서 쓰지 않았다(검색으로 확인).
   » 단추 자리는 #6 전처럼 도구 막대 오른쪽 끝이다.
 - **확인(2026-11-12, 150%·100%, 테스트 에이전트):** 1280px 창에서 Find(x 394) 뒤 구분선(x 420) 다음 Agent 단추(x 427, 폭 114), 그 뒤는 빈 공간.
-  창 폭 420에서 Properties·Find·Agent가 » 메뉴로 넘침(폭 0). 캡처 `D:\Tools\_scratch\chromite-tabs-toolbar\shots\53-toolbar-150.png`, `53-42-100.png`.
+  창 폭 420에서 Properties·Find·Agent가 » 메뉴로 넘침(폭 0).
 
 ## SQL Editor 도구 막대 (2026-11-07)
 
@@ -2351,8 +2346,8 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
 ### 확인 (2026-11-07)
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS, `java tools/jre/BundleJre.java windows-x64`로 번들 JRE를 넣고 `-vm` 없이 실행. Windows 11, 150%, 창 1280×800 논리,
-개인 작업 공간 `D:\Tools\_scratch\ssms-two-row-toolbar\ws`, 한국어(OS 기본)와 `-nl en`, 라이트·다크. 시험 DB는 SQL Server 2022와 PostgreSQL 17의 `chr_ssms_two_row_toolbar`.
-프로세스 안 EDT 시험 에이전트(OS 입력 없음)로 2줄 단추를 누르고(`doClick`) 상태를 읽었다. 캡처는 창만 `D:\Tools\_scratch\ssms-two-row-toolbar\shots\`.
+개인 작업 공간, 한국어(OS 기본)와 `-nl en`, 라이트·다크. 시험 DB는 SQL Server 2022와 PostgreSQL 17의 `chr_ssms_two_row_toolbar`.
+프로세스 안 EDT 시험 에이전트(OS 입력 없음)로 2줄 단추를 누르고(`doClick`) 상태를 읽었다.
 
 | 경우 | 결과 |
 |---|---|
@@ -2462,7 +2457,6 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
 ### 확인 (2026-11-07)
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS, 번들 JRE로 실행. 개인 작업 공간, SQL Server 2022·PostgreSQL 17의 `chr_ssms_two_row_toolbar`, EDT 시험 에이전트.
-캡처는 창만 `D:\Tools\_scratch\ssms-two-row-toolbar\shots\c-*.png`.
 
 | 경우 | 결과 |
 |---|---|
@@ -2578,8 +2572,8 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
 
 ### 확인 (2026-11-06)
 
-빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, 150%, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간 `D:\Tools\_scratch\docking\ws`.
-프로세스 안 EDT 시험 에이전트(OS 입력 없음, `D:\Tools\_scratch\docking\agent`, 도킹 명령은 리플렉션으로 `ToolWindowDocking`·`DockingAPI` 호출)로 조작했다. 캡처는 `D:\Tools\_scratch\docking\`.
+빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, 150%, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간.
+프로세스 안 EDT 시험 에이전트(OS 입력 없음, 도킹 명령은 리플렉션으로 `ToolWindowDocking`·`DockingAPI` 호출)로 조작했다.
 
 | 경우 | 결과 |
 |---|---|
@@ -2626,8 +2620,8 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
   내용 기준 최소값(가장 긴 레이블, 도구 막대 전체)은 데이터·언어·글꼴에 따라 바뀌고 줄 바꿈 칸처럼 커지기만 할 수도 있어 쓰지 않는다.
 - 문서 영역 쪽 최소 크기는 바꾸지 않았다(2026-11-12에 고정값으로 바꿈, "도구 창 크기 바꾸기"의 "남은 원인"). 메인 창 최소 폭도 함께 작아진다(Properties 긴 이름 기준 1209 → 642).
 
-확인(2026-11-07, `-Pproduct-chromite-swt,product-chromite-swing`, JBR 25 번들 런타임, 150%, 개인 작업 공간 `D:\Tools\_scratch\toolwindow-min-width\ws`, PostgreSQL
-`chr_toolwindow_min_width`의 긴 이름·주석 테이블). EDT 시험 에이전트가 분할선에 마우스 누르기·끌기·놓기 이벤트를 보내 끌었다. 캡처는 `D:\Tools\_scratch\toolwindow-min-width\run\shots\`.
+확인(2026-11-07, `-Pproduct-chromite-swt,product-chromite-swing`, JBR 25 번들 런타임, 150%, 개인 작업 공간, PostgreSQL
+`chr_toolwindow_min_width`의 긴 이름·주석 테이블). EDT 시험 에이전트가 분할선에 마우스 누르기·끌기·놓기 이벤트를 보내 끌었다.
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -2661,7 +2655,7 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
 - **알려진 차이:** 오른쪽 가장자리에 `[Query Library | Properties]`를 일부러 두 열로 둔 뒤 Properties를 숨겼다가 보이면 Query Library 아래로 들어간다
   (마지막 자리 "오른쪽 가장자리"로는 두 경우를 구별할 수 없다). 다시 끌어 놓으면 된다.
 
-확인(2026-11-07, 같은 빌드·환경, 새 작업 공간 `ws-q3`, `ws-old-after`). 캡처는 `D:\Tools\_scratch\toolwindow-min-width\run\shots\before-S*`, `after-S*`.
+확인(2026-11-07, 같은 빌드·환경, 새 작업 공간).
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -2714,7 +2708,7 @@ SQL Editor 도구 막대다. 쿼리 창마다 있던 도구 막대는 없앴다(
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS. 제품 사본 하나를 JBR 25(`-vm ...\server\jvm.dll`)로, 빈 작업 공간, `CHROMITE_DATA`와 `-eclipse.keyring`을 작업 폴더로,
 AI 관련 환경 변수를 지운 채 실행했다. Windows 11, 150%, 한국어. 프로세스 안 시험 에이전트(Attach API, EDT에서 Swing 객체를 직접 다룸, OS 입력 없음)로 확인했다.
-채팅 요청은 보내지 않았다. 캡처는 `D:\Tools\_scratch\chromite-ui-layout\shots\`.
+채팅 요청은 보내지 않았다.
 
 | 경우 | 결과 |
 |---|---|
@@ -2766,7 +2760,6 @@ AI 관련 환경 변수를 지운 채 실행했다. Windows 11, 150%, 한국어.
 
 확인(2026-11-11, `-Pproduct-chromite-swing` BUILD SUCCESS, 제품 사본 하나, JBR 25 `-vm`, 작업 공간·`-configuration`·`CHROMITE_DATA`·keyring을 작업 폴더로,
 Windows 11 150%, 한국어). 프로세스 안 시험 에이전트(Attach API, EDT에서 분할선에 마우스 누르기·끌기·놓기 이벤트, OS 입력 없음)로 카드 폭을 쟀다(논리 픽셀).
-캡처는 `D:\Tools\_scratch\chromite-docking-resize\shots\`.
 
 | 경우 (창 1600×1000, 왼쪽 열 / 문서 영역 / 오른쪽 열) | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -2819,7 +2812,6 @@ Windows 11 150%, 한국어). 프로세스 안 시험 에이전트(Attach API, ED
 확인(2026-11-12, `-Pproduct-chromite-swing` BUILD SUCCESS, 제품 사본 하나, JBR 25 `-vm`, 작업 공간·`-configuration`·`CHROMITE_DATA`·keyring을 작업 폴더로,
 Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). 프로세스 안 시험 에이전트(Attach API)가 EDT에서 분할선에 마우스 누르기·끌기(10단계)·놓기
 이벤트를 보냈다(분할선 자신의 끌기 처리, OS 입력 없음). 고치기 전은 같은 devel 빌드. 숫자는 논리 픽셀, 창 1600×1000, 왼쪽 열 / 문서 영역 / 오른쪽 열.
-캡처는 `D:\Tools\_scratch\docking-resize-2\shots\`(작업 뒤 지움).
 
 | 경우 (150%) | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -2872,7 +2864,7 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 
 ### 확인 (2026-11-06)
 
-"도구 창 도킹 — 확인"과 같은 실행에서 캡처했다(`D:\Tools\_scratch\docking\welcome-*.png`): 한국어(OS 기본)·영어(`-nl en`) × 라이트·다크 × 1920·1280.
+"도구 창 도킹 — 확인"과 같은 실행에서 캡처했다: 한국어(OS 기본)·영어(`-nl en`) × 라이트·다크 × 1920·1280.
 문서 탭이 없을 때 빈 화면, New Query로 탭이 생기면 문서 탭, 탭을 모두 닫으면 다시 빈 화면(카드 전환을 에이전트로 확인).
 
 ## Results 자동 숨김 (2026-11-07)
@@ -2920,8 +2912,8 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 
 ### 확인 (2026-11-07)
 
-빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, 150%, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간 `D:\Tools\_scratch\results-autohide\ws-ko`, `ws-en`(`-nl en`).
-프로세스 안 EDT 시험 에이전트(OS 입력 없음, 리플렉션으로 상태 읽기)로 조작했다. SQL Server 2022 시험 DB `chr_results_autohide`(Customer, Orders). 캡처는 `D:\Tools\_scratch\results-autohide\shots\`.
+빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, 150%, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간 둘(하나는 `-nl en`).
+프로세스 안 EDT 시험 에이전트(OS 입력 없음, 리플렉션으로 상태 읽기)로 조작했다. SQL Server 2022 시험 DB `chr_results_autohide`(Customer, Orders).
 
 | 경우 | 결과 |
 |---|---|
@@ -2936,7 +2928,7 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 | Reset Window Layout | 숨긴 쿼리 창이 활성일 때 → 보임, 높이 220. 디자이너가 활성일 때 → 숨김 유지, 쿼리 창으로 가면 보임 |
 | 다시 시작 | 빈 문서 영역에서 숨김으로 시작, 다크 테마 유지 |
 
-- 한국어(OS 기본)와 영어(`-nl en`), 라이트·다크로 캡처했다(`ko-light-*`, `ko-dark-*`, `en-light-*`, `en-dark-*`).
+- 한국어(OS 기본)와 영어(`-nl en`), 라이트·다크로 캡처했다.
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Results 숨기기·보이기(Ctrl+R, View 메뉴, — 단추), 실행·실행 계획 뒤 Results 표시, 쿼리 상태 줄 위치,
   Reset Window Layout, 창을 닫을 때 Results 높이 저장, 테마 전환 뒤 숨겨져 있던 결과 컴포넌트 모양.
 
@@ -3062,9 +3054,8 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 
 ### 확인 (2026-11-07)
 
-빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간 `D:\Tools\_scratch\error-text\ws`,
+빌드 `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Windows 11, JBR 25(`-vm ...\server\jvm.dll`), 개인 작업 공간,
 한국어(OS 기본)와 `-nl en`. 프로세스 안 EDT 시험 에이전트(OS 입력 없음)로 조작했다. 시험 DB: PostgreSQL 17·SQL Server 2022의 `chr_error_text`.
-캡처는 `D:\Tools\_scratch\error-text\shots\`(`ko-light-*`, `ko-dark-*`, `en-light-*`).
 
 | 경우 | 보이는 문구(클래스·패키지 이름 없음) | 자세히 |
 |---|---|---|
@@ -3086,7 +3077,7 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 이미 고쳐져 있어 건너뛰었다: Object Explorer(`ExplorerCellRenderer.paint`)와 Registered Servers(`RegisteredServersPanel.java:913`)가 모두
 레이블의 실제 기준선(`getBaseline`)에 보조 글자를 그린다(연결 색 알약 커밋 `1099b00c3b`).
 화면 확인은 Swing 제품을 개인 작업 공간으로 실행해(`-vm` JBR 25) EDT 시험 에이전트로 했고, 이전 동작은 같은 순서를 수정 전 빌드
-(`mssql-functions-folder` 작업 트리 제품)에서 돌려 확인했다. 스크린숏은 `D:\Tools\_scratch\fixes-navigator\run\shots\`에 있다.
+(`mssql-functions-folder` 작업 트리 제품)에서 돌려 확인했다.
 회귀 테스트는 실행하지 않았다(요청 없음).
 
 ### Object Explorer 탐색 불가 항목
@@ -3109,11 +3100,11 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
   (`ObjectExplorerPanel.getNodeText`, 새 묶음 `internal/NavigatorMessages`). MySQL·generic 모델은 이런 매개 변수에 모델에서 "RETURN" 이름을 붙인다
   (`MySQLCatalog.java:1007`, `GenericProcedure.java:179`).
 - SWT 화면은 바뀌지 않는다(Swing 번들만 고침).
-- 확인(SQL Server 2022, MariaDB 11, PostgreSQL 17, 한국어·영어, 라이트·다크): 수정 전에는 프로시저·함수가 펼쳐지지 않고 MariaDB 시스템 정보 폴더들이 잎 노드였다
-  (`before-ko-light-maria-system-info.png`). 수정 뒤 SQL Server `get_orders` 아래 `@customer nvarchar(100)`, `@min_amount decimal(10,2)`, `@total int`,
+- 확인(SQL Server 2022, MariaDB 11, PostgreSQL 17, 한국어·영어, 라이트·다크): 수정 전에는 프로시저·함수가 펼쳐지지 않고 MariaDB 시스템 정보 폴더들이 잎 노드였다.
+  수정 뒤 SQL Server `get_orders` 아래 `@customer nvarchar(100)`, `@min_amount decimal(10,2)`, `@total int`,
   `order_count` 아래 "반환 값 int"/"Returns int"와 `@customer`, MariaDB 프로시저의 "프로시저 매개 변수" 아래 `p_customer`, `p_total`(함수는 `RETURN` 포함),
   시스템 정보의 세션·전역 상태, 세션·전역 변수(수백 개), 엔진 8개, 문자 집합별 데이터 정렬이 보인다. 변수를 고르면 속성 창에 값이 나온다
-  (`ko-light-maria-session-variable.png`: `autocommit` = ON). PostgreSQL 함수·프로시저의 "함수 매개 변수" 폴더 아래 `p_customer varchar`,
+  (`autocommit` = ON). PostgreSQL 함수·프로시저의 "함수 매개 변수" 폴더 아래 `p_customer varchar`,
   `p_min numeric` 등이 보인다. 인덱스 노드는 이제 열을 펼친다.
 
 ### SQL Server 스키마 새로 고침 뒤 트리거
@@ -3127,8 +3118,8 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
   (`SQLServerDatabase.java:289`)의 새로 고침은 이미 트리거 캐시를 비운다. 테이블 하나의 새로 고침(`SQLServerTableBase.refreshObject`)은
   같은 테이블 객체를 다시 채우고 그 테이블의 트리거만 지워(`clearChildrenOf`, 캐시를 "덜 읽음"으로 돌림) 원래 문제가 없었다.
 - 모델 수정이라 SWT에도 같이 적용된다(upstream에도 있는 버그).
-- 확인(SQL Server 2022, 트리거 2개인 `orders`): 수정 전 빌드에서 `dbo`를 F5로 새로 고친 뒤 `orders` > 트리거가 비었다
-  (`before-ko-light-mssql-triggers-after-schema-refresh.png`). 수정 뒤에는 `trg_orders_delete`, `trg_orders_insert`가 그대로 보인다(한국어·영어).
+- 확인(SQL Server 2022, 트리거 2개인 `orders`): 수정 전 빌드에서 `dbo`를 F5로 새로 고친 뒤 `orders` > 트리거가 비었다.
+  수정 뒤에는 `trg_orders_delete`, `trg_orders_insert`가 그대로 보인다(한국어·영어).
 
 ### 새 객체의 부모 폴더
 
@@ -3145,8 +3136,8 @@ Windows 11 150%와 `-Dsun.java2d.uiScale=1`, 한국어, SQLite 시험 연결). �
 - Swing의 "새 함수"는 실행 뒤 폴더를 새로 고치고(폴더의 새로 고침은 스키마를 다시 읽음) 폴더마다 자기 속성으로 다시 읽으므로 원래도 맞는 폴더에 보였다.
   이 문제는 객체 관리자로 만든 객체(SWT의 스키마 노드에서 만들기 등)나 다른 곳에서 모델에 추가한 객체에서 생긴다.
 - 확인(SQL Server 2022): DB에 함수를 만든 뒤 시험 에이전트가 그 함수를 스키마의 루틴 캐시에 읽어 넣고 컨테이너 없이 `OBJECT_ADD`를 보냈다
-  (객체 관리자와 같은 순서). 수정 전 빌드는 `getParentNode`가 `.../schema/dbo_1/procedure`를 돌려주고 새 함수가 "저장 프로시저" 아래에 붙었다
-  (`before-ko-light-mssql-new-function-parent.png`). 수정 뒤에는 `.../function`을 돌려주고 "함수" 아래에 붙는다(`ko-light-mssql-new-function-parent.png`).
+  (객체 관리자와 같은 순서). 수정 전 빌드는 `getParentNode`가 `.../schema/dbo_1/procedure`를 돌려주고 새 함수가 "저장 프로시저" 아래에 붙었다.
+  수정 뒤에는 `.../function`을 돌려주고 "함수" 아래에 붙는다.
   같은 방법으로 넣은 저장 프로시저는 "저장 프로시저" 아래에 붙는다.
   Swing "새 함수…"(New Function…) 템플릿을 실행한 뒤에도 `NewFunction`은 "함수"(Functions) 아래에 "Returns int", `@Param1`과 함께 보인다(영어).
 
@@ -3353,9 +3344,9 @@ Result1, Result2 이런식으로 표시하면 된다". 결정: 한 줄에 나란
 
 ### 확인 (2026-11-08)
 
-빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS. Windows 11, 150%, 빌드 결과물 한 벌(`D:\Tools\_scratch\chromite-result-tabs\app`),
+빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS. Windows 11, 150%, 빌드 결과물 한 벌,
 `CHROMITE_DATA`와 작업 공간을 scratch에 두고 실행했다. 조작은 같은 프로세스에 붙인 시험 에이전트가 EDT에서 Swing 객체를 직접 다뤘다(화면 좌표·키보드 입력 없음).
-SQLite 시험 DB(t1 3행, t2 5행, t3 7행). 캡처는 `D:\Tools\_scratch\chromite-result-tabs\shots\7-*.png`.
+SQLite 시험 DB(t1 3행, t2 5행, t3 7행).
 
 | 경우 | 결과 |
 |---|---|
@@ -3431,9 +3422,9 @@ SSMS는 Results / Messages / Execution plan 위 탭에 여러 결과를 한 화�
 
 ### 확인 (2026-11-12)
 
-빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS. Windows 11, 150%, 빌드 결과물 한 벌(`D:\Tools\_scratch\chromite-result-area-2\app`),
+빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS. Windows 11, 150%, 빌드 결과물 한 벌,
 `-data`·`-configuration`·`CHROMITE_DATA`를 scratch에 두고 실행했다. 조작은 같은 프로세스에 붙인 시험 에이전트가 EDT에서 Swing 객체를 직접 다뤘다(화면 좌표·키보드 입력 없음).
-SQLite 시험 DB(t1 3행, t2 5행, t3 7행)와 이 PC의 임시 PostgreSQL 17. 캡처는 `D:\Tools\_scratch\chromite-result-area-2\shots\54-*.png`.
+SQLite 시험 DB(t1 3행, t2 5행, t3 7행)와 이 PC의 임시 PostgreSQL 17.
 
 | 경우 | 결과 |
 |---|---|
@@ -3497,7 +3488,6 @@ SQLite 시험 DB(t1 3행, t2 5행, t3 7행)와 이 PC의 임시 PostgreSQL 17. �
 ### 확인 (2026-11-08)
 
 "결과 탭"과 같은 환경(빌드 결과물 한 벌, scratch 작업 공간, EDT 시험 에이전트, 150%). 연결: RT Plain(색 없음), RT Prod(Production 유형 색), RT Dark(연결 색 40,40,120).
-캡처는 `D:\Tools\_scratch\chromite-result-tabs\shots\2-*.png`.
 
 | 경우 | 결과 |
 |---|---|
@@ -3594,9 +3584,8 @@ File > New Query는 연결이 없으면 창을 열지 않고 "먼저 연결을 �
 
 ### 확인 (2026-11-12)
 
-빌드 `-Pproduct-chromite-swing` 결과물 한 벌, scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\editor-fixed-server`), 한국어, 프로세스 안 EDT 시험 에이전트(OS 입력 없음).
+빌드 `-Pproduct-chromite-swing` 결과물 한 벌, scratch 작업 공간·설정·`CHROMITE_DATA`, 한국어, 프로세스 안 EDT 시험 에이전트(OS 입력 없음).
 연결: FS Dev A(SQLite, Development, 색 없음), FS Test B(SQLite, Test), 78자 PostgreSQL Production 연결(연결하지 않음). 100%(`-Dsun.java2d.uiScale=1`) 라이트, 150% 다크.
-캡처: `D:\Tools\_scratch\editor-fixed-server\light-100.png`, `dark-150.png`, `shots\`.
 
 | 경우 | 결과 |
 |---|---|
@@ -3625,7 +3614,7 @@ File > New Query는 연결이 없으면 창을 열지 않고 "먼저 연결을 �
   촘촘한 모드 행 20에서 1.9–20.0(꼭 맞음). 문서 탭은 알약을 쓰지 않는다.
 - **2026-11-12 #74:** 서버 표시가 없어져 그 라벨의 위아래 여백(PillSpace)도 함께 없어졌다. ConnectionPill.getOverhang은 연결 변경 목록의 행이 쓴다.
 - **확인(테스트 에이전트, 같은 계산으로 알약 위·아래와 라벨 높이 비교):** 서버 표시·두 트리 모두 안쪽. 100%·150% × 한국어·영어 × 밝은 새로 시작·어두운 전환 뒤
-  × 촘촘한 모드 켬·끔. 확대 비교 `D:\Tools\_scratch\visual-recheck-fixes\sheets\a-pill.png`.
+  × 촘촘한 모드 켬·끔.
 
 ### 서버 도구 설명의 제품 줄 (2026-11-12, 앱 변경 #71 d)
 
@@ -3646,7 +3635,7 @@ File > New Query는 연결이 없으면 창을 열지 않고 "먼저 연결을 �
 | Altibase 7.3 | `Altibase` / `7.3.0.0.7` | Altibase 7.3.0.0.7 |
 
 - **확인:** SQL Server·Oracle·PostgreSQL·MariaDB는 앱에서 연결해 서버 표시·문서 탭 도구 설명을 읽음. MySQL·Altibase 드라이버는 앱에 들어 있지 않아 같은 JDBC
-  드라이버로 잰 글(`getDatabaseProductName/Version`)을 `describeProduct`에 넣어 확인. 확대 `D:\Tools\_scratch\visual-recheck-fixes\sheets\d-server-tooltip.png`.
+  드라이버로 잰 글(`getDatabaseProductName/Version`)을 `describeProduct`에 넣어 확인.
 
 ## 쿼리 창의 연결 변경 (2026-11-12, 앱 변경 #73)
 
@@ -3720,8 +3709,8 @@ File > New Query는 연결이 없으면 창을 열지 않고 "먼저 연결을 �
 
 ### 확인 (2026-11-12)
 
-빌드 `-Pproduct-chromite-swing` 결과물 한 벌, scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connection`), 프로세스 안 EDT 시험 에이전트
-(OS 입력 없음), 시험 DB는 SSH 터널(SQL Server 2022, PostgreSQL 17), scratch DB `chr_change_connection`(두 서버). 기록은 `run\*.log`, 캡처는 `shots\`, `zoom\`, `sheets\`.
+빌드 `-Pproduct-chromite-swing` 결과물 한 벌, scratch 작업 공간·설정·`CHROMITE_DATA`, 프로세스 안 EDT 시험 에이전트
+(OS 입력 없음), 시험 DB는 SSH 터널(SQL Server 2022, PostgreSQL 17), scratch DB `chr_change_connection`(두 서버).
 
 | 경우 | 결과 |
 |---|---|
@@ -3781,9 +3770,9 @@ DB 콤보가 먼저 100까지 줄고, 그다음 뒤쪽 단추(Query History, 서
 
 ### 확인 (2026-11-12)
 
-scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connection`), 프로세스 안 EDT 시험 에이전트. 한국어 150%·100%, 영어 100%, 라이트, 다크(시작·전환 뒤),
-촘촘한 모드, 쿼리 창 없음, 서버 없는 창, 짧은·운영·긴 이름, 좁은 창(620). 전후 비교 `sheets\toolbar-start.png`(전: 같은 빌드에서 단추를 뺀 서버 표시, cf3beaadd6과
-같은 코드 경로), 운영 창과 문서 탭·상태 표시줄 `sheets\production-window.png`. 서버 없는 창의 도구 설명·접근성 이름 "서버 선택", 서버 있는 창 "연결 변경",
+scratch 작업 공간·설정·`CHROMITE_DATA`, 프로세스 안 EDT 시험 에이전트. 한국어 150%·100%, 영어 100%, 라이트, 다크(시작·전환 뒤),
+촘촘한 모드, 쿼리 창 없음, 서버 없는 창, 짧은·운영·긴 이름, 좁은 창(620).
+서버 없는 창의 도구 설명·접근성 이름 "서버 선택", 서버 있는 창 "연결 변경",
 쿼리 창 없음은 꺼짐. 회귀 테스트는 실행하지 않았다.
 
 ## 테마 전환 뒤 카드 테두리 (2026-11-12)
@@ -3962,8 +3951,7 @@ scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connect
 
 빌드한 제품을 scratch 작업 공간·설정·`CHROMITE_DATA`로 띄우고 앱 안 시험 에이전트(Swing 객체, OS 입력 없음)가 메뉴와 하위 메뉴를 열어 창만 그렸다.
 0.1.4 배포 zip, 26.0.5 배포 zip(devel과 코드 같음), 이 브랜치 빌드. 한국어 100%(라이트·다크, 기본·촘촘한), 150%·200%(이 브랜치), 영어 100%(0.1.4 기본만; 이 브랜치의 영어 화면은 다시 찍지 않음).
-보이는 구분선이 처음·끝에 오거나 두 개 이어지는 메뉴는 없었다(모든 메뉴·하위 메뉴·오른쪽 클릭 메뉴 자동 검사). 비교 그림:
-`D:\Tools\_scratch\menu-spacing\sheets\`(메뉴마다 0.1.4 촘촘한 | 26.0.5 촘촘한 | 제안 촘촘한 | 제안 기본, 라이트·다크; `overview-phone.png`).
+보이는 구분선이 처음·끝에 오거나 두 개 이어지는 메뉴는 없었다(모든 메뉴·하위 메뉴·오른쪽 클릭 메뉴 자동 검사).
 회귀 테스트는 실행하지 않았다.
 
 ## 아이콘 단추의 도구 설명 (2026-11-12, 앱 변경 #103)
@@ -4013,8 +4001,7 @@ scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connect
 | 상태 표시줄 | 0 | | | | | |
 | 합계 | 123 | 72 | 45 | 3 | 1 | 2 |
 
-» 넘침 단추는 넘침 도구 막대가 있는 곳마다 하나씩 센다. 전체 전/후 표(한국어·영어, 이름의 출처)는 검토용으로 브랜치 밖에 둔다
-(`D:\Tools\_scratch\icon-tooltips\icon-tooltips-table.md`).
+» 넘침 단추는 넘침 도구 막대가 있는 곳마다 하나씩 센다. 전체 전/후 표(한국어·영어, 이름의 출처)는 검토용으로 브랜치 밖에 둔다.
 
 ### 지운 메시지 키
 
@@ -4040,7 +4027,7 @@ scratch 작업 공간·설정·`CHROMITE_DATA`(`D:\Tools\_scratch\change-connect
 빌드한 제품(fbed5b8f1c와 이 브랜치)을 scratch 작업 공간·설정·`CHROMITE_DATA`로 한국어·영어로 띄우고 앱 안 시험 에이전트(Swing 객체, OS 입력 없음)가
 메인 창의 아이콘 단추를 모두 훑어 도구 설명을 적고(주 도구 막대, SQL Editor 도구 막대, 열린 도구 창 4개의 머리글·도구 막대, 결과 카드 ×: 위 표와 같음),
 주 도구 막대(쿼리 라이브러리, 찾기), SQL Editor 도구 막대(주석, 예상 계획), Object Explorer(연결), 도구 창 머리글(×), 옵션 대화상자(테마)의 도구 설명을
-단추 아래에 그려 전·후를 찍었다(`D:\Tools\_scratch\icon-tooltips\shots\`). 문서 탭 밖의 창(작업 모니터, ERD, 디버거 등)은 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.
+단추 아래에 그려 전·후를 찍었다. 문서 탭 밖의 창(작업 모니터, ERD, 디버거 등)은 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.
 
 ## 새 쿼리는 활성 탭의 연결과 DB로 (2026-11-22, 앱 변경 #172)
 
@@ -4086,7 +4073,7 @@ File > New Query, 주 도구 막대의 New Query, Ctrl+N은 한 동작(`newQuery
 
 ### 확인 (이 브랜치 빌드, GCP 테스트 VM, 앱 안 시험 에이전트, OS 입력 없음)
 
-창의 선택·상태 줄, 새 창 세션에서 직접 읽은 현재 DB/스키마, 원래 창 세션의 같은 값. 증거 `D:\Tools\_scratch\new-query-active-tab\`.
+창의 선택·상태 줄, 새 창 세션에서 직접 읽은 현재 DB/스키마, 원래 창 세션의 같은 값.
 
 | 경우 | 전 | 후 |
 |---|---|---|

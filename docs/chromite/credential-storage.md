@@ -158,8 +158,8 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `python tools/rename/gate.py` ALL GATES PASSED.
 회귀 테스트는 요청되지 않아 만들거나 실행하지 않았다.
 
-빌드한 제품을 JBR 25로(`-vm …\jvm.dll`) 띄우고, `D:\Chromite-Test\workspace`(연결 5개: PostgreSQL, SQL Server, MariaDB, Oracle, Altibase, 모두 비밀번호
-저장)의 사본을 `D:\Tools\_scratch\credentials-os-storage\ws-*`, 데이터 폴더를 `data-*`, 저장소를 `-eclipse.keyring …\keyring-*\secure_storage`로 썼다(사용자
+빌드한 제품을 JBR 25로(`-vm …\jvm.dll`) 띄우고, 작업 공간(연결 5개: PostgreSQL, SQL Server, MariaDB, Oracle, Altibase, 모두 비밀번호
+저장)의 사본을 `…\ws-*`, 데이터 폴더를 `data-*`, 저장소를 `-eclipse.keyring …\keyring-*\secure_storage`로 썼다(사용자
 홈의 Eclipse 저장소와 `%APPDATA%\ChromiteData\secure`는 생기지 않음을 확인). 조작은 자기 프로세스에 attach한 시험 에이전트가 모델 API로 했다(화면
 입력 없음). 로그에는 비밀번호 대신 "있음/없음"과 SHA-256 앞 8자리만 남겼다.
 
@@ -176,7 +176,6 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 | 두 창 동시 | A와 C를 같이 띄우고 C가 PostgreSQL 비밀번호를, 그 뒤 A가 작업 공간 비밀을 저장 → 두 값 모두 파일에 남음(A의 flush가 C의 값을 지우지 않음), C를 다시 시작하면 바꾼 값 |
 | 저장소 손상 | keyring의 DPAPI 마스터 비밀번호를 망가뜨림 → 앱 정상 시작, 연결 값 없음, 로그에 `Win32Exception` 원인. 비밀번호 저장 → "Save error" 대화상자(저장 파일 경로와 해결 방법), 파일·keyring에 새 비밀번호 0건 |
 
-증거: `D:\Tools\_scratch\credentials-os-storage\evidence\`.
 
 ## 위험과 남은 일
 

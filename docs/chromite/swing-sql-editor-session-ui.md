@@ -79,7 +79,7 @@ PostgreSQL 다른 세션이 만든 스키마로 `SET search_path`(`PostgreExecut
 
 **확인(이 브랜치 빌드, GCP 테스트 VM):** 연결한 뒤 다른 세션(격리 세션)에서 `chr_small_fixes_r3`를 만들고 쿼리 창에서 `USE`:
 SQL Server·MariaDB 선택과 상태 줄이 그 DB, PostgreSQL `SET search_path TO chr_s2`(다른 세션이 만든 스키마)가 `chr_s2`, Oracle은 그대로 정상.
-연결 새로 고침(Object Explorer Refresh) 뒤, 끊었다 다시 연결한 뒤에도 같았다. 증거 `D:\Tools\_scratch\small-fixes-r3\sheets\79-*`.
+연결 새로 고침(Object Explorer Refresh) 뒤, 끊었다 다시 연결한 뒤에도 같았다.
 
 ### 다시 읽어도 없는 이름 (#79 검토 후속)
 
@@ -109,7 +109,6 @@ PostgreSQL은 현재 스키마가 목록에 없으면 실행 문맥이 search_pa
 다른 세션이 만든 DB/스키마(위 #79 경우)는 고친 뒤에도 그 DB/스키마가 보였다(SQL Server, MariaDB, PostgreSQL, 목록 질의 1번).
 SQL Server의 제한된 로그인은 확인하지 않았다: 목록 질의(`SELECT db.* FROM sys.databases db`)에 접근 권한 조건이 없고, `sys.databases`는 기본 권한으로 모든 DB를 보인다.
 지워진 DB: SQL Server·PostgreSQL은 쓰고 있는 DB를 지울 수 없고, MariaDB는 현재 DB를 지우면 `DATABASE()`가 NULL이라 이름을 찾지 않는다(확인하지 않음).
-증거 `D:\Tools\_scratch\small-fixes-r3\sheets\79-followup-*.log.txt`.
 
 **범위 밖에서 본 것:** SQL Server에서 `USE db; CREATE TABLE dbo.t …; SELECT …`처럼 DDL이 든 배치를 실행하면 끝난 뒤 선택이 N/A가 될 때가 있다.
 2026-11-13 고침(앱 변경 #89): 아래 "연결을 다시 읽은 뒤의 DB 선택".
@@ -128,7 +127,7 @@ false라 `sys.schemas`에 없는 `uid`를 읽어 **모든 스키마 ID가 0**이
 `DBUtils.findObjectById`의 "없으면 스키마를 새로 고쳐 다시 찾기"도 ID가 그대로라 소용없었다. 연결 Refresh는 DB 목록을 비우고 버전을 아는 상태에서 다시
 읽어서 고쳐졌다. 같은 때 스키마 목록 질의도 버전 분기로 `sysobjects`와 묶여 `INFORMATION_SCHEMA`가 빠졌고, 교차 DB 질의 여부도 false로 판단했다.
 
-두 상태(앱 안 시험 도구로 모델을 그대로 읽음, 증거 `D:\Tools\_scratch\task-defects\logs\before-ops.log`, `before-app.log`):
+두 상태(앱 안 시험 도구로 모델을 그대로 읽음):
 
 | | 연결 직후(고치기 전) | 연결 Refresh 뒤 |
 |---|---|---|
@@ -151,7 +150,7 @@ Chromite Agent `AITextUtils`)과 연결의 기본 DB 스키마를 읽는 모든 
 실패하지 않았다. 다른 DB의 스키마는 나중에(버전을 안 뒤) 읽으므로 맞았다. MySQL/MariaDB도 메타데이터 문맥을 열 때 DB 목록을 처음 읽었지만 DB 객체 생성에
 버전 분기가 없어 결과가 같았다(고친 뒤에는 `initialize`에서 읽음). PostgreSQL은 #79 전부터 문맥을 열 때 스키마를 읽어 바뀐 것이 없다. Oracle은 이 메서드를 쓰지 않는다.
 
-**확인(이 브랜치 빌드, GCP 테스트 VM, `D:\Tools\_scratch\task-defects\logs\ops.log`):** 저장된 내보내기(dbo 테이블, 기본 스키마가 아닌 s2 테이블, 기본 DB가 아닌 DB의 테이블)를 앱을 새로
+**확인(이 브랜치 빌드, GCP 테스트 VM):** 저장된 내보내기(dbo 테이블, 기본 스키마가 아닌 s2 테이블, 기본 DB가 아닌 DB의 테이블)를 앱을 새로
 시작해 손으로 실행: 고치기 전 dbo·s2 실패, 다른 DB 성공 → 고친 뒤 모두 성공, 스키마 ID 1·5, Tables에 counter·src. 시작 때 먼저 연결한 경우, 연결 Refresh 뒤,
 끊었다 다시 연결한 뒤에도 성공. PostgreSQL·MariaDB·Oracle 내보내기도 새로 시작한 뒤, Refresh 뒤, 다시 연결한 뒤 성공. 다른 세션이 만든 DB로 `USE`(#79) 뒤
 기본 DB가 그 DB. 고친 뒤 앱 로그에 서버 버전 경고 없음.
@@ -165,7 +164,7 @@ Chromite Agent `AITextUtils`)과 연결의 기본 DB 스키마를 읽는 모든 
 **재현(고치기 전 빌드 = devel `a0ef7da598`, GCP 시험 VM의 SQL Server 2022, 앱 안 시험 에이전트가 쿼리 창을 F5로 실행하고 창이 가라앉은 뒤 선택을 읽음):**
 연결 Refresh 하나로도 생긴다(실행 없이, 10번 중 10번 글). `USE db; CREATE DATABASE x; SELECT 1`도 10번 중 10번 글. 1부 이름 `CREATE TABLE t`는 20번 중 0번.
 
-**두 상태(작업과 캐시를 1 ms 간격으로 기록, `D:\Tools\_scratch\picker-and-agent-shared\run\explore2.txt.log`):**
+**두 상태(작업과 캐시를 1 ms 간격으로 기록):**
 
 | 시각(ms) | 일 | DB 목록 캐시 |
 |---|---|---|
@@ -233,7 +232,6 @@ Refresh 상태에서 고치기 전에도 객체였던 것은 Refresh가 연결 �
 #79(다른 세션이 만든 DB로 USE)는 위 "새 DB" 열이다. #107: 고친 빌드에서 `chr_picker_agent`가 기본 DB인 새 연결을 연결하자마자 dbo > Tables가 비지 않았고(527개)
 Agent `listTables`도 dbo 표를 돌려주었다(저장된 작업 자체는 실행하지 않았다). MariaDB(`CREATE TABLE db.t`, `CREATE TABLE t`, `CREATE DATABASE`, Refresh)와
 PostgreSQL(`SET search_path` 뒤 `CREATE TABLE`, `CREATE SCHEMA` 뒤 `SET search_path`, Refresh)은 고친 뒤에도 선택이 객체, 값이 맞았다.
-증거 `D:\Tools\_scratch\picker-and-agent-shared\run\`(`matrix-before.txt.log`, `matrix-after.txt.log`, `triggers-*.log`, `explore*.log`, `others-after.txt.log`).
 
 **남은 것:**
 - `SQLMetadataRefreshTargetResolver`가 SQL Server의 `schema.table`을 `db.table`로 읽어, `CREATE TABLE dbo.t` 같은 흔한 DDL 하나에 연결 전체(모든 DB 목록, Object Explorer의
@@ -347,7 +345,6 @@ SQL Server 배치 안에서 지금 실행 중인 문장을 따로 찾는 것은 
 **확인(이 브랜치 빌드, 2026-11-12, 테스트 VM, 한국어, 100%, 라이트·다크):** Oracle 세 문장의 두 번째 실행 중과 SQL Server 배치 실행 중을 지금(파랑)·제안·대안 둘로 캡처했다
 (지금 파랑은 같은 빌드에서 키를 예전 값 `#3871E1` 투명도 40으로 바꿔 그림: 같은 그리기 경로). 오류 표시·찾기 표시·선택·짝 괄호를 함께 둔 이웃 캡처, 캐럿이 실행 중 줄 안일 때,
 실행이 끝난 뒤(표시 지움, 현재 줄 색 돌아옴). SQL Server는 연결 Refresh 뒤와 끊었다 다시 연결한 뒤에도 같은 색. 범위는 고치기 전과 같다(위 표).
-증거 `D:\Tools\_scratch\running-statement-mark\sheets\`(overview, light/dark-full, light/dark-neighbours)와 `s\*.txt.log`.
 
 ### 스피너 하나와 길이를 모르는 진행 (#60)
 
@@ -366,8 +363,8 @@ SQL Server 배치 안에서 지금 실행 중인 문장을 따로 찾는 것은 
 | `update/UpdateWindow`(`UpdateView.Bar.BUSY`) | 업데이트 설치·시작 단계 | 막대 유지(업데이트 진행 창의 단계 막대, #60 행) |
 | `UpdateUi` | 받기 % | 막대(길이를 앎) |
 
-확인(2026-11-12, 테스트 에이전트, 150%·100%): `ProgressDialog.runTask`에 3초 작업 → 진행 창에 `SpinnerIcon` 라벨 하나, `JProgressBar` 없음, 작업 문구 앞에서 돎
-(`D:\Tools\_scratch\chromite-small-fixes-r2\shots\60-progress-dialog-*.png`). `MaintenanceDialog`와 연결 대화상자의 목록 스피너는 DB 없이 열 수 없어 화면으로 보지 않았다(빌드만).
+확인(2026-11-12, 테스트 에이전트, 150%·100%): `ProgressDialog.runTask`에 3초 작업 → 진행 창에 `SpinnerIcon` 라벨 하나, `JProgressBar` 없음, 작업 문구 앞에서 돎.
+`MaintenanceDialog`와 연결 대화상자의 목록 스피너는 DB 없이 열 수 없어 화면으로 보지 않았다(빌드만).
 
 ## 자동완성 창 닫기 (#40)
 
@@ -1432,7 +1429,7 @@ MySQL 8.4(번들 MariaDB 드라이버: MySQL 드라이버는 번들에 없어 �
 - 주 세션을 함께 쓰는 창(연결 설정 "쿼리 창마다 별도 연결" = NEVER, SQL Server): Disconnect → Connect 뒤 전처럼 `master`(지키지 않음, 표시도 `master`).
 - PostgreSQL 창을 다른 데이터베이스(`chr_reconnect_keeps_database_db`, 모든 데이터베이스 표시)로 옮긴 경우: Invalidate/Reconnect는 고치기 전·후 모두 지킴.
   Disconnect → Connect는 고치기 전·후 모두 `postgres`/`public`(아래 "남은 것").
-- 캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\reconnect-keeps-database\before-1…4.png`, `after-1…4.png`.
+- 캡처(내 앱 창만, Swing 구성 요소로 그림):
   1: 필터로 숨긴 DB에서 Invalidate/Reconnect 뒤(전후 모두 선택 `…_h`), 2: 그 창에서 `SELECT db_name()`(전 `master`, 후 `chr_reconnect_keeps_database_h`),
   3: `USE chr_reconnect_keeps_database` 뒤 Disconnect(전 "&lt; N/A &gt;", 후 `chr_reconnect_keeps_database.dbo` 비활성), 4: Connect 뒤(전 `master`, 후 그 DB).
 
@@ -1454,8 +1451,6 @@ Windows 11, 150%, 한국어, 빈 작업 공간·`CHROMITE_DATA`를 둔 앱 사�
 | 그 창에서 실행 뒤 | 선택 `chr_s`(실행 끝 읽기) | 같음 |
 
 시험 에이전트가 자기 세션 창을 창 밖에서 X로 옮긴 경우(앞 확인의 절차): 고치기 전 이름 `postgres.public`(세션 X), 고친 뒤 `X.public`.
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\postgres-window-database-restore\s\before-shots2\shots\`와 `…\after-shared\shots\`의
-`1-shared-window-on-postgres.png`, `2-shared-window-after-modify.png`(전 `public`, 후 `chr_s`), `3-shared-window-after-run.png`.
 
 **확인하지 못한 것:** 떠 있는(도킹을 뗀) 도구 창에서는 메뉴 막대가 없어 메뉴 가속키(Ctrl+R 포함)가 가지 않을 수 있다(이번 범위 밖, 보고만).
 
@@ -1477,17 +1472,12 @@ MariaDB 11.8·MySQL 8.4(번들 MariaDB 드라이버). 고치기 전은 위 "개�
 - PostgreSQL 자기 세션 창: 연결 새로 고침 뒤, Invalidate/Reconnect 뒤, Disconnect → Connect 뒤에도 새 "상위 1000개 행 선택"은 X의 행. Disconnect 동안 앞서 연
   "상위 1000개 행 선택" 창의 선택은 `X.X`(비활성, "다시 연결 뒤의 DB"의 자리), Connect 뒤 그 창의 세션은 X이고 다시 실행하면 X의 행.
 - 다른 창의 세션과 연결의 주 세션은 바뀌지 않았다(창마다 서버 값을 읽음, 주 세션 `postgres`).
-- 로그: `D:\Tools\_scratch\postgres-open-in-object-database\s\before\*.log`, `…\before-extra\*.log`, `…\after\*.log`, `…\after-extra\01.txt.log`.
-- 캡처(내 앱 창만, Swing 구성 요소로 그림): `…\before-extra\shots\before-1-pg-select-top-other-database.png`(X의 표에서 연 창이 `public`,
-  행 `postgres`), `…\after-extra\shots\after-1-pg-select-top-other-database.png`(같은 명령, 선택·상태 줄 X의 스키마, 행 `X` 둘),
-  `…\after-extra\shots\after-2-pgs-shared-window-select-top.png`(주 세션을 함께 쓰는 연결: `public`, 행 `postgres`).
 - 확인하지 못한 것: Oracle(창의 현재 스키마가 개체의 스키마로 바뀜, `ALTER SESSION SET CURRENT_SCHEMA`)·Altibase 등 그 밖의 드라이버, ERD·데이터 검색·데이터베이스 복사·
   유지 관리·테이블 디자이너·이름 바꾸기·새 개체·속성 바꾸기의 창(같은 `openScript` 길, 코드 읽기와 빌드만). 회귀 테스트는 실행하지 않았다.
-- 후속(같은 날, 결과 그리드·권한·스케줄러): 고치기 전 빌드(`2c6b655af7`)와 고친 빌드에서 같은 절차(`D:\Tools\_scratch\postgres-open-in-object-database\s\followup\`).
+- 후속(같은 날, 결과 그리드·권한·스케줄러): 고치기 전 빌드(`2c6b655af7`)와 고친 빌드에서 같은 절차.
   PostgreSQL: X의 표에서 연 창(X)의 결과 ▸ SQL 생성 ▸ INSERT ▸ 쿼리 창에서 열기 — 전 새 창 세션 `postgres`(표시 `public`), 후 X(표시 X의 스키마).
   X의 표 ▸ 사용 권한 ▸ SELECT를 postgres에 줌 ▸ 스크립트 ▸ 쿼리 창에서 열기(`GRANT SELECT ON TABLE …chr_t TO postgres`, 실행 안 함) — 전 `postgres`, 후 X.
   SQL Server: X의 표에서 연 창의 결과 ▸ INSERT — 전 기본 DB `…_d`(글이 DB를 써서 결과는 맞음), 후 X. 연결의 주 세션은 전후 모두 기본 DB 그대로.
-  캡처 `…\followup\before\shots\before-1-pg-grid-generate-sql-window.png`, `before-2-pg-permissions-script-window.png`, `…\followup\after\shots\after-1…`, `after-2…`.
   스케줄러(pg_cron·MySQL 이벤트)의 창은 코드 읽기와 빌드만(시험 서버에 pg_cron 작업 없음).
 
 ### 확인 기록 (2026-11-28, 주 세션을 다른 DB로 옮기기 전 트랜잭션 질문)
@@ -1512,9 +1502,6 @@ SQL Server `sys.dm_exec_sessions.open_transaction_count`, MariaDB `INNODB_TRX`, 
 주 세션이 다른 데이터베이스로 옮겨 가고, 트랜잭션은 이전 세션에 남습니다. …" [커밋] [롤백] [취소(기본)].
 시험에서 연 트랜잭션은 모두 명시적으로 끝냈다(질문의 커밋·롤백, 남은 것은 시험 에이전트가 앱의 `IdleTransactionMonitor.commitOrRollback`으로 롤백).
 시험 DB는 끝에 지우고 카탈로그로 확인했다(세 서버 모두 `chr_bdct%` 0개).
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\bind-default-context-transaction\s\before\shots\`(`pg-before-after-modify.png`,
-`pg-before-first-window-after-new-view.png`, `ms-before-first-window.png`, `ma-before-first-window.png`)와 `…\s\after\shots\`
-(`pg-after-modify-question-popup0.png`, `pg-after-execute-question-popup0.png`, `ms-after-first-window.png`, `ma-after-first-window.png`).
 
 **확인하지 못한 것:** Schema Compare의 스크립트 만들기(같은 `confirmBindDefaultContext`를 부름, 화면에서는 확인하지 않음). Go to Source Code·오류로 가기는
 Oracle 패키지에만 있고 Oracle은 인스턴스가 하나라 묻는 경우가 없다(코드 읽기).
@@ -1538,10 +1525,6 @@ Windows 11, 150%, 한국어, 빈 작업 공간·`CHROMITE_DATA`를 둔 앱 사�
 
 시험에서 연 트랜잭션은 모두 명시적으로 끝냈다(질문의 롤백, 남은 것은 시험 에이전트가 앱의 `IdleTransactionMonitor.commitOrRollback`으로 롤백). 두 DB의 커밋된 행은
 끝까지 0개였다. 시험 DB는 끝에 지우고 카탈로그로 확인했다(`pg_database`에서 `chr_pg_own_session_reconnect%` 0개).
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\pg-own-session-reconnect-transaction\s\before\shots\`(`before-library-no-question.png`: 머리말 B로
-실행한 뒤 질문 없이 B의 결과, `before-library-untracked.png`·`before-restored-untracked.png`: B에서 `INSERT`한 뒤 상태 줄에 열린 트랜잭션 없음)와
-`…\s\after\shots\`(`after-library-question.png`: 실행 전 질문, `after-library-tracked.png`: 상태 줄 "열린 트랜잭션 (변경 있음)",
-`after-restored-close-question.png`: 창 닫기 질문).
 
 **확인하지 못한 것:** 예약 실행(`QueryScheduler`)과 데이터 전송에서 다시 연결한 문맥(같은 `reconnectTo`, 코드 읽기만). 다시 연결한 세션의 커밋 방식은 전과 같이
 연결의 기본값이다(창에서 커밋 방식을 바꾼 뒤 다시 연결하는 경우는 시험하지 않음).
@@ -1552,7 +1535,7 @@ Windows 11, 150%, 한국어(영어 한 번), 빈 작업 공간·설정·`CHROMIT
 SQL Server 2022·MariaDB 11.8·MySQL 8.4(번들 MariaDB 드라이버)·Oracle 26ai(1521). 연결은 모두 수동 커밋. PG(창마다 세션), PGS("쿼리 창마다 별도 연결" = 안 함).
 서버 쪽은 따로 연 관리 세션(자동 커밋)에서 읽었다.
 
-- 읽기 자체의 부작용(앱 밖 JDBC, 같은 드라이버): 위 표의 근거. 로그 `D:\Tools\_scratch\query-tab-session-id\evidence\jdbc-side-effects.txt`.
+- 읽기 자체의 부작용(앱 밖 JDBC, 같은 드라이버): 위 표의 근거.
 - 보이는 번호 = 서버가 보는 그 창의 세션: PostgreSQL `pg_stat_activity.application_name` "… SQLEditor &lt;SQLQuery1.sql&gt;"의 `pid`, SQL Server
   `sys.dm_exec_sessions.program_name`의 `session_id`, Oracle `V$SESSION.PROGRAM`의 `SID`가 탭의 번호와 같다. MariaDB·MySQL은 그 창에서 실행한
   `SELECT CONNECTION_ID()`의 결과가 탭의 번호와 같다(이 문장은 트랜잭션을 열지 않음: 창의 쿼리 관리자 상태 `txOpen=false`).
@@ -1564,13 +1547,9 @@ SQL Server 2022·MariaDB 11.8·MySQL 8.4(번들 MariaDB 드라이버)·Oracle 26
   서버 쪽도 새 번호가 그 창의 세션(옛 번호는 사라지거나 다른 세션). Disconnect: 번호가 빠짐(제목 `SQLQuery6.sql - MA*`). Connect: 새 번호(MA 47013 → 47025).
 - 고침 표시와 이름 바꾸기: `chr_renamed.sql - PG (200488)*`. 별도 창: 탭과 창 제목 `SQLQuery2.sql - PG (200560) - Chromite`, Invalidate/Reconnect 뒤 새 번호.
   다시 시작 복원: 창 이름은 번호 없이 복원되고(`chr_renamed.sql`), 연결하면 새 번호.
-- 캡처(내 앱 창만, Swing 구성 요소로 그림, 도구 설명은 창에 초점이 없어 탭의 `JToolTip`을 팝업 층에 놓고 그림): 전 `D:\Tools\_scratch\query-tab-session-id\s\before\shots\`
-  (`before-ko-pg-tab-tooltip.png`, `before-ko-ms-tab-tooltip.png`, `before-en-ms-tab-tooltip.png`), 후 `…\s\after\shots\`(`after-ko-pg-own-tab-tooltip.png`,
-  `after-ko-pgs-shared-tab-tooltip.png`, `after-ko-ms-tab-tooltip.png`, `after-ko-ora-tab-tooltip.png`, `after-ko-pg-dirty-renamed.png`, `after-ko-disconnected.png`,
-  `after-ko-pg-separate-window.png`, `after-en-ms-tab-tooltip.png`).
 - `command` 병합 뒤(#398의 `reconnectTo`와 함께, 같은 날): PostgreSQL 자기 세션 창(Query Library 창, 자동 커밋)의 머리말 Database를 시험 DB `chr_query_tab_session_id`로 바꾸고 F5 →
   같은 문맥 객체가 그 DB 인스턴스로 옮겨 가고 번호 201231 → 201235, 서버에서 201235는 그 DB의 `SQLEditor <QL-SID.sql>` 세션(`idle`), 201231은 없어짐.
-  캡처 `D:\Tools\_scratch\query-tab-session-id\s\merge\shots\merge-ko-pg-library-moved-tab-tooltip.png`. 시험 DB는 끝에 지웠다(`pg_database` 0개).
+  시험 DB는 끝에 지웠다(`pg_database` 0개).
 - 확인하지 못한 것: 쿼리 창의 연결 변경과 주 세션이 다른 PostgreSQL DB 인스턴스로 옮겨 간 경우(같은 타이머 길, 코드 읽기만), 끊긴 세션을 읽기가 다시 여는 길
   (같은 `connect`), 번호를 읽지 않는 드라이버(Altibase 등)의 탭(코드 읽기: 방언이 읽기를 구현하지 않으면 null). 회귀 테스트는 실행하지 않았다.
 ### 확인 기록 (2026-11-28, 주 세션을 함께 쓰는 창: 개체의 DB의 주 세션)
@@ -1594,10 +1573,6 @@ SQL Server·MariaDB·MySQL: 고치기 전과 같다(W2 결과 B의 행, W2·W1�
 첫 고친 빌드에서는 다시 시작 복원 뒤 연결할 때 W2의 DB 선택이 A의 문맥을 읽고(실행은 B) 있었다. 두 작업이 동시에 창의 세션을 열면서 먼저 연 문맥을 돌려준 것이었고,
 이름이 없는 쪽이 묶인 문맥을 다시 받게 고친 뒤(위 "여러 작업이 동시에") 위 표를 다시 돌렸다.
 시험에서 연 트랜잭션은 모두 앱의 `IdleTransactionMonitor.commitOrRollback`으로 명시적으로 롤백했다. 시험 DB는 끝에 지우고 카탈로그로 확인했다.
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\shared-session-object-database\s\before\shots\`(`pg-1-w2-select-top-b.png`: 결과 `1`·`5`,
-`pg-1-w1-after.png`, `pg-2-modify-question.png`, `ms-1-…`, `ma-1-…`, `my-1-w2-select-top-b.png`)와 `…\s\final\shots\`(`pg-1-w2-select-top-b.png`: 결과 `20`·`21`,
-`pg-3-w1-after-w2-picker.png`, `pg-3-w3-new-query-from-w2.png`, `pg-4-w2-after-reconnect.png`, `pg-5-restored-w2.png`, 드라이버별 `*-1-w2-select-top-b.png`).
-로그: 같은 폴더의 `*.txt.log`.
 
 **확인하지 못한 것:** 단일 연결 드라이버(내장 DB 등)와 PostgreSQL 계열 다른 서버(공유 데이터베이스 `isSharedDatabase`), 연결의 기본 DB를 지운 경우.
 ERD·데이터 검색·데이터베이스 복사·테이블 디자이너·보안·스케줄러 창(같은 `setRestoredDefaults` 길, 코드 읽기와 빌드만). 회귀 테스트는 실행하지 않았다.
@@ -1626,11 +1601,6 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
 SQL Server·MariaDB 공유 창: 고치기 전과 같다(라이브러리 창 결과 B, 공유 주 세션이 B로 `USE`, W1의 다음 실행도 B, 트랜잭션은 같은 세션에 열린 채 앱이 보임).
 시험에서 연 트랜잭션은 모두 앱의 `IdleTransactionMonitor.commitOrRollback`으로 명시적으로 롤백했다. 시험 DB는 끝에 지우고 카탈로그로 확인했다(`pg_database`, `sys.databases`,
 `information_schema.SCHEMATA`에 `chr_qlss%` 0개).
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\query-library-shared-session\s\before\shots\pg-before-w1-after-QL-B.png`(W1 탭이 B의 세션 번호, 열린 트랜잭션 표시 없음),
-`…\s\after\shots\`(`pg-after-QL-B-library-window.png`, `pg-after-w1-after-QL-B.png`: W1 탭 A의 번호·열린 트랜잭션, `pg-after-QL-BS-schema-stop.png`,
-`pg-after-QL-BS-after-pick.png`, `pg-after-own-session-question.png`). 검토 뒤: `…\s\f2\shots\`(`f2-emulated-6d477fa-L-after-move.png`: 옮긴 뒤 L에
-열린 트랜잭션 표시 없음, `f2-emulated-disconnect-question.png`, `f2-after-M-question.png`(첫 글), `f2-after-schema-message.png`), 두 번째 검토 뒤의 질문 글: `…\s\f3\shots\f3-window-move-question-popup0.png`
-(같은 M 경우, "이 창이 chr_qlss_b(으)로 옮겨 가면 …", 취소 → 실행하지 않음, A의 트랜잭션은 그 뒤 명시적으로 롤백). 로그: 같은 폴더의 `*.txt.log`.
 
 **확인하지 못한 것:** MySQL 8.4(MariaDB와 같은 코드 경로라 보고 시험하지 않음), Oracle·그 밖의 드라이버, PostgreSQL 계열 다른 서버, "모든 데이터베이스 표시"를 끈 연결
 (머리말 DB가 연결 목록에 없음: 코드 읽기로 바인딩도 아무것도 바꾸지 않고 그 자리에서 돎), 다시 시작 뒤 복원한 라이브러리 창. 회귀 테스트는 실행하지 않았다.
@@ -1660,20 +1630,17 @@ Oracle은 연결 기본 스키마 `CHR_CKMS_A`(사용자 `system`), 다른 스�
 | ORA: W1 `INSERT`(A), B 프로시저 수정·실행, B 패키지 루틴의 소스 코드로 이동 | 수정이 주 세션 `CURRENT_SCHEMA=B` | 주 세션 `CHR_CKMS_A` 그대로(`v$session`), 트랜잭션 그대로 |
 
 스크립트 글은 고치기 전·후에 같은 개체의 "ALTER 대상" 글(`SourceScripts.generateAlter`, 클립보드 항목과 같은 메서드를 시험 에이전트가 직접 부름, 시스템 클립보드는
-쓰지 않음)과 수정·새 틀 창의 글을 파일로 남겨 비교했다(`D:\Tools\_scratch\commands-keep-main-session\s\text-compare.txt`): 31개 중 같음 21, 다름 10(위 절의 표:
+쓰지 않음)과 수정·새 틀 창의 글을 파일로 남겨 비교했다: 31개 중 같음 21, 다름 10(위 절의 표:
 SQL Server B의 프로시저·뷰·트리거와 수정 창, MariaDB B의 트리거와 수정 창, Oracle B의 프로시저·패키지·트리거와 수정 창).
 시험에서 연 트랜잭션은 모두 명시적으로 끝냈다(질문의 롤백, 남은 것은 시험 에이전트가 앱의 `IdleTransactionMonitor.commitOrRollback`으로 롤백). 커밋된 행은 끝까지
 DB마다 처음 1행이었다. 시험 개체는 끝에 지우고 카탈로그로 확인했다(`pg_database`·`sys.databases`·`information_schema.SCHEMATA`에 `chr_ckms%` 0개, Oracle `dba_users`·`dba_objects`에
 `CHR_CKMS%` 0개).
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\commands-keep-main-session\s\before\shots\pg-before-question.png`(지운 질문),
-`pg-before-w1.png`, `…\s\after\shots\pg-after-modify-b.png`(질문 없이 열린 수정 창: 탭 번호 B, 탐색기의 굵은 기본 DB A), `pg-after-w1.png`(W1 탭 A의 번호·열린 트랜잭션).
-로그: 같은 폴더의 `*.txt.log`.
 
 **확인하지 못한 것:** Schema Compare 스크립트 창(화면에서 비교를 돌리지 않음, 코드 읽기와 빌드만), 오류로 가기(Oracle 컴파일 오류, 같은 `openSourceScript` 길), MySQL 8.4,
 Oracle 자기 세션 창, 다시 시작·연결 끊기 뒤의 수정 창(개체에서 연 창과 같은 `setRestoredDefaults` 길). 회귀 테스트는 실행하지 않았다.
 
-**둘째 고침 뒤(같은 날, 사용자 결정 "둘 다 고친다"):** 같은 시험 서버·같은 시험 개체를 다시 만들어 이 브랜치의 둘째 커밋 빌드에서 확인했다
-(로그·글 `D:\Tools\_scratch\commands-keep-main-session\s\after2\`). MSO·MAO·ORAO는 창마다 자기 세션, MS·MA·ORA는 "쿼리 창마다 별도 연결" 안 함.
+**둘째 고침 뒤(같은 날, 사용자 결정 "둘 다 고친다"):** 같은 시험 서버·같은 시험 개체를 다시 만들어 이 브랜치의 둘째 커밋 빌드에서 확인했다.
+MSO·MAO·ORAO는 창마다 자기 세션, MS·MA·ORA는 "쿼리 창마다 별도 연결" 안 함.
 
 | 경우 | 첫 고침(`2c887213cc`) | 둘째 고침 |
 |---|---|---|
@@ -1692,7 +1659,6 @@ Oracle 자기 세션 창, 다시 시작·연결 끊기 뒤의 수정 창(개체�
 
 시험 트랜잭션은 모두 앱의 `IdleTransactionMonitor.commitOrRollback`으로 명시적으로 롤백했고(SQL Server `ALTER`도 롤백), 커밋된 행은 DB마다 처음 1행이었다. MariaDB·Oracle의
 DDL(트리거·프로시저 다시 만들기, 같은 본문)은 서버가 바로 커밋한다. 시험 개체는 끝에 지우고 카탈로그로 확인했다(네 서버 모두 0개).
-캡처(내 앱 창만): `…\s\after2\shots\pg2-execute-schema-message.png`(프로시저 실행 창의 Messages 글), `pg2-execute-after-pick.png`(스키마를 고른 뒤 결과).
 
 ### 확인 기록 (2026-11-29, 주 세션을 함께 쓰는 창의 자기 세션)
 
@@ -1714,9 +1680,6 @@ Object Explorer 메뉴 항목, F5, OS 입력 없음). 고치기 전 `752446b056`
 
 시험에서 연 트랜잭션은 모두 명시적으로 롤백했다(질문의 롤백, 남은 것은 시험 에이전트가 앱의 `IdleTransactionMonitor.commitOrRollback`으로). 커밋된 행은 처음 그대로였다
 (A 3행, B 250행). 시험 개체는 끝에 지우고 카탈로그로 확인했다(`sys.databases`·`information_schema.SCHEMATA` `chr_196%` 0개, Oracle `dba_users`·`dba_objects` `CHR_196%` 0개).
-캡처(내 앱 창만, Swing 구성 요소로 그림): `D:\Tools\_scratch\196\s\before\shots\ms-before-2-after-library.png`(탭 번호가 모두 53, DB 선택 B),
-`…\s\after\shots\ms-after-2-after-library.png`(탭 `(59)`·`(59)`·`(62)`), `ms-after-3-close-question.png`(L 닫기 질문), `ms-after-4-tabs.png`, `ms-after-5-reconnect.png`,
-`ora-after-0-leave-question.png`(떠나는 세션 질문), `ma-after-2-after-library.png`. 로그: 같은 폴더의 `*.txt.log`.
 
 **확인하지 못한 것:** MySQL 8.4(3307, MariaDB와 같은 `MySQLExecutionContext`), Invalidate/Reconnect(같은 문맥 객체를 다시 열어 묶음이 그대로, 코드 읽기),
 연결 바꾸기 뒤 새 서버의 설정을 따르는 것(코드 읽기: `release`가 `ownChosen`을 지움), 다시 시작 복원. 회귀 테스트는 실행하지 않았다.
@@ -1743,10 +1706,6 @@ SQL Server는 수동 커밋에서 `ALTER PROCEDURE`·`CREATE VIEW`가 실행한 
 (고치기 전에도 같음: 공유 창이면 W1의 트랜잭션, 지금은 그 창의 세션). 시험에서는 그 트랜잭션을 롤백해 풀었다.
 시험에서 연 트랜잭션은 모두 앱의 `IdleTransactionMonitor.commitOrRollback`으로 명시적으로 롤백했다. 고치기 전 MariaDB에서 커밋된 행(위 표)은 시험 개체에서 지우고 트리거를 다시 만들었다.
 시험 개체는 끝에 지우고 카탈로그로 확인했다(`sys.databases`·`information_schema.SCHEMATA`·`pg_database` `chr_197%` 0개, Oracle `dba_users`·`dba_objects` `CHR_197%` 0개).
-글: `D:\Tools\_scratch\197\s\before\*.sql`, `…\s\after\*.sql`. 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
-`…\s\before\shots\ms-before-1-after-failed-modify.png`(수정 창·W1 모두 B), `ms-before-2-w1.png`, `ma-before-*.png`, `ora-before-*.png`,
-`…\s\after\shots\ms-after-1-after-failed-modify.png`(수정 창 탭 `(55)` B, W1 탭 `(53)`), `ms-after-2-w1.png`(W1 A·열린 트랜잭션), `ms-after-3-tabs.png`, `ma-after-1-*.png`, `ora-after-*.png`.
-로그: 같은 폴더의 `*.txt.log`.
 
 **확인하지 못한 것:** Schema Compare 스크립트 창(화면에서 비교를 돌리지 않음, 코드 읽기와 빌드만), Go to Source·오류로 가기(Oracle 패키지, 같은 `openSourceScript` 길),
 MySQL 8.4(MariaDB와 같은 `MySQLExecutionContext`), "단일 연결" 연결(PR 404와 같이 자기 세션을 연다, 코드 읽기), 연결 끊기·다시 연결 뒤의 수정 창(PR 404의 `ownChosen`).
@@ -1772,10 +1731,6 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
 창의 글은 고치기 전후 같다(`USE chr_199_b` / `GO` / 정의 / `GO`). 고친 창에서 `USE`는 "Changed database context to 'chr_199_b'."만 냈다(세션은 이미 B).
 시험에서 연 트랜잭션은 모두 명시적으로 롤백했다(닫기 질문의 롤백, 앱의 `IdleTransactionMonitor.commitOrRollback`). 시험 개체는 끝에 지우고 카탈로그로 확인했다
 (`sys.databases`·`information_schema.SCHEMATA`·`pg_database` `chr_199%` 0개, Oracle `dba_users`·`dba_objects` `CHR_199%` 0개).
-글과 로그: `D:\Tools\_scratch\scripting-create-own-session\s\before\`, `…\s\after\`(`*.sql`, `*.txt.log`). 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
-`…\s\before\shots\ms-before-1-create-window-after-run.png`(CREATE 대상 창 탭 `(63)`, B), `ms-before-2-w1.png`(W1 `chr_199_b, 63`, 열린 트랜잭션),
-`…\s\after\shots\ms-after-0-create-window-before-run.png`(실행 전 `(53)`), `ms-after-1-create-window-after-run.png`(창 탭 `(52)`, B), `ms-after-2-w1.png`(W1 `(53)` `chr_199_a, 53`, 열린 트랜잭션),
-`ms-after-3-close-question.png`(닫기 질문, 그 창의 세션만), `ms-after-4-gensql-window-after-run.png`(SQL 생성 ▸ DDL 창 탭 `(58)`).
 
 **확인하지 못한 것:** 연결 끊기·다시 연결 뒤의 창(#196의 `ownChosen`, 같은 길), MySQL 8.4·"단일 연결" 연결(코드 읽기), 탭을 실제로 닫는 동작(질문은 `confirmEndSession`을 직접 불러 봄),
 삭제 미리 보기 글과 Schema Compare 글의 실행(위 "바꾸지 않은 길", 실행하지 않음). 회귀 테스트는 실행하지 않았다.
@@ -1806,13 +1761,7 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
 
 시험에서 연 트랜잭션은 모두 명시적으로 끝냈다(앱의 `IdleTransactionMonitor.commitOrRollback`으로 롤백, 잠금을 쥔 관리 세션은 `ROLLBACK`). MariaDB 고치기 전 W1의 `INSERT`는
 서버가 커밋했다(위 표). 시험 개체는 끝에 지우고 카탈로그로 확인했다(`sys.databases`·`information_schema.SCHEMATA`·`pg_database` `chr_202%` 0개, Oracle `dba_users`·`dba_objects`
-`CHR_202%` 0개). 글과 로그: `D:\Tools\_scratch\preview-scripts-own-session\s\before\`, `…\s\after\`(`*.sql`, `*.txt.log`), 지우기 증거 `…\cleanup-proof.log`.
-캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림): `…\s\before\shots\ms-before-1-delete-window-after-cancel.png`(창 탭 `(66)`, B),
-`ms-before-2-w1.png`(W1 `chr_202_b, 66`), `ms-before-3-security-window-after-run.png`(보안 창 `(66)`, B), `ma-before-1-event-window-after-run.png`(MA 창 B),
-`…\s\after\shots\ms-after-0-delete-window-before-run.png`(실행 전 `(66)`), `ms-after-1-delete-window-after-cancel.png`(창 탭 `(68)`, B), `ms-after-2-w1.png`(W1 `(66)` `chr_202_a, 66`),
-`ms-after-3-security-window-after-run.png`(보안 창 `(72)`), `ms-after-4-security-two-db-window.png`(두 DB 보안 창 `(56)`, C), `ms-after-5-delete-two-db-window.png`(두 DB 삭제 창 `(59)`),
-`ms-after-6-call-two-db-window.png`(두 DB CALL 창 `(60)`), `ma-after-1-event-window-after-run.png`(MA 창 `(66761)`), `ora-after-1-delete-window-after-run.png`(ORA 창 `(98)`),
-`pg-after-1-delete-windows-after-run.png`(PGS 창들 공유 세션).
+`CHR_202%` 0개).
 
 **확인하지 못한 것:** SQL Server 복원 ▸ 스크립트 ▸ 새 쿼리 창(백업 파일이 없어 화면에서 열지 않음, 코드 읽기와 빌드만), 실제 보안 대화상자의 격자(문장은 시험이 만들어
 `applyScript`에 넘김, 글 모양은 `SQLServerSecurityDialect`와 같음), 로그인의 사용자 매핑(로그인을 만들지 않음, DB 둘 문장으로 대신함), 이름 바꾸기·새 개체 대화상자의 미리 보기
@@ -1839,11 +1788,7 @@ PGO(같은 서버, 창마다 자기 세션), MS(SQL Server 2022)·MA(MariaDB 11.
 
 연결 끊기 질문은 전처럼 B 창의 트랜잭션(SELECT가 연 조회 트랜잭션)도 물었다. 시험 트랜잭션은 모두 질문의 커밋·롤백이나 앱의 `IdleTransactionMonitor.commitOrRollback`
 롤백으로 끝냈다(커밋한 것은 모든 탭 닫기의 B `9` 하나). 시험 DB는 끝에 지우고 카탈로그로 확인했다(`pg_database`·`sys.databases`·`SCHEMATA`의 `chr_212%` 0개).
-로그·캡처: `D:\Tools\_scratch\close-shared-db-tx\s\before\`, `…\s\after\`(`*.txt.log`, `*-server.log`). 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림):
-`…\s\before\shots\before-after-closing-b-window.png`(B 창을 닫은 뒤 남은 W1: A의 세션만 보임), `…\s\after\shots\after-close-b-window-question.png`(닫기 질문),
-`after-close-all-question.png`, `after-change-connection-question.png`, `after-close-separate-window-question.png`.
-`0fae35f932`(#411·#412·#413 병합 뒤) 위로 옮긴 빌드에서 B 창 닫기를 한 번 더 확인했다: 같은 질문, 롤백 뒤 `Main <chr_212_b>` `idle`, xid 없음, B 2행
-(`…\s\rebased\r-1.txt.log`, `r-1-server.log`, `shots\rebased-close-b-window-question.png`).
+`0fae35f932`(#411·#412·#413 병합 뒤) 위로 옮긴 빌드에서 B 창 닫기를 한 번 더 확인했다: 같은 질문, 롤백 뒤 `Main <chr_212_b>` `idle`, xid 없음, B 2행.
 
 **확인하지 못한 것:** PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase` 인스턴스라 같은 길, 코드 읽기), 100% 배율, 영어 글(키만 추가, 화면에서 보지 않음),
 Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테스트는 실행하지 않았다.
@@ -1871,12 +1816,7 @@ Windows 11, 150%, 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 �
 | ORAN 공유 | 창 = 주 세션 `CHR_216_A`, 성공 | 같음 |
 
 시험 연결은 모두 자동 커밋이라 연 트랜잭션이 없었다. 시험 DB·사용자는 끝에 앱을 멈춘 뒤 지우고 카탈로그로 확인했다(`sys.databases`·`pg_database`·두 `SCHEMATA`의 `chr_216%` 0개,
-Oracle `dba_users`·`dba_objects` `CHR_216%` 0개). 글과 로그: `D:\Tools\_scratch\drop-database-preview-window\s\before\`, `…\s\after\`(`*-window.sql`, `*.txt.log`),
-지우기 증거 `…\cleanup-proof.log`. 캡처(내 앱 창만, Swing 구성 요소로 그림, 서버 주소는 가림): `…\s\before\shots\ms-before-1-own-window-after-run.png`(창 `(60)` `chr_216_x1`, 3702),
-`pg-before-1-own-window-after-run.png`, `pgn-before-shared-window-after-run.png`, `ma-before-own-window-after-run.png`(창 DB 빈칸), `ora-before-own-window-after-run.png`(`CHR_216_X1`),
-`…\s\after\shots\ms-after-own-window-before-run.png`·`ms-after-own-window-after-run.png`(창 `(80)` `chr_216_a`, 성공), `msn-after-shared-window-after-run.png`,
-`pg-after-own-window-after-run.png`·`pgn-after-shared-window-after-run.png`(A, 55006 "being accessed"), `ma-after-own-window-after-run.png`, `my-after-own-window-after-run.png`,
-`ora-after-own-window-after-run.png`, `oran-after-shared-window-after-run.png`.
+Oracle `dba_users`·`dba_objects` `CHR_216%` 0개).
 
 **확인하지 못한 것:** 수동 커밋 연결(SQL Server `DROP DATABASE`는 사용자 트랜잭션 안에서 돌 수 없음: 수동 커밋 창에서의 실행은 시험하지 않음), 연결의 기본 DB가 지우는 X인 경우
 (창·실행 모두 X에서 돌아 전처럼 실패할 것, 코드 읽기), "기존 연결 닫기"를 고른 SQL Server 삭제 창, PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase`, 코드 읽기),

@@ -180,16 +180,15 @@ Chromite가 꺼져 있어도 돌게 하려면: (1) 헤드리스 실행기(작업
 
 ## 확인 (2026-11-12)
 
-이 브랜치의 빌드를 개인 작업 공간·설정·데이터 폴더(`D:\Tools\_scratch\task-scheduling\`)로 실행하고, 그 프로세스에 붙인 스크래치 시험 도구가 모델 API와 Swing 부품을
+이 브랜치의 빌드를 개인 작업 공간·설정·데이터 폴더로 실행하고, 그 프로세스에 붙인 스크래치 시험 도구가 모델 API와 Swing 부품을
 직접 불렀다(OS 입력 없음, 화면은 앱 창을 그 창 자신에게 그려 저장). 시험 DB는 GCP 시험 VM의 PostgreSQL 17·SQL Server 2022에 만든 `chr_task_scheduling`이고 끝나고 지웠다.
-클라이언트 도구: `pg_dump`·`psql`은 `D:\Tools\pgsql-17\pgsql\bin`(로컬 클라이언트), `mysqldump`·`sqlplus`는 이 PC에 없어 실행하지 않았다.
-증거: `D:\Tools\_scratch\task-scheduling\`(`logs\ops.log`, `logs\step*.txt`, `shots\`).
+클라이언트 도구: `pg_dump`·`psql`은 `…\pgsql\bin`(로컬 클라이언트), `mysqldump`·`sqlplus`는 이 PC에 없어 실행하지 않았다.
 
 | # | 확인 | 결과 |
 |---|---|---|
 | 1 | SQL Server `dbo.src` → CSV(`ms_src_${timestamp}`), 매분 | 19:19~19:29 매분 성공, 파일 `ms_src_202611121919`…`…1923` 생김, 마지막 결과 "성공(예약)", 다음 실행 열 "11-12 19:2x", 실행 기록의 시작한 것 `Chromite scheduler` |
 | 2 | PostgreSQL `public.src` → CSV, 매분 | 같음(`pg_src_…`) |
-| 3 | pg_dump 백업, 파일 이름 `pgdump-${database}-${timestamp}.backup`, 일정 대화상자에서 매분으로 켬 | 19:19~19:23 다섯 번 성공, 승인 질문 없음. 로그 "Run without asking (the schedule was turned on for this task): …pg_dump.exe … --file …pgdump-chr_task_scheduling-202611121923.backup". 대화상자에 명령줄과 안내 줄(`shots\ko-schedule-pg-backup.png`) |
+| 3 | pg_dump 백업, 파일 이름 `pgdump-${database}-${timestamp}.backup`, 일정 대화상자에서 매분으로 켬 | 19:19~19:23 다섯 번 성공, 승인 질문 없음. 로그 "Run without asking (the schedule was turned on for this task): …pg_dump.exe … --file …pgdump-chr_task_scheduling-202611121923.backup". 대화상자에 명령줄과 안내 줄 |
 | 4 | psql 복원(평문) 일정 켜기 | 확인을 누르면 "일정 켜기"에 모델의 복원 확인 문구(데이터베이스 … 복원하려고 합니다), 켜기 → 19:47~19:55 매분 성공, 질문 없음, 로그 "The task's confirmation was given when its schedule was turned on". 둘째 세션 `restored` 행이 실행마다 늘어남 |
 | 5 | 테이블 복사(PostgreSQL `public.src` → `tgt.src`, 넣기 전 비우기) 일정 켜기 | "일정 켜기"에 "넣기 전에 대상 테이블을 비웁니다." → 켜기 → 19:55 성공, 둘째 세션 `tgt.src` = 1,2,3(미리 넣은 99 없음) |
 | 6 | 5의 작업을 고침(비우기 끔) | 일정 열 "매분(실행 안 함: 일정을 켠 뒤 작업이 바뀌어 …다시 켜십시오.)", 다음 실행 없음, 실행하지 않음 |
@@ -205,11 +204,11 @@ Chromite가 꺼져 있어도 돌게 하려면: (1) 헤드리스 실행기(작업
 | 16 | 일정 제거 | 일정·다음 실행 열이 빔, `tasks.json`에서 `schedule` 빠짐 |
 | 17 | 연결이 이 PC에 없는 작업 | "매분(실행 안 함: 작업의 연결이 이 컴퓨터에 없습니다.)", 실행 기록 없음 |
 | 18 | 다시 시작 | 앱을 끄고(19:32) 19:44에 다시 켬 → 일정이 돌아옴, 몰아서 실행하지 않음, 다음 실행 열 "11-12 19:45 · 놓침 11-12 19:44(Chromite가 꺼져 있었음)" |
-| 19 | 실행 중에 끝내기 | "실행 중인 작업" 질문에 "예약 작업 ms-slow"와 "데이터베이스 작업"(`shots\ko-exit-running-jobs.png`), 멈추고 끝내기 → 작업 로그 "Task 'ms-slow' … canceled after 78557 ms", 앱이 끝남. `WAITFOR` 뒤의 INSERT는 실행되지 않음(둘째 세션 행 수 그대로) |
+| 19 | 실행 중에 끝내기 | "실행 중인 작업" 질문에 "예약 작업 ms-slow"와 "데이터베이스 작업", 멈추고 끝내기 → 작업 로그 "Task 'ms-slow' … canceled after 78557 ms", 앱이 끝남. `WAITFOR` 뒤의 INSERT는 실행되지 않음(둘째 세션 행 수 그대로) |
 | 20 | 연결 끊은 뒤 | PostgreSQL 연결을 끊은 뒤 다음 예약 실행(복원·복사)이 저장된 암호로 다시 연결해 성공. 끊는 바로 그 순간 시작한 실행 하나는 "Cannot find database for restoring"으로 실패(19:53) |
 | 21 | Query Library 예약(매분, 조건 rows > 0) | 같은 스케줄러로 19:49~19:52 매분 실행, 기록 `ALERT 3개 행; 조건 충족: 행 수 > 0` |
-| 22 | 일정 대화상자의 경고 | 수동 커밋 연결의 스크립트 작업: "이 작업은 다음 때문에 예약 실행이 실패할 수 있습니다: - 'MS manual' 연결은 수동 커밋이라 …"(`shots\ko-schedule-warning.png`) |
-| 22b | 일정 대화상자·"일정 켜기"·목록, 한국어·영어, 라이트·다크(150%) | 배율을 넣어 그린 캡처 `shots\ko-light-schedule-backup.png`, `ko-light-scaled-warning.png`, `ko-light-confirm-restore.png`, `ko-light-main.png`, `en-dark-*.png`(`ko-dark-*`, `en-light-*`는 배율 없이 그려 글 끝이 잘려 보임): 명령줄과 `# …pgdump-${database}-${timestamp}.backup` 줄, 경고, 복원 확인 문구(두 줄로 시작), 목록 아래 "사용 중인 일정 1개. 다음: …" |
+| 22 | 일정 대화상자의 경고 | 수동 커밋 연결의 스크립트 작업: "이 작업은 다음 때문에 예약 실행이 실패할 수 있습니다: - 'MS manual' 연결은 수동 커밋이라 …" |
+| 22b | 일정 대화상자·"일정 켜기"·목록, 한국어·영어, 라이트·다크(150%) | 배율을 넣어 그린 캡처: 명령줄과 `# …pgdump-${database}-${timestamp}.backup` 줄, 경고, 복원 확인 문구(두 줄로 시작), 목록 아래 "사용 중인 일정 1개. 다음: …" |
 | 23 | 인터넷 | 드라이버는 이미 있고, 내려받기 요청은 가드가 거절한다(코드 경로). 시험 중 바깥으로 나간 요청 없음(로컬 DB 터널과 VM만) |
 
 확인 중 고친 것: 일정 대화상자의 안내 글과 명령줄을 고정 폭으로 줄 바꿈(창을 맞추기 전에 높이를 알게, 같은 최소 크기. 처음 판은 창 높이가 모자라 글이 잘렸다.

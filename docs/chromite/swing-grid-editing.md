@@ -111,7 +111,7 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   - 글자: 고급 복사와 같은 코드(`appendDelimited`)에 탭, 따옴표 "필요할 때", NULL 글자 `NULL`(전과 같음)을 넘긴다. 탭·줄바꿈(`\n`, `\r`)·`"`가 든 값만 큰따옴표로 감싸고
     안의 `"`는 두 번 쓴다. 다른 값, 열 순서, 마지막 줄 끝에 줄바꿈 없음(칸 하나는 값만)은 전과 같다. 머리글 줄도 같은 규칙.
   - HTML 표: 모든 값을 이스케이프(`& < > "`)하고 줄바꿈(`\r\n`, `\n`, `\r`)은 `<br style="mso-data-placement:same-cell">`로 쓴다. 그냥 `<br>`은 엑셀이 다음 행으로
-    넘기고, 날 줄바꿈은 공백이 된다(사실 확인 `D:\Tools\_scratch\v189\run\excel-html.log`). 머리글은 `<th>`. 전송 객체는 SQL 편집기의 HTML 복사와 같은
+    넘기고, 날 줄바꿈은 공백이 된다. 머리글은 `<th>`. 전송 객체는 SQL 편집기의 HTML 복사와 같은
     `SqlTextTools.HtmlSelection`(HTML과 글자 두 형식).
   - 칸 글자가 값의 일부인 LOB는 전처럼 DB 없이 얻을 수 있는 전문(`getCopyData`)이다. 복사하는 동안 모델이 전문을 주던 `copyTexts`는 지웠다.
 - 같은 원인의 다른 표: 결과 값을 보이는 레코드 보기, 집계 패널, 배열·구조체·hstore 대화상자의 항목 표, 참조 값 고르기 표도 Swing 기본 표 복사였다.
@@ -311,7 +311,7 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
   | SQL Server | (조회가 연 쥔 것 없는 트랜잭션: 11 ms, 왕복 1) | 8 ms(왕복 1) | 11 ms |
   | MariaDB | 272 ms(`DO 0`, `innodb_trx` 두 번 읽기와 그 사이 0.11초 대기) | 60 ms(왕복 1) | 121 ms |
 
-  같은 측정에서 `SELECT 1` 왕복 중앙값은 네 DB 모두 약 60 ms(최솟값 8~60 ms, 시험 VM 터널). 20번 반복의 중앙값, `s\review\*-x7-probe.txt.log`.
+  같은 측정에서 `SELECT 1` 왕복 중앙값은 네 DB 모두 약 60 ms(최솟값 8~60 ms, 시험 VM 터널). 20번 반복의 중앙값.
   조회만 한 트랜잭션은 질문 하나로 판단하지 않는다(`isReadOnly`는 DB의 답과 쿼리 관리자의 문장을 함께 본다).
 - 실패하면 `rollback(session, null)`로 트랜잭션 전체를 롤백하고 `OWN`을 알린다(서버가 이미 끝냈어도 끝낼 것이 저장의 것뿐이므로 같다). 성공한 저장은 전처럼
   저장의 변경을 쥔 열린 트랜잭션을 남긴다(사용자가 커밋).
@@ -335,7 +335,6 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 `'bad'`로 고친 UPDATE. (a) 그 UPDATE 하나, (b) 새 행 50의 INSERT(성공) 뒤 그 UPDATE. 그 전 작업 = 표에서 저장한 새 행 10, 또는 창에서 실행한
 `UPDATE … SET v = 'typed' WHERE id = 3`. 세션이 보는 값과 서버 트랜잭션(Oracle `dbms_transaction.local_transaction_id`, PostgreSQL
 `pg_current_xact_id_if_assigned()`, SQL Server `@@TRANCOUNT`, MariaDB `information_schema.innodb_trx`)은 창의 JDBC 연결에서 직접 읽었다(쿼리 관리자 기록 없음).
-증거: `D:\Tools\_scratch\result-set-save-own-rollback\s\before\`, `…\s\after\`, 검토 반영 뒤 `…\s\review\`(스크립트 `*.txt`, 결과 `*.txt.log`, 그림 `shots\`).
 
 | 경우(수동 커밋) | 전(네 DB 같음) | 후(네 DB 같음) |
 |---|---|---|
@@ -361,12 +360,11 @@ UPDATE)가 묻지 않고 롤백되었다. 알림은 "이번 저장의 문을 롤
 #### 확인 (2026-12-07, #293)
 
 전 = `origin/command` 5025e64b1d 빌드, 후 = 이 브랜치 빌드. 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트(OS 입력 없음), 한국어(질문은 영어로도).
-저장점을 만들 수 없는 드라이버는 시험용으로만 만든 JDBC 대리 드라이버다(저장소 밖 `D:\Tools\_scratch\save-no-savepoint-ask\proxy\`, 커밋하지 않음,
+저장점을 만들 수 없는 드라이버는 시험용으로만 만든 JDBC 대리 드라이버다(커밋하지 않음,
 시험 뒤 등록 지움). 시험 VM PostgreSQL에 위임하고 `setSavepoint`에서 `SQLFeatureNotSupportedException`을 던진다. 실패한 문장만 실패하는 드라이버
 (`autosave=always`를 넣음, "px")와 실패가 트랜잭션을 중단시키는 드라이버(넣지 않음, "pa") 둘이다. DB `chr_293`의 `chr_293_t`(`v`에 `'bad'`를 거부하는 CHECK),
 수동 커밋. c1 = 창에서 실행한 `UPDATE … SET v = 'typed' WHERE id = 3` 뒤 행 2를 `'bad'`로 고친 저장(첫 문장에서 실패), c2 = 같은 UPDATE 뒤 새 행 50의
 INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의 저장). 서버 상태는 창의 JDBC 연결에서 `pg_current_xact_id_if_assigned()`로 읽었다.
-증거: `D:\Tools\_scratch\save-no-savepoint-ask\s\before\`, `…\s\after\`, `…\s\after2\`(자동 커밋), `…\s\en\`, 질문 그림 `question-ko.png`·`question-en.png`.
 
 | 경우(px) | 전 | 후 |
 |---|---|---|
@@ -418,7 +416,6 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 5초 잠). 경우마다 새 행 30개(id 100~129)를 저장하고 취소한 뒤, 표가 남긴 변경을 다시 저장했다. 그 전 작업 = 창에서 실행한 `UPDATE … SET v = 'typed' WHERE id = 3`.
 취소는 저장 Job의 `cancel()`(진행 대화상자 경우는 그 대화상자의 취소 단추)로, 사이 = 저장 시작 1초 뒤(SQL Server 후 빌드는 0.12초: 30문장이 약 0.3초에 끝남),
 실행 중 = 첫 문장(트리거) 1.5초 뒤, 마지막 뒤 = 모든 문장이 실행된 직후. 세션이 보는 값과 서버 트랜잭션은 창의 JDBC 연결에서 직접 읽었다.
-증거: `D:\Tools\_scratch\canceled-save-own-statements\s\before\`, `…\s\after\`, `…\s\en-before\`, `…\s\en-after\`(스크립트 `*.txt`, 결과 `*.txt.log`, 그림 `shots\`).
 
 | 경우(수동 커밋, 그 전 작업 있음) | 전 | 후 |
 |---|---|---|
@@ -552,7 +549,6 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 `CHR_300_S.CHR_300_T`, PostgreSQL DB `chr_300`의 `chr_300_t`(행 1~3, `v`에 `DEFERRABLE INITIALLY DEFERRED` 고유 제약), SQL Server·MariaDB DB `chr_300`의
 `chr_300_t`(지연 제약 없음). 경우마다 창에서 `UPDATE … SET v = 'typed' WHERE id = 3`(그 전 작업)을 실행하고, 새 행 100('one', 지연 고유 위반)·101을 넣었다.
 세션이 보는 값과 트랜잭션은 창의 JDBC 연결에서, 표는 다른 연결에서 읽었다.
-증거: `D:\Tools\_scratch\commit-failed-says-what-is-true\s\before\`, `…\s\after\`(스크립트 `*.txt`, 결과 `*.txt.log`, 그림 `shots\`).
 
 | 경우 | 전 | 후 |
 |---|---|---|
@@ -584,7 +580,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 ## 확인 (2026-11-08)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`, `python tools/rename/gate.py` → `ALL GATES PASSED`.
-- 실행: 빌드한 Swing 제품을 `D:\Tools\_scratch\chromite-p4-grid-editing`에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다.
+- 실행: 빌드한 Swing 제품을 작업 폴더에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다.
   화면 조작은 실행 중인 앱 안의 시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 했다(OS 입력·앞 창 없음). DB 값은 앱 밖의 다른 세션
   (`docker exec`의 psql·sqlcmd·mariadb·sqlplus)으로 확인했다. 시험 객체는 공용 Docker DB에 만들고(PostgreSQL 스키마 `p4ge`, SQL Server DB `chr_p4ge`,
   MariaDB DB `chr_p4ge`, Oracle `SYSTEM.CHR_P4GE_ITEMS`) 끝난 뒤 지웠다. 확인 중 고친 것은 패치한 같은 번들로 다시 확인한 뒤 마지막에 전체 빌드했다.

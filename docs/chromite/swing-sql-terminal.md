@@ -103,7 +103,7 @@ Query Library 쿼리 `SELECT id, name, price FROM dbo.fu3_items WHERE price > :m
 | 한국어(745, `Item 49`) | `SQL> SELECT … :min_price … :prefix …` 아래 `-- :min_price = 745`, `-- :prefix = Item 49`, 3행 표, `(3개 행 적용됨)` |
 | 영어(0, `Item 5`) | `-- :min_price = 0`, `-- :prefix = Item 5`, 1행 표, `(1 row affected)` |
 
-캡처: `D:\Tools\_scratch\chromite-followups-3\shots\ql-28-terminal-ko.png`, `ql-28-terminal-en.png`. 기록 미리 보기는 같은 메서드로 바꾸었고 글자는 전과 같다(코드로 확인).
+기록 미리 보기는 같은 메서드로 바꾸었고 글자는 전과 같다(코드로 확인).
 
 ## 변경 이력
 

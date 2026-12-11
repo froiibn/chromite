@@ -175,7 +175,7 @@ DB 선택·실행 계획·연결 바꾸기·커밋 방식 꺼짐. 끝나면 "쿼
 | 다음 행이 실패(표를 지운 뒤) | PostgreSQL | (확인 안 함) | 스피너 → "쿼리가 완료되었지만 오류가 있습니다.", 뷰어 "읽기 실패: … 42P01 …", Messages에 오류, 표 200행 유지 |
 
 전·후 모두 같은 것: 표 행 수·행 번호(마지막 100,000)·세로 스크롤 범위(2,400,000), 상태 표시줄 행 수, "더 있음"과 링크, 열 너비, Text 탭(20,000행 한도 문구),
-첫 200행과 다시 실행. 캡처: `D:\Tools\_scratch\fetch-all-display\s\before|after\shots\`.
+첫 200행과 다시 실행.
 
 ### 레코드 보기
 
@@ -201,7 +201,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   셀 하나만 골라도 번호 칸이 함께 칠해져 선택이 번호 열까지 이어졌다가 끊긴 것처럼 보였다(사용자 #4). 그 칠하기만을 위해 있던 표의 선택·포커스 리스너도 지웠다.
   번호를 누르면 그 행 전체를 고르는 동작(가로 스크롤 없이)은 그대로다. 열 전체 선택은 머리글 이름 자리를 누른다([swing-grid-column-filters.md](swing-grid-column-filters.md) "머리글 누르기").
   확인(2026-11-08, 앱 안 시험 에이전트): 칸 3행×3열 선택, 행 번호 클릭(그 행 7열 모두 선택), 표가 포커스를 잃은 상태에서 번호 칸 렌더러 바탕이 모두 그리드 바탕(#ffffff),
-  글자 #73767c. 캡처 `D:\Tools\_scratch\grid-header\shots\4-1-cells-selected.png`, `4-2-row-selected.png`.
+  글자 #73767c.
 - **NULL 표시:** C단계 그대로 `NULL`을 보조 글자색으로 그린다(문자열 "NULL"과 구분). 레코드 보기와 값 패널도 같다.
 - **날짜·숫자 형식:** 표의 표시 문자열은 C단계부터 열의 값 처리기 `getValueDisplayString(…, DBDDisplayFormat.UI)`로 만들고, 값 처리기는 연결의 데이터 형식 프로필
   (`DBDDataFormatterProfile`, SWT 설정 화면의 Data Formats)을 쓴다. 그래서 SWT 그리드와 같은 형식이다. 값 패널은 SWT 패널처럼 편집 형식(`DBDDisplayFormat.EDIT`, 전체 정밀도)이다.
@@ -243,7 +243,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
     (`ResultSetCellContent.readPreview`, 수신기의 Job 스레드). 글자는 `content.memory.maxsize`만큼 + `...`, 이진은 표의 이진 표시 길이(`resultset.binary.stringMaxLength`)만큼.
     읽은 적 없는 LOB(1,000,000자 이상 CLOB, 기본 설정의 BLOB, SQLXML·XMLTYPE)는 칸마다 서버를 부르지 않도록 자리 표시를 둔다.
   - 모델의 `JDBCContentLOB.getLoadedContents`(새 메서드): 읽어 둔 내용을, 읽지 않았으면 null을 준다. `getContents`와 달리 DB를 읽지 않는다.
-- 미리 보기 결정과 비용: 링크만(자리 표시 유지)과 미리 보기+링크 가운데 미리 보기+링크를 골랐다(대안 캡처: `ko-alt-placeholder-link.png`).
+- 미리 보기 결정과 비용: 링크만(자리 표시 유지)과 미리 보기+링크 가운데 미리 보기+링크를 골랐다.
   - 임시 파일 CLOB: 칸마다 로컬 파일에서 최대 10,000자를 읽는다(서버 호출 없음). 칸 하나가 메모리에 두는 글자는 10,000자 미만 CLOB이 이미 두는 만큼을 넘지 않는다.
     500행×20,000자 CLOB: 읽기 24.5초 → 25.4초(같은 네트워크로 잰 한 번씩, 대부분 서버에서 임시 파일로 받는 시간), 힙 +2MB → +6MB, 끝까지 내리기 55 → 65ms, 내리는 동안 문장 0개.
   - 읽지 않은 LOB: 미리 보기에는 칸마다 서버 왕복이 필요하다. 하지 않는다.
@@ -290,7 +290,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   - 연결을 끊은 뒤(결과는 남음): 읽지 않은 CLOB·BLOB 링크는 패널에 기존 문구 "값을 읽지 못했습니다: … ORA-17008"을 보이고 예외는 없다. 임시 파일 CLOB은 그대로 읽힌다.
   - 정렬(표 안)·필터(서버 다시 읽기) 뒤에도 링크가 맞는 칸에 남고 눌러 열린다. 글자 밖 누르기·Ctrl+누르기는 고르기만, 보통 칸의 F2(읽기 전용)는 아무 일 없음, Shift+Enter는 위 행으로(전과 같음).
   - 편집: 링크 칸을 패널에서 고쳐 Apply하면 보통 칸(바뀐 바탕), 변경 취소로 다시 링크. 파일로 저장은 값 전체(50,000·1,200,000자, 서버와 같은 SHA-256).
-  - 테마: 라이트 `#315fbd`, 다크 `#6b9bfa`(design-spec `text.link`). 캡처는 `D:\Tools\_scratch\grid-lob-full-text\sheets\`.
+  - 테마: 라이트 `#315fbd`, 다크 `#6b9bfa`(design-spec `text.link`).
 - 찾았지만 고치지 않은 것(범위 밖): Altibase 자동 커밋 연결에서 CLOB이 길이와 관계없이 칸 오류가 되는 것(`AltibaseCLOBValueHandler`의 안내 문구 대신 읽기 오류)과
   BLOB 패널이 멈추는 것. SQL Server·PostgreSQL·MariaDB의 긴 문자열 형식은 드라이버가 문자열로 주어 1,200,000자도 칸 글자로 메모리에 둔다(기존 동작).
 

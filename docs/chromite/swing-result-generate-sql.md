@@ -106,7 +106,7 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
 ## 확인 (2026-11-08)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`, `python tools/rename/gate.py` → `ALL GATES PASSED`.
-- 실행: 빌드한 제품을 `CHROMITE_DATA`와 작업 공간을 `D:\Tools\_scratch\chromite-sql-from-results`에 두고 열었다. 화면 조작은 실행 중인 앱 안의
+- 실행: 빌드한 제품을 `CHROMITE_DATA`와 작업 공간을 시험 폴더에 두고 열었다. 화면 조작은 실행 중인 앱 안의
   시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 했다(OS 입력·앞 창 없음). 시험 테이블(`p5_items`: 기본 키, 한글·작은따옴표 문자열, NULL,
   날짜, LOB·이진 값, SQL Server는 IDENTITY 열 `seq` / `p5_nokey`: 키 없음)은 공용 Docker DB에 만들고(PostgreSQL·SQL Server·MariaDB DB `chr_sqlgen`,
   Oracle `SYSTEM.CHR_SQLGEN_*`) 끝난 뒤 지웠다.

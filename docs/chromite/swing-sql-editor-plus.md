@@ -289,7 +289,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 | SQL Server | 두 문장: 결과 5행·1행, 계획 2개(실제 / 예상 행, 실행 횟수), 계획 결과 집합은 행 수에 없음(이전과 같음) |
 | PostgreSQL | 연결 전 토글 켜고 실행: 계획 탭에 지원 안 함 이유. 연결 뒤 토글·도구 막대 단추 꺼짐, 도구 설명이 이유(영어·한국어) |
 
-화면: `D:\Tools\_scratch\actual-plan-more-dbs\shots\`(en/ko Oracle 그래픽·트리·원본, Altibase 그래픽·원본·트리, PostgreSQL 꺼진 토글). 회귀 테스트는 실행하지 않았다.
+회귀 테스트는 실행하지 않았다.
 
 ### 실제 계획 토글 점검 (2026-11-12, 앱 변경 #58)
 
@@ -399,8 +399,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 | 탭 전환 PostgreSQL ↔ SQL Server(켜짐) | 새로 고치지 않은 상태로 바로 꺼짐 ↔ 켜짐·눌림, 메뉴 항목도 같음 |
 | 서버 없는 창 | 켜짐. 켜 둔 채 PostgreSQL을 고르면 꺼짐·눌리지 않음, SQL Server를 고르면 켜짐. 켜 둔 채 F5 → 실행 중 PostgreSQL 고름: 결과 1행, 계획 없음 |
 
-화면: `D:\Tools\_scratch\actual-plan-unsupported\shots\`(밝은·어두운 테마 × 100%·150%, PostgreSQL 꺼짐·SQL Server 켜짐·Oracle 꺼 둠·서버 없음 도구 막대와
-단추 4배 확대). 꺼진 단추는 FlatLaf의 꺼진 아이콘·글자 색이고, 이 변경 전 연결 뒤 꺼질 때와 같은 모양이다. 회귀 테스트는 실행하지 않았다(사용자 요청 없음).
+꺼진 단추는 FlatLaf의 꺼진 아이콘·글자 색이고, 이 변경 전 연결 뒤 꺼질 때와 같은 모양이다. 회귀 테스트는 실행하지 않았다(사용자 요청 없음).
 
 ### 쿼리 기록
 
@@ -550,7 +549,6 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 | 매개변수 | `:cid`, `:cname`(같은 이름 두 번은 한 줄) 값 입력 후 2행 결과, 값이 `parameter-bindings.xml`에 저장되고 다음 실행에 미리 채워짐 |
 | 상태 줄 | 서버, 사용자, DB/스키마, 시간, 행 수, Ln/Col |
 
-화면(작업 폴더 `D:\Tools\_scratch\sql-editor-plus\shots\`): 밝은 테마 b01·b03·b04·b05·c01·d01·f01–f06, 어두운 테마 d02–d06·e01–e05.
 회귀 테스트는 실행하지 않았다.
 
 ## 확인 — 여러 문장 템플릿과 자기 이름 (2026-11-28, VOC V190)
@@ -571,7 +569,7 @@ Oracle 1521)에서 SELECT와 빈 PL/SQL 블록만 썼다.
 | 저장, 다시 시작 | 내용 그대로 | 같음(저장 형식은 바꾸지 않음) |
 
 되돌리기(Ctrl+Z)는 두 자리를 함께 되돌리고 세션을 끝낸다. 그 뒤의 입력은 한 자리에만 들어간다.
-화면: 작업 폴더 `D:\Tools\_scratch\sql-template-multi-query\shots\`(`before-*`, `after-*`). 회귀 테스트는 실행하지 않았다.
+회귀 테스트는 실행하지 않았다.
 
 ## 확인 — 실행 계획 세 보기 (2026-11-07)
 
@@ -592,8 +590,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
 | 원본 보기 | 복사 → 클립보드에 showplan XML, 다른 이름으로 저장… → `.xml` 확장자를 붙여 저장(PostgreSQL), 여러 계획이면 `쿼리 N` 목록 |
 | 보기 기억 | 트리를 고르고 다시 시작 → 설정 `plan.view=TREE`, 새 계획 탭이 트리로 열림 |
 
-화면(작업 폴더 `D:\Tools\_scratch\plan-three-views\shots\`, `f-` 파일): SQL Server 예상(ko·en 라이트 그래픽·트리·원본), 실제(ko 라이트·다크 그래픽, 다크 트리·원본),
-PostgreSQL(ko 라이트·다크 그래픽·트리·원본, en 다크 그래픽), MariaDB(en 라이트 그래픽·원본), Oracle(en 라이트·다크 그래픽, 다크 트리·원본), 보기 기억(en 다크 트리).
 회귀 테스트는 실행하지 않았다.
 
 ## 변경 이력

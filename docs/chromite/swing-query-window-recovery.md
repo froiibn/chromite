@@ -161,18 +161,14 @@ MY W1과 B 트리거의 수정(고침), ORA W1과 B 프로시저의 수정(고�
 | 닫은 탭 다시 열기(MS CREATE 대상 창을 닫고 다시 엶) | (해당 없음) | 다시 연 창 `scriptPlace=chr_211_b.dbo`, F5 → 자기 세션(B), W1 A |
 | 옛 파일(고치기 전 빌드가 쓴 복원 파일)을 고친 빌드로 복원 | — | 창 11개가 모두 돌아옴, 실행 기준 없음(전과 같음) |
 
-증거: `D:\Tools\_scratch\restore-run-place\s\<ms|my|ora|pg|setup>\*.txt.log`, 서버 표는 각 단계 뒤 출력(같은 폴더의 실행 기록), 복원 파일 사본
-`s\setup\old-format-query-windows.json`·`new-format-query-windows.json`, 캡처 `s\ms\shots\before-ms-restored-execute-moved-w1.png`·
-`before-ms-w1-on-b-after-restored-ddl.png`·`after-ms-w1-stays-a.png`, `s\my\shots\before-…`·`after-my-w1-stays-a.png`, `s\ora\shots\before-…`·`after-ora-w1-stays-a.png`
-(내 앱 창만, 서버 주소는 가림). 시험이 연 트랜잭션은 모두 명시적으로 롤백했고, 시험 DB/사용자는 끝에 지우고 카탈로그로 0건을 확인했다.
+시험이 연 트랜잭션은 모두 명시적으로 롤백했고, 시험 DB/사용자는 끝에 지우고 카탈로그로 0건을 확인했다.
 
 **#202(`scriptLeavesPlace`) 위로 다시 올린 뒤(2026-12-02, `origin/command` `0fae35f932` 위, 같은 빌드 명령 → `BUILD SUCCESS`):** 실행 기준에 #202의 "글이 여러 곳으로
 옮겨 감"(`scriptLeavesPlace`)을 더해 같은 길로 저장·복원한다. SQL Server(MS, 공유, 수동 커밋)에서 W1, B 뷰의 수정 창(고침), B 프로시저의 삭제 ▸ 미리 보기 ▸ 쿼리 창에서 열기
 창(`openMovingScript`, 글 `USE chr_211_b;` / `DROP PROCEDURE …;` / `USE chr_211_a;`)을 열고 다시 시작했다. 복원 파일: 수정 창 `{"scriptPlace":{"catalog":"chr_211_b","schema":"dbo"},
 "scriptLeavesPlace":false}`, 삭제 창 `{…,"scriptLeavesPlace":true}`, W1 칸 없음. 복원 → W1 `INSERT` → 수정 창 F5: 자기 세션 69(B), W1 `chr_211_a, 65`. 삭제 창(`leaves=true`) F5:
 자기 세션 70을 열고 위험한 문 확인 뒤 실행, 글의 끝 `USE chr_211_a`는 그 세션만 옮김(서버 70 = A), W1 65 = A·`open_transaction_count` 1 그대로. 모든 창 롤백 뒤
-프로시저는 남아 있음(`sys.procedures` 1). 고치기 전 빌드가 쓴 옛 파일도 창 11개로 복원(실행 기준 없음, `leaves=false`). 증거 `D:\Tools\_scratch\restore-run-place\s\r\`,
-캡처 `s\r\shots\rebased-after-w1-stays-a.png`.
+프로시저는 남아 있음(`sys.procedures` 1). 고치기 전 빌드가 쓴 옛 파일도 창 11개로 복원(실행 기준 없음, `leaves=false`).
 확인하지 못한 것: MariaDB 11.8(MySQL 8.4만 시험, 같은 드라이버 길), Go to Source·오류로 가기·새 개체 틀·Schema Compare 창의 복원(같은 `scriptPlace` 길, 코드 읽기),
 "쿼리 창마다 별도 연결" 켠 연결의 복원(실행 기준이 있어도 `getRunContext`가 자기 세션을 그대로 씀, 코드 읽기).
 ## 변경 이력
@@ -182,8 +178,8 @@ MY W1과 B 트리거의 수정(고침), ORA W1과 B 프로시저의 수정(고�
 - 2026-11-08 후속 38(`chromite/followups-4`): 복원 질문이 열린 동안 앱이 끝나면 `start()`가 닫힌 질문을 Discard로 보고 지난 세션의 파일을 옮긴 뒤
   이미 멈춘 쓰기 실행기에 저장을 넣어 `RejectedExecutionException`이 났다(`stop()`이 질문의 중첩 이벤트 루프 안에서 먼저 돎). `stop()`이 `stopped`를 세우고,
   `start()`는 질문이 돌아온 뒤 그 값을 보면 아무것도 하지 않는다. 확인: 창 2개를 남기고 다시 시작 → 질문이 열린 채 시험 코드가 `ChromiteSwingApplication.stop()` 호출 →
-  앱이 끝나고 `.log`·`chromite-debug.log`에 `RejectedExecutionException` 없음, `query-windows.json` 그대로(`discarded` 없음) → 다음 시작에서 같은 질문, 복원으로 창 2개
-  (증거 `D:\Tools\_scratch\chromite-followups-4\run\t38*.txt.log`, `g1.txt.log`, `shots\38-*.png`). 회귀 테스트는 실행하지 않았다.
+  앱이 끝나고 `.log`·`chromite-debug.log`에 `RejectedExecutionException` 없음, `query-windows.json` 그대로(`discarded` 없음) → 다음 시작에서 같은 질문, 복원으로 창 2개.
+  회귀 테스트는 실행하지 않았다.
 - 2026-11-12 앱 변경 #42(`chromite/tabs-toolbar`): 탭 고정(`pinned`)을 저장·복원, 창 하나의 기록·복원(`capture`, `restore(Window)`)을 문서 탭 메뉴의
   닫은 탭 다시 열기가 함께 씀. "동작"의 "탭 고정과 닫은 탭". 회귀 테스트는 실행하지 않았다.
 - 2026-11-12 복원한 창의 연결이 보이는 곳과 서버 고르기를 도구 막대의 연결 변경 단추로 고침(앱 변경 #74, `chromite/change-connection`)

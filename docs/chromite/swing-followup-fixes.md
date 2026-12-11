@@ -113,9 +113,8 @@
 
 ## 확인 (2026-11-07)
 
-Swing 제품(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`, 비공개 작업 공간)을 실행하고 같은 프로세스에 붙인 EDT 시험 에이전트로 조작했다(OS 입력 없음).
-데이터베이스는 `chr_fixes_editor`(PostgreSQL 17, SQL Server 2022, MariaDB 11.8). 화면은 한국어(OS 기본)와 `-nl en`, 라이트·다크
-(`D:\Tools\_scratch\fixes-editor\run\shots\`).
+Swing 제품(`-vm …\bin\server\jvm.dll`, 비공개 작업 공간)을 실행하고 같은 프로세스에 붙인 EDT 시험 에이전트로 조작했다(OS 입력 없음).
+데이터베이스는 `chr_fixes_editor`(PostgreSQL 17, SQL Server 2022, MariaDB 11.8). 화면은 한국어(OS 기본)와 `-nl en`, 라이트·다크.
 - 자동완성: 팝업은 편집기가 초점을 가져야 뜨는데(`SqlCompletionPopup.analysisDone`) 시험 에이전트는 창 초점을 줄 수 없어, 팝업이 쓰는 분석
   (`SqlCompletionAnalysis.compute`)을 앱 프로세스 안에서 같은 요청으로 불렀다. 설정을 끄면 SQL Server `SELECT ufn_`·PostgreSQL `SELECT fx_` 제안 0개,
   켜면 `ufn_total_amount(:@a)`(PROCEDURE)가 나옴. Options 확인란·저장·다시 열기 확인.
@@ -224,7 +223,6 @@ Swing 제품(`-vm D:\Tools\jbrsdk-25\bin\server\jvm.dll`, 비공개 작업 공�
 JBR 25(`-vm`), `CHROMITE_DATA`와 작업 공간은 비공개 폴더, 창 1280×800(논리, Windows 150%), 같은 프로세스에 붙인 EDT 시험 에이전트(OS 입력 없음).
 데이터베이스는 공유 시험 컨테이너 PostgreSQL 17(55432), 연결할 수 없는 주소 10.255.255.1의 "Slow PG". 잠금은 `ui_polish_lock` 테이블에 세션 하나가
 `ACCESS EXCLUSIVE`를 잡고 둘이 기다리게 만들었다(확인 뒤 삭제). 감사 기록은 작업 공간에 시험 기록 3줄을 넣었다.
-캡처: `D:\Tools\_scratch\ui-polish-batch\run\shots\{before,after}-{ko,en}-{light,dark}-*.png`.
 
 | 항목 | 전 | 후 |
 |---|---|---|

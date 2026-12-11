@@ -155,7 +155,6 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
     암호를 되돌리고 같은 대화상자에서 같은 이름으로 다시 실행 → "완료", 2,350바이트 덤프. DEFINER 제거를 켠 백업도 실패 시 파일 없음.
   - 일반 형식 복원(`CREATE TABLE fx_ok1; SELECT * FROM 없는 테이블; CREATE TABLE fx_ok2;`): 옵션을 켜면 명령줄에 `-v ON_ERROR_STOP=1`, 종료 코드 3으로 "실패",
     `fx_ok2` 없음. 끄면 예전처럼 "완료"와 두 테이블. 사용자 지정 형식은 명령줄에 `--exit-on-error`.
-  - 화면: 한국어·영어(`ko-light-pg-restore-options.png`, `en-light-pg-restore-options.png` 등, `D:\Tools\_scratch\fixes-editor\run\shots\`).
 
 ### 고급 백업·복원 (2026-11-08)
 
@@ -209,7 +208,7 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
 ## 확인 (2026-11-06)
 
 전체 빌드(`product-chromite-swt,product-chromite-swing`) 후 Swing 제품을 개인 작업 영역으로 띄워 EDT 테스트 에이전트로 조작했다. 화면은 한국어(OS 기본)와
-`-nl en`, 라이트·다크로 찍었다(`D:\Tools\_scratch\backup-restore\shots\`).
+`-nl en`, 라이트·다크로 찍었다.
 
 - **SQL Server 2022(Linux 컨테이너), `chr_backup_restore`(약 67MB)**
   - 백업: 전체, 모두 덮어쓰기(INIT), 압축, 체크섬, 완료 후 확인 → 메시지 페이지에 "10 percent processed." … "100 percent processed.", 처리한 페이지 수,
@@ -225,9 +224,9 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
     실행 중에 나오고 진행률이 "10% 처리됨"으로 바뀜(메시지가 끝까지 기다리지 않고 들어옴). 취소 → "취소됨", msdb에 백업 세트 없음, 실행 중인 BACKUP 요청 없음.
 - **PostgreSQL 17, MariaDB 11 — 실제 로컬 클라이언트로 확인(2026-11-06 밤)**. 클라이언트는 저장소에 넣지 않고 이 컴퓨터의 D: 드라이브에
   공식 압축 파일을 풀어 썼다(설치 프로그램·PATH·레지스트리 변경 없음):
-  - PostgreSQL 17.11 — EDB "PostgreSQL Binaries" Windows x86-64 zip(`postgresql-17.11-5-windows-x64-binaries.zip`) → `D:\Tools\pgsql-17\pgsql`
+  - PostgreSQL 17.11 — EDB "PostgreSQL Binaries" Windows x86-64 zip(`postgresql-17.11-5-windows-x64-binaries.zip`) → `…\pgsql-17\pgsql`
     (pg_dump·pg_restore·psql 17.11, 서버도 17.11).
-  - MariaDB 11.8.9 — downloads.mariadb.org `mariadb-11.8.9-winx64.zip`(공개 SHA-256과 일치) → `D:\Tools\mariadb-11.8`
+  - MariaDB 11.8.9 — downloads.mariadb.org `mariadb-11.8.9-winx64.zip`(공개 SHA-256과 일치) → `…\mariadb-11.8`
     (mysqldump·mariadb-dump·mysql·mariadb, 서버 11.8.9).
   - 처음에는 클라이언트 폴더 목록이 비어 "로컬 클라이언트가 설치되어 있지 않습니다…"가 나오고, 찾아보기로 위 폴더를 고르면 `Local: <폴더>`가 선택되고
     명령줄 미리 보기가 채워짐. PostgreSQL은 `<폴더>\bin\pg_dump.exe`, MariaDB는 `<폴더>\bin\mysqldump.exe`를 고름(`MySQLUtils`는 mysqldump를 먼저 찾음).
@@ -240,7 +239,6 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
     (`password authentication failed`, `Access denied … (using password: YES)`)와 "실패" 상태를 보임. pg_restore는 고치기 전에는 "완료 / 복원했습니다"를
     보였고(위 "pg_restore 종료 코드 1"), 고친 뒤 "실패"와 안내 문구를 보임. 정상 복원은 그대로 "완료".
   - 다시 시작한 뒤에도 클라이언트 폴더가 남고(`drivers.xml`의 `clientHome`, 연결의 `home`) 대화상자를 열면 바로 선택되어 있음.
-  - 화면: 한국어(OS 기본)와 `-nl en`, 라이트(`D:\Tools\_scratch\native-client\shots\`).
   - 남은 것: 실행이 끝날 때 메시지 페이지에 "Service 'com.seizia.chromite.runtime.ui.UIServiceSystemAgent' not found" 한 줄이 나온다.
     처리기가 긴 작업 알림 서비스(SWT `core`의 `UIServiceSystemAgentImpl`, 트레이 알림)를 찾는데 Swing에는 없고, 작업 중에는 `Log`의 출력이
     작업 로그 스트림으로 가기 때문이다. 고치려면 Swing용 알림 서비스가 필요해 이번에는 남겼다.
@@ -258,13 +256,12 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
   "데이터베이스 'chr_agent_backup'을(를) 백업했습니다."
 - 같은 파일을 `--clean` 없이 이미 개체가 있는 DB로 복원: pg_restore 오류 줄들, 진행률 "실패", 끝에 `native_error_pg_restore_errors` 문구(종료 코드 1을
   실패로 보는 동작이 그대로).
-- 화면: `D:\Tools\_scratch\chromite-agent-backup-tools\shots\ko-dialog-pg-backup.png`, `ko-dialog-pg-restore-end.png`.
 - 회귀 테스트는 실행하지 않았다(요청 없음).
 
 ## 확인 (2026-11-08, 고급 백업·복원)
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS. 그 Swing 제품을 개인 작업 공간과 `CHROMITE_DATA`(스크래치)로 한 번 띄우고, 같은 프로세스에 붙인 시험 에이전트가
-Swing 구성 요소를 직접 다뤘다(화면 좌표·OS 입력 없음). 클라이언트는 D:의 PostgreSQL 17.11(`D:\Tools\pgsql-17\pgsql`), MariaDB 11.8.9(`D:\Tools\mariadb-11.8`).
+Swing 구성 요소를 직접 다뤘다(화면 좌표·OS 입력 없음). 클라이언트는 D:의 PostgreSQL 17.11, MariaDB 11.8.9.
 PostgreSQL은 역할·전체 클러스터 복원이 공용 컨테이너의 다른 역할·데이터베이스를 건드리지 않도록 **이 확인만의 PostgreSQL 17.11 컨테이너**(끝나고 볼륨까지 지움)에
 `chr_nba_one`(스키마 `s1`·`s2`·`"Mixed Case"`, 뷰, 확장 `pg_trgm`), `chr_nba_two`, `chr_nba_three`, 역할 `chr_nba_tool`(읽기 전용, 암호)·`chr_nba_scratch`를 만들었다.
 MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰 v, 프로시저)와 사용자 `chr_nba_tool`(끝나고 지움).
@@ -289,8 +286,6 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
 | 16 | 15를 작업으로 저장 → 다시 열기 | `tool.password` 빈 값, 표시·선택·옵션·추가 인수가 돌아옴 |
 | 17 | MariaDB 복원: a·v를 지우고 15의 파일을 추가 인수 `--default-character-set=utf8mb4`로 복원 | "완료", a 3행(한글 포함)과 v |
 
-- 화면: 한국어(OS 기본)와 `-nl en`, `D:\Tools\_scratch\native-backup-advanced\shots\`(`ko-pg-objects-partial.png`, `ko-pg-scope-globals.png`,
-  `ko-pg-client-account.png`, `ko-my-objects-partial.png`, `en-pg-objects-cluster.png`, `en-pg-client-account.png` 등).
 - 확인 중 고친 것: 명령줄 미리 보기가 처리기가 이미 따옴표로 싼 인수(Windows의 스키마·테이블 이름, `escapeCLIIdentifier`)를 공백이 있다고 한 번 더 싸
   `""\"Mixed Case\"""`로 보였다. 이미 따옴표로 시작하고 끝나는 인수는 프로세스 실행기처럼 그대로 보이게 했다(`NativeBackupRestore.formatCommand`). 실제 실행은 원래 맞았다.
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 백업·복원·스크립트 실행 대화상자 전체(같은 클래스), Chromite Agent `dumpDatabase`·`restoreDump`

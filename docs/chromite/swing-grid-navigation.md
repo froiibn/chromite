@@ -175,7 +175,7 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
 ## 확인 (2026-11-08)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`, `python tools/rename/gate.py` → `ALL GATES PASSED`.
-- 실행: 빌드한 Swing 제품을 `D:\Tools\_scratch\chromite-p4-grid-navigation`에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다.
+- 실행: 빌드한 Swing 제품을 작업 폴더에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다.
   화면 조작은 실행 중인 앱 안의 시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 했다(OS 입력·앞 창 없음). DB 값은 앱 밖의 다른 세션
   (`docker exec`의 psql·sqlcmd·sqlplus)으로 확인했다. 시험 객체는 공용 Docker DB에 만들고(PostgreSQL 스키마 `p4nav`, SQL Server DB `chr_p4nav`,
   Oracle 사용자 `CHR_P4NAV`: customers, orders(외래 키), nokey(키 없음), many(500행)) 끝난 뒤 지웠다.

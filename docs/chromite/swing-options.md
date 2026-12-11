@@ -19,8 +19,6 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 6. 2026-11-08 오후: "다음 작업"의 5순위와 7–13순위를 넣었다("남은 키 (2026-11-08 오후)"). 키마다 읽는 곳을 다시 찾아, Swing 경로에서
    돌지 않는 키 6개(폴더 자리 표시, PostgreSQL 데이터베이스 통계, 정렬 정책, 참조 값 설명 열, 단어 완성, 셸 명령 인증 허용)는 "효과 없음"으로 옮겼다.
 
-도구(재현용, 저장소 밖): `D:\Tools\_scratch\chromite-p3-settings-pages\keyscan.py`(키 추출과 읽는 곳 검색), `gentable.py`(아래 부록 표 생성).
-
 ## 결과 요약
 
 | 상태 | 키 수 | 뜻 |
@@ -493,13 +491,13 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 
   - 확인(2026-11-12, 테스트 에이전트, 150%, 쿼리 기록은 100%도): 쿼리 기록 링크 → General, Query Manager 메뉴 → `LogsOptionsPage`, 연결 설정 탭의 링크 9개 중
     첫·끝 → `SqlExecutionOptionsPage`·`DataTransferOptionsPage`(창 밖 패널이라 주인은 메인 창), Agent 확인 대화상자 WRITE·DANGEROUS → `agent`.
-    Object Explorer "더 읽기" 줄의 메뉴 항목은 긴 폴더가 있는 DB가 없어 화면으로 보지 않았다. 캡처 `D:\Tools\_scratch\chromite-small-fixes-r2\shots\b12-*.png`.
+    Object Explorer "더 읽기" 줄의 메뉴 항목은 긴 폴더가 있는 DB가 없어 화면으로 보지 않았다.
   - 상태 줄 커밋 방식 칸의 "Click to open the Auto-commit setting of the connection"(`QueryStatusLine` 287행)은 Options가 아니라 연결 대화상자를 연다.
   - 업데이트 알림은 Options를 열지 않는다.
 
 ### 확인 (2026-11-08)
 
-Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 150%, 영어·한국어. 기록과 화면: `D:\Tools\_scratch\chromite-options-dialog-2\`.
+Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 150%, 영어·한국어.
 
 - 첫 페이지 General, 포커스 목록, 목록 25개, 크기·여백 위 실측.
 - "timeout"/"시간 제한" → Errors and Timeouts 하나, 절 제목과 설명 글 2곳 강조. "api key"/"API키" → Chromite Agent, Providers 탭·안내·API 키 라벨 2개.
@@ -532,7 +530,6 @@ Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS �
 ### 확인 (2026-11-11)
 
 Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 빈 작업 공간, 이 PC는 `AppsUseLightTheme = 0`(어둡게).
-기록: `D:\Tools\_scratch\chromite-theme-look\run\`.
 
 - 저장값 없음 → 선택 `SYSTEM`, 테마 DARK. View > Theme: "[시스템 설정 따르기 *] [라이트] [다크]". 감시 스레드 "Chromite system theme watcher"가
   `RegNotifyChangeKeyValue`에서 기다림.
@@ -625,8 +622,7 @@ Turbrix의 #722 "저장 표준"(STYLE_GUIDE 5.12, `apps/desktop/src/shell/settin
 
 ### 확인 (2026-11-12)
 
-Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 빈 작업 공간. 기록과 화면: `D:\Tools\_scratch\chromite-options-restyle\run\`,
-`shots\`.
+Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 빈 작업 공간.
 
 - 25개 페이지를 하나씩 열어 바뀐 수 0(Notifications 고친 뒤), Updates는 아래 줄 없음. 창 1080×760, 최소 760×520. 목록에 묶음 제목 6개.
 - 한국어 150% 어둡게: General(UI 글꼴 행 포함, 아래 설명 글), Query Execution, Connection Types, Chromite Agent, Data Formats, Editor, Editor Colors,
@@ -661,12 +657,11 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 - **줄 바꾸는 자리(2026-11-12, 검토 후속):** 공백에서만 바꾼다(모든 언어, 한국어의 keep-all). 줄 하나보다 넓은 낱말 하나만 글자 사이에서 끊는다(잘리거나 밖으로
   그려지지 않게). 처음 판은 `JTextArea`의 줄 바꿈을 썼는데, Swing은 유니코드 줄 나눔 규칙대로 한글 음절 사이 어디서나 끊어 "…127.0.0.1에서만 받습니 / 다."
   (MCP 설명, 한국어 100%), "…를 설정 / 하세요."(Agent 설정 안내, 한국어 150%)가 되었다. 이제 `WrappingNote.wrap`이 줄을 나누고 직접 그린다(숨은 문자를 넣지 않아
-  글꼴과 상관없음). 영어는 전과 같다(공백에서만 바뀌던 그대로). 고친 뒤 "…127.0.0.1에서만 / 받습니다.", "…모델)를 / 설정하세요.". 확대 비교 `D:\Tools\_scratch\visual-recheck-fixes\sheets\h-korean-breaks.png`.
+  글꼴과 상관없음). 영어는 전과 같다(공백에서만 바뀌던 그대로). 고친 뒤 "…127.0.0.1에서만 / 받습니다.", "…모델)를 / 설정하세요.".
 - **검사:** 테스트 에이전트가 옵션의 모든 페이지와 Chromite Agent 탭(제공자, 권한 정책, MCP 서버, 감사 기록)에서 보이는 `JLabel`·단추의 글을
   `SwingUtilities.layoutCompoundLabel`로 다시 배치해 말줄임표가 생기는지, `WrappingNote`의 선호 높이가 실제 높이보다 큰지 셌다.
   고친 뒤 한국어·영어 × 100%·150% × 밝은 새로 시작·어두운 전환 뒤 모두 **0**. 고치기 전 잘린 것은 위 둘뿐이었다(점검 에이전트 기록).
   `OptionsForm` 행의 회색 설명은 한 줄 라벨 그대로다(지금 잘리는 것 없음. 행이 좁으면 컨트롤을 아래로 내림).
-- 확대 비교 `D:\Tools\_scratch\visual-recheck-fixes\sheets\b-options-hints.png`.
 
 ### 메시지 대화상자도 같은 줄 바꿈 (2026-11-12, 앱 변경 #82, `chromite/small-fixes-r3`)
 
@@ -681,8 +676,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
   이 보기는 글 상자가 낱말 단위로 줄을 바꿀 때(`lineWrap`과 `wrapStyleWord`)만 쓴다(#82 검토 후속). 줄을 바꾸지 않으면 Swing의 `PlainView`,
   글자 단위로 바꾸면 Swing의 `WrappedPlainView` 그대로다. 두 속성이 바뀌면 기본 UI가 보기를 다시 만들므로(`BasicTextAreaUI.propertyChange` →
   `modelChanged`) 선택도 따라간다. 확인: 새 `MessageArea` → `PlainView`, `lineWrap`만 켬 → `WrappedPlainView`, 둘 다 켬 → `SpaceWrappedView`,
-  `lineWrap` 끔 → `PlainView`, `createMessageComponent`의 글 → `SpaceWrappedView`. 복사는 글 상자의 전송 처리기로 별도 클립보드 객체에 해서 확인했다
-  (`D:\Tools\_scratch\small-fixes-r3\sheets\82-followup-view-check.log.txt`).
+  `lineWrap` 끔 → `PlainView`, `createMessageComponent`의 글 → `SpaceWrappedView`. 복사는 글 상자의 전송 처리기로 별도 클립보드 객체에 해서 확인했다.
 - **바꾼 곳:** `SwingPlatformUI.createMessageComponent`(메시지·확인·경고·오류 대화상자, JSch·SSHJ 질문, SQL 확인, 오류 대화상자 `ErrorDialog`,
   실행 제한·변경 제한 안내 등 이 메서드를 쓰는 모든 곳), `MaintenanceDialog`의 실행 확인 글, `SchedulerCommands`의 이벤트 상태 대화상자 글,
   `DriverBundleCreateDialog.createHint`(드라이버 묶음 만들기·설치 대화상자의 안내).
@@ -693,7 +687,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
   편집 칸(입력, 식, 설명 편집), 라이선스 원문, `DataTransferWizard`의 오류 칸도 그대로다. 도구 설명은 Swing 기본(HTML)이며 바꾸지 않았다.
 - **확인(이 브랜치 빌드, 한국어 150%·영어 100%):** 호스트 키 확인 질문 "… 계속 / 연결할까요?", 경고 "… 방금 / 바뀌었을 수 있습니다", "연결하지 /
   않았습니다", 긴 경로는 줄보다 넓어서만 글자 사이에서 끊김, 오류 대화상자의 긴 jar 경로도 잘리지 않음. 글 선택·복사 그대로(선택한 글이 클립보드에 들어감).
-  비교 `D:\Tools\_scratch\small-fixes-r3\sheets\82-message-wrapping-ko150.png`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 "바꾼 곳"의
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 "바꾼 곳"의
   모든 대화상자 글의 줄 바꿈과 높이, `WrappingNote`를 쓰는 안내(규칙은 같고 구현만 나눔).
 
 ### HTML 라벨 안내 (2026-11-13, 앱 변경 #90, `chromite/html-label-wrapping`)
@@ -742,8 +736,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
   놓여 줄이 바뀌지 않으므로 그대로다.
 - **도구 설명:** 도구 설명은 한 곳에서 접지 않는다. FlatLaf `FlatToolTipUI`는 `\n`에서만 줄을 나누고, HTML 도구 설명은 폭이 없어 `<br>`에서만 나눈다
   (`setToolTipText` 399곳 132개 파일, 폭을 정한 HTML 도구 설명 0). 그래서 낱말 가운데서 끊기는 도구 설명은 없고, 긴 글은 한 줄로 넓게 보인다. 바꾸지 않았다.
-- 비교 그림 `D:\Tools\_scratch\html-label-wrapping\sheets\01-export.png` ~ `09-settingsimport.png`(대화상자마다 한 장, 왼쪽 고치기 전·오른쪽 고친 뒤).
-  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 대화상자들의 배치와 높이, `WrappingNote`를 쓰는 다른 안내(옵션 MCP 설명·템플릿 안내, Agent
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 대화상자들의 배치와 높이, `WrappingNote`를 쓰는 다른 안내(옵션 MCP 설명·템플릿 안내, Agent
   패널 안내: 폭을 주지 않으면 전과 같음, 글꼴을 넣는 순서만 바뀜).
 
 ### HTML 라벨 안내 2차 (2026-11-13, 앱 변경 #90 검토 후속, `chromite/html-label-wrapping`)
@@ -805,7 +798,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 - **packed 크기가 바뀐 대화상자:** 업데이트 실패 메뉴 439×127→386×127(한국어 150%; 100% 440→386, 영어 439×145→386×145): HTML 라벨은 메뉴를 만들 때 437px을 바라고 글은 364px에서
   접었다. 안내는 글 364px + 테두리 20px만 바란다(`wrapWidth`는 글 폭, 테두리는 더함). CSV 내보내기(영어 100%) 828×433→828×451: 굵은 문단이
   따로 있어 "Fetching stopped at the maximum row count;"가 260px에서 두 줄이다. 그 밖의 대화상자는 기본 크기가 같았다.
-- 비교 그림 `D:\Tools\_scratch\html-label-wrapping\sheets\10-import.png` ~ `30-optconflict.png`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   위 대화상자·패널의 줄 바꿈과 높이, 작업 대화상자(백업·복원·작업 일정·에이전트 작업 등 36곳의 안내), 데이터 전송 마법사의 안내.
 
 ## 휠 스크롤 (#97)
@@ -859,7 +852,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 줄여 대부분의 페이지가 넘치게 하고, 페이지마다(하위 탭이 있으면 탭마다) 보이는 영역에서 종류별(빈 곳·여백, 라벨, 입력 칸, 닫힌 콤보, 스피너, 체크 상자,
 단추, 줄 바꾸는 안내, 여러 줄 글 상자, 목록, 표, 안쪽 스크롤 창) 첫 구성 요소의 점에 휠 이벤트를 창의 이벤트 큐에 넣었다(실제 입력처럼 경량 디스패처가
 대상을 고름). 아래로·위로 보통 한 칸, 고해상도 5 × 0.2(회전 0). 받은 구성 요소는 AWT 이벤트 듣는 것으로 기록했다. 실제 휠은 `java.awt.Robot`으로 Agent 페이지에서
-한 번 더 확인했다(포인터는 이 앱의 창 안). 기록: `D:\Tools\_scratch\options-wheel-scroll\logs\`, 화면: `shots\`.
+한 번 더 확인했다(포인터는 이 앱의 창 안).
 
 | 페이지 > 영역 | 전(영어 150%) | 뒤(영어 150%, 한국어 100%) |
 |---|---|---|
@@ -928,7 +921,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 
 방법: 빌드한 제품을 복사해 자기 작업 공간·설정·데이터 폴더로 실행(한국어, 150%와 `-Dsun.java2d.uiScale=1`), 연결은 기본값(localhost)으로 만들기만 하고
 연결하지 않음. 휠 이벤트는 대화상자의 이벤트 큐에 넣었다(경량 디스패처가 대상을 고름, OS 입력 없음). 보통 휠 = 회전 1·단위 수 3, 터치패드 = 회전 0·정밀 회전 0.1/0.25.
-막대 끌기는 막대에 누르기·끌기 10번·놓기. 기록: `D:\Tools\_scratch\connection-dialog-scroll\logs\`, 화면: `shots\`.
+막대 끌기는 막대에 누르기·끌기 10번·놓기.
 
 | 곳 | 전 | 뒤 |
 |---|---|---|
@@ -963,8 +956,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
   Islands 알약 탭이라 다른 경우로 그대로 둔다.
 - **확인(2026-11-17, 이 브랜치 빌드, 테스트 에이전트, 연결은 하지 않음):** SQL Server·Oracle·ShardSphere 연결(기본값 localhost)과 새 연결 대화상자의 ShardSphere,
   한국어·영어 150% 밝게, 한국어 100% 어둡게. 마우스·화살표로 페이지 선택, 두 페이지에 연결별 값을 켜면 두 행에 확인 표시, 저장 뒤 다시 열면 표시와 연결의 키가 남고
-  끄고 저장하면 사라짐. Options 대화상자의 목록·찾기·페이지는 전과 같음. 전후 캡처: `D:\Tools\_scratch\connection-settings-sidebar\sheets\`
-  (전 = 같은 빌드에 이전 `ConnectionSettingsOverrides`를 넣은 것).
+  끄고 저장하면 사라짐. Options 대화상자의 목록·찾기·페이지는 전과 같음.
 
 ## 페이지별 정리
 
@@ -1025,14 +1017,13 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
 ## 실행 확인 (2026-11-07)
 
 이 브랜치의 빌드를 작업 공간 사본으로 실행하고, 앱 안에서 Swing API로 조작하는 시험 도구로 확인했다(OS 입력 없음, 창 단위 화면).
-증거: `D:\Tools\_scratch\chromite-p3-settings-pages\run\agent\shots\`, 각 단계 기록은 같은 폴더의 `s*.txt.log`.
 
 | 확인 | 결과 |
 |---|---|
-| 연결 유형 색: 개발 유형에 색을 정하고 OK | 등록된 서버·개체 탐색기의 개발 유형 연결 알약이 바로 그 색이 됨(`07-main-tree-dev-color.png`) |
+| 연결 유형 색: 개발 유형에 색을 정하고 OK | 등록된 서버·개체 탐색기의 개발 유형 연결 알약이 바로 그 색이 됨 |
 | 유형의 자동 커밋 끄기(연결된 PostgreSQL) | 열린 세션이 바로 수동 커밋으로 바뀜(상태 줄 "Manual commit") |
 | 수동 커밋에서 `INSERT`, 이어서 `INSERT; SELECT 없는 테이블; INSERT` 실행(MariaDB) | 스크립트가 오류에서 멈추고 세 번째 문장은 실행 안 됨. 같은 세션의 `count(*)` = 2, 상태 줄 "Open transaction". 고치기 전 코드(엔진 기본값 `STOP_ROLLBACK`)는 여기서 롤백한다(코드로 확인, 고치기 전 빌드는 실행하지 않음) |
-| 유형의 자동 커밋 다시 켜기(열린 트랜잭션 두 연결) | 연결마다 차례로 "커밋하고 적용 / 롤백하고 적용 / 취소" 질문(`10-…`, `11-…png`). 롤백을 고르자 `count(*)` = 0, "Auto-commit" |
+| 유형의 자동 커밋 다시 켜기(열린 트랜잭션 두 연결) | 연결마다 차례로 "커밋하고 적용 / 롤백하고 적용 / 취소" 질문. 롤백을 고르자 `count(*)` = 0, "Auto-commit" |
 | 오류가 나면 = 건너뛰고 계속 | `SELECT 1; SELECT 없는 테이블; SELECT 3` → 결과 표 두 개(a, c)와 오류 메시지 |
 | 빈 줄로 문 끝내기 = 자동 / 사용 안 함 | `SELECT 10 AS x` 빈 줄 `SELECT 20 AS y`(구분 기호 없음): 자동은 결과 두 개, 사용 안 함은 한 문장으로 보내 구문 오류 |
 | 이진 값 = 16진수 | `CAST('abc' AS BINARY(3))`: 텍스트일 때 `abc`, 16진수로 바꾼 뒤 `616263` |
@@ -1042,31 +1033,31 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
 ## 실행 확인 (2026-11-08)
 
 이 브랜치의 빌드를 작업 공간·데이터 폴더 사본(`CHROMITE_DATA`)으로 실행하고, 앱 안에서 Swing API로 조작하는 시험 도구로 확인했다(OS 입력 없음).
-증거: `D:\Tools\_scratch\chromite-settings-rest\run\shots\`, 단계 기록은 같은 폴더의 `s*.txt.log`. PostgreSQL 17(공유 컨테이너, `postgres` DB에서 SELECT만).
+PostgreSQL 17(공유 컨테이너, `postgres` DB에서 SELECT만).
 
 | 확인 | 결과 |
 |---|---|
-| Options 왼쪽 목록: Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification 페이지 | 열림(`01`–`07-…png`) |
-| 전역 Data Formats: Timestamp 패턴을 `yyyy/MM/dd HH:mm`로 | 견본이 바로 `2026/11/08 03:18`. OK 뒤 `TIMESTAMP '2026-11-08 12:34:56.789'`가 결과 표에 `2026/11/08 12:34`(`08`, `10-…png`) |
-| 연결 Settings > Query Results: 끔 상태 | 확인란 꺼짐, 페이지 칸은 모두 고칠 수 없음(`20-…png`) |
-| 연결별 Maximum rows 3, 연결별 Number "Use grouping" 끔, Save | 다시 연결 질문 없음. 같은 쿼리 창에서 다시 실행하면 10행 중 3행, 숫자 `1234567.891`(전역은 `1,234,567.891`), 타임스탬프는 전역 패턴 그대로(`24-…png`). `data-sources.json`의 `custom-properties`에 `resultset.maxrows`, `dataformat.type.number.useGrouping` 등 |
-| 연결별 Query Results 끄기 + Client Identification 켜고 이름 `chromite-w2-check`, Save | "Connection changed … reconnect?" 질문(`31-…png`), Yes 뒤 `current_setting('application_name')` = `chromite-w2-check`, 행 수는 다시 10(전역 200). `custom-properties`에서 `resultset.maxrows`가 지워짐 |
+| Options 왼쪽 목록: Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification 페이지 | 열림 |
+| 전역 Data Formats: Timestamp 패턴을 `yyyy/MM/dd HH:mm`로 | 견본이 바로 `2026/11/08 03:18`. OK 뒤 `TIMESTAMP '2026-11-08 12:34:56.789'`가 결과 표에 `2026/11/08 12:34` |
+| 연결 Settings > Query Results: 끔 상태 | 확인란 꺼짐, 페이지 칸은 모두 고칠 수 없음 |
+| 연결별 Maximum rows 3, 연결별 Number "Use grouping" 끔, Save | 다시 연결 질문 없음. 같은 쿼리 창에서 다시 실행하면 10행 중 3행, 숫자 `1234567.891`(전역은 `1,234,567.891`), 타임스탬프는 전역 패턴 그대로. `data-sources.json`의 `custom-properties`에 `resultset.maxrows`, `dataformat.type.number.useGrouping` 등 |
+| 연결별 Query Results 끄기 + Client Identification 켜고 이름 `chromite-w2-check`, Save | "Connection changed … reconnect?" 질문, Yes 뒤 `current_setting('application_name')` = `chromite-w2-check`, 행 수는 다시 10(전역 200). `custom-properties`에서 `resultset.maxrows`가 지워짐 |
 
 ## 실행 확인 (2026-11-08 오후)
 
 이 브랜치의 빌드를 작업 공간·데이터 폴더 사본(`CHROMITE_DATA`)으로 실행하고, 앱 안에서 Swing API로 조작하는 시험 도구로 확인했다(OS 입력 없음).
-증거: `D:\Tools\_scratch\chromite-settings-rest-2\run\shots\`, 단계 기록은 같은 폴더의 `s*.txt.log`, `k1.txt.log`. PostgreSQL 17, MariaDB 11(공유 컨테이너,
+PostgreSQL 17, MariaDB 11(공유 컨테이너,
 MariaDB에는 확인용 `chr_settings_rest_2` 데이터베이스를 만들고 끝에 지움).
 
 | 확인 | 결과 |
 |---|---|
-| Options 왼쪽 목록 | 새 페이지 11개가 보이고 목록이 넘치면 스크롤됨(`01-options-list.png`, 한국어 `40`–`51-ko-…png`) |
-| 페이지마다 값을 바꾸고 OK, 다시 시작 | Query Results(레이블 대신 열 이름), Binary and LOB(BLOB 함께 읽기), Logs(기록 켬, 7일), Object Explorer(이름순), Notifications(60초), Code Completion(`AS` 별칭), Data Transfer(대문자), Altibase(들여쓰기 끔), CUBRID(20000), Mimer(Table 다시 묻지 않음, GIS_COORDINATE 켬), Maven 저장소 추가가 다시 시작한 뒤 그대로(`s2.txt.log`). 설정 파일에는 바뀐 키만, 데이터 전송 키는 그 번들의 설정 파일에 |
+| Options 왼쪽 목록 | 새 페이지 11개가 보이고 목록이 넘치면 스크롤됨 |
+| 페이지마다 값을 바꾸고 OK, 다시 시작 | Query Results(레이블 대신 열 이름), Binary and LOB(BLOB 함께 읽기), Logs(기록 켬, 7일), Object Explorer(이름순), Notifications(60초), Code Completion(`AS` 별칭), Data Transfer(대문자), Altibase(들여쓰기 끔), CUBRID(20000), Mimer(Table 다시 묻지 않음, GIS_COORDINATE 켬), Maven 저장소 추가가 다시 시작한 뒤 그대로. 설정 파일에는 바뀐 키만, 데이터 전송 키는 그 번들의 설정 파일에 |
 | Maven 저장소 추가(그룹 `com.example`) 후 OK | 고치기 전: OK가 `IllegalStateException: Attribute outside of element`(`MavenRegistry.saveConfiguration`)로 멈추고 대화상자가 닫히지 않음. 고친 뒤: `maven-repositories.xml`에 저장되고 다시 시작해도 목록에 있음 |
 | 프록시 호스트·포트·사용자·비밀번호(시험 값) | 설정 파일에는 `ui.proxy.host`·`ui.proxy.port`만, 사용자·비밀번호는 데이터 폴더의 보안 저장소에(평문 없음). 다시 시작한 뒤 칸에 다시 보임. 지우면 보안 저장소에서도 지워짐 |
 | SQL 로그 켬 | 작업 공간 `.metadata/chromite_sql_20261108.log`에 직접 실행한 쿼리만 기록(메타데이터 읽기는 기본 종류에서 빠짐) |
 | 개체 탐색기 이름순(MariaDB 확인용 테이블, 열을 `zeta, alpha, mid` 순서로 만듦) | 켜면 `alpha, mid, zeta`, 끄고 Columns를 새로 고치면 `zeta, alpha, mid` |
-| 결과 표 머리글(MariaDB `SELECT User AS my_user, Host AS my_host …`) | 고치기 전: 레이블 설정과 상관없이 `User, Host`. 고친 뒤: 기본은 `my_user, my_host`, "레이블 대신 열 이름 표시"를 켜면 `User, Host`(`52`, `53-ko-…png`) |
+| 결과 표 머리글(MariaDB `SELECT User AS my_user, Host AS my_host …`) | 고치기 전: 레이블 설정과 상관없이 `User, Host`. 고친 뒤: 기본은 `my_user, my_host`, "레이블 대신 열 이름 표시"를 켜면 `User, Host` |
 | 연결 대화상자 Options > Settings(MariaDB) | Binary and LOB, Code Completion, Data Transfer 페이지가 있고, 끈 Data Transfer 페이지는 전역 값(번들 저장소의 대문자)을 보임. 켜고 소문자로 저장하면 `data-sources.json` `custom-properties`에 `nameCaseMapping` 등 세 키 |
 | "셸 명령" 인증 허용을 켜고 새 PostgreSQL 연결 대화상자 | 인증 목록이 그대로 "Username/password / PostgreSQL PgPass": 효과가 없어 화면에서 뺌 |
 

@@ -240,7 +240,6 @@ AWT는 초기화 일부를 AppKit 메인 스레드에서 하고 끝나기를 기
 
 증거(실행 URL과 파일): 실행 42400660270(`first-launch-sample.txt`), 42401087028(`--launcher.secondThread`, 크래시 보고서), 42401477114(`first-launch-stdout.txt` 스레드 덤프),
 42401481357(서명 없는 빌드, 같은 스레드 덤프), 42402015208(서명 없는 빌드 + `-vm …/bin/java`).
-내려받은 결과물은 `D:\Tools\_scratch\macos-smoke-ci\run*\`.
 
 ### 결과 (시작 수정 뒤, 2026-11-08, `source: build`, 실행 42407606192, `devel`에 다시 얹은 뒤 42408742370)
 

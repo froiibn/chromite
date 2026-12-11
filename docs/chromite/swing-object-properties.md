@@ -136,7 +136,7 @@ OID는 FirstNormalObjectId(16384)보다 작다(시험 서버 1663, 1664. `Postgr
 
 ### 확인 기록 (2026-11-15, Windows, 이 브랜치 빌드, 새 작업 공간, 시험 서버 PostgreSQL 17)
 
-DB 상태는 매번 JDBC로 `pg_tablespace`·`pg_roles`를 읽어 확인했다. 증거: `D:\Tools\_scratch\pg-mysql-storage\evidence`, `run\*.log`.
+DB 상태는 매번 JDBC로 `pg_tablespace`·`pg_roles`를 읽어 확인했다.
 
 | 확인 | 미리 보기 문장 | 카탈로그 전 → 뒤 | 트리·속성 뒤 |
 |---|---|---|---|

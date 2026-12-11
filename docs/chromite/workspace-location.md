@@ -64,8 +64,8 @@
   먼저 시작된다(`EclipseLazyStarter.postFindLocalClass`). `start`의 52행 `ModelPreferences.setMainBundle`(53행 `new BundlePreferenceStore`도 같다)이
   `InstanceScope.INSTANCE.getNode(...)`를 부르고, `InstancePreferences.getBaseLocation` → `DataArea.assertLocationInitialized` →
   `BasicLocation.getURL`(100행)이 기본값으로 `set`한다. 같은 실행의 `BasicLocation.set` 중단점에서 `this.property = "osgi.instance.area"`,
-  값 `file:/D:/Tools/_scratch/workspace-location/base/cwd/workspace/`를 확인했다.
-- 결과: 로그 `Instance path: 'file:/D:/tools/_scratch/workspace-location/base/cwd/workspace/'`, 현재 폴더에 `workspace\.metadata`, `General`,
+  값 `file:/…/cwd/workspace/`를 확인했다.
+- 결과: 로그 `Instance path: 'file:/…/cwd/workspace/'`, 현재 폴더에 `workspace\.metadata`, `General`,
   `QueryLibrary`가 생기고 시험 `APPDATA\ChromiteData`에는 `drivers\`만 생겼다(설치 담당 작업의 관찰과 같다).
 - 제품 설정(`chromite-swing.ini`, `config.ini`)에는 `-data`나 `osgi.instance.area(.default)`가 없다. `osgi.instance.area.default`로 고치는 방법은
   `@user.home` 같은 변수만 쓸 수 있어 `%APPDATA%`(이동·재지정된 경우 포함)를 표현할 수 없어 쓰지 않았다.
@@ -118,7 +118,7 @@
 ## 검증
 
 빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `java tools/jre/BundleJre.java windows-x64`로
-번들 JRE를 넣은 제품을 시험 폴더(`D:\Tools\_scratch\workspace-location\fixed\install\Chromite`)에 복사해 `-data` 없이 실행했다. 모든 실행에서
+번들 JRE를 넣은 제품을 시험 폴더에 복사해 `-data` 없이 실행했다. 모든 실행에서
 `APPDATA`를 시험 폴더로 바꾸고, 현재 폴더는 설치 폴더가 아닌 빈 시험 폴더로 했다. 연결 확인은 EDT 시험 에이전트(창 안에서 트리를 펼치고
 열린 창 목록을 읽음)로 했다. 회귀 테스트는 실행하지 않았다.
 

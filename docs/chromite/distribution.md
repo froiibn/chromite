@@ -158,7 +158,7 @@ Windows 언어가 한국어면 한국어, 아니면 영어(`MUI_LANGUAGE` 순서
 2026-11-07에 고쳤다([workspace-location.md](workspace-location.md)).
 
 - 고치기 전: Swing 제품은 `-data`가 없으면 실행할 때의 현재 폴더 아래 `workspace\`를 썼다. 설치한 앱을 시작 메뉴 바로 가기와 같은 현재 폴더(설치 폴더)로,
-  `APPDATA`만 시험 폴더로 바꿔 실행하니 로그 `Instance path: 'file:/D:/tools/_scratch/installer-feed-site/install/Chromite/workspace/'`, 설치 폴더에
+  `APPDATA`만 시험 폴더로 바꿔 실행하니 로그 `Instance path: 'file:/D:/…/Chromite/workspace/'`, 설치 폴더에
   `workspace\.metadata\…`(설정, 디버그 로그)와 `workspace\General\.project`가 생기고 `%APPDATA%\ChromiteData`에는 `drivers\`만 생겼다.
   원인은 Swing 번들의 활성화 클래스가 앱이 작업 공간을 정하기 전에 설정을 읽어 Equinox 기본값(`user.dir`/`workspace`)이 정해진 것이다
   (jdb 추적은 workspace-location.md "원인").
@@ -182,7 +182,7 @@ GitHub 러너의 제품 폴더 경로가 약 120자). 그래서 빌드 스크립
 ### NSIS 버전 고정
 
 `release.yml`이 공식 `nsis-3.12.zip`(SourceForge)을 받아 SHA-256 `56581F90DB321581C5381193D796FFFCF2D24B2F8FED2160A6C6A3BAA67F2C4F`를 확인한 뒤 그 `makensis.exe`를 쓴다.
-러너 이미지에 깔린 NSIS는 이미지마다 버전이 바뀌므로 쓰지 않는다. 이 PC에는 같은 zip을 `D:\Tools\nsis-3.12`에 풀어 두었다
+러너 이미지에 깔린 NSIS는 이미지마다 버전이 바뀌므로 쓰지 않는다. 이 PC에는 같은 zip을 풀어 두었다
 (zip의 `makensis.exe`가 이 PC에 따로 설치돼 있던 NSIS 3.12의 것과 바이트 단위로 같음을 확인).
 
 ## macOS 앱 이름 (2026-11-08 결정, 앱 변경 #22)
@@ -404,7 +404,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - 피한 것: 그라데이션·빛나는 배경, 이모지 아이콘, 같은 모양 카드 세 장, 과장 문구, 대문자 꼬리표, 가운데 정렬 일색. 문구는 할 수 있는 일을 그대로 적는다.
 - 글꼴은 이미 있는 Pretendard 400·600뿐이다(굵기를 늘리면 부분 집합 파일이 더 필요). 위계는 크기와 색으로 만든다. 한국어는 `word-break: keep-all`.
 - 움직임은 홈 무대의 한 번 등장과 화면 사진의 반복 확대뿐이다(아래 "홈 무대", 움직임 줄이기면 없음). 그 밖에는 움직이는 것이 없다(2026-11-08 SHA-256 복사 단추를 지움). 키보드 초점은 강조색 2px 테두리.
-- 앱 화면(`assets/shots/<ko|en>-<light|dark>.webp`, 1899×1188, 무손실 WebP 86~105KB): 테스트 빌드의 **사본**(`D:\Tools\_scratch\site-redesign\app`)을 사본 작업 공간으로
+- 앱 화면(`assets/shots/<ko|en>-<light|dark>.webp`, 1899×1188, 무손실 WebP 86~105KB): 테스트 빌드의 **사본**을 사본 작업 공간으로
   실행해 창만 그렸다(앱 안에서 창을 그리는 시험 에이전트, 화면 전체가 아님). 한국어 화면은 `주문내역`, 영어 화면(`-nl en`)은 `orders`/`customers` 집계 쿼리.
   보이는 것은 연결 이름, `127.0.0.1` 주소, 시험 DB 이름, 로그인 이름 `sa`뿐이고 비밀번호는 없다. 개체 탐색기는 다른 제품 이름이 든 시험 DB 이름이 보이지 않게 스크롤했다.
   2026-11-08부터 홈은 어두운 무대에 `-dark` 한 장만 쓴다(`-light`는 공유 이미지 생성기가 읽어서 남김). 너비·높이 속성으로 자리를 미리 잡는다.
@@ -687,7 +687,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   계속 보여 준다. 그림을 바꿀 때는 `OG_VERSION`을 올리고 7쪽의 `og:image`·`twitter:image`를 새 이름으로 바꾼다. 예전 `og-ko.png`·`og-en.png`, `og-ko-2.png`·`og-en-2.png`는 다른 곳에서 쓰지 않아 지웠다.
 - 그림(2026-11-08): 메인 창(개체 탐색기, 쿼리, 결과 표, 등록된 서버)을 중립 이름으로 다시 찍었다. 한 벤더 이름처럼 보이던 "QMS SQL Server"·`TOP (100)` 대신
   연결 "Sales DB"(PostgreSQL)의 `sales` DB와 `orders`·`customers` 도시별 집계이고, 등록된 서버에 ERP·HR·Sales DB·Shop(SQL Server·Oracle·PostgreSQL·MariaDB 아이콘)이
-  보인다. 첫 화면의 `<언어>-dark.webp`도 같은 이유("QMS SQL Server"가 보였음)로 같은 장면을 어두운 테마로 다시 찍었다. 드라이버 고르기 화면은 다시 수를 파는 그림이라 쓰지 않았다. 촬영: v0.1.3 zip의 **사본**(`D:\Tools\_scratch\site-reveal\app`)을 `CHROMITE_DATA`와 사본 작업 공간으로
+  보인다. 첫 화면의 `<언어>-dark.webp`도 같은 이유("QMS SQL Server"가 보였음)로 같은 장면을 어두운 테마로 다시 찍었다. 드라이버 고르기 화면은 다시 수를 파는 그림이라 쓰지 않았다. 촬영: v0.1.3 zip의 **사본**을 `CHROMITE_DATA`와 사본 작업 공간으로
   실행하고 앱 안의 시험 에이전트가 창만 그렸다(OS 입력 없음, 화면 배율 1.5, 창 1266×792). 시험 데이터는 공유 PostgreSQL에 임시 `sales` DB를 만들어 넣고 촬영 뒤 지웠다.
   비밀번호·키·개인 정보는 없다.
   새 한글은 Pretendard 부분 집합에 있는 글자인지 확인한다(없는 글자는 빈 네모로 그려진다).
@@ -736,9 +736,9 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 2026-11-07, 이 PC(Windows 11). 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` `BUILD SUCCESS`(3분 8초),
 `java tools/jre/BundleJre.java windows-x64` 성공. 시험용 0.1.1은 `bump-version.ps1 0.1.1`로 같은 빌드를 한 번 더 한 뒤 버전 파일을 되돌렸다(커밋하지 않음).
 
-- 설치 프로그램 빌드(NSIS 3.12, `D:\Tools\nsis-3.12`): `Chromite-0.1.0-x64-setup.exe` 155,813,247 B, `Chromite-0.1.1-x64-setup.exe` 155,818,206 B, 각 약 2분.
-  `ProductVersion`/`FileVersion` `0.1.0`/`0.1.1`, `ProductName` Chromite, `CompanyName` Seizia. 한국어 첫 화면 캡처(`D:\Tools\_scratch\installer-feed-site\shots\setup-ko.png-0.png`).
-- 설치·업그레이드·되돌리기·제거(시험 폴더 `D:\Tools\_scratch\installer-feed-site\install\Chromite`, 모두 `/S`):
+- 설치 프로그램 빌드(NSIS 3.12): `Chromite-0.1.0-x64-setup.exe` 155,813,247 B, `Chromite-0.1.1-x64-setup.exe` 155,818,206 B, 각 약 2분.
+  `ProductVersion`/`FileVersion` `0.1.0`/`0.1.1`, `ProductName` Chromite, `CompanyName` Seizia.
+- 설치·업그레이드·되돌리기·제거(시험 폴더, 모두 `/S`):
   - 0.1.0 설치: 종료 코드 0, 제품 파일 729개 모두 같은 바이트 + `uninstall.exe`. 앱 목록 항목(Chromite, 0.1.0, Seizia, 크기, 조용한 제거 명령), 시작 메뉴 바로 가기(시작 위치 = 설치 폴더).
   - 앱 실행 중 0.1.1 `/S`: 61초 뒤 종료 코드 2, 아무것도 바뀌지 않음(0.1.0 번들, 앱 목록 0.1.0).
   - 앱 종료 뒤 0.1.1 `/S`: 종료 코드 0(15초). 제품 파일 729개 모두 0.1.1과 같은 바이트, 남은 옛 파일 0개, OSGi 캐시 지워짐, `workspace\` 안의 표식 파일 유지.
@@ -759,22 +759,19 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   복사 단추(글자가 "복사됨"으로 바뀌었다 돌아오고 클립보드 = 화면의 SHA-256), `/`가 `ko-KR`이면 `/ko/`·`en-US`이면 `/en/`.
   `releases.js`를 가로채 바꾼 세 경우: 없음(404) → 오류 안내, 빈 피드 → "아직 공개된 릴리스가 없습니다", Windows만 → Windows 카드만 채우고 macOS는 "아직 없습니다".
   영어 개인정보 페이지가 375px에서 긴 `<code>` URL 때문에 가로로 넘치던 것(첫 확인에서 455px)을 `code { overflow-wrap: anywhere }`로 고쳤다.
-  화면 사진: `D:\Tools\_scratch\site-redesign\shots\`.
 - 방문자 운영체제(2026-11-07): 리허설(실제 0.1.0 파일)에서 헤드리스 Edge로 User-Agent·`navigator.platform`·Client Hints를 바꿔 한국어·영어 페이지 확인.
   Windows(Client Hints `Windows`) → Windows 카드만, 단추 "다른 운영체제용 받기 (macOS)". macOS(`macOS`)와 Client Hints 없는 Safari Mac(`MacIntel`) → macOS 카드만,
   단추 "… (Windows)". 단추 `aria-expanded` false → 누름 true(다른 카드 보임) → 다시 누름 false(다시 숨김). Linux, iPad(`MacIntel` + 터치 5) → 두 카드.
   JavaScript 끔 → 두 카드(요구 사항)와 `static` 안내. 어두운 테마, 375px 모두 가로 스크롤 없음, 콘솔·CSP 오류 없음.
-  기존 확인(복사 단추, 빈 피드·Windows만·`releases.js` 없음, `/` 언어 이동)을 다시 돌려 같은 결과. 화면 사진: `D:\Tools\_scratch\site-redesign\shots-platform\`.
+  기존 확인(복사 단추, 빈 피드·Windows만·`releases.js` 없음, `/` 언어 이동)을 다시 돌려 같은 결과.
 - 기능 둘러보기·파비콘·공유 이미지(2026-11-07): 서명된 실제 0.1.0 파일로 리허설을 처음부터 다시 실행(`-Down` 뒤 `rehearse.ps1 -Tag v0.1.0`) `ALL CHECKS OK`.
   헤드리스 Edge(CDP, 자기 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812에서 화면 8개를 차례로 찍었다: 가로 스크롤 없음, 콘솔·CSP 오류 없음,
   화면마다 목록의 현재 항목이 그 화면(`aria-current`), 스크롤이 끝나면 숨은 글 없음. 움직임 줄이기(`prefers-reduced-motion: reduce`)와 JavaScript 끔에서는
   `is-animated`가 붙지 않고 처음부터 모든 글이 보인다. 스냅 비교: `proximity`는 첫 화면·다운로드에서 자유롭게 움직이고 기능 화면 시작 근처에서 멈춘다.
   `mandatory`를 넣어 보면 `scrollTo(0, 0)`이 첫 기능 화면(1868px)으로 끌려가 첫 화면을 볼 수 없다(그래서 `proximity`).
   `/favicon.ico` 200 `image/vnd.microsoft.icon`, 아이콘 PNG·공유 이미지 200 `image/png`, 모든 페이지 7개에 아이콘·canonical·OG·Twitter 태그 23개.
-  공유 이미지는 서버에서 받은 파일을 1200×630 그대로, 그리고 600×315로 줄여 글이 읽히는지 봤다. 화면 사진: `D:\Tools\_scratch\site-feature-tour\check3\`(처음부터 한 리허설),
-  `check4\`(글 옆 그림 칸을 넓힌 CSS 한 줄 뒤, 같은 리허설 서버에 사이트 파일만 다시 복사해 같은 확인).
-  헤드리스 브라우저에는 탭 줄이 없어서 탭의 파비콘은 직접 보지 못했다. 대신 `favicon.ico`의 16·32·48px 항목을 밝은·어두운 탭 색 위에 그려 확인했다
-  (`D:\Tools\_scratch\site-feature-tour\evidence-favicon-tabs.png`).
+  공유 이미지는 서버에서 받은 파일을 1200×630 그대로, 그리고 600×315로 줄여 글이 읽히는지 봤다.
+  헤드리스 브라우저에는 탭 줄이 없어서 탭의 파비콘은 직접 보지 못했다. 대신 `favicon.ico`의 16·32·48px 항목을 밝은·어두운 탭 색 위에 그려 확인했다.
 
 - 스크롤 무대(2026-11-08): `-Down` 뒤 리허설을 처음부터 실행(`rehearse.ps1 -Tag v0.1.1 -DataGeneration 2`, 실제 0.1.1 파일) `ALL CHECKS OK`, 사이트 파일 42개.
   헤드리스 Edge(CDP, 자기 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812 홈 8가지와 움직임 줄이기·JavaScript 끔 8가지, 변경 내역·개인정보 4쪽을 확인했다:
@@ -782,8 +779,6 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   `/downloads/Chromite-0.1.1-x64-setup.exe`(헤드리스 Edge는 Windows라 Windows 카드가 먼저, macOS 카드는 단추 뒤), 복사 단추("복사됨"/"Copied", 클립보드 = 화면의 SHA-256).
   움직이는 경우 `html.motion`, 문장 30개 중 22개가 흐려진 상태(장면마다 한 줄씩 보임). 움직임 줄이기와 JavaScript 끔은 `motion` 없음, 문장 30개 모두 보임,
   JavaScript 끔에서 다운로드 상자는 `static`(두 카드와 파일 위치 안내). 페이지 높이: 움직일 때 약 22,800px(1440×900), 움직이지 않을 때 약 10,900px.
-  장면마다 진행도 0·25·50·75·100%(한국어 9장면, 영어 0·50·100%), 375px 한 장씩, 밝은 테마 첫 화면·무대에서 다운로드로 넘어가는 곳, 무대 전체를 100px씩
-  스크롤한 GIF(720×450, 7.5MB): `D:\Tools\_scratch\site-apple-scroll\proto\`. 움직임 줄이기·JavaScript 끔 전체 페이지: `D:\Tools\_scratch\site-apple-scroll\check\`.
 - 홈 무대 등장형·제목·공유 이미지(2026-11-08): `-Down` 뒤 리허설을 처음부터 실행(`rehearse.ps1 -Tag v0.1.2`, 이어서 `-Tag v0.1.3`, `-DataGeneration 2`, 실제 릴리스 파일) 둘 다 `ALL CHECKS OK`(사이트 파일 47개).
   리허설 서버(실제 CSP)에서 헤드리스 Edge(CDP, 실행마다 새 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812 홈 8가지, 움직임 줄이기·JavaScript 끔 8가지,
   변경 내역·개인정보 4쪽과 `/`: 가로 스크롤 없음, 콘솔·CSP 오류 없음(정보 수준 지연 로드 알림만), 깨진 이미지 없음, 7쪽의 `og:image`·`twitter:image`가 `og-<언어>-2.png`,
@@ -795,26 +790,23 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   예전은 215칸 동안 스크립트 18ms, `requestAnimationFrame` 229번·함수 호출 461번(스크롤마다), 그리기 380번. 지금은 80칸(무대 길이가 약 1/3) 동안 스크립트 0ms,
   함수 호출 7번(관찰자 알림), 처음 지날 때만 등장 전환과 지연 로드 그림 때문에 스타일 계산 618번·그리기 439번. 한 번 다 본 뒤 다시 지나가면 예전은 그대로(스크립트 18ms,
   그리기 343번, 작업 212ms), 지금은 스크립트 0ms·스타일 계산 0번·그리기 16번·작업 64ms. 헤드리스라 GPU 래스터 비용은 추적에 다 잡히지 않는다.
-  공유 이미지 두 장은 1200×630으로 직접 봄. 화면 사진: 강조 상자 `D:\Tools\_scratch\site-reveal\marks\`, 전체 쪽 `D:\Tools\_scratch\site-reveal\check\`,
-  성능 결과 `D:\Tools\_scratch\site-reveal\perf\`.
+  공유 이미지 두 장은 1200×630으로 직접 봄.
 - 데이터베이스 지원 문구(2026-11-08): `-Down` 뒤 리허설을 처음부터 실행(`rehearse.ps1 -Tag v0.1.1 -DataGeneration 2`, 실제 0.1.1 파일) `ALL CHECKS OK`, 사이트 파일 42개.
   헤드리스 Edge(CDP, 자기 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812 홈: 가로 스크롤 없음, 깨진 이미지 없음, 콘솔·CSP 오류 없음(정보 수준 지연 로드 알림만),
   Pretendard 400·600 로드, 첫 화면·Chromite Agent·폐쇄망·서버 관리·"데이터베이스" 줄과 설명 태그 3개가 새 문구. 변경 내역·개인정보 4쪽과 `/`의 `og:image:alt`·`twitter:image:alt`가 새 문구,
   `/assets/og/og-ko.png`·`og-en.png` 200 `image/png`(120,391·137,400 B). 새 한글이 Pretendard 부분 집합에 모두 있음(없는 글자를 .notdef 그림과 비교해 찾는 방법, `漢`으로 검출 확인).
   Chromite Agent 장면은 375px에서 문장 목록 끝이 화면 아래로 넘치는 양을 예전 문구와 비교해 같거나 적게 맞췄다(영어 24px, 예전과 같음).
-  화면 사진: `D:\Tools\_scratch\chromite-site-db-wording\shots\`.
 - 홈 무대 반복 재생(2026-11-08): 리허설 컨테이너가 없는 상태에서 처음부터 실행(`rehearse.ps1 -Tag v0.1.2`, 이어서 `-Tag v0.1.3`, `-DataGeneration 2`, GitHub 릴리스에서 받은 실제 파일) 둘 다 `ALL CHECKS OK`.
   리허설 서버(실제 CSP)에서 헤드리스 Edge(CDP, 실행마다 새 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812 홈 8가지, 움직임 줄이기·JavaScript 끔 8가지, 변경 내역·개인정보 4쪽과 `/`:
   가로 스크롤 없음, 깨진 이미지 없음, 콘솔·CSP 오류 없음(정보 수준 지연 로드 알림만), 다운로드 상자 `ready`(JavaScript 끔은 `static`), `span.mark` 0개.
   움직일 때 애니메이션 29개(그림 7, 문장 22) 중 화면 안 장면의 것만 `running`이고 나머지는 멈춤. 움직임 줄이기는 `html.reveal` 없음, 애니메이션 0개, 확대된 그림 0개, 흐린 문장 0개.
-  장면마다 주기 안의 시점(전체·각 곳의 멈춤 가운데·전체)으로 애니메이션을 옮겨 그림 틀과 장면 전체를 찍어 확대가 맞는 곳에 닿는지 봤다(한국어·영어 × 1440·375px,
-  `D:\Tools\_scratch\site-loop\frames\`). 디버거 장면을 실제 시간으로 0.4초마다 찍은 한 주기: `D:\Tools\_scratch\site-loop\seq\`, 모아 본 그림 `seq-debugger-sheet.png`.
+  장면마다 주기 안의 시점(전체·각 곳의 멈춤 가운데·전체)으로 애니메이션을 옮겨 그림 틀과 장면 전체를 찍어 확대가 맞는 곳에 닿는지 봤다(한국어·영어 × 1440·375px).
   탭 숨김: 헤드리스 탭은 실제로 숨길 수 없어 페이지 안에서 `document.hidden`을 참으로 바꾸고 `visibilitychange`를 보냈다. 화면 안 두 장면(폐쇄망, 디버거)의 `is-playing`이 빠지고
   애니메이션 8개가 멈춘 채 1.5초 동안 시간이 그대로였고, 다시 거짓으로 바꾸자 두 장면만 다시 돌았다.
   성능(정적 서버, 1440×900 어두운 한국어 홈, 성능 추적): 디버거 아래쪽과 서버 관리 위쪽 두 장면이 도는 동안 10초 가만히: 긴 작업 0개, 스크립트 0ms, 레이아웃 0번,
   메인 스레드 프레임 138개에 스타일 계산이 프레임당 약 0.12ms(애니메이션 요소 9개), 그리기 11번(1.4ms). 휠 100px씩 무대 끝까지(한 번 다 본 뒤): 긴 작업 0개, 스크립트 0.3ms
   (관찰자 알림 14번), 레이아웃 0번, 그리기 20번. 같은 측정으로 #191 등장형은 스크립트 0ms·그리기 16번, 스크롤 무대(#191 직전)는 215칸 동안 스크립트 14.8ms·`requestAnimationFrame` 215번·
-  레이아웃 4번·그리기 357번. 결과 `D:\Tools\_scratch\site-loop\perf\`. 헤드리스라 GPU 래스터 비용은 추적에 다 잡히지 않는다.
+  레이아웃 4번·그리기 357번. 헤드리스라 GPU 래스터 비용은 추적에 다 잡히지 않는다.
 - 사이트 1차 수정 요청(2026-11-08, `chromite/site-round1`): 리허설 컨테이너가 없는 상태에서 처음부터 실행(`rehearse.ps1 -Tag v0.1.2`, 이어서 `-Tag v0.1.3`, `-DataGeneration 2`, GitHub 릴리스에서 받은 실제 파일) 둘 다 `ALL CHECKS OK`, 뒤에 `-Down`.
   리허설 서버(실제 CSP)에서 헤드리스 Edge(CDP, 묶음마다 새 프로필)로 한국어·영어 × 밝은·어두운 × 1440×900·375×812 홈 8가지, 움직임 줄이기 2가지, JavaScript 끔 2가지, 변경 내역·개인정보 × 두 테마 8쪽,
   `/`(JavaScript 끔, 두 테마 × 두 폭): 가로 스크롤 없음, 깨진 이미지 없음, CSP 위반·4xx 없음, 다운로드 상자 `ready`(JavaScript 끔은 `static`).
@@ -824,7 +816,6 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   취소된 `net::ERR_ABORTED` 3건(차단·오류 응답 아님, 보인 그림은 맞는 테마)만 있었다. 머리글과 첫 화면은 장치 배율 2로 찍어 선명한지 봤다(SVG).
   Agent 장면 반복 재생: 두 단계의 멈춤 가운데로 애니메이션을 옮기면 한국어·영어 × 1440·375px 모두 문장 불투명도 `1,0.45,0.45,0.45`, 전체 화면일 때 `1,1,1,1`, 확대는 예전과 같은 1.6·1.4배.
   공유 이미지 두 장은 1200×630으로 직접 봄(영어 작은 줄이 글 칸을 넘지 않게 "Windows, macOS"로 줄임). 같은 브라우저로 쪽을 많이 읽으면 화면 캡처가 검게 나오는 일이 있어(시험 도구 쪽 현상) 묶음마다 브라우저를 새로 띄웠다.
-  화면 사진: `D:\Tools\_scratch\chromite-site-round1\shots\`(머리글 `*-header@2x.png`, 첫 화면 `*-hero@2x.png`, 장면 `*-scene-<id>.png`, 다운로드 `*-download.png`), Agent 단계 `D:\Tools\_scratch\chromite-site-round1\agent\`.
 - 사이트 2차 수정 요청과 지원 범위 페이지(2026-11-08, `chromite/site-round2`): 리허설을 `-Down` 상태에서 처음부터 실행(`rehearse.ps1 -Tag v0.1.2`, 이어서 `-Tag v0.1.3`, 둘 다 `-DataGeneration 2`,
   GitHub 릴리스에서 받은 실제 파일) 둘 다 `ALL CHECKS OK`. 새 확인 항목 `/ko/support.html`·`/en/support.html`·`/assets/support.js` 200 포함. 뒤에 `-Down`.
   리허설 서버(실제 CSP)에서 헤드리스 Edge(CDP, 경우마다 새 브라우저와 새 프로필, OS 입력 없음)로 홈·지원 범위 × 한국어·영어 × 밝은·어두운 × 1440×900·375×812 16가지, JavaScript 끔 6가지
@@ -839,8 +830,6 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
     "DBeaver"는 바닥글 출처 고지의 4번뿐(`/`에는 바닥글이 없어 0). 변경 내역(지난 기록)과 지원 범위 페이지에만 DB 이름이 있다.
   - Pretendard: 모든 쪽과 공유 이미지 생성기의 ASCII 밖 글자 448자가 Regular·SemiBold 부분 집합에 모두 있음(.notdef 그림 비교, `漢`은 없음으로 검출, `가`는 있음으로 검출).
   - `python tools/rename/gate.py` `ALL GATES PASSED`.
-  화면 사진: `D:\Tools\_scratch\site-round2\shots\<경우>\`(첫 화면 `*-hero.png`, 장면 `*-scene-<id>.png`, 다운로드 `*-download.png`, 바닥글 `*-footer.png`, 머리글 `*-header.png`,
-  지원 범위 `*-top.png`·`*-table-scrolled.png`).
 
 ### 설치 범위, macOS 이름, dmg 창 (2026-11-09, `chromite/install-update-2`, 앱 변경 #22·#23·#26)
 
@@ -849,7 +838,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 - 설치 프로그램 빌드: `build-installer.ps1`로 가짜 제품 폴더(실행 파일 하나, `jvm.dll` 자리, `configuration\config.ini`)에서 두 단계 모두 성공(경고 없음).
   실제 설치는 사용자의 진짜 설치(`%LOCALAPPDATA%\Programs\Chromite`, 시작 메뉴 `Chromite.lnk`)를 건드리지 않도록 `/DINSTANCE=ChromiteTestR1`로 만든 시험 설치 프로그램으로,
-  모두 `D:\Tools\_scratch\chromite-install-update-2\` 아래에 했다. 0.1.3 설치 프로그램은 `origin/devel`의 `chromite.nsi`에 같은 시험 이름만 바꿔 넣어 만들었다.
+  모두 시험 폴더 아래에 했다. 0.1.3 설치 프로그램은 `origin/devel`의 `chromite.nsi`에 같은 시험 이름만 바꿔 넣어 만들었다.
 
 | 경우 | 결과 |
 |---|---|

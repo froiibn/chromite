@@ -16,7 +16,7 @@
 - **데몬이 아닌 스레드는 프로세스를 붙잡지 않는다.** 실행 중인 앱에 끝나지 않는 비데몬 스레드를 넣고 닫아도 0.6초 만에 끝났다(런처가 JVM을 끝낸다).
   그래서 프로세스가 남는 경우는 둘뿐이다: 주 스레드가 `start`에서 돌아오지 않거나(창·대화상자가 아직 기다리는 중, 또는 창이 닫힌 뒤의 단계가 막힘),
   같은 설치본의 **다른 프로세스**가 있다.
-- 스레드 덤프는 번들 JRE에 `jcmd`가 없어 `D:\Tools\jbrsdk-25\bin\jcmd`로 앱의 JVM에 붙어 받았다.
+- 스레드 덤프는 번들 JRE에 `jcmd`가 없어 `…\bin\jcmd`로 앱의 JVM에 붙어 받았다.
 
 ## 재현한 경우 (0.1.4 휴대용 zip, 26.0.5 zip, devel 빌드)
 
@@ -49,7 +49,7 @@
   DNS 서버가 답하지 않는 폐쇄망에서는 운영체제의 이름 풀이 시간만큼 더 걸릴 수 있다(이 PC에서는 재현 못 함).
 - 앱에서: 확인이 도는 중(창이 열리고 12초 뒤)에 닫으면 창은 바로 없어지고 프로세스는 7.3초(26.0.5)·7.7초(0.1.4) 더 남았다.
   그동안 주 스레드는 `UpdateService.applyAtExit`(26.0.5 `UpdateService.java:713`, `get(EXIT_CHECK_SECONDS)`)에서, 업데이터 스레드는
-  `UpdateHttp.fetchFeed` → `HttpClientImpl.send`에서 기다렸다(덤프 `dumps\u265-b.txt`).
+  `UpdateHttp.fetchFeed` → `HttpClientImpl.send`에서 기다렸다.
 - 업데이트를 끈 경우: 확인을 예약하지 않으므로(`UpdateService.start`, `prefs.enabled`) 이 기다림이 없다(코드 근거, 앱에서는 확인하지 않음).
 
 ### 고친 것
@@ -69,7 +69,7 @@
 
 ### 확인 (고친 뒤)
 
-시험 하네스(`D:\Tools\_scratch\exit-leaves-process\harness\ExitHarness.java`, 저장소 밖): 업데이트 클래스를 OSGi 없이 로컬 사이트(127.0.0.1)와
+시험 하네스(저장소 밖): 업데이트 클래스를 OSGi 없이 로컬 사이트(127.0.0.1)와
 시험 모드 APPLY 자리로 돌리고 `applyAtExit`의 시간을 잰다(도우미는 dry run, 설치 파일을 실행하지 않음). 26.0.5 jar와 새 jar를 같은 하네스로 비교했다.
 
 | 경우 | 26.0.5 | 고친 뒤 | 적용 |
@@ -80,7 +80,7 @@
 | 받아서 확인한 뒤, 다음 확인이 답 없는 사이트에 걸린 채 끝 | 8.9초 | 0.0초 | 도우미 시작(둘 다) |
 
 앱(빌드한 제품): 확인이 도는 중에 닫기 — 휴대용 사본(알리기만) 프록시가 닿지 않는 주소 0.6초, 답하지 않는 서버 0.6초, 시험 모드 답하지 않는 사이트 0.7초.
-격리 시험 설치본(`INSTANCE=ChromiteTestExit`, 사용자별, `D:\Tools\_scratch\exit-leaves-process\inst`, `Updates: APPLY (installed)`): 0.6초·0.6초.
+격리 시험 설치본(`INSTANCE=ChromiteTestExit`, 사용자별, `Updates: APPLY (installed)`): 0.6초·0.6초.
 연결 4개 + 연결 새로 고침 + 다시 연결 + 확인 중에 닫기 0.8초. 열린 트랜잭션과 저장하지 않은 쿼리 창은 둘 다 물었다(저장 안 함 → 롤백 → 끝).
 아무것도 없이 닫기 0.6초(느려지지 않음).
 
@@ -90,7 +90,7 @@
 
 - Chromite가 실행 중일 때 같은 설치본을 다시 시작하면(바로 가기를 두 번 누름, 시작이 느릴 때 다시 누름) 새 프로세스는 작업 공간을 잠그지 못하고
   "작업 영역을 잠글 수 없음"을 보인다(`ChromiteSwingApplication.lockWorkspace` → `showStartupError`). 주 스레드는 이 창이 닫힐 때까지 기다린다
-  (덤프 `dumps\second-instance.txt`: `showStartupError` → `invokeAndWait`).
+  (`showStartupError` → `invokeAndWait`).
 - 이 창은 `JOptionPane.showMessageDialog(null, …)`라서 Swing의 숨은 공유 프레임(`SwingUtilities$SharedOwnerFrame`, 보이지 않음)이 소유한다.
   소유된 창은 작업 표시줄 단추가 없다: 그 프로세스는 Windows가 보기에 주 창이 없다(`MainWindowHandle` 0, 0.1.4와 26.0.5 모두).
   다른 창을 누르면 뒤로 숨고 다시 찾을 길이 없다. 첫 Chromite를 닫아도 이 프로세스는 `jvm.dll`을 쥔 채 남는다(0.1.4, 26.0.5에서 재현).
@@ -112,7 +112,6 @@
 
 빌드한 제품으로 두 번 시작: 두 번째 프로세스에 주 창이 생긴다(`MainWindowHandle` ≠ 0, 제목 `Chromite`), 창 목록에서 그 대화상자는 소유자 없음·포커스·아이콘 9개.
 첫 Chromite를 닫아도 남지만 작업 표시줄에서 찾을 수 있고, 제목 표시줄 X(창 닫기 이벤트)로 닫으면 0.2초 만에 프로세스가 끝났다.
-화면(150%, 운영체제 테마가 어두움): `D:\Tools\_scratch\exit-leaves-process\run\second-instance-dev.png`.
 
 ## 설치 프로그램의 안내
 
@@ -126,9 +125,9 @@
   (a) 이 설치 폴더의 프로세스 목록과 창 제목을 메시지에 보이기(설치 프로그램에 플러그인이나 스크립트가 필요, 다른 세션의 프로세스는 이름만 보일 수 있음),
   (b) [끝내기] 단추로 사용자가 고르면 끝내기(위 데이터 손실, 다른 사용자 세션의 프로세스는 권한이 없어 끝내지 못함),
   (c) 앱이 끝날 때 남은 일을 화면에 보이기("아직 닫는 중: …", 이번 원인들로는 몇 초라 지금은 필요 없음).
-- 확인: 격리 시험 설치 프로그램(`INSTANCE=ChromiteTestExit`, 사용자별, `D:\Tools\_scratch\exit-leaves-process\inst`)을 앱이 실행 중일 때 대화형으로 실행했다.
+- 확인: 격리 시험 설치 프로그램(`INSTANCE=ChromiteTestExit`, 사용자별)을 앱이 실행 중일 때 대화형으로 실행했다.
   설치 프로그램 자기 창에만 창 메시지를 보내 [설치] → 첫 질문(그대로) → [다시 시도] → 두 번째 질문(새 문구, 한국어 Windows) → [취소]. 설치본은 그대로였다
-  (`DisplayVersion` 26.0.6, `jvm.dll` 있음). 기록 `run\setup-messages.txt`.
+  (`DisplayVersion` 26.0.6, `jvm.dll` 있음).
 
 ## 업데이터에서 보이는 것 (자동 업데이트)
 

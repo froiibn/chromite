@@ -101,9 +101,9 @@
 
 ## 확인
 
-2026-11-12, 빌드한 Swing 제품(JBR 25, 시험 작업 공간·`CHROMITE_DATA`는 `D:\Tools\_scratch\text-compare\`)에 같은 프로세스 안에서 도는 시험 코드를 붙여
+2026-11-12, 빌드한 Swing 제품(JBR 25, 시험 작업 공간·`CHROMITE_DATA`)에 같은 프로세스 안에서 도는 시험 코드를 붙여
 Swing 객체로만 다뤘다(OS 입력 없음, 클립보드 쓰지 않음). DB: SQL Server 2022(`chr_text_compare`, `chr_text_compare2` DB), PostgreSQL 17(`chr_text_compare_src`/`_tgt` 스키마).
-한국어 150% 어두운 테마, 영어 100% 밝은 테마. 캡처와 사용자용 시트는 `D:\Tools\_scratch\text-compare\shots\`, `sheets\`.
+한국어 150% 어두운 테마, 영어 100% 밝은 테마.
 
 | 경우 | 결과 |
 |---|---|

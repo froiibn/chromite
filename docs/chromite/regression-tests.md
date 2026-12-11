@@ -295,7 +295,7 @@ mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *>
 
 ### 2026-11-08 둘째 실행 (결함 수정 뒤, devel cac9ad967a 병합)
 
-결과 `BUILD SUCCESS`, 실패 0, 로그 `D:\Tools\_build-logs\regression-tests-verify.log`.
+결과 `BUILD SUCCESS`, 실패 0.
 
 | 테스트 플러그인 | Tests run | Failures | Errors | Skipped |
 |---|---|---|---|---|
@@ -327,8 +327,7 @@ mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *>
 
 ### 2026-11-08 첫 실행 (devel 2fe1a0bb4e)
 
-새 테스트 84개 중 82개 통과, 1개 실패(위 `PlanTools` 결함), 1개 건너뜀. 기존 테스트 16개 실패(위 표의 나머지). 로그
-`D:\Tools\_build-logs\regression-tests-verify-3.log`.
+새 테스트 84개 중 82개 통과, 1개 실패(위 `PlanTools` 결함), 1개 건너뜀. 기존 테스트 16개 실패(위 표의 나머지).
 
 Docker 시험 DB가 필요한 테스트는 없다.
 ## 변경 이력

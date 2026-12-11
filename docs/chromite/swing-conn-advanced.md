@@ -252,7 +252,7 @@ SWT `OracleConnectionExtraPage`의 "Session settings" 묶음(D-db-specific O5)�
 - 확인(2026-11-08, Oracle Free 23ai): 지역 KOREA, 날짜 형식 `YYYY-MM-DD HH24:MI:SS`, 통화 KRW로 저장 → 다시 연결 →
   `SELECT TO_CHAR(SYSDATE), TO_CHAR(SYSTIMESTAMP), TO_CHAR(1234.5, 'L9999.99'), NLS_TERRITORY`가 `07-NOV-26 | 07-NOV-26 03.49.35… PM +00:00 | $1234.50 | AMERICA`에서
   `2026-11-07 15:50:10 | 26/11/07 15:50:10.658957 +00:00 | KRW1234.50 | KOREA`로 바뀜. 다시 열면 저장한 값이 보이고, 기본값으로 되돌려 저장하면
-  `data-sources.json`에서 세 속성이 지워짐. 영어·한국어, 라이트·다크(`D:\Tools\_scratch\p3-oracle-altibase-admin\shots\` `ora-en-nls-tab.png`, `ora-ko-dark-nls-tab.png`).
+  `data-sources.json`에서 세 속성이 지워짐. 영어·한국어, 라이트·다크.
 
 ### BigQuery, Snowflake, SAP HANA, Firebird Embedded, Mimer SQL (2026-11-08)
 
@@ -293,7 +293,6 @@ SSMS "연결 속성 &gt; 데이터베이스에 연결: &lt;서버 찾아보기&g
   **2026-11-12 바뀜(앱 변경 #71 c):** 전에는 스피너와 문구가 칸 아래 줄에 있었고, 그 줄이 읽는 동안만 생겨 대화상자가 한 줄 커졌다가 줄어 단추가 두 번 움직였다.
   칸 아래 줄은 이제 결과 글(오류, "데이터베이스 없음")만 쓴다. 그 줄이 이미 보일 때(앞의 오류) 다시 읽으면 줄은 그대로 "불러오는 중"으로 바뀌어 크기가 같다.
   확인(SQL Server, 한국어·영어 × 100%·150%, 밝은·어두운): 읽기 전·읽는 중·읽은 뒤 대화상자 크기가 같음(100% 640×487, 150% 640×481).
-  확대 비교 `D:\Tools\_scratch\visual-recheck-fixes\sheets\c-conn-db-list.png`.
   - 임시 연결의 DB는 입력한 값이 아니라 드라이버 기본값이다(PostgreSQL `postgres`, SQL Server·MySQL은 비움 = 로그인의 기본 DB). 아직 없거나 잘못 적은 이름이 목록 읽기를 막지 않게 하려는 것이다.
     PostgreSQL에서 DB가 필수여도 목록은 DB 없이 펼칠 수 있다(`ConnectionSettingsPanel.validateSettings(false)`).
   - 네트워크 설정(SSH 터널, 프록시, SSL)도 폼에서 그대로 쓴다(Test Connection과 같은 저장 경로).
@@ -442,7 +441,7 @@ Provider Properties 표는 모델 `plugin.xml`의 `<provider-properties>`에 선
 사용자(기업 환경): "등록된 서버에서 가져오기 기능을 사용하여 서버를 등록할 경우 또는 서버를 등록해놓고 일정 시간이 지나면 localhost로 나타나는 현상이 있다"
 (SSH·프록시·점프 서버는 쓰지 않음, Chromite에서 내보낸 파일을 다른 PC에서 가져옴).
 
-재현(빈 작업 공간 A·B, B는 다른 `CHROMITE_DATA`와 빈 보안 저장소, 증거 `D:\Tools\_scratch\chromite-servers-tree\logs\`):
+재현(빈 작업 공간 A·B, B는 다른 `CHROMITE_DATA`와 빈 보안 저장소):
 
 | 단계 | 결과 |
 |---|---|
@@ -470,8 +469,7 @@ Provider Properties 표는 모델 `plugin.xml`의 `<provider-properties>`에 선
 
 사용자: "이전에 수정했던 연결된 서버가 localhost로 나오는 문제는 오라클 tns사용 시 발생하는 것 같다"
 
-재현(26.1.2 = devel `3da975a6cd` 빌드, 빈 작업 공간, 시험 서버 `127.0.0.1:1521`의 `FREEPDB1`, 임시 `tnsnames.ora`의 별칭 `CHR_TNS`, 증거
-`D:\Tools\_scratch\oracle-tns-localhost\logs\d*.log`):
+재현(26.1.2 = devel `3da975a6cd` 빌드, 빈 작업 공간, 시험 서버 `127.0.0.1:1521`의 `FREEPDB1`, 임시 `tnsnames.ora`의 별칭 `CHR_TNS`):
 
 | 연결 | 저장된 host / port / database | 등록된 서버·탐색기·상태 줄·내보내기 목록 | 실제 접속(URL) |
 |---|---|---|---|
@@ -508,7 +506,7 @@ Oracle 서버 기록(Server name 콤보 목록)에도 들어갔다(`localhost`, 
   YashanDB는 Oracle 공급자를 물려받아 대화상자에 TNS가 보이지만 URL은 틀(호스트)로 만든다(`YashanDBDataSourceProvider.getConnectionURL`). YashanDB에서 TNS를
   고르면 전에도 별칭으로 접속하지 않았다(DB 이름에 별칭이 들어간 틀 URL). 이 연결 종류를 YashanDB에서 숨기는 것은 따로 할 일이다.
 
-확인(이 브랜치 빌드, 같은 작업 공간·서버, 증거 `logs\f*.log`, 캡처 `D:\Tools\_scratch\oracle-tns-localhost\sheets\{before,after}-{en,ko}.png`):
+확인(이 브랜치 빌드, 같은 작업 공간·서버):
 
 | 경우 | 저장된 host / port / database | 등록된 서버 · 탐색기 · 상태 줄 · 내보내기 | 접속 URL |
 |---|---|---|---|
@@ -572,8 +570,7 @@ TNS 연결을 저장해도 서버 기록이 바뀌지 않는다. 회귀 테스�
   에이전트는 이제 저장 호스트를 직접 읽지 않는다. TNS 연결의 저장 호스트를 보이는 표시는 남지 않았다.
 - 같은 판단이 필요한 다른 공급자: 대화상자가 주소 줄을 숨기는 것은 `OracleFields`(Oracle 공급자와 그 하위 클래스 YashanDB)뿐이다. HANA·SQL Server·BigQuery·
   Snowflake·Mimer·Firebird Embedded·파일 DB는 주소 줄이 보이고 URL이 그 값으로 만들어지므로 기본 메서드가 맞다.
-- 확인(devel이 저장한 `data-sources.json`을 빈 작업 공간에 넣고 1차 빌드 → 2차 빌드, 증거 `logs\r*.log`·`logs\a*.log`, 캡처
-  `sheets\props-{before,after}-{en,ko}.png`, `sheets\combined-after-{en,ko}.png`):
+- 확인(devel이 저장한 `data-sources.json`을 빈 작업 공간에 넣고 1차 빌드 → 2차 빌드):
 
 | 연결 | Properties Address 전 → 후 | Database | 등록된 서버·탐색기·상태 줄·내보내기·에이전트 `address` (후) | 접속 URL |
 |---|---|---|---|---|
@@ -624,7 +621,7 @@ TNS 연결을 저장해도 서버 기록이 바뀌지 않는다. 회귀 테스�
 빌드: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Swing 결과물 `bundles.info` 139개, `swt`·`jface`·`org.eclipse.ui`·`org.eclipse.e4.ui` 번들 0개.
 더한 `Require-Bundle`(`net.ssh`, `ext.mssql`, `ext.mysql`, `ext.oracle`, `ext.postgresql`)은 원래 결과물에 있던 번들이다.
 
-Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker DB(`chr_conn_advanced`)에 대해 키보드·마우스로 확인했다. 화면은 `D:\Tools\_scratch\conn-advanced\shots\`.
+Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker DB(`chr_conn_advanced`)에 대해 키보드·마우스로 확인했다.
 
 - **SQL Server 2022**: 주 양식에 Encrypt·Trust server certificate. Optional → Test 성공. Mandatory(Trust 끔) → 드라이버의 인증서 검증 실패 오류(`encrypt=true`가 들어감).
   Mandatory + Trust → Test 성공. Options: 연결 종류 Test, Bootstrap queries에 `SET LANGUAGE British` → Connect →
@@ -639,8 +636,8 @@ Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker 
 ### 확인 (2026-11-08, 연결 칸 4순위)
 
 빌드: `-Pproduct-chromite-swing` BUILD SUCCESS. 앱 하나를 개인 데이터 폴더(`CHROMITE_DATA`)·작업 공간으로 열고, 같은 프로세스에 붙인 시험 코드가
-`ConnectionSettingsPanel`을 화면 밖에서 만들어 칸 값을 넣고 연결 사본에 저장한 결과를 읽었다(화면 입력 없음). 화면은 화면 밖에서 그린 PNG
-(`D:\Tools\_scratch\chromite-p4-connection-fields\shots\`). 클라우드 DB(BigQuery·Snowflake·Spanner·HANA Cloud)와 ClickHouse·Databend·TiDB Lake·Mimer·Firebird 서버에는
+`ConnectionSettingsPanel`을 화면 밖에서 만들어 칸 값을 넣고 연결 사본에 저장한 결과를 읽었다(화면 입력 없음). 화면은 화면 밖에서 그린 PNG.
+클라우드 DB(BigQuery·Snowflake·Spanner·HANA Cloud)와 ClickHouse·Databend·TiDB Lake·Mimer·Firebird 서버에는
 연결하지 못해 칸과 저장 값만 확인했다.
 
 - 공급자 속성: PostgreSQL 표에 `show-database-statistics`(데이터베이스 목록)와 `@…-use-prepared-statements-db@`(성능), Azure·Babelfish에 모든 스키마 표시·서버 인증서 신뢰·
@@ -661,12 +658,12 @@ Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker 
   (손으로 만든 핸들러는 SSL 탭이 빈 경로 키를 SWT처럼 써서 처음 한 번은 "바뀜"이 된다. 이번 변경과 관계없는 기존 동작.)
 - HANA는 공급자 속성이 모두 칸으로 옮겨져 Provider Properties 탭이 없음(탭: Connection Properties, SSH, Proxy, Driver Properties, Additional Connection Parameters).
 - 같은 확인을 한국어(OS 언어)와 영어(`-nl en_US`)로 두 번 실행: 표 이름·안내·막힘 문구가 각 언어로 나옴(예: "Connects to port 30713 (set by the edition)",
-  "포트 30713에 연결합니다(에디션이 정함)"). 화면은 `shots-ko\`, `shots\`(영어).
+  "포트 30713에 연결합니다(에디션이 정함)").
 
 ### 확인 (2026-11-08, 연결 도구)
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS. 개인 데이터 폴더·작업 공간으로 연 앱 하나(영어 `-nl en_US`)에 시험 코드를 붙여, 패널과 대화상자를 화면 밖에서 만들고
-그 대화상자의 단추를 같은 프로세스 안에서 눌렀다(화면 입력 없음). 기록 `D:\Tools\_scratch\chromite-p4-connection-fields\ops-tools-*.log`, 화면 `shots\`.
+그 대화상자의 단추를 같은 프로세스 안에서 눌렀다(화면 입력 없음).
 
 - 셸 명령: 탭 순서 Connection Properties, SSH, SSL, Proxy, **Shell Commands**, Settings, …. Before Connect를 켜고 `cmd /c echo p4ct`, 기다리기 → 저장된 이벤트
   (켜짐, 기다림, 시간 제한 -1), 탭 확인 표시. 그 연결로 Docker PostgreSQL에 연결: 승인 대화상자에 명령이 보이고, Cancel → "Shell command was not approved …"로 연결 안 됨,
@@ -686,7 +683,6 @@ Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker 
 
 빌드 `-Pproduct-chromite-swing` BUILD SUCCESS. 앱 하나를 작업 공간 사본·별도 데이터 폴더(`CHROMITE_DATA`)로 한국어, 다시 `-nl en`으로 열고, 같은 프로세스에 붙인 시험
 드라이버가 Registered Servers의 속성… → 연결 편집 대화상자를 조작했다(OS 입력 없음). 잠금 시험을 위해 사본의 SQL Server 연결에만 `lockPassword`(시험 비밀번호의 MD5)를 넣었다.
-화면 `D:\Tools\_scratch\chromite-model-ddl-fixes\shots\`.
 
 | 확인 | 결과 |
 |---|---|
@@ -712,7 +708,7 @@ Windows에서 in-process JVM으로 개인 작업 공간을 열어 로컬 Docker 
 
 `chromite/followups-4` 빌드의 앱 한 벌(개인 `CHROMITE_DATA`·작업 공간, 한국어)에 붙인 시험 코드가 연결 편집 대화상자의 부품을 직접 눌렀다(화면 입력 없음).
 SSH 서버는 이 확인만을 위해 만든 일회용 Docker 컨테이너(`debian:bookworm-slim` + OpenSSH 9.2p1, `127.0.0.1:52222`, 암호 인증 사용자 하나)이고 끝나고 지웠다.
-DB는 공용 Docker PostgreSQL 17, 연결의 호스트는 SSH 서버에서 본 이름 `host.docker.internal:55432`. 증거 `D:\Tools\_scratch\chromite-followups-4\run\s1.txt.log`, `s2.txt.log`, `shots\s-*.png`.
+DB는 공용 Docker PostgreSQL 17, 연결의 호스트는 SSH 서버에서 본 이름 `host.docker.internal:55432`.
 
 | 동작 | 결과 |
 |---|---|
@@ -723,7 +719,7 @@ DB는 공용 Docker PostgreSQL 17, 연결의 호스트는 SSH 서버에서 본 �
 | 연결 | 연결됨. SSH 컨테이너의 `/proc/net/tcp`에 sshd(uid 1000)에서 `192.168.65.254:55432`(호스트)로 가는 ESTABLISHED 연결 2개(주·메타데이터 세션): DB 연결이 터널을 지남 |
 
 - 이번에는 Windows 방화벽 확인 창이 뜨지 않았다(포워더가 `127.0.0.1`에서만 들음, 위 "SSH 터널의 로컬 주소").
-- 같은 대화상자의 연결 속성 탭에 "로컬 클라이언트" 줄이 있다(PostgreSQL, 후속 27: `ConnectionSettingsPanel.createLocalClientField`, #156). 화면 `shots\27-local-client.png`.
+- 같은 대화상자의 연결 속성 탭에 "로컬 클라이언트" 줄이 있다(PostgreSQL, 후속 27: `ConnectionSettingsPanel.createLocalClientField`, #156).
 - 확인하지 못한 것: 공개 키·에이전트 인증, 점프 서버를 거치는 실제 연결, 처음 보는 호스트 키의 확인 질문(이번에는 질문 없이 연결됨, 기본 구현 SSHJ).
   (2026-11-08 아래 "확인 (2026-11-08, SSH 호스트 키)"에서 점프 서버 연결과 호스트 키 질문을 확인함. 질문이 없던 원인은 위 "SSH 호스트 키 확인")
 - 회귀 테스트는 실행하지 않았다(코드 변경 없음).
@@ -733,7 +729,7 @@ DB는 공용 Docker PostgreSQL 17, 연결의 호스트는 SSH 서버에서 본 �
 이 브랜치 빌드의 앱 한 벌(개인 `CHROMITE_DATA`·작업 공간, 한국어, known_hosts는 작업 공간 설정 `SSH2HOME`으로 scratch 폴더)에 붙인 시험 코드가
 연결 편집 대화상자의 SSH 탭과 단추를 직접 눌렀다(화면 입력 없음). SSH 서버는 일회용 Docker 컨테이너 2개(`debian:bookworm-slim` + OpenSSH 9.2p1, 같은 Docker 네트워크):
 A(점프 서버) `127.0.0.1:52322`, B(대상) `127.0.0.1:52323`이자 A에서 본 `chr-fu5-ssh-b:22`. DB는 공용 PostgreSQL 17(B에서 본 `host.docker.internal:55432`).
-known_hosts는 시험마다 비우거나 서버 키를 다시 만들어(`ssh-keygen -A`) "바뀐 키"를 만들었다. 증거 `D:\Tools\_scratch\chromite-followups-5\run\s*.txt.log`, `shots\a*.png`.
+known_hosts는 시험마다 비우거나 서버 키를 다시 만들어(`ssh-keygen -A`) "바뀐 키"를 만들었다.
 
 | 경우 | 결과 |
 |---|---|
@@ -755,7 +751,7 @@ known_hosts는 시험마다 비우거나 서버 키를 다시 만들어(`ssh-key
 ### 확인 (2026-11-11, 데이터베이스 목록, `chromite/conn-db-list`)
 
 Docker가 멈춰 있어 공용 시험 DB 대신 이 브랜치의 일회용 서버(로컬 PostgreSQL 17 `127.0.0.1:55493`, MariaDB 11.8 `127.0.0.1:53393`)로 확인했다.
-앱 안 시험 에이전트(Swing 객체, OS 입력 없음), 150%, 한국어. 화면은 `D:\Tools\_scratch\chromite-conn-db-list\shots\`.
+앱 안 시험 에이전트(Swing 객체, OS 입력 없음), 150%, 한국어.
 
 | 경우 | 결과 |
 |---|---|
@@ -795,7 +791,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 | SSH JSch, 처음 보는 호스트 키 → 예 → known_hosts 만들기 예 | (확인 안 함) | 1, 다시 펼침 0 |
 
 - MariaDB SSL(서버 인증서 확인 끔)도 펼침 1번에 읽기 1번, 다시 펼침 0(앱 쪽 작업 수로만 셈, `root`라 서버 수는 다른 작업과 섞임).
-- 화면: `D:\Tools\_scratch\conn-dblist-loop\shots\` `capko-list-*`(한국어 150%), `capen-list-*`·`capen2-list-light-0`(영어 100%), 밝은·어두운.
 - 확인하지 못한 것: URL 방식(칸이 꺼지면 콤보도 꺼져 펼칠 수 없음, 코드로만), Kubernetes 등 다른 핸들러(Swing 탭이 없음), 실제 회사 프록시.
 
 ## 남긴 것

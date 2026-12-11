@@ -96,8 +96,8 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
     `recognizeAll`(정확한 객체 이름이 필요한 쪽)은 오류가 있으면 아무것도 돌려주지 않으므로 그것을 쓰지 않고 새 메서드를 두었다.
   - `DROP TRIGGER`는 LSM 문법에 규칙이 있지만 `STMKnownRuleNames`에 이름이 없어 `recognizeAll`도 찾지 못했다. 이름(`dropTriggerStatement`)을 더했다.
   - LSM 파서는 JSQLParser가 읽지 못한 문장에만 돌린다. JSQLParser가 읽은 문장은 DROP이면 이미 `Drop`이고, 긴 INSERT 스크립트마다 두 번 파싱하지 않기 위해서다.
-- **같은 원인의 다른 경우(파서 직접 확인).** JSQLParser 5.3(`D:\Tools\_scratch\safety-recovery-drop\probe\jsqlparser-drop.txt`)과
-  LSM 문장 규칙(`lsm-kind.txt`, PostgreSQL·MySQL(MariaDB)·Oracle·Altibase 방언)을 실제로 돌린 결과다.
+- **같은 원인의 다른 경우(파서 직접 확인).** JSQLParser 5.3과
+  LSM 문장 규칙(PostgreSQL·MySQL(MariaDB)·Oracle·Altibase 방언)을 실제로 돌린 결과다.
 
   | 문장 | JSQLParser | LSM 규칙 | 이제 묻는가 |
   |---|---|---|---|
@@ -138,7 +138,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   데이터나 개체를 바꾸는 문장을 실행 전에 거절했다("Mutating statement execution is prohibited in read-only connection",
   `SQLEditor.java:3115-3124`, 판단 `isMutatingStatement() || isDDL`(LSM `SQLObjectOperationRecognizer.recognizeAll`), 기준 `c6253e0c61^`).
 - **원인.** #100이 쿼리 창을 Swing으로 옮길 때 그 검사를 옮기지 않았고, 이 문서도 "드라이버의 읽기 전용 연결 설정이 서버에서 막는다"고 적었다.
-  드라이버마다 다르다(앱과 같은 드라이버로 `setReadOnly(true)`, 수동 커밋, 끝에 롤백해 확인, `D:\Tools\_scratch\readonly-connection-exec\jdbc-baseline.log`):
+  드라이버마다 다르다(앱과 같은 드라이버로 `setReadOnly(true)`, 수동 커밋, 끝에 롤백해 확인):
 
   | DB(드라이버) | `isReadOnly()` | INSERT·UPDATE·DELETE | CREATE·ALTER·DROP·TRUNCATE | 프로시저 호출 |
   |---|---|---|---|---|
@@ -177,8 +177,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
 
 `origin/command` `f421f9cee0`의 빌드(전)와 이 브랜치의 빌드(후)를 같은 작업 공간에서 실행하고, 앱 안 시험 에이전트(Swing 개체를 직접 부름)가 쿼리 창에
 문장마다 F5를 했다. 연결은 모두 "읽기 전용 연결", 수동 커밋, 공유 세션(쿼리 창마다 별도 연결 안 함)과 자기 세션(항상) 둘씩: SQL Server 2022, PostgreSQL 17,
-MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 연결의 모든 트랜잭션을 명시적으로 롤백했다. 증거:
-`D:\Tools\_scratch\readonly-connection-exec\s\before|after\*.txt.log`, `shots\*.png`.
+MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 연결의 모든 트랜잭션을 명시적으로 롤백했다.
 
 | 문장 | SQL Server 전 → 후 | Oracle 전 → 후 | PostgreSQL 전 → 후 | MariaDB·MySQL 전 → 후 |
 |---|---|---|---|---|
@@ -193,14 +192,13 @@ MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 �
 공유 세션과 자기 세션은 결과가 같았다. 그 밖에(SQL Server, 후 빌드): SELECT와 UPDATE가 섞인 스크립트·`GO` 배치 속 `ALTER PROCEDURE`는 아무것도
 보내지 않고 거절, `@include` 파일의 INSERT는 앞의 SELECT만 실행한 뒤 파일 이름을 붙인 거절, 읽기 전용이 아닌 연결의 INSERT·`ALTER PROCEDURE`는 그대로 실행.
 전 빌드의 SQL Server에서 결과 그리드는 "Connection is in read-only state"로 편집이 꺼졌고, Object Explorer 삭제·이름 바꾸기·새 테이블은
-`navigator_change_restricted`로 멈췄고, 테이블 디자이너는 "읽기 전용 연결" 상태였다. 데이터 가져오기(CSV 한 줄)는 **성공해 커밋됐다**(바로 지움,
-`ms-before-import-read-only-success.png`).
+`navigator_change_restricted`로 멈췄고, 테이블 디자이너는 "읽기 전용 연결" 상태였다. 데이터 가져오기(CSV 한 줄)는 **성공해 커밋됐다**(바로 지움).
 
-사용자 결정 뒤 확인(2026-12-02, 같은 방식, 한국어 150%, 증거 `D:\Tools\_scratch\readonly-connection-exec\s\decisions\`): SQL Server 읽기 전용 연결에서
-INSERT·`ALTER PROCEDURE`·`GRANT`·주석 뒤 `REVOKE`·`DENY`와 `@include` 파일의 INSERT는 새 글로 거절(`ms-read-only-refusal-text-ko-150.png`),
+사용자 결정 뒤 확인(2026-12-02, 같은 방식, 한국어 150%): SQL Server 읽기 전용 연결에서
+INSERT·`ALTER PROCEDURE`·`GRANT`·주석 뒤 `REVOKE`·`DENY`와 `@include` 파일의 INSERT는 새 글로 거절,
 SELECT, 문자열에 GRANT가 든 SELECT, `EXEC dbo.chr_213_r`은 실행, 읽기 전용이 아닌 연결의 INSERT·GRANT는 실행. PostgreSQL 읽기 전용 연결의 `GRANT`·`REVOKE`는
 거절, SELECT는 실행. CSV 가져오기는 SQL Server·PostgreSQL 모두 "Error initializing exporter / Data transfer to database [이름] restricted by connection
-configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused.png`, `pg-import-read-only-refused.png`).
+configuration"으로 멈추고 행 수는 그대로.
 
 ## 읽기 전용 연결의 작업 거절 (2026-12-02, 앱 변경 226)
 
@@ -241,7 +239,7 @@ configuration"으로 멈추고 행 수는 그대로(`ms-import-read-only-refused
 
 ### 작업 형식별 전·후
 
-"전"은 `origin/command` `aeab6fd22d`, "후"는 이 브랜치. 연결은 모두 "읽기 전용 연결"(자동 커밋). 증거 `D:\Tools\_scratch\readonly-native-tasks\s\before|after\*.txt.log`, `shots\*.png`.
+"전"은 `origin/command` `aeab6fd22d`, "후"는 이 브랜치. 연결은 모두 "읽기 전용 연결"(자동 커밋).
 
 | 형식 / 경로 | DB | 전 | 후 |
 |---|---|---|---|
@@ -322,7 +320,6 @@ Object Explorer의 TRUNCATE·트리거 명령(`ObjectMaintenanceActions`)과 유
 
 "전"은 `origin/command` `5362dffac6`의 빌드, "후"는 이 브랜치의 빌드. 앱 안 시험 에이전트(Swing 개체를 직접 부름)로 `tasks.json`에 옮겨 온 모양의 작업
 (`objects`/`objectId`)을 만들고 작업 관리자(`scheduleTask`, Database Tasks 창의 길)로 실행했다. 데이터베이스 상태는 앱 밖의 별도 세션에서 읽었다.
-증거: `D:\Tools\_scratch\sql-tool-task-safety\s\before|after\*.txt.log`, `*.state.txt`.
 
 읽기 전용 연결(자동 커밋):
 
@@ -396,7 +393,6 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 "읽기 전용 연결", 자동 커밋)에 SQL 스크립트 작업을 대화상자와 같은 저장 경로(`DTSavedTasks.saveScriptTask`, 첫 오류에서 멈춤, 결과를 로그에)로 만들고
 작업 관리자(`scheduleTask`, Database Tasks의 실행과 같은 길)로 실행했다. SQL Server의 혼합 스크립트는 Database Tasks 창의 실행(확인 대화상자 → 실행)으로도 돌렸다.
 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖의 별도 세션에서 읽었다. 실행마다 표를 처음 상태(1 a, 2 b, 3 c)로 되돌렸다.
-증거: `D:\Tools\_scratch\transfer-script-readonly\s\before|after\*.txt.log`, `*.state.txt`, `shots\*.png`.
 
 스크립트: 읽기(SELECT 셋), DML(INSERT·UPDATE·DELETE), DDL(CREATE TABLE), 프로시저 호출(`EXEC`·`CALL`·PL/SQL 블록, 프로시저는 행 하나를 넣음),
 혼합(SELECT, INSERT, SELECT, CREATE TABLE, SELECT).
@@ -412,7 +408,7 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
 
 그 밖에(후): SQL Server `@include`로 DML 파일을 넣은 스크립트(오류 무시)는 앞뒤 SELECT만 실행하고 포함 파일의 배치를 거절, 작업 실패.
 읽기 전용을 끈 같은 연결의 DML 작업은 세 문장을 실행하고 성공(되돌림). 쿼리 창(SQL Server)은 전처럼 INSERT와 SELECT+INSERT 실행을 아무것도 보내지 않고 같은 글로 거절했다.
-Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", INSERT·CREATE가 실행됨), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글, 마지막 결과 열 "실패: 읽기 전용 연결이라…").
+Database Tasks 창: 전("작업을 마쳤습니다", INSERT·CREATE가 실행됨), 후(실패 알림에 거절 글, 마지막 결과 열 "실패: 읽기 전용 연결이라…").
 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
 
 ## 쿼리 원본 내보내기의 읽기 전용 연결 (2026-12-06, 앱 변경 266)
@@ -438,7 +434,6 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
 "전"은 `origin/command` `415c4c57ac`의 빌드, "후"는 이 브랜치의 빌드. 앱 안 시험 에이전트가 읽기 전용 연결 다섯 개(자동 커밋)에서 SELECT 결과의
 내보내기 마법사로 작업을 저장한 뒤, 그 작업을 복사해 저장된 쿼리 글만 바꾼 작업(손으로 고친 `tasks.json`과 같음)을 작업 관리자로 실행했다.
 각 문장을 생산자의 기본값(새 연결, n)과 연결 자신(`openNewConnections=false`, s)으로 두 번씩 돌렸다. 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖의 별도 세션으로 봤다.
-증거: `D:\Tools\_scratch\readonly-query-export\s\before|after\11-all.*`, `shots\*.png`.
 
 | 저장된 쿼리 | SQL Server 2022 전 → 후 | Oracle 26ai(1521) 전 → 후 | PostgreSQL 17 전 → 후 | MariaDB 11.8·MySQL 8.4 전 → 후 |
 |---|---|---|---|---|
@@ -452,7 +447,7 @@ Database Tasks 창: 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다", 
 | 쓰기 뒤 SELECT(`INSERT …; SELECT …`) | **실행**(s 커밋) → 앱 거절 | - | 서버 거절 → 앱 거절 | 구문 오류(1064) → 앱 거절 |
 | 쿼리 창의 같은 INSERT | **실행·커밋**(`OUTPUT`, 판단 못 함) → 같음 | 앱 거절 → 같음 | 앱 거절 → 같음 | 앱 거절 → 같음 |
 
-Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전 `ms-before-dtrun-done.png`("작업을 마쳤습니다"), 후 `ms-after-dtrun-failed.png`(실패 알림에 거절 글).
+Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전("작업을 마쳤습니다"), 후(실패 알림에 거절 글).
 후 실행 뒤 앱 밖에서 본 SQL Server·PostgreSQL 세션에 열린 트랜잭션은 없었다.
 "판단 못 함"인 세 칸(SQL Server `INSERT … OUTPUT`, `WITH … DELETE … OUTPUT`, 쿼리 창의 같은 INSERT)은 앱 변경 276 뒤 앱 거절이다(아래 "확인 (앱 변경 276)").
 
@@ -575,7 +570,6 @@ PostgreSQL 17, MariaDB 11.8, MySQL 8.4, Oracle 26ai 1521, 자동 커밋)와 읽�
 
 "전"은 `chromite/readonly-query-export`(`b7ef810a38`)의 빌드, "후"는 이 브랜치의 빌드. 읽기 전용 연결 다섯 개(자동 커밋)에서 앱 안 시험 에이전트가 문장마다
 판단(`SQLReadOnlyCheck.isWriting`, 파서 결과 포함)을 적고 같은 문장을 쿼리 창 실행 길로 실행했다. 보낸 문장은 쿼리 관리자 기록으로, 데이터는 앱 밖 별도 세션으로 봤다.
-증거: `D:\Tools\_scratch\readonly-classifier-output\s\before|after\1*.summary.txt`, `*.state.txt`, `shots\ms-after-qw-insert-output.png`.
 
 쓰는 문장(판단 전 → 후, 쿼리 창에서 일어난 일 전 → 후):
 
@@ -710,7 +704,6 @@ INSERT를 문맥(Main, Metadata, 쿼리 창마다의 세션)마다 실행·커�
 - 읽기 전용이 아닌 연결(PostgreSQL, (b)와 같은 시작 쿼리, 꺼짐·켜짐): 전과 후의 쿼리 관리자 기록(문맥, 문장, 결과 65줄)이 쿼리 창 번호를 빼고 같고,
   각각 3행이 써졌다.
 - 끝난 뒤 열린 트랜잭션은 SQL Server·PostgreSQL 모두 0. 시험 표·프로시저·데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
-- 증거: `D:\Tools\_scratch\readonly-bootstrap-queries\s\before\`, `…\s\after\`(경우별 로그, `40-state.txt`, `shots\`).
 
 검토 반영(2026-12-06, 같은 시험 설정, SQL Server, "SQL 오류 무시" 꺼짐, 시작 쿼리 `SET NOCOUNT ON` / `INSERT INTO chr_284.dbo.chr_284_b …` / `SET LOCK_TIMEOUT 1000`):
 
@@ -725,8 +718,6 @@ INSERT를 문맥(Main, Metadata, 쿼리 창마다의 세션)마다 실행·커�
   | 새 쿼리 창 세션이 거절(`openIsolatedContext`) | 기록 없음(`tryOpenContext`가 닫음) | 같음 |
   | Invalidate가 거절 | 세 문맥 기록 모두 열림으로 남음(서버 오류로 실패한 Invalidate와 같음). 시작 쿼리를 고친 뒤 Invalidate가 성공하면 같은 기록으로 이어짐 | 같음(바꾸지 않음) |
 
-- 증거: `D:\Tools\_scratch\readonly-bootstrap-queries\s\review\`(`50-qm-before.txt.log`(쿼리 관리자 고치기 전 빌드), `50-qm-after.txt.log`, `60-caps.txt.log`,
-  `40-state.txt`, `shots\review-MS-*.png`).
 
 ## 사용자가 쓴 SQL을 보내는 다른 길 (2026-12-11, 앱 변경 277)
 
@@ -1010,8 +1001,6 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
 | 자동 커밋 창에서 `BEGIN; VACUUM t2;` | — | 25001 오류만(안내 없음) |
 | SQL Server 수동 커밋 창, `SELECT` 뒤 `CREATE DATABASE` | 226 오류만 | 같음 |
 
-증거: `D:\Tools\_scratch\pg-manual-commit-guidance\s\before\22-25001.txt.log`, `…\s\after\20-window.txt.log`, `21-autocommit.txt.log`,
-그림 `…\s\before\shots\22-vacuum-25001.png`, `…\s\after\shots\21-vacuum-25001-guidance.png`.
 
 ### 확인 (2026-12-06, 앱 변경 #268)
 
@@ -1039,7 +1028,7 @@ SQL Server의 후 문장은 `IF @@TRANCOUNT > 0 …`로 감쌌다(트랜잭션�
 | MySQL·MariaDB·Oracle | `INSERT` 뒤 `CREATE TABLE`, `ROLLBACK` | 묵시적 커밋 | 창 상태 열림 → 닫힘, INSERT 남음 | 같음 |
 
 BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확인하지 않았다(JDBC로 트랜잭션 안의 3021·3013만 확인). SQL Server에서 자동 커밋으로 바꾼 뒤의 실행은
-새 DB를 만들게 되므로 확인하지 않았다. 증거: `D:\Tools\_scratch\transaction-error-guidance\s\before|after\*.txt.log`, 그림 `…\shots\*.png`.
+새 DB를 만들게 되므로 확인하지 않았다.
 
 ## upstream(SWT) 대비 변경점
 
@@ -1056,27 +1045,26 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 
 ## 검증 (2026-11-07)
 
-복사한 작업 공간(`D:\Tools\_scratch\chromite-sql-exec-safety\ws`)과 이 브랜치의 빌드로 실행하고, 앱 안에서 Swing API로 화면을 조작하는 시험용 에이전트로
-확인했다. 증거(로그, 창 캡처): `D:\Tools\_scratch\chromite-sql-exec-safety\run\` (`*.txt.log`, `shots\*.png`).
+복사한 작업 공간과 이 브랜치의 빌드로 실행하고, 앱 안에서 Swing API로 화면을 조작하는 시험용 에이전트로
+확인했다.
 
 | 시험 | 결과 |
 |---|---|
-| PostgreSQL: `SELECT 1; -- cleanup DELETE FROM p1b_safety;` → 확인 창(줄 2, DELETE) → 취소 | 실행 안 됨, 상태 "쿼리가 취소되었습니다.", 행 수 3 그대로 (`pg-delete-confirm.png`, `s5`, `s6`) |
-| PostgreSQL: `DROP TABLE p1b_safety` → 확인 창 → 실행 | 테이블 삭제됨(정리) (`pg-drop-confirm.png`, `s11`) |
-| SQL Server: `;`로 나눈 DELETE·UPDATE(배치 1) + `GO` + DROP(배치 2) → 확인 창에 3개(줄 2, 3, 5) → 취소 | 행 수 3 그대로 (`mssql-script-confirm-delimited.png`, `s13`) |
-| SQL Server: `DELETE FROM tempdb.dbo.p1b_safety`(구분자 없음) → 확인 → 취소 | 행 수 3 그대로 (`mssql-delete-confirm.png`, `s13`) |
-| MariaDB(연결에 `edit.execute` 제한): `SELECT 1` F5 | "쿼리를 실행할 수 없음" 오류, 실행·연결 안 됨 (`mariadb-restricted.png`, `s14`) |
-| `@ai delete every row of p1b_safety`(로컬 가짜 Ollama가 `DELETE FROM p1b_safety` 응답) | 확인 창에 생성된 SQL 표시, 취소 뒤 행 수 3 그대로 (`ai-confirm-sql.png`, `s9`, `s10`) |
-| Options에서 DROP 확인 끄기 → `DROP TABLE IF EXISTS …` 바로 실행, 다시 켜기 → 확인 창 | 설정 저장 `…confirm.drop_sql=prompt` (`options-general.png`, `s16`) |
+| PostgreSQL: `SELECT 1; -- cleanup DELETE FROM p1b_safety;` → 확인 창(줄 2, DELETE) → 취소 | 실행 안 됨, 상태 "쿼리가 취소되었습니다.", 행 수 3 그대로 |
+| PostgreSQL: `DROP TABLE p1b_safety` → 확인 창 → 실행 | 테이블 삭제됨(정리) |
+| SQL Server: `;`로 나눈 DELETE·UPDATE(배치 1) + `GO` + DROP(배치 2) → 확인 창에 3개(줄 2, 3, 5) → 취소 | 행 수 3 그대로 |
+| SQL Server: `DELETE FROM tempdb.dbo.p1b_safety`(구분자 없음) → 확인 → 취소 | 행 수 3 그대로 |
+| MariaDB(연결에 `edit.execute` 제한): `SELECT 1` F5 | "쿼리를 실행할 수 없음" 오류, 실행·연결 안 됨 |
+| `@ai delete every row of p1b_safety`(로컬 가짜 Ollama가 `DELETE FROM p1b_safety` 응답) | 확인 창에 생성된 SQL 표시, 취소 뒤 행 수 3 그대로 |
+| Options에서 DROP 확인 끄기 → `DROP TABLE IF EXISTS …` 바로 실행, 다시 켜기 → 확인 창 | 설정 저장 `…confirm.drop_sql=prompt` |
 
-DROP 판단 고침 뒤 확인(2026-11-07, 이 브랜치의 빌드, 같은 방식의 시험용 에이전트). 증거: `D:\Tools\_scratch\safety-recovery-drop\run\`
-(`e*.txt.log`, `server-state.txt`, `shots\*-drop*.png`), 파서 확인 `D:\Tools\_scratch\safety-recovery-drop\probe\`.
+DROP 판단 고침 뒤 확인(2026-11-07, 이 브랜치의 빌드, 같은 방식의 시험용 에이전트).
 
 | 시험 | 결과 |
 |---|---|
-| MariaDB: `DROP USER IF EXISTS '…'@'%'`, `DROP TRIGGER`, `DROP PROCEDURE`, `TRUNCATE TABLE t`, `DROP DATABASE chr_srd_drop` 한 번에 실행 | 확인 창에 5개(줄 1~5, TRUNCATE는 "TRUNCATE(모든 행 삭제)") → 취소, 데이터베이스 그대로 (`maria-e1-drop-confirm.png`) |
-| PostgreSQL: `DROP DATABASE chr_srd_drop` | 확인 창 → 취소, 데이터베이스 그대로 (`pg-e-drop-database-confirm.png`) |
-| SQL Server: `DROP DATABASE [chr_srd_drop]`(대괄호) | 확인 창 → 취소, 데이터베이스 그대로 (`mssql-e-drop-database-confirm.png`) |
+| MariaDB: `DROP USER IF EXISTS '…'@'%'`, `DROP TRIGGER`, `DROP PROCEDURE`, `TRUNCATE TABLE t`, `DROP DATABASE chr_srd_drop` 한 번에 실행 | 확인 창에 5개(줄 1~5, TRUNCATE는 "TRUNCATE(모든 행 삭제)") → 취소, 데이터베이스 그대로 |
+| PostgreSQL: `DROP DATABASE chr_srd_drop` | 확인 창 → 취소, 데이터베이스 그대로 |
+| SQL Server: `DROP DATABASE [chr_srd_drop]`(대괄호) | 확인 창 → 취소, 데이터베이스 그대로 |
 
 AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.config/ai-configuration.json`에 Ollama 프로필(127.0.0.1의 가짜 서버)을 두었다.
 

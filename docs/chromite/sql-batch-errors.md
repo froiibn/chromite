@@ -210,7 +210,7 @@ GCP 테스트 VM(SQL Server 2022, 드라이버 13.4.0; PostgreSQL 17; MariaDB 11
 | `SET SERVEROUTPUT ON` + `DBMS_OUTPUT` 두 줄 | Server Output 두 줄 | 같음 |
 | 연결 새로 고침 뒤, 다시 연결한 뒤 블록 | | 결과 2개 |
 
-  증거 `D:\Tools\_scratch\small-fixes-r3\sheets\84-*`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle(그리고 `OracleDataSource`를 물려받는 YashanDB 등, 확인하지 않음)의
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle(그리고 `OracleDataSource`를 물려받는 YashanDB 등, 확인하지 않음)의
   쿼리 창 실행·SQL 스크립트 작업의 결과 읽기, Oracle 호출 문의 출력 매개변수.
 
 ## 한계

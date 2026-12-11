@@ -23,7 +23,7 @@ SWT 대조 감사의 2순위 항목이다([swt-parity-audit.md](swt-parity-audit
 - 인증 방식을 고른 적 없는 옛 연결(`auth-model` 없음)은 `AuthModelDatabaseNative.INSTANCE`로 읽혀 기존 질문(`promptUserCredentials`)을 탄다.
   Swing 연결 대화상자로 저장한 연결은 고른 인증 방식 ID가 들어가므로(예: `sqlserver_database`, `oracle_native`) 문제 경로를 탄다.
 
-실행 확인(수정 전, `D:\Chromite-Test\app` 복사본): "Save password"를 끄고 저장된 비밀번호를 지운 SQL Server·Oracle 연결에서 "연결"을 누르면
+실행 확인(수정 전, 앱 복사본): "Save password"를 끄고 저장된 비밀번호를 지운 SQL Server·Oracle 연결에서 "연결"을 누르면
 대화상자도 알림도 없이 연결되지 않은 채로 남았다.
 
 ### JSch
@@ -99,28 +99,27 @@ SWT 대조 감사의 2순위 항목이다([swt-parity-audit.md](swt-parity-audit
 
 ## 확인
 
-`D:\Tools\_scratch\chromite-auth-prompts\`(작업 공간 복사본, 화면 캡처 `shots\`, 실행 기록 `*.txt.log`).
 화면 조작은 앱 프로세스 안의 Swing API로만 했다(OS 입력 없음).
 
-- 수정 전 빌드: SQL Server·Oracle 연결이 질문·알림 없이 연결되지 않음(`b1-before.txt.log`).
+- 수정 전 빌드: SQL Server·Oracle 연결이 질문·알림 없이 연결되지 않음.
 - SQL Server(127.0.0.1:51433)·Oracle(127.0.0.1:51521), "Save password" 끔:
-  - 질문이 나온다. 사용자 이름이 채워져 있고 "Save password"는 꺼져 있다(`a1-sqlserver-prompt.png`, `a3-oracle-prompt.png`).
+  - 질문이 나온다. 사용자 이름이 채워져 있고 "Save password"는 꺼져 있다.
   - 취소: 오류 창·알림 없이 연결되지 않은 채로 남는다.
   - 맞는 비밀번호: 연결된다. 끊고 다시 연결하면 다시 묻는다(비밀번호를 저장하지 않음).
   - "Save password"를 켜고 확인: 연결되고 `save-password`와 비밀번호가 저장되며, 다시 연결할 때 묻지 않는다.
-- 기본 방식(MariaDB, `auth-model` 없음, 비밀번호 저장 안 함): 기존 질문이 그대로 나온다(`a5-mariadb-native-prompt.png`).
+- 기본 방식(MariaDB, `auth-model` 없음, 비밀번호 저장 안 함): 기존 질문이 그대로 나온다.
 - JSch(임시 Docker 컨테이너의 OpenSSH 9.2, 확인 뒤 삭제. known_hosts는 작업 공간 설정으로 임시 폴더에 둠):
-  - 새 호스트: 지문이 있는 질문이 나온다(`j1-hostkey-prompt.png`). "아니요": "reject HostKey"로 연결 실패(`j2-error-after-no.png`).
-    "예": known_hosts 파일 만들기 질문 뒤 진행(`j3-second-question.png`).
-  - 서버가 저장된 비밀번호를 거절하면 비밀번호 대화상자로 다시 묻는다(`j4-ssh-auth-prompt.png`). 취소하면 키보드 대화형 "Password:"를 한 번 더 묻고,
-    또 취소하면 연결 오류(`j7-*.png`).
+  - 새 호스트: 지문이 있는 질문이 나온다. "아니요": "reject HostKey"로 연결 실패.
+    "예": known_hosts 파일 만들기 질문 뒤 진행.
+  - 서버가 저장된 비밀번호를 거절하면 비밀번호 대화상자로 다시 묻는다. 취소하면 키보드 대화형 "Password:"를 한 번 더 묻고,
+    또 취소하면 연결 오류.
   - 아는 호스트, 맞는 저장 비밀번호: 질문 없이 연결된다.
   - OTP(PAM `pam_google_authenticator` + 비밀번호, `AuthenticationMethods keyboard-interactive`): "Verification code:" 칸 하나가 가려진 칸으로 나오고
-    (`j12-otp-prompt.png`), 코드를 넣으면 이어지는 "Password:" 질문에는 저장된 비밀번호가 쓰여 연결된다(sshd 로그 "Accepted keyboard-interactive/pam").
+    코드를 넣으면 이어지는 "Password:" 질문에는 저장된 비밀번호가 쓰여 연결된다(sshd 로그 "Accepted keyboard-interactive/pam").
 - 2026-11-12 질문의 언어(`chromite/conn-dblist-loop`, JSch 2.28.7 번들, 일회용 OpenSSH 9.2): 한국어 화면에서 처음 보는 호스트 키
   "호스트 127.0.0.1의 진위를 확인할 수 없습니다. / EDDSA 키 지문은 SHA256:…입니다. / 계속 연결할까요?", 이어서 "…\known_hosts 파일이 없습니다. /
   만들까요?", known_hosts의 키를 다른 키로 바꾼 뒤 "경고: 원격 호스트 127.0.0.1의 식별 정보가 바뀌었습니다. …"("아니오" → 연결하지 않음, SSH 로그인 0).
-  영어 화면은 "The authenticity of host 127.0.0.1 cannot be established. …". 화면 `D:\Tools\_scratch\conn-dblist-loop\shots\a12-*`, `a13-*`, `capen-hostkey-en.png`.
+  영어 화면은 "The authenticity of host 127.0.0.1 cannot be established. …".
 - headless 실행은 확인하지 않았다(코드 경로만: `GraphicsEnvironment.isHeadless()`면 거절). headless 앱 모드는 모델이 호스트 키 확인을 끄므로 질문 자체가 없다.
 
 ## 변경 이력

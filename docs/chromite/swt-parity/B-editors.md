@@ -1,6 +1,6 @@
 # SWT → Swing 기능 대응 점검 — 영역 B: 편집기
 
-- 기준: SWT는 `263b8ddb45` 트리, Swing은 `D:\Chromite` 작업 트리(HEAD `8e8aaaef60`). 저장소는 읽기만 했다(빌드·실행·git 쓰기 없음).
+- 기준: SWT는 `263b8ddb45` 트리, Swing은 작업 트리(HEAD `8e8aaaef60`). 저장소는 읽기만 했다(빌드·실행·git 쓰기 없음).
 - 범위(삭제된 번들): `ui.editors.sql`, `ui.editors.sql.terminal`, `ui.editors.data`, `ui.editors.entity`, `ui.editors.connection`,
   `ui.editors.base`, `ui.editors.acl`, `ui.editors.hex`, `ui.editors.image`, `ui.editors.json`, `ui.editors.xml`, `ui.editors.session`,
   `ui.editors.locks`, `ui.editors.erd`. SQL 편집기의 트랜잭션 도구 막대·로그는 `core` 번들에 있었지만 SQL 편집기 기능이라 함께 넣었다.

@@ -174,8 +174,7 @@ ShardSphere(CISPHERE Inc.의 Altibase 계열 DBMS)에만 있는 기능(GEMINI �
 
 - **분류 하네스(서버 없음):** 방언 6개(PostgreSQL, SQL Server, Oracle, MySQL, Altibase, ShardSphere = Altibase + 이 기여) × 303문장(접두어 12형태 × 본문 22,
   접두어가 아닌 경우 29) + 나누기 10개. 결정 14개(종류, 파싱, `isModifying`, 위험 3개, 편집기 DROP, 확인, 트랜잭션, 운영 연결 확인, Agent 접근·읽기·이유, 문장 수).
-  **다른 DB 5개: 전후 차이 0.** ShardSphere: 접두어 문장 243개 중 221개가 쌍둥이와 같고, 22개는 일부러 다름(접두어 COMMIT/ROLLBACK = UNKNOWN). 하네스와 결과:
-  `D:\Tools\_scratch\shardsphere-prefix-safety\harness\`(저장소 밖).
+  **다른 DB 5개: 전후 차이 0.** ShardSphere: 접두어 문장 243개 중 221개가 쌍둥이와 같고, 22개는 일부러 다름(접두어 COMMIT/ROLLBACK = UNKNOWN).
 - **샤딩 메타 노드(벤더 서버, SELECT만):** 연결 두 개(읽기 전용, 보통), 값은 환경 변수 참조, 암호 저장 끔. 접두어 SELECT(`NODE[meta]`, `NODE[data]`,
   `NODE[data('<노드>')]`, `SHARD … FROM <샤드 테이블>`, `FROM NODE[data](…)`)는 전처럼 행이 보이고(노드별 4행 등), 상태 줄·쿼리 관리자 그대로, F5 다시 실행.
   다시 읽기는 전처럼 "단일 SELECT 쿼리가 아님". 확인 대화상자: 없는 테이블 `CHR_S6_NO_SUCH_TABLE`에 접두어 DELETE·UPDATE·DROP·TRUNCATE·`SHARD DELETE`를
@@ -270,7 +269,6 @@ SELECT만 준비하므로 막지 않았다. 결과(메타 노드, JDBC와 앱 �
 - **막힌 경우:** 일반 서버의 `SHARD SELECT 1 AS X FROM DUAL`, SQL Server `EXEC sp_who`: 깔때기·필터 → "필터를 쓸 수 없음: 단일 SELECT 쿼리가 아님", Count Rows →
   "행 수 세기 실패: 단일 SELECT 쿼리가 아님".
 - **Altibase 7.3:** 일반 SELECT의 행 수·필터·정렬 문장은 전과 같은 괄호 감싸기, 접두어 인식 0, `NODE[`에 제안 없음.
-- 캡처: `D:\Tools\_scratch\shardsphere-prefix-requery\sheets\`(저장소 밖).
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 결과 필터·정렬·행 수·값 목록(접두어가 없으면 코드 경로가 같음), 다시 읽을 수 없는 결과의 상태 줄,
   SQL 자동 완성(접두어가 없으면 같음).
 
@@ -397,7 +395,6 @@ UNSHARD, 재배치)은 넣지 않았다(쓰기 서버가 필요한 작업 11).
   세 연결을 함께 연 채로, 새로 고침 뒤, 끊고 다시 연결한 뒤 모두 같음.
 - **기능을 뺀 제품**(포함 줄을 로컬에서만 주석 처리하고 빌드, 커밋하지 않음): 제품에 ShardSphere 번들 없음, 세 연결 모두 System Info 자식 둘, 감지 문장 없음,
   새로 고침 뒤에도 같음, 실행은 모두 SELECT.
-- 캡처: `D:\Tools\_scratch\shardsphere-sharding-explorer\sheets\`(저장소 밖, 한국어·영어, 호스트·포트·소유자·키 열 칸은 가림).
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase·ShardSphere 연결의 System Info 트리, ShardSphere 노드의 속성 보기.
 
 ### 미확인 (벤더 문의)
@@ -500,9 +497,7 @@ SELECT 목록은 모델이 읽는 열만 고른다(`SELECT *`·`s.*`를 쓰지 �
   (SS 41개, SHARD 39개, 오류 0), 복제 문장은 GEMINI 이름뿐이고 Altibase 복제 이름은 하나도 가지 않았다. ALTI는 Altibase 이름 그대로.
 - **기능 없는 빌드(feature 포함 줄만 로컬에서 뺌, 커밋하지 않음):** 제품에 이 번들이 없다. SS·SHARD의 카탈로그는 Altibase, 폴더 0개·오류 없음(새로 고침 뒤에도),
   복제 탭은 전과 같이 "읽을 수 없음: Table or view was not found … SYS_REPL_HOSTS_"와 "복제 포트 | 0: 이 서버는 복제가 꺼져 있음". ALTI는 기능 있는 빌드와 같은 글자.
-- 캡처(한국어, 밝은 테마, 150 %): `D:\Tools\_scratch\shardsphere-gemini-read\sheets\` — `before-1-ss-replication-summary.png`, `before-1b-ss-replication-replications.png`
-  (기능 없는 빌드 = 이 변경 전과 같은 문장), `after-1-ss-replication-summary.png`, `after-1b-ss-replication-senders.png`, `after-2-shard-replication-summary.png`,
-  `before-3-alti-replication-summary.png`, `after-3-alti-replication-summary.png`. "전"은 origin 기준 빌드가 아니라 이 브랜치에서 feature만 뺀 빌드다(Altibase 카탈로그의
+- "전"은 origin 기준 빌드가 아니라 이 브랜치에서 feature만 뺀 빌드다(Altibase 카탈로그의
   문장이 기준과 글자 하나까지 같음을 따로 확인).
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase·ShardSphere의 Replications 폴더와 복제 노드(송신·수신·항목·DDL·통계), 복제 시작·중지·동기화 메뉴,
   활동 모니터 복제 탭.
@@ -641,7 +636,6 @@ ShardSphere 연결에서 기존 테이블의 TTL을 Object Explorer에서 설정
   같은 SELECT는 성공). 2026-11-25에 고쳤다(`chromite/properties-read-once`): 탐색기는 선택 노드나 그 객체가 바뀔 때만 속성 창에 넘기고
   ([swing-object-properties.md](swing-object-properties.md) "한 번만 읽기"), 속성 창이 더는 필요 없어 취소한 읽기는 오류가 아니라 "취소됨"으로 기록된다
   ([swing-query-manager.md](swing-query-manager.md) "앱이 취소한 읽기"). ShardSphere 서버에서는 다시 재지 않았다.
-- 캡처(저장소 밖): `D:\Tools\_scratch\shardsphere-ttl-manage\sheets\`.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Object Explorer 유지 관리 메뉴(항목 순서), Altibase 계열 연결의 어댑터, ShardSphere 감지(메타 노드의 SELECT 하나).
 
 ### 새 테이블의 TTL (2026-11-21, 앱 변경 #155)
@@ -696,7 +690,6 @@ ShardSphere 연결에서 기존 테이블의 TTL을 Object Explorer에서 설정
 - **벤더 서버에 쓴 것(사용자 허락 2026-11-17, 일반 서버만, 로그인 스키마의 `CHR_TTLC_*`만):** 위 표의 CREATE·ALTER·DROP과 앱에서 만든 표, 행 하나의 INSERT(롤백됨),
   `DBMS_METADATA.GET_DDL`. 끝에 모두 지움: `SYS_TABLES_`에 `CHR_TTLC%` 0행, `SYS_TTL_`에 `CHR_TTLC%` 0행. `SYS_TTL_` 행 수는 시작 0, 끝 2(다른 작업의 `CHR_STW_*`
   행, 건드리지 않음), 짝 없는 행 0. 메타 노드는 조회만.
-- 캡처(저장소 밖): `D:\Tools\_scratch\shardsphere-ttl-create-table\sheets\`.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 새 테이블의 CREATE TABLE 문(`AltibaseTableManager`), 테이블 디자이너의 저장·스크립트 생성 전 검사와 "테이블" 탭.
 
 ### 남은 것 (이 작업 밖)
@@ -797,7 +790,6 @@ ShardSphere 연결에서 기존 테이블의 TTL을 Object Explorer에서 설정
   Altibase. 작업 폴더는 계열 공통 코드라 이 번들 없이도 ShardSphere의 소유자·종류·실패 횟수를 읽는다([altibase.md](altibase.md) "작업").
 - **보낸 문장(쿼리 관리자):** ShardSphere 두 연결이 받은 실행은 모두 SELECT(실행마다 감사: SS 10 + 10 + 7, SHARD 61 + 21 + 19, SELECT 아닌 것 0). 앱 밖 JDBC 확인도 SELECT와
   준비만(읽기 전용 연결).
-- 캡처(저장소 밖): `D:\Tools\_scratch\shardsphere-corrections\sheets\`.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 속성 보기(기여 인터페이스를 구현한 객체만 바뀜), Altibase 계열의 작업·시퀀스 목록, 복제 노드·복제 탭,
   ShardSphere 자동 완성.
 
@@ -935,8 +927,6 @@ CREATE 대상 ▸ 새 쿼리 편집기 창·클립보드, SQL 생성 ▸ DDL, DD
   (기존 테이블 DDL과 같음).
 - **일반 트리:** 스키마의 테이블 폴더에는 시험용 개체 가운데 일반 테이블 `CHR_STM_T`만, 테이블스페이스 `MEM_DATA`의 인덱스 폴더에 `$AGGR`의 시스템 인덱스(`__SYS_IDX_ID_*`),
   테이블 폴더에는 연속 테이블 없음(위 "일반 트리가 보이던 것").
-- 캡처(저장소 밖, 호스트·계정·다른 객체 이름은 가림): `D:\Tools\_scratch\shardsphere-stream-explorer\sheets\` — 한국어·영어 150 % 밝은 테마 각 7장(`ko-*`, `en-*`: 트리 전체,
-  연속 테이블·연속 쿼리·스트림 함수·스트림 테이블 속성, 메뉴, DDL 보기), 어두운 테마 100 % 한국어(`dark-ko-*`).
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 스키마 자식(마지막 항목 하나), ShardSphere 감지(부분 질의 하나), System Info ▸ ShardSphere.
 
 ### 쓰기 명령에 필요한 것 (이 작업 밖)
@@ -1066,16 +1056,13 @@ CREATE 대상 ▸ 새 쿼리 편집기 창·클립보드, SQL 생성 ▸ DDL, DD
 - **Altibase 7.3:** 스키마·테이블 폴더·큐 테이블 폴더·작업 폴더 메뉴가 전과 같다. System Info 자식 3개. 감사: SELECT만 12.
 - **기능을 뺀 제품**(내 앱 사본에서 이 번들과 feature를 빼고 `bundles.info`에서 그 줄을 지움): 스키마 자식 15개(스트림 노드 없음), System Info 자식 3개, 테이블 메뉴
   17항목(TTL 없음), 작업 폴더 7항목. 감사: 실행 0(이 실행).
-- 캡처(저장소 밖, 호스트·계정·다른 사용자의 객체 이름은 가림): `D:\Tools\_scratch\shardsphere-stream-commands\sheets\` — 한국어·영어 150 % 밝은 테마(`ko-*`,
-  `en-*`: 연속 테이블·연속 쿼리 메뉴, 실행 설정 대화상자, 삭제 미리 보기(스트림 함수: 소유자가 없어 가리지 않음), 폴더의 "새" 메뉴, 연속 테이블 틀(캡처할 때만
-  계정을 `OWNER`로 바꿔 보임), 스트림 함수 틀), 어두운 테마 100 % 한국어(`dark-ko-*`). "전" 메뉴 캡처는 #332의 것(`before-*-332.png`, 같은 메뉴)이다.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Object Explorer 폴더의 "New …" 항목(모든 DB, 항목 넣는 방식이 바뀜), 유지 관리 메뉴, Altibase 계열의
   객체 관리자 조회.
 
 ### 벤더 서버에 쓴 것 (사용자 허락 2026-11-17, 일반 서버만, 로그인 스키마의 `CHR_STW_*`만)
 
 - 앱 밖 JDBC와 앱으로 만들고·바꾸고·지운 것(다시 만든 것 포함): 일반 테이블 3번(대상 하나), 스트림 테이블 5, 연속 스트림 테이블 4, 연속 테이블 11, 연속 쿼리 5,
-  스트림 함수 10, 내 표에 지어낸 행 몇 개. 거절된 시도는 위 표의 코드. 문장 목록은 보고서(저장소 밖 `probe\writes-vendor.log`). 서버 속성·재기동·`DBMS_SHARD`·GEMINI·`NODE[...]`/`SHARD` 문장은 없다. 메타 노드에는 SELECT만.
+  스트림 함수 10, 내 표에 지어낸 행 몇 개. 거절된 시도는 위 표의 코드. 서버 속성·재기동·`DBMS_SHARD`·GEMINI·`NODE[...]`/`SHARD` 문장은 없다. 메타 노드에는 SELECT만.
 - 지운 순서: 읽는 쪽부터(연속 쿼리 → 연속 테이블 → 연속 스트림 테이블 → 스트림 테이블 → 일반 테이블 → 함수). 모두 성공.
 - 확인: 지운 뒤 `SYS_TABLES_`·`SYS_CONTINUOUS_TABLES_`·`SYS_STREAM_FUNCTIONS_`·`SYS_TTL_`·`V$STREAM_FUNCTION`에 `CHR_STW%` 행 0, 짝 없는 `SYS_TTL_`·`SYS_CONTINUOUS_TABLES_`
   행 0. 행 수(전 → 후): `SYS_TABLES_` 164 → 164, `SYS_CONTINUOUS_TABLES_` 0 → 0, `SYS_STREAM_FUNCTIONS_` 0 → 0, `SYS_TTL_` 0 → 0, `V$STREAM_FUNCTION` 0 → 0,
@@ -1200,7 +1187,6 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 - **새로 고침:** 앱 밖에서 스트림 테이블을 만든 뒤에는 완성에 없고(읽어 둔 목록), 스키마를 새로 고치면 나온다(그 열도). 연결 새로 고침, 끊고 다시 연결 뒤에도
   같은 목록. 세 연결이 함께 열려도 각자의 것만(메타 노드 목록에 시험용 개체 없음, Altibase 목록에 확장 객체 없음).
 - **기능을 뺀 제품**(내 앱 사본에서 이 번들과 feature를 빼고 `bundles.info`에서 그 줄을 지움): 아래 "기능을 뺀 제품의 확인".
-- 캡처(저장소 밖, 호스트·계정·다른 객체 이름은 가림): `D:\Tools\_scratch\shardsphere-stream-completion\sheets\`.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 스키마의 개체 목록을 읽는 곳(위 표), 스키마 새로 고침, 테이블 복사·가져오기의
   기존 대상 처리(모든 DB: 편집기가 없는 대상만 바뀜).
 
@@ -1213,7 +1199,7 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 
 - 앱 밖 JDBC: 일반 테이블 2(`CHR_SCP_SRC`·`CHR_SCP_T`, 지어낸 두 행), 스트림 테이블 3(`CHR_SCP_S`, 기본 키가 있는 `CHR_SCP_SK`, 새로 고침 확인용 `CHR_SCP_S2`),
   연속 테이블 2(집계 있음·없음), 연속 스트림 테이블 1, 연속 쿼리 1(모두 `DISABLE`). 위 표의 넣기·바꾸기·지우기·MERGE·TRUNCATE를 종류마다 한 번씩(받은 것은
-  지어낸 몇 행). 앱: 스트림 테이블 DDL을 읽는 `dbms_metadata.get_ddl` EXEC 2번(목록 객체의 정의 확인). 문장 목록은 저장소 밖 `probe\writes-vendor.log`.
+  지어낸 몇 행). 앱: 스트림 테이블 DDL을 읽는 `dbms_metadata.get_ddl` EXEC 2번(목록 객체의 정의 확인).
   서버 속성·재기동·`DBMS_SHARD`·GEMINI·`NODE[...]`/`SHARD` 문장은 없다. 메타 노드에는 SELECT만.
 - 지운 순서: 읽는 쪽부터(연속 쿼리 → 연속 테이블 둘 → 연속 스트림 테이블 → 스트림 테이블 셋 → 일반 테이블 둘). 모두 성공.
 - 확인: 지운 뒤 `SYS_TABLES_`·`SYS_CONTINUOUS_TABLES_`·`SYS_STREAM_FUNCTIONS_`·`SYS_TTL_`에 `CHR_SCP%` 행 0, 짝 없는 `SYS_TTL_`·`SYS_CONTINUOUS_TABLES_` 행 0.
@@ -1278,7 +1264,6 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
   Oracle 사설 시노님 Ctrl+클릭은 전·후 모두 "찾지 못했습니다"(이름 찾기가 시노님을 찾지 않음, 이 작업 밖).
 - 개체 목록의 다른 객체: 네 DB 스키마의 `getChildren` 전체에서 노드가 없는 객체는 `StreamRelation` 셋뿐이었다(전). 후 0.
 - 기능을 뺀 제품(내 앱 사본에서 이 번들과 feature, `bundles.info`의 줄을 지움): 시작, 일반 테이블·열·시노님·뷰 Ctrl+클릭 됨, 스트림 테이블 이름은 "찾지 못했습니다"(목록 객체 없음).
-- 캡처(저장소 밖, 호스트·계정·다른 객체 이름은 가림): `D:\Tools\_scratch\nav-list-object\sheets\`.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 노드 찾기를 쓰는 곳(위 표), 항목 형식이 없는 폴더 안의 객체를 찾는 모든 DB의 Ctrl+클릭·탐색기에서 보기.
 
 ### 벤더 서버에 쓴 것 (사용자 허락 2026-11-17, 일반 서버만, 로그인 스키마의 `CHR_NAV_*`만)
@@ -1297,7 +1282,7 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 
 - **만든 것(앱 밖 JDBC):** 일반 테이블 1(기본 키), 인덱스 1, 큐 1, 뷰 1, 시노님 1, 시퀀스 1, 테이블 트리거 1, 프로시저 1(`NULL` 본문), 타입세트 1, 패키지 1(명세·본문),
   작업 11(J1–J6, 다시 만들기 R1–R5; ENABLE 둘), 스트림 테이블 1, 연속 테이블 2(집계 있음·없음), 연속 스트림 테이블 1, 연속 쿼리 1, 지어낸 행 2.
-  조회용 `dbms_metadata.get_ddl` EXEC 19번. 문장 목록은 저장소 밖 `probe\writes-vendor.log`.
+  조회용 `dbms_metadata.get_ddl` EXEC 19번.
 - **지운 순서:** ENABLE이던 작업 둘 `SET DISABLE` → 작업 → 연속 쿼리 → 연속 테이블 → 연속 스트림 테이블 → 스트림 테이블 → 트리거·시노님·뷰·시퀀스·큐·인덱스 →
   테이블 → 패키지·타입세트·프로시저. 모두 성공.
 - **확인:** `SYS_TABLES_`·`SYS_JOBS_`·`SYS_PROCEDURES_`·`SYS_PACKAGES_`·`SYS_INDICES_`·`SYS_TRIGGERS_`·`SYS_SYNONYMS_`·`SYS_STREAM_FUNCTIONS_`에 `CHR_DSP%` 0행,
@@ -1316,7 +1301,6 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 - **벤더 서버에 쓴 것(사용자 허락 2026-11-17, 일반 서버만, 로그인 스키마의 `CHR_RTE_*`만):** 표 3(로그·대상·`AS SELECT`), 뷰 1, 구체화된 뷰 1, 프로시저 7,
   함수 4, 트리거 3, 타입세트 2, 패키지 2(머리·본문), 스트림 테이블 1, 연속 스트림 테이블 1, 연속 테이블 1, 연속 쿼리 1(모두 사용 안 함), 익명 블록 2,
   `ALTER PROCEDURE … COMPILE` 1, 지어낸 행(대상 표 2행, 로그 표는 프로시저·트리거가 넣은 행). 서버 속성·재기동·`DBMS_SHARD`·GEMINI·`NODE[...]`/`SHARD` 문장은 없다.
-  문장 목록은 저장소 밖 `probe\writes-vendor.log`.
 - **지운 순서:** 트리거 → 패키지 → 프로시저·함수 → 타입세트 → 연속 쿼리 → 연속 테이블 → 연속 스트림 테이블(`DROP CONTINUOUS TABLE`) → 스트림 테이블(`DROP TABLE`) →
   구체화된 뷰 → 뷰 → 표. `DROP CONTINUOUS STREAM TABLE`·`DROP STREAM TABLE`은 이 서버의 문법이 아니다(200705).
 - **확인:** `SYS_TABLES_`·`SYS_PROCEDURES_`·`SYS_TRIGGERS_`·`SYS_PACKAGES_`·`SYS_MATERIALIZED_VIEWS_`에 `CHR_RTE%` 0행, 짝 없는 `SYS_CONTINUOUS_TABLES_`·`SYS_PROC_PARSE_` 0행.
@@ -1344,7 +1328,7 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 ## 아직 없는 것
 
 관리 보고서(작업 8),
-쓰기 기능(작업 11, 샤딩의 노드 관리·분산·UNSHARD·재배치 포함, 테이블 TTL은 위 "TTL 관리"), 샤딩 JDBC 드라이버(작업 12). 계획: `D:\Tools\_briefs\shardsphere-plugin-plan.md`(저장소 밖).
+쓰기 기능(작업 11, 샤딩의 노드 관리·분산·UNSHARD·재배치 포함, 테이블 TTL은 위 "TTL 관리"), 샤딩 JDBC 드라이버(작업 12).
 
 ## 미확인 (벤더 문의)
 
@@ -1363,9 +1347,6 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
 
 - 연결은 `SS`, `SHARD`, `ALTI`, 값은 환경 변수 참조(`${...}`)로만, "암호 저장" 끔, ShardSphere 두 연결은 읽기 전용 표시. 벤더 서버에서는 연결, 카탈로그 읽기,
   SELECT만 했다(감지 문장, 트리의 시스템 정보 폴더).
-- 캡처: `D:\Tools\_scratch\shardsphere-plugin-skeleton\sheets\` — `after-1-ss-property-view.png`(SS: 메타 노드 false), `after-2-shard-property-view.png`(SHARD: true),
-  `after-3-alti-system-info.png`(ALTI: 노드 없음), `before-*`(기능 없는 제품의 같은 화면: 세 연결 모두 노드 없음). "전" 캡처는 origin/command 빌드가 아니라
-  이 브랜치에서 feature 포함 줄만 뺀 빌드다(확장 지점은 있고 확장이 없음).
 - 처음 빌드에서 연결이 실패했다: 상위 클래스 생성자가 연결을 열며 `getAdapter`를 부르는데 그때는 이 클래스의 필드 초기화 전이라 확장 목록이 null이었다.
   목록을 null 허용으로 두고 "감지 전"으로 읽게 고쳤다(확장 실패가 연결을 막지 않는다는 규칙을 이 경로에서도 지킴).
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase·ShardSphere 연결, 새로 고침, Altibase 데이터 원본의 모든 어댑터(서버 출력, 실행 계획,

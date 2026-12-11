@@ -37,18 +37,18 @@ Swing 프런트엔드(`com.seizia.chromite.ui.swing`)의 화면을 **배치와 �
 | [M] | Microsoft Learn의 SSMS 문서와 SSMS 22 릴리스 노트 | SSMS의 배치·동작 근거 |
 | [C] | 현재 Chromite 코드 | 파일:줄 |
 
-참고 화면은 공부용으로만 `D:\Tools\_scratch\design-spec\ref\`에 받아 보았고, 저장소에는 넣지 않는다.
+참고 화면은 공부용으로만 받아 보았고, 저장소에는 넣지 않는다.
 
 ## 현재 Chromite가 DBeaver처럼 보이는 원인 (요약)
 
 | 원인 | 근거 |
 |---|---|
-| 다크 테마가 `FlatDarculaLaf`를 상속한다. Darcula는 트리 화살표를 삼각형으로 그리고(`Component.arrowType = triangle`), 트리·표 바탕을 창 바탕보다 밝게(`@componentBackground = tint(@background,5%)` → `#36383A`) 만든다. DataGrip은 셰브런 화살표에 트리 = 창 바탕(`#2B2D30`), 편집기·결과 = 더 어두운 `#1E1F22`다 | [F] `FlatDarculaLaf.properties:58`, `FlatDarkLaf.properties:43`; [C] `ChromiteDarkLaf.java`; [S] `swing-b/dark.png` 트리 바탕 `#36383A` |
+| 다크 테마가 `FlatDarculaLaf`를 상속한다. Darcula는 트리 화살표를 삼각형으로 그리고(`Component.arrowType = triangle`), 트리·표 바탕을 창 바탕보다 밝게(`@componentBackground = tint(@background,5%)` → `#36383A`) 만든다. DataGrip은 셰브런 화살표에 트리 = 창 바탕(`#2B2D30`), 편집기·결과 = 더 어두운 `#1E1F22`다 | [F] `FlatDarculaLaf.properties:58`, `FlatDarkLaf.properties:43`; [C] `ChromiteDarkLaf.java`; [S] 트리 바탕 `#36383A` |
 | 테마에서 바꾼 값이 색 변수 2~3개뿐이다. 행 높이, 들여쓰기, 모서리, 탭 높이, 표 행 높이, 분할선은 모두 FlatLaf 기본값이다 | [C] `ChromiteLightLaf.properties`(2개), `ChromiteDarkLaf.properties`(3개) |
-| 선택 행이 진한 강조색(`#0078D4`, 다크 `#3574F0`)으로 가로 전체를 채우고 글자를 흰색으로 바꾼다. DataGrip은 옅은 선택색(`#D4E2FF`/`#2E436E`)에 글자색 그대로, 좌우 12px 안쪽에 둥근 사각형이다 | [F] `FlatLightLaf.properties:47-48`; [S] `swing-b/light.png` 선택 `#0078D4` |
-| 트리 아이콘이 DBeaver 아이콘(주황 채움 폴더, 파란 표)과 PNG 겹침 아이콘(초록 체크)이다 | [C] `NodeIcons.java`(DBeaver 번들 아이콘을 그대로 읽음); [S] `swing-b/light.png` |
+| 선택 행이 진한 강조색(`#0078D4`, 다크 `#3574F0`)으로 가로 전체를 채우고 글자를 흰색으로 바꾼다. DataGrip은 옅은 선택색(`#D4E2FF`/`#2E436E`)에 글자색 그대로, 좌우 12px 안쪽에 둥근 사각형이다 | [F] `FlatLightLaf.properties:47-48`; [S] 선택 `#0078D4` |
+| 트리 아이콘이 DBeaver 아이콘(주황 채움 폴더, 파란 표)과 PNG 겹침 아이콘(초록 체크)이다 | [C] `NodeIcons.java`(DBeaver 번들 아이콘을 그대로 읽음); [S] |
 | 도구 창 머리말과 도구 막대가 글자 단추(`Refresh`, `New Query`, `Execute`, `Cancel`)와 `×` 글자다. DataGrip·SSMS 모두 16px 아이콘 단추다 | [C] `ToolWindow.java:123`(`"×"`), `MainFrame.java:335-344`, `SqlEditorPanel.java:380-440` |
-| 연결 대화상자가 DBeaver식 마법사(`< Back`, `Next >`, Driver/Provider Properties 탭)다 | [S] `swing-d/e8-pg-form-0.png` |
+| 연결 대화상자가 DBeaver식 마법사(`< Back`, `Next >`, Driver/Provider Properties 탭)다 | [S] |
 | 글꼴이 운영체제 기본(Windows: Segoe UI 12px, 편집기 Consolas)이다. DataGrip은 Inter 13px, JetBrains Mono 13px다 | [C] `defaultFont` 지정 없음; RSyntaxTextArea `FontUtil.getDefaultMonospacedFont`(Consolas); [T]·JetBrains New UI 도움말 |
 | 라이트 SQL 색이 SSMS풍(파랑·자홍·빨강·초록)이다 | [C] `SqlEditorLight.xml` |
 | 분할선에 손잡이 점(`⋮`, `•••`)이 보인다 | [F] `SplitPaneDivider.style = grip`; [S] 모든 캡처 |
@@ -181,7 +181,7 @@ Swing 프런트엔드(`com.seizia.chromite.ui.swing`)의 화면을 **배치와 �
 
 | 요소 | SSMS | DataGrip New UI | 현재 Chromite | 목표 | 우선 |
 |---|---|---|---|---|---|
-| 자동완성 목록 | IntelliSense 목록 | 행 24 [T `List.rowHeight`], 아이콘 16, 맞는 글자 L `#3574F0` / D `#548AF7` [T `CompletionPopup.matchForeground`], 종류 오른쪽 회색, 바탕 L `#FFFFFF` / D `#2B2D30`, 테두리 L `#B9BDC9` / D `#43454A`, 선택 arc 8 [T][J] | 행 ≈19, 가로 전체 진한 선택, 맞는 글자 표시 없음 [S] `swing-f/b1-composite.png` | 행 `size.row.list` 24, 맞는 글자 `completion.match` 굵게, 오른쪽 형식 `text.secondary`, 선택 `selection.bg` arc 8, 좌우 inset 4, 모서리 반지름 8, 아래 안내 줄(Advertiser) 글꼴 12 `text.secondary` | P1 |
+| 자동완성 목록 | IntelliSense 목록 | 행 24 [T `List.rowHeight`], 아이콘 16, 맞는 글자 L `#3574F0` / D `#548AF7` [T `CompletionPopup.matchForeground`], 종류 오른쪽 회색, 바탕 L `#FFFFFF` / D `#2B2D30`, 테두리 L `#B9BDC9` / D `#43454A`, 선택 arc 8 [T][J] | 행 ≈19, 가로 전체 진한 선택, 맞는 글자 표시 없음 [S] | 행 `size.row.list` 24, 맞는 글자 `completion.match` 굵게, 오른쪽 형식 `text.secondary`, 선택 `selection.bg` arc 8, 좌우 inset 4, 모서리 반지름 8, 아래 안내 줄(Advertiser) 글꼴 12 `text.secondary` | P1 |
 | 도구 설명 | 노란 바탕(고전) | L 바탕 `#27282E` 글자 `#FFFFFF` / D 바탕 `#393B40` 글자 `#F0F1F2`, 테두리 D `#43454A` [T `ToolTip.*`] | FlatLaf 기본 | `tooltip.bg`, `tooltip.fg`, 단축키 글자 `text.secondary`(다크 `#9DA0A8`) | P1 |
 | 알림 | — | 바탕 D `#393B40`, 테두리 D `#43454A` [T `Notification.*`] | `NotificationToast` FlatLaf 색 | 팝업 토큰 사용, 모서리 반지름 8 | P2 |
 
@@ -290,7 +290,7 @@ IntelliJ 전용 키와 FlatLaf 키의 차이를 줄이기 위해서다(설계 �
 - [M] Microsoft Learn "Color coding in query editors"(SSMS, 2025-12-17판): 키워드 Blue, 시스템 함수 Magenta, Transact-SQL 문자열 Red, 주석 Dark green,
   연산자 Dark gray, 줄 번호 Teal. 이 문서는 색 이름만 준다. 16진 값은 Visual Studio·SSMS 글꼴 및 색 대화상자의 이름 붙은 색(Blue `#0000FF`,
   Magenta `#FF00FF`, Red `#FF0000`, Green `#008000`, Gray `#808080`)이다. 숫자는 SSMS 기본에서 일반 글자(검정)다.
-- [P] 사용자의 SSMS 다크 테마 화면 사진(`D:\Tools\_scratch\editor-font\ref\ssms-dark-user-photo.jpg`, 모니터를 찍은 사진이라 색은 근사): 키워드 파랑,
+- [P] 사용자의 SSMS 다크 테마 화면 사진(모니터를 찍은 사진이라 색은 근사): 키워드 파랑,
   `AND`·`OR`·`IS`·`NULL`·비교 연산자·괄호·쉼표 회색, 문자열 빨강(연어색), `DATEDIFF`와 날짜 부분 `SECOND` 자홍-보라, 숫자 옅은 초록, 이름 흰색에 가까움.
   SSMS 다크의 T-SQL 기본 색은 공개된 값을 찾지 못했다(Microsoft Learn, SSMS 21 다크 모드 소개 글 확인). 그래서 다크 값은 사진의 색상과 Visual Studio Dark의
   일반 색(키워드 `#569CD6`, 주석 `#57A64A`, 연산자 `#B4B4B4`, 글자 `#DCDCDC`)에 맞추고 `#191A1C` 바탕에서 대비를 확인한 값이다.
@@ -323,7 +323,7 @@ IntelliJ 전용 키와 FlatLaf 키의 차이를 줄이기 위해서다(설계 �
 
 ### 치수 토큰
 
-기본 밀도는 **B "조금 촘촘"**이다(사용자 결정 2026-11-07, 비교 시안 `D:\Tools\_scratch\density-mock\`). 아래 값은 B이고, 괄호 안은 처음 값(A, DataGrip 기본)이다.
+기본 밀도는 **B "조금 촘촘"**이다(사용자 결정 2026-11-07). 아래 값은 B이고, 괄호 안은 처음 값(A, DataGrip 기본)이다.
 밀도를 정하는 값은 모두 테마 properties(`ChromiteLightLaf.properties`, `ChromiteDarkLaf.properties`, 두 파일 같은 값)의 "Sizes" 절에 있다:
 FlatLaf 키와, Chromite 컴포넌트가 `UiSizes`로 읽는 `Chromite.size.*` 키. 컴포넌트 코드에는 밀도 값을 두지 않는다.
 
@@ -600,7 +600,6 @@ DataGrip·IntelliJ New UI 아이콘 SVG를 직접 읽어 확인한 규칙이다.
 - **경계(35~49%, 표시하지 않음):** Exasol 46, Cloudera Impala 45, SAP MaxDB·HANA·ASE 45, Materialize 43, Informix 41, Presto 40, SQL Server 40, GreptimeDB 38, Elasticsearch 35.
 - **MySQL과 SQL Server:** #114 보고에서 잘 안 보인다고 한 두 아이콘은 어두워서가 아니라 가늘고 반투명한 선(MySQL `#5e88a2` 돌고래 윤곽)과 회색 부분(SQL Server) 때문에
   흐리다. 묻힌 몫은 MySQL 27%, SQL Server 40%이고 판 위에서는 오히려 79%, 56%로 커진다. 밝은 판은 이 둘을 낫게 하지 않으므로 표시하지 않았다.
-- **측정 결과와 시트:** 아이콘마다의 수치(두 배율 × 다섯 바탕 + 판)는 작업 기록(`D:\Tools\_scratch\vendor-icon-plates-2\survey\metrics-1.5.tsv`, 버린 3:1 기준은 `metrics-3.0.tsv`).
 - **확인(2026-11-15, 이 브랜치 빌드, 100%·150%, 테스트 에이전트):** 실행 중 선언 40개(20쌍)를 모두 읽음. 어두운 테마에서 Connect 대화상자 콤보·목록, Driver Manager,
   드라이버 목록, Object Explorer·Registered Servers, 쿼리 탭(TimescaleDB 드라이버로 테스트 PostgreSQL에 연결), Agent 연결 콤보에 판이 보인다.
   표시한 줄과 아닌 줄의 높이·아이콘 위치·기준선이 같다(트리 22/아이콘 2,3/기준선 16, 콤보 목록 26/8,5/18). 밝은 테마는 아이콘 픽셀이 전과 같다.
@@ -610,11 +609,10 @@ DataGrip·IntelliJ New UI 아이콘 SVG를 직접 읽어 확인한 규칙이다.
 P0 전체와 P1 일부를 `com.seizia.chromite.ui.swing`에 적용했다. 동작(메뉴, 단축키, 실행 흐름)은 바꾸지 않았고, Object Explorer에 Filter와 Collapse All 명령만 더했다.
 
 측정 방법: Windows 11, 화면 배율 150%, JBR 25, 창 1280×900(물리 1920×1350). 창만 캡처한 화면(`shot.ps1`)에서 픽셀을 읽고 1.5로 나눴다.
-캡처는 `D:\Tools\_scratch\swing-design\`에 있다(`m-<light|dark>-<A|B>-1`: 트리에서 Album 선택, `-2`: 결과 그리드 셀 선택. A = duo-tone, B = SSMS color).
 
 ### Islands 적용 (2026-11-06)
 
-근거: IntelliJ Platform의 `ManyIslandsLight.theme.json`, `ManyIslandsDark.theme.json`(Apache 2.0, 공부용 사본 `D:\Tools\_scratch\design-spec\ref\`, 저장소에는 넣지 않음).
+근거: IntelliJ Platform의 `ManyIslandsLight.theme.json`, `ManyIslandsDark.theme.json`(Apache 2.0, 공부용 사본, 저장소에는 넣지 않음).
 테마 파일의 이름 색(`main-window-bg` 등)을 같은 파일의 팔레트(`gray-20` 등)까지 풀어서 값만 옮겼다. 화면 이미지는 받지 않았다(테마 파일의 값으로 충분했고, 공급사 이미지는 저장소에 넣지 않는다).
 
 구조: 메인 창 바탕은 **캔버스**이고, Object Explorer, 문서 탭과 편집기, Results/Messages, Properties가 각각 **둥근 카드(island)**다.
@@ -656,7 +654,7 @@ P0 전체와 P1 일부를 `com.seizia.chromite.ui.swing`에 적용했다. 동작
 - 문서 탭 `IslandTabbedPaneUI`: 선택 탭은 알약(채움 + 1px 테두리, 포커스가 없으면 회색 알약), 마우스 올린 탭은 옅은 알약, 밑줄 없음. FlatLaf가 닫기 단추와 제목보다 먼저 그리는 탭 테두리 자리에서 그린다.
 - 제목 표시줄: FlatLaf `TitlePane.unifiedBackground`를 끄고 `TitlePane.background`를 캔버스로 둔다(켜 두면 루트 패널 색 = 카드 색이 된다).
 
-확인(Windows 11, 150%, 아이콘 팩 A): `D:\Tools\_scratch\swing-p1\islands-light.png`, `islands-dark.png`. 픽셀: 캔버스 `#E9EAEE`/`#26282C`(제목 표시줄·도구 막대·틈),
+확인(Windows 11, 150%, 아이콘 팩 A). 픽셀: 캔버스 `#E9EAEE`/`#26282C`(제목 표시줄·도구 막대·틈),
 카드 `#FFFFFF`/`#191A1C`, 카드 사이 틈 6(9px), 모서리 반지름 10(15px)으로 매끈함, 선택 탭 알약 파랑 채움·테두리. 실행 중 라이트↔다크 전환 뒤에도 카드·캔버스·탭 색이 바뀌었다.
 
 ### 적용 현황 — 도구 창 도킹 (2026-11-06)
@@ -713,7 +711,7 @@ P0 전체와 P1 일부를 `com.seizia.chromite.ui.swing`에 적용했다. 동작
 
 ### P1 결과 (2026-11-06)
 
-측정은 Islands 적용 뒤, 같은 방법(Windows 11, 150%, 창만 캡처, 1.5로 나눔). 캡처는 `D:\Tools\_scratch\swing-p1\`.
+측정은 Islands 적용 뒤, 같은 방법(Windows 11, 150%, 창만 캡처, 1.5로 나눔).
 
 | 항목 | 목표 | 측정·확인 | 상태 |
 |---|---|---|---|
@@ -770,7 +768,7 @@ P0 전체와 P1 일부를 `com.seizia.chromite.ui.swing`에 적용했다. 동작
   FlatLaf는 글꼴 이름을 `StyleContext.getFont`(합성 글꼴)로 만들기 때문에, Inter·JetBrains Mono에 없는 한글은 운영체제 글꼴(Windows: 맑은 고딕)로 대체된다.
 - 그리드·Messages는 `monospaced.font`(JetBrains Mono 합성 글꼴)를 쓴다(2026-11-07부터 그리드는 UI 글꼴: "적용 현황 — 그리드 글꼴 Pretendard"). 편집기(RSyntaxTextArea)는 2026-11-06부터 `font.editor`(Cascadia Mono, "편집기 글꼴과 SQL 색")다.
   테마 XML에 `baseFont`를 쓰지 않은 이유: XML의 글꼴 이름은 합성 글꼴이 아니어서 한글이 □로 나온다.
-- 확인: 트리 폴더 이름(`테이블`, `컬럼`, `인덱스`), 한글 테이블(`앨범_한글`), Properties 속성 이름, 메뉴, 대화상자, 편집기 글(`"앨범_한글" -- 한글 주석`), 그리드 머리글·값에 □ 없음(`x-korean-*.png`).
+- 확인: 트리 폴더 이름(`테이블`, `컬럼`, `인덱스`), 한글 테이블(`앨범_한글`), Properties 속성 이름, 메뉴, 대화상자, 편집기 글(`"앨범_한글" -- 한글 주석`), 그리드 머리글·값에 □ 없음.
   macOS(Apple SD Gothic Neo)는 확인하지 못했다.
 
 ### 편집기 글꼴과 SQL 색 (2026-11-06)
@@ -847,11 +845,11 @@ Swing 편집기에 그 분류가 없어 넣지 않았다(미룸). disabled.backg
 
 #### 확인
 
-Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\swing-font`(연결 `Chinook Copy (SQLite)`), 창만 캡처(`shot.ps1`). 캡처는 `D:\Tools\_scratch\editor-font\`.
+Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본(연결 `Chinook Copy (SQLite)`), 창만 캡처(`shot.ps1`).
 
 - 시작 로그: `SQL editor font: Cascadia Mono 13 (font Cascadia Mono Regular, requested Cascadia Mono)`.
 - 예문(`SELECT a.AlbumId, COUNT(*) AS cnt, UPPER(a.Title) -- 한글 주석` / `FROM Album a` / `WHERE a.Title LIKE N'%한글%' AND a.AlbumId > 42.5` / `GROUP BY a.AlbumId;`)을
-  붙여 넣고 글자 픽셀의 가장 많은 색을 읽었다(`light-editor2-0.png`, `dark-editor-0.png`, 확대 `light-editor-zoom.png`, `dark-editor-zoom.png`):
+  붙여 넣고 글자 픽셀의 가장 많은 색을 읽었다:
 
   | 토큰 | Light | Dark |
   |---|---|---|
@@ -864,18 +862,18 @@ Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\sw
   | `AlbumId` | `#000000` | `#DCDCDC` |
 
   한글은 □ 없이 맑은 고딕으로 보이고, 한글이 있는 1·3행과 없는 2·4행의 줄 간격이 같다(27px, 150%).
-- 사용자 SSMS 사진의 문장을 다크 편집기에 넣어 나란히 비교(`compare-ssms-dark.png`): 키워드·연산자 단어·문자열·`DATEDIFF(SECOND, …)`·숫자 색이 사진과 같은 분류로 칠해진다.
+- 사용자 SSMS 사진의 문장을 다크 편집기에 넣어 나란히 비교: 키워드·연산자 단어·문자열·`DATEDIFF(SECOND, …)`·숫자 색이 사진과 같은 분류로 칠해진다.
   다른 점: 사진에서 파란 `NOLOCK`(테이블 힌트)은 SQLite 연결의 방언에 없는 단어라 글자색이다.
-- Options(`opt-dark-editor-0.png`, `opt-dark-colors-0.png`, `opt-light-editor-0.png`, `opt-light-colors-0.png`): Editor 탭의 글꼴 목록에서 Lucida Sans Typewriter를
-  고르면 미리 보기가 바로 바뀐다(`opt-light-editor-lucida-0.png`, 취소함). Editor Colors에서 Keyword를 Bold로 하고 OK → 열린 편집기의 키워드가 바로 굵게 바뀌고(`dark-editor-keyword-bold-crop.png`)
+- Options: Editor 탭의 글꼴 목록에서 Lucida Sans Typewriter를
+  고르면 미리 보기가 바로 바뀐다(취소함). Editor Colors에서 Keyword를 Bold로 하고 OK → 열린 편집기의 키워드가 바로 굵게 바뀌고
   설정 파일에 `sqlEditor.color.dark.keyword=569cd6,bold`만 저장됨. Reset to Defaults + OK → 그 키가 지워짐. Options에서 테마를 Light로 바꾸면 편집기 색도 라이트 값으로 바뀐다.
 - 빌드: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS, Swing 제품 `plugins/`에 `swt`·`jface`·`org.eclipse.ui`·`e4.ui` 번들 0개, 번들 jar에 `fonts/cascadia-mono/*` 포함.
 - 확인하지 못한 것: macOS(Cascadia Mono 등록, Apple SD Gothic Neo 대체), Windows 10(운영체제 Cascadia Mono 없음 → 번들 글꼴 등록 경로), DDL 탭의 방언 강조(화면 확인 안 함), 연결된 SQL Server 방언.
 
 ### 적용 현황 — Pretendard와 밀도 B (2026-11-07)
 
-사용자 결정(2026-11-07): UI 글꼴을 **Pretendard 13**으로(시안 `D:\Tools\_scratch\ui-font-mock\`), 기본 밀도를 **B "조금 촘촘"**으로
-(시안 `D:\Tools\_scratch\density-mock\`). 결과 창 기본 높이(220)는 그때 결정 대기라 바꾸지 않았고, 2026-11-07 사용자 결정으로 **280**이 되었다(아래 "결과 창 기본 높이").
+사용자 결정(2026-11-07): UI 글꼴을 **Pretendard 13**으로, 기본 밀도를 **B "조금 촘촘"**으로.
+결과 창 기본 높이(220)는 그때 결정 대기라 바꾸지 않았고, 2026-11-07 사용자 결정으로 **280**이 되었다(아래 "결과 창 기본 높이").
 
 | 파일 | 변경 |
 |---|---|
@@ -917,8 +915,6 @@ Windows 11, 화면 배율 150%, JBR 25, 작업 공간 사본 `D:\Tools\_smoke\sw
 - 굵기: Regular·SemiBold만 넣었다. `Font.BOLD`(실행 계획 항목, `h4`, 값 패널 제목 등)는 Java가 Regular를 굵게 만든다.
 - `flatlaf-fonts-inter`는 남겼다: UI는 더 쓰지 않지만 `tools/branding/gen_app_icons.py`(가로 로고의 `DATABASE WORKBENCH`)가 Swing 번들 빌드가 복사한
   `lib/flatlaf-fonts-inter.jar`에서 Inter SemiBold를 읽는다(`find_inter`). 빼려면 그 스크립트의 글꼴 출처를 먼저 바꿔야 한다.
-- 캡처: `D:\Tools\_scratch\ui-pretendard-density\run\shots\`(before-·after- × ko·en × light·dark: 주 창, 파일 메뉴, 트리 메뉴, 연결 대화상자),
-  전후 비교 `D:\Tools\_scratch\ui-pretendard-density\pair-*.png`.
 
 ### 적용 현황 — UI 글꼴 12 (2026-11-07)
 
@@ -966,8 +962,6 @@ SQL 편집기 글꼴(`font.editor`, `EditorFont` 기본 13)은 따로 정해진 
 - 필터 막대는 고정폭 글꼴(한 줄 17)이라 콤보가 30, 막대가 34다(전 33). 목표보다 낮지 않아 그대로 두었다. 필터 막대는 열 머리글 필터로 바꿀 예정이다(사용자 요청, 2026-11-07).
 - `small`(10)은 About 저작권 줄, 시작 화면 단축키, Properties 유형, 권한 대화상자 안내에 쓴다. 150%에서 15px로 읽을 수 있어 따로 키우지 않았다.
 - 잘림: 주 창(트리, 쿼리, 결과), 파일·트리 메뉴, 연결 대화상자, 옵션, 테이블 디자이너를 한국어·영어, 라이트·다크로 캡처해 잘린 글자가 없음을 확인했다.
-- 캡처: `D:\Tools\_scratch\ui-font-12\run\shots\`(before-·after- × ko·en × light·dark: main, menu-file, menu-tree, connect, options, designer),
-  전후 비교 `D:\Tools\_scratch\ui-font-12\pairs\`.
 
 ### 적용 현황 — 그리드 글꼴 Pretendard (2026-11-07)
 
@@ -988,14 +982,14 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 - **레코드 보기: UI 글꼴로.** 그리드의 한 행을 세로로 보여 주는 화면이라 그리드와 같게 했다.
 
 숫자 정렬:
-- 숫자 열은 그대로 오른쪽 정렬이다(`CellRenderer`, 바꾸지 않음). 화면에서 끝이 한 세로줄에 맞는다(확대 `D:\Tools\_scratch\ui-font-12\pairs\zoom-gridp-ko-light-grid.png`).
+- 숫자 열은 그대로 오른쪽 정렬이다(`CellRenderer`, 바꾸지 않음). 화면에서 끝이 한 세로줄에 맞는다.
 - **Pretendard의 기본 숫자는 비례 폭**이다. `Pretendard-Regular.otf`의 advance(2048 단위): 0 1220, 1 898, 2 1202, 3 1264, 4 1278, 5 1222, 6 1256, 7 1130, 8 1242, 9 1256.
   글꼴에 고정폭 숫자 기능 `tnum`이 있지만, 표준 Java 2D에는 OpenType 기능을 켜는 API가 없다. JBR에는 `java.awt.Font`의 비공개 `deriveFont(Font, Font.Features)`가 있고
   JetBrains Runtime API(`jbr-api`의 `FontExtensions`)로만 쓸 수 있다. 새 의존성이고 JBR 전용이라 넣지 않았다(확인하지 않음, "미룬 결정").
 - 그래서 같은 자릿수의 숫자도 폭이 조금 다르다. 캡처(150%)에서 `1,111`은 34px, `8,888`은 46px(논리 약 8px 차이), `10,231`과 `10,232`의 첫 숫자는 3px(논리 2px) 어긋난다.
   고정폭(JetBrains Mono 12)에서는 둘 다 같았다. 오른쪽 끝이 맞아 자릿수(크기)는 바로 읽히지만, 세로로 같은 자리 숫자를 견주는 데는 고정폭보다 덜 가지런하다.
   사용자 요청대로 두고, 불편하면 `tnum`(JBR API)이나 숫자 열만 고정폭으로 하는 방법이 있다.
-- 행 번호 열 폭은 전에는 가장 큰 번호 문자열의 폭이었는데, 비례 숫자에서는 `111`이 `108`보다 좁아 잘릴 수 있다. 자릿수 × 가장 넓은 숫자 폭으로 바꿨다(120행 결과에서 100–120 잘림 없음, `rows120-en-dark.png`).
+- 행 번호 열 폭은 전에는 가장 큰 번호 문자열의 폭이었는데, 비례 숫자에서는 `111`이 `108`보다 좁아 잘릴 수 있다. 자릿수 × 가장 넓은 숫자 폭으로 바꿨다(120행 결과에서 100–120 잘림 없음).
 
 측정(Windows 11, 150%, EDT 에이전트; 한국어·`-nl en`, 라이트·다크에서 같음):
 
@@ -1008,8 +1002,6 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 
 - 같은 내용에서 그리드 폭이 1176px → 1023px(150% 캡처)로 13% 좁아졌다(한 화면에 보이는 열이 늘어남).
 - 확인한 값: 숫자(정수·소수·음수·0), 날짜·날짜 시간, NULL(보조 글자색), 한글·영문 섞인 글. □ 없음, 잘림 없음.
-- 캡처: `D:\Tools\_scratch\ui-font-12\run\shots\`의 `after-{ko,en}-{light,dark}-grid.png`(전, UI 글꼴 12 브랜치)와 `gridp-{ko,en}-{light,dark}-{grid,main,value,record}.png`(후),
-  전후 비교 `D:\Tools\_scratch\ui-font-12\pairs\grid-*.png`.
 ### 결과 창 기본 높이 (2026-11-07 결정)
 
 사용자 결정(2026-11-07): Results 카드의 기본 높이를 220에서 **280**으로 바꾼다(밀도 B 적용 때 결정 대기였던 것).
@@ -1057,7 +1049,6 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 
 - 측정(EDT 에이전트, Windows 11, 150%): 머리글 26, 결과 상태 줄 25(필터 요약이 보여도 25, ✕ 단추 18), 팝업 320×318(조건 값 칸이 보이면 352, 범위 397).
 - 필터 막대(34)가 없어진 만큼 결과 영역이 넓어졌다. 흐린 아이콘이라 머리글이 무거워 보이지 않고, 필터가 걸린 열은 강조색으로 바로 보인다.
-- 캡처: `D:\Tools\_scratch\grid-column-filters\run\shots\`(한국어·영어, 라이트·다크).
 
 ### 적용 현황 — 촘촘한 모드 (2026-11-08)
 
@@ -1099,7 +1090,6 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 - 실행 중 전환: B → C → (다크) → B → C, 저장한 C로 다시 시작(영어)에서 위 값이 모두 맞았다. View 메뉴의 확인 표시도 따라간다.
 - SQL Editor 도구 막대의 B 값 33은 이번 변경 전과 같다: 연결·DB 선택 상자는 아이콘(16)이 12px 글자 줄(15)보다 높아 29다(빈 선택 상자는 28).
   C 여백은 아이콘 줄에 맞춰 24로 했다(빈 선택 상자는 23).
-- 캡처: `D:\Tools\_scratch\chromite-compact-mode\run\shots\`(ko·en × light·dark × B·C, View 메뉴).
 
 ### 마우스 올림 다시 그리기 (2026-11-08)
 
@@ -1132,7 +1122,6 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 
 - 수정 후 두 번(150% 다크 Query Library, 125% 라이트 Registered Servers)은 0이 아니었는데, 다른 픽셀이 모두 창 제목 표시줄 아이콘(y 20–39)에 있고
   트리 영역은 0이었다.
-- 캡처: `D:\Tools\_scratch\chromite-hover-repaint\shots\`(`evidence-150-dark-explorer.png`: 수정 전 위로 움직인 뒤 / 전체 다시 그림 / 수정 후).
 
 ### 포커스 표시 — 내용 영역 테두리 없음 (2026-11-11, 앱 변경 #37)
 
@@ -1151,7 +1140,7 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 - **포커스 위치:** 선택 바탕색으로 구분된다(FlatLaf가 포커스에 따라 바꿈). 결과 그리드: 다크 활성 `#2A4371` / 비활성 `#33353B`, 라이트 `#D0DFFE` / `#E9EAEE`.
 - **확인:** Attach API 테스트 에이전트, 실제 결과 그리드(SQLite), 포커스는 대체 키보드 포커스 관리자로 흉내 내고 화면 밖에 그림(OS 입력 없음), 100%·150%, 밝은·어두운 테마.
   전(devel의 `FlatScrollPaneBorder`) 포커스 있음 `#3871E1` → 후 포커스 있음 `#40434A`(다크) / `#D1D3D9`(라이트), Options 목록도 같음. Agent 질문 칸(편집 가능)은 후에도 `#3871E1`.
-  입력란·콤보·단추의 포커스 테두리는 그대로. 캡처: `D:\Tools\_scratch\chromite-theme-look\shots\`(`grid-*.png`, `options-list-*.png`, `input-*.png`, `sel-grid-*.png`, `controls-*.png`).
+  입력란·콤보·단추의 포커스 테두리는 그대로.
 
 ### 대화상자 제목 줄 (2026-11-11, 앱 변경 #56)
 
@@ -1163,7 +1152,7 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
   `JRootPane.titleBarHeight`(`FlatClientProperties.TITLE_BAR_HEIGHT`)에 테마 키 `Chromite.size.mainTitleBar.height`(40)를 준다(`MainFrame` 생성자).
   대화상자·메시지 상자·파일 선택 등 다른 장식 창은 따로 손대지 않아도 30이다. 테두리 없는 창(시작 화면, 업데이트 창)과 macOS(OS 제목 줄)는 대상이 아니다.
 - **확인(테스트 에이전트, 밝은·어두운 테마):** "지난 세션의 쿼리 창 1개를 복원할까요?" 메시지 상자 제목 줄 40 → 30(150%: 60 → 45px), 닫기 단추 46×40 → 46×30,
-  제목 글자 칸이 제목 줄 높이 전체(세로 가운데). 메인 창 제목 줄은 41 그대로(단추 46×40). 캡처: `title-before-*.png`, `title-after-*.png`(100%·150%).
+  제목 글자 칸이 제목 줄 높이 전체(세로 가운데). 메인 창 제목 줄은 41 그대로(단추 46×40).
 
 ### 폼 대화상자의 최소 너비와 위치 (2026-11-16, 앱 변경 #132)
 
@@ -1183,7 +1172,6 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 
 사용자 보고(기업 환경): 회사 PC(클라우드 VDI, 1920×1080, 100% 배율, ClearType 켜짐)에서 Chromite 글자만 흐리다. 같은 모니터의 SSMS·Orange는 선명하고,
 같은 VDI를 화소가 촘촘한 노트북으로 보면 견딜 만하다(#43). 다크 테마에서 일부 글자, 특히 오른쪽 아래 상태 표시줄이 잘 보이지 않는다(#55).
-측정 도구와 원본: `D:\Tools\_scratch\chromite-text-clarity\`(`probe\`: 독립 측정 프로그램, `agent\`: 앱 안 테스트 에이전트, `shots\`: 캡처).
 
 #### #43 글자 선명도: 측정
 
@@ -1207,7 +1195,7 @@ UI 글꼴 `font.grid` = `font.ui`(Pretendard 12)로 바꿨다. 열 머리글은 
 **3. 글꼴마다 다른 그리는 길.** JDK `FileFontStrike`는 LCD 다듬기에서 **설치된** TrueType 글꼴이면 Windows GDI에 글리프를 맡기고(native 경로,
 Windows 기본 앱과 같은 ClearType+힌팅), **파일에서 등록한** 글꼴(`Font.createFont`, `useJavaRasterizer`)은 FreeType으로 그린다.
 번들 Pretendard는 파일 글꼴이고 CFF(PostScript) 윤곽이라 FreeType의 약한 CFF 힌팅을 받는다.
-측정(`probe\TextProbe`, `SizeProbe`, `GdiStats`): 같은 글줄("Connections 연결 탐색기 SELECT …")을 불투명 RGB 그림에 그려, 글자 화소 중 덮임 20–80%인
+측정(`TextProbe`, `SizeProbe`, `GdiStats`): 같은 글줄("Connections 연결 탐색기 SELECT …")을 불투명 RGB 그림에 그려, 글자 화소 중 덮임 20–80%인
 화소(번짐)와 80% 넘는 화소(꽉 찬 획)의 비율을 셌다.
 
 | 글꼴, 12px(100%) | 그리는 길 | 다크 번짐 / 꽉 참 | 라이트 번짐 / 꽉 참 |
@@ -1299,14 +1287,13 @@ text.secondary보다 흐림, 편집기 줄 번호 카드에서 4.5:1 이상. 굵
 #### 확인
 
 Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS 입력 없음), 빈 작업 공간, SQLite 연결 하나에서 쿼리 실행, 메인 창 1280×800을 오프스크린으로 그림.
-캡처: `D:\Tools\_scratch\chromite-text-clarity\shots\`(`before-*`, `after-*`, 3배 확대 비교 `crop-*.png`).
 
 - 100%(`-Dsun.java2d.uiScale=1`), 기본값(자동): 모든 UI 글꼴(`defaultFont`, `Label`·`Tree`·`Table`·`MenuBar`·`Menu`·`TitlePane`)이 맑은 고딕 12, 다듬기는 LCD 그대로.
-  상태 표시줄·그리드·메뉴·도구 막대 글자의 획이 한 화소에 맞는다(`crop-statusbar-dark.png`, `crop-grid-dark.png`, `crop-menu-dark.png`, 라이트 `crop-*-light.png`).
+  상태 표시줄·그리드·메뉴·도구 막대 글자의 획이 한 화소에 맞는다.
   1280 창에서 잘리는 칸이나 겹치는 글자는 없다(맑은 고딕이 Pretendard보다 조금 넓다).
-- 실행 중 Options의 UI 글꼴 Pretendard 적용 → 테마를 다시 설치해 모든 글꼴이 Pretendard 12, 다시 자동 → 맑은 고딕(`after-pretendard-dark-100.png`).
-  Options > General에 "UI 글꼴" 행과 안내 글(`after-options-dark-100.png`).
-- 150%(`uiScale=1.5`), 자동: Pretendard 12 그대로(`after-dark-150.png`, `crop-statusbar-dark-150.png`).
+- 실행 중 Options의 UI 글꼴 Pretendard 적용 → 테마를 다시 설치해 모든 글꼴이 Pretendard 12, 다시 자동 → 맑은 고딕.
+  Options > General에 "UI 글꼴" 행과 안내 글.
+- 150%(`uiScale=1.5`), 자동: Pretendard 12 그대로.
 - 테마 값: `Chromite.secondaryForeground` `#9A9DA4`, `Label.disabledForeground`·자리 표시 글·비활성 창 제목 `#777A81`(다크)를 앱에서 읽음.
 - **확인하지 못함:** 회사 VDI 화면(원격 세션)에서의 모습, 실제 RDP 재현, macOS·영어 Windows(Segoe UI)의 시스템 글꼴 모습.
 
@@ -1367,7 +1354,7 @@ mac은 San Francisco를 쓰고 있는걸로 알고 있다. 폰트 사이즈도 �
 | 전 100% `defaultFont` 맑은 고딕 12 | 맑은 고딕 (GDI) | 맑은 고딕 (GDI) |
 | `monospaced.font` JetBrains Mono(전후 같음) | JetBrains Mono (JBR에 든 파일, FreeType) | 맑은 고딕 (GDI) |
 
-선명도(같은 글줄을 다크 바탕에 LCD로 그려 글자 화소 중 덮임 20–80% 번짐과 80% 넘는 꽉 찬 획의 비율, "적용 현황 — 글자 선명도와 대비"와 같은 방법, `probe\SharpProbe`):
+선명도(같은 글줄을 다크 바탕에 LCD로 그려 글자 화소 중 덮임 20–80% 번짐과 80% 넘는 꽉 찬 획의 비율, "적용 현황 — 글자 선명도와 대비"와 같은 방법, `SharpProbe`):
 
 | 글꼴 | 100% 라틴 번짐/꽉 참 | 100% 한글 | 150% 라틴 | 150% 한글 |
 |---|---|---|---|---|
@@ -1414,12 +1401,10 @@ mac은 San Francisco를 쓰고 있는걸로 알고 있다. 폰트 사이즈도 �
   메시지 상자(제목 줄 30), 업데이트 진행 창, 촘촘한 모드에서 100%·150% × 한국어·영어 × 라이트·다크 모두 **0**.
 - 업데이트 진행 창: 앱 안 경로(`UpdateProgress`와 같은 `UpdateWindow`)를 캡처했고, 따로 도는 경로(`UpdateWindowApp.installLookAndFeel`)는 같은 jar로 Look and Feel만
   설치해 `defaultFont` Segoe UI 13, 영어 `semibold.font` Segoe UI Semibold 13, 한국어 `semibold.font` Segoe UI Bold 13(`h2` Segoe UI Bold 19)을 읽었다.
-- 캡처: `D:\Tools\_scratch\system-ui-font\shots\`(`before-ko-{100,150}-main-dark`, `after-{ko,en}-{100,150}-{main,options}-{light,dark}`, `-connection-`, `-msgbox-`,
-  `-update-`, `-splash`, `-compact-dark`, 확대 비교 `crop-{tree,grid}-dark-{100,150}.png`).
-- 테마 전환 뒤 카드 밖 사각형 테두리: 위 `after-*-main-*` 캡처는 실행 중 테마를 바꾼 뒤라 카드 밖에 1px 사각형 테두리가 보인다. #67로 한국어 화면의
+- 테마 전환 뒤 카드 밖 사각형 테두리: 캡처는 실행 중 테마를 바꾼 뒤라 카드 밖에 1px 사각형 테두리가 보인다. #67로 한국어 화면의
   테마 설치가 두 번이 되면서 `ToolWindowDocking`의 장식이 라이브러리의 두 번째 테두리 넣기보다 먼저 돈 것이 원인이었고 고쳤다
   ([swing-frontend.md](swing-frontend.md) "테마 전환 뒤 카드 테두리"). 고친 뒤 100%·150%에서 새로 시작(다크·라이트)과 실행 중 전환(라이트, 다크, 시스템 설정)
-  모두 카드 테두리 0개(`v-{100,150}-*.png`, 모서리 확대 `corners-100.png`·`corners-150.png`, 첫 줄은 고치기 전).
+  모두 카드 테두리 0개.
 - **확인하지 못함:** macOS(실행할 수 없음. FlatLaf 3.8 소스로만 판단: `.AppleSystemUIFont` 13, semibold는 FlatLaf 기본 `HelveticaNeue-Medium`이고 한글이 없어 한국어 화면에서는
   시스템 글꼴의 BOLD), Linux, Segoe UI가 없는 Windows(코드 경로만), 회사 VDI 화면.
 
@@ -1559,8 +1544,8 @@ mac은 San Francisco를 쓰고 있는걸로 알고 있다. 폰트 사이즈도 �
 - 2026-11-12 화면 재점검(앱 변경 #71 e, `chromite/visual-recheck-fixes`): 치수 토큰 `size.textToolButton.margin`(글자 보기 전환 단추의 좌우 8, 촘촘한 모드 6).
   같은 원인(도구 막대 단추가 모두 아이콘 단추 여백을 받음)인 보기 전환 셋을 함께 고침: 실행 계획 보기 전환, 결과 보기 아래 줄 토글, 차트 종류(arc 6도 더함).
   옵션의 테마 단추 셋은 아이콘 단추라 그대로. 아이콘 없는 다른 글자 도구 단추(값 패널의 서식·적용·되돌리기, 집계 함수, 확대 비율 등, 토글이 아님)는 손대지 않음.
-  확인: 단추 안쪽 좌우 9(8 + 간격 1, 촘촘한 모드 7), 높이 26(24) 그대로, 한국어·영어 × 100%·150% × 밝은·어두운. 확대 비교
-  `D:\Tools\_scratch\visual-recheck-fixes\sheets\e-view-switches.png`. 회귀 테스트는 실행하지 않았다.
+  확인: 단추 안쪽 좌우 9(8 + 간격 1, 촘촘한 모드 7), 높이 26(24) 그대로, 한국어·영어 × 100%·150% × 밝은·어두운.
+  회귀 테스트는 실행하지 않았다.
 - 2026-11-12 콤보 줄에서 없어진 연결 콤보를 뺌(앱 변경 #74, `chromite/change-connection`)
 - 2026-11-12 SQL 구문 색 표에 실행 중 문장 줄 바탕(`Chromite.editor.runningStatementBackground`, 앱 변경 #99, `chromite/running-statement-mark`)
 - 2026-11-12 촘촘한 모드 메뉴 항목 20 → 21(`@menuItemMargin` 2,8,1,8, 앱 변경 #98, [swing-frontend.md](swing-frontend.md) "메뉴 간격과 구분선")

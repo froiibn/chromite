@@ -538,7 +538,7 @@ values")에 썼기 때문이다. 결과는 `<작업 공간>/.metadata/.plugins/o
 **2026-11-07 후속:** 전역 비밀 컨트롤러와 연결 비밀번호도 OS 보안 저장소로 옮겼다([credential-storage.md](credential-storage.md)). AI 키는 이 절의 위치에 그대로 있다.
 
 확인(2026-11-07, Windows 11): 빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS. 빌드한 제품과
-`D:\Chromite-Test`의 작업 공간 사본을 `D:\Tools\_scratch\ai-key-secure-storage`에 두고 `-eclipse.keyring <사본 폴더>\keyringN\secure_storage`로 실행했다
+작업 공간 사본을 두고 `-eclipse.keyring <사본 폴더>\keyringN\secure_storage`로 실행했다
 (사용자 홈의 보안 저장소는 만들어지지 않음을 확인). 키는 가짜 문자열, 제공자는 로컬 가짜 Messages API(받은 `x-api-key`가 어느 가짜 키인지만 기록). 회귀 테스트는
 요청되지 않아 실행하지 않았다(바뀐 동작에 맞춰 기존 테스트 4개의 목만 고침).
 
@@ -725,7 +725,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
   연결된 연결이면 카탈로그·스키마 목록) / 대화 / 입력 상자(글, 상자 안 아래 줄에 모델 단추(왼쪽)와 보내기·중지(오른쪽)) / 제공자 콤보 / 상태 줄.
   (2026-11-13 앱 변경 #110 전에는 입력란 아래 줄에 제공자·모델을 합친 모델 선택과 보내기·중지가 있었다.)
 - **입력 상자**(2026-11-13, 앱 변경 #110): 사용자 요청 "모델 선택 ux흐름을 개선하는게 좋을것 같다. 제공자는 텍스트박스 하단에 선택 콤보를 배치하고 모델은 텍스트박스
-  내부에서 고르도록 수정한다. 텍스트박스는 이미지를 참조한다. 색상은 크로마이트 테마로 설정하고 모양만 참고한다". 참고 화면(`D:\Tools\_briefs\field-test\agent-composer-reference.jpg`)에서
+  내부에서 고르도록 수정한다. 텍스트박스는 이미지를 참조한다. 색상은 크로마이트 테마로 설정하고 모양만 참고한다". 참고 화면에서
   모양만 가져왔다: 둥근 상자 하나에 위는 글, 상자 안 아래 줄 왼쪽에 알약 모양 모델 단추, 오른쪽에 둥근 보내기 단추. 화면의 "+" 단추, 알약의 두 번째 낱말, 마이크는
   Chromite에 없는 기능이라 만들지 않았고 색·아이콘·문구는 Chromite 것이다.
   - 상자(`AiAssistantPanel.ComposerPanel`): 바탕 `TextArea.background`, 테두리 `Component.borderColor`(`Component.borderWidth`). 글에 초점이 있으면 입력란처럼
@@ -761,7 +761,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
     안내, 보내기 거절 대화상자. 새 대화는 Ollama로 시작. (f) 다시 시작: 대화마다 마지막 차례의 제공자·모델. (g) 실행 중 두 컨트롤 꺼짐, 중지 → "중지했습니다."와 가짜 서버의
     스트림 끊김. (h) 위 단계의 단추·목록·콤보·톱니를 키보드 이벤트로, 키보드 순서 글 → 모델 → 보내기 → 제공자. 도구 없음 모델의 400 뒤 도구 없음 안내.
     모양: 한국어·영어 × 밝은·어두운 × 100%·150% × 보통·촘촘한 밀도 × 패널 폭 707·420·296·227·최소(91–103)에서 패널 안 컴포넌트가 잘리거나 넘치지 않음
-    (고치기 전 빌드는 최소 폭에서 보내기 단추가 잘림). 비교 그림 `D:\Tools\_scratch\agent-composer\sheets\`. 회귀 테스트는 요청되지 않아 실행하지 않았다.
+    (고치기 전 빌드는 최소 폭에서 보내기 단추가 잘림). 회귀 테스트는 요청되지 않아 실행하지 않았다.
 - **모델 선택**(2026-11-08, 앱 변경 #14, 2026-11-13 #110으로 바뀜): 제공자와 모델을 콤보 하나로 골랐다. 목록은 제공자 이름(굵게, 고를 수 없음) 아래에 그 제공자의
   모델을, 설정되지 않은 제공자는 "설정 필요"를, 끝에는 "모델 이름 직접 입력"(제공자와 이름을 묻는 작은 대화상자)을 두었다. 위 "입력 상자"가 대신한다. 위쪽 제공자·모델
   줄과 그 문구 키(`ai_provider_tip`)는 이때 지웠다.
@@ -789,7 +789,6 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
   처음에는 HTML 라벨 옆(BorderLayout 동쪽)에 [Chromite Agent 설정] 글자 단추가 있어 단추가 폭을 가져가고 글이 좁은 칸으로 접혀 잘렸다(Mac 1024px 캡처 "provi", "to sta",
   Windows 100%에서도 좁게 접힘, #71 f). 도구 없음 안내(`toolsOffNotice`)도 같은 HTML 라벨이라 `WrappingNote`로 바꿨다. 확인: 패널 폭 101(최소 카드 폭)·227·296·707,
   한국어·영어 × 100%·150% × 밝은 새로 시작·어두운 전환 뒤, 촘촘한 모드, 마우스 올림과 도구 설명, 누르면 Options의 Chromite Agent 페이지.
-  확대 비교 `D:\Tools\_scratch\visual-recheck-fixes\sheets\i-setup-gear.png`(#71 f의 처음 판은 `f-agent-setup-hint.png`).
 - 플레이북 6개: 이 쿼리 튜닝, DB 상태 점검, 이 쿼리가 느린 이유, 시스템 점검(쿼리 라이브러리), 블로킹 분석, 프로시저 검토. `AIAgentPlaybooks.getText`의 글에
   `{connection}`(연결 이름), `{sql}`(활성 쿼리 창의 선택 또는 커서의 문장), `{folder}`(묻기, 기본 "Monitoring"), `{object}`(묻기)를 채워 보낸다. 대화에는 짧은 이름만 보이고
   전체 글은 도구 설명에 있다.
@@ -936,8 +935,8 @@ Markdown 글자색이 그대로(외형 값을 따르게).
 
 ### 실제 API 확인 (2026-11-08)
 
-사용자가 임시 Claude API 키를 시험 빌드(`D:\Chromite-Test`, devel `2bf537048a`)에 넣은 뒤 실제 Anthropic API로 처음 확인했다. 데이터 폴더와 작업 공간은
-사본(`D:\Tools\_scratch\agent-real-api`)으로 쓰고, 화면은 앱 안의 시험 에이전트(Attach API, Swing 객체를 직접 조작, 화면·키보드 입력 없음)로 조작했다.
+사용자가 임시 Claude API 키를 시험 빌드(devel `2bf537048a`)에 넣은 뒤 실제 Anthropic API로 처음 확인했다. 데이터 폴더와 작업 공간은
+사본으로 쓰고, 화면은 앱 안의 시험 에이전트(Attach API, Swing 객체를 직접 조작, 화면·키보드 입력 없음)로 조작했다.
 모델은 사용자가 정한 `claude-sonnet-5-5`, 연결은 PostgreSQL 17의 시험 DB `chr_agent_real_api`(테이블 2개, 5행·12행). API 요청은 모두 21번이다.
 
 | 시험 | 결과 |
@@ -2216,7 +2215,6 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
 
 - 채팅 경로: 127.0.0.1의 가짜 Chat Completions 서버(`fake_llm.py`, 첫 요청 전 기록에 시작 줄만 있음을 확인)로 가짜 모델이 `setCurrentDatabase {database: master}`를 부르게 함:
   카드 "Invalid call, 1 ms - Refused, nothing ran: …", 감사 기록 `client: CHAT`, `INVALID`, 같은 글. 가짜 서버 기록에 채팅 요청 4개, 실제 제공자는 부르지 않았다.
-- 증거 `D:\Tools\_scratch\picker-and-agent-shared\run\t94-before.txt.log`, `t94-after.txt.log`, `t94-chat.txt.log`.
 - 회귀 테스트는 요청되지 않아 실행하지 않았다(추가한다면 `refuseSharedSessionSwitch`의 같음·다름·대소문자·지금 값을 모를 때 단위 시험).
 
 ### 남은 것
@@ -2307,7 +2305,7 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
 | 튜닝 | PG `explainQuery` Seq Scan(cost 999) → `createIndex`(INCLUDE) → `comparePlans`(actual): Bitmap Index Scan cost 143.3, 0.156 ms vs 비SARG `customer_id + 0` Seq Scan 3.03 ms. MSSQL `explainQuery`가 누락 인덱스(영향 97%) 제안, `createIndex` 뒤 Index Seek |
 | 루틴 검토 | MSSQL `getRoutineSource`(줄 번호), `getRoutineStats`: 10행 문장 333회·논리 읽기 88,578(커서 안 집계), `getCachedPlans`: 10행 계획의 `PlanAffectingConvert`·`CONVERT_IMPLICIT(nvarchar(20), status)` 소견. `getObjectDependencies` depth 2 |
 | Query Library | `runMonitoringChecks Monitoring`: OK 1, WARN 1(`used_pct` 8.0 > 0.5), NO_THRESHOLDS 1, SKIPPED 1(쓰기 쿼리) |
-| 엔진 | API 키가 이 PC에 없어 유료 API는 부르지 않았다. 로컬 가짜 Messages API(`D:\Tools\_scratch\ai-agent-tools\engine\mock_anthropic.py`)와 제품 jar로 `AnthropicClient`를 실행: 모델 목록, `tool_use` 응답 → `AIFunctionCall`(+`tool_use_id`), SSE 스트림(글자 조각 + `input_json_delta` 모음 → 도구 호출 1개, usage), 요청 머리글 `x-api-key`, `anthropic-version: 2023-06-01`, `tool_use`/`tool_result` 짝. OpenAI Responses·Ollama 요청에 같은 도구가 `function` 도구로 들어감을 오프라인으로 확인 |
+| 엔진 | API 키가 이 PC에 없어 유료 API는 부르지 않았다. 로컬 가짜 Messages API와 제품 jar로 `AnthropicClient`를 실행: 모델 목록, `tool_use` 응답 → `AIFunctionCall`(+`tool_use_id`), SSE 스트림(글자 조각 + `input_json_delta` 모음 → 도구 호출 1개, usage), 요청 머리글 `x-api-key`, `anthropic-version: 2023-06-01`, `tool_use`/`tool_result` 짝. OpenAI Responses·Ollama 요청에 같은 도구가 `function` 도구로 들어감을 오프라인으로 확인 |
 
 시험 중에 찾아 고친 것: 문맥 하나가 막히면 연결 전체가 막힘(풀 도입), MySQL `SET TRANSACTION READ ONLY`가 다음 쓰기 트랜잭션에 남음(`START TRANSACTION READ ONLY`로),
 Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에서 NULL 정수 매개변수를 VARCHAR로 보냄(형식 있는 NULL), SQL Server 백업 집합 이름 누락,

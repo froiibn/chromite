@@ -116,7 +116,7 @@ SWT 제품에는 PostgreSQL 디버거가 있었지만 제품 피처에 들어 �
 
 ### pldbgapi 동작 (2026-11-07 PostgreSQL 17.10 + pldebugger, 확인한 것)
 
-확인 도구: `D:\Tools\_scratch\procedure-debugger\probe\*.java`(pgjdbc 42.7.14로 직접 호출).
+확인 도구: pgjdbc 42.7.14로 직접 호출.
 
 - 줄 번호: 스택(`pldbg_get_stack`)·중단점·변수 선언 줄은 `prosrc`의 1부터 센 줄이다. `$function$` 뒤 줄바꿈 때문에 1번 줄은 빈 줄이다.
   단계 함수(`pldbg_step_over` 등)가 돌려주는 행의 `linenumber`는 스택보다 1 크다(쓰지 않는다).
@@ -183,7 +183,7 @@ SWT 제품에는 PostgreSQL 디버거가 있었지만 제품 피처에 들어 �
 
 ### DBMS_DEBUG 동작 (2026-11-07 Oracle AI Database 26ai Free 23.26.3, 확인한 것)
 
-확인 도구: `D:\Tools\_scratch\oracle-debugger\probe\Probe.java`(ojdbc11 23.2로 직접 호출), 시험 사용자 `CHR_ORA_DEBUG`·`CHR_ORA_NODEBUG`(끝난 뒤 삭제).
+확인 도구: ojdbc11 23.2로 직접 호출, 시험 사용자 `CHR_ORA_DEBUG`·`CHR_ORA_NODEBUG`(끝난 뒤 삭제).
 
 - `SYS.DBMS_DEBUG`(PACKAGE·BODY VALID)가 동작한다: `INITIALIZE`·`DEBUG_ON` → `ATTACH_SESSION` → `SYNCHRONIZE`(reason 2, 익명 블록) →
   `CONTINUE(break_any_call)`(reason 6, 루틴 1번 줄) → `break_next_line`으로 다음 줄(reason 9), 중단점(reason 3), 끝(reason 25).
@@ -257,7 +257,7 @@ SWT 제품에는 PostgreSQL 디버거가 있었지만 제품 피처에 들어 �
 2026-11-07, 빌드한 Swing 제품의 복사본(한국어 OS)과 임시 PostgreSQL 17.10 + pldebugger 컨테이너(55438, 끝난 뒤 삭제).
 화면 조작은 앱 안에서 도는 시험 드라이버(java agent)가 Swing 컴포넌트·동작을 직접 불러 했다(OS 마우스·키 입력 없음, 다른 앱 창에 영향 없음).
 메뉴 동작(Object Explorer Debug…, Modify 창의 Query > Debug…), 여백 클릭(여백 컴포넌트에 보낸 마우스 이벤트), 단축키(디버거 탭에 보낸 F5·F10·F11·Shift+F5)는
-실제 경로를 탔다. 증거: `D:\Tools\_scratch\procedure-debugger\evidence\`(창 이미지, `driver-log-main.txt`, `driver-log-errors.txt`).
+실제 경로를 탔다.
 
 시험 함수 `dbg_demo(p_count, p_label)`: 반복문 안에서 중첩 함수 `dbg_square`를 부르고 `dbg_log`에 넣고 `RAISE NOTICE`, 끝에 `division_by_zero` 예외를 잡는다.
 
@@ -285,7 +285,6 @@ SWT 제품에는 PostgreSQL 디버거가 있었지만 제품 피처에 들어 �
 2026-11-07, 빌드한 Swing 제품의 복사본(한국어 OS)과 시험 DB(Oracle AI Database 26ai Free 23.26.3, 127.0.0.1:51521/FREEPDB1). 시험 사용자
 `CHR_ORA_DEBUG`(DEBUG CONNECT SESSION 있음)·`CHR_ORA_NODEBUG`(없음)를 DBA로 만들고 끝난 뒤 지웠다. 연결은 "비밀번호 저장" 꺼짐, 비밀번호는 앱의
 인증 대화상자에 넣었다. 조작 방식은 PostgreSQL과 같은 앱 안 시험 드라이버(OS 입력 없음). 서버 확인은 DBA 세션의 `V$SESSION`·`V$LOCK`.
-증거: `D:\Tools\_scratch\oracle-debugger\evidence\`(창 이미지, `driver-log-main.txt`, `driver-log-package.txt`, `driver-log-errors.txt`).
 
 시험 루틴: `DBG_DEMO(p_count, p_label, p_total OUT)`(반복문에서 `DBG_SQUARE` 호출, `DBG_LOG` INSERT, `DBMS_OUTPUT`), 함수 `DBG_SQUARE`,
 패키지 `DBG_PKG`(`RUN`이 `TWICE`와 `DBG_SQUARE`를 부름). 처음에는 디버그 컴파일하지 않은 상태(DBG_SQUARE만 디버그).

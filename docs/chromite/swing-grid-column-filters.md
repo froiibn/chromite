@@ -8,7 +8,7 @@
 - 열 머리글마다 DataGrip 결과 그리드처럼 열 아이콘, 이름, 오른쪽 끝에 필터(깔때기)·정렬 아이콘을 둔다. 깔때기를 누르면 그 열의 필터 팝업이 열린다.
 - 필터는 예전 필터 줄처럼 서버에서 건다(쿼리를 다시 읽는다). 읽어 둔 행만 거르지 않는다.
 
-참고 화면: 사용자가 준 DataGrip 결과 그리드 캡처(`D:\Tools\_briefs\ref\datagrip-results-grid.webp`, `datagrip-main.png`, 저장소에 넣지 않음).
+참고 화면: 사용자가 준 DataGrip 결과 그리드 캡처(저장소에 넣지 않음).
 
 ## 구조
 
@@ -251,8 +251,6 @@ DB마다 `chr_results_plan`(시험 사용자 `chr_results_plan`)에 `chr_rpf_ite
 | 결과에 없는 열로 정렬 `… ORDER BY name`(name 안 고름) + 계산 열 필터 | 오류 1033(남긴 것). 2026-11-08 고침, 아래 "확인 (2026-11-08, evening #23)" | - | - |
 | 필터 + 정렬을 함께(계산 열 `total > 1000`, `name` 정렬, 1500px 창에 오른쪽 속성 창) | 감싼 쿼리 `… z_q WHERE total > 1000.0 ORDER BY z_q.name`, 요약 "Sort: name ↑ · replaces ORDER BY" | 한국어: 상태 줄이 두 줄(높이 25 → 38), "정렬: name ↑ · ORDER BY 대신", 도구 설명 "쿼리의 ORDER BY id DESC 대신 …". ✕ 뒤 한 줄(25)로 돌아오고 id 500부터. 라이트·다크 | - |
 
-캡처: `D:\Tools\_scratch\chromite-results-plan-fixes\run\shots\`(`en-light-*`, `en-dark-*`, `ko-light-*`, `ko-dark-*`, `ms-*`, `pg-*`, `ora-*`).
-
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 서버 정렬·필터·다음 페이지, Export Data…의 필터·정렬 전달(같은 생성기),
   열 필터 값 목록(감싸기 경로, 정렬 없음), "필터를 늘 하위 쿼리로" 설정.
 
@@ -266,8 +264,6 @@ DB마다 `chr_results_plan`(시험 사용자 `chr_results_plan`)에 `chr_rpf_ite
 | 고치기 전 감싸기 `SELECT * FROM (… ORDER BY name) z_q WHERE total > 3000.0`(sqlcmd) | 오류 1033 |
 | 한국어: `SELECT id, price * qty AS total … ORDER BY name DESC`, `total` > 3000 | 69행, id 496·495·494·489·488…(name 내림차순 유지). 읽은 쿼리 `SELECT z_q.id, z_q.total FROM ( SELECT id, price * qty AS total, name AS z_o1 FROM dbo.fu3_items ) z_q WHERE total > 3000.0 ORDER BY z_q.z_o1 DESC`, 결과 열은 id·total 둘 |
 | 영어: `SELECT p.id, p.price * 2 AS dbl … ORDER BY p.name, p.qty DESC`, `dbl` < 100 | 33행, id 1·2·3…. 숨은 열 둘(`p.name AS z_o1, p.qty AS z_o2`), `ORDER BY z_q.z_o1, z_q.z_o2 DESC`, "33 rows (filtered)" |
-
-캡처: `D:\Tools\_scratch\chromite-followups-3\shots\ms-23-ko.png`, `ms-23-en.png`.
 
 ## 머리글 누르기 (2026-11-08)
 
@@ -317,7 +313,6 @@ DB마다 `chr_results_plan`(시험 사용자 `chr_results_plan`)에 `chr_rpf_ite
 | `id`를 끌어 오른쪽으로 | 열 순서 [name, id, …], 선택·정렬 바뀌지 않음 |
 | 0행 결과에서 이름 누르기, Shift+누르기 | 선택 없음, 오류 없음 |
 
-캡처: `D:\Tools\_scratch\grid-header\shots\5-1-click-name.png`, `5-2-ctrl-click.png`, `5-3-range-and-add.png`, `5-4-sort-icons.png`, `5-5-filter-popup.png`.
 창이 앞에 있지 않아 선택은 비활성 선택색으로 찍혔다.
 
 ## 확인 (2026-11-07)
@@ -345,8 +340,7 @@ DB마다 `chr_results_plan`(시험 사용자 `chr_results_plan`)에 `chr_rpf_ite
   | 다시 읽을 수 없는 결과(`DECLARE …` + `SELECT`): 깔때기 흐림, 도구 설명 "필터를 쓸 수 없음: 단일 SELECT 쿼리가 아님", 팝업 안 열림 | SQL Server | 맞음 |
   | 라이트·다크 테마의 머리글(흐린 아이콘, 강조색 깔때기·화살표), 팝업, 상태 줄 요약 | 둘 다 | 맞음 |
 
-- 캡처: `D:\Tools\_scratch\grid-column-filters\run\shots\`의 `ms-ko-{light,dark}-*`, `pg-en-{light,dark}-*`(`-0`은 팝업 창, `-1`은 주 창).
-  에이전트가 그린 합성 캡처(`shotmain`)는 `column-pk` 아이콘의 SVG 마스크가 깨져 보이지만 실제 화면(창 캡처)은 정상이다.
+- 에이전트가 그린 합성 캡처(`shotmain`)는 `column-pk` 아이콘의 SVG 마스크가 깨져 보이지만 실제 화면(창 캡처)은 정상이다.
 - 확인하지 못한 것: 수동 커밋 연결에서 값 목록 읽기 실패 시 저장점 되돌리기(코드 경로만 확인, 2026-12-07 앱 변경 294 B에서 위 "같은 실행 문맥인 이유"의 표로 확인), MySQL·Oracle, macOS, 1,000개가 넘는 값의 "더 읽기"(가장 많은 값 목록 자체는 925개 열에서 확인).
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 정렬·다음 페이지, 오른쪽 클릭 Filter by Value, Export Data…의 필터 전달,
   SQL Server 결과의 필터·서버 정렬(모델 수정), 값 패널·레코드 단추(위치 이동).

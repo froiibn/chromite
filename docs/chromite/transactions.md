@@ -190,7 +190,6 @@ A의 Roll Back이 B의 작업도 버렸다. 한 창에서 바꾼 기본 DB/스�
 - **증명(임시 시험 고리로 `open`을 8초 늦춤, 커밋에는 없음):** PostgreSQL 창을 열자마자 SQL Server로 연결 변경, 15초 뒤 두 번째 세션으로 셈.
   고치기 전: `pg_stat_activity`에 `SQLEditor <LATE2.sql>`(idle, 트랜잭션 없음)이 남고 창을 닫은 뒤에도 남음. 고친 뒤: PostgreSQL 0, SQL Server 1(창의 세션),
   디버그 기록에 거절. 늦은 작업이 걸린 채 창을 닫은 경우도 0. 지연 없이 바꾸면 옛 세션 1 → 0, 새 세션 1, 실행 `@@SERVERNAME`.
-  기록: `D:\Tools\_scratch\change-connection\run\71.txt.log`, `72.txt.log`(전), `73-fix2-after.txt.log`, `73-guard-refusals.txt`(후).
 - **남은 경로(보고):** 작업이 `release` 전에 이미 옛 세션을 얻어 그 위에서 읽고 있는 중에 연결을 바꾸거나 창을 닫으면, `release`가 그 세션을 닫는다(창 닫기와 같은 예전 경로).
   수동 커밋 세션에서 그 읽기가 트랜잭션을 시작했다면 닫을 때 끝난다. 이번 고침은 이 경로를 바꾸지 않았다.
 
@@ -202,8 +201,8 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 ### 확인 (2026-11-07)
 
 이 브랜치의 제품 빌드를 복사해 자기 작업 공간으로 실행하고, 앱 안에서 Swing API로 누르는 스크립트(OS 입력 없음)로 확인했다.
-연결은 수동 커밋, 이 작업 전용 DB `chr_p3_sepconn`의 `sep_test`(행 1~10). 증거: `D:\Tools\_scratch\p3-separate-connections\`
-(스크립트 `p*.txt`, 결과 `*.txt.log`, 창 그림 `shots\`). 행 값과 세션은 다른 세션(`docker exec … psql` / `sqlcmd`)에서 읽었다.
+연결은 수동 커밋, 이 작업 전용 DB `chr_p3_sepconn`의 `sep_test`(행 1~10).
+행 값과 세션은 다른 세션(`docker exec … psql` / `sqlcmd`)에서 읽었다.
 
 | 확인 | PostgreSQL 17 (55432) | SQL Server 2022 (51433) |
 |---|---|---|
@@ -216,7 +215,7 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 | 끊기 | 질문 목록 "PostgreSQL 테스트 (SQLQuery2.sql)", "(SQLQuery3.sql)"; 취소 → 그대로; 롤백 → 끊김, 행 2·4 = `orig`, 서버 세션 0 | "SQL Server 테스트 (SQLQuery5.sql)", "(SQLQuery6.sql)"; 롤백 → 끊김, 행 4 = `orig` |
 | 설정 끄기 | Options > Query Execution "한 연결의 쿼리 창들이 한 세션을 함께 씀": 두 창 pid 같음(34131 = Main), B의 UPDATE를 C가 봄, 목록 한 줄 "SQLQuery2.sql, SQLQuery3.sql", C의 Commit이 B의 변경을 커밋(행 5 = `B-shared`) | 연결 대화상자 "쿼리 창들이 한 세션을 함께 씀"(`custom-properties`에 `NEVER` 저장): 두 창 SPID 52 = Main, B의 Commit이 A의 변경을 커밋(행 5 = `A-shared`) |
 
-오류 복구(#120)와 함께(2026-11-08, PostgreSQL, 수동 커밋, 증거 `m*-pg.txt.log`, `shots\m1-…`, `shots\m3-…`):
+오류 복구(#120)와 함께(2026-11-08, PostgreSQL, 수동 커밋):
 - B에 열린 트랜잭션(UPDATE), A에서 UPDATE → `SELECT 1/0` → `SELECT 1`: 알림 "서버가 트랜잭션을 중단함 … 쿼리 창 SQLQuery1.sql …"은 A에만 뜨고,
   B는 같은 세션(pid 34716)에서 `idle in transaction` 그대로. A는 알림의 롤백으로 끝냄.
 - A의 세션을 밖에서 `pg_terminate_backend` → A에서 `SELECT 4`: 알림 "연결 끊김 … 57P01 … 쿼리 창 SQLQuery2.sql: 00:11:16부터 문장 2개", 다시 연결하지 않음.
@@ -277,19 +276,18 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 
 이 브랜치의 제품 빌드를 복사해 자기 작업 공간으로 실행하고 프로세스 안에서 Swing API로 누르는 스크립트(OS 입력 없음)로 확인했다. 연결은 수동 커밋,
 전용 DB `chr_srd`의 `t`. 세션을 끊는 것은 다른 세션(`docker exec`)에서 했다(PostgreSQL `pg_terminate_backend`, SQL Server `KILL`, MariaDB `KILL`).
-증거: `D:\Tools\_scratch\safety-recovery-drop\run\`(스크립트 `*.txt`, 결과 `*.txt.log`, 서버 상태 `server-state.txt`, 앱 로그 `app-workspace.log`, 창 그림 `shots\`).
 
 | 확인 | 결과 |
 |---|---|
-| PostgreSQL: INSERT → `SELECT 1/0`(오류) → `SELECT 1` | `SELECT 1`은 25P02 오류로 멈춤, 알림 "서버가 트랜잭션을 중단함 … 23:31:51부터 실행한 문장 3개는 사라졌고 커밋해도 저장되지 않습니다", 상태 줄 "열린 트랜잭션 (문장 3개)" 그대로, 서버 `idle in transaction (aborted)`(롤백되지 않음). 다음 문장도 같은 오류지만 알림은 하나 (`pg-a1-aborted-notice.png`) |
-| 알림의 롤백 | 서버 `idle`·`ROLLBACK`, 상태 줄 칸 사라짐, 다음 문장 정상 (`pg-a2-after-rollback.png`) |
-| PostgreSQL: SELECT·INSERT(열린 트랜잭션) 뒤 세션 끊김 → `SELECT 4` | 다시 연결하지 않음(서버에 주 세션 없음), 알림 "연결 끊김 … 57P01 … 쿼리 창 SQLQuery1.sql: 문장 3개", 상태 줄 그대로 (`pg-b2-reconnect-held.png`) |
-| 알림의 다시 연결 | 다시 연결("활성 연결 수 2/2"), 상태 줄 칸 사라짐(쿼리 관리자에 롤백 기록), 다음 문장 정상 (`pg-b3-after-reconnect.png`) |
-| PostgreSQL: 롤백 뒤(열린 트랜잭션 없음) 세션 끊김 → `SELECT 6` | 전처럼 묻지 않고 다시 연결해 실행(로그 "Invalidate datasource"), 알림 없음 (`pg-c1-harmless-recovery.png`) |
-| SQL Server: INSERT → `SELECT 1/0`(오류) → `SELECT 7` | 알림 없음, 서버 `open_tran = 1`(INSERT가 그대로 남음, SQL Server는 문장 오류로 트랜잭션을 끝내지 않음) (`mssql-d1-error-then-select.png`) |
-| SQL Server: 세션 `KILL` → `SELECT 8` → 다시 연결 | 다시 연결하지 않고 알림("08S01 연결이 닫혔습니다", 문장 3개) → 다시 연결 뒤 칸 사라짐, 정상 (`mssql-d2-…`, `mssql-d3-…`) |
-| MariaDB: INSERT → 없는 표 SELECT(오류) → `SELECT 7` | 알림 없음, 서버 `trx_state RUNNING, rows_modified 1`(INSERT가 그대로) (`maria-d1-error-then-select.png`) |
-| MariaDB: 세션 `KILL` → `SELECT 8` → 다시 연결 | 다시 연결하지 않고 알림("08000 Socket error", 문장 4개) → 다시 연결 뒤 칸 사라짐, 정상 (`maria-d2-…`, `maria-d3-…`) |
+| PostgreSQL: INSERT → `SELECT 1/0`(오류) → `SELECT 1` | `SELECT 1`은 25P02 오류로 멈춤, 알림 "서버가 트랜잭션을 중단함 … 23:31:51부터 실행한 문장 3개는 사라졌고 커밋해도 저장되지 않습니다", 상태 줄 "열린 트랜잭션 (문장 3개)" 그대로, 서버 `idle in transaction (aborted)`(롤백되지 않음). 다음 문장도 같은 오류지만 알림은 하나 |
+| 알림의 롤백 | 서버 `idle`·`ROLLBACK`, 상태 줄 칸 사라짐, 다음 문장 정상 |
+| PostgreSQL: SELECT·INSERT(열린 트랜잭션) 뒤 세션 끊김 → `SELECT 4` | 다시 연결하지 않음(서버에 주 세션 없음), 알림 "연결 끊김 … 57P01 … 쿼리 창 SQLQuery1.sql: 문장 3개", 상태 줄 그대로 |
+| 알림의 다시 연결 | 다시 연결("활성 연결 수 2/2"), 상태 줄 칸 사라짐(쿼리 관리자에 롤백 기록), 다음 문장 정상 |
+| PostgreSQL: 롤백 뒤(열린 트랜잭션 없음) 세션 끊김 → `SELECT 6` | 전처럼 묻지 않고 다시 연결해 실행(로그 "Invalidate datasource"), 알림 없음 |
+| SQL Server: INSERT → `SELECT 1/0`(오류) → `SELECT 7` | 알림 없음, 서버 `open_tran = 1`(INSERT가 그대로 남음, SQL Server는 문장 오류로 트랜잭션을 끝내지 않음) |
+| SQL Server: 세션 `KILL` → `SELECT 8` → 다시 연결 | 다시 연결하지 않고 알림("08S01 연결이 닫혔습니다", 문장 3개) → 다시 연결 뒤 칸 사라짐, 정상 |
+| MariaDB: INSERT → 없는 표 SELECT(오류) → `SELECT 7` | 알림 없음, 서버 `trx_state RUNNING, rows_modified 1`(INSERT가 그대로) |
+| MariaDB: 세션 `KILL` → `SELECT 8` → 다시 연결 | 다시 연결하지 않고 알림("08000 Socket error", 문장 4개) → 다시 연결 뒤 칸 사라짐, 정상 |
 
 연결 유지 핑 경로(`KeepAlivePingJob`)는 같은 판단을 쓰지만 연결 유지 간격을 켜고 실행해 보지는 않았다.
 
@@ -341,18 +339,17 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
 
 전 = `origin/command` 125e0e8012 빌드, 후 = 이 브랜치 빌드(B). 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트(OS 입력 없음), 한국어 150 %.
 시험 VM PostgreSQL 17 `chr_230`, SQL Server 2022 `chr_230`, 수동 커밋 연결. 서버 상태는 다른 세션에서 `pg_stat_activity`·`sys.dm_exec_sessions`로 읽었다.
-증거: `D:\Tools\_scratch\pg-manual-commit-guidance\s\before\`, `…\s\b\`(스크립트 `*.txt`, 결과 `*.txt.log`, 서버 `*-server.log`, 그림 `shots\`).
 
 | 경우 | 전 | 후 |
 |---|---|---|
-| PostgreSQL 표 이름 바꾸기 `t1 → t2`(42P07) 실행 | 오류 창만. 서버 주 세션 `idle`, 앱 상태 `ABORTED`(유령) (`before\shots\12-rename-error.png`) | 오류 창만(알림 없음). 서버 주 세션 `idle`(마지막 문장 `ROLLBACK`), 앱 트랜잭션 없음, 쿼리 관리자 "Main <chr_230> 트랜잭션 롤백" (`b\shots\11-pg-rename-error.png`, `12-pg-after-error.png`) |
-| 그다음 이름 바꾸기 `t1 → t3`, 되돌리기 `t3 → t1` | 유령 트랜잭션을 두고 커밋/롤백/취소 질문 (`before\shots\13-next-question.png`) | 질문 없이 둘 다 성공, 쿼리 관리자 커밋 두 번, 다른 세션에서 표 `t1` 확인. 연결 끊기·끝내기 질문(`ExitTransactionCheck`)도 묻지 않음 (`b\13-pg-next.txt.log`) |
-| 삭제: 뷰가 기대는 `t1` DROP(2BP01) | — | 오류 창만, 쿼리 관리자 `ROLLBACK`, 앱·서버 트랜잭션 없음, 끝내기 질문 없음 (`b\shots\14-pg-delete-error.png`) |
-| SQL Server 표 이름 바꾸기 실패(15335) | 서버 `open_transaction_count` 0, 앱 "열린 트랜잭션: 데이터 변경 있음"(유령), 다음 변경이 그것을 물음 (`before\shots\31-ms-phantom-question.png`) | 쿼리 관리자 "Main 트랜잭션 롤백", 서버 0, 앱 트랜잭션 없음, 다음 이름 바꾸기와 되돌리기가 질문 없이 성공, 끊기·끝내기 질문 없음 (`b\shots\15-ms-rename-error.png`, `16-ms-after.png`) |
-| 쿼리 창에 커밋하지 않은 `INSERT`가 있을 때 이름 바꾸기 | 질문 | 같은 질문 "… (SQLQuery1.sql) - 열린 트랜잭션: 데이터 변경 있음", 취소 → 이름 바꾸기 안 함, 쿼리 창 트랜잭션 그대로(서버 `idle in transaction`) (`b\shots\20-user-txn-question.png`) |
-| 쿼리 창 `INSERT` → `SELECT 1/0` 뒤 연결 끊기 질문 | 줄 "잠금 유지 또는 명시적으로 시작함" | 줄 "오류로 중단된 트랜잭션: 롤백해야 끝남, 커밋해도 저장되지 않음", 취소 (`b\shots\21-window-aborted-question.png`) |
+| PostgreSQL 표 이름 바꾸기 `t1 → t2`(42P07) 실행 | 오류 창만. 서버 주 세션 `idle`, 앱 상태 `ABORTED`(유령) | 오류 창만(알림 없음). 서버 주 세션 `idle`(마지막 문장 `ROLLBACK`), 앱 트랜잭션 없음, 쿼리 관리자 "Main <chr_230> 트랜잭션 롤백" |
+| 그다음 이름 바꾸기 `t1 → t3`, 되돌리기 `t3 → t1` | 유령 트랜잭션을 두고 커밋/롤백/취소 질문 | 질문 없이 둘 다 성공, 쿼리 관리자 커밋 두 번, 다른 세션에서 표 `t1` 확인. 연결 끊기·끝내기 질문(`ExitTransactionCheck`)도 묻지 않음 |
+| 삭제: 뷰가 기대는 `t1` DROP(2BP01) | — | 오류 창만, 쿼리 관리자 `ROLLBACK`, 앱·서버 트랜잭션 없음, 끝내기 질문 없음 |
+| SQL Server 표 이름 바꾸기 실패(15335) | 서버 `open_transaction_count` 0, 앱 "열린 트랜잭션: 데이터 변경 있음"(유령), 다음 변경이 그것을 물음 | 쿼리 관리자 "Main 트랜잭션 롤백", 서버 0, 앱 트랜잭션 없음, 다음 이름 바꾸기와 되돌리기가 질문 없이 성공, 끊기·끝내기 질문 없음 |
+| 쿼리 창에 커밋하지 않은 `INSERT`가 있을 때 이름 바꾸기 | 질문 | 같은 질문 "… (SQLQuery1.sql) - 열린 트랜잭션: 데이터 변경 있음", 취소 → 이름 바꾸기 안 함, 쿼리 창 트랜잭션 그대로(서버 `idle in transaction`) |
+| 쿼리 창 `INSERT` → `SELECT 1/0` 뒤 연결 끊기 질문 | 줄 "잠금 유지 또는 명시적으로 시작함" | 줄 "오류로 중단된 트랜잭션: 롤백해야 끝남, 커밋해도 저장되지 않음", 취소 |
 
-- 시험 트랜잭션은 모두 쿼리 창의 `ROLLBACK`으로 명시적으로 끝냈다. 시험 DB는 끝에 지웠다(카탈로그 조회 0건, `…\cleanup-proof-b.log`).
+- 시험 트랜잭션은 모두 쿼리 창의 `ROLLBACK`으로 명시적으로 끝냈다. 시험 DB는 끝에 지웠다(카탈로그 조회 0건).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 실패한 결과 표 저장의 트랜잭션 (2026-12-06, 앱 변경 290)
@@ -706,7 +703,6 @@ BACKUP/RESTORE는 트랜잭션 안에서 실행할 수 없으므로 수동 커�
 
 이 브랜치의 제품 빌드를 복사해 자기 작업 공간으로 실행하고 프로세스 안에서 Swing API로 누르는 스크립트(OS 입력 없음)로 확인했다. 연결은 수동 커밋,
 전용 DB `chr_dead_session`의 `ds_test`(행 1~10, `orig`). 세션은 밖에서(`docker exec`) PostgreSQL `pg_terminate_backend`, SQL Server `KILL`로 끊었다.
-증거: `D:\Tools\_scratch\dead-session-windows\`(스크립트 `pg*.txt`, `ms*.txt`, 결과 `*.txt.log`, 서버 상태 `server-state.txt`, 앱 로그 `app-workspace.log`, 그림 `shots\`).
 
 | 확인 | PostgreSQL 17 (55432) | SQL Server 2022 (51433) |
 |---|---|---|
@@ -762,8 +758,7 @@ SQL 스크립트 작업(`SQLScriptProcessor`)은 모든 문장을 다시 실행�
 시험 VM의 공용 서버에 만든 `chr_transfer_lost_connection`(SQL Server·PostgreSQL)의 `qlog`·`qt`(`qt`에 느린 트리거)를 썼고 끝나고 지웠다. 앱(한국어, 영어는 캡처만)에
 붙인 시험 코드가 쿼리 창을 열고 F5로 실행했다. 끊은 것은 그 창의 세션 하나뿐이다(프로그램 이름 `SQLEditor <창>` + 내 데이터베이스, 하나일 때만). 네트워크
 끊김은 내 연결만 지나는 내 TCP 중계(21433 → 1433)의 소켓을 모두 끊고(08S01 "Connection reset") 중계는 계속 듣게 해서 만들었다. 행 수는 다른 세션에서 셌다.
-"devel"은 `origin/devel` 886ea68e84 빌드. 증거 `D:\Tools\_scratch\transfer-lost-connection\run\`(`devel-ms*.out`, `branch-ms.out`, `branch-pg.out`,
-`branch-final-*.out`, 각 `*.txt.log`), 그림 `shots\q-*.png`.
+"devel"은 `origin/devel` 886ea68e84 빌드.
 
 | 경우 | devel SQL Server | 브랜치 SQL Server | 브랜치 PostgreSQL(분류 바뀌지 않음) |
 |---|---|---|---|
@@ -784,7 +779,6 @@ SQL 스크립트 작업(`SQLScriptProcessor`)은 모든 문장을 다시 실행�
 - Altibase(코드로): 4163도 연결 끊김이라 같은 경로다. 프로시저 호출(`EXEC p`)은 파서가 `Execute`로 읽어 허용 목록 밖이므로 다시 실행하지 않고 "일부가 실행되었을
   수 있습니다"를 보인다. 서버에서 실행해 보지 않았다.
 - 결과 표 저장·표 디자이너·개체 변경의 "다시 연결만"은 실행해 보지 않았다(코드와 `tryExecuteReconnectOnly`만).
-- 영어 캡처 `shots\q-m2b-en-*.png`, `q-m7-en-*.png`, 한국어 `q-m2b-ko-*.png`, `q-m7-ko-*.png`(어둡게·밝게).
 
 #### 고친 뒤 다시 확인 (2026-11-12, 같은 날 검토 뒤)
 
@@ -796,7 +790,7 @@ SQL 스크립트 작업(`SQLScriptProcessor`)은 모든 문장을 다시 실행�
 | MariaDB 수동 커밋, INSERT(`md`) 뒤 `ALTER TABLE big … ALGORITHM=COPY`를 끊음 | (596 분류와 무관, 08000) | "서버가 세션과 함께 롤백했습니다"(틀림) | "트랜잭션은 세션과 함께 끝났고, 이 쿼리가 그 일부를 커밋했는지는 알 수 없습니다", 다른 세션에서 `md` **1행**(DDL 전의 암묵적 커밋) |
 | SQL Server M2b(KILL), M8(08S01), M7, 경우 3 | — | 1행, 1행, 다시 실행, "롤백했습니다" | 1행, 1행, 다시 실행(Messages 줄), 경우 3은 배치(`WAITFOR`+`SELECT`)라 "커밋했는지 알 수 없습니다", `m3` 0행 |
 
-증거 `D:\Tools\_scratch\transfer-lost-connection\run\`의 `fix-pg-maria.out`, `fix-ms.out`, `t*.txt.log`. 알림 창은 시험 코드로 읽지 못해 앱 로그(`.log`의 `SwingIdleTransactionService` 줄)로 확인했다.
+알림 창은 시험 코드로 읽지 못해 앱 로그(`.log`의 `SwingIdleTransactionService` 줄)로 확인했다.
 
 ### `tryExecuteRecover` 호출 전수 확인
 
@@ -857,7 +851,6 @@ PostgreSQL 수동 커밋 연결의 SQL 스크립트 작업에서 문장이 실�
 이 브랜치와 origin/command(`415c4c57ac`)의 제품 빌드를 각각 복사해 자기 작업 공간·설정·데이터 폴더로 실행하고, 프로세스 안에서 Swing API로 누르는 에이전트
 (OS 입력 없음)로 확인했다. PostgreSQL 전용 DB `chr_282`의 `chr_282_t`(처음 행 1개), 연결 PGM(수동 커밋)·PGA(자동 커밋). 세션 끊기는 다른 연결에서
 `pg_terminate_backend`. 스크립트 `INSERT 10; INSERT 없는 표; INSERT 11; SELECT COUNT(*)`, 끊기 스크립트 `INSERT 20; SELECT pg_sleep(12); SELECT COUNT(*)`.
-증거: `D:\Tools\_scratch\script-task-aborted-transaction\s\`(`before\`, `after\` 결과 `*.out`, `before-matrix.log`, `after-matrix.log`, 창 그림 `after\shots\`).
 
 | 경우 | 보낸 문장 (전 → 후) | 남은 행 (전 → 후) | 사용자에게 물은 것 (전 → 후) | 작업 로그 (전 → 후) |
 |---|---|---|---|---|
@@ -867,7 +860,7 @@ PostgreSQL 수동 커밋 연결의 SQL 스크립트 작업에서 문장이 실�
 | 쿼리 창, 한 번 실행에 INSERT 20 + 긴 SELECT, 창 세션 끊김 | SELECT를 새 세션에서 다시 실행 → 다시 실행 안 함 | 1 (20 사라짐) → 1 | 없음("읽기만 하는 쿼리라 새 세션에서 다시 실행했습니다") → 오류 메시지 "다시 실행하지 않았습니다 … 서버가 세션과 함께 롤백했습니다" | "uncommitted statements lost: 0" → "uncommitted statements lost: 1" |
 | 쿼리 창 스크립트, 42P01 뒤 다음 실행의 SELECT | 쿼리 창 스크립트는 첫 오류에서 멈추고 다음 실행 때는 상태가 이미 DB의 답이라 전에도 25P02로 멈춤 → 같음 | 1 → 1 | 알림 "서버가 트랜잭션을 중단함" → 같음 | — |
 
-남겨 둔 경우(바꾸기 전과 같음, `after\allow-*.out`):
+남겨 둔 경우(바꾸기 전과 같음):
 
 | 경우 | 결과 (전과 후 같음) |
 |---|---|
@@ -907,7 +900,6 @@ PostgreSQL 수동 커밋 연결의 SQL 스크립트 작업에서 문장이 실�
 - **확인.** 이 브랜치와 origin/command(`9432c06f9e`) 빌드를 각각 자기 작업 공간·설정·데이터 폴더로 실행. PostgreSQL `chr_282`(연결 PGM, 수동 커밋),
   SQL Server `chr_282`(연결 MSM, 수동 커밋). 스크립트 `INSERT 10; INSERT 없는 표; INSERT 11; SELECT COUNT(*)`(PostgreSQL),
   `SET XACT_ABORT ON; INSERT 10; SELECT 1/0; SELECT COUNT(*)`(SQL Server), 정상 대조 `INSERT 40; INSERT 41; SELECT COUNT(*)`. 끝 질문은 모두 커밋.
-  증거: `D:\Tools\_scratch\script-task-aborted-transaction\s\`(`cbefore\`, `cafter\`, `cbefore-*.log`, `cafter-all.log`, `cafter-rollback.log`, `txother.log`).
 
   | 경우 | 작업 로그 (전 → 후) | 쿼리 관리자 (전·후 같음) | 남은 행 (전·후 같음) |
   |---|---|---|---|
@@ -975,7 +967,7 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 
 이 브랜치의 제품 빌드를 복사해 자기 작업 공간·데이터 폴더(`CHROMITE_DATA`)로 실행하고 프로세스 안에서 Swing API로 누르는 스크립트(OS 입력 없음)로 확인했다.
 연결은 수동 커밋(`bootstrap.autocommit = false`), 전용 DB `chr_commit_toggle`의 `ct_test`(PostgreSQL·SQL Server), Oracle은 `SYSTEM.CHR_CT_TEST`(행 1~10, `orig`).
-행 값과 열린 트랜잭션은 다른 세션(`docker exec … psql` / `sqlcmd` / `sqlplus`)에서 읽었다. 증거: `D:\Tools\_scratch\commit-mode-toggle\`(스크립트 `*.txt`, 결과 `*.txt.log`, 그림 `shots\`, 앱 로그 `app-switch-log.txt`).
+행 값과 열린 트랜잭션은 다른 세션(`docker exec … psql` / `sqlcmd` / `sqlplus`)에서 읽었다.
 
 | 확인 (한국어, 창마다 세션) | PostgreSQL 17 | SQL Server 2022 | Oracle 23 Free |
 |---|---|---|---|
@@ -1848,8 +1840,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 ## 확인 (2026-11-07)
 
 제품 빌드(`-Pproduct-chromite-swing`)를 복사해 자기 작업 공간으로 실행하고, 프로세스 안에서 Swing API로 누르는 스크립트(OS 입력 없음)로 확인했다.
-연결은 수동 커밋(`bootstrap.autocommit = false`), 이 작업 전용 DB `chr_p3_txn_export`의 `txn_test`(행 1~10). 증거: `D:\Tools\_scratch\p3-transactions-export\`
-(스크립트 `*.txt`, 결과 `*.txt.log`, 창 그림 `shots\`).
+연결은 수동 커밋(`bootstrap.autocommit = false`), 이 작업 전용 DB `chr_p3_txn_export`의 `txn_test`(행 1~10).
 
 | 확인 | PostgreSQL 17 (55432) | SQL Server 2022 (51433) |
 |---|---|---|
