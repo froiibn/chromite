@@ -206,6 +206,9 @@ import java.util.function.Consumer;
  *   늘어 표가 움직였고, 오른쪽(집계·보기 단추)이 제 폭을 다 가져가 행 수가 글자 중간에서 잘렸다. 이제 정한 순서로 줄임표가 붙으며 줄어든다
  *   (앱 변경 #331, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
  * - 2026-12-12 줄어드는 순서: 정렬·필터 요약이 선택 집계보다 먼저(요약은 바로 위 머리글이 늘 보이고, 집계 패널은 기본으로 닫혀 있음, 앱 변경 #331 검토)
+ * - 2026-12-12 상태 줄의 모든 칸을 줄 한가운데 한 선에 맞춤({@link StatusLineLayout}): 전에는 왼쪽과 오른쪽이 저마다 자기 쪽에서 가장 높은 칸에
+ *   맞춰, 보기 단추로 줄만큼 높은 오른쪽보다 왼쪽(행 수, 링크, 요약)이 3~4픽셀 위에 그려졌다
+ *   (앱 변경 #333, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -3726,8 +3729,12 @@ final class ResultSetViewerPanel extends JPanel {
     /**
      * The status line's layout: one line, the leading components from the left and the trailing ones from the right,
      * at their preferred widths and at the places a left and a right FlowLayout gave them (a gap before, between and
-     * after the components of each side; each side's components centred on that side's tallest one) while the line is
-     * wide enough. When it is narrower, the components of the give-way order are narrowed one after the other, each
+     * after the components of each side) while the line is wide enough. Every component of both sides is centred on
+     * the middle of the line's content area, not on its own side's tallest component: the view toggles make the
+     * trailing side as high as the line while the leading side's labels and link buttons are lower, so a centre per
+     * side put the leading texts a few pixels above the trailing ones. With one centre line, components of the same
+     * kind (labels, link buttons, toggles) share their text baseline whichever side and whichever panel of this layout
+     * they are in. When it is narrower, the components of the give-way order are narrowed one after the other, each
      * down to nothing before the next one is touched: a label or button cuts its text with an ellipsis, a panel of this
      * layout narrows its own give-way component first and then cuts its other components at its right end. So the line
      * stays one line high at every width (the grid does not move when a selection or a summary appears) and no
@@ -3790,7 +3797,8 @@ final class ResultSetViewerPanel extends JPanel {
                     }
                 }
                 Insets insets = target.getInsets();
-                int x = place(leading, widths, insets.left + leadingGap, insets.top, leadingGap);
+                int height = target.getHeight() - insets.top - insets.bottom;
+                int x = place(leading, widths, insets.left + leadingGap, insets.top, height, leadingGap);
                 int trailingWidth = -trailingGap;
                 for (Component component : trailing) {
                     if (component.isVisible()) {
@@ -3799,25 +3807,21 @@ final class ResultSetViewerPanel extends JPanel {
                 }
                 // Ends at the right edge; starts after the leading side when even the narrowed line is too wide
                 place(trailing, widths, Math.max(target.getWidth() - insets.right - trailingGap - trailingWidth, x + trailingGap),
-                    insets.top, trailingGap);
+                    insets.top, height, trailingGap);
             }
         }
 
         /**
-         * Places the visible components of one side from x on; returns where the next component would start.
+         * Places the visible components of one side from x on, each centred on the middle of the line's content area
+         * (top, lineHeight); returns where the next component would start.
          */
-        private static int place(@NotNull List<Component> components, @NotNull Map<Component, Integer> widths, int x, int y, int gap) {
-            int rowHeight = 0;
-            for (Component component : components) {
-                if (component.isVisible()) {
-                    rowHeight = Math.max(rowHeight, component.getPreferredSize().height);
-                }
-            }
+        private static int place(@NotNull List<Component> components, @NotNull Map<Component, Integer> widths, int x, int top,
+                                 int lineHeight, int gap) {
             for (Component component : components) {
                 if (component.isVisible()) {
                     int height = component.getPreferredSize().height;
                     int width = widths.get(component);
-                    component.setBounds(x, y + (rowHeight - height) / 2, width, height);
+                    component.setBounds(x, top + (lineHeight - height) / 2, width, height);
                     x += width + gap;
                 }
             }
