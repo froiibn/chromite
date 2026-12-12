@@ -88,7 +88,7 @@ GitHub Release에는 이 셋과 Windows 포터블 zip(`chromite-swing-<v>-window
 ```powershell
 mvn package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing
 java tools/jre/BundleJre.java windows-x64
-pwsh tools/installer/build-installer.ps1 -Makensis D:\Tools\nsis-3.12\makensis.exe
+pwsh tools/installer/build-installer.ps1 -Makensis <NSIS 폴더>\makensis.exe  # <NSIS 폴더>: NSIS 3.12 zip을 푼 폴더(아래 "NSIS 버전 고정")
 # -> product/swing/target/installer/Chromite-<버전>-x64-setup.exe (서명 없음)
 ```
 
@@ -1320,3 +1320,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-09 26.2.3 릴리스 기록(하네스 `record`): 26.2.2 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-10 26.2.4 준비(`chromite/release-26-2-4`): 버전 26.2.4와 변경 내역(SQLite에서 문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN이 없어 뒤 문장이 모르게 커밋되던 것 #501 #502, Exasol·HANA 실행 계획이 사용자 작업이 있을 수 있는 세션에서 실행 전에 거절 #499, 물을 수 없는 DB의 단일 연결에서 Chromite Agent의 공유 세션 작업이 기록에 보임 #500). 사용자 결정(2026-12-10): "배포하라"
 - 2026-12-10 26.2.4 릴리스 기록(하네스 `record`): 26.2.3 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-12 "로컬 빌드"의 `-Makensis` 경로에서 이 PC의 도구 폴더를 `<NSIS 폴더>`로 바꿈(공개 저장소). 명령과 옵션은 그대로.
