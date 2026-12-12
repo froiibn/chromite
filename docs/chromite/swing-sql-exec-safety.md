@@ -162,7 +162,7 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
-  PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·`DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
+  PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
   **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기가 실행된다.
   PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안). 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`)은
   앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장").
@@ -500,10 +500,11 @@ Database Tasks 창(SQL Server, s의 UPDATE … OUTPUT): 전("작업을 마쳤습
   - **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): EXEC, CALL, BEGIN 블록, DO, 쓰는 함수를 부르는 SELECT는 머리가 규칙의 낱말이 아니라 전처럼 서버로 간다.
     UNKNOWN을 거절로 바꾸지 않았다.
 - **쓰는 곳.** 같은 판단을 쓰는 쿼리 창(F5, `@include`), Query Library 예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기가 모두 바뀐다. 번들은 `model.sql` 하나.
-- **함께 바뀌는 것.** SQL Server `UPDATE STATISTICS`, PostgreSQL `CREATE EXTENSION`, MySQL `CREATE USER`, `UPSERT`도 이제 거절된다(통계·개체를 바꿈).
+- **함께 바뀌는 것.** PostgreSQL `CREATE EXTENSION`, MySQL `CREATE USER`, `UPSERT`도 이제 거절된다(개체를 바꿈). SQL Server `UPDATE STATISTICS`는
+  통계만 써서 보낸다(아래 "DBCC와 서버 명령").
 - **보내는 것(사용자 결정 2026-12-11).** 잠그기만 하거나 통계·실행 계획만 쓰는 문장: `LOCK TABLE(S)`, `SELECT … FOR UPDATE`(SELECT로 읽힘),
-  `ANALYZE`(PostgreSQL·MySQL·MariaDB·Oracle), Oracle `EXPLAIN PLAN FOR`(`PLAN_TABLE`에 행을 씀), MySQL·MariaDB `HANDLER`. SQL Server `DBCC`는
-  하위 명령마다 바꾸는 것(SHRINKFILE, CHECKIDENT RESEED 등)과 읽기만 하는 것(SHOW_STATISTICS, OPENTRAN 등)이 섞여 있어 아직 정하지 않았고 전처럼 보낸다. 유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다.
+  `ANALYZE`(PostgreSQL·MySQL·MariaDB·Oracle), Oracle `EXPLAIN PLAN FOR`(`PLAN_TABLE`에 행을 씀), MySQL·MariaDB `HANDLER`, SQL Server `UPDATE STATISTICS`.
+  SQL Server `DBCC`는 읽기만 하는 하위 명령만 보낸다(아래 "DBCC와 서버 명령"). 유지 관리 화면의 바꾸는 동작은 앱 변경 226이 따로 막는다.
 
 ### 바꾸는 문장과 보내는 문장의 선 (2026-12-11, 앱 변경 279)
 
@@ -793,7 +794,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
 - **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** `isWriting`에 `hasWritingNextStatement`를 더했다. T-SQL 방언에서는 파서가 준 형식과 상관없이
   글 전체를 처음부터 훑어, 괄호 밖에서 첫 문장 뒤에 나온 낱말이 바꾸는 문장의 머리이면 그 자리부터 기존 머리 말 판단(`isWritingHead`, 권한 문은
   `startsWithPermissionWord`)으로 본다. 문자열, 따옴표·대괄호 이름, 주석은 건너뛴다.
-  - 다음 문장의 머리로 보는 낱말: INSERT, UPDATE, DELETE, MERGE, TRUNCATE, CREATE, DROP, ALTER, BULK, SET, DISABLE, ENABLE, GRANT, REVOKE, DENY.
+  - 다음 문장의 머리로 보는 낱말: INSERT, UPDATE, DELETE, MERGE, TRUNCATE, CREATE, DROP, ALTER, BULK, SET, DISABLE, ENABLE, GRANT, REVOKE, DENY
+    (아래 서버 명령 낱말도).
     DISABLE·ENABLE 밖은 모두 T-SQL 예약어라 따옴표 없는 이름이나 별칭이 될 수 없다. 그래서 첫 문장 뒤 괄호 밖에 나오면 다음 문장의 머리다.
     DISABLE·ENABLE은 예약어 TRIGGER가 뒤따를 때만(머리 말 판단의 두 낱말 규칙) 거절된다. SET은 IDENTITY_INSERT만 거절된다(다른 SET은 그대로).
   - 머리가 아닌 자리: 바로 뒤에 `(`가 오는 낱말(함수 `UPDATE(col)`, `REPLACE(…)`), FOR 바로 뒤(`FOR UPDATE`), MERGE JOIN 힌트(`INNER MERGE JOIN`,
@@ -803,7 +805,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
     서버가 실행하는 것은 바꾸지 않는다). PostgreSQL·MySQL·MariaDB·Oracle 방언은 배치 구분자를 선언하지 않으므로 판단이 바뀌지 않는다.
   - **블록과 조건은 그대로 보낸다(사용자 결정 2026-12-02).** 괄호 밖에서 `BEGIN`(뒤가 TRAN·TRANSACTION·DISTRIBUTED가 아닐 때), `IF`, `WHILE`을 만나면
     훑기를 멈춘다. 그래서 블록·조건 안의 쓰기, 그리고 블록·조건 뒤의 문장은 판단하지 않는다(아래 표).
-  - DBCC, KILL, RESTORE, BACKUP, RECONFIGURE, SHUTDOWN, CHECKPOINT는 낱말에 넣지 않았다. 따로 쓴 문장처럼 구분자 없이 이어 써도 전처럼 보낸다.
+  - 예약어인 서버 명령 BACKUP, RESTORE, RECONFIGURE, SHUTDOWN, KILL, CHECKPOINT, DBCC, WRITETEXT, UPDATETEXT, ADD도 다음 문장의 머리로 본다
+    (아래 "DBCC와 서버 명령"). 따로 쓴 문장과 같은 판단이라 읽는 DBCC·`RESTORE HEADERONLY`·`UPDATE STATISTICS`는 이어 써도 보낸다.
 - **쓰는 곳.** 판단은 `SQLReadOnlyCheck.hasWritingStatement` 하나이고 쿼리 창(`SqlExecutionSafety.checkReadOnly`: F5, `@include`, Query Library 예약 실행,
   매개 변수 대화상자), SQL 스크립트 작업(`SQLScriptProcessor`), 원본이 쿼리인 내보내기(`SQLQueryDataContainer`), 시작 쿼리(`JDBCExecutionContext`),
   테이블 필터 읽기·행 수 세기(`JDBCTable`), 조회 쿼리, 대시보드 차트(`DashboardSampler`)가 모두 부른다. 그래서 모두 같이 바뀐다.
@@ -1045,6 +1048,160 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 - 앱 변경 279·320·327과 앱 변경 317의 판단 글 전부(406줄, 쓰는 문장·전환·위험한 문 판단)를 전·후 빌드에서 판단만 해 비교했다: 바뀐 줄 0.
 - 끝난 뒤 열린 트랜잭션은 PostgreSQL·MariaDB·MySQL·Oracle·SQL Server 모두 0. 시험 데이터베이스·표·프로시저는 지우고 카탈로그에서 없음을 확인했다.
 
+## DBCC와 서버 명령 (2026-12-12, 앱 변경 320 둘째)
+
+앱 변경 279의 머리 말 목록에 없는 바꾸는 문장이 읽기 전용 연결에서 서버로 갔다. SQL Server `DBCC CHECKIDENT … RESEED`·`CLEANTABLE`·`UPDATEUSAGE`는
+실행됐고(식별 값이 바뀜), `KILL`, `CHECKPOINT`, `RECONFIGURE`, `BACKUP`·`RESTORE`, MySQL·MariaDB `FLUSH`·`SET GLOBAL`·복제 명령 등도 앱이 보냈다
+(서버의 읽기 전용은 이들 대부분을 막지 않는다). 사용자 결정(2026-12-12 "권장대로"): `DBCC`는 읽기만 하는 하위 명령의 허용 목록만 보내고, 데이터·개체·
+데이터베이스나 서버 설정을 바꾸는 나머지 문장도 거절한다. 선은 앱 변경 279 그대로다: 다른 세션이 보는 서버의 것을 바꾸면 거절, 통계나 실행 계획만
+쓰면 보냄, 세션 설정과 프로시저 호출·블록은 보냄. 블록·IF·WHILE·`EXEC('…')` 안의 쓰기는 판단하지 않는다.
+
+- **근본 원인(276·279와 같음).** 이 문장들은 JSQLParser가 형식을 주지 않고(UNKNOWN) 머리 말 목록(`WRITING_WORDS`와 두 낱말 규칙)에도 없었다.
+  Oracle `ROLLBACK FORCE 'id'`는 파서가 ROLLBACK 형식을 주어 머리 말 판단을 타지 않았다. 표는 다섯 서버의 문장 목록(MariaDB 11.8·MySQL 8.4
+  `HELP` 주제, PostgreSQL 17 `\h`, Oracle 26ai `V$SQLCOMMAND`, SQL Server 2022 `DBCC HELP('?')`와 하위 명령마다의 `DBCC HELP`)으로 만들었다.
+- **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).**
+  - `isUntypedWriting`: 형식 UNKNOWN과 함께 COMMIT·ROLLBACK 형식도 머리 말로 본다(그 세션의 COMMIT·ROLLBACK은 머리 말 규칙에 걸리지 않음).
+  - `isWritingHead`의 한 낱말(`WRITING_WORDS`): CHECKPOINT, KILL, SHUTDOWN, RESTART, RECONFIGURE, BINLOG, CHANGE, CLONE,
+    IMPORT, REPAIR, REASSIGN, NOTIFY, WRITETEXT, UPDATETEXT, SEND, RECEIVE, ADMINISTER, DISASSOCIATE.
+    판단은 다섯 서버만이 아니라 제품이 함께 배포하는 모든 방언에 쓰인다. 그래서 한 낱말에는 어느 방언에서도 읽기·세션 문장을 시작하지 않는 낱말만 둔다
+    (아래 "함께 배포하는 다른 방언"). 다른 방언에서 세션 문장을 시작하는 낱말은 둘째 낱말 규칙이다.
+  - 둘째 낱말이나 옵션까지 보는 것:
+
+    | 머리 | 거절 | 보냄 |
+    |---|---|---|
+    | `ADD` | SIGNATURE·COUNTER(SQL Server `ADD [COUNTER] SIGNATURE`) | Hive·Spark `ADD JAR`·`FILE`·`ARCHIVE`(세션 자원) |
+    | `INSTALL`·`UNINSTALL` | PLUGIN·COMPONENT·SONAME(MySQL·MariaDB 서버 플러그인·컴포넌트) | DuckDB `INSTALL 확장`(사용자 폴더에 확장 파일을 받음) |
+    | `ASSOCIATE` | STATISTICS(Oracle) | DB2 `ASSOCIATE [RESULT SET] LOCATORS`(프로시저 결과 위치 지정) |
+    | `FLUSH` | STATISTICS가 아닌 모든 FLUSH(MySQL·MariaDB·TiDB) | Exasol `FLUSH STATISTICS`(모은 통계를 내보냄) |
+    | `BACKUP` | 그 밖의 모든 BACKUP(SQL Server DATABASE·LOG·CERTIFICATE·MASTER KEY 등) | MariaDB `BACKUP STAGE`·`BACKUP LOCK`·`BACKUP UNLOCK`(잠금) |
+    | `RESTORE` | DATABASE·LOG·MASTER KEY 등, LOADHISTORY가 있는 VERIFYONLY | `HEADERONLY`·`FILELISTONLY`·`LABELONLY`·`VERIFYONLY`(백업 설명 읽기) |
+    | `RESET` | MASTER·SLAVE·REPLICA·QUERY CACHE·BINARY LOGS·PERSIST(MySQL·MariaDB) | PostgreSQL `RESET 설정`(세션; `RESET ALL`은 앱 변경 317의 전환 판단) |
+    | `START`·`STOP` | SLAVE·REPLICA·GROUP_REPLICATION·ALL SLAVES(복제) | `START TRANSACTION` |
+    | `COMMIT`·`ROLLBACK` | PREPARED(PostgreSQL)·FORCE(Oracle): 다른 세션의 준비된·불확실 트랜잭션 | 그 세션의 COMMIT·ROLLBACK, SAVEPOINT |
+    | `PREPARE` | `PREPARE TRANSACTION '…'`(PostgreSQL) | 문장 준비(`PREPARE s AS …`, MySQL `PREPARE s FROM …`) |
+    | `XA` | PREPARE·COMMIT·ROLLBACK | START·BEGIN·END·RECOVER |
+    | `CACHE` | `CACHE INDEX`(키 캐시 배정, 서버 전체) | |
+    | `MOVE`·`END` | `… CONVERSATION`(SQL Server Service Broker) | PostgreSQL `MOVE` 커서, `END`(COMMIT) |
+    | `CHECK` | 괄호 밖에 FOR 바로 뒤 UPGRADE(주석·공백은 건넘, `CHECK TABLE … FOR UPGRADE`, 표에 버전을 씀) | 그 밖의 `CHECK TABLE`(검사, `CHECK TABLE upgrade`, ClickHouse `CHECK TABLE`) |
+    | `SET` | IDENTITY_INSERT, PASSWORD, DEFAULT ROLE, FOR가 있는 RESOURCE GROUP, SET 바로 뒤나 괄호 밖 쉼표 뒤의 GLOBAL·PERSIST·PERSIST_ONLY·`@@global.`·`@@persist.`(FOR 앞까지) | 세션 SET 전부, `SET RESOURCE GROUP`(자기 스레드), `SET STATEMENT … FOR`(뒤 문장은 따로 판단) |
+    | `EXPLAIN`·`DESCRIBE`·`DESC` | ANALYZE(PostgreSQL `ANALYSE`, `(ANALYZE …)`, 값이 FALSE·OFF·0이 아님)가 있고 그 뒤 문장이 바꾸는 문장(실행함) | ANALYZE 없는 EXPLAIN, 읽는 문장의 EXPLAIN ANALYZE, Oracle `EXPLAIN PLAN` |
+    | `ANALYZE` | MariaDB `ANALYZE [FORMAT=…] INSERT/UPDATE/DELETE/REPLACE/WITH …`(그 문장을 실행함) | 표 통계 ANALYZE(PostgreSQL·MySQL·MariaDB·Oracle) |
+    | `UPDATE` | | T-SQL `UPDATE STATISTICS`(통계만 씀. STATISTICS가 예약어라 T-SQL에서만, 다른 방언의 `UPDATE statistics SET …`는 표를 바꿈) |
+    | `DBCC` | 아래 허용 목록 밖의 하위 명령, 고치는 인자 | 아래 허용 목록 |
+
+  - T-SQL 다음 문장 머리(`TSQL_WRITING_HEADS`): 예약어인 BACKUP, RESTORE, RECONFIGURE, SHUTDOWN, KILL, CHECKPOINT, DBCC, WRITETEXT, UPDATETEXT, ADD를 더했다.
+    SEND, RECEIVE, MOVE, END는 예약어가 아니거나(END는 CASE … END) 이름·별칭이 될 수 있어 넣지 않았다.
+  - 방언마다 뜻이 다른 낱말은 UPDATE STATISTICS 하나이고, T-SQL인지(방언의 배치 구분자, `isTransactSql`)만 본다. 새 방언 속성과 드라이버 ID는 쓰지 않았다.
+- **DBCC 허용 목록(`READING_DBCC`, `isWritingDbcc`).** 하위 명령 뒤 첫 괄호의 둘째 인자부터를 문자열·주석 밖에서 읽는다. 첫 인자는 데이터베이스·표·제약 이름이고
+  REPAIR_*·FIX·CLEAR·NORESEED는 어느 하위 명령에서도 첫 인자가 아니므로, 따옴표 없는 표 이름 `clear`·`fix`(`DBCC CHECKTABLE(clear)`)는 이름으로 본다.
+  문서에 없거나 모르는 하위 명령은 거절한다.
+
+  | 하위 명령 | 보냄 | 거절 |
+  |---|---|---|
+  | CHECKALLOC, CHECKCATALOG, CHECKCONSTRAINTS, CHECKDB, CHECKFILEGROUP, CHECKTABLE | 검사(WITH 옵션은 출력만 바꿈) | 둘째 인자부터에 REPAIR_ALLOW_DATA_LOSS·REPAIR_FAST·REPAIR_REBUILD(Sybase FIX·FIX_SPACEBITS) |
+  | CHECKIDENT | 둘째 인자에 NORESEED | RESEED, 인자가 표 하나뿐인 것(식별 값을 고침) |
+  | SQLPERF | LOGSPACE 등 읽기 | 둘째 인자에 CLEAR(대기·래치 통계를 지움) |
+  | HELP, INPUTBUFFER, OPENTRAN, OUTPUTBUFFER, PROCCACHE, SHOW_STATISTICS, SHOWCONTIG, TRACESTATUS, USEROPTIONS | 모두 | |
+  | CLEANTABLE, DBREINDEX, DROPCLEANBUFFERS, FLUSHAUTHCACHE, `dll(FREE)`, FREEPROCCACHE, FREESESSIONCACHE, FREESYSTEMCACHE, INDEXDEFRAG, PINTABLE, UNPINTABLE, SHRINKDATABASE, SHRINKFILE, TRACEON, TRACEOFF, TUPLEMOVER, UPDATEUSAGE | | 모두(공간·인덱스·캐시·추적 플래그를 바꿈) |
+  | 문서에 없는 것(PAGE, IND, LOG, DBINFO, LOGINFO, WRITEPAGE, MEMORYSTATUS, CLONEDATABASE 등)과 모르는 것 | | 모두 |
+
+  Sybase·Azure의 하위 명령은 문서로만 정했다(서버 없음). Sybase `checkalloc`·`checktable`·`tablealloc`의 `fix`는 거절, 그 밖의 Sybase 전용 하위 명령은 목록 밖이라 거절된다.
+- **판단이 갈리던 것과 정한 것.** 선("다른 세션이 보는 서버의 것을 바꾸면 거절, 통계·실행 계획만 쓰면 보냄")을 그대로 적용했다.
+  - `KILL`: 다른 세션을 끝낸다 → 거절. `CHECKPOINT`: 데이터 파일을 쓰는 서버 전체 동작 → 거절(PostgreSQL은 읽기 전용 트랜잭션에서도 받는다).
+  - `FLUSH STATUS`·`FLUSH TABLES … FOR EXPORT`: 서버 전체의 상태 값을 지우거나 표를 잠그고 파일을 만든다 → MySQL·MariaDB FLUSH 전부 거절.
+  - `NOTIFY`: 다른 세션이 받는 알림을 보낸다 → 거절(PostgreSQL은 읽기 전용 트랜잭션에서도 보낸다, 아래 확인). `LISTEN`·`UNLISTEN`은 그 세션만 → 보냄.
+  - T-SQL `UPDATE STATISTICS`: 통계만 쓴다 → 보냄(전에는 거절). ANALYZE와 같다.
+  - `PREPARE TRANSACTION`·`COMMIT/ROLLBACK PREPARED`·`COMMIT/ROLLBACK FORCE`·`XA PREPARE/COMMIT/ROLLBACK`: 다른 세션의 트랜잭션을 끝내거나 서버에 남긴다 → 거절.
+  - `CHECK TABLE … FOR UPGRADE`: 표에 서버 버전을 쓴다 → 거절. 그냥 `CHECK TABLE`은 검사 → 보냄.
+  - `LOAD INDEX INTO CACHE`: 인덱스를 캐시에 미리 읽기만 한다 → 보냄. `CACHE INDEX`는 키 캐시 배정을 서버 전체에 바꾼다 → 거절.
+  - Oracle `ANALYZE … LIST CHAINED ROWS`(표에 행을 씀)·`VALIDATE STRUCTURE`: ANALYZE의 통계·검사 → 보냄.
+  - `BACKUP … COPY_ONLY`: 백업 파일을 쓰고 백업 기록을 남긴다 → 거절. MariaDB `BACKUP STAGE`·`LOCK`은 잠금 → 보냄.
+  - MySQL `SET RESOURCE GROUP … FOR 스레드`: 다른 스레드 → 거절. FOR 없이 자기 스레드 → 보냄.
+  - `SELECT … INTO OUTFILE`·`DUMPFILE`, PostgreSQL `COPY … TO '파일'`: 서버에 파일을 쓰지만 데이터·개체·설정을 바꾸지 않고 서버의 읽기 전용도 받는다 → 전처럼 보냄.
+- **함께 배포하는 다른 방언.** 판단은 방언 속성과 드라이버 ID를 보지 않으므로 같은 머리 말 규칙이 Hive·Spark·Impala, DuckDB, ClickHouse, Snowflake, Trino,
+  DB2, H2, HSQLDB, SQLite, Derby, Informix, Vertica, Exasol, HANA, Teradata, Athena, BigQuery, Firebird, Altibase, Greenplum, TiDB, Generic에도 쓰인다.
+  각 방언의 문장 목록(제조사 문서)으로 새 낱말과 규칙을 다시 보았다. 서버로는 확인하지 않았다(문서로만 정함).
+
+  | 방언 | 문장 | 판단 | 이유 |
+  |---|---|---|---|
+  | Hive·Spark | `ADD JAR`·`FILE`·`ARCHIVE`, `CACHE [LAZY] TABLE`, `RESET`, `ANALYZE TABLE … COMPUTE STATISTICS`, `DESCRIBE EXTENDED`·`FORMATTED`, `EXPLAIN EXTENDED`·`CODEGEN` | 보냄 | 세션 자원·세션 캐시·세션 설정·통계·설명 |
+  | Hive·Spark | `REPAIR TABLE`, `IMPORT TABLE`, `KILL QUERY` | 거절 | 메타스토어의 파티션을 쓰거나 표를 만들거나 다른 질의를 끝냄 |
+  | DuckDB | `INSTALL 확장`, `LOAD`, `SET`·`SET SESSION`, `RESET`, `EXPORT DATABASE`, `ATTACH`, `SUMMARIZE` | 보냄 | 사용자 폴더의 확장 파일, 세션, 파일 내보내기 |
+  | DuckDB | `CHECKPOINT`, `IMPORT DATABASE`, `SET GLOBAL` | 거절 | 데이터베이스 파일을 쓰거나 개체를 만들거나 인스턴스 설정을 바꿈 |
+  | ClickHouse | `CHECK TABLE`, `EXPLAIN SYNTAX`·`PLAN`·`ESTIMATE` | 보냄 | 검사·설명 |
+  | ClickHouse | `KILL QUERY`·`MUTATION` | 거절 | 다른 질의·변경을 끝냄 |
+  | Trino | `RESET SESSION`, `START TRANSACTION`, `PREPARE … FROM`, `EXPLAIN (TYPE …)` | 보냄 | 세션·문장 준비·설명 |
+  | Trino·Spark | `EXPLAIN ANALYZE` 뒤 바꾸는 문장 | 거절 | 그 문장을 실행함 |
+  | H2 | `SET MODE`, `SCRIPT TO` | 보냄 | 세션, 파일 내보내기 |
+  | H2 | `BACKUP TO`, `SHUTDOWN`, `CHECKPOINT [SYNC]`, `SET PASSWORD` | 거절 | 백업 파일, 데이터베이스를 닫음, 파일을 씀, 계정 암호 |
+  | HSQLDB | `SET SCHEMA` | 보냄 | 세션 |
+  | HSQLDB | `BACKUP DATABASE`, `SHUTDOWN [COMPACT]`, `CHECKPOINT [DEFRAG]` | 거절 | 백업 파일, 데이터베이스를 닫음, 파일을 씀 |
+  | DB2 | `ASSOCIATE [RESULT SET] LOCATORS`, `ALLOCATE … CURSOR`, `SET CURRENT …` | 보냄 | 프로시저 결과 위치 지정, 세션 |
+  | Vertica·Teradata | `END`, `END TRANSACTION`, `BT`·`ET`, `PROFILE`, `COLLECT STATISTICS`, `HELP` | 보냄 | 그 세션의 트랜잭션, 통계, 진단 |
+  | Teradata | `CHECKPOINT 표, NAMED …` | 거절 | 영구 저널에 체크포인트 행을 씀 |
+  | Exasol | `FLUSH STATISTICS`, `EXPORT` | 보냄 | 통계를 내보냄, 파일 내보내기 |
+  | Exasol·HANA·TiDB | `IMPORT INTO`·`IMPORT FROM`, `KILL SESSION`·`STATEMENT`·`TIDB`, `BACKUP DATA`·`DATABASE`, `RESTORE DATABASE`, `FLUSH PRIVILEGES`, `CHANGE PUMP` | 거절 | 행을 넣거나 세션을 끝내거나 백업·복원·서버 상태 |
+  | SQLite·Derby·Firebird·Informix | `ANALYZE`, `EXPLAIN [QUERY PLAN]`, `ATTACH`, `PRAGMA`, `CALL`, `SET STATISTICS INDEX`, `SET EXPLAIN` | 보냄 | 통계·설명·세션·호출 |
+  | Snowflake·BigQuery·Athena·Greenplum·Altibase·Generic | 새 낱말로 시작하는 읽기·세션 문장 없음(Greenplum은 PostgreSQL과 같음) | | |
+
+- **알려진 거짓 거절(그대로 둠).**
+  - DBCC는 첫 인자를 건너뛰므로 표·인덱스 이름 `clear`·`fix`(`DBCC CHECKTABLE(clear)`)는 거절되지 않는다. 남는 것은 둘째 인자가 이름인
+    `DBCC SHOW_STATISTICS(표, clear)`처럼 통계·인덱스 이름이 따옴표 없이 FIX·CLEAR·REPAIR_*인 경우다(따옴표나 대괄호로 쓰면 보낸다).
+    `DBCC CHECKIDENT(noreseed)`는 표 이름이 noreseed인 RESEED라서 맞게 거절된다.
+  - T-SQL이 아닌 방언의 `UPDATE STATISTICS`(Informix)는 UPDATE 머리로 거절된다(앱 변경 279부터 같음). STATISTICS가 예약어인지 방언마다 달라 T-SQL에서만 보낸다.
+- **판단하지 않는 바꾸는 문장(다른 방언, 전처럼 보냄).** DuckDB `FORCE CHECKPOINT`·`RESET GLOBAL`, ClickHouse `SYSTEM …`, Spark·Athena `MSCK REPAIR TABLE`,
+  Snowflake `UNDROP`, HSQLDB `SET DATABASE …`, Firebird `SET GENERATOR`, Informix `START`·`STOP VIOLATIONS TABLE`, Teradata `END QUERY LOGGING`,
+  H2 `COMMIT TRANSACTION 이름`(불확실 트랜잭션). 머리 말이 다섯 서버의 목록에 없거나 둘째 낱말이 세션 문장과 겹친다.
+- **그대로 보내는 것.** 세션 설정(SET, USE, `ALTER SESSION`, `SET ROLE`, `EXECUTE AS`·`REVERT`·`SETUSER`, `OPEN`·`CLOSE MASTER KEY`·`SYMMETRIC KEY`),
+  잠금(LOCK, `LOCK INSTANCE FOR BACKUP`, HANDLER, `SELECT … FOR UPDATE`), 통계·계획(ANALYZE, EXPLAIN, `EXPLAIN PLAN`, `UPDATE STATISTICS`), 진단(SHOW, HELP,
+  CHECKSUM TABLE, `CHECK TABLE`, 읽는 DBCC, `RESTORE HEADERONLY`), `WAITFOR`, `GET CONVERSATION GROUP`, `LISTEN`·`UNLISTEN`, PostgreSQL `LOAD '라이브러리'`·`PREPARE`,
+  프로시저 호출과 블록(EXEC, CALL, DO, BEGIN … END), 읽기 전용이 아닌 연결의 모든 문장.
+- **다른 판단 사용처.** 쿼리 창의 위험한 문 확인(`SqlExecutionSafety.confirmDangerousStatements`)은 `isDrop`과 `SQLQuery`만 써서 바뀌지 않는다.
+  Chromite Agent 도구의 분류(`model.ai.tools`)는 `SQLReadOnlyCheck`를 부르지 않아 바뀌지 않는다. 바뀌는 것은 읽기 전용 거절(`getRefusal`)을 부르는 모든 길이다
+  (위 "읽기·쓰기 전환을 모든 경로에서 거절"의 표).
+
+### 확인 (앱 변경 320 둘째, 2026-12-12)
+
+시작 커밋 78c811ed48 빌드(전)와 이 변경의 빌드(후)를 같은 시험 설정에서 비교했다. 읽기 전용·자동 커밋 연결 SQL Server 2022, PostgreSQL 17(pgjdbc),
+MariaDB 11.8(MariaDB 드라이버), MySQL 8.4(Connector/J), Oracle(포트 1521), 읽기·쓰기 연결 SQL Server·PostgreSQL·MariaDB 하나씩. 시험용 데이터베이스
+(Oracle은 표) `chr_320b`. 서버 전체에 미치는 문장(SHUTDOWN, RECONFIGURE, FLUSH, RESET MASTER, SET GLOBAL, 캐시를 비우는 DBCC 등)은 전·후 모두
+판단만 했고 보내지 않았다. 앞의 것은 시험 데이터베이스에만 닿거나 서버가 오류로 끝내는 글만 보냈다.
+
+| 글(읽기 전용 연결, 쿼리 창 F5) | 전 | 후 |
+|---|---|---|
+| SQL Server `DBCC CHECKIDENT(…, RESEED, 100)`, 구분자 없이 `SELECT 1 … DBCC CHECKIDENT(…, RESEED, 200)` | **실행, 식별 값 3 → 100 → 200** | 거절 글, 보내지 않음, 값 그대로 |
+| SQL Server `DBCC CLEANTABLE`, `DBCC UPDATEUSAGE` | **실행** | 거절 글, 보내지 않음 |
+| SQL Server `DBCC CHECKTABLE(…, REPAIR_REBUILD)` | 보냄, 서버 오류(7919 단일 사용자 모드 필요) | 거절 글, 보내지 않음 |
+| SQL Server `DBCC CHECKIDENT` 표만, NORESEED가 문자열·주석 안, `DBCC DBREINDEX`·`INDEXDEFRAG`·`SHRINKDATABASE`·`PAGE`, `CHECKPOINT`, `KILL`, `BACKUP`, `RESTORE`, `WRITETEXT`, `ADD SIGNATURE`, `SEND`, `END CONVERSATION` | 판단만(보냄으로 판단) | 거절 글, 보내지 않음 |
+| PostgreSQL `EXPLAIN ANALYZE DELETE …` | 보냄, 서버 오류(25006) | 거절 글, 보내지 않음(`(ANALYZE, BUFFERS)`, `ANALYSE`도) |
+| PostgreSQL `NOTIFY chr_320b` | **실행**(서버가 읽기 전용 트랜잭션에서도 받음) | 거절 글, 보내지 않음 |
+| PostgreSQL `COMMIT/ROLLBACK PREPARED`, `PREPARE TRANSACTION`, `REASSIGN OWNED`, `IMPORT FOREIGN SCHEMA` | 판단만(보냄으로 판단) | 거절 글, 보내지 않음 |
+| MariaDB `REPAIR TABLE`, `ANALYZE DELETE …` | 보냄, 서버 오류(1792) | 거절 글, 보내지 않음 |
+| MariaDB `CHECK TABLE … FOR UPGRADE` | **실행** | 거절 글, 보내지 않음 |
+| MySQL `REPAIR TABLE` | 보냄, 드라이버가 거절 | 거절 글, 보내지 않음 |
+| MySQL `CHECK TABLE … FOR UPGRADE`, `EXPLAIN ANALYZE DELETE …` | 보냄, 서버 오류(1792) | 거절 글, 보내지 않음 |
+| MariaDB·MySQL `KILL`, `XA COMMIT/ROLLBACK`, `CACHE INDEX`, `INSTALL`, `IMPORT TABLE`, Oracle `COMMIT/ROLLBACK FORCE`, `(DIS)ASSOCIATE STATISTICS` | 판단만(보냄으로 판단) | 거절 글, 보내지 않음 |
+| SQL Server `UPDATE STATISTICS 표 통계` | 거절 글 | 실행 |
+| 대조: 읽는 DBCC(CHECKDB, CHECKTABLE, CHECKIDENT NORESEED, SHOW_STATISTICS, OPENTRAN, SQLPERF(LOGSPACE), USEROPTIONS, `SELECT 1 DBCC OPENTRAN`), `RESTORE HEADERONLY`, PostgreSQL EXPLAIN·`EXPLAIN ANALYZE SELECT`·`EXPLAIN (ANALYZE false) DELETE`·ANALYZE·LISTEN·UNLISTEN, MariaDB·MySQL CHECK TABLE·ANALYZE TABLE·`ANALYZE SELECT`·`EXPLAIN ANALYZE SELECT` | 실행 | 실행(출력 그대로) |
+| 읽기·쓰기 연결: SQL Server `DBCC CHECKIDENT … RESEED`·`UPDATEUSAGE`, PostgreSQL `NOTIFY`, MariaDB `CHECK TABLE … FOR UPGRADE`·`REPAIR TABLE` | (보내지 않음) | 실행 |
+
+- 거절된 글은 쿼리 관리자에 보낸 문장이 없다(앱 안 시험 에이전트가 기록). 거절 글은 앱 변경 213의 글 그대로다.
+- 판단만의 비교(쿼리 창이 나누는 대로, 같은 글을 전·후 빌드에서):
+  - 이 변경의 머리 표 872줄: 155줄이 바뀌었고 모두 위 표의 거절이 늘거나 `UPDATE STATISTICS` 3줄이 보냄으로 바뀐 것이다.
+  - 앞 변경(279·320·317·327·326)의 판단 글 483줄: 14줄이 바뀌었다. 279의 DBCC 10줄과 PostgreSQL `EXPLAIN ANALYZE DELETE`는 거절로, 320의
+    `SELECT 1 UPDATE STATISTICS …`는 보냄으로, MariaDB·MySQL `SET GLOBAL transaction_read_only = OFF`는 전환 글에서 바꾸는 문장 글로(둘 다 거절).
+  - 다른 DB 낱말 확인 95줄: 13줄이 바뀌었고 모두 의도한 것이다. 새 낱말이 다른 DB의 읽기·세션 문장을 거절하지 않음을 확인했다
+    (PostgreSQL `RESET search_path`·`MOVE`·`END`·`PREPARE`·`ANALYZE update`·`SELECT 1 AS checkpoint`, MySQL `SET @global = 1`·`SET sql_mode = 'GLOBAL'`·`LOAD INDEX`·
+    `XA START`, SQL Server `SELECT add_date FROM t`·`COMMIT`, Oracle `COMMIT`·`ROLLBACK TO SAVEPOINT` 등).
+- `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`(SQL Server)는 스크립트 파서가 블록 시작으로 읽어 실행 요소가 없다. 쿼리 창 F5는 아무 것도 보내지 않는다(전·후 같음).
+- 다른 방언을 위해 좁힌 규칙(ADD, INSTALL·UNINSTALL, ASSOCIATE, FLUSH, CHECK의 FOR UPGRADE, DBCC 둘째 인자)의 빌드와 바로 앞 빌드를 같은 방법으로 비교했다.
+  머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄은 한 줄도 바뀌지 않았다. 다른 방언 문장 121줄(위 표)은 PostgreSQL 연결과 서버 없는 SQLite 파일 연결
+  (SQLite 방언)에서 판단만 했고 두 결과가 같다. 다섯 서버에서 답이 바뀐 글은 앱에서 다시 실행했다: MariaDB·MySQL `CHECK TABLE chr_320b.upgrade`는
+  서버로 가 "doesn't exist" 검사 행을 받았고, SQL Server `DBCC CHECKTABLE(clear)`는 서버로 가 오류 2501(개체 없음)을 받았다. `CHECK TABLE … FOR /* x */ UPGRADE`,
+  `DBCC CHECKIDENT(noreseed)`, `DBCC SQLPERF('…', CLEAR)`는 거절 글이고 보내지 않았다.
+- Sybase·Azure SQL·TiDB는 서버가 없어 확인하지 못했다. 판단은 같은 방언 속성(배치 구분자, MySQL 방언)을 따른다.
+- 끝난 뒤 열린 트랜잭션은 다섯 DB 모두 0. 시험 데이터베이스와 표는 지우고 카탈로그에서 없음을 확인했다.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -1196,6 +1353,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
   `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
+- **판단하지 않는 바꾸는 문장(앱 변경 320 둘째 뒤).** 블록·IF·WHILE·`EXEC('…')` 안의 쓰기, PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은
+  전처럼 보낸다. SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
+  DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
 
@@ -1278,3 +1438,12 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   대시보드 사용자 정의 차트
 - 2026-12-12 Chromite Agent 읽기 도구의 읽기·쓰기 전환 거절(앱 변경 332, `chromite/agent-read-tool-switch`): 위 "읽기·쓰기 전환을 모든 경로에서 거절"의
   에이전트 줄과 "남은 것"을 맞춤. 고친 내용과 측정은 [ai-agent.md](ai-agent.md) "읽기 도구의 읽기·쓰기 전환". 회귀 테스트는 실행하지 않았다.
+- 2026-12-12 DBCC와 서버 명령(앱 변경 320 둘째, `chromite/readonly-dbcc-and-more-verbs`, 사용자 결정 2026-12-12 "권장대로"): `SQLReadOnlyCheck`가 SQL Server
+  `DBCC`는 읽는 하위 명령의 허용 목록만 보내고(`isWritingDbcc`), 서버 명령(KILL, CHECKPOINT, SHUTDOWN, RECONFIGURE, FLUSH, 복제, 플러그인), BACKUP·RESTORE,
+  REPAIR, `CHECK … FOR UPGRADE`, `SET GLOBAL`·`PERSIST`·`PASSWORD`, 다른 세션의 트랜잭션 끝내기, 실행하는 `EXPLAIN ANALYZE`·MariaDB `ANALYZE` 등을 거절.
+  T-SQL `UPDATE STATISTICS`는 통계만 써서 보냄. 전에는 읽기 전용 SQL Server에서 `DBCC CHECKIDENT … RESEED`·`CLEANTABLE`·`UPDATEUSAGE`, PostgreSQL `NOTIFY`,
+  MariaDB `CHECK TABLE … FOR UPGRADE`가 실행됐다. 위 "DBCC와 서버 명령". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만):
+  쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
+- 2026-12-12 DBCC와 서버 명령의 새 머리 말을 함께 배포하는 다른 방언의 문장 목록으로 다시 봄(같은 브랜치): ADD·INSTALL·UNINSTALL·ASSOCIATE·FLUSH를
+  둘째 낱말 규칙으로 좁힘(Hive·Spark `ADD JAR`, DuckDB `INSTALL`, DB2 `ASSOCIATE LOCATORS`, Exasol `FLUSH STATISTICS`는 보냄), CHECK는 `FOR UPGRADE` 짝일 때만,
+  DBCC 인자는 둘째부터 봄(`DBCC CHECKTABLE(clear)` 보냄). 위 "함께 배포하는 다른 방언". 회귀 테스트는 실행하지 않았다.
