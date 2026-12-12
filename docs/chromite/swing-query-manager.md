@@ -198,7 +198,9 @@ CURRENT_SCHEMA=OUTLN`) 모두 새 DB/스키마를 찾고 기록도 OK였다(DB·
   문장 취소는 그 문장 객체에 가므로 다음 문장에 닿지 않는다.
 - 문장 사이에 중지하면 가장 안쪽 블록은 세션이다(`JDBCConnectionImpl.cancelBlock` → `JDBCDataSource.cancelCurrentExecution`). 기본은 스레드 인터럽트,
   PostgreSQL은 `cancelQuery`, Oracle은 `connection.cancel()`로 연결 단위다. 세션 블록을 둘째 문장이 도는 동안 취소해 보니 SQL Server·MySQL은 둘째 문장이 끝까지
-  돌았고(OK, 약 10초), PostgreSQL("canceling statement due to user request")과 Oracle(ORA-01013)은 둘째 문장이 취소되었다.
+  돌았고(OK, 약 10초), PostgreSQL("canceling statement due to user request")과 Oracle(ORA-01013)은 둘째 문장이 취소되었다. 지금은 세션 취소가 어느 문장도
+  드라이버 호출 안에 없을 때만 가고, 기본은 스레드 인터럽트 대신 그 세션이 연 문장의 `Statement.cancel()`이다([transactions.md](transactions.md) "늦은 취소",
+  "결과를 읽는 중의 중지").
 - 그러나 실행 반복은 문장마다 모니터를 보고 멈추므로(`SQLQueryExecuteJob.java:355`) 같은 작업의 다음 문장은 시작되지 않고, `JobCanceler`는 작업이 끝났으면
   취소하지 않는다(`finished`). 자연스러운 조작으로는 SQL Server·MySQL에서도, PostgreSQL·Oracle에서도 다음 문장에 닿는 경우를 만들지 못했다.
 
@@ -346,3 +348,4 @@ PostgreSQL·MySQL·MariaDB 드라이버는 이 오류를 실행 호출에서 던
 - 2026-12-10 "입력한 COMMIT·ROLLBACK을 드라이버가 뒤따라 거절할 때"(앱 변경 313, `chromite/typed-transaction-end-driver-refuses`): SQLite에서 입력한
   COMMIT·ROLLBACK 뒤의 트랜잭션 끝 행. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 수동 커밋 COMMIT·ROLLBACK 문장 뒤 이벤트 행, 스마트 커밋,
   트랜잭션 로그, 상태 줄.
+- 2026-12-12 문장 사이의 중지: 세션 취소의 지금 동작을 적음(앱 변경 328, transactions.md "결과를 읽는 중의 중지").

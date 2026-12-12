@@ -81,6 +81,9 @@ import java.util.List;
  *   SQL Server는 execute가 돌아온 뒤에도 배치의 나머지를 실행하며 보내고, 드라이버는 그 응답을 이 호출들 안에서 읽는다(닫기는 끝까지
  *   읽는다). 추적하지 않아 그동안의 중지가 세션 취소로 가서 아무것도 보내지 않았고, 끝나지 않는 배치(오류가 나는 문장의 무한 루프)는
  *   연결을 끊어야 멈췄다 (앱 변경 325, docs/chromite/transactions.md "실행이 돌아온 뒤의 중지")
+ * - 2026-12-12 드라이버 문장을 연 때부터 닫을 때(추적하는 닫기 호출 안)까지 세션에 열린 문장으로 알린다. 결과를 읽는 동안의 중지는 세션의
+ *   취소로 가는데, 연결 취소가 없는 드라이버(SQL Server, MariaDB/MySQL)에서는 세션이 이 문장들의 취소를 보낸다. 행·값을 읽는 호출을
+ *   추적하지 않아 읽기 속도는 그대로다 (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -130,6 +133,10 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
                 connection.getExecutionContext().awaitConnection(connection);
             }
             this.original = original.get();
+            if (waitsForConnection() && connection instanceof JDBCConnectionImpl session) {
+                // The session's cancel reaches the driver through this statement while its result is read (cancelBlock)
+                session.statementOpened(this);
+            }
         } catch (SQLException e) {
             if (isQMLoggingEnabled()) {
                 QMUtils.getDefaultHandler().handleStatementClose(this, -1);
@@ -672,7 +679,15 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
         try {
             if (waitsForConnection()) {
                 callTracked(() -> {
-                    getOriginal().close();
+                    try {
+                        getOriginal().close();
+                    } finally {
+                        // Inside the tracked call: a session cancel runs only when no tracked call does, so it never sends
+                        // the cancel of a statement that is closing or closed
+                        if (connection instanceof JDBCConnectionImpl session) {
+                            session.statementClosed(this);
+                        }
+                    }
                     return null;
                 });
             } else {

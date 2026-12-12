@@ -79,6 +79,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   (앱 변경 #76, docs/chromite/sql-batch-errors.md "새로 고침 뒤 결과와 오류가 사라짐")
  * - 2026-12-06 읽기 전용 연결에서 보내지 않은 시작 쿼리를 이 연결에 알렸는지({@code bootstrapRefusalShown}): 문맥마다가 아니라 연결마다 한 번
  *   알린다 (앱 변경 284, docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
+ * - 2026-12-12 {@link #cancelCurrentExecution}의 기본(스레드 인터럽트만)은 false를 돌려준다. 그러면 세션이 연 문장들의 취소를 보낸다.
+ *   SQL Server와 MariaDB/MySQL에서 결과를 읽는 동안의 중지가 서버의 요청을 멈추지 못했다 (앱 변경 328, docs/chromite/transactions.md
+ *   "결과를 읽는 중의 중지")
  */
 public abstract class JDBCDataSource extends AbstractDataSource
     implements
@@ -979,6 +982,11 @@ public abstract class JDBCDataSource extends AbstractDataSource
         }
     }
 
+    /**
+     * Cancels what the connection runs now, for a session cancel. Returns whether the driver was asked to cancel; this default
+     * only interrupts the thread (most drivers ignore it while they wait for the server) and returns false, and then the
+     * session cancels its open statements ({@link JDBCConnectionImpl#cancelBlock}).
+     */
     public boolean cancelCurrentExecution(
         @NotNull Connection connection,
         @Nullable Thread connectionThread
@@ -986,7 +994,7 @@ public abstract class JDBCDataSource extends AbstractDataSource
         if (connectionThread != null) {
             connectionThread.interrupt();
         }
-        return true;
+        return false;
     }
 
     /////////////////////////////////////////////////
