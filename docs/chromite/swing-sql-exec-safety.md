@@ -1010,11 +1010,11 @@ PostgreSQL·MariaDB·MySQL에서 그 길이 쓰는 세션의 읽기 전용이 �
   (`search_path`, `statement_timeout`, `NAMES`, `sql_mode`, 사용자 변수), 프로시저 호출과 블록, 앱이 스스로 보내는 문장(판단하지 않음).
 - **판단을 쓰지 않는 다른 곳.** 위험한 문 확인(`isDrop`, `SQLQuery`), 결과 편집·내보내기의 `isModifying`, 유지 관리·네이티브 도구의 `checkReadOnly`는
   이 판단과 상관없어 바뀌지 않는다.
-- **Chromite Agent 읽기 도구(바뀌지 않음, `model.ai`의 자기 분류기 `AgentSqlClassifier`).** `runReadOnlySql`은 SELECT 하나만 받아 `SET …`은
-  INVALID로 거절된다. `SELECT set_config('default_transaction_read_only', 'off', false)`는 SELECT라 실행된다. 보통은 에이전트의 격리된 문맥에서 읽기 전용 트랜잭션으로
-  돌고 롤백되어 남는 것이 없다(시험에서 그 문맥은 on 그대로). 쓰기 도구(`runSql`, `runScript`)는 읽기 전용 연결에서 READ_ONLY로 거절된다.
-  "단일 연결"(쿼리 창과 세션을 함께 쓰는) PostgreSQL 연결에서는 읽기 전용 트랜잭션 없이 공유 세션에서 실행돼 `set_config`가 그 세션을 풀고, 뒤의 쿼리 창
-  프로시저 호출이 썼다(전·후 같음, 아래 "남은 것").
+- **Chromite Agent 도구(`model.ai.tools`의 분류기 `AgentSqlClassifier`).** 읽기 도구는 SELECT 하나와 알려진 읽기 명령만 받아 `SET …`은
+  INVALID로 거절된다. SELECT로 해석되는 전환(`SELECT set_config('default_transaction_read_only', 'off', false)`)은 분류기가 같은 판단(`hasReadWriteSwitch`)을
+  물어 읽기가 아니라고 보고, 읽기 도구는 연결이 읽기 전용이 아니어도 거절한다. 쓰기 도구(`runSql`, `runScript`)는 읽기 전용 연결에서 READ_ONLY로 거절된다.
+  전에는 "단일 연결"(쿼리 창과 세션을 함께 쓰는) PostgreSQL 연결에서 그 SELECT가 읽기 전용 트랜잭션 없이 공유 세션에서 실행돼 세션을 풀고, 뒤의 쿼리 창
+  프로시저 호출이 썼다(앱 변경 332, [ai-agent.md](ai-agent.md) "읽기 도구의 읽기·쓰기 전환").
 
 ### 확인 (앱 변경 326, 2026-12-12)
 
@@ -1037,7 +1037,7 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 | 테이블 필터 `id = 1; 전환; CALL …`(PostgreSQL), `id = 1; 전환`(MariaDB) | 서버 오류(25006, MariaDB 1064), 0행 | 전환 거절 글, 보내지 않음 |
 | 대시보드 사용자 정의 차트 `전환` 다음 질의 `CALL …`(PostgreSQL, MariaDB, 10초 동안 2초마다) | 차트 세션이 풀리고 새로 고칠 때마다 씀(각 6행) | 차트에 "이 차트를 읽지 못했습니다." + 전환 거절 글, 0행 |
 | Chromite Agent `runReadOnlySql` `set_config`(보통 연결) / `SET …` / `runSql` `CALL` | 실행(격리, 롤백) / INVALID / READ_ONLY, 0행 | 같음 |
-| Chromite Agent `runReadOnlySql` `set_config`("단일 연결" PostgreSQL) 뒤 쿼리 창 `CALL` | 공유 세션이 풀리고 호출이 씀(1행) | 같음(1행) |
+| Chromite Agent `runReadOnlySql` `set_config`("단일 연결" PostgreSQL) 뒤 쿼리 창 `CALL` | 공유 세션이 풀리고 호출이 씀(1행) | 같음(1행). 앱 변경 332부터 거절, 0행 |
 | 읽기·쓰기 연결(PostgreSQL: 쿼리 창, 예약 실행, 스크립트 작업, 조회 쿼리, 필터, MariaDB: 쿼리 창, 예약 실행) | 보냄, 씀(7행) | 같음(7행) |
 
 - 대조(위 "그대로인 것")는 전·후 모두 쿼리 창·예약 실행·스크립트 작업·조회 쿼리·내보내기에서 보냈다. 판단만의 대조 77개(다섯 DB의 바꾸는 형식과
@@ -1190,9 +1190,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·조건
-  (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 읽기·쓰기로 바꾸는 문장을
-  "단일 연결" PostgreSQL 연결에서 Chromite Agent 읽기 도구로 실행한 `set_config` 뒤에는 그렇다(`model.ai`의 분류기는 공유 판단을 쓰지 않음). 사용자가 쓴 SQL을
-  보내는 다른 길은 그 문장을 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절").
+  (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
+  사용자가 쓴 SQL을 보내는 길과 Chromite Agent 읽기 도구가 모두 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절", 앱 변경 332).
 - **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
@@ -1277,3 +1276,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   뒤의 프로시저 호출이 썼다. 위 "읽기·쓰기 전환을 모든 경로에서 거절". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만):
   쿼리 창(F5, `@include`), Query Library 예약 실행, 매개 변수의 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기와 쿼리 결과 필터, 테이블 필터 읽기·행 수 세기,
   대시보드 사용자 정의 차트
+- 2026-12-12 Chromite Agent 읽기 도구의 읽기·쓰기 전환 거절(앱 변경 332, `chromite/agent-read-tool-switch`): 위 "읽기·쓰기 전환을 모든 경로에서 거절"의
+  에이전트 줄과 "남은 것"을 맞춤. 고친 내용과 측정은 [ai-agent.md](ai-agent.md) "읽기 도구의 읽기·쓰기 전환". 회귀 테스트는 실행하지 않았다.

@@ -116,6 +116,7 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
    읽기 전용으로 알려진 명령(`SHOW`, `DESCRIBE`, `EXPLAIN`(ANALYZE 없이), `DBCC SHOW_STATISTICS|SQLPERF|INPUTBUFFER|OPENTRAN|USEROPTIONS|TRACESTATUS`,
    `EXEC sp_who|sp_who2|sp_lock|sp_helpindex|sp_helptext|sp_help|sp_helpdb|sp_spaceused`(인수 없이))만 읽기로 본다.
    **읽기라고 증명하지 못한 문장(해석 실패 포함)은 쓰기로 본다.** `runReadOnlySql`(26.1.0 전에는 `runSelect`도)은 이런 문장을 거부하고 `runSql`(WRITE)을 쓰라고 알려 준다.
+   세션이나 그 트랜잭션을 읽기·쓰기로 바꾸는 문장도 읽기가 아니다(아래 "읽기 도구의 읽기·쓰기 전환").
 2. **읽기 전용 트랜잭션**: 자동 커밋을 끄고 `Connection.setReadOnly(true)`, 그리고 DB별 문장
    (PostgreSQL·Oracle `SET TRANSACTION READ ONLY`, MySQL/MariaDB `START TRANSACTION READ ONLY`). SQL Server는 읽기 전용 트랜잭션이 없다.
 3. **항상 롤백**: 실행이 끝나면(성공이든 실패든) 롤백하고 자동 커밋·읽기 전용 상태를 되돌린다. SQL Server의 DDL·DML은 트랜잭션 안이라 롤백된다.
@@ -123,6 +124,49 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 롤백으로도 되돌릴 수 없는 명령(SQL Server `BACKUP`, `RECONFIGURE`, `xp_cmdshell`, `KILL` 등)은 1번 분류기가 쓰기로 본다.
 
 "단일 연결" 연결(공유 세션)에서는 2·3번이 없어 1번 분류기만 보호하고, 롤백에 기대어 쓰는 호출은 거절한다(아래 "공유 세션에서 롤백에 기대는 호출", 2026-11-12).
+
+### 읽기 도구의 읽기·쓰기 전환 (2026-12-12, 앱 변경 332)
+
+읽기 도구는 연결이 읽기 전용이든 아니든 세션의 모드를 바꾸지 않는다. 분류기는 문장이 읽기라고 본 뒤 마지막으로, 사용자가 쓴 SQL을 보내는 다른 길(쿼리 창,
+Query Library 예약 실행, 스크립트 작업, 쿼리 원본 내보내기, 테이블 필터, 대시보드)과 같은 판단 `SQLReadOnlyCheck.hasReadWriteSwitch`를 묻는다
+([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기·쓰기 전환을 모든 경로에서 거절"). 전환이면 읽기가 아니라고 답하고 이유를
+"the statement switches the session or its transactions to read-write"로 둔다. 형식 목록은 그 판단 하나에만 있다.
+
+- **왜 분류기인가.** 모델이 쓴 SQL을 읽기로 볼지는 모든 도구가 `AgentSqlClassifier.classify`(그리고 그 위의 `access`)로 정한다. 실행기(`AIToolExecutor`,
+  `model.ai`)는 도구의 고정된 접근 수준만 보고 SQL을 보지 않는다. 그래서 분류기에서 한 번 물으면 모든 읽기 도구가 같은 거절 문구
+  (`… runs only statements that are provably read-only, and the statement switches … Rewrite it as a single SELECT, or use runSql …`, INVALID)로 답한다.
+- **SELECT로 해석되는 전환만 새로 걸린다.** MariaDB·MySQL·Oracle·SQL Server의 전환은 `SET …`, `START TRANSACTION …`, 실행형 주석 같은 SELECT가 아닌
+  문장이라 전부터 분류기가 쓰기로 봤다. 새로 거절되는 것은 PostgreSQL `SELECT set_config('<읽기 전용 설정>', <on이 아닌 값>, …)`(`pg_catalog.`을 붙여도,
+  대소문자가 달라도)과 그것을 `WHERE`나 CTE 안에 둔 문장이다. `EXPLAIN`(ANALYZE 없이)은 실행하지 않으므로 그대로 읽기다.
+- **바뀌는 다른 답.** 같은 문장을 `validateSql`은 `readOnly=false`, `access=WRITE`로 답하고, `runSql`·`runScript`는 READ가 아니라 WRITE로 확인 규칙을 따른다.
+  `getActualPlan`·`runLibraryQuery`는 읽기가 아닌 문장으로 보아 읽기 전용 연결에서 READ_ONLY로 거절되고, "단일 연결"의 `getActualPlan`은 롤백에 기대는
+  호출로 거절된다(아래 "공유 세션에서 롤백에 기대는 호출").
+- **남은 것.** 판단은 읽기 전용을 푸는 쪽만 본다. `set_config(…, 'on', …)`처럼 읽기 전용으로 바꾸는 전환은 읽기로 남아, "단일 연결"의 쓰기 가능한 연결에서
+  공유 세션을 읽기 전용으로 바꾼다(뒤의 쿼리 창 쓰기가 실패할 뿐 데이터는 바뀌지 않음). `search_path`·`statement_timeout` 같은 다른 설정도 읽기로 남는다.
+  이름을 문자열 리터럴로 쓰지 않은 `set_config`(`set_config(n, 'off', false)`), 안에서 설정을 바꾸는 사용자 함수는 판단이 알아보지 못한다.
+
+#### 확인 (앱 변경 332, 2026-12-12)
+
+PostgreSQL 연결 둘(읽기 전용, 쓰기 가능)을 보통 연결과 "단일 연결"로 각각 열고, 도구 실행기로 읽기 도구에 전환을 보낸 뒤 세션의 `transaction_read_only`와
+`default_transaction_read_only`를 읽고 쿼리 창에서 쓰는 프로시저를 호출했다. AI 제공자에는 연결하지 않았다. 읽기 전용 연결의 결과:
+
+| 도구 (모델이 쓴 SQL) | 판단 | 세션 | 전: 전환 / 뒤 호출이 쓴 행 | 후 |
+|---|---|---|---|---|
+| `runReadOnlySql`, `sampleRows`·`countRows`(`where`), `compareQueryResults`, `exportData` | 분류기 → `requireReadOnly` | 보통: 에이전트 문맥(읽기 전용 트랜잭션, 롤백). 단일: 공유 세션 | 보통: 실행, 문맥은 on 그대로, 0행. 단일: 전환됨, 행마다 1행 | INVALID, 0행 |
+| `getActualPlan` | 분류기(읽기면 읽기 전용, 아니면 롤백 모드) | 위와 같음 | 같음 | 보통: READ_ONLY. 단일: INVALID(롤백에 기댐), 0행 |
+| `comparePlans`(`actual=true`) | 분류기 → `requireReadOnly` | 위와 같음 | 같음 | INVALID, 0행 |
+| `runLibraryQuery`(저장된 쿼리) | 분류기(읽기면 읽기 전용, 아니면 쓰기) | 위와 같음 | 같음 | READ_ONLY, 0행 |
+| `explainQuery`, `validateSql`(서버 확인) | 분류기(EXPLAIN만 보냄) | 위와 같음 | 실행하지 않음, 0행 | 같음 |
+| `runSql`, `runScript` | 실행기 `READ_ONLY` | - | READ_ONLY, 0행 | 같음 |
+
+- 단일 연결의 전: 전환을 보낸 읽기 도구 8개(`runReadOnlySql`, `sampleRows`, `countRows`, `compareQueryResults`, `exportData`, `getActualPlan`,
+  `comparePlans`, `runLibraryQuery`) 뒤마다 쿼리 창 프로시저 호출이 1행씩 썼다. 후: 0행.
+- 쓰기 가능한 연결: 전환을 읽기 전용 쪽(`'on'`)으로 보낸 읽기 도구는 전·후 모두 실행되고, 단일 연결에서는 공유 세션이 읽기 전용으로 바뀐다(위 "남은 것").
+- MariaDB·MySQL(`SET SESSION TRANSACTION READ WRITE`, `SET @@session.transaction_read_only = 0`, 실행형 주석, `SET STATEMENT … FOR SELECT`), Oracle
+  (`SET TRANSACTION READ WRITE`), SQL Server(`SET TRANSACTION ISOLATION LEVEL …`)는 전·후 모두 INVALID.
+- 분류기 답 538문장(1,076줄: 읽기 도구 판단과 `validateSql`)을 두 빌드에 넣어 18줄이 달랐다. 16줄은 위 전환 8문장의 두 답이고, 2줄은 MariaDB·MySQL 실행형
+  주석의 같은 거절에서 해석기 예외 문구만 다르다(JVM이 반복되는 예외의 문구를 생략한 것, 판단은 같음).
+- 끝에 열린 트랜잭션은 PostgreSQL·MariaDB·MySQL·Oracle 모두 0.
 
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
@@ -2355,6 +2399,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-12 읽기 도구가 세션을 읽기·쓰기로 바꾸는 문장을 거절(앱 변경 332, `chromite/agent-read-tool-switch`): 분류기가 다른 경로와 같은 판단
+  `SQLReadOnlyCheck.hasReadWriteSwitch`를 물음. 위 "읽기 도구의 읽기·쓰기 전환". 전에는 "단일 연결" PostgreSQL 연결에서 `SELECT set_config(…)`가 공유 세션을
+  읽기·쓰기로 남겨 쿼리 창의 프로시저 호출이 썼다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모델이 쓴 SQL을 받는 읽기 도구 `runReadOnlySql`,
+  `sampleRows`, `countRows`, `compareQueryResults`, `exportData`, `createView`, `explainQuery`·`getActualPlan`·`comparePlans`, `validateSql`, `runLibraryQuery`·
+  `runMonitoringChecks`, 그리고 `set_config` 문장의 `runSql`·`runScript` 확인 수준)
 - 2026-12-10 SQLite에서 에이전트가 보낸 `COMMIT`·`ROLLBACK`(`runSql`, `runScript`) 뒤 트랜잭션을 다시 시작하고 끝을 글대로 기록하며, 공유 세션
   알림은 마지막 끝 뒤의 문장만 셈(앱 변경 315, `chromite/sqlite-transaction-end-by-statement`): 위 "공유 세션의 작업과 기록"의 "호출 안의 끝". 전에는
   공유 세션의 뒤 사용자 문장이 모르게 커밋됐고, 결과는 커밋한 `COMMIT` 뒤에도 `transactionOpen` true와 "not committed"였다. 측정은
