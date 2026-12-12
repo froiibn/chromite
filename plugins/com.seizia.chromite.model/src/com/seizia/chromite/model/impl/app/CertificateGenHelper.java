@@ -26,7 +26,6 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 import java.math.BigInteger;
-import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -36,55 +35,16 @@ import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
-import javax.net.ssl.SSLEngine;
-import javax.net.ssl.X509ExtendedTrustManager;
-import javax.net.ssl.X509TrustManager;
 
 /**
  * Here are some cert gen helpers.
  * Originally taken from https://stackoverflow.com/questions/1615871/creating-an-x509-certificate-in-java-without-bouncycastle
+ *
+ * Change history:
+ * - 2026-12-12 Removed NON_VALIDATING_TRUST_MANAGERS, a trust manager that accepted every certificate: its only
+ *   users were SSLHandlerTrustStoreImpl methods that nothing called.
  */
 public class CertificateGenHelper {
-
-    // FIXME: Not secure at all!!!
-    // However some people need to use self-signed and untrusted server.
-    // Crap.
-    public static final X509TrustManager[] NON_VALIDATING_TRUST_MANAGERS = new X509TrustManager[] {
-        new X509ExtendedTrustManager() {
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-
-            public void checkClientTrusted(X509Certificate[] certs, String authType) {
-                // do nothing
-            }
-
-            public void checkServerTrusted(X509Certificate[] certs, String authType) {
-                // do nothing
-            }
-
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) {
-                // do nothing
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) {
-                // do nothing
-            }
-
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {
-                // do nothing
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {
-                // do nothing
-            }
-
-        }
-    };
 
     /**
      * Create a self-signed X.509 Certificate
