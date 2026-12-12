@@ -48,7 +48,8 @@ import java.util.Set;
  * <ul>
  *     <li>판단은 앱 변경 213에서 쿼리 창에 둔 것 그대로다: {@link SQLQuery#isMutatingStatement()}, {@link SQLQuery#isTruncate()}, DROP
  *     ({@link #isDrop}), LSM 파서가 객체 작업으로 읽는 문장({@link SQLObjectOperationRecognizer#recognizeAll}), GRANT·REVOKE·DENY. 그 밖의 문장
- *     (프로시저 호출, 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은 읽기 전용 설정이 막을 수 없다(사용자 결정 2026-12-02).</li>
+ *     (프로시저 호출, 동적 SQL, 다른 방언의 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은 읽기 전용 설정이 막을 수 없다(사용자 결정 2026-12-02).
+ *     T-SQL 블록과 조건 안의 문장은 아래 T-SQL 판단으로 본다.</li>
  *     <li>ui.swing에 있던 판단을 모델로 옮겼다(앱 변경 234). SQL 스크립트 작업(data.transfer {@code scriptExecute})은 모델의
  *     {@link SQLScriptProcessor}로 문장을 보내므로 ui.swing의 검사를 부를 수 없었고, 그래서 읽기 전용 연결에서도 문장을 그대로 보냈다.
  *     한 곳에 두어 쿼리 창과 작업의 판단이 갈라지지 않게 한다. 거절 글({@link #getRefusedMessage})도 하나다.</li>
@@ -62,7 +63,12 @@ import java.util.Set;
  *     ({@code SELECT 1 INSERT INTO t …}). JSQLParser는 그런 글에 형식을 주지 않거나 다음 문장을 별칭으로 읽어 SELECT로 준다({@code SELECT 1 DELETE FROM t}).
  *     그래서 이 방언만, 형식과 관계없이 첫 문장 뒤의 문장 머리도 판단한다({@link #hasWritingNextStatement}). 머리로 보는 낱말은 T-SQL이 예약해
  *     따옴표 없는 이름이 될 수 없는 쓰는 문장의 첫 낱말뿐이고, 함수 호출·{@code FOR UPDATE}·{@code MERGE JOIN} 힌트·한정 이름의 일부는 빼므로 읽는 글은
- *     그대로다. 블록과 조건({@code BEGIN … END}, IF, WHILE)은 그 안을 판단하지 않고 보낸다(사용자 결정 2026-12-02). 다른 방언은 구분자가 있어야 해 바뀌지 않는다.</li>
+ *     그대로다. 블록과 조건({@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, IF … ELSE, WHILE, 레이블)의 낱말은 머리가 아니고 훑기를 멈추지도
+ *     않아, 그 안과 그 뒤의 문장도 블록 밖에서 첫 문장 뒤에 쓴 문장과 같은 머리로 판단한다(사용자 결정 2026-12-12). 판단이 따로 있지 않고
+ *     같은 훑기 하나다. 그 머리 판단에는 첫 문장이 아닌 자리의 {@code SELECT … INTO 표}({@link #isSelectIntoTable})와 Service Broker 문장
+ *     ({@link #isServiceBrokerStatement})도 든다. 세션에만 있는 {@code #임시 표}로의 {@code SELECT … INTO}는 그 자리에서 보낸다(읽는 스크립트가
+ *     중간 결과를 담음). 문자열은 보지 않으므로 {@code EXEC('…')}, {@code sp_executesql}, 프로시저 호출은 블록 안에서도 보낸다(결정 2026-12-02).
+ *     다른 방언은 구분자가 있어야 해 바뀌지 않고, 그 블록(PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC})은 그대로 보낸다.</li>
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스나 서버 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행
  *     계획만 쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN, T-SQL {@code UPDATE STATISTICS})은 보낸다. 세션 설정(SET, USE, ALTER SESSION)도
  *     보낸다. 다른 세션이 보는 서버의 것을 바꾸는 명령(KILL, CHECKPOINT, FLUSH, 복제, 백업·복원, 플러그인, 다른 세션의 준비된 트랜잭션)은
@@ -120,6 +126,12 @@ import java.util.Set;
  *   ASSOCIATE는 STATISTICS가 뒤따를 때만(Hive·Spark {@code ADD JAR}, DuckDB {@code INSTALL}, DB2 {@code ASSOCIATE LOCATORS}는 세션만 바꿈),
  *   FLUSH는 STATISTICS가 아닐 때만(Exasol {@code FLUSH STATISTICS}는 통계만),
  *   CHECK는 {@code FOR UPGRADE} 짝일 때만({@code CHECK TABLE upgrade}), DBCC 인자는 둘째부터 봄({@code DBCC CHECKTABLE(clear)})
+ * - 2026-12-12 {@link #hasWritingNextHead}가 T-SQL 블록과 조건(BEGIN, IF, WHILE)에서 훑기를 멈추지 않고, 첫 문장이 아닌 자리의
+ *   {@code SELECT … INTO 표}(전역 {@code ##t} 포함, {@code #t} 제외, {@link #isSelectIntoTable})와 Service Broker 꼴({@code SEND ON CONVERSATION},
+ *   {@code MOVE}·{@code END CONVERSATION}, {@code RECEIVE * FROM}·{@code TOP (n)}·{@code @v =}, {@link #isServiceBrokerStatement})도 머리로 판단.
+ *   {@code IF 1 = 1 INSERT …}, {@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, WHILE 안의 쓰기와 그런 블록 뒤의 문장이 읽기 전용 SQL Server
+ *   연결에서 실행·커밋됐고 {@code IF 1 = 1 SELECT … INTO t}가 표를 만들었다(앱 변경 320 셋째, 사용자 결정 2026-12-12,
+ *   docs/chromite/swing-sql-exec-safety.md "T-SQL 블록과 조건 안의 문장")
  */
 public final class SQLReadOnlyCheck {
 
@@ -145,13 +157,20 @@ public final class SQLReadOnlyCheck {
     private static final Set<String> SIGNATURE_WORDS = Set.of("SIGNATURE", "COUNTER"); //$NON-NLS-1$ //$NON-NLS-2$
 
     // T-SQL words that start a statement changing data, objects, settings or permissions (isWritingHead, startsWithPermissionWord)
-    // and that T-SQL reserves, so no unquoted name or alias can be one of them: at the top level after the first statement they
-    // start the next statement (hasWritingNextStatement). DISABLE and ENABLE are not reserved, but they count only before the
-    // reserved TRIGGER. UPDATE STATISTICS, RESTORE HEADERONLY and reading DBCC sub-commands start there too but are not changes
+    // and that T-SQL reserves, so no unquoted name or alias can be one of them: at the top level after the first word, also
+    // inside blocks and conditions, they start a statement (hasWritingNextStatement). DISABLE and ENABLE are not reserved, but
+    // they count only before the reserved TRIGGER; SEND, RECEIVE, MOVE and END only in the Service Broker forms that no
+    // alias can be followed by (isServiceBrokerStatement). SELECT counts only with INTO a table (isSelectIntoTable).
+    // UPDATE STATISTICS, RESTORE HEADERONLY and reading DBCC sub-commands start there too but are not changes
     private static final Set<String> TSQL_WRITING_HEADS = Set.of(
         "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER", "BULK", "SET", "DISABLE", "ENABLE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
         "GRANT", "REVOKE", "DENY", "BACKUP", "RESTORE", "RECONFIGURE", "SHUTDOWN", "KILL", "CHECKPOINT", "DBCC", "WRITETEXT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
-        "UPDATETEXT", "ADD"); //$NON-NLS-1$ //$NON-NLS-2$
+        "UPDATETEXT", "ADD", "SELECT", "SEND", "RECEIVE", "MOVE", "END"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+
+    // T-SQL words that end the select list of a SELECT, where its INTO clause stands (isSelectIntoTable); the next SELECT is
+    // another statement or a branch of a UNION and is judged by itself
+    private static final Set<String> TSQL_SELECT_LIST_END_WORDS = Set.of(
+        "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "EXCEPT", "INTERSECT", "OPTION", "FOR", "SELECT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
 
     // SQL Server DBCC sub-commands that only read or check (DBCC HELP('?') of SQL Server 2022 lists the documented ones):
     // the only ones sent on a read-only connection (isWritingDbcc). Unknown and undocumented sub-commands are refused
@@ -201,12 +220,6 @@ public final class SQLReadOnlyCheck {
 
     // The option of SQL Server RESTORE VERIFYONLY that writes the backup history
     private static final Set<String> LOAD_HISTORY = Set.of("LOADHISTORY"); //$NON-NLS-1$
-
-    // T-SQL words that start a block or a condition (BEGIN … END, BEGIN TRY, IF, WHILE): the statements in them are not judged
-    private static final Set<String> TSQL_BLOCK_WORDS = Set.of("BEGIN", "IF", "WHILE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
-    // The words after BEGIN that make it a transaction statement, not a block
-    private static final Set<String> TSQL_TRANSACTION_WORDS = Set.of("TRAN", "TRANSACTION", "DISTRIBUTED"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     // The words that give the direction of a PostgreSQL COPY
     private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -460,9 +473,9 @@ public final class SQLReadOnlyCheck {
      * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}),
      * and the statement after MariaDB {@code SET STATEMENT … FOR} when it does ({@link #hasWritingSetStatementTarget}).
      * All of them judge the statement as the server runs it ({@link #getExecutedQuery}): the content of a comment the server
-     * runs is statement text.
-     * Statements none of these classify (procedure calls, blocks, statements of other kinds) go to the server, which then
-     * decides by the driver's read-only setting: what a called procedure does cannot be seen here.
+     * runs is statement text. In the T-SQL family the statements inside blocks and conditions count too.
+     * Statements none of these classify (procedure calls, dynamic SQL, blocks of other dialects, statements of other kinds)
+     * go to the server, which then decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         SQLQuery executed = getExecutedQuery(dataSource, query);
@@ -692,10 +705,13 @@ public final class SQLReadOnlyCheck {
      *     their options: a writing one is a change ({@link #isWritingExplained});</li>
      *     <li>COPY whose direction word at the top level (outside parentheses) is FROM (PostgreSQL loads rows); COPY … TO reads;</li>
      *     <li>WITH: the head of the statement after the CTE list, or the head of a CTE body (PostgreSQL data-changing CTE),
-     *     judged by the same rule. A reading CTE has SELECT (or VALUES, a nested reading WITH) in both places.</li>
+     *     judged by the same rule. A reading CTE has SELECT (or VALUES, a nested reading WITH) in both places;</li>
+     *     <li>in T-SQL, SELECT with INTO a table other sessions see ({@link #isSelectIntoTable}). The parser types a first
+     *     {@code SELECT … INTO} itself; this one is for the statements {@link #hasWritingNextStatement} finds after it.</li>
      * </ul>
      * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER SESSION) are not
-     * changes here and still go to the server (user decision 2026-12-02), and so do statements that only lock or only
+     * changes here and still go to the server (user decision 2026-12-02; the statements inside a T-SQL block are judged by
+     * {@link #hasWritingNextStatement}), and so do statements that only lock or only
      * write statistics or a plan (LOCK, ANALYZE, HANDLER, Oracle {@code EXPLAIN PLAN}, UPDATE STATISTICS, LOAD INDEX,
      * BACKUP STAGE; user decision 2026-12-11).
      */
@@ -746,6 +762,7 @@ public final class SQLReadOnlyCheck {
                 yield direction >= 0 && nextWord(text, direction).equals("FROM"); //$NON-NLS-1$
             }
             case "WITH" -> isWritingWith(text, end, nesting, transactSql); //$NON-NLS-1$
+            case "SELECT" -> transactSql && isSelectIntoTable(text, end); //$NON-NLS-1$
             default -> false;
         };
     }
@@ -1034,11 +1051,13 @@ public final class SQLReadOnlyCheck {
 
     /**
      * In the T-SQL family (SQL Server, Azure SQL, Sybase: the dialects with batch delimiters, {@code GO}), whether the text
-     * holds, after its first statement, another statement that changes data, objects, settings or permissions. T-SQL needs
-     * no separator between statements, so the parser's statement ({@code SELECT 1 INSERT INTO t …}) may be several. JSQLParser
-     * gives such texts no type, or reads the next statement into the first ({@code SELECT 1 DELETE FROM t} is a SELECT with
-     * the alias DELETE), and the server runs them all. The judgement does not depend on the type the parser gave. Other
-     * dialects need a separator and are not judged here.
+     * holds, after its first statement or inside a block or condition, another statement that changes data, objects,
+     * settings or permissions. T-SQL needs no separator between statements, so the parser's statement
+     * ({@code SELECT 1 INSERT INTO t …}, {@code IF @x = 1 DELETE FROM t}, {@code BEGIN … END}) may be several. JSQLParser
+     * gives such texts no type, reads them as an {@code IfElseStatement} or {@code Block} whose statements no check looks
+     * into, or reads the next statement into the first ({@code SELECT 1 DELETE FROM t} is a SELECT with the alias DELETE),
+     * and the server runs them all. The judgement does not depend on the type the parser gave. Other dialects need a
+     * separator and are not judged here; their blocks (PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC}) are still sent.
      */
     private static boolean hasWritingNextStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         SQLDialect dialect = dataSource.getSQLDialect();
@@ -1052,17 +1071,23 @@ public final class SQLReadOnlyCheck {
     /**
      * Whether a word at the top level (outside parentheses, strings, quoted names and comments) after the first word from
      * {@code from} on starts a statement that changes data, objects, settings or permissions: one of
-     * {@link #TSQL_WRITING_HEADS} judged by {@link #isWritingHead} or {@link #startsWithPermissionWord}. These words are
-     * reserved in T-SQL, so outside a name they are a statement head, except where a statement holds them:
+     * {@link #TSQL_WRITING_HEADS} judged by {@link #isWritingHead} or {@link #startsWithPermissionWord}. Most of these words
+     * are reserved in T-SQL, so outside a name they are a statement head, except where a statement holds them:
      * <ul>
      *     <li>a function call, the word before an opening parenthesis ({@code UPDATE(col)} in a trigger);</li>
-     *     <li>a word right after FOR (cursor {@code FOR UPDATE}, trigger {@code FOR INSERT});</li>
+     *     <li>a word right after FOR (cursor {@code FOR UPDATE}, trigger {@code FOR INSERT}, {@code CURSOR FOR SELECT});</li>
      *     <li>the join hint MERGE before JOIN ({@code INNER MERGE JOIN});</li>
      *     <li>a part of a qualified name ({@code t.update}).</li>
      * </ul>
-     * Blocks and conditions are still sent (user decision 2026-12-02): a text that starts with BEGIN (not BEGIN TRAN),
-     * IF or WHILE is not judged, and the judgement stops at such a word, because the statements after it belong to the
-     * block or the condition as far as the text can tell without a parser.
+     * SELECT counts only with an INTO clause whose target is a table other sessions see ({@link #isSelectIntoTable}): the
+     * parser judges such a SELECT only when it is the first statement (user decision 2026-12-12). SEND, RECEIVE, MOVE and
+     * END count only in the Service Broker forms no alias can stand before ({@link #isServiceBrokerStatement}).
+     * The words of blocks and conditions ({@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, IF, ELSE, WHILE, labels) are
+     * not heads and do not end the scan, so a statement inside them, or after them, is judged by the same heads as one
+     * written after the first statement outside a block (user decision 2026-12-12; until then the scan stopped at BEGIN,
+     * IF and WHILE and their statements were sent). A text that starts with such a word is judged from its second word on.
+     * Strings stay unjudged: what {@code EXEC('…')} or {@code sp_executesql} runs and what a called procedure does are
+     * sent (user decision 2026-12-02).
      */
     private static boolean hasWritingNextHead(@NotNull String text, int from) {
         int first = skipSpaceAndComments(text, from);
@@ -1087,9 +1112,6 @@ public final class SQLReadOnlyCheck {
                 int end = wordEnd(text, i);
                 if (depth == 0 && !isNamePart(text, i, end)) {
                     String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
-                    if (TSQL_BLOCK_WORDS.contains(word) && !(word.equals("BEGIN") && TSQL_TRANSACTION_WORDS.contains(nextWord(text, end)))) { //$NON-NLS-1$
-                        return false;
-                    }
                     if (i != first && TSQL_WRITING_HEADS.contains(word) && isNextStatementHead(text, word, previous, end)
                         && (isWritingHead(text, i, 0, true) || startsWithPermissionWord(text, i))) {
                         return true;
@@ -1106,15 +1128,123 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * Whether the reserved word ending at {@code end} starts a statement rather than standing in one (see
-     * {@link #hasWritingNextHead}): not a function call, not after FOR, not the join hint MERGE JOIN.
+     * Whether the word ending at {@code end} starts a statement rather than standing in one (see
+     * {@link #hasWritingNextHead}): not a function call (SELECT is never one: {@code SELECT (SELECT …) AS a INTO t}),
+     * not after FOR, not the join hint MERGE JOIN, and SEND, RECEIVE, MOVE and END only as Service Broker statements
+     * ({@link #isServiceBrokerStatement}).
      */
     private static boolean isNextStatementHead(@NotNull String text, @NotNull String word, @NotNull String previous, int end) {
         int next = skipSpaceAndComments(text, end);
-        if (next < text.length() && text.charAt(next) == '(' || previous.equals("FOR")) { //$NON-NLS-1$
+        if (next < text.length() && text.charAt(next) == '(' && !word.equals("SELECT") || previous.equals("FOR")) { //$NON-NLS-1$ //$NON-NLS-2$
             return false;
         }
-        return !(word.equals("MERGE") && nextWord(text, end).equals("JOIN")); //$NON-NLS-1$ //$NON-NLS-2$
+        return switch (word) {
+            case "MERGE" -> !nextWord(text, end).equals("JOIN"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "SEND", "RECEIVE", "MOVE", "END" -> isServiceBrokerStatement(text, word, end); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            default -> true;
+        };
+    }
+
+    /**
+     * SQL Server Service Broker statements ({@code word} ending at {@code end}) told apart from a name: SEND, RECEIVE and
+     * MOVE are not reserved and may be an alias, and END may close a CASE whose alias is {@code conversation}
+     * ({@code CASE … END conversation FROM t}). What follows decides, as nothing that follows an alias can stand there:
+     * <ul>
+     *     <li>{@code SEND ON CONVERSATION}, {@code MOVE CONVERSATION} and {@code END CONVERSATION} followed by a
+     *     conversation handle: a variable, a string ({@code N'…'} too) or, for SEND, a parenthesized list of handles;</li>
+     *     <li>{@code RECEIVE * FROM}, {@code RECEIVE TOP (n)} and {@code RECEIVE @v = column}. A RECEIVE that starts with a
+     *     column name ({@code RECEIVE message_body FROM q}) is still sent: after an alias {@code receive} a statement
+     *     may start with a word that is not reserved either ({@code SELECT * FROM t receive THROW 50000, 'x', 1}).</li>
+     * </ul>
+     */
+    private static boolean isServiceBrokerStatement(@NotNull String text, @NotNull String word, int end) {
+        if (word.equals("RECEIVE")) { //$NON-NLS-1$
+            int next = skipSpaceAndComments(text, end);
+            char c = charAt(text, next);
+            if (c == '*') {
+                // a column receive times something (SELECT receive * 2 FROM t) is not followed by FROM
+                return nextWord(text, next + 1).equals("FROM"); //$NON-NLS-1$
+            }
+            if (c == '@') {
+                return charAt(text, skipSpaceAndComments(text, wordEnd(text, next))) == '=';
+            }
+            return nextWord(text, end).equals("TOP") && charAt(text, skipSpaceAndComments(text, wordEnd(text, next))) == '('; //$NON-NLS-1$
+        }
+        int i = end;
+        if (word.equals("SEND")) { //$NON-NLS-1$
+            if (!nextWord(text, i).equals("ON")) { //$NON-NLS-1$
+                return false;
+            }
+            i = wordEnd(text, skipSpaceAndComments(text, i));
+        }
+        if (!nextWord(text, i).equals("CONVERSATION")) { //$NON-NLS-1$
+            return false;
+        }
+        int handle = skipSpaceAndComments(text, wordEnd(text, skipSpaceAndComments(text, i)));
+        char c = charAt(text, handle);
+        return c == '@' || c == '\'' || c == '(' && word.equals("SEND") //$NON-NLS-1$
+            || (c == 'N' || c == 'n') && charAt(text, handle + 1) == '\'';
+    }
+
+    /**
+     * T-SQL {@code SELECT … INTO table} after SELECT (ending at {@code end}): an INTO at the top level of its select list
+     * (before FROM, WHERE, GROUP, HAVING, ORDER, a set operator, OPTION, FOR or the next SELECT; outside parentheses,
+     * strings, quoted names and comments; a {@code ;} ends the statement) whose target is a table the statement creates.
+     * The target is not one when it is a variable ({@code FETCH … INTO @v} after a SELECT without FROM) or a local
+     * temporary table ({@code #t}, also quoted): that one lives in the session only, and a reading script may fill it.
+     * A global temporary table ({@code ##t}) is one: other sessions see it.
+     */
+    private static boolean isSelectIntoTable(@NotNull String text, int end) {
+        int depth = 0;
+        int i = end;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '(' || c == ')') {
+                depth += c == '(' ? 1 : -1;
+                if (depth < 0) {
+                    return false;
+                }
+                i++;
+            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                i = quotedEnd(text, i);
+            } else if (c == ';' && depth == 0) {
+                return false;
+            } else if (isWordStart(c)) {
+                int after = wordEnd(text, i);
+                if (depth == 0 && !isNamePart(text, i, after)) {
+                    String word = text.substring(i, after).toUpperCase(Locale.ENGLISH);
+                    if (word.equals("INTO")) { //$NON-NLS-1$
+                        return isCreatedTable(text, after);
+                    }
+                    if (TSQL_SELECT_LIST_END_WORDS.contains(word)) {
+                        return false;
+                    }
+                }
+                i = after;
+            } else {
+                i++;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the target of an INTO ending at {@code from} is a table that other sessions see: not a variable, not a local
+     * temporary table ({@code #t}, {@code [#t]}); a global one ({@code ##t}) and any other name are.
+     */
+    private static boolean isCreatedTable(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        char c = charAt(text, start);
+        if (start >= text.length() || c == '@') {
+            return false;
+        }
+        int name = c == '[' || c == '"' ? start + 1 : start;
+        return charAt(text, name) != '#' || text.startsWith("##", name); //$NON-NLS-1$
     }
 
     /**

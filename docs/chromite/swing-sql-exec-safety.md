@@ -165,7 +165,8 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
   **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기가 실행된다.
   PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안). 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`)은
-  앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장").
+  앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장"). T-SQL 블록·조건 안의 쓰기는 2026-12-12부터 판단한다(아래 "T-SQL 블록과 조건
+  안의 문장"). Oracle·다른 방언의 블록과 동적 SQL(`EXEC('…')`)은 그대로 보낸다.
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
   (`ObjectMaintenanceCommands`, Object Explorer의 TRUNCATE·트리거·컴파일 등. 유지 관리 대화상자와 네이티브 도구는 아래 "읽기 전용 연결의 작업 거절"), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
@@ -803,8 +804,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
   - **T-SQL만.** 방언이 배치 구분자(GO)를 선언하면 T-SQL로 본다(`SQLDialect.getBatchDelimiters()`). SQL Server(Azure 포함)와 Sybase 방언만 선언한다.
     드라이버 ID를 쓰지 않았다. 구문 관리자의 배치 구분자는 "네이티브 구분자 무시" 설정으로 비므로 쓰지 않았다(설정은 편집기가 나누는 방식만 바꾸고
     서버가 실행하는 것은 바꾸지 않는다). PostgreSQL·MySQL·MariaDB·Oracle 방언은 배치 구분자를 선언하지 않으므로 판단이 바뀌지 않는다.
-  - **블록과 조건은 그대로 보낸다(사용자 결정 2026-12-02).** 괄호 밖에서 `BEGIN`(뒤가 TRAN·TRANSACTION·DISTRIBUTED가 아닐 때), `IF`, `WHILE`을 만나면
-    훑기를 멈춘다. 그래서 블록·조건 안의 쓰기, 그리고 블록·조건 뒤의 문장은 판단하지 않는다(아래 표).
+  - **블록과 조건.** 이 변경 때는 괄호 밖에서 `BEGIN`(뒤가 TRAN·TRANSACTION·DISTRIBUTED가 아닐 때), `IF`, `WHILE`을 만나면 훑기를 멈춰
+    블록·조건 안과 뒤의 문장을 판단하지 않았다(사용자 결정 2026-12-02, 아래 표). 2026-12-12 결정으로 멈추지 않는다(아래 "T-SQL 블록과 조건 안의 문장").
   - 예약어인 서버 명령 BACKUP, RESTORE, RECONFIGURE, SHUTDOWN, KILL, CHECKPOINT, DBCC, WRITETEXT, UPDATETEXT, ADD도 다음 문장의 머리로 본다
     (아래 "DBCC와 서버 명령"). 따로 쓴 문장과 같은 판단이라 읽는 DBCC·`RESTORE HEADERONLY`·`UPDATE STATISTICS`는 이어 써도 보낸다.
 - **쓰는 곳.** 판단은 `SQLReadOnlyCheck.hasWritingStatement` 하나이고 쿼리 창(`SqlExecutionSafety.checkReadOnly`: F5, `@include`, Query Library 예약 실행,
@@ -842,7 +843,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
 - 읽기 전용이 아닌 SQL Server 연결: 같은 쓰는 글을 전·후 모두 보냈고 행 수가 같았다.
 - PostgreSQL 17, MariaDB 11.8, Oracle 26ai(1521) 읽기 전용: 앱 변경 279의 판단 96개가 전·후 같고, SELECT 한 개는 전·후 모두 실행됐다.
 
-블록·조건·동적 SQL 안의 쓰기(SQL Server 읽기 전용, 사용자 결정 2026-12-02로 보냄, 전·후 같음):
+블록·조건·동적 SQL 안의 쓰기(SQL Server 읽기 전용, 사용자 결정 2026-12-02로 보냄, 전·후 같음; 동적 SQL 밖의 줄은 2026-12-12부터 거절,
+아래 "T-SQL 블록과 조건 안의 문장"):
 
 | 글 | 파서 | 판단 | 서버에서 일어난 일 |
 |---|---|---|---|
@@ -1054,7 +1056,8 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 실행됐고(식별 값이 바뀜), `KILL`, `CHECKPOINT`, `RECONFIGURE`, `BACKUP`·`RESTORE`, MySQL·MariaDB `FLUSH`·`SET GLOBAL`·복제 명령 등도 앱이 보냈다
 (서버의 읽기 전용은 이들 대부분을 막지 않는다). 사용자 결정(2026-12-12 "권장대로"): `DBCC`는 읽기만 하는 하위 명령의 허용 목록만 보내고, 데이터·개체·
 데이터베이스나 서버 설정을 바꾸는 나머지 문장도 거절한다. 선은 앱 변경 279 그대로다: 다른 세션이 보는 서버의 것을 바꾸면 거절, 통계나 실행 계획만
-쓰면 보냄, 세션 설정과 프로시저 호출·블록은 보냄. 블록·IF·WHILE·`EXEC('…')` 안의 쓰기는 판단하지 않는다.
+쓰면 보냄, 세션 설정과 프로시저 호출·블록은 보냄. 이 변경 때는 블록·IF·WHILE·`EXEC('…')` 안의 쓰기를 판단하지 않았다(T-SQL 블록·조건 안은
+2026-12-12부터 판단, 아래 "T-SQL 블록과 조건 안의 문장").
 
 - **근본 원인(276·279와 같음).** 이 문장들은 JSQLParser가 형식을 주지 않고(UNKNOWN) 머리 말 목록(`WRITING_WORDS`와 두 낱말 규칙)에도 없었다.
   Oracle `ROLLBACK FORCE 'id'`는 파서가 ROLLBACK 형식을 주어 머리 말 판단을 타지 않았다. 표는 다섯 서버의 문장 목록(MariaDB 11.8·MySQL 8.4
@@ -1090,7 +1093,8 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
     | `DBCC` | 아래 허용 목록 밖의 하위 명령, 고치는 인자 | 아래 허용 목록 |
 
   - T-SQL 다음 문장 머리(`TSQL_WRITING_HEADS`): 예약어인 BACKUP, RESTORE, RECONFIGURE, SHUTDOWN, KILL, CHECKPOINT, DBCC, WRITETEXT, UPDATETEXT, ADD를 더했다.
-    SEND, RECEIVE, MOVE, END는 예약어가 아니거나(END는 CASE … END) 이름·별칭이 될 수 있어 넣지 않았다.
+    SEND, RECEIVE, MOVE, END는 예약어가 아니거나(END는 CASE … END) 이름·별칭이 될 수 있다. 지금 목록에는 이 넷과 SELECT도 있지만 별칭 뒤에 올 수
+    없는 Service Broker 꼴과 `SELECT … INTO 표`일 때만 머리다(아래 "T-SQL 블록과 조건 안의 문장").
   - 방언마다 뜻이 다른 낱말은 UPDATE STATISTICS 하나이고, T-SQL인지(방언의 배치 구분자, `isTransactSql`)만 본다. 새 방언 속성과 드라이버 ID는 쓰지 않았다.
 - **DBCC 허용 목록(`READING_DBCC`, `isWritingDbcc`).** 하위 명령 뒤 첫 괄호의 둘째 인자부터를 문자열·주석 밖에서 읽는다. 첫 인자는 데이터베이스·표·제약 이름이고
   REPAIR_*·FIX·CLEAR·NORESEED는 어느 하위 명령에서도 첫 인자가 아니므로, 따옴표 없는 표 이름 `clear`·`fix`(`DBCC CHECKTABLE(clear)`)는 이름으로 본다.
@@ -1155,7 +1159,8 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 - **그대로 보내는 것.** 세션 설정(SET, USE, `ALTER SESSION`, `SET ROLE`, `EXECUTE AS`·`REVERT`·`SETUSER`, `OPEN`·`CLOSE MASTER KEY`·`SYMMETRIC KEY`),
   잠금(LOCK, `LOCK INSTANCE FOR BACKUP`, HANDLER, `SELECT … FOR UPDATE`), 통계·계획(ANALYZE, EXPLAIN, `EXPLAIN PLAN`, `UPDATE STATISTICS`), 진단(SHOW, HELP,
   CHECKSUM TABLE, `CHECK TABLE`, 읽는 DBCC, `RESTORE HEADERONLY`), `WAITFOR`, `GET CONVERSATION GROUP`, `LISTEN`·`UNLISTEN`, PostgreSQL `LOAD '라이브러리'`·`PREPARE`,
-  프로시저 호출과 블록(EXEC, CALL, DO, BEGIN … END), 읽기 전용이 아닌 연결의 모든 문장.
+  프로시저 호출과 동적 SQL(EXEC, CALL, `EXEC('…')`), 다른 방언의 블록(DO, PL/SQL `BEGIN … END`; T-SQL 블록 안의 문장은 아래 "T-SQL 블록과 조건 안의 문장"),
+  읽기 전용이 아닌 연결의 모든 문장.
 - **다른 판단 사용처.** 쿼리 창의 위험한 문 확인(`SqlExecutionSafety.confirmDangerousStatements`)은 `isDrop`과 `SQLQuery`만 써서 바뀌지 않는다.
   Chromite Agent 도구의 분류(`model.ai.tools`)는 `SQLReadOnlyCheck`를 부르지 않아 바뀌지 않는다. 바뀌는 것은 읽기 전용 거절(`getRefusal`)을 부르는 모든 길이다
   (위 "읽기·쓰기 전환을 모든 경로에서 거절"의 표).
@@ -1201,6 +1206,92 @@ MariaDB 11.8(MariaDB 드라이버), MySQL 8.4(Connector/J), Oracle(포트 1521),
   `DBCC CHECKIDENT(noreseed)`, `DBCC SQLPERF('…', CLEAR)`는 거절 글이고 보내지 않았다.
 - Sybase·Azure SQL·TiDB는 서버가 없어 확인하지 못했다. 판단은 같은 방언 속성(배치 구분자, MySQL 방언)을 따른다.
 - 끝난 뒤 열린 트랜잭션은 다섯 DB 모두 0. 시험 데이터베이스와 표는 지우고 카탈로그에서 없음을 확인했다.
+
+## T-SQL 블록과 조건 안의 문장 (2026-12-12, 앱 변경 320 셋째)
+
+읽기 전용 SQL Server 연결에서 블록이나 조건 안에 쓴 쓰는 문장(`IF 1 = 1 INSERT …`, `BEGIN … END`, `BEGIN TRY … END CATCH`, `WHILE … BEGIN UPDATE … END`)과
+그런 블록 뒤에 이어 쓴 문장, 첫 문장이 아닌 자리의 `SELECT … INTO 표`(`IF 1 = 1 SELECT … INTO t`, `SELECT 1 SELECT … INTO t`)가 서버로 가 실행·커밋됐다.
+SQL Server에는 앱이 기댈 읽기 전용 세션이 없다. 사용자 결정(2026-12-12): 블록·조건 안과 첫 문장 뒤에 글로 보이는 쓰는 문장은 그 문장만 쓴 글처럼
+거절한다. `EXEC('…')`·`sp_executesql`의 문자열과 프로시저 호출은 그대로 보낸다(결정 2026-12-02: 판단이 볼 수 없는 것은 보낸다).
+
+- **근본 원인.** T-SQL의 첫 문장 뒤 문장 머리 훑기(`SQLReadOnlyCheck.hasWritingNextHead`, 앱 변경 320)에 두 가지 빈틈이 있었다.
+  - 괄호 밖의 `BEGIN`(TRAN 등이 아닐 때)·`IF`·`WHILE`에서 멈췄다. 첫 낱말이 그런 낱말이면 아무것도 판단하지 않았다. JSQLParser는 이런 글을
+    `IfElseStatement`·`Block`으로 읽거나 읽지 못하고(형식 UNKNOWN), 그 안의 문장은 어느 판단도 보지 않았다. 레이블·GOTO, 배치 구분자 뒤의 블록,
+    중첩 블록, TRY/CATCH, `IF … ELSE`가 모두 같은 원인이다.
+  - 첫 문장이 아닌 자리에서 SELECT의 INTO 절과 Service Broker 문장(SEND, RECEIVE, MOVE·END CONVERSATION)을 보지 않았다. 이것들은 첫 문장일 때만
+    파서(`SELECT … INTO`)나 두 낱말 규칙(Service Broker)이 잡았다.
+- **고친 것(`model.sql` `SQLReadOnlyCheck` 하나).** 훑기가 블록 낱말에서 멈추지 않는다(`TSQL_BLOCK_WORDS`, `TSQL_TRANSACTION_WORDS` 삭제). 블록·조건의
+  낱말(BEGIN, TRY, CATCH, IF, ELSE, WHILE, 레이블, 블록을 닫는 END)은 머리가 아니고, 그 안과 뒤의 낱말은 첫 문장 뒤에 이어 쓴 문장과 같은 머리 판단
+  (`isWritingHead`, `startsWithPermissionWord`)을 받는다. 머리 목록(`TSQL_WRITING_HEADS`)은 하나이고 블록용 목록은 따로 없다. 예외도 같다: 읽는 DBCC,
+  `UPDATE STATISTICS`, `RESTORE HEADERONLY`, 세션 SET, `SET @변수`, 그 세션의 `BEGIN TRAN`·`COMMIT`·`ROLLBACK`. 거절 글도 같다.
+- **머리 목록의 SELECT와 Service Broker 낱말.** 목록에는 예약어인 쓰는 문장의 첫 낱말과 함께 SELECT, SEND, RECEIVE, MOVE, END가 있고, 이 다섯은
+  아래 꼴일 때만 쓰는 문장이다.
+  - `SELECT … INTO 표`(`isSelectIntoTable`): SELECT 목록의 맨 위 수준(괄호·문자열·따옴표 이름·주석 밖)에서 FROM, WHERE, GROUP, HAVING, ORDER,
+    UNION·EXCEPT·INTERSECT, OPTION, FOR, 다음 SELECT, `;` 앞에 INTO가 있고 대상이 다른 세션도 보는 표일 때. 변수(`FETCH … INTO @v`가 FROM 없는
+    SELECT 뒤에 올 때)와 세션에만 있는 `#t`(`[#t]`도)는 아니다. 전역 임시 표 `##t`는 다른 세션이 보므로 표로 본다. `SELECT (SELECT …) AS a INTO t`처럼
+    괄호가 뒤따라도 SELECT는 함수 호출이 아니다. 커서의 `FOR SELECT`는 FOR 바로 뒤라 머리가 아니다.
+  - Service Broker(`isServiceBrokerStatement`): `SEND ON CONVERSATION`, `MOVE CONVERSATION`, `END CONVERSATION` 뒤에 대화 핸들(변수, 문자열,
+    SEND의 괄호 목록)이 올 때, `RECEIVE * FROM`, `RECEIVE TOP (n)`, `RECEIVE @v = 열`. SEND, RECEIVE, MOVE는 예약어가 아니어서 별칭이 될 수 있고
+    END는 블록과 CASE를 닫는다. 별칭이나 블록 끝 뒤에는 이런 것이 올 수 없다(`CASE … END conversation FROM t`, `SELECT v receive FROM t`,
+    `SELECT receive * 2 …`는 보냄).
+- **머리가 아닌 자리.** 함수 호출(`IF UPDATE(col)`), FOR 바로 뒤(`DECLARE c CURSOR FOR SELECT … FOR UPDATE OF v`), `MERGE JOIN` 힌트, 점으로 이은 이름,
+  따옴표·대괄호 이름, 문자열, 주석, 괄호 안(`IF EXISTS (SELECT …)`, `WITH (UPDLOCK)`). `CASE … ELSE … END`, `OUTPUT DELETED.*`의 낱말은 머리가 아니다.
+- **그대로 보내는 것.**
+  - 읽기만 하는 블록(`IF EXISTS (SELECT …) SELECT …`, `IF … PRINT`, `WHILE @i < 10 BEGIN SET @i += 1 END`, SELECT를 감싼 TRY/CATCH, THROW, RAISERROR,
+    RETURN, WAITFOR, BREAK, CONTINUE, GOTO), 읽는 커서 루프(DECLARE … CURSOR, OPEN, `FETCH … INTO @v`, CLOSE, DEALLOCATE), `SELECT @v = …`,
+    `FOR XML`·`FOR JSON`, 프로시저 호출과 동적 SQL(`EXEC p`, `EXEC('DELETE …')`, `EXEC sp_executesql N'UPDATE …'`, `EXEC (@sql)`, 블록 안에서도),
+    블록 밖에서 보내던 모든 것.
+  - 첫 문장이 아닌 자리의 `SELECT … INTO #t`: 세션에만 있고 읽는 스크립트가 중간 결과를 담는다. 그 글만 쓰면 파서가 바꾸는 문장으로 읽어 거절한다.
+  - 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`: 별칭 `receive` 뒤에 예약어가 아닌 낱말로 시작하는 문장이 올 수 있어
+    (`SELECT * FROM t receive THROW 50000, 'x', 1`) 글로 가를 수 없다.
+- **세션에만 있는 개체(`#임시 표`, 표 변수).** 블록 밖에서 이미 거절되던 것은 블록 안에서도 거절된다: `CREATE TABLE #t`, `INSERT INTO #t`, `INSERT @t`,
+  `UPDATE #t`, `TRUNCATE TABLE #t`, `DROP TABLE #t`. 바꾸지 않았다(따로 정할 일).
+- **다른 방언(바꾸지 않음).** Oracle 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)은 앱이 보내고 읽기 전용 연결에서도 실행·커밋된다.
+  PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 쿼리 창이 `;`에서 나눠 서버가 구문 오류(1064)를 내고,
+  `DELIMITER`로 한 문장으로 보내면 서버가 거절한다(1792). MySQL은 익명 블록이 없다(1064). PostgreSQL PL/pgSQL·Oracle `SELECT … INTO 변수`,
+  MySQL·MariaDB `SELECT … INTO @v`·`INTO OUTFILE`의 판단도 그대로다.
+- **쓰는 곳.** `getRefusal`을 부르는 모든 길(쿼리 창, 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트).
+  Sybase·Azure SQL은 같은 방언 속성(배치 구분자)을 따른다(문서로만, 서버 없음).
+
+### 확인 (앱 변경 320 셋째, 2026-12-12)
+
+시작 커밋 b20f9777e9 빌드(전)와 이 변경의 빌드(후), SQL Server 2022 읽기 전용·자동 커밋 연결과 읽기·쓰기 연결, 시험용 데이터베이스 `chr_320c`.
+행은 앱 밖 별도 세션으로 세었고 보낸 문장은 쿼리 관리자 기록으로 봤다. 표 위 여섯 줄의 "후"와 아래 첫 네 항목은 이 변경을 만드는 중의 빌드에서
+실행했다. `SELECT … INTO`·Service Broker 규칙만 없던 빌드이고, 그 글들의 판단은 마지막 빌드와 같다(같은 글 판단만 비교, 바뀐 줄 없음).
+`SELECT … INTO` 줄들의 "후"는 마지막 빌드에서 실행했다.
+
+| 글(SQL Server, 쿼리 창 F5) | 전: 읽기 전용 | 후: 읽기 전용 | 후: 읽기·쓰기 |
+|---|---|---|---|
+| 첫 문장인 블록 `BEGIN INSERT … END`, 읽는 문장 뒤 블록 `SELECT 1 BEGIN INSERT … END`, `IF 1 = 1 INSERT …`, `IF 1 = 0 SELECT … ELSE INSERT …`, `IF EXISTS (…) UPDATE …` | **실행·커밋(행이 들어가거나 바뀜)** | 거절 글, 보낸 것 없음 | 실행 |
+| 중첩 `IF … BEGIN IF … BEGIN INSERT … END END`, `BEGIN TRY INSERT … END TRY BEGIN CATCH … END CATCH`, CATCH 안 INSERT | **실행·커밋** | 거절 글, 보낸 것 없음 | 실행 |
+| `DECLARE @i … WHILE @i < 2 BEGIN … INSERT … END`(행 둘), `WHILE (SELECT COUNT(*) …) < 1 INSERT …` | **실행·커밋** | 거절 글, 보낸 것 없음 | 실행 |
+| `IF … BEGIN GOTO l END l: INSERT …`, `BEGIN l2: INSERT … END`, `SELECT 1`·GO 뒤 `IF 1 = 1 INSERT …`, `BEGIN DELETE … END` | **실행·커밋(행이 들어가거나 지워짐)** | 거절 글, 보낸 것 없음 | 실행 |
+| `IF 1 = 0 SELECT 1 INSERT …`(블록 뒤 문장), `IF OBJECT_ID(…) IS NULL CREATE TABLE …`, `;`로 끝낸 `IF … INSERT …;`, `BEGIN SELECT …; UPDATE …; END;` | **실행(행·표가 생김)** | 거절 글, 보낸 것 없음 | 실행 |
+| 대조: 레이블로 시작하는 `l3: INSERT …` | 거절 글 | 거절 글 | 실행 |
+| `IF 1 = 1 SELECT … INTO 새 표` | **실행(표가 생김)** | 거절 글, 보낸 것 없음 | 실행(표가 생김) |
+| `SELECT 1 SELECT … INTO 새 표` | 판단만: 보냄 | 거절 글, 보낸 것 없음 | 실행(표가 생김) |
+| `IF 1 = 1 SELECT … INTO ##전역 임시 표` | 확인하지 않음 | 거절 글, 보낸 것 없음 | 실행 |
+| `IF 1 = 1 SELECT … INTO #t … SELECT COUNT(*) FROM #t` | 확인하지 않음 | 실행 | 실행 |
+| `FETCH … INTO @v` 커서 루프 | 확인하지 않음 | 실행 | 실행 |
+| Service Broker `SEND ON CONVERSATION`, `RECEIVE TOP (1) * FROM`, `MOVE CONVERSATION`, `END CONVERSATION`(블록 안, 첫 문장 뒤) | 확인하지 않음 | 판단만: 거절 | 실행하지 않음 |
+
+- 후에는 시험 표에 읽기 전용 연결이 넣은 행과 만든 표가 없다. 동적 SQL `BEGIN EXEC sp_executesql N'INSERT …' END`만 행을 넣었다(결정대로 보냄).
+- 읽기 블록 23개(위 "그대로 보내는 것": IF EXISTS, PRINT, WHILE, TRY/CATCH, THROW, RAISERROR, RETURN, WAITFOR, BREAK·CONTINUE, GOTO, `FOR UPDATE OF` 커서 루프,
+  CASE, MERGE JOIN 힌트, 대괄호·따옴표 이름, 문자열·주석, `EXEC p`, `EXEC('DELETE … id = -1')`, `sp_executesql`, `EXEC (@sql)`, 세션 SET, 읽는 DBCC,
+  `UPDATE STATISTICS`)는 후에도 실행됐다.
+- SQL 스크립트 작업: `IF 1 = 1 INSERT …`는 "읽기 전용 연결이라 …" 글로 실패, 행 없음. 읽는 `IF EXISTS … SELECT`는 성공.
+- 읽기·쓰기 연결: 쓰는 블록 20개가 후에도 모두 실행됐다. 연결을 다시 연 뒤에도 `IF 1 = 1 INSERT …`는 거절, 읽는 블록은 실행.
+- Service Broker 문장은 서버에서 실행하지 않았다(큐·서비스 없음). 판단만 확인했다.
+- 판단만의 비교(같은 글, 전·후 빌드): 앞 작업의 머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄, 다른 방언 146줄, SQLite 방언 121줄과 이 변경의
+  블록 글 126줄, 다른 방언 블록 9줄. 바뀐 줄은 65줄이고 모두 T-SQL 블록·조건 안이나 첫 문장 뒤에 쓰는 문장이 있는 글이 거절로 바뀐 것이다(판단 글 7줄,
+  블록 글 58줄). 다른 줄 모음은 바뀐 줄이 없다.
+- 감싼 글(후 빌드만): SQL Server 글 276개를 `SELECT 1 …`, `IF 1 = 1 BEGIN … END`, `IF 1 = 1 …`, `BEGIN TRY … END TRY BEGIN CATCH END CATCH`로 감싸
+  판단하면 네 자리의 답이 모두 같고 그 글만 썼을 때의 답과도 같다(한 줄 주석이 블록 끝을 가린 글 하나만 다름).
+- `SELECT … INTO`·Service Broker 글 72줄(후 빌드): 34줄 거절, 38줄 보냄. 거절: 표·`dbo.`·세 부분 이름·대괄호·따옴표·`##`·`[##]` 대상의
+  `SELECT … INTO`(블록·조건·WHILE·TRY 안, 첫 문장 뒤, FROM 없음, 괄호 열, DISTINCT, 주석, 소문자, UNION의 첫 SELECT), 그 글만 쓴 `SELECT … INTO`
+  (`#t`·`##t`·표), Service Broker 꼴, `INSERT … EXEC`, PostgreSQL `SELECT … INTO 새 표`. 보냄: 첫 문장이 아닌 자리의 `#t`·`[#t]`, `FETCH … INTO @v`,
+  `SELECT @v = …`, `[into]`·`"into"` 이름, 문자열·주석·괄호 안 INTO, `FOR XML`·`FOR JSON`, 커서 선언, UNION ALL, `EXEC('… INTO …')`,
+  별칭 `receive`·`send`·`move`·`conversation`, `RECEIVE 열 FROM`, 다른 방언의 `SELECT … INTO 변수`·`INTO OUTFILE`.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1346,15 +1437,18 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
-- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·조건
-  (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
+- **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출, 동적 SQL
+  (`EXEC('…')`, `sp_executesql`), Oracle PL/SQL 블록은 SQL Server·Oracle에서 실행된다(T-SQL 블록·조건 안에 보이는 쓰기는 2026-12-12부터 거절,
+  위 "T-SQL 블록과 조건 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
   사용자가 쓴 SQL을 보내는 길과 Chromite Agent 읽기 도구가 모두 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절", 앱 변경 332).
 - **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
   `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
-- **판단하지 않는 바꾸는 문장(앱 변경 320 둘째 뒤).** 블록·IF·WHILE·`EXEC('…')` 안의 쓰기, PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은
-  전처럼 보낸다. SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
+- **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql` 안의 쓰기, 다른 방언의 블록(Oracle PL/SQL, PostgreSQL `DO`,
+  MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 첫 문장이 아닌 자리(블록 안, 구분자 없이
+  이어 쓴 문장)의 `SELECT … INTO #임시 표`와 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는
+  것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
@@ -1447,3 +1541,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-12 DBCC와 서버 명령의 새 머리 말을 함께 배포하는 다른 방언의 문장 목록으로 다시 봄(같은 브랜치): ADD·INSTALL·UNINSTALL·ASSOCIATE·FLUSH를
   둘째 낱말 규칙으로 좁힘(Hive·Spark `ADD JAR`, DuckDB `INSTALL`, DB2 `ASSOCIATE LOCATORS`, Exasol `FLUSH STATISTICS`는 보냄), CHECK는 `FOR UPGRADE` 짝일 때만,
   DBCC 인자는 둘째부터 봄(`DBCC CHECKTABLE(clear)` 보냄). 위 "함께 배포하는 다른 방언". 회귀 테스트는 실행하지 않았다.
+- 2026-12-12 T-SQL 블록과 조건 안의 문장(앱 변경 320 셋째, `chromite/readonly-tsql-blocks`, 사용자 결정 2026-12-12): `SQLReadOnlyCheck.hasWritingNextHead`가
+  BEGIN·IF·WHILE에서 훑기를 멈추지 않아 블록·조건 안과 뒤의 쓰는 문장을 이어 쓴 문장과 같은 머리로 판단(`TSQL_BLOCK_WORDS`·`TSQL_TRANSACTION_WORDS` 삭제).
+  머리 목록의 SELECT는 다른 세션도 보는 표로의 INTO일 때(`isSelectIntoTable`; `#t`는 보냄, `##t`는 거절), SEND·RECEIVE·MOVE·END는 별칭 뒤에 올 수 없는
+  Service Broker 꼴일 때(`isServiceBrokerStatement`; 열 이름으로 시작하는 RECEIVE는 보냄) 머리다. 전에는 읽기 전용 SQL Server에서 `IF … INSERT`,
+  `BEGIN … END`, TRY/CATCH, WHILE, 레이블 뒤의 쓰기가 실행·커밋됐고 `IF 1 = 1 SELECT … INTO t`가 표를 만들었다. 동적 SQL·프로시저 호출·다른 방언의 블록은
+  그대로 보냄. 위 "T-SQL 블록과 조건 안의 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(SQL Server·Azure SQL·Sybase 읽기 전용 연결에서만):
+  쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
