@@ -40,6 +40,10 @@ import java.util.*;
 
 /**
  *  This is basically cropped copy of JDBCCompositeCache, but without object children. Created specially for triggers.
+ *
+ * 변경 이력:
+ * - 2026-12-12 Chromite: 소유자 전체를 읽은 결과가 비어도 전체 목록으로 기억함({@link JDBCCompositeCache}와 같은 조건, 앱 변경 323,
+ *   docs/chromite/model-fixes.md "성공한 빈 읽기")
  */
 
 public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT extends DBSObject, OBJECT extends DBSObject> extends AbstractObjectCache<OWNER, OBJECT>
@@ -200,6 +204,7 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
         }
 
         Map<PARENT, Map<String, OBJECT>> parentObjectMap = new LinkedHashMap<>();
+        boolean readNotSupported = false;
 
         monitor.beginTask("Load parent and object cache", 1);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Load parent and object objects")) {
@@ -267,6 +272,7 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
         } catch (SQLException ex) {
             if (JDBCUtils.isFeatureNotSupportedError(owner.getDataSource(), ex)) {
                 log.debug("Error reading cache " + getClass().getSimpleName() + ", feature not supported: " + ex.getMessage());
+                readNotSupported = true;
             } else {
                 DBPDataSource dataSource = owner.getDataSource();
                 throw new DBDatabaseException(ex, dataSource);
@@ -282,7 +288,9 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
         // Fill global cache
         synchronized (this) {
             synchronized (objectCache) {
-                if (forParent != null || !parentObjectMap.isEmpty()) {
+                // A read of the whole owner that ended without error is the global list, also when it found nothing:
+                // otherwise every lookup by name runs it again. A read the driver refused as not supported is not remembered
+                if (forParent != null || !readNotSupported) {
                     if (forParent == null) {
                         // Cache global object list
                         List<OBJECT> globalCache = new ArrayList<>();
@@ -300,9 +308,6 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
                         this.invalidateObjects(monitor, owner, new CacheIterator());
                     }
                 }
-
-                // Cache data in individual objects only if we have read something or have certain parent object
-                // Otherwise we assume that this function is not supported for mass data reading
 
                 // All objects are read. Now assign them to parents
                 for (Map.Entry<PARENT, Map<String, OBJECT>> colEntry : parentObjectMap.entrySet()) {

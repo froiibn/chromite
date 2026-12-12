@@ -10,6 +10,7 @@ MariaDB 시퀀스 값의 지연 읽기와 DDL 글의 DB 이름(앱 변경 #224·
 이름 찾기가 시퀀스·시노님·인덱스를 찾지 못하던 것(앱 변경 246)은 "이름 찾기의 시퀀스·시노님·인덱스 (2026-12-05)"에 있다.
 앱 변경 229에서 코드로만 본 후보 세 가지(앱 변경 265)는 "코드에서 본 작은 결함 세 가지 (2026-12-06)"에 있다.
 새 개체 이름 고르기가 취소를 보지 않던 것(앱 변경 278)은 "새 개체 이름 고르기의 취소 (2026-12-11)"에 있다.
+빈 스키마의 목록 캐시가 읽은 결과를 기억하지 않던 것(앱 변경 323)은 "성공한 빈 읽기 (2026-12-12)"에 있다.
 항목마다 증상, 근본 원인(파일:줄, 고치기 전 기준), 같은 원인의 다른 경우, 고친 방법을 적는다. 모두 DBeaver에서 온 코드라 SWT(DBeaver)에도 같은 결함이 있다.
 
 ## SQL Server 매개변수 종류 (#47)
@@ -646,6 +647,77 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열(CUBRID 포함), 개체 탐색기의 새 열·새 정책(PostgreSQL)·pgAgent 새 작업·단계·일정,
   데이터 전송(새 테이블·새 열)과 스키마 비교 스크립트의 열 만들기(취소했을 때).
 
+## 성공한 빈 읽기 (2026-12-12, 앱 변경 323)
+
+앱 변경 274([swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) S35 "없는 이름의 메타데이터 조회")에서 남긴 원인(`chromite/jdbc-cache-empty-read`).
+사용자 결정(2026-12-12): 공용 캐시에서 고친다. 고치기 전 기준 `origin/command` 5c46466d9e.
+
+- 증상: 빈 스키마·데이터베이스(또는 인덱스·제약 조건이 없는 스키마)에서 쿼리 창의 없는 이름에 마우스를 올리거나 Ctrl+클릭할 때마다 같은 목록 조회가
+  다시 나갔다. 없는 이름 하나마다 PostgreSQL 빈 스키마 4개(열 2·제약 조건·인덱스), 인덱스·제약 조건이 없는 스키마 2개, MariaDB·MySQL 빈 데이터베이스 8개
+  (`COLUMNS`·`STATISTICS` 4번씩), 테이블만 있는 데이터베이스 4개, Oracle 빈 스키마 2개(제약 조건·인덱스), 인덱스 없는 스키마 1개. 객체가 있는 스키마와
+  SQL Server는 처음 한 번만 읽었다.
+- 근본 원인: 목록 캐시 둘이 읽은 결과가 비면 읽었다는 표시를 남기지 않았다.
+  1. `JDBCStructCache.loadChildren`(고치기 전 `JDBCStructCache.java:151-163`): 컨테이너 전체의 자식(테이블의 열)을 읽은 뒤 결과가 비면
+     `childrenCached`를 두지 않았다. 빈 스키마에서는 테이블이 없으니 열도 없어 늘 비고, 다음 찾기가 다시 읽었다.
+  2. `JDBCCompositeCache.loadObjects`(고치기 전 `JDBCCompositeCache.java:396`): 소유자 전체의 인덱스·제약 조건을 읽은 뒤 `parentObjectMap`이
+     비면 전체 목록을 캐시에 두지 않아(`setCache`를 부르지 않아) `isFullyCached`가 거짓으로 남았다. 같은 모양이 `JDBCObjectWithParentCache.loadObjects`
+     (고치기 전 `:285`, 일반 드라이버의 테이블 트리거)에 있었다.
+  - 두 곳의 주석은 빈 결과가 "드라이버가 한꺼번에 읽기를 지원하지 않음"일 수 있다고 적었다(`[JDBC: SQLite]`). 그런데 지원하지 않음은 이미 따로 온다:
+    드라이버가 거절하면 `JDBCUtils.isFeatureNotSupportedError`로 잡히고, 일반 드라이버의 인덱스 캐시처럼 한꺼번에 읽지 못하는 캐시는 `SQLException`을
+    던진다. 빈 결과로 지원하지 않음을 알아보는 것은 빈 스키마를 "모름"으로 만드는 값이었다.
+  - PostgreSQL 인덱스 캐시는 전체를 읽기 전에 제약 조건 캐시를 읽고(`PostgreSchema.IndexCache.loadObjects`), SQL Server·Oracle 외래 키 캐시도 다른 캐시를
+    부른다. 이 재정의들은 공용 캐시를 부를 뿐 같은 조건을 되풀이하지 않아 드라이버 번들은 고치지 않았다.
+- 고친 것(`com.seizia.chromite.model.jdbc`만):
+  - `JDBCStructCache.loadChildren`: 컨테이너 전체를 읽은 읽기(`forObject == null`)는 결과가 비어도 `childrenCached`를 둔다. 읽은 것이 있을 때만 읽히지
+    않은 객체에 빈 자식 목록을 주는 것은 그대로다(드라이버가 전체 읽기에서 자식을 주지 않으면 객체마다 따로 읽는 길이 남는다).
+  - `JDBCCompositeCache.loadObjects`·`JDBCObjectWithParentCache.loadObjects`: 오류 없이 끝난 소유자 전체 읽기는 결과가 비어도 전체 목록이다.
+    드라이버가 지원하지 않는다고 거절한 읽기(`isFeatureNotSupportedError`)만 기억하지 않는다.
+  - 그대로인 것: 취소된 읽기는 표시를 두기 전에 돌아가고, 오류는 예외로 끝나 기억하지 않는다. 새로 고침·`clearCache`·다시 연결은 표시를 지워 다시 읽는다.
+    `JDBCObjectCache.loadObjects`는 처음부터 빈 읽기를 기억했다(`mergeCache` → `setCache`).
+- "목록 전체를 읽음"과 "이름 하나를 물음"의 차이: 이름 하나씩 묻는 캐시(`JDBCObjectLookupCache`, `JDBCStructLookupCache`)는 찾은 개체를 `cacheObject`로
+  넣을 뿐 `isFullyCached`를 두지 않고, 없던 이름은 `missingNames`에만 둔다. 그래서 묻지 않은 이름에 "없음"을 답하지 않는다. 이번 변경은 목록 전체를 읽은
+  읽기만 바꾼다. Oracle의 패키지 조회는 이름 하나씩 묻는 캐시라 새 이름마다 1개가 그대로 나간다.
+- 같은 조건을 쓰는 캐시: `JDBCCompositeCache`를 쓰는 CUBRID·DB2·Exasol·일반·Hive·SQL Server(인덱스·고유 제약·외래 키)·MySQL/MariaDB(인덱스·고유 키·검사
+  제약)·Oracle(제약 조건·외래 키·인덱스·테이블 트리거)·PostgreSQL(제약 조건·인덱스), `JDBCStructCache`를 쓰는 테이블·루틴 캐시(Altibase 복제, DB2, Exasol,
+  일반, SQL Server, MySQL/MariaDB, Oracle, PostgreSQL·Redshift 외부 테이블, Vertica 프로젝션), `JDBCObjectWithParentCache`를 쓰는 일반 테이블 트리거.
+  번들한 다섯 DB 밖의 드라이버도 같은 캐시를 지나므로 빈 소유자에서 같은 조회가 다시 나가지 않는다.
+- 드라이버가 전체 읽기에서 오류 없이 빈 결과를 돌려주면서 실제로는 객체마다 읽어야 하는 경우, 지금은 그 빈 목록을 믿는다. 일반 드라이버는 전체 인덱스
+  결과가 비면 캐시를 비우고 테이블마다 읽으므로(`GenericObjectContainer.cacheIndexes`) 이 경우에 들지 않는다.
+
+### 확인 (2026-12-12, 앱 변경 323)
+
+전체 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 고치기 전·후 빌드를 시험용 `-data`·`-configuration`·`CHROMITE_DATA`로 띄우고 앱 안 시험 에이전트로
+쿼리 창의 마우스 올림·Ctrl+클릭, Object Explorer 펼치기, 자동완성을 불렀다. 조회 수는 쿼리 관리자 기록이다. 시험 스키마: 빈 것, 테이블 하나만 있는 것,
+테이블·기본 키·외래 키·인덱스가 있는 것(PostgreSQL 17 스키마, MariaDB 11·MySQL 데이터베이스, SQL Server 2022 데이터베이스의 스키마, Oracle 사용자).
+
+없는 이름 찾기의 조회 수(처음 / 두 번째 이름 / Ctrl+클릭 / 같은 Ctrl+클릭):
+
+| DB | 빈 스키마 전 → 후 | 테이블만 전 → 후 | 객체 있음 전 → 후 |
+|---|---|---|---|
+| PostgreSQL | 10/4/4/4 → 9/0/0/0 | 7/2/2/2 → 7/0/0/0 | 8/0/0/0 → 8/0/0/0 |
+| MariaDB | 15/8/8/8 → 9/0/0/0 | 10/4/4/4 → 7/0/0/0 | 7/0/0/0 → 7/0/0/0 |
+| MySQL | 15/8/8/8 → 9/0/0/0 | 10/4/4/4 → 7/0/0/0 | 7/0/0/0 → 7/0/0/0 |
+| SQL Server | 11/0/0/0 → 11/0/0/0 | 7/0/0/0 → 7/0/0/0 | 12/0/0/0 → 12/0/0/0 |
+| Oracle | 15/3/3/2 → 15/1/1/0 | 11/2/2/1 → 11/1/1/0 | 11/1/1/0 → 11/1/1/0 |
+
+- Oracle의 남은 1개는 이름 하나씩 묻는 패키지 조회다(위). 고친 뒤 빈 스키마의 테이블 캐시 자식, 제약 조건·인덱스 캐시가 "다 읽음"이다.
+- Object Explorer(스키마 새로 고침, 빈·테이블만·객체 있음 스키마를 5단계까지 펼치기 두 번)와 자동완성(`SELECT * FROM 스키마.`, 열): 다섯 DB 모두 보이는 목록과
+  제안이 전과 한 줄도 다르지 않고, 조회 수는 같거나 줄었다(예: PostgreSQL 빈 스키마 펼치기 8 → 7, Oracle 테이블만 32 → 29, MySQL 열 자동완성 3 → 1).
+  인덱스·키·트리거가 없는 테이블의 그 폴더는 전처럼 비어 보인다.
+- 빈 스키마의 첫 테이블(빈 스키마와 테이블만 있는 스키마에서 같은 것을 함, 다섯 DB 모두 같은 결과, 전과 후 같음):
+
+| 만든 방법 | 만든 뒤 탐색기 | 자동완성 | Ctrl+클릭 | 새로 고침 뒤 |
+|---|---|---|---|---|
+| 쿼리 창에서 친 `CREATE TABLE` | 보임 | 보임 | 찾음 | 모두 찾음 |
+| 테이블 디자이너 | 보임 | 보임 | "찾지 못했습니다"(만들기 전에 그 이름을 물어 없다고 기억한 이름) | 모두 찾음 |
+
+  쿼리 창의 `CREATE TABLE`은 실행 뒤 그 스키마를 새로 고쳐 바로 보인다. 디자이너의 Ctrl+클릭은 만들기 전에 물은 이름의 "없음" 기억(`missingNames`) 때문이며
+  고치기 전에도, 객체가 있는 스키마에서도 같다.
+- 다시 연결: PostgreSQL·MariaDB에서 다시 연결하면 캐시 표시가 지워지고, 다음 찾기가 목록을 한 번 다시 읽은 뒤(9개) 다음 이름은 0개였다.
+- 확인하지 못한 것: 드라이버가 지원하지 않는다고 거절하는 전체 읽기(SQLite 등, 번들 다섯 DB에는 없음)와 번들 밖 드라이버는 코드로만 판단했다.
+- 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 JDBC 드라이버의 Object Explorer 테이블·열·인덱스·제약 조건·외래 키·트리거 목록, 자동완성,
+  마우스 올림·Ctrl+클릭 이름 찾기, 테이블 디자이너가 읽는 열·키 목록, 스키마 비교·데이터 전송이 읽는 목록.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -701,3 +773,6 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   CUBRID 열 관리자의 따로 둔 이름 반복(`CubridTableColumnManager.getNewColumnName`)에도 같은 취소 규칙(이름은 그대로 소문자 `column1`…).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 테이블 디자이너의 새 열(CUBRID 포함), PostgreSQL 새 정책, pgAgent 새 작업·단계·일정,
   데이터 전송·스키마 비교의 열 만들기(CUBRID 포함).
+- 2026-12-12 "성공한 빈 읽기"(앱 변경 323, `chromite/jdbc-cache-empty-read`): `JDBCStructCache`·`JDBCCompositeCache`·`JDBCObjectWithParentCache`가
+  오류 없이 끝난 빈 전체 읽기도 기억함(빈 스키마에서 없는 이름마다 목록을 다시 읽던 것). 지원하지 않는다고 거절한 읽기·취소·오류는 기억하지 않음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 JDBC 드라이버의 탐색기 목록, 자동완성, 이름 찾기.
