@@ -165,9 +165,8 @@ SWT는 같은 판단을 글자색으로만 보여 준다(오류색 = 파일 없�
 
 ## 확인 (2026-11-07, Windows x86_64 Swing 제품, 개인 작업 공간)
 
-`D:\Tools\m2
-epository`에 `sqlite-jdbc` jar가 없어서, 지시대로 공개판에 내장된 PostgreSQL jar(`drivers/postgresql/postgresql-42.7.14.jar`)를
-작업 폴더(`D:\Tools\_scratch\driver-manager\jars\`)에 복사해 "사용자 정의 PostgreSQL" 드라이버의 로컬 파일로 썼다. 대상 DB는 로컬 PostgreSQL 17의 `chr_driver_manager`.
+로컬 Maven 저장소에 `sqlite-jdbc` jar가 없어서, 지시대로 공개판에 내장된 PostgreSQL jar(`drivers/postgresql/postgresql-42.7.14.jar`)를
+작업 폴더에 복사해 "사용자 정의 PostgreSQL" 드라이버의 로컬 파일로 썼다. 대상 DB는 로컬 PostgreSQL 17의 `chr_driver_manager`.
 
 - **만들기:** Tools > 드라이버 관리자… > 새로 만들기…(고른 드라이버의 공급자 `postgresql`) → 이름 "Custom PostgreSQL (local jar)", URL 템플릿, 기본 포트·DB·사용자 →
   라이브러리 탭 파일 추가…로 위 jar → 상태 "로컬 파일" → 클래스 찾기가 `org.postgresql.Driver` 하나를 찾아 클래스 이름에 넣음 → 확인.
@@ -197,7 +196,7 @@ epository`에 `sqlite-jdbc` jar가 없어서, 지시대로 공개판에 내장�
 ## 확인 (2026-11-08, Maven 아티팩트·라이브러리 정보·Local Client·전역 라이브러리·로컬 파일 우선)
 
 Windows x86_64 Swing 제품을 사설 작업 공간과 사설 데이터 폴더(`CHROMITE_DATA`)로 띄워 같은 프로세스에 붙인 EDT 테스트 에이전트로 조작했다(화면 입력 없음).
-한국어(OS 기본)·라이트로 한 번, 다시 시작해 `-nl en`·다크로 한 번. 화면은 `D:\Tools\_scratch\chromite-drivers-oracle-batch\run\shots\`.
+한국어(OS 기본)·라이트로 한 번, 다시 시작해 `-nl en`·다크로 한 번.
 
 - **로컬 파일 우선(Altibase, 후속 #62):** Altibase 편집 > 라이브러리는 Maven `com.altibase:altibase-jdbc:RELEASE [7.1.0.9.0]` "다운로드 안 됨", 다운로드/업데이트 켜짐.
   파일 추가…로 `Altibase.jar`를 더하자 Maven 항목이 "사용 안 함: 로컬 파일에 드라이버 클래스가 있음"이 되고 다운로드/업데이트가 꺼졌다(도구 설명 "다운로드할 라이브러리 파일이 없습니다").
@@ -210,9 +209,9 @@ Windows x86_64 Swing 제품을 사설 작업 공간과 사설 데이터 폴더(`
   편집…에서 버전 2.0.17 → 목록 [2.0.17]. 저장된 `drivers.xml`: `path="maven:/org.slf4j:slf4j-api:RELEASE" custom="true" version="2.0.17" ignore-dependencies="true"`.
   **다시 시작한 뒤** 편집…에서 "전이 의존성 무시"가 켜진 채였다(`DriverDescriptorSerializerLegacy` 수정 확인).
 - **미리 정의된 아티팩트:** Altibase Maven 항목의 편집… → 칸 모두 읽기 전용, 옵션 꺼짐, 안내 문구, 닫기 단추만.
-- **Local Client(PostgreSQL):** 처음 목록은 비어 있었다(이 PC에 설치형 PostgreSQL 없음). 폴더 추가… `D:\Tools\pgsql-17` → 제품 "PostgreSQL", 버전 빈 값(그 아래 `pgsql\bin`에 psql이 있음),
-  `D:\Tools\pgsql-17\pgsql` → 버전 "psql (PostgreSQL) 17.11". 제거 확인은 "클라이언트 폴더 … 제거하시겠습니까?"이고 기본 단추·포커스가 취소였다. 취소 → 남음, 제거 → 빠짐.
-  확인 → `drivers.xml`에 `<clientHome id="D:\Tools\pgsql-17\pgsql" …/>`, 다시 시작한 뒤에도 목록에 있었다.
+- **Local Client(PostgreSQL):** 처음 목록은 비어 있었다(이 PC에 설치형 PostgreSQL 없음). 폴더 추가… `…\pgsql-17` → 제품 "PostgreSQL", 버전 빈 값(그 아래 `pgsql\bin`에 psql이 있음),
+  `…\pgsql-17\pgsql` → 버전 "psql (PostgreSQL) 17.11". 제거 확인은 "클라이언트 폴더 … 제거하시겠습니까?"이고 기본 단추·포커스가 취소였다. 취소 → 남음, 제거 → 빠짐.
+  확인 → `drivers.xml`에 `<clientHome id="…\pgsql-17\pgsql" …/>`, 다시 시작한 뒤에도 목록에 있었다.
 - **전역 라이브러리:** 관리자 창의 전역 라이브러리… → 빈 목록과 앱 클래스패스(런처 jar 한 줄). jar 하나를 더해 확인 → Altibase 드라이버를 이미 불러온 상태라
   "전역 라이브러리를 저장했습니다. 이미 불러온 드라이버에도 적용하려면 Chromite를 다시 시작하십시오." → 다시 열어 그 jar가 보임 → 제거하고 확인(시험 흔적을 남기지 않음).
 - 회귀 테스트는 실행하지 않았다.

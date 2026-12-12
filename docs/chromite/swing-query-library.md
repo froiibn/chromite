@@ -400,8 +400,8 @@ GridBagLayout은 모든 칸을 최소 크기로 놓는데, 스크롤 창의 최�
 
 Parameters 열 폭(2026-11-12, 앱 변경 #81): 표가 목록 폭을 두 열에 반씩 나눠 영어 100%에서 머리글이 "Value for scheduled r…"로 잘렸다(목록 선호 폭 260 고정).
 이제 `QueryScheduleDialog.sizeParameterColumns`가 각 열의 선호 폭을 머리글과 값(매개변수 이름)의 렌더러 폭 + 12로 정하고, 목록의 선호 폭을
-그 합 + 세로 스크롤 막대 폭(최소 260)으로 한다. 문구는 바꾸지 않았다. 확인: 영어 100%·150%, 한국어 100%·150%에서 두 머리글이 모두 보임
-(`D:\Tools\_scratch\small-fixes-r3\sheets\81-schedule-parameters.png`). 회귀 테스트는 실행하지 않았다.
+그 합 + 세로 스크롤 막대 폭(최소 260)으로 한다. 문구는 바꾸지 않았다. 확인: 영어 100%·150%, 한국어 100%·150%에서 두 머리글이 모두 보임.
+회귀 테스트는 실행하지 않았다.
 
 파일 형식(`-- @schedule` 블록, 쿼리 머리말의 다른 항목과 같은 규칙):
 
@@ -563,7 +563,7 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
 ## 확인 (2026-11-06)
 
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swt,product-chromite-swing` → BUILD SUCCESS.
-빌드한 Swing 제품을 개인 작업 공간(`-data D:\Tools\_scratch\query-library\ws`)으로 실행하고, 로컬 Docker DB(각 서버에 `chr_query_library` DB)로 확인했다.
+빌드한 Swing 제품을 개인 작업 공간으로 실행하고, 로컬 Docker DB(각 서버에 `chr_query_library` DB)로 확인했다.
 
 | 확인 | 결과 |
 |---|---|
@@ -593,13 +593,13 @@ Next run(남은 시간), Last run, Last status. Run Now(바로 한 번), History
 Schedule…·History…·Scheduled Queries… 대화상자, Save to Query Library… 대화상자, Rename·Delete·끌어다 놓기, Parameters… 정의 표, 다크 테마의 편집 창·매개변수 대화상자.
 예약 실행 자체(실행, 조건, 알림, 기록, 겹침 방지, 다시 시작)는 파일과 로컬 설정을 미리 만들어 두고 앱을 실행해 기록 파일과 창 캡처로 확인했다.
 
-스크린숏: `D:\Tools\_scratch\query-library\shots\`. 회귀 테스트는 실행하지 않았다(요청 없음).
+회귀 테스트는 실행하지 않았다(요청 없음).
 영향받을 수 있는 기능: SWT·Swing의 쿼리 실행(실행 엔진의 바인딩 분기, 기본은 기존 경로), Swing 쿼리 창(확장 지점, 저장), 도구 창 배치(새 열, 처음에는 숨김).
 
 ## 확인 (2026-11-07, ④ 공유)
 
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → BUILD SUCCESS. 빌드한 제품 하나를 데이터 폴더·작업 공간만 다르게 두 개 실행했다
-(A: 영어 `-nl en_US`, B: 한국어). 화면 조작은 각 프로세스에 붙인 테스트용 Java 에이전트가 Swing API로 했다(OS 입력 없음). 증거: `D:\Tools\_scratch\query-library-sharing\evidence\`.
+(A: 영어 `-nl en_US`, B: 한국어). 화면 조작은 각 프로세스에 붙인 테스트용 Java 에이전트가 Swing API로 했다(OS 입력 없음).
 
 | 확인 | 결과 |
 |---|---|
@@ -630,14 +630,11 @@ Schedule…·History…·Scheduled Queries… 대화상자, Save to Query Librar
 | 1024 px | 592 / 500 | — | 118·117 | 99·85 |
 | 1024 px, 450 | 450 | — | 118·117, 입력 칸이 줄어듦 | — |
 
-화면: `D:\Tools\_scratch\chromite-bugs-locks-agent-stream\run\shots\q-*`.
-
 ## 확인 (2026-11-08, 매개변수 대화상자와 바인딩 하나로, 고친 시각)
 
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → BUILD SUCCESS. 빌드한 제품 하나를 데이터 폴더(`CHROMITE_DATA`)와
 작업 공간을 scratch에 두고 영어(`-nl en_US`)로 실행했다. 화면 조작은 이 프로세스에 붙인 테스트용 Java 에이전트가 Swing API와 앱의 메서드로 했다(OS 입력 없음).
 DB는 공유 테스트 컨테이너에 만든 `chr_query_library_params`(PostgreSQL, SQL Server, `orders` 600행)이고 끝난 뒤 지웠다.
-증거: `D:\Tools\_scratch\chromite-query-library-params\evidence\`(스크립트 로그, 화면).
 
 | 확인 | 결과 |
 |---|---|
@@ -666,7 +663,6 @@ DB는 공유 테스트 컨테이너에 만든 `chr_query_library_params`(Postgre
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → BUILD SUCCESS. 빌드한 제품을 데이터 폴더(`CHROMITE_DATA`)와 작업 공간을
 scratch에 두고 한국어(OS 언어), 화면 배율 150%로 실행했다. 화면 조작은 이 프로세스에 붙인 테스트용 Java 에이전트가 Swing API와 앱의 메서드로 했다(OS 입력 없음).
 DB는 공유 테스트 컨테이너(PostgreSQL 17, SQL Server 2022, MariaDB 11, Oracle Free 23)이고 아무것도 만들거나 바꾸지 않았다.
-증거: `D:\Tools\_scratch\chromite-library-editor-2\run\`(스크립트 로그, `shots\`).
 
 | 확인 | 결과 |
 |---|---|

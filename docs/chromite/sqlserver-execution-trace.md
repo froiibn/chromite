@@ -169,7 +169,6 @@ VIEW DEFINITION)·`chr_trace_noperm`(서버 권한 없음)을 만들고 끝난 �
 | 수동 커밋, 질문 취소 뒤 앱 끝내기 | 끝내기 전에 같은 질문 → 롤백 → 앱 종료. 서버에 `drv-I` 행 0, 추적 세션 0개, XE 세션 0개 |
 
 로그: `.metadata/.log`에 오류 없음, `chromite-debug.log`에 오류·경고 없음(호출 일괄 처리 디버그 줄만).
-증거: `D:\Tools\_scratch\chromite-sqlserver-exec-trace\evidence\`(창 이미지, `driver-log.txt`).
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `python tools/rename/gate.py` ALL GATES PASSED.
 회귀 테스트는 만들지 않았다(요청 없음).
 

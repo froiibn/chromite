@@ -146,7 +146,7 @@ Oracle 연결의 쿼리 창(그리고 Oracle 방언을 물려받는 YashanDB)에
 `/`, 나눗셈, 주석)은 그대로다. 블록 안의 구분자를 무시하는 파서 동작(위 설계 결정)은 바꾸지 않았으므로, 블록 안의 들여 쓴 `/` 줄은 SQL*Plus와 달리
 지금처럼 블록을 끊지 않는다(줄 첫 칸의 `/`와 같은 처리).
 
-**확인(고친 빌드, 같은 방법, 증거 `D:\Tools\_scratch\splitter-blank-line-indented-slash\`):**
+**확인(고친 빌드, 같은 방법):**
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -236,7 +236,6 @@ Server Output(`readServerOutput` → `output`)에 들어갔다.
 | `SET SERVEROUTPUT ON` + `PROMPT …` | 구문 오류 | 같음(iSQL에 없는 명령, 위 "다른 DB") |
 
 Oracle(공유 규칙으로 옮긴 뒤): `SELECT 10 … FROM dual` / `/` / `SELECT 20/4 …` / `/` / `BEGIN NULL; END;` / `/` / `SELECT 4/2 …;` → 결과 10, 5, 명령 완료, 2.
-증거 `D:\Tools\_scratch\small-fixes-r3\sheets\80-*.log.txt`.
 
 ## 변경 이력
 

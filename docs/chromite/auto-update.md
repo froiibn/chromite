@@ -412,7 +412,7 @@ DBeaver는 p2 업데이트 사이트와 dbeaver.io 버전 확인을 쓴다. Chro
 
 ## 확인한 것
 
-2026-11-07, Windows 11 PC, 이 브랜치. 회귀 테스트는 요청되지 않아 저장소에 넣지 않았다. 아래 시험 코드는 작업 폴더(`D:\Tools\_scratch\auto-updater`)에 있다.
+2026-11-07, Windows 11 PC, 이 브랜치. 회귀 테스트는 요청되지 않아 저장소에 넣지 않았다.
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` `BUILD SUCCESS`, 이어서
   `java tools/jre/BundleJre.java windows-x64` 성공. `python tools/rename/gate.py` `ALL GATES PASSED`.
@@ -441,8 +441,8 @@ DBeaver는 p2 업데이트 사이트와 dbeaver.io 버전 확인을 쓴다. Chro
 
 ### 업데이트 진행 창 (2026-11-08)
 
-빌드한 Swing 제품(시험 모드, 로컬 사이트 `127.0.0.1`, 데이터·작업 공간·업데이트 폴더는 `D:\Tools\_scratch\update-window`)을 우리가 띄운 프로세스에 붙인
-시험 에이전트(attach API, Swing 객체를 EDT에서 직접 조작, OS 입력 없음)로 확인했다. 그림은 창 자체를 150%로 그린 것이다(`D:\Tools\_scratch\update-window\shots\`).
+빌드한 Swing 제품(시험 모드, 로컬 사이트 `127.0.0.1`)을 우리가 띄운 프로세스에 붙인
+시험 에이전트(attach API, Swing 객체를 EDT에서 직접 조작, OS 입력 없음)로 확인했다.
 dry run이라 설치 프로그램은 실행하지 않았다. 사이트의 새 버전은 SEIZIA가 서명한 Turbrix 0.3.0 설치 파일(`chromite.update.test.product=Turbrix`)이다.
 이 확인은 경로에 공백이 없는 폴더에서만 했다. 실제 설치본(기본 `C:\Program Files\Chromite`)에서는 26.1.3까지 사본이 만들어지지 않아 이 창들이 설치하는 동안 보이지 않았다
 (2026-11-16 확인, 위 "설치 폴더 경로의 공백", 아래 "설치 폴더 경로의 공백 (2026-11-16)").
@@ -472,7 +472,7 @@ dry run이라 설치 프로그램은 실행하지 않았다. 사이트의 새 �
 ### 설치 범위와 macOS 이름 (2026-11-09, `chromite/install-update-2`)
 
 빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` `BUILD SUCCESS`(결과물 `macosx/cocoa/aarch64/Chromite.app`, `Info.plist` 확인 통과).
-모델 함수는 OSGi 없이 같은 jar로 시험했다(작업 폴더 `D:\Tools\_scratch\chromite-install-update-2\harness`, 저장소에 넣지 않음). 회귀 테스트는 요청되지 않아 작성·실행하지 않았다.
+모델 함수는 OSGi 없이 같은 jar로 시험했다(저장소에 넣지 않음). 회귀 테스트는 요청되지 않아 작성·실행하지 않았다.
 
 | 확인 | 결과 |
 |---|---|
@@ -482,19 +482,19 @@ dry run이라 설치 프로그램은 실행하지 않았다. 사이트의 새 �
 | `UpdatePlace.installScope` | 시험 설치(HKCU) 폴더 false, HKLM 항목의 폴더(7-Zip) true, 등록되지 않은 폴더 null |
 | `RUN_INSTALLER`/`ELEVATED_RUN`(Windows PowerShell 5.1, UAC 없이: 동사를 끄거나 예외를 흉내) | 설치 프로그램 종료 코드 3·0이 그대로 나옴. `Win32Exception(1223)`(PowerShell이 감싼 것과 직접 던진 것 모두) → -5. 없는 파일(오류 2) → -1 |
 | Windows 도우미(PowerShell, 가짜 설치 파일) | 사용자별: `running …\fake-setup.exe /CurrentUser /S`, 종료 코드가 결과 파일에. 모든 사용자 dry run: `test mode: not run: … /AllUsers /S (elevated)` |
-| 앱의 사본(`UpdateWindowApp`, 기록 `allUsers=true`·dry run·코드 -5) | 기록 `test mode: not run: …\fake-setup.exe /AllUsers /S (elevated) (code -5)`, 창이 "새 버전을 설치하지 못했습니다" + 관리자 확인 거부 문구, 단계 "설치" 실패, [다시 시도]가 Enter 단추(한국어 라이트 `01-allusers-uac-refused-ko.png`, 영어 다크 `02-…-en-dark.png`, 150%로 그린 창, `D:\Tools\_scratch\chromite-install-update-2\shots\`). 사용자별 코드 2는 지금 문구 그대로(`03`), 명령은 `/CurrentUser /S` |
+| 앱의 사본(`UpdateWindowApp`, 기록 `allUsers=true`·dry run·코드 -5) | 기록 `test mode: not run: …\fake-setup.exe /AllUsers /S (elevated) (code -5)`, 창이 "새 버전을 설치하지 못했습니다" + 관리자 확인 거부 문구, 단계 "설치" 실패, [다시 시도]가 Enter 단추. 사용자별 코드 2는 지금 문구 그대로, 명령은 `/CurrentUser /S` |
 
 ### 설치 폴더 경로의 공백 (2026-11-16, 앱 변경 #138, `chromite/update-window-space-path`)
 
 빌드 `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` `BUILD SUCCESS`(고치기 전 devel `1ef4f577cc`와 고친 뒤 각각), `java tools/jre/BundleJre.java windows-x64`.
-모든 것은 `D:\Tools\_scratch\update-window-space-path\`에서 했다: 앱은 `run\Program Files\Chromite Test\`, `LOCALAPPDATA`는 `run\local app 데이터`(한글과 공백,
+앱은 `…\Program Files\Chromite Test\`, `LOCALAPPDATA`는 `…\local app 데이터`(한글과 공백,
 업데이트 폴더가 그 아래), 작업 공간·설정·`CHROMITE_DATA`도 그 아래. 사이트는 `127.0.0.1:18795`. 시험 모드의 새 버전은 [지금 다시 시작]까지 가려면 26.1.3보다 높은
 ProductVersion의 유효 서명 파일이 필요해 Docker가 서명한 `docker.exe`(ProductVersion 29.8.0)를 `Chromite-29.8.0-x64-setup.exe`로 올렸다(게시자·제품명은 시험 속성, dry run이라 실행하지 않음).
 Turbrix 설치 파일(0.x)은 버전 체계가 26.x가 된 뒤로 시험 모드의 새 버전이 될 수 없다. 창의 나타남·사라짐은 이 앱 프로세스들의 최상위 창 목록을 50 ms마다 읽어 기록했다(그림 아님).
 
 | 확인 | 결과 |
 |---|---|
-| 재현(devel, 공백 경로, 시험 모드) | 앱 로그 `The update window's copy was not made: the framework's jar was not found: Illegal character in path at index 60: file:/d:/tools/…/run/Program Files/Chromite Test/plugins/org.eclipse.osgi_….jar`. `apply-update.log`는 도우미 경로(`the app ended` / `test mode: not run: …\local app 데이터\…\Chromite-29.8.0-x64-setup.exe /CurrentUser /S` / `started again`), 사본 없음 |
+| 재현(devel, 공백 경로, 시험 모드) | 앱 로그 `The update window's copy was not made: the framework's jar was not found: Illegal character in path at index 60: file:/d:/…/Program Files/Chromite Test/plugins/org.eclipse.osgi_….jar`. `apply-update.log`는 도우미 경로(`the app ended` / `test mode: not run: …\local app 데이터\…\Chromite-29.8.0-x64-setup.exe /CurrentUser /S` / `started again`), 사본 없음 |
 | 실행 중인 앱 안의 값 | `osgi.framework`와 `NLS`의 코드 출처 모두 `file:/d:/…/Program Files/Chromite Test/plugins/org.eclipse.osgi_….jar`(인코딩 안 됨) |
 | 고친 뒤 같은 경로 | `update window copy made: 90040429 bytes in 393 ms`, 사본의 창이 같은 자리(1060, 500)에 뜨고 옛 앱의 창은 같은 순간 사라짐, `/CurrentUser /S`(dry run), 다시 시작 |
 | 고친 뒤 실제 사용자별 설치(공백 경로) | `INSTANCE=ChromiteSpacePathTest`로 만든 시험 설치 프로그램(서명 없음, 26.1.3)을 `/CurrentUser /S /D=…\Program Files\Chromite Test`로 설치한 앱이 옛 앱. 그 앱 안에서 `UpdateWindowCopy.make`와 `UpdateApplier.startWindowCopy`를 실행하고(시험 에이전트, 기록은 스크립트가 씀: 서명 없는 설치 파일은 확인을 통과할 수 없음) 주 창을 닫음. 사본이 `…\local app 데이터\…\26.1.3\Chromite-26.1.3-x64-setup.exe /CurrentUser /S`를 실제로 실행(14초, 종료 코드 0), 런처를 다시 띄움, 새 버전이 같은 자리에서 창을 이어받고 "업데이트를 마쳤습니다" 뒤 닫힘. 끝난 뒤 시험 설치는 `uninstall.exe /S`로 지움(HKCU 항목·시작 메뉴 바로 가기 없어짐 확인) |
@@ -512,8 +512,7 @@ Turbrix 설치 파일(0.x)은 버전 체계가 26.x가 된 뒤로 시험 모드�
 | 새 버전의 창 | 창 없는 0.9초 뒤 런처 시작 화면 | 다시 연 옛 버전의 주 창이 사본의 창 아래에 뜬 뒤 사본 닫힘 | 새 버전의 창이 같은 자리에 뜬 0.06초 뒤 사본 닫힘, 1.7초 뒤 주 창, 0.6초 뒤 업데이트 창 닫힘 |
 | Chromite 창이 하나도 없는 가장 긴 시간 | 설치 시간 전부 | 0.12초(주 창이 닫히고 옛 앱의 창이 뜰 때까지) | 0초 |
 
-그림(한국어, 라이트, 창 자체를 150%로 그림): `D:\Tools\_scratch\update-window-space-path\sheets\install-window-ko.png`(사본 "설치", 사본 "Chromite 시작", 이어받은 새 버전,
-완료). 완료 그림이 다크인 것은 새 버전이 작업 공간을 읽은 뒤 운영체제 테마(다크)로 바뀐 것으로, 이 변경과 상관없다. 회귀 테스트는 요청되지 않아 작성·실행하지 않았다.
+회귀 테스트는 요청되지 않아 작성·실행하지 않았다.
 
 ## 확인하지 못한 것
 

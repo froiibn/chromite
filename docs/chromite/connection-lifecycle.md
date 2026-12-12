@@ -129,7 +129,7 @@ PostgreSQL: `Metadata #10` 세션이 둘(하나 `idle`, 하나 `idle in transact
 오류가 됨, [cancel-busy-connection.md](cancel-busy-connection.md) "남은 것"의 "다른 길"). 바뀌는 것: 실패한 다시 열기 뒤나 무효화 중에 읽기가 다시 연 쿼리 창
 세션은 연결의 기본 DB·스키마로 돌아가지 않고 쓰던 것을 지킨다(무효화가 다시 열 때와 같음).
 
-**확인**(고친 빌드, 같은 방법, 증거 `D:\Tools\_scratch\context-init-deadlock-others\s\after\`):
+**확인**(고친 빌드, 같은 방법):
 
 - PostgreSQL: 프록시를 5초 멈춘 뒤 읽기 10/10 — 매번 메타데이터 세션 하나(`idle`, 트랜잭션 없음), 문맥의 메타데이터 연결은 자동 커밋, 무효화 작업이 남지 않음.
   20초 멈춤 10회는 다시 열기가 시간 초과(08001, 연결 끊김 대화상자)로 실패한 뒤 읽기가 메타데이터 세션을 다시 연 경우인데, 그때도 세션 하나·자동 커밋이었다.
@@ -164,8 +164,7 @@ SWT `DesktopUI.showDatabaseError`는 모델이 `showError`로 넘긴 오류의 �
 08000·08003·08006·08007·08S01과 소켓 오류다. 이 분류를 보고 실행 복구(`DBExecUtils.tryExecuteRecover`)가 다시 연결하고, 끊긴 세션 처리
 (`TransactionRecoveryGuard`)와 연결 끊김 대화상자, 데이터 전송의 "결과를 모르는 문장" 판단([swing-data-transfer.md](swing-data-transfer.md) "연결이 끊긴 넣기")이 움직인다.
 
-번들 DB에서 다른 세션이 내 세션을 끊었을 때 드라이버가 실제로 내는 오류(2026-11-12, 공용 시험 VM, 시험용 JDBC 프로그램이 자기 세션 id만 끊음,
-증거 `D:\Tools\_scratch\transfer-lost-connection\probe\`):
+번들 DB에서 다른 세션이 내 세션을 끊었을 때 드라이버가 실제로 내는 오류(2026-11-12, 공용 시험 VM, 시험용 JDBC 프로그램이 자기 세션 id만 끊음):
 
 | DB(끊는 문장) | 실행 중인 문장의 오류 | 쉬던 세션의 다음 문장·그 뒤 | 분류(전 → 후) |
 |---|---|---|---|
@@ -284,8 +283,7 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 쿼리 창 DDL 뒤 연결 전체 새로 고침(`SqlMetadataRefresh`: `CREATE DATABASE`, `DROP DATABASE`, 갈래를 모르는 개체의 DDL, 예: `DROP TYPE`·`DROP DOMAIN`·
 `DROP EXTENSION`·`CREATE ROLE`·`DROP ROLE`)이다. 데이터베이스·스키마·Tables 폴더의 Refresh는 세션을 닫지 않았다.
 
-확인(2026-11-13, 고치기 전 빌드 `8b161d5e46`, PostgreSQL 17, 창 A·B, 서버는 Chromite가 갖지 않은 따로 연 JDBC 세션에서 `pg_stat_activity`와 행으로 봄,
-증거 `D:\Tools\_scratch\pg-refresh-sessions\run\`의 `c1a-manual`, `c1a-begin`, `c1b`, `c1cd`, `c2c3`, `c3d`):
+확인(2026-11-13, 고치기 전 빌드 `8b161d5e46`, PostgreSQL 17, 창 A·B, 서버는 Chromite가 갖지 않은 따로 연 JDBC 세션에서 `pg_stat_activity`와 행으로 봄):
 
 | 경우 | 닫힌 것 | 잃은 것 | 앱이 한 말 |
 |---|---|---|---|
@@ -369,7 +367,7 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 
 ### 확인 (2026-11-13, 고친 빌드)
 
-같은 스크립트, 같은 서버 관찰(증거 `run\v1`~`v4`). 서버의 pid는 처음 연결한 것 그대로였다(주 56877, 메타데이터 56878, A 56880, B 56881).
+같은 스크립트, 같은 서버 관찰. 서버의 pid는 처음 연결한 것 그대로였다(주 56877, 메타데이터 56878, A 56880, B 56881).
 
 | 경우 | 결과 |
 |---|---|
@@ -414,7 +412,6 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 한국어(OS 기본)와 영어(`-nl en`) 두 번 확인했다. 연결: PostgreSQL 17(55432, 수동 커밋, 끊김 시험을 위해 내가 띄운 TCP 전달기 55499를 거침), PostgreSQL 자동 커밋
 (스마트 커밋 시험용 유형), SQL Server 2022(51433, 수동 커밋), H2 2.4 내장(scratch 파일, URL에 `INIT=`), SQLite(scratch 파일, `enable_load_extension=true`).
 확인용 DB `chr_p4_lifecycle`은 확인 뒤 지웠다. H2 드라이버는 앱이 Maven Central에서 scratch 데이터 폴더로 내려받았다.
-증거: `D:\Tools\_scratch\chromite-p4-conn-lifecycle\`(스크립트 `scripts\k*.txt`(한국어)·`e*.txt`(영어), 결과 `*.txt.log`, 창 그림 `scripts\shots\`, 앱 로그 `app-debug.log`).
 
 | 확인 | 결과 |
 |---|---|

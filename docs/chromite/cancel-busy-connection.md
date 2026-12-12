@@ -272,7 +272,7 @@ PostgreSQL `PostgreExecutionContext.setActiveSchema`(`getSchemas`).
 - 탐색기 필터로 숨긴 스키마: 쿼리 창이 `SET search_path TO chr_pci_a`(숨김) 한 뒤 Invalidate/Reconnect → 전과 같이 창 세션이 `public`으로 돌아간다(목록이 있으면
   기본 스키마를 찾지 못함). Oracle(#165)처럼 이름으로 지키게 바꾸지는 않았다. 목록이 없을 때는 이름으로 받는다.
 
-**확인**(2026-11-22, 고친 빌드, 시험 VM PostgreSQL 17, 시험 개체 `chr_pci_*`, 증거 `D:\Tools\_scratch\postgres-context-init-lock\`):
+**확인**(2026-11-22, 고친 빌드, 시험 VM PostgreSQL 17, 시험 개체 `chr_pci_*`):
 
 - 재현 방법 그대로 1회 + 20회 반복(매번 목록을 비우고 프록시 멈춤 → Invalidate/Reconnect → 자동 완성 → 풀기): 20/20 교착 없음, 자동 완성은 5.1-5.5초에 끝났고
   무효화 작업·스레드가 남지 않았으며 매번 세 세션(주·메타데이터·쿼리 창) 모두 쓸 수 있었다. 20번의 스레드 덤프 모두 고치기 전과 같은 순간(자동 완성이 목록을 쥐고

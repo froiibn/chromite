@@ -129,7 +129,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 ## 확인 (2026-11-08)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`, `python tools/rename/gate.py` → `ALL GATES PASSED`.
-- 실행: 빌드한 Swing 제품을 `D:\Tools\_scratch\chromite-value-editors-rest`에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다. 화면 조작은 실행 중인 앱 안의
+- 실행: 빌드한 Swing 제품을 시험 폴더에 복사해 `CHROMITE_DATA`와 작업 공간을 그 폴더에 두고 열었다. 화면 조작은 실행 중인 앱 안의
   시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 했다(OS 입력·앞 창 없음). 외부 편집기 확인에서는 에이전트가 `Desktop.open`을 가로채 파일 경로만 기록하고
   (실제 프로그램을 띄우지 않음) 파일을 직접 고쳐 "다른 프로그램의 저장"을 대신했다. DB 값은 앱 밖의 다른 세션(`docker exec`의 psql·sqlcmd·mariadb)으로 확인했다.
   시험 DB는 공용 Docker에 만든 `chr_value_editors`(PostgreSQL·SQL Server·MariaDB)이고 끝난 뒤 지웠다.

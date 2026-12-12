@@ -186,7 +186,7 @@ Swing 번들은 고치지 않았다.
 
 ### 확인 (2026-11-08, Oracle Free 23ai FREEPDB1, system 계정)
 
-Swing 제품을 개인 작업 공간으로 한 번 띄우고 EDT 시험 에이전트로 확인했다(스크린숏 `D:\Tools\_scratch\p3-oracle-altibase-admin\shots\`). 결과는 `sqlplus`로 DBA 뷰를 읽어 확인했다.
+Swing 제품을 개인 작업 공간으로 한 번 띄우고 EDT 시험 에이전트로 확인했다. 결과는 `sqlplus`로 DBA 뷰를 읽어 확인했다.
 
 | 단계 | 미리 보기 | DB 결과 |
 |---|---|---|
@@ -244,7 +244,7 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 ### 확인 (2026-11-08, `chromite/privileges-replication`)
 
 빌드한 Swing 제품을 개인 작업 공간·`CHROMITE_DATA`(스크래치)로 한 번 띄우고 프로세스 안 EDT 시험 에이전트(OS 입력 없음)로 조작했다. 영어(`-nl en`)와 한국어(OS 기본).
-스크린숏은 `D:\Tools\_scratch\privileges-replication\shots\`. 시험 개체는 이 작업이 만든 것만 썼고 끝나고 지웠다(PostgreSQL DB `chr_g14`·역할 `chr_g14_owner`/`chr_g14_reader`, MariaDB DB `chr_g14`·`'chr_g14_user'@'%'`).
+시험 개체는 이 작업이 만든 것만 썼고 끝나고 지웠다(PostgreSQL DB `chr_g14`·역할 `chr_g14_owner`/`chr_g14_reader`, MariaDB DB `chr_g14`·`'chr_g14_user'@'%'`).
 
 | DB | 단계 | 미리 보기 | DB 결과 |
 |---|---|---|---|

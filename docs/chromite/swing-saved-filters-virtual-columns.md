@@ -141,7 +141,7 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
 ## 확인 (2026-11-08)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`. `python tools/rename/gate.py` → `ALL GATES PASSED`.
-- 실행: 빌드한 Swing 제품을 `-vm` JBR 25, `CHROMITE_DATA`와 작업 공간은 `D:\Tools\_scratch\chromite-saved-filters-virtual-columns`로 열고, 실행 중인 앱 안의
+- 실행: 빌드한 Swing 제품을 `-vm` JBR 25, `CHROMITE_DATA`와 작업 공간은 시험 폴더로 열고, 실행 중인 앱 안의
   시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 메뉴·대화상자·머리글을 눌렀다(OS 입력·앞 창 없음). 연결의 비밀번호는 Chromite 연결 대화상자에 넣었다.
   공용 Docker DB에 `chr_saved_filters` DB를 만들고(PostgreSQL 17, SQL Server 2022) `sfv_items` 300행(`price` = id × 1.5, `qty` = id % 7 + 1, `category`는
   음료·Books·Tools·NULL 75행씩, `created` 날짜)과 PostgreSQL `sfv_orders`(외래 키)를 넣었다. 한 번에 읽는 행은 200이다. 끝난 뒤 DB를 지웠다.
@@ -165,8 +165,6 @@ SWT: `VirtualAttributeAddAction`, `VirtualAttributeEditAction`, `VirtualAttribut
   → `category IS NULL OR category IN (N'음료')` 150행, `price` 내림차순 → "Drinks or none" 저장 → 필터 지우기 → 적용 → 150행, id 300·299·296…. 가상 열 지우기의 확인은 취소가 기본이고 취소하면 남음.
 - **SQL Server, 한국어(다시 시작한 뒤):** "Drinks or none" 적용 150행, 가상 열 `label` 계산(`Item 003 / -`). 저장한 필터 지우기 확인(취소 기본) → 취소 → 남음 → 지우기 → 사라짐.
   최근 필터 지우기 확인 → 지우기 → "아직 쓴 필터가 없습니다". 가상 열 지우기 → 다시 읽은 결과에서 `label`이 사라짐. 연결 설정 파일의 가상 모델에서 저장한 필터와 `label` 항목이 없어짐.
-- 캡처: `D:\Tools\_scratch\chromite-saved-filters-virtual-columns\shots\`(`pg-ko-vcol-dialog`, `pg-ko-save-filter`, `pg-en-vcol-edit`, `ms-en-vcol-add`, `ms-en-main`,
-  `ms-ko-vcol-add`, `ms-ko-main`).
 - 확인하면서 고친 것: 숫자 가상 열의 형식 이름이 `int`(위 "화면"), 도움말의 `row['…']`(모델 권한이 막음) → 쓸 수 있는 이름만 열 넣기에, NULL 안내 추가, 식 칸이 한 줄로
   줄어든 것(GridBag 최소 크기), 최근 필터 지우기 대화상자 제목의 "…".
 - 확인하지 못한 것: MySQL·Oracle 등 다른 DB, macOS, 수동 커밋 연결에서 가상 열이 있는 결과 저장, 다크 테마.

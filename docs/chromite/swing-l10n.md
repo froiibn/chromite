@@ -64,7 +64,7 @@ Swing 화면에 보이지만 모델 번들에 있는 Chromite 문구도 그 번�
 - 실행 런타임(JBR 25, [runtime.md](runtime.md))은 자체 Inter(Regular·Italic·SemiBold)를 갖고 있어 FlatLaf jar의 Inter Regular/Bold 등록이
   실패한다(같은 이름의 글꼴이 이미 있음). 그래서 Inter BOLD는 JBR의 Inter Regular를 인위적으로 굵게 한 글꼴이다.
 
-측정(JBR 25, 13pt, 같은 문자열을 그려 잉크 양을 합산; `D:\Tools\_scratch\swing-l10n\fonttest`):
+측정(JBR 25, 13pt, 같은 문자열을 그려 잉크 양을 합산):
 
 | 글꼴 | 라틴 "Object Explorer" | 한글 "개체 탐색기" | 대체 칸 |
 |---|---|---|---|
@@ -131,7 +131,7 @@ Statistics…), 실행 계획·잠금·세션 열, 데이터 전송 속성, 인�
 
 ### 기존 값 정렬
 
-모델 번들에 이미 있던 한국어 값 중 용어집과 다른 154개를 고쳤다(목록: `D:\Tools\_scratch\dbeaver-ko-model\aligned.txt`, 형식 `파일: 키: '전' -> '후'`).
+모델 번들에 이미 있던 한국어 값 중 용어집과 다른 154개를 고쳤다.
 주된 유형:
 
 - 컬럼/컬럼명 → 열/열 이름, 테이블명·스키마명·카탈로그명·인덱스명 → … 이름
@@ -141,7 +141,7 @@ Statistics…), 실행 계획·잠금·세션 열, 데이터 전송 속성, 인�
 - 영어 파일에 없는 낡은 키 하나 삭제(`model` `bundle_ko`의 `…AbstractTableConstraint.type.name`, 영어 키는 `constraintType`)
 
 다섯 영역을 합친 뒤 번들 사이에서 같은 영어가 다른 한국어로 번역된 곳을 스크립트로 찾아 맞췄다
-(`D:\Tools\_scratch\dbeaver-ko\consistency.py`: 모든 `_ko` 파일과 영어 짝을 읽어 같은 영어 값끼리 묶고 한국어가 다른 묶음을 출력,
+(모든 `_ko` 파일과 영어 짝을 읽어 같은 영어 값끼리 묶고 한국어가 다른 묶음을 출력,
 Swing `*Messages_ko`도 포함). 맞춘 것(30줄 수정, 3줄 추가):
 
 | 영어 | 정한 한국어 | 고친 곳 |
@@ -322,7 +322,7 @@ Swing과 SWT가 같은 탐색기 모델(`plugin.xml`의 `<folder>`/`<items>`)을
 
 ## 용어집
 
-브리핑 용어집과 영역별 추가분(`D:\Tools\_briefs\l10n-glossary-additions.md`)을 합친 것이다. 한국어 SSMS/Windows 용어를 우선한다.
+브리핑 용어집과 영역별 추가분을 합친 것이다. 한국어 SSMS/Windows 용어를 우선한다.
 라벨·단추·메뉴는 짧은 명사구, 메시지는 합니다체("연결하지 못했습니다.")로 쓴다. SQL, JDBC, SSH, SSL, TNS, SID, PK, FK, CSV, JSON,
 XML, XLSX, BOM, host:port 같은 기술 토큰은 번역하지 않는다. 한국어 문구 끝에 말줄임표를 쓰지 않는다(아래 "한국어 문구 끝의 말줄임표").
 
@@ -413,7 +413,6 @@ XML, XLSX, BOM, host:port 같은 기술 토큰은 번역하지 않는다. 한국
   `WelcomePanel.getActionName`은 메뉴 이름 끝의 "…"를 떼는 코드로, 영어 메뉴 이름 때문에 그대로 둔다.
 - 2026-11-09 정리: `*_ko.properties` 41개 파일의 값 233개(진행 문구 포함)에서 끝 말줄임표를 지웠다. NLS 키, 파일 인코딩(UTF-8), 줄바꿈(CRLF)은 그대로다.
   Java 안의 한글 문자열 리터럴에는 끝 말줄임표가 없었다(한글 + 말줄임표는 주석뿐). 지금 문구를 인용하는 주석 3곳은 고쳤고, 변경 이력의 옛 문구는 기록이라 두었다.
-  확인 스크립트: `D:\Tools\_scratch\chromite-ko-ellipsis\sweep.py`(값을 파싱해 한글이 있고 끝이 말줄임표인 값을 찾음, `--apply`로 고침).
 - 2026-11-12 문서 정리(B11): `docs/chromite/*.md`가 인용한 한국어 화면 이름 중 화면에는 이제 말줄임표가 없는 것(`*_ko.properties` 값과 대조)에서
   끝 `…`/`...`를 지웠다(32개 파일, 약 110곳). 그대로 둔 것: 변경 이력, 날짜가 붙은 확인 기록(그때 화면에 보인 글), 고치기 전/뒤 비교, 위 규칙의 예,
   "…"가 "등"이나 잘린 메시지를 뜻하는 곳, 화면에도 말줄임표가 남은 "더 읽기… (N개 중 M개 표시)", macOS 자체 이름 "설정…".

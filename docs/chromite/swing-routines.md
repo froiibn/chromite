@@ -163,7 +163,6 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
 | | Compile `V1`, `PKGA`, 무효 `P_DEP` | "compiled without errors" 두 번, `P_DEP`는 "Table or view was not found … 0003 : INSERT INTO T2" 오류 대화상자 |
 | | Execute `P_OUT`(3, 'al'), `F_ADD(3, 4)` | Messages `B = 6`, `C = al!`; 결과 7 |
 
-- 화면: `D:\Tools\_scratch\chromite-p4-routines\shots\`.
 - 범위 밖에서 본 것(고치지 않음): 이 Oracle 23ai 컨테이너에서 View DDL·Script as CREATE의 테이블 DDL이 메타데이터 세션에서 ORA-38802("edition does not exist")로
   실패해 모델이 일반 DDL로 대신한다. 같은 사용자의 쿼리 창과 sqlplus에서는 `DBMS_METADATA.GET_DDL`이 된다. 이 작업의 변경과 상관없이 나는 오류다(첫 View DDL에서도 남).
 

@@ -149,9 +149,8 @@ upstream(DBeaver)에는 같은 기능이 없다. SWT의 "드라이버 라이브�
 
 ## 확인 결과 (2026-11-07, Windows x86_64 Swing 제품, 한국어 화면)
 
-이 브랜치의 빌드를 두 벌 복사하고, 작업 공간은 `D:\Chromite-Test\workspace`의 복사본, 데이터 폴더(`CHROMITE_DATA`)는 빈 폴더로 실행했다.
-화면 조작은 앱 프로세스 안에서 그 앱의 창에만 했다(화면 좌표·전면 창 입력 없음). 증거(창 캡처, 명령·결과 기록 `evidence.txt`, `drivers.xml`, 디버그 로그,
-매니페스트)는 `D:\Tools\_scratch\driver-offline-bundle\evidence\`에 있다.
+이 브랜치의 빌드를 두 벌 복사하고, 작업 공간은 시험 작업 공간의 복사본, 데이터 폴더(`CHROMITE_DATA`)는 빈 폴더로 실행했다.
+화면 조작은 앱 프로세스 안에서 그 앱의 창에만 했다(화면 좌표·전면 창 입력 없음).
 
 1. **사본 1(온라인):** 만들기 창에서 H2 Embedded, Derby Embedded, DuckDB를 체크하고 만들었다. 결과 "드라이버 3개, 파일 7개, 82MiB".
    Derby의 `derby`·`derbytools`가 Maven 전이 의존성으로 가진 `derbyshared-10.17.1.0.jar`는 파일 목록에 한 번만 들어갔다. 만든 뒤 이 PC에서 세 드라이버가 "다운로드됨"이 됐다.

@@ -133,13 +133,12 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 
 `chromite/followups-4` 빌드의 앱 한 벌(개인 데이터 폴더·작업 공간, 한국어)에 붙인 시험 코드가 디자이너를 `MainFrame.designTable`로 열고, 표 모델에 값을 넣어
 (칸 편집기가 커밋하는 것과 같은 `setValueAt`) 편집하고, 도구 막대 동작(스크립트 생성, 저장, 되돌리기)을 실행했다(화면 입력 없음). 공용 Docker DB의 `chr_followups4`.
-증거 `D:\Tools\_scratch\chromite-followups-4\run\d*.txt.log`, `shots\d-*.png`.
 
 - **MariaDB 11 `designer_t`:** 저장된 열 `title`의 형식 `varchar(50)` → `varchar(80)`과 NOT NULL, 새 열 → 스크립트
   `ALTER TABLE … MODIFY COLUMN title varchar(80) DEFAULT 'x' NOT NULL; ALTER TABLE … ADD Column1 varchar(100) NULL;` → 실행 → `SHOW CREATE TABLE`이 같음(기본값 유지).
-  다크 테마 화면(`d-07-maria-designer-dark.png`)도 읽힘.
+  다크 테마 화면도 읽힘.
 - **SQL Server 2022 `designer_t`(기본값 제약 조건 `df_designer_title`이 있는 열):** 저장된 열의 길이 50 → 80과 NOT NULL은 `DROP CONSTRAINT` → `ALTER COLUMN … NOT NULL` →
-  `ADD DEFAULT … FOR title` 순서로 실행되어 성공했다(위 2026-11-08 오류 5074 수정이 화면에서도 맞음). 화면은 열 표·열 속성 시트·키·인덱스·테이블 탭이 열림(`d-01-ms-designer.png`).
+  `ADD DEFAULT … FOR title` 순서로 실행되어 성공했다(위 2026-11-08 오류 5074 수정이 화면에서도 맞음). 화면은 열 표·열 속성 시트·키·인덱스·테이블 탭이 열림.
 - **찾은 결함(고치지 않음, 아래 "남긴 것"):**
   1. SQL Server에서 저장된 열의 이름을 표에서 바꾸면 `sp_rename`이 나오지 않고 새 이름으로 `ALTER COLUMN`만 나온다. 실행하면 오류 4924
      "column '…' does not exist". 이름 칸 편집이 모델 `PropertySourceEditable.setPropertyValue`의 속성 변경 명령으로만 가고, SQL Server 열 관리자의 `DBEObjectRenamer`(`sp_rename`)를 부르지 않는다.
@@ -188,14 +187,14 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 ### 확인 (2026-11-08)
 
 이 브랜치 빌드의 앱 한 벌(개인 데이터 폴더·작업 공간, 한국어)에 붙인 시험 코드가 디자이너를 `MainFrame.designTable`로 열고 표 모델에 값을 넣고(편집 가능 여부는
-`JTable.isCellEditable`로 따로 봄) 도구 막대 동작을 실행했다. 공용 Docker DB의 `chr_followups5`. 증거 `D:\Tools\_scratch\chromite-followups-5\run\d*.txt.log`, `shots\d*.png`, `shots\e*.png`.
+`JTable.isCellEditable`로 따로 봄) 도구 막대 동작을 실행했다. 공용 Docker DB의 `chr_followups5`.
 
 | 경우 | 결과 |
 |---|---|
 | SQL Server `designer_t`: 저장된 열 `title`의 이름 칸 | 편집 가능(`#` 칸은 그대로 불가) |
 | `title` → `title2`, 길이 50 → 80, 스크립트 | `EXEC chr_followups5.sys.sp_rename N'chr_followups5.dbo.designer_t.title', N'title2', 'COLUMN';` → `DROP CONSTRAINT df_designer_title` → `ALTER COLUMN title2 nvarchar(80) …` → `ADD CONSTRAINT df_designer_title DEFAULT N'x' FOR title2` |
 | 저장(실행) | `sys.columns`: `title2 nvarchar(80)`, `sys.default_constraints`: `df_designer_title (N'x') title2`. 고치기 전에는 첫 실행에서 `sp_rename`이 빠졌다(대기열을 다시 만든 스크립트) |
-| `title2` 길이 100, 새 열 `Column1`, `qty` 기본값 `nosuchfunc()` → 저장 | 오류 창 "적용함: DROP/ALTER/ADD CONSTRAINT(title2), ADD Column1 / 적용하지 못함: ADD DEFAULT nosuchfunc() FOR qty / SQL 오류 [195]"(`shots\e1-partial-save.png`). 디자이너는 저장할 것 없음(제목에 `*` 없음), DB와 같은 `title2 100`, `Column1`, `qty` 기본값 없음 |
+| `title2` 길이 100, 새 열 `Column1`, `qty` 기본값 `nosuchfunc()` → 저장 | 오류 창 "적용함: DROP/ALTER/ADD CONSTRAINT(title2), ADD Column1 / 적용하지 못함: ADD DEFAULT nosuchfunc() FOR qty / SQL 오류 [195]". 디자이너는 저장할 것 없음(제목에 `*` 없음), DB와 같은 `title2 100`, `Column1`, `qty` 기본값 없음 |
 | PostgreSQL `designer_p` `title` → `title2` | `ALTER TABLE public.designer_p RENAME COLUMN title TO title2;`, 저장 뒤 열 `title2`(기본값 유지) |
 | MariaDB `designer_m` `title` → `title2` | `ALTER TABLE chr_followups5.designer_m CHANGE title title2 varchar(50) DEFAULT 'x' NULL;`, 저장 뒤 `SHOW CREATE TABLE`이 같음 |
 | SQL Server 테이블 탭의 이름 `designer_t` → `designer_t2` | `EXEC … sp_rename N'chr_followups5.dbo.designer_t', N'designer_t2', 'OBJECT';`, 저장 뒤 `sys.tables`에 `designer_t2`, 문서 탭 제목도 바뀜 |
@@ -222,7 +221,7 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
 ### 확인 (2026-11-09, `chromite/followups-6`)
 
 탐색기의 이름 바꾸기와 같은 경로(`DBEObjectRenamer.renameObject` → 명령 문맥 저장)를 시험 코드가 입력 대화상자 없이 불렀다. 공용 Docker SQL Server의 `chr_followups6`.
-"고치기 전"은 `origin/devel`(918eec24f4)을 고치지 않고 빌드한 것이다. 증거 `D:\Tools\_scratch\chromite-followups-6\run\r4*.txt.log`(전), `f4.txt.log`(뒤).
+"고치기 전"은 `origin/devel`(918eec24f4)을 고치지 않고 빌드한 것이다.
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -274,7 +273,6 @@ PostgreSQL 17(`chr_table_designer`)에서 화면으로 확인했다(빌드한 Sw
   함께 적용된다. 다른 편집 표의 콤보 편집기(데이터 가져오기·복사 마법사의 형식 콤보, 연결 속성 표 등)는 다른 폭 규칙이라 이번에 바꾸지 않았다(보고만).
 - **확인(이 브랜치 빌드, PostgreSQL 17 임시 DB의 `td_pg`):** 한국어 150% 어두운 테마에서 데이터 형식 열 130, 편집 칸 105, scrollOffset 0, 캐럿 0으로
   `varchar(80)`과 `timestamptz(6)`이 모두 보임. 밝은 테마·조밀(compact)에서 131/106, 영어 100%에서 133/108로 같음. 기본값 칸(글 편집기)도 처음부터 보임.
-  증거 `D:\Tools\_scratch\small-fixes-r3\sheets\78-*.png`.
 - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 디자이너 모든 탭(열·키·외래 키·인덱스) 표의 처음 열 폭, 디자이너 칸 편집 시작.
 
 ## 새 테이블의 TTL (2026-11-21, 앱 변경 #155, `chromite/shardsphere-ttl-create-table`)
@@ -357,7 +355,7 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 데이터 전송의 새 테이블(`DatabaseTransferUtils`)과 Schema Compare의 키 더하기는 이미 이름 없는 표준 SQL이라 해당 없다.
 
 **남긴 것:** 키 바꾸기와 AUTO_INCREMENT 열 바꾸기를 한 번에 저장하는 것은 거절한다(열을 먼저 저장). 다른 인덱스를 같은 저장에서 새로 만들어 1075를 피하는 것도
-보지 않는다(인덱스를 먼저 저장). MySQL 계열 외 드라이버는 바꾸지 않았다. 증거: `D:\Tools\_scratch\table-designer-mysql-primary-key\s\before`, `s\after`(`*.log`, `*.ddl.txt`, `shots\`).
+보지 않는다(인덱스를 먼저 저장). MySQL 계열 외 드라이버는 바꾸지 않았다.
 
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: MySQL·MariaDB의 디자이너 키 편집·새 테이블, Object Explorer 기본 키 지우기, Schema Compare의 MySQL 계열 키 변경.
 

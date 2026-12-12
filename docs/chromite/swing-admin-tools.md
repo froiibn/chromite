@@ -530,7 +530,7 @@ SWT 감사 3순위 "Altibase 잠금 탭"(D-db-specific A2). 세션 목록(Proces
 열은 먼저 `isql`의 `DESC`로 확인했다(`V$LOCK`, `V$LOCK_WAIT`, `V$LOCK_STATEMENT`, `V$SESSION`, `V$STATEMENT`, `V$TRANSACTION`). 컨테이너 안 `/tmp/chromite-p3-oracle-altibase-admin/`의
 두 `isql` 세션(CHR_ALTI)이 같은 테이블에 `LOCK TABLE … IN EXCLUSIVE MODE`(자료를 바꾸지 않음)를 걸어 하나가 기다리게 하고, 60초 뒤 둘 다 롤백했다.
 Locks 탭(자동 새로 고침 10초): 나무 "Session 4 · blocking 1" → "Session 5 · waits for 4", 표 `5 | CHR_ALTI | 4 | CHR_ALTI | CHR_ALTI.CHR_ALTI_DEFAULT | X_LOCK | 11 | LOCK TABLE …`,
-상세 "Locks of session 5 (waiting)" `CHR_ALTI.CHR_ALTI_DEFAULT TBL X_LOCK WAITING`, "Locks of blocking session 4" `… X_LOCK GRANTED`(`D:\Tools\_scratch\p3-oracle-altibase-admin\shots\` `alti-en-locks.png`).
+상세 "Locks of session 5 (waiting)" `CHR_ALTI.CHR_ALTI_DEFAULT TBL X_LOCK WAITING`, "Locks of blocking session 4" `… X_LOCK GRANTED`.
 Kill Session은 공용 컨테이너에서 실행하지 않았다(다른 작업의 세션을 끊지 않도록).
 
 ## Altibase 계열 개요 (Overview, 2026-11-17, 앱 변경 #139 작업 8)
@@ -584,7 +584,7 @@ ShardSphere도 같음). 그래서 차분 차트는 이 값 × 1000을 `STAT_TIME
   기본 6개 차트로 90 = 6 × 15, 모두 SELECT. 쿼리 관리자에는 남지 않는다(개요의 읽기는 기록을 끔, 위 "서버 연결").
 - ShardSphere 기능 번들(`com.seizia.chromite.ext.shardsphere`)을 뺀 제품: 두 연결의 개요가 같은 8개 차트로 읽힘.
 - PostgreSQL·SQL Server(터널, 읽기 전용): 개요의 차트 목록과 값이 전과 같다(PostgreSQL 5개, SQL Server 7개).
-- 캡처: `D:\Tools\_scratch\altibase-overview-charts\sheets\`(저장소 밖). 회귀 테스트는 작성·실행하지 않았다.
+- 회귀 테스트는 작성·실행하지 않았다.
 
 ## Oracle RAC와 쿼리 취소 (2026-11-08)
 
@@ -690,7 +690,6 @@ Oracle Free 23ai(FREEPDB1, `CHR_LOCKS_APP.CHR_LOCKS_ITEMS`)다. 잠금 대기는
 | Processes: Cancel Query(대기 문장 취소) → Terminate Session(차단 세션) | 됨(waiter "canceling statement due to user request", holder 끝남) | — |
 | 권한 안내: 일반 로그인 | `chr_locks_viewer`: 자기 세션만 + 안내 | `chr_locks_nopriv`(CREATE SESSION만): 못 읽는 뷰 8개와 ALTER SYSTEM 없음 안내, 세션·잠금을 읽지 않고 Kill/Disconnect 꺼짐 |
 
-화면: `D:\Tools\_scratch\sessions-locks\run\shots\`(작업 공간 밖의 확인용 파일).
 
 ## 확인 (2026-11-07, 공간 사용량·서버 로그)
 
@@ -712,7 +711,6 @@ PostgreSQL 17(`logging_collector=on`, `log_destination=stderr,csvlog,jsonlog`)�
 | 낮은 권한(로그) | 권한 안내 + 서버 메시지(27219) | `chr_space_viewer`: 함수 권한 안내. pg_monitor + `pg_read_binary_file` EXECUTE: 읽힘 | (MariaDB 안내는 권한과 무관) | ORA-00942 + SELECT ANY DICTIONARY 안내 |
 | 복사 | "정확한 값 복사" → 머리글과 바이트 수(312475648 등) 탭 구분 | | | |
 
-화면: `D:\Tools\_scratch\admin-space-logs\run\shots\`(작업 공간 밖의 확인용 파일; `space-*`, `logs-*`의 `ko`/`en`, `light`/`dark`).
 
 확인 중 고친 것: 에이전트 로그에서 검색 결과가 없으면 `xp_readerrorlog`가 결과 집합을 돌려주지 않아 "결과 집합 없음" 오류가 나던 것(`execute()`로 바꿈),
 PostgreSQL 파일 목록의 수정 시각이 클라이언트 시간대로 보이던 것(log_timezone으로), 좁은 문서에서 로그 도구 막대의 검색 칸이 잘리던 것(두 줄로),
@@ -757,7 +755,6 @@ PostgreSQL·SQL Server·MariaDB의 `chr_maint_repl` 데이터베이스(`chr_main
 | 복제 그 밖 | — | — | SQL Server: Always On·복제 "구성되지 않음". MariaDB: "복제본 아님", 바이너리 로그 꺼짐. Oracle: PRIMARY, Data Guard "구성되지 않음", 로컬 보관 대상 하나, 통계 문구 |
 | 권한 안내 | — | 낮은 권한 로그인 | PostgreSQL: 소유자 아님 → 실행 꺼짐 + MAINTAIN/pg_maintain 안내, 복제 pg_monitor 안내. SQL Server: VIEW DATABASE STATE 안내(목록), CHECKDB "sysadmin 또는 db_owner"(실행 꺼짐). MariaDB: ANALYZE "SELECT와 INSERT" 거부, CHECK는 됨, 복제 REPLICA MONITOR 안내. Oracle: DBA 뷰 4개·V$ 3개 안내 |
 
-화면: `D:\Tools\_scratch\admin-maintenance-replication\shots\`(작업 공간 밖의 확인용 파일; `maint-*`, `dialog-*`, `repl-*`의 `ko`/`en`, `light`/`dark`).
 
 확인 중 고친 것: 부풀림 질의의 열 이름 오류(`stat_cols`), SQL Server 표가 잠겨 있으면 대화상자의 상태 읽기가 끝나지 않던 것(`SET LOCK_TIMEOUT`), MariaDB `ENABLED_ROLES`가
 역할이 없어도 행 하나를 돌려 권한 확인을 건너뛰던 것(`COUNT(ROLE_NAME)`), REPAIR 경고 문구(InnoDB도 OK라고 답함), 빈 결과 표로 탭을 넘기던 것, Oracle 통계가 없는 테이블의 "오래됨" 값, PostgreSQL 지연 표시(초).
@@ -781,7 +778,6 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
 | PostgreSQL 개요·Processes | — | 차트와 세션 목록(9개)이 그대로 읽힘 |
 | 에이전트: 수동 커밋 연결에서 `runSql`로 트랜잭션을 연 채 `getBlockingChain` 두 번(가짜 Messages API) | 열린 트랜잭션의 이전 스냅숏 때문에 서버에 있는 대기를 보지 못함(heads 0) | 대기 중 heads 1, 대기가 끝난 뒤 같은 트랜잭션에서 heads 0. 반대 순서(없음 → 대기)도 heads 0 → 1 |
 
-화면: `D:\Tools\_scratch\chromite-bugs-locks-agent-stream\run\shots\`(`b1-*`, `p2-*`, `k*`).
 
 ### 미룬 것 (유지 관리·복제)
 

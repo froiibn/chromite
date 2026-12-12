@@ -149,37 +149,36 @@ p2(`BrandingIron`)는 앱 이름을 런처 이름에서 만들고("Chromite-swin
 
 ## 확인 기록 (2026-11-07, Windows 11, 내장 런타임 JBR 25.0.4.1)
 
-증거: `D:\Tools\_scratch\chromite-platform-startup\`.
 
-- 시작 로그(`startup-debug.log`): `SSL trust store type: WINDOWS-ROOT (default pkcs12)`. 실행 중인 앱에 `jcmd VM.system_properties`:
-  `javax.net.ssl.trustStoreType=WINDOWS-ROOT`(`jcmd-system-properties.txt`).
-- 설정을 끈 작업 공간(`connections.useWinTrustStoreType=false`)에서는 `SSL trust store type:  (default pkcs12)`(`run-pref-off-debug.log`).
+- 시작 로그: `SSL trust store type: WINDOWS-ROOT (default pkcs12)`. 실행 중인 앱에 `jcmd VM.system_properties`:
+  `javax.net.ssl.trustStoreType=WINDOWS-ROOT`.
+- 설정을 끈 작업 공간(`connections.useWinTrustStoreType=false`)에서는 `SSL trust store type:  (default pkcs12)`.
 - 내장 런타임에서 `WINDOWS-ROOT` 키 저장소: 공급자 `SunMSCAPI`, 인증서 74개. 같은 런타임에서 Chromite `UpdateHttp.fetchFeed`로
-  `https://chromite.seizia.com/downloads/releases.json`을 기본·`WINDOWS-ROOT` 둘 다 받음(`probe-default.txt`, `probe-windows-root.txt`).
+  `https://chromite.seizia.com/downloads/releases.json`을 기본·`WINDOWS-ROOT` 둘 다 받음.
   앱 안에서 업데이트 확인 결과는 로그에 남지 않아 앱 실행으로는 확인하지 못했다.
 - 같은 내장 런타임과 내장 mssql-jdbc 13.4.0으로 Docker SQL Server에 `encrypt=true;trustServerCertificate=true`(시험 연결과 같은 설정)
   연결: 기본·`WINDOWS-ROOT` 둘 다 연결, `encrypt_option=TRUE`. 인증서 확인을 켜면(`trustServerCertificate=false`) 자체 서명 인증서라
-  둘 다 PKIX 오류(예상대로)(`probe-mssql-tls.txt`).
-- 앱에서 시험 SQL Server 연결은 연결됨(`02-connect.png`). 다만 이 연결 설정은 암호화하지 않는다(서버 `sys.dm_exec_connections`의
-  `encrypt_option=FALSE`, `mssql-encrypt-option.txt`). SSL 연결 자체는 위 확인으로 대신했다.
+  둘 다 PKIX 오류(예상대로).
+- 앱에서 시험 SQL Server 연결은 연결됨. 다만 이 연결 설정은 암호화하지 않는다(서버 `sys.dm_exec_connections`의
+  `encrypt_option=FALSE`). SSL 연결 자체는 위 확인으로 대신했다.
 - Windows에서 `Desktop.isSupported`: `APP_QUIT_HANDLER=false APP_ABOUT=false APP_PREFERENCES=false` → 처리기 등록 안 됨.
-  메인 창에 `WM_CLOSE`를 보내면 `Main window closed` → 플랫폼 정리 → 정상 종료(`run-debug.log`).
+  메인 창에 `WM_CLOSE`를 보내면 `Main window closed` → 플랫폼 정리 → 정상 종료.
 - 열린 트랜잭션이 있을 때 창 닫기 질문은 실행으로 확인하지 못했다(다른 에이전트의 앱과 입력이 겹쳐 전역 키보드·마우스 입력을 멈춤).
   이 변경은 `MainFrame.requestExit`와 `ExitTransactionCheck`를 고치지 않았고, Windows에서는 새 처리기가 등록되지 않으므로 코드 경로는 그대로다.
 - macOS 확인은 아래 "macOS 확인 기록"에 있다.
 
 - 2026-11-08 macOS 시작 수정 뒤 로컬 빌드(`mvn -B clean package … -Pproduct-chromite-swing` BUILD SUCCESS)를 `CHROMITE_DATA`·작업 공간을 비공개 폴더로 두고 실행:
   `SSL trust store type: WINDOWS-ROOT`, 창 제목 Chromite, `WM_CLOSE` → `Main window closed` → `(Swing) shutdown completed`. 수정 전과 같다
-  (`MacOSMainThread`·`MacOSAppMenu`는 macOS에서만 동작). 증거: `D:\Tools\_scratch\macos-startup-fix\windows-debug.log`, `windows-app-window.png`.
+  (`MacOSMainThread`·`MacOSAppMenu`는 macOS에서만 동작).
 
 ## 확인 기록 (2026-11-08, JCE·시간대·IP 스택, Windows 11)
 
-개인 데이터 폴더·작업 공간으로 연 앱 하나에 시험 코드를 붙여 확인했다(`D:\Tools\_scratch\chromite-p4-connection-fields\ops-tools-*.log`).
+개인 데이터 폴더·작업 공간으로 연 앱 하나에 시험 코드를 붙여 확인했다.
 
 - 첫 시작: `Security.getProvider("BC")` 있음, `security.jce.bc=true`. 기본 시간대 `Asia/Seoul`(OS), `java.net.preferIPv4Stack` 없음(설정 Auto).
 - 설정 `java.client.timezone=Asia/Tokyo`, `connections.preferredIPType=IPV4`를 저장하고 다시 시작: 기본 시간대 `Asia/Tokyo`, `java.net.preferIPv4Stack=true`.
 - 두 설정을 기본값으로 되돌리고 끝냄. `connections.debugNetworkConnections`(SSL 디버그 출력)는 실행해 보지 않았다.
-- macOS 시작 수정(#153)과 합친 뒤 Windows에서 다시 확인(같은 방법, `ops-merge2-*.log`): 시간대·IPv4·BC 모두 위와 같음. macOS 작업 스레드 경로는 실행하지 못했다(macOS 기기 없음).
+- macOS 시작 수정(#153)과 합친 뒤 Windows에서 다시 확인(같은 방법): 시간대·IPv4·BC 모두 위와 같음. macOS 작업 스레드 경로는 실행하지 못했다(macOS 기기 없음).
 
 ## macOS 확인 기록 (2026-11-08, GitHub `macos-15` 러너, macOS 15.8.2 arm64)
 
@@ -198,7 +197,7 @@ p2(`BrandingIron`)는 앱 이름을 런처 이름에서 만들고("Chromite-swin
 
 ### 수정 뒤 (2026-11-08, 브랜치 `chromite/macos-startup-fix`의 서명 없는 빌드, 실행 42407606192·42408742370)
 
-`source: build`(Linux에서 빌드, 러너에서 임시 서명, 격리 없음)로 모든 단계가 통과했다. 증거: `D:\Tools\_scratch\macos-startup-fix\ci6\`.
+`source: build`(Linux에서 빌드, 러너에서 임시 서명, 격리 없음)로 모든 단계가 통과했다.
 
 | 확인 | 결과 |
 |---|---|
@@ -218,7 +217,7 @@ p2(`BrandingIron`)는 앱 이름을 런처 이름에서 만들고("Chromite-swin
 - 2026-11-07 최초 작성. A-S6(Windows 인증서 저장소)과 A-S14(macOS 끝내기·정보·환경설정)를 Swing 앱 시작에 옮김.
 - 2026-11-08 A-S9(BouncyCastle), A-S12(클라이언트 시간대), A-S13(IP 스택·네트워크 디버그)를 Swing 시작에 옮김(`chromite/p4-connection-tools`).
   macOS 시작 수정(#153)과 합침: 세 설정은 `run` 안에 있어 Windows 첫 스레드와 macOS 작업 스레드(`MacOSMainThread`) 모두 연결보다 앞에서 적용된다.
-  합친 빌드로 Windows에서 다시 확인: 시간대 `Asia/Tokyo`, `java.net.preferIPv4Stack=true`, BC 등록(`ops-merge2-*.log`). macOS 경로는 실행하지 못했다.
+  합친 빌드로 Windows에서 다시 확인: 시간대 `Asia/Tokyo`, `java.net.preferIPv4Stack=true`, BC 등록. macOS 경로는 실행하지 못했다.
 - 2026-11-08 macOS 확인 기록 추가: `macos-smoke.yml`로 끝내기·앱 메뉴·열린 트랜잭션 확인 경로를 만들었으나 앱이 macOS에서 시작하지 않아(런처·AWT 교착) 실행하지 못함.
 - 2026-11-08 macOS 시작 교착 수정: 첫 스레드에서는 본문을 `Chromite main` 스레드로 옮기고 첫 스레드가 AppKit 실행 루프를 돈다(`MacOSMainThread`, "macOS 메인 스레드").
   런처가 만든 `NSApplication`에 앱 메뉴와 끝내기 위임자를 둔다(`MacOSAppMenu`, "macOS 앱 메뉴"). `Info.plist`의 이름(Chromite)과 Eclipse 틀 값 정리("macOS Info.plist").

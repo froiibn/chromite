@@ -189,7 +189,7 @@
 ## 확인 결과 (2026-11-08)
 
 이 브랜치의 빌드 결과물(`product/swing/target/products/.../chromite-swing`, JBR 25로 실행) 하나를 두 작업 공간과 두 데이터 폴더
-(`CHROMITE_DATA`)로 번갈아 띄웠다(`D:\Tools\_scratch\settings-export-import`). OS 입력은 쓰지 않았다: 우리 프로세스에 붙인 테스트 에이전트
+(`CHROMITE_DATA`)로 번갈아 띄웠다. OS 입력은 쓰지 않았다: 우리 프로세스에 붙인 테스트 에이전트
 (attach API)가 EDT에서 Swing API(`doClick`, `setSelected`, `JFileChooser.approveSelection`, 표 모델)로 조작했고, 화면 사진은 창 자체를 그린 것이다.
 테스트 암호는 파일에서 읽어 넣었고 로그·문서에 남기지 않았다(확인 뒤 파일을 지움).
 
@@ -211,7 +211,7 @@
 | 9 | 한국어: 같은 파일 가져오기, "이어서 파일의 연결도 가져오기" 끔 | 미리 보기 12줄(`monthly.sql`은 여기와 다름 → 건너뛰기), 결과 "옵션 6개, 드라이버 2개, 쿼리 라이브러리 쿼리 2개, 스크립트 1개", 연결 0개 그대로 |
 | 10 | 한국어: 되돌리기 확인에서 취소, 다시 되돌리기 | 취소는 아무것도 바꾸지 않음. 되돌리기 "11개 항목을 되돌렸습니다" |
 
-증거: `D:\Tools\_scratch\settings-export-import\run\`(`*.png` 화면 사진, `*.txt.log` 실행 기록). 첫 실행에서 본 것을 고쳤다: 미리 보기의 "쿼리 창에 열려 있음"이 잘리던 열 너비,
+첫 실행에서 본 것을 고쳤다: 미리 보기의 "쿼리 창에 열려 있음"이 잘리던 열 너비,
 내보내기 결과의 긴 경로 줄이 접히며 글자가 잘리던 것(경로를 따로 한 줄로), 내보낸 `drivers.xml`의 들여쓰기.
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `python tools/rename/gate.py` ALL GATES PASSED.
 회귀 테스트는 요청이 없어 만들지 않았다. 영향받을 수 있는 기능: #108 연결 내보내기·가져오기(파일 내용으로 나눈 읽기·쓰기, 암호 묻기, 결과 알림), 쿼리 라이브러리 가져오기(`collect` 접근 범위만), SQL 템플릿(다시 읽기 추가), File 메뉴.

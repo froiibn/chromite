@@ -179,7 +179,6 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
 - 명령: 열의 "개체 세부 정보"는 열의 세부 정보를 열고, 인덱스의 "스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창"은 `chr_249`에서 도는 자기 세션 쿼리 창을 연다.
   이름 바꾸기(메뉴, F2)는 입력 → 미리 보기 → 실행 뒤 행 이름이 바뀌고, 삭제(메뉴, Delete)는 확인 → 미리 보기에서 취소하면 그대로, 실행하면 행이 빠진다
   (SQL Server 열, PostgreSQL 인덱스, Oracle 열; Oracle 미리 보기에는 DDL이 바로 커밋된다는 줄). 각 결과는 카탈로그 조회로 확인했고, SQL Server·PostgreSQL에서 조회한 열린 트랜잭션은 0이었다.
-- 캡처: `D:\Tools\_scratch\object-details-ddl-menu\before\`, `...\after\`(저장소 밖).
 
 ## 남긴 것
 

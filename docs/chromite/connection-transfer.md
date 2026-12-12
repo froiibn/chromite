@@ -240,12 +240,11 @@ SWT `ProjectExportWizard`/`ProjectImportWizard`(`263b8ddb45`의 `plugins/com.sei
 
 ## 확인 결과 (2026-11-07)
 
-이 브랜치의 Swing 제품(번들 JRE는 테스트 빌드의 `jre\`)을 `D:\Tools\_scratch\connection-transfer\app`에 두고, 테스트 작업 공간
-(`D:\Chromite-Test\workspace`, "테스트 DB" 그룹에 연결 5개)의 사본(A), 빈 작업 공간 둘(B, C. 드라이버 설정 `.metadata\.config\drivers.xml`만
+이 브랜치의 Swing 제품(번들 JRE는 테스트 빌드의 `jre\`)으로, 테스트 작업 공간
+("테스트 DB" 그룹에 연결 5개)의 사본(A), 빈 작업 공간 둘(B, C. 드라이버 설정 `.metadata\.config\drivers.xml`만
 복사해 "드라이버가 준비된 새 PC"로 둠)을 각각 `-data`로 띄웠다. 다른 에이전트의 앱이 같은 PC에서 돌고 있어 OS 입력은 쓰지 않았다.
 우리 프로세스에 붙인 테스트 에이전트(attach API)가 EDT에서 Swing API(`doClick`, `setText`, `JFileChooser.approveSelection`)로 조작했고,
 화면 사진은 창 자체를 그린 것이다. 테스트 암호는 파일에서 읽어 넣었고 로그·문서에 남기지 않았다(확인 뒤 파일을 지움).
-증거: `D:\Tools\_scratch\connection-transfer\evidence\`(`shots\`, `run-logs\`, 바이트 검색 결과).
 
 | # | 확인 | 결과 |
 |---|---|---|
@@ -266,8 +265,8 @@ SWT `ProjectExportWizard`/`ProjectImportWizard`(`263b8ddb45`의 `plugins/com.sei
 
 ## 확인 결과 (2026-11-08, 다른 도구에서 가져오기)
 
-이 브랜치의 빌드 결과물(`product/swing/target/products/.../chromite-swing`, JBR 25로 실행)을 `CHROMITE_DATA`와 빈 작업 공간을
-`D:\Tools\_scratch\import-other-tools`에 두고 하나만 띄웠다. OS 입력은 쓰지 않았다: 우리 프로세스에 붙인 테스트 에이전트(attach API)가 EDT에서
+이 브랜치의 빌드 결과물(`product/swing/target/products/.../chromite-swing`, JBR 25로 실행)을 `CHROMITE_DATA`와 빈 작업 공간으로
+하나만 띄웠다. OS 입력은 쓰지 않았다: 우리 프로세스에 붙인 테스트 에이전트(attach API)가 EDT에서
 Swing API(`doClick`, `setSelected`, `JFileChooser.approveSelection`, 표 모델)로 조작했고, 화면 사진은 창 자체를 그린 것이다.
 견본 파일은 공개된 형식으로 손으로 만들었고 실제 자격 증명이 없다(가짜 비밀번호 `csv-fake-pw`, `fake-ssh-test-pw`, 가짜 암호화 값).
 
@@ -286,7 +285,7 @@ Swing API(`doClick`, `setSelected`, `JFileChooser.approveSelection`, 표 모델)
 | 11 | 고친 빌드로 앱을 다시 띄움 | 19개 연결, 그룹, `CSV PostgreSQL`의 저장된 비밀번호, `ORCL`의 SSH 처리기(비밀번호 있음), `imported_foodb` 드라이버가 그대로 읽힘 |
 | 12 | 같은 CSV 다시(드라이버가 이미 있음) | "CSV unknown"이 다시 "FooDB(알 수 없는 종류)"로 표시, 사본 → 결과에 "알 수 없는 종류…: CSV unknown (3)". 드라이버는 하나 그대로. 앱 로그 오류 0건 |
 
-증거: `D:\Tools\_scratch\import-other-tools\evidence\shots\`(01~11), `run\*.log`, 견본 파일 `samples\`. 첫 실행에서 12의 표시가 빠진 것을 보고 고쳤다(이전 가져오기가 만든 드라이버가 이름으로 찾혀 알 수 없는 종류 표시가 빠졌다 → `imported_` 드라이버로 찾힌 연결도 표시).
+첫 실행에서 12의 표시가 빠진 것을 보고 고쳤다(이전 가져오기가 만든 드라이버가 이름으로 찾혀 알 수 없는 종류 표시가 빠졌다 → `imported_` 드라이버로 찾힌 연결도 표시).
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `python tools/rename/gate.py` ALL GATES PASSED.
 회귀 테스트는 요청이 없어 만들지 않았다. 영향받을 수 있는 기능: Chromite 파일 가져오기(읽은 뒤 단계를 `readConfiguration`으로 나눔), File 메뉴의 가져오기 항목.
 

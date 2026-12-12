@@ -262,7 +262,7 @@ Chromite는 **배포판이 하나다.** 내부판(전체 드라이버 내장)은
   오프라인 모드는 묻지 않고 클래스를 읽을 때 자기 안내("오프라인 모드…")를 내므로 여기서 끝내지 않는다. 다음 연결 시도는 다시 묻는다.
 - **확인(이 브랜치 빌드, 한국어 150%, MySQL 8.4 테스트 서버, 내려받지 않음):** 연결, 쿼리 창의 첫 실행, 연결 테스트, 연결 대화상자의 데이터베이스 목록
   각각 질문 한 번, 취소하면 위 안내로 끝남(데이터베이스 목록은 칸 아래 안내). 파일이 있는 경우는 내장 드라이버(PostgreSQL, SQL Server, Oracle, MariaDB)
-  연결로 확인(질문 없음). 증거 `D:\Tools\_scratch\small-fixes-r3\sheets\85-*`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 연결 시작,
+  연결로 확인(질문 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 연결 시작,
   드라이버 다운로드 질문.
 
 ### 확인 결과 (2026-11-06, Windows x86_64 빌드)
@@ -376,7 +376,7 @@ Maven Central에 없는 jar(ShardSphere)는 4번 대신 jar를 `drivers-root/dri
     오류 200753 42S02), 독립 함수의 매개변수(`SYS.SYS_CONTEXT`: 드라이버가 JDBC 3.0이라 `getFunctionColumns`가 없음, `AbstractMethodError`).
   - Altibase 7.3 시험 서버에 ShardSphere 드라이버: "Invalid communication protocol"(연결되지 않음). 실제 ShardSphere 서버의 프로토콜 버전은 7.1.6, Altibase 7.3은 7.1.8이다.
   - Altibase 드라이버(로컬 `Altibase.jar` 7.3.0.0.6)로 같은 서버: 연결, 트리, SELECT, `EXEC PRINTLN`의 서버 출력이 그대로 됨(바꾼 콜백 코드).
-  - 증거: `D:\Tools\_scratch\shardsphere-driver\shots\`. 회귀 테스트는 작성·실행하지 않았다.
+  - 회귀 테스트는 작성·실행하지 않았다.
 - **고친 것(2026-11-14 검토 뒤):**
   - 기본 포트: Connect 대화상자가 URL 템플릿의 `{port}`가 필수이면 기본 포트가 있어도 포트를 물어 호스트만으로는 Connect가 꺼져 있었다(Altibase도 같음).
     기본 포트가 없는 드라이버만 묻는다([swing-frontend.md](swing-frontend.md) "서버 이름과 기록", `ConnectionSettingsPanel.validateAddress`).
@@ -452,7 +452,7 @@ Maven Central에 없는 jar(ShardSphere)는 4번 대신 jar를 `drivers-root/dri
   - Driver Manager(전후 같음): 112행 이름순, Altibase 0행, ShardSphere 88행. 검색 "sphere" → ShardSphere, "alti" → Altibase.
   - 연결 대화상자 > 옵션 > 설정: ShardSphere 연결의 탭과 머리글이 전은 "Altibase", 후는 "ShardSphere". Altibase 연결은 그대로 "Altibase".
   - 묶음을 뺀 빌드(커밋하지 않음): `drivers.sqlite.xerial` 선언과 feature `pom.xml`의 sqlite-jdbc를 지우고 빌드하자 SQLite가 맨 위 목록에서 빠지고 검색 "sqlite"로는 그대로 찾았다.
-  - 증거 `D:\Tools\_scratch\connection-default-drivers\sheets\`. 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 새 연결의 기본 드라이버와 Database type 콤보,
+  - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 새 연결의 기본 드라이버와 Database type 콤보,
     Altibase·ShardSphere 연결의 옵션 > 설정 탭.
 
 ### ShardSphere 화면의 Altibase 이름 (2026-11-17, 앱 변경 #148·#149)
@@ -495,7 +495,7 @@ ShardSphere 드라이버는 Altibase 공급자(`altibase`)에 있으므로 공�
   Driver Manager(묶음 행에 Altibase 없음, ShardSphere는 맨 위 수준), 드라이버 편집, Tools > Options의 페이지, 연결 편집 > Options > 설정, 개체 탐색기(스키마, Global metadata, 저장소,
   보안, 관리, 시스템 정보와 그 아래 ShardSphere 노드), Module Memory Usage 도구 설명, 작업 모니터 7개 탭(개요, 프로세스, 잠금, 공간 사용량, 서버 로그, 유지 관리, 복제), 쿼리 창과
   실제 계획. 남은 "Altibase"는 드라이버 편집의 공급자 ID "altibase" 하나다(위 표). Altibase 7.3 연결은 설정 탭·드라이버 편집·연결 도구 설명이 그대로 "Altibase"이고 실제 계획도 같다.
-  캡처(저장소 밖) `D:\Tools\_scratch\shardsphere-own-name\sheets\`. 회귀 테스트는 작성·실행하지 않았다.
+  회귀 테스트는 작성·실행하지 않았다.
 
 ### 폐쇄망 오프라인 설치 경로
 

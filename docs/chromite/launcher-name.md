@@ -122,7 +122,6 @@ macOS의 업데이트는 실행 파일 이름을 쓰지 않는다: 확인(`MacUp
 ## 확인한 것
 
 2026-11-12, Windows 11, `chromite/launcher-rename`(`origin/devel` 59571d2a36에서). 회귀 테스트는 요청되지 않아 작성·실행하지 않았다.
-기록은 `D:\Tools\_scratch\launcher-rename\evidence\`(아래 파일 이름).
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `java tools/jre/BundleJre.java windows-x64`.
   결과물: Windows `Chromite.exe`, `Chromitec.exe`, `Chromite.ini`(옛 이름 없음). macOS `Contents/MacOS/Chromite`, `Contents/Eclipse/Chromite.ini`, `Info.plist`
@@ -130,19 +129,19 @@ macOS의 업데이트는 실행 파일 이름을 쓰지 않는다: 확인(`MacUp
   ([versioning.md](versioning.md) "Windows 런처 버전 리소스").
 - 시험 설치 프로그램: 저장소의 `build-installer.ps1`·`chromite.nsi`를 작업 폴더에 복사해 `INSTANCE` 줄만 `ChromiteTestLR`로 바꿔 만들었다(다른 줄이 같음을 비교해 기록).
   새 빌드 `0.1.5`·`0.1.6`(버전 리소스만 다른 같은 제품). 0.1.4는 GitHub 릴리스 `v0.1.4`의 포터블 zip(SHA256SUMS 일치, 런처 서명 `Valid` Seizia)을 `v0.1.4`의 `chromite.nsi`로 묶었다.
-  모두 `/CurrentUser /S /D=D:\Tools\_scratch\launcher-rename\inst\Chromite`, UAC 없음. 앱은 `CHROMITE_DATA`·`LOCALAPPDATA`·`APPDATA`를 작업 폴더로, 업데이트 확인은
+  모두 `/CurrentUser /S /D=…\inst\Chromite`, UAC 없음. 앱은 `CHROMITE_DATA`·`LOCALAPPDATA`·`APPDATA`를 작업 폴더로, 업데이트 확인은
   시험 업데이트 폴더의 `update.json`(`enabled: false`)으로 꺼서 어떤 피드에도 연결하지 않았다.
 
 | 확인 | 결과 | 기록 |
 |---|---|---|
-| 새로 설치 | 설치 폴더 `Chromite.exe`, `Chromitec.exe`, `Chromite.ini`, `chromite-swing.exe`(시작 파일, ProductName `Chromite`), 시작 메뉴 대상 `Chromite.exe`, 앱 목록 아이콘 `Chromite.exe,0`. 실행하면 프로세스 `Chromite.exe`, `eclipse.launcher` = `...\Chromite.exe`, `Updates: APPLY (installed)` | `01-fresh-install.log` |
-| 시작 파일로 시작(작업 표시줄 고정과 같음) | 시작 파일 종료 코드 0, `Chromite.exe`가 그 자식으로 같은 인자(`-data`·`-configuration`)를 받아 뜸 | `02-starter.log` |
-| 제거 | 설치 폴더, HKCU 항목, 바로 가기 모두 없음 | `03-uninstall.log` |
-| 0.1.4 → 새 빌드, [지금 다시 시작] 경로 | 0.1.4 앱의 `eclipse.launcher` = `...\chromite-swing.exe`. 0.1.4 설치본의 jar로 만든 앱의 사본(0.1.4 코드)이 옛 앱을 기다려 `setup /CurrentUser /S` 종료 코드 0, "started again". 다시 뜬 프로세스 `Chromite.exe -nosplash`(부모는 끝난 시작 파일), `eclipse.launcher` = `...\Chromite.exe`, 새 버전이 창을 이어받아 기록이 지워짐. 옛 `chromite-swing.ini`·`chromite-swingc.exe` 없음, 바로 가기 대상 `Chromite.exe` | `04-update-014-to-new-window-copy.log` |
-| 그다음 업데이트(새 빌드 → 0.1.6, 새 코드의 사본) | 기록된 런처 `...\Chromite.exe`, 설치 종료 코드 0, `Chromite.exe -nosplash`로 다시 뜸, 앱 목록 0.1.6 | `05-update-new-to-newer.log` |
-| 0.1.4 → 새 빌드, PowerShell 도우미 경로 | 0.1.4의 `UpdateApplier.startWindowsHelper`(재시작 = `chromite-swing.exe`): "the app ended", 종료 코드 0, "started again", 프로세스 `Chromite.exe` | `06-update-014-to-new-powershell-helper.log` |
-| 설치 프로그램으로 제자리 업그레이드(0.1.4 위에 새 setup `/S`) | 종료 코드 0, 같은 폴더, 옛 런처 파일 없음, 바로 가기 대상 `Chromite.exe`, 기본 폴더에 두 번째 설치 없음, 바로 가기 대상으로 시작됨, 제거 뒤 아무것도 남지 않음 | `07-inplace-upgrade-by-installer.log` |
-| 사용자의 실제 설치·데이터 | `C:\Program Files\Chromite` 파일의 시각·크기 그대로, HKCU에 Chromite 항목 없음, `%APPDATA%\ChromiteData`에 시험 중 쓴 파일 0개 | `01-fresh-install.log`, `08-final-state.log` |
+| 새로 설치 | 설치 폴더 `Chromite.exe`, `Chromitec.exe`, `Chromite.ini`, `chromite-swing.exe`(시작 파일, ProductName `Chromite`), 시작 메뉴 대상 `Chromite.exe`, 앱 목록 아이콘 `Chromite.exe,0`. 실행하면 프로세스 `Chromite.exe`, `eclipse.launcher` = `...\Chromite.exe`, `Updates: APPLY (installed)` | — |
+| 시작 파일로 시작(작업 표시줄 고정과 같음) | 시작 파일 종료 코드 0, `Chromite.exe`가 그 자식으로 같은 인자(`-data`·`-configuration`)를 받아 뜸 | — |
+| 제거 | 설치 폴더, HKCU 항목, 바로 가기 모두 없음 | — |
+| 0.1.4 → 새 빌드, [지금 다시 시작] 경로 | 0.1.4 앱의 `eclipse.launcher` = `...\chromite-swing.exe`. 0.1.4 설치본의 jar로 만든 앱의 사본(0.1.4 코드)이 옛 앱을 기다려 `setup /CurrentUser /S` 종료 코드 0, "started again". 다시 뜬 프로세스 `Chromite.exe -nosplash`(부모는 끝난 시작 파일), `eclipse.launcher` = `...\Chromite.exe`, 새 버전이 창을 이어받아 기록이 지워짐. 옛 `chromite-swing.ini`·`chromite-swingc.exe` 없음, 바로 가기 대상 `Chromite.exe` | — |
+| 그다음 업데이트(새 빌드 → 0.1.6, 새 코드의 사본) | 기록된 런처 `...\Chromite.exe`, 설치 종료 코드 0, `Chromite.exe -nosplash`로 다시 뜸, 앱 목록 0.1.6 | — |
+| 0.1.4 → 새 빌드, PowerShell 도우미 경로 | 0.1.4의 `UpdateApplier.startWindowsHelper`(재시작 = `chromite-swing.exe`): "the app ended", 종료 코드 0, "started again", 프로세스 `Chromite.exe` | — |
+| 설치 프로그램으로 제자리 업그레이드(0.1.4 위에 새 setup `/S`) | 종료 코드 0, 같은 폴더, 옛 런처 파일 없음, 바로 가기 대상 `Chromite.exe`, 기본 폴더에 두 번째 설치 없음, 바로 가기 대상으로 시작됨, 제거 뒤 아무것도 남지 않음 | — |
+| 사용자의 실제 설치·데이터 | `C:\Program Files\Chromite` 파일의 시각·크기 그대로, HKCU에 Chromite 항목 없음, `%APPDATA%\ChromiteData`에 시험 중 쓴 파일 0개 | — |
 
 업데이트 시험에서 받기와 서명 확인은 하지 않았다: 0.1.4의 설치본은 게시자(Seizia)가 서명한 설치 파일만 받고, 시험 모드는 설치된 복사본에서 꺼지며 설치 파일을 실행하지 않는다
 ([auto-update.md](auto-update.md) "시험 모드"). 그래서 0.1.4 앱의 [지금 다시 시작]이 받기·확인 뒤에 하는 일(`UpdateService.newRecord`·`handOver`와 같은 기록, `UpdateApplier.startWindowCopy`)을

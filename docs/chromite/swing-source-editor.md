@@ -177,7 +177,6 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - Script as ▸ ALTER To ▸ Clipboard: PostgreSQL 프로시저의 `CREATE OR REPLACE PROCEDURE …`가 클립보드에 들어감.
 - 저장 확인: 고친 Modify 창이 있는 채로 File ▸ 끝내기 → "다음 항목의 변경 내용을 저장하시겠습니까?"에 그 창이 나옴(다른 쿼리 창과 같음).
 - 메뉴: 프로시저 노드에서 Modify·Script as ▸ ALTER To가 켜지고 New …은 꺼짐, 폴더에서는 반대. 한국어(수정, ALTER 대상, 새 뷰…, 새 프로시저…, 새 함수…)와 영어 모두 잘리지 않음.
-- 스크린샷: `D:\Tools\_scratch\source-editor\shots\`(ko-light-*, ko-dark-*, en-light-*, en-dark-*).
 - 확인하지 못한 것: macOS, SQL Server 데이터베이스 트리거(DB 수준), PostgreSQL 이벤트 트리거, MySQL 패키지(객체 관리자가 없어 Modify가 꺼짐).
 - 범위 밖에서 본 것(고치지 않음): SQL Server에서 스키마를 새로 고치면(Object Explorer의 새로 고침도 같음) 테이블 아래 트리거 폴더가 빈다(연결을 다시 열면 보임).
   뷰 폴더에서 New Table…이 켜진다(`TableDesignSession.canCreateTable`이 뷰 클래스도 `DBSTable`로 봄).

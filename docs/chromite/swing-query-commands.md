@@ -177,7 +177,6 @@ D1·ClickHouse·Generic·DuckDB·Snowflake·Doris는 실행해 보지 않았다.
 `CREATE TABLE dbo.t`는 다시 `dbo`만이었다. 쿼리 창 DB 선택(#89의 두 경우: 펼치지 않음, 한 번에·문장마다, 연결·Refresh·다시 연결 뒤 각 10번)은 모두 목록의 객체였다.
 MariaDB `CREATE TABLE db.t`(다른 DB, 현재 DB, Refresh 뒤, 다시 연결 뒤)는 그 DB만(DB를 고르지 않은 창에서 계산한 대상도 그 DB), PostgreSQL `CREATE TABLE s.t`·`CREATE TABLE t`(`search_path` 바꾼 뒤 포함)는 그 스키마만,
 `CREATE SCHEMA`는 DB만, Oracle `CREATE TABLE SCHEMA.T`·`CREATE VIEW`·`DROP TABLE`은 그 스키마만 다시 읽었다(고친 빌드, 고치기 전과 같은 대상).
-증거 `D:\Tools\_scratch\ddl-refresh-target\run\`(`before-ms.log`, `after-ms*.txt.log`, `after-my.txt.log`, `after-pg-ora.txt.log`).
 
 **같은 규칙을 쓰는 곳:** 이 해석기를 부르는 곳은 `SqlMetadataRefresh.collect` 하나다(검색). Chromite Agent의 개체 찾기(`MetadataTools.objectDdl`)는 자기 이름
 해석(`AgentNames.resolve`, 엔진 종류별)을 쓰고 DDL 뒤 새로 고치지 않는다. 작업의 스크립트 실행기(`SQLScriptProcessor`)는 DDL 뒤 메타데이터를 다시 읽지 않는다.
@@ -205,7 +204,7 @@ DB를 고르지 않은 MySQL·MariaDB 창의 `CREATE/DROP SCHEMA`, Oracle·Altib
 - `SQLStandardParser.g4` `createObjectKind`에 `USER`: `CREATE USER`는 갈래 OTHER(연결 전체, `CREATE ROLE`과 같음)가 된다. 새로 고침 범위는 넓히지 않았다
   (#108의 좁은 대상은 그대로, 사용자 DDL은 전에 아무것도 읽지 않았거나 이미 연결 전체였다).
 
-**확인 (2026-11-15, GCP 시험 VM, 앱 안 시험 에이전트, 증거 `D:\Tools\_scratch\refresh-followups\run\`, 화면 `shots\`):**
+**확인 (2026-11-15, GCP 시험 VM, 앱 안 시험 에이전트):**
 
 | 엔진 · 문장 (자동 커밋 창) | 고치기 전 (dd2f79e9b1) | 고친 뒤 |
 |---|---|---|
@@ -251,7 +250,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   이름에 스키마가 없으면 대상 표의 스키마를 쓴다(PostgreSQL 트리거 이름에는 스키마가 붙지 않는다).
 - DDL 보기 탭은 그대로 읽기 전용이다(설계, 새 UI 없음).
 
-**확인 (2026-11-24, GCP 시험 VM, 앱 안 시험 에이전트, 증거 `D:\Tools\_scratch\oracle-procedure-ddl-edit\`):**
+**확인 (2026-11-24, GCP 시험 VM, 앱 안 시험 에이전트):**
 
 | 경우 (DDL 보기 → 복사 → 새 쿼리 창에 붙여 고침 → F5) | 26.1.7 | 고친 뒤 |
 |---|---|---|
@@ -321,7 +320,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - 같은 조건을 쓰는 방언: YashanDB(`YashanDBSQLDialect`가 Oracle 방언을 물려받음), OceanBase Oracle 모드(`OracleSQLDialect`를 그대로 씀). 시험 서버가 없어
   돌려 보지 않았다. Altibase 계열은 자기 조건(`AS|IS LANGUAGE`)을 그대로 두고 파서 쪽 고침만 받는다.
 
-**확인(고친 빌드, 1521, 앱 안 시험 에이전트, 증거 `D:\Tools\_scratch\oracle-external-routine-split\`):**
+**확인(고친 빌드, 1521, 앱 안 시험 에이전트):**
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -411,7 +410,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   Altibase 방언은 같은 `IF` 조건을 갖지만 Altibase 7.3은 `IF NOT EXISTS`를 받지 않아(`CREATE TABLE IF NOT EXISTS …`가 서버에서 구문 오류 200705, 확인)
   바꾸지 않았다.
 
-**확인(고친 빌드, 1521, 앱 안 시험 에이전트, 증거 `D:\Tools\_scratch\oracle-script-split-more\`):**
+**확인(고친 빌드, 1521, 앱 안 시험 에이전트):**
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -489,7 +488,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - 공유 파서의 바뀐 길에 닿는 방언: `NESTED_BLOCK_HEADER` 조건을 가진 방언만 서브프로그램 머리를 열므로 Oracle(YashanDB와 OceanBase Oracle 모드가
   물려받음)뿐이다. `beginToken`을 머리 블록에도 적는 것은 `CASE` 비교(`DECLARE`·`PACKAGE`는 `CASE`가 아님)에 닿지 않는다.
 
-**확인(고친 빌드, 1521, 앱 안 시험 에이전트, 증거 `D:\Tools\_scratch\oracle-script-split-blocks\`):**
+**확인(고친 빌드, 1521, 앱 안 시험 에이전트):**
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
@@ -555,7 +554,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 저장 프로그램이 아니라 전처럼 나뉜다.
   Generate SQL DDL에서 SQL Server 루틴 여러 개를 고르면 문장 사이에 `GO`가 없다(생성기 `SQLGeneratorDDL`, 이 변경 전과 같음).
 
-**확인 (2026-11-25, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, GCP 시험 VM, 증거 `D:\Tools\_scratch\ddl-text-runs-as-pasted\`):**
+**확인 (2026-11-25, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, GCP 시험 VM):**
 
 | 경우 (DDL 보기 → 복사 → 새 쿼리 창에 붙임 → 이름·표지 고침 → F5) | 고치기 전 | 고친 뒤 |
 |---|---|---|

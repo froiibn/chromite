@@ -145,8 +145,8 @@
 항목마다 보임·켜짐을 적었다. 전은 devel 1ef4f577cc 빌드, 후는 이 변경의 빌드다. 같은 사설 작업 공간, 같은 테스트 DB(터널 127.0.0.1의 SQL Server,
 Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만든 `CHR_EM_*`·`chr_em_*` 개체만 썼다. 노드 95종(DB별 연결·데이터베이스·스키마·
 폴더·테이블·열·키·인덱스·트리거·뷰·프로시저·함수·패키지·시퀀스·사용자·로그인·역할·파일 그룹·테이블스페이스·에이전트·스케줄러·"더 읽기" 행·여러 개 선택·
-섞인 선택·읽기 전용 연결·닫힌 연결·빈 곳). 행렬 전체(행 = 항목, 열 = 노드 종류, 칸 = 전/후, E 켜짐 · d 꺼짐 · - 숨김)는 덤프와 함께
-`D:\Tools\_scratch\explorer-menu-applicable\dumps\matrix.md`에 있다. 아래는 요약이다.
+섞인 선택·읽기 전용 연결·닫힌 연결·빈 곳).
+아래는 요약이다.
 
 ### 요약 (2026-11-16, 영어·150 %, 같은 사설 작업 공간)
 
@@ -167,7 +167,7 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
   ER 다이어그램 탭: 닫기·다시 열기·고정·배치만, 쿼리 창: 전과 같음, 저장 전 창은 경로 항목 꺼짐), Messages(오류 글자: 오류 위치로 가기, 다른 글자: 복사만),
   ER 다이어그램(뷰: Design 없음).
 
-위는 1차(연결 명령이 연결 아래 모든 노드에 보이던 때)의 요약이다. 1차 덤프와 행렬은 `*-round1.*`로 남겼다.
+위는 1차(연결 명령이 연결 아래 모든 노드에 보이던 때)의 요약이다.
 
 ### 연결 노드에서만 (2차, 2026-11-16, 영어·150 %)
 
@@ -183,8 +183,6 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
 - 키와 두 번 클릭: 트리의 키(Enter, F2, Delete, F5, F7, Ctrl+Shift+C, Ctrl+F) 가운데 이 명령들을 부르는 것은 없다. Enter는 연결 노드에서 Edit Connection,
   다른 노드에서 펼치기/접기, 두 번 클릭은 설정대로(기본 펼치기)이며 1차와 같게 동작했다.
 
-덤프·캡처: `D:\Tools\_scratch\explorer-menu-applicable\dumps\`(before.tsv, after.tsv, matrix.md, checks.txt, `*-round1.*`, bar-round1.tsv, bar-now.tsv,
-p2-*.tsv), `D:\Tools\_scratch\explorer-menu-applicable\sheets\`(menus-v2-before-after-*.png는 devel과 지금).
 
 ## 다른 오른쪽 클릭 메뉴
 
@@ -326,8 +324,6 @@ SELECT 아닌 결과(SHOW, EXEC 프로시저, `sp_who`), 두 문장의 두 결�
   읽기 전용 연결 결과에서 F2·Alt+Insert·Delete는 아무 일 없음, Ctrl+0은 창의 데이터베이스/스키마 선택 대화상자, Shift+Enter는 위 행으로.
 - 편집 왕복(PostgreSQL, 후): 메뉴로 Insert Row → 값 입력 → Save Changes → DB에 `99:chr_rg_rt`, 칸 고침 → Save → `99:chr_rg_rt2`, Delete Row → Save → 행 없음.
 
-덤프·캡처: `D:\Tools\_scratch\result-grid-menu\dumps\`(before-*.tsv, after-*.tsv, *-keys.tsv, checks.txt, matrix.md),
-`D:\Tools\_scratch\result-grid-menu\sheets\`.
 
 ## 작은 메뉴 5곳 (2026-11-17, 앱 변경 #141)
 
@@ -438,8 +434,6 @@ SELECT 아닌 결과(SHOW, EXEC 프로시저, `sp_who`), 두 문장의 두 결�
   F2(이름 바꾸기 대화상자)·Delete(삭제 확인, 취소), Query Library 쓸 수 있는 루트의 F2(아무 일 없음), 쿼리의 F2(이름 바꾸기, 취소), 읽기 전용 쿼리의 Delete(아무 일 없음),
   Database Tasks의 Delete(삭제 확인, 취소). Ctrl+C·Ctrl+X·Ctrl+V는 시스템 클립보드를 건드리므로 누르지 않았고, 이 변경은 키 바인딩·동작을 바꾸지 않는다(코드로 확인).
 
-덤프·캡처: `D:\Tools\_scratch\small-menus-applicable\dumps\`(before.tsv, after.tsv, *-edit.tsv, *-bar.tsv, checks.txt, matrix.md),
-`D:\Tools\_scratch\small-menus-applicable\sheets\`.
 
 ## upstream 대비 변경점
 

@@ -112,20 +112,20 @@ MariaDB 작업에서 항상 허용 → `confirmed_shell_commands.json`에 `task:
 
 ## 확인
 
-2026-11-07, Swing 제품을 개인 작업 공간 사본으로 실행해 확인했다(증거: `D:\Tools\_scratch\chromite-shell-command-approval\`).
+2026-11-07, Swing 제품을 개인 작업 공간 사본으로 실행해 확인했다.
 복사한 `data-sources.json`의 PostgreSQL 테스트 연결에 연결하기 전 명령 `cmd /c echo ran>>…\marker.txt`를 넣었다.
 
 | 순서 | 동작 | 결과 |
 |---|---|---|
-| 1 | 연결 | 대화상자에 프로젝트, 데이터 원본, 이벤트 유형, 정확한 명령이 나옴(`shots/1-dialog-before-connect.png`) |
-| 2 | 취소 | 연결 오류 "Shell command was not approved …", 연결 안 됨, `marker.txt` 없음(`shots/2-cancel-connect-error.png`) |
-| 3 | 연결 → 이번만 실행 | 연결됨, `marker.txt` 1줄(`shots/3-dialog-run-once.png`) |
-| 4 | 끊고 다시 연결 | 다시 물음(`shots/4-dialog-asked-again.png`) → 항상 허용 → 연결됨, 2줄. `data\ChromiteData\settings\confirmed_shell_commands.json`에 [범위, 작업 폴더, 명령] 항목 하나 |
-| 5 | 끊고 다시 연결 | 묻지 않고 연결됨, 3줄(`shots/5-connected-without-dialog.png`) |
-| 6 | 앱을 끄고 명령을 `ran2`로 바꿔 다시 실행, 연결 | 다시 물음(`shots/6-dialog-edited-command.png`) → 취소, 줄 수 그대로 |
+| 1 | 연결 | 대화상자에 프로젝트, 데이터 원본, 이벤트 유형, 정확한 명령이 나옴 |
+| 2 | 취소 | 연결 오류 "Shell command was not approved …", 연결 안 됨, `marker.txt` 없음 |
+| 3 | 연결 → 이번만 실행 | 연결됨, `marker.txt` 1줄 |
+| 4 | 끊고 다시 연결 | 다시 물음 → 항상 허용 → 연결됨, 2줄. `data\ChromiteData\settings\confirmed_shell_commands.json`에 [범위, 작업 폴더, 명령] 항목 하나 |
+| 5 | 끊고 다시 연결 | 묻지 않고 연결됨, 3줄 |
+| 6 | 앱을 끄고 명령을 `ran2`로 바꿔 다시 실행, 연결 | 다시 물음 → 취소, 줄 수 그대로 |
 | 7 | 앱을 끄고 명령을 원래대로 되돌려 다시 실행, 연결 | 묻지 않고 연결됨(재시작 뒤에도 기억), 4줄 |
 
-UI 조작은 실행 중인 앱에 붙이는 스크래치 테스트 도구(`agent\`, `run.ps1`, 단계별 `*.txt`와 `*.txt.log`)로 했다. 화면 사진은 창만 찍었다.
+UI 조작은 실행 중인 앱에 붙이는 스크래치 테스트 도구로 했다. 화면 사진은 창만 찍었다.
 기록 파일의 `>`는 Gson이 `>`로 적는다(읽을 때는 같은 문자).
 
 회귀 테스트는 실행하지 않았다(요청 없음). 기존 단위 테스트 `AuthModelDatabaseShellCommandTest`는 바뀐 계약에 맞춰 고쳤고 빌드에서 컴파일만 확인했다.

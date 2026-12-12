@@ -60,7 +60,7 @@ Object Explorer 메뉴 → (설정 대화상자) → 스크립트 미리 보기(
 ## 확인한 문법 (Oracle AI Database 26ai Free 23.26.3, 127.0.0.1:1521, FREEPDB1과 CDB 루트, SYSTEM과 임시 사용자 `CHR_TS_USER`, `CHR_TS_*` 테이블스페이스만, 끝에 모두 지움)
 
 서버 상태(읽기만): CDB(`FREE`), PDB `FREEPDB1`(로컬 언두 `UNDOTBS1`), `DB_CREATE_FILE_DEST` 없음, `DEFAULT_TBS_TYPE` = BIGFILE, 기본 영구 `USERS`, 기본 임시 `TEMP`,
-데이터 파일 위치 `/opt/oracle/oradata/FREE/FREEPDB1/`(루트는 `/opt/oracle/oradata/FREE/`). 시험 기록은 `D:\Tools\_scratch\oracle-storage\evidence\p01`–`p07`.
+데이터 파일 위치 `/opt/oracle/oradata/FREE/FREEPDB1/`(루트는 `/opt/oracle/oradata/FREE/`).
 
 | 문장 | 서버의 답 |
 |---|---|
@@ -134,7 +134,6 @@ Object Explorer 메뉴 → (설정 대화상자) → 스크립트 미리 보기(
 
 ## 확인 (2026-11-15, 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트, 연결은 암호를 저장하지 않음)
 
-기록: `D:\Tools\_scratch\oracle-storage\run\s01`–`s15`(앱 안 단계와 결과), `evidence\a01`–`a04`(카탈로그), 캡처 `sheets\captures\`.
 
 | 명령 | 미리 보기의 문장 | 서버 결과(`DBA_TABLESPACES`·`DBA_DATA_FILES`·`DBA_TEMP_FILES`) | 트리 |
 |---|---|---|---|
@@ -170,7 +169,7 @@ Object Explorer 메뉴 → (설정 대화상자) → 스크립트 미리 보기(
   시스템 테이블스페이스 노드의 메뉴(새 항목 없음, Delete 꺼짐)가 전과 같다. Altibase에서는 아무것도 실행하지 않았다.
 - 화면: 영어·한국어, 라이트·다크, 100 %·150 %에서 폴더·노드·파일 메뉴, 세 대화상자와 이름 바꾸기, 미리 보기, 삭제 확인, 트리를 캡처했고, origin/devel 빌드와 메뉴를 비교한 시트를 만들었다.
 - 시험 서버 정리: 테이블스페이스는 모두 `INCLUDING CONTENTS AND DATAFILES`로, 임시 사용자 `CHR_TS_USER`는 CASCADE로 지웠다. 끝에 `DBA_TABLESPACES`·`DBA_DATA_FILES`·`DBA_TEMP_FILES`·
-  `DBA_USERS`(PDB)와 `CDB_DATA_FILES`·`CDB_TEMP_FILES`·`CDB_USERS`(루트)에 `CHR` 행이 없다(`evidence\p20-cleanup.txt`). `KEEP DATAFILES`로 남긴 파일 하나는 `REUSE`로 다시 만들어 지웠다.
+  `DBA_USERS`(PDB)와 `CDB_DATA_FILES`·`CDB_TEMP_FILES`·`CDB_USERS`(루트)에 `CHR` 행이 없다. `KEEP DATAFILES`로 남긴 파일 하나는 `REUSE`로 다시 만들어 지웠다.
 - 회귀 테스트는 작성·실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: Oracle 테이블스페이스 노드 새로 고침(이제 행을 다시 읽음), Oracle 테이블스페이스 목록 읽기(질의 두 개가 더해짐),
   유지 관리 메뉴, Altibase 데이터 파일 설정 툴팁.
 

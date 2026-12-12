@@ -138,7 +138,7 @@ Altibase 테이블은 메모리 테이블스페이스(행을 메모리에 두고
 
 ### 시험 환경
 
-- 컨테이너 `chromite-test-altibase`(이미지 `tbx-altibase:7.3`), 연결 정보는 저장소 밖 `D:\Tools\_briefs\test-dbs.md`.
+- 컨테이너 `chromite-test-altibase`(이미지 `tbx-altibase:7.3`).
 - 드라이버 jar(`Altibase.jar`)는 Altibase A+ Edition 사용권(비상업 용도, 재배포 조건 있음)이라 저장소와 제품에 넣지 않았다.
   Driver Manager에서 로컬 라이브러리로 추가해 썼다([driver-licenses.md](driver-licenses.md)의 분류 B와 같음).
 
@@ -200,7 +200,7 @@ SWT 감사 D-A7(`AltibaseToolReplicationStart/Stop`). 상태는 Activity Monitor
   포트는 읽기 전용 속성이라 바꾸려면 공유 컨테이너를 다시 시작해야 해서 하지 않았다. `turbrix-validation-altibase`는 건드리지 않았다.
 - 그래서 명령은 코드와 문으로 확인했다: isql에서 `ALTER REPLICATION CHR_G14_NOPE SYNC|START|STOP`이 문법 오류가 아니라 이름 오류(ERR-61126 / ERR-6111B "replication name was not found")로 끝난다.
   자동 커밋을 끈 세션에서도 같은 오류였다(자동 커밋 상태 검사 전에 이름을 찾음 — 수동 커밋 연결에서의 동작은 확인하지 못함).
-- 앱(영어·한국어, SYS 연결)에서 Activity Monitor ▸ 복제 탭: 요약 "복제 포트 0: 이 서버는 복제가 꺼져 있음(REPLICATION_PORT_NO)", "복제: 구성되지 않음", 표 4개(`shots\09-alti-replication-summary.png`, `14-ko-alti-replications.png`).
+- 앱(영어·한국어, SYS 연결)에서 Activity Monitor ▸ 복제 탭: 요약 "복제 포트 0: 이 서버는 복제가 꺼져 있음(REPLICATION_PORT_NO)", "복제: 구성되지 않음", 표 4개.
   복제 노드가 없어 오른쪽 클릭 명령은 화면에서 실행하지 못했다(복제가 아닌 노드에서는 세 항목이 꺼짐을 확인).
 
 ## Altibase 계열 드라이버: ShardSphere (2026-11-14)
@@ -612,8 +612,6 @@ Object Explorer 메뉴 → (설정 대화상자) → 스크립트 미리 보기(
 - 큐(`CHR_DSP_QU`)와 그 시스템 인덱스는 두 서버에서 전후 모두 보인다.
 - 쿼리 관리자: 폴더마다 SELECT 하나씩(전과 같은 수), 바뀐 것은 `t.table_type IN ('T', 'Q', 'M')` 조건뿐. 세 연결 모두 SELECT만.
 - 연결 새로 고침 뒤, 다시 연결 뒤에도 `MEM_DATA` 26 / 26.
-- 캡처(저장소 밖): `D:\Tools\_scratch\altibase-family-display-fixes\sheets\` — `before-ko-2-mem-data-folders-ss`(테이블 26, 인덱스 27), `after-ko-3-…`(26, 26),
-  `after-en-2-…`, `after-dark-en-2-…`. 다른 객체의 이름이 보이는 행은 그리지 않았다.
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 테이블스페이스의 테이블·인덱스 폴더(구체화된 뷰 항목), 그 항목의 속성·링크.
 
 ## ShardSphere에서 다른 문장 (2026-11-17, 앱 변경 #139 1단계)
@@ -921,7 +919,7 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
   메타 노드 14개, 모두 SELECT, 모두 성공. 데이터 파일 경로·사용자 이름·사용자 테이블스페이스 이름은 캡처에서 가렸다.
 - ShardSphere 기능 번들(`com.seizia.chromite.ext.shardsphere`)을 뺀 제품: 두 연결의 탭이 같은 값(감지 문장만 없음).
 - PostgreSQL·SQL Server: 탭의 표·열·값이 전과 같다(로그 사용량처럼 움직이는 값만 다름).
-- 캡처: `D:\Tools\_scratch\altibase-space-tab\sheets\`(저장소 밖). 회귀 테스트는 작성·실행하지 않았다.
+- 회귀 테스트는 작성·실행하지 않았다.
 
 ### 미확인
 
@@ -1247,8 +1245,6 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
   INTERVAL, 단위, STATE, IS_ENABLE, COMMENT; ShardSphere의 R5는 START null까지 같음).
 - 연결 새로 고침 뒤, 다시 연결 뒤에도 같은 글. 작업 DDL에 보낸 문장 없음(전: 작업마다 `SYS_PACKAGES_` SELECT 하나와 쿼리 관리자에 남지 않는 EXEC 하나).
   쿼리 관리자 감사는 세 연결 모두 SELECT만.
-- 캡처(저장소 밖, 계정은 가림): `D:\Tools\_scratch\altibase-family-display-fixes\sheets\` — `before-ko-1-job-ddl-ss`, `after-ko-1-job-ddl-ss`,
-  `after-ko-2-job-ddl-ss-seconds`, `after-ko-4-job-ddl-ss-nostart`, `after-en-1-…`, `after-dark-en-1-…`.
 - 시험용 작업·프로시저는 두 서버에서 끄고(ENABLE이던 것) 지웠다([shardsphere.md](shardsphere.md) "표시 결함 세 가지의 시험").
 - 회귀 테스트는 작성·실행하지 않았다. 영향받을 수 있는 기능: 작업의 DDL 보기·SQL 생성 ▸ DDL·스크립트 복사, 새 작업 대화상자의 미리 보기(같은 문장 만들기).
 
@@ -1366,8 +1362,8 @@ Altibase 계열의 일부 서버에만 있는 기능(ShardSphere의 GEMINI·샤�
 MS·PG·MARIA·ORA(시험 VM). 위 표의 객체마다 데이터 기능, `canImport`, 탐색기 생성기, 가져오기 대상 목록, 큐·테이블 메뉴, 결과 그리드의 읽기 전용 이유·셀 편집 시도
 (편집기를 열어 보고 취소, 저장하지 않음)·그리드 메뉴를 기준 빌드와 이 빌드에서 덤프해 비교했다. 달라진 것은 두 서버의 큐뿐이다. 연결 새로 고침과 다시 연결 뒤에도 같다.
 쿼리 관리자: 이 빌드에서 ALTI 28개, SS 20개 실행이 모두 SELECT(큐에 보낸 INSERT·UPDATE·MERGE 없음). 다른 연결의 SELECT가 아닌 실행은 연결할 때의 세션 설정뿐
-(`USE`, `SET search_path`, `SHOW FULL TABLES`, `DBMS_OUTPUT.ENABLE`, `ALTER SESSION SET CURRENT_SCHEMA`). 캡처(영어·한국어 밝은 테마 150 %, 영어 어두운 테마 100 %):
-`D:\Tools\_scratch\queue-data-commands\sheets\`. 시험용 객체는 모두 지우고 카탈로그로 확인했다(벤더 서버: `SYS_TABLES_`에 `CHR_QDC%` 없음, `CHR_QDC_Q_NEXT_MSG_ID` 0).
+(`USE`, `SET search_path`, `SHOW FULL TABLES`, `DBMS_OUTPUT.ENABLE`, `ALTER SESSION SET CURRENT_SCHEMA`).
+시험용 객체는 모두 지우고 카탈로그로 확인했다(벤더 서버: `SYS_TABLES_`에 `CHR_QDC%` 없음, `CHR_QDC_Q_NEXT_MSG_ID` 0).
 회귀 테스트는 작성·실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: 가져오기·테이블 복사의 대상 판단, 탐색기와 결과 그리드의 Generate SQL 항목,
 큐 결과의 그리드 편집.
 
@@ -1415,7 +1411,6 @@ Firebird UPDATE OR INSERT 생성기에도 같은 `if`(지금은 결과가 같음
   속성의 "Is Enabled", "Comment"가 바로 새 값.
 - 남은 것: 다른 세션에서 지운 작업에 명령을 내리면 오류 뒤에도 그 노드가 트리에 남는다(폴더 새로 고침으로 빠짐).
 - ShardSphere 연결의 새 화면(New Job, Job Settings, 미리 보기, 오류 창, New Queue, 메뉴)에 "Altibase" 글자 없음. Altibase 연결은 같은 화면.
-- 캡처: `D:\Tools\_scratch\altibase-family-jobs-queues\sheets\`. 벤더 서버의 것은 대화상자만 자른 그림이다(트리에 다른 사용자의 객체가 보이지 않게).
 - 끝에 모두 지움: 두 서버의 `SYS_JOBS_`, `SYS_TABLES_`, `SYS_PROCEDURES_`, `SYS_INDICES_`에 `CHR_JQ%` 0행, Altibase `SYS_USERS_`에 `CHR_JQ%` 0행.
 - 회귀 테스트는 작성·실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: Altibase 계열 테이블의 열·키·인덱스 편집(큐가 아닌 테이블은 일반 관리자 그대로),
   작업 속성 표시(주기 0), 유지 관리 메뉴.
@@ -1563,7 +1558,7 @@ DDL 보기 → 글 전체 복사(창의 전송 처리기, 사설 클립보드) �
 | 패키지 | 2문장 OK, 다시 연 글로 세 번 더 실행해도 2문장 OK | 머리 `END;`, 주석 한 벌(전 빌드가 망가뜨린 원본도 바로 보임) | Modify는 패키지에서 꺼져 있음(이 변경과 무관) | `GET_V` = `PKG0-v4` |
 | 컴파일 오류(선언부 형식을 `INTEGERX`로) | 오류 201032, 상태 줄 "쿼리가 완료되었지만 오류가 있습니다." | 옛 본문 그대로, `STATUS` 0 | — | — |
 
-전 빌드에서는 프로시저 글이 200705, 패키지 글의 두 번째 실행이 200705였다(캡처 `shots\before\`).
+전 빌드에서는 프로시저 글이 200705, 패키지 글의 두 번째 실행이 200705였다.
 
 ### Oracle 방언 (보고만, 바꾸지 않음)
 
@@ -1745,8 +1740,6 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
 | 테이블 DDL의 인덱스 | 제약조건 인덱스(`CHR_IDX_UQ`, `CHR_IDX_DPK`)의 `CREATE UNIQUE INDEX`가 더 있음 | 없음. 나머지 인덱스는 서버의 `GET_DDL` 글 그대로 |
 | 테이블 왕복(네 테이블) | `CHR_IDX_D`: 마지막 문장 200780 "Duplicate index name" | 네 테이블 모든 문장 OK, 카탈로그가 시작 때와 같음 |
 
-- 캡처(저장소 밖, 소유자 이름 가림): `D:\Tools\_scratch\shardsphere-index-ddl\shots\before\`(`B-SS-CHR_IDX_I1`, `B-SS-CHR_IDX_T`, `B-ALTI-…`,
-  `B-ALTI-D-run`), `…\shots\after\`(`A-SS-CHR_IDX_I1`, `A-SS-CHR_IDX_PN`, `A-SS-CHR_IDX_T`, `A-ALTI-…`, `RT-SS-run-…`, `RT-ALTI-run-CHR_IDX_T`).
 - 시험 개체는 두 서버에서 모두 지웠다(`SYS_TABLES_`·`SYS_INDICES_`·`SYS_CONSTRAINTS_`·`SYS_TABLE_PARTITIONS_`·`SYS_INDEX_PARTITIONS_`·`SYS_COLUMNS_`에
   `CHR_IDX%` 0행).
 - 확인하지 않은 것: 디버그 로그 줄(디버그 수준을 켜지 않음, 코드로 판단), 모르는 인덱스 유형의 주석 처리 길(두 서버에 그런 인덱스가 없음, 코드로 판단),

@@ -123,13 +123,13 @@ Altibase 7.3 Docker, 한 쿼리 창에서 `EXEC PRINTLN('…')`, Tools > Options
 | 다시 켬 → 실행 | `fu3 on again`만 나옴(끈 동안의 줄은 나오지 않음) | `fu3 en on again`만 나옴 |
 | 끈 채로 연결 끊고 새 쿼리 창(세션을 꺼진 상태로 엶) → 실행 → 켬 → 실행 | 처음은 출력 없음, 켠 뒤 `fu3 turned on without reconnect` 나옴(고치기 전에는 다시 연결할 때까지 나오지 않던 경우) | - |
 
-CUBRID: 시험 서버가 없어 실행하지 않았다. 코드 경로(`CubridOutputReader.syncServerOutput` → `applyDbmsOutput`)만 확인했다. 캡처:
-`D:\Tools\_scratch\chromite-followups-3\shots\alti-19-ko.png`, `alti-19-en.png`. 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능:
+CUBRID: 시험 서버가 없어 실행하지 않았다. 코드 경로(`CubridOutputReader.syncServerOutput` → `applyDbmsOutput`)만 확인했다.
+회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능:
 Altibase·CUBRID 쿼리 창의 문장 실행(문장 전에 상태 확인, 바뀐 경우만 드라이버 호출 또는 SQL 한 번), CUBRID 연결 설정 저장(다시 연결 질문이 없어짐).
 
 ## 확인 (2026-11-12, 앱 변경 #54, `chromite/result-area-2` 빌드)
 
-이 PC의 PostgreSQL 17.11(임시 클러스터, `D:\Tools\pgsql-17`), 앱 사본, 프로세스 안 시험 에이전트(OS 입력 없음).
+이 PC의 PostgreSQL 17.11(임시 클러스터), 앱 사본, 프로세스 안 시험 에이전트(OS 입력 없음).
 
 | 확인 | 결과 |
 |---|---|

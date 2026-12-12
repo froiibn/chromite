@@ -115,7 +115,7 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
 ## 확인 (2026-11-07)
 
 Swing 제품(`-Pproduct-chromite-swing`)을 복사한 작업 공간과 개인 데이터 폴더로 한 번 띄우고, 프로세스에 붙인 EDT 시험 에이전트
-(공개 Swing API만 씀, OS 입력·전경 창 없음)로 확인했다. 스크린숏은 창만 그린 것이다(`D:\Tools\_scratch\p3-navigator-actions\shots\`).
+(공개 Swing API만 씀, OS 입력·전경 창 없음)로 확인했다. 스크린숏은 창만 그린 것이다.
 시험용 스키마·데이터베이스(PostgreSQL `p3nav`, SQL Server `p3nav`, MariaDB `p3nav_m`)는 확인 뒤 지웠다.
 
 - PostgreSQL 17(55432, 한국어):
@@ -188,7 +188,7 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 
 ### 확인 (2026-11-08)
 
-같은 제품·작업 공간·EDT 시험 에이전트로 했다(스크린숏 `D:\Tools\_scratch\p3-oracle-altibase-admin\shots\`). 결과는 `docker exec`로 DB에서 읽었다.
+같은 제품·작업 공간·EDT 시험 에이전트로 했다. 결과는 `docker exec`로 DB에서 읽었다.
 
 | DB | 명령 | 미리 보기 | DB 결과 |
 |---|---|---|---|
@@ -247,9 +247,9 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 
 ### 확인 (2026-11-13)
 
-빌드한 Swing 제품을 한 벌 복사해 빈 작업 공간·설정·데이터 폴더(`D:\Tools\_scratch\explorer-drag-name\`)로 띄우고, 프로세스에 붙인 시험 에이전트가
+빌드한 Swing 제품을 한 벌 복사해 빈 작업 공간·설정·데이터 폴더로 띄우고, 프로세스에 붙인 시험 에이전트가
 `java.awt.Robot`으로 실제 마우스 끌기(누르기, 조금씩 움직이기, 놓기)를 앱 창이 앞에 있을 때 그 창 안에서만 했다. 연결은 저장하지 않는 임시 연결,
-시험 개체는 `chr_drag_name`(끝난 뒤 모두 지움). 스크린숏은 앱 창만 그린 것이다(`shots\`).
+시험 개체는 `chr_drag_name`(끝난 뒤 모두 지움). 스크린숏은 앱 창만 그린 것이다.
 
 | 끈 것 | SQL Server 2022 (창 DB master) | PostgreSQL 17 | MariaDB 11 | Oracle 23ai |
 |---|---|---|---|---|
@@ -407,7 +407,6 @@ ERD·데이터베이스 복사가 쓰는 `generateSelect`와 데이터 찾기의
 - **사용자 쿼리는 그대로**(쿼리 관리자, 전·후 같은 문장): `SS`·`ORA`·`ALTI`에서 보통 SELECT, 자기 제한이 있는 SELECT(`LIMIT 5`, `FETCH FIRST 5 ROWS ONLY`),
   `SELECT … FOR UPDATE`, `UPDATE`(같은 값), 스트림 테이블 SELECT를 "SQL로 가져오기 크기 제한" 꺼짐·켜짐 둘 다로 실행: 서버로 간 사용자 문장 글이 전과 후에 같고
   (`SELECT ID, V FROM CHR_TOP_T` 등, 제한 절이 붙지 않음) 결과 행도 같다(최대 행 수 200에서 멈춤, 5행, 1행).
-- 캡처(저장소 밖, 계정은 `<owner>`, 호스트·다른 객체 이름은 가림): `D:\Tools\_scratch\select-top-row-limit\shots\before|after\`.
 - 회귀 테스트는 작성·실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Oracle·Altibase·ShardSphere의 "상위 1000개 행 선택"(탐색기·ERD·데이터베이스 복사),
   데이터 찾기의 "행 열기". 넣을 만한 시험: `ObjectScripts.generateSelect`·`generateFilteredSelect`가 데이터 원본별로 만드는 글(모델 시험 플러그인, 가짜 데이터 원본),
   `QueryTransformerFetchFirst`의 SELECT가 아닌 문장·이미 FETCH가 있는 문장.
@@ -459,7 +458,6 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 ### 확인
 
 2026-11-25, "전" = `origin/command` 4c7a63fa21 빌드, "후" = 이 브랜치 빌드, 같은 작업 공간과 시험 개체(전의 실행으로 더럽혀진 정의를 그대로 후에서 엶).
-증거는 `D:\Tools\_scratch\ddl-name-comment-once\`(글 `s\texts\`, 캡처 `shots\before|after\`).
 
 | DB, 뷰 | 전 | 후(이어서 세 번 더 실행) |
 |---|---|---|
@@ -513,8 +511,7 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 ### 확인
 
 2026-12-02, "전" = `origin/command` a04d903820 빌드, "후" = 이 브랜치 빌드, 같은 작업 공간·시험 개체. IN 자리 표시(`:_a`, `:_c`)는 F5의 매개 변수 바인딩 창
-(후에도 `_a`·`_c`만 묻고 OUTPUT은 묻지 않음)을 취소하고 글에서 값으로 바꿔 실행했다. 증거는 `D:\Tools\_scratch\mssql-call-several\s\before|after\`(글 `*.sql`,
-로그 `*.txt.log`, 캡처 `shots\`).
+(후에도 `_a`·`_c`만 묻고 OUTPUT은 묻지 않음)을 취소하고 글에서 값으로 바꿔 실행했다.
 
 | 고른 것 | 전 | 후 |
 |---|---|---|
@@ -561,7 +558,7 @@ CREATE 대상·SQL 생성 ▸ DDL·스키마 비교가 만들기 글로 쓰고, 
 ### 확인
 
 2026-12-02, "전" = `origin/command` a04d903820 빌드, "후" = 이 브랜치 빌드(`origin/command` ea2465d615 바탕), 같은 작업 공간·시험 개체. 후는 연결을
-주 세션 함께 쓰기(`NEVER`)로 둔 채였다(글은 세션 설정과 무관). 증거는 `D:\Tools\_scratch\mssql-call-several\s\before|after\`(글 `219-*.sql`, 로그 `*.txt.log`, 캡처 `shots\`).
+주 세션 함께 쓰기(`NEVER`)로 둔 채였다(글은 세션 설정과 무관).
 
 | 확인 | 전 | 후 |
 |---|---|---|
@@ -674,7 +671,6 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
 ### 확인
 
 2026-12-03, "전" = `origin/command` 11b17c1e7c 빌드, "후" = 이 브랜치 빌드, 같은 시험 개체. 매개 변수 바인딩 창은 취소하고 글에서 `:a`를 값으로 바꿔 실행했다.
-증거는 `D:\Tools\_scratch\mysql-generate-call-many\s\before|after\`(글 `*.sql`, 로그 `*.txt.log`, 캡처 `shots\`).
 
 | 고른 것 | 전 (MariaDB / MySQL) | 후 (MariaDB / MySQL) |
 |---|---|---|

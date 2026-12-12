@@ -69,7 +69,6 @@ chr_ts_app
 
 ## 확인한 문법 (SQL Server 2022 CU27 16.0.4315.2 Developer, Linux; `127.0.0.1:1433`의 시험 서버, 임시 데이터베이스 `chr_ts_grammar`·`chr_ts_app`와 임시 로그인 `chr_ts_low`만, 끝에 모두 지움)
 
-자료: `D:\Tools\_scratch\mssql-storage\evidence\0*-*.sql`·`.out`(JDBC, 드라이버 13.4.0, 앱과 같은 드라이버).
 
 | 문장 | 서버의 답 |
 |---|---|
@@ -136,7 +135,7 @@ chr_ts_app
 ## 확인 (2026-11-15, 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트, 연결은 암호를 저장하지 않음)
 
 시험 데이터베이스 `chr_ts_app`(파일 그룹 `chr_ts_fg_data`에 파일 `chr_ts_app_d1`과 행이 든 테이블, 빈 `chr_ts_fg_empty`). 카탈로그는 명령마다 `sys.filegroups`·
-`sys.database_files`를 따로 읽어 비교했다(`D:\Tools\_scratch\mssql-storage\evidence\cat-*.out`, `tx-*.out`).
+`sys.database_files`를 따로 읽어 비교했다.
 
 | 명령 | 미리 보기의 문장 | 서버 결과 | 트리 |
 |---|---|---|---|
@@ -175,7 +174,7 @@ chr_ts_app
   (`ALTER TABLE … DISABLE TRIGGER chr_ts_trg`, `is_disabled` 1), 뷰 Delete(`USE chr_ts_app; DROP VIEW dbo.chr_ts_v; USE master;`).
 - #291 Altibase(시험 서버 7.3, SYS): Storage > Tablespaces의 New Tablespace… 대화상자가 열리고 미리 보기 `CREATE TABLESPACE CHR_TS_MSSQL_SMOKE DATAFILE 'chr_ts_mssql_smoke.dbf' SIZE 4M`
   (DDL 커밋 머리글 줄 있음)에서 취소했다. 시스템 테이블스페이스에는 새 항목이 없다. Altibase에서는 아무것도 실행하지 않았다.
-- 화면: 영어·한국어, 라이트·다크, 100 %·150 %에서 메뉴, 대화상자, 미리 보기, 삭제 확인, 트리를 캡처했다(`D:\Tools\_scratch\mssql-storage\sheets\captures\`).
+- 화면: 영어·한국어, 라이트·다크, 100 %·150 %에서 메뉴, 대화상자, 미리 보기, 삭제 확인, 트리를 캡처했다.
 - 회귀 테스트는 작성·실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: SQL Server 데이터베이스 노드의 자식 목록과 새로 고침, 유지 관리 메뉴, New … 대화상자 고르기.
 
 ## 문구

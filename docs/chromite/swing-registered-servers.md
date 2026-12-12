@@ -81,7 +81,7 @@ Object Explorer는 SSMS처럼 사용자가 연 서버만 평평한 목록으로 
 
 ### 연결 색 알약 (사용자 결정 2026-11-06, B안)
 
-시안 비교(`D:\Tools\_scratch\conn-color-mock\compare.png`: 현재 줄 전체, A1 이름 뒤 점, A2 아이콘 모서리 점, B 이름 감싸기)에서 사용자가 B를 골랐다.
+시안 비교(현재 줄 전체, A1 이름 뒤 점, A2 아이콘 모서리 점, B 이름 감싸기)에서 사용자가 B를 골랐다.
 Registered Servers와 Object Explorer의 서버 행이 같은 클래스(`ConnectionPill`)로 그린다.
 
 | 항목 | 값 |
@@ -151,7 +151,7 @@ Registered Servers와 Object Explorer의 서버 행이 같은 클래스(`Connect
 사용자: "등록된 서버는 커넥션을 맺는 게 아니고 서버 정보만 등록해 놓는 것이다. 서버 정보만 등록해놓고 개체 탐색기나 새 쿼리를 통해 연결하여 사용하는 구조이다".
 
 - 이 창이 스스로 세션을 여는지 확인했다: 트리는 레지스트리의 메모리 목록에서 만들고, 아이콘의 상태 점은 연결 객체의 상태만 읽는다. 연결을 가져와(가져오기)
-  보이고, 다시 시작하고, 펼치고 그리는 동안 PostgreSQL `pg_stat_activity`에 Chromite 세션이 없었다(증거 `D:\Tools\_scratch\chromite-servers-tree\logs\`).
+  보이고, 다시 시작하고, 펼치고 그리는 동안 PostgreSQL `pg_stat_activity`에 Chromite 세션이 없었다.
   그래서 고칠 세션 열기는 없었다. "일정 시간 뒤 끊김"은 유휴 연결 닫기 기본값 때문이었다([idle-transactions.md](idle-transactions.md) "유휴 연결 닫기", 기본값을 끔).
 - 메뉴에서 뺀 것: 서버의 Connect, Disconnect, Disconnect Others, Disconnect All, 그룹의 Disconnect, 빈 곳의 Disconnect All.
   Connect와 Disconnect는 Object Explorer 연결 메뉴에 이미 있고, Disconnect Others / Disconnect All은 Object Explorer로 옮겼다
@@ -192,14 +192,13 @@ Registered Servers와 Object Explorer의 서버 행이 같은 클래스(`Connect
 
 Swing 제품을 개인 작업 공간으로 열고, 프로세스 안에서 EDT로 동작하는 시험 에이전트(OS 입력 없음)로 조작했다. 로컬 테스트 DB의 `chr_conn_color_pill`에 연결한
 QMS SQL Server(SQL Server, Development), QMS PostgreSQL(Test), QMS MariaDB(Production), QMS Report DB(SQL Server, Production + 연결에 정한 색 255,200,120).
-화면은 `D:\Tools\_scratch\conn-color-pill\shots\`, 시안과 나란히 놓은 그림은 `D:\Tools\_scratch\conn-color-pill\compare-mock-vs-real.png`. 회귀 테스트는 실행하지 않았다.
+회귀 테스트는 실행하지 않았다.
 
 - 두 창에서 같은 서버가 같은 알약(Development 없음, Test 연두, Production 분홍 + 진한 테두리, Report DB 주황 + 갈색 테두리). 크기·간격이 시안 B와 같다.
 - 선택한 줄(QMS PostgreSQL)과 마우스를 올린 줄(QMS MariaDB)에서 줄 바탕 위에 알약이 보인다. 라이트 → 다크 테마를 바꾸면 알약이 다크 색으로 바뀐다.
 - 기준선: 라벨 기준선 17 = 호스트 글자 기준선(옛 계산 16). 확대 화면에서 이름과 호스트 글자의 아래 끝이 맞는다.
 - 쿼리 창 상태 줄: QMS Report DB의 New Query → 상태 줄 띠가 같은 주황(라이트·다크 모두 같은 값).
-- 대비 글자 색(같은 날 추가): 처음 구현에서는 연결에 정한 밝은 색이 다크 테마에서 알약 이름과 상태 줄 "Ready"를 거의 가렸다. 고친 뒤 다시 확인했다(`D:\Tools\_scratch\conn-color-pill\shots\contrast\`,
-  전후 그림 `D:\Tools\_scratch\conn-color-pill\compare-custom-color-dark.png`).
+- 대비 글자 색(같은 날 추가): 처음 구현에서는 연결에 정한 밝은 색이 다크 테마에서 알약 이름과 상태 줄 "Ready"를 거의 가렸다. 고친 뒤 다시 확인했다.
   - 다크: QMS Report DB 알약 이름과 상태 줄의 모든 글자가 검정(대비 13.8:1)으로 읽힌다.
   - 바뀌지 않음(처음 화면과 픽셀 비교): 라이트 두 트리와 상태 줄은 같은 픽셀. 다크 두 트리는 QMS Report DB 줄만 다르고 Test·Production 줄은 같다.
     다크에서 QMS PostgreSQL(Test)·QMS MariaDB(Production)의 New Query 상태 줄은 상태 글자 #d1d3d9, 칸 글자 #73767c(text.secondary) 그대로.
