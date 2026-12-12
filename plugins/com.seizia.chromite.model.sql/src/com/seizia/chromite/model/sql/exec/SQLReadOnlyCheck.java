@@ -36,9 +36,12 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장인지의 판단. 쿼리 창(F5)·Query Library 예약 실행(ui.swing {@code SqlExecutionSafety.checkReadOnly})과
- * SQL 스크립트 작업({@link SQLScriptProcessor}), 쿼리를 다시 읽는 데이터 컨테이너({@code SQLQueryDataContainer.readData}: 원본이 쿼리인
- * 내보내기와 그 저장된 작업)가 같은 판단을 쓴다.
+ * 읽기 전용 연결에서 사용자가 쓴 SQL을 거절할지의 판단({@link #getRefusal}: 데이터나 개체를 바꾸는 문장, 세션을 읽기·쓰기로 바꾸는 문장).
+ * 사용자가 쓴 SQL을 보내는 길이 모두 이 판단을 쓴다: 쿼리 창(F5, {@code @include})·Query Library 예약 실행·매개 변수의 조회 쿼리
+ * (ui.swing {@code SqlExecutionSafety.checkReadOnly}), SQL 스크립트 작업({@link SQLScriptProcessor}), 쿼리를 다시 읽는 데이터 컨테이너
+ * ({@code SQLQueryDataContainer.readData}: 원본이 쿼리인 내보내기와 그 저장된 작업, 쿼리 결과의 필터), 테이블 데이터의 필터 조건
+ * (model.jdbc {@code JDBCTable}), 대시보드 사용자 정의 차트(model.admin {@code DashboardSampler}). 시작 쿼리(model.jdbc
+ * {@code JDBCExecutionContext.filterBootstrapQueries})는 두 종류를 함께 알리려고 두 판단을 따로 묻는다.
  *
  * 설계:
  * <ul>
@@ -62,8 +65,10 @@ import java.util.Set;
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행 계획만
  *     쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN)은 보낸다. ALTER는 세션만 바꾸는 {@code ALTER SESSION}을 빼고 모두 바꾸는 문장이다.
  *     다른 방언에서 읽는 문장도 시작하는 낱말(SET, REFRESH, ENABLE/DISABLE, SECURITY)은 둘째 낱말까지 본다.</li>
- *     <li>세션을 읽기·쓰기로 바꾸는 문장({@link #hasReadWriteSwitch})은 바꾸는 문장이 아니라 따로 판단한다. 지금은 시작 쿼리만 이것으로
- *     거절한다(사용자 결정 2026-12-11). 같은 문장을 쿼리 창·작업에서 막을지는 정하지 않았으므로 {@link #isWriting}에 넣지 않았다.</li>
+ *     <li>세션을 읽기·쓰기로 바꾸는 문장({@link #hasReadWriteSwitch})은 바꾸는 문장이 아니라 따로 판단하고, 사용자가 쓴 SQL을 보내는 모든 길에서
+ *     거절한다(결정 2026-12-12). 그 하나가 세션의 읽기 전용을 풀어 뒤의 프로시저 호출이 쓰는데 화면은 여전히 읽기 전용으로 보인다.
+ *     거절하는 길은 {@link #getRefusal} 하나를 부르고 그 글을 보인다. {@link #isWriting}에 넣지 않은 것은 전환이 그 자체로 바꾸는 것이 없어
+ *     거절 글이 달라야 하기 때문이다.</li>
  *     <li>판단은 서버가 실행하는 글을 본다. 서버가 내용을 실행하는 주석(방언이 알리는 {@link SQLDialect#getExecutableCommentPrefixes}: MySQL·MariaDB
  *     {@code /*!}, MariaDB {@code /*M!})은 주석 표시만 지운 글로 다시 판단한다({@link #getExecutedQuery}). 두 파서가 그 내용을 주석으로 읽기
  *     때문이다. 버전 번호는 보지 않는다(서버 버전을 묻지 않음): 서버가 건너뛸 주석도 판단해, 놓치지 않고 많이 거절하는 쪽이다. MariaDB
@@ -95,6 +100,10 @@ import java.util.Set;
  *   {@code SET STATEMENT … FOR} 뒤의 쓰는 문장. 판단기가 실행 주석을 주석으로 건너뛰어, 읽기 전용 MariaDB에서
  *   {@code SET STATEMENT transaction_read_only=0 FOR INSERT …}가 쿼리 창에서 썼고, 시작 쿼리의 {@code /*!50605 SET SESSION TRANSACTION READ WRITE}가
  *   연결을 풀어 프로시저 호출이 MariaDB·MySQL에서 썼다(앱 변경 327, docs/chromite/swing-sql-exec-safety.md "MariaDB·MySQL 실행 주석과 SET STATEMENT")
+ * - 2026-12-12 {@link #getRefusal}: 쓰는 문장과 읽기·쓰기 전환을 함께 판단해 거절 글을 돌려줌. 시작 쿼리 밖의 길(쿼리 창, 예약 실행,
+ *   SQL 스크립트 작업, 쿼리 원본 내보내기, 조회 쿼리, 대시보드 차트, 테이블 필터)이 전환을 보내 그 세션이 읽기·쓰기가 되고 뒤의 프로시저
+ *   호출이 PostgreSQL·MariaDB·MySQL에서 썼다. 클래스 설명의 부르는 곳 목록을 채움(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
+ *   "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 public final class SQLReadOnlyCheck {
 
@@ -148,8 +157,8 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The text that refuses statements changing data or objects on a read-only connection, for the query window, its
-     * scheduled runs, SQL script tasks and query-source exports alike (the messages package of this bundle is not exported).
+     * The text that refuses statements changing data or objects on a read-only connection, the same on every path
+     * ({@link #getRefusal}, bootstrap queries; the messages package of this bundle is not exported).
      */
     @NotNull
     public static String getRefusedMessage() {
@@ -158,7 +167,8 @@ public final class SQLReadOnlyCheck {
 
     /**
      * The text that refuses statements switching the session to read-write ({@link #hasReadWriteSwitch}) on a read-only
-     * connection: they change no data, so the text of {@link #getRefusedMessage} does not fit them.
+     * connection, on every path ({@link #getRefusal}, bootstrap queries): they change no data, so the text of
+     * {@link #getRefusedMessage} does not fit them.
      */
     @NotNull
     public static String getReadWriteSwitchRefusedMessage() {
@@ -209,6 +219,26 @@ public final class SQLReadOnlyCheck {
             }
         }
         return false;
+    }
+
+    /**
+     * The refusal of the elements on a read-only connection, the one judgement of every path that sends SQL the user wrote:
+     * the text of {@link #getRefusedMessage} when one of their statements changes data or database objects
+     * ({@link #hasWritingStatement}), else the text of {@link #getReadWriteSwitchRefusedMessage} when one switches the
+     * session or its transactions to read-write ({@link #hasReadWriteSwitch}), else null. The switch is not part of
+     * {@link #isWriting}: it changes nothing by itself, and its refusal says what it is. The caller asks only when the
+     * connection is read-only.
+     */
+    @Nullable
+    public static String getRefusal(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull List<? extends SQLScriptElement> elements
+    ) {
+        if (hasWritingStatement(dataSource, syntaxManager, elements)) {
+            return getRefusedMessage();
+        }
+        return hasReadWriteSwitch(dataSource, syntaxManager, elements) ? getReadWriteSwitchRefusedMessage() : null;
     }
 
     /**

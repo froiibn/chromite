@@ -63,8 +63,9 @@ import java.util.List;
  *     ({@link #checkReadOnly}). 연결의 읽기 전용은 JDBC {@code setReadOnly}로만 전해지는데 SQL Server 드라이버는 그것을 무시하고
  *     Oracle 드라이버는 막지 않아 서버가 쓰기와 DDL을 실행했다. 판단({@link SQLReadOnlyCheck#isWriting})은 위험한 문과 같은 두 파서에
  *     GRANT·REVOKE·DENY를 더한 것이고, 그 밖의 문장(프로시저 호출, 블록 등)은 SWT처럼 서버로 보낸다: 불린 프로시저가 하는 일은 읽기 전용
- *     설정이 막을 수 없다(사용자 결정 2026-12-02). 판단과 거절 글({@link SQLReadOnlyCheck#getRefusedMessage})은 모델에 있어 SQL 스크립트 작업도
- *     같은 것을 쓴다(앱 변경 234). 쿼리 창은 실행 전체를 거절하고, 작업은 그 문장만 거절한다.</li>
+ *     설정이 막을 수 없다(사용자 결정 2026-12-02). 세션을 읽기·쓰기로 바꾸는 문장도 자기 거절 글로 거절한다(결정 2026-12-12).
+ *     판단과 거절 글({@link SQLReadOnlyCheck#getRefusal})은 모델에 있어 SQL 스크립트 작업도 같은 것을 쓴다(앱 변경 234). 쿼리 창은 실행 전체를
+ *     거절하고, 작업은 그 문장만 거절한다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -82,6 +83,9 @@ import java.util.List;
  * - 2026-12-05 읽기 전용 판단(쓰는 문장, DROP, GRANT·REVOKE·DENY, 배치 다시 나누기)과 거절 글을 모델의 {@link SQLReadOnlyCheck}와
  *   {@code ModelSQLMessages.model_sql_exec_read_only_refused}로 옮김. SQL 스크립트 작업도 같은 판단을 쓰게 하기 위해서다. 쿼리 창의 동작은 같다
  *   (앱 변경 234, docs/chromite/swing-sql-exec-safety.md "SQL 스크립트 작업의 읽기 전용 연결")
+ * - 2026-12-12 {@link #checkReadOnly}: 세션을 읽기·쓰기로 바꾸는 문장도 거절({@link SQLReadOnlyCheck#getRefusal}). 쿼리 창, Query Library 예약
+ *   실행, 조회 쿼리가 그 문장을 보내 세션이 읽기·쓰기가 되고 뒤의 프로시저 호출이 썼다(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
+ *   "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 final class SqlExecutionSafety {
 
@@ -142,8 +146,8 @@ final class SqlExecutionSafety {
 
     /**
      * Job thread, after the text was split into the elements to execute. On a read-only connection, the message that
-     * refuses the whole run when one of its statements changes data or database objects
-     * ({@link SQLReadOnlyCheck#hasWritingStatement}), before any statement is sent; otherwise null.
+     * refuses the whole run when one of its statements changes data or database objects or switches the session to
+     * read-write ({@link SQLReadOnlyCheck#getRefusal}), before any statement is sent; otherwise null.
      */
     @Nullable
     static String checkReadOnly(@NotNull DBPDataSource dataSource, @NotNull List<SQLScriptElement> elements) {
@@ -151,7 +155,7 @@ final class SqlExecutionSafety {
             return null;
         }
         SQLSyntaxManager syntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
-        return SQLReadOnlyCheck.hasWritingStatement(dataSource, syntaxManager, elements) ? SQLReadOnlyCheck.getRefusedMessage() : null;
+        return SQLReadOnlyCheck.getRefusal(dataSource, syntaxManager, elements);
     }
 
     /**

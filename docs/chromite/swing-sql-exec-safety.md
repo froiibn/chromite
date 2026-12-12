@@ -7,6 +7,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 저장된 SQL 도구 작업의 거절과 실행 문맥(앱 변경 233·235, 아래 "저장된 SQL 도구 작업"),
 SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결"),
 읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
+모든 경로의 읽기·쓰기 전환 거절(앱 변경 326, 아래 "읽기·쓰기 전환을 모든 경로에서 거절"),
 MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT")이다.
 
 ## 목적
@@ -853,7 +854,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
 
 앱 변경 284 뒤에도 읽기 전용 연결의 시작 쿼리에 세션(또는 그 트랜잭션)을 읽기·쓰기로 바꾸는 문장을 두면 그대로 보냈다. PostgreSQL·MariaDB·MySQL은
 드라이버가 세션을 읽기 전용으로 두므로 그 뒤의 프로시저 호출은 서버가 막았는데, 이 문장이 그것을 풀어 연결의 모든 문맥(주, 메타데이터, 쿼리 창마다의 세션)이
-읽기·쓰기가 되고 프로시저 호출이 문맥마다 썼다. 시작 쿼리에서만 막는다(사용자 결정 2026-12-11). 쿼리 창과 다른 경로는 아래 "남은 결정".
+읽기·쓰기가 되고 프로시저 호출이 문맥마다 썼다. 시작 쿼리에서 막는다(사용자 결정 2026-12-11). 쿼리 창과 다른 경로도 막는다(앱 변경 326, 아래
+"읽기·쓰기 전환을 모든 경로에서 거절").
 
 - **서버가 읽기 전용을 지키는가(관찰).** 연결의 읽기 전용은 `JDBCDataSource.openConnection`의 `setReadOnly(true)`다.
   - PostgreSQL: pgjdbc가 세션의 `default_transaction_read_only`를 on으로 두고(연결 속성 `readOnly=true`, `readOnlyMode=always`, `PostgreDataSource`)
@@ -878,8 +880,8 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
     `default_transaction_read_only`·`transaction_read_only`·`tx_read_only`(앞의 `@@` 무시)에 on·true·yes·1이 아닌 값을 주면(`=`, `:=`, `TO`),
     `RESET ALL`·`RESET <그 변수>`·`DISCARD ALL`, `set_config('<그 변수>', <on이 아닌 값>, …)`이면 바꾸는 문장이다. 문자열과 주석 안의 낱말은 보지 않는다.
     `SET GLOBAL …`도 거절된다(서버 설정이라 원래 쓸 일이 없음).
-  - `isWriting`에 넣지 않은 것은 쿼리 창, 예약 실행, SQL 스크립트 작업, 쿼리 원본 내보내기, Query Library 조회 쿼리, 대시보드 사용자 정의 차트,
-    테이블 데이터의 필터 조건이 모두 그 판단을 쓰기 때문이다. 넣으면 결정하지 않은 경로까지 바뀐다.
+  - `isWriting`에 넣지 않았다. 바꾸는 문장은 그 자체로 데이터를 바꾸지 않아 거절 글이 달라야 한다. 다른 경로도 거절하는 것은
+    `SQLReadOnlyCheck.getRefusal`이 두 판단을 함께 묻기 때문이다(앱 변경 326).
   - `JDBCExecutionContext.filterBootstrapQueries`: 읽기 전용 연결이면 시작 쿼리마다 한 번 나눠 쓰는 문장이 있는지, 없으면 바꾸는 문장이 있는지 본다.
     거절 흐름("SQL 오류 무시" 꺼짐 → 연결 실패, 켜짐 → 그 시작 쿼리만 빼고 연결마다 한 번 알림)은 앱 변경 284와 같다. 글만 다르다:
     "읽기 전용 연결이라 세션을 읽기·쓰기로 바꾸는 문장은 실행하지 않습니다." / "Read-only connection: statements that switch the session to read-write are not run."
@@ -887,27 +889,6 @@ T-SQL은 문장 사이에 구분자가 없어도 된다. 그래서 `SELECT 1 INS
   - 읽기 전용이 아닌 연결은 바뀌지 않는다. 읽기 전용으로 바꾸는 문장(`READ ONLY`, `= on`)과 다른 SET·RESET·DISCARD는 전처럼 보낸다.
 - **실행 주석.** MariaDB·MySQL의 실행 주석 안의 바꾸는 문장(`/*!50605 SET SESSION TRANSACTION READ WRITE */`)도 거절한다(앱 변경 327, 아래
   "MariaDB·MySQL 실행 주석과 SET STATEMENT"). Oracle 블록 안의 `SET TRANSACTION READ WRITE`(`BEGIN … END;`)는 `BEGIN` 머리 때문에 바꾸는 문장으로 잡힌다.
-
-### 남은 결정: 쿼리 창과 다른 경로
-
-같은 문장은 시작 쿼리 밖에서는 지금도 보낸다(판단기가 쓰는 문장으로 보지 않음). 고치기 전 빌드에서 잰 것:
-
-| 경로 | 오늘 | 근거 |
-|---|---|---|
-| 쿼리 창(F5), Query Library 예약 실행 | 보냄. 그 세션은 이후 읽기·쓰기가 되고 뒤의 프로시저 호출이 쓴다(PostgreSQL·MariaDB·MySQL 모두) | `SqlExecutionSafety.checkReadOnly` → `isWriting` |
-| SQL 스크립트 작업 | 보냄. 작업이 쓰는 쿼리 창 세션만 읽기·쓰기가 되고 같은 스크립트의 `CALL`이 썼다(PostgreSQL, MariaDB). 같은 연결의 다른 세션은 읽기 전용 그대로 | `SQLScriptProcessor.isRefusedOnReadOnly` → `hasWritingStatement` |
-| 쿼리 원본 내보내기, AI 읽기 도구 | 재지 않음. 내보내기는 같은 판단(`isWriting`)이라 보낼 것으로 본다 | 코드 |
-| Query Library 조회 쿼리, 대시보드 사용자 정의 차트, 테이블 데이터의 필터 조건 | 재지 않음. 같은 판단(`hasWritingStatement`, 앱 변경 277)이라 보낼 것으로 본다 | 코드 |
-
-선택지:
-
-1. 모든 경로에서 거절: 판단을 부르는 곳(쿼리 창, 예약 실행, 스크립트 작업, 내보내기, 조회 쿼리, 대시보드 차트, 테이블 필터)에 `hasReadWriteSwitch`를
-   더한다. 읽기 전용 연결에서 일부러 쓰려는 사용자는 연결의 읽기 전용을 끄게 된다. `ui.swing`, `model.sql`, `model.jdbc`, `model.admin` 네 번들.
-2. 쿼리 창에서는 묻기: 바꾸는 문장이면 확인 대화상자(위험한 문 확인과 같은 흐름)를 띄우고, 스크립트 작업·예약 실행처럼 물을 수 없는 경로는 거절.
-3. 그대로 둠: 사용자가 직접 적은 문장이므로 의도로 본다. 문서에만 적는다.
-
-권장: 1. 읽기 전용 연결은 "이 연결로는 바꾸지 않는다"는 설정이고, 바꾸는 문장 하나로 그 세션의 이후 모든 실행이 풀리는데 화면은 여전히 읽기 전용으로 보인다.
-쓰려는 사용자에게는 연결 설정이라는 분명한 길이 있다.
 
 ### 확인 (앱 변경 317, 2026-12-12)
 
@@ -969,7 +950,8 @@ MariaDB·MySQL은 `/*! … */`(뒤에 버전 번호가 붙을 수 있음)의 내
     주석(위 표의 "건너뜀")의 쓰는 문장도 읽기 전용 연결에서 거절된다. 놓치는 쪽이 아니라 많이 거절하는 쪽이다.
   - `SET STATEMENT … FOR <문장>`: 괄호·문자열·주석 밖의 첫 `FOR` 뒤를 한 문장으로 판단한다(`hasWritingSetStatementTarget`). 전환(`transaction_read_only=0`,
     `FOR SET SESSION TRANSACTION READ WRITE`)은 앱 변경 317의 판단이 이미 글 전체에서 찾는다. MySQL 등에서는 서버가 이 문장을 거절하므로 바뀌는 것이 없다.
-  - 사용자 결정은 그대로다: 프로시저 호출은 실행 주석 안에서도 보내고(2026-12-02), 읽기·쓰기 전환은 시작 쿼리에서만 거절한다(`isWriting`에 넣지 않음, 2026-12-11).
+  - 사용자 결정은 그대로다: 프로시저 호출은 실행 주석 안에서도 보낸다(2026-12-02). 읽기·쓰기 전환은 `isWriting`에 넣지 않고 따로 판단한다
+    (시작 쿼리 2026-12-11, 다른 경로 앱 변경 326).
 - **그대로 보내는 것(대조, 전·후 같음).** `/* INSERT … */ SELECT 1`, `-- DROP …`, `# DELETE …`(MySQL 한 줄 주석), `SELECT /*+ MAX_EXECUTION_TIME(1000) */ …`,
   `SELECT /*! STRAIGHT_JOIN */ …`, `/*!40101 SET NAMES utf8mb4 */`, `/*!40103 SET TIME_ZONE='+00:00' */`, `SET STATEMENT max_statement_time=1 FOR SELECT …`,
   ``SELECT `/*!` FROM …``(따옴표 이름), `SELECT 1 /*! INTO OUTFILE '…' */`(주석 없는 `SELECT … INTO OUTFILE`도 보내므로 같음), `/*!50605 CALL … */`.
@@ -992,7 +974,7 @@ MariaDB·MySQL은 `/*! … */`(뒤에 버전 번호가 붙을 수 있음)의 내
 | 쿼리 창 MariaDB `SET STATEMENT transaction_read_only=0 FOR INSERT …`, `/*M!100100 SET STATEMENT transaction_read_only=0 FOR INSERT … */` | 보냄, **씀** | 거절 글, 0행 |
 | 쿼리 창 MariaDB `INSERT /*! INTO t */ VALUES …` | 거절 글 | 거절 글 |
 | 쿼리 창 MySQL `/*! INSERT … */`, `/*! INSERT INTO t */ SELECT …` | 보냄, 드라이버 거절(S1009) | 거절 글 |
-| 쿼리 창 `/*!50605 SET SESSION TRANSACTION READ WRITE */` 뒤 `/*! INSERT … */` | 보냄, 씀 | 전환은 보냄(앱 변경 317 "남은 결정"), INSERT는 거절 글, 뒤의 `CALL`은 씀(같은 결정) |
+| 쿼리 창 `/*!50605 SET SESSION TRANSACTION READ WRITE */` 뒤 `/*! INSERT … */` | 보냄, 씀 | 전환은 보냄(이때는 시작 쿼리에서만 거절), INSERT는 거절 글, 뒤의 `CALL`은 씀. 앱 변경 326부터 전환도 거절 |
 | 테이블 필터 `id = 1; /*! INSERT … */`(MariaDB) | 보냄, 서버 문법 오류 | 거절 글 |
 | SQL 스크립트 작업 `/*! INSERT … */; SELECT 1`(MariaDB) | 보냄, 서버 거절, 작업 실패 | 거절 글, 작업 실패 |
 | 시작 쿼리 `/*!50605 SET SESSION TRANSACTION READ WRITE */` + `CALL`(MariaDB·MySQL, "SQL 오류 무시" 꺼짐) | 문맥마다 풀림, 3행씩 | 연결 실패 대화상자(전환 거절 글), 0행 |
@@ -1000,6 +982,68 @@ MariaDB·MySQL은 `/*! … */`(뒤에 버전 번호가 붙을 수 있음)의 내
 | 대조(위 "그대로 보내는 것") | 보냄 | 보냄 |
 
 - 끝난 뒤 열린 트랜잭션은 MariaDB·MySQL 모두 0. 시험 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
+
+## 읽기·쓰기 전환을 모든 경로에서 거절 (2026-12-12, 앱 변경 326)
+
+앱 변경 317은 세션(또는 그 트랜잭션)을 읽기·쓰기로 바꾸는 문장을 시작 쿼리에서만 거절했다. 사용자가 쓴 SQL을 보내는 다른 길은 같은 문장을 보내,
+PostgreSQL·MariaDB·MySQL에서 그 길이 쓰는 세션의 읽기 전용이 풀리고 뒤의 프로시저 호출이 썼다. 화면은 여전히 읽기 전용 연결로 보인다.
+결정(2026-12-12): 모든 경로에서 거절한다. 읽기 전용 연결로 쓰려는 사용자는 연결 설정의 읽기 전용을 끈다.
+
+- **고친 것(`model.sql`, `model.jdbc`, `model.admin`, `ui.swing`).**
+  - `SQLReadOnlyCheck.getRefusal`: 쓰는 문장이 있으면(`hasWritingStatement`) "데이터나 개체를 바꾸는 문장" 글, 없고 바꾸는 문장이 있으면(`hasReadWriteSwitch`)
+    "읽기 전용 연결이라 세션을 읽기·쓰기로 바꾸는 문장은 실행하지 않습니다." / "Read-only connection: statements that switch the session to read-write are not run."
+    (`model_sql_exec_read_only_switch_refused`, 시작 쿼리와 같은 글), 둘 다 없으면 null. 판단을 부르는 곳은 모두 이 하나를 부른다.
+
+    | 부르는 곳 | 경로 |
+    |---|---|
+    | `SqlExecutionSafety.checkReadOnly`(`ui.swing`) | 쿼리 창(F5, `@include`), Query Library 예약 실행, 매개 변수의 조회 쿼리 |
+    | `SQLScriptProcessor.getReadOnlyRefusal` | SQL 스크립트 작업(그 문장만 거절, 오류 처리 설정을 따름. 끝의 실패 글은 거절한 종류의 글을 모두 적음) |
+    | `SQLQueryDataContainer.readData` | 원본이 쿼리인 내보내기와 그 저장된 작업, 쿼리 결과의 필터 |
+    | `JDBCTable.checkReadOnly` | 테이블 데이터의 필터 조건(읽기, 행 수 세기) |
+    | `DashboardSampler.checkReadOnly` | 대시보드 사용자 정의 차트(그 차트의 오류, 글을 질의 글마다 기억) |
+
+  - 시작 쿼리(`JDBCExecutionContext.filterBootstrapQueries`)는 그대로 두 판단을 따로 묻는다. 두 종류를 함께 거절하면 두 글을 모두 알리기 때문이다.
+  - 전환은 `isWriting`에 넣지 않았다. `isWriting`을 부르는 곳은 이 클래스 안(`hasWritingStatement`, `SET STATEMENT … FOR` 뒤 문장)뿐이라 넣어도
+    같은 경로가 바뀌지만, 그러면 전환이 "데이터나 개체를 바꾸는 문장" 글로 거절된다. 판단은 위 "읽기·쓰기로 바꾸는 시작 쿼리"의 `hasReadWriteSwitch` 그대로다.
+- **그대로인 것.** 읽기 전용이 아닌 연결. 읽기 전용을 지키는 문장(`SET SESSION CHARACTERISTICS … READ ONLY`, `SET default_transaction_read_only = on`,
+  `SET TRANSACTION READ ONLY`, `START TRANSACTION READ ONLY`, `SET transaction_read_only = 1`), `READ WRITE` 없는 `BEGIN`·`START TRANSACTION`, 다른 SET
+  (`search_path`, `statement_timeout`, `NAMES`, `sql_mode`, 사용자 변수), 프로시저 호출과 블록, 앱이 스스로 보내는 문장(판단하지 않음).
+- **판단을 쓰지 않는 다른 곳.** 위험한 문 확인(`isDrop`, `SQLQuery`), 결과 편집·내보내기의 `isModifying`, 유지 관리·네이티브 도구의 `checkReadOnly`는
+  이 판단과 상관없어 바뀌지 않는다.
+- **Chromite Agent 읽기 도구(바뀌지 않음, `model.ai`의 자기 분류기 `AgentSqlClassifier`).** `runReadOnlySql`은 SELECT 하나만 받아 `SET …`은
+  INVALID로 거절된다. `SELECT set_config('default_transaction_read_only', 'off', false)`는 SELECT라 실행된다. 보통은 에이전트의 격리된 문맥에서 읽기 전용 트랜잭션으로
+  돌고 롤백되어 남는 것이 없다(시험에서 그 문맥은 on 그대로). 쓰기 도구(`runSql`, `runScript`)는 읽기 전용 연결에서 READ_ONLY로 거절된다.
+  "단일 연결"(쿼리 창과 세션을 함께 쓰는) PostgreSQL 연결에서는 읽기 전용 트랜잭션 없이 공유 세션에서 실행돼 `set_config`가 그 세션을 풀고, 뒤의 쿼리 창
+  프로시저 호출이 썼다(전·후 같음, 아래 "남은 것").
+
+### 확인 (앱 변경 326, 2026-12-12)
+
+시작 커밋 ec80c940fc 빌드(전)와 이 변경의 빌드(후)를 같은 시험 설정에서 비교했다. 읽기 전용·자동 커밋 연결 PostgreSQL 17(pgjdbc), MariaDB 11.8(MariaDB 드라이버),
+MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰기 연결 PostgreSQL·MariaDB 하나씩. 시험용 데이터베이스(Oracle은 스키마) `chr_326`의
+표와 한 행을 넣는 프로시저. 행 수는 그 경우의 note 값을 가진 행 수(다른 읽기·쓰기 세션에서 셈).
+
+| 경로(전환 뒤 프로시저 호출) | 전 | 후 |
+|---|---|---|
+| 쿼리 창 PostgreSQL `SET SESSION CHARACTERISTICS … READ WRITE`, `set_config('default_transaction_read_only', 'off', false)`, `RESET ALL`, 전환과 `CALL`을 한 실행에 | 보냄, 쿼리 창 세션 off, 호출이 씀(4행) | 전환 거절 글, 보내지 않음, 호출은 서버 오류(25006), 0행 |
+| 쿼리 창 MariaDB `SET SESSION TRANSACTION READ WRITE`, `SET @@session.transaction_read_only = OFF`, `SET TRANSACTION READ WRITE`, `START TRANSACTION READ WRITE`, `SET STATEMENT transaction_read_only=0 FOR CALL …`, 전환과 `CALL`을 한 실행에 | 보냄, 호출이 씀(6행) | 전환 거절 글, 호출은 서버 오류(1792), 0행 |
+| 쿼리 창 MySQL `SET SESSION TRANSACTION READ WRITE`, `SET @@session.transaction_read_only = OFF` | 보냄, 호출이 씀(2행) | 전환 거절 글, 호출은 오류, 0행 |
+| 쿼리 창 Oracle `SET TRANSACTION READ WRITE` | 보냄, 호출이 씀(1행) | 전환 거절 글. 호출은 전처럼 씀(1행): Oracle은 연결의 읽기 전용을 지키지 않고 프로시저 호출은 보낸다 |
+| Query Library 예약 실행 `전환;\nCALL …`(PostgreSQL 둘, MariaDB, MySQL, Oracle) | 보냄, 호출이 씀(5행) | 실행 전체를 전환 거절 글로 실패, 0행 |
+| SQL 스크립트 작업 `전환;\nCALL …`(PostgreSQL, MariaDB, MySQL, Oracle) | 보냄, 작업의 쿼리 창 세션이 풀리고 호출이 씀(4행) | 전환 문장에서 거절("오류 시 멈춤"), 작업 실패, 0행 |
+| 쿼리 원본 내보내기 작업(연결의 주 문맥) MariaDB `SET SESSION TRANSACTION READ WRITE` 뒤 `CALL` 내보내기 | 보냄, 주 문맥 0, 다음 내보내기의 호출이 씀(1행) | 전환 거절 글로 작업 실패, 호출은 서버 오류(1792), 0행 |
+| 쿼리 원본 내보내기 PostgreSQL `SELECT set_config(…)` 뒤 `CALL` 내보내기 | 보냄, 주 문맥은 on 그대로, 호출은 서버 오류(25006), 0행 | 전환 거절 글로 작업 실패, 0행 |
+| 조회 쿼리 PostgreSQL `set_config(…)`, MariaDB `SET SESSION TRANSACTION READ WRITE` 뒤 `CALL` 조회 쿼리 | 보냄, 메타데이터 문맥이 풀리고 호출이 씀(2행) | 목록 칸 도구 설명에 전환 거절 글, 호출은 서버 오류, 0행 |
+| 조회 쿼리 PostgreSQL `전환; CALL …`(한 번에 보냄) | 서버 오류(25006, 같은 트랜잭션에는 적용되지 않음), 0행 | 전환 거절 글, 0행 |
+| 테이블 필터 `id = 1; 전환; CALL …`(PostgreSQL), `id = 1; 전환`(MariaDB) | 서버 오류(25006, MariaDB 1064), 0행 | 전환 거절 글, 보내지 않음 |
+| 대시보드 사용자 정의 차트 `전환` 다음 질의 `CALL …`(PostgreSQL, MariaDB, 10초 동안 2초마다) | 차트 세션이 풀리고 새로 고칠 때마다 씀(각 6행) | 차트에 "이 차트를 읽지 못했습니다." + 전환 거절 글, 0행 |
+| Chromite Agent `runReadOnlySql` `set_config`(보통 연결) / `SET …` / `runSql` `CALL` | 실행(격리, 롤백) / INVALID / READ_ONLY, 0행 | 같음 |
+| Chromite Agent `runReadOnlySql` `set_config`("단일 연결" PostgreSQL) 뒤 쿼리 창 `CALL` | 공유 세션이 풀리고 호출이 씀(1행) | 같음(1행) |
+| 읽기·쓰기 연결(PostgreSQL: 쿼리 창, 예약 실행, 스크립트 작업, 조회 쿼리, 필터, MariaDB: 쿼리 창, 예약 실행) | 보냄, 씀(7행) | 같음(7행) |
+
+- 대조(위 "그대로인 것")는 전·후 모두 쿼리 창·예약 실행·스크립트 작업·조회 쿼리·내보내기에서 보냈다. 판단만의 대조 77개(다섯 DB의 바꾸는 형식과
+  바꾸지 않는 문장): 바꾸는 형식은 모두 전환 거절 글, `전환; INSERT …`와 `INSERT …`는 바꾸는 문장 글, 나머지는 null.
+- 앱 변경 279·320·327과 앱 변경 317의 판단 글 전부(406줄, 쓰는 문장·전환·위험한 문 판단)를 전·후 빌드에서 판단만 해 비교했다: 바뀐 줄 0.
+- 끝난 뒤 열린 트랜잭션은 PostgreSQL·MariaDB·MySQL·Oracle·SQL Server 모두 0. 시험 데이터베이스·표·프로시저는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1147,7 +1191,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출·블록·조건
   (`BEGIN … END`, `IF`, `WHILE`, `EXEC('…')`, 위 "구분자 없이 이어 쓴 T-SQL 문장"의 표)은 SQL Server·Oracle에서 실행된다. PostgreSQL·MariaDB·MySQL도 그 세션에서 읽기·쓰기로 바꾸는 문장을
-  쿼리 창이나 스크립트 작업에서 따로 실행한 뒤에는 그렇다(시작 쿼리에서는 거절, 다른 경로는 결정 대기: 위 "남은 결정: 쿼리 창과 다른 경로").
+  "단일 연결" PostgreSQL 연결에서 Chromite Agent 읽기 도구로 실행한 `set_config` 뒤에는 그렇다(`model.ai`의 분류기는 공유 판단을 쓰지 않음). 사용자가 쓴 SQL을
+  보내는 다른 길은 그 문장을 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절").
 - **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
@@ -1226,3 +1271,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   쓰고, 시작 쿼리의 `/*!50605 SET SESSION TRANSACTION READ WRITE */`가 MariaDB·MySQL의 모든 문맥을 풀어 프로시저 호출이 썼다. 버전 번호는 보지 않는다.
   위 "MariaDB·MySQL 실행 주석과 SET STATEMENT". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(MariaDB·MySQL·TiDB 연결): 읽기 전용 연결의 쿼리 창,
   예약 실행, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 조회 쿼리, 대시보드 차트, 테이블 필터, 모든 연결의 쿼리 창 DROP 확인
+- 2026-12-12 읽기·쓰기 전환을 모든 경로에서 거절(앱 변경 326, `chromite/readonly-switch-all-paths`, 결정 2026-12-12): `SQLReadOnlyCheck.getRefusal`이
+  쓰는 문장과 읽기·쓰기 전환을 함께 판단해 거절 글을 돌려주고, 쿼리 창·예약 실행·조회 쿼리(`SqlExecutionSafety.checkReadOnly`), SQL 스크립트 작업,
+  원본이 쿼리인 내보내기, 테이블 필터, 대시보드 차트가 이것을 부름. 전에는 이 경로들이 전환을 보내 PostgreSQL·MariaDB·MySQL에서 그 세션이 읽기·쓰기가 되고
+  뒤의 프로시저 호출이 썼다. 위 "읽기·쓰기 전환을 모든 경로에서 거절". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만):
+  쿼리 창(F5, `@include`), Query Library 예약 실행, 매개 변수의 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기와 쿼리 결과 필터, 테이블 필터 읽기·행 수 세기,
+  대시보드 사용자 정의 차트

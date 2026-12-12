@@ -58,8 +58,8 @@ import java.util.Map;
  * 문장을 정하지 못한 결과는 배치를 그대로 갖되 {@link #readData}와 {@link #countData}가 거절한다: 화면이 다시 읽기를 막지 못한
  * 경로(저장 뒤 새로 고침 등)가 있어도 배치가 다시 실행되지 않는다.
  *
- * 읽기 전용 연결에서는 {@link #readData}가 보내기 직전의 최종 글자(필터, 변수, 바인딩을 넣은 뒤)를 {@link SQLReadOnlyCheck}로 판단해
- * 데이터나 개체를 바꾸는 문장이면 보내지 않고 쿼리 창·SQL 스크립트 작업과 같은 글로 실패한다. 화면 경로(결과 표 다시 읽기, 내보내기 마법사,
+ * 읽기 전용 연결에서는 {@link #readData}가 보내기 직전의 최종 글자(필터, 변수, 바인딩을 넣은 뒤)를 {@link SQLReadOnlyCheck#getRefusal}로 판단해
+ * 데이터나 개체를 바꾸거나 세션을 읽기·쓰기로 바꾸는 문장이면 보내지 않고 쿼리 창·SQL 스크립트 작업과 같은 글로 실패한다. 화면 경로(결과 표 다시 읽기, 내보내기 마법사,
  * {@code @export})는 SELECT 하나만 받지만, 원본이 쿼리인 저장된 내보내기 작업(Database Tasks, 예약 실행)은 작업 파일의 글자를 그대로
  * 이 컨테이너로 읽어서 그 검사를 거치지 않는다. 그래서 화면이 아니라 문장을 보내는 이 자리에서 판단한다. 프로시저 호출처럼 판단이 쓰는
  * 문장으로 보지 않는 것은 전처럼 보낸다(쿼리 창과 같음).
@@ -77,6 +77,8 @@ import java.util.Map;
  * - 2026-12-06 {@link #readData}: 읽기 전용 연결에서 데이터나 개체를 바꾸는 문장은 보내지 않고 거절({@link SQLReadOnlyCheck}). 원본이 쿼리인
  *   저장된 내보내기 작업이 SQL Server·Oracle에서 쓰기와 DDL을 실행했다(앱 변경 266, docs/chromite/swing-sql-exec-safety.md
  *   "쿼리 원본 내보내기의 읽기 전용 연결")
+ * - 2026-12-12 {@link #readData}: 세션을 읽기·쓰기로 바꾸는 문장도 그 거절 글로 거절({@link SQLReadOnlyCheck#getRefusal}, 앱 변경 326,
+ *   docs/chromite/swing-sql-exec-safety.md "읽기·쓰기 전환을 모든 경로에서 거절")
  */
 public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContainer, DBPContextProvider, DBPImageProvider {
 
@@ -189,9 +191,11 @@ public class SQLQueryDataContainer implements DBSDataContainer, SQLQueryContaine
 
         // The final text (filters, variables, bound parameters) is checked right before it is sent: a saved export task
         // whose source is a query reaches here without the query window's check (see the class comment)
-        if (dataSource.getContainer().isConnectionReadOnly()
-            && SQLReadOnlyCheck.hasWritingStatement(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), List.of(sqlQuery))) {
-            throw new DBCException(SQLReadOnlyCheck.getRefusedMessage());
+        if (dataSource.getContainer().isConnectionReadOnly()) {
+            String refusal = SQLReadOnlyCheck.getRefusal(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource), List.of(sqlQuery));
+            if (refusal != null) {
+                throw new DBCException(refusal);
+            }
         }
 
         final SQLQueryResult curResult = new SQLQueryResult(sqlQuery);
