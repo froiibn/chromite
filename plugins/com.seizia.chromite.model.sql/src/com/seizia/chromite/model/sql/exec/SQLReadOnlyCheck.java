@@ -64,6 +64,10 @@ import java.util.Set;
  *     다른 방언에서 읽는 문장도 시작하는 낱말(SET, REFRESH, ENABLE/DISABLE, SECURITY)은 둘째 낱말까지 본다.</li>
  *     <li>세션을 읽기·쓰기로 바꾸는 문장({@link #hasReadWriteSwitch})은 바꾸는 문장이 아니라 따로 판단한다. 지금은 시작 쿼리만 이것으로
  *     거절한다(사용자 결정 2026-12-11). 같은 문장을 쿼리 창·작업에서 막을지는 정하지 않았으므로 {@link #isWriting}에 넣지 않았다.</li>
+ *     <li>판단은 서버가 실행하는 글을 본다. 서버가 내용을 실행하는 주석(방언이 알리는 {@link SQLDialect#getExecutableCommentPrefixes}: MySQL·MariaDB
+ *     {@code /*!}, MariaDB {@code /*M!})은 주석 표시만 지운 글로 다시 판단한다({@link #getExecutedQuery}). 두 파서가 그 내용을 주석으로 읽기
+ *     때문이다. 버전 번호는 보지 않는다(서버 버전을 묻지 않음): 서버가 건너뛸 주석도 판단해, 놓치지 않고 많이 거절하는 쪽이다. MariaDB
+ *     {@code SET STATEMENT … FOR} 뒤의 문장도 따로 판단한다({@link #hasWritingSetStatementTarget}). 드라이버 이름은 쓰지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -87,6 +91,10 @@ import java.util.Set;
  * - 2026-12-12 {@link #hasReadWriteSwitch}, {@link #getReadWriteSwitchRefusedMessage}: 세션이나 트랜잭션을 읽기·쓰기로 바꾸는 문장(READ WRITE,
  *   읽기 전용 설정에 끄는 값, RESET·DISCARD ALL, {@code set_config}). 시작 쿼리의 이런 문장이 드라이버의 읽기 전용을 풀어, 뒤따르는
  *   프로시저 호출이 PostgreSQL·MariaDB·MySQL에서 썼다(앱 변경 317, docs/chromite/swing-sql-exec-safety.md "읽기·쓰기로 바꾸는 시작 쿼리")
+ * - 2026-12-12 {@link #getExecutedQuery}, {@link #hasWritingSetStatementTarget}: 실행 주석 안의 쓰는 문장·DROP·읽기·쓰기 전환과
+ *   {@code SET STATEMENT … FOR} 뒤의 쓰는 문장. 판단기가 실행 주석을 주석으로 건너뛰어, 읽기 전용 MariaDB에서
+ *   {@code SET STATEMENT transaction_read_only=0 FOR INSERT …}가 쿼리 창에서 썼고, 시작 쿼리의 {@code /*!50605 SET SESSION TRANSACTION READ WRITE}가
+ *   연결을 풀어 프로시저 호출이 MariaDB·MySQL에서 썼다(앱 변경 327, docs/chromite/swing-sql-exec-safety.md "MariaDB·MySQL 실행 주석과 SET STATEMENT")
  */
 public final class SQLReadOnlyCheck {
 
@@ -115,6 +123,9 @@ public final class SQLReadOnlyCheck {
 
     // The words that give the direction of a PostgreSQL COPY
     private static final Set<String> COPY_DIRECTIONS = Set.of("FROM", "TO"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    // The word of MariaDB SET STATEMENT … FOR that ends the settings and starts the statement they apply to
+    private static final Set<String> SET_STATEMENT_TARGET = Set.of("FOR"); //$NON-NLS-1$
 
     // WITH inside a CTE body inside a WITH ...: deeper texts are not judged (each level is one more pass over the text)
     private static final int MAX_WITH_NESTING = 8;
@@ -183,7 +194,8 @@ public final class SQLReadOnlyCheck {
 
     /**
      * Whether one of the statements of the elements switches the session or its transactions to read-write
-     * ({@link #isReadWriteSwitch}). Batches are split into their statements first ({@link #getStatements}).
+     * ({@link #isReadWriteSwitch}), also inside a comment the server runs ({@link #getExecutedText}). Batches are split into
+     * their statements first ({@link #getStatements}).
      */
     public static boolean hasReadWriteSwitch(
         @NotNull DBPDataSource dataSource,
@@ -191,7 +203,7 @@ public final class SQLReadOnlyCheck {
         @NotNull List<? extends SQLScriptElement> elements
     ) {
         for (Statement statement : getStatements(dataSource, syntaxManager, elements)) {
-            String text = statement.query().getText();
+            String text = getExecutedText(dataSource.getSQLDialect(), statement.query().getText());
             if (isReadWriteSwitch(text, dataSource.getSQLDialect().getStatementPrefixLength(text))) {
                 return true;
             }
@@ -211,7 +223,8 @@ public final class SQLReadOnlyCheck {
      *     Oracle {@code SET TRANSACTION READ WRITE};</li>
      *     <li>SET giving a read-only setting ({@link #READ_ONLY_SETTINGS}, also as {@code @@session.…}, in a list or in
      *     MariaDB {@code SET STATEMENT … FOR}) a value that does not keep it ({@link #READ_ONLY_VALUES}); DEFAULT is the
-     *     server's default, read-write;</li>
+     *     server's default, read-write. The statement after {@code SET STATEMENT … FOR} needs no scan of its own: its words
+     *     follow the head SET, so a switch there ({@code … FOR SET SESSION TRANSACTION READ WRITE}) is found by this one;</li>
      *     <li>PostgreSQL RESET of a read-only setting, RESET ALL and DISCARD ALL, which return the session to the server's
      *     default;</li>
      *     <li>PostgreSQL {@code set_config} of a read-only setting with such a value, anywhere in the statement (it is a
@@ -334,15 +347,157 @@ public final class SQLReadOnlyCheck {
      * ALTER, DROP, SELECT … INTO, a data-changing WITH) or an object operation the LSM parser recognizes
      * ({@link SQLObjectOperationRecognizer#recognizeAll}: DDL JSQLParser cannot read, such as {@code ALTER PROCEDURE}),
      * TRUNCATE, DROP ({@link #isDrop}), GRANT, REVOKE and DENY ({@link #isPermissionStatement}), and statements the parser
-     * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}), and in the
-     * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}).
+     * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}), in the
+     * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}),
+     * and the statement after MariaDB {@code SET STATEMENT … FOR} when it does ({@link #hasWritingSetStatementTarget}).
+     * All of them judge the statement as the server runs it ({@link #getExecutedQuery}): the content of a comment the server
+     * runs is statement text.
      * Statements none of these classify (procedure calls, blocks, statements of other kinds) go to the server, which then
      * decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
-        return query.isMutatingStatement() || query.isTruncate() || isDrop(dataSource, syntaxManager, query) || isPermissionStatement(dataSource, query)
-            || isUntypedWriting(dataSource, query) || hasWritingNextStatement(dataSource, query)
-            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, query).isEmpty();
+        SQLQuery executed = getExecutedQuery(dataSource, query);
+        return executed.isMutatingStatement() || executed.isTruncate() || isDropStatement(dataSource, syntaxManager, executed)
+            || isPermissionStatement(dataSource, executed) || isUntypedWriting(dataSource, executed)
+            || hasWritingNextStatement(dataSource, executed) || hasWritingSetStatementTarget(dataSource, syntaxManager, executed)
+            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, executed).isEmpty();
+    }
+
+    /**
+     * The statement as the server runs it. In a dialect whose server runs the content of some comments
+     * ({@link SQLDialect#getExecutableCommentPrefixes}: MySQL and MariaDB {@code /*!}, MariaDB {@code /*M!}), that content
+     * is statement text, but both parsers read it as a comment: JSQLParser gives {@code /*! INSERT …} no statement and reads
+     * an INSERT whose head is in such a comment as the SELECT after it. So a statement with such a comment is parsed again
+     * from its text without the comment marks ({@link #getExecutedText}); any other statement is the query itself.
+     */
+    @NotNull
+    private static SQLQuery getExecutedQuery(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
+        String text = query.getText();
+        String executed = getExecutedText(dataSource.getSQLDialect(), text);
+        return executed.equals(text) ? query : new SQLQuery(dataSource, executed);
+    }
+
+    /**
+     * The text with the marks of the comments whose content the server runs ({@link SQLDialect#getExecutableCommentPrefixes}:
+     * the opening, the version number after it and the closing) replaced by spaces, so that the content reads as statement
+     * text at the same offsets. A version number counts whatever it is: whether the server runs the content depends on the
+     * server's version and kind (MySQL keeps {@code /*M!} a comment, MariaDB skips {@code /*!} numbers of MySQL 5.7 and
+     * later), which this check does not know without asking the server. Such a comment is then judged although the server
+     * skips it: a refusal of a statement that would not run, never a miss. Strings (with the dialect's escape character),
+     * quoted names, the dialect's line comments and other block comments are skipped; a block comment ends at its first
+     * closing, as the server and the script parser end it. Returns the text itself when nothing is replaced.
+     */
+    @NotNull
+    private static String getExecutedText(@NotNull SQLDialect dialect, @NotNull String text) {
+        String[] prefixes = dialect.getExecutableCommentPrefixes();
+        if (prefixes.length == 0 || !text.contains("/*")) { //$NON-NLS-1$
+            return text;
+        }
+        String[] lineComments = dialect.getSingleLineComments();
+        char escape = dialect.getStringEscapeCharacter();
+        StringBuilder executed = null;
+        // The closing of the executable comment whose content is being read; -1 outside one
+        int contentEnd = -1;
+        int i = 0;
+        int length = text.length();
+        while (i < length) {
+            if (contentEnd >= 0 && i > contentEnd) {
+                // A string or a comment inside the content ran past its closing
+                contentEnd = -1;
+            }
+            char c = text.charAt(i);
+            if (i == contentEnd) {
+                contentEnd = -1;
+                i += 2;
+            } else if (c == '\'' || c == '"' || c == '`') {
+                i = quotedEnd(text, i, c == '`' ? 0 : escape);
+            } else if (startsWithLineComment(text, i, lineComments)) {
+                int lineEnd = text.indexOf('\n', i);
+                i = lineEnd < 0 ? length : lineEnd + 1;
+            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
+                int commentEnd = text.indexOf("*/", i + 2); //$NON-NLS-1$
+                if (commentEnd < 0) {
+                    break;
+                }
+                int content = contentEnd < 0 ? executableContentStart(text, i, commentEnd, prefixes) : -1;
+                if (content < 0) {
+                    i = commentEnd + 2;
+                } else {
+                    if (executed == null) {
+                        executed = new StringBuilder(text);
+                    }
+                    for (int k = i; k < content; k++) {
+                        executed.setCharAt(k, ' ');
+                    }
+                    executed.setCharAt(commentEnd, ' ');
+                    executed.setCharAt(commentEnd + 1, ' ');
+                    contentEnd = commentEnd;
+                    i = content;
+                }
+            } else {
+                i++;
+            }
+        }
+        return executed == null ? text : executed.toString();
+    }
+
+    /**
+     * Where the content of an executable comment opening at {@code from} starts (after the opening and its version number),
+     * or -1 when the block comment there is an ordinary one.
+     */
+    private static int executableContentStart(@NotNull String text, int from, int commentEnd, @NotNull String[] prefixes) {
+        for (String prefix : prefixes) {
+            if (text.startsWith(prefix, from)) {
+                int content = from + prefix.length();
+                while (content < commentEnd && text.charAt(content) >= '0' && text.charAt(content) <= '9') {
+                    content++;
+                }
+                return content;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean startsWithLineComment(@NotNull String text, int from, @Nullable String[] lineComments) {
+        if (lineComments != null) {
+            for (String comment : lineComments) {
+                if (!comment.isEmpty() && text.startsWith(comment, from)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * MariaDB {@code SET STATEMENT var = value [, …] FOR statement}: the server runs the statement after FOR as a statement
+     * of its own, with those settings for its duration, so it is judged as one ({@link #isWriting}); the head SET says
+     * nothing about it. MySQL and the other dialects have no such statement (their servers refuse it), so the judgement
+     * changes nothing there.
+     */
+    private static boolean hasWritingSetStatementTarget(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull SQLQuery query
+    ) {
+        String text = query.getText();
+        int target = getSetStatementTarget(text, dataSource.getSQLDialect().getStatementPrefixLength(text));
+        return target >= 0 && isWriting(dataSource, syntaxManager, new SQLQuery(dataSource, text.substring(target)));
+    }
+
+    /**
+     * The offset after the FOR of a statement starting at {@code from} with {@code SET STATEMENT}: the first FOR at the top
+     * level (outside parentheses, strings and comments; the values before it are literals or expressions). -1 for any
+     * other statement.
+     */
+    private static int getSetStatementTarget(@NotNull String text, int from) {
+        int start = skipSpaceAndComments(text, from);
+        int end = wordEnd(text, start);
+        if (!text.substring(start, end).equalsIgnoreCase("SET") || !nextWord(text, end).equals("STATEMENT")) { //$NON-NLS-1$ //$NON-NLS-2$
+            return -1;
+        }
+        int forStart = topLevelWordStart(text, end, SET_STATEMENT_TARGET);
+        return forStart < 0 ? -1 : wordEnd(text, forStart);
     }
 
     /**
@@ -410,7 +565,10 @@ public final class SQLReadOnlyCheck {
             case "SET" -> next.equals("IDENTITY_INSERT"); //$NON-NLS-1$ //$NON-NLS-2$
             case "SECURITY" -> next.equals("LABEL"); //$NON-NLS-1$ //$NON-NLS-2$
             case "DISABLE", "ENABLE" -> next.equals("TRIGGER"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            case "COPY" -> "FROM".equals(firstTopLevelWord(text, end, COPY_DIRECTIONS)); //$NON-NLS-1$ //$NON-NLS-2$
+            case "COPY" -> { //$NON-NLS-1$
+                int direction = topLevelWordStart(text, end, COPY_DIRECTIONS);
+                yield direction >= 0 && nextWord(text, direction).equals("FROM"); //$NON-NLS-1$
+            }
             case "WITH" -> isWritingWith(text, end, nesting); //$NON-NLS-1$
             default -> false;
         };
@@ -567,11 +725,10 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The first of {@code words} that appears as a word at the top level (outside parentheses, strings and comments) from
-     * {@code from} on, upper case, or null.
+     * The offset of the first of {@code words} that appears as a word at the top level (outside parentheses, strings and
+     * comments) from {@code from} on, or -1.
      */
-    @Nullable
-    private static String firstTopLevelWord(@NotNull String text, int from, @NotNull Set<String> words) {
+    private static int topLevelWordStart(@NotNull String text, int from, @NotNull Set<String> words) {
         int depth = 0;
         int i = from;
         int length = text.length();
@@ -593,14 +750,14 @@ public final class SQLReadOnlyCheck {
                 int end = wordEnd(text, i);
                 String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
                 if (depth == 0 && words.contains(word)) {
-                    return word;
+                    return i;
                 }
                 i = end;
             } else {
                 i++;
             }
         }
-        return null;
+        return -1;
     }
 
     /**
@@ -617,9 +774,21 @@ public final class SQLReadOnlyCheck {
      * inside. An unclosed one ends the text.
      */
     private static int quotedEnd(@NotNull String text, int from) {
+        return quotedEnd(text, from, (char) 0);
+    }
+
+    /**
+     * {@link #quotedEnd(String, int)} where {@code escape} (when not 0) also keeps the character after it inside, as the
+     * dialect's string escape character does (MySQL and MariaDB {@code \'}).
+     */
+    private static int quotedEnd(@NotNull String text, int from, char escape) {
         char close = text.charAt(from) == '[' ? ']' : text.charAt(from);
         int i = from + 1;
         while (i < text.length()) {
+            if (escape != 0 && text.charAt(i) == escape) {
+                i += 2;
+                continue;
+            }
             if (text.charAt(i) == close) {
                 if (i + 1 < text.length() && text.charAt(i + 1) == close && close != ']') {
                     i += 2;
@@ -658,9 +827,14 @@ public final class SQLReadOnlyCheck {
      * A DROP of any object. JSQLParser ({@link SQLQuery#isDropDangerous()}) cannot read a DROP whose object kind is one
      * of its keywords (DATABASE, USER, TABLESPACE, PROCEDURE, TRIGGER, ...); the LSM parser reads those, as the SWT
      * editor did ({@link SQLObjectOperationRecognizer}). The LSM parser runs only when JSQLParser failed: a statement
-     * it read is not a DROP unless it said so, and long scripts are mostly such statements.
+     * it read is not a DROP unless it said so, and long scripts are mostly such statements. A DROP in a comment the server
+     * runs counts ({@link #getExecutedQuery}); the query window's confirmation of DROP statements uses this check too.
      */
     public static boolean isDrop(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
+        return isDropStatement(dataSource, syntaxManager, getExecutedQuery(dataSource, query));
+    }
+
+    private static boolean isDropStatement(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         return query.isDropDangerous()
             || query.getParseError() != null && SQLObjectOperationRecognizer.isDropStatement(dataSource.getSQLDialect(), syntaxManager, query.getText());
     }
