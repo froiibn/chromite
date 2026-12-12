@@ -14,10 +14,11 @@
 늘 전체 빌드로 실행한다.
 
 ```powershell
-$env:JAVA_HOME='D:\Tools\jbrsdk-25'; $env:Path="D:\Tools\jbrsdk-25\bin;D:\Tools\maven\bin;$env:Path"
+# <JDK 폴더>: JDK 25(JBR 25 권장), <Maven 폴더>: Maven 3.9 이상, <작업 폴더>: 사용자 폴더 밖의 시험용 폴더, <로그 폴더>: 빌드 로그를 둘 폴더
+$env:JAVA_HOME='<JDK 폴더>'; $env:Path="<JDK 폴더>\bin;<Maven 폴더>\bin;$env:Path"
 # 시험 앱의 데이터 폴더(보안 저장소 잠금 파일, 드라이버 폴더)와 임시 폴더를 사용자 폴더 밖으로
-$env:CHROMITE_DATA='D:\Tools\_scratch\<branch>\data'; $env:TMP='D:\Tools\_scratch\<branch>\tmp'; $env:TEMP=$env:TMP
-mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *> D:\Tools\_build-logs\<name>.log
+$env:CHROMITE_DATA='<작업 폴더>\<branch>\data'; $env:TMP='<작업 폴더>\<branch>\tmp'; $env:TEMP=$env:TMP
+mvn -B -fae verify -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing *> <로그 폴더>\<name>.log
 ```
 
 - `-fae`(fail at end): 한 테스트 플러그인이 실패해도 나머지 플러그인의 테스트를 끝까지 돌려 결과를 모두 얻는다.
@@ -340,3 +341,4 @@ Docker 시험 DB가 필요한 테스트는 없다.
 - 2026-11-09 `UiKeysTest`와 "macOS 단축키와 화면 메뉴 막대" 확인 목록(앱 변경 #24, #27, `chromite/mac-ui`)
 - 2026-11-15 "macOS와 Windows 시작"에 시작 화면 두 줄(macOS는 런처 시작 화면 하나, Windows는 그대로; 앱 변경 #52, `chromite/mac-splash-single-window`)
 - 2026-11-15 "macOS 단축키와 화면 메뉴 막대"에 Option 단축키의 글자 줄(앱 변경 #122, `chromite/execute-alt-x`)
+- 2026-12-12 "실행"의 명령에서 이 PC의 도구 폴더 경로를 `<JDK 폴더>`, `<Maven 폴더>`, `<작업 폴더>`, `<로그 폴더>`로 바꾸고 뜻을 적은 주석 한 줄을 더함(공개 저장소). 명령과 옵션은 그대로.

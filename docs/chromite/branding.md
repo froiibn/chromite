@@ -64,11 +64,11 @@ DBeaver Community 포크를 **Chromite** 제품으로 배포하기 위해, 사�
 SVG는 생성 파일이라 손으로 고치지 않는다(`gen_ui_icons.py`와 같은 규칙). 바꾸려면 스크립트를 고치고 다시 실행한다.
 
 ```powershell
-# 한 번만: D 드라이브에 가상 환경을 만들고 렌더링 패키지를 설치
-py -3 -m venv D:\Tools\_venvs\chromite-branding
-D:\Tools\_venvs\chromite-branding\Scripts\pip install resvg-py Pillow fonttools
-# 실행 (저장소 루트에서). Swing 번들을 한 번 빌드했으면 --inter-jar는 생략할 수 있다
-D:\Tools\_venvs\chromite-branding\Scripts\python tools/branding/gen_app_icons.py --inter-jar D:\Tools\m2\repository\com\formdev\flatlaf-fonts-inter\4.1\flatlaf-fonts-inter-4.1.jar
+# 한 번만: <가상 환경 폴더>(저장소 밖 아무 폴더)에 가상 환경을 만들고 렌더링 패키지를 설치
+py -3 -m venv <가상 환경 폴더>\chromite-branding
+<가상 환경 폴더>\chromite-branding\Scripts\pip install resvg-py Pillow fonttools
+# 실행 (저장소 루트에서). Swing 번들을 한 번 빌드했으면 --inter-jar는 생략할 수 있다. <Maven 저장소>는 로컬 Maven 저장소 폴더
+<가상 환경 폴더>\chromite-branding\Scripts\python tools/branding/gen_app_icons.py --inter-jar <Maven 저장소>\com\formdev\flatlaf-fonts-inter\4.1\flatlaf-fonts-inter-4.1.jar
 ```
 
 확인한 버전: Python 3.13, resvg-py 0.5.0, Pillow 13.0.0, fonttools 4.68.0. 같은 버전이면 결과가 바이트 단위로 같다.
@@ -382,3 +382,4 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
   저장소 구성, 기여·보안 안내. 출처 고지는 사이트 바닥글과 같은 문구로 맨 아래 "License and attribution"에 둠("사이트의 출처 고지"와 같은 원칙).
   Build 배지에서 브랜치 이름을 뺌(기본 브랜치의 상태를 보여 주므로 기본 브랜치 이름이 바뀌어도 그대로 쓴다). 원래 로고 `chromite_full_dark.png`는 바탕이
   불투명해 GitHub의 두 테마에서 상자로 보여 쓰지 않음.
+- 2026-12-12 "원본(SVG)과 다시 만드는 방법"의 명령에서 이 PC의 도구 폴더 경로를 `<가상 환경 폴더>`, `<Maven 저장소>`로 바꿈(공개 저장소). 단계와 옵션은 그대로.

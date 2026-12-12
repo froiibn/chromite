@@ -219,7 +219,7 @@ Mac이 없어 코드로만 확인한 macOS 동작(앱 시작, Cmd+Q의 끝내기
 | 확인 | 결과 |
 |---|---|
 | dmg 설치, 격리 속성 전달 | 통과. 복사본이 이미지의 `com.apple.quarantine`을 물려받음 |
-| `codesign --verify --deep --strict` | 통과. `Developer ID Application: Jaeyoung Ko (F3Z4RU59X6)`, 타임스탬프 있음 |
+| `codesign --verify --deep --strict` | 통과. `Developer ID Application: <이름> (<팀 ID>)`, 타임스탬프 있음 |
 | `spctl` 앱(execute)·dmg(open) | 통과. 둘 다 `accepted`, `source=Notarized Developer ID` |
 | `stapler validate` 앱·dmg, `syspolicy_check distribution` | 통과 |
 | Gatekeeper 첫 실행 질문 | 나옴: "“ChromiteSwing” is an app downloaded from the Internet…", "Apple checked it for malicious software and none was detected." System Events로 Open을 누를 수 있음 |
@@ -345,3 +345,4 @@ AWT는 초기화 일부를 AppKit 메인 스레드에서 하고 끝나기를 기
 - 2026-11-15 `macos-smoke.sh launch`의 시작 화면 확인을 macOS 창 하나에 맞춤(앱 변경 #52 다시 열림, `chromite/mac-splash-single-window`): 한 폴링에 시작 화면 크기 창이
   둘 이상이면 FAIL 줄, 디버그 로그의 `Startup splash at` 줄은 NOTE 대신 "있으면 FAIL 줄". 아직 실행하지 않음.
 - 2026-11-17 기본 브랜치 이름을 `devel`에서 `command`로 바꿈([history-cleanup.md](history-cleanup.md)): `build.yml`·`codeql.yml`의 브랜치 조건, `release.yml`의 수동 실행 조건, 이 문서의 규칙 문장. 날짜가 붙은 확인 기록의 `devel`은 그때의 이름이라 그대로 둠.
+- 2026-12-12 macOS 확인 결과(2026-11-08)의 `codesign` 줄에서 서명 인증서의 이름과 팀 ID를 `<이름>`, `<팀 ID>`로 가림(공개 저장소). 결과(통과)는 그대로.
