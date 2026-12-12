@@ -197,6 +197,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   지금 필터·서버 정렬을 내보내기에 넘기려면(`DatabaseTransferProducer(컨테이너, DBDDataFilter)`) 마법사와 표의 메뉴에 필터를 넘기는 길이 더 필요해 남겼다(아래 "남긴 것").
 - **선택 집계:** 칸을 둘 이상 고르면 상태 줄 오른쪽에 `Count: 6   Sum: …   Avg: …   Min: …   Max: …`. 모델 계층의 집계 함수(`FunctionSum`, `FunctionAvg`, `FunctionMin`, `FunctionMax`,
   SWT `AggregateColumnsPanel`(panel/aggregate/AggregateColumnsPanel.java:60)이 쓰는 것)를 쓰고 숫자 값만 넣는다. 선택이 바뀌고 100ms 뒤에 계산한다(SWT `ResultSetStatListener`와 같은 지연).
+  상태 줄이 좁으면 집계는 정렬·필터 요약 다음으로 줄임표로 줄어든다(집계 패널이 같은 값을 보임, [swing-grid-column-filters.md](swing-grid-column-filters.md) "상태 줄이 좁을 때").
 - **행 번호 열:** 맨 왼쪽(SSMS·DataGrip처럼), 그리드 바탕에 보조 글자색(`Chromite.secondaryForeground`)이다. 2026-11-08부터 선택한 행의 번호도 선택색으로 칠하지 않는다:
   셀 하나만 골라도 번호 칸이 함께 칠해져 선택이 번호 열까지 이어졌다가 끊긴 것처럼 보였다(사용자 #4). 그 칠하기만을 위해 있던 표의 선택·포커스 리스너도 지웠다.
   번호를 누르면 그 행 전체를 고르는 동작(가로 스크롤 없이)은 그대로다. 열 전체 선택은 머리글 이름 자리를 누른다([swing-grid-column-filters.md](swing-grid-column-filters.md) "머리글 누르기").
@@ -359,3 +360,5 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   [swing-grid-editing.md](swing-grid-editing.md) "엑셀로 붙여넣는 복사"). 위 "긴 LOB 칸"의 "복사·내보내기".
 - 2026-12-04 다시 읽는 동안의 표시(앱 변경 #243, `chromite/fetch-all-display`): 모두 가져오기·다음 행·필터·정렬·외래 키 따라가기·행 수 세기를
   쿼리 창이 첫 실행처럼 실행 중으로 보이고(상태 칸 스피너와 경과 시간, 탭 스피너, Stop) Stop이 취소함. 위 "다시 읽는 동안의 표시".
+- 2026-12-12 "선택 집계": 좁은 상태 줄에서 집계가 가장 먼저 줄임표로 줄어듦(앱 변경 #331, [swing-grid-column-filters.md](swing-grid-column-filters.md) "상태 줄이 좁을 때").
+- 2026-12-12 "선택 집계": 좁은 상태 줄에서 정렬·필터 요약이 집계보다 먼저 줄어들게 바꿈(앱 변경 #331 검토).
