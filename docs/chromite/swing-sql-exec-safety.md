@@ -1446,8 +1446,8 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
     별칭(`AS g(x)`), 조인·옵션 낱말과 같은 이름의 표나 별칭도 표로 보지 않아 그 `NEXTVAL` 열을 거절한다.
   - 첫 문장이 실행하지 않는 `EXPLAIN`이면 그 문장 전체를 보낸다. 스크립트는 `;`로 나눈 뒤 문장마다 판단하므로 `EXPLAIN …; SELECT nextval(…)`의
     둘째 문장은 거절한다.
-- **다른 것(바꾸지 않음).** Chromite Agent의 읽기 분류(`AgentSqlClassifier`)는 시퀀스 규칙이 없어 `SELECT nextval(…)`을 읽기로 본다. 쿼리 창의 위험한 문
-  확인(`isDrop`)은 바뀌지 않는다.
+- **다른 것.** Chromite Agent의 읽기 분류(`AgentSqlClassifier.classify`)는 이 판단(`hasWritingStatement`)을 물어, 여기서 바꾸는 문장인 글은
+  읽기가 아니다([ai-agent.md](ai-agent.md) "읽기 판정과 다른 길의 판단"). 쿼리 창의 위험한 문장 확인(`isDrop`)은 바뀌지 않는다.
 
 ### 확인 (앱 변경 335, 2026-12-13)
 
@@ -1762,3 +1762,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   실행하지 않는 머리는 ANALYZE 없는 EXPLAIN·DESCRIBE·DESC뿐. 전에는 읽기 전용 SQL Server·Oracle에서 시퀀스가 진행됐다.
   위 "시퀀스". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리,
   SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
+- 2026-12-13, 앱 변경 337: Chromite Agent의 읽기 분류가 `hasWritingStatement`를 물어, 이 판단이 바꾸는 문장(시퀀스를 진행하는 `SELECT` 등)은 에이전트에게도
+  읽기가 아님(위 "시퀀스"의 "다른 것", [ai-agent.md](ai-agent.md) "읽기 판정과 다른 길의 판단"). 이 판단은 바뀌지 않았다

@@ -65,6 +65,11 @@ import java.util.regex.Pattern;
  *     {@code set_config('default_transaction_read_only', 'off', false)}이다. "단일 연결" 연결에서는 읽기 도구가 사용자의 공유 세션에서
  *     읽기 전용 트랜잭션 없이 돌아 이 분류기만 막으므로, 연결이 읽기 전용이 아니어도 읽기로 보지 않는다.
  *     읽기 전용으로 바꾸는 쪽({@code 'on'})은 그 판단에 없어 그대로 통과한다.</li>
+ *     <li>그 판단이 바꾸는 문장이라고 하는 문장({@link SQLReadOnlyCheck#hasWritingStatement})도 읽기가 아니다. {@link #classify}가 이 클래스의
+ *     증명({@link #proveRead}: 파서, 토큰 검사, 이름으로 허용하는 읽기 명령) 뒤에 그 판단을 한 번 묻고, 읽기를 빼기만 한다. 그래서 모든 도구가
+ *     같은 답을 받고, 그 판단에 더한 규칙(시퀀스를 진행하거나 값을 정하는 문장, docs/chromite/swing-sql-exec-safety.md "시퀀스")이 이 번들을
+ *     고치지 않아도 에이전트의 읽기에 닿는다. {@code SHOW … WHERE}처럼 식을 실행하는 읽기 명령도 판단을 받는다. 글에 보이지 않는 것(안에서
+ *     시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남고, 데이터 소스가 없으면(연결하기 전의 정책 판정) 묻지 못한다.</li>
  *     <li>위험 분류: {@code DROP}, {@code TRUNCATE}, WHERE 없는 {@code DELETE}/{@code UPDATE}({@link SQLQuery#isDropDangerous()},
  *     {@link SQLQuery#isDeleteUpdateDangerous()}), 그리고 되돌릴 수 없는 서버 명령({@code SHUTDOWN}, {@code KILL}, {@code RESTORE} 등).
  *     글의 모든 문장(파서가 나눈 것)을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 위험 단어가 어디에 있든, 또는 첫 단어 뒤의
@@ -93,6 +98,10 @@ import java.util.regex.Pattern;
  *   runReadOnlySql의 {@code SELECT set_config('default_transaction_read_only', 'off', false)}가 공유 세션을 읽기·쓰기로 남겨 쿼리 창의
  *   프로시저 호출이 썼다. 그 문장을 runSql·runLibraryQuery로 보내면 READ가 아니라 WRITE다 (앱 변경 332,
  *   docs/chromite/ai-agent.md "읽기 도구의 읽기·쓰기 전환")
+ * - 2026-12-13 읽기 판정이 다른 길의 읽기 전용 판단({@link SQLReadOnlyCheck#hasWritingStatement})도 물음({@link #classify}, {@link #proveRead}).
+ *   그 판단의 시퀀스 규칙이 에이전트에 없어 {@code SELECT NEXT VALUE FOR s}, {@code SELECT nextval('s')}, {@code SELECT s.NEXTVAL FROM dual}이
+ *   읽기였고, SQL Server·Oracle에서, "단일 연결" 연결에서는 모든 DB에서 읽기 도구가 시퀀스를 진행했다 (앱 변경 337,
+ *   docs/chromite/ai-agent.md "읽기 판정과 다른 길의 판단")
  */
 public final class AgentSqlClassifier {
 
@@ -247,9 +256,35 @@ public final class AgentSqlClassifier {
     public record Verdict(boolean readOnly, @NotNull SQLQueryType type, @Nullable String reason) {
     }
 
+    /**
+     * The verdict for one statement: read-only when {@link #proveRead} proves it and the read-only check of every other
+     * path that sends SQL ({@link SQLReadOnlyCheck#hasWritingStatement}) does not call it a change. That check only takes a
+     * read away: a statement it finds nothing in keeps the verdict of {@link #proveRead}.
+     */
     @NotNull
     public static Verdict classify(@Nullable DBPDataSource dataSource, @NotNull String sql) {
         String text = stripTrailingDelimiter(sql);
+        Verdict verdict = proveRead(dataSource, text);
+        if (!verdict.readOnly() || dataSource == null) {
+            return verdict;
+        }
+        // The judgement of the user's paths, not a copy of its forms: a rule added there reaches the Agent's reads too. Asked
+        // after every way of proving a read, so the named read-only commands (SHOW … WHERE runs an expression) are judged too
+        if (SQLReadOnlyCheck.hasWritingStatement(dataSource, SQLReadOnlyCheck.createSyntaxManager(dataSource),
+            SQLScriptParser.parseScript(dataSource, text))) {
+            return new Verdict(false, verdict.type(), "the read-only check of the query window calls it a change, for example it " +
+                "advances or sets a sequence (NEXT VALUE FOR, nextval, setval, name.NEXTVAL), which no rollback undoes; a sequence's " +
+                "current value or the catalog reads it");
+        }
+        return verdict;
+    }
+
+    /**
+     * The verdict of this class's own proof that a statement reads only (the parser, the token scan, the named read-only
+     * commands), before the read-only check of the other paths is asked ({@link #classify}).
+     */
+    @NotNull
+    private static Verdict proveRead(@Nullable DBPDataSource dataSource, @NotNull String text) {
         // JSQLParser reads the first statement and stops at its delimiter: "SELECT 1; DELETE ..." parsed as a SELECT
         if (dataSource != null && QueryTools.splitScript(dataSource, text).size() > 1) {
             return new Verdict(false, SQLQueryType.UNKNOWN, "the text holds more than one statement");

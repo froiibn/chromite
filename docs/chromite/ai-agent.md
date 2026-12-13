@@ -116,7 +116,8 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
    읽기 전용으로 알려진 명령(`SHOW`, `DESCRIBE`, `EXPLAIN`(ANALYZE 없이), `DBCC SHOW_STATISTICS|SQLPERF|INPUTBUFFER|OPENTRAN|USEROPTIONS|TRACESTATUS`,
    `EXEC sp_who|sp_who2|sp_lock|sp_helpindex|sp_helptext|sp_help|sp_helpdb|sp_spaceused`(인수 없이))만 읽기로 본다.
    **읽기라고 증명하지 못한 문장(해석 실패 포함)은 쓰기로 본다.** `runReadOnlySql`(26.1.0 전에는 `runSelect`도)은 이런 문장을 거부하고 `runSql`(WRITE)을 쓰라고 알려 준다.
-   세션이나 그 트랜잭션을 읽기·쓰기로 바꾸는 문장도 읽기가 아니다(아래 "읽기 도구의 읽기·쓰기 전환").
+   세션이나 그 트랜잭션을 읽기·쓰기로 바꾸는 문장(아래 "읽기 도구의 읽기·쓰기 전환"), 다른 길의 읽기 전용 판단이 바꾸는 문장이라고 하는 문장(시퀀스를
+   진행하는 `SELECT` 등, 아래 "읽기 판정과 다른 길의 판단")도 읽기가 아니다.
 2. **읽기 전용 트랜잭션**: 자동 커밋을 끄고 `Connection.setReadOnly(true)`, 그리고 DB별 문장
    (PostgreSQL·Oracle `SET TRANSACTION READ ONLY`, MySQL/MariaDB `START TRANSACTION READ ONLY`). SQL Server는 읽기 전용 트랜잭션이 없다.
 3. **항상 롤백**: 실행이 끝나면(성공이든 실패든) 롤백하고 자동 커밋·읽기 전용 상태를 되돌린다. SQL Server의 DDL·DML은 트랜잭션 안이라 롤백된다.
@@ -167,6 +168,54 @@ PostgreSQL 연결 둘(읽기 전용, 쓰기 가능)을 보통 연결과 "단일 
 - 분류기 답 538문장(1,076줄: 읽기 도구 판단과 `validateSql`)을 두 빌드에 넣어 18줄이 달랐다. 16줄은 위 전환 8문장의 두 답이고, 2줄은 MariaDB·MySQL 실행형
   주석의 같은 거절에서 해석기 예외 문구만 다르다(JVM이 반복되는 예외의 문구를 생략한 것, 판단은 같음).
 - 끝에 열린 트랜잭션은 PostgreSQL·MariaDB·MySQL·Oracle 모두 0.
+
+### 읽기 판정과 다른 길의 판단 (2026-12-13, 앱 변경 337)
+
+**불변식: 다른 길의 읽기 전용 판단이 바꾸는 문장이라고 하는 문장은 에이전트에게도 읽기가 아니다.** `AgentSqlClassifier.classify`는 이 클래스의 증명
+(`proveRead`: JSQLParser, 토큰 검사, 이름으로 허용하는 읽기 명령, 위 "읽기 도구의 읽기·쓰기 전환")이 읽기라고 한 글에만 쿼리 창과 같은 판단
+`SQLReadOnlyCheck.hasWritingStatement`를 한 번 묻고, 바꾸는 문장이면 읽기를 뺀다. 판단은 읽기를 빼기만 하고 주지 않는다. 이유는
+"the read-only check of the query window calls it a change, for example it advances or sets a sequence (…), which no rollback undoes; a sequence's current
+value or the catalog reads it"이다.
+
+- **왜 이 자리인가.** 모델이 쓴 SQL을 읽기로 볼지는 모든 도구가 `classify`(그리고 그 위의 `access`)로 정하고, 실행기는 SQL을 보지 않는다(위 "읽기 도구의
+  읽기·쓰기 전환"의 "왜 분류기인가"). 그래서 이 자리에서 한 번 물으면 모든 도구가 같은 답을 받는다. 판단의 형식을 베끼지 않으므로 그 판단에 더한
+  규칙이 이 번들을 고치지 않아도 에이전트에 닿는다.
+- **무엇이 새로 걸리나.** 그 판단의 시퀀스 규칙([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "시퀀스"): 시퀀스를 진행하거나 값을 정하는 문장
+  (`NEXT VALUE FOR`, PostgreSQL·MariaDB `nextval`·`setval`, `이름.NEXTVAL`)이 어느 자리에 있든(목록, `WHERE`, 하위 쿼리, CTE, `VALUES`, `ORDER BY`, 창 함수).
+  그 밖에 전에 읽기였던 MariaDB·MySQL 실행형 주석 안의 쓰기(`/*! INSERT INTO t */ SELECT …`)와 SQL Server `DBCC SQLPERF(…, CLEAR)`도 읽기가 아니다.
+- **이름으로 허용하는 읽기 명령도 묻는다.** `SHOW`, `DBCC`, `sp_*` 같은 명령은 해석하지 않고 이름으로 읽기가 되지만, 판단은 그 뒤에 묻는다. MariaDB
+  `SHOW TABLES WHERE nextval(s) > 0`은 실제로 시퀀스를 진행하고, SQL Server `DBCC SHOW_STATISTICS(…, NEXT VALUE FOR s)`·`EXEC sp_… NEXT VALUE FOR s`·
+  `SHOW NEXT VALUE FOR s`도 이제 읽기가 아니다. `EXPLAIN`(ANALYZE 없이)·`DESCRIBE`는 실행하지 않으므로 그 판단처럼 읽기로 남는다.
+- **읽기로 남는 것.** 시퀀스의 지금 값을 읽는 형식(`currval`, `lastval()`, `이름.CURRVAL`, 카탈로그 `sys.sequences`·`pg_sequences`·`user_sequences`, MariaDB
+  시퀀스 표 읽기), `nextval`이라는 이름의 열(`SELECT c.nextval FROM t c`), 문자열·주석 안의 글, 다른 스키마의 사용자 함수(`other.nextval('s')`).
+- **알려진 한계.** 글에 보이지 않는 진행(안에서 시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남는다. PostgreSQL·MariaDB의 읽기 전용
+  트랜잭션은 그런 함수도 거절하지만, SQL Server·Oracle과 "단일 연결"의 공유 세션에서는 진행된다. 데이터 소스가 없을 때(연결하기 전의 정책 판정)는
+  판단을 묻지 못한다. MySQL에서 사용자 함수 `nextval(…)`은 MariaDB와 같은 방언이라 그 판단처럼 읽기가 아니다. MariaDB `SELECT PREVIOUS VALUE FOR s`는
+  읽는 형식이지만 해석하지 못해 전부터 읽기가 아니다.
+- **바뀌는 다른 답.** 진행하는 문장을 `runReadOnlySql`, `sampleRows`·`countRows`(`where`), `compareQueryResults`, `exportData`, `comparePlans`(`actual=true`),
+  `createView`(`previewDdl`)는 INVALID로 거절한다. `getActualPlan`·`runLibraryQuery`는 WRITE로 확인을 받고, 읽기 전용 연결에서는 실행기가 READ_ONLY로,
+  "단일 연결"의 `getActualPlan`은 롤백에 기대는 호출로 거절한다. `runMonitoringChecks`는 그 쿼리를 건너뛴다. `validateSql`은 `readOnly=false`,
+  `access=WRITE`. `runSql`·`runScript`는 전부터 WRITE라 확인을 받고, 허락하면 시퀀스가 진행된다.
+
+#### 확인 (앱 변경 337, 2026-12-13)
+
+SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결마다 쓰기 가능한 보통 연결, 읽기 전용 연결, "단일 연결"의 쓰기 가능한 연결에서 도구
+실행기로 13개 도구 호출(위 "바뀌는 다른 답"의 도구, `explainQuery`, `validateSql`, `runMonitoringChecks`, `runSql`)에 진행하는 문장을 보냈다. 호출마다
+앞뒤로 시퀀스 값을 다른 연결에서 읽었다. AI 제공자에는 연결하지 않았다. 확인을 묻는 호출은 거부로 답했다.
+
+| DB | 전: 시퀀스를 진행한 읽기 호출 (보통 / 읽기 전용 / 단일) | 후 |
+|---|---|---|
+| SQL Server | 5 / 5 / 5 (`runReadOnlySql`, `getActualPlan`, `comparePlans`, `runLibraryQuery`, `runMonitoringChecks`, 모두 확인 없이) | 0 / 0 / 0 |
+| Oracle | 7 / 7 / 7 (위에 `compareQueryResults`, 파일 쓰기만 묻는 `exportData`를 더해) | 0 / 0 / 0 |
+| PostgreSQL | 0 / 0 / 9 (보통·읽기 전용은 서버가 읽기 전용 트랜잭션에서 거절) | 0 / 0 / 0 |
+| MariaDB | 0 / 0 / 9 (위와 같음) | 0 / 0 / 0 |
+
+- 후: 모든 DB에서 진행하는 문장은 위 "바뀌는 다른 답"대로 답하고 서버에 보내지 않았다. 시퀀스 값은 호출 앞뒤가 같았다.
+- 읽기는 그대로 실행된다: 각 DB의 읽기 전용 연결에서 카탈로그나 시퀀스 표를 읽는 `runReadOnlySql`, "단일 연결" PostgreSQL에서 진행하는 문장(INVALID)과
+  시퀀스 표 읽기(실행)의 짝. `runSql`은 확인을 받고 허락하면 시퀀스가 하나 진행됐다.
+- 분류기 답: 이 변경의 새 문장 133개, 앱 변경 332·335의 문장(472줄, 3,714줄)을 두 빌드에 넣었다. 읽기에서 읽기가 아닌 것으로 바뀐 것은 시퀀스를 진행하거나
+  값을 정하는 글, MariaDB·MySQL 실행형 주석 안의 `INSERT`, SQL Server `DBCC SQLPERF(…, CLEAR)`뿐이고, 읽기가 된 것은 없다. 나머지 차이는 해석기
+  예외 문구뿐이다(판단은 같음).
 
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
@@ -2399,6 +2448,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-13 읽기 판정이 다른 길의 읽기 전용 판단 `SQLReadOnlyCheck.hasWritingStatement`를 물음(앱 변경 337, `chromite/agent-read-sequence-advance`):
+  위 "읽기 판정과 다른 길의 판단". 전에는 시퀀스를 진행하는 `SELECT`가 읽기라 SQL Server·Oracle의 읽기 전용 연결과 "단일 연결" 연결에서 읽기 도구가
+  확인 없이 시퀀스를 진행했다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모델이 쓴 SQL을 받는 읽기 도구 `runReadOnlySql`, `sampleRows`,
+  `countRows`, `compareQueryResults`, `exportData`, `createView`·`previewDdl`, `getActualPlan`·`comparePlans`, `validateSql`, `runLibraryQuery`·
+  `runMonitoringChecks`의 판정과 확인 수준)
 - 2026-12-12 읽기 도구가 세션을 읽기·쓰기로 바꾸는 문장을 거절(앱 변경 332, `chromite/agent-read-tool-switch`): 분류기가 다른 경로와 같은 판단
   `SQLReadOnlyCheck.hasReadWriteSwitch`를 물음. 위 "읽기 도구의 읽기·쓰기 전환". 전에는 "단일 연결" PostgreSQL 연결에서 `SELECT set_config(…)`가 공유 세션을
   읽기·쓰기로 남겨 쿼리 창의 프로시저 호출이 썼다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모델이 쓴 SQL을 받는 읽기 도구 `runReadOnlySql`,
