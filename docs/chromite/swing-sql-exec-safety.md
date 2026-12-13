@@ -1226,26 +1226,25 @@ SQL Server에는 앱이 기댈 읽기 전용 세션이 없다. 사용자 결정(
   `UPDATE STATISTICS`, `RESTORE HEADERONLY`, 세션 SET, `SET @변수`, 그 세션의 `BEGIN TRAN`·`COMMIT`·`ROLLBACK`. 거절 글도 같다.
 - **머리 목록의 SELECT와 Service Broker 낱말.** 목록에는 예약어인 쓰는 문장의 첫 낱말과 함께 SELECT, SEND, RECEIVE, MOVE, END가 있고, 이 다섯은
   아래 꼴일 때만 쓰는 문장이다.
-  - `SELECT … INTO 표`(`isSelectIntoTable`): SELECT 목록의 맨 위 수준(괄호·문자열·따옴표 이름·주석 밖)에서 FROM, WHERE, GROUP, HAVING, ORDER,
-    UNION·EXCEPT·INTERSECT, OPTION, FOR, 다음 SELECT, `;` 앞에 INTO가 있고 대상이 다른 세션도 보는 표일 때. 변수(`FETCH … INTO @v`가 FROM 없는
-    SELECT 뒤에 올 때)와 세션에만 있는 `#t`(`[#t]`도)는 아니다. 전역 임시 표 `##t`는 다른 세션이 보므로 표로 본다. `SELECT (SELECT …) AS a INTO t`처럼
+  - `SELECT … INTO 표`(`selectIntoTarget`): SELECT 목록의 맨 위 수준(괄호·문자열·따옴표 이름·주석 밖)에서 FROM, WHERE, GROUP, HAVING, ORDER,
+    UNION·EXCEPT·INTERSECT, OPTION, FOR, 다음 SELECT, `;` 앞에 INTO가 있을 때. 대상이 세션에만 있는 개체(`#t`, 변수)이면 아래 "세션에만 있는 개체"
+    규칙으로 보낸다. 전역 임시 표 `##t`는 다른 세션이 보므로 표로 본다. `SELECT (SELECT …) AS a INTO t`처럼
     괄호가 뒤따라도 SELECT는 함수 호출이 아니다. 커서의 `FOR SELECT`는 FOR 바로 뒤라 머리가 아니다.
   - Service Broker(`isServiceBrokerStatement`): `SEND ON CONVERSATION`, `MOVE CONVERSATION`, `END CONVERSATION` 뒤에 대화 핸들(변수, 문자열,
     SEND의 괄호 목록)이 올 때, `RECEIVE * FROM`, `RECEIVE TOP (n)`, `RECEIVE @v = 열`. SEND, RECEIVE, MOVE는 예약어가 아니어서 별칭이 될 수 있고
     END는 블록과 CASE를 닫는다. 별칭이나 블록 끝 뒤에는 이런 것이 올 수 없다(`CASE … END conversation FROM t`, `SELECT v receive FROM t`,
     `SELECT receive * 2 …`는 보냄).
-- **머리가 아닌 자리.** 함수 호출(`IF UPDATE(col)`), FOR 바로 뒤(`DECLARE c CURSOR FOR SELECT … FOR UPDATE OF v`), `MERGE JOIN` 힌트, 점으로 이은 이름,
+- **머리가 아닌 자리.** 함수 호출(`IF UPDATE(col)`), FOR 바로 뒤(`DECLARE c CURSOR FOR SELECT … FOR UPDATE OF v`), THEN 바로 뒤(MERGE의 동작
+  `WHEN MATCHED THEN UPDATE SET …`: MERGE의 대상을 쓰고 MERGE와 함께 판단한다), `MERGE JOIN`·`MERGE UNION` 힌트, 점으로 이은 이름,
   따옴표·대괄호 이름, 문자열, 주석, 괄호 안(`IF EXISTS (SELECT …)`, `WITH (UPDLOCK)`). `CASE … ELSE … END`, `OUTPUT DELETED.*`의 낱말은 머리가 아니다.
 - **그대로 보내는 것.**
   - 읽기만 하는 블록(`IF EXISTS (SELECT …) SELECT …`, `IF … PRINT`, `WHILE @i < 10 BEGIN SET @i += 1 END`, SELECT를 감싼 TRY/CATCH, THROW, RAISERROR,
     RETURN, WAITFOR, BREAK, CONTINUE, GOTO), 읽는 커서 루프(DECLARE … CURSOR, OPEN, `FETCH … INTO @v`, CLOSE, DEALLOCATE), `SELECT @v = …`,
     `FOR XML`·`FOR JSON`, 프로시저 호출과 동적 SQL(`EXEC p`, `EXEC('DELETE …')`, `EXEC sp_executesql N'UPDATE …'`, `EXEC (@sql)`, 블록 안에서도),
     블록 밖에서 보내던 모든 것.
-  - 첫 문장이 아닌 자리의 `SELECT … INTO #t`: 세션에만 있고 읽는 스크립트가 중간 결과를 담는다. 그 글만 쓰면 파서가 바꾸는 문장으로 읽어 거절한다.
+  - 세션에만 있는 개체만 쓰는 문장(`#t`, `@t`): 자리와 관계없이 아래 "세션에만 있는 개체"의 규칙 하나로 판단한다.
   - 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`: 별칭 `receive` 뒤에 예약어가 아닌 낱말로 시작하는 문장이 올 수 있어
     (`SELECT * FROM t receive THROW 50000, 'x', 1`) 글로 가를 수 없다.
-- **세션에만 있는 개체(`#임시 표`, 표 변수).** 블록 밖에서 이미 거절되던 것은 블록 안에서도 거절된다: `CREATE TABLE #t`, `INSERT INTO #t`, `INSERT @t`,
-  `UPDATE #t`, `TRUNCATE TABLE #t`, `DROP TABLE #t`. 바꾸지 않았다(따로 정할 일).
 - **다른 방언(바꾸지 않음).** Oracle 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)은 앱이 보내고 읽기 전용 연결에서도 실행·커밋된다.
   PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 쿼리 창이 `;`에서 나눠 서버가 구문 오류(1064)를 내고,
   `DELIMITER`로 한 문장으로 보내면 서버가 거절한다(1792). MySQL은 익명 블록이 없다(1064). PostgreSQL PL/pgSQL·Oracle `SELECT … INTO 변수`,
@@ -1292,6 +1291,94 @@ SQL Server에는 앱이 기댈 읽기 전용 세션이 없다. 사용자 결정(
   (`#t`·`##t`·표), Service Broker 꼴, `INSERT … EXEC`, PostgreSQL `SELECT … INTO 새 표`. 보냄: 첫 문장이 아닌 자리의 `#t`·`[#t]`, `FETCH … INTO @v`,
   `SELECT @v = …`, `[into]`·`"into"` 이름, 문자열·주석·괄호 안 INTO, `FOR XML`·`FOR JSON`, 커서 선언, UNION ALL, `EXEC('… INTO …')`,
   별칭 `receive`·`send`·`move`·`conversation`, `RECEIVE 열 FROM`, 다른 방언의 `SELECT … INTO 변수`·`INTO OUTFILE`.
+
+## 세션에만 있는 개체 (2026-12-13, 앱 변경 334)
+
+읽기 전용 SQL Server 연결에서 로컬 임시 표(`#t`)와 표 변수(`@t`)에 중간 결과를 담는 읽는 스크립트가 거절됐다(`CREATE TABLE #t`, `INSERT INTO #t`,
+`DECLARE @t TABLE … INSERT @t …`, 그 글만 쓴 `SELECT … INTO #t`). 첫 문장이 아닌 자리의 `SELECT … INTO #t`만 보냈다. 사용자 결정(2026-12-13, "허용"):
+T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전역 임시 표 `##t`와, 다른 세션도 보는 것을 함께 쓰는 문장은 그대로 거절한다.
+
+- **서버가 이름을 읽는 방법(SQL Server 2022에서 확인).**
+  - 로컬 임시 표: 마지막 부분이 `#` 하나로 시작하는 이름. `#t`, `[#t]`, `"#t"`, `#`만, `#t#x`. 앞에 둘까지 붙는 데이터베이스·스키마는 무시한다
+    (`tempdb..#t`, `tempdb.dbo.#t`, `dbo.#t`, `다른db.dbo.#t`, `[dbo].[#t]`; 데이터베이스가 붙으면 "Database name … ignored" 경고). 네 부분은 오류다.
+    다른 세션에서는 보이지 않는다(`OBJECT_ID`가 NULL, "Invalid object name").
+  - 전역 임시 표 `##t`·`[##t]`·`tempdb..##t`는 다른 세션이 보고 읽는다.
+  - `[@v]`, `t#1`, `[이름 #x]`는 사용자 데이터베이스의 표다. 표 변수는 대괄호 없는 한 부분 이름 `@t`다.
+  - 별칭과 CTE 이름도 `#`로 시작할 수 있다. `UPDATE #x SET … FROM 표 #x`, `DELETE #x FROM 표 #x`, `WITH #c AS (SELECT … FROM 표) UPDATE #c …`는
+    그 표를 바꾼다. 같은 이름의 임시 표 `#x`가 있어도 그렇다. `@`로 시작하는 별칭과 CTE 이름은 서버가 받지 않는다.
+  - 별칭 앞의 표 이름: FROM, JOIN, UPDATE, DELETE, INSERT, INTO, MERGE, TABLE, EXISTS, ON, PERCENT, STATISTICS, IDENTITY_INSERT, CROSS, OUTER, TOP, SET은
+    예약어라 따옴표 없이 표 이름이 될 수 없고, APPLY와 USING은 된다. `UPDATE #x … FROM apply #x`, `… FROM dbo.using #x`, `… JOIN using #x ON …`,
+    `DELETE #x FROM apply #x`는 그 표를 바꾸고 임시 표 `#x`는 그대로였다. 조인 힌트 뒤도 같다(`… INNER MERGE JOIN using #x ON …`,
+    `LEFT MERGE JOIN using #x`, `INNER MERGE JOIN apply #x`, `DELETE #x FROM … INNER MERGE JOIN using #x …`). 시간 표의 `FROM 표 FOR SYSTEM_TIME AS OF '…' #x`로 `UPDATE #x`를 하면
+    서버는 `#x`를 그 별칭으로 읽고 "Derived table '#x' is not updatable" 오류를 낸다(임시 표를 쓰지 않음).
+- **규칙(`SQLReadOnlyCheck.writesOnlySessionLocal`).** 쓰는 개체에 대한 규칙 하나다. 문장마다 쓰는 개체를 이름이 서는 자리에서 읽는다.
+  - `INSERT [TOP (n) [PERCENT]] [INTO] 이름`, `UPDATE [TOP …] 이름`, `DELETE [TOP …] [FROM] 이름`, `MERGE [TOP …] [INTO] 이름`.
+  - `CREATE TABLE 이름`, `ALTER TABLE 이름`(SWITCH는 행을 다른 표로 옮기므로 아님), `TRUNCATE TABLE 이름`, `DROP TABLE [IF EXISTS] 이름[, 이름 …]`(모두).
+  - `SELECT … INTO 이름`(`selectIntoTarget`), WITH는 CTE 목록 뒤의 문장.
+  - 이름이 세션에만 있는 개체(`sessionLocalNameEnd`)이면 그 문장은 바꾸는 문장이 아니다. 판단이 문장을 보는 두 자리, 곧 첫 문장(파서가 형식을
+    정한 문장, `isWritingFirstStatement`)과 첫 문장 뒤·블록과 조건 안·괄호 안의 머리(`hasWritingNextHead`)가 같은 규칙을 부른다. GO로 나눈 글은
+    조각마다 첫 문장이다.
+- **함께 쓰는 것.** 문장이 다른 곳에도 쓰면 거절한다. 첫 문장 뒤 훑기는 글 안의 모든 INTO의 대상(`OUTPUT … INTO`, 괄호 안 포함)과 괄호 바로 안의
+  INSERT·UPDATE·DELETE·MERGE(`INSERT … SELECT … FROM (DELETE … OUTPUT …) d`)도 같은 규칙으로 본다. `THEN` 뒤의 MERGE 동작(`UPDATE SET`, `DELETE`,
+  `INSERT (…)`·`INSERT VALUES`·`INSERT DEFAULT VALUES`, `isMergeAction`)은 표 이름 없이 MERGE의 대상을 쓰므로 머리로 보지 않는다. `THEN` 뒤에 표를
+  가리키는 문장이 오면 다른 머리와 같이 판단한다. T-SQL 방언(SQL Server, Azure SQL, Sybase)에는 MERGE 말고 `THEN` 뒤에 문장이 오는 문법이 없다
+  (IF에는 THEN이 없고 CASE의 THEN 뒤는 식이다).
+- **보내는 것.** `#t`(위 이름 꼴 모두)와 `@t`에 쓰는 CREATE·ALTER·TRUNCATE·DROP TABLE, INSERT(`INSERT … EXEC p` 포함, 프로시저가 하는 일은 결정
+  2026-12-02대로 보지 않음), UPDATE·DELETE(다른 표와 조인해도 대상이 `#t`이면), MERGE(`USING 표`), `SELECT … INTO #t`, `OUTPUT … INTO #t`·`@t`,
+  CTE 뒤의 그런 문장. 첫 문장, 이어 쓴 문장, BEGIN·IF·WHILE·TRY 안, GO 뒤 어디서나 같다.
+- **거절하는 것.** `##t` 꼴 모두, `[@v]`, `t#1`, `tempdb.dbo.표`, 네 부분 이름, `OUTPUT … INTO 표`나 `##t`를 함께 쓰는 문장,
+  `DROP TABLE #t, 표`, `MERGE 표 USING #t`, `INSERT INTO 표 SELECT … FROM #t`, `SELECT … INTO 표 FROM #t`, `ALTER TABLE #t SWITCH TO 표`,
+  괄호 안에서 표를 쓰는 문장, 세션에만 있는 개체를 쓴 뒤 표를 쓰는 문장, `THEN` 뒤에 표를 가리키는 문장.
+  - 별칭이나 CTE로 쓰는 대상(`UPDATE a SET … FROM #t a`, `DELETE a FROM #t a`, `WITH c AS (SELECT … FROM #t) DELETE FROM c`): 이름이 무엇을
+    가리키는지 글만으로는 풀지 않는다(애매하면 거절).
+  - 글 안에서 별칭이나 CTE 이름으로도 정의된 `#` 이름(`getRedefinedNames`): `UPDATE #x … FROM 표 #x`, `… FROM 표 AS #x`, `… FROM 표 [#x]`,
+    `… FROM apply #x`, `… FROM dbo.using #x`, `… JOIN using #x`, `… INNER MERGE JOIN using #x`, `… FOR SYSTEM_TIME AS OF '…' #x`, `… WITH (NOLOCK) #x`,
+    `WITH #c AS (…) UPDATE #c`, `WITH d AS (…), #c (열) AS (…) DELETE FROM #c`. `#` 이름은 글이 표를 가리킨다고 보여 주는 자리에서만 표를
+    가리킨다(`isTableReferencePosition`): 예약어 FROM·JOIN·UPDATE·DELETE·INSERT·INTO·MERGE·TABLE·EXISTS·ON·STATISTICS·IDENTITY_INSERT 뒤,
+    CROSS·OUTER 뒤의 APPLY 뒤, MERGE 문장의 대상(과 별칭) 바로 뒤의 USING 뒤(조인·합집합 힌트 `MERGE JOIN`·`MERGE UNION`은 MERGE 문장이
+    아니므로 USING 자리를 만들지 않는다, `isMergeStatement`), `TOP (n) [PERCENT]` 뒤, 쉼표 뒤, 여는 괄호 뒤. 그 밖의 자리(문자열·숫자·
+    연산자·다른 낱말·닫는 괄호·따옴표 이름·점으로 이은 이름 뒤)와 `[(열)] AS (` 앞에서는 정의로 본다. 애매하면 정의로 보아 거절한다. 같은 글의
+    다른 문장이 정의해도 거절한다.
+- **덮지 않는 것(그대로 거절).** 표 이름이 다른 자리에 서는 `CREATE INDEX … ON #t`, `CREATE STATISTICS … ON #t`, `SET IDENTITY_INSERT #t ON`,
+  `DBCC CHECKIDENT('#t')`, `BULK INSERT #t FROM …`과 임시 프로시저(`CREATE PROCEDURE #p`, `DROP PROCEDURE #p`). `EXEC #p`는 프로시저 호출이라 보낸다.
+- **트랜잭션.** 보낸 문장은 읽기·쓰기 연결과 같이 실행된다. 수동 커밋 연결에서 `INSERT INTO #t` 뒤에는 열린 트랜잭션이 읽기·쓰기 연결과 같게 보인다.
+- **다른 방언(바꾸지 않음).** 이름으로 임시 표를 알 수 없다. PostgreSQL·MariaDB·MySQL `CREATE TEMPORARY TABLE`과 Oracle 전역 임시 표·개인 임시 표는
+  전처럼 앱이 거절한다. PostgreSQL `SELECT … INTO TEMP`는 앱이 보내고 서버가 거절한다(25006). Sybase·Azure SQL은 같은 방언 속성(배치 구분자)을
+  따른다(문서로만, 서버 없음).
+- **쓰는 곳.** `getRefusal`을 부르는 모든 길(쿼리 창, 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트).
+  쿼리 창의 위험한 문 확인(`isDrop`, WHERE 없는 UPDATE·DELETE)은 바뀌지 않는다. `DROP TABLE #t`와 WHERE 없는 `UPDATE #t`는 읽기·쓰기 연결에서처럼
+  읽기 전용 연결에서도 확인을 묻는다.
+
+### 확인 (앱 변경 334, 2026-12-13)
+
+시작 커밋 133fd3742e 빌드(전)와 이 변경의 빌드(후), SQL Server 2022 읽기 전용·자동 커밋 연결과 읽기·쓰기 연결, 시험용 데이터베이스 `chr_334`.
+시험 표의 행은 앱 밖 별도 세션으로 세었고 보낸 문장은 쿼리 관리자 기록으로 봤다.
+
+| 글 (읽기 전용 SQL Server) | 전 | 후 |
+|---|---|---|
+| `CREATE TABLE #t`, `INSERT INTO #t`, 그 글만 쓴 `SELECT … INTO #t` | 거절 글, 보낸 것 없음 | 실행 |
+| `DECLARE @t TABLE … INSERT @t … SELECT … FROM @t` | 거절 글 | 실행, 행 반환 |
+| 보통 스크립트(`IF OBJECT_ID('tempdb..#t') … DROP`, CREATE, INSERT … SELECT, SELECT) | 거절 글 | 실행, 3행 |
+| `UPDATE #t … FROM #t JOIN 표 … WHERE`, `MERGE #t USING 표`, 이름 꼴 세 가지, `IF … BEGIN DELETE #t END`, `OUTPUT … INTO @t`, GO로 나눈 스크립트 | 거절 글 | 실행 |
+| `INSERT INTO tempdb . dbo . #t …`(점 앞뒤 공백) | 거절 글 | 실행 |
+| `UPDATE #x … FROM apply #x`, `UPDATE #x … FROM 표 FOR SYSTEM_TIME AS OF '…' #x`, `UPDATE #x … INNER MERGE JOIN using #x …` | (판단 없음) | 거절 글, 보낸 것 없음 |
+| `INSERT INTO ##g`, `OUTPUT … INTO 표`, `UPDATE #x … FROM 표 #x`, `WITH #c AS (…) UPDATE #c`, `UPDATE a … FROM #t a`, `DROP TABLE #t, 표`, `INSERT INTO 표 SELECT … FROM #t`, `MERGE 표 USING #t`, `SELECT … INTO 표 FROM #t`, `#t` 뒤에 표를 쓰는 글, `[@v]` | 거절 글 | 거절 글, 보낸 것 없음 |
+
+- 실행한 글 뒤에도 시험 표는 바뀌지 않았다(3행, 값 그대로). 임시 표는 그 창의 세션에서만 보였다.
+- 다른 길(조회 쿼리): `SET NOCOUNT ON DECLARE @t TABLE … INSERT INTO @t SELECT … SELECT … FROM @t`는 값 3개, `UPDATE #x … FROM 표 #x …`는 거절 글.
+- 수동 커밋: 읽기 전용 연결과 읽기·쓰기 연결 모두 `CREATE TABLE #t`, `INSERT INTO #t` 뒤 그 창의 트랜잭션이 열림(변경·잠금)으로 같게 보였다.
+  시험 트랜잭션은 명시적으로 롤백했다.
+- 읽기·쓰기 연결의 `DROP TABLE #t`, `DROP TABLE IF EXISTS #t`는 위험한 문 확인을 묻는다(확인하지 않고 닫음).
+- 판단만의 비교(같은 글, 전·후 빌드): 앞 작업들의 줄 모음(머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄, 다른 방언 146줄, SQLite 방언 121줄,
+  블록 글 126줄, 감싼 글 1104줄, 다른 방언 블록 9줄, `SELECT … INTO`·Service Broker 72줄, 실행 글 130줄)과 이 변경의 글 174줄. 바뀐 줄은 105줄이다.
+  104줄은 세션에만 있는 개체만 쓰는 T-SQL 글이 거절에서 보냄으로, 또는 그런 첫 조각을 가진 GO 스크립트의 조각 판단이 바뀐 것이다. 나머지 한 줄
+  `IF 1 = 1 SELECT a FROM (SELECT v AS a INTO 표 FROM t) s`는 보냄에서 거절로 바뀌었다. 괄호 안의 INTO도 보기 때문이고, 서버가 구문 오류로 받지 않는 글이다.
+  별칭·CTE 글 28줄, 표를 가리키는 자리·`THEN` 뒤 문장 글 57줄, 조인 힌트 `MERGE JOIN` 글 14줄은 후 빌드에서만 판단했다: 보내야 할 글(보통 스크립트,
+  `DROP TABLE #a, #b`, `FROM 표 r, #t`, `MERGE #t USING #s`, `MERGE #t AS t USING 표 AS s`, `INSERT TOP (2) INTO #t`, `(#t JOIN #u ON …)`,
+  `CROSS APPLY`, `#t INNER MERGE JOIN 표`, `OPTION (MERGE JOIN)`, 이름 꼴)은 보내고, `apply`·`using`·문자열·`WITH (NOLOCK)`·`TABLESAMPLE (…)`·
+  `MERGE JOIN using` 뒤의 `#x`와 `THEN` 뒤에 표를 가리키는 문장은 거절한다.
+- 다른 방언: PostgreSQL·MariaDB·MySQL·Oracle·SQLite의 임시 표 글은 전·후 모두 거절 글이다. PostgreSQL `SELECT … INTO TEMP`는 앱이 보내고 서버가 거절한다(25006).
+- Sybase·Azure SQL은 서버가 없어 확인하지 못했다. 시험 데이터베이스와 표는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1446,9 +1533,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
   `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
 - **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql` 안의 쓰기, 다른 방언의 블록(Oracle PL/SQL, PostgreSQL `DO`,
-  MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 첫 문장이 아닌 자리(블록 안, 구분자 없이
-  이어 쓴 문장)의 `SELECT … INTO #임시 표`와 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는
-  것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
+  MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
+  `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
 - 실행 제한은 쿼리 창에만 적용했다. Query Library 예약 실행, 테이블 디자이너 저장, AI 에이전트 도구는 SWT에서도 이 검사가 없었다.
 - 제한을 편집하는 화면(연결 보안 제한, C13)은 없다. `data-sources.json`의 `security.permission-restrictions`나 연결 유형 설정으로만 정한다.
@@ -1543,8 +1629,17 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   DBCC 인자는 둘째부터 봄(`DBCC CHECKTABLE(clear)` 보냄). 위 "함께 배포하는 다른 방언". 회귀 테스트는 실행하지 않았다.
 - 2026-12-12 T-SQL 블록과 조건 안의 문장(앱 변경 320 셋째, `chromite/readonly-tsql-blocks`, 사용자 결정 2026-12-12): `SQLReadOnlyCheck.hasWritingNextHead`가
   BEGIN·IF·WHILE에서 훑기를 멈추지 않아 블록·조건 안과 뒤의 쓰는 문장을 이어 쓴 문장과 같은 머리로 판단(`TSQL_BLOCK_WORDS`·`TSQL_TRANSACTION_WORDS` 삭제).
-  머리 목록의 SELECT는 다른 세션도 보는 표로의 INTO일 때(`isSelectIntoTable`; `#t`는 보냄, `##t`는 거절), SEND·RECEIVE·MOVE·END는 별칭 뒤에 올 수 없는
+  머리 목록의 SELECT는 INTO가 있을 때(`##t`는 거절, 세션에만 있는 대상은 아래 2026-12-13 줄), SEND·RECEIVE·MOVE·END는 별칭 뒤에 올 수 없는
   Service Broker 꼴일 때(`isServiceBrokerStatement`; 열 이름으로 시작하는 RECEIVE는 보냄) 머리다. 전에는 읽기 전용 SQL Server에서 `IF … INSERT`,
   `BEGIN … END`, TRY/CATCH, WHILE, 레이블 뒤의 쓰기가 실행·커밋됐고 `IF 1 = 1 SELECT … INTO t`가 표를 만들었다. 동적 SQL·프로시저 호출·다른 방언의 블록은
   그대로 보냄. 위 "T-SQL 블록과 조건 안의 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(SQL Server·Azure SQL·Sybase 읽기 전용 연결에서만):
   쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
+- 2026-12-13 세션에만 있는 개체(앱 변경 334, `chromite/readonly-local-temp-objects`, 사용자 결정 2026-12-13 "허용"): `SQLReadOnlyCheck.writesOnlySessionLocal`이
+  T-SQL에서 로컬 임시 표(`#t`, 서버가 무시하는 데이터베이스·스키마가 붙은 꼴 포함)와 표 변수(`@t`)만 쓰는 문장을 첫 문장, 이어 쓴 문장, 블록·조건 안,
+  GO 뒤, CTE 뒤 어디서나 바꾸지 않는 문장으로 봄. 첫 문장 뒤에만 있던 `SELECT … INTO #t` 예외(`isCreatedTable`)는 지우고 `selectIntoTarget`으로 바꿈.
+  첫 문장 뒤 훑기는 모든 INTO의 대상과 괄호 안의 INSERT·UPDATE·DELETE·MERGE도 보고, THEN 뒤의 표 이름 없는 MERGE 동작(`isMergeAction`)과
+  `MERGE UNION`은 머리로 보지 않음. `##t`, 별칭·CTE로 쓰는 대상, 글 안에서 별칭·CTE 이름으로도 정의된 `#` 이름은 거절. `#` 이름은 표를 가리킨다고
+  보이는 자리(`isTableReferencePosition`, MERGE 문장의 USING은 `getMergeUsingStart`, 힌트 `MERGE JOIN`은 아님)에서만 표로 보고 그 밖에서는 정의로 봄(`… FROM apply #x`).
+  위 "세션에만 있는 개체". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능(SQL Server·Azure SQL·Sybase 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업,
+  원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
