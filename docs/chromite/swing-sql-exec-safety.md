@@ -1325,7 +1325,8 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   (IF에는 THEN이 없고 CASE의 THEN 뒤는 식이다).
 - **보내는 것.** `#t`(위 이름 꼴 모두)와 `@t`에 쓰는 CREATE·ALTER·TRUNCATE·DROP TABLE, INSERT(`INSERT … EXEC p` 포함, 프로시저가 하는 일은 결정
   2026-12-02대로 보지 않음), UPDATE·DELETE(다른 표와 조인해도 대상이 `#t`이면), MERGE(`USING 표`), `SELECT … INTO #t`, `OUTPUT … INTO #t`·`@t`,
-  CTE 뒤의 그런 문장. 첫 문장, 이어 쓴 문장, BEGIN·IF·WHILE·TRY 안, GO 뒤 어디서나 같다.
+  CTE 뒤의 그런 문장. 첫 문장, 이어 쓴 문장, BEGIN·IF·WHILE·TRY 안, GO 뒤 어디서나 같다. 다만 시퀀스를 진행하는 문장
+  (`INSERT INTO #t SELECT NEXT VALUE FOR s`, `SELECT NEXT VALUE FOR s AS n INTO #t`)은 세션에만 있는 개체만 써도 거절한다(아래 "시퀀스").
 - **거절하는 것.** `##t` 꼴 모두, `[@v]`, `t#1`, `tempdb.dbo.표`, 네 부분 이름, `OUTPUT … INTO 표`나 `##t`를 함께 쓰는 문장,
   `DROP TABLE #t, 표`, `MERGE 표 USING #t`, `INSERT INTO 표 SELECT … FROM #t`, `SELECT … INTO 표 FROM #t`, `ALTER TABLE #t SWITCH TO 표`,
   괄호 안에서 표를 쓰는 문장, 세션에만 있는 개체를 쓴 뒤 표를 쓰는 문장, `THEN` 뒤에 표를 가리키는 문장.
@@ -1379,6 +1380,80 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   `MERGE JOIN using` 뒤의 `#x`와 `THEN` 뒤에 표를 가리키는 문장은 거절한다.
 - 다른 방언: PostgreSQL·MariaDB·MySQL·Oracle·SQLite의 임시 표 글은 전·후 모두 거절 글이다. PostgreSQL `SELECT … INTO TEMP`는 앱이 보내고 서버가 거절한다(25006).
 - Sybase·Azure SQL은 서버가 없어 확인하지 못했다. 시험 데이터베이스와 표는 지우고 카탈로그에서 없음을 확인했다.
+
+## 시퀀스 (2026-12-13, 앱 변경 335)
+
+읽기 전용 연결에서 시퀀스를 진행하거나 값을 정하는 `SELECT`를 보냈다. 판단(`SQLReadOnlyCheck.isWriting`)은 문장의 머리, 형식, 쓰는 개체만 보고
+식 안의 시퀀스 함수는 보지 않았기 때문이다. SQL Server는 드라이버의 읽기 전용 설정을 서버에 전하지 않고, Oracle은 `setReadOnly(true)`를 받아도
+서버에서 막지 않아 시퀀스가 진행됐다. PostgreSQL·MariaDB는 세션이 읽기 전용이라 서버가 거절했다(25006, 1792). 사용자 결정(2026-12-11): 데이터,
+개체, 설정을 바꾸는 문장은 거절하고, 시퀀스 진행과 값 정하기는 개체를 바꾸는 것이다. 다른 세션이 그 값을 보고 롤백으로 되돌아가지 않는다.
+결정 2026-12-02는 그대로다. `EXEC`, `CALL`, 프로시저·사용자 함수 호출, 동적 SQL 문자열은 보낸다.
+
+- **규칙(`SQLReadOnlyCheck.advancesSequence`).** 코드가 시퀀스를 진행하거나 값을 정하는 문장은 바꾸는 문장이다. 판단에 더한 규칙 하나이고
+  문장 전체를 한 번 읽는다. 그래서 선택 목록, WHERE, 하위 쿼리, CTE, VALUES, 창 함수의 `ORDER BY`, 구분자 없이 이어 쓴 문장, T-SQL
+  `IF`·`BEGIN … END`·`WHILE`·`TRY` 안, `DECLARE @v = …`, `SET @v = …`, 실행 주석(`/*! … */`) 안 어디서나 같다. 세션에만 있는 개체만 쓰는
+  문장도 시퀀스를 진행하면 거절한다. 문자열(방언의 이스케이프 문자, PostgreSQL `$$…$$`·`$태그$…$태그$` 포함), 주석(`--`, `/* */`, 방언의 줄 주석
+  `#`)은 코드가 아니다. 따옴표 이름은 서버가 같은 이름으로 읽는 곳에서만 그 이름이다. 따옴표 없는 이름을 한 가지 대소문자로 저장하는
+  방언(PostgreSQL 소문자, Oracle 대문자, `storesUnquotedCase`)에서 그 꼴일 때만 그렇다. ANALYZE 없는 `EXPLAIN`은 실행하지 않아 보낸다.
+- **형식(서버가 그렇게 읽는 곳에서만).**
+
+  | 형식 | 읽는 서버 | 판단 |
+  |---|---|---|
+  | `NEXT VALUE FOR 이름` | SQL Server, MariaDB(표준) | 모든 방언. PostgreSQL·Oracle·MySQL은 구문 오류라 다른 뜻이 없다 |
+  | `nextval(…)`, `setval(…)`(따옴표 없음, `pg_catalog.` 붙은 꼴) | PostgreSQL, MariaDB | 함수 목록에 그 이름이 있는 방언(PostgreSQL과 그 위의 방언)과 MySQL 계열 방언(MariaDB도 씀, 실행 주석으로 안다) |
+  | `이름.NEXTVAL`(`스키마.이름.NEXTVAL`, `이름.NEXTVAL@링크`) | Oracle, MariaDB의 Oracle 모드 | 문장이 그 이름을 다른 곳에서 쓰지 않을 때. 쓰면 표나 별칭이고 NEXTVAL은 열이다(`SELECT c.nextval FROM 표 c`) |
+
+  - 다른 스키마로 한정한 `nextval`·`setval`(PostgreSQL `스키마.nextval(…)`, MariaDB `db.nextval(…)`)은 사용자 함수라 보낸다. MariaDB에서 백틱으로
+    감싼 `` `nextval`(…) ``도 저장 함수다.
+  - `PREVIOUS VALUE FOR`, `currval`, `lastval`, `이름.CURRVAL`, `SELECT last_value FROM 시퀀스`, `sys.sequences`, `pg_sequences`,
+    `user_sequences`는 읽는 것이라 보낸다.
+  - `NEXTVAL FOR`(DB2·Informix)는 네 서버 모두 구문 오류라 판단하지 않는다.
+- **거절하는 것(읽기 전용 연결).** 위 형식이 코드에 든 문장. 예: SQL Server `SELECT NEXT VALUE FOR s`, `DECLARE @v bigint = NEXT VALUE FOR s`,
+  `IF … SELECT NEXT VALUE FOR s`, `INSERT INTO #t SELECT NEXT VALUE FOR s`, `SELECT NEXT VALUE FOR s AS n INTO #t`, `UPDATE #t SET n = NEXT VALUE FOR s`.
+  PostgreSQL `SELECT nextval('s')`, `pg_catalog."nextval"('s')`, `setval('s', 100)`, `EXPLAIN ANALYZE SELECT nextval('s')`. MariaDB `NEXTVAL(s)`,
+  `setval(s, 100)`, `ANALYZE SELECT NEXT VALUE FOR s`, `SET STATEMENT … FOR SELECT NEXT VALUE FOR s`. Oracle `SELECT s.NEXTVAL FROM dual`,
+  `s."NEXTVAL"`, PL/SQL 블록 안의 `s.NEXTVAL`. 서버가 이미 거절하는 PostgreSQL·MariaDB도 앱이 같은 글로 먼저 거절한다. 서버 거절은 그 뒤의 둘째 막이다.
+- **보내는 것.** 시퀀스를 읽는 문장, 문자열·주석·따옴표 이름 안의 낱말, 열이나 별칭 이름 `nextval`·`setval`, 다른 스키마의 같은 이름 사용자 함수,
+  Oracle 사용자 함수 `setval(…)`, ANALYZE 없는 `EXPLAIN`, Oracle `EXPLAIN PLAN … FOR`.
+- **알려진 한계(글에 보이지 않는 것, 결정 2026-12-02대로 보냄).** `EXEC sp_sequence_get_range`, `EXEC('…')`, `sp_executesql`, 프로시저와
+  안에서 시퀀스를 진행하는 사용자 함수(`SELECT f()`), PostgreSQL `DO $$ … $$` 본문, Oracle `EXECUTE IMMEDIATE '…'`. PostgreSQL·MariaDB에서는
+  서버가 읽기 전용 세션이라 이것도 거절한다. SQL Server·Oracle에서는 진행된다.
+- **두 가지로 읽히는 꼴.**
+  - MySQL(시퀀스 없음)의 저장 함수 `nextval(…)`·`setval(…)`: MySQL과 MariaDB가 한 방언이라 MariaDB의 내장 함수로 읽어 거절한다. MySQL에서는 사용자
+    함수 호출이다(결정 2026-12-02대로라면 보낼 것). `db.nextval(…)`로 한정하면 보낸다.
+  - 같은 문장에서 시퀀스 이름을 열이나 표 이름으로도 쓰면 `이름.NEXTVAL`을 열로 보아 보낸다(Oracle에서 실제로는 진행). T-SQL `OUTPUT inserted.nextval`,
+    PostgreSQL `excluded.nextval`처럼 정의 없이 쓰는 표 이름도 같다(이 문장들은 이미 거절).
+  - 첫 문장이 실행하지 않는 `EXPLAIN`이면 그 문장 전체를 보낸다. 스크립트는 `;`로 나눈 뒤 문장마다 판단하므로 `EXPLAIN …; SELECT nextval(…)`의
+    둘째 문장은 거절한다.
+- **다른 것(바꾸지 않음).** Chromite Agent의 읽기 분류(`AgentSqlClassifier`)는 시퀀스 규칙이 없어 `SELECT nextval(…)`을 읽기로 본다. 쿼리 창의 위험한 문
+  확인(`isDrop`)은 바뀌지 않는다.
+
+### 확인 (앱 변경 335, 2026-12-13)
+
+시작 커밋 889537dc6a 빌드(전)와 이 변경의 빌드(후). SQL Server 2022, PostgreSQL, MariaDB, Oracle 읽기 전용·자동 커밋 연결과 읽기·쓰기 연결,
+시험용 시퀀스·표·함수 `chr_335_*`. 시퀀스 값은 카탈로그(`sys.sequences.current_value`, `last_value`, `next_not_cached_value`,
+`user_sequences.last_number`)로 봤고, 보낸 문장은 쿼리 관리자 기록으로 봤다.
+
+| 읽기 전용 연결 | 전 | 후 |
+|---|---|---|
+| SQL Server `SELECT NEXT VALUE FOR s`, `CREATE TABLE #t … INSERT INTO #t SELECT NEXT VALUE FOR s …` | 실행, 값 진행 | 거절 글, 보낸 것 없음, 값 그대로 |
+| PostgreSQL `nextval('s')`, `setval('s', 500)`, `pg_catalog."nextval"('s')` | 보냄, 서버 거절(25006), 값 그대로 | 거절 글, 보낸 것 없음, 값 그대로 |
+| MariaDB `NEXT VALUE FOR s`, `nextval(s)`, `ANALYZE SELECT NEXT VALUE FOR s` | 보냄, 서버 거절(1792), 값 그대로 | 거절 글, 보낸 것 없음, 값 그대로 |
+| Oracle `SELECT s.NEXTVAL FROM dual`, `"S"."NEXTVAL"` | 실행, 값 진행 | 거절 글, 보낸 것 없음, 값 그대로 |
+| 시퀀스·카탈로그 읽기, 열 `nextval`·`setval`, 문자열·주석·`$$…$$` 안의 낱말, 다른 스키마의 사용자 함수, `PREVIOUS VALUE FOR`, `EXPLAIN SELECT nextval(…)`, 시퀀스 없는 `#t` 스크립트 | 실행 | 실행 |
+
+- 다른 길(조회 쿼리): SQL Server와 Oracle에서 시퀀스를 진행하는 글은 거절 글, 카탈로그를 읽는 글은 값 1개. 값은 그대로였다.
+- 읽기·쓰기 연결: 네 서버 모두 같은 진행 글이 실행되고 값이 진행됐다.
+- 읽기 전용 PostgreSQL에서 `pg_advisory_lock`·`set_config`·`pg_terminate_backend`는 서버가 실행하고 `lo_unlink`는 서버가 거절한다. MariaDB `GET_LOCK`과
+  `LAST_INSERT_ID(식)`은 실행된다. 앱은 이 함수들을 판단하지 않는다(전·후 같음). SQL Server `DBCC CHECKIDENT … NORESEED`는 값을 읽기만 하고, RESEED와
+  `SET IDENTITY_INSERT`는 전처럼 거절한다.
+- 판단만의 비교(같은 글, 전·후 빌드): 앞 작업들의 줄 모음(머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄, 다른 방언 146줄, SQLite 방언 121줄, 블록 글
+  126줄, 감싼 글 1104줄, 다른 방언 블록 9줄, `SELECT … INTO`·Service Broker 72줄, 실행 글 130줄, 세션에만 있는 개체 글 174줄, 별칭 글 28줄, 검토 글 57줄,
+  조인 힌트 글 14줄)과 이 변경의 글 193줄. 바뀐 줄은 93줄이고 모두 보냄에서 거절로 바뀌었다. 앞 모음에서는 `SELECT NEXT VALUE FOR 시퀀스` 한 줄이다.
+  이 변경의 글에서 바뀐 92줄은 모두 위 형식이 코드에 든 글이다. 대부분 그 서버에서 시퀀스를 진행하거나 값을 정한다. 서버가 그 자리나 그 형식을
+  오류로 받지 않는 글(SQL Server·Oracle의 WHERE·하위 쿼리·CTE·VALUES 자리, SQL Server·PostgreSQL `s.nextval`, PostgreSQL·Oracle·MySQL
+  `NEXT VALUE FOR`)도 거절 글이 된다. MySQL 사용자 함수 `nextval(1)`·`setval(1, 2)`는 위 "두 가지로 읽히는 꼴"이다.
+- 시험 시퀀스, 표, 함수, 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1643,3 +1718,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   위 "세션에만 있는 개체". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능(SQL Server·Azure SQL·Sybase 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업,
   원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
+- 2026-12-13, 앱 변경 335 시퀀스(`chromite/readonly-sequence-advance`, 사용자 결정 2026-12-11): `SQLReadOnlyCheck.advancesSequence`가 코드로 시퀀스를
+  진행하거나 값을 정하는 문장(`NEXT VALUE FOR`, PostgreSQL·MariaDB `nextval`·`setval`, `이름.NEXTVAL`)을 모든 자리에서 바꾸는 문장으로 봄. 세션에만 있는
+  개체만 쓰는 문장도 시퀀스를 진행하면 거절. MariaDB `ANALYZE SELECT`도 실행하는 문장으로 봄. 전에는 읽기 전용 SQL Server·Oracle에서 시퀀스가 진행됐다.
+  위 "시퀀스". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리,
+  SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
