@@ -1219,7 +1219,7 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 
 | 순서 | 검사 | 이유 문구 |
 |---|---|---|
-| 1 | `DBExecUtils.getResultSetReadOnlyStatus`(연결 안 됨, 읽기 전용 연결, 읽기 전용 데이터, 편집 권한 없음), `isResultSetReadOnly` | 모델 문구 그대로(예: `Connection is in read-only state`) |
+| 1 | `DBExecUtils.getResultSetReadOnlyStatus`(연결 안 됨, 읽기 전용 연결, 읽기 전용 데이터, 편집 권한 없음), `isResultSetReadOnly` | 모델 번들의 문구(`ModelMessages.result_set_read_only_*`: `No connection to database`, `Connection is in read-only state`, `Read-only data container`, `Data edit restricted`, 한국어 화면은 "데이터베이스 연결 없음", "읽기 전용 연결", "읽기 전용 데이터 원본", "데이터 편집 제한"). `isResultSetReadOnly`만 참이면 `no connection to database` |
 | 2 | `bindAttributes` 실패 | `can't read table metadata (…)` |
 | 3 | 단일 원본 테이블 없음(`detectSingleSourceTable`) | 열에 식별자가 있으면 `columns of several tables`(조인), 없으면 `no table columns`(식, 상수, 테이블을 모르는 결과) |
 | 4 | 기본 행 식별자(첫 열 순서의 식별자, SWT `getDefaultRowIdentifier`)가 없거나 불완전하거나 유효하지 않음 | `no unique key` |
@@ -1227,6 +1227,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 | 6 | 원본 테이블이 `FEATURE_DATA_UPDATE`를 지원하지 않음(2026-11-22부터 Altibase 계열 큐, 앱 변경 #157, [altibase.md](altibase.md) "큐에 맞지 않는 데이터 명령") | `the table doesn't support data changes` |
 | 7 | 편집할 수 있는 열이 하나도 없음 | `no editable columns` |
 
+- **이유 문구의 번들:** 순서 1의 문구는 그 판단을 하는 모델 번들(`ModelMessages`, 영어·한국어)에, 2–7은 Swing 번들(`EditorMessages`)에 있다.
+  이유는 화면에 보일 뿐 다른 곳에서 비교하거나 키로 쓰지 않는다. 상태 줄이 비교하는 것은 `no unique key`(가상 키 링크) 하나이고, 같은 `EditorMessages` 문구끼리 비교한다.
 - **열 단위:** 원본 테이블의 열이면서 `DBExecUtils.isAttributeReadOnly(binding, true)`가 거짓이고, 의사 열(ROWID 등)이 아니고, 자료형이 문자열·숫자·불리언·날짜인 열만 편집한다.
   식 열(`upper(Name)`)은 같은 결과 안에서도 읽기 전용이다. LOB·배열·구조체처럼 값 객체로 오는 열은 수신기가 표시 문자열을 만든 뒤 놓아 주므로 편집하지 않는다(글자 편집기로 다룰 수 없음).
 - **SWT와 다른 점:** 키가 없을 때 SWT는 가상 키를 정하는 대화상자(`ValidateUniqueKeyUsageDialog`, "모든 열을 키로")를 띄우지만 Swing은 읽기 전용으로 둔다(잘못된 행을 고칠 위험을 피함).
@@ -4327,3 +4329,4 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   롤백한다(앱 변경 290, `chromite/result-set-save-own-rollback`, [swing-grid-editing.md](swing-grid-editing.md) "실패한 저장의 롤백").
 - 2026-12-07 G단계 저장 절차: 저장점을 만들 수 없는 드라이버에서 저장이 실패하면 롤백하지 않고 롤백 / 유지를 묻는다(사용자 결정 "B: 실패 뒤 묻기",
   앱 변경 293, `chromite/save-no-savepoint-ask`, [swing-grid-editing.md](swing-grid-editing.md) "저장점을 만들 수 없는 드라이버"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-13 "편집 가능 판단": 순서 1의 이유(`DBExecUtils.getResultSetReadOnlyStatus`)를 모델 번들 `ModelMessages`(영어·한국어)에서 가져온다. 한국어 화면의 읽기 전용 줄이 "읽기 전용: Connection is in read-only state"처럼 영어 이유를 보이던 문제(앱 변경 336, `chromite/readonly-reason-text`). 영어 화면의 문구는 그대로다. 회귀 테스트는 실행하지 않았다.
