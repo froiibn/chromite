@@ -19,19 +19,25 @@ package com.seizia.chromite.model.sql.exec;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPIdentifierCase;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLPartitionScanner;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLQueryType;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.messages.ModelSQLMessages;
+import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
+import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
 import com.seizia.chromite.model.sql.semantics.SQLObjectOperationRecognizer;
+import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.rules.IToken;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -85,9 +91,12 @@ import java.util.Set;
  *     다른 세션이 보며, 롤백으로 되돌아가지 않는다). 규칙은 문장 전체를 한 번 읽는 하나라서 형식이 설 수 있는 모든 자리(선택 목록, WHERE,
  *     하위 쿼리, CTE, VALUES, 창 함수의 ORDER BY, 첫 문장 뒤와 T-SQL 블록·조건 안, 세션에만 있는 개체만 쓰는 문장)를 덮는다. 형식은 서버가
  *     그렇게 읽는 곳에서만 판단한다: {@code NEXT VALUE FOR 이름}(어느 방언에서도 다른 뜻이 없다), 함수 {@code nextval(…)}·{@code setval(…)}
- *     (함수 목록에 그 이름이 있는 방언과, MariaDB도 쓰는 MySQL 계열 방언: 실행 주석으로 안다), 의사 열 {@code 이름.NEXTVAL}(문장이 그 이름을
- *     다른 곳에서 쓰지 않을 때만: 쓰면 표나 별칭이고 NEXTVAL은 열이다). 문자열·주석·따옴표 이름은 코드가 아니고, ANALYZE 없는 EXPLAIN은
- *     실행하지 않는다. 글에 보이지 않는 것(프로시저·사용자 함수 호출, {@code EXEC('…')}, {@code sp_sequence_get_range}, {@code DO $$ … $$})은
+ *     (함수 목록에 그 이름이 있는 방언과, MariaDB도 쓰는 MySQL 계열 방언: 실행 주석으로 안다), 의사 열 {@code 이름.NEXTVAL}(그 이름이 문장의
+ *     표 자리, 곧 FROM 목록의 표 이름이나 별칭에 설 때만 표나 별칭이고 NEXTVAL은 열이다. 열·열 별칭·스키마·함수·변수 이름으로만 쓰이면
+ *     표를 보여 주지 않으므로 시퀀스로 본다). 무엇이 코드인지는 방언 자신의 읽기({@link SQLPartitionScanner}, 편집기와 스크립트 파서가 쓰는
+ *     나눔)로 정한다: 방언의 문자열·따옴표 이름 문자와 이스케이프 문자, 주석, 방언 규칙(Oracle {@code q'[…]'}, PostgreSQL {@code E'…'}·
+ *     {@code $$…$$}). 방언이 따옴표로 쓰지 않는 문자(PostgreSQL의 {@code [})는 코드다. ANALYZE 없는 EXPLAIN·DESCRIBE·DESC는 실행하지
+ *     않는다. 글에 보이지 않는 것(프로시저·사용자 함수 호출, {@code EXEC('…')}, {@code sp_sequence_get_range}, {@code DO $$ … $$})은
  *     보낸다(결정 2026-12-02).</li>
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스나 서버 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행
  *     계획만 쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN, T-SQL {@code UPDATE STATISTICS})은 보낸다. 세션 설정(SET, USE, ALTER SESSION)도
@@ -160,7 +169,8 @@ import java.util.Set;
  *   "세션에만 있는 개체")
  * - 2026-12-13 {@link #advancesSequence}: 시퀀스를 진행하거나 값을 정하는 문장({@code NEXT VALUE FOR}, {@code nextval}·{@code setval},
  *   {@code 이름.NEXTVAL})을 모든 자리에서 거절. 판단에 시퀀스 규칙이 없어 {@code SELECT}는 무엇을 부르든 읽는 문장이었고, 읽기 전용
- *   SQL Server·Oracle 연결에서 시퀀스가 진행됐다({@code INSERT INTO #t SELECT NEXT VALUE FOR s} 포함). {@link #getExplainedStatementStart}를
+ *   SQL Server·Oracle 연결에서 시퀀스가 진행됐다({@code INSERT INTO #t SELECT NEXT VALUE FOR s} 포함). 코드는 방언의 나눔
+ *   ({@link SQLPartitionScanner})으로 읽고, 의사 열의 예외는 표 자리({@link #getTablePositionNames})에서만. {@link #getExplainedStatementStart}를
  *   {@link #isWritingExplained}에서 떼어 냄(앱 변경 335, docs/chromite/swing-sql-exec-safety.md "시퀀스")
  */
 public final class SQLReadOnlyCheck {
@@ -256,7 +266,7 @@ public final class SQLReadOnlyCheck {
         "ANALYZE", "ANALYSE", "VERBOSE", "EXTENDED", "PARTITIONS", "FORMAT", "SKIP_LOCKED", "NO_WRITE_TO_BINLOG", "LOCAL"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
 
     // The statements MariaDB ANALYZE runs (it reports their execution); after PostgreSQL, MySQL and Oracle ANALYZE comes a table
-    private static final Set<String> ANALYZED_STATEMENT_WORDS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+    private static final Set<String> ANALYZED_STATEMENT_WORDS = Set.of("INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
 
     // The values of an EXPLAIN option that turn it off (PostgreSQL EXPLAIN (ANALYZE false))
     private static final Set<String> OFF_VALUES = Set.of("FALSE", "OFF", "0"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -293,11 +303,18 @@ public final class SQLReadOnlyCheck {
     // The schema of PostgreSQL's built-in functions; a nextval or setval qualified by any other schema is a user function
     private static final String BUILT_IN_FUNCTION_SCHEMA = "PG_CATALOG"; //$NON-NLS-1$
 
-    // The heads that may run the statement after their options (getExplainedStatementStart)
-    private static final Set<String> EXPLAIN_WORDS = Set.of("EXPLAIN", "DESCRIBE", "DESC", "ANALYZE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    // The heads that show a plan and run the statement after them only with ANALYZE (getExplainedStatementStart). ANALYZE
+    // itself is not one: MariaDB ANALYZE runs any statement after it, and after the other servers' ANALYZE comes a table
+    private static final Set<String> EXPLAIN_WORDS = Set.of("EXPLAIN", "DESCRIBE", "DESC"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     // The token advancesSequence reads for a string: it separates the words around it and is no name
     private static final CodeToken STRING_TOKEN = new CodeToken("'", false, false); //$NON-NLS-1$
+
+    // The words after which a FROM list's tables and aliases stand, and the words that end the list (getTablePositionNames)
+    private static final Set<String> TABLE_LIST_START_WORDS = Set.of("FROM", "JOIN", "APPLY"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    private static final Set<String> TABLE_LIST_END_WORDS = Set.of(
+        "WHERE", "GROUP", "ORDER", "HAVING", "UNION", "INTERSECT", "EXCEPT", "MINUS", "CONNECT", "START", "WINDOW", "LIMIT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+        "OFFSET", "FETCH", "FOR", "ON", "SELECT", "SET", "VALUES", "RETURNING", "QUALIFY", "MODEL", "OPTION", "INTO"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
 
     /**
      * A statement and its offset in the text the elements were split from.
@@ -551,7 +568,7 @@ public final class SQLReadOnlyCheck {
         SQLQuery executed = getExecutedQuery(dataSource, query);
         return isWritingFirstStatement(dataSource, syntaxManager, executed) || hasWritingNextStatement(dataSource, executed)
             || hasWritingSetStatementTarget(dataSource, syntaxManager, executed)
-            || advancesSequence(dataSource.getSQLDialect(), executed.getText());
+            || advancesSequence(dataSource, syntaxManager, executed.getText());
     }
 
     /**
@@ -566,20 +583,25 @@ public final class SQLReadOnlyCheck {
      *     <li>the functions {@code nextval(…)} and {@code setval(…)} ({@link #isSequenceFunction}: PostgreSQL, also
      *     {@code pg_catalog.}-qualified, MariaDB);</li>
      *     <li>the pseudo-column {@code name.NEXTVAL} ({@link #getPseudoColumnQualifier}: Oracle, MariaDB in Oracle mode),
-     *     unless the statement uses the name elsewhere: then it is a table or an alias and NEXTVAL its column (every one of the
-     *     four servers reads {@code c.nextval … FROM t c} so). Elsewhere the name stands for nothing and the server refuses
-     *     the column.</li>
+     *     unless the name stands in a table position of the statement ({@link #getTablePositionNames}): then it is a table or
+     *     a table alias and NEXTVAL its column (every one of the four servers reads {@code c.nextval … FROM t c} so). The
+     *     name used as a column, a column alias, a schema, a function or a variable shows no table: Oracle then reads the
+     *     sequence ({@code SELECT s.NEXTVAL AS s FROM dual} advances).</li>
      * </ul>
-     * Strings, comments and quoted names are not code ({@link #getCodeTokens}); a quoted name counts as the function or
-     * pseudo-column only where it is the same name ({@link #isWord}). EXPLAIN without ANALYZE runs nothing and is not one
-     * ({@link #getExplainedStatementStart}). What the text does not show stays sent (user decision 2026-12-02): procedure and
-     * user function calls, {@code EXEC('…')}, {@code sp_sequence_get_range}, a PostgreSQL {@code DO $$ … $$} body.
+     * What is code is the dialect's own reading of the text ({@link #getCodeTokens}): strings, comments and quoted names as
+     * the SQL editor and the script parser read them, Oracle {@code q'[…]'} and PostgreSQL {@code E'…'} and {@code $$…$$}
+     * included. A quoted name counts as the function or pseudo-column only where it is the same name ({@link #isWord}).
+     * EXPLAIN (DESCRIBE, DESC) without ANALYZE runs nothing and is not one ({@link #getExplainedStatementStart}); MariaDB
+     * ANALYZE runs what follows it, and the other servers' ANALYZE is followed by a table, which holds no form. What the text
+     * does not show stays sent (user decision 2026-12-02): procedure and user function calls, {@code EXEC('…')},
+     * {@code sp_sequence_get_range}, a PostgreSQL {@code DO $$ … $$} body.
      */
-    private static boolean advancesSequence(@NotNull SQLDialect dialect, @NotNull String text) {
+    private static boolean advancesSequence(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
         // Every form has NEXT (NEXTVAL) or SETVAL in it: most statements are not read further
         if (!containsIgnoreCase(text, "NEXT") && !containsIgnoreCase(text, "SETVAL")) { //$NON-NLS-1$ //$NON-NLS-2$
             return false;
         }
+        SQLDialect dialect = syntaxManager.getDialect();
         int start = skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
         int end = wordEnd(text, start);
         String head = text.substring(start, end).toUpperCase(Locale.ENGLISH);
@@ -587,9 +609,8 @@ public final class SQLReadOnlyCheck {
             return false;
         }
         DBPIdentifierCase unquotedCase = dialect.storesUnquotedCase();
-        List<CodeToken> tokens = getCodeTokens(dialect, text);
+        List<CodeToken> tokens = getCodeTokens(dataSource, syntaxManager, text);
         Set<String> advancedPseudoColumnNames = new HashSet<>();
-        Set<String> otherNames = new HashSet<>();
         for (int k = 0; k < tokens.size(); k++) {
             CodeToken token = tokens.get(k);
             if (!token.name()) {
@@ -598,15 +619,76 @@ public final class SQLReadOnlyCheck {
             if (isNextValueFor(tokens, k) || isSequenceFunction(dialect, tokens, k, unquotedCase)) {
                 return true;
             }
-            String pseudoColumn = getPseudoColumnQualifier(tokens, k, unquotedCase);
-            if (pseudoColumn == null) {
-                otherNames.add(token.text().toUpperCase(Locale.ENGLISH));
-            } else if (pseudoColumn.equals(NEXT_VALUE_PSEUDO_COLUMN)) {
-                advancedPseudoColumnNames.add(token.text().toUpperCase(Locale.ENGLISH));
+            if (NEXT_VALUE_PSEUDO_COLUMN.equals(getPseudoColumnQualifier(tokens, k, unquotedCase))) {
+                advancedPseudoColumnNames.add(getComparedName(token, unquotedCase));
             }
         }
-        advancedPseudoColumnNames.removeAll(otherNames);
+        advancedPseudoColumnNames.removeAll(getTablePositionNames(tokens, unquotedCase));
         return !advancedPseudoColumnNames.isEmpty();
+    }
+
+    /**
+     * The names that stand in a table position of the statement (compared as {@link #getComparedName}): in a FROM list (after
+     * FROM, JOIN, APPLY, until a word that ends the list, at the same parenthesis level) the last part of a table name and the
+     * alias after a table or a derived table; a CTE is used there by its name too. Parts followed by a dot (schemas) and
+     * function names (followed by a parenthesis) are not tables. The targets of UPDATE, DELETE, INSERT and MERGE are not
+     * looked for: those statements are already changes.
+     */
+    @NotNull
+    private static Set<String> getTablePositionNames(@NotNull List<CodeToken> tokens, @NotNull DBPIdentifierCase unquotedCase) {
+        Set<String> names = new HashSet<>();
+        Deque<Boolean> outerLists = new ArrayDeque<>();
+        boolean tableList = false;
+        for (int k = 0; k < tokens.size(); k++) {
+            CodeToken token = tokens.get(k);
+            if (!token.name()) {
+                switch (token.text()) {
+                    case "(" -> { //$NON-NLS-1$
+                        outerLists.push(tableList);
+                        tableList = false;
+                    }
+                    case ")" -> tableList = !outerLists.isEmpty() && outerLists.pop(); //$NON-NLS-1$
+                    case ";" -> { //$NON-NLS-1$
+                        outerLists.clear();
+                        tableList = false;
+                    }
+                    default -> {
+                    }
+                }
+                continue;
+            }
+            if (!token.quoted()) {
+                String word = token.text().toUpperCase(Locale.ENGLISH);
+                if (TABLE_LIST_START_WORDS.contains(word)) {
+                    tableList = true;
+                    continue;
+                }
+                if (TABLE_LIST_END_WORDS.contains(word)) {
+                    tableList = false;
+                    continue;
+                }
+            }
+            boolean call = k + 1 < tokens.size() && !tokens.get(k + 1).name() && tokens.get(k + 1).text().equals("("); //$NON-NLS-1$
+            if (tableList && !isDot(tokens, k + 1) && !call) {
+                names.add(getComparedName(token, unquotedCase));
+            }
+        }
+        return names;
+    }
+
+    /**
+     * A name as the server compares it: an unquoted name in the case the dialect stores it, a quoted one as written. Where
+     * unquoted names keep their case, names are compared ignoring case.
+     */
+    @NotNull
+    private static String getComparedName(@NotNull CodeToken token, @NotNull DBPIdentifierCase unquotedCase) {
+        if (unquotedCase == DBPIdentifierCase.UPPER || unquotedCase == DBPIdentifierCase.LOWER) {
+            if (token.quoted()) {
+                return token.text();
+            }
+            return unquotedCase == DBPIdentifierCase.UPPER ? token.text().toUpperCase(Locale.ENGLISH) : token.text().toLowerCase(Locale.ENGLISH);
+        }
+        return token.text().toUpperCase(Locale.ENGLISH);
     }
 
     /**
@@ -708,39 +790,54 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The tokens of the code of the text ({@link CodeToken}): strings (with the dialect's escape character, and PostgreSQL's
-     * dollar-quoted ones, {@link #dollarQuotedEnd}), the dialect's line comments, {@code --} and block comments are skipped
-     * as the server skips them; a quoted name ({@code "…"}, {@code `…`}, {@code […]}) is one name token.
+     * The tokens of the code of the text ({@link CodeToken}). Which parts are strings, quoted names and comments is the
+     * dialect's own reading, the partitioning the SQL editor and the script parser use ({@link SQLPartitionScanner}): the
+     * string and quoted-name characters of the dialect ({@link SQLDialect#getStringQuoteStrings},
+     * {@link SQLDialect#getIdentifierQuoteStrings}; {@code "…"} is a quoted name where the dialect names no other use) with
+     * its escape character, its comments, and its own rules (Oracle {@code q'[…]'}, PostgreSQL {@code E'…'} and
+     * {@code $tag$…$tag$}, always as strings there). A character the dialect does not quote with ({@code [} in PostgreSQL)
+     * is code. A string is {@link #STRING_TOKEN}, a quoted name one name token; the code between them is split into words
+     * and single characters here.
      */
     @NotNull
-    private static List<CodeToken> getCodeTokens(@NotNull SQLDialect dialect, @NotNull String text) {
-        String[] lineComments = dialect.getSingleLineComments();
-        char escape = dialect.getStringEscapeCharacter();
+    private static List<CodeToken> getCodeTokens(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
+        SQLRuleManager ruleManager = new SQLRuleManager(syntaxManager);
+        ruleManager.loadRules(dataSource, true);
+        SQLPartitionScanner scanner = new SQLPartitionScanner(dataSource, syntaxManager.getDialect(), ruleManager);
+        scanner.setRange(new Document(text), 0, text.length());
         List<CodeToken> tokens = new ArrayList<>();
-        int i = 0;
-        int length = text.length();
-        while (i < length) {
-            int next = skipSpaceAndComments(text, i);
-            if (next != i) {
-                i = next;
-                continue;
-            }
-            if (startsWithLineComment(text, i, lineComments)) {
-                int lineEnd = text.indexOf('\n', i);
-                i = lineEnd < 0 ? length : lineEnd + 1;
-                continue;
-            }
-            char c = text.charAt(i);
-            int dollarEnd = c == '$' ? dollarQuotedEnd(text, i) : -1;
-            if (c == '\'' || dollarEnd >= 0) {
-                i = dollarEnd >= 0 ? dollarEnd : quotedEnd(text, i, escape);
+        int code = 0;
+        for (IToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
+            Object type = token.getData();
+            int offset = scanner.getTokenOffset();
+            int end = offset + scanner.getTokenLength();
+            if (SQLParserPartitions.CONTENT_TYPE_SQL_STRING.equals(type)) {
+                addCodeTokens(text, code, offset, tokens);
                 tokens.add(STRING_TOKEN);
-            } else if (c == '"' || c == '`' || c == '[') {
-                int end = quotedEnd(text, i);
-                tokens.add(new CodeToken(text.substring(i + 1, Math.max(i + 1, end - 1)), true, true));
-                i = end;
+            } else if (SQLParserPartitions.CONTENT_TYPE_SQL_QUOTED.equals(type)) {
+                addCodeTokens(text, code, offset, tokens);
+                tokens.add(new CodeToken(text.substring(offset + 1, Math.max(offset + 1, end - 1)), true, true));
+            } else if (SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT.equals(type)
+                || SQLParserPartitions.CONTENT_TYPE_SQL_MULTILINE_COMMENT.equals(type)) {
+                addCodeTokens(text, code, offset, tokens);
+            } else {
+                continue;
+            }
+            code = end;
+        }
+        addCodeTokens(text, code, text.length(), tokens);
+        return tokens;
+    }
+
+    // The words (isWordStart, wordEnd) and single other characters of code between from and to
+    private static void addCodeTokens(@NotNull String text, int from, int to, @NotNull List<CodeToken> tokens) {
+        int i = from;
+        while (i < to) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
             } else if (isWordStart(c)) {
-                int end = wordEnd(text, i);
+                int end = Math.min(wordEnd(text, i), to);
                 tokens.add(new CodeToken(text.substring(i, end), true, false));
                 i = end;
             } else {
@@ -748,25 +845,6 @@ public final class SQLReadOnlyCheck {
                 i++;
             }
         }
-        return tokens;
-    }
-
-    /**
-     * The offset after a PostgreSQL dollar-quoted string starting at {@code from} ({@code $$…$$}, {@code $tag$…$tag$}; the end
-     * of the text when it is not closed), or -1 when no such string starts there: {@code $1} is a parameter, and a
-     * {@code $} name of another dialect ({@code $action}, {@code $PARTITION}) is not followed by a second {@code $}.
-     */
-    private static int dollarQuotedEnd(@NotNull String text, int from) {
-        int tagEnd = from + 1;
-        while (tagEnd < text.length() && (Character.isLetterOrDigit(text.charAt(tagEnd)) || text.charAt(tagEnd) == '_')) {
-            tagEnd++;
-        }
-        if (charAt(text, tagEnd) != '$' || tagEnd > from + 1 && Character.isDigit(text.charAt(from + 1))) {
-            return -1;
-        }
-        String tag = text.substring(from, tagEnd + 1);
-        int close = text.indexOf(tag, tagEnd + 1);
-        return close < 0 ? text.length() : close + tag.length();
     }
 
     private static boolean containsIgnoreCase(@NotNull String text, @NotNull String word) {
@@ -1214,8 +1292,7 @@ public final class SQLReadOnlyCheck {
     /**
      * Where the statement that EXPLAIN (MySQL DESCRIBE, DESC) or ANALYZE ({@code word}, ending at {@code end}) runs starts,
      * after the options ({@link #isWritingExplained}); -1 when it runs none: EXPLAIN without ANALYZE only writes a plan, and
-     * after PostgreSQL, MySQL and Oracle ANALYZE comes a table. MariaDB {@code ANALYZE SELECT} runs its SELECT: it is no
-     * writing head, but it advances the sequences it names ({@link #advancesSequence}).
+     * after PostgreSQL, MySQL and Oracle ANALYZE comes a table.
      */
     private static int getExplainedStatementStart(@NotNull String text, @NotNull String word, int end) {
         boolean analyze = word.equals("ANALYZE"); //$NON-NLS-1$

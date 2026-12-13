@@ -1392,16 +1392,29 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 - **규칙(`SQLReadOnlyCheck.advancesSequence`).** 코드가 시퀀스를 진행하거나 값을 정하는 문장은 바꾸는 문장이다. 판단에 더한 규칙 하나이고
   문장 전체를 한 번 읽는다. 그래서 선택 목록, WHERE, 하위 쿼리, CTE, VALUES, 창 함수의 `ORDER BY`, 구분자 없이 이어 쓴 문장, T-SQL
   `IF`·`BEGIN … END`·`WHILE`·`TRY` 안, `DECLARE @v = …`, `SET @v = …`, 실행 주석(`/*! … */`) 안 어디서나 같다. 세션에만 있는 개체만 쓰는
-  문장도 시퀀스를 진행하면 거절한다. 문자열(방언의 이스케이프 문자, PostgreSQL `$$…$$`·`$태그$…$태그$` 포함), 주석(`--`, `/* */`, 방언의 줄 주석
-  `#`)은 코드가 아니다. 따옴표 이름은 서버가 같은 이름으로 읽는 곳에서만 그 이름이다. 따옴표 없는 이름을 한 가지 대소문자로 저장하는
-  방언(PostgreSQL 소문자, Oracle 대문자, `storesUnquotedCase`)에서 그 꼴일 때만 그렇다. ANALYZE 없는 `EXPLAIN`은 실행하지 않아 보낸다.
+  문장도 시퀀스를 진행하면 거절한다.
+  - 무엇이 코드인지는 방언 자신의 읽기로 정한다. SQL 편집기와 스크립트 파서가 쓰는 나눔(`SQLPartitionScanner`)이다. 방언이 문자열과 따옴표 이름에 쓰는
+    문자(`getStringQuoteStrings`, `getIdentifierQuoteStrings`, 다른 쓰임이 없으면 `"…"`는 따옴표 이름)와 이스케이프 문자, 방언의 주석, 방언 규칙
+    (Oracle `q'[…]'`·`nq'…'`, PostgreSQL `E'…'`, `$$…$$`·`$태그$…$태그$`는 늘 문자열)을 따른다. 방언이 따옴표로 쓰지 않는 문자는 코드다:
+    PostgreSQL의 `[`는 첨자라 `ARRAY[nextval('s')]`를 거절한다. 따옴표 이름 문자를 내지 않는 방언에서는 `"…"`만 따옴표 이름이고 `` ` ``·`[`는 코드다.
+    T-SQL·MySQL·MariaDB에는 q 문자열이 없어 `q'x'`는 낱말 q와 문자열이다.
+  - 따옴표 이름은 서버가 같은 이름으로 읽는 곳에서만 그 이름이다. 따옴표 없는 이름을 한 가지 대소문자로 저장하는 방언(PostgreSQL 소문자,
+    Oracle 대문자, `storesUnquotedCase`)에서 그 꼴일 때만 그렇다.
+  - 실행하지 않는 머리는 ANALYZE 없는 `EXPLAIN`·`DESCRIBE`·`DESC`뿐이다. MariaDB `ANALYZE`는 뒤의 문장을 실행하므로(`ANALYZE SELECT (…)`,
+    `ANALYZE FORMAT=JSON SELECT …` 모두 진행) 다른 문장처럼 읽는다. 다른 서버의 `ANALYZE` 뒤에는 표가 오므로 형식이 없다.
 - **형식(서버가 그렇게 읽는 곳에서만).**
 
   | 형식 | 읽는 서버 | 판단 |
   |---|---|---|
   | `NEXT VALUE FOR 이름` | SQL Server, MariaDB(표준) | 모든 방언. PostgreSQL·Oracle·MySQL은 구문 오류라 다른 뜻이 없다 |
   | `nextval(…)`, `setval(…)`(따옴표 없음, `pg_catalog.` 붙은 꼴) | PostgreSQL, MariaDB | 함수 목록에 그 이름이 있는 방언(PostgreSQL과 그 위의 방언)과 MySQL 계열 방언(MariaDB도 씀, 실행 주석으로 안다) |
-  | `이름.NEXTVAL`(`스키마.이름.NEXTVAL`, `이름.NEXTVAL@링크`) | Oracle, MariaDB의 Oracle 모드 | 문장이 그 이름을 다른 곳에서 쓰지 않을 때. 쓰면 표나 별칭이고 NEXTVAL은 열이다(`SELECT c.nextval FROM 표 c`) |
+  | `이름.NEXTVAL`(`스키마.이름.NEXTVAL`, `이름.NEXTVAL@링크`) | Oracle, MariaDB의 Oracle 모드 | 그 이름이 문장의 표 자리에 서지 않을 때. 서면 표나 표 별칭이고 NEXTVAL은 열이다 |
+
+  - 표 자리(`getTablePositionNames`): FROM·JOIN·APPLY 뒤의 FROM 목록(같은 괄호 단계, WHERE·GROUP·ORDER·ON·UNION 같은 낱말까지)에서 표 이름의
+    마지막 부분과, 표나 파생 표 뒤의 별칭(`AS` 포함). CTE는 FROM에서 그 이름으로 쓰인다. 그래서 `SELECT c.nextval FROM 표 c`, `SELECT 표.nextval FROM 표`,
+    `스키마.표`를 쓴 꼴, 조인한 표, `FROM (SELECT 1 AS nextval) c`, `WITH c AS (…) SELECT c.nextval FROM c`는 보낸다.
+  - 이름이 열, 열 별칭, 스키마, 함수, 변수로만 쓰이면 표를 보여 주지 않으므로 시퀀스로 본다. Oracle에서 `SELECT s.NEXTVAL AS s FROM dual`,
+    `SELECT s.NEXTVAL s FROM dual`, `SELECT s.NEXTVAL, t.s FROM (…) t`, 변수 `s`가 있는 PL/SQL 블록의 `system.s.NEXTVAL`은 시퀀스를 진행한다.
 
   - 다른 스키마로 한정한 `nextval`·`setval`(PostgreSQL `스키마.nextval(…)`, MariaDB `db.nextval(…)`)은 사용자 함수라 보낸다. MariaDB에서 백틱으로
     감싼 `` `nextval`(…) ``도 저장 함수다.
@@ -1412,7 +1425,8 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   `IF … SELECT NEXT VALUE FOR s`, `INSERT INTO #t SELECT NEXT VALUE FOR s`, `SELECT NEXT VALUE FOR s AS n INTO #t`, `UPDATE #t SET n = NEXT VALUE FOR s`.
   PostgreSQL `SELECT nextval('s')`, `pg_catalog."nextval"('s')`, `setval('s', 100)`, `EXPLAIN ANALYZE SELECT nextval('s')`. MariaDB `NEXTVAL(s)`,
   `setval(s, 100)`, `ANALYZE SELECT NEXT VALUE FOR s`, `SET STATEMENT … FOR SELECT NEXT VALUE FOR s`. Oracle `SELECT s.NEXTVAL FROM dual`,
-  `s."NEXTVAL"`, PL/SQL 블록 안의 `s.NEXTVAL`. 서버가 이미 거절하는 PostgreSQL·MariaDB도 앱이 같은 글로 먼저 거절한다. 서버 거절은 그 뒤의 둘째 막이다.
+  `s."NEXTVAL"`, `SELECT s.NEXTVAL AS s FROM dual`, `q'[it's]'` 뒤의 `s.NEXTVAL`, PL/SQL 블록 안의 `s.NEXTVAL`. PostgreSQL `ARRAY[nextval('s')]`,
+  `E'it\'s'` 뒤의 `nextval('s')`. 서버가 이미 거절하는 PostgreSQL·MariaDB도 앱이 같은 글로 먼저 거절한다. 서버 거절은 그 뒤의 둘째 막이다.
 - **보내는 것.** 시퀀스를 읽는 문장, 문자열·주석·따옴표 이름 안의 낱말, 열이나 별칭 이름 `nextval`·`setval`, 다른 스키마의 같은 이름 사용자 함수,
   Oracle 사용자 함수 `setval(…)`, ANALYZE 없는 `EXPLAIN`, Oracle `EXPLAIN PLAN … FOR`.
 - **알려진 한계(글에 보이지 않는 것, 결정 2026-12-02대로 보냄).** `EXEC sp_sequence_get_range`, `EXEC('…')`, `sp_executesql`, 프로시저와
@@ -1421,8 +1435,8 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 - **두 가지로 읽히는 꼴.**
   - MySQL(시퀀스 없음)의 저장 함수 `nextval(…)`·`setval(…)`: MySQL과 MariaDB가 한 방언이라 MariaDB의 내장 함수로 읽어 거절한다. MySQL에서는 사용자
     함수 호출이다(결정 2026-12-02대로라면 보낼 것). `db.nextval(…)`로 한정하면 보낸다.
-  - 같은 문장에서 시퀀스 이름을 열이나 표 이름으로도 쓰면 `이름.NEXTVAL`을 열로 보아 보낸다(Oracle에서 실제로는 진행). T-SQL `OUTPUT inserted.nextval`,
-    PostgreSQL `excluded.nextval`처럼 정의 없이 쓰는 표 이름도 같다(이 문장들은 이미 거절).
+  - 표 자리가 아닌 이름의 열 `NEXTVAL`은 시퀀스로 보아 거절한다. PL/SQL 레코드의 필드(`r.nextval`, `r`이 `표%ROWTYPE` 변수), T-SQL `OUTPUT inserted.nextval`,
+    PostgreSQL `excluded.nextval`처럼 FROM 목록 없이 쓰는 이름이 그렇다(뒤의 둘은 이미 바꾸는 문장).
   - 첫 문장이 실행하지 않는 `EXPLAIN`이면 그 문장 전체를 보낸다. 스크립트는 `;`로 나눈 뒤 문장마다 판단하므로 `EXPLAIN …; SELECT nextval(…)`의
     둘째 문장은 거절한다.
 - **다른 것(바꾸지 않음).** Chromite Agent의 읽기 분류(`AgentSqlClassifier`)는 시퀀스 규칙이 없어 `SELECT nextval(…)`을 읽기로 본다. 쿼리 창의 위험한 문
@@ -1440,7 +1454,17 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 | PostgreSQL `nextval('s')`, `setval('s', 500)`, `pg_catalog."nextval"('s')` | 보냄, 서버 거절(25006), 값 그대로 | 거절 글, 보낸 것 없음, 값 그대로 |
 | MariaDB `NEXT VALUE FOR s`, `nextval(s)`, `ANALYZE SELECT NEXT VALUE FOR s` | 보냄, 서버 거절(1792), 값 그대로 | 거절 글, 보낸 것 없음, 값 그대로 |
 | Oracle `SELECT s.NEXTVAL FROM dual`, `"S"."NEXTVAL"` | 실행, 값 진행 | 거절 글, 보낸 것 없음, 값 그대로 |
-| 시퀀스·카탈로그 읽기, 열 `nextval`·`setval`, 문자열·주석·`$$…$$` 안의 낱말, 다른 스키마의 사용자 함수, `PREVIOUS VALUE FOR`, `EXPLAIN SELECT nextval(…)`, 시퀀스 없는 `#t` 스크립트 | 실행 | 실행 |
+| Oracle `SELECT s.NEXTVAL AS s FROM dual`, `SELECT q'[it's]' x, s.NEXTVAL FROM dual` | 실행, 값 진행 | 거절 글, 보낸 것 없음, 값 그대로 |
+| MariaDB `ANALYZE SELECT 1, nextval(s)`, `ANALYZE FORMAT=JSON SELECT 1, nextval(s)` | 보냄, 서버 거절(1792) | 거절 글, 보낸 것 없음, 값 그대로 |
+| PostgreSQL `SELECT ARRAY[nextval('s')]`, `SELECT E'it\'s' AS a, nextval('s')` | 보냄, 서버 거절(25006) | 거절 글, 보낸 것 없음, 값 그대로 |
+| 시퀀스·카탈로그 읽기, 열 `nextval`·`setval`, 문자열·주석·`$$…$$` 안의 낱말, 다른 스키마의 사용자 함수, `PREVIOUS VALUE FOR`, `EXPLAIN SELECT nextval(…)`, 시퀀스 없는 `#t` 스크립트, Oracle `SELECT c.nextval FROM 표 c`·`q'[x', s.NEXTVAL, ']'`, PostgreSQL `ARRAY['nextval(…)']` | 실행 | 실행 |
+
+- 읽기·쓰기 연결에서 서버가 하는 일: Oracle `SELECT s.NEXTVAL AS s FROM dual`, `SELECT s.NEXTVAL s FROM dual`, `SELECT s.NEXTVAL, t.s FROM (…) t`,
+  `SELECT system.s.NEXTVAL FROM dual`, 변수 `s`가 있는 블록의 `system.s.NEXTVAL`, `q'[it's]'`·`q'{…}'`·`nq'<…>'`·`q'!…!'`·`q'(…)'` 뒤의 `s.NEXTVAL`은
+  진행하고, `q'[x', s.NEXTVAL, ']'`는 문자열만 돌려준다. 변수 `s`로 `s.NEXTVAL`을 쓰면 PLS-00487, WHERE의 `s.CURRVAL`은 ORA-02287이다. `FROM 표 AS c`는
+  Oracle이 받지 않는다(ORA-03048). MariaDB `ANALYZE SELECT (NEXT VALUE FOR s)`, `ANALYZE SELECT 1, nextval(s)`, `ANALYZE SELECT * FROM (SELECT nextval(s) n) x`,
+  `ANALYZE FORMAT=JSON SELECT …`은 진행하고 `EXPLAIN FORMAT=JSON SELECT …`은 진행하지 않는다(읽기 전용 세션에서는 서버가 1792로 거절). PostgreSQL
+  `ARRAY[nextval('s')]`, `(ARRAY[1,2])[nextval('s')]`, `E'it\'s'`·`'C:\'` 뒤의 `nextval('s')`는 진행한다(`standard_conforming_strings` on).
 
 - 다른 길(조회 쿼리): SQL Server와 Oracle에서 시퀀스를 진행하는 글은 거절 글, 카탈로그를 읽는 글은 값 1개. 값은 그대로였다.
 - 읽기·쓰기 연결: 네 서버 모두 같은 진행 글이 실행되고 값이 진행됐다.
@@ -1449,10 +1473,11 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   `SET IDENTITY_INSERT`는 전처럼 거절한다.
 - 판단만의 비교(같은 글, 전·후 빌드): 앞 작업들의 줄 모음(머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄, 다른 방언 146줄, SQLite 방언 121줄, 블록 글
   126줄, 감싼 글 1104줄, 다른 방언 블록 9줄, `SELECT … INTO`·Service Broker 72줄, 실행 글 130줄, 세션에만 있는 개체 글 174줄, 별칭 글 28줄, 검토 글 57줄,
-  조인 힌트 글 14줄)과 이 변경의 글 193줄. 바뀐 줄은 93줄이고 모두 보냄에서 거절로 바뀌었다. 앞 모음에서는 `SELECT NEXT VALUE FOR 시퀀스` 한 줄이다.
-  이 변경의 글에서 바뀐 92줄은 모두 위 형식이 코드에 든 글이다. 대부분 그 서버에서 시퀀스를 진행하거나 값을 정한다. 서버가 그 자리나 그 형식을
-  오류로 받지 않는 글(SQL Server·Oracle의 WHERE·하위 쿼리·CTE·VALUES 자리, SQL Server·PostgreSQL `s.nextval`, PostgreSQL·Oracle·MySQL
-  `NEXT VALUE FOR`)도 거절 글이 된다. MySQL 사용자 함수 `nextval(1)`·`setval(1, 2)`는 위 "두 가지로 읽히는 꼴"이다.
+  조인 힌트 글 14줄)과 이 변경의 글 252줄. 바뀐 줄은 120줄이고 모두 보냄에서 거절로 바뀌었다. 앞 모음에서는 `SELECT NEXT VALUE FOR 시퀀스` 한 줄이다.
+  이 변경의 글에서 바뀐 119줄은 모두 위 형식이 코드에 든 글이다. 대부분 그 서버에서 시퀀스를 진행하거나 값을 정한다. 서버가 오류로 답하는 글
+  (SQL Server·Oracle의 WHERE·하위 쿼리·CTE·VALUES 자리, SQL Server·PostgreSQL `s.nextval`, PostgreSQL·Oracle·MySQL `NEXT VALUE FOR`, Oracle에서 변수로
+  쓴 `s.NEXTVAL`)도 거절 글이 된다. MySQL 사용자 함수 `nextval(1)`·`setval(1, 2)`와 PL/SQL 레코드 필드 `r.nextval`은 위 "두 가지로 읽히는 꼴"이다.
+  보내는 글(표 자리의 별칭·표 이름·파생 표·CTE·조인, 문자열·따옴표 이름·q 문자열·`E'…'` 안의 형식, ANALYZE 없는 EXPLAIN·DESCRIBE)은 전·후 모두 보낸다.
 - 시험 시퀀스, 표, 함수, 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
@@ -1720,6 +1745,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
 - 2026-12-13, 앱 변경 335 시퀀스(`chromite/readonly-sequence-advance`, 사용자 결정 2026-12-11): `SQLReadOnlyCheck.advancesSequence`가 코드로 시퀀스를
   진행하거나 값을 정하는 문장(`NEXT VALUE FOR`, PostgreSQL·MariaDB `nextval`·`setval`, `이름.NEXTVAL`)을 모든 자리에서 바꾸는 문장으로 봄. 세션에만 있는
-  개체만 쓰는 문장도 시퀀스를 진행하면 거절. MariaDB `ANALYZE SELECT`도 실행하는 문장으로 봄. 전에는 읽기 전용 SQL Server·Oracle에서 시퀀스가 진행됐다.
+  개체만 쓰는 문장도 시퀀스를 진행하면 거절. 코드는 방언의 나눔(`SQLPartitionScanner`)으로 읽고, `이름.NEXTVAL`은 그 이름이 표 자리에 설 때만 열로 봄.
+  실행하지 않는 머리는 ANALYZE 없는 EXPLAIN·DESCRIBE·DESC뿐. 전에는 읽기 전용 SQL Server·Oracle에서 시퀀스가 진행됐다.
   위 "시퀀스". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리,
   SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
