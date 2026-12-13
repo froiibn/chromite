@@ -88,6 +88,9 @@ import java.util.Map;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): getQueryHistory → getEditorHistory, runSelect를 runReadOnlySql로 합침, formatSql을 지움(모델이 직접 정리한다),
  *   MCP 힌트용 가장 높은 분류(runSql·runScript는 DANGEROUS까지)
  * - 2026-12-04 runReadOnlySql 주석에서 runSelect 호출이 여기로 온다는 말을 지움(26.2.0에서 별칭이 없어짐)
+ * - 2026-12-14 {@code runSql}·{@code runScript}의 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은
+ *   연결에서 방언 없이 WRITE로 정한 글({@code SELECT E'\'' AS a; DELETE FROM t --'})을 실행기가 연결한 뒤 DANGEROUS로 다시 정한다
+ *   (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -432,7 +435,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         if (!toolId.equals("runSql") && !toolId.equals("runScript")) {
             return context.getTool().getAccess();
         }
-        DBPDataSource dataSource = dataSourceOrNull(context);
+        DBPDataSource dataSource = context.getDataSource();
         AIToolAccess access = AIToolAccess.WRITE;
         for (String statement : statements(context, arguments, dataSource)) {
             access = access.max(AgentSqlClassifier.access(dataSource, statement));
@@ -511,6 +514,8 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         return sql == null ? List.of() : List.of(sql);
     }
 
+    // For the transaction check, not the class: it must not mark the call as decided without the data source (a closed
+    // connection has no agent transaction to end)
     @Nullable
     private static DBPDataSource dataSourceOrNull(@NotNull AIToolCallContext context) {
         DBPDataSourceContainer container = context.getConnection();

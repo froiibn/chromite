@@ -58,6 +58,8 @@ import java.util.Map;
  * - 2026-11-12 서버로 보내는 쿼리의 끝 {@code ;}를 쿼리 창의 파서 판단대로 남김(앱 변경 #87): Oracle PL/SQL 블록인 라이브러리 쿼리가
  *   {@code runSql}처럼 PLS-00103으로 실패했다 (docs/chromite/ai-agent.md "문장 끝의 구분자")
  * - 2026-11-15 MCP 힌트용 가장 높은 분류(runLibraryQuery는 DANGEROUS까지) (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
+ * - 2026-12-14 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은 연결에서 READ로 정한 쿼리를
+ *   실행기가 연결한 뒤 다시 정한다. 전에는 시퀀스를 진행하는 쿼리가 묻지 않고 실행됐다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -393,8 +395,7 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
             return AIToolAccess.READ;
         }
         LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
-        DBPDataSourceContainer container = context.getConnection();
-        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        DBPDataSource dataSource = context.getDataSource();
         String sql = AgentSqlClassifier.stripTrailingDelimiter(bind(item, AgentArgs.getJson(arguments, "parameters")).sql());
         return AgentSqlClassifier.classify(dataSource, sql).readOnly() ? AIToolAccess.READ : AgentSqlClassifier.access(dataSource, sql);
     }

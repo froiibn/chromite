@@ -90,6 +90,8 @@ import java.util.regex.Pattern;
  *   계획이 "must be terminated by a semi-colon"으로 실패했다 (docs/chromite/ai-agent.md "읽기 판정의 토큰 검사")
  * - 2026-11-15 hypopg가 없을 때의 안내가 changeSchema createIndex를 부름, MCP 힌트용 가장 높은 분류({@link #getHighestAccess})
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-14 {@code getActualPlan}의 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은 연결에서
+ *   READ로 정한 문장을 실행기가 연결한 뒤 다시 정하고, "단일 연결"의 거절도 그때 한다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -712,7 +714,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         }
         String sql = AgentArgs.getString(arguments, "sql");
         DBPDataSourceContainer container = context.getConnection();
-        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        DBPDataSource dataSource = context.getDataSource();
         if (sql != null) {
             // Refused before the user is asked to confirm a measured run
             requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));

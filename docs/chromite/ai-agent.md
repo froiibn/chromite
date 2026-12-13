@@ -43,7 +43,8 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
                                                    ▼
                                          AIToolExecutor (model.ai)
                        연결 찾기 → 접근 분류(정적 + 호출별) → 읽기 전용 연결 검사 → AIToolPolicy 판정
-                       → (CONFIRM이면) 확인 처리기 → 도구 실행 → 결과 크기 제한 → AIToolAuditLog 기록
+                       → (CONFIRM이면) 확인 처리기 → (데이터 소스 없이 분류했으면) 연결, 다시 분류, 올라갔으면 검사·판정·확인 다시
+                       → 도구 실행 → 결과 크기 제한 → AIToolAuditLog 기록
                                                    │
                                    com.seizia.chromite.ai.function 확장점
                                    (기존 3개 + 이 작업의 도구, 한 레지스트리)
@@ -190,7 +191,7 @@ value or the catalog reads it"이다.
   시퀀스 표 읽기), `nextval`이라는 이름의 열(`SELECT c.nextval FROM t c`), 문자열·주석 안의 글, 다른 스키마의 사용자 함수(`other.nextval('s')`).
 - **알려진 한계.** 글에 보이지 않는 진행(안에서 시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남는다. PostgreSQL·MariaDB의 읽기 전용
   트랜잭션은 그런 함수도 거절하지만, SQL Server·Oracle과 "단일 연결"의 공유 세션에서는 진행된다. 데이터 소스가 없을 때(연결하기 전의 정책 판정)는
-  판단을 묻지 못한다. MySQL에서 사용자 함수 `nextval(…)`은 MariaDB와 같은 방언이라 그 판단처럼 읽기가 아니다. MariaDB `SELECT PREVIOUS VALUE FOR s`는
+  판단을 묻지 못하므로, 실행기가 연결한 뒤 그 호출을 다시 분류하고 올라간 분류를 정책에 다시 보낸다(아래 "권한 분류를 정하는 때"). MySQL에서 사용자 함수 `nextval(…)`은 MariaDB와 같은 방언이라 그 판단처럼 읽기가 아니다. MariaDB `SELECT PREVIOUS VALUE FOR s`는
   읽는 형식이지만 해석하지 못해 전부터 읽기가 아니다.
 - **바뀌는 다른 답.** 진행하는 문장을 `runReadOnlySql`, `sampleRows`·`countRows`(`where`), `compareQueryResults`, `exportData`, `comparePlans`(`actual=true`),
   `createView`(`previewDdl`)는 INVALID로 거절한다. `getActualPlan`·`runLibraryQuery`는 WRITE로 확인을 받고, 읽기 전용 연결에서는 실행기가 READ_ONLY로,
@@ -419,6 +420,30 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 - 호출별 분류: 도구가 `AIToolAccessClassifier`를 구현하면 인수를 보고 더 높은 분류를 돌려줄 수 있다(정적 분류보다 낮아지지 않는다).
   예: `runSql`의 `SELECT`는 READ… 가 아니라 정적 WRITE 그대로다. `runSql`의 `DROP TABLE`은 DANGEROUS, `getActualPlan`의 `UPDATE`는 WRITE.
 - `writes`: `database`(기본), `file`, `none`. 연결의 읽기 전용 설정은 `database`만 막는다.
+
+### 권한 분류를 정하는 때 (2026-12-14, 앱 변경 339)
+
+**불변식: 도구 호출은 정책이 그 호출에 정한 분류보다 높게 실행되지 않는다. 정책이 정할 때 연결이 열려 있었든 아니든 같다.**
+
+- **왜 따로 정하나.** 모델이 쓴 SQL로 분류하는 도구(`runLibraryQuery`, `getActualPlan`, `runSql`·`runScript`)의 분류는 연결의 데이터 소스가 있어야
+  온전하다. `AgentSqlClassifier`는 데이터 소스로 글을 방언의 스크립트 파서로 나누고, 방언의 토크나이저로 맨 단어를 읽고, 문장 접두어를 떼고,
+  읽기·쓰기 전환과 다른 길의 읽기 전용 판단(위 "읽기 도구의 읽기·쓰기 전환", "읽기 판정과 다른 길의 판단")을 묻는다. 연결이 열리지 않았으면
+  데이터 소스가 없어 이것들을 건너뛰거나 기본 방언으로 읽으므로, 같은 글이 그때는 READ이고 연결한 뒤에는 WRITE(또는 WRITE가 DANGEROUS)일 수 있다.
+  도구는 실행기의 판정 뒤에 연결하고 그 데이터 소스로 실행 방식을 고르므로(`runLibraryQuery`는 읽기가 아니면 `NATIVE`, `getActualPlan`은 `ROLLBACK`,
+  `runScript`는 방언으로 나눈 문장을 하나씩), 전에는 READ로 자동 실행된 호출이 묻지 않고 쓰기를 실행했다.
+- **어디서 지키나.** 실행기(`AIToolExecutor`) 한 곳이다. 분류기(`AIToolAccessClassifier`)는 데이터 소스를 `AIToolCallContext.getDataSource()`로
+  받고, 문맥은 연결이 열리지 않아 데이터 소스가 없었던 것을 기억한다(`isDecidedWithoutDataSource`). 실행기는 그런 호출을 정책이 실행을 허락한 뒤
+  연결하고(도구가 처음 하는 일과 같음) 같은 분류기로 다시 분류한다. 분류가 올라갔으면 실행하지 않고 읽기 전용 연결 검사, 정책, 확인을 새 분류로
+  다시 지난다: 묻거나, 읽기 전용 연결이면 `READ_ONLY`, 운영 연결이면 `BLOCKED`, "단일 연결"에서 롤백에 기대는 `getActualPlan`이면 분류기의 거절
+  (`INVALID`)이다. 같거나 낮으면 처음 판정대로 실행한다. 도구 제공자는 데이터 소스를 문맥에서 받기만 하면 되고, 도구마다 다시 판정하지 않는다.
+- **연결하지 않은 연결이 하는 일.** 진짜 읽기(일반 `SELECT`, 읽는 라이브러리 쿼리)는 전처럼 묻지 않고 실행된다: 실행기가 연결하고, 다시 정한 분류도
+  READ다. 읽기가 아닌 글은 연결된 연결에서와 같은 분류로 묻거나 거절된다. 질문이 이미 있었던 호출(WRITE로 물은 `runScript`)이 연결 뒤 DANGEROUS로
+  올라가면 DANGEROUS로 한 번 더 묻는다. 거부·막힘·거절이면 아무것도 실행하지 않고, 연결은 열린 채 남는다(도구가 실행됐어도 열렸을 연결).
+  정책이 처음부터 막거나 사용자가 거부한 호출은 연결하지 않는다.
+- **분류가 데이터 소스를 묻지 않는 도구는 해당하지 않는다.** 정적 분류만 쓰는 도구, 인수 이름으로 정하는 `changeSchema`(작업 이름),
+  드라이버로 정하는 `backupDatabase`의 `writes`는 연결 상태와 상관없이 같은 분류다. 모델이 쓴 SQL을 받는 읽기 도구(`runReadOnlySql`, `sampleRows`,
+  `explainQuery`, `comparePlans` 등)는 정적 READ이고, 연결한 뒤 데이터 소스로 `requireReadOnly`를 해 읽기가 아니면 실행 전에 거절한다.
+  `getEditorHistory`·`cancelQuery`처럼 연결 인수를 쓰지만 분류가 데이터 소스를 묻지 않는 도구는 이 때문에 연결하지 않는다.
 
 ### 설정과 판정 순서
 
@@ -2448,6 +2473,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-14 연결하지 않은 연결에서 데이터 소스 없이 정한 분류를 실행기가 연결한 뒤 다시 정함(앱 변경 339, `chromite/agent-policy-before-connect`):
+  위 "권한 분류를 정하는 때". 전에는 `runLibraryQuery`·`getActualPlan`이 연결하기 전에 READ(자동 실행)로 판정된 뒤 도구 안에서 연결해, 시퀀스를 진행하는
+  문장, 두 문장 글, 방언의 토크나이저로만 보이는 `FOR UPDATE`·`DELETE`를 묻지 않고 실행했고(`NATIVE`·`ROLLBACK`), `runScript`는 그런 `DELETE`를
+  WRITE로 한 번 물었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: `runLibraryQuery`, `getActualPlan`, `runSql`·`runScript`의 연결하지 않은
+  연결에서의 판정과 확인 수, 실행기를 지나는 모든 도구의 확인 흐름)
 - 2026-12-13 읽기 판정이 다른 길의 읽기 전용 판단 `SQLReadOnlyCheck.hasWritingStatement`를 물음(앱 변경 337, `chromite/agent-read-sequence-advance`):
   위 "읽기 판정과 다른 길의 판단". 전에는 시퀀스를 진행하는 `SELECT`가 읽기라 SQL Server·Oracle의 읽기 전용 연결과 "단일 연결" 연결에서 읽기 도구가
   확인 없이 시퀀스를 진행했다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모델이 쓴 SQL을 받는 읽기 도구 `runReadOnlySql`, `sampleRows`,

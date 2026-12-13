@@ -28,11 +28,15 @@ import java.util.Map;
  *
  * 설계: {@code runSql}의 {@code DROP}, 읽기 전용이 아닌 쿼리의 실제 계획처럼 같은 도구라도 인수에 따라 위험도가 다르다.
  * 정적 분류를 가장 높은 쪽으로 두면 읽기 호출도 매번 확인을 받아 쓸모가 없어지므로, 호출마다 올리는 방식을 택했다.
+ * 연결의 데이터 소스(방언, 읽기 전용 판단)로 정하는 분류는 그것을 {@link AIToolCallContext#getDataSource}로 받는다. 연결이 열리지 않았을 때
+ * 정한 분류는 실행기가 연결한 뒤 다시 묻고, 올라갔으면 그 호출을 정책에 다시 보낸다(docs/chromite/ai-agent.md "권한 분류를 정하는 때").
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "분류")
  * - 2026-11-15 {@link #getHighestAccess}: 호출 전에 알아야 하는 곳(MCP {@code tools/list}의 readOnlyHint·destructiveHint)이 호출별 분류 도구에
  *   보수적인 값을 쓰게 (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
+ * - 2026-12-14 데이터 소스는 {@link AIToolCallContext#getDataSource}로 받음: 연결하기 전에 정한 분류를 실행기가 연결한 뒤 다시 정한다
+ *   (앱 변경 339, docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  */
 public interface AIToolAccessClassifier {
 
