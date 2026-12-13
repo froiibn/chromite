@@ -92,7 +92,8 @@ import java.util.Set;
  *     하위 쿼리, CTE, VALUES, 창 함수의 ORDER BY, 첫 문장 뒤와 T-SQL 블록·조건 안, 세션에만 있는 개체만 쓰는 문장)를 덮는다. 형식은 서버가
  *     그렇게 읽는 곳에서만 판단한다: {@code NEXT VALUE FOR 이름}(어느 방언에서도 다른 뜻이 없다), 함수 {@code nextval(…)}·{@code setval(…)}
  *     (함수 목록에 그 이름이 있는 방언과, MariaDB도 쓰는 MySQL 계열 방언: 실행 주석으로 안다), 의사 열 {@code 이름.NEXTVAL}(그 이름이 문장의
- *     표 자리, 곧 FROM 목록의 표 이름이나 별칭에 설 때만 표나 별칭이고 NEXTVAL은 열이다. 열·열 별칭·스키마·함수·변수 이름으로만 쓰이면
+ *     표 자리, 곧 쿼리가 서는 자리(문장 단계나 SELECT·WITH로 시작하는 괄호)의 FROM 목록에서 표 이름이나 별칭에 설 때만 표나 별칭이고 NEXTVAL은
+ *     열이다. 함수 안의 FROM({@code EXTRACT(YEAR FROM x)})과 {@code IS DISTINCT FROM} 뒤는 식이다. 열·열 별칭·스키마·함수·변수 이름으로만 쓰이면
  *     표를 보여 주지 않으므로 시퀀스로 본다). 무엇이 코드인지는 방언 자신의 읽기({@link SQLPartitionScanner}, 편집기와 스크립트 파서가 쓰는
  *     나눔)로 정한다: 방언의 문자열·따옴표 이름 문자와 이스케이프 문자, 주석, 방언 규칙(Oracle {@code q'[…]'}, PostgreSQL {@code E'…'}·
  *     {@code $$…$$}). 방언이 따옴표로 쓰지 않는 문자(PostgreSQL의 {@code [})는 코드다. ANALYZE 없는 EXPLAIN·DESCRIBE·DESC는 실행하지
@@ -310,11 +311,22 @@ public final class SQLReadOnlyCheck {
     // The token advancesSequence reads for a string: it separates the words around it and is no name
     private static final CodeToken STRING_TOKEN = new CodeToken("'", false, false); //$NON-NLS-1$
 
-    // The words after which a FROM list's tables and aliases stand, and the words that end the list (getTablePositionNames)
+    // The words after which a FROM list's tables and aliases stand, and the words that end the list (getTablePositionNames).
+    // OF (Oracle AS OF, T-SQL FOR SYSTEM_TIME AS OF) and VERSIONS start an expression of the table, not another table
     private static final Set<String> TABLE_LIST_START_WORDS = Set.of("FROM", "JOIN", "APPLY"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     private static final Set<String> TABLE_LIST_END_WORDS = Set.of(
         "WHERE", "GROUP", "ORDER", "HAVING", "UNION", "INTERSECT", "EXCEPT", "MINUS", "CONNECT", "START", "WINDOW", "LIMIT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
-        "OFFSET", "FETCH", "FOR", "ON", "SELECT", "SET", "VALUES", "RETURNING", "QUALIFY", "MODEL", "OPTION", "INTO"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+        "OFFSET", "FETCH", "FOR", "ON", "SELECT", "SET", "VALUES", "RETURNING", "QUALIFY", "MODEL", "OPTION", "INTO", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
+        "OF", "VERSIONS"); //$NON-NLS-1$ //$NON-NLS-2$
+    // The words that stand between the tables of a FROM list (joins, table options): never a table or an alias there. Not
+    // counting one only refuses more: a table of such a name would make its NEXTVAL column refused
+    private static final Set<String> TABLE_LIST_KEYWORDS = Set.of(
+        "AS", "LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "NATURAL", "LATERAL", "ONLY", "SAMPLE", "BLOCK", "SEED", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$ //$NON-NLS-13$
+        "TABLESAMPLE", "REPEATABLE", "PARTITION", "USE", "FORCE", "IGNORE", "INDEX", "KEY", "STRAIGHT_JOIN", "TABLE", "WITH", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
+        "ORDINALITY", "PIVOT", "UNPIVOT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    // The words that start a query: a parenthesis level that starts with one of them (or with another parenthesis of such a
+    // level) holds a query, where FROM opens a table list
+    private static final Set<String> QUERY_START_WORDS = Set.of("SELECT", "WITH"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /**
      * A statement and its offset in the text the elements were split from.
@@ -628,29 +640,41 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The names that stand in a table position of the statement (compared as {@link #getComparedName}): in a FROM list (after
-     * FROM, JOIN, APPLY, until a word that ends the list, at the same parenthesis level) the last part of a table name and the
-     * alias after a table or a derived table; a CTE is used there by its name too. Parts followed by a dot (schemas) and
-     * function names (followed by a parenthesis) are not tables. The targets of UPDATE, DELETE, INSERT and MERGE are not
-     * looked for: those statements are already changes.
+     * The names that stand in a table position of the statement (compared as {@link #getComparedName}): in a FROM list the
+     * last part of a table name and the alias after a table or a derived table; a CTE is used there by its name too.
+     * A FROM list starts after FROM, JOIN or APPLY only where a query stands: at the statement level, or in a parenthesis level
+     * that holds a query ({@link #opensQuery}). The FROM inside a function call ({@code EXTRACT(YEAR FROM x)},
+     * {@code TRIM(' ' FROM x)}, {@code SUBSTRING(x FROM 1)}) and of {@code IS [NOT] DISTINCT FROM} is followed by an
+     * expression, not a table. The list ends at a word of {@link #TABLE_LIST_END_WORDS} or at the end of its parenthesis
+     * level. Parts followed by a dot (schemas), function names (followed by a parenthesis) and the join and option words
+     * ({@link #TABLE_LIST_KEYWORDS}) are not tables. The targets of UPDATE, DELETE, INSERT and MERGE are not looked for:
+     * those statements are already changes.
      */
     @NotNull
     private static Set<String> getTablePositionNames(@NotNull List<CodeToken> tokens, @NotNull DBPIdentifierCase unquotedCase) {
         Set<String> names = new HashSet<>();
-        Deque<Boolean> outerLists = new ArrayDeque<>();
+        // Per open parenthesis level: whether the level outside it was in a table list and held a query
+        Deque<boolean[]> outerLevels = new ArrayDeque<>();
         boolean tableList = false;
+        boolean query = true;
         for (int k = 0; k < tokens.size(); k++) {
             CodeToken token = tokens.get(k);
             if (!token.name()) {
                 switch (token.text()) {
                     case "(" -> { //$NON-NLS-1$
-                        outerLists.push(tableList);
+                        outerLevels.push(new boolean[]{tableList, query});
                         tableList = false;
+                        query = opensQuery(tokens, k);
                     }
-                    case ")" -> tableList = !outerLists.isEmpty() && outerLists.pop(); //$NON-NLS-1$
+                    case ")" -> { //$NON-NLS-1$
+                        boolean[] outer = outerLevels.isEmpty() ? new boolean[]{false, true} : outerLevels.pop();
+                        tableList = outer[0];
+                        query = outer[1];
+                    }
                     case ";" -> { //$NON-NLS-1$
-                        outerLists.clear();
+                        outerLevels.clear();
                         tableList = false;
+                        query = true;
                     }
                     default -> {
                     }
@@ -660,11 +684,14 @@ public final class SQLReadOnlyCheck {
             if (!token.quoted()) {
                 String word = token.text().toUpperCase(Locale.ENGLISH);
                 if (TABLE_LIST_START_WORDS.contains(word)) {
-                    tableList = true;
+                    tableList = query && !(k >= 1 && isKeyword(tokens.get(k - 1), "DISTINCT")); //$NON-NLS-1$
                     continue;
                 }
                 if (TABLE_LIST_END_WORDS.contains(word)) {
                     tableList = false;
+                    continue;
+                }
+                if (TABLE_LIST_KEYWORDS.contains(word)) {
                     continue;
                 }
             }
@@ -674,6 +701,20 @@ public final class SQLReadOnlyCheck {
             }
         }
         return names;
+    }
+
+    /**
+     * Whether the parenthesis at token {@code k} opens a level that holds a query: the first token inside it, after any
+     * further opening parentheses, is a word of {@link #QUERY_START_WORDS} ({@code (SELECT …)}, {@code ((SELECT …) UNION …)},
+     * {@code (WITH …)}). A function's arguments and a column list start otherwise.
+     */
+    private static boolean opensQuery(@NotNull List<CodeToken> tokens, int k) {
+        int i = k + 1;
+        while (i < tokens.size() && !tokens.get(i).name() && tokens.get(i).text().equals("(")) { //$NON-NLS-1$
+            i++;
+        }
+        return i < tokens.size() && tokens.get(i).name() && !tokens.get(i).quoted()
+            && QUERY_START_WORDS.contains(tokens.get(i).text().toUpperCase(Locale.ENGLISH));
     }
 
     /**
