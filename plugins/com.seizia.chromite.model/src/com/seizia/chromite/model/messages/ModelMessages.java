@@ -37,6 +37,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-sql-exec-safety.md "시작 쿼리의 읽기 전용 거절")
  * - 2026-12-08 직접 입력한 COMMIT·END가 중단된 트랜잭션을 끝냈을 때 그 문장의 메시지(model_jdbc_aborted_transaction_rolled_back) 추가
  *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
+ * - 2026-12-13 결과 집합을 편집할 수 없는 연결 쪽 이유(result_set_read_only_*) 추가: 결과 뷰어의 읽기 전용 줄에 보이는
+ *   {@code DBExecUtils.getResultSetReadOnlyStatus}의 문구 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -189,6 +191,11 @@ public class ModelMessages extends NLS {
     public static String jdbc_content_view_error_message_hint;
 
     public static String no_corresponding_table_column_text;
+
+    public static String result_set_read_only_no_connection;
+    public static String result_set_read_only_connection;
+    public static String result_set_read_only_data;
+    public static String result_set_read_only_edit_restricted;
 
     public static String dialog_user_password_change_label;
     public static String dialog_user_password_change_question_label;

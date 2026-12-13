@@ -94,6 +94,8 @@ import java.util.*;
  *   {@link #isExecutionCanceled}는 누구의 취소인지 모른다: 여러 드라이버가 문장 시간 초과·다른 세션의 취소를 사용자의 취소와 같은
  *   오류로 알린다. 사용자의 취소인지는 취소를 요청했는지 아는 쪽(모니터, 진행 창)이 정한다 (앱 변경 #169,
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-13 {@link #getResultSetReadOnlyStatus}: 이유 문구를 {@code ModelMessages}에서 가져온다. 결과 뷰어의 읽기 전용 줄에
+ *   그대로 보이는 화면 문구라 한국어 화면에 영어 이유가 섞였다 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
  */
 public class DBExecUtils {
 
@@ -1240,21 +1242,24 @@ public class DBExecUtils {
 
     /**
      * Gets read-only status for a result set.
+     *
+     * @return null if the connection allows editing its results, otherwise the reason in the UI language: result viewers
+     * show it on their read-only line ("read-only: …")
      */
     @Nullable
     public static String getResultSetReadOnlyStatus(@Nullable DBPDataSourceContainer container) {
         DBPDataSource dataSource = container == null ? null : container.getDataSource();
         if (dataSource == null || !container.isConnected()) {
-            return "No connection to database";
+            return ModelMessages.result_set_read_only_no_connection;
         }
         if (container.isConnectionReadOnly()) {
-            return "Connection is in read-only state";
+            return ModelMessages.result_set_read_only_connection;
         }
         if (dataSource.getInfo().isReadOnlyData()) {
-            return "Read-only data container";
+            return ModelMessages.result_set_read_only_data;
         }
         if (!container.hasModifyPermission(DBPDataSourcePermission.PERMISSION_EDIT_DATA)) {
-            return "Data edit restricted";
+            return ModelMessages.result_set_read_only_edit_restricted;
         }
         return null;
     }
