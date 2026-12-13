@@ -28,6 +28,7 @@ import com.seizia.chromite.model.sql.semantics.SQLObjectOperationRecognizer;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -65,10 +66,20 @@ import java.util.Set;
  *     따옴표 없는 이름이 될 수 없는 쓰는 문장의 첫 낱말뿐이고, 함수 호출·{@code FOR UPDATE}·{@code MERGE JOIN} 힌트·한정 이름의 일부는 빼므로 읽는 글은
  *     그대로다. 블록과 조건({@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, IF … ELSE, WHILE, 레이블)의 낱말은 머리가 아니고 훑기를 멈추지도
  *     않아, 그 안과 그 뒤의 문장도 블록 밖에서 첫 문장 뒤에 쓴 문장과 같은 머리로 판단한다(사용자 결정 2026-12-12). 판단이 따로 있지 않고
- *     같은 훑기 하나다. 그 머리 판단에는 첫 문장이 아닌 자리의 {@code SELECT … INTO 표}({@link #isSelectIntoTable})와 Service Broker 문장
- *     ({@link #isServiceBrokerStatement})도 든다. 세션에만 있는 {@code #임시 표}로의 {@code SELECT … INTO}는 그 자리에서 보낸다(읽는 스크립트가
- *     중간 결과를 담음). 문자열은 보지 않으므로 {@code EXEC('…')}, {@code sp_executesql}, 프로시저 호출은 블록 안에서도 보낸다(결정 2026-12-02).
- *     다른 방언은 구분자가 있어야 해 바뀌지 않고, 그 블록(PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC})은 그대로 보낸다.</li>
+ *     같은 훑기 하나다. 그 머리 판단에는 첫 문장이 아닌 자리의 {@code SELECT … INTO}({@link #selectIntoTarget}), 모든 INTO의 대상
+ *     ({@code OUTPUT … INTO}), 괄호 안의 쓰는 문장({@code INSERT … SELECT … FROM (DELETE … OUTPUT …) d}), Service Broker 문장
+ *     ({@link #isServiceBrokerStatement})도 든다. 문자열은 보지 않으므로 {@code EXEC('…')}, {@code sp_executesql}, 프로시저 호출은 블록 안에서도
+ *     보낸다(결정 2026-12-02). 다른 방언은 구분자가 있어야 해 바뀌지 않고, 그 블록(PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC})은 그대로 보낸다.</li>
+ *     <li>T-SQL에서 세션에만 있는 개체만 쓰는 문장은 바꾸는 문장이 아니다({@link #writesOnlySessionLocal}, 사용자 결정 2026-12-13): 로컬 임시 표
+ *     ({@code #t}, 대괄호·따옴표 이름, 서버가 무시하는 데이터베이스·스키마가 붙은 {@code tempdb..#t}·{@code dbo.#t})와 표 변수({@code @t})에 쓰는
+ *     CREATE·ALTER·TRUNCATE·DROP TABLE, INSERT, UPDATE, DELETE, MERGE, {@code SELECT … INTO}. 읽는 스크립트가 중간 결과를 담는 곳이고 다른 세션은
+ *     보지 못한다. 규칙은 쓰는 개체에 대한 하나이고, 판단이 문장을 보는 두 자리(첫 문장, 첫 문장 뒤와 블록·조건 안의 머리)가 같은 규칙을 부른다.
+ *     전역 임시 표({@code ##t})와 그 밖의 표, 글 안에서 별칭이나 CTE 이름으로도 정의된 {@code #} 이름({@link #getRedefinedNames}: T-SQL은 별칭과
+ *     CTE 이름도 {@code #}로 시작할 수 있고 {@code UPDATE #x … FROM 표 #x}는 그 표를 바꾼다), 별칭으로 쓴 대상({@code UPDATE a … FROM #t a})은
+ *     그대로 판단한다. {@code #} 이름은 글이 표를 가리킨다고 보여 주는 자리(예약어 FROM·JOIN·INTO 등, CROSS·OUTER 뒤의 APPLY, MERGE 문장
+ *     대상 뒤의 USING(힌트 {@code MERGE JOIN}은 아님, {@link #isMergeStatement}), 쉼표, 여는 괄호, {@code TOP (n) [PERCENT]} 뒤)에서만 표를 가리키고, 그 밖의 자리에서는 별칭·CTE를 정의한다고 본다: 예약어가 아닌
+ *     APPLY·USING은 표 이름이 될 수 있고({@code … FROM apply #x}) 문자열 뒤에도 별칭이 온다. 애매하면 거절한다.
+ *     다른 방언은 이름으로 임시 표를 알 수 없어 바뀌지 않는다.</li>
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스나 서버 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행
  *     계획만 쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN, T-SQL {@code UPDATE STATISTICS})은 보낸다. 세션 설정(SET, USE, ALTER SESSION)도
  *     보낸다. 다른 세션이 보는 서버의 것을 바꾸는 명령(KILL, CHECKPOINT, FLUSH, 복제, 백업·복원, 플러그인, 다른 세션의 준비된 트랜잭션)은
@@ -127,11 +138,17 @@ import java.util.Set;
  *   FLUSH는 STATISTICS가 아닐 때만(Exasol {@code FLUSH STATISTICS}는 통계만),
  *   CHECK는 {@code FOR UPGRADE} 짝일 때만({@code CHECK TABLE upgrade}), DBCC 인자는 둘째부터 봄({@code DBCC CHECKTABLE(clear)})
  * - 2026-12-12 {@link #hasWritingNextHead}가 T-SQL 블록과 조건(BEGIN, IF, WHILE)에서 훑기를 멈추지 않고, 첫 문장이 아닌 자리의
- *   {@code SELECT … INTO 표}(전역 {@code ##t} 포함, {@code #t} 제외, {@link #isSelectIntoTable})와 Service Broker 꼴({@code SEND ON CONVERSATION},
+ *   {@code SELECT … INTO 표}(전역 {@code ##t} 포함, {@link #selectIntoTarget})와 Service Broker 꼴({@code SEND ON CONVERSATION},
  *   {@code MOVE}·{@code END CONVERSATION}, {@code RECEIVE * FROM}·{@code TOP (n)}·{@code @v =}, {@link #isServiceBrokerStatement})도 머리로 판단.
  *   {@code IF 1 = 1 INSERT …}, {@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, WHILE 안의 쓰기와 그런 블록 뒤의 문장이 읽기 전용 SQL Server
  *   연결에서 실행·커밋됐고 {@code IF 1 = 1 SELECT … INTO t}가 표를 만들었다(앱 변경 320 셋째, 사용자 결정 2026-12-12,
  *   docs/chromite/swing-sql-exec-safety.md "T-SQL 블록과 조건 안의 문장")
+ * - 2026-12-13 {@link #writesOnlySessionLocal}: T-SQL에서 로컬 임시 표와 표 변수만 쓰는 문장을 모든 자리에서 보냄(사용자 결정 2026-12-13).
+ *   첫 문장이 아닌 자리에만 있던 {@code SELECT … INTO #t} 예외는 이 규칙의 한 경우가 되어 지움. 첫 문장 뒤 판단은
+ *   모든 INTO의 대상과 괄호 안의 쓰는 문장도 보고, MERGE의 {@code THEN} 뒤 동작(표 이름 없는 {@link #isMergeAction})과
+ *   {@code MERGE UNION} 힌트는 머리로 보지 않음. {@code #} 이름은 표를 가리킨다고 보이는 자리에서만 표로 봄({@link #getRedefinedNames}). 읽기 전용
+ *   SQL Server 연결에서 {@code #t}·{@code @t}에 중간 결과를 담는 스크립트가 거절됐다(앱 변경 334, docs/chromite/swing-sql-exec-safety.md
+ *   "세션에만 있는 개체")
  */
 public final class SQLReadOnlyCheck {
 
@@ -160,14 +177,28 @@ public final class SQLReadOnlyCheck {
     // and that T-SQL reserves, so no unquoted name or alias can be one of them: at the top level after the first word, also
     // inside blocks and conditions, they start a statement (hasWritingNextStatement). DISABLE and ENABLE are not reserved, but
     // they count only before the reserved TRIGGER; SEND, RECEIVE, MOVE and END only in the Service Broker forms that no
-    // alias can be followed by (isServiceBrokerStatement). SELECT counts only with INTO a table (isSelectIntoTable).
+    // alias can be followed by (isServiceBrokerStatement). SELECT counts only with an INTO clause (selectIntoTarget).
     // UPDATE STATISTICS, RESTORE HEADERONLY and reading DBCC sub-commands start there too but are not changes
     private static final Set<String> TSQL_WRITING_HEADS = Set.of(
         "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "DROP", "ALTER", "BULK", "SET", "DISABLE", "ENABLE", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$ //$NON-NLS-12$
         "GRANT", "REVOKE", "DENY", "BACKUP", "RESTORE", "RECONFIGURE", "SHUTDOWN", "KILL", "CHECKPOINT", "DBCC", "WRITETEXT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
         "UPDATETEXT", "ADD", "SELECT", "SEND", "RECEIVE", "MOVE", "END"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
 
-    // T-SQL words that end the select list of a SELECT, where its INTO clause stands (isSelectIntoTable); the next SELECT is
+    // T-SQL statements that write rows; one of them right after an opening parenthesis is a statement too (SQL Server reads
+    // INSERT … SELECT … FROM (DELETE … OUTPUT …) AS d, hasWritingNextHead)
+    private static final Set<String> TSQL_ROW_WRITING_HEADS = Set.of("INSERT", "UPDATE", "DELETE", "MERGE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+    // Reserved T-SQL words after which a name refers to a table instead of defining an alias or a CTE
+    // (isTableReferencePosition; SQL Server 2022 refuses each of them as a table name)
+    private static final Set<String> TSQL_TABLE_REFERENCE_WORDS = Set.of(
+        "FROM", "JOIN", "UPDATE", "DELETE", "INSERT", "INTO", "MERGE", "TABLE", "EXISTS", "ON", "STATISTICS", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
+        "IDENTITY_INSERT"); //$NON-NLS-1$
+
+    // SQL Server reads a local temporary table also with a database and a schema before it (it ignores them) and refuses
+    // more parts (sessionLocalNameEnd)
+    private static final int MAX_SESSION_LOCAL_NAME_PARTS = 3;
+
+    // T-SQL words that end the select list of a SELECT, where its INTO clause stands (selectIntoTarget); the next SELECT is
     // another statement or a branch of a UNION and is judged by itself
     private static final Set<String> TSQL_SELECT_LIST_END_WORDS = Set.of(
         "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "EXCEPT", "INTERSECT", "OPTION", "FOR", "SELECT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$ //$NON-NLS-10$ //$NON-NLS-11$
@@ -473,16 +504,35 @@ public final class SQLReadOnlyCheck {
      * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}),
      * and the statement after MariaDB {@code SET STATEMENT … FOR} when it does ({@link #hasWritingSetStatementTarget}).
      * All of them judge the statement as the server runs it ({@link #getExecutedQuery}): the content of a comment the server
-     * runs is statement text. In the T-SQL family the statements inside blocks and conditions count too.
+     * runs is statement text. In the T-SQL family the statements inside blocks and conditions count too, and a statement
+     * that writes only objects of the session ({@link #writesOnlySessionLocal}) is not a change, wherever it stands.
      * Statements none of these classify (procedure calls, dynamic SQL, blocks of other dialects, statements of other kinds)
      * go to the server, which then decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         SQLQuery executed = getExecutedQuery(dataSource, query);
-        return executed.isMutatingStatement() || executed.isTruncate() || isDropStatement(dataSource, syntaxManager, executed)
-            || isPermissionStatement(dataSource, executed) || isUntypedWriting(dataSource, executed)
-            || hasWritingNextStatement(dataSource, executed) || hasWritingSetStatementTarget(dataSource, syntaxManager, executed)
-            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dataSource.getSQLDialect(), syntaxManager, executed).isEmpty();
+        return isWritingFirstStatement(dataSource, syntaxManager, executed) || hasWritingNextStatement(dataSource, executed)
+            || hasWritingSetStatementTarget(dataSource, syntaxManager, executed);
+    }
+
+    /**
+     * The judgements of the statement the parsers read (the first one of a T-SQL text): a T-SQL statement that writes only
+     * objects of the session ({@link #writesOnlySessionLocal}) is none of them, whatever type the parser gave it.
+     */
+    private static boolean isWritingFirstStatement(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull SQLQuery query
+    ) {
+        SQLDialect dialect = dataSource.getSQLDialect();
+        String text = query.getText();
+        if (isTransactSql(dialect)
+            && writesOnlySessionLocal(text, dialect.getStatementPrefixLength(text), 0, getRedefinedNames(text))) {
+            return false;
+        }
+        return query.isMutatingStatement() || query.isTruncate() || isDropStatement(dataSource, syntaxManager, query)
+            || isPermissionStatement(dataSource, query) || isUntypedWriting(dataSource, query)
+            || !SQLObjectOperationRecognizer.recognizeAll(dataSource, dialect, syntaxManager, query).isEmpty();
     }
 
     /**
@@ -706,9 +756,11 @@ public final class SQLReadOnlyCheck {
      *     <li>COPY whose direction word at the top level (outside parentheses) is FROM (PostgreSQL loads rows); COPY … TO reads;</li>
      *     <li>WITH: the head of the statement after the CTE list, or the head of a CTE body (PostgreSQL data-changing CTE),
      *     judged by the same rule. A reading CTE has SELECT (or VALUES, a nested reading WITH) in both places;</li>
-     *     <li>in T-SQL, SELECT with INTO a table other sessions see ({@link #isSelectIntoTable}). The parser types a first
-     *     {@code SELECT … INTO} itself; this one is for the statements {@link #hasWritingNextStatement} finds after it.</li>
+     *     <li>in T-SQL, SELECT with an INTO clause ({@link #selectIntoTarget}). The parser types a first {@code SELECT … INTO}
+     *     itself; this one is for the statements {@link #hasWritingNextStatement} finds after it.</li>
      * </ul>
+     * A T-SQL statement that writes only objects of the session is set apart before this judgement, by the callers that see
+     * where a statement starts ({@link #isWritingFirstStatement}, {@link #hasWritingNextHead}): {@link #writesOnlySessionLocal}.
      * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER SESSION) are not
      * changes here and still go to the server (user decision 2026-12-02; the statements inside a T-SQL block are judged by
      * {@link #hasWritingNextStatement}), and so do statements that only lock or only
@@ -762,7 +814,7 @@ public final class SQLReadOnlyCheck {
                 yield direction >= 0 && nextWord(text, direction).equals("FROM"); //$NON-NLS-1$
             }
             case "WITH" -> isWritingWith(text, end, nesting, transactSql); //$NON-NLS-1$
-            case "SELECT" -> transactSql && isSelectIntoTable(text, end); //$NON-NLS-1$
+            case "SELECT" -> transactSql && selectIntoTarget(text, end) >= 0; //$NON-NLS-1$
             default -> false;
         };
     }
@@ -994,11 +1046,26 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * The CTE list of a WITH from {@code from} on: each body is the parenthesis after AS (or after MATERIALIZED), and the
-     * statement proper is the first word at the top level after a closed parenthesis that is not followed by a comma or AS
-     * (a column list is followed by AS). Strings, quoted names and comments are skipped.
+     * A WITH whose CTE bodies or statement proper ({@link #getCteStatementStart}) start with a writing head.
      */
     private static boolean isWritingWith(@NotNull String text, int from, int nesting, boolean transactSql) {
+        List<Integer> bodies = new ArrayList<>();
+        int statement = getCteStatementStart(text, from, bodies);
+        for (int body : bodies) {
+            if (isWritingHead(text, body, nesting + 1, transactSql)) {
+                return true;
+            }
+        }
+        return statement >= 0 && isWritingHead(text, statement, nesting + 1, transactSql);
+    }
+
+    /**
+     * The CTE list of a WITH from {@code from} on: each body is the parenthesis after AS (or after MATERIALIZED), and the
+     * statement proper is the first word at the top level after a closed parenthesis that is not followed by a comma or AS
+     * (a column list is followed by AS). Strings, quoted names and comments are skipped. Returns where the statement proper
+     * starts, or -1 when the list is not closed by one; the start of each body read until then goes to {@code bodies}.
+     */
+    private static int getCteStatementStart(@NotNull String text, int from, @Nullable List<Integer> bodies) {
         int depth = 0;
         boolean afterClose = false;
         String lastTopWord = ""; //$NON-NLS-1$
@@ -1011,9 +1078,8 @@ public final class SQLReadOnlyCheck {
             }
             char c = text.charAt(i);
             if (c == '(') {
-                if (depth == 0 && (lastTopWord.equals("AS") || lastTopWord.equals("MATERIALIZED")) //$NON-NLS-1$ //$NON-NLS-2$
-                    && isWritingHead(text, i + 1, nesting + 1, transactSql)) {
-                    return true;
+                if (bodies != null && depth == 0 && (lastTopWord.equals("AS") || lastTopWord.equals("MATERIALIZED"))) { //$NON-NLS-1$ //$NON-NLS-2$
+                    bodies.add(i + 1);
                 }
                 depth++;
                 afterClose = false;
@@ -1021,7 +1087,7 @@ public final class SQLReadOnlyCheck {
             } else if (c == ')') {
                 depth--;
                 if (depth < 0) {
-                    return false;
+                    return -1;
                 }
                 afterClose = depth == 0;
                 i++;
@@ -1032,7 +1098,7 @@ public final class SQLReadOnlyCheck {
                 if (depth == 0) {
                     String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
                     if (afterClose && !word.equals("AS")) { //$NON-NLS-1$
-                        return isWritingHead(text, i, nesting + 1, transactSql);
+                        return i;
                     }
                     lastTopWord = word;
                     afterClose = false;
@@ -1046,7 +1112,7 @@ public final class SQLReadOnlyCheck {
                 i++;
             }
         }
-        return false;
+        return -1;
     }
 
     /**
@@ -1076,12 +1142,19 @@ public final class SQLReadOnlyCheck {
      * <ul>
      *     <li>a function call, the word before an opening parenthesis ({@code UPDATE(col)} in a trigger);</li>
      *     <li>a word right after FOR (cursor {@code FOR UPDATE}, trigger {@code FOR INSERT}, {@code CURSOR FOR SELECT});</li>
-     *     <li>the join hint MERGE before JOIN ({@code INNER MERGE JOIN});</li>
+     *     <li>the action of a MERGE after THEN ({@code WHEN MATCHED THEN UPDATE SET …}, {@link #isMergeAction}), which names no
+     *     table and writes the MERGE's own target, judged with the MERGE;</li>
+     *     <li>the join and union hints MERGE JOIN and MERGE UNION ({@code INNER MERGE JOIN}, {@code OPTION (MERGE UNION)});</li>
      *     <li>a part of a qualified name ({@code t.update}).</li>
      * </ul>
-     * SELECT counts only with an INTO clause whose target is a table other sessions see ({@link #isSelectIntoTable}): the
-     * parser judges such a SELECT only when it is the first statement (user decision 2026-12-12). SEND, RECEIVE, MOVE and
-     * END count only in the Service Broker forms no alias can stand before ({@link #isServiceBrokerStatement}).
+     * SELECT counts only with an INTO clause ({@link #selectIntoTarget}): the parser judges such a SELECT only when it is
+     * the first statement (user decision 2026-12-12). SEND, RECEIVE, MOVE and END count only in the Service Broker forms no
+     * alias can stand before ({@link #isServiceBrokerStatement}). Two more places write: every INTO names the object it
+     * writes (also {@code OUTPUT … INTO}, which follows the first word of the statement it belongs to, and one in
+     * parentheses), and
+     * INSERT, UPDATE, DELETE or MERGE right after an opening parenthesis is a statement in another statement (SQL Server's
+     * {@code INSERT … SELECT … FROM (DELETE … OUTPUT …) AS d}), judged like a head. A statement or INTO that writes only
+     * objects of the session is not a change ({@link #writesOnlySessionLocal}, {@link #sessionLocalNameEnd}).
      * The words of blocks and conditions ({@code BEGIN … END}, {@code BEGIN TRY … END CATCH}, IF, ELSE, WHILE, labels) are
      * not heads and do not end the scan, so a statement inside them, or after them, is judged by the same heads as one
      * written after the first statement outside a block (user decision 2026-12-12; until then the scan stopped at BEGIN,
@@ -1091,6 +1164,8 @@ public final class SQLReadOnlyCheck {
      */
     private static boolean hasWritingNextHead(@NotNull String text, int from) {
         int first = skipSpaceAndComments(text, from);
+        // Read once, when a written object is first judged: judging every statement of a long script reads the text once
+        Set<String> redefined = null;
         int depth = 0;
         String previous = ""; //$NON-NLS-1$
         int i = first;
@@ -1101,8 +1176,21 @@ public final class SQLReadOnlyCheck {
                 break;
             }
             char c = text.charAt(i);
-            if (c == '(' || c == ')') {
-                depth += c == '(' ? 1 : -1;
+            if (c == '(') {
+                int inner = skipSpaceAndComments(text, i + 1);
+                int innerEnd = wordEnd(text, inner);
+                String word = text.substring(inner, innerEnd).toUpperCase(Locale.ENGLISH);
+                if (TSQL_ROW_WRITING_HEADS.contains(word) && isNextStatementHead(text, word, "(", innerEnd)) { //$NON-NLS-1$
+                    redefined = redefined == null ? getRedefinedNames(text) : redefined;
+                    if (isWritingNextStatementAt(text, inner, redefined)) {
+                        return true;
+                    }
+                }
+                depth++;
+                previous = ""; //$NON-NLS-1$
+                i++;
+            } else if (c == ')') {
+                depth--;
                 previous = ""; //$NON-NLS-1$
                 i++;
             } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
@@ -1110,13 +1198,22 @@ public final class SQLReadOnlyCheck {
                 previous = ""; //$NON-NLS-1$
             } else if (isWordStart(c)) {
                 int end = wordEnd(text, i);
-                if (depth == 0 && !isNamePart(text, i, end)) {
+                if (!isNamePart(text, i, end)) {
                     String word = text.substring(i, end).toUpperCase(Locale.ENGLISH);
-                    if (i != first && TSQL_WRITING_HEADS.contains(word) && isNextStatementHead(text, word, previous, end)
-                        && (isWritingHead(text, i, 0, true) || startsWithPermissionWord(text, i))) {
-                        return true;
+                    if (word.equals("INTO")) { //$NON-NLS-1$
+                        redefined = redefined == null ? getRedefinedNames(text) : redefined;
+                        if (sessionLocalNameEnd(text, end, redefined) < 0) {
+                            return true;
+                        }
+                    } else if (depth == 0 && i != first && TSQL_WRITING_HEADS.contains(word) && isNextStatementHead(text, word, previous, end)) {
+                        redefined = redefined == null ? getRedefinedNames(text) : redefined;
+                        if (isWritingNextStatementAt(text, i, redefined)) {
+                            return true;
+                        }
                     }
-                    previous = word;
+                    if (depth == 0) {
+                        previous = word;
+                    }
                 }
                 i = end;
             } else {
@@ -1128,20 +1225,57 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
+     * The judgement of a T-SQL statement head found by {@link #hasWritingNextHead} at {@code from}: it changes something,
+     * unless it writes only objects of the session ({@link #writesOnlySessionLocal}).
+     */
+    private static boolean isWritingNextStatementAt(@NotNull String text, int from, @NotNull Set<String> redefined) {
+        return !writesOnlySessionLocal(text, from, 0, redefined) && (isWritingHead(text, from, 0, true) || startsWithPermissionWord(text, from));
+    }
+
+    /**
      * Whether the word ending at {@code end} starts a statement rather than standing in one (see
      * {@link #hasWritingNextHead}): not a function call (SELECT is never one: {@code SELECT (SELECT …) AS a INTO t}),
-     * not after FOR, not the join hint MERGE JOIN, and SEND, RECEIVE, MOVE and END only as Service Broker statements
-     * ({@link #isServiceBrokerStatement}).
+     * not after FOR, not a MERGE action after THEN ({@link #isMergeAction}), not the hints MERGE JOIN and MERGE UNION, and
+     * SEND, RECEIVE, MOVE and END only as Service Broker statements ({@link #isServiceBrokerStatement}).
      */
     private static boolean isNextStatementHead(@NotNull String text, @NotNull String word, @NotNull String previous, int end) {
         int next = skipSpaceAndComments(text, end);
-        if (next < text.length() && text.charAt(next) == '(' && !word.equals("SELECT") || previous.equals("FOR")) { //$NON-NLS-1$ //$NON-NLS-2$
+        if (next < text.length() && text.charAt(next) == '(' && !word.equals("SELECT") //$NON-NLS-1$
+            || previous.equals("FOR") || previous.equals("THEN") && isMergeAction(text, word, end)) { //$NON-NLS-1$ //$NON-NLS-2$
             return false;
         }
         return switch (word) {
-            case "MERGE" -> !nextWord(text, end).equals("JOIN"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "MERGE" -> isMergeStatement(text, end); //$NON-NLS-1$
             case "SEND", "RECEIVE", "MOVE", "END" -> isServiceBrokerStatement(text, word, end); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             default -> true;
+        };
+    }
+
+    /**
+     * Whether the word MERGE ending at {@code end} starts a MERGE statement rather than being the join or union hint
+     * ({@code INNER MERGE JOIN}, {@code OPTION (MERGE JOIN)}, {@code OPTION (MERGE UNION)}; JOIN and UNION are reserved, so
+     * they are never the target of a MERGE).
+     */
+    private static boolean isMergeStatement(@NotNull String text, int end) {
+        String next = nextWord(text, end);
+        return !next.equals("JOIN") && !next.equals("UNION"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Whether {@code word} (ending at {@code end}, right after THEN) is the action of a MERGE, which names no table and
+     * writes the MERGE's own target: {@code UPDATE SET …}, {@code DELETE} (before WHEN, OUTPUT, OPTION, {@code ;} or the
+     * end), {@code INSERT (…)}, {@code INSERT VALUES …}, {@code INSERT DEFAULT VALUES}. The T-SQL dialects have no other
+     * statement after THEN (IF has none; CASE takes expressions), so any other word there is judged like any other head.
+     */
+    private static boolean isMergeAction(@NotNull String text, @NotNull String word, int end) {
+        int next = skipSpaceAndComments(text, end);
+        String nextWord = nextWord(text, end);
+        return switch (word) {
+            case "UPDATE" -> nextWord.equals("SET"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "DELETE" -> next >= text.length() || text.charAt(next) == ';' //$NON-NLS-1$
+                || nextWord.equals("WHEN") || nextWord.equals("OUTPUT") || nextWord.equals("OPTION"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "INSERT" -> charAt(text, next) == '(' || nextWord.equals("VALUES") || nextWord.equals("DEFAULT"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            default -> false;
         };
     }
 
@@ -1187,14 +1321,13 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * T-SQL {@code SELECT … INTO table} after SELECT (ending at {@code end}): an INTO at the top level of its select list
-     * (before FROM, WHERE, GROUP, HAVING, ORDER, a set operator, OPTION, FOR or the next SELECT; outside parentheses,
-     * strings, quoted names and comments; a {@code ;} ends the statement) whose target is a table the statement creates.
-     * The target is not one when it is a variable ({@code FETCH … INTO @v} after a SELECT without FROM) or a local
-     * temporary table ({@code #t}, also quoted): that one lives in the session only, and a reading script may fill it.
-     * A global temporary table ({@code ##t}) is one: other sessions see it.
+     * T-SQL {@code SELECT … INTO target} after SELECT (ending at {@code end}): where the target after an INTO at the top
+     * level of its select list starts (before FROM, WHERE, GROUP, HAVING, ORDER, a set operator, OPTION, FOR or the next
+     * SELECT; outside parentheses, strings, quoted names and comments; a {@code ;} ends the statement), or -1 when the
+     * SELECT has no INTO. Whether the target is a table other sessions see is {@link #writesOnlySessionLocal}'s question:
+     * a local temporary table, and a variable ({@code FETCH … INTO @v} after a SELECT without FROM), is not one.
      */
-    private static boolean isSelectIntoTable(@NotNull String text, int end) {
+    private static int selectIntoTarget(@NotNull String text, int end) {
         int depth = 0;
         int i = end;
         int length = text.length();
@@ -1207,22 +1340,22 @@ public final class SQLReadOnlyCheck {
             if (c == '(' || c == ')') {
                 depth += c == '(' ? 1 : -1;
                 if (depth < 0) {
-                    return false;
+                    return -1;
                 }
                 i++;
             } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
                 i = quotedEnd(text, i);
             } else if (c == ';' && depth == 0) {
-                return false;
+                return -1;
             } else if (isWordStart(c)) {
                 int after = wordEnd(text, i);
                 if (depth == 0 && !isNamePart(text, i, after)) {
                     String word = text.substring(i, after).toUpperCase(Locale.ENGLISH);
                     if (word.equals("INTO")) { //$NON-NLS-1$
-                        return isCreatedTable(text, after);
+                        return after;
                     }
                     if (TSQL_SELECT_LIST_END_WORDS.contains(word)) {
-                        return false;
+                        return -1;
                     }
                 }
                 i = after;
@@ -1230,21 +1363,355 @@ public final class SQLReadOnlyCheck {
                 i++;
             }
         }
-        return false;
+        return -1;
     }
 
     /**
-     * Whether the target of an INTO ending at {@code from} is a table that other sessions see: not a variable, not a local
-     * temporary table ({@code #t}, {@code [#t]}); a global one ({@code ##t}) and any other name are.
+     * In the T-SQL family, whether the statement starting at {@code from} (after spaces and comments) writes, and writes
+     * only objects that live in the session alone: local temporary tables and table variables ({@link #sessionLocalNameEnd}).
+     * Such a statement is not a change for the read-only judgement (user decision 2026-12-13): a reading script keeps its
+     * intermediate results there, and no other session sees them. The rule is about the written object, read where each
+     * statement names it:
+     * <ul>
+     *     <li>INSERT [TOP (n) [PERCENT]] [INTO] name, UPDATE [TOP (n) [PERCENT]] name, DELETE [TOP (n) [PERCENT]] [FROM] name,
+     *     MERGE [TOP (n) [PERCENT]] [INTO] name;</li>
+     *     <li>CREATE TABLE name, ALTER TABLE name (not with SWITCH, which moves the rows into another table), TRUNCATE TABLE
+     *     name, DROP TABLE [IF EXISTS] name[, name …];</li>
+     *     <li>{@code SELECT … INTO name} ({@link #selectIntoTarget});</li>
+     *     <li>WITH: the statement after the CTE list (T-SQL CTE bodies only read).</li>
+     * </ul>
+     * What else the text writes is judged where it stands: {@link #hasWritingNextHead} judges every INTO
+     * ({@code OUTPUT … INTO}) and every statement in parentheses by the same rule. A statement that names its target by an
+     * alias ({@code UPDATE a SET … FROM #t a}, {@code DELETE a FROM #t a}) or a CTE ({@code WITH c AS (SELECT … FROM #t)
+     * DELETE FROM c}) is not one: the text does not show what the name stands for without resolving it, and T-SQL lets an
+     * alias or a CTE name start with # too ({@code redefined}, {@link #getRedefinedNames}). Statements that name the table
+     * in another place (CREATE INDEX … ON, CREATE STATISTICS, SET IDENTITY_INSERT, DBCC CHECKIDENT, BULK INSERT) and
+     * temporary procedures are not covered.
      */
-    private static boolean isCreatedTable(@NotNull String text, int from) {
+    private static boolean writesOnlySessionLocal(@NotNull String text, int from, int nesting, @NotNull Set<String> redefined) {
         int start = skipSpaceAndComments(text, from);
-        char c = charAt(text, start);
-        if (start >= text.length() || c == '@') {
+        int end = wordEnd(text, start);
+        if (end == start || nesting > MAX_WITH_NESTING) {
             return false;
         }
-        int name = c == '[' || c == '"' ? start + 1 : start;
-        return charAt(text, name) != '#' || text.startsWith("##", name); //$NON-NLS-1$
+        String head = text.substring(start, end).toUpperCase(Locale.ENGLISH);
+        int name;
+        switch (head) {
+            case "INSERT", "MERGE" -> name = afterOptionalWord(text, afterTop(text, end), "INTO"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "UPDATE" -> name = afterTop(text, end); //$NON-NLS-1$
+            case "DELETE" -> name = afterOptionalWord(text, afterTop(text, end), "FROM"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "CREATE", "ALTER", "TRUNCATE", "DROP" -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                if (!nextWord(text, end).equals("TABLE")) { //$NON-NLS-1$
+                    return false;
+                }
+                name = wordEnd(text, skipSpaceAndComments(text, end));
+            }
+            case "SELECT" -> name = selectIntoTarget(text, end); //$NON-NLS-1$
+            case "WITH" -> { //$NON-NLS-1$
+                int statement = getCteStatementStart(text, end, null);
+                return statement >= 0 && writesOnlySessionLocal(text, statement, nesting + 1, redefined);
+            }
+            default -> {
+                return false;
+            }
+        }
+        if (name < 0) {
+            return false;
+        }
+        if (head.equals("DROP")) { //$NON-NLS-1$
+            if (nextWord(text, name).equals("IF")) { //$NON-NLS-1$
+                name = wordEnd(text, skipSpaceAndComments(text, name));
+                if (!nextWord(text, name).equals("EXISTS")) { //$NON-NLS-1$
+                    return false;
+                }
+                name = wordEnd(text, skipSpaceAndComments(text, name));
+            }
+            while (true) {
+                int nameEnd = sessionLocalNameEnd(text, name, redefined);
+                if (nameEnd < 0) {
+                    return false;
+                }
+                int next = skipSpaceAndComments(text, nameEnd);
+                if (charAt(text, next) != ',') {
+                    return true;
+                }
+                name = next + 1;
+            }
+        }
+        int nameEnd = sessionLocalNameEnd(text, name, redefined);
+        return nameEnd >= 0 && !(head.equals("ALTER") && nextWord(text, nameEnd).equals("SWITCH")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The end of the name starting at {@code from} (after spaces and comments) when it names an object of the session, -1
+     * otherwise. As SQL Server reads names (SQL Server 2022): a local temporary table is a name whose last part starts with
+     * one {@code #} ({@code #t}, {@code [#t]}, {@code "#t"}, {@code #} alone), with up to two parts before it that the server
+     * ignores ({@code tempdb..#t}, {@code tempdb.dbo.#t}, {@code dbo.#t}, {@code otherdb.dbo.#t}); a table variable is an
+     * unquoted name of one part that starts with one {@code @}. A global temporary table ({@code ##t}), a quoted
+     * {@code [@t]} and a name with {@code #} inside ({@code t#1}) are tables other sessions see, and a name of four parts is
+     * refused by the server. A {@code #} name the text also defines as an alias or a CTE ({@code redefined}) is not one.
+     */
+    private static int sessionLocalNameEnd(@NotNull String text, int from, @NotNull Set<String> redefined) {
+        int i = skipSpaceAndComments(text, from);
+        int parts = 0;
+        while (true) {
+            char c = charAt(text, i);
+            boolean quoted = i < text.length() && (c == '[' || c == '"');
+            int end;
+            String part;
+            if (quoted) {
+                end = quotedEnd(text, i);
+                part = text.substring(i + 1, Math.max(i + 1, end - 1));
+            } else if (i < text.length() && isWordStart(c)) {
+                end = wordEnd(text, i);
+                part = text.substring(i, end);
+            } else if (parts > 0 && c == '.') {
+                // An empty part: the default schema of tempdb..#t
+                end = i;
+                part = ""; //$NON-NLS-1$
+            } else {
+                return -1;
+            }
+            parts++;
+            int next = skipSpaceAndComments(text, end);
+            if (charAt(text, next) == '.') {
+                i = skipSpaceAndComments(text, next + 1);
+                continue;
+            }
+            boolean temporary = part.startsWith("#") && !part.startsWith("##") //$NON-NLS-1$ //$NON-NLS-2$
+                && !redefined.contains(part.toUpperCase(Locale.ENGLISH));
+            boolean variable = !quoted && parts == 1 && part.startsWith("@") && !part.startsWith("@@"); //$NON-NLS-1$ //$NON-NLS-2$
+            return parts <= MAX_SESSION_LOCAL_NAME_PARTS && (temporary || variable) ? end : -1;
+        }
+    }
+
+    /**
+     * The names starting with {@code #} that the text defines as a table alias or a CTE, upper case, without brackets or
+     * quotes. T-SQL lets both start with # (SQL Server 2022 runs {@code UPDATE #x SET … FROM t #x},
+     * {@code … FROM apply #x}, {@code … FROM dbo.using #x} and {@code WITH #c AS (SELECT … FROM t) INSERT INTO #c …} on
+     * the table, also when a temporary table #x exists), so a written {@code #} name of the same text may stand for a
+     * table other sessions see ({@link #sessionLocalNameEnd}). An occurrence outside strings, comments and qualified names
+     * refers to a table only where the text shows it ({@link #isTableReferencePosition}); everywhere else (after a string,
+     * a number, an operator, any other word, a closing parenthesis, a quoted or qualified name) and before
+     * {@code [(columns)] AS (} it defines the name. When in doubt it is a definition and the statement stays refused.
+     * Table variables cannot be either (the server refuses an alias or a CTE named {@code @…}).
+     */
+    @NotNull
+    private static Set<String> getRedefinedNames(@NotNull String text) {
+        Set<String> names = new HashSet<>();
+        // Whether a name at the current position refers to a table (isTableReferencePosition)
+        boolean reference = false;
+        // The previous token when it is an unqualified word (upper case), "TOP)" after TOP (n); empty after anything else
+        String previousWord = ""; //$NON-NLS-1$
+        // For each open parenthesis, whether it is the one of TOP (n)
+        ArrayDeque<Boolean> topParentheses = new ArrayDeque<>();
+        // The offsets of the USING words of MERGE statements (getMergeUsingStart)
+        Set<Integer> mergeUsings = new HashSet<>();
+        // Whether the previous token is a dot: T-SQL allows spaces around the dots of a qualified name (tempdb . dbo . #t)
+        boolean afterDot = false;
+        int i = 0;
+        int length = text.length();
+        while (i < length) {
+            i = skipSpaceAndComments(text, i);
+            if (i >= length) {
+                break;
+            }
+            char c = text.charAt(i);
+            if (c == '(' || c == ',') {
+                if (c == '(') {
+                    topParentheses.push(previousWord.equals("TOP")); //$NON-NLS-1$
+                }
+                reference = true;
+                previousWord = ""; //$NON-NLS-1$
+                i++;
+            } else if (c == ')') {
+                boolean top = !topParentheses.isEmpty() && topParentheses.pop();
+                reference = top;
+                previousWord = top ? "TOP)" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+                i++;
+            } else if (c == '\'' || c == '`') {
+                i = quotedEnd(text, i);
+                reference = false;
+                previousWord = ""; //$NON-NLS-1$
+            } else if (c == '[' || c == '"' || isWordStart(c)) {
+                boolean quoted = c == '[' || c == '"';
+                int end = quoted ? quotedEnd(text, i) : wordEnd(text, i);
+                String name = quoted ? text.substring(i + 1, Math.max(i + 1, end - 1)) : text.substring(i, end);
+                boolean namePart = afterDot || isNamePart(text, i, end) || charAt(text, skipSpaceAndComments(text, end)) == '.';
+                if (name.startsWith("#") && !namePart && (!reference || isFollowedByCteBody(text, end))) { //$NON-NLS-1$
+                    names.add(name.toUpperCase(Locale.ENGLISH));
+                }
+                if (quoted || namePart) {
+                    reference = false;
+                    previousWord = ""; //$NON-NLS-1$
+                } else {
+                    String word = name.toUpperCase(Locale.ENGLISH);
+                    if (word.equals("MERGE")) { //$NON-NLS-1$
+                        int using = getMergeUsingStart(text, end);
+                        if (using >= 0) {
+                            mergeUsings.add(using);
+                        }
+                    }
+                    reference = isTableReferencePosition(word, previousWord, mergeUsings.contains(i));
+                    previousWord = word;
+                }
+                i = end;
+            } else {
+                reference = false;
+                previousWord = ""; //$NON-NLS-1$
+                i++;
+            }
+            afterDot = c == '.';
+        }
+        return names;
+    }
+
+    /**
+     * Whether a name right after the unqualified word {@code word} (after {@code previousWord}) refers to a table: one of
+     * {@link #TSQL_TABLE_REFERENCE_WORDS}, which are reserved in T-SQL and so are never a table name or an alias, APPLY
+     * after CROSS or OUTER, PERCENT after TOP (n), and USING where it follows the target of a MERGE ({@code usingOfMerge}).
+     * APPLY and USING are not reserved (SQL Server 2022 creates tables named {@code apply} and {@code using}), so elsewhere
+     * they are a table or an alias and the name after them defines an alias. The other positions that refer to a table
+     * are an opening parenthesis, a comma and the closing parenthesis of TOP (n) ({@link #getRedefinedNames}).
+     */
+    private static boolean isTableReferencePosition(@NotNull String word, @NotNull String previousWord, boolean usingOfMerge) {
+        return switch (word) {
+            case "APPLY" -> previousWord.equals("CROSS") || previousWord.equals("OUTER"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "PERCENT" -> previousWord.equals("TOP)"); //$NON-NLS-1$ //$NON-NLS-2$
+            case "USING" -> usingOfMerge; //$NON-NLS-1$
+            default -> TSQL_TABLE_REFERENCE_WORDS.contains(word);
+        };
+    }
+
+    /**
+     * Whether {@code [(columns)] AS (} follows the name ending at {@code end}: the name of a CTE.
+     */
+    private static boolean isFollowedByCteBody(@NotNull String text, int end) {
+        int next = skipSpaceAndComments(text, end);
+        if (charAt(text, next) == '(') {
+            next = parenthesesEnd(text, next);
+        }
+        if (!nextWord(text, next).equals("AS")) { //$NON-NLS-1$
+            return false;
+        }
+        return charAt(text, skipSpaceAndComments(text, wordEnd(text, skipSpaceAndComments(text, next)))) == '(';
+    }
+
+    /**
+     * The offset of the USING of the MERGE whose word ends at {@code end}: after {@code [TOP (n) [PERCENT]] [INTO] target
+     * [WITH (hints)] [[AS] alias]}; -1 when USING does not stand there or the word is a hint ({@link #isMergeStatement}:
+     * after {@code MERGE JOIN} a table name can follow, {@code … INNER MERGE JOIN using #x} writes the table {@code using}).
+     */
+    private static int getMergeUsingStart(@NotNull String text, int end) {
+        if (!isMergeStatement(text, end)) {
+            return -1;
+        }
+        int target = afterOptionalWord(text, afterTop(text, end), "INTO"); //$NON-NLS-1$
+        int i = qualifiedNameEnd(text, target);
+        if (i < 0) {
+            return -1;
+        }
+        if (nextWord(text, i).equals("WITH")) { //$NON-NLS-1$
+            int open = skipSpaceAndComments(text, wordEnd(text, skipSpaceAndComments(text, i)));
+            if (charAt(text, open) != '(') {
+                return -1;
+            }
+            i = parenthesesEnd(text, open);
+        }
+        i = afterOptionalWord(text, i, "AS"); //$NON-NLS-1$
+        if (!nextWord(text, i).equals("USING")) { //$NON-NLS-1$
+            int alias = skipSpaceAndComments(text, i);
+            char c = charAt(text, alias);
+            if (alias < text.length() && (c == '[' || c == '"')) {
+                i = quotedEnd(text, alias);
+            } else if (alias < text.length() && isWordStart(c)) {
+                i = wordEnd(text, alias);
+            } else {
+                return -1;
+            }
+        }
+        int using = skipSpaceAndComments(text, i);
+        return nextWord(text, using).equals("USING") ? using : -1; //$NON-NLS-1$
+    }
+
+    /**
+     * The end of the name of one to any number of parts (plain or quoted, an empty part allowed after the first) starting
+     * at {@code from} after spaces and comments; -1 when no name starts there.
+     */
+    private static int qualifiedNameEnd(@NotNull String text, int from) {
+        int i = skipSpaceAndComments(text, from);
+        boolean first = true;
+        while (true) {
+            char c = charAt(text, i);
+            int end;
+            if (i < text.length() && (c == '[' || c == '"')) {
+                end = quotedEnd(text, i);
+            } else if (i < text.length() && isWordStart(c)) {
+                end = wordEnd(text, i);
+            } else if (!first && c == '.') {
+                end = i;
+            } else {
+                return -1;
+            }
+            first = false;
+            int next = skipSpaceAndComments(text, end);
+            if (charAt(text, next) != '.') {
+                return end;
+            }
+            i = skipSpaceAndComments(text, next + 1);
+        }
+    }
+
+    /**
+     * The offset after TOP (n) [PERCENT] of a statement that writes rows when it follows from {@code from} on (the
+     * parentheses are required there); {@code from} itself otherwise.
+     */
+    private static int afterTop(@NotNull String text, int from) {
+        if (!nextWord(text, from).equals("TOP")) { //$NON-NLS-1$
+            return from;
+        }
+        int open = skipSpaceAndComments(text, wordEnd(text, skipSpaceAndComments(text, from)));
+        if (charAt(text, open) != '(') {
+            return open;
+        }
+        return afterOptionalWord(text, parenthesesEnd(text, open), "PERCENT"); //$NON-NLS-1$
+    }
+
+    /**
+     * The offset after {@code word} when it is the next word from {@code from} on; {@code from} itself otherwise.
+     */
+    private static int afterOptionalWord(@NotNull String text, int from, @NotNull String word) {
+        return nextWord(text, from).equals(word) ? wordEnd(text, skipSpaceAndComments(text, from)) : from;
+    }
+
+    /**
+     * The offset after the parenthesis that closes the one at {@code open}, skipping strings, quoted names and comments; the
+     * end of the text when it is not closed.
+     */
+    private static int parenthesesEnd(@NotNull String text, int open) {
+        int depth = 0;
+        int i = open;
+        int length = text.length();
+        while (i < length) {
+            int skipped = skipSpaceAndComments(text, i);
+            if (skipped != i) {
+                i = skipped;
+                continue;
+            }
+            char c = text.charAt(i);
+            if (c == '\'' || c == '"' || c == '[') {
+                i = quotedEnd(text, i);
+                continue;
+            }
+            if (c == '(' || c == ')') {
+                depth += c == '(' ? 1 : -1;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+            i++;
+        }
+        return length;
     }
 
     /**
