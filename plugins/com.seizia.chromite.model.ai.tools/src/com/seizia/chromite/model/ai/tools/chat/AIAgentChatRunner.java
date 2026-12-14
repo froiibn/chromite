@@ -23,10 +23,7 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AIUsage;
-import com.seizia.chromite.model.ai.agent.AIToolAccess;
-import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
-import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolCallResult;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolClient;
@@ -92,6 +89,8 @@ import java.util.regex.Pattern;
  * - 2026-11-15 사용자 글이 옛 도구 ID를 부르면 지금 도구를 더하고, 카드의 분류는 옛 ID·인수를 지금 도구로 바꾼 뒤 셈 (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-04 그 둘을 지움(26.2.0): 사용자 글은 지금 도구 ID로만 도구를 더하고, 옛 ID 호출은 모르는 도구라 카드에 분류가 없다
  *   (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-15 카드의 분류는 실행기가 정한 분류({@code AIToolCallResult.access})다. 호출 뒤에 분류기를 다시 부르던 것을 지움: 분류 중에 거절된
+ *   호출에서 예외를 삼키고 도구의 정적 분류를 카드에 넣었다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
  */
 public final class AIAgentChatRunner {
 
@@ -357,38 +356,15 @@ public final class AIAgentChatRunner {
                 entry.setProgress(progress);
                 listener.toolProgress(entry);
             });
-        String access = tool == null ? null : classify(monitor, tool, arguments);
-        entry.finishTool(result.outcome().name(), access, result.text(), System.currentTimeMillis() - start);
+        // The card shows the class the executor decided, and none for a call refused before it was decided
+        entry.finishTool(result.outcome().name(), result.access() == null ? null : result.access().name(), result.text(),
+            System.currentTimeMillis() - start);
         if (tool != null && tool.getId().equals(AIAgentToolSets.FIND_TOOLS) && result.outcome() == AIToolOutcome.SUCCESS) {
             for (String found : FindTools.foundIds(result.text())) {
                 chat.addFoundTool(found);
             }
         }
         listener.entryUpdated(entry);
-    }
-
-    /**
-     * The class the card shows: the static class raised by the tool's classifier, as the executor computes it (a {@code runSql}
-     * with {@code DROP} is DANGEROUS). Classifiers only parse the arguments.
-     */
-    @NotNull
-    private static String classify(
-        @NotNull DBRProgressMonitor monitor,
-        @NotNull AIFunctionDescriptor tool,
-        @NotNull Map<String, Object> arguments
-    ) {
-        AIToolAccess access = tool.getAccess();
-        try {
-            if (tool.getInstance() instanceof AIToolAccessClassifier classifier) {
-                DBPDataSourceContainer connection = findConnection(
-                    CommonUtils.toString(arguments.get(AIToolConnections.PARAM_CONNECTION), null));
-                access = access.max(classifier.classify(
-                    new AIToolCallContext(monitor, null, tool, AIToolClient.CHAT, connection), arguments));
-            }
-        } catch (Exception e) {
-            // The executor already reported the problem as the call's result
-        }
-        return access.name();
     }
 
     @Nullable

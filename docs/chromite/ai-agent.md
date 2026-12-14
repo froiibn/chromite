@@ -677,7 +677,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 |---|---|
 | `time` | ISO-8601 |
 | `client` | `CHAT` / `MCP` |
-| `tool`, `access` | 도구 ID(26.1.0부터 늘 지금 ID), 실제 분류 |
+| `tool`, `access` | 도구 ID(26.1.0부터 늘 지금 ID), 실행기가 정한 분류. 분류를 정하기 전에 거절된 호출(모르는 도구·연결, 빠진 인수, 분류기의 거절)은 `access`가 없고 Audit Log의 분류 칸이 비어 있다(아래 "분류 배지") |
 | `operation` | 합친 도구의 작업(`plugin.xml`의 `operationParameter`: `changeSchema`의 `operation`, `getTopQueries`의 `source`). 2026-11-15부터 |
 | `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 26.1.x의 기록에만 있다(26.2.0에서 별칭과 함께 지움) |
 | `connectionId`, `connectionName` | 연결(없으면 생략) |
@@ -954,7 +954,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 | `model.ai` `AIToolPolicy` | `resolve(Settings, …)`, `setSettings` | 설정 화면이 저장 전 규칙으로 실행기와 같은 판정을 보이고, OK에서 한 번에 저장한다 |
 | Swing `com.seizia.chromite.ui.swing` | `AiAssistantPanel` | 도구 창 "Chromite Agent" |
 | | `AiMarkdownView` | 모델 글의 Markdown(제목, 굵게·기울임, 인라인 코드, 목록, 인용, 표, 가로줄)과 코드 블록(복사, 쿼리 창에서 열기) |
-| | `AiToolCard` | 도구 호출 카드(접힘/펼침): 이름, 분류 배지, 상태(실행 중·완료·실패·거부·정책으로 막힘·읽기 전용 연결·취소·잘못된 호출), 시간, 결과 요약, 인수·결과 JSON |
+| | `AiToolCard` | 도구 호출 카드(접힘/펼침): 이름, 분류 배지(실행기가 정한 분류, 아래 "분류 배지"), 상태(실행 중·완료·실패·거부·정책으로 막힘·읽기 전용 연결·취소·잘못된 호출), 시간, 결과 요약, 인수·결과 JSON |
 | | `AiConfirmationDialog` (+ `Handler`) | `AIToolConfirmationHandler` 구현. Allow/Deny 또는 Commit/Roll back/Cancel |
 | | `AiOptionsPage` | 옵션의 "Chromite Agent" 탭: Providers, Tool Policy(2026-11-08부터 "도구를 모두 보냄" 확인란), MCP Server, Audit Log |
 | | `QueryLibraryThresholdsDialog` | Query Library 쿼리의 `@threshold` 편집 |
@@ -1043,6 +1043,20 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 - 쿼리 창 편집기의 오른쪽 클릭 메뉴 "Ask Chromite Agent About This Query"/"이 쿼리에 대해 Chromite Agent에게 묻기": 선택한 글, 없으면 커서의 문장(자동완성과 같은
   `SQLScriptParser.extractQueryAtPos`, 연결이 없으면 전체 글)을 쿼리 창의 연결로 보낸다. 지금 대화가 비어 있지 않으면 새 대화로 시작한다.
 - 대화 기록에는 도구 결과(DB 값)가 들어 있어 작업 공간 밖에 두지 않는다. 로그에는 대화 내용·인수·키를 쓰지 않는다.
+
+### 분류 배지 (2026-12-15, 앱 변경 345)
+
+- **뜻.** 카드 머리말의 배지(읽기·쓰기·위험)는 실행기(`AIToolExecutor`)가 그 호출에 정한 분류다. 읽기 전용 연결 검사, 정책, 확인 대화상자가 쓴 값과
+  같다. 실행기가 결과(`AIToolCallResult.access`)로 돌려주고 대화 항목에 저장되므로(`AIAgentChat.Entry.getAccess`) 다시 연 대화도 같은 배지다.
+  연결한 뒤 다시 분류한 호출(위 "권한 분류를 정하는 때")은 정책이 실행을 허락한 분류를 보인다.
+- **없는 때.** 분류를 정하기 전에 거절된 호출은 정한 분류가 없어 배지도 없다: 모르는 도구, 찾을 수 없는 연결, 빠진 필수 인수, 분류기의 거절
+  (예: `getActualPlan`에 두 문장, 측정이 받지 않는 문장). 실행 중인 호출도 끝날 때까지 배지가 없다(분류가 실행이 끝날 때 항목에 들어온다).
+  배지가 없으면 빈 자리를 남기지 않고 상태 글이 이름 바로 뒤에 온다.
+- **남는 때.** 분류를 정한 뒤에는 무엇이 일어나도 배지가 남는다: 실행됨, 사용자의 거부·취소, 정책으로 막힘, 읽기 전용 연결, 서버 오류, 도구 안의 나중
+  거절(예: `runReadOnlySql`의 `DELETE`는 읽기 배지와 "잘못된 호출"), 연결한 뒤 다시 분류하다 거절된 호출(처음 정한 분류).
+- **다른 곳.** 감사 기록도 같다(위 "감사 기록"): 그런 호출의 기록에는 `access`가 없다. 확인 대화상자는 분류를 정한 뒤에만 열린다. MCP 결과와 모델이
+  받는 결과에는 분류가 없다. 이 변경 전에 저장된 대화와 감사 기록은 그런 호출에 정적 분류(대개 "읽기")를 적어 두었고, 정한 분류와 구별할 수 없어
+  그대로 읽힌다.
 
 ### 글 조각 그리기 (2026-11-08)
 
@@ -2699,6 +2713,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-15 분류를 정하기 전에 거절된 호출은 채팅 카드에 분류 배지가 없고 감사 기록에 `access`가 없음(앱 변경 345,
+  `chromite/agent-card-no-badge-refused-classification`, 사용자 결정 "배지 빼기"): 위 "분류 배지". 카드의 분류는 실행기가 결과로 돌려준다.
+  전에는 채팅 실행기가 호출 뒤에 분류기를 다시 불러 그 거절을 삼키고 도구의 정적 분류를 넣었고, 카드는 분류가 없으면 정적 분류를 보였으며,
+  감사 기록은 정적 분류(모르는 도구는 READ)를 적었다. 실행 중인 카드도 이제 배지가 없다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  채팅 도구 카드의 배지, 감사 기록의 `access`와 Audit Log 분류 칸, 실행기를 지나는 모든 도구 호출의 결과)
 - 2026-12-14 `getActualPlan`이 SQL Server `GRANT`·`REVOKE`·`DENY`와 `ALTER VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`도 확인 요청 전에 거절함(앱 변경 347,
   `chromite/agent-actual-plan-no-plan-more`): 위 "측정하지 못하는 문장". 실행해 보아 계획이 없었는데도 WRITE·DANGEROUS로 물은 뒤 실행·롤백하고
   "It produced no plan"으로 끝났다. 그 밖의 `ALTER`(`ALTER TABLE` 등)는 전처럼 묻는다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
