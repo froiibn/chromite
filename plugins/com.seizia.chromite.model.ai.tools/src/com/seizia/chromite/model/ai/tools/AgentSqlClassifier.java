@@ -69,7 +69,10 @@ import java.util.regex.Pattern;
  *     증명({@link #proveRead}: 파서, 토큰 검사, 이름으로 허용하는 읽기 명령) 뒤에 그 판단을 한 번 묻고, 읽기를 빼기만 한다. 그래서 모든 도구가
  *     같은 답을 받고, 그 판단에 더한 규칙(시퀀스를 진행하거나 값을 정하는 문장, docs/chromite/swing-sql-exec-safety.md "시퀀스")이 이 번들을
  *     고치지 않아도 에이전트의 읽기에 닿는다. {@code SHOW … WHERE}처럼 식을 실행하는 읽기 명령도 판단을 받는다. 글에 보이지 않는 것(안에서
- *     시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남고, 데이터 소스가 없으면(연결하기 전의 정책 판정) 묻지 못한다.</li>
+ *     시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남는다.</li>
+ *     <li>데이터 소스가 없으면(연결하기 전의 정책 판정) 스크립트 파서, 방언의 토크나이저, 문장 접두어, 읽기·쓰기 전환과 다른 길의 판단을 묻지
+ *     못해 증명이 약하다. 그래서 실행기가 연결한 뒤 같은 호출을 다시 분류하고, 올라간 분류는 정책에 다시 보낸다
+ *     (docs/chromite/ai-agent.md "권한 분류를 정하는 때").</li>
  *     <li>위험 분류: {@code DROP}, {@code TRUNCATE}, WHERE 없는 {@code DELETE}/{@code UPDATE}({@link SQLQuery#isDropDangerous()},
  *     {@link SQLQuery#isDeleteUpdateDangerous()}), 그리고 되돌릴 수 없는 서버 명령({@code SHUTDOWN}, {@code KILL}, {@code RESTORE} 등).
  *     글의 모든 문장(파서가 나눈 것)을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 위험 단어가 어디에 있든, 또는 첫 단어 뒤의
@@ -102,6 +105,8 @@ import java.util.regex.Pattern;
  *   그 판단의 시퀀스 규칙이 에이전트에 없어 {@code SELECT NEXT VALUE FOR s}, {@code SELECT nextval('s')}, {@code SELECT s.NEXTVAL FROM dual}이
  *   읽기였고, SQL Server·Oracle에서, "단일 연결" 연결에서는 모든 DB에서 읽기 도구가 시퀀스를 진행했다 (앱 변경 337,
  *   docs/chromite/ai-agent.md "읽기 판정과 다른 길의 판단")
+ * - 2026-12-14 데이터 소스 없는 판정을 설명에 따로 둠: 실행기가 연결한 뒤 다시 분류한다(앱 변경 339, docs/chromite/ai-agent.md
+ *   "권한 분류를 정하는 때")
  */
 public final class AgentSqlClassifier {
 

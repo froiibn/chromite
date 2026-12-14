@@ -53,6 +53,10 @@ import java.util.function.Consumer;
  *     <li>실제 분류 = 정적 분류와 {@link AIToolAccessClassifier} 결과 중 높은 것.</li>
  *     <li>읽기 전용 연결 + DB를 바꾸는 도구 → READ_ONLY. 정책으로 바꿀 수 없게 정책보다 먼저 본다.</li>
  *     <li>{@link AIToolPolicy#resolve}: BLOCKED면 끝, CONFIRM이면 미리 보기를 만들어 확인 처리기에 묻는다. 처리기가 없으면 거부.</li>
+ *     <li>분류가 연결의 데이터 소스 없이 정해졌으면({@link AIToolCallContext#isDecidedWithoutDataSource}: 연결이 열리지 않아 방언과 읽기 전용
+ *     판단을 묻지 못함) 정책이 실행을 허락한 뒤 연결하고 다시 분류한다. 올라갔으면 실행하지 않고 위의 읽기 전용 연결 검사·정책·확인을 새 분류로
+ *     다시 지나고, 같거나 낮으면 처음 판정대로 실행한다. 그래서 호출은 정책이 정한 분류보다 높게 실행되지 않고, 연결하지 않은 연결의 진짜 읽기는
+ *     새 질문 없이 실행된다. 도구마다가 아니라 여기서 한 번 한다(docs/chromite/ai-agent.md "권한 분류를 정하는 때").</li>
  *     <li>트랜잭션 안전(사용자 규칙 2026-11-07): {@link AIToolTransactionGuard}가 이 호출로 끝날 커밋 안 된 트랜잭션을 찾으면, AUTO여도
  *     Commit / Roll back / Cancel을 묻고 답대로 처리한 뒤에만 실행한다. 처리한 내용은 결과 JSON의
  *     {@value #RESULT_TRANSACTIONS_BEFORE_CALL}로 덧붙인다. 도구는 답과 상관없이 실행되므로(1단계 계약) 이것이 없으면 모델과 채팅 카드가
@@ -79,6 +83,9 @@ import java.util.function.Consumer;
  * - 2026-11-15 읽기 전용 연결 검사가 호출마다 쓰는 대상({@link AIToolWritesClassifier})을 봄: 합친 백업 도구의 덤프는 이 컴퓨터의 파일만 쓴다
  * - 2026-12-04 옛 도구 ID·인수 이름 바꾸기와 감사 기록의 {@code calledAs}를 지움(26.2.0): 옛 ID는 "Unknown tool"(INVALID), 옛 인수 이름은
  *   도구의 인수가 아니다 (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-14 연결하지 않은 연결에서 데이터 소스 없이 정한 분류를 연결한 뒤 다시 정하고, 올라가면 정책·확인을 다시 지남(앱 변경 339).
+ *   {@code runLibraryQuery}·{@code getActualPlan}이 READ(자동 실행)로 판정된 뒤 도구 안에서 연결해 시퀀스를 진행하는 문장을 묻지 않고
+ *   실행했다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  */
 public final class AIToolExecutor {
 
@@ -152,36 +159,54 @@ public final class AIToolExecutor {
             checkRequired(tool, args);
             AIToolCallContext context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
             AIFunction instance = tool.getInstance();
-            if (instance instanceof AIToolAccessClassifier classifier) {
-                access = access.max(classifier.classify(context, args));
-            }
-            AIToolWrites writes = instance instanceof AIToolWritesClassifier writesClassifier
-                ? writesClassifier.classifyWrites(context, args)
-                : tool.getWrites();
-            if (access.isWrite() && writes == AIToolWrites.DATABASE &&
-                connection != null && connection.isConnectionReadOnly()
-            ) {
-                return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start,
-                    "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
-            }
-            decision = AIToolPolicy.getInstance().resolve(connection, tool, access);
-            if (decision.permission() == AIToolPermission.BLOCKED) {
-                return finish(audit, access, connection, args, decision, AIToolOutcome.BLOCKED, start,
-                    "Blocked by the tool policy: " + decision.reason(), null);
-            }
-            // Transaction safety (user rule): a call that would end an uncommitted transaction always asks
-            List<AIPendingTransaction> pending = instance instanceof AIToolTransactionGuard guard
-                ? guard.findPendingTransactions(context, args)
-                : List.of();
-            if (!pending.isEmpty() || decision.permission() == AIToolPermission.CONFIRM) {
-                Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending);
-                if (confirmation.denial() != null) {
-                    return finish(audit, access, connection, args, decision, AIToolOutcome.DENIED, start,
-                        confirmation.denial(), null);
+            // The class the policy decided without the connection's data source; the call never runs above it
+            AIToolAccess decidedWithout = null;
+            while (true) {
+                AIToolAccess callAccess = tool.getAccess();
+                if (instance instanceof AIToolAccessClassifier classifier) {
+                    callAccess = callAccess.max(classifier.classify(context, args));
                 }
-                if (confirmation.resolved() != null) {
-                    resolution = new Resolution(confirmation.resolved(), pending.size());
+                if (decidedWithout != null && callAccess.ordinal() <= decidedWithout.ordinal()) {
+                    // Decided again with the data source and not higher: the decision stands, the user is not asked again
+                    break;
                 }
+                access = callAccess;
+                AIToolWrites writes = instance instanceof AIToolWritesClassifier writesClassifier
+                    ? writesClassifier.classifyWrites(context, args)
+                    : tool.getWrites();
+                if (access.isWrite() && writes == AIToolWrites.DATABASE &&
+                    connection != null && connection.isConnectionReadOnly()
+                ) {
+                    return finish(audit, access, connection, args, null, AIToolOutcome.READ_ONLY, start,
+                        "Connection '" + connection.getName() + "' is read-only; this tool changes the database", null);
+                }
+                decision = AIToolPolicy.getInstance().resolve(connection, tool, access);
+                if (decision.permission() == AIToolPermission.BLOCKED) {
+                    return finish(audit, access, connection, args, decision, AIToolOutcome.BLOCKED, start,
+                        "Blocked by the tool policy: " + decision.reason(), null);
+                }
+                // Transaction safety (user rule): a call that would end an uncommitted transaction always asks
+                List<AIPendingTransaction> pending = instance instanceof AIToolTransactionGuard guard
+                    ? guard.findPendingTransactions(context, args)
+                    : List.of();
+                if (!pending.isEmpty() || decision.permission() == AIToolPermission.CONFIRM) {
+                    Confirmation confirmation = confirm(monitor, context, tool, access, connection, args, decision, instance, pending);
+                    if (confirmation.denial() != null) {
+                        return finish(audit, access, connection, args, decision, AIToolOutcome.DENIED, start,
+                            confirmation.denial(), null, resolution);
+                    }
+                    if (confirmation.resolved() != null) {
+                        resolution = new Resolution(confirmation.resolved(), pending.size());
+                    }
+                }
+                if (!context.isDecidedWithoutDataSource() || monitor.isCanceled()) {
+                    break;
+                }
+                // The classifier decided without the data source (the connection was not connected), where the SQL dialect and
+                // the read-only check could not be asked: connect, as the tool would first, and decide again before it runs
+                decidedWithout = access;
+                connect(monitor, connection);
+                context = new AIToolCallContext(monitor, chatContext, tool, client, connection, progressListener);
             }
             if (monitor.isCanceled()) {
                 return finish(audit, access, connection, args, decision, AIToolOutcome.CANCELED,
@@ -302,6 +327,19 @@ public final class AIToolExecutor {
             return null;
         }
         return AIToolConnections.find(name);
+    }
+
+    /**
+     * Connects the call's connection as the tools do before their work: a connection the call names (or the chat's current
+     * one), whose classifier needed its data source.
+     */
+    private static void connect(@NotNull DBRProgressMonitor monitor, @NotNull DBPDataSourceContainer connection) throws DBException {
+        if (!connection.isConnected()) {
+            connection.connect(monitor, true, true);
+        }
+        if (connection.getDataSource() == null) {
+            throw new DBException("Connection '" + connection.getName() + "' is not available");
+        }
     }
 
     private static void checkRequired(@NotNull AIFunctionDescriptor tool, @NotNull Map<String, Object> args)
