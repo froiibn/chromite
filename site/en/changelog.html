@@ -54,6 +54,29 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.5">
+    <h2>26.2.5</h2>
+    <div class="body">
+      <p>Read-only connections find more statements that change data and refuse them before sending. Stopping a running statement and the plan tools of Chromite Agent are fixed too.</p>
+      <ul>
+        <li>Safety · Read-only connections: these statements are now refused before they are sent. Statements that switch the session to read-write (also in a connection's bootstrap queries), T-SQL statements written one after another without a separator, writes inside T-SQL blocks and conditions and inside Oracle PL/SQL blocks, statements inside MySQL · MariaDB executable comments and after SET STATEMENT, DBCC sub-commands that change something, statements that advance or set a sequence, built-in functions that end other sessions, and statements produced by query window commands such as Oracle EXEC.</li>
+        <li>Safety · Read-only connections: SQL the user wrote for value lookups, dashboards and table filters is judged the same way.</li>
+        <li>Change · Read-only SQL Server connections: writes to session-local temporary tables (#name) and table variables are sent.</li>
+        <li>Fix · The read-only line of the result viewer showed its reason in English only.</li>
+        <li>Fix · Stopping a statement: an endless batch on SQL Server did not stop, and a Stop pressed while a result was being read did not reach the server on SQL Server and MariaDB · MySQL. Stopping does not close the session or end a transaction.</li>
+        <li>Safety · Chromite Agent: the read tools refuse statements that switch the session to read-write and statements that advance a sequence. A permission class decided before connecting is decided again after connecting, and the user is asked again when it rises.</li>
+        <li>Fix · Chromite Agent actual plan: a statement that cannot be measured is refused before the question, and the confirmation and the result say that what a rollback cannot undo (sequences and the like) stays.</li>
+        <li>Fix · Chromite Agent estimated plan: on MariaDB and MySQL the plan of a data-changing statement always ended in an error. It is now asked as a write and, when allowed, planned in a transaction that is rolled back. The statement is not executed; the confirmation says that functions it reaches can run.</li>
+        <li>Fix · Chromite Agent: single statements such as REPLACE INTO, SELECT … INTO and CREATE OR ALTER were taken for two statements and refused, and the tool card in the chat showed a read badge on calls refused before they were classified.</li>
+        <li>Fix · SQL Server: the definition of an encrypted module was shown as the text null (it now says it cannot be read). Schema compare no longer puts comments inside module definitions and copies the seed and increment of IDENTITY.</li>
+        <li>Fix · Status line under the result grid: the row count text and the selection summary overlapped or sat at different heights.</li>
+        <li>Fix · Name lookup in the query window: names equal to a keyword (such as user) are found, and a missing name no longer reads the lists again on every lookup. The lookup that picks a new object name kept running after a cancel.</li>
+        <li>Fix · Task scheduling: the start time of a run record lost its seconds. The result text of a SQL script task shows the count of ignored errors first.</li>
+        <li>Cleanup · Removed unused code that skipped certificate validation.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.4">
     <h2>26.2.4</h2>
     <div class="body">
