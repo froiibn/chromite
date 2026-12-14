@@ -275,7 +275,7 @@ App Sandbox는 쓰지 않는다(사용자 파일, 네트워크, 드라이버를 
 ## 사용자가 해야 할 일
 
 - [x] Azure: Entra 앱에 GitHub OIDC 연합 자격 증명 `github-chromite-signing-env` 추가(2026-11-07),
-      subject `repo:froiibn@101344212/chromite@1447161703:environment:signing`.
+      subject `repo:froiibn@<소유자 ID>/chromite@<저장소 ID>:environment:signing`(두 ID는 `gh api repos/froiibn/chromite --jq '.owner.id, .id'`가 주는 숫자).
       이 저장소는 변경 불가 OIDC subject를 쓴다(`gh api repos/froiibn/chromite/actions/oidc/customization/sub`가
       `use_immutable_subject: true`). 그래서 subject 앞부분이 `repo:<소유자>/<저장소>`가 아니라
       `repo:<소유자>@<소유자 ID>/<저장소>@<저장소 ID>`이고, 저장소 이름을 바꿔도 subject는 그대로다.
@@ -317,3 +317,4 @@ DBeaver는 이 저장소에 릴리스·서명 설정이 없다(별도 빌드 저
 - 2026-11-12 런처 이름 `Chromite`(앱 변경 #65, [launcher-name.md](launcher-name.md)): 서명하는 런처 `Chromite.exe`, macOS 주 실행 파일 `Contents/MacOS/Chromite`,
   한 버전 동안 옛 이름 시작 파일 `chromite-swing.exe`를 1단계 뒤 서명하고 확인 목록에 넣음.
 - 2026-11-17 기본 브랜치 이름을 `devel`에서 `command`로 바꿈([history-cleanup.md](history-cleanup.md)): `release.yml`의 수동 실행 조건과 `signing` 환경의 허용 브랜치. 날짜가 붙은 확인 기록의 `devel`은 그대로 둠.
+- 2026-12-14 "사용자가 해야 할 일"의 연합 자격 증명 subject에서 소유자 ID와 저장소 ID를 `<소유자 ID>`, `<저장소 ID>`로 가리고 두 값을 읽는 명령을 적음(앱 변경 342, 공개 저장소). subject의 형식과 확인 절차는 그대로.

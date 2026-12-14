@@ -719,7 +719,7 @@ DB는 공용 Docker PostgreSQL 17, 연결의 호스트는 SSH 서버에서 본 �
 | 터널 테스트 | "SSH 터널을 열었습니다(522ms). 클라이언트: SSHJ_0.40.0 서버: OpenSSH_9.2p1 Debian-2+deb12u10" |
 | 연결 테스트 | "연결되었습니다(356ms). 서버: PostgreSQL 17.11 … 네트워크: SSH" |
 | 저장 → 다시 열기 | SSH 사용·호스트·포트·사용자·인증·암호(19자)·암호 저장이 그대로. 연결 설정의 핸들러 `ssh_tunnel` 켜짐, 암호 저장됨 |
-| 연결 | 연결됨. SSH 컨테이너의 `/proc/net/tcp`에 sshd(uid 1000)에서 `192.168.65.254:55432`(호스트)로 가는 ESTABLISHED 연결 2개(주·메타데이터 세션): DB 연결이 터널을 지남 |
+| 연결 | 연결됨. SSH 컨테이너의 `/proc/net/tcp`에 sshd(uid 1000)에서 `<호스트의 Docker 내부 주소>:55432`(호스트)로 가는 ESTABLISHED 연결 2개(주·메타데이터 세션): DB 연결이 터널을 지남 |
 
 - 이번에는 Windows 방화벽 확인 창이 뜨지 않았다(포워더가 `127.0.0.1`에서만 들음, 위 "SSH 터널의 로컬 주소").
 - 같은 대화상자의 연결 속성 탭에 "로컬 클라이언트" 줄이 있다(PostgreSQL, 후속 27: `ConnectionSettingsPanel.createLocalClientField`, #156).
@@ -736,12 +736,12 @@ known_hosts는 시험마다 비우거나 서버 키를 다시 만들어(`ssh-key
 
 | 경우 | 결과 |
 |---|---|
-| 직접 B(`127.0.0.1:52323`), 처음 보는 키, 터널 테스트 | "호스트 키 확인: 호스트 [127.0.0.1]:52323의 진위를 확인할 수 없습니다. ssh-ed25519 키 지문은 SHA256:WoMG…JjY입니다. 계속 연결할까요?", 기본 단추 "아니오". 서버의 `ssh-keygen -l` 지문과 같음 |
+| 직접 B(`127.0.0.1:52323`), 처음 보는 키, 터널 테스트 | "호스트 키 확인: 호스트 [127.0.0.1]:52323의 진위를 확인할 수 없습니다. ssh-ed25519 키 지문은 SHA256:<B의 지문>입니다. 계속 연결할까요?", 기본 단추 "아니오". 서버의 `ssh-keygen -l` 지문과 같음 |
 | → 아니오 | "SSH 터널을 열지 못했습니다 … HOST_KEY_NOT_VERIFIABLE", known_hosts 파일 없음(아무것도 쓰지 않음) |
 | 다시 테스트 → 예 | 경고 "[127.0.0.1]:52323(ssh-ed25519)을(를) 알려진 호스트 목록에 영구히 추가했습니다." → 터널 열림. known_hosts에 `[127.0.0.1]:52323 ssh-ed25519` |
 | 다시 테스트, 저장 → 연결 | 질문 없이 열림, 연결됨 |
-| B의 키를 다시 만듦 → 터널 테스트 | 경고 "원격 호스트의 식별 정보가 바뀌었습니다 … 키의 지문은 SHA256:tuIc…kPM입니다. 연결하지 않았습니다 …" → 실패. 저장된 연결의 연결도 같은 경고 뒤 "Error initializing tunnel" |
-| 점프 A → B(`chr-fu5-ssh-b:22`), known_hosts 비움 | A 질문([127.0.0.1]:52322, A의 지문) → 예 → B 질문 "호스트 chr-fu5-ssh-b의 진위를 … SHA256:tuIc…kPM" → 아니오: 실패, known_hosts에 A만 |
+| B의 키를 다시 만듦 → 터널 테스트 | 경고 "원격 호스트의 식별 정보가 바뀌었습니다 … 키의 지문은 SHA256:<B의 새 지문>입니다. 연결하지 않았습니다 …" → 실패. 저장된 연결의 연결도 같은 경고 뒤 "Error initializing tunnel" |
+| 점프 A → B(`chr-fu5-ssh-b:22`), known_hosts 비움 | A 질문([127.0.0.1]:52322, A의 지문) → 예 → B 질문 "호스트 chr-fu5-ssh-b의 진위를 … SHA256:<B의 새 지문>" → 아니오: 실패, known_hosts에 A만 |
 | 다시 테스트 → B 예 | 터널 열림, known_hosts에 `chr-fu5-ssh-b` 추가. 다음 테스트는 질문 없음, 저장 → 연결됨 |
 | B의 키를 다시 만듦 → 연결 | 바뀐 키 경고 → "Error initializing tunnel"(HOST_KEY_NOT_VERIFIABLE) |
 | 구현 JSch, 같은 점프(B 키는 바뀐 상태) | A 질문("127.0.0.1", 포트 없는 별칭) → 예 → "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! … sent by the remote host chr-fu5-ssh-b" → 아니오: "HostKey has been changed: chr-fu5-ssh-b" |
@@ -856,3 +856,5 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - 2026-12-12 부르는 곳이 없는 인증서 검증 끄기 코드를 지움(앱 변경 319, code scanning `java/insecure-trustmanager`, `chromite/remove-dead-trust-code`):
   `SSLHandlerTrustStoreImpl`의 `createTrustStoreSslContext`·`createTrustStoreSslSocketFactory`·`createNonValidatingSslSocketFactory`, `ssl.forceTls12` 상수,
   `CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS`, `SSLConstants.TLS_1_2_VERSION`. 연결 동작은 바뀌지 않는다. 위 "SSL". 회귀 테스트는 실행하지 않았다.
+- 2026-12-14 확인 기록 두 개(2026-11-08)의 일회용 시험 컨테이너 값을 가림(앱 변경 342, 공개 저장소): 호스트 키 지문의 앞뒤 글자를 `<B의 지문>`, `<B의 새 지문>`으로,
+  SSH 컨테이너에서 본 호스트의 Docker 내부 주소를 `<호스트의 Docker 내부 주소>`로. 같은 지문은 같은 자리 표시로 써서 결과(같은 지문이 다시 나옴)는 그대로.
