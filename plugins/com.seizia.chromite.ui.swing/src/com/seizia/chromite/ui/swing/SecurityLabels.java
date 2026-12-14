@@ -32,6 +32,7 @@ import org.jkiss.code.NotNull;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 열·기본 권한 종류, 수치 제한 id(MySQL/MariaDB 자원 제한) (docs/chromite/swing-security.md)
+ * - 2026-12-15 Oracle 패키지·형식 종류 (docs/chromite/swing-security.md "Oracle", 앱 변경 362)
  */
 final class SecurityLabels {
 
@@ -48,6 +49,8 @@ final class SecurityLabels {
             case SEQUENCE -> SecurityMessages.security_kind_sequence;
             case FUNCTION -> SecurityMessages.security_kind_function;
             case PROCEDURE -> SecurityMessages.security_kind_procedure;
+            case PACKAGE -> SecurityMessages.security_kind_package;
+            case TYPE -> SecurityMessages.security_kind_type;
             case COLUMN -> SecurityMessages.security_kind_column;
             case DEFAULT_TABLES -> SecurityMessages.security_kind_default_tables;
             case DEFAULT_SEQUENCES -> SecurityMessages.security_kind_default_sequences;

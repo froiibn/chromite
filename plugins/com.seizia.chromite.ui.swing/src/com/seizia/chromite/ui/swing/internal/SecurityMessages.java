@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 열·기본 권한, MySQL/MariaDB 자원 제한 문구 (docs/chromite/swing-security.md "열 권한과 기본 권한", "MySQL/MariaDB 자원 제한")
+ * - 2026-12-15 Oracle 패키지·형식 종류 문구 (docs/chromite/swing-security.md "Oracle", 앱 변경 362)
  */
 public class SecurityMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SecurityMessages"; //$NON-NLS-1$
@@ -137,6 +138,8 @@ public class SecurityMessages extends NLS {
     public static String security_kind_sequence;
     public static String security_kind_function;
     public static String security_kind_procedure;
+    public static String security_kind_package;
+    public static String security_kind_type;
     public static String security_kind_column;
     public static String security_kind_default_tables;
     public static String security_kind_default_sequences;

@@ -21,7 +21,7 @@ import org.jkiss.code.Nullable;
 
 /**
  * An object that permissions are granted on (SSMS "securable"): a database, a schema, a table, a view, a sequence or a routine,
- * a column, or the objects a PostgreSQL role creates later (default privileges).
+ * an Oracle package or type, a column, or the objects a PostgreSQL role creates later (default privileges).
  *
  * 설계: 권한은 객체 이름으로 읽고 쓴다(카탈로그 조회 결과와 GRANT 문 모두 이름을 쓴다). 그래서 모델 객체 대신 이름 묶음을 키로 쓴다.
  * 같은 객체는 어느 경로(주체의 권한 조회, 객체의 권한 조회, 개체 추가 선택)로 와도 같은 값이 되어야 하므로 이름은 DB에 저장된 그대로다.
@@ -35,6 +35,7 @@ import org.jkiss.code.Nullable;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 열(COLUMN)과 PostgreSQL 기본 권한(DEFAULT_*) (docs/chromite/swing-security.md "열 권한과 기본 권한")
+ * - 2026-12-15 Oracle 패키지(PACKAGE)·형식(TYPE) (docs/chromite/swing-security.md "Oracle", 앱 변경 362)
  *
  * @param kind      object type
  * @param catalog   database (SQL Server and PostgreSQL: the database of the object; MySQL: the schema), or null
@@ -62,6 +63,10 @@ public record Securable(
         SEQUENCE,
         FUNCTION,
         PROCEDURE,
+        /** Oracle package */
+        PACKAGE,
+        /** Oracle object or collection type */
+        TYPE,
         COLUMN,
         /** PostgreSQL ALTER DEFAULT PRIVILEGES … ON TABLES */
         DEFAULT_TABLES,

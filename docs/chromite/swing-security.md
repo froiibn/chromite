@@ -9,7 +9,7 @@ Object Explorer에서 로그인·사용자·역할을 SSMS의 보안 화면처�
   **사용 권한**(보안 개체 목록 + 개체별 허용/권한 부여/거부, "개체 추가").
 - Logins·Roles·Users 폴더의 **새 로그인 / 새 역할 / 새 사용자**(같은 창, 빈 값으로 시작).
 - 로그인·사용자·역할의 **삭제**(Delete 키 또는 메뉴, 확인(삭제 / 취소) 후 스크립트).
-- 테이블·뷰·시퀀스·함수·프로시저의 **사용 권한**: 사용자·역할별 권한 허용/취소/거부.
+- 테이블·뷰·시퀀스·함수·프로시저(Oracle은 패키지·형식도)와 열의 **사용 권한**: 사용자·역할별 권한 허용/취소/거부.
 
 모든 변경은 OK를 누르면 테이블 디자이너처럼 스크립트를 먼저 보여 주고(Execute / Open in Query Window / Copy / Cancel, 기본 단추는 Cancel)
 Execute를 고르면 실행한다. "스크립트" 단추는 실행 없이 스크립트만 보여 준다.
@@ -24,7 +24,7 @@ Execute를 고르면 실행한다. "스크립트" 단추는 실행 없이 스크
 | | 서버 역할(SQL Server) / 멤버 자격(PostgreSQL) / 역할(MariaDB) | 고를 역할이 있을 때 |
 | | 사용자 매핑 | SQL Server 로그인 |
 | | 사용 권한 | SQL Server 로그인(서버 역할 제외), PostgreSQL 역할, MySQL/MariaDB 계정·역할 |
-| 사용 권한 - `<개체>` | 위: 사용자 또는 역할 목록(+ 사용자 또는 역할 추가…, 제거), 아래: 고른 사용자의 권한 | 테이블·뷰·시퀀스·함수·프로시저 |
+| 사용 권한 - `<개체>` | 위: 사용자 또는 역할 목록(+ 사용자 또는 역할 추가…, 제거), 아래: 고른 사용자의 권한 | 테이블·뷰·시퀀스·함수·프로시저, PostgreSQL·Oracle 열, Oracle 패키지·형식 |
 
 - **일반 탭의 칸:** 이름(SQL Server 로그인 이름 / 사용자 이름 / 역할 이름), MySQL 호스트(`%` = 모든 호스트), 암호·암호 확인
   (기존 주체는 비워 두면 그대로), SQL Server 기본 데이터베이스와 "암호 정책 강제 적용"·"암호 만료 강제 적용",
@@ -157,14 +157,15 @@ Execute를 고르면 실행한다. "스크립트" 단추는 실행 없이 스크
 
 SWT 감사 3순위 "Oracle 사용자·역할·권한 관리"(D-db-specific O16). 같은 창(`PrincipalPropertiesDialog`, `ObjectPermissionsDialog`)과 같은 흐름(OK → 스크립트 미리 보기 →
 실행, 삭제는 확인 → 미리 보기 → 실행)을 쓴다. DB별 부분은 새 `OracleSecurityDialect`(`model.admin` `security` 패키지)이고 `SecurityDialect.forObject`에 한 줄을 더했다.
-Swing 번들은 고치지 않았다.
+Swing 번들에는 패키지·형식 종류의 이름(`SecurityLabels`, `SecurityMessages`)만 더했다.
 
 | 항목 | 동작 | 문 |
 |---|---|---|
 | Security ▸ Users / Roles 폴더 | 새 사용자 / 새 역할 | `CREATE USER u IDENTIFIED BY "…"`(미리 보기는 가림, 암호를 비우면 `NO AUTHENTICATION`), 계정 잠김이면 `ACCOUNT LOCK` / `CREATE ROLE r` |
 | 사용자·역할 속성 | 일반(암호, 계정 잠김), 역할(소속), 사용 권한 | `ALTER USER … IDENTIFIED BY`, `ALTER USER … ACCOUNT LOCK/UNLOCK`, `GRANT/REVOKE <role> TO/FROM` |
 | 사용 권한 탭의 데이터베이스 행(현재 PDB 이름) | 시스템 권한(`SYSTEM_PRIVILEGE_MAP`), "권한 부여" = ADMIN OPTION | `GRANT CREATE SESSION TO u [WITH ADMIN OPTION]`, `REVOKE … FROM u` |
-| 사용 권한 탭의 객체 행, 테이블·뷰·시퀀스·함수·프로시저의 사용 권한… | 객체 권한(`DBA_TAB_PRIVS`), "권한 부여" = GRANT OPTION | `GRANT SELECT ON s.t TO u [WITH GRANT OPTION]`, `REVOKE … ON s.t FROM u` |
+| 사용 권한 탭의 객체 행, 테이블·뷰·시퀀스·함수·프로시저·패키지·형식의 사용 권한… | 객체 권한(`DBA_TAB_PRIVS`), "권한 부여" = GRANT OPTION. 패키지 EXECUTE·DEBUG, 형식 EXECUTE·DEBUG·UNDER | `GRANT SELECT ON s.t TO u [WITH GRANT OPTION]`, `REVOKE … ON s.t FROM u` |
+| 사용 권한 탭의 열 행(이름 `스키마.테이블.열`), 테이블·뷰 열 노드의 사용 권한… | 열 권한(`DBA_COL_PRIVS`) INSERT·UPDATE·REFERENCES. 개체 추가 목록에 테이블·뷰의 열(`DBA_TAB_COLUMNS`)도 나온다 | `GRANT UPDATE ("C") ON s.t TO u`, 거둘 때 `REVOKE UPDATE ON s.t FROM u` 뒤 남는 곳에 다시 GRANT |
 | 삭제(Delete 키·메뉴) | 확인 → 미리 보기 | `DROP USER u` / `DROP ROLE r` |
 
 설계 결정:
@@ -173,16 +174,25 @@ Swing 번들은 고치지 않았다.
   (`OracleSchemaManager`: `CREATE USER … IDENTIFIED BY`, `DROP USER … CASCADE`)뿐이다. SWT의 권한 탭도 범용 편집기의 읽기 표였다.
   그래서 다른 DB와 같이 "읽은 상태 → 고친 상태" 차이로 문을 만든다(위 "설계 결정과 이유" 첫 항목).
 - **시스템 권한은 데이터베이스 행.** SQL Server 데이터베이스 권한처럼 `ON` 없는 GRANT라 `Securable.Kind.DATABASE`(이름 = `SYS_CONTEXT('USERENV', 'CON_NAME')`)로
-  둔다. 새 사용자·역할 창에도 처음부터 이 행이 있어 CREATE SESSION을 바로 고를 수 있다. 공용 enum은 바꾸지 않았다.
-- **ADMIN OPTION과 GRANT OPTION.** 시스템 권한의 "권한 부여"는 `WITH ADMIN OPTION`, 객체 권한은 `WITH GRANT OPTION`이다. Oracle에는
-  `REVOKE GRANT OPTION FOR`가 없어 "권한 부여"만 끄면 `REVOKE` 뒤 `GRANT`로 다시 준다. 객체 권한 REVOKE는 Oracle이 연쇄로 거두므로 `CASCADE`를 붙이지 않는다.
+  둔다. 새 사용자·역할 창에도 처음부터 이 행이 있어 CREATE SESSION을 바로 고를 수 있다.
+- **패키지·형식은 새 보안 개체 종류.** `Securable.Kind`에 `PACKAGE`·`TYPE`을 더했다(줄 수 있는 권한이 프로시저와 다르다: 형식의 UNDER).
+  패키지 안의 프로시저·함수는 패키지로 권한을 받으므로 사용 권한… 메뉴가 없다. 형식은 스키마의 형식만(NUMBER 같은 내장 형식은 아님).
+- **ADMIN OPTION과 GRANT OPTION.** 시스템 권한의 "권한 부여"는 `WITH ADMIN OPTION`, 객체 권한은 `WITH GRANT OPTION`이다. 객체 권한 REVOKE는
+  Oracle이 연쇄로 거두므로 `CASCADE`를 붙이지 않는다.
+- **거두기는 객체 단위.** Oracle에는 `REVOKE GRANT OPTION FOR`가 없고, REVOKE에는 열 목록이 없다(열 권한 하나만 거둘 수 없다. Oracle Security Guide
+  "Revoking Column-Selective Object Privileges": 그 권한을 테이블 전체에서 거둔 뒤 남길 열에 다시 준다). 그래서 문을 만들 때 한 대상(객체와 그 열들)의 행을
+  묶는다(`OracleSecurityDialect.diffObjects`): 어느 행에서든 거두거나 "권한 부여"만 끄는 권한은 그 대상에서 `REVOKE` 한 번, 그다음 그 권한이 남아야 하는
+  곳(테이블, 다른 열, 권한 부여를 끈 행)에 `GRANT`, 열 권한은 `GRANT UPDATE ("A", "B") ON …`처럼 열 목록으로 준다. 테이블 권한과 열 권한은 다른 GRANT 문이다.
+  테이블이나 열 하나의 사용 권한 창은 그 행만 편집하므로, 창을 열 때 같은 테이블의 테이블 권한·열 권한을 함께 읽어 두고 다시 줄 몫에 쓴다
+  (테이블의 UPDATE를 거두면 그 사용자의 열 UPDATE도 다시 준다).
 - **DROP USER에 CASCADE를 붙이지 않는다.** 모델의 스키마 관리자와 다르다. 객체가 있으면 서버가 ORA-01922로 거부하고 오류 창에 실패한 문이 보인다.
   객체까지 지우려면 미리 보기를 쿼리 창으로 열어 CASCADE를 붙인다(되돌릴 수 없는 일을 기본으로 하지 않기 위해).
 - **새 이름.** 따옴표 없는 식별자로 쓸 수 있는 이름은 Oracle 규칙대로 대문자로 바꾼다(`chr_p3_user` → `CHR_P3_USER`). 이름 바꾸기는 Oracle에 없어 막는다.
 - **목록.** 역할 소속에는 `DBA_ROLES` 전부(CONNECT, RESOURCE 같은 Oracle 역할 포함). 권한 받을 대상·객체 추가 목록에서는 Oracle이 관리하는
   사용자·역할(`ORACLE_MAINTAINED = 'Y'`, 12c+)을 뺀다. 읽기는 DBA 뷰라 SELECT_CATALOG_ROLE 등이 없으면 서버 오류가 그대로 보인다.
-- **ORACLE LICENSE GUARD:** `DBA_USERS`, `DBA_ROLES`, `DBA_ROLE_PRIVS`, `DBA_SYS_PRIVS`, `DBA_TAB_PRIVS`, `DBA_OBJECTS`, `SYSTEM_PRIVILEGE_MAP`만 쓴다(팩 필요 없음).
-- 패키지·형식·디렉터리 권한, 열 단위 권한(`DBA_COL_PRIVS`), 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필은 다루지 않는다(표에 나오지 않고 바꾸지도 않는다).
+- **ORACLE LICENSE GUARD:** `DBA_USERS`, `DBA_ROLES`, `DBA_ROLE_PRIVS`, `DBA_SYS_PRIVS`, `DBA_TAB_PRIVS`, `DBA_COL_PRIVS`, `DBA_OBJECTS`, `DBA_TAB_COLUMNS`,
+  `SYSTEM_PRIVILEGE_MAP`만 쓴다(팩 필요 없음).
+- 디렉터리 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필은 다루지 않는다(표에 나오지 않고 바꾸지도 않는다).
 
 ### 확인 (2026-11-08, Oracle Free 23ai FREEPDB1, system 계정)
 
@@ -195,6 +205,25 @@ Swing 제품을 개인 작업 공간으로 한 번 띄우고 EDT 시험 에이�
 | 테이블 `CHR_P3_OBJ.CHR_TRUNC` ▸ 사용 권한… ▸ 사용자 추가, SELECT(권한 부여)·INSERT | `GRANT INSERT ON … TO CHR_P3_USER; GRANT SELECT ON … TO CHR_P3_USER WITH GRANT OPTION;` | `DBA_TAB_PRIVS` SELECT YES, INSERT NO |
 | 사용자 속성: 계정 잠김, 역할 해제, CREATE TABLE·SELECT의 권한 부여만 끔, INSERT 끔 | `ALTER USER … ACCOUNT LOCK; REVOKE CHR_P3_ROLE FROM …; REVOKE CREATE TABLE FROM …; GRANT CREATE TABLE TO …; REVOKE SELECT ON …; REVOKE INSERT ON …; GRANT SELECT ON …;` | LOCKED, 역할 없음, CREATE TABLE NO, SELECT NO만 남음 |
 | 사용자·역할 삭제(확인 → 미리 보기 → 실행) | `DROP USER CHR_P3_USER;` / `DROP ROLE CHR_P3_ROLE;` | 둘 다 없어짐, 트리에서도 빠짐 |
+
+### 확인 (2026-12-15, 앱 변경 362, Oracle AI Database 26ai Free 23.26 FREEPDB1)
+
+빌드한 Swing 제품을 스크래치 작업 공간·`CHROMITE_DATA`로 띄우고 프로세스 안 시험 에이전트(OS 입력 없음)로 Object Explorer 메뉴와 창을 조작했다. 영어와 한국어.
+시험 서버 규칙(기존 계정의 로그인·역할·권한을 바꾸지 않음, 허용된 받는 사람 없음)에 따라 **Execute는 누르지 않았다**: 스크립트 미리 보기까지 확인하고 취소했다.
+시험 개체는 관리 계정 스키마의 `CHR_362_TAB`(열 A, B)·`CHR_362_PKG`·`CHR_362_TYPE`(NOT FINAL)이고 끝나고 지웠다(카탈로그에서 0건 확인).
+
+| 단계 | 결과 |
+|---|---|
+| 패키지·형식·열 노드의 오른쪽 클릭 메뉴 | "사용 권한…"이 있음. 패키지 안 프로시저 노드에는 없음 |
+| `CHR_362_PKG` 사용 권한… ▸ PUBLIC, EXECUTE, DEBUG(권한 부여) | `GRANT EXECUTE ON SYSTEM.CHR_362_PKG TO PUBLIC;` `GRANT DEBUG ON … WITH GRANT OPTION;` |
+| `CHR_362_TYPE` 사용 권한… ▸ PUBLIC, EXECUTE, UNDER | `GRANT EXECUTE, UNDER ON SYSTEM.CHR_362_TYPE TO PUBLIC;` (창 머리글 "형식: …") |
+| 열 `CHR_362_TAB.A` 사용 권한… ▸ PUBLIC, INSERT, UPDATE(권한 부여) | `GRANT INSERT (A) ON SYSTEM.CHR_362_TAB TO PUBLIC;` `GRANT UPDATE (A) ON … WITH GRANT OPTION;` |
+| 기존 열 권한(Oracle이 둔 `SYS.KET$_CLIENT_CONFIG` FIELD_1~3의 IMP_FULL_DATABASE UPDATE): FIELD_1 사용 권한… | IMP_FULL_DATABASE UPDATE가 읽힘. UPDATE를 끄면 `REVOKE UPDATE ON SYS."KET$_CLIENT_CONFIG" FROM IMP_FULL_DATABASE;` `GRANT UPDATE (FIELD_2, FIELD_3) ON … TO IMP_FULL_DATABASE;` |
+| 같은 테이블의 사용 권한… | 테이블 SELECT를 끄면 `REVOKE SELECT …` 한 줄(열 UPDATE는 건드리지 않음). 테이블 UPDATE가 있다고 꾸민 뒤 끄면 `REVOKE UPDATE …;` `GRANT UPDATE (FIELD_1, FIELD_2, FIELD_3) …;` |
+| IMP_FULL_DATABASE 역할 속성 ▸ 사용 권한 | 패키지 행(종류 "패키지")·열 행 3개가 읽힘. FIELD_1 UPDATE 끔, FIELD_2 권한 부여 켬 → `REVOKE UPDATE …;` `GRANT UPDATE (FIELD_3) …;` `GRANT UPDATE (FIELD_2) … WITH GRANT OPTION;`. 개체 추가 목록에 열(종류 "열")이 나옴 |
+| 문 모양(관리 계정이 자기에게 주는 문으로 서버 구문 검사, 권한은 기록되지 않음) | 패키지·형식·열 목록 GRANT는 받아들여짐. `REVOKE UPDATE ("A") ON …`는 ORA-01750(열 단위 REVOKE 불가), `GRANT UPDATE, UPDATE ("A") …`는 ORA-01711(그래서 테이블 권한과 열 권한을 다른 문으로 쓴다), `GRANT SELECT ("A") …`는 ORA-00969 |
+
+확인하지 못한 것: 다른 받는 사람에게 실제로 GRANT·REVOKE를 실행한 결과(서버의 열 권한 REVOKE가 테이블과 모든 열에서 거둔다는 것은 Oracle 문서와 ORA-01750으로만 확인).
 
 ## 열 권한과 기본 권한 (PostgreSQL, 2026-11-08)
 
@@ -256,13 +285,13 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 
 ## 남긴 것
 
-- **Oracle:** 패키지·형식 등 그 밖의 객체 권한, 열 단위 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필, DROP USER CASCADE 선택 칸(위 "Oracle").
+- **Oracle:** 디렉터리 등 그 밖의 객체 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필, DROP USER CASCADE 선택 칸(위 "Oracle").
 - **SQL Server 데이터베이스 사용자·역할 폴더와 새 데이터베이스 역할:** 탐색기에 폴더가 없다(위 설계 결정). 서버 역할 만들기, 서버 수준 권한(보안 개체의 서버 종류),
   열 단위 권한, 인증서·비대칭 키 로그인도 하지 않았다.
 - **MySQL 8 역할**(`mysql.role_edges`)과 MariaDB 새 역할 만들기(`CREATE ROLE`): 기존 MariaDB 역할의 편집·멤버 자격·사용 권한은 된다.
   계정 만료(`PASSWORD EXPIRE`)도 아직 없다. 자원 제한은 2026-11-08에 넣었다(위). MariaDB의 MAX_STATEMENT_TIME은 SWT에 없던 값이라 넣지 않았다.
 - **PostgreSQL 연결 수 제한(CONNECTION LIMIT), 역할 설명(COMMENT).** 열 권한·기본 권한은 2026-11-08에 넣었다(위). 기본 권한은 받는 역할 쪽에서만 편집한다(스키마의 사용 권한 창은 없다).
-  MySQL/MariaDB·SQL Server·Oracle의 열 단위 권한은 아직 없다.
+  MySQL/MariaDB·SQL Server의 열 단위 권한은 아직 없다(Oracle은 위 "Oracle").
 - **유효 권한 보기**(역할을 통해 받은 권한까지 합친 SSMS "유효" 탭).
 - SQL Server 로그인 속성을 열 때 접근 가능한 모든 데이터베이스를 차례로 읽는다(데이터베이스가 아주 많으면 느릴 수 있음).
 
@@ -275,3 +304,5 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 - 2026-12-01 "쿼리 창에서 열기"의 창: SQL Server 스크립트의 `USE`가 대화상자 개체의 DB 밖으로도 가면 자기 세션에서, 그 DB뿐이면 그 DB에서 돎
   (`SecurityCommands.openInQueryWindow`, `chromite/preview-scripts-own-session`, 앱 변경 #202, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창").
   전에는 주 세션을 함께 쓰는 창에서 성공해도 공유 세션이 마지막 `USE`의 DB에 남았다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Oracle 패키지·형식·열 권한(`Securable.Kind.PACKAGE`·`TYPE`, `DBA_COL_PRIVS`), 한 객체의 행을 묶어 거두고 다시 주기(`OracleSecurityDialect.diffObjects`)
+  (`chromite/port-oracle-object-privileges`, 앱 변경 362, SWT 감사 B-O3·D-O16). 위 "확인 (2026-12-15, 앱 변경 362, …)". 회귀 테스트는 실행하지 않았다.
