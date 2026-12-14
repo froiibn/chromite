@@ -168,6 +168,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   모르게 커밋됐고, 끝을 고친 뒤에도 COMMIT이 변경으로 세어 빈 새 트랜잭션이 열림·"not committed"로 보였다. 도구가 스스로 실행한 문장
  *   ({@link Runner#track})은 글이 없어 끝이 있으면 롤백으로 기록된다 (앱 변경 315, docs/chromite/transactions.md
  *   "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
+ * - 2026-12-14 {@link Mode#ROLLBACK}의 설명이 롤백이 되돌리지 못하는 것은 남는다고 말함(앱 변경 340, docs/chromite/ai-agent.md
+ *   "실제 계획 측정의 롤백이 되돌리지 못하는 것")
  */
 public final class AgentSql {
 
@@ -180,7 +182,8 @@ public final class AgentSql {
         ATOMIC,
         /**
          * Run in a transaction that is always rolled back (Oracle EXPLAIN PLAN writes PLAN_TABLE; the actual plan of a DML
-         * statement measures it without keeping its changes). Refused while the agent has an open transaction, which the
+         * statement measures it without keeping its changes, except what a rollback can't undo, e.g. a sequence advance or a
+         * write to a non-transactional table). Refused while the agent has an open transaction, which the
          * rollback would discard, and on a "single connection" connection, whose shared session it can't roll back.
          */
         ROLLBACK

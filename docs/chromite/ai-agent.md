@@ -218,6 +218,62 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   값을 정하는 글, MariaDB·MySQL 실행형 주석 안의 `INSERT`, SQL Server `DBCC SQLPERF(…, CLEAR)`뿐이고, 읽기가 된 것은 없다. 나머지 차이는 해석기
   예외 문구뿐이다(판단은 같음).
 
+### 실제 계획 측정의 롤백이 되돌리지 못하는 것 (2026-12-14, 앱 변경 340)
+
+**불변식: 앱과 도구의 어떤 글도, 롤백이 되돌리지 못하는 것까지 측정한 문장이 되돌려진다고 사용자나 모델에게 말하지 않는다.** `getActualPlan`은 읽기라고
+증명되지 않은 문장을 WRITE(이상)로 묻고, 허락하면 늘 롤백되는 트랜잭션(`AgentSql.Mode.ROLLBACK`)에서 잰다. 롤백은 트랜잭션 안의 일만 되돌린다. 시퀀스
+진행, 쓴 IDENTITY·AUTO_INCREMENT 값, 비트랜잭션 엔진 표(MariaDB MyISAM)의 쓰기는 남는다. 그래서 측정을 말하는 글은 모두 같은 사실을 한 문장으로
+말한다: 롤백한다, 그리고 롤백이 되돌리지 못하는 것(이름 붙인 예: 시퀀스 진행)은 남는다.
+
+- **왜 한 문장인가.** 측정이 받는 모든 문장에 맞는 글이면 문장 형태를 알아내 글을 고를 필요가 없다. 형태 목록은 늘 모자라고(사용자 함수, 새 서버 기능)
+  확인 대화상자가 길어진다. 분류, 묻는 수준, 실행 방식은 바꾸지 않았다.
+- **확인 대화상자의 줄 길이.** 미리 보기는 줄을 접지 않는 SQL 편집기라 대화상자 너비가 가장 긴 줄을 따른다. 주석 줄은 한 줄로 두고 짧게 썼다.
+
+| 곳 | 읽는 이 | 글 |
+|---|---|---|
+| 확인 대화상자 "실행할 내용"의 첫 줄(`PlanTools.getPreview`, SQL 주석) | 사용자 | `-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays` |
+| 결과의 `note`(`PlanTools.plan`, 읽기가 아닌 문장의 측정) | 모델, 채팅의 도구 카드 | `The statement was executed in a transaction that was rolled back; what a rollback can't undo, e.g. a sequence advance, stays.` |
+| 도구 설명(`plugin.xml`의 `getActualPlan`, 채팅과 MCP) | 모델 | `… others become WRITE, the user confirms, and they run in a transaction that is rolled back: what a rollback can't undo, e.g. a sequence advance, stays.` |
+| 플레이북 `tune-slow-query` 3단계(채팅의 플레이북, MCP `prompts/get`) | 모델 | `… measuring it runs the statement in a transaction that is rolled back, and what a rollback can't undo, e.g. a sequence advance, stays.` |
+| `AgentSql.Mode.ROLLBACK`, `PlanTools` 클래스 Javadoc | 개발자 | 같은 사실 |
+
+그대로 둔 글:
+
+- `requireOneStatement`의 거절("… which would not be measured or rolled back"): 측정 밖에서 실행될 두 번째 문장을 말한다. 측정한 문장이 무엇이
+  되돌려지는지는 말하지 않고, 거절이라 아무것도 실행하지 않았다. 모델이 다시 부를 때는 위 도구 설명과 결과의 `note`를 읽는다.
+- 채팅의 시스템 프롬프트(`AIAgentChatRunner`)와 MCP 지시문(`AIAgentPlaybooks.INSTRUCTIONS`)은 측정이나 롤백을 말하지 않는다. 이 문서의 한국어
+  플레이북 1번 3단계("실제 실행은 WRITE이므로 사용자에게 묻는다")도 되돌린다고 말하지 않는다.
+- 미리 보기의 주석은 메시지 번들이 아닌 코드의 영어 글이다(전과 같음, 한국어 화면에서도 영어).
+
+롤백 뒤에 남는 것(쓰기 가능한 보통 연결, 확인은 허용으로 답함, 값은 다른 세션에서 호출 앞뒤로 읽음. 이 변경 앞뒤 빌드에서 같음):
+
+| 경우 | SQL Server | PostgreSQL | MariaDB | Oracle |
+|---|---|---|---|---|
+| 시퀀스 진행·설정 | `NEXT VALUE FOR`: WRITE로 물음, 마지막 값 1 → 2 남음 | `nextval`: WRITE, 0 → 1. `setval(…, 100)`: WRITE, 1 → 100 남음 | `NEXT VALUE FOR`: WRITE, 다음 값 1 → 2. `SETVAL(…, 100)`: WRITE, 2 → 101 남음 | `.NEXTVAL`: WRITE, 다음 값 1 → 2 남음 |
+| 쓴 IDENTITY 값 | `INSERT`: WRITE, 행 수 그대로(1), `IDENT_CURRENT` 2 → 3 남음 | `INSERT`(IDENTITY 열): WRITE, 행 그대로, 열의 시퀀스 1 → 2 남음 | `INSERT`(AUTO_INCREMENT): WRITE, 행 그대로, 다음 값 2 → 3 남음 | `INSERT`(IDENTITY 열): WRITE, 행 그대로, 열의 시퀀스 다음 값 2 → 3 남음 |
+| 비트랜잭션 엔진 표의 쓰기 | 해당 없음(모든 표가 트랜잭션) | 해당 없음 | MyISAM 표 `UPDATE`: WRITE, 값 1 → 101 남음 | 해당 없음 |
+| 암묵 커밋 문장 | 없음. `CREATE TABLE`은 WRITE로 묻고 트랜잭션 안에서 실행되어 롤백됨(표 없음). 결과는 ERROR "The server returned no plan (SHOWPLAN permission is needed)" | 없음(DDL도 트랜잭션). `CREATE TABLE … AS SELECT`: WRITE, 측정 SUCCESS, 표 없음 | `ANALYZE FORMAT=JSON`이 DDL을 받지 않음: `CREATE TABLE`은 WRITE로 묻고 문법 오류, 표 없음 | `CREATE TABLE`은 WRITE로 물은 뒤 INVALID "Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement", 실행 안 함 |
+| 트랜잭션 밖의 효과(함수·명령) | `EXEC sp_getapplock … @LockOwner = 'Session'`: WRITE, 결과 ERROR(위와 같은 글), 응용 프로그램 잠금 0 → 1이 에이전트 세션에 남음(연결을 끊자 0) | `pg_advisory_lock(…)`: 읽기로 판정, 묻지 않고 읽기 전용 트랜잭션에서 실행, 세션 권고 잠금 0 → 1 남음(끊자 0) | `GET_LOCK(…)`: 읽기, 묻지 않음, 잠금 남음(끊자 해제) | 사용자 함수(`PRAGMA AUTONOMOUS_TRANSACTION`, 표에 한 행 쓰고 커밋): 읽기, 묻지 않음, 행 0 → 1 남음 |
+| 비교: 읽기 / 데이터 `UPDATE` | `SELECT COUNT(*)`: 묻지 않음, 결과에 `note` 없음 / WRITE, 값 그대로(1) | 같음 | 같음 | 같음 |
+
+- MySQL: 앱 경로는 확인하지 않았다(앱 사본에 MySQL 연결 없음). 도구가 보내는 글을 JDBC로 자동 커밋을 끄고 보낸 뒤 롤백하면(8.4) `EXPLAIN ANALYZE`가
+  단일 표 `UPDATE`·`INSERT`를 실행하지 않고("not executable by iterator executor") 다중 표 `UPDATE`(MyISAM)도 값을 남기지 않았다. 시퀀스는 없다.
+  잠금 함수(`GET_LOCK`)는 MariaDB와 같은 방언의 판정을 받는다.
+- 마지막 줄 둘(권고 잠금, `GET_LOCK`, 자율 트랜잭션 함수)은 측정의 롤백이 아니라 읽기 경로(`READ_ONLY`, 확인 없음)다. 그 경로는 결과에 롤백을 말하지
+  않으므로 이 불변식과 별개다. 읽기로 판정할지는 정하지 않았다(위 "읽기 판정과 다른 길의 판단"의 알려진 한계와 같은 종류).
+- MariaDB `SETVAL`은 지금 값보다 작은 값을 주면 바꾸지 않는다(다음 값이 이미 101을 넘었을 때 `SETVAL(…, 100)`은 값을 남기지 않음).
+
+#### 확인 (앱 변경 340, 2026-12-14)
+
+위 표의 호출 27개(SQL Server 6, PostgreSQL 7, MariaDB 8, Oracle 6, 표의 비교 줄 포함)를 고치기 전과 뒤의 빌드에 같은 순서로 도구 실행기로 보냈다(AI
+제공자에는 연결하지 않음). 두 빌드에서 묻는지(읽기로 판정된 7개는 묻지 않음, 나머지 20개는 WRITE "쓰기"), 결과의 종류(SUCCESS·ERROR·INVALID와 그 글), 서버에 남은
+값의 변화가 같았다. 다른 것은 확인 대화상자 첫 줄과 결과의 `note`뿐이다.
+
+- 대화상자: 150%에서 너비 947 → 1115픽셀(주석 줄이 길어진 만큼, 접히거나 가로 스크롤 없이 한 줄), 100%에서 745×446. 고치기 전에도 미리 보기 줄이
+  긴 호출(`EXEC sp_getapplock …`)은 1109픽셀이었다.
+- 허용한 `SELECT NEXT VALUE FOR`(SQL Server)의 결과: `note` "The statement was executed in a transaction that was rolled back; what a rollback can't
+  undo, e.g. a sequence advance, stays.", 시퀀스 마지막 값 2 → 3. 데이터 `UPDATE`는 같은 `note`로 값 그대로.
+
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
 연결의 방언이 문장 접두어를 알리면(`SQLDialect.getStatementPrefixLength`, 지금은 샤딩 패키지가 있는 ShardSphere 연결의 `NODE[...]`·`SHARD`) 분류기는 접두어를 뺀
@@ -1949,7 +2005,7 @@ DB 종류)와 위 DB들의 읽기 도구(분류기만 보호)다. 위 DB들은 `
 | 방식 | 격리 문맥에서 | 공유 세션에서(고친 뒤) | 도구 |
 |---|---|---|---|
 | `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | 그대로 실행(모드 없음). 사용자가 쓴 SQL은 분류기가 읽기라고 증명한 것만 | `runSelect`, `runReadOnlySql`, `explainQuery`(Oracle 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(Oracle 제외), `whatIfIndex`, `validateSql`(서버 검사), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), `generateDdl`, 메타데이터 도구, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인, 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
-| `ROLLBACK` | 자동 커밋 끔, 실행, 늘 롤백. 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN) |
+| `ROLLBACK` | 자동 커밋 끔, 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN) |
 | `NATIVE` | 연결의 커밋 방식 그대로, 열린 트랜잭션 기록 | 그대로 실행, 세션의 트랜잭션을 DB에 물어 알림 | `runSql`, `runScript`, DDL 도구, `killSession`, `runLibraryQuery`(쓰기 쿼리) |
 | `ATOMIC` | 자동 커밋이면 호출을 한 트랜잭션으로 묶고 오류면 롤백, 수동 커밋이면 그대로 | 그대로 실행(묶지 않음) | `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`(대상 쓰기) |
 
@@ -2473,6 +2529,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-14 `getActualPlan` 측정의 확인 대화상자 첫 줄, 결과의 `note`, 도구 설명, 플레이북 `tune-slow-query`가 롤백이 되돌리지 못하는 것(예: 시퀀스
+  진행)은 남는다고 말함(앱 변경 340, `chromite/agent-actual-plan-rollback-text`): 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것". 전에는 "then rolls it
+  back"·"rolled back"만 말해, 시퀀스를 진행한 측정을 허용하면 값이 바뀐 채 남는데도 되돌린다고 알렸다. 분류, 묻는 수준, 실행 방식은 그대로다.
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: `getActualPlan`의 확인 대화상자와 결과, 채팅·MCP의 도구 설명과 `tune-slow-query` 플레이북)
 - 2026-12-14 연결하지 않은 연결에서 데이터 소스 없이 정한 분류를 실행기가 연결한 뒤 다시 정함(앱 변경 339, `chromite/agent-policy-before-connect`):
   위 "권한 분류를 정하는 때". 전에는 `runLibraryQuery`·`getActualPlan`이 연결하기 전에 READ(자동 실행)로 판정된 뒤 도구 안에서 연결해, 시퀀스를 진행하는
   문장, 두 문장 글, 방언의 토크나이저로만 보이는 `FOR UPDATE`·`DELETE`를 묻지 않고 실행했고(`NATIVE`·`ROLLBACK`), `runScript`는 그런 `DELETE`를

@@ -65,10 +65,13 @@ import java.util.regex.Pattern;
  *     Oracle: {@code EXPLAIN PLAN} + {@code DBMS_XPLAN.DISPLAY}와 PLAN_TABLE 행(롤백), 실제는 {@code GATHER_PLAN_STATISTICS} 힌트로 실행한 커서의
  *     {@code V$SQL_PLAN_STATISTICS_ALL} 행과 {@code DBMS_XPLAN.DISPLAY_CURSOR('ALLSTATS LAST')}(Diagnostics/Tuning Pack 필요 없음).
  *     그 밖의 DB는 드라이버 계획기({@link DBCQueryPlanner}) 노드.</li>
- *     <li>실제 계획은 문장을 실행한다. 읽기라고 증명된 문장은 읽기 전용 보호 안에서 실행해 READ다. 아니면 WRITE로 올리고(확인 요청에 "실행 후 롤백"을 보임)
- *     항상 롤백되는 트랜잭션에서 잰다({@link AgentSql.Mode#ROLLBACK}: 에이전트 트랜잭션이 열려 있으면 거부, 그 일을 버리지 않기 위해).
- *     "단일 연결" 연결(공유 세션)에서는 자기 트랜잭션을 열고 되돌릴 수 없으므로 읽기라고 증명되지 않은 문장의 실제 계획을 거절한다. 확인 요청
- *     ("실행 후 롤백")을 띄우기 전에 거절하도록 호출별 분류({@link #classify})에서 한다. Oracle {@code EXPLAIN PLAN}처럼 ROLLBACK 모드인
+ *     <li>실제 계획은 문장을 실행한다. 읽기라고 증명된 문장은 읽기 전용 보호 안에서 실행해 READ다. 아니면 WRITE로 올리고(확인 요청에 실행 후 롤백한다는
+ *     줄을 보임) 항상 롤백되는 트랜잭션에서 잰다({@link AgentSql.Mode#ROLLBACK}: 에이전트 트랜잭션이 열려 있으면 거부, 그 일을 버리지 않기 위해).
+ *     롤백이 되돌리지 못하는 것(시퀀스 진행, 쓴 IDENTITY·AUTO_INCREMENT 값, 비트랜잭션 엔진 표의 쓰기)은 남는다. 그래서 확인 요청의
+ *     미리 보기({@link #getPreview}), 결과의 {@code note}, 도구 설명은 롤백한다는 말과 함께 그런 것은 남는다고 같은 한 문장으로 말한다. 문장 형태를
+ *     알아내 글을 고르지 않는다: 그 글은 측정이 받는 모든 문장에 맞아야 하고, 형태 목록은 늘 모자란다.
+ *     "단일 연결" 연결(공유 세션)에서는 자기 트랜잭션을 열고 되돌릴 수 없으므로 읽기라고 증명되지 않은 문장의 실제 계획을 거절한다. 확인 요청을
+ *     띄우기 전에 거절하도록 호출별 분류({@link #classify})에서 한다. Oracle {@code EXPLAIN PLAN}처럼 ROLLBACK 모드인
  *     나머지 호출은 {@link AgentSql#run}이 거절한다.</li>
  *     <li>SQL Server SHOWPLAN·STATISTICS 설정은 세션 설정이라 끝나면 늘 끈다. Oracle은 세션 설정(statistics_level)을 바꾸지 않고 힌트를 쓴다.</li>
  *     <li>가상 인덱스({@code whatIfIndex}): PostgreSQL hypopg가 그 DB에 있을 때만 쓴다. 확장을 만들지 않고, 없으면 이유를 돌려준다.</li>
@@ -92,6 +95,9 @@ import java.util.regex.Pattern;
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-14 {@code getActualPlan}의 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은 연결에서
  *   READ로 정한 문장을 실행기가 연결한 뒤 다시 정하고, "단일 연결"의 거절도 그때 한다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
+ * - 2026-12-14 측정의 확인 요청 미리 보기와 결과 {@code note}가 롤백이 되돌리지 못하는 것(시퀀스 진행 등)은 남는다고 말함(앱 변경 340).
+ *   "then rolls it back"·"rolled back"만 말해, 시퀀스를 진행한 측정을 허용하면 값이 바뀐 채 남는데도 되돌린다고 알렸다
+ *   (docs/chromite/ai-agent.md "실제 계획 측정의 롤백이 되돌리지 못하는 것")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -270,7 +276,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         result.addProperty("family", family.getId());
         result.addProperty("kind", actual ? "actual" : "estimated");
         if (actual && !readOnly) {
-            result.addProperty("note", "The statement was executed in a transaction that was rolled back.");
+            result.addProperty("note", "The statement was executed in a transaction that was rolled back; what a rollback can't " +
+                "undo, e.g. a sequence advance, stays.");
         }
         switch (family) {
             case SQLSERVER -> AgentSql.run(context.getMonitor(), container, database, mode, (connection, runner) -> {
@@ -750,6 +757,6 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     @Override
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
         String sql = AgentArgs.getString(arguments, "sql");
-        return sql == null ? null : "-- Runs the statement to measure its actual plan, then rolls it back\n" + sql;
+        return sql == null ? null : "-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays\n" + sql;
     }
 }

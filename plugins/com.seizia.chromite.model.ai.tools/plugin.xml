@@ -269,7 +269,7 @@
         </function>
         <function id="getActualPlan" name="%tool.getActualPlan.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.PlanTools"
-            description="Runs the statement and returns the actual plan with run-time values (actual rows, executions, time, reads/buffers, spills; SQL Server also STATISTICS IO/TIME messages). Use after explainQuery when estimates look wrong or measured cost is needed. Read-only statements run read-only; others become WRITE, the user confirms and they are rolled back. Oracle needs SELECT_CATALOG_ROLE. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
+            description="Runs the statement and returns the actual plan with run-time values (actual rows, executions, time, reads/buffers, spills; SQL Server also STATISTICS IO/TIME messages). Use after explainQuery when estimates look wrong or measured cost is needed. Read-only statements run read-only; others become WRITE, the user confirms, and they run in a transaction that is rolled back: what a rollback can't undo, e.g. a sequence advance, stays. Oracle needs SELECT_CATALOG_ROLE. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sql" type="string" required="true" description="One statement"/>
