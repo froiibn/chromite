@@ -87,8 +87,8 @@ import java.util.function.Consumer;
  *   {@code runLibraryQuery}·{@code getActualPlan}이 READ(자동 실행)로 판정된 뒤 도구 안에서 연결해 시퀀스를 진행하는 문장을 묻지 않고
  *   실행했다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  * - 2026-12-15 정한 분류를 결과({@link AIToolCallResult#access})에 담고, 분류를 정하기 전에 거절된 호출(모르는 도구·연결, 빠진 인수,
- *   분류기의 거절)은 결과와 감사 기록에 분류가 없다. 전에는 도구의 정적 분류(모르는 도구는 READ)를 기록했다 (앱 변경 345,
- *   docs/chromite/ai-agent.md "분류 배지")
+ *   분류기의 거절, 연결한 뒤 다시 분류하다 거절된 호출 포함)은 결과와 감사 기록에 분류가 없다. 전에는 도구의 정적 분류(모르는 도구는
+ *   READ)나 데이터 소스 없이 정한 분류를 기록했다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
  */
 public final class AIToolExecutor {
 
@@ -153,8 +153,8 @@ public final class AIToolExecutor {
         }
         Audit audit = Audit.of(client, tool.getId(), operationOf(tool, args));
         DBPDataSourceContainer connection = null;
-        // The decided class; stays null when the call is refused before its classifier decided (connection, arguments, the
-        // classifier's own refusal), so that no class is reported for it
+        // The decided class; null when the call is refused before its classifier decided (connection, arguments, the
+        // classifier's own refusal, also when it decides again after connecting), so that no class is reported for it
         AIToolAccess access = null;
         AIToolDecision decision = null;
         // What the user's answer to a transaction question did before the call (null when there was no such question)
@@ -169,7 +169,16 @@ public final class AIToolExecutor {
             while (true) {
                 AIToolAccess callAccess = tool.getAccess();
                 if (instance instanceof AIToolAccessClassifier classifier) {
-                    callAccess = callAccess.max(classifier.classify(context, args));
+                    try {
+                        callAccess = callAccess.max(classifier.classify(context, args));
+                    } catch (Exception e) {
+                        if (decidedWithout != null) {
+                            // The class decided without the data source was provisional; the one the call would run under
+                            // ended in this refusal, so the call has no decided class, as with a refusal on the first pass
+                            access = null;
+                        }
+                        throw e;
+                    }
                 }
                 if (decidedWithout != null && callAccess.ordinal() <= decidedWithout.ordinal()) {
                     // Decided again with the data source and not higher: the decision stands, the user is not asked again

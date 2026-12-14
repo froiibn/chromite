@@ -32,7 +32,8 @@ import org.jkiss.code.Nullable;
  *
  * @param access the class the executor decided for the call (the one the read-only check, the policy and the confirmation
  *               used); null when the call was refused before its class was decided (unknown
- *               tool or connection, missing argument, or a refusal of the tool's classifier)
+ *               tool or connection, missing argument, or a refusal of the tool's classifier, also when it classifies the
+ *               call again after connecting)
  */
 public record AIToolCallResult(@NotNull AIToolOutcome outcome, @Nullable AIToolAccess access, @NotNull String text) {
 
