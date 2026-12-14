@@ -50,6 +50,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -73,6 +74,12 @@ import java.util.regex.Pattern;
  *     "단일 연결" 연결(공유 세션)에서는 자기 트랜잭션을 열고 되돌릴 수 없으므로 읽기라고 증명되지 않은 문장의 실제 계획을 거절한다. 확인 요청을
  *     띄우기 전에 거절하도록 호출별 분류({@link #classify})에서 한다. Oracle {@code EXPLAIN PLAN}처럼 ROLLBACK 모드인
  *     나머지 호출은 {@link AgentSql#run}이 거절한다.</li>
+ *     <li>측정이 받는 문장은 DB마다 한 곳({@link #unmeasured})에 둔다: 서버의 측정 문장이 받는 문장(PostgreSQL {@code EXPLAIN}, MariaDB
+ *     {@code ANALYZE}, MySQL {@code EXPLAIN ANALYZE}의 문법, Oracle은 힌트를 넣을 첫 키워드), SQL Server는 쿼리를 실행하지 않아 계획이 없는
+ *     문장. 문장의 글로 측정하지 못한다고 알 수 있으면 확인 요청 전에 분류({@link #classify})에서 거절한다. 사용자에게 실행하지 않을 호출을
+ *     허락받지 않기 위해서다. 문장에 따라 계획이 있기도 한 것(SQL Server 프로시저 호출, 블록, DECLARE, ALTER)은 전처럼 묻는다.
+ *     SQL Server가 계획 없이 끝나면 결과는 실행했다(측정이면 롤백 문장)와 계획이 없다를 말한다. SHOWPLAN 권한이 없으면 서버가 문장을
+ *     자기 오류로 실패시키므로, 계획이 없다는 것은 권한 문제가 아니다.</li>
  *     <li>SQL Server SHOWPLAN·STATISTICS 설정은 세션 설정이라 끝나면 늘 끈다. Oracle은 세션 설정(statistics_level)을 바꾸지 않고 힌트를 쓴다.</li>
  *     <li>가상 인덱스({@code whatIfIndex}): PostgreSQL hypopg가 그 DB에 있을 때만 쓴다. 확장을 만들지 않고, 없으면 이유를 돌려준다.</li>
  * </ul>
@@ -98,6 +105,9 @@ import java.util.regex.Pattern;
  * - 2026-12-14 측정의 확인 요청 미리 보기와 결과 {@code note}가 롤백이 되돌리지 못하는 것(시퀀스 진행 등)은 남는다고 말함(앱 변경 340).
  *   "then rolls it back"·"rolled back"만 말해, 시퀀스를 진행한 측정을 허용하면 값이 바뀐 채 남는데도 되돌린다고 알렸다
  *   (docs/chromite/ai-agent.md "실제 계획 측정의 롤백이 되돌리지 못하는 것")
+ * - 2026-12-14 측정하지 못할 문장을 확인 요청 전에 거절함({@link #unmeasured}), SQL Server의 계획 없는 결과가 실행·롤백과 계획 없음을 말함
+ *   (앱 변경 343). 측정이 받지 않는 문장(예: Oracle·PostgreSQL·MariaDB의 {@code CREATE TABLE})을 WRITE로 물은 뒤 INVALID·문법 오류로
+ *   끝났고, SQL Server는 실행한 문장에 "SHOWPLAN permission is needed"라고 답했다 (docs/chromite/ai-agent.md "측정하지 못하는 문장")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -112,6 +122,21 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern ORACLE_HINT = Pattern.compile("\\s*/\\*\\+(.*?)\\*/", Pattern.DOTALL); //$NON-NLS-1$
     private static final Pattern CREATE_INDEX = Pattern.compile("\\s*CREATE\\s+(UNIQUE\\s+)?INDEX\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    private static final String ROLLED_BACK_NOTE = "The statement was executed in a transaction that was rolled back; what a " +
+        "rollback can't undo, e.g. a sequence advance, stays.";
+    private static final String ORACLE_TAKES = "Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement (or a WITH query)";
+    // The statements each server's measuring statement accepts (PostgreSQL EXPLAIN, MariaDB ANALYZE, MySQL EXPLAIN ANALYZE); a
+    // WITH query and a parenthesized SELECT start with WITH or SELECT here (the words skip parentheses)
+    private static final Set<String> POSTGRESQL_MEASURED = Set.of(
+        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE", "DECLARE");
+    private static final Set<String> MARIADB_MEASURED = Set.of("SELECT", "WITH", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE");
+    private static final Set<String> MYSQL_MEASURED = Set.of("SELECT", "WITH", "TABLE", "INSERT", "REPLACE", "UPDATE", "DELETE");
+    // What may follow AS in PostgreSQL CREATE TABLE ... AS (a query); AS in a column definition is followed by IDENTITY or an expression
+    private static final Set<String> POSTGRESQL_CTAS_QUERY = Set.of("SELECT", "WITH", "VALUES", "TABLE", "EXECUTE");
+    // SQL Server statements that run no query, so SET STATISTICS XML returns no plan for them
+    private static final Set<String> SQLSERVER_NO_PLAN_CREATE = Set.of(
+        "TABLE", "VIEW", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "SEQUENCE", "SCHEMA");
+    private static final Set<String> SQLSERVER_NO_PLAN_FIRST = Set.of("DROP", "TRUNCATE", "COMMIT", "ROLLBACK", "SAVE");
 
     @NotNull
     @Override
@@ -269,15 +294,18 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             throw new com.seizia.chromite.model.ai.agent.AIToolArgumentException("Pass exactly one statement");
         }
         requireOneStatement(dataSource, sql);
-        boolean readOnly = AgentSqlClassifier.classify(dataSource, sql).readOnly();
         DbFamily family = DbFamily.of(container);
+        if (actual) {
+            // getActualPlan was refused before the question already; comparePlans with actual=true is refused here
+            requireMeasured(family, dataSource, sql);
+        }
+        boolean readOnly = AgentSqlClassifier.classify(dataSource, sql).readOnly();
         AgentSql.Mode mode = family == DbFamily.ORACLE || actual && !readOnly ? AgentSql.Mode.ROLLBACK : AgentSql.Mode.READ_ONLY;
         JsonObject result = new JsonObject();
         result.addProperty("family", family.getId());
         result.addProperty("kind", actual ? "actual" : "estimated");
         if (actual && !readOnly) {
-            result.addProperty("note", "The statement was executed in a transaction that was rolled back; what a rollback can't " +
-                "undo, e.g. a sequence advance, stays.");
+            result.addProperty("note", ROLLED_BACK_NOTE);
         }
         switch (family) {
             case SQLSERVER -> AgentSql.run(context.getMonitor(), container, database, mode, (connection, runner) -> {
@@ -317,7 +345,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                     });
                 }
             }
-            default -> genericPlan(context, container, sql, actual, result);
+            default -> genericPlan(context, container, sql, result);
         }
         return result;
     }
@@ -383,7 +411,11 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             }
         }
         if (plans.isEmpty()) {
-            throw new DBException("The server returned no plan (SHOWPLAN permission is needed)");
+            // Not a permission problem: without SHOWPLAN the server fails the statement itself with its own error (SET
+            // STATISTICS XML, "Permissions"); a statement that runs no query just has no plan
+            String cause = "SQL Server makes plans only for statements that run a query.";
+            throw new DBException(!actual ? "The server returned no plan: " + cause
+                : (result.has("note") ? result.get("note").getAsString() : "The statement was executed.") + " It produced no plan: " + cause);
         }
         JsonArray parsed = new JsonArray();
         for (String xml : plans) {
@@ -530,7 +562,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         int start = skipLeadingComments(sql);
         Matcher keyword = start < 0 ? null : ORACLE_FIRST_KEYWORD.matcher(sql).region(start, sql.length());
         if (keyword == null || !keyword.lookingAt()) {
-            throw new AIToolArgumentException("Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement (or a WITH query)");
+            throw new AIToolArgumentException(ORACLE_TAKES);
         }
         int at = keyword.end();
         Matcher hint = ORACLE_HINT.matcher(sql).region(at, sql.length());
@@ -627,16 +659,12 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         @NotNull AIToolCallContext context,
         @NotNull DBPDataSourceContainer container,
         @NotNull String sql,
-        boolean actual,
         @NotNull JsonObject result
     ) throws DBException {
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DBCQueryPlanner planner = DBUtils.getAdapter(DBCQueryPlanner.class, dataSource);
         if (planner == null) {
             throw new DBException("This database has no query planner in Chromite; use runReadOnlySql with the server's EXPLAIN syntax");
-        }
-        if (actual) {
-            throw new DBException("Actual plans are available for SQL Server, PostgreSQL and MySQL/MariaDB");
         }
         DBCExecutionContext executionContext = DBUtils.getDefaultContext(dataSource.getDefaultInstance(), false);
         DBCPlan plan;
@@ -723,8 +751,14 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         DBPDataSourceContainer container = context.getConnection();
         DBPDataSource dataSource = context.getDataSource();
         if (sql != null) {
-            // Refused before the user is asked to confirm a measured run
+            // Refused before the user is asked to confirm a measured run, as plan() would refuse it after the answer
+            if (dataSource != null && QueryTools.splitScript(dataSource, AgentSqlClassifier.trimTrailingDelimiter(dataSource, sql)).size() > 1) {
+                throw new AIToolArgumentException("Pass exactly one statement");
+            }
             requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            if (container != null) {
+                requireMeasured(DbFamily.of(container), dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            }
         }
         AgentSqlClassifier.Verdict verdict = sql == null ? null
             : AgentSqlClassifier.classify(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
@@ -751,6 +785,87 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 "start another statement (SQL Server needs no ';'), which would not be measured or rolled back. If it is a column " +
                 "or alias name, quote the identifier; otherwise run the statements with runSql");
         }
+    }
+
+    /**
+     * Refuses a statement whose text shows that the actual plan of its database will not measure it ({@link #unmeasured}).
+     */
+    private static void requireMeasured(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql)
+        throws AIToolArgumentException {
+        String takes = unmeasured(family, dataSource, sql);
+        if (takes != null) {
+            throw new AIToolArgumentException("Refused, nothing ran: " + takes + ". For a plan without running the statement use " +
+                "explainQuery; to run it use runSql (the user confirms it).");
+        }
+    }
+
+    /**
+     * What the actual-plan measurement of each database takes, by the statement's first words: the statements the server's
+     * measuring statement accepts (PostgreSQL EXPLAIN, MariaDB ANALYZE, MySQL EXPLAIN ANALYZE; the Oracle hint goes after the
+     * first keyword, {@link #oracleHint}), and for SQL Server, which runs any statement under SET STATISTICS XML, the statements
+     * that run no query and so have no plan.
+     *
+     * @return what the measurement takes, as the refusal says it, when the text shows that it will not measure the statement;
+     * null when it does, or when that depends on more than the text (SQL Server: a procedure call, a block, DECLARE, SET of a
+     * variable, ALTER, which have a plan when they run a query)
+     */
+    @Nullable
+    static String unmeasured(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
+        if (family == DbFamily.ORACLE) {
+            int start = skipLeadingComments(sql);
+            return start >= 0 && ORACLE_FIRST_KEYWORD.matcher(sql).region(start, sql.length()).lookingAt() ? null : ORACLE_TAKES;
+        }
+        if (family == DbFamily.OTHER) {
+            return "Actual plans are available for SQL Server, PostgreSQL, MySQL, MariaDB and Oracle";
+        }
+        List<String> words = AgentSqlClassifier.words(dataSource, sql);
+        String first = words.isEmpty() ? "" : words.get(0);
+        String second = words.size() > 1 ? words.get(1) : "";
+        return switch (family) {
+            case POSTGRESQL -> POSTGRESQL_MEASURED.contains(first) || first.equals("CREATE") && postgresCreateMeasured(words) ? null
+                : "PostgreSQL actual plans take a SELECT, INSERT, UPDATE, DELETE, MERGE, VALUES, TABLE, EXECUTE, DECLARE, " +
+                    "CREATE TABLE ... AS or CREATE MATERIALIZED VIEW statement (or a WITH query)";
+            case MARIADB -> MARIADB_MEASURED.contains(first) ? null
+                : "MariaDB actual plans take a SELECT, INSERT, REPLACE, UPDATE, DELETE or VALUES statement (or a WITH query)";
+            // Before the connection is connected a MariaDB server on the MySQL driver is not known yet: refused only when
+            // neither server measures it
+            case MYSQL -> MYSQL_MEASURED.contains(first) || dataSource == null && MARIADB_MEASURED.contains(first) ? null
+                : "MySQL actual plans take a SELECT, TABLE, INSERT, REPLACE, UPDATE or DELETE statement (or a WITH query)";
+            case SQLSERVER -> {
+                String created = second.equals("OR") && words.size() > 3 ? words.get(3) : second;
+                boolean noPlan = SQLSERVER_NO_PLAN_FIRST.contains(first)
+                    || first.equals("CREATE") && SQLSERVER_NO_PLAN_CREATE.contains(created)
+                    || first.equals("BEGIN") && (second.equals("TRAN") || second.equals("TRANSACTION"))
+                    || first.equals("SET") && !second.startsWith("@");
+                yield noPlan ? "SQL Server returns actual plans only for statements that run a query; CREATE TABLE, VIEW, " +
+                    "PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, DROP, TRUNCATE, SET options and transaction statements have none"
+                    : null;
+            }
+            default -> null;
+        };
+    }
+
+    // CREATE [GLOBAL | LOCAL] [TEMP | TEMPORARY | UNLOGGED] TABLE ... AS query, CREATE MATERIALIZED VIEW ... AS query
+    private static boolean postgresCreateMeasured(@NotNull List<String> words) {
+        int i = 1;
+        if (i < words.size() && (words.get(i).equals("GLOBAL") || words.get(i).equals("LOCAL"))) {
+            i++;
+        }
+        if (i < words.size() && Set.of("TEMP", "TEMPORARY", "UNLOGGED").contains(words.get(i))) {
+            i++;
+        }
+        if (i + 1 < words.size() && words.get(i).equals("MATERIALIZED") && words.get(i + 1).equals("VIEW")) {
+            return true;
+        }
+        if (i >= words.size() || !words.get(i).equals("TABLE")) {
+            return false;
+        }
+        for (int j = i + 1; j + 1 < words.size(); j++) {
+            if (words.get(j).equals("AS") && POSTGRESQL_CTAS_QUERY.contains(words.get(j + 1))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable
