@@ -378,6 +378,7 @@ SELECT 아닌 결과(SHOW, EXEC 프로시저, `sp_who`), 두 문장의 두 결�
 | Query Library | Scheduled Queries…, Refresh, Library Roots… | 늘 | 늘 | – |
 | Query Manager | Open in Query Window, Copy Statement | `QueryManagerPanel.java:670·671` 문장 있음 | 고른 행에 문장이 하나라도 있음(섞인 선택은 문장만 씀) | – |
 | Query Manager | Show Transaction | :673 한 행 + 트랜잭션 + 지금 보는 것 아님 | 한 행이고 트랜잭션이 있음 | 지금 그 트랜잭션만 보고 있지 않음 |
+| Query Manager | Remove from List (Delete) | `QueryManagerPanel.java:729` 고른 행 있음 | 고른 행이 있음 | 고른 행이 모두 실행 중이 아니고 열린 트랜잭션에 속하지 않음 |
 | Query Manager | Clear | :675 행 있음 | 늘 | 행 있음 |
 | Database Tasks | Run, Show Last Log, Schedule…, Delete… | `DatabaseTasksPanel.java:336–344`(작업에만 붙음) | 그대로 | 실행 중 아님, 실행 기록 있음 |
 | Database Tasks | Edit… | :338 편집기가 있는 종류, 꺼지면 도구 설명 :340 | 편집기가 있는 작업 종류 | – |
@@ -462,3 +463,4 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   모든 탭·다른 탭 닫기, 닫은 탭 다시 열기를 두고 고정·탭 배치 항목은 뺌(앱 변경 #200, `chromite/query-split-right`,
   [swing-frontend.md](swing-frontend.md) "쿼리 창을 오른쪽에 나란히").
 - 2026-12-04 Object Details 목록 탭에 개체 탐색기와 같은 오른쪽 클릭 메뉴(행, 빈 곳은 그 탭의 폴더)(앱 변경 #249, `chromite/object-details-ddl-menu`).
+- 2026-12-15 Query Manager에 Remove from List(Delete), Clear 앞(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](swing-query-manager.md) "정렬과 목록에서 빼기").

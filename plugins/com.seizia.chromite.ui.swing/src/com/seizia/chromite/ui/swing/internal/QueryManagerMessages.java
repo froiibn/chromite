@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-query-manager.md)
  * - 2026-11-12 보일 항목 메뉴의 Log Settings (B12)
+ * - 2026-12-15 목록에서 빼기 (앱 변경 356)
  */
 public class QueryManagerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.QueryManagerMessages"; //$NON-NLS-1$
@@ -56,6 +57,8 @@ public class QueryManagerMessages extends NLS {
     public static String qm_copy_tip;
     public static String qm_show_transaction;
     public static String qm_show_transaction_tip;
+    public static String qm_remove;
+    public static String qm_remove_tip;
     public static String qm_clear;
     public static String qm_clear_tip;
     public static String qm_transaction_filter;
