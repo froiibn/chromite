@@ -162,11 +162,12 @@ MariaDB에서 `DROP DATABASE`가 묻지 않고 실행되었다(설정 작업 에
   `@include` 파일의 문장도 끼우기 전에 같은 검사를 하고(파일 이름을 붙인 오류, 엔진은 취소로 멈춤), Query Library 예약 실행(`QueryScheduler`)도
   같은 검사로 실행하지 않고 오류로 기록한다.
 - **분류하지 못하는 문장은 서버로 보낸다(SWT와 같음, 사용자 결정 2026-12-02).** 위 판단에 걸리지 않는 문장(프로시저 호출 `EXEC`·`CALL`,
-  PL/SQL·T-SQL 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
+  PostgreSQL `DO`·MariaDB `BEGIN NOT ATOMIC` 블록, `DECLARE`·`SET`·`USE`·`SHOW`·읽는 `DBCC` 등)은 막지 않는다. 읽기(SELECT, 진단 명령, 세션 설정)를 계속 쓸 수 있게 하기 위해서다.
   **읽기 전용 설정은 불린 프로시저나 블록이 하는 일을 막지 못한다**: SQL Server·Oracle에서는 쓰는 프로시저의 호출, 블록 안의 쓰기가 실행된다.
   PostgreSQL·MariaDB·MySQL은 서버가 막는다(그 세션이 읽기 전용인 동안). 구분자 없이 이어 쓴 T-SQL 문장(`SELECT 1` 다음 줄 `INSERT …`)은
   앱 변경 320부터 판단한다(아래 "구분자 없이 이어 쓴 T-SQL 문장"). T-SQL 블록·조건 안의 쓰기는 2026-12-12부터 판단한다(아래 "T-SQL 블록과 조건
-  안의 문장"). Oracle·다른 방언의 블록과 동적 SQL(`EXEC('…')`)은 그대로 보낸다.
+  안의 문장"). PL/SQL 익명 블록 안의 쓰기는 2026-12-14부터 판단한다(아래 "PL/SQL 블록 안의 문장"). 다른 방언의 블록과 동적 SQL(`EXEC('…')`,
+  `EXECUTE IMMEDIATE`)은 그대로 보낸다.
 - **다른 쓰기 경로.** 결과 그리드 편집(`DBExecUtils.getResultSetReadOnlyStatus`), Object Explorer의 삭제·이름 바꾸기·새 개체(`ExplorerObjectCommands.checkModifiable`,
   `NewObjectCommands`), 속성 편집(`ObjectPropertyEdits`), 테이블 디자이너 저장(`TableDesignSession.save`, `PERMISSION_EDIT_METADATA`), 유지 관리 명령
   (`ObjectMaintenanceCommands`, Object Explorer의 TRUNCATE·트리거·컴파일 등. 유지 관리 대화상자와 네이티브 도구는 아래 "읽기 전용 연결의 작업 거절"), Chromite Agent의 DB 쓰기 도구(`AIToolExecutor`, `READ_ONLY`)는 전부터 읽기 전용 연결을 막는다. 프로시저 실행·Modify·
@@ -188,7 +189,7 @@ MariaDB 11.8, MySQL 8.4(MariaDB 드라이버), Oracle 26ai(1521). 실행마다 �
 | INSERT, UPDATE, DELETE, MERGE | **실행됨** → 거절 | **실행됨** → 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
 | CREATE TABLE, ALTER TABLE/PROCEDURE, TRUNCATE, DROP, `SELECT … INTO`, CTAS | **실행됨** → 거절 | **실행되고 커밋됨** → 거절 | 서버 거절 → 앱 거절 | 서버 거절 → 앱 거절 |
 | `SET [SESSION] TRANSACTION READ WRITE` 뒤 INSERT(한 실행) | - | - | **실행됨** → 거절 | **실행됨** → 거절 |
-| 쓰는 프로시저 호출(`EXEC`, `CALL`, PL/SQL 블록) | **실행됨** → **실행됨** | **실행됨** → **실행됨** | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
+| 쓰는 프로시저 호출(`EXEC`, `CALL`, PL/SQL 블록 안의 호출) | **실행됨** → **실행됨** | **실행됨** → **실행됨** | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
 | `GRANT`, 구분자 없는 `SELECT 1` + `INSERT`(T-SQL) | **실행됨** → **실행됨** | - | 서버 거절 → 서버 거절 | - |
 | 쓰는 함수의 `SELECT f()`(PostgreSQL), `REPLACE INTO`(MariaDB·MySQL) | - | - | 서버 거절 → 서버 거절 | 서버 거절 → 서버 거절 |
 
@@ -367,7 +368,8 @@ Oracle·Altibase·DB2·Exasol은 실행해 보지 않았다(같은 처리기 코
     `읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다.`(Database Tasks의 알림은 가장 안쪽 원인을 보임, `DatabaseTasksPanel.describeError`).
   - 작업 로그에는 거절한 문장마다 `-----------------> Not executed (read-only connection)`과 그 문장이 남는다(실행한 문장의 `Execute query`와 같은 자리).
   - 커밋·롤백하지 않는다. 거절한 문장은 서버에 가지 않으므로 트랜잭션이 생기지 않는다. 실행 전·후 열린 트랜잭션 질문은 전과 같다.
-  - 분류하지 못하는 문장(프로시저 호출, PL/SQL·T-SQL 블록)은 쿼리 창처럼 서버로 보낸다(사용자 결정 2026-12-02). SQL Server·Oracle에서 쓰는 프로시저는 여전히 실행된다.
+  - 분류하지 못하는 문장(프로시저 호출, 동적 SQL)은 쿼리 창처럼 서버로 보낸다(사용자 결정 2026-12-02). SQL Server·Oracle에서 쓰는 프로시저는 여전히 실행된다.
+    T-SQL·PL/SQL 블록 안에 보이는 쓰는 문장은 쿼리 창과 같은 판단으로 거절한다(아래 "T-SQL 블록과 조건 안의 문장", "PL/SQL 블록 안의 문장").
   - SQL Server `@include` 파일은 배치로 읽혀(`INSERT; UPDATE; DELETE;`가 한 요소) 배치 안에 바꾸는 문장이 있으면 그 배치 전체를 보내지 않는다(쿼리 창의 배치 판단과 같음).
 - **번들.** 코드는 `model.sql`(새 판단, 작업의 거절, 글)과 `ui.swing`(판단을 부르도록 줄임, 옛 키 삭제) 둘이다. `registry` `ReadOnlyConnectionGuard`는 주석의 키 이름만,
   시험 `ui.swing.test` `SqlExecutionSafetyTest`(옮긴 `isDrop`을 부름)와 `model.sql.test` `SqlExecutionDangerDetectionTest`(주석)는 옮김에 맞췄다. `data.transfer`는 바뀌지 않았다.
@@ -428,7 +430,7 @@ Database Tasks 창: 전("작업을 마쳤습니다", INSERT·CREATE가 실행됨
 - **동작.** 작업은 실패로 끝나고 Database Tasks의 알림·마지막 결과에 쿼리 창과 같은 글이 나온다. 파일은 만들어지지 않는다(이미 연 출력은 닫힘).
   커밋·롤백하지 않는다: 문장이 서버에 가지 않아 트랜잭션이 생기지 않는다. 생산자의 기존 트랜잭션 처리(새 연결이면 끝에 롤백)는 바꾸지 않았다.
   결과 뷰어의 다시 읽기·열 값 목록·저장 뒤 새로 고침도 같은 메서드를 거치지만, 그것들은 이미 실행해 읽은 SELECT를 다시 읽으므로 판단에 걸리지 않는다.
-- **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): `EXEC`, `CALL`, PL/SQL 블록, 쓰는 함수를 부르는 `SELECT`.
+- **분류하지 못하는 문장은 그대로 보낸다**(사용자 결정 2026-12-02): `EXEC`, `CALL`, PL/SQL 블록 안의 호출과 동적 SQL, 쓰는 함수를 부르는 `SELECT`.
   이 변경 때 SQL Server의 `INSERT … OUTPUT`과 `WITH … DELETE … OUTPUT`은 JSQLParser가 형식을 주지 못해(구문 오류도 없음) 쓰는 문장으로 판단되지
   않았다(아래 표의 "판단 못 함", 쿼리 창도 같음). 앱 변경 276에서 판단을 고쳐 둘 다 거절한다(아래 "형식을 받지 못한 쓰는 문장").
 
@@ -1159,7 +1161,8 @@ MySQL 8.4(Connector/J), Oracle(포트 1521), SQL Server(판단만), 읽기·쓰�
 - **그대로 보내는 것.** 세션 설정(SET, USE, `ALTER SESSION`, `SET ROLE`, `EXECUTE AS`·`REVERT`·`SETUSER`, `OPEN`·`CLOSE MASTER KEY`·`SYMMETRIC KEY`),
   잠금(LOCK, `LOCK INSTANCE FOR BACKUP`, HANDLER, `SELECT … FOR UPDATE`), 통계·계획(ANALYZE, EXPLAIN, `EXPLAIN PLAN`, `UPDATE STATISTICS`), 진단(SHOW, HELP,
   CHECKSUM TABLE, `CHECK TABLE`, 읽는 DBCC, `RESTORE HEADERONLY`), `WAITFOR`, `GET CONVERSATION GROUP`, `LISTEN`·`UNLISTEN`, PostgreSQL `LOAD '라이브러리'`·`PREPARE`,
-  프로시저 호출과 동적 SQL(EXEC, CALL, `EXEC('…')`), 다른 방언의 블록(DO, PL/SQL `BEGIN … END`; T-SQL 블록 안의 문장은 아래 "T-SQL 블록과 조건 안의 문장"),
+  프로시저 호출과 동적 SQL(EXEC, CALL, `EXEC('…')`), 다른 방언의 블록(DO, `BEGIN NOT ATOMIC`; T-SQL 블록 안의 문장은 아래 "T-SQL 블록과 조건 안의 문장",
+  PL/SQL 블록 안의 문장은 아래 "PL/SQL 블록 안의 문장"),
   읽기 전용이 아닌 연결의 모든 문장.
 - **다른 판단 사용처.** 쿼리 창의 위험한 문 확인(`SqlExecutionSafety.confirmDangerousStatements`)은 `isDrop`과 `SQLQuery`만 써서 바뀌지 않는다.
   Chromite Agent 도구의 분류(`model.ai.tools`)는 `SQLReadOnlyCheck`를 부르지 않아 바뀌지 않는다. 바뀌는 것은 읽기 전용 거절(`getRefusal`)을 부르는 모든 길이다
@@ -1245,8 +1248,8 @@ SQL Server에는 앱이 기댈 읽기 전용 세션이 없다. 사용자 결정(
   - 세션에만 있는 개체만 쓰는 문장(`#t`, `@t`): 자리와 관계없이 아래 "세션에만 있는 개체"의 규칙 하나로 판단한다.
   - 열 이름으로 시작하는 `RECEIVE 열 FROM 큐`: 별칭 `receive` 뒤에 예약어가 아닌 낱말로 시작하는 문장이 올 수 있어
     (`SELECT * FROM t receive THROW 50000, 'x', 1`) 글로 가를 수 없다.
-- **다른 방언(바꾸지 않음).** Oracle 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)은 앱이 보내고 읽기 전용 연결에서도 실행·커밋된다.
-  PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 쿼리 창이 `;`에서 나눠 서버가 구문 오류(1064)를 내고,
+- **다른 방언(이 훑기를 쓰지 않음).** Oracle 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)은 이 훑기가 아니라 아래 "PL/SQL 블록
+  안의 문장"의 판단으로 거절한다(2026-12-14). PostgreSQL `DO $$ … $$`는 앱이 보내고 서버가 거절한다(25006). MariaDB `BEGIN NOT ATOMIC … END`는 쿼리 창이 `;`에서 나눠 서버가 구문 오류(1064)를 내고,
   `DELIMITER`로 한 문장으로 보내면 서버가 거절한다(1792). MySQL은 익명 블록이 없다(1064). PostgreSQL PL/pgSQL·Oracle `SELECT … INTO 변수`,
   MySQL·MariaDB `SELECT … INTO @v`·`INTO OUTFILE`의 판단도 그대로다.
 - **쓰는 곳.** `getRefusal`을 부르는 모든 길(쿼리 창, 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트).
@@ -1573,6 +1576,75 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   조회 쿼리는 보냈다. 읽기·쓰기 PostgreSQL 연결에서는 쿼리 창의 같은 문장이 그대로 실행되어 따로 연 세션이 끝났고, 에이전트 `runSql`은 쓰기 도구로
   사용자에게 물었다(전과 같음).
 
+## PL/SQL 블록 안의 문장 (2026-12-14, 앱 변경 341)
+
+읽기 전용 Oracle 연결에서 익명 PL/SQL 블록(`BEGIN INSERT …; END;`, `DECLARE … BEGIN … END;`)이 보내져 실행·커밋됐다. 블록은 스크립트 파서가 한 문장으로
+주고, JSQLParser는 형식을 주지 않거나 `Block`으로 읽으며, 그 머리(BEGIN, DECLARE, 레이블)는 쓰는 머리가 아니다. 첫 문장 뒤를 보는 판단
+(`hasWritingNextStatement`)은 T-SQL에만 있어 블록 안의 문장은 어느 판단도 보지 않았다(`SQLReadOnlyCheck.isWriting`). 사용자 결정(2026-12-14): 블록 안에
+글로 보이는 쓰는 문장은 블록 밖의 같은 문장처럼 거절한다. 2026-12-12에 T-SQL에서 막은 것과 같은 틈이다. 결정 2026-12-02(호출과 동적 SQL은 보냄)와
+2026-12-11(잠그거나 통계·계획만 쓰는 문장은 보냄)은 그대로다.
+
+- **규칙(`SQLReadOnlyCheck.getBlockStatements`).** PL/SQL 계열 방언의 익명 블록 안의 SQL 문장을 블록에 쓴 그대로 잘라, 블록 밖과 같은 판단
+  (`isWriting`: 머리, 예외, 시퀀스, 내장 함수)과 읽기·쓰기 전환 판단(`isReadWriteSwitch`)에 넘긴다. 쓰는 낱말 목록이 따로 없고 거절 글도 같다.
+  - 방언은 방언 모델로 안다. 하위 프로그램의 선언을 AS·IS로 여는 방언(`SQLDialect.getInnerBlockPrefixes`가 있음)이 그 계열이다: Oracle, Altibase(ShardSphere도 이
+    방언), YashanDB. 이 방언에서 BEGIN·DECLARE는 늘 블록이다. PostgreSQL·MySQL·MariaDB·SQLite의 BEGIN은 트랜잭션 시작이고 뒤의 문장은 따로 요소가 되며,
+    이 방언들에는 이 값이 없다.
+  - 블록은 첫 낱말이 BEGIN·DECLARE이거나 레이블 `<<이름>>`이 앞에 선 글이다. `/`가 있든 없든, 읽는 문장 뒤의 블록, 블록 둘은 스크립트 파서가 요소를
+    나누고 요소마다 판단한다. 실행 하나에 거절할 요소가 하나라도 있으면 아무것도 보내지 않는다(전과 같음).
+  - 코드는 방언의 나눔(`getCodeTokens`)으로 읽는다. 문자열, `q'[…]'`, 주석, 따옴표 이름은 낱말이 아니다. 문장은 토큰의 자리로 글에서 그대로 자른다.
+  - 구조는 PL/SQL이 주는 낱말로만 따라간다. BEGIN·DECLARE·EXCEPTION·ELSE·LOOP·레이블 뒤에 문장이 선다. END IF·END LOOP·END CASE는 문장을 끝내고, 그 밖의
+    END는 블록을 끝낸다. IF·ELSIF·WHEN은 THEN까지, CASE는 첫 WHEN까지, WHILE·FOR는 LOOP까지가 조건과 반복 범위다(식이고, 커서 반복의 괄호 속 SELECT는
+    읽기). 선언 부분의 항목은 세미콜론까지 건너뛴다. 지역 프로시저·함수는 AS·IS 뒤의 선언과 블록을 같은 방법으로 읽는다(호출 명세 `AS LANGUAGE`·
+    `AS EXTERNAL`에는 블록이 없다). FORALL 뒤에서는 범위가 끝나고 DML이 시작하는 자리를 낱말마다 본다.
+  - 이름 뒤에 `:=`, 점, 세미콜론, 쿼리가 아닌 괄호가 오는 문장은 대입·호출·컬렉션 메서드라 판단하지 않는다. 따옴표 이름으로 시작하는 문장도 같다.
+    `UPDATE (SELECT …) SET …`은 판단한다.
+  - 쿼리(SELECT·WITH로 시작)의 INTO 절(`BULK COLLECT INTO` 포함, 낱말과 변수 목록)은 빼고 판단한다(`getIntoTargetsEnd`). PL/SQL에서 그 이름은 쿼리가 채우는
+    변수인데, 블록 밖의 판단은 그 이름을 쓰는 표로 읽는다. 변수는 이름과 그 필드·첨자(`n`, `r.a`, `c(1)`)나 바인드 변수(`:x`)이고 쉼표로 이어진다. 목록 뒤에는
+    FROM이 오거나, FROM 없는 쿼리(Oracle 23ai부터)에서는 WHERE, GROUP BY, ORDER BY, 집합 연산자, FETCH가 오거나 문장이 끝난다(시험 서버가 모두 실행함).
+    나머지(선택 목록의 `s.NEXTVAL` 등)는 그대로 판단한다. `INSERT INTO t SELECT …`는 쿼리로 시작하지 않아 통째로 판단한다.
+- **거절하는 것(블록 밖에서 거절하는 문장이 블록 안에 보일 때).** 본문, 중첩 블록, IF·ELSIF·ELSE, CASE 문, FOR·WHILE·LOOP, 커서 반복, 예외 처리,
+  지역 프로시저·함수(앞선 선언 포함), FORALL(`INDICES OF`, `SAVE EXCEPTIONS`)의 INSERT·UPDATE·DELETE·MERGE(`INSERT ALL`, `UPDATE (SELECT …)`,
+  `WHERE CURRENT OF`, `RETURNING … INTO`, FROM 없는 `DELETE t`), 자율 트랜잭션 블록의 쓰기, 레이블 뒤의 쓰기, `COMMIT FORCE`, TRUNCATE·CREATE·GRANT 같은
+  머리(PL/SQL이 정적으로 받지 않아 서버가 컴파일 오류를 내지만 블록 밖처럼 거절), 블록 안의 `SET TRANSACTION READ WRITE`(전환 글). 읽는 문장 뒤의 블록과
+  블록 둘에서도 같다. Altibase 블록도 같은 판단이다.
+- **보내는 것.**
+  - 읽는 블록: `SELECT … INTO`·`BULK COLLECT INTO`·`WITH … SELECT … INTO`(FROM이 있든 없든: `SELECT SYSDATE INTO d`), 커서 반복과 `OPEN`·
+    `FETCH … [BULK COLLECT] INTO … [LIMIT n]`·`CLOSE`, `DBMS_OUTPUT`, NULL, RAISE, RETURN, GOTO, EXIT·CONTINUE, 대입과 CASE 식, 조건 안의 CASE 식,
+    읽기만 하는 지역 하위 프로그램(중첩 포함), 자율 트랜잭션 선언만 있는 블록, 문자열 안의 쓰는 낱말, `"INTO"` 같은 따옴표 이름.
+  - 머리가 아닌 낱말: 컬렉션 메서드(`t.DELETE`, `t.DELETE(1)`, `t.EXTEND`, `t.TRIM`), 커서와 쿼리의 `FOR UPDATE [OF]`, `UPDATING`·`INSERTING`·`DELETING`,
+    쓰는 낱말 이름의 변수·레코드 필드·레이블(`merge := 1`, `r.merge`, `<<merge>>`), `%ROWTYPE`·`%TYPE`, 이름 붙인 인수(`p(merge => 1)`), 따옴표 이름
+    (`"INSERT" := 1`), `OPEN c FOR SELECT`.
+  - 호출과 동적 SQL(알려진 한계, 결정 2026-12-02): `p;`, `p(1)`, `CALL`, `EXEC p`, `EXECUTE IMMEDIATE '…'`(리터럴·`q'[…]'`·변수, `INTO`·`USING OUT` 포함), `DBMS_SQL`,
+    `OPEN c FOR '…'`, FORALL의 `EXECUTE IMMEDIATE`.
+  - 블록 밖에서 보내는 문장은 블록 안에서도 보낸다: `LOCK TABLE`, `SELECT … FOR UPDATE`, COMMIT·ROLLBACK·SAVEPOINT·`ROLLBACK TO`,
+    `SET TRANSACTION READ ONLY`, `ALTER SESSION`.
+  - PostgreSQL `DO $$ … $$`와 MariaDB `BEGIN NOT ATOMIC`은 바꾸지 않았다(그 방언에는 이 값이 없음). T-SQL 블록은 위 "T-SQL 블록과 조건 안의 문장"의 판단이다.
+- **두 가지로 읽히는 꼴(분명한 쪽만 판단).**
+  - 쓰는 낱말 이름의 프로시저 호출(`kill(1);`, `purge;`, `rename(1, 2);`, `merge;`): PL/SQL은 호출로 읽어 보낸다. 블록 밖의 같은 글은 머리로 거절된다.
+  - `WITH FUNCTION … BEGIN … END; SELECT …`: 스크립트 파서가 세미콜론에서 조각으로 나눈다. BEGIN으로 시작하는 조각에 쓰기가 보이면 거절된다.
+  - Oracle 밖의 PL/SQL 계열(Altibase, YashanDB): 판단만 보았고, 서버가 블록 안의 쓰기를 실행하는지는 Oracle에서만 확인했다.
+- **다른 것.** 이름 붙은 단위(`CREATE PROCEDURE`·`CREATE FUNCTION`)는 전처럼 DDL로 같은 글로 거절한다. 쿼리 창의 `EXEC 문장`은 SQL*Plus 명령으로
+  실행 직전에 `BEGIN 문장; END;`로 바뀌어 쿼리 창의 판단을 거치지 않는다(아래 "남은 것"). Chromite Agent의 읽기 도구(`runReadOnlySql`, `getActualPlan`)는
+  블록을 전후 모두 INVALID로 받지 않고, `runSql`은 쓰기 도구로 묻는다(바뀌지 않음). 쿼리 창의 위험한 문장 확인은 바뀌지 않는다.
+
+### 확인 (앱 변경 341, 2026-12-14)
+
+시험 서버: Oracle 23.26 Free(읽기 전용 연결과 읽기·쓰기 연결), 판단만: Altibase, PostgreSQL, MariaDB, MySQL, SQLite, SQL Server.
+
+- 변경 전(쿼리 창, 읽기 전용 Oracle): 쓰는 블록 44개가 모두 Query Manager에 사용자 문장으로 남고 행을 넣거나 바꿨다(본문, `/` 유무, DECLARE, 중첩,
+  IF·ELSIF·ELSE, CASE, 반복, 예외 처리, 지역 프로시저·함수, FORALL, MERGE, `WHERE CURRENT OF`, COMMIT, 자율 트랜잭션, 레이블, 읽는 문장 뒤, 블록 둘).
+  `EXEC 프로시저`, `CALL`, `EXEC INSERT …`, `EXECUTE IMMEDIATE`도 썼다. `LOCK TABLE`과 읽는 블록은 행을 바꾸지 않았다.
+- 판단만 본 줄(앞 변경들의 줄 모음 3,963줄과 이 변경의 158줄)을 변경 전후 빌드에서 비교했다. 바뀐 줄은 67줄이고 모두 Oracle·Altibase 블록 안에 쓰는 문장이
+  있는 줄이다: 앞 모음 3줄(T-SQL 블록 판단 때 넣은 Oracle 블록), 이 변경의 64줄. 66줄은 보냄 → 바꾸는 문장 거절, 1줄(`DECLARE … BEGIN SET TRANSACTION READ
+  WRITE; END;`)은 보냄 → 전환 거절. 위험한 문장 확인과 에이전트 분류는 한 줄도 바뀌지 않았다. 따로 33줄(FROM 없는 `SELECT … INTO`, `EXECUTE IMMEDIATE …
+  INTO`·`USING OUT`, `FETCH … INTO`, `OPEN … FOR SELECT … FOR UPDATE`, CASE 식, 중첩 지역 프로시저, 문자열·따옴표 이름의 INTO)로 INTO 절을 보았다. FROM 없는
+  쿼리의 블록은 시험 서버가 모두 실행했고 판단도 보낸다. 쓰는 문장이 함께 있거나 `s.NEXTVAL`을 부르는 블록, `INSERT INTO t SELECT …`는 거절한다.
+- 변경 뒤(쿼리 창, 읽기 전용 Oracle): 쓰는 블록 44개가 "읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다."로 거절되고 Query Manager에
+  사용자 문장이 없으며 행 수와 값이 그대로였다. 매개 변수의 조회 쿼리도 쓰는 블록을 같은 글로 거절했다. 읽는 블록(`SELECT … INTO`, 커서 반복,
+  `BULK COLLECT`, `DBMS_OUTPUT`)은 보냈다. 프로시저 호출과 `EXECUTE IMMEDIATE`는 보내져 썼다(알려진 한계). 읽기·쓰기 Oracle 연결에서는 쓰는 블록
+  (본문, 지역 프로시저, FORALL, IF)이 실행되어 행이 들어갔다.
+- 시험 표, 로그 표, 시퀀스, 프로시저는 지우고 카탈로그에서 없음을 확인했다.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -1718,14 +1790,17 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
   "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출, 동적 SQL
-  (`EXEC('…')`, `sp_executesql`), Oracle PL/SQL 블록은 SQL Server·Oracle에서 실행된다(T-SQL 블록·조건 안에 보이는 쓰기는 2026-12-12부터 거절,
-  위 "T-SQL 블록과 조건 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
+  (`EXEC('…')`, `sp_executesql`, `EXECUTE IMMEDIATE`, `DBMS_SQL`)은 SQL Server·Oracle에서 실행된다(블록 안에 보이는 쓰기는 거절: T-SQL은 2026-12-12부터,
+  위 "T-SQL 블록과 조건 안의 문장", PL/SQL은 2026-12-14부터, 위 "PL/SQL 블록 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
   사용자가 쓴 SQL을 보내는 길과 Chromite Agent 읽기 도구가 모두 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절", 앱 변경 332).
+- **쿼리 창의 Oracle `EXEC 문장`.** SQL*Plus 명령(`OracleSqlPlusCommandHandler`)이라 판단할 요소가 아니고, 실행 중에 `BEGIN 문장; END;`로 바뀐 뒤
+  쿼리 창(`SQLQueryExecuteJob`)은 다시 판단하지 않는다. 그래서 읽기 전용 Oracle 연결에서 `EXEC INSERT …`가 실행된다(`EXEC 프로시저`는 호출이라 결정
+  2026-12-02대로 보냄). SQL 스크립트 작업(`SQLScriptProcessor`)은 바뀐 문장을 판단한다(코드로만 확인). 고치려면 ext.oracle이나 쿼리 창 실행 경로를 바꿔야 해 이 변경(앱 변경 341)에 넣지 않았다.
 - **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
   `DELETE`를 묻지 않는다. DROP은 읽기 전용 판단과 같은 `SQLReadOnlyCheck.isDrop`이라 실행 주석 안도 묻는다.
-- **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql` 안의 쓰기, 다른 방언의 블록(Oracle PL/SQL, PostgreSQL `DO`,
+- **판단하지 않는 바꾸는 문장(앱 변경 320 셋째 뒤).** `EXEC('…')`·`sp_executesql`·`EXECUTE IMMEDIATE` 안의 쓰기, 다른 방언의 블록(PostgreSQL `DO`,
   MariaDB `BEGIN NOT ATOMIC`), PostgreSQL `PREPARE p AS 쓰는 문장`(실행은 EXECUTE)은 전처럼 보낸다. T-SQL에서 열 이름으로 시작하는
   `RECEIVE 열 FROM 큐`도 보낸다(위 "T-SQL 블록과 조건 안의 문장"의 "그대로 보내는 것"). SQL Server `BEGIN DIALOG`·`BEGIN CONVERSATION TIMER`는 스크립트 파서가 블록으로 읽어 쿼리 창이 보내지 않는다. Sybase의 `DUMP`·`LOAD
   DATABASE`는 머리 말에 없다(서버 없음). MariaDB·MySQL `DROP PREPARE`(세션의 준비된 문장만 지움)는 DROP이라 거절된다.
@@ -1851,3 +1926,9 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   pg_terminate_backend(pid)`가 보내져 다른 세션이 끝났다. 위 "내장 함수". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(PostgreSQL 계열과
   MySQL·MariaDB 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리,
   테이블 필터, 대시보드 차트, Chromite Agent의 읽기 분류
+- 2026-12-14, 앱 변경 341 PL/SQL 블록(`chromite/readonly-plsql-blocks`, 사용자 결정 2026-12-14): `SQLReadOnlyCheck.getBlockStatements`가 PL/SQL 계열
+  (`getInnerBlockPrefixes`가 있는 방언) 익명 블록 안의 SQL 문장을 잘라 블록 밖과 같은 판단(`isWriting`, 읽기·쓰기 전환)에 넘김. 대입·호출·컬렉션 메서드는
+  판단하지 않고, 쿼리의 INTO 절은 변수라 빼고 판단. `CodeToken`에 글 안의 자리를 더함. 전에는 읽기 전용 Oracle에서 `BEGIN INSERT …; END;`와 DECLARE·
+  중첩·조건·반복·예외 처리·지역 하위 프로그램·FORALL 안의 쓰기가 실행·커밋됐다. 위 "PL/SQL 블록 안의 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능(Oracle·Altibase·YashanDB 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인
+  내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트, Chromite Agent의 읽기 분류
