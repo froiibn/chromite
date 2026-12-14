@@ -32,6 +32,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -50,13 +51,19 @@ import java.util.List;
  *     <li>값 축은 0부터 보기 좋은 최댓값까지(백분율은 0~100), 눈금 4칸이다. 시간 축은 최근 {@link #setWindow 창 길이}만큼 보인다.</li>
  *     <li>두 점 사이가 새로 고침 간격의 세 배보다 멀면(일시 중지, 탭을 가린 동안) 선을 잇지 않는다.</li>
  *     <li>계열이 하나면 선 아래를 옅게 칠한다. 계열이 둘 이상이면 범례에 현재 값과 함께 이름을 보인다.</li>
+ *     <li>그림({@link #createImage})은 화면의 차트 크기와 배율 그대로, 카드 제목을 위에 얹어 그린다(마우스 값은 빼고). 차트 제목은 카드 머리글에만 있어
+ *     차트만 그리면 붙여 넣은 그림이 무슨 차트인지 알 수 없기 때문이다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
  * - 2026-11-08 계열 색을 결과 표의 차트·공간 보기와 함께 쓰도록 {@link #seriesPalette()}로 내놓음 (docs/chromite/swing-result-charts-spatial.md)
+ * - 2026-12-15 그림으로 그리기({@link #createImage}), 표시 문구 읽기와 바뀜 알림({@link #PROPERTY_MESSAGE})을 더함: 큰 창, 그림 복사, PNG 저장 (앱 변경 364, docs/chromite/swing-dashboard.md)
  */
 final class DashboardChart extends JComponent {
+
+    // Property fired when the text over the plot changes (the large window turns its image buttons on and off)
+    static final String PROPERTY_MESSAGE = "message"; //$NON-NLS-1$
 
     // Categorical series colors, light and dark steps of the same eight hues (validated order, docs/chromite/swing-dashboard.md)
     private static final Color[] LIGHT_SERIES = colors(0x2a78d6, 0xeb6834, 0x1baf7a, 0xeda100, 0xe87ba4, 0x008300, 0x6250d6, 0xe34948);
@@ -104,16 +111,23 @@ final class DashboardChart extends JComponent {
     }
 
     /**
-     * Text shown over the plot (waiting for values, read error), or null.
+     * Text shown over the plot (waiting for values, read error), or null. A change fires the property {@link #PROPERTY_MESSAGE}.
      */
     void setMessage(@Nullable String message) {
+        String old = this.message;
         this.message = message;
+        firePropertyChange(PROPERTY_MESSAGE, old, message);
         repaint();
     }
 
     @Override
     public Dimension getPreferredSize() {
         return new Dimension(UIScale.scale(320), UIScale.scale(170));
+    }
+
+    @Nullable
+    String getMessage() {
+        return message;
     }
 
     @Override
@@ -123,13 +137,48 @@ final class DashboardChart extends JComponent {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-            paintChart(g2);
+            paintChart(g2, getWidth(), getHeight(), true);
         } finally {
             g2.dispose();
         }
     }
 
-    private void paintChart(@NotNull Graphics2D g) {
+    /**
+     * The chart as an image of the component's size under a title line, on a solid background and without the mouse values,
+     * for "Copy Image" and "Save as PNG".
+     *
+     * @param scale pixels per component unit (the screen scale, so the image is as sharp as on screen)
+     */
+    @NotNull
+    BufferedImage createImage(@NotNull String title, @NotNull Color background, double scale) {
+        Font titleFont = UIManager.getFont("Label.font").deriveFont(Font.BOLD); //$NON-NLS-1$
+        FontMetrics titleMetrics = getFontMetrics(titleFont);
+        int pad = UIScale.scale(8);
+        int titleHeight = pad + titleMetrics.getHeight() + UIScale.scale(4);
+        int width = Math.max(1, getWidth()) + pad * 2;
+        int height = titleHeight + Math.max(1, getHeight()) + pad;
+        BufferedImage image = new BufferedImage((int) Math.ceil(width * scale), (int) Math.ceil(height * scale), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setColor(background);
+            g.fillRect(0, 0, image.getWidth(), image.getHeight());
+            g.scale(scale, scale);
+            // Grayscale text: an image is shown on other screens and in documents, where subpixel colors fringe
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g.setFont(titleFont);
+            g.setColor(color("Label.foreground", Color.BLACK)); //$NON-NLS-1$
+            g.drawString(title, pad, pad + titleMetrics.getAscent());
+            g.translate(pad, titleHeight);
+            paintChart(g, Math.max(1, getWidth()), Math.max(1, getHeight()), false);
+        } finally {
+            g.dispose();
+        }
+        return image;
+    }
+
+    private void paintChart(@NotNull Graphics2D g, int width, int height, boolean interactive) {
         Color foreground = color("Label.foreground", Color.BLACK); //$NON-NLS-1$
         Color secondary = color("Chromite.secondaryForeground", Color.GRAY); //$NON-NLS-1$
         Color gridColor = color("Chromite.dividerColor", Color.LIGHT_GRAY); //$NON-NLS-1$
@@ -155,8 +204,8 @@ final class DashboardChart extends JComponent {
                 DashboardHistory.Value last = history.getLast(name);
                 String label = DashboardLabels.getSeries(name);
                 String value = last == null ? "" : " " + formatValue(last.value()); //$NON-NLS-1$
-                int width = swatch + UIScale.scale(5) + fm.stringWidth(label) + fm.stringWidth(value) + UIScale.scale(14);
-                if (x > pad && x + width > getWidth()) {
+                int labelWidth = swatch + UIScale.scale(5) + fm.stringWidth(label) + fm.stringWidth(value) + UIScale.scale(14);
+                if (x > pad && x + labelWidth > width) {
                     x = pad;
                     y += lineHeight;
                     legendHeight += lineHeight;
@@ -168,7 +217,7 @@ final class DashboardChart extends JComponent {
                 g.drawString(label, textX, y + fm.getAscent());
                 g.setColor(foreground);
                 g.drawString(value, textX + fm.stringWidth(label), y + fm.getAscent());
-                x += width;
+                x += labelWidth;
             }
             legendHeight += UIScale.scale(6);
         }
@@ -193,8 +242,8 @@ final class DashboardChart extends JComponent {
         }
         plot.setBounds(pad + axisWidth + UIScale.scale(6), legendHeight + fm.getAscent() / 2,
             0, 0);
-        plot.width = Math.max(1, getWidth() - plot.x - pad - UIScale.scale(2));
-        plot.height = Math.max(1, getHeight() - plot.y - fm.getHeight() - UIScale.scale(4));
+        plot.width = Math.max(1, width - plot.x - pad - UIScale.scale(2));
+        plot.height = Math.max(1, height - plot.y - fm.getHeight() - UIScale.scale(4));
 
         // Horizontal grid lines with the value labels
         g.setStroke(new BasicStroke(UIScale.scale(1f)));
@@ -216,10 +265,10 @@ final class DashboardChart extends JComponent {
             for (int i = labels - 1; i >= 0; i--) {
                 long time = start + windowMillis * i / (labels - 1);
                 String label = timeFormat.format(new Date(time));
-                int width = fm.stringWidth(label);
-                int lx = toX(time, start) - width / 2;
-                lx = Math.max(plot.x, Math.min(plot.x + plot.width - width, lx));
-                if (nextLeft != Integer.MIN_VALUE && lx + width + UIScale.scale(8) > nextLeft) {
+                int labelWidth = fm.stringWidth(label);
+                int lx = toX(time, start) - labelWidth / 2;
+                lx = Math.max(plot.x, Math.min(plot.x + plot.width - labelWidth, lx));
+                if (nextLeft != Integer.MIN_VALUE && lx + labelWidth + UIScale.scale(8) > nextLeft) {
                     continue;
                 }
                 nextLeft = lx;
@@ -258,7 +307,7 @@ final class DashboardChart extends JComponent {
 
         if (message != null) {
             paintMessage(g, message, secondary);
-        } else if (hoverX >= 0 && !names.isEmpty() && end > 0) {
+        } else if (interactive && hoverX >= 0 && !names.isEmpty() && end > 0) {
             paintHover(g, names, palette, start, top, small);
         }
     }

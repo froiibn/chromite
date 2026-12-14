@@ -77,7 +77,7 @@
 |---|---|---|---|---|---|---|
 | 31 | 연결의 서버 대시보드(기본 차트, 실시간 갱신, 간격, 차트 고르기, 일시 중지) | `DataSourceDashboardView`, `DashboardUpdater` | 있음 | Activity Monitor 개요 탭(`DashboardPanel`, `swing-dashboard.md:9-15, 22-41`) | 중간 | 차트 정의는 같은 `DashboardRegistry` |
 | 32 | 사용자 정의 대시보드(만들기·삭제, 여러 대시보드, 항목 추가·제거·초기화, 카탈로그, 항목 구성 편집, 보기 설정, 브라우저 보기, `.dashboard` 자원, 대시보드 환경설정) | `HandlerDashboard*`, `DashboardItemConfigurationDialog`, `DashboardManagerDialog`, `DashboardCatalogPanel`, `PrefPageDashboards` | 일부(2026-12-15 다시 셈) | 연결 대시보드 하나의 항목 추가·제거·초기화와 배치: 차트 고르기, 카드 숨기기·옮기기·넓게, 배치 초기화(`DashboardPanel.java`:63-64, 436-500, 드라이버마다 `dashboard.layout.<드라이버>`에 저장, 2026-11-07부터). 조사 당시 근거: `swing-dashboard.md:159-160`, swt-removal.md:107 | 낮음 | 조사 당시와 2026-11-08에는 없음으로 셌지만 위 항목은 그때도 있었다. 없는 것: 대시보드 만들기·삭제·여러 개, 카탈로그, 항목 구성(차트 정의) 편집, 보기 설정, 브라우저 보기, `.dashboard` 자원, 대시보드 환경설정([swing-dashboard.md](../swing-dashboard.md) "미룬 것") |
-| 33 | 차트 상호작용(큰 창으로 보기, 이미지 저장·복사·인쇄, 차트 속성 편집, 범례·격자·축 끄기, 막대·원형) | `DashboardItemViewDialog`, `ui.charts` `SWTChartEditor`, `ChartPrintJob` | 없음 | `swing-dashboard.md:161-162`. `DashboardChart`에 저장·인쇄 코드 없음 | 낮음 | |
+| 33 | 차트 상호작용(큰 창으로 보기, 이미지 저장·복사·인쇄, 차트 속성 편집, 범례·격자·축 끄기, 막대·원형) | `DashboardItemViewDialog`, `ui.charts` `SWTChartEditor`, `ChartPrintJob` | 일부(2026-12-15, 앱 변경 364) | 카드 옵션 메뉴의 큰 창으로 보기(차트 두 번 누르기도, 모달, 계속 갱신), 이미지 복사, PNG로 저장(`DashboardPanel.showCardMenu`·`showLargeView`, 그림 `DashboardChart.createImage`, 저장·복사는 결과 차트와 같이 쓰는 `ChartImages`), [swing-dashboard.md](../swing-dashboard.md) "화면". 조사 당시: 없음(`DashboardChart`에 저장·인쇄 코드 없음) | 낮음 | 없는 것: 인쇄(사용자 결정 대기), 차트 속성 편집, 범례·격자·축 끄기, 막대·원형 |
 
 ## 4. `data.transfer.ui`, `data.office.ui`
 
@@ -154,8 +154,8 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 | 상태 | 수 | 번호 |
 |---|---|---|
 | 있음 | 31 | 1, 2, 3, 6, 7, 10, 11, 13, 14, 16, 17, 18, 19, 23, 27, 28, 29, 31, 34, 35, 39, 41, 45, 46, 47, 48, 50, 51, 54, 55, 62 |
-| 일부 | 22 | 4, 5, 8, 9, 12, 15, 22, 24, 32, 36, 37, 38, 40, 42, 43, 44, 49, 57, 58, 59, 60, 64 |
-| 없음 | 10 | 20, 21, 25, 26, 30, 33, 52, 53, 56, 63 |
+| 일부 | 23 | 4, 5, 8, 9, 12, 15, 22, 24, 32, 33, 36, 37, 38, 40, 42, 43, 44, 49, 57, 58, 59, 60, 64 |
+| 없음 | 9 | 20, 21, 25, 26, 30, 52, 53, 56, 63 |
 | 의도적 제외 | 1 | 61 |
 | 조용히 끊김 | 1 | 43a(2026-12-15 찾음). 조사 당시 54, 58: 54는 있음(수정함), 58은 일부가 됨 |
 | 해당 없음 | 4 | 즐겨찾기, 작업 스케줄러, 개발자 Test 메뉴, DataDam |
@@ -202,3 +202,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 `chromite/parity-recount-c`(앱 변경 353): 일부·없음 행과 남은 것을 적은 있음 행을 `736a275bb0` 코드와 다시 대조. 13 일부 → 있음(끌어서 이름 넣기), 32 없음 → 일부(항목 추가·제거·초기화는 2026-11-07부터 있었음),
   43a 새 행(조용히 끊김: 작업 변수 묻기를 읽지 않고, 편집해 저장하면 변수가 사라짐), 7·15·22·59·63 비고 갱신, 집계를 행 상태로 다시 셈(46을 있음 칸으로). 집계: 있음 29 → 31, 일부 22 → 22, 없음 12 → 10, 조용히 끊김 0 → 1, 의도적 제외 1, 계 64 → 65.
 - 2026-12-15 `chromite/port-saved-task-variables-copy`(앱 변경 355): 43에 작업 복사(일부 그대로), 43a 편집 때 보존 고침(실행 때 묻기가 남아 조용히 끊김 그대로). 집계 변화 없음.
+- 2026-12-15 `chromite/port-dashboard-chart-view-image`(앱 변경 364): 33 없음 → 일부(대시보드 차트 큰 창, 이미지 복사, PNG로 저장). 집계: 일부 22 → 23, 없음 10 → 9.

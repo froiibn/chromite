@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
+ * - 2026-12-15 카드 메뉴의 큰 창으로 보기·이미지 복사 문구 (앱 변경 364)
  */
 public class DashboardMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DashboardMessages"; //$NON-NLS-1$
@@ -47,6 +48,8 @@ public class DashboardMessages extends NLS {
     public static String dashboard_clear;
     public static String dashboard_clear_tip;
     public static String dashboard_card_options_tip;
+    public static String dashboard_card_view;
+    public static String dashboard_card_copy_image;
     public static String dashboard_card_wide;
     public static String dashboard_card_move_left;
     public static String dashboard_card_move_right;

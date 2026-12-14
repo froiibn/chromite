@@ -64,6 +64,7 @@ ResultSetViewerPanel (결과 하나)
 
 - "Save as PNG..."는 화면에 보이는 차트 크기를 화면 배율(HiDPI면 2배 등)로 저장한다. 마우스 강조와 값 상자는 넣지 않는다. 바탕은 보기의 바탕색이다.
 - 이미 있는 파일은 결과 내보내기와 같은 확인(`editor_export_replace_confirm`, 기본 단추가 Cancel인 `SwingPlatformUI.confirmChange`)을 거친다.
+- 저장 대화상자와 쓰기는 서버 대시보드 차트와 같이 쓰는 `ChartImages`에 있다(마지막 폴더도 같이 기억, [swing-dashboard.md](swing-dashboard.md) "화면").
 
 ### 공간 보기: 밑그림 없는 평면
 
@@ -140,3 +141,4 @@ ResultSetViewerPanel (결과 하나)
 ## 변경 이력
 
 - 2026-11-08 최초 작성: 결과 표 차트 보기(선·막대·원형, 축 고르기, PNG 저장), 공간 보기(DBGeometry, SQL Server geometry/geography, 밑그림 없음).
+- 2026-12-15 PNG 저장 대화상자·쓰기를 대시보드 차트와 같이 쓰는 `ChartImages`로 옮김(동작은 그대로, 앱 변경 364).

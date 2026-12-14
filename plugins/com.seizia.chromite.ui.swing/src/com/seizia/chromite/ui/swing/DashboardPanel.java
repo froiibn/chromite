@@ -25,6 +25,7 @@ import com.seizia.chromite.model.admin.dashboard.DashboardSampler;
 import com.seizia.chromite.model.admin.dashboard.ServerDashboards;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.DashboardMessages;
+import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -36,8 +37,12 @@ import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.datatransfer.Clipboard;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -62,10 +67,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     <li>읽지 못한 차트는 오류를 차트에 보이고 30초 동안 건너뛴다. SWT는 그 차트의 자동 갱신을 아예 끈다.</li>
  *     <li>보이는 차트, 순서, 넓게(두 칸) 여부는 드라이버마다 이 번들의 설정({@code dashboard.layout.<드라이버>})에, 한 줄의 차트 수와
  *     새로 고침 간격은 {@code dashboard.perRow}, {@code dashboard.refreshSeconds}에 둔다. 처음에는 정의의 {@code showByDefault} 차트를 보인다.</li>
+ *     <li>카드 메뉴의 큰 창으로 보기(차트를 두 번 눌러도 됨)는 SWT {@code DashboardItemViewDialog}처럼 모달 창이다. 같은 값 기록을 그리는 차트를
+ *     하나 더 만들어 읽을 때마다 함께 다시 그린다. 그림 복사와 PNG 저장은 결과 차트와 같은 {@link ChartImages}를 쓴다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-dashboard.md)
+ * - 2026-12-15 카드 메뉴에 큰 창으로 보기, 이미지 복사, PNG로 저장을 더함 (앱 변경 364, docs/chromite/swing-dashboard.md)
  */
 final class DashboardPanel extends JPanel {
 
@@ -91,6 +99,9 @@ final class DashboardPanel extends JPanel {
         final DashboardHistory history;
         final DashboardChart chart;
         final ChartCard card;
+        // The same chart in the large window while it is open
+        @Nullable
+        DashboardChart largeChart;
         boolean wide;
         long retryAt;
 
@@ -101,6 +112,16 @@ final class DashboardPanel extends JPanel {
             chart = new DashboardChart(item, history);
             chart.setMessage(DashboardMessages.dashboard_waiting);
             card = new ChartCard(this);
+        }
+
+        /**
+         * Message of the chart in the card and in the large window; also repaints them with the new values.
+         */
+        void setMessage(@Nullable String message) {
+            chart.setMessage(message);
+            if (largeChart != null) {
+                largeChart.setMessage(message);
+            }
         }
     }
 
@@ -292,11 +313,11 @@ final class DashboardPanel extends JPanel {
             if (sample.error() != null) {
                 failed++;
                 entry.retryAt = now + RETRY_MILLIS;
-                entry.chart.setMessage(NLS.bind(DashboardMessages.dashboard_chart_failed, ErrorText.summary(sample.error())));
+                entry.setMessage(NLS.bind(DashboardMessages.dashboard_chart_failed, ErrorText.summary(sample.error())));
                 continue;
             }
             entry.history.add(sample);
-            entry.chart.setMessage(entry.history.isEmpty() ? DashboardMessages.dashboard_waiting : null);
+            entry.setMessage(entry.history.isEmpty() ? DashboardMessages.dashboard_waiting : null);
         }
         String time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(new Date(now));
         statusLabel.setText(paused ? DashboardMessages.dashboard_status_paused
@@ -353,6 +374,9 @@ final class DashboardPanel extends JPanel {
             window = Math.min(window, entry.item.getMaxAge());
         }
         entry.chart.setWindow(window, intervalMillis * 3 + 1000);
+        if (entry.largeChart != null) {
+            entry.largeChart.setWindow(window, intervalMillis * 3 + 1000);
+        }
     }
 
     // ---- Layout ----
@@ -476,6 +500,19 @@ final class DashboardPanel extends JPanel {
     private void showCardMenu(@NotNull Entry entry, @NotNull Component invoker) {
         int index = entries.indexOf(entry);
         JPopupMenu menu = new JPopupMenu();
+        JMenuItem viewItem = new JMenuItem(DashboardMessages.dashboard_card_view);
+        viewItem.addActionListener(e -> showLargeView(entry));
+        menu.add(viewItem);
+        boolean hasValues = entry.chart.getMessage() == null;
+        JMenuItem copyItem = new JMenuItem(DashboardMessages.dashboard_card_copy_image);
+        copyItem.setEnabled(hasValues);
+        copyItem.addActionListener(e -> copyImage(entry, entry.chart, Toolkit.getDefaultToolkit().getSystemClipboard()));
+        menu.add(copyItem);
+        JMenuItem saveItem = new JMenuItem(EditorMessages.editor_chart_save_png);
+        saveItem.setEnabled(hasValues);
+        saveItem.addActionListener(e -> saveImage(entry, entry.chart));
+        menu.add(saveItem);
+        menu.addSeparator();
         JCheckBoxMenuItem wideItem = new JCheckBoxMenuItem(DashboardMessages.dashboard_card_wide, entry.wide);
         wideItem.setEnabled(perRow > 1);
         wideItem.addActionListener(e -> {
@@ -507,6 +544,83 @@ final class DashboardPanel extends JPanel {
         menu.show(invoker, 0, invoker.getHeight());
     }
 
+    /**
+     * The chart in a large modal window. It shows the card's values and keeps updating, because the dashboard goes on reading
+     * while the window is open; modal as in SWT, so that the card cannot be hidden or the layout reset under it.
+     */
+    private void showLargeView(@NotNull Entry entry) {
+        if (entry.largeChart != null) {
+            return;
+        }
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog dialog = new JDialog(owner, DashboardLabels.getTitle(entry.item), Dialog.ModalityType.APPLICATION_MODAL);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        DashboardChart large = new DashboardChart(entry.item, entry.history);
+        large.setMessage(entry.chart.getMessage());
+        entry.largeChart = large;
+        updateWindow(entry);
+        JPanel chartPanel = new JPanel(new BorderLayout());
+        chartPanel.setPreferredSize(new Dimension(UIScale.scale(960), UIScale.scale(540)));
+        chartPanel.add(large, BorderLayout.CENTER);
+
+        JButton copyButton = new JButton(DashboardMessages.dashboard_card_copy_image);
+        copyButton.addActionListener(e -> copyImage(entry, large, Toolkit.getDefaultToolkit().getSystemClipboard()));
+        JButton saveButton = new JButton(EditorMessages.editor_chart_save_png);
+        saveButton.addActionListener(e -> saveImage(entry, large));
+        // No image while the chart shows a message instead of values, as in the card menu
+        Runnable updateButtons = () -> {
+            boolean hasValues = large.getMessage() == null;
+            copyButton.setEnabled(hasValues);
+            saveButton.setEnabled(hasValues);
+        };
+        updateButtons.run();
+        large.addPropertyChangeListener(DashboardChart.PROPERTY_MESSAGE, e -> updateButtons.run());
+        JButton closeButton = new JButton(EditorMessages.editor_common_close);
+        closeButton.addActionListener(e -> dialog.dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(6), 0));
+        buttons.add(copyButton);
+        buttons.add(saveButton);
+        buttons.add(closeButton);
+
+        JPanel content = new JPanel(new BorderLayout(0, UIScale.scale(8)));
+        content.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(12), UIScale.scale(12), UIScale.scale(12), UIScale.scale(12)));
+        content.add(chartPanel, BorderLayout.CENTER);
+        content.add(buttons, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.getRootPane().setDefaultButton(closeButton);
+        dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW); //$NON-NLS-1$
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        try {
+            dialog.setVisible(true);
+        } finally {
+            entry.largeChart = null;
+        }
+    }
+
+    /**
+     * Puts the chart's image on the clipboard (the system clipboard from the menu and the large window). Nothing while the
+     * chart shows a message instead of values.
+     */
+    private void copyImage(@NotNull Entry entry, @NotNull DashboardChart chart, @NotNull Clipboard clipboard) {
+        if (chart.getMessage() == null) {
+            ChartImages.copy(clipboard, createImage(entry, chart));
+        }
+    }
+
+    private void saveImage(@NotNull Entry entry, @NotNull DashboardChart chart) {
+        if (chart.getMessage() == null) {
+            ChartImages.savePng(chart, createImage(entry, chart), CommonUtils.escapeFileName(DashboardLabels.getTitle(entry.item)) + ".png"); //$NON-NLS-1$
+        }
+    }
+
+    @NotNull
+    private static BufferedImage createImage(@NotNull Entry entry, @NotNull DashboardChart chart) {
+        Container parent = chart.getParent();
+        return chart.createImage(DashboardLabels.getTitle(entry.item), parent != null ? parent.getBackground() : chart.getBackground(),
+            ChartImages.getScreenScale(chart));
+    }
+
     private void moveEntry(@NotNull Entry entry, int offset) {
         int index = entries.indexOf(entry);
         int target = index + offset;
@@ -524,7 +638,7 @@ final class DashboardPanel extends JPanel {
         resetSampler.set(true);
         entry.history.clear();
         entry.retryAt = 0;
-        entry.chart.setMessage(DashboardMessages.dashboard_waiting);
+        entry.setMessage(DashboardMessages.dashboard_waiting);
     }
 
     @NotNull
@@ -577,6 +691,15 @@ final class DashboardPanel extends JPanel {
             header.setBorder(BorderFactory.createEmptyBorder(0, 0, UIScale.scale(4), UIScale.scale(4)));
             add(header, BorderLayout.NORTH);
             add(entry.chart, BorderLayout.CENTER);
+            // Double click opens the large window, as in SWT
+            entry.chart.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
+                        showLargeView(entry);
+                    }
+                }
+            });
         }
 
         boolean isWide() {
