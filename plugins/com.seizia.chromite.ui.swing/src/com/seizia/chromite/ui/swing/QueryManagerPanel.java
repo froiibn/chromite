@@ -72,17 +72,21 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.ToLongFunction;
 
 /**
  * Query Manager 도구 창: 쿼리 관리자(QM)가 기록한 모든 실행(쿼리 창의 문장만이 아니라 결과 필터·정렬, 스크립트, 유틸리티 쿼리,
@@ -107,6 +111,13 @@ import java.util.TreeMap;
  *     (트랜잭션 로그와 같은 문구).</li>
  *     <li>열기와 복사는 실행한 순서(오래된 것 먼저)로 문장을 잇는다. 둘 이상이면 끝에 구분 기호가 없는 문장에 {@code ;}를 붙인다. 쿼리 창은 첫 문장의
  *     연결로 열고(지운 연결이면 연결 없이) 실행하지 않는다. 문장에 들어간 값은 기록된 그대로다(바인딩한 실행은 쿼리 관리자가 값을 넣어 적은 문장).</li>
+ *     <li>정렬은 앱의 다른 표와 같은 행 정렬기다(머리글을 누를 때마다 오름차순·내림차순, 머리글의 화살표). 모델은 늘 새 행이 위이고 보기만 정렬하므로,
+ *     정렬한 채 새 행이 오면 정렬한 자리에 들어가고 선택은 행으로 지킨다. 행 번호로 행을 읽는 곳(선택, 그리기)은 보기 번호를 모델 번호로 바꾼다.
+ *     시각·걸린 시간·행 열은 글자가 아니라 값으로 정렬한다(날짜가 없는 시각, 글자로는 "13s" 뒤에 오는 "9s"). 비어 있는 값(실행 중)은 어느 방향이든 아래다
+ *     ({@link AdminGridTable}과 같음). 열기와 복사의 순서는 정렬과 상관없이 실행한 순서다.</li>
+ *     <li>목록에서 빼기는 고른 행을 이 표에서만 뺀다(SWT의 Delete). 행은 쿼리 관리자가 메모리에 둔 기록 객체를 가리킬 뿐이라, 기록, SQL 로그 파일,
+ *     쿼리 기록, 트랜잭션, 서버에는 닿지 않는다. 뺀 행은 그 객체에 알림이 더 와도 돌아오지 않는다. 실행 중인 문장과 아직 열린 트랜잭션의 행이
+ *     하나라도 골라져 있으면 뺄 수 없다: 그 행을 빼면 끝나지 않은 일과 열린 트랜잭션이 이 표에서 보이지 않게 되기 때문이다.</li>
  *     <li>지우기는 이 표만 비운다(쿼리 관리자의 기록, SQL 로그 파일, 쿼리 기록은 그대로). 지운 시각보다 먼저 시작한 문장은 끝나도 다시 나오지 않는다.</li>
  *     <li>행은 쿼리 관리자가 메모리에 두는 만큼({@value #MAX_ROWS}개)만 두고 오래된 것부터 버린다. 앱을 다시 시작하면 비어 있다(지난 실행은 SQL 로그 파일에).</li>
  * </ul>
@@ -122,6 +133,8 @@ import java.util.TreeMap;
  *   기록 창과 같은 "취소됨", 오류 색 없음. 사용자의 취소는 전과 같이 오류 글과 오류 색 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
  * - 2026-12-02 문장(모델이 만든 문장은 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-15 열 머리글 정렬과 목록에서 빼기(Delete, 오른쪽 클릭 메뉴): SWT Query Manager 보기에 있던 두 기능(앱 변경 356,
+ *   docs/chromite/swing-query-manager.md "정렬과 목록에서 빼기")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -166,12 +179,15 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     // EDT only: the rows, oldest first, and each row by its key
     private final List<Row> rows = new ArrayList<>();
     private final Map<RowKey, Row> rowsByKey = new HashMap<>();
+    // EDT only: the rows removed from the list, so that a later event of their object does not bring them back
+    private final Set<RowKey> removedKeys = new HashSet<>();
     // EDT only: the connections of the rows (container id to name), for the connection filter
     private final Map<String, String> connections = new LinkedHashMap<>();
     // The same filter as the SQL log file (qm.objectTypes, qm.queryTypes)
     private final DefaultEventFilter typeFilter = new DefaultEventFilter();
     private final RowModel model = new RowModel();
     private final JTable table = new JTable(model);
+    private final ListSorter sorter = new ListSorter(model);
     private final SqlEditorPanel.SqlTextArea preview = new SqlEditorPanel.SqlTextArea();
     private final JTextField searchField = new JTextField(18);
     private final JComboBox<ConnectionItem> connectionCombo = new JComboBox<>();
@@ -181,6 +197,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     private final Action openAction;
     private final Action copyAction;
     private final Action showTransactionAction;
+    private final Action removeAction;
     private final Action clearAction;
     private final Action showAction;
     // Events of the query manager's dispatcher thread, applied on the EDT
@@ -204,6 +221,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         copyAction = createAction(QueryManagerMessages.qm_copy, UiKeys.format(QueryManagerMessages.qm_copy_tip, UiKeys.command(KeyEvent.VK_C)), this::copySelected);
         showTransactionAction = createAction(QueryManagerMessages.qm_show_transaction, QueryManagerMessages.qm_show_transaction_tip,
             this::showSelectedTransaction);
+        removeAction = createAction(QueryManagerMessages.qm_remove, QueryManagerMessages.qm_remove_tip, this::removeSelected);
+        removeAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
         clearAction = createAction(QueryManagerMessages.qm_clear, QueryManagerMessages.qm_clear_tip, this::clear);
         showAction = new AbstractAction(QueryManagerMessages.qm_show) {
             @Override
@@ -284,6 +303,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         table.setShowVerticalLines(false);
         table.getTableHeader().setReorderingAllowed(false);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        table.setRowSorter(sorter);
         table.setDefaultRenderer(Object.class, new RowRenderer());
         for (int i = 0; i < COLUMN_WIDTHS.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(UIScale.scale(COLUMN_WIDTHS[i]));
@@ -306,6 +326,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
                 return script == null ? null : new StringSelection(script);
             }
         });
+        table.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "chromite.remove"); //$NON-NLS-1$
+        table.getActionMap().put("chromite.remove", removeAction); //$NON-NLS-1$
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
@@ -500,7 +522,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         }
         Row row = rowsByKey.get(key);
         if (row == null) {
-            if (time < clearedBefore) {
+            if (time < clearedBefore || removedKeys.contains(key)) {
                 return;
             }
             row = new Row(key);
@@ -524,7 +546,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     }
 
     /**
-     * Shows the rows that pass the filters, newest first, keeping the selected rows.
+     * Shows the rows that pass the filters, keeping the selected rows. The model holds them newest first; the view
+     * sorts them when a column is sorted.
      */
     private void refilter() {
         dirty = false;
@@ -560,8 +583,9 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
             model.setRows(visible);
             for (Row row : selected) {
                 int index = model.indexOf(row);
-                if (index >= 0) {
-                    table.getSelectionModel().addSelectionInterval(index, index);
+                int viewIndex = index < 0 ? -1 : table.convertRowIndexToView(index);
+                if (viewIndex >= 0) {
+                    table.getSelectionModel().addSelectionInterval(viewIndex, viewIndex);
                 }
             }
         } finally {
@@ -603,27 +627,48 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         }
     }
 
+    /**
+     * The selected rows in the order the view shows them.
+     */
     @NotNull
     private List<Row> getSelectedRows() {
         List<Row> selected = new ArrayList<>();
-        for (int index : table.getSelectedRows()) {
-            if (index < model.rows.size()) {
-                selected.add(model.rows.get(index));
-            }
+        for (int index : getSelectedModelIndexes(false)) {
+            selected.add(model.rows.get(index));
         }
         return selected;
     }
 
     /**
-     * The selected statements in the order they ran (oldest first).
+     * The model indexes of the selected rows, in view order or sorted (the model's order, newest first).
+     */
+    private int[] getSelectedModelIndexes(boolean modelOrder) {
+        int[] viewRows = table.getSelectedRows();
+        int[] indexes = new int[viewRows.length];
+        int count = 0;
+        for (int viewRow : viewRows) {
+            int index = viewRow < table.getRowCount() ? table.convertRowIndexToModel(viewRow) : -1;
+            if (index >= 0 && index < model.rows.size()) {
+                indexes[count++] = index;
+            }
+        }
+        indexes = Arrays.copyOf(indexes, count);
+        if (modelOrder) {
+            Arrays.sort(indexes);
+        }
+        return indexes;
+    }
+
+    /**
+     * The selected statements in the order they ran (oldest first), however the view is sorted.
      */
     @NotNull
     private List<QMMStatementExecuteInfo> getSelectedStatements() {
         List<QMMStatementExecuteInfo> statements = new ArrayList<>();
-        List<Row> selected = getSelectedRows();
-        // The table shows the newest first
-        for (int i = selected.size() - 1; i >= 0; i--) {
-            if (selected.get(i).event.getObject() instanceof QMMStatementExecuteInfo exec) {
+        int[] indexes = getSelectedModelIndexes(true);
+        // The model holds the newest first
+        for (int i = indexes.length - 1; i >= 0; i--) {
+            if (model.rows.get(indexes[i]).event.getObject() instanceof QMMStatementExecuteInfo exec) {
                 statements.add(exec);
             }
         }
@@ -681,6 +726,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         // One row that ran in a transaction (a session row, or a statement in auto-commit mode, never has one)
         ContextMenus.set(showTransactionAction, selected.size() == 1 && selected.getFirst().getTransaction() != null,
             selected.size() == 1 && selected.getFirst().getTransaction() != transactionFilter);
+        ContextMenus.set(removeAction, !selected.isEmpty(), selected.stream().allMatch(Row::isRemovable));
         clearAction.setEnabled(!rows.isEmpty());
     }
 
@@ -726,12 +772,32 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     }
 
     /**
+     * Takes the selected rows out of the list; the query manager's records, the SQL log file, the Query History, the
+     * transactions and the server stay. Refused when a selected row is still running or in an open transaction.
+     */
+    private void removeSelected() {
+        List<Row> selected = getSelectedRows();
+        if (selected.isEmpty() || !selected.stream().allMatch(Row::isRemovable)) {
+            return;
+        }
+        Set<Row> removed = new HashSet<>(selected);
+        rows.removeIf(removed::contains);
+        for (Row row : selected) {
+            rowsByKey.remove(row.key);
+            removedKeys.add(row.key);
+        }
+        refilter();
+    }
+
+    /**
      * Empties the list; the query manager's records, the SQL log file and the Query History stay.
      */
     private void clear() {
         clearedBefore = System.currentTimeMillis();
         rows.clear();
         rowsByKey.clear();
+        // The rows removed one by one started before the clear: the time keeps them out
+        removedKeys.clear();
         connections.clear();
         transactionFilter = null;
         refilter();
@@ -747,6 +813,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         menu.add(new JMenuItem(copyAction));
         menu.add(new JMenuItem(showTransactionAction));
         menu.addSeparator();
+        menu.add(new JMenuItem(removeAction));
         menu.add(new JMenuItem(clearAction));
         ContextMenus.tidy(menu);
         menu.show(table, e.getX(), e.getY());
@@ -880,6 +947,9 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         private final RowKey key;
         // The latest event of the object (the object itself is live and shows its current state)
         private QMEvent event;
+        @Nullable
+        private QMEvent statementCellEvent;
+        private String statementCell;
 
         private Row(@NotNull RowKey key) {
             this.key = key;
@@ -934,32 +1004,75 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
 
         @NotNull
         String getDuration() {
+            long duration = getDurationValue();
+            return duration < 0 ? "" : RuntimeUtils.formatExecutionTime(duration); //$NON-NLS-1$
+        }
+
+        /**
+         * The duration the column shows, or -1 when it is empty (connection rows, still running or fetching).
+         */
+        long getDurationValue() {
             QMMObject object = event.getObject();
             if (object instanceof QMMConnectionInfo || !object.isClosed()) {
-                return ""; //$NON-NLS-1$
+                return -1;
             }
             if (object instanceof QMMStatementExecuteInfo exec && exec.isFetching()) {
-                return ""; //$NON-NLS-1$
+                return -1;
             }
-            return RuntimeUtils.formatExecutionTime(object.getDuration());
+            return object.getDuration();
         }
 
         @NotNull
         String getRows() {
-            if (!(event.getObject() instanceof QMMStatementExecuteInfo exec) || !exec.isClosed() || exec.isFetching()) {
+            long count = getRowCountValue();
+            if (count < 0) {
                 return ""; //$NON-NLS-1$
             }
+            return NLS.bind(((QMMStatementExecuteInfo) event.getObject()).getUpdateRowCount() >= 0
+                ? EditorMessages.editor_txn_log_rows_updated : EditorMessages.editor_txn_log_rows_fetched, count);
+        }
+
+        /**
+         * The updated or fetched row count the column shows, or -1 when it is empty.
+         */
+        long getRowCountValue() {
+            if (!(event.getObject() instanceof QMMStatementExecuteInfo exec) || !exec.isClosed() || exec.isFetching()) {
+                return -1;
+            }
             if (exec.getUpdateRowCount() >= 0) {
-                return NLS.bind(EditorMessages.editor_txn_log_rows_updated, exec.getUpdateRowCount());
+                return exec.getUpdateRowCount();
             }
             if (exec.getFetchEndTime() > 0) {
-                return NLS.bind(EditorMessages.editor_txn_log_rows_fetched, exec.getFetchRowCount());
+                return exec.getFetchRowCount();
             }
-            return ""; //$NON-NLS-1$
+            return -1;
         }
 
         boolean isRunning() {
             return event.getObject() instanceof QMMStatementExecuteInfo exec && (!exec.isClosed() || exec.isFetching());
+        }
+
+        /**
+         * Whether the row may be taken out of the list: not while it runs, and not while its transaction is open (the
+         * list must keep showing unfinished work and open transactions).
+         */
+        boolean isRemovable() {
+            QMMTransactionInfo transaction = getTransaction();
+            return !isRunning() && (transaction == null || transaction.isClosed());
+        }
+
+        /**
+         * The statement column's text: one line, cut. Kept for the event it was made from, as the column and the sort
+         * read it often and the statement does not change.
+         */
+        @NotNull
+        String getStatementCell() {
+            if (statementCellEvent != event) {
+                statementCell = CommonUtils.truncateString(getStatementText().replaceAll("\\s+", " ").trim(), //$NON-NLS-1$ //$NON-NLS-2$
+                    MAX_STATEMENT_COLUMN_TEXT);
+                statementCellEvent = event;
+            }
+            return statementCell;
         }
 
         boolean hasError() {
@@ -1053,20 +1166,92 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
 
         @Override
         public Object getValueAt(int rowIndex, int columnIndex) {
-            Row row = rows.get(rowIndex);
+            return getCellText(rows.get(rowIndex), columnIndex);
+        }
+
+        @NotNull
+        static String getCellText(@NotNull Row row, int columnIndex) {
             QMMConnectionInfo connection = row.getConnection();
             return switch (columnIndex) {
                 case COL_TIME -> formatTime(TIME_FORMAT, row.getTime());
                 case COL_CONNECTION -> connection == null ? "" : CommonUtils.notEmpty(connection.getContainerName()); //$NON-NLS-1$
                 case COL_SESSION -> connection == null ? "" : CommonUtils.notEmpty(connection.getContextName()); //$NON-NLS-1$
                 case COL_TYPE -> row.getType();
-                case COL_STATEMENT -> CommonUtils.truncateString(row.getStatementText().replaceAll("\\s+", " ").trim(), //$NON-NLS-1$ //$NON-NLS-2$
-                    MAX_STATEMENT_COLUMN_TEXT);
+                case COL_STATEMENT -> row.getStatementCell();
                 case COL_DURATION -> row.getDuration();
                 case COL_ROWS -> row.getRows();
                 case COL_RESULT -> row.getResult();
                 case COL_TRANSACTION -> row.getTransactionText();
                 default -> ""; //$NON-NLS-1$
+            };
+        }
+    }
+
+    /**
+     * Sorts the view like the app's other tables (a header click: ascending, then descending). The texts are compared
+     * as shown, ignoring case; time, duration and rows by their values, as their texts do not sort (a time of day
+     * without the date, "13s" before "9s", "12 read" before "9 read"). Equal rows keep the model's order, newest first.
+     */
+    private static final class ListSorter extends DefaultRowSorter<RowModel, Integer> {
+
+        ListSorter(@NotNull RowModel model) {
+            // The comparators get the row itself, so that they can read its values instead of the column's text
+            setModelWrapper(new ModelWrapper<>() {
+                @Override
+                public RowModel getModel() {
+                    return model;
+                }
+
+                @Override
+                public int getColumnCount() {
+                    return model.getColumnCount();
+                }
+
+                @Override
+                public int getRowCount() {
+                    return model.getRowCount();
+                }
+
+                @Override
+                public Object getValueAt(int row, int column) {
+                    return model.rows.get(row);
+                }
+
+                @Override
+                public Integer getIdentifier(int row) {
+                    return row;
+                }
+            });
+            for (int column = 0; column < model.getColumnCount(); column++) {
+                int textColumn = column;
+                Comparator<Row> comparator = switch (column) {
+                    case COL_TIME -> Comparator.comparingLong(Row::getTime);
+                    case COL_DURATION -> emptyLast(COL_DURATION, Row::getDurationValue);
+                    case COL_ROWS -> emptyLast(COL_ROWS, Row::getRowCountValue);
+                    default -> Comparator.comparing((Row row) -> RowModel.getCellText(row, textColumn), String.CASE_INSENSITIVE_ORDER);
+                };
+                setComparator(column, comparator);
+            }
+        }
+
+        /**
+         * Compares the values; empty ones (negative: still running, no count) below the others in both directions, as in
+         * the space tables ({@link AdminGridTable}). The direction is the column's own, also when it is a later sort key.
+         */
+        @NotNull
+        private Comparator<Row> emptyLast(int column, @NotNull ToLongFunction<Row> value) {
+            return (a, b) -> {
+                long va = value.applyAsLong(a);
+                long vb = value.applyAsLong(b);
+                if (va < 0 || vb < 0) {
+                    if (va < 0 && vb < 0) {
+                        return 0;
+                    }
+                    boolean descending = getSortKeys().stream()
+                        .anyMatch(key -> key.getColumn() == column && key.getSortOrder() == SortOrder.DESCENDING);
+                    return (va < 0 ? 1 : -1) * (descending ? -1 : 1);
+                }
+                return Long.compare(va, vb);
             };
         }
     }
@@ -1080,7 +1265,9 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             setHorizontalAlignment(column == COL_DURATION || column == COL_ROWS ? RIGHT : LEFT);
-            Row entry = row < model.rows.size() ? model.rows.get(row) : null;
+            // The view row of a sorted table is not the model row
+            int index = row < table.getRowCount() ? table.convertRowIndexToModel(row) : -1;
+            Row entry = index >= 0 && index < model.rows.size() ? model.rows.get(index) : null;
             if (entry == null) {
                 return this;
             }
