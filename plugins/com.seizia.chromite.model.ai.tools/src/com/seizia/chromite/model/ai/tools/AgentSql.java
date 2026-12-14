@@ -110,9 +110,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *     기록에 알린다({@link #recordSharedWork}, {@code QMUtils.handleUnloggedWork}): DB에 물을 수 없는 연결(방언의 질의가 없는 SQLite)은
  *     상태를 문장으로 정하는데, 알리지 않으면 남긴 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않았다. 쿼리 관리자 행이나
  *     트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙). 문장은 쿼리 창과 같은 기준으로 센다: 읽기는 읽기(사용자 SELECT처럼
- *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 문장의 끝에는 문장의 글과 오류를 문맥에 넘긴다. SQLite에서 그 문장이 트랜잭션을
- *     끝냈으면(드라이버가 다음 트랜잭션을 스스로 시작하므로 엔진이 자동 커밋이 됨) 문맥이 다시 시작하고 끝을 글대로 커밋·롤백으로 기록하며,
- *     알림은 마지막 끝 뒤의 문장만 센다(끝난 트랜잭션의 문장을 새 트랜잭션에 세지 않도록). 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
+ *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 문장의 끝에는 문장의 글과 오류를 문맥에 넘긴다. 그 문장이 트랜잭션을
+ *     끝냈으면 문맥이 끝을 글대로 커밋·롤백으로 기록하며(SQLite는 드라이버가 다음 트랜잭션을 스스로 시작하므로 엔진이 자동 커밋이 되어 문맥이
+ *     먼저 다시 시작한다, 다른 DB는 COMMIT·ROLLBACK 하나뿐인 글이 성공했을 때만), 알림은 마지막 끝 뒤의 문장만 센다(끝난 트랜잭션의
+ *     문장을 새 트랜잭션에 세지 않도록). 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
  *     않고 사용자에게 맡긴다. 롤백에 기대어 쓰는 호출({@link Mode#ROLLBACK})은 그 세션에서 자기 트랜잭션을 열고 되돌릴 수 없으므로
  *     실행하지 않고 거절한다({@link #sharedSessionRefusal}). 모드를 무시하고 실행하면 측정한 DML이 사용자 세션에서 그대로 실행됐다.
  *     세션의 커밋 방식을 바꾸거나 트랜잭션을 열어 롤백하는 방법은 쓰지 않는다: 그 세션은 사용자의 것이다.
@@ -172,6 +173,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   "실제 계획 측정의 롤백이 되돌리지 못하는 것")
  * - 2026-12-15 {@link Mode#ROLLBACK}의 설명과 "단일 연결"의 거절 글에 MariaDB·MySQL 데이터 변경의 예상 계획을 넣음(앱 변경 348,
  *   docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
+ * - 2026-12-15 주석만: 문맥이 문장의 끝을 기록하는 DB가 SQLite만이 아님(물어볼 수 없는 DB의 COMMIT·ROLLBACK 하나뿐인 글)을 적음
+ *   (앱 변경 352, docs/chromite/transactions.md "보낸 텍스트 안의 끝")
  */
 public final class AgentSql {
 
@@ -466,9 +469,10 @@ public final class AgentSql {
      * never hides); a reading one that did (metadata reads) counts as nothing, like the app's own metadata reads in the
      * query windows.
      * <p>
-     * When a statement of the call ended the transaction (a COMMIT or ROLLBACK on SQLite, whose context then began it again
-     * and recorded the end, {@link JDBCTransactionRestore}), only the statements after the last such end count: the ones
-     * before it are in the ended transaction. Nothing after it leaves nothing to tell.
+     * When a statement of the call ended the transaction and its context recorded the end (a COMMIT or ROLLBACK statement
+     * on a database that can't be asked; on SQLite the context began a transaction again, {@link JDBCTransactionRestore}),
+     * only the statements after the last such end count: the ones before it are in the ended transaction. Nothing after it
+     * leaves nothing to tell.
      *
      * @param failed whether the work threw (a failed statement, a cancel, a lost connection)
      */
@@ -1537,9 +1541,9 @@ public final class AgentSql {
         }
 
         /**
-         * Ends the span of a statement. When the statement ended the session's transaction and the context began it again
-         * (SQLite, {@link JDBCTransactionRestore}), what the call ran so far is in the ended transaction: the record of the
-         * shared session counts only what follows ({@link #recordSharedWork}).
+         * Ends the span of a statement. When the statement ended the session's transaction and the context recorded the end
+         * (on SQLite after it began a transaction again, {@link JDBCTransactionRestore}), what the call ran so far is in the
+         * ended transaction: the record of the shared session counts only what follows ({@link #recordSharedWork}).
          *
          * @param sql   the statement's text, or null for a statement the tool ran itself ({@link #track})
          * @param error the statement's error, or null
@@ -1697,7 +1701,7 @@ public final class AgentSql {
         /**
          * @param sql   the statement's text, or null when the tool ran it itself ({@link Runner#track})
          * @param error the statement's error, or null
-         * @return how the statement ended the session's transaction when the context began it again (SQLite), else null
+         * @return how the statement ended the session's transaction when the context recorded the end, else null
          */
         @Nullable
         JDBCTransactionRestore.End ended(@Nullable String sql, @Nullable Throwable error) {
