@@ -348,6 +348,71 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   14개뿐이고 모두 SQL Server의 위 종류(344의 `ALTER PROCEDURE … AS INSERT …` 포함)가 WRITE·DANGEROUS로 묻던 것에서 묻지 않고 INVALID로 거절, 서버에 아무것도
   보내지 않음(앞뒤 값 같음)이다. 나머지 174개는 묻는지, 분류, 결과가 같다.
 
+### MariaDB·MySQL 데이터 변경의 예상 계획 (2026-12-15, 앱 변경 348)
+
+예상 계획(`explainQuery`, `comparePlans` actual=false)은 읽기 전용 트랜잭션에서 `EXPLAIN`만 보낸다. MariaDB와 MySQL은 그 트랜잭션에서 표를 쓰기로 여는
+문장의 계획을 거절한다("Cannot execute statement in a READ ONLY transaction"). 그래서 데이터 변경의 예상 계획은 늘 오류였고, `validateSql`은 올바른 DML을
+`serverValid: false`로 알렸다. 사용자 결정(2026-12-15, "묻고 나서 롤백"): 이런 문장의 예상 계획은 WRITE로 묻고, 허용하면 롤백되는 트랜잭션(`AgentSql.Mode.ROLLBACK`)에서 계획한다.
+
+사실(MariaDB 11.8, MySQL 8.4, JDBC로 직접 보냄):
+
+| 문장 | 읽기 전용 트랜잭션의 EXPLAIN | 롤백되는 트랜잭션의 EXPLAIN |
+|---|---|---|
+| `INSERT`·`REPLACE`·`UPDATE`·`DELETE`(다중 표 포함) | 두 서버 거절 | 계획, 문장은 실행되지 않음 |
+| MySQL `WITH … UPDATE`·`DELETE` | 거절 | 계획 |
+| MariaDB `SELECT … FOR UPDATE`, 시퀀스를 바꾸는 `SELECT`(`NEXT VALUE FOR`·`NEXTVAL`·`SETVAL`) | 거절(MySQL `FOR UPDATE`는 계획) | 계획. 맨 위의 `NEXT VALUE`·`SETVAL`은 시퀀스를 바꾸지 않음 |
+| 쓰는 함수를 부르는 `SELECT`(분류기는 읽기) | 두 서버 거절 | 이 변경에서 다루지 않음(아래) |
+| `LOCK IN SHARE MODE`, `INTO @v`, `INTO OUTFILE` | 계획 | - |
+| MariaDB `WITH … DML`, 두 서버 `WITH … INSERT` | 문법 오류 | 문법 오류 |
+
+롤백되는 트랜잭션에서 계획하는 동안 서버는 문장이 닿는 것을 평가한다. 파생 표, 하위 쿼리, 뷰 안의 쓰는 함수가 돌고(트랜잭션 밖 표에 쓴 것은 남음),
+파생 표·하위 쿼리의 시퀀스가 나아가고, 사용자 변수(`:=`)가 정해진다. 데이터 변경 자체는 실행되지 않는다.
+
+**규칙**(`PlanTools.plannedRolledBack`, 한 곳): MariaDB·MySQL 연결에서 글이 한 문장이고, 분류기(`AgentSqlClassifier.classify`)가 읽기라고 하지 않으며,
+첫 단어가 `INSERT`·`REPLACE`·`UPDATE`·`DELETE`이거나, MySQL에서 `WITH`이고 문장 종류가 UPDATE·DELETE이거나, MariaDB에서 첫 단어가
+`SELECT`·`WITH`·`VALUES`이고 `FOR UPDATE`·`NEXT VALUE`·`NEXTVAL`·`SETVAL`이 있으면 참이다. 연결하기 전의 MySQL 드라이버 연결은 MariaDB 서버일 수 있어 두
+서버의 형태를 모두 본다. 단어는 쿼리 창의 토크나이저로 읽는다(주석·문자열을 건너뜀).
+
+- **불변식 1: 읽기로 분류된 호출은 읽기 전용 트랜잭션 밖으로 아무것도 보내지 않는다.** 분류(`classify`)와 실행 방식(`plan`)이 같은 판단을 부른다.
+  참이면 분류는 WRITE이고 정책·확인을 지나야 `ROLLBACK`에 닿는다. `comparePlans`는 두 글 가운데 하나라도 참이면 호출 전체가 WRITE이고 질문은 하나다.
+- **불변식 2: 판단은 원인이다.** 서버가 읽기 전용 트랜잭션에서 계획하지 않는 형태이고, 분류기가 읽기라고 하지 않는 글만 바뀐다. 분류기가 읽기라고 하는
+  글(쓰는 함수를 부르는 `SELECT`)은 그대로 READ이고 읽기 전용 트랜잭션에서 보내 서버의 거절이 결과다. SQL Server, PostgreSQL, Oracle, `getActualPlan`은
+  바뀌지 않는다. 둘 이상의 문장은 판단이 거짓이라 전처럼 실행 경로가 "Pass exactly one statement"로 거절한다.
+- **불변식 3: 앞뒤의 글이 사실이다.** 확인 대화상자의 "실행할 내용"은 그 문장 위에만
+  `-- Planned, not executed, in a transaction that is rolled back.` / `-- Functions it reaches (also through views and subqueries) can run while it is planned;` /
+  `-- what a rollback can't undo stays: non-transactional tables, sequences, user variables`를 붙인다(대화상자의 다른 글은 WRITE 도구의 기존 글).
+  결과의 `note`는 `The statement was not executed: it was planned in a transaction that was rolled back. Functions it reaches (also through views and subqueries) may have run while it was planned; what a rollback can't undo stays: non-transactional tables, sequences, user variables.`
+- **불변식 4: "단일 연결" 연결은 묻기 전에 거절한다.** 공유 세션에는 롤백할 자기 트랜잭션이 없다. 글: `Refused, nothing ran: MariaDB plans this statement only outside a read-only transaction, so Chromite plans it in a transaction of its own that it rolls back, and functions the statement reaches can run while it is planned. This connection uses one shared session … For its plan ask the user to run EXPLAIN of it in a query window, where it runs in their own transaction.`
+  (공유 세션에서 읽기 도구가 읽기 전용 트랜잭션 없이 도는 것은 별도의 열린 결정이라 바꾸지 않았다.)
+- **불변식 5: 데이터 소스 없이 정한 분류는 연결한 뒤 올라가면 다시 묻는다**(위 "권한 분류를 정하는 때"). MariaDB 드라이버 연결은 연결하기 전에도
+  MariaDB라 같은 판단을 하고, MySQL 드라이버의 `WITH … UPDATE`처럼 데이터 소스가 있어야 종류를 아는 글은 연결한 뒤 WRITE로 올라가 묻는다.
+- **불변식 6: 자동 커밋과 세션의 읽기 전용 상태는 호출 뒤에 같다**(거부·오류 뒤에도). `ROLLBACK` 방식이 원래 상태를 되돌린다.
+- **`validateSql`**은 묻지 않는 도구라, 판단이 참이면 서버 검사를 하지 않고 `serverNote`로 이유와 `explainQuery`를 알린다: `Not checked on the server: MariaDB plans this statement only outside a read-only transaction, and this check runs only in one. explainQuery plans it in a transaction that is rolled back, after the user confirms.`
+- **MCP 힌트**: `explainQuery`·`comparePlans`의 가장 높은 분류가 WRITE라 `readOnlyHint: false`(`destructiveHint`는 DANGEROUS만이라 그대로 false).
+- 확인 미리보기는 `getActualPlan`(전과 같은 롤백 글)과 예상 계획 두 도구에만 있다. `whatIfIndex`는 READ라 묻지 않아 미리보기가 없다.
+
+#### 확인 (앱 변경 348, 2026-12-15)
+
+시작 커밋과 고친 뒤의 빌드에 같은 호출을 도구 실행기로 보냈다(AI 제공자에는 연결하지 않음, 값은 다른 세션에서 앞뒤로 읽음, 시험 DB의 자기 시험 개체만).
+
+- 343·344·347에서 남긴 글과 이 변경의 글 497개(SQL Server·PostgreSQL·MariaDB·Oracle, 확인은 거부로 답함): 362개는 묻는지, 분류, 결과가 같다. 다른 135개는 모두
+  MariaDB의 위 판단이 참인 글이다. `explainQuery`·`comparePlans` 72개는 "READ ONLY transaction" 오류(READ, 묻지 않음)에서 WRITE로 묻고 거부로 끝남,
+  `validateSql` 63개는 그 오류의 `serverValid: false`에서 서버 검사 없이 `serverNote`. 347의 188개는 하나도 바뀌지 않았다. 쓰는 함수를 부르는 `SELECT`
+  3개는 전처럼 READ와 서버의 거절이다. MariaDB 값은 두 실행의 앞뒤가 같았다.
+- 허용: `UPDATE`(InnoDB·MyISAM·Aria), `INSERT`(AUTO_INCREMENT 표), `REPLACE`, `INSERT … SET`, `VALUES`의 시퀀스, `SET` 절의 쓰는 함수와 사용자 변수는 계획과 위
+  `note`, 행·AUTO_INCREMENT·MyISAM·Aria 값과 사용자 변수 그대로. 파생 표·뷰 안의 쓰는 함수는 돌아 MyISAM 기록이 하나씩 남았고, 파생 표의
+  시퀀스는 나아갔으며, 파생 표의 사용자 변수는 정해졌다(`note`가 말하는 대로). `FOR UPDATE`와 맨 위의 `NEXT VALUE`는 아무것도 남기지 않았다.
+  `comparePlans`(읽기 + 쓰는 함수가 닿는 `UPDATE`)는 질문 하나로 두 계획, 두 데이터 변경 글은 질문 하나에 거부, actual=true는 전처럼 묻지 않고 거절. 확인 대화상자는 위 주석을 보였다.
+- 거부: 묻고 아무것도 보내지 않음. 이 연결의 `explainQuery`를 항상 허용으로 정하면 묻지 않고 같은 결과와 `note`(쓰는 함수도 돎), 규칙을 지우면 다시 묻는다.
+- 읽기 전용 표시 연결: 실행기가 묻기 전에 READ_ONLY로 거절, `validateSql`은 `serverNote`, 읽기 글은 전처럼 계획.
+- "단일 연결" 연결에서 쿼리 창의 수동 커밋 `UPDATE`가 열린 동안(다른 세션에서 열린 트랜잭션 1, 바뀐 행 1): `explainQuery` 둘과 `comparePlans`는 묻지 않고
+  위 글로 거절, `validateSql`은 `serverNote`. 그 뒤에도 사용자 트랜잭션은 열려 있고 커밋되지 않았으며, 쿼리 창의 `ROLLBACK`이 끝냈다.
+- 연결하지 않은 MariaDB 연결: 시퀀스 `SELECT`와 `UPDATE`가 연결 전에 WRITE로 묻고, 거부하면 연결하지 않으며 허용하면 연결한 뒤 계획한다. 연결하지 않은
+  MySQL 연결은 `UPDATE`·`FOR UPDATE`가 연결 전에 WRITE로 묻는다(거부만). `WITH … UPDATE`는 연결 전에 READ라 연결하려 했고, 앱 사본에 MySQL 드라이버가
+  없어(내려받지 않음) 연결 뒤의 재분류는 코드로만 확인했다.
+- 허용한 계획이 서버 오류(없는 표)로 끝난 뒤와 거부·성공 뒤 모두 에이전트·메인·메타데이터 세션의 자동 커밋은 켜져 있고 `transaction_read_only`는 0이었다.
+- MySQL 서버의 동작은 JDBC로 직접 보낸 위 사실 표로 확인했다.
+
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
 연결의 방언이 문장 접두어를 알리면(`SQLDialect.getStatementPrefixLength`, 지금은 샤딩 패키지가 있는 ShardSphere 연결의 `NODE[...]`·`SHARD`) 분류기는 접두어를 뺀
@@ -430,10 +495,10 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 | `commitTransaction` | 에이전트의 열린 트랜잭션 커밋. **자동 실행 설정과 상관없이 늘 확인** | W | `connection` | 결과 | G | 1 |
 | `rollbackTransaction` | 에이전트의 열린 트랜잭션 롤백. 늘 확인. 운영 연결에서도 에이전트가 자기 일을 되돌릴 수 있어야 하므로 분류는 READ(막히지 않음)이고, 되돌릴 것이 있으면 트랜잭션 안전 규칙이 늘 묻는다 | R | `connection` | 결과 | G | 1 |
 | `cancelQuery` | 에이전트가 실행 중인 문장 취소 | R | `connection` | 취소한 수 | G | 1 |
-| `explainQuery` | 예상 실행 계획을 **구조화 JSON**으로(연산자, 비용, 예상 행, 경고, 누락 인덱스, 매개변수 컴파일 값) | R | `connection`, `sql`, `database` | `plan` | MS PG MY OR, G(계획기) | 1 |
+| `explainQuery` | 예상 실행 계획을 **구조화 JSON**으로(연산자, 비용, 예상 행, 경고, 누락 인덱스, 매개변수 컴파일 값). MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장(데이터 변경 등)은 WRITE로 묻고 롤백되는 트랜잭션에서 계획(위 "MariaDB·MySQL 데이터 변경의 예상 계획") | R (MY: R→W) | `connection`, `sql`, `database` | `plan` | MS PG MY OR, G(계획기) | 1 |
 | `getActualPlan` | 실제 실행 계획과 실행 통계(실제 행, 반복, 시간, 논리 읽기·버퍼, SET STATISTICS IO/TIME, EXPLAIN ANALYZE BUFFERS, OR: `GATHER_PLAN_STATISTICS` + `DISPLAY_CURSOR('ALLSTATS LAST')`) | R→W | `connection`, `sql`, `database` | `plan`, `runtime` | MS PG MY OR | 1 (OR 1b) |
-| `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정 | R | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
-| `validateSql` | 구문 검사(해석 오류 위치), 문장 분류 | R | `connection`, `sql` | `valid`, `type`, `readOnly`, `error` | G | 1 |
+| `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정. `actual=false`에서 두 문장 가운데 하나라도 `explainQuery`처럼 롤백되는 트랜잭션에서 계획하면 호출이 WRITE(질문 하나) | R (MY: R→W) | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
+| `validateSql` | 구문 검사(해석 오류 위치), 문장 분류, 서버 검사(MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장은 하지 않고 `serverNote`) | R | `connection`, `sql` | `valid`, `type`, `readOnly`, `error` | G | 1 |
 | `getEditorHistory` | 쿼리 창 실행 기록(Swing 기록 파일)(26.1.0 전 `getQueryHistory`) | R | `connection`, `contains`, `limit` | `entries[]` | G | 1 |
 
 ### 데이터 (`agent.data`)
@@ -572,7 +637,8 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   정책이 처음부터 막거나 사용자가 거부한 호출은 연결하지 않는다.
 - **분류가 데이터 소스를 묻지 않는 도구는 해당하지 않는다.** 정적 분류만 쓰는 도구, 인수 이름으로 정하는 `changeSchema`(작업 이름),
   드라이버로 정하는 `backupDatabase`의 `writes`는 연결 상태와 상관없이 같은 분류다. 모델이 쓴 SQL을 받는 읽기 도구(`runReadOnlySql`, `sampleRows`,
-  `explainQuery`, `comparePlans` 등)는 정적 READ이고, 연결한 뒤 데이터 소스로 `requireReadOnly`를 해 읽기가 아니면 실행 전에 거절한다.
+  `compareQueryResults` 등)는 정적 READ이고, 연결한 뒤 데이터 소스로 `requireReadOnly`를 해 읽기가 아니면 실행 전에 거절한다. `explainQuery`와
+  `comparePlans`(actual=false)는 분류가 데이터 소스를 묻는다(MariaDB 시퀀스를 바꾸는 `SELECT`는 연결한 뒤 WRITE, 위 "MariaDB·MySQL 데이터 변경의 예상 계획").
   `getEditorHistory`·`cancelQuery`처럼 연결 인수를 쓰지만 분류가 데이터 소스를 묻지 않는 도구는 이 때문에 연결하지 않는다.
 
 ### 설정과 판정 순서
@@ -710,7 +776,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | 요청 크기 | 본문 최대 4 MB |
 | 도구 | `tools/list`는 카탈로그 전체(`inputSchema`, `annotations.readOnlyHint` = READ, `destructiveHint` = DANGEROUS, `title`). 호출마다 분류하는 도구는
 가장 높은 분류(`AIToolAccessClassifier.getHighestAccess`)로 정한다(2026-11-15): `changeSchema`, `runSql`, `runScript`, `getActualPlan`, `runLibraryQuery`는
-`destructiveHint: true`, `readOnlyHint: false`. 26.1.0 도구 정리의 옛 ID는 목록에 없고, `tools/call`에서도 26.2.0부터 "Unknown tool"이다(아래 "별칭"). `tools/call`은 실행기(`AIToolClient.MCP`)를 거쳐 정책·확인·감사가 채팅과 같다. 결과는 `content[0].text`(JSON 텍스트)와 `structuredContent`(같은 JSON 객체), 실패는 `isError: true` |
+`destructiveHint: true`, `readOnlyHint: false`. `explainQuery`·`comparePlans`는 WRITE까지라 `readOnlyHint: false`(2026-12-15, 위 "MariaDB·MySQL 데이터 변경의 예상 계획"). 26.1.0 도구 정리의 옛 ID는 목록에 없고, `tools/call`에서도 26.2.0부터 "Unknown tool"이다(아래 "별칭"). `tools/call`은 실행기(`AIToolClient.MCP`)를 거쳐 정책·확인·감사가 채팅과 같다. 결과는 `content[0].text`(JSON 텍스트)와 `structuredContent`(같은 JSON 객체), 실패는 `isError: true` |
 | 프롬프트 | 아래 플레이북 6개를 MCP 프롬프트로 낸다(`prompts/get`의 인수: `connection`, 시나리오별 `sql`·`object`·`folder`) |
 
 ### Claude Code 연결
@@ -850,7 +916,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 ### 1. "이 쿼리 너무 느린데 분석해서 튜닝해 줘"
 
 1. `getServerInfo`, `checkDiagnosticAccess`.
-2. `explainQuery` → 비싼 연산자, 스캔·키 조회, 경고(암시적 변환, 통계 없음), 누락 인덱스.
+2. `explainQuery` → 비싼 연산자, 스캔·키 조회, 경고(암시적 변환, 통계 없음), 누락 인덱스. MariaDB·MySQL에서 데이터 변경의 계획은 사용자에게 묻는다(실행하지 않고 롤백되는 트랜잭션에서 계획하지만 닿는 함수는 돈다).
 3. 쿼리가 읽기 전용이면 `getActualPlan`(실제 행·시간·I/O). 읽기가 아니면 **멈춤**: 실제 실행은 WRITE이므로 사용자에게 묻는다.
 4. `describeTable`(인덱스 포함), `getTableStatistics`(행 수, 통계 갱신 시각, 변경 수), `getIndexUsage`, `getMissingIndexes`, `getIndexFragmentation`.
 5. 다시 쓴 쿼리 또는 인덱스 후보를 만든다. `comparePlans`로 전후 비용 비교(인덱스 후보는 PG hypopg가 있으면 `whatIfIndex`, 없으면 예상 근거만).
@@ -866,7 +932,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 
 ### 3. "지금 이 쿼리가 너무 느린데 원인을 분석해 줘" (변경 없음)
 
-1. 1번 플레이북의 1~4단계(쓰기 없이). 실제 계획은 읽기 전용일 때만.
+1. 1번 플레이북의 1~4단계(쓰기 없이). 실제 계획은 읽기 전용일 때만. MariaDB·MySQL 데이터 변경의 `explainQuery`는 사용자에게 묻는다고 알리고 사용자가 정한다.
 2. 실행 중이면 `getLongRunningQueries`, `getBlockingChain`, `listLocks`로 블로킹·대기 확인.
 3. 매개변수 스니핑: 계획의 매개변수 컴파일 값 vs 실행 값(`explainQuery`/`getCachedPlans`의 `parameters`). SQL Server는 `getQueryStoreRegressions`로 새 계획과 함께 느려졌는지 본다.
 4. 원인을 **순위 목록**으로: 원인, 근거(연산자·수치), 확신도, 고치는 방법(텍스트만).
@@ -2064,6 +2130,7 @@ SQL Server는 읽기 전용 트랜잭션이 없어 격리 문맥에서도 `runRe
   run in the user's session. <대신 할 일>". `AIToolArgumentException`이라 실행기 결과는 `INVALID`(읽기 도구가 쓰기를 거절할 때와 같음)다.
 - `AgentSql.run`: 격리되지 않은 문맥에서 `Mode.ROLLBACK`이면 작업 전에 거절한다(대신: 쿼리 창에서 사용자가 하기, 또는 `runSql`). `ROLLBACK`은 쓰고 되돌리는 호출만
   쓰는 방식이라 문장을 볼 필요가 없다. Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN이 PLAN_TABLE을 씀)와 읽기가 아닌 문장의 실제 계획이 여기에 걸린다.
+  MariaDB·MySQL 데이터 변경의 예상 계획은 분류에서 먼저 거절한다(위 "MariaDB·MySQL 데이터 변경의 예상 계획").
 - `PlanTools.classify`(`getActualPlan`): 공유 세션에서 문장이 읽기라고 증명되지 않으면(분류기, 판정 못 하면 거절) 확인 요청 전에 거절한다
   (대신: `explainQuery`로 예상 계획, 실제로 실행하려면 `runSql`). 확인 대화상자에 사실이 아닌 "실행 후 롤백"을 보이지 않기 위해서다.
 - `QueryTools.validate`: 공유 세션에서 문장이 둘 이상인 글은 서버에서 검사하지 않고 `serverNote`로 알린다(문장 하나는 그대로 EXPLAIN·NOEXEC).
@@ -2096,8 +2163,8 @@ DB 종류)와 위 DB들의 읽기 도구(분류기만 보호)다. 위 DB들은 `
 
 | 방식 | 격리 문맥에서 | 공유 세션에서(고친 뒤) | 도구 |
 |---|---|---|---|
-| `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | 그대로 실행(모드 없음). 사용자가 쓴 SQL은 분류기가 읽기라고 증명한 것만 | `runSelect`, `runReadOnlySql`, `explainQuery`(Oracle 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(Oracle 제외), `whatIfIndex`, `validateSql`(서버 검사), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), `generateDdl`, 메타데이터 도구, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인, 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
-| `ROLLBACK` | 자동 커밋 끔, 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN) |
+| `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | 그대로 실행(모드 없음). 사용자가 쓴 SQL은 분류기가 읽기라고 증명한 것만 | `runSelect`, `runReadOnlySql`, `explainQuery`(Oracle과 아래 `ROLLBACK`의 MariaDB·MySQL 문장 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(같은 것 제외), `whatIfIndex`, `validateSql`(서버 검사), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), `generateDdl`, 메타데이터 도구, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인, 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
+| `ROLLBACK` | 자동 커밋 끔, 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN), MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장의 `explainQuery`·`comparePlans`(분류에서 먼저 거절) |
 | `NATIVE` | 연결의 커밋 방식 그대로, 열린 트랜잭션 기록 | 그대로 실행, 세션의 트랜잭션을 DB에 물어 알림 | `runSql`, `runScript`, DDL 도구, `killSession`, `runLibraryQuery`(쓰기 쿼리) |
 | `ATOMIC` | 자동 커밋이면 호출을 한 트랜잭션으로 묶고 오류면 롤백, 수동 커밋이면 그대로 | 그대로 실행(묶지 않음) | `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`(대상 쓰기) |
 
@@ -2486,14 +2553,15 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
     `ANALYZE WITH d AS (DELETE …) …`·`(ANALYZE) WITH d AS (DELETE …) …`는 종류가 UNKNOWN이라 `validateSql`이 서버로 보내지 않고, `explainQuery`는
     서버의 문법 오류(감싼 `EXPLAIN (…)` 뒤의 `EXPLAIN`·`ANALYZE`). 뒤의 둘은 고치기 전에는 괄호 안의 `DELETE`로 거절됐다. 단일 연결(공유 세션)로 바꾸어도 같다.
   - MariaDB(`EXPLAIN FORMAT=JSON ` + 글): `ANALYZE …` 두 글은 문법 오류, `REPLACE INTO`·`INSERT … SET`·`UPDATE … JOIN … SET`은 읽기 전용 트랜잭션이라
-    서버가 받지 않음(고치기 전부터 통과하던 `UPDATE … WHERE`와 같음), `SELECT 1 INTO @v`와 `SELECT … INTO OUTFILE`(없는 디렉터리)은 계획만(변수는 비어 있고,
+    서버가 받지 않았다(고치기 전부터 통과하던 `UPDATE … WHERE`와 같음, 지금은 `explainQuery`가 WRITE로 묻고 `validateSql`은 서버 검사를 하지 않음, 위
+    "MariaDB·MySQL 데이터 변경의 예상 계획"), `SELECT 1 INTO @v`와 `SELECT … INTO OUTFILE`(없는 디렉터리)은 계획만(변수는 비어 있고,
     파일을 쓰려 했다면 디렉터리가 없어 오류가 났을 것). MyISAM 표의 값도 그대로.
   - MySQL(JDBC, 자동 커밋을 끄고 롤백): 같은 글에 `EXPLAIN FORMAT=JSON `·`EXPLAIN `을 붙이면 계획만 돌려주고 MyISAM 표 값·변수가 그대로다. `ANALYZE …`로
     시작하는 글은 MySQL 연결에서 한 문장 판정이 거절해 보내지 않는다.
   - Oracle(`EXPLAIN PLAN SET STATEMENT_ID = … FOR ` + 글, 롤백): `INSERT ALL`, `MERGE … DELETE WHERE`, `UPDATE … RETURNING … INTO`는 계획만, 안쪽
     `EXPLAIN PLAN …`은 ORA-00905.
   - `comparePlans`(actual=false): SQL Server `UPDATE … OUTPUT … INTO`, PostgreSQL `WITH d AS (DELETE …)`, Oracle `INSERT ALL`은 두 계획 비교, MariaDB
-    `REPLACE INTO`는 위의 읽기 전용 트랜잭션 오류.
+    `REPLACE INTO`는 위의 읽기 전용 트랜잭션 오류였다(지금은 WRITE로 묻고 롤백되는 트랜잭션에서 계획).
 
 ## 공유 세션의 DB·스키마 (앱 변경 #94, 2026-11-13)
 
@@ -2717,6 +2785,12 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-15 MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 데이터 변경의 예상 계획을 WRITE로 묻고 롤백되는 트랜잭션에서 만듦(앱 변경 348,
+  `chromite/agent-estimated-plan-mariadb-dml`, 2026-12-15 사용자 결정 "묻고 나서 롤백"): 위 "MariaDB·MySQL 데이터 변경의 예상 계획". 전에는 `explainQuery`·`comparePlans`가
+  묻지 않고 READ로 보내 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났고, `validateSql`은 올바른 DML을 같은 오류와 함께
+  `serverValid: false`로 답했다. 이제 `validateSql`은 그런 문장을 서버에서 검사하지 않고 `serverNote`로 알리고, MCP `readOnlyHint`는 두 도구에서 false다.
+  확인 미리보기는 `getActualPlan`과 예상 계획 두 도구에만 있다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MariaDB·MySQL `explainQuery`·
+  `comparePlans`의 분류와 확인, `validateSql`의 서버 검사, MCP 도구 목록의 힌트, 계획 도구의 확인 미리보기, "단일 연결" 거절 글)
 - 2026-12-15 분류를 정하기 전에 거절된 호출은 채팅 카드에 분류 배지가 없고 감사 기록에 `access`가 없음(앱 변경 345,
   `chromite/agent-card-no-badge-refused-classification`, 사용자 결정 "배지 빼기"): 위 "분류 배지". 카드의 분류는 실행기가 결과로 돌려준다.
   전에는 채팅 실행기가 호출 뒤에 분류기를 다시 불러 그 거절을 삼키고 도구의 정적 분류를 넣었고, 카드는 분류가 없으면 정적 분류를 보였으며,
