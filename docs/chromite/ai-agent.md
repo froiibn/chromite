@@ -254,8 +254,8 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 | 시퀀스 진행·설정 | `NEXT VALUE FOR`: WRITE로 물음, 마지막 값 1 → 2 남음 | `nextval`: WRITE, 0 → 1. `setval(…, 100)`: WRITE, 1 → 100 남음 | `NEXT VALUE FOR`: WRITE, 다음 값 1 → 2. `SETVAL(…, 100)`: WRITE, 2 → 101 남음 | `.NEXTVAL`: WRITE, 다음 값 1 → 2 남음 |
 | 쓴 IDENTITY 값 | `INSERT`: WRITE, 행 수 그대로(1), `IDENT_CURRENT` 2 → 3 남음 | `INSERT`(IDENTITY 열): WRITE, 행 그대로, 열의 시퀀스 1 → 2 남음 | `INSERT`(AUTO_INCREMENT): WRITE, 행 그대로, 다음 값 2 → 3 남음 | `INSERT`(IDENTITY 열): WRITE, 행 그대로, 열의 시퀀스 다음 값 2 → 3 남음 |
 | 비트랜잭션 엔진 표의 쓰기 | 해당 없음(모든 표가 트랜잭션) | 해당 없음 | MyISAM 표 `UPDATE`: WRITE, 값 1 → 101 남음 | 해당 없음 |
-| 암묵 커밋 문장 | 없음. `CREATE TABLE`은 WRITE로 묻고 트랜잭션 안에서 실행되어 롤백됨(표 없음). 결과는 ERROR "The server returned no plan (SHOWPLAN permission is needed)" | 없음(DDL도 트랜잭션). `CREATE TABLE … AS SELECT`: WRITE, 측정 SUCCESS, 표 없음 | `ANALYZE FORMAT=JSON`이 DDL을 받지 않음: `CREATE TABLE`은 WRITE로 묻고 문법 오류, 표 없음 | `CREATE TABLE`은 WRITE로 물은 뒤 INVALID "Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement", 실행 안 함 |
-| 트랜잭션 밖의 효과(함수·명령) | `EXEC sp_getapplock … @LockOwner = 'Session'`: WRITE, 결과 ERROR(위와 같은 글), 응용 프로그램 잠금 0 → 1이 에이전트 세션에 남음(연결을 끊자 0) | `pg_advisory_lock(…)`: 읽기로 판정, 묻지 않고 읽기 전용 트랜잭션에서 실행, 세션 권고 잠금 0 → 1 남음(끊자 0) | `GET_LOCK(…)`: 읽기, 묻지 않음, 잠금 남음(끊자 해제) | 사용자 함수(`PRAGMA AUTONOMOUS_TRANSACTION`, 표에 한 행 쓰고 커밋): 읽기, 묻지 않음, 행 0 → 1 남음 |
+| 암묵 커밋 문장 | 없음. `CREATE TABLE`은 쿼리를 실행하지 않아 계획이 없으므로 묻지 않고 INVALID로 거절, 실행 안 함(아래 "측정하지 못하는 문장") | 없음(DDL도 트랜잭션). `CREATE TABLE … AS SELECT`: WRITE, 측정 SUCCESS, 표 없음 | `ANALYZE FORMAT=JSON`이 DDL을 받지 않음: `CREATE TABLE`은 묻지 않고 INVALID로 거절, 실행 안 함 | `CREATE TABLE`은 묻지 않고 INVALID "Refused, nothing ran: Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement (or a WITH query). …", 실행 안 함 |
+| 트랜잭션 밖의 효과(함수·명령) | `EXEC sp_getapplock … @LockOwner = 'Session'`: WRITE, 결과 ERROR(실행·롤백 문장 + "It produced no plan: …", 아래 "측정하지 못하는 문장"), 응용 프로그램 잠금 0 → 1이 에이전트 세션에 남음(연결을 끊자 0) | `pg_advisory_lock(…)`: 읽기로 판정, 묻지 않고 읽기 전용 트랜잭션에서 실행, 세션 권고 잠금 0 → 1 남음(끊자 0) | `GET_LOCK(…)`: 읽기, 묻지 않음, 잠금 남음(끊자 해제) | 사용자 함수(`PRAGMA AUTONOMOUS_TRANSACTION`, 표에 한 행 쓰고 커밋): 읽기, 묻지 않음, 행 0 → 1 남음 |
 | 비교: 읽기 / 데이터 `UPDATE` | `SELECT COUNT(*)`: 묻지 않음, 결과에 `note` 없음 / WRITE, 값 그대로(1) | 같음 | 같음 | 같음 |
 
 - MySQL: 앱 경로는 확인하지 않았다(앱 사본에 MySQL 연결 없음). 도구가 보내는 글을 JDBC로 자동 커밋을 끄고 보낸 뒤 롤백하면(8.4) `EXPLAIN ANALYZE`가
@@ -275,6 +275,67 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   긴 호출(`EXEC sp_getapplock …`)은 1109픽셀이었다.
 - 허용한 `SELECT NEXT VALUE FOR`(SQL Server)의 결과: `note` "The statement was executed in a transaction that was rolled back; what a rollback can't
   undo, e.g. a sequence advance, stays.", 시퀀스 마지막 값 2 → 3. 데이터 `UPDATE`는 같은 `note`로 값 그대로.
+
+### 측정하지 못하는 문장 (2026-12-14, 앱 변경 343)
+
+**불변식 1: 문장의 글로 측정하지 못한다고 알 수 있는 호출은 사용자에게 허락을 구하지 않는다.** `getActualPlan`은 그런 문장을 확인 요청 전에
+분류(`PlanTools.classify`)에서 INVALID로 거절한다. 아무것도 실행하지 않고, 결과 글은 그 DB에서 측정이 받는 문장과 대신 쓸 도구를 말한다.
+**불변식 2: 결과는 실제 원인과 일어난 일을 말한다.** SQL Server가 계획 없이 끝나면 문장을 실행했다는 것(측정이면 340의 롤백 문장)과 계획이 없다는
+것을 말한다. 권한은 서버의 답이 권한 문제일 때만 말한다.
+
+측정이 받는 문장은 DB마다 한 곳(`PlanTools.unmeasured`)에 있다. 기준은 각 서버의 측정 문장 문서와 실행해 본 결과다.
+
+| DB(측정 방식) | 측정하는 문장 | 확인 전에 거절하는 문장 | 전처럼 묻는 것(글로 알 수 없음) |
+|---|---|---|---|
+| PostgreSQL(`EXPLAIN (ANALYZE, …)`) | 문서의 목록: `SELECT`·`INSERT`·`UPDATE`·`DELETE`·`MERGE`·`VALUES`·`EXECUTE`·`DECLARE`·`CREATE TABLE … AS`·`CREATE MATERIALIZED VIEW … AS`, 그리고 `TABLE`·`WITH`·괄호 `SELECT`(실행해 봄) | 그 밖의 첫 단어 전부(`CREATE TABLE`(AS 쿼리 없음)·`CREATE INDEX`·`ALTER`·`TRUNCATE`·`CALL`·`SET`·`BEGIN`·`COMMIT` 등). 서버가 문법 오류로 받지 않는다 | 없음 |
+| MariaDB(`ANALYZE FORMAT=JSON`) | `SELECT`·`UPDATE`·`DELETE`(문서), `INSERT`·`REPLACE`·`VALUES`·`WITH`(실행해 봄) | 그 밖의 첫 단어 전부(`CREATE`·`ALTER`·`TRUNCATE`·`CALL`·`DO`·`SET`·`START TRANSACTION`·`BEGIN NOT ATOMIC`·`TABLE` 등). 서버가 문법 오류로 받지 않는다 | 없음 |
+| MySQL(`EXPLAIN ANALYZE`) | `SELECT`·`TABLE`·`WITH`·`INSERT`·`REPLACE`·`UPDATE`·`DELETE`(문서의 `explainable_stmt`) | 그 밖의 첫 단어 전부(`VALUES`·`CREATE`·`CALL`·`SET`·`START TRANSACTION` 등, 문법 오류) | 단일 표 `UPDATE`·`DELETE`: 서버가 실행하지 않고 `<not executable by iterator executor>` 한 줄을 돌려준다(8.4, 문서는 다중 표만 말함). 글로는 단일·다중 표를 가르기 어려워 그대로 둠 |
+| Oracle(`GATHER_PLAN_STATISTICS` 힌트) | 힌트를 넣을 첫 키워드가 있는 문장: `SELECT`·`INSERT`·`UPDATE`·`DELETE`·`MERGE`·`WITH`(`PlanTools.oracleHint`와 같은 패턴) | 그 밖의 전부(`CREATE TABLE`·`CREATE INDEX`·`ALTER`·`TRUNCATE`·`CALL`·PL/SQL 블록·`SET TRANSACTION`·`COMMIT` 등) | 없음 |
+| SQL Server(`SET STATISTICS XML ON`, 어떤 문장이든 실행) | 쿼리를 실행하는 문장: `SELECT`·DML·`MERGE`·`SELECT … INTO`·`CREATE INDEX`, 쿼리가 든 프로시저 호출·`IF`·`DECLARE … = (SELECT …)` | 쿼리를 실행하지 않아 계획이 없는 문장(실행해 봄): `CREATE TABLE`·`VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`·`SEQUENCE`·`SCHEMA`(`CREATE OR ALTER` 포함), `DROP`, `TRUNCATE`, 변수가 아닌 `SET`, `BEGIN TRAN(SACTION)`·`COMMIT`·`ROLLBACK`·`SAVE` | `EXEC`(프로시저에 쿼리가 있어야 계획이 있음, `sp_getapplock`은 없음), `IF`·`BEGIN … END`, `DECLARE`, `SET @변수`, `ALTER`(실행해 본 `ADD` 열·`ADD CONSTRAINT CHECK`는 없었으나 `REBUILD` 등은 확인 못 함), `CREATE STATISTICS`(계획 없었으나 옵션마다 확인 못 함) |
+| 그 밖의 DB(드라이버 계획기) | 없음(실제 계획 없음) | 전부 | 없음 |
+
+- **어디서 정하나.** `classify`가 `requireOneStatement` 다음, 읽기 판정과 "단일 연결" 거절 앞에서 `requireMeasured`를 부른다. 읽기로 판정될 문장(예:
+  MariaDB `TABLE t`, PostgreSQL `SHOW`)도 측정하지 못하면 같은 글로 거절한다(전에는 묻지 않고 실행해 서버의 문법 오류). 실행 경로(`plan`, 실제 계획)도
+  같은 판단을 불러 `comparePlans`(actual=true)도 같은 글로 거절한다. 연결하지 않은 MySQL 드라이버 연결은 MariaDB 서버일 수 있어, 데이터 소스가 생기기
+  전에는 두 서버 모두 측정하지 않는 문장만 거절한다(연결한 뒤 실행기가 다시 분류한다, 위 "권한 분류를 정하는 때").
+- **두 문장 글도 묻기 전에.** 스크립트 파서가 둘 이상으로 나누는 글은 `plan`이 실행 전에 "Pass exactly one statement"로 거절하는데, 그 판단이 분류에
+  없어 WRITE로 물은 뒤 거절했다(MariaDB `BEGIN NOT ATOMIC …; END`). 분류도 데이터 소스가 있으면 같은 판단으로 먼저 거절한다. 연결하기 전에는 나눌 수 없어,
+  연결하지 않은 연결의 첫 판정은 전처럼 묻고 연결 뒤 다시 분류할 때 거절한다.
+- **왜 첫 단어로.** 측정 문장의 문법이 받는 문장을 첫 키워드로 정한다(PostgreSQL `CREATE`만 뒤를 더 본다: `TABLE … AS` 다음이 쿼리
+  (`SELECT`·`WITH`·`VALUES`·`TABLE`·`EXECUTE`)이면 측정). 단어는 쿼리 창의 토크나이저로 읽어(`AgentSqlClassifier.words`) 주석·문자열·괄호를 건너뛴다.
+  SQL Server는 어떤 문장이든 실행하므로 "받는 문장" 목록이 아니라, 실행해 보아 계획이 없던 문장 가운데 쿼리를 품을 수 없는 것만 거절한다. 문장에
+  따라 다른 것은 추측하지 않고 전처럼 묻는다.
+
+결과 글:
+
+| 경우 | 결과 |
+|---|---|
+| 확인 전 거절 | INVALID `Refused, nothing ran: <그 DB에서 측정이 받는 문장>. For a plan without running the statement use explainQuery; to run it use runSql (the user confirms it).` 예: `MariaDB actual plans take a SELECT, INSERT, REPLACE, UPDATE, DELETE or VALUES statement (or a WITH query)`, `SQL Server returns actual plans only for statements that run a query; CREATE TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, DROP, TRUNCATE, SET options and transaction statements have none` |
+| SQL Server 측정(읽기가 아닌 문장)이 계획 없이 끝남 | ERROR `The statement was executed in a transaction that was rolled back; what a rollback can't undo, e.g. a sequence advance, stays. It produced no plan: SQL Server makes plans only for statements that run a query.` |
+| SQL Server 읽기 측정이 계획 없이 끝남 | ERROR `The statement was executed. It produced no plan: …` |
+| SQL Server `explainQuery`(`SHOWPLAN_XML`, 실행 안 함)가 계획 없이 끝남 | ERROR `The server returned no plan: SQL Server makes plans only for statements that run a query.` |
+
+- **권한.** SQL Server 문서(SET STATISTICS XML, "Permissions"): 계획을 만드는 문장은 실행 권한과 SHOWPLAN 권한 검사가 모두 통과해야 하고, 아니면
+  문장 실행이 중단된다(서버 오류). 계획을 만들지 않는 문장은 SHOWPLAN 권한이 필요 없다. 그래서 오류 없이 계획이 없으면 권한 문제가 아니고, 권한이 없으면
+  서버의 오류(권한을 말함)가 그대로 결과가 된다. 전의 "(SHOWPLAN permission is needed)"는 실행한 `CREATE TABLE`·`sp_getapplock`에도 붙었다.
+  Oracle 카탈로그 권한이 없을 때의 글(`SELECT_CATALOG_ROLE`)은 서버가 V$ 조회를 거부했거나 `DISPLAY_CURSOR`가 권한 없음을 말할 때만 나오므로 그대로 둔다.
+  권한 없는 로그인으로 실행해 보지는 않았다(로그인을 만들거나 권한을 바꾸지 않음).
+- 이미 확인 전에 거절되던 것은 그대로다: `SELECT … INTO`(SQL Server·PostgreSQL·MariaDB), `REPLACE INTO`, T-SQL `BEGIN … END` 블록, PostgreSQL
+  `DO` 블록은 `requireOneStatement`가 `INTO`·`UPDATE`·`BEGIN`을 두 번째 문장의 시작으로 보고 거절한다.
+
+#### 확인 (앱 변경 343, 2026-12-14)
+
+고치기 전(시작 커밋)과 뒤의 빌드에 같은 호출을 도구 실행기로 보냈다(AI 제공자에는 연결하지 않음, 확인은 허용으로 답함, 값은 다른 세션에서 호출 앞뒤로
+읽음). 모든 표본은 시험 DB의 자기 시험 개체에서만 실행했다.
+
+- 위 "롤백 뒤에 남는 것"의 호출 27개: 24개는 묻는지, 결과의 종류·글, 남은 값이 두 빌드에서 같다. 다른 3개: SQL Server·MariaDB·Oracle의 `CREATE TABLE`이
+  묻지 않고 INVALID(전: 물은 뒤 ERROR·ERROR·INVALID, 모두 표 없음), SQL Server `sp_getapplock`은 전처럼 묻고 실행되며 결과 글만 새 글(잠금은 전처럼
+  남고 연결을 끊자 0).
+- 종류별 표본(SQL Server 13, PostgreSQL 14, MariaDB 15, Oracle 10, MySQL 5): 위 표의 "거절" 칸에 든 표본은 고치기 전에 모두 WRITE(`TRUNCATE`는
+  DANGEROUS)로 물은 뒤 서버의 문법 오류, Oracle의 INVALID, SQL Server의 계획 없음으로 끝났고, 고친 뒤에는 묻지 않고 INVALID로 거절되며 서버에 아무것도
+  보내지 않았다(앞뒤 값과 개체 수 같음). 측정하는 표본(SQL Server `CREATE INDEX`·프로시저 호출·`IF`·`MERGE`, PostgreSQL `CREATE MATERIALIZED VIEW`·
+  `WITH`·`VALUES`·`MERGE`, MariaDB `WITH`·`VALUES`, Oracle `WITH`·`MERGE`)은 두 빌드에서 같다. MySQL은 앱 사본에 MySQL 드라이버 파일이 없어(내려받지
+  않음) 연결하기 전에 정해지는 거절만 확인했다(고치기 전: WRITE로 물음, 뒤: 묻지 않고 거절). 서버가 받는 문장은 JDBC로 같은 글을 보내 확인했다(8.4).
 
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
@@ -2531,6 +2592,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-14 `getActualPlan`이 측정하지 못할 문장을 확인 요청 전에 거절하고, SQL Server의 계획 없는 결과가 실행·롤백과 계획 없음을 말함(앱 변경 343,
+  `chromite/agent-actual-plan-unmeasurable`): 위 "측정하지 못하는 문장". 전에는 측정이 받지 않는 문장(예: Oracle·PostgreSQL·MariaDB의 `CREATE TABLE`)을
+  WRITE로 물은 뒤 INVALID·문법 오류로 끝났고, SQL Server는 실행한 문장에 "SHOWPLAN permission is needed"라고 답했다. 측정하는 문장의 분류, 질문,
+  결과는 그대로다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: `getActualPlan`의 분류와 결과, `comparePlans`(actual=true), SQL Server
+  `explainQuery`의 계획 없는 결과)
 - 2026-12-14 `getActualPlan` 측정의 확인 대화상자 첫 줄, 결과의 `note`, 도구 설명, 플레이북 `tune-slow-query`가 롤백이 되돌리지 못하는 것(예: 시퀀스
   진행)은 남는다고 말함(앱 변경 340, `chromite/agent-actual-plan-rollback-text`): 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것". 전에는 "then rolls it
   back"·"rolled back"만 말해, 시퀀스를 진행한 측정을 허용하면 값이 바뀐 채 남는데도 되돌린다고 알렸다. 분류, 묻는 수준, 실행 방식은 그대로다.
