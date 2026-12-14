@@ -32,9 +32,6 @@ import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
-import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.exec.DBCExecutionPurpose;
-import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
@@ -87,6 +84,11 @@ import java.util.regex.Pattern;
  *     사용자 변수)을 평가하므로 사용자가 확인해야 한다. 분류({@link #classifyEstimate})와 실행 방식({@link #plan})이 같은 판단을 불러, 읽기로 정한
  *     호출이 읽기 전용 트랜잭션 밖으로 나가지 않는다. 확인 요청의 미리 보기와 결과의 {@code note}는 실행하지 않았다, 롤백했다, 닿는 함수는 돌 수
  *     있다, 롤백이 되돌리지 못하는 것은 남는다고 말한다. "단일 연결" 연결에서는 확인 요청 전에 거절한다.</li>
+ *     <li>그 밖의 DB의 계획기({@link #genericPlan})는 DB마다 보내는 것이 다르다: EXPLAIN, 준비(prepare), 계획 표 쓰기, 문장 실행(Exasol, Altibase
+ *     EXPLAIN PLAN = ON), 세션의 트랜잭션을 끝냄(SAP HANA, Exasol). 모델이 이를 알리지 않으므로 계획기는 에이전트 자기 세션의 늘 롤백되는
+ *     트랜잭션({@link AgentSql.Mode#ROLLBACK})에서만 돈다. 사용자의 세션(연결의 기본 문맥, 쿼리 창)에도, 에이전트의 열린 트랜잭션에도 닿지
+ *     않는다(그 트랜잭션이 없는 에이전트 문맥에서 돌고, 그런 문맥이 없으면 거절). 읽기라고 증명되지 않은 문장은 WRITE로 묻고({@link #plannerMayExecute}), "단일 연결" 연결에서는 모든 문장을 확인 요청
+ *     전에 거절한다. 분류, 결과의 {@code note}, 미리 보기가 같은 판단을 부른다.</li>
  *     <li>SQL Server SHOWPLAN·STATISTICS 설정은 세션 설정이라 끝나면 늘 끈다. Oracle은 세션 설정(statistics_level)을 바꾸지 않고 힌트를 쓴다.</li>
  *     <li>가상 인덱스({@code whatIfIndex}): PostgreSQL hypopg가 그 DB에 있을 때만 쓴다. 확장을 만들지 않고, 없으면 이유를 돌려준다.</li>
  * </ul>
@@ -122,6 +124,10 @@ import java.util.regex.Pattern;
  *   ({@link #plannedRolledBack}, 앱 변경 348). 전에는 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났다. 미리 보기는
  *   예상 계획 호출에서 그 문장 위에만 주석을 단다(전에는 모든 계획 도구에 "Runs and rolls back"). MCP 힌트용 가장 높은 분류는 explainQuery·
  *   comparePlans가 WRITE (docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
+ * - 2026-12-15 그 밖의 DB의 계획기가 에이전트 세션의 롤백되는 트랜잭션에서 계획함({@link #genericPlan}, 앱 변경 351). 전에는 연결의 기본
+ *   문맥에서 READ로 묻지 않고 계획해, 계획기가 문장을 실행하거나 트랜잭션을 끝내면 그 문맥(단일 연결이면 쿼리 창의 세션)에 닿았고 database
+ *   인자도 보지 않았다. 읽기라고 증명되지 않은 문장은 WRITE로 묻고({@link #plannerMayExecute}), "단일 연결" 연결에서는 묻기 전에 거절한다
+ *   (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -146,6 +152,12 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     private static final String PLANNED_ROLLED_BACK_PREVIEW = "-- Planned, not executed, in a transaction that is rolled back.\n" +
         "-- Functions it reaches (also through views and subqueries) can run while it is planned;\n" +
         "-- what a rollback can't undo stays: non-transactional tables, sequences, user variables\n";
+    // A statement not provably read-only, planned by a database's own planner (plannerMayExecute) in a rolled-back
+    // transaction: some planners execute the statement to plan it (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
+    private static final String DRIVER_PLANNED_NOTE = "The statement was planned by the database's own planner in a transaction " +
+        "that was rolled back. A planner may execute the statement to plan it; what a rollback can't undo stays.";
+    private static final String DRIVER_PLANNED_PREVIEW = "-- Planned by the database's own planner in a transaction that is rolled back;\n" +
+        "-- a planner may execute the statement to plan it, and what a rollback can't undo stays\n";
     // MariaDB and MySQL refuse in a read-only transaction to plan a statement that opens a table for writing: every data change
     private static final Set<String> MYSQL_DATA_CHANGES = Set.of("INSERT", "REPLACE", "UPDATE", "DELETE");
     // The query forms of MariaDB whose FOR UPDATE or sequence change it also refuses to plan in a read-only transaction
@@ -340,6 +352,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             result.addProperty("note", ROLLED_BACK_NOTE);
         } else if (rolledBackPlan) {
             result.addProperty("note", PLANNED_ROLLED_BACK_NOTE);
+        } else if (plannerMayExecute(family, dataSource, sql)) {
+            result.addProperty("note", DRIVER_PLANNED_NOTE);
         }
         switch (family) {
             case SQLSERVER -> AgentSql.run(context.getMonitor(), container, database, mode, (connection, runner) -> {
@@ -379,7 +393,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                     });
                 }
             }
-            default -> genericPlan(context, container, sql, result);
+            default -> genericPlan(context, container, database, sql, result);
         }
         return result;
     }
@@ -689,9 +703,18 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         }
     }
 
+    /**
+     * The estimated plan of the other databases, from the database's own planner ({@link DBCQueryPlanner}). Planners differ
+     * in what they send: an EXPLAIN, a prepare, rows written to plan tables, the statement itself (Exasol; Altibase with
+     * EXPLAIN PLAN = ON), and some end the session's transaction (SAP HANA, Exasol). So the planner gets the agent's own
+     * session in a transaction that is always rolled back ({@link AgentSql.Mode#ROLLBACK}): never the connection's or a
+     * query window's session, never the agent's open transaction (another agent context, or refused), and refused before
+     * the question on a "single connection" connection ({@link #classifyEstimate}).
+     */
     private static void genericPlan(
         @NotNull AIToolCallContext context,
         @NotNull DBPDataSourceContainer container,
+        @Nullable String database,
         @NotNull String sql,
         @NotNull JsonObject result
     ) throws DBException {
@@ -700,11 +723,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         if (planner == null) {
             throw new DBException("This database has no query planner in Chromite; use runReadOnlySql with the server's EXPLAIN syntax");
         }
-        DBCExecutionContext executionContext = DBUtils.getDefaultContext(dataSource.getDefaultInstance(), false);
-        DBCPlan plan;
-        try (DBCSession session = executionContext.openSession(context.getMonitor(), DBCExecutionPurpose.UTIL, "Explain query")) {
-            plan = planner.planQueryExecution(session, sql, new DBCQueryPlannerConfiguration());
-        }
+        DBCPlan plan = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ROLLBACK,
+            (connection, runner) -> planner.planQueryExecution(runner.getSession(), sql, new DBCQueryPlannerConfiguration()));
         JsonArray nodes = new JsonArray();
         for (DBCPlanNode node : plan.getPlanNodes(Map.of())) {
             nodes.add(genericNode(node));
@@ -768,7 +788,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     // ------------------------------------------------------------------ policy hooks
 
     // getActualPlan runs the statement it measures: as dangerous as that statement. explainQuery and comparePlans are writes
-    // when MariaDB or MySQL plans a statement only in a rolled-back transaction (plannedRolledBack); whatIfIndex only reads
+    // when MariaDB or MySQL plans a statement only in a rolled-back transaction (plannedRolledBack) or a database's own
+    // planner may execute it (plannerMayExecute); whatIfIndex only reads
     @NotNull
     @Override
     public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
@@ -819,9 +840,11 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
 
     /**
      * The class of an estimated plan call (explainQuery, comparePlans with actual=false): WRITE when one of its statements is
-     * planned in a rolled-back transaction ({@link #plannedRolledBack}), else READ. Such a statement is refused here, before
-     * the user is asked, where {@link #plan} would refuse it after the answer (a word that may start another statement), and
-     * on a "single connection" connection, whose shared session has no transaction of its own to roll back.
+     * planned in a rolled-back transaction ({@link #plannedRolledBack}) or by a database's own planner that may execute it
+     * ({@link #plannerMayExecute}), else READ. Such a statement is refused here, before the user is asked, where
+     * {@link #plan} would refuse it after the answer (a word that may start another statement), and on a "single connection"
+     * connection, whose shared session has no transaction of its own to roll back. There a database's own planner is refused
+     * for every statement: it runs in a rolled-back transaction of the agent's own too ({@link #genericPlan}).
      */
     @NotNull
     private static AIToolAccess classifyEstimate(
@@ -835,9 +858,20 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         }
         DbFamily family = DbFamily.of(container);
         DBPDataSource dataSource = context.getDataSource();
+        if (plannedByDriver(family, dataSource) && AgentSql.isSharedSession(container)) {
+            throw AgentSql.sharedSessionRefusal("the plan of this database comes from its own planner, which may write plan " +
+                "tables, end the transaction or execute the statement, so Chromite plans it in a transaction of its own that it " +
+                "rolls back",
+                "For its plan ask the user to show the execution plan in a query window, where it runs in their own session.");
+        }
         AIToolAccess access = AIToolAccess.READ;
         for (String name : sqlArguments) {
             String sql = AgentArgs.getString(arguments, name);
+            if (sql != null && plannerMayExecute(family, dataSource, sql)) {
+                requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+                access = AIToolAccess.WRITE;
+                continue;
+            }
             if (sql == null || !plannedRolledBack(family, dataSource, sql)) {
                 continue;
             }
@@ -892,6 +926,31 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         // MySQL plans a FOR UPDATE query in a read-only transaction and has no sequences
         return mariaDb && MARIADB_QUERIES.contains(first) && (adjacent(words, "FOR", "UPDATE") || adjacent(words, "NEXT", "VALUE")
             || words.contains("NEXTVAL") || words.contains("SETVAL"));
+    }
+
+    /**
+     * Whether the estimated plan of the connection comes from the database's own planner ({@link #genericPlan}): a database
+     * without a plan path of its own here ({@link DbFamily#OTHER}) whose model has a {@link DBCQueryPlanner}. Before the
+     * connection is connected the planner is not known: false, and the executor decides again after connecting.
+     */
+    private static boolean plannedByDriver(@NotNull DbFamily family, @Nullable DBPDataSource dataSource) {
+        return family == DbFamily.OTHER && dataSource != null && DBUtils.getAdapter(DBCQueryPlanner.class, dataSource) != null;
+    }
+
+    /**
+     * Whether a database's own planner ({@link #plannedByDriver}) gets a statement that is not provably read-only
+     * ({@link AgentSqlClassifier#classify}). Planners may execute the statement to plan it (Exasol always, Altibase with
+     * EXPLAIN PLAN = ON), and the model does not say which, so every such statement is a write the user confirms; the
+     * rolled-back transaction undoes what a rollback can. The class of the call ({@link #classifyEstimate}), the note of the
+     * result ({@link #plan}) and the preview ({@link #getPreview}) all come from here. Several statements are refused by
+     * {@link #plan} before anything is sent.
+     */
+    private static boolean plannerMayExecute(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
+        if (!plannedByDriver(family, dataSource)) {
+            return false;
+        }
+        String text = AgentSqlClassifier.stripTrailingDelimiter(sql);
+        return QueryTools.splitScript(dataSource, text).size() <= 1 && !AgentSqlClassifier.classify(dataSource, text).readOnly();
     }
 
     private static boolean adjacent(@NotNull List<String> words, @NotNull String first, @NotNull String second) {
@@ -1025,6 +1084,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             }
             if (estimate && container != null && plannedRolledBack(DbFamily.of(container), context.getDataSource(), sql)) {
                 preview.append(PLANNED_ROLLED_BACK_PREVIEW);
+            } else if (estimate && container != null && plannerMayExecute(DbFamily.of(container), context.getDataSource(), sql)) {
+                preview.append(DRIVER_PLANNED_PREVIEW);
             }
             preview.append(sql);
         }

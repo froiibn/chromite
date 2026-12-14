@@ -175,6 +175,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
  * - 2026-12-15 주석만: 문맥이 문장의 끝을 기록하는 DB가 SQLite만이 아님(물어볼 수 없는 DB의 COMMIT·ROLLBACK 하나뿐인 글)을 적음
  *   (앱 변경 352, docs/chromite/transactions.md "보낸 텍스트 안의 끝")
+ * - 2026-12-15 {@link Runner#getSession}: 그 밖의 DB의 계획기가 에이전트 문맥의 {@link Mode#ROLLBACK} 호출 안에서 계획함(앱 변경 351). 전에는
+ *   연결의 기본 문맥에서 보호 없이 계획했다 (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
  */
 public final class AgentSql {
 
@@ -189,7 +191,8 @@ public final class AgentSql {
          * Run in a transaction that is always rolled back (Oracle EXPLAIN PLAN writes PLAN_TABLE; the actual plan of a DML
          * statement measures it without keeping its changes, except what a rollback can't undo, e.g. a sequence advance or a
          * write to a non-transactional table; MariaDB and MySQL plan a data change only outside a read-only transaction, where
-         * functions the statement reaches can write). Refused while the agent has an open transaction, which the
+         * functions the statement reaches can write; a database's own query planner may write plan tables, end the
+         * transaction or execute the statement). Refused while the agent has an open transaction, which the
          * rollback would discard, and on a "single connection" connection, whose shared session it can't roll back.
          */
         ROLLBACK
@@ -1195,6 +1198,15 @@ public final class AgentSql {
         @NotNull
         public DBRProgressMonitor getMonitor() {
             return monitor;
+        }
+
+        /**
+         * The call's session, for model code that sends its statements through a session (a database's own query planner,
+         * {@code PlanTools}): what it runs stays in the call's mode, on the agent's context.
+         */
+        @NotNull
+        public JDBCSession getSession() {
+            return session;
         }
 
         /**
