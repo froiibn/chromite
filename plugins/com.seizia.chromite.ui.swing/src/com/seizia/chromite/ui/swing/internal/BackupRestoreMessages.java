@@ -37,6 +37,8 @@ import org.eclipse.osgi.util.NLS;
  *   도구 계정·추가 인수(native_tool_*, native_extra_args*), MySQL --compress (docs/chromite/swing-backup-restore.md "고급 백업·복원")
  * - 2026-11-22 task_message_canceled를 {@code ErrorMessages.error_canceled}로 옮김: DDL 미리 보기도 쓰는 일반 문구(앱 변경 #168,
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
+ * - 2026-12-15 MySQL 여러 데이터베이스 백업: 겹치는 파일 이름(native_objects_error_file_names), 완료 문구(native_mysql_databases_success),
+ *   개체 페이지 안내(native_objects_mysql_note) (앱 변경 363)
  */
 public class BackupRestoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.BackupRestoreMessages"; //$NON-NLS-1$
@@ -283,6 +285,7 @@ public class BackupRestoreMessages extends NLS {
     public static String native_objects_error_globals;
     public static String native_objects_error_databases;
     public static String native_objects_error_tables;
+    public static String native_objects_error_file_names;
     public static String native_pg_all_schema_only;
     public static String native_pg_all_no_owner;
     public static String native_pg_all_role_passwords;
@@ -290,6 +293,7 @@ public class BackupRestoreMessages extends NLS {
     public static String native_pg_globals_success;
     public static String native_pg_cluster_success;
     public static String native_mysql_compress;
+    public static String native_mysql_databases_success;
     public static String native_section_account;
     public static String native_tool_user;
     public static String native_tool_password;
