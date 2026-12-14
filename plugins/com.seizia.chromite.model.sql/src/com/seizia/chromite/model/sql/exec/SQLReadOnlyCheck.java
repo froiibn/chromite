@@ -56,8 +56,9 @@ import java.util.Set;
  * <ul>
  *     <li>판단은 앱 변경 213에서 쿼리 창에 둔 것 그대로다: {@link SQLQuery#isMutatingStatement()}, {@link SQLQuery#isTruncate()}, DROP
  *     ({@link #isDrop}), LSM 파서가 객체 작업으로 읽는 문장({@link SQLObjectOperationRecognizer#recognizeAll}), GRANT·REVOKE·DENY. 그 밖의 문장
- *     (프로시저 호출, 동적 SQL, 다른 방언의 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은 읽기 전용 설정이 막을 수 없다(사용자 결정 2026-12-02).
- *     T-SQL 블록과 조건 안의 문장은 아래 T-SQL 판단으로 본다.</li>
+ *     (프로시저 호출, 동적 SQL, PostgreSQL {@code DO}·MariaDB {@code BEGIN NOT ATOMIC} 블록 등)은 서버로 보낸다: 불린 프로시저가 하는 일은
+ *     읽기 전용 설정이 막을 수 없다(사용자 결정 2026-12-02). T-SQL 블록과 조건 안의 문장은 아래 T-SQL 판단으로, PL/SQL 익명 블록 안의 문장은
+ *     아래 PL/SQL 판단으로 본다.</li>
  *     <li>ui.swing에 있던 판단을 모델로 옮겼다(앱 변경 234). SQL 스크립트 작업(data.transfer {@code scriptExecute})은 모델의
  *     {@link SQLScriptProcessor}로 문장을 보내므로 ui.swing의 검사를 부를 수 없었고, 그래서 읽기 전용 연결에서도 문장을 그대로 보냈다.
  *     한 곳에 두어 쿼리 창과 작업의 판단이 갈라지지 않게 한다. 거절 글({@link #getRefusedMessage})도 하나다.</li>
@@ -76,7 +77,15 @@ import java.util.Set;
  *     같은 훑기 하나다. 그 머리 판단에는 첫 문장이 아닌 자리의 {@code SELECT … INTO}({@link #selectIntoTarget}), 모든 INTO의 대상
  *     ({@code OUTPUT … INTO}), 괄호 안의 쓰는 문장({@code INSERT … SELECT … FROM (DELETE … OUTPUT …) d}), Service Broker 문장
  *     ({@link #isServiceBrokerStatement})도 든다. 문자열은 보지 않으므로 {@code EXEC('…')}, {@code sp_executesql}, 프로시저 호출은 블록 안에서도
- *     보낸다(결정 2026-12-02). 다른 방언은 구분자가 있어야 해 바뀌지 않고, 그 블록(PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC})은 그대로 보낸다.</li>
+ *     보낸다(결정 2026-12-02). 다른 방언은 구분자가 있어야 해 이 훑기를 쓰지 않는다. PL/SQL 블록은 아래 판단으로 보고, {@code DO},
+ *     {@code BEGIN NOT ATOMIC}은 그대로 보낸다.</li>
+ *     <li>PL/SQL 계열(Oracle, Altibase와 그 위의 방언: 하위 프로그램의 선언을 AS·IS로 여는 방언, {@link SQLDialect#getInnerBlockPrefixes})의
+ *     익명 블록({@code BEGIN …}, {@code DECLARE …}, 레이블 {@code <<l>>}로 시작) 안의 문장은 블록 밖의 같은 문장과 같이 판단한다
+ *     ({@link #getBlockStatements}, 사용자 결정 2026-12-14). 블록은 스크립트 파서의 한 문장이고 JSQLParser가 형식을 주지 않아 그 안은 판단되지
+ *     않았다. 블록 안의 문장을 잘라 같은 {@link #isWriting}과 읽기·쓰기 전환 판단에 넘기므로 쓰는 낱말 목록이 따로 없다. 구조는 PL/SQL이 주는
+ *     낱말로만 따라간다(BEGIN·DECLARE·EXCEPTION·ELSE·LOOP·END, 조건과 반복의 THEN·LOOP까지, 선언 부분, 지역 하위 프로그램). 이름 뒤에
+ *     {@code :=}, 점, 세미콜론, 쿼리가 아닌 괄호가 오는 문장은 대입·호출·컬렉션 메서드라 판단하지 않고({@code t.DELETE(1)}, {@code p(delete => 1)}),
+ *     쿼리의 INTO 절은 변수를 채우므로 빼고 판단한다({@code SELECT … INTO v}는 읽기). 프로시저 호출과 동적 SQL은 그대로 보낸다(결정 2026-12-02).</li>
  *     <li>T-SQL에서 세션에만 있는 개체만 쓰는 문장은 바꾸는 문장이 아니다({@link #writesOnlySessionLocal}, 사용자 결정 2026-12-13): 로컬 임시 표
  *     ({@code #t}, 대괄호·따옴표 이름, 서버가 무시하는 데이터베이스·스키마가 붙은 {@code tempdb..#t}·{@code dbo.#t})와 표 변수({@code @t})에 쓰는
  *     CREATE·ALTER·TRUNCATE·DROP TABLE, INSERT, UPDATE, DELETE, MERGE, {@code SELECT … INTO}. 읽는 스크립트가 중간 결과를 담는 곳이고 다른 세션은
@@ -187,6 +196,10 @@ import java.util.Set;
  *   부르는 문장을 모든 자리에서 거절. 판단에 함수 규칙이 없어 {@code SELECT pg_terminate_backend(pid)}가 읽기 전용 PostgreSQL 연결에서
  *   보내져 다른 세션이 끝났다. ANALYZE 없는 EXPLAIN의 판단을 {@link #explainsWithoutRunning}으로 떼어 시퀀스 규칙과 함께 씀(앱 변경 338,
  *   docs/chromite/swing-sql-exec-safety.md "내장 함수")
+ * - 2026-12-14 {@link #getBlockStatements}: PL/SQL 익명 블록 안의 문장을 블록 밖과 같은 판단으로 거절. 블록의 머리(BEGIN, DECLARE, 레이블)가
+ *   쓰는 머리가 아니고 T-SQL만 첫 문장 뒤를 보아, {@code BEGIN INSERT …; END;}와 DECLARE·중첩 블록·조건·반복·예외 처리·지역 하위 프로그램·FORALL
+ *   안의 쓰기가 읽기 전용 Oracle 연결에서 실행·커밋됐다. {@code CodeToken}에 글 안의 자리를 더해 블록의 문장을 쓴 그대로 자름(앱 변경 341,
+ *   docs/chromite/swing-sql-exec-safety.md "PL/SQL 블록 안의 문장")
  */
 public final class SQLReadOnlyCheck {
 
@@ -356,8 +369,8 @@ public final class SQLReadOnlyCheck {
     // itself is not one: MariaDB ANALYZE runs any statement after it, and after the other servers' ANALYZE comes a table
     private static final Set<String> EXPLAIN_WORDS = Set.of("EXPLAIN", "DESCRIBE", "DESC"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-    // The token advancesSequence reads for a string: it separates the words around it and is no name
-    private static final CodeToken STRING_TOKEN = new CodeToken("'", false, false); //$NON-NLS-1$
+    // The text of the token of a string (getCodeTokens): it separates the words around it and is no name
+    private static final String STRING_TOKEN_TEXT = "'"; //$NON-NLS-1$
 
     // The words after which a FROM list's tables and aliases stand, and the words that end the list (getTablePositionNames).
     // OF (Oracle AS OF, T-SQL FOR SYSTEM_TIME AS OF) and VERSIONS start an expression of the table, not another table
@@ -383,10 +396,13 @@ public final class SQLReadOnlyCheck {
     }
 
     /**
-     * One token of code for {@link #advancesSequence}: a name (a word, or the content of a quoted name with {@code quoted}),
-     * or one other character. A string is {@link #STRING_TOKEN}; comments and spaces are no tokens.
+     * One token of code ({@link #getCodeTokens}), the reading {@link #advancesSequence}, {@link #callsServerFunction} and
+     * {@link #getBlockStatements} share: a name (a word, or the content of a quoted name with {@code quoted}), or one other
+     * character. A string is one token with the text {@link #STRING_TOKEN_TEXT} that is no name; comments and spaces are no
+     * tokens. {@code start} and {@code end} are its place in the text, quotes included, so a block's statements are cut from
+     * the text as written.
      */
-    private record CodeToken(@NotNull String text, boolean name, boolean quoted) {
+    private record CodeToken(@NotNull String text, boolean name, boolean quoted, int start, int end) {
     }
 
     private SQLReadOnlyCheck() {
@@ -440,8 +456,8 @@ public final class SQLReadOnlyCheck {
 
     /**
      * Whether one of the statements of the elements switches the session or its transactions to read-write
-     * ({@link #isReadWriteSwitch}), also inside a comment the server runs ({@link #getExecutedText}). Batches are split into
-     * their statements first ({@link #getStatements}).
+     * ({@link #isReadWriteSwitch}), also inside a comment the server runs ({@link #getExecutedText}) and inside a PL/SQL
+     * anonymous block ({@link #getBlockStatements}). Batches are split into their statements first ({@link #getStatements}).
      */
     public static boolean hasReadWriteSwitch(
         @NotNull DBPDataSource dataSource,
@@ -452,6 +468,11 @@ public final class SQLReadOnlyCheck {
             String text = getExecutedText(dataSource.getSQLDialect(), statement.query().getText());
             if (isReadWriteSwitch(text, dataSource.getSQLDialect().getStatementPrefixLength(text))) {
                 return true;
+            }
+            for (String blockStatement : getBlockStatements(dataSource, syntaxManager, text)) {
+                if (isReadWriteSwitch(blockStatement, 0)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -621,16 +642,255 @@ public final class SQLReadOnlyCheck {
      * All of them judge the statement as the server runs it ({@link #getExecutedQuery}): the content of a comment the server
      * runs is statement text. In the T-SQL family the statements inside blocks and conditions count too, and a statement
      * that writes only objects of the session ({@link #writesOnlySessionLocal}) is not a change, wherever it stands, unless
-     * it advances a sequence or calls such a function. Statements none of these classify (procedure calls, dynamic SQL, blocks of other dialects,
-     * statements of other kinds) go to the server, which then decides by the driver's read-only setting: what a called
-     * procedure does cannot be seen here.
+     * it advances a sequence or calls such a function. In the PL/SQL family a statement inside an anonymous block counts as
+     * it does outside ({@link #getBlockStatements}). Statements none of these classify (procedure calls, dynamic SQL, the
+     * blocks of PostgreSQL {@code DO} and MariaDB {@code BEGIN NOT ATOMIC}, statements of other kinds) go to the server,
+     * which then decides by the driver's read-only setting: what a called procedure does cannot be seen here.
      */
     public static boolean isWriting(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull SQLQuery query) {
         SQLQuery executed = getExecutedQuery(dataSource, query);
         return isWritingFirstStatement(dataSource, syntaxManager, executed) || hasWritingNextStatement(dataSource, executed)
             || hasWritingSetStatementTarget(dataSource, syntaxManager, executed)
             || advancesSequence(dataSource, syntaxManager, executed.getText())
-            || callsServerFunction(dataSource, syntaxManager, executed.getText());
+            || callsServerFunction(dataSource, syntaxManager, executed.getText())
+            || hasWritingBlockStatement(dataSource, syntaxManager, executed.getText());
+    }
+
+    /**
+     * Whether a statement inside the PL/SQL anonymous block of the text changes data or objects, judged by
+     * {@link #isWriting} as the same statement outside a block (user decision 2026-12-14).
+     */
+    private static boolean hasWritingBlockStatement(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull String text
+    ) {
+        for (String statement : getBlockStatements(dataSource, syntaxManager, text)) {
+            if (isWriting(dataSource, syntaxManager, new SQLQuery(dataSource, statement))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The SQL statements inside the text when it is an anonymous block of a PL/SQL-style dialect (Oracle, Altibase and the
+     * dialects built on them), each cut from the text as written; empty otherwise. The script parser gives such a block as
+     * one statement and JSQLParser gives it no type (or {@code Block}), so without this the statements in it were never
+     * judged, and the server runs them all. The dialect is known by its inner block prefixes
+     * ({@link SQLDialect#getInnerBlockPrefixes}): only these dialects open a subprogram's declarations with AS or IS, and in
+     * them BEGIN and DECLARE always start a block, while in PostgreSQL, MySQL, MariaDB and SQLite BEGIN starts a transaction
+     * and the statements after it are elements of their own. The text is a block when its first word is BEGIN or DECLARE, or
+     * a label {@code <<name>>} stands before it.
+     * <p>
+     * The block is read as code ({@link #getCodeTokens}): strings, {@code q'[…]'}, comments and quoted names are no words.
+     * Its structure is followed by the words PL/SQL gives it, never by a word that may also be a name:
+     * <ul>
+     *     <li>BEGIN, DECLARE, EXCEPTION, ELSE, LOOP and labels, after which a statement starts; END with IF, LOOP or CASE
+     *     ends a statement of the block, END without them the block;</li>
+     *     <li>IF, ELSIF, WHEN (CASE and exception handlers) up to their THEN, CASE up to its first WHEN, WHILE and FOR up
+     *     to their LOOP: conditions and loop bounds, which hold expressions (a {@code SELECT} in a cursor loop's parenthesis
+     *     only reads);</li>
+     *     <li>in the declarations, the items up to their semicolon, and a local procedure or function, whose own
+     *     declarations and block follow its AS or IS (a call specification, {@code AS LANGUAGE} or {@code AS EXTERNAL},
+     *     has none);</li>
+     *     <li>after FORALL, each word of the statement up to its semicolon may be where the bounds end and its INSERT,
+     *     UPDATE, DELETE or MERGE starts.</li>
+     * </ul>
+     * Every other statement runs to its semicolon and is one SQL statement or PL/SQL statement. One whose first word is a
+     * name followed by {@code :=}, a dot, a semicolon or a parenthesis that does not hold a query ({@link #opensQuery}) is an
+     * assignment, a call or a collection method ({@code merge := 1}, {@code p(delete => 1)}, {@code purge;},
+     * {@code t.DELETE(1)}) and is not given out: PL/SQL reads no SQL statement there. A quoted first word is a name too.
+     * {@code UPDATE (SELECT …) SET …} stays one. In a query ({@code SELECT} or {@code WITH} first) the INTO clause up to
+     * FROM is left out: in PL/SQL it names variables, which the query only fills ({@code SELECT … INTO v FROM t} reads),
+     * while outside PL/SQL JSQLParser takes its names for tables written. A statement in such a list holds no semicolon, so
+     * the judgement of it does not read a block again.
+     */
+    @NotNull
+    private static List<String> getBlockStatements(
+        @NotNull DBPDataSource dataSource,
+        @NotNull SQLSyntaxManager syntaxManager,
+        @NotNull String text
+    ) {
+        SQLDialect dialect = syntaxManager.getDialect();
+        if (dialect.getInnerBlockPrefixes() == null) {
+            return List.of();
+        }
+        int start = skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
+        String head = text.substring(start, wordEnd(text, start)).toUpperCase(Locale.ENGLISH);
+        if (!head.equals("BEGIN") && !head.equals("DECLARE") && !text.startsWith("<<", start)) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return List.of();
+        }
+        List<CodeToken> tokens = getCodeTokens(dataSource, syntaxManager, text);
+        List<String> statements = new ArrayList<>();
+        // Per open block or subprogram: whether its declarations are being read (true) or its statements (false)
+        Deque<Boolean> sections = new ArrayDeque<>();
+        int count = tokens.size();
+        int k = 0;
+        while (k < count) {
+            CodeToken token = tokens.get(k);
+            if (!sections.isEmpty() && sections.peek()) {
+                if (isKeyword(token, "BEGIN")) { //$NON-NLS-1$
+                    sections.pop();
+                    sections.push(false);
+                    k++;
+                } else if (isKeyword(token, "PROCEDURE") || isKeyword(token, "FUNCTION")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    // Its heading ends at a semicolon (a declaration only) or at AS / IS, after which its declarations follow
+                    int heading = skipTo(tokens, k + 1, "IS", "AS"); //$NON-NLS-1$ //$NON-NLS-2$
+                    if (heading < count && tokens.get(heading).name()
+                        && !(heading + 1 < count && (isKeyword(tokens.get(heading + 1), "LANGUAGE") //$NON-NLS-1$
+                            || isKeyword(tokens.get(heading + 1), "EXTERNAL")))) { //$NON-NLS-1$
+                        sections.push(true);
+                        k = heading + 1;
+                    } else {
+                        k = skipTo(tokens, heading, null) + 1;
+                    }
+                } else {
+                    k = skipTo(tokens, k, null) + 1;
+                }
+                continue;
+            }
+            if (!token.name()) {
+                // A label <<name>> is passed with its name; other characters here (the / after a block, an empty
+                // statement's semicolon) start no statement
+                boolean label = token.text().equals("<") && k + 1 < count && tokens.get(k + 1).text().equals("<"); //$NON-NLS-1$ //$NON-NLS-2$
+                k += label ? 3 : 1;
+                while (label && k < count && tokens.get(k).text().equals(">")) { //$NON-NLS-1$
+                    k++;
+                }
+                continue;
+            }
+            if (token.quoted()) {
+                // A quoted name is never a key word: an assignment or a call
+                k = skipTo(tokens, k, null) + 1;
+                continue;
+            }
+            String word = token.text().toUpperCase(Locale.ENGLISH);
+            switch (word) {
+                case "BEGIN" -> { //$NON-NLS-1$
+                    sections.push(false);
+                    k++;
+                }
+                case "DECLARE" -> { //$NON-NLS-1$
+                    sections.push(true);
+                    k++;
+                }
+                case "EXCEPTION", "ELSE", "LOOP" -> k++; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                case "END" -> { //$NON-NLS-1$
+                    boolean statementEnd = k + 1 < count && (isKeyword(tokens.get(k + 1), "IF") //$NON-NLS-1$
+                        || isKeyword(tokens.get(k + 1), "LOOP") || isKeyword(tokens.get(k + 1), "CASE")); //$NON-NLS-1$ //$NON-NLS-2$
+                    if (!statementEnd && !sections.isEmpty()) {
+                        sections.pop();
+                    }
+                    k = skipTo(tokens, k + 1, null) + 1;
+                }
+                case "IF", "ELSIF", "WHEN" -> k = skipTo(tokens, k + 1, "THEN") + 1; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                case "CASE" -> k = skipTo(tokens, k + 1, "WHEN"); //$NON-NLS-1$ //$NON-NLS-2$
+                case "WHILE", "FOR" -> k = skipTo(tokens, k + 1, "LOOP") + 1; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                case "FORALL" -> { //$NON-NLS-1$
+                    int end = skipTo(tokens, k + 1, null);
+                    int depth = 0;
+                    for (int i = k + 1; i < end; i++) {
+                        String part = tokens.get(i).text();
+                        if (!tokens.get(i).name()) {
+                            depth += part.equals("(") ? 1 : part.equals(")") ? -1 : 0; //$NON-NLS-1$ //$NON-NLS-2$
+                        } else if (depth == 0) {
+                            addBlockStatement(text, tokens, i, end, statements);
+                        }
+                    }
+                    k = end + 1;
+                }
+                default -> {
+                    int end = skipTo(tokens, k, null);
+                    addBlockStatement(text, tokens, k, end, statements);
+                    k = end + 1;
+                }
+            }
+        }
+        return statements;
+    }
+
+    /**
+     * Adds the statement of the block from token {@code from} to the semicolon at {@code end} ({@link #getBlockStatements}),
+     * unless its first word is a name PL/SQL reads as an assignment, a call or a collection method; a query without its
+     * INTO clause.
+     */
+    private static void addBlockStatement(
+        @NotNull String text,
+        @NotNull List<CodeToken> tokens,
+        int from,
+        int end,
+        @NotNull List<String> statements
+    ) {
+        CodeToken first = tokens.get(from);
+        if (!first.name() || first.quoted() || isDot(tokens, from - 1) || from + 1 >= end) {
+            return;
+        }
+        CodeToken next = tokens.get(from + 1);
+        if (!next.name() && (next.text().equals(":") || next.text().equals(".") //$NON-NLS-1$ //$NON-NLS-2$
+            || next.text().equals("(") && !opensQuery(tokens, from + 1))) { //$NON-NLS-1$
+            return;
+        }
+        int statementEnd = end < tokens.size() ? tokens.get(end).start() : text.length();
+        String statement = text.substring(first.start(), statementEnd);
+        String head = first.text().toUpperCase(Locale.ENGLISH);
+        if (QUERY_START_WORDS.contains(head)) {
+            // SELECT … [BULK COLLECT] INTO variables FROM …: the INTO clause names variables of the block
+            int depth = 0;
+            int into = -1;
+            for (int i = from + 1; i < end; i++) {
+                CodeToken token = tokens.get(i);
+                if (!token.name()) {
+                    depth += token.text().equals("(") ? 1 : token.text().equals(")") ? -1 : 0; //$NON-NLS-1$ //$NON-NLS-2$
+                } else if (depth == 0 && into < 0 && isKeyword(token, "INTO")) { //$NON-NLS-1$
+                    into = i >= 2 && isKeyword(tokens.get(i - 1), "COLLECT") && isKeyword(tokens.get(i - 2), "BULK") ? i - 2 : i; //$NON-NLS-1$ //$NON-NLS-2$
+                } else if (depth == 0 && into >= 0 && isKeyword(token, "FROM")) { //$NON-NLS-1$
+                    statement = text.substring(first.start(), tokens.get(into).start()) + text.substring(token.start(), statementEnd);
+                    break;
+                }
+            }
+        }
+        statements.add(statement);
+    }
+
+    /**
+     * The index of the first token from {@code from} on that is the key word {@code word} or {@code otherWord} outside
+     * parentheses and outside a CASE expression ({@code CASE … END}), or of the semicolon there that ends the statement
+     * first; the number of tokens when there is neither. Without a word, the semicolon is looked for.
+     */
+    private static int skipTo(@NotNull List<CodeToken> tokens, int from, @Nullable String word, @Nullable String otherWord) {
+        int depth = 0;
+        int cases = 0;
+        for (int i = from; i < tokens.size(); i++) {
+            CodeToken token = tokens.get(i);
+            if (!token.name()) {
+                switch (token.text()) {
+                    case "(" -> depth++; //$NON-NLS-1$
+                    case ")" -> depth = Math.max(0, depth - 1); //$NON-NLS-1$
+                    case ";" -> { //$NON-NLS-1$
+                        if (depth == 0) {
+                            return i;
+                        }
+                    }
+                    default -> {
+                    }
+                }
+            } else if (depth == 0 && !isDot(tokens, i - 1)) {
+                if (cases == 0 && (word != null && isKeyword(token, word) || otherWord != null && isKeyword(token, otherWord))) {
+                    return i;
+                }
+                if (isKeyword(token, "CASE")) { //$NON-NLS-1$
+                    cases++;
+                } else if (cases > 0 && isKeyword(token, "END")) { //$NON-NLS-1$
+                    cases--;
+                }
+            }
+        }
+        return tokens.size();
+    }
+
+    private static int skipTo(@NotNull List<CodeToken> tokens, int from, @Nullable String word) {
+        return skipTo(tokens, from, word, null);
     }
 
     /**
@@ -908,7 +1168,7 @@ public final class SQLReadOnlyCheck {
         if (!column.quoted()) {
             // Oracle reads NEXTVAL@link as the pseudo-column of a sequence over a database link; @ is part of a word here
             int link = column.text().indexOf('@');
-            column = link > 0 ? new CodeToken(column.text().substring(0, link), true, false) : column;
+            column = link > 0 ? new CodeToken(column.text().substring(0, link), true, false, column.start(), column.start() + link) : column;
         }
         for (String pseudoColumn : List.of(NEXT_VALUE_PSEUDO_COLUMN, CURRENT_VALUE_PSEUDO_COLUMN)) {
             if (isWord(column, pseudoColumn, unquotedCase)) {
@@ -954,8 +1214,8 @@ public final class SQLReadOnlyCheck {
      * {@link SQLDialect#getIdentifierQuoteStrings}; {@code "…"} is a quoted name where the dialect names no other use) with
      * its escape character, its comments, and its own rules (Oracle {@code q'[…]'}, PostgreSQL {@code E'…'} and
      * {@code $tag$…$tag$}, always as strings there). A character the dialect does not quote with ({@code [} in PostgreSQL)
-     * is code. A string is {@link #STRING_TOKEN}, a quoted name one name token; the code between them is split into words
-     * and single characters here.
+     * is code. A string is one token of the text {@link #STRING_TOKEN_TEXT}, a quoted name one name token; the code between
+     * them is split into words and single characters here.
      */
     @NotNull
     private static List<CodeToken> getCodeTokens(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
@@ -971,10 +1231,10 @@ public final class SQLReadOnlyCheck {
             int end = offset + scanner.getTokenLength();
             if (SQLParserPartitions.CONTENT_TYPE_SQL_STRING.equals(type)) {
                 addCodeTokens(text, code, offset, tokens);
-                tokens.add(STRING_TOKEN);
+                tokens.add(new CodeToken(STRING_TOKEN_TEXT, false, false, offset, end));
             } else if (SQLParserPartitions.CONTENT_TYPE_SQL_QUOTED.equals(type)) {
                 addCodeTokens(text, code, offset, tokens);
-                tokens.add(new CodeToken(text.substring(offset + 1, Math.max(offset + 1, end - 1)), true, true));
+                tokens.add(new CodeToken(text.substring(offset + 1, Math.max(offset + 1, end - 1)), true, true, offset, end));
             } else if (SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT.equals(type)
                 || SQLParserPartitions.CONTENT_TYPE_SQL_MULTILINE_COMMENT.equals(type)) {
                 addCodeTokens(text, code, offset, tokens);
@@ -996,10 +1256,10 @@ public final class SQLReadOnlyCheck {
                 i++;
             } else if (isWordStart(c)) {
                 int end = Math.min(wordEnd(text, i), to);
-                tokens.add(new CodeToken(text.substring(i, end), true, false));
+                tokens.add(new CodeToken(text.substring(i, end), true, false, i, end));
                 i = end;
             } else {
-                tokens.add(new CodeToken(String.valueOf(c), false, false));
+                tokens.add(new CodeToken(String.valueOf(c), false, false, i, i + 1));
                 i++;
             }
         }
@@ -1262,7 +1522,8 @@ public final class SQLReadOnlyCheck {
      * where a statement starts ({@link #isWritingFirstStatement}, {@link #hasWritingNextHead}): {@link #writesOnlySessionLocal}.
      * Procedure calls, blocks and other verbs (EXEC, CALL, BEGIN, DO, SET, USE, SHOW, EXPLAIN, ALTER SESSION) are not
      * changes here and still go to the server (user decision 2026-12-02; the statements inside a T-SQL block are judged by
-     * {@link #hasWritingNextStatement}), and so do statements that only lock or only
+     * {@link #hasWritingNextStatement}, those inside a PL/SQL block by {@link #getBlockStatements}), and so do statements
+     * that only lock or only
      * write statistics or a plan (LOCK, ANALYZE, HANDLER, Oracle {@code EXPLAIN PLAN}, UPDATE STATISTICS, LOAD INDEX,
      * BACKUP STAGE; user decision 2026-12-11).
      */
@@ -1632,7 +1893,8 @@ public final class SQLReadOnlyCheck {
      * gives such texts no type, reads them as an {@code IfElseStatement} or {@code Block} whose statements no check looks
      * into, or reads the next statement into the first ({@code SELECT 1 DELETE FROM t} is a SELECT with the alias DELETE),
      * and the server runs them all. The judgement does not depend on the type the parser gave. Other dialects need a
-     * separator and are not judged here; their blocks (PL/SQL, {@code DO}, {@code BEGIN NOT ATOMIC}) are still sent.
+     * separator and are not judged here: PL/SQL blocks are read by {@link #getBlockStatements}, {@code DO} and
+     * {@code BEGIN NOT ATOMIC} are still sent.
      */
     private static boolean hasWritingNextStatement(@NotNull DBPDataSource dataSource, @NotNull SQLQuery query) {
         SQLDialect dialect = dataSource.getSQLDialect();
