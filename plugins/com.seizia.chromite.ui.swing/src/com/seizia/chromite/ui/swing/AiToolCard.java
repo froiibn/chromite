@@ -41,8 +41,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A tool call in the assistant's conversation: a one-line header (name, class badge, state, duration, result summary) that
- * expands to the arguments and the result.
+ * A tool call in the assistant's conversation: a one-line header (name, badge of the decided class, state, duration, result
+ * summary) that expands to the arguments and the result.
  *
  * 설계: 도구 호출은 대화 흐름 안에 접힌 카드로 둔다. 한 질문에 도구가 수십 번 불릴 수 있어 펼친 채로 두면 답이 묻힌다. 실패·거부·막힘은
  * 접힌 상태에서도 머리말의 상태 글과 색으로 보인다. 결과는 도구가 이미 크기를 제한해 돌려주지만(AgentLimits) 화면에는 앞부분만 보이고
@@ -55,6 +55,8 @@ import java.util.Map;
  * - 2026-11-08 실행 중인 도구가 알린 진행 글을 상태에 보임(백업·복원 도구)
  * - 2026-11-12 경고 글자는 아이콘 색 대신 글자용 경고 색 {@code Chromite.status.warningForeground}(앱 변경 #55: 밝은 테마의 경고 색 #FFAF0F는
  *   흰 바탕에서 1.8:1) (docs/chromite/design-spec.md "적용 현황 — 글자 선명도와 대비")
+ * - 2026-12-15 분류 배지는 실행기가 정한 분류만 보임: 실행 중인 호출과 분류를 정하기 전에 거절된 호출은 배지가 없고 빈 자리도 남기지 않음.
+ *   전에는 도구의 정적 분류("읽기")를 대신 보였다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
  */
 final class AiToolCard extends JPanel {
 
@@ -111,10 +113,13 @@ final class AiToolCard extends JPanel {
         nameLabel.setText(tool != null ? tool.getName() : toolId);
         nameLabel.setToolTipText(toolId);
         badgeHolder.removeAll();
-        String access = entry.getAccess() != null ? entry.getAccess() : tool != null ? tool.getAccess().name() : null;
+        // Only the class the executor decided: none while the call runs or when it was refused before its class was decided.
+        // The empty holder is hidden, so that the header has no extra gap
+        String access = entry.getAccess();
         if (access != null) {
             badgeHolder.add(createAccessBadge(access));
         }
+        badgeHolder.setVisible(access != null);
         chevron.setText(expanded ? "▾" : "▸"); //$NON-NLS-1$ //$NON-NLS-2$
         String outcome = entry.getOutcome();
         if (outcome == null) {

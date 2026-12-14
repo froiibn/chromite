@@ -17,14 +17,25 @@
 package com.seizia.chromite.model.ai.agent;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 /**
- * Result of {@link AIToolExecutor#execute}: JSON text for the model, and whether it is an error.
+ * Result of {@link AIToolExecutor#execute}: JSON text for the model, whether it is an error, and the class the executor
+ * decided for the call.
+ *
+ * 설계: 분류는 실행기가 정책에 넘긴 그 값을 결과에 담는다. 채팅 카드가 호출 뒤에 분류기를 다시 부르면, 분류 중에 거절된 호출에서 도구의
+ * 정적 분류를 보이고 연결한 뒤 다시 정한 분류가 정책이 쓴 값과 다를 수 있었다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md)
+ * - 2026-12-15 {@code access}: 실행기가 정한 분류, 정하기 전에 거절된 호출은 null (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
+ *
+ * @param access the class the executor decided for the call (the one the read-only check, the policy and the confirmation
+ *               used); null when the call was refused before its class was decided (unknown
+ *               tool or connection, missing argument, or a refusal of the tool's classifier, also when it classifies the
+ *               call again after connecting)
  */
-public record AIToolCallResult(@NotNull AIToolOutcome outcome, @NotNull String text) {
+public record AIToolCallResult(@NotNull AIToolOutcome outcome, @Nullable AIToolAccess access, @NotNull String text) {
 
     public boolean isError() {
         return outcome != AIToolOutcome.SUCCESS;
