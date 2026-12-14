@@ -2670,15 +2670,17 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - **끝**: 기록되는 커밋·롤백(쿼리 창의 Commit/Roll Back, 닫기·끊기·종료 질문의 답), 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재
   "없음" 답, 연결 다시 열기가 지운다. DB에 물을 수 있는
   연결은 DB의 답이 그대로 정한다(알림은 답이 없을 때만 쓰임).
-- **호출 안의 끝**: SQLite에서 호출의 문장(`COMMIT`·`END`·`ROLLBACK`, 트랜잭션을 롤백하는 실패)이 트랜잭션을 끝내면, 문장의 끝에서 문맥이
-  트랜잭션을 다시 시작하고 끝을 문장의 글대로 커밋·롤백으로 기록한다(`Runner`가 글과 첫 오류를 넘김, 앱 변경 315). 알림은 그 호출의 마지막 끝 뒤 문장만
-  센다. 그래서 `runSql` `COMMIT` 하나 뒤에는 기록이 "없음", `sharedOpen`과 결과의 `transactionOpen`이 false이고, `runScript` `UPDATE; COMMIT; UPDATE`
-  뒤에는 마지막 `UPDATE` 하나만 열림이다. 도구가 스스로 만든 문장(`Runner.track`)은 글이 없어 끝이 있으면 롤백으로 기록된다. 측정은
-  [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN".
-- **남는 것**: SQLite가 아닌, DB에 물을 수 없는 연결에서는 에이전트가 `runSql`로 직접 `COMMIT`·`ROLLBACK`을 보내 공유 세션의 트랜잭션을 끝내도
-  기록은 열린 채다(숨기지 않고 한 번 더 묻는 쪽).
-  자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다. 측정과 대조는
-  [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
+- **호출 안의 끝**: 문장의 끝에서 문맥이 보낸 글을 문장으로 나눠 읽고(`SQLTransactionEnds`, `Runner`가 글과 첫 오류를 넘김), 트랜잭션을 끝냈으면
+  끝을 문장의 글대로 커밋·롤백으로 기록한다. SQLite는 끝냈을 수 있는 문장(`COMMIT`·`END`·`ROLLBACK`, 주석 뒤 포함, 트랜잭션을 롤백하는 실패) 뒤에
+  트랜잭션을 다시 시작하고 기록한다(앱 변경 315·352). DB에 물을 수 없는 다른 연결(Altibase 등)은 글이 `COMMIT`이나 `ROLLBACK` 문장 하나이고
+  성공했을 때만 기록한다(앱 변경 352). DB에 물을 수 있는 연결은 DB의 답대로다. 알림은 그 호출의 마지막 끝 뒤 문장만 센다. 그래서 `runSql` `COMMIT`
+  하나 뒤에는 기록이 "없음", `sharedOpen`과 결과의 `transactionOpen`이 false이고, `runScript` `UPDATE; COMMIT; UPDATE` 뒤에는 마지막 `UPDATE` 하나만
+  열림이다. 그 `COMMIT`·`ROLLBACK`은 사용자가 쿼리 창에서 한 작업도 끝낸다(같은 트랜잭션, 바꾸지 않음). 도구가 스스로 만든 문장(`Runner.track`)은
+  글이 없어 SQLite에서 끝이 있으면 롤백으로 기록된다. 측정은 [transactions.md](transactions.md) "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN"과
+  "보낸 텍스트 안의 끝".
+- **남는 것**: DB에 물을 수 없는 SQLite 밖의 연결에서 `COMMIT WORK`, 안에서 커밋하는 프로시저 호출, 여러 문장을 한 글로 보낸 것은 끝났는지 글로 알 수
+  없어 기록이 열린 채다(숨기지 않고 한 번 더 묻는 쪽). 자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다.
+  측정과 대조는 [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
 
 ## 설계 결정과 이유
 
@@ -2785,6 +2787,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-15 DB에 물을 수 없는 연결(Altibase 등)의 공유 세션에서 에이전트가 보낸 `COMMIT`·`ROLLBACK` 문장 하나가 성공하면 기록을 끝내고, SQLite는
+  주석 뒤의 끝 문장도 찾음(앱 변경 352, `chromite/transaction-end-records`): 위 "공유 세션의 작업과 기록"의 "호출 안의 끝"·"남는 것", 측정은
+  [transactions.md](transactions.md) "보낸 텍스트 안의 끝". 전에는 끝난 트랜잭션이 결과에 `transactionOpen` true·"not committed"로, 상태 줄과
+  끊기 질문에 열린 것으로 남았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트 SQL 도구의 `transactionOpen`·`sharedOpen`과 공유 세션
+  알림, 상태 줄·Query 메뉴·닫기·끊기 질문, SQLite 수동 커밋 연결의 문장 실행 끝)
 - 2026-12-15 MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 데이터 변경의 예상 계획을 WRITE로 묻고 롤백되는 트랜잭션에서 만듦(앱 변경 348,
   `chromite/agent-estimated-plan-mariadb-dml`, 2026-12-15 사용자 결정 "묻고 나서 롤백"): 위 "MariaDB·MySQL 데이터 변경의 예상 계획". 전에는 `explainQuery`·`comparePlans`가
   묻지 않고 READ로 보내 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났고, `validateSql`은 올바른 DML을 같은 오류와 함께

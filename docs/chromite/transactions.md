@@ -1218,11 +1218,120 @@ Oracle은 첫 실행에서 `runScript` 뒤 Query > Roll Back이 아무것도 하
 
 #### 남은 것 (보고만)
 
-- 첫 단어가 `COMMIT`·`END`·`ROLLBACK`이 아닌 여러 문장 글을 드라이버가 한 번에 실행하면(`executeUpdate`의 `_exec`) 안의 끝 문장을 보지 않는다.
-  Agent `runSql`에 그런 글을 주어도 같다.
+- 어느 문장이 끝냈을 수 있는지는 앱 변경 352부터 문맥이 글 전체를 문장으로 나눠 읽는다(아래 "보낸 텍스트 안의 끝"). 글의 첫 단어만 보던 때는 주석 뒤의
+  `COMMIT`·`END`를 놓쳤다.
 - Agent 도구가 스스로 만든 문장(`Runner.track`)은 글이 없어 SQLite 수동 커밋 공유 세션에서 문장마다 `BEGIN`을 보내 본다(`DataTools`가 행마다 보내는 INSERT
   등). 그 문장이 오류로 트랜잭션을 끝냈으면 롤백으로 기록한다.
 
+### 보낸 텍스트 안의 끝 (2026-12-15, 앱 변경 352, `chromite/transaction-end-records`)
+
+#### 문제
+
+트랜잭션을 DB에 물어볼 수 없는 연결(방언이 `JDBCTransactionProbe`가 아님)의 수동 커밋 세션에서, 앱의 기록은 문장이 트랜잭션을 끝냈는지를 보낸 글로만 안다.
+쿼리 창은 자기 문장의 분류(`SQLQuery.getType()`, 앱 변경 313)로 알았지만 다른 경로는 그 분류를 지나지 않았다.
+
+- A. SQLite가 아닌 연결(확인은 Altibase 7.3): Chromite Agent가 `runSql`·`runScript`로 보낸 `COMMIT`·`ROLLBACK`, SQL 스크립트 작업(`SQLScriptProcessor`)의
+  `COMMIT` 뒤에도 기록이 열린 채였다. 상태 줄은 열린 트랜잭션을 보였고, Query > Commit·Roll Back은 아무것도 없는 트랜잭션에 작용했으며, 끊기 질문은 이미
+  커밋된 작업을 "커밋하지 않은 트랜잭션"으로 물었다. Agent의 결과도 `transactionOpen` true와 "not committed"였다.
+- B. SQLite: 앱 변경 315의 방언이 글의 첫 단어만 봐서, 주석 뒤의 끝(`/* … */ -- …` 다음 줄의 `COMMIT`·`END`)을 놓쳤다. 그 뒤 엔진은 자동 커밋이 되어
+  뒤 문장이 사용자가 모르게 하나씩 커밋되고, Roll Back은 "no transaction is active"로 거절됐다. Agent `runSql`, F5 스크립트, 스크립트 작업이 모두 그랬다.
+
+#### 근본 원인
+
+끝 문장을 찾는 곳이 SQLite 방언 하나(`SQLiteSQLDialect.restoreTransaction`, 글의 첫 단어)뿐이었고, 문맥은 방언이 `JDBCTransactionRestore`일 때만 그곳을
+불렀다(`JDBCExecutionContext.restoreEndedTransaction`). 그래서 다른 DB의 Agent·스크립트 작업 경로에는 끝을 찾는 곳이 없었고(A), SQLite는 글을 문장으로
+나누지 않고 첫 단어만 봤다(B). 원인은 하나다: 끝을 찾는 규칙이 한 방언, 한 모양에만 있었다.
+
+#### 고친 것 (`com.seizia.chromite.model.sql`, `com.seizia.chromite.model.jdbc`, `com.seizia.chromite.ext.sqlite`, `AgentSql` 주석)
+
+- `SQLTransactionEnds.read(dataSource, text)`(`com.seizia.chromite.model.sql.exec`, 새 클래스): 드라이버가 받은 글을 쿼리 창과 같은 분리기
+  (`SQLScriptParser.parseScript`)로 문장으로 나누고, 각 문장의 첫 단어를 방언의 토크나이저로 읽는다(주석·문자열은 건너뜀). 답은 셋이다.
+  - 끝냈을 수 있다: 어느 문장이 `COMMIT`·`END`·`ROLLBACK`으로 시작한다(`ROLLBACK TO` 포함).
+  - 모두 커밋이다: 그런 문장이 모두 `COMMIT`·`END`로 시작한다.
+  - 확실한 끝: 글이 문장 하나이고 쿼리 창의 분류가 `COMMIT`이나 `ROLLBACK`이다(`ROLLBACK TO SAVEPOINT`, 접두어가 붙은 문장은 아님).
+  세 단어가 글에 낱말로 하나도 없으면 나누지 않는다(문장마다 불리고, 데이터 적재는 행마다 문장 하나).
+- `JDBCExecutionContext.readEndedTransaction`: 모든 문장 경로가 지나는 실행 끝(`statementExecuteEnded`, 문장 계층과 Agent의 직접 문장)에서 한 번 읽는다.
+  - 물어볼 수 있는 DB(`JDBCTransactionProbe`: PostgreSQL, MariaDB·MySQL, SQL Server, Oracle): 읽지 않는다. 전과 같다.
+  - SQLite(`JDBCTransactionRestore`): 끝냈을 수 있는 문장, 실패한 문장, 글을 모르는 문장 뒤에 방언이 `BEGIN`을 보내 본다(앱 변경 315). 커밋으로 기록하는
+    것은 성공했고 끝낼 수 있는 문장이 모두 커밋일 때뿐이다. 방언은 글을 받지 않는다(`restoreTransaction(dataSource, connection, committed)`).
+  - 그 밖의 DB: 보내는 것은 없다. 확실한 끝이 수동 커밋 연결에서 성공했을 때만 끝으로 본다(드라이버의 `getAutoCommit()`).
+- 끝을 기록하는 때:
+  - Agent의 직접 문장: 바로(앱 변경 315와 같은 길). `AgentSql`은 마지막 끝 뒤의 문장만 기록에 알리고(`recordSharedWork`), 결과의 `transactionOpen`은
+    그 기록을 따른다.
+  - 문장 계층(쿼리 창, F5, 스크립트 작업): 그 세션에 맡겨 둔다. 쿼리 창은 끝 문장 바로 뒤 `transactionEndedByStatement`를 부르고, 그 커밋·롤백이 전과 같이
+    드라이버에 가며 끝을 기록한다(끝 행 하나). 부르지 않는 경로(스크립트 작업)는 그 세션의 다음 문장 앞이나 닫기에서 기록한다(`abortedEndMarkExpired`,
+    문장 자신의 기록 뒤). 그 사이 다른 세션의 문장이 연결을 쓰면 기록하지 않는다(그 문장이 이미 기록에 셌을 수 있어, 끝이 그 작업을 숨길 수 있음).
+- 새 설정·대화상자·문구는 없다. 쿼리 창의 분류와 `transactionEndedByStatement`(앱 변경 313)는 그대로다.
+
+#### 문장 모양 (보낸 글 하나가 그 모양일 때)
+
+| 모양 | SQLite(번들 드라이버) | 물어볼 수 없는 다른 DB(Altibase 등) | 물어볼 수 있는 DB |
+|---|---|---|---|
+| `COMMIT`, `ROLLBACK`, `ROLLBACK WORK` 하나(주석 뒤 포함) | 처리: `BEGIN`으로 다시 시작, 커밋/롤백 기록 | 처리: 성공했으면 커밋/롤백 기록 | DB의 답(바뀌지 않음) |
+| `END`, `END TRANSACTION`, `COMMIT TRANSACTION`, `COMMIT WORK` | 처리(`COMMIT`·`END`로 시작: 커밋) | 알 수 없음: 쿼리 창 분류가 끝이 아님, 기록은 열린 채(묻는 쪽) | DB의 답 |
+| `ROLLBACK TO SAVEPOINT` | 끝 아님: `BEGIN`이 거절되어 그대로 | 끝 아님 | DB의 답 |
+| `SAVEPOINT`, `RELEASE` | 끝 아님(보내는 것 없음) | 끝 아님 | DB의 답 |
+| 안에서 커밋하는 프로시저 호출 | 알 수 없음(SQLite에는 프로시저 없음) | 알 수 없음: 기록은 열린 채 | DB의 답 |
+| 여러 문장 글(`UPDATE; COMMIT; UPDATE`, `COMMIT; BEGIN`) | 처리: 끝낼 수 있는 문장이 있으면 `BEGIN`을 보내 봄. 번들 드라이버의 `execute`는 첫 문장만 실행한다 | 알 수 없음: 어디까지 실행됐는지 모름, 기록은 열린 채 | DB의 답 |
+| 끝 뒤에 따로 보낸 `BEGIN` | SQLite 오류(이미 다시 시작함, 앱 변경 315와 같음) | 문장이 시작한 트랜잭션은 다음 사용자 문장처럼 기록 | DB의 답 |
+| 실패한 끝 문장 | 처리: `BEGIN`을 보내 봄, 끝났으면 롤백으로 기록 | 끝 아님: 기록은 열린 채 | DB의 답 |
+| 트리거 본문의 `END`(`CREATE TRIGGER … BEGIN …; END`) | 끝 아님: `BEGIN`이 거절됨 | 끝 아님(확실한 끝이 아님) | DB의 답 |
+| 자동 커밋 연결 | 보내는 것 없음 | 기록하지 않음 | 바뀌지 않음 |
+
+"알 수 없음"은 끝났을 수 있지만 기록을 열린 채 둔다(트랜잭션 안전: 숨기지 않고 한 번 더 묻는 쪽). 그때 Commit·Roll Back은 아무것도 없는 트랜잭션에
+작용할 수 있다.
+
+#### 공유 트랜잭션에서 사용자에게 보이는 것
+
+"단일 연결 사용" 연결에서 Agent의 `COMMIT`·`ROLLBACK`은 그 세션의 트랜잭션, 곧 사용자가 쿼리 창에서 한 작업도 끝낸다. 이 변경은 그 동작을 바꾸지 않는다.
+Agent의 `runSql`은 연결의 규칙대로 묻거나 실행하고(기본 WRITE 확인), 끝낸 뒤에는 상태 줄 칸이 사라지고 Query > Commit·Roll Back이 꺼지며, 끊기·닫기가
+더 묻지 않는다. Agent 결과는 `transactionOpen` false다. 사용자의 작업이 커밋됐는지 롤백됐는지는 쿼리 관리자 기록의 끝 행(committed true/false)에 남는다.
+
+#### 확인 (고치기 전: 시작 커밋 736a275bb0의 빌드, 고친 빌드, 같은 앱 사본, 스크래치 작업 공간, 단일 연결 켬, 시험 개체 `chr_352_t`, AI 공급자 없음)
+
+진실은 두 번째 연결(자동 커밋)이 읽은 값이고, SQLite는 같은 파일의 `BEGIN IMMEDIATE` 성공 여부도 본다. Agent는 `AIToolExecutor.execute`(CHAT, 공급자
+없음), 스크립트 작업은 `SQLScriptProcessor`다. 드라이버는 SQLite 번들 드라이버(Xerial 3.54.1.0)와 Altibase 7.3 JDBC 드라이버다.
+
+| 경로 (사용자 `UPDATE` 뒤) | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Altibase Agent `runSql` `COMMIT` → Query > Roll Back | 다른 연결은 커밋된 값을 봄, 기록 OPEN, 결과 `transactionOpen` true·"not committed", Roll Back이 아무것도 없는 것에 롤백 행 | 커밋 행 하나, 기록 NONE, `transactionOpen` false, Roll Back 꺼짐 |
+| Altibase Agent `runSql` `ROLLBACK` | 사용자 값 롤백됨, 기록 OPEN | 롤백 행 하나, 기록 NONE, `transactionOpen` false |
+| Altibase Agent `runSql` 주석 뒤 `COMMIT` | 기록 OPEN | 커밋 행 하나, 기록 NONE |
+| Altibase Agent `runScript` `UPDATE; COMMIT` / `UPDATE; COMMIT; UPDATE` | 기록 OPEN(앞 호출까지 합쳐 셈) | 커밋 행 하나, 기록 NONE / 마지막 `UPDATE` 하나만 OPEN, Roll Back이 그것만 롤백 |
+| Altibase 스크립트 작업 `UPDATE; COMMIT;` / `UPDATE; COMMIT; UPDATE;` | 커밋됐는데 기록 OPEN, 다음 작업이 같은 기록에 쌓임 | 커밋 행 하나, 기록 NONE / 마지막 `UPDATE` 하나만 OPEN |
+| Altibase 끊기 질문(사용자 `UPDATE` 뒤 Agent `COMMIT`) | "커밋하지 않은 트랜잭션"을 물음 | 묻지 않고 끊음 |
+| Altibase 쿼리 창 `COMMIT`·`ROLLBACK`, F5 `UPDATE; COMMIT; UPDATE`(앱 변경 313) | 끝 행 하나 | 같음(끝 행 하나, 드라이버 커밋·롤백도 전과 같이 감) |
+| Altibase Agent `COMMIT WORK`, 실패한 `ROLLBACK TO SAVEPOINT`, `SAVEPOINT`·`ROLLBACK TO SAVEPOINT`, 여러 문장 글(드라이버가 문법 오류로 거절) | 기록 OPEN | 같음(기록 OPEN, 묻는 쪽). `COMMIT WORK`는 서버에서 커밋됨 |
+| Altibase Agent 안에서 커밋하는 프로시저 `EXEC` | 이번에 재지 않음 | 기록 OPEN(묻는 쪽). 서버에서는 사용자의 `UPDATE`까지 커밋됨 |
+| Altibase Agent `END`, `COMMIT TRANSACTION` | 이번에 재지 않음 | Altibase 문법 오류, 기록 OPEN |
+| Altibase 자동 커밋 연결의 Agent `COMMIT` | 기록 없음 | 같음 |
+| SQLite Agent `runSql` 주석(`/* */ --`) 뒤 `COMMIT` → 사용자 `UPDATE` → Roll Back | 커밋됐는데 기록 OPEN, 뒤 `UPDATE`가 바로 커밋, Roll Back 거절("no transaction is active") | 커밋 행 하나, 기록 NONE, 뒤 `UPDATE`는 트랜잭션 안(`SQLITE_BUSY`), Roll Back이 롤백 |
+| SQLite F5 `UPDATE; /* */ -- … END; UPDATE` → Roll Back | 둘째 `UPDATE`까지 커밋, 기록 OPEN, Roll Back 거절 | 커밋 행 하나, 첫 값만 커밋, 둘째는 트랜잭션 안, Roll Back이 롤백 |
+| SQLite 스크립트 작업 `UPDATE; /* */ -- … COMMIT; UPDATE;` | 같은 증상 | 같은 고침 |
+| SQLite Agent 줄 주석 뒤 `COMMIT`, `runSql` `COMMIT; UPDATE`, 쿼리 창 주석 뒤 `COMMIT` | 끝 행 하나(첫 단어로 찾음, 쿼리 창은 앱 변경 313) | 같음 |
+| SQLite Agent `END`, `COMMIT TRANSACTION` | 이번에 재지 않음(앱 변경 315의 첫 단어 규칙) | 커밋 행 하나, 기록 NONE, 뒤 `UPDATE`는 트랜잭션 안 |
+| SQLite 트리거 본문의 `END`(선택 영역 한 문장) | 열린 채 | 같음 |
+| SQLite Agent `SAVEPOINT`·`RELEASE`, `SAVEPOINT`·`ROLLBACK TO SAVEPOINT` | 이번에 재지 않음 | 열린 채, Roll Back이 롤백 |
+| SQLite Agent `runSql` `UPDATE; COMMIT; UPDATE`(글 하나), 선택 영역 Ctrl+Enter 같은 글 | 드라이버가 첫 문장만 실행, 기록과 진실 모두 열림 | 같음(`BEGIN`은 거절됨) |
+| SQLite Agent `runScript` `COMMIT; BEGIN` | 이번에 재지 않음 | 커밋 행 하나, 둘째 `BEGIN`은 SQLite 오류(이미 다시 시작함), 기록 OPEN(실패한 문장 하나) |
+
+Agent 호출 바로 뒤의 상태 줄 표본은 기록보다 늦을 수 있다(주기 갱신, 앱 변경 315와 같음).
+
+대조(DB에 물을 수 있는 PostgreSQL 17, SQL Server 2022, MariaDB 11, Oracle 26ai 1521; 수동 커밋 단일 연결 + 자동 커밋 두 번째 연결; 고치기 전 빌드와 고친
+빌드를 각각 새로 띄운 앱에서): 입력한 `COMMIT`·`ROLLBACK`, 사용자 `UPDATE` 뒤 Agent `runSql` `COMMIT`·`ROLLBACK`·주석 뒤 `COMMIT`, Agent `runScript`
+`UPDATE; COMMIT`, 스크립트 작업 `UPDATE; COMMIT;`, F5 `UPDATE; COMMIT; UPDATE`, 각각 그 뒤 Query > Roll Back. 명령, 다른 연결이 읽은 값, 끝 행, 사용자 문장
+기록, 도구 결과, `sharedOpen`, 기록 상태 줄(PostgreSQL 104줄, SQL Server 101줄, MariaDB 104줄, Oracle 104줄)은 네 DB 모두 차이 0줄이었다. 다른 것은 Agent가
+트랜잭션을 끝낸 직후의 표본뿐이었다: Query > Roll Back 메뉴가 아직 켜져 있어 "Nothing was done" 대화상자가 뜬 것(고치기 전 PostgreSQL 2, MariaDB 2, Oracle 1번,
+고친 뒤 0번)과 추적기의 `pending` 표본(양쪽 방향 모두 나옴). 모두 기록이 이미 NONE인 때의 갱신 시점 차이이고, 물어볼 수 있는 방언은 `readEndedTransaction`
+첫 줄에서 돌아가므로 보내거나 기록하는 것이 없다. 앱 로그의 "ended the transaction" 줄도 네 DB 실행 동안 하나도 없었다.
+
+#### 남은 것 (보고만)
+
+- `COMMIT WORK`, 안에서 커밋하는 프로시저, 여러 문장을 한 글로 보낸 것은 SQLite 밖의 물어볼 수 없는 DB에서 끝났어도 기록이 열린 채다(묻는 쪽). 쿼리 창도
+  `COMMIT WORK`를 끝으로 보지 않는다(앱 변경 313의 분류).
+- 번들 SQLite 드라이버의 `Statement.execute`와 준비된 문장은 여러 문장 글의 첫 문장만 실행하고 나머지를 말없이 버린다(Agent `runSql`, 쿼리 창의 선택 영역
+  Ctrl+Enter). 기록과 서버는 같이 맞지만, 사용자는 뒤 문장이 실행되지 않았다는 것을 듣지 못한다.
+- 물어볼 수 있는 방언을 쓰지만 그 서버에 질의가 없는 서버 형식(방언의 `probeTransaction`이 null)은 이 변경의 읽기를 지나지 않아 전과 같다.
 ## 늦은 취소 (2026-12-07, 앱 변경 297, `chromite/late-cancel-next-statement`)
 
 ### 문제
@@ -1893,8 +2002,9 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 
 ### 남은 것
 
-- 에이전트가 `runSql`로 직접 보낸 `COMMIT`·`ROLLBACK`은 SQLite에서만 기록을 끝낸다(앱 변경 315). DB에 물을 수 없는 다른 연결(방언이
-  `JDBCTransactionRestore`가 아님)에서는 트랜잭션이 끝났어도 열린 것으로 남아 한 번 더 묻는다(숨기지는 않음).
+- 에이전트가 직접 보낸 `COMMIT`·`ROLLBACK`은 DB에 물을 수 없는 연결에서도 기록을 끝낸다(SQLite는 앱 변경 315, 다른 DB는 앱 변경 352의
+  "보낸 텍스트 안의 끝"). 다른 DB에서는 글이 그 문장 하나이고 성공했을 때만이다. `COMMIT WORK`, 커밋하는 프로시저, 여러 문장 글처럼 끝났는지
+  글로 알 수 없으면 열린 것으로 남아 한 번 더 묻는다(숨기지는 않음).
 - 자동 커밋 세션에서 에이전트가 직접 연 `BEGIN`은 DB에 물을 수 없으면 보이지 않는다.
 - 쓰기 호출이 공유 세션의 시작 대기가 아니라 호출 안의 대기에서 취소되면 실행한 것이 없어도 변경 하나로 센다(묻는 쪽).
 - `AgentSql`의 격리 문맥(단일 연결이 아닌 연결)은 DB에 물을 수 없으면 수동 커밋에서 늘 `pending`이다(묻는 쪽, 바꾸지 않음). MCP 도구 호출은 같은
@@ -2114,3 +2224,10 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   쿼리 창·스크립트 작업·결과 표·데이터 내보내기·메타데이터 읽기의 중지, 문장 열기와 닫기)
 - 2026-12-15 "Exasol·HANA: 실행 전 거절"의 확인과 남은 일에서 실행 계획 탭 표시 문제를 지움(앱 변경 350): Raw 보기와 세부 정보의 Error 칸이 거절 문구를
   끝까지 보인다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "계획을 만들지 못한 문장")
+- 2026-12-15 "보낸 텍스트 안의 끝" 추가(`chromite/transaction-end-records`, 앱 변경 352): 문장이 트랜잭션을 끝냈는지 문맥이 보낸 글을 문장으로 나눠 한곳에서
+  읽는다(`SQLTransactionEnds`). DB에 물을 수 없는 연결(Altibase 등)에서 Chromite Agent의 `COMMIT`·`ROLLBACK`과 스크립트 작업의 `COMMIT` 뒤 기록이 열린 채
+  남아 Commit·Roll Back과 끊기 질문이 아무것도 없는 트랜잭션에 작용하던 것, SQLite가 주석 뒤의 `COMMIT`·`END`를 놓쳐 뒤 문장이 하나씩 커밋되던 것.
+  확실한 끝(문장 하나인 `COMMIT`·`ROLLBACK`의 성공)만 기록하고 나머지는 열린 채 둔다. 문장 모양 표, 전후 표, 네 DB 대조. "문장이 트랜잭션을 끝낸 뒤
+  드라이버의 BEGIN"과 "에이전트의 공유 세션 작업과 기록"의 "남은 것"을 지금 상태로 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: DB에 물을 수
+  없는 모든 연결의 수동 커밋 문장 실행 끝과 쿼리 관리자 기록·상태 줄·Query 메뉴·닫기·끊기 질문, 쿼리 창의 COMMIT·ROLLBACK 문장(앱 변경 313), 스크립트
+  작업, SQLite 문장 뒤의 `BEGIN`(앱 변경 315), Chromite Agent SQL 도구의 `transactionOpen`과 공유 세션 알림)

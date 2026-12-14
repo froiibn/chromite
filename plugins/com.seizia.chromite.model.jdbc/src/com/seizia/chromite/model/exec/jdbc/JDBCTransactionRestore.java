@@ -31,10 +31,14 @@ import java.sql.Connection;
  * ({@code END}, {@code COMMIT TRANSACTION}, 스크립트 작업의 {@code ROLLBACK}, Chromite Agent의 {@code COMMIT})이 트랜잭션을 끝내면
  * 아무도 {@code begin;}을 보내지 않고 뒤 문장은 하나씩 바로 커밋된다. 어느 경로의 문장이든 문맥의 실행 끝
  * ({@code JDBCExecutionContext.statementExecuteEnded})을 지나므로 거기서 방언에 묻는다. 무엇을 보내야 그 상태를 알 수 있는지는 드라이버마다
- * 다르므로 방언이 정하고, 이것을 구현하지 않은 방언(다른 모든 DB)에는 아무것도 보내지 않는다.
+ * 다르므로 방언이 정하고, 이것을 구현하지 않은 방언(다른 모든 DB)에는 아무것도 보내지 않는다. 어느 문장이 끝냈을 수 있는지는 방언이 아니라
+ * 문맥이 한곳({@code SQLTransactionEnds})에서 보낸 텍스트를 문장으로 나눠 읽는다.
  *
  * 변경 이력:
  * - 2026-12-10 최초 작성 (앱 변경 315, docs/chromite/transactions.md "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
+ * - 2026-12-15 {@link #restoreTransaction}은 문장의 텍스트 대신 커밋으로 끝났는지만 받는다. 끝냈을 수 있는 문장인지는 문맥이 텍스트 전체를
+ *   문장으로 나눠 판단한다: 방언이 텍스트의 첫 낱말만 보아 주석 뒤의 COMMIT을 놓쳤다 (앱 변경 352, docs/chromite/transactions.md
+ *   "보낸 텍스트 안의 끝")
  */
 public interface JDBCTransactionRestore {
 
@@ -49,13 +53,15 @@ public interface JDBCTransactionRestore {
     }
 
     /**
-     * Called after a statement on the connection left its driver execute call, before another session's statement may run
-     * on the connection. If the connection is in manual commit and the statement ended the transaction in the database,
+     * Called after a statement on the connection that may have ended the transaction left its driver execute call, before
+     * another session's statement may run on the connection: a statement of the text begins with COMMIT, END or ROLLBACK,
+     * the statement failed (SQLite rolls the transaction back at some errors), or its text is not known (statements a
+     * Chromite Agent tool ran itself). If the connection is in manual commit and the transaction ended in the database,
      * begins a transaction again, so that the next statements are not committed by themselves. Must commit and roll back
      * nothing, and must not throw.
      *
-     * @param query the statement's text, or null when it is not known (statements a Chromite Agent tool ran itself)
-     * @param error the statement's execute error, or null when it succeeded or is not known
+     * @param committed whether the statement succeeded and every statement of its text that may end the transaction is a
+     *                  commit (COMMIT, END)
      * @return how the transaction ended when one was begun again; null when the transaction was not ended (or the
      * connection is in auto-commit)
      */
@@ -63,7 +69,6 @@ public interface JDBCTransactionRestore {
     End restoreTransaction(
         @NotNull DBPDataSource dataSource,
         @NotNull Connection connection,
-        @Nullable String query,
-        @Nullable Throwable error
+        boolean committed
     );
 }
