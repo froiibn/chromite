@@ -20,21 +20,13 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
-import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import javax.imageio.ImageIO;
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
-import java.awt.image.BufferedImage;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -62,6 +54,7 @@ import java.util.Set;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
  * - 2026-11-12 차트 종류 단추(선·막대·원)의 좌우 여백을 {@link UiSizes#TEXT_TOOL_BUTTON_STYLE}로: 아이콘 단추 여백(4)이라 눌린 바탕과 글자 사이가 거의 없었다
  *   (앱 변경 #71 e, docs/chromite/design-spec.md "치수 토큰")
+ * - 2026-12-15 PNG 저장 대화상자·쓰기를 대시보드 차트와 같이 쓰는 {@link ChartImages}로 옮김 (앱 변경 364, docs/chromite/swing-dashboard.md)
  */
 final class ResultSetChartView extends JPanel {
 
@@ -116,8 +109,6 @@ final class ResultSetChartView extends JPanel {
             return name;
         }
     }
-
-    private static Path lastDirectory;
 
     private final Source source;
     private final ResultSetChart chart = new ResultSetChart();
@@ -494,32 +485,6 @@ final class ResultSetChartView extends JPanel {
         if (!chart.hasChart() || chart.getWidth() <= 0 || chart.getHeight() <= 0) {
             return;
         }
-        String title = EditorMessages.editor_chart_save_png_title;
-        JFileChooser chooser = new JFileChooser(lastDirectory != null ? lastDirectory.toFile() : null);
-        chooser.setDialogTitle(title);
-        FileNameExtensionFilter filter = new FileNameExtensionFilter(EditorMessages.editor_chart_png_filter, "png"); //$NON-NLS-1$
-        chooser.setFileFilter(filter);
-        chooser.setSelectedFile(new File("chart.png")); //$NON-NLS-1$
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
-            return;
-        }
-        Path file = chooser.getSelectedFile().toPath();
-        if (!file.getFileName().toString().toLowerCase().endsWith(".png")) { //$NON-NLS-1$
-            file = file.resolveSibling(file.getFileName() + ".png"); //$NON-NLS-1$
-        }
-        if (Files.exists(file) && !SwingPlatformUI.confirmChange(this, NLS.bind(EditorMessages.editor_export_replace_confirm, file.getFileName()),
-            title, CoreMessages.common_replace, JOptionPane.WARNING_MESSAGE)) {
-            return;
-        }
-        lastDirectory = file.toAbsolutePath().getParent();
-        GraphicsConfiguration configuration = getGraphicsConfiguration();
-        double scale = configuration != null ? Math.max(1, configuration.getDefaultTransform().getScaleX()) : 1;
-        BufferedImage image = chart.createImage(getBackground(), scale);
-        try {
-            ImageIO.write(image, "png", file.toFile()); //$NON-NLS-1$
-        } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, NLS.bind(EditorMessages.editor_export_error_writing, file.getFileName()) + "\n" + ErrorText.describe(e), //$NON-NLS-1$
-                title, JOptionPane.ERROR_MESSAGE);
-        }
+        ChartImages.savePng(this, chart.createImage(getBackground(), ChartImages.getScreenScale(this)), "chart.png"); //$NON-NLS-1$
     }
 }
