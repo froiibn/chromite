@@ -184,6 +184,8 @@ value or the catalog reads it"이다.
 - **무엇이 새로 걸리나.** 그 판단의 시퀀스 규칙([swing-sql-exec-safety.md](swing-sql-exec-safety.md) "시퀀스"): 시퀀스를 진행하거나 값을 정하는 문장
   (`NEXT VALUE FOR`, PostgreSQL·MariaDB `nextval`·`setval`, `이름.NEXTVAL`)이 어느 자리에 있든(목록, `WHERE`, 하위 쿼리, CTE, `VALUES`, `ORDER BY`, 창 함수).
   그 밖에 전에 읽기였던 MariaDB·MySQL 실행형 주석 안의 쓰기(`/*! INSERT INTO t */ SELECT …`)와 SQL Server `DBCC SQLPERF(…, CLEAR)`도 읽기가 아니다.
+  그 판단의 내장 함수 규칙(같은 문서 "내장 함수")으로 다른 세션을 끝내거나 취소하는 함수(`SELECT pg_terminate_backend(pid)`)와 서버 명령과 같은 일을
+  하는 함수를 부르는 문장도 읽기가 아니다. 거절 이유의 문구는 시퀀스를 예로 든다. `killSession` 도구는 이 분류를 거치지 않아 그대로다.
 - **이름으로 허용하는 읽기 명령도 묻는다.** `SHOW`, `DBCC`, `sp_*` 같은 명령은 해석하지 않고 이름으로 읽기가 되지만, 판단은 그 뒤에 묻는다. MariaDB
   `SHOW TABLES WHERE nextval(s) > 0`은 실제로 시퀀스를 진행하고, SQL Server `DBCC SHOW_STATISTICS(…, NEXT VALUE FOR s)`·`EXEC sp_… NEXT VALUE FOR s`·
   `SHOW NEXT VALUE FOR s`도 이제 읽기가 아니다. `EXPLAIN`(ANALYZE 없이)·`DESCRIBE`는 실행하지 않으므로 그 판단처럼 읽기로 남는다.

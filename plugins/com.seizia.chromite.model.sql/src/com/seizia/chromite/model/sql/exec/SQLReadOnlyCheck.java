@@ -99,6 +99,16 @@ import java.util.Set;
  *     {@code $$…$$}). 방언이 따옴표로 쓰지 않는 문자(PostgreSQL의 {@code [})는 코드다. ANALYZE 없는 EXPLAIN·DESCRIBE·DESC는 실행하지
  *     않는다. 글에 보이지 않는 것(프로시저·사용자 함수 호출, {@code EXEC('…')}, {@code sp_sequence_get_range}, {@code DO $$ … $$})은
  *     보낸다(결정 2026-12-02).</li>
+ *     <li>다른 세션을 끝내거나 그 문장을 취소하는 내장 함수, 거절하는 서버 명령과 같은 일을 하는 내장 함수를 부르는 코드가 든 문장은 바꾸는
+ *     문장이다({@link #callsServerFunction}, 사용자 결정 2026-12-14). 서버는 이 함수들을 읽기 전용 트랜잭션에서도 실행한다. 이름은 서버 계열마다
+ *     데이터로 둔다({@link #POSTGRESQL_SERVER_FUNCTIONS}: {@code pg_terminate_backend}·{@code pg_cancel_backend}(KILL), 설정 다시 읽기·로그
+ *     바꾸기, WAL·백업 제어, 승격·복제 슬롯·원점, {@code pg_notify}(NOTIFY), BRIN·GIN 인덱스 정리(VACUUM), {@code pg_import_system_collations}
+ *     (CREATE COLLATION); {@link #MYSQL_SERVER_FUNCTIONS}: 복제 원본 목록(CHANGE REPLICATION SOURCE), redo 로그 보관(BACKUP),
+ *     {@code innodb_set_open_files_limit}(SET GLOBAL)). 시퀀스 규칙과 같은 한 번의 코드 읽기라 모든 자리를 덮고, ANALYZE 없는 EXPLAIN은
+ *     실행하지 않아 보낸다. 이름은 서버가 그 내장 함수로 읽는 곳에서만 판단한다: PostgreSQL 계열(함수 목록에 그 이름이 있는 방언)은 한정하지
+ *     않거나 {@code pg_catalog}로 한정한 호출, MySQL 계열(실행 주석이 있는 방언)은 한정하지 않은 호출(따옴표를 붙여도 같은 함수다). 다른 스키마로
+ *     한정하면 사용자 함수라 보낸다. 잠그기만 하는 함수(advisory lock, {@code GET_LOCK}), 통계만 쓰는 함수({@code pg_stat_reset}), 자기 세션만
+ *     바꾸는 함수({@code set_config}, {@code LAST_INSERT_ID(식)})와 글에 보이지 않는 호출은 보낸다.</li>
  *     <li>머리 말의 선(사용자 결정 2026-12-11): 데이터·개체·데이터베이스나 서버 설정을 바꾸는 문장은 거절하고, 잠그기만 하거나 통계·실행
  *     계획만 쓰는 문장(LOCK, ANALYZE, HANDLER, EXPLAIN PLAN, T-SQL {@code UPDATE STATISTICS})은 보낸다. 세션 설정(SET, USE, ALTER SESSION)도
  *     보낸다. 다른 세션이 보는 서버의 것을 바꾸는 명령(KILL, CHECKPOINT, FLUSH, 복제, 백업·복원, 플러그인, 다른 세션의 준비된 트랜잭션)은
@@ -173,6 +183,10 @@ import java.util.Set;
  *   SQL Server·Oracle 연결에서 시퀀스가 진행됐다({@code INSERT INTO #t SELECT NEXT VALUE FOR s} 포함). 코드는 방언의 나눔
  *   ({@link SQLPartitionScanner})으로 읽고, 의사 열의 예외는 표 자리({@link #getTablePositionNames})에서만. {@link #getExplainedStatementStart}를
  *   {@link #isWritingExplained}에서 떼어 냄(앱 변경 335, docs/chromite/swing-sql-exec-safety.md "시퀀스")
+ * - 2026-12-14 {@link #callsServerFunction}: 다른 세션을 끝내거나 취소하는 내장 함수와 거절하는 서버 명령과 같은 일을 하는 내장 함수를
+ *   부르는 문장을 모든 자리에서 거절. 판단에 함수 규칙이 없어 {@code SELECT pg_terminate_backend(pid)}가 읽기 전용 PostgreSQL 연결에서
+ *   보내져 다른 세션이 끝났다. ANALYZE 없는 EXPLAIN의 판단을 {@link #explainsWithoutRunning}으로 떼어 시퀀스 규칙과 함께 씀(앱 변경 338,
+ *   docs/chromite/swing-sql-exec-safety.md "내장 함수")
  */
 public final class SQLReadOnlyCheck {
 
@@ -303,6 +317,40 @@ public final class SQLReadOnlyCheck {
 
     // The schema of PostgreSQL's built-in functions; a nextval or setval qualified by any other schema is a user function
     private static final String BUILT_IN_FUNCTION_SCHEMA = "PG_CATALOG"; //$NON-NLS-1$
+
+    // PostgreSQL built-in functions that end or cancel another session or do what a refused command does (callsServerFunction,
+    // user decision 2026-12-14). The PostgreSQL family is the dialects that list one of them among their functions
+    private static final Set<String> POSTGRESQL_SERVER_FUNCTIONS = Set.of(
+        // KILL: end another session, or cancel its statement
+        "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", //$NON-NLS-1$ //$NON-NLS-2$
+        // the server's settings and log files (RECONFIGURE, SET GLOBAL, FLUSH LOGS)
+        "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", //$NON-NLS-1$ //$NON-NLS-2$
+        // WAL and backup control (FLUSH, BACKUP)
+        "PG_SWITCH_WAL", "PG_CREATE_RESTORE_POINT", "PG_BACKUP_START", "PG_BACKUP_STOP", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // promotion, recovery and replication slots and origins (the replication commands)
+        "PG_PROMOTE", "PG_WAL_REPLAY_PAUSE", "PG_WAL_REPLAY_RESUME", "PG_CREATE_PHYSICAL_REPLICATION_SLOT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "PG_CREATE_LOGICAL_REPLICATION_SLOT", "PG_DROP_REPLICATION_SLOT", "PG_COPY_PHYSICAL_REPLICATION_SLOT", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "PG_COPY_LOGICAL_REPLICATION_SLOT", "PG_LOGICAL_SLOT_GET_CHANGES", "PG_LOGICAL_SLOT_GET_BINARY_CHANGES", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        "PG_REPLICATION_SLOT_ADVANCE", "PG_SYNC_REPLICATION_SLOTS", "PG_REPLICATION_ORIGIN_CREATE", "PG_REPLICATION_ORIGIN_DROP", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "PG_REPLICATION_ORIGIN_ADVANCE", //$NON-NLS-1$
+        // NOTIFY
+        "PG_NOTIFY", //$NON-NLS-1$
+        // the index maintenance of VACUUM (VACUUM, REINDEX)
+        "BRIN_SUMMARIZE_NEW_VALUES", "BRIN_SUMMARIZE_RANGE", "BRIN_DESUMMARIZE_RANGE", "GIN_CLEAN_PENDING_LIST", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // CREATE COLLATION
+        "PG_IMPORT_SYSTEM_COLLATIONS"); //$NON-NLS-1$
+
+    // MySQL functions of the server itself (loadable functions it registers, performance_schema.user_defined_functions) that
+    // do what a refused command does (callsServerFunction); the MySQL family is the dialects with executable comments
+    private static final Set<String> MYSQL_SERVER_FUNCTIONS = Set.of(
+        // CHANGE REPLICATION SOURCE: the sources of a replication channel
+        "ASYNCHRONOUS_CONNECTION_FAILOVER_ADD_SOURCE", "ASYNCHRONOUS_CONNECTION_FAILOVER_DELETE_SOURCE", //$NON-NLS-1$ //$NON-NLS-2$
+        "ASYNCHRONOUS_CONNECTION_FAILOVER_ADD_MANAGED", "ASYNCHRONOUS_CONNECTION_FAILOVER_DELETE_MANAGED", //$NON-NLS-1$ //$NON-NLS-2$
+        "ASYNCHRONOUS_CONNECTION_FAILOVER_RESET", //$NON-NLS-1$
+        // BACKUP: redo log archiving for a backup
+        "INNODB_REDO_LOG_ARCHIVE_START", "INNODB_REDO_LOG_ARCHIVE_STOP", //$NON-NLS-1$ //$NON-NLS-2$
+        // SET GLOBAL innodb_open_files, which SET refuses
+        "INNODB_SET_OPEN_FILES_LIMIT"); //$NON-NLS-1$
 
     // The heads that show a plan and run the statement after them only with ANALYZE (getExplainedStatementStart). ANALYZE
     // itself is not one: MariaDB ANALYZE runs any statement after it, and after the other servers' ANALYZE comes a table
@@ -568,11 +616,12 @@ public final class SQLReadOnlyCheck {
      * gave no type whose head changes data, objects or settings of the database ({@link #isUntypedWriting}), in the
      * T-SQL family a statement written after the first one without a separator that does ({@link #hasWritingNextStatement}),
      * and the statement after MariaDB {@code SET STATEMENT … FOR} when it does ({@link #hasWritingSetStatementTarget}),
-     * and a statement whose code advances or sets a sequence anywhere in it ({@link #advancesSequence}).
+     * and a statement whose code advances or sets a sequence anywhere in it ({@link #advancesSequence}) or calls a built-in
+     * function that ends or cancels another session or does what a refused command does ({@link #callsServerFunction}).
      * All of them judge the statement as the server runs it ({@link #getExecutedQuery}): the content of a comment the server
      * runs is statement text. In the T-SQL family the statements inside blocks and conditions count too, and a statement
      * that writes only objects of the session ({@link #writesOnlySessionLocal}) is not a change, wherever it stands, unless
-     * it advances a sequence. Statements none of these classify (procedure calls, dynamic SQL, blocks of other dialects,
+     * it advances a sequence or calls such a function. Statements none of these classify (procedure calls, dynamic SQL, blocks of other dialects,
      * statements of other kinds) go to the server, which then decides by the driver's read-only setting: what a called
      * procedure does cannot be seen here.
      */
@@ -580,7 +629,78 @@ public final class SQLReadOnlyCheck {
         SQLQuery executed = getExecutedQuery(dataSource, query);
         return isWritingFirstStatement(dataSource, syntaxManager, executed) || hasWritingNextStatement(dataSource, executed)
             || hasWritingSetStatementTarget(dataSource, syntaxManager, executed)
-            || advancesSequence(dataSource, syntaxManager, executed.getText());
+            || advancesSequence(dataSource, syntaxManager, executed.getText())
+            || callsServerFunction(dataSource, syntaxManager, executed.getText());
+    }
+
+    /**
+     * Whether the code of the statement calls a built-in function that ends or cancels another session, or that does what a
+     * command this check refuses does (user decision 2026-12-14; {@link #POSTGRESQL_SERVER_FUNCTIONS},
+     * {@link #MYSQL_SERVER_FUNCTIONS}): a {@code SELECT} that calls one changes what other sessions see, as KILL, NOTIFY,
+     * CHECKPOINT-like WAL control, replication commands or SET GLOBAL do, and the servers run these functions in a read-only
+     * transaction. Like {@link #advancesSequence} it is one reading of the whole statement's code ({@link #getCodeTokens}),
+     * so it covers every place a call can stand, and EXPLAIN without ANALYZE runs nothing ({@link #explainsWithoutRunning}).
+     * A name counts only where its server reads it as that built-in:
+     * <ul>
+     *     <li>PostgreSQL, in the dialects that list one of the names among their functions: a call, unqualified or qualified
+     *     by {@link #BUILT_IN_FUNCTION_SCHEMA}, the name quoted only in lower case ({@link #isWord}). Another schema names a
+     *     user function. An unqualified name is the built-in unless a schema before {@code pg_catalog} in the search path
+     *     has a function of that name, which the text does not show: it is refused;</li>
+     *     <li>MySQL, in the dialects with executable comments: an unqualified call, quoted or not, in any case (the server
+     *     resolves {@code `name`(…)} to its loadable function too); a qualified name is a stored function. MariaDB has none
+     *     of these functions and calls a stored function of such a name unqualified: it is refused, as the dialect does not
+     *     tell the two servers apart.</li>
+     * </ul>
+     * Functions that only lock, write statistics or set the own session (advisory locks, {@code GET_LOCK},
+     * {@code pg_stat_reset}, {@code set_config}, {@code LAST_INSERT_ID(expr)}) stay sent, and so do calls the text does not
+     * show (procedures, user functions, dynamic SQL; user decision 2026-12-02).
+     */
+    private static boolean callsServerFunction(@NotNull DBPDataSource dataSource, @NotNull SQLSyntaxManager syntaxManager, @NotNull String text) {
+        SQLDialect dialect = syntaxManager.getDialect();
+        boolean mysql = dialect.getExecutableCommentPrefixes().length > 0;
+        Set<String> functions = mysql ? MYSQL_SERVER_FUNCTIONS : POSTGRESQL_SERVER_FUNCTIONS;
+        // Most statements name none of the functions and are not read further
+        if (functions.stream().noneMatch(name -> containsIgnoreCase(text, name)) || !mysql && !listsAnyFunction(dialect, functions)
+            || explainsWithoutRunning(dialect, text)) {
+            return false;
+        }
+        DBPIdentifierCase unquotedCase = dialect.storesUnquotedCase();
+        List<CodeToken> tokens = getCodeTokens(dataSource, syntaxManager, text);
+        for (int k = 0; k + 1 < tokens.size(); k++) {
+            CodeToken token = tokens.get(k);
+            if (!token.name() || tokens.get(k + 1).name() || !tokens.get(k + 1).text().equals("(")) { //$NON-NLS-1$
+                continue;
+            }
+            boolean qualified = isDot(tokens, k - 1);
+            for (String function : functions) {
+                if (mysql ? !qualified && token.text().equalsIgnoreCase(function)
+                    : isWord(token, function, unquotedCase)
+                        && (!qualified || k >= 2 && isWord(tokens.get(k - 2), BUILT_IN_FUNCTION_SCHEMA, unquotedCase))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean listsAnyFunction(@NotNull SQLDialect dialect, @NotNull Set<String> functions) {
+        for (String listed : dialect.getFunctions()) {
+            if (functions.contains(listed.toUpperCase(Locale.ENGLISH))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the statement is EXPLAIN (DESCRIBE, DESC) that only shows a plan and runs nothing (no ANALYZE,
+     * {@link #getExplainedStatementStart}).
+     */
+    private static boolean explainsWithoutRunning(@NotNull SQLDialect dialect, @NotNull String text) {
+        int start = skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
+        int end = wordEnd(text, start);
+        String head = text.substring(start, end).toUpperCase(Locale.ENGLISH);
+        return EXPLAIN_WORDS.contains(head) && getExplainedStatementStart(text, head, end) < 0;
     }
 
     /**
@@ -614,10 +734,7 @@ public final class SQLReadOnlyCheck {
             return false;
         }
         SQLDialect dialect = syntaxManager.getDialect();
-        int start = skipSpaceAndComments(text, dialect.getStatementPrefixLength(text));
-        int end = wordEnd(text, start);
-        String head = text.substring(start, end).toUpperCase(Locale.ENGLISH);
-        if (EXPLAIN_WORDS.contains(head) && getExplainedStatementStart(text, head, end) < 0) {
+        if (explainsWithoutRunning(dialect, text)) {
             return false;
         }
         DBPIdentifierCase unquotedCase = dialect.storesUnquotedCase();

@@ -1480,7 +1480,8 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 - 다른 길(조회 쿼리): SQL Server와 Oracle에서 시퀀스를 진행하는 글은 거절 글, 카탈로그를 읽는 글은 값 1개. 값은 그대로였다.
 - 읽기·쓰기 연결: 네 서버 모두 같은 진행 글이 실행되고 값이 진행됐다.
 - 읽기 전용 PostgreSQL에서 `pg_advisory_lock`·`set_config`·`pg_terminate_backend`는 서버가 실행하고 `lo_unlink`는 서버가 거절한다. MariaDB `GET_LOCK`과
-  `LAST_INSERT_ID(식)`은 실행된다. 앱은 이 함수들을 판단하지 않는다(전·후 같음). SQL Server `DBCC CHECKIDENT … NORESEED`는 값을 읽기만 하고, RESEED와
+  `LAST_INSERT_ID(식)`은 실행된다. 이 변경은 이 함수들을 판단하지 않았다(전·후 같음). `pg_terminate_backend`는 아래 "내장 함수"에서 거절한다.
+  SQL Server `DBCC CHECKIDENT … NORESEED`는 값을 읽기만 하고, RESEED와
   `SET IDENTITY_INSERT`는 전처럼 거절한다.
 - 판단만의 비교(같은 글, 전·후 빌드): 앞 작업들의 줄 모음(머리 표 872줄, 판단 글 483줄, 다른 DB 낱말 99줄, 다른 방언 146줄, SQLite 방언 121줄, 블록 글
   126줄, 감싼 글 1104줄, 다른 방언 블록 9줄, `SELECT … INTO`·Service Broker 72줄, 실행 글 130줄, 세션에만 있는 개체 글 174줄, 별칭 글 28줄, 검토 글 57줄,
@@ -1492,6 +1493,85 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   보내는 글(표 자리의 별칭·표 이름·파생 표·CTE·조인, 바깥 쿼리 별칭을 쓰는 하위 쿼리, 별칭 열을 함수 안 FROM에 쓴 글, 문자열·따옴표 이름·q 문자열·
   `E'…'` 안의 형식, ANALYZE 없는 EXPLAIN·DESCRIBE)은 전·후 모두 보낸다.
 - 시험 시퀀스, 표, 함수, 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
+
+## 내장 함수 (2026-12-14, 앱 변경 338)
+
+읽기 전용 PostgreSQL 연결에서 `SELECT pg_terminate_backend(pid)`를 보냈고, 서버는 읽기 전용 트랜잭션에서도 그것을 실행해 다른 세션이 끝났다. 같은 일의
+문장 꼴(`KILL`)은 이미 거절한다. 판단(`SQLReadOnlyCheck.isWriting`)이 문장 안에서 보는 함수가 시퀀스 함수뿐이라, 그 밖의 함수를 부르는 `SELECT`는 무엇을
+부르든 읽는 문장이었기 때문이다. 사용자 결정(2026-12-14): 다른 세션을 끝내거나 취소하는 내장 함수는 거절하고, 잠그는 함수는 보낸다. 결정 2026-12-11(서버
+명령의 선)과 2026-12-02(글에 보이지 않는 호출은 보냄)는 그대로다.
+
+- **규칙(`SQLReadOnlyCheck.callsServerFunction`).** 코드가 다른 세션을 끝내거나 그 문장을 취소하는 내장 함수, 또는 이 판단이 거절하는 서버 명령과
+  같은 일을 하는 내장 함수를 부르는 문장은 바꾸는 문장이다. 시퀀스 규칙과 같은 자리(`isWriting`)에서 문장 전체의 코드를 한 번 읽는다
+  (`getCodeTokens`, 위 "시퀀스"). 그래서 선택 목록, WHERE, 하위 쿼리, CTE, `VALUES`, `ORDER BY`, `LATERAL`, FROM의 함수, `CREATE TABLE … AS`, 실행 주석
+  안 어디서나 같다. ANALYZE 없는 `EXPLAIN`은 실행하지 않아 보내고(`explainsWithoutRunning`, 시퀀스와 같은 답), `EXPLAIN ANALYZE`는 거절한다.
+- **이름은 서버 계열마다 데이터로 둔다**(`POSTGRESQL_SERVER_FUNCTIONS`, `MYSQL_SERVER_FUNCTIONS`). 서버가 그 이름을 내장 함수로 읽는 곳에서만 판단한다.
+  - PostgreSQL 계열: 함수 목록에 이 이름 가운데 하나가 있는 방언(PostgreSQL과 그 위의 방언). 따옴표 없는 호출과 `pg_catalog.`으로 한정한 호출, 소문자로
+    쓴 따옴표 이름(`"pg_terminate_backend"(…)`)이다. 다른 스키마로 한정하면(`app.pg_terminate_backend(1)`) 사용자 함수라 보낸다. 대문자 따옴표 이름은
+    서버가 다른 이름으로 읽는다(함수 없음).
+  - MySQL 계열: 실행 주석이 있는 방언(MySQL, MariaDB, TiDB). 한정하지 않은 호출이고, 따옴표(`` ` ``)를 붙이거나 대소문자가 달라도 서버는 같은 함수로
+    부른다. 데이터베이스로 한정하면(`db.innodb_set_open_files_limit(…)`) 저장 함수라 보낸다.
+
+  | 서버 | 함수 | 같은 일의 명령·결정 |
+  |---|---|---|
+  | PostgreSQL | `pg_terminate_backend`, `pg_cancel_backend` | `KILL`(다른 세션을 끝내거나 그 문장을 취소, 결정 2026-12-14) |
+  | PostgreSQL | `pg_reload_conf`, `pg_rotate_logfile` | 서버 설정 다시 읽기(`RECONFIGURE`, `SET GLOBAL`), 로그 파일 바꾸기(`FLUSH LOGS`) |
+  | PostgreSQL | `pg_switch_wal`, `pg_create_restore_point`, `pg_backup_start`, `pg_backup_stop` | WAL·백업 제어(`FLUSH`, `BACKUP`) |
+  | PostgreSQL | `pg_promote`, `pg_wal_replay_pause`, `pg_wal_replay_resume`, `pg_create_physical_replication_slot`, `pg_create_logical_replication_slot`, `pg_drop_replication_slot`, `pg_copy_physical_replication_slot`, `pg_copy_logical_replication_slot`, `pg_logical_slot_get_changes`, `pg_logical_slot_get_binary_changes`, `pg_replication_slot_advance`, `pg_sync_replication_slots`, `pg_replication_origin_create`, `pg_replication_origin_drop`, `pg_replication_origin_advance` | 승격과 복제 명령(복제 슬롯·원점을 만들고 지우고 진행) |
+  | PostgreSQL | `pg_notify` | `NOTIFY` |
+  | PostgreSQL | `brin_summarize_new_values`, `brin_summarize_range`, `brin_desummarize_range`, `gin_clean_pending_list` | `VACUUM`이 하는 인덱스 정리(`VACUUM`, `REINDEX`) |
+  | PostgreSQL | `pg_import_system_collations` | `CREATE COLLATION` |
+  | MySQL | `asynchronous_connection_failover_add_source`, `…_delete_source`, `…_add_managed`, `…_delete_managed`, `…_reset` | `CHANGE REPLICATION SOURCE`(복제 채널의 원본 목록) |
+  | MySQL | `innodb_redo_log_archive_start`, `innodb_redo_log_archive_stop` | `BACKUP`(백업을 위한 redo 로그 보관) |
+  | MySQL | `innodb_set_open_files_limit` | `SET GLOBAL innodb_open_files`(`SET`으로는 서버가 받지 않고 이 함수로만 바꾼다) |
+
+  SQL Server와 Oracle에는 이런 내장 함수가 없다. 세션 끝내기는 `KILL`, `ALTER SYSTEM KILL SESSION` 문장이고(이미 거절), 서버 일을 하는 나머지는
+  `sp_*`·`xp_*`·`DBMS_*` 프로시저 호출이라 결정 2026-12-02대로 보낸다. MariaDB에도 없다(함수 플러그인은 `inet_*`·`uuid` 같은 계산 함수뿐).
+- **보내는 것.** 잠그기만 하는 함수(`pg_advisory_lock`·`…_shared`·`…_xact_lock`·`pg_try_advisory_…`·`pg_advisory_unlock…`, `GET_LOCK`, `RELEASE_LOCK`,
+  `RELEASE_ALL_LOCKS`, `IS_FREE_LOCK`), 통계만 쓰는 함수(`pg_stat_reset…`, `pg_stat_clear_snapshot`), 자기 세션만 바꾸는 함수(
+  `set_config`, `pg_sleep`, `pg_export_snapshot`, `LAST_INSERT_ID(식)`, `SLEEP`), 세션 목록 읽기(`pg_stat_activity`, `SHOW PROCESSLIST`,
+  `sys.dm_exec_sessions`, `v$session`), 문자열·주석·`$$…$$` 안의 이름, 같은 이름의 열·별칭, 다른 스키마의 같은 이름 사용자 함수, 호출하지 않은 이름
+  (`'pg_terminate_backend'::regproc`). 안에서 세션을 끝내는 프로시저·사용자 함수(`SELECT 내_함수(pid)`), `DO $$ … $$`, 동적 SQL은 글에 보이지 않아
+  보낸다(알려진 한계, 결정 2026-12-02).
+- **더하지 않은 함수(어느 쪽인지 두 결정으로 정해지지 않거나 서버로 확인하지 못함).**
+  - PostgreSQL `lo_create`·`lo_unlink`·`lo_import` 같은 큰 개체 함수: 데이터를 바꾸지만 서버가 읽기 전용 트랜잭션에서 거절한다("cannot execute lo_create()
+    in a read-only transaction").
+  - PostgreSQL `pg_log_backend_memory_contexts`(다른 세션의 메모리 사용을 서버 로그에만 씀), `pg_logical_emit_message`(논리 디코딩에 메시지를 씀),
+    `pg_log_standby_snapshot`(WAL에 스냅숏 기록), `pg_replication_origin_session_setup`·`pg_replication_origin_xact_setup`(자기 세션·트랜잭션을 원점의
+    재생으로 표시): 거절하는 명령과 같은 일인지 정해지지 않는다.
+  - PostgreSQL 14 이하의 이름 `pg_start_backup`·`pg_stop_backup`, 9.6 이하의 `pg_switch_xlog`·`pg_xlog_replay_pause`: 시험 서버(17)에 없어 확인하지 못했다.
+  - MySQL `innodb_redo_log_archive_flush`, `innodb_redo_log_sharp_checkpoint`, `innodb_redo_log_consumer_register`·`…_unregister`·`…_advance`: 서버가
+    등록한 함수지만 참조 설명서에 없다. Group Replication 플러그인의 `group_replication_*` 함수: 시험 서버에 플러그인이 없다.
+- **두 가지로 읽히는 꼴.**
+  - PostgreSQL에서 한정하지 않은 이름은 검색 경로에서 `pg_catalog`보다 앞에 둔 스키마에 같은 이름 함수가 있으면 그 사용자 함수다
+    (`SET search_path = app, pg_catalog`). 글에 보이지 않으므로 내장 함수로 보아 거절한다.
+  - MariaDB에는 MySQL의 이 함수들이 없어 한정하지 않은 같은 이름은 저장 함수를 부른다. MySQL과 MariaDB가 한 방언이라 거절한다.
+- **다른 것.** Chromite Agent의 읽기 분류는 이 판단(`hasWritingStatement`)을 묻으므로 이런 문장은 에이전트에게도 읽기가 아니다
+  ([ai-agent.md](ai-agent.md) "읽기 판정과 다른 길의 판단"). 에이전트의 `killSession` 도구는 이 판단을 묻지 않는 다른 길이라 바뀌지 않는다. 쿼리 창의
+  위험한 문장 확인(DROP, WHERE 없는 UPDATE·DELETE, TRUNCATE)은 바뀌지 않는다.
+
+### 확인 (앱 변경 338, 2026-12-14)
+
+시험 서버: PostgreSQL 17, MariaDB 11.8, MySQL 8.4, SQL Server 2022, Oracle 23 Free. 끝내거나 취소한 세션은 모두 시험하려고 따로 연 세션이다.
+
+- 서버가 실행하는지: 읽기 전용 트랜잭션(`transaction_read_only = on`)의 PostgreSQL 세션에서 `pg_terminate_backend(따로 연 세션)`는 그 세션을 끝냈고
+  (57P01), `pg_cancel_backend`는 그 세션의 `pg_sleep`을 취소했다(57014, 세션은 남음). `brin_summarize_new_values`·`brin_summarize_range`·
+  `brin_desummarize_range`·`gin_clean_pending_list`·`pg_notify`·`pg_import_system_collations`도 시험 개체에 실행됐다. 서버 전체에 미치는 함수(설정
+  다시 읽기, 로그 바꾸기, WAL·백업, 승격·재생, 복제 슬롯·원점, MySQL의 복제 원본·redo 로그 보관·`innodb_set_open_files_limit`)는 실행하지 않았다. 각
+  서버 설명서와 판단만 본 결과가 근거다.
+- 서버가 이름을 읽는 방식: PostgreSQL에서 다른 스키마로 한정하면 그 스키마의 함수, 대문자 따옴표 이름은 함수 없음, 소문자 따옴표 이름과 대문자로 쓴
+  이름은 내장 함수였다. `EXPLAIN`은 함수를 실행하지 않고 `EXPLAIN ANALYZE`는 실행했다. MySQL은 같은 이름 저장 함수를 만들면 "부르려면 스키마로
+  한정해야 한다"고 알리고, 백틱·대소문자·이름 뒤 공백이 있어도 서버 함수를 불렀다.
+- 판단만 본 줄(앞 변경들의 줄 모음 3,714줄과 이 변경의 232줄, 에이전트 분류 17줄)을 변경 전후 빌드에서 비교했다. 바뀐 줄은 위 목록의 함수를 부르는
+  줄뿐이다: 앞 모음 1줄(`SELECT pg_terminate_backend(0), pg_cancel_backend(0)`), 이 변경의 94줄(보냄 → 거절), 에이전트 분류 6줄(읽기 → 쓰기).
+  위험한 문장 확인 결과는 한 줄도 바뀌지 않았다. 함수 목록 밖의 함수, 다른 스키마·저장 함수, 열·별칭·문자열·주석, ANALYZE 없는 EXPLAIN, 세션 목록
+  읽기, SQL Server·Oracle·SQLite 연결의 같은 글은 보낸다(전·후 같음).
+- 앱에서(읽기 전용 PostgreSQL): 변경 전에는 쿼리 창의 `SELECT pg_terminate_backend(따로 연 세션)`이 보내져(Query Manager에 사용자 문장) 그 세션이
+  끝났고, 에이전트 `runReadOnlySql`도 같은 문장을 실행해 세션을 끝냈다. 변경 뒤에는 쿼리 창(선택 목록, WHERE)과 매개 변수의 조회 쿼리가
+  "읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다."로 거절하고 Query Manager에 사용자 문장이 없으며 그 세션은 살아 있었다. 에이전트
+  `runReadOnlySql`은 INVALID, `getActualPlan`은 READ_ONLY로 거절했다. `pg_advisory_lock`·`pg_advisory_unlock`, ANALYZE 없는 `EXPLAIN`, 세션 목록을 읽는
+  조회 쿼리는 보냈다. 읽기·쓰기 PostgreSQL 연결에서는 쿼리 창의 같은 문장이 그대로 실행되어 따로 연 세션이 끝났고, 에이전트 `runSql`은 쓰기 도구로
+  사용자에게 물었다(전과 같음).
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1764,3 +1844,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트
 - 2026-12-13, 앱 변경 337: Chromite Agent의 읽기 분류가 `hasWritingStatement`를 물어, 이 판단이 바꾸는 문장(시퀀스를 진행하는 `SELECT` 등)은 에이전트에게도
   읽기가 아님(위 "시퀀스"의 "다른 것", [ai-agent.md](ai-agent.md) "읽기 판정과 다른 길의 판단"). 이 판단은 바뀌지 않았다
+- 2026-12-14, 앱 변경 338 내장 함수(`chromite/readonly-session-ending-functions`, 사용자 결정 2026-12-14): `SQLReadOnlyCheck.callsServerFunction`이
+  다른 세션을 끝내거나 취소하는 내장 함수(`pg_terminate_backend`, `pg_cancel_backend`)와 거절하는 서버 명령과 같은 일을 하는 내장 함수(PostgreSQL 설정
+  다시 읽기·WAL·백업·복제·`pg_notify`·BRIN·GIN 정리·`pg_import_system_collations`, MySQL 복제 원본·redo 로그 보관·`innodb_set_open_files_limit`)를 부르는
+  문장을 모든 자리에서 바꾸는 문장으로 봄. 이름은 서버가 그 내장 함수로 읽는 곳에서만 판단. 전에는 읽기 전용 PostgreSQL에서 `SELECT
+  pg_terminate_backend(pid)`가 보내져 다른 세션이 끝났다. 위 "내장 함수". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(PostgreSQL 계열과
+  MySQL·MariaDB 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인 내보내기, 시작 쿼리,
+  테이블 필터, 대시보드 차트, Chromite Agent의 읽기 분류
