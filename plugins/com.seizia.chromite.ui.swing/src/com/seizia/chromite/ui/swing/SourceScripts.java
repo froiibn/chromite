@@ -138,8 +138,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *     같은 이름을 덮어쓰는 {@code OR REPLACE}를 쓰지 않고(이름 확인은 폴더 안만 본다), 트리거 본문은 아무것도 바꾸지 않으며,
  *     뷰의 트리거(INSTEAD OF, 빈 본문이면 행을 버림)는 만들지 않는다. 표를 고를 수 없는 스키마 수준 트리거 폴더는 자리 표시 이름의
  *     표를 쓰므로 고치지 않고 실행하면 실패한다.
- *     Altibase 계열(Altibase, ShardSphere: 같은 {@link AltibaseDataSource})은 프로시저·함수·타입세트·시퀀스 틀만 있다({@link #ALTIBASE_KINDS}).
- *     이 계열의 루틴·타입세트는 이름 공간 하나를 함께 쓰므로 루틴 틀도 {@code OR REPLACE}를 쓰지 않는다. 틀은 모델의 객체 관리자가
+ *     Altibase 계열({@link AltibaseDataSource})은 프로시저·함수·타입세트·시퀀스 틀만 있다({@link #ALTIBASE_KINDS}). 루틴 틀도 다른 방언처럼
+ *     {@code OR REPLACE}를 쓰지 않는다(이 계열의 프로시저와 함수는 이름 공간 하나를 함께 쓴다). 틀은 모델의 객체 관리자가
  *     만들 수 있다고 할 때만 준다({@link #isOffered}): 모델이 만들지 못한다고 하는 종류에 틀을 열지 않는다.</li>
  *     <li>실행 뒤 새로 고침: Modify는 객체 노드를, New는 폴더 노드를 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer가
  *     모델 이벤트로 트리에 반영). 폴더를 다시 읽으면 모델이 폴더의 부모(스키마)를 다시 읽는다(Object Explorer의 새로 고침과 같음).</li>
@@ -222,7 +222,7 @@ final class SourceScripts {
         POSTGRESQL,
         MYSQL,
         ORACLE,
-        /** Altibase and ShardSphere connections (both are {@link AltibaseDataSource}). */
+        /** Altibase-family connections ({@link AltibaseDataSource}). */
         ALTIBASE
     }
 
@@ -663,7 +663,7 @@ final class SourceScripts {
                     + "    RETURN P_PARAM1;\nEND " + quotedName + ";\n";
                 default -> throw new IllegalArgumentException(kind.name());
             };
-            // No OR REPLACE: procedures, functions and typesets share one namespace, and the name check sees the folder only
+            // No OR REPLACE, as in the other dialects: the name check sees the folder only (procedures and functions share one namespace)
             case ALTIBASE -> switch (kind) {
                 case PROCEDURE -> "CREATE PROCEDURE " + qualifiedName + "(P_PARAM1 IN INTEGER)\nAS\nBEGIN\n    NULL;\nEND;\n";
                 case FUNCTION -> "CREATE FUNCTION " + qualifiedName + "(P_PARAM1 IN INTEGER)\nRETURN INTEGER\nAS\nBEGIN\n"

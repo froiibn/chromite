@@ -349,9 +349,10 @@ SWT의 Altibase 구성기(`AltibaseProcedureConfigurator`, `AltibaseTypesetConfi
   종류에 쿼리 창을 열지 않기 위해서다. 프로시저·함수(`AltibaseProcedureManager`)와 타입세트(`AltibaseTypesetManager`)는 처음부터 허락했다.
 - **시퀀스:** `AltibaseSequenceManager`는 만들기 문장을 다 가지고 있는데(`AltibaseSequence.buildStatement`) 부모 `GenericSequenceManager`의
   거절을 이어받고 있었다. 그래서 SWT에서도 New Sequence 구성기가 메뉴에 나오지 않았다. 이 계열 스키마에서 만들 수 있다고 답하게 고쳤다.
-- **`OR REPLACE`를 쓰지 않음:** 이 계열의 프로시저·함수·타입세트는 이름 공간 하나를 함께 쓴다. 틀의 이름 확인은 그 폴더만 보므로, 함수와 같은 이름의
-  프로시저 틀을 `OR REPLACE`로 실행하면 다른 종류의 객체를 덮어쓸 수 있다. 서버는 이름이 겹치면 `CREATE`를 거절한다(Altibase 7.3에서
-  "Duplicate procedure or function name"). SWT 구성기는 `CREATE OR REPLACE`였다.
+- **`OR REPLACE`를 쓰지 않음:** 다른 방언의 틀과 같다(위 "설계 결정과 이유"의 틀 규칙: 이름 확인은 그 폴더만 본다). SWT 구성기는 `CREATE OR REPLACE`였다.
+  이 계열의 프로시저와 함수는 이름 공간 하나를 함께 쓴다. Altibase 7.3에서 함수 `CHR_357_N`을 만든 뒤 같은 이름으로 실행한 결과:
+  `CREATE PROCEDURE …`는 "Duplicate procedure or function name", `CREATE OR REPLACE PROCEDURE …`는 "The name is already used by an
+  existing object."로 거절했고 함수는 그대로 남았다. 타입세트와의 이름 겹침은 확인하지 않았다.
 - **타입세트 폴더:** 타입세트는 모델에서 프로시저(`DBSProcedure`)라, 루틴 폴더의 New Procedure…·New Function…에서 뺐다. 이 폴더는 New Typeset…만 있다.
 - **문장 나누기:** 틀은 문장마다 `;`로 끝난다. 쿼리 창의 Altibase 나누기 규칙(블록 머리, 줄 하나의 `/`)은 바꾸지 않았다.
 - **서버 확장 폴더:** 종류(type)가 없는 폴더라 이 틀과 관계없다([altibase.md](altibase.md) "확장 객체의 명령 자리").
