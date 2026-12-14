@@ -16,13 +16,17 @@
 
 | 구역 | 행 | 있음 | 일부 | 없음 | 의도적 제외 | 조용히 끊김 |
 |---|---|---|---|---|---|---|
-| PostgreSQL (`ext.postgresql.ui`, `ext.postgresql.debug.ui`) | 29 | 20 | 5 | 4 | 0 | 0 |
+| PostgreSQL (`ext.postgresql.ui`, `ext.postgresql.debug.ui`) | 29 | 22 | 3 | 4 | 0 | 0 |
 | SQL Server (`ext.mssql.ui`) | 14 | 13 | 1 | 0 | 0 | 0 |
-| MySQL/MariaDB (`ext.mysql.ui`) | 19 | 17 | 2 | 0 | 0 | 0 |
+| MySQL/MariaDB (`ext.mysql.ui`) | 19 | 18 | 1 | 0 | 0 | 0 |
 | Oracle (`ext.oracle.ui`) | 24 | 23 | 0 | 0 | 1 | 0 |
 | Altibase (`ext.altibase.ui`) | 9 | 8 | 0 | 1 | 0 | 0 |
 | 나머지 26개 번들 (+ 끊김 3행) | 29 | 15 | 12 | 2 | 0 | 0 |
-| **합계** | **124** | **96** | **20** | **7** | **1** | **0** |
+| **합계** | **124** | **99** | **17** | **7** | **1** | **0** |
+
+2026-12-15 다시 셈(앱 변경 353, `command` `736a275bb0` 기준): 일부·없음 행과 비고에 남은 것이 있는 있음 행을 지금 코드와 다시 대조했다. 상태가 바뀐 행은 없고
+근거·비고만 고쳤다(P7, S9, M12, O8, A8, §7 generic·h2·sqlite). 위 수는 아래 표의 상태 칸으로 다시 센 것이다. 바로 전 표(있음 96, 일부 20, 없음 7)는
+병합 때 바뀐 행 셋(PostgreSQL 2, MySQL/MariaDB 1, 모두 일부 → 있음)이 빠진 수였다.
 
 2026-11-08 다시 셈(devel #165 기준, 모든 행을 코드와 다시 대조): 위 수는 아래 표의 지금 상태 칸으로 센 것이다("수정함"·고침은 있음으로 셈).
 그 전 표는 바뀐 행을 반영하지 않은 수였다. 조사 당시 수는 있음 41, 일부 31, 없음 46, 의도적 제외 1, 조용히 끊김 5였다.
@@ -59,7 +63,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | P4 | PgPass 인증 + pgpass 호스트 이름 바꾸기 | `PostgreAuthPgPassConfigurator` | 있음 | `ConnectionAuthExtras`([swing-conn-advanced.md](../swing-conn-advanced.md) 21, 69행) | 낮음 | |
 | P5 | SSL(인증서·키·모드·factory·프록시 서비스) | `PostgreSSLConfigurator` | 일부 | `SslHandlerPanel`(swing-conn-advanced.md 136행) | 낮음 | SSL factory는 목록 대신 직접 입력. "Use proxy service"(`sslProxyServer`): SWT도 숨긴 칸(`PostgreSSLConfigurator.ENABLE_PROXY = false`)이고 켜면 모델이 SSL 설정을 하나도 넘기지 않는다(`initProxySSL` 비어 있음). 2026-11-08: 저장된 값이 켜져 있을 때만 확인란을 보여 끌 수 있게 함([swing-conn-advanced.md](../swing-conn-advanced.md) "SSL") |
 | P6 | 로컬 클라이언트(pg_dump 위치) 선택 | `PostgreConnectionPageAdvanced`의 `ClientHomesSelector` | 있음 | `NativeBackupRestoreDialog.loadClients`·`browseClient`(swing-backup-restore.md 37행 표), 2026-11-08 연결 편집기 연결 속성의 로컬 클라이언트([swing-database-tasks.md](../swing-database-tasks.md)) | 낮음 | 연결 화면(공통 탭)과 백업 대화상자 둘 다에서 고른다 |
-| P7 | 전역 환경설정 "PostgreSQL" 페이지(위 P2·P3 항목의 전역 기본값) | `PrefPagePostgreSQL`, `PostgrePreferencesInitializer` | 없음 | `OptionsDialog.java:178-180`(일반·편집기·색 탭뿐) | 낮음 | 연결마다 표로 바꿀 수는 있다. 2026-11-08 다시 확인: 그대로. DB별 Options 페이지는 Oracle·Altibase·CUBRID·Mimer SQL뿐(`OptionsDialog.java`:135) |
+| P7 | 전역 환경설정 "PostgreSQL" 페이지(위 P2·P3 항목의 전역 기본값) | `PrefPagePostgreSQL`, `PostgrePreferencesInitializer` | 없음 | `OptionsDialog.java:178-180`(일반·편집기·색 탭뿐) | 낮음 | 연결마다 표로 바꿀 수는 있다. 2026-11-08 다시 확인: 그대로. DB별 Options 페이지는 Oracle·Altibase·CUBRID·Mimer SQL뿐(2026-12-15 다시 확인: 그대로, `OptionsDialog.java`:320). 전역 값 가운데 모델이 지금 읽는 것은 `$$` 처리 기본값뿐이다(`PostgreDialect.java`:1350). 나머지는 SWT에서도 새 연결 화면의 기본값으로만 쓰였다 |
 | P8 | 세션 관리자(유휴 보기, Terminate, Cancel query) | `PostgreSessionEditor` | 있음 | `SessionManagerPanel` + `PostgreActivitySessionManager`(swing-admin-tools.md 124행) | 높음 | Swing이 대기·막는 세션·트랜잭션 경과를 더함 |
 | P9 | 잠금 관리자 | `PostgreLockEditor` | 있음 | `LockManagerPanel` + `PostgreBlockingLockManager`(swing-admin-tools.md 153행) | 높음 | |
 | P10 | 사용 권한 탭(역할의 권한, 테이블·열·함수·스키마의 권한) | `RolePermissionsEditor`, `ObjectPermissionsEditor`, `PostgresPermissionsEditor` | 있음 | `PrincipalPropertiesDialog`(사용 권한·기본 권한 탭), `ObjectPermissionsDialog`(열 노드 포함), `PostgreSecurityDialect`(DATABASE·SCHEMA·열·기본 권한) | 중간 | 2026-11-08 `chromite/privileges-replication`: 열 권한, ALTER DEFAULT PRIVILEGES([swing-security.md](../swing-security.md) "열 권한과 기본 권한") |
@@ -95,7 +99,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | S6 | SSL(키 저장소, 비밀번호, 인증서 호스트 이름) | `SQLServerSSLConfigurator` | 있음 | `SslHandlerPanel`(swing-conn-advanced.md 138행) | 중간 | |
 | S7 | 세션 관리자(Only connections, Kill) | `SQLServerSessionEditor` | 있음 | `SessionManagerPanel`(swing-admin-tools.md 125행) | 높음 | Swing이 잠금 탭을 새로 더함(SWT에 없었음) |
 | S8 | Source / Definition / DDL 탭 | `SQLServerSourceViewEditor` | 일부 | View DDL, Modify → 쿼리 창(swing-source-editor.md 53행) | 중간 | 제자리 편집 없음 |
-| S9 | 새 데이터베이스 | `SQLServerCreateDatabaseDialog`, `SQLServerDatabaseConfigurator` | 있음(2026-11-08) | Databases 폴더의 New Database…(`NewObjectDialogs.askSqlServerDatabase`): 이름·소유자·정렬 규칙·복구 모델 → 미리 보기 → 실행(자동 커밋, `CREATE DATABASE` 뒤 `ALTER DATABASE … COLLATE`, `ALTER AUTHORIZATION`, `SET RECOVERY`). [swing-create-objects.md](../swing-create-objects.md) | 중간 | 조사 당시: 없음. SWT는 이름만. 파일·파일 그룹 페이지는 없음 |
+| S9 | 새 데이터베이스 | `SQLServerCreateDatabaseDialog`, `SQLServerDatabaseConfigurator` | 있음(2026-11-08) | Databases 폴더의 New Database…(`NewObjectDialogs.askSqlServerDatabase`): 이름·소유자·정렬 규칙·복구 모델 → 미리 보기 → 실행(자동 커밋, `CREATE DATABASE` 뒤 `ALTER DATABASE … COLLATE`, `ALTER AUTHORIZATION`, `SET RECOVERY`). [swing-create-objects.md](../swing-create-objects.md) | 중간 | 조사 당시: 없음. SWT는 이름만. 새 데이터베이스 대화상자에 파일·파일 그룹 페이지는 없고, 만든 뒤 Storage 폴더에서 파일·파일 그룹을 더한다(2026-11-15, [mssql-storage.md](../mssql-storage.md)) |
 | S10 | 새 로그인 | `SQLServerLoginConfigurator`(이름·암호) | 있음 | 로그인 - 신규(`PrincipalPropertiesDialog`, swing-security.md 75행) | 중간 | Swing이 더 넓음(서버 역할, 사용자 매핑) |
 | S11 | 열·고유 키·외래 키·인덱스·CHECK 제약 | `SQLServer{Column,UniqueKey,ForeignKey,Index,CheckConstraint}Configurator` | 있음 | `design/SQLServerTableDesignerDriver`(CHECK 포함, `:43-66`) | 중간 | |
 | S12 | 프로시저 만들기(SQL Server, Sybase generic) | `SQLServerProcedureConfigurator`, `SQLServerGenericProcedureConfigurator` | 있음 | New Procedure/Function(`SourceScripts`, SQL Server 템플릿) | 중간 | Sybase generic 템플릿 없음 |
@@ -117,7 +121,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | M9 | 트리거 만들기 | `MySQLTriggerConfigurator` | 있음(2026-11-08) | 테이블·데이터베이스의 Triggers 폴더 New Trigger…: `DELIMITER` 사이의 CREATE TRIGGER 틀을 쿼리 창에(`SourceScripts.getTemplateKind`). [swing-create-objects.md](../swing-create-objects.md) | 중간 | 조사 당시: 없음 |
 | M10 | 이벤트 만들기 | `MySQLEventConfigurator` | 있음 | `MySQLEventDialog`(swing-job-schedulers.md 14행) | 낮음 | Swing이 사용/사용 안 함·스케줄러 상태를 더함 |
 | M11 | 시퀀스 만들기(MariaDB) | `MySQLSequenceConfigurator` | 있음(2026-11-08) | Sequences 폴더 New Sequence…: CREATE SEQUENCE 틀. MariaDB 패키지(Packages 폴더 New Package…)도 같은 길. [swing-create-objects.md](../swing-create-objects.md) | 낮음 | 조사 당시: 없음 |
-| M12 | Source 탭, 패키지 본문(MariaDB Oracle 모드) | `MySQLSourceViewEditor`, `MySQLPackageBodyEditor` | 일부 | View DDL, Modify(swing-source-editor.md 53행) | 낮음 | |
+| M12 | Source 탭, 패키지 본문(MariaDB Oracle 모드) | `MySQLSourceViewEditor`, `MySQLPackageBodyEditor` | 일부 | View DDL, Modify(swing-source-editor.md 53행) | 낮음 | 2026-12-15 다시 확인: 프로시저·함수·뷰·트리거는 Modify로 고친다. MariaDB 패키지는 View DDL이 명세만 보이고(`MySQLPackage.getObjectDefinitionText`, `:118-124`, `SHOW CREATE PACKAGE`) 본문(`getExtendedDefinitionText`, `:134-140`)은 보이지 않는다. 객체 관리자가 없어 Modify도 꺼진다([swing-source-editor.md](../swing-source-editor.md) "확인하지 못한 것") |
 | M13 | 내보내기(mysqldump) | 도구 `MySQLToolExport`, `MySQLExportWizard*` | 있음 | `NativeBackupRestoreDialog`. 2026-11-08 (`chromite/native-backup-advanced`) 개체 페이지의 테이블·뷰 고르기, `--compress`, 도구 계정, 추가 인수(swing-backup-restore.md "고급 백업·복원") | 중간 | 조사 당시: 일부(테이블 고르기 없음). 여러 데이터베이스를 한 번에 고르기는 없음 |
 | M14 | 가져오기(mysql로 덤프 복원) | 도구 `MySQLToolImport` | 있음 | `NativeBackupRestoreDialog` | 중간 | |
 | M15 | mysql로 스크립트 실행 + 편집기 네이티브 실행(`sql.executors`) | `MySQLScriptExecuteWizard`, `MySQLScriptExecutor` | 있음(2026-11-08) | 같은 메뉴, 작업 `mysqlScriptExecute`(MariaDB 11.8 클라이언트로 확인, [swing-database-tasks.md](../swing-database-tasks.md)). 조사 당시: 일부 | 낮음 | 조사 당시 근거: 복원이 `MySQLScriptExecuteHandler`로 파일 실행(`NativeBackupRestoreDialog.java:29-30, 516`). 편집기 연동 없음 |
@@ -137,7 +141,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | O5 | 세션 NLS: 언어, 지역, 날짜·타임스탬프 형식, 길이 의미(BYTE/CHAR), 통화 | `OracleConnectionExtraPage:103-122` | 있음(2026-11-08) | 연결 대화상자 Options의 세션 설정 탭(`ConnectionDriverFields` Oracle, swing-conn-advanced.md "Oracle 세션 설정") | 중간 | 조사 당시: 없음(6개 키가 `<provider-properties>`에 없어 저장값이 보이지 않게 적용됨) |
 | O6 | 메타데이터 옵션: 옵티마이저 힌트, RULE 힌트, 단순 제약 질의, 다른 테이블 질의, DBA 뷰 쓰기·항상 DBA 보기, SYS 스키마, 빈 스키마 숨김, 한 스키마만, DATE를 날짜로, 동의어에서 찾기, OS 사용자 | `OracleConnectionExtraPage` | 있음 | 모두 선언(`ext.oracle/plugin.xml` provider-properties) → 표 | 낮음 | |
 | O7 | 메타데이터 옵션: 열 주석 읽기, 시퀀스에서 찾기, 옵티마이저 버전 | `OracleConnectionExtraPage:138-171` | **있음** (2026-11-08, `chromite/p4-connection-fields`: 세 키를 Performance 묶음에 선언 → 표, 옵티마이저 버전은 SWT 목록 콤보). 조사 당시: 없음 | 키 미선언. 모델 `OracleSchema.java:151`, `:813`, `OracleDataSource.java:396` | 낮음 | |
-| O8 | 전역·연결별 "Oracle" 환경설정(PLAN_TABLE 이름, ROWID 사용, DBMS_OUTPUT 켜기, 모든 동의어 읽기, 스크립트 escape 처리 끄기) | `PrefPageOracle`(preferencePages + propertyPages) | **있음** (2026-11-07, Options &gt; Oracle: PLAN_TABLE, ROWID, DBMS_OUTPUT, 모든 동의어, escape 처리(`OracleOptionsPage.java`:61-65, 101-121), 2026-11-08 연결별 값(`ConnectionSettingsOverrides.java`:73-74), [swing-options.md](../swing-options.md)). 조사 당시: 없음 | `OptionsDialog.java:178-180` | 낮음 | 기본값은 모델 쪽 `OraclePreferencesInitializer`가 그대로 넣는다(UI 번들의 같은 초기화가 지워져도 값 같음). K1을 끌 방법도 없다 |
+| O8 | 전역·연결별 "Oracle" 환경설정(PLAN_TABLE 이름, ROWID 사용, DBMS_OUTPUT 켜기, 모든 동의어 읽기, 스크립트 escape 처리 끄기) | `PrefPageOracle`(preferencePages + propertyPages) | **있음** (2026-11-07, Options &gt; Oracle: PLAN_TABLE, ROWID, DBMS_OUTPUT, 모든 동의어, escape 처리(`OracleOptionsPage.java`:61-65, 101-121), 2026-11-08 연결별 값(`ConnectionSettingsOverrides.java`:73-74), [swing-options.md](../swing-options.md)). 조사 당시: 없음 | `OptionsDialog.java:178-180` | 낮음 | 기본값은 모델 쪽 `OraclePreferencesInitializer`가 그대로 넣는다(UI 번들의 같은 초기화가 지워져도 값 같음). 조사 당시에는 K1을 끌 방법이 없었다. 지금은 같은 페이지의 DBMS_OUTPUT 확인란(`OracleOptionsPage.java`:64, :102-103)으로 끈다 |
 | O9 | 세션 관리자(Kill, Disconnect, 백그라운드·비활성 보기) | `OracleSessionEditor` | 있음 | `OracleActivitySessionManager`(swing-admin-tools.md 127행) | 높음 | 2026-11-08 SWT에 없던 Cancel Query(18c+, `ALTER SYSTEM CANCEL SQL`)와 RAC 세션 번호(`@INST_ID`) 더함(swing-admin-tools.md "Oracle RAC와 쿼리 취소") |
 | O10 | 잠금 관리자 | `OracleLockEditor` | 있음 | `OracleBlockingLockManager`(swing-admin-tools.md 154행) | 높음 | 2026-11-08 RAC(인스턴스 2개 이상)는 `GV$`로 모든 인스턴스를 읽음 |
 | O11 | Compile 명령(탐색기에서 고른 PL/SQL 객체 컴파일, 오류 목록, 편집기의 오류 줄로 이동) | 명령 `ext.oracle.code.compile` → `CompileHandler`, `OracleCompilerDialog` | 있음(2026-11-08) | Object Explorer "Compile"(`ObjectMaintenanceActions` COMPILE, 모델 `getCompileActions`), `CompileErrorsDialog`(`ALL_ERRORS`, Go to Error → Modify 창의 오류 줄), [swing-routines.md](../swing-routines.md) | 중간 | 조사 당시: 일부(Maintenance의 무효 개체만, 노드에서 컴파일 불가) |
@@ -168,7 +172,7 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 | A5 | 구체화된 뷰 새로 고침, TRUNCATE | `AltibaseToolMViewRefresh`, `AltibaseToolTableTruncate` | 있음(2026-11-08) | 유지 관리 명령(`ObjectMaintenanceActions`)이 모델 도구의 문장을 씀, [swing-routines.md](../swing-routines.md) | 중간 | 조사 당시: 없음 |
 | A6 | 뷰·프로시저·패키지 컴파일 | `AltibaseToolViewCompile/ProcedureCompile/PackageCompile` | 있음(2026-11-08) | Object Explorer "Compile"(모델 도구의 문장, 오류는 문장 오류로 보임), [swing-routines.md](../swing-routines.md) | 중간 | 조사 당시: 없음 |
 | A7 | 복제 시작·중지 | `AltibaseToolReplicationStart/Stop` | 있음 | `ObjectMaintenanceActions`·`ObjectMaintenanceCommands`(복제 노드의 시작·중지·동기화), `AltibaseReplicationDialect`(Activity Monitor 복제 탭) | 중간 | 2026-11-08 `chromite/privileges-replication`([altibase.md](../altibase.md) "복제 시작·중지·동기화"). 시험 서버는 복제가 꺼져 있어 명령은 문으로만 확인 |
-| A8 | 프로시저·Typeset·시퀀스 만들기 | `Altibase{Procedure,Typeset,Sequence}Configurator`, `CreateTypesetPage` | 없음 | `SourceScripts` 템플릿 방언은 SQL Server·PostgreSQL·MySQL·Oracle뿐(`SourceScripts.java` 434-440행 부근) | 낮음 | 2026-11-08 다시 확인: 그대로(`SourceScripts.getDialect`는 4개 방언, `AltibaseSequenceManager`는 만들기를 허용하지 않음) |
+| A8 | 프로시저·Typeset·시퀀스 만들기 | `Altibase{Procedure,Typeset,Sequence}Configurator`, `CreateTypesetPage` | 없음 | `SourceScripts` 템플릿 방언은 SQL Server·PostgreSQL·MySQL·Oracle뿐(`SourceScripts.java` 434-440행 부근) | 낮음 | 2026-11-08 다시 확인: 그대로(`SourceScripts.getDialect`는 4개 방언, `AltibaseSequenceManager`는 만들기를 허용하지 않음). 2026-12-15 다시 확인: 그대로. 틀 방언은 `SourceScripts.java`:627-638, 이름만 길은 루틴을 뺀다(`NewObjectCommands.java`:246-254), 시퀀스는 `GenericSequenceManager.java`:51-53이 거절한다. 서버 확장의 틀 자리(`AltibaseObjectTemplates`)는 ShardSphere 스트림 폴더만 쓴다 |
 | A9 | 패키지 선언 소스 보기 | `databaseEditor` `source.declaration` → `SQLSourceViewer` | 있음 | View DDL(`DdlViewerPanel`) | 낮음 | Swing이 저장 방식 색을 더함(altibase.md) |
 
 ## 6. DB별 연결 설정: 범용 Swing 화면에서 잃은 것과 "공급자 속성이라 여전히 동작하는가"
@@ -215,8 +219,8 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 | `ext.exasol.ui` | 연결(백업 호스트, 암호화), 사용자·역할·스키마·소비자 그룹·우선순위 그룹·PK/FK/인덱스 대화상자, 세션·잠금 편집기, 테이블 가져오기·내보내기 도구 | 일부 | 연결 키 선언 → 표, 세션은 어댑터로 나옴. 잠금은 모델 `ExasolLockManager`가 있으나 연결 안 됨(A2와 같은 이유). 사용자: Users 폴더의 New User…가 이름과 암호(가림, 필수)를 받음(2026-11-08, swing-create-objects.md "새 사용자의 암호"; SWT 대화상자의 LDAP·Kerberos·설명은 없음). CONNECTION은 연결 문자열이 필수라 이름만 길(New Connection…)에서 뺌(2026-11-08, 전에는 NullPointerException, [password-handling.md](../password-handling.md)). 나머지 없음 | 낮음 | |
 | `ext.firebird.ui` | 연결, 내장(embedded) 연결 페이지(네이티브 라이브러리 경로) | **있음** (2026-11-08) | Firebird Embedded 주 양식에 Native library folder(공급자 속성 `nativeLibraryPath`, 폴더 고르기). 조사 당시: 일부(`nativeLibraryPath` 미선언) | 낮음 | |
 | `ext.gaussdb.ui` | 연결, 새 DB, 함수·프로시저·패키지 만들기, 패키지 선언·본문 편집기 | 일부 | 연결은 범용, 나머지 없음 | 낮음 | 2026-11-08 다시 확인: `GaussDBDataSource`가 `PostgreDataSource`를 이어받아 PostgreSQL New Database 대화상자와 New Function/Procedure 틀이 적용됨(`NewObjectDialogs`, `SourceScripts`, 코드 경로만). 패키지는 `DBSPackage`가 아니라 이름만 묻는 New로 떨어지고(문장 미확인), 패키지 선언·본문 편집기는 없음 |
-| `ext.generic.ui` | 범용 연결 화면, MS Access 파일 처리기, PK·FK·인덱스 만들기, 소스 보기 | 일부 | 연결·View DDL 있음. 디자이너의 인덱스·FK는 Generic 미지원(swing-table-designer.md 124행), 파일 처리기 없음 | 낮음 | |
-| `ext.h2.ui` | 환경설정 "H2"(허용 Java 클래스 목록, 보안) | 없음 | `OptionsDialog`에 없음 | 낮음 | |
+| `ext.generic.ui` | 범용 연결 화면, MS Access 파일 처리기, PK·FK·인덱스 만들기, 소스 보기 | 일부 | 연결·View DDL 있음. 디자이너의 인덱스·FK는 Generic 미지원(swing-table-designer.md 124행), 파일 처리기 없음 | 낮음 | 2026-12-15 다시 확인: 그대로. 디자이너 어댑터는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle 넷뿐이라(`design/`, [swing-table-designer.md](../swing-table-designer.md) "드라이버별 부분은 어댑터로") Generic을 이어받는 SQLite·Altibase 계열·H2·DuckDB에서도 인덱스·외래 키 추가 단추가 꺼진다. PK·UK는 된다 |
+| `ext.h2.ui` | 환경설정 "H2"(허용 Java 클래스 목록, 보안) | 없음 | `OptionsDialog`에 없음 | 낮음 | 2026-12-15 다시 확인: 그대로. 내장 H2에서 Java 소스 별칭·트리거를 막을 때 모델 오류 글이 "Preferences > Drivers > H2"로 안내하는데(`H2ConnectionImpl.java`:73-81) 그런 화면이 없어 허용 목록을 바꿀 길이 없다(모델 `H2Utils.setUserAllowedClasses`는 있음) |
 | ↳ H2 초기화 스크립트 확인 | (`core`의 `UIServiceConnectionInitImpl`) | 있음 (2026-11-08. 조사 당시: 조용히 끊김) | K4 | 낮음 | 수정함 |
 | `ext.hana.ui` | 연결(에디션, 인스턴스 번호) | **있음** (2026-11-08) | 주 양식 Edition·Instance number·Tenant database. 모델은 `edition`·`instanceNumber`를 읽지 않으므로(표의 Instance Number 줄은 효과가 없었다) 대화상자가 SWT처럼 포트와 드라이버 속성 `databaseName`을 정한다. 만료 암호 변경·라이선스 입력 창은 `SwingPlatformUI`가 구현(`:360`, `:433`). 조사 당시: 일부 | 낮음 | |
 | `ext.iotdb.ui` | 연결, 사용자 관리자(UI 번들의 objectManager)·사용자 편집기·권한 | 없음 | Swing 보안 방언은 3개 DB뿐 | 낮음 | |
@@ -225,7 +229,7 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 | `ext.oceanbase.ui` | 연결 화면(서버=테넌트, DB) | 있음 | 범용 양식의 서버·DB 칸 | 낮음 | |
 | `ext.snowflake.ui` | 연결(창고, 스키마) + 고급(`ddString`) + 인증(authenticator, 역할) | **있음** (2026-11-08) | 주 양식 Warehouse·Schema(모델이 먼저 읽는 서버 이름·`@chromite-schema@`를 보임), 인증 칸 Role·Authenticator(인증 속성), `ddString`은 표. Test 뒤 DB·창고·스키마 목록 채우기는 없음. 조사 당시: 일부 | 낮음 | |
 | `ext.spanner.ui` | 연결, 인증(개인 키 경로) | 일부 | 2026-11-08: 인증 칸 Key file(`PvtKeyPath`). 남은 것: 드라이버 예시 URL에 자리 표시가 없어 Project·Instance·Database 칸 대신 JDBC URL만 입력(`main-properties` 미사용) | 낮음 | |
-| `ext.sqlite.ui` | 연결, DB 파일 처리기, 확장 불러오기 승인·오류 동작, LibSQL 토큰, 값 편집기 | 일부 | 파일 연결·LibSQL Token 있음(swing-frontend.md 1431행). 파일 처리기·값 편집기 없음 | 낮음 | |
+| `ext.sqlite.ui` | 연결, DB 파일 처리기, 확장 불러오기 승인·오류 동작, LibSQL 토큰, 값 편집기 | 일부 | 파일 연결·LibSQL Token 있음(swing-frontend.md 1431행). 파일 처리기·값 편집기 없음 | 낮음 | 2026-12-15 다시 확인: SWT 값 관리자(`SQLiteValueManager`)는 BINARY·CONTENT 값을 내용 편집기로 보내는 일만 했는데, Swing 결과 표가 같은 기준(데이터 종류)으로 값 전체 편집으로 보낸다(`ResultSetEditModel.java`:543-556). 남은 것: DB 파일 처리기, 확장 오류의 "확장 설정" 동작(K5) |
 | ↳ SQLite 확장 불러오기 승인 | `SQLiteExtensionConfirmationImpl`(`com.seizia.chromite.service`) | 있음 (2026-11-08. 조사 당시: 조용히 끊김) | K5 | 낮음 | 수정함. 오류 결과의 "확장 설정" 동작은 없음 |
 | `ext.tidb.ui` | 연결 화면(MySQL 계열) | 있음 | 범용 양식 | 낮음 | |
 | `ext.tidblake.ui` | SSL 칸 | **있음** (2026-11-08) | SSL 탭(켜기만). SWT 화면의 클라이언트 인증서 칸은 모델이 읽지 않아 옮기지 않음. 조사 당시: 없음 | 낮음 | 핸들러가 `desktop="false"`지만 SWT는 탭을 보였다 |
@@ -288,3 +292,6 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
   MySQL/MariaDB 있음 16 → 17·일부 3 → 2, Altibase 있음 7 → 8·없음 2 → 1(합계 있음 96, 일부 20, 없음 7).
 - 2026-11-08 P26 일부 → 없음(`chromite/actual-plan-more-dbs`, PostgreSQL `EXPLAIN ANALYZE` 다시 실행을 지움, 사용자 결정), A3 비고(실제 계획 토글의 `EXPLAIN PLAN = ON`).
   요약 수는 고치지 않음(합치는 쪽에서 다시 셈).
+- 2026-12-15 앱 변경 353 다시 셈(`chromite/parity-recount-d`, `command` `736a275bb0`): 일부·없음 행과 비고에 남은 것이 있는 있음 행을 코드와 대조. 상태 변화 없음.
+  근거·비고 갱신: P7(전역 값 중 모델이 읽는 것), S9(Storage 폴더), M12(MariaDB 패키지 본문·Modify), O8(낡은 "끌 방법 없음"), A8(줄 번호, 서버 확장 틀),
+  §7 generic(Generic 계열 디자이너), h2(오류 글이 없는 화면을 안내), sqlite(값 편집기는 결과 표가 대신함). 요약 표를 행 상태로 다시 셈(있음 99, 일부 17, 없음 7).
