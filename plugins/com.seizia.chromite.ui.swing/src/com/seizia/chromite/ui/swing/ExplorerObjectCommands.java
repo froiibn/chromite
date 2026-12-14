@@ -27,6 +27,7 @@ import com.seizia.chromite.model.edit.DBECommandRename;
 import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
+import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -39,17 +40,22 @@ import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.navigator.DBNContainer;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseItem;
+import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
+import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.registry.SQLGeneratorDescriptor;
+import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -75,8 +81,11 @@ import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -84,7 +93,8 @@ import java.util.function.Supplier;
 
 /**
  * Object Explorer commands on database objects: Delete (Delete key), Rename (F2), Copy Name (Ctrl+C), Copy Qualified Name
- * (Ctrl+Shift+C) and the Generate SQL menu. Delete, the copy commands and Generate SQL work on the whole selection.
+ * (Ctrl+Shift+C), the Generate SQL menu and Script as &gt; DROP To. Delete, the copy commands and Generate SQL work on the
+ * whole selection.
  *
  * 설계: 탐색기({@code ObjectExplorerPanel})에는 메뉴 항목과 키만 두고 판단과 실행은 이 클래스가 한다(다른 기능과 겹치는 파일을 적게 고치기 위해,
  * {@link SecurityCommands}와 같은 나눔). SWT 탐색기의 동작을 옮겼고 코드는 옮기지 않았다.
@@ -103,6 +113,11 @@ import java.util.function.Supplier;
  *     (보안 편집기의 {@code SecurityStatement#displaySql}과 같은 방식). 실행 동작은 저장할 때 객체에서 다시 만들어지기 때문이다.</li>
  *     <li>삭제 확인은 객체 목록(이름·형식)과, 관리자가 지원할 때만 {@link DeleteOption} 확인란(테이블스페이스의 내용·데이터 파일, 연쇄 삭제, 기존 연결 닫기)을 보인다
  *     ({@link DBEObjectMaker#getMakerOptions}의 기능 비트, SWT와 같다). 서로 다른 연결의 객체는 SWT처럼 함께 지우지 않는다.</li>
+ *     <li>열 삭제의 종속 개체: 열의 관리자가 {@link DBEObjectWithDependencies}이면 그 열을 쓰는 키·외래 키·인덱스를 작업에서 읽어 같은 확인 창에
+ *     목록으로 보이고, 열보다 먼저 지우는 명령으로 같은 미리 보기에 넣는다(SWT {@code confirmDependenciesDelete}는 확인 창을 하나 더 띄우고 먼저 지웠다).
+ *     SQL Server는 쓰이는 열을 지우지 않으므로 먼저 지워야 한다. 키가 덮는 인덱스는 SWT처럼 뺀다.</li>
+ *     <li>Script as &gt; DROP To: 삭제와 같은 명령({@link #createDeleteBuilder})과 같은 스크립트({@link #prepare})를 만들고 바로 버린다. 창은 미리 보기의
+ *     "쿼리 창에서 열기"와 같은 곳에서 연다({@link #openScript}). 옵션과 종속 개체는 넣지 않는다(SSMS Script as DROP처럼 그 객체의 문장만).</li>
  *     <li>제한: 읽기 전용 연결({@link DBPDataSourceContainer#isConnectionReadOnly})과 메타데이터 변경 제한·읽기 전용 메타데이터
  *     ({@link DBUtils#isReadOnly})이면 실행하지 않고 알린다(테이블 디자이너의 저장과 같은 권한).</li>
  *     <li>트랜잭션(사용자 규칙 "트랜잭션 안전"): 실행 직전에 {@link ExitTransactionCheck#confirmObjectChange}로 그 연결의 열린 트랜잭션을 묻는다.
@@ -163,6 +178,8 @@ import java.util.function.Supplier;
  *   기본 DB에서 엶: 삭제의 {@code getDropContextObject}를 {@link #getChangeContextObject}로 이름을 바꿔 함께 씀, {@link #getWindowPlace}가 그 이름 바꾸기도
  *   봄. 전에는 두 길 모두 그 DB의 세션에서 돌아 "current database cannot be renamed"로 실패했다. 실행 전 그 DB의 Chromite 세션은 이름 바꾸기 동작이 닫는다
  *   ({@code PostgreDatabaseManager}) (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
+ * - 2026-12-15 Script as &gt; DROP To({@link #scriptDrop})와 열 삭제의 종속 개체({@link #findDependents}): SWT 이식 C-11
+ *   (앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상", "열 삭제의 종속 개체")
  */
 final class ExplorerObjectCommands {
 
@@ -273,6 +290,7 @@ final class ExplorerObjectCommands {
     private final Action copyNameAction;
     private final Action copyQualifiedNameAction;
     private final JMenu generateSqlMenu = new JMenu(NavigatorMessages.navigator_generate_sql);
+    private final JMenu dropToMenu = new JMenu(NavigatorMessages.navigator_drop_to);
 
     /**
      * @param selection the selected navigator nodes (several with multi-select)
@@ -302,6 +320,12 @@ final class ExplorerObjectCommands {
         copyQualifiedNameAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_copy_qualified_name_tip);
         copyQualifiedNameAction.putValue(Action.ACCELERATOR_KEY, UiKeys.command(KeyEvent.VK_C, InputEvent.SHIFT_DOWN_MASK));
         generateSqlMenu.setToolTipText(NavigatorMessages.navigator_generate_sql_tip);
+        JMenuItem dropToWindow = new JMenuItem(CoreMessages.explorer_new_query_window);
+        dropToWindow.addActionListener(e -> scriptDrop(false));
+        dropToMenu.add(dropToWindow);
+        JMenuItem dropToClipboard = new JMenuItem(CoreMessages.explorer_clipboard);
+        dropToClipboard.addActionListener(e -> scriptDrop(true));
+        dropToMenu.add(dropToClipboard);
     }
 
     @NotNull
@@ -317,6 +341,14 @@ final class ExplorerObjectCommands {
     @NotNull
     JMenu getGenerateSqlMenu() {
         return generateSqlMenu;
+    }
+
+    /**
+     * The "DROP To" submenu of "Script as".
+     */
+    @NotNull
+    JMenu getDropToMenu() {
+        return dropToMenu;
     }
 
     /**
@@ -459,6 +491,9 @@ final class ExplorerObjectCommands {
             }
         }
         ContextMenus.set(generateSqlMenu, generateSqlMenu.getItemCount() > 0, true);
+        // One object, as the other Script as commands
+        List<DBNNode> single = nodes.size() == 1 ? nodes : List.of();
+        ContextMenus.set(dropToMenu, appliesDelete(single), canDelete(single));
     }
 
     //////////////////////////////////////////////////////////
@@ -690,11 +725,26 @@ final class ExplorerObjectCommands {
         if (!checkModifiable(objects)) {
             return;
         }
-        Set<DeleteOption> enabledOptions = confirmDelete(targets, objects, container);
+        Map<DBSObject, DBNNode> dependents = findDependents(objects);
+        if (dependents == null) {
+            return;
+        }
+        Set<DeleteOption> enabledOptions = confirmDelete(targets, objects, dependents, container);
         if (enabledOptions == null) {
             return;
         }
-        runChange(NavigatorMessages.navigator_delete_title, container, NavigatorMessages.navigator_delete_error, (monitor, changes) -> {
+        // The dependent objects first: a database may refuse to drop a column that a key or an index still uses (SQL Server)
+        List<DBSObject> dropped = new ArrayList<>(dependents.keySet());
+        dropped.addAll(objects);
+        runChange(NavigatorMessages.navigator_delete_title, container, NavigatorMessages.navigator_delete_error, createDeleteBuilder(dropped, enabledOptions));
+    }
+
+    /**
+     * Adds the delete command of each object to its own atomic context, with the options its manager supports.
+     */
+    @NotNull
+    private static ChangeBuilder createDeleteBuilder(@NotNull List<DBSObject> objects, @NotNull Set<DeleteOption> enabledOptions) {
+        return (monitor, changes) -> {
             for (DBSObject object : objects) {
                 DBEObjectMaker<DBSObject, ?> maker = getMaker(object);
                 if (maker == null) {
@@ -711,28 +761,135 @@ final class ExplorerObjectCommands {
                 changes.add(new Change(object, context, options));
                 maker.deleteObject(context, object, options);
             }
-        });
+        };
     }
 
     /**
-     * The delete confirmation: the question, the objects (several), the options the object managers support.
+     * The objects that use the deleted columns (keys, foreign keys, indexes; SWT {@code confirmDependenciesDelete}), with
+     * their nodes, in the order they are dropped. Read in a job when a column's manager knows them
+     * ({@link DBEObjectWithDependencies}); empty for other objects.
+     *
+     * @return null if the user canceled the reading
+     */
+    @Nullable
+    private static Map<DBSObject, DBNNode> findDependents(@NotNull List<DBSObject> objects) {
+        if (objects.stream().noneMatch(object -> object instanceof DBSEntityAttribute && getMaker(object) instanceof DBEObjectWithDependencies)) {
+            return Map.of();
+        }
+        try {
+            return ProgressDialog.runTask(NavigatorMessages.navigator_delete_dependents_progress, monitor -> readDependents(monitor, objects));
+        } catch (DBInterruptedException e) {
+            return null;
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(NavigatorMessages.navigator_delete_title, null, e);
+            return null;
+        }
+    }
+
+    /**
+     * Job thread: the dependents of the columns, as SWT collects them. An index that a dependent key already covers is
+     * left out (dropping the key drops it on the server). Foreign keys come first, indexes last, so that no statement
+     * drops what a later one still needs. A dependent without a navigator node or that its manager cannot delete is left
+     * out, as SWT does; the database then tells if it still blocks the column.
+     */
+    @NotNull
+    private static Map<DBSObject, DBNNode> readDependents(@NotNull DBRProgressMonitor monitor, @NotNull List<DBSObject> objects) {
+        Set<DBSObject> found = new LinkedHashSet<>();
+        for (DBSObject object : objects) {
+            if (object instanceof DBSEntityAttribute && getMaker(object) instanceof DBEObjectWithDependencies manager) {
+                try {
+                    found.addAll(manager.getDependentObjectsList(monitor, object));
+                } catch (DBException e) {
+                    // As SWT: the column is deleted without the list
+                    log.debug("Cannot read the dependent objects of " + object.getName(), e); //$NON-NLS-1$
+                }
+            }
+        }
+        objects.forEach(found::remove);
+        removeIndexesOfKeys(monitor, found);
+        List<DBSObject> ordered = new ArrayList<>(found);
+        ordered.sort(Comparator.comparingInt(ExplorerObjectCommands::getDropRank).thenComparing(DBSObject::getName));
+        Map<DBSObject, DBNNode> dependents = new LinkedHashMap<>();
+        for (DBSObject dependent : ordered) {
+            DBEObjectMaker<DBSObject, ?> maker = getMaker(dependent);
+            DBNDatabaseNode node = DBNUtils.getNodeByObject(monitor, dependent, false);
+            if (node != null && maker != null && maker.canDeleteObject(dependent)) {
+                dependents.put(dependent, node);
+            } else {
+                log.debug("The dependent object " + dependent.getName() + " is not deleted with the column"); //$NON-NLS-1$
+            }
+        }
+        return dependents;
+    }
+
+    /**
+     * Removes the indexes that duplicate a dependent key: some databases create an index for a key and drop it with the
+     * key (SWT {@code changeDependentObjectsList}). Only a key that is not itself an index counts: some drivers' indexes
+     * are also constraints (SQL Server), and each would otherwise match and remove itself.
+     */
+    private static void removeIndexesOfKeys(@NotNull DBRProgressMonitor monitor, @NotNull Set<DBSObject> dependents) {
+        List<DBSTableIndex> indexes = dependents.stream().filter(DBSTableIndex.class::isInstance).map(DBSTableIndex.class::cast).toList();
+        for (DBSObject dependent : List.copyOf(dependents)) {
+            if (!(dependent instanceof DBSTableConstraint key) || dependent instanceof DBSTableIndex) {
+                continue;
+            }
+            for (DBSTableIndex index : indexes) {
+                try {
+                    if (DBUtils.referrerMatches(monitor, key, DBUtils.getEntityAttributes(monitor, index))) {
+                        dependents.remove(index);
+                    }
+                } catch (DBException e) {
+                    log.debug("Cannot compare " + key.getName() + " with " + index.getName(), e); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+        }
+    }
+
+    private static int getDropRank(@NotNull DBSObject object) {
+        if (object instanceof DBSEntityAssociation) {
+            return 0;
+        }
+        return object instanceof DBSTableIndex ? 2 : 1;
+    }
+
+    /**
+     * The delete confirmation: the question, the objects (several), the objects deleted first because they use a deleted
+     * column, the options the object managers support.
      *
      * @return the options to use, or null if canceled
      */
     @Nullable
-    private Set<DeleteOption> confirmDelete(@NotNull List<DBNNode> nodes, @NotNull List<DBSObject> objects, @NotNull DBPDataSourceContainer container) {
+    private Set<DeleteOption> confirmDelete(
+        @NotNull List<DBNNode> nodes,
+        @NotNull List<DBSObject> objects,
+        @NotNull Map<DBSObject, DBNNode> dependents,
+        @NotNull DBPDataSourceContainer container
+    ) {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         String question = nodes.size() == 1
             ? NLS.bind(NavigatorMessages.navigator_delete_question_one,
                 new Object[]{nodes.get(0).getNodeTypeLabel(), DBUtils.getObjectFullName(objects.get(0), DBPEvaluationContext.UI), container.getName()})
             : NLS.bind(NavigatorMessages.navigator_delete_question_many, nodes.size(), container.getName());
         panel.add(new JLabel(question), BorderLayout.NORTH);
+        JPanel lists = new JPanel(new BorderLayout(0, 8));
         if (nodes.size() > 1) {
-            panel.add(createObjectList(nodes, objects), BorderLayout.CENTER);
+            lists.add(createObjectList(nodes, objects), BorderLayout.NORTH);
         }
+        if (!dependents.isEmpty()) {
+            JPanel dependentsPanel = new JPanel(new BorderLayout(0, 4));
+            dependentsPanel.add(new JLabel(NavigatorMessages.navigator_delete_dependents), BorderLayout.NORTH);
+            dependentsPanel.add(createObjectList(List.copyOf(dependents.values()), List.copyOf(dependents.keySet())), BorderLayout.CENTER);
+            lists.add(dependentsPanel, BorderLayout.CENTER);
+        }
+        if (lists.getComponentCount() > 0) {
+            panel.add(lists, BorderLayout.CENTER);
+        }
+        // The options apply to the dependent objects too (a key dropped with CASCADE)
+        List<DBSObject> dropped = new ArrayList<>(dependents.keySet());
+        dropped.addAll(objects);
         Map<DeleteOption, JCheckBox> optionBoxes = new HashMap<>();
         for (DeleteOption option : DeleteOption.values()) {
-            for (DBSObject object : objects) {
+            for (DBSObject object : dropped) {
                 DBEObjectMaker<DBSObject, ?> maker = getMaker(object);
                 if (maker != null && option.isSupported(maker, object.getDataSource())) {
                     JCheckBox box = new JCheckBox(option.label);
@@ -849,14 +1006,7 @@ final class ExplorerObjectCommands {
         if (result != ScriptPreviewDialog.Result.EXECUTE || !ExitTransactionCheck.confirmObjectChange(window, container)) {
             discard(prepared.changes());
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-                DBSObject location = prepared.place();
-                if (prepared.leavesPlace()) {
-                    // The script switches to the objects' place and back: in a shared session a failed or canceled statement
-                    // between them would leave that session there
-                    queryWindows.openMovingScript(container, location, prepared.script());
-                } else {
-                    queryWindows.openScript(container, location, prepared.script(), 0, false);
-                }
+                openScript(container, prepared);
             }
             return;
         }
@@ -887,6 +1037,54 @@ final class ExplorerObjectCommands {
             discard(prepared.changes());
             String objectName = current[0] == null ? "" : DBUtils.getObjectFullName(current[0], DBPEvaluationContext.UI); //$NON-NLS-1$
             DBWorkbench.getPlatformUI().showError(title, NLS.bind(errorMessage, objectName), e);
+        }
+    }
+
+    /**
+     * Opens a change's script in a new query window without running it, where the window of "Open in query window" runs
+     * ({@link #getWindowPlace}).
+     */
+    private void openScript(@NotNull DBPDataSourceContainer container, @NotNull PreparedChange prepared) {
+        DBSObject location = prepared.place();
+        if (prepared.leavesPlace()) {
+            // The script switches to the objects' place and back: in a shared session a failed or canceled statement
+            // between them would leave that session there
+            queryWindows.openMovingScript(container, location, prepared.script());
+        } else {
+            queryWindows.openScript(container, location, prepared.script(), 0, false);
+        }
+    }
+
+    /**
+     * Script as &gt; DROP To: the script Delete would show for the selected object (no options, no dependent objects),
+     * in a new query window as "Open in query window" opens it, or on the clipboard. The commands are built only for their
+     * script and discarded: nothing is sent, the model and the tree stay as they are.
+     */
+    private void scriptDrop(boolean toClipboard) {
+        List<DBNNode> nodes = selection.get();
+        DBSObject object = nodes.size() == 1 && canDelete(nodes) ? getEditableObject(nodes.getFirst()) : null;
+        if (object == null) {
+            return;
+        }
+        DBPDataSourceContainer container = object.getDataSource().getContainer();
+        PreparedChange prepared;
+        try {
+            prepared = ProgressDialog.runTask(NavigatorMessages.navigator_change_progress,
+                monitor -> prepare(monitor, createDeleteBuilder(List.of(object), EnumSet.noneOf(DeleteOption.class))));
+        } catch (DBInterruptedException e) {
+            return;
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(NavigatorMessages.navigator_script_drop, null, e);
+            return;
+        }
+        discard(prepared.changes());
+        if (prepared.script().isBlank()) {
+            JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(owner), NavigatorMessages.navigator_change_no_script,
+                NavigatorMessages.navigator_script_drop, JOptionPane.INFORMATION_MESSAGE);
+        } else if (toClipboard) {
+            DBWorkbench.getPlatformUI().copyTextToClipboard(prepared.script(), false);
+        } else {
+            openScript(container, prepared);
         }
     }
 

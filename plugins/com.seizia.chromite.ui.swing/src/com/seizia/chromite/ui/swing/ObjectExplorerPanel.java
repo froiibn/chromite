@@ -327,6 +327,7 @@ import java.util.regex.Pattern;
  * - 2026-12-04 트리 밖에 나열된 노드의 오른쪽 클릭 메뉴와 F2·Delete({@link #createContextMenu}, {@link #runKey}): Object Details의 목록 탭이 트리와
  *   같은 명령을 쓴다. 그 노드들의 Refresh·Filter는 트리 대신 내비게이터에서 노드를 다시 읽음. View DDL의 형식 목록을 DDL 탭도 씀
  *   ({@link #createDdlFormats}) (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-15 Script as에 DROP 대상(ALTER 대상 뒤, 앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -835,6 +836,7 @@ final class ObjectExplorerPanel extends JPanel {
         scriptAsMenu = new JMenu(CoreMessages.explorer_script_as);
         scriptAsMenu.add(createToMenu);
         scriptAsMenu.add(sourceEditCommands.getAlterToMenu());
+        scriptAsMenu.add(objectCommands.getDropToMenu());
         scriptAsMenu.add(selectToMenu);
         importDataAction = createAction(CoreMessages.explorer_import_data, () -> {
             DBSObject object = getTransferObject();

@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-07 개체 작업(삭제, 이름 바꾸기, 이름 복사, SQL 생성)의 문구 (docs/chromite/swing-explorer-object-actions.md)
  * - 2026-11-08 문장이 없는 변경의 알림 (docs/chromite/swing-object-properties.md)
  * - 2026-11-15 삭제 확인의 내용·데이터 파일 확인란(Altibase 테이블스페이스, docs/chromite/altibase.md "테이블스페이스 관리")
+ * - 2026-12-15 열 삭제의 종속 개체 목록과 Script as ▸ DROP 대상 (docs/chromite/swing-explorer-object-actions.md, 앱 변경 360)
  */
 public class NavigatorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.NavigatorMessages"; //$NON-NLS-1$
@@ -63,6 +64,10 @@ public class NavigatorMessages extends NLS {
     public static String navigator_delete_button;
     public static String navigator_delete_error;
     public static String navigator_delete_different_connections;
+    public static String navigator_delete_dependents;
+    public static String navigator_delete_dependents_progress;
+    public static String navigator_drop_to;
+    public static String navigator_script_drop;
     public static String navigator_change_progress;
     public static String navigator_change_execute_progress;
     public static String navigator_change_restricted;
