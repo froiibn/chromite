@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -70,6 +71,10 @@ import java.util.regex.Pattern;
  *     같은 답을 받고, 그 판단에 더한 규칙(시퀀스를 진행하거나 값을 정하는 문장, docs/chromite/swing-sql-exec-safety.md "시퀀스")이 이 번들을
  *     고치지 않아도 에이전트의 읽기에 닿는다. {@code SHOW … WHERE}처럼 식을 실행하는 읽기 명령도 판단을 받는다. 글에 보이지 않는 것(안에서
  *     시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남는다.</li>
+ *     <li>한 문장 판정({@link #foreignStatementWord}, docs/chromite/ai-agent.md "한 문장 판정")은 문장 단어가 서버 문법에서 한 문장에 속하는
+ *     자리(괄호 안, 문장 첫 단어가 정하는 절, SQL Server 루틴 정의의 나머지 배치)에서만 그 단어를 허용한다. 단어가 어디선가 한 문장에 쓰인다고
+ *     모든 자리에서 허용하지 않는다: 그 자리 밖에서 시작하는 두 번째 문장을 거절하기 위해서다. 일부 서버에만 있는 형태는 연결의
+ *     {@link DbFamily}로 그 서버에만 허용한다.</li>
  *     <li>데이터 소스가 없으면(연결하기 전의 정책 판정) 스크립트 파서, 방언의 토크나이저, 문장 접두어, 읽기·쓰기 전환과 다른 길의 판단을 묻지
  *     못해 증명이 약하다. 그래서 실행기가 연결한 뒤 같은 호출을 다시 분류하고, 올라간 분류는 정책에 다시 보낸다
  *     (docs/chromite/ai-agent.md "권한 분류를 정하는 때").</li>
@@ -107,6 +112,10 @@ import java.util.regex.Pattern;
  *   docs/chromite/ai-agent.md "읽기 판정과 다른 길의 판단")
  * - 2026-12-14 데이터 소스 없는 판정을 설명에 따로 둠: 실행기가 연결한 뒤 다시 분류한다(앱 변경 339, docs/chromite/ai-agent.md
  *   "권한 분류를 정하는 때")
+ * - 2026-12-14 한 문장 판정이 서버 문법의 한 문장을 두 문장으로 거절하지 않음({@link #foreignStatementWord}, 앱 변경 344). 문장 단어를 바로 앞
+ *   단어 몇 가지로만 허용해 MariaDB {@code REPLACE INTO}, {@code SELECT ... INTO}(SQL Server·PostgreSQL·MariaDB), SQL Server
+ *   {@code CREATE OR ALTER PROCEDURE}, {@code WITH ... UPDATE}, 외래 키 {@code ON DELETE CASCADE}, {@code ALTER TABLE ... DROP}(SQL Server
+ *   밖), 트리거 사건, GRANT 권한 등을 "may start another statement"로 거절했다 (docs/chromite/ai-agent.md "한 문장 판정")
  */
 public final class AgentSqlClassifier {
 
@@ -144,6 +153,22 @@ public final class AgentSqlClassifier {
      */
     private static final Set<String> DANGEROUS_WORDS = Set.of("DROP", "TRUNCATE", "SHUTDOWN", "KILL", "RESTORE");
 
+    /**
+     * The first words of the statements EXPLAIN (PostgreSQL, MySQL, Oracle EXPLAIN PLAN ... FOR) and MariaDB ANALYZE take.
+     */
+    private static final Set<String> EXPLAINED_STATEMENTS = Set.of(
+        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "CREATE", "DECLARE", "EXECUTE");
+
+    /**
+     * The statement words that name an action of ALTER TABLE in PostgreSQL, MySQL/MariaDB and Oracle (DROP COLUMN, ALTER
+     * COLUMN ... SET DEFAULT, RENAME TO, SET UNUSED, RESET (...), ENABLE/DISABLE TRIGGER, CLUSTER ON, ATTACH/DETACH PARTITION,
+     * TRUNCATE/ANALYZE PARTITION, LOCK = ...).
+     */
+    private static final Set<String> ALTER_TABLE_ACTIONS = Set.of(
+        "DROP", "ALTER", "RENAME", "SET", "RESET", "ENABLE", "DISABLE", "CLUSTER", "ATTACH", "DETACH", "TRUNCATE", "ANALYZE", "LOCK");
+
+    private static final Pattern WORD_OR_PARENTHESIS = Pattern.compile("[\\p{L}\\p{N}_@#$]+|[()]");
+
     private AgentSqlClassifier() {
     }
 
@@ -153,13 +178,34 @@ public final class AgentSqlClassifier {
      */
     @NotNull
     static List<String> words(@Nullable DBPDataSource dataSource, @NotNull String text) {
+        List<String> words = new ArrayList<>();
+        for (Word word : scan(dataSource, text)) {
+            words.add(word.text());
+        }
+        return words;
+    }
+
+    /**
+     * A bare word with the depth of the parentheses it stands in, and whether a closing parenthesis comes right before it.
+     */
+    private record Word(@NotNull String text, int depth, boolean afterClose) {
+    }
+
+    /**
+     * The bare words of {@link #words} with their parentheses: the tokenizer's skipped pieces (strings, quoted identifiers,
+     * comments) don't count, so a parenthesis inside them does not either.
+     */
+    @NotNull
+    private static List<Word> scan(@Nullable DBPDataSource dataSource, @NotNull String text) {
         SQLParserContext context = dataSource != null
             ? SQLScriptBatches.createParserContext(dataSource, text)
             : SQLScriptParser.prepareSqlParserContext(null, BasicSQLDialect.INSTANCE,
                 DBWorkbench.getPlatform().getPreferenceStore(), text);
         TPRuleBasedScanner scanner = context.getScanner();
         scanner.setRange(context.getDocument(), 0, text.length());
-        List<String> words = new ArrayList<>();
+        List<Word> words = new ArrayList<>();
+        int depth = 0;
+        boolean afterClose = false;
         for (TPToken token = scanner.nextToken(); !token.isEOF(); token = scanner.nextToken()) {
             if (token.isWhitespace()) {
                 continue;
@@ -173,11 +219,21 @@ public final class AgentSqlClassifier {
             if (start < 0 || start >= end) {
                 continue;
             }
-            String piece = text.substring(start, end);
-            // A token may hold more than one word (rules that read up to a delimiter): split on what is not a word character
-            for (String word : piece.split("[^\\p{L}\\p{N}_@#$]+")) {
-                if (!word.isEmpty()) {
-                    words.add(word.toUpperCase(Locale.ROOT));
+            // A token may hold more than one word (rules that read up to a delimiter): the runs of word characters, and the
+            // parentheses between them
+            Matcher matcher = WORD_OR_PARENTHESIS.matcher(text.substring(start, end));
+            while (matcher.find()) {
+                String piece = matcher.group();
+                if (piece.equals("(")) {
+                    depth++;
+                    afterClose = false;
+                } else if (piece.equals(")")) {
+                    // A stray ')' does not take the words after it out of the statement's own level
+                    depth = Math.max(0, depth - 1);
+                    afterClose = true;
+                } else {
+                    words.add(new Word(piece.toUpperCase(Locale.ROOT), depth, afterClose));
+                    afterClose = false;
                 }
             }
         }
@@ -188,42 +244,205 @@ public final class AgentSqlClassifier {
      * For a statement that may write but must stay one statement (the plan tools measure it in a transaction they roll
      * back, validateSql compiles it under NOEXEC/EXPLAIN): the first word after the first that can't belong to that one
      * statement, or null. A COMMIT, a SET NOEXEC/SHOWPLAN/IMPLICIT_TRANSACTIONS OFF or a second DML statement glued on
-     * without ';' would otherwise run, or keep what the rollback should undo. DML words are allowed only where one
-     * statement has them (MERGE ... THEN UPDATE/DELETE/INSERT, INSERT/MERGE INTO, UPDATE ... SET, FOR UPDATE, and the upserts
-     * ON CONFLICT ... DO UPDATE SET and ON DUPLICATE KEY UPDATE).
+     * without ';' would otherwise run, or keep what the rollback should undo.
+     * <p>
+     * A statement word ({@link #STATEMENT_WORDS}) is allowed only where one statement of the server's grammar has it, after
+     * the statement's own first word: inside parentheses (no statement starts there: a subquery, a CTE's body, EXPLAIN's
+     * options, a column definition); MERGE ... THEN UPDATE/DELETE/INSERT; INTO of an INSERT or MERGE, of a query's
+     * {@code SELECT ... INTO} and of a T-SQL OUTPUT clause; UPDATE ... SET; FOR UPDATE; the upserts ON CONFLICT ... DO UPDATE
+     * SET and ON DUPLICATE KEY UPDATE; a foreign key's ON DELETE/UPDATE action; the privileges of GRANT, REVOKE and DENY; a
+     * trigger's events; the statement an EXPLAIN explains and the DML after a WITH list, which then decide as the
+     * statement's first word. Forms that exist only in some servers are allowed for those (the connection's
+     * {@link DbFamily}); without a data source, before the connection is connected, for any of them: the plan tools and the
+     * executor check again with the data source before anything runs. SQL Server reads everything after
+     * {@code CREATE|ALTER [OR ALTER] PROCEDURE|FUNCTION|TRIGGER|VIEW} as that one statement (the body of a procedure or
+     * trigger, a syntax error after a view or function), so no word there starts another. GO, NOEXEC, PARSEONLY, SHOWPLAN_*
+     * and IMPLICIT_TRANSACTIONS are refused everywhere: they end the batch or turn off the check itself.
      */
     @Nullable
     static String foreignStatementWord(@Nullable DBPDataSource dataSource, @NotNull String text) {
-        List<String> words = words(dataSource, text);
+        List<Word> words = scan(dataSource, text);
+        DbFamily family = dataSource == null ? null : DbFamily.of(dataSource.getContainer());
+        boolean sqlServer = isFamily(family, DbFamily.SQLSERVER);
+        boolean postgres = isFamily(family, DbFamily.POSTGRESQL);
+        boolean mysql = isFamily(family, DbFamily.MYSQL) || isFamily(family, DbFamily.MARIADB);
+        boolean oracle = isFamily(family, DbFamily.ORACLE);
+        boolean routineBatch = sqlServer && isRoutineDefinition(words);
+        // The statement whose first word decides (index into words): it moves on from EXPLAIN to the statement it explains,
+        // from a WITH list to the DML after it, and from a MySQL trigger's head to its body
+        int first = 0;
+        boolean explainHead = !words.isEmpty() && (words.getFirst().text().equals("EXPLAIN") && (postgres || mysql || oracle)
+            || words.getFirst().text().equals("ANALYZE") && isFamily(family, DbFamily.MARIADB));
+        int triggerBody = -1;
         for (int i = 1; i < words.size(); i++) {
-            String word = words.get(i);
-            String previous = words.get(i - 1);
-            boolean allowed = switch (word) {
-                case "INSERT", "DELETE" -> previous.equals("THEN");
-                case "UPDATE" -> previous.equals("THEN") || previous.equals("FOR") || previous.equals("DO") || previous.equals("KEY");
-                case "INTO" -> previous.equals("INSERT") || previous.equals("MERGE");
-                case "SET" -> {
-                    // UPDATE t SET / UPDATE s.t AS x SET: the nearest UPDATE just before, with no other SET between
-                    boolean found = false;
-                    for (int j = i - 1; j >= Math.max(0, i - 6) && !words.get(j).equals("SET"); j--) {
-                        if (words.get(j).equals("UPDATE")) {
-                            found = true;
-                            break;
-                        }
-                    }
-                    yield found;
+            Word current = words.get(i);
+            String word = current.text();
+            String previous = words.get(i - 1).text();
+            String next = i + 1 < words.size() ? words.get(i + 1).text() : "";
+            if (word.equals("GO") || word.equals("NOEXEC") || word.equals("PARSEONLY") || word.startsWith("SHOWPLAN") ||
+                word.equals("IMPLICIT_TRANSACTIONS")) {
+                return word;
+            }
+            if (routineBatch || current.depth() > 0) {
+                continue;
+            }
+            String verb = words.get(first).text();
+            if (explainHead) {
+                if (EXPLAINED_STATEMENTS.contains(word)) {
+                    explainHead = false;
+                    first = i;
+                    continue;
                 }
-                case "MERGE" -> false;
+                // EXPLAIN ANALYZE (PostgreSQL, MySQL); EXPLAIN PLAN SET STATEMENT_ID = '...' INTO table FOR (Oracle)
+                if (!STATEMENT_WORDS.contains(word) || word.equals("ANALYZE") && (postgres || mysql)
+                    || (word.equals("SET") || word.equals("INTO")) && oracle) {
+                    continue;
+                }
+                return word;
+            }
+            if (i == triggerBody) {
+                if (word.equals("FOLLOWS") || word.equals("PRECEDES")) {
+                    triggerBody = i + 2;
+                } else {
+                    first = i;
+                }
+                continue;
+            }
+            if (verb.equals("WITH") && current.afterClose() && !seen(words, first, i, Set.of("SELECT", "VALUES", "TABLE"), true)
+                && (sqlServer || postgres ? Set.of("INSERT", "UPDATE", "DELETE", "MERGE").contains(word)
+                    : isFamily(family, DbFamily.MYSQL) && (word.equals("UPDATE") || word.equals("DELETE")))) {
+                first = i;
+                continue;
+            }
+            boolean trigger = isTriggerDefinition(words, first);
+            if (trigger && mysql && i >= 3 && word.equals("ROW") && previous.equals("EACH") && words.get(i - 2).text().equals("FOR")) {
+                triggerBody = i + 1;
+            }
+            if (!STATEMENT_WORDS.contains(word)) {
+                continue;
+            }
+            // GRANT/REVOKE/DENY privileges come before ON (object privileges) or TO/FROM (system privileges)
+            boolean privilege = Set.of("GRANT", "REVOKE", "DENY").contains(verb) && !seen(words, first, i, Set.of("ON", "TO", "FROM"), true);
+            // CREATE TRIGGER ... BEFORE|AFTER|INSTEAD OF event [OR event | OF columns] ON table
+            boolean triggerEvent = trigger && Set.of("BEFORE", "AFTER", "OF", "OR").contains(previous) && !seen(words, first, i, Set.of("ON"), true);
+            // ALTER TABLE takes a list of actions in these servers (one action right after the table name in SQL Server)
+            boolean alterAction = (postgres || mysql || oracle) && verb.equals("ALTER") && first + 1 < words.size()
+                && words.get(first + 1).text().equals("TABLE") && ALTER_TABLE_ACTIONS.contains(word);
+            if (privilege || triggerEvent || alterAction) {
+                continue;
+            }
+            boolean allowed = switch (word) {
+                case "INSERT" -> previous.equals("THEN");
+                // Oracle MERGE ... WHEN MATCHED THEN UPDATE SET ... DELETE WHERE
+                case "DELETE" -> previous.equals("THEN") || foreignKeyAction(words, first, i)
+                    || oracle && verb.equals("MERGE") && next.equals("WHERE");
+                case "UPDATE" -> previous.equals("THEN") || previous.equals("FOR") || previous.equals("DO") || previous.equals("KEY")
+                    || foreignKeyAction(words, first, i);
+                // The statement's own INTO comes before any SELECT of it outside parentheses, or after its one query's SELECT: an
+                // INTO after another SELECT belongs to a SELECT ... INTO glued on (T-SQL SELECT 1 SELECT id INTO t FROM u)
+                case "INTO" -> previous.equals("INSERT") || previous.equals("MERGE") || switch (countTopLevel(words, first, i, "SELECT")) {
+                    // the target of INSERT [IGNORE | TOP (n) | ALL] ... INTO, MERGE [TOP (n)] INTO, REPLACE INTO, Oracle INSERT ALL
+                    // INTO ... INTO; T-SQL OUTPUT ... INTO; Oracle RETURNING ... INTO; SELECT ... INTO a table, variables or a file
+                    case 0 -> verb.equals("INSERT") || verb.equals("MERGE") || mysql && verb.equals("REPLACE")
+                        || sqlServer && seen(words, first, i, Set.of("OUTPUT"), true)
+                        || oracle && seen(words, first, i, Set.of("RETURNING"), true)
+                        || (sqlServer || postgres || mysql) && verb.equals("SELECT");
+                    // WITH ... SELECT ... INTO
+                    case 1 -> (sqlServer || postgres || mysql) && verb.equals("WITH");
+                    default -> false;
+                };
+                case "SET" -> updateSet(words, i)
+                    // the first SET of UPDATE (UPDATE t1 JOIN t2 ON ... SET), and of MySQL INSERT/REPLACE ... SET
+                    || (verb.equals("UPDATE") && first + 1 < words.size() && !words.get(first + 1).text().equals("STATISTICS")
+                        || mysql && (verb.equals("INSERT") || verb.equals("REPLACE"))) && !seen(words, first, i, Set.of("SET"), true)
+                    // ON DELETE|UPDATE SET NULL|DEFAULT of a foreign key
+                    || (previous.equals("DELETE") || previous.equals("UPDATE")) && i >= 2 && words.get(i - 2).text().equals("ON")
+                        && (next.equals("NULL") || next.equals("DEFAULT")) && seen(words, first, i, Set.of("REFERENCES"), false);
+                // MySQL CREATE|ALTER ALGORITHM = MERGE VIEW
+                case "MERGE" -> mysql && previous.equals("ALGORITHM");
+                // T-SQL INSERT [INTO] t [(columns)] EXEC procedure: the source, before any other
+                case "EXEC", "EXECUTE" -> sqlServer && verb.equals("INSERT") && !seen(words, first, i, Set.of("VALUES", "SELECT", "DEFAULT", "EXEC", "EXECUTE"), true)
+                    // PostgreSQL trigger EXECUTE FUNCTION|PROCEDURE f()
+                    || postgres && trigger && (next.equals("FUNCTION") || next.equals("PROCEDURE"));
                 // Hints, not the USE statement (as in statementWordAfterFirst)
-                case "USE" -> i + 1 < words.size() && Set.of("HINT", "PLAN", "INDEX", "KEY").contains(words.get(i + 1));
-                default -> !STATEMENT_WORDS.contains(word) && !word.equals("GO") && !word.equals("NOEXEC") &&
-                    !word.equals("PARSEONLY") && !word.startsWith("SHOWPLAN") && !word.equals("IMPLICIT_TRANSACTIONS");
+                case "USE" -> Set.of("HINT", "PLAN", "INDEX", "KEY").contains(next);
+                default -> false;
             };
             if (!allowed) {
                 return word;
             }
         }
         return null;
+    }
+
+    private static boolean isFamily(@Nullable DbFamily family, @NotNull DbFamily wanted) {
+        return family == null || family == wanted;
+    }
+
+    /**
+     * Whether one of the words between {@code from} (exclusive) and {@code to} (exclusive) is in {@code wanted}; with
+     * {@code topLevel} only the words outside parentheses count.
+     */
+    private static boolean seen(@NotNull List<Word> words, int from, int to, @NotNull Set<String> wanted, boolean topLevel) {
+        for (int j = from + 1; j < to; j++) {
+            if ((!topLevel || words.get(j).depth() == 0) && wanted.contains(words.get(j).text())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // How many of the words between from and to (both exclusive) outside parentheses are the wanted one
+    private static int countTopLevel(@NotNull List<Word> words, int from, int to, @NotNull String wanted) {
+        int count = 0;
+        for (int j = from + 1; j < to; j++) {
+            if (words.get(j).depth() == 0 && words.get(j).text().equals(wanted)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // UPDATE t SET / UPDATE s.t AS x SET: the nearest UPDATE just before, with no other SET between
+    private static boolean updateSet(@NotNull List<Word> words, int i) {
+        for (int j = i - 1; j >= Math.max(0, i - 6) && !words.get(j).text().equals("SET"); j--) {
+            if (words.get(j).text().equals("UPDATE")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ON DELETE|UPDATE CASCADE | RESTRICT | SET NULL | SET DEFAULT | NO ACTION after REFERENCES (a foreign key of CREATE/ALTER TABLE)
+    private static boolean foreignKeyAction(@NotNull List<Word> words, int first, int i) {
+        String previous = words.get(i - 1).text();
+        String next = i + 1 < words.size() ? words.get(i + 1).text() : "";
+        String afterNext = i + 2 < words.size() ? words.get(i + 2).text() : "";
+        return previous.equals("ON") && seen(words, first, i, Set.of("REFERENCES"), false)
+            && (next.equals("CASCADE") || next.equals("RESTRICT") || next.equals("SET") && (afterNext.equals("NULL") || afterNext.equals("DEFAULT"))
+                || next.equals("NO") && afterNext.equals("ACTION"));
+    }
+
+    // CREATE|ALTER [OR ALTER] PROC|PROCEDURE|FUNCTION|TRIGGER|VIEW at the start of the text
+    private static boolean isRoutineDefinition(@NotNull List<Word> words) {
+        if (words.isEmpty() || !words.getFirst().text().equals("CREATE") && !words.getFirst().text().equals("ALTER")) {
+            return false;
+        }
+        int kind = words.size() > 2 && words.get(1).text().equals("OR") && words.get(2).text().equals("ALTER") ? 3 : 1;
+        return kind < words.size() && Set.of("PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW").contains(words.get(kind).text());
+    }
+
+    // CREATE [OR REPLACE] [CONSTRAINT | EVENT | EDITIONABLE | DEFINER = user] TRIGGER, starting at the statement's first word
+    private static boolean isTriggerDefinition(@NotNull List<Word> words, int first) {
+        if (!words.get(first).text().equals("CREATE")) {
+            return false;
+        }
+        for (int j = first + 1; j < Math.min(words.size(), first + 6); j++) {
+            if (words.get(j).text().equals("TRIGGER")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

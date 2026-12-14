@@ -320,8 +320,9 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   서버의 오류(권한을 말함)가 그대로 결과가 된다. 전의 "(SHOWPLAN permission is needed)"는 실행한 `CREATE TABLE`·`sp_getapplock`에도 붙었다.
   Oracle 카탈로그 권한이 없을 때의 글(`SELECT_CATALOG_ROLE`)은 서버가 V$ 조회를 거부했거나 `DISPLAY_CURSOR`가 권한 없음을 말할 때만 나오므로 그대로 둔다.
   권한 없는 로그인으로 실행해 보지는 않았다(로그인을 만들거나 권한을 바꾸지 않음).
-- 이미 확인 전에 거절되던 것은 그대로다: `SELECT … INTO`(SQL Server·PostgreSQL·MariaDB), `REPLACE INTO`, T-SQL `BEGIN … END` 블록, PostgreSQL
-  `DO` 블록은 `requireOneStatement`가 `INTO`·`UPDATE`·`BEGIN`을 두 번째 문장의 시작으로 보고 거절한다.
+- `requireOneStatement`가 이 판단보다 먼저다: 한 문장 판정이 두 번째 문장의 시작으로 보는 글(T-SQL `BEGIN … END` 블록, PostgreSQL `DO` 블록 등,
+  아래 "한 문장 판정의 자리")은 그 글로 거절한다. `SELECT … INTO`(SQL Server·PostgreSQL·MariaDB)와 MariaDB `REPLACE INTO`는 한 문장으로 통과해 이
+  표대로 판단한다(SQL Server·PostgreSQL은 측정, MariaDB `SELECT … INTO @변수`·`REPLACE`는 측정).
 
 #### 확인 (앱 변경 343, 2026-12-14)
 
@@ -2304,8 +2305,8 @@ DELETE를 커밋하는 것도 확인했다(2행 → 0행).
   HANDLER, PREPARE, DEALLOCATE, NOTIFY, REFRESH, RESET, REVERT, SETUSER, PRAGMA, ATTACH, DETACH)가 있으면 거절한다. 그런 이름의 열·별칭은 따옴표로
   감싸야 통과한다(거절 글이 "quote the identifier; otherwise run it with runSql"라고 알림). 잘못된 거절은 받아들인다: REPLACE·COMMENT는 흔한 함수·열 이름이라 넣지 않았다.
 - **한 문장 판정**(`AgentSqlClassifier.foreignStatementWord`): 쓸 수도 있지만 한 문장이어야 하는 글(계획 도구가 롤백되는 측정이나 EXPLAIN·SHOWPLAN으로 보내는 문장,
-  `validateSql`의 NOEXEC·EXPLAIN 검사)은 한 문장에 속할 수 있는 자리의 DML 단어만 허용한다(MERGE … THEN UPDATE/DELETE/INSERT, INSERT/MERGE INTO,
-  UPDATE … SET, FOR UPDATE). 그 밖의 문장 단어와 GO, NOEXEC, PARSEONLY, SHOWPLAN_*, IMPLICIT_TRANSACTIONS는 거절한다. `PlanTools.requireOneStatement`가
+  `validateSql`의 NOEXEC·EXPLAIN 검사)은 첫 단어 뒤의 문장 단어를 서버 문법에서 한 문장에 속하는 자리에서만 허용한다(아래 "한 문장 판정의 자리").
+  그 밖의 자리의 문장 단어와 어디서든 GO, NOEXEC, PARSEONLY, SHOWPLAN_*, IMPLICIT_TRANSACTIONS는 거절한다. `PlanTools.requireOneStatement`가
   호출별 분류(확인 전)와 `plan`에서, `QueryTools.validate`가 서버 검사 전에 쓴다.
 - **위험 판정**(`AgentSqlClassifier.access`): 파서가 나눈 모든 문장을 판정해 가장 위험한 것이 정한다. 한 부분 안에서도 DROP, TRUNCATE, SHUTDOWN, KILL, RESTORE가
   어디에 있든, 또는 첫 단어 뒤의 DELETE/UPDATE(FOR·ON·THEN 바로 뒤 제외: WHERE를 알 수 없음)는 DANGEROUS다. `runSql`·`runScript`의 확인이 이것을 묻는다.
@@ -2369,6 +2370,83 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
   일은 되돌리지 못함), 공유 세션에서는 실행된다.
 - 단어 목록에 없는 T-SQL 문(예: 다른 서버 명령)은 목록을 넓혀야 한다. 목록은 "문장을 시작해 쓰는 단어"만이다.
 - 회귀 테스트는 요청되지 않아 실행하지 않았다(추가한다면 위 표의 글을 `classify`·`access`·`foreignStatementWord` 단위 시험으로).
+
+### 한 문장 판정의 자리 (2026-12-14, 앱 변경 344)
+
+**불변식: 서버가 한 문장으로 읽는 글은 두 문장으로 거절하지 않고, 구분자 없이 두 번째 문장이 시작될 수 있는 글은 거절한다.** 문장 단어
+(`STATEMENT_WORDS`)는 읽기 판정을 위해 모은 것이라 `INTO`·`ALTER`·`SET`·`EXEC`처럼 한 문장 안에 흔히 오는 단어를 담는다. 판정은 단어가 어디선가
+한 문장에 쓰인다고 모든 자리에서 허용하지 않고, 그 단어가 문장의 일부인 자리만 허용한다. 그 밖의 자리에서는 T-SQL처럼 `;` 없이 다음 문장이 시작될 수
+있기 때문이다.
+
+자리를 정하는 것(쿼리 창 토크나이저의 단어와 괄호 깊이, 연결의 `DbFamily`; 연결하기 전에는 DB를 몰라 모든 DB의 자리를 허용하고, 연결한 뒤 실행기가
+다시 분류할 때와 `plan`이 실행 전에 그 DB로 다시 판단한다):
+
+- **괄호 안**: 하위 쿼리, CTE 본문, 힌트(`OPTION (MERGE JOIN)`), 옵션 목록(`EXPLAIN (ANALYZE, …)`, `VACUUM (ANALYZE)`), PostgreSQL `WITH d AS (DELETE … RETURNING …)`,
+  T-SQL 조합 DML(`… FROM (DELETE … OUTPUT …) AS d`). 괄호 안에서는 문장이 끝나지 않는다.
+- **문장 첫 단어가 정하는 절**: `INSERT [IGNORE | DELAYED | TOP (n) | ALL] … INTO`, `MERGE [TOP (n)] INTO`, MySQL·MariaDB `REPLACE INTO`, `SELECT … INTO`(표·변수·파일:
+  SQL Server·PostgreSQL·MySQL·MariaDB, `WITH … SELECT … INTO` 포함), T-SQL `OUTPUT … INTO`, Oracle `RETURNING … INTO`·`INSERT ALL INTO … INTO`,
+  `UPDATE … SET`·MySQL `INSERT|REPLACE … SET`·다중 표 `UPDATE a JOIN b … SET`, `MERGE … THEN INSERT|UPDATE|DELETE`·Oracle `MERGE … UPDATE SET … DELETE WHERE`,
+  외래 키 `ON DELETE|UPDATE CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION`, `GRANT|REVOKE|DENY`의 권한 이름(ON·TO·FROM 앞), 트리거 사건
+  (`BEFORE|AFTER|INSTEAD OF INSERT OR UPDATE OF … ON`), MySQL·MariaDB `ON UPDATE CURRENT_TIMESTAMP`·`ALGORITHM = MERGE`, T-SQL `INSERT … EXEC`, PostgreSQL 트리거
+  `EXECUTE FUNCTION|PROCEDURE`.
+- **WITH 다음의 DML**: CTE 목록 뒤 `)` 바로 다음, 아직 맨 바깥 SELECT가 없을 때. SQL Server·PostgreSQL은 INSERT·UPDATE·DELETE·MERGE, MySQL은 UPDATE·DELETE만
+  (서버에 보내 봄: MySQL 8.4는 `WITH … INSERT`를, MariaDB 11.8은 `WITH … UPDATE|DELETE`를 문법 오류로 받지 않는다. Oracle에는 없다).
+- **EXPLAIN의 머리**: PostgreSQL·MySQL `EXPLAIN [ANALYZE] [옵션]`, MariaDB `ANALYZE [FORMAT=JSON]`, Oracle `EXPLAIN PLAN [SET STATEMENT_ID = …] [INTO …] FOR` 다음의
+  첫 문장 단어(SELECT·WITH·VALUES·TABLE·INSERT·UPDATE·DELETE·MERGE·REPLACE·CREATE·DECLARE·EXECUTE)가 판정할 문장의 시작이 된다.
+- **ALTER TABLE의 동작**(PostgreSQL·MySQL·MariaDB·Oracle): `DROP`·`ALTER`·`RENAME`·`SET`·`RESET`·`ENABLE`·`DISABLE`·`CLUSTER`·`ATTACH`·`DETACH`·`TRUNCATE`·
+  `ANALYZE`·`LOCK`. 이 서버들은 `;` 없이 문장을 잇지 않는다.
+- **MySQL·MariaDB 트리거 본문**: `FOR EACH ROW [FOLLOWS|PRECEDES 이름]` 다음의 한 문장.
+- **SQL Server 루틴 정의**: `CREATE|ALTER [OR ALTER] PROC(EDURE)|FUNCTION|TRIGGER|VIEW`로 시작하면 나머지 단어를 모두 허용한다. 서버에 보내 봄(롤백한
+  트랜잭션): 프로시저·트리거는 배치의 나머지를 본문으로 저장하고 실행하지 않는다(뒤의 `COMMIT`도 본문에 저장, 트랜잭션 수 그대로). 뷰·스칼라 함수·인라인
+  표 함수는 뒤에 붙은 `DELETE`·`UPDATE`·`COMMIT`을 문법 오류로 받지 않고 아무것도 실행하지 않는다. 다른 첫 단어로 시작하는 글 뒤의 `CREATE PROCEDURE`는
+  그대로 거절한다.
+
+새로 통과하는 글이 도구에서 하는 일(`getActualPlan`은 분류에서 묻는 분류나 343의 거절, `validateSql`은 서버 검사):
+
+| DB | 통과하는 글(예) | `getActualPlan` |
+|---|---|---|
+| SQL Server | `SELECT … INTO`, `INSERT TOP (n) INTO`, `INSERT … EXEC`, `MERGE … OUTPUT … INTO`, `UPDATE … OUTPUT … INTO`, `WITH … INSERT` | WRITE로 묻고 롤백되는 측정 |
+| SQL Server | `WITH … UPDATE`·`DELETE`(바깥 WHERE 없음), 조합 DML의 `DELETE` | DANGEROUS로 묻고 롤백되는 측정 |
+| SQL Server | `CREATE OR ALTER PROCEDURE`·`VIEW`·`FUNCTION`, `CREATE TRIGGER … AFTER INSERT, UPDATE`, 외래 키가 있는 `CREATE TABLE` | 343의 "계획 없는 문장"으로 확인 전 거절 |
+| SQL Server | `ALTER PROCEDURE … AS INSERT …`, `ALTER TABLE … ADD CONSTRAINT … ON DELETE CASCADE` | WRITE로 묻고 실행·롤백(343 표의 "전처럼 묻는 것": `ALTER`) |
+| PostgreSQL | `SELECT … INTO`, `WITH … INSERT` | WRITE로 묻고 측정 |
+| PostgreSQL | `WITH d AS (DELETE …) SELECT`, `WITH … UPDATE` | DANGEROUS로 묻고 측정 |
+| PostgreSQL | `EXPLAIN ANALYZE …`, `COPY (DELETE … RETURNING …) TO`, `ALTER TABLE … DROP`·`ALTER`·`RENAME`, 외래 키, 트리거 | 343의 거절(측정이 받는 첫 단어가 아님) |
+| MariaDB | `REPLACE INTO`, `REPLACE … SET`, `INSERT … SET`, `INSERT IGNORE INTO`, `SELECT … INTO @변수`·`OUTFILE`·`DUMPFILE` | WRITE로 묻고 측정(파일에 쓰는 것은 롤백이 되돌리지 못함, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것") |
+| MariaDB | `UPDATE a JOIN b … SET`(WHERE 없음) | DANGEROUS로 묻고 측정 |
+| MariaDB | `CREATE ALGORITHM = MERGE VIEW`, `EXPLAIN …`·`ANALYZE …`, `ALTER TABLE …`, 트리거, 외래 키, `ON UPDATE CURRENT_TIMESTAMP` | 343의 거절 |
+| MySQL | MariaDB와 같은 글, `WITH … DELETE`, `EXPLAIN ANALYZE …` | 같은 판단(앱으로는 판정만 확인) |
+| Oracle | `INSERT ALL INTO … INTO … SELECT`, `UPDATE … RETURNING … INTO` | WRITE로 묻고 측정 |
+| Oracle | `MERGE … UPDATE SET … DELETE WHERE` | DANGEROUS로 묻고 측정 |
+| Oracle | `EXPLAIN PLAN [SET STATEMENT_ID = …] FOR …`, `ALTER TABLE … DROP`·`SET UNUSED`, 외래 키 | 343의 거절 |
+
+`GRANT|REVOKE|DENY`도 통과하지만 시험에서는 판정만 했다(권한을 바꾸지 않음). `validateSql`은 통과한 글을 서버로 검사한다(SQL Server `CREATE OR ALTER
+PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 검사)은 바뀌지 않았다: 이 글들은 모두 읽기가 아니다.
+
+그대로 거절하는 것:
+
+- **SQL Server `ALTER TABLE`의 동작 단어**(`ALTER TABLE … DROP|ALTER COLUMN`): 토크나이저가 대괄호·따옴표 이름을 건너뛰어 `ALTER TABLE t ADD [w] int DROP TABLE x`와
+  `ALTER TABLE [s].[t] DROP COLUMN c`를 단어로 가를 수 없다. SQL Server는 `;` 없이 다음 문장을 잇는다.
+- **본문 블록**: PostgreSQL `DO $$ … $$`·`$$` 함수 본문(토크나이저가 달러 따옴표를 문자열로 보지 않음), Oracle PL/SQL `BEGIN … END`(트리거·프로시저 본문),
+  T-SQL `BEGIN … END`·`BEGIN TRY`·`IF … SELECT … INTO`. 본문 안의 문장은 여럿일 수 있다.
+- **두 번째 SELECT 뒤의 INTO**: `SELECT 1 SELECT id INTO t FROM u`, `INSERT … VALUES (…) SELECT … INTO …`. 문장 자신의 INTO는 맨 바깥 첫 SELECT 앞이나(INSERT·
+  MERGE·REPLACE·OUTPUT·RETURNING) 그 SELECT 뒤(`SELECT … INTO`, `WITH … SELECT … INTO`)에만 온다.
+- **Oracle 맨 바깥 `SELECT … INTO`**: SQL 문이 아니다(서버가 ORA-00905로 받지 않음, PL/SQL에서만 씀).
+- **MariaDB `WITH … UPDATE|DELETE`, MySQL `WITH … INSERT`**: 그 서버의 문법에 없다.
+
+#### 확인 (앱 변경 344, 2026-12-14)
+
+고치기 전(시작 커밋)과 뒤의 빌드에서 같은 글을 같은 연결로 판정했다(AI 제공자에는 연결하지 않음, 시험 DB의 자기 시험 개체만).
+
+- 판정 표 140개(SQL Server 32, PostgreSQL 26, MariaDB 24, MySQL 14, Oracle 15, 그리고 붙여 쓴 두 문장 29개): 바뀐 것은 거절 → 통과뿐이고 모두 위 자리의
+  글이다. 거절로 남은 것은 SQL Server `ALTER TABLE … DROP|ALTER COLUMN`, PostgreSQL `DO`·`$$` 함수, Oracle 맨 바깥 `SELECT … INTO`·PL/SQL 트리거, MariaDB
+  `WITH … UPDATE`. 붙여 쓴 두 문장 29개는 모두 거절(거절하는 단어만 뒤 문장의 것으로 바뀐 것이 있음: 예 `SELECT 1 SELECT … INTO … COMMIT`은 COMMIT).
+- `getActualPlan`(거부로 답함) 89개: 바뀐 59개는 모두 "Pass exactly one statement" → 위 표의 물음이나 343의 거절, 나머지 30개는 같음.
+- 앞선 Agent 작업에서 도구로 보낸 글 3636개: 117개가 거절 → 통과(모두 위 자리의 글: `SELECT … INTO`, `EXPLAIN …`, `REPLACE INTO`, `OUTPUT … INTO`,
+  `WITH … DML`, 힌트의 `MERGE` 등), 통과 → 거절 0개, 나머지 거절 1373개는 그대로 거절.
+- 허용으로 답한 측정(다른 세션에서 앞뒤로 읽음): SQL Server `SELECT id INTO … FROM …`, PostgreSQL 같은 글, MariaDB `REPLACE INTO … VALUES`, Oracle
+  `INSERT ALL …` 모두 SUCCESS와 롤백 `note`, 표·행·값 그대로. SQL Server `validateSql` `CREATE OR ALTER PROCEDURE …`는 NOEXEC 검사 통과, 프로시저 없음.
+- MySQL: 앱 사본에 MySQL 드라이버가 없어 연결하지 않은 판정(모든 DB의 자리)만 확인했다.
 
 ## 공유 세션의 DB·스키마 (앱 변경 #94, 2026-11-13)
 
@@ -2592,6 +2670,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-14 한 문장 판정이 서버가 한 문장으로 읽는 글을 두 문장으로 거절하지 않음(앱 변경 344, `chromite/agent-one-statement-check`): 위 "한 문장
+  판정의 자리". 전에는 문장 단어를 바로 앞 단어 몇 가지로만 허용해 MariaDB `REPLACE INTO`, `SELECT … INTO`, SQL Server `CREATE OR ALTER PROCEDURE`,
+  `WITH … DML`, `EXPLAIN ANALYZE`, 외래 키 동작, `ALTER TABLE … DROP` 등을 `getActualPlan`·`explainQuery`·`comparePlans`가 거절하고 `validateSql`이
+  서버로 검사하지 않았다. 붙여 쓴 두 문장은 그대로 거절한다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 계획 도구의 한 문장 거절,
+  `validateSql`의 서버 검사 여부)
 - 2026-12-14 `getActualPlan`이 측정하지 못할 문장을 확인 요청 전에 거절하고, SQL Server의 계획 없는 결과가 실행·롤백과 계획 없음을 말함(앱 변경 343,
   `chromite/agent-actual-plan-unmeasurable`): 위 "측정하지 못하는 문장". 전에는 측정이 받지 않는 문장(예: Oracle·PostgreSQL·MariaDB의 `CREATE TABLE`)을
   WRITE로 물은 뒤 INVALID·문법 오류로 끝났고, SQL Server는 실행한 문장에 "SHOWPLAN permission is needed"라고 답했다. 측정하는 문장의 분류, 질문,
