@@ -33,6 +33,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-17 편집 화면이 없는 작업의 Edit 도구 설명 키를 지움(Edit가 그 작업에서 숨음, 앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-12-06 결과 글이 있는 성공 tasks_result_success_text 추가(앱 변경 267, docs/chromite/swing-database-tasks.md)
+ * - 2026-12-15 작업 복사 문구 tasks_copy* 추가(앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사")
  */
 public class DatabaseTasksMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages"; //$NON-NLS-1$
@@ -57,6 +58,9 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_run_confirm;
     public static String tasks_no_client;
     public static String tasks_edit;
+    public static String tasks_copy;
+    public static String tasks_copy_title;
+    public static String tasks_copy_exists;
     public static String tasks_show_log;
     public static String tasks_show_log_tip;
     public static String tasks_log_title;

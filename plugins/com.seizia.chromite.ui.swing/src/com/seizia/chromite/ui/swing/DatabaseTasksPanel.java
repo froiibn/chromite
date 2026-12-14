@@ -44,6 +44,7 @@ import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
 import com.seizia.chromite.utils.RuntimeUtils;
+import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -86,6 +87,8 @@ import java.util.Set;
  *     <li>새 SQL 스크립트 작업: 여러 스크립트 파일을 연결에서 차례로 실행하는 작업은 저장할 다른 화면이 없으므로 이 창에서 만든다.</li>
  *     <li>네이티브 도구가 아닌 작업의 실행 확인에는 그 작업이 하는 일 중 되돌릴 수 없는 것을 적는다: 데이터 전송이 대상 테이블을 비우거나
  *     다시 만드는지, SQL 스크립트 작업이 어떤 스크립트를 어느 연결에서 돌리는지(저장된 JSON에서 읽음, 연결하지 않음).</li>
+ *     <li>복사(오른쪽 클릭 메뉴): SWT의 Copy task처럼 새 이름을 묻고 형식·설명·폴더·설정(작업 변수 포함)을 깊은 복사한 새 작업을 만든 뒤,
+ *     편집 화면이 있는 형식이면 그 편집을 연다. 일정은 복사하지 않는다: 복사본이 같은 시각에 함께 돌게 된다.</li>
  *     <li>삭제는 확인한다(Delete / Cancel, Cancel이 기본).</li>
  *     <li>작업 관리자의 변경 알림({@link DBTTaskListener})으로 다른 곳에서 저장한 작업도 바로 보인다. 알림은 아무 스레드에서나 오므로
  *     EDT에서 다시 읽는다.</li>
@@ -104,6 +107,7 @@ import java.util.Set;
  * - 2026-12-06 마지막 결과: 성공한 실행이 결과 글(처리기의 통계, 스크립트 작업의 무시한 오류 수)을 남겼으면 "성공: 결과 글"로 보임(실패와 같은 꼴, 한 줄).
  *   전에는 "성공"만 보여 무시한 오류를 표에서 알 수 없었다. 좁은 창에서 잘리므로 결과 칸의 도구 설명이 그 줄 전체다. 앱 변경 267,
  *   docs/chromite/swing-database-tasks.md "SQL 스크립트 작업"
+ * - 2026-12-15 작업 복사(오른쪽 클릭 메뉴의 Copy…, SWT의 Copy task). 앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사"
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -121,6 +125,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     private final Set<String> running = new HashSet<>();
     private final Action runAction;
     private final Action editAction;
+    private final Action copyAction;
     private final Action showLogAction;
     private final Action deleteAction;
     private final Action refreshAction;
@@ -137,6 +142,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             () -> SqlScriptTaskDialog.openNew(this));
         runAction = createAction(DatabaseTasksMessages.tasks_run, DatabaseTasksMessages.tasks_run_tip, this::runSelected);
         editAction = createAction(DatabaseTasksMessages.tasks_edit, null, this::editSelected);
+        copyAction = createAction(DatabaseTasksMessages.tasks_copy, null, this::copySelected);
         showLogAction = createAction(DatabaseTasksMessages.tasks_show_log, DatabaseTasksMessages.tasks_show_log_tip, this::showLog);
         deleteAction = createAction(DatabaseTasksMessages.tasks_delete, DatabaseTasksMessages.tasks_delete_tip, this::deleteSelected);
         refreshAction = createAction(DatabaseTasksMessages.tasks_refresh, DatabaseTasksMessages.tasks_refresh_tip, this::reload);
@@ -348,6 +354,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         runAction.setEnabled(selected && !isRunning(task));
         // A task type without an editor never gets one: Edit is not shown for it
         ContextMenus.set(editAction, selected && isEditable(task), true);
+        copyAction.setEnabled(selected);
         showLogAction.setEnabled(selected && task.getLastRun() != null);
         deleteAction.setEnabled(selected && !isRunning(task));
     }
@@ -364,6 +371,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         if (getSelectedTask() != null) {
             menu.add(runAction);
             menu.add(editAction);
+            menu.add(copyAction);
             menu.add(showLogAction);
             menu.add(scheduleAction);
             menu.addSeparator();
@@ -560,6 +568,53 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         if (!opened) {
             JOptionPane.showMessageDialog(this, NLS.bind(DatabaseTasksMessages.tasks_edit_transfer_unsupported, task.getName()),
                 task.getName(), JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    /**
+     * Copy…: a new task with another name and a deep copy of the selected task's settings (as SWT's Copy task), then its
+     * editor when its type has one. The copy has no schedule.
+     */
+    private void copySelected() {
+        DBTTask task = getSelectedTask();
+        if (task == null) {
+            return;
+        }
+        DBTTaskManager manager = task.getProject().getTaskManager();
+        String name = task.getName();
+        for (;;) {
+            Object input = JOptionPane.showInputDialog(this, DatabaseTasksMessages.tasks_name, DatabaseTasksMessages.tasks_copy_title,
+                JOptionPane.QUESTION_MESSAGE, null, null, name);
+            if (input == null || input.toString().isBlank()) {
+                return;
+            }
+            name = input.toString().strip();
+            if (manager.getTaskByName(name) == null) {
+                break;
+            }
+            JOptionPane.showMessageDialog(this, NLS.bind(DatabaseTasksMessages.tasks_copy_exists, name),
+                DatabaseTasksMessages.tasks_copy_title, JOptionPane.WARNING_MESSAGE);
+        }
+        DBTTask copy;
+        try {
+            // Deep: the settings are nested maps and lists, which the copy must not share with the original
+            copy = manager.createTask(task.getType(), name, task.getDescription(),
+                task.getTaskFolder() == null ? null : task.getTaskFolder().getName(), BeanUtils.deepCopy(task.getProperties()));
+            manager.updateTaskConfiguration(copy);
+        } catch (DBException e) {
+            log.debug("Can't copy the task", e);
+            ErrorDialog.show(this, DatabaseTasksMessages.tasks_copy_title, ErrorText.describe(e), e);
+            return;
+        }
+        reload();
+        for (int row = 0; row < model.getRowCount(); row++) {
+            if (model.getTask(row) == copy) {
+                int viewRow = table.convertRowIndexToView(row);
+                table.getSelectionModel().setSelectionInterval(viewRow, viewRow);
+            }
+        }
+        if (isEditable(copy)) {
+            editSelected();
         }
     }
 

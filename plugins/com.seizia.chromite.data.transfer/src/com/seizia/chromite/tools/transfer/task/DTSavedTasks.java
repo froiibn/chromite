@@ -30,6 +30,7 @@ import com.seizia.chromite.model.runtime.MonitorRunnableContext;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskType;
+import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.sql.SQLTaskConstants;
 import com.seizia.chromite.tools.transfer.DTConstants;
@@ -62,9 +63,14 @@ import java.util.Map;
  * 대화상자 설정에서 읽지 않고 화면 값을 직접 넣으므로 고른 producer·consumer 노드의 설정 객체를 그대로 저장한다.
  * 다시 읽기는 처리기와 같은 생성자({@code DataTransferSettings(monitor, task, …)})와 {@code loadNodeSettings}다(원본·대상 객체를 찾으므로 연결한다).
  * 목록 화면은 연결하지 않아야 하므로 연결과 대상 변경(비우기, 다시 만들기)은 저장된 JSON에서 바로 읽는다.
+ * 고친 작업을 저장할 때 Swing 화면이 다루지 않는 작업 단위 값({@link #KEPT_TASK_KEYS}: 작업 변수, 실행 때 묻기, 실행 문맥)은 원래 작업의
+ * 것을 그대로 둔다. SWT 마법사는 이것들을 설정 옆에 저장했고({@code TaskConfigurationWizard.saveConfigurationToTask}) 실행이 읽으므로
+ * (SQL 스크립트와 내보내기 질의의 변수, 데이터 전송 원본의 기본 카탈로그·스키마), 속성을 통째로 바꾸면 알림 없이 사라진다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-database-tasks.md "데이터 전송 작업", "SQL 스크립트 작업")
+ * - 2026-12-15 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥을 보존. 전에는 상태를 통째로 바꿔 SWT나 손으로 넣은 값이 사라졌다
+ *   (앱 변경 355, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 public final class DTSavedTasks {
 
@@ -84,6 +90,9 @@ public final class DTSavedTasks {
     // SQLScriptExecuteSettings.saveConfiguration / loadConfiguration (also the legacy single connection)
     private static final String PROP_DATA_SOURCES = "dataSources"; //$NON-NLS-1$
     private static final String PROP_LEGACY_DATA_SOURCE = "dataSourceContainer"; //$NON-NLS-1$
+    // Task-level values the SWT task wizard saved next to the settings and no Swing editor shows: an edit keeps them
+    private static final String[] KEPT_TASK_KEYS = {
+        DBTaskUtils.TASK_VARIABLES, DBTaskUtils.TASK_PROMPT_VARIABLES, DBTaskUtils.TASK_CONTEXT};
 
     /**
      * What a saved transfer does to existing target tables, read from its settings without connecting.
@@ -332,7 +341,8 @@ public final class DTSavedTasks {
     }
 
     /**
-     * Writes the state into the task (renaming an existing one) and adds a new task to the project's task list.
+     * Writes the state into the task (renaming an existing one) and adds a new task to the project's task list. An existing
+     * task keeps its task variables, their prompt setting and its run context ({@link #KEPT_TASK_KEYS}).
      */
     @NotNull
     private static DBTTask storeTask(
@@ -348,6 +358,15 @@ public final class DTSavedTasks {
         }
         if (existing instanceof DBPNamedObject2 named) {
             named.setName(name);
+        }
+        if (existing != null) {
+            Map<String, Object> previous = existing.getProperties();
+            for (String key : KEPT_TASK_KEYS) {
+                Object value = previous.get(key);
+                if (value != null) {
+                    state.putIfAbsent(key, value);
+                }
+            }
         }
         task.setProperties(state);
         // Adds a new task to the project's task list and writes the tasks file
