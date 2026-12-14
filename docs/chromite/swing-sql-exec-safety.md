@@ -1598,20 +1598,23 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
     `AS EXTERNAL`에는 블록이 없다). FORALL 뒤에서는 범위가 끝나고 DML이 시작하는 자리를 낱말마다 본다.
   - 이름 뒤에 `:=`, 점, 세미콜론, 쿼리가 아닌 괄호가 오는 문장은 대입·호출·컬렉션 메서드라 판단하지 않는다. 따옴표 이름으로 시작하는 문장도 같다.
     `UPDATE (SELECT …) SET …`은 판단한다.
-  - 쿼리(SELECT·WITH로 시작)의 INTO 절(`BULK COLLECT INTO` 포함)은 FROM 앞까지 빼고 판단한다. PL/SQL에서 그 이름은 쿼리가 채우는 변수인데, 블록 밖의
-    판단은 그 이름을 쓰는 표로 읽는다. 나머지(선택 목록의 `s.NEXTVAL` 등)는 그대로 판단한다.
+  - 쿼리(SELECT·WITH로 시작)의 INTO 절(`BULK COLLECT INTO` 포함, 낱말과 변수 목록)은 빼고 판단한다(`getIntoTargetsEnd`). PL/SQL에서 그 이름은 쿼리가 채우는
+    변수인데, 블록 밖의 판단은 그 이름을 쓰는 표로 읽는다. 변수는 이름과 그 필드·첨자(`n`, `r.a`, `c(1)`)나 바인드 변수(`:x`)이고 쉼표로 이어진다. 목록 뒤에는
+    FROM이 오거나, FROM 없는 쿼리(Oracle 23ai부터)에서는 WHERE, GROUP BY, ORDER BY, 집합 연산자, FETCH가 오거나 문장이 끝난다(시험 서버가 모두 실행함).
+    나머지(선택 목록의 `s.NEXTVAL` 등)는 그대로 판단한다. `INSERT INTO t SELECT …`는 쿼리로 시작하지 않아 통째로 판단한다.
 - **거절하는 것(블록 밖에서 거절하는 문장이 블록 안에 보일 때).** 본문, 중첩 블록, IF·ELSIF·ELSE, CASE 문, FOR·WHILE·LOOP, 커서 반복, 예외 처리,
   지역 프로시저·함수(앞선 선언 포함), FORALL(`INDICES OF`, `SAVE EXCEPTIONS`)의 INSERT·UPDATE·DELETE·MERGE(`INSERT ALL`, `UPDATE (SELECT …)`,
   `WHERE CURRENT OF`, `RETURNING … INTO`, FROM 없는 `DELETE t`), 자율 트랜잭션 블록의 쓰기, 레이블 뒤의 쓰기, `COMMIT FORCE`, TRUNCATE·CREATE·GRANT 같은
   머리(PL/SQL이 정적으로 받지 않아 서버가 컴파일 오류를 내지만 블록 밖처럼 거절), 블록 안의 `SET TRANSACTION READ WRITE`(전환 글). 읽는 문장 뒤의 블록과
   블록 둘에서도 같다. Altibase 블록도 같은 판단이다.
 - **보내는 것.**
-  - 읽는 블록: `SELECT … INTO`·`BULK COLLECT INTO`·`WITH … SELECT … INTO`, 커서 반복과 `OPEN`·`FETCH`·`CLOSE`, `DBMS_OUTPUT`, NULL, RAISE, RETURN, GOTO,
-    EXIT·CONTINUE, 대입과 CASE 식, 자율 트랜잭션 선언만 있는 블록.
+  - 읽는 블록: `SELECT … INTO`·`BULK COLLECT INTO`·`WITH … SELECT … INTO`(FROM이 있든 없든: `SELECT SYSDATE INTO d`), 커서 반복과 `OPEN`·
+    `FETCH … [BULK COLLECT] INTO … [LIMIT n]`·`CLOSE`, `DBMS_OUTPUT`, NULL, RAISE, RETURN, GOTO, EXIT·CONTINUE, 대입과 CASE 식, 조건 안의 CASE 식,
+    읽기만 하는 지역 하위 프로그램(중첩 포함), 자율 트랜잭션 선언만 있는 블록, 문자열 안의 쓰는 낱말, `"INTO"` 같은 따옴표 이름.
   - 머리가 아닌 낱말: 컬렉션 메서드(`t.DELETE`, `t.DELETE(1)`, `t.EXTEND`, `t.TRIM`), 커서와 쿼리의 `FOR UPDATE [OF]`, `UPDATING`·`INSERTING`·`DELETING`,
     쓰는 낱말 이름의 변수·레코드 필드·레이블(`merge := 1`, `r.merge`, `<<merge>>`), `%ROWTYPE`·`%TYPE`, 이름 붙인 인수(`p(merge => 1)`), 따옴표 이름
     (`"INSERT" := 1`), `OPEN c FOR SELECT`.
-  - 호출과 동적 SQL(알려진 한계, 결정 2026-12-02): `p;`, `p(1)`, `CALL`, `EXEC p`, `EXECUTE IMMEDIATE '…'`(리터럴·`q'[…]'`·변수), `DBMS_SQL`,
+  - 호출과 동적 SQL(알려진 한계, 결정 2026-12-02): `p;`, `p(1)`, `CALL`, `EXEC p`, `EXECUTE IMMEDIATE '…'`(리터럴·`q'[…]'`·변수, `INTO`·`USING OUT` 포함), `DBMS_SQL`,
     `OPEN c FOR '…'`, FORALL의 `EXECUTE IMMEDIATE`.
   - 블록 밖에서 보내는 문장은 블록 안에서도 보낸다: `LOCK TABLE`, `SELECT … FOR UPDATE`, COMMIT·ROLLBACK·SAVEPOINT·`ROLLBACK TO`,
     `SET TRANSACTION READ ONLY`, `ALTER SESSION`.
@@ -1626,14 +1629,16 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 
 ### 확인 (앱 변경 341, 2026-12-14)
 
-시험 서버: Oracle 23 Free(읽기 전용 연결과 읽기·쓰기 연결), 판단만: Altibase, PostgreSQL, MariaDB, MySQL, SQLite, SQL Server.
+시험 서버: Oracle 23.26 Free(읽기 전용 연결과 읽기·쓰기 연결), 판단만: Altibase, PostgreSQL, MariaDB, MySQL, SQLite, SQL Server.
 
 - 변경 전(쿼리 창, 읽기 전용 Oracle): 쓰는 블록 44개가 모두 Query Manager에 사용자 문장으로 남고 행을 넣거나 바꿨다(본문, `/` 유무, DECLARE, 중첩,
   IF·ELSIF·ELSE, CASE, 반복, 예외 처리, 지역 프로시저·함수, FORALL, MERGE, `WHERE CURRENT OF`, COMMIT, 자율 트랜잭션, 레이블, 읽는 문장 뒤, 블록 둘).
   `EXEC 프로시저`, `CALL`, `EXEC INSERT …`, `EXECUTE IMMEDIATE`도 썼다. `LOCK TABLE`과 읽는 블록은 행을 바꾸지 않았다.
 - 판단만 본 줄(앞 변경들의 줄 모음 3,963줄과 이 변경의 158줄)을 변경 전후 빌드에서 비교했다. 바뀐 줄은 67줄이고 모두 Oracle·Altibase 블록 안에 쓰는 문장이
   있는 줄이다: 앞 모음 3줄(T-SQL 블록 판단 때 넣은 Oracle 블록), 이 변경의 64줄. 66줄은 보냄 → 바꾸는 문장 거절, 1줄(`DECLARE … BEGIN SET TRANSACTION READ
-  WRITE; END;`)은 보냄 → 전환 거절. 위험한 문장 확인과 에이전트 분류는 한 줄도 바뀌지 않았다.
+  WRITE; END;`)은 보냄 → 전환 거절. 위험한 문장 확인과 에이전트 분류는 한 줄도 바뀌지 않았다. 따로 33줄(FROM 없는 `SELECT … INTO`, `EXECUTE IMMEDIATE …
+  INTO`·`USING OUT`, `FETCH … INTO`, `OPEN … FOR SELECT … FOR UPDATE`, CASE 식, 중첩 지역 프로시저, 문자열·따옴표 이름의 INTO)로 INTO 절을 보았다. FROM 없는
+  쿼리의 블록은 시험 서버가 모두 실행했고 판단도 보낸다. 쓰는 문장이 함께 있거나 `s.NEXTVAL`을 부르는 블록, `INSERT INTO t SELECT …`는 거절한다.
 - 변경 뒤(쿼리 창, 읽기 전용 Oracle): 쓰는 블록 44개가 "읽기 전용 연결이라 데이터나 개체를 바꾸는 문장은 실행하지 않습니다."로 거절되고 Query Manager에
   사용자 문장이 없으며 행 수와 값이 그대로였다. 매개 변수의 조회 쿼리도 쓰는 블록을 같은 글로 거절했다. 읽는 블록(`SELECT … INTO`, 커서 반복,
   `BULK COLLECT`, `DBMS_OUTPUT`)은 보냈다. 프로시저 호출과 `EXECUTE IMMEDIATE`는 보내져 썼다(알려진 한계). 읽기·쓰기 Oracle 연결에서는 쓰는 블록

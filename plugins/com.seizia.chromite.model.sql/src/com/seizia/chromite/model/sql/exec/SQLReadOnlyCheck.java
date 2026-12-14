@@ -85,7 +85,7 @@ import java.util.Set;
  *     않았다. 블록 안의 문장을 잘라 같은 {@link #isWriting}과 읽기·쓰기 전환 판단에 넘기므로 쓰는 낱말 목록이 따로 없다. 구조는 PL/SQL이 주는
  *     낱말로만 따라간다(BEGIN·DECLARE·EXCEPTION·ELSE·LOOP·END, 조건과 반복의 THEN·LOOP까지, 선언 부분, 지역 하위 프로그램). 이름 뒤에
  *     {@code :=}, 점, 세미콜론, 쿼리가 아닌 괄호가 오는 문장은 대입·호출·컬렉션 메서드라 판단하지 않고({@code t.DELETE(1)}, {@code p(delete => 1)}),
- *     쿼리의 INTO 절은 변수를 채우므로 빼고 판단한다({@code SELECT … INTO v}는 읽기). 프로시저 호출과 동적 SQL은 그대로 보낸다(결정 2026-12-02).</li>
+ *     쿼리의 INTO 절(낱말과 변수 목록)은 변수를 채우므로 FROM이 뒤따르든 없든 빼고 판단한다({@code SELECT … INTO v}는 읽기). 프로시저 호출과 동적 SQL은 그대로 보낸다(결정 2026-12-02).</li>
  *     <li>T-SQL에서 세션에만 있는 개체만 쓰는 문장은 바꾸는 문장이 아니다({@link #writesOnlySessionLocal}, 사용자 결정 2026-12-13): 로컬 임시 표
  *     ({@code #t}, 대괄호·따옴표 이름, 서버가 무시하는 데이터베이스·스키마가 붙은 {@code tempdb..#t}·{@code dbo.#t})와 표 변수({@code @t})에 쓰는
  *     CREATE·ALTER·TRUNCATE·DROP TABLE, INSERT, UPDATE, DELETE, MERGE, {@code SELECT … INTO}. 읽는 스크립트가 중간 결과를 담는 곳이고 다른 세션은
@@ -701,9 +701,11 @@ public final class SQLReadOnlyCheck {
      * name followed by {@code :=}, a dot, a semicolon or a parenthesis that does not hold a query ({@link #opensQuery}) is an
      * assignment, a call or a collection method ({@code merge := 1}, {@code p(delete => 1)}, {@code purge;},
      * {@code t.DELETE(1)}) and is not given out: PL/SQL reads no SQL statement there. A quoted first word is a name too.
-     * {@code UPDATE (SELECT …) SET …} stays one. In a query ({@code SELECT} or {@code WITH} first) the INTO clause up to
-     * FROM is left out: in PL/SQL it names variables, which the query only fills ({@code SELECT … INTO v FROM t} reads),
-     * while outside PL/SQL JSQLParser takes its names for tables written. A statement in such a list holds no semicolon, so
+     * {@code UPDATE (SELECT …) SET …} stays one. In a query ({@code SELECT} or {@code WITH} first) the INTO clause, the word
+     * and its targets ({@link #getIntoTargetsEnd}), is left out, with FROM after it or without (Oracle runs a query without
+     * FROM): in PL/SQL it names variables, which the query only fills ({@code SELECT … INTO v FROM t},
+     * {@code SELECT SYSDATE INTO d} read), while outside PL/SQL JSQLParser takes its names for tables written. The rest of
+     * the query is judged ({@code SELECT s.NEXTVAL INTO n} still advances a sequence). A statement in such a list holds no semicolon, so
      * the judgement of it does not read a block again.
      */
     @NotNull
@@ -835,22 +837,62 @@ public final class SQLReadOnlyCheck {
         String statement = text.substring(first.start(), statementEnd);
         String head = first.text().toUpperCase(Locale.ENGLISH);
         if (QUERY_START_WORDS.contains(head)) {
-            // SELECT … [BULK COLLECT] INTO variables FROM …: the INTO clause names variables of the block
+            // SELECT … [BULK COLLECT] INTO variables …: the INTO clause names variables of the block
             int depth = 0;
-            int into = -1;
             for (int i = from + 1; i < end; i++) {
                 CodeToken token = tokens.get(i);
                 if (!token.name()) {
                     depth += token.text().equals("(") ? 1 : token.text().equals(")") ? -1 : 0; //$NON-NLS-1$ //$NON-NLS-2$
-                } else if (depth == 0 && into < 0 && isKeyword(token, "INTO")) { //$NON-NLS-1$
-                    into = i >= 2 && isKeyword(tokens.get(i - 1), "COLLECT") && isKeyword(tokens.get(i - 2), "BULK") ? i - 2 : i; //$NON-NLS-1$ //$NON-NLS-2$
-                } else if (depth == 0 && into >= 0 && isKeyword(token, "FROM")) { //$NON-NLS-1$
-                    statement = text.substring(first.start(), tokens.get(into).start()) + text.substring(token.start(), statementEnd);
+                } else if (depth == 0 && isKeyword(token, "INTO")) { //$NON-NLS-1$
+                    int into = i >= 2 && isKeyword(tokens.get(i - 1), "COLLECT") && isKeyword(tokens.get(i - 2), "BULK") ? i - 2 : i; //$NON-NLS-1$ //$NON-NLS-2$
+                    int listEnd = getIntoTargetsEnd(tokens, i + 1, end);
+                    statement = text.substring(first.start(), tokens.get(into).start())
+                        + text.substring(listEnd < end ? tokens.get(listEnd).start() : statementEnd, statementEnd);
                     break;
                 }
             }
         }
         statements.add(statement);
+    }
+
+    /**
+     * The index of the first token after the targets of a PL/SQL INTO clause that start at {@code from}, or {@code end}
+     * when they run to it. A target is a variable: a name with its fields and subscripts ({@code n}, {@code r.a},
+     * {@code c(1)}, {@code c(i).a}) or a bind variable ({@code :x}); targets are separated by commas. After the last one
+     * stands FROM, or in a query without FROM (Oracle 23ai and later) WHERE, GROUP BY, ORDER BY, a set operator, FETCH, or
+     * the end of the statement.
+     */
+    private static int getIntoTargetsEnd(@NotNull List<CodeToken> tokens, int from, int end) {
+        int i = from;
+        while (i < end) {
+            if (!tokens.get(i).name() && tokens.get(i).text().equals(":")) { //$NON-NLS-1$
+                i++;
+            }
+            if (i >= end || !tokens.get(i).name()) {
+                return i;
+            }
+            i++;
+            while (i < end) {
+                if (isDot(tokens, i) && i + 1 < end && tokens.get(i + 1).name()) {
+                    i += 2;
+                } else if (!tokens.get(i).name() && tokens.get(i).text().equals("(")) { //$NON-NLS-1$
+                    int depth = 0;
+                    do {
+                        String part = tokens.get(i).name() ? "" : tokens.get(i).text(); //$NON-NLS-1$
+                        depth += part.equals("(") ? 1 : part.equals(")") ? -1 : 0; //$NON-NLS-1$ //$NON-NLS-2$
+                        i++;
+                    } while (i < end && depth > 0);
+                } else {
+                    break;
+                }
+            }
+            if (i < end && !tokens.get(i).name() && tokens.get(i).text().equals(",")) { //$NON-NLS-1$
+                i++;
+            } else {
+                return i;
+            }
+        }
+        return i;
     }
 
     /**
