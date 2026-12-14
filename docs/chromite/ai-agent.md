@@ -413,6 +413,84 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 - 허용한 계획이 서버 오류(없는 표)로 끝난 뒤와 거부·성공 뒤 모두 에이전트·메인·메타데이터 세션의 자동 커밋은 켜져 있고 `transaction_read_only`는 0이었다.
 - MySQL 서버의 동작은 JDBC로 직접 보낸 위 사실 표로 확인했다.
 
+### 드라이버 계획기의 예상 계획 (2026-12-15, 앱 변경 351)
+
+SQL Server, PostgreSQL, MySQL, MariaDB, Oracle이 아닌 DB(`DbFamily.OTHER`)의 예상 계획(`explainQuery`, `comparePlans` actual=false)은 DB 모델의 계획기
+(`DBCQueryPlanner`)가 만든다(`PlanTools.genericPlan`). 계획기는 받은 세션으로 문장을 보낸다. 무엇을 보내는지는 DB마다 다르다(코드로 읽음):
+
+| 계획기 | 보내는 것 | 문장을 실행하나 | 트랜잭션 |
+|---|---|---|---|
+| H2, HSQLDB, Hive, Ocient | `EXPLAIN …`(HSQLDB `EXPLAIN PLAN FOR`, Hive `EXPLAIN FORMATTED`) | 아니오 | 건드리지 않음 |
+| Firebird, Mimer | 문장 준비(prepare)와 계획 글 읽기 | 아니오 | 건드리지 않음 |
+| CUBRID | 드라이버의 `getQueryplan` | 코드로는 알 수 없음 | 건드리지 않음 |
+| DB2 | `EXPLAIN_INSTANCE` 행 지우기, `EXPLAIN PLAN … FOR`(설명 표에 씀), 읽기, 다시 지우기 | 아니오 | 세션의 트랜잭션에 씀(자동 커밋이면 커밋됨) |
+| SAP HANA | `SYS.EXPLAIN_PLAN_TABLE` 지우기, `EXPLAIN PLAN FOR`, 읽기 | 아니오 | 롤백으로 끝냄(수동 커밋이고 잃을 것이 있으면 거절, transactions.md "Exasol·HANA: 실행 전 거절") |
+| Exasol | 프로파일 켜기, **문장 실행**, 끄기 | 예 | 롤백한 뒤 `FLUSH STATISTICS`를 커밋(HANA와 같은 거절) |
+| Altibase(ShardSphere 포함) | 드라이버의 `setExplainPlan`과 준비, 설정이 `EXPLAIN PLAN = ON`이면 **문장 실행** | 기본 `ONLY`는 아니오, `ON`은 예 | 건드리지 않음 |
+| PostgreSQL 드라이버의 일반 연결, OceanBase, TiDB | `EXPLAIN` | 아니오(설정 없는 `ANALYZE`는 보내지 않음) | PostgreSQL 계획기는 자기 일만 롤백(transactions.md "실행 계획의 트랜잭션") |
+| SQLite, YashanDB, 그 밖의 일반 연결 | 계획기 없음: 세션을 열기 전에 "no query planner" 오류 | - | - |
+
+고치기 전에는 계획기가 연결의 기본 문맥(`DBUtils.getDefaultContext`)에서 돌았고 호출은 늘 READ라 묻지 않았다. 그래서 Exasol과 `ON`인 Altibase는
+읽기 호출로 데이터 변경을 실행했고(자동 커밋이면 커밋), "단일 연결" 연결에서는 그 문맥이 쿼리 창의 세션이라 사용자의 트랜잭션에 쓰거나(DB2,
+Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말고). `database` 인자도 보지 않았다.
+
+**규칙**:
+
+- 계획기는 에이전트 자기 세션의 늘 롤백되는 트랜잭션(`AgentSql.Mode.ROLLBACK`)에서만 돈다(`AgentSql.Runner.getSession`). 사용자의 세션(연결의
+  기본 문맥, 쿼리 창)에도, 에이전트의 열린 트랜잭션에도 닿지 않고(그 트랜잭션이 없는 다른 에이전트 문맥에서 돌고, 그런 문맥이 없으면 거절),
+  `database` 인자를 다른 계획 도구처럼 쓴다.
+  Oracle `EXPLAIN PLAN`과 같은 방식이다: 계획 표에 쓰는 것은 롤백으로 되돌린다.
+- 판단은 한 곳(`PlanTools.plannedByDriver`, `plannerMayExecute`)이다. 계획기가 있는 연결에서 분류기(`AgentSqlClassifier.classify`)가 읽기라고 하지 않는
+  한 문장은 WRITE로 묻는다. 모델은 계획기가 문장을 실행하는지 알리지 않으므로 DB 이름으로 가르지 않는다. 분류(`classifyEstimate`), 결과의 `note`,
+  확인 대화상자의 미리 보기가 같은 판단을 부른다. 읽기라고 증명된 문장은 전처럼 READ이고 같은 롤백되는 트랜잭션에서 계획한다.
+- "단일 연결" 연결에서는 계획기의 모든 문장을 묻기 전에 거절한다(공유 세션에는 롤백할 자기 트랜잭션이 없다): `Refused, nothing ran: the plan of
+  this database comes from its own planner, which may write plan tables, end the transaction or execute the statement, so Chromite plans it in a
+  transaction of its own that it rolls back. This connection uses one shared session … For its plan ask the user to show the execution plan in a
+  query window, where it runs in their own session.`
+- 연결하기 전에는 계획기가 있는지 알 수 없어 READ로 정하고, 실행기가 연결한 뒤 다시 분류한다(위 "권한 분류를 정하는 때"): WRITE로 오르면 묻고,
+  "단일 연결"이면 거절한다.
+- 미리 보기: `-- Planned by the database's own planner in a transaction that is rolled back;` / `-- a planner may execute the statement to plan
+  it, and what a rollback can't undo stays`. 결과의 `note`: `The statement was planned by the database's own planner in a transaction that was
+  rolled back. A planner may execute the statement to plan it; what a rollback can't undo stays.`
+
+| 계획기 | 읽기 문장 | 읽기가 아닌 문장 | 단일 연결 |
+|---|---|---|---|
+| 실행하지 않는 계획기(H2, HSQLDB, Hive, Ocient, Firebird, Mimer, CUBRID, DB2, PostgreSQL 일반, OceanBase, TiDB) | READ, 롤백되는 트랜잭션 | WRITE로 물음, 롤백되는 트랜잭션 | 묻기 전 거절 |
+| 실행하는 계획기(Exasol, `ON`인 Altibase) | 같음 | 같음: 실행한 문장은 롤백으로 되돌림(롤백이 되돌리지 못하는 것은 남음) | 묻기 전 거절 |
+| HANA·Exasol | 계획기 자신의 판단이 에이전트 세션의 기록을 본다(아래 "계획기가 보는 기록") | 같음 | 묻기 전 거절 |
+| 계획기 없음(SQLite 등) | 전처럼 "no query planner" 오류, 세션을 열지 않음 | 같음(묻지 않음) | 같음(전처럼 오류) |
+
+**계획기가 보는 기록**: SAP HANA와 Exasol의 계획기는 수동 커밋 세션에서 앱의 기록이 "잃을 것 없음"일 때만 진행한다(앱 변경 312). 에이전트
+세션의 `ROLLBACK` 호출은 드라이버에서 자동 커밋을 끈다. 자동 커밋 문맥이면 그동안 그 문맥의 기록도 수동 커밋으로 두고(`AgentSql.recordManualCommit`),
+호출이 끝나면(실패해도) 자동 커밋으로 되돌린다. 그래서 두 계획기는 자동 커밋 연결에서도 호출 자신의 새 트랜잭션(기록에 문장 없음)을 보고 진행한다.
+기록만 바꾸고 이벤트를 내지 않으며 트랜잭션 추적기에 알리지 않는다: 에이전트 세션은 기록을 끄므로 상태 줄, 닫기·연결 끊기 질문, Query Manager,
+트랜잭션 로그에 열린 트랜잭션으로 보이지 않고, 그동안 DB에 묻는 작업도 생기지 않는다. 다른 모드의 기록(`handleUnloggedWork`, 앱 변경 314)은 그대로다.
+
+#### 확인 (앱 변경 351, 2026-12-15)
+
+시작 커밋과 고친 뒤의 빌드에 같은 호출을 도구 실행기로 보냈다(AI 제공자에는 연결하지 않음, 시험 DB의 자기 시험 개체만, 값은 다른 연결에서 앞뒤로 읽음).
+
+- 계획기가 있는 DB는 Altibase 7.3 시험 서버로 보았다(로컬에 있던 Altibase JDBC 파일을 드라이버에 더함, 내려받지 않음). 고치기 전: "단일 연결" 수동 커밋
+  연결에서 쿼리 창 세션의 커밋하지 않은 `UPDATE` 뒤 `EXPLAIN PLAN = ON`으로 `explainQuery`(`UPDATE … ID = 2`)가 묻지 않고(READ) 그 세션에서 실행되어
+  사용자의 트랜잭션에 변경이 하나 더 생겼다(다른 연결에서는 커밋된 값 그대로, 롤백으로 둘 다 사라짐). 자동 커밋 연결에서는 같은 호출이 값을 바꾸고
+  커밋했다. 고친 뒤: "단일 연결"에서는 읽기 문장도 위 글로 거절되고 사용자의 트랜잭션은 그대로였다. 자동 커밋·수동 커밋 연결의 `UPDATE`는 WRITE로 묻고
+  미리 보기에 위 주석이 보였으며, 거부하면 아무것도 보내지 않았고, 허용하면 계획과 `note`가 나오고 커밋된 값은 그대로였다(에이전트 문맥의 자동 커밋은
+  다시 켜짐). 읽기 문장의 `explainQuery`·`comparePlans`는 전처럼 묻지 않고 계획했다. `database` 인자에 없는 DB를 주면 전에는 무시하고 계획했고, 이제는
+  "not found" 거절이다. 에이전트 트랜잭션이 열린 동안의 계획은 다른 에이전트 문맥에서 돌았고 그 트랜잭션은 그대로였다. 연결하지 않은 연결의 `UPDATE`는
+  연결한 뒤 WRITE로 올라가 물었고, "단일 연결"의 읽기 문장은 연결한 뒤 거절됐다. 두 문장 글은 전처럼 "Pass exactly one statement"로 거절됐다.
+  Altibase 계획기가 드라이버에 켠 `EXPLAIN PLAN` 방식(`ONLY`·`ON`)은 되돌리지 않아 그 에이전트 문맥에 남지만(드라이버 값으로 확인), 뒤이은 같은 문맥의
+  `runSql` `INSERT`·`UPDATE`는 실행되어 커밋됐고(다른 연결에서 읽음) `runReadOnlySql`은 행을 돌려줬다. 쿼리 창의 Ctrl+L 뒤 같은 창의 문장도 같았다.
+- SQLite(제품에 든 드라이버, 계획기 없음): 고치기 전·뒤 모두 "no query planner" 오류이고, 쿼리 창 세션의 커밋하지 않은 `INSERT`와 기록은 그대로였다.
+- SQL Server·PostgreSQL·MariaDB·Oracle: 343·344·347·348의 계획 도구 글 337개를 두 빌드에 같은 순서로 보냈다(확인은 거부로 답함). 실행 시간 값을 빼면
+  337개 모두 묻는지, 분류, 결과가 같다.
+- HANA·Exasol 계획기의 실행 전 판단(두 클래스의 `isNothingToLose`를 앱 안에서 직접 부름, 문장은 보내지 않음, SQLite가 같은 가지): 연결의 기본
+  문맥(고치기 전의 경로)은 자동 커밋·수동 커밋 연결 모두 진행이었다. 에이전트 문맥의 `ROLLBACK` 호출 안에서는 기록을 바꾸기 전에 자동 커밋 연결이
+  거절(기록이 자동 커밋), 수동 커밋 연결이 진행이었고, 바꾼 뒤에는 둘 다 진행이다. 자동 커밋 연결의 에이전트 문맥 기록은 호출 전·뒤 자동 커밋,
+  호출 안에서 수동 커밋·없음이고, 일이 예외로 끝나도 뒤에는 자동 커밋이다. 수동 커밋 연결은 바뀌지 않는다. 쿼리 창 세션에 커밋하지 않은
+  `INSERT`가 있어도 에이전트 호출 안의 판단은 진행(호출의 자기 트랜잭션)이고 쿼리 창 세션의 기록은 열림 그대로였다. 호출 동안 다른 문맥의
+  기록은 그대로였고, Query Manager 이벤트는 에이전트 문맥이 처음 열릴 때의 것 말고는 나오지 않았다. 고친 빌드로 위 계획 도구 글 337개를 다시
+  보냈고 실행 시간 값을 빼면 고치기 전과 같다.
+
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
 연결의 방언이 문장 접두어를 알리면(`SQLDialect.getStatementPrefixLength`, 지금은 샤딩 패키지가 있는 ShardSphere 연결의 `NODE[...]`·`SHARD`) 분류기는 접두어를 뺀
@@ -495,9 +573,9 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 | `commitTransaction` | 에이전트의 열린 트랜잭션 커밋. **자동 실행 설정과 상관없이 늘 확인** | W | `connection` | 결과 | G | 1 |
 | `rollbackTransaction` | 에이전트의 열린 트랜잭션 롤백. 늘 확인. 운영 연결에서도 에이전트가 자기 일을 되돌릴 수 있어야 하므로 분류는 READ(막히지 않음)이고, 되돌릴 것이 있으면 트랜잭션 안전 규칙이 늘 묻는다 | R | `connection` | 결과 | G | 1 |
 | `cancelQuery` | 에이전트가 실행 중인 문장 취소 | R | `connection` | 취소한 수 | G | 1 |
-| `explainQuery` | 예상 실행 계획을 **구조화 JSON**으로(연산자, 비용, 예상 행, 경고, 누락 인덱스, 매개변수 컴파일 값). MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장(데이터 변경 등)은 WRITE로 묻고 롤백되는 트랜잭션에서 계획(위 "MariaDB·MySQL 데이터 변경의 예상 계획") | R (MY: R→W) | `connection`, `sql`, `database` | `plan` | MS PG MY OR, G(계획기) | 1 |
+| `explainQuery` | 예상 실행 계획을 **구조화 JSON**으로(연산자, 비용, 예상 행, 경고, 누락 인덱스, 매개변수 컴파일 값). MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장(데이터 변경 등)은 WRITE로 묻고 롤백되는 트랜잭션에서 계획(위 "MariaDB·MySQL 데이터 변경의 예상 계획"). 그 밖의 DB는 계획기가 에이전트 세션의 롤백되는 트랜잭션에서 계획하고, 읽기라고 증명되지 않은 문장은 WRITE로 물음(위 "드라이버 계획기의 예상 계획") | R (MY·G: R→W) | `connection`, `sql`, `database` | `plan` | MS PG MY OR, G(계획기) | 1 |
 | `getActualPlan` | 실제 실행 계획과 실행 통계(실제 행, 반복, 시간, 논리 읽기·버퍼, SET STATISTICS IO/TIME, EXPLAIN ANALYZE BUFFERS, OR: `GATHER_PLAN_STATISTICS` + `DISPLAY_CURSOR('ALLSTATS LAST')`) | R→W | `connection`, `sql`, `database` | `plan`, `runtime` | MS PG MY OR | 1 (OR 1b) |
-| `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정. `actual=false`에서 두 문장 가운데 하나라도 `explainQuery`처럼 롤백되는 트랜잭션에서 계획하면 호출이 WRITE(질문 하나) | R (MY: R→W) | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
+| `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정. `actual=false`에서 두 문장 가운데 하나라도 `explainQuery`처럼 WRITE로 묻는 문장이면 호출이 WRITE(질문 하나) | R (MY·G: R→W) | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
 | `validateSql` | 구문 검사(해석 오류 위치), 문장 분류, 서버 검사(MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장은 하지 않고 `serverNote`) | R | `connection`, `sql` | `valid`, `type`, `readOnly`, `error` | G | 1 |
 | `getEditorHistory` | 쿼리 창 실행 기록(Swing 기록 파일)(26.1.0 전 `getQueryHistory`) | R | `connection`, `contains`, `limit` | `entries[]` | G | 1 |
 
@@ -2164,7 +2242,7 @@ DB 종류)와 위 DB들의 읽기 도구(분류기만 보호)다. 위 DB들은 `
 | 방식 | 격리 문맥에서 | 공유 세션에서(고친 뒤) | 도구 |
 |---|---|---|---|
 | `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | 그대로 실행(모드 없음). 사용자가 쓴 SQL은 분류기가 읽기라고 증명한 것만 | `runSelect`, `runReadOnlySql`, `explainQuery`(Oracle과 아래 `ROLLBACK`의 MariaDB·MySQL 문장 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(같은 것 제외), `whatIfIndex`, `validateSql`(서버 검사), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), `generateDdl`, 메타데이터 도구, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인, 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
-| `ROLLBACK` | 자동 커밋 끔, 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN), MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장의 `explainQuery`·`comparePlans`(분류에서 먼저 거절) |
+| `ROLLBACK` | 자동 커밋 끔(자동 커밋 문맥이면 그동안 앱의 기록도 수동 커밋, 위 "계획기가 보는 기록"), 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN), MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장의 `explainQuery`·`comparePlans`(분류에서 먼저 거절), 그 밖의 DB의 계획기로 만드는 `explainQuery`·`comparePlans`(모든 문장, 분류에서 먼저 거절) |
 | `NATIVE` | 연결의 커밋 방식 그대로, 열린 트랜잭션 기록 | 그대로 실행, 세션의 트랜잭션을 DB에 물어 알림 | `runSql`, `runScript`, DDL 도구, `killSession`, `runLibraryQuery`(쓰기 쿼리) |
 | `ATOMIC` | 자동 커밋이면 호출을 한 트랜잭션으로 묶고 오류면 롤백, 수동 커밋이면 그대로 | 그대로 실행(묶지 않음) | `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`(대상 쓰기) |
 
@@ -2792,6 +2870,12 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   [transactions.md](transactions.md) "보낸 텍스트 안의 끝". 전에는 끝난 트랜잭션이 결과에 `transactionOpen` true·"not committed"로, 상태 줄과
   끊기 질문에 열린 것으로 남았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트 SQL 도구의 `transactionOpen`·`sharedOpen`과 공유 세션
   알림, 상태 줄·Query 메뉴·닫기·끊기 질문, SQLite 수동 커밋 연결의 문장 실행 끝)
+- 2026-12-15 그 밖의 DB의 예상 계획(드라이버 계획기)이 연결의 기본 문맥 대신 에이전트 자기 세션의 늘 롤백되는 트랜잭션에서 만들어짐(앱 변경 351,
+  `PlanTools.genericPlan`, `AgentSql.Runner.getSession`). 읽기라고 증명되지 않은 문장은 WRITE로 묻고, "단일 연결" 연결에서는 묻기 전에 거절하며, `database` 인자를 쓴다.
+  전에는 READ로 묻지 않고 계획해, Altibase `EXPLAIN PLAN = ON`에서 데이터 변경이 실행됐다(자동 커밋이면 커밋, 단일 연결이면 쿼리 창의 트랜잭션에).
+  위 "드라이버 계획기의 예상 계획". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server·PostgreSQL·MySQL·MariaDB·Oracle 밖 DB의
+  `explainQuery`·`comparePlans`, 특히 SAP HANA·Exasol 계획기의 실행 전 판단). `ROLLBACK` 호출 동안 자동 커밋 문맥의 기록도 수동 커밋으로 둔다
+  (`AgentSql.recordManualCommit`, 위 "계획기가 보는 기록"): 드라이버에서만 끄면 기록이 자동 커밋이라 두 계획기가 자동 커밋 연결에서 거절했다
 - 2026-12-15 MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 데이터 변경의 예상 계획을 WRITE로 묻고 롤백되는 트랜잭션에서 만듦(앱 변경 348,
   `chromite/agent-estimated-plan-mariadb-dml`, 2026-12-15 사용자 결정 "묻고 나서 롤백"): 위 "MariaDB·MySQL 데이터 변경의 예상 계획". 전에는 `explainQuery`·`comparePlans`가
   묻지 않고 READ로 보내 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났고, `validateSql`은 올바른 DML을 같은 오류와 함께

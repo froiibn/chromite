@@ -496,8 +496,10 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 
 - 문제: `HANAPlanAnalyser.explain`은 `DELETE FROM SYS.EXPLAIN_PLAN_TABLE`, `EXPLAIN PLAN FOR …` 뒤 읽고 롤백하고, `finally`에서 다시 롤백한다.
   `ExasolPlanAnalyser.explain`은 프로파일을 켜고 문장을 실제로 실행하고 롤백한 뒤 `FLUSH STATISTICS`를 커밋하고, `finally`에서 롤백한다. 세션은 PostgreSQL과
-  같이 창의 세션(Ctrl+L) 또는 연결의 기본 세션(Chromite Agent `explainQuery`의 계획기 경로, `PlanTools.genericPlan`)이라 수동 커밋이면 사용자의 저장하지 않은
+  같이 창의 세션(Ctrl+L)이라 수동 커밋이면 사용자의 저장하지 않은
   일이 묻지 않고 롤백(HANA)되거나 롤백·커밋(Exasol)됐다. 두 파일은 upstream `devel`과 같고 upstream에도 고침이 없다.
+  Chromite Agent `explainQuery`의 계획기 경로(`PlanTools.genericPlan`)는 사용자의 세션을 쓰지 않는다: 에이전트 자기 세션의 늘 롤백되는 트랜잭션에서
+  계획하고, "단일 연결" 연결에서는 묻기 전에 거절한다([ai-agent.md](ai-agent.md) "드라이버 계획기의 예상 계획").
 - 사용자 결정(2026-12-10, "실행 전에 막기"): 두 계획기가 보내는 문장은 그대로 두고, 그 앞에서 막는다.
 
 | 경우 | 동작 |
@@ -526,8 +528,9 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
 - 물을 수 없는 DB에서 `QMUtils.isNothingToLose`만 조건으로 쓰지 않는 이유: 그 값은 서버의 답("없음", "읽기만 함")이 있어야 참이다. 묻는 방법이 없으면
   추적기의 서버 답이 늘 비어 늘 거짓이므로, 수동 커밋에서는 커밋한 뒤에도 늘 거절하고 "Commit or roll back first"가 사실이 아니게 된다. 그래서 물을 수
   없을 때는 위의 앱 기록으로 정한다.
-- 기록이 "없음"(서버 확인 아님)인데 세션에 사용자의 일이 있을 수 있는 경우. 두 호출(Ctrl+L의 창 문맥 `SqlEditorPanel` → `SqlPlanExplainer.explain`,
-  Agent `explainQuery`의 `PlanTools.genericPlan` → 연결의 기본 문맥 `DBUtils.getDefaultContext`) 모두 같은 기록을 읽는다.
+- 기록이 "없음"(서버 확인 아님)인데 세션에 사용자의 일이 있을 수 있는 경우. Ctrl+L(창 문맥 `SqlEditorPanel` → `SqlPlanExplainer.explain`)이 읽는
+  기록이다. Agent `explainQuery`(`PlanTools.genericPlan`)는 에이전트 자기 문맥의 기록을 읽는다: 그 문맥의 `ROLLBACK` 호출은 자동 커밋을 끈 동안
+  기록도 수동 커밋으로 두므로 두 계획기는 호출 자신의 새 트랜잭션을 보고 진행한다(ai-agent.md "드라이버 계획기의 예상 계획").
 
 | 경우 | 생기나 | 이 조건 | 상태 줄·닫기 질문(같은 기록) |
 |---|---|---|---|
@@ -2231,3 +2234,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   드라이버의 BEGIN"과 "에이전트의 공유 세션 작업과 기록"의 "남은 것"을 지금 상태로 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: DB에 물을 수
   없는 모든 연결의 수동 커밋 문장 실행 끝과 쿼리 관리자 기록·상태 줄·Query 메뉴·닫기·끊기 질문, 쿼리 창의 COMMIT·ROLLBACK 문장(앱 변경 313), 스크립트
   작업, SQLite 문장 뒤의 `BEGIN`(앱 변경 315), Chromite Agent SQL 도구의 `transactionOpen`과 공유 세션 알림)
+- 2026-12-15 Chromite Agent `explainQuery`·`comparePlans`의 계획기 경로가 연결의 기본 문맥 대신 에이전트 자기 세션의 롤백되는 트랜잭션에서 계획함(앱 변경
+  351). 계획기가 문장을 실행하거나(Exasol, Altibase `EXPLAIN PLAN = ON`) 계획 표에 쓰면(DB2) 그 문맥, "단일 연결"이면 쿼리 창의 세션과 사용자의
+  트랜잭션에 닿았다. 호출 동안 그 문맥의 기록도 수동 커밋으로 두어 Exasol·HANA 계획기가 자동 커밋 연결에서도 진행한다. "Exasol·HANA: 실행 전
+  거절"의 Agent 경로 설명을 고침([ai-agent.md](ai-agent.md) "드라이버 계획기의 예상 계획")
