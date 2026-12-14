@@ -176,9 +176,21 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
   - PostgreSQL 전역 개체: 역할·테이블스페이스 확인란. 둘 다 `--globals-only`, 하나만 `--roles-only`/`--tablespaces-only`.
   - PostgreSQL 전체 클러스터: 연결이 보이는 데이터베이스 목록. 해제한 것은 처리기가 `--exclude-database`로 뺀다(pg_dumpall에는 포함 옵션이 없음).
     모두 고르면 목록을 비워 저장해 제외 인수가 없다. 연결이 보이지 않는 데이터베이스는 늘 포함된다.
-  - MySQL: 데이터베이스의 테이블(뷰 표시). 모두 고르면 지금처럼 데이터베이스 전체(`--routines`), 일부면 `mysqldump db 테이블…`(처리기가 루틴을 뺌, SWT와 같음).
-    SWT처럼 여러 데이터베이스를 한 번에 고르는 것은 넣지 않았다(대화상자가 데이터베이스 하나에서 열림).
-  - 목록은 대화상자를 열 때 읽는다(PostgreSQL 테이블은 스키마를 선택할 때, 진행 대화상자). 읽지 못하면 안내만 하고 전체 백업이 된다.
+  - MySQL: 연결의 데이터베이스 목록과, 목록에서 선택한 데이터베이스의 테이블(뷰 표시). SWT 내보내기 마법사(`MySQLExportWizardPageObjects`)와 같은 모양이고
+    `information_schema`는 목록에 없다(mysqldump가 덤프하지 않음, SWT와 같음). 데이터베이스 목록은 연결이 이미 읽어 둔 것이라 "모든 데이터베이스 보기"를
+    끈 연결에서는 기본 데이터베이스 하나만 보인다. 처음에는 대화상자를 연 데이터베이스만 전체로 체크되어 있어 아무것도 바꾸지 않으면 전과 같다.
+    - 데이터베이스마다: 테이블을 모두 고르면 데이터베이스 전체(`--routines`), 일부면 `mysqldump db 테이블…`(처리기가 루틴을 뺌, SWT와 같음).
+      데이터베이스를 체크하면 전체, 테이블을 모두 해제하면 데이터베이스도 해제된다(SWT와 같음).
+    - 고른 데이터베이스마다 모델 처리기가 mysqldump를 한 번씩 실행해 자기 파일에 쓴다(`MySQLExportSettings.exportObjects`의 실행 정보, 파일 이름의
+      `${database}`). 명령줄 미리 보기는 실행마다 한 줄이다. 처리기는 있는 파일을 덮어쓰지 않으므로("Output file already exists") 두 데이터베이스의 파일
+      이름이 같으면(`${database}`를 지운 이름) 둘째 데이터베이스에서 멈추고 첫 파일만 남는다. 그래서 그런 이름은 실행 전에 거절한다
+      ("데이터베이스마다 파일이 따로 있어야 합니다…"). 한 파일에 여러 데이터베이스를 쓰는 `mysqldump --databases`는 모델 처리기에 없어 넣지 않았다.
+    - 일반 페이지의 데이터베이스 칸은 고른 데이터베이스를 쉼표로 보인다. 완료 문구도 고른 데이터베이스를 말한다. 대화상자 제목과 임시 작업 이름은
+      대화상자를 연 데이터베이스 이름 그대로다.
+    - 작업으로 저장하면 데이터베이스와 테이블이 모델의 `exportObjects` 키로 저장되고(SWT와 같은 키), 다시 열면 이름으로 찾아 체크한다. 없어진 데이터베이스는 뺀다.
+      작업의 대상(`databaseObjects`)은 대화상자를 연 데이터베이스다.
+  - 목록은 대화상자를 열 때 읽는다(PostgreSQL 테이블은 스키마를, MySQL 다른 데이터베이스의 테이블은 그 데이터베이스를 선택할 때, 진행 대화상자).
+    읽지 못하면 안내만 하고 그 데이터베이스는 전체 백업이 된다.
 - **pg_dumpall 옵션(옵션 페이지, 범위에 따라 바뀜)**: 구조만(`--schema-only`, 전체 클러스터만), `--no-owner`, `--no-privileges`, 역할 암호 포함
   (기본 끔 = `--no-role-passwords`, 모델 처리기와 DBeaver의 기본값. 켜면 파일에 암호 해시가 들어가고 `pg_authid`를 읽으므로 슈퍼유저가 필요).
 - **MySQL `--compress`**: SWT에 있던 "압축" 확인란.
@@ -291,13 +303,39 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 백업·복원·스크립트 실행 대화상자 전체(같은 클래스), Chromite Agent `dumpDatabase`·`restoreDump`
   (같은 `getCommandLine`, 실행 하나면 한 줄로 전과 같음), 도구 계정이 있는 예전 SWT 작업(암호가 저장되어 있지 않으면 이제 연결의 암호를 쓰지 않음).
 
+## 확인 (2026-12-15, MySQL 여러 데이터베이스)
+
+빌드 `-Pproduct-chromite-swing` BUILD SUCCESS. 그 Swing 제품을 스크래치 작업 공간·구성·`CHROMITE_DATA`로 띄우고, 같은 프로세스에 붙인 시험 에이전트가
+대화상자를 메뉴와 같은 진입점(`NativeBackupRestoreDialog.open`, 저장된 작업은 `openTask`)으로 열어 Swing 구성 요소를 직접 다뤘다(화면 좌표·OS 입력 없음).
+클라이언트는 이 컴퓨터에 푼 MariaDB 11.8.9(mysqldump). 시험 DB는 이 확인만의 `chr_363_*` 데이터베이스(끝나고 지우고 `information_schema.schemata`로 0개 확인).
+
+| # | 한 일 | 결과 |
+|---|---|---|
+| 1 | MariaDB 11, `chr_363_a`에서 Back Up… 열기 | 개체 페이지: 데이터베이스 목록에 `chr_363_a`만 체크, 그 테이블 모두 체크. 명령줄이 전과 같은 한 줄(`… chr_363_a > …/dump-chr_363_a-….sql`) |
+| 2 | `chr_363_b` 체크, `tb3` 해제 | 명령줄 두 줄: `chr_363_a`(`--routines`) / `chr_363_b tb1 tb2`(루틴 없음). 일반 페이지 데이터베이스 칸 `chr_363_a, chr_363_b` |
+| 3 | 파일 이름을 `same-name.sql`로 | 미리 보기와 확인에 "Each database needs a file of its own…"(한국어 "데이터베이스마다 파일이 따로 있어야 합니다…"), 실행 안 됨 |
+| 4 | 이름을 되돌리고 확인 | mysqldump 두 번, "Completed", "Backed up databases chr_363_a, chr_363_b.". 파일 둘: a는 ta1·ta2·뷰 va·프로시저 pa, b는 tb1·tb2만 |
+| 5 | 뷰 표시 → `va`만 남기고 해제 → 뷰 숨김 | `chr_363_a va` 한 줄, 숨기면 "Choose at least one table."(숨긴 뷰는 고른 것에서 빠짐, 전과 같은 규칙) |
+| 6 | a는 ta1·va, b는 tb1·tb3로 작업으로 저장 → 다시 열기 | 작업 속성 `exportObjects`에 두 데이터베이스와 각 테이블, 다시 열면 체크·뷰 표시·명령줄 두 줄이 그대로 |
+| 7 | 데이터베이스를 모두 해제 | "Choose at least one database." |
+| 8 | 4의 b 파일로 복원(이웃 기능): `tb1`을 지우고 Restore… | "Completed", 두 번째 연결로 `tb1` 10행 다시 확인 |
+| 9 | MySQL 8.4(`chr_363_m1`, `chr_363_m2`) | 첫 실행은 MariaDB 클라이언트가 `caching_sha2_password` 플러그인을 찾지 못해 첫 데이터베이스에서 "Failed", 둘째는 실행되지 않고 파일도 남지 않음. 추가 인수 `--plugin-dir=<클라이언트>\lib\plugin`으로 다시 실행하면 두 파일(서버 8.4.13) |
+| 10 | 한국어 화면(`-nl ko`) | 개체 안내, 데이터베이스 칸, 겹치는 파일 이름 문구 |
+| 11 | PostgreSQL 백업 열기(이웃 기능, `loadObjects`를 나눔) | 스키마·테이블 목록이 전과 같이 읽힘 |
+
+- MySQL 8.4는 앱에 MySQL JDBC 드라이버가 들어 있지 않아(내려받지 않음) MariaDB JDBC 드라이버 연결로 열었다. 대화상자·설정·처리기는 같은 MySQL 모델 클래스다.
+- 저장된 작업을 Database Tasks에서 실행하는 것(명령줄 승인 대화상자)은 하지 않았다. 처리기와 실행 정보는 대화상자 실행과 같다.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: MySQL/MariaDB 백업 대화상자(개체 페이지, 일반 페이지 데이터베이스 칸, 완료 문구, 저장된 작업 편집),
+  PostgreSQL 백업의 개체 읽기(`loadObjects`를 MySQL 부분과 나눔).
+
 ## 남긴 것
 
 - Oracle 백업·복원(RMAN·Data Pump) — 대상 아님.
 - SQL Server: 여러 파일로 나눠 쓰는 백업(스트라이프), URL(Azure Blob) 백업, 백업 암호화, 만료 날짜, 꼬리 로그 백업, 지정 시간 복원(STOPAT),
   `STANDBY` 복구 상태, 서버 파일 탐색기(`xp_dirtree`/`sys.dm_os_enumerate_filesystem`), "데이터베이스에서 복원"(msdb 기록의 백업 세트를 파일 대신 고르기).
 - 2026-11-08 고급 백업·복원으로 채움: PostgreSQL 스키마·테이블 고르기, pg_dumpall(전역 개체, 전체 클러스터), MySQL 테이블 고르기, 도구 계정, 추가 인수.
-  남은 것: MySQL 여러 데이터베이스를 한 백업에서 고르기, 도구 계정 암호를 OS 보안 저장소에 두고 저장된 작업이 쓰게 하기,
+  2026-12-15 MySQL 여러 데이터베이스를 한 백업에서 고르기(앱 변경 363).
+  남은 것: 도구 계정 암호를 OS 보안 저장소에 두고 저장된 작업이 쓰게 하기,
   MySQL 복원 로그 수준 Debug(지금은 보통·자세히), PostgreSQL 복원의 `--clean` 확인 대화상자(SWT에 있었음).
 
 ## 변경 이력
@@ -326,3 +364,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   명령줄 확인도 묻지 않음. 백업은 그대로(앱 변경 226, `chromite/readonly-native-tasks`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
 - 2026-12-07 단일 연결이면 백업·복원 전에 주 세션의 열린 트랜잭션을 물음(커밋 / 롤백 / 취소), 모델은 잃을 것이 있으면 자동 커밋을 켜지 않고 거절(앱 변경 299,
   `chromite/backup-restore-open-transaction`, [transactions.md](transactions.md) "SQL Server 백업·복원의 트랜잭션"). 회귀 테스트는 실행하지 않았다
+- 2026-12-15 MySQL/MariaDB 백업에서 여러 데이터베이스를 한 번에 고름(앱 변경 363, P15, `chromite/port-mysql-dump-several-databases`): 개체 페이지의 데이터베이스 목록,
+  데이터베이스마다 mysqldump 한 번, 겹치는 파일 이름 거절, 저장된 작업에 여러 데이터베이스. "고급 백업·복원"·"확인 (2026-12-15, MySQL 여러 데이터베이스)" 절. 회귀 테스트는 실행하지 않았다

@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.ext.mysql.model.MySQLCatalog;
 import com.seizia.chromite.ext.mysql.model.MySQLTableBase;
 import com.seizia.chromite.ext.mysql.tasks.MySQLDatabaseExportInfo;
@@ -102,8 +103,11 @@ import java.util.function.Predicate;
  *     {@link #openTask}로 다시 연다(그 뒤의 저장은 같은 작업을 고침).</li>
  *     <li>고급 백업(SWT 백업 마법사의 개체 페이지와 설정): PostgreSQL은 백업 범위(이 데이터베이스 pg_dump / 전역 개체 pg_dumpall /
  *     전체 클러스터 pg_dumpall)를 General에서 고르고, 개체 페이지에서 스키마·테이블(모델의 {@link PostgreDatabaseBackupSelection},
- *     SWT와 같은 규칙), 클러스터의 데이터베이스, 역할·테이블스페이스를 고른다. MySQL은 테이블을 고른다. 모두 고르면 지금처럼
- *     데이터베이스 전체다(인수 없음). 개체 목록은 대화상자를 열 때 읽고(PostgreSQL 테이블은 스키마를 고를 때), 읽지 못하면 전체 백업만 된다.</li>
+ *     SWT와 같은 규칙), 클러스터의 데이터베이스, 역할·테이블스페이스를 고른다. MySQL은 SWT 내보내기 마법사처럼 연결의 데이터베이스와
+ *     목록에서 선택한 데이터베이스의 테이블을 고른다. 고른 데이터베이스마다 mysqldump를 한 번씩 실행해 자기 파일에 쓰므로(모델 처리기의
+ *     실행 정보), 파일 이름이 겹치면 실행하지 않는다(처리기가 있는 파일을 덮어쓰지 않아 둘째 데이터베이스에서 실패함). 처음에는 대화상자를 연
+ *     데이터베이스만 고른다. 모두 고르면 지금처럼 데이터베이스 전체다(인수 없음). 개체 목록은 대화상자를 열 때 읽고(PostgreSQL 테이블은
+ *     스키마를, MySQL 다른 데이터베이스의 테이블은 그 데이터베이스를 선택할 때), 읽지 못하면 전체 백업만 된다.</li>
  *     <li>도구 계정과 추가 인수(Local Client 페이지): 암호는 처리기가 환경 변수(PGPASSWORD, MYSQL_PWD)로만 넘기고 작업에 저장하지 않는다.
  *     추가 인수는 공백으로 나눠 명령줄 끝 쪽에 붙는다(모델이 따옴표를 풀지 않음). "첫 오류에서 멈춤" 인수는 이 칸과 따로 두고 뒤에 붙인다.</li>
  * </ul>
@@ -122,6 +126,8 @@ import java.util.function.Predicate;
  *   (앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-02 읽기 전용 연결에서 거절될 스크립트 실행({@link NativeBackupRestore#checkReadOnly})은 명령줄 확인을 묻지 않고 실행해
  *   거절을 메시지 페이지에 보임(복원과 같음. 앱 변경 226, docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-15 MySQL/MariaDB 백업에서 여러 데이터베이스를 한 번에 고름(개체 페이지의 데이터베이스 목록, 데이터베이스마다 mysqldump 한 번,
+ *   겹치는 파일 이름 거절. 앱 변경 363, docs/chromite/swing-backup-restore.md "고급 백업·복원")
  */
 final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
 
@@ -190,8 +196,14 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
     private final PostgreDatabaseBackupSelection pgSelection = new PostgreDatabaseBackupSelection();
     @Nullable
     private PostgreSchema pgCurrentSchema;
-    // MySQL tables and views of the database
-    private final List<MySQLTableBase> myTables = new ArrayList<>();
+    // MySQL tables and views of each database, read when the database is first selected in the list
+    private final Map<MySQLCatalog, List<MySQLTableBase>> myTables = new HashMap<>();
+    // MySQL databases backed up with some of their tables only; a checked database that is not here is backed up whole
+    private final Map<MySQLCatalog, Set<MySQLTableBase>> myTableSelection = new HashMap<>();
+    @Nullable
+    private MySQLCatalog myCurrentDatabase;
+    private final CheckList<MySQLCatalog> myDatabaseList = new CheckList<>(BackupRestoreMessages.native_objects_databases, MySQLCatalog::getName, null);
+    private final JTextField databaseField = new JTextField();
     private final CheckList<PostgreSchema> schemaList = new CheckList<>(BackupRestoreMessages.native_objects_schemas, PostgreSchema::getName, null);
     private final CheckList<DBSObject> tableList = new CheckList<>(BackupRestoreMessages.native_objects_tables, DBSObject::getName, showViewsCheck);
     private final CheckList<PostgreDatabase> databaseList = new CheckList<>(BackupRestoreMessages.native_objects_databases, PostgreDatabase::getName, null);
@@ -222,7 +234,7 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         FormPanel general = new FormPanel();
         general.addSection(script ? BackupRestoreMessages.native_script_section_target
             : restore ? BackupRestoreMessages.restore_section_destination : BackupRestoreMessages.backup_section_source);
-        JTextField databaseField = new JTextField(database.getName());
+        databaseField.setText(database.getName());
         databaseField.setEditable(false);
         general.addRow(script ? BackupRestoreMessages.native_script_target : BackupRestoreMessages.backup_database, databaseField);
         if (kind == Kind.POSTGRES && !restore && !script) {
@@ -483,26 +495,46 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
     }
 
     /**
-     * MySQL objects: the tables (and views) of the database. All checked backs up the whole database (with its routines);
-     * some backs up only those tables (mysqldump db table…, without routines), as the SWT export wizard.
+     * MySQL objects: the databases of the connection, and the tables (and views) of the database selected in the list, as the
+     * SWT export wizard. A database with all its tables checked is backed up whole (with its routines); with some, only those
+     * tables (mysqldump db table…, without routines). Each checked database is a mysqldump run of its own, into its own file.
      */
     @NotNull
     private JComponent createMySQLObjects() {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.add(FormPanel.note(BackupRestoreMessages.native_objects_mysql_note), BorderLayout.NORTH);
-        panel.add(tableList, BorderLayout.CENTER);
-        tableList.setOnChange(this::schedulePreview);
-        showViewsCheck.addActionListener(e -> showMySQLTables());
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, myDatabaseList, tableList);
+        split.setResizeWeight(0.4);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        panel.add(split, BorderLayout.CENTER);
+        myDatabaseList.setOnChange(this::myDatabasesChecked);
+        myDatabaseList.setOnSelect(this::showMySQLTables);
+        tableList.setOnChange(this::myTablesChecked);
+        showViewsCheck.addActionListener(e -> showMySQLTables(myCurrentDatabase));
         return panel;
     }
 
     /**
      * Reads the objects to choose from when the dialog opens: the PostgreSQL schemas (their tables are read when a schema
-     * is selected) and databases, or the MySQL tables and views. Everything is checked: the whole database, as before.
-     * When they can't be read, a message box says so and the whole database is backed up; after the user's own cancel the same
-     * happens without the box.
+     * is selected) and databases, or the MySQL tables and views of the database the dialog was opened on (the other
+     * databases' when they are selected). Only that database is checked, whole: the backup is as before unless the user
+     * chooses more. When the objects can't be read, a message box says so and the whole database is backed up; after the
+     * user's own cancel the same happens without the box.
      */
     private void loadObjects() {
+        if (database instanceof MySQLCatalog catalog) {
+            List<MySQLCatalog> catalogs = new ArrayList<>();
+            for (MySQLCatalog item : catalog.getDataSource().getCatalogs()) {
+                // As the SWT export wizard: mysqldump does not dump information_schema
+                if (!MySQLConstants.INFO_SCHEMA_NAME.equalsIgnoreCase(item.getName())) {
+                    catalogs.add(item);
+                }
+            }
+            myDatabaseList.setItems(catalogs, item -> item == catalog);
+            // Reads its tables (showMySQLTables)
+            myDatabaseList.select(catalog);
+            return;
+        }
         try {
             if (database instanceof PostgreDatabase pg) {
                 pgSchemas.addAll(ProgressDialog.runTask(NLS.bind(BackupRestoreMessages.native_objects_loading, database.getName()), monitor -> {
@@ -513,13 +545,6 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
                         }
                     }
                     return schemas;
-                }));
-            } else if (database instanceof MySQLCatalog catalog) {
-                myTables.addAll(ProgressDialog.runTask(NLS.bind(BackupRestoreMessages.native_objects_loading, database.getName()), monitor -> {
-                    List<MySQLTableBase> tables = new ArrayList<>(catalog.getTables(monitor));
-                    tables.addAll(catalog.getViews(monitor));
-                    tables.sort(DBUtils.nameComparator());
-                    return tables;
                 }));
             }
         } catch (DBException e) {
@@ -537,9 +562,6 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
             if (!pgSchemas.isEmpty()) {
                 schemaList.select(pgSchemas.get(0));
             }
-        } else {
-            showMySQLTables();
-            tableList.setAllChecked(true);
         }
     }
 
@@ -616,19 +638,137 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
     }
 
     /**
-     * Lists the MySQL tables (and views, if chosen). The checks stay; views that appear are checked when everything listed was.
+     * Lists the tables (and views, if chosen) of the MySQL database with their checks: all of a database backed up whole
+     * (views that appear too), the chosen ones of a database with some tables, none of an unchecked database.
      */
-    private void showMySQLTables() {
-        boolean all = tableList.isAllChecked();
-        Set<DBSObject> checked = new HashSet<>(tableList.getChecked());
+    private void showMySQLTables(@Nullable MySQLCatalog catalog) {
+        myCurrentDatabase = catalog;
+        if (catalog == null) {
+            tableList.setItems(List.of(), t -> false);
+            return;
+        }
         List<DBSObject> items = new ArrayList<>();
-        for (MySQLTableBase table : myTables) {
+        for (MySQLTableBase table : getMySQLTables(catalog)) {
             if (showViewsCheck.isSelected() || !table.isView()) {
                 items.add(table);
             }
         }
-        tableList.setItems(items, t -> checked.contains(t) || all && ((MySQLTableBase) t).isView());
+        boolean checked = myDatabaseList.isChecked(catalog);
+        Set<MySQLTableBase> some = myTableSelection.get(catalog);
+        tableList.setItems(items, t -> checked && (some == null || some.contains(t)));
         schedulePreview();
+    }
+
+    /**
+     * The tables and views of the MySQL database, read once. When they can't be read, a message box says so (not after the
+     * user's own cancel) and the list stays empty: the database can only be backed up whole.
+     */
+    @NotNull
+    private List<MySQLTableBase> getMySQLTables(@NotNull MySQLCatalog catalog) {
+        List<MySQLTableBase> tables = myTables.get(catalog);
+        if (tables == null) {
+            try {
+                tables = ProgressDialog.runTask(NLS.bind(BackupRestoreMessages.native_objects_loading, catalog.getName()), monitor -> {
+                    List<MySQLTableBase> list = new ArrayList<>(catalog.getTables(monitor));
+                    list.addAll(catalog.getViews(monitor));
+                    list.sort(DBUtils.nameComparator());
+                    return list;
+                });
+            } catch (DBException e) {
+                log.debug("Can't read the tables of " + catalog.getName(), e);
+                if (!ErrorText.isUserCancel(e)) {
+                    // The dialog is not showing yet when the tables of its own database are read
+                    JOptionPane.showMessageDialog(isShowing() ? this : getOwner(), NLS.bind(BackupRestoreMessages.native_objects_error,
+                        ErrorText.describe(e)), getTitle(), JOptionPane.WARNING_MESSAGE);
+                }
+                tables = List.of();
+            }
+            myTables.put(catalog, tables);
+        }
+        return tables;
+    }
+
+    /**
+     * Database checks changed: a database checked now is backed up whole, as the SWT wizard; an unchecked one drops its table choice.
+     */
+    private void myDatabasesChecked() {
+        for (MySQLCatalog catalog : myDatabaseList.getItems()) {
+            if (!myDatabaseList.isChecked(catalog)) {
+                myTableSelection.remove(catalog);
+            }
+        }
+        showMySQLTables(myCurrentDatabase);
+        showMySQLDatabaseNames();
+    }
+
+    /**
+     * Table checks of the selected MySQL database changed: all listed checks the database whole, none unchecks it (as the SWT
+     * wizard), some keeps those tables.
+     */
+    private void myTablesChecked() {
+        MySQLCatalog catalog = myCurrentDatabase;
+        if (catalog == null || tableList.isEmpty()) {
+            // A database without tables is chosen with its own check
+            return;
+        }
+        List<DBSObject> checked = tableList.getChecked();
+        if (checked.isEmpty() || tableList.isAllChecked()) {
+            myTableSelection.remove(catalog);
+        } else {
+            Set<MySQLTableBase> tables = new HashSet<>();
+            for (DBSObject object : checked) {
+                tables.add((MySQLTableBase) object);
+            }
+            myTableSelection.put(catalog, tables);
+        }
+        myDatabaseList.setChecked(catalog, !checked.isEmpty());
+        showMySQLDatabaseNames();
+        schedulePreview();
+    }
+
+    /**
+     * The General page names the databases the backup covers.
+     */
+    private void showMySQLDatabaseNames() {
+        String names = getMySQLDatabaseNames();
+        databaseField.setText(names.isEmpty() ? database.getName() : names);
+    }
+
+    /**
+     * The checked MySQL databases, comma separated.
+     */
+    @NotNull
+    private String getMySQLDatabaseNames() {
+        List<String> names = new ArrayList<>();
+        for (MySQLCatalog catalog : myDatabaseList.getChecked()) {
+            names.add(catalog.getName());
+        }
+        return String.join(", ", names); //$NON-NLS-1$
+    }
+
+    /**
+     * The tables to back up of a checked MySQL database: null for the whole database. Only listed tables count: views chosen
+     * while they were shown are left out when they are hidden, and a choice that covers every listed table is the whole
+     * database (as the table list shows it). An empty list: nothing of the database is left to back up.
+     */
+    @Nullable
+    private List<MySQLTableBase> getMySQLTableSelection(@NotNull MySQLCatalog catalog) {
+        Set<MySQLTableBase> some = myTableSelection.get(catalog);
+        if (some == null) {
+            return null;
+        }
+        List<MySQLTableBase> tables = new ArrayList<>();
+        boolean all = true;
+        for (MySQLTableBase table : getMySQLTables(catalog)) {
+            if (showViewsCheck.isSelected() || !table.isView()) {
+                if (some.contains(table)) {
+                    tables.add(table);
+                } else {
+                    all = false;
+                }
+            }
+        }
+        return all ? null : tables;
     }
 
     @NotNull
@@ -844,25 +984,48 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
     }
 
     /**
-     * Checks the tables of saved MySQL backup settings, matched by name; none saved is the whole database.
+     * Checks the databases and tables of saved MySQL backup settings, matched by name: a database saved without tables is
+     * backed up whole. Databases that are gone are left out; with none left the dialog keeps its own database.
      */
     private void applyMySQLSelection(@NotNull MySQLExportSettings settings) {
-        Set<String> names = new HashSet<>();
+        Map<MySQLCatalog, Set<String>> saved = new LinkedHashMap<>();
         for (MySQLDatabaseExportInfo info : settings.getExportObjects()) {
-            for (MySQLTableBase table : CommonUtils.safeCollection(info.getTables())) {
-                names.add(table.getName());
+            MySQLCatalog catalog = DBUtils.findObject(myDatabaseList.getItems(), info.getDatabase().getName());
+            if (catalog != null) {
+                Set<String> names = saved.computeIfAbsent(catalog, c -> new HashSet<>());
+                for (MySQLTableBase table : CommonUtils.safeCollection(info.getTables())) {
+                    names.add(table.getName());
+                }
             }
         }
-        if (names.isEmpty()) {
+        if (saved.isEmpty()) {
             return;
         }
-        for (MySQLTableBase table : myTables) {
-            if (table.isView() && names.contains(table.getName())) {
-                showViewsCheck.setSelected(true);
+        myTableSelection.clear();
+        for (Map.Entry<MySQLCatalog, Set<String>> entry : saved.entrySet()) {
+            if (entry.getValue().isEmpty()) {
+                continue;
             }
+            Set<MySQLTableBase> tables = new HashSet<>();
+            for (MySQLTableBase table : getMySQLTables(entry.getKey())) {
+                if (entry.getValue().contains(table.getName())) {
+                    tables.add(table);
+                    if (table.isView()) {
+                        showViewsCheck.setSelected(true);
+                    }
+                }
+            }
+            myTableSelection.put(entry.getKey(), tables);
         }
-        showMySQLTables();
-        tableList.setItems(tableList.getItems(), t -> names.contains(t.getName()));
+        myDatabaseList.setItems(myDatabaseList.getItems(), saved::containsKey);
+        MySQLCatalog first = saved.keySet().iterator().next();
+        if (first == myCurrentDatabase) {
+            showMySQLTables(first);
+        } else {
+            // Shows its tables (showMySQLTables)
+            myDatabaseList.select(first);
+        }
+        showMySQLDatabaseNames();
     }
 
     private void setOutputPatterns(@Nullable String folder, @Nullable String fileName) {
@@ -1099,14 +1262,12 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
             my.setBinariesInHex(option("hexBlob")); //$NON-NLS-1$
             my.setCompressed(option("compress")); //$NON-NLS-1$
             my.setShowViews(showViewsCheck.isSelected());
-            if (!tableList.isAllChecked()) {
-                // Some tables: mysqldump db table… (the handler leaves out the routines then, as the SWT wizard)
-                List<MySQLTableBase> tables = new ArrayList<>();
-                for (DBSObject table : tableList.getChecked()) {
-                    tables.add((MySQLTableBase) table);
-                }
-                my.getExportObjects().clear();
-                my.getExportObjects().add(new MySQLDatabaseExportInfo((MySQLCatalog) database, tables));
+            // One mysqldump run per checked database (the handler's run infos, as the SWT wizard); the settings' database
+            // object stays the database the dialog was opened on (a saved task's target). Some tables: mysqldump db table…
+            // (the handler leaves out the routines then, as the SWT wizard).
+            my.getExportObjects().clear();
+            for (MySQLCatalog catalog : myDatabaseList.getChecked()) {
+                my.getExportObjects().add(new MySQLDatabaseExportInfo(catalog, getMySQLTableSelection(catalog)));
             }
             settings = my;
         } else {
@@ -1189,8 +1350,29 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
                 case CLUSTER -> !databaseList.isEmpty() && databaseList.getChecked().isEmpty() ? BackupRestoreMessages.native_objects_error_databases : null;
             };
         }
-        // No tables listed (none, or they could not be read): the whole database
-        return kind == Kind.MYSQL && !tableList.isEmpty() && tableList.getChecked().isEmpty() ? BackupRestoreMessages.native_objects_error_tables : null;
+        if (kind != Kind.MYSQL) {
+            return null;
+        }
+        List<MySQLCatalog> databases = myDatabaseList.getChecked();
+        if (databases.isEmpty()) {
+            return BackupRestoreMessages.native_objects_error_databases;
+        }
+        for (MySQLCatalog catalog : databases) {
+            List<MySQLTableBase> tables = getMySQLTableSelection(catalog);
+            if (tables != null && tables.isEmpty()) {
+                return BackupRestoreMessages.native_objects_error_tables;
+            }
+        }
+        // mysqldump refuses to write over a file (MySQLDatabaseExportHandler): a second database with the same file name
+        // would fail after the first one was written
+        Set<String> files = new HashSet<>();
+        MySQLExportSettings settings = (MySQLExportSettings) createSettings();
+        for (MySQLDatabaseExportInfo info : settings.getExportObjects()) {
+            if (!files.add(settings.getOutputFile(info))) {
+                return BackupRestoreMessages.native_objects_error_file_names;
+            }
+        }
+        return null;
     }
 
     private void schedulePreview() {
@@ -1341,6 +1523,11 @@ final class NativeBackupRestoreDialog extends DatabaseTaskDialog {
         PgScope scope = getScope();
         if (scope != PgScope.DATABASE) {
             return scope == PgScope.GLOBALS ? BackupRestoreMessages.native_pg_globals_success : BackupRestoreMessages.native_pg_cluster_success;
+        }
+        if (kind == Kind.MYSQL && !restore && !script) {
+            // The databases checked on the Objects page, which need not include the one the dialog was opened on
+            return NLS.bind(myDatabaseList.getChecked().size() > 1 ? BackupRestoreMessages.native_mysql_databases_success
+                : BackupRestoreMessages.backup_success, getMySQLDatabaseNames());
         }
         return NLS.bind(script ? BackupRestoreMessages.native_script_success
             : restore ? BackupRestoreMessages.restore_success : BackupRestoreMessages.backup_success, database.getName());
