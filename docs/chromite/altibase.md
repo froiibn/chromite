@@ -1439,7 +1439,7 @@ Firebird UPDATE OR INSERT 생성기에도 같은 `if`(지금은 결과가 같음
   확장 번들의 객체 관리자가 속성 편집으로 값을 바꾸는 길 — 속성 보기의 편집은 절마다 따로 실행해야 하는 문장을 한 미리 보기에 보이지 못하고,
   사용 / 사용 안 함은 앱에서 메뉴 명령(트리거, 작업)이다.
 - **틀을 폴더의 항목 속성 이름으로 묻는 이유:** 확장 번들이 넣은 폴더는 종류(type)가 없다(그 클래스를 이 플러그인이 불러올 수 없음). 기존 "New …"는
-  폴더의 자식 클래스와 방언으로 틀을 고르므로(`SourceScripts.getTemplateKind`, 네 방언만) 이 폴더에는 항목이 없었다.
+  폴더의 자식 클래스와 방언으로 틀을 고르므로(`SourceScripts.getTemplateKind`) 자식 클래스가 없는 이 폴더에는 항목이 없었다.
 - **틀 항목을 메뉴에 그때그때 넣는 이유:** 한 폴더가 두 종류를 담는다(연속 테이블 폴더의 연속 테이블과 연속 스트림 테이블). 기존 "New …"는 항목 하나라
   선택이 바뀔 때 확장의 틀 항목을 지우고 다시 넣는다. 다른 폴더·다른 DB의 메뉴는 전과 같다(덤프로 확인, [shardsphere.md](shardsphere.md) "스트림 명령").
 
@@ -1825,3 +1825,5 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지 본문 나누기
 - 2026-11-25 `ObjectExplorerPanel`: 2026-11-21에 `showSelectionAgain`을 `getSelectedNavigatorNode`의 Javadoc·`@Nullable`과 메서드 사이에 넣어 `void` 메서드가
   `@Nullable`을 달고 있던 것을 바로잡음(주석만, 동작 같음, `chromite/properties-read-once`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "확장 객체의 명령 자리"의 틀 고르기 설명에서 "네 방언만"을 지움: Altibase 계열도 프로시저·함수·타입세트·시퀀스 틀이 있다
+  (앱 변경 357, [swing-create-objects.md](swing-create-objects.md) "Altibase 계열 틀").

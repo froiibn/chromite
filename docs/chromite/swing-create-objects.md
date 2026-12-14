@@ -17,7 +17,8 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 - **B-E9:** 개체 만들기 대화상자. 시퀀스는 위 틀로, 열·제약·외래 키·인덱스는 테이블 디자이너로 된다. 사전(가상 모델 설명 열)은 남겼다("남긴 것").
 
 이 기능은 개체 탐색기의 폴더와 객체 관리자가 있는 모든 드라이버에서 "이름만" 대화상자로 동작한다(100개가 넘는 JDBC 데이터베이스 중
-객체 관리자가 있는 것). 데이터베이스·스키마 대화상자와 틀은 PostgreSQL, SQL Server, MySQL/MariaDB, Oracle 네 방언에만 있다.
+객체 관리자가 있는 것). 데이터베이스·스키마 대화상자와 틀은 PostgreSQL, SQL Server, MySQL/MariaDB, Oracle 네 방언에 있고,
+Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세트·시퀀스 틀이 있다(아래 "Altibase 계열 틀").
 
 ## 화면
 
@@ -28,7 +29,9 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 | Altibase 계열(Altibase, ShardSphere) Storage > Tablespaces, 디스크 데이터·임시 테이블스페이스의 Data Files | **New Tablespace… / New Data File…** | 대화상자(종류, 데이터 파일, 크기·자동 확장 MB) → 미리 보기 → 실행([altibase.md](altibase.md) "테이블스페이스 관리") |
 | Oracle Storage > Tablespaces, 스몰파일 테이블스페이스의 Files(SYSTEM·SYSAUX·기본·활성 언두 제외) | **New Tablespace… / New Data File…** | 대화상자(종류 영구·임시·언두, 빅파일, 데이터 파일, 크기·자동 확장 MB) → 미리 보기 → 실행([oracle-storage.md](oracle-storage.md)) |
 | SQL Server 데이터베이스의 Storage > Filegroups, 파일 그룹의 Files, Storage > Log Files | **New Filegroup… / New File… / New Log File…** | 이름 대화상자 / 대화상자(이름, 파일, 크기·자동 증가·증가 MB/%·최대 크기 MB) → 미리 보기 → 실행([mssql-storage.md](mssql-storage.md)) |
-| 시퀀스 폴더 (네 방언, MariaDB) | **New Sequence…** | CREATE 틀을 새 쿼리 창에 |
+| 시퀀스 폴더 (네 방언, MariaDB, Altibase 계열) | **New Sequence…** | CREATE 틀을 새 쿼리 창에 |
+| Altibase 계열 스키마의 Procedures, Functions | **New Procedure… / New Function…** | CREATE 틀을 새 쿼리 창에(다른 방언의 루틴 폴더와 같은 항목, [swing-source-editor.md](swing-source-editor.md)) |
+| Altibase 계열 스키마의 Typesets | **New Typeset…** | 틀(레코드 형식과 그 표 형식) |
 | 테이블의 Triggers, 스키마의 모든 트리거 폴더 | **New Trigger…** | 틀(테이블 폴더는 그 테이블, 스키마 폴더는 고칠 자리 표시 이름) |
 | SQL Server 데이터베이스 트리거, Oracle 스키마 트리거 | **New Database Trigger… / New Schema Trigger…**(드라이버의 종류 이름) | DDL 트리거 틀 |
 | PostgreSQL 이벤트 트리거, 테이블의 Policies | **New Event Trigger… / New Policy…** | 틀 |
@@ -60,7 +63,8 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 |---|---|
 | `NewObjectCommands` (새) | 메뉴 항목 하나, 폴더 → 길(틀·디자이너·대화상자) 판단, 실행. 탐색기에는 항목 넣기와 `update`만 |
 | `NewObjectDialogs` (새) | 데이터베이스·스키마·테이블스페이스·확장·이름 대화상자, 목록 읽기, 새 모델 객체에 값 넣기(`Configurer`), SQL Server 추가 문장 명령 |
-| `SourceScripts` (고침) | `getTemplateKind`와 틀 문장(`getObjectTemplate`). `NewObjectKind`에 SEQUENCE·TRIGGER·DATABASE_TRIGGER·EVENT_TRIGGER·POLICY·PACKAGE·TYPE·QUEUE |
+| `SourceScripts` (고침) | `getTemplateKind`와 틀 문장(`getObjectTemplate`). `NewObjectKind`에 SEQUENCE·TRIGGER·DATABASE_TRIGGER·EVENT_TRIGGER·POLICY·PACKAGE·TYPE·QUEUE·TYPESET. 방언 `ALTIBASE`와 그 틀 종류(`ALTIBASE_KINDS`, `isOffered`) |
+| `AltibaseSequenceManager` (모델, 고침) | `canCreateObject`: Altibase 계열 스키마에서 만들 수 있음(부모 `GenericSequenceManager`는 거절) |
 | `ExplorerObjectCommands` (고침) | 미리 보기·트랜잭션 질문·실행 경로(`runChange`)와 `Change`·`ChangeBuilder`·`createCommandContext`를 패키지 안에 엶 |
 | `DesignerDialogs` (고침) | 폼 도우미(`addRow`, `showDialog`, `error`)를 패키지 안에 엶. `showDialog`는 폼 최소 너비 480, 주인 창 가운데(2026-11-16, 아래 "대화상자 크기와 위치") |
 | `NumberInputFilter` (새, 2026-11-16) | 저장소 대화상자와 앱의 다른 숫자 칸의 문서 필터(아래 "숫자 칸") |
@@ -93,6 +97,7 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 | `PostgreEventTriggerConfigurator`(이름, 이벤트, 함수), `PropertyObjectConfigurator`(정책) | EVENT_TRIGGER·POLICY 틀 |
 | `OraclePackageConfigurator`, `OracleDataTypeConfigurator`, `OracleQueueConfigurator` | PACKAGE·TYPE·QUEUE 틀 |
 | `OracleIndexConfigurator`, `OracleForeignKeyConfigurator`, `OracleConstraintConfigurator` | `OracleTableDesignerDriver` |
+| `AltibaseProcedureConfigurator`(`CreateProcedurePage`: 이름, 프로시저/함수), `AltibaseTypesetConfigurator`(`CreateTypesetPage`: 이름), `AltibaseSequenceConfigurator`(이름) | Altibase 계열 PROCEDURE·FUNCTION·TYPESET·SEQUENCE 틀. 시퀀스 구성기는 SWT에서도 메뉴에 나오지 않았다(관리자가 만들기를 거절) |
 
 ## 설계 결정과 이유
 
@@ -119,7 +124,7 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 - **이름만 길에서 빼는 종류.** 뷰·루틴·테이블·트리거·패키지·형식·별칭(SQL Server 시노님은 대상이 필요)은 이름만으로 맞는
   문장이 나오지 않는다(예: `CREATE SYNONYM x FOR null`). MySQL 이벤트는 작업 스케줄러가, Oracle 스키마는 사용자(보안)가 만든다
   (모델은 암호 없는 `CREATE USER`를 만든다). 틀이 없는 드라이버의 시퀀스는 관리자 기본값으로 `CREATE SEQUENCE`가 되므로 이름만 길에
-  남겼다(관리자가 만들 수 있다고 할 때만, `canCreateObject`. Generic·Altibase 시퀀스 관리자는 아니라고 해서 항목이 없다).
+  남겼다(관리자가 만들 수 있다고 할 때만, `canCreateObject`. Generic 시퀀스 관리자는 아니라고 해서 항목이 없다).
   모델이 이름 대화상자가 묻지 않는 필수 값(`@Property(required = true)`, 이름과 필수 암호 말고)을 선언한 종류도 뺀다
   (`NewObjectDialogs.hasUnaskedRequiredValue`, 2026-11-08: Exasol CONNECTION의 연결 문자열, [password-handling.md](password-handling.md)).
 - **PostgreSQL 스키마 소유자.** `PostgreSchemaManager`가 현재 연결 사용자와 같은 소유자는 `AUTHORIZATION`을 빼는데,
@@ -154,6 +159,7 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 - 모델 `ExasolUserManager`: 새 사용자의 고정 암호 `"password"`를 없앰. 빈 암호의 CREATE·ALTER는 거절. 암호 따옴표 처리, 쿼리 관리자 기록 끄기.
   `ExasolUser.getPassword`는 `password = true, required = true`(아래 "새 사용자의 암호").
 - 모델 `MimerProgram`: 암호를 필수로 선언, 빈 암호의 `CREATE IDENT … AS PROGRAM`은 거절. `MimerProgramManager`: CREATE의 기록 끄기.
+- 모델 `AltibaseSequenceManager`: `canCreateObject`가 Altibase 계열 스키마에서 참(upstream은 `GenericSequenceManager`의 거절을 이어받음).
 
 ## 확인 (2026-11-08)
 
@@ -318,6 +324,53 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
   - MySQL 이벤트의 간격 값: `'1:30'`(HOUR_MINUTE)처럼 숫자가 아닌 간격도 맞다.
   - 드라이버 편집기의 기본 포트: 글로 저장하고 앱이 숫자로 읽지 않는다. 스피너인 칸(MCP 포트, 내보내기 파일 크기 등)은 처음부터 숫자만 받는다.
 
+## Altibase 계열 틀 (2026-12-15, 앱 변경 357)
+
+### 목적
+
+SWT의 Altibase 구성기(`AltibaseProcedureConfigurator`, `AltibaseTypesetConfigurator`, `AltibaseSequenceConfigurator`)가 하던 만들기를
+다른 방언과 같은 흐름으로 옮긴다: 스키마의 폴더에서 "New …"를 고르면 CREATE 틀이 그 연결의 새 쿼리 창에 열리고, 사용자가 실행하기 전에는
+아무것도 보내지 않는다. 실행이 끝나면 창이 그 폴더를 다시 읽는다.
+
+| 폴더 | 항목 | 틀 |
+|---|---|---|
+| Procedures | New Procedure… | `CREATE PROCEDURE <스키마>.NEW_PROCEDURE(P_PARAM1 IN INTEGER) AS BEGIN NULL; END;` |
+| Functions | New Function… | `CREATE FUNCTION <스키마>.NEW_FUNCTION(P_PARAM1 IN INTEGER) RETURN INTEGER AS BEGIN RETURN P_PARAM1; END;` |
+| Typesets | New Typeset… | `CREATE TYPESET <스키마>.NEW_TYPESET AS` 레코드 형식 `T_RECORD`와 그 표 형식 `T_TABLE` `END;` |
+| Sequences | New Sequence… | `CREATE SEQUENCE <스키마>.NEW_SEQUENCE START WITH 1 INCREMENT BY 1 NOCACHE NOCYCLE;` |
+
+### 설계 결정과 이유
+
+- **방언:** `SourceScripts.getDialect`가 `AltibaseDataSource`를 `ALTIBASE`로 읽는다. 이 계열의 연결은 모두 이 클래스라 같은 항목이 나온다.
+  이름은 Oracle처럼 대문자로 접힌 모양이다(`NEW_PROCEDURE`).
+- **틀이 있는 종류만:** `ALTIBASE_KINDS`(프로시저·함수·타입세트·시퀀스)에 없는 종류는 틀을 주지 않는다. 그래서 Views·Packages·Materialized Views·
+  Synonyms·Table Triggers 폴더에는 전처럼 New 항목이 없다(SWT에도 이 계열의 그 구성기가 없었다).
+- **모델이 허락할 때만:** 틀은 폴더의 객체 관리자가 `canCreateObject`로 만들 수 있다고 할 때만 준다(`SourceScripts.isOffered`). 모델이 거절하는
+  종류에 쿼리 창을 열지 않기 위해서다. 프로시저·함수(`AltibaseProcedureManager`)와 타입세트(`AltibaseTypesetManager`)는 처음부터 허락했다.
+- **시퀀스:** `AltibaseSequenceManager`는 만들기 문장을 다 가지고 있는데(`AltibaseSequence.buildStatement`) 부모 `GenericSequenceManager`의
+  거절을 이어받고 있었다. 그래서 SWT에서도 New Sequence 구성기가 메뉴에 나오지 않았다. 이 계열 스키마에서 만들 수 있다고 답하게 고쳤다.
+- **`OR REPLACE`를 쓰지 않음:** 다른 방언의 틀과 같다(위 "설계 결정과 이유"의 틀 규칙: 이름 확인은 그 폴더만 본다). SWT 구성기는 `CREATE OR REPLACE`였다.
+  이 계열의 프로시저와 함수는 이름 공간 하나를 함께 쓴다. Altibase 7.3에서 함수 `CHR_357_N`을 만든 뒤 같은 이름으로 실행한 결과:
+  `CREATE PROCEDURE …`는 "Duplicate procedure or function name", `CREATE OR REPLACE PROCEDURE …`는 "The name is already used by an
+  existing object."로 거절했고 함수는 그대로 남았다. 타입세트와의 이름 겹침은 확인하지 않았다.
+- **타입세트 폴더:** 타입세트는 모델에서 프로시저(`DBSProcedure`)라, 루틴 폴더의 New Procedure…·New Function…에서 뺐다. 이 폴더는 New Typeset…만 있다.
+- **문장 나누기:** 틀은 문장마다 `;`로 끝난다. 쿼리 창의 Altibase 나누기 규칙(블록 머리, 줄 하나의 `/`)은 바꾸지 않았다.
+- **서버 확장 폴더:** 종류(type)가 없는 폴더라 이 틀과 관계없다([altibase.md](altibase.md) "확장 객체의 명령 자리").
+
+### 확인 (Altibase 7.3)
+
+빌드한 제품 한 벌을 scratch 작업 공간·설정·`CHROMITE_DATA`로 영어(`-nl en`)로 실행하고 앱 안의 드라이버(attach 에이전트)로만 조작했다.
+이 작업의 객체(`CHR_357_` 접두어)만 만들고 끝에 지웠다.
+
+| 확인한 것 | 결과 |
+|---|---|
+| 스키마 폴더의 오른쪽 클릭 메뉴(New 항목) | Procedures: New Query, New Procedure… / Functions: New Function… / Typesets: New Typeset… / Sequences: New Sequence… / Views·Packages·Synonyms·Materialized Views: New Query만 / Queues: New Queue…, Tables: New Table…(전과 같음) |
+| 네 틀을 이름만 바꿔 F5 | 넷 다 "Query executed successfully."(자동 커밋). 카탈로그 `SYS_PROCEDURES_`의 OBJECT_TYPE 0·1·3, STATUS 0, `SYS_TABLES_`의 시퀀스 `S`. 실행 뒤 각 폴더에 새 노드 |
+| 연결 새로 고침, 다시 연결 | 네 노드가 그대로 있고, 다시 연결한 뒤에도 메뉴가 같음 |
+| 지운 뒤 | 카탈로그에 `CHR_357_` 객체 0개, 새로 고친 폴더에 노드 없음 |
+
+한국어 화면은 실행하지 않았다. 항목 이름은 기존 문구(새 프로시저, 새 함수, 폴더 항목 이름의 "새 &lt;종류&gt;…")라 새 문구는 없다.
+
 ## 남긴 것
 
 - **사전(B-E9 "사전", SWT `EditDictionaryPage`):** 가상 모델의 "설명 열"을 고르는 페이지다. Swing 결과 표에는 이를 쓰는 곳(외래 키 값
@@ -357,3 +410,5 @@ SWT 전수 조사 4순위 B7 "개체 만들기"를 옮긴다. 줄은 [swt-parity
 - 2026-11-22 ShardSphere 스트림 폴더의 틀 다섯(스트림 테이블, 연속 테이블, 연속 스트림 테이블, 연속 쿼리, 스트림 함수): 서버 확장이 주는 틀을 폴더의
   항목 속성 이름으로 묻고 틀마다 "New &lt;종류&gt;…" 항목(`NewObjectCommands`, 앱 변경 #156, [shardsphere.md](shardsphere.md) "스트림 명령").
 - 2026-11-21 New Table(테이블 디자이너)의 새 테이블 TTL을 "화면"에 적음(앱 변경 #155, [swing-table-designer.md](swing-table-designer.md) "새 테이블의 TTL").
+- 2026-12-15 "Altibase 계열 틀": New Procedure…·New Function…·New Typeset…·New Sequence…(`SourceScripts`의 `ALTIBASE` 방언), 모델 `AltibaseSequenceManager.canCreateObject`(앱 변경 357,
+  `chromite/port-altibase-new-objects`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 방언의 폴더 New 항목(`getNewKinds`·`getTemplateKind`가 고쳐짐), Altibase 계열 시퀀스 만들기를 묻는 다른 화면.

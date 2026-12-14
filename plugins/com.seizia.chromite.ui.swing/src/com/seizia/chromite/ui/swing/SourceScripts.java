@@ -24,6 +24,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.altibase.model.AltibaseDataSource;
+import com.seizia.chromite.ext.altibase.model.AltibaseTypeset;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
 import com.seizia.chromite.ext.mssql.model.SQLServerDatabaseTrigger;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
@@ -42,6 +44,7 @@ import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBEObjectEditor;
+import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandProperty;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -134,7 +137,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *     패키지 본문, 형식의 속성)은 어차피 사용자가 써야 하므로 실행할 수 있는 틀을 쿼리 창에 연다. 틀은 실행해도 해가 없게 만든다:
  *     같은 이름을 덮어쓰는 {@code OR REPLACE}를 쓰지 않고(이름 확인은 폴더 안만 본다), 트리거 본문은 아무것도 바꾸지 않으며,
  *     뷰의 트리거(INSTEAD OF, 빈 본문이면 행을 버림)는 만들지 않는다. 표를 고를 수 없는 스키마 수준 트리거 폴더는 자리 표시 이름의
- *     표를 쓰므로 고치지 않고 실행하면 실패한다.</li>
+ *     표를 쓰므로 고치지 않고 실행하면 실패한다.
+ *     Altibase 계열({@link AltibaseDataSource})은 프로시저·함수·타입세트·시퀀스 틀만 있다({@link #ALTIBASE_KINDS}). 루틴 틀도 다른 방언처럼
+ *     {@code OR REPLACE}를 쓰지 않는다(이 계열의 프로시저와 함수는 이름 공간 하나를 함께 쓴다). 틀은 모델의 객체 관리자가
+ *     만들 수 있다고 할 때만 준다({@link #isOffered}): 모델이 만들지 못한다고 하는 종류에 틀을 열지 않는다.</li>
  *     <li>실행 뒤 새로 고침: Modify는 객체 노드를, New는 폴더 노드를 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer가
  *     모델 이벤트로 트리에 반영). 폴더를 다시 읽으면 모델이 폴더의 부모(스키마)를 다시 읽는다(Object Explorer의 새로 고침과 같음).</li>
  * </ul>
@@ -176,6 +182,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server: 주석과 모듈의 배치")
  * - 2026-12-11 {@link #generateAlter}: 읽은 정의가 비었거나 주석뿐이면(서버가 정의를 주지 않음, SQL Server 암호화된 모듈) 스크립트를
  *   만들지 않고 오류로 알림. 전에는 수정 창에 {@code null} 문장이 열렸다 (앱 변경 322, docs/chromite/swing-source-editor.md "읽을 수 없는 정의")
+ * - 2026-12-15 Altibase 계열 방언: New Procedure…·New Function…과 New Typeset…·New Sequence… 틀({@link #ALTIBASE_KINDS}, {@link #isOffered}).
+ *   SWT 구성기({@code Altibase{Procedure,Typeset,Sequence}Configurator})를 옮김 (앱 변경 357, docs/chromite/swing-create-objects.md)
  */
 final class SourceScripts {
 
@@ -201,7 +209,9 @@ final class SourceScripts {
         PACKAGE,
         TYPE,
         /** Oracle Advanced Queuing queue. */
-        QUEUE
+        QUEUE,
+        /** Altibase-family typeset (record and collection types of stored programs). */
+        TYPESET
     }
 
     /**
@@ -211,8 +221,16 @@ final class SourceScripts {
         SQL_SERVER,
         POSTGRESQL,
         MYSQL,
-        ORACLE
+        ORACLE,
+        /** Altibase-family connections ({@link AltibaseDataSource}). */
+        ALTIBASE
     }
+
+    /**
+     * The template kinds of the Altibase family: its views, packages and triggers folders have no template.
+     */
+    private static final Set<NewObjectKind> ALTIBASE_KINDS = EnumSet.of(
+        NewObjectKind.PROCEDURE, NewObjectKind.FUNCTION, NewObjectKind.TYPESET, NewObjectKind.SEQUENCE);
 
     /**
      * The source property of each object class (null: none), read once per class from the {@code @Property} annotations.
@@ -489,22 +507,24 @@ final class SourceScripts {
     /**
      * The "New …" templates for a folder node: views of a views folder, procedures and/or functions of a routines folder
      * of a schema or database. The folder's item property tells routine folders apart (Oracle {@code proceduresOnly} /
-     * {@code functionsOnly}); folders listing both offer both, as their drivers keep them in one list.
+     * {@code functionsOnly}); folders listing both offer both, as their drivers keep them in one list. An Altibase-family
+     * typeset is a routine of the model, but its folder gets the typeset template ({@link #getTemplateKind}).
      */
     @NotNull
     static Set<NewObjectKind> getNewKinds(@Nullable Object node) {
         Set<NewObjectKind> kinds = EnumSet.noneOf(NewObjectKind.class);
         if (!(node instanceof DBNDatabaseFolder folder) || !(folder.getValueObject() instanceof DBSObject container)
-            || getDialect(container.getDataSource()) == null || !(container instanceof DBSSchema || container instanceof DBSCatalog)) {
+            || !(container instanceof DBSSchema || container instanceof DBSCatalog)) {
             return kinds;
         }
+        Dialect dialect = getDialect(container.getDataSource());
         Class<? extends DBSObject> childClass = folder.getChildrenClass();
-        if (childClass == null) {
+        if (dialect == null || childClass == null) {
             return kinds;
         }
         if (DBSView.class.isAssignableFrom(childClass) && !PostgreMaterializedView.class.isAssignableFrom(childClass)) {
             kinds.add(NewObjectKind.VIEW);
-        } else if (DBSProcedure.class.isAssignableFrom(childClass)) {
+        } else if (DBSProcedure.class.isAssignableFrom(childClass) && !AltibaseTypeset.class.isAssignableFrom(childClass)) {
             DBXTreeItem items = folder.getItemsMeta();
             String property = items == null || items.getPropertyName() == null ? "" : items.getPropertyName().toLowerCase(Locale.ENGLISH);
             boolean functionsOnly = property.contains("function") && !property.contains("procedure"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -516,25 +536,32 @@ final class SourceScripts {
                 kinds.add(NewObjectKind.FUNCTION);
             }
         }
+        kinds.removeIf(kind -> !isOffered(dialect, kind, container, childClass));
         return kinds;
     }
 
     /**
      * The CREATE template kind the generic "New …" command offers for a folder: sequences, triggers, packages, types,
-     * PostgreSQL event triggers and row security policies, Oracle queues; null for other folders and drivers. A
-     * triggers folder of a table gets a trigger of that table, one of a schema (all triggers of the schema) a trigger
-     * of a table to fill in; views get none (see the class comment).
+     * PostgreSQL event triggers and row security policies, Oracle queues, Altibase-family typesets; null for other
+     * folders and drivers. A triggers folder of a table gets a trigger of that table, one of a schema (all triggers of
+     * the schema) a trigger of a table to fill in; views get none (see the class comment).
      */
     @Nullable
     static NewObjectKind getTemplateKind(@Nullable Object node) {
-        if (!(node instanceof DBNDatabaseFolder folder) || !(folder.getValueObject() instanceof DBSObject container)
-            || getDialect(container.getDataSource()) == null) {
+        if (!(node instanceof DBNDatabaseFolder folder) || !(folder.getValueObject() instanceof DBSObject container)) {
             return null;
         }
+        Dialect dialect = getDialect(container.getDataSource());
         Class<? extends DBSObject> childClass = folder.getChildrenClass();
-        if (childClass == null) {
+        if (dialect == null || childClass == null) {
             return null;
         }
+        NewObjectKind kind = getFolderTemplateKind(container, childClass);
+        return kind != null && isOffered(dialect, kind, container, childClass) ? kind : null;
+    }
+
+    @Nullable
+    private static NewObjectKind getFolderTemplateKind(@NotNull DBSObject container, @NotNull Class<? extends DBSObject> childClass) {
         boolean schemaLevel = container instanceof DBSSchema || container instanceof DBSCatalog;
         boolean table = container instanceof DBSTable dbTable && !dbTable.isView() && !(container instanceof DBSView);
         if (DBSSequence.class.isAssignableFrom(childClass)) {
@@ -553,8 +580,27 @@ final class SourceScripts {
             return container instanceof DBSSchema ? NewObjectKind.TYPE : null;
         } else if (OracleQueue.class.isAssignableFrom(childClass)) {
             return container instanceof DBSSchema ? NewObjectKind.QUEUE : null;
+        } else if (AltibaseTypeset.class.isAssignableFrom(childClass)) {
+            return container instanceof DBSSchema ? NewObjectKind.TYPESET : null;
         }
         return null;
+    }
+
+    /**
+     * Whether the dialect has the kind's template for the folder. The Altibase family has templates for a few kinds only
+     * ({@link #ALTIBASE_KINDS}), each where the model's object manager allows creating the folder's objects.
+     */
+    private static boolean isOffered(
+        @NotNull Dialect dialect,
+        @NotNull NewObjectKind kind,
+        @NotNull DBSObject container,
+        @NotNull Class<? extends DBSObject> childClass
+    ) {
+        if (dialect != Dialect.ALTIBASE) {
+            return true;
+        }
+        DBEObjectMaker<?, ?> maker = DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(childClass, DBEObjectMaker.class);
+        return ALTIBASE_KINDS.contains(kind) && maker != null && maker.canCreateObject(container);
     }
 
     /**
@@ -617,6 +663,13 @@ final class SourceScripts {
                     + "    RETURN P_PARAM1;\nEND " + quotedName + ";\n";
                 default -> throw new IllegalArgumentException(kind.name());
             };
+            // No OR REPLACE, as in the other dialects: the name check sees the folder only (procedures and functions share one namespace)
+            case ALTIBASE -> switch (kind) {
+                case PROCEDURE -> "CREATE PROCEDURE " + qualifiedName + "(P_PARAM1 IN INTEGER)\nAS\nBEGIN\n    NULL;\nEND;\n";
+                case FUNCTION -> "CREATE FUNCTION " + qualifiedName + "(P_PARAM1 IN INTEGER)\nRETURN INTEGER\nAS\nBEGIN\n"
+                    + "    RETURN P_PARAM1;\nEND;\n";
+                default -> throw new IllegalArgumentException(kind.name());
+            };
         };
         // A routine body is a complex statement (as the drivers' managers mark theirs): MySQL needs it between DELIMITER lines
         DBEPersistAction action = new SQLDatabasePersistAction(kind.name(), body, kind != NewObjectKind.VIEW);
@@ -633,12 +686,15 @@ final class SourceScripts {
             return Dialect.MYSQL;
         } else if (dataSource instanceof OracleDataSource) {
             return Dialect.ORACLE;
+        } else if (dataSource instanceof AltibaseDataSource) {
+            return Dialect.ALTIBASE;
         }
         return null;
     }
 
     /**
-     * Default name of a new object in the naming style of the dialect (SSMS-like for SQL Server, the folded case for Oracle).
+     * Default name of a new object in the naming style of the dialect (SSMS-like for SQL Server, the folded case for Oracle
+     * and the Altibase family).
      */
     @NotNull
     private static String getBaseName(@NotNull Dialect dialect, @NotNull NewObjectKind kind) {
@@ -665,9 +721,10 @@ final class SourceScripts {
                 case PACKAGE -> "new_package"; //$NON-NLS-1$
                 case TYPE -> "new_type"; //$NON-NLS-1$
                 case QUEUE -> "new_queue"; //$NON-NLS-1$
+                case TYPESET -> "new_typeset"; //$NON-NLS-1$
             };
         };
-        return dialect == Dialect.ORACLE ? name.toUpperCase(Locale.ENGLISH) : name;
+        return dialect == Dialect.ORACLE || dialect == Dialect.ALTIBASE ? name.toUpperCase(Locale.ENGLISH) : name;
     }
 
     /**
@@ -706,7 +763,7 @@ final class SourceScripts {
                 case SQL_SERVER -> "CREATE SEQUENCE " + qualifiedName + "\n    AS bigint\n    START WITH 1\n    INCREMENT BY 1\n    NO CYCLE\n";
                 case POSTGRESQL -> "CREATE SEQUENCE " + qualifiedName + "\n    INCREMENT BY 1\n    MINVALUE 1\n    START WITH 1\n    NO CYCLE;\n";
                 case MYSQL -> "CREATE SEQUENCE " + qualifiedName + "\n    START WITH 1\n    INCREMENT BY 1\n    MINVALUE 1\n    NOCYCLE;\n";
-                case ORACLE -> "CREATE SEQUENCE " + qualifiedName + "\n    START WITH 1\n    INCREMENT BY 1\n    NOCACHE\n    NOCYCLE;\n";
+                case ORACLE, ALTIBASE -> "CREATE SEQUENCE " + qualifiedName + "\n    START WITH 1\n    INCREMENT BY 1\n    NOCACHE\n    NOCYCLE;\n";
             }));
             case TRIGGER -> {
                 switch (dialect) {
@@ -773,6 +830,8 @@ final class SourceScripts {
                     + queue + "_QT',\n        queue_payload_type => 'RAW');\n    DBMS_AQADM.CREATE_QUEUE(\n        queue_name  => '" + queue
                     + "',\n        queue_table => '" + queue + "_QT');\n    DBMS_AQADM.START_QUEUE(queue_name => '" + queue + "');\nEND;\n", true));
             }
+            case TYPESET -> actions.add(new SQLDatabasePersistAction(kind.name(), "CREATE TYPESET " + qualifiedName
+                + "\nAS\n    TYPE T_RECORD IS RECORD (ID INTEGER, NAME VARCHAR(100));\n    TYPE T_TABLE IS TABLE OF T_RECORD INDEX BY INTEGER;\nEND;\n"));
             default -> throw new IllegalArgumentException(kind.name());
         }
         return actions;
