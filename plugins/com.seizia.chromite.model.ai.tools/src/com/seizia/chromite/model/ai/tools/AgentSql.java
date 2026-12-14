@@ -40,6 +40,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionRestore;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.qm.meta.QMMConnectionInfo;
 import com.seizia.chromite.model.runtime.DBRBlockingObject;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.exec.SQLBatchErrors;
@@ -176,7 +177,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-15 주석만: 문맥이 문장의 끝을 기록하는 DB가 SQLite만이 아님(물어볼 수 없는 DB의 COMMIT·ROLLBACK 하나뿐인 글)을 적음
  *   (앱 변경 352, docs/chromite/transactions.md "보낸 텍스트 안의 끝")
  * - 2026-12-15 {@link Runner#getSession}: 그 밖의 DB의 계획기가 에이전트 문맥의 {@link Mode#ROLLBACK} 호출 안에서 계획함(앱 변경 351). 전에는
- *   연결의 기본 문맥에서 보호 없이 계획했다 (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
+ *   연결의 기본 문맥에서 보호 없이 계획했다. {@link Mode#ROLLBACK} 호출 동안 자동 커밋 문맥의 기록도 수동 커밋으로 둠({@link #recordManualCommit}):
+ *   드라이버에서만 자동 커밋을 끄면 기록은 자동 커밋으로 남아, 기록을 보고 수동 커밋 세션을 거절하는 계획기(SAP HANA, Exasol)가 자동 커밋
+ *   연결에서 거절한다 (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
  */
 public final class AgentSql {
 
@@ -647,11 +650,18 @@ public final class AgentSql {
         }
     }
 
+    /**
+     * Runs the work in a transaction of its own that is always rolled back. Auto-commit is turned off on the driver
+     * connection; while it is off the context's record says manual-commit mode too ({@link #recordManualCommit}), and
+     * says auto-commit again when the call ends, also after a failure.
+     */
     private static <T> T runRolledBack(@NotNull Connection connection, @NotNull Runner runner, @NotNull Work<T> work)
         throws Exception {
         boolean autoCommit = connection.getAutoCommit();
+        QMMConnectionInfo recorded = null;
         try {
             connection.setAutoCommit(false);
+            recorded = autoCommit ? recordManualCommit(runner.context) : null;
             return work.run(connection, runner);
         } finally {
             try {
@@ -659,8 +669,36 @@ public final class AgentSql {
             } catch (SQLException e) {
                 log.debug("Rollback of a measuring agent transaction failed", e);
             }
-            connection.setAutoCommit(autoCommit);
+            try {
+                connection.setAutoCommit(autoCommit);
+            } finally {
+                if (recorded != null) {
+                    recorded.changeTransactional(false);
+                }
+            }
         }
+    }
+
+    /**
+     * Makes the record of an auto-commit agent context ({@link QMUtils#getTransactionState}) say manual-commit mode, as
+     * its driver connection is during a {@link Mode#ROLLBACK} call. Model code given the call's session reads that record:
+     * a database's own query planner that ends the session's transaction finds the session in manual-commit mode and
+     * goes on only when the record says manual-commit mode with nothing in it. After the switch on the driver alone the
+     * record still said auto-commit mode, and the planner refused. With the record true it sees a manual-commit session
+     * in which nothing was recorded since it began (the agent's session has logging off), which is the call's own new
+     * transaction. Set on the record only: no event goes out and the transaction tracker is not told, so nothing shows
+     * the agent's context or asks its database beside the call.
+     *
+     * @return the record to set back to auto-commit mode when the call ends, or null when there is none to change
+     */
+    @Nullable
+    private static QMMConnectionInfo recordManualCommit(@NotNull DBCExecutionContext context) {
+        QMMConnectionInfo record = QMUtils.getCurrentConnection(context);
+        if (record == null || record.isClosed() || record.isTransactional()) {
+            return null;
+        }
+        record.changeTransactional(true);
+        return record;
     }
 
     // Auto-commit context, nothing pending: the call's own statements in one transaction (what auto-commit would keep anyway,
