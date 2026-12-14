@@ -97,6 +97,11 @@ import java.util.Map;
  * - 2026-12-10 그 끝내기를 커밋·롤백 요청이 아니라 문장이 끝냈다는 알림({@link DBCTransactionManager#transactionEndedByStatement})으로 한다.
  *   SQLite 드라이버가 뒤따르는 커밋·롤백을 거절해 성공한 문장이 "Query completed with errors"가 되고 기록이 열린 채 남았다 (앱 변경 313,
  *   docs/chromite/transactions.md "COMMIT/ROLLBACK 문장")
+ * - 2026-12-14 읽기 전용 연결에서 명령이 실행 중에 만든 문장(Oracle {@code EXEC 문장}이 바뀐 {@code BEGIN 문장; END;}, {@code @ai}가 만든 문장,
+ *   {@code @include}·{@code source}로 읽은 파일의 문장)을 보내기 전에 쿼리 창과 같은 판단({@link SQLReadOnlyCheck#getRefusal})으로 거절한다
+ *   ({@link #getReadOnlyRefusal}). 프런트엔드는 실행 전에 요소를 판단하는데 그때 명령은 문장이 아니어서, 읽기 전용 Oracle 연결에서 {@code EXEC INSERT …}가
+ *   쿼리 창과 Query Library 예약 실행으로 보내져 썼고, 예약 실행은 포함한 파일의 쓰는 문장도 보냈다. 거절은 명령의 오류로 실행을 멈추고(앞 문장은
+ *   보낸 뒤) 거절한 문장은 보내지 않는다 (앱 변경 346, docs/chromite/swing-sql-exec-safety.md "명령이 만든 문장")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -117,6 +122,8 @@ public class SQLQueryExecuteJob extends DataSourceJob {
     private SQLScriptContext currentScriptContext;
     private final SQLQueryListener listener;
     private final SQLQueryExecuteHandler handler;
+    // Created when the first statement produced by a command is judged on a read-only connection
+    private SQLSyntaxManager readOnlySyntaxManager;
 
     private DBDDataFilter dataFilter;
     private boolean connectionInvalidated = false;
@@ -507,7 +514,14 @@ public class SQLQueryExecuteJob extends DataSourceJob {
                     }
                     return included;
                 } else if (controlResult.getTransformed() != null) {
-                    element = controlResult.getTransformed();
+                    SQLScriptElement transformed = controlResult.getTransformed();
+                    // The command's statement exists only now: the front end judged the command, not this text
+                    String refusal = getReadOnlyRefusal(transformed instanceof SQLQuery query ? query.getScriptElements() : List.of(transformed));
+                    if (refusal != null) {
+                        lastError = new DBCException(refusal);
+                        return false;
+                    }
+                    element = transformed;
                 } else {
                     if (controlResult.isSuccess()) {
                         lastGoodQuery = element;
@@ -551,12 +565,19 @@ public class SQLQueryExecuteJob extends DataSourceJob {
 
     /**
      * Puts the statements of an included file before the rest of the script, to run in the included file's context.
+     * On a read-only connection the file's statements are judged first ({@link #getReadOnlyRefusal}), whatever the front
+     * end checked: a refusal is the script's error and nothing of the file is sent.
      *
-     * @return false if the front end stopped the script
+     * @return false if the front end stopped the script or the file's statements were refused
      */
     private boolean includeScript(@NotNull SQLIncludedScript script) {
         if (!handler.confirmIncludedScript(script)) {
             canceledByUser = true;
+            return false;
+        }
+        String refusal = getReadOnlyRefusal(script.getScriptElements());
+        if (refusal != null) {
+            lastError = new DBCException(refusal);
             return false;
         }
         List<SQLScriptElement> elements = script.getScriptElements();
@@ -565,6 +586,24 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         }
         queries.addAll(queryNum + 1, elements);
         return true;
+    }
+
+    /**
+     * On a connection set to read-only, the refusal of statements that a command produced while the script runs (an
+     * included file, a command rewritten to SQL such as Oracle's {@code EXEC}, a generated script), when one of them
+     * changes data or database objects or switches the session to read-write ({@link SQLReadOnlyCheck#getRefusal});
+     * otherwise null. Front ends judge the elements before the run, where a command is no statement yet.
+     */
+    @Nullable
+    private String getReadOnlyRefusal(@NotNull List<SQLScriptElement> elements) {
+        DBPDataSource dataSource = getExecutionContext().getDataSource();
+        if (!dataSource.getContainer().isConnectionReadOnly()) {
+            return null;
+        }
+        if (readOnlySyntaxManager == null) {
+            readOnlySyntaxManager = SQLReadOnlyCheck.createSyntaxManager(dataSource);
+        }
+        return SQLReadOnlyCheck.getRefusal(dataSource, readOnlySyntaxManager, elements);
     }
 
     private boolean executeSingleElement(

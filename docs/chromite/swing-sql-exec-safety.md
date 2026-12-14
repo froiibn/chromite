@@ -1624,7 +1624,7 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   - `WITH FUNCTION … BEGIN … END; SELECT …`: 스크립트 파서가 세미콜론에서 조각으로 나눈다. BEGIN으로 시작하는 조각에 쓰기가 보이면 거절된다.
   - Oracle 밖의 PL/SQL 계열(Altibase, YashanDB): 판단만 보았고, 서버가 블록 안의 쓰기를 실행하는지는 Oracle에서만 확인했다.
 - **다른 것.** 이름 붙은 단위(`CREATE PROCEDURE`·`CREATE FUNCTION`)는 전처럼 DDL로 같은 글로 거절한다. 쿼리 창의 `EXEC 문장`은 SQL*Plus 명령으로
-  실행 직전에 `BEGIN 문장; END;`로 바뀌어 쿼리 창의 판단을 거치지 않는다(아래 "남은 것"). Chromite Agent의 읽기 도구(`runReadOnlySql`, `getActualPlan`)는
+  실행 중에 `BEGIN 문장; END;`로 바뀌고, 바뀐 문장은 보내기 전에 같은 판단을 거친다(아래 "명령이 만든 문장"). Chromite Agent의 읽기 도구(`runReadOnlySql`, `getActualPlan`)는
   블록을 전후 모두 INVALID로 받지 않고, `runSql`은 쓰기 도구로 묻는다(바뀌지 않음). 쿼리 창의 위험한 문장 확인은 바뀌지 않는다.
 
 ### 확인 (앱 변경 341, 2026-12-14)
@@ -1644,6 +1644,59 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
   `BULK COLLECT`, `DBMS_OUTPUT`)은 보냈다. 프로시저 호출과 `EXECUTE IMMEDIATE`는 보내져 썼다(알려진 한계). 읽기·쓰기 Oracle 연결에서는 쓰는 블록
   (본문, 지역 프로시저, FORALL, IF)이 실행되어 행이 들어갔다.
 - 시험 표, 로그 표, 시퀀스, 프로시저는 지우고 카탈로그에서 없음을 확인했다.
+
+## 명령이 만든 문장 (2026-12-14, 앱 변경 346)
+
+읽기 전용 Oracle 연결의 쿼리 창과 Query Library 예약 실행에서 `EXEC INSERT INTO t VALUES (…)`가 보내져 썼다. 두 길은 실행 전에 요소를 판단하는데
+(`SqlExecutionSafety.checkReadOnly`), 그때 SQL*Plus `EXEC`는 명령 요소라 판단할 문장이 아니다. 명령은 실행 중에 문장을 만들어 돌려주고
+(`SQLControlResult.transform`), 엔진(`SQLQueryExecuteJob.executeSingleQuery`)은 그 문장을 판단하지 않고 보냈다. 같은 원인으로 예약 실행은
+`@include`(MySQL·MariaDB `source`)로 읽은 파일의 쓰는 문장도 보냈다. 쿼리 창은 포함한 파일을 끼우기 전에 판단한다(`confirmIncludedScript`).
+지킬 것: 읽기 전용 연결에서 문장은 누가 글을 만들었든(사용자, 포함한 파일, 명령) 보내기 전에 같은 판단을 거친다.
+
+- **판단하는 곳(`SQLQueryExecuteJob.getReadOnlyRefusal`).** 명령이 문장을 돌려주면 엔진이 보내기 전에 그 문장들을 `SQLReadOnlyCheck.getRefusal`에
+  묻는다. 판단 규칙은 따로 없다. 만든 이마다 고치지 않고 엔진의 한 자리에서 본다.
+  - Oracle `EXEC`·`EXECUTE`(`OracleSqlPlusCommandHandler`가 `BEGIN 문장; END;`로 바꿈): 블록 안의 문장으로 판단된다(위 "PL/SQL 블록 안의 문장").
+  - `@ai`(`SQLCommandAI`가 만든 문장 하나나 스크립트): 스크립트면 그 문장 전부.
+  - `@include`·`source`(`SQLIncludedScript`): 파일의 문장 전부를 끼우기 전에(프런트엔드의 `confirmIncludedScript` 다음). 파일 안의 명령은 그 명령이
+    실행될 때 같은 자리에서 판단된다.
+- **거절.** 거절 글은 쿼리 창의 글과 같고 그 문장은 보내지 않는다(Query Manager에 사용자 문장이 없음). 명령이 실패할 때와 같은 길로 실행을 멈춘다
+  (엔진의 오류, 프런트엔드의 `handleExecutionError`). 쿼리 창은 Messages에 거절 글을 오류로 쓰고 "쿼리가 완료되었지만 오류가 있습니다."로 끝나며,
+  예약 실행은 그 글로 오류 기록을 남긴다. 쿼리 창의 엔진 설정(오류에서 멈춤 또는 건너뛰기, 커밋 안 함)에서는 커밋도 롤백도 하지 않아 수동 커밋 세션의
+  트랜잭션은 열린 채 남는다. 포함한 파일을 쿼리 창이 거절할 때처럼 취소로 멈추지 않는 것은, 엔진 안에서는 오류가 거절 글을 프런트엔드에 넘기는 길이기
+  때문이다.
+- **거절하는 때.** 명령의 글은 실행 중에만 생긴다(`EXEC`는 명령 처리의 결과, `@ai`는 모델의 답). 그래서 실행 전체를 미리 거절하는 쿼리 창의 방식은
+  이 문장에 쓸 수 없고, 같은 실행에서 명령보다 앞의 문장은 거절 전에 보낸다(`SELECT …; EXEC INSERT …`는 SELECT의 결과 뒤 거절,
+  `EXEC 프로시저; EXEC INSERT …`는 호출 뒤 거절).
+- **보내는 것(전·후 같음).** 프로시저 호출(`EXEC 프로시저`, 결정 2026-12-02), 읽는 문장(`EXEC DBMS_OUTPUT.PUT_LINE(…)`), 읽기·쓰기 연결의 모든
+  문장.
+- **SQL 스크립트 작업(`SQLScriptProcessor`)은 바꾸지 않았다.** 바뀐 문장과 포함한 파일의 문장을 문장마다 판단해 왔다(위 "SQL 스크립트 작업의 읽기
+  전용 연결").
+
+### 확인 (앱 변경 346, 2026-12-14)
+
+시험 서버: Oracle 23 Free(읽기 전용 연결, 수동 커밋 읽기 전용 연결, 읽기·쓰기 연결), SQL Server 2022(읽기 전용 연결). 시작 커밋 빌드(전)와 이 변경의
+빌드(후)에서 앱으로 실행했다. 행 수는 매번 쿼리 창의 읽는 문장으로, 끝에 다른 세션에서 다시 보았다.
+
+| 길 | 글 | 전 | 후 |
+|---|---|---|---|
+| 쿼리 창 | `EXEC INSERT …`, `EXECUTE UPDATE …`, `EXEC BEGIN INSERT …; END` | 보냄, 행이 들어가고 바뀜 | 거절, Query Manager에 사용자 문장 없음, 행 그대로 |
+| 쿼리 창 | `SELECT …;` 다음 줄 `EXEC INSERT …` | 둘 다 보냄 | SELECT만 보내고 거절 |
+| 쿼리 창 | `EXEC 프로시저;` 다음 줄 `EXEC INSERT …` | 둘 다 보냄 | 호출만 보내고 거절 |
+| 쿼리 창 | `@include` 파일 안의 `EXEC INSERT …` | 보냄 | 거절 |
+| 쿼리 창 | `@include` 파일 안의 `INSERT`(Oracle, SQL Server) | 거절(파일 이름과 거절 글) | 같음 |
+| 쿼리 창 | `EXEC 프로시저`, `EXEC DBMS_OUTPUT.PUT_LINE(…)`, `@include` 파일 안의 `EXEC 프로시저` | 보냄 | 보냄 |
+| 쿼리 창, 읽기·쓰기 연결 | `EXEC INSERT …` | 보냄 | 보냄 |
+| 예약 실행 | `EXEC INSERT …`, `SELECT …;` 다음 `EXEC INSERT …`, `@include` 파일 안의 `INSERT`·`EXEC INSERT …` | 보냄, 성공 기록 | 거절 글로 오류 기록, 행 그대로(SELECT는 보냄) |
+| 예약 실행(SQL Server) | `@include` 파일 안의 `INSERT` | 보냄, 행이 들어감 | 거절 글로 오류 기록 |
+| 예약 실행 | `EXEC 프로시저`, 읽는 문장 | 보냄 | 보냄 |
+| SQL 스크립트 작업 | `EXEC INSERT …`, `EXECUTE UPDATE …` | 거절(로그 "Not executed (read-only connection)") | 같음 |
+| SQL 스크립트 작업 | `EXEC 프로시저`, `EXEC DBMS_OUTPUT.PUT_LINE(…)` | 보냄 | 보냄 |
+
+- 수동 커밋 읽기 전용 연결의 쿼리 창에서 `EXEC 프로시저;` 다음 `EXEC INSERT …`: 호출만 보내고 거절했고, 커밋·롤백 없이 창의 트랜잭션이 열려 있었다
+  (다른 세션에서 호출의 행이 보이지 않음).
+- 판단만 본 줄(앞 변경들의 줄 모음과 앱 변경 341의 줄, 4,121줄)은 전·후 빌드에서 한 줄도 바뀌지 않았다. 판단(`SQLReadOnlyCheck`)은 바꾸지 않았다.
+- `@ai`는 AI 제공자에 묻지 않으려고 실행하지 않고 코드로만 보았다(아래 "남은 것").
+- 시험 표, 로그 표, 프로시저, SQL Server 시험 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
 
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
@@ -1793,9 +1846,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   (`EXEC('…')`, `sp_executesql`, `EXECUTE IMMEDIATE`, `DBMS_SQL`)은 SQL Server·Oracle에서 실행된다(블록 안에 보이는 쓰기는 거절: T-SQL은 2026-12-12부터,
   위 "T-SQL 블록과 조건 안의 문장", PL/SQL은 2026-12-14부터, 위 "PL/SQL 블록 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
   사용자가 쓴 SQL을 보내는 길과 Chromite Agent 읽기 도구가 모두 거절한다(위 "읽기·쓰기 전환을 모든 경로에서 거절", 앱 변경 332).
-- **쿼리 창의 Oracle `EXEC 문장`.** SQL*Plus 명령(`OracleSqlPlusCommandHandler`)이라 판단할 요소가 아니고, 실행 중에 `BEGIN 문장; END;`로 바뀐 뒤
-  쿼리 창(`SQLQueryExecuteJob`)은 다시 판단하지 않는다. 그래서 읽기 전용 Oracle 연결에서 `EXEC INSERT …`가 실행된다(`EXEC 프로시저`는 호출이라 결정
-  2026-12-02대로 보냄). SQL 스크립트 작업(`SQLScriptProcessor`)은 바뀐 문장을 판단한다(코드로만 확인). 고치려면 ext.oracle이나 쿼리 창 실행 경로를 바꿔야 해 이 변경(앱 변경 341)에 넣지 않았다.
+- **명령이 만든 문장(위 "명령이 만든 문장").** 명령의 글은 실행 중에만 생겨, 같은 실행에서 명령보다 앞의 문장은 거절 전에 보낸다. `@ai`는 AI 제공자에
+  묻지 않으려고 앱에서 실행해 보지 않았다(코드로만: 만든 문장이 엔진의 같은 판단을 거침). `@ai`는 그 판단 전에 AI 확인 대화상자를 띄우고, AI DML 규칙이
+  "자동 커밋 끄기"이면 세션을 수동 커밋으로 바꾼다(`AIUtils.disableAutoCommitIfNeeded`, model.ai). 예약 실행은 엔진의 기본 오류 처리(멈추고 롤백)를
+  쓰므로, 수동 커밋 연결에서 거절로 멈춘 실행은 격리된 세션을 롤백한다(그 세션은 실행 뒤 닫히며 닫을 때도 롤백한다).
 - **MariaDB·MySQL 실행 주석의 버전 번호.** 판단은 실행 주석의 버전 번호를 보지 않고 늘 실행되는 것으로 본다(아래 "MariaDB·MySQL 실행 주석과
   SET STATEMENT"). 서버가 건너뛰는 주석(`/*!99999 INSERT … */`, MariaDB의 `/*!80000 …`, MySQL의 `/*M! …`)도 읽기 전용 연결에서 거절된다.
 - **위험한 문 확인의 WHERE 없는 UPDATE·DELETE와 TRUNCATE는 실행 주석 안을 보지 않는다.** 이 둘은 `SQLQuery`(JSQLParser)의 판단이라 주석 안의
@@ -1932,3 +1986,8 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   중첩·조건·반복·예외 처리·지역 하위 프로그램·FORALL 안의 쓰기가 실행·커밋됐다. 위 "PL/SQL 블록 안의 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능(Oracle·Altibase·YashanDB 읽기 전용 연결에서만): 쿼리 창(F5, `@include`), Query Library 예약 실행, 조회 쿼리, SQL 스크립트 작업, 원본이 쿼리인
   내보내기, 시작 쿼리, 테이블 필터, 대시보드 차트, Chromite Agent의 읽기 분류
+- 2026-12-14, 앱 변경 346 명령이 만든 문장(`chromite/readonly-command-produced-statements`): `SQLQueryExecuteJob.getReadOnlyRefusal`이 명령이 실행 중에
+  만든 문장(Oracle `EXEC`·`EXECUTE`, `@ai`, `@include`·`source`로 읽은 파일)을 보내기 전에 `SQLReadOnlyCheck.getRefusal`로 판단하고, 거절이면 명령의
+  오류로 실행을 멈춤. 전에는 읽기 전용 Oracle 연결의 쿼리 창과 예약 실행에서 `EXEC INSERT …`가 보내져 썼고, 예약 실행은 포함한 파일의 쓰는 문장도
+  보냈다. 위 "명령이 만든 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만): 쿼리 창(F5, 명령 `EXEC`·`@ai`·
+  `@include`·`source`), Query Library 예약 실행
