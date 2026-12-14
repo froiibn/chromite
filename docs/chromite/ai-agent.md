@@ -291,7 +291,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 | MariaDB(`ANALYZE FORMAT=JSON`) | `SELECT`·`UPDATE`·`DELETE`(문서), `INSERT`·`REPLACE`·`VALUES`·`WITH`(실행해 봄) | 그 밖의 첫 단어 전부(`CREATE`·`ALTER`·`TRUNCATE`·`CALL`·`DO`·`SET`·`START TRANSACTION`·`BEGIN NOT ATOMIC`·`TABLE` 등). 서버가 문법 오류로 받지 않는다 | 없음 |
 | MySQL(`EXPLAIN ANALYZE`) | `SELECT`·`TABLE`·`WITH`·`INSERT`·`REPLACE`·`UPDATE`·`DELETE`(문서의 `explainable_stmt`) | 그 밖의 첫 단어 전부(`VALUES`·`CREATE`·`CALL`·`SET`·`START TRANSACTION` 등, 문법 오류) | 단일 표 `UPDATE`·`DELETE`: 서버가 실행하지 않고 `<not executable by iterator executor>` 한 줄을 돌려준다(8.4, 문서는 다중 표만 말함). 글로는 단일·다중 표를 가르기 어려워 그대로 둠 |
 | Oracle(`GATHER_PLAN_STATISTICS` 힌트) | 힌트를 넣을 첫 키워드가 있는 문장: `SELECT`·`INSERT`·`UPDATE`·`DELETE`·`MERGE`·`WITH`(`PlanTools.oracleHint`와 같은 패턴) | 그 밖의 전부(`CREATE TABLE`·`CREATE INDEX`·`ALTER`·`TRUNCATE`·`CALL`·PL/SQL 블록·`SET TRANSACTION`·`COMMIT` 등) | 없음 |
-| SQL Server(`SET STATISTICS XML ON`, 어떤 문장이든 실행) | 쿼리를 실행하는 문장: `SELECT`·DML·`MERGE`·`SELECT … INTO`·`CREATE INDEX`, 쿼리가 든 프로시저 호출·`IF`·`DECLARE … = (SELECT …)` | 쿼리를 실행하지 않아 계획이 없는 문장(실행해 봄): `CREATE TABLE`·`VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`·`SEQUENCE`·`SCHEMA`(`CREATE OR ALTER` 포함), `DROP`, `TRUNCATE`, 변수가 아닌 `SET`, `BEGIN TRAN(SACTION)`·`COMMIT`·`ROLLBACK`·`SAVE` | `EXEC`(프로시저에 쿼리가 있어야 계획이 있음, `sp_getapplock`은 없음), `IF`·`BEGIN … END`, `DECLARE`, `SET @변수`, `ALTER`(실행해 본 `ADD` 열·`ADD CONSTRAINT CHECK`는 없었으나 `REBUILD` 등은 확인 못 함), `CREATE STATISTICS`(계획 없었으나 옵션마다 확인 못 함) |
+| SQL Server(`SET STATISTICS XML ON`, 어떤 문장이든 실행) | 쿼리를 실행하는 문장: `SELECT`·DML·`MERGE`·`SELECT … INTO`·`CREATE INDEX`, 쿼리가 든 프로시저 호출·`IF`·`DECLARE … = (SELECT …)` | 쿼리를 실행하지 않아 계획이 없는 문장(실행해 봄): `CREATE TABLE`·`VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`·`SEQUENCE`·`SCHEMA`(`CREATE OR ALTER` 포함), `ALTER VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`(정의만 저장, 본문에 DML이 있어도), `GRANT`·`REVOKE`·`DENY`(개체·스키마·데이터베이스 권한), `DROP`, `TRUNCATE`, 변수가 아닌 `SET`, `BEGIN TRAN(SACTION)`·`COMMIT`·`ROLLBACK`·`SAVE` | `EXEC`(프로시저에 쿼리가 있어야 계획이 있음, `sp_getapplock`은 없음), `IF`·`BEGIN … END`, `DECLARE`, `SET @변수`, `ALTER TABLE`·`ALTER INDEX` 등 그 밖의 `ALTER`(실행해 본 `ADD` 열·`ADD CONSTRAINT CHECK`는 없었으나 `REBUILD` 등은 확인 못 함), `CREATE STATISTICS`(계획 없었으나 옵션마다 확인 못 함) |
 | 그 밖의 DB(드라이버 계획기) | 없음(실제 계획 없음) | 전부 | 없음 |
 
 - **어디서 정하나.** `classify`가 `requireOneStatement` 다음, 읽기 판정과 "단일 연결" 거절 앞에서 `requireMeasured`를 부른다. 읽기로 판정될 문장(예:
@@ -310,7 +310,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 
 | 경우 | 결과 |
 |---|---|
-| 확인 전 거절 | INVALID `Refused, nothing ran: <그 DB에서 측정이 받는 문장>. For a plan without running the statement use explainQuery; to run it use runSql (the user confirms it).` 예: `MariaDB actual plans take a SELECT, INSERT, REPLACE, UPDATE, DELETE or VALUES statement (or a WITH query)`, `SQL Server returns actual plans only for statements that run a query; CREATE TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, DROP, TRUNCATE, SET options and transaction statements have none` |
+| 확인 전 거절 | INVALID `Refused, nothing ran: <그 DB에서 측정이 받는 문장>. For a plan without running the statement use explainQuery; to run it use runSql (the user confirms it).` 예: `MariaDB actual plans take a SELECT, INSERT, REPLACE, UPDATE, DELETE or VALUES statement (or a WITH query)`, `SQL Server returns actual plans only for statements that run a query; CREATE TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, ALTER VIEW, PROCEDURE, FUNCTION or TRIGGER, DROP, TRUNCATE, GRANT, REVOKE, DENY, SET options and transaction statements have none` |
 | SQL Server 측정(읽기가 아닌 문장)이 계획 없이 끝남 | ERROR `The statement was executed in a transaction that was rolled back; what a rollback can't undo, e.g. a sequence advance, stays. It produced no plan: SQL Server makes plans only for statements that run a query.` |
 | SQL Server 읽기 측정이 계획 없이 끝남 | ERROR `The statement was executed. It produced no plan: …` |
 | SQL Server `explainQuery`(`SHOWPLAN_XML`, 실행 안 함)가 계획 없이 끝남 | ERROR `The server returned no plan: SQL Server makes plans only for statements that run a query.` |
@@ -337,6 +337,16 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   보내지 않았다(앞뒤 값과 개체 수 같음). 측정하는 표본(SQL Server `CREATE INDEX`·프로시저 호출·`IF`·`MERGE`, PostgreSQL `CREATE MATERIALIZED VIEW`·
   `WITH`·`VALUES`·`MERGE`, MariaDB `WITH`·`VALUES`, Oracle `WITH`·`MERGE`)은 두 빌드에서 같다. MySQL은 앱 사본에 MySQL 드라이버 파일이 없어(내려받지
   않음) 연결하기 전에 정해지는 거절만 확인했다(고치기 전: WRITE로 물음, 뒤: 묻지 않고 거절). 서버가 받는 문장은 JDBC로 같은 글을 보내 확인했다(8.4).
+
+#### 확인 (앱 변경 347, 2026-12-14)
+
+- SQL Server, 고치기 전 빌드, 시험 DB 안의 로그인 없는 사용자와 역할(서버 수준은 바꾸지 않음), 확인은 허용: `GRANT`(개체·스키마), `REVOKE`(개체·
+  데이터베이스), `DENY`(개체·스키마), `ALTER PROCEDURE`(본문이 SELECT, INSERT, UPDATE+SELECT), `ALTER FUNCTION`(스칼라·인라인 표), `ALTER TRIGGER`,
+  `ALTER VIEW` 13개 모두 실행·롤백 뒤 "It produced no plan". 같은 자리의 `UPDATE`는 계획이 있었고, `ALTER TABLE … ADD`도 계획이 없었으나 `ALTER TABLE`의
+  다른 형태(`REBUILD` 등)를 확인하지 않아 전처럼 묻는다. 권한·정의·행은 다른 세션에서 앞뒤로 같았다.
+- 343·344에서 도구로 보낸 `getActualPlan` 글과 위 글 188개(MySQL 연결과 잠금 함수는 빼고)를 두 빌드에 같은 순서로 보냈다(확인은 거부로 답함). 바뀐 것은
+  14개뿐이고 모두 SQL Server의 위 종류(344의 `ALTER PROCEDURE … AS INSERT …` 포함)가 WRITE·DANGEROUS로 묻던 것에서 묻지 않고 INVALID로 거절, 서버에 아무것도
+  보내지 않음(앞뒤 값 같음)이다. 나머지 174개는 묻는지, 분류, 결과가 같다.
 
 ### 문장 접두어 (2026-11-17, 앱 변경 #139 작업 6a)
 
@@ -2408,7 +2418,8 @@ ROLLBACK·공유 세션 거절), `PlanTools` `comparePlans`(actual), `LibraryToo
 | SQL Server | `SELECT … INTO`, `INSERT TOP (n) INTO`, `INSERT … EXEC`, `MERGE … OUTPUT … INTO`, `UPDATE … OUTPUT … INTO`, `WITH … INSERT` | WRITE로 묻고 롤백되는 측정 |
 | SQL Server | `WITH … UPDATE`·`DELETE`(바깥 WHERE 없음), 조합 DML의 `DELETE` | DANGEROUS로 묻고 롤백되는 측정 |
 | SQL Server | `CREATE OR ALTER PROCEDURE`·`VIEW`·`FUNCTION`, `CREATE TRIGGER … AFTER INSERT, UPDATE`, 외래 키가 있는 `CREATE TABLE` | 343의 "계획 없는 문장"으로 확인 전 거절 |
-| SQL Server | `ALTER PROCEDURE … AS INSERT …`, `ALTER TABLE … ADD CONSTRAINT … ON DELETE CASCADE` | WRITE로 묻고 실행·롤백(343 표의 "전처럼 묻는 것": `ALTER`) |
+| SQL Server | `ALTER PROCEDURE … AS INSERT …`, `GRANT SELECT, INSERT, UPDATE ON …` | 343의 "계획 없는 문장"으로 확인 전 거절 |
+| SQL Server | `ALTER TABLE … ADD CONSTRAINT … ON DELETE CASCADE` | WRITE로 묻고 실행·롤백(343 표의 "전처럼 묻는 것": `ALTER TABLE`) |
 | PostgreSQL | `SELECT … INTO`, `WITH … INSERT` | WRITE로 묻고 측정 |
 | PostgreSQL | `WITH d AS (DELETE …) SELECT`, `WITH … UPDATE` | DANGEROUS로 묻고 측정 |
 | PostgreSQL | `EXPLAIN ANALYZE …`, `COPY (DELETE … RETURNING …) TO`, `ALTER TABLE … DROP`·`ALTER`·`RENAME`, 외래 키, 트리거 | 343의 거절(측정이 받는 첫 단어가 아님) |
@@ -2688,6 +2699,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-14 `getActualPlan`이 SQL Server `GRANT`·`REVOKE`·`DENY`와 `ALTER VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`도 확인 요청 전에 거절함(앱 변경 347,
+  `chromite/agent-actual-plan-no-plan-more`): 위 "측정하지 못하는 문장". 실행해 보아 계획이 없었는데도 WRITE·DANGEROUS로 물은 뒤 실행·롤백하고
+  "It produced no plan"으로 끝났다. 그 밖의 `ALTER`(`ALTER TABLE` 등)는 전처럼 묻는다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  SQL Server `getActualPlan`·`comparePlans`(actual=true)의 확인 전 거절)
 - 2026-12-14 한 문장 판정이 서버가 한 문장으로 읽는 글을 두 문장으로 거절하지 않음(앱 변경 344, `chromite/agent-one-statement-check`): 위 "한 문장
   판정의 자리". 전에는 문장 단어를 바로 앞 단어 몇 가지로만 허용해 MariaDB `REPLACE INTO`, `SELECT … INTO`, SQL Server `CREATE OR ALTER PROCEDURE`,
   `WITH … DML`, `EXPLAIN ANALYZE`, 외래 키 동작, `ALTER TABLE … DROP` 등을 `getActualPlan`·`explainQuery`·`comparePlans`가 거절하고 `validateSql`이

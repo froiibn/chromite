@@ -108,6 +108,9 @@ import java.util.regex.Pattern;
  * - 2026-12-14 측정하지 못할 문장을 확인 요청 전에 거절함({@link #unmeasured}), SQL Server의 계획 없는 결과가 실행·롤백과 계획 없음을 말함
  *   (앱 변경 343). 측정이 받지 않는 문장(예: Oracle·PostgreSQL·MariaDB의 {@code CREATE TABLE})을 WRITE로 물은 뒤 INVALID·문법 오류로
  *   끝났고, SQL Server는 실행한 문장에 "SHOWPLAN permission is needed"라고 답했다 (docs/chromite/ai-agent.md "측정하지 못하는 문장")
+ * - 2026-12-14 SQL Server {@code GRANT}·{@code REVOKE}·{@code DENY}와 {@code ALTER VIEW|PROC(EDURE)|FUNCTION|TRIGGER}도 확인 요청 전에
+ *   거절함(앱 변경 347). 실행해 보아 계획이 없는데도 WRITE로 물은 뒤 실행·롤백하고 "It produced no plan"으로 끝났다
+ *   (docs/chromite/ai-agent.md "측정하지 못하는 문장")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -136,7 +139,10 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     // SQL Server statements that run no query, so SET STATISTICS XML returns no plan for them
     private static final Set<String> SQLSERVER_NO_PLAN_CREATE = Set.of(
         "TABLE", "VIEW", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "SEQUENCE", "SCHEMA");
-    private static final Set<String> SQLSERVER_NO_PLAN_FIRST = Set.of("DROP", "TRUNCATE", "COMMIT", "ROLLBACK", "SAVE");
+    // ALTER of a routine or view only stores its definition; ALTER TABLE, INDEX and the rest stay asked (some forms scan data)
+    private static final Set<String> SQLSERVER_NO_PLAN_ALTER = Set.of("VIEW", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER");
+    private static final Set<String> SQLSERVER_NO_PLAN_FIRST = Set.of(
+        "DROP", "TRUNCATE", "COMMIT", "ROLLBACK", "SAVE", "GRANT", "REVOKE", "DENY");
 
     @NotNull
     @Override
@@ -807,7 +813,7 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
      *
      * @return what the measurement takes, as the refusal says it, when the text shows that it will not measure the statement;
      * null when it does, or when that depends on more than the text (SQL Server: a procedure call, a block, DECLARE, SET of a
-     * variable, ALTER, which have a plan when they run a query)
+     * variable, ALTER of a table or index, which have a plan when they run a query)
      */
     @Nullable
     static String unmeasured(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
@@ -835,10 +841,12 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 String created = second.equals("OR") && words.size() > 3 ? words.get(3) : second;
                 boolean noPlan = SQLSERVER_NO_PLAN_FIRST.contains(first)
                     || first.equals("CREATE") && SQLSERVER_NO_PLAN_CREATE.contains(created)
+                    || first.equals("ALTER") && SQLSERVER_NO_PLAN_ALTER.contains(second)
                     || first.equals("BEGIN") && (second.equals("TRAN") || second.equals("TRANSACTION"))
                     || first.equals("SET") && !second.startsWith("@");
                 yield noPlan ? "SQL Server returns actual plans only for statements that run a query; CREATE TABLE, VIEW, " +
-                    "PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, DROP, TRUNCATE, SET options and transaction statements have none"
+                    "PROCEDURE, FUNCTION, TRIGGER, SEQUENCE or SCHEMA, ALTER VIEW, PROCEDURE, FUNCTION or TRIGGER, DROP, TRUNCATE, " +
+                    "GRANT, REVOKE, DENY, SET options and transaction statements have none"
                     : null;
             }
             default -> null;
