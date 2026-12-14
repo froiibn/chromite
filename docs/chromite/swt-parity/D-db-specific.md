@@ -20,9 +20,9 @@
 | SQL Server (`ext.mssql.ui`) | 14 | 13 | 1 | 0 | 0 | 0 |
 | MySQL/MariaDB (`ext.mysql.ui`) | 19 | 18 | 1 | 0 | 0 | 0 |
 | Oracle (`ext.oracle.ui`) | 24 | 23 | 0 | 0 | 1 | 0 |
-| Altibase (`ext.altibase.ui`) | 9 | 8 | 0 | 1 | 0 | 0 |
+| Altibase (`ext.altibase.ui`) | 9 | 9 | 0 | 0 | 0 | 0 |
 | 나머지 26개 번들 (+ 끊김 3행) | 29 | 15 | 12 | 2 | 0 | 0 |
-| **합계** | **124** | **99** | **17** | **7** | **1** | **0** |
+| **합계** | **124** | **100** | **17** | **6** | **1** | **0** |
 
 2026-12-15 다시 셈(앱 변경 353, `command` `736a275bb0` 기준): 일부·없음 행과 비고에 남은 것이 있는 있음 행을 지금 코드와 다시 대조했다. 상태가 바뀐 행은 없고
 근거·비고만 고쳤다(P7, S9, M12, O8, A8, §7 generic·h2·sqlite). 위 수는 아래 표의 상태 칸으로 다시 센 것이다. 바로 전 표(있음 96, 일부 20, 없음 7)는
@@ -172,7 +172,7 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 | A5 | 구체화된 뷰 새로 고침, TRUNCATE | `AltibaseToolMViewRefresh`, `AltibaseToolTableTruncate` | 있음(2026-11-08) | 유지 관리 명령(`ObjectMaintenanceActions`)이 모델 도구의 문장을 씀, [swing-routines.md](../swing-routines.md) | 중간 | 조사 당시: 없음 |
 | A6 | 뷰·프로시저·패키지 컴파일 | `AltibaseToolViewCompile/ProcedureCompile/PackageCompile` | 있음(2026-11-08) | Object Explorer "Compile"(모델 도구의 문장, 오류는 문장 오류로 보임), [swing-routines.md](../swing-routines.md) | 중간 | 조사 당시: 없음 |
 | A7 | 복제 시작·중지 | `AltibaseToolReplicationStart/Stop` | 있음 | `ObjectMaintenanceActions`·`ObjectMaintenanceCommands`(복제 노드의 시작·중지·동기화), `AltibaseReplicationDialect`(Activity Monitor 복제 탭) | 중간 | 2026-11-08 `chromite/privileges-replication`([altibase.md](../altibase.md) "복제 시작·중지·동기화"). 시험 서버는 복제가 꺼져 있어 명령은 문으로만 확인 |
-| A8 | 프로시저·Typeset·시퀀스 만들기 | `Altibase{Procedure,Typeset,Sequence}Configurator`, `CreateTypesetPage` | 없음 | `SourceScripts` 템플릿 방언은 SQL Server·PostgreSQL·MySQL·Oracle뿐(`SourceScripts.java` 434-440행 부근) | 낮음 | 2026-11-08 다시 확인: 그대로(`SourceScripts.getDialect`는 4개 방언, `AltibaseSequenceManager`는 만들기를 허용하지 않음). 2026-12-15 다시 확인: 그대로. 틀 방언은 `SourceScripts.java`:627-638, 이름만 길은 루틴을 뺀다(`NewObjectCommands.java`:246-254), 시퀀스는 `GenericSequenceManager.java`:51-53이 거절한다. 서버 확장의 틀 자리(`AltibaseObjectTemplates`)는 ShardSphere 스트림 폴더만 쓴다 |
+| A8 | 프로시저·Typeset·시퀀스 만들기 | `Altibase{Procedure,Typeset,Sequence}Configurator`, `CreateTypesetPage` | 있음(2026-12-15) | Altibase 계열 스키마의 Procedures·Functions 폴더에 New Procedure…·New Function…, Typesets 폴더에 New Typeset…, Sequences 폴더에 New Sequence…: CREATE 틀을 새 쿼리 창에(`SourceScripts.java`:232 `ALTIBASE_KINDS`, :593 `isOffered`, :667 루틴 틀, :766 시퀀스, :833 타입세트, [swing-create-objects.md](../swing-create-objects.md) "Altibase 계열 틀") | 낮음 | 조사 당시: 없음(틀 방언은 넷뿐). 시퀀스는 모델이 만들기를 거절해 SWT 구성기도 메뉴에 나오지 않았다: `AltibaseSequenceManager.canCreateObject`가 이 계열 스키마에서 참(`AltibaseSequenceManager.java`:57). 뷰·패키지·트리거 폴더에는 틀이 없다(SWT에도 이 계열 전용 구성기 없음). 서버 확장의 틀 자리(`AltibaseObjectTemplates`)는 ShardSphere 스트림 폴더만 쓴다 |
 | A9 | 패키지 선언 소스 보기 | `databaseEditor` `source.declaration` → `SQLSourceViewer` | 있음 | View DDL(`DdlViewerPanel`) | 낮음 | Swing이 저장 방식 색을 더함(altibase.md) |
 
 ## 6. DB별 연결 설정: 범용 Swing 화면에서 잃은 것과 "공급자 속성이라 여전히 동작하는가"
@@ -295,3 +295,4 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 - 2026-12-15 앱 변경 353 다시 셈(`chromite/parity-recount-d`, `command` `736a275bb0`): 일부·없음 행과 비고에 남은 것이 있는 있음 행을 코드와 대조. 상태 변화 없음.
   근거·비고 갱신: P7(전역 값 중 모델이 읽는 것), S9(Storage 폴더), M12(MariaDB 패키지 본문·Modify), O8(낡은 "끌 방법 없음"), A8(줄 번호, 서버 확장 틀),
   §7 generic(Generic 계열 디자이너), h2(오류 글이 없는 화면을 안내), sqlite(값 편집기는 결과 표가 대신함). 요약 표를 행 상태로 다시 셈(있음 99, 일부 17, 없음 7).
+- 2026-12-15 앱 변경 357 Altibase 계열 New Procedure·Function·Typeset·Sequence(`chromite/port-altibase-new-objects`): A8 없음 → 있음. 요약 표: Altibase 있음 8 → 9·없음 1 → 0(합계 있음 100, 없음 6).

@@ -18,7 +18,7 @@ SWT 버전에서는 개체 편집기의 소스 탭(`SQLSourceViewer` 계열)에�
 | Object Explorer 오른쪽 클릭 | **Modify** | 저장된 프로시저·함수·뷰(PostgreSQL 구체화된 뷰 포함)·트리거·패키지(Oracle) 중 드라이버가 정의를 고칠 수 있는 것 |
 | Object Explorer 오른쪽 클릭 | Script as ▸ **ALTER To** ▸ New Query Editor Window / Clipboard | Modify와 같음. New Query Editor Window는 Modify와 같은 창을 연다 |
 | Object Explorer 오른쪽 클릭 | **New View…** | 뷰 폴더(PostgreSQL 구체화된 뷰 폴더 제외) |
-| Object Explorer 오른쪽 클릭 | **New Procedure…** / **New Function…** | 스키마·DB 아래 루틴 폴더. 프로시저와 함수를 한 목록에 두는 드라이버(SQL Server·PostgreSQL·MySQL)는 둘 다, Oracle은 Procedures 폴더에 New Procedure…, Functions 폴더에 New Function… |
+| Object Explorer 오른쪽 클릭 | **New Procedure…** / **New Function…** | 스키마·DB 아래 루틴 폴더. 프로시저와 함수를 한 목록에 두는 드라이버(SQL Server·PostgreSQL·MySQL)는 둘 다, Oracle과 Altibase 계열은 Procedures 폴더에 New Procedure…, Functions 폴더에 New Function… |
 
 - 메뉴 순서는 SSMS처럼 New Table… 아래에 New View… / New Procedure… / New Function…, Design 아래에 Modify, Script as 안에서 CREATE To 다음에 ALTER To다.
   다른 탐색기 메뉴 항목처럼 늘 보이고 맞지 않는 노드에서는 꺼진다.
@@ -223,3 +223,5 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   (`chromite/mssql-encrypted-module-null`, 앱 변경 322, 위 "설계 결정과 이유"). 고치기 전과 고친 빌드에서 화면으로 확인했다(암호화하지 않은 뷰·프로시저의 글은 같음).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버의 수정·ALTER 대상(정의가 주석뿐인 개체, 예: MySQL "-- Trigger definition not found in catalog"),
   SQL Server DDL 보기·SQL 생성 ▸ DDL·스키마 비교.
+- 2026-12-15 Altibase 계열의 New Procedure…·New Function… 틀(`chromite/port-altibase-new-objects`, 앱 변경 357,
+  [swing-create-objects.md](swing-create-objects.md) "Altibase 계열 틀").
