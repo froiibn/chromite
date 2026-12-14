@@ -174,6 +174,27 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | MySQL / MariaDB | `EXPLAIN FORMAT=JSON` 결과 JSON(예전 서버는 `EXPLAIN EXTENDED` 결과 집합 → 열 맞춘 표 글자) | `MySQLPlanJSON.jsonPlan`, `MySQLPlanClassic.rawResultSet` (원래도 남김) |
 | Oracle | `DBMS_XPLAN.DISPLAY(plan_table, statement_id, 'TYPICAL')` 글자. 읽지 못하면(권한 등) PLAN_TABLE 행 표 글자 | **모델 변경**: 원래는 PLAN_TABLE 행(`CachedResultSet`)만 남아 Oracle 사용자가 읽는 형태가 아니었다 |
 
+#### 계획을 만들지 못한 문장
+
+계획기가 오류로 끝난 문장(서버가 EXPLAIN을 거절, 계획기가 예외를 던짐, 보내기 전에 거절 — 예: Exasol·HANA의 "Commit or roll back first: the plan
+would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 오류 글(`ErrorText.describe`)만 들고 온다. 세 보기는 모두 그 같은 오류 글을 보인다.
+
+| 보기 | 보이는 것 |
+|---|---|
+| 그래픽 | 문장 머리말 아래 오류 색 `No plan: 오류`(`PlanDiagramBuilder`, 한 줄. 1,200px(배율 100% 기준)보다 길면 …로 자름, 그림은 가로로 스크롤) |
+| 트리 | 문장 줄 `Query N: 문장 첫 줄 - 오류`(오류 색, 한 줄. 열은 700px(배율 100% 기준)까지 넓어짐) |
+| 원본 | 가운데에 그래픽과 같은 `No plan: 오류`. 줄을 바꾸는 안내(`WrappingNote`, 값 패널의 메시지와 같은 배치)라 탭이 좁아도 끝까지 보인다 |
+| 상세 표(그래픽·트리 오른쪽) | `Error` 행의 값이 열 폭에서 줄을 바꾸고 행이 그 줄 수만큼 높아진다(`WrappingNote.MessageArea`). 다른 행은 전처럼 한 줄과 도구 설명 |
+
+- 원본 보기의 "The server returned no plan text for this statement."(`plan_raw_none`)는 계획이 왔는데 원문이 비었을 때(또는 원문을 읽지 못했을 때)만이다.
+  전에는 계획기가 실패한 문장에도 이 글을 보였다: `PlanRawView.createSource`가 항목의 계획만 받아 계획이 없으면 원문 없음으로 두었고 오류는 버렸다.
+- 그래픽 글과 트리 줄은 한 줄이라 긴 오류는 잘릴 수 있다. 온전한 글을 읽는 곳은 상세 표의 `Error` 행이다(문장 줄이 처음에 선택되어 있어 계획 탭을 열면 바로 보인다).
+  상세 표의 행 높이는 값 열 폭이 바뀔 때(창·분할선·열 경계)와 테마가 행 높이를 다시 정할 때 다시 잰다(`ExecutionPlanView.fitWrappedRow`).
+- 탭 머리 글(도구 막대 오른쪽의 한 줄 라벨: 계획 수, 계획을 만들기 전에 실패한 까닭 — 연결 안 됨, 계획기 없음, 실제 계획을 포함하지 못한 까닭)은
+  한 줄 그대로다. 좁은 탭에서는 보기 전환 단추와 보기 도구가 도구 막대 폭을 다 써서 머리 글이 놓일 자리가 없다. 계획기가 문장을 실패한 경우(위 표)의
+  오류는 이 글에 나오지 않는다.
+- 실제 계획(`ActualPlanReceiver`, `SqlEditorPanel`의 실제 계획 받기)의 실패 항목도 같은 `Entry`라 같은 표시다.
+
 #### DB별 지원 범위
 
 | DB | 그래픽 보기 | 원본 |
@@ -626,3 +647,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   저장점까지만 롤백. 회귀 테스트는 실행하지 않았다.
 - 2026-12-10 Exasol·HANA 계획기가 수동 커밋 세션에 잃을 것이 있을 수 있으면(상태 줄과 같은 앱의 기록) 트랜잭션을 끝내지 않고 거절
   (`chromite/plan-refuses-open-transaction`, 앱 변경 312, "실행 계획" 절). 실제 서버에서 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 계획을 만들지 못한 문장(`chromite/plan-tab-planner-error`, 앱 변경 350, "계획을 만들지 못한 문장"): 원본 보기가 "서버가 계획 텍스트를 반환하지
+  않았다" 대신 그래픽과 같은 `No plan: 오류`를 보이고, 원본 보기의 안내와 상세 표의 Error 행이 좁은 탭에서 줄을 바꿈(한 줄 라벨·칸이라 끝이 잘렸다).
+  회귀 테스트는 실행하지 않았다.
