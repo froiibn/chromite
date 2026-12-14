@@ -352,7 +352,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 
 예상 계획(`explainQuery`, `comparePlans` actual=false)은 읽기 전용 트랜잭션에서 `EXPLAIN`만 보낸다. MariaDB와 MySQL은 그 트랜잭션에서 표를 쓰기로 여는
 문장의 계획을 거절한다("Cannot execute statement in a READ ONLY transaction"). 그래서 데이터 변경의 예상 계획은 늘 오류였고, `validateSql`은 올바른 DML을
-`serverValid: false`로 알렸다. 사용자 결정(선택 3): 이런 문장의 예상 계획은 WRITE로 묻고, 허용하면 롤백되는 트랜잭션(`AgentSql.Mode.ROLLBACK`)에서 계획한다.
+`serverValid: false`로 알렸다. 사용자 결정(2026-12-15, "묻고 나서 롤백"): 이런 문장의 예상 계획은 WRITE로 묻고, 허용하면 롤백되는 트랜잭션(`AgentSql.Mode.ROLLBACK`)에서 계획한다.
 
 사실(MariaDB 11.8, MySQL 8.4, JDBC로 직접 보냄):
 
@@ -2786,7 +2786,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 
 ## 변경 이력
 - 2026-12-15 MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 데이터 변경의 예상 계획을 WRITE로 묻고 롤백되는 트랜잭션에서 만듦(앱 변경 348,
-  `chromite/agent-estimated-plan-mariadb-dml`, 사용자 결정 "선택 3"): 위 "MariaDB·MySQL 데이터 변경의 예상 계획". 전에는 `explainQuery`·`comparePlans`가
+  `chromite/agent-estimated-plan-mariadb-dml`, 2026-12-15 사용자 결정 "묻고 나서 롤백"): 위 "MariaDB·MySQL 데이터 변경의 예상 계획". 전에는 `explainQuery`·`comparePlans`가
   묻지 않고 READ로 보내 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났고, `validateSql`은 올바른 DML을 같은 오류와 함께
   `serverValid: false`로 답했다. 이제 `validateSql`은 그런 문장을 서버에서 검사하지 않고 `serverNote`로 알리고, MCP `readOnlyHint`는 두 도구에서 false다.
   확인 미리보기는 `getActualPlan`과 예상 계획 두 도구에만 있다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MariaDB·MySQL `explainQuery`·
