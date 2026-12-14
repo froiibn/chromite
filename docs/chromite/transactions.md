@@ -547,7 +547,8 @@ PostgreSQL 수동 커밋 쿼리 창에서 커밋하지 않은 변경이 있을 �
   트랜잭션이 아님).
 - 확인: Exasol·HANA 서버가 없어 두 계획기의 `explain`은 실행해 보지 못했다. 표시 경로는 PostgreSQL로 대신 보았다(시험 VM PostgreSQL, 스크래치 작업 공간,
   만든 개체 없음): 없는 테이블의 Ctrl+L과 `explainQuery`가 실패한 계획기의 오류 문구를 그대로 보이고, 창의 계획 작업에 이 거절 예외를 던지는 대신 계획기를 넣으면
-  Ctrl+L 탭에 그 문구가 빨갛게 보인다. Raw 보기는 오류 대신 "The server returned no plan text for this statement."를 보인다(아래 "남은 일").
+  Ctrl+L 탭에 그 문구가 빨갛게 보인다. Raw 보기와 세부 정보의 Error 칸도 같은 문구를 끝까지 보인다(앱 변경 350,
+  [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "계획을 만들지 못한 문장").
 - 조건 확인(2026-12-10, 빌드한 앱 사본, 스크래치 작업 공간, 제품에 든 SQLite 드라이버로 연 스크래치 파일, 표 `chr_312_t`은 끝에 지우고 `sqlite_master`로 0개 확인).
   SQLite 방언도 `JDBCTransactionProbe`가 없어 HANA·Exasol과 같은 가지를 탄다. 시험 도구가 앱 안에서 두 계획기 클래스의 `isNothingToLose(JDBCSession)`을
   그대로 불렀다(계획기 문장은 보내지 않음). 수동 커밋 연결의 창 문맥:
@@ -1956,8 +1957,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   거절"). 확인할 것: 수동 커밋 창에서 변경 뒤 Ctrl+L과 `explainQuery`가 거절되고 변경이 남는지, Commit·Roll Back 뒤와 새 창에서는 계획이 나오고 트랜잭션이
   남지 않는지, 입력한 ROLLBACK 뒤 기록이 끝나는지(`transactionEndedByStatement`: 드라이버의 `rollback()`, 거절하면 수동 커밋 되살리기, 앱 변경 313), 자동 커밋 창의 계획이 전처럼 나오는지. 남은 위험(앱의 기록이 "없음"인데
   사용자의 일이 있을 수 있음): "새 연결 없이" 데이터 전송 적재가 도는 동안이나 끝의 롤백이 실패한 뒤. 상태 줄과 닫기 질문도 보지 못한다("단일 연결 사용"
-  연결의 Chromite Agent 문장은 기록에 닿는다, 위 "에이전트의 공유 세션 작업과 기록"). 표시(보고만): 실행 계획 탭의 Raw 보기는 계획기 오류(거절 포함) 때 오류 대신 "The server
-  returned no plan text for this statement."를 보이고, 세부 정보의 Error 칸은 기본 창 폭에서 문구가 잘린다(문장 줄에는 새 문구가 다 보임).
+  연결의 Chromite Agent 문장은 기록에 닿는다, 위 "에이전트의 공유 세션 작업과 기록").
 - 같은 찾기에서 나온 것(보고만): `PostgreDatabase.supportsSysTypCategoryColumn`은 8.4~9.x 서버에서 확인
   질의가 실패하면 메타데이터 세션을 롤백한다(단일 연결, 별도 메타데이터 연결 없음이면 주 세션일 수 있음). 같은 찾기의 `DatabaseTransferUtils.executeDDL`
   (대상 테이블을 만든 뒤 주 세션일 수 있는 메타데이터 세션을 커밋)은 앱 변경 301에서 고쳤다(위 "데이터 전송 대상 DDL의 트랜잭션").
@@ -2112,3 +2112,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   `Statement.cancel()`을 보낸다. SQL Server의 행·긴 값 읽기와 MariaDB/MySQL의 페치 크기 읽기 중 중지가 서버의 요청을 멈추지 못하던 것. "규칙"의 세션 블록 취소,
   "한계"의 스레드 인터럽트, "실행이 돌아온 뒤의 중지"의 "한계"를 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: PostgreSQL·Oracle 밖 모든 DB의
   쿼리 창·스크립트 작업·결과 표·데이터 내보내기·메타데이터 읽기의 중지, 문장 열기와 닫기)
+- 2026-12-15 "Exasol·HANA: 실행 전 거절"의 확인과 남은 일에서 실행 계획 탭 표시 문제를 지움(앱 변경 350): Raw 보기와 세부 정보의 Error 칸이 거절 문구를
+  끝까지 보인다([swing-sql-editor-plus.md](swing-sql-editor-plus.md) "계획을 만들지 못한 문장")

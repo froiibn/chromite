@@ -63,6 +63,8 @@ import java.util.Locale;
  *     SQL 테마는 XML 토큰을 모두 글자색으로 두므로 태그 이름·구분자·속성 값에 같은 테마의 키워드·연산자·문자열 색을 옮겨 쓴다.</li>
  *     <li>계획마다 원문이 따로라서(실제 계획은 문장마다 XML 하나) 여럿이면 고르는 목록({@link #getSelector})을 계획 탭 도구 막대에 보인다.</li>
  *     <li>저장: 형식에 맞는 확장자 하나로 저장한다. SQL Server showplan은 계획 파일 확장자 {@code .sqlplan}이다(다른 도구에서 열 수 있게).</li>
+ *     <li>글이 없을 때의 안내: 계획기가 실패한 문장(계획 없음)은 그래픽 보기와 같은 "No plan: 오류"이고, "서버가 계획 텍스트를 반환하지 않았다"는
+ *     계획이 왔는데 글이 없을 때만이다. 오류는 보기보다 길 수 있어 안내는 줄을 바꾸는 {@link WrappingNote}다(값 패널의 메시지와 같은 배치).</li>
  * </ul>
  * EDT에서만 쓴다.
  *
@@ -72,6 +74,8 @@ import java.util.Locale;
  * - 2026-11-17 오른쪽 클릭 메뉴는 {@link ContextMenus#tidyTextArea}: 늘 읽기 전용이고 접기를 끈 보기라 편집 항목과 Folding을 숨김
  *   (앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-11-28 원문 보기는 창이 배율이 다른 화면으로 옮겨지면 토큰 너비를 다시 잼({@link TextAreaScale}, 앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
+ * - 2026-12-15 계획기가 실패한 문장에 "No plan: 오류"를 보임(전에는 "서버가 계획 텍스트를 반환하지 않았다"였다), 안내를 줄을 바꾸는
+ *   {@link WrappingNote}로(한 줄 라벨이라 좁은 창에서 끝이 잘렸다) (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
  */
 final class PlanRawView {
 
@@ -90,9 +94,10 @@ final class PlanRawView {
     /**
      * The raw plan of one entry.
      *
-     * @param text the plan text, or null when the plan has none
+     * @param text  the plan text, or null when the plan has none or there is no plan
+     * @param error why there is no plan (the entry's error), null when a plan came back
      */
-    private record Source(@NotNull String label, @Nullable String text, @NotNull DBCPlanSourceFormat format) {
+    private record Source(@NotNull String label, @Nullable String text, @NotNull DBCPlanSourceFormat format, @Nullable String error) {
         @Override
         public String toString() {
             return label;
@@ -102,7 +107,8 @@ final class PlanRawView {
     private final JPanel component = new JPanel(new BorderLayout());
     private final PlanTextArea textArea = new PlanTextArea();
     private final JComboBox<Source> selector = new JComboBox<>();
-    private final JLabel messageLabel = new JLabel("", SwingConstants.CENTER); //$NON-NLS-1$
+    // A message in the middle of the empty view: lines centred, wrapped at spaces (a planner's error can be longer than the view)
+    private final WrappingNote messageNote = new WrappingNote(""); //$NON-NLS-1$
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
 
@@ -113,9 +119,16 @@ final class PlanRawView {
         scrollPane.setBorder(BorderFactory.createEmptyBorder());
         // The gutter takes its colors from the theme too, so the theme is applied once the scroll pane exists
         textArea.applyTheme();
-        messageLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        messageNote.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        messageNote.setCentered(true);
+        // The note takes the width and keeps the height of its lines, centred in the card as the label's text was
+        JPanel messagePanel = new JPanel(new GridBagLayout());
+        GridBagConstraints messageConstraints = new GridBagConstraints();
+        messageConstraints.weightx = 1;
+        messageConstraints.fill = GridBagConstraints.HORIZONTAL;
+        messagePanel.add(messageNote, messageConstraints);
         center.add(scrollPane, "text"); //$NON-NLS-1$
-        center.add(messageLabel, "message"); //$NON-NLS-1$
+        center.add(messagePanel, "message"); //$NON-NLS-1$
         component.add(center, BorderLayout.CENTER);
         selector.setFocusable(false);
         selector.addActionListener(e -> showSelected());
@@ -144,7 +157,7 @@ final class PlanRawView {
             String label = statements == 1 ? NLS.bind(PlanMessages.plan_raw_query, number)
                 : NLS.bind(PlanMessages.plan_raw_queries, number, number + statements - 1);
             number += statements;
-            sources.add(createSource(label, entry.plan()));
+            sources.add(createSource(label, entry));
         }
         selector.setModel(new DefaultComboBoxModel<>(sources.toArray(new Source[0])));
         selector.setVisible(sources.size() > 1);
@@ -166,9 +179,11 @@ final class PlanRawView {
     }
 
     @NotNull
-    private static Source createSource(@NotNull String label, @Nullable DBCPlan plan) {
+    private static Source createSource(@NotNull String label, @NotNull ExecutionPlanView.Entry entry) {
+        DBCPlan plan = entry.plan();
         if (plan == null) {
-            return new Source(label, null, DBCPlanSourceFormat.NONE);
+            // The planner failed: the view says why, as the other views do
+            return new Source(label, null, DBCPlanSourceFormat.NONE, entry.error());
         }
         Object data;
         DBCPlanSourceFormat format;
@@ -177,13 +192,13 @@ final class PlanRawView {
             format = plan.getPlanSourceDataFormat();
         } catch (Exception e) {
             log.debug("Can't read the plan source", e);
-            return new Source(label, null, DBCPlanSourceFormat.NONE);
+            return new Source(label, null, DBCPlanSourceFormat.NONE, null);
         }
         if (data instanceof CachedResultSet resultSet) {
-            return new Source(label, formatResultSet(resultSet), DBCPlanSourceFormat.TEXT);
+            return new Source(label, formatResultSet(resultSet), DBCPlanSourceFormat.TEXT, null);
         }
         String text = data == null ? null : CommonUtils.nullIfEmpty(data.toString());
-        return new Source(label, text, text == null ? DBCPlanSourceFormat.NONE : format);
+        return new Source(label, text, text == null ? DBCPlanSourceFormat.NONE : format, null);
     }
 
     /**
@@ -232,7 +247,9 @@ final class PlanRawView {
         Source source = (Source) selector.getSelectedItem();
         if (source == null || source.text() == null) {
             textArea.setText(""); //$NON-NLS-1$
-            messageLabel.setText(source == null ? "" : PlanMessages.plan_raw_none); //$NON-NLS-1$
+            // A failed plan in the graphical view's words; "no plan text" only for a plan that came back without text
+            messageNote.setText(source == null ? "" //$NON-NLS-1$
+                : source.error() != null ? NLS.bind(PlanMessages.plan_no_plan, source.error()) : PlanMessages.plan_raw_none);
             cards.show(center, "message"); //$NON-NLS-1$
             return;
         }

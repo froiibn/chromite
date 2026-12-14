@@ -41,6 +41,7 @@ import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
+import javax.swing.event.ChangeEvent;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
@@ -74,6 +75,10 @@ import java.util.Set;
  * </ul>
  * SQL 편집기({@code SqlEditorPanel})는 이 클래스의 API({@link #clear}, {@link #addEntry})만 쓰므로 세 보기를 더해도 바뀌지 않았다.
  *
+ * 계획기가 실패한 문장({@link Entry}에 오류): 그래픽은 "No plan: 오류", 트리는 문장 줄 끝의 오류, 원본은 그래픽과 같은 "No plan: 오류"이고, 세 보기
+ * 모두 같은 오류 글이다. 트리 줄과 그래픽 글은 한 줄이라 긴 오류는 잘릴 수 있으므로, 온전한 글은 오른쪽 상세 표의 Error 행이 줄을 바꿔 보인다
+ * ({@link #fitWrappedRow}).
+ *
  * 트리 보기 설계: SWT 편집기의 계획 보기({@code ExplainPlanViewer}의 단순 보기 {@code PlanNodesTree}, {@code SQLPlanTreeViewer})를 옮겼다.
  * <ul>
  *     <li>계획은 DBeaver 계획 모델({@link DBCPlan}, {@link DBCPlanNode})이라 DB마다 다른 화면을 만들지 않는다. 노드는
@@ -101,6 +106,7 @@ import java.util.Set;
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md), 빈 계획 안내와 확대·축소 도움말의 키 글자
  * - 2026-11-12 보기 전환(그래픽 / 트리 / 원본)의 좌우 여백을 {@link UiSizes#TEXT_TOOL_BUTTON_STYLE}로: 아이콘 단추 여백(4)이라 눌린 바탕과 글자 사이가 거의 없었다
  *   (앱 변경 #71 e, docs/chromite/design-spec.md "치수 토큰")
+ * - 2026-12-15 상세 표의 Error 행이 줄을 바꿈: 한 줄 칸이라 오류 끝이 잘렸다 (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
  */
 final class ExecutionPlanView {
 
@@ -163,7 +169,16 @@ final class ExecutionPlanView {
         }
     };
     private final DetailsModel detailsModel = new DetailsModel();
-    private final JTable detailsTable = new JTable(detailsModel);
+    private final JTable detailsTable = new JTable(detailsModel) {
+        /**
+         * The wrapped error row follows the value column's width.
+         */
+        @Override
+        public void columnMarginChanged(ChangeEvent e) {
+            super.columnMarginChanged(e);
+            fitWrappedRow(this);
+        }
+    };
     private final PlanDiagramView diagramView;
     private final PlanRawView rawView = new PlanRawView();
     private final CardLayout mainCards = new CardLayout();
@@ -224,13 +239,26 @@ final class ExecutionPlanView {
         detailsTable.setShowVerticalLines(false);
         detailsTable.getTableHeader().setReorderingAllowed(false);
         detailsTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            // The error of a failed statement in lines: the one value that says why there is no plan (other values keep one line and their tool tip)
+            private final WrappingNote.MessageArea wrappedCell = createWrappedCell();
+
             @Override
             public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(t, value, isSelected, false, row, column);
                 setToolTipText(value == null || value.toString().isEmpty() ? null : value.toString());
+                if (column == 1 && row == detailsModel.wrappedRow) {
+                    wrappedCell.setText(getText());
+                    wrappedCell.setFont(getFont());
+                    wrappedCell.setForeground(getForeground());
+                    wrappedCell.setBackground(getBackground());
+                    wrappedCell.setBorder(getBorder());
+                    return wrappedCell;
+                }
                 return this;
             }
         });
+        // The theme sets the row height again (which drops the wrapped row's height)
+        detailsTable.addPropertyChangeListener("rowHeight", e -> fitWrappedRow(detailsTable)); //$NON-NLS-1$
 
         JScrollPane treeScroll = new JScrollPane(table);
         treeScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -804,6 +832,7 @@ final class ExecutionPlanView {
      */
     private void showDetails(@Nullable Object item) {
         List<String[]> properties = new ArrayList<>();
+        int errorRow = -1;
         if (item != null) {
             if (item instanceof Entry entry) {
                 properties.add(new String[]{EditorMessages.editor_plan_statement, entry.query().strip()});
@@ -819,13 +848,43 @@ final class ExecutionPlanView {
                 }
                 properties.add(new String[]{EditorMessages.editor_plan_plan, entry.actual() ? EditorMessages.editor_plan_actual : EditorMessages.editor_plan_estimated});
                 if (entry.error() != null) {
+                    errorRow = properties.size();
                     properties.add(new String[]{EditorMessages.editor_plan_error, entry.error()});
                 }
             } else if (item instanceof DBCPlanNode node) {
                 readNodeProperties(node, properties);
             }
         }
-        detailsModel.setProperties(properties);
+        detailsModel.setProperties(properties, errorRow);
+        fitWrappedRow(detailsTable);
+    }
+
+    @NotNull
+    private static WrappingNote.MessageArea createWrappedCell() {
+        WrappingNote.MessageArea cell = new WrappingNote.MessageArea(""); //$NON-NLS-1$
+        cell.setLineWrap(true);
+        cell.setWrapStyleWord(true);
+        cell.setEditable(false);
+        cell.setOpaque(true);
+        return cell;
+    }
+
+    /**
+     * Gives the wrapped row of the details table the height of its lines at the value column's width; the other rows keep
+     * the table's row height. A planner's error is often longer than the column (the tree row and the graphical view's
+     * note show it in one line), so this row is the place where it is read whole at every width of the tab.
+     */
+    private void fitWrappedRow(@NotNull JTable details) {
+        int row = detailsModel.wrappedRow;
+        if (row < 0 || row >= details.getRowCount() || details.getColumnCount() < 2) {
+            return;
+        }
+        Component cell = details.prepareRenderer(details.getCellRenderer(row, 1), row, 1);
+        cell.setSize(details.getColumnModel().getColumn(1).getWidth(), Short.MAX_VALUE);
+        int height = Math.max(details.getRowHeight(), cell.getPreferredSize().height);
+        if (details.getRowHeight(row) != height) {
+            details.setRowHeight(row, height);
+        }
     }
 
     private static void readNodeProperties(@NotNull DBCPlanNode node, @NotNull List<String[]> properties) {
@@ -859,9 +918,12 @@ final class ExecutionPlanView {
 
     private static final class DetailsModel extends AbstractTableModel {
         private List<String[]> properties = List.of();
+        // The row whose value is shown in lines (a failed statement's error), -1 for none
+        private int wrappedRow = -1;
 
-        void setProperties(@NotNull List<String[]> properties) {
+        void setProperties(@NotNull List<String[]> properties, int wrappedRow) {
             this.properties = properties;
+            this.wrappedRow = wrappedRow;
             fireTableDataChanged();
         }
 
