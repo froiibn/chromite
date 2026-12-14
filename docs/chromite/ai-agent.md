@@ -2447,6 +2447,24 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - 허용으로 답한 측정(다른 세션에서 앞뒤로 읽음): SQL Server `SELECT id INTO … FROM …`, PostgreSQL 같은 글, MariaDB `REPLACE INTO … VALUES`, Oracle
   `INSERT ALL …` 모두 SUCCESS와 롤백 `note`, 표·행·값 그대로. SQL Server `validateSql` `CREATE OR ALTER PROCEDURE …`는 NOEXEC 검사 통과, 프로시저 없음.
 - MySQL: 앱 사본에 MySQL 드라이버가 없어 연결하지 않은 판정(모든 DB의 자리)만 확인했다.
+- 묻지 않는 도구(`explainQuery`, `comparePlans` actual=false, `validateSql`)에 새로 통과하는 글을 보냈다(다른 세션에서 행·개체·시퀀스·IDENTITY·
+  프로시저 정의를 앞뒤로 읽음). 실행된 것도 남은 것도 없었다.
+  - SQL Server(`SET SHOWPLAN_XML ON` + 글, `SET NOEXEC ON` + 글): `SELECT … INTO`, 쓰는 프로시저의 `INSERT … EXEC`, `WITH … DELETE`, 조합 DML,
+    `UPDATE … OUTPUT … INTO`, `CREATE OR ALTER PROCEDURE … AS DELETE … COMMIT`, `ALTER PROCEDURE … AS INSERT …`, `ALTER TABLE … ADD CONSTRAINT … ON DELETE
+    CASCADE` 모두 예상 계획과 `serverValid: true`. 새 표·프로시저·외래 키 없음, 프로시저 정의 그대로. `GRANT`는 시험 서버의 권한을 바꾸지 않으려 판정만 했다.
+  - PostgreSQL(`EXPLAIN (VERBOSE, FORMAT JSON) ` + 글, `validateSql`은 파서 종류가 SELECT·INSERT·UPDATE·DELETE일 때만 `EXPLAIN ` + 글): `WITH d AS (DELETE
+    … RETURNING *) SELECT …`(SELECT)·`SELECT … INTO`(SELECT)·`WITH … INSERT`(INSERT)는 계획만. `EXPLAIN ANALYZE DELETE …`·`EXPLAIN (ANALYZE) UPDATE …`·
+    `ANALYZE WITH d AS (DELETE …) …`·`(ANALYZE) WITH d AS (DELETE …) …`는 종류가 UNKNOWN이라 `validateSql`이 서버로 보내지 않고, `explainQuery`는
+    서버의 문법 오류(감싼 `EXPLAIN (…)` 뒤의 `EXPLAIN`·`ANALYZE`). 뒤의 둘은 고치기 전에는 괄호 안의 `DELETE`로 거절됐다. 단일 연결(공유 세션)로 바꾸어도 같다.
+  - MariaDB(`EXPLAIN FORMAT=JSON ` + 글): `ANALYZE …` 두 글은 문법 오류, `REPLACE INTO`·`INSERT … SET`·`UPDATE … JOIN … SET`은 읽기 전용 트랜잭션이라
+    서버가 받지 않음(고치기 전부터 통과하던 `UPDATE … WHERE`와 같음), `SELECT 1 INTO @v`와 `SELECT … INTO OUTFILE`(없는 디렉터리)은 계획만(변수는 비어 있고,
+    파일을 쓰려 했다면 디렉터리가 없어 오류가 났을 것). MyISAM 표의 값도 그대로.
+  - MySQL(JDBC, 자동 커밋을 끄고 롤백): 같은 글에 `EXPLAIN FORMAT=JSON `·`EXPLAIN `을 붙이면 계획만 돌려주고 MyISAM 표 값·변수가 그대로다. `ANALYZE …`로
+    시작하는 글은 MySQL 연결에서 한 문장 판정이 거절해 보내지 않는다.
+  - Oracle(`EXPLAIN PLAN SET STATEMENT_ID = … FOR ` + 글, 롤백): `INSERT ALL`, `MERGE … DELETE WHERE`, `UPDATE … RETURNING … INTO`는 계획만, 안쪽
+    `EXPLAIN PLAN …`은 ORA-00905.
+  - `comparePlans`(actual=false): SQL Server `UPDATE … OUTPUT … INTO`, PostgreSQL `WITH d AS (DELETE …)`, Oracle `INSERT ALL`은 두 계획 비교, MariaDB
+    `REPLACE INTO`는 위의 읽기 전용 트랜잭션 오류.
 
 ## 공유 세션의 DB·스키마 (앱 변경 #94, 2026-11-13)
 
