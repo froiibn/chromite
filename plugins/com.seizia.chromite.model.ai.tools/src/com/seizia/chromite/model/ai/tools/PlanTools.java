@@ -40,6 +40,7 @@ import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerConfiguration;
+import com.seizia.chromite.model.sql.SQLQueryType;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -80,6 +81,12 @@ import java.util.regex.Pattern;
  *     허락받지 않기 위해서다. 문장에 따라 계획이 있기도 한 것(SQL Server 프로시저 호출, 블록, DECLARE, ALTER)은 전처럼 묻는다.
  *     SQL Server가 계획 없이 끝나면 결과는 실행했다(측정이면 롤백 문장)와 계획이 없다를 말한다. SHOWPLAN 권한이 없으면 서버가 문장을
  *     자기 오류로 실패시키므로, 계획이 없다는 것은 권한 문제가 아니다.</li>
+ *     <li>예상 계획은 읽기 전용 트랜잭션에서 만든다. MariaDB·MySQL은 쓰려고 표를 여는 문장(모든 데이터 변경, MySQL {@code WITH … UPDATE|DELETE},
+ *     MariaDB {@code SELECT … FOR UPDATE}와 시퀀스 변경)을 거기서 계획하지 않는다. 그런 문장이 읽기라고 증명되지 않으면 롤백되는 트랜잭션에서
+ *     계획하고 호출은 WRITE다({@link #plannedRolledBack}). 문장은 실행되지 않지만 서버가 계획하며 닿는 것(파생 표·하위 쿼리·뷰의 쓰는 함수, 시퀀스,
+ *     사용자 변수)을 평가하므로 사용자가 확인해야 한다. 분류({@link #classifyEstimate})와 실행 방식({@link #plan})이 같은 판단을 불러, 읽기로 정한
+ *     호출이 읽기 전용 트랜잭션 밖으로 나가지 않는다. 확인 요청의 미리 보기와 결과의 {@code note}는 실행하지 않았다, 롤백했다, 닿는 함수는 돌 수
+ *     있다, 롤백이 되돌리지 못하는 것은 남는다고 말한다. "단일 연결" 연결에서는 확인 요청 전에 거절한다.</li>
  *     <li>SQL Server SHOWPLAN·STATISTICS 설정은 세션 설정이라 끝나면 늘 끈다. Oracle은 세션 설정(statistics_level)을 바꾸지 않고 힌트를 쓴다.</li>
  *     <li>가상 인덱스({@code whatIfIndex}): PostgreSQL hypopg가 그 DB에 있을 때만 쓴다. 확장을 만들지 않고, 없으면 이유를 돌려준다.</li>
  * </ul>
@@ -111,6 +118,10 @@ import java.util.regex.Pattern;
  * - 2026-12-14 SQL Server {@code GRANT}·{@code REVOKE}·{@code DENY}와 {@code ALTER VIEW|PROC(EDURE)|FUNCTION|TRIGGER}도 확인 요청 전에
  *   거절함(앱 변경 347). 실행해 보아 계획이 없는데도 WRITE로 물은 뒤 실행·롤백하고 "It produced no plan"으로 끝났다
  *   (docs/chromite/ai-agent.md "측정하지 못하는 문장")
+ * - 2026-12-15 MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 데이터 변경의 예상 계획을 WRITE로 묻고 롤백되는 트랜잭션에서 만듦
+ *   ({@link #plannedRolledBack}, 앱 변경 348). 전에는 서버의 "Cannot execute statement in a READ ONLY transaction"으로 끝났다. 미리 보기는
+ *   예상 계획 호출에서 그 문장 위에만 주석을 단다(전에는 모든 계획 도구에 "Runs and rolls back"). MCP 힌트용 가장 높은 분류는 explainQuery·
+ *   comparePlans가 WRITE (docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -127,6 +138,18 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     private static final Pattern CREATE_INDEX = Pattern.compile("\\s*CREATE\\s+(UNIQUE\\s+)?INDEX\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
     private static final String ROLLED_BACK_NOTE = "The statement was executed in a transaction that was rolled back; what a " +
         "rollback can't undo, e.g. a sequence advance, stays.";
+    // An estimated plan of MariaDB or MySQL made in a rolled-back transaction (plannedRolledBack): the statement is not executed,
+    // but the server evaluates what it reaches while it plans (docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
+    private static final String PLANNED_ROLLED_BACK_NOTE = "The statement was not executed: it was planned in a transaction that " +
+        "was rolled back. Functions it reaches (also through views and subqueries) may have run while it was planned; what a " +
+        "rollback can't undo stays: non-transactional tables, sequences, user variables.";
+    private static final String PLANNED_ROLLED_BACK_PREVIEW = "-- Planned, not executed, in a transaction that is rolled back.\n" +
+        "-- Functions it reaches (also through views and subqueries) can run while it is planned;\n" +
+        "-- what a rollback can't undo stays: non-transactional tables, sequences, user variables\n";
+    // MariaDB and MySQL refuse in a read-only transaction to plan a statement that opens a table for writing: every data change
+    private static final Set<String> MYSQL_DATA_CHANGES = Set.of("INSERT", "REPLACE", "UPDATE", "DELETE");
+    // The query forms of MariaDB whose FOR UPDATE or sequence change it also refuses to plan in a read-only transaction
+    private static final Set<String> MARIADB_QUERIES = Set.of("SELECT", "WITH", "VALUES");
     private static final String ORACLE_TAKES = "Oracle actual plans take a SELECT, INSERT, UPDATE, DELETE or MERGE statement (or a WITH query)";
     // The statements each server's measuring statement accepts (PostgreSQL EXPLAIN, MariaDB ANALYZE, MySQL EXPLAIN ANALYZE); a
     // WITH query and a parenthesized SELECT start with WITH or SELECT here (the words skip parentheses)
@@ -306,12 +329,17 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
             requireMeasured(family, dataSource, sql);
         }
         boolean readOnly = AgentSqlClassifier.classify(dataSource, sql).readOnly();
-        AgentSql.Mode mode = family == DbFamily.ORACLE || actual && !readOnly ? AgentSql.Mode.ROLLBACK : AgentSql.Mode.READ_ONLY;
+        // The same test as the class the executor decided (classify): only a call decided as a write gets here with true
+        boolean rolledBackPlan = !actual && plannedRolledBack(family, dataSource, sql);
+        AgentSql.Mode mode = family == DbFamily.ORACLE || actual && !readOnly || rolledBackPlan
+            ? AgentSql.Mode.ROLLBACK : AgentSql.Mode.READ_ONLY;
         JsonObject result = new JsonObject();
         result.addProperty("family", family.getId());
         result.addProperty("kind", actual ? "actual" : "estimated");
         if (actual && !readOnly) {
             result.addProperty("note", ROLLED_BACK_NOTE);
+        } else if (rolledBackPlan) {
+            result.addProperty("note", PLANNED_ROLLED_BACK_NOTE);
         }
         switch (family) {
             case SQLSERVER -> AgentSql.run(context.getMonitor(), container, database, mode, (connection, runner) -> {
@@ -739,18 +767,27 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
 
     // ------------------------------------------------------------------ policy hooks
 
-    // getActualPlan runs the statement it measures: as dangerous as that statement; the other plan tools only read
+    // getActualPlan runs the statement it measures: as dangerous as that statement. explainQuery and comparePlans are writes
+    // when MariaDB or MySQL plans a statement only in a rolled-back transaction (plannedRolledBack); whatIfIndex only reads
     @NotNull
     @Override
     public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
-        return tool.getId().equals("getActualPlan") ? AIToolAccess.DANGEROUS : tool.getAccess();
+        return switch (tool.getId()) {
+            case "getActualPlan" -> AIToolAccess.DANGEROUS;
+            case "explainQuery", "comparePlans" -> tool.getAccess().max(AIToolAccess.WRITE);
+            default -> tool.getAccess();
+        };
     }
 
     @NotNull
     @Override
     public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments)
         throws AIToolArgumentException {
-        if (!context.getTool().getId().equals("getActualPlan")) {
+        String toolId = context.getTool().getId();
+        if (toolId.equals("explainQuery") || toolId.equals("comparePlans") && !AgentArgs.getBoolean(arguments, "actual", false)) {
+            return classifyEstimate(context, toolId.equals("explainQuery") ? List.of("sql") : List.of("sqlA", "sqlB"), arguments);
+        }
+        if (!toolId.equals("getActualPlan")) {
             return AIToolAccess.READ;
         }
         String sql = AgentArgs.getString(arguments, "sql");
@@ -778,6 +815,92 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                     "(the user sees and confirms it).");
         }
         return AgentSqlClassifier.access(dataSource, sql).max(AIToolAccess.WRITE);
+    }
+
+    /**
+     * The class of an estimated plan call (explainQuery, comparePlans with actual=false): WRITE when one of its statements is
+     * planned in a rolled-back transaction ({@link #plannedRolledBack}), else READ. Such a statement is refused here, before
+     * the user is asked, where {@link #plan} would refuse it after the answer (a word that may start another statement), and
+     * on a "single connection" connection, whose shared session has no transaction of its own to roll back.
+     */
+    @NotNull
+    private static AIToolAccess classifyEstimate(
+        @NotNull AIToolCallContext context,
+        @NotNull List<String> sqlArguments,
+        @NotNull Map<String, Object> arguments
+    ) throws AIToolArgumentException {
+        DBPDataSourceContainer container = context.getConnection();
+        if (container == null) {
+            return AIToolAccess.READ;
+        }
+        DbFamily family = DbFamily.of(container);
+        DBPDataSource dataSource = context.getDataSource();
+        AIToolAccess access = AIToolAccess.READ;
+        for (String name : sqlArguments) {
+            String sql = AgentArgs.getString(arguments, name);
+            if (sql == null || !plannedRolledBack(family, dataSource, sql)) {
+                continue;
+            }
+            requireOneStatement(dataSource, AgentSqlClassifier.stripTrailingDelimiter(sql));
+            if (AgentSql.isSharedSession(container)) {
+                throw AgentSql.sharedSessionRefusal(family.getDisplayName() + " plans this statement only outside a read-only " +
+                    "transaction, so Chromite plans it in a transaction of its own that it rolls back, and functions the statement " +
+                    "reaches can run while it is planned",
+                    "For its plan ask the user to run EXPLAIN of it in a query window, where it runs in their own transaction.");
+            }
+            access = AIToolAccess.WRITE;
+        }
+        return access;
+    }
+
+    /**
+     * Whether the estimated plan of a statement is made in a transaction that is rolled back ({@link AgentSql.Mode#ROLLBACK})
+     * instead of the read-only one. MariaDB and MySQL refuse in a read-only transaction to plan a statement that opens a table
+     * for writing: every data change, MySQL's {@code WITH ... UPDATE|DELETE}, and MariaDB's {@code SELECT ... FOR UPDATE} and
+     * sequence change. Such a statement is planned in a rolled-back transaction when it is not provably read-only
+     * ({@link AgentSqlClassifier#classify}). There the server evaluates what the statement reaches while it plans it (writing
+     * functions in derived tables, subqueries and views, sequences, user variables), so the call is a write the user confirms.
+     * The class of the call ({@link #classifyEstimate}) and the mode of the plan ({@link #plan}) both come from here: a call
+     * decided as a read is never planned outside the read-only transaction. A statement the classifier calls read-only stays
+     * in the read-only transaction even where the server refuses it there (a SELECT calling a function that writes).
+     */
+    static boolean plannedRolledBack(@NotNull DbFamily family, @Nullable DBPDataSource dataSource, @NotNull String sql) {
+        // Before the connection is connected a MariaDB server on the MySQL driver is not known yet: the forms of both servers
+        boolean mariaDb = family == DbFamily.MARIADB || family == DbFamily.MYSQL && dataSource == null;
+        boolean mySql = family == DbFamily.MYSQL;
+        if (!mariaDb && !mySql) {
+            return false;
+        }
+        String text = AgentSqlClassifier.stripTrailingDelimiter(sql);
+        // EXPLAIN takes one statement: for several the server answers with a syntax error in either transaction
+        if (dataSource != null && QueryTools.splitScript(dataSource, text).size() > 1) {
+            return false;
+        }
+        AgentSqlClassifier.Verdict verdict = AgentSqlClassifier.classify(dataSource, text);
+        if (verdict.readOnly()) {
+            return false;
+        }
+        List<String> words = AgentSqlClassifier.words(dataSource, text);
+        String first = words.isEmpty() ? "" : words.getFirst();
+        if (MYSQL_DATA_CHANGES.contains(first)) {
+            return true;
+        }
+        // MariaDB's grammar has no data change after a WITH list
+        if (mySql && first.equals("WITH") && (verdict.type() == SQLQueryType.UPDATE || verdict.type() == SQLQueryType.DELETE)) {
+            return true;
+        }
+        // MySQL plans a FOR UPDATE query in a read-only transaction and has no sequences
+        return mariaDb && MARIADB_QUERIES.contains(first) && (adjacent(words, "FOR", "UPDATE") || adjacent(words, "NEXT", "VALUE")
+            || words.contains("NEXTVAL") || words.contains("SETVAL"));
+    }
+
+    private static boolean adjacent(@NotNull List<String> words, @NotNull String first, @NotNull String second) {
+        for (int i = 0; i + 1 < words.size(); i++) {
+            if (words.get(i).equals(first) && words.get(i + 1).equals(second)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -879,7 +1002,32 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
     @Nullable
     @Override
     public String getPreview(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) {
-        String sql = AgentArgs.getString(arguments, "sql");
-        return sql == null ? null : "-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays\n" + sql;
+        String toolId = context.getTool().getId();
+        if (toolId.equals("getActualPlan")) {
+            String sql = AgentArgs.getString(arguments, "sql");
+            return sql == null ? null : "-- Runs and rolls back; what a rollback can't undo, e.g. a sequence advance, stays\n" + sql;
+        }
+        if (!toolId.equals("explainQuery") && !toolId.equals("comparePlans")) {
+            return null;
+        }
+        // The statements of an estimated plan call; the comment only above those planned in a rolled-back transaction (an
+        // actual comparePlans runs only read-only statements and refuses the others)
+        DBPDataSourceContainer container = context.getConnection();
+        boolean estimate = toolId.equals("explainQuery") || !AgentArgs.getBoolean(arguments, "actual", false);
+        StringBuilder preview = new StringBuilder();
+        for (String name : toolId.equals("explainQuery") ? List.of("sql") : List.of("sqlA", "sqlB")) {
+            String sql = AgentArgs.getString(arguments, name);
+            if (sql == null) {
+                continue;
+            }
+            if (!preview.isEmpty()) {
+                preview.append("\n\n");
+            }
+            if (estimate && container != null && plannedRolledBack(DbFamily.of(container), context.getDataSource(), sql)) {
+                preview.append(PLANNED_ROLLED_BACK_PREVIEW);
+            }
+            preview.append(sql);
+        }
+        return preview.isEmpty() ? null : preview.toString();
     }
 }

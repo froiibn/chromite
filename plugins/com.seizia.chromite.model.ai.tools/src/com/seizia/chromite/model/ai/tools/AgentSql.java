@@ -170,6 +170,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   "문장이 트랜잭션을 끝낸 뒤 드라이버의 BEGIN")
  * - 2026-12-14 {@link Mode#ROLLBACK}의 설명이 롤백이 되돌리지 못하는 것은 남는다고 말함(앱 변경 340, docs/chromite/ai-agent.md
  *   "실제 계획 측정의 롤백이 되돌리지 못하는 것")
+ * - 2026-12-15 {@link Mode#ROLLBACK}의 설명과 "단일 연결"의 거절 글에 MariaDB·MySQL 데이터 변경의 예상 계획을 넣음(앱 변경 348,
+ *   docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
  */
 public final class AgentSql {
 
@@ -183,7 +185,8 @@ public final class AgentSql {
         /**
          * Run in a transaction that is always rolled back (Oracle EXPLAIN PLAN writes PLAN_TABLE; the actual plan of a DML
          * statement measures it without keeping its changes, except what a rollback can't undo, e.g. a sequence advance or a
-         * write to a non-transactional table). Refused while the agent has an open transaction, which the
+         * write to a non-transactional table; MariaDB and MySQL plan a data change only outside a read-only transaction, where
+         * functions the statement reaches can write). Refused while the agent has an open transaction, which the
          * rollback would discard, and on a "single connection" connection, whose shared session it can't roll back.
          */
         ROLLBACK
@@ -376,9 +379,11 @@ public final class AgentSql {
         boolean autoCommit = true;
         try {
             if (!agentContext.isolated && mode == Mode.ROLLBACK) {
-                // The call writes and relies on its rollback (EXPLAIN PLAN into PLAN_TABLE, a measured DML statement)
+                // The call writes and relies on its rollback (EXPLAIN PLAN into PLAN_TABLE, a measured DML statement, functions a
+                // MariaDB or MySQL plan of a data change reaches)
                 throw sharedSessionRefusal("this call writes (Oracle EXPLAIN PLAN fills PLAN_TABLE, a measured statement " +
-                    "changes data) and relies on rolling its own transaction back",
+                    "changes data, functions a MariaDB or MySQL plan of a data change reaches can write) and relies on rolling " +
+                    "its own transaction back",
                     "Ask the user to do it in a query window, where it runs in their own transaction, or run the statement " +
                         "as a write with runSql (the user sees and confirms it).");
             }

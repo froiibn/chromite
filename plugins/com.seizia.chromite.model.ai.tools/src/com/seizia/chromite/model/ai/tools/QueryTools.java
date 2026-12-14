@@ -91,6 +91,9 @@ import java.util.Map;
  * - 2026-12-14 {@code runSql}·{@code runScript}의 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은
  *   연결에서 방언 없이 WRITE로 정한 글({@code SELECT E'\'' AS a; DELETE FROM t --'})을 실행기가 연결한 뒤 DANGEROUS로 다시 정한다
  *   (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
+ * - 2026-12-15 {@code validateSql}: MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장({@link PlanTools#plannedRolledBack})은 서버에서
+ *   검사하지 않고 {@code serverNote}로 이유와 explainQuery를 알림(앱 변경 348). 전에는 올바른 DML을 "Cannot execute statement in a READ ONLY
+ *   transaction"과 함께 {@code serverValid: false}로 답했다 (docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -332,7 +335,16 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                 "(COMMIT, ROLLBACK, BEGIN, SAVE, EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements " +
                 "(on a single shared session, the user's query windows' session, nothing is undone). Validate one plain statement at a time.");
         }
-        if (check != null && !unsafe && AgentArgs.getBoolean(args, "server", true)) {
+        // The check runs only in the read-only transaction, where these servers refuse to plan the statement: its refusal
+        // would say nothing about the statement, and planning it elsewhere is explainQuery's call, which the user confirms
+        boolean server = check != null && !unsafe && AgentArgs.getBoolean(args, "server", true);
+        if (server && PlanTools.plannedRolledBack(family, dataSource, sql)) {
+            server = false;
+            json.addProperty("serverNote", "Not checked on the server: " + family.getDisplayName() + " plans this statement only " +
+                "outside a read-only transaction, and this check runs only in one. explainQuery plans it in a transaction that is " +
+                "rolled back, after the user confirms.");
+        }
+        if (server) {
             String serverError = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"),
                 AgentSql.Mode.READ_ONLY, (connection, runner) -> serverCheck(connection, runner, check, sql));
             json.addProperty("serverChecked", check);

@@ -261,8 +261,8 @@
         </function>
         <function id="explainQuery" name="%tool.explainQuery.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="minimal"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.PlanTools"
-            shortDescription="Estimated execution plan of a statement without running it, with hotspots and findings."
-            description="Estimated execution plan without running the statement, as JSON: operator tree (op, object, estRows, cost, predicates), hotspots and findings (scans, key lookups, implicit conversions, missing statistics or indexes, compiled parameter values). Start here when tuning a query. For measured rows and time use getActualPlan; to compare a rewrite comparePlans; for the plan the server cached getCachedPlans. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle; others via the driver planner.">
+            shortDescription="Estimated execution plan of a statement without running it, with hotspots and findings. MariaDB/MySQL: a data change asks the user first."
+            description="Estimated execution plan without running the statement, as JSON: operator tree (op, object, estRows, cost, predicates), hotspots and findings (scans, key lookups, implicit conversions, missing statistics or indexes, compiled parameter values). Start here when tuning a query. For measured rows and time use getActualPlan; to compare a rewrite comparePlans; for the plan the server cached getCachedPlans. SQL Server, PostgreSQL, MySQL/MariaDB, Oracle; others via the driver planner. MariaDB and MySQL plan a data change (and MariaDB SELECT ... FOR UPDATE or a sequence change) only outside a read-only transaction: such a call becomes WRITE, the user confirms, and it is planned, not executed, in a transaction that is rolled back; functions it reaches (also through views and subqueries) can run, and what a rollback can't undo (non-transactional tables, sequences, user variables) stays.">
             <parameter name="connection" type="string" description="Connection id or name" shortDescription="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current" shortDescription="Database; default: current"/>
             <parameter name="sql" type="string" required="true" description="One statement" shortDescription="One statement"/>
@@ -276,7 +276,7 @@
         </function>
         <function id="comparePlans" name="%tool.comparePlans.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.PlanTools"
-            description="Plans of two statements (a query and its rewrite) side by side with a diff: cost change and operators only in A or B; actual=true also runs both (read-only statements only) for measured time. Use to show that a rewrite is better. For a hypothetical index on PostgreSQL use whatIfIndex; to compare result rows use compareQueryResults.">
+            description="Plans of two statements (a query and its rewrite) side by side with a diff: cost change and operators only in A or B; actual=true also runs both (read-only statements only) for measured time. On MariaDB and MySQL a data change among them asks the user first, as in explainQuery. Use to show that a rewrite is better. For a hypothetical index on PostgreSQL use whatIfIndex; to compare result rows use compareQueryResults.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sqlA" type="string" required="true" description="First statement"/>
@@ -285,7 +285,7 @@
         </function>
         <function id="validateSql" name="%tool.validateSql.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true" toolSet="core"
             categoryId="agent.query" class="com.seizia.chromite.model.ai.tools.QueryTools"
-            description="Checks one statement without running it: parse errors, statement type, readOnly and the access class the agent applies, plus a server check of syntax and names (SQL Server SET NOEXEC; PostgreSQL/MySQL EXPLAIN for SELECT, INSERT, UPDATE, DELETE). Use before proposing or running SQL you wrote. Not a plan: use explainQuery.">
+            description="Checks one statement without running it: parse errors, statement type, readOnly and the access class the agent applies, plus a server check of syntax and names (SQL Server SET NOEXEC; PostgreSQL/MySQL EXPLAIN for SELECT, INSERT, UPDATE, DELETE; not for a MariaDB/MySQL data change, which they plan only outside a read-only transaction: explainQuery asks for that). Use before proposing or running SQL you wrote. Not a plan: use explainQuery.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
             <parameter name="sql" type="string" required="true" description="One statement"/>
