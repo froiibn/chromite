@@ -71,7 +71,7 @@ import java.util.Objects;
  *     ({@code getValuesNear})는 접근기마다 지원이 달라 쓰지 않고, 읽은 목록에 지금 값이 있으면 고른다.</li>
  *     <li>읽기는 백그라운드 Job이 하고, 입력이 바뀌면 0.3초 뒤 다시 읽는다. 늦게 끝난 이전 읽기 결과는 버린다(세대 번호).</li>
  *     <li>고른 값은 키 열의 값이고, 열의 값 처리기가 셀 값으로 바꾼다({@link ResultSetValueDialogs.Picked}). 셀만 바뀌므로 OK가 기본 단추다.</li>
- *     <li>"설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
+ *     <li>아래 줄 "더 읽기" 다음의 "설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
  *     고치고, 저장하면 목록을 다시 읽는다. 테이블은 관계를 푼 뒤에야 알므로 첫 읽기가 관계를 푼 뒤 켜진다.</li>
  * </ul>
  *
@@ -194,10 +194,7 @@ final class ResultSetReferencePicker extends JDialog {
         cancelButton.addActionListener(e -> dispose());
 
         JPanel north = new JPanel(new BorderLayout(0, 6));
-        JPanel sourceRow = new JPanel(new BorderLayout(8, 0));
-        sourceRow.add(sourceLabel, BorderLayout.CENTER);
-        sourceRow.add(descriptionButton, BorderLayout.EAST);
-        north.add(sourceRow, BorderLayout.NORTH);
+        north.add(sourceLabel, BorderLayout.NORTH);
         north.add(searchField, BorderLayout.CENTER);
         JScrollPane scroll = new JScrollPane(table);
         scroll.setPreferredSize(new Dimension(480, 320));
@@ -207,6 +204,7 @@ final class ResultSetReferencePicker extends JDialog {
         JPanel south = new JPanel(new BorderLayout(8, 0));
         JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         statusRow.add(moreButton);
+        statusRow.add(descriptionButton);
         statusRow.add(statusLabel);
         south.add(statusRow, BorderLayout.CENTER);
         south.add(buttons, BorderLayout.EAST);
