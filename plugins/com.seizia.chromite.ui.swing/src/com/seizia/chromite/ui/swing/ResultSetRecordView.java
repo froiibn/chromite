@@ -42,7 +42,8 @@ import java.util.Locale;
  *
  * 설계: 행은 결과 표의 선택 행이다. 이전·다음 단추(Alt+←/→)는 표의 선택을 옮기므로 표로 돌아가도 같은 행에 있다.
  * 값은 표가 가진 표시 문자열이고, 편집할 수 있는 결과에서는 값 칸을 두 번 누르거나 F2로 고친다. 고친 글자는 표의 셀 편집기와 같이
- * 열의 값 처리기가 값으로 만든다({@link ResultSetGrid#setCellText}). 틀린 값이면 빨간 테두리로 편집을 계속한다. Ctrl+S는 표의 변경을 저장한다.
+ * 열의 값 처리기가 값으로 만든다({@link ResultSetGrid#setCellText}). 틀린 값이면 빨간 테두리로 편집을 계속한다. 그 이유 글은 편집기가 열려 있는
+ * 동안만 보이고 편집이 끝나는 모든 길이 지나는 {@code JTable.removeEditor}에서 지운다. Ctrl+S는 표의 변경을 저장한다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-result-viewer.md "레코드 보기")
@@ -55,6 +56,8 @@ import java.util.Locale;
  * - 2026-12-15 긴 오류 글이 보이지 않던 것: 오류 글을 단추 줄의 남은 폭에 두고("…"로 줄임) 전체 글을 도구 설명으로. 흐름 배치에서는
  *   보이지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-15 ◀·▶ 단추의 화면 낭독기용 이름은 명령 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
+ * - 2026-12-16 잘못된 값의 글을 편집기가 없어질 때 지움: Esc나 포커스 이동으로 편집을 끝낸 뒤에도 남았다. 편집 시작과 맞는 값의 끝에서 지우던
+ *   두 줄은 같은 곳으로 모여 지움 (결함 417, docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -111,7 +114,14 @@ final class ResultSetRecordView extends JPanel {
     ResultSetRecordView(@NotNull Source source) {
         super(new BorderLayout());
         this.source = source;
-        table = new JTable(model);
+        table = new JTable(model) {
+            @Override
+            public void removeEditor() {
+                // The message is the open editor's reason: every way an edit ends passes here (Enter, Esc, focus moving away)
+                super.removeEditor();
+                setMessage("");
+            }
+        };
         table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
         table.putClientProperty("JTable.autoStartsEdit", Boolean.FALSE); //$NON-NLS-1$
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
@@ -319,7 +329,6 @@ final class ResultSetRecordView extends JPanel {
             field.setText(initialText);
             field.setBorder(normalBorder);
             field.setFont(recordTable.getFont());
-            setMessage("");
             SwingUtilities.invokeLater(field::selectAll);
             return field;
         }
@@ -342,7 +351,6 @@ final class ResultSetRecordView extends JPanel {
                     return false;
                 }
             }
-            setMessage("");
             return super.stopCellEditing();
         }
     }

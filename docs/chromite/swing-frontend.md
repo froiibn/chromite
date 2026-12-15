@@ -1430,6 +1430,10 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 
 - **셀 편집기:** 값 처리기의 편집 형식(`DBDDisplayFormat.EDIT`)으로 시작하고, 끝낼 때 SWT `StringInlineEditor`처럼 `DBDValueHandler.getValueFromObject(session, 열, 글자, false, true)`로 값을 만든다
   (세션은 결과 실행 문맥의 유틸리티 세션, SWT와 같음). 숫자 열에 숫자가 아닌 글자를 넣으면 편집기에 빨간 테두리를 두르고 상태 줄에 이유를 쓴 뒤 편집을 계속한다.
+  이유는 그 편집기가 열려 있는 동안만 보인다. 맞는 값의 Enter, Esc, 포커스 이동(값이 틀리면 편집을 취소), 표가 바뀌어 편집기가 없어지는 것이 모두
+  `JTable.removeEditor`를 지나므로 거기서 지운다. 이유가 그 전의 알림(저장 실패, 붙여넣기 결과 등)을 지우지 않아, 편집을 취소하면 그 알림이 다시 보인다.
+  날짜·시각 열은 값 처리기가 읽지 못한 글자를 오류 없이 그대로 값으로 돌려주므로 빨간 테두리 없이 보류 변경이 되고, 저장할 때 DB가 거절한다
+  ([swing-grid-editing.md](swing-grid-editing.md) "남긴 것").
   글자를 바꾸지 않고 끝내면 값을 바꾸지 않는다(NULL 칸의 빈 편집기가 빈 문자열이 되지 않게). 빈 문자열과 NULL은 값 처리기 규칙을 따른다(숫자 열의 빈 글자는 NULL, 문자열 열은 빈 문자열).
 - **글자 입력으로 편집 시작 안 함:** `JTable`은 처리하지 않은 키(F5, Ctrl+N 등 메뉴 단축키 포함)가 오면 메뉴보다 먼저 셀 편집을 시작한다. 그래서 `JTable.autoStartsEdit`를 끄고
   두 번 누르기·F2로만 시작한다.
@@ -4600,3 +4604,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   보이지 않던 것(결함 413, `chromite/picker-error-text-hidden`, [swing-value-editors.md](swing-value-editors.md) "설명 열"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "아이콘 단추의 접근성 이름" 절: 아이콘 단추·토글·기호 단추가 도구 설명과 같은 명령 이름(단축키 뺌)을 화면 낭독기에 알림(`UiIcons.createActionButton`·`createActionToggleButton`이 동작 이름에서, 동작 없는 단추는 같은 메시지 키로),
   실행 계획 그림과 ERD 캔버스에 접근성 역할과 이름. "아이콘 단추의 도구 설명"의 접근성 줄을 고침(앱 변경 415, SWT 이식 P27, `chromite/port-accessible-names`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-16 "편집 동작"의 셀 편집기: 잘못된 값의 이유는 편집기가 열려 있는 동안만 상태 줄에 보임. Esc, 포커스 이동, 열이 바뀌어 편집기가 없어진 뒤에도
+  이유가 남던 것(결함 417, `chromite/grid-invalid-value-status`). 날짜·시각 열의 읽지 못한 글자가 보류 변경이 되는 것을 적음. 회귀 테스트는 실행하지 않았다.
