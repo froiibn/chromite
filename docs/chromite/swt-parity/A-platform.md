@@ -27,7 +27,7 @@
 | S10 | H2 연결 URL의 `INIT=` 스크립트와 H2 연결의 초기화 SQL(부트스트랩 쿼리) 실행 확인 | `core` `UIServiceConnectionInitImpl`(core `plugin.xml`:1106-1107) | **수정함** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "초기화 SQL과 SQLite 확장 승인": `SwingConnectionInitService`, 허용하고 연결 / 취소, SWT와 같은 승인 파일). 조사 당시: 조용히 끊김 (안전 쪽으로 실패) | ext.h2 `H2DataSource.java`:97, 112: 서비스가 없으면 `false` → `H2InitScriptValidator.java`:48-49가 "not approved. Connection cancelled" 예외 | 낮음 | 오류는 보인다. 다만 Swing 연결 대화상자는 모든 드라이버에 초기화 SQL 편집(`BootstrapQueriesDialog`)을 주므로 H2에서는 넣는 순간 연결이 안 된다 |
 | S11 | SQLite 네이티브 확장 로드 승인 | `ext.sqlite.ui` `SQLiteExtensionConfirmationImpl`(ext.sqlite.ui `plugin.xml`:7) | **수정함** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "초기화 SQL과 SQLite 확장 승인": `SwingSqliteExtensionConfirmation`). 조사 당시: 조용히 끊김 (안전 쪽으로 실패) | ext.sqlite `SQLiteDataSource.java`:178-179 → `SQLiteExtensionLoading.java`:77-78 "not approved. Connection cancelled" | 낮음 | 확장을 켠 SQLite 연결은 열리지 않는다 |
 | S12 | 클라이언트 시간대 설정(`java.client.timezone`) 적용 | `ui.app.standalone` `ChromiteApplication.start`:330 `TimezoneRegistry.overrideTimezone()` | **수정함** (2026-11-08, `chromite/p4-connection-tools`, [platform-startup.md](../platform-startup.md): 플랫폼을 만든 직후 적용, `Asia/Tokyo`로 저장하고 다시 시작해 기본 시간대가 바뀜을 확인. 설정 칸은 Options > Connections([swing-options.md](../swing-options.md))). 조사 당시: 조용히 끊김 | Swing에서 호출 0. 설정 화면도 없음(SWT `PrefPageGeneral`) | 낮음 | SWT에서 시간대를 바꿔 둔 작업 공간이면 날짜 표시가 달라질 수 있다(설정 노드가 달라서 사실상 읽지도 않음, A-P1 참고) |
-| S13 | 네트워크 IP 스택·네트워크 디버그 설정 적용 | `ui.app.standalone` `ChromiteApplication.initializeApplication`:493-518 | **수정함** (2026-11-08, `chromite/p4-connection-tools`, [platform-startup.md](../platform-startup.md): `ChromiteSwingApplication.configureNetwork`, IPv4로 저장하고 다시 시작해 `java.net.preferIPv4Stack=true` 확인). 조사 당시: 조용히 끊김 | Swing에 없음(`IPType` 검색 0) | 낮음 | |
+| S13 | 네트워크 IP 스택·네트워크 디버그 설정 적용 | `ui.app.standalone` `ChromiteApplication.initializeApplication`:493-518 | **일부** (2026-12-15, 앱 변경 377, `chromite/network-ip-preference`, [platform-startup.md](../platform-startup.md) "IP 주소 선호": 네트워크 디버그와 IP 주소 선호는 적용됨(주소는 `run`의 맨 앞에서 작업 공간 설정 파일을 읽어 정함, 실행 확인). IP 스택은 JDK가 네트워크 라이브러리를 적재할 때 읽어 애플리케이션 코드보다 앞이라 앱에서 정할 수 없음: 시작 인수 `-Djava.net.preferIPv4Stack=true`로만, 화면에 두지 않음. 2026-11-08의 "수정함"은 시스템 속성 값만 본 것이었고 두 IP 설정은 효과가 없었다). 조사 당시: 조용히 끊김 | Swing에 없음(`IPType` 검색 0) | 낮음 | |
 | S14 | macOS 메뉴 통합(Cmd+Q, About, 환경설정) | `ui.swt.macos` `CocoaUIService`(fragment.xml `pluginService`) | **수정함** (2026-11-07, [platform-startup.md](../platform-startup.md): `Desktop` 끝내기 처리기가 메인 창 닫기 경로로 보냄, 정보·환경설정 연결. 2026-11-08 macOS 15 CI 러너에서 실행 확인: 앱 메뉴 정보·환경설정, Apple event 끝내기와 Cmd+Q가 창 닫기 경로로 끝남, 열린 트랜잭션이면 커밋 / 롤백 / 취소 질문(platform-startup.md "macOS 확인 기록")). 조사 당시: 조용히 끊김 (**확인 필요**) | Swing에 `Desktop.setQuitHandler`/`setQuitStrategy`/`apple.laf.useScreenMenuBar` 없음(검색 0). JDK 기본 종료 방식은 `System.exit`이라 Cmd+Q가 창 닫기 경로(`MainFrame`의 저장 확인과 `ExitTransactionCheck`)를 건너뛸 수 있다 | 높음 (macOS) | 확인은 서명 없는 빌드로 했다. 서명한 빌드에서만 볼 수 있는 것(강화된 런타임의 JNA 콜백, Gatekeeper 첫 실행)은 남음(platform-startup.md "macOS 확인 기록") |
 
 ## 2. `DBWorkbench.getService(...)` 전수 (남은 번들, Swing 제외)
@@ -73,7 +73,7 @@
 | `getLastUserActivityTime` | 키·마우스 입력 필터로 갱신(`ChromiteApplication.java`:177-180, 540-546) | 메서드 삭제(2026-11-07): 유휴 시간은 문맥·연결별 사용 시각으로 잼 | S1·S2 수정함. 조사 당시: 조용히 끊김 |
 | `isStandalone`/`isPrimaryInstance`/`isHeadlessMode`/`isExclusiveMode`/`isCommunity`/`getDefaultProjectName` | 재정의(인스턴스 서버·CLI 모드에 따라 바뀜) | 기본값(true/true/false/false) + `isCommunity`, `getDefaultProjectName` 재정의 | 있음 (일반 실행에서 값이 같다) |
 | `getPreferenceStore` / 모델 설정 노드 | `com.seizia.chromite.core`(`ChromiteActivator.java`:71 `setMainBundle`) | `com.seizia.chromite.ui.swing`(`ChromiteSwingActivator.java`:65) | 일부 — A-P1 |
-| `initializeApplication` | IP 스택, 네트워크 디버그, Defender 정책 | `ChromiteSwingApplication.configureNetwork`(:297, 2026-11-08). Defender 정책은 일부러 뺌([platform-startup.md](../platform-startup.md)) | 있음 (S13 수정함). 조사 당시: 조용히 끊김 |
+| `initializeApplication` | IP 스택, 네트워크 디버그, Defender 정책 | `ChromiteSwingApplication.configureNetwork`(2026-11-08, 네트워크 디버그), `StartupIpPreferences`(2026-12-15, IP 주소). IP 스택은 시작 인수로만. Defender 정책은 일부러 뺌([platform-startup.md](../platform-startup.md)) | 일부 (S13). 조사 당시: 조용히 끊김 |
 | `start`의 Windows 인증서 저장소, 시간대 | 있음(:330-339) | 인증서 저장소(`ChromiteSwingApplication.useWindowsTrustStore`), 시간대(:179 `TimezoneRegistry.overrideTimezone()`, 2026-11-08) | 있음 (S6·S12 수정함). 조사 당시: 시간대는 조용히 끊김 |
 | `DesktopPlatform.initialize`의 BouncyCastle | 있음 | `ChromiteSwingPlatform.initialize`(:85-87, 2026-11-08) | 있음 (S9 수정함). 조사 당시: 조용히 끊김 |
 | `DesktopPlatform.dispose`의 `setHeadlessMode(true)` | 종료 중 UI 질문을 막음 | 없음 | 일부, 낮음(종료 중 모델이 대화상자를 띄울 수 있음, 실행 확인 안 함) |
@@ -204,7 +204,7 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27). 조사 당시: 없음 | 낮음 |
 | Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 2026-12-15(앱 변경 379, D10·P34): 정보 알림 표시(경고·오류는 끌 수 없음)·닫힘 시간·작업 완료 소리 3키를 같은 페이지에, Swing 알림 창이 읽음(기본값 켬·6초·끔, [swing-notifications.md](../swing-notifications.md)). 남은 것: 소리 크기(시스템 소리에 크기가 없어 효과 없음), 알림 종류별 표(창 표시·소리·소리 파일, D10 범위 밖) | 낮음 |
 | Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
-| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 일부(2026-12-15, 앱 변경 373: `connections.debugNetworkConnections`는 Options > Connections의 Network 절, "다시 시작한 뒤 적용", 실행 확인. IP 두 키는 화면에 두지 않음: `ChromiteSwingApplication.configureNetwork`가 시작할 때 `java.net.preferIPv4Stack`·`preferIPv6Addresses`를 바꾸지만 JDK가 `InetAddress` 초기화 때 이미 읽은 뒤라 효과 없음(실행 확인, 고치는 방법은 정할 일, [swing-options.md](../swing-options.md) "Options > Connections")). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20) P39 | 낮음 |
+| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 일부(2026-12-15, 앱 변경 373·377: `connections.debugNetworkConnections`와 `connections.preferredIPAddresses`는 Options > Connections의 Network 절, "다시 시작한 뒤 적용", 실행 확인. `connections.preferredIPType`은 화면에 두지 않음: JDK가 `java.net.preferIPv4Stack`을 애플리케이션 코드보다 앞서 읽어 시작 인수 `-Djava.net.preferIPv4Stack=true`로만 정함([swing-options.md](../swing-options.md) "Options > Connections")). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20) P39 | 낮음 |
 | Data Transfer | data.transfer.ui `PrefPageDataTransfer` | ✓ | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping`, `reconnectToLastDatabase`, `captureUnsavedTaskLogs`, `fallbackOutputDirectory` | 일부(2026-11-08, Options > Data Transfer와 연결별 값: 매핑 3키, [swing-options.md](../swing-options.md)). 나머지 3키는 읽는 곳 없음 | 낮음 |
 | GIS Viewer | data.gis.view | | `gis.view.defaultSRID`, `gis.view.maxObjectsRender`, `gis.view.minZoomLevel` | 없음(2026-11-08부터 결과의 공간 보기 `ResultSetSpatialView`가 있으나 지도 타일이 없고 세 키를 읽지 않음, [swing-result-charts-spatial.md](../swing-result-charts-spatial.md)). 조사 당시: GIS 보기 없음(swt-removal.md:106) | 낮음 |
 | Altibase / CUBRID / H2 / Mimer SQL | ext.*.ui | 일부 ✓ | Altibase: `altibase.explain.plan.type`, `altibase.dbms.output`, `altibase.plan.prefix`. CUBRID: `pref.dbms.output`, `pref.dbms.output.buffer.size`, `statistic*` 4개, `oid_navigator`. H2: 허용 클래스(보안). Mimer: `mimer.confirm.drop_cascade.*`, `mimer.gis.*` 4개 | 일부(2026-11-08, Options > Altibase·CUBRID·Mimer SQL, Altibase·CUBRID는 연결별 값도, [swing-options.md](../swing-options.md)). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행). CUBRID 통계·OID 키, H2는 없음 | 낮음 |
@@ -235,11 +235,11 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 40 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U6, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 6 (A-C5, A-C27, A-U8, A-U11, A-S2, A-X4) |
+| 있음 | 39 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U6, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
+| 일부 | 7 (§1 S13, A-C5, A-C27, A-U8, A-U11, A-S2, A-X4) |
 | 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
-| 조용히 끊김 | 0 (조사 당시 14: S1~S14. 모두 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
+| 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
 
 2026-11-08 다시 셈: 위 수는 표의 지금 상태 칸으로 센 것이다("수정함"은 있음으로 셈). 조사 당시 수는 있음 11, 일부 12, 없음 34, 조용히 끊김 14, 의도적 제외 2였다.
 2026-12-15 다시 셈(앱 변경 353): 일부·없음 행 전부와 남은 것을 적은 있음 행을 `command` 코드와 다시 대조했다. A-S15(2026-11-08 행은 있음, 집계는 없음에 남아 있었음) 없음 → 있음,
@@ -259,6 +259,7 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 2026-11-08 다시 셈(§6 표의 줄 45개, 지금 "Swing" 칸 기준): 있음 12, 일부 19, 없음 12, 해당 키 효과 없음 1(Dictionaries), 의도적 제외에 준함 1(DataDam).
 2026-11-08 Dictionaries 줄 해당 키 효과 없음 → 일부(`chromite/value-editors-rest`): 일부 20, 해당 키 효과 없음 0.
 2026-12-15 Expert Settings 줄 없음 → 일부(앱 변경 373, `chromite/port-network-expert-options`): 있음 12, 일부 21, 없음 11, 의도적 제외에 준함 1.
+2026-12-15 Expert Settings 줄에 IP 주소 선호를 더함(앱 변경 377). IP 스택은 앱에서 정할 수 없어 일부 그대로: 있음 12, 일부 21, 없음 11, 의도적 제외에 준함 1.
 
 ## 8. 영향이 큰 순서 (없음·조용히 끊김)
 
@@ -303,3 +304,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 §6 Expert Settings 줄 없음 → 일부: Options > Connections의 Network 절에 SSL/TLS 디버그(앱 변경 373, `chromite/port-network-expert-options`). IP 스택·주소 두 키는 시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤라 효과가 없어(실행 확인) 두지 않음. §6 줄 단위 집계: 일부 20 → 21, 없음 12 → 11. §7 집계(행 단위)는 바뀌지 않음.
 - 2026-12-15 A-C9 일부 → 있음: 연결 메뉴의 읽기 전용 켜고 끄기(앱 변경 372, `chromite/port-connection-readonly-toggle`, 결정 D2). §7 집계: 있음 38 → 39, 일부 8 → 7.
 - 2026-12-15 A-U6 일부 → 있음, §6 Notifications 줄 비고 갱신(일부 그대로): 정보 알림 끄기·닫힘 시간·작업 완료 소리(앱 변경 379, `chromite/port-notification-settings`, 결정 D10·P34). §7 집계: 있음 39 → 40, 일부 7 → 6. §6 줄 단위 집계는 바뀌지 않음.
+- 2026-12-15 S13 수정함 → 일부, §2 `initializeApplication` 줄 있음 → 일부, §6 Expert Settings 비고: IP 주소 선호를 시작의 맨 앞에서 적용하고 Options > Connections에 둠(앱 변경 377, `chromite/network-ip-preference`). 2026-11-08의 IP 두 설정은 시스템 속성만 바뀌고 효과가 없었다. IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 시작 인수로만 정한다. §7 집계: 있음 40 → 39, 일부 6 → 7. §6 줄 단위 집계는 그대로.

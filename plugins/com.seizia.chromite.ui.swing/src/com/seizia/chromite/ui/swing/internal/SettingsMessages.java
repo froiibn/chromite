@@ -42,6 +42,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 373, docs/chromite/swing-options.md "Options > Connections")
  * - 2026-12-15 Notifications의 정보 알림 끄기·닫힘 시간·작업 완료 소리({@code notify_info*}, {@code notify_close_delay},
  *   {@code notify_sound*}) (앱 변경 379, docs/chromite/swing-notifications.md)
+ * - 2026-12-15 Connections의 네트워크 절: IP 주소 선호({@code conn_ip_*}) (앱 변경 377)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -224,6 +225,9 @@ public class SettingsMessages extends NLS {
     public static String conn_win_trust_store_tip;
     public static String conn_restart_hint;
     public static String conn_section_network;
+    public static String conn_ip_addresses;
+    public static String conn_ip_addresses_tip;
+    public static String conn_ip_auto;
     public static String conn_net_debug;
     public static String conn_net_debug_tip;
     public static String conn_section_time;

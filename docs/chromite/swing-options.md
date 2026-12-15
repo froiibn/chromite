@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 88 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그 1키, 알림 3키를 더함) |
+| 추가함 | 89 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 199 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 198 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -350,9 +350,10 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 | 위험한 드라이버 매개 변수 거부 | `connection.sanitizeDriverProperties` | `JDBCDataSource.validateConnectionProperties`(연결할 때). 검사기를 주는 데이터 원본은 지금 MySQL·MariaDB뿐(`MySQLConnectionValidator`) |
 | SSL에 Windows 인증서 저장소 사용(Windows만) | `connections.useWinTrustStoreType` | `ChromiteSwingApplication.useWindowsTrustStore`(시작할 때, S6). 다시 시작한 뒤 적용 |
 | 클라이언트 시간대 | `java.client.timezone` | `ClickhouseDataSource`(연결할 때) |
+| 선호 IP 주소(네트워크 절, 자동 / IPv4 / IPv6) | `connections.preferredIPAddresses` | `StartupIpPreferences.apply`(시작의 맨 앞, Look and Feel 설치 전, S13): 작업 공간의 설정 파일에서 읽어 자동이 아니면 `java.net.preferIPv6Addresses`. 다시 시작한 뒤 적용 |
 | SSL/TLS 디버그 정보를 로그에 기록(네트워크 절) | `connections.debugNetworkConnections` | `ChromiteSwingApplication.configureNetwork`(시작할 때, S13): 켜면 `javax.net.debug=all`. JDK가 System.err에 쓰는 출력이 디버그 로그(`.metadata/chromite-debug.log`)로 감. 다시 시작한 뒤 적용 |
 
-- 시간대와 IP 스택(A-S12/A-S13)의 시작 처리는 B9 2부(`chromite/p4-connection-tools`)가 한다: 앱이 시작할 때 `TimezoneRegistry.overrideTimezone`으로
+- 시간대(A-S12)의 시작 처리는 B9 2부(`chromite/p4-connection-tools`)가 한다: 앱이 시작할 때 `TimezoneRegistry.overrideTimezone`으로
   JVM 기본 시간대를 바꾼다([platform-startup.md](platform-startup.md)). 이 페이지는 키만 쓴다. 실행 중에 JVM 시간대를 바꾸지 않는다(SWT는 OK에서 바꿨다):
   열린 결과와 기록의 시간이 섞이기 때문이다. 바꾼 시간대는 다음 시작부터 적용된다.
 - 두지 않은 것: "셸 명령" 인증 방식 허용(`connection.shellAuthModelEnabled`). 모델은 이 키로 인증 방식 목록에 셸 명령을 넣지만
@@ -362,14 +363,15 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 - 네트워크 절(2026-12-15, 앱 변경 373, SWT Expert Settings `PrefPageNetworkExpert`): SSL/TLS 디버그 한 행. JDK는 `javax.net.debug`를 SSL을 처음 쓸 때
   한 번 읽으므로 실행 중에 바꾸지 않고 "다시 시작한 뒤 적용"을 둔다. SWT의 "지금 다시 시작할까요" 질문과 페이지 위의 "무엇을 하는지 알 때만 바꾸세요"
   경고 줄은 두지 않았다(Windows 인증서 저장소 행과 같은 방식, 안내 글을 줄이는 원칙). 기본값(꺼짐)에서는 설정 파일에 아무것도 쓰지 않는다.
-- 두지 않은 것: 같은 SWT 페이지의 선호 IP 스택·주소(`connections.preferredIPType`, `connections.preferredIPAddresses`, 자동 / IPv4 / IPv6).
-  읽는 곳은 `configureNetwork` 하나이고(모델의 `ModelPreferences.IPType.getPreferredStack`·`getPreferredAddresses`도 여기서만 부름),
-  `java.net.preferIPv4Stack`·`java.net.preferIPv6Addresses`를 바꾼다. 그런데 JDK는 두 속성을 `InetAddress`를 초기화할 때 한 번 읽고, 그 초기화는
-  작업 공간 설정을 읽기 전에 이미 일어난다(Look and Feel 설치 중 운영체제 테마를 읽는 JNA가 임시 파일을 만들며 `SecureRandom` 시드가
-  `NetworkInterface`를 부름, 클래스 적재 기록으로 확인). 실행 확인(2026-12-15): IPv4 스택을 저장하고 다시 시작하면 속성은 `true`이지만 `localhost`는
-  여전히 `127.0.0.1`과 `::1`로 풀리고 IPv6 소켓이 열린다. IPv6 주소를 저장해도 `localhost`의 순서와 루프백 주소(`127.0.0.1`)가 그대로다.
-  같은 속성을 명령줄 `-D`로 주면 각각 `127.0.0.1`만, `::1` 먼저로 바뀐다. 바꿔도 효과가 없어 화면에서 뺐다. 효과를 내려면 JVM 시작 인자
-  (실행 파일의 `.ini`)로 넘기거나 그 초기화보다 먼저 설정을 읽어야 하며, 정할 일로 남긴다.
+- 선호 IP 주소(2026-12-15, 앱 변경 377, 같은 SWT 페이지): JDK는 `java.net.preferIPv6Addresses`를 `InetAddress`를 초기화할 때 한 번 읽고, 그 초기화는
+  Look and Feel 설치 중이다(운영체제 테마를 읽는 JNA가 임시 파일을 만들며 `SecureRandom` 시드가 `NetworkInterface`를 부름). 설정 저장소는 작업 공간을
+  잠근 뒤에야 생기므로, 시작의 맨 앞에서 작업 공간의 설정 파일을 읽기만 해서 정한다([platform-startup.md](platform-startup.md) "IP 주소 선호").
+  값은 모델이 정한 셋(자동 / IPv4 / IPv6) 그대로다. JDK 기본값이 IPv4 우선이라 IPv4는 자동과 결과가 같다(실행 확인: 둘 다 `localhost` → `127.0.0.1`,
+  `::1`, 루프백 `127.0.0.1`). IPv6를 고르면 `::1`이 먼저, 루프백 `::1`. 자동이면 시스템 속성을 바꾸지 않는다.
+- 두지 않은 것: 선호 IP 스택(`connections.preferredIPType`). JDK는 `java.net.preferIPv4Stack`을 네트워크 라이브러리를 적재할 때 읽고, 그 적재는 JDK가
+  자기 파일 시스템을 준비할 때(런처보다 앞, 애플리케이션 코드보다 앞) 일어난다. 앱에서 정하면 조회만 IPv4가 되고 소켓은 IPv6로 남는 반쪽 상태가 된다
+  (실행 확인: `localhost` → `127.0.0.1`만, 그러나 IPv6 소켓이 열리고 루프백은 `::1`). IP 스택은 시작 인수 `-Djava.net.preferIPv4Stack=true`로만 정할 수
+  있다(그때는 IPv6 소켓이 "IPv6 not available"로 거절됨). 설치 폴더의 `.ini`는 업데이트가 바꾸므로 앱이 쓰지 않는다.
 
 ### Options > Drivers (8순위, `DriversOptionsPage`, 전역만)
 
@@ -1034,7 +1036,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Data Transfer(매핑 3키), Code Completion(3키) | **추가함**(2026-11-08 오후, 연결별 값 있음). 단어 완성(hippie)은 효과 없음 |
 | Dictionaries | 효과 없음(2026-11-08 확인: 사전 화면이 Swing에 없음) |
 | Altibase, CUBRID, Mimer | **추가함**(2026-11-08 오후, Options > Altibase·CUBRID·Mimer SQL). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행) |
-| Expert Settings | SSL/TLS 디버그만 **추가함**(2026-12-15, Options > Connections의 네트워크 절, 다시 시작한 뒤 적용). IP 스택·주소 선호 2키는 효과 없음(시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤, 위 "Options > Connections") |
+| Expert Settings | SSL/TLS 디버그와 선호 IP 주소 **추가함**(2026-12-15, Options > Connections의 네트워크 절, 다시 시작한 뒤 적용). 선호 IP 스택은 효과 없음(JDK가 네트워크 라이브러리를 적재할 때 읽어 시작 인수로만 정함, 위 "Options > Connections") |
 | Network Profiles | 다음 작업: 전역·프로젝트 네트워크 프로필 편집(지금은 연결이 쓰는 프로필을 읽기 전용으로 보임) |
 | Templates, AI | Swing 자체 저장으로 이미 있음(Options > Templates, Chromite Agent) |
 | SQL Editor | `database.editor.separate.connection`만 **추가함**(Options > Query Execution의 쿼리 창 세션, 연결 대화상자 Connection Properties의 연결별 값, 2026-11-07). 나머지 키는 효과 없음 |
@@ -1202,6 +1204,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-15 Notifications에 정보 알림 표시(경고·오류는 늘 보임), 알림 닫힘 시간(초), 작업이 끝나면 소리 내기(결정 D10·P34, 앱 변경 379,
   `chromite/port-notification-settings`, [swing-notifications.md](swing-notifications.md)). 세 키의 읽는 곳을 Swing 알림 창에 만들고 기본값은 전 동작(켬, 6초, 소리 없음).
   소리 크기는 효과 없음으로 둠. 요약 수(추가함 88, 효과 없음 199), "Options > Object Explorer, Notifications" 표, 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 선호 IP 주소를 시작의 맨 앞에서 적용하고 Connections의 네트워크 절에 둠(앱 변경 377, `chromite/network-ip-preference`, 위 "Options > Connections").
+  선호 IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 앱에서 정할 수 없음(시작 인수로만). 요약 수(추가함 89, 효과 없음 198), 페이지별 정리와 부록 갱신.
 
 ## 부록: 키별 상태
 
@@ -1302,8 +1306,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Notifications | `notifications.soundVolume` | 효과 없음(읽는 곳 없음: 시스템 소리에는 크기가 없음, SWT도 소리 파일에만 씀) |
 | Miscellaneous | `ui.show.holiday.decorations` | 효과 없음(읽는 곳 없음) |
 | Expert Settings | `connections.debugNetworkConnections` | **추가함**: Options > Connections(2026-12-15, 시작할 때 `javax.net.debug=all`, 다시 시작 뒤 적용) |
-| Expert Settings | `connections.preferredIPAddresses` | 효과 없음: 시작할 때 `java.net.preferIPv6Addresses`를 바꾸지만 JDK가 이미 읽은 뒤(2026-12-15 실행 확인, "Options > Connections") |
-| Expert Settings | `connections.preferredIPType` | 효과 없음: 시작할 때 `java.net.preferIPv4Stack`을 바꾸지만 JDK가 이미 읽은 뒤(2026-12-15 실행 확인, "Options > Connections") |
+| Expert Settings | `connections.preferredIPAddresses` | **추가함**: Options > Connections(2026-12-15, 시작의 맨 앞에서 `java.net.preferIPv6Addresses`, 다시 시작 뒤 적용. IPv4는 JDK 기본값과 같음) |
+| Expert Settings | `connections.preferredIPType` | 효과 없음: JDK가 `java.net.preferIPv4Stack`을 애플리케이션 코드보다 앞서 읽음. 시작 인수 `-Djava.net.preferIPv4Stack=true`로만 정함(2026-12-15 실행 확인, "Options > Connections") |
 | Data Transfer | `captureUnsavedTaskLogs` | 효과 없음(읽는 곳 없음) |
 | Data Transfer | `fallbackOutputDirectory` | 효과 없음(읽는 곳 없음) |
 | Data Transfer | `maxTypeLengthMapping` | **추가함**: Options > Data Transfer(2026-11-08, 연결별 값) |
