@@ -49,20 +49,29 @@ import java.util.List;
  *     <li>클라이언트 시간대({@code java.client.timezone}): 지금 읽는 곳은 ClickHouse 데이터 원본(연결할 때)이다. 앱 전체의 시간대를 시작할 때 바꾸는
  *     처리(SWT {@code TimezoneRegistry.overrideTimezone}, A-S12)는 B9 2부의 일이라 여기서는 키만 쓴다. 실행 중에 JVM 기본 시간대를 바꾸지 않는다
  *     (열린 결과와 기록의 시간이 섞인다).</li>
+ *     <li>SSL/TLS 디버그(SWT {@code PrefPageNetworkExpert}의 {@code connections.debugNetworkConnections}):
+ *     {@code ChromiteSwingApplication.configureNetwork}가 시작할 때 {@code javax.net.debug}로 바꾸고, JDK는 SSL을 처음 쓸 때 한 번 읽는다.
+ *     그래서 다시 시작해야 적용되고 그 안내를 둔다. SWT의 다시 시작 질문은 두지 않았다(Windows 인증서 저장소 행과 같은 방식).</li>
+ *     <li>두지 않은 것: 같은 SWT 페이지의 IP 스택·주소 선호({@code connections.preferredIPType}, {@code connections.preferredIPAddresses}).
+ *     {@code configureNetwork}가 시스템 속성을 바꾸지만, JDK는 {@code InetAddress}를 초기화할 때 한 번 읽고 그 초기화는 작업 공간 설정을
+ *     읽기 전(Look and Feel 설치 중)에 이미 일어난다. 바꿔도 효과가 없어 화면에서 뺐다(docs/chromite/swing-options.md "Options &gt; Connections").</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
+ * - 2026-12-15 네트워크 절: SSL/TLS 디버그 (앱 변경 373, docs/chromite/swing-options.md "Options &gt; Connections")
  */
 final class ConnectionsOptionsPage extends SettingsPage {
 
     private final JCheckBox sanitizeBox = new JCheckBox(SettingsMessages.conn_sanitize);
     private final JCheckBox winTrustStoreBox = new JCheckBox(SettingsMessages.conn_win_trust_store);
     private final JComboBox<String> timezoneCombo = new JComboBox<>();
+    private final JCheckBox netDebugBox = new JCheckBox(SettingsMessages.conn_net_debug);
 
     ConnectionsOptionsPage() {
         sanitizeBox.setToolTipText(SettingsMessages.conn_sanitize_tip);
         winTrustStoreBox.setToolTipText(SettingsMessages.conn_win_trust_store_tip);
+        netDebugBox.setToolTipText(SettingsMessages.conn_net_debug_tip);
         // The first item is the default (no override), then "Zone (UTC+hh:mm)" as SWT lists them
         timezoneCombo.addItem(NLS.bind(SettingsMessages.conn_timezone_default, TimezoneRegistry.getUserDefaultTimezone()));
         for (String name : TimezoneRegistry.getTimezoneNames()) {
@@ -76,7 +85,9 @@ final class ConnectionsOptionsPage extends SettingsPage {
             row = OptionsDialog.addRow(form, row, null, winTrustStoreBox, SettingsMessages.conn_restart_hint);
         }
         row = OptionsDialog.addSection(form, row, SettingsMessages.conn_section_time);
-        OptionsDialog.addRow(form, row, SettingsMessages.conn_timezone, timezoneCombo, SettingsMessages.conn_timezone_hint);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.conn_timezone, timezoneCombo, SettingsMessages.conn_timezone_hint);
+        row = OptionsDialog.addSection(form, row, SettingsMessages.conn_section_network);
+        OptionsDialog.addRow(form, row, null, netDebugBox, SettingsMessages.conn_restart_hint);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
         load(DBWorkbench.getPlatform().getPreferenceStore());
     }
@@ -91,7 +102,7 @@ final class ConnectionsOptionsPage extends SettingsPage {
     @Override
     Collection<String> getKeys() {
         return List.of(ModelPreferences.CONNECTION_SANITIZE_DRIVER_PROPERTIES, ModelPreferences.PROP_USE_WIN_TRUST_STORE_TYPE,
-            ModelPreferences.CLIENT_TIMEZONE);
+            ModelPreferences.CLIENT_TIMEZONE, ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS);
     }
 
     @Override
@@ -108,6 +119,7 @@ final class ConnectionsOptionsPage extends SettingsPage {
                 }
             }
         }
+        netDebugBox.setSelected(store.getBoolean(ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS));
     }
 
     @Override
@@ -119,5 +131,6 @@ final class ConnectionsOptionsPage extends SettingsPage {
         int index = timezoneCombo.getSelectedIndex();
         writer.setString(ModelPreferences.CLIENT_TIMEZONE, index <= 0
             ? DBConstants.DEFAULT_TIMEZONE : TimezoneRegistry.extractTimezoneId(timezoneCombo.getItemAt(index)));
+        writer.setBoolean(ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS, netDebugBox.isSelected());
     }
 }

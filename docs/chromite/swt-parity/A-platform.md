@@ -204,7 +204,7 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27). 조사 당시: 없음 | 낮음 |
 | Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 알림 창 키 4개는 Swing 알림 창이 읽지 않음. 결정 2026-12-15(D10): 만든다 P34 | 낮음 |
 | Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
-| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 없음(화면 없음. 시작할 때 적용하는 코드는 2026-11-08 S13으로 생김(`ChromiteSwingApplication.java`:297)). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20): 만든다 P39 | 낮음 |
+| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 일부(2026-12-15, 앱 변경 373: `connections.debugNetworkConnections`는 Options > Connections의 Network 절, "다시 시작한 뒤 적용", 실행 확인. IP 두 키는 화면에 두지 않음: `ChromiteSwingApplication.configureNetwork`가 시작할 때 `java.net.preferIPv4Stack`·`preferIPv6Addresses`를 바꾸지만 JDK가 `InetAddress` 초기화 때 이미 읽은 뒤라 효과 없음(실행 확인, 고치는 방법은 정할 일, [swing-options.md](../swing-options.md) "Options > Connections")). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20) P39 | 낮음 |
 | Data Transfer | data.transfer.ui `PrefPageDataTransfer` | ✓ | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping`, `reconnectToLastDatabase`, `captureUnsavedTaskLogs`, `fallbackOutputDirectory` | 일부(2026-11-08, Options > Data Transfer와 연결별 값: 매핑 3키, [swing-options.md](../swing-options.md)). 나머지 3키는 읽는 곳 없음 | 낮음 |
 | GIS Viewer | data.gis.view | | `gis.view.defaultSRID`, `gis.view.maxObjectsRender`, `gis.view.minZoomLevel` | 없음(2026-11-08부터 결과의 공간 보기 `ResultSetSpatialView`가 있으나 지도 타일이 없고 세 키를 읽지 않음, [swing-result-charts-spatial.md](../swing-result-charts-spatial.md)). 조사 당시: GIS 보기 없음(swt-removal.md:106) | 낮음 |
 | Altibase / CUBRID / H2 / Mimer SQL | ext.*.ui | 일부 ✓ | Altibase: `altibase.explain.plan.type`, `altibase.dbms.output`, `altibase.plan.prefix`. CUBRID: `pref.dbms.output`, `pref.dbms.output.buffer.size`, `statistic*` 4개, `oid_navigator`. H2: 허용 클래스(보안). Mimer: `mimer.confirm.drop_cascade.*`, `mimer.gis.*` 4개 | 일부(2026-11-08, Options > Altibase·CUBRID·Mimer SQL, Altibase·CUBRID는 연결별 값도, [swing-options.md](../swing-options.md)). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행). CUBRID 통계·OID 키, H2는 없음 | 낮음 |
@@ -258,6 +258,7 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 같은 날 전역 라이브러리(`ui.drivers.global.libraries`)를 Driver Manager > Global Libraries…로 만들어 추가함 38, 다음 작업 54개다.
 2026-11-08 다시 셈(§6 표의 줄 45개, 지금 "Swing" 칸 기준): 있음 12, 일부 19, 없음 12, 해당 키 효과 없음 1(Dictionaries), 의도적 제외에 준함 1(DataDam).
 2026-11-08 Dictionaries 줄 해당 키 효과 없음 → 일부(`chromite/value-editors-rest`): 일부 20, 해당 키 효과 없음 0.
+2026-12-15 Expert Settings 줄 없음 → 일부(앱 변경 373, `chromite/port-network-expert-options`): 있음 12, 일부 21, 없음 11, 의도적 제외에 준함 1.
 
 ## 8. 영향이 큰 순서 (없음·조용히 끊김)
 
@@ -299,3 +300,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-C6 비고: 열 머리글 정렬과 목록에서 빼기(앱 변경 356, `chromite/port-query-manager-sort-delete`). 상태(있음)와 §7 집계는 그대로.
 - 2026-12-15 A-C13 비고: Scripts 창에서 스크립트·폴더를 파일 관리자에서 보기(앱 변경 366, `chromite/port-scripts-show-in-explorer`). 상태(일부)와 §7 집계는 그대로.
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): A-C10·C13·C19·C23·C24·C25·C28·U7·U10·S11·S12·S14·X1·X6·P1 → 의도적 제외(A-C13은 앱 변경 366 뒤 남은 것이 모두 X41), §2 두 줄과 §4 프록시 줄 → 의도적 제외, 결정·제외 비고(A-C5·C9·C11·C12·C26·C27·U6·U8·S2~S8·X3, §6 다섯 줄 X20, §6 네 줄 결정). §7 집계: 일부 14 → 8, 없음 19 → 10, 의도적 제외 2 → 17.
+- 2026-12-15 §6 Expert Settings 줄 없음 → 일부: Options > Connections의 Network 절에 SSL/TLS 디버그(앱 변경 373, `chromite/port-network-expert-options`). IP 스택·주소 두 키는 시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤라 효과가 없어(실행 확인) 두지 않음. §6 줄 단위 집계: 일부 20 → 21, 없음 12 → 11. §7 집계(행 단위)는 바뀌지 않음.
