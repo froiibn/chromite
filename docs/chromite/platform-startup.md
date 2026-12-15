@@ -1,4 +1,4 @@
-# 플랫폼 시작·종료: Windows 인증서 저장소, macOS 메인 스레드와 앱 메뉴, JCE 공급자, 시간대, IP 스택
+# 플랫폼 시작·종료: Windows 인증서 저장소, macOS 메인 스레드와 앱 메뉴, JCE 공급자, 시간대, IP 주소
 
 ## 목적
 
@@ -17,7 +17,8 @@ SWT 앱이 시작할 때 하던 플랫폼별 처리 두 가지가 Swing 앱에 �
   JVM 기본 시간대를 그 시간대로 바꿨다(`TimezoneRegistry.overrideTimezone`). Swing 앱은 하지 않아 설정이 효과가 없었다.
 - **IP 스택·네트워크 디버그(A-S13, 2026-11-08)**: SWT `ChromiteApplication.initializeApplication`은 설정 `connections.preferredIPType`·
   `connections.preferredIPAddresses`(IPv4 / IPv6 / Auto)로 `java.net.preferIPv4Stack`·`java.net.preferIPv6Addresses`를, `connections.debugNetworkConnections`로
-  `javax.net.debug=all`을 정했다. Swing 앱은 하지 않았다.
+  `javax.net.debug=all`을 정했다. Swing 앱은 하지 않았다. 2026-11-08에 옮긴 IP 두 설정은 JDK가 이미 읽은 뒤에 정해져 효과가 없었다.
+  2026-12-15부터 IP 주소 선호는 시작의 맨 앞에서 적용하고, IP 스택은 시작 인수로만 정한다(아래 "IP 주소 선호").
 
 ## 구조
 
@@ -32,7 +33,8 @@ SWT 앱이 시작할 때 하던 플랫폼별 처리 두 가지가 Swing 앱에 �
 | `MacOSMainThread` (새) | 앱 본문을 스레드 `Chromite main`에서 돌리고 첫 스레드는 CoreFoundation 실행 루프를 돈다. 본문이 끝나면 OSGi 프레임워크를 멈추고 결과 코드로 끝낸다(아래 "macOS 메인 스레드") |
 | `MacOSAppMenu` (새) | 앱 메뉴(정보, 옵션, 가리기, 기타 가리기, 모두 보기, 끝내기)와 앱 위임자(`applicationShouldTerminate:`)를 JNA·Objective-C 런타임으로 만든다(아래 "macOS 앱 메뉴"). 메인 창을 보이기 전에 그 작업이 끝나기를 기다린다(최대 5초, 화면 메뉴 막대의 창 메뉴가 새 메인 메뉴로 지워지지 않게, [mac-ui.md](mac-ui.md)) |
 | `product/swing/pom.xml` `macos-info-plist` | 제품을 만든 뒤 macOS `Info.plist`를 고친다(아래 "macOS Info.plist") |
-| `ChromiteSwingApplication.configureNetwork` (2026-11-08) | IP 스택·주소 선호(Auto면 JDK 기본 그대로)와 네트워크 디버그 시스템 속성. 모델 설정 저장소(`ModelPreferences.getPreferences`)에서 읽는다 |
+| `ChromiteSwingApplication.applyIpPreferences`, `StartupIpPreferences` (2026-12-15) | `run`의 맨 앞(Look and Feel 설치 전): 이번 시작의 작업 공간 설정 파일에서 IP 주소 선호를 읽기만 해서, 자동이 아니면 `java.net.preferIPv6Addresses`를 정한다(아래 "IP 주소 선호") |
+| `ChromiteSwingApplication.configureNetwork` (2026-11-08) | 네트워크 디버그 시스템 속성(`javax.net.debug`). 모델 설정 저장소(`ModelPreferences.getPreferences`)에서 읽는다. IP 주소 선호가 적용됐는지 디버그 로그에 한 줄 남긴다 |
 | `ChromiteSwingApplication.run`의 `TimezoneRegistry.overrideTimezone()` (2026-11-08) | 플랫폼을 만든 직후(플랫폼 설정 저장소를 읽으므로), 연결·날짜 서식보다 앞 |
 | `ChromiteSwingPlatform.initialize` (2026-11-08) | 맨 앞에서 `security.jce.bc`의 기본값(켬)을 정하고, 켜져 있으면 BouncyCastle 공급자를 등록한다(SWT `DesktopPreferencesInitializer`의 기본값과 같음) |
 
@@ -40,12 +42,36 @@ SWT 앱이 시작할 때 하던 플랫폼별 처리 두 가지가 Swing 앱에 �
 
 ### 네트워크·시간대·JCE를 정하는 시점
 
-- JDK는 `java.net.preferIPv4Stack`·`preferIPv6Addresses`를 소켓을 처음 만들 때 읽는다. 그래서 신뢰 저장소와 같은 자리(플랫폼을 만들기 전)에서 정한다. Windows는 첫 스레드에서, macOS는 `MacOSMainThread`의 작업 스레드에서 같은 `run`을 지나므로 두 경로 모두 연결보다 앞이다(AWT 초기화는 소켓을 열지 않는다).
+- IP 주소 선호는 `run`의 맨 앞, 네트워크 디버그는 신뢰 저장소와 같은 자리(플랫폼을 만들기 전)에서 정한다(아래 "IP 주소 선호"). Windows는 첫 스레드에서, macOS는 `MacOSMainThread`의 작업 스레드에서 같은 `run`을 지난다.
 - 시간대는 플랫폼 설정 저장소(`DBWorkbench.getPlatform().getPreferenceStore()`)에서 읽으므로 플랫폼을 만든 직후, 연결 감시(`postInitialize`)와 메인 창보다 앞에서 바꾼다.
   설정 화면(Options의 시간대 칸)은 다른 작업(설정 화면 나머지)이 만든다. 이 문서는 시작할 때 적용하는 부분만 맡는다.
 - BouncyCastle은 인증서 저장소·작업 공간보다 먼저 등록한다(SWT와 같은 순서). Chromite 코드에는 공급자 이름("BC")으로 찾는 곳이 없지만, 같은 JVM의 라이브러리
   (SSH 구현, JDBC 드라이버의 키 읽기)가 등록된 공급자를 쓸 수 있어 SWT와 같은 실행 환경을 맞춘다.
 
+### IP 주소 선호
+
+JDK는 `java.net.preferIPv6Addresses`를 `InetAddress`를 초기화할 때 한 번 읽는다. 클래스 초기화 기록(`-Xlog:class+init`)으로 본 그 초기화는 Look and Feel
+설치 중이다: 운영체제 테마를 읽는 JNA가 임시 파일을 만들고, 그 이름의 `SecureRandom` 시드가 `NetworkInterface`를 부른다. Equinox와 런처는 그 전에
+`InetAddress`를 초기화하지 않는다(`-data` 시작과 기본 작업 공간 시작 모두). 업데이트 뒤 첫 시작의 업데이트 창도 Look and Feel 설치 뒤에 열린다.
+설정 저장소는 작업 공간을 잠근 뒤에야 생기므로, 시작 순서는 이렇다.
+
+1. `run`의 맨 앞: 작업 공간 위치를 잠그지 않고 정한다(`-data`면 그 위치, 아니면 기본 작업 공간 `getWorkspacePath`, `CHROMITE_DATA`를 따름).
+   그 작업 공간의 이 번들 설정 파일(`.metadata/.plugins/org.eclipse.core.runtime/.settings/com.seizia.chromite.ui.swing.prefs`)을 `Properties`로 읽기만 한다.
+   Eclipse 설정 서비스를 띄우지 않고 아무것도 만들거나 잠그거나 쓰지 않는다. 파일이 없거나 값이 이상하면 자동이다.
+   자동이 아니면 `java.net.preferIPv6Addresses`를 `true`(IPv6) 또는 `false`(IPv4)로 둔다. 자동이면 시스템 속성을 건드리지 않는다.
+2. Look and Feel 설치(여기서 JDK가 속성을 읽음), 시작 화면, 작업 공간 잠금, 작업 공간 이전, 설정 저장소, 디버그 로그.
+3. `configureNetwork`: 디버그 로그에 `Network: IP addresses ...` 한 줄. 자동이 아니면 루프백 주소의 종류로 적용됐는지(`in effect`)를 함께 적는다.
+   JDK가 이미 초기화됐는지는 초기화하지 않고 알 방법이 없어(공개 API 없음) 정한 뒤의 실제 상태를 본다. 자동이면 보지 않는다.
+
+- 작업 공간 이전(`WorkspaceLocationMigration`)으로 옛 위치에서 복사하는 시작은 새 위치에 파일이 아직 없어 자동이다. 옛 작업 공간의 값은 그때까지
+  적용된 적이 없었고, 복사된 값은 다음 시작부터 적용된다.
+- 값은 모델의 셋(자동 / IPv4 / IPv6)이다. JDK 기본값이 IPv4 우선이라 IPv4는 자동과 결과가 같다.
+- 기본값(자동)의 시작은 파일 하나를 읽는 것 말고 같다. 클래스 초기화 기록에서 이 읽기는 약 1ms다.
+
+IP 스택 선호(`connections.preferredIPType`)는 적용하지 않는다. JDK는 `java.net.preferIPv4Stack`을 네트워크 라이브러리(`net`)를 적재할 때 읽는데,
+그 적재는 JDK가 자기 파일 시스템을 준비할 때(Windows `sun.nio.fs.WindowsNativeDispatcher`) 일어나 런처와 애플리케이션 코드보다 앞이다
+(`-Xlog:library`로 확인). 앱에서 정하면 이름 조회만 IPv4가 되고 소켓은 IPv6로 남는다. IP 스택은 시작 인수 `-Djava.net.preferIPv4Stack=true`로만
+정할 수 있다. 설치 폴더의 런처 `.ini`는 업데이트가 바꾸고 쓰려면 관리자 권한이 필요해 앱이 쓰지 않는다.
 ### 신뢰 저장소를 정하는 시점
 
 JDK는 `javax.net.ssl.trustStoreType`을 기본 SSL 문맥을 처음 만들 때 한 번 읽는다. 그래서 설정 저장소를 읽을 수 있게 된 직후
@@ -180,6 +206,23 @@ p2(`BrandingIron`)는 앱 이름을 런처 이름에서 만들고("Chromite-swin
 - 두 설정을 기본값으로 되돌리고 끝냄. `connections.debugNetworkConnections`(SSL 디버그 출력)는 실행해 보지 않았다.
 - macOS 시작 수정(#153)과 합친 뒤 Windows에서 다시 확인(같은 방법): 시간대·IPv4·BC 모두 위와 같음. macOS 작업 스레드 경로는 실행하지 못했다(macOS 기기 없음).
 
+- 2026-12-15 다시 확인(아래 "확인 기록 (2026-12-15)"): 위 확인은 시스템 속성 값만 봤다. 실제 이름 조회와 소켓은 두 설정 모두 바뀌지 않았다.
+
+## 확인 기록 (2026-12-15, IP 주소 선호, Windows 11, JBR 25)
+
+빌드한 앱을 비공개 작업 공간·데이터 폴더로 열고, Options > Connections에서 값을 바꿔 저장한 뒤 다시 시작해 앱 안에서 쟀다. `-data` 작업 공간과
+기본 작업 공간(`CHROMITE_DATA`) 모두 결과가 같다.
+
+| 설정 | `preferIPv6Addresses` | `localhost` 조회 순서 | 루프백 | 디버그 로그 |
+|---|---|---|---|---|
+| 자동 | 없음 | `127.0.0.1`, `::1` | `127.0.0.1` | `IP addresses Auto` |
+| IPv6 | `true` | `::1`, `127.0.0.1` | `::1` | `loopback IPv6, in effect` |
+| IPv4 | `false` | `127.0.0.1`, `::1` | `127.0.0.1` | `loopback IPv4, as set (also the JDK default)` |
+
+- 값은 다시 시작해도 남고, 자동으로 되돌리면 설정 파일에서 키가 지워진다.
+- IP 스택(시작의 맨 앞에서 정해 본 시험 빌드, 같은 방법): IPv4로 정하면 조회는 `127.0.0.1`만이지만 IPv6 소켓이 열리고 루프백은 `::1`이었다.
+  `-Djava.net.preferIPv4Stack=true`로 시작하면 조회 `127.0.0.1`만, 루프백 `127.0.0.1`, IPv6 소켓은 "IPv6 not available".
+- 업데이트 뒤 첫 시작은 실행하지 않았다(코드 순서로만 확인). macOS·Linux는 실행하지 못했다.
 ## macOS 확인 기록 (2026-11-08, GitHub `macos-15` 러너, macOS 15.8.2 arm64)
 
 `macos-smoke.yml`([ci.md](ci.md) "macOS 설치·실행 시험")이 앱을 실제로 띄워 끝내기(Apple event `quit`과 System Events의 Cmd+Q), 앱 메뉴의 정보·환경설정,
@@ -228,3 +271,5 @@ p2(`BrandingIron`)는 앱 이름을 런처 이름에서 만들고("Chromite-swin
 - 2026-11-12 런처 이름 `Chromite`(앱 변경 #65, `chromite/launcher-rename`, [launcher-name.md](launcher-name.md))를 반영. 지난 확인 기록의 옛 이름(`chromite-swing`)은 그때의 결과라 그대로 둠.
 - 2026-11-15 macOS 시작 화면을 창 하나로(앱 변경 #52, `chromite/mac-splash-single-window`, [branding.md](branding.md) "자리"): macOS에서는 Swing 시작 화면을 띄우지 않고
   `applicationRunning`을 첫 창이 열릴 때(EDT) 부른다. `StartupSplash` 행 갱신. `MacOSMainThread`가 JNA를 계속 쓰므로 `Require-Bundle`의 `com.sun.jna`는 그대로다.
+- 2026-12-15 IP 주소 선호를 `run`의 맨 앞(Look and Feel 설치 전)에서 작업 공간 설정 파일을 읽어 적용(앱 변경 377, `chromite/network-ip-preference`,
+  "IP 주소 선호"). 2026-11-08의 "연결보다 앞"은 틀렸다: 두 IP 설정은 JDK가 읽은 뒤에 정해져 효과가 없었다. IP 스택은 시작 인수로만 정한다.

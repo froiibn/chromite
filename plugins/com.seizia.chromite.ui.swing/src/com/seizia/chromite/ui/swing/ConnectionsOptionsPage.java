@@ -52,25 +52,35 @@ import java.util.List;
  *     <li>SSL/TLS 디버그(SWT {@code PrefPageNetworkExpert}의 {@code connections.debugNetworkConnections}):
  *     {@code ChromiteSwingApplication.configureNetwork}가 시작할 때 {@code javax.net.debug}로 바꾸고, JDK는 SSL을 처음 쓸 때 한 번 읽는다.
  *     그래서 다시 시작해야 적용되고 그 안내를 둔다. SWT의 다시 시작 질문은 두지 않았다(Windows 인증서 저장소 행과 같은 방식).</li>
- *     <li>두지 않은 것: 같은 SWT 페이지의 IP 스택·주소 선호({@code connections.preferredIPType}, {@code connections.preferredIPAddresses}).
- *     {@code configureNetwork}가 시스템 속성을 바꾸지만, JDK는 {@code InetAddress}를 초기화할 때 한 번 읽고 그 초기화는 작업 공간 설정을
- *     읽기 전(Look and Feel 설치 중)에 이미 일어난다. 바꿔도 효과가 없어 화면에서 뺐다(docs/chromite/swing-options.md "Options &gt; Connections").</li>
+ *     <li>IP 주소 선호(같은 SWT 페이지의 {@code connections.preferredIPAddresses}): JDK가 {@code InetAddress}를 초기화할 때 한 번 읽어서,
+ *     시작의 맨 앞에서 작업 공간 설정 파일을 직접 읽어 적용한다({@link StartupIpPreferences}). 다시 시작해야 적용되고 그 안내를 둔다.
+ *     자동은 JDK 기본값(시스템 속성을 바꾸지 않음)이고, 그 기본값이 IPv4 우선이라 IPv4는 자동과 결과가 같다. 값은 모델이 정한 셋 그대로 둔다.</li>
+ *     <li>두지 않은 것: 같은 SWT 페이지의 IP 스택 선호({@code connections.preferredIPType}). JDK는 {@code java.net.preferIPv4Stack}을 네트워크
+ *     라이브러리를 적재할 때 읽고 그 적재는 런처보다 앞이라, 앱에서 정하면 조회만 IPv4가 되고 소켓은 IPv6로 남는다. 시작 인수로만 정한다
+ *     (docs/chromite/swing-options.md "Options &gt; Connections").</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-12-15 네트워크 절: SSL/TLS 디버그 (앱 변경 373, docs/chromite/swing-options.md "Options &gt; Connections")
+ * - 2026-12-15 네트워크 절: IP 주소 선호. 시작할 때 실제로 적용되게 고친 뒤 둠. IP 스택은 효과를 낼 수 없어 두지 않음 (앱 변경 377)
  */
 final class ConnectionsOptionsPage extends SettingsPage {
+
+    // The order of the IP addresses list; stored by name like SWT
+    private static final ModelPreferences.IPType[] IP_TYPES = {
+        ModelPreferences.IPType.AUTO, ModelPreferences.IPType.IPV4, ModelPreferences.IPType.IPV6};
 
     private final JCheckBox sanitizeBox = new JCheckBox(SettingsMessages.conn_sanitize);
     private final JCheckBox winTrustStoreBox = new JCheckBox(SettingsMessages.conn_win_trust_store);
     private final JComboBox<String> timezoneCombo = new JComboBox<>();
+    private final JComboBox<String> ipAddressesCombo = createIpCombo();
     private final JCheckBox netDebugBox = new JCheckBox(SettingsMessages.conn_net_debug);
 
     ConnectionsOptionsPage() {
         sanitizeBox.setToolTipText(SettingsMessages.conn_sanitize_tip);
         winTrustStoreBox.setToolTipText(SettingsMessages.conn_win_trust_store_tip);
+        ipAddressesCombo.setToolTipText(SettingsMessages.conn_ip_addresses_tip);
         netDebugBox.setToolTipText(SettingsMessages.conn_net_debug_tip);
         // The first item is the default (no override), then "Zone (UTC+hh:mm)" as SWT lists them
         timezoneCombo.addItem(NLS.bind(SettingsMessages.conn_timezone_default, TimezoneRegistry.getUserDefaultTimezone()));
@@ -87,6 +97,7 @@ final class ConnectionsOptionsPage extends SettingsPage {
         row = OptionsDialog.addSection(form, row, SettingsMessages.conn_section_time);
         row = OptionsDialog.addRow(form, row, SettingsMessages.conn_timezone, timezoneCombo, SettingsMessages.conn_timezone_hint);
         row = OptionsDialog.addSection(form, row, SettingsMessages.conn_section_network);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.conn_ip_addresses, ipAddressesCombo, SettingsMessages.conn_restart_hint);
         OptionsDialog.addRow(form, row, null, netDebugBox, SettingsMessages.conn_restart_hint);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
         load(DBWorkbench.getPlatform().getPreferenceStore());
@@ -102,7 +113,8 @@ final class ConnectionsOptionsPage extends SettingsPage {
     @Override
     Collection<String> getKeys() {
         return List.of(ModelPreferences.CONNECTION_SANITIZE_DRIVER_PROPERTIES, ModelPreferences.PROP_USE_WIN_TRUST_STORE_TYPE,
-            ModelPreferences.CLIENT_TIMEZONE, ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS);
+            ModelPreferences.CLIENT_TIMEZONE, ModelPreferences.PROP_PREFERRED_IP_ADDRESSES,
+            ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS);
     }
 
     @Override
@@ -119,6 +131,7 @@ final class ConnectionsOptionsPage extends SettingsPage {
                 }
             }
         }
+        ipAddressesCombo.setSelectedIndex(indexOfIpType(store.getString(ModelPreferences.PROP_PREFERRED_IP_ADDRESSES)));
         netDebugBox.setSelected(store.getBoolean(ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS));
     }
 
@@ -131,6 +144,27 @@ final class ConnectionsOptionsPage extends SettingsPage {
         int index = timezoneCombo.getSelectedIndex();
         writer.setString(ModelPreferences.CLIENT_TIMEZONE, index <= 0
             ? DBConstants.DEFAULT_TIMEZONE : TimezoneRegistry.extractTimezoneId(timezoneCombo.getItemAt(index)));
+        writer.setString(ModelPreferences.PROP_PREFERRED_IP_ADDRESSES, IP_TYPES[Math.max(ipAddressesCombo.getSelectedIndex(), 0)].name());
         writer.setBoolean(ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS, netDebugBox.isSelected());
+    }
+
+    // Auto is translated; IPv4 and IPv6 read the same in every language
+    @NotNull
+    private static JComboBox<String> createIpCombo() {
+        JComboBox<String> combo = new JComboBox<>();
+        for (ModelPreferences.IPType type : IP_TYPES) {
+            combo.addItem(type == ModelPreferences.IPType.AUTO ? SettingsMessages.conn_ip_auto : type.toString());
+        }
+        return combo;
+    }
+
+    private static int indexOfIpType(String value) {
+        ModelPreferences.IPType type = CommonUtils.valueOf(ModelPreferences.IPType.class, value, ModelPreferences.IPType.AUTO);
+        for (int i = 0; i < IP_TYPES.length; i++) {
+            if (IP_TYPES[i] == type) {
+                return i;
+            }
+        }
+        return 0;
     }
 }

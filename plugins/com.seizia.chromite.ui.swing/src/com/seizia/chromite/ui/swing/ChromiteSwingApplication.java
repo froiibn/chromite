@@ -122,7 +122,12 @@ import java.util.concurrent.CountDownLatch;
  *   없어 두 번째 시작의 "작업 영역을 잠글 수 없음"이 다른 창 뒤에 숨고 프로세스가 남았다 (앱 변경 #96, docs/chromite/exit-process.md)
  * - 2026-11-15 macOS: Swing 시작 화면을 띄우지 않고 런처 시작 화면을 첫 창(메인 창, 업데이트 창, 시작 대화상자)이 열릴 때 내림
  *   ({@link StartupSplash#keepLauncherSplash}, {@code applicationRunning}은 그때 한 번). 런처 창 자리 줄({@code (the launcher's splash)})은
- *   없어짐. Windows·Linux는 그대로 (앱 변경 #52 다시 열림, docs/chromite/branding.md "시작 화면") */
+ *   없어짐. Windows·Linux는 그대로 (앱 변경 #52 다시 열림, docs/chromite/branding.md "시작 화면")
+ * - 2026-12-15 IP 주소 선호를 Look and Feel 설치 전에 작업 공간의 설정 파일에서 읽어 적용({@link #applyIpPreferences},
+ *   {@link StartupIpPreferences}). 2026-11-08의 "AWT·연결보다 앞"은 틀렸다: 운영체제 테마를 읽는 Look and Feel 설치가 이미
+ *   {@code InetAddress}를 초기화하고, IP 스택 속성은 JDK가 런처보다 앞서 네트워크 라이브러리를 적재할 때 읽어 {@link #configureNetwork}에서
+ *   정한 두 속성은 효과가 없었다. IP 스택은 시작 인수로만 정한다. {@link #configureNetwork}에는 SSL/TLS 디버그만 남음
+ *   (앱 변경 377, docs/chromite/platform-startup.md "IP 주소 선호") */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
     private static final Log log = Log.getLog(ChromiteSwingApplication.class);
@@ -130,9 +135,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     // Same default project as the SWT application, so both frontends work on the same connections
     private static final String DEFAULT_PROJECT_NAME = "General";
 
-    // JDK system properties of the network settings (configureNetwork)
-    private static final String PROP_PREFER_IPV4_STACK = "java.net.preferIPv4Stack"; //$NON-NLS-1$
-    private static final String PROP_PREFER_IPV6_ADDRESSES = "java.net.preferIPv6Addresses"; //$NON-NLS-1$
+    // JDK system property of the SSL/TLS debug setting (configureNetwork)
     private static final String PROP_NET_DEBUG = "javax.net.debug"; //$NON-NLS-1$
 
     private final CountDownLatch mainWindowClosed = new CountDownLatch(1);
@@ -174,6 +177,11 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     @NotNull
     private Object run(@NotNull IApplicationContext context) throws Exception {
         StartupTimes times = new StartupTimes();
+        Location instanceLoc = Platform.getInstanceLocation();
+        // Set at launch only by -data: nothing has read the instance preferences yet (see ChromiteSwingActivator)
+        boolean defaultWorkspace = !instanceLoc.isSet();
+        // Before the look and feel install, which initialises the JDK's networking (StartupIpPreferences)
+        applyIpPreferences(instanceLoc, defaultWorkspace);
         installLookAndFeel();
         times.mark("look and feel"); //$NON-NLS-1$
 
@@ -200,9 +208,6 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             context.applicationRunning();
         }
 
-        Location instanceLoc = Platform.getInstanceLocation();
-        // Set at launch only by -data: nothing has read the instance preferences yet (see ChromiteSwingActivator)
-        boolean defaultWorkspace = !instanceLoc.isSet();
         if (!lockWorkspace(instanceLoc)) {
             return EXIT_OK;
         }
@@ -363,23 +368,31 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     }
 
     /**
-     * The network settings of ChromiteApplication.initializeApplication: the preferred IP stack and addresses
-     * ({@link ModelPreferences.IPType}, Auto leaves the JDK default) and the SSL/TLS debug output. Set before anything opens
-     * a socket: the JDK reads {@code java.net.preferIPv4Stack} and {@code java.net.preferIPv6Addresses} once.
+     * The preferred IP addresses of the workspace this start will use (the {@code -data} location, else the default workspace),
+     * located without locking it. Must run before anything initialises {@code InetAddress}, which reads the property once: the
+     * look and feel install already does ({@link StartupIpPreferences}).
+     */
+    private void applyIpPreferences(@NotNull Location instanceLoc, boolean defaultWorkspace) {
+        try {
+            StartupIpPreferences.apply(defaultWorkspace ? getWorkspacePath() : RuntimeUtils.getLocalPathFromURL(instanceLoc.getURL()));
+        } catch (Exception e) {
+            // Auto: the JDK default stays (before the debug log opens, so on the console only)
+            log.debug("IP preferences not read: " + e);
+        }
+    }
+
+    /**
+     * The rest of the network settings of ChromiteApplication.initializeApplication: the SSL/TLS debug output, which the JDK reads
+     * when SSL is first used, so the settings store can be read here. The preferred IP addresses were applied at the very start
+     * ({@link #applyIpPreferences}); this logs them with whether the JDK uses them. The preferred IP stack
+     * ({@code connections.preferredIPType}) is not applied: the JDK reads {@code java.net.preferIPv4Stack} when it loads its
+     * network library, before any application code, so it can only be set at launch.
      */
     private static void configureNetwork() {
-        ModelPreferences.IPType stack = ModelPreferences.IPType.getPreferredStack();
-        if (stack != ModelPreferences.IPType.AUTO) {
-            System.setProperty(PROP_PREFER_IPV4_STACK, String.valueOf(stack == ModelPreferences.IPType.IPV4));
-        }
-        ModelPreferences.IPType address = ModelPreferences.IPType.getPreferredAddresses();
-        if (address != ModelPreferences.IPType.AUTO) {
-            System.setProperty(PROP_PREFER_IPV6_ADDRESSES, String.valueOf(address == ModelPreferences.IPType.IPV6));
-        }
         if (ModelPreferences.getPreferences().getBoolean(ModelPreferences.PROP_DEBUG_NETWORK_CONNECTIONS)) {
             System.setProperty(PROP_NET_DEBUG, "all"); //$NON-NLS-1$
         }
-        log.debug("Network: IP stack " + stack + ", addresses " + address);
+        log.debug(StartupIpPreferences.describe());
     }
 
     /**
