@@ -62,6 +62,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 #212, docs/chromite/swing-sql-editor-session-ui.md "다른 DB에 묶인 마지막 창이 떠날 때")
  * - 2026-12-07 커밋이 실패한 뒤 DB가 트랜잭션을 롤백한 때와 확인하지 못한 때의 문구({@code idle_txn_commit_rolled_back},
  *   {@code idle_txn_commit_unknown}) (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
+ * - 2026-12-15 있는 연결의 드라이버 바꾸기({@code dialog_driver_*}) (앱 변경 390, docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
  */
 public class ConnectionMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionMessages"; //$NON-NLS-1$
@@ -100,6 +101,9 @@ public class ConnectionMessages extends NLS {
     public static String dialog_save_failed;
     public static String dialog_changed_title;
     public static String dialog_changed_reconnect;
+    public static String dialog_driver_title;
+    public static String dialog_driver_change_tip;
+    public static String dialog_driver_connected;
 
     public static String settings_database_type;
     public static String settings_server_name;

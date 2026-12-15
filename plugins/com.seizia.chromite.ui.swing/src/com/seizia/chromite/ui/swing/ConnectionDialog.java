@@ -50,6 +50,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.StringTokenizer;
@@ -68,8 +69,14 @@ import java.util.StringTokenizer;
  *     ({@link ConnectionCommands#connect}, 연결 Job. 실패하면 연결 서비스가 오류를 보이고 연결 설정은 남는다).
  *     {@code addDataSource}가 설정 파일({@code .chromite/data-sources.json})을 바로 저장하고 {@code OBJECT_ADD} 이벤트를 보내므로
  *     Object Explorer가 이벤트로 새 연결을 보여 준다. 드라이버를 바꾸면 이전 드라이버로 만든 연결은 버린다.</li>
- *     <li>편집(SWT {@code EditConnectionWizard}): 원본의 사본(ID 같음)에서 폼을 채우고(Database type은 바꿀 수 없음), Save에서 바뀐 것이
+ *     <li>편집(SWT {@code EditConnectionWizard}): 원본의 사본(ID 같음)에서 폼을 채우고, Save에서 바뀐 것이
  *     있을 때만 원본에 쓰고 {@code persistConfiguration}으로 저장한다. 연결 중이면 다시 연결할지 묻는다.</li>
+ *     <li>드라이버 바꾸기(SWT "Change Connection(s) Driver", {@code MigrateConnectionWizard}): 편집의 Database type 콤보는 같은 공급자의
+ *     드라이버만 담는다({@link DatabaseTypeCombo#getReplacementDrivers}). 고르면 사본에 모델의 {@code DataSourceDescriptor.setDriver}로
+ *     드라이버만 바꾸고 폼을 다시 만든다. 그 밖의 설정(ID, 폴더, 저장한 비밀번호, 네트워크 핸들러, 연결 종류, 읽기 전용, 필터, 연결 직후 SQL)은
+ *     모델이 그대로 두므로 그 ID를 가리키는 쿼리 창과 저장한 작업도 그대로 쓴다. 원본은 Save에서만 바뀐다.
+ *     연결되어 있거나 연결 중이면 바꾸지 않는다(콤보를 끄고 이유를 보임, 그 사이에 연결되면 Save가 거절). 열린 세션을 묻지 않고 닫지 않기 위해서고,
+ *     끊기는 열린 트랜잭션·쿼리 창을 묻는 기존 명령이 한다.</li>
  *     <li>Test Connection(SWT {@code ConnectionWizard.testConnection}): 폼 값을 쓴 임시 연결(새 ID, 임시, 메타데이터용
  *     별도 연결 없음)로 모델의 {@link ConnectionTestJob}을 돌리고, 진행 대화상자(취소 가능)에서 기다린 뒤 서버·드라이버 버전과
  *     쓴 네트워크 핸들러(SSH 터널, 프록시, SSL)를 보여 준다. 임시 연결에도 폼의 핸들러 설정이 들어가므로 터널·SSL을 거쳐 연결해 본다.</li>
@@ -113,6 +120,8 @@ import java.util.StringTokenizer;
  *   안내(앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  * - 2026-12-15 {@link #addFileConnection}: 데이터베이스 파일을 열면(File &gt; Open, 끌어 놓기) 이 대화상자의 새 연결과 같은 기본값·이름 규칙으로
  *   그 파일의 연결을 저장(앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
+ * - 2026-12-15 있는 연결의 드라이버 바꾸기(앱 변경 390, {@link #changeDriver}): 편집의 Database type 콤보를 같은 공급자의 드라이버로 켬,
+ *   연결되어 있으면 끄고 Save도 거절 (docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -164,9 +173,20 @@ final class ConnectionDialog extends JDialog {
             }
         });
 
-        databaseTypeCombo = new DatabaseTypeCombo(driver, this::driverSelected);
-        // The driver of an existing connection is not changed here (SWT: a separate "driver type" action)
-        databaseTypeCombo.setEnabled(original == null);
+        if (original == null) {
+            databaseTypeCombo = new DatabaseTypeCombo(driver, this::driverSelected);
+        } else {
+            List<DBPDriver> drivers = DatabaseTypeCombo.getReplacementDrivers(driver);
+            databaseTypeCombo = new DatabaseTypeCombo(driver, drivers, this::driverSelected);
+            // An open connection keeps its driver: its sessions are not closed under the user
+            if (isConnectedOrConnecting(original)) {
+                databaseTypeCombo.setEnabled(false);
+                databaseTypeCombo.setToolTipText(NLS.bind(ConnectionMessages.dialog_driver_connected, original.getName()));
+            } else {
+                databaseTypeCombo.setEnabled(drivers.size() > 1);
+                databaseTypeCombo.setToolTipText(drivers.size() > 1 ? ConnectionMessages.dialog_driver_change_tip : null);
+            }
+        }
         JButton editDriverButton = new JButton(DriverManagerMessages.driveredit_button_edit_driver);
         editDriverButton.setToolTipText(DriverManagerMessages.driveredit_button_edit_driver_tip);
         editDriverButton.addActionListener(e -> editDriver());
@@ -297,13 +317,34 @@ final class ConnectionDialog extends JDialog {
     // Layout
 
     private void driverSelected(@NotNull DBPDriver driver) {
-        if (original != null || working == null || working.getDriver() == driver) {
+        if (working == null || working.getDriver() == driver) {
+            return;
+        }
+        if (original != null) {
+            changeDriver(driver);
             return;
         }
         // Another driver: the connection made for the previous one is not needed any more
         working.dispose();
         working = createNewDataSource(registry, driver, folder);
         createSettingsPanel(true);
+        fitToContent();
+    }
+
+    /**
+     * An existing connection moves to another driver of its provider: the working copy (same ID) gets the driver through
+     * the model ({@code DataSourceDescriptor.setDriver}, which keeps every other setting), and the form is built again
+     * for it from what was typed. The original changes only on Save.
+     */
+    private void changeDriver(@NotNull DBPDriver driver) {
+        if (working == null || settingsPanel == null || !(driver instanceof DriverDescriptor descriptor)) {
+            return;
+        }
+        settingsPanel.saveSettings(working, false);
+        // The name is applied only when saving (applyName); the rebuilt form reads it from the connection
+        working.setName(settingsPanel.getConnectionName());
+        working.setDriver(descriptor);
+        createSettingsPanel(false);
         fitToContent();
     }
 
@@ -520,6 +561,14 @@ final class ConnectionDialog extends JDialog {
             return;
         }
 
+        DBPDriver newDriver = working.getDriver();
+        boolean driverChanged = newDriver != original.getDriver();
+        if (driverChanged && isConnectedOrConnecting(original)) {
+            // Connected while the dialog was open: the dialog stays open with the changes, nothing is closed
+            JOptionPane.showMessageDialog(this, NLS.bind(ConnectionMessages.dialog_driver_connected, original.getName()),
+                ConnectionMessages.dialog_driver_title, JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         // Edit: compare the settings first, like EditConnectionWizard.persistDataSource
         DataSourceDescriptor before = registry.createDataSource(original);
         before.setId(original.getId());
@@ -564,6 +613,9 @@ final class ConnectionDialog extends JDialog {
             return;
         }
         if (changed) {
+            if (driverChanged && newDriver instanceof DriverDescriptor descriptor) {
+                original.setDriver(descriptor);
+            }
             settingsPanel.saveSettings(original, false);
             applyName(original);
             if (!original.persistConfiguration()) {
@@ -619,6 +671,14 @@ final class ConnectionDialog extends JDialog {
     private static boolean equalSettings(@NotNull DataSourceDescriptor before, @NotNull DataSourceDescriptor after) {
         return before.equalSettings(after) && CommonUtils.equalOrEmptyStrings(
             before.getConnectionConfiguration().getConnectionColor(), after.getConnectionConfiguration().getConnectionColor());
+    }
+
+    /**
+     * The driver of such a connection is not changed: its sessions run on the driver. The user disconnects with the
+     * existing command, which asks about open transactions and query windows.
+     */
+    private static boolean isConnectedOrConnecting(@NotNull DataSourceDescriptor dataSource) {
+        return dataSource.isConnected() || dataSource.isConnecting();
     }
 
     /**
