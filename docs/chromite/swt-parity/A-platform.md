@@ -35,7 +35,7 @@
 | 호출 위치 | 서비스 | SWT 구현 | Swing 구현 | 서비스가 없을 때 | 분류 |
 |---|---|---|---|---|---|
 | model `model/DBUtils.java`:2799 | `DBServiceConnections.initConnection` | `UIServiceConnectionsImpl` | `SwingConnectionService` | - | 있음 |
-| model `runtime/net/GlobalProxyAuthenticator.java`:117 | `DBServiceConnections.getGlobalProxyConfiguration` | `UIServiceConnectionsImpl`:126-140(Eclipse `IProxyService` 자격 증명) | 기본 메서드(`null`) | Eclipse 네트워크 설정의 프록시 자격 증명을 쓰지 않음 | 없음 (낮음) |
+| model `runtime/net/GlobalProxyAuthenticator.java`:117 | `DBServiceConnections.getGlobalProxyConfiguration` | `UIServiceConnectionsImpl`:126-140(Eclipse `IProxyService` 자격 증명) | 기본 메서드(`null`) | Eclipse 네트워크 설정의 프록시 자격 증명을 쓰지 않음 | 의도적 제외 (2026-12-15, X16). 그 전: 없음 (낮음) |
 | registry `driver/DriverLoaderDescriptor.java`:424 | `UIServiceDrivers` | `UIServiceDriversImpl` | `SwingDriversService` | - | 있음 |
 | tasks.native `AbstractNativeToolHandler.java`:280 | `UIServiceSystemAgent` | `UIServiceSystemAgentImpl`(트레이) | `SwingSystemAgent`(알림 창) | - | 있음 |
 | model `runtime/jobs/EndIdleTransactionsJob.java`:63 | `UIServiceConnections.confirmTransactionsClose` | `UIServiceConnectionsImpl` | 호출 삭제(#97) | - | S1 수정함(이 호출과 묻지 않는 롤백 경로를 지움). 조사 당시: 조용히 끊김 |
@@ -44,7 +44,7 @@
 | data.transfer `processor/ExecuteCommandEventProcessor.java`:48 | 같음 | 같음 | 같음 | 같음 | 있음 (S4 수정함). Swing 내보내기 마법사는 이 처리기를 고를 수 없어 SWT에서 저장한 작업으로만 닿음 |
 | ext.h2 `H2DataSource.java`:97, 112 | `UIServiceConnectionInit` | `UIServiceConnectionInitImpl` | `SwingConnectionInitService` (2026-11-08) | 연결 거부 | 있음 (S10 수정함. 조사 당시: 조용히 끊김) |
 | ext.sqlite `SQLiteDataSource.java`:178 | `SQLiteExtensionConfirmation` | `ext.sqlite.ui` | `SwingSqliteExtensionConfirmation` (2026-11-08) | 연결 거부 | 있음 (S11 수정함. 조사 당시: 조용히 끊김) |
-| ext.clickhouse `auth/ClickhouseAuthPrompt.java`:61 | `UIServiceAuth`(브라우저·코드 인증 팝업) | `UIServiceAuthImpl`(+`CodeAuthDialog`) | 없음 | `DBException` "available only in desktop applications" | 없음 (낮음). 새 연결에서는 Swing이 이 방식을 목록에서 뺀다(`ConnectionAuthModels.java` 클래스 주석) |
+| ext.clickhouse `auth/ClickhouseAuthPrompt.java`:61 | `UIServiceAuth`(브라우저·코드 인증 팝업) | `UIServiceAuthImpl`(+`CodeAuthDialog`) | 없음 | `DBException` "available only in desktop applications" | 의도적 제외 (2026-12-15, X1). 그 전: 없음 (낮음). 새 연결에서는 Swing이 이 방식을 목록에서 뺀다(`ConnectionAuthModels.java` 클래스 주석) |
 | model.ai `utils/AIUtils.java`:342 | `UIServiceSQL.confirmQueryExecution` | ui.editors.sql `UIServiceSQLImpl` | `SwingSqlService` (2026-11-07, `ui.swing/plugin.xml`:34, `confirmQueryExecution`만) | `confirmAction`으로 대신 물음(SQL 미리 보기 없음) | 있음 (C-58: 확인 창에 SQL을 보임). 조사 당시: 일부 (낮음) |
 | model `impl/auth/SessionContextImpl.java`:60 | `SMSessionProviderService` | SWT도 등록 없음 | 없음 | 변화 없음 | 해당 없음 |
 
@@ -79,7 +79,7 @@
 | `DesktopPlatform.dispose`의 `setHeadlessMode(true)` | 종료 중 UI 질문을 막음 | 없음 | 일부, 낮음(종료 중 모델이 대화상자를 띄울 수 있음, 실행 확인 안 함) |
 | 알림 처리기(`ChromiteNotifications.setHandler`) | `CoreApplicationActivator` | `SwingModelNotifications`(`ChromiteSwingApplication.start`) | 있음 (S7 수정함. 조사 당시: 조용히 끊김) |
 | 절전 감지 | `ApplicationWorkbenchAdvisor` | `ChromiteSwingApplication`(:339-353, JDK 절전 알림 → `toggleSleepMode`, macOS만, 2026-11-08) | 있음 (S8 수정함). 조사 당시: 조용히 끊김 |
-| Eclipse 프록시 서비스 활성화 | `ApplicationWorkbenchAdvisor.activateProxyService`:626-643 | 없음 | 없음 (낮음) |
+| Eclipse 프록시 서비스 활성화 | `ApplicationWorkbenchAdvisor.activateProxyService`:626-643 | 없음 | 의도적 제외 (2026-12-15, X16). 그 전: 없음 (낮음) |
 | 연결 감시 Job(`DataSourceMonitorJob`) 시작 | 워크벤치 창 advisor | `platform.postInitialize()`(`ChromiteSwingApplication.java` start) | 있음 (S1·S2 수정함) |
 | 디버그 로그 | `initDebugWriter` | 같은 방식(`ChromiteSwingApplication.initDebugWriter`) | 있음 |
 
@@ -93,30 +93,30 @@
 | A-C2 | 열린 트랜잭션 표시(문장 수·경과 시간 도구 막대) | `TransactionMonitorToolbar` | **있음** (2026-11-07, #97, [idle-transactions.md](../idle-transactions.md): 쿼리 창 상태 줄의 열린 트랜잭션 칸(경과 시간, 문장 수), 누르면 커밋·롤백·트랜잭션 로그). 조사 당시: 없음 | Swing은 커밋 방식(자동/수동)만 보여 준다(swing-frontend.md "자동 커밋 상태", `QueryStatusLine`). 보류 문장 수·시간 없음 | 높음 | 잠금을 오래 쥐고 있는지 알 수 없다 |
 | A-C3 | 보류 중 트랜잭션 창(모든 연결의 커밋 안 한 문장, 거기서 커밋·롤백) | `PendingTransactionsDialog`, `DataSourcePendingTransactionsHandler` | **있음** (2026-11-07, [transactions.md](../transactions.md) "열린 트랜잭션 목록": Tools &gt; Open Transactions…, 연결·DB·세션·시작·문장 수·유휴, 고른 행 커밋·롤백. "Show all connections"는 없음). 조사 당시: 없음 | Swing 검색 0(`QMTransactionState`, `getTransactionState` 0). 지시서의 예와 같음 | 높음 | |
 | A-C4 | 트랜잭션 로그(현재 트랜잭션의 문장 목록) | `TransactionLogDialog`, `TransactionInfoDialog`, `DataSourceTransactionLogHandler` | **있음** (2026-11-07, [transactions.md](../transactions.md) "트랜잭션 로그": Query 메뉴·상태 줄·목록에서 열고 현재 트랜잭션의 시각·종류·SQL·시간·행·결과. 지난 트랜잭션 보이기는 2026-11-08 더함([connection-lifecycle.md](../connection-lifecycle.md) "트랜잭션 로그의 지난 트랜잭션")). 조사 당시: 없음 | Swing 검색 0 | 중간 | |
-| A-C5 | 자동 커밋 전환, 격리 수준, 스마트 커밋 메뉴 | `DataSourceAutoCommitHandler`, `DataSourceTransactionModeContributor` | 일부 | 자동 커밋: 상태 표시 + 연결 편집으로 안내, 열린 세션에 적용(swing-frontend.md "자동 커밋 상태", 사용자 결정 "상태표시줄에서 바꾸면 안된다"). 2026-11-08 다시 확인: 격리 수준은 연결 대화상자의 기본값(`ConnectionSettingsPanel.java`:883, 1236), 스마트 커밋은 Options &gt; Connection Types(`ConnectionTypesPage.java`:101, `SmartCommit.java`). 실행 중 세션에서 메뉴로 바꾸기는 없음(B-S18·S19). 2026-11-08: 자동/수동 커밋은 Query &gt; Auto-Commit과 SQL Editor 도구 막대로 바꿈(B-S18, [transactions.md](../transactions.md) "커밋 방식 전환"), 격리 수준(B-S19)은 여전히 없음 | 중간 | 자동 커밋을 상태 줄에서 바꾸지 않는 것은 의도한 것 |
+| A-C5 | 자동 커밋 전환, 격리 수준, 스마트 커밋 메뉴 | `DataSourceAutoCommitHandler`, `DataSourceTransactionModeContributor` | 일부 | 자동 커밋: 상태 표시 + 연결 편집으로 안내, 열린 세션에 적용(swing-frontend.md "자동 커밋 상태", 사용자 결정 "상태표시줄에서 바꾸면 안된다"). 2026-11-08 다시 확인: 격리 수준은 연결 대화상자의 기본값(`ConnectionSettingsPanel.java`:883, 1236), 스마트 커밋은 Options &gt; Connection Types(`ConnectionTypesPage.java`:101, `SmartCommit.java`). 실행 중 세션에서 메뉴로 바꾸기는 없음(B-S18·S19). 2026-11-08: 자동/수동 커밋은 Query &gt; Auto-Commit과 SQL Editor 도구 막대로 바꿈(B-S18, [transactions.md](../transactions.md) "커밋 방식 전환"), 격리 수준(B-S19)은 여전히 없음 | 중간 | 자동 커밋을 상태 줄에서 바꾸지 않는 것은 의도한 것. 결정 2026-12-15(D1): 만든다 P29 |
 | A-C6 | Query Manager 보기(모든 실행 기록, 필터, 지우기) | `views/qm/QueryManagerView` 외 | 있음 (2026-11-08, `chromite/query-manager-view`, [swing-query-manager.md](../swing-query-manager.md): View &gt; Query Manager 도구 창 `QueryManagerPanel`. 쿼리 관리자 기록 전체(내부·메타데이터 쿼리, 커밋·롤백, 연결), 연결·종류·글자 필터, 문장 복사·쿼리 창에서 열기(실행 안 함)·트랜잭션 보기, 지우기. 종류 필터는 SWT처럼 `qm.objectTypes`·`qm.queryTypes`. PostgreSQL·SQL Server에서 한국어·영어로 실행 확인). 조사 당시: 일부 | Swing `QueryHistory`(편집기 문장만, 클래스 주석). [swt-removal.md](../swt-removal.md):112 | 중간 | 조사 당시: 트랜잭션 경계·메타데이터 쿼리는 안 보였다. SWT의 이벤트 상세 창 대신 오른쪽 미리 보기. 2026-12-15 열 머리글 정렬과 목록에서 빼기(Delete, 실행 중·열린 트랜잭션의 행은 빼지 않음)가 생김(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](../swing-query-manager.md) "정렬과 목록에서 빼기"). 남은 것: 모든 칸 복사 |
 | A-C7 | 연결 끊기 변형(모두 끊기, 다른 연결 끊기, 프로젝트·폴더 단위 끊기) | `DataSourceDisconnectAllHandler`, `…OtherHandler`, `…ProjectHandler`, `FolderDisconnectHandler` | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "여러 연결 끊기": Registered Servers의 다른 연결 끊기·모두 연결 끊기·그룹 연결 끊기, 열린 트랜잭션은 한 질문). 조사 당시: 없음 | Swing 연결 명령은 하나씩만(`ConnectionCommands`) | 낮음 | |
 | A-C8 | 연결 무효화·다시 연결(세션 유지 재연결) | `DataSourceInvalidateHandler` | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "무효화·다시 연결": Object Explorer 무효화/다시 연결, 같은 터널의 연결까지 열린 트랜잭션을 먼저 물음. 기존 다시 연결의 무확인 롤백은 #97에서 고침). 조사 당시: 일부 | Swing "다시 연결"은 끊고 다시 연결(`ConnectionCommands.java`:122-128) → S3의 무확인 롤백 | 중간 | |
-| A-C9 | 읽기 전용 전환(도구 막대) | `DataSourceReadonlyHandler` | 일부 | 연결 설정 체크 상자(`ConnectionSettingsPanel.java`:887) | 낮음 | |
-| A-C10 | 서버 출력 보기(Oracle DBMS_OUTPUT 등) | `views/DatabaseOutputView` | 일부 (2026-11-07 쿼리 창 출력은 고침) | 쿼리 창이 문장마다 `DBCServerOutputReader`로 읽어 Messages 탭에 씀(`SqlEditorPanel.readServerOutput`, [swing-server-output.md](../swing-server-output.md)). 별도 Output 보기는 없음 | 중간 | 출력은 SQL Server PRINT·PostgreSQL NOTICE와 같은 Messages 탭에 차례대로 나온다 |
-| A-C11 | 셸 프로세스 보기(연결 이벤트 명령 출력, 중지) | `views/process/ShellProcessView` | 없음 | Swing 검색 0 | 낮음 | |
-| A-C12 | 북마크 | `resources/bookmarks/*` | 없음 | swt-removal.md:108(프로젝트·자원 탐색기) | 낮음 | |
-| A-C13 | 프로젝트 패널·자원 처리기(스크립트 폴더, 바로 가기) | `controls/ProjectsPanel`, `resources/*Handler*` | 일부(2026-11-08. 조사 당시: 없음) | Scripts 도구 창(`ScriptsPanel`, 스크립트 폴더), swt-removal.md:108 | 중간 | 바로 가기·다른 자원 처리기는 없음. 2026-12-15 스크립트·폴더를 파일 관리자에서 보기(Open Containing Folder, 앱 변경 366, 영역 C의 C-22가 주인 행). [swing-scripts-explorer.md](../swing-scripts-explorer.md) |
+| A-C9 | 읽기 전용 전환(도구 막대) | `DataSourceReadonlyHandler` | 일부 | 연결 설정 체크 상자(`ConnectionSettingsPanel.java`:887) | 낮음 | 결정 2026-12-15(D2): 만든다 P30 |
+| A-C10 | 서버 출력 보기(Oracle DBMS_OUTPUT 등) | `views/DatabaseOutputView` | 의도적 제외 (2026-12-15, X13: 따로 된 Output 보기). 그 전: 일부 (2026-11-07 쿼리 창 출력은 고침) | 쿼리 창이 문장마다 `DBCServerOutputReader`로 읽어 Messages 탭에 씀(`SqlEditorPanel.readServerOutput`, [swing-server-output.md](../swing-server-output.md)). 별도 Output 보기는 없음 | 중간 | 출력은 SQL Server PRINT·PostgreSQL NOTICE와 같은 Messages 탭에 차례대로 나온다 |
+| A-C11 | 셸 프로세스 보기(연결 이벤트 명령 출력, 중지) | `views/process/ShellProcessView` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D19): 보류 |
+| A-C12 | 북마크 | `resources/bookmarks/*` | 없음 | swt-removal.md:108(프로젝트·자원 탐색기) | 낮음 | 결정 2026-12-15(D40): 보류 |
+| A-C13 | 프로젝트 패널·자원 처리기(스크립트 폴더, 바로 가기) | `controls/ProjectsPanel`, `resources/*Handler*` | 의도적 제외 (2026-12-15, X41: 바로 가기(파일·폴더 링크), 파일 시스템 탐색기, 새 파일. 파일 관리자에서 보기는 P23(#560)으로 있음). 그 전: 일부(2026-11-08. 조사 당시: 없음) | Scripts 도구 창(`ScriptsPanel`, 스크립트 폴더), swt-removal.md:108 | 중간 | 바로 가기·다른 자원 처리기는 없음. 2026-12-15 스크립트·폴더를 파일 관리자에서 보기(Open Containing Folder, 앱 변경 366, 영역 C의 C-22가 주인 행). [swing-scripts-explorer.md](../swing-scripts-explorer.md) |
 | A-C14 | 설정·프로젝트·스크립트 내보내기/가져오기 마법사 | `tools/configuration`, `tools/project`, `tools/scripts` | **있음** (2026-11-08. 2026-11-07 연결만 일부. 조사 당시: 없음) | File > Export Settings / Import Settings / Undo Settings Import(`SettingsTransferCommands`, 모델 `SettingsTransfer`·`SettingsBackup`, [settings-transfer.md](../settings-transfer.md)): 옵션 설정 값·SQL 템플릿·연결 유형·데이터 형식, 드라이버 설정, 쿼리 라이브러리(내 쿼리), 스크립트와 연결 묶기, 연결(#108 암호화 파일, [connection-transfer.md](../connection-transfer.md)). 미리 보기, 충돌마다 건너뛰기·바꾸기·둘 다 두기, 가져오기 전 백업과 되돌리기 | 중간 | SWT와 다른 점: 프로젝트를 새로 만들지 않고 합침, 드라이버 jar는 넣지 않음([driver-offline-bundle.md](../driver-offline-bundle.md)), 스크립트 폴더 밖의 프로젝트 자원·Maven 저장소 목록·공유 쿼리 라이브러리 루트는 옮기지 않음 |
 | A-C15 | 연결 끊김 시 다시 연결 대화상자, 드라이버 설정 오류 안내, 드라이버 라이선스 오류 | `DesktopUI.showDatabaseError` | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "연결 끊김·드라이버 오류 대화상자"). 조사 당시: 일부 | §3 | 중간 | 모델의 자동 복구(`execute.recover.*`)는 남아 있음 |
 | A-C16 | 인증 방식 자격 증명 대화상자 | `DesktopUI.promptAuthModelCredentials` | 있음 (2026-11-07 수정함. 조사 당시: 조용히 끊김) | S5, [swing-auth-prompts.md](../swing-auth-prompts.md) | 높음 | |
 | A-C17 | 셸 명령 승인 | `UIServiceShellCommandsImpl` | 있음 (2026-11-07 수정. 조사 당시: 조용히 끊김) | S4, `SwingShellCommandsService` | 높음 | [shell-command-approval.md](../shell-command-approval.md) |
 | A-C18 | H2 초기화 스크립트 승인 | `UIServiceConnectionInitImpl` | 있음 (2026-11-08 수정. 조사 당시: 조용히 끊김) | S10 | 낮음 | |
-| A-C19 | 브라우저·코드 인증 팝업 | `UIServiceAuthImpl` | 없음 | §2 | 낮음 | |
+| A-C19 | 브라우저·코드 인증 팝업 | `UIServiceAuthImpl` | 의도적 제외 (2026-12-15, X1: ClickHouse Cloud SSO·OIDC). 그 전: 없음 | §2 | 낮음 | |
 | A-C20 | 연결 서비스(연결 Job, 확인) | `UIServiceConnectionsImpl` | **있음** (2026-11-08 다시 확인: `UIServiceConnections`를 부르는 곳이 남은 번들에 없음(인터페이스 model `runtime/ui/UIServiceConnections.java`:35뿐). 끊기 전 질문은 `ConnectionCommands.java`:212의 `ExitTransactionCheck.confirmDisconnect`, 유휴 트랜잭션은 `SwingIdleTransactionService`, 연결 끊김 질문은 `DatabaseErrorDialogs.showConnectionLost`). 조사 당시: 일부 | `SwingConnectionService`는 `DBServiceConnections`만. `UIServiceConnections`(트랜잭션 확인, 다시 연결 질문) 없음. 트랜잭션 확인은 `ExitTransactionCheck`(S3)와 `SwingIdleTransactionService`(S1)가 대신함(#97) | 높음 | S1, S3 |
 | A-C21 | 드라이버 내려받기 확인 | `UIServiceDriversImpl` | 있음 | `SwingDriversService` | - | |
 | A-C22 | 오래 걸린 작업 알림 | `UIServiceSystemAgentImpl` | 있음 | `SwingSystemAgent` | - | 트레이 대신 알림 창 |
-| A-C23 | 상태 줄 breadcrumbs | `controls/BreadcrumbTrim` | 일부 | `QueryStatusLine`(서버·사용자·DB/스키마) | 낮음 | |
-| A-C24 | EULA 대화상자 | `ui/eula/*` | 없음 | Swing 검색 0 | 낮음 | |
-| A-C25 | 내장 브라우저 보기 | `views/BaseBrowserView`, `SWTBrowserRegistry` | 없음 | Swing은 시스템 브라우저(`SwingPlatformUI.executeShellProgram`) | 낮음 | |
-| A-C26 | 도구 막대 사용자 지정, 접근성(화면 판독기) | `PrefPageToolbarCustomization`, `PrefPageAccessibility` | 없음 | Swing 검색 0 | 낮음 | |
-| A-C27 | 확인 질문 "다시 묻지 않음" 관리(종료·드라이버 내려받기·테스트 연결 저장) | `com.seizia.chromite.confirmations`, `PrefPageConfirmations` | **일부** (2026-11-08 다시 확인: 위험한 문·DROP 확인 두 개는 Options에서 끔·켬(`OptionsDialog.java`:205-208, 564-568, `SqlExecutionSafety.java`:85-90, 같은 `confirm.*` 키). 끝내기·드라이버 내려받기·테스트 연결 저장의 "다시 묻지 않음"과 관리 화면은 없음). 조사 당시: 없음 | Swing 확인 대화상자에 기억 기능·관리 화면 없음 | 낮음 | |
-| A-C28 | Eclipse 전역 프록시 자격 증명 | `UIServiceConnectionsImpl.getGlobalProxyConfiguration` | 없음 | §2 | 낮음 | |
+| A-C23 | 상태 줄 breadcrumbs | `controls/BreadcrumbTrim` | 의도적 제외 (2026-12-15, X14: 활성 연결·스키마 표시 막대). 그 전: 일부 | `QueryStatusLine`(서버·사용자·DB/스키마) | 낮음 | |
+| A-C24 | EULA 대화상자 | `ui/eula/*` | 의도적 제외 (2026-12-15, X49). 그 전: 없음 | Swing 검색 0 | 낮음 | |
+| A-C25 | 내장 브라우저 보기 | `views/BaseBrowserView`, `SWTBrowserRegistry` | 의도적 제외 (2026-12-15, X15). 그 전: 없음 | Swing은 시스템 브라우저(`SwingPlatformUI.executeShellProgram`) | 낮음 | |
+| A-C26 | 도구 막대 사용자 지정, 접근성(화면 판독기) | `PrefPageToolbarCustomization`, `PrefPageAccessibility` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D21): 도구 막대 사용자 지정은 만들지 않음 |
+| A-C27 | 확인 질문 "다시 묻지 않음" 관리(종료·드라이버 내려받기·테스트 연결 저장) | `com.seizia.chromite.confirmations`, `PrefPageConfirmations` | **일부** (2026-11-08 다시 확인: 위험한 문·DROP 확인 두 개는 Options에서 끔·켬(`OptionsDialog.java`:205-208, 564-568, `SqlExecutionSafety.java`:85-90, 같은 `confirm.*` 키). 끝내기·드라이버 내려받기·테스트 연결 저장의 "다시 묻지 않음"과 관리 화면은 없음). 조사 당시: 없음 | Swing 확인 대화상자에 기억 기능·관리 화면 없음 | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
+| A-C28 | Eclipse 전역 프록시 자격 증명 | `UIServiceConnectionsImpl.getGlobalProxyConfiguration` | 의도적 제외 (2026-12-15, X16). 그 전: 없음 | §2 | 낮음 | |
 
 ### 5.2 `ui` (공용 UI: 대화상자, 알림, 컨트롤)
 
@@ -127,11 +127,11 @@
 | A-U3 | 연결 끊김 대화상자 | `ConnectionLostDialog` | **있음** (2026-11-08, `DatabaseErrorDialogs.showConnectionLost`: 다시 연결 / 닫기, 다시 연결 실패면 연결 끊기 / 다시 시도 / 닫기). 조사 당시: 없음 | §3 | 중간 | A-C15와 같은 항목 |
 | A-U4 | 자격 증명·비밀번호 변경·텍스트 입력·라이선스 동의 대화상자 | `BaseAuthDialog`(ui.editors.connection), `PasswordChangeDialog`, `EditTextDialog`, `AcceptLicenseDialog` | 있음 | `SwingPlatformUI.java`:302-475 | - | |
 | A-U5 | 진행 대화상자 | `BaseProgressDialog` | 있음 | `ProgressDialog` | - | |
-| A-U6 | 알림 팝업(+데이터베이스 알림, 알림 소리) | `notifications/*`, `NotificationSound`, `BeepSoundProvider` | 일부 | `NotificationToast`(DBPPlatformUI 알림, 2026-11-07부터 모델 알림도 `SwingModelNotifications`로, S7). 소리 없음 | 중간 | |
-| A-U7 | 트레이 아이콘 알림 | `TrayIconHandler` | 일부 | `SwingSystemAgent` → 알림 창 | 낮음 | |
-| A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 일부 | `SwingPlatformUI.confirmAction`(토글 없음) | 낮음 | |
+| A-U6 | 알림 팝업(+데이터베이스 알림, 알림 소리) | `notifications/*`, `NotificationSound`, `BeepSoundProvider` | 일부 | `NotificationToast`(DBPPlatformUI 알림, 2026-11-07부터 모델 알림도 `SwingModelNotifications`로, S7). 소리 없음 | 중간 | 결정 2026-12-15(D10): 만든다 P34 |
+| A-U7 | 트레이 아이콘 알림 | `TrayIconHandler` | 의도적 제외 (2026-12-15, X17). 그 전: 일부 | `SwingSystemAgent` → 알림 창 | 낮음 | |
+| A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 일부 | `SwingPlatformUI.confirmAction`(토글 없음) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
 | A-U9 | 찾기·바꾸기, 자동 새로 고침, 속성 보기, 테마·글꼴 | `controls/findandreplace`, `controls/autorefresh`, `properties`, `css`, `UIFonts` | 있음 | `FindReplaceDialog`, `AutoRefreshBox`, `PropertiesPanel`, `ChromiteTheme`, `EditorFont`, `EditorColors` | - | 다른 영역에서 자세히 봄 |
-| A-U10 | OAuth 브라우저 팝업 | `ui/oauth` | 없음 | Swing 검색 0 | 낮음 | |
+| A-U10 | OAuth 브라우저 팝업 | `ui/oauth` | 의도적 제외 (2026-12-15, X1: ClickHouse Cloud SSO·OIDC). 그 전: 없음 | Swing 검색 0 | 낮음 | |
 | A-U11 | 화면 판독기 지원 | `screenreaders/*` | 일부 (2026-12-15 다시 확인. 조사 당시: 없음) | 내장 런타임에 Windows Java Access Bridge(`jdk.accessibility`, [runtime.md](../runtime.md):160)가 있고, 일부 아이콘 단추에 접근성 이름이 있음(`SqlEditorToolBar.java`:275, `AiAssistantPanel.java`:400-406, `QueryLibraryEditor.java`:722-723, `update/UpdateWindow.java`:367-389). 나머지 아이콘 단추는 이름이 없음([swing-frontend.md](../swing-frontend.md):4024-4025). SWT의 화면 판독기 고르기 설정(`ScreenReaderPreferences`, A-C26)은 없음 | 낮음 | 실제 낭독은 화면 판독기(NVDA 등)로만 확인할 수 있다 |
 
 ### 5.3 `ui.app.standalone` (SWT 제품 앱)
@@ -139,19 +139,19 @@
 | # | 기능 | SWT 출처 | 상태 | 근거 | 영향 | 메모 |
 |---|---|---|---|---|---|---|
 | A-S1 | 종료 때 저장 확인과 열린 트랜잭션 확인 | `ApplicationWorkbenchAdvisor.preShutdown`, `closeActiveTransactions` | 있음 | `MainFrame.java`:1160-1193, `ExitTransactionCheck` | - | macOS Cmd+Q는 S14 |
-| A-S2 | 종료 때 실행 중인 DB 작업 취소 확인, 종료 확인 질문 | `cancelRunningTasks`(547-571), `CONFIRM_EXIT`(489-500) | **일부** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "끝낼 때 실행 중인 작업": 실행 중인 Job·작업을 보이고 기다린 뒤 끝내기 / 멈추고 끝내기 / 취소(기본). 종료 확인 질문은 없음). 조사 당시: 없음 | Swing 종료 순서에 없음(`MainFrame.java`:1160-1193) | 낮음 | |
-| A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 없음 | swing-frontend.md:380(B단계 이후로 미룸), `ChromiteSwingApplication.java` lockWorkspace "Phase B" | 낮음 | |
-| A-S4 | 인스턴스 서버(두 번째 실행이 파일을 첫 창에 넘김) | `rpc/ChromiteInstanceServer` | 없음 | 두 번째 실행은 "작업 공간을 잠글 수 없음" 오류 | 낮음 | |
-| A-S5 | 명령줄 처리(SQL 번역, DB 정보, 프로젝트 연결·해제, 파일 열기 인수) | `ChromiteCommandLine`, `cli/*`(`plugin.xml`:487-501) | 없음 | swing-frontend.md:380 | 낮음 | |
-| A-S6 | 다시 시작할 때 설정·작업 공간 구성 초기화 | `ResetSettingsHandler`, `loadStartupActions` | 없음 | Swing 검색 0 | 낮음 | |
-| A-S7 | 진단 정보 수집(민감 정보 지움) | `CollectDiagnosticInfoHandler`, `DiagnosticInfoSanitizer` | 없음 | Swing 검색 0 | 낮음 | 지원 대응에 쓰던 기능 |
-| A-S8 | 기록 지우기(브라우저 쿠키 등) | `ClearHistoryHandler` | 없음 | Swing 검색 0 | 낮음 | |
+| A-S2 | 종료 때 실행 중인 DB 작업 취소 확인, 종료 확인 질문 | `cancelRunningTasks`(547-571), `CONFIRM_EXIT`(489-500) | **일부** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "끝낼 때 실행 중인 작업": 실행 중인 Job·작업을 보이고 기다린 뒤 끝내기 / 멈추고 끝내기 / 취소(기본). 종료 확인 질문은 없음). 조사 당시: 없음 | Swing 종료 순서에 없음(`MainFrame.java`:1160-1193) | 낮음 | 결정 2026-12-15(D9): 만든다 P33 |
+| A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 없음 | swing-frontend.md:380(B단계 이후로 미룸), `ChromiteSwingApplication.java` lockWorkspace "Phase B" | 낮음 | 결정 2026-12-15(D11): 만든다 P35 |
+| A-S4 | 인스턴스 서버(두 번째 실행이 파일을 첫 창에 넘김) | `rpc/ChromiteInstanceServer` | 없음 | 두 번째 실행은 "작업 공간을 잠글 수 없음" 오류 | 낮음 | 결정 2026-12-15(D12): 만든다 P36 |
+| A-S5 | 명령줄 처리(SQL 번역, DB 정보, 프로젝트 연결·해제, 파일 열기 인수) | `ChromiteCommandLine`, `cli/*`(`plugin.xml`:487-501) | 없음 | swing-frontend.md:380 | 낮음 | 결정 2026-12-15(D13): 만든다 P36(파일 열기, 파일 연결). 명령줄 명령은 보류 |
+| A-S6 | 다시 시작할 때 설정·작업 공간 구성 초기화 | `ResetSettingsHandler`, `loadStartupActions` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D17): 만든다 P38 |
+| A-S7 | 진단 정보 수집(민감 정보 지움) | `CollectDiagnosticInfoHandler`, `DiagnosticInfoSanitizer` | 없음 | Swing 검색 0 | 낮음 | 지원 대응에 쓰던 기능. 결정 2026-12-15(D16): 만든다 P38 |
+| A-S8 | 기록 지우기(브라우저 쿠키 등) | `ClearHistoryHandler` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D18): 만든다 P38 |
 | A-S9 | About | `about/*` | 있음 | `AboutDialog` | - | |
 | A-S10 | 업데이트 확인·설치 | `update/*` | 있음 | Chromite 자동 업데이트([auto-update.md](../auto-update.md)), `UpdateUi` | - | dbeaver.io 확인은 브랜딩 규칙으로 쓰지 않음 |
-| A-S11 | 오늘의 팁 | `tipoftheday/*` | 없음 | Swing 검색 0. [commercial-upsell.md](../commercial-upsell.md):28-36은 상용 홍보 팁만 지운 것 | 낮음 | |
-| A-S12 | 도움말(위키 도움말, 가벼운 도움말 보기) | `help/GitHubWikiHelpUI`, `LightweightHelpView` | 없음 | Help 메뉴는 About뿐 | 낮음 | |
+| A-S11 | 오늘의 팁 | `tipoftheday/*` | 의도적 제외 (2026-12-15, X54). 그 전: 없음 | Swing 검색 0. [commercial-upsell.md](../commercial-upsell.md):28-36은 상용 홍보 팁만 지운 것 | 낮음 | |
+| A-S12 | 도움말(위키 도움말, 가벼운 도움말 보기) | `help/GitHubWikiHelpUI`, `LightweightHelpView` | 의도적 제외 (2026-12-15, X55). 그 전: 없음 | Help 메뉴는 About뿐 | 낮음 | |
 | A-S13 | 파일 열기, 최근 파일 | `OpenLocalFileActionExt` | 있음 | File > Open File, Recent Files(`RecentFiles`) | - | |
-| A-S14 | 비상 종료, 창 최소화 명령 | `EmergentExitAction`, `MinimizeWindowHandler` | 없음 | | 낮음 | |
+| A-S14 | 비상 종료, 창 최소화 명령 | `EmergentExitAction`, `MinimizeWindowHandler` | 의도적 제외 (2026-12-15, X18). 그 전: 없음 | | 낮음 | |
 | A-S15 | 스플래시 | `ChromiteSplashHandler` | 있음(2026-11-08, `chromite/startup-splash`. 조사 당시: 없음) | 런처 시작 화면(`-showsplash com.seizia.chromite.splash`, JVM 전)을 Swing `StartupSplash`가 이어받아 버전과 "Loading…"을 보이고, 메인 창이나 시작 대화상자가 열리면 닫힘. macOS는 2026-11-15부터 런처 시작 화면 하나가 첫 창까지 남음(글자 없음, 앱 변경 #52). 조사 당시: swt-removal.md:69(SWT 스플래시 생성 삭제) | - | 진행 막대는 없음(상태 줄 한 줄). [branding.md](../branding.md) "시작 화면" |
 | A-S16 | 절전 감지, Windows 인증서 저장소, 시간대, IP 스택, 프록시 서비스, 알림 처리기 | `ApplicationWorkbenchAdvisor`, `ChromiteApplication`, `CoreApplicationActivator` | 일부 (2026-11-08 다시 확인: S6·S7·S8·S12·S13 수정함(`ChromiteSwingApplication.java`:167, 179, 297, 339-353). Eclipse 프록시 서비스만 남음(A-C28)). 조사 당시: 조용히 끊김 | S6, S7, S8, S12, S13, A-C28 | (각 항목) | |
 | A-S17 | 편집기 다시 열기(다시 시작 뒤), 연결 끊을 때 편집기 유지 | `PrefPageDatabaseEditors` 키 | 있음(2026-11-08. 조사 당시: 없음) | 쿼리 창 자동 저장·복원(`QueryWindowRecovery`): 시작할 때 한 번 묻고(Restore가 기본) 연결하지 않고 엶. 연결을 끊어도 쿼리 창은 닫히지 않음(`MainFrame`은 탭 닫기에서만 창을 뺌). 조사 당시: Swing에 쿼리 창 복원 없음 | - | 켜고 끄는 설정은 없음(매번 묻고, Discard로 버림). [swing-query-window-recovery.md](../swing-query-window-recovery.md) |
@@ -160,15 +160,15 @@
 
 | # | 기능 | SWT 출처 | 상태 | 근거 | 영향 | 메모 |
 |---|---|---|---|---|---|---|
-| A-X1 | 첫 실행 제품 구성 마법사(모양, 기능 켜기, 마지막 단계) | `ui.app.config` `ProductConfigWizard` | 없음 | Swing 검색 0 | 낮음 | |
+| A-X1 | 첫 실행 제품 구성 마법사(모양, 기능 켜기, 마지막 단계) | `ui.app.config` `ProductConfigWizard` | 의도적 제외 (2026-12-15, X19). 그 전: 없음 | Swing 검색 0 | 낮음 | |
 | A-X2 | 마법사의 "Data collection" 페이지(사용 통계) | `ui.statistics`(마법사 확장) | 의도적 제외 | [telemetry.md](../telemetry.md):27, 146 | - | |
-| A-X3 | 샘플 데이터베이스 만들기 | `ui.config.sample` | 없음 | Swing 검색 0 | 낮음 | |
+| A-X3 | 샘플 데이터베이스 만들기 | `ui.config.sample` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D15): 보류 |
 | A-X4 | 다른 도구 설정 가져오기(DbVisualizer, Navicat, SQuirreL, DataGrip, pgAdmin, SQL Workbench/J, 사용자 정의) | `ui.config.migration` | 일부 (2026-11-08, File > Import Connections > From Another Tool…: Oracle SQL Developer, Toad, CSV(사용자 정의를 대신함), Chromite 파일과 같은 미리 보기·충돌 화면. 조사 당시: 없음) | [connection-transfer.md](../connection-transfer.md) "다른 도구에서 가져오기". 읽는 코드가 모두 UI 번들에 있어 SWT와 함께 없어졌으므로 모델(`registry`, `ext.oracle`)로 옮김. DbVisualizer, Navicat, SQuirreL, DataGrip, pgAdmin, SQL Workbench/J는 남음 | 중간 | 다른 도구에서 옮겨 오는 사용자 |
 | A-X5 | 사용자 정의 런처 | `launcher` | 의도적 제외 | swt-removal.md:53 "Swing 제품은 기본 `org.eclipse.equinox.launcher`를 쓴다" | - | |
-| A-X6 | macOS 메뉴 통합, 마우스 휠 설정 | `ui.swt.macos` `CocoaUIService`, `PrefPageMouseConfigurator` | **일부** (2026-11-08 다시 확인: 메뉴 통합은 S14로 수정함(`ChromiteSwingApplication.java`:318-360, `MacOSAppMenu.java`), 2026-11-08 macOS CI에서 실행 확인(S14). 마우스 휠 설정은 없음). 조사 당시: 없음 | S14 | 높음(Cmd+Q) / 낮음(마우스) | |
+| A-X6 | macOS 메뉴 통합, 마우스 휠 설정 | `ui.swt.macos` `CocoaUIService`, `PrefPageMouseConfigurator` | 의도적 제외 (2026-12-15, X2: 마우스 휠 설정. 메뉴 통합은 S14로 있음). 그 전: **일부** (2026-11-08 다시 확인: 메뉴 통합은 S14로 수정함(`ChromiteSwingApplication.java`:318-360, `MacOSAppMenu.java`), 2026-11-08 macOS CI에서 실행 확인(S14). 마우스 휠 설정은 없음). 조사 당시: 없음 | S14 | 높음(Cmd+Q) / 낮음(마우스) | |
 | A-X7 | 내장 브라우저 도우미, Windows 창 테마 | `ui.swt.windows`, `ui.swt.macos` `ChromiteBrowserHelper`, `SWTThemeUtils` | 해당 없음 | SWT 위젯 전용. Swing은 FlatLaf | - | 사용자 기능 없음 |
 | A-X8 | 폼 빌더 | `ui.forms` | 해당 없음 | 내부 도구(사용자 기능 없음) | - | 표에서 셈하지 않음 |
-| A-P1 | SWT에서 바꾼 전역 설정 값 | `core` 설정 노드 `com.seizia.chromite.core.prefs` | 일부 | 모델 설정의 주 번들이 SWT `core`(`ChromiteActivator.java`:71)에서 `ui.swing`(`ChromiteSwingActivator.java`:65)으로 바뀜. [swing-frontend.md](../swing-frontend.md):382 "공유되지 않았다". 연결별 설정(`data-sources.json`)은 그대로 | 중간 | SWT에서 정한 트랜잭션 자동 종료, 시간 제한, 결과 최대 행 수 같은 전역 값은 Swing에서 기본값으로 돌아간다 |
+| A-P1 | SWT에서 바꾼 전역 설정 값 | `core` 설정 노드 `com.seizia.chromite.core.prefs` | 의도적 제외 (2026-12-15, X48). 그 전: 일부 | 모델 설정의 주 번들이 SWT `core`(`ChromiteActivator.java`:71)에서 `ui.swing`(`ChromiteSwingActivator.java`:65)으로 바뀜. [swing-frontend.md](../swing-frontend.md):382 "공유되지 않았다". 연결별 설정(`data-sources.json`)은 그대로 | 중간 | SWT에서 정한 트랜잭션 자동 종료, 시간 제한, 결과 최대 행 수 같은 전역 값은 Swing에서 기본값으로 돌아간다 |
 
 ## 6. SWT 환경설정 페이지 전수와 Swing 노출
 
@@ -184,16 +184,16 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | 페이지 (id 끝부분) | SWT 번들 / 클래스 | 연결별 | 노출한 키 | Swing | 영향 |
 |---|---|---|---|---|---|
 | General (`general`) | core `PrefPageGeneral` | | `ui.auto.update.check`, `java.client.timezone` | 있음: 업데이트는 Options > Updates(자체 저장). 시간대는 2026-11-08 Options > Connections(키, [swing-options.md](../swing-options.md))와 시작할 때 적용(S12) | 낮음 |
-| User Interface (`main`) | core `PrefPageDatabaseUserInterface` | | `ui.use.redirect.auth`, `ui.statusBar.show.statusLine`, `ui.statusBar.show.breadcrumbs`, `ui.showZoomRestartPrompt`, Colors and Fonts 링크 | 없음(같은 키). 테마·글꼴은 Swing 자체 Options | 낮음 |
-| Editors (`editors`) | core `PrefPageDatabaseEditors` | | `ui.editors.reopen-after-restart`, `ui.editors.keep-editors-on-disconnect`, `ui.editors.disconnect-on-editors-close`, `navigator.refresh.editor.open`, `navigator.editor.full-name`, `navigator.editor.show.preview`, `navigator.sync.editor.datasource` | 일부(2026-11-08: `navigator.sync.editor.datasource`는 Object Explorer의 편집기와 연결 토글(`ExplorerPreferences.java`:44, `ObjectExplorerPanel.java`:773). 나머지 6키는 없음). 조사 당시: 없음 | 낮음 |
+| User Interface (`main`) | core `PrefPageDatabaseUserInterface` | | `ui.use.redirect.auth`, `ui.statusBar.show.statusLine`, `ui.statusBar.show.breadcrumbs`, `ui.showZoomRestartPrompt`, Colors and Fonts 링크 | 없음(같은 키). 테마·글꼴은 Swing 자체 Options. 제외 2026-12-15(X20): 남은 키 | 낮음 |
+| Editors (`editors`) | core `PrefPageDatabaseEditors` | | `ui.editors.reopen-after-restart`, `ui.editors.keep-editors-on-disconnect`, `ui.editors.disconnect-on-editors-close`, `navigator.refresh.editor.open`, `navigator.editor.full-name`, `navigator.editor.show.preview`, `navigator.sync.editor.datasource` | 일부(2026-11-08: `navigator.sync.editor.datasource`는 Object Explorer의 편집기와 연결 토글(`ExplorerPreferences.java`:44, `ObjectExplorerPanel.java`:773). 나머지 6키는 없음). 조사 당시: 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
 | Query Manager (`misc.qm`, 연결별 `main.qm`) | core `PrefPageQueryManager` | ✓ | `qm.maxEntries`, `qm.storeLogs`, `qm.historyDays`, `qm.objectTypes`, `qm.queryTypes`, `qm.logDirectory` | 있음(2026-11-08, Options > Logs 5키, [swing-options.md](../swing-options.md)). `qm.maxEntries`는 효과 없음. 조사 당시: 없음 | 중간 |
 | Toolbar Customization | core | ✓ | 도구 막대 항목 표시 | 없음 | 낮음 |
-| Accessibility | core | | `screen.reader.accessibility`, `screen.reader.force.focus` | 없음 | 낮음 |
+| Accessibility | core | | `screen.reader.accessibility`, `screen.reader.force.focus` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
 | Errors and Timeouts (`main.errorHandle`) | ui.editors.connection `PrefPageErrorHandle` | ✓ | `connection.open.timeout`, `connection.close.timeout`, `connection.validation.timeout`, `query.rollback-on-error`, `execute.recover.enabled`, `execute.recover.retryCount`, `execute.cancel.checkTimeout` | 있음(2026-11-08, Options > Errors and Timeouts와 연결별 값, [swing-options.md](../swing-options.md)): 시간 제한 3, 자동 복구 2. 오류 때 롤백·세션 단위 취소는 트랜잭션 안전 규칙으로 두지 않음. 2026-11-08 `chromite/safety-defaults`: 모델도 두 키를 읽지 않고 남은 값은 시작할 때 지움. 조사 당시: 없음(모델 기본값으로만 동작) | 중간 |
-| Error Logs (`main.errorLogs`) | core `PrefPageErrorLogs` | | `logs.debug.enabled`, `logs.debug.location`, `logs.files.output.maxSize`, `logs.files.output.maxCount` | 일부(2026-11-08, Options > Logs: 크기·개수, 바로 적용, [swing-options.md](../swing-options.md)). 위치·켜기 키는 효과 없음(Swing은 항상 `.metadata/chromite-debug.log`) | 낮음 |
+| Error Logs (`main.errorLogs`) | core `PrefPageErrorLogs` | | `logs.debug.enabled`, `logs.debug.location`, `logs.files.output.maxSize`, `logs.files.output.maxCount` | 일부(2026-11-08, Options > Logs: 크기·개수, 바로 적용, [swing-options.md](../swing-options.md)). 위치·켜기 키는 효과 없음(Swing은 항상 `.metadata/chromite-debug.log`). 제외 2026-12-15(X20): 남은 키 | 낮음 |
 | Connections (`main.connections`) | core `PrefPageConnectionsGeneral` | ✓ | `navigator.settings.default.connectionPattern`, `connection.closeOnSleep`, `connection.shellAuthModelEnabled`, `connection.sanitizeDriverProperties`, `connections.useWinTrustStoreType` | 일부(2026-11-08, Options > Connections 2키, [swing-options.md](../swing-options.md)). 셸 명령 인증 허용은 Swing 연결 대화상자가 그 방식을 고를 수 없어 효과 없음, 연결 이름 패턴은 읽는 곳 없음. 절전 때 닫기는 2026-11-08 S8로 경로가 생겼지만(`ChromiteSwingApplication.java`:340) 바꿀 화면은 없음. 조사 당시: 없음 | 중간 |
 | Client Identification (`client.connections`) | ui.editors.connection `PrefPageConnectionClient` | | `database.meta.client.name.disable`, `database.meta.client.name.override`, `database.meta.client.name.value`, `database.connect.processEnvVars` | 있음(2026-11-08, Options > Client Identification과 연결별 값, [swing-options.md](../swing-options.md)). 조사 당시: 없음 | 낮음 |
-| Transactions (`main.transactions`) | ui.editors.connection `PrefPageTransactions` | ✓ | `transaction.smart.commit`, `transaction.smart.commit.recover`, `transaction.auto.close.enabled`, `transaction.auto.close.ttl`, `transaction.show.notifications`, `transaction.ddl.behavior` | 일부(2026-11-08 다시 확인: 스마트 커밋·되돌리기 키는 쿼리 창이 읽음(`SmartCommit.java`:79-93, 연결의 값, 없으면 연결 유형). 전역 Transactions 화면은 없고 같은 기능은 연결 유형 편집(Options > Connection Types)과 연결 대화상자(자동 커밋, 격리 수준, 유휴 트랜잭션 알림)에 있음. 자동 종료 키는 #97에서 지움, 알림·DDL 키는 읽는 곳 없음). 2026-11-07: 해당 키 효과 없음([swing-options.md](../swing-options.md)). 조사 당시: 없음 | 높음 |
+| Transactions (`main.transactions`) | ui.editors.connection `PrefPageTransactions` | ✓ | `transaction.smart.commit`, `transaction.smart.commit.recover`, `transaction.auto.close.enabled`, `transaction.auto.close.ttl`, `transaction.show.notifications`, `transaction.ddl.behavior` | 일부(2026-11-08 다시 확인: 스마트 커밋·되돌리기 키는 쿼리 창이 읽음(`SmartCommit.java`:79-93, 연결의 값, 없으면 연결 유형). 전역 Transactions 화면은 없고 같은 기능은 연결 유형 편집(Options > Connection Types)과 연결 대화상자(자동 커밋, 격리 수준, 유휴 트랜잭션 알림)에 있음. 자동 종료 키는 #97에서 지움, 알림·DDL 키는 읽는 곳 없음). 2026-11-07: 해당 키 효과 없음([swing-options.md](../swing-options.md)). 조사 당시: 없음. 결정 2026-12-15(D4): 만든다 P29(커밋·롤백 알림) | 높음 |
 | Metadata (`main.meta`) | ui.editors.connection `PrefPageMetaData` | ✓ | `database.meta.separate.connection`, `database.props.expensive`, `database.meta.casesensitive`, `database.meta.server.side.filters`, `database.meta.extra.ddl.info`, `database.meta.disableAdditionalRead` | 있음(2026-11-08, Options > Metadata와 연결별 값 5키, 별도 연결은 연결 대화상자, [swing-options.md](../swing-options.md)). 조사 당시: 없음(Swing은 두 키를 내부에서 읽기만) | 중간 |
 | Drivers (`drivers`) | ui.editors.connection `PrefPageDrivers` | | `ui.drivers.version.update`, `driver.selector.showCommercialDrivers`, `ui.proxy.host`, `ui.proxy.port`, `ui.proxy.user`(+비밀번호), `ui.drivers.home`, `ui.drivers.sources`, `ui.drivers.offline` | 있음(2026-11-08, Options > Drivers: 폴더, 파일 원본, 버전 갱신, 프록시. 프록시 사용자·비밀번호는 보안 저장소, [swing-options.md](../swing-options.md)). 오프라인 모드는 드라이버 관리자. 조사 당시: 오프라인 모드만 | 낮음 |
 | Maven (`drivers.maven`) | ui.editors.connection | | Maven 저장소 목록 | 있음(2026-11-08, Options > Drivers의 Maven 저장소: 사용 여부, 추가·편집·제거. 순서 바꾸기 없음, [swing-options.md](../swing-options.md)). 드라이버의 Maven 아티팩트 추가·편집은 드라이버 편집 창(B-C18). 조사 당시: 없음 | 낮음 |
@@ -202,9 +202,9 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Connection Types (`connectionTypes`) | ui.editors.connection `PrefPageConnectionTypes` | ✓ | 연결 종류 만들기·고치기(이름, 색, 자동 커밋, 실행 확인, 데이터 변경 확인, 스마트 커밋, 유휴 트랜잭션·연결 자동 종료) | 있음(2026-11-07, Options > Connection Types, [swing-options.md](../swing-options.md)). 2026-11-07에 뺀 스마트 커밋·되돌리기도 2026-11-08 더함(`ConnectionTypesPage.java`:101-102, [connection-lifecycle.md](../connection-lifecycle.md) "스마트 커밋"). 자동 커밋 변경은 열린 세션에 적용하며 커밋하지 않은 변경을 물음. 조사 당시: 일부(고르기만) | 중간 (운영 연결의 "실행 확인" 같은 안전 장치를 새로 정할 수 없음) |
 | Navigator (`navigator`, 연결별 `Database Navigator`) | ui.navigator `PrefPageDatabaseNavigator` | ✓ | `navigator.*` 25개(호스트 표시, 설명, 통계, 정렬, 자식 수, 드라이버별 묶기, 연결 시 펼치기, 필터 복원, 긴 목록 가져오기 크기, 더블클릭 동작 등) | 일부(2026-11-08, Options > Object Explorer: 정렬 3키, [swing-options.md](../swing-options.md)). 나머지는 Swing에서 읽는 곳 없음 | 낮음 (탐색기 영역에서 자세히) |
 | Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27). 조사 당시: 없음 | 낮음 |
-| Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 알림 창 키 4개는 Swing 알림 창이 읽지 않음 | 낮음 |
-| Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음 | 낮음 |
-| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 없음(화면 없음. 시작할 때 적용하는 코드는 2026-11-08 S13으로 생김(`ChromiteSwingApplication.java`:297)). 조사 당시: 적용 코드도 없음 | 낮음 |
+| Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 알림 창 키 4개는 Swing 알림 창이 읽지 않음. 결정 2026-12-15(D10): 만든다 P34 | 낮음 |
+| Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
+| Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 없음(화면 없음. 시작할 때 적용하는 코드는 2026-11-08 S13으로 생김(`ChromiteSwingApplication.java`:297)). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20): 만든다 P39 | 낮음 |
 | Data Transfer | data.transfer.ui `PrefPageDataTransfer` | ✓ | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping`, `reconnectToLastDatabase`, `captureUnsavedTaskLogs`, `fallbackOutputDirectory` | 일부(2026-11-08, Options > Data Transfer와 연결별 값: 매핑 3키, [swing-options.md](../swing-options.md)). 나머지 3키는 읽는 곳 없음 | 낮음 |
 | GIS Viewer | data.gis.view | | `gis.view.defaultSRID`, `gis.view.maxObjectsRender`, `gis.view.minZoomLevel` | 없음(2026-11-08부터 결과의 공간 보기 `ResultSetSpatialView`가 있으나 지도 타일이 없고 세 키를 읽지 않음, [swing-result-charts-spatial.md](../swing-result-charts-spatial.md)). 조사 당시: GIS 보기 없음(swt-removal.md:106) | 낮음 |
 | Altibase / CUBRID / H2 / Mimer SQL | ext.*.ui | 일부 ✓ | Altibase: `altibase.explain.plan.type`, `altibase.dbms.output`, `altibase.plan.prefix`. CUBRID: `pref.dbms.output`, `pref.dbms.output.buffer.size`, `statistic*` 4개, `oid_navigator`. H2: 허용 클래스(보안). Mimer: `mimer.confirm.drop_cascade.*`, `mimer.gis.*` 4개 | 일부(2026-11-08, Options > Altibase·CUBRID·Mimer SQL, Altibase·CUBRID는 연결별 값도, [swing-options.md](../swing-options.md)). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행). CUBRID 통계·OID 키, H2는 없음 | 낮음 |
@@ -225,7 +225,7 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Code Completion | ui.editors.sql `PrefPageSQLCompletion` | ✓ | `SQLEditor.ContentAssistant.*` 21개 + `sql.proposals.insert.table.alias` | 일부: 자동 활성·지연·프로시저 제안(Swing 자체 키 `sqlEditor.completion.*`, `SqlCompletionPopup.java`:94-104), 2026-11-08 Options > Code Completion(테이블 별칭, 짧은·전체 이름, 연결별 값, [swing-options.md](../swing-options.md)) | 낮음 |
 | Scripts (`sql.resources`) | ui.editors.sql `PrefPageSQLResources` | ✓ | `script.auto.folders`, `script.auto.connection.folders`, `script.title.pattern`, `script.file.name.pattern`, `SQLEditor.script.bigFileLengthBoundary`, `new.script.template(.enabled)`, `SQLEditor.script.bind.*` 4개, `script.auto.connection.attach`, `script.delete.empty` | 없음 | 낮음 |
 | Formatting | ui.editors.sql `PrefPageSQLFormat` | ✓ | `sql.format.formatter`, `sql.format.keywordCase`, `SQLEditor.format.boldKeywords`, `SQLEditor.format.activeQuery` | 일부: 서식기·키워드 대소문자 | 낮음 |
-| SQL Processing (`sqlexecute`) | ui.editors.sql `PrefPageSQLExecute` | ✓ | 26개: `statement.timeout`, `script.commit.type`, `script.error.handling`, `script.commit.lines`, `script.fetch.resultset`, `script.sql.delimiter*` 4개, `sql.parameter.*` 6개, `sql.variables.enabled`, `SQLEditor.*` 실행 후 동작 8개 등 | 일부(2026-11-07, Options > Query Execution, [swing-options.md](../swing-options.md)): 구분 기호 4키, 매개 변수 7키, 오류 처리(멈춤 / 건너뛰고 계속, 트랜잭션은 그대로). 커밋 방식은 트랜잭션 안전 규칙으로 두지 않음, 나머지는 효과 없음. 2026-11-08 연결별 값(연결 대화상자 Settings). 조사 당시: 없음 | 중간 (스크립트 커밋 방식·오류 처리·문장 시간 제한을 정할 수 없음) |
+| SQL Processing (`sqlexecute`) | ui.editors.sql `PrefPageSQLExecute` | ✓ | 26개: `statement.timeout`, `script.commit.type`, `script.error.handling`, `script.commit.lines`, `script.fetch.resultset`, `script.sql.delimiter*` 4개, `sql.parameter.*` 6개, `sql.variables.enabled`, `SQLEditor.*` 실행 후 동작 8개 등 | 일부(2026-11-07, Options > Query Execution, [swing-options.md](../swing-options.md)): 구분 기호 4키, 매개 변수 7키, 오류 처리(멈춤 / 건너뛰고 계속, 트랜잭션은 그대로). 커밋 방식은 트랜잭션 안전 규칙으로 두지 않음, 나머지는 효과 없음. 2026-11-08 연결별 값(연결 대화상자 Settings). 조사 당시: 없음. 결정 2026-12-15(D3): 만든다 P29(문장 시간 제한) | 중간 (스크립트 커밋 방식·오류 처리·문장 시간 제한을 정할 수 없음) |
 | Templates | ui.editors.sql `PrefPageSQLTemplates` | ✓ | Eclipse 템플릿 저장소(`com.seizia.chromite.core.sql_templates`) | 일부: Options > Templates(Swing 자체 저장, `SqlTemplatesPage`) | 낮음 |
 | Project Resources, File details | ui.navigator | 프로젝트별 | 자원 폴더 위치, 파일 세부 | 없음 | 낮음 |
 
@@ -236,14 +236,16 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | 상태 | 수 |
 |---|---|
 | 있음 | 38 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U5, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 14 (A-C5, A-C9, A-C10, A-C13, A-C23, A-C27, A-U6, A-U7, A-U8, A-U11, A-S2, A-P1, A-X4, A-X6) |
-| 없음 | 19 (A-C11, A-C12, A-C19, A-C24~A-C26, A-C28, A-U10, A-S3~A-S8, A-S11, A-S12, A-S14, A-X1, A-X3) |
-| 의도적 제외 | 2 (A-X2 사용 통계 페이지, A-X5 런처) |
+| 일부 | 8 (A-C5, A-C9, A-C27, A-U6, A-U8, A-U11, A-S2, A-X4) |
+| 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
+| 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. 모두 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
 
 2026-11-08 다시 셈: 위 수는 표의 지금 상태 칸으로 센 것이다("수정함"은 있음으로 셈). 조사 당시 수는 있음 11, 일부 12, 없음 34, 조용히 끊김 14, 의도적 제외 2였다.
 2026-12-15 다시 셈(앱 변경 353): 일부·없음 행 전부와 남은 것을 적은 있음 행을 `command` 코드와 다시 대조했다. A-S15(2026-11-08 행은 있음, 집계는 없음에 남아 있었음) 없음 → 있음,
 A-U11 없음 → 일부. 바로 전 수는 있음 37, 일부 13, 없음 21, 의도적 제외 2였다.
+2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 행 15개를 의도적 제외로 바꿨다(일부 6, 없음 9).
+결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. §2·§4·§6 줄의 제외와 결정도 그 줄에 적었고 위 수에는 넣지 않았다. 바로 전 수는 있음 38, 일부 14, 없음 19, 의도적 제외 2였다.
 
 §3의 `DBPPlatformUI` 차이(HTML 복사, `readAndDispatchEvents`, `createLoadingService`)는 모두 일부·낮음이고 위 수에 넣지 않았다. `openEntityEditor`는 2026-12-05부터 있음.
 
@@ -268,7 +270,7 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 7. **S14** macOS Cmd+Q가 저장·트랜잭션 확인을 건너뛸 가능성(실행 확인 필요). 2026-11-07 수정함(#104), 2026-11-08 macOS CI에서 실행 확인.
 8. **Transactions·Connection Types 설정 화면 없음**(§6) — 트랜잭션 자동 종료 시간, 스마트 커밋, 운영 연결의 실행 확인 같은 안전 설정을 정할 수 없음.
    2026-11-07 연결 유형 편집(Options > Connection Types)을 더함. Transactions 페이지의 키는 Swing에서 효과가 없음을 확인([swing-options.md](../swing-options.md)).
-9. **A-P1** SWT에서 정한 전역 설정이 Swing으로 넘어오지 않음.
+9. **A-P1** SWT에서 정한 전역 설정이 Swing으로 넘어오지 않음. 2026-12-15 제외(X48: 넘길 설정을 가진 사용자가 없음).
 10. **S7** 모델 알림(롤백·끊김·재검증)이 콘솔에만 찍힘. 2026-11-07 수정함([idle-transactions.md](../idle-transactions.md) "모델 알림").
 
 ## 9. 확인하지 못한 것
@@ -296,3 +298,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
   §7 집계: A-S15가 집계에만 없음으로 남아 있던 것을 고쳐 있음 37 → 38, 일부 13 → 14, 없음 21 → 19. 새로 찾은 조용히 끊김 없음.
 - 2026-12-15 A-C6 비고: 열 머리글 정렬과 목록에서 빼기(앱 변경 356, `chromite/port-query-manager-sort-delete`). 상태(있음)와 §7 집계는 그대로.
 - 2026-12-15 A-C13 비고: Scripts 창에서 스크립트·폴더를 파일 관리자에서 보기(앱 변경 366, `chromite/port-scripts-show-in-explorer`). 상태(일부)와 §7 집계는 그대로.
+- 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): A-C10·C13·C19·C23·C24·C25·C28·U7·U10·S11·S12·S14·X1·X6·P1 → 의도적 제외(A-C13은 앱 변경 366 뒤 남은 것이 모두 X41), §2 두 줄과 §4 프록시 줄 → 의도적 제외, 결정·제외 비고(A-C5·C9·C11·C12·C26·C27·U6·U8·S2~S8·X3, §6 다섯 줄 X20, §6 네 줄 결정). §7 집계: 일부 14 → 8, 없음 19 → 10, 의도적 제외 2 → 17.
