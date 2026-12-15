@@ -345,7 +345,14 @@ Oracle 블록에서는 블록 안의 완성이 모두 깨져 있었다(앱 변�
 - 한국어·영어 화면에서 목록이 같다. 끝난 뒤 모든 문맥에 열린 트랜잭션이 없었다.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 빌드의 단위 테스트 596개는 모두 통과.
 
-## 남긴 것
+문법을 읽는 다른 곳(검토 뒤 확인, 기준 빌드 `de9ca6d5ee`와 브랜치 빌드를 같은 방법으로 앱 안에서 돌려 결과를 줄 단위로 비교):
+
+| 쓰는 곳 | 확인한 것 | 결과 |
+|---|---|---|
+| 스크립트 나누기의 문장 시작 단말(`SQLScriptParser.ScriptElementContinuationDetector`, `LSMInspections.prepareOffquerySyntaxInspection().predictedTokenIds()`) | 단말 이름 집합, 예측 낱말, 방언별 시작 낱말(Oracle·PostgreSQL·SQL Server·MariaDB) | 같음. 24개(`ALTER` … `WITH`). `TYPE`·`EXCEPTION`·`CURSOR`·식별자·`%`·`:`는 두 빌드 모두 없음 |
+| 스크립트 실행의 문장 나누기(`SQLScriptBatches.extractQueries`, 쿼리 창의 스크립트 실행과 같은 호출) | 16개 스크립트 × 네 연결 = 64개의 요소 수·시작·길이·글. 일반 문장, `/` 있는·없는 Oracle 블록(초기값, 예외·`%ROWTYPE`·`TYPE`·`CURSOR`), `/` 뒤 SELECT가 있는 `CREATE PROCEDURE`·`FUNCTION`, PostgreSQL `DO $$`·`CREATE FUNCTION … $$`(`LANGUAGE` 앞·뒤), SQL Server `GO`, MariaDB `DELIMITER` 복합문·`DECLARE CONTINUE HANDLER`·`BEGIN NOT ATOMIC` | 같음 |
+| DDL 뒤 탐색기 갱신(`SQLObjectOperationRecognizer.recognizeAll`, `SqlMetadataRefresh`) | 위 스크립트의 DDL과 Oracle `CREATE OR REPLACE PROCEDURE`(초기값)·`FUNCTION`(`%TYPE`)·`PROCEDURE`(`CURSOR`·예외·`%ROWTYPE`·`TYPE`), PostgreSQL `CREATE FUNCTION … $$ DECLARE v int := 1; …`이 돌려주는 연산 | 같음(`CREATE`, `PROCEDURE`/`FUNCTION`, 이름). Oracle 루틴은 기준 빌드에서 본문이 오류라 머리 이름으로(`recognizeRoutineHead`), 브랜치에서는 트리로(`recognizeTree`) 찾지만 결과가 같다 |
+| 같은 것, 실제 실행 | 탐색기의 Procedures·Functions 폴더를 먼저 읽어 두고 쿼리 창에서 네 문장을 스크립트로 실행 | 두 빌드 모두 수동 새로 고침 없이 새 루틴이 폴더에 나옴. 대조: 창 밖에서 만든 프로시저는 나오지 않음 |
 
 - PL/SQL 블록 안 완성(이름만 쓴 호출, FROM 뒤, 별칭 점 뒤)은 파싱이 블록 구조를 잡을 때만 나온다. 선언부의 초기값·`EXCEPTION`·`%ROWTYPE`·
   `%TYPE`·`TYPE`·`CURSOR … IS SELECT`는 앱 변경 398에서 읽게 했다("PL/SQL 선언부"). 남은 것:
@@ -382,3 +389,5 @@ Oracle 블록에서는 블록 안의 완성이 모두 깨져 있었다(앱 변�
   "남긴 것"의 블록 항목은 파싱이 블록을 잡지 못하는 경우로 줄임(앱 변경 387, SWT 대응 S34b)
 - 2026-12-15 PL/SQL 선언부의 `:=` 초기값, `%TYPE`·`%ROWTYPE`, 예외, `TYPE`, `CURSOR c IS` 선언을 문법이 읽음. 그런 블록에서 호출 제안·FROM 뒤·
   별칭 점 뒤 완성이 됨. `END` 없는 블록과 한 줄의 두 문장은 원인이 스크립트 파서라 남김(앱 변경 398, `chromite/plsql-declaration-grammar`)
+- 2026-12-15 검토: 문법을 읽는 다른 곳(스크립트 나누기의 문장 시작 단말, 스크립트 실행의 문장 나누기, DDL 뒤 탐색기 갱신)이 기준 빌드와
+  같음을 확인한 표(앱 변경 398)
