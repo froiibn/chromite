@@ -440,6 +440,7 @@ import java.util.stream.Collectors;
  *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기", docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 {@link #openFileAt}: 포함한({@code @include}) 파일 안의 오류에서 오류 위치로 가기가 File &gt; Open처럼 그 파일을 열고 그 줄로
  *   감 (작업 412, SWT 대조 B-R27, docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
+ * - 2026-12-15 주 도구 막대의 도구 창 토글에 화면 낭독기용 이름(창 제목, {@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1404,11 +1405,12 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     /**
      * Toggle button of a tool window: pressed while the window is shown, like its View menu item (same action). The tool tip
-     * is the window's title, the View menu item's name, with its shortcut ("Object Explorer (F8)").
+     * is the window's title, the View menu item's name, with its shortcut ("Object Explorer (F8)"), and the title is its
+     * accessible name.
      */
     @NotNull
     private static JToggleButton createToolWindowButton(@NotNull ToolWindow toolWindow, @NotNull String iconId) {
-        JToggleButton button = new JToggleButton(toolWindow.getToggleAction());
+        JToggleButton button = UiIcons.createActionToggleButton(toolWindow.getToggleAction());
         button.setHideActionText(true);
         button.setIcon(UiIcons.get(iconId));
         button.setToolTipText(UiIcons.withShortcut(toolWindow.getTitle(), (KeyStroke) toolWindow.getToggleAction().getValue(Action.ACCELERATOR_KEY)));

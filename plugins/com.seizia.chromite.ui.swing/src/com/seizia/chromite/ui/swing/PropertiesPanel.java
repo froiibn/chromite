@@ -117,6 +117,7 @@ import java.util.stream.Stream;
  * - 2026-12-09 여러 줄 값의 대화상자 열기와 값 저장 순서를 {@link ObjectPropertyEdits#editInDialog}, {@link ObjectPropertyEdits#commit}으로 옮김:
  *   Object Details 목록 탭의 칸 편집이 같은 코드를 쓴다. 동작은 그대로다 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  * - 2026-12-15 DB 객체인 값의 링크({@link #openLink}): SWT 속성 하이퍼링크 이식 C-15 (앱 변경 360, docs/chromite/swing-object-properties.md "객체 값 링크")
+ * - 2026-12-15 아이콘 토글(범주별·사전순)의 화면 낭독기용 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class PropertiesPanel extends JPanel {
 
@@ -614,6 +615,8 @@ final class PropertiesPanel extends JPanel {
     private static JToggleButton createToggle(@NotNull String toolTip, @NotNull String iconId, @NotNull Runnable task) {
         JToggleButton button = new JToggleButton(UiIcons.get(iconId));
         button.setToolTipText(toolTip);
+        // The tool tip is the mode's name: a screen reader reads it as the name of the icon-only toggle
+        button.getAccessibleContext().setAccessibleName(toolTip);
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         button.putClientProperty(FlatClientProperties.STYLE, "arc: 6"); //$NON-NLS-1$
         button.setFocusable(false);

@@ -345,6 +345,7 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  * - 2026-12-15 테이블·뷰 메뉴의 View Diagram 다음에 설명 열({@link DictionaryColumnsDialog}, 앱 변경 407,
  *   docs/chromite/swing-value-editors.md "설명 열")
+ * - 2026-12-15 도구 막대 토글(편집기와 연결)에 화면 낭독기용 이름({@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -1722,11 +1723,11 @@ final class ObjectExplorerPanel extends JPanel {
 
     /**
      * An icon toggle button of the tool bar (pressed while the action's {@link Action#SELECTED_KEY} is true). The tool tip is
-     * the name of the mode, the action's name; the pressed look shows whether it is on.
+     * the name of the mode, the action's name, and so is the accessible name; the pressed look shows whether it is on.
      */
     @NotNull
     private static JToggleButton createToggleButton(@NotNull Action action, @NotNull String iconId) {
-        JToggleButton button = new JToggleButton(action);
+        JToggleButton button = UiIcons.createActionToggleButton(action);
         button.setHideActionText(true);
         button.setIcon(UiIcons.get(iconId));
         button.setToolTipText(String.valueOf(action.getValue(Action.NAME)));

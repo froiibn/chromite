@@ -211,6 +211,8 @@ import java.util.function.Consumer;
  *   (앱 변경 #333, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
  * - 2026-12-15 옆 패널에 메타데이터 패널(상태 줄·오른쪽 클릭 "메타데이터", 새 결과를 받으면 다시 채움) (앱 변경 401, P25,
  *   docs/chromite/swing-grid-navigation.md "메타데이터 패널")
+ * - 2026-12-15 화살표 단추(뒤로·앞으로)의 화면 낭독기용 이름은 Navigate 메뉴의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md
+ *   "아이콘 단추의 접근성 이름")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -504,6 +506,9 @@ final class ResultSetViewerPanel extends JPanel {
         forwardAction.putValue(Action.SHORT_DESCRIPTION, UiIcons.withShortcut(GridNavMessages.gridnav_forward, (KeyStroke) forwardAction.getValue(Action.ACCELERATOR_KEY)));
         backButton = createLinkButton(backAction);
         forwardButton = createLinkButton(forwardAction);
+        // A screen reader reads the menu's name, not the arrow
+        backButton.getAccessibleContext().setAccessibleName(GridNavMessages.gridnav_back);
+        forwardButton.getAccessibleContext().setAccessibleName(GridNavMessages.gridnav_forward);
         Action count = createAction(GridNavMessages.gridnav_count, null, this::countRows);
         count.putValue(Action.SHORT_DESCRIPTION, GridNavMessages.gridnav_count_tip);
         countButton = createLinkButton(count);

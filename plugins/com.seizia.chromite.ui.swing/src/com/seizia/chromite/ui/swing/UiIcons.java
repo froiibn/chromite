@@ -31,6 +31,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 
+import javax.accessibility.AccessibleContext;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.AffineTransform;
@@ -55,6 +56,9 @@ import java.util.Map;
  *     <li>비활성 단추는 FlatLaf가 일반 {@link Icon}의 흐린 모양을 만들지 못하므로({@code FlatLaf.getDisabledIcon}은 {@link ImageIcon}만 처리)
  *     {@link FlatLaf.DisabledIconProvider}로 반투명하게 그린 아이콘을 준다.</li>
  *     <li>연결 상태 점({@link #withStatusDot})은 아이콘 오른쪽 아래에 지름 6의 점과 행 바탕색 1px 테두리를 그린다(공급자 로고는 다시 칠하지 않음).</li>
+ *     <li>아이콘 단추({@link #createActionButton})와 아이콘 토글({@link #createActionToggleButton})의 접근성 이름은 동작의 이름이다
+ *     ({@link #getAccessibleName}). Swing은 단추 이름을 글자에서만 가져오므로 글자 없는 단추는 화면 낭독기에 이름이 없다. 이름을 단추마다
+ *     넣지 않고 두 공장의 단추 클래스가 물을 때마다 동작에서 읽어, 새 단추와 나중에 이름이 바뀌는 동작도 따로 챙기지 않아도 된다.</li>
  * </ul>
  * EDT에서만 호출한다(캐시를 동기화하지 않는다).
  *
@@ -80,6 +84,8 @@ import java.util.Map;
  * - 2026-11-15 {@link #inLineColor}: 팩 아이콘의 선과 강조 채움만 테마 색으로(메모리·휘발성 테이블 아이콘, 앱 변경 #130). {@link #inColor}의
  *   평평한 모양은 표 아이콘의 밝은 칸까지 칠해 꽉 찬 사각형이 되므로, 읽을 때 SVG의 선 색을 바꾼 문서를 팩·테마·색마다 캐시한다
  *   (docs/chromite/altibase.md "테이블 저장 방식 표시")
+ * - 2026-12-15 화면 낭독기용 이름: 아이콘 단추와 {@link #createActionToggleButton}의 접근성 이름이 동작의 이름(도구 설명에서 단축키를 뺀 것)
+ *   (앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class UiIcons {
 
@@ -180,7 +186,8 @@ final class UiIcons {
      * Icon-only tool bar button (size.actionButton: 16 + Button.toolbar.margin, radius.action 6, hover background).
      * The tool tip is the function's name, the action's name, with its shortcut: "Save (Ctrl+S)" (user request, app change
      * #103: a name, not a description). The action's description is written for the menu items that share the action; see
-     * {@link #DESCRIPTION_TIP} and {@link #TIP_SHORTCUT} for the exceptions.
+     * {@link #DESCRIPTION_TIP} and {@link #TIP_SHORTCUT} for the exceptions. The accessible name is the same name without the
+     * shortcut ({@link #getAccessibleName}); a name set on the button wins.
      */
     @NotNull
     static JButton createActionButton(@NotNull Action action, @NotNull String iconId) {
@@ -235,6 +242,31 @@ final class UiIcons {
         }
     }
 
+    /**
+     * An icon-only toggle button of an action (a tool window's button, Link with Editor): its accessible name is the action's
+     * name ({@link #getAccessibleName}), and a screen reader reads its pressed state as checked (Swing's toggle button).
+     * The caller gives it the icon, tool tip and look.
+     */
+    @NotNull
+    static JToggleButton createActionToggleButton(@NotNull Action action) {
+        return new ActionToggleButton(action);
+    }
+
+    /**
+     * The accessible name of a button that shows no words, only an icon or a symbol ("◀", "×"): the name set on it
+     * ({@code name}, from its text when the text has words), else its action's name as its tool tip shows it
+     * ({@link #getTipName}: "New Connection", not "New Connection…"). Swing takes a button's name from its text only and
+     * puts the tool tip into the description, so without this a screen reader reads such a button as "button".
+     */
+    @Nullable
+    private static String getAccessibleName(@Nullable String name, @Nullable Action action) {
+        if (action == null || action.getValue(Action.NAME) == null
+            || (name != null && name.codePoints().anyMatch(Character::isLetterOrDigit))) {
+            return name;
+        }
+        return getTipName(action);
+    }
+
     @NotNull
     private static JButton createButton(@NotNull Action action, @NotNull String iconId, boolean nameTip) {
         JButton button = new ShortcutTipButton(action, nameTip);
@@ -280,6 +312,42 @@ final class UiIcons {
             KeyStroke key = action.getValue(Action.ACCELERATOR_KEY) instanceof KeyStroke accelerator ? accelerator
                 : getClientProperty(TIP_SHORTCUT) instanceof KeyStroke shortcut ? shortcut : null;
             return tip == null || key == null ? tip : withShortcut(tip, key);
+        }
+
+        // Read when a screen reader asks, so it follows the action's name like the tool tip does
+        @Override
+        public AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleJButton() {
+                    @Override
+                    public String getAccessibleName() {
+                        return UiIcons.getAccessibleName(super.getAccessibleName(), getAction());
+                    }
+                };
+            }
+            return accessibleContext;
+        }
+    }
+
+    /**
+     * The toggle button of {@link #createActionToggleButton}.
+     */
+    private static final class ActionToggleButton extends JToggleButton {
+        ActionToggleButton(@NotNull Action action) {
+            super(action);
+        }
+
+        @Override
+        public AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleJToggleButton() {
+                    @Override
+                    public String getAccessibleName() {
+                        return UiIcons.getAccessibleName(super.getAccessibleName(), getAction());
+                    }
+                };
+            }
+            return accessibleContext;
         }
     }
 

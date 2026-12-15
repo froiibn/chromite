@@ -62,6 +62,7 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 날짜·시각 선택기 (docs/chromite/swing-grid-editing.md "형식별 편집기")
+ * - 2026-12-15 ‹·› 단추의 화면 낭독기용 이름은 도구 설명의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class ResultSetDateTimePicker extends JDialog {
 
@@ -189,6 +190,9 @@ final class ResultSetDateTimePicker extends JDialog {
         }
         previous.setToolTipText(GridEditMessages.gridedit_pick_previous_month);
         next.setToolTipText(GridEditMessages.gridedit_pick_next_month);
+        // A screen reader reads the tool tip's name, not the arrow
+        previous.getAccessibleContext().setAccessibleName(GridEditMessages.gridedit_pick_previous_month);
+        next.getAccessibleContext().setAccessibleName(GridEditMessages.gridedit_pick_next_month);
         previous.addActionListener(e -> {
             shownMonth = shownMonth.minusMonths(1);
             fillDays();

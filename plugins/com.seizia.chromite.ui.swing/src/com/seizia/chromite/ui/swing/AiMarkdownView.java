@@ -50,6 +50,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/ai-agent.md "2단계")
+ * - 2026-12-15 코드 블록 아이콘 단추의 화면 낭독기용 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class AiMarkdownView extends JPanel {
 
@@ -376,6 +377,8 @@ final class AiMarkdownView extends JPanel {
         private static JButton createButton(@NotNull String toolTip, @NotNull String icon, @NotNull Runnable task) {
             JButton button = new JButton(UiIcons.get(icon));
             button.setToolTipText(toolTip);
+            // The tool tip is the command's name: a screen reader reads it as the name of the icon-only button
+            button.getAccessibleContext().setAccessibleName(toolTip);
             button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
             button.setFocusable(false);
             button.addActionListener(e -> task.run());

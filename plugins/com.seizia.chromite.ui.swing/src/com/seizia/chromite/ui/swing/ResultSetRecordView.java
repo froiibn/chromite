@@ -54,6 +54,7 @@ import java.util.Locale;
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-15 긴 오류 글이 보이지 않던 것: 오류 글을 단추 줄의 남은 폭에 두고("…"로 줄임) 전체 글을 도구 설명으로. 흐름 배치에서는
  *   보이지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-15 ◀·▶ 단추의 화면 낭독기용 이름은 명령 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -164,6 +165,8 @@ final class ResultSetRecordView extends JPanel {
     private static JButton createNavButton(@NotNull Action action, @NotNull String text) {
         JButton button = new JButton(action);
         button.setText(text);
+        // A screen reader reads the command's name, not the arrow
+        button.getAccessibleContext().setAccessibleName(UiIcons.getTipName(action));
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         button.setFocusable(false);
         return button;
