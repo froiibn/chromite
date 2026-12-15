@@ -149,6 +149,8 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-options.md "General의 Confirmations")
  * - 2026-12-15 Formatting에 서식기 세부 설정 다섯 행(들여쓰기 공백·크기, 쉼표·닫는 괄호 앞 줄 바꿈, 빈 줄에 구분 기호), Editor 탭 미리 보기가
  *   저장하지 않은 서식 설정으로 서식한 견본을 보임(앱 변경 389, P45, docs/chromite/swing-options.md "서식기 세부 설정")
+ * - 2026-12-15 Editor 탭에 Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기, {@link SqlEditorSettings})과 Generate SQL
+ *   (생성 옵션 열두 개, {@link SqlGeneratorOptions}) 구역 (작업 412, SWT 대조 B-S45·S31·S41, docs/chromite/swing-options.md)
  */
 final class OptionsDialog extends JDialog {
 
@@ -214,6 +216,16 @@ final class OptionsDialog extends JDialog {
     private final JCheckBox lfBeforeCommaBox = new JCheckBox(CoreMessages.options_format_lf_before_comma);
     private final JCheckBox breakBeforeBracketBox = new JCheckBox(CoreMessages.options_format_break_before_bracket);
     private final JCheckBox emptyLineDelimitersBox = new JCheckBox(CoreMessages.options_format_empty_line_delimiters);
+    // Code editing (SqlEditorSettings): toggles and the tab width (value)
+    private final JCheckBox closeSingleQuotesBox = new JCheckBox(CoreMessages.options_close_single_quotes);
+    private final JCheckBox closeDoubleQuotesBox = new JCheckBox(CoreMessages.options_close_double_quotes);
+    private final JCheckBox closeBracketsBox = new JCheckBox(CoreMessages.options_close_brackets);
+    private final JSpinner tabWidthSpinner = new JSpinner(new SpinnerNumberModel(SqlEditorSettings.getTabWidth(),
+        SqlEditorSettings.MIN_TAB_WIDTH, SqlEditorSettings.MAX_TAB_WIDTH, 1));
+    private final JCheckBox spacesForTabsBox = new JCheckBox(CoreMessages.options_spaces_for_tabs);
+    private final JCheckBox foldingBox = new JCheckBox(CoreMessages.options_folding);
+    // Generate SQL options (SqlGeneratorOptions), toggles
+    private final Map<SqlGeneratorOptions.Option, JCheckBox> generateBoxes = new EnumMap<>(SqlGeneratorOptions.Option.class);
     private final ConnectionTypesPage connectionTypesPage = new ConnectionTypesPage();
     private final SqlTemplatesPage templatesPage = new SqlTemplatesPage();
     private final UpdateOptionsPage updatesPage = new UpdateOptionsPage();
@@ -792,6 +804,26 @@ final class OptionsDialog extends JDialog {
         int row = addSection(form, 0, CoreMessages.options_font);
         row = addRow(form, row, CoreMessages.options_family, fontFamilyCombo, NLS.bind(CoreMessages.options_family_hint, EditorFont.DEFAULT_FAMILY));
         row = addRow(form, row, CoreMessages.options_size, fontSizeSpinner, NLS.bind(CoreMessages.options_size_hint, EditorFont.DEFAULT_SIZE));
+        // How the editor takes typing (SWT Code Editing page); applied to the open editors when changed
+        row = addSection(form, row, CoreMessages.options_code_editing);
+        closeSingleQuotesBox.setSelected(SqlEditorSettings.isCloseSingleQuotes());
+        row = addRow(form, row, null, closeSingleQuotesBox, null);
+        closeDoubleQuotesBox.setSelected(SqlEditorSettings.isCloseDoubleQuotes());
+        row = addRow(form, row, null, closeDoubleQuotesBox, null);
+        closeBracketsBox.setSelected(SqlEditorSettings.isCloseBrackets());
+        row = addRow(form, row, null, closeBracketsBox, null);
+        row = addRow(form, row, CoreMessages.options_tab_width, tabWidthSpinner, null);
+        spacesForTabsBox.setSelected(SqlEditorSettings.isSpacesForTabs());
+        row = addRow(form, row, null, spacesForTabsBox, null);
+        foldingBox.setSelected(SqlEditorSettings.isFolding());
+        row = addRow(form, row, null, foldingBox, null);
+        // Options of Generate SQL (SWT asked them in the generator's dialog)
+        row = addSection(form, row, CoreMessages.options_generate_sql);
+        for (SqlGeneratorOptions.Option option : SqlGeneratorOptions.Option.values()) {
+            JCheckBox box = new JCheckBox(option.getLabel(), option.get());
+            generateBoxes.put(option, box);
+            row = addRow(form, row, null, box, null);
+        }
         formatterCombo.setSelectedIndex(getSavedFormatterIndex());
         keywordCaseCombo.setSelectedIndex(getSavedKeywordCaseIndex());
         row = addSection(form, row, CoreMessages.options_formatting);
@@ -1037,6 +1069,18 @@ final class OptionsDialog extends JDialog {
             value -> SqlEditCommands.setFormatOption(ModelPreferences.SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET, value));
         addToggle(state, emptyLineDelimitersBox, CoreMessages.options_format_empty_line_delimiters,
             value -> SqlEditCommands.setFormatOption(ModelPreferences.SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES, value));
+        state.add(OptionsSaving.part(CoreMessages.options_code_editing,
+            () -> OptionsSaving.differs(tabWidthSpinner.getValue(), SqlEditorSettings.getTabWidth()),
+            () -> SqlEditorSettings.saveTabWidth(((Number) tabWidthSpinner.getValue()).intValue()),
+            () -> tabWidthSpinner.setValue(SqlEditorSettings.getTabWidth())));
+        addToggle(state, closeSingleQuotesBox, CoreMessages.options_close_single_quotes, SqlEditorSettings::setCloseSingleQuotes);
+        addToggle(state, closeDoubleQuotesBox, CoreMessages.options_close_double_quotes, SqlEditorSettings::setCloseDoubleQuotes);
+        addToggle(state, closeBracketsBox, CoreMessages.options_close_brackets, SqlEditorSettings::setCloseBrackets);
+        addToggle(state, spacesForTabsBox, CoreMessages.options_spaces_for_tabs, SqlEditorSettings::setSpacesForTabs);
+        addToggle(state, foldingBox, CoreMessages.options_folding, SqlEditorSettings::setFolding);
+        for (Map.Entry<SqlGeneratorOptions.Option, JCheckBox> entry : generateBoxes.entrySet()) {
+            addToggle(state, entry.getValue(), entry.getKey().getLabel(), entry.getKey()::set);
+        }
     }
 
     /**

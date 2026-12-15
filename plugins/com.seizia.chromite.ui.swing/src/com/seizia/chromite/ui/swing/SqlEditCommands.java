@@ -94,6 +94,8 @@ import java.util.function.UnaryOperator;
  * - 2026-12-15 서식기 세부 설정: 들여쓰기(공백 수, 탭)와 모델 키 셋의 읽기·쓰기, Options 미리 보기가 저장하지 않은 값으로 서식하는
  *   {@code formatSql}(앱 변경 389, P45, docs/chromite/swing-options.md "서식기 세부 설정"). Format SQL은 default·compact 서식기만 씀:
  *   저장된 외부 서식기 값(SWT 설정 가져오기)으로 외부 프로그램을 실행하던 경로를 막음(결정 D33)
+ * - 2026-12-15 Edit &gt; Advanced &gt; Copy as Source Code 끝에 "옵션"(형식·옵션·미리 보기 대화상자), 접기가 꺼지면 Folding 하위 메뉴를 끔
+ *   (작업 412, SWT 대조 B-S37·S31, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlEditCommands {
 
@@ -469,6 +471,16 @@ final class SqlEditCommands {
             });
             sourceMenu.add(item);
         }
+        // The format and its options with a preview (SWT's Copy as Source Code dialog); the items above use the options saved there
+        sourceMenu.addSeparator();
+        JMenuItem sourceOptionsItem = new JMenuItem(EditorMessages.editor_edit_copy_as_source_options);
+        sourceOptionsItem.addActionListener(e -> {
+            SqlEditorPanel.SqlTextArea textArea = activeTextArea.get();
+            if (textArea != null) {
+                textArea.showCopyAsSourceDialog();
+            }
+        });
+        sourceMenu.add(sourceOptionsItem);
         menu.add(sourceMenu);
         addItem(menu, items, activeTextArea, EditorMessages.editor_edit_search_web, null, null, SqlEditorPanel.SqlTextArea.Command.SEARCH_WEB);
         menu.addSeparator();
@@ -506,6 +518,8 @@ final class SqlEditCommands {
                 items.forEach(item -> item.setEnabled(textArea != null
                     && (editable || !((SqlEditorPanel.SqlTextArea.Command) item.getClientProperty(COMMAND_KEY)).isEdit())));
                 sourceMenu.setEnabled(textArea != null);
+                // Folding can be off (Options > Editor > Code Editing)
+                foldingMenu.setEnabled(textArea != null && textArea.isCodeFoldingEnabled());
                 wordWrapItem.setEnabled(textArea != null);
                 wordWrapItem.setSelected(textArea != null && textArea.getLineWrap());
             }

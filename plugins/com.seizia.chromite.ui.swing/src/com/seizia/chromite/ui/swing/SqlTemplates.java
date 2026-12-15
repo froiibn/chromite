@@ -57,7 +57,8 @@ import java.util.regex.Pattern;
  *     <li>변수: {@code ${name}}(또는 {@code ${name:type(args)}})은 이름 글자로 넣고, 넣은 뒤 첫 변수를 선택한다. 템플릿을 넣은 동안에는
  *     SWT의 linked mode처럼 같은 이름 변수의 모든 자리가 함께 바뀌고, Tab이 다음 변수로, 마지막 변수 뒤에는 {@code ${cursor}}(없으면 템플릿 끝)로
  *     옮겨 간다({@link Session}). {@code $$}는 {@code $}다. 여러 줄 템플릿은 현재 줄의 들여쓰기를 이어 간다.
- *     문맥 변수 값 계산(테이블 이름 제안)은 하지 않는다.</li>
+ *     변수의 형식({@link Variable}, 없으면 이름)이 {@code table}·{@code column}이면 그 변수에 들어가면 연결의 테이블·열 이름을 목록으로
+ *     보인다({@link SqlTemplateValues}, SWT의 변수 해석기). 그 밖의 형식은 이름 글자만 넣는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -69,6 +70,8 @@ import java.util.regex.Pattern;
  *   글까지 템플릿으로 쳐서 다음 템플릿 이름의 Tab을 가로챘다. 변수 자리를 묶어 함께 고치고 세션 끝을 정했다({@link Session}).
  *   템플릿 끝의 자기 이름을 다음 Tab이 다시 펼치지 않는다. 범위를 받는 {@link #expand(SqlEditorPanel.SqlTextArea, Template, int, int)}:
  *   Ctrl+K Ctrl+X 목록이 캐럿 앞 낱말까지 지웠다 (docs/chromite/swing-sql-editor-plus.md)
+ * - 2026-12-15 변수 형식·인자를 읽어 둠({@link Variable}), 세션이 지금 변수와 그 글을 알려 주고 고른 값을 넣음({@link Session#replaceCurrent}):
+ *   테이블·열 변수의 이름 목록 (작업 412, SWT 대조 B-S29, docs/chromite/swing-sql-editor-plus.md "템플릿")
  */
 final class SqlTemplates {
 
@@ -282,6 +285,7 @@ final class SqlTemplates {
         // Every occurrence of every variable in the order of the text: variable index, start, end
         List<int[]> occurrences = new ArrayList<>();
         Map<String, Integer> variables = new LinkedHashMap<>();
+        List<Variable> variableList = new ArrayList<>();
         int cursor = -1;
         int cursorOrder = 0;
         String pattern = template.pattern().replace("\r\n", "\n").replace("\n", "\n" + indent); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -307,6 +311,7 @@ final class SqlTemplates {
             if (index == null) {
                 index = variables.size();
                 variables.put(key, index);
+                variableList.add(parseVariable(name, colon < 0 ? null : variable.substring(colon + 1)));
             }
             occurrences.add(new int[]{index, start + text.length(), start + text.length() + name.length()});
             text.append(name);
@@ -324,9 +329,39 @@ final class SqlTemplates {
             textArea.endAtomicEdit();
         }
         int exit = start + (cursor >= 0 ? cursor : text.length());
-        Session session = new Session(textArea, occurrences, variables.size(), exit, cursor >= 0 ? cursorOrder : occurrences.size());
+        Session session = new Session(textArea, occurrences, variableList, exit, cursor >= 0 ? cursorOrder : occurrences.size());
         session.select(0);
         return session;
+    }
+
+    /**
+     * A template variable: its name, and its type and arguments as in JFace ({@code ${name:type(arg, 'arg')}}; without a
+     * type the type is the name, so {@code ${table}} is a table variable).
+     */
+    record Variable(@NotNull String name, @NotNull String type, @NotNull List<String> params) {
+    }
+
+    @NotNull
+    private static Variable parseVariable(@NotNull String name, @Nullable String typeText) {
+        if (typeText == null || typeText.isBlank()) {
+            return new Variable(name, name, List.of());
+        }
+        int open = typeText.indexOf('(');
+        String type = (open < 0 ? typeText : typeText.substring(0, open)).trim();
+        List<String> params = new ArrayList<>();
+        int close = typeText.lastIndexOf(')');
+        if (open >= 0 && close > open) {
+            for (String param : typeText.substring(open + 1, close).split(",")) { //$NON-NLS-1$
+                String value = param.strip();
+                if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    value = value.substring(1, value.length() - 1);
+                }
+                if (!value.isEmpty()) {
+                    params.add(value);
+                }
+            }
+        }
+        return new Variable(name, type.isEmpty() ? name : type, List.copyOf(params));
     }
 
     @NotNull
@@ -370,6 +405,8 @@ final class SqlTemplates {
         private final DocumentFilter previousFilter;
         // Occurrences in the order of the text: variable index, start, end (document offsets, kept up to date by every edit)
         private final List<int[]> occurrences;
+        // By variable index
+        private final List<Variable> variables;
         private final int variableCount;
         // ${cursor} or the end of the template, and the number of occurrences before it
         private int exit;
@@ -379,12 +416,14 @@ final class SqlTemplates {
         // The session's own edits are running (the listener ignores their events)
         private boolean editing;
 
-        private Session(@NotNull SqlEditorPanel.SqlTextArea textArea, @NotNull List<int[]> occurrences, int variableCount, int exit, int exitOrder) {
+        private Session(@NotNull SqlEditorPanel.SqlTextArea textArea, @NotNull List<int[]> occurrences, @NotNull List<Variable> variables,
+                        int exit, int exitOrder) {
             this.textArea = textArea;
             this.document = (AbstractDocument) textArea.getDocument();
             this.previousFilter = document.getDocumentFilter();
             this.occurrences = occurrences;
-            this.variableCount = variableCount;
+            this.variables = variables;
+            this.variableCount = variables.size();
             this.exit = exit;
             this.exitOrder = exitOrder;
             document.setDocumentFilter(new LinkedEdits());
@@ -423,6 +462,71 @@ final class SqlTemplates {
             }
             finish();
             return TabResult.OUTSIDE;
+        }
+
+        /**
+         * The variable Tab moved to (selected first), or null after the last one or when the session is over.
+         */
+        @Nullable
+        Variable getCurrentVariable() {
+            return active && current < variableCount ? variables.get(current) : null;
+        }
+
+        /**
+         * Whether the selection is still the first occurrence of the current variable (nothing typed or moved since).
+         */
+        boolean isCurrentSelected() {
+            int[] occurrence = getFirstOccurrence(current);
+            return occurrence != null && textArea.getSelectionStart() == occurrence[1] && textArea.getSelectionEnd() == occurrence[2];
+        }
+
+        /**
+         * The text of a variable now (its first occurrence), or null if the template has no variable of that name.
+         */
+        @Nullable
+        String getText(@NotNull String variableName) {
+            for (int i = 0; i < variableCount; i++) {
+                int[] occurrence = getFirstOccurrence(i);
+                if (variables.get(i).name().equalsIgnoreCase(variableName) && occurrence != null) {
+                    try {
+                        return document.getText(occurrence[1], occurrence[2] - occurrence[1]);
+                    } catch (BadLocationException e) {
+                        return null;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Replaces the current variable's text in all its occurrences (a value chosen from its list) and selects it.
+         */
+        void replaceCurrent(@NotNull String value) {
+            int variable = current;
+            int[] occurrence = getFirstOccurrence(variable);
+            if (occurrence == null || !textArea.isEditable()) {
+                return;
+            }
+            textArea.select(occurrence[1], occurrence[2]);
+            // Through the filter: every occurrence of the variable takes the value
+            textArea.replaceSelection(value);
+            int[] replaced = getFirstOccurrence(variable);
+            if (replaced != null) {
+                textArea.select(replaced[1], replaced[2]);
+            }
+        }
+
+        @Nullable
+        private int[] getFirstOccurrence(int variable) {
+            if (!active || variable >= variableCount) {
+                return null;
+            }
+            for (int[] occurrence : occurrences) {
+                if (occurrence[0] == variable) {
+                    return occurrence;
+                }
+            }
+            return null;
         }
 
         /**

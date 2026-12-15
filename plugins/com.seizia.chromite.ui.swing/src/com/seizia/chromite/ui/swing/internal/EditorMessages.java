@@ -198,6 +198,12 @@ public class EditorMessages extends NLS {
     public static String editor_edit_trim_trailing;
     public static String editor_edit_morph_list;
     public static String editor_edit_copy_as_source;
+    public static String editor_edit_copy_as_source_options;
+    public static String editor_text_source_format;
+    public static String editor_text_source_keep_formatting;
+    public static String editor_text_source_line_delimiter;
+    public static String editor_text_source_string_builder;
+    public static String editor_text_source_copy;
     public static String editor_edit_search_web;
     public static String editor_edit_word_wrap;
     public static String editor_edit_folding;

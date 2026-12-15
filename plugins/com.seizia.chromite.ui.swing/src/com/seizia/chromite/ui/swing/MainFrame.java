@@ -438,6 +438,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/workspace-switch.md)
  * - 2026-12-15 Query &gt; Load Execution Plan(SWT {@code load.plan}), Outline에 창의 연결을 넘겨 문장 안 구조를 분석하게 함
  *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기", docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-15 {@link #openFileAt}: 포함한({@code @include}) 파일 안의 오류에서 오류 위치로 가기가 File &gt; Open처럼 그 파일을 열고 그 줄로
+ *   감 (작업 412, SWT 대조 B-R27, docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1680,6 +1682,18 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     @Override
     public void openScriptFile(@NotNull Path file) {
         openFile(file);
+    }
+
+    @Override
+    public void openFileAt(@NotNull Path file, int line, int column) {
+        Path path = file.toAbsolutePath().normalize();
+        openFile(path);
+        for (SqlEditorPanel editor : getEditors()) {
+            if (path.equals(editor.getFile())) {
+                editor.showLine(line, column);
+                return;
+            }
+        }
     }
 
     /**

@@ -92,15 +92,17 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   - 기본 키는 넣지 않는다(쿼리 결과에는 테이블의 키 정의가 없음, SWT와 같음).
 - **결과 대화상자.** 기존 스크립트 미리 보기 대화상자를 실행 단추 없이 쓴다. 머리글에 "아무것도 실행하지 않았습니다"를 쓴다.
   쿼리 창이 아닌 곳(앞으로 생길 다른 결과 표)에서는 "쿼리 창에서 열기"를 숨기도록 `ResultSetGrid.Host.canOpenScript`를 두었다.
-- **생성 옵션 화면은 없다.** SWT의 옵션(정규화된 이름, 간결한 SQL, 자동 생성 열 빼기 등)은 기본값(정규화된 이름 켬, 나머지 끔)으로 만든다.
-  탐색기 Generate SQL과 같다.
+- **생성 옵션은 Options &gt; Editor &gt; Generate SQL이다**(2026-12-15, 앱 변경 412). SWT는 생성 대화상자에서 물었지만 Swing의 행 문장은 대화상자 없이
+  미리 보기로 나오므로, 그 흐름을 두고 설정을 생성기에 넣는다(`SqlGeneratorOptions.apply`, 탐색기 Generate SQL과 같은 설정). 행 문장이 읽는 것은
+  정규화된 이름, 간결한 SQL, 자동 생성 열 빼기(INSERT), 사용자 날짜·시간 형식이다. 기본값은 생성기 기본값(정규화된 이름 켬, 나머지 끔)이라
+  설정을 건드리지 않으면 전과 같다. 결과를 담을 CREATE TABLE은 생성기가 아니라 데이터 전송의 DDL이라 이 설정을 읽지 않는다.
 
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
   `SQLGeneratorDeleteFromData`(키 없는 결과의 예외), `SQLGeneratorUpdateFromData`(자동 생성 열을 SET에서 뺌), `PostgreDialect.getColumnTypeModifiers`(정밀도 없는 numeric), "DELETE by Unique Key" 레이블 번역.
 - `model.sql`이 `generator.resultset` 패키지를 내보낸다(SWT는 확장점으로만 만들었음).
-- SWT와 다른 동작: 결과는 대화상자(복사·쿼리 창에서 열기)이고 옵션 화면이 없다. 키가 필요한 문장은 키가 없으면 꺼진다. MERGE·중복 키 INSERT·결과 DDL의
+- SWT와 다른 동작: 결과는 대화상자(복사·쿼리 창에서 열기)이고 생성 옵션은 Options의 설정이다. 키가 필요한 문장은 키가 없으면 꺼진다. MERGE·중복 키 INSERT·결과 DDL의
   스키마와 이름 정하기는 Chromite가 더한 것이다.
 
 ## 확인 (2026-11-08)
@@ -136,8 +138,8 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
 
 ## 남긴 것
 
-- 생성 옵션 화면(정규화된 이름 끄기, 간결한 SQL, 자동 생성 열 빼기, 사용자 날짜 형식).
-- INSERT는 자동 생성 열(SQL Server IDENTITY)도 넣는다(SWT 기본값과 같음). 그대로 실행하려면 `SET IDENTITY_INSERT`가 필요하다.
+- INSERT는 기본으로 자동 생성 열(SQL Server IDENTITY)도 넣는다(SWT 기본값과 같음). 그대로 실행하려면 `SET IDENTITY_INSERT`가 필요하거나,
+  Options &gt; Editor &gt; Generate SQL의 자동 생성 열 빼기를 켠다.
 - PostgreSQL 15 이상의 MERGE, DB2·H2·Firebird 등 MERGE가 있는 다른 방언의 `supportsMergeStatement`(확인할 서버가 없어 켜지 않음).
 - CREATE TABLE의 기본 키(결과의 고유 키로 만들기), 같은 이름의 열이 둘인 결과(조인의 `id`, `id`)는 열 이름이 겹친 문장이 된다.
 
@@ -149,3 +151,5 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   `gridsql_no_columns`) 삭제(앱 변경 #137, `chromite/result-grid-menu`, [context-menus.md](context-menus.md) "결과 그리드").
 - 2026-11-22 행을 쓰는 문장은 테이블의 모델이 그 행을 받을 때만 보임(`acceptsWrite`, 앱 변경 #157, `chromite/queue-data-commands`): 큐 결과에 INSERT·UPDATE가
   나오지 않음. Altibase 7.3·ShardSphere 5.1.9의 큐에서 확인, 테이블(두 서버, SQL Server, PostgreSQL, MariaDB, Oracle)의 메뉴는 전과 같음.
+- 2026-12-15 생성 옵션(정규화된 이름, 간결한 SQL, 자동 생성 열 빼기, 사용자 날짜·시간 형식)을 Options &gt; Editor &gt; Generate SQL에서 읽음
+  (`SqlGeneratorOptions`, 앱 변경 412, P09, SWT 대조 B-S41, `chromite/port-editor-small-tools`, [swing-options.md](swing-options.md) "SQL 생성").

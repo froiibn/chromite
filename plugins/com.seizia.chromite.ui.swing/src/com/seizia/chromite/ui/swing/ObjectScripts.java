@@ -77,7 +77,8 @@ import java.util.Set;
  *     (JDBC 최대 행 수)으로만 자른다. 행 수 문법이 없는 데이터 소스의 목록: docs/chromite/swing-explorer-object-actions.md "행 수 제한".</li>
  *     <li>Generate SQL: SWT 메뉴({@code SQLGeneratorContributor})처럼 생성기 확장점의 등록({@link SQLGeneratorConfigurationRegistry})에서
  *     선택한 객체에 맞는 생성기를 고른다(SELECT, INSERT, UPDATE, DELETE, MERGE, JOIN, CALL, DDL, PostgreSQL의 INSERT ON CONFLICT 등).
- *     드라이버가 확장점으로 더한 생성기도 코드 수정 없이 나온다.</li>
+ *     드라이버가 확장점으로 더한 생성기도 코드 수정 없이 나온다. 생성 옵션(완전한 이름, 간단한 SQL, 주석 등)은 Options &gt; Editor &gt; Generate SQL
+ *     설정을 넣는다({@link SqlGeneratorOptions}). 위의 CREATE·SELECT 명령(스크립트 만들기, 상위 N개 행)은 전처럼 생성기 기본 옵션이다.</li>
  * </ul>
  * 생성기 실행은 DB 메타데이터를 읽으므로 작업 스레드에서 부른다.
  *
@@ -100,6 +101,7 @@ import java.util.Set;
  * - 2026-12-01 SQL 생성 ▸ CALL(SQL Server)도 글이 옮겨 가는 객체를 돌려줌: 방언이 프로시저마다 {@code USE <그 DB>}를 앞에 쓴다. 프로시저들의 DB가
  *   여럿이면 {@link GeneratedScript#leavesPlace}. 전에는 주 세션을 함께 쓰는 창에서 그 {@code USE}가 공유 세션을 옮겼다(앱 변경 #202,
  *   docs/chromite/swing-sql-editor-session-ui.md "여러 곳으로 옮겨 가는 글: 미리 보기·보안·복원 창")
+ * - 2026-12-15 Generate SQL이 생성 옵션 설정을 넣음({@link SqlGeneratorOptions}, 작업 412, SWT 대조 B-S41, docs/chromite/swing-options.md "SQL 생성")
  */
 final class ObjectScripts {
 
@@ -223,6 +225,8 @@ final class ObjectScripts {
             }
         }
         SQLGenerator<?> generator = descriptor.createGenerator(applicable);
+        // Options > Editor > Generate SQL (SWT asked them in the generator's dialog)
+        SqlGeneratorOptions.apply(generator);
         String script = runGenerator(monitor, generator);
         // The SQL Server dialect starts the call of each procedure with USE <its database> (SQLServerDialectBase.generateStoredProcedureCall)
         if (generator instanceof SQLGeneratorProcedureCall && !applicable.isEmpty() && applicable.getFirst() instanceof DBSObject first
