@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -31,7 +32,9 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLConstraintManager;
+import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
@@ -44,6 +47,16 @@ import java.util.Map;
 
 /**
  * Postgre constraint manager
+ *
+ * 설계: 기본 키·고유·배제 제약 조건은 서버에서 자기 인덱스({@code pg_constraint.conindid}, 이름도 같다)를 가지고, 제약을 지우면 인덱스도
+ * 지워진다. 모델은 제약(스키마의 제약 조건 캐시)과 인덱스(스키마의 인덱스 캐시)를 따로 두므로, 제약의 삭제가 실행된 뒤
+ * ({@link ConstraintDeleteCommand#updateModel}) 그 인덱스도 인덱스 캐시에서 빼고 제거 이벤트를 보낸다. 이벤트는 탐색기의 Indexes 노드를,
+ * 캐시는 인덱스 목록을 맞춘다. 인덱스는 이름이 아니라 OID로 찾는다(외래 키의 conindid는 참조한 키의 인덱스라 빼야 하고, 자기 참조 외래 키면
+ * 같은 테이블에 있다). 테이블을 통째로 다시 읽지 않고 명령이 바꾼 것만 반영한다. 반대쪽(키의 인덱스 삭제)은 서버가 거절한다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 382,
+ *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -56,6 +69,18 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
     @Override
     public DBSObjectCache<PostgreTableContainer, PostgreTableConstraintBase<?>> getObjectsCache(PostgreTableConstraintBase<?> object) {
         return object.getTable().getContainer().getSchema().getConstraintCache();
+    }
+
+    @Override
+    public void deleteObject(
+        @NotNull DBECommandContext commandContext,
+        @NotNull PostgreTableConstraintBase<?> object,
+        @NotNull Map<String, Object> options
+    ) {
+        commandContext.addCommand(
+            new ConstraintDeleteCommand(object),
+            new DeleteObjectReflector<>(this),
+            true);
     }
 
     @Override
@@ -144,5 +169,42 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
                                 " RENAME CONSTRAINT " + DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) + //$NON-NLS-1$
                                 " TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
+    }
+
+    /**
+     * Delete command that also takes the constraint's own index out of the model once the drop has been executed (the
+     * model is updated only for executed commands). Only primary keys, unique and exclusion constraints own an index:
+     * a foreign key's {@code conindid} is the referenced key's index, which stays (it may be on the same table).
+     */
+    private class ConstraintDeleteCommand extends ObjectDeleteCommand {
+
+        ConstraintDeleteCommand(@NotNull PostgreTableConstraintBase<?> object) {
+            super(object, ModelMessages.model_jdbc_delete_object);
+        }
+
+        @Override
+        public void updateModel() {
+            super.updateModel();
+            PostgreTableConstraintBase<?> constraint = getObject();
+            DBSEntityConstraintType type = constraint.getConstraintType();
+            PostgreTableBase table = constraint.getTable();
+            JDBCCompositeCache<PostgreTableContainer, PostgreTableBase, PostgreIndex, PostgreIndexColumn> indexCache =
+                table.getContainer().getSchema().getIndexCache();
+            if (!constraint.isPersisted() || constraint.getIndexId() == 0 || indexCache == null
+                || (type != DBSEntityConstraintType.PRIMARY_KEY && type != DBSEntityConstraintType.UNIQUE_KEY
+                    && type != PostgreConstants.CONSTRAINT_EXCLUSIVE)) {
+                return;
+            }
+            PostgreIndex ownIndex = null;
+            for (PostgreIndex index : CommonUtils.safeList(indexCache.getCachedObjects(table))) {
+                if (index.getObjectId() == constraint.getIndexId()) {
+                    ownIndex = index;
+                }
+            }
+            if (ownIndex != null) {
+                indexCache.removeObject(ownIndex, false);
+                DBUtils.fireObjectRemove(ownIndex);
+            }
+        }
     }
 }
