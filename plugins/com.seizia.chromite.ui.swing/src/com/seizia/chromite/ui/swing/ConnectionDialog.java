@@ -106,6 +106,8 @@ import java.util.StringTokenizer;
  * - 2026-12-01 연결 편집에서 사용자 지정 색만 바꾸거나 끄면 저장되지 않던 것(앱 변경 201): 모델의 설정 비교
  *   ({@code DBPConnectionConfiguration.equals})가 색을 보지 않아 "바뀐 것 없음"으로 끝났다. 비교({@link #equalSettings})에 색을 더하고,
  *   색은 세션과 관계없어 다시 연결은 묻지 않음 (docs/chromite/swing-conn-advanced.md "4. 일반 설정")
+ * - 2026-12-15 {@link #checkLockPassword}를 연결 메뉴의 읽기 전용 켜고 끄기도 씀(정적 메서드, 부모 창을 받음, 앱 변경 372)
+ *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -500,7 +502,7 @@ final class ConnectionDialog extends JDialog {
             before.dispose();
             after.dispose();
         }
-        if (lockedChange && !checkLockPassword(original)) {
+        if (lockedChange && !checkLockPassword(this, original)) {
             // The dialog stays open with the changes, as in SWT
             return;
         }
@@ -565,11 +567,12 @@ final class ConnectionDialog extends JDialog {
     /**
      * EditConnectionWizard.checkLockPassword: asks for the lock password of a locked connection (the {@code lockPassword}
      * of data-sources.json, written by other DBeaver-based products; Chromite only checks it). The saved value is the
-     * lower-case hex MD5 of the UTF-8 password, so the same format is computed here.
+     * lower-case hex MD5 of the UTF-8 password, so the same format is computed here. The connection menu's read-only
+     * switch asks it too ({@link ConnectionCommands#toggleReadOnly}).
      *
      * @return {@code true} when the password matches
      */
-    private boolean checkLockPassword(@NotNull DataSourceDescriptor locked) {
+    static boolean checkLockPassword(@Nullable Component parent, @NotNull DataSourceDescriptor locked) {
         JPasswordField passwordField = new JPasswordField(20);
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.add(new JLabel(NLS.bind(ConnectionMessages.lock_prompt, locked.getName())), BorderLayout.NORTH);
@@ -592,7 +595,7 @@ final class ConnectionDialog extends JDialog {
             public void ancestorMoved(AncestorEvent event) {
             }
         });
-        int result = JOptionPane.showConfirmDialog(this, panel, ConnectionMessages.lock_title, JOptionPane.OK_CANCEL_OPTION,
+        int result = JOptionPane.showConfirmDialog(parent, panel, ConnectionMessages.lock_title, JOptionPane.OK_CANCEL_OPTION,
             JOptionPane.PLAIN_MESSAGE);
         char[] password = passwordField.getPassword();
         try {
@@ -603,7 +606,7 @@ final class ConnectionDialog extends JDialog {
             if (CommonUtils.toHexString(hash).toLowerCase(Locale.ENGLISH).equals(locked.getLockPasswordHash())) {
                 return true;
             }
-            JOptionPane.showMessageDialog(this, ConnectionMessages.lock_wrong_password, ConnectionMessages.lock_title, JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(parent, ConnectionMessages.lock_wrong_password, ConnectionMessages.lock_title, JOptionPane.ERROR_MESSAGE);
             return false;
         } catch (NoSuchAlgorithmException e) {
             // Java SE requires MD5, so this is not expected

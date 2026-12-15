@@ -97,7 +97,7 @@
 | A-C6 | Query Manager 보기(모든 실행 기록, 필터, 지우기) | `views/qm/QueryManagerView` 외 | 있음 (2026-11-08, `chromite/query-manager-view`, [swing-query-manager.md](../swing-query-manager.md): View &gt; Query Manager 도구 창 `QueryManagerPanel`. 쿼리 관리자 기록 전체(내부·메타데이터 쿼리, 커밋·롤백, 연결), 연결·종류·글자 필터, 문장 복사·쿼리 창에서 열기(실행 안 함)·트랜잭션 보기, 지우기. 종류 필터는 SWT처럼 `qm.objectTypes`·`qm.queryTypes`. PostgreSQL·SQL Server에서 한국어·영어로 실행 확인). 조사 당시: 일부 | Swing `QueryHistory`(편집기 문장만, 클래스 주석). [swt-removal.md](../swt-removal.md):112 | 중간 | 조사 당시: 트랜잭션 경계·메타데이터 쿼리는 안 보였다. SWT의 이벤트 상세 창 대신 오른쪽 미리 보기. 2026-12-15 열 머리글 정렬과 목록에서 빼기(Delete, 실행 중·열린 트랜잭션의 행은 빼지 않음)가 생김(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](../swing-query-manager.md) "정렬과 목록에서 빼기"). 남은 것: 모든 칸 복사 |
 | A-C7 | 연결 끊기 변형(모두 끊기, 다른 연결 끊기, 프로젝트·폴더 단위 끊기) | `DataSourceDisconnectAllHandler`, `…OtherHandler`, `…ProjectHandler`, `FolderDisconnectHandler` | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "여러 연결 끊기": Registered Servers의 다른 연결 끊기·모두 연결 끊기·그룹 연결 끊기, 열린 트랜잭션은 한 질문). 조사 당시: 없음 | Swing 연결 명령은 하나씩만(`ConnectionCommands`) | 낮음 | |
 | A-C8 | 연결 무효화·다시 연결(세션 유지 재연결) | `DataSourceInvalidateHandler` | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "무효화·다시 연결": Object Explorer 무효화/다시 연결, 같은 터널의 연결까지 열린 트랜잭션을 먼저 물음. 기존 다시 연결의 무확인 롤백은 #97에서 고침). 조사 당시: 일부 | Swing "다시 연결"은 끊고 다시 연결(`ConnectionCommands.java`:122-128) → S3의 무확인 롤백 | 중간 | |
-| A-C9 | 읽기 전용 전환(도구 막대) | `DataSourceReadonlyHandler` | 일부 | 연결 설정 체크 상자(`ConnectionSettingsPanel.java`:887) | 낮음 | 결정 2026-12-15(D2): 만든다 P30 |
+| A-C9 | 읽기 전용 전환(도구 막대) | `DataSourceReadonlyHandler` | **있음** (2026-12-15, 앱 변경 372, `chromite/port-connection-readonly-toggle`, [swing-sql-exec-safety.md](../swing-sql-exec-safety.md) "연결 메뉴의 읽기 전용 켜고 끄기": Object Explorer 연결 노드와 Registered Servers 서버 메뉴의 Read-only connection 체크 항목, `ConnectionCommands.toggleReadOnly`). 그 전: 일부 | 연결 설정 체크 상자(`ConnectionSettingsPanel.java`:950)와 같은 값. 저장 뒤 대화상자처럼 잠금 비밀번호와 다시 연결을 물음(SWT는 묻지 않고 무효화) | 낮음 | 결정 2026-12-15(D2): 만든다 P30, 연결 메뉴에만(도구 막대 없음). 다시 연결하지 않으면 앱의 거절은 바로, 드라이버의 읽기 전용은 다음 세션부터 |
 | A-C10 | 서버 출력 보기(Oracle DBMS_OUTPUT 등) | `views/DatabaseOutputView` | 의도적 제외 (2026-12-15, X13: 따로 된 Output 보기). 그 전: 일부 (2026-11-07 쿼리 창 출력은 고침) | 쿼리 창이 문장마다 `DBCServerOutputReader`로 읽어 Messages 탭에 씀(`SqlEditorPanel.readServerOutput`, [swing-server-output.md](../swing-server-output.md)). 별도 Output 보기는 없음 | 중간 | 출력은 SQL Server PRINT·PostgreSQL NOTICE와 같은 Messages 탭에 차례대로 나온다 |
 | A-C11 | 셸 프로세스 보기(연결 이벤트 명령 출력, 중지) | `views/process/ShellProcessView` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D19): 보류 |
 | A-C12 | 북마크 | `resources/bookmarks/*` | 없음 | swt-removal.md:108(프로젝트·자원 탐색기) | 낮음 | 결정 2026-12-15(D40): 보류 |
@@ -235,8 +235,8 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 38 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U5, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 8 (A-C5, A-C9, A-C27, A-U6, A-U8, A-U11, A-S2, A-X4) |
+| 있음 | 39 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U5, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
+| 일부 | 7 (A-C5, A-C27, A-U6, A-U8, A-U11, A-S2, A-X4) |
 | 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. 모두 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
@@ -301,3 +301,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-C13 비고: Scripts 창에서 스크립트·폴더를 파일 관리자에서 보기(앱 변경 366, `chromite/port-scripts-show-in-explorer`). 상태(일부)와 §7 집계는 그대로.
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): A-C10·C13·C19·C23·C24·C25·C28·U7·U10·S11·S12·S14·X1·X6·P1 → 의도적 제외(A-C13은 앱 변경 366 뒤 남은 것이 모두 X41), §2 두 줄과 §4 프록시 줄 → 의도적 제외, 결정·제외 비고(A-C5·C9·C11·C12·C26·C27·U6·U8·S2~S8·X3, §6 다섯 줄 X20, §6 네 줄 결정). §7 집계: 일부 14 → 8, 없음 19 → 10, 의도적 제외 2 → 17.
 - 2026-12-15 §6 Expert Settings 줄 없음 → 일부: Options > Connections의 Network 절에 SSL/TLS 디버그(앱 변경 373, `chromite/port-network-expert-options`). IP 스택·주소 두 키는 시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤라 효과가 없어(실행 확인) 두지 않음. §6 줄 단위 집계: 일부 20 → 21, 없음 12 → 11. §7 집계(행 단위)는 바뀌지 않음.
+- 2026-12-15 A-C9 일부 → 있음: 연결 메뉴의 읽기 전용 켜고 끄기(앱 변경 372, `chromite/port-connection-readonly-toggle`, 결정 D2). §7 집계: 있음 38 → 39, 일부 8 → 7.
