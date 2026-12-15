@@ -37,6 +37,7 @@ import org.eclipse.osgi.util.NLS;
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-11-28 Connection Types의 편집 제한 해제({@code types_lift_editing*}) (docs/chromite/swing-options.md "운영 연결의 편집 제한")
  * - 2026-12-15 PostgreSQL·H2 탭({@code postgresql_*}, {@code h2_*}) (앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
+ * - 2026-12-15 효과 없는 Query Results 확인란과 함께 {@code results_transform_complex}를 지움 (앱 변경 370, docs/chromite/swing-options.md)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -200,7 +201,6 @@ public class SettingsMessages extends NLS {
     public static String results_force_subselect_tip;
     public static String results_ignore_label;
     public static String results_ignore_label_tip;
-    public static String results_transform_complex;
     public static String content_tab;
     public static String content_section_reading;
     public static String content_cache_clob;

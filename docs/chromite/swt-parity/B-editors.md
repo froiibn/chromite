@@ -13,8 +13,8 @@
 |---|---|---|---|---|---|---|
 | 있음 | 36 | 19 | 8 | 17 | 3 | **83** |
 | 일부 | 6 | 5 | 4 | 5 | 4 | **24** |
-| 없음 | 2 | 3 | 0 | 0 | 0 | **5** |
-| 조용히 끊김 | 0 | 1 | 0 | 0 | 0 | **1** |
+| 없음 | 2 | 4 | 0 | 0 | 0 | **6** |
+| 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
 | 합계 | 46 | 30 | 12 | 22 | 7 | **117** |
 
@@ -55,6 +55,7 @@
    확인란(`ResultSetOptionsPage.java`:76, 115)은 모델 변환기가 읽어(`ComplexTypeAttributeTransformer.java`:45) 열에 중첩 바인딩을 만든다.
    Swing 결과 표는 중첩 열을 그리지 않는다(`ResultSetViewerPanel.java`:1983, `ResultSetEditPersister.java`:332 "the grid has no nested …", Swing grep `NestedBindings` 0건).
    그래서 켜도 꺼도 표가 같다. SWT 표는 중첩 바인딩을 열로 펼쳤다(SWT `ResultSetModel.java`:199, 785).
+   (2026-12-15 고침: 확인란을 지움, 결정 D22, 앱 변경 370, `chromite/port-remove-nested-values-setting`. 켜도 꺼도 표가 같은 것은 PostgreSQL에서 실행으로 확인. R28은 없음)
 
 ## A. SQL 편집기 (`ui.editors.sql`, `ui.editors.sql.terminal`, 트랜잭션 도구는 `core`)
 
@@ -138,7 +139,7 @@
 | R25 | 결과 안 찾기 | Find/Replace on grid | 있음 (2026-11-08) | Ctrl+F 찾기 줄(`ResultSetFindBar`), [swing-grid-navigation.md](../swing-grid-navigation.md). 조사 당시: 없음 | 낮음 | 찾기만(바꾸기 없음), 읽은 행만. 결정 2026-12-15(D28): 만든다 P42(바꾸기) |
 | R26 | 결과 뷰어 설정 화면 | `PrefPageResultSetMain/Presentation/Editors` | 일부 | Options: 최대 행 수, 날짜 형식 | 낮음 | 2026-11-08 다시 확인: Options &gt; Query Results가 읽기·정렬·저장 전 스크립트·이진 형식 등을 다룸(`ResultSetOptionsPage.java`:131-137), Binary and LOB 페이지. 표시(Presentation: 열 너비, 홀수 행 색 등)·편집기 페이지 나머지는 없음 |
 | R27 | 오류 위치로 가기 | `GoToErrorAction`, `ErrorPresentation` | 있음 (2026-11-08) | Messages의 오류를 두 번 누르기·오른쪽 클릭 "오류 위치로 가기"(`QueryResultsView`, `SqlEditorPanel.ErrorReport`), [swing-grid-navigation.md](../swing-grid-navigation.md). 조사 당시: 일부(Line/Column 표시만) | 낮음 | `@include` 파일의 오류는 위치 없음 |
-| R28 | 힌트·변환기(참조 힌트, 복합형 펼치기, 자료형 색) | `dataHintProvider`, `TransformerAction` | **조용히 끊김** (2026-12-15, 코드로 판단·실행 확인 못 함). 조사 당시: 없음 | Options &gt; Query Results "중첩 값(배열, 구조체)을 열로 펼쳐 보기"(`ResultSetOptionsPage.java`:76, 115)는 모델이 읽지만 표가 중첩 열을 그리지 않아 효과가 없음(위 요약 9) | 낮음 | 참조 힌트, 자료형 색, 열마다 변환기 고르기(`TransformerAction`)는 없음(grep 0건). 결정 2026-12-15(D22): 만든다 P40(효과 없는 확인란을 지움). 결정 2026-12-15(D23): 보류(참조 힌트, 자료형 색, 변환기) |
+| R28 | 힌트·변환기(참조 힌트, 복합형 펼치기, 자료형 색) | `dataHintProvider`, `TransformerAction` | 없음 (2026-12-15 조용히 끊김 → 없음: 효과 없는 확인란을 지움, 앱 변경 370). 조사 당시: 없음 | Options &gt; Query Results의 "중첩 값(배열, 구조체)을 열로 펼쳐 보기"는 모델이 읽지만 표가 중첩 열을 그리지 않아 효과가 없었다(PostgreSQL 배열·복합 형식 열에서 켬·끔의 표가 같음, 실행 확인). 결정 D22로 확인란을 지웠다(위 요약 9, [swing-options.md](../swing-options.md) "중첩 값 확인란을 지움") | 낮음 | 복합형을 열로 펼치기는 복합 형식을 쓰는 사용자가 생길 때(D22). 참조 힌트, 자료형 색, 열마다 변환기 고르기(`TransformerAction`)는 없음(grep 0건). 결정 2026-12-15(D22): P40으로 확인란을 지움(앱 변경 370). 결정 2026-12-15(D23): 보류(참조 힌트, 자료형 색, 변환기) |
 | R29 | 서버 정렬 전 확인 대화상자 | `ResultSetViewer` 정렬 확인 | 의도적 제외 | swing-result-viewer.md:90 "확인 대화상자는 띄우지 않는다" | 낮음 | |
 | R30 | 데이터를 바꾸는 쿼리를 다시 실행하기 전 확인 | `verifyQuerySafety` | 의도적 제외 | swing-result-viewer.md:100-101: 묻는 대신 SELECT 하나만 다시 읽음 | 낮음 | 더 안전한 쪽으로 바꿈 |
 
@@ -245,3 +246,5 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-15 O3 비고: Oracle 패키지·형식·열 권한(앱 변경 362, `chromite/port-oracle-object-privileges`). 상태는 그대로(있음), 요약 수 변화 없음.
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): 결정·제외 메모를 S3·S6·S10·S14·S19·S20·S25·S26·S30·S34·S36·S39·S43·S44·S45, R6~R10·R19~R23·R25·R28, E2·E5·E6, C4·C7·C8·C15·C20, O1·O2에 적음. 상태와 요약 수는 그대로.
 - 2026-12-15 S34 비고: 스크립트 변수·`@` 명령·스키마 이름 뒤 루틴 제안(앱 변경 359, `chromite/port-completion-gaps`). PL/SQL 블록 안 호출(S34b)과 S34d가 남아 일부 그대로, 요약 수는 그대로.
+- 2026-12-15 R28 조용히 끊김 → 없음: 효과 없는 "중첩 값을 열로 펼쳐 보기" 확인란을 지움(앱 변경 370, 결정 D22, `chromite/port-remove-nested-values-setting`), 요약 9에 고친 것 표시.
+  요약 수: 결과 뷰어 없음 3 → 4, 조용히 끊김 1 → 0(합계 없음 6, 조용히 끊김 0).

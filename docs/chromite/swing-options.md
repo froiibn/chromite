@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 85 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키) |
+| 추가함 | 84 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 202 | Swing에서 읽는 곳이 없거나 경로가 돌지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 203 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -299,7 +299,6 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 | 열 정렬: 모든 행을 읽지 않았으면 서버 / 항상 표 안 / 항상 서버 | `resultset.order.mode` | `ResultSetViewerPanel.isServerSideOrdering`(`OrderingStrategy`) |
 | 필터할 때 쿼리를 감싸기 | `sql.query.filter.force.subselect` | `StandardSQLDialectQueryGenerator`, `SQLSemanticProcessor` |
 | 레이블 대신 열 이름 표시 | `resultset.column.label.ignore` | `DBDAttributeBindingMeta.getLabel` → 결과 표 머리글(`ResultSetGridReceiver`), 열 도구 설명, 필터 요약 |
-| 중첩 값(배열, 구조체)을 열로 펼쳐 보기 | `resultset.transform.complex.type` | `ComplexTypeAttributeTransformer`, `ArrayAttributeTransformer`, `MapAttributeTransformer`, BigQuery |
 
 - 모두 연결의 설정 저장소에서 읽으므로 연결별 값이 있고, 다음 실행·정렬부터 적용된다(다시 연결 없음).
 - **고친 버그**: 결과 표 머리글이 열의 레이블이 아니라 이름(`getColumnName`)을 썼다. MySQL·MariaDB 드라이버는 이름으로 원래 열 이름을 주므로
@@ -316,6 +315,22 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
     Swing 결과 표는 늘 쿼리 창 쿼리의 데이터 컨테이너로 읽고(`ResultSetGridReceiver`), 테이블 자체를 읽는 곳(내보내기·복사 생산자)은 필터를 넘기지 않는다.
     효과가 없다. #142의 "헤더 정렬이 ORDER BY를 바꿈"과도 관계가 없다.
   - `resultset.reference.value.description.column.patterns`: 사전(참조 값 고르기, `JDBCTable`의 사전 읽기)만 읽는다. Swing에 그 화면이 없다.
+  - `resultset.transform.complex.type`(중첩 값(배열, 구조체)을 열로 펼쳐 보기, 기본 켬): 모델 변환기(`ComplexTypeAttributeTransformer`,
+    `ArrayAttributeTransformer`, `MapAttributeTransformer`)가 읽어 결과를 묶을 때(`DBExecUtils.bindAttributes`) 열에 중첩 바인딩을 만든다.
+    Swing 결과 표는 맨 위 바인딩만 열로 그리므로 켜도 꺼도 표가 같다(실행 확인, 아래 "중첩 값 확인란을 지움"). 사용자 결정(D22, 2026-12-15)으로
+    확인란을 지웠고, 중첩 값을 열로 펼치는 표는 복합 형식을 쓰는 사용자가 생길 때 만든다.
+    키와 기본값(켬)은 모델에 그대로 둔다. 변환기 말고도 BigQuery(`BQDataType.getDataKind`)가 이 키로 STRUCT·ARRAY·GEOGRAPHY 열의 자료형 종류를 정하기 때문이다.
+
+#### 중첩 값 확인란을 지움 (2026-12-15, 앱 변경 370)
+
+- 지운 것: Options > Query Results와 연결 대화상자 Options > Settings > Query Results의 확인란(`ResultSetOptionsPage`, 같은 페이지), 문구 키
+  `results_transform_complex`(영어·한국어). 페이지의 `getKeys`에서도 뺐다.
+- 실행 확인(지우기 전, PostgreSQL 17): `ARRAY[1,2,3]`, `ARRAY['a','b']`, `ROW(1,'x')`, 카탈로그 행(`pg_namespace`), 레코드 배열, 카탈로그 행 배열을
+  리터럴과 카탈로그 SELECT로 읽었다. 켬이면 `ROW`·카탈로그 행·카탈로그 행 배열 열에 중첩 바인딩이 생기고 끔이면 없지만, 표의 열 6개, 머리글, 칸 글자,
+  값 처리기는 두 경우가 같았다.
+- 저장된 값: 전에 끈 사용자의 값(작업 공간 설정 파일, 연결의 `data-sources.json`)은 그대로 남고 모델이 전처럼 읽는다. 표는 전과 같고 오류도 없다(실행 확인).
+  이제 화면에서 바꾸거나 지울 수 없다. 연결의 Query Results 덮어쓰기를 끄면 이 키의 연결 값은 지우지 않는다(`SettingsPage.clear`는 `getKeys`의 키만 지움).
+  그래도 표에는 효과가 없고, 남는 차이는 BigQuery 연결의 자료형 종류뿐이다.
 
 ### Options > Binary and LOB (5순위, `ContentOptionsPage`)
 
@@ -990,7 +1005,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Transactions | 효과 있는 키 없음(아래). 자동 커밋 기본값·유휴 트랜잭션 알림은 연결 유형으로, 격리 수준은 연결 대화상자로. "끊을 때 트랜잭션 처리"는 설정이 없고 끊기·다시 연결은 늘 묻는다(#97) |
 | Connection Types | **추가함**(Options > Connection Types). 스마트 커밋만 뺌 |
 | SQL Processing | **추가함**(Options > Query Execution, 연결별 값 2026-11-08): 구분 기호 4, 매개 변수 7, 오류 처리. 커밋 방식 2키는 규칙상 두지 않음, 나머지 12키는 효과 없음 |
-| Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 6(오후). LOB 5키는 Options > Binary and LOB. 정렬 정책은 효과 없음 |
+| Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 5(오후). LOB 5키는 Options > Binary and LOB. 정렬 정책과 중첩 값 펼치기(2026-12-15 지움)는 효과 없음 |
 | Data Formats | **추가함**: 숫자 형식 2(Query Results), 형식 프로필(로캘, 형식별 패턴: Options > Data Formats, 2026-11-08). 연결별 값 있음. 이름 있는 프로필은 두지 않음 |
 | Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 5키, 공급자 속성 3키 |
 | PostgreSQL | **추가함**(2026-12-15, Options > PostgreSQL): 새 연결이 처음 갖는 공급자 속성 7키. `$$` 처리 2키는 사용자 결정 5로 두지 않음. `show-database-statistics`는 효과 없음(통계 수집을 부르는 곳 없음) |
@@ -1164,6 +1179,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   한 번에 끄는 스위치(새 저장 값 없음, 기본 꺼짐)(VOC 191, `chromite/production-edit-option`, 위 "운영 연결의 편집 제한"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Options > PostgreSQL(새 PostgreSQL 연결의 공급자 속성 처음 값 7키, 새 연결 대화상자가 채움)과 Options > H2(허용 클래스), H2 오류 글이 가리키는 곳을
   Tools > Options > H2로(앱 변경 365, `chromite/port-options-postgresql-h2`, 위 "Options > PostgreSQL, H2"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Query Results의 "중첩 값(배열, 구조체)을 열로 펼쳐 보기" 확인란과 문구 키를 지움: 결과 표가 중첩 바인딩을 그리지 않아 효과가 없음
+  (앱 변경 370, 결정 D22, `chromite/port-remove-nested-values-setting`, 위 "중첩 값 확인란을 지움"). 요약 수(추가함 84, 효과 없음 203)와 부록 갱신.
+  회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1343,7 +1361,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Appearance | `resultset.show.filterPanel` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.show.rightJustifyDateTime` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.show.rightJustifyNumbers` | 효과 없음(읽는 곳 없음) |
-| Appearance | `resultset.transform.complex.type` | **추가함**: Options > Query Results(2026-11-08) |
+| Appearance | `resultset.transform.complex.type` | 효과 없음(모델 변환기가 읽지만 결과 표가 중첩 열을 그리지 않음. 2026-11-08에 넣은 확인란을 2026-12-15 지움, BigQuery 자료형 종류는 키의 기본값으로) |
 | Grid | `resultset.behavior.doubleClick` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.behavior.inlineEnter` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.grid.value.format` | 효과 없음(읽는 곳 없음) |
