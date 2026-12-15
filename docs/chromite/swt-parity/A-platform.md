@@ -140,7 +140,7 @@
 |---|---|---|---|---|---|---|
 | A-S1 | 종료 때 저장 확인과 열린 트랜잭션 확인 | `ApplicationWorkbenchAdvisor.preShutdown`, `closeActiveTransactions` | 있음 | `MainFrame.java`:1160-1193, `ExitTransactionCheck` | - | macOS Cmd+Q는 S14 |
 | A-S2 | 종료 때 실행 중인 DB 작업 취소 확인, 종료 확인 질문 | `cancelRunningTasks`(547-571), `CONFIRM_EXIT`(489-500) | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "끝낼 때 실행 중인 작업": 실행 중인 Job·작업을 보이고 기다린 뒤 끝내기 / 멈추고 끝내기 / 취소(기본). 2026-12-15 앱 변경 384, 같은 문서 "끝내기 질문과 다시 묻지 않음": 종료 확인 질문). 그 전: 일부 | `MainFrame.confirmExit`가 `requestExit` 맨 처음에 물음(SWT처럼 저장보다 먼저, 기본 단추 취소). 업데이트 다시 시작은 묻지 않음. 그 뒤 저장·작업·트랜잭션 질문은 기억한 답과 상관없이 물음 | 낮음 | 결정 2026-12-15(D9): 만든다 P33 |
-| A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 없음 | swing-frontend.md:380(B단계 이후로 미룸), `ChromiteSwingApplication.java` lockWorkspace "Phase B" | 낮음 | 결정 2026-12-15(D11): 만든다 P35 |
+| A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 있음 (2026-12-15, 앱 변경 394, [workspace-switch.md](../workspace-switch.md): File > Switch Workspace(최근 작업 영역, Other…)가 끝내기 경로의 질문을 거쳐 런처의 다시 실행으로 고른 작업 영역에서 다시 시작, `-data` 없는 시작은 마지막에 쓴 작업 영역, 잠긴 작업 영역이면 다른 작업 영역 / 끝내기. macOS에는 전환 메뉴 없음(런처가 다시 실행하지 못함)). 그 전: 없음 | `WorkspaceSwitch`, `ChromiteSwingApplication.lockWorkspace`·`showLockedDialog`. 잠금 무시는 두지 않음(D11) | 낮음 | 결정 2026-12-15(D11): 만든다 P35(이 행에서 끝남) |
 | A-S4 | 인스턴스 서버(두 번째 실행이 파일을 첫 창에 넘김) | `rpc/ChromiteInstanceServer` | 없음 | 두 번째 실행은 "작업 공간을 잠글 수 없음" 오류 | 낮음 | 결정 2026-12-15(D12): 만든다 P36 |
 | A-S5 | 명령줄 처리(SQL 번역, DB 정보, 프로젝트 연결·해제, 파일 열기 인수) | `ChromiteCommandLine`, `cli/*`(`plugin.xml`:487-501) | 없음 | swing-frontend.md:380 | 낮음 | 결정 2026-12-15(D13): 만든다 P36(파일 열기, 파일 연결). 명령줄 명령은 보류 |
 | A-S6 | 다시 시작할 때 설정·작업 공간 구성 초기화 | `ResetSettingsHandler`, `loadStartupActions` | 있음 (2026-12-15, 앱 변경 388) | `SettingsReset`, `SupportCommands.resetSettings` | - | Help > Reset Settings. 다음 시작 때 백업 먼저, 그다음 Chromite 설정 파일(데이터에 묶인 키는 둠)과 창 배치만 되돌림. SWT처럼 `.plugins` 전체를 지우지 않아 연결·드라이버·스크립트·쿼리 라이브러리·보안 저장소는 그대로([support-tools.md](../support-tools.md)). 결정 D17 |
@@ -235,9 +235,9 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 46 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S6~A-S10, A-S13, A-S15, A-S17) |
+| 있음 | 47 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S3, A-S6~A-S10, A-S13, A-S15, A-S17) |
 | 일부 | 3 (§1 S13, A-U11, A-X4) |
-| 없음 | 7 (A-C11, A-C12, A-C26, A-S3~A-S5, A-X3) |
+| 없음 | 6 (A-C11, A-C12, A-C26, A-S4, A-S5, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
 
@@ -308,3 +308,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-C27·A-U8·A-S2 일부 → 있음, §6 Confirmations 줄 비고 갱신(일부 그대로): 끝내기 질문과 끝내기·드라이버 다운로드의 "다시 묻지 않음", Options > General > Confirmations(앱 변경 384, `chromite/port-dont-ask-again`, 결정 D8·D9·P33). 테스트 연결 저장은 Swing에 질문이 없어 해당 없음. §7 집계: 있음 39 → 42, 일부 7 → 4. §6 줄 단위 집계는 바뀌지 않음.
 - 2026-12-15 A-S6·A-S7·A-S8 없음 → 있음: Help 메뉴의 설정 초기화, 진단 정보 모으기, 기록 지우기(앱 변경 388, `chromite/port-support-tools`, 결정 D16·D17·D18, P38). §7 집계: 있음 42 → 45, 없음 10 → 7.
 - 2026-12-15 A-C5 일부 → 있음, §6 Transactions·SQL Processing 줄 비고 갱신(일부 그대로): 쿼리 창 세션의 격리 수준(Query > Isolation Level), 커밋·롤백 뒤 알림(`transaction.show.notifications`), 문장 시간 제한(`statement.timeout`)(앱 변경 392, `chromite/port-isolation-timeout-tx-notice`, 결정 D1·D3·D4, P29). §7 집계: 있음 45 → 46, 일부 4 → 3. §6 줄 단위 집계는 바뀌지 않음.
+- 2026-12-15 A-S3 없음 → 있음: File > Switch Workspace, 마지막에 쓴 작업 영역으로 시작, 잠긴 작업 영역의 다른 작업 영역 / 끝내기(잠금 무시 없음)(앱 변경 394, `chromite/port-switch-workspace`, 결정 D11·P35, [workspace-switch.md](../workspace-switch.md)). §7 집계: 있음 46 → 47, 없음 7 → 6.

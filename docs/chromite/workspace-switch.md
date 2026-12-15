@@ -1,0 +1,89 @@
+# 작업 영역 전환과 잠긴 작업 영역
+
+## 목적
+
+SWT 제품에 있던 두 가지를 Swing 제품에 옮긴다([swt-parity/A-platform.md](swt-parity/A-platform.md) A-S3, 결정 D11, 이식 P35).
+
+- 앱 안에서 작업 영역을 바꾸기(File > Switch Workspace: 최근 작업 영역과 Other).
+- 시작할 때 작업 영역이 다른 실행 중인 Chromite에 잠겨 있으면 다른 작업 영역을 고르거나 끝내기. "잠금 무시"는 두지 않는다(D11).
+
+## 전과 후
+
+| | 전 | 후 |
+|---|---|---|
+| 작업 영역을 바꾸는 방법 | 끝낸 뒤 `-data`로 다시 시작(바로 가기를 고쳐야 함) | File > Switch Workspace: 최근 작업 영역(지금 것 제외)과 Other(폴더 고르기). 끝내기 경로의 질문을 거쳐 고른 작업 영역으로 다시 시작 |
+| `-data` 없는 시작 | 늘 `CHROMITE_WORKSPACE` 또는 `<데이터 폴더>\workspace6` | `CHROMITE_WORKSPACE`가 없으면 마지막에 쓴 작업 영역(그 폴더가 없으면 기본 작업 영역) |
+| 잠긴 작업 영역 | "작업 영역을 잠글 수 없음" 안내만 하고 끝남 | 같은 안내에 [다른 작업 영역] / [끝내기]. 고른 폴더도 잠겨 있으면 다시 물음 |
+
+SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
+
+- File 메뉴 끝, Exit 앞의 Switch Workspace(Eclipse `IDEActionFactory.OPEN_WORKSPACE`, `ApplicationActionBarAdvisor`): 최근 작업 영역 목록과 Other…(작업 영역 고르기 대화상자). 고르면 Eclipse 런처의 다시 실행(`EXIT_RELAUNCH`)으로 그 작업 영역에서 다시 시작했다.
+- 최근 작업 영역은 Eclipse 설정(구성 영역)과 데이터 폴더의 `.workspaces`(`ChromiteWorkspaces`)에 두고, `-data` 없는 시작은 그 첫 줄의 작업 영역을 열었다(`ChromiteApplication.setIDEWorkspace`).
+- 잠긴 작업 영역: "Can't lock workspace … You may ignore it …"와 [무시] [다시 시도] [중단](`setDefaultWorkspacePath`). 무시하면 잠금 없이 같은 작업 영역을 썼다.
+
+## 구조
+
+| 위치 | 내용 |
+|---|---|
+| `plugins/com.seizia.chromite.ui.swing/.../WorkspaceSwitch.java` | 최근 작업 영역 파일, 시작할 작업 영역, File > Switch Workspace 메뉴, 전환 요청, 다시 실행(종료 데이터), 폴더 고르기, 잠금 확인 |
+| `ChromiteSwingApplication.run`, `lockWorkspace`, `showLockedDialog` | 시작할 작업 영역 정하기, 잠근 작업 영역을 최근 목록 맨 앞에, 잠긴 작업 영역의 질문, 메인 창이 전환으로 닫혔을 때 다시 실행 |
+| `MainFrame.createMenuBar`, `confirmExit` | File 메뉴의 Switch Workspace(File 메뉴를 열 때 채움), 전환일 때 "끝내시겠습니까?"를 묻지 않음 |
+| `CoreMessages` | `workspace_menu_switch`, `workspace_menu_other`, `workspace_choose_title`, `workspace_locked_other`(영어·한국어). 잠금 안내 문구는 기존 `app_cant_lock_*` |
+
+모델 번들, 런처, 설치 프로그램은 바꾸지 않았다.
+
+## 동작
+
+### File > Switch Workspace
+
+- File 메뉴의 Settings 항목들 뒤, Exit 앞(SWT와 같은 자리). macOS에서는 두지 않는다(아래 "다시 시작").
+- 하위 메뉴: 최근 작업 영역(지금 작업 영역은 빼고, 번호 붙임), 구분선, Other…(한국어 "다른 작업 영역"). File 메뉴를 열 때마다 채운다(Recent Files와 같은 방식).
+- Other는 폴더 고르기(제목 "Choose Workspace" / "작업 영역 선택", 지금 작업 영역의 상위 폴더에서 시작). 없는 이름을 입력하면 그 폴더가 새 작업 영역이 된다.
+- 고른 작업 영역이 지금 것과 같으면 아무것도 하지 않는다. 다른 실행 중인 Chromite가 잠근 작업 영역이면 "작업 영역을 잠글 수 없음"을 보이고 전환하지 않는다(잠금 파일을 만들지 않고 확인).
+- 그 밖에는 메인 창의 끝내기 경로(`MainFrame.requestExit`)를 탄다. 업데이트의 [지금 다시 시작]과 같은 방법이다(전환 요청을 세우고 창 닫기 이벤트):
+  저장하지 않은 쿼리 창·결과 변경, 테이블 디자이너, 디버거, 실행 중인 작업(`RunningJobsCheck`), 열린 트랜잭션(`ExitTransactionCheck`: 커밋 / 롤백 / 취소)을 끝낼 때와 똑같이 묻는다.
+  어느 질문에서든 취소하면 창과 작업 영역이 그대로이고 전환 요청도 지운다. "Chromite를 끝내시겠습니까?"는 묻지 않는다(사용자가 메뉴에서 고른 것).
+- 창이 닫히면 업데이트는 적용하지 않는다(설치 프로그램이 새로 시작한 Chromite를 만나 실패한다). 받아 둔 업데이트는 다음에 그냥 끝낼 때 적용된다.
+
+### 다시 시작
+
+- Eclipse 런처의 다시 실행을 쓴다(SWT 제품의 Switch Workspace와 같다). 앱이 `IApplication.EXIT_RELAUNCH`(24)를 돌려주고 종료 데이터 `eclipse.exitdata`에 `-data\n<폴더>\n`을 두면,
+  런처가 처음 받은 인수(`-configuration`, `-nl` 등)를 그대로 두고 그 뒤에 이 인수를 붙여 같은 실행 파일을 다시 시작한다. 뒤의 `-data`가 앞의 것을 이긴다.
+  환경 변수(`CHROMITE_DATA` 등)는 새 프로세스가 물려받는다.
+- 업데이트의 다시 시작(`UpdateService.applyAtExit`, 모델 번들의 도우미)은 쓰지 않았다: 인수 없이 런처를 다시 실행해 작업 영역을 넘길 수 없고, 개발 빌드에서는 꺼져 있으며,
+  받아 둔 업데이트를 설치한다(모든 사용자 설치면 관리자 확인). 바꾸려면 모델 번들을 고쳐야 한다.
+- macOS에서는 앱이 `System.exit`로 끝나(`MacOSMainThread`) 런처가 다시 실행하지 못하므로 메뉴를 두지 않는다. 런처 없이 실행한 경우(`eclipse.launcher` 없음)도 같다.
+- 다시 실행하기 전에 고른 작업 영역을 최근 목록 맨 앞에 둔다. 그래서 다시 실행이 되지 않아도 다음 `-data` 없는 시작은 그 작업 영역을 연다.
+
+### 최근 작업 영역
+
+- 파일: 데이터 폴더의 `.workspaces`(Windows `%APPDATA%\ChromiteData\.workspaces`, `CHROMITE_DATA`가 있으면 그 아래 `ChromiteData`). SWT 제품과 같은 이름·형식: UTF-8, 한 줄에 절대 경로 하나, 첫 줄이 마지막에 쓴 작업 영역, 최대 10개.
+  여러 작업 영역의 목록이라 작업 영역 안에 두지 않는다. 구성 영역(`-configuration`)에는 쓰지 않는다.
+- 잠근 뒤 시작마다 그 작업 영역을 맨 앞에 둔다(`-data`로 연 것도).
+- `-data`와 `CHROMITE_WORKSPACE` 없이 시작하면 첫 줄의 작업 영역을 연다. 그 폴더가 없으면 기본 작업 영역(`<데이터 폴더>\workspace6`)을 연다(지워진 작업 영역을 빈 폴더로 되살리지 않는다).
+  `CHROMITE_WORKSPACE`는 사용자가 정한 값이라 그대로 우선한다.
+- 고치기 전 작업 공간 복사(`WorkspaceLocationMigration`, [workspace-location.md](workspace-location.md))는 기본 작업 영역에만 한다. 사용자가 고른 작업 영역은 그대로 쓴다.
+
+### 잠긴 작업 영역
+
+- 안내 창은 주 창 없이 끝나는 다른 시작 안내처럼 소유자 없는 자기 창이다(작업 표시줄 단추, [exit-process.md](exit-process.md) "원인 2").
+  문구는 그대로("작업 영역을 잠글 수 없음", "{0}의 작업 영역을 잠글 수 없습니다. 다른 Chromite 인스턴스가 실행 중인 것 같습니다."), 단추는 [다른 작업 영역](기본) / [끝내기]. Esc·제목 표시줄 X는 끝내기.
+- [다른 작업 영역]은 이 창 위에 폴더 고르기를 연다. 취소하면 안내 창이 남는다.
+- `-data` 없는 시작(최근·기본 작업 영역): 이 프로세스에서 고른 폴더를 잠근다. 그것도 잠겨 있으면 다시 묻는다.
+- `-data`로 준 작업 영역: 인스턴스 위치는 한 번 정해지면 바꿀 수 없어(Equinox `Location.set`) 이 시작은 끝나고 런처가 고른 폴더로 다시 시작한다. macOS에서는 전처럼 안내만 한다.
+- 업데이트 뒤 첫 시작이면 전처럼 업데이트 창이 실패를 보인다(`UpdateProgress.showStartFailure`).
+- 잠금 무시는 없다(D11). 두 프로세스가 한 작업 영역을 쓰면 설정·연결 파일이 서로 덮인다.
+
+### 새 작업 영역에 생기는 것
+
+작업 영역이 아닌 폴더(빈 폴더, 새 이름)를 고르면 첫 시작처럼 시작이 만든다. 폴더를 옮기거나 복사하거나 지우지 않는다.
+없는 폴더면 만들고, 그 안에 `.metadata`(잠금 파일 `.lock`, 로그, Eclipse 리소스·설정, `chromite-recovery`, `chromite-workspace.properties`),
+기본 프로젝트 `General`(`.project`, `.settings`), `QueryLibrary`가 생긴다. 연결은 없다(연결은 작업 영역마다 따로다).
+
+## upstream 대비 변경점
+
+- DBeaver(SWT)는 Eclipse IDE의 작업 영역 고르기 대화상자와 잠금 무시를 썼다. Swing 제품의 이 기능은 Chromite에서 새로 만들었고, 잠금 무시는 두지 않는다.
+
+## 변경 이력
+
+- 2026-12-15 최초 작성(앱 변경 394, SWT 이식 P35, `chromite/port-switch-workspace`).
