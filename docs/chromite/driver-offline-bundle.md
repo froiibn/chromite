@@ -144,7 +144,7 @@
 ## upstream 대비 변경점
 
 upstream(DBeaver)에는 같은 기능이 없다. SWT의 "드라이버 라이브러리 내보내기"(`DriverEditHelpers.exportDriverLibraries`)는 한 드라이버의 파일을
-폴더로 복사할 뿐 다른 PC에 등록하는 방법이 없고 Swing으로 옮기지 않았다([swing-driver-manager.md](swing-driver-manager.md) "남긴 것").
+폴더로 복사할 뿐 다른 PC에 등록하는 방법이 없다. Swing에는 2026-12-15 드라이버 편집 창의 Export…로 옮겼다([swing-driver-manager.md](swing-driver-manager.md) "라이브러리 파일 내보내기").
 기존 모델 클래스는 고치지 않았다(문구 클래스 `RegistryMessages`에 키만 추가).
 
 ## 확인 결과 (2026-11-07, Windows x86_64 Swing 제품, 한국어 화면)
@@ -181,3 +181,4 @@ upstream(DBeaver)에는 같은 기능이 없다. SWT의 "드라이버 라이브�
 - 2026-11-07 최초 작성. 드라이버 관리자의 오프라인 묶음 만들기·설치, 형식 버전 1, 드라이버 폴더 설치와 로더 등록, 검사·zip-slip·상한.
 - 2026-11-07 MySQL 내장 취소에 맞춰 내장 드라이버 목록에서 MySQL을 뺌([drivers.md](drivers.md)).
 - 2026-11-14 내장 드라이버 목록에 ShardSphere 추가([drivers.md](drivers.md) "ShardSphere"). 내려받을 파일이 없어 묶음 만들기 목록에 나오지 않는다.
+- 2026-12-15 "upstream 대비 변경점": SWT 라이브러리 내보내기를 Swing으로 옮겨 "옮기지 않았다"를 고침(앱 변경 399).

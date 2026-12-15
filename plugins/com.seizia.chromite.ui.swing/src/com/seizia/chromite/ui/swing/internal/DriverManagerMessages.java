@@ -31,6 +31,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-driver-manager.md)
  * - 2026-11-07 오프라인 설치 묶음 만들기·설치 문구 추가 (docs/chromite/driver-offline-bundle.md)
  * - 2026-11-08 Maven 아티팩트, 라이브러리 정보, 로컬 클라이언트, 전역 라이브러리, "사용 안 함" 상태 문구 추가 (docs/chromite/swing-driver-manager.md)
+ * - 2026-12-15 라이브러리 파일 내보내기 문구({@code driverlib_export*}) 추가 (앱 변경 399, docs/chromite/swing-driver-manager.md)
  */
 public class DriverManagerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DriverManagerMessages"; //$NON-NLS-1$
@@ -187,6 +188,16 @@ public class DriverManagerMessages extends NLS {
     public static String driverlib_edit_tip;
     public static String driverlib_details;
     public static String driverlib_details_tip;
+    public static String driverlib_export;
+    public static String driverlib_export_tip;
+    public static String driverlib_export_action;
+    public static String driverlib_export_title;
+    public static String driverlib_export_none;
+    public static String driverlib_export_incomplete;
+    public static String driverlib_export_driver_folder;
+    public static String driverlib_export_replace;
+    public static String driverlib_export_replace_button;
+    public static String driverlib_export_done;
     public static String driverlib_state_replaced;
     public static String drivermaven_title_add;
     public static String drivermaven_title_edit;

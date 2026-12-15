@@ -28,7 +28,7 @@ Swing 프런트엔드에서 JDBC 드라이버를 만들고, 복사하고, 고치
 | 탭 | 내용 |
 |---|---|
 | Settings | Driver name, Driver type(공급자. 새 드라이버만 고를 수 있음), Class name, URL template, Default port / database / user, 옵션(Embedded, Propagate driver properties, No authentication, Allow empty password, Use legacy JDBC instantiation, Thread-safe driver), Description(ID, Provider ID, 설명, 웹 사이트) |
-| Libraries | 라이브러리 트리(이름 [버전] + 상태, 내려받은 Maven 라이브러리는 실제 파일을 자식으로), Add File… / Add Folder… / Add Artifact… / Edit… / Details… / Remove / Download/Update, Driver class 콤보 + Find Class, 폐쇄망 안내 |
+| Libraries | 라이브러리 트리(이름 [버전] + 상태, 내려받은 Maven 라이브러리는 실제 파일을 자식으로), Add File… / Add Folder… / Add Artifact… / Edit… / Details… / Remove / Download/Update / Export…, Driver class 콤보 + Find Class, 폐쇄망 안내 |
 | Default Properties | 모든 연결의 기본 드라이버 속성(사용자 속성 표) |
 | Advanced Parameters | 공급자의 드라이버 매개 변수와 기본값 |
 | Local Client | 공급자가 네이티브 클라이언트 관리자일 때만(PostgreSQL, MySQL·MariaDB, Oracle 공급자). 아래 "Local Client" |
@@ -70,6 +70,19 @@ SWT는 같은 판단을 글자색으로만 보여 준다(오류색 = 파일 없�
   노드는 이름 [버전]과 상태(파일 있음, 다운로드 안 됨, 중복). Maven 라이브러리는 이때 저장소의 POM을 읽고 jar는 받지 않는다.
   오프라인 모드에서는 로컬 저장소만 읽는다(단추 도구 설명). 일부만 풀리면 풀린 것과 오류 문구를 함께 보인다.
 - SWT는 창을 열자마자 읽어 폐쇄망에서 창이 늦게 떴다. 그래서 단추로 읽는다. SWT의 고정 문구 License 탭과 버전 고르기(다운로드 대화상자 전용)는 옮기지 않았다.
+
+### 라이브러리 파일 내보내기 (Export…, 2026-12-15, 앱 변경 399)
+
+SWT `DriverEditHelpers.exportDriverLibraries`를 옮겼다. 드라이버 jar를 다른 컴퓨터나 도구로 옮길 때 쓴다.
+
+- 대상: 고른 줄(라이브러리면 그 파일 모두, 내려받은 Maven 라이브러리는 로더가 찾은 의존성 파일까지, 파일 줄이면 그 파일). 아무것도 고르지 않으면 모든 라이브러리(SWT는 언제나 전부).
+  폴더 라이브러리는 그 안의 파일 모두. 모두 고른 폴더 한 곳에 원래 이름으로 복사한다(SWT와 같음).
+- 이 컴퓨터에 있는 파일만 복사한다. 내려받지 않는다(SWT는 빠진 파일을 먼저 내려받았다). 파일이 없는 라이브러리가 있으면 그 개수를 알리고 나머지를 내보낼지 묻는다.
+  하나도 없으면 그렇다고만 알린다.
+- 대상 폴더: 폴더 고르기 창. 설치 폴더와 내려받은 드라이버 폴더(`DriverDescriptor.getCustomDriversHome`, 그 아래 폴더 포함)는 받지 않는다
+  ("드라이버 폴더 밖의 폴더를 선택하십시오."). 드라이버 파일에는 읽기만 한다.
+- 같은 이름의 파일이 대상에 있으면 몇 개인지 알리고 바꿀지 묻는다(SWT는 묻지 않고 바꿈). 원본이 이미 그 폴더에 있는 파일이면 그대로 둔다.
+- 진행 대화상자에서 복사하고(취소 가능) 끝나면 "파일 N개를 <폴더>에 내보냈습니다."를 보인다. SWT처럼 탐색기 창을 열지는 않는다(앱 밖에 창을 띄우지 않음).
 
 ### Local Client
 
@@ -157,7 +170,6 @@ SWT는 같은 판단을 글자색으로만 보여 준다(오류색 = 파일 없�
 
 ## 남긴 것
 
-- 라이브러리 내보내기(`DriverEditHelpers.exportDriverLibraries`).
 - Maven 저장소 목록(SWT 환경설정 `PrefPageDriversMaven`, `maven-repositories.xml`): 설정 작업([swing-options.md](swing-options.md) "다음 작업" 8번)에 남김.
 - 라이브러리 정보 창의 버전 고르기(SWT 다운로드 대화상자의 의존성 트리 편집).
 - 새 드라이버의 범주 지정: SWT도 편집 창에 범주 칸이 없다(새 드라이버는 범주 없음).
@@ -227,3 +239,5 @@ Windows x86_64 Swing 제품을 사설 작업 공간과 사설 데이터 폴더(`
   Local Client 탭(`ClientHomesPanel`), 전역 라이브러리(`GlobalLibrariesDialog`), 라이브러리 상태 "사용 안 함"([drivers.md](drivers.md) "로컬 파일 우선").
   모델: 사용자 정의 Maven 아티팩트의 의존성 옵션이 다시 시작하면 사라지던 것을 고침(`DriverDescriptorSerializerLegacy`).
 - 2026-11-08 Options > Drivers(드라이버 폴더·파일 원본·프록시·Maven 저장소)가 생겨 오프라인 모드 설명을 고침([swing-options.md](swing-options.md)).
+- 2026-12-15 "라이브러리 파일 내보내기" 절: Libraries 탭의 Export…(고른 라이브러리 또는 전부의 이 컴퓨터에 있는 파일을 고른 폴더로 복사, 내려받지 않음, 드라이버 폴더는 대상으로 받지 않음).
+  "남긴 것"에서 뺌(앱 변경 399, SWT 감사 B-C18, `chromite/port-connection-dialog-extras`). 회귀 테스트는 실행하지 않았다.

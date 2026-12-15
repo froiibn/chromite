@@ -34,6 +34,8 @@ import com.seizia.chromite.registry.driver.DriverLibraryBundle;
 import com.seizia.chromite.registry.driver.DriverLibraryMavenArtifact;
 import com.seizia.chromite.registry.driver.DriverLoaderDescriptor;
 import com.seizia.chromite.registry.driver.DriverUtils;
+import com.seizia.chromite.runtime.DBInterruptedException;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -50,9 +52,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * 드라이버 편집 대화상자의 Libraries 탭: 드라이버를 로드할 라이브러리 목록, 로컬 파일·폴더 추가, 제거, 다운로드, 드라이버 클래스 찾기.
@@ -78,13 +84,17 @@ import java.util.List;
  *     ({@code DriverLoaderDescriptor.hasCustomLocalDriverClass}). 그 항목은 "사용 안 함" 상태로 보이고, 다운로드 단추의 대상에서도 빠진다.
  *     판단은 폼의 Class name 칸과 이 목록(아직 저장 전)으로 한다.</li>
  * </ul>
- * SWT에 있던 라이브러리 내보내기는 없다(설계 문서 "남긴 것").
+ * 내보내기(SWT {@code DriverEditHelpers.exportDriverLibraries}): 선택한 줄(라이브러리면 그 파일 모두, 파일이면 그 파일, 아무것도 고르지 않으면
+ * 모든 라이브러리)의 파일을 사용자가 고른 폴더 한 곳에 원래 이름으로 복사한다. 이 컴퓨터에 있는 파일만 복사하고 내려받지 않는다(SWT는 빠진 파일을
+ * 먼저 내려받았다). 드라이버 폴더(설치 폴더, 내려받은 드라이버 폴더)는 대상으로 받지 않아 그 파일을 덮어쓰지 않는다.
+ * 같은 이름의 파일이 대상에 있으면 바꿀지 한 번 묻는다(SWT는 묻지 않고 바꿈). 끝나면 몇 개를 어디에 복사했는지 알린다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-driver-manager.md)
  * - 2026-11-08 라이브러리 제거 확인은 제거 / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-11-08 Maven 아티팩트 추가·편집, 라이브러리 정보(의존성 트리), 로컬 파일 우선 상태 "사용 안 함"
  *   (docs/chromite/swing-driver-manager.md, docs/chromite/drivers.md "로컬 파일 우선")
+ * - 2026-12-15 라이브러리 파일 내보내기({@link #exportFiles}, 앱 변경 399, docs/chromite/swing-driver-manager.md "라이브러리 파일 내보내기")
  */
 final class DriverLibrariesPanel extends JPanel {
 
@@ -182,6 +192,9 @@ final class DriverLibrariesPanel extends JPanel {
         detailsButton.addActionListener(e -> showDetails());
         removeButton.addActionListener(e -> removeSelected());
         downloadButton.addActionListener(e -> download());
+        JButton exportButton = new JButton(DriverManagerMessages.driverlib_export);
+        exportButton.setToolTipText(DriverManagerMessages.driverlib_export_tip);
+        exportButton.addActionListener(e -> exportFiles());
 
         JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 6));
         buttons.add(addFileButton);
@@ -192,6 +205,7 @@ final class DriverLibrariesPanel extends JPanel {
         buttons.add(removeButton);
         buttons.add(new JSeparator());
         buttons.add(downloadButton);
+        buttons.add(exportButton);
         JPanel east = new JPanel(new BorderLayout());
         east.add(buttons, BorderLayout.NORTH);
 
@@ -395,6 +409,139 @@ final class DriverLibrariesPanel extends JPanel {
         driver.setDriverLibraries(libraries);
         driver.getDefaultDriverLoader().updateFiles(true);
         reload();
+    }
+
+    /**
+     * Export… (SWT {@code DriverEditHelpers.exportDriverLibraries}): copies the files of the selected rows (a library with
+     * its resolved files, or one file; every library when nothing is selected, as SWT exported them all) into a folder the
+     * user chooses, all in that folder under their own names, as SWT did. Only files already on this computer are copied:
+     * SWT downloaded the missing ones first, here nothing is downloaded and the user is told how many libraries have no files.
+     * The driver folders (installation, downloaded drivers) are refused as the target so their files are never written.
+     */
+    private void exportFiles() {
+        Set<Path> files = new LinkedHashSet<>();
+        int missing = 0;
+        TreePath[] paths = tree.getSelectionPaths();
+        List<Object> rows = new ArrayList<>();
+        if (paths == null || paths.length == 0) {
+            rows.addAll(libraries);
+        } else {
+            for (TreePath path : paths) {
+                rows.add(((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject());
+            }
+        }
+        DriverDescriptor driver = host.getDriver();
+        for (Object row : rows) {
+            if (row instanceof DriverFileInfo fileInfo) {
+                if (fileInfo.getFile() != null && Files.isRegularFile(fileInfo.getFile())) {
+                    files.add(fileInfo.getFile().toAbsolutePath().normalize());
+                }
+            } else if (row instanceof DBPDriverLibrary library && !addLibraryFiles(driver, library, files)) {
+                missing++;
+            }
+        }
+        if (files.isEmpty()) {
+            JOptionPane.showMessageDialog(this, DriverManagerMessages.driverlib_export_none, DriverManagerMessages.driverlib_export_title,
+                JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (missing > 0 && JOptionPane.showConfirmDialog(this, NLS.bind(DriverManagerMessages.driverlib_export_incomplete, missing),
+            DriverManagerMessages.driverlib_export_title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) {
+            return;
+        }
+
+        JFileChooser chooser = new JFileChooser(lastFolder);
+        chooser.setDialogTitle(DriverManagerMessages.driverlib_export_title);
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showDialog(this, DriverManagerMessages.driverlib_export_action) != JFileChooser.APPROVE_OPTION || chooser.getSelectedFile() == null) {
+            return;
+        }
+        Path target = chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
+        lastFolder = chooser.getSelectedFile();
+        Path install = getInstallFolder();
+        Path driversHome = DriverDescriptor.getCustomDriversHome().toAbsolutePath().normalize();
+        if ((install != null && target.startsWith(install)) || target.startsWith(driversHome)) {
+            JOptionPane.showMessageDialog(this, DriverManagerMessages.driverlib_export_driver_folder, DriverManagerMessages.driverlib_export_title,
+                JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        int existing = 0;
+        for (Path file : files) {
+            Path destination = target.resolve(file.getFileName().toString());
+            if (Files.exists(destination) && !destination.equals(file)) {
+                existing++;
+            }
+        }
+        if (existing > 0 && !SwingPlatformUI.confirmChange(this, NLS.bind(DriverManagerMessages.driverlib_export_replace, existing),
+            DriverManagerMessages.driverlib_export_title, DriverManagerMessages.driverlib_export_replace_button, JOptionPane.QUESTION_MESSAGE)) {
+            return;
+        }
+        try {
+            Integer copied = ProgressDialog.runTask(DriverManagerMessages.driverlib_export_title, monitor -> {
+                monitor.beginTask(DriverManagerMessages.driverlib_export_title, files.size());
+                int count = 0;
+                for (Path file : files) {
+                    if (monitor.isCanceled()) {
+                        break;
+                    }
+                    Path destination = target.resolve(file.getFileName().toString());
+                    monitor.subTask(file.getFileName().toString());
+                    try {
+                        // A file already in the target folder (a local library kept there) is left as it is
+                        if (!destination.equals(file)) {
+                            Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING);
+                        }
+                        count++;
+                    } catch (IOException e) {
+                        throw new DBException("Can't copy " + file + " to " + destination, e); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                    monitor.worked(1);
+                }
+                monitor.done();
+                return count;
+            });
+            JOptionPane.showMessageDialog(this, NLS.bind(DriverManagerMessages.driverlib_export_done, copied, target),
+                DriverManagerMessages.driverlib_export_title, JOptionPane.INFORMATION_MESSAGE);
+        } catch (DBInterruptedException e) {
+            // Canceled
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(DriverManagerMessages.driverlib_export_title, null, e);
+        }
+    }
+
+    /**
+     * Adds the files of a library that are on this computer: the files the loader resolved for a downloadable library
+     * (its dependencies included), else the library's local file or the files in its local folder. Nothing is downloaded.
+     *
+     * @return false if the library has no file on this computer
+     */
+    private static boolean addLibraryFiles(@NotNull DriverDescriptor driver, @NotNull DBPDriverLibrary library, @NotNull Set<Path> files) {
+        List<Path> found = new ArrayList<>();
+        if (library.isDownloadable()) {
+            Collection<DriverFileInfo> resolved = driver.getDefaultDriverLoader().getLibraryFiles(library);
+            if (resolved != null) {
+                for (DriverFileInfo fileInfo : resolved) {
+                    if (fileInfo.getFile() != null && Files.isRegularFile(fileInfo.getFile())) {
+                        found.add(fileInfo.getFile());
+                    }
+                }
+            }
+        } else {
+            Path localFile = library.getLocalFile();
+            if (localFile != null && Files.isDirectory(localFile)) {
+                try (Stream<Path> walk = Files.walk(localFile)) {
+                    walk.filter(Files::isRegularFile).forEach(found::add);
+                } catch (IOException e) {
+                    log.debug("Can't list " + localFile, e); //$NON-NLS-1$
+                }
+            } else if (localFile != null && Files.isRegularFile(localFile)) {
+                found.add(localFile);
+            }
+        }
+        for (Path file : found) {
+            files.add(file.toAbsolutePath().normalize());
+        }
+        return !found.isEmpty();
     }
 
     private void findClasses() {

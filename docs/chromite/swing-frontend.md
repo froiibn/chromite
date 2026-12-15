@@ -1653,6 +1653,27 @@ Connection Properties | Driver Properties | Provider Properties | Additional Con
 - 드라이버 파일: 바꿀 때는 받지 않는다. 새 드라이버 파일이 없으면 처음 연결(또는 Test Connection) 때 기존 내려받기 질문이 묻는다.
 - 잠긴 연결은 드라이버 바꾸기도 다른 설정처럼 잠금 비밀번호를 묻는다.
 
+### JDBC URL로 새 연결
+
+JDBC URL을 붙여 넣어 새 연결 양식을 채운다(2026-12-15, 앱 변경 399, SWT 감사 B-C20, SWT `NewConnectionFromUrlDialog`).
+
+- 위치: 새 연결의 Connect 대화상자, Database type 줄의 "From URL…" / "URL에서" 단추(Edit Driver… 왼쪽). 편집 대화상자에는 없다.
+- 창(`ConnectionUrlDialog`): URL 칸, 맞는 드라이버 목록(Database type 목록과 같은 아이콘·이름), OK / Cancel. 입력이 300 ms 멈추면 다시 찾는다(SWT와 같음).
+- 찾기: 모델의 URL 형식만 쓴다(DB마다 URL을 읽는 코드를 두지 않음).
+  - 드라이버의 예시 URL(`sampleURL`)을 `DatabaseURL.getUrlPattern`으로 읽은 형식이 URL 앞부분을 읽으면 맞다. 뒤의 매개변수(`;encrypt=true`, `?ssl=true` 등)는 버린다.
+  - 아니면 모델의 범용 형식(`DatabaseURL.Generic`, `jdbc:<종류>://[사용자:비밀번호@]호스트[:포트][/DB]`)이 읽은 종류가 드라이버 ID에 들어 있거나(SWT와 같음)
+    드라이버 예시 URL이 `jdbc:<종류>://`로 시작하면 맞다.
+  - 고를 수 있는 드라이버는 Database type 콤보와 같다(`DriverSelectionPanel.getConnectableDrivers`).
+  - 순서: 자기 형식으로 맞은 것, 제품에 들어 있는 드라이버, 추천 점수, 이름. 첫 줄을 미리 고르고 여럿이면 사용자가 고른다(두 번 누르기 또는 OK).
+  - 맞는 드라이버가 없으면 목록 아래에 "No driver matches this URL." / "이 URL에 맞는 드라이버가 없습니다." 한 줄, OK는 꺼진다.
+- OK: Database type을 그 드라이버로 바꾸고 새 작업 사본으로 양식을 다시 만든 뒤 URL에서 읽은 호스트, 포트, 서버, DB(또는 파일), 사용자, 비밀번호를 칸에 넣는다.
+  연결 이름 등 나머지는 새 연결의 기본값이다. 저장은 평소처럼 Connect / Save에서만 한다.
+- 비밀번호: URL에 있는 비밀번호(범용 형식의 `사용자:비밀번호@`)는 양식의 Password 칸에만 들어간다. 저장 여부는 양식의 Remember password가 정한다(끄면 저장하지 않음).
+  URL 자체는 저장하지 않고, 로그·도구 설명·창 제목에 쓰지 않는다(맞지 않는 드라이버의 로그는 드라이버 예시 URL만 적음).
+  `;password=…`, `?password=…` 같은 매개변수 속의 비밀번호는 버려진다(위 "뒤의 매개변수").
+- 맞지 않는 형태: 드라이버 URL 형식에 없는 형태는 찾지 못한다. Oracle은 서비스 이름 형식(`jdbc:oracle:thin:@호스트:포트/서비스`)만 맞고 SID 형식(`@호스트:포트:SID`),
+  `@//호스트` 형식, TNS 설명문은 맞지 않는다(SWT와 같음).
+
 ### 서버 이름과 기록
 
 - 드라이버의 URL 템플릿에 `{host}`가 있으면 Host·Port 두 칸 대신 "Server name" 한 칸이다. `호스트`, `호스트:포트`, SSMS식 `호스트,포트`, `[IPv6]:포트`를 받는다.
@@ -4413,3 +4434,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
 - 2026-12-15 "탐색기 모델 이벤트": 모델이 지운 노드를 부모가 읽은 자식 목록에서도 빼, 삭제 뒤 폴더 개수와 "더 읽기" 행이 새로 고침 전까지 그대로이던 문제를 고침(앱 변경 381, `chromite/explorer-folder-count-after-change`). 같은 절의 `ADD`가 반영되지 않는다던 틀린 문장도 고침. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "있는 연결의 드라이버 바꾸기" 절: Edit Connection의 Database type 콤보가 같은 공급자의 드라이버로 연결을 옮김(ID와 설정 유지, Save에서만 저장),
   연결되어 있으면 바꾸지 않음(앱 변경 390, SWT 이식 P31, `chromite/port-change-connection-driver`). "Database type 콤보"의 "편집에서는 콤보를 끈다"를 고침. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "JDBC URL로 새 연결" 절: 새 연결 대화상자의 "From URL…"이 모델의 URL 형식으로 맞는 드라이버를 찾아 양식을 채움, URL 속 비밀번호는 Password 칸에만
+  (앱 변경 399, SWT 감사 B-C20, `chromite/port-connection-dialog-extras`). 회귀 테스트는 실행하지 않았다.
