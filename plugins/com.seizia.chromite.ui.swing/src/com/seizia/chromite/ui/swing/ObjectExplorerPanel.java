@@ -47,6 +47,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPEvent;
 import com.seizia.chromite.model.DBPHiddenObject;
+import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.navigator.DBNDataSource;
@@ -58,6 +59,7 @@ import com.seizia.chromite.model.navigator.DBNProject;
 import com.seizia.chromite.model.navigator.DBNProjectDatabases;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.navigator.INavigatorListener;
+import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithReturn;
@@ -66,6 +68,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.DBSParameter;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
@@ -108,6 +111,7 @@ import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -142,7 +146,7 @@ import java.util.regex.Pattern;
  *     자식을 다시 읽는다. 아직 펼친 적 없는 노드는 연결을 새로 열지 않도록 다시 그리기만 한다. F5는 SSMS처럼 초점에 따라 나뉜다:
  *     트리의 키 바인딩(초점 컴포넌트)이 메인 창 Query 메뉴의 F5(Execute, 창 전체 단축키)보다 먼저 처리되므로, 트리에서는 새로 고침, 그 밖에서는 실행이다.</li>
  *     <li>두 번 클릭({@link #openDefault}): 트리 자체의 펼치기(toggle click count)는 끄고 여기서 정한다. SQL Server 에이전트·작업 스케줄러 노드는
- *     그 기본 명령, "더 읽기" 행은 다음 묶음, 연결은 설정({@link ExplorerPreferences.ConnectionDoubleClick}: 펼치기, 새 쿼리, 연결 편집),
+ *     그 기본 명령, "더 읽기" 행은 다음 묶음, 연결은 설정({@link ExplorerPreferences.ConnectionDoubleClick}: 펼치기, 새 쿼리, 최근 스크립트, 연결 편집),
  *     DB 객체(폴더·데이터베이스·스키마가 아닌 것)는 설정({@link ExplorerPreferences.ObjectDoubleClick}: 펼치기, 편집기 = Design·Modify·
  *     Object Details, 데이터 = Select Top)을 따르고, 나머지와 할 일이 없는 경우는 펼치기/접기다. 기본값은 전처럼 펼치기다.</li>
  *     <li>긴 폴더 나눠 보이기(SWT {@code TreeNodeLazyExpander}): 자식이 설정({@link ExplorerPreferences#getPageSize}, 기본 5000)보다 많으면
@@ -180,7 +184,8 @@ import java.util.regex.Pattern;
  *     아이콘 팩 아이콘({@link NodeIcons#getNodeIcon}), 이름 뒤 보조 글자(열·매개 변수 형식, 읽은 폴더의 객체 수, 연결 호스트),
  *     마우스를 올린 행의 둥근 바탕({@link ExplorerTree}). 행 높이·들여쓰기·선택 모양은 테마 properties의 FlatLaf 키다.</li>
  *     <li>Filter(SSMS): 고른 객체 폴더의 포함·제외 마스크 대화상자({@link ObjectFilterDialog}). DBeaver 탐색기 필터({@code DBSObjectFilter})를
- *     그대로 써서 연결 설정에 저장된다. 필터가 걸린 폴더는 보조 글자에 "필터됨"을 붙인다. Collapse All은 펼친 노드를 모두 접는다.</li>
+ *     그대로 써서 연결 설정에 저장된다. 필터가 걸린 폴더는 보조 글자에 "필터됨"을 붙인다. 그 폴더의 개체에서는 Hide / Show Only
+ *     ({@link #filterBySelection})가 고른 개체 이름을 폴더 필터의 제외 목록에 더하거나 포함 마스크로 삼는다. Collapse All은 펼친 노드를 모두 접는다.</li>
  *     <li>관리 도구: 오른쪽 클릭 메뉴의 Activity Monitor, Locks(연결 노드), Find Objects…(선택한 노드의 연결과 스키마를 범위로).
  *     Find Objects 결과는 {@link #revealNode}로 트리를 펼쳐 고른다. Search Data…(스키마·카탈로그·"Tables" 폴더 하나, 또는 같은 부모의
  *     테이블 여러 개)는 값을 행에서 찾는 문서 탭({@link DataSearchPanel})을 연다.</li>
@@ -328,6 +333,8 @@ import java.util.regex.Pattern;
  *   같은 명령을 쓴다. 그 노드들의 Refresh·Filter는 트리 대신 내비게이터에서 노드를 다시 읽음. View DDL의 형식 목록을 DDL 탭도 씀
  *   ({@link #createDdlFormats}) (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
  * - 2026-12-15 Script as에 DROP 대상(ALTER 대상 뒤, 앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상")
+ * - 2026-12-15 필터 폴더의 개체에 Hide / Show Only({@link #filterBySelection}), 연결 두 번 클릭 "최근 스크립트 열기"({@link #openRecentScript})
+ *   (앱 변경 369, docs/chromite/swing-explorer-productivity.md "선택한 개체로 거르기", "두 번 클릭")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -512,6 +519,8 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action collapseAllAction;
     private final Action expandLoadedAction;
     private final Action filterAction;
+    private final Action hideObjectsAction;
+    private final Action showOnlyObjectsAction;
     private final Action newQueryAction;
     private final Action newConnectionAction;
     private final Action connectAction;
@@ -708,6 +717,9 @@ final class ObjectExplorerPanel extends JPanel {
         expandLoadedAction = createAction(CoreMessages.explorer_expand_loaded, this::expandLoaded);
         filterAction = createAction(CoreMessages.explorer_filter, this::filterSelectedFolder);
         filterAction.putValue(Action.SHORT_DESCRIPTION, CoreMessages.explorer_filter_tip);
+        // Names follow the selection (updateActions)
+        hideObjectsAction = createAction(ObjectExplorerMessages.oe_hide_objects, () -> filterBySelection(true));
+        showOnlyObjectsAction = createAction(ObjectExplorerMessages.oe_show_only_objects, () -> filterBySelection(false));
         newQueryAction = new AbstractAction(CoreMessages.main_new_query) {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -1074,6 +1086,8 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(deleteAction);
         popupMenu.addSeparator();
         popupMenu.add(filterAction);
+        popupMenu.add(hideObjectsAction);
+        popupMenu.add(showOnlyObjectsAction);
         popupMenu.add(refreshAction);
         popupMenu.add(principalPropertiesAction);
         popupMenu.addPopupMenuListener(new PopupMenuListener() {
@@ -1495,6 +1509,20 @@ final class ObjectExplorerPanel extends JPanel {
         }
     }
 
+    /**
+     * Double click "open the recent script" (SWT {@code SQLEditorHandlerOpenEditor.openRecentScript}): the newest script of
+     * Recent Scripts opens as there (a window that has it open already is shown, not moved); without one, a new query
+     * window, as SWT made a new script.
+     */
+    private void openRecentScript(@NotNull DBPDataSourceContainer dataSource) {
+        List<ScriptFiles.LinkedScript> scripts = ScriptFiles.findLinkedScripts(dataSource, 1);
+        if (scripts.isEmpty()) {
+            queryWindows.openQuery(dataSource, null);
+        } else {
+            queryWindows.openScriptFile(scripts.getFirst().file());
+        }
+    }
+
     private void runOnSelectedDataSource(@NotNull Consumer<DBPDataSourceContainer> command) {
         DBPDataSourceContainer dataSource = getSelectedDataSource();
         if (dataSource != null) {
@@ -1609,7 +1637,17 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(newPrincipalAction, newPrincipalKind != null, true);
         ContextMenus.set(objectPermissionsAction, SecurityCommands.canEditPermissions(object), true);
         ContextMenus.set(filterAction, getSelectedNavigatorNode() instanceof DBNDatabaseFolder folder
-            && folder.getItemsMeta() != null && folder.getChildrenClass() != null, true);
+            && isFilterable(folder), true);
+        boolean filterObjects = !getSelectionFolders().isEmpty();
+        int selectedCount = selectedNodes.size();
+        hideObjectsAction.putValue(Action.NAME, selectedCount == 1
+            ? NLS.bind(ObjectExplorerMessages.oe_hide_object, selectedNodes.getFirst().getNodeDisplayName())
+            : NLS.bind(ObjectExplorerMessages.oe_hide_objects, selectedCount));
+        showOnlyObjectsAction.putValue(Action.NAME, selectedCount == 1
+            ? NLS.bind(ObjectExplorerMessages.oe_show_only_object, selectedNodes.getFirst().getNodeDisplayName())
+            : NLS.bind(ObjectExplorerMessages.oe_show_only_objects, selectedCount));
+        ContextMenus.set(hideObjectsAction, filterObjects, true);
+        ContextMenus.set(showOnlyObjectsAction, filterObjects, true);
         // A connection's details read its databases, which connects it: only for a connected one. An object without
         // children (a sequence) still has the Properties tab; a folder needs children
         boolean detailsApply = getSelectedNavigatorNode() instanceof DBNDatabaseNode databaseNode
@@ -1819,6 +1857,10 @@ final class ObjectExplorerPanel extends JPanel {
                     queryWindows.openQuery(dataSourceNode.getDataSourceContainer(), null);
                     return;
                 }
+                case RECENT_SCRIPT -> {
+                    openRecentScript(dataSourceNode.getDataSourceContainer());
+                    return;
+                }
                 case EDIT_CONNECTION -> {
                     ConnectionCommands.edit(this, dataSourceNode.getDataSourceContainer());
                     return;
@@ -1970,6 +2012,60 @@ final class ObjectExplorerPanel extends JPanel {
             folders.forEach(other -> loadChildren(other, true));
         }
         return true;
+    }
+
+    /**
+     * A folder whose children the Filter dialog can filter (the model knows the children's meta and class).
+     */
+    private static boolean isFilterable(@NotNull DBNDatabaseFolder folder) {
+        return folder.getItemsMeta() != null && folder.getChildrenClass() != null;
+    }
+
+    /**
+     * The selected objects by their filterable folder, or nothing if any selected node is not an object of such a folder.
+     */
+    @NotNull
+    private Map<DBNDatabaseFolder, List<String>> getSelectionFolders() {
+        Map<DBNDatabaseFolder, List<String>> folders = new LinkedHashMap<>();
+        for (DBNNode node : getSelectedNavigatorNodes()) {
+            if (node instanceof DBNDatabaseFolder || !(node instanceof DBNDatabaseNode databaseNode) || databaseNode.getObject() == null
+                || !(node.getParentNode() instanceof DBNDatabaseFolder folder) || !isFilterable(folder)) {
+                return Map.of();
+            }
+            // The name the model matches the filter against (DBNDatabaseNode reading children): an overloaded routine by its
+            // signature, so that only that overload is meant, else the object's name (not the tree text, which may be qualified)
+            DBSObject object = databaseNode.getObject();
+            String name = object instanceof DBPOverloadedObject overloaded ? overloaded.getOverloadedName() : object.getName();
+            folders.computeIfAbsent(folder, key -> new ArrayList<>()).add(name);
+        }
+        return folders;
+    }
+
+    /**
+     * Hide / Show Only (SWT {@code NavigatorHandlerFilterExclude/Include}): the names of the selected objects become exclude
+     * masks of their folder's filter, or its include masks in place of the old ones. The change starts from the filter that
+     * applies to the folder now (its own, else the connection-wide one), so the other objects stay as they are shown, and is
+     * saved as the folder's own filter, as the Filter dialog's "only this folder" does. Each folder is read again.
+     */
+    private void filterBySelection(boolean exclude) {
+        Map<DBNDatabaseFolder, List<String>> folders = getSelectionFolders();
+        for (Map.Entry<DBNDatabaseFolder, List<String>> entry : folders.entrySet()) {
+            DBNDatabaseFolder folder = entry.getKey();
+            DBXTreeItem itemsMeta = folder.getItemsMeta();
+            DBSObjectFilter applied = folder.getNodeFilter(itemsMeta, false);
+            // A copy: the model keeps the filter object it is given, and the connection-wide one must not change
+            DBSObjectFilter filter = new DBSObjectFilter(applied == null || applied.isNotApplicable() ? null : applied);
+            // No longer the saved filter it may have been loaded from
+            filter.setName(null);
+            filter.setEnabled(true);
+            if (exclude) {
+                entry.getValue().forEach(filter::addExclude);
+            } else {
+                filter.setInclude(new ArrayList<>(entry.getValue()));
+            }
+            folder.setNodeFilter(itemsMeta, filter, true);
+        }
+        folders.keySet().forEach(this::refreshOutsideNode);
     }
 
     /**
@@ -2267,7 +2363,8 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     /**
-     * Refresh of a node listed outside the tree (Object Details): as Refresh on it in the tree when the tree has read it,
+     * Refresh of a node listed outside the tree (Object Details), or of a folder Hide / Show Only changed the filter of
+     * ({@link #filterBySelection}): as Refresh on it in the tree when the tree has read it,
      * else the navigator reads it again in a progress dialog, as the commands that change objects do
      * ({@code ObjectMaintenanceCommands}). Either way the navigator's event shows the result in the tree and in Object Details.
      */

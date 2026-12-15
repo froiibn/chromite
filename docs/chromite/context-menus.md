@@ -117,6 +117,7 @@
 | Rename | 1305 | 연결 노드, `appliesRename` | 연결 노드, `canRename` |
 | Delete | 1309 | 연결·보안 주체·에이전트·스케줄러 객체, `appliesDelete` | 그들, `canDelete` |
 | Filter… | 1322 | 같음(객체 폴더) | – |
+| Hide '이름' / Show Only '이름'(여러 개면 Hide N Objects / Show Only the N Selected Objects) | (2026-12-15 새 항목) | 모든 노드가 필터를 걸 수 있는 폴더 안 DB 객체(`getSelectionFolders`) | – |
 | Refresh | (늘 켜짐) | 늘 | – |
 | Properties | 1313 | 같음(보안 주체, 에이전트·스케줄러 객체) | – |
 
@@ -467,3 +468,4 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   [swing-scripts-explorer.md](swing-scripts-explorer.md) "파일 관리자에서 보기").
 - 2026-12-04 Object Details 목록 탭에 개체 탐색기와 같은 오른쪽 클릭 메뉴(행, 빈 곳은 그 탭의 폴더)(앱 변경 #249, `chromite/object-details-ddl-menu`).
 - 2026-12-15 Query Manager에 Remove from List(Delete), Clear 앞(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](swing-query-manager.md) "정렬과 목록에서 빼기").
+- 2026-12-15 개체 탐색기 Filter… 아래 Hide / Show Only(앱 변경 369, `chromite/port-explorer-filters-double-click`, [swing-explorer-productivity.md](swing-explorer-productivity.md) "선택한 개체로 거르기").

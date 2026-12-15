@@ -31,6 +31,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 "더 읽기" 줄의 메뉴 항목 Page Size Settings (B12)
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-04 Object Details의 DDL 탭 이름 {@code oe_details_ddl} (앱 변경 #249, docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-15 저장한 필터, Hide / Show Only 메뉴, 연결 두 번 클릭 "최근 스크립트" (앱 변경 369, 같은 문서)
  */
 public class ObjectExplorerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages"; //$NON-NLS-1$
@@ -47,6 +48,18 @@ public class ObjectExplorerMessages extends NLS {
     public static String oe_filter_clear;
     public static String oe_filter_clear_tip;
     public static String oe_filtered;
+    public static String oe_filter_saved;
+    public static String oe_filter_save;
+    public static String oe_filter_save_title;
+    public static String oe_filter_name;
+    public static String oe_filter_replace_confirm;
+    public static String oe_filter_replace;
+    public static String oe_filter_saved_delete;
+    public static String oe_filter_delete_confirm;
+    public static String oe_hide_object;
+    public static String oe_hide_objects;
+    public static String oe_show_only_object;
+    public static String oe_show_only_objects;
 
     // Quick filter, paging, Link with Editor
     public static String oe_quick_filter_placeholder;
@@ -67,6 +80,7 @@ public class ObjectExplorerMessages extends NLS {
     public static String oe_dblclick_open_data;
     public static String oe_dblclick_expand_connect;
     public static String oe_dblclick_new_query;
+    public static String oe_dblclick_recent_script;
     public static String oe_dblclick_edit_connection;
 
     // Copy Special, Duplicate Connection

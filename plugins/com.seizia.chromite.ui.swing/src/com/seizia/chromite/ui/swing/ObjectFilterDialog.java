@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
@@ -29,6 +30,8 @@ import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
@@ -50,12 +53,17 @@ import java.util.List;
  *     {@code %}가 없으면 앞뒤에 붙였지만, 여러 마스크에서는 SWT와 같이 적은 그대로 저장한다.</li>
  *     <li>포함·제외가 모두 비면 필터를 지운다. "필터 사용"을 끄면 마스크는 남기고 적용하지 않는다(모델의 {@code isEnabled}).</li>
  *     <li>설정만 바꾸는 대화상자라 OK가 기본 단추다(DB를 바꾸지 않음).</li>
+ *     <li>저장한 필터(SWT "Filter template"): 프로젝트 레지스트리의 이름 붙인 필터({@link DBPDataSourceRegistry#getSavedFilters},
+ *     {@code data-sources.json}의 {@code saved-filters})를 그대로 쓴다. 목록에서 고르면 마스크를 채우고 OK에 적용한다. 저장·지우기는 곧바로
+ *     레지스트리에 쓴다(폴더 필터는 OK에만 바뀜). 적용한 필터는 고른 이름을 지녀 다음에 열 때 그 이름을 보인다(SWT와 같음).
+ *     결과 그리드의 저장한 필터와 같은 흐름으로, 같은 이름은 확인 뒤 바꾸고 지우기도 확인한다(둘 다 취소가 기본).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 한 줄 포함 마스크 입력 창을 대신함 (docs/chromite/swing-explorer-productivity.md "필터 대화상자")
  * - 2026-11-13 마스크 안내를 HTML 라벨 대신 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다(앱 변경 #90,
  *   docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-15 저장한 필터 목록, 저장·지우기 (앱 변경 369, docs/chromite/swing-explorer-productivity.md "저장한 필터")
  */
 final class ObjectFilterDialog extends JDialog {
 
@@ -67,6 +75,17 @@ final class ObjectFilterDialog extends JDialog {
     private final JTextArea excludeArea = createMaskArea();
     private final JRadioButton folderScope;
     private final JRadioButton globalScope;
+    /**
+     * The saved filters of the connection's project ({@link DBPDataSourceRegistry#getSavedFilters}); the first item is empty.
+     */
+    private final JComboBox<String> savedCombo = new JComboBox<>();
+    private final JButton saveFilterButton = new JButton(ObjectExplorerMessages.oe_filter_save);
+    private final JButton deleteFilterButton = new JButton(ObjectExplorerMessages.oe_filter_saved_delete);
+    private final DBPDataSourceRegistry registry;
+    /**
+     * Set while the dialog itself selects in {@link #savedCombo}: only the user's choice loads a saved filter.
+     */
+    private boolean selectingSaved;
     /**
      * The scope whose filter changed (true: all folders of the type), or null when nothing was saved.
      */
@@ -82,6 +101,7 @@ final class ObjectFilterDialog extends JDialog {
         this.itemsMeta = itemsMeta;
         this.childrenClass = childrenClass;
         DBPDataSourceContainer container = folder.getDataSourceContainer();
+        this.registry = container.getRegistry();
 
         String parentName = folder.getParentNode() == null ? container.getName() : folder.getParentNode().getNodeDisplayName();
         folderScope = new JRadioButton(NLS.bind(ObjectExplorerMessages.oe_filter_scope_folder, parentName + " / " + folder.getNodeDisplayName())); //$NON-NLS-1$
@@ -101,9 +121,41 @@ final class ObjectFilterDialog extends JDialog {
             includeArea.setText(String.join("\n", CommonUtils.safeList(shown.getInclude()))); //$NON-NLS-1$
             excludeArea.setText(String.join("\n", CommonUtils.safeList(shown.getExclude()))); //$NON-NLS-1$
         }
+        fillSavedCombo(shown == null ? null : shown.getName());
+        savedCombo.addActionListener(e -> loadSavedFilter());
+        saveFilterButton.addActionListener(e -> saveNamedFilter());
+        deleteFilterButton.addActionListener(e -> deleteNamedFilter());
+        // A filter without masks is not saved (the registry writes no empty filter)
+        DocumentListener masksListener = new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                updateSavedButtons();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                updateSavedButtons();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                updateSavedButtons();
+            }
+        };
+        includeArea.getDocument().addDocumentListener(masksListener);
+        excludeArea.getDocument().addDocumentListener(masksListener);
+        updateSavedButtons();
         // Switching the scope shows that scope's masks
         folderScope.addActionListener(e -> showFilter(folder.getNodeFilter(itemsMeta, true)));
         globalScope.addActionListener(e -> showFilter(container.getObjectFilter(childrenClass, null, false)));
+
+        JPanel savedRow = new JPanel(new BorderLayout(6, 0));
+        savedRow.add(new JLabel(ObjectExplorerMessages.oe_filter_saved), BorderLayout.WEST);
+        savedRow.add(savedCombo, BorderLayout.CENTER);
+        JPanel savedButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        savedButtons.add(saveFilterButton);
+        savedButtons.add(deleteFilterButton);
+        savedRow.add(savedButtons, BorderLayout.EAST);
 
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints c = new GridBagConstraints();
@@ -112,6 +164,9 @@ final class ObjectFilterDialog extends JDialog {
         c.gridwidth = 2;
         c.anchor = GridBagConstraints.WEST;
         c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(0, 0, 10, 0);
+        form.add(savedRow, c);
+        c.gridy++;
         c.insets = new Insets(0, 0, 6, 0);
         form.add(enabledBox, c);
         c.gridy++;
@@ -176,7 +231,7 @@ final class ObjectFilterDialog extends JDialog {
         getRootPane().setDefaultButton(okButton);
         getRootPane().registerKeyboardAction(e -> dispose(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        setSize(560, 420);
+        setSize(560, 460);
         setLocationRelativeTo(owner);
     }
 
@@ -202,10 +257,117 @@ final class ObjectFilterDialog extends JDialog {
         enabledBox.setSelected(filter == null || filter.isEnabled());
         includeArea.setText(filter == null ? "" : String.join("\n", CommonUtils.safeList(filter.getInclude()))); //$NON-NLS-1$ //$NON-NLS-2$
         excludeArea.setText(filter == null ? "" : String.join("\n", CommonUtils.safeList(filter.getExclude()))); //$NON-NLS-1$ //$NON-NLS-2$
+        selectSaved(filter == null ? null : filter.getName());
     }
 
     /**
-     * The filter of the dialog's masks, or null when there is no mask (the filter is removed).
+     * Lists the saved filters by name and selects one (none if it is not saved).
+     */
+    private void fillSavedCombo(@Nullable String selected) {
+        List<String> names = new ArrayList<>();
+        for (DBSObjectFilter saved : registry.getSavedFilters()) {
+            if (!CommonUtils.isEmpty(saved.getName()) && !names.contains(saved.getName())) {
+                names.add(saved.getName());
+            }
+        }
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        names.addFirst(""); //$NON-NLS-1$
+        selectingSaved = true;
+        try {
+            savedCombo.setModel(new DefaultComboBoxModel<>(names.toArray(String[]::new)));
+        } finally {
+            selectingSaved = false;
+        }
+        selectSaved(selected);
+    }
+
+    private void selectSaved(@Nullable String name) {
+        selectingSaved = true;
+        try {
+            savedCombo.setSelectedItem(name != null && registry.getSavedFilter(name) != null ? name : ""); //$NON-NLS-1$
+        } finally {
+            selectingSaved = false;
+        }
+        updateSavedButtons();
+    }
+
+    @NotNull
+    private String getSavedName() {
+        return CommonUtils.notEmpty((String) savedCombo.getSelectedItem());
+    }
+
+    private void updateSavedButtons() {
+        saveFilterButton.setEnabled(!readMasks(includeArea).isEmpty() || !readMasks(excludeArea).isEmpty());
+        deleteFilterButton.setEnabled(!getSavedName().isEmpty());
+    }
+
+    /**
+     * A saved filter chosen in the list puts its masks into the dialog (SWT {@code EditObjectFilterDialog}); the filter is
+     * applied on OK, as typed masks are.
+     */
+    private void loadSavedFilter() {
+        if (selectingSaved) {
+            return;
+        }
+        updateSavedButtons();
+        DBSObjectFilter saved = getSavedName().isEmpty() ? null : registry.getSavedFilter(getSavedName());
+        if (saved != null) {
+            includeArea.setText(String.join("\n", CommonUtils.safeList(saved.getInclude()))); //$NON-NLS-1$
+            excludeArea.setText(String.join("\n", CommonUtils.safeList(saved.getExclude()))); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Saves the dialog's masks under a name in the project's saved filters ({@code data-sources.json}), at once: the
+     * filter of the folder changes only on OK. A name that exists is replaced after a confirmation (Cancel is the default).
+     */
+    private void saveNamedFilter() {
+        DBSObjectFilter filter = buildFilter();
+        if (filter == null) {
+            return;
+        }
+        Object input = JOptionPane.showInputDialog(this, ObjectExplorerMessages.oe_filter_name, ObjectExplorerMessages.oe_filter_save_title,
+            JOptionPane.PLAIN_MESSAGE, null, null, getSavedName());
+        String name = input == null ? "" : input.toString().trim(); //$NON-NLS-1$
+        if (name.isEmpty()) {
+            return;
+        }
+        if (registry.getSavedFilter(name) != null) {
+            String[] options = {ObjectExplorerMessages.oe_filter_replace, CoreMessages.common_cancel};
+            if (JOptionPane.showOptionDialog(this, NLS.bind(ObjectExplorerMessages.oe_filter_replace_confirm, name),
+                ObjectExplorerMessages.oe_filter_save_title, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+                options, options[1]) != 0) {
+                return;
+            }
+        }
+        filter.setName(name);
+        registry.updateSavedFilter(filter);
+        registry.flushConfig();
+        fillSavedCombo(name);
+    }
+
+    /**
+     * Deletes the chosen saved filter after a confirmation (Cancel is the default). Filters applied from it stay.
+     */
+    private void deleteNamedFilter() {
+        String name = getSavedName();
+        if (name.isEmpty()) {
+            return;
+        }
+        String[] options = {ObjectExplorerMessages.oe_filter_saved_delete, CoreMessages.common_cancel};
+        if (JOptionPane.showOptionDialog(this, NLS.bind(ObjectExplorerMessages.oe_filter_delete_confirm, name),
+            ObjectExplorerMessages.oe_filter_saved_delete, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+            options, options[1]) != 0) {
+            return;
+        }
+        registry.removeSavedFilter(name);
+        registry.flushConfig();
+        fillSavedCombo(null);
+    }
+
+    /**
+     * The filter of the dialog's masks, or null when there is no mask (the filter is removed). It keeps the name of the
+     * chosen saved filter, so that the dialog shows it again (SWT did the same).
      */
     @Nullable
     private DBSObjectFilter buildFilter() {
@@ -218,6 +380,7 @@ final class ObjectFilterDialog extends JDialog {
         filter.setInclude(include.isEmpty() ? null : include);
         filter.setExclude(exclude.isEmpty() ? null : exclude);
         filter.setEnabled(enabledBox.isSelected());
+        filter.setName(getSavedName().isEmpty() ? null : getSavedName());
         return filter;
     }
 
