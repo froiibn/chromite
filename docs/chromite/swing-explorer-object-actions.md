@@ -196,6 +196,59 @@ SWT `NavigatorHandlerObjectDelete.confirmDependenciesDelete`를 옮겼다. 열�
 - 클립보드 항목은 시스템 클립보드를 쓰므로 실행하지 않았다(새 쿼리 편집기 창과 같은 글을 `copyTextToClipboard`로 넘긴다).
 - 회귀 테스트는 실행하지 않았다.
 
+## SQL Server 키를 지운 뒤 남던 인덱스 (2026-12-15, 앱 변경 374)
+
+### 문제
+
+SQL Server의 기본 키·고유 키는 같은 이름의 인덱스로 서버에 있고, 탐색기는 그 이름을 Unique Keys와 Indexes 두 폴더에 보인다.
+탐색기에서 키를 지우면(삭제 → 미리 보기 → 실행) Unique Keys에서는 빠졌지만, 같은 이름의 인덱스는 테이블을 새로 고칠 때까지 Indexes에 남았다.
+고유 키였다면 스크립팅 ▸ CREATE 대상·DDL 보기가 서버에 없는 그 인덱스를 `CREATE UNIQUE … INDEX`로 냈다(기본 키의 인덱스는 DDL에서 빠지므로 트리에만 남음).
+열 삭제의 종속 개체(앱 변경 360)로 키가 함께 지워질 때도 같았다. 클러스터드·넌클러스터드 모두 같다.
+
+### 근본 원인
+
+모델은 키(`SQLServerTableUniqueKey`, 스키마의 고유 제약 조건 캐시)와 그 인덱스(`SQLServerTableIndex`, 스키마의 인덱스 캐시)를 따로 둔다.
+키의 삭제 명령(`SQLObjectEditor.ObjectDeleteCommand`)과 반영기(`DeleteObjectReflector`)는 키 관리자의 캐시(`SQLServerUniqueKeyManager.getObjectsCache`)에서
+키만 빼고 키의 제거 이벤트만 보냈다. 서버에서 `ALTER TABLE … DROP CONSTRAINT`가 인덱스도 지운다는 것을 인덱스 캐시에 알리는 곳이 없었다.
+
+### 고친 것
+
+`SQLServerUniqueKeyManager`가 자기 삭제 명령(`UniqueKeyDeleteCommand`)을 쓴다. 저장된 키의 삭제가 실행된 뒤(`updateModel`은 실행된 명령에만 불림)
+키의 인덱스(`getIndex`)를 인덱스 캐시에서 빼고 그 인덱스의 제거 이벤트를 보낸다. 이벤트가 탐색기의 Indexes 노드를, 캐시가 테이블 DDL을 맞춘다.
+테이블을 통째로 다시 읽지 않고 명령이 바꾼 것만 반영한다(다른 관리자와 같음). MySQL 관리자가 이미 쓰는 "자기 삭제 명령" 꼴이다.
+삭제 흐름·미리 보기·트랜잭션 질문·종속 개체 목록은 그대로다. 미리 보기 취소와 스크립팅 ▸ DROP 대상은 명령을 버리므로 모델이 바뀌지 않는다.
+
+### 같은 원인을 본 다른 길
+
+- 테이블 디자이너에서 키 삭제·새 고유 키(탐색기의 "새 고유 키…"도 디자이너를 엶): 저장 뒤 디자이너가 테이블 노드를 다시 읽어(`TableDesignSession.readFromDatabase`)
+  고치기 전에도 맞았다. 새 키의 인덱스도 바로 보인다.
+- 인덱스 노드에서 키의 인덱스 삭제: 서버가 3723("explicit DROP INDEX is not allowed … UNIQUE KEY constraint enforcement")으로 거절하고 오류 창이 알린다.
+  모델은 바뀌지 않는다(실행되지 않은 명령). 아래 "남은 것" 참고.
+- 키 이름 바꾸기: SQL Server 키·인덱스 관리자에 이름 바꾸기가 없어 메뉴에 없다.
+
+### 남은 것
+
+- MariaDB·PostgreSQL에서도 키(제약)를 지우면 같은 이름의 인덱스가 새로 고칠 때까지 Indexes에 남는다(두 DB 모두 재현). DDL 글은 맞다
+  (MariaDB는 `SHOW CREATE TABLE`, PostgreSQL은 키의 인덱스를 DDL에서 뺌). 원인은 같은 꼴이지만 코드는 각 드라이버의 제약 관리자라 이 변경에서 고치지 않았다.
+- SQL Server 키의 인덱스 노드에서 삭제를 누르면 서버가 거절하는 `DROP INDEX`를 미리 보기에 보인다. SSMS처럼 `DROP CONSTRAINT`로 바꿀지, 삭제를 끌지는 정하지 않았다.
+
+### 확인 (2026-12-15, 전 = `origin/command` 70112b32f7 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
+
+시험 DB `chr_374`(SQL Server 2022), 두 번째 연결로 `sys.indexes`를 읽었다.
+
+| 경우 | 전: Indexes 폴더 / CREATE 대상 | 후 |
+|---|---|---|
+| 넌클러스터드 고유 키 삭제 | 인덱스 남음 / `CREATE UNIQUE NONCLUSTERED INDEX chr_374_t1_uq2 …` 나옴 | 인덱스 빠짐 / 키·인덱스 없음 |
+| 클러스터드 고유 키·넌클러스터드 기본 키 삭제 | 둘 다 남음 / `CREATE UNIQUE CLUSTERED INDEX chr_374_t1_uq …` 나옴 | 빠짐 / 일반 인덱스만 |
+| 클러스터드 기본 키 삭제(힙이 됨) | 남음 | 빠짐 |
+| 열 삭제의 종속 고유 키 | 남음 | 빠짐(확인 창 목록·스크립트는 같음) |
+| 미리 보기 취소, 스크립팅 ▸ DROP 대상 | — | 키·인덱스 그대로(서버도 그대로) |
+| 키의 인덱스 노드 삭제 | 3723 오류, 그대로 | 같음 |
+| 디자이너 키 삭제·새 고유 키 | 맞음 | 같음 |
+| 새로 고침 뒤 | 서버와 같음 | 같음 |
+
+- 회귀 테스트는 실행하지 않았다.
+
 ## 유지 관리 명령 (2026-11-08)
 
 SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 고침"(D-db-specific P23·S14·M17·O21, C #44). SWT는 작업(task) 도구와 도구 마법사로
@@ -781,3 +834,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 이름에 `]`가 있으면 911·102로 실패했다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 열 삭제의 종속 개체(확인 창 목록, 열보다 먼저 지움)와 스크립팅 ▸ DROP 대상(`chromite/port-explorer-object-commands`, 앱 변경 360 P02 W7,
   위 "열 삭제의 종속 개체"·"Script as ▸ DROP 대상"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 SQL Server 키를 지운 뒤 같은 이름의 인덱스가 새로 고칠 때까지 모델(Indexes 폴더, CREATE 대상)에 남던 것을 고침: 키의 삭제 명령이 인덱스 캐시에서도 뺌
+  (`SQLServerUniqueKeyManager`, `chromite/mssql-dropped-key-index-cache`, 앱 변경 374, 위 "SQL Server 키를 지운 뒤 남던 인덱스"). 회귀 테스트는 실행하지 않았다.
