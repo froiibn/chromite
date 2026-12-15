@@ -36,6 +36,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-09 Connection Types의 조회만 한 트랜잭션 자동으로 끝내기({@code types_end_read_only*})
  *   (docs/chromite/idle-transactions.md "조회만 한 트랜잭션 끝내기")
  * - 2026-11-28 Connection Types의 편집 제한 해제({@code types_lift_editing*}) (docs/chromite/swing-options.md "운영 연결의 편집 제한")
+ * - 2026-12-15 PostgreSQL·H2 탭({@code postgresql_*}, {@code h2_*}) (앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -323,6 +324,18 @@ public class SettingsMessages extends NLS {
     public static String mimer_gis_coordinate;
     public static String mimer_gis_latlong;
     public static String mimer_gis_grid_text;
+    public static String postgresql_tab;
+    public static String postgresql_section_new_connections;
+    public static String postgresql_show_non_default;
+    public static String postgresql_show_templates;
+    public static String postgresql_show_unavailable;
+    public static String postgresql_show_statistics;
+    public static String postgresql_read_all_types;
+    public static String postgresql_read_keys_with_columns;
+    public static String postgresql_replace_legacy_timezone;
+    public static String h2_tab;
+    public static String h2_allowed_classes;
+    public static String h2_allowed_classes_hint;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SettingsMessages.class);

@@ -81,6 +81,8 @@ import java.util.regex.Pattern;
  *     ({@link CubridOptionsPage})와 전역만 있는 Connections({@link ConnectionsOptionsPage}), Drivers({@link DriversOptionsPage}), Object Explorer
  *     ({@link NavigatorOptionsPage}), Notifications({@link NotificationsOptionsPage}), Logs({@link LogsOptionsPage}), Mimer SQL({@link MimerOptionsPage}).
  *     페이지가 많아 왼쪽 목록은 넘치면 스크롤한다.</li>
+ *     <li>전역만 있는 DB 페이지 PostgreSQL({@link PostgreSQLOptionsPage}: 새 PostgreSQL 연결이 처음 갖는 공급자 속성 값)과 H2
+ *     ({@link H2OptionsPage}: 내장 H2가 불러도 되는 클래스).</li>
  *     <li>Connection Types 탭: 연결 유형 편집({@link ConnectionTypesPage}).
  *     다른 탭과 같이 쓰는 행·절 모양은 {@link #addSection}, {@link #addRow}({@link OptionsForm}), {@link #wrapPage}다.</li>
  *     <li>페이지는 SSMS Options의 왼쪽 목록처럼 왼쪽 목록에서 고른다. 페이지가 한 줄 탭에 들어가지 않는다. 목록은 {@link JList}, 페이지는
@@ -134,6 +136,7 @@ import java.util.regex.Pattern;
  * - 2026-11-17 목록 렌더러({@link PageListRenderer})를 패키지 안에 열어 연결 대화상자 Settings 탭 목록이 같은 모양을 씀
  *   (앱 변경 #150, docs/chromite/swing-options.md "연결 Settings 탭의 페이지 목록 (#150)")
  * - 2026-12-02 서식 안내의 키를 두 키 조합 대신 Ctrl+Shift+F로(앱 변경 #220, docs/chromite/shortcuts.md)
+ * - 2026-12-15 데이터베이스 묶음에 PostgreSQL·H2 페이지(앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
  */
 final class OptionsDialog extends JDialog {
 
@@ -317,7 +320,8 @@ final class OptionsDialog extends JDialog {
         addSettingsPage(group, "connect", new DriversOptionsPage()); //$NON-NLS-1$
         group = CoreMessages.options_group_databases;
         // Altibase and CUBRID connections can override theirs as Oracle ones do
-        for (SettingsPage page : List.of(new OracleOptionsPage(true), new AltibaseOptionsPage(true), new CubridOptionsPage(true), new MimerOptionsPage())) {
+        for (SettingsPage page : List.of(new OracleOptionsPage(true), new PostgreSQLOptionsPage(), new AltibaseOptionsPage(true),
+            new CubridOptionsPage(true), new H2OptionsPage(), new MimerOptionsPage())) {
             addSettingsPage(group, "database", page); //$NON-NLS-1$
         }
         group = CoreMessages.options_group_chromite;

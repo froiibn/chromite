@@ -16,13 +16,13 @@
 
 | 구역 | 행 | 있음 | 일부 | 없음 | 의도적 제외 | 조용히 끊김 |
 |---|---|---|---|---|---|---|
-| PostgreSQL (`ext.postgresql.ui`, `ext.postgresql.debug.ui`) | 29 | 22 | 2 | 3 | 2 | 0 |
+| PostgreSQL (`ext.postgresql.ui`, `ext.postgresql.debug.ui`) | 29 | 23 | 2 | 2 | 2 | 0 |
 | SQL Server (`ext.mssql.ui`) | 14 | 13 | 0 | 0 | 1 | 0 |
 | MySQL/MariaDB (`ext.mysql.ui`) | 19 | 18 | 1 | 0 | 0 | 0 |
 | Oracle (`ext.oracle.ui`) | 24 | 23 | 0 | 0 | 1 | 0 |
 | Altibase (`ext.altibase.ui`) | 9 | 9 | 0 | 0 | 0 | 0 |
-| 나머지 26개 번들 (+ 끊김 3행) | 29 | 15 | 7 | 1 | 6 | 0 |
-| **합계** | **124** | **100** | **10** | **4** | **10** | **0** |
+| 나머지 26개 번들 (+ 끊김 3행) | 29 | 16 | 7 | 0 | 6 | 0 |
+| **합계** | **124** | **102** | **10** | **2** | **10** | **0** |
 
 2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 행 9개를 의도적 제외로 바꿨다(P12, P27, S8, §7 athena·cloudflare.d1·cubrid·gaussdb·iotdb·mimer).
 결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. 바로 전 표는 있음 100, 일부 17, 없음 6, 의도적 제외 1이었다.
@@ -66,7 +66,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | P4 | PgPass 인증 + pgpass 호스트 이름 바꾸기 | `PostgreAuthPgPassConfigurator` | 있음 | `ConnectionAuthExtras`([swing-conn-advanced.md](../swing-conn-advanced.md) 21, 69행) | 낮음 | |
 | P5 | SSL(인증서·키·모드·factory·프록시 서비스) | `PostgreSSLConfigurator` | 일부 | `SslHandlerPanel`(swing-conn-advanced.md 136행) | 낮음 | SSL factory는 목록 대신 직접 입력. "Use proxy service"(`sslProxyServer`): SWT도 숨긴 칸(`PostgreSSLConfigurator.ENABLE_PROXY = false`)이고 켜면 모델이 SSL 설정을 하나도 넘기지 않는다(`initProxySSL` 비어 있음). 2026-11-08: 저장된 값이 켜져 있을 때만 확인란을 보여 끌 수 있게 함([swing-conn-advanced.md](../swing-conn-advanced.md) "SSL"). 결정 2026-12-15(D62): 만들지 않음(SSL factory 목록) |
 | P6 | 로컬 클라이언트(pg_dump 위치) 선택 | `PostgreConnectionPageAdvanced`의 `ClientHomesSelector` | 있음 | `NativeBackupRestoreDialog.loadClients`·`browseClient`(swing-backup-restore.md 37행 표), 2026-11-08 연결 편집기 연결 속성의 로컬 클라이언트([swing-database-tasks.md](../swing-database-tasks.md)) | 낮음 | 연결 화면(공통 탭)과 백업 대화상자 둘 다에서 고른다 |
-| P7 | 전역 환경설정 "PostgreSQL" 페이지(위 P2·P3 항목의 전역 기본값) | `PrefPagePostgreSQL`, `PostgrePreferencesInitializer` | 없음 | `OptionsDialog.java:178-180`(일반·편집기·색 탭뿐) | 낮음 | 연결마다 표로 바꿀 수는 있다. 2026-11-08 다시 확인: 그대로. DB별 Options 페이지는 Oracle·Altibase·CUBRID·Mimer SQL뿐(2026-12-15 다시 확인: 그대로, `OptionsDialog.java`:320). 전역 값 가운데 모델이 지금 읽는 것은 `$$` 처리 기본값뿐이다(`PostgreDialect.java`:1350). 나머지는 SWT에서도 새 연결 화면의 기본값으로만 쓰였다 |
+| P7 | 전역 환경설정 "PostgreSQL" 페이지(위 P2·P3 항목의 전역 기본값) | `PrefPagePostgreSQL`, `PostgrePreferencesInitializer` | **있음** (2026-12-15, 앱 변경 365 `chromite/port-options-postgresql-h2`). 조사 당시: 없음 | Tools > Options > PostgreSQL(`PostgreSQLOptionsPage`): 모든 DB 보기, 템플릿 DB, 연결할 수 없는 DB, DB 통계, 모든 데이터 형식 읽기, 키를 열과 함께 읽기, 옛 시간대 바꾸기. 새 연결 대화상자가 공급자가 `postgresql`인 새 연결의 Provider Properties를 이 값으로 채우고(`ConnectionSettingsPanel.loadSettings`, SWT 연결 화면과 같음) 저장하면 연결의 값이 되어, 페이지를 바꿔도 이미 있는 연결은 그대로다([swing-options.md](../swing-options.md) "Options > PostgreSQL, H2") | 낮음 | `$$`·`$tag$` 처리 2키는 두지 않음: 모델이 연결에 값이 없으면 같은 전역 키를 읽어(`PostgreDialect.java`:1345-1353) 기존 연결이 바뀌고, 2026-11-08 사용자 결정 5가 전역 기본값을 두지 않기로 함(연결마다 Provider Properties 표). DB 통계는 표시만 되고 아직 효과 없음(통계 수집을 부르는 곳 없음) |
 | P8 | 세션 관리자(유휴 보기, Terminate, Cancel query) | `PostgreSessionEditor` | 있음 | `SessionManagerPanel` + `PostgreActivitySessionManager`(swing-admin-tools.md 124행) | 높음 | Swing이 대기·막는 세션·트랜잭션 경과를 더함 |
 | P9 | 잠금 관리자 | `PostgreLockEditor` | 있음 | `LockManagerPanel` + `PostgreBlockingLockManager`(swing-admin-tools.md 153행) | 높음 | |
 | P10 | 사용 권한 탭(역할의 권한, 테이블·열·함수·스키마의 권한) | `RolePermissionsEditor`, `ObjectPermissionsEditor`, `PostgresPermissionsEditor` | 있음 | `PrincipalPropertiesDialog`(사용 권한·기본 권한 탭), `ObjectPermissionsDialog`(열 노드 포함), `PostgreSecurityDialect`(DATABASE·SCHEMA·열·기본 권한) | 중간 | 2026-11-08 `chromite/privileges-replication`: 열 권한, ALTER DEFAULT PRIVILEGES([swing-security.md](../swing-security.md) "열 권한과 기본 권한") |
@@ -223,7 +223,7 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 | `ext.firebird.ui` | 연결, 내장(embedded) 연결 페이지(네이티브 라이브러리 경로) | **있음** (2026-11-08) | Firebird Embedded 주 양식에 Native library folder(공급자 속성 `nativeLibraryPath`, 폴더 고르기). 조사 당시: 일부(`nativeLibraryPath` 미선언) | 낮음 | |
 | `ext.gaussdb.ui` | 연결, 새 DB, 함수·프로시저·패키지 만들기, 패키지 선언·본문 편집기 | 의도적 제외 (2026-12-15, X10: 패키지 선언·본문 편집기). 그 전: 일부 | 연결은 범용, 나머지 없음 | 낮음 | 2026-11-08 다시 확인: `GaussDBDataSource`가 `PostgreDataSource`를 이어받아 PostgreSQL New Database 대화상자와 New Function/Procedure 틀이 적용됨(`NewObjectDialogs`, `SourceScripts`, 코드 경로만). 패키지는 `DBSPackage`가 아니라 이름만 묻는 New로 떨어지고(문장 미확인), 패키지 선언·본문 편집기는 없음 |
 | `ext.generic.ui` | 범용 연결 화면, MS Access 파일 처리기, PK·FK·인덱스 만들기, 소스 보기 | 일부 | 연결·View DDL 있음. 디자이너의 인덱스·FK는 Generic 미지원(swing-table-designer.md 124행), 파일 처리기 없음 | 낮음 | 2026-12-15 다시 확인: 그대로. 디자이너 어댑터는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle 넷뿐이라(`design/`, [swing-table-designer.md](../swing-table-designer.md) "드라이버별 부분은 어댑터로") Generic을 이어받는 SQLite·Altibase 계열·H2·DuckDB에서도 인덱스·외래 키 추가 단추가 꺼진다. PK·UK는 된다. 결정 2026-12-15(D14): 만든다 P37(Access 파일 열기) |
-| `ext.h2.ui` | 환경설정 "H2"(허용 Java 클래스 목록, 보안) | 없음 | `OptionsDialog`에 없음 | 낮음 | 2026-12-15 다시 확인: 그대로. 내장 H2에서 Java 소스 별칭·트리거를 막을 때 모델 오류 글이 "Preferences > Drivers > H2"로 안내하는데(`H2ConnectionImpl.java`:73-81) 그런 화면이 없어 허용 목록을 바꿀 길이 없다(모델 `H2Utils.setUserAllowedClasses`는 있음) |
+| `ext.h2.ui` | 환경설정 "H2"(허용 Java 클래스 목록, 보안) | **있음** (2026-12-15, 앱 변경 365 `chromite/port-options-postgresql-h2`). 조사 당시: 없음 | Tools > Options > H2(`H2OptionsPage`, 모델 `H2Utils.get/setUserAllowedClasses`), 다시 시작한 뒤 적용(SWT는 다시 시작을 물음) | 낮음 | 내장 H2에서 Java 소스 별칭·트리거를 막을 때 모델 오류 글이 없는 화면("Preferences > Drivers > H2") 대신 Tools > Options > H2를 가리킴(`H2ConnectionImpl.java`) |
 | ↳ H2 초기화 스크립트 확인 | (`core`의 `UIServiceConnectionInitImpl`) | 있음 (2026-11-08. 조사 당시: 조용히 끊김) | K4 | 낮음 | 수정함 |
 | `ext.hana.ui` | 연결(에디션, 인스턴스 번호) | **있음** (2026-11-08) | 주 양식 Edition·Instance number·Tenant database. 모델은 `edition`·`instanceNumber`를 읽지 않으므로(표의 Instance Number 줄은 효과가 없었다) 대화상자가 SWT처럼 포트와 드라이버 속성 `databaseName`을 정한다. 만료 암호 변경·라이선스 입력 창은 `SwingPlatformUI`가 구현(`:360`, `:433`). 조사 당시: 일부 | 낮음 | |
 | `ext.iotdb.ui` | 연결, 사용자 관리자(UI 번들의 objectManager)·사용자 편집기·권한 | 의도적 제외 (2026-12-15, X11: 사용자 관리와 권한). 그 전: 없음 | Swing 보안 방언은 3개 DB뿐 | 낮음 | |
@@ -249,7 +249,7 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
   (2026-11-08 고침: Properties 창과 Object Details 속성 탭에서 객체 관리자가 고칠 수 있다고 하는 속성을 고침, `ObjectPropertyEdits`, [swing-object-properties.md](../swing-object-properties.md), B-E1·B-E2·C-15)
 - **서버 출력 패널:** K1–K3의 원인. SQL 편집기 영역. (2026-11-07 Messages 탭으로 고침)
 - **DB별 환경설정 페이지 전부(PostgreSQL, Oracle, Altibase, CUBRID, H2, Mimer):** Swing `OptionsDialog`에 없다(`OptionsDialog.java:178-180`).
-  (2026-11-07·08 Oracle·Altibase·CUBRID·Mimer SQL 페이지를 더함(`OptionsDialog.java`:135, O8, A3, §7). PostgreSQL(P7)·H2는 남음)
+  (2026-11-07·08 Oracle·Altibase·CUBRID·Mimer SQL 페이지를 더함(`OptionsDialog.java`:135, O8, A3, §7). PostgreSQL(P7)·H2는 2026-12-15 앱 변경 365)
 - **Swing에만 있는 DB 기능(SWT에 없던 것):** SQL Server 에이전트, SQL Server 백업·복원, 공간 사용량, 서버 로그, 복제 상태, SQL Server·MySQL 잠금, pg_cron, Oracle 스케줄러 확장,
   Altibase 저장 방식 색. 이번 표에는 넣지 않았다.
 
@@ -302,3 +302,4 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 - 2026-12-15 앱 변경 363(`chromite/port-mysql-dump-several-databases`, P15): M13 비고(여러 데이터베이스를 한 번에 백업). 상태는 그대로 있음, 요약 수 변화 없음.
 - 2026-12-15 O16 비고: Oracle 패키지·형식·열 권한(앱 변경 362, `chromite/port-oracle-object-privileges`). 상태는 그대로(있음), 요약 수 변화 없음.
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): P12·P27·S8과 §7 athena·cloudflare.d1·cubrid·gaussdb·iotdb·mimer → 의도적 제외, 결정·제외 비고(P5, P23~P26, S12, M1, M17, O16, O21, A7, §7 clickhouse·db2·duckdb·exasol·generic·snowflake·spanner·sqlite). 요약 표: 일부 17 → 10, 없음 6 → 4, 의도적 제외 1 → 10.
+- 2026-12-15 앱 변경 365 Options의 PostgreSQL·H2 페이지(`chromite/port-options-postgresql-h2`): P7·§7 `ext.h2.ui` 없음 → 있음. 요약 표를 행 상태로 다시 셈: PostgreSQL 있음 22 → 23·없음 3 → 2, 나머지 번들 있음 15 → 16·없음 1 → 0(합계 있음 102, 일부 10, 없음 2, 의도적 제외 10, 조용히 끊김 0).

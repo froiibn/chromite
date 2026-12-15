@@ -96,7 +96,9 @@ import java.util.function.Supplier;
  *     열지 않았으면 저장할 때 연결의 드라이버 속성을 건드리지 않는다.</li>
  *     <li>Provider Properties 탭: 드라이버 정의의 공급자 속성({@code getProviderPropertyDescriptors}, 예: Oracle SID/Service, 역할).
  *     SWT에서는 DB별 전용 화면이 이 값을 고친다. 여기서는 범용 표로 고친다.</li>
- *     <li>새 연결의 기본값: 이 드라이버의 마지막 서버 이름(없으면 드라이버의 기본 호스트, 그것도 없으면 localhost)·포트·서버·DB·사용자.</li>
+ *     <li>새 연결의 기본값: 이 드라이버의 마지막 서버 이름(없으면 드라이버의 기본 호스트, 그것도 없으면 localhost)·포트·서버·DB·사용자.
+ *     새 PostgreSQL 연결의 Provider Properties는 Tools &gt; Options &gt; PostgreSQL 값으로 채운다({@link PostgreSQLOptionsPage#seedNewConnection},
+ *     SWT 연결 화면과 같음). 저장하면 연결의 값이 되어 나중에 Options를 바꿔도 그대로다.</li>
  * </ul>
  * 저장은 {@link #saveSettings}가 주소 → 인증 → 드라이버·공급자 속성 표 → 드라이버별 칸·인증 방식별 칸 → URL → 연결 속성 → 네트워크 핸들러 순서로
  * {@link DBPConnectionConfiguration}에 쓴다. 드라이버별 칸은 표보다 뒤에 써서 같은 속성이면 주 양식이 이기고, URL은 그 뒤에 만들어
@@ -152,6 +154,8 @@ import java.util.function.Supplier;
  * - 2026-11-16 드라이버 칸이 서버 이름·Database 줄을 대신하면(Oracle TNS) 숨은 줄의 자리 값을 저장하지 않음: 호스트·포트는 비우고 DB는
  *   드라이버 칸(네트워크 별칭)이 씀, 서버 기록에도 넣지 않음({@link #writeAddress}, {@link #getServerHistoryEntry}). 전에는 TNS 연결이
  *   localhost나 이 드라이버로 마지막에 쓴 서버로 저장되어 그렇게 보였다(앱 변경 #135, docs/chromite/swing-conn-advanced.md "URL 방식 연결의 주소")
+ * - 2026-12-15 새 PostgreSQL 연결의 공급자 속성을 Options의 PostgreSQL 페이지 값으로 채움(앱 변경 365, docs/chromite/swing-options.md
+ *   "PostgreSQL과 H2 (#365)")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -1079,8 +1083,11 @@ final class ConnectionSettingsPanel extends JPanel {
             if (providerPropertiesTable != null && providerDescriptors != null) {
                 List<DBPPropertyDescriptor> descriptors = new ArrayList<>(List.of(providerDescriptors));
                 descriptors.removeIf(descriptor -> handledProviderProperties.contains(descriptor.getId()));
-                providerPropertiesTable.setSource(
-                    new PropertySourceCustom(descriptors, new HashMap<>(configuration.getProviderProperties())), null);
+                Map<String, Object> providerValues = new HashMap<>(configuration.getProviderProperties());
+                if (isNew) {
+                    PostgreSQLOptionsPage.seedNewConnection(driver, providerValues);
+                }
+                providerPropertiesTable.setSource(new PropertySourceCustom(descriptors, providerValues), null);
             }
             loadConnectionProperties(configuration);
             if (driverFields != null) {
