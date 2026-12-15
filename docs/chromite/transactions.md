@@ -10,6 +10,9 @@
 - 트랜잭션 로그: 현재 트랜잭션의 문장(시각, 종류, SQL, 걸린 시간, 행, 결과).
 - 열린 트랜잭션 목록: 모든 연결에서 열린 트랜잭션이 있는 세션, 거기서 커밋·롤백.
 - 커밋 방식 전환(2026-11-08, B-S18): Query > Auto-Commit과 SQL Editor 도구 막대 단추로 활성 쿼리 창 세션의 자동/수동 커밋을 바꿈.
+- 격리 수준 바꾸기(2026-12-15, B-S19): Query > Isolation Level로 활성 쿼리 창 세션의 격리 수준을 바꿈.
+- 커밋·롤백 뒤 알림(2026-12-15): 고른 커밋·롤백이 트랜잭션을 끝내면 알림, Options > Notifications에서 끔.
+- 문장 시간 제한(2026-12-15, B-C15의 실행 시간 제한): Options > Query Execution의 초 단위 설정.
 
 열린 트랜잭션 표시(쿼리 창 상태 줄)와 유휴 트랜잭션 처리는 [idle-transactions.md](idle-transactions.md)에 있다. 이 문서의 기능은 그 위에 얹었다.
 
@@ -35,6 +38,9 @@
 | SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
+| 격리 수준 바꾸기(B-S19) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch.switchIsolation`(같은 질문), `SqlEditorPanel`(`getIsolationLevels`, `getIsolationLevel`, `switchIsolation`), `MainFrame.fillIsolationMenu`, `LifecycleMessages`(`isolation_*`) |
+| 커밋·롤백 뒤 알림 | `com.seizia.chromite.ui.swing` | `SwingIdleTransactionService.showTransactionEnded`, `NotificationsOptionsPage`(`transaction.show.notifications`), `LifecycleMessages`(`txn_end_*`) |
+| 문장 시간 제한 | `com.seizia.chromite.ui.swing`, `model.sql`(읽기만) | `SqlEditorPanel.QueryHandler.getStatementTimeout`, `SqlExecutionOptionsPage`(`statement.timeout`), 모델 `SQLQueryExecuteJob`(`setStatementTimeout`) |
 
 ## Commit / Roll Back 명령
 
@@ -965,7 +971,7 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 - SWT `DataSourceAutoCommitHandler`(도구 막대 토글)와 `DataSourceTransactionModeContributor`(Database > Transaction Mode의 Auto-Commit / Manual Commit 라디오)는 활성 편집기의 문맥에 바로 `setAutoCommit`을 불렀다. 열린 트랜잭션을 묻지 않아 수동 → 자동에서 JDBC가 커밋했다. Chromite는 묻는다.
 - SWT는 실행 중에도 단추가 켜져 있었다(작업으로 바꿈). Chromite는 끄고, 작업에서도 다시 확인한다.
 - SWT는 권한(`PERMISSION_PROJECT_ADMIN`/`DATABASE_DEVELOPER`)을 확인했다. CE 데스크톱에서는 늘 허용이라 옮기지 않았다.
-- SWT 메뉴는 수동 커밋 항목에 격리 수준 이름을 붙이고 격리 수준과 스마트 커밋 항목을 함께 두었다. 격리 수준 바꾸기(B-S19)는 이 작업에 없고, 스마트 커밋은 Options > Connection Types에 있다.
+- SWT 메뉴는 수동 커밋 항목에 격리 수준 이름을 붙이고 격리 수준과 스마트 커밋 항목을 함께 두었다. 격리 수준은 Query > Isolation Level(아래 "격리 수준 바꾸기"), 스마트 커밋은 Options > Connection Types에 있다.
 
 ### 확인 (2026-11-08)
 
@@ -992,6 +998,99 @@ SWT 대조 B-S18(영역 A-C5의 자동 커밋 부분): 열린 세션의 자동 �
 | Oracle: UPDATE id 4 → Roll Back and Switch, 메뉴로 다시 수동 | id 4 `orig`, `v$transaction` 0 |
 
 전환 뒤에도 작업 공간의 `data-sources.json`의 세 연결은 `"autocommit": false` 그대로였다(연결의 기본값을 바꾸지 않음). 확인한 뒤 확인용 DB와 표를 지웠다.
+
+## 격리 수준 바꾸기 (2026-12-15, 앱 변경 392, 결정 D1, B-S19)
+
+열린 쿼리 창 세션의 트랜잭션 격리 수준을 연결을 고치지 않고 바꾼다. 커밋 방식 전환과 같은 질문과 같은 경로를 쓴다.
+
+### 자리와 모양
+
+- Query 메뉴: Auto-Commit 바로 아래 하위 메뉴 **Isolation Level**(한국어 "격리 수준"). 메뉴를 열 때 활성 쿼리 창 DB가 지원한다고 알린 수준을
+  라디오 항목으로 채우고(`MainFrame.fillIsolationMenu`), 세션의 지금 수준에 표시가 붙는다. "없음"은 고를 수준이 아니라 빼고, 연결 설정 화면의 격리
+  수준 목록과 같은 기준이다(`DBPDataSourceInfo.getSupportedTransactionsIsolation`, 켜진 수준만).
+  - PostgreSQL·SQL Server·MariaDB: Read uncommitted, Read committed, Repeatable read, Serializable. Oracle: Read committed, Serializable.
+- 켜짐은 Auto-Commit과 같다(`SqlEditorPanel.canSwitchCommitMode`: 연결됨, 그 창이 실행·계획·저장 중이 아님). 연결 전이나 실행 중에는 꺼진다.
+- 도구 설명은 "쿼리 창 세션의 트랜잭션 격리 수준입니다. 연결 설정은 바뀌지 않습니다."다.
+- 수동 커밋 세션이 아직 수준을 읽지 않았으면 모델이 드라이버에서 비동기로 읽는다. 그 사이 처음 연 메뉴에는 표시가 없을 수 있다.
+  자동 커밋 세션은 모델이 수준을 기억하지 않아(`JDBCExecutionContext.setAutoCommit(true)`가 지움) 여기서 바꾸기 전에는 표시가 없다.
+- 도구 막대와 상태 줄에는 두지 않았다. SWT는 도구 막대의 커밋 방식 드롭다운에도 두었지만, Swing 도구 막대의 커밋 방식 단추는 글자 단추라 하위 목록이 없다.
+
+### 동작 (`CommitModeSwitch.switchIsolation`)
+
+1. 대상은 그 창의 실행 문맥이다(창의 자기 세션, 또는 창들이 함께 쓰는 주 문맥). 다른 창의 자기 세션과 연결 설정의 기본 격리 수준
+   (`bootstrap.defaultTransactionIsolation`)은 바꾸지 않는다. 그래서 다시 연결하면 연결 설정(없으면 드라이버 기본값)의 수준으로 돌아간다.
+2. 세션에 열린 트랜잭션이 있으면(커밋 방식 전환과 같은 기준) **커밋하고 바꾸기 / 롤백하고 바꾸기 / 취소**(취소 기본)를 묻는다. 트랜잭션 안에서
+   격리 수준을 바꾸면 드라이버마다 결과가 달라서(오류, 다음 트랜잭션부터 적용, 커밋) 먼저 끝낸다. 열린 트랜잭션이 없으면 묻지 않는다.
+3. 창들이 세션을 함께 쓰면 "PGW의 쿼리 창들이 한 세션을 함께 씁니다(…). 격리 수준이 그 창 모두에서 …(으)로 바뀝니다"를 알린다. 열린 트랜잭션 질문에
+   넣거나, 없으면 **바꾸기 / 취소**(취소 기본)로 묻는다.
+4. 진행 대화상자의 작업 스레드에서 다시 확인하고(실행 중이면, 질문 뒤 트랜잭션이 바뀌었으면 아무것도 하지 않음), 답에 따라 UTIL 세션으로 커밋·롤백을 먼저
+   한 뒤 `DBCTransactionManager.setTransactionIsolation`을 부른다. 실패하면 오류 대화상자. 공용 부분은 `CommitModeSwitch.change`다.
+
+### SWT와 다른 점
+
+- SWT `DataSourceTransactionModeContributor`(Database > Transaction Mode와 도구 막대 드롭다운의 격리 수준 라디오, 기준 커밋 `263b8ddb45`)는 활성 편집기의
+  문맥에 `setTransactionIsolation`을 바로 불렀다. 열린 트랜잭션을 묻지 않았다. Chromite는 묻는다.
+- SWT는 같은 명령에서 연결의 기본 격리 수준도 저장했다(`getBootstrap().setDefaultTransactionIsolation`, `persistConfiguration`). Chromite는 세션만 바꾼다.
+  커밋 방식 전환과 같은 기준이고(연결 설정의 기본값은 그대로), 기본값은 연결 설정 화면에 있다.
+
+### 확인 (2026-12-15)
+
+제품 빌드를 자기 작업 공간·설정·데이터 폴더로 실행하고, 프로세스 안에서 Swing 객체를 누르는 스크립트(OS 입력 없음, 150%)로 확인했다. 연결은 수동 커밋, 시험
+개체는 DB `chr_392`의 표 `chr_392_t`(Oracle은 `CHR_392_T`). 서버 쪽 값은 다른 세션에서 읽었다. 확인 뒤 시험 개체를 지웠다.
+
+| 확인 (한국어, 창마다 세션) | PostgreSQL 17 | SQL Server 2022 | MariaDB 11 | Oracle 23 Free |
+|---|---|---|---|---|
+| 연결 전 | 꺼짐 | - | - | - |
+| 목록과 표시 | 네 수준, 커밋된 읽기 ● | 네 수준, 커밋된 읽기 ● | 네 수준, 반복 읽기 | 두 수준, 커밋된 읽기 ● |
+| 열린 트랜잭션 없이 바꾸기 | 질문 없음, JDBC 8 | 질문 없음, `dm_exec_sessions` 3(반복 읽기) | 질문 없음, JDBC 8 | 질문 없음, JDBC 8 |
+| UPDATE 뒤 바꾸기 → 취소 | 그대로, 트랜잭션 열림, 행 그대로 | 그대로(서버 수준 3, `open_transaction_count` 1) | 그대로 | 그대로(`v$transaction` ACTIVE, 직렬화 표시) |
+| 롤백하고 바꾸기 | 롤백, 새 수준 | 롤백, 서버 수준 4(직렬화) | 롤백, 새 수준 | 롤백, 새 수준 |
+| UPDATE 뒤 커밋하고 바꾸기 | 커밋(밖에서 바뀜), 새 수준 | 같음 | 같음 | 같음 |
+| 실행 중(`pg_sleep(6)`) | 메뉴 꺼짐, 끝나면 켜짐 | - | - | - |
+| 같은 연결의 다른 창 | 그대로(드라이버 기본값) | - | - | - |
+| 다시 연결 뒤 | 드라이버 기본값(커밋된 읽기), 연결 설정은 비어 있는 그대로 | 같음(영어) | - | - |
+
+- PostgreSQL의 수동 커밋 SELECT는 테이블 잠금을 쥐어 열린 트랜잭션으로 보이므로 SELECT 뒤에도 묻는다.
+- 영어(`-nl en`): SQL Server·Oracle·MariaDB 목록과 질문, PostgreSQL 세션을 함께 쓰는 설정(`database.editor.separate.connection = NEVER`)에서 "The query windows
+  of PGW share one session (SQLQuery2.sql, SQLQuery3.sql)…" 질문, Cancel은 그대로, Change는 두 창 모두 Serializable, UPDATE 뒤 Roll Back and Switch는 두 창 모두
+  Read committed이고 행 그대로.
+- 작업 공간의 `data-sources.json`에는 격리 수준이 저장되지 않았다(네 연결 모두 기본값 없음).
+
+## 커밋·롤백 뒤 알림 (2026-12-15, 앱 변경 392, 결정 D4)
+
+고른 커밋이나 롤백이 트랜잭션을 끝내면 오른쪽 아래 정보 알림을 띄운다. 제목은 "커밋함" / "롤백함", 본문은 "PGW의 쿼리 창 SQLQuery1.sql: 문장 1개, 2초"
+(문맥 이름, 트랜잭션의 문장 수, 걸린 시간). 새 대화상자는 없다.
+
+- 경로: `SwingIdleTransactionService.endTransactionAndReport`가 끝낸 뒤 `showTransactionEnded`를 부른다. 그래서 Query > Commit / Roll Back(메뉴, 도구 막대,
+  단축키), 상태 줄 메뉴, 유휴 알림의 답, 열린 트랜잭션 목록, 결과 표의 실패한 저장 뒤 롤백이 모두 알린다. 끝내기 전의 상태(`QMUtils.getTransactionState`)를
+  읽어 둔다. 아무것도 하지 않았거나 실패하면 알리지 않는다.
+- 알리지 않는 것: 입력한 `COMMIT`·`ROLLBACK` 문장(결과 창에 결과가 있음), 커밋 방식·격리 수준을 바꾸기 전의 커밋·롤백(답한 질문이 곧 알림).
+- 설정: Options > Notifications의 **Notify after Commit and Roll Back**(한국어 "커밋·롤백 뒤 알림", 키 `transaction.show.notifications`, 기본 켬, SWT와 같은
+  키와 기본값). 정보 알림 표시를 끄면 이 줄도 꺼지고 알림도 나오지 않는다(`NotificationToast.show`의 정보 알림 규칙).
+- SWT `DataSourceCommitHandler`/`DataSourceRollbackHandler`는 "Transaction has been committed/rolled back" 알림에 문장 수와 시간을 적었다.
+  문구를 짧게 하고 기존 알림 모양을 따랐다.
+- 확인: PostgreSQL·SQL Server·MariaDB·Oracle에서 한국어와 영어로 Query > Commit / Roll Back 뒤 알림이 한 번 나옴. 설정을 끄면(Options 줄을 눌러 저장됨) 커밋 뒤
+  알림이 나오지 않음. 세션을 함께 쓰는 창은 본문에 창들을 모두 적는다("query window SQLQuery2.sql, SQLQuery3.sql on PGW").
+
+## 문장 시간 제한 (2026-12-15, 앱 변경 392, 결정 D3)
+
+쿼리 창 실행의 문장마다 시간 제한을 둔다. Options > Query Execution의 오류 묶음에 **Statement timeout (seconds)**(한국어 "문장 시간 제한(초)", 키
+`statement.timeout`, 기본 0 = 제한 없음, SWT와 같은 키). 연결별 값도 둘 수 있다(연결 설정의 설정 덮어쓰기).
+
+- 읽는 곳: `SqlEditorPanel.QueryHandler.getStatementTimeout`이 연결의 설정 저장소에서 읽는다. 모델 실행 작업(`SQLQueryExecuteJob`)이 이미 그 값을
+  `DBCStatement.setStatementTimeout`(JDBC `setQueryTimeout`)으로 넘기고 있었고, Swing 실행 처리기만 읽지 않았다(기본 0).
+- 시간 제한에 걸린 문장은 다른 오류와 같다. 열린 트랜잭션은 그대로 두고(오류 처리는 트랜잭션을 끝내지 않음), 상태 줄이 계속 보인다. 서버가 스스로
+  트랜잭션을 중단하는 DB(PostgreSQL)는 서버 쪽에서 중단된 채 열려 있고, 사용자가 Roll Back으로 끝낸다.
+
+| DB (한국어 3초, MariaDB는 영어 2초도) | 10초 대기 | 결과 | 트랜잭션 |
+|---|---|---|---|
+| PostgreSQL 17 (`pg_sleep(10)`) | 3.5초에 끝남 | `57014 canceling statement due to user request` | 그대로(`idle in transaction (aborted)`), 앞의 UPDATE는 Roll Back 뒤 원래 값 |
+| SQL Server 2022 (`WAITFOR DELAY`) | 3.5초에 끝남 | 오류 | 그대로(`open_transaction_count` 1, 앞의 UPDATE 커밋되지 않음) |
+| MariaDB 11 (`SELECT SLEEP(10)`) | 3.2초(영어 2.2초)에 끝남 | 오류 | 그대로(`innodb_trx` 1행 변경) |
+| Oracle 23 Free (`DBMS_SESSION.SLEEP(10)`) | 10.5초에 끝남 | `ORA-01013` 사용자 취소 요청 | 그대로(`v$transaction` ACTIVE) |
+
+Oracle은 3초에 취소 요청을 받았지만 `DBMS_SESSION.SLEEP`이 끝날 때까지 돌아오지 않았다(드라이버의 취소가 그 호출을 끊지 못함). 오류는 시간 제한의
+오류다.
 
 ## COMMIT/ROLLBACK 문장 (2026-12-06, 앱 변경 270, `chromite/query-manager-records`)
 
@@ -2025,7 +2124,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 
 - SWT `DataSourceCommitHandler`/`DataSourceRollbackHandler`/`DataSourceTransactionLogHandler`/`DataSourcePendingTransactionsHandler`,
   `TransactionLogDialog`/`PendingTransactionsDialog`는 SWT 제거 때 지워졌다. Swing 클래스는 새로 썼고 SWT 코드를 옮기지 않았다.
-- SWT 커밋 명령은 끝낸 뒤 설정(`transaction.show.notifications`)에 따라 알림을 띄웠다. Swing은 설정 화면이 없어 알림을 두지 않았다. 상태 줄 칸이 사라지는 것으로 보인다.
+- SWT 커밋 명령은 끝낸 뒤 설정(`transaction.show.notifications`)에 따라 알림을 띄웠다. Swing도 같은 키로 알린다(위 "커밋·롤백 뒤 알림", 문구는 짧게).
 - 모델: `QMUtils.getTransactionStatements` 추가, 문장 기준을 `isUserStatement`로 뺌(`getTransactionState`의 결과는 같음).
 
 ## 확인 (2026-11-07)
@@ -2049,8 +2148,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
 ## 남은 일
 
 - 트랜잭션 로그의 "모든 문장(메타데이터 포함) 보이기". "지난 트랜잭션 보이기"는 2026-11-08에 더했다.
-- 커밋·롤백 뒤 알림과 그 설정(SWT `transaction.show.notifications`). 트랜잭션 설정 화면(A-P1 "Transactions")과 함께 한다.
-- 실행 중 자동/수동 커밋 전환(B-S18)은 2026-11-08에 더했다(위 "커밋 방식 전환"). 실행 중 세션의 격리 수준 바꾸기(B-S19)는 아직 없다. 스마트 커밋(B-S16)은 2026-11-08에 더했다([connection-lifecycle.md](connection-lifecycle.md) "스마트 커밋"). 쿼리 창마다 별도 연결(B-S22)은 2026-11-07에 더했다(위 절).
+- 실행 중 자동/수동 커밋 전환(B-S18)은 2026-11-08에 더했다(위 "커밋 방식 전환"). 실행 중 세션의 격리 수준 바꾸기(B-S19)는 2026-12-15에 더했다(위 "격리 수준 바꾸기"). 스마트 커밋(B-S16)은 2026-11-08에 더했다([connection-lifecycle.md](connection-lifecycle.md) "스마트 커밋"). 쿼리 창마다 별도 연결(B-S22)은 2026-11-07에 더했다(위 절).
 - 서버가 스스로 트랜잭션 전체를 롤백하는 경우(SQL Server 교착 상태 희생자 1205·`XACT_ABORT ON`, MariaDB 교착 상태 1213)는 Chromite의 복구가 아니라서
   알리지 않는다. 상태 줄은 2026-11-08부터 실행이 끝날 때 서버에 묻으므로 닫힘으로 바뀐다(SQL Server `XACT_ABORT` 확인,
   [idle-transactions.md](idle-transactions.md) "확인: DB별 경우표"). 롤백되었다는 알림은 아직 없다.
@@ -2238,3 +2336,7 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   351). 계획기가 문장을 실행하거나(Exasol, Altibase `EXPLAIN PLAN = ON`) 계획 표에 쓰면(DB2) 그 문맥, "단일 연결"이면 쿼리 창의 세션과 사용자의
   트랜잭션에 닿았다. 호출 동안 그 문맥의 기록도 수동 커밋으로 두어 Exasol·HANA 계획기가 자동 커밋 연결에서도 진행한다. "Exasol·HANA: 실행 전
   거절"의 Agent 경로 설명을 고침([ai-agent.md](ai-agent.md) "드라이버 계획기의 예상 계획")
+- 2026-12-15 SWT 이식 P29(앱 변경 392, 결정 D1·D3·D4): "격리 수준 바꾸기"(Query > Isolation Level, 열린 트랜잭션은 커밋 방식 전환과 같은 질문,
+  세션만 바꿈), "커밋·롤백 뒤 알림"(`transaction.show.notifications`), "문장 시간 제한"(`statement.timeout`, Swing 실행 처리기가 읽음) 추가.
+  PostgreSQL·SQL Server·MariaDB·Oracle에서 한국어·영어로 확인. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Query > Auto-Commit의 질문과 전환,
+  Query > Commit / Roll Back과 상태 줄·유휴 알림·열린 트랜잭션 목록의 커밋·롤백, 쿼리 창 실행의 문장 실행)

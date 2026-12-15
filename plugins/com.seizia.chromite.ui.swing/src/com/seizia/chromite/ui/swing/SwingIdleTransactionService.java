@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -29,6 +30,7 @@ import com.seizia.chromite.runtime.jobs.TransactionRecoveryGuard;
 import com.seizia.chromite.runtime.ui.UIServiceIdleTransactions;
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -72,6 +74,9 @@ import java.util.function.Consumer;
  *     <li>조회만 한 트랜잭션 끝내기({@link #endReadOnlyTransaction}, 2026-11-09 앱 변경 #31): 모델이 DB에 다시 묻고 아직 조회만 했을 때만
  *     롤백으로 끝낸다. 그 사이 변경이나 다른 잠금이 생겼으면 끝내지 않고 보통의 커밋 / 롤백 / 취소를 묻는다(취소가 기본). 답은
  *     {@link #endTransaction}으로 같은 트랜잭션만 끝낸다.</li>
+ *     <li>커밋·롤백 뒤 알림({@link #showTransactionEnded}): SWT는 Commit·Rollback 명령과 보류 트랜잭션 창에서 알렸다. 여기서는 그 명령들이 모두 지나는
+ *     {@link #endTransactionAndReport}가 트랜잭션을 실제로 끝냈을 때만 알린다. 끝낸 것만 커밋으로 적고, 실패나 "아무것도 하지 않음"은 지금처럼
+ *     대화상자로 알린다. 스크립트의 COMMIT 문은 이 경로가 아니라 알리지 않는다(SWT와 같음).</li>
  * </ul>
  *
  * 변경 이력:
@@ -90,6 +95,8 @@ import java.util.function.Consumer;
  * - 2026-12-07 커밋이 실패하면 트랜잭션이 남았다고 짐작하지 않고 DB에 묻는다({@link #checkFailedCommit}): PostgreSQL·Oracle은 커밋에서
  *   지연 제약이 실패하면 트랜잭션을 롤백하는데 "끝내지 못했습니다"라고 알리고 다시 알릴 것으로 두었다. 롤백되었으면 변경이 저장되지 않았다고,
  *   알 수 없으면 둘 다 주장하지 않는 글로 알린다(앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
+ * - 2026-12-15 사용자가 고른 커밋·롤백이 트랜잭션을 끝내면 정보 알림({@link #showTransactionEnded}, SWT 커밋·롤백 알림, 설정은
+ *   Options &gt; Notifications). 끝내지 못했거나 실패하면 알리지 않음 (앱 변경 392 P29, 결정 D4, docs/chromite/transactions.md "커밋·롤백 뒤 알림")
  */
 public class SwingIdleTransactionService implements UIServiceIdleTransactions {
 
@@ -352,6 +359,8 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                 boolean done = false;
                 Exception error = null;
                 FailedCommit failedCommit = FailedCommit.OPEN;
+                // What the notice says: the transaction as it was when it ended
+                QMTransactionState ended = QMUtils.getTransactionState(context);
                 try {
                     done = IdleTransactionMonitor.endTransaction(monitor, context, transactionStart, commit);
                 } catch (Exception e) {
@@ -379,12 +388,32 @@ public class SwingIdleTransactionService implements UIServiceIdleTransactions {
                     } else {
                         log.info((commit ? "Committed" : "Rolled back") + " the transaction of " + container.getName() //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                             + " (" + context.getContextName() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                        showTransactionEnded(context, ended, commit);
                     }
                     afterwards.accept(finalError == null && finalDone);
                 });
                 return Status.OK_STATUS;
             }
         }.schedule();
+    }
+
+    /**
+     * The information notice after a commit or rollback the user chose has ended the transaction (SWT's commit and rollback
+     * notifications): where, how many statements, how long the transaction was open. Shown only when it ended, and only
+     * while the connection's setting ({@link ModelPreferences#TRANSACTIONS_SHOW_NOTIFICATIONS}, Options &gt; Notifications) and
+     * information notices are on. Call in the EDT.
+     */
+    private static void showTransactionEnded(@NotNull DBCExecutionContext context, @NotNull QMTransactionState transaction, boolean commit) {
+        JFrame frame = findMainFrame();
+        if (frame == null || !context.getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.TRANSACTIONS_SHOW_NOTIFICATIONS)) {
+            return;
+        }
+        NotificationToast.show(frame, commit ? LifecycleMessages.txn_end_committed : LifecycleMessages.txn_end_rolled_back,
+            NLS.bind(LifecycleMessages.txn_end_message, new Object[]{
+                describeContext(context),
+                transaction.getExecuteCount(),
+                formatDuration(System.currentTimeMillis() - transaction.getTransactionStartTime())}),
+            NotificationToast.Kind.INFO, null);
     }
 
     /**

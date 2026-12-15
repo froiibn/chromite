@@ -21,7 +21,7 @@ import org.eclipse.osgi.util.NLS;
 /**
  * Texts of the connection lifecycle: initialization SQL and SQLite extension approval, several connections' disconnect,
  * Invalidate/Reconnect, the connection lost and driver error dialogs, running jobs at exit, smart commit, the commit
- * mode switch and the transaction log's previous transactions.
+ * mode switch, the isolation level, the notice after a commit or rollback and the transaction log's previous transactions.
  *
  * 설계: 다른 작업과 같은 파일을 고치지 않도록 이 클래스에 따로 둔다
  * (영어 {@code LifecycleMessages.properties}, 한국어 {@code LifecycleMessages_ko.properties}).
@@ -31,6 +31,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 커밋 방식 전환 문구({@code commit_mode_*}, Query &gt; Auto-Commit) (docs/chromite/transactions.md "커밋 방식 전환")
  * - 2026-12-15 쿼리 창 Messages의 SQLite 확장 오류 링크({@code sqlite_ext_settings_link}, 앱 변경 376)
  *   (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-15 격리 수준 바꾸기({@code isolation_*})와 커밋·롤백 뒤 알림({@code txn_end_*}) 문구(앱 변경 392 P29)
+ *   (docs/chromite/transactions.md "격리 수준 바꾸기", "커밋·롤백 뒤 알림")
  */
 public class LifecycleMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.LifecycleMessages"; //$NON-NLS-1$
@@ -109,6 +111,24 @@ public class LifecycleMessages extends NLS {
     public static String commit_mode_running;
     public static String commit_mode_changed;
     public static String commit_mode_error;
+
+    // Query > Isolation Level (CommitModeSwitch.switchIsolation)
+    public static String isolation_menu;
+    public static String isolation_menu_tip;
+    public static String isolation_title;
+    public static String isolation_txn_message;
+    public static String isolation_txn_cancel_note;
+    public static String isolation_shared_note;
+    public static String isolation_change;
+    public static String isolation_progress;
+    public static String isolation_running;
+    public static String isolation_changed;
+    public static String isolation_error;
+
+    // The notice after Commit / Roll Back (SwingIdleTransactionService.endTransactionAndReport)
+    public static String txn_end_committed;
+    public static String txn_end_rolled_back;
+    public static String txn_end_message;
 
     // Transaction log: previous transactions (TransactionLogDialog)
     public static String txn_log_show_previous;
