@@ -94,6 +94,8 @@ import java.util.Map;
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만들고, 오류 영역에 스택 추적을 여는 "자세히…" 단추를 더함 (docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-08 마지막 페이지에서 Finish를 기본 단추로 두지 않음: Enter로 전송이 시작되지 않게 함 (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
  * - 2026-11-08 작업으로 저장, 저장된 작업 고치기({@link #saveAsTask}, {@link #setSavedTask}) (docs/chromite/swing-database-tasks.md "데이터 전송 작업")
+ * - 2026-12-15 전송이 끝나면(성공·실패, 취소는 빼고) 작업 완료 소리(켰을 때만, SWT의 작업 완료 알림 소리). 앱 변경 379,
+ *   docs/chromite/swing-notifications.md
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -807,6 +809,9 @@ abstract class DataTransferWizard extends JDialog {
             log.debug("Data transfer failed", error);
         }
         updateButtons();
+        if (!canceled) {
+            NotificationToast.playCompletionSound();
+        }
     }
 
     //////////////////////////////////////////////////////////

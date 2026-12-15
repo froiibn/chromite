@@ -16,8 +16,8 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
-import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.SettingsMessages;
 import org.jkiss.code.NotNull;
 
@@ -27,31 +27,45 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Tools &gt; Options &gt; Notifications: the long task notice of SWT's Notifications page ({@code PrefPageNotifications}).
+ * Tools &gt; Options &gt; Notifications: SWT's Notifications page ({@code PrefPageNotifications}) without the per-notification
+ * table and the sound file.
  *
- * 설계: 네이티브 도구 작업(백업, 복원 등, {@code AbstractNativeToolHandler})이 끝나면 걸린 시간이 기준을 넘을 때 {@link SwingSystemAgent}가
- * 알림 창을 띄운다. 키와 기본값(켬, 30초)은 그 클래스의 것을 쓴다. SWT 같은 페이지의 알림 창 닫힘 시간·소리 키는 Swing 알림 창이 읽지 않아 두지 않는다.
- * 작업이 끝날 때 읽으므로 바로 적용된다.
+ * 설계: 정보 알림 표시, 닫힘 시간, 작업 완료 소리는 SWT와 같은 모델 키를 쓰고 {@link NotificationToast}가 알림을 띄우거나 닫거나
+ * 소리를 낼 때마다 읽는다. 기본값은 {@link NotificationToast#getPreferences}가 정한다(정보 알림 켬, 6초, 소리 없음: 이 설정이 생기기 전의 동작).
+ * 정보 알림을 꺼도 경고·오류 알림은 끌 수 없다(사용자 결정 D10). 그래서 닫힘 시간은 정보 알림을 꺼도 쓸 수 있다(경고·오류도 그보다 일찍 닫히지 않음).
+ * 소리 크기 키({@code notifications.soundVolume})는 두지 않는다: SWT도 소리 파일에만 썼고 JDK의 시스템 소리에는 크기가 없다.
+ * 오래 걸린 작업 알림(네이티브 도구 작업이 기준보다 오래 걸리면 {@link SwingSystemAgent}가 띄움)의 키와 기본값(켬, 30초)은 그 클래스의 것을 쓴다.
+ * 모두 쓸 때 읽으므로 바로 적용된다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-11-12 저장은 읽는 방식(설정 없음 = 켬, 30초)과 비교: 새 작업 공간에서 끄기가 저장되지 않고 기본값이 늘 다시 쓰이던 것
  *   (앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
+ * - 2026-12-15 정보 알림 표시, 닫힘 시간(초), 작업이 끝나면 소리(앱 변경 379, 결정 D10, docs/chromite/swing-notifications.md)
  */
 final class NotificationsOptionsPage extends SettingsPage {
 
+    private static final int MAX_CLOSE_DELAY_SECONDS = 600;
+
+    private final JCheckBox infoBox = new JCheckBox(SettingsMessages.notify_info);
+    private final JSpinner closeDelaySpinner = new JSpinner(new SpinnerNumberModel(1, 1, MAX_CLOSE_DELAY_SECONDS, 1));
+    private final JCheckBox soundBox = new JCheckBox(SettingsMessages.notify_sound);
     private final JCheckBox notifyBox = new JCheckBox(SettingsMessages.notify_long);
     private final JSpinner timeoutSpinner = new JSpinner(new SpinnerNumberModel(1, 0, 86400, 5));
 
     NotificationsOptionsPage() {
+        soundBox.setToolTipText(SettingsMessages.notify_sound_tip);
         notifyBox.setToolTipText(SettingsMessages.notify_long_tip);
         notifyBox.addActionListener(e -> updateEnablement());
         JPanel form = new JPanel(new GridBagLayout());
         int row = OptionsDialog.addSection(form, 0, SettingsMessages.notify_tab);
+        row = OptionsDialog.addRow(form, row, null, infoBox, SettingsMessages.notify_info_hint);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.notify_close_delay, closeDelaySpinner, null);
+        row = OptionsDialog.addRow(form, row, null, soundBox, null);
         row = OptionsDialog.addRow(form, row, null, notifyBox, null);
         OptionsDialog.addRow(form, row, SettingsMessages.notify_timeout, timeoutSpinner, null);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
-        load(DBWorkbench.getPlatform().getPreferenceStore());
+        load(NotificationToast.getPreferences());
     }
 
     @NotNull
@@ -63,11 +77,15 @@ final class NotificationsOptionsPage extends SettingsPage {
     @NotNull
     @Override
     Collection<String> getKeys() {
-        return List.of(SwingSystemAgent.PREF_LONG_OPERATION_NOTIFY, SwingSystemAgent.PREF_LONG_OPERATION_TIMEOUT);
+        return List.of(ModelPreferences.NOTIFICATIONS_ENABLED, ModelPreferences.NOTIFICATIONS_CLOSE_DELAY_TIMEOUT,
+            ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, SwingSystemAgent.PREF_LONG_OPERATION_NOTIFY, SwingSystemAgent.PREF_LONG_OPERATION_TIMEOUT);
     }
 
     @Override
     void load(@NotNull DBPPreferenceStore store) {
+        infoBox.setSelected(NotificationToast.isInformationShown(store));
+        closeDelaySpinner.setValue(getCloseDelaySeconds(store));
+        soundBox.setSelected(NotificationToast.isCompletionSound(store));
         notifyBox.setSelected(SwingSystemAgent.isLongOperationNotify(store));
         timeoutSpinner.setValue((int) Math.clamp(SwingSystemAgent.getLongOperationTimeout(store), 0, 86400));
         updateEnablement();
@@ -75,11 +93,29 @@ final class NotificationsOptionsPage extends SettingsPage {
 
     @Override
     void save(@NotNull Writer writer) {
-        // Compared with the values as they are read (no default is registered for the keys: an unset key reads as on and 30 s),
-        // not with getBoolean/getLong of an unset key (false, 0): otherwise "off" on a new workspace was never written and the
-        // unchanged defaults were written on every save. "Off" is written as text: the store drops a boolean equal to the
-        // unregistered default (false), and an unset key reads as on.
         DBPPreferenceStore store = writer.getStore();
+        // The notice keys have registered defaults (NotificationToast.getPreferences), so typed values read back as written
+        boolean info = infoBox.isSelected();
+        if (writer.isOverride() || info != NotificationToast.isInformationShown(store)) {
+            store.setValue(ModelPreferences.NOTIFICATIONS_ENABLED, info);
+            writer.markChanged();
+        }
+        // Seconds on screen, milliseconds in the key (as SWT): compared in seconds, so a value set elsewhere in milliseconds
+        // is not counted as a change only because it is shown rounded
+        int closeDelay = ((Number) closeDelaySpinner.getValue()).intValue();
+        if (writer.isOverride() || closeDelay != getCloseDelaySeconds(store)) {
+            store.setValue(ModelPreferences.NOTIFICATIONS_CLOSE_DELAY_TIMEOUT, closeDelay * 1000L);
+            writer.markChanged();
+        }
+        boolean sound = soundBox.isSelected();
+        if (writer.isOverride() || sound != NotificationToast.isCompletionSound(store)) {
+            store.setValue(ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, sound);
+            writer.markChanged();
+        }
+        // Long task keys: compared with the values as they are read (no default is registered for the keys: an unset key reads
+        // as on and 30 s), not with getBoolean/getLong of an unset key (false, 0): otherwise "off" on a new workspace was never
+        // written and the unchanged defaults were written on every save. "Off" is written as text: the store drops a boolean
+        // equal to the unregistered default (false), and an unset key reads as on.
         boolean notify = notifyBox.isSelected();
         if (writer.isOverride() || notify != SwingSystemAgent.isLongOperationNotify(store)) {
             store.setValue(SwingSystemAgent.PREF_LONG_OPERATION_NOTIFY, String.valueOf(notify));
@@ -95,5 +131,9 @@ final class NotificationsOptionsPage extends SettingsPage {
     @Override
     void updateEnablement() {
         timeoutSpinner.setEnabled(notifyBox.isSelected());
+    }
+
+    private static int getCloseDelaySeconds(@NotNull DBPPreferenceStore store) {
+        return (int) Math.clamp(Math.round(NotificationToast.getCloseDelay(store) / 1000.0), 1, MAX_CLOSE_DELAY_SECONDS);
     }
 }

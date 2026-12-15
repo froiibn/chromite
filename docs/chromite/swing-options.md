@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 85 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그 1키를 더함) |
+| 추가함 | 88 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그 1키, 알림 3키를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 202 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 199 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -414,6 +414,7 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 |---|---|---|---|
 | Object Explorer(`NavigatorOptionsPage`) | 이름순 정렬, 대소문자 무시, 폴더 먼저 | `navigator.sort.case.insensitive`, `navigator.sort.case.insensitive.ignore.case`, `navigator.sort.forlers.first` | `DBNUtils.filterNavigableChildren`(개체 탐색기가 자식을 읽을 때, `ObjectExplorerPanel.readChildren`) |
 | Notifications(`NotificationsOptionsPage`) | 오래 걸린 작업이 끝나면 알림, 기준(초) | `agent.long.operation.notify`, `agent.long.operation.timeout` | `SwingSystemAgent`(네이티브 도구 작업이 끝날 때) |
+| Notifications(2026-12-15, 앱 변경 379) | 정보 알림 표시, 알림 닫힘 시간(초), 작업이 끝나면 소리 내기 | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled` | `NotificationToast`(알림을 띄우고 닫고 소리를 낼 때). 기본값은 켬, 6초, 끔(모델 기본값 10초·소리 켬을 Swing이 바꿔 둠), [swing-notifications.md](swing-notifications.md) |
 
 - 정렬은 이미 펼친 노드를 새로 고치거나 다시 펼쳐야 바뀐다.
 - 두지 않은 것: `navigator.show.folder.placeholders`는 프로젝트 리소스 노드(`DBNProjectDesktop`)만 읽는다. Swing 개체 탐색기는 루트에 서버만 보이고
@@ -1029,7 +1030,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Drivers, Maven | **추가함**(2026-11-08 오후, Options > Drivers): 드라이버 폴더·파일 원본·버전 갱신, 프록시(사용자·비밀번호는 보안 저장소), Maven 저장소 목록 |
 | Classpath | **추가함**(2026-11-08): Driver Manager > Global Libraries…(`ui.drivers.global.libraries`). Options > Drivers에서 드라이버 관리자를 연다 |
 | Query Manager, Error Logs | **추가함**(2026-11-08 오후, Options > Logs): SQL 로그 파일 5키, 디버그 로그 크기·개수 |
-| Navigator(정렬), Notifications(긴 작업 알림) | **추가함**(2026-11-08 오후, Options > Object Explorer·Notifications): 정렬 3키, 알림 2키. 폴더 자리 표시는 효과 없음 |
+| Navigator(정렬), Notifications(긴 작업 알림) | **추가함**(2026-11-08 오후, Options > Object Explorer·Notifications): 정렬 3키, 알림 2키. 폴더 자리 표시는 효과 없음. 2026-12-15 Notifications에 정보 알림 표시·닫힘 시간·작업 완료 소리 3키(앱 변경 379). 소리 크기는 효과 없음(시스템 소리에 크기가 없음), 알림 종류별 표는 두지 않음 |
 | Data Transfer(매핑 3키), Code Completion(3키) | **추가함**(2026-11-08 오후, 연결별 값 있음). 단어 완성(hippie)은 효과 없음 |
 | Dictionaries | 효과 없음(2026-11-08 확인: 사전 화면이 Swing에 없음) |
 | Altibase, CUBRID, Mimer | **추가함**(2026-11-08 오후, Options > Altibase·CUBRID·Mimer SQL). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행) |
@@ -1198,6 +1199,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-15 Connections에 네트워크 절: SSL/TLS 디버그(SWT Expert Settings, 결정 D20·P39, 앱 변경 373, `chromite/port-network-expert-options`,
   위 "Options > Connections"). 선호 IP 스택·주소는 시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤라 효과가 없어 두지 않음(실행 확인).
   요약 수(추가함 85, 효과 없음 202), 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Notifications에 정보 알림 표시(경고·오류는 늘 보임), 알림 닫힘 시간(초), 작업이 끝나면 소리 내기(결정 D10·P34, 앱 변경 379,
+  `chromite/port-notification-settings`, [swing-notifications.md](swing-notifications.md)). 세 키의 읽는 곳을 Swing 알림 창에 만들고 기본값은 전 동작(켬, 6초, 소리 없음).
+  소리 크기는 효과 없음으로 둠. 요약 수(추가함 88, 효과 없음 199), "Options > Object Explorer, Notifications" 표, 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1292,10 +1296,10 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Confirmations | `com.seizia.chromite.core.confirm.` | 효과 없음: Swing 확인 대화상자는 이 키를 읽지 않음(A-C27) |
 | Notifications | `agent.long.operation.notify` | **추가함**: Options > Notifications(2026-11-08) |
 | Notifications | `agent.long.operation.timeout` | **추가함**: Options > Notifications(2026-11-08) |
-| Notifications | `notifications.closeDelay` | 효과 없음(읽는 곳 없음) |
-| Notifications | `notifications.enabled` | 효과 없음(읽는 곳 없음) |
-| Notifications | `notifications.soundEnabled` | 효과 없음(읽는 곳 없음) |
-| Notifications | `notifications.soundVolume` | 효과 없음(읽는 곳 없음) |
+| Notifications | `notifications.closeDelay` | **추가함**: Options > Notifications(2026-12-15, 앱 변경 379, `NotificationToast`) |
+| Notifications | `notifications.enabled` | **추가함**: Options > Notifications(2026-12-15, 앱 변경 379, 정보 알림만 거름) |
+| Notifications | `notifications.soundEnabled` | **추가함**: Options > Notifications(2026-12-15, 앱 변경 379, 작업 완료 시스템 소리) |
+| Notifications | `notifications.soundVolume` | 효과 없음(읽는 곳 없음: 시스템 소리에는 크기가 없음, SWT도 소리 파일에만 씀) |
 | Miscellaneous | `ui.show.holiday.decorations` | 효과 없음(읽는 곳 없음) |
 | Expert Settings | `connections.debugNetworkConnections` | **추가함**: Options > Connections(2026-12-15, 시작할 때 `javax.net.debug=all`, 다시 시작 뒤 적용) |
 | Expert Settings | `connections.preferredIPAddresses` | 효과 없음: 시작할 때 `java.net.preferIPv6Addresses`를 바꾸지만 JDK가 이미 읽은 뒤(2026-12-15 실행 확인, "Options > Connections") |

@@ -127,7 +127,7 @@
 | A-U3 | 연결 끊김 대화상자 | `ConnectionLostDialog` | **있음** (2026-11-08, `DatabaseErrorDialogs.showConnectionLost`: 다시 연결 / 닫기, 다시 연결 실패면 연결 끊기 / 다시 시도 / 닫기). 조사 당시: 없음 | §3 | 중간 | A-C15와 같은 항목 |
 | A-U4 | 자격 증명·비밀번호 변경·텍스트 입력·라이선스 동의 대화상자 | `BaseAuthDialog`(ui.editors.connection), `PasswordChangeDialog`, `EditTextDialog`, `AcceptLicenseDialog` | 있음 | `SwingPlatformUI.java`:302-475 | - | |
 | A-U5 | 진행 대화상자 | `BaseProgressDialog` | 있음 | `ProgressDialog` | - | |
-| A-U6 | 알림 팝업(+데이터베이스 알림, 알림 소리) | `notifications/*`, `NotificationSound`, `BeepSoundProvider` | 일부 | `NotificationToast`(DBPPlatformUI 알림, 2026-11-07부터 모델 알림도 `SwingModelNotifications`로, S7). 소리 없음 | 중간 | 결정 2026-12-15(D10): 만든다 P34 |
+| A-U6 | 알림 팝업(+데이터베이스 알림, 알림 소리) | `notifications/*`, `NotificationSound`, `BeepSoundProvider` | 있음 (2026-12-15, 앱 변경 379). 그 전: 일부(소리 없음) | `NotificationToast`(DBPPlatformUI 알림, 2026-11-07부터 모델 알림도 `SwingModelNotifications`로, S7). 2026-12-15 작업 완료 소리: 저장된 작업 실행·데이터 전송이 끝날 때, 오래 걸린 작업 알림과 함께 JDK 시스템 소리(`NotificationToast.playCompletionSound`, SWT `BeepSoundProvider`의 `Display.beep`과 같은 소리, 기본 끔), 정보 알림 끄기·닫힘 시간([swing-notifications.md](../swing-notifications.md)) | 중간 | 결정 2026-12-15(D10): 만든다 P34(이 행에서 끝남). 알림 종류별 설정·소리 파일은 §6 Notifications 줄 |
 | A-U7 | 트레이 아이콘 알림 | `TrayIconHandler` | 의도적 제외 (2026-12-15, X17). 그 전: 일부 | `SwingSystemAgent` → 알림 창 | 낮음 | |
 | A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 일부 | `SwingPlatformUI.confirmAction`(토글 없음) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
 | A-U9 | 찾기·바꾸기, 자동 새로 고침, 속성 보기, 테마·글꼴 | `controls/findandreplace`, `controls/autorefresh`, `properties`, `css`, `UIFonts` | 있음 | `FindReplaceDialog`, `AutoRefreshBox`, `PropertiesPanel`, `ChromiteTheme`, `EditorFont`, `EditorColors` | - | 다른 영역에서 자세히 봄 |
@@ -202,7 +202,7 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Connection Types (`connectionTypes`) | ui.editors.connection `PrefPageConnectionTypes` | ✓ | 연결 종류 만들기·고치기(이름, 색, 자동 커밋, 실행 확인, 데이터 변경 확인, 스마트 커밋, 유휴 트랜잭션·연결 자동 종료) | 있음(2026-11-07, Options > Connection Types, [swing-options.md](../swing-options.md)). 2026-11-07에 뺀 스마트 커밋·되돌리기도 2026-11-08 더함(`ConnectionTypesPage.java`:101-102, [connection-lifecycle.md](../connection-lifecycle.md) "스마트 커밋"). 자동 커밋 변경은 열린 세션에 적용하며 커밋하지 않은 변경을 물음. 조사 당시: 일부(고르기만) | 중간 (운영 연결의 "실행 확인" 같은 안전 장치를 새로 정할 수 없음) |
 | Navigator (`navigator`, 연결별 `Database Navigator`) | ui.navigator `PrefPageDatabaseNavigator` | ✓ | `navigator.*` 25개(호스트 표시, 설명, 통계, 정렬, 자식 수, 드라이버별 묶기, 연결 시 펼치기, 필터 복원, 긴 목록 가져오기 크기, 더블클릭 동작 등) | 일부(2026-11-08, Options > Object Explorer: 정렬 3키, [swing-options.md](../swing-options.md)). 나머지는 Swing에서 읽는 곳 없음 | 낮음 (탐색기 영역에서 자세히) |
 | Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27). 조사 당시: 없음 | 낮음 |
-| Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 알림 창 키 4개는 Swing 알림 창이 읽지 않음. 결정 2026-12-15(D10): 만든다 P34 | 낮음 |
+| Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 2026-12-15(앱 변경 379, D10·P34): 정보 알림 표시(경고·오류는 끌 수 없음)·닫힘 시간·작업 완료 소리 3키를 같은 페이지에, Swing 알림 창이 읽음(기본값 켬·6초·끔, [swing-notifications.md](../swing-notifications.md)). 남은 것: 소리 크기(시스템 소리에 크기가 없어 효과 없음), 알림 종류별 표(창 표시·소리·소리 파일, D10 범위 밖) | 낮음 |
 | Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
 | Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 일부(2026-12-15, 앱 변경 373: `connections.debugNetworkConnections`는 Options > Connections의 Network 절, "다시 시작한 뒤 적용", 실행 확인. IP 두 키는 화면에 두지 않음: `ChromiteSwingApplication.configureNetwork`가 시작할 때 `java.net.preferIPv4Stack`·`preferIPv6Addresses`를 바꾸지만 JDK가 `InetAddress` 초기화 때 이미 읽은 뒤라 효과 없음(실행 확인, 고치는 방법은 정할 일, [swing-options.md](../swing-options.md) "Options > Connections")). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20) P39 | 낮음 |
 | Data Transfer | data.transfer.ui `PrefPageDataTransfer` | ✓ | `nameCaseMapping`, `replaceMapping`, `maxTypeLengthMapping`, `reconnectToLastDatabase`, `captureUnsavedTaskLogs`, `fallbackOutputDirectory` | 일부(2026-11-08, Options > Data Transfer와 연결별 값: 매핑 3키, [swing-options.md](../swing-options.md)). 나머지 3키는 읽는 곳 없음 | 낮음 |
@@ -235,8 +235,8 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 39 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U5, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 7 (A-C5, A-C27, A-U6, A-U8, A-U11, A-S2, A-X4) |
+| 있음 | 40 (§1 S1~S14 수정함 14, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U6, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
+| 일부 | 6 (A-C5, A-C27, A-U8, A-U11, A-S2, A-X4) |
 | 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. 모두 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
@@ -302,3 +302,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): A-C10·C13·C19·C23·C24·C25·C28·U7·U10·S11·S12·S14·X1·X6·P1 → 의도적 제외(A-C13은 앱 변경 366 뒤 남은 것이 모두 X41), §2 두 줄과 §4 프록시 줄 → 의도적 제외, 결정·제외 비고(A-C5·C9·C11·C12·C26·C27·U6·U8·S2~S8·X3, §6 다섯 줄 X20, §6 네 줄 결정). §7 집계: 일부 14 → 8, 없음 19 → 10, 의도적 제외 2 → 17.
 - 2026-12-15 §6 Expert Settings 줄 없음 → 일부: Options > Connections의 Network 절에 SSL/TLS 디버그(앱 변경 373, `chromite/port-network-expert-options`). IP 스택·주소 두 키는 시작할 때 바꾸는 속성을 JDK가 이미 읽은 뒤라 효과가 없어(실행 확인) 두지 않음. §6 줄 단위 집계: 일부 20 → 21, 없음 12 → 11. §7 집계(행 단위)는 바뀌지 않음.
 - 2026-12-15 A-C9 일부 → 있음: 연결 메뉴의 읽기 전용 켜고 끄기(앱 변경 372, `chromite/port-connection-readonly-toggle`, 결정 D2). §7 집계: 있음 38 → 39, 일부 8 → 7.
+- 2026-12-15 A-U6 일부 → 있음, §6 Notifications 줄 비고 갱신(일부 그대로): 정보 알림 끄기·닫힘 시간·작업 완료 소리(앱 변경 379, `chromite/port-notification-settings`, 결정 D10·P34). §7 집계: 있음 39 → 40, 일부 7 → 6. §6 줄 단위 집계는 바뀌지 않음.

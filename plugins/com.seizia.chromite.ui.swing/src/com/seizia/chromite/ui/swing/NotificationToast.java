@@ -18,6 +18,10 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.ui.FlatLineBorder;
+import com.seizia.chromite.Log;
+import com.seizia.chromite.ModelPreferences;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -50,6 +54,10 @@ import java.util.List;
  *   돌아온 사용자가 볼 수 없기 때문이다 (docs/chromite/idle-transactions.md)
  * - 2026-11-07 닫을 때까지 남는 단순 알림({@link #showUntilClosed}): 모델 알림 중 경고·오류(유휴 연결 닫힘, 다시 연결 실패)가 쓴다
  *   (docs/chromite/idle-transactions.md "모델 알림")
+ * - 2026-12-15 알림 설정(Tools &gt; Options &gt; Notifications, 앱 변경 379, 결정 D10): 정보 알림 끄기({@link #show}에서 정보만 거름,
+ *   경고·오류와 답 단추·닫을 때까지 남는 알림은 거르지 않음), 닫힘 시간(정보는 그 시간, 경고·오류는 그보다 짧지 않게),
+ *   작업 완료 소리({@link #playCompletionSound}). 키는 SWT와 같은 모델 키이고, 기본값은 이 제품의 전 동작(정보 6초, 소리 없음)을
+ *   지키도록 {@link #getPreferences}가 모델 기본값(10초, 소리 켬)을 바꿔 둔다 (docs/chromite/swing-notifications.md)
  */
 final class NotificationToast extends JPanel {
 
@@ -59,6 +67,7 @@ final class NotificationToast extends JPanel {
         ERROR("OptionPane.errorIcon", 12_000); //$NON-NLS-1$
 
         private final String iconKey;
+        // INFO: the default of the close delay setting. WARNING, ERROR: the least time they stay, whatever the setting
         private final int displayMillis;
 
         Kind(@NotNull String iconKey, int displayMillis) {
@@ -66,6 +75,13 @@ final class NotificationToast extends JPanel {
             this.displayMillis = displayMillis;
         }
     }
+
+    private static final Log log = Log.getLog(NotificationToast.class);
+
+    // Two finishes reported together (a native tool's long task notice and its saved task's notice) sound once
+    private static final long SOUND_REPEAT_MILLIS = 2_000;
+    private static long lastSoundTime;
+    private static volatile boolean defaultsSet;
 
     private static final int MARGIN = 12;
     private static final int GAP = 8;
@@ -155,12 +171,13 @@ final class NotificationToast extends JPanel {
             addMouseListener(createFeedbackListener(feedback));
         }
 
-        closeTimer = new Timer(kind.displayMillis, e -> close());
+        closeTimer = new Timer(getDisplayMillis(kind), e -> close());
         closeTimer.setRepeats(false);
     }
 
     /**
-     * Shows a notification in the lower right corner of the frame.
+     * Shows a notification in the lower right corner of the frame. An information notice is not shown when information
+     * notices are turned off (Options &gt; Notifications); warnings and errors are always shown.
      */
     static void show(
         @NotNull JFrame frame,
@@ -169,6 +186,9 @@ final class NotificationToast extends JPanel {
         @NotNull Kind kind,
         @Nullable Runnable feedback
     ) {
+        if (kind == Kind.INFO && !isInformationShown(getPreferences())) {
+            return;
+        }
         display(frame, new NotificationToast(frame.getRootPane(), title, message, kind, feedback, List.of(), false, null));
     }
 
@@ -221,6 +241,64 @@ final class NotificationToast extends JPanel {
      */
     void dismiss() {
         close();
+    }
+
+    /**
+     * The platform settings with this product's defaults of the notice keys. The model registers SWT's defaults (10 s, sound on);
+     * this product showed an information notice for 6 s and played no sound before the settings existed, and keeps doing so
+     * until the user changes them. Declared on first use, because Tools &gt; Options may read the keys before any notice.
+     */
+    @NotNull
+    static DBPPreferenceStore getPreferences() {
+        DBPPreferenceStore store = DBWorkbench.getPlatform().getPreferenceStore();
+        if (!defaultsSet) {
+            store.setDefault(ModelPreferences.NOTIFICATIONS_CLOSE_DELAY_TIMEOUT, (long) Kind.INFO.displayMillis);
+            store.setDefault(ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, false);
+            defaultsSet = true;
+        }
+        return store;
+    }
+
+    static boolean isInformationShown(@NotNull DBPPreferenceStore store) {
+        return store.getBoolean(ModelPreferences.NOTIFICATIONS_ENABLED);
+    }
+
+    /**
+     * How long an information notice stays, in milliseconds (at least one second).
+     */
+    static long getCloseDelay(@NotNull DBPPreferenceStore store) {
+        return Math.max(1_000, store.getLong(ModelPreferences.NOTIFICATIONS_CLOSE_DELAY_TIMEOUT));
+    }
+
+    static boolean isCompletionSound(@NotNull DBPPreferenceStore store) {
+        return store.getBoolean(ModelPreferences.NOTIFICATIONS_SOUND_ENABLED);
+    }
+
+    /**
+     * An information notice stays for the set time; a warning or an error never closes sooner than that, nor sooner than its
+     * own time (they matter more and were never shorter).
+     */
+    private static int getDisplayMillis(@NotNull Kind kind) {
+        long delay = Math.min(Integer.MAX_VALUE, getCloseDelay(getPreferences()));
+        return kind == Kind.INFO ? (int) delay : (int) Math.max(kind.displayMillis, delay);
+    }
+
+    /**
+     * Plays the system sound when long work has finished (a saved task, a data transfer, a long task notice), if turned on in
+     * Options &gt; Notifications. The JDK's beep is what the SWT product played (its "System beep"); no sound file is shipped.
+     * Call on the EDT.
+     */
+    static void playCompletionSound() {
+        if (!isCompletionSound(getPreferences())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastSoundTime < SOUND_REPEAT_MILLIS) {
+            return;
+        }
+        lastSoundTime = now;
+        log.debug("Completion sound"); //$NON-NLS-1$
+        Toolkit.getDefaultToolkit().beep();
     }
 
     @NotNull
