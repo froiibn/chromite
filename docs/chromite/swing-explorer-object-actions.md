@@ -971,50 +971,74 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
 - 확인하지 않은 것: TiDB(`MySQLDialect`를 물려받음, 코드로 판단), 사용자가 바꾼 스크립트 구분자(`DELIMITER`)가 있는 창.
 - 시험 DB는 끝에 지웠다(카탈로그 조회 0건). 회귀 테스트는 실행하지 않았다.
 
-## 열 순서 바꾸기 (2026-12-15, 앱 변경 368)
+## 열 순서 바꾸기 (2026-12-15, 앱 변경 368·426)
 
 ### 목적
 
-MySQL·MariaDB·Firebird 표의 열을 개체 탐색기에서 한 칸 위나 아래로 옮긴다. SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 것이다.
+MySQL·MariaDB·Firebird 표의 열을 개체 탐색기에서 맨 위, 한 칸 위, 한 칸 아래, 맨 아래로 옮긴다. 한 표의 여러 열을 함께 옮길 수 있다.
+SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 것이다.
+
+### SWT에 있던 것 (근거, 커밋 `263b8ddb45`)
+
+- 명령 네 개: Move to top, Move up, Move down, Move to bottom(`com.seizia.chromite.core.object.move.*`, `ui.navigator` 번들의 `plugin.xml`).
+  단축키는 없었다. 탐색기 메뉴의 Move up·Move down 항목은 `core` 번들 `plugin.xml`에서 주석 처리되어 있었고, 네 명령은 객체 편집기의 목록
+  (`ItemListControl`) 도구 막대에만 나왔다(그 종류의 관리자가 순서 바꾸기를 할 때).
+- 켜짐: 하나 이상 골랐고, 고른 노드 모두가 맨 위로·위로는 `canMoveUp`(순번 > 관리자의 최소), 아래로·맨 아래로는 `canMoveDown`(순번 < 최대).
+  고른 것이 여러 표에 걸치는지는 보지 않았다.
+- 실행(`NavigatorHandlerObjectMove`): 고른 노드를 이어진 덩어리로 나누고, 아래쪽 이동은 덩어리를 거꾸로 돌며 노드마다 따로 명령을 만들고
+  미리 보기를 띄우고 저장했다. 새 위치는 맨 위로 `순번 − 첫 고른 순번 + 1`, 위로 `순번 − 1`, 아래로 `순번 + 덩어리 크기`,
+  맨 아래로 `순번 + 최대 − 끝 고른 순번 + 덩어리 크기 − 1`.
+- SWT에서 깨져 있던 것(따르지 않음): 떨어진 열을 맨 위·맨 아래로 옮기면 모이지 않았다(열 a, b, c, d, e에서 b, d 맨 위로 → b, a, d, c, e).
+  모든 노드가 끝이 아니어야 켜져서 맨 위 열과 다른 열을 함께 고르면 맨 위로 이동도 꺼졌다. 원자적 문맥인데 MySQL·Firebird 관리자가 문장을 열 자신의 옛 순번으로
+  만들어(아래 "문장은 걸음 뒤의 순서에서") 한 칸 이동도 순서가 바뀌지 않았고, 열마다 미리 보기가 따로 떴다.
 
 ### 화면
 
-- 오른쪽 클릭 메뉴의 Rename 다음에 Move Up·Move Down(위로 이동·아래로 이동). Object Details 목록 탭의 메뉴도 같은 메뉴라 함께 생긴다.
-- 노드 하나를 골랐고, 그 개체가 순서 있는 개체(`DBPOrderedObject`)이고, 그 종류의 관리자가 `DBEObjectReorderer`일 때만 보인다(MySQL·MariaDB 열, Firebird 열).
-  표, 인덱스 등에는 보이지 않는다.
-- 맨 위 열의 위로 이동, 맨 아래 열의 아래로 이동은 꺼진다. 뷰의 열은 관리자가 편집하지 않으므로(`DBEObjectEditor.canEditObject`가 false) 둘 다 꺼진다.
-  MySQL·MariaDB 생성 열(VIRTUAL·STORED)도 둘 다 꺼진다(아래 "생성 열").
-- 실행 흐름은 이름 바꾸기와 같다: 읽기 전용·메타데이터 변경 제한 알림(제목은 명령의 이름), 스크립트 미리 보기(복사·쿼리 창에서 열기·실행·취소),
-  실행 전 열린 트랜잭션 질문(커밋·롤백·취소). 암묵적으로 커밋하거나 롤백하지 않는다.
-- 실행하면 트리가 새 순서로 다시 그려지고 옮긴 열이 선택된 채 남는다.
+- 오른쪽 클릭 메뉴의 Rename 다음에 Move to Top·Move Up·Move Down·Move to Bottom(맨 위로 이동·위로 이동·아래로 이동·맨 아래로 이동),
+  SWT의 순서. Object Details 목록 탭의 메뉴도 같은 메뉴라 함께 생긴다. 단축키는 없다(SWT도 없었다).
+- 고른 것에 순서 있는 개체(`DBPOrderedObject`)이고 그 종류의 관리자가 `DBEObjectReorderer`인 노드(MySQL·MariaDB 열, Firebird 열)가 있을 때 보인다.
+  표, 인덱스 등만 고르면 보이지 않는다.
+- 켜짐: 고른 노드가 모두 같은 부모 노드(한 표의 Columns 폴더) 아래의 같은 종류이고, 관리자가 모두를 편집하고(`DBEObjectEditor.canEditObject`,
+  뷰의 열은 아님), 모두 관리자의 최소·최대 순번이 다르고(MySQL·MariaDB 생성 열은 같다, 아래 "생성 열"), 명령이 순서를 바꿀 때.
+  그래서 여러 표의 열, 열과 표를 섞어 고르면 네 항목 모두 꺼진다. 고른 열이 이미 맨 위(맨 아래)에 모여 있으면 맨 위로·위로(아래로·맨 아래로)가 꺼진다.
+- 옮긴 뒤의 순서(`getMovedOrder`): 맨 위로·맨 아래로는 고른 열을 그 끝에 모은다. 위로·아래로는 고른 열이 이어진 덩어리마다 한 칸 옮긴다
+  (덩어리 앞·뒤의 열이 덩어리를 건너감). 이미 끝에 닿은 덩어리는 그대로다. 고른 열끼리, 고르지 않은 열끼리의 순서는 그대로다.
+- 실행 흐름은 이름 바꾸기와 같다: 읽기 전용·메타데이터 변경 제한 알림(제목은 명령의 이름), 스크립트 미리 보기 하나(옮기는 열마다 문장 하나,
+  복사·쿼리 창에서 열기·실행·취소), 실행 전 열린 트랜잭션 질문(커밋·롤백·취소). 암묵적으로 커밋하거나 롤백하지 않는다.
+- 실행하면 트리가 새 순서로 다시 그려지고 고른 열이 선택된 채 남는다.
 
 ### 구조
 
 | 위치 | 역할 |
 |---|---|
-| `ExplorerObjectCommands.appliesMove` / `getMoveTarget` / `getSiblings` / `move` | 메뉴 조건, 위·아래 형제 찾기, 변경 실행(`runChange`, 원자적 명령 문맥) |
+| `ExplorerObjectCommands.appliesMove` / `getMoveSiblings` / `getSiblings` | 메뉴에 보임, 함께 옮길 수 있는지와 형제 순서 |
+| `ExplorerObjectCommands.getMovedOrder` / `getMoveSteps` / `move` | 옮긴 뒤 순서, 열 하나씩의 걸음, 변경 실행(`runChange`, 걸음마다 원자적 명령 문맥) |
 | `ExplorerObjectCommands.getReorderer` | 개체 종류의 관리자가 `DBEObjectReorderer`이면 돌려줌 |
-| `ObjectExplorerPanel` | 메뉴에 두 항목을 둠 |
-| `MySQLTableColumnManager.addObjectReorderActions` | `ALTER TABLE … CHANGE 열 <선언> FIRST|AFTER 열` |
+| `ObjectExplorerPanel` | 메뉴에 네 항목(`getMoveActions`)을 둠 |
+| `MySQLTableColumnManager.addObjectReorderActions` | `ALTER TABLE … CHANGE 열 <선언> FIRST|AFTER 열`, 앞 열은 명령의 형제 목록에서 |
 | `MySQLTableColumnManager.getMinimumOrdinalPosition` / `getMaximumOrdinalPosition` | 생성 열은 둘 다 자기 순번(옮길 수 없음) |
-| `FireBirdTableColumnManager.addObjectReorderActions` | `ALTER TABLE … ALTER COLUMN 열 POSITION n` |
+| `FireBirdTableColumnManager.addObjectReorderActions` | `ALTER TABLE … ALTER COLUMN 열 POSITION n`, n은 명령의 형제 목록에서의 자리 |
 | `NavigatorMessages` `navigator_move_*` | 이름, 툴팁, 실패 알림 |
 
 ### 설계 결정
 
-- **새 위치는 이웃 형제의 순번.** 위치를 ±1로 계산하지 않고 위·아래 형제의 `getOrdinalPosition`을 새 위치로 넘긴다. 열을 지운 뒤 모델의 순번에
-  빈 자리가 생겨도(예: 1, 2, 3, 5) 이웃과 맞바뀐다.
 - **원자적 명령 문맥.** 다른 개체 변경과 같이 `createCommandContext`(원자적)를 쓴다. 원자적 문맥은 저장 뒤에 반영기를 돌리므로 미리 보기에서 취소하면
   모델과 트리가 그대로다. 비원자적 문맥은 명령을 넣을 때 형제의 순번까지 바꾸는데, 반영기의 되돌리기는 옮긴 개체의 순번만 되돌린다.
-- **MySQL 순서 문장의 AFTER 열.** 원자적 문맥에서는 문장을 만들 때 열과 형제가 아직 옛 순번이다. 그래서 `addObjectReorderActions`는 명령의 새 위치
-  (`ObjectReorderCommand.getNewPosition`)로 앞에 올 열을 찾는다: 위로 가면 새 위치보다 앞의 마지막 다른 열, 아래로 가면 새 위치에 있는 열.
-  앞에 올 열이 없으면 `FIRST`. 편집기 같은 비원자적 문맥(모델이 이미 바뀜)에서도 같은 결과가 나온다. 전에는 열 자신의 순번을 읽어
-  원자적 문맥에서 지금 앞의 열 뒤로 옮기는(아무것도 안 하는) 문장이 나왔다. SWT도 원자적 문맥을 써서 같았다.
-- **Firebird의 POSITION.** `POSITION n`은 표의 열 가운데 1부터 센 자리다. 같은 이유로 명령의 새 위치에서 자리를 센다: 새 위치보다 앞에 있는
-  다른 열의 수 + 1, 아래로 가면 새 위치의 열도 셈. 순번을 그대로 쓰지 않고 세는 것은 순번에 빈 자리가 있어도 맞게 하려는 것이다.
-  열 A(1)·B(2)·C(3)·D(4)에서 C 위로: 새 위치 2(B), 앞의 다른 열 A → `ALTER TABLE T ALTER COLUMN C POSITION 2`(A, C, B, D).
-  B 아래로: 새 위치 3(C), 3 이하의 다른 열 A, C → `ALTER TABLE T ALTER COLUMN B POSITION 3`(A, C, B, D). 전에는 각각 `POSITION 3`, `POSITION 2`(바뀌지 않음)였다.
-- **한 개만.** SWT는 여러 개를 함께 옮겼으나 여기서는 하나만 옮긴다. 열 정의를 다시 쓰는 DDL이 열마다 하나씩 나가고, 한 번에 한 칸이 미리 보기를 읽기 쉽다.
+- **열 하나씩의 걸음.** 여러 열의 이동을 열 하나의 이동(걸음)으로 차례로 나눈다(`getMoveSteps`). 위쪽 이동(맨 위로·위로)은 위의 고른 열부터,
+  아래쪽 이동은 아래의 고른 열부터, 각 열을 옮긴 뒤의 자리로 바로 옮기고 자리가 그대로인 열은 건너뛴다. 이 차례에서는 한 걸음이 아직 옮기지 않은
+  고른 열을 밀지 않는다. 그래서 저장 뒤 반영기(`SQLObjectEditor.ReorderObjectReflector`: 명령을 만들 때 읽은 옛 순번과 새 순번 사이의 형제를 한 칸 민다)가
+  걸음마다 맞다. 걸음마다 자리를 내주는 열의 순번을 새 순번으로 넘기고, 앞 걸음들이 반영기로 바꿀 순번을 따라가며 센다. 그래서 열을 지운 뒤 순번에
+  빈 자리가 있어도(예: 1, 2, 3, 5) 그 열과 맞바뀐다.
+- **문장은 걸음 뒤의 순서에서.** 원자적 문맥에서는 문장을 만들 때(미리 보기와 실행 모두) 모델의 순번이 아직 옛 값이라, 앞 걸음이 옮긴 열을 모델의 순번으로는
+  찾을 수 없다. 그래서 걸음마다 관리자에 그 걸음 뒤의 형제 순서를 넘기고(`setObjectOrdinalPosition`의 형제 목록), 관리자는 문장을 그 순서에서 만든다:
+  MySQL·MariaDB는 바로 앞 열(`AFTER`, 맨 앞이면 `FIRST`), Firebird는 1부터 센 자리(`POSITION n`). 이 두 관리자를 부르는 곳은 개체 탐색기뿐이다.
+  예: 열 a, b, c, d, e에서 b, d 맨 위로 → `b FIRST`, `d AFTER b`(b, d, a, c, e). 맨 아래로 → `d AFTER e`, `b AFTER e`(a, c, e, b, d).
+  Firebird는 각각 `POSITION 1`, `POSITION 2`와 `POSITION 5`, `POSITION 4`.
+- **걸음마다 따로 묶음.** 걸음마다 원자적 명령 문맥 하나(`Change`)라, 실패하면 오류 창이 실패한 열을 말하고 남은 걸음은 버린다. MySQL·MariaDB는 DDL을
+  바로 커밋하므로(미리 보기 머리글에 적힘) 앞 걸음은 남는다. 여러 개체 삭제와 같다. 한 문장(`ALTER TABLE`)은 실패하면 표가 그대로다.
+- **SWT의 맨 위·맨 아래 계산을 따르지 않음.** 떨어진 열이 끝에 모이지 않았기 때문이다(위 "SWT에 있던 것"). 켜짐도 고른 열 각각이 아니라 명령이
+  순서를 바꾸는지로 본다: 맨 위 열과 셋째 열을 고르면 위로·맨 위로가 셋째 열만 옮긴다.
+- **MySQL·MariaDB의 문장 순서.** 각 문장은 그 열의 정의를 다시 쓴다(`CHANGE 열 열 <선언>`). 고르지 않은 열은 문장에 나오지 않는다.
 
 ### 생성 열
 
@@ -1026,18 +1050,40 @@ MySQL·MariaDB 생성 열(`GENERATED ALWAYS AS (…) VIRTUAL` / `STORED`)은 옮
 
 MariaDB 11.8은 둘 다 1064(문법 오류)로 거절한다(복사한 시험 표에서 확인). 문장이 실패할 뿐 열은 바뀌지 않지만 명령이 될 수 없으므로,
 `MySQLTableColumnManager`가 생성 열의 최소·최대 순번을 자기 순번으로 돌려주고(`isGenerated`, `EXTRA`에 `VIRTUAL GENERATED`·`STORED GENERATED`,
-`DEFAULT_GENERATED`는 아님) 개체 탐색기는 최소가 최대보다 작지 않으면 위로·아래로 이동을 끈다(보이되 꺼짐). 고치려면 표 디자이너의 DDL도
+`DEFAULT_GENERATED`는 아님) 개체 탐색기는 고른 열 가운데 최소가 최대보다 작지 않은 열이 있으면 네 명령을 모두 끈다(보이되 꺼짐). 고치려면 표 디자이너의 DDL도
 쓰는 열 선언을 바꿔야 해서 이 변경의 범위 밖이다. 보통 열을 생성 열 너머로 옮기는 것은 그 열의 문장만 나가므로 된다(아래 "확인").
 
 ### 남은 것
 
-- SWT의 맨 위로·맨 아래로와 여러 개 옮기기는 옮기지 않았다.
-- Firebird는 서버가 없어 코드로만 확인했다(위 "Firebird의 POSITION"의 문장).
+- Firebird는 서버가 없어 코드로만 확인했다(위 "문장은 걸음 뒤의 순서에서"의 `POSITION n`).
 - MySQL·MariaDB 생성 열은 옮기지 못한다(위 "생성 열").
+- MySQL 8.4에서 옮긴 문자열 열의 `SHOW CREATE TABLE`에 `CHARACTER SET utf8mb4`가 새로 적힌다. 문장이 문자 집합을 밝혀 쓰기 때문이고
+  (손으로 같은 `CHANGE`를 써도 같음), `information_schema.COLUMNS`의 문자 집합·정렬은 그대로다. MariaDB 11.8은 바뀌지 않는다.
 
-### 확인
+### 확인 (2026-12-16, 앱 변경 426)
 
-2026-12-15, 이 브랜치 빌드, MariaDB 11.8의 시험 DB(끝에 지움). 열 순서는 다른 연결에서 `information_schema.COLUMNS`로 읽었다.
+이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·밝은 테마·150 %. MariaDB 11.8과 MySQL 8.4의 시험 DB(끝에 지움).
+MySQL 8.4는 앱에 든 MariaDB 드라이버로 연결했다(MySQL 8 드라이버 파일이 없고 내려받지 않음). 열 순서는 다른 연결에서 `information_schema.COLUMNS`로 읽었다.
+Firebird는 확인하지 않았다(서버 없음).
+
+| 확인 | 결과 |
+|---|---|
+| 메뉴 | Rename 다음에 네 항목. 첫 열: 맨 위로·위로 꺼짐, 첫 두 열: 같음, 마지막 열: 아래로·맨 아래로 꺼짐, 첫 열과 넷째 열: 네 항목 켜짐. 영어·한국어 이름과 툴팁 |
+| 꺼짐 | 두 표의 열, 열과 표, 생성 열과 보통 열, 뷰의 열: 네 항목 모두 꺼짐. 표만 고르면 없음 |
+| 맨 위로·맨 아래로(하나) | 미리 보기 문장 하나(`FIRST`, `AFTER` 마지막 열), 모델·트리·DB 순서가 같음 |
+| 여러 열(MariaDB) | 떨어진 두 열 위로·아래로, 두 열 맨 위로·맨 아래로: 고른 열 순서 지킴, 이미 끝에 닿은 열은 그대로. 모델·트리·DB 순서가 같음 |
+| 여러 열(MySQL) | 세 열 맨 아래로, 두 열 맨 위로(첫 열이 이미 맨 위라 문장 하나), 두 열 위로·아래로. 모델·트리·DB 순서가 같음 |
+| 열 속성 | 옮기기 전과 뒤의 `SHOW CREATE TABLE` 열 정의(순서 빼고): MariaDB 같음, MySQL은 위 "남은 것"의 `CHARACTER SET` 표기만 다름. 자동 증가, NULL, 기본값, 주석, ON UPDATE, ENUM, 생성 열의 식, 데이터 그대로 |
+| 미리 보기에서 취소 | 모델·DB 순서 그대로 |
+| 열린 트랜잭션 | 수동 커밋 쿼리 창의 UPDATE를 둔 채 두 열 맨 위로: 커밋하지 않은 트랜잭션 질문, 롤백을 고르면 UPDATE가 되돌려지고 순서만 바뀜 |
+| 읽기 전용 연결 | 제한 알림(제목 Move to Bottom), 아무것도 실행하지 않음 |
+| 실패 | 다른 연결에서 앞 열이 될 열을 지운 뒤: 한 열(MariaDB)과 첫 문장이 실패하는 두 열(MariaDB, MySQL)은 표가 그대로. 둘째 문장이 실패하는 두 열(MariaDB)은 첫 열만 옮겨짐(DDL이 바로 커밋됨), 오류 창이 실패한 열을 말함 |
+
+회귀 테스트는 실행하지 않았다.
+
+### 확인 (2026-12-15, 앱 변경 368)
+
+이 브랜치 빌드, MariaDB 11.8의 시험 DB(끝에 지움). 열 순서는 다른 연결에서 `information_schema.COLUMNS`로 읽었다.
 MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이 없어 연결이 내려받기를 물었다. 문장은 MariaDB와 같은 `MySQLTableColumnManager`가 만든다.
 
 | 확인 | 결과 |
@@ -1116,6 +1162,8 @@ MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이
   위 "유지 관리 명령"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 열 순서 바꾸기: 위로 이동·아래로 이동, MySQL 순서 문장의 AFTER 열을 명령의 새 위치로 찾음
   (`chromite/port-mysql-column-order`, 앱 변경 368, 위 "열 순서 바꾸기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-16 열 순서 바꾸기: 맨 위로·맨 아래로 이동, 한 표의 여러 열을 함께 옮기기(미리 보기 하나), MySQL·Firebird 순서 문장을 명령의 형제 목록 순서에서 만듦
+  (`chromite/port-column-order-top-bottom`, 앱 변경 426, P28, 위 "열 순서 바꾸기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 MariaDB·MySQL·PostgreSQL 키를 지운 뒤 같은 이름의 인덱스가, MariaDB·MySQL 키의 인덱스를 지운 뒤 키가 새로 고칠 때까지 모델에 남던 것을 고침
   (`MySQLConstraintManager`·`MySQLIndexManager`·`PostgreConstraintManager`, `chromite/key-drop-index-cache-mysql-postgresql`, 앱 변경 382,
   위 "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스"). 회귀 테스트는 실행하지 않았다.

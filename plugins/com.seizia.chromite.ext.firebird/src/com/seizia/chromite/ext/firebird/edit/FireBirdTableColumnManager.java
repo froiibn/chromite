@@ -46,6 +46,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-15 Chromite: 순서 바꾸기 문장의 POSITION을 명령의 새 위치로 셈. 전에는 열 자신의 순번을 써서 개체 탐색기(원자적 명령 문맥)에서는
  *   순서가 바뀌지 않았다(앱 변경 368, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
+ * - 2026-12-16 Chromite: POSITION을 형제 목록(호출한 쪽이 이 이동 뒤의 순서로 줌)의 자리로 셈. 여러 열을 한 명령 묶음으로 옮기면 모델의 위치가
+ *   저장 뒤에야 바뀌어, 앞 명령이 옮긴 열을 모델의 위치로는 셀 수 없다(앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 public class FireBirdTableColumnManager extends GenericTableColumnManager
     implements DBEObjectRenamer<GenericTableColumn>, DBEObjectReorderer<GenericTableColumn>
@@ -166,24 +168,14 @@ public class FireBirdTableColumnManager extends GenericTableColumnManager
 
     @Override
     protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) {
-        final GenericTableColumn column = command.getObject();
-        int newPosition = command.getNewPosition();
-        // POSITION is the column's 1-based place among the table's columns. A non-atomic context (an editor) has moved the
-        // column in the model already; an atomic one (Object Explorer) moves it after the save, so the column and its siblings
-        // still have their old positions. The place is one after the other columns before the new position, or also the one on
-        // it when the column moves down. Counting columns instead of using the position keeps it right if positions have gaps.
-        boolean movesDown = newPosition > column.getOrdinalPosition();
-        int place = 1;
-        try {
-            for (GenericTableColumn col : column.getTable().getAttributes(monitor)) {
-                int position = col.getOrdinalPosition();
-                if (col != column && (movesDown ? position <= newPosition : position < newPosition)) {
-                    place++;
-                }
-            }
-        } catch (DBException e) {
-            log.error("Error reading columns for the reorder position", e);
-            place = newPosition;
+        // POSITION is the column's 1-based place among the table's columns, its place in the siblings: the caller (Object
+        // Explorer) gives them in their order after this move. Its context is atomic, so the model's positions change only after
+        // the save, and a move of several columns is one command per column, each given the order the ones before it leave.
+        // Counting places instead of using positions keeps it right if positions have gaps.
+        int place = command.getSiblings().indexOf(command.getObject()) + 1;
+        if (place == 0) {
+            log.error("Column " + command.getObject().getName() + " is not among the reordered columns");
+            return;
         }
         actions.add(
             new SQLDatabasePersistAction(

@@ -57,7 +57,7 @@
 | 23 | 스크립트를 네이티브 클라이언트로 실행(psql·mysql 등) | `NavigatorHandlerExec`, `SQLNativeExecutorRegistry` | 있음(2026-11-08) | Object Explorer Tasks &gt; Run Script with Native Client…, Query &gt; Run with Native Client…(저장된 쿼리 창 파일), [swing-database-tasks.md](../swing-database-tasks.md) | 낮음 | 조사 당시: 없음. PostgreSQL·MySQL/MariaDB·Oracle만(모델 작업 형식이 있는 DB) |
 | 24 | 연결 노드 인라인 단추(연결 설정, 터널, 읽기 전용, 연결 보기) | `NNAHDataSourceConfiguration/Tunnel/ReadOnly/ConnectionView` | 의도적 제외 (2026-12-15, X42: 연결 행의 작은 단추). 그 전: 일부 | 같은 일은 메뉴·연결 대화상자로(읽기 전용은 `ConnectionSettingsPanel`) | 낮음 | |
 | 25 | Database Browser 보기(하위 트리를 따로 연 보기) | `DatabaseBrowserView` | 의도적 제외 (2026-12-15, X43). 그 전: 없음 | 해당 클래스·명령 없음 | 낮음 | |
-| 26 | 노드 이동 명령(맨 위·아래·위·아래로) | `NavigatorHandlerObjectMove` | 일부(2026-12-15. 그 전: 없음) | `ExplorerObjectCommands.move` | 낮음 | 순서가 있는 객체에만 쓰이던 명령. 2026-12-15 위로 이동·아래로 이동(MySQL·MariaDB·Firebird 열, 하나씩, [swing-explorer-object-actions.md](../swing-explorer-object-actions.md) "열 순서 바꾸기", Firebird는 코드로만 확인). 맨 위로·맨 아래로, 여러 개 옮기기 없음 |
+| 26 | 노드 이동 명령(맨 위·아래·위·아래로) | `NavigatorHandlerObjectMove` | 있음(2026-12-16. 그 전: 2026-12-15 일부, 조사 당시 없음) | `ExplorerObjectCommands.move` | 낮음 | 순서가 있는 객체에만 쓰이던 명령. 맨 위로·위로·아래로·맨 아래로 이동(MySQL·MariaDB·Firebird 열, 한 표의 여러 열을 함께, 고른 열의 순서를 지킴, [swing-explorer-object-actions.md](../swing-explorer-object-actions.md) "열 순서 바꾸기"). Firebird는 서버가 없어 코드로만 확인. SWT의 맨 위·맨 아래가 떨어진 여러 열을 끝에 모으지 못하던 것은 따르지 않음 |
 | 27 | 객체로 가기(이름으로 찾아 열기) | `GotoObjectDialog`, `NavigatorHandlerObjectGoto` | 있음 | Find Objects 문서 탭(`ObjectSearchPanel`, 결과에서 `revealNode`) | 중간 | |
 | — | 즐겨찾기 | — | 해당 없음 | SWT CE에 기능 없음(위 사실 4) | — | |
 
@@ -154,8 +154,8 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 
 | 상태 | 수 | 번호 |
 |---|---|---|
-| 있음 | 39 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 43a, 45, 46, 47, 48, 50, 51, 54, 55, 58, 62 |
-| 일부 | 13 | 5, 8, 9, 12, 26, 32, 33, 42, 43, 44, 49, 59, 64 |
+| 있음 | 40 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 26, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 43a, 45, 46, 47, 48, 50, 51, 54, 55, 58, 62 |
+| 일부 | 12 | 5, 8, 9, 12, 32, 33, 42, 43, 44, 49, 59, 64 |
 | 없음 | 5 | 20, 21, 52, 53, 56 |
 | 의도적 제외 | 8 | 61, 2026-12-15 제외: 22, 24, 25, 30, 57, 60, 63 |
 | 조용히 끊김 | 0 | 43a(2026-12-15 찾음)는 같은 날 있음이 됨. 조사 당시 54, 58: 54는 있음(수정함), 58은 일부를 거쳐 있음(2026-12-15) |
@@ -218,3 +218,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 `chromite/port-saved-task-variables`(앱 변경 385, D45·D47·P46): 43에 최근 작업 메뉴와 작업 변수 편집(폴더·묶기가 남아 일부 그대로), 43a 조용히 끊김 → 있음(실행 때 묻지 않고 작업 로그에 저장된 값으로 쓴 변수 이름을 적음). 집계: 있음 34 → 35, 조용히 끊김 1 → 0.
 - 2026-12-15 `chromite/port-ai-confirm-rule-settings`(앱 변경 393, P48·D50): 58 일부 → 있음(Options > Chromite Agent > @ai 명령 탭, 지금의 엄격한 기본값 유지). 집계: 있음 35 → 36, 일부 17 → 16.
 - 2026-12-15 `chromite/port-data-transfer-leftovers`(앱 변경 411, P10): 36 일부 → 있음(새 테이블 속성 탭, 기존 테이블 고르기. 외래 키는 모델에 길이 없어 만들지 않음), 37 일부 → 있음(결과 표 마법사의 가져온 행·선택한 행·열, 동시에 읽는 테이블 수), 40 일부 → 있음(대체 출력 폴더, 다시 연결·작업 로그는 X51 제외). 집계: 있음 36 → 39, 일부 16 → 13.
+- 2026-12-16 `chromite/port-column-order-top-bottom`(앱 변경 426, P28): 26 일부 → 있음(맨 위로·맨 아래로 이동, 여러 열을 함께 옮기기). 집계: 있음 39 → 40, 일부 13 → 12.

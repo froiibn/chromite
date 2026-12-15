@@ -32,6 +32,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-15 삭제 확인의 내용·데이터 파일 확인란(Altibase 테이블스페이스, docs/chromite/altibase.md "테이블스페이스 관리")
  * - 2026-12-15 열 삭제의 종속 개체 목록과 Script as ▸ DROP 대상 (docs/chromite/swing-explorer-object-actions.md, 앱 변경 360)
  * - 2026-12-15 위로 이동·아래로 이동(앱 변경 368, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
+ * - 2026-12-16 맨 위로 이동·맨 아래로 이동(앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 public class NavigatorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.NavigatorMessages"; //$NON-NLS-1$
@@ -49,10 +50,14 @@ public class NavigatorMessages extends NLS {
     public static String navigator_rename_title;
     public static String navigator_rename_prompt;
     public static String navigator_rename_error;
+    public static String navigator_move_top;
+    public static String navigator_move_top_tip;
     public static String navigator_move_up;
     public static String navigator_move_up_tip;
     public static String navigator_move_down;
     public static String navigator_move_down_tip;
+    public static String navigator_move_bottom;
+    public static String navigator_move_bottom_tip;
     public static String navigator_move_error;
     public static String navigator_delete_title;
     public static String navigator_delete_question_one;

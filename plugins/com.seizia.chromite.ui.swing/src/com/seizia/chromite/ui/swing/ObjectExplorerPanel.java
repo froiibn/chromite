@@ -346,6 +346,8 @@ import java.util.regex.Pattern;
  * - 2026-12-15 테이블·뷰 메뉴의 View Diagram 다음에 설명 열({@link DictionaryColumnsDialog}, 앱 변경 407,
  *   docs/chromite/swing-value-editors.md "설명 열")
  * - 2026-12-15 도구 막대 토글(편집기와 연결)에 화면 낭독기용 이름({@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
+ * - 2026-12-16 이름 바꾸기 다음의 이동 명령이 맨 위로·위로·아래로·맨 아래로 이동({@link ExplorerObjectCommands#getMoveActions}, 앱 변경 426,
+ *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -1115,8 +1117,9 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(objectCommands.getCopyQualifiedNameAction());
         popupMenu.add(copySpecialAction);
         popupMenu.add(renameAction);
-        popupMenu.add(objectCommands.getMoveUpAction());
-        popupMenu.add(objectCommands.getMoveDownAction());
+        for (Action moveAction : objectCommands.getMoveActions()) {
+            popupMenu.add(moveAction);
+        }
         popupMenu.add(deleteAction);
         popupMenu.addSeparator();
         popupMenu.add(filterAction);
