@@ -25,8 +25,12 @@ import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPDriverConfigurationType;
 import com.seizia.chromite.model.net.DBWHandlerConfiguration;
+import com.seizia.chromite.model.net.DBWUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
+import com.seizia.chromite.registry.network.NetworkHandlerDescriptor;
+import com.seizia.chromite.registry.network.NetworkHandlerRegistry;
+import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -55,10 +59,14 @@ import java.util.*;
  *     <li>호스트 없이 URL만 있으면 드라이버의 URL 견본으로 호스트·포트·DB를 뽑아 보고(SWT {@code ConfigImportWizard.populateBySampleParams}),
  *     뽑히면 호스트 방식, 아니면 URL 방식 연결로 만든다.</li>
  *     <li>비밀번호가 있는 연결만 "비밀번호 저장"을 켠다. 저장은 가져올 때 레지스트리의 보통 경로(OS 보안 저장소)로 된다.</li>
+ *     <li>원본의 드라이버 속성은 연결의 드라이버 속성으로 넣되 이름이 password인 것은 넣지 않는다. 드라이버 속성은 연결 설정 파일에
+ *     평문으로 저장되기 때문이다(원본 도구 모두에 같은 규칙).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
+ * - 2026-12-15 DataGrip, DbVisualizer, pgAdmin: 연결의 드라이버 속성(password 제외)을 설정에 넣고, 이 번들의 읽기 클래스가 함께 쓰는 SSH 터널
+ *   만들기({@link #createSshTunnel}, "비밀번호 저장"을 끄고 만들어 연결할 때 묻게 함)와 홈 폴더 자리표시 풀기({@link #resolveHomePath})를 둠. SSH 번들이 이 번들에 의존해 {@code SSHConstants}를 쓸 수 없어 속성 이름을 상수로 둔다 (앱 변경 405)
  */
 public final class ForeignConnectionImport {
 
@@ -73,6 +81,15 @@ public final class ForeignConnectionImport {
 
     private static final String JDBC_PREFIX = "jdbc:"; //$NON-NLS-1$
     private static final String DEFAULT_TYPE_KEY = "jdbc"; //$NON-NLS-1$
+    private static final String PASSWORD_PROPERTY = "password"; //$NON-NLS-1$
+
+    // Property names and values of the SSH tunnel handler. They are SSHConstants of the net.ssh bundle, which depends on this
+    // bundle and so cannot be referenced here; keep them equal.
+    private static final String SSH_PROP_AUTH_TYPE = "authType"; //$NON-NLS-1$
+    private static final String SSH_PROP_KEY_PATH = "keyPath"; //$NON-NLS-1$
+    private static final String SSH_AUTH_PASSWORD = "PASSWORD"; //$NON-NLS-1$
+    private static final String SSH_AUTH_PUBLIC_KEY = "PUBLIC_KEY"; //$NON-NLS-1$
+    private static final String SSH_AUTH_AGENT = "AGENT"; //$NON-NLS-1$
 
     /**
      * Common other names of a database type (normalized: lower case, no space, '-', '_' or '.') → "provider:driver".
@@ -346,6 +363,55 @@ public final class ForeignConnectionImport {
     //////////////////////////////////////////////////////////
     // Connection settings
 
+    /**
+     * The path with a leading home folder placeholder of the source tool ("$USER_HOME$/.ssh/id", "&lt;STORAGE_DIR&gt;/x.crt")
+     * resolved against the user's home folder; other values unchanged.
+     */
+    @Nullable
+    public static String resolveHomePath(@Nullable String path, @NotNull String placeholder) {
+        if (path == null || !path.startsWith(placeholder)) {
+            return path;
+        }
+        String rest = path.substring(placeholder.length()).replaceFirst("^[/\\\\]+", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        return RuntimeUtils.getUserHomePath().resolve(rest).toString();
+    }
+
+    /**
+     * An enabled SSH tunnel to the host, authenticated with the private key file when there is one, with the SSH agent
+     * when asked, otherwise with a password that connecting asks for (no password is saved).
+     *
+     * @return null when the SSH bundle is not installed
+     */
+    @Nullable
+    public static DBWHandlerConfiguration createSshTunnel(
+        @NotNull String host,
+        @Nullable String port,
+        @Nullable String user,
+        @Nullable String keyPath,
+        boolean agent
+    ) {
+        NetworkHandlerDescriptor descriptor = NetworkHandlerRegistry.getInstance().getDescriptor(DBWUtils.SSH_TUNNEL);
+        if (descriptor == null) {
+            return null;
+        }
+        DBWHandlerConfiguration ssh = new DBWHandlerConfiguration(descriptor, null);
+        ssh.setEnabled(true);
+        // A tunnel asks for its credentials at connect only when it does not save them (the default is to save)
+        ssh.setSavePassword(false);
+        ssh.setUserName(CommonUtils.nullIfEmpty(user));
+        ssh.setProperty(DBWHandlerConfiguration.PROP_HOST, host);
+        if (!CommonUtils.isEmpty(port)) {
+            ssh.setProperty(DBWHandlerConfiguration.PROP_PORT, port);
+        }
+        if (!CommonUtils.isEmpty(keyPath)) {
+            ssh.setProperty(SSH_PROP_AUTH_TYPE, SSH_AUTH_PUBLIC_KEY);
+            ssh.setProperty(SSH_PROP_KEY_PATH, keyPath);
+        } else {
+            ssh.setProperty(SSH_PROP_AUTH_TYPE, agent ? SSH_AUTH_AGENT : SSH_AUTH_PASSWORD);
+        }
+        return ssh;
+    }
+
     @NotNull
     private static DBPConnectionConfiguration createConfiguration(@NotNull ForeignConnection connection, @NotNull DBPDriver driver) {
         DBPConnectionConfiguration configuration = new DBPConnectionConfiguration();
@@ -374,6 +440,12 @@ public final class ForeignConnectionImport {
         configuration.setUserPassword(connection.getPassword());
         if (!connection.getProviderProperties().isEmpty()) {
             configuration.setProviderProperties(connection.getProviderProperties());
+        }
+        // Driver properties are saved as plain text in the connection settings, so a password among them is not imported
+        for (Map.Entry<String, String> property : connection.getProperties().entrySet()) {
+            if (!PASSWORD_PROPERTY.equalsIgnoreCase(property.getKey())) {
+                configuration.setProperty(property.getKey(), property.getValue());
+            }
         }
         for (DBWHandlerConfiguration handler : connection.getHandlers()) {
             configuration.updateHandler(handler);

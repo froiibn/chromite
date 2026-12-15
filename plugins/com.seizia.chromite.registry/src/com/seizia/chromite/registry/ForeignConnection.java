@@ -40,6 +40,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
+ * - 2026-12-15 JDBC 드라이버 속성({@link #getProperties()}): DataGrip의 드라이버 속성과 pgAdmin의 연결 매개변수(SSL 등)를
+ *   SWT처럼 연결의 드라이버 속성으로 옮긴다 (앱 변경 405)
  */
 public final class ForeignConnection {
 
@@ -67,6 +69,8 @@ public final class ForeignConnection {
     private String password;
     @NotNull
     private final Map<String, String> providerProperties = new LinkedHashMap<>();
+    @NotNull
+    private final Map<String, String> properties = new LinkedHashMap<>();
     @NotNull
     private final List<DBWHandlerConfiguration> handlers = new ArrayList<>();
 
@@ -191,6 +195,22 @@ public final class ForeignConnection {
             providerProperties.remove(name);
         } else {
             providerProperties.put(name, value);
+        }
+    }
+
+    /**
+     * JDBC driver properties of the connection (the source tool's driver or connection parameters).
+     */
+    @NotNull
+    public Map<String, String> getProperties() {
+        return properties;
+    }
+
+    public void setProperty(@NotNull String name, @Nullable String value) {
+        if (value == null) {
+            properties.remove(name);
+        } else {
+            properties.put(name, value);
         }
     }
 

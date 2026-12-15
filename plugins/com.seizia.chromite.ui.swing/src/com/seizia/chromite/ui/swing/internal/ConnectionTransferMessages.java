@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-07 최초 작성 (docs/chromite/connection-transfer.md)
  * - 2026-11-07 가져오기 저장 실패 문구, 내보내기 암호 안내에 비밀번호가 작업 공간 복사로 따라가지 않는다는 문장 (docs/chromite/credential-storage.md)
  * - 2026-11-08 다른 도구에서 가져오기 문구(File > Import Connections 하위 메뉴, 원본 고르기, 알 수 없는 DB 종류) (docs/chromite/connection-transfer.md)
+ * - 2026-12-15 원본 도구 DataGrip, DbVisualizer, pgAdmin과 그 파일 거르기 문구 (앱 변경 405, docs/chromite/connection-transfer.md)
  */
 public class ConnectionTransferMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages"; //$NON-NLS-1$
@@ -109,11 +110,17 @@ public class ConnectionTransferMessages extends NLS {
     public static String transfer_other_choose;
     public static String transfer_other_sqldeveloper;
     public static String transfer_other_toad;
+    public static String transfer_other_datagrip;
+    public static String transfer_other_dbvisualizer;
+    public static String transfer_other_pgadmin;
     public static String transfer_other_csv;
     public static String transfer_other_note;
     public static String transfer_other_open_title;
     public static String transfer_other_filter_sqldeveloper;
     public static String transfer_other_filter_toad;
+    public static String transfer_other_filter_datagrip;
+    public static String transfer_other_filter_dbvisualizer;
+    public static String transfer_other_filter_pgadmin;
     public static String transfer_other_filter_csv;
     public static String transfer_other_progress;
     public static String transfer_other_failed;
