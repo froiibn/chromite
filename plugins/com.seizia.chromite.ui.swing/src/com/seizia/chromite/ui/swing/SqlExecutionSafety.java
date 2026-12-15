@@ -26,13 +26,10 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourcePermission;
-import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.registry.confirmation.ConfirmationConstants;
-import com.seizia.chromite.runtime.DBWorkbench;
-import com.seizia.chromite.utils.PrefUtils;
 
 import javax.swing.*;
 import java.awt.*;
@@ -58,7 +55,8 @@ import java.util.List;
  *     플랫폼 설정 저장소에 두고 값의 뜻도 SWT 확인 대화상자와 같게 한다. SWT의 "다시 묻지 않음"은 {@code always}(또는 {@code never})를 저장했고
  *     두 값 모두 묻지 않고 실행했으며, 그 밖의 값(비어 있음, {@code prompt})은 물었다. 새 키를 만들지 않은 것은 모델에 이미 있는 상수와
  *     확인 등록({@code model.sql}의 {@code com.seizia.chromite.confirmations})을 그대로 쓰기 위해서다. 기본값은 묻기이고
- *     Options 대화상자(General ▸ Query editor)에서 켜고 끈다.</li>
+ *     Options 대화상자(General ▸ Query editor)에서 켜고 끈다. 값을 읽고 쓰는 규칙은 다른 확인 질문과 함께 {@link ConfirmationAnswers}에 있다.
+ *     이 질문에는 "다시 묻지 않음"을 두지 않는다(사용자 결정 D8).</li>
  *     <li>읽기 전용 연결: SWT {@code SQLEditor.processQueries}처럼 데이터나 개체를 바꾸는 문장이 하나라도 있으면 실행 전체를 거절한다
  *     ({@link #checkReadOnly}). 연결의 읽기 전용은 JDBC {@code setReadOnly}로만 전해지는데 SQL Server 드라이버는 그것을 무시하고
  *     Oracle 드라이버는 막지 않아 서버가 쓰기와 DDL을 실행했다. 판단({@link SQLReadOnlyCheck#isWriting})은 위험한 문과 같은 두 파서에
@@ -86,47 +84,27 @@ import java.util.List;
  * - 2026-12-12 {@link #checkReadOnly}: 세션을 읽기·쓰기로 바꾸는 문장도 거절({@link SQLReadOnlyCheck#getRefusal}). 쿼리 창, Query Library 예약
  *   실행, 조회 쿼리가 그 문장을 보내 세션이 읽기·쓰기가 되고 뒤의 프로시저 호출이 썼다(앱 변경 326, docs/chromite/swing-sql-exec-safety.md
  *   "읽기·쓰기 전환을 모든 경로에서 거절")
+ * - 2026-12-15 설정 값 읽기·쓰기를 {@link ConfirmationAnswers}로 옮김(끝내기·드라이버 다운로드 질문과 같은 규칙, 동작은 같음, 앱 변경 384)
  */
 final class SqlExecutionSafety {
-
-    // Values of the SWT confirmation toggle (JFace MessageDialogWithToggle) stored under the confirmation keys
-    private static final String ALWAYS = "always"; //$NON-NLS-1$
-    private static final String NEVER = "never"; //$NON-NLS-1$
-    private static final String PROMPT = "prompt"; //$NON-NLS-1$
 
     private SqlExecutionSafety() {
     }
 
     static boolean isConfirmDangerousSql() {
-        return isAsking(ConfirmationConstants.CONFIRM_DANGER_SQL_KEY);
+        return ConfirmationAnswers.isAsking(ConfirmationConstants.CONFIRM_DANGER_SQL_KEY);
     }
 
     static void setConfirmDangerousSql(boolean confirm) {
-        setAsking(ConfirmationConstants.CONFIRM_DANGER_SQL_KEY, confirm);
+        ConfirmationAnswers.setAsking(ConfirmationConstants.CONFIRM_DANGER_SQL_KEY, confirm);
     }
 
     static boolean isConfirmDropSql() {
-        return isAsking(ConfirmationConstants.CONFIRM_DROP_SQL_KEY);
+        return ConfirmationAnswers.isAsking(ConfirmationConstants.CONFIRM_DROP_SQL_KEY);
     }
 
     static void setConfirmDropSql(boolean confirm) {
-        setAsking(ConfirmationConstants.CONFIRM_DROP_SQL_KEY, confirm);
-    }
-
-    private static boolean isAsking(@NotNull String key) {
-        String value = getPreferences().getString(key);
-        return !ALWAYS.equals(value) && !NEVER.equals(value);
-    }
-
-    private static void setAsking(@NotNull String key, boolean ask) {
-        DBPPreferenceStore preferences = getPreferences();
-        preferences.setValue(key, ask ? PROMPT : ALWAYS);
-        PrefUtils.savePreferenceStore(preferences);
-    }
-
-    @NotNull
-    private static DBPPreferenceStore getPreferences() {
-        return DBWorkbench.getPlatform().getPreferenceStore();
+        ConfirmationAnswers.setAsking(ConfirmationConstants.CONFIRM_DROP_SQL_KEY, confirm);
     }
 
     /**

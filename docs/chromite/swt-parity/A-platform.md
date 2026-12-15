@@ -115,7 +115,7 @@
 | A-C24 | EULA 대화상자 | `ui/eula/*` | 의도적 제외 (2026-12-15, X49). 그 전: 없음 | Swing 검색 0 | 낮음 | |
 | A-C25 | 내장 브라우저 보기 | `views/BaseBrowserView`, `SWTBrowserRegistry` | 의도적 제외 (2026-12-15, X15). 그 전: 없음 | Swing은 시스템 브라우저(`SwingPlatformUI.executeShellProgram`) | 낮음 | |
 | A-C26 | 도구 막대 사용자 지정, 접근성(화면 판독기) | `PrefPageToolbarCustomization`, `PrefPageAccessibility` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D21): 도구 막대 사용자 지정은 만들지 않음 |
-| A-C27 | 확인 질문 "다시 묻지 않음" 관리(종료·드라이버 내려받기·테스트 연결 저장) | `com.seizia.chromite.confirmations`, `PrefPageConfirmations` | **일부** (2026-11-08 다시 확인: 위험한 문·DROP 확인 두 개는 Options에서 끔·켬(`OptionsDialog.java`:205-208, 564-568, `SqlExecutionSafety.java`:85-90, 같은 `confirm.*` 키). 끝내기·드라이버 내려받기·테스트 연결 저장의 "다시 묻지 않음"과 관리 화면은 없음). 조사 당시: 없음 | Swing 확인 대화상자에 기억 기능·관리 화면 없음 | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
+| A-C27 | 확인 질문 "다시 묻지 않음" 관리(종료·드라이버 내려받기·테스트 연결 저장) | `com.seizia.chromite.confirmations`, `PrefPageConfirmations` | **있음** (2026-12-15, 앱 변경 384, `chromite/port-dont-ask-again`, [connection-lifecycle.md](../connection-lifecycle.md) "끝내기 질문과 다시 묻지 않음": 끝내기·드라이버 다운로드 질문의 "다시 묻지 않음", Options > General > Confirmations에서 되돌림, SWT와 같은 `confirm.exit`·`confirm.driver_download` 키). 그 전: 일부 | `ConfirmationAnswers`. 위험한 문·DROP 확인 두 개는 전부터 Options의 Query Editor 묶음. 테스트 연결 저장은 Swing Test Connection이 늘 임시 데이터 소스를 써서 그 질문이 없음(해당 없음). 트랜잭션·위험한 SQL 질문에는 "다시 묻지 않음"을 두지 않음(D8) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
 | A-C28 | Eclipse 전역 프록시 자격 증명 | `UIServiceConnectionsImpl.getGlobalProxyConfiguration` | 의도적 제외 (2026-12-15, X16). 그 전: 없음 | §2 | 낮음 | |
 
 ### 5.2 `ui` (공용 UI: 대화상자, 알림, 컨트롤)
@@ -129,7 +129,7 @@
 | A-U5 | 진행 대화상자 | `BaseProgressDialog` | 있음 | `ProgressDialog` | - | |
 | A-U6 | 알림 팝업(+데이터베이스 알림, 알림 소리) | `notifications/*`, `NotificationSound`, `BeepSoundProvider` | 있음 (2026-12-15, 앱 변경 379). 그 전: 일부(소리 없음) | `NotificationToast`(DBPPlatformUI 알림, 2026-11-07부터 모델 알림도 `SwingModelNotifications`로, S7). 2026-12-15 작업 완료 소리: 저장된 작업 실행·데이터 전송이 끝날 때, 오래 걸린 작업 알림과 함께 JDK 시스템 소리(`NotificationToast.playCompletionSound`, SWT `BeepSoundProvider`의 `Display.beep`과 같은 소리, 기본 끔), 정보 알림 끄기·닫힘 시간([swing-notifications.md](../swing-notifications.md)) | 중간 | 결정 2026-12-15(D10): 만든다 P34(이 행에서 끝남). 알림 종류별 설정·소리 파일은 §6 Notifications 줄 |
 | A-U7 | 트레이 아이콘 알림 | `TrayIconHandler` | 의도적 제외 (2026-12-15, X17). 그 전: 일부 | `SwingSystemAgent` → 알림 창 | 낮음 | |
-| A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 일부 | `SwingPlatformUI.confirmAction`(토글 없음) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
+| A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 있음 (2026-12-15, 앱 변경 384). 그 전: 일부(토글 없음) | `ConfirmationAnswers.confirm`(질문 + "다시 묻지 않음" 체크 상자, 긍정 답만 기억). `SwingPlatformUI.confirmAction`은 토글 없이 그대로(모델의 일반 확인) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
 | A-U9 | 찾기·바꾸기, 자동 새로 고침, 속성 보기, 테마·글꼴 | `controls/findandreplace`, `controls/autorefresh`, `properties`, `css`, `UIFonts` | 있음 | `FindReplaceDialog`, `AutoRefreshBox`, `PropertiesPanel`, `ChromiteTheme`, `EditorFont`, `EditorColors` | - | 다른 영역에서 자세히 봄 |
 | A-U10 | OAuth 브라우저 팝업 | `ui/oauth` | 의도적 제외 (2026-12-15, X1: ClickHouse Cloud SSO·OIDC). 그 전: 없음 | Swing 검색 0 | 낮음 | |
 | A-U11 | 화면 판독기 지원 | `screenreaders/*` | 일부 (2026-12-15 다시 확인. 조사 당시: 없음) | 내장 런타임에 Windows Java Access Bridge(`jdk.accessibility`, [runtime.md](../runtime.md):160)가 있고, 일부 아이콘 단추에 접근성 이름이 있음(`SqlEditorToolBar.java`:275, `AiAssistantPanel.java`:400-406, `QueryLibraryEditor.java`:722-723, `update/UpdateWindow.java`:367-389). 나머지 아이콘 단추는 이름이 없음([swing-frontend.md](../swing-frontend.md):4024-4025). SWT의 화면 판독기 고르기 설정(`ScreenReaderPreferences`, A-C26)은 없음 | 낮음 | 실제 낭독은 화면 판독기(NVDA 등)로만 확인할 수 있다 |
@@ -139,7 +139,7 @@
 | # | 기능 | SWT 출처 | 상태 | 근거 | 영향 | 메모 |
 |---|---|---|---|---|---|---|
 | A-S1 | 종료 때 저장 확인과 열린 트랜잭션 확인 | `ApplicationWorkbenchAdvisor.preShutdown`, `closeActiveTransactions` | 있음 | `MainFrame.java`:1160-1193, `ExitTransactionCheck` | - | macOS Cmd+Q는 S14 |
-| A-S2 | 종료 때 실행 중인 DB 작업 취소 확인, 종료 확인 질문 | `cancelRunningTasks`(547-571), `CONFIRM_EXIT`(489-500) | **일부** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "끝낼 때 실행 중인 작업": 실행 중인 Job·작업을 보이고 기다린 뒤 끝내기 / 멈추고 끝내기 / 취소(기본). 종료 확인 질문은 없음). 조사 당시: 없음 | Swing 종료 순서에 없음(`MainFrame.java`:1160-1193) | 낮음 | 결정 2026-12-15(D9): 만든다 P33 |
+| A-S2 | 종료 때 실행 중인 DB 작업 취소 확인, 종료 확인 질문 | `cancelRunningTasks`(547-571), `CONFIRM_EXIT`(489-500) | **있음** (2026-11-08, [connection-lifecycle.md](../connection-lifecycle.md) "끝낼 때 실행 중인 작업": 실행 중인 Job·작업을 보이고 기다린 뒤 끝내기 / 멈추고 끝내기 / 취소(기본). 2026-12-15 앱 변경 384, 같은 문서 "끝내기 질문과 다시 묻지 않음": 종료 확인 질문). 그 전: 일부 | `MainFrame.confirmExit`가 `requestExit` 맨 처음에 물음(SWT처럼 저장보다 먼저, 기본 단추 취소). 업데이트 다시 시작은 묻지 않음. 그 뒤 저장·작업·트랜잭션 질문은 기억한 답과 상관없이 물음 | 낮음 | 결정 2026-12-15(D9): 만든다 P33 |
 | A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 없음 | swing-frontend.md:380(B단계 이후로 미룸), `ChromiteSwingApplication.java` lockWorkspace "Phase B" | 낮음 | 결정 2026-12-15(D11): 만든다 P35 |
 | A-S4 | 인스턴스 서버(두 번째 실행이 파일을 첫 창에 넘김) | `rpc/ChromiteInstanceServer` | 없음 | 두 번째 실행은 "작업 공간을 잠글 수 없음" 오류 | 낮음 | 결정 2026-12-15(D12): 만든다 P36 |
 | A-S5 | 명령줄 처리(SQL 번역, DB 정보, 프로젝트 연결·해제, 파일 열기 인수) | `ChromiteCommandLine`, `cli/*`(`plugin.xml`:487-501) | 없음 | swing-frontend.md:380 | 낮음 | 결정 2026-12-15(D13): 만든다 P36(파일 열기, 파일 연결). 명령줄 명령은 보류 |
@@ -201,7 +201,7 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 | Network Profiles (전역 `globalNetworkProfiles`, 프로젝트별) | ui.editors.connection | ✓ | 네트워크 프로필(SSH·프록시 묶음) | 있음 (2026-11-08): Tools > Network Profiles…(전역·프로젝트, `NetworkProfilesDialog`)와 연결 대화상자의 Network profile 고르기([swing-conn-advanced.md](../swing-conn-advanced.md) "네트워크 프로필"). 조사 당시: 일부(읽기 전용 표시) | 낮음 |
 | Connection Types (`connectionTypes`) | ui.editors.connection `PrefPageConnectionTypes` | ✓ | 연결 종류 만들기·고치기(이름, 색, 자동 커밋, 실행 확인, 데이터 변경 확인, 스마트 커밋, 유휴 트랜잭션·연결 자동 종료) | 있음(2026-11-07, Options > Connection Types, [swing-options.md](../swing-options.md)). 2026-11-07에 뺀 스마트 커밋·되돌리기도 2026-11-08 더함(`ConnectionTypesPage.java`:101-102, [connection-lifecycle.md](../connection-lifecycle.md) "스마트 커밋"). 자동 커밋 변경은 열린 세션에 적용하며 커밋하지 않은 변경을 물음. 조사 당시: 일부(고르기만) | 중간 (운영 연결의 "실행 확인" 같은 안전 장치를 새로 정할 수 없음) |
 | Navigator (`navigator`, 연결별 `Database Navigator`) | ui.navigator `PrefPageDatabaseNavigator` | ✓ | `navigator.*` 25개(호스트 표시, 설명, 통계, 정렬, 자식 수, 드라이버별 묶기, 연결 시 펼치기, 필터 복원, 긴 목록 가져오기 크기, 더블클릭 동작 등) | 일부(2026-11-08, Options > Object Explorer: 정렬 3키, [swing-options.md](../swing-options.md)). 나머지는 Swing에서 읽는 곳 없음 | 낮음 (탐색기 영역에서 자세히) |
-| Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27). 조사 당시: 없음 | 낮음 |
+| Confirmations | core `PrefPageConfirmations` | | `com.seizia.chromite.core.confirm.*` | 일부(2026-11-08 다시 확인: 위험한 문·DROP 확인 2키는 Options, A-C27. 2026-12-15 끝내기·드라이버 다운로드 2키는 Options > General > Confirmations. SWT 질문 23개 중 나머지는 Swing에 같은 질문이 없거나 "다시 묻지 않음"이 없음). 조사 당시: 없음 | 낮음 |
 | Notifications | core `PrefPageNotifications` | | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled`, `notifications.soundVolume`, `agent.long.operation.notify`, `agent.long.operation.timeout` | 일부(2026-11-08, Options > Notifications: 긴 작업 알림 2키, [swing-options.md](../swing-options.md)). 2026-12-15(앱 변경 379, D10·P34): 정보 알림 표시(경고·오류는 끌 수 없음)·닫힘 시간·작업 완료 소리 3키를 같은 페이지에, Swing 알림 창이 읽음(기본값 켬·6초·끔, [swing-notifications.md](../swing-notifications.md)). 남은 것: 소리 크기(시스템 소리에 크기가 없어 효과 없음), 알림 종류별 표(창 표시·소리·소리 파일, D10 범위 밖) | 낮음 |
 | Miscellaneous | core `PrefPageMiscellaneous`(+macOS 마우스) | | `ui.show.holiday.decorations` | 없음. 제외 2026-12-15(X20): 남은 키 | 낮음 |
 | Expert Settings (`network.expert`) | core `PrefPageNetworkExpert` | | `connections.debugNetworkConnections`, `connections.preferredIPType`, `connections.preferredIPAddresses` | 일부(2026-12-15, 앱 변경 373·377: `connections.debugNetworkConnections`와 `connections.preferredIPAddresses`는 Options > Connections의 Network 절, "다시 시작한 뒤 적용", 실행 확인. `connections.preferredIPType`은 화면에 두지 않음: JDK가 `java.net.preferIPv4Stack`을 애플리케이션 코드보다 앞서 읽어 시작 인수 `-Djava.net.preferIPv4Stack=true`로만 정함([swing-options.md](../swing-options.md) "Options > Connections")). 조사 당시: 적용 코드도 없음. 결정 2026-12-15(D20) P39 | 낮음 |
@@ -235,8 +235,8 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 39 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-U1~A-U6, A-U9, A-S1, A-S9, A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 7 (§1 S13, A-C5, A-C27, A-U8, A-U11, A-S2, A-X4) |
+| 있음 | 42 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S9, A-S10, A-S13, A-S15, A-S17) |
+| 일부 | 4 (§1 S13, A-C5, A-U11, A-X4) |
 | 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
@@ -305,3 +305,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-C9 일부 → 있음: 연결 메뉴의 읽기 전용 켜고 끄기(앱 변경 372, `chromite/port-connection-readonly-toggle`, 결정 D2). §7 집계: 있음 38 → 39, 일부 8 → 7.
 - 2026-12-15 A-U6 일부 → 있음, §6 Notifications 줄 비고 갱신(일부 그대로): 정보 알림 끄기·닫힘 시간·작업 완료 소리(앱 변경 379, `chromite/port-notification-settings`, 결정 D10·P34). §7 집계: 있음 39 → 40, 일부 7 → 6. §6 줄 단위 집계는 바뀌지 않음.
 - 2026-12-15 S13 수정함 → 일부, §2 `initializeApplication` 줄 있음 → 일부, §6 Expert Settings 비고: IP 주소 선호를 시작의 맨 앞에서 적용하고 Options > Connections에 둠(앱 변경 377, `chromite/network-ip-preference`). 2026-11-08의 IP 두 설정은 시스템 속성만 바뀌고 효과가 없었다. IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 시작 인수로만 정한다. §7 집계: 있음 40 → 39, 일부 6 → 7. §6 줄 단위 집계는 그대로.
+- 2026-12-15 A-C27·A-U8·A-S2 일부 → 있음, §6 Confirmations 줄 비고 갱신(일부 그대로): 끝내기 질문과 끝내기·드라이버 다운로드의 "다시 묻지 않음", Options > General > Confirmations(앱 변경 384, `chromite/port-dont-ask-again`, 결정 D8·D9·P33). 테스트 연결 저장은 Swing에 질문이 없어 해당 없음. §7 집계: 있음 39 → 42, 일부 7 → 4. §6 줄 단위 집계는 바뀌지 않음.

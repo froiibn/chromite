@@ -48,7 +48,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 그래서 같은 서비스를 {@code plugin.xml}의 {@code com.seizia.chromite.service} 확장으로 등록한다.
  * <ul>
  *     <li>확인: 없는 라이브러리 이름을 보여 주고 Download / Cancel을 묻는다. Cancel이면 {@code false}를 돌려주고,
- *     모델은 드라이버 클래스를 찾지 못했다는 오류를 낸다(SWT에서 다운로드를 취소했을 때와 같음).</li>
+ *     모델은 드라이버 클래스를 찾지 못했다는 오류를 낸다(SWT에서 다운로드를 취소했을 때와 같음).
+ *     "다시 묻지 않음"을 켜고 Download를 고르면 다음부터 묻지 않고 내려받는다({@link ConfirmationAnswers#DRIVER_DOWNLOAD}, Options &gt; General의
+ *     Confirmations에서 되돌림). 기억하는 것은 이 질문뿐이다. 드라이버 라이선스 동의는 모델이 드라이버를 불러올 때 따로 묻고
+ *     ({@code DriverLoaderDescriptor.loadDriver}), 예약 실행은 기억한 답과 관계없이 실패한다.</li>
  *     <li>내려받기는 모델의 {@link DriverUtils#downloadDriverFiles}(SWT 대화상자도 결국 같은 라이브러리 다운로드)를
  *     모달 진행 대화상자({@link ProgressDialog}, Cancel 가능)에서 실행한다. 호출 스레드(대개 연결 Job)는 끝날 때까지 기다린다.</li>
  *     <li>오프라인 모드({@code ui.drivers.offline}, docs/chromite/drivers.md)에서는 모델이 이 서비스를 부르지 않고
@@ -60,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 2026-11-06 D단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — D단계")
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-12 예약 실행({@link UnattendedRuns})에서는 묻지도 내려받지도 않고 실행이 실패한다(앱 변경 #104, docs/chromite/task-scheduling.md "무인 실행")
+ * - 2026-12-15 다운로드 질문의 "다시 묻지 않음"(앱 변경 384, 결정 D8, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  */
 public class SwingDriversService implements UIServiceDrivers {
 
@@ -119,18 +123,16 @@ public class SwingDriversService implements UIServiceDrivers {
             }
         }
         message.append('\n').append(ConnectionMessages.drivers_download_question);
-        Object[] options = {ConnectionMessages.drivers_download_button, ConnectionMessages.common_cancel};
-        // Parent: the focused window, so that the question appears over the dialog that started the download
-        int choice = JOptionPane.showOptionDialog(
+        // Parent: the focused window, so that the question appears over the dialog that started the download. A remembered
+        // "Download" skips the question; the progress dialog still shows the download and can cancel it
+        return ConfirmationAnswers.confirm(
             KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow(),
+            ConfirmationAnswers.DRIVER_DOWNLOAD,
             message.toString(),
             ConnectionMessages.drivers_download_title,
-            JOptionPane.DEFAULT_OPTION,
             JOptionPane.QUESTION_MESSAGE,
-            null,
-            options,
-            options[0]);
-        return choice == 0;
+            ConnectionMessages.drivers_download_button,
+            false);
     }
 
     /**

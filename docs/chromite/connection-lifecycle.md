@@ -14,6 +14,7 @@ SWT 대조([swt-parity-audit.md](swt-parity-audit.md))의 4순위 B2 묶음이�
 | A-C8 | 무효화·다시 연결(연결을 끊지 않고 세션을 다시 엶) | "무효화·다시 연결" |
 | A-C15, A-U3 | 연결 끊김 대화상자, 드라이버 설정 오류 안내, 드라이버 라이선스 오류 | "연결 끊김·드라이버 오류 대화상자" |
 | A-S2 (A-platform §5.3) | 끝낼 때 실행 중인 작업 | "끝낼 때 실행 중인 작업" |
+| A-S2, A-C27, A-U8 (결정 D8, D9) | 끝낼지 묻는 질문과 "다시 묻지 않음" | "끝내기 질문과 다시 묻지 않음" |
 | B-S16 | 스마트 커밋 | "스마트 커밋" |
 | A-C4 | 트랜잭션 로그의 지난 트랜잭션 | "트랜잭션 로그의 지난 트랜잭션" |
 | A-S8 (A-platform §1 S8) | 시스템 절전 때 연결 닫기 | "절전" |
@@ -36,6 +37,7 @@ SWT 대조([swt-parity-audit.md](swt-parity-audit.md))의 4순위 B2 묶음이�
 | 다시 열 연결 범위 | `model` | `InvalidateJob.collectDependentDataSources`(공개로 바꿈) |
 | DB 오류 대화상자 | `ui.swing` | `DatabaseErrorDialogs`, `SwingPlatformUI.showError`, `SwingConnectionService`(연결 실패) |
 | 끝낼 때 실행 중인 작업 | `ui.swing` | `RunningJobsCheck`, `MainFrame.requestExit` |
+| 끝내기 질문, 다시 묻지 않음 | `ui.swing` | `MainFrame.confirmExit`, `ConfirmationAnswers`, `SwingDriversService.confirmDownload`, `OptionsDialog`(General > Confirmations) |
 | 스마트 커밋 | `ui.swing` | `SmartCommit`, `SqlEditorPanel`(`QueryHandler.isSmartAutoCommit`, `QueryListener`, 상태 줄의 커밋 방식 다시 읽기), `ConnectionTypesPage` |
 | 지난 트랜잭션 | `model`, `ui.swing` | `QMUtils.getRecentTransactionStatements`, `TransactionLogDialog` |
 | 절전 | `model`, `ui.swing` | `DataSourceMonitorJob`(`isInUse`), `ChromiteSwingApplication.installDesktopHandlers` |
@@ -207,14 +209,35 @@ SWT `DesktopUI.showDatabaseError`는 모델이 `showError`로 넘긴 오류의 �
 SWT는 끝낼 때 작업 관리자의 실행 중인 작업을 취소할지 물었다(`ApplicationWorkbenchAdvisor.cancelRunningTasks`). Swing은 묻지 않고 닫았고, 실행 중인 쿼리·내보내기는
 플랫폼 종료가 끊었다.
 
-- 순서(`MainFrame.requestExit`): 저장 질문 → 도구 문서(디버거) → **실행 중인 작업** → 열린 트랜잭션 질문 → 닫기. 트랜잭션 질문보다 먼저인 이유: 문장이 멈춰야
+- 순서(`MainFrame.requestExit`): 끝내기 질문(아래 절) → 저장 질문 → 도구 문서(디버거) → **실행 중인 작업** → 열린 트랜잭션 질문 → 닫기. 트랜잭션 질문보다 먼저인 이유: 문장이 멈춰야
   커밋·롤백을 할 수 있고, 멈춘 문장이 남긴 트랜잭션도 그 질문에 나온다.
 - 대상(`RunningJobsCheck`): 실행 중이거나 곧 실행될(대기) Job 중 시스템 Job이 아닌 것(연결 감시, 자동 완성 분석 같은 내부 작업은 시스템 Job)과 현재 프로젝트
   작업 관리자의 실행 중인 작업. Job 이름으로 최대 10개를 보이고 나머지는 "…외 N개".
 - 질문: "다음 작업이 아직 실행 중입니다 …" 단추 **기다린 뒤 끝내기** / **멈추고 끝내기** / **취소**. 기본 단추는 취소이고 취소하면 앱을 닫지 않으며 작업도 그대로 실행된다.
   - 기다린 뒤 끝내기: 진행 대화상자에서 모두 끝날 때까지 기다린 뒤 끝내기를 계속한다(그다음 트랜잭션 질문). 기다리는 중에 취소하면 앱을 닫지 않는다.
   - 멈추고 끝내기: Job을 취소하고(문장 취소) 작업 관리자의 작업도 취소한다. 멈출 때까지 최대 10초 기다린 뒤 끝내기를 계속한다.
-- SWT의 "종료 확인" 질문(`CONFIRM_EXIT`, 끝낼지 한 번 더 묻기)은 옮기지 않았다(지시서 범위는 실행 중인 작업).
+
+## 끝내기 질문과 다시 묻지 않음
+
+결정 D8, D9(2026-12-15). SWT는 끝낼 때 "Exit?"를 묻고(`confirm.exit`), 드라이버 파일을 받기 전과 시험한 연결을 저장할 때도 물었다. 세 질문에는
+"다시 묻지 않음"이 있었다. Swing에는 끝내기 질문이 없었고, 드라이버 다운로드 질문에는 "다시 묻지 않음"이 없었다.
+
+- 대상: **끝내기**와 **드라이버 다운로드** 질문. 트랜잭션 질문과 위험한 SQL 질문에는 "다시 묻지 않음"을 두지 않고, 기억한 답으로 건너뛰지도 않는다(D8).
+- 시험한 연결 저장: Swing의 연결 대화상자 Test Connection은 늘 임시 데이터 소스로 시험하고 저장을 묻지 않는다(`ConnectionDialog.testConnection`).
+  물을 질문이 없어 만들지 않았다.
+- 키: SWT와 같은 설정 키 `com.seizia.chromite.core.confirm.exit`, `com.seizia.chromite.core.confirm.driver_download`(접두어는 모델의
+  `ConfirmationConstants.CONFIRM_PREF_KEY_PREFIX`). 값은 SWT처럼 `always`·`never`이면 묻지 않고, 비었거나 `prompt`이면 묻는다(`ConfirmationAnswers`).
+- 긍정 답만 기억한다: 상자를 켜고 **끝내기**·**다운로드**를 누를 때만 `always`를 쓴다. 상자를 켜고 취소하면 아무것도 쓰지 않는다. 기억한 "아니요"는
+  끝내기나 다운로드를 말없이 막기 때문이다. SWT도 끝내기의 `never`를 `always`처럼 다뤘다.
+- 끝내기 질문 "Chromite를 끝내시겠습니까?" 단추 **끝내기** / **취소**, 기본 단추와 Esc는 취소(SWT의 기본도 No). 처음에는 묻는다(SWT 기본값, D9).
+- 순서: `requestExit`의 맨 처음. SWT도 편집기를 저장하기 전에 물었다. 취소하면 아무것도 바뀌지 않고, 그 뒤의 저장·디버거·실행 중인 작업·열린 트랜잭션 질문은
+  여기서 기억한 답과 상관없이 그대로 묻는다. 끝내기 질문이 다른 질문을 대신하지 않으므로 두 번 묻는 일도 없다.
+- 경로: 창 닫기 단추, File > Exit, macOS 끝내기(`ChromiteSwingApplication.requestQuit` → `WINDOW_CLOSING`)는 묻는다. 업데이트의 [지금 다시 시작]은 묻지 않는다
+  (`UpdateUi.isRestartRequested`): 사용자가 업데이트 메뉴에서 이미 고른 일이다. 두 번째 인스턴스나 강제 끝내기 경로는 Swing에 없다.
+- 드라이버 다운로드: 기억한 답은 "지금 다운로드하시겠습니까?" 질문만 건너뛴다. 라이선스 동의는 모델이 따로 묻고(`DriverDescriptor.acceptLicense`),
+  다운로드 진행 대화상자는 그대로 보이며 취소할 수 있다. 예약 실행처럼 사람이 없는 실행은 전처럼 질문 전에 실패한다(`UnattendedRuns.refuseQuestion`).
+- 되돌리기: Options > General > Confirmations의 "Confirm exit", "Confirm driver file downloads" 스위치. 켜면 `prompt`를 써서 다시 묻는다
+  ([swing-options.md](swing-options.md) "General의 Confirmations").
 
 ## 스마트 커밋
 
@@ -275,7 +298,7 @@ SWT 트랜잭션 로그의 "Show previous transactions"를 옮겼다(A-C4의 남
 | 무효화·다시 연결, 연결 끊김 대화상자의 다시 연결·다시 시도 | `ConnectionCommands.invalidate` | `confirmReconnect`(같은 터널의 연결 포함) | 이번에 더함 |
 | 연결 끊김 대화상자의 연결 끊기 | `ConnectionCommands.disconnect` | `confirmDisconnect` | 이번에 더함 |
 | 쿼리 창 닫기, DB 인스턴스 바꾸기, 연결 변경(연결 콤보는 2026-11-12에 없어지고 같은 날 명시적인 연결 변경 명령이 생김, [swing-frontend.md](swing-frontend.md) "쿼리 창의 연결 변경") | `SqlEditorPanel` | `ExitTransactionCheck.confirmEndSession` | 이미 있음 |
-| Chromite 끝내기(창 닫기, File > Exit, 업데이트 다시 시작, macOS 끝내기) | `MainFrame.requestExit` | 실행 중인 작업 질문 뒤 `ExitTransactionCheck.confirm`. 그 뒤 플랫폼 종료(`DataSourceRegistry.closeConnections`)는 질문으로 끝난 뒤라 남은 트랜잭션이 없다 | 작업 질문을 이번에 더함 |
+| Chromite 끝내기(창 닫기, File > Exit, 업데이트 다시 시작, macOS 끝내기) | `MainFrame.requestExit` | 끝내기 질문(기억한 답이 있거나 업데이트 다시 시작이면 건너뜀)과 실행 중인 작업 질문 뒤 `ExitTransactionCheck.confirm`. 그 뒤 플랫폼 종료(`DataSourceRegistry.closeConnections`)는 질문으로 끝난 뒤라 남은 트랜잭션이 없다 | 작업 질문을 이번에 더함 |
 | 유휴 연결 닫기 | `DataSourceMonitorJob.endIdleConnection` | 쓰는 중이면 닫지 않음, 끊기 직전 다시 확인 | 이미 있음(`isInUse`로 뺌) |
 | 유휴 트랜잭션 자동 롤백 | `EndIdleTransactionsJob` | 연결에서 사용자가 켰을 때만, 뒤에 알림(규칙의 예외) | 이미 있음 |
 | 절전 때 연결 닫기 | `DataSourceMonitorJob.closeAllConnections` | 쓰는 중이면 건너뜀 | **고침**(전에는 묻지 않고 모두 끊음) |
@@ -448,7 +471,6 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 ## 남은 일
 
 - 스마트 커밋의 연결별 값 화면(연결 대화상자 Options > Settings).
-- 끝낼지 한 번 더 묻는 "종료 확인"(`CONFIRM_EXIT`)과 "다시 묻지 않음" 관리(A-C27).
 - Windows·Linux의 절전 알림(JDK가 주지 않는다). 깨어남은 감시 간격으로만 알아챈다.
 - 스마트 커밋이 수동 커밋으로 바꾼 세션의 상태 줄 도구 설명은 "연결 설정은 지금 자동 커밋입니다. 다시 연결하면 적용됩니다"를 보인다(기존 문구). 커밋·롤백 뒤 돌아간다는 설명이 더 맞다.
 - 끝낼 때 작업 목록의 이름은 모델 Job 이름이라 영어다(예: "Execute query").
@@ -472,3 +494,4 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
   메타데이터 세션을 수동 커밋으로 바꾸던 것을 고침(앱 변경 #186, `chromite/context-init-deadlock-others`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   모든 JDBC 연결의 Invalidate/Reconnect, 끊긴 세션 다시 열기, 실패한 다시 열기 뒤의 첫 읽기, 쿼리 창 세션의 커밋 방식·DB 선택
 - 2026-12-15 SQLite 확장 오류의 "확장 설정 열기" 링크(앱 변경 376, P50, 결정 D57, `chromite/port-sqlite-extension-settings`). 남은 일에서 뺌
+- 2026-12-15 "끝내기 질문과 다시 묻지 않음"(앱 변경 384, P33, 결정 D8·D9, `chromite/port-dont-ask-again`). 남은 일에서 뺌
