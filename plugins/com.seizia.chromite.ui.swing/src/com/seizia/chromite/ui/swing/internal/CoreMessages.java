@@ -102,6 +102,7 @@ public class CoreMessages extends NLS {
     public static String main_file_exists;
     public static String main_cant_save;
     public static String main_sql_files;
+    public static String main_database_files;
     public static String main_save_changes;
     public static String main_save_result_changes;
     public static String main_results_being_saved;

@@ -46,6 +46,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -110,6 +111,8 @@ import java.util.StringTokenizer;
  *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  * - 2026-12-15 {@link #openEditDriverProperty}: 쿼리 창의 SQLite 확장 오류 링크가 Driver Properties 탭의 {@code enable_load_extension}으로
  *   안내(앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-15 {@link #addFileConnection}: 데이터베이스 파일을 열면(File &gt; Open, 끌어 놓기) 이 대화상자의 새 연결과 같은 기본값·이름 규칙으로
+ *   그 파일의 연결을 저장(앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -207,7 +210,7 @@ final class ConnectionDialog extends JDialog {
                 working.resetPassword();
             }
         } else {
-            working = createNewDataSource(driver);
+            working = createNewDataSource(registry, driver, folder);
         }
         createSettingsPanel(original == null);
         fitToContent();
@@ -299,7 +302,7 @@ final class ConnectionDialog extends JDialog {
         }
         // Another driver: the connection made for the previous one is not needed any more
         working.dispose();
-        working = createNewDataSource(driver);
+        working = createNewDataSource(registry, driver, folder);
         createSettingsPanel(true);
         fitToContent();
     }
@@ -368,10 +371,45 @@ final class ConnectionDialog extends JDialog {
     }
 
     /**
+     * Saves a new connection to a database file (File &gt; Open, a dropped file, {@link DatabaseFileHandler}) as Connect saves
+     * one made in this dialog: the defaults of a new connection, the file as its database, the generated name (the file
+     * name) made unique, at the top level.
+     *
+     * @throws DBException when the registry could not add it
+     */
+    @NotNull
+    static DataSourceDescriptor addFileConnection(@NotNull DBPDataSourceRegistry registry, @NotNull DBPDriver driver, @NotNull Path file)
+        throws DBException {
+        DataSourceDescriptor dataSource = createNewDataSource(registry, driver, null);
+        dataSource.getConnectionConfiguration().setDatabaseName(file.toString());
+        String name = generateName(dataSource);
+        if (registry.findDataSourceByName(name) != null) {
+            name = DataSourceUtils.generateUniqueDataSourceName(registry, name, 1);
+        }
+        dataSource.setName(name);
+        try {
+            registry.addDataSource(dataSource);
+        } catch (DBException e) {
+            dataSource.dispose();
+            throw e;
+        }
+        // The registry keeps a save failure (the secure storage could not keep the password) as its last error
+        Throwable saveError = registry.getLastError();
+        if (saveError != null) {
+            DBWorkbench.getPlatformUI().showError(ConnectionMessages.dialog_save_failed_title, ConnectionMessages.dialog_save_failed, saveError);
+        }
+        return dataSource;
+    }
+
+    /**
      * A not yet registered connection for the driver, as ConnectionWizard.getActiveDataSource creates it.
      */
     @NotNull
-    private DataSourceDescriptor createNewDataSource(@NotNull DBPDriver driver) {
+    private static DataSourceDescriptor createNewDataSource(
+        @NotNull DBPDataSourceRegistry registry,
+        @NotNull DBPDriver driver,
+        @Nullable DBPDataSourceFolder folder
+    ) {
         DBPConnectionType connectionType = DBPConnectionType.getDefaultConnectionType();
         DBPConnectionConfiguration configuration = new DBPConnectionConfiguration();
         configuration.setConnectionType(connectionType);
