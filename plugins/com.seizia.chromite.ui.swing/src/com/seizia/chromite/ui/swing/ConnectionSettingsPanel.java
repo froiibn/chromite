@@ -156,6 +156,8 @@ import java.util.function.Supplier;
  *   localhost나 이 드라이버로 마지막에 쓴 서버로 저장되어 그렇게 보였다(앱 변경 #135, docs/chromite/swing-conn-advanced.md "URL 방식 연결의 주소")
  * - 2026-12-15 새 PostgreSQL 연결의 공급자 속성을 Options의 PostgreSQL 페이지 값으로 채움(앱 변경 365, docs/chromite/swing-options.md
  *   "PostgreSQL과 H2 (#365)")
+ * - 2026-12-15 {@link #focusDriverProperty}: 쿼리 창의 SQLite 확장 오류 링크가 Driver Properties 탭의 {@code enable_load_extension} 줄로 안내
+ *   (앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -254,6 +256,11 @@ final class ConnectionSettingsPanel extends JPanel {
      */
     private final Set<String> handledProviderProperties = new HashSet<>();
     private boolean driverPropertiesRequested;
+    /**
+     * The driver property {@link #focusDriverProperty} selects once the Driver Properties tab has read the properties.
+     */
+    @Nullable
+    private String driverPropertyToShow;
     private boolean loading;
 
     /**
@@ -399,6 +406,22 @@ final class ConnectionSettingsPanel extends JPanel {
         optionsTabs.setSelectedIndex(0);
         autoCommitCombo.requestFocusInWindow();
         autoCommitCombo.scrollRectToVisible(new Rectangle(autoCommitCombo.getSize()));
+    }
+
+    /**
+     * Shows the Driver Properties tab with the row of one driver property selected (the query window's SQLite extension
+     * error opens the connection's settings here). The tab reads the driver's properties when it is first shown, so the
+     * row is selected after that read. The caller sizes the dialog for the shown tabs.
+     */
+    void focusDriverProperty(@NotNull String propertyId) {
+        setOptionsVisible(true);
+        if (driverPropertiesTable.getSource() != null) {
+            optionsTabs.setSelectedComponent(driverPropertiesTable);
+            driverPropertiesTable.showProperty(propertyId);
+        } else {
+            driverPropertyToShow = propertyId;
+            optionsTabs.setSelectedComponent(driverPropertiesTable);
+        }
     }
 
     void focusFirstField() {
@@ -1699,6 +1722,10 @@ final class ConnectionSettingsPanel extends JPanel {
             driverPropertiesRequested = false;
         }
         driverPropertiesTable.setSource(source, problem);
+        if (source != null && driverPropertyToShow != null) {
+            driverPropertiesTable.showProperty(driverPropertyToShow);
+            driverPropertyToShow = null;
+        }
     }
 
     /**

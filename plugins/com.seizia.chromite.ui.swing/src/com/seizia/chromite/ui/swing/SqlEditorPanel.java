@@ -23,9 +23,12 @@ import com.seizia.chromite.model.sql.exec.SQLQueryExecuteHandler;
 import com.seizia.chromite.model.sql.exec.SQLQueryExecuteJob;
 import com.seizia.chromite.model.sql.exec.SQLScriptBatches;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
+import com.seizia.chromite.ext.sqlite.SQLiteExtensionLoading;
+import com.seizia.chromite.ext.sqlite.model.SQLiteDataSource;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import com.seizia.chromite.ui.swing.internal.RoutineMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -92,6 +95,7 @@ import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.registry.DataSourceDescriptor;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.ui.DBPPlatformUI;
 import org.jkiss.utils.CommonUtils;
@@ -442,6 +446,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   자기 모니터로 읽는 이유는 취소된 모니터에서 읽지 않는 개체 캐시(아직 읽지 않은 DB·스키마 목록)뿐이다. 동작은 같다
  * - 2026-12-15 탭을 닫거나 연결을 바꿀 때 자동완성이 기억한 스크립트 변수도 버림({@code SqlCompletionPopup.reset})
  *   (앱 변경 359, docs/chromite/swing-sql-completion.md "스크립트 변수와 제어 명령")
+ * - 2026-12-15 SQLite에서 확장 불러오기가 꺼져 {@code load_extension}이 거부된 오류에 Messages 링크 "확장 설정 열기"({@link #getErrorAction}).
+ *   연결 설정의 Driver Properties {@code enable_load_extension}으로 안내(앱 변경 376, docs/chromite/connection-lifecycle.md
+ *   "초기화 SQL과 SQLite 확장 승인")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -2713,7 +2720,7 @@ final class SqlEditorPanel extends JPanel {
             }
             addErrorLines(errorLines);
             for (ErrorReport report : errorReports) {
-                resultsView.appendError(report.text(), report.offset());
+                resultsView.appendError(report.text(), report.offset(), report.action());
             }
             if (finalTerminalText != null) {
                 terminalView.append(finalTerminalText);
@@ -2845,11 +2852,32 @@ final class SqlEditorPanel extends JPanel {
     }
 
     /**
-     * An error's Messages text and where it is in the window's text.
+     * An error's Messages text, where it is in the window's text and its link.
      *
      * @param offset the error position in the editor text at the run (Go to Error), or -1 when it is in an included file
+     * @param action the link under the error ({@link #getErrorAction}), or null
      */
-    private record ErrorReport(@NotNull String text, int offset) {
+    private record ErrorReport(@NotNull String text, int offset, @Nullable QueryResultsView.ErrorAction action) {
+    }
+
+    /**
+     * The Messages link of an error whose cause is a setting of the connection, or null. Only one error has one: SQLite's
+     * {@code load_extension(…)} refused because the connection does not allow extension loading. It opens the connection's
+     * Driver Properties at {@code enable_load_extension} (SWT's error action enabled the setting and reconnected by itself;
+     * here the user changes it, and Save asks to reconnect as for any other change). The error is recognised by the model's
+     * test ({@link SQLiteExtensionLoading#isLoadingDenied}), the same as SWT: the driver reports it only as text (generic
+     * SQLITE_ERROR "not authorized"), the statement must call {@code load_extension}. A library that is not found while
+     * loading is allowed is another message and gets no link.
+     */
+    @Nullable
+    private static QueryResultsView.ErrorAction getErrorAction(@NotNull DBPDataSource dataSource, @NotNull Throwable error) {
+        if (dataSource instanceof SQLiteDataSource && SQLiteExtensionLoading.isLoadingDenied(error)
+            && dataSource.getContainer() instanceof DataSourceDescriptor container) {
+            return new QueryResultsView.ErrorAction(LifecycleMessages.sqlite_ext_settings_link,
+                link -> ConnectionDialog.openEditDriverProperty(SwingUtilities.getWindowAncestor(link), container,
+                    SQLiteExtensionLoading.ENABLE_LOAD_EXTENSION));
+        }
+        return null;
     }
 
     /**
@@ -2916,7 +2944,7 @@ final class SqlEditorPanel extends JPanel {
                 : Math.min(text.length(), offsetOfLine(text, line) + Math.max(column - 1, 0));
         }
         // The header already shows the error code and state
-        return new ErrorReport(header + "\n" + ErrorText.describeMessages(error), sourceOffset);
+        return new ErrorReport(header + "\n" + ErrorText.describeMessages(error), sourceOffset, getErrorAction(session.getDataSource(), error));
     }
 
     /**
