@@ -68,6 +68,9 @@ import java.util.stream.Stream;
  * - 2026-11-07 Chromite: 호출문(CALL/EXEC) 뒤에 부를 수 있는 루틴과 패키지·스키마를 제안({@code prepareCallTargetCompletions}).
  *   이름 원천이 있었지만 테이블 자리가 아니라서 버려졌고, 프로시저 목록은 "프로시저도 제안" 설정이 켜져 있을 때만 읽었다.
  *   호출문은 루틴 이름을 기대하는 자리이므로 그 설정(SELECT·WHERE의 값 제안용)과 상관없이 제안한다 (docs/chromite/swing-sql-completion.md)
+ * - 2026-12-15 Chromite: 값 자리에서 스키마·패키지 이름 뒤({@code SELECT dbo.fn})에 그 스키마의 루틴을 제안({@code collectPrefixedRoutines}).
+ *   루틴 목록을 읽고도 결과를 버렸고, 스키마의 자식 목록에는 루틴이 없다. 설정은 이름 없는 값 자리와 같다
+ *   (앱 변경 359, docs/chromite/swing-sql-completion.md)
  */
 public abstract class SQLQueryCompletionContext {
 
@@ -842,21 +845,18 @@ public abstract class SQLQueryCompletionContext {
                                 }
                             }
                             case VALUE, FUNCTION -> {
-                                makeFilteredCompletionSet(
-                                    filterOrNull,
-                                    accomplishQualifiedValueReferences(
-                                        monitor,
-                                        request,
-                                        deepestContext.getKnownSources(),
-                                        prefix.object(),
-                                        prefix,
-                                        filterOrNull
-                                    ),
-                                    results
+                                List<SQLQueryCompletionItem> items = accomplishQualifiedValueReferences(
+                                    monitor,
+                                    request,
+                                    deepestContext.getKnownSources(),
+                                    prefix.object(),
+                                    prefix,
+                                    filterOrNull
                                 );
                                 if (origin.getObject() instanceof DBSObjectContainer c) {
-                                    prepareProceduresCompletions(monitor, request, contextInfo.getKnownSources(), List.of(c), filterOrNull);
+                                    collectPrefixedRoutines(monitor, request, c, prefix, filterOrNull, items);
                                 }
+                                makeFilteredCompletionSet(filterOrNull, items, results);
                             }
                             case OBJECT, TABLE, TYPE -> {
                                 if (origin.getObject() instanceof DBSObjectContainer objectContainer) {
@@ -1578,6 +1578,39 @@ public abstract class SQLQueryCompletionContext {
                                 accumulator.addLast(SQLQueryCompletionItem.forBuiltinFunction(score, childName, fname));
                             }
                         }
+                    }
+                }
+            }
+
+            /**
+             * Routines of the schema, catalog or package named before the period in a value position
+             * ({@code SELECT dbo.fn}), with the same "search procedures" option as an unqualified routine name. A schema
+             * lists its routines in its procedure container, not among its children (which the value references read);
+             * a package lists them among its children too, so routines already proposed are not repeated.
+             */
+            private void collectPrefixedRoutines(
+                @NotNull DBRProgressMonitor monitor,
+                @NotNull SQLCompletionRequest request,
+                @NotNull DBSObjectContainer container,
+                @NotNull SQLQueryCompletionItem.ContextObjectInfo contextObject,
+                @Nullable SQLQueryWordEntry filterOrNull,
+                @NotNull List<SQLQueryCompletionItem> accumulator
+            ) {
+                LinkedList<SQLQueryCompletionItem> routines = new LinkedList<>();
+                try {
+                    this.collectProcedures(monitor, request, List.of(container), contextObject, filterOrNull, routines);
+                } catch (DBException e) {
+                    log.error(e);
+                }
+                Set<DBSObject> proposed = new HashSet<>();
+                for (SQLQueryCompletionItem item : accumulator) {
+                    if (item.getObject() != null) {
+                        proposed.add(item.getObject());
+                    }
+                }
+                for (SQLQueryCompletionItem routine : routines) {
+                    if (proposed.add(routine.getObject())) {
+                        accumulator.add(routine);
                     }
                 }
             }

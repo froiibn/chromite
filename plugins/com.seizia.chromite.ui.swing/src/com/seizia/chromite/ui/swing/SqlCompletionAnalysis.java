@@ -42,6 +42,7 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLModelPreferences;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLScriptElement;
+import com.seizia.chromite.model.sql.SQLScriptVariableScope;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
 import com.seizia.chromite.model.sql.completion.SQLCompletionContext;
 import com.seizia.chromite.model.sql.completion.SQLCompletionProposalBase;
@@ -50,11 +51,14 @@ import com.seizia.chromite.model.sql.parser.SQLParserContext;
 import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
 import com.seizia.chromite.model.sql.parser.SQLRuleManager;
 import com.seizia.chromite.model.sql.parser.SQLScriptParser;
+import com.seizia.chromite.model.sql.registry.SQLCommandHandlerDescriptor;
+import com.seizia.chromite.model.sql.registry.SQLCommandsRegistry;
 import com.seizia.chromite.model.sql.semantics.SQLDocumentScriptItemSyntaxContext;
 import com.seizia.chromite.model.sql.semantics.SQLDocumentSyntaxContext;
 import com.seizia.chromite.model.sql.semantics.SQLQueryModelRecognizer;
 import com.seizia.chromite.model.sql.semantics.SQLQueryRecognitionContext;
 import com.seizia.chromite.model.sql.semantics.SQLQuerySymbolEntry;
+import com.seizia.chromite.model.sql.semantics.SQLQueryVariablesSubset;
 import com.seizia.chromite.model.sql.semantics.SQLScriptItemAtOffset;
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionAnalyzer;
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionContext;
@@ -63,7 +67,9 @@ import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionProp
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryCompletionProposalContext;
 import com.seizia.chromite.model.sql.semantics.completion.SQLQueryWordEntry;
 import com.seizia.chromite.model.sql.semantics.model.SQLQueryModel;
+import com.seizia.chromite.model.sql.semantics.tracking.SQLScriptVariablesTracker;
 import com.seizia.chromite.model.struct.DBSObject;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -83,9 +89,16 @@ import java.util.function.Supplier;
  *     <li>SWT는 편집기의 백그라운드 파싱 Job이 미리 만들어 둔 의미 모델에서 완성 문맥을 얻는다({@code SQLBackgroundParsingJob.obtainCompletionContext}).
  *     Swing 편집기에는 그 Job이 없으므로 요청마다 커서가 있는 문장 하나만 파서로 찾아({@code SQLScriptParser.extractQueryAtPos}, SWT의
  *     {@code SQLEditorBase.extractQueryAtPos}와 같음) SWT 파싱 Job과 같은 인자로 의미 모델을 만든다({@link SQLQueryModelRecognizer}).
- *     메타데이터 읽기·함수 검사 설정은 SWT 기본값(읽기 켬, 검사 끔)이다. 모델 계층에는 그 기본값이 없어 설정을 그대로 읽으면 꺼짐이 된다. 스크립트 변수({@code @set}) 추적은 Swing 편집기에 아직 없어 빈 변수 집합으로 분석한다.</li>
+ *     메타데이터 읽기·함수 검사 설정은 SWT 기본값(읽기 켬, 검사 끔)이다. 모델 계층에는 그 기본값이 없어 설정을 그대로 읽으면 꺼짐이 된다.</li>
+ *     <li>방언의 스크립트 변수(SQL Server {@code DECLARE @v}, MySQL·MariaDB {@code SET @v})는 SWT 파싱 Job의 변수 추적기와 같은 추적기
+ *     ({@code SQLScriptVariablesTracker})로 문장 앞에서 보이는 것을 구해 의미 모델에 넘긴다. 백그라운드 파싱이 없으므로 스크립트 글에서
+ *     추적기를 만들고({@link #getVisibleScriptVariables}), 큰 스크립트에서 입력할 때마다 다시 읽지 않도록 커서 문장 밖의 글이 같으면 앞 결과를 쓴다.
+ *     앞 결과는 쿼리 창의 팝업이 갖고 요청으로 넘긴다({@link KeptVariables}). 세션과 스크립트 글을 잡고 있으므로 창보다 오래 남지 않게 했다.
+ *     마우스 올림·Ctrl+클릭의 모델은 변수 없이 만든다.</li>
  *     <li>파서 문맥(방언 구문, 연결별 규칙, 주석·문자열 분할기)은 실행과 같은 {@link SQLScriptBatches#createParserContext}로 만든다.
- *     SWT처럼 커서 바로 앞이 한 줄 주석이나 제어 명령이면 제안하지 않고, 커서 위치가 일반 SQL·문자열·따옴표 이름일 때만 분석한다.</li>
+ *     SWT처럼 커서 바로 앞이 한 줄 주석이나 제어 명령이면 제안하지 않고, 커서 위치가 일반 SQL·문자열·따옴표 이름일 때만 분석한다.
+ *     단어 바로 앞이 제어 명령 접두어({@code @})이고 그 자리에서 명령이 시작될 수 있으면(일반 SQL에서 줄의 처음이나 문장 구분자 뒤) 등록된
+ *     명령 이름만 제안한다({@link #getCommandProposals}). SWT는 문자열·따옴표 이름 안과 문장 중간에서도 제안했다.</li>
  *     <li>완성 옵션({@link SQLCompletionContext})은 SWT 설정 화면의 기본값({@code SQLEditorPreferencesInitializer})과 같다.
  *     그 설정 키는 SWT 번들({@code SQLPreferenceConstants})에 있어 Swing 제품에서는 읽을 수 없으므로 값을 그대로 옮겼다.
  *     짧은 이름/완전한 이름 형식만 모델 설정({@link SQLModelPreferences})을 연결 설정에서 읽는다(SWT와 같음).
@@ -109,6 +122,12 @@ import java.util.function.Supplier;
  *   위치는 그대로)하고, 의미 모델은 접두어와 뒤 공백을 뺀 본문을 그 자리에 등록해 만듦(마우스 올림·Ctrl+클릭도). 접두어가 있으면 파서가
  *   실패해 제안이 없었다. 입력 중인 접두어는 방언의 제안({@link #getStatementPrefixProposals})
  *   (앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-15 제어 명령 접두어 뒤의 명령 이름 제안, 방언 스크립트 변수 추적(빈 변수 집합이던 것)
+ *   (앱 변경 359, docs/chromite/swing-sql-completion.md "스크립트 변수와 제어 명령")
+ * - 2026-12-15 명령 이름은 명령이 시작될 수 있는 자리에서만(문자열·문장 중간의 {@code @} 제외), 보이는 변수는 커서 문장 밖의 글이
+ *   같으면 다시 계산하지 않음(큰 스크립트에서 요청마다 수십~수백 ms) (앱 변경 359 검토)
+ * - 2026-12-15 기억한 변수를 정적 필드 대신 쿼리 창(팝업)이 갖게 함: 닫힌 창·끊긴 연결의 세션과 스크립트 글이 앱이 끝날 때까지 남았다.
+ *   스크립트 글은 요청이 가진 문자열을 그대로 쓰고 제자리에서 비교함 (앱 변경 359 검토 2)
  */
 final class SqlCompletionAnalysis {
 
@@ -133,14 +152,31 @@ final class SqlCompletionAnalysis {
      * @param executionContext the query window's session (its default catalog/schema), or null to use the connection's
      *                         main context (not connected yet, or the window's own session is not open yet)
      * @param explicit         Ctrl+Space (connects if needed) rather than auto-activation while typing
+     * @param keptVariables    the query window's last visible script variables ({@link #getVisibleScriptVariables})
      */
     record Request(
         @NotNull DBPDataSourceContainer dataSourceContainer,
         @Nullable DBCExecutionContext executionContext,
         @NotNull String text,
         int offset,
-        boolean explicit
+        boolean explicit,
+        @NotNull KeptVariables keptVariables
     ) {
+    }
+
+    /**
+     * The last visible script variables of one query window ({@link #getVisibleScriptVariables}), owned by its popup so
+     * that they, the session and the script text they hold live no longer than the window and are dropped when its
+     * connection changes ({@link #clear}). The analysis runs in jobs, and a canceled job may still finish while the
+     * next one runs: each entry is immutable and published whole through a volatile field, the last one written wins.
+     */
+    static final class KeptVariables {
+        @Nullable
+        private volatile VisibleVariables last;
+
+        void clear() {
+            last = null;
+        }
     }
 
     /**
@@ -187,6 +223,12 @@ final class SqlCompletionAnalysis {
 
         SwingCompletionContext completionContext = new SwingCompletionContext(
             dataSource, executionContext, textContext.getSyntaxManager(), textContext.getRuleManager());
+        // A control command name being typed after its prefix: the command names
+        List<Proposal> commandProposals = getCommandProposals(textContext,
+            new SQLCompletionRequest(completionContext, textContext.getDocument(), offset, null, !request.explicit()), offset);
+        if (commandProposals != null) {
+            return new Result(request, offset, commandProposals);
+        }
         SQLScriptElement textQuery = SQLScriptParser.extractQueryAtPos(textContext, offset, false);
         SQLParserContext parserContext = textContext;
         if (textQuery instanceof SQLQuery query) {
@@ -212,7 +254,7 @@ final class SqlCompletionAnalysis {
         completionRequest.setContentType(contentType);
 
         Analyzer analyzer = new Analyzer(
-            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, offset),
+            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, offset, request),
             completionRequest,
             () -> offset);
         DBExecUtils.tryExecuteRecover(monitor, dataSource, analyzer);
@@ -266,6 +308,84 @@ final class SqlCompletionAnalysis {
     }
 
     /**
+     * The names of the script's control commands ({@code @set}, {@code @include}...) when the word at the caret follows
+     * the control command prefix, or null otherwise. Same rule as the SWT editor ({@code SQLCompletionProcessor}: the
+     * text right before the word is the prefix, and the registered command ids starting with the typed word are offered),
+     * but only where a command can begin ({@link #isControlCommandStart}); SWT also offered them inside strings, quoted
+     * names and after statement text. A dialect that reads the prefix as part of a word (T-SQL {@code @variable}) never
+     * gets here, as in the SWT editor.
+     */
+    @Nullable
+    private static List<Proposal> getCommandProposals(
+        @NotNull SQLParserContext parserContext,
+        @NotNull SQLCompletionRequest completionRequest,
+        int offset
+    ) {
+        String commandPrefix = parserContext.getSyntaxManager().getControlCommandPrefix();
+        int wordStart = completionRequest.getWordDetector().getStartOffset();
+        if (CommonUtils.isEmpty(commandPrefix) || wordStart < commandPrefix.length() || wordStart > offset) {
+            return null;
+        }
+        String typed;
+        try {
+            IDocument document = parserContext.getDocument();
+            if (!commandPrefix.equals(document.get(wordStart - commandPrefix.length(), commandPrefix.length()))) {
+                return null;
+            }
+            if (!isControlCommandStart(parserContext, wordStart - commandPrefix.length())) {
+                // Not where a command begins: a bind parameter or text (WHERE id = @p, 'kim@se'), completed as usual
+                return null;
+            }
+            typed = document.get(wordStart, offset - wordStart);
+        } catch (BadLocationException e) {
+            log.debug(e);
+            return null;
+        }
+        ProposalContext proposalContext = new ProposalContext(completionRequest, offset);
+        List<Proposal> result = new ArrayList<>();
+        for (SQLCommandHandlerDescriptor command : SQLCommandsRegistry.getInstance().getCommandHandlers()) {
+            String id = command.getId();
+            if (id.startsWith(typed)) {
+                // Most commands have no icon of their own: the icon of the keyword proposals, so the list keeps its look
+                DBPImage icon = command.getIcon() != null ? command.getIcon() : DBIcon.SQL_TEXT;
+                result.add(new Proposal(proposalContext, SQLQueryCompletionItemKind.RESERVED, null, icon, id, null,
+                    CommonUtils.notEmpty(command.getDescription()), id, wordStart, offset - wordStart,
+                    new SQLQueryWordEntry(wordStart, id), 0));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Whether a control command can begin at the prefix: in plain SQL (the tokenizer reads strings, quoted names and
+     * comments before the command rules, {@code SQLPartitionScanner}), as the first thing on its line or right after a
+     * statement delimiter. The script parser takes a command as a statement start ({@code SQLScriptParser}
+     * statement start keywords), also on its own line after a statement without a delimiter. It would also cut a
+     * statement at a command written after statement text on the same line; there the prefix is far more often a
+     * bind parameter or variable ({@code WHERE id = @p}), so no command names are offered.
+     */
+    private static boolean isControlCommandStart(@NotNull SQLParserContext parserContext, int prefixOffset) throws BadLocationException {
+        IDocument document = parserContext.getDocument();
+        String partition = TextUtilities.getContentType(document, SQLParserPartitions.SQL_PARTITIONING, prefixOffset, false);
+        if (!IDocument.DEFAULT_CONTENT_TYPE.equals(partition)) {
+            return false;
+        }
+        int lineStart = document.getLineInformationOfOffset(prefixOffset).getOffset();
+        String before = document.get(lineStart, prefixOffset - lineStart).stripTrailing();
+        if (before.isBlank()) {
+            return true;
+        }
+        for (String delimiter : parserContext.getSyntaxManager().getStatementDelimiters()) {
+            if (!delimiter.isBlank() && before.endsWith(delimiter)) {
+                int delimiterOffset = lineStart + before.length() - delimiter.length();
+                return IDocument.DEFAULT_CONTENT_TYPE.equals(
+                    TextUtilities.getContentType(document, SQLParserPartitions.SQL_PARTITIONING, delimiterOffset, false));
+            }
+        }
+        return false;
+    }
+
+    /**
      * Partition at the caret, as {@code SQLCompletionProcessor.computeCompletionProposals}: nothing right after a
      * single-line comment or a control command, and only plain SQL, strings and quoted identifiers are analyzed.
      */
@@ -303,7 +423,8 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @Nullable SQLScriptElement activeQuery,
-        int offset
+        int offset,
+        @NotNull Request request
     ) {
         if (!(activeQuery instanceof SQLQuery query)) {
             // Between statements (or in a control command): keywords that can start a statement
@@ -311,7 +432,7 @@ final class SqlCompletionAnalysis {
                 ? SQLQueryCompletionContext.prepareOffquery(0, offset)
                 : SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
-        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query);
+        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, request);
         if (syntaxContext == null) {
             return SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
@@ -335,6 +456,21 @@ final class SqlCompletionAnalysis {
         @NotNull DBCExecutionContext executionContext,
         @NotNull SQLQuery query
     ) {
+        return recognizeStatement(monitor, parserContext, executionContext, query, null);
+    }
+
+    /**
+     * Same as {@link #recognizeStatement(DBRProgressMonitor, SQLParserContext, DBCExecutionContext, SQLQuery)}, with the
+     * script variables visible at the statement for a completion request ({@link #getVisibleScriptVariables}).
+     */
+    @Nullable
+    private static SQLDocumentSyntaxContext recognizeStatement(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SQLParserContext parserContext,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull SQLQuery query,
+        @Nullable Request request
+    ) {
         // SWT defaults: READ_METADATA_FOR_SEMANTIC_ANALYSIS = true, VALIDATE_FUNCTIONS = false (the SWT preference
         // initializer sets them; the model layer has no defaults for them). Extra metadata reads can still be disabled
         // per connection with the model setting, as in SQLBackgroundParsingJob.isReadMetadataEnabled.
@@ -343,12 +479,21 @@ final class SqlCompletionAnalysis {
         SQLDialect dialect = parserContext.getDialect();
         SQLQueryRecognitionContext recognitionContext = new SQLQueryRecognitionContext(
             monitor, executionContext, useRealMetadata, validateFunctions, parserContext.getSyntaxManager(), dialect);
+        SQLQueryVariablesSubset variables = SQLQueryVariablesSubset.EMPTY;
+        if (request != null) {
+            variables = getVisibleScriptVariables(recognitionContext, parserContext, query, request);
+            if (monitor.isCanceled()) {
+                return null;
+            }
+            // As SQLBackgroundParsingJob: the variable statements' problems are not the statement's
+            recognitionContext.reset();
+        }
         // The statement after a statement prefix (SQLDialect.getStatementPrefixLength), registered at its own offset: the
         // parser does not know the prefix, and the statement proper completes as without it
         String text = query.getOriginalText();
         int prefixLength = getStatementProperStart(dialect, text);
         String statement = text.substring(prefixLength);
-        SQLQueryModel model = SQLQueryModelRecognizer.recognizeQuery(recognitionContext, statement);
+        SQLQueryModel model = SQLQueryModelRecognizer.recognizeQuery(recognitionContext, statement, variables);
         if (model == null || monitor.isCanceled()) {
             return null;
         }
@@ -361,6 +506,121 @@ final class SqlCompletionAnalysis {
             itemContext.registerToken(entry.getInterval().a, entry);
         }
         return syntaxContext;
+    }
+
+    /**
+     * The script variables of the dialect (SQL Server {@code DECLARE @v}, MySQL/MariaDB {@code SET @v}...) visible at the
+     * statement, by the dialect's variable lifetime ({@link SQLDialect#getScriptVariableScope}) and the connection's
+     * tracking setting, as the SWT editor's background parsing tracked them ({@code SQLBackgroundParsingJob}). The Swing
+     * editor has no background parse, so a tracker is built from the script text: positional lifetimes (script, batch)
+     * read the statements before this one, the session lifetime every other statement of the script.
+     * Parsing a large script takes tens to hundreds of milliseconds, and typing changes only the statement at the caret,
+     * so the query window keeps the result ({@link Request#keptVariables}) and it is built again only when the text
+     * outside that statement, the session or the lifetime changes.
+     */
+    @NotNull
+    private static SQLQueryVariablesSubset getVisibleScriptVariables(
+        @NotNull SQLQueryRecognitionContext recognitionContext,
+        @NotNull SQLParserContext parserContext,
+        @NotNull SQLQuery query,
+        @NotNull Request request
+    ) {
+        SQLScriptVariableScope scope = parserContext.getPreferenceStore().getBoolean(SQLModelPreferences.TRACK_SCRIPT_VARIABLES)
+            ? parserContext.getDialect().getScriptVariableScope() : null;
+        int length = scope == SQLScriptVariableScope.SESSION ? parserContext.getDocument().getLength() : query.getOffset();
+        if (scope == null || length <= 0) {
+            return SQLQueryVariablesSubset.EMPTY;
+        }
+        // The request's text equals the analyzed document outside the statement (a statement prefix is blanked inside
+        // it only, same offsets), so the kept entry holds the string the request already holds instead of a copy
+        VisibleVariables kept = new VisibleVariables(recognitionContext.getExecutionContext(), scope, request.text(),
+            query.getOffset(), Math.min(request.text().length(), query.getOffset() + query.getLength()), SQLQueryVariablesSubset.EMPTY);
+        KeptVariables window = request.keptVariables();
+        VisibleVariables last = window.last;
+        if (last != null && last.sameOutside(kept)) {
+            // Same variables; keep this request's text so the window holds one script text, not an old one as well
+            window.last = kept.with(last.variables());
+            return last.variables();
+        }
+        SQLQueryVariablesSubset variables = trackScriptVariables(recognitionContext, parserContext, query, scope, length);
+        if (!recognitionContext.getMonitor().isCanceled()) {
+            window.last = kept.with(variables);
+        }
+        return variables;
+    }
+
+    /**
+     * A result of {@link #getVisibleScriptVariables} with what it depends on: the session, the lifetime and the script
+     * text outside the statement ({@code statementStart} to {@code statementEnd}). Immutable; the subset is not changed
+     * after it is built.
+     */
+    private record VisibleVariables(
+        @Nullable DBCExecutionContext executionContext,
+        @NotNull SQLScriptVariableScope scope,
+        @NotNull String text,
+        int statementStart,
+        int statementEnd,
+        @NotNull SQLQueryVariablesSubset variables
+    ) {
+        /**
+         * Same session and lifetime, the same text before the statement, and for the session lifetime also after it.
+         * Compared in place, without copying the parts.
+         */
+        boolean sameOutside(@NotNull VisibleVariables other) {
+            if (executionContext != other.executionContext || scope != other.scope || statementStart != other.statementStart
+                || !text.regionMatches(0, other.text, 0, statementStart)
+            ) {
+                return false;
+            }
+            if (scope != SQLScriptVariableScope.SESSION) {
+                return true;
+            }
+            int afterLength = text.length() - statementEnd;
+            return afterLength == other.text.length() - other.statementEnd
+                && text.regionMatches(statementEnd, other.text, other.statementEnd, afterLength);
+        }
+
+        @NotNull
+        VisibleVariables with(@NotNull SQLQueryVariablesSubset variables) {
+            return new VisibleVariables(executionContext, scope, text, statementStart, statementEnd, variables);
+        }
+    }
+
+    @NotNull
+    private static SQLQueryVariablesSubset trackScriptVariables(
+        @NotNull SQLQueryRecognitionContext recognitionContext,
+        @NotNull SQLParserContext parserContext,
+        @NotNull SQLQuery query,
+        @NotNull SQLScriptVariableScope scope,
+        int length
+    ) {
+        SQLScriptVariablesTracker tracker = SQLScriptVariablesTracker.create(scope);
+        // The same elements the SWT parsing job gives the tracker (batch delimiters included)
+        List<SQLScriptElement> relevantElements = new ArrayList<>();
+        for (SQLScriptElement element : SQLScriptParser.extractScriptQueries(parserContext, 0, length, false, false, false, true)) {
+            if (element.getOffset() != query.getOffset() && SQLScriptVariablesTracker.isRelevant(element)) {
+                relevantElements.add(element);
+            }
+        }
+        if (tracker.usesReconciledElements()) {
+            // Positional: the tracker recognizes the variable statements itself when asked
+            tracker.trackElements(relevantElements);
+        } else {
+            // Session: knows what was accepted, in script order
+            for (SQLScriptElement element : relevantElements) {
+                if (recognitionContext.getMonitor().isCanceled()) {
+                    return SQLQueryVariablesSubset.EMPTY;
+                }
+                if (element instanceof SQLQuery) {
+                    SQLQueryModel model = SQLQueryModelRecognizer.recognizeVariableStatement(recognitionContext,
+                        element.getOriginalText(), tracker.getVisibleVariablesAt(recognitionContext, element.getOffset()));
+                    if (model != null) {
+                        tracker.acceptAnalysisResult(element, model);
+                    }
+                }
+            }
+        }
+        return tracker.getVisibleVariablesAt(recognitionContext, query.getOffset());
     }
 
     /**
