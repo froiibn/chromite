@@ -44,6 +44,15 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/**
+ * Semantic analysis helpers: type references, name resolution, result columns
+ *
+ * 설계: 형식 참조를 메타데이터의 데이터 형식에 묶어도, 인자를 쓴 참조({@code varchar(5)})는 쓴 그대로 보인다. 데이터 형식의 이름에는
+ * 카탈로그 기본값만 있다(SQL Server {@code varchar(MAX)}).
+ *
+ * 변경 이력:
+ * - 2026-12-16 인자를 쓴 형식 참조(CAST)의 보이는 이름을 쓴 그대로 (결함 418, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ */
 public class SQLQuerySemanticUtils {
 
     private static final Log log = Log.getLog(SQLQuerySemanticUtils.class);
@@ -152,7 +161,10 @@ public class SQLQuerySemanticUtils {
                 SQLQuerySymbolOrigin.DbObjectFilterMode.TYPE);
         }
         try {
-            return SQLQueryExprType.forTypedObject(statistics.getMonitor(), dataType, SQLQuerySymbolClass.TYPE);
+            // Arguments written with the type (varchar(5)): shown as written, the data type's name has only its catalog defaults
+            return reference.spelling().equals(reference.baseSpelling())
+                ? SQLQueryExprType.forTypedObject(statistics.getMonitor(), dataType, SQLQuerySymbolClass.TYPE)
+                : SQLQueryExprType.forTypeReference(statistics.getMonitor(), dataType, reference.spelling());
         } catch (DBException e) {
             statistics.appendError(reference.syntax(), "Failed to obtain type information for " + reference.spelling(), e);
             return SQLQueryExprType.forExplicitTypeRef(reference.spelling());
