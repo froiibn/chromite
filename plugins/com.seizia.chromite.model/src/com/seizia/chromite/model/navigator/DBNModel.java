@@ -68,6 +68,11 @@ import java.util.stream.Collectors;
  * - 2026-12-06 명시적으로 찾은 객체({@code addFiltered})가 시스템 객체라서만 트리에서 빠졌으면("시스템 개체 표시" 꺼짐) 객체 필터로 빠진
  *   객체처럼 노드를 더함. 쿼리 편집기에서 pg_class, sys.objects, information_schema.TABLES, sys.dual을 Ctrl+클릭하면
  *   "찾지 못했습니다"였다. 설정은 읽기만 한다 (앱 변경 262, docs/chromite/swing-sql-editor-ergonomics.md)
+ * - 2026-12-15 지운 객체의 노드를 모두 뺌({@link #removeObjectNodes}): 그 객체를 보이는 노드 전부와 그 객체에 딸린 객체(부모를 따라 올라가면
+ *   그 객체가 나오는 것)의 노드. 전에는 처음 찾은 노드 하나만 빠져서 스키마의 가상 Indexes·Triggers 폴더(SQL Server, PostgreSQL, Oracle,
+ *   MySQL/MariaDB 등)가 새로 고칠 때까지 지운 인덱스·트리거와 지운 테이블의 인덱스·트리거를 보였다. 되돌린 삭제(스크립트 미리 보기에서 취소)가
+ *   그 폴더들로 돌아오도록 추가 쪽도 읽은 폴더 중 캐시가 그 객체를 담는 폴더에 넣는다({@link #addObjectToListingFolders}).
+ *   있는 노드만 다루고 아무것도 읽지 않는다 (앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
  */
 public class DBNModel {
 
@@ -605,6 +610,102 @@ public class DBNModel {
                 this.fireNodeEvent(new DBNEvent(this, DBNEvent.Action.REMOVE, DBNEvent.NodeChange.UNLOAD, node));
             }
         }
+    }
+
+    /**
+     * Removes the nodes of a database object the model removed (dropped, or a creation undone): every node that shows the
+     * object, and every node of an object that belongs to it (its parent chain reaches the object). An object can be shown
+     * in several folders (a table's Indexes folder and the schema's virtual Indexes folder list the same index), and the
+     * objects of a dropped table (its indexes and triggers) stay listed in such folders, where no event of their own comes.
+     * <p>
+     * Only nodes that exist are removed, each from its parent with its own remove event: nothing is read, a folder that
+     * was never expanded stays unread. A node under another removed node goes with that node. The node map is only read
+     * under its lock; the nodes are removed after it, as removing takes the lock again and fires events.
+     */
+    void removeObjectNodes(@NotNull DBSObject object) {
+        DBSObject key = DBUtils.getPublicObjectContainer(object);
+        Set<DBNDatabaseNode> removed = Collections.newSetFromMap(new IdentityHashMap<>());
+        synchronized (nodeMap) {
+            for (Map.Entry<DBSObject, Object> entry : nodeMap.entrySet()) {
+                if (entry.getKey() != null && (entry.getKey() == key || isWithin(entry.getKey(), object, key))) {
+                    for (DBNNode node : getNodeList(entry.getValue())) {
+                        // Object nodes only: a folder's object is the folder itself, a connection is removed by its registry
+                        if (node instanceof DBNDatabaseItem || node instanceof DBNDatabaseDynamicItem) {
+                            removed.add((DBNDatabaseNode) node);
+                        }
+                    }
+                }
+            }
+        }
+        for (DBNDatabaseNode node : removed) {
+            if (!hasAncestorIn(node, removed) && node.getParentNode() instanceof DBNDatabaseNode parent) {
+                parent.removeChildNode(node);
+            }
+        }
+    }
+
+    /**
+     * Adds an object the model added (created, or a removal undone) to the read folders that list it besides the parent
+     * folder the caller added it to: the folders of the object's ancestors whose items, read from the model caches only,
+     * list it (the schema's virtual Indexes folder for a new index). The counterpart of {@link #removeObjectNodes}: a
+     * drop cancelled in its script preview brings the object back to every folder it left. Folders not read stay unread.
+     */
+    void addObjectToListingFolders(@NotNull DBSObject object) {
+        List<DBNDatabaseFolder> folders = new ArrayList<>();
+        synchronized (nodeMap) {
+            for (Object value : nodeMap.values()) {
+                for (DBNNode node : getNodeList(value)) {
+                    if (node instanceof DBNDatabaseFolder folder && folder.getChildNodes() != null) {
+                        Class<?> itemsClass = folder.getChildrenClass();
+                        Object folderObject = folder.getValueObject();
+                        if (itemsClass != null && itemsClass.isInstance(object) && folderObject instanceof DBSObject container
+                            && isWithin(object, container, DBUtils.getPublicObjectContainer(container))) {
+                            folders.add(folder);
+                        }
+                    }
+                }
+            }
+        }
+        for (DBNDatabaseFolder folder : folders) {
+            // Sibling folders may take the same class and list different objects: the folder's own items tell
+            if (!folder.hasChildItem(object) && folder.isCachedChildObject(object)) {
+                folder.addChildItem(object);
+            }
+        }
+    }
+
+    @NotNull
+    private static List<DBNNode> getNodeList(@NotNull Object mapValue) {
+        if (mapValue instanceof DBNNode node) {
+            return List.of(node);
+        }
+        @SuppressWarnings("unchecked")
+        List<DBNNode> nodeList = (List<DBNNode>) mapValue;
+        return new ArrayList<>(nodeList);
+    }
+
+    /**
+     * True if the container is among the object's parents (not the object itself).
+     */
+    private static boolean isWithin(@NotNull DBSObject object, @NotNull DBSObject container, @Nullable DBSObject publicContainer) {
+        // Bounded walk: a broken parent chain must not hang the event thread
+        DBSObject parent = object.getParentObject();
+        for (int depth = 0; parent != null && depth < 64; depth++) {
+            if (parent == container || parent == publicContainer) {
+                return true;
+            }
+            parent = parent.getParentObject();
+        }
+        return false;
+    }
+
+    private static boolean hasAncestorIn(@NotNull DBNNode node, @NotNull Set<DBNDatabaseNode> nodes) {
+        for (DBNNode parent = node.getParentNode(); parent != null; parent = parent.getParentNode()) {
+            if (parent instanceof DBNDatabaseNode databaseNode && nodes.contains(databaseNode)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void addListener(@NotNull INavigatorListener listener) {
