@@ -112,6 +112,9 @@ import java.util.Set;
  *   "Oracle 스크립트 나누기 3").
  * - 2026-11-28 Chromite: {@link #readServerSessionId}: the SID for the query window tab, through a PL/SQL call
  *   (docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호").
+ * - 2026-12-15 Chromite: the dialect features say that a PL/SQL statement calls a routine by its name alone, so
+ *   completion offers procedures and packages at a statement start inside a block
+ *   (docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -1124,6 +1127,12 @@ public class OracleSQLDialect extends JDBCSQLDialect
         @Override
         public GlobalVariableInfo[] getGlobalVariables() {
             return GLOBAL_VARIABLES;
+        }
+
+        /** A PL/SQL statement calls a procedure by its name ({@code proc(1);}, {@code pkg.proc;}). */
+        @Override
+        public boolean isRoutineCallByNameInBlocks() {
+            return true;
         }
     }
 }

@@ -19,7 +19,7 @@
   연결별 값은 두지 않았다(SWT는 연결 설정으로 덮어쓸 수 있으나 Swing 자동완성의 다른 설정도 모두 전역이다).
 - 새 엔진에는 `EXEC`/`CALL` 뒤의 프로시저 제안 문맥이 없다. 예전 엔진(`SQLCompletionAnalyzer.java:353-358`)에는 있지만 SWT 기본 설정도
   새 엔진만 쓰므로(`SqlCompletionAnalysis` 클래스 설명) Swing도 그대로 두었다.
-  2026-11-07 새 엔진에 추가했다([swing-sql-completion.md](swing-sql-completion.md)). 이 설정은 값 자리에만 적용되고 호출문 뒤는 늘 제안한다.
+  2026-11-07 새 엔진에 추가했다([swing-sql-completion.md](swing-sql-completion.md)). 이 설정은 값 자리와 Oracle PL/SQL 블록 안 문장 맨 앞(이름만 쓴 호출)에 적용되고 호출문 뒤는 늘 제안한다.
 
 ## SQL Server 열 정렬 규칙
 
@@ -258,3 +258,4 @@ JBR 25(`-vm`), `CHROMITE_DATA`와 작업 공간은 비공개 폴더, 창 1280×8
 - 2026-11-07 "남긴 것"의 `EXEC dbo.` 예외와 `EXEC`/`CALL` 뒤 프로시저 제안(#56, #57)을 고침: [swing-sql-completion.md](swing-sql-completion.md).
 - 2026-11-08 "작은 화면 수정": 쿼리 상태 줄 폭(#25, #66), 잠금 나무 폭과 PropertiesPanel 주석(#25), 테마 전환 뒤 탭 넘침 단추 도구 설명(#58),
   연결 중 중지의 오류 창(#65), 감사 기록 열 폭(evening #7), AI 단추 줄임표(evening #15). #74는 다시 확인해 생기지 않아 고치지 않음.
+- 2026-12-15 "자동완성 프로시저" 설정이 Oracle PL/SQL 블록 안 문장 맨 앞에도 적용됨: [swing-sql-completion.md](swing-sql-completion.md) (앱 변경 387).
