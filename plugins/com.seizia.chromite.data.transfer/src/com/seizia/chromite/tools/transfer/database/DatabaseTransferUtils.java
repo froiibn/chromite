@@ -55,6 +55,8 @@ import java.util.*;
 *   이전에는 열만 만들어 복사한 테이블에 기본 키가 없었다 (docs/chromite/swing-data-transfer.md)
 * - 2026-11-08 Chromite: 구조 DDL이 실패한 뒤 자동 생성 SQL로 대상을 만들거나 바꿀지 묻는 확인을 경고 확인으로 물음(아니요가 기본 단추)
 *   (docs/chromite/model-fixes.md "작은 모델·안전·라이선스 수정")
+* - 2026-12-16 Chromite: 새 테이블에 원본 주석을 먼저 넣고 매핑의 바뀐 속성을 그 뒤에 넣음. 테이블 속성에 적은 설명이 원본 주석으로
+*   덮이던 것(결함 419, docs/chromite/swing-data-transfer.md "새 테이블 속성")
 */
 public class DatabaseTransferUtils {
 
@@ -456,8 +458,9 @@ public class DatabaseTransferUtils {
             if (containerMapping.getMappingType() == DatabaseMappingType.create || (
                 containerMapping.getMappingType() == DatabaseMappingType.recreate && containerMapping.getTarget() == null)) {
                 table = tableManager.createNewObject(monitor, commandContext, schema, null, options);
-                applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
+                // The source comment first: a description set in the mapping's table properties replaces it
                 transferComment(monitor, commandContext, table, getSourceDescription(containerMapping.getSource()));
+                applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
                 tableFinalName = getTableFinalName(containerMapping.getTargetName(), tableClass, table, true);
                 createCommand = tableManager.makeCreateCommand(table, options);
             } else {
@@ -473,8 +476,8 @@ public class DatabaseTransferUtils {
                         table.getParentObject(),
                         null,
                         options);
-                    applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
                     transferComment(monitor, commandContext, table, getSourceDescription(containerMapping.getSource()));
+                    applyPropertyChanges(monitor, changedProperties, commandContext, containerMapping, table);
                     tableFinalName = getTableFinalName(containerMapping.getTargetName(), tableClass, table, false);
                     createCommand = tableManager.makeCreateCommand(table, options);
                 } else {

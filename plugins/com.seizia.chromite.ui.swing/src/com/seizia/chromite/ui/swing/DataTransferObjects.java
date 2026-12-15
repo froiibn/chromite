@@ -51,6 +51,8 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -74,6 +76,8 @@ import java.util.Map;
  * - 2026-11-06 데이터베이스 노드에서 가져오기·내보내기·테이블 복사: 스키마를 담는 컨테이너, 연결의 유일한 데이터베이스, 스키마별 원본 읽기
  *   (docs/chromite/swing-data-transfer.md "데이터베이스 노드")
  * - 2026-11-08 저장된 작업의 형식 속성 바꾸기({@link #convertProcessorProperties}) (docs/chromite/swing-database-tasks.md "데이터 전송 작업")
+ * - 2026-12-16 이름 없는 체크 상자({@link #createCheckBoxRow})와 체크 상자·스피너 옆 보조 설명이 좁은 줄에서 줄을 바꿈: 한 줄 글은 자기보다
+ *   좁아질 수 없어 작은 마법사에서 오른쪽 끝이 잘렸다(결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  * - 2026-11-13 안내 문구({@link #createNote})를 HTML 라벨 대신 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-11-16 연결 노드의 작업이 그 종류에 해당하는지({@link #appliesToConnection}, 메뉴에 보임; 데이터베이스가 여럿이거나 아직 읽지 않았으면 꺼짐)
@@ -309,7 +313,9 @@ final class DataTransferObjects {
     }
 
     /**
-     * Label, control and optional hint in one form row (as {@link OptionsDialog}).
+     * Label, control and optional hint in one form row (as {@link OptionsDialog}). A check box without a label wraps its
+     * text ({@link #createCheckBoxRow}), and so does the hint beside a check box or spinner, where the row is narrower
+     * than the text (a small wizard): a one-line text can't be narrower than itself and was cut at the right edge.
      */
     static int addRow(@NotNull JPanel form, int row, @Nullable String label, @NotNull JComponent control, @Nullable String hint) {
         GridBagConstraints c = new GridBagConstraints();
@@ -326,21 +332,173 @@ final class DataTransferObjects {
         if (control instanceof JSpinner spinner) {
             ((JSpinner.DefaultEditor) spinner.getEditor()).getTextField().setColumns(8);
         }
-        c.fill = fixedSize ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
-        c.weightx = fixedSize ? 0 : 1;
+        JComponent cell = control;
+        if (label == null && control instanceof JCheckBox box && !CommonUtils.isEmpty(box.getText())) {
+            // The box keeps its size, its text takes the width of the row to wrap in
+            cell = createCheckBoxRow(box, null);
+        }
+        boolean keepsSize = fixedSize && cell == control;
+        c.fill = keepsSize ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
+        c.weightx = keepsSize ? 0 : 1;
         if (hint == null) {
             c.gridwidth = 2;
         }
-        form.add(control, c);
+        form.add(cell, c);
         if (hint != null) {
-            JLabel hintLabel = new JLabel(hint);
-            hintLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+            JComponent hintText;
+            if (fixedSize) {
+                hintText = createNote(hint);
+            } else {
+                // Beside a field the field gives way first (a wrapping hint would get only its longest word)
+                JLabel hintLabel = new JLabel(hint);
+                hintLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+                hintText = hintLabel;
+            }
             c.gridx = 2;
-            c.fill = GridBagConstraints.NONE;
+            c.fill = fixedSize ? GridBagConstraints.HORIZONTAL : GridBagConstraints.NONE;
             c.weightx = fixedSize ? 1 : 0;
-            form.add(hintLabel, c);
+            form.add(hintText, c);
         }
         return row + 1;
+    }
+
+    /**
+     * A check box whose text wraps where its row is narrower than the text, with an optional component after the text
+     * (a short secondary text). The text is a {@link WrappingNote} beside the box that does what the box's own text did:
+     * a click on it toggles the box, it is dimmed with the box and shows the box's tooltip, and the box keeps the text as
+     * its accessible name.
+     */
+    @NotNull
+    static JComponent createCheckBoxRow(@NotNull JCheckBox box, @Nullable JComponent after) {
+        WrappingNote text = new WrappingNote(""); //$NON-NLS-1$
+        JPanel row = new JPanel(new CheckBoxRowLayout(box, text, after));
+        row.add(box);
+        row.add(text);
+        if (after != null) {
+            row.add(after);
+        }
+        moveCheckBoxText(box, text);
+        mirrorCheckBox(box, text);
+        box.addPropertyChangeListener(e -> {
+            switch (e.getPropertyName()) {
+                case "enabled", JComponent.TOOL_TIP_TEXT_KEY -> mirrorCheckBox(box, text); //$NON-NLS-1$
+                case AbstractButton.TEXT_CHANGED_PROPERTY -> moveCheckBoxText(box, text);
+                default -> {
+                }
+            }
+        });
+        text.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (box.isEnabled() && box.isShowing()) {
+                    box.requestFocusInWindow();
+                    box.doClick(0);
+                }
+            }
+        });
+        return row;
+    }
+
+    private static void moveCheckBoxText(@NotNull JCheckBox box, @NotNull WrappingNote text) {
+        String value = box.getText();
+        if (!CommonUtils.isEmpty(value)) {
+            text.setText(value);
+            box.getAccessibleContext().setAccessibleName(value);
+            box.setText(null);
+            text.revalidate();
+        }
+    }
+
+    private static void mirrorCheckBox(@NotNull JCheckBox box, @NotNull WrappingNote text) {
+        // A FlatLaf style, so that the colors follow a theme change
+        text.putClientProperty(FlatClientProperties.STYLE, box.isEnabled()
+            ? "foreground: $CheckBox.foreground" //$NON-NLS-1$
+            : "foreground: $Label.disabledForeground"); //$NON-NLS-1$
+        text.setToolTipText(box.getToolTipText());
+    }
+
+    /**
+     * The box, its text where the box's own text starts, and the component after the text. The text is as wide as it
+     * needs up to the width left (then it wraps, down to its longest word); its first line is centred on the box, as the
+     * box's own text was.
+     */
+    private static final class CheckBoxRowLayout implements LayoutManager {
+        // Between the text and the component after it
+        private static final int AFTER_GAP = 8;
+
+        private final JCheckBox box;
+        private final WrappingNote text;
+        @Nullable
+        private final JComponent after;
+
+        CheckBoxRowLayout(@NotNull JCheckBox box, @NotNull WrappingNote text, @Nullable JComponent after) {
+            this.box = box;
+            this.text = text;
+            this.after = after;
+        }
+
+        @Override
+        public void addLayoutComponent(String name, Component comp) {
+        }
+
+        @Override
+        public void removeLayoutComponent(Component comp) {
+        }
+
+        // Where the box's own text started: after the icon and the gap (the box's right inset belongs to the icon only)
+        private int textX() {
+            return box.getPreferredSize().width - box.getInsets().right + box.getIconTextGap();
+        }
+
+        private int afterWidth() {
+            return after == null ? 0 : AFTER_GAP + after.getPreferredSize().width;
+        }
+
+        private int lineHeight() {
+            return text.getFontMetrics(text.getFont()).getHeight();
+        }
+
+        private int height(int textHeight) {
+            int boxHeight = box.getPreferredSize().height;
+            int textY = Math.max(0, (boxHeight - lineHeight()) / 2);
+            int height = Math.max(boxHeight, textY + textHeight);
+            return after == null ? height : Math.max(height, after.getPreferredSize().height);
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            Insets insets = parent.getInsets();
+            Dimension size = text.getPreferredSize();
+            return new Dimension(textX() + size.width + afterWidth() + insets.left + insets.right,
+                height(size.height) + insets.top + insets.bottom);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            Insets insets = parent.getInsets();
+            return new Dimension(textX() + text.getMinimumSize().width + afterWidth() + insets.left + insets.right,
+                height(text.getPreferredSize().height) + insets.top + insets.bottom);
+        }
+
+        @Override
+        public void layoutContainer(Container parent) {
+            Insets insets = parent.getInsets();
+            int width = parent.getWidth() - insets.left - insets.right;
+            Dimension boxSize = box.getPreferredSize();
+            int lineHeight = lineHeight();
+            int textX = textX();
+            int textWidth = Math.max(text.getMinimumSize().width, Math.min(text.getPreferredSize().width, width - textX - afterWidth()));
+            int textY = Math.max(0, (boxSize.height - lineHeight) / 2);
+            box.setBounds(insets.left, insets.top + Math.max(0, (lineHeight - boxSize.height) / 2), boxSize.width, boxSize.height);
+            // The height of the text at its width: the width first
+            text.setBounds(insets.left + textX, insets.top + textY, textWidth, text.getHeight());
+            text.setBounds(insets.left + textX, insets.top + textY, textWidth, text.getPreferredSize().height);
+            if (after != null) {
+                Dimension afterSize = after.getPreferredSize();
+                after.setBounds(insets.left + textX + textWidth + AFTER_GAP,
+                    insets.top + Math.max(0, textY + (lineHeight - afterSize.height) / 2), afterSize.width, afterSize.height);
+            }
+        }
     }
 
     /**

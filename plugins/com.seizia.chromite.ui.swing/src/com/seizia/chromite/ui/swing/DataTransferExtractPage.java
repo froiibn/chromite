@@ -62,6 +62,9 @@ import java.util.function.IntSupplier;
  *   키 {@code summary_extract_no_new_connection} (앱 변경 296, docs/chromite/swing-data-transfer.md "고급 옵션")
  * - 2026-12-15 동시에 읽는 테이블 수, 결과 표의 가져온 행·선택한 행·열만 내보내기 (앱 변경 411, docs/chromite/swing-data-transfer.md
  *   "동시에 읽는 테이블 수", "가져온 행 내보내기")
+ * - 2026-12-16 가져온 행 체크 상자도 좁은 줄에서 글이 줄을 바꿈({@link DataTransferObjects#createCheckBoxRow}, 행 수는 글 뒤):
+ *   한 줄 패널이라 작은 마법사에서 잘렸다. 페이지가 출력 페이지처럼 보기 폭을 따라 스크롤됨({@link OptionsDialog.PageView}): 가져온 행이
+ *   있으면 최소 크기에서 아래 안내가 잘렸다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  */
 final class DataTransferExtractPage implements DataTransferWizard.Page {
 
@@ -126,11 +129,7 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
             // The row count beside the check box, not in the hint column: its width would push the other hints right
             JLabel rowCount = new JLabel(NLS.bind(TransferOptionsMessages.extract_fetched_rows_note, fetchedRows.getRowCount()));
             rowCount.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-            JPanel fetchedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            fetchedRow.add(fetchedRowsCheck);
-            fetchedRow.add(Box.createHorizontalStrut(8));
-            fetchedRow.add(rowCount);
-            row = DataTransferObjects.addRow(form, row, null, fetchedRow, null);
+            row = DataTransferObjects.addRow(form, row, null, DataTransferObjects.createCheckBoxRow(fetchedRowsCheck, rowCount), null);
             row = DataTransferObjects.addRow(form, row, null, selectedRowsCheck, null);
             row = DataTransferObjects.addRow(form, row, null, selectedColumnsCheck, null);
         }
@@ -144,7 +143,13 @@ final class DataTransferExtractPage implements DataTransferWizard.Page {
         JPanel content = new JPanel(new BorderLayout(0, 12));
         content.add(form, BorderLayout.NORTH);
         content.add(DataTransferObjects.createNote(TransferOptionsMessages.extract_note), BorderLayout.CENTER);
-        panel.add(content, BorderLayout.NORTH);
+        // With the fetched rows taller than the wizard's minimum size: the rows scroll as on the Output page, as wide as the view
+        // so that they wrap
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(content, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(new OptionsDialog.PageView(top));
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        panel.add(scroll, BorderLayout.CENTER);
         updateEnablement();
     }
 

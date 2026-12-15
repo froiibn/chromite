@@ -76,6 +76,8 @@ import java.util.function.Supplier;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-transfer.md "고급 옵션")
+ * - 2026-12-16 매핑 규칙 대화상자의 높이를 그 폭에서 접힌 안내와 체크 상자 줄의 높이로 정함: 고정 높이(330)가 안내의 마지막 줄과 체크 상자
+ *   아래를 잘랐다 (결함 419 검토, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  */
 final class DataTransferOptionDialogs {
 
@@ -134,7 +136,11 @@ final class DataTransferOptionDialogs {
             saved[0] = true;
             return null;
         });
+        // The note and the check box text wrap at this width: the height is that of their lines there, laid out once
+        dialog.pack();
         dialog.setSize(560, 330);
+        dialog.validate();
+        dialog.setSize(560, Math.max(330, dialog.getPreferredSize().height));
         dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
         return saved[0];

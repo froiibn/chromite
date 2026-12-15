@@ -165,6 +165,8 @@ import java.util.Set;
  *   docs/chromite/swing-data-transfer.md "끝나면 명령 실행")
  * - 2026-12-15 결과 표의 가져온 행·선택한 행·열 내보내기({@link #openForQuery}의 {@code fetchedRows}), 동시에 읽는 테이블 수와 저장된 작업의
  *   그 값 (앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기", "동시에 읽는 테이블 수")
+ * - 2026-12-16 출력 페이지의 스크롤 내용이 보기 폭을 따름({@link OptionsDialog.PageView}): 한 줄 폭으로 놓여 작은 마법사에서 옆으로
+ *   스크롤되고 글이 줄을 바꾸지 않았다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -1682,10 +1684,11 @@ final class DataExportWizard extends DataTransferWizard {
             row = DataTransferObjects.addRow(form, row, null, runCommandCheck, null);
             row = DataTransferObjects.addRow(form, row, ToolsMessages.export_output_command, commandField, null);
             DataTransferObjects.addRow(form, row, ToolsMessages.export_output_working_directory, workingDirectoryPanel, null);
-            // The rows are taller than the wizard's default size: they scroll instead of being cut off
+            // The rows are taller than the wizard's default size: they scroll instead of being cut off. As wide as the
+            // view, so that the texts wrap there instead of scrolling sideways
             JPanel top = new JPanel(new BorderLayout());
             top.add(form, BorderLayout.NORTH);
-            JScrollPane scroll = new JScrollPane(top);
+            JScrollPane scroll = new JScrollPane(new OptionsDialog.PageView(top));
             scroll.setBorder(BorderFactory.createEmptyBorder());
             panel.add(scroll, BorderLayout.CENTER);
         }
