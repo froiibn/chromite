@@ -242,14 +242,14 @@ public abstract class SQLQueryExprType {
         if (SQLQueryConnectionDummyContext.isDummyObject(typedObj)) {
             return DUMMY;
         }
-
+        
         if (typedObj instanceof DBSTypedObjectEx2 typedEx2) {
             SQLQueryExprType type = forDescribedIfPresented(monitor, typedObj, typedEx2.getTypeDescriptor(monitor), declaratorDefinition);
             if (type != null) {
                 return type;
             }
         }
-
+        
         if (typedObj instanceof DBSTypedObjectEx typedEx) {
             DBSDataType type = typedEx.getDataType();
             if (type != null) {
@@ -774,7 +774,7 @@ public abstract class SQLQueryExprType {
         public String getDisplayName() {
             return this.declaredDisplayName != null ? this.declaredDisplayName : this.typedObject.getFullTypeName();
         }
-
+        
         private SQLQueryExprType prepareElementType(DBRProgressMonitor monitor) throws DBException {
             return SQLQueryExprType.forTypedObjectImpl(monitor, this.elementType, this.getDeclaratorDefinition());
         }
