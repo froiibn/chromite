@@ -71,6 +71,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreMaterializedView;
 import com.seizia.chromite.ext.postgresql.model.PostgreTable;
 import com.seizia.chromite.ext.postgresql.model.PostgreTableForeign;
 import com.seizia.chromite.ext.postgresql.model.PostgreTriggerBase;
+import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerExtensionBase;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreToolMViewRefresh;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerDisable;
 import com.seizia.chromite.ext.postgresql.tasks.PostgreToolTableTriggerEnable;
@@ -107,6 +108,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -155,7 +157,11 @@ import java.util.function.Consumer;
  *     TTL). 객체가 중립 능력 {@link AltibaseExecutionSettings}를 구현할 때만 적용되고, 지금 상태·값과 문장은 모두 그 객체가 준다(이 클래스는
  *     서버를 모름). 값은 화면이 먼저 받은 {@link AltibaseExecutionSettings.Settings}다.</li>
  *     <li>도구 설정은 처리기의 기본값을 쓴다. 다만 PostgreSQL 구체화된 뷰 새로 고침의 기본값은 {@code WITH NO DATA}(뷰를 비움)라
- *     새로 고침의 뜻에 맞게 {@code WITH DATA}로 둔다.</li>
+ *     새로 고침의 뜻에 맞게 {@code WITH DATA}로 둔다. TRUNCATE·구체화된 뷰 새로 고침은 SWT 도구 대화상자가 보이던 설정을
+ *     {@link Option}으로 고를 수 있다({@link #getOptions}, 고른 것은 {@link Options}로 {@link #generateScript}에). 새 SQL 문법을 만들지 않고
+ *     도구 설정에 넣을 뿐이라 문장은 여전히 도구가 쓴다. 아무것도 고르지 않으면 위 기본값의 문장 그대로다. Oracle 새로 고침 방식은
+ *     {@code DBMS_MVIEW.REFRESH}가 뷰마다 방식 글자 하나를 받으므로 하나만 고른다(SWT는 확인란 다섯 개라 여럿을 고르면 다음 뷰의 글자가
+ *     되었다).</li>
  *     <li>실행은 보안 편집기({@code SecurityDialect#execute})처럼 대상 인스턴스의 격리된 실행 문맥에서 한다. 사용자 쿼리 창의 세션과 트랜잭션을
  *     건드리지 않는다. 연결이 수동 커밋이면 끝에서 커밋하고 실패하면 되돌린다(화면이 실행 전에 열린 트랜잭션을 물어 끝낸다).</li>
  *     <li>암시적 커밋 여부는 JDBC {@code DatabaseMetaData#dataDefinitionCausesTransactionCommit}로 판단한다(MySQL·MariaDB·Oracle은 참,
@@ -177,6 +183,9 @@ import java.util.function.Consumer;
  * - 2026-11-21 Altibase 계열 작업 켜기·끄기·설정, 큐 압축(앱 변경 #154, docs/chromite/altibase.md "작업 만들기·바꾸기·삭제", "큐")
  * - 2026-11-22 서버 확장의 백그라운드 실행 객체 사용·사용 안 함·실행 설정(중립 능력 {@link AltibaseExecutionSettings}, 앱 변경 #156,
  *   docs/chromite/altibase.md "확장 객체의 명령 자리")
+ * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침의 옵션({@link Option}: PostgreSQL ONLY·RESTART IDENTITY·CASCADE·WITH NO DATA, Oracle
+ *   REUSE STORAGE·새로 고침 방식, MySQL/MariaDB 외래 키 검사 끄기)(앱 변경 383, 결정 D54,
+ *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  */
 public final class ObjectMaintenanceActions {
 
@@ -251,6 +260,99 @@ public final class ObjectMaintenanceActions {
      * One statement of a script and the object it works on.
      */
     public record Statement(@NotNull DBSObject object, @NotNull String sql) {
+    }
+
+    /**
+     * A setting of the model's TRUNCATE or materialized view refresh tool the user may choose ({@link #getOptions}). Not
+     * chosen, the tool writes the statement of its default.
+     */
+    public enum Option {
+        /** PostgreSQL {@code TRUNCATE TABLE ONLY t}: not the tables that inherit from it. */
+        ONLY,
+        /** PostgreSQL {@code RESTART IDENTITY} (otherwise {@code CONTINUE IDENTITY}). */
+        RESTART_IDENTITY,
+        /** PostgreSQL {@code CASCADE} (otherwise {@code RESTRICT}): also empties the tables that reference it. */
+        CASCADE,
+        /** Oracle {@code REUSE STORAGE}. */
+        REUSE_STORAGE,
+        /**
+         * MySQL/MariaDB {@code SET FOREIGN_KEY_CHECKS = 0} before and {@code = 1} after each TRUNCATE. The statements run in
+         * the command's own connection, closed at the end ({@link ObjectMaintenanceActions#execute}), also when the TRUNCATE
+         * fails: no other session's setting changes.
+         */
+        DISABLE_FOREIGN_KEY_CHECKS,
+        /** PostgreSQL {@code WITH NO DATA} (otherwise {@code WITH DATA}). */
+        WITH_NO_DATA,
+        // Oracle refresh methods (the method letter of DBMS_MVIEW.REFRESH; none: the view's own method). At most one.
+        REFRESH_FAST,
+        REFRESH_FORCE,
+        REFRESH_COMPLETE,
+        REFRESH_ALWAYS,
+        REFRESH_PCT;
+
+        /**
+         * True for the Oracle refresh methods, of which at most one is chosen.
+         */
+        public boolean isRefreshMethod() {
+            return compareTo(REFRESH_FAST) >= 0;
+        }
+    }
+
+    /**
+     * The options chosen for TRUNCATE or Refresh Materialized View, the settings of {@link #generateScript(DBRProgressMonitor,
+     * Action, List, Object)}. Empty: the statements of the tools' defaults.
+     */
+    public record Options(@NotNull Set<Option> chosen) {
+    }
+
+    /**
+     * The options of the command that apply to every object, in the order of {@link Option}; empty when there are none
+     * (no database access).
+     */
+    @NotNull
+    public static List<Option> getOptions(@NotNull Action action, @NotNull List<? extends DBSObject> objects) {
+        List<Option> options = null;
+        for (DBSObject object : objects) {
+            List<Option> own = getOptions(action, object);
+            if (options == null) {
+                options = new ArrayList<>(own);
+            } else {
+                options.retainAll(own);
+            }
+        }
+        return options == null ? List.of() : options;
+    }
+
+    @NotNull
+    private static List<Option> getOptions(@NotNull Action action, @NotNull DBSObject object) {
+        if (action == Action.TRUNCATE) {
+            if (object instanceof PostgreTable table) {
+                // The clauses the server type takes, as the tool writes them (PostgreToolTableTruncate)
+                int modes = table.getDataSource().getServerType().getTruncateToolModes();
+                List<Option> options = new ArrayList<>();
+                if (CommonUtils.isBitSet(modes, PostgreServerExtensionBase.TRUNCATE_TOOL_MODE_SUPPORT_ONLY_ONE_TABLE)) {
+                    options.add(Option.ONLY);
+                }
+                if (CommonUtils.isBitSet(modes, PostgreServerExtensionBase.TRUNCATE_TOOL_MODE_SUPPORT_IDENTITIES)) {
+                    options.add(Option.RESTART_IDENTITY);
+                }
+                if (CommonUtils.isBitSet(modes, PostgreServerExtensionBase.TRUNCATE_TOOL_MODE_SUPPORT_CASCADE)) {
+                    options.add(Option.CASCADE);
+                }
+                return options;
+            } else if (object instanceof MySQLTable) {
+                return List.of(Option.DISABLE_FOREIGN_KEY_CHECKS);
+            } else if (object instanceof OracleTable) {
+                return List.of(Option.REUSE_STORAGE);
+            }
+        } else if (action == Action.REFRESH_MATERIALIZED_VIEW) {
+            if (object instanceof PostgreMaterializedView) {
+                return List.of(Option.WITH_NO_DATA);
+            } else if (object instanceof OracleMaterializedView) {
+                return List.of(Option.REFRESH_FAST, Option.REFRESH_FORCE, Option.REFRESH_COMPLETE, Option.REFRESH_ALWAYS, Option.REFRESH_PCT);
+            }
+        }
+        return List.of();
     }
 
     private ObjectMaintenanceActions() {
@@ -441,7 +543,8 @@ public final class ObjectMaintenanceActions {
 
     /**
      * The statements of the command for the objects, with the settings the user chose for a command that
-     * {@link #needsSettings needs them}. Empty when the settings change nothing.
+     * {@link #needsSettings needs them}, or the {@link Options} of TRUNCATE and Refresh Materialized View (null: none
+     * chosen). Empty when the settings change nothing.
      */
     @NotNull
     public static List<Statement> generateScript(
@@ -452,6 +555,9 @@ public final class ObjectMaintenanceActions {
     ) throws DBException {
         if (needsSettings(action) && settings == null) {
             throw new DBException("No settings for " + action); //$NON-NLS-1$
+        }
+        if (settings instanceof Options options && options.chosen().stream().filter(Option::isRefreshMethod).count() > 1) {
+            throw new DBException("Choose one refresh method"); //$NON-NLS-1$
         }
         List<Statement> statements = new ArrayList<>();
         for (DBSObject object : objects) {
@@ -588,14 +694,22 @@ public final class ObjectMaintenanceActions {
             addOracleStorageActions(action, object, commandSettings, actions);
             return;
         }
+        // The options chosen for TRUNCATE and Refresh Materialized View (none: the tools' defaults)
+        Set<Option> chosen = commandSettings instanceof Options options ? options.chosen() : Set.of();
         switch (action) {
             case TRUNCATE -> {
                 if (object instanceof PostgreTable table) {
-                    generate(new PostgreToolTableTruncate(), null, session, table, actions);
+                    generate(new PostgreToolTableTruncate(), settings -> {
+                        settings.setOnly(chosen.contains(Option.ONLY));
+                        settings.setRestarting(chosen.contains(Option.RESTART_IDENTITY));
+                        settings.setCascading(chosen.contains(Option.CASCADE));
+                    }, session, table, actions);
                 } else if (object instanceof MySQLTable table) {
-                    generate(new MySQLToolTableTruncate(), null, session, table, actions);
+                    generate(new MySQLToolTableTruncate(), settings -> settings.setForce(chosen.contains(Option.DISABLE_FOREIGN_KEY_CHECKS)),
+                        session, table, actions);
                 } else if (object instanceof OracleTable table) {
-                    generate(new OracleToolTableTruncate(), null, session, table, actions);
+                    generate(new OracleToolTableTruncate(), settings -> settings.setReusable(chosen.contains(Option.REUSE_STORAGE)),
+                        session, table, actions);
                 } else if (object instanceof AltibaseTable table) {
                     generate(new AltibaseToolTableTruncate(), null, session, table, actions);
                 } else if (object instanceof SQLServerTable table) {
@@ -629,10 +743,17 @@ public final class ObjectMaintenanceActions {
             }
             case REFRESH_MATERIALIZED_VIEW -> {
                 if (object instanceof PostgreMaterializedView view) {
-                    // The tool's default is WITH NO DATA, which empties the view
-                    generate(new PostgreToolMViewRefresh(), settings -> settings.setWithData(true), session, view, actions);
+                    // The tool's default is WITH NO DATA, which empties the view: only when chosen
+                    generate(new PostgreToolMViewRefresh(), settings -> settings.setWithData(!chosen.contains(Option.WITH_NO_DATA)),
+                        session, view, actions);
                 } else if (object instanceof OracleMaterializedView view) {
-                    generate(new OracleToolMViewRefresh(), null, session, view, actions);
+                    generate(new OracleToolMViewRefresh(), settings -> {
+                        settings.setFast(chosen.contains(Option.REFRESH_FAST));
+                        settings.setForce(chosen.contains(Option.REFRESH_FORCE));
+                        settings.setComplete(chosen.contains(Option.REFRESH_COMPLETE));
+                        settings.setAlways(chosen.contains(Option.REFRESH_ALWAYS));
+                        settings.setRecomputed(chosen.contains(Option.REFRESH_PCT));
+                    }, session, view, actions);
                 } else if (object instanceof AltibaseMaterializedView view) {
                     generate(new AltibaseToolMViewRefresh(), null, session, view, actions);
                 }
