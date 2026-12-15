@@ -17,8 +17,12 @@
 package com.seizia.chromite.model.admin.security;
 
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
+import com.seizia.chromite.ext.oracle.model.OracleDataType;
+import com.seizia.chromite.ext.oracle.model.OraclePackage;
 import com.seizia.chromite.ext.oracle.model.OracleProcedurePackaged;
 import com.seizia.chromite.ext.oracle.model.OracleRole;
+import com.seizia.chromite.ext.oracle.model.OracleTableBase;
+import com.seizia.chromite.ext.oracle.model.OracleTableColumn;
 import com.seizia.chromite.ext.oracle.model.OracleUser;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -30,9 +34,11 @@ import org.jkiss.utils.CommonUtils;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -49,21 +55,28 @@ import java.util.regex.Pattern;
  *     <li>역할 소속: {@code GRANT <role> TO …} / {@code REVOKE <role> FROM …}. 목록은 {@code DBA_ROLES} 전부(CONNECT, RESOURCE 같은 Oracle 역할 포함).</li>
  *     <li>시스템 권한: 보안 개체 목록의 데이터베이스 행(이름 = 현재 컨테이너, {@code SYS_CONTEXT('USERENV', 'CON_NAME')})이다. SQL Server의
  *     데이터베이스 권한처럼 {@code ON} 없는 GRANT이고, "권한 부여"는 {@code WITH ADMIN OPTION}이다. 종류는 {@code SYSTEM_PRIVILEGE_MAP}.</li>
- *     <li>객체 권한: 테이블·뷰·시퀀스·독립 함수·프로시저({@code DBA_TAB_PRIVS}). "권한 부여"는 {@code WITH GRANT OPTION}이다. Oracle에는
- *     {@code REVOKE GRANT OPTION FOR}가 없어 권한 부여만 끄면 {@code REVOKE} 뒤 {@code GRANT}로 다시 준다. 객체 권한 REVOKE는 Oracle이
- *     다시 준 권한까지 연쇄로 거두므로 {@code CASCADE}를 붙이지 않는다(문법에 없음).</li>
+ *     <li>객체 권한: 테이블·뷰·시퀀스·독립 함수·프로시저·패키지·형식({@code DBA_TAB_PRIVS})과 테이블·뷰의 열({@code DBA_COL_PRIVS},
+ *     INSERT·UPDATE·REFERENCES, {@code GRANT UPDATE ("C") ON s.t TO u}). "권한 부여"는 {@code WITH GRANT OPTION}이다. 패키지 안의
+ *     프로시저·함수는 패키지로 권한을 받으므로 따로 다루지 않는다. 객체 권한 REVOKE는 Oracle이 다시 준 권한까지 연쇄로 거두므로
+ *     {@code CASCADE}를 붙이지 않는다(문법에 없음).</li>
+ *     <li>거두기: Oracle에는 {@code REVOKE GRANT OPTION FOR}가 없고, REVOKE에는 열 목록이 없어 열 권한 하나만 거둘 수 없다(REVOKE는 그 권한을
+ *     테이블과 모든 열에서 거둔다, Oracle Security Guide "Revoking Column-Selective Object Privileges"). 그래서 한 객체의 행(객체 자체와 그 열들)을
+ *     묶어({@link #diffObjects}), 권한 부여만 끄거나 어느 한 곳에서라도 거두는 권한은 그 객체에서 한 번 {@code REVOKE}하고, 남아야 하는 곳(테이블과
+ *     다른 열)에 다시 {@code GRANT}한다. 개체의 사용 권한 창은 한 행(테이블 또는 열 하나)만 편집하므로, 같은 테이블의 테이블 권한·다른 열 권한을 함께
+ *     읽어 두었다가({@link #loadObjectPermissions}) 다시 줄 몫을 계산한다.</li>
  *     <li>지우기: {@code DROP USER}(CASCADE 없음 — 모델의 스키마 관리자와 달리 객체가 있으면 서버가 거부하고 오류를 보인다. 객체까지 지우려면
  *     스크립트를 쿼리 창으로 열어 CASCADE를 붙인다), {@code DROP ROLE}.</li>
  *     <li>새 이름: Oracle 규칙처럼 따옴표 없는 식별자로 쓸 수 있는 이름은 대문자로 바꾼다({@code chr_user} → {@code CHR_USER}). 그 밖의 이름은
  *     따옴표로 감싸 그대로 쓴다.</li>
  *     <li>읽기는 DBA 뷰({@code DBA_USERS}, {@code DBA_ROLES}, {@code DBA_ROLE_PRIVS}, {@code DBA_SYS_PRIVS}, {@code DBA_TAB_PRIVS},
- *     {@code DBA_OBJECTS})다. 사용자 관리는 DBA 작업이고, 못 읽으면 서버 오류가 그대로 보인다. ORACLE LICENSE GUARD: 모두 팩이 필요 없는 뷰다.</li>
+ *     {@code DBA_COL_PRIVS}, {@code DBA_OBJECTS}, {@code DBA_TAB_COLUMNS})다. 사용자 관리는 DBA 작업이고, 못 읽으면 서버 오류가 그대로 보인다. ORACLE LICENSE GUARD: 모두 팩이 필요 없는 뷰다.</li>
  *     <li>목록에서 Oracle이 관리하는 사용자·역할({@code ORACLE_MAINTAINED = 'Y'}, 12c+)은 권한 받을 대상과 객체 목록에서 뺀다. 역할 소속 목록에는 둔다.</li>
  * </ul>
- * 패키지·형식·디렉터리 같은 그 밖의 객체 권한과 열 단위 권한({@code DBA_COL_PRIVS}), 23ai의 스키마 권한은 다루지 않는다(표에 나오지 않고 바꾸지도 않는다).
+ * 디렉터리 같은 그 밖의 객체 권한과 23ai의 스키마 권한은 다루지 않는다(표에 나오지 않고 바꾸지도 않는다).
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: Oracle 사용자·역할·권한 (docs/chromite/swing-security.md "Oracle")
+ * - 2026-12-15 패키지·형식·열 권한, 한 객체의 행을 묶어 거두고 다시 주기({@link #diffObjects}) (앱 변경 362)
  */
 final class OracleSecurityDialect extends SecurityDialect {
 
@@ -72,6 +85,10 @@ final class OracleSecurityDialect extends SecurityDialect {
      */
     private static final Pattern UNQUOTED_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_$#]*"); //$NON-NLS-1$
     private static final String STATE_YES = "YES"; //$NON-NLS-1$
+    /**
+     * {@code DBA_OBJECTS.OBJECT_TYPE} values of the objects that have object privileges here ({@link #toKind}).
+     */
+    private static final String OBJECT_TYPES = "('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE', 'PACKAGE', 'TYPE')"; //$NON-NLS-1$
 
     private static final Map<Securable.Kind, List<String>> OBJECT_PRIVILEGES = new EnumMap<>(Securable.Kind.class);
 
@@ -84,6 +101,10 @@ final class OracleSecurityDialect extends SecurityDialect {
         OBJECT_PRIVILEGES.put(Securable.Kind.SEQUENCE, List.of("SELECT", "ALTER")); //$NON-NLS-1$ //$NON-NLS-2$
         OBJECT_PRIVILEGES.put(Securable.Kind.FUNCTION, List.of("EXECUTE", "DEBUG")); //$NON-NLS-1$ //$NON-NLS-2$
         OBJECT_PRIVILEGES.put(Securable.Kind.PROCEDURE, List.of("EXECUTE", "DEBUG")); //$NON-NLS-1$ //$NON-NLS-2$
+        OBJECT_PRIVILEGES.put(Securable.Kind.PACKAGE, List.of("EXECUTE", "DEBUG")); //$NON-NLS-1$ //$NON-NLS-2$
+        OBJECT_PRIVILEGES.put(Securable.Kind.TYPE, List.of("EXECUTE", "DEBUG", "UNDER")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // "You can specify columns only when granting the INSERT, REFERENCES, or UPDATE privilege"
+        OBJECT_PRIVILEGES.put(Securable.Kind.COLUMN, List.of("INSERT", "UPDATE", "REFERENCES")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @NotNull
@@ -98,6 +119,12 @@ final class OracleSecurityDialect extends SecurityDialect {
      */
     @Nullable
     private Securable database;
+    /**
+     * The other privileges by grantee on the table of the object whose permissions dialog is open (the table row and the
+     * other column rows; for a table: its column rows), read with the object permissions: a column REVOKE takes them away too.
+     */
+    @NotNull
+    private Map<String, PermissionGrid<Securable>> tableGrants = Map.of();
 
     OracleSecurityDialect(@NotNull DBSObject context, @NotNull OracleDataSource dataSource) {
         super(context);
@@ -148,11 +175,10 @@ final class OracleSecurityDialect extends SecurityDialect {
         permissions.addRow(databaseRow);
         query(monitor, "SELECT PRIVILEGE, ADMIN_OPTION FROM DBA_SYS_PRIVS WHERE GRANTEE = ?", //$NON-NLS-1$
             resultSet -> permissions.set(databaseRow, resultSet.getString(1), readState(resultSet.getString(2))), name);
-        query(monitor, """
-                SELECT p.OWNER, p.TABLE_NAME, p.PRIVILEGE, p.GRANTABLE,
-                    (SELECT MIN(o.OBJECT_TYPE) FROM DBA_OBJECTS o WHERE o.OWNER = p.OWNER AND o.OBJECT_NAME = p.TABLE_NAME
-                        AND o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE')) AS OBJECT_TYPE
-                FROM DBA_TAB_PRIVS p WHERE p.GRANTEE = ?""", //$NON-NLS-1$
+        query(monitor, "SELECT p.OWNER, p.TABLE_NAME, p.PRIVILEGE, p.GRANTABLE, " + //$NON-NLS-1$
+                "(SELECT MIN(o.OBJECT_TYPE) FROM DBA_OBJECTS o WHERE o.OWNER = p.OWNER AND o.OBJECT_NAME = p.TABLE_NAME " + //$NON-NLS-1$
+                "AND o.OBJECT_TYPE IN " + OBJECT_TYPES + ") AS OBJECT_TYPE " + //$NON-NLS-1$ //$NON-NLS-2$
+                "FROM DBA_TAB_PRIVS p WHERE p.GRANTEE = ?", //$NON-NLS-1$
             resultSet -> {
                 Securable.Kind kind = toKind(resultSet.getString("OBJECT_TYPE")); //$NON-NLS-1$
                 if (kind != null) {
@@ -160,6 +186,9 @@ final class OracleSecurityDialect extends SecurityDialect {
                         resultSet.getString("PRIVILEGE"), readState(resultSet.getString("GRANTABLE"))); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }, name);
+        query(monitor, "SELECT OWNER, TABLE_NAME, COLUMN_NAME, PRIVILEGE, GRANTABLE FROM DBA_COL_PRIVS WHERE GRANTEE = ?", //$NON-NLS-1$
+            resultSet -> permissions.set(newColumn(resultSet.getString(1), resultSet.getString(2), resultSet.getString(3)),
+                resultSet.getString(4), readState(resultSet.getString(5))), name);
         return principal;
     }
 
@@ -216,7 +245,7 @@ final class OracleSecurityDialect extends SecurityDialect {
         List<Securable> securables = new ArrayList<>();
         securables.add(getDatabase());
         query(monitor, "SELECT o.OWNER, o.OBJECT_NAME, o.OBJECT_TYPE FROM DBA_OBJECTS o " + //$NON-NLS-1$
-                "WHERE o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE') AND o.GENERATED = 'N' AND o.SECONDARY = 'N' AND " + //$NON-NLS-1$
+                "WHERE o.OBJECT_TYPE IN " + OBJECT_TYPES + " AND o.GENERATED = 'N' AND o.SECONDARY = 'N' AND " + //$NON-NLS-1$ //$NON-NLS-2$
                 getUserObjectFilter("o.OWNER"), //$NON-NLS-1$
             resultSet -> {
                 Securable.Kind kind = toKind(resultSet.getString(3));
@@ -224,14 +253,39 @@ final class OracleSecurityDialect extends SecurityDialect {
                     securables.add(new Securable(kind, null, resultSet.getString(1), resultSet.getString(2), null));
                 }
             });
+        query(monitor, "SELECT c.OWNER, c.TABLE_NAME, c.COLUMN_NAME FROM DBA_TAB_COLUMNS c WHERE EXISTS (SELECT 1 FROM DBA_OBJECTS o " + //$NON-NLS-1$
+                "WHERE o.OWNER = c.OWNER AND o.OBJECT_NAME = c.TABLE_NAME AND o.OBJECT_TYPE IN ('TABLE', 'VIEW') " + //$NON-NLS-1$
+                "AND o.GENERATED = 'N' AND o.SECONDARY = 'N') AND " + getUserObjectFilter("c.OWNER"), //$NON-NLS-1$ //$NON-NLS-2$
+            resultSet -> securables.add(newColumn(resultSet.getString(1), resultSet.getString(2), resultSet.getString(3))));
         securables.sort(null);
         return securables;
     }
 
     @Nullable
     @Override
+    public Securable toSecurable(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        if (object instanceof OracleTableColumn column && getSecurableKind(column) != null) {
+            OracleTableBase table = column.getTable();
+            return newColumn(table.getSchema().getName(), table.getName(), column.getName());
+        }
+        return super.toSecurable(monitor, object);
+    }
+
+    @Nullable
+    @Override
     protected Securable.Kind getSecurableKind(@NotNull DBSObject object) {
-        // Procedures and functions of a package are granted through the package (not handled here)
+        if (object instanceof OraclePackage) {
+            return Securable.Kind.PACKAGE;
+        }
+        if (object instanceof OracleDataType type) {
+            // Built-in types (NUMBER, ...) belong to no schema
+            return type.getSchema() == null ? null : Securable.Kind.TYPE;
+        }
+        if (object instanceof OracleTableColumn column) {
+            Securable.Kind tableKind = getSecurableKind(column.getTable());
+            return tableKind == Securable.Kind.TABLE || tableKind == Securable.Kind.VIEW ? Securable.Kind.COLUMN : null;
+        }
+        // Procedures and functions of a package are granted through the package
         return object instanceof OracleProcedurePackaged ? null : super.getSecurableKind(object);
     }
 
@@ -239,9 +293,36 @@ final class OracleSecurityDialect extends SecurityDialect {
     @Override
     public PermissionGrid<String> loadObjectPermissions(@NotNull DBRProgressMonitor monitor, @NotNull Securable securable) throws DBException {
         PermissionGrid<String> grid = new PermissionGrid<>();
-        query(monitor, "SELECT GRANTEE, PRIVILEGE, GRANTABLE FROM DBA_TAB_PRIVS WHERE OWNER = ? AND TABLE_NAME = ?", //$NON-NLS-1$
-            resultSet -> grid.set(resultSet.getString(1), resultSet.getString(2), readState(resultSet.getString(3))),
-            CommonUtils.notEmpty(securable.schema()), securable.name());
+        String owner = CommonUtils.notEmpty(securable.schema());
+        Map<String, PermissionGrid<Securable>> related = new LinkedHashMap<>();
+        if (securable.kind() == Securable.Kind.COLUMN) {
+            String column = CommonUtils.notEmpty(securable.signature());
+            query(monitor, "SELECT GRANTEE, COLUMN_NAME, PRIVILEGE, GRANTABLE FROM DBA_COL_PRIVS WHERE OWNER = ? AND TABLE_NAME = ?", //$NON-NLS-1$
+                resultSet -> {
+                    if (column.equals(resultSet.getString(2))) {
+                        grid.set(resultSet.getString(1), resultSet.getString(3), readState(resultSet.getString(4)));
+                    } else {
+                        related.computeIfAbsent(resultSet.getString(1), grantee -> new PermissionGrid<>())
+                            .set(newColumn(owner, securable.name(), resultSet.getString(2)), resultSet.getString(3), readState(resultSet.getString(4)));
+                    }
+                }, owner, securable.name());
+            Securable table = new Securable(Securable.Kind.TABLE, null, owner, securable.name(), null);
+            query(monitor, "SELECT GRANTEE, PRIVILEGE, GRANTABLE FROM DBA_TAB_PRIVS WHERE OWNER = ? AND TABLE_NAME = ?", //$NON-NLS-1$
+                resultSet -> related.computeIfAbsent(resultSet.getString(1), grantee -> new PermissionGrid<>())
+                    .set(table, resultSet.getString(2), readState(resultSet.getString(3))),
+                owner, securable.name());
+        } else {
+            query(monitor, "SELECT GRANTEE, PRIVILEGE, GRANTABLE FROM DBA_TAB_PRIVS WHERE OWNER = ? AND TABLE_NAME = ?", //$NON-NLS-1$
+                resultSet -> grid.set(resultSet.getString(1), resultSet.getString(2), readState(resultSet.getString(3))),
+                owner, securable.name());
+            if (securable.kind() == Securable.Kind.TABLE || securable.kind() == Securable.Kind.VIEW) {
+                query(monitor, "SELECT GRANTEE, COLUMN_NAME, PRIVILEGE, GRANTABLE FROM DBA_COL_PRIVS WHERE OWNER = ? AND TABLE_NAME = ?", //$NON-NLS-1$
+                    resultSet -> related.computeIfAbsent(resultSet.getString(1), grantee -> new PermissionGrid<>())
+                        .set(newColumn(owner, securable.name(), resultSet.getString(2)), resultSet.getString(3), readState(resultSet.getString(4))),
+                    owner, securable.name());
+            }
+        }
+        tableGrants = related;
         return grid;
     }
 
@@ -303,16 +384,33 @@ final class OracleSecurityDialect extends SecurityDialect {
         for (String role : added) {
             statements.add(SecurityStatement.of("GRANT " + quote(role) + " TO " + name)); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        PermissionGrid<Securable> before = original.getPermissions();
-        PermissionGrid<Securable> after = edited.getPermissions();
-        List<Securable> securables = new ArrayList<>(before.getRows());
-        for (Securable securable : after.getRows()) {
-            if (!securables.contains(securable)) {
-                securables.add(securable);
-            }
-        }
-        for (Securable securable : securables) {
-            statements.addAll(diffPermissions(securable, name, before.getStates(securable), after.getStates(securable), null));
+        statements.addAll(diffObjects(name, original.getPermissions(), edited.getPermissions()));
+        return statements;
+    }
+
+    /**
+     * Statements of the permissions dialog of one object; the other privileges on its table read with it
+     * ({@link #tableGrants}) are given again where a REVOKE takes them away.
+     */
+    @NotNull
+    @Override
+    public List<SecurityStatement> generateObjectScript(
+        @NotNull Securable securable,
+        @NotNull PermissionGrid<String> original,
+        @NotNull PermissionGrid<String> edited
+    ) {
+        List<SecurityStatement> statements = new ArrayList<>();
+        Set<String> grantees = new LinkedHashSet<>(original.getRows());
+        grantees.addAll(edited.getRows());
+        for (String grantee : grantees) {
+            PermissionGrid<Securable> related = tableGrants.get(grantee);
+            PermissionGrid<Securable> before = related == null ? new PermissionGrid<>() : related.copy();
+            PermissionGrid<Securable> after = before.copy();
+            before.addRow(securable);
+            after.addRow(securable);
+            original.getStates(grantee).forEach((privilege, state) -> before.set(securable, privilege, state));
+            edited.getStates(grantee).forEach((privilege, state) -> after.set(securable, privilege, state));
+            statements.addAll(diffObjects(formatGrantee(grantee), before, after));
         }
         return statements;
     }
@@ -338,36 +436,92 @@ final class OracleSecurityDialect extends SecurityDialect {
             // System privileges: GRANT <privilege> TO <grantee>
             return ""; //$NON-NLS-1$
         }
+        // A column is granted on its table; the column list goes after the privilege names (diffObjects)
         return securable.schema() == null ? quote(securable.name()) : quote(securable.schema()) + "." + quote(securable.name()); //$NON-NLS-1$
     }
 
     /**
-     * Oracle has no {@code REVOKE GRANT OPTION FOR}: a privilege that keeps only its grant (or admin) option switched
-     * off is revoked and granted again.
+     * GRANT / REVOKE statements that turn the privileges of one grantee from {@code before} into {@code after}.
+     * <p>
+     * Oracle has no {@code REVOKE GRANT OPTION FOR}, and its REVOKE has no column list: it takes a privilege away from the
+     * object and from all columns of a table at once. So the rows with the same target (an object and its columns) are
+     * handled together: a privilege that is revoked anywhere there, or keeps only its grant (or admin) option switched
+     * off, is revoked once from the object and granted again wherever it stays.
      */
     @NotNull
-    @Override
-    protected List<SecurityStatement> diffPermissions(
-        @NotNull Securable securable,
+    private List<SecurityStatement> diffObjects(
         @NotNull String grantee,
-        @NotNull Map<String, PermissionGrid.State> before,
-        @NotNull Map<String, PermissionGrid.State> after,
-        @Nullable String database
+        @NotNull PermissionGrid<Securable> before,
+        @NotNull PermissionGrid<Securable> after
     ) {
-        Map<String, PermissionGrid.State> adjusted = new LinkedHashMap<>(before);
-        List<String> regranted = new ArrayList<>();
-        for (Map.Entry<String, PermissionGrid.State> entry : before.entrySet()) {
-            if (entry.getValue() == PermissionGrid.State.GRANT_WITH && after.get(entry.getKey()) == PermissionGrid.State.GRANT) {
-                regranted.add(entry.getKey());
-                adjusted.remove(entry.getKey());
-            }
+        Map<String, List<Securable>> targets = new LinkedHashMap<>();
+        Set<Securable> rows = new LinkedHashSet<>(before.getRows());
+        rows.addAll(after.getRows());
+        for (Securable row : rows) {
+            targets.computeIfAbsent(formatTarget(row), target -> new ArrayList<>()).add(row);
         }
         List<SecurityStatement> statements = new ArrayList<>();
-        if (!regranted.isEmpty()) {
-            statements.add(SecurityStatement.of(revokeSql(formatTarget(securable), regranted, grantee, false)));
+        for (Map.Entry<String, List<Securable>> entry : targets.entrySet()) {
+            String target = entry.getKey();
+            Set<String> revoked = new LinkedHashSet<>();
+            for (Securable row : entry.getValue()) {
+                Map<String, PermissionGrid.State> now = after.getStates(row);
+                before.getStates(row).forEach((privilege, state) -> {
+                    PermissionGrid.State newState = now.getOrDefault(privilege, PermissionGrid.State.NONE);
+                    if (newState == PermissionGrid.State.NONE || state == PermissionGrid.State.GRANT_WITH && newState == PermissionGrid.State.GRANT) {
+                        revoked.add(privilege);
+                    }
+                });
+            }
+            if (!revoked.isEmpty()) {
+                statements.add(SecurityStatement.of(revokeSql(target, new ArrayList<>(revoked), grantee, false)));
+            }
+            // What is new, and what the REVOKE took away and stays; object and column grants in separate statements
+            List<String> grant = new ArrayList<>();
+            List<String> grantWith = new ArrayList<>();
+            Map<String, List<String>> columnGrant = new LinkedHashMap<>();
+            Map<String, List<String>> columnGrantWith = new LinkedHashMap<>();
+            for (Securable row : entry.getValue()) {
+                Map<String, PermissionGrid.State> was = before.getStates(row);
+                after.getStates(row).forEach((privilege, state) -> {
+                    PermissionGrid.State oldState = revoked.contains(privilege) ? PermissionGrid.State.NONE
+                        : was.getOrDefault(privilege, PermissionGrid.State.NONE);
+                    if (state == oldState) {
+                        return;
+                    }
+                    boolean with = state == PermissionGrid.State.GRANT_WITH;
+                    if (row.kind() == Securable.Kind.COLUMN) {
+                        (with ? columnGrantWith : columnGrant).computeIfAbsent(privilege, key -> new ArrayList<>())
+                            .add(quote(CommonUtils.notEmpty(row.signature())));
+                    } else {
+                        (with ? grantWith : grant).add(privilege);
+                    }
+                });
+            }
+            if (!grant.isEmpty()) {
+                statements.add(SecurityStatement.of(grantSql(target, grant, grantee, false)));
+            }
+            if (!grantWith.isEmpty()) {
+                statements.add(SecurityStatement.of(grantSql(target, grantWith, grantee, true)));
+            }
+            if (!columnGrant.isEmpty()) {
+                statements.add(SecurityStatement.of(grantSql(target, withColumns(columnGrant), grantee, false)));
+            }
+            if (!columnGrantWith.isEmpty()) {
+                statements.add(SecurityStatement.of(grantSql(target, withColumns(columnGrantWith), grantee, true)));
+            }
         }
-        statements.addAll(super.diffPermissions(securable, grantee, adjusted, after, database));
         return statements;
+    }
+
+    /**
+     * Column privileges as GRANT writes them: {@code UPDATE ("A", "B")}.
+     */
+    @NotNull
+    private static List<String> withColumns(@NotNull Map<String, List<String>> columns) {
+        List<String> privileges = new ArrayList<>();
+        columns.forEach((privilege, names) -> privileges.add(privilege + " (" + String.join(", ", names) + ")")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return privileges;
     }
 
     @NotNull
@@ -453,8 +607,15 @@ final class OracleSecurityDialect extends SecurityDialect {
             case "SEQUENCE" -> Securable.Kind.SEQUENCE; //$NON-NLS-1$
             case "FUNCTION" -> Securable.Kind.FUNCTION; //$NON-NLS-1$
             case "PROCEDURE" -> Securable.Kind.PROCEDURE; //$NON-NLS-1$
+            case "PACKAGE" -> Securable.Kind.PACKAGE; //$NON-NLS-1$
+            case "TYPE" -> Securable.Kind.TYPE; //$NON-NLS-1$
             default -> null;
         };
+    }
+
+    @NotNull
+    private static Securable newColumn(@NotNull String owner, @NotNull String table, @NotNull String column) {
+        return new Securable(Securable.Kind.COLUMN, null, owner, table, column);
     }
 
     @NotNull

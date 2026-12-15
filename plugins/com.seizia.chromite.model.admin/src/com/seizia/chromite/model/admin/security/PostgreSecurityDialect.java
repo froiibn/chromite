@@ -81,6 +81,7 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-security.md)
  * - 2026-11-08 열 권한, 기본 권한(ALTER DEFAULT PRIVILEGES) (docs/chromite/swing-security.md "열 권한과 기본 권한")
+ * - 2026-12-15 Oracle 전용 종류(PACKAGE, TYPE)는 이 방언이 만들지 않으므로 대상 글을 만들지 않는다 (앱 변경 362)
  */
 final class PostgreSecurityDialect extends SecurityDialect {
 
@@ -444,6 +445,7 @@ final class PostgreSecurityDialect extends SecurityDialect {
             case DEFAULT_FUNCTIONS -> "FUNCTIONS"; //$NON-NLS-1$
             case DEFAULT_TYPES -> "TYPES"; //$NON-NLS-1$
             case DEFAULT_SCHEMAS -> "SCHEMAS"; //$NON-NLS-1$
+            case PACKAGE, TYPE -> throw new IllegalArgumentException("Not a PostgreSQL securable: " + securable.kind()); //$NON-NLS-1$
         };
     }
 
