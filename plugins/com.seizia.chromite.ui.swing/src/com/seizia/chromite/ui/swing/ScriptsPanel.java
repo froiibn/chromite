@@ -66,8 +66,11 @@ import java.util.stream.Stream;
  *     (Query Library와 같은 방식). 이 창의 명령과 메인 창의 저장 뒤에 다시 읽고, Refresh(도구 막대, 트리에 초점이 있을 때 F5)도 된다.
  *     파일 시스템 감시는 하지 않는다(탐색기에서 바꾼 것은 Refresh로 읽는다).</li>
  *     <li>명령: Enter·더블클릭·Open(쿼리 창에서 열기, 이미 열려 있으면 그 탭), New Folder, Rename(F2), Delete(Delete 키, 확인의 기본 단추는 취소,
- *     시스템 휴지통이 있으면 휴지통으로), Link to Connection…, Remove Connection Link, Refresh.
+ *     시스템 휴지통이 있으면 휴지통으로), Link to Connection…, Remove Connection Link, Open Containing Folder, Refresh.
  *     이름 규칙과 같은 이름 피하기는 Query Library와 같다({@link QueryLibraryFile#toFileName}, {@link QueryLibrary#uniquePath}).</li>
+ *     <li>Open Containing Folder(SWT의 Show in Explorer): 플랫폼 UI의 {@code showInSystemExplorer}에 맡긴다. 데이터 내보내기 끝의 "파일 탐색기에
+ *     표시"와 같은 한 가지 방식이고, Windows·macOS에서는 파일 관리자가 고른 스크립트·폴더를 그 상위 폴더에서 표시한다. 이름은 문서 탭 메뉴에서
+ *     파일의 폴더를 여는 항목과 같다.</li>
  *     <li>열린 쿼리 창: 이름을 바꾼 스크립트(바꾼 폴더 안의 스크립트)를 연 창은 새 경로로 따라간다({@link SqlEditorPanel#fileMoved}).
  *     열린 스크립트(또는 그것이 든 폴더)는 지우지 않고 먼저 창을 닫으라고 알린다(고치던 글이 파일 없이 남지 않게).</li>
  *     <li>연결 묶기({@link ScriptFiles}): 스크립트를 열 때 쓸 연결이다. 이름 뒤 보조 글자로 연결 이름을 보인다. 묶기를 바꿔도 이미 열린
@@ -81,6 +84,7 @@ import java.util.stream.Stream;
  * - 2026-11-12 주석만: 창의 서버는 연결 변경 명령으로만 바뀜(앱 변경 #73) (docs/chromite/swing-frontend.md "쿼리 창의 연결 변경")
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-17 오른쪽 클릭 메뉴: Rename·Delete는 루트가 아닌 폴더·스크립트에서만 보임({@link ContextMenus}, 앱 변경 #141, docs/chromite/context-menus.md)
+ * - 2026-12-15 오른쪽 클릭 메뉴에 Open Containing Folder(스크립트·폴더를 파일 관리자에서 표시, 앱 변경 366, docs/chromite/swing-scripts-explorer.md)
  */
 final class ScriptsPanel extends JPanel {
 
@@ -151,6 +155,7 @@ final class ScriptsPanel extends JPanel {
     private final Action deleteAction;
     private final Action linkAction;
     private final Action unlinkAction;
+    private final Action openFolderAction;
     private final Action refreshAction;
     // EDT only
     @Nullable
@@ -167,6 +172,7 @@ final class ScriptsPanel extends JPanel {
         deleteAction = createAction(ScriptsMessages.scripts_delete, ScriptsMessages.scripts_delete_tip, this::deleteSelected);
         linkAction = createAction(ScriptsMessages.scripts_link, ScriptsMessages.scripts_link_tip, this::linkSelected);
         unlinkAction = createAction(ScriptsMessages.scripts_unlink, ScriptsMessages.scripts_unlink_tip, this::unlinkSelected);
+        openFolderAction = createAction(ScriptsMessages.scripts_open_folder, ScriptsMessages.scripts_open_folder_tip, this::openFolderOfSelected);
         refreshAction = createAction(ScriptsMessages.scripts_refresh, ScriptsMessages.scripts_refresh_tip, this::reload);
 
         tree.setRootVisible(false);
@@ -431,6 +437,9 @@ final class ScriptsPanel extends JPanel {
         ContextMenus.set(deleteAction, entry != null && !entry.root, true);
         linkAction.setEnabled(script);
         unlinkAction.setEnabled(script && entry.link.dataSourceId() != null);
+        // As in the document tab menu: the desktop's file manager is a kind of platform; the script folder is created on first use
+        ContextMenus.set(openFolderAction, entry != null && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN),
+            entry != null && !entry.missing);
     }
 
     private void maybeShowMenu(@NotNull MouseEvent e) {
@@ -459,6 +468,7 @@ final class ScriptsPanel extends JPanel {
         menu.add(renameAction);
         menu.add(deleteAction);
         menu.addSeparator();
+        menu.add(openFolderAction);
         menu.add(refreshAction);
         ContextMenus.tidy(menu);
         menu.show(tree, e.getX(), e.getY());
@@ -595,6 +605,13 @@ final class ScriptsPanel extends JPanel {
         }
         ScriptFiles.setLink(entry.path, null);
         reload(entry.path);
+    }
+
+    private void openFolderOfSelected() {
+        Entry entry = getSelectedEntry();
+        if (entry != null && !entry.missing) {
+            DBWorkbench.getPlatformUI().showInSystemExplorer(entry.path.toAbsolutePath().normalize().toString());
+        }
     }
 
     @Nullable

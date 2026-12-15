@@ -28,14 +28,27 @@ Swing에 SSMS의 Solution Explorer와 같은 자리의 **Scripts** 도구 창을
   | Delete | Delete, 메뉴 | 확인(기본 단추 취소) 뒤 시스템 휴지통으로(없으면 바로 삭제). 쿼리 창에 열린 스크립트(가 든 폴더)는 지우지 않고 창을 먼저 닫으라고 알림 |
   | Link to Connection… | 도구 막대, 메뉴 | 연결을 골라 묶는다(지금 묶은 연결이 미리 골라져 있음) |
   | Remove Connection Link | 메뉴 | 묶기를 푼다 |
+  | Open Containing Folder | 메뉴(Refresh 앞) | 고른 스크립트·폴더를 운영체제의 파일 관리자에서 보인다(아래 "파일 관리자에서 보기") |
   | Refresh | F5(트리에 초점), 도구 막대, 메뉴 | 폴더를 다시 읽는다 |
 
 - 오른쪽 클릭 메뉴는 누른 것에 해당하는 명령만 보인다: 스크립트 폴더(루트)와 빈 곳에는 Rename·Delete가 없다(2026-11-17, 앱 변경 #141,
   [context-menus.md](context-menus.md) "작은 메뉴 5곳"). 키(F2, Delete)는 전처럼 그곳에서 아무 일도 하지 않는다.
+  빈 곳에는 Open Containing Folder도 없고, 스크립트 폴더가 아직 없으면(루트의 "not created yet") 그 항목은 꺼진다.
 - 연결 묶기의 효과: Scripts 창, File > Open File, Recent Files 어디서 열어도 묶은 연결로 연다. 묶지 않았거나 묶은 연결이 없으면 예전처럼
   Object Explorer에서 고른 연결 → 활성 쿼리 창의 연결 → 연결 없음 순서다.
 - 저장: 쿼리 창을 스크립트 폴더 안에 저장(Save, Save As, Save All)하면 Scripts 창이 다시 읽고, 그 파일에 묶은 연결이 없으면 쿼리 창의 연결에 묶는다.
 - 이름을 바꾸면 그 스크립트(바꾼 폴더 안의 스크립트)를 연 쿼리 창이 새 경로로 따라간다(창 제목, 이후 저장 위치). 고치던 내용과 고침 표시는 그대로다.
+
+### 파일 관리자에서 보기
+
+- 오른쪽 클릭 > **Open Containing Folder**(한국어 "상위 폴더 열기"). SWT Project Explorer의 Show in Explorer(`NavigatorHandlerShowInExplorer`)에 해당한다.
+- 플랫폼 UI의 `showInSystemExplorer`(`SwingPlatformUI`)에 고른 항목의 절대 경로를 넘긴다. 이 메서드는 SWT `ShellUtils.showInSystemExplorer`를 옮긴 것이고
+  데이터 내보내기 끝의 "파일 탐색기에 표시"도 같은 메서드를 쓴다. 운영체제마다 다르게 연다:
+  - Windows: `explorer.exe /select,<경로>` — 상위 폴더를 열고 그 스크립트·폴더를 고른 채로 보인다.
+  - macOS: `open -R <경로>` — Finder에서 같은 모양으로 보인다.
+  - 그 밖(Linux 등): 데스크톱 연동(`Desktop.open`)으로 폴더면 그 폴더, 스크립트면 상위 폴더를 연다(항목을 고르지는 않는다).
+- 항목은 데스크톱 연동이 폴더를 열 수 있을 때만 보인다(문서 탭의 같은 이름 항목, Query Library의 Open Folder와 같은 조건).
+- 예약 실행처럼 아무도 보지 않는 실행에서는 열지 않고 작업 로그에 남긴다(`UnattendedRuns.skip`, 메서드 그대로).
 
 ### 연결별 최근 스크립트
 
@@ -81,6 +94,9 @@ Swing에 SSMS의 Solution Explorer와 같은 자리의 **Scripts** 도구 창을
   트랜잭션을 물어야 한다(트랜잭션 안전 규칙). 묶기는 다음에 열 때 적용한다. 2026-11-12부터 열린 창의 연결은 그 창의 연결 변경 명령으로만 바뀌고(묶기는 바꾸지 않는다), 묶기를 바꿔서 바뀌지는 않는다([swing-frontend.md](swing-frontend.md) "쿼리 창의 연결 변경").
 - **저장할 때는 묶기가 없을 때만 묶는다.** SWT는 편집기의 연결이 바뀔 때마다 묶기를 덮어썼다. Swing은 사용자가 고른 묶기를, 다른 연결로 열어 둔
   창의 저장이 몰래 바꾸지 않게 했다. 새로 저장한 스크립트는 그 창의 연결에 묶여 다음에도 같은 연결로 열린다.
+- **파일 관리자는 한 가지 방식으로 연다.** 새로 구현하지 않고 SWT의 Show in Explorer를 옮긴 플랫폼 UI 메서드를 쓴다. 그래서 Windows·macOS에서
+  폴더만 여는 것이 아니라 고른 스크립트·폴더를 표시한다. 이름은 이 동작을 그대로 말하고 앱에 이미 있는 문서 탭 메뉴의 "Open Containing Folder"를 따랐다.
+  "Show in Explorer"는 이 앱에서 Object Explorer로 읽히고("Show in Object Explorer"가 따로 있다), Query Library의 "Open Folder"는 폴더 자체를 연다.
 - **도구 막대 단추는 두지 않았다(주 도구 막대).** 도구 창 켜고 끄기는 View 메뉴와 Ctrl+Alt+L이다. 주 도구 막대의 도구 창 단추 줄에 아이콘을 더하려면
   새 아이콘이 필요해 이번 범위에서 뺐다.
 
@@ -88,7 +104,7 @@ Swing에 SSMS의 Solution Explorer와 같은 자리의 **Scripts** 도구 창을
 
 - SWT 보기를 옮기지 않고 Swing 도구 창으로 새로 썼다. 자원 처리기(`DBPResourceHandler`)와 Eclipse 자원 트리를 쓰지 않는다.
 - 없는 것(SWT에는 있었음): 프로젝트 관리(여러 프로젝트, 활성 프로젝트 바꾸기, C-21), 새 스크립트 파일 만들기(새 쿼리 창을 스크립트 폴더에 저장하면 된다),
-  끌어다 옮기기, 파일·폴더 링크, 파일 시스템 탐색기, 시스템 탐색기에서 보기, Object Explorer의 연결 아래 Scripts 폴더 노드(목록은 Recent Scripts 메뉴),
+  끌어다 옮기기, 파일·폴더 링크, 파일 시스템 탐색기, Object Explorer의 연결 아래 Scripts 폴더 노드(목록은 Recent Scripts 메뉴),
   북마크, 스크립트 폴더 밖 파일의 연결 기억(SWT `DBPExternalFileManager`), 묶을 때 기본 DB/스키마 기억(`default-catalog`, `default-schema`, 읽지도 쓰지도 않는다.
   SWT가 쓴 값은 그대로 둔다), 여러 개 선택.
 
@@ -123,3 +139,5 @@ Swing에 SSMS의 Solution Explorer와 같은 자리의 **Scripts** 도구 창을
 - 2026-11-08 기본 자리를 새 기본 배치(앱 변경 #12)에 맞춤: Properties 위 대신 Query Library 탭 → Properties 탭 → Chromite Agent 위 → 오른쪽 가장자리(`chromite/ui-layout`).
 - 2026-11-12 열린 창의 연결은 그 창의 연결 변경 명령으로만 바뀜(앱 변경 #73, `chromite/change-connection`)
 - 2026-11-17 루트와 빈 곳의 오른쪽 클릭 메뉴에서 Rename·Delete를 숨김(앱 변경 #141, `chromite/small-menus-applicable`)
+- 2026-12-15 오른쪽 클릭 메뉴에 Open Containing Folder(스크립트·폴더를 파일 관리자에서 보기, SWT 대조 C-22·A-C13, 앱 변경 366,
+  `chromite/port-scripts-show-in-explorer`)

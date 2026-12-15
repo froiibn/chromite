@@ -367,6 +367,7 @@ SELECT 아닌 결과(SHOW, EXEC 프로시저, `sp_who`), 두 문장의 두 결�
 | Scripts | Open, Link to Connection…, Remove Connection Link | `ScriptsPanel.java:426·430·431`(스크립트에만 붙음) | 그대로 | 묶기 있음(Remove) |
 | Scripts | New Folder | :427 프로젝트 있음 | 늘 | 프로젝트 있음 |
 | Scripts | Rename, Delete | :428·429 루트 아님 | 루트가 아닌 폴더·스크립트 | – |
+| Scripts | Open Containing Folder(2026-12-15, 앱 변경 366) | – | 폴더·스크립트(빈 곳 아님) + Desktop이 폴더를 열 수 있음 | 폴더가 있음(아직 없는 스크립트 폴더 아님) |
 | Scripts | Refresh | 늘 | 늘 | – |
 | Query Library | Run, Run on…, Edit, History…, Save As .sql… | `QueryLibraryPanel.java:618–629`(쿼리에만 붙음) | 그대로 | – |
 | Query Library | Schedule…, Duplicate | :621·625 | 쿼리(붙는 곳 그대로) | 쓸 수 있는 루트(Schedule은 일정이 있으면 켜짐) |
@@ -462,5 +463,7 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
 - 2026-12-01 문서 탭: 쿼리 창 탭에 "우측 표시"(새 창으로 이동 앞), 다른 탭에서는 숨음. 오른쪽 칸의 탭 메뉴는 같은 메뉴에서 "우측 표시 해제"·새 창으로 이동,
   모든 탭·다른 탭 닫기, 닫은 탭 다시 열기를 두고 고정·탭 배치 항목은 뺌(앱 변경 #200, `chromite/query-split-right`,
   [swing-frontend.md](swing-frontend.md) "쿼리 창을 오른쪽에 나란히").
+- 2026-12-15 Scripts: 폴더·스크립트 메뉴에 Open Containing Folder(Refresh 앞, 빈 곳에서는 숨음, 아직 없는 스크립트 폴더에서는 꺼짐. 앱 변경 366,
+  [swing-scripts-explorer.md](swing-scripts-explorer.md) "파일 관리자에서 보기").
 - 2026-12-04 Object Details 목록 탭에 개체 탐색기와 같은 오른쪽 클릭 메뉴(행, 빈 곳은 그 탭의 폴더)(앱 변경 #249, `chromite/object-details-ddl-menu`).
 - 2026-12-15 Query Manager에 Remove from List(Delete), Clear 앞(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](swing-query-manager.md) "정렬과 목록에서 빼기").
