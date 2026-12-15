@@ -89,6 +89,9 @@ import java.util.*;
  * - 2026-12-02 {@link #hasModifyPermission}: 읽기 전용 연결은 데이터 가져오기 권한도 없음. 가져오기(데이터 가져오기, 데이터베이스 복사, 저장된
  *   가져오기 작업)가 그 권한만 보아 SQL Server처럼 드라이버가 읽기 전용을 막지 않는 연결에 행을 쓰고 커밋했다(앱 변경 213, 사용자 결정,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 변경 문 거절")
+ * - 2026-12-15 {@link #setConnectCredentials}: 연결 대화상자에서 입력했지만 저장하지 않은 로그인을 다음 연결 한 번에 넘김. 연결이 묻지 않고
+ *   실행용 사본({@code resolvedConnectionInfo})에만 쓰고, 그 연결이 끝나면 버림. 입력한 비밀번호를 연결이 다시 묻던 것(앱 변경 404,
+ *   docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  */
 public class DataSourceDescriptor
     implements
@@ -186,6 +189,13 @@ public class DataSourceDescriptor
 
     private transient DBWNetworkHandler proxyHandler;
     private transient DBWTunnel tunnelHandler;
+    /**
+     * The login typed for the next connect only (a connection dialog whose password is not saved): taken by
+     * {@link #connect0} into {@link #resolvedConnectionInfo} instead of the prompt, dropped when that connect ends.
+     * Not copied by the copy constructor or {@link #copyFrom}, not compared, not serialized, no getter.
+     */
+    @Nullable
+    private transient volatile DBPAuthInfo connectCredentials;
 
     // secrets resolved from secret controller
     private volatile boolean secretsResolved = false;
@@ -453,6 +463,15 @@ public class DataSourceDescriptor
     @Override
     public void setSavePassword(boolean savePassword) {
         this.savePassword = savePassword;
+    }
+
+    /**
+     * Hands the login the user typed but chose not to save to the next {@link #connect}, which uses it instead of asking
+     * when the password is not saved, and drops it when it ends (whatever the outcome). The caller clears it with
+     * {@code null} when that connect does not run.
+     */
+    public void setConnectCredentials(@Nullable DBPAuthInfo credentials) {
+        this.connectCredentials = credentials;
     }
 
     public boolean isCredentialsSaved() throws DBException {
@@ -1074,10 +1093,12 @@ public class DataSourceDescriptor
     public boolean connect(@NotNull DBRProgressMonitor monitor, boolean initialize, boolean reflect) throws DBException {
         if (connecting) {
             log.debug("Can't connect - connect/disconnect is in progress");
+            connectCredentials = null;
             return false;
         }
         if (this.isConnected()) {
             log.debug("Can't connect - already connected");
+            connectCredentials = null;
             return false;
         }
 
@@ -1107,6 +1128,8 @@ public class DataSourceDescriptor
             return succeeded;
         }
         finally {
+            // The typed login was for this connect only: a later connect without it asks again
+            connectCredentials = null;
             connecting = false;
 
             if (!detachedProcess) {
@@ -1183,8 +1206,18 @@ public class DataSourceDescriptor
                 } else {
                     // 3. Use legacy password provider
                     if (!isSavePassword() && !getDriver().isAnonymousAccess()) {
-                        // Ask for password
-                        authProvidedFromCredProvider = askForPassword(this, null, DBWTunnel.AuthCredentials.CREDENTIALS);
+                        DBPAuthInfo typedCredentials = connectCredentials;
+                        if (typedCredentials != null) {
+                            // Typed for this connect: kept where a password typed into the prompt goes (the runtime
+                            // copy, never saved), so it lives until disconnect like that one
+                            if (typedCredentials.getUserName() != null) {
+                                resolvedConnectionInfo.setUserName(typedCredentials.getUserName());
+                            }
+                            resolvedConnectionInfo.setUserPassword(typedCredentials.getUserPassword());
+                        } else {
+                            // Ask for password
+                            authProvidedFromCredProvider = askForPassword(this, null, DBWTunnel.AuthCredentials.CREDENTIALS);
+                        }
                     }
                 }
                 if (!authProvidedFromCredProvider) {

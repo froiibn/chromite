@@ -52,6 +52,8 @@ import com.seizia.chromite.runtime.jobs.ConnectJob;
  * - 2026-11-07 연결 오류 대화상자 제목을 모델 Job 이름("Connect to '…'") 대신 지역화된 문구로 바꿈 (docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-08 드라이버 클래스를 찾지 못한 연결 오류는 드라이버 편집을 권하는 대화상자({@link DatabaseErrorDialogs#showConnectError})
  *   (docs/chromite/connection-lifecycle.md "연결 끊김·드라이버 오류 대화상자")
+ * - 2026-12-15 오류 표시를 {@link #showConnectError}로 뺌: 결과를 받는 호출(입력한 로그인을 넘긴 연결)도 같은 오류 창을 보임
+ *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  */
 public class SwingConnectionService implements DBServiceConnections {
 
@@ -113,14 +115,24 @@ public class SwingConnectionService implements DBServiceConnections {
         IStatus result = status != null ? status : Status.CANCEL_STATUS;
         if (onFinish != null) {
             onFinish.onTaskFinished(result);
-        } else if (!result.isOK() && result.getSeverity() != IStatus.CANCEL && container != null) {
-            // Localized title instead of the model job name ("Connect to '...'")
-            String message = NLS.bind(ConnectionMessages.commands_connect_error, container.getName());
-            // A missing driver class or license: the dialog that offers to edit the driver (the status no longer has the
-            // connect exception that names the data source, so the connection is passed here)
-            if (!DatabaseErrorDialogs.showConnectError(container, ConnectionMessages.commands_connect_title, message, result)) {
-                DBWorkbench.getPlatformUI().showError(ConnectionMessages.commands_connect_title, message, result);
-            }
+        } else if (container != null) {
+            showConnectError(container, result);
+        }
+    }
+
+    /**
+     * Shows a failed connect's error (nothing for success or cancel); also for a caller that listens to the result.
+     */
+    static void showConnectError(@NotNull DBPDataSourceContainer container, @Nullable IStatus status) {
+        if (status == null || status.isOK() || status.getSeverity() == IStatus.CANCEL) {
+            return;
+        }
+        // Localized title instead of the model job name ("Connect to '...'")
+        String message = NLS.bind(ConnectionMessages.commands_connect_error, container.getName());
+        // A missing driver class or license: the dialog that offers to edit the driver (the status no longer has the
+        // connect exception that names the data source, so the connection is passed here)
+        if (!DatabaseErrorDialogs.showConnectError(container, ConnectionMessages.commands_connect_title, message, status)) {
+            DBWorkbench.getPlatformUI().showError(ConnectionMessages.commands_connect_title, message, status);
         }
     }
 }

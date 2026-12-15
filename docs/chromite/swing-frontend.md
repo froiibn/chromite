@@ -1741,6 +1741,31 @@ Swing 제품에는 그 번들이 없다. 그래서 범용 칸(Login, Password)�
 - **Help**: 열 사용자 도움말 문서가 아직 없어 두지 않았다(지시대로).
 - 드라이버 파일이 없거나 오프라인 모드: D단계의 흐름 그대로다(Test·Connect·Driver Properties 읽기 때 `SwingDriversService`가 내려받기를 묻고, 오프라인이면 모델 오류).
 
+### 저장하지 않은 비밀번호로 연결
+
+- **문제:** Remember password를 끄고 Password 칸에 비밀번호를 입력하면, 폼이 그 비밀번호를 연결 설정에 쓰지 않는다(`ConnectionSettingsPanel.saveSettings`,
+  저장하지 않기 위해서). 모델은 비밀번호를 저장하지 않은 연결이면 연결할 때마다 묻는다(`DataSourceDescriptor.connect0`, 오래된 비밀번호 제공자 분기).
+  그래서 Connect가 방금 입력한 비밀번호를 빈 칸으로 다시 물었다. SWT는 비밀번호 저장을 끄면 Password 칸을 꺼서 이 충돌이 없었다.
+- **흐름:** 새 연결의 Connect와, 편집 Save 뒤 사용자가 받아들인 다시 연결은 입력했지만 저장하지 않은 로그인(`ConnectionSettingsPanel.getUnsavedCredentials`:
+  인증 방식에 Password가 있고, Remember password가 꺼져 있고, 비밀번호를 입력했을 때만)을 그 연결 한 번에 넘긴다
+  (`ConnectionCommands.connect(연결, 로그인)`, `reconnect(연결, 로그인)` → `DataSourceDescriptor.setConnectCredentials`).
+  모델의 연결은 물어야 할 자리에서 묻지 않고 그 로그인을 실행용 사본(`resolvedConnectionInfo`)에 쓴다(`DataSourceDescriptor.java:1209`). 프롬프트에 입력한 비밀번호가 가는 바로 그 자리다.
+  같은 연결 경로를 쓰는 인증 방식이 모두 해당한다(Username/password, SQL Server Authentication 등 사용자·비밀번호 칸이 있는 방식).
+- **넘긴 값의 수명:** 디스크립터의 transient 필드(`DataSourceDescriptor.connectCredentials`)에만 있다. 연결 설정(`DBPConnectionConfiguration`)과
+  그 실행 시 속성(사본끼리 공유됨)에는 넣지 않는다. 복사 생성자·`copyFrom`이 옮기지 않고, `equalSettings`가 비교하지 않고, 읽는 메서드가 없어
+  저장(`DataSourceSerializerModern`, 보안 저장소·비밀 정보 저장, 연결 내보내기)과 Agent 도구가 닿지 않는다. 그 연결이 끝나면 결과와 관계없이 버린다
+  (`DataSourceDescriptor.connect`의 `finally`(`DataSourceDescriptor.java:1132`)와, 이미 연결 중이거나 연결된 경우의 이른 반환). 연결이 돌지 않은 경우(이미 연결 중인 Job이 있음)는
+  연결 서비스가 결과를 알릴 때 `ConnectionCommands`가 지운다. 편집 뒤 다시 연결에서 사용자가 열린 트랜잭션 질문을 취소하면 로그인은 다시 연결 작업의
+  클로저에만 있다가 함께 사라진다.
+- **비밀번호의 수명:** 실행용 사본에 들어간 비밀번호는 오늘 프롬프트로 입력한 비밀번호와 같다. 그 연결이 끊길 때(`DataSourceDescriptor.disconnect`의
+  `finally`에서 `resolvedConnectionInfo = null`, `DataSourceDescriptor.java:1651`) 버려지고, 연결이 실패하면 다음 연결 시도가 새 사본을 만들 때 버려진다(`connect0`의 사본 만들기, `DataSourceDescriptor.java:1176`).
+  그동안 같은 연결의 두 번째 세션(쿼리 창마다 별도 연결)과 다시 연결(무효화)이 그 사본으로 연결하므로 묻지 않는다. 디스크, 로그, 보안 저장소에는 쓰지 않는다.
+- **그대로인 것:** 연결을 끊은 뒤 다시 연결하거나 Object Explorer에서 나중에 연결하면 묻는다(비밀번호를 저장하지 않았으므로). Remember password를 켜면 전과 같다.
+  Password 칸을 비워 두면 Connect가 묻는다. 비밀번호가 틀리면 전과 같은 연결 오류가 나고, 넘긴 값은 이미 버려져 다음 시도는 묻는다. Test Connection은 원래처럼
+  폼의 비밀번호를 쓰는 임시 연결이다. 편집 Save만으로는 연결하지 않으므로 그 뒤의 Connect는 묻는다.
+- **다루지 않음:** SSH 터널과 프록시의 비밀번호(각자의 비밀번호 저장을 끈 경우)는 이 흐름에 넣지 않았다. SSH는 폼이 저장하지 않은 비밀번호를 버리고
+  (`SSHUtils.saveHostConfiguration`) 연결이 터널마다 묻는다(`DataSourceDescriptor.initTunnelHandler`).
+
 ### 확인 (2026-11-06)
 
 - 빌드: `-Pproduct-chromite-swt,product-chromite-swing` BUILD SUCCESS. Swing 결과물 `bundles.info`의 번들 수는 Windows x64 137개, macOS arm64 138개이고,
@@ -4436,3 +4461,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   연결되어 있으면 바꾸지 않음(앱 변경 390, SWT 이식 P31, `chromite/port-change-connection-driver`). "Database type 콤보"의 "편집에서는 콤보를 끈다"를 고침. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "JDBC URL로 새 연결" 절: 새 연결 대화상자의 "From URL…"이 모델의 URL 형식으로 맞는 드라이버를 찾아 양식을 채움, URL 속 비밀번호는 Password 칸에만
   (앱 변경 399, SWT 감사 B-C20, `chromite/port-connection-dialog-extras`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "저장하지 않은 비밀번호로 연결" 절: Remember password를 끄고 입력한 비밀번호를 새 연결의 Connect와 편집 뒤 받아들인 다시 연결이 묻지 않고 씀
+  (모델의 연결 한 번짜리 넘기기, 저장하지 않음, 앱 변경 404, `chromite/typed-password-reasked`). 회귀 테스트는 실행하지 않았다.

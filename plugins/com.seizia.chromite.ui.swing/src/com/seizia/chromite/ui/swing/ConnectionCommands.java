@@ -37,6 +37,7 @@ import com.seizia.chromite.model.access.DBAUserPasswordManager;
 import com.seizia.chromite.model.access.DBAuthUtils;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
@@ -100,6 +101,8 @@ import java.util.Set;
  * - 2026-12-15 {@link #toggleReadOnly}: 연결 메뉴에서 읽기 전용 연결을 켜고 끔(SWT {@code DataSourceReadonlyHandler}, 앱 변경 372).
  *   연결 대화상자의 체크 상자와 같은 설정과 같은 저장 뒤 단계(잠금 비밀번호, 연결 중이면 다시 연결 질문). SWT처럼 스스로 다시 열지 않는다
  *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
+ * - 2026-12-15 {@link #connect(DBPDataSourceContainer, DBPAuthInfo)}, {@link #reconnect(DBPDataSourceContainer, DBPAuthInfo)}: 연결
+ *   대화상자에서 입력했지만 저장하지 않은 로그인을 그 연결 한 번에 넘김(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  */
 final class ConnectionCommands {
 
@@ -207,6 +210,36 @@ final class ConnectionCommands {
     }
 
     /**
+     * Connects with the login the user typed in the connection dialog but chose not to save: it goes to this connect
+     * only ({@code DataSourceDescriptor.setConnectCredentials}), which uses it instead of asking. The connect drops it
+     * when it ends; the job's end drops it too, for the cases where no connect ran (already connecting or connected).
+     *
+     * @param typedCredentials null to connect as {@link #connect(DBPDataSourceContainer)} does
+     */
+    static void connect(@NotNull DBPDataSourceContainer dataSource, @Nullable DBPAuthInfo typedCredentials) {
+        if (typedCredentials == null || !(dataSource instanceof DataSourceDescriptor descriptor)) {
+            connect(dataSource);
+            return;
+        }
+        DBServiceConnections service = DBWorkbench.getService(DBServiceConnections.class);
+        if (dataSource.isConnected() || service == null) {
+            return;
+        }
+        descriptor.setConnectCredentials(typedCredentials);
+        try {
+            service.initConnection(null, dataSource, status -> {
+                descriptor.setConnectCredentials(null);
+                // The service shows the errors only when nobody listens
+                SwingConnectionService.showConnectError(dataSource, status);
+            });
+        } catch (DBException e) {
+            descriptor.setConnectCredentials(null);
+            DBWorkbench.getPlatformUI().showError(ConnectionMessages.commands_connect_title,
+                NLS.bind(ConnectionMessages.commands_connect_error, dataSource.getName()), e);
+        }
+    }
+
+    /**
      * @return false when the user canceled because of an open transaction (the connection stays)
      */
     static boolean disconnect(@NotNull DBPDataSourceContainer dataSource) {
@@ -214,10 +247,19 @@ final class ConnectionCommands {
     }
 
     static void reconnect(@NotNull DBPDataSourceContainer dataSource) {
+        reconnect(dataSource, null);
+    }
+
+    /**
+     * @param typedCredentials the login typed but not saved in the connection dialog, for the connect after the
+     *                         disconnect only ({@link #connect(DBPDataSourceContainer, DBPAuthInfo)}); kept by nothing
+     *                         else, so it is gone when the user cancels the disconnect
+     */
+    static void reconnect(@NotNull DBPDataSourceContainer dataSource, @Nullable DBPAuthInfo typedCredentials) {
         if (dataSource.isConnected()) {
-            disconnect(dataSource, () -> connect(dataSource));
+            disconnect(dataSource, () -> connect(dataSource, typedCredentials));
         } else {
-            connect(dataSource);
+            connect(dataSource, typedCredentials);
         }
     }
 
