@@ -41,6 +41,7 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQueryCategory;
 import com.seizia.chromite.model.sql.SQLScriptElement;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.exec.SQLTransactionEnds;
 import com.seizia.chromite.model.sql.parser.SQLIdentifierDetector;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.*;
@@ -68,10 +69,16 @@ import java.util.stream.Stream;
  * - OS 보안 저장소를 쓸 수 없거나 값을 암호화하지 않으면 예외를 낸다. 평문으로 대신 저장하지 않는다.
  * - 0.1.0이 평문으로 저장한 값은 처음 읽을 때 보안 저장소로 옮기고(쓰고 flush한 뒤) 평문 항목을 지운다. 보안 저장소는 OS 사용자
  *   단위라(OpenAI 계정 토큰, DataDam과 같은 노드) 이미 값이 있으면 그 작업 공간의 평문 사본은 쓰이지 않으므로 지운다.
+ * - AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장(COMMIT, ROLLBACK과 그 변형)이 있으면 문장 종류 규칙과 상관없이 늘 묻는다
+ *   ({@link #confirmExecutionIfNeeded}). 트랜잭션은 사용자에게 묻지 않고 커밋하거나 롤백하지 않는다는 제품 규칙이라 끄는 설정을 두지
+ *   않는다. 파서가 TCL로 분류하지 못하는 형태(COMMIT WORK, END, ROLLBACK TRANSACTION 등)도 잡으려고 쿼리 창 밖 경로가 함께 쓰는
+ *   첫 낱말 판단({@link SQLTransactionEnds})을 같이 본다 (docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙").
  *
  * 변경 이력:
  * - 2026-11-07 AI 비밀을 OS 보안 저장소로 옮김, 평문 값 이전 (docs/chromite/ai-agent.md "엔진")
  * - 2026-11-07 설계 주석 갱신: 전역 비밀 컨트롤러도 OS 보안 저장소를 쓰게 됨(코드 변경 없음)
+ * - 2026-12-15 {@code @ai}가 만든 COMMIT·ROLLBACK을 묻지 않고 실행해 열린 트랜잭션을 끝내던 결함: 트랜잭션 문장이 있으면 늘 묻는다
+ *   (앱 변경 397)
  */
 public final class AIUtils {
     private static final Log log = Log.getLog(AIUtils.class);
@@ -368,6 +375,12 @@ public final class AIUtils {
             return true;
         }
         Set<SQLQueryCategory> queryCategories = SQLQueryCategory.categorizeScript(scriptElements);
+        if (controlsTransaction(dataSource, queryCategories, scriptElements)) {
+            // Never commit or roll back the user's transaction without asking: no rule turns this question off, and it is
+            // the only question of the run
+            return confirmExecute(AIMessages.ai_execute_query_title, AIMessages.ai_execute_confirm_transaction_message,
+                dataSource, scriptElements);
+        }
         if (queryCategories.contains(SQLQueryCategory.UNKNOWN) && isConfirmationNeeded(AIConstants.AI_CONFIRM_OTHER)) {
             String message = isCommand ? AIMessages.ai_execute_command_confirm_other_message :
                 AIMessages.ai_execute_query_confirm_other_message;
@@ -390,6 +403,27 @@ public final class AIUtils {
             return confirmExecute(AIMessages.ai_execute_query_title, message, dataSource, scriptElements);
         }
         return true;
+    }
+
+    /**
+     * Whether a statement of the script ends or changes the session's transaction. The parser classifies only plain
+     * COMMIT and ROLLBACK [WORK] as {@link SQLQueryCategory#TCL}; COMMIT WORK, COMMIT/ROLLBACK TRANSACTION, END and
+     * ROLLBACK TO SAVEPOINT stay UNKNOWN, so the statement's first word is read too, as for every text a session sends.
+     */
+    private static boolean controlsTransaction(
+        @NotNull DBPDataSource dataSource,
+        @NotNull Set<SQLQueryCategory> queryCategories,
+        @NotNull List<SQLScriptElement> scriptElements
+    ) {
+        if (queryCategories.contains(SQLQueryCategory.TCL)) {
+            return true;
+        }
+        for (SQLScriptElement element : scriptElements) {
+            if (SQLTransactionEnds.read(dataSource, element.getText()).mayEnd()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void disableAutoCommitIfNeeded(

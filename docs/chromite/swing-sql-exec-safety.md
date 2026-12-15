@@ -8,7 +8,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결"),
 읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
 모든 경로의 읽기·쓰기 전환 거절(앱 변경 326, 아래 "읽기·쓰기 전환을 모든 경로에서 거절"),
-MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")이다.
+MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")과 그 트랜잭션 문장 확인(앱 변경 397, 아래 "트랜잭션 문장")이다.
 
 ## 목적
 
@@ -51,7 +51,7 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
    취소하면 엔진을 예약하지 않고 실행을 취소 상태로 끝낸다(상태 줄 "쿼리가 취소되었습니다.", 메시지 탭 "사용자가 쿼리를 취소했습니다.").
 3. 엔진(`SQLQueryExecuteJob`) 안에서 `@ai` 명령 → `SQLCommandAI` → `AIUtils.confirmExecutionIfNeeded` → `SwingSqlService.confirmQueryExecution`
    → `SqlConfirmDialog`(AI가 만든 SQL을 보여 줌). 취소하면 명령이 실패 결과를 돌려주고 생성된 SQL은 실행되지 않는다. 문장 종류마다 물을지는
-   확인 규칙이 정한다(아래 "@ai 명령의 확인 규칙", 기본값은 모두 물음).
+   확인 규칙이 정한다(아래 "@ai 명령의 확인 규칙", 기본값은 모두 물음). 트랜잭션 문장이 있으면 규칙과 상관없이 묻는다(아래 "트랜잭션 문장").
 
 ## 설계 결정과 이유
 
@@ -1847,7 +1847,8 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 ## @ai 명령의 확인 규칙 (2026-12-15, 앱 변경 393)
 
 감사 표 P48·D50(C-58). 스크립트의 `@ai` 명령이 만든 SQL을 실행하기 전에 무엇을 물을지 정하는 규칙 넷을 Options > Chromite Agent >
-**@ai 명령** 탭(`AiOptionsPage.CommandRulesTab`)에서 바꾼다. 확인하는 코드(`AIUtils.confirmExecutionIfNeeded`)와 기본값은 바꾸지 않았다.
+**@ai 명령** 탭(`AiOptionsPage.CommandRulesTab`)에서 바꾼다. 규칙의 기본값은 바꾸지 않았다. 트랜잭션을 끝내거나 바꾸는 문장은 규칙과
+상관없이 늘 묻는다(앱 변경 397, 아래 "트랜잭션 문장").
 
 ### 키와 기본값
 
@@ -1863,7 +1864,7 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 
 - SWT 기본값은 `ui.ai` 번들의 설정 초기화가 넣었고 그 번들은 SWT와 함께 지워졌다. 그래서 지금은 조회도 묻는다(SWT보다 엄격). 결정 D50에 따라
   이 엄격한 기본값을 그대로 두고 초기화를 다시 만들지 않았다.
-- 네 키 모두 지금 읽는 곳이 있어 네 행을 모두 두었다. COMMIT·ROLLBACK(`TCL`)은 어느 규칙에도 들지 않는다(모델 그대로, 아래 "남은 것").
+- 네 키 모두 지금 읽는 곳이 있어 네 행을 모두 두었다. COMMIT·ROLLBACK(`TCL`)은 어느 규칙에도 들지 않고, 키 없이 늘 묻는다(아래 "트랜잭션 문장").
 
 ### 화면
 
@@ -1899,6 +1900,44 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 | 그 뒤 DROP TABLE `@ai` | 구조 변경 규칙은 손대지 않아 확인 창, 취소 뒤 테이블 그대로 |
 | 두 행을 "실행 전 확인"으로 되돌려 저장, SELECT `@ai` | 다시 확인 창 |
 
+### 트랜잭션 문장 (2026-12-15, 앱 변경 397)
+
+AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장이 있으면 네 규칙과 상관없이 실행 전에 SQL을 보이는 같은 확인 창으로 묻는다
+(`AIUtils.confirmExecutionIfNeeded` → `controlsTransaction`). 트랜잭션은 묻지 않고 커밋하거나 롤백하지 않는다는 제품 규칙이라 끄는 설정이 없다.
+전에는 AI가 `COMMIT`이나 `ROLLBACK`만 만들면 어느 규칙에도 들지 않아 묻지 않고 실행해 열린 트랜잭션을 끝냈다(SWT도 같았다).
+
+- **판단.** 파서의 분류가 `SQLQueryCategory.TCL`이거나, 문장의 첫 낱말이 COMMIT·END·ROLLBACK이면(`SQLTransactionEnds.read(…).mayEnd()`, 쿼리 창 밖의
+  경로가 보낸 텍스트를 읽는 그 판단) 트랜잭션 문장이다. 파서는 맨 `COMMIT`과 `ROLLBACK [WORK]`만 `TCL`로 분류하고 아래 표의 다른 형태는 `UNKNOWN`으로
+  두므로, 첫 낱말 판단이 없으면 "그 밖의 문장" 규칙을 "자동 실행"으로 바꾼 사용자에게서 `COMMIT WORK`·`END`가 묻지 않고 실행된다.
+- **질문은 한 번.** 트랜잭션 문장이 있으면 이 질문만 하고 다른 규칙은 묻지 않는다(INSERT와 COMMIT이 함께 있어도 한 번). 문구는 그 스크립트가
+  커밋하거나 롤백한다고 말한다("The AI-generated script commits or rolls back the current transaction.", `AIMessages.ai_execute_confirm_transaction_message`).
+  `model.ai` 문구 번들에는 한국어 파일이 없어 한국어 화면에서도 이 창의 문구는 영어다(다른 종류의 문구와 같음). 취소하면 아무것도 실행하지 않는다.
+- **규칙은 그대로.** 네 규칙, 기본값, Options 탭, `disableAutoCommitIfNeeded`, 다중 사용자 모드의 바로 돌아감은 바꾸지 않았다.
+
+| 문장 | 파서의 분류 | 묻는가 |
+|---|---|---|
+| `COMMIT`, `ROLLBACK`, `ROLLBACK WORK`, 주석 뒤의 `COMMIT` | `TCL` | 물음 |
+| `COMMIT WORK`, `COMMIT TRANSACTION`, `COMMIT TRAN`, `COMMIT AND CHAIN`, `END`, `END TRANSACTION`, `END WORK`, `ROLLBACK TRANSACTION`, `ROLLBACK TRAN`, `ROLLBACK AND NO CHAIN`, `ROLLBACK TO [SAVEPOINT] s`, `COMMIT/ROLLBACK PREPARED`, `COMMIT FORCE` | `UNKNOWN` | 물음(첫 낱말) |
+| `ABORT`(PostgreSQL의 ROLLBACK), `SAVEPOINT`, `RELEASE SAVEPOINT`, `BEGIN`, `START TRANSACTION`, `SET autocommit = 1`(MariaDB·MySQL은 커밋함), `SET TRANSACTION …`, `XA COMMIT` | `UNKNOWN` | "그 밖의 문장" 규칙대로(아래 "남은 것") |
+
+분류는 JSQLParser가 하고 방언은 따옴표·이스케이프만 바꾼다(`SQLSemanticProcessor.buildParser`). 앱에서 PostgreSQL·SQLite 연결, Oracle·MySQL·H2 방언으로 같은
+결과를 보았다. 접두어가 붙은 COMMIT·ROLLBACK(ShardSphere)은 위 "문장 접두어"대로 `UNKNOWN`이고 첫 낱말이 접두어라 "그 밖의 문장" 규칙을 따른다(코드로만 보았다).
+
+#### 확인 (앱 변경 397, 2026-12-15)
+
+빈 작업 공간, 이 브랜치의 빌드, 앱 안 시험 에이전트, 150%, 영어·한국어. AI는 127.0.0.1의 가짜 Ollama 서버(프롬프트의 `##` 뒤 SQL을 답함)만 썼다.
+데이터베이스는 시험용 PostgreSQL 데이터베이스와 SQLite 파일, 둘 다 수동 커밋 쿼리 창. 커밋 여부는 따로 연 JDBC 연결(두 번째 세션)의 행 수로 보았다.
+
+| 확인 | 고치기 전(`origin/command`) | 고친 뒤 |
+|---|---|---|
+| 커밋하지 않은 행 하나, `@ai`가 `COMMIT` | 묻지 않고 커밋(두 번째 세션 0 → 1) | 트랜잭션 문구의 확인 창. 취소: 상태 줄 열린 트랜잭션 그대로, 두 번째 세션 0. 실행: 1 |
+| 커밋하지 않은 행 하나, `@ai`가 `ROLLBACK` | 묻지 않고 롤백 | 확인 창. 취소: 쿼리 창 안 열린 트랜잭션 그대로, 두 번째 세션 그대로. 실행: 롤백 |
+| `@ai`가 `INSERT …; COMMIT` | - | 확인 창 한 번(데이터 변경 문구 없음). 취소: 아무것도 실행 안 함. 실행: 두 행 커밋 |
+| `@ai`가 `COMMIT WORK` | - | 확인 창, 취소 뒤 커밋 안 됨 |
+| 네 규칙 모두 "자동 실행": SELECT / `COMMIT` / `END` | - | SELECT는 묻지 않고 실행. `COMMIT`·`END`는 확인 창, 취소 뒤 커밋 안 됨, `COMMIT` 실행 뒤 커밋 |
+| 규칙을 되돌린 뒤 `INSERT`만 | - | 전처럼 데이터 변경 문구의 확인 창 |
+| SQLite: `COMMIT` 취소 / 실행 | 묻지 않고 커밋 | 취소 뒤 두 번째 세션 0, 실행 뒤 1 |
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -1913,6 +1952,7 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 | 읽기 전용 전환(`DataSourceReadonlyHandler`) | 도구 막대 토글, 저장 뒤 묻지 않고 세션 무효화 | 연결 메뉴의 체크 항목, 저장 뒤 다시 연결을 물음(대화상자와 같음), 잠긴 연결은 잠금 비밀번호(2026-12-15, 앱 변경 372) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
 | `@ai` 확인 규칙 기본값 | 조회는 묻지 않음, 나머지는 물음 | 모두 물음(설정 초기화 없음, 결정 D50). 바꾸는 곳은 Options > Chromite Agent > @ai 명령(2026-12-15) |
+| `@ai`가 만든 COMMIT·ROLLBACK | 묻지 않음 | 규칙과 상관없이 늘 물음(2026-12-15, 앱 변경 397) |
 
 ## 검증 (2026-11-07)
 
@@ -1952,8 +1992,10 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - **`@ai`가 쓰는 AI 설정.** `@ai`는 모델 AI 설정(`ai-configuration.json`)의 기본 프로필을 쓴다. Chromite Agent 제공자 설정의 저장
   (`AIAgentProviders.saveProperties`)이 같은 설정에 프로필을 저장하므로, 제공자 하나(Ollama)만 저장한 작업 공간에서는 그 프로필로 동작했다
   (2026-12-15 확인, 위 "@ai 명령의 확인 규칙"). 제공자를 여럿 저장했을 때 어느 프로필이 기본이 되는지는 확인하지 않았다.
-- **`@ai`의 COMMIT·ROLLBACK은 묻지 않는다(모델 그대로).** 확인 규칙은 SELECT·DML·DDL·모르는 문장만 본다(`AIUtils.confirmExecutionIfNeeded`).
-  AI가 `COMMIT`이나 `ROLLBACK`(`SQLQueryCategory.TCL`)만 만들면 묻지 않고 실행해 열린 트랜잭션을 끝낸다. SWT도 같았다. 모델 번들의 일이라 고치지 않았다.
+- **`@ai`의 트랜잭션 문장 중 첫 낱말로도 잡지 못하는 것.** COMMIT·END·ROLLBACK으로 시작하는 문장은 늘 묻는다(위 "트랜잭션 문장", 앱 변경 397).
+  PostgreSQL `ABORT`(ROLLBACK과 같음), MariaDB·MySQL `SET autocommit = 1`(열린 트랜잭션을 커밋), `XA COMMIT`은 파서가 `UNKNOWN`으로 두고 첫 낱말도
+  다르므로 "그 밖의 문장" 규칙을 따른다(기본값은 물음, "자동 실행"으로 바꾸면 묻지 않음). 파서(`SQLQuery`)의 분류를 넓히면 쿼리 창의 트랜잭션 끝 처리와
+  읽기 전용 판단도 함께 바뀌므로 이 작업에서 고치지 않았다. DDL이 암묵적으로 커밋하는 DB(Oracle, MariaDB·MySQL)의 DDL은 구조 변경 규칙을 따른다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출, 동적 SQL
   (`EXEC('…')`, `sp_executesql`, `EXECUTE IMMEDIATE`, `DBMS_SQL`)은 SQL Server·Oracle에서 실행된다(블록 안에 보이는 쓰기는 거절: T-SQL은 2026-12-12부터,
   위 "T-SQL 블록과 조건 안의 문장", PL/SQL은 2026-12-14부터, 위 "PL/SQL 블록 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
@@ -2111,3 +2153,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   (`AiOptionsPage.CommandRulesTab`)에서 조회·데이터 변경·구조 변경·그 밖의 문장 규칙을 바꿈. 기본값과 확인 코드는 그대로(손대지 않으면 모두 물음).
   "남은 것"의 AI 설정 항목을 고치고 COMMIT·ROLLBACK을 묻지 않는 것을 적음. 위 "@ai 명령의 확인 규칙". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Options > Chromite Agent 페이지의 저장·되돌리기·떠날 때 질문, 쿼리 창의 `@ai` 명령
+- 2026-12-15, 앱 변경 397 `@ai`가 만든 COMMIT·ROLLBACK을 묻지 않고 실행해 열린 트랜잭션을 끝내던 결함(`chromite/ai-command-confirm-transaction-control`):
+  트랜잭션 문장(`TCL`이나 첫 낱말 COMMIT·END·ROLLBACK)이 있으면 규칙과 상관없이 한 번 묻는다(`AIUtils.controlsTransaction`, 새 문구
+  `ai_execute_confirm_transaction_message`). 위 "트랜잭션 문장", "남은 것"의 해당 항목을 고침. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창의 `@ai` 명령(트랜잭션 문장이 있는 스크립트는 다른 규칙 대신 이 질문 하나)
