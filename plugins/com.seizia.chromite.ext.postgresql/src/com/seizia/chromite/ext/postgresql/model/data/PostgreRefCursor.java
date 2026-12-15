@@ -34,6 +34,11 @@ import java.sql.SQLException;
 
 /**
  * Cursor references (named)
+ *
+ * 변경 이력:
+ * - 2026-12-16 {@link #openResultSet(DBCSession, long)}: 처음 몇 행만 여는 길({@code FETCH FORWARD n}). {@code FETCH ALL}은 유틸리티 문장이라
+ *   서버가 커서를 끝까지 실행해 모은 뒤 첫 행을 돌려준다. 처음 행만 쓰는 쪽(결과 표의 커서 칸, 앱 변경 414)이 쓰지 않을 행까지 서버에서 실행시키지 않게.
+ *   {@link #openResultSet(DBCSession)}는 그대로 모든 행이다 (docs/chromite/swing-value-editors.md "커서 보기")
  */
 public class PostgreRefCursor implements DBDCursor {
 
@@ -95,6 +100,28 @@ public class PostgreRefCursor implements DBDCursor {
             JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
             cursorStatement = this.session.createStatement();
             return cursorStatement.executeQuery("FETCH ALL IN \"" + cursorName + "\"");
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
+        }
+    }
+
+    /**
+     * The first rows of the cursor, at most {@code maxRows}: the server runs the cursor's query only as far as those rows
+     * ({@code FETCH ALL} runs it to the end before the first row comes back).
+     */
+    @NotNull
+    public DBCResultSet openResultSet(@NotNull DBCSession session, long maxRows) throws DBCException {
+        try {
+            DBCTransactionManager txnManager = DBUtils.getTransactionManager(session.getExecutionContext());
+            if (txnManager != null && txnManager.isAutoCommit()) {
+                throw new DBCException("Ref cursors are not available in auto-commit mode");
+            }
+            if (cursorStatement != null) {
+                cursorStatement.close();
+            }
+            JDBCUtils.executeStatement(this.session, "MOVE ABSOLUTE 0 IN \"" + cursorName + "\"");
+            cursorStatement = this.session.createStatement();
+            return cursorStatement.executeQuery("FETCH FORWARD " + Math.max(maxRows, 1) + " IN \"" + cursorName + "\"");
         } catch (SQLException e) {
             throw new DBCException(e, session.getExecutionContext());
         }

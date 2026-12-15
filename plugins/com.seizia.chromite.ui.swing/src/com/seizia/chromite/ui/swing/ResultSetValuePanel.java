@@ -95,6 +95,10 @@ import java.util.Locale;
  *     JSON·XML로 읽히는지 아래 줄에 보인다. JSON·XML 형식 열(형식 이름이나 LOB 내용 형식)은 읽히지 않는 글자를 Apply하지 않는다(DB가 거부할 값을
  *     저장 전에 막음). 다른 글자 열은 보기 방식이 JSON·XML이어도 그대로 넣는다.</li>
  *     <li>읽는 양: LOB는 {@link ResultSetCellContent#MAX_LOAD_SIZE}까지, 16진수 덤프는 {@link #MAX_HEX_BYTES}까지 보인다.</li>
+ *     <li>이미지 확대(SWT {@code ImageViewer}의 확대·축소): 이미지는 패널에 맞춰(줄이기만) 연다. 머리글의 축소, 배율(누르면 100%), 확대,
+ *     맞추기 단추와 Ctrl+휠, Ctrl+=·Ctrl+-·Ctrl+0은 실행 계획·ER 다이어그램과 같은 모양과 키다. 확대하면 스크롤하고, 패널보다 작으면
+ *     가운데 둔다. 2배 이상 키운 픽셀은 흐리지 않게 그린다. 이미지일 때는 줄 바꿈 상자를 숨긴다(글자에만 쓰임).</li>
+ *     <li>커서(결과 집합) 값은 표가 읽어 둔 행을 글자로 보인다({@link ResultSetCursorView}): 행 표는 "값 보기" 대화상자가 연다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -111,6 +115,8 @@ import java.util.Locale;
  * - 2026-11-17 글 칸의 오른쪽 클릭 메뉴는 {@link ContextMenus#tidyTextArea}: 칸마다 읽기 전용·언어가 바뀌므로 {@link ContextMenus#VARYING_TEXT}로
  *   두어 편집 항목과 Folding은 전처럼 꺼진 채 남음(앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-11-28 글 칸은 창이 배율이 다른 화면으로 옮겨지면 토큰 너비를 다시 잼({@link TextAreaScale}, 앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
+ * - 2026-12-15 이미지 확대·축소·실제 크기·맞추기, 커서 값 보기. 머리글 제목의 도구 설명이 전체 글(좁은 패널에서 확대 단추가 제목을 줄임)
+ *   (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValuePanel extends JPanel {
 
@@ -201,7 +207,10 @@ final class ResultSetValuePanel extends JPanel {
     private final JCheckBox wrapCheck = new JCheckBox(EditorMessages.editor_value_wrap);
     private final JPanel cards = new JPanel(new CardLayout());
     private final ValueTextArea textArea = new ValueTextArea();
-    private final ImageView imageView = new ImageView();
+    private final ImageView imageView = new ImageView(this::updateZoomLabel);
+    // Image tools in the header: zoom out, zoom ratio (resets to 100%), zoom in, fit (as the plan diagram)
+    private final JButton zoomButton = new JButton();
+    private final java.util.List<Component> zoomTools = new java.util.ArrayList<>();
     // A message in the middle of the empty area: lines centred, broken at spaces only (an HTML label broke Korean words)
     private final WrappingNote messageNote = new WrappingNote(""); //$NON-NLS-1$
     private final JLabel infoLabel = new JLabel(" ");
@@ -234,6 +243,22 @@ final class ResultSetValuePanel extends JPanel {
         wrapCheck.setSelected(true);
         wrapCheck.setFocusable(false);
         wrapCheck.addActionListener(e -> textArea.setLineWrap(wrapCheck.isSelected() && (rendered == null || rendered.wrappable())));
+        zoomButton.setAction(ResultSetViewerPanel.createAction("100%", null, imageView::zoomActual)); //$NON-NLS-1$
+        zoomButton.setToolTipText(UiKeys.format(EditorMessages.editor_value_zoom_actual, UiKeys.command(KeyEvent.VK_0)));
+        zoomButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        zoomButton.setFocusable(false);
+        zoomTools.add(UiIcons.createActionButton(ResultSetViewerPanel.createAction(
+            NLS.bind(EditorMessages.editor_value_zoom_out, UiKeys.getCommandText()), null, imageView::zoomOut), "zoom-out")); //$NON-NLS-1$
+        zoomTools.add(zoomButton);
+        zoomTools.add(UiIcons.createActionButton(ResultSetViewerPanel.createAction(
+            NLS.bind(EditorMessages.editor_value_zoom_in, UiKeys.getCommandText()), null, imageView::zoomIn), "zoom-in")); //$NON-NLS-1$
+        zoomTools.add(UiIcons.createActionButton(ResultSetViewerPanel.createAction(
+            EditorMessages.editor_value_zoom_fit, null, imageView::zoomToFit), "zoom-fit")); //$NON-NLS-1$
+        for (Component tool : zoomTools) {
+            tools.add(tool);
+        }
+        bindZoomKeys();
+        showImageTools(false);
         tools.add(modeCombo);
         tools.add(wrapCheck);
         header.add(titleLabel, BorderLayout.CENTER);
@@ -364,13 +389,17 @@ final class ResultSetValuePanel extends JPanel {
         Cell shown = cell;
         if (shown == null) {
             titleLabel.setText(" ");
+            titleLabel.setToolTipText(null);
             showMessage(EditorMessages.editor_value_select_cell);
+            showImageTools(false);
             infoLabel.setText(" ");
             rendered = null;
             updateEditButtons();
             return;
         }
         titleLabel.setText(shown.binding().getName() + "  " + CommonUtils.notEmpty(shown.binding().getTypeName()).toLowerCase(Locale.ROOT));
+        // The image tools share the header: in a narrow panel the title is cut with "…" and its tool tip is the full text
+        titleLabel.setToolTipText(titleLabel.getText());
         Mode mode = (Mode) modeCombo.getSelectedItem();
         Mode requested = mode == null ? Mode.AUTO : mode;
         infoLabel.setText(EditorMessages.editor_common_reading);
@@ -426,6 +455,7 @@ final class ResultSetValuePanel extends JPanel {
             }
             case MESSAGE -> showMessage(result.text());
         }
+        showImageTools(result.kind() == Kind.IMAGE);
         setInfo(result.info(), result.warning(), false);
         dirty = false;
         updateEditButtons();
@@ -483,6 +513,10 @@ final class ResultSetValuePanel extends JPanel {
             length = array.length;
         } else if (value instanceof String string) {
             text = string;
+        } else if (value instanceof ResultSetCursorView.Snapshot snapshot) {
+            // The rows the grid read from the cursor, as tab-separated lines (View Value shows them as a table)
+            return new Rendered(Kind.TEXT, snapshot.toText(), SyntaxConstants.SYNTAX_STYLE_NONE, null,
+                snapshot.error() == null ? snapshot.describeRows() : "", false, null, false); //$NON-NLS-1$
         } else if (value != null) {
             text = binding.getValueHandler().getValueDisplayString(binding, value, DBDDisplayFormat.EDIT);
         } else {
@@ -880,22 +914,212 @@ final class ResultSetValuePanel extends JPanel {
         }
     }
 
+    //////////////////////////////////////////////////////////
+    // Image zoom
+
+    private void bindZoomKeys() {
+        InputMap inputs = imageView.getInputMap(JComponent.WHEN_FOCUSED);
+        ActionMap actions = imageView.getActionMap();
+        inputs.put(UiKeys.command(KeyEvent.VK_EQUALS), "zoomIn"); //$NON-NLS-1$
+        inputs.put(UiKeys.command(KeyEvent.VK_ADD), "zoomIn"); //$NON-NLS-1$
+        inputs.put(UiKeys.command(KeyEvent.VK_MINUS), "zoomOut"); //$NON-NLS-1$
+        inputs.put(UiKeys.command(KeyEvent.VK_SUBTRACT), "zoomOut"); //$NON-NLS-1$
+        inputs.put(UiKeys.command(KeyEvent.VK_0), "zoomActual"); //$NON-NLS-1$
+        actions.put("zoomIn", ResultSetViewerPanel.createAction("zoomIn", null, imageView::zoomIn)); //$NON-NLS-1$ //$NON-NLS-2$
+        actions.put("zoomOut", ResultSetViewerPanel.createAction("zoomOut", null, imageView::zoomOut)); //$NON-NLS-1$ //$NON-NLS-2$
+        actions.put("zoomActual", ResultSetViewerPanel.createAction("zoomActual", null, imageView::zoomActual)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private void updateZoomLabel() {
+        zoomButton.setText(Math.round(imageView.getScale() * 100) + "%"); //$NON-NLS-1$
+    }
+
     /**
-     * An image scaled down to fit (never up), centered.
+     * The image tools show with the image; Wrap applies to text only.
      */
-    private static final class ImageView extends JComponent {
+    private void showImageTools(boolean image) {
+        for (Component tool : zoomTools) {
+            tool.setVisible(image);
+        }
+        wrapCheck.setVisible(!image);
+    }
+
+    /**
+     * An image at a zoom ratio, or fitted to the panel (scaled down to fit, never up) as it opens. Smaller than the
+     * panel it is centered; larger, it scrolls.
+     */
+    private static final class ImageView extends JComponent implements Scrollable {
+        private static final int MARGIN = 8;
+        private static final double MIN_ZOOM = 0.05;
+        private static final double MAX_ZOOM = 8.0;
+        private static final double ZOOM_STEP = 1.2;
+
+        @NotNull
+        private final Runnable zoomListener;
         @Nullable
         private BufferedImage image;
+        private boolean fit = true;
+        private double zoom = 1.0;
 
+        ImageView(@NotNull Runnable zoomListener) {
+            this.zoomListener = zoomListener;
+            setFocusable(true);
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mousePressed(java.awt.event.MouseEvent e) {
+                    requestFocusInWindow();
+                }
+            });
+            addMouseWheelListener(this::onWheel);
+            // Fitted, the ratio changes with the panel's size
+            addComponentListener(new java.awt.event.ComponentAdapter() {
+                @Override
+                public void componentResized(java.awt.event.ComponentEvent e) {
+                    if (fit) {
+                        zoomListener.run();
+                    }
+                }
+            });
+        }
+
+        /**
+         * A new image opens fitted to the panel.
+         */
         void setImage(@Nullable BufferedImage image) {
             this.image = image;
+            fit = true;
             revalidate();
             repaint();
+            zoomListener.run();
+        }
+
+        /**
+         * The ratio the image is drawn at now (fitted: the ratio that fits the panel).
+         */
+        double getScale() {
+            BufferedImage shown = image;
+            if (!fit || shown == null) {
+                return zoom;
+            }
+            Rectangle area = getParent() instanceof JViewport viewport ? new Rectangle(viewport.getExtentSize())
+                : SwingUtilities.calculateInnerArea(this, null);
+            double scale = Math.min(1.0, Math.min((area.width - 2.0 * MARGIN) / shown.getWidth(), (area.height - 2.0 * MARGIN) / shown.getHeight()));
+            return Math.max(scale, 0);
+        }
+
+        void zoomIn() {
+            setZoom(getScale() * ZOOM_STEP, null);
+        }
+
+        void zoomOut() {
+            setZoom(getScale() / ZOOM_STEP, null);
+        }
+
+        void zoomActual() {
+            setZoom(1.0, null);
+        }
+
+        void zoomToFit() {
+            fit = true;
+            revalidate();
+            repaint();
+            zoomListener.run();
+        }
+
+        private void setZoom(double newZoom, @Nullable Point viewportPoint) {
+            BufferedImage shown = image;
+            if (shown == null) {
+                return;
+            }
+            double oldScale = getScale();
+            newZoom = Math.clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
+            JViewport viewport = getParent() instanceof JViewport v ? v : null;
+            // The point under the anchor (the mouse, or the middle of the panel) stays where it is
+            Point anchor = viewportPoint != null ? viewportPoint
+                : viewport != null ? new Point(viewport.getExtentSize().width / 2, viewport.getExtentSize().height / 2) : new Point();
+            Point oldOrigin = imageOrigin(oldScale);
+            Point view = viewport != null ? viewport.getViewPosition() : new Point();
+            double imageX = (view.x + anchor.x - oldOrigin.x) / oldScale;
+            double imageY = (view.y + anchor.y - oldOrigin.y) / oldScale;
+            fit = false;
+            zoom = newZoom;
+            if (viewport != null) {
+                // Lay out the viewport now, so that the new view position is not clipped to the old size
+                setSize(getPreferredSize());
+                viewport.validate();
+                Point newOrigin = imageOrigin(zoom);
+                Dimension size = getSize();
+                Dimension extent = viewport.getExtentSize();
+                int x = (int) Math.round(newOrigin.x + imageX * zoom - anchor.x);
+                int y = (int) Math.round(newOrigin.y + imageY * zoom - anchor.y);
+                x = Math.max(0, Math.min(x, size.width - extent.width));
+                y = Math.max(0, Math.min(y, size.height - extent.height));
+                viewport.setViewPosition(new Point(x, y));
+            }
+            revalidate();
+            repaint();
+            zoomListener.run();
+        }
+
+        /**
+         * The top left corner of the image drawn at a scale: centered in the component.
+         */
+        @NotNull
+        private Point imageOrigin(double scale) {
+            BufferedImage shown = image;
+            if (shown == null) {
+                return new Point();
+            }
+            int width = (int) Math.round(shown.getWidth() * scale);
+            int height = (int) Math.round(shown.getHeight() * scale);
+            return new Point(Math.max(MARGIN, (getWidth() - width) / 2), Math.max(MARGIN, (getHeight() - height) / 2));
+        }
+
+        private void onWheel(@NotNull java.awt.event.MouseWheelEvent e) {
+            if (UiKeys.isCommandDown(e)) {
+                double factor = Math.pow(ZOOM_STEP, -e.getPreciseWheelRotation());
+                Point p = getParent() instanceof JViewport viewport ? SwingUtilities.convertPoint(this, e.getPoint(), viewport) : null;
+                setZoom(getScale() * factor, p);
+                e.consume();
+            } else if (getParent() != null && getParent().getParent() instanceof JScrollPane scrollPane) {
+                // A wheel listener on the view stops the scroll pane from getting the event: pass it on
+                scrollPane.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, scrollPane));
+            }
         }
 
         @Override
         public Dimension getPreferredSize() {
-            return new Dimension(80, 80);
+            BufferedImage shown = image;
+            if (fit || shown == null) {
+                return new Dimension(80, 80);
+            }
+            return new Dimension((int) Math.round(shown.getWidth() * zoom) + 2 * MARGIN, (int) Math.round(shown.getHeight() * zoom) + 2 * MARGIN);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return orientation == SwingConstants.VERTICAL ? visibleRect.height : visibleRect.width;
+        }
+
+        // Fitted, or smaller than the panel: the component fills the panel, so the image is centered
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return fit || getParent() instanceof JViewport viewport && getPreferredSize().width <= viewport.getWidth();
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return fit || getParent() instanceof JViewport viewport && getPreferredSize().height <= viewport.getHeight();
         }
 
         @Override
@@ -904,20 +1128,19 @@ final class ResultSetValuePanel extends JPanel {
             if (shown == null) {
                 return;
             }
-            Rectangle area = SwingUtilities.calculateInnerArea(this, null);
-            int margin = 8;
-            double scale = Math.min(1.0, Math.min((area.width - 2.0 * margin) / shown.getWidth(), (area.height - 2.0 * margin) / shown.getHeight()));
+            double scale = getScale();
             if (scale <= 0) {
                 return;
             }
             int width = (int) Math.round(shown.getWidth() * scale);
             int height = (int) Math.round(shown.getHeight() * scale);
-            int x = area.x + (area.width - width) / 2;
-            int y = area.y + (area.height - height) / 2;
+            Point origin = imageOrigin(scale);
             Graphics2D g2 = (Graphics2D) g.create();
             try {
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(shown, x, y, width, height, null);
+                // Enlarged pixels stay sharp; reduced images are smoothed
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale > 1.0
+                    ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.drawImage(shown, origin.x, origin.y, width, height, null);
             } finally {
                 g2.dispose();
             }

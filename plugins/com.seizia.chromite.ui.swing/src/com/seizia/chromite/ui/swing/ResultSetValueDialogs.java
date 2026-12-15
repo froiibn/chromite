@@ -18,11 +18,13 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ext.postgresql.model.data.PostgreHStoreValueHandler;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDCollection;
@@ -34,6 +36,7 @@ import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeStatic;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -67,6 +70,12 @@ import java.util.Set;
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
+ *     <li>Oracle 객체 형식(일반 JDBC 구조체, {@link ResultSetEditModel#isDialogOnlyColumn})은 복제하지 않고 같은 형식의 새 구조체를 속성 값으로
+ *     만든다({@link #rebuildStruct}). 일반 JDBC 구조체는 읽어 온 구조체가 있으면 속성과 상관없이 그것을 바인딩하므로, 읽어 온 구조체가 없는 값이어야
+ *     바인딩할 때 속성 값으로 구조체를 만든다({@code Connection.createStruct}). 속성이 모두 NULL이면 모델이 값 전체를 NULL로 바인딩하므로 막는다.
+ *     형식을 모델이 모르는 구조체는 만들 수 없어 고치지 않는다.</li>
+ *     <li>값 보기({@link #view}): 편집하지 않는 칸의 구조체 속성과 커서 행({@link ResultSetCursorView})을 같은 표 모양으로 읽기 전용으로 보인다.
+ *     구조체는 고치지 않는 이유를 아래 줄에 쓴다. 대화상자에는 닫기만 있다({@link #showView}).</li>
  * </ul>
  *
  * 변경 이력:
@@ -74,6 +83,7 @@ import java.util.Set;
  * - 2026-11-09 한국어 메뉴 이름의 끝 말줄임표를 없앤 것에 맞춰 주석의 메뉴 이름을 고침 (docs/chromite/swing-l10n.md)
  * - 2026-11-28 항목 표의 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML)
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-15 Oracle 객체 형식 편집(속성 값으로 새 구조체), 값 보기(구조체·커서, 읽기 전용) (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -154,6 +164,64 @@ final class ResultSetValueDialogs {
                 model.getAttributes()[column].getName(), JOptionPane.WARNING_MESSAGE);
             return null;
         }
+    }
+
+    /**
+     * Whether View Value shows a cell's value: the rows of a cursor ({@link ResultSetCursorView}), or the attributes of
+     * a structure that is not edited in its dialog.
+     */
+    static boolean canView(@Nullable Object value) {
+        return value instanceof ResultSetCursorView.Snapshot
+            || value instanceof DBDComposite composite && !DBUtils.isNullValue(composite) && composite.getAttributeCount() > 0;
+    }
+
+    /**
+     * View Value (EDT, modal): a cursor's rows, or a structure's attributes read-only with the reason it is not edited.
+     *
+     * @param reason why the value is not edited, or null
+     */
+    static void view(@NotNull Component parent, @NotNull DBDAttributeBinding binding, @NotNull Object value, @Nullable String reason) {
+        if (value instanceof ResultSetCursorView.Snapshot snapshot) {
+            ResultSetCursorView.show(parent, binding.getName(), snapshot);
+        } else if (value instanceof DBDComposite composite && binding.getDataSource() != null) {
+            List<Entry> entries;
+            try {
+                entries = readStructEntries(binding.getDataSource(), composite, new DBDValueHandler[composite.getAttributes().length]);
+            } catch (DBCException e) {
+                JOptionPane.showMessageDialog(parent, NLS.bind(ValueEditMessages.valueedit_cant_edit, ErrorText.describeLine(e)),
+                    binding.getName(), JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            entries.forEach(entry -> entry.readOnly = true);
+            EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries, true);
+            showView(parent, NLS.bind(ValueEditMessages.valueedit_struct_view_title, binding.getName()), editor.panel, reason);
+        }
+    }
+
+    /**
+     * A modal dialog that only shows: content, a note line and Close (also Esc and Enter).
+     */
+    static void showView(@NotNull Component parent, @NotNull String title, @NotNull JComponent content, @Nullable String note) {
+        JDialog dialog = new JDialog(parent instanceof Window w ? w : SwingUtilities.getWindowAncestor(parent), title, Dialog.ModalityType.APPLICATION_MODAL);
+        JButton closeButton = new JButton(EditorMessages.editor_common_close);
+        closeButton.addActionListener(e -> dialog.dispose());
+        JLabel noteLabel = new JLabel(note == null ? " " : note); //$NON-NLS-1$
+        noteLabel.setToolTipText(note);
+        noteLabel.putClientProperty(com.formdev.flatlaf.FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        JPanel south = new JPanel(new BorderLayout(8, 0));
+        south.add(noteLabel, BorderLayout.CENTER);
+        south.add(closeButton, BorderLayout.EAST);
+        JPanel root = new JPanel(new BorderLayout(0, 8));
+        root.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        root.add(content, BorderLayout.CENTER);
+        root.add(south, BorderLayout.SOUTH);
+        dialog.setContentPane(root);
+        dialog.getRootPane().setDefaultButton(closeButton);
+        dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+            JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.pack();
+        dialog.setLocationRelativeTo(parent);
+        dialog.setVisible(true);
     }
 
     private static boolean isNullable(@NotNull DBDAttributeBinding binding) {
@@ -276,11 +344,45 @@ final class ResultSetValueDialogs {
         if (!(value instanceof DBDComposite composite) || composite.getAttributeCount() == 0 || !(composite instanceof DBDValueCloneable)) {
             throw new DBCException(ValueEditMessages.valueedit_nested_read_only);
         }
+        // A generic JDBC structure (Oracle object type) is written as a structure made of its attribute values
+        boolean rebuilt = model.isDialogOnlyColumn(column);
+        if (rebuilt && !(composite instanceof JDBCCompositeStatic)) {
+            // Its type is not known to the model (a dynamic structure): no structure of that type can be made
+            throw new DBCException(ValueEditMessages.valueedit_struct_type_unknown);
+        }
         DBSAttributeBase[] attributes = composite.getAttributes();
         DBDValueHandler[] handlers = new DBDValueHandler[attributes.length];
+        List<Entry> entries = readStructEntries(model.getExecutionContext().getDataSource(), composite, handlers);
+        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries);
+        return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_struct_title, binding.getName()), editor,
+            isNullable(binding), false, () -> {
+                try (DBCSession session = openSession(model)) {
+                    if (rebuilt) {
+                        return new Picked(rebuildStruct(session, composite, attributes, handlers, editor));
+                    }
+                    DBDComposite copy = (DBDComposite) ((DBDValueCloneable) composite).cloneValue(new VoidProgressMonitor());
+                    for (int i = 0; i < attributes.length; i++) {
+                        if (!editor.entries.get(i).readOnly) {
+                            copy.setAttributeValue(attributes[i], editor.parseItem(i, session, handlers[i], attributes[i]));
+                        }
+                    }
+                    return new Picked(copy);
+                }
+            });
+    }
+
+    /**
+     * The attribute lines of a composite (nested arrays and structures read-only).
+     *
+     * @param handlers receives the value handler of each attribute
+     */
+    @NotNull
+    private static List<Entry> readStructEntries(@NotNull DBPDataSource dataSource, @NotNull DBDComposite composite, @NotNull DBDValueHandler[] handlers)
+        throws DBCException {
+        DBSAttributeBase[] attributes = composite.getAttributes();
         List<Entry> entries = new ArrayList<>();
         for (int i = 0; i < attributes.length; i++) {
-            handlers[i] = DBUtils.findValueHandler(model.getExecutionContext().getDataSource(), attributes[i]);
+            handlers[i] = DBUtils.findValueHandler(dataSource, attributes[i]);
             Object item = composite.getAttributeValue(attributes[i]);
             Entry entry = Entry.of(attributes[i].getName(), handlers[i], attributes[i], item);
             entry.type = attributes[i].getTypeName();
@@ -288,19 +390,32 @@ final class ResultSetValueDialogs {
             entry.readOnly = item instanceof DBDComplexValue && !DBUtils.isNullValue(item);
             entries.add(entry);
         }
-        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries);
-        return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_struct_title, binding.getName()), editor,
-            isNullable(binding), false, () -> {
-                DBDComposite copy = (DBDComposite) ((DBDValueCloneable) composite).cloneValue(new VoidProgressMonitor());
-                try (DBCSession session = openSession(model)) {
-                    for (int i = 0; i < attributes.length; i++) {
-                        if (!editor.entries.get(i).readOnly) {
-                            copy.setAttributeValue(attributes[i], editor.parseItem(i, session, handlers[i], attributes[i]));
-                        }
-                    }
-                }
-                return new Picked(copy);
-            });
+        return entries;
+    }
+
+    /**
+     * A new structure of the composite's type with the edited attribute values. The generic JDBC structure binds the
+     * structure it was fetched as, whatever its attributes are now ({@code JDBCComposite.getStructValue}); one made
+     * without a fetched structure is created from its attribute values when it is bound ({@code Connection.createStruct}).
+     *
+     * @throws DBCException an attribute is not valid, or every attribute is NULL (the structure would be bound as NULL)
+     */
+    @NotNull
+    private static DBDComposite rebuildStruct(
+        @NotNull DBCSession session,
+        @NotNull DBDComposite composite,
+        @NotNull DBSAttributeBase[] attributes,
+        @NotNull DBDValueHandler[] handlers,
+        @NotNull EntriesEditor editor
+    ) throws DBCException {
+        JDBCCompositeStatic copy = new JDBCCompositeStatic(session, composite.getDataType(), null);
+        for (int i = 0; i < attributes.length; i++) {
+            copy.setAttributeValue(attributes[i], editor.parseItem(i, session, handlers[i], attributes[i]));
+        }
+        if (copy.isNull()) {
+            throw new DBCException(ValueEditMessages.valueedit_struct_all_null);
+        }
+        return copy;
     }
 
     /**
@@ -608,6 +723,13 @@ final class ResultSetValueDialogs {
         private final List<JComponent> controls = new ArrayList<>();
 
         EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries) {
+            this(mode, entries, false);
+        }
+
+        /**
+         * @param viewOnly the entries are shown only: no buttons and no typing hint
+         */
+        EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries, boolean viewOnly) {
             this.mode = mode;
             this.entries = entries;
             table = new JTable(tableModel);
@@ -640,6 +762,9 @@ final class ResultSetValueDialogs {
             scroll.setPreferredSize(new Dimension(500, 260));
             panel.add(scroll, BorderLayout.CENTER);
             controls.add(table);
+            if (viewOnly) {
+                return;
+            }
 
             JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 4));
             if (mode != Mode.STRUCT) {

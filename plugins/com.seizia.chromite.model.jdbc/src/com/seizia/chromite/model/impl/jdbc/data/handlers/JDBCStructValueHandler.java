@@ -35,6 +35,7 @@ import com.seizia.chromite.model.impl.jdbc.data.*;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.sql.Struct;
@@ -44,6 +45,11 @@ import java.util.Map;
 /**
  * JDBC Struct value handler.
  * Handle STRUCT types.
+ *
+ * 변경 이력:
+ * - 2026-12-15 NULL 구조체는 형식 이름이 있으면 {@code setNull(i, STRUCT, 형식 이름)}으로 바인딩({@link #bindNull}). Oracle 드라이버는
+ *   사용자 정의 형식의 이름 없는 {@code setNull}을 거절한다(ORA-17068): 객체 형식 칸을 NULL로 저장하지 못했다
+ *   (앱 변경 414, docs/chromite/swing-value-editors.md)
  *
  * @author Serge Rider
  */
@@ -89,10 +95,10 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
         @Nullable Object value
     ) throws DBCException, SQLException {
         if (value == null) {
-            statement.setNull(paramIndex, Types.STRUCT);
+            bindNull(statement, paramType, paramIndex);
         } else if (value instanceof DBDComposite struct) {
             if (struct.isNull()) {
-                statement.setNull(paramIndex, Types.STRUCT);
+                bindNull(statement, paramType, paramIndex);
             } else if (struct instanceof JDBCComposite composite) {
                 statement.setObject(paramIndex, composite.getStructValue(), Types.STRUCT);
             } else {
@@ -100,6 +106,23 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
             }
         } else {
             throw new DBCException("Struct parameter type '" + value.getClass().getName() + "' not supported");
+        }
+    }
+
+    /**
+     * A NULL structure. Drivers of user-defined types need the type's name (Oracle: ORA-17068 without it); a type without a
+     * name keeps the two-argument form.
+     */
+    private static void bindNull(
+        @NotNull JDBCPreparedStatement statement,
+        @NotNull DBSTypedObject paramType,
+        int paramIndex
+    ) throws SQLException {
+        String typeName = paramType.getTypeName();
+        if (CommonUtils.isEmpty(typeName)) {
+            statement.setNull(paramIndex, Types.STRUCT);
+        } else {
+            statement.setNull(paramIndex, Types.STRUCT, typeName);
         }
     }
 
