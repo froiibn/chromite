@@ -26,6 +26,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
+ * - 2026-12-15 PostgreSQL 예상 계획의 Options 단추 (앱 변경 380, docs/chromite/swing-sql-editor-plus.md "PostgreSQL 예상 계획 옵션")
  */
 public class PlanMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.PlanMessages"; //$NON-NLS-1$
@@ -37,6 +38,8 @@ public class PlanMessages extends NLS {
     public static String plan_view_tree_tip;
     public static String plan_view_raw;
     public static String plan_view_raw_tip;
+    public static String plan_options;
+    public static String plan_options_tip;
 
     // Graphical plan
     public static String plan_zoom_in;

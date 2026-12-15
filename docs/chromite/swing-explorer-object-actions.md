@@ -275,6 +275,10 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 - **실행 위치**: 보안 편집기처럼 대상 인스턴스의 격리된 실행 문맥에서 실행한다. 사용자 쿼리 창의 세션·트랜잭션을 건드리지 않는다. 연결이 수동 커밋이면 끝에서 커밋하고
   실패하면 되돌린다(실행 전 열린 트랜잭션은 질문으로 끝냈다). 모델 도구의 `executeTask`(작업 로그, 기본 실행 문맥, 자동 커밋 강제)는 쓰지 않는다.
 - **도구 설정**: 처리기 기본값. 다만 PostgreSQL 구체화된 뷰 새로 고침의 기본값은 `WITH NO DATA`(뷰를 비움)라 `WITH DATA`로 둔다.
+  SWT 도구 대화상자가 보이던 옵션(PostgreSQL TRUNCATE의 ONLY·RESTART IDENTITY·CASCADE, Oracle TRUNCATE의 REUSE STORAGE와 새로 고침 방식,
+  MySQL/MariaDB TRUNCATE의 외래 키 검사 끄기)은 아직 고를 수 없다. 2026-12-15 결정(D54)으로 미리 보기 흐름 안에 만들기로 했는데, 옵션을 도구 설정에
+  넣는 곳이 `model.admin`의 `ObjectMaintenanceActions`라 UI 번들만 고친 앱 변경 380에서는 남겼다. 트리거 사용/사용 안 함은 SWT에도 옵션이 없었고,
+  PostgreSQL `REFRESH … CONCURRENTLY`는 SWT 도구에도 없었다(모델 `PostgreToolMViewRefresh`는 WITH DATA / WITH NO DATA만).
 - **구조**: `ObjectMaintenanceCommands`(Swing, 새 파일: 메뉴·확인·미리 보기·실행·새로 고침), `internal/ObjectMaintenanceMessages`(+`_ko`, 18개),
   `model.admin`의 `objects/ObjectMaintenanceActions`(새 패키지, 내보냄: 지원 판단, 트리거 상태, 스크립트, 실행). `ObjectExplorerPanel`은 만들기·메뉴에 넣기·갱신 세 줄.
   SQL Server 트리거 도구를 쓰려고 `ext.mssql` MANIFEST가 `com.seizia.chromite.ext.mssql.tasks`를 내보낸다(한 줄).
@@ -836,3 +840,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   위 "열 삭제의 종속 개체"·"Script as ▸ DROP 대상"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 SQL Server 키를 지운 뒤 같은 이름의 인덱스가 새로 고칠 때까지 모델(Indexes 폴더, CREATE 대상)에 남던 것을 고침: 키의 삭제 명령이 인덱스 캐시에서도 뺌
   (`SQLServerUniqueKeyManager`, `chromite/mssql-dropped-key-index-cache`, 앱 변경 374, 위 "SQL Server 키를 지운 뒤 남던 인덱스"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "유지 관리 명령"의 도구 설정: TRUNCATE·구체화된 뷰 새로 고침 옵션(결정 D54)이 아직 없음과 그 까닭을 적음(앱 변경 380,
+  `chromite/port-postgresql-command-options`). 코드는 바꾸지 않았다.

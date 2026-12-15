@@ -66,7 +66,9 @@ import java.util.Set;
  * properties beside the graphical and tree views.
  *
  * 설계: 계획 탭 자체 도구 막대의 분할 단추(그래픽 | 트리 | 원본)로 보기를 바꾼다. 마지막에 고른 보기는 사용자 설정
- * ({@value #PREF_VIEW})에 남겨 다음 계획 탭도 그 보기로 연다(기본은 그래픽).
+ * ({@value #PREF_VIEW})에 남겨 다음 계획 탭도 그 보기로 연다(기본은 그래픽). 쿼리 창의 연결이 예상 계획에 EXPLAIN 옵션을 주면(PostgreSQL,
+ * {@link SqlPlanExplainer.PlanOption}) 같은 도구 막대에 Options 단추가 보이고, 메뉴의 확인란이 다음 예상 계획의 옵션이다. 보기와 같이
+ * 사용자 설정에 남는다. 옵션은 계획을 만들 때 쓰이므로 이미 보이는 계획은 바꾸지 않는다.
  * <ul>
  *     <li>그래픽: {@link PlanDiagramView}(계획 모델을 모르는 그림)와 {@link PlanDiagramBuilder}(계획 → 그림 내용). 상자를 누르면 트리의
  *     같은 노드를 고르므로 오른쪽 속성 표는 두 보기가 함께 쓴다. 확대·축소·창에 맞추기 단추는 그래픽 보기에서만 보인다.</li>
@@ -107,6 +109,8 @@ import java.util.Set;
  * - 2026-11-12 보기 전환(그래픽 / 트리 / 원본)의 좌우 여백을 {@link UiSizes#TEXT_TOOL_BUTTON_STYLE}로: 아이콘 단추 여백(4)이라 눌린 바탕과 글자 사이가 거의 없었다
  *   (앱 변경 #71 e, docs/chromite/design-spec.md "치수 토큰")
  * - 2026-12-15 상세 표의 Error 행이 줄을 바꿈: 한 줄 칸이라 오류 끝이 잘렸다 (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
+ * - 2026-12-15 PostgreSQL 예상 계획의 Options 단추({@link #setPlanOptions}, 앱 변경 380, docs/chromite/swing-sql-editor-plus.md
+ *   "PostgreSQL 예상 계획 옵션")
  */
 final class ExecutionPlanView {
 
@@ -189,6 +193,8 @@ final class ExecutionPlanView {
     private final List<Component> graphicalTools = new ArrayList<>();
     private final List<Component> rawTools = new ArrayList<>();
     private final JButton zoomButton = new JButton();
+    private final JButton optionsButton = new JButton();
+    private List<SqlPlanExplainer.PlanOption> planOptions = List.of();
     private View view;
 
     ExecutionPlanView() {
@@ -328,6 +334,17 @@ final class ExecutionPlanView {
         addTool(toolBar, rawTools, UiIcons.createToolButton(copyAction, "copy")); //$NON-NLS-1$
         addTool(toolBar, rawTools, UiIcons.createToolButton(saveAction, "save")); //$NON-NLS-1$
 
+        // PostgreSQL EXPLAIN options of the next estimated plan (setPlanOptions)
+        optionsButton.setText(PlanMessages.plan_options);
+        optionsButton.setToolTipText(PlanMessages.plan_options_tip);
+        optionsButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+        optionsButton.putClientProperty(FlatClientProperties.STYLE, UiSizes.TEXT_TOOL_BUTTON_STYLE);
+        optionsButton.setFocusable(false);
+        optionsButton.setVisible(false);
+        optionsButton.addActionListener(e -> showPlanOptions());
+        toolBar.add(Box.createHorizontalStrut(UIScale.scale(8)));
+        toolBar.add(optionsButton);
+
         JPanel bar = new JPanel(new BorderLayout());
         bar.setOpaque(false);
         bar.add(toolBar, BorderLayout.WEST);
@@ -392,6 +409,25 @@ final class ExecutionPlanView {
     @NotNull
     View getView() {
         return view;
+    }
+
+    /**
+     * The EXPLAIN options the query window's connection offers for estimated plans ({@link SqlPlanExplainer#getOptions}); the
+     * Options button shows only when there are some.
+     */
+    void setPlanOptions(@NotNull List<SqlPlanExplainer.PlanOption> options) {
+        planOptions = List.copyOf(options);
+        optionsButton.setVisible(!planOptions.isEmpty());
+    }
+
+    private void showPlanOptions() {
+        JPopupMenu popup = new JPopupMenu();
+        for (SqlPlanExplainer.PlanOption option : planOptions) {
+            JCheckBoxMenuItem item = new JCheckBoxMenuItem(option.getKeyword(), option.isSelected());
+            item.addActionListener(e -> option.setSelected(item.isSelected()));
+            popup.add(item);
+        }
+        popup.show(optionsButton, 0, optionsButton.getHeight());
     }
 
     private void bindZoomKeys() {
