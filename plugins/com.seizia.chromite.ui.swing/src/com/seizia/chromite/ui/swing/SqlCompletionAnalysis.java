@@ -133,6 +133,9 @@ import java.util.function.Supplier;
  *   (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
  * - 2026-12-15 문장 접두어 뒤 본문의 시작({@link #getStatementProperStart})을 Outline의 문장 안 구조({@link SqlOutlineBuilder})도 씀
  *   (앱 변경 410, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-16 이름만으로 루틴을 부르는 방언(Oracle)에서 커서가 PL/SQL 블록 안이면 블록 전체를 분석하고({@link SqlProceduralBlockText}),
+ *   문법이 그 블록을 읽지 못하면 커서가 없는 선언을 지운 글로 한 번 더 분석. 스크립트 파서의 문장은 한 줄의 두 문장·블록 안 빈 줄에서
+ *   블록의 뒷부분뿐이었고 END 없는 블록에서는 없었다 (작업 429, docs/chromite/swing-sql-completion.md "PL/SQL 블록의 문장과 선언부")
  */
 final class SqlCompletionAnalysis {
 
@@ -251,7 +254,12 @@ final class SqlCompletionAnalysis {
             }
         }
         IDocument document = parserContext.getDocument();
-        SQLScriptElement activeQuery = parserContext == textContext ? textQuery : SQLScriptParser.extractQueryAtPos(parserContext, offset, false);
+        SQLScriptElement editorQuery = parserContext == textContext ? textQuery : SQLScriptParser.extractQueryAtPos(parserContext, offset, false);
+        // Inside a PL/SQL block: the whole block, as the script parser's statement may be only the block's tail or nothing
+        // at all (SqlProceduralBlockText)
+        SqlProceduralBlockText.Block block = parserContext.getDialect().getDialectFeatures().isRoutineCallByNameInBlocks()
+            ? SqlProceduralBlockText.find(parserContext, offset) : null;
+        SQLScriptElement activeQuery = block != null ? block.query() : editorQuery;
         SQLParserContext analyzedContext = parserContext;
         // The SWT editor uses the simple mode for auto-activated sessions
         SQLCompletionRequest completionRequest = new SQLCompletionRequest(
@@ -259,7 +267,7 @@ final class SqlCompletionAnalysis {
         completionRequest.setContentType(contentType);
 
         Analyzer analyzer = new Analyzer(
-            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, offset, request),
+            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, block, offset, request),
             completionRequest,
             () -> offset);
         DBExecUtils.tryExecuteRecover(monitor, dataSource, analyzer);
@@ -428,6 +436,7 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @Nullable SQLScriptElement activeQuery,
+        @Nullable SqlProceduralBlockText.Block block,
         int offset,
         @NotNull Request request
     ) {
@@ -438,6 +447,16 @@ final class SqlCompletionAnalysis {
                 : SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
         SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, request);
+        if (block != null && block.withoutDeclarations() != null && !monitor.isCanceled() && !isBlockRead(syntaxContext, block, offset)) {
+            // A declaration the grammar does not know broke the block: again without the declarations away from the caret
+            // (their names are then not known, as they were not in the broken block). Kept only when the grammar reads that
+            // one, so a caret in a declaration the grammar cannot read either completes as before.
+            SQLDocumentSyntaxContext withoutDeclarations = recognizeStatement(
+                monitor, parserContext, executionContext, block.withoutDeclarations(), request);
+            if (isBlockRead(withoutDeclarations, block, offset)) {
+                syntaxContext = withoutDeclarations;
+            }
+        }
         if (syntaxContext == null) {
             return SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
@@ -446,6 +465,19 @@ final class SqlCompletionAnalysis {
         return scriptItem != null
             ? SQLQueryCompletionContext.prepareCompletionContext(scriptItem, offset, executionContext, parserContext.getDialect())
             : SQLQueryCompletionContext.prepareOffquery(0, offset);
+    }
+
+    /**
+     * Whether the grammar read the PL/SQL block of a completion request as written ({@link SqlProceduralBlockText.Block#isReadAt}).
+     */
+    private static boolean isBlockRead(
+        @Nullable SQLDocumentSyntaxContext syntaxContext,
+        @NotNull SqlProceduralBlockText.Block block,
+        int offset
+    ) {
+        SQLScriptItemAtOffset scriptItem = syntaxContext == null ? null : syntaxContext.findScriptItem(offset - 1);
+        SQLQueryModel model = scriptItem == null ? null : scriptItem.item.getQueryModel();
+        return model != null && block.isReadAt(model.getSyntaxNode(), offset - block.query().getOffset());
     }
 
     /**

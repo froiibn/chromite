@@ -1,0 +1,766 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.ui.swing;
+
+import org.antlr.v4.runtime.misc.Interval;
+import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
+import org.eclipse.jface.text.ITypedRegion;
+import org.eclipse.jface.text.TextUtilities;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import com.seizia.chromite.Log;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.parser.SQLParserContext;
+import com.seizia.chromite.model.sql.parser.SQLParserPartitions;
+import com.seizia.chromite.model.stm.STMTreeNode;
+import com.seizia.chromite.model.stm.STMTreeTermErrorNode;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 자동완성이 읽을 PL/SQL 블록의 글: 커서가 블록 안에 있으면 그 블록 문장 전체를 찾고, 커서가 없는 선언을 공백으로 지운 글
+ * (위치는 그대로)을 돌려준다({@link #find}). 이름만으로 루틴을 부르는 방언({@code SQLDialectFeatures.isRoutineCallByNameInBlocks},
+ * Oracle과 그 방언을 물려받는 YashanDB)에서만 쓴다.
+ *
+ * 설계:
+ * <ul>
+ *     <li>커서 문장은 스크립트 파서({@code SQLScriptParser.extractQueryAtPos})가 찾는다. 그 파서는 시작을 글자로 정한다: 커서 줄에서 커서 앞
+ *     {@code ;} 뒤(한 줄의 두 문장), 빈 줄 뒤(기본 설정). 블록 안에서는 그 자리가 문장 시작이 아니라서 블록의 뒷부분만 문장이 되었고,
+ *     {@code END}가 아직 없는 블록은 문장을 돌려주지 않았다(블록 안 낱말은 값어치 있는 토큰으로 세지 않음). 실행의 문장 나누기도 같은 파서를 쓰므로
+ *     파서는 그대로 두고, 자동완성만 블록 구조를 따라 문장을 다시 정한다.</li>
+ *     <li>블록 구조는 문서의 분할(주석·문자열·따옴표 이름은 방언의 분할기가 나눈 그대로)에서 일반 SQL 부분의 낱말과 {@code ;}만 보고 센다.
+ *     여는 것: 문장 첫 낱말 {@code DECLARE}·{@code BEGIN}, {@code CREATE … PROCEDURE|FUNCTION|PACKAGE [BODY]|TYPE BODY}의 {@code IS|AS},
+ *     {@code CREATE … TRIGGER}의 {@code DECLARE}·{@code BEGIN}, 선언부의 {@code PROCEDURE|FUNCTION … IS|AS}, 실행부의 {@code BEGIN}·
+ *     {@code DECLARE}·{@code IF}·{@code LOOP}·{@code CASE}(선언부에서는 {@code CASE}만). 닫는 것: {@code END}(뒤의 {@code IF}·{@code LOOP}·
+ *     {@code CASE}·이름은 그 일부). 선언부는 같은 블록의 {@code BEGIN}에서 실행부가 된다. {@code IS|AS} 바로 뒤가 {@code LANGUAGE}·
+ *     {@code EXTERNAL}이면 본문 없는 호출 명세, 서브프로그램 머리가 {@code ;}로 끝나면 앞선 선언이다. 줄에 {@code /}만 있으면(SQL*Plus의
+ *     블록 끝, {@code SQLSlashLineRule}) 블록 밖으로 돌아간다. 그래서 커서 앞의 마지막 {@code /} 줄부터 세면 되고, 긴 스크립트에서도
+ *     그 뒤만 읽는다.</li>
+ *     <li>선언은 의미 분석 문법이 모두 읽지 못한다({@code SUBTYPE}, {@code NOT NULL}, 그 밖의 PL/SQL 선언). 읽지 못하는 선언 하나가 블록의 구문
+ *     트리를 무너뜨려 블록 안 어디서도 완성이 되지 않았다. 그래서 두 글을 낸다({@link Block}): 쓴 그대로의 블록과, 선언부마다 커서가 없는
+ *     선언을 공백으로 지운 블록. 먼저 쓴 그대로 분석하고, 문법이 블록을 읽지 못했을 때만({@link Block#isReadAt}: 커서 자리에 블록 규칙이 없거나
+ *     선언 안에 오류 단말) 지운 글로 다시 분석한다. 읽히는 선언의 이름(값 자리의 지역 변수)은 그대로 쓰이고, 지운 글에서는 커서가 든
+ *     선언(커서 질의, 초기값, 안쪽 서브프로그램)만 남는다. 선언 형태를 낱말로 골라 지우지 않고 문법의 판정을 따르므로 문법이 새 선언을 읽게
+ *     되면 그대로 따라간다. 머리({@code CREATE PROCEDURE p(a NUMBER) IS}, 트리거의 {@code ON t})와 실행부는 그대로 두어 매개변수·
+ *     {@code :NEW}의 뜻은 같다. 글자 수와 줄은 그대로이므로 위치와 교체 범위는 문서와 같다(문장 접두어를 지우는
+ *     {@code SqlCompletionAnalysis.blankStatementPrefix}와 같은 방식).</li>
+ *     <li>패키지 본문({@code CREATE PACKAGE BODY}, {@code CREATE TYPE BODY})은 문법에 규칙이 없다. 커서가 그 서브프로그램 안이면 그
+ *     서브프로그램만, 초기화 부분({@code BEGIN})이면 본문 전체를 분석하고, 머리({@code PROCEDURE p(a NUMBER) IS},
+ *     {@code CREATE PACKAGE BODY k IS})를 같은 길이의 {@code DECLARE}와 공백으로 바꿔 익명 블록으로 읽게 한다. 매개변수는 사라지지만 문장
+ *     맨 앞의 이름 완성에는 쓰이지 않는다. 패키지 수준의 선언부에 커서가 있으면 전과 같다.</li>
+ *     <li>{@code END}가 없는 블록은 커서 줄 끝까지를 문장으로 한다. 문서 끝까지 가면 뒤의 문장을 모두 블록 안으로 읽어 긴 스크립트에서 느려진다.
+ *     분석할 글 뒤에는 열린 것을 닫는 낱말({@code END IF;}, {@code END;} …)을 붙인다. 문법은 글 끝에서 끝나는 블록도 받지만
+ *     ({@code proceduralBlock}의 {@code EOF}), 완성 엔진이 글 끝 바로 앞의 이름을 값 자리로 읽어(괄호 붙은 함수, 테이블) {@code END}가 있는
+ *     블록과 목록이 달랐다. 붙인 낱말은 문서에 없으므로 문장의 범위(위치·길이)는 문서의 것 그대로다.</li>
+ *     <li>커서가 블록 밖이면 아무것도 하지 않는다(일반 SQL과 다른 방언은 전과 같음). 알 수 없는 구조(복합 트리거)도 전과 같이 둔다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-16 최초 작성: 한 줄의 두 문장, 빈 줄이 있는 블록, {@code END}가 없는 블록, 문법이 읽지 못하는 선언이 있는 블록, 패키지 본문의
+ *   서브프로그램에서도 블록 안 완성이 되게 함 (작업 429, docs/chromite/swing-sql-completion.md "PL/SQL 블록의 문장과 선언부")
+ */
+final class SqlProceduralBlockText {
+
+    private static final Log log = Log.getLog(SqlProceduralBlockText.class);
+
+    private enum Kind {
+        /** Declaration section: DECLARE, or the IS / AS of a routine, package (body) or type body */
+        DECLARATIONS,
+        /** A subprogram heading in a declaration section, before its IS / AS or the ";" of a forward declaration */
+        HEADING,
+        /** Executable section and the constructs in it that END closes (IF, LOOP, CASE) */
+        BODY
+    }
+
+    private static final class Frame {
+        Kind kind;
+        // Of a declaration section: where its current declaration starts, and whether its first word is still to come
+        int declarationStart;
+        boolean firstWord = true;
+        // Of a heading: open parentheses of its parameter list
+        int parens;
+        // Of a declaration section opened by a call specification (IS LANGUAGE ..., AS EXTERNAL ...): no body follows
+        boolean callSpecification;
+        // Of a subprogram declared in a declaration section: where its heading starts and where its IS / AS ends
+        int headingStart = -1;
+        int headingEnd = -1;
+        // Of an executable section or construct: the words that close it
+        @NotNull
+        String end = CLOSE_BLOCK;
+
+        Frame(@NotNull Kind kind, int declarationStart) {
+            this.kind = kind;
+            this.declarationStart = declarationStart;
+        }
+    }
+
+    /** What CREATE starts at the top level */
+    private enum Header {
+        NONE, ROUTINE, PACKAGE, TRIGGER, OTHER
+    }
+
+    private static final String WORD_CREATE = "CREATE";
+    private static final String WORD_IF = "IF";
+    private static final String WORD_LOOP = "LOOP";
+    private static final String WORD_LANGUAGE = "LANGUAGE";
+    private static final String WORD_EXTERNAL = "EXTERNAL";
+    // What closes an open construct after the caret line of an unclosed block. CASE (a statement or an expression) takes
+    // END alone (proceduralCase); a declaration section gets an empty executable section.
+    private static final String CLOSE_BLOCK = "END;";
+    private static final String CLOSE_IF = "END IF;";
+    private static final String CLOSE_LOOP = "END LOOP;";
+    private static final String CLOSE_DECLARATIONS = "BEGIN NULL; END;";
+    // The longest word read (NONEDITIONABLE): longer words are names, skipped without a copy
+    private static final int MAX_KEYWORD_LENGTH = 14;
+
+    private SqlProceduralBlockText() {
+    }
+
+    /**
+     * The block statement holding the caret.
+     *
+     * @param query                the block as written (a package body's heading read as DECLARE, an unclosed block closed)
+     * @param withoutDeclarations  the same with the declarations that do not hold the caret blanked, or null when there
+     *                             are none
+     * @param declarations         those declarations, as ranges of the statement text (start, end)
+     */
+    record Block(@NotNull SQLQuery query, @Nullable SQLQuery withoutDeclarations, @NotNull List<int[]> declarations) {
+
+        /**
+         * Whether the grammar read the block as written around a position of the statement text: a procedural block holds
+         * the position and none of the declarations holds an error. Otherwise a declaration the grammar does not know
+         * broke the block's structure (an error node in it, or the block body read as plain tokens), and the block is
+         * analyzed without its declarations.
+         */
+        boolean isReadAt(@NotNull STMTreeNode root, int position) {
+            boolean inBlock = false;
+            for (STMTreeNode node = root; node != null; ) {
+                inBlock |= node.getNodeKindId() == SQLStandardParser.RULE_proceduralBlock;
+                STMTreeNode next = null;
+                for (int i = 0; i < node.getChildCount() && next == null; i++) {
+                    Interval interval = node.getChildNode(i).getRealInterval();
+                    if (interval.a <= position && position <= interval.b + 1 && interval.a >= 0) {
+                        next = node.getChildNode(i);
+                    }
+                }
+                node = next;
+            }
+            return inBlock && !hasErrorInDeclarations(root);
+        }
+
+        private boolean hasErrorInDeclarations(@NotNull STMTreeNode node) {
+            if (node instanceof STMTreeTermErrorNode) {
+                int start = node.getRealInterval().a;
+                for (int[] declaration : declarations) {
+                    if (start >= declaration[0] && start < declaration[1]) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                if (hasErrorInDeclarations(node.getChildNode(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * The block statement holding the caret, or null when the caret is not inside a block (or the block's structure is
+     * not one this reads).
+     */
+    @Nullable
+    static Block find(@NotNull SQLParserContext context, int caret) {
+        IDocument document = context.getDocument();
+        try {
+            return new Scan(context, document, caret).run();
+        } catch (BadLocationException e) {
+            log.debug(e);
+            return null;
+        }
+    }
+
+    private static final class Scan {
+        private final SQLParserContext context;
+        private final IDocument document;
+        private final String text;
+        private final int caret;
+        private final Deque<Frame> stack = new ArrayDeque<>();
+        private final List<int[]> blanks = new ArrayList<>();
+
+        // Top level: whether the next word starts a statement, what CREATE started and how far its heading is read
+        private boolean statementStart = true;
+        private Header header = Header.NONE;
+        private boolean headerKindRead;
+        private int headerParens;
+        private int createOffset = -1;
+        // A compound trigger since the last "/" line: its timing point sections are not read
+        private boolean unknownStructure;
+        // Start of the outermost construct now open, and whether it is a package body or type body
+        private int blockStart = -1;
+        private boolean packageBody;
+        // Number of constructs left open when the analyzed statement's END is read: 0, or 1 for a subprogram of a package
+        private int closeDepth;
+        // End of the heading of the analyzed block (its IS / AS, DECLARE or BEGIN): a package body's or its subprogram's
+        // is read as DECLARE
+        private int headingEnd = -1;
+        private boolean caretSeen;
+        // The last word was END (END IF, END LOOP and END CASE close one construct, not two)
+        private boolean afterEnd;
+        // After the outermost END that follows the caret: where the statement ends unless a label or ";" comes next
+        private int closedAt = -1;
+        // The caret is not inside a block: the editor's own statement is used
+        private boolean outside;
+
+        Scan(@NotNull SQLParserContext context, @NotNull IDocument document, int caret) {
+            this.context = context;
+            this.document = document;
+            this.text = document.get();
+            this.caret = caret;
+        }
+
+        @Nullable
+        Block run() throws BadLocationException {
+            int length = text.length();
+            int offset = lastSlashLineBefore(caret);
+            while (offset < length) {
+                ITypedRegion region = TextUtilities.getPartition(document, SQLParserPartitions.SQL_PARTITIONING, offset, false);
+                int regionEnd = Math.min(length, region.getOffset() + region.getLength());
+                if (regionEnd <= offset) {
+                    break;
+                }
+                if (IDocument.DEFAULT_CONTENT_TYPE.equals(region.getType())) {
+                    int end = scanCode(offset, regionEnd);
+                    if (outside) {
+                        return null;
+                    }
+                    if (end >= 0) {
+                        return result(end, true);
+                    }
+                } else if (!caretSeen && regionEnd > caret && !markCaret()) {
+                    // The caret is inside a string, comment or quoted name: the structure is the one before it
+                    return null;
+                }
+                offset = regionEnd;
+            }
+            if (!caretSeen && !markCaret()) {
+                return null;
+            }
+            if (closedAt >= 0) {
+                return result(closedAt, true);
+            }
+            // No END closed the block before the end of the text
+            return result(unclosedEnd(length), false);
+        }
+
+        /**
+         * Reads the words and semicolons of one plain SQL region. Returns the end of the block statement once its last END
+         * (and the ";" after it) is read after the caret, otherwise -1.
+         */
+        private int scanCode(int from, int to) {
+            int i = from;
+            while (i < to) {
+                char c = text.charAt(i);
+                if (Character.isLetter(c) || c == '_') {
+                    int start = i;
+                    while (i < to && isWordPart(text.charAt(i))) {
+                        i++;
+                    }
+                    // The word at the caret is being typed: the structure is the one before it
+                    if (!caretSeen && i >= caret && !markCaret()) {
+                        return -1;
+                    }
+                    if (closedAt >= 0) {
+                        // A label after the block's last END; another word ends the statement before it
+                        if (!afterEnd) {
+                            return closedAt;
+                        }
+                        afterEnd = false;
+                        closedAt = i;
+                        continue;
+                    }
+                    if (i - start <= MAX_KEYWORD_LENGTH) {
+                        word(text.substring(start, i).toUpperCase(Locale.ENGLISH), start, i);
+                    } else {
+                        afterEnd = false;
+                        statementStart = false;
+                    }
+                    continue;
+                }
+                if (Character.isWhitespace(c)) {
+                    if (c == '\n' && stack.isEmpty() && !isInBlockHeading() && isBlankLineAhead(i, to)
+                        && context.getSyntaxManager().getStatementDelimiterMode().useBlankLine) {
+                        // A blank line ends a statement outside blocks (the script parser's blank-line delimiter)
+                        statementStart = true;
+                    }
+                    i++;
+                    continue;
+                }
+                if (!caretSeen && i >= caret && !markCaret()) {
+                    return -1;
+                }
+                if (c == '/' && isSlashLine(i)) {
+                    if (caretSeen) {
+                        // SQL*Plus block end after the caret: the block was not closed before it
+                        return closedAt >= 0 ? closedAt : lineStart(i);
+                    }
+                    reset();
+                } else if (c == ';') {
+                    if (closedAt >= 0) {
+                        return i + 1;
+                    }
+                    semicolon(i);
+                } else {
+                    if (closedAt >= 0) {
+                        return closedAt;
+                    }
+                    afterEnd = false;
+                    if (c == '<' && i + 1 < to && text.charAt(i + 1) == '<') {
+                        // A label (<<name>>) is not the first word of a statement
+                        int labelEnd = text.indexOf(">>", i + 2);
+                        if (labelEnd > 0 && labelEnd < to && (caretSeen || labelEnd + 2 <= caret)) {
+                            i = labelEnd + 2;
+                            continue;
+                        }
+                    } else if (c == '(' || c == ')') {
+                        int delta = c == '(' ? 1 : -1;
+                        if (!stack.isEmpty() && stack.peek().kind == Kind.HEADING) {
+                            stack.peek().parens += delta;
+                        } else if (stack.isEmpty()) {
+                            headerParens += delta;
+                        }
+                    }
+                }
+                i++;
+            }
+            return -1;
+        }
+
+        private void word(@NotNull String word, int start, int end) {
+            boolean wasEnd = afterEnd;
+            afterEnd = false;
+            Frame top = stack.peek();
+            if (top == null) {
+                topLevelWord(word, start, end);
+                return;
+            }
+            switch (top.kind) {
+                case HEADING -> {
+                    if (top.parens <= 0 && (word.equals(SQLConstants.KEYWORD_IS) || word.equals(SQLConstants.KEYWORD_AS))) {
+                        // The nested subprogram's declarations, or its call specification
+                        top.kind = Kind.DECLARATIONS;
+                        top.declarationStart = end;
+                        top.headingEnd = end;
+                        top.firstWord = true;
+                    }
+                }
+                case DECLARATIONS -> {
+                    boolean first = top.firstWord;
+                    top.firstWord = false;
+                    if (top.callSpecification) {
+                        return;
+                    }
+                    if (first && (word.equals(WORD_LANGUAGE) || word.equals(WORD_EXTERNAL))) {
+                        top.callSpecification = true;
+                    } else if (word.equals(SQLConstants.BLOCK_BEGIN)) {
+                        closeDeclaration(top, start);
+                        top.kind = Kind.BODY;
+                    } else if (word.equals(SQLConstants.BLOCK_END)) {
+                        // The end of a package (body) or type body without an initialization section
+                        closeDeclaration(top, start);
+                        pop(end);
+                    } else if (word.equals(SQLConstants.KEYWORD_CASE)) {
+                        // A CASE expression of an initial value or a cursor query
+                        push(Kind.BODY, end);
+                    } else if (word.equals(SQLConstants.KEYWORD_PROCEDURE) || word.equals(SQLConstants.KEYWORD_FUNCTION)) {
+                        push(Kind.HEADING, end).headingStart = start;
+                    }
+                }
+                case BODY -> {
+                    switch (word) {
+                        case SQLConstants.BLOCK_BEGIN -> push(Kind.BODY, end);
+                        case SQLConstants.KEYWORD_DECLARE -> push(Kind.DECLARATIONS, end);
+                        case SQLConstants.KEYWORD_CASE, WORD_IF, WORD_LOOP -> {
+                            if (!wasEnd) {
+                                push(Kind.BODY, end).end = word.equals(WORD_IF) ? CLOSE_IF : word.equals(WORD_LOOP) ? CLOSE_LOOP : CLOSE_BLOCK;
+                            }
+                        }
+                        case SQLConstants.BLOCK_END -> {
+                            pop(end);
+                            afterEnd = true;
+                        }
+                        default -> {
+                        }
+                    }
+                }
+            }
+        }
+
+        private void topLevelWord(@NotNull String word, int start, int end) {
+            // A block or CREATE also starts a statement as the first word of its line: the line before may be one without
+            // a delimiter (SQL*Plus SET SERVEROUTPUT ON, a statement ended by a blank line in another delimiter mode)
+            boolean opener = word.equals(SQLConstants.KEYWORD_DECLARE) || word.equals(SQLConstants.BLOCK_BEGIN)
+                || word.equals(WORD_CREATE);
+            boolean first = statementStart || (opener && !isInBlockHeading() && isFirstOnLine(start));
+            statementStart = false;
+            if (first && opener) {
+                header = Header.NONE;
+                headerKindRead = false;
+                headerParens = 0;
+                switch (word) {
+                    case SQLConstants.KEYWORD_DECLARE -> open(Kind.DECLARATIONS, start, end);
+                    case SQLConstants.BLOCK_BEGIN -> open(Kind.BODY, start, end);
+                    default -> {
+                        header = Header.OTHER;
+                        createOffset = start;
+                    }
+                }
+                return;
+            }
+            if (header == Header.NONE || header == Header.OTHER && headerKindRead) {
+                return;
+            }
+            if (!headerKindRead) {
+                switch (word) {
+                    case "OR", "REPLACE", "EDITIONABLE", "NONEDITIONABLE", "EDITIONING" -> {
+                    }
+                    case SQLConstants.KEYWORD_PROCEDURE, SQLConstants.KEYWORD_FUNCTION -> {
+                        header = Header.ROUTINE;
+                        headerKindRead = true;
+                    }
+                    // A type body is read as a package body; a type specification has no block (TYPE t AS OBJECT)
+                    case "PACKAGE" -> {
+                        header = Header.PACKAGE;
+                        headerKindRead = true;
+                    }
+                    case "BODY" -> {
+                        header = Header.PACKAGE;
+                        headerKindRead = true;
+                    }
+                    case "TYPE" -> header = Header.OTHER;
+                    case "TRIGGER" -> {
+                        header = Header.TRIGGER;
+                        headerKindRead = true;
+                    }
+                    default -> headerKindRead = true;
+                }
+                return;
+            }
+            switch (header) {
+                case ROUTINE, PACKAGE -> {
+                    if (headerParens <= 0 && (word.equals(SQLConstants.KEYWORD_IS) || word.equals(SQLConstants.KEYWORD_AS))) {
+                        open(Kind.DECLARATIONS, createOffset, end);
+                    }
+                }
+                case TRIGGER -> {
+                    if (word.equals(SQLConstants.KEYWORD_DECLARE)) {
+                        open(Kind.DECLARATIONS, createOffset, end);
+                    } else if (word.equals(SQLConstants.BLOCK_BEGIN)) {
+                        open(Kind.BODY, createOffset, end);
+                    } else if (word.equals("COMPOUND")) {
+                        unknownStructure = true;
+                        header = Header.OTHER;
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+
+        private boolean isInBlockHeading() {
+            return header == Header.ROUTINE || header == Header.PACKAGE || header == Header.TRIGGER;
+        }
+
+        /** Opens the outermost construct of a statement. */
+        private void open(@NotNull Kind kind, int statementOffset, int end) {
+            packageBody = header == Header.PACKAGE;
+            header = Header.NONE;
+            blockStart = statementOffset;
+            headingEnd = end;
+            blanks.clear();
+            push(kind, end);
+        }
+
+        @NotNull
+        private Frame push(@NotNull Kind kind, int end) {
+            Frame frame = new Frame(kind, end);
+            stack.push(frame);
+            return frame;
+        }
+
+        private void pop(int end) {
+            stack.pop();
+            if (stack.size() == closeDepth && caretSeen) {
+                closedAt = end;
+                afterEnd = true;
+            } else if (stack.isEmpty()) {
+                afterEnd = true;
+            }
+        }
+
+        private void semicolon(int offset) {
+            afterEnd = false;
+            Frame top = stack.peek();
+            if (top == null) {
+                statementStart = true;
+                header = Header.NONE;
+                return;
+            }
+            if (top.kind == Kind.HEADING && top.parens <= 0 || top.kind == Kind.DECLARATIONS && top.callSpecification) {
+                // A forward declaration (PROCEDURE p(x NUMBER);) or the end of a call specification: one declaration of
+                // the section below, or the whole statement at the top level
+                stack.pop();
+                top = stack.peek();
+                if (top == null) {
+                    statementStart = true;
+                    if (caretSeen) {
+                        closedAt = offset + 1;
+                    }
+                    return;
+                }
+            }
+            if (top.kind == Kind.DECLARATIONS && !top.callSpecification) {
+                closeDeclaration(top, offset + 1);
+                top.declarationStart = offset + 1;
+            }
+        }
+
+        /** The declaration from its start to {@code end} is blanked unless the caret is in it. */
+        private void closeDeclaration(@NotNull Frame section, int end) {
+            closeDeclaration(section, end, false);
+        }
+
+        /**
+         * @param caretAtEnd whether a caret at {@code end} is in the declaration (the text stops there), not after its ";"
+         */
+        private void closeDeclaration(@NotNull Frame section, int end, boolean caretAtEnd) {
+            int start = section.declarationStart;
+            if (end > start && !(caret >= start && (caret < end || caretAtEnd && caret == end))) {
+                blanks.add(new int[]{start, end});
+            }
+        }
+
+        private void reset() {
+            stack.clear();
+            statementStart = true;
+            header = Header.NONE;
+            blockStart = -1;
+            packageBody = false;
+            unknownStructure = false;
+        }
+
+        /**
+         * The caret is reached. Returns false (the scan stops, the editor's statement is used as before) when the caret is
+         * outside any block, in a top-level call specification, or in a structure this does not read.
+         */
+        private boolean markCaret() {
+            caretSeen = true;
+            Frame top = stack.peek();
+            outside = top == null || blockStart < 0 || unknownStructure || (stack.size() == 1 && top.callSpecification);
+            if (!outside && packageBody && stack.peekLast().kind == Kind.DECLARATIONS) {
+                // In a package body's declarations: only inside one of its subprograms, which is analyzed on its own
+                // (the grammar reads no package body). Its heading, read as DECLARE, opens the block and its END ends it.
+                Frame subprogram = stack.size() >= 2 ? (Frame) stack.toArray()[stack.size() - 2] : null;
+                if (subprogram == null || subprogram.headingStart < 0 || subprogram.headingEnd < 0 || subprogram.callSpecification) {
+                    outside = true;
+                } else {
+                    blockStart = subprogram.headingStart;
+                    headingEnd = subprogram.headingEnd;
+                    closeDepth = 1;
+                }
+            }
+            return !outside;
+        }
+
+        /** End of an unclosed block statement: the caret's line, not the rest of the script the block would swallow. */
+        private int unclosedEnd(int length) {
+            int lineEnd = text.indexOf('\n', caret);
+            return lineEnd < 0 ? length : lineEnd;
+        }
+
+        @NotNull
+        private Block result(int end, boolean closed) {
+            for (Frame frame : stack) {
+                if (frame.kind == Kind.DECLARATIONS && !frame.callSpecification) {
+                    // Sections still open where the statement text stops: their last declaration may end at the caret
+                    closeDeclaration(frame, end, true);
+                }
+            }
+            char[] chars = text.substring(blockStart, end).toCharArray();
+            if (packageBody) {
+                // The package (or type) body's heading, or the subprogram's: DECLARE in its place, so the grammar reads an
+                // anonymous block (the subprogram's parameters are not known there; names at a statement start do not
+                // need them)
+                for (int k = 0; k < headingEnd - blockStart; k++) {
+                    if (chars[k] != '\n' && chars[k] != '\r') {
+                        chars[k] = ' ';
+                    }
+                }
+                SQLConstants.KEYWORD_DECLARE.getChars(0, SQLConstants.KEYWORD_DECLARE.length(), chars, 0);
+            }
+            String closing = closed ? "" : closingWords(end);
+            SQLQuery query = query(new String(chars) + closing, end, closed);
+            List<int[]> declarations = new ArrayList<>();
+            for (int[] blank : blanks) {
+                int from = Math.max(blank[0], blockStart);
+                int to = Math.min(blank[1], end);
+                if (from >= to) {
+                    continue;
+                }
+                declarations.add(new int[]{from - blockStart, to - blockStart});
+                for (int k = from; k < to; k++) {
+                    char c = chars[k - blockStart];
+                    if (c != '\n' && c != '\r') {
+                        chars[k - blockStart] = ' ';
+                    }
+                }
+            }
+            return new Block(query, declarations.isEmpty() ? null : query(new String(chars) + closing, end, closed), declarations);
+        }
+
+        /** The words added after an unclosed block are not in the document: the statement's range stays the document's. */
+        @NotNull
+        private SQLQuery query(@NotNull String statement, int end, boolean closed) {
+            SQLQuery query = new SQLQuery(context.getDataSource(), statement, blockStart, end - blockStart);
+            query.setEndsWithDelimiter(closed && text.charAt(end - 1) == ';');
+            return query;
+        }
+
+        /**
+         * The words that close what is still open after the caret line of an unclosed block, innermost first. The grammar
+         * reads a block that stops at the end of the text ({@code proceduralBlock} ends with EOF), but the completion
+         * engine then reads a name right before the end as a value (functions with parentheses, tables) rather than a
+         * call at a statement start; closed, the block completes as one with its END. Nothing is added inside a
+         * subprogram heading or a call specification, which have no executable section to close. A declaration being
+         * written gets its ";".
+         */
+        @NotNull
+        private String closingWords(int end) {
+            StringBuilder words = new StringBuilder();
+            int open = stack.size() - closeDepth;
+            for (Frame frame : stack) {
+                if (open-- <= 0) {
+                    break;
+                }
+                if (frame.kind == Kind.HEADING || frame.callSpecification) {
+                    return "";
+                }
+                words.append('\n');
+                if (frame.kind == Kind.DECLARATIONS) {
+                    // The declaration being written ends first
+                    if (!text.substring(Math.min(frame.declarationStart, end), end).isBlank()) {
+                        words.append(';');
+                    }
+                    words.append(CLOSE_DECLARATIONS);
+                } else {
+                    words.append(frame.end);
+                }
+            }
+            return words.toString();
+        }
+
+        /** Start of the line after the last line before the caret that holds only "/" (outside comments and strings). */
+        private int lastSlashLineBefore(int position) {
+            int lineEnd = lineStart(Math.min(position, text.length()));
+            while (lineEnd > 0) {
+                int lineStart = lineStart(lineEnd - 1);
+                int slash = onlySlash(lineStart, lineEnd - 1);
+                if (slash >= 0 && IDocument.DEFAULT_CONTENT_TYPE.equals(getContentType(slash))) {
+                    return lineEnd;
+                }
+                lineEnd = lineStart;
+            }
+            return 0;
+        }
+
+        @NotNull
+        private String getContentType(int offset) {
+            try {
+                return TextUtilities.getContentType(document, SQLParserPartitions.SQL_PARTITIONING, offset, false);
+            } catch (BadLocationException e) {
+                return SQLParserPartitions.CONTENT_TYPE_SQL_COMMENT;
+            }
+        }
+
+        /** The offset of the "/" when the text from {@code from} to {@code to} is only that and spaces, otherwise -1. */
+        private int onlySlash(int from, int to) {
+            int slash = -1;
+            for (int k = from; k < to; k++) {
+                char c = text.charAt(k);
+                if (c == '/' && slash < 0) {
+                    slash = k;
+                } else if (!Character.isWhitespace(c)) {
+                    return -1;
+                }
+            }
+            return slash;
+        }
+
+        private boolean isSlashLine(int slash) {
+            return onlySlash(lineStart(slash), lineEnd(slash)) == slash;
+        }
+
+        private boolean isFirstOnLine(int offset) {
+            for (int k = offset - 1; k >= 0; k--) {
+                char c = text.charAt(k);
+                if (c == '\n') {
+                    return true;
+                }
+                if (!Character.isWhitespace(c)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private int lineStart(int offset) {
+            return text.lastIndexOf('\n', offset - 1) + 1;
+        }
+
+        private int lineEnd(int offset) {
+            int end = text.indexOf('\n', offset);
+            return end < 0 ? text.length() : end;
+        }
+
+        /** Whether only spaces and tabs follow this line feed up to the next one (inside the same plain SQL region). */
+        private boolean isBlankLineAhead(int lineFeed, int to) {
+            for (int k = lineFeed + 1; k < to; k++) {
+                char c = text.charAt(k);
+                if (c == '\n') {
+                    return true;
+                }
+                if (!Character.isWhitespace(c)) {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private static boolean isWordPart(char c) {
+            return Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == '#';
+        }
+    }
+}
