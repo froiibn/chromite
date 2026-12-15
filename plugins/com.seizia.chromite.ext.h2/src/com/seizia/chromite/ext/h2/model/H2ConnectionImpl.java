@@ -34,6 +34,16 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 
+/**
+ * The JDBC connection of H2 databases: refuses Java source aliases and triggers while H2 class loading is restricted.
+ *
+ * 설계: 내장 H2는 Java 소스 별칭·트리거를 앱 프로세스 안에서 컴파일해 실행하므로, 허용 클래스 목록이 {@code *}가 아니면 그 문장을 보내기 전에
+ * 막는다. 오류 글은 그 목록을 바꾸는 곳(Tools &gt; Options &gt; H2)을 가리킨다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 오류 글이 없는 화면(Preferences &gt; Drivers &gt; H2) 대신 Tools &gt; Options &gt; H2를 가리킴
+ *   (앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
+ */
 public class H2ConnectionImpl extends JDBCConnectionImpl {
     public H2ConnectionImpl(
         @NotNull JDBCExecutionContext context,
@@ -77,7 +87,7 @@ public class H2ConnectionImpl extends JDBCConnectionImpl {
         ) {
             throw new SQLException(
                 "Java source aliases and triggers are disabled for embedded H2 databases. " +
-                "Allow all H2 classes in Preferences > Drivers > H2 and restart Chromite to enable them"
+                "Add * to the allowed classes in Tools > Options > H2 and restart Chromite to enable them"
             );
         }
     }

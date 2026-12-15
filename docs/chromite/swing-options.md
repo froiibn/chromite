@@ -424,8 +424,33 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 - 두지 않은 것:
   - `altibase.explain.plan.type`: "EXPLAIN PLAN = ON"은 계획을 얻으려고 문장을 실제로 실행한다(`AltibaseExecutionPlan`, SELECT가 아니면 `execute`).
     계획 보기가 데이터를 바꿀 수 있어 확인 절차 없이 고를 수 있게 두지 않았다. 기본값(ONLY, 실행 안 함)으로 동작한다.
-  - PostgreSQL `show-database-statistics`: 연결의 공급자 속성으로 읽지만 `collectObjectStatistics`를 부르는 곳이 Swing에(모델에도) 없고, 공급자
-    속성으로 선언되지도 않았다. 효과가 없다.
+  - PostgreSQL `show-database-statistics`: 연결의 공급자 속성으로 읽지만 `collectObjectStatistics`를 부르는 곳이 Swing에(모델에도) 없다. 효과가 없다
+    (2026-11-08부터 공급자 속성으로 선언되어 Provider Properties 표와 아래 PostgreSQL 페이지에는 보인다).
+
+### Options > PostgreSQL, H2 (2026-12-15, 앱 변경 365)
+
+SWT의 두 DB 페이지(`PrefPagePostgreSQL`, `PrefPageH2`)를 옮겼다(감사 표 P19, [swt-parity/D-db-specific.md](swt-parity/D-db-specific.md) P7, §7 `ext.h2.ui`).
+데이터베이스 묶음에서 PostgreSQL은 Oracle 다음, H2는 CUBRID 다음이다. 둘 다 전역만 있다(연결 대화상자 Settings에는 넣지 않음).
+
+| 페이지 | 항목 | 키 | 읽는 곳 |
+|---|---|---|---|
+| PostgreSQL(`PostgreSQLOptionsPage`) | 새 연결 절: 모든 DB 보기, 템플릿 DB, 연결할 수 없는 DB, DB 통계, 모든 데이터 형식 읽기, 키를 열과 함께 읽기, 옛 시간대 바꾸기 | 공급자 속성 ID 그대로(`@chromite-show-non-default-db@`, `@chromite-show-template-db@`, `@chromite-show-unavailable-db@`, `show-database-statistics`, `@chromite-read-all-data-types-db@`, `read-keys-with-columns`, `replace-legacy-timezone`), 플랫폼 저장소 | 새 연결 대화상자(`ConnectionSettingsPanel.loadSettings` → `PostgreSQLOptionsPage.seedNewConnection`). 모델은 연결의 공급자 속성만 읽는다 |
+| H2(`H2OptionsPage`) | 허용 클래스(한 줄에 하나, `package.*`, `*`) | `h2.allowedClasses`(모델 번들 저장소, `H2Utils.get/setUserAllowedClasses`) | `H2Activator`가 번들을 시작할 때 JVM 속성 `h2.allowedClasses`로 넘김 → H2 드라이버, `H2ConnectionImpl.validateQuery` |
+
+- **새 연결의 처음 값(SWT와 같음):** SWT 연결 화면은 연결에 값이 없으면 전역 값을 보이고, 저장할 때 모든 값을 연결에 썼다. Swing도 새 연결 대화상자에서
+  공급자가 `postgresql`인 드라이버면 Provider Properties 표의 값이 없는 줄을 이 페이지 값으로 채운다. 저장하면 일곱 값이 연결의 공급자 속성이 되므로,
+  나중에 페이지를 바꿔도 이미 있는 연결은 그대로다. 이미 있는 연결을 편집할 때는 채우지 않는다(값이 없는 키는 모델이 꺼짐으로 읽는 그대로).
+  GaussDB·Kingbase 같은 다른 공급자는 채우지 않는다(SWT도 `postgresql` 공급자의 연결 화면에서만 채움, 그 공급자들은 모든 DB 보기 기본값이 켬).
+- 모든 DB 보기를 끄면 템플릿 DB와 연결할 수 없는 DB도 끄고 잠근다(모델이 모든 DB를 읽을 때만 두 값을 봄, SWT와 같음).
+- **두지 않은 것:** `$$`·`$tag$` 처리(`postgresql.dd.plain.string`, `postgresql.dd.tag.string`). 모델이 연결에 값이 없을 때 플랫폼 저장소의 같은 키를 읽어
+  (`PostgreDialect.extendRules`) 값이 없는 기존 연결이 바뀌고, 사용자 결정 5(아래 "다음 작업" 13)가 전역 기본값을 두지 않기로 했다. 연결마다 Provider
+  Properties 표에서 바꾼다. DB 통계는 위처럼 아직 효과가 없지만 SWT 페이지와 Provider Properties 표에 있는 값이라 같이 둔다.
+- **H2:** 목록은 H2 번들이 시작될 때 한 번 JVM 속성으로 넘어가고 H2 드라이버가 그것을 읽으므로 다시 시작해야 적용된다(줄 안내 "다시 시작한 뒤 적용",
+  SWT는 다시 시작을 물었다). Swing 번들이 `com.seizia.chromite.ext.h2`를 새로 `Require-Bundle`로 가진다(`com.seizia.chromite.db.feature`에 이미 있음).
+  H2의 키 상수가 모델 번들 안(`internal`)에만 있어 페이지 키 없이 모델 메서드로 읽고 쓰며, 바뀐 수는 저장소 밖 값으로 센다(`getOtherChangeCount`).
+  모델이 목록을 쉼표로 이어 저장하고 쉼표로 나눠 읽으므로, 페이지도 한 줄을 쉼표에서 나눠 읽는다(`a.*,b.*` 한 줄은 두 항목, 다시 열면 두 줄).
+- **오류 글:** 내장 H2에서 Java 소스 별칭·트리거를 막을 때 모델 오류 글(`H2ConnectionImpl`)이 SWT의 "Preferences > Drivers > H2" 대신
+  "Tools > Options > H2"의 허용 클래스에 `*`를 넣고 다시 시작하라고 가리킨다.
 
 ## 목록, 찾기, 페이지 열기 (2026-11-08, app round 1 #8·#13)
 
@@ -549,7 +574,7 @@ Attach API 테스트 에이전트(EDT에서 Swing 객체를 직접 다룸, OS �
   묶음 제목은 고를 수 없다(키보드·마우스로 고르면 움직인 방향의 다음 페이지). 목록 오른쪽에 가는 구분선(`Chromite.dividerColor`). 최소 폭 236.
 - **묶음(정한 기본값):** 일반(General, Object Explorer, Notifications, Logs) / 편집기(Editor, Editor Colors, Code Completion, Query Execution, Templates) /
   결과(Query Results, Binary and LOB, Data Formats, Data Transfer) / 연결(Connections, Connection Types, Errors and Timeouts, Metadata,
-  Client Identification, Drivers) / 데이터베이스(Oracle, Altibase, CUBRID, Mimer SQL) / Chromite(Chromite Agent, Updates). 업데이트 한 항목만의 묶음을
+  Client Identification, Drivers) / 데이터베이스(Oracle, PostgreSQL, Altibase, CUBRID, H2, Mimer SQL) / Chromite(Chromite Agent, Updates). 업데이트 한 항목만의 묶음을
   두지 않고 Agent와 함께 "Chromite" 묶음에 두었다. 페이지 식별자는 그대로라 `OptionsDialog.open(owner, pageId)`는 바뀌지 않는다.
 - **항목 아이콘:** 아이콘 팩의 것을 쓴다(General `settings`, Object Explorer `object-explorer`, Editor `file-sql`, Query Results `results`,
   Connections `connection`, Drivers `connect`, 데이터베이스 페이지 `database`, Agent `ai-assistant`, Updates `refresh` 등). 생성기
@@ -968,7 +993,8 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 6(오후). LOB 5키는 Options > Binary and LOB. 정렬 정책은 효과 없음 |
 | Data Formats | **추가함**: 숫자 형식 2(Query Results), 형식 프로필(로캘, 형식별 패턴: Options > Data Formats, 2026-11-08). 연결별 값 있음. 이름 있는 프로필은 두지 않음 |
 | Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 5키, 공급자 속성 3키 |
-| PostgreSQL | 4키는 공급자 속성(이미 있음), `show-database-statistics`는 효과 없음(2026-11-08 확인: 통계 수집을 부르는 곳 없음) |
+| PostgreSQL | **추가함**(2026-12-15, Options > PostgreSQL): 새 연결이 처음 갖는 공급자 속성 7키. `$$` 처리 2키는 사용자 결정 5로 두지 않음. `show-database-statistics`는 효과 없음(통계 수집을 부르는 곳 없음) |
+| H2 | **추가함**(2026-12-15, Options > H2): 허용 클래스, 다시 시작한 뒤 적용 |
 | Errors and Timeouts | **추가함**(2026-11-08, 연결별 값 있음) 5키. 오류 때 롤백·세션 단위 취소 2키는 규칙상 두지 않음 |
 | Metadata | **추가함**(2026-11-08, 연결별 값 있음) 5키. 별도 연결은 이미 있음 |
 | Client Identification | **추가함**(2026-11-08, 연결별 값 있음) 4키 |
@@ -1007,7 +1033,8 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
 11. ~~Notifications, Data Transfer~~: 2026-11-08 오후 Options > Notifications·Data Transfer.
 12. ~~Code Completion~~: 2026-11-08 오후 Options > Code Completion. `SQLEditor.ContentAssistant.activate.hippie`는 효과 없음.
 13. ~~DB별~~: 2026-11-08 오후 Options > Altibase·CUBRID·Mimer SQL. 남은 것: `altibase.explain.plan.type`은 "ON"이 계획 보기에서 문장을 실행하므로
-    확인 절차를 만들 때까지 두지 않는다. PostgreSQL `show-database-statistics`는 효과 없음. `postgresql.dd.*`의 전역 기본값(`PostgreDialect`가 연결의
+    확인 절차를 만들 때까지 두지 않는다. PostgreSQL `show-database-statistics`는 효과 없음. PostgreSQL 새 연결 값과 H2 허용 클래스는 2026-12-15
+    Options > PostgreSQL·H2. `postgresql.dd.*`의 전역 기본값(`PostgreDialect`가 연결의
     공급자 속성이 없을 때 플랫폼 저장소를 읽음)은 **결정함**(2026-11-08 사용자 결정 5): Options에 전역 기본값을 두지 않는다. 연결 대화상자의 연결별
     Provider Properties는 그대로 둔다.
 14. 효과 없는 키 중 Swing 기능이 생기면 다시 볼 것: `statement.timeout`(문장 시간 제한).
@@ -1135,6 +1162,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   (앱 변경 #150, `chromite/connection-settings-sidebar`, 위 "연결 Settings 탭의 페이지 목록 (#150)"). 회귀 테스트는 실행하지 않았다.
 - 2026-11-28 Connection Types의 "편집 제한 해제" 스위치: 운영 유형이 막거나 확인하는 것의 정리와, 데이터 변경 확인·데이터/구조 편집·가져오기 제한을
   한 번에 끄는 스위치(새 저장 값 없음, 기본 꺼짐)(VOC 191, `chromite/production-edit-option`, 위 "운영 연결의 편집 제한"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Options > PostgreSQL(새 PostgreSQL 연결의 공급자 속성 처음 값 7키, 새 연결 대화상자가 채움)과 Options > H2(허용 클래스), H2 오류 글이 가리키는 곳을
+  Tools > Options > H2로(앱 변경 365, `chromite/port-options-postgresql-h2`, 위 "Options > PostgreSQL, H2"). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
