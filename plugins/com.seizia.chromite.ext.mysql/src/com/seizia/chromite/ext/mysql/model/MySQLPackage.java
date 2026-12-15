@@ -31,29 +31,73 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.rdb.DBSPackage;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
- * GenericProcedure
+ * A MariaDB package ({@code CREATE PACKAGE} / {@code CREATE PACKAGE BODY}).
+ *
+ * 설계: 패키지의 정의 글({@link #getObjectDefinitionText})은 명세와 본문을 함께 담은, 그대로 실행되는 스크립트다. DDL 보기·CREATE 대상·
+ * 복사의 DDL은 이 글 하나로 만들어진다(DDL 생성기는 {@code DBPScriptObjectExt}의 둘째 글을 {@code ;}로 이어 붙이는데, 패키지 본문은
+ * 그렇게 이으면 실행되지 않는다). 서버가 주는 글({@code SHOW CREATE PACKAGE [BODY]})은 만들 때의 {@code sql_mode}에서만 맞는 문법이라
+ * (Oracle 모드는 PL/SQL 문법과 {@code ANSI_QUOTES}), mysqldump처럼 그 모드로 바꿨다가 돌려놓는 문장 사이에 둔다. 문장의
+ * {@code sql_mode}만 바꾸는 {@code SET STATEMENT … FOR}는 쓸 수 없다: 서버가 문장을 바꾸기 전 모드로 구문 분석한다(1064).
+ * 저장해 둔 모드는 돌려놓을 때 비운다({@link #SQL_MODE_SAVE}·{@link #SQL_MODE_RESTORE}): 가운데 문장이 실패해 스크립트가 멈춘 세션에서
+ * 다시 실행해도 처음 모드로 돌아간다. 본문에 {@code ;}가 있어 {@code DELIMITER $$} 줄 사이에 둔다(쿼리 창과 mysql 클라이언트가 처리).
+ * 이름은 데이터베이스를 붙여 쓴다({@link #qualifyCreateStatement}, 프로시저의 {@code MySQLProcedure#getDeclaration}과 같음).
+ * 패키지 안의 프로시저·함수는 MariaDB 카탈로그에 없다({@code information_schema.ROUTINES}·{@code mysql.proc}에는 {@code PACKAGE}와
+ * {@code PACKAGE BODY} 행만 있음), 그래서 탐색기에 패키지 아래 노드가 없다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 정의 글을 명세와 본문, {@code sql_mode}, {@code DELIMITER}를 갖춘 스크립트로({@code DBPScriptObjectExt}를 뺌), 본문이 없는
+ *   패키지도 읽음, 객체 관리자용 {@link #getDeclarationSource}·{@link #getBodySource} (앱 변경 396,
+ *   docs/chromite/swing-source-editor.md "MariaDB 패키지")
  */
 public class MySQLPackage
-    implements DBPScriptObject, DBPScriptObjectExt, DBSObjectContainer, DBPRefreshableObject, DBSProcedureContainer, DBSPackage, DBPQualifiedObject
+    implements DBPScriptObject, DBSObjectContainer, DBPRefreshableObject, DBSProcedureContainer, DBSPackage, DBPQualifiedObject
 {
+    /**
+     * Saves the session's {@code sql_mode} unless a script stopped before restoring it, so that a run after a failed one
+     * still returns to the first mode.
+     */
+    public static final String SQL_MODE_SAVE = "SET @chromite_sql_mode = IFNULL(@chromite_sql_mode, @@sql_mode)"; //$NON-NLS-1$
+    /**
+     * Restores the {@code sql_mode} saved by {@link #SQL_MODE_SAVE} and forgets it.
+     */
+    public static final String SQL_MODE_RESTORE = "SET sql_mode = @chromite_sql_mode, @chromite_sql_mode = NULL"; //$NON-NLS-1$
+
+    private static final String BLOCK_DELIMITER = "$$"; //$NON-NLS-1$
+    private static final String SQL_MODE_ANSI_QUOTES = "ANSI_QUOTES"; //$NON-NLS-1$
+    private static final String COL_SQL_MODE = "sql_mode"; //$NON-NLS-1$
+    // ER_SP_DOES_NOT_EXIST: a package without a body
+    private static final int ER_SP_DOES_NOT_EXIST = 1305;
+
+    /**
+     * A {@code CREATE PACKAGE [BODY]} statement with the database before the name, and the {@code sql_mode} it was
+     * created in: the statement is valid in that mode only.
+     */
+    public record Source(@NotNull String createStatement, @NotNull String sqlMode) {
+    }
+
     private MySQLCatalog catalog;
     private String name;
     private String description;
     private boolean persisted;
     private final ProceduresCache proceduresCache = new ProceduresCache();
-    private String sourceDeclaration;
-    private String sourceDefinition;
+    private Source declaration;
+    private Source body;
+    private boolean bodyRead;
 
     public MySQLPackage(
         MySQLCatalog catalog,
@@ -112,36 +156,76 @@ public class MySQLPackage
         return catalog;
     }
 
+    /**
+     * The package as a script that runs as written: the specification and the body (if any) between {@code DELIMITER $$}
+     * lines, in the {@code sql_mode} they were created in, the session's mode restored at the end. The object manager's
+     * Modify script is made of the same parts ({@code MySQLPackageManager}).
+     */
     @NotNull
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
-    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBCException
+    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
-        if (sourceDeclaration == null && monitor != null) {
-            sourceDeclaration = readSource(monitor, false);
+        List<Source> units = new ArrayList<>();
+        units.add(getDeclarationSource(monitor));
+        Source bodySource = getBodySource(monitor);
+        if (bodySource != null) {
+            units.add(bodySource);
         }
-        return sourceDeclaration;
+        String redefiner = getDataSource().getSQLDialect().getScriptDelimiterRedefiner();
+        StringBuilder sql = new StringBuilder();
+        sql.append(SQL_MODE_SAVE).append(";\n");
+        String mode = null;
+        for (Source unit : units) {
+            if (!unit.sqlMode().equals(mode)) {
+                if (mode != null) {
+                    sql.append(redefiner).append(" ;\n");
+                }
+                mode = unit.sqlMode();
+                sql.append(getSqlModeStatement(getDataSource(), mode)).append(";\n");
+                sql.append(redefiner).append(' ').append(BLOCK_DELIMITER).append('\n');
+            }
+            sql.append(unit.createStatement()).append(BLOCK_DELIMITER).append('\n');
+        }
+        sql.append(redefiner).append(" ;\n");
+        sql.append(SQL_MODE_RESTORE).append(";\n");
+        return sql.toString();
     }
 
-    public void setObjectDefinitionText(String sourceDeclaration)
-    {
-        this.sourceDeclaration = sourceDeclaration;
-    }
-
+    /**
+     * {@code SET sql_mode = '<mode>'}.
+     */
     @NotNull
-    @Override
-    @Property(hidden = true, editable = true, updatable = true, order = -1)
-    public String getExtendedDefinitionText(@NotNull DBRProgressMonitor monitor) throws DBException
-    {
-        if (sourceDefinition == null && monitor != null) {
-            sourceDefinition = readSource(monitor, true);
-        }
-        return sourceDefinition;
+    public static String getSqlModeStatement(@NotNull DBPDataSource dataSource, @NotNull String sqlMode) {
+        return "SET sql_mode = " + SQLUtils.quoteString(dataSource, sqlMode); //$NON-NLS-1$
     }
 
-    public void setExtendedDefinitionText(String source)
+    /**
+     * The package specification ({@code SHOW CREATE PACKAGE}).
+     */
+    @NotNull
+    public Source getDeclarationSource(@NotNull DBRProgressMonitor monitor) throws DBException
     {
-        this.sourceDefinition = source;
+        if (declaration == null) {
+            declaration = readSource(monitor, false);
+            if (declaration == null) {
+                throw new DBCException("Package '" + getName() + "' not found");
+            }
+        }
+        return declaration;
+    }
+
+    /**
+     * The package body ({@code SHOW CREATE PACKAGE BODY}), or null for a package that has none.
+     */
+    @Nullable
+    public Source getBodySource(@NotNull DBRProgressMonitor monitor) throws DBException
+    {
+        if (!bodyRead) {
+            body = readSource(monitor, true);
+            bodyRead = true;
+        }
+        return body;
     }
 
     @Association
@@ -184,25 +268,52 @@ public class MySQLPackage
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException
     {
         this.proceduresCache.clearCache();
-        this.sourceDeclaration = null;
-        this.sourceDefinition = null;
+        this.declaration = null;
+        this.body = null;
+        this.bodyRead = false;
         return this;
     }
 
-    private String readSource(DBRProgressMonitor monitor, boolean isBody) throws DBCException {
+    /**
+     * Reads the specification or the body, null when the server has none.
+     */
+    @Nullable
+    private Source readSource(@NotNull DBRProgressMonitor monitor, boolean isBody) throws DBCException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read package declaration")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW CREATE PACKAGE" + (isBody ? " BODY" : "") + " " + getFullyQualifiedName(DBPEvaluationContext.DML))) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                    if (dbResult.next()) {
-                        return JDBCUtils.safeGetString(dbResult, (isBody ? "Create Package Body" : "Create Package"));
-                    } else {
-                        throw new DBCException("Package '" + getName() + "' not found");
+                    if (!dbResult.next()) {
+                        return null;
                     }
+                    String text = JDBCUtils.safeGetString(dbResult, (isBody ? "Create Package Body" : "Create Package"));
+                    String sqlMode = CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, COL_SQL_MODE));
+                    return text == null ? null : new Source(qualifyCreateStatement(text.strip(), isBody, sqlMode), sqlMode);
                 }
             } catch (SQLException e) {
+                if (isBody && e.getErrorCode() == ER_SP_DOES_NOT_EXIST) {
+                    return null;
+                }
                 throw new DBCException(e, session.getExecutionContext());
             }
         }
+    }
+
+    /**
+     * Puts the database before the name in the server's {@code CREATE [DEFINER=…] PACKAGE [BODY] name}, quoted as the
+     * statement quotes it (double quotes in an {@code ANSI_QUOTES} mode). A statement of another form stays as it is.
+     */
+    @NotNull
+    private String qualifyCreateStatement(@NotNull String createStatement, boolean isBody, @NotNull String sqlMode) {
+        String quote = ("," + sqlMode + ",").contains("," + SQL_MODE_ANSI_QUOTES + ",") ? "\"" : "`"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String keyword = isBody ? " PACKAGE BODY " : " PACKAGE "; //$NON-NLS-1$ //$NON-NLS-2$
+        String quotedName = quote + name.replace(quote, quote + quote) + quote;
+        int pos = createStatement.indexOf(keyword + quotedName);
+        if (pos < 0) {
+            return createStatement;
+        }
+        String quotedDatabase = quote + catalog.getName().replace(quote, quote + quote) + quote;
+        int namePos = pos + keyword.length();
+        return createStatement.substring(0, namePos) + quotedDatabase + "." + createStatement.substring(namePos); //$NON-NLS-1$
     }
 
     static class ProceduresCache extends JDBCObjectCache<MySQLPackage, MySQLProcedure> {

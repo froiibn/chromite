@@ -325,6 +325,7 @@
         <manager class="com.seizia.chromite.ext.mysql.edit.MySQLProcedureManager" objectType="com.seizia.chromite.ext.mysql.model.MySQLProcedure"/>
         <manager class="com.seizia.chromite.ext.mysql.edit.MySQLEventManager" objectType="com.seizia.chromite.ext.mysql.model.MySQLEvent"/>
         <manager class="com.seizia.chromite.ext.mysql.edit.MySQLSequenceManager" objectType="com.seizia.chromite.ext.mysql.model.MySQLSequence"/>
+        <manager class="com.seizia.chromite.ext.mysql.edit.MySQLPackageManager" objectType="com.seizia.chromite.ext.mysql.model.MySQLPackage"/>
         <manager class="com.seizia.chromite.ext.mysql.edit.MySQLPartitionTableManager" objectType="com.seizia.chromite.ext.mysql.model.MySQLPartition"/>
     </extension>
 
