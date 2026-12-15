@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -31,12 +32,14 @@ import com.seizia.chromite.model.DBPObjectWithContributedProperties;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.navigator.DBNNode;
+import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSWrapper;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
 import com.seizia.chromite.runtime.properties.PropertySourceEditable;
 import org.jkiss.utils.CommonUtils;
@@ -50,6 +53,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -79,6 +83,10 @@ import java.util.stream.Stream;
  *     같은 패널을 Object Details의 속성 탭(SWT 객체 편집기의 Properties 탭)에도 머리말 없이 쓴다.</li>
  *     <li>값은 객체면 이름, 배열·컬렉션이면 쉼표로 이은 이름, 나머지는 {@link DBValueFormatting}의 기본 표시 문자열로 보여 준다.
  *     암호 속성은 읽는 자리에서 가린다({@link ObjectListTable#maskPassword}). 암호 속성은 고치지 않는다({@link ObjectPropertyEdits}).</li>
+ *     <li>값이 DB 객체인 속성(테이블의 스키마·테이블스페이스, 외래 키의 참조 테이블 등)은 링크 색으로 보이고, Ctrl(macOS Cmd)+클릭이나
+ *     고칠 수 없는 값의 두 번 클릭으로 그 객체를 연다(SWT 속성 하이퍼링크: {@code PropertyTreeViewer}의 Ctrl·Alt+클릭과 두 번 클릭).
+ *     여는 길은 다른 "객체 열기"와 같은 {@code openEntityEditor}(탐색기에서 노드를 고르고 Object Details를 엶)다. 고칠 수 있는 값의 두 번 클릭은
+ *     전처럼 편집이라 Ctrl+클릭만 연다. 노드는 캐시에 없을 때만 진행 창의 작업에서 찾는다(부모 노드를 읽으므로 EDT에서 하지 않음).</li>
  *     <li>속성 그리드(SSMS 배치, DataGrip 모양, design-spec "10. Properties 창"): 머리말 아래 도구 막대의 분류별·이름순 단추, 열 머리글 없는 이름 | 값 두 열,
  *     분류 줄은 셰브런 + semibold 이름이고 누르면(또는 ←/→, Enter) 접고 편다. 행 24, 가로선 grid.lineSubtle, 이름과 값 사이 1px border.subtle.
  *     분류 줄 바탕은 {@code Chromite.PropertyGrid.categoryBackground}(Islands {@code dialog-bg-inline}), 속성 줄 바탕은 표 바탕(카드 바탕)이라 SSMS처럼 분류가 띠로 보인다. 분류 없는 속성은 SWT 속성 보기처럼 제목 없이 맨 앞에 둔다.
@@ -108,6 +116,7 @@ import java.util.stream.Stream;
  *   ("Query execution was cancelled by user")로 기록하던 것을 앱의 취소로 (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
  * - 2026-12-09 여러 줄 값의 대화상자 열기와 값 저장 순서를 {@link ObjectPropertyEdits#editInDialog}, {@link ObjectPropertyEdits#commit}으로 옮김:
  *   Object Details 목록 탭의 칸 편집이 같은 코드를 쓴다. 동작은 그대로다 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
+ * - 2026-12-15 DB 객체인 값의 링크({@link #openLink}): SWT 속성 하이퍼링크 이식 C-15 (앱 변경 360, docs/chromite/swing-object-properties.md "객체 값 링크")
  */
 final class PropertiesPanel extends JPanel {
 
@@ -182,6 +191,10 @@ final class PropertiesPanel extends JPanel {
             @Override
             public boolean editCellAt(int row, int column, EventObject e) {
                 ObjectPropertyEdits.Edit edit = row >= 0 && column == 1 && row < gridModel.getRowCount() ? gridModel.getRow(row).edit() : null;
+                // Ctrl+click on a link opens the object, also on an editable value
+                if (e instanceof MouseEvent mouseEvent && UiKeys.isCommandDown(mouseEvent) && getLink(row, column) != null) {
+                    return false;
+                }
                 // Multi-line text is edited in a dialog: a double click, F2 or typing opens it
                 if (edit != null && ObjectPropertyEdits.editInDialog(PropertiesPanel.this, edit, e, text -> commitEdit(edit, text))) {
                     return false;
@@ -211,6 +224,23 @@ final class PropertiesPanel extends JPanel {
                 if (SwingUtilities.isLeftMouseButton(e) && row >= 0 && gridModel.getRow(row).kind() == RowKind.CATEGORY) {
                     toggleCategory(gridModel.getRow(row).name(), null);
                 }
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int row = grid.rowAtPoint(e.getPoint());
+                DBSObject link = getLink(row, grid.columnAtPoint(e.getPoint()));
+                if (SwingUtilities.isLeftMouseButton(e) && link != null
+                    && (UiKeys.isCommandDown(e) || (e.getClickCount() == 2 && gridModel.getRow(row).edit() == null))) {
+                    openLink(link);
+                }
+            }
+        });
+        grid.addMouseMotionListener(new MouseMotionAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                boolean overLink = UiKeys.isCommandDown(e) && getLink(grid.rowAtPoint(e.getPoint()), grid.columnAtPoint(e.getPoint())) != null;
+                grid.setCursor(overLink ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
             }
         });
         bindKey(KeyEvent.VK_LEFT, "chromite.collapseCategory", () -> setSelectedCategoryCollapsed(true)); //$NON-NLS-1$
@@ -335,7 +365,8 @@ final class PropertiesPanel extends JPanel {
             Object value = ObjectListTable.maskPassword(property, propertySource.getPropertyValue(monitor, property.getId()));
             ObjectPropertyEdits.Edit edit = editableSource == null ? null : ObjectPropertyEdits.describe(monitor, editableSource, property);
             byCategory.computeIfAbsent(CommonUtils.notEmpty(property.getCategory()), c -> new ArrayList<>())
-                .add(new Property(property.getDisplayName(), formatValue(value), CommonUtils.notEmpty(property.getDescription()), edit));
+                .add(new Property(property.getDisplayName(), formatValue(value), CommonUtils.notEmpty(property.getDescription()), edit,
+                    value instanceof DBSObject linked ? linked : null));
         }
         if (object instanceof DBPObjectWithContributedProperties contributor && !monitor.isCanceled()) {
             addContributedProperties(monitor, contributor, byCategory);
@@ -361,7 +392,7 @@ final class PropertiesPanel extends JPanel {
         try {
             for (DBPObjectWithContributedProperties.ContributedProperty property : contributor.getContributedProperties(monitor)) {
                 byCategory.computeIfAbsent(CommonUtils.notEmpty(property.category()), c -> new ArrayList<>())
-                    .add(new Property(property.name(), formatValue(property.value()), CommonUtils.notEmpty(property.description()), null));
+                    .add(new Property(property.name(), formatValue(property.value()), CommonUtils.notEmpty(property.description()), null, null));
             }
         } catch (DBException e) {
             log.debug("Error reading contributed properties", e);
@@ -390,6 +421,32 @@ final class PropertiesPanel extends JPanel {
                 showNode(node);
             }
         });
+    }
+
+    /**
+     * The object a property value cell links to, or null (other cells, values that are not one database object).
+     */
+    @Nullable
+    private DBSObject getLink(int row, int column) {
+        return row >= 0 && column == 1 && row < gridModel.getRowCount() ? gridModel.getRow(row).link() : null;
+    }
+
+    /**
+     * Opens the linked object as the other "open object" commands do (its node in Object Explorer and its Object Details).
+     * A node that is not loaded yet is looked up in a job: that reads its parent nodes. EDT.
+     */
+    private void openLink(@NotNull DBSObject object) {
+        DBNNode node = DBNUtils.getNodeByObject(object);
+        if (node == null) {
+            try {
+                node = ProgressDialog.runTask(ObjectExplorerMessages.oe_details, monitor -> DBNUtils.getNodeByObject(monitor, object, true));
+            } catch (DBException e) {
+                log.debug("Can't find the navigator node of " + object.getName(), e);
+            }
+        }
+        if (node != null) {
+            DBWorkbench.getPlatformUI().openEntityEditor(node, null);
+        }
     }
 
     @NotNull
@@ -430,24 +487,25 @@ final class PropertiesPanel extends JPanel {
     private void rebuildRows(@Nullable String selectName) {
         List<GridRow> rows = new ArrayList<>();
         if (message != null) {
-            rows.add(new GridRow(RowKind.MESSAGE, message, "", "", false, null));
+            rows.add(new GridRow(RowKind.MESSAGE, message, "", "", false, null, null));
         } else if (alphabetical) {
             categories.stream()
                 .flatMap(category -> category.properties().stream())
                 .sorted(Comparator.comparing(Property::name, String.CASE_INSENSITIVE_ORDER))
                 .forEach(property -> rows.add(new GridRow(RowKind.PROPERTY, property.name(), property.value(), property.description(), false,
-                    property.edit())));
+                    property.edit(), property.link())));
         } else {
             for (Category category : categories) {
                 boolean headed = !category.name().isEmpty();
                 if (headed) {
-                    rows.add(new GridRow(RowKind.CATEGORY, category.name(), "", "", false, null));
+                    rows.add(new GridRow(RowKind.CATEGORY, category.name(), "", "", false, null, null));
                     if (collapsedCategories.contains(category.name())) {
                         continue;
                     }
                 }
                 for (Property property : category.properties()) {
-                    rows.add(new GridRow(RowKind.PROPERTY, property.name(), property.value(), property.description(), headed, property.edit()));
+                    rows.add(new GridRow(RowKind.PROPERTY, property.name(), property.value(), property.description(), headed, property.edit(),
+                        property.link()));
                 }
             }
         }
@@ -632,8 +690,15 @@ final class PropertiesPanel extends JPanel {
 
     /**
      * @param edit the value's editor, null for a read-only property
+     * @param link the value when it is one database object (shown as a link), else null
      */
-    private record Property(@NotNull String name, @NotNull String value, @NotNull String description, @Nullable ObjectPropertyEdits.Edit edit) {
+    private record Property(
+        @NotNull String name,
+        @NotNull String value,
+        @NotNull String description,
+        @Nullable ObjectPropertyEdits.Edit edit,
+        @Nullable DBSObject link
+    ) {
     }
 
     private record Category(@NotNull String name, @NotNull List<Property> properties) {
@@ -646,6 +711,7 @@ final class PropertiesPanel extends JPanel {
     /**
      * @param indented a property under a category heading (its name lines up with the heading text)
      * @param edit     the value's editor, null for a read-only property and other rows
+     * @param link     the object the value links to, null for other values and rows
      */
     private record GridRow(
         @NotNull RowKind kind,
@@ -653,7 +719,8 @@ final class PropertiesPanel extends JPanel {
         @NotNull String value,
         @NotNull String description,
         boolean indented,
-        @Nullable ObjectPropertyEdits.Edit edit
+        @Nullable ObjectPropertyEdits.Edit edit,
+        @Nullable DBSObject link
     ) {
     }
 
@@ -721,7 +788,7 @@ final class PropertiesPanel extends JPanel {
 
     /**
      * Category rows: chevron and semibold name on the category band (Chromite.PropertyGrid.categoryBackground). Property rows: name (indented under a heading)
-     * and value on the table background. The selection keeps the text color (selection.bg only). Names show their
+     * and value on the table background, an object value in the link color. The selection keeps the text color (selection.bg only). Names show their
      * description and values their full text as a tool tip.
      */
     private final class GridRenderer extends DefaultTableCellRenderer {
@@ -760,6 +827,11 @@ final class PropertiesPanel extends JPanel {
             if (column == 1 && gridRow.kind() == RowKind.PROPERTY && gridRow.edit() == null && gridModel.isEditable()) {
                 // SSMS: in an object with editable properties, read-only values are dimmed
                 foreground = UIManager.getColor("Label.disabledForeground"); //$NON-NLS-1$
+            }
+            if (column == 1 && gridRow.link() != null) {
+                // An object value opens that object (Ctrl+click, or a double click on a read-only value): link color as in SWT
+                Color link = UIManager.getColor("Component.linkColor"); //$NON-NLS-1$
+                foreground = link != null ? link : foreground;
             }
             setForeground(foreground != null ? foreground : table.getForeground());
             String toolTip = column == 0 ? gridRow.description() : gridRow.value();

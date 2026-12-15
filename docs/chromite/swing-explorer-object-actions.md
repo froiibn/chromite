@@ -38,6 +38,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
   데이터베이스·스키마를 지우는 창은 지우는 그 곳이 아니라 그것이 든 곳(스키마의 DB, DB면 연결의 기본값)에서 돈다. 자기 세션을 가진 PostgreSQL DB의 "실행"은 연결의
   기본 DB에서 한다(2026-12-02, 앱 변경 #216, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "지우는 DB·스키마의 미리 보기 창").
 - 실행을 고르면 그 연결에 커밋하지 않은 트랜잭션이 있을 때 먼저 커밋 / 롤백 / 취소를 묻는다("트랜잭션").
+- 열을 지우면 그 열을 쓰는 키·외래 키·인덱스를 확인 창에 보이고 열보다 먼저 지운다(아래 "열 삭제의 종속 개체").
+- 스크립팅 ▸ DROP 대상 ▸ 새 쿼리 편집기 창 / 클립보드: 삭제의 DROP 글을 보내지 않고 연다(아래 "Script as ▸ DROP 대상").
 
 ## 구조
 
@@ -146,7 +148,6 @@ Swing 제품(`-Pproduct-chromite-swing`)을 복사한 작업 공간과 개인 �
 
 ## 남긴 것
 
-- 열 삭제 때 종속 객체 목록 확인(SWT `confirmDependenciesDelete`, `DBEObjectWithDependencies`). 지금은 DB 오류로 알 수 있다.
 - 열려 있는 테이블 디자이너의 객체를 지울 때 디자이너를 닫거나 그 편집으로 넘기는 것(SWT `deleteNewObject`·편집기 명령 대상).
 - 인라인(트리 안) 이름 바꾸기. 지금은 입력 창이다(연결 이름 바꾸기와 같음).
 - Copy Special(고급 복사 대화상자), 붙여넣기로 객체·연결 복제(C-12의 나머지).
@@ -155,6 +156,45 @@ Swing 제품(`-Pproduct-chromite-swing`)을 복사한 작업 공간과 개인 �
 - CASCADE로 함께 지워진 다른 객체(예: 테이블에 기댄 뷰)는 새로 고칠 때까지 트리에 남는다. 모델은 지운 객체만 알린다(SWT도 같음).
 - 여러 개 삭제 중 하나가 실패하면 앞의 객체는 이미 지워져 있고 나머지는 실행하지 않는다(명령마다 커밋). 오류 창이 실패한 객체 이름을 알린다.
 - 회귀 테스트는 실행하지 않았다(요청 없음).
+
+## 열 삭제의 종속 개체 (2026-12-15, 앱 변경 360)
+
+SWT `NavigatorHandlerObjectDelete.confirmDependenciesDelete`를 옮겼다. 열을 지우면 그 열을 쓰는 키·외래 키·인덱스를 같은 삭제 확인 창에
+"열을 사용하므로 먼저 삭제되는 개체:" 표(이름·형식)로 보이고, 미리 보기 스크립트에서 열보다 먼저 지운다.
+
+- 찾기: 열의 객체 관리자가 `DBEObjectWithDependencies`면(`SQLTableColumnManager`를 물려받는 PostgreSQL·SQL Server·MySQL·MariaDB·Oracle 등)
+  작업 스레드에서 `getDependentObjectsList`를 읽는다(진행 창 "열을 사용하는 개체를 찾는 중", 취소하면 아무것도 하지 않음). 다른 객체의 삭제는 전과 같다.
+- 키와 같은 인덱스 빼기: 키가 자기 인덱스를 함께 지우는 DB가 있어, 종속 키와 열이 같은 인덱스는 뺀다(SWT `changeDependentObjectsList`,
+  `DBUtils.referrerMatches`). 그 인덱스 자체가 제약인 드라이버(SQL Server의 `SQLServerTableIndex`)는 자기와 비교하지 않는다.
+- 순서: 외래 키, 그 밖의 키, 인덱스, 마지막에 열. 각 개체는 자기 객체 관리자의 `deleteObject`로 지우므로 문장은 드라이버 문법이다
+  (PostgreSQL `DROP INDEX s.i`, SQL Server `DROP INDEX i ON db.s.t`, MariaDB `ALTER TABLE … DROP KEY/INDEX`, Oracle `DROP INDEX s.i`).
+- 탐색기 노드가 없거나 관리자가 지울 수 없는 종속 개체는 SWT처럼 빼고, 서버가 그 때문에 거절하면 기존 오류 창이 알린다.
+- SWT는 종속 개체를 두 번째 확인 창에서 물었다. Swing은 한 확인 창에 함께 보인다(확인 → 미리 보기 → 트랜잭션 질문 흐름 유지).
+- PostgreSQL·MariaDB는 열을 지우면 서버가 그 열의 인덱스를 스스로 지우거나 줄인다. 여러 열 인덱스는 SWT처럼 통째로 먼저 지운다(목록에 보임).
+
+## Script as ▸ DROP 대상 (2026-12-15, 앱 변경 360)
+
+스크립팅 ▸ DROP 대상 ▸ 새 쿼리 편집기 창 / 클립보드(SSMS "Script … as ▸ DROP To"). 객체 하나에서, 삭제가 해당하는 종류에만 보이고
+삭제할 수 없으면 꺼진다(`appliesDelete`·`canDelete`). 글은 삭제와 같은 객체 관리자 명령의 스크립트이고(옵션 없음, 종속 개체 없음) 명령은 버린다
+(`discard`). 아무것도 보내지 않는다. 새 쿼리 창은 삭제 미리 보기의 "쿼리 창에서 열기"와 같은 곳에서 열린다(`openScript`).
+
+### 확인 (2026-12-15, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·밝은/어두운 테마·150 %)
+
+시험용 개체(`chr_360` 스키마·데이터베이스, Oracle은 `CHR_360_*` 테이블)는 확인 뒤 지웠다. DB 상태는 두 번째 연결로 카탈로그를 읽어 확인했다.
+
+| DB | DROP 대상(테이블·뷰·열) | 열 a(유일 키 + 두 열 인덱스) | 외래 키 열 | 열 b(인덱스 하나) |
+|---|---|---|---|---|
+| PostgreSQL 17 | `DROP TABLE chr_360.chr_360_t;`, `DROP VIEW …`, `ALTER TABLE … DROP COLUMN note;` 창에 열림, 카탈로그 그대로 | 키, 인덱스 → 열, 실행 후 셋 다 없음 | 외래 키 → 열 | 인덱스 → 열(취소, 그대로) |
+| SQL Server 2022 | `DROP TABLE chr_360.dbo.chr_360_t;`, `ALTER TABLE … DROP COLUMN note;` | 유일 키, 인덱스 → 열, 실행 후 없음 | 외래 키 → 열 | 인덱스 → 열(취소) |
+| MariaDB 11.8 | `DROP TABLE chr_360.chr_360_t;`, `ALTER TABLE … DROP COLUMN note;` | `DROP KEY`, `DROP INDEX` → 열 | `DROP FOREIGN KEY` → 열 | 인덱스 → 열(취소) |
+| Oracle 23(1521) | `DROP TABLE SYSTEM.CHR_360_T;`, `ALTER TABLE … DROP COLUMN NOTE;` | 제약, 인덱스 → 열 | 외래 키 → 열 | 인덱스 → 열(취소) |
+
+- 미리 보기에서 취소하면 아무것도 바뀌지 않음(PostgreSQL 카탈로그). 종속 개체가 없는 열은 전과 같은 확인 창.
+- 수동 커밋 MariaDB 연결에서 INSERT로 트랜잭션을 연 채 열을 지우면 미리 보기의 실행 뒤 "커밋하지 않은 트랜잭션" 질문(커밋 / 롤백 / 취소)이 나오고, 취소하면 열·인덱스·행 모두 그대로.
+- 이웃 기능: CREATE 대상 ▸ 새 쿼리 편집기 창, 테이블 삭제(확인 → 미리 보기 → 실행)는 전과 같음(SQL Server).
+- 처음 빌드는 SQL Server에서 인덱스를 종속 개체로 보이지 않아 열 삭제가 5074로 실패했다(인덱스가 제약이기도 해 자기와 같다고 빠짐). 위 "키와 같은 인덱스 빼기"로 고쳤고 다시 확인했다.
+- 클립보드 항목은 시스템 클립보드를 쓰므로 실행하지 않았다(새 쿼리 편집기 창과 같은 글을 `copyTextToClipboard`로 넘긴다).
+- 회귀 테스트는 실행하지 않았다.
 
 ## 유지 관리 명령 (2026-11-08)
 
@@ -739,3 +779,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   기록한다. [transactions.md](transactions.md) "실패한 개체 저장의 트랜잭션"(`chromite/pg-manual-commit-guidance`, 앱 변경 #230)
 - 2026-12-06 SQL 생성 ▸ CALL(SQL Server): DB·스키마·루틴 이름을 방언의 `quoteIdentifier`로 씀(`chromite/small-code-findings-265`, 앱 변경 265,
   위 "SQL 생성 ▸ CALL의 SQL Server 글"). 전에는 이름에 `]`가 있으면 911·102로 실패했다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 열 삭제의 종속 개체(확인 창 목록, 열보다 먼저 지움)와 스크립팅 ▸ DROP 대상(`chromite/port-explorer-object-commands`, 앱 변경 360 P02 W7,
+  위 "열 삭제의 종속 개체"·"Script as ▸ DROP 대상"). 회귀 테스트는 실행하지 않았다.

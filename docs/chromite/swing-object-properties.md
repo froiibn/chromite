@@ -25,6 +25,8 @@ SWT 전수 조사의 "개체 속성 편집"(B-E1, B-E2, C-15)을 옮긴다. 테�
   2. 실행을 고르면 그 연결에 커밋하지 않은 트랜잭션이 있을 때 커밋 / 롤백 / 취소 질문.
   3. 연결의 기본 실행 문맥에서 DDL을 실행한다. 오류면 "{개체}의 속성을 바꾸지 못했습니다." + DB 오류.
   4. 취소(미리 보기·트랜잭션 질문)와 오류는 모델의 값을 원래대로 되돌린다. 그리드는 저장 뒤 속성을 다시 읽는다.
+- **객체 값 링크**: 값이 DB 객체인 속성(외래 키의 참조 테이블·참조 키, 테이블·키의 소유 테이블, 테이블의 소유자·테이블스페이스 등)은 링크 색이다.
+  Ctrl(macOS Cmd)+클릭, 또는 고칠 수 없는 값의 두 번 클릭으로 그 객체를 연다(아래 "객체 값 링크").
 - 객체 관리자가 그 속성에 대한 문장을 만들지 않으면 빈 미리 보기 대신 "이 데이터베이스에서는 이 변경에 대한 SQL 문이 만들어지지 않아 아무것도 바꾸지 않았습니다."를 알리고 되돌린다.
 
 ## 구조
@@ -32,7 +34,7 @@ SWT 전수 조사의 "개체 속성 편집"(B-E1, B-E2, C-15)을 옮긴다. 테�
 | 위치 | 역할 |
 |---|---|
 | `ObjectPropertyEdits`(새 파일) | 고칠 수 있는지 판단(`createSource`, `describe`), 칸 편집기(글·콤보), 여러 줄 대화상자(`editInDialog`), 값 변환(`parse`)·변경 비교(`isChanged`), 값 하나 저장(`commit` → `apply`). 그리드와 목록 탭이 함께 쓴다 |
-| `PropertiesPanel` | 그리드에 편집기를 붙임: `isCellEditable`/`setValueAt`, 행마다 `getCellEditor`, 여러 줄은 `editCellAt`에서 대화상자, F2, 읽기 전용 값 흐리게, 저장 뒤 다시 읽기. 머리말 없이 Object Details에 넣는 생성자 인자 |
+| `PropertiesPanel` | 그리드에 편집기를 붙임: `isCellEditable`/`setValueAt`, 행마다 `getCellEditor`, 여러 줄은 `editCellAt`에서 대화상자, F2, 읽기 전용 값 흐리게, 저장 뒤 다시 읽기. 머리말 없이 Object Details에 넣는 생성자 인자. 객체 값 링크(`getLink`, `openLink`) |
 | `ObjectDetailsPanel` | 객체 노드의 첫 탭으로 `PropertiesPanel`(새로 고침 때 다시 읽음, 닫을 때 읽기 취소). 목록 탭의 칸 편집(`readEdits`, `DetailsModel.isCellEditable`/`setValueAt`, `commitEdit`)과 디자인 단추 |
 | `ObjectExplorerPanel` | Object Details(F7) 메뉴를 자식이 없는 객체에서도 켬(폴더는 전처럼 자식이 있을 때만) |
 | `ExplorerObjectCommands.runChange` | 미리 보기 → 트랜잭션 질문 → 실행 → 취소·오류면 `resetChanges(true)`. 문장이 없는 변경 알림을 더함 |
@@ -318,6 +320,33 @@ Object Details 목록 탭(열, 제약 조건, 스키마의 테이블 등)의 칸
   행이 먼저 보이는 시점은 같고, 읽는 동안 EDT 대기는 최대 14 ms, 문서를 닫으면 읽기가 55 ms 안에 끝난다. 가능한 값 배열은 행마다 새로 받는다
   (PostgreSQL 열 300행의 데이터 형식: 배열 300개, 참조 69,000개).
 
+## 객체 값 링크 (2026-12-15, 앱 변경 360)
+
+SWT 속성 보기의 하이퍼링크(`PropertyTreeViewer`·`ObjectViewerRenderer`: 값이 `DBSObject`면 링크 색과 밑줄, Ctrl·Alt+클릭이나 두 번 클릭으로
+`openEntityEditor`)를 Properties 창과 Object Details 속성 탭(같은 `PropertiesPanel`)에 옮겼다.
+
+- 링크인 값: 속성 값이 `DBSObject` 하나일 때. 목록 값(여러 객체)과 다른 번들이 더하는 속성은 링크가 아니다. 색은 `Component.linkColor`(설정 링크와 같음)이고,
+  고칠 수 있는 객체에서 읽기 전용 값을 흐리게 하는 것보다 앞선다.
+- 여는 방법: Ctrl(macOS Cmd)+클릭은 늘, 두 번 클릭은 고칠 수 없는 값만(고칠 수 있는 값의 두 번 클릭은 전처럼 편집, 예: PostgreSQL 테이블스페이스).
+  Ctrl을 누른 채 링크 위에 있으면 손 모양 커서다.
+- 여는 길: 노드를 캐시에서 찾고, 없으면 진행 창("개체 세부 정보")의 작업에서 부모 노드를 읽어 찾는다. 그다음 `openEntityEditor(node, null)`가
+  탐색기에서 노드를 고르고 Object Details를 연다(F7, 쿼리 창의 Ctrl+클릭과 같음). Properties 창은 탐색기 선택을 따르므로 연 객체의 속성으로 바뀐다.
+- 탐색기 노드를 찾을 수 없는 객체(PostgreSQL·Oracle 테이블스페이스 등)는 링크 색이지만 열리지 않는다(SWT `openEntityEditor`도 노드가 없으면 아무것도 하지 않음).
+- SWT의 링크 밑줄과 URL 값(웹 브라우저로 열기), Object Details 목록 탭 칸의 링크는 옮기지 않았다.
+
+### 확인 (2026-12-15, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·밝은/어두운 테마·150 %)
+
+시험용 테이블 `chr_360_p`(키)와 `chr_360_k`(외래 키 `chr_360_fk2`)를 네 DB에 만들고 확인 뒤 지웠다.
+
+| DB | 링크로 보인 값 | 연 것 |
+|---|---|---|
+| PostgreSQL 17 | 외래 키: Owner, Associated Entity, Referenced Constraint. 테이블: Owner, Tablespace | Associated Entity Ctrl+클릭 → `chr_360_p` 세부 정보, 탐색기 선택 `chr_360_p`. 테이블 Owner 두 번 클릭 → 역할 `postgres`. 그냥 클릭은 열지 않음. Tablespace 두 번 클릭은 편집(열지 않음), Ctrl+클릭은 노드가 없어 열리지 않음 |
+| SQL Server 2022 | 외래 키: Owner, Ref Table, Ref Object | Object Details 속성 탭에서 Ref Table Ctrl+클릭 → `chr_360_p` 세부 정보 |
+| MariaDB 11.8 | 외래 키: Owner, Ref Table, Ref Object | Ref Table 두 번 클릭 → `chr_360_p` 세부 정보 |
+| Oracle 23(1521) | 외래 키: Owner, Ref Table, Ref Object. 테이블: Tablespace | 어두운 테마에서 Ref Object Ctrl+클릭 → 키 `CHR_360_P_PK` 세부 정보 |
+
+회귀 테스트는 실행하지 않았다.
+
 ## upstream 대비 변경점
 
 - SWT `EntityEditor`의 Properties 탭(편집·Save·Revert·View Script)을 Properties 창과 Object Details 속성 탭의 바로 저장으로 바꿨다.
@@ -379,7 +408,6 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
 ## 다음 작업
 
 - 여러 값을 한 번에 저장하는 방식(SWT Save처럼 모아 두기)은 사용자가 원하면 Object Details 속성 탭에만 둘 수 있다.
-- `openEntityEditor`(B-E12)는 아직 로그만 남긴다. Object Details를 여는 것으로 이을 수 있다.
 
 ## 변경 이력
 
@@ -395,3 +423,5 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   `chromite/details-list-edit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Properties 창·속성 탭 편집, 목록 탭의 두 번 누르기·키·메뉴·읽기, DDL 탭.
 - 2026-12-09 긴 목록(2,000행)에서 두 번째 읽기 단계의 비용을 잼, 칸 편집기가 편집한 행에 저장하는 이유를 실제대로 적음(확인 기록 마지막 세 줄).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "객체 값 링크": 값이 DB 객체인 속성을 링크 색으로 보이고 Ctrl+클릭·읽기 전용 값의 두 번 클릭으로 그 객체를 엶(SWT 속성 하이퍼링크, 앱 변경 360 P02 W10,
+  `chromite/port-explorer-object-commands`). "다음 작업"의 `openEntityEditor` 줄은 2026-12-05에 이미 이어져 지움. 회귀 테스트는 실행하지 않았다.
