@@ -45,15 +45,18 @@ import java.util.List;
  *     <li>읽기와 정렬 절(SWT Data Editor 페이지의 나머지): 행 수 제한을 SQL에 넣기 {@code DBUtils}(쿼리 변환기), 끝까지 내리면 더 읽기
  *     {@link ResultSetViewerPanel#isAutoFetchNextSegment}, 열 정렬 위치 {@link OrderingStrategy}({@link ResultSetViewerPanel}의 서버·표 안 정렬
  *     선택), 필터할 때 감싸기 {@code StandardSQLDialectQueryGenerator}·{@code SQLSemanticProcessor}, 레이블 대신 열 이름
- *     {@code DBDAttributeBindingMeta}, 중첩 값 펼치기 {@code ComplexTypeAttributeTransformer} 등. 모두 연결의 설정 저장소에서 읽는다.</li>
+ *     {@code DBDAttributeBindingMeta}. 모두 연결의 설정 저장소에서 읽는다.</li>
  *     <li>두지 않은 것: 정렬 정책({@code resultset.order.policy}, 기본 키로 정렬)은 서버 정렬일 때 테이블 자체를 읽는 경로({@code JDBCTable.readData})만
- *     쓴다. Swing 결과 표는 늘 쿼리 창의 쿼리를 다시 읽으므로 효과가 없다. 참조 값 설명 열 패턴은 사전(참조 값 고르기) 화면이 Swing에 없어 두지 않았다.</li>
+ *     쓴다. Swing 결과 표는 늘 쿼리 창의 쿼리를 다시 읽으므로 효과가 없다. 참조 값 설명 열 패턴은 사전(참조 값 고르기) 화면이 Swing에 없어 두지 않았다.
+ *     중첩 값(배열, 구조체)을 열로 펼치기({@code resultset.transform.complex.type})는 모델 변환기가 읽어 열에 중첩 바인딩을 만들지만 결과 표는
+ *     중첩 바인딩을 열로 그리지 않아 켜도 꺼도 표가 같다. 그래서 확인란을 두지 않는다(키와 기본값 켬, BigQuery 자료형 종류는 모델에 그대로).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: General 탭 Query Results 절의 모델 키를 옮기고 연결별 값을 둠 (docs/chromite/swing-options.md "연결별 설정")
  * - 2026-11-08 읽기와 정렬 절: SQL에 행 수 제한, 끝까지 내리면 더 읽기, 열 정렬 위치, 필터할 때 감싸기, 열 이름, 중첩 값
  *   (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
+ * - 2026-12-15 효과 없는 "중첩 값(배열, 구조체)을 열로 펼쳐 보기" 확인란을 지움 (앱 변경 370, docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  */
 final class ResultSetOptionsPage extends SettingsPage {
 
@@ -73,7 +76,6 @@ final class ResultSetOptionsPage extends SettingsPage {
         SettingsMessages.results_order_smart, SettingsMessages.results_order_client, SettingsMessages.results_order_server});
     private final JCheckBox forceSubselectBox = new JCheckBox(SettingsMessages.results_force_subselect);
     private final JCheckBox ignoreLabelBox = new JCheckBox(SettingsMessages.results_ignore_label);
-    private final JCheckBox transformComplexBox = new JCheckBox(SettingsMessages.results_transform_complex);
 
     /**
      * @param global the global settings (Options, loaded here); otherwise one connection's settings, loaded by the caller
@@ -111,8 +113,7 @@ final class ResultSetOptionsPage extends SettingsPage {
         row = OptionsDialog.addRow(form, row, null, autoFetchBox, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.results_order_mode, orderModeCombo, null);
         row = OptionsDialog.addRow(form, row, null, forceSubselectBox, null);
-        row = OptionsDialog.addRow(form, row, null, ignoreLabelBox, null);
-        OptionsDialog.addRow(form, row, null, transformComplexBox, null);
+        OptionsDialog.addRow(form, row, null, ignoreLabelBox, null);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
         if (global) {
             load(DBWorkbench.getPlatform().getPreferenceStore());
@@ -134,7 +135,7 @@ final class ResultSetOptionsPage extends SettingsPage {
             ModelPreferences.RESULT_SCIENTIFIC_NUMERIC_FORMAT, ResultSetGrid.PREF_CONFIRM_BEFORE_SAVE,
             ModelPreferences.RESULT_SET_MAX_ROWS_USE_SQL, ResultSetViewerPanel.PREF_AUTO_FETCH_NEXT_SEGMENT,
             ModelPreferences.RESULT_SET_ORDERING_STRATEGY, ModelPreferences.SQL_FILTER_FORCE_SUBSELECT,
-            ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL, ModelPreferences.RESULT_TRANSFORM_COMPLEX_TYPES);
+            ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL);
     }
 
     @Override
@@ -152,7 +153,6 @@ final class ResultSetOptionsPage extends SettingsPage {
         orderModeCombo.setSelectedIndex(OrderingStrategy.get(store).ordinal());
         forceSubselectBox.setSelected(store.getBoolean(ModelPreferences.SQL_FILTER_FORCE_SUBSELECT));
         ignoreLabelBox.setSelected(store.getBoolean(ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL));
-        transformComplexBox.setSelected(store.getBoolean(ModelPreferences.RESULT_TRANSFORM_COMPLEX_TYPES));
     }
 
     @Override
@@ -174,7 +174,6 @@ final class ResultSetOptionsPage extends SettingsPage {
         writer.setString(ModelPreferences.RESULT_SET_ORDERING_STRATEGY, OrderingStrategy.values()[orderModeCombo.getSelectedIndex()].name());
         writer.setBoolean(ModelPreferences.SQL_FILTER_FORCE_SUBSELECT, forceSubselectBox.isSelected());
         writer.setBoolean(ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL, ignoreLabelBox.isSelected());
-        writer.setBoolean(ModelPreferences.RESULT_TRANSFORM_COMPLEX_TYPES, transformComplexBox.isSelected());
     }
 
     /**
