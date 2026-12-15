@@ -49,6 +49,13 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
  *   var session = controller.acquireSession(monitor, configuration, host, null, null);
  * </pre>
  *
+ * 설계(Chromite): 공유 세션은 쓰는 연결이 놓을 때마다 수를 줄여 마지막 연결이 놓으면 닫힌다. 터널 목록 대화상자(Tools &gt; SSH Tunnels)가
+ * 세션의 서버·포트 포워딩을 보이고, 연결된 연결 없이 남은 세션(연결이 터널을 여는 도중 실패하면 앞서 연 세션이 놓이지 않고 남는다)을
+ * 닫을 수 있도록 {@link #getSessionDestination}, {@link #getSessionPortForwards}, {@link #closeSession}을 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-16 세션의 서버·포트 포워딩 읽기와 남은 세션 닫기를 더함(docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
+ *
  * @see SSHSession
  */
 public interface SSHSessionController {
@@ -96,4 +103,29 @@ public interface SSHSessionController {
 
     @NotNull
     DBPDataSourceContainer[] getDependentDataSources(@NotNull SSHSession session);
+
+    /**
+     * The server a session of {@link #getSessions()} is connected to. A server behind a jump server is reached through a
+     * local port forward of the jump server's session: the host name and port are that forward's address, the host key
+     * name and port are the server's own.
+     */
+    @NotNull
+    SSHHostConfiguration getSessionDestination(@NotNull SSHSession session);
+
+    /**
+     * The local port forwards a session of {@link #getSessions()} holds, with the local ports they listen on.
+     * Does not wait for the session: a forward that is still starting is not listed yet.
+     */
+    @NotNull
+    SSHPortForwardConfiguration[] getSessionPortForwards(@NotNull SSHSession session);
+
+    /**
+     * Closes a session of {@link #getSessions()} that no connected, connecting or disconnecting connection uses, with its
+     * port forwards, and forgets it and the connections that still hold it. Connections that use it are disconnected
+     * instead: the last one to release it closes it.
+     *
+     * @throws DBException when a connection that uses it is connected (its database sessions work through it), connecting
+     *                     or disconnecting, or on an error
+     */
+    void closeSession(@NotNull DBRProgressMonitor monitor, @NotNull SSHSession session, long timeout) throws DBException;
 }

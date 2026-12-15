@@ -65,6 +65,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 있는 연결의 드라이버 바꾸기({@code dialog_driver_*}) (앱 변경 390, docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
  * - 2026-12-15 개체 탐색기 보기({@code settings_explorer_*})와 JDBC URL로 새 연결({@code dialog_from_url*}, {@code url_dialog_*})
  *   (앱 변경 399, docs/chromite/swing-conn-advanced.md "개체 탐색기 보기", docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
+ * - 2026-12-16 열린 SSH 터널 목록({@code tunnels_*}) (앱 변경 428, docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
  */
 public class ConnectionMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionMessages"; //$NON-NLS-1$
@@ -605,6 +606,21 @@ public class ConnectionMessages extends NLS {
     public static String profiles_connection;
     public static String profiles_connection_tip;
     public static String profiles_manage;
+    public static String tunnels_menu;
+    public static String tunnels_menu_tip;
+    public static String tunnels_title;
+    public static String tunnels_col_server;
+    public static String tunnels_col_user;
+    public static String tunnels_col_jump;
+    public static String tunnels_col_forwards;
+    public static String tunnels_col_connections;
+    public static String tunnels_not_connected;
+    public static String tunnels_none;
+    public static String tunnels_close;
+    public static String tunnels_close_confirm_used;
+    public static String tunnels_close_confirm_unused;
+    public static String tunnels_busy;
+    public static String tunnels_close_error;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, ConnectionMessages.class);

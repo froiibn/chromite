@@ -122,7 +122,7 @@ import java.util.stream.Collectors;
  *     도구 창(탭 묶음 포함)은 도킹 루트가 그리는 둥근 카드다. 카드 사이 틈은 분할선(6px, 선 없음)과 좌우 바깥 여백이다. 주 도구 막대와 상태 표시줄은 캔버스 위에 있다
  *     (상태 표시줄은 활성 쿼리 창의 연결에 색이 있으면 그 색).</li>
  *     <li>메뉴는 SSMS 순서로 File(새 연결·쿼리, 파일, Exit), Edit({@link EditMenu}), View(도구 창 토글, Theme), Query(실행, 취소, 자동완성),
- *     Tools(Activity Monitor, Locks, Find Objects, Driver Manager {@link DriverManagerDialog}, Network Profiles {@link NetworkProfilesDialog}, Options {@link OptionsDialog}), Window(Reset Window Layout, 열린 문서 탭 목록), Help(About)이다. FlatLaf의 통합 제목 표시줄(Windows)에서
+ *     Tools(Activity Monitor, Locks, Find Objects, Driver Manager {@link DriverManagerDialog}, Network Profiles {@link NetworkProfilesDialog}, SSH Tunnels {@link SshTunnelsDialog}, Options {@link OptionsDialog}), Window(Reset Window Layout, 열린 문서 탭 목록), Help(About)이다. FlatLaf의 통합 제목 표시줄(Windows)에서
  *     메뉴 막대는 A단계처럼 제목 표시줄 안에 들어간다. Tools &gt; Options와 같은 설정을 보이는 메뉴 항목(Theme, Icon Style, Auto-Complete While Typing)은
  *     메뉴를 열 때 현재 값으로 맞춘다.
  *     도구 창 단축키는 SSMS와 같다(Object Explorer F8, Registered Servers Ctrl+Alt+G, Properties F4, Results Ctrl+R).</li>
@@ -441,6 +441,7 @@ import java.util.stream.Collectors;
  * - 2026-12-15 {@link #openFileAt}: 포함한({@code @include}) 파일 안의 오류에서 오류 위치로 가기가 File &gt; Open처럼 그 파일을 열고 그 줄로
  *   감 (작업 412, SWT 대조 B-R27, docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
  * - 2026-12-15 주 도구 막대의 도구 창 토글에 화면 낭독기용 이름(창 제목, {@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
+ * - 2026-12-16 Tools &gt; SSH Tunnels… ({@link SshTunnelsDialog}, 앱 변경 428, docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -3530,6 +3531,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         JMenuItem networkProfilesItem = new JMenuItem(ConnectionMessages.profiles_menu);
         networkProfilesItem.setToolTipText(ConnectionMessages.profiles_menu_tip);
         networkProfilesItem.addActionListener(e -> NetworkProfilesDialog.open(this, DBWorkbench.getPlatform().getWorkspace().getActiveProject()));
+        JMenuItem sshTunnelsItem = new JMenuItem(ConnectionMessages.tunnels_menu);
+        sshTunnelsItem.setToolTipText(ConnectionMessages.tunnels_menu_tip);
+        sshTunnelsItem.addActionListener(e -> SshTunnelsDialog.open(this));
         JMenu toolsMenu = new JMenu(CoreMessages.main_menu_tools);
         toolsMenu.setMnemonic(KeyEvent.VK_T);
         toolsMenu.add(activityMonitorItem);
@@ -3546,6 +3550,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         toolsMenu.addSeparator();
         toolsMenu.add(driverManagerItem);
         toolsMenu.add(networkProfilesItem);
+        toolsMenu.add(sshTunnelsItem);
         // macOS: Options is in the application menu, so no separator would be left last
         if (!appMenu) {
             toolsMenu.addSeparator();

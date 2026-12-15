@@ -125,7 +125,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 | 50 | SSH 터널 설정(호스트·포트·사용자, 비밀번호/공개 키/에이전트, 비밀번호 저장, 구현 선택, Keep-alive·시간 초과, 로컬·원격 주소, 호스트 키 확인 건너뛰기, 터널 공유, Test tunnel) | `SSHTunnelDefaultConfiguratorUI` | 있음 | `SshTunnelPanel.java:47-63`, `swing-conn-advanced.md:94-103` | 높음 | |
 | 51 | 점프 서버 목록 편집 | `SSHTunnelDefaultConfiguratorUI`의 점프 서버 표 | 있음 (2026-11-08). 조사 당시: 일부 | SSH 탭의 Jump servers → Edit…(`SshJumpServersDialog`: 추가·편집·삭제·순서, [swing-conn-advanced.md](../swing-conn-advanced.md) "SSH 점프 서버") | 낮음 | |
 | 52 | 네트워크 프로필을 쓰는 연결의 SSH 자격 증명만 입력 | `SSHTunnelCredsOnlyConfiguratorUI` | 없음 | 프로필을 쓰면 칸을 끄고 프로필 이름만 보임. 프로필 편집은 2026-11-08부터 있음(`NetworkProfilesDialog`), 연결별 자격 증명만 넣는 칸은 아직 없음 | 낮음 | |
-| 53 | SSH 터널 탐색기 보기(열린 터널 목록) | `SSHTunnelView` | 없음 | grep 0 | 낮음 | 결정 2026-12-15(D7): 만든다 P32 |
+| 53 | SSH 터널 탐색기 보기(열린 터널 목록) | `SSHTunnelView` | 있음 (2026-12-16). 조사 당시: 없음 | Tools > SSH Tunnels…(`SshTunnelsDialog`, 모달 대화상자): 서버·사용자·점프 서버·로컬 포워딩·쓰는 연결, 1초마다·새로 고침. SWT에 없던 터널 닫기(쓰는 연결을 앱의 연결 끊기 흐름으로 끊음, 열린 트랜잭션은 한 번 물음). [swing-conn-advanced.md](../swing-conn-advanced.md) "SSH 터널 목록" | 낮음 | 결정 2026-12-15(D7): 도구 창이 아니라 대화상자, P32 |
 | 54 | **JSch 구현의 호스트 키 확인 질문과 키보드 대화형(OTP) 입력** | `JSCHUIPromptProviderAdapterFactory` → `JSCHUIPromptProvider`(`org.eclipse.jsch.ui.UserInfoPrompter`, `promptYesNo` → `confirmAction`) | **수정함** (2026-11-07, [swing-auth-prompts.md](../swing-auth-prompts.md): `JschPromptAdapterFactory` → `JschUserInfoPrompter`). 조사 당시: 조용히 끊김 | 어댑터가 없어 `GeneralUtils.adapt`가 null을 주고 모델 기본 `JschUserInfo`를 쓴다(`JSCHSessionController.java:90-99`). 이것은 `promptYesNo`가 늘 false, 키보드 대화형 질문마다 저장된 비밀번호를 돌려준다(`:178-220`). 호스트 키 확인은 `StrictHostKeyChecking=ask`(`:126-151`) | 중간 | 결과: JSch를 고른 연결은 known_hosts에 없거나 바뀐 호스트에 묻지 않고 거절(연결 실패), OTP를 묻는 서버에는 로그인 불가. 확인을 건너뛰는 방향은 아니다. 기본 구현 SSHJ는 `KnownHostsVerifier`가 `getPlatformUI().confirmAction`을 써서 Swing에서도 묻는다(`KnownHostsVerifier.java:64-84`). JSch는 `runtime.feature`에 들어 있고 Swing 구현 콤보에 보인다(`SshTunnelPanel.java:116`) |
 
 ## 8. `ui.ai`
@@ -154,9 +154,9 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 
 | 상태 | 수 | 번호 |
 |---|---|---|
-| 있음 | 40 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 26, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 43a, 45, 46, 47, 48, 50, 51, 54, 55, 58, 62 |
+| 있음 | 41 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 26, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 43a, 45, 46, 47, 48, 50, 51, 53, 54, 55, 58, 62 |
 | 일부 | 12 | 5, 8, 9, 12, 32, 33, 42, 43, 44, 49, 59, 64 |
-| 없음 | 5 | 20, 21, 52, 53, 56 |
+| 없음 | 4 | 20, 21, 52, 56 |
 | 의도적 제외 | 8 | 61, 2026-12-15 제외: 22, 24, 25, 30, 57, 60, 63 |
 | 조용히 끊김 | 0 | 43a(2026-12-15 찾음)는 같은 날 있음이 됨. 조사 당시 54, 58: 54는 있음(수정함), 58은 일부를 거쳐 있음(2026-12-15) |
 | 해당 없음 | 4 | 즐겨찾기, 작업 스케줄러, 개발자 Test 메뉴, DataDam |
@@ -174,6 +174,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 2026-12-15 앱 변경 360: 15 일부 → 있음(속성 하이퍼링크).
 2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 22·24·57·60(일부)과 25·30·63(없음)을 의도적 제외로 바꿨다. 결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. 바로 앞 집계는 있음 32, 일부 22, 없음 9, 조용히 끊김 1, 의도적 제외 1이었다.
 2026-12-15 앱 변경 411: 36, 37, 40 일부 → 있음(데이터 전송 남은 이식, 바로 앞 집계는 있음 36, 일부 16).
+2026-12-16 앱 변경 428: 53 없음 → 있음(SSH 터널 목록, 바로 앞 집계는 있음 40, 없음 5).
 
 ## 영향순 상위 10 (없음·일부·조용히 끊김)
 
@@ -219,3 +220,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 `chromite/port-ai-confirm-rule-settings`(앱 변경 393, P48·D50): 58 일부 → 있음(Options > Chromite Agent > @ai 명령 탭, 지금의 엄격한 기본값 유지). 집계: 있음 35 → 36, 일부 17 → 16.
 - 2026-12-15 `chromite/port-data-transfer-leftovers`(앱 변경 411, P10): 36 일부 → 있음(새 테이블 속성 탭, 기존 테이블 고르기. 외래 키는 모델에 길이 없어 만들지 않음), 37 일부 → 있음(결과 표 마법사의 가져온 행·선택한 행·열, 동시에 읽는 테이블 수), 40 일부 → 있음(대체 출력 폴더, 다시 연결·작업 로그는 X51 제외). 집계: 있음 36 → 39, 일부 16 → 13.
 - 2026-12-16 `chromite/port-column-order-top-bottom`(앱 변경 426, P28): 26 일부 → 있음(맨 위로·맨 아래로 이동, 여러 열을 함께 옮기기). 집계: 있음 39 → 40, 일부 13 → 12.
+- 2026-12-16 `chromite/port-ssh-tunnel-list`(앱 변경 428, P32·D7): 53 없음 → 있음(Tools > SSH Tunnels… 대화상자, 터널 닫기는 쓰는 연결을 연결 끊기 흐름으로 끊음). 집계: 있음 40 → 41, 없음 5 → 4.
