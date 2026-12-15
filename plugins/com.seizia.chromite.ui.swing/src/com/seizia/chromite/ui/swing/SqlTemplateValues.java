@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.AbstractJob;
@@ -39,6 +40,11 @@ import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import javax.swing.text.BadLocationException;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.FocusListener;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.HierarchyListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
@@ -58,15 +64,19 @@ import java.util.Locale;
  *     <li>{@code table}: 쿼리 창 세션의 현재 스키마(없으면 데이터베이스, 그것도 없으면 연결)의 테이블·뷰 이름. {@code column}: 템플릿의
  *     테이블 변수(인자로 준 변수, 없으면 {@code table})에 지금 쓰인 이름의 테이블 열 이름(SWT는 늘 {@code table}). 이름은 연결 방언의
  *     따옴표 규칙으로 넣는다.</li>
- *     <li>메타데이터는 Job에서 읽고 EDT는 기다리지 않는다. 쿼리 창이 연결되지 않았거나 세션을 아직 쓰지 않았으면 목록 없이 지금처럼 변수 이름만
- *     남는다(연결을 열지 않는다). 다 읽었을 때 그 변수가 아직 선택되어 있을 때만 목록을 보인다.</li>
+ *     <li>메타데이터는 Job에서 읽고 EDT는 기다리지 않는다. 쿼리 창의 세션이 아직 없으면(실행 전인 새 창) 완성처럼 연결의 기본 세션으로
+ *     읽는다. 연결이 끊겨 있으면 목록 없이 변수 이름만 남는다(연결도 세션도 열지 않는다). 다 읽었을 때 그 변수가 아직 선택되어 있을
+ *     때만 목록을 보인다.</li>
  *     <li>목록이 보이는 동안 위·아래 화살표와 Enter, Esc는 목록이 받고, 그 밖의 입력은 편집기로 가서 목록을 닫는다(직접 치는 값).
- *     고른 이름은 템플릿 세션을 거쳐 같은 변수의 모든 자리에 들어간다({@link SqlTemplates.Session#replaceCurrent}).</li>
+ *     고른 이름은 템플릿 세션을 거쳐 같은 변수의 모든 자리에 들어간다({@link SqlTemplates.Session#replaceCurrent}).
+ *     목록은 글 상자 밖의 팝업이라, 편집기가 포커스를 잃거나 화면에서 사라지면(다른 창으로 전환, 탭 닫기) 닫는다.</li>
  * </ul>
  * EDT에서 부른다.
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (작업 412, SWT 대조 B-S29, docs/chromite/swing-sql-editor-plus.md "템플릿")
+ * - 2026-12-15 창의 세션이 아직 없으면 연결의 기본 세션으로 읽음(실행 전인 새 창에서도 목록이 보이도록, 작업 412 검토).
+ *   편집기가 포커스를 잃거나 숨으면 목록을 닫음(다른 창으로 바꾼 뒤에도 목록이 남았다)
  */
 final class SqlTemplateValues {
 
@@ -81,12 +91,15 @@ final class SqlTemplateValues {
 
     /**
      * Reads the values of the session's selected variable in a job and shows them under it, if it is a table or column
-     * variable and the window has a connected session.
+     * variable and the window's connection is connected.
+     *
+     * @param windowContext the query window's own session, null before its first run
      */
     static void show(@NotNull SqlEditorPanel.SqlTextArea textArea, @NotNull SqlTemplates.Session session,
-                     @Nullable DBCExecutionContext context) {
+                     @Nullable DBPDataSourceContainer container, @Nullable DBCExecutionContext windowContext) {
         SqlTemplates.Variable variable = session.getCurrentVariable();
-        if (variable == null || context == null || !context.isConnected()) {
+        DBCExecutionContext context = getContext(container, windowContext);
+        if (variable == null || context == null) {
             return;
         }
         String type = variable.type().toLowerCase(Locale.ENGLISH);
@@ -124,6 +137,23 @@ final class SqlTemplateValues {
         job.setSystem(true);
         job.setUser(false);
         job.schedule();
+    }
+
+    /**
+     * The window's own session when it is open on the window's connection, else the connection's default session (as
+     * completion reads names); null when the connection is not connected. Opens nothing.
+     */
+    @Nullable
+    private static DBCExecutionContext getContext(@Nullable DBPDataSourceContainer container, @Nullable DBCExecutionContext windowContext) {
+        DBPDataSource dataSource = container == null || !container.isConnected() ? null : container.getDataSource();
+        if (dataSource == null) {
+            return null;
+        }
+        if (windowContext != null && windowContext.getDataSource() == dataSource && windowContext.isConnected()) {
+            return windowContext;
+        }
+        DBCExecutionContext defaultContext = DBUtils.getDefaultContext(dataSource.getDefaultInstance(), false);
+        return defaultContext != null && defaultContext.isConnected() ? defaultContext : null;
     }
 
     /**
@@ -238,6 +268,19 @@ final class SqlTemplateValues {
         };
         // Typing or moving the caret (Tab, a click) closes the list
         CaretListener caret = e -> popup.setVisible(false);
+        // So does leaving the editor without a click (Ctrl+Tab to another window, closing the tab): the list is not part
+        // of the text area and would stay on screen
+        FocusListener focus = new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                popup.setVisible(false);
+            }
+        };
+        HierarchyListener hierarchy = e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !textArea.isShowing()) {
+                popup.setVisible(false);
+            }
+        };
         list.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -257,6 +300,8 @@ final class SqlTemplateValues {
             public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
                 textArea.removeKeyListener(keys);
                 textArea.removeCaretListener(caret);
+                textArea.removeFocusListener(focus);
+                textArea.removeHierarchyListener(hierarchy);
             }
 
             @Override
@@ -273,5 +318,7 @@ final class SqlTemplateValues {
         popup.show(textArea, place.x, place.y + place.height);
         // After show: showing the popup does not move the caret
         textArea.addCaretListener(caret);
+        textArea.addFocusListener(focus);
+        textArea.addHierarchyListener(hierarchy);
     }
 }

@@ -260,6 +260,10 @@ public class CoreMessages extends NLS {
     public static String options_case_as_typed;
     public static String options_format_indent_spaces;
     public static String options_format_indent_size;
+    public static String options_format_lf_before_comma;
+    public static String options_format_break_before_bracket;
+    public static String options_format_default_style_only;
+    public static String options_format_empty_line_delimiters;
     public static String options_code_editing;
     public static String options_close_single_quotes;
     public static String options_close_double_quotes;
@@ -280,10 +284,6 @@ public class CoreMessages extends NLS {
     public static String options_generate_partitions;
     public static String options_generate_cast_params;
     public static String options_generate_format;
-    public static String options_format_lf_before_comma;
-    public static String options_format_break_before_bracket;
-    public static String options_format_default_style_only;
-    public static String options_format_empty_line_delimiters;
     public static String options_reset_defaults;
     public static String options_reset_defaults_tip;
     public static String options_color;

@@ -4459,13 +4459,13 @@ final class SqlEditorPanel extends JPanel {
 
         /**
          * The names of the connection for the template variable Tab went to (a table or column variable), when the text
-         * area is a query window's with a session.
+         * area is a query window's and its connection is connected.
          */
         private void showTemplateValues() {
             SqlTemplates.Session session = templateSession;
             Supplier<DBCExecutionContext> contextSupplier = executionContext;
             if (session != null && contextSupplier != null) {
-                SqlTemplateValues.show(this, session, contextSupplier.get());
+                SqlTemplateValues.show(this, session, container, contextSupplier.get());
             }
         }
 
