@@ -180,6 +180,8 @@ import java.util.function.Supplier;
  *   ({@code PostgreDatabaseManager}) (앱 변경 #227, docs/chromite/swing-explorer-object-actions.md "PostgreSQL 데이터베이스 이름 바꾸기")
  * - 2026-12-15 Script as &gt; DROP To({@link #scriptDrop})와 열 삭제의 종속 개체({@link #findDependents}): SWT 이식 C-11
  *   (앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상", "열 삭제의 종속 개체")
+ * - 2026-12-15 트리에 놓은 파일을 메인 창의 파일 열기로 넘김({@link FileDropHandler}): 데이터베이스 파일은 연결이 됨
+ *   (앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
  */
 final class ExplorerObjectCommands {
 
@@ -354,7 +356,7 @@ final class ExplorerObjectCommands {
     /**
      * The tree's transfer handler: Ctrl+C (the tree's own copy key) and Edit &gt; Copy copy the plain names of the
      * selected objects, as Copy Name does. A drag gives the names a query needs ({@link #getDragNames}), marked with
-     * {@link #DRAG_FLAVOR}; nothing is ever moved.
+     * {@link #DRAG_FLAVOR}; nothing is ever moved. Files dropped on the tree go to the main window ({@link FileDropHandler}).
      */
     @NotNull
     TransferHandler createTransferHandler() {
@@ -385,6 +387,17 @@ final class ExplorerObjectCommands {
                 }
                 String names = getNames(selection.get(), false);
                 return names == null ? null : new StringSelection(names);
+            }
+
+            @Override
+            public boolean canImport(TransferSupport support) {
+                // Files dropped on the tree open as on the main window: a database file shows its connection here
+                return FileDropHandler.acceptsFiles(support);
+            }
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                return FileDropHandler.importFiles(support);
             }
         };
     }

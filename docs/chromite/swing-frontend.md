@@ -936,7 +936,7 @@ E단계의 목표는 SSMS처럼 SQL 파일을 열고 저장하고, 편집기에�
 
 ### SQL 파일
 
-- **열기:** File > Open File(Ctrl+O, `*.sql` 필터) 또는 Recent Files. 새 편집기 탭으로 열고 탭 제목은 SSMS처럼 `파일 이름 - 연결 이름`, 도구 설명은 전체 경로다.
+- **열기:** File > Open File(Ctrl+O, `*.sql` 필터. 데이터베이스 파일은 아래 "데이터베이스 파일 열기") 또는 Recent Files. 새 편집기 탭으로 열고 탭 제목은 SSMS처럼 `파일 이름 - 연결 이름`, 도구 설명은 전체 경로다.
   연결은 Object Explorer에서 고른 연결(연결 아래 어느 노드든), 없으면 활성 편집기의 연결, 그것도 없으면 연결 없이 연다(`파일 이름 - not connected`).
   연결 없는 편집기는 서버를 한 번 고른다(2026-11-12부터: 도구 막대 서버 자리의 "서버 선택" 단추, Ctrl+9, 또는 F5·예상 계획을 누르면 뜨는 목록. 고른 뒤에는
   연결 변경 명령으로만 바뀐다, "쿼리 창은 한 서버의 창"·"쿼리 창의 연결 변경"). 이미 열린 파일을 다시 열면 그 탭을 보여 준다.
@@ -954,6 +954,49 @@ E단계의 목표는 SSMS처럼 SQL 파일을 열고 저장하고, 편집기에�
 - **끝낼 때 확인:** 창 닫기와 File > Exit는 고친 편집기를 모두 모아 한 번에 묻는다(SSMS "Save changes to the following items?"). Save는 하나씩 저장하고
   하나라도 취소·실패하면 끝내지 않는다. 그래서 메인 창은 `DO_NOTHING_ON_CLOSE`로 닫기를 직접 처리한다. 외부 종료 요청(`IApplication.stop`)은 묻지 않고 닫는다.
 - **최근 파일(`RecentFiles`):** 이 번들 설정 저장소의 `sqlEditor.recentFiles`(경로를 줄바꿈으로 이음)에 열거나 저장할 때마다 바로 저장한다(비정상 종료에도 남게). 최대 10개.
+
+### 데이터베이스 파일 열기 (2026-12-15, 앱 변경 375, SWT 이식 P37)
+
+SWT 제품은 SQLite·DuckDB·MS Access 파일을 열면 그 파일의 연결을 만들었다(`ext.sqlite.ui`·`ext.duckdb.ui`·`ext.generic.ui`의 파일 처리기,
+[swt-parity/D-db-specific.md](swt-parity/D-db-specific.md) §7). Swing에서는 File > Open File과 메인 창에 끌어 놓은 파일이 같은 일을 한다
+(사용자 결정 D14. 명령줄로 여는 것은 D13과 함께 따로).
+
+- **어느 파일인가:** 확장자로 정한다. 목록과 드라이버는 모델의 파일 처리기 확장점(`com.seizia.chromite.fileTypeHandler`, `FileTypeHandlerRegistry`)에
+  이 번들의 `plugin.xml`이 SWT와 같은 값으로 낸다. SQLite(`sqlite_jdbc`): `db, sdb, sqlite, db3, s3db, sqlite3, sl3, db2, s2db, sqlite2, sl2`.
+  MS Access(`msaccess_ucanaccess`): `accdb, mdb`. DuckDB(`duckdb_jdbc`): `duckdb, ddb`. 처리기 클래스는 `DatabaseFileHandler`의 `Sqlite`·`MsAccess`·`DuckDb`이고
+  드라이버만 다르다. 파일 내용은 보지 않는다(SWT와 같음).
+- **연결:** 같은 프로젝트에 같은 드라이버로 같은 파일을 가리키는 연결이 있으면 그 연결을 쓴다. 파일 경로는 연결 설정의 데이터베이스 이름이다(수동 입력이든
+  URL이든 설정 화면이 그곳에 쓴다). 경로 비교는 파일 시스템 규칙을 따라 Windows에서는 대소문자를 가리지 않는다. 없으면 새 연결 대화상자의 Connect와 같이 만들어
+  저장한다(`ConnectionDialog.addFileConnection`: 기본 연결 종류, 비밀번호 저장 켬, 이름은 파일 이름(대화상자에서 이름을 비웠을 때의 규칙), 겹치면
+  `chr375_a.sqlite (1)`처럼 번호, 최상위). 확인은 묻지 않는다: 사용자가 그 파일을 열라고 했고, 연결 복제처럼 대화상자 없이 연결을 만드는 명령이 이미 있다.
+  SWT는 "File - 전체 경로" 이름의 임시 연결(저장 안 됨)을 "File databases" 폴더에 만들었는데, 그러면 다시 열 때마다 새 연결이 생기고 다음 실행에 남지 않는다.
+- **그 뒤:** Object Explorer를 보이고 그 연결을 고른다. 연결되지 않았으면 펼쳐서 연결한다(Registered Servers의 "Object Explorer"와 같은 길). 드라이버 파일이
+  없으면(DuckDB, UCanAccess는 내장 드라이버가 아님, [drivers.md](drivers.md)) 기존 "드라이버 파일 내려받기" 질문이 뜨고, 취소하면 연결 오류만 보이고 연결은 남는다.
+  이미 연결된 연결은 고르기만 한다: 세션을 건드리지 않는다. SWT는 연결한 뒤 기본 노드의 개체 편집기를 열었지만, 여기서는 트리를 펼치는 데서 멈춘다(창을 더 열지 않음).
+- **SQLite가 아닌 `.db` 파일:** SWT처럼 SQLite 연결이 된다. SQLite는 연결할 때 파일을 읽지 않아 연결은 되고, Tables 등을 펼치면
+  `[SQLITE_NOTADB] File opened that is not a database file` 오류가 보인다. 파일은 바뀌지 않는다. 연결은 사용자가 지운다.
+- **그 밖의 파일:** 전처럼 스크립트로 연다(`MainFrame.openFile(Path)`, 위 "SQL 파일"). 없는 파일은 확장자와 상관없이 "파일을 찾을 수 없습니다"를 보인다.
+  데이터베이스 파일은 최근 파일 목록에 넣지 않는다(그 목록은 스크립트 목록이다).
+- **파일 대화상자:** SQL 파일 필터(기본으로 골라짐) 뒤에 처리기마다 필터가 하나씩 붙는다(`SQLite 파일 (*.db, …)`, `MS Access 파일 (…)`, `DuckDB 파일 (…)`,
+  이름은 드라이버의 분류나 이름). 모든 파일 필터는 전과 같다. 다른 이름으로 저장 대화상자에는 붙이지 않는다. 한 번에 한 파일을 고르는 것도 전과 같다.
+- **끌어 놓기(`FileDropHandler`):** 놓은 파일들을 놓인 차례대로 위처럼 연다(데이터베이스 파일은 연결, 나머지는 스크립트 창). Swing은 커서 아래의 가장 안쪽,
+  놓기 대상이 있는 컴포넌트가 놓기를 받고 부모로 넘기지 않으므로, 메인 창 자체(도구 막대, 문서 탭 줄, 시작 화면, 상태 표시줄 등 자기 처리기가 없는 곳)와
+  메인 창과 따로 띄운 쿼리 창의 SQL 편집 영역, Object Explorer 트리가 받는다. 편집 영역에 놓은 파일은 글로 들어가지 않는다(전에는 파일 놓기를 받지 않았다).
+  결과 표, Query Library(자기 `.sql` 가져오기가 있음), Registered Servers 트리는 그대로다. 놓기 동작은 늘 복사라 탐색기가 이동으로 끌어도 원본을 지우지 않는다.
+  파일은 놓기가 끝난 뒤에 연다(내려받기 질문·오류 창이 끄는 프로그램을 붙잡지 않게).
+- **받지 않는 놓기:** 결과가 보이고 쓸 수 있는 곳에서만 받는다. 대화상자 안의 SQL 편집 영역(스크립트 미리 보기, 필터 등)은 파일 놓기를 받지 않는다
+  (글로도 넣지 않음): 열리는 창이 대화상자 뒤의 메인 창에 생기고, 데이터베이스 파일이면 드라이버 내려받기 질문이 거기서 뜬다. 앱의 모달 대화상자가 떠 있는
+  동안에는 어디에 놓아도 받지 않는다. AWT의 Java 쪽 놓기 경로에는 모달로 막힌 창을 거르는 곳이 없어, 막힌 메인 창에 놓기가 오면 창과 대화상자가 모달 대화상자 뒤에 생긴다.
+
+확인(2026-12-15, 앱 변경 375, 앱 안 테스트 에이전트, 직접 만든 SQLite 파일, 영어·한국어): File > Open으로 `.sqlite` → 새 연결(드라이버 `sqlite:sqlite_jdbc`, 경로,
+이름 `chr375_a.sqlite`, 최상위, `data-sources.json`에 저장) 고름·펼침·연결. 같은 파일을 대문자 경로로 다시 → 연결 수 그대로, 데이터 소스 객체와 연결 시각이 같음.
+`.sql` → 스크립트 창. SQLite가 아닌 `.db` → 연결, Tables에서 위 오류. 메인 창에 `.db`와 `.sql`을 함께 놓기 → 연결 하나와 스크립트 창 하나, 차례대로.
+트리에 `.sqlite3` 놓기 → 연결. 편집 영역에 `.sql` 놓기 → 새 스크립트 창, 놓인 창의 글은 그대로. 다시 실행한 뒤 같은 파일 → 저장된 연결을 다시 씀.
+다른 폴더의 같은 이름 파일 → `chr375_a.sqlite (1)`. DuckDB·Access 파일 → 연결(드라이버 `duckdb:duckdb_jdbc`, `generic:msaccess_ucanaccess`)과 내려받기 질문까지만
+보고 취소했다(아무것도 내려받지 않음). 따로 띄운 쿼리 창의 편집 영역에 `.sql` 놓기 → 새 스크립트 창, 그 창의 글은 그대로.
+모달이 아닌 대화상자와 스크립트 미리 보기 대화상자의 SQL 편집 영역에 `.sqlite3` 놓기 → 받지 않음(연결이 생기지 않고 대화상자의 글은 그대로). 미리 보기가 떠 있는 동안
+메인 창과 트리에 놓기 → 받지 않음. Object Explorer의 테이블 이름 끌어 놓기와 SQLite 확장 오류의 "Open Extension Settings" 링크(Driver Properties의
+`enable_load_extension` 행)는 그대로 동작. 놓기는 실제 `DropTarget`에 OS 끌기 대신 쓴 피어 객체로 넣었다. OS 끌기에서 어느 컴포넌트가 놓기를 받는지는 확인하지 않았다.
 
 ### 편집기 연결과 기본 DB/스키마
 
@@ -4332,3 +4375,4 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
 - 2026-12-13 "편집 가능 판단": 순서 1의 이유(`DBExecUtils.getResultSetReadOnlyStatus`)를 모델 번들 `ModelMessages`(영어·한국어)에서 가져온다. 한국어 화면의 읽기 전용 줄이 "읽기 전용: Connection is in read-only state"처럼 영어 이유를 보이던 문제(앱 변경 336, `chromite/readonly-reason-text`). 영어 화면의 문구는 그대로다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "DBPPlatformUI B단계 구현"의 알림 줄: 알림 설정(정보 알림 끄기, 닫힘 시간, 작업 완료 소리)을 [swing-notifications.md](swing-notifications.md)로 가리킴
   (앱 변경 379, `chromite/port-notification-settings`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "데이터베이스 파일 열기" 절: File > Open과 메인 창에 끌어 놓은 SQLite·DuckDB·MS Access 파일이 그 파일의 연결(있으면 그것, 없으면 새로 저장)을 Object Explorer에 보임, 파일 대화상자의 데이터베이스 필터, 메인 창·따로 띄운 쿼리 창의 편집 영역·트리·메인 창의 파일 놓기(대화상자 안과 모달 대화상자가 떠 있을 때는 받지 않음)(앱 변경 375, SWT 이식 P37, `chromite/port-open-database-files`). 회귀 테스트는 실행하지 않았다.

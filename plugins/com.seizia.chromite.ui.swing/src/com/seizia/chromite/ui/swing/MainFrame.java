@@ -40,6 +40,7 @@ import io.github.andrewauclair.moderndocking.DockingRegion;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvent;
 import com.seizia.chromite.model.DBPEventListener;
@@ -49,6 +50,7 @@ import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPWorkspace;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.file.FileTypeAction;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
@@ -67,6 +69,7 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import javax.swing.event.MenuEvent;
 import javax.swing.event.MenuListener;
+import javax.swing.filechooser.FileFilter;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.*;
@@ -90,11 +93,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Chromite Swing 메인 창 (SSMS식 배치).
@@ -414,6 +419,9 @@ import java.util.function.Supplier;
  * - 2026-12-05 탭에 있는 쿼리 창을 보이는 {@link #showQueryWindow}와 Save All·끝내기가 묻기 전에 테이블 디자이너 탭을 고르는 곳도
  *   {@link #showDocumentTab}을 씀. 전에는 탭만 골라, 별도 창에서 Save All·Ctrl+O(이미 연 파일)·끝내기를 하면 메인 창이 최소화된 채로
  *   그 탭의 저장 대화상자가 뜨거나 메인 창이 별도 창 뒤에 남았다 (앱 변경 253, docs/chromite/swing-frontend.md "별도 창에서 탭을 보일 때")
+ * - 2026-12-15 File &gt; Open과 메인 창에 놓은 파일({@link #openFiles}, {@link FileDropHandler}): SQLite·DuckDB·Access 파일은 그 파일의 연결을
+ *   Object Explorer에 보이고({@link DatabaseFileHandler}), 다른 파일은 전처럼 스크립트로 엶. 파일 대화상자에 데이터베이스 파일 필터 (앱 변경 375,
+ *   SWT 이식 P37, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -470,6 +478,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     private static final String WELCOME_CARD = "welcome"; //$NON-NLS-1$
 
     private final ObjectExplorerPanel explorerPanel;
+    private final ToolWindow explorerWindow;
     private final RegisteredServersPanel registeredServersPanel;
     private final QueryLibraryPanel queryLibraryPanel;
     private final ScriptsPanel scriptsPanel;
@@ -715,6 +724,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         getRootPane().putClientProperty(FlatClientProperties.TITLE_BAR_HEIGHT, UIManager.getInt(UiSizes.MAIN_TITLE_BAR_HEIGHT));
         // Closing asks to save modified query windows first (requestExit)
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        // Files dropped where no component takes them (tool bars, the document tab row, the start page) open as File > Open
+        setTransferHandler(new FileDropHandler());
 
         PropertiesPanel propertiesPanel = new PropertiesPanel(this, true);
         explorerPanel = new ObjectExplorerPanel(node -> {
@@ -759,7 +770,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         // macOS: the character of an Option key press a shortcut handled (⌥P, ⌥X) is not typed into the SQL
         MacOptionKeyGuard.install(this);
 
-        ToolWindow explorerWindow = new ToolWindow("objectExplorer", CoreMessages.main_object_explorer, //$NON-NLS-1$
+        explorerWindow = new ToolWindow("objectExplorer", CoreMessages.main_object_explorer, //$NON-NLS-1$
             KeyStroke.getKeyStroke(KeyEvent.VK_F8, 0));
         // Default layout: Object Explorer above Registered Servers in the left column (user decision 2026-11-06)
         toolWindowDocking.addToolWindow(explorerWindow, explorerPanel, true,
@@ -773,8 +784,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
             @Override
             public void showInObjectExplorer(@NotNull DBPDataSourceContainer dataSource) {
-                explorerWindow.setShown(true);
-                explorerPanel.showServer(dataSource, true);
+                MainFrame.this.showInObjectExplorer(dataSource, true);
             }
         });
         ToolWindow registeredServersWindow = new ToolWindow("registeredServers", CoreMessages.main_registered_servers, //$NON-NLS-1$
@@ -2415,9 +2425,49 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     private void openFile() {
         JFileChooser chooser = createSqlFileChooser(CoreMessages.main_open_file_title);
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            openFile(chooser.getSelectedFile().toPath());
+        // The database files after the SQL files, which stay selected (SWT listed the file handlers' extensions too);
+        // adding a filter selects it
+        FileFilter sqlFilter = chooser.getFileFilter();
+        for (DatabaseFileHandler.Filter filter : DatabaseFileHandler.getFilters()) {
+            String patterns = Arrays.stream(filter.extensions()).map(extension -> "*." + extension).collect(Collectors.joining(", ")); //$NON-NLS-1$ //$NON-NLS-2$
+            chooser.addChoosableFileFilter(new FileNameExtensionFilter(NLS.bind(CoreMessages.main_database_files, filter.name(), patterns), filter.extensions()));
         }
+        chooser.setFileFilter(sqlFilter);
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            openFiles(List.of(chooser.getSelectedFile().toPath()));
+        }
+    }
+
+    /**
+     * File &gt; Open and dropped files ({@link FileDropHandler}), in order: a database file (by its extension,
+     * {@link DatabaseFileHandler}) is shown in Object Explorer as its connection, any other file opens as a script
+     * ({@link #openFile(Path)}, which also tells a missing file).
+     */
+    void openFiles(@NotNull List<Path> files) {
+        for (Path path : files) {
+            Path file = path.toAbsolutePath().normalize();
+            DatabaseFileHandler handler = Files.isRegularFile(file) ? DatabaseFileHandler.find(file) : null;
+            if (handler == null) {
+                openFile(file);
+                continue;
+            }
+            lastDirectory = file.getParent();
+            try {
+                handler.openFiles(List.of(file), null, FileTypeAction.DATABASE);
+            } catch (DBException e) {
+                DBWorkbench.getPlatformUI().showError(CoreMessages.main_open_file_title, NLS.bind(CoreMessages.main_cant_open, file), e);
+            }
+        }
+    }
+
+    /**
+     * Shows Object Explorer with the connection selected (added to it if it was not there).
+     *
+     * @param expand also expand it, which connects it
+     */
+    void showInObjectExplorer(@NotNull DBPDataSourceContainer dataSource, boolean expand) {
+        explorerWindow.setShown(true);
+        explorerPanel.showServer(dataSource, expand);
     }
 
     /**

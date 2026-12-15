@@ -3850,6 +3850,8 @@ final class SqlEditorPanel extends JPanel {
      *   Ctrl+/ 주석 토글({@link Command#TOGGLE_COMMENT}, RSyntaxTextArea의 줄 주석 토글 대신), Ctrl+Shift+X 템플릿 삽입({@link #INSERT_TEMPLATE_KEY}),
      *   서식은 Ctrl+Shift+F. Ctrl+K는 아무것도 하지 않음(RSyntaxTextArea의 다음 같은 낱말 선택을 막음: 예전 습관의 Ctrl+K, Ctrl+X나 Ctrl+K, Ctrl+D가
      *   그 다른 자리를 잘라내거나 지운다)(앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
+     * - 2026-12-15 메인 창과 따로 띄운 쿼리 창의 편집 영역에 놓은 파일은 글로 넣지 않고 메인 창의 파일 열기로 넘김, 대화상자 안의 편집 영역과
+     *   모달 대화상자가 떠 있을 때는 받지 않음({@link FileDropHandler}, 앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4230,11 +4232,25 @@ final class SqlEditorPanel extends JPanel {
          * ({@link ExplorerObjectCommands#DRAG_FLAVOR}) go in at the drop position like a paste: one undo step of their own,
          * and the text area takes the focus. A query window's own text area gets the names for its connection and current
          * database (a name loses its database when the window is in it); other SQL text areas (dialogs) get the full names.
-         * A read-only text area takes no drop (the handler's own check).
+         * A read-only text area takes no text drop (the handler's own check). Files dropped on a text area of the main window or
+         * of a query window's own window open as on the main window ({@link FileDropHandler}): a script in its own window, a
+         * database file as its connection. A text area in a dialog, or any text area while a modal dialog is showing, takes no
+         * file drop at all (not as text either): what opens would be behind the dialog.
          */
         private static final class ExplorerDropHandler extends RTATextTransferHandler {
             @Override
+            public boolean canImport(TransferSupport support) {
+                if (FileDropHandler.isFileDrop(support)) {
+                    return FileDropHandler.acceptsFiles(support);
+                }
+                return super.canImport(support);
+            }
+
+            @Override
             public boolean importData(TransferSupport support) {
+                if (FileDropHandler.isFileDrop(support)) {
+                    return FileDropHandler.importFiles(support);
+                }
                 DataFlavor flavor = ExplorerObjectCommands.DRAG_FLAVOR;
                 if (!support.isDrop() || flavor == null || !support.isDataFlavorSupported(flavor)
                     || !(support.getComponent() instanceof SqlTextArea textArea) || !canImport(support)) {
