@@ -165,7 +165,7 @@
 | DbVisualizer | `dbvis.xml`(`~/.dbvis/config233`, 7.x는 `config70`) | 별칭, 서버·포트·DB 또는 URL, 사용자, DB 종류·드라이버 이름·드라이버 클래스, 같은 폴더 `sshservers.xml`의 SSH 터널 | 읽지 않음(`Password`는 암호화한 값) |
 | pgAdmin 4 | 서버 내보내기 JSON(`servers.json`, Tools > Import/Export Servers) | 이름, 호스트, 포트, 관리 DB, 사용자, 연결 매개변수(SSL 등). 드라이버는 늘 PostgreSQL | 읽지 않음(파일에 없다) |
 | Navicat | 연결 내보내기 파일(`.ncx`, File > Export Connections) | 연결 이름, DB 종류(`ConnType`), 호스트, 포트, DB, 사용자 | 읽지 않음(Navicat이 암호화한 값) |
-| MySQL Workbench | `connections.xml`(Windows `%APPDATA%\MySQL\Workbench`, macOS `~/Library/Application Support/MySQL/Workbench`, Linux `~/.mysql/workbench`) | 연결 이름, 호스트, 포트, 기본 스키마, 사용자, SSH 터널, SSL. 드라이버는 늘 MySQL | 읽지 않음(파일에 없다) |
+| MySQL Workbench | `connections.xml`(Windows `%APPDATA%\MySQL\Workbench`, macOS `~/Library/Application Support/MySQL/Workbench`, Linux `~/.mysql/workbench`) | 연결 이름, 호스트, 포트, 기본 스키마, 사용자, SSH 터널, SSL. 드라이버는 늘 MySQL | 읽지 않음(`password`·`sshPassword` 키를 건너뜀. 도구는 비밀번호를 자기 보관소에 둔다) |
 | SQuirreL SQL | 별칭 파일 `SQLAliases23.xml`(`~/.squirrel-sql`, 같은 폴더 `SQLDrivers.xml`을 함께 읽음) | 별칭 이름, JDBC URL(호스트·포트·DB를 뽑음), 사용자, 드라이버 이름·클래스 | 별칭의 평문 `password` |
 | CSV | 첫 줄이 열 이름: `name`(필수), `driver`(또는 `type`), `host`, `port`, `database`, `user`, 그리고 있으면 `password`, `url`, `folder`(또는 `group`), `driver_class` | 쉼표, 없으면 세미콜론·탭 구분. UTF-8(BOM 무시), UTF-8이 아니면 이 PC의 기본 인코딩. 따옴표 안의 따옴표는 두 번(RFC 4180), 역슬래시는 글자 그대로 | `password` 열(사용자가 만든 평문 파일) |
 
@@ -339,12 +339,26 @@ SWT `SqlWorkbenchImportConfigurationService`(패키지 이름은 `sqlworkbench`�
 | `schema` | DB(SWT는 읽지 않았다) |
 | (늘) | 드라이버 `mysql:mysql8` |
 | `sshHost`("호스트:포트"면 나눔), `sshUserName`, `sshKeyFile` | SSH 터널(키 파일이 있으면 키 인증, 없으면 비밀번호 인증. "비밀번호 저장" 꺼짐) |
-| `useSSL`(0이면 끔), `sslCA`, `sslCert`, `sslKey`, `sslCipher` | MySQL SSL 처리기(`mysql_ssl`)의 `ssl.ca.cert`, `ssl.client.cert`, `ssl.client.key`, `ssl.cipher.suites`(공급자 `plugin.xml`에 있는 속성 이름) |
+| `useSSL`(아래 단계) | MySQL SSL 처리기(`mysql_ssl`)를 켜고 `ssl.require`, `ssl.verify.server`를 적음 |
+| `sslCA`, `sslCert`, `sslKey`, `sslCipher` | 그 처리기의 `ssl.ca.cert`, `ssl.client.cert`, `ssl.client.key`, `ssl.cipher.suites` |
 
-SSL은 SWT처럼 드라이버 속성이 아니라 MySQL 공급자의 SSL 처리기로 넣는다. "SSL 필요"와 "서버 인증서 확인"은 SWT처럼 정하지 않으므로 연결할 때 SSL을 쓰되
-요구하지 않고 서버 인증서를 확인하지 않는다(`MySQLDataSource.initSSL`).
+SSL은 SWT처럼 드라이버 속성이 아니라 MySQL 공급자의 SSL 처리기로 넣고, 속성 이름은 공급자 `plugin.xml`에 있는 것만 쓴다.
+`useSSL`은 켜고 끄는 값이 아니라 단계다(MySQL Workbench 소스 `modules/db.mysql/res/mysql_rdbms_info.xml`의 `useSSL` 매개변수: 정수 목록, 기본값 1).
+
+| `useSSL` | MySQL Workbench | Chromite |
+|---|---|---|
+| 0 | No | SSL 처리기 없음 |
+| 없음, 1 | If available(기본값) | 처리기 켬, "SSL 필요" 끔, "서버 인증서 확인" 끔 |
+| 2 | Require | "SSL 필요" 켬, "서버 인증서 확인" 끔 |
+| 3 | Require and Verify CA | "SSL 필요" 켬, "서버 인증서 확인" 켬 |
+| 4 | Require and Verify Identity | 3과 같음(아래 "빠지는 것") |
+| 그 밖의 값 | (도구에 없음) | 가장 엄격한 단계(4, 곧 3과 같음) |
+
+가져오기가 원본보다 느슨한 연결을 만들지 않도록 단계를 옮긴다(SWT는 처리기를 켜기만 해 인증서를 확인하지 않는 연결이 되었다). 도구에 없는 값은 원본이 무엇을 뜻했는지 알 수 없어
+가장 엄격하게 읽는다. 두 값은 꺼져 있어도 적는다: SSL 패널은 없는 "서버 인증서 확인"을 켠 것으로, 데이터 소스(`MySQLDataSource.initSSL`)는 끈 것으로 읽기 때문이다.
+"서버 인증서 확인"이 켜진 연결에 CA 인증서가 없으면 연결할 때 CA 인증서를 넣으라는 오류가 난다(`MySQLDataSource.initSSL`).
 SWT와 다른 점: `parameterValues`가 없는 연결은 SWT처럼 파일 오류지만 이름이 없는 연결은 건너뛴다. SSH 터널은 "비밀번호 저장"을 끈다(SWT는 켰다).
-빠지는 것: 비밀번호(위), SWT가 드라이버 속성으로 넘기던 나머지 `parameterValues`(`SQL_MODE`, `OPT_ENABLE_CLEARTEXT_PLUGIN` 같은 MySQL Workbench 설정 이름이라
+빠지는 것: 비밀번호(위), 서버 인증서의 호스트 이름 확인(MySQL SSL 처리기에는 인증서 확인 하나뿐이라 `useSSL` 4는 3으로 들어온다), SWT가 드라이버 속성으로 넘기던 나머지 `parameterValues`(`SQL_MODE`, `OPT_ENABLE_CLEARTEXT_PLUGIN` 같은 MySQL Workbench 설정 이름이라
 MySQL JDBC 드라이버의 속성이 아니다), Kerberos 인증(SWT는 드라이버가 `…ldap_kerberos`면 인증 방식 `mysql_krb5`와 `krb5` 경로를 넣었다. 다른 도구의 연결에는 인증 방식을
 둘 곳이 없어 보통 연결로 가져온다), 소켓·명명된 파이프 연결 방식, 서버 관리 설정(`server_instances.xml`).
 연결 목록 아래에 연결이 없는 파일(예: Navicat 내보내기)은 오류가 아니라 "연결을 찾지 못했습니다"로 끝난다(SWT처럼 루트 이름을 보지 않는다).
@@ -461,7 +475,7 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 | 8 | 표지 문자열을 작업 공간·설정·데이터·keyring·테스트 로그에서 바이트 검색(UTF-8, UTF-16) | 0건. 가져온 SQuirreL 평문 비밀번호도 0건(보안 저장소가 암호화해 둔다). 견본 폴더와 UTF-16 대조 파일에서는 찾힘 |
 | 9 | 앱 로그 | 6과 12의 예상한 오류만 |
 | 10 | MySQL Workbench `connections.xml` 6개(이름 없는 것 1개, 이름 충돌 1개) | 5개 미리 보기, 모두 MySQL(`mysql8`)·비밀번호 없음. `schema`→DB. 파일의 비밀번호·SSH 비밀번호와 `SQL_MODE` 같은 다른 `parameterValues`는 가져오지 않음(드라이버 속성 0개). 이름 충돌 사본 → `(2)` |
-| 11 | MySQL Workbench SSH·SSL | `sshHost`가 "호스트:포트"면 SSH 호스트·포트(비밀번호 인증), 포트 없고 `sshKeyFile`이 있으면 키 인증과 키 경로. 둘 다 "비밀번호 저장" 꺼짐. `useSSL` 0은 SSL 처리기 없음, 나머지는 켠 `mysql_ssl`에 `sslCA`·`sslCipher` 또는 `sslCert`·`sslKey`. Kerberos 연결은 보통 MySQL 연결 |
+| 11 | MySQL Workbench SSH·SSL | `sshHost`가 "호스트:포트"면 SSH 호스트·포트(비밀번호 인증), 포트 없고 `sshKeyFile`이 있으면 키 인증과 키 경로. 둘 다 "비밀번호 저장" 꺼짐. `useSSL` 없음·0·1·2·3·4·9인 연결의 저장된 처리기: 0은 처리기 없음, 없음·1은 `ssl.require`·`ssl.verify.server` 모두 `false`, 2는 `true`·`false`, 3·4·9는 `true`·`true`. 켠 `mysql_ssl`에 `sslCA`·`sslCipher` 또는 `sslCert`·`sslKey`. 연결 편집기의 SSL 탭 두 확인란이 2와 3에서 저장된 값과 같음. Kerberos 연결은 보통 MySQL 연결 |
 | 12 | MySQL Workbench로 빈 파일·깨진 XML·목록 없는 파일·SQuirreL 파일·Navicat 파일 | 앞의 넷은 "이 파일에서 연결을 읽을 수 없습니다"와 이유 한 줄, Navicat 파일은 "연결을 찾지 못했습니다". 아무것도 가져오지 않음 |
 | 13 | MySQL Workbench를 넣은 빌드에서 Navicat·SQuirreL 다시 가져오기 | 2·3과 같은 미리 보기와 결과 |
 
@@ -471,7 +485,7 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 ## 변경 이력
 
 - 2026-12-15 다른 도구에서 가져오기에 Navicat, SQuirreL SQL, MySQL Workbench(앱 변경 409, 감사 P26·A-X4): 모델 읽기 클래스 두 개, 원본 고르기 목록과 SQuirreL 파일 고르기 시작 폴더,
-  비밀번호 안내에 SQuirreL. MySQL Workbench(감사 표의 "SQL Workbench/J"는 MySQL Workbench를 읽던 SWT `sqlworkbench` 패키지): 모델 읽기 클래스, SSH 터널과 SSL 처리기,
+  비밀번호 안내에 SQuirreL. MySQL Workbench(감사 표의 "SQL Workbench/J"는 MySQL Workbench를 읽던 SWT `sqlworkbench` 패키지): 모델 읽기 클래스, SSH 터널과 SSL 처리기(`useSSL` 단계를 "SSL 필요"·"서버 인증서 확인"으로),
   원본 고르기 목록과 설정 폴더에서 시작하는 파일 고르기
 - 2026-12-15 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin(앱 변경 405, 감사 P17·A-X4 일부): 모델 읽기 클래스 세 개, 원본의 드라이버 속성(`password` 제외)과
   SSH 터널을 만드는 공용 코드, 원본 고르기 목록과 DataGrip·DbVisualizer 파일 고르기 시작 폴더
