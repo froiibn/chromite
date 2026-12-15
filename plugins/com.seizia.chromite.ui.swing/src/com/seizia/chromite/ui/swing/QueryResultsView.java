@@ -41,6 +41,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -60,7 +61,8 @@ import java.util.function.IntConsumer;
  *     <li>계획과 터미널 내용은 쿼리 창이 넘긴다. Terminal은 쿼리 창이 켰을 때만 맨 끝에 붙는다.</li>
  *     <li>앞으로 오는 탭: 실행을 시작하면 Messages(아직 결과가 없다), 그 실행의 첫 결과가 나오면 Grid와 Result 1이다. 뒤의 결과는 자식 탭만
  *     생기고 사용자가 고른 탭을 빼앗지 않는다. 오류로 멈췄거나 결과가 없으면 쿼리 창이 Messages를 앞으로 가져온다.</li>
- *     <li>Messages: 쿼리별 행 수, 실행 시간, 경고, 오류를 차례로 쓴다. 오류는 빨간색이다. 결과 표의 저장 결과와 저장 오류도 여기에 쓴다.
+ *     <li>Messages: 쿼리별 행 수, 실행 시간, 경고, 오류를 차례로 쓴다. 오류는 빨간색이다. 원인을 바꾸는 곳이 있는 오류는 그 아래 줄에 그곳을 여는 링크가 붙는다
+ *     ({@link ErrorAction}). 결과 표의 저장 결과와 저장 오류도 여기에 쓴다.
  *     오류가 있으면 탭에 오류 점과 개수를 붙인다(오류에서 멈추지 않고 이어 가는 설정에서도 오류가 있었음을 알린다). 다음 실행에서 지운다.</li>
  *     <li>Server Output: 서버가 낸 출력만(DBMS_OUTPUT, PRINT, RAISE NOTICE 등, 무엇이 출력인지는 쿼리 창이 가른다). 오류·행 수와 성격이 달라
  *     Messages와 따로 둔다. 출력이 없는 실행에서도 탭은 그 자리에 비어 있다(위치 고정). 탭이 앞에 있지 않을 때 새 출력이 오면 탭에 점을 붙이고,
@@ -107,6 +109,8 @@ import java.util.function.IntConsumer;
  *   "개체에서 연 창의 DB")
  * - 2026-12-04 결과 뷰어가 결과를 다시 읽는 Job을 쿼리 창에 넘김({@link Listener#resultReadStarted}, {@link Listener#resultReadFinished}):
  *   창이 그 읽기를 실행처럼 보인다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
+ * - 2026-12-15 오류 아래의 링크({@link ErrorAction}): 오류의 원인을 바꾸는 곳으로 안내. 지금은 SQLite 확장 불러오기가 꺼진 오류 하나
+ *   (앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 final class QueryResultsView {
 
@@ -152,6 +156,14 @@ final class QueryResultsView {
          * @param location where the new window runs (the default schema or database of the result's session), or null
          */
         void openScript(@NotNull DBPDataSourceContainer container, @Nullable DBSObject location, @NotNull String script);
+    }
+
+    /**
+     * A link under an error in Messages that leads to where the error's cause is changed (SWT {@code IResultSetErrorAction}).
+     *
+     * @param action runs on the EDT when the link is clicked; gets the link (the owner of a dialog it opens)
+     */
+    record ErrorAction(@NotNull String label, @NotNull Consumer<Component> action) {
     }
 
     /**
@@ -655,6 +667,32 @@ final class QueryResultsView {
         append(text, attributes);
         errorCount++;
         updateMessagesTab();
+    }
+
+    /**
+     * {@link #appendError(String, int)} followed by the error's link on a line of its own, when it has one.
+     */
+    void appendError(@NotNull String text, int sourceOffset, @Nullable ErrorAction action) {
+        appendError(text, sourceOffset);
+        if (action == null) {
+            return;
+        }
+        // The look of the app's other links (OptionsLinks); a button, so it is also reached with the keyboard
+        JButton link = new JButton(action.label());
+        link.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
+        link.putClientProperty(FlatClientProperties.STYLE, "foreground: $Component.linkColor; margin: 0,2,0,2"); //$NON-NLS-1$
+        link.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        link.addActionListener(e -> action.action().accept(link));
+        // Put into the document: insertComponent refuses a read-only pane
+        SimpleAttributeSet attributes = new SimpleAttributeSet();
+        StyleConstants.setComponent(attributes, link);
+        StyledDocument document = messagesPane.getStyledDocument();
+        try {
+            document.insertString(document.getLength(), " ", attributes); //$NON-NLS-1$
+            document.insertString(document.getLength(), "\n", null); //$NON-NLS-1$
+        } catch (BadLocationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

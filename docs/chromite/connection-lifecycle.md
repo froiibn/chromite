@@ -28,6 +28,7 @@ SWT 대조([swt-parity-audit.md](swt-parity-audit.md))의 4순위 B2 묶음이�
 |---|---|---|
 | 초기화 SQL 승인 서비스 | `ui.swing` | `SwingConnectionInitService`(`UIServiceConnectionInit`, `plugin.xml` 서비스 등록) |
 | SQLite 확장 승인 서비스 | `ui.swing` | `SwingSqliteExtensionConfirmation`(`SQLiteExtensionConfirmation`, `plugin.xml` 서비스 등록, `MANIFEST.MF`에 `ext.sqlite`) |
+| SQLite 확장 오류의 설정 링크 | `ui.swing` | `SqlEditorPanel.getErrorAction`, `QueryResultsView.ErrorAction`, `ConnectionDialog.openEditDriverProperty`, `ConnectionSettingsPanel.focusDriverProperty`, `ConnectionPropertiesTable.showProperty` |
 | 승인 대화상자 | `ui.swing` | `ExecutionApprovalDialog`(셸 명령 승인과 같은 모양, `SwingShellCommandsService.createNote/createValue` 공용) |
 | 여러 연결 끊기, 무효화·다시 연결 | `ui.swing` | `ConnectionCommands.disconnect(Component, Collection)`, `ConnectionCommands.invalidate` |
 | 트랜잭션 질문 | `ui.swing` | `ExitTransactionCheck.confirmDisconnect(Component, Collection)`, `confirmReconnect` |
@@ -56,7 +57,23 @@ SQLite에서 확장 불러오기를 켜면 연결이 "not approved. Connection c
 - SQLite(`SwingSqliteExtensionConfirmation`): 연결 설정에 확장 불러오기가 켜져 있으면(`enable_load_extension`, 확장 라이브러리) 연결 Job이 묻는다.
   내용은 SWT와 같다: 연결, URL, 라이브러리, 초기화 SQL. 승인 기억은 모델(`SQLiteExtensionPermissionStore`, 설정 지문)이 하고 설정이 바뀌면 다시 묻는다.
 - 취소하면 두 경우 모두 모델이 연결을 멈추고 아무것도 실행하지 않는다. 오류 창에 모델 문구("… not approved. Connection cancelled")가 나온다.
-- SWT의 오류 결과 동작 "확장 설정"(`resultset.error`, 결과의 `load_extension` 오류에서 확장을 켜기)은 옮기지 않았다. Swing 결과 창에는 그 확장점이 없다.
+- 확장 설정 링크(앱 변경 376, SWT `resultset.error`의 `SQLiteExtensionsErrorAction`): 쿼리 창에서 SQLite 문장의 `load_extension(…)`이
+  확장 불러오기가 꺼져 거부되면 Messages의 오류 아래 줄에 링크 **확장 설정 열기**(Open Extension Settings)가 붙는다. 누르면 그 연결의 편집 대화상자가
+  Options를 펼치고 **Driver Properties** 탭의 `enable_load_extension` 줄을 골라 열린다(`SqlEditorPanel.getErrorAction` →
+  `ConnectionDialog.openEditDriverProperty` → `ConnectionSettingsPanel.focusDriverProperty` → `ConnectionPropertiesTable.showProperty`).
+  - 알아보는 방법: 모델의 `SQLiteExtensionLoading.isLoadingDenied`(SWT와 같음). 드라이버는 이 오류를 일반 `SQLITE_ERROR`(코드 1)의 글 "not authorized"로만
+    주고 따로 구별할 코드나 예외 형식이 없다. 그래서 문장이 `load_extension`을 부르고 글이 "not authorized"일 때만이다. 연결의 데이터 소스가
+    `SQLiteDataSource`일 때만 본다. 켜진 상태에서 라이브러리를 찾지 못한 오류, 다른 SQLite 오류, 다른 DB의 오류에는 링크가 없다.
+    모델의 `SQLiteExtensionLoadingException`은 연결 직후 SQL(초기화 쿼리)이 실패할 때만 나오고 쿼리 창 문장에는 쓰이지 않는다.
+  - SWT와 다른 점: SWT 동작은 누르면 승인을 묻고 설정을 켠 뒤 스스로 다시 연결했다. 여기서는 아무것도 저절로 바꾸지 않는다. 사용자가 값을
+    `true`로 바꾸고 Save하면 연결 편집의 기존 흐름대로 다시 연결할지 묻는다(`enable_load_extension`은 연결을 열 때 드라이버가 읽는 값이라 다시
+    연결해야 적용된다. 다시 연결은 열린 트랜잭션을 먼저 묻는 기존 경로다). 다시 연결할 때 위 승인 대화상자가 그대로 묻는다.
+  - 오류를 보이는 같은 길(`reportQueryResult`)을 F5 전체·선택 실행, Ctrl+Enter, 커서부터 실행이 함께 쓴다. SQL 터미널 탭은 글만 보이므로 링크가 없다.
+  - Messages의 링크는 `QueryResultsView.ErrorAction`(이름과 동작)으로, 다른 오류도 같은 방법으로 링크를 줄 수 있다. 지금은 이 오류 하나뿐이다.
+  - 확인(2026-12-15, 한국어·영어, scratch SQLite 파일): 꺼진 상태의 `load_extension` 오류는 F5 전체·선택, Ctrl+Enter 모두 링크가 붙고, 링크는
+    연결 편집을 Driver Properties 탭의 `enable_load_extension` 줄을 고른 채 연다. 값을 `true`로 Save → 다시 연결 질문에 아니오 → 같은 오류(설정은
+    다시 연결해야 적용). 다시 연결 → 승인 대화상자 → 허용 → 없는 라이브러리 오류는 링크 없음, 보통 문장은 그대로. 없는 테이블 오류(SQLite),
+    PostgreSQL의 `load_extension`·없는 테이블 오류에는 링크 없음. 대화상자에서 Cancel하면 연결 설정은 그대로다.
 
 ## 여러 연결 끊기
 
@@ -430,7 +447,6 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 확인하지 못한 것: macOS의 실제 절전 알림(Windows에서는 JDK가 주지 않음), 깨어난 뒤 다시 초기화(감시 간격 20초 넘는 공백이 필요), 드라이버 라이선스 오류(만드는 코드가 없음).
 ## 남은 일
 
-- SQLite 결과 오류의 "확장 설정" 동작(`resultset.error`).
 - 스마트 커밋의 연결별 값 화면(연결 대화상자 Options > Settings).
 - 끝낼지 한 번 더 묻는 "종료 확인"(`CONFIRM_EXIT`)과 "다시 묻지 않음" 관리(A-C27).
 - Windows·Linux의 절전 알림(JDK가 주지 않는다). 깨어남은 감시 간격으로만 알아챈다.
@@ -455,3 +471,4 @@ PostgreSQL 연결을 새로 고치면 그 연결의 세션이 모두 닫혔다. 
 - 2026-11-25 "닫힌 세션을 다시 열 때": 메타데이터 세션의 설계(인스턴스마다 하나, 자동 커밋)를 적고, Invalidate/Reconnect 중의 읽기가 세션을 하나 더 열어 남기고
   메타데이터 세션을 수동 커밋으로 바꾸던 것을 고침(앱 변경 #186, `chromite/context-init-deadlock-others`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   모든 JDBC 연결의 Invalidate/Reconnect, 끊긴 세션 다시 열기, 실패한 다시 열기 뒤의 첫 읽기, 쿼리 창 세션의 커밋 방식·DB 선택
+- 2026-12-15 SQLite 확장 오류의 "확장 설정 열기" 링크(앱 변경 376, P50, 결정 D57, `chromite/port-sqlite-extension-settings`). 남은 일에서 뺌

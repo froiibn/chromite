@@ -29,6 +29,8 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/connection-lifecycle.md)
  * - 2026-11-08 커밋 방식 전환 문구({@code commit_mode_*}, Query &gt; Auto-Commit) (docs/chromite/transactions.md "커밋 방식 전환")
+ * - 2026-12-15 쿼리 창 Messages의 SQLite 확장 오류 링크({@code sqlite_ext_settings_link}, 앱 변경 376)
+ *   (docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 public class LifecycleMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.LifecycleMessages"; //$NON-NLS-1$
@@ -48,6 +50,7 @@ public class LifecycleMessages extends NLS {
     public static String sqlite_ext_libraries;
     public static String sqlite_ext_queries;
     public static String sqlite_ext_remember_note;
+    public static String sqlite_ext_settings_link;
 
     // Disconnecting several connections, Invalidate/Reconnect (ConnectionCommands, ExitTransactionCheck)
     public static String disconnect_others;

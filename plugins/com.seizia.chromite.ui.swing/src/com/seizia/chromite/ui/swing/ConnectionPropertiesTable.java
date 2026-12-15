@@ -64,6 +64,8 @@ import java.util.Locale;
  *   (docs/chromite/swing-options.md "Data Formats")
  * - 2026-11-08 암호 기능 속성도 가림, 가리기를 표 모델로 옮김(복사 보호), 비밀 값은 가린 입력 칸으로 편집
  *   (docs/chromite/password-handling.md)
+ * - 2026-12-15 {@link #showProperty}: 한 속성의 줄을 골라 보임(쿼리 창의 SQLite 확장 오류 링크, 앱 변경 376,
+ *   docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 final class ConnectionPropertiesTable extends JPanel {
 
@@ -147,6 +149,20 @@ final class ConnectionPropertiesTable extends JPanel {
     @Nullable
     PropertySourceCustom getSource() {
         return source;
+    }
+
+    /**
+     * Selects the row of a property and moves the focus to the table; nothing is selected when the shown source has no
+     * such property.
+     */
+    void showProperty(@NotNull String id) {
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).getId().equals(id)) {
+                selectRow(i);
+                table.requestFocusInWindow();
+                return;
+            }
+        }
     }
 
     void stopEditing() {

@@ -108,6 +108,8 @@ import java.util.StringTokenizer;
  *   색은 세션과 관계없어 다시 연결은 묻지 않음 (docs/chromite/swing-conn-advanced.md "4. 일반 설정")
  * - 2026-12-15 {@link #checkLockPassword}를 연결 메뉴의 읽기 전용 켜고 끄기도 씀(정적 메서드, 부모 창을 받음, 앱 변경 372)
  *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
+ * - 2026-12-15 {@link #openEditDriverProperty}: 쿼리 창의 SQLite 확장 오류 링크가 Driver Properties 탭의 {@code enable_load_extension}으로
+ *   안내(앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -253,6 +255,23 @@ final class ConnectionDialog extends JDialog {
         SwingUtilities.invokeLater(() -> {
             if (dialog.settingsPanel != null) {
                 dialog.settingsPanel.focusAutoCommit();
+                dialog.fitToContent();
+            }
+        });
+        dialog.setVisible(true);
+    }
+
+    /**
+     * Edits a connection with the Driver Properties tab shown and the row of one driver property selected (the query
+     * window's SQLite extension error leads to {@code enable_load_extension}). Nothing is changed until the user saves;
+     * Save asks to reconnect as for any other change. Blocks until the dialog is closed.
+     */
+    static void openEditDriverProperty(@Nullable Window owner, @NotNull DataSourceDescriptor dataSource, @NotNull String propertyId) {
+        ConnectionDialog dialog = new ConnectionDialog(owner, dataSource.getRegistry(), dataSource, null, dataSource.getDriver());
+        // After the constructor's focusFirstField, which is queued first
+        SwingUtilities.invokeLater(() -> {
+            if (dialog.settingsPanel != null) {
+                dialog.settingsPanel.focusDriverProperty(propertyId);
                 dialog.fitToContent();
             }
         });
