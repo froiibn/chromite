@@ -42,6 +42,14 @@ import java.util.*;
 
 /**
  * GenericEntityContainer
+ *
+ * 설계: 프로시저·패키지 목록은 객체 캐시가 아니라 메타 모델이 채우는 목록 둘이다({@link #addProcedure}, {@link #addPackage}). 읽었는지는
+ * 목록이 null인지가 아니라 따로 둔 표시로 안다: 서버에 루틴이 없으면 목록은 null로 남고, 다 읽기 전에도 목록은 null이 아니다.
+ * 읽기는 컨테이너 잠금 안에서 한 번만 하고(잠금을 기다린 스레드는 다시 읽지 않음), 실패해 일부만 찬 목록은 다음 읽기가 비우고 시작한다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 프로시저·패키지 목록을 한 번만 읽음. 같은 컨테이너의 폴더(프로시저, 함수, 패키지 등)를 저마다의 스레드가 함께
+ *   열면 목록을 여러 번 읽어 같은 객체가 두 번 이상 들어갔다 (앱 변경 361, docs/chromite/altibase.md "루틴 폴더의 겹친 읽기")
  */
 public abstract class GenericObjectContainer implements GenericStructContainer, DBPRefreshableObject {
     private static final Log log = Log.getLog(GenericObjectContainer.class);
@@ -58,6 +66,8 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
     private final GenericSynonymCache synonymCache;
     private List<GenericPackage> packages;
     protected List<GenericProcedure> procedures;
+    // The procedure and package lists have been read: they stay null when the server has none
+    private volatile boolean proceduresLoaded;
     protected List<? extends GenericSequence> sequences;
     protected List<? extends GenericSynonym> synonyms;
 
@@ -301,7 +311,7 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
 
     @Override
     public Collection<GenericPackage> getPackages(@NotNull DBRProgressMonitor monitor) throws DBException {
-        if (procedures == null) {
+        if (!proceduresLoaded) {
             loadProcedures(monitor);
         }
         return packages;
@@ -317,7 +327,7 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
 
     @Override
     public List<GenericProcedure> getProcedures(@NotNull DBRProgressMonitor monitor) throws DBException {
-        if (procedures == null) {
+        if (!proceduresLoaded) {
             loadProcedures(monitor);
         }
         return procedures;
@@ -429,6 +439,7 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
         this.tableTriggerCache.clearCache();
         this.sequenceCache.clearCache();
         this.synonymCache.clearCache();
+        this.proceduresLoaded = false;
         this.packages = null;
         this.procedures = null;
         this.sequences = null;
@@ -445,7 +456,18 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
         return getName() == null ? GenericMessages.generic_object_container_none : getName();
     }
 
+    /**
+     * Reads the procedure and package lists once. The meta model appends to them ({@link #addProcedure}, {@link #addPackage}),
+     * so a second read while they are filled would list every object again: folders of one container (procedures,
+     * functions, packages) are loaded by threads of their own. A thread that waited for the lock finds them read; a read
+     * that failed part way starts again from empty lists.
+     */
     private synchronized void loadProcedures(DBRProgressMonitor monitor) throws DBException {
+        if (proceduresLoaded) {
+            return;
+        }
+        procedures = null;
+        packages = null;
         dataSource.getMetaModel().loadProcedures(monitor, this);
 
         // Order procedures
@@ -457,6 +479,7 @@ public abstract class GenericObjectContainer implements GenericStructContainer, 
                 pack.orderProcedures();
             }
         }
+        proceduresLoaded = true;
     }
 
     public void addProcedure(GenericProcedure procedure) {

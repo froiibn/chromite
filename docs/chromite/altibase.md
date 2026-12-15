@@ -1753,6 +1753,67 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
 - 카탈로그에 없는 만들기 옵션(`NOLOGGING`, `PARALLEL`, `STORAGE`, `DIRECTKEY MAXSIZE`)은 만든 문장에 없다. 7.3의 `GET_DDL`이 `NOLOGGING FORCE`를 어디서 읽는지는 찾지 않았다.
 - ShardSphere의 테이블 글(서버 것)은 `DIRECTKEY` 인덱스의 `DIRECTKEY`를 빼고, LOCAL 분할의 테이블 분할 이름을 따옴표 없이 쓴다.
 
+## 루틴 폴더의 겹친 읽기 (2026-12-15, 앱 변경 361)
+
+### 증상
+
+다시 연결한 뒤 스키마의 Procedures·Functions·Typesets·Packages 폴더를 함께 펼치면 같은 객체가 두 번 이상 보였다(카탈로그에는 하나).
+같은 이름의 루틴이 여럿이 되자 매개변수도 겹쳐 보였다: `GenericProcedure.loadProcedureColumns`는 컨테이너의 같은 이름 루틴들에 결과 행을
+오버로드처럼 나누어 붙인다. 연결을 새로 고치면 사라졌다.
+
+### 원인
+
+네 폴더는 모두 스키마의 프로시저·패키지 목록 하나를 읽는다(`AltibaseSchema.getTypesetsOnly`, `GenericObjectContainer.getProceduresOnly`·
+`getFunctionsOnly`·`getPackages`). 이 목록은 객체 캐시가 아니라 메타 모델(`AltibaseMetaModel.loadProcedures`)이 `addProcedure`·`addPackage`로
+덧붙이는 목록이다. `getProcedures`·`getPackages`는 잠금 밖에서 `procedures == null`을 보고 잠금을 거는 `loadProcedures`를 불렀고,
+`loadProcedures`는 잠금을 얻은 뒤 다시 보지 않았다. 탐색기는 폴더마다 따로 읽기 작업을 돌리므로, 먼저 읽는 동안 기다린 폴더들이 차례로 다시 읽어
+같은 목록에 또 덧붙였다(폴더 넷이면 목록이 네 배). 원인은 일반 드라이버 공통 클래스(`ext.generic`)에 있다.
+
+같은 원인에 드는 곳:
+
+| 곳 | 결과 |
+|---|---|
+| Altibase 계열 스키마의 네 폴더 | 겹침(아래 확인) |
+| SQL 완성(`SQLQueryCompletionContext`·`SQLSearchUtils`가 `getProcedures`를 읽음) | 겹친 목록을 그대로 씀: `EXEC CHR_361_` 완성 후보가 2개에서 4개가 됨 |
+| 스키마 비교(`SchemaComparer`가 탐색기 폴더의 자식을 읽음) | 코드로 같은 목록을 읽음(실행하지 않음) |
+| 객체 찾기(`GenericStructureAssistant`), Chromite Agent 메타데이터 도구 | JDBC 메타데이터를 직접 읽어 영향 없음 |
+| 프로시저를 메타 모델로 읽는 다른 일반 드라이버(Generic, H2, HSQLDB, CUBRID, Dameng, GBase 8s, Mimer, 일반 SQL Server) | 같은 코드라 같은 겹침에 든다(이 컴퓨터에 그 드라이버가 없어 화면으로는 확인하지 않음) |
+| SQLite(내장) | 들지 않음: `SQLiteMetaModel.hasProcedureSupport()`가 거짓이라 덧붙일 루틴이 없다 |
+| PostgreSQL, SQL Server, MariaDB/MySQL, Oracle | 들지 않음: 루틴을 공통 객체 캐시(`JDBCObjectCache`)로 읽고, 그 캐시는 잠금 안에서 다시 보고 임시 목록에 읽는다 |
+
+### 고친 것
+
+`GenericObjectContainer`가 목록을 읽었는지를 목록이 null인지가 아니라 따로 둔 표시(`proceduresLoaded`, volatile)로 안다. `loadProcedures`는
+잠금을 얻은 뒤 표시를 다시 보고, 읽었으면 돌아간다. 읽기를 시작할 때 두 목록을 비우므로 중간에 실패한 읽기가 남긴 일부는 다음 읽기에 섞이지 않는다.
+`refreshObject`가 표시를 지운다. 읽은 뒤에는 잠금 없이 목록을 돌려준다(전과 같음).
+
+- 루틴이 없는 스키마는 전에는 목록을 읽을 때마다 서버에 다시 물었다(목록이 null로 남음). 이제 새로 고칠 때까지 한 번만 읽는다.
+  루틴만 없고 패키지는 있는 스키마는 전에는 읽을 때마다 패키지가 다시 덧붙었다. 같은 표시로 함께 고쳐진다(코드로 확인).
+- 화면 쪽 중복 지우기나 폴더별 예외는 두지 않았다.
+
+### 확인 (Altibase 7.3, 2026-12-15)
+
+시작 커밋으로 빌드한 앱과 고친 앱을 scratch 작업 공간·설정·`CHROMITE_DATA`로 실행하고, 앱 안의 드라이버로 다시 연결한 뒤 네 폴더를 스레드 넷이
+동시에(장벽으로 함께 풀어) 읽게 했다(탐색기가 폴더마다 읽기를 돌리는 것과 같음). 이 작업의 객체(`CHR_361_` 접두어 프로시저·함수·타입세트)를
+만들어 쓰고 끝에 지웠다(카탈로그 0개).
+
+| 확인한 것 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 다시 연결 + 네 폴더 동시 읽기 | 10번 중 10번 틀림. 모델 목록 프로시저 16(서로 다른 4), 패키지 80(서로 다른 20) | 20번 중 0번(폴더마다 스레드 셋으로 10번 중 0번). 프로시저 4, 패키지 20 |
+| 다시 연결 + 탐색기에서 펼치기 | 3번 모두 Functions·Typesets 겹침, Packages 80행(캡처에서 매개변수도 겹침) | 3번 모두 카탈로그와 같음 |
+| SQL 완성 `EXEC CHR_361_` | 후보 4개 | 후보 2개 |
+| 스키마 노드 새로 고침 뒤 동시 읽기 | 10번 중 0번(새로 고침이 열린 폴더를 먼저 차례로 읽음) | 5번 중 0번 |
+| 폴더 하나씩 펼치기, 연결 새로 고침, 루틴 없는 스키마, 쿼리 창의 긴 SELECT 실행 중 펼치기 | — | 모두 카탈로그와 같음 |
+| 쿼리 창에서 프로시저를 만든 뒤 | — | 열려 있던 Procedures 폴더에 새 노드 |
+| 읽는 동안 EDT 응답(20ms마다 빈 작업) | 최대 4ms | 최대 4ms |
+| 동시 읽기 네 폴더의 걸린 시간 | 약 2300ms(읽기 넷) | 약 570ms(읽기 하나) |
+| 다시 연결 뒤 폴더 하나 읽기(중앙값) | Packages 571ms, Functions 577ms(15번) | Packages 587ms, Functions 588ms(25번), 흩어짐 안의 차이 |
+
+### 남은 것 (보고만)
+
+- 탐색기 폴더를 펼친 채 다시 연결을 잇달아 하면 "Can't read the contents of '[NULL]'"(`Failure to find statement`, `Statement already closed.`)
+  오류 창이 여러 개 뜬다. 고치기 전 코드에서도 같았다(다시 연결이 열린 폴더의 읽기 도중 문장을 닫음). 이 작업에서 바꾸지 않았다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성: Object Explorer 테이블 저장 방식 표시(메모리 빨강, 디스크 파랑, 휘발성 호박색, 하이브리드), 목록 질의 변경.
@@ -1827,3 +1888,5 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   `@Nullable`을 달고 있던 것을 바로잡음(주석만, 동작 같음, `chromite/properties-read-once`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "확장 객체의 명령 자리"의 틀 고르기 설명에서 "네 방언만"을 지움: Altibase 계열도 프로시저·함수·타입세트·시퀀스 틀이 있다
   (앱 변경 357, [swing-create-objects.md](swing-create-objects.md) "Altibase 계열 틀").
+- 2026-12-15 "루틴 폴더의 겹친 읽기"(앱 변경 361, `chromite/altibase-duplicate-routine-nodes`): `GenericObjectContainer`가 프로시저·패키지 목록을
+  한 번만 읽음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 드라이버 계열의 루틴·패키지 폴더, SQL 완성의 루틴 후보, 스키마 비교.
