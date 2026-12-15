@@ -40,6 +40,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDReferenceNavigation;
@@ -215,6 +216,8 @@ import java.util.function.Consumer;
  *   "아이콘 단추의 접근성 이름")
  * - 2026-12-15 Export Data…가 표의 가져온 행과 선택도 마법사에 넘김(앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  * - 2026-12-15 가져온 행 내보내기에 칸의 값 객체를 줌(표의 {@code Host.getCellValue}, 앱 변경 411 검토)
+ * - 2026-12-15 칸 메뉴 "값 보기": 커서 행과 편집하지 않는 구조체 속성을 읽기 전용으로({@link ResultSetValueDialogs#view}), 그리드의
+ *   "값 편집"도 편집하지 않는 칸에서는 이것을 부름. 가져온 행 내보내기는 커서 칸을 그 글자(커서 이름)로 씀 (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -305,6 +308,7 @@ final class ResultSetViewerPanel extends JPanel {
     private final Action saveFileAction;
     private final Action hexAction;
     private final Action externalAction;
+    private final Action viewValueAction;
     private final ResultSetExternalEditor externalEditor = new ResultSetExternalEditor();
     private final JToggleButton chartToggle;
     private final JToggleButton spatialToggle;
@@ -417,6 +421,11 @@ final class ResultSetViewerPanel extends JPanel {
                 scheduleSelectionUpdate();
             }
 
+            @Override
+            public boolean viewValue(int row, int column) {
+                return ResultSetViewerPanel.this.viewValue(row, column);
+            }
+
             @Nullable
             @Override
             public ResultSetCellContent getPartialContent(int row, int column) {
@@ -428,7 +437,9 @@ final class ResultSetViewerPanel extends JPanel {
             @Nullable
             @Override
             public Object getCellValue(int row, int column) {
-                return column < ResultSetViewerPanel.this.fetched.data().bindings().length ? ResultSetViewerPanel.this.getCellValue(row, column) : null;
+                Object value = column < ResultSetViewerPanel.this.fetched.data().bindings().length ? ResultSetViewerPanel.this.getCellValue(row, column) : null;
+                // A cursor's rows are not its value: the export writes the cell's text (the cursor's name), as before
+                return value instanceof ResultSetCursorView.Snapshot ? null : value;
             }
 
             @Override
@@ -469,6 +480,8 @@ final class ResultSetViewerPanel extends JPanel {
         externalAction = createAction(ValueEditMessages.valueedit_external_menu, null, this::openCellExternally);
         hexAction.setEnabled(false);
         externalAction.setEnabled(false);
+        viewValueAction = createAction(ValueEditMessages.valueedit_view_value, null, this::viewSelectedValue);
+        ContextMenus.set(viewValueAction, false, false);
         chartView = new ResultSetChartView(new ChartSource());
         spatialView = new ResultSetSpatialView(new SpatialSource());
 
@@ -1186,6 +1199,7 @@ final class ResultSetViewerPanel extends JPanel {
         menu.addSeparator();
         menu.add(loadFileItem);
         menu.add(saveFileItem);
+        menu.add(new JMenuItem(viewValueAction));
         menu.add(new JMenuItem(hexAction));
         menu.add(new JMenuItem(externalAction));
         menu.addSeparator();
@@ -1266,9 +1280,10 @@ final class ResultSetViewerPanel extends JPanel {
         filterMenu.setToolTipText(null);
         Object value = getCellValue(row, modelColumn);
         String name = binding.getName();
-        // Geometries are kept for the spatial view only, arrays and structures for their editors; they are not offered as
-        // filter values
-        if (value != null && !(value instanceof ResultSetCellContent) && !(value instanceof DBGeometry) && !ResultSetGridReceiver.isComplexValue(value)) {
+        // Geometries are kept for the spatial view only, arrays and structures for their editors, cursor rows for View
+        // Value; they are not offered as filter values
+        if (value != null && !(value instanceof ResultSetCellContent) && !(value instanceof DBGeometry) && !ResultSetGridReceiver.isComplexValue(value)
+            && !(value instanceof ResultSetCursorView.Snapshot)) {
             String shown = CommonUtils.truncateString(String.valueOf(getDisplayValue(row, modelColumn)).replaceAll("\\s+", " "), 60); //$NON-NLS-1$ //$NON-NLS-2$
             for (DBCLogicalOperator operator : new DBCLogicalOperator[]{
                 DBCLogicalOperator.EQUALS, DBCLogicalOperator.NOT_EQUALS, DBCLogicalOperator.GREATER, DBCLogicalOperator.LESS}) {
@@ -1330,7 +1345,7 @@ final class ResultSetViewerPanel extends JPanel {
             if (DBUtils.isNullValue(value) && !editModel.hasValue(row, column)) {
                 int number = editRow.getRowNumber();
                 Object cell = number < cells.size() ? cells.get(number)[column] : null;
-                if (cell instanceof ResultSetCellContent || cell instanceof DBGeometry) {
+                if (cell instanceof ResultSetCellContent || cell instanceof DBGeometry || cell instanceof ResultSetCursorView.Snapshot) {
                     return cell;
                 }
             }
@@ -1417,6 +1432,49 @@ final class ResultSetViewerPanel extends JPanel {
         // it stays in the menu and only its state follows the cell
         externalAction.setEnabled(cell != null && (save || isTextEditable(cell[0], cell[1]) || load
             || getDisplayValue(cell[0], cell[1]) instanceof String) && !reading);
+        // View Value: a cursor's rows, or a structure the grid's Edit Value does not change
+        ContextMenus.set(viewValueAction, cell != null && isViewedValue(cell[0], cell[1], value), true);
+    }
+
+    /**
+     * A cell whose value View Value shows ({@link ResultSetValueDialogs#canView}) because the grid's value dialog does
+     * not edit it.
+     */
+    private boolean isViewedValue(int row, int column, @Nullable Object value) {
+        ResultSetEditModel editModel = fetched.editModel();
+        boolean edited = editModel != null && row < editModel.getRowCount() && editModel.isDialogEditable(row, column);
+        return !edited && ResultSetValueDialogs.canView(value);
+    }
+
+    private void viewSelectedValue() {
+        int[] cell = getSelectedCell();
+        if (cell != null) {
+            viewValue(cell[0], cell[1]);
+        }
+    }
+
+    /**
+     * View Value (also the grid's Edit Value on a cell it does not edit): a cursor's rows, or a structure's attributes
+     * with the reason it is not edited.
+     *
+     * @return whether a value was shown
+     */
+    private boolean viewValue(int row, int column) {
+        Object value = getCellValue(row, column);
+        if (!isViewedValue(row, column, value)) {
+            return false;
+        }
+        DBDAttributeBinding binding = fetched.data().bindings()[column];
+        String reason = null;
+        if (value instanceof DBDComposite) {
+            // The structure type first: a result that becomes editable still does not write it
+            reason = !ResultSetEditModel.isWrittenStructColumn(binding) ? ValueEditMessages.valueedit_view_struct_not_written
+                : fetched.editModel() == null && fetched.readOnlyReason() != null
+                ? NLS.bind(EditorMessages.editor_grid_read_only, fetched.readOnlyReason())
+                : EditorMessages.editor_grid_cell_read_only;
+        }
+        ResultSetValueDialogs.view(this, binding, value, reason);
+        return true;
     }
 
     /**
@@ -1698,7 +1756,7 @@ final class ResultSetViewerPanel extends JPanel {
     @Nullable
     private Object getAggregateValue(int row, int column) {
         Object value = getCellValue(row, column);
-        if (value instanceof ResultSetCellContent) {
+        if (value instanceof ResultSetCellContent || value instanceof ResultSetCursorView.Snapshot) {
             return getDisplayValue(row, column);
         }
         return value;
@@ -3386,7 +3444,7 @@ final class ResultSetViewerPanel extends JPanel {
         Object[] values = new Object[fetched.data().bindings().length];
         for (int column = 0; column < values.length; column++) {
             Object value = getCellValue(row, column);
-            values[column] = value instanceof ResultSetCellContent ? null : value;
+            values[column] = value instanceof ResultSetCellContent || value instanceof ResultSetCursorView.Snapshot ? null : value;
         }
         return values;
     }
@@ -3739,7 +3797,9 @@ final class ResultSetViewerPanel extends JPanel {
         @Nullable
         @Override
         public Object getCellValue(int row, int column) {
-            return ResultSetViewerPanel.this.getCellValue(row, column);
+            // A cursor's rows are not a value of a statement
+            Object value = ResultSetViewerPanel.this.getCellValue(row, column);
+            return value instanceof ResultSetCursorView.Snapshot ? null : value;
         }
 
         @NotNull

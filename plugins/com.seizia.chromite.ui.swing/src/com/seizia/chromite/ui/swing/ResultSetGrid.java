@@ -207,6 +207,8 @@ import java.util.UUID;
  *   됐다(앱 변경 411 검토)
  * - 2026-12-16 잘못된 값의 이유를 편집기의 것({@code editorInvalidStatus})으로 따로 두고 편집기가 없어질 때 지움: Esc, 포커스 이동, 열이 바뀌어
  *   편집기가 없어진 뒤에도 이유가 상태 줄에 남았다. 그 전의 알림(저장 실패 등)은 덮어쓰지 않고 다시 보인다 (결함 417, docs/chromite/swing-frontend.md "편집 동작")
+ * - 2026-12-15 Oracle 객체 형식 칸은 편집하면(F2, 두 번 클릭, Shift+Enter) 값 대화상자를 엶. "값 편집"이 편집하지 않는 칸은
+ *   {@link Host#viewValue}로 커서 행·구조체 속성을 보임 (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -341,6 +343,18 @@ final class ResultSetGrid extends JPanel {
          * A grid without a viewer does nothing.
          */
         default void editInValuePanel() {
+        }
+
+        /**
+         * Edit Value on a cell the grid does not edit: the result viewer shows a cursor's rows or a structure's
+         * attributes read-only ({@link ResultSetValueDialogs#view}). A grid without a viewer shows nothing.
+         *
+         * @param row    row index of the table model
+         * @param column model column index
+         * @return whether a value was shown
+         */
+        default boolean viewValue(int row, int column) {
+            return false;
         }
 
         /**
@@ -877,6 +891,11 @@ final class ResultSetGrid extends JPanel {
             host.editInValuePanel();
             return;
         }
+        if (editModel != null && editModel.isDialogOnlyColumn(table.convertColumnIndexToModel(column))) {
+            // Oracle object types are edited in their dialog only
+            editValueInDialog();
+            return;
+        }
         if (table.editCellAt(row, column)) {
             Component editor = table.getEditorComponent();
             if (editor != null) {
@@ -1031,8 +1050,11 @@ final class ResultSetGrid extends JPanel {
             return;
         }
         int column = table.convertColumnIndexToModel(viewColumn);
-        if (!editModel.isInlineEditable(row, column)) {
-            setTransientStatus(EditorMessages.editor_grid_cell_read_only);
+        if (!editModel.isDialogEditable(row, column)) {
+            // A cursor or a structure that is not edited is still shown (View Value)
+            if (!host.viewValue(row, column)) {
+                setTransientStatus(EditorMessages.editor_grid_cell_read_only);
+            }
             return;
         }
         if (ResultSetValueDialogs.getKind(editModel, column) == null) {
@@ -1732,15 +1754,21 @@ final class ResultSetGrid extends JPanel {
                 getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(
                     (KeyStroke) saveAction.getValue(Action.ACCELERATOR_KEY), "chromite.saveGrid"); //$NON-NLS-1$
                 getActionMap().put("chromite.saveGrid", saveKeyAction); //$NON-NLS-1$
-                // A double click on a LOB cell opens the value panel (the grid doesn't edit it)
+                // A double click on a LOB cell opens the value panel, on an Oracle object cell its dialog (the grid doesn't
+                // edit them)
                 table.addMouseListener(new MouseAdapter() {
                     @Override
                     public void mouseClicked(MouseEvent e) {
                         int row = table.rowAtPoint(e.getPoint());
                         int column = table.columnAtPoint(e.getPoint());
-                        if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && row >= 0 && column >= 0
-                            && isPanelEditedCell(row, column)) {
+                        if (e.getClickCount() != 2 || !SwingUtilities.isLeftMouseButton(e) || row < 0 || column < 0) {
+                            return;
+                        }
+                        if (isPanelEditedCell(row, column)) {
                             host.editInValuePanel();
+                        } else if (editModel.isDialogOnlyColumn(table.convertColumnIndexToModel(column))
+                            && editModel.isCellEditable(row, table.convertColumnIndexToModel(column))) {
+                            editValueInDialog();
                         }
                     }
                 });

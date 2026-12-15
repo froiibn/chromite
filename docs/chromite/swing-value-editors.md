@@ -14,7 +14,9 @@
 | PostgreSQL hstore | (SWT는 값 관리자를 주석 처리, 글자) | `ResultSetValueDialogs` (hstore 키·값 표) |
 | PostgreSQL money, bit string | `StringValueManager`(주석 처리), `BitStringValueManager` | 글자 편집, 비트 문자열은 0·1만 |
 | `OBJECT` 열 글자 편집(PostgreSQL uuid, inet 등) | `ObjectValueManager`(= `StringValueManager`) | `ResultSetEditModel` 편집 대상에 `OBJECT` |
-| 이진 값 16진수 편집 | `ui.editors.hex` `HexEditControl` | `ResultSetHexEditor` |
+| Oracle 객체 형식 편집 | `ComplexObjectEditor`, `StructValueManager` | `ResultSetValueDialogs` (구조체, 속성 값으로 새 구조체) |
+| 커서(REFCURSOR) 보기 | `CursorViewDialog` | `ResultSetCursorView` (값 보기) |
+| 이진 값 16진수 편집(찾기·바꾸기, 오프셋으로 이동, 삽입·덮어쓰기) | `ui.editors.hex` `HexEditControl` | `ResultSetHexEditor` |
 | 외부 편집기 | `ContentValueManager` "Open in external editor"(열기만) | `ResultSetExternalEditor`(저장하면 셀에 넣음) |
 | UUID 만들기 | `GenerateUUIDHandler` (Ctrl+Shift+Alt+U) | 그리드 "UUID 만들기" (같은 단축키) |
 
@@ -23,7 +25,7 @@
 
 ## 구조
 
-모두 `com.seizia.chromite.ui.swing` 번들이다. 새 번들·새 의존은 없다(PostgreSQL·MySQL 모델 번들 의존은 원래 있었다).
+`com.seizia.chromite.ui.swing` 번들이고, 모델은 표 끝의 두 곳만 바꿨다(앱 변경 414). 새 번들·새 의존은 없다(PostgreSQL·MySQL 모델 번들 의존은 원래 있었다).
 
 | 클래스 | 새/변경 | 역할 |
 |---|---|---|
@@ -32,16 +34,19 @@
 | `DictionaryColumnsDialog` | 새(2026-12-15) | 테이블의 설명 열 대화상자(열 고르기·순서, 자동으로 되돌리기, 가상 모델에 저장) |
 | `internal/DictionaryMessages` (+ `.properties`, `_ko.properties`) | 새(2026-12-15) | 설명 열 대화상자와 메뉴·단추의 문구(영어·한국어) |
 | `ObjectExplorerPanel` | 변경(2026-12-15) | 테이블·뷰 메뉴의 Description Columns…(Object Details 목록 탭의 행 메뉴도 같은 항목) |
-| `ResultSetHexEditor` | 새 | 16진수 편집 대화상자 |
+| `ResultSetHexEditor` | 새 | 16진수 편집 대화상자(찾기·바꾸기 줄, 오프셋으로 이동, 삽입·덮어쓰기) |
+| `ResultSetCursorView` | 새(2026-12-15) | 커서의 행 읽기(`Snapshot`)와 읽기 전용 표 대화상자 |
 | `ResultSetExternalEditor` | 새 | 임시 파일로 기본 프로그램 열기, 저장 감지, 셀에 넣기 |
 | `internal/ValueEditMessages` (+ `.properties`, `_ko.properties`) | 새 | 이 기능의 화면 문구(영어·한국어) |
-| `ResultSetGrid` | 변경 | "값 편집"(Shift+Enter), "UUID 만들기", 글자 편집기 끝의 대화상자 단추, 비트 문자열 입력 거르기, `showStatus` |
-| `ResultSetViewerPanel` | 변경 | "16진수로 편집", "외부 편집기로 열기" 메뉴, 결과를 닫을 때 외부 편집 멈춤, 배열·구조체 값은 "값으로 필터"에 넣지 않음 |
-| `ResultSetEditModel` | 변경 | `OBJECT`·`ARRAY`·`STRUCT`(PostgreSQL) 열 편집, SET 열 표시(`isMultiValueColumn`) |
-| `ResultSetGridReceiver` | 변경 | 배열·구조체 값(`isComplexValue`)을 놓아 주지 않고 원래 값으로 남김 |
+| `ResultSetGrid` | 변경 | "값 편집"(Shift+Enter), "UUID 만들기", 글자 편집기 끝의 대화상자 단추, 비트 문자열 입력 거르기, `showStatus`, Oracle 객체 형식 칸의 편집은 대화상자로 |
+| `ResultSetViewerPanel` | 변경 | "16진수로 편집", "외부 편집기로 열기", "값 보기" 메뉴, 결과를 닫을 때 외부 편집 멈춤, 배열·구조체·커서 값은 "값으로 필터"에 넣지 않음 |
+| `ResultSetEditModel` | 변경 | `OBJECT`·`ARRAY`·`STRUCT`(PostgreSQL, Oracle) 열 편집, Oracle 객체 형식은 대화상자로만(`isDialogOnlyColumn`), SET 열 표시(`isMultiValueColumn`) |
+| `ResultSetGridReceiver` | 변경 | 배열·구조체 값(`isComplexValue`)을 놓아 주지 않고 원래 값으로 남김, 커서의 행을 읽어 칸 값으로 남김 |
 | `ResultSetEditPersister` | 변경 | 저장 뒤 다시 읽은 행의 배열·구조체 값도 남김 |
 | `ResultSetEnumValues` | 변경 | MySQL `SET` 허용 값도 읽음, `isMultiple` |
-| `ResultSetValuePanel` | 변경 | NULL 배열·구조체(값 없는 값 객체)를 NULL로 보임 |
+| `ResultSetValuePanel` | 변경 | NULL 배열·구조체(값 없는 값 객체)를 NULL로 보임, 커서의 행을 탭으로 나눈 글자로 보임, 머리글 제목의 도구 설명이 전체 글 |
+| `JDBCStructValueHandler` (`model.jdbc`) | 변경(2026-12-16) | NULL 구조체를 형식 이름과 함께 바인딩(`setNull(i, STRUCT, 형식 이름)`) |
+| `PostgreRefCursor` (`ext.postgresql`) | 변경(2026-12-16) | 처음 n행만 여는 `openResultSet(session, maxRows)`(`FETCH FORWARD n`). `openResultSet(session)`은 그대로 |
 
 ## 설계 결정과 이유
 
@@ -118,9 +123,54 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 - **대화상자:** 항목마다 한 줄. 글자는 항목 형식의 값 처리기가 편집 형식으로 만들고 값으로 바꾼다(SWT `ComplexObjectEditor`와 같은 호출). 새 값은 원래 값 객체를
   복제해(`DBDValueCloneable`) 항목만 바꾼다: 요소 형식과 처리기가 그대로라 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다.
   배열은 추가·제거·위로·아래로, 구조체는 속성 이름과 형식을 보인다. 안에 든 배열·구조체는 여기서 고치지 않는다(셀 글자로). 빈 글자는 빈 문자열, NULL은 "항목을 NULL로".
-- **구조체는 PostgreSQL 복합 형식만 편집한다.** 일반 JDBC 구조체 처리기(`JDBCStructValueHandler`)는 읽어 온 `Struct`를 그대로 바인딩해(`JDBCComposite.getStructValue`가
-  원래 구조체를 돌려줌) 바꾼 속성이 저장되지 않는다. 그런 열을 편집할 수 있게 하면 사용자가 바꾼 값이 조용히 버려지므로 읽기 전용으로 둔다.
+- **구조체는 PostgreSQL 복합 형식과 Oracle 객체 형식을 편집한다.** 일반 JDBC 구조체 처리기(`JDBCStructValueHandler`)는 읽어 온 `Struct`를 그대로 바인딩해
+  (`JDBCComposite.getStructValue`가 원래 구조체를 돌려줌) 복제한 값의 속성을 바꿔도 저장되지 않는다. 읽어 온 구조체가 없는 값은 지금 속성 값으로
+  `Connection.createStruct(형식 이름, 속성)`을 만들어 바인딩한다. 그래서 Oracle 객체 형식 열(Oracle 연결의 `STRUCT` 열, 처리기 `JDBCStructValueHandler`)은
+  대화상자가 복제하지 않고 같은 형식의 새 구조체(`JDBCCompositeStatic`, 읽어 온 구조체 없음)를 만들어 모든 속성을 넣는다(`rebuildStruct`).
+  Oracle 처리기 공급자는 `STRUCT`를 등록하지 않아(plugin.xml) 이 열에는 일반 처리기가 붙는다. 형식 이름은 `OracleDataType.getTypeName`(스키마를 붙인 이름)이다.
+- **Oracle 객체 형식은 대화상자로만 고친다**(`ResultSetEditModel.isDialogOnlyColumn`). 글자는 처리기가 형식을 모르는 구조체로 바꾸므로 받지 않는다(이유를 상태 줄에).
+  칸 편집(F2, 두 번 클릭)도 대화상자를 연다. 모든 속성이 NULL인 새 구조체는 바인딩이 NULL로 하므로(`isNull`) 거절하고 "값 전체가 NULL"을 쓰라고 한다.
+- **NULL 저장:** Set NULL이나 "값 전체가 NULL"은 처리기가 `setNull(i, Types.STRUCT, 형식 이름)`으로 바인딩한다. Oracle 드라이버는 사용자 정의 형식의
+  이름 없는 `setNull`을 거절한다(`ORA-17068`). 형식 이름이 없는 형식은 전처럼 두 인수 `setNull`이다. 같은 일반 처리기를 쓰는 다른 DB(ClickHouse, DuckDB,
+  등록된 처리기가 없는 일반 JDBC 구조체)도 이 바인딩을 거친다. PostgreSQL 복합 형식(`PostgreStructValueHandler`)과 커서 처리기는 `bindParameter`를
+  따로 두어 바뀌지 않는다.
+- 새 행(행 넣기, 행 복제도 같은 값을 복사함)의 객체 칸은 NULL이 아니다: 모델이 NULL 구조체를 빈 자리표시 구조체(`JDBCStructImpl`, 속성 없음)로 만들어 `isNull`이 거짓이고,
+  저장하면 그 구조체를 바인딩해 Oracle이 거절한다(`ORA-17059`). 그 칸에 Set NULL을 하면 NULL로 저장된다(아래 "남긴 것").
+  형식을 모르는 구조체(`JDBCCompositeDynamic`)는 같은 형식을 만들 수 없어 이유를 쓰고 열지 않는다.
+- 다른 DB의 일반 JDBC 구조체는 이 길을 확인하지 않아 읽기 전용으로 둔다(값 보기로 속성을 본다).
   배열은 일반 처리기도 지금 요소로 `createArrayOf`를 만들어 바인딩하므로 편집 대상이다(드라이버가 거절하면 저장 오류가 Messages에 나옴).
+
+### 값 보기
+
+- 결과 오른쪽 클릭 "값 보기…"는 편집하지 않는 구조체(읽기 전용 결과, 저장하지 못하는 구조체 형식)와 커서 칸에서 켜진다. 편집할 수 있는 구조체는 "값 편집"이 연다.
+  편집할 수 있는 결과의 읽기 전용 칸(커서, 저장하지 못하는 구조체)에서 "값 편집"(Shift+Enter)을 누르면 같은 보기를 연다.
+- 구조체: 속성·형식·값 표(구조체 대화상자와 같은 표, 모두 읽기 전용)와 왜 고칠 수 없는지(읽기 전용 결과의 이유, 저장하지 못하는 형식). 단추는 닫기 하나다.
+  그래서 수신기는 구조체 값을 읽기 전용 결과에서도 칸 값(`cellValues`)에 남긴다(놓아 주지 않는 값이라 자원은 그대로).
+
+### 커서 보기
+
+- 커서 값(`DBDCursor`: Oracle `SYS_REFCURSOR`·`CURSOR(…)`, PostgreSQL `refcursor`)은 결과 집합·세션에 묶여 결과를 다 읽은 뒤에는 읽을 수 없다.
+  그래서 수신기가 그 행을 읽을 때 커서를 연 같은 세션으로 행을 읽어(`ResultSetCursorView.read`, 처음 200행) 칸 값에 남기고 커서는 전처럼 놓아 준다.
+  열린 커서·결과 집합이 남지 않는다. PostgreSQL은 이때 `MOVE ABSOLUTE 0`, `FETCH FORWARD 201`, 놓아 줄 때 `CLOSE`를 보낸다(모델의 `PostgreRefCursor`).
+- **PostgreSQL 커서는 보일 행보다 한 행 더만 연다.** `FETCH ALL`은 유틸리티 문장이라 서버가 커서의 쿼리를 끝까지 실행해 결과를 모은 뒤에야 첫 행을 돌려주고,
+  드라이버도 모든 행을 메모리에 받는다(200만 행 커서: 4.3–4.7초, 앱 힙 최고 326 MB). 그래서 `ResultSetCursorView`는 `PostgreRefCursor`의
+  `openResultSet(session, maxRows)`를 읽을 행 수 + 1로 부른다(`FETCH FORWARD n`). 한 행 더 읽혔으면 "처음 200행"으로 잘렸다고 쓴다.
+  모든 행을 읽는 `openResultSet(session)`(`DBDCursor`)은 그대로 `FETCH ALL`이다.
+- **실패한 읽기는 사용자의 트랜잭션을 그대로 둔다.** PostgreSQL에서는 실패한 문장이 트랜잭션을 중단시킨다("current transaction is aborted"). 커서 읽기는 앱이
+  정한 것이라 그 실패가 사용자의 저장하지 않은 변경을 잃게 하면 안 된다. 그래서 `refcursor` 읽기마다 앞에 저장점을 만들고, 실패하거나 취소되면 그 저장점까지만
+  롤백한 뒤 저장점을 놓는다. 커밋이나 전체 롤백은 하지 않는다([transactions.md](transactions.md), `DatabaseTransferProducer`와 같은 모양). 읽지 못한 칸은 그 오류를 보인다.
+  저장점을 결과 읽기마다 하나만 두지 않는 까닭: 그 뒤에 열린 커서(결과를 나눠 읽을 때 함수가 연 것)까지 롤백이 닫아, 놓아 줄 때의 `CLOSE`가 트랜잭션을 다시 중단시킨다.
+  Oracle 등 다른 커서는 저장점을 두지 않는다. 실패한 읽기가 트랜잭션을 중단시키지 않고, Oracle의 `SAVEPOINT`는 트랜잭션을 시작해 조회만 한 창의 상태 줄에
+  열린 트랜잭션이 보이게 된다.
+- **취소:** 쿼리 창의 중지는 읽고 있는 커서 문장을 취소한다(실패한 읽기처럼 저장점까지 롤백). 그 뒤의 커서는 읽지 않고 이름만 보인다(전처럼).
+- **비용:** 커서 칸마다 DB 왕복이 는다. PostgreSQL은 저장점·`MOVE`·`FETCH`·저장점 놓기·`CLOSE`로 칸마다 5번(전에는 `CLOSE` 1번), Oracle `CURSOR(…)`는 행을
+  읽는 왕복(시간으로 보아 칸마다 약 1번, 전에는 거의 없음). 그래서 커서 칸 n개의 결과는 PostgreSQL에서 왕복 시간 × 약 5n, Oracle에서 × 약 n만큼 더 걸린다
+  (왕복 60 ms 연결에서 커서 칸 200개: PostgreSQL 59–60초 = 칸마다 약 0.3초(전 13–16초), Oracle 11–12초(전 0.8–2초)). 결과를 읽는 동안 창은 실행 중이고 중지할 수 있다.
+- 값은 칸의 표시 문자열 그대로 그리드에 보이고, 값 패널은 탭으로 나눈 머리글·행(NULL은 `NULL`)과 "4행"·"처음 200행(나머지는 읽지 않음)"을, "값 보기"는 읽기 전용 표 대화상자를 연다.
+  표는 결과 표처럼 Ctrl+C로 복사한다.
+- 읽지 못한 커서(PostgreSQL 자동 커밋 연결: 모델이 거절함)는 그 오류를 보인다. 커서를 읽는 데 실패해도 결과는 그대로 보인다.
+- 트랜잭션: 커서를 읽은 문장은 결과를 낸 문장과 같은 트랜잭션에 든다. 수동 커밋 PostgreSQL에서 함수가 연 커서는 그 트랜잭션 안에서만 산다.
+  앱은 커밋·롤백하지 않는다. 트랜잭션은 다른 조회처럼 열린 채 남고, 상태 줄의 열린 트랜잭션 칸이 서버의 잠금으로 보인다(아래 "확인").
 
 ### hstore, money, bit string, OBJECT 열
 
@@ -143,6 +193,14 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   이진 열(이진 LOB·바이트 열)이 아닌 칸에서는 보이지 않는다(2026-11-16, [context-menus.md](context-menus.md) "결과 그리드"). 외부 편집기는 모든 칸에 해당한다(글자 값도 연다).
 - 값 패널이 읽는 크기(1,000,000바이트)까지 연다. 더 큰 값은 파일 불러오기나 외부 편집기를 안내한다.
 - OK는 바이트를 열의 값 처리기에 준다(파일 불러오기와 같은 길). 읽기 전용 칸은 보기만 한다. Enter는 줄 바꿈이라 OK는 Ctrl+Enter다.
+- **찾기·바꾸기**(Find… 단추, Ctrl+F·Ctrl+H, 2026-12-15): 글 상자 위에 찾기 줄이 열린다. 찾는 값은 16진수 바이트(공백 무시) 또는 UTF-8 글자로 읽고,
+  지금 바이트에서 찾는다(글 상자의 숫자 위치가 아니라 바이트 단위라 줄·공백에 걸린 값도 찾음). 다음·이전(F3, Shift+F3)은 끝에서 처음으로 이어 찾고 그렇다고 쓴다.
+  찾은 바이트는 칠하고 상태에 오프셋(10진수·16진수)을 쓴다. 바꾸기는 찾은 바이트를 바꿀 값으로 갈아 끼워 길이가 달라져도 되고, 모두 바꾸기는 바꾼 수를 쓴다.
+  바꾼 뒤에는 16바이트 줄로 다시 맞춘다. 바이트가 틀린 동안(홀수 숫자 등)은 찾지 않고 먼저 고치라고 쓴다. 읽기 전용 칸은 찾기만 한다. Esc는 찾기 줄을 닫는다.
+  SWT는 찾기·바꾸기 대화상자(`FindReplaceDialog`)였다. Swing은 쿼리 창의 찾기처럼 같은 창 안의 줄로 했다.
+- **오프셋으로 이동**(Go to Offset… 단추, Ctrl+G): 10진수나 `0x` 16진수로 받아 그 바이트로 커서를 옮기고 칠한다. 범위 밖이면 이유와 범위를 알린다.
+- **삽입·덮어쓰기**: Insert 키로 바꾸고 크기 옆에 지금 모드를 쓴다(편집할 수 있을 때). 덮어쓰기에서 16진수 숫자 하나를 치면 커서 뒤의 다음 숫자를 바꾼다(공백·줄 바꿈은 건너뜀,
+  끝이면 붙임). 그 밖의 입력(붙여넣기, 지우기)은 삽입과 같다. SWT 16진수 편집기도 Insert 키로 바꿨다.
 
 ### 외부 편집기
 
@@ -162,9 +220,14 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 
 ## upstream 대비 변경점
 
-- upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다.
+- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳만 바꿨다(아래).
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
-  구조체 편집은 PostgreSQL만, bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
+  구조체 편집은 PostgreSQL·Oracle만(Oracle은 대화상자로만), bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
+- 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
+  (SWT `CursorViewDialog`는 열 때 결과 집합 뷰어로 읽었다).
+- 2026-12-16(앱 변경 414 검토), 모델 두 곳: `JDBCStructValueHandler.bindParameter`의 NULL 바인딩이 형식 이름이 있으면 `setNull(i, Types.STRUCT, 형식 이름)`
+  (upstream은 늘 두 인수라 Oracle 객체 형식 칸을 NULL로 저장하지 못함, `ORA-17068`). `PostgreRefCursor`에 처음 n행만 여는 `openResultSet(session, maxRows)`
+  (`FETCH FORWARD n`, upstream은 `FETCH ALL`로 여는 `openResultSet(session)`뿐이고 그 메서드는 그대로). 그 밖의 모델은 그대로다.
 - 설명 열 대화상자(2026-12-15): 모델은 바꾸지 않았다. SWT의 직접 입력 식 칸과 열 구분자 칸이 없고, 열 순서를 위로·아래로 정하며, 아무 열도 고르지 않은 저장은 받지 않는다.
 
 ## 확인 (2026-11-08)
@@ -243,12 +306,63 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   "더 읽기" 뒤 확인 → 셀이 151이 되고 다시 연 고르기에서 151이 골라져 있다(바꾼 셀은 취소함). "더 읽기" 실패(#606)는 목록·선택을 그대로 두고, 다시 읽으면 선택이 남는다.
 - 회귀 테스트는 실행하지 않았다(요청 없음).
 
+## 확인 (2026-12-15, 앱 변경 414: 커서 보기, Oracle 객체 형식, 16진수 찾기·이동, 이미지 확대)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(단위 테스트 263개 통과), `python tools/rename/gate.py` → `ALL GATES PASSED`.
+- 실행: 빌드한 앱을 시험 작업 공간·설정·`CHROMITE_DATA`로 열고 앱 안의 시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 조작했다. 영어(`-nl en`)와 한국어(`-nl ko`).
+  시험 DB는 PostgreSQL 17과 Oracle 26ai Free(AL32UTF8)의 `chr_414` 스키마이고 끝난 뒤 지웠다.
+- 커서: PostgreSQL 수동 커밋에서 `refcursor` 함수 3개(2·4·6행)와 250행 → 값 패널 "4 rows", 값 보기 표, "First 200 rows (the rest was not read)".
+  자동 커밋 연결은 모델의 거절 글 "Ref cursors are not available in auto-commit mode"를 보인다. Oracle `CURSOR(SELECT …)`(4행), `SYS_REFCURSOR` 함수(3행, 300행 → 200행).
+- PostgreSQL 수동 커밋의 트랜잭션(관찰): 결과를 낸 문장 뒤 트랜잭션 로그에 `MOVE ABSOLUTE 0`, `FETCH`, `CLOSE`가 커서마다 붙는다. `pg_cursors`에는 확인하는 문장 자신의
+  이름 없는 포털 하나뿐이라 커서는 남지 않는다. 트랜잭션은 열린 채 남는다(`xact_start < query_start`, 앱은 커밋·롤백하지 않음). 테이블을 읽는 커서는 상태 줄에
+  "Open transaction (4 statements)"로 보이고, 테이블을 읽지 않는 커서(`generate_series`)는 잠금이 없어 다른 잠금 없는 조회처럼 상태 줄에 보이지 않는다. 사용자가 실행한 ROLLBACK 뒤 문장 0개.
+- Oracle 객체 형식(수동 커밋): 칸의 글자 편집은 "Object type values are changed in the value editor (Shift+Enter), not as text"로 거절, F2가 구조체 대화상자를 엶,
+  CITY `Seoul` → `Incheon` → 그리드에 바뀐 값과 "1 pending change" → Save → `UPDATE CHR_414.PEOPLE x SET x.ADDR=… WHERE x.ID=1`(열린 트랜잭션, "changes") → 다른 연결은 아직 `Seoul` →
+  사용자 COMMIT → 다른 연결에서 `Incheon`. 원래 값으로 되돌렸다. NULL 객체의 대화상자에서 그대로 OK → 모든 속성 NULL 거절 글. 키 없는 결과의 값 보기는 읽기 전용 속성 표와
+  결과의 이유 "read-only: no unique key"(PostgreSQL 복합 형식도 같음). 저장하지 못하는 구조체 형식의 이유 글은 그런 열을 가진 시험 DB가 없어 화면으로 보지 않았다.
+- 16진수(PostgreSQL bytea 296바이트): 글자 `chr414` 찾기 → 오프셋 6, 다음 33, 다음은 처음부터 이어 6. `zzz` → "Not found". 16진수 `FE FF` 이전 찾기 → 294(끝에서 이어 찾음),
+  `GG` → 16진수 아님. 바꾸기 `CHROMITE-414`(296 → 302바이트), 모두 바꾸기(→ 308), `CHR`로 모두 바꾸기(2개, 296 → 290) → OK → 칸에 "1 pending change" → 취소.
+  오프셋 `0x40` → 64번째 바이트, `99999` → 범위 글. 덮어쓰기에서 `A` → 첫 숫자만 바뀜(크기 그대로), 삽입에서 `B` → 숫자가 늘어 홀수 숫자 오류(OK 꺼짐).
+- 이미지: PNG 320×200은 패널에 맞춰 51%, 확대 61%·73%, 실제 크기 100%, 축소 83%, 맞추기 51%, Ctrl+휠 위·아래. JPEG 3200×2400(231 KB)은 4%로 맞춰지고 실제 크기는 가운데가 보이게
+  스크롤(크기 3216×2416), 축소·확대·Ctrl+=. 이미지가 아닌 칸으로 가면 확대 단추가 숨고 줄 바꿈 확인란이 돌아옴.
+- 확인하지 못한 것: 실제 키보드·마우스 입력(OS 입력 없이 Swing 동작과 사건으로 확인), 다른 DB의 커서·구조체, 다크가 아닌 테마, macOS. 화면 판독은 영어·한국어 캡처로.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 편집(구조체 열), 값 패널(이미지·커서), 결과 수신(커서·구조체 칸 값), 16진수 편집.
+
+## 확인 (2026-12-16, 앱 변경 414 검토: 커서 읽기의 비용과 트랜잭션, Oracle 객체 NULL 저장, 값 패널 제목)
+
+- 빌드: 위와 같음 → `BUILD SUCCESS`(단위 테스트 263개 통과), 이름 게이트 통과. 같은 방법으로 실행(영어·한국어), 시험 DB는 PostgreSQL 17과 Oracle 26ai Free의
+  `chr_414` 스키마(끝난 뒤 지움). DB 왕복은 터널로 60 ms(`select 1` 20번 평균). 비교는 같은 쿼리를 이 변경 전 기본 브랜치로 빌드한 앱에서 실행한 값이다.
+  시간은 실행부터 창이 다시 쉴 때까지(재는 쪽이 0.7초 기다린 뒤부터 살피므로 0.7초가 가장 짧은 값), 힙은 실행 중 10 ms마다 잰 최고값이다.
+- 큰 커서(PostgreSQL `refcursor`, `generate_series` 200만 행, 수동 커밋): 전 0.7초·56–59 MB, `FETCH ALL`로 읽을 때 4.3–4.7초·326 MB,
+  `FETCH FORWARD 201`로 읽는 지금 0.95–0.96초·61–72 MB(세 번, 더한 0.25초는 왕복 약 4번). 값 패널 "First 200 rows (the rest was not read)".
+  250행 → "First 200 rows (the rest was not read)", 200행 → "200 rows", 4행 → "4 rows"(모두 보임). 모델의 `openResultSet(session)`으로 같은 커서를
+  끝까지 읽으면 200만 행 모두(4.0초), 250행도 모두. Oracle `SYS_REFCURSOR`(200만 행): 전 0.8초·88 MB, 뒤 0.7초·84 MB.
+- 취소: PostgreSQL에서 저장하지 않은 `UPDATE`를 둔 채 커서 칸 200개 쿼리를 실행하고 3.0초에 중지 → 3.7초에 창이 돌아옴("Query was canceled"), 읽은 10행만 보임.
+  같은 창에서 `UPDATE`한 값이 보이고 다른 연결은 옛 값, 세션은 `idle in transaction`(중단 아님), 상태 줄은 열린 트랜잭션(changes). Oracle도 같음(0.3초에 중지 → 1.0초).
+- 커서 칸 200개(왕복 60–61 ms): PostgreSQL 함수가 행마다 연 `refcursor` 58.8–59.5초(칸마다 약 0.3초 = 왕복 약 5번, 전 12.8–16.3초),
+  Oracle `CURSOR(SELECT …)` 11.2–11.8초(칸마다 왕복 약 1번, 전 0.8–2.0초).
+- 실패한 읽기(수동 커밋, 저장하지 않은 `UPDATE`를 둔 채 `select 1/(n-3) …`의 커서): 칸에 "SQL Error [22012]: ERROR: division by zero", 같은 창에서 바뀐 값이 보이고
+  다른 연결은 옛 값, 세션은 `idle in transaction`, 상태 줄은 열린 트랜잭션(changes). 사용자의 ROLLBACK 뒤 원래 값. 저장점 없이 같은 문장을 보내면
+  다음 문장이 "current transaction is aborted"로 실패한다(드라이버로 직접 확인). Oracle은 `ORA-01476`을 칸에 보이고 트랜잭션은 그대로(저장점 없음).
+  Oracle에서 커서를 읽은 조회 뒤 상태 줄은 "-"(열린 트랜잭션 없음).
+- Oracle 객체 NULL 저장(수동 커밋): Set NULL → "1 pending change" → Save → "1 updated", 다른 연결은 아직 옛 값 → 사용자 COMMIT → 다른 연결에서 NULL.
+  "값 전체가 NULL" → OK → Save도 같음. 새 행에 ID·이름을 넣고 객체 칸을 Set NULL → "1 inserted" → COMMIT 뒤 `addr IS NULL`. 객체 칸을 그대로 둔 새 행은
+  저장이 `ORA-17059`로 실패하고 변경은 그리드에 남음(아래 "남긴 것"). 되돌려 놓았다.
+- 값 패널 제목: 이미지 칸을 고른 좁은 패널(논리 폭 246 px)에서 제목이 "i…"로 줄고 도구 설명이 전체 글 "image_with_a_long_column_name  bytea"(영어·한국어).
+  더 좁으면(약 240 px 아래) 확대 단추와 보기 형식 상자가 머리 줄을 다 차지해 제목 칸이 없다.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 커서 칸이 있는 결과 읽기(PostgreSQL·Oracle), 구조체 NULL 저장(일반 구조체 처리기를 쓰는 DB),
+  PostgreSQL 커서 열기(커서의 `openResultSet`을 부르는 곳은 지금 `ResultSetCursorView`뿐), 값 패널 머리 줄.
+
 ## 남긴 것
 
-- 커서(REFCURSOR) 값 보기(SWT `CursorViewDialog`): 이번 범위(#154가 남긴 목록)에 없다.
-- 일반 JDBC 구조체(Oracle 객체 형식 등) 편집: 모델 처리기가 바꾼 속성을 바인딩하지 않는다(위 "구조체는 PostgreSQL만").
+- 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
+  커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
+- 새 행의 Oracle 객체 칸: 모델이 NULL 구조체를 자리표시 구조체로 만들어(`JDBCStructValueHandler.getValueFromObject`, `createNewValueObject`) 그대로 저장하면
+  `ORA-17059`. 그 칸에 Set NULL을 하면 된다. 같은 까닭으로 NULL 객체가 그리드에 NULL 대신 `[null, null]`처럼 보인다. 고치려면 모델의 NULL 구조체 표현을 바꿔야 한다.
+- 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
+- 다른 DB의 일반 JDBC 구조체 편집(이 길을 확인하지 않음, 값 보기만).
 - 안에 든 배열·구조체(다차원 배열, 구조체 안의 배열)의 대화상자 편집. 셀 글자로는 고칠 수 있다.
-- SWT 16진수 편집기의 찾기·바꾸기, 삽입·덮어쓰기 모드.
+- 커서의 200행 넘는 행(읽지 않음), 커서 안의 커서·LOB 내용(표시 문자열로만).
 - 설명 열의 직접 입력 식과 열 구분자(위 "설명 열"의 SWT와 다른 점).
 
 ## 변경 이력
@@ -266,3 +380,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   같이 고침(결함 413, `chromite/picker-error-text-hidden`).
 - 2026-12-16 참조 값 고르기에서 "더 읽기"가 고른 행을 지워 확인이 꺼지던 것: 붙인 행만 표에 알리고, 찾기·설명 열 저장의 새 목록은 고른 값이 있으면 그 값을
   다시 고름("참조 값 고르기"의 "고른 값 유지", 결함 421, `chromite/picker-load-more-keeps-selection`).
+- 2026-12-15 커서 보기, Oracle 객체 형식 편집(대화상자로만), 값 보기(읽기 전용 구조체·커서), 16진수 찾기·바꾸기·오프셋으로 이동·삽입/덮어쓰기
+  (앱 변경 414, P11, SWT 대조 B-R14·B-O4, `chromite/port-value-viewers-leftovers`). 이미지 확대는 [swing-result-viewer.md](swing-result-viewer.md) "값 패널".
+- 2026-12-16 앱 변경 414 검토: PostgreSQL 커서는 보일 행보다 한 행 더만 엶(`PostgreRefCursor.openResultSet(session, maxRows)`, `FETCH FORWARD n`), `refcursor` 읽기 앞 저장점(실패·취소한 읽기가 사용자의 트랜잭션을
+  중단시키지 않게), 취소 뒤 남은 커서는 읽지 않음, Oracle 객체 칸의 NULL 저장(`JDBCStructValueHandler`의 형식 이름 있는 `setNull`), 값 패널 제목의 도구 설명,
+  가져온 행 내보내기는 커서 칸을 그 글자로. 비용·한계는 "커서 보기"와 "확인 (2026-12-16 …)".

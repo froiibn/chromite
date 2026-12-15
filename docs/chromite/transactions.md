@@ -35,6 +35,7 @@
 | 끊긴 세션(확인, 그 세션만 다시 열기, 버리기) | `com.seizia.chromite.model`, `ui.swing` | `TransactionRecoveryGuard`(`isSessionLost`, `reopenLostSession`, `discardLostTransaction`), `ExitTransactionCheck`(`findLost`, `confirmDiscard`), `ConnectionMessages`(`lost_txn_*`) |
 | 데이터 전송 원본의 트랜잭션(291) | `com.seizia.chromite.data.transfer`, `model` | `DatabaseTransferProducer.transferData`(읽기 앞 저장점, `rollbackOwnStatements`), `QMUtils.isNothingToLose`, `QMTransactionTracker.handleTransactionRollback`(저장점 롤백 뒤 묻지 않음) |
 | 실행 계획의 트랜잭션(298, 312) | `com.seizia.chromite.ext.postgresql`, `ext.hana`, `ext.exasol` | `PostgreExecutionPlan.explain`(EXPLAIN 앞 저장점, 계획기의 트랜잭션일 때만 통째 롤백), `HANAPlanAnalyser.explain`·`ExasolPlanAnalyser.explain`(수동 커밋에서 잃을 것이 있을 수 있으면 문장을 보내기 전에 거절) |
+| 결과 표의 커서 읽기(414) | `com.seizia.chromite.ui.swing` | `ResultSetCursorView.read`(PostgreSQL `refcursor` 읽기마다 앞에 저장점, 실패·취소 뒤 그 저장점까지만 롤백하고 놓음. 커밋·전체 롤백 없음) |
 | SQL Server 백업·복원의 트랜잭션(299) | `com.seizia.chromite.model.admin`, `ui.swing` | `SQLServerBackupRestore.execute`(잃을 것이 있으면 자동 커밋을 켜지 않고 거절), `SqlServerBackupDialog`·`SqlServerRestoreDialog.confirmRun`(`ExitTransactionCheck.confirmObjectChange`) |
 | 데이터 전송 대상 DDL의 트랜잭션(301) | `com.seizia.chromite.data.transfer` | `DatabaseTransferConsumer.createTargetDatabaseObjects`(DDL 문맥 고르기), `isLoadInNewConnection`, `hasOpenTransaction`, `endOpenTransaction`(기존 질문을 DDL 전에도) |
 | 커밋 방식 전환(B-S18) | `com.seizia.chromite.ui.swing` | `CommitModeSwitch`(질문과 전환), `SqlEditorPanel`(`getAutoCommit`, `canSwitchCommitMode`, `switchCommitMode`, `isSharedSession`), `MainFrame`(`commitModeAction`), `SqlEditorToolBar`(`setCommitMode`), `LifecycleMessages`(`commit_mode_*`) |
@@ -2340,3 +2341,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   세션만 바꿈), "커밋·롤백 뒤 알림"(`transaction.show.notifications`), "문장 시간 제한"(`statement.timeout`, Swing 실행 처리기가 읽음) 추가.
   PostgreSQL·SQL Server·MariaDB·Oracle에서 한국어·영어로 확인. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Query > Auto-Commit의 질문과 전환,
   Query > Commit / Roll Back과 상태 줄·유휴 알림·열린 트랜잭션 목록의 커밋·롤백, 쿼리 창 실행의 문장 실행)
+- 2026-12-16 결과 표의 커서 읽기(앱 변경 414): 결과를 읽을 때 PostgreSQL `refcursor`의 행을 읽는 `MOVE`·`FETCH`가 실패하거나 취소돼도 사용자의
+  트랜잭션이 중단되지 않게, 읽기마다 앞에 저장점을 두고 그 저장점까지만 롤백한다([swing-value-editors.md](swing-value-editors.md) "커서 보기")

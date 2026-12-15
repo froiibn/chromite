@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 결과 값 편집기 나머지 (docs/chromite/swing-value-editors.md)
+ * - 2026-12-15 16진수 찾기·바꾸기·오프셋 이동·삽입/덮어쓰기, Oracle 객체 형식 편집, 값 보기(구조체·커서) (앱 변경 414 P11)
  */
 public class ValueEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ValueEditMessages"; //$NON-NLS-1$
@@ -62,6 +63,17 @@ public class ValueEditMessages extends NLS {
     public static String valueedit_cant_edit;
     public static String valueedit_no_element_type;
     public static String valueedit_hint_text;
+    public static String valueedit_struct_type_unknown;
+    public static String valueedit_struct_all_null;
+    public static String valueedit_struct_dialog_only;
+
+    // View Value: structures and cursors not edited (ResultSetValueDialogs, ResultSetCursorView, ResultSetViewerPanel)
+    public static String valueedit_view_value;
+    public static String valueedit_struct_view_title;
+    public static String valueedit_view_struct_not_written;
+    public static String valueedit_cursor_title;
+    public static String valueedit_cursor_rows;
+    public static String valueedit_cursor_rows_more;
 
     // Referenced value picker (ResultSetReferencePicker)
     public static String valueedit_ref_title;
@@ -86,6 +98,25 @@ public class ValueEditMessages extends NLS {
     public static String valueedit_hex_format;
     public static String valueedit_hex_read_only;
     public static String valueedit_hex_read_title;
+    public static String valueedit_hex_insert;
+    public static String valueedit_hex_overwrite;
+    public static String valueedit_hex_mode_tip;
+    public static String valueedit_hex_find;
+    public static String valueedit_hex_find_tip;
+    public static String valueedit_hex_find_what;
+    public static String valueedit_hex_replace_with;
+    public static String valueedit_hex_find_hex;
+    public static String valueedit_hex_find_text;
+    public static String valueedit_hex_find_mode_tip;
+    public static String valueedit_hex_find_not_hex;
+    public static String valueedit_hex_fix_first;
+    public static String valueedit_hex_found;
+    public static String valueedit_hex_not_found;
+    public static String valueedit_hex_goto;
+    public static String valueedit_hex_goto_tip;
+    public static String valueedit_hex_goto_title;
+    public static String valueedit_hex_goto_prompt;
+    public static String valueedit_hex_goto_invalid;
 
     // External editor (ResultSetExternalEditor)
     public static String valueedit_external_menu;

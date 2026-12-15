@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 39 | 20 | 9 | 20 | 3 | **91** |
-| 일부 | 4 | 5 | 3 | 2 | 4 | **18** |
+| 있음 | 39 | 21 | 9 | 20 | 5 | **94** |
+| 일부 | 4 | 4 | 3 | 2 | 2 | **15** |
 | 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -125,7 +125,7 @@
 | R11 | 정렬(서버·표 안) | `toggleOrder`, `OrderingStrategy` | 있음 | `ResultSetViewerPanel`, swing-result-viewer.md "정렬과 필터" | 중간 | 2026-11-08 SWT와 다름: 서버 정렬이 쿼리의 ORDER BY를 바꾸고(SWT는 뒤에 덧붙임) 상태 줄에 정렬 요약·쿼리 순서로 되돌리기([swing-grid-column-filters.md](../swing-grid-column-filters.md) "정렬과 쿼리의 ORDER BY") |
 | R12 | 페이지·더 읽기·모두 읽기, 최대 행 수 | `fetch.page`, `fetch.all`, `PrefPageResultSetMain` | 있음 | `ResultSetViewerPanel`, Options "Maximum rows" | 중간 | 조사 당시: JDBC fetch size 설정 없음. 2026-11-07 Options &gt; Query Results의 가져오기 크기(`ResultSetOptionsPage.java`:61) |
 | R13 | 전체 행 수 세기 | `resultset.count` | 있음 (2026-11-08) | 상태 줄·Navigate "행 수 세기", 모델 `SQLQueryDataContainer.countData` 고침(늘 -1이었음), [swing-grid-navigation.md](../swing-grid-navigation.md) "전체 행 수". 조사 당시: 없음 | 낮음 | 다시 읽을 수 있는 결과만 |
-| R14 | 형식별 값 편집기(날짜 선택, 불리언 확인란, 참조 값 고르기, 배열·구조체, 커서, LOB 파일 불러오기·저장, 외부 편집기, UUID 만들기) | `data/editors/*`, `data/managers/*`, `openWith`, `cell.save`, `generate.uuid` | 일부 | 2026-11-08 날짜·시각 선택기, 불리언·ENUM 목록, LOB 파일 불러오기·저장, LOB 값 패널 편집([swing-grid-editing.md](../swing-grid-editing.md)). 2026-11-08 참조 값 고르기(`ResultSetReferencePicker`), 배열·구조체(PostgreSQL)·hstore·SET 대화상자(`ResultSetValueDialogs`), 16진수 편집, 외부 편집기(저장하면 셀에 넣음), UUID 만들기([swing-value-editors.md](../swing-value-editors.md)) | 낮음 | 커서 보기, 일반 JDBC 구조체(Oracle 객체 형식) 편집은 남음 |
+| R14 | 형식별 값 편집기(날짜 선택, 불리언 확인란, 참조 값 고르기, 배열·구조체, 커서, LOB 파일 불러오기·저장, 외부 편집기, UUID 만들기) | `data/editors/*`, `data/managers/*`, `openWith`, `cell.save`, `generate.uuid` | 있음 (2026-12-15, 앱 변경 414). 조사 당시: 일부 | 2026-11-08 날짜·시각 선택기, 불리언·ENUM 목록, LOB 파일 불러오기·저장, LOB 값 패널 편집([swing-grid-editing.md](../swing-grid-editing.md)). 2026-11-08 참조 값 고르기(`ResultSetReferencePicker`), 배열·구조체(PostgreSQL)·hstore·SET 대화상자(`ResultSetValueDialogs`), 16진수 편집, 외부 편집기(저장하면 셀에 넣음), UUID 만들기([swing-value-editors.md](../swing-value-editors.md)). 2026-12-15 커서 보기(`ResultSetCursorView`, 값 패널·"값 보기"), Oracle 객체 형식 편집(구조체 대화상자로만, 저장은 그리드의 보류 변경으로, NULL 저장 포함), 편집하지 않는 구조체의 값 보기(swing-value-editors.md "커서 보기", "값 보기") | 낮음 | 다른 DB의 일반 JDBC 구조체는 값 보기만 |
 | R15 | 이진 표시 형식, 데이터 형식 설정 화면 | `BinaryFormatAction`, `PrefPageDataFormat` | **있음** (2026-11-08 다시 확인: 이진 값 표시 형식·길이는 Options &gt; Query Results와 연결별 값(`ResultSetOptionsPage.java`:64, 144), 형식 프로필·숫자·과학적 표기는 Options &gt; Data Formats(`DataFormatOptionsPage`), [swing-options.md](../swing-options.md)). 조사 당시: 일부 | Options "Show date/time values in the database format" 하나 | 낮음 | 결과 표 안에서 이진 형식을 바로 바꾸는 단추는 없음(설정 화면에서 바꿈) |
 | R16 | 고급 복사(설정 대화상자, JSON·XML·HTML·SQL INSERT 등 처리기별 복사), 특수 붙여넣기 | `ResultSetHandlerCopySpecial`, `CopyAs`, `PasteSpecial` | 있음 (2026-11-08) | `ResultSetCopyFormats`(CSV·TSV·Markdown·SQL IN·JSON·XML·HTML·SQL INSERT, 고급 복사), `ResultSetPaste`(여러 칸 붙여넣기, 특수 붙여넣기), [swing-grid-editing.md](../swing-grid-editing.md) | 중간 | 복사 형식은 데이터 전송 처리기가 아니라 표의 값으로 만듦 |
 | R17 | 그리드에서 내보내기 | `resultset.export` | 있음 | `ResultSetExport`(CSV·XLSX), `DataExportWizard`(Export Data…) | 중간 | |
@@ -196,8 +196,8 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 | O1 | 세션 관리자 | `ui.editors.session` `SessionManagerViewer` | 일부 | `SessionManagerPanel`, swing-admin-tools.md "Activity Monitor — Processes" | 중간 | SQL Server·MySQL/MariaDB·PostgreSQL·Oracle만. SWT는 세션 관리자가 있는 다른 DB도 지원. 2026-11-08 다시 확인: Altibase, 세션 관리자 어댑터가 있는 DB(DB2·Exasol·YashanDB 등)는 "그 밖" 분기로 나옴(`ServerAdminProfile`, D-A1). 2026-12-15 다시 확인: 그 분기는 목록과 어댑터의 끝내기만 둔다(`ServerAdminProfile.java`:274-281, model.admin). SWT Exasol 편집기의 "문장 끝내기"(`ExasolServerSessionEditor`), YashanDB 편집기의 백그라운드·비활성 세션 거르기(`YashanDBSessionEditor`)는 없음. 결정 2026-12-15(D61): 열어 둠(Exasol·YashanDB는 시험 서버가 생길 때) |
 | O2 | 잠금 관리자(그래프) | `ui.editors.locks` `LockGraphicalView`, `LockManagerViewer` | 일부 | `LockManagerPanel`(트리·표, 4개 DB, 2026-11-08 Altibase를 더해 5개) | 중간 | 그래프 보기 없음. Exasol 잠금 편집기(SWT `ExasolLockEditor`)도 없음(`ServerAdminProfile.java`:274-281은 잠금 관리자를 두지 않음). 결정 2026-12-15(D60): 보류(그래프). 결정 2026-12-15(D61): 열어 둠(Exasol 잠금은 시험 서버가 생길 때) |
 | O3 | 개체 권한(ACL) 편집기 | `ui.editors.acl` `ObjectACLEditor` | **있음** (2026-11-08 Oracle 객체 권한 `OracleSecurityDialect`, [swing-security.md](../swing-security.md) "Oracle", 2026-12-15 다시 셈에서 반영). 조사 당시: 일부 | `ObjectPermissionsDialog`(SQL Server·PostgreSQL·MySQL·Oracle, `SecurityDialect.forObject` `SecurityDialect.java`:149-166, `SecurityCommands.openObjectPermissions`) | 낮음 | CE에서 `ObjectACLEditor`를 쓰는 확장은 없었음(`plugin.xml` 비어 있음). Oracle 패키지·형식·열 권한은 2026-12-15(앱 변경 362, `OracleSecurityDialect`, swing-security.md "Oracle"). MySQL/MariaDB·SQL Server 열 단위 권한은 없음 |
-| O4 | HEX 편집기 | `ui.editors.hex` `BinaryEditor`, `HexEditControl` | 일부 | 값 패널 Hex 보기(256 KiB, 읽기 전용). 2026-11-08 결과 오른쪽 클릭 "16진수로 편집"(`ResultSetHexEditor`, [swing-value-editors.md](../swing-value-editors.md) "16진수 편집") | 낮음 | 조사 당시: 편집·찾기·이동 없음(swt-removal.md:119). 남은 것: 찾기·바꾸기, 삽입·덮어쓰기 모드(swing-value-editors.md:161), 오프셋으로 이동 |
-| O5 | 이미지 편집기 | `ui.editors.image` `ImageViewer` | 일부 | 값 패널 Image 보기 | 낮음 | 조사 당시: 확대·저장·불러오기 없음. 2026-11-08 LOB 파일 불러오기·저장(`ResultSetLobFiles`, B-R14). 확대는 없음(맞춰 줄이기만) |
+| O4 | HEX 편집기 | `ui.editors.hex` `BinaryEditor`, `HexEditControl` | 있음 (2026-12-15, 앱 변경 414). 조사 당시: 일부 | 값 패널 Hex 보기(256 KiB, 읽기 전용). 2026-11-08 결과 오른쪽 클릭 "16진수로 편집"(`ResultSetHexEditor`, [swing-value-editors.md](../swing-value-editors.md) "16진수 편집"). 2026-12-15 찾기·바꾸기(16진수 바이트·UTF-8 글자, 창 안의 줄), 오프셋으로 이동, Insert 키로 삽입·덮어쓰기 | 낮음 | 조사 당시: 편집·찾기·이동 없음(swt-removal.md:119). SWT의 찾기 대화상자 대신 창 안의 줄 |
+| O5 | 이미지 편집기 | `ui.editors.image` `ImageViewer` | 있음 (2026-12-15, 앱 변경 414). 조사 당시: 일부 | 값 패널 Image 보기. 2026-12-15 확대·축소·실제 크기·맞추기, Ctrl+휠·Ctrl+= / Ctrl+- / Ctrl+0([swing-result-viewer.md](../swing-result-viewer.md) "값 패널") | 낮음 | 조사 당시: 확대·저장·불러오기 없음. 2026-11-08 LOB 파일 불러오기·저장(`ResultSetLobFiles`, B-R14). SWT의 회전 단추는 동작이 비어 있었다 |
 | O6 | JSON 편집기 | `ui.editors.json` `JSONTextEditor`, `JSONPanelEditor` | 있음 (2026-11-08) | 값 패널 JSON 편집(정리, 검사, JSON 열은 잘못된 글자를 넣지 않음), [swing-grid-editing.md](../swing-grid-editing.md) | 낮음 | |
 | O7 | XML 편집기 | `ui.editors.xml` `XMLEditor`, `XMLPanelEditor` | 있음 (2026-11-08) | 값 패널 XML 편집(정리, 검사, XXE 차단), [swing-grid-editing.md](../swing-grid-editing.md) | 낮음 | |
 
@@ -267,3 +267,5 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
   요약 수를 행 상태로 다시 셈(수정함은 있음): SQL 편집기 있음 38 → 39, 일부 5 → 4(합계 있음 91, 일부 18).
 - 2026-12-15 S45 비고: Options &gt; Editor &gt; Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백). S31 비고: 접기 켜기·끄기. S35 비고: 같은 단어 강조가 대소문자를 가리지 않음. S29 비고: 테이블·열 이름 변수. S37 비고: 소스 코드로 복사 옵션. S41 비고: 생성 옵션. S3 비고: 결과 탭 이름 바꾸기. R27 비고: 포함한 파일 안의 오류 위치로 가기(앱 변경 412, P09, `chromite/port-editor-small-tools`).
   S45는 스크립트 자원 설정(D36 보류)이, S3는 결과 탭 떼기(P44)가 남아 일부 그대로. 요약 수를 행 상태로 다시 셈: 변화 없음.
+- 2026-12-15 R14·O4·O5 일부 → 있음: 커서 보기, Oracle 객체 형식 편집, 값 보기, 16진수 찾기·바꾸기·오프셋으로 이동·삽입/덮어쓰기, 이미지 확대(앱 변경 414, P11, `chromite/port-value-viewers-leftovers`).
+  요약 수를 행 상태로 다시 셈: 결과 뷰어 있음 20 → 21, 일부 5 → 4, 그 밖의 편집기 있음 3 → 5, 일부 4 → 2(합계 있음 94, 일부 15).

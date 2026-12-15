@@ -89,6 +89,7 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  * - 2026-12-15 {@code editor_outline_scalar_subquery}: Outline의 문장 안 구조에서 값 자리의 하위 쿼리 노드(앱 변경 410,
  *   docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-15 값 패널 이미지 확대 단추의 도구 설명 {@code editor_value_zoom_*} (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -525,6 +526,10 @@ public class EditorMessages extends NLS {
     public static String editor_value_not_applied;
     public static String editor_value_released;
     public static String editor_value_cant_read_content;
+    public static String editor_value_zoom_in;
+    public static String editor_value_zoom_out;
+    public static String editor_value_zoom_fit;
+    public static String editor_value_zoom_actual;
 
     // Record view (ResultSetRecordView)
     public static String editor_record_previous;

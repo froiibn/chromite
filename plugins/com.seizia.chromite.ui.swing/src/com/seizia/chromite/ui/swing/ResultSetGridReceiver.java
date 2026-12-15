@@ -30,6 +30,7 @@ import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
+import com.seizia.chromite.model.data.DBDCursor;
 import com.seizia.chromite.model.data.DBDDataReceiver;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValue;
@@ -82,6 +83,8 @@ import java.util.function.UnaryOperator;
  * LOB({@link DBDContent})는 {@link ResultSetCellContent}로 바꿔 넘기고, 메모리에 없는 LOB는 패널이 나중에 읽도록 값 객체를 놓아 주지 않는다.
  * 모델이 로컬 임시 파일에 읽어 둔 LOB는 표시 문자열("[CLOB]") 대신 그 앞부분을 칸 글자로 쓴다({@link ResultSetCellContent#readPreview}).
  * 공간 값({@link DBGeometry}, {@code data.gis})은 결과 공간 보기가 그리도록 칸 값에 그대로 남긴다(DB 자원을 잡지 않는 값). 열은 지금처럼 편집하지 않는다.
+ * 커서 값({@code DBDCursor})은 결과 집합·세션에 묶여 나중에 읽을 수 없으므로 그 행을 읽을 때 같은 세션으로 커서의 행을 읽어 칸 값에 남기고
+ * ({@link ResultSetCursorView#read}) 커서는 전처럼 놓아 준다(PostgreSQL은 이때 {@code CLOSE}). 열린 커서·결과 집합이 남지 않는다.
  * 다음 페이지를 읽을 때는 첫 결과의 열 바인딩을 그대로 쓰는 수신기({@link #forNextSegment})를 만든다(SWT {@code ResultSetDataReceiver}의
  * {@code nextSegmentRead}처럼 열 정보를 다시 만들지 않는다). 이 수신기는 테이블 메타데이터에 다시 묶지 않고 편집 모델도 만들지 않는다
  * (첫 결과의 편집 모델에 행을 붙이는 일은 {@link ResultSetViewerPanel}이 한다).
@@ -119,6 +122,9 @@ import java.util.function.UnaryOperator;
  *   파서가 읽지 못해 모든 결과가 읽기 전용). SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과
  *   키에 묶여 편집이 그 테이블에 쓰였다 (앱 변경 408,
  *   docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
+ * - 2026-12-15 커서 값({@code DBDCursor})의 행을 표가 그 행을 읽을 때 같은 세션으로 읽어 칸 값에 남기고({@link ResultSetCursorView#read})
+ *   전처럼 놓아 줌. 구조체 값도 칸 값에 남김(읽기 전용 결과의 값 보기) (앱 변경 414 P11, docs/chromite/swing-value-editors.md "커서 보기")
+ * - 2026-12-16 취소한 뒤에는 남은 커서를 읽지 않음(이름만, 전처럼) (앱 변경 414 검토)
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -260,9 +266,18 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
                     : binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI);
                 if (isComplexValue(value)) {
                     // Arrays and composites hold their elements as plain values once fetched: kept for the edit model
-                    // (array and structure editors), not released
+                    // (array and structure editors), not released. Composites also for View Value of a read-only result
                     raw[i] = value;
+                    if (value instanceof DBDComposite) {
+                        cells[i] = value;
+                    }
                     keepValue = true;
+                } else if (value instanceof DBDCursor cursor && !isNull && !session.getProgressMonitor().isCanceled()) {
+                    // A cursor lives in this result set and session (a PostgreSQL refcursor in its transaction): its rows
+                    // are read now through the session that returned it, then it is released as before. After a cancel
+                    // the rest are not read: they keep their name only, as other values (below)
+                    unreadableColumns[i] = true;
+                    cells[i] = ResultSetCursorView.read(session, cursor, String.valueOf(row[i]), maxRows);
                 } else if (value instanceof DBDValue) {
                     // Released below unless the value panel reads it later; the grid has its display string only
                     unreadableColumns[i] = true;

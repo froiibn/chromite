@@ -16,8 +16,10 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.postgresql.model.data.PostgreStructValueHandler;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -26,6 +28,7 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDResultSetModel;
@@ -41,6 +44,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.data.ResultSetHintContext;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
@@ -80,8 +84,10 @@ import java.util.Objects;
  *     <li>칸 안 편집은 글자(또는 불리언·ENUM 콤보, 날짜 선택)로 하므로 문자열·숫자·불리언·날짜 열과, SWT {@code StringValueManager}처럼
  *     글자로 고치는 {@code OBJECT} 열(PostgreSQL uuid·inet 등: 값 처리기가 글자로 값을 만듦)을 칸에서 편집한다({@link #isInlineEditable}).
  *     배열·구조체({@code ARRAY}·{@code STRUCT})는 수신기가 남긴 값 객체로 편집한다(글자는 값 처리기의 형식, 대화상자는
- *     {@link ResultSetValueDialogs}). 구조체는 PostgreSQL 복합 형식만이다: 일반 JDBC 구조체 처리기는 읽어 온 구조체를 그대로 바인딩해
- *     바꾼 속성이 저장되지 않는다. 그 밖의 값 객체({@code DBDValue})로 오는 열과 값을 읽지 못한 열은 읽기 전용이다.</li>
+ *     {@link ResultSetValueDialogs}). 구조체는 PostgreSQL 복합 형식과 Oracle 객체 형식이다. 일반 JDBC 구조체 처리기는 읽어 온 구조체를 그대로
+ *     바인딩해 바꾼 속성이 저장되지 않으므로, Oracle 객체 형식은 대화상자가 속성 값으로 새 구조체를 만들고 칸 글자로는 고치지 않는다
+ *     ({@link #isDialogOnlyColumn}: 칸 편집기·붙여넣기·값 패널 글자는 막고, 편집하면 대화상자를 연다). 다른 일반 JDBC 구조체는 읽기 전용이다.
+ *     그 밖의 값 객체({@code DBDValue})로 오는 열과 값을 읽지 못한 열은 읽기 전용이다.</li>
  *     <li>MySQL/MariaDB {@code SET} 열은 허용 값 여러 개를 확인란으로 고른다({@link #isMultiValueColumn}). ENUM 콤보와 같은 값 목록을 쓴다.</li>
  *     <li>LOB·이진 열(자료형 {@code CONTENT}: JSON, XML, CLOB, BLOB, {@code BINARY}: bytea 등, 그리고 드라이버가 LOB 값으로 준 문자열 열:
  *     MariaDB {@code LONGTEXT}·{@code JSON})은 값 전체를 바꾸는 방식으로만 편집한다(값 패널의 JSON·XML·글자 편집기, 파일에서 불러오기).
@@ -104,6 +110,7 @@ import java.util.Objects;
  *   ({@link #isWholeValueColumn}, {@link #isTextContentColumn(DBDAttributeBinding)}, {@link #isFeatureSupported})을 패키지에 엶
  *   (앱 변경 #137, docs/chromite/context-menus.md "결과 그리드")
  * - 2026-12-15 열을 고칠 수 있는지를 메타데이터 패널에 엶({@link #isColumnEditable}, 앱 변경 401, docs/chromite/swing-grid-navigation.md "메타데이터 패널")
+ * - 2026-12-15 Oracle 객체 형식 열을 값 대화상자로만 편집({@link #isDialogOnlyColumn}, 앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -227,6 +234,10 @@ final class ResultSetEditModel implements DBDResultSetModel {
     private final boolean[] editableColumns;
     private final boolean[] contentColumns;
     /**
+     * Editable columns that take a value of their dialog only, not text ({@link #isDialogOnlyColumn}).
+     */
+    private final boolean[] dialogOnlyColumns;
+    /**
      * Columns whose fetched values the rows don't hold (value objects such as LOBs, released by the receiver, or read
      * errors).
      */
@@ -271,6 +282,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
         this.singleSource = DBExecUtils.detectSingleSourceTable(bindings);
         this.editableColumns = new boolean[bindings.length];
         this.contentColumns = new boolean[bindings.length];
+        this.dialogOnlyColumns = new boolean[bindings.length];
         this.unreadColumns = new boolean[bindings.length];
         this.lobColumns = lobColumns.clone();
         this.enumValues = enumValues != null && enumValues.length == bindings.length ? enumValues : new String[bindings.length][];
@@ -279,6 +291,7 @@ final class ResultSetEditModel implements DBDResultSetModel {
             multiValueColumns[i] = this.enumValues[i] != null && ResultSetEnumValues.isMultiple(bindings[i]);
             editableColumns[i] = isEditableColumn(bindings[i], singleSource, unreadableColumns[i], lobColumns[i]);
             contentColumns[i] = editableColumns[i] && isWholeValueColumn(bindings[i], lobColumns[i]);
+            dialogOnlyColumns[i] = editableColumns[i] && !contentColumns[i] && isRebuiltStructColumn(bindings[i]);
             unreadColumns[i] = unreadableColumns[i];
         }
         this.insertSupported = isFeatureSupported(singleSource, DBSDataManipulator.FEATURE_DATA_INSERT);
@@ -395,11 +408,31 @@ final class ResultSetEditModel implements DBDResultSetModel {
         DBPDataKind dataKind = binding.getDataKind();
         return !unreadable && switch (dataKind) {
             case STRING, NUMERIC, BOOLEAN, DATETIME, OBJECT, ARRAY -> true;
-            // The generic JDBC composite binds the struct it was fetched as (JDBCComposite.getStructValue), so changed
-            // attributes would not be saved; PostgreSQL's handler writes the attribute values
-            case STRUCT -> binding.getValueHandler() instanceof PostgreStructValueHandler;
+            // PostgreSQL's handler writes the attribute values; an Oracle object is written as a new structure made of
+            // its attribute values in its dialog (isRebuiltStructColumn). Other generic JDBC composites bind the struct
+            // they were fetched as (JDBCComposite.getStructValue), so changed attributes would not be saved
+            case STRUCT -> isWrittenStructColumn(binding);
             default -> false;
         };
+    }
+
+    /**
+     * A structure column whose changed attributes the grid can save: PostgreSQL composite types and Oracle object types.
+     */
+    static boolean isWrittenStructColumn(@NotNull DBDAttributeBinding binding) {
+        return binding.getValueHandler() instanceof PostgreStructValueHandler || isRebuiltStructColumn(binding);
+    }
+
+    /**
+     * An Oracle object type column: the generic JDBC structure handler binds a structure made of the attribute values
+     * when the value holds no fetched structure ({@code JDBCComposite.getStructValue}, {@code Connection.createStruct}).
+     * The value dialog makes such a value ({@link ResultSetValueDialogs}); text can't (the handler makes an unknown
+     * composite of it). Only Oracle, where this path is checked; other generic structures stay read-only. Oracle object
+     * columns get the generic handler: the Oracle provider does not register the STRUCT type (its plugin.xml).
+     */
+    private static boolean isRebuiltStructColumn(@NotNull DBDAttributeBinding binding) {
+        return binding.getDataKind() == DBPDataKind.STRUCT && binding.getDataSource() instanceof OracleDataSource
+            && binding.getValueHandler() instanceof JDBCStructValueHandler;
     }
 
     static boolean isFeatureSupported(@Nullable DBSEntity source, @NotNull String feature) {
@@ -564,7 +597,22 @@ final class ResultSetEditModel implements DBDResultSetModel {
     }
 
     boolean isInlineEditable(int rowIndex, int column) {
+        return isCellEditable(rowIndex, column) && !contentColumns[column] && !dialogOnlyColumns[column];
+    }
+
+    /**
+     * An editable cell whose value dialog may change it: an inline editable cell, or one of a column edited in its
+     * dialog only ({@link #isDialogOnlyColumn}).
+     */
+    boolean isDialogEditable(int rowIndex, int column) {
         return isCellEditable(rowIndex, column) && !contentColumns[column];
+    }
+
+    /**
+     * A column whose values are made in the value dialog only (Oracle object types): text is not a value of it.
+     */
+    boolean isDialogOnlyColumn(int column) {
+        return dialogOnlyColumns[column];
     }
 
     /**
@@ -689,6 +737,10 @@ final class ResultSetEditModel implements DBDResultSetModel {
     @Nullable
     Object parseObject(int column, @Nullable Object object) throws DBCException {
         DBDAttributeBinding binding = bindings[column];
+        if (dialogOnlyColumns[column] && object != null && !(object instanceof DBDComposite)) {
+            // Pasted or typed text would become a composite the database can't take
+            throw new DBCException(ValueEditMessages.valueedit_struct_dialog_only);
+        }
         try (DBCSession session = executionContext.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make cell value from editor")) {
             return binding.getValueHandler().getValueFromObject(session, binding, object, false, true);
         }
