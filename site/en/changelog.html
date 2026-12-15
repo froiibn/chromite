@@ -54,6 +54,58 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.6">
+    <h2>26.2.6</h2>
+    <div class="body">
+      <p>Changing a saved SQLite table no longer loses its definition, and a SQL Server batch no longer binds a later result to the wrong table. Connections can be imported from more tools, the result grid gets a metadata panel and more value viewers, and many commands return: isolation level and statement timeout of a query window, workspace switching, an SSH tunnel list, support tools in the Help menu and new Options pages.</p>
+      <ul>
+        <li>Safety · SQL Server: when several statements ran as one batch (SELECT * FROM a; SELECT * FROM b), a later result was bound to the first statement's table, so its grid could be edited and a save wrote to that other table. Each result is now bound to the table of its own statement.</li>
+        <li>Safety · SQLite: dropping a column or changing a foreign key of a saved table rebuilt it from what the app reads, and the table lost its CHECK constraints, COLLATE, generated columns, indexes, triggers and AUTOINCREMENT counter, and with foreign keys enforced, the rows of child tables with ON DELETE CASCADE. A column is now dropped with ALTER TABLE … DROP COLUMN (SQLite 3.35 or later), and adding or deleting a foreign key rebuilds the table from its stored CREATE TABLE text with its rows, indexes and triggers. What cannot be done safely is refused with a message.</li>
+        <li>Safety · Chromite Agent: a COMMIT or ROLLBACK in the SQL answered to the @ai command ran without a question and ended the window's open transaction. It is now asked first.</li>
+        <li>Safety · Chromite Agent plans on databases other than SQL Server, PostgreSQL, MySQL, MariaDB and Oracle: a planner that executes the statement could really run a planned UPDATE, outside the Agent's protection. Such a plan now runs in the Agent's own session in a transaction that is always rolled back, a statement not known to be read-only is asked as a write, and on a single connection the call is refused.</li>
+        <li>Fix · On databases that cannot be asked about their transaction state, a COMMIT or ROLLBACK sent by Chromite Agent or run by a SQL script task left the status line showing an open transaction.</li>
+        <li>Added · Read-only connection can be turned on and off from a connection's right-click menu.</li>
+        <li>Added · Query window session: Query ▸ Isolation Level changes the session's isolation level; an open transaction is asked about first (commit, roll back or cancel). Options ▸ Query Execution gets Statement timeout (seconds, also per connection), and Options ▸ Notifications gets Notify after Commit and Roll Back.</li>
+        <li>Added · @ai command: Options ▸ Chromite Agent ▸ @ai Command sets for each kind of statement whether it runs automatically or asks first. Its questions and notices were shown in English in the Korean app.</li>
+        <li>Added · Import Connections ▸ From Another Tool reads six more file formats, through the same preview and name conflict screens. Passwords that another tool stored encrypted are not read.</li>
+        <li>Added · Connection dialog: New Connection from JDBC URL, an Object Explorer view per connection (presets and Customize), export of a driver's library files, and the driver of a saved connection can be changed to another driver of the same database.</li>
+        <li>Fix · With Remember password off, the password typed in the connection dialog was dropped and Connect asked for it again.</li>
+        <li>Added · Tools ▸ SSH Tunnels lists the open SSH tunnels (server, user, jump server, forwards, the connections that use them). Close Tunnel asks first when connections use the tunnel, and open transactions go through the usual disconnect questions.</li>
+        <li>Added · Opening files: File ▸ Open and dropping a SQLite, DuckDB or Access file opens it as a connection. .sql files given when starting Chromite open in query windows, and a second start of the same workspace hands its files to the running Chromite instead of stopping at the locked workspace.</li>
+        <li>Added · Windows installer: an optional component, off by default, adds Chromite to "Open with" for .sql files. It does not change the default program.</li>
+        <li>Added · File ▸ Switch Workspace, with the recent workspaces. It asks the same questions as exiting about unsaved query windows and open transactions. A workspace locked at start can be replaced by another.</li>
+        <li>Change · Exiting: closing the main window and File ▸ Exit now ask "Exit Chromite?" with Don't ask again, and Don't ask again is remembered for the light questions such as driver downloads; Options can ask them again. No dialog opens while the app is exiting.</li>
+        <li>Added · Help menu: Collect Diagnostic Information saves a zip with filtered logs and system information that the user keeps (connection details, credentials, scripts and history are left out; nothing is sent), Clear History, and Reset Settings for the next start.</li>
+        <li>Added · Options: Notifications (show information notices, close notices after, completion sound), Connections ▸ Network (Write SSL/TLS debug information to the log, Preferred IP addresses, which now takes effect at start), PostgreSQL (the values a new PostgreSQL connection starts with), H2 (allowed classes), Editor ▸ Formatting details with a preview, Editor ▸ Code Editing (closing quotes and brackets, tab width, folding) and Editor ▸ Generate SQL.</li>
+        <li>Cleanup · Removed the Query Results setting that showed nested values (arrays, structures) as columns; it changed nothing.</li>
+        <li>Added · Result grid: a Metadata panel in the side panel lists each column's type, source table and key. Result tabs can be renamed.</li>
+        <li>Added · Value viewer: cursor values (PostgreSQL refcursor, Oracle SYS_REFCURSOR) show their rows, Oracle object values can be viewed and edited, the hex editor can find and replace, go to an offset and switch insert and overwrite, and images can be zoomed.</li>
+        <li>Fix · Object and collection values: a NULL Oracle object showed as [null, null], and saving a new or duplicated row with it failed with ORA-17059. SQL generated from rows wrote Oracle objects and collections as display text that cannot run; it now writes type constructors.</li>
+        <li>Added · Referenced values: Description Columns… on a table chooses the columns shown next to a key value. In Choose Referenced Value a long database error was hidden and Load More cleared the picked value; both fixed. The reason for an invalid cell value no longer stays after its editor closes.</li>
+        <li>Added · Data transfer: a Table Properties tab and Choose Table… for a table copy, foreign keys carried over, export of the fetched rows or of the selected rows and columns without running the query again, a progress row per table when tables are read at once, a fallback output folder, and Run a command when done on the Output page of the export wizard. An HTML export copied to the clipboard pastes as a table.</li>
+        <li>Fix · Data transfer: a description typed in Table Properties was replaced by the source table's comment, and check box texts were cut off at the right.</li>
+        <li>Added · Completion: SQL Server and MySQL · MariaDB script variables, @ commands at the start of a line, schema-qualified functions without FROM, and procedure calls by name inside Oracle PL/SQL blocks, also in blocks without END yet and in statements written on one line.</li>
+        <li>Fix · Completion inside PL/SQL and PostgreSQL function blocks gave nothing when the declaration part held initial values, exceptions, %ROWTYPE, TYPE or CURSOR. The Outline and completion showed a column's type name instead of its declared type (varchar(MAX) for varchar(10)).</li>
+        <li>Added · Query editor: occurrence highlighting ignores case, the template variables ${table} and ${column} list names, Shift+Tab goes back and Esc ends a template session, Copy as Source Code has options, and an error inside an @include file goes to its position. A template variable's name list that arrived late no longer appears after it was dismissed.</li>
+        <li>Added · The Outline shows the structure inside a statement (select list, tables, joins, subqueries). Load Execution Plan opens a saved plan file. The PostgreSQL estimated plan has Options (VERBOSE, COSTS, SETTINGS, SUMMARY, BUFFERS; none runs the statement). The plan tab's raw view shows a planner's error in full.</li>
+        <li>Added · Object Explorer: Hide 'name' and Show Only 'name' from the selection, saved filters in the Filter dialog, a double click on a connection can open its recent script (Options), Script as ▸ DROP To, and property values that name an object open it with Ctrl+click. The Scripts window has Open Containing Folder.</li>
+        <li>Change · Deleting a column first lists and drops the keys, foreign keys and indexes that use it, in the same preview. On PostgreSQL and MariaDB an index over several columns is dropped as a whole.</li>
+        <li>Fix · Object Explorer: after a delete, folder counts, the index of a deleted key (SQL Server, MySQL · MariaDB, PostgreSQL) and the schema's Indexes and Triggers folders kept old entries until a refresh.</li>
+        <li>Added · MySQL · MariaDB: Move to Top, Move Up, Move Down and Move to Bottom on table columns, several at once (also Firebird), with the script shown first. Back Up takes several databases at once. MariaDB packages have runnable View DDL text, Modify and Delete, and MariaDB sequences can be edited.</li>
+        <li>Added · SQL Server: sequences can be edited and deleted, and dependencies are shown.</li>
+        <li>Added · Oracle: Permissions on packages, types and columns.</li>
+        <li>Added · The preview of Truncate Table and of refreshing a materialized view offers the command's options (PostgreSQL ONLY, RESTART IDENTITY, CASCADE; Oracle REUSE STORAGE and others). PostgreSQL has a foreign data wrapper template.</li>
+        <li>Added · Table designer for SQLite, H2, DuckDB, the Altibase family and other generic drivers: indexes, foreign keys and CHECK constraints where the database supports them.</li>
+        <li>Added · Altibase family: New Procedure, New Function, New Typeset and New Sequence templates. Routine folders no longer list an object twice after a reconnect.</li>
+        <li>Added · SQLite: the error for disabled extension loading has an Open Extension Settings link.</li>
+        <li>Added · Database tasks: Copy… a saved task, Tools ▸ Recent Tasks, and Variables of a saved task can be edited; a run's log says that stored variable values were used. Saving a saved task again lost its variables.</li>
+        <li>Added · Query Manager: sort by a column and remove single rows.</li>
+        <li>Added · Dashboards: a chart opens in a large window and can be copied or saved as PNG.</li>
+        <li>Improved · Icon-only buttons have names for screen readers.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.5">
     <h2>26.2.5</h2>
     <div class="body">
