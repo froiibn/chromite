@@ -93,7 +93,7 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 - **연결 복제는 레지스트리 복사로.** SWT의 `copyFrom`은 연결별 설정 저장소를 복사하지 않는다. `DBPDataSourceRegistry#createDataSource(원본)`(새 ID)은 연결 정보·저장한 자격 증명·네트워크 처리기·필터·연결별 설정·서버 그룹까지 복사한다.
   이름은 SWT처럼 겹치지 않는 이름(`이름 1`)이다. 만든 연결은 이 창에 넣고 고른다(연결하지 않음).
 - **개체 세부 정보 = 폴더 내용 표 + 목록 탭.** 이 앱에는 SWT 개체 편집기가 없어 같은 문서가 두 줄(C-16, B-E7)을 맡는다. 탭은 드라이버 모델의 탐색기 구성이 정하므로 DB마다 다르다:
-  PostgreSQL 테이블은 Columns·Constraints·Foreign Keys·Indexes·Dependencies·References·Partitions·Triggers 등, Oracle은 Dependencies 포함, SQL Server는 References(모델에 종속성 폴더가 없음, "남긴 것").
+  PostgreSQL 테이블은 Columns·Constraints·Foreign Keys·Indexes·Dependencies·References·Partitions·Triggers 등, Oracle은 Dependencies 포함, SQL Server는 References·Dependencies(테이블·뷰·프로시저·함수, 아래 "SQL Server 종속성").
   열은 `ObjectListTable`과 같은 규칙(`@Property`의 viewable, 숨김 아님, 연결의 속성 필터)이고, 첫 열(노드 글자와 아이콘)과 겹치는 `name` 속성은 뺀다.
   인라인 자식(`inline="true"`: 인덱스·키 열, Oracle 종속성 묶음의 개체)은 그 항목 아래 들여 쓴 행으로 넣는다(SWT 목록도 항목 아래에 보였다). 그런 목록은 정렬하지 않는다.
   값은 작업 스레드에서 읽고, 게으른 속성(값마다 DB 조회)은 두 번째로 읽어 행이 먼저 보인다.
@@ -212,10 +212,44 @@ scratch SQLite 파일(테이블 `apple`·`banana`·`cherry`·`date_1`·`dateX1`)
   다른 선택(새 쿼리 창, 연결하고 확장, 연결 편집)도 전과 같다.
 - 이웃: Filter 대화상자의 확인·필터 제거·연결 전체 범위, 빠른 거르기 입력란(`alp`), 같은 스키마의 Views 폴더는 전과 같다. 두 번째 연결(psql)로 본 서버 객체는 바뀌지 않았다.
 
+## SQL Server 종속성 (2026-12-15, 앱 변경 400 P16)
+
+SWT 기준 트리(`263b8ddb45`)에도 SQL Server 종속성 탭은 없었다(`ext.mssql`에 종속성 모델이 없고 `ext.mssql.ui` 편집기는 소스 보기와 세션 관리자뿐).
+PostgreSQL·Oracle과 같은 자리(탐색기의 가상 폴더 → 개체 세부 정보의 탭)에 Oracle 모양으로 더했다. UI 코드는 바꾸지 않았다: 개체 세부 정보는 자식 폴더마다 탭을 만들고, 인라인 자식은 들여 쓴 행으로 넣는다.
+
+- 폴더: 테이블·뷰·프로시저·함수 아래 "Dependencies"(한국어 "종속성"). 그 안에 두 묶음 "Depends On"(이 개체가 쓰는 개체, "이 개체가 쓰는 개체")과
+  "Dependents"(이 개체를 쓰는 개체, "이 개체를 쓰는 개체"), 묶음 아래에 개체가 인라인 자식으로 온다.
+- 모델: `SQLServerDependencyGroup`(묶음, 소유 개체와 방향), `SQLServerDependency`(행: 이름·개체 유형·스키마·DB·개체 링크). 둘 다 `ext.mssql`.
+  `sys.sql_expression_dependencies`를 개체의 DB의 `sys.objects`·`sys.schemas`와 이어 읽는다(`referencing_class = 1`, 개체 단위).
+  쓰는 쪽은 `referenced_id`가 이 개체인 행, 쓰이는 쪽은 `referencing_id`가 이 개체인 행이다. 다른 DB를 가리키는 이름은 DB 칸이 차고 링크가 없다.
+- 개체 유형은 `SQLServerObjectType`의 이름("Table", "View", "SQL Stored Procedure" 등)이고, 그 열거형에 없는 유형(시퀀스 등)은 서버의 `type_desc`(`SEQUENCE_OBJECT`)다.
+  링크(Object 칸)는 그 열거형이 찾을 수 있는 개체(테이블·뷰·루틴·동의어)만이다.
+- 행의 고유 이름(트리 노드 ID)은 DB·스키마·이름 중 있는 부분을 점으로 이은 것이다(`chr_400b.dbo.t`, `dbo.t`, 스키마 없이 확인되지 않은 이름은 `t`).
+  같은 개체를 `dbo.t`와 `t`로 쓰면 서버가 찾은 스키마로 채워 한 행이 된다. 같은 DB의 개체를 세 부분 이름(`DB.dbo.t`)으로도 쓰면 카탈로그가 다른 행으로 적으므로
+  고유 이름이 다른 두 행(`dbo.t`, `DB.dbo.t`)으로 보인다. 같은 고유 이름의 두 행은 형식만 다른 행이어야 하는데 한 모듈 안에서는 생기지 않는다.
+
+### 확인 (2026-12-15, 이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어)
+
+SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 그 테이블을 쓰는 뷰 `chr_400_v`와 함수 `chr_400_f`, 뷰와 시퀀스 `chr_400_s`를 쓰는 프로시저 `chr_400_p`를 만들고
+둘째 연결(`sqlcmd`)로 `sys.sql_expression_dependencies`를 읽어 비교했다. DB는 끝난 뒤 지웠다.
+
+| 개체 | 쓰는 개체(Depends On) | 쓰는 쪽(Dependents) | 카탈로그 |
+|---|---|---|---|
+| 테이블 `chr_400_t` | 없음 | `chr_400_f`(SQL scalar function), `chr_400_v`(View) | 같음 |
+| 뷰 `chr_400_v` | `chr_400_t`(Table) | `chr_400_p`(SQL Stored Procedure) | 같음 |
+| 프로시저 `chr_400_p` | `chr_400_s`(SEQUENCE_OBJECT, 링크 없음), `chr_400_v`(View) | 없음 | 같음 |
+| 함수 `chr_400_f` | `chr_400_t`(Table) | 없음 | 같음 |
+
+개체 세부 정보의 탭: 테이블 `[Properties] [Columns] [Unique Keys] [Check constraints] [Foreign Keys] [Indexes] [References] [Dependencies] [Triggers] [Extended Properties] [DDL]`,
+프로시저 `[Properties] [Dependencies] [DDL]`. 링크 칸의 테이블·뷰·루틴은 개체다.
+한국어: 탭 "종속성", 묶음 "이 개체가 쓰는 개체"·"이 개체를 쓰는 개체", 열 이름·개체 유형·스키마·데이터베이스·개체, 행은 영어와 같다.
+
+고유 이름(검토 뒤): 프로시저가 `chr_400_missing`, `dbo.chr_400_t`와 `chr_400_t`, `chr_400.dbo.chr_400_t`, 다른 DB의 `chr_400b.dbo.chr_400_t`를 쓰면
+카탈로그 5행이 Depends On 4행이 되고, 노드 ID는 `chr_400_missing`, `dbo.chr_400_t`, `chr_400.dbo.chr_400_t`, `chr_400b.dbo.chr_400_t`다(전에는 `null.null.chr_400_missing` 꼴). 연결 새로 고침 뒤에도 4행이다.
+
 ## 남긴 것
 
 - 개체 세부 정보의 데이터 탭·ER 탭과 여러 값을 모아 두는 저장 흐름(사용자 결정 2026-12-04 "DDL 탭과 메뉴만"; 목록 안 편집은 2026-12-09 앱 변경 #310에서 값마다 바로 저장으로 더함). 지운 객체의 세부 정보 문서는 열린 채 남는다.
-- SQL Server 종속성 탭: 모델(`ext.mssql`)에 종속성 폴더가 없다. `sys.sql_expression_dependencies`를 읽는 모델 객체와 `plugin.xml` 폴더가 필요하다.
 - 필터: "연결된 것만"·객체 종류 거르기.
 - 긴 폴더: 통계 렌더러(테이블 크기 막대).
 - 붙여넣기로 DB 객체 복제(C-12의 나머지).
@@ -236,3 +270,6 @@ scratch SQLite 파일(테이블 `apple`·`banana`·`cherry`·`date_1`·`dateX1`)
 - 2026-12-04 쿼리 창에서 개체 이름을 Ctrl+클릭하면 F7과 같은 길(`openObjectDetails`, 열린 탭이면 그 탭)로 Object Details가 열림(앱 변경 242, [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)).
 - 2026-12-09 개체 세부 정보 목록 탭의 칸 편집(속성 탭과 같은 규칙·저장)과 테이블 문서의 디자인 단추(앱 변경 #310, `chromite/details-list-edit`). 12-04의 "목록 안 편집 없음"을 사용자가 바꿈.
 - 2026-12-15 선택한 개체로 거르기(Hide / Show Only), Filter 대화상자의 저장한 필터, 연결 두 번 클릭 "최근 스크립트 열기"(앱 변경 369, `chromite/port-explorer-filters-double-click`). "남긴 것"의 이름 붙인 저장 필터를 지움.
+- 2026-12-15 SQL Server 종속성 폴더·탭(앱 변경 400 P16, `chromite/port-sequence-edit-mssql-dependencies`). "SQL Server 종속성", "남긴 것"의 SQL Server 종속성 탭 줄을 지움.
+- 2026-12-15 SQL Server 종속성 행의 고유 이름을 있는 부분(DB·스키마·이름)만으로 만듦(앱 변경 400 검토). 같은 개체가 두 행으로 보이는 경우를 적음. 회귀 테스트는 실행하지 않았다.
+  회귀 테스트는 실행하지 않았다.

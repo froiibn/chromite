@@ -48,6 +48,9 @@ import java.util.*;
 
 /**
  * MySQLTable base
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable
@@ -184,6 +187,14 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
         throws DBException
     {
         return this.getContainer().getIndexCache().getObjects(monitor, getSchema(), this);
+    }
+
+    /**
+     * The two groups of the Dependencies folder (what the table or view uses, what uses it).
+     */
+    @Association
+    public List<SQLServerDependencyGroup> getDependencies(DBRProgressMonitor monitor) {
+        return SQLServerDependencyGroup.of(this);
     }
 
     public SQLServerTableIndex getIndex(DBRProgressMonitor monitor, long indexId) throws DBException {

@@ -23,13 +23,35 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
+import org.jkiss.utils.CommonUtils;
+
+import java.sql.SQLException;
 
 /**
  * SQLServerSequence
+ *
+ * 설계: ALTER SEQUENCE가 바꿀 수 있는 값(증분, 최소값, 최대값, 순환, 캐시, 다시 시작 값)은 {@code updatable} 속성이라 Properties 창과
+ * Object Details 속성 탭에서 고친다. 문장은 {@code SQLServerSequenceManager}가 바뀐 속성의 절만으로 만든다.
+ * 시작 값은 따로 바꾸는 절이 없고 {@code RESTART WITH}가 바꾸므로(서버가 {@code sys.sequences.start_value}와 {@code current_value}를 그 값으로 둠)
+ * 시작 값을 고치면 시퀀스가 그 값에서 다시 시작한다. 캐시는 Oracle 모델처럼 한 속성이다: 0은 {@code NO CACHE}, 빈 값은 서버 기본 크기의
+ * {@code CACHE}({@code is_cached} 1, {@code cache_size} NULL), 그 밖의 수는 {@code CACHE n}.
+ * ALTER가 성공하면 관리자가 같은 세션에서 이 시퀀스의 행을 다시 읽는다({@link #readValues}): 서버가 정한 값(비운 최소값·최대값의 형식 끝값,
+ * RESTART 뒤의 현재 값)을 새로 고치지 않아도 보이고, 실패한 변경은 읽지 않으니 되돌리기가 이전 값을 되살린다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 시작 값·순환·캐시를 읽고, 증분·최소값·최대값·시작 값·순환·캐시를 고칠 수 있게 함
+ *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
+ * - 2026-12-15 Chromite: 성공한 ALTER 뒤 서버 값을 다시 읽음({@link #readValues}). 생성자의 설명 자기 대입은 그대로(범위 밖, 보고만)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
 {
@@ -41,9 +63,25 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
     private Number minValue;
     private Number maxValue;
     private Number incrementBy;
+    private Number startValue;
+    private boolean cycle;
+    private Number cacheSize;
     private boolean persisted;
 
-    public SQLServerSequence(SQLServerSchema schema, long objectId, String name, Number lastValue, Number minValue, Number maxValue, Number incrementBy, boolean persisted) {
+    public SQLServerSequence(
+        SQLServerSchema schema,
+        long objectId,
+        String name,
+        Number lastValue,
+        Number minValue,
+        Number maxValue,
+        Number incrementBy,
+        Number startValue,
+        boolean cycle,
+        boolean cached,
+        @Nullable Integer cacheSize,
+        boolean persisted
+    ) {
         this.schema = schema;
         this.name = name;
         this.objectId = objectId;
@@ -52,6 +90,10 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
         this.minValue = minValue;
         this.maxValue = maxValue;
         this.incrementBy = incrementBy;
+        this.startValue = startValue;
+        this.cycle = cycle;
+        // 0 stands for NO CACHE, no value for the server's default cache size
+        this.cacheSize = cached ? cacheSize : Integer.valueOf(0);
 
         this.persisted = persisted;
     }
@@ -110,21 +152,98 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
     }
 
     @Override
-    @Property(viewable = true, order = 3)
+    @Property(viewable = true, editable = true, updatable = true, order = 3)
     public Number getMinValue() {
         return minValue;
     }
 
+    public void setMinValue(Number minValue) {
+        this.minValue = minValue;
+    }
+
     @Override
-    @Property(viewable = true, order = 4)
+    @Property(viewable = true, editable = true, updatable = true, order = 4)
     public Number getMaxValue() {
         return maxValue;
     }
 
+    public void setMaxValue(Number maxValue) {
+        this.maxValue = maxValue;
+    }
+
     @Override
-    @Property(viewable = true, order = 5)
+    @Property(viewable = true, editable = true, updatable = true, order = 5)
     public Number getIncrementBy() {
         return incrementBy;
+    }
+
+    public void setIncrementBy(Number incrementBy) {
+        this.incrementBy = incrementBy;
+    }
+
+    @Property(viewable = true, editable = true, updatable = true, order = 6)
+    public Number getStartValue() {
+        return startValue;
+    }
+
+    public void setStartValue(Number startValue) {
+        this.startValue = startValue;
+    }
+
+    @Property(viewable = true, editable = true, updatable = true, order = 7)
+    public boolean isCycle() {
+        return cycle;
+    }
+
+    public void setCycle(boolean cycle) {
+        this.cycle = cycle;
+    }
+
+    @Nullable
+    @Property(viewable = true, editable = true, updatable = true, order = 8)
+    public Number getCacheSize() {
+        return cacheSize;
+    }
+
+    public void setCacheSize(@Nullable Number cacheSize) {
+        this.cacheSize = cacheSize;
+    }
+
+    /**
+     * The schema-qualified name: ALTER SEQUENCE takes no database name (Msg 166), so the statement runs in the
+     * sequence's database.
+     */
+    @NotNull
+    public String getSchemaQualifiedName() {
+        return DBUtils.getFullQualifiedName(getDataSource(), schema, this);
+    }
+
+    public SQLServerSchema getSchema() {
+        return schema;
+    }
+
+    /**
+     * Reads this sequence's row of {@code sys.sequences} again in the session that changed it (after a successful
+     * ALTER SEQUENCE): the values the server set, as the cache would read them.
+     */
+    public void readValues(@NotNull DBCSession session) throws DBCException {
+        String sql = "SELECT * FROM " + SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences") + " WHERE object_id=?"; //$NON-NLS-1$ //$NON-NLS-2$
+        try (JDBCPreparedStatement dbStat = ((JDBCSession) session).prepareStatement(sql)) {
+            dbStat.setLong(1, objectId);
+            try (JDBCResultSet resultSet = dbStat.executeQuery()) {
+                if (resultSet.next()) {
+                    lastValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "current_value"));
+                    minValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "minimum_value"));
+                    maxValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "maximum_value"));
+                    incrementBy = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "increment"));
+                    startValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "start_value"));
+                    cycle = JDBCUtils.safeGetBoolean(resultSet, "is_cycling");
+                    cacheSize = JDBCUtils.safeGetBoolean(resultSet, "is_cached") ? JDBCUtils.safeGetInteger(resultSet, "cache_size") : Integer.valueOf(0);
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
+        }
     }
 
 }
