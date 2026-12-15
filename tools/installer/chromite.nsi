@@ -76,6 +76,9 @@
 ; - 2026-11-12 "Still running" after a Retry: where to find a process whose window is gone (a message window behind
 ;              others, Task Manager, another signed-in user). The setup still never ends processes (app change #96,
 ;              docs/chromite/exit-process.md).
+; - 2026-12-15 Option "Add Chromite to "Open with" for .sql files" (off by default, kept on upgrade): a ProgID of our own
+;              under the extension's OpenWithProgids, never the extension's default program; removed by the uninstaller
+;              (app change 402, docs/chromite/single-instance.md).
 
 Unicode true
 ManifestDPIAware true
@@ -115,6 +118,11 @@ SetCompressorDictSize 64
 !define /ifndef INSTANCE "${PRODUCT}"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTANCE}"
 !define SITE "https://chromite.seizia.com"
+; "Open with" for .sql files (option, off by default): our own ProgID, named after the instance so that a test build
+; never touches the real one's, listed under the extension's OpenWithProgids. The extension's default value (the program
+; that opens .sql on a double-click) is never written: another program's choice stays (docs/chromite/single-instance.md).
+!define SQL_EXT ".sql"
+!define SQL_PROGID "${INSTANCE}.sql"
 
 Name "${PRODUCT}"
 OutFile "${OUT_FILE}"
@@ -168,6 +176,10 @@ LangString LangProgram ${LANG_ENGLISH} "${PRODUCT} (required)"
 LangString LangProgram ${LANG_KOREAN} "${PRODUCT} (필수)"
 LangString LangDesktop ${LANG_ENGLISH} "Desktop shortcut"
 LangString LangDesktop ${LANG_KOREAN} "바탕 화면 바로 가기"
+LangString LangSqlFiles ${LANG_ENGLISH} "Add ${PRODUCT} to $\"Open with$\" for .sql files"
+LangString LangSqlFiles ${LANG_KOREAN} ".sql 파일의 [연결 프로그램]에 ${PRODUCT} 추가"
+LangString LangSqlType ${LANG_ENGLISH} "SQL script"
+LangString LangSqlType ${LANG_KOREAN} "SQL 스크립트"
 LangString LangRun ${LANG_ENGLISH} "Start ${PRODUCT}"
 LangString LangRun ${LANG_KOREAN} "${PRODUCT} 시작"
 LangString LangRunning ${LANG_ENGLISH} "${PRODUCT} is running. Close it, then select Retry."
@@ -213,6 +225,13 @@ Var AllUsers
   Delete "$INSTDIR\${LEGACY_EXE}"
   Delete "$INSTDIR\chromite-swing.ini"
   Delete "$INSTDIR\chromite-swingc.exe"
+!macroend
+
+; Takes the "Open with" entry for .sql files away: only our value and our ProgID key. The extension's key, its default
+; value and the other programs' OpenWithProgids values stay. SHCTX must be set (SetScope).
+!macro RemoveSqlOpenWith
+  DeleteRegValue SHCTX "Software\Classes\${SQL_EXT}\OpenWithProgids" "${SQL_PROGID}"
+  DeleteRegKey SHCTX "Software\Classes\${SQL_PROGID}"
 !macroend
 
 ; The shell context of the scope: shortcut folders, and SHCTX for the Apps entry (HKLM or HKCU).
@@ -344,12 +363,27 @@ Section "$(LangProgram)" SecProgram
   ${GetSize} "$INSTDIR" "/S=0K" $R0 $R1 $R2
   IntFmt $R0 "0x%08X" $R0
   WriteRegDWORD SHCTX "${UNINST_KEY}" "EstimatedSize" "$R0"
+  ; the "Open with" entry is written again below only when its option is chosen (unchecked in an upgrade: removed)
+  !insertmacro RemoveSqlOpenWith
 SectionEnd
 
 Section /o "$(LangDesktop)" SecDesktop
   Call SetScope
   SetOutPath "$INSTDIR"
   CreateShortCut "$DESKTOP\${INSTANCE}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+SectionEnd
+
+; Chromite in the "Open with" list of .sql files. Chromite.exe "<file>" opens the file in a query window, or hands it to
+; the Chromite that runs with the same workspace (docs/chromite/single-instance.md).
+Section /o "$(LangSqlFiles)" SecSqlFiles
+  Call SetScope
+  WriteRegStr SHCTX "Software\Classes\${SQL_PROGID}" "" "$(LangSqlType)"
+  WriteRegStr SHCTX "Software\Classes\${SQL_PROGID}\DefaultIcon" "" "$INSTDIR\${EXE},0"
+  WriteRegStr SHCTX "Software\Classes\${SQL_PROGID}\shell\open" "FriendlyAppName" "${PRODUCT}"
+  WriteRegStr SHCTX "Software\Classes\${SQL_PROGID}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  WriteRegStr SHCTX "Software\Classes\${SQL_EXT}\OpenWithProgids" "${SQL_PROGID}" ""
+  ; SHCNE_ASSOCCHANGED: Explorer reads the associations again
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 !insertmacro SetScope ""
@@ -469,6 +503,11 @@ Function .onInit
   ; keep the user's earlier choice of a desktop shortcut (also in a silent update)
   ${If} ${FileExists} "$DESKTOP\${INSTANCE}.lnk"
     !insertmacro SelectSection ${SecDesktop}
+  ${EndIf}
+  ; and of the "Open with" entry for .sql files (SHCTX follows the scope set above)
+  ReadRegStr $R0 SHCTX "Software\Classes\${SQL_PROGID}\shell\open\command" ""
+  ${If} $R0 != ""
+    !insertmacro SelectSection ${SecSqlFiles}
   ${EndIf}
 FunctionEnd
 
@@ -612,6 +651,8 @@ Section "Uninstall"
   ${EndIf}
   Delete "$SMPROGRAMS\${INSTANCE}.lnk"
   Delete "$DESKTOP\${INSTANCE}.lnk"
+  !insertmacro RemoveSqlOpenWith
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ; only this scope's entry (SHCTX: HKLM or HKCU)
   DeleteRegKey SHCTX "${UNINST_KEY}"
   Delete "$INSTDIR\uninstall.exe"

@@ -70,6 +70,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md)
  * - 2026-12-15 {@code -data}로만 연 작업 영역은 최근 목록에 적지 않음(SWT와 같게, 앱 변경 394 검토)
+ * - 2026-12-15 File &gt; Switch Workspace의 다시 실행은 종료 데이터에 {@link StartFiles#ARG_SWITCHED}를 붙임: 런처가 처음 인수(시작 파일)를
+ *   다시 넘겨도 새 시작이 그 파일을 또 열지 않게 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md)
  */
 final class WorkspaceSwitch {
 
@@ -168,12 +170,17 @@ final class WorkspaceSwitch {
 
     /**
      * Ends this run so that the launcher starts Chromite again in {@code workspace}. The value is the application's result.
+     *
+     * @param filesOpened this run opened its file arguments (File &gt; Switch Workspace): the launcher gives them to the new start
+     *                    again, which must not open them a second time ({@link StartFiles#ARG_SWITCHED}). A start that ends at the
+     *                    locked workspace's question opened nothing: the new start opens them.
      */
     @NotNull
-    static Integer relaunch(@NotNull Path dataFolder, @NotNull Path workspace) {
+    static Integer relaunch(@NotNull Path dataFolder, @NotNull Path workspace, boolean filesOpened) {
         // Also a start without the launcher's relaunch (or a later plain start) opens it
         remember(dataFolder, workspace);
-        System.setProperty(IApplicationContext.EXIT_DATA_PROPERTY, CMD_DATA + '\n' + workspace + '\n');
+        System.setProperty(IApplicationContext.EXIT_DATA_PROPERTY, CMD_DATA + '\n' + workspace + '\n'
+            + (filesOpened ? StartFiles.ARG_SWITCHED + '\n' : "")); //$NON-NLS-1$
         log.debug("Starting again in workspace '" + workspace + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         return IApplication.EXIT_RELAUNCH;
     }

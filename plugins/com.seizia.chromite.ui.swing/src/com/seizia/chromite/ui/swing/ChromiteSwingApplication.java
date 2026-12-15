@@ -61,6 +61,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Predicate;
 
@@ -69,8 +70,9 @@ import java.util.function.Predicate;
  *
  * 설계: 헤드리스 앱({@code ChromiteHeadlessApplication})처럼 {@link DesktopApplicationImpl}을 상속해
  * SWT 없이 모델 계층을 띄운다. 작업 공간 잠금과 디버그 로그 처리는 SWT 앱({@code ChromiteApplication})의
- * 핵심 동작만 옮겼다(이전 버전 이전·인스턴스 서버·CLI 명령은 옮기지 않음). 작업 공간 전환·마지막에 쓴 작업 공간·잠긴 작업 공간의
- * 질문은 {@link WorkspaceSwitch}.
+ * 핵심 동작만 옮겼다(이전 버전 이전·CLI 명령은 옮기지 않음). 작업 공간 전환·마지막에 쓴 작업 공간·잠긴 작업 공간의
+ * 질문은 {@link WorkspaceSwitch}. SWT 인스턴스 서버 대신 같은 작업 공간의 두 번째 실행이 파일을 넘기는 통로는 {@link InstanceChannel},
+ * 시작 인수의 파일은 {@link StartFiles}.
  * <ul>
  *     <li>{@link #start}는 Equinox 애플리케이션 스레드에서 플랫폼을 초기화한 뒤, Swing 창은 EDT에서 연다.
  *     모델 초기화가 EDT를 막지 않게 하고, Swing 규칙(컴포넌트는 EDT에서만 다룬다)을 지키기 위해서다.</li>
@@ -136,7 +138,10 @@ import java.util.function.Predicate;
  *   ({@code -data}로만 연 작업 공간은 SWT처럼 적지 않음). 잠긴
  *   작업 공간이면 다른 작업 공간 / 끝내기를 물음({@link #showLockedDialog}, "잠금 무시" 없음). File &gt; Switch Workspace로 메인 창이
  *   닫히면 런처의 다시 실행({@code EXIT_RELAUNCH})으로 끝나고 업데이트는 적용하지 않음. 기본 작업 공간이 아닌 작업 공간에는
- *   {@link WorkspaceLocationMigration}을 하지 않음 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md) */
+ *   {@link WorkspaceLocationMigration}을 하지 않음 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md)
+ * - 2026-12-15 시작 인수의 파일을 메인 창이 뜬 뒤 File &gt; Open 경로로 엶({@link StartFiles}). 작업 공간을 잠그면 이 PC 안의 통로
+ *   ({@link InstanceChannel})를 열고, 잠긴 작업 공간을 만난 시작은 먼저 그 통로로 파일을 넘김(받으면 창 없이 끝남, 답이 없으면 전처럼
+ *   잠긴 작업 공간 질문). 메인 창이 닫히면 통로를 닫음 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md) */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
     private static final Log log = Log.getLog(ChromiteSwingApplication.class);
@@ -158,6 +163,15 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
      */
     @Nullable
     private Path relaunchWorkspace;
+    /**
+     * The files among the application arguments ({@link StartFiles}): opened when the main window is up, or handed to the
+     * Chromite that has the workspace locked ({@link InstanceChannel#handOver}).
+     */
+    @NotNull
+    private List<Path> startFiles = List.of();
+    /** This process's end of the channel a second start of the same workspace talks to; null until the workspace is locked. */
+    @Nullable
+    private volatile InstanceChannel instanceChannel;
 
     private OutputStream debugWriter;
     private PrintStream oldSystemOut;
@@ -191,6 +205,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     @NotNull
     private Object run(@NotNull IApplicationContext context) throws Exception {
         StartupTimes times = new StartupTimes();
+        // Chromite.exe <file>...: the installer's "Open with" and the command line (no options, no commands: D13)
+        startFiles = StartFiles.fromArguments(Platform.getApplicationArgs());
         Location instanceLoc = Platform.getInstanceLocation();
         // Set at launch only by -data: nothing has read the instance preferences yet (see ChromiteSwingActivator)
         boolean defaultWorkspace = !instanceLoc.isSet();
@@ -233,7 +249,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
         if (!lockWorkspace(instanceLoc)) {
             // Locked by another Chromite: exit, or start again in the workspace the user chose instead
-            return relaunchWorkspace != null ? WorkspaceSwitch.relaunch(getGlobalDataPath(), relaunchWorkspace) : EXIT_OK;
+            return relaunchWorkspace != null ? WorkspaceSwitch.relaunch(getGlobalDataPath(), relaunchWorkspace, false) : EXIT_OK;
         }
         setWorkspacePath(RuntimeUtils.getLocalPathFromURL(instanceLoc.getURL()));
         if (defaultWorkspace) {
@@ -266,6 +282,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             if (resetResult != null) {
                 log.info(resetResult.describe());
             }
+            // Early, so that a second start during this start finds it; its requests wait for the main window (StartFiles)
+            instanceChannel = InstanceChannel.open(getWorkspacePath());
             useWindowsTrustStore();
             configureNetwork();
 
@@ -301,13 +319,15 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             log.debug("Startup times (ms after the process started): " + times);
             platform.setWorkbenchStarted(true);
             mainWindowClosed.await();
+            // A second start from now on gets the locked workspace's question: this process is ending
+            closeInstanceChannel();
             platform.setWorkbenchStarted(false);
             log.debug("Main window closed");
             Path switchTo = stopRequested ? null : WorkspaceSwitch.getRequested();
             if (switchTo != null) {
                 // File > Switch Workspace, after the exit path's questions. No update is applied: its installer would find the
                 // new start running; a plain exit applies it later
-                return WorkspaceSwitch.relaunch(getGlobalDataPath(), switchTo);
+                return WorkspaceSwitch.relaunch(getGlobalDataPath(), switchTo, true);
             }
             if (!stopRequested) {
                 // After the normal exit path (unsaved editors, open transactions): the helper waits until this process ends
@@ -315,6 +335,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             }
             return EXIT_OK;
         } finally {
+            closeInstanceChannel();
             shutdown();
         }
     }
@@ -323,12 +344,21 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     public void stop() {
         stopRequested = true;
         SwingUtilities.invokeLater(() -> {
+            StartFiles.mainWindowClosed();
             MainFrame frame = mainFrame;
             if (frame != null) {
                 frame.dispose();
             }
         });
         mainWindowClosed.countDown();
+    }
+
+    private void closeInstanceChannel() {
+        InstanceChannel channel = instanceChannel;
+        if (channel != null) {
+            instanceChannel = null;
+            channel.close();
+        }
     }
 
     private static void installLookAndFeel() throws InterruptedException, InvocationTargetException {
@@ -348,7 +378,9 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
      * workspace ({@code ChromiteData/workspace6} in the user's application data folder, the SWT frontend's default) is used,
      * whatever the current folder is.
      * <p>
-     * A workspace locked by another running Chromite: the user picks another workspace or exits ({@link #showLockedDialog}).
+     * A workspace locked by another running Chromite: first that Chromite is asked to come to the front and open this start's
+     * files ({@link InstanceChannel#handOver}); if it takes them, this start ends. Else the user picks another workspace or exits
+     * ({@link #showLockedDialog}).
      * A location not set by {@code -data} is set to the chosen folder here (and asked again if that one is locked too); a
      * location set by {@code -data} cannot change in this process, so the start ends and the launcher starts again in the chosen
      * folder ({@link #relaunchWorkspace}). Where the launcher cannot start again (macOS) that case only tells the lock.
@@ -358,6 +390,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     private boolean lockWorkspace(@NotNull Location instanceLoc) throws InterruptedException {
         Path workspacePath = getWorkspacePath();
         boolean dataSet = instanceLoc.isSet();
+        // Only the workspace this start resolved to: a folder the user picks in the question is not handed over
+        boolean firstTry = true;
         while (true) {
             try {
                 if (!dataSet) {
@@ -373,6 +407,12 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             } catch (Exception e) {
                 log.error("Error locking workspace", e);
             }
+            // The Chromite holding it comes to the front and opens this start's files; this start ends without a window.
+            // When it does not answer (gone, another program's lock, closing, busy) the question below is asked as before
+            if (firstTry && InstanceChannel.handOver(workspacePath, startFiles)) {
+                return false;
+            }
+            firstTry = false;
             String message = NLS.bind(CoreMessages.app_cant_lock_message, workspacePath, GeneralUtils.getProductName());
             if (dataSet && !WorkspaceSwitch.isAvailable()) {
                 showStartupError(CoreMessages.app_cant_lock_title, message);
@@ -413,6 +453,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         frame.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
+                // Requests and files still waiting are not opened: the application is ending (exit, switch workspace)
+                StartFiles.mainWindowClosed();
                 mainWindowClosed.countDown();
             }
         });
@@ -421,6 +463,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         frame.setVisible(true);
         // The first start after an update: "The update is done", then its window closes
         UpdateProgress.mainShown();
+        // After the startup questions the window shows (they are modal: the files wait for them)
+        StartFiles.mainWindowOpened(frame, startFiles);
     }
 
     /**
