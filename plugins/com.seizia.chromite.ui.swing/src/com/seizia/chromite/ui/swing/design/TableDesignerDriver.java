@@ -43,8 +43,14 @@ import java.util.List;
  * 구현은 테이블 클래스의 어댑터({@code org.eclipse.core.runtime.adapters}, plugin.xml)로 등록한다. 어댑터 관리자는 그 드라이버의
  * 테이블을 어댑트할 때만 구현 클래스를 읽으므로, 드라이버 번들은 선택 의존(resolution:=optional)으로 둔다.
  *
+ * <p>
+ * 저장된 테이블에서 할 수 없는 변경({@link #isNewTableOnly})도 드라이버가 알린다. 객체 관리자가 그런 변경을 허용하더라도
+ * 테이블을 다시 만드는 흉내이기 때문이다(예: Generic 계열 중 ALTER TABLE이 없는 방언의 외래 키).
+ *
  * 변경 이력:
  * - 2026-11-06 테이블 디자이너: 최초 작성 (docs/chromite/swing-table-designer.md)
+ * - 2026-12-15 {@link #isNewTableOnly}: 저장된 테이블에 키·외래 키를 더하거나 지우는 것을 테이블 다시 만들기로 흉내 내는 관리자가
+ *   있어, 그 변경을 새 테이블에서만 내주게 함(앱 변경 395, P07)
  */
 public interface TableDesignerDriver {
 
@@ -93,4 +99,13 @@ public interface TableDesignerDriver {
         @NotNull DBSForeignKeyModifyRule updateRule,
         @NotNull List<ForeignKeyColumn> columns
     ) throws DBException;
+
+    /**
+     * Whether children of this type can be added to the table or dropped from it only while the table is new (created
+     * together with it), because the database has no ALTER TABLE statement for them. The designer then does not offer
+     * that change on a saved table, even where the object manager allows it by recreating the table.
+     */
+    default boolean isNewTableOnly(@NotNull DBSEntity table, @NotNull Class<?> childType) {
+        return false;
+    }
 }

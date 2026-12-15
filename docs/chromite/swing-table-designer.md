@@ -39,6 +39,7 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 | `design.TableDesignerDriver` | 드라이버별 부분(인덱스·외래 키 열, CHECK 식) 인터페이스 |
 | `AltibaseNewTableTtlPart` | 새 테이블의 TTL 칸(Table 탭 아래, 서버 확장이 새 테이블에 TTL을 줄 때만). 아래 "새 테이블의 TTL" |
 | `design.PostgreTableDesignerDriver`, `SQLServerTableDesignerDriver`, `MySQLTableDesignerDriver` | 위 인터페이스의 드라이버 구현. 테이블 클래스의 어댑터로 등록(plugin.xml) |
+| `design.GenericTableDesignerDriver` | Generic 계열(`ext.generic` 위에 만든 드라이버: SQLite, H2, DuckDB, Altibase 계열 등)의 인덱스·외래 키. `GenericTableBase` 어댑터. 아래 "Generic 계열 인덱스·외래 키" |
 
 - 진입점: `ObjectExplorerPanel`의 오른쪽 클릭 메뉴 Design(테이블, 뷰 제외)·New Table…(Tables 폴더) → `QueryWindows.designTable/newTable` → `MainFrame`이 탭을 연다.
   같은 테이블의 디자이너가 열려 있으면 그 탭을 보여 준다.
@@ -49,6 +50,7 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 - MANIFEST: `com.seizia.chromite.model.jdbc`(외래 키 규칙 설정이 `JDBCTableForeignKey`에 있음)를 추가. 세 드라이버 번들(`ext.postgresql`, `ext.mssql`, `ext.mysql`)은
   처음에 선택 의존(`resolution:=optional`)으로 넣었으나, 고급 연결 설정([swing-conn-advanced.md](swing-conn-advanced.md))이 같은 번들을 필수 의존으로 넣어
   합칠 때 선택 의존 줄을 뺐다(한 번들은 `Require-Bundle`에 한 번만 적는다).
+  `ext.generic`은 Generic 계열 어댑터가 쓰므로 필수 의존으로 적었다(전에는 `ext.sqlite`의 재수출로만 보였다).
   SWT·JFace 번들은 추가하지 않았다.
 
 ## SWT에서 옮긴 것 (근거)
@@ -76,8 +78,9 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
   `MySQLTableIndexColumn` 생성자가 모두 다름). SWT에서는 이 일을 SWT 플러그인의 설정기가 하므로 Swing 제품에 넣을 수 없다.
   설정기의 UI 아닌 부분만 `TableDesignerDriver`로 옮기고, 테이블 클래스의 Eclipse 어댑터로 등록했다. 어댑터 관리자는 그 드라이버 테이블을
   어댑트할 때만 클래스를 읽는다(드라이버 번들 의존은 위 MANIFEST 항목). PK·UK는 공통 API(`AbstractTableConstraint.addAttributeReference`)가 있어
-  어댑터가 없는 드라이버(DB2, Generic 등)에서도 된다. 인덱스·외래 키·CHECK는 어댑터가 있는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle만 되고,
-  나머지는 추가 단추가 꺼지고 "Not supported for this database yet"을 보여 준다. Oracle(`OracleTableDesignerDriver`, 2026-11-08)은 외래 키 규칙 중
+  어댑터가 없는 드라이버(DB2 등)에서도 된다. 인덱스·외래 키는 어댑터가 있는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle·Generic 계열만 되고
+  CHECK는 Generic 계열을 뺀 넷만 된다. 나머지는 추가 단추가 꺼지고 "Not supported for this database yet"을 보여 준다. 어댑터가 있어도 객체 관리자의
+  `canCreateObject`가 거절하면 같은 문구로 꺼진다. Oracle(`OracleTableDesignerDriver`, 2026-11-08)은 외래 키 규칙 중
   ON DELETE CASCADE·SET NULL만 받는다(ON UPDATE 없음). 다른 규칙은 추가할 때 이유를 알린다([swing-create-objects.md](swing-create-objects.md)).
 - **저장 전 열린 트랜잭션 질문(2026-11-08).** 저장은 명령마다 커밋하고 MySQL·Oracle DDL은 암묵 커밋이라, 미리 보기에서 실행을 고르면
   연결의 열린 트랜잭션을 먼저 묻는다(커밋 / 롤백 / 취소, 사용자 규칙 "트랜잭션 안전").
@@ -359,13 +362,57 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 영향받을 수 있는 기능: MySQL·MariaDB의 디자이너 키 편집·새 테이블, Object Explorer 기본 키 지우기, Schema Compare의 MySQL 계열 키 변경.
 
+## Generic 계열 인덱스·외래 키 (2026-12-15, 앱 변경 395, P07, `chromite/port-designer-generic-index-fk`)
+
+**보고:** Generic 계열(SQLite, H2, DuckDB, Altibase 계열 등 `ext.generic` 위의 드라이버) 테이블에서 디자이너의 Add Index…·Add Foreign Key…가 꺼져 있었다.
+
+**근본 원인:** 모델 쪽은 다 있다. `ext.generic` plugin.xml이 `GenericIndexManager`·`GenericForeignKeyManager`·`GenericPrimaryKeyManager`를 등록한다.
+빠진 것은 SWT `ext.generic.ui`의 설정기(`GenericTableIndexConfigurator`, `GenericTableForeignKeyConfigurator`)가 하던 일이다. 이 일은 새 인덱스·외래 키에
+열을 넣고 종류·규칙을 정한다. Swing에는 `GenericTableBase` 어댑터가 없어 `TableDesignSession.canCreate`가 인덱스·외래 키를 꺼 두었다.
+
+**만든 것:**
+- `GenericTableDesignerDriver`는 SWT 설정기의 UI 아닌 부분이다.
+  - 인덱스: 종류는 `getTableIndexTypes()`의 첫 값(SWT `EditIndexPage`의 기본값)이다. 열은 `GenericTableIndexColumn`(위치, 오름차순)으로 넣는다.
+    `supportUniqueIndexes()`가 거짓인 테이블에서 고유 인덱스를 고르면 거절한다.
+  - 외래 키: 참조 키, ON DELETE/UPDATE, `NOT_DEFERRABLE`을 넣고 열 쌍은 `GenericTableForeignKeyColumnTable`로 넣는다.
+  - Altibase 계열의 인덱스·고유 키·외래 키 클래스는 각각 `GenericTableIndex`·`GenericUniqueKey`·`GenericTableForeignKey`를 상속하거나 그대로 쓴다.
+    그래서 같은 어댑터로 된다.
+- 추가 단추와 키 종류는 관리자의 `canCreateObject`로 켜고 끈다(`TableDesignSession.canCreateChild`). 드라이버 이름으로 나누지 않는다.
+  Generic 관리자는 테이블이 인덱스나 참조 무결성을 지원하는지, 인덱스를 만들고 지울 수 있는지, 저장된 테이블을 ALTER TABLE로 바꿀 수 있는지
+  (`GenericUtils.canAlterTable` → `SQLDialect.supportsAlterTableStatement`)를 본다.
+- 저장된 테이블을 ALTER TABLE로 바꿀 수 없는 DB(SQLite)에서는 다음을 끈다.
+  - 키·외래 키의 추가 단추. 설명은 "이 데이터베이스에서는 새 테이블을 만들 때만 추가할 수 있습니다"이다(`designer_action_new_table_only`).
+  - 키·외래 키의 삭제와 PK 확인란.
+  - 판단은 `TableDesignerDriver.isNewTableOnly`가 하고 Generic 구현은 방언의 `supportsAlterTableStatement`를 본다. 인덱스는 CREATE/DROP INDEX라 해당하지 않는다.
+  - 이유: SQLite 외래 키 관리자는 저장된 테이블에서 테이블을 다시 만들어 흉내 낸다(임시 테이블에 복사, DROP, CREATE, INSERT).
+    디자이너는 이 흉내를 쓰지 않는다. 키 추가와 PK 확인란은 실패할 `ALTER TABLE … ADD CONSTRAINT`를 만들었었다.
+- 새 테이블을 저장하면 저장된 테이블이 되므로 추가 단추의 상태와 설명을 다시 읽을 때마다 다시 계산한다(`TableDesignerPanel.updateAddAction`).
+- 스크립트는 전과 같은 미리 보기와 저장 경로를 거친다(열린 트랜잭션 질문 포함).
+
+**확인(만든 앱, 영어·한국어, 로컬 파일 DB, 두 번째 연결로 카탈로그 조회):**
+
+| DB | 새 테이블 인덱스 | 새 테이블 외래 키 | 저장된 테이블 인덱스 추가·삭제 | 저장된 테이블 외래 키 추가·삭제 |
+|---|---|---|---|---|
+| SQLite 3(번들 드라이버) | 됨: `CREATE INDEX` | 됨: CREATE TABLE 안의 `CONSTRAINT … FOREIGN KEY … ON DELETE CASCADE`(`pragma_foreign_key_list` 일치) | 됨: `CREATE UNIQUE INDEX … (name DESC,chr395p_id)`, `DROP INDEX`(`pragma_index_xinfo` 일치) | 꺼짐(새 테이블에서만 추가), 삭제도 꺼짐. 키 추가·PK 확인란도 꺼짐 |
+| H2 2.2 | 됨 | 됨 | 됨: `CREATE UNIQUE INDEX`, `DROP INDEX`(`INFORMATION_SCHEMA.INDEX_COLUMNS` 일치) | 됨: `ALTER TABLE … ADD CONSTRAINT … FOREIGN KEY … ON DELETE CASCADE`, `DROP CONSTRAINT`(`REFERENTIAL_CONSTRAINTS` 일치) |
+| DuckDB | 코드로만 확인(드라이버 없음) | 코드로만 확인 | 코드로만 확인 | 코드로만 확인. 방언이 ALTER TABLE을 지원한다고 알려 추가 단추가 켜진다 |
+| Altibase 계열 | 코드로만 확인 | 코드로만 확인 | 코드로만 확인 | 코드로만 확인 |
+
+- H2는 앱에 드라이버가 들어 있지 않다. 그래서 시험용 작업 공간에서만 로컬에 있던 H2 2.2 jar를 드라이버 라이브러리로 지정했다(내려받기 없음).
+
+**남긴 것:**
+- DuckDB의 저장된 테이블 외래 키 추가는 `ALTER TABLE … ADD CONSTRAINT … FOREIGN KEY`를 만든다. DuckDB 문서로는 이 문장과 ON DELETE CASCADE를 받지 않는다.
+  끄려면 `ext.duckdb`에 그 능력을 알리는 값이 있어야 한다. 이 작업 범위 밖이라 따로 다룬다.
+- Generic 계열의 CHECK 제약은 넣지 않았다(`getCheckConstraintClass`가 null이다). SWT `GenericTablePrimaryKeyConfigurator`는 키 객체가
+  `DBSTableCheckConstraint`이면(H2, Altibase 계열 등의 제약 클래스) 식을 넣었다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
 - 다른 객체(시퀀스, 프로시저 등)의 속성 편집: 같은 `PropertySourceEditable` 시트로 만들 수 있으나 이번에는 하지 않았다.
 - 열 순서 바꾸기(SSMS 끌어 놓기), 실행 취소·다시 실행(Ctrl+Z), 저장된 키·인덱스의 열 구성 편집(지금은 지우고 다시 추가).
 - 다른 스키마의 테이블을 참조하는 외래 키(대화상자는 같은 스키마·카탈로그의 테이블만 보여 줌).
-- DB2·Generic 등의 인덱스·외래 키·CHECK(드라이버 구현 추가 필요).
+- DB2 등 어댑터가 없는 드라이버의 인덱스·외래 키·CHECK, Generic 계열의 CHECK(드라이버 구현 추가 필요).
 - ~~(2026-11-08 확인에서 찾음) SQL Server 저장된 열 이름 바꾸기가 `sp_rename` 없이 `ALTER COLUMN`으로 나가는 것, 저장 스크립트가 중간에 실패할 때 앞 문장이 남는 것과
   디자이너가 보이는 상태, 다시 만든 기본값 제약 조건의 이름(위 "확인 (2026-11-08, SQL Server·MariaDB…)").~~ 2026-11-08 고침(위 "후속 29 d–f").
 - ~~SQL Server 테이블·프로시저 이름 바꾸기(`SQLServerBaseTableManager`, `SQLServerProcedureManager`)의 `sp_rename` 첫 인자는 따옴표를 두 번 쓰지 않은 채
@@ -400,3 +447,5 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 - 2026-12-06 앱 변경 #280(`chromite/table-designer-mysql-primary-key`): MySQL·MariaDB 기본 키를 이름 없이 쓰고, 저장된 키를 바꾸면 한 문장
   `DROP PRIMARY KEY, ADD PRIMARY KEY (…)`, 서버가 거절할 AUTO_INCREMENT 키 변경은 보내기 전에 거절. 위 "MySQL·MariaDB 기본 키 바꾸기".
 - 2026-12-09 앱 변경 #310(`chromite/details-list-edit`): 개체 세부 정보 도구 막대의 디자인 단추를 진입점에 더함. 위 "구조"의 진입점.
+- 2026-12-15 앱 변경 395, P07(`chromite/port-designer-generic-index-fk`): Generic 계열 인덱스·외래 키(`GenericTableDesignerDriver`), 추가 단추를 관리자의
+  `canCreateObject`로 켜고 끔, 저장된 테이블에 ALTER TABLE을 쓸 수 없는 DB의 키·외래 키 추가·삭제와 PK 확인란을 끔. 위 "Generic 계열 인덱스·외래 키".
