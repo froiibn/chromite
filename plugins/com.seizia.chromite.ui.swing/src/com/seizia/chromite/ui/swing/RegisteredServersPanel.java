@@ -119,6 +119,8 @@ import java.util.Set;
  *   (앱 변경 #135, docs/chromite/swing-conn-advanced.md "URL 방식 연결의 주소")
  * - 2026-11-16 서버 메뉴의 Change Password…: 연결된 서버의 DB가 비밀번호 바꾸기를 지원하지 않으면 보이지 않음(전에는 꺼짐), 연결되지 않은
  *   서버는 전처럼 꺼짐(앱 변경 #137, docs/chromite/context-menus.md)
+ * - 2026-12-15 서버 메뉴의 읽기 전용 연결 체크 항목(Properties… 뒤, {@link ConnectionCommands#toggleReadOnly}, 앱 변경 372,
+ *   docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  */
 final class RegisteredServersPanel extends JPanel {
 
@@ -381,6 +383,10 @@ final class RegisteredServersPanel extends JPanel {
             popupMenu.add(createMoveToMenu(container));
             popupMenu.addSeparator();
             popupMenu.add(menuItem(CoreMessages.servers_properties, null, () -> ConnectionCommands.edit(this, container)));
+            // The menu is filled each time it opens, so the check mark is the saved setting
+            JCheckBoxMenuItem readOnlyItem = new JCheckBoxMenuItem(ConnectionMessages.settings_read_only, container.isConnectionReadOnly());
+            readOnlyItem.addActionListener(e -> ConnectionCommands.toggleReadOnly(this, container));
+            popupMenu.add(readOnlyItem);
             // Only databases that can change the connected user's password; the data source tells it, so a server that is
             // not connected shows the item disabled (as Object Explorer, ContextMenus)
             boolean canChangePassword = ConnectionCommands.getPasswordManager(container) != null;

@@ -110,6 +110,7 @@
 | Find Objects…, Compare Schemas… | 1299, 1301 | 빈 곳, 연결 노드, 데이터베이스·스키마(`ObjectSearchPanel.findScope`, `SchemaComparePanel.findContainer`가 고른 노드에서 시작) | – |
 | Search Data… | 1300 `findScope` | 같음(스키마·카탈로그·테이블 폴더, 같은 부모의 테이블) | – |
 | Edit Connection…, Duplicate Connection | 1302, 1330 | 연결 노드 | – |
+| Read-only connection(체크, 2026-12-15 앱 변경 372) | 없음(새 항목) | 연결 노드 | –(체크는 연결의 읽기 전용 설정) |
 | Change Password… | 1304 | 연결 노드이고 연결된 DB가 지원함(닫힌 연결은 알 수 없어 보임) | 연결됨 |
 | Copy Name | `ExplorerObjectCommands.update` | 노드가 있음 | – |
 | Copy Qualified Name | 같은 곳 | 모두 DB 객체 | – |
@@ -192,7 +193,7 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
 
 | 곳 | 파일:줄 | 항목과 판단 | 결과 |
 |---|---|---|---|
-| Registered Servers 트리 | `RegisteredServersPanel.java:369` | 서버·그룹·빈 곳마다 따로 만든다(종류는 이미 숨김). 서버의 Change Password…만 연결된 서버의 DB가 지원하지 않아도 꺼진 채 보였다(:382) | 바꿈: 연결된 서버가 지원하지 않으면 숨김, 연결 안 됨이면 꺼짐(개체 탐색기와 같음) |
+| Registered Servers 트리 | `RegisteredServersPanel.java:369` | 서버·그룹·빈 곳마다 따로 만든다(종류는 이미 숨김). 서버의 Change Password…만 연결된 서버의 DB가 지원하지 않아도 꺼진 채 보였다(:382) | 바꿈: 연결된 서버가 지원하지 않으면 숨김, 연결 안 됨이면 꺼짐(개체 탐색기와 같음). 2026-12-15 서버 메뉴 Properties… 다음에 Read-only connection 체크 항목(앱 변경 372) |
 | 문서 탭 | `DocumentTabMenu.java:235` | 저장·이름 바꾸기·연결 변경·경로 복사·상위 폴더 열기가 쿼리 창이 아닌 탭(ER 다이어그램, Activity Monitor, 디자이너)에서 꺼짐(:242–260) | 바꿈: 쿼리 창 탭에서만 보임, 저장 전 창의 경로 항목·실행 중 창의 연결 변경은 꺼짐, `ContextMenus.tidy` |
 | Messages 탭 | `QueryResultsView.java:654` | "오류 위치로 가기"가 위치 없는 글자에서 꺼짐(:688) | 바꿈: 위치를 아는 오류 글자에서만 보임 |
 | ER 다이어그램 개체 | `ErdDiagramPanel.java:489` | Design(뷰에서 꺼짐 :495), Select Top(:499) | 바꿈: 해당하는 개체에서만 보임, `tidy` |
@@ -469,3 +470,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
 - 2026-12-04 Object Details 목록 탭에 개체 탐색기와 같은 오른쪽 클릭 메뉴(행, 빈 곳은 그 탭의 폴더)(앱 변경 #249, `chromite/object-details-ddl-menu`).
 - 2026-12-15 Query Manager에 Remove from List(Delete), Clear 앞(앱 변경 356, `chromite/port-query-manager-sort-delete`, [swing-query-manager.md](swing-query-manager.md) "정렬과 목록에서 빼기").
 - 2026-12-15 개체 탐색기 Filter… 아래 Hide / Show Only(앱 변경 369, `chromite/port-explorer-filters-double-click`, [swing-explorer-productivity.md](swing-explorer-productivity.md) "선택한 개체로 거르기").
+- 2026-12-15 Object Explorer 연결 노드(Edit Connection… 다음)와 Registered Servers 서버 메뉴(Properties… 다음)에 Read-only connection 체크 항목. Object Details 목록의
+  메뉴 사본도 체크를 보임(앱 변경 372, `chromite/port-connection-readonly-toggle`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "연결 메뉴의 읽기 전용 켜고 끄기").

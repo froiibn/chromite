@@ -1698,6 +1698,56 @@ T-SQL 계열에서 세션에만 있는 개체만 쓰는 문장은 보낸다. 전
 - `@ai`는 AI 제공자에 묻지 않으려고 실행하지 않고 코드로만 보았다(아래 "남은 것").
 - 시험 표, 로그 표, 프로시저, SQL Server 시험 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
 
+## 연결 메뉴의 읽기 전용 켜고 끄기 (2026-12-15, 앱 변경 372)
+
+SWT의 읽기 전용 전환 명령(`DataSourceReadonlyHandler`)을 옮겼다. 사용자 결정 D2(2026-12-15): 연결 메뉴에만 두고 있는 흐름을 다시 쓴다.
+
+- **자리.** Object Explorer 연결 노드 메뉴의 Edit Connection… 다음, Registered Servers 서버 메뉴의 Properties… 다음에 체크 항목
+  "Read-only connection" / "읽기 전용 연결"(연결 대화상자 체크 상자와 같은 글 `ConnectionMessages.settings_read_only`). 체크는 저장된 설정이다
+  (메뉴를 열 때마다 읽음). Object Details 목록의 메뉴 사본도 체크를 보인다. 도구 막대 단추, 새 대화상자, Options 페이지는 없다.
+- **하는 일(`ConnectionCommands.toggleReadOnly`).** 연결 대화상자의 체크 상자가 바꾸는 값(`DataSourceDescriptor.connectionReadOnly`)을 뒤집어
+  `persistConfiguration`으로 저장한다. 저장 앞뒤는 대화상자와 같다: 잠긴 연결은 잠금 비밀번호를 먼저 묻고(`ConnectionDialog.checkLockPassword`, 취소하면
+  바꾸지 않음), 연결되어 있으면 "연결이 변경되었습니다. 다시 연결하시겠습니까?"를 묻는다. 예는 기존 다시 연결(`ConnectionCommands.reconnect`)이라
+  열린 트랜잭션을 커밋 / 롤백 / 취소로 먼저 묻는다. 명령이 스스로 세션을 닫거나 다시 열거나 옮기지 않고, 커밋·롤백하지 않는다.
+  SWT는 묻지 않고 무효화(세션 다시 열기)했다.
+- **설정을 읽는 곳과 적용 시점.** 읽기 전용은 두 층이다.
+  - 실행할 때 연결 설정을 읽는 곳(바꾸면 열린 쿼리 창에도 바로 적용): 쿼리 창의 실행 전 거절(`SqlExecutionSafety.checkReadOnly`), Query Library 예약 실행,
+    SQL 스크립트·SQL 도구 작업과 작업 실행기(`ReadOnlyConnectionGuard`, `SQLScriptProcessor`, `SQLQueryExecuteJob`), 원본이 쿼리인 내보내기
+    (`SQLQueryDataContainer`), 편집·가져오기 권한(`DataSourceDescriptor.hasModifyPermission`: 결과 편집, 테이블 디자이너, 가져오기), Object Explorer의
+    삭제·이름 바꾸기·새 개체·유지 관리·속성 편집, Chromite Agent의 쓰기 도구.
+  - 세션을 열 때 읽는 곳(그 뒤 연 세션부터 적용): JDBC `setReadOnly`(`JDBCDataSource.openConnection`), PostgreSQL `readOnly`·`readOnlyMode=always`
+    연결 속성, 시작 쿼리 거르기(`JDBCExecutionContext.filterBootstrapQueries`), DB별 연결 속성(SQLite, DB2, HANA, ClickHouse, MySQL 기본 DB).
+    결과 그리드의 편집 가능 여부는 결과를 읽을 때 정한다.
+- **그래서 다시 연결하지 않으면.** 켜기: 판단에 걸리는 문장은 열린 창에서도 바로 거절되고, 판단이 보내는 문장(프로시저 호출, 블록)은 다시 연결할 때까지
+  읽기·쓰기 세션에서 실행된다. 끄기: 앱의 거절은 바로 풀리지만, 읽기 전용으로 연 PostgreSQL·MariaDB·MySQL 세션은 서버가 쓰기를 거절한다
+  (25006, 1792). 둘 다 다시 연결하면 맞춰진다. 이것이 대화상자와 같이 다시 연결을 묻는 이유다.
+- **열린 트랜잭션.** 켜도 끝낼 수 있다: 세션의 COMMIT·ROLLBACK 문장은 읽기 전용 판단이 보내고(위 "읽기 전용 연결의 변경 문 거절" 표),
+  Query &gt; Commit / Roll Back과 상태 줄의 트랜잭션 칸은 읽기 전용을 보지 않는다. 트랜잭션 칸은 그대로 남는다.
+- **연결 유형의 제한.** 연결 유형에는 읽기 전용 값이 없고 제한(데이터 편집, 구조 편집, 스크립트 실행, 가져오기)은 따로 있다. 끄기는 연결 자신의 값만 바꾸고
+  `hasModifyPermission`은 연결 유형(또는 연결별 제한)을 그대로 보므로 약해지지 않는다. 대화상자 체크 상자처럼 항목은 늘 켜져 있다.
+
+### 확인 (앱 변경 372, 2026-12-15)
+
+이 변경의 빌드를 빈 작업 공간에서 실행하고 앱 안 시험 에이전트가 메뉴 항목을 눌렀다. PostgreSQL 17과 MariaDB 11.8, 수동 커밋 연결과 값을 보는 다른 자동 커밋
+연결, 이 작업이 만든 `chr_372` 스키마·데이터베이스의 `chr_372_t`만 썼다.
+
+| 단계 | PostgreSQL | MariaDB |
+|---|---|---|
+| 열린 창에서 UPDATE(트랜잭션 열림) 뒤 켜기, 다시 연결 질문에 아니요 | 설정 저장(`read-only: true`), 같은 세션·같은 JDBC 연결, 트랜잭션 열림 | 같음 |
+| 같은 창의 UPDATE | 앱이 거절(보내지 않음), 다른 세션 값 그대로 | 같음 |
+| 같은 창의 SELECT | 실행 | 실행 |
+| 열린 트랜잭션 끝내기 | `COMMIT` 문장 실행, 다른 세션에 값이 보임 | Query &gt; Commit, 다른 세션에 값이 보임 |
+| 끄기(아니요), 같은 세션의 UPDATE | 실행(읽기·쓰기로 연 세션) | - |
+| 열린 트랜잭션에서 켜기, 질문에 예 | 트랜잭션 질문(Commit / Roll Back / Cancel), 취소하면 연결·트랜잭션 그대로, 설정은 켜짐 | - |
+| Reconnect 뒤 | 세션 셋 모두 `isReadOnly=true` | 같음 |
+| 끄기(아니요), 같은 세션의 UPDATE | 서버 거절 25006 | 서버 거절 1792 |
+| 끄기(예: 다시 연결) 뒤 UPDATE·Commit | 실행, 다른 세션에 값이 보임 | 같음 |
+| 잠긴 연결 | 잠금 비밀번호 질문, 취소하면 그대로, 맞는 비밀번호면 바뀜 | - |
+| Registered Servers 서버 메뉴 | 체크가 설정을 따르고 누르면 바뀜, Object Explorer 메뉴도 같은 체크 | - |
+| 앱을 다시 시작한 뒤(한국어) | 체크 켜짐, 새 세션 `isReadOnly=true`, UPDATE 거절, 메뉴·질문 한국어 | 끈 값 그대로 |
+
+시험 스키마와 데이터베이스는 지우고 카탈로그에서 없음을 확인했다.
+
 ## 트랜잭션 안에서 실행할 수 없는 문장 (2026-12-05, 앱 변경 #231)
 
 ### 문제
@@ -1803,6 +1853,7 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 | 스크립트 실행 제한 | `processQueries`에서 모두 거절 | 같음(`execute()`에서 연결 전에 거절) |
 | 읽기 전용 연결의 변경 문 거절(`SQLEditor.java:3115-3124`) | 실행 전 오류 대화상자 | 같은 판단 + TRUNCATE·LSM DROP, 준비 Job에서 메시지 탭 오류로 거절(2026-12-02) |
 | SQL 스크립트 작업(`scriptExecute`)의 읽기 전용 연결 | 검사 없음(드라이버의 `setReadOnly`만) | 바꾸는 문장만 보내기 전에 거절, 작업 실패(2026-12-05, 앱 변경 234) |
+| 읽기 전용 전환(`DataSourceReadonlyHandler`) | 도구 막대 토글, 저장 뒤 묻지 않고 세션 무효화 | 연결 메뉴의 체크 항목, 저장 뒤 다시 연결을 물음(대화상자와 같음), 잠긴 연결은 잠금 비밀번호(2026-12-15, 앱 변경 372) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
 
 ## 검증 (2026-11-07)
@@ -1991,3 +2042,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   오류로 실행을 멈춤. 전에는 읽기 전용 Oracle 연결의 쿼리 창과 예약 실행에서 `EXEC INSERT …`가 보내져 썼고, 예약 실행은 포함한 파일의 쓰는 문장도
   보냈다. 위 "명령이 만든 문장". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능(읽기 전용 연결에서만): 쿼리 창(F5, 명령 `EXEC`·`@ai`·
   `@include`·`source`), Query Library 예약 실행
+- 2026-12-15, 앱 변경 372 연결 메뉴의 읽기 전용 켜고 끄기(`chromite/port-connection-readonly-toggle`, SWT `DataSourceReadonlyHandler`, 사용자 결정 D2):
+  Object Explorer 연결 노드와 Registered Servers 서버 메뉴의 체크 항목 "Read-only connection"(`ConnectionCommands.toggleReadOnly`). 연결 대화상자와 같은 값과 같은
+  저장 뒤 단계(잠금 비밀번호, 연결 중이면 다시 연결 질문). 위 "연결 메뉴의 읽기 전용 켜고 끄기". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  연결 대화상자의 저장(잠금 비밀번호 질문을 함께 씀), Object Explorer와 Object Details 목록의 오른쪽 클릭 메뉴, Registered Servers 서버 메뉴

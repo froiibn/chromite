@@ -335,6 +335,8 @@ import java.util.regex.Pattern;
  * - 2026-12-15 Script as에 DROP 대상(ALTER 대상 뒤, 앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상")
  * - 2026-12-15 필터 폴더의 개체에 Hide / Show Only({@link #filterBySelection}), 연결 두 번 클릭 "최근 스크립트 열기"({@link #openRecentScript})
  *   (앱 변경 369, docs/chromite/swing-explorer-productivity.md "선택한 개체로 거르기", "두 번 클릭")
+ * - 2026-12-15 연결 노드 메뉴의 읽기 전용 연결 체크 항목(Edit Connection 뒤, {@link ConnectionCommands#toggleReadOnly}). 트리 밖 노드의
+ *   메뉴 사본도 체크 표시를 지킴 (앱 변경 372, docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -530,6 +532,10 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action reconnectAction;
     private final Action invalidateAction;
     private final Action editConnectionAction;
+    /**
+     * Check item: selected ({@link Action#SELECTED_KEY}) while the selected connection is read-only.
+     */
+    private final Action readOnlyAction;
     private final Action changePasswordAction;
     private final Action renameAction;
     private final Action deleteAction;
@@ -929,6 +935,14 @@ final class ObjectExplorerPanel extends JPanel {
             }
         });
         editConnectionAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+        // The check mark is the connection's setting, not the item's own toggle: a canceled lock password changes nothing
+        readOnlyAction = createAction(ConnectionMessages.settings_read_only, () -> {
+            if (getSelectedNavigatorNode() instanceof DBNDataSource node) {
+                ConnectionCommands.toggleReadOnly(this, node.getDataSourceContainer());
+            }
+            updateActions();
+        });
+        readOnlyAction.putValue(Action.SELECTED_KEY, Boolean.FALSE);
         changePasswordAction = createAction(ConnectionMessages.commands_change_password_menu, () -> runOnSelectedDataSource(ConnectionCommands::changePassword));
         renameAction = createAction(CoreMessages.explorer_rename, () -> {
             if (getSelectedNavigatorNode() instanceof DBNDataSource node) {
@@ -1077,6 +1091,7 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(compareSchemasAction);
         popupMenu.addSeparator();
         popupMenu.add(editConnectionAction);
+        popupMenu.add(new JCheckBoxMenuItem(readOnlyAction));
         popupMenu.add(duplicateConnectionAction);
         popupMenu.add(changePasswordAction);
         popupMenu.add(objectCommands.getCopyNameAction());
@@ -1374,7 +1389,9 @@ final class ObjectExplorerPanel extends JPanel {
                 }
                 target.add(copy);
             } else if (component instanceof JMenuItem source) {
-                JMenuItem copy = new JMenuItem(source.getText(), source.getIcon());
+                JMenuItem copy = source instanceof JCheckBoxMenuItem check
+                    ? new JCheckBoxMenuItem(source.getText(), source.getIcon(), check.isSelected())
+                    : new JMenuItem(source.getText(), source.getIcon());
                 copy.setToolTipText(source.getToolTipText());
                 if (source.getAccelerator() != null && keys.contains(source.getAccelerator())) {
                     copy.setAccelerator(source.getAccelerator());
@@ -1613,6 +1630,8 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.setApplies(compareSchemasAction, projectPlace || scopeNode);
         compareSchemasAction.setEnabled(project);
         ContextMenus.set(editConnectionAction, connectionNode, true);
+        ContextMenus.set(readOnlyAction, connectionNode, true);
+        readOnlyAction.putValue(Action.SELECTED_KEY, connectionNode && dataSource != null && dataSource.isConnectionReadOnly());
         // Only databases that can change the connected user's password (ChangeUserPasswordPropertyTester); the data source
         // tells it, so a closed connection shows the item disabled
         boolean canChangePassword = connectionNode && ConnectionCommands.getPasswordManager(dataSource) != null;

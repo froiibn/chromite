@@ -58,7 +58,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 연결 명령: 새로 만들기, 편집, 이름 바꾸기, 복제, 삭제, 연결, 연결 끊기, 다시 연결. Object Explorer와 메뉴가 함께 쓴다.
+ * 연결 명령: 새로 만들기, 편집, 읽기 전용 켜고 끄기, 이름 바꾸기, 복제, 삭제, 연결, 연결 끊기, 다시 연결. Object Explorer와 메뉴가 함께 쓴다.
  *
  * 설계: SWT의 명령 처리기({@code DataSourceHandler}, {@code DataSourceDescriptorManager.deleteObject},
  * {@code NavigatorHandlerObjectRename})에서 UI와 무관한 부분을 모델 코드로 그대로 따른다.
@@ -97,6 +97,9 @@ import java.util.Set;
  *   {@code DBAUserPasswordManager}를 줄 때만) (docs/chromite/swing-conn-advanced.md "비밀번호 바꾸기")
  * - 2026-11-25 {@link #invalidate}가 끝나면 다시 연 연결의 쿼리 창들이 DB 선택·상태 줄을 다시 읽음. 다시 연 세션이 원래 DB를 받지 못하면
  *   (그새 지운 DB) 세션의 실제 DB를 가지는데 창은 옛 DB를 보였다(docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
+ * - 2026-12-15 {@link #toggleReadOnly}: 연결 메뉴에서 읽기 전용 연결을 켜고 끔(SWT {@code DataSourceReadonlyHandler}, 앱 변경 372).
+ *   연결 대화상자의 체크 상자와 같은 설정과 같은 저장 뒤 단계(잠금 비밀번호, 연결 중이면 다시 연결 질문). SWT처럼 스스로 다시 열지 않는다
+ *   (docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  */
 final class ConnectionCommands {
 
@@ -159,6 +162,31 @@ final class ConnectionCommands {
     static void editAutoCommit(@Nullable Component parent, @NotNull DBPDataSourceContainer dataSource) {
         if (dataSource instanceof DataSourceDescriptor descriptor) {
             ConnectionDialog.openEditAutoCommit(getWindow(parent), descriptor);
+        }
+    }
+
+    /**
+     * "Read-only connection" of the connection menus (SWT {@code DataSourceReadonlyHandler}): turns the setting of the
+     * connection dialog's check box on or off and saves it, with the dialog's steps around a save. A locked connection
+     * asks for its lock password first. The query window and the other commands read the setting when they run, so it
+     * applies to them at once; the open sessions keep the driver's read-only state they were opened with, so a connected
+     * connection is asked whether to reconnect (the dialog's question; reconnecting asks about open transactions).
+     */
+    static void toggleReadOnly(@Nullable Component parent, @NotNull DBPDataSourceContainer dataSource) {
+        if (!(dataSource instanceof DataSourceDescriptor descriptor)
+            || descriptor.isLocked() && !ConnectionDialog.checkLockPassword(getWindow(parent), descriptor)) {
+            return;
+        }
+        boolean readOnly = !descriptor.isConnectionReadOnly();
+        descriptor.setConnectionReadOnly(readOnly);
+        if (!descriptor.persistConfiguration()) {
+            // persistConfiguration has shown the error; the menu shows the saved state again
+            descriptor.setConnectionReadOnly(!readOnly);
+            return;
+        }
+        if (descriptor.isConnected() && DBWorkbench.getPlatformUI().confirmAction(ConnectionMessages.dialog_changed_title,
+            NLS.bind(ConnectionMessages.dialog_changed_reconnect, descriptor.getName()))) {
+            reconnect(descriptor);
         }
     }
 
