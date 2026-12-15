@@ -32,6 +32,8 @@ SQL 편집기 자동완성(model.sql의 새 완성 엔진 `SQLQueryCompletionCon
 | `ext.oracle` `OracleSQLDialect.DialectFeatures.isRoutineCallByNameInBlocks` (앱 변경 387) | Oracle은 켬(PL/SQL `proc(1);`, `pkg.proc;`) |
 | `model.sql` `SQLQueryCompletionContext.isProceduralStatementStart`, `prepareBlockCallCompletions` (앱 변경 387) | 블록 안 문장 맨 앞인지 구문 트리로 보고, 그 자리에 호출 대상 루틴·패키지·스키마 |
 | `ui.swing` `CoreMessages` `options_show_procedures_tip` (앱 변경 387) | 설정 도구 설명에 "PL/SQL 블록 안 문장 맨 앞" 추가 |
+| `model.lsm` `SQLStandardParser.g4` (앱 변경 398) | 선언부의 `:=` 초기값, `%TYPE`·`%ROWTYPE`, 예외·`TYPE`·PL/SQL 커서 선언(아래 "PL/SQL 선언부") |
+| `model.sql` `SQLQueryStatementModel`, `SQLQueryRelationDeclarationStatement` (앱 변경 398) | PL/SQL 커서 선언 규칙을 커서 선언 모델로 |
 
 ## 근본 원인
 
@@ -247,9 +249,10 @@ Oracle PL/SQL은 블록 안에서 프로시저를 이름만으로 부른다(`CHR
 | `LOOP` | `proceduralLoop`(앞이 `END`가 아니고 그 루프가 문장 맨 앞일 때) | `LOOP`, `FOR i IN 1..3 LOOP`, `WHILE … LOOP`, `FOR r IN (SELECT …) LOOP` |
 
 제안하지 않는 자리: 선언부(`DECLARE`·`IS` 뒤), 식 안(`v := CASE WHEN … THEN x`, `IF x THEN`의 조건, 인자 자리), 문자열·주석,
-`END LOOP` 뒤 이름. 다음은 기존 파싱이 블록 구조를 잃어 이 기능도 나오지 않는다(아래 "남긴 것").
+`END LOOP` 뒤 이름. 다음은 파싱이 블록 구조를 잃어 이 기능도 나오지 않는다(아래 "남긴 것").
 
-- 선언부에 문법이 모르는 선언이 있는 블록: 초기값(`v NUMBER := 1;`), `EXCEPTION`, `%ROWTYPE`, `TYPE … IS TABLE OF`, `CURSOR c IS SELECT …`.
+- 선언부에 문법이 아직 모르는 선언이 있는 블록: `CONSTANT`, `NOT NULL`, `SUBTYPE`, `PRAGMA`. 초기값·`EXCEPTION`·`%ROWTYPE`·`%TYPE`·
+  `TYPE … IS TABLE OF`·`CURSOR c IS SELECT …`는 앱 변경 398에서 읽게 했다(아래 "PL/SQL 선언부").
 - `END`가 아직 없는 블록, 한 줄에 쓴 두 문장(`NULL; CHR_P|`). 편집기의 문장 나누기가 블록을 한 문장으로 잡지 못한다.
 - 따옴표 이름을 쓰는 중(`"CHR_P|`).
 
@@ -286,12 +289,73 @@ Oracle PL/SQL은 블록 안에서 프로시저를 이름만으로 부른다(`CHR
 - Query Manager: 캐시가 찬 뒤 블록 안 완성은 질의 0개. 끝난 뒤 모든 문맥에 열린 트랜잭션이 없었다.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번).
 
+## PL/SQL 선언부
+
+선언부에 초기값(`v NUMBER := 1;`), `EXCEPTION`, `%ROWTYPE`·`%TYPE`, `TYPE … IS TABLE OF`·`IS RECORD`, `CURSOR c IS SELECT …`가 있는
+Oracle 블록에서는 블록 안의 완성이 모두 깨져 있었다(앱 변경 387의 호출 제안, FROM 뒤 테이블, 별칭 점 뒤 열). 목록이 아예 없거나, 글자로
+거르지 않은 키워드·테이블·스키마 100여 개가 나왔다.
+
+원인(형태마다 구문 트리로 확인):
+
+- **초기값 `:=`.** `localTypedVariable`(`SQLStandardParser.g4`)이 `=`와 `DEFAULT`만 받았다. 선언부가 실패하면 `sqlQuery`의 두 갈래
+  (`variableStatement`, `proceduralBlock`)가 같은 단말에서 막히고, ANTLR는 규칙을 끝낼 수 있는 스크립트 변수 갈래(`DECLARE v NUMBER`)를
+  고른다. 그 뒤 블록 전체가 오류 단말로 붙고 오류는 보고되지 않는다. PostgreSQL에서는 `:`가 이름 붙은 매개변수 접두어로 읽혀
+  (`CustomNamedParameterPrefix`, 접두어가 둘 이상인 방언) `Colon`만 받아서는 고쳐지지 않았다.
+- **`EXCEPTION`, `%ROWTYPE`·`%TYPE`.** 같은 길. 선언 규칙에 예외 선언이 없고, `%`(`Percent`)는 문법 어디에도 쓰이지 않았다.
+- **`TYPE … IS …`, `CURSOR c IS …`.** 선언 규칙에 없어 `DECLARE`에서 바로 실패하고(no viable alternative) 트리가 사라진다. 기존
+  `cursorDeclaration`은 이름이 앞에 오는 형태(`DECLARE c CURSOR FOR`, `c CURSOR FOR`)만 읽는다.
+- **루틴 본문**(`CREATE PROCEDURE … IS v NUMBER := 0; BEGIN`): `routineDeclarationsAndBlock`이 실패해 `routineBodyTokens`가 첫 `;`까지만
+  가져가고 나머지는 오류 단말이 된다. 중첩 `DECLARE`(BEGIN 안)는 구조가 대부분 남아 기준 빌드에서도 완성이 되었다.
+
+고친 것(문법, 규칙 번호를 바꾸지 않도록 새 규칙은 끝에 둠):
+
+- `localTypedVariable`에 `:=`(`assignmentOperator: (Colon|CustomNamedParameterPrefix) EqualsOperator`).
+- `localVariableType`에 `anchoredTypeReference: qualifiedName Percent anyWord`. 데이터 형식이 아니므로 의미 모델은 형식을 찾지 않는다
+  (`collectTypeReference`가 `UNKNOWN`, 질의 없음).
+- `proceduralDeclaration`에 `proceduralCursorDeclaration`(`CURSOR c [(매개변수)] [RETURN 형식] IS 질의`), `proceduralExceptionDeclaration`
+  (`e EXCEPTION`), `proceduralTypeDeclaration`(`TYPE t IS|AS …`, 본문은 읽지 않음).
+- 모델: `proceduralCursorDeclaration`도 `SQLQueryRelationDeclarationStatement`로 읽어 커서 질의 안의 FROM 뒤·별칭 점 뒤 완성이 된다.
+
+설계 결정:
+
+- **선언부에서만.** 새 형태는 모두 `proceduralDeclaration` 아래에 있어 선언부(`DECLARE`·루틴 `IS` 뒤)에서만 읽힌다. PL/SQL 커서를
+  `cursorDeclaration`의 갈래로 넣으면 그 규칙이 쓰이는 문장 맨 앞(스크립트 최상위, 블록 안)에 `CURSOR`가 키워드로 제안되었다(완성의 키워드
+  목록은 문법을 술어 없이 따라간다). 그래서 따로 규칙을 두고 모델에 연결했다.
+- **`NOT NULL`·`CONSTANT`는 넣지 않았다.** `NOT NULL`을 `localTypedVariable`에 넣으면 MariaDB 최상위 `DECLARE CONTINUE HANDLER FOR NOT FOUND …`가
+  블록으로 읽혔다(예측 단계에서 `typeModifier`의 술어를 보지 않아 `FOR`가 형식 수식어로 지나감). `CONSTANT`, `SUBTYPE`, `PRAGMA`는 어휘 토큰이 없다.
+- **`TYPE` 본문은 읽지 않음.** 표·레코드·`REF CURSOR` 정의는 행이나 변수를 만들지 않아 완성에 쓸 것이 없다.
+
+보내는 질의: 없음(캐시가 찬 뒤 블록 안 완성 질의 0개).
+
+### 확인 (2026-12-15, 앱 변경 398)
+
+기준 빌드(`de9ca6d5ee`)와 브랜치 빌드를 각자 테스트 작업 공간·설정·데이터 폴더로 실행했다. 임시 개체: Oracle 1521의 `CHR_398_` 테이블,
+프로시저 둘, 패키지(프로시저 둘). 확인 뒤 모두 지웠다.
+
+- 파싱 비교(트리 전체, 오류 수 포함): 앱 안에서 Oracle·PostgreSQL·SQL Server·MariaDB 연결의 표본 208문장을 두 빌드에서 비교했다.
+  다른 것은 PL/SQL 선언이 있는 문장(Oracle 표본, Oracle 선언을 PostgreSQL로 나눈 조각)과 PostgreSQL `DO $$`·`CREATE FUNCTION … $$`의
+  `:=`·`%TYPE`·`%ROWTYPE` 선언(전에는 `$$` 본문 전체를 잃었고 이제 블록으로 읽음)뿐이다. 앱 밖에서 873문장과 그 모든 앞부분(7,201개)을
+  GENERIC·T-SQL·Firebird 절차 구문과 PostgreSQL식 `:` 접두어로 비교해도 다른 것은 위 PostgreSQL `DO` 블록의 앞부분 14개뿐이다.
+  SQL Server `BEGIN … END`, MariaDB 복합문, 일반 SQL은 같다.
+- 완성(설정 켬): 위 다섯 형태와 모두 섞은 블록, `CREATE PROCEDURE … IS` 본문, 중첩 블록에서 `CHR_398_P|` → `CHR_398_PROC_A`, `CHR_398_PROC_B`,
+  `CHR_398_PKG`, `CHR_398_PKG.|` → 두 프로시저, `FROM CHR_398|` → `CHR_398_T`, `t.|` → `ID`, `NAME`, `AMOUNT`(선언이 없는 블록과 같음).
+  커서 질의 안의 `FROM`·별칭 점 뒤도 같다. 초기값 자리(`v NUMBER := CHR_398_P|`)는 `SELECT CHR_398_P| FROM dual`과 같은 값 자리 제안이다.
+- 앱 변경 387의 회귀 목록 155개: 위 형태의 목록만 바뀌었고, 나머지는 다른 작업의 임시 개체가 더해진 것 말고 같다.
+- 선언한 지역 변수(`v`)는 선언이 없던 블록에서도 제안되지 않는다(이번 범위 밖).
+- 한국어·영어 화면에서 목록이 같다. 끝난 뒤 모든 문맥에 열린 트랜잭션이 없었다.
+- 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번). 빌드의 단위 테스트 596개는 모두 통과.
+
 ## 남긴 것
 
-- PL/SQL 블록 안 이름만 쓴 호출(위 절)은 기존 파싱이 블록 구조를 잡을 때만 나온다. 선언부의 초기값·`EXCEPTION`·`%ROWTYPE`·`TYPE`·
-  `CURSOR … IS SELECT`는 문법의 `proceduralDeclaration`(`SQLStandardParser.g4:774`)이 읽지 못해 블록 전체의 트리가 깨진다(그 블록에서는 FROM 뒤
-  테이블 등 다른 완성도 기준 빌드부터 깨져 있음). `END` 없는 블록과 한 줄의 두 문장은 편집기의 문장 나누기 문제다. 고치려면 문법(`model.lsm`)이나
-  스크립트 파서를 바꿔야 한다.
+- PL/SQL 블록 안 완성(이름만 쓴 호출, FROM 뒤, 별칭 점 뒤)은 파싱이 블록 구조를 잡을 때만 나온다. 선언부의 초기값·`EXCEPTION`·`%ROWTYPE`·
+  `%TYPE`·`TYPE`·`CURSOR … IS SELECT`는 앱 변경 398에서 읽게 했다("PL/SQL 선언부"). 남은 것:
+  - 선언부의 `CONSTANT`, `NOT NULL`, `SUBTYPE`, `PRAGMA`(어휘 토큰이 없거나, `NOT NULL`은 MariaDB 처리기 선언의 해석을 바꿈).
+  - `CREATE PACKAGE BODY`는 기준 빌드부터 문법이 읽지 못한다. 루틴 매개변수의 `%TYPE`(`routineArgument`)도 그대로다.
+  - `END`가 아직 없는 블록: 스크립트 파서가 커서 자리의 문장을 찾지 못해(`SQLScriptParser.extractQueryAtPos`가 없음) 문장 밖 키워드만 나온다.
+  - 한 줄에 쓴 두 문장(`NULL; CHR_P|`): `SQLScriptParser.extractQueryAtPosImpl`이 커서 줄의 `;` 뒤부터 문장으로 잘라 `CHR_P END`만 읽는다.
+    둘 다 문법이 아니라 스크립트 파서(`model.sql`) 문제다.
+  - 블록 안 `INTO` 없는 `SELECT t.| FROM …`은 선언과 관계없이 목록이 비어 있다(`t.` 뒤가 문장 조각으로 읽힘, 기준 빌드도 같음).
+  - 선언한 지역 변수는 제안하지 않는다.
 - 테이블 자리(`SELECT * FROM sch.`)의 같은 분기(`ROWSET`)도 `prepareProceduresCompletions`의 결과를 버린다. 이름 없는 FROM 뒤는 일부러
   프로시저를 내지 않으므로(`prepareTableCompletions`) 바꾸지 않았다. 테이블 반환 함수를 FROM 뒤에 내려면 따로 정한다.
 - `DROP PROCEDURE x`·`DROP TRIGGER x` 같은 다른 객체 이름 자리도 `DbObjectRef`가 테이블 자리에서만 쓰이는 같은 제한이 있을 수 있다(확인하지 않음).
@@ -316,3 +380,5 @@ Oracle PL/SQL은 블록 안에서 프로시저를 이름만으로 부른다(`CHR
   (앱 변경 359)
 - 2026-12-15 PL/SQL 블록 안 문장 맨 앞의 이름만 쓴 호출에 프로시저·패키지 제안(방언 기능 `isRoutineCallByNameInBlocks`, Oracle 켬, 문법은 그대로).
   "남긴 것"의 블록 항목은 파싱이 블록을 잡지 못하는 경우로 줄임(앱 변경 387, SWT 대응 S34b)
+- 2026-12-15 PL/SQL 선언부의 `:=` 초기값, `%TYPE`·`%ROWTYPE`, 예외, `TYPE`, `CURSOR c IS` 선언을 문법이 읽음. 그런 블록에서 호출 제안·FROM 뒤·
+  별칭 점 뒤 완성이 됨. `END` 없는 블록과 한 줄의 두 문장은 원인이 스크립트 파서라 남김(앱 변경 398, `chromite/plsql-declaration-grammar`)

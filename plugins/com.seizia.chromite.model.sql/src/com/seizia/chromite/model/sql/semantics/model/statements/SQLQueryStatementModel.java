@@ -33,7 +33,15 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A statement transfers the bindings and temporary relations visible to its successor. */
+/**
+ * A statement transfers the bindings and temporary relations visible to its successor.
+ * <p>
+ * 설계: 문법 규칙마다 모델 하나를 고른다. 같은 뜻의 선언이 문법에서 다른 규칙이면(PL/SQL의 {@code CURSOR c IS}) 같은 모델로 보낸다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-15 PL/SQL 커서 선언({@code proceduralCursorDeclaration})도 커서 선언 모델로. 문법이 그 형태를 선언부 전용 규칙으로
+ *   읽게 되었다(앱 변경 398, docs/chromite/swing-sql-completion.md "PL/SQL 선언부")
+ */
 public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
     @Nullable
     private SQLQueryRowsSourceContext inputContext;
@@ -51,7 +59,8 @@ public abstract class SQLQueryStatementModel extends SQLQueryModelContent {
                 SQLStandardParser.RULE_proceduralTryCatch -> SQLQueryConditionalStatement.recognize(recognizer, node);
             case SQLStandardParser.RULE_routineArgument, SQLStandardParser.RULE_localVariableDeclaration ->
                 SQLQueryVariableDeclarationStatement.recognize(recognizer, node);
-            case SQLStandardParser.RULE_cursorDeclaration, SQLStandardParser.RULE_localRelationDeclaration ->
+            case SQLStandardParser.RULE_cursorDeclaration, SQLStandardParser.RULE_proceduralCursorDeclaration,
+                SQLStandardParser.RULE_localRelationDeclaration ->
                 SQLQueryRelationDeclarationStatement.recognize(recognizer, node);
             case SQLStandardParser.RULE_createTableStatement ->
                 SQLQueryRelationDeclarationStatement.isTemporaryCreate(node)
