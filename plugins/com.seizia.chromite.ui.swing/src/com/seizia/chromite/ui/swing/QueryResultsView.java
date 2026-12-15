@@ -37,6 +37,7 @@ import javax.swing.text.StyledDocument;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -73,6 +74,9 @@ import java.util.function.IntConsumer;
  *     탭에 핀 아이콘과 고정 시각이 붙고, 다음 실행은 고정하지 않은 자식 탭만 지우고 새 결과를 고정 탭 앞에 놓는다. 고정 탭은 닫을 수 있고,
  *     저장하지 않은 변경이 있으면 닫기 전에 묻는다(기본 Cancel). 고정 결과도 실행한 문맥으로 다시 읽고 저장하며, 창을 닫을 때의 저장 묻기
  *     ({@link #getChangeCount})에 들어간다. 다시 실행 전의 버리기 묻기는 지울 결과만 본다({@link #getCurrentChangeCount}).</li>
+ *     <li>탭 이름 바꾸기(SWT 결과 탭 메뉴 "Rename Tab"): 결과 탭 오른쪽 클릭. SWT는 다음 실행이 같은 탭을 다시 썼으므로 이름이 남았다.
+ *     여기서는 실행마다 탭을 새로 만들므로, 바꾼 이름을 자리(몇 번째 결과)로 기억해 다음 실행의 같은 자리 탭이 받는다({@link #addGrid}).
+ *     고정한 탭은 닫을 때까지 이름을 지니고, 연결을 바꾸면({@link #clearAll}) 잊는다.</li>
  *     <li>행 수(쿼리 상태 줄)는 Grid가 앞일 때 고른 자식 탭의 행 수다({@link #getRowCount}). 다른 위 탭이 앞에 있으면 쿼리 창이 실행에서 읽은
  *     행 수를 보인다.</li>
  * </ul>
@@ -111,6 +115,9 @@ import java.util.function.IntConsumer;
  *   창이 그 읽기를 실행처럼 보인다 (앱 변경 #243, docs/chromite/swing-result-viewer.md "다시 읽는 동안의 표시")
  * - 2026-12-15 오류 아래의 링크({@link ErrorAction}): 오류의 원인을 바꾸는 곳으로 안내. 지금은 SQLite 확장 불러오기가 꺼진 오류 하나
  *   (앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-15 결과 탭 이름 바꾸기({@link #renameTab}), 다음 실행의 같은 자리 탭이 그 이름을 받음. 포함한 파일 안의 오류는 오류 위치로 가기가
+ *   그 파일을 열어 그 줄로 감({@link FilePosition}, {@link Listener#goToFile}) (작업 412, SWT 대조 B-S3·R27,
+ *   docs/chromite/swing-grid-navigation.md "오류 위치로 가기", docs/chromite/swing-sql-editor-ergonomics.md "결과 탭 이름")
  */
 final class QueryResultsView {
 
@@ -151,6 +158,12 @@ final class QueryResultsView {
         }
 
         /**
+         * Go to Error on an error of a file an {@code @include} command ran: opens the file at the error.
+         */
+        default void goToFile(@NotNull FilePosition position) {
+        }
+
+        /**
          * Opens statements made from a result (Generate SQL) in a new query window, without running them.
          *
          * @param location where the new window runs (the default schema or database of the result's session), or null
@@ -167,6 +180,13 @@ final class QueryResultsView {
     }
 
     /**
+     * Where an error of an included file is ({@code @include}): the file, and the 1-based line and column (column 0 when
+     * unknown).
+     */
+    record FilePosition(@NotNull Path file, int line, int column) {
+    }
+
+    /**
      * What Query &gt; Pin Results did.
      */
     enum PinResult {
@@ -174,7 +194,8 @@ final class QueryResultsView {
     }
 
     /**
-     * Character attribute of an error's text in Messages: its offset in the query window's text.
+     * Character attribute of an error's text in Messages: its offset in the query window's text (an Integer), or its
+     * place in an included file ({@link FilePosition}).
      */
     private static final Object ERROR_OFFSET_ATTRIBUTE = new Object() {
         @Override
@@ -198,6 +219,8 @@ final class QueryResultsView {
     private final List<ResultTab> currentTabs = new ArrayList<>();
     // Pinned results, kept by the next runs until their tabs are closed
     private final List<ResultTab> pinnedTabs = new ArrayList<>();
+    // The names the user gave the result tabs of the last run, by their place (null: "Result N"); the next run's tabs take them
+    private final List<String> keptNames = new ArrayList<>();
     private final JTextArea textArea = new JTextArea();
     private final JScrollPane textComponent;
     private final JTextPane messagesPane = new JTextPane();
@@ -311,6 +334,7 @@ final class QueryResultsView {
             listener.resultsRowsChanged();
         });
         resultTabs.addChangeListener(e -> listener.resultsRowsChanged());
+        installRenameTab();
     }
 
     /**
@@ -326,7 +350,9 @@ final class QueryResultsView {
      * stay.
      */
     void clear() {
+        keptNames.clear();
         for (ResultTab tab : currentTabs) {
+            keptNames.add(tab.renamed ? tab.name : null);
             removeTab(tab);
         }
         currentTabs.clear();
@@ -352,6 +378,8 @@ final class QueryResultsView {
         }
         pinnedTabs.clear();
         clear();
+        // Another connection: the names were for the results of the old one
+        keptNames.clear();
     }
 
     private void removeTab(@NotNull ResultTab tab) {
@@ -378,8 +406,12 @@ final class QueryResultsView {
      * @param sql the query that gave the result; its first line is the tab's tool tip
      */
     void addGrid(@NotNull ResultSetGrid.Fetched fetched, @NotNull String sql) {
+        // The name the user gave the tab at this place in the last run stays (SWT kept the renamed tab for the next runs)
+        int place = currentTabs.size();
+        String keptName = place < keptNames.size() ? keptNames.get(place) : null;
         ResultTab tab = new ResultTab(new ResultSetViewerPanel(fetched, gridHost),
-            NLS.bind(EditorMessages.editor_results_tab, currentTabs.size() + 1), firstLine(sql));
+            keptName != null ? keptName : NLS.bind(EditorMessages.editor_results_tab, place + 1), firstLine(sql));
+        tab.renamed = keptName != null;
         // No icon: the sheet tabs are told apart by their names; a pinned one gets the pin
         resultTabs.insertTab(tab.name, null, tab.viewer, tab.sql, currentTabs.size());
         currentTabs.add(tab);
@@ -419,10 +451,11 @@ final class QueryResultsView {
         currentTabs.remove(tab);
         pinnedTabs.add(tab);
         String time = LocalTime.now().format(PIN_TIME_FORMAT);
+        tab.pinTime = time;
         int index = resultTabs.indexOfComponent(tab.viewer);
         tab.viewer.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
         tab.viewer.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_TOOLTIPTEXT, DocumentTabMessages.tab_close);
-        resultTabs.setTitleAt(index, NLS.bind(EditorMessages.editor_results_pinned, tab.name, time));
+        resultTabs.setTitleAt(index, getTitle(tab));
         resultTabs.setIconAt(index, UiIcons.get("pin")); //$NON-NLS-1$
         resultTabs.setToolTipTextAt(index, NLS.bind(EditorMessages.editor_results_pinned_tip, tab.sql, time));
         tabs.setSelectedComponent(resultTabs);
@@ -450,6 +483,64 @@ final class QueryResultsView {
         removeTab(tab);
         refreshTextIfShown();
         listener.resultsEditStateChanged();
+    }
+
+    /**
+     * A result tab's title: its name, with the pin time when it is pinned.
+     */
+    @NotNull
+    private static String getTitle(@NotNull ResultTab tab) {
+        return tab.pinTime == null ? tab.name : NLS.bind(EditorMessages.editor_results_pinned, tab.name, tab.pinTime);
+    }
+
+    /**
+     * Rename Tab on a result tab's context menu (SWT result tab menu "Rename Tab").
+     */
+    private void installRenameTab() {
+        JPopupMenu menu = new JPopupMenu();
+        int[] menuIndex = {-1};
+        JMenuItem renameItem = new JMenuItem(DocumentTabMessages.tab_rename);
+        renameItem.addActionListener(e -> renameTab(menuIndex[0]));
+        menu.add(renameItem);
+        resultTabs.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                showMenu(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                showMenu(e);
+            }
+
+            private void showMenu(@NotNull MouseEvent e) {
+                int index = resultTabs.indexAtLocation(e.getX(), e.getY());
+                if (e.isPopupTrigger() && index >= 0) {
+                    menuIndex[0] = index;
+                    menu.show(resultTabs, e.getX(), e.getY());
+                }
+            }
+        });
+    }
+
+    /**
+     * Asks a new name for the result tab; the tab at that place keeps it in the next runs, a pinned tab until it is closed.
+     */
+    private void renameTab(int index) {
+        ResultTab tab = index >= 0 && index < resultTabs.getTabCount() ? findTab(resultTabs.getComponentAt(index)) : null;
+        if (tab == null) {
+            return;
+        }
+        Object input = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(resultTabs), NLS.bind(DocumentTabMessages.tab_rename_prompt, tab.name),
+            DocumentTabMessages.tab_rename_title, JOptionPane.PLAIN_MESSAGE, null, null, tab.name);
+        String name = input != null ? input.toString().strip() : ""; //$NON-NLS-1$
+        if (name.isEmpty() || name.equals(tab.name)) {
+            return;
+        }
+        tab.name = name;
+        tab.renamed = true;
+        resultTabs.setTitleAt(resultTabs.indexOfComponent(tab.viewer), getTitle(tab));
+        refreshTextIfShown();
     }
 
     /**
@@ -651,18 +742,19 @@ final class QueryResultsView {
     }
 
     void appendError(@NotNull String text) {
-        appendError(text, -1);
+        appendError(text, null);
     }
 
     /**
-     * @param sourceOffset the error's position in the query window's text (a double click goes there), or -1
+     * @param position the error's position (a double click goes there): its offset in the query window's text (an
+     *                 Integer) or its {@link FilePosition} in an included file; null if unknown
      */
-    void appendError(@NotNull String text, int sourceOffset) {
+    private void appendError(@NotNull String text, @Nullable Object position) {
         SimpleAttributeSet attributes = new SimpleAttributeSet();
         Color errorColor = UIManager.getColor("Chromite.status.error"); //$NON-NLS-1$
         StyleConstants.setForeground(attributes, errorColor != null ? errorColor : Color.RED);
-        if (sourceOffset >= 0) {
-            attributes.addAttribute(ERROR_OFFSET_ATTRIBUTE, sourceOffset);
+        if (position != null) {
+            attributes.addAttribute(ERROR_OFFSET_ATTRIBUTE, position);
         }
         append(text, attributes);
         errorCount++;
@@ -670,10 +762,13 @@ final class QueryResultsView {
     }
 
     /**
-     * {@link #appendError(String, int)} followed by the error's link on a line of its own, when it has one.
+     * An error followed by its link on a line of its own, when it has one.
+     *
+     * @param sourceOffset the error's position in the query window's text (a double click goes there), or -1
+     * @param filePosition the error's position in an included file (a double click opens the file there), or null
      */
-    void appendError(@NotNull String text, int sourceOffset, @Nullable ErrorAction action) {
-        appendError(text, sourceOffset);
+    void appendError(@NotNull String text, int sourceOffset, @Nullable FilePosition filePosition, @Nullable ErrorAction action) {
+        appendError(text, filePosition != null ? filePosition : sourceOffset >= 0 ? (Object) sourceOffset : null);
         if (action == null) {
             return;
         }
@@ -719,13 +814,9 @@ final class QueryResultsView {
      */
     private void installGoToError() {
         JPopupMenu menu = new JPopupMenu();
-        int[] menuOffset = {-1};
+        Object[] menuPosition = {null};
         JMenuItem goToItem = new JMenuItem(GridNavMessages.gridnav_goto_error);
-        goToItem.addActionListener(e -> {
-            if (menuOffset[0] >= 0) {
-                listener.goToSource(menuOffset[0]);
-            }
-        });
+        goToItem.addActionListener(e -> goToError(menuPosition[0]));
         JMenuItem copyItem = new JMenuItem(EditorMessages.editor_grid_copy);
         copyItem.addActionListener(e -> messagesPane.copy());
         menu.add(goToItem);
@@ -733,9 +824,8 @@ final class QueryResultsView {
         messagesPane.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                int offset = getErrorOffsetAt(e.getPoint());
-                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && offset >= 0) {
-                    listener.goToSource(offset);
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
+                    goToError(getErrorPositionAt(e.getPoint()));
                 }
             }
 
@@ -752,8 +842,8 @@ final class QueryResultsView {
             private void showMenu(@NotNull MouseEvent e) {
                 if (e.isPopupTrigger()) {
                     // Go to Error applies to an error text with a position (what was clicked); Copy needs a selection (now)
-                    menuOffset[0] = getErrorOffsetAt(e.getPoint());
-                    ContextMenus.set(goToItem, menuOffset[0] >= 0, true);
+                    menuPosition[0] = getErrorPositionAt(e.getPoint());
+                    ContextMenus.set(goToItem, menuPosition[0] != null, true);
                     copyItem.setEnabled(messagesPane.getSelectionStart() != messagesPane.getSelectionEnd());
                     ContextMenus.tidy(menu);
                     menu.show(messagesPane, e.getX(), e.getY());
@@ -763,7 +853,7 @@ final class QueryResultsView {
         messagesPane.addMouseMotionListener(new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
-                boolean onError = getErrorOffsetAt(e.getPoint()) >= 0;
+                boolean onError = getErrorPositionAt(e.getPoint()) != null;
                 messagesPane.setCursor(Cursor.getPredefinedCursor(onError ? Cursor.HAND_CURSOR : Cursor.TEXT_CURSOR));
                 messagesPane.setToolTipText(onError ? GridNavMessages.gridnav_goto_error_tip : null);
             }
@@ -771,15 +861,25 @@ final class QueryResultsView {
     }
 
     /**
-     * The query position of the error text at a point of Messages, or -1.
+     * The position of the error text at a point of Messages (an offset in the query window's text or a
+     * {@link FilePosition}), or null.
      */
-    private int getErrorOffsetAt(@NotNull Point point) {
+    @Nullable
+    private Object getErrorPositionAt(@NotNull Point point) {
         int position = messagesPane.viewToModel2D(point);
         if (position < 0) {
-            return -1;
+            return null;
         }
-        Object offset = messagesPane.getStyledDocument().getCharacterElement(position).getAttributes().getAttribute(ERROR_OFFSET_ATTRIBUTE);
-        return offset instanceof Integer value ? value : -1;
+        Object target = messagesPane.getStyledDocument().getCharacterElement(position).getAttributes().getAttribute(ERROR_OFFSET_ATTRIBUTE);
+        return target instanceof Integer || target instanceof FilePosition ? target : null;
+    }
+
+    private void goToError(@Nullable Object position) {
+        if (position instanceof Integer offset) {
+            listener.goToSource(offset);
+        } else if (position instanceof FilePosition filePosition) {
+            listener.goToFile(filePosition);
+        }
     }
 
     private void append(@NotNull String text, @Nullable SimpleAttributeSet attributes) {
@@ -792,8 +892,26 @@ final class QueryResultsView {
     }
 
     /**
-     * A child tab of Grid: its viewer (the tab's content), "Result N", and the first line of the query that gave it.
+     * A child tab of Grid: its viewer (the tab's content), "Result N" or the name the user gave it, and the first line of
+     * the query that gave it.
      */
-    private record ResultTab(@NotNull ResultSetViewerPanel viewer, @NotNull String name, @NotNull String sql) {
+    private static final class ResultTab {
+        @NotNull
+        final ResultSetViewerPanel viewer;
+        @NotNull
+        final String sql;
+        @NotNull
+        String name;
+        // The user's name (Rename Tab), kept by the tab at the same place in the next runs
+        boolean renamed;
+        // When Pin Results pinned it, null while not pinned
+        @Nullable
+        String pinTime;
+
+        ResultTab(@NotNull ResultSetViewerPanel viewer, @NotNull String name, @NotNull String sql) {
+            this.viewer = viewer;
+            this.name = name;
+            this.sql = sql;
+        }
     }
 }

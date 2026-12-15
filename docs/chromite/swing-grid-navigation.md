@@ -38,7 +38,7 @@ Swing 클래스는 모두 `com.seizia.chromite.ui.swing` 번들이다. 새 번�
 | `ResultSetVirtualKeys` | 새 | 가상 고유 키 대화상자, 가상 외래 키 추가·지우기, 가상 모델 저장 |
 | `ResultSetGrid` | 변경(작은 연결점) | 읽기 전용 줄에 "가상 키 정하기" 링크(`Host.defineVirtualKey`), `cancelChanges`를 패키지 공개로 |
 | `DesignerDialogs` | 변경 | 외래 키 대화상자에 가상 모드(이름·규칙 없음, 참조 테이블의 가상 고유 키 포함) |
-| `QueryResultsView` | 변경 | 오류 글자에 위치 속성, 두 번 누르기·오른쪽 클릭 "오류 위치로 가기", Messages 복사 |
+| `QueryResultsView` | 변경 | 오류 글자에 위치 속성(창의 글 오프셋 또는 포함한 파일의 줄·열), 두 번 누르기·오른쪽 클릭 "오류 위치로 가기", Messages 복사 |
 | `SqlEditorPanel` | 변경 | 오류 머리글의 위치를 편집기 오프셋으로 넘김(`ErrorReport`), `goToSource` |
 | `internal/GridNavMessages` (+ `.properties`, `_ko.properties`) | 새 | 이 기능의 화면 문구(영어·한국어) |
 
@@ -190,7 +190,10 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
 
 - Messages의 오류 머리글("Msg 208, Line 3, Column 15")은 이미 방언의 오류 도우미가 준 위치를 썼다. 이제 그 위치를 편집기 글의 오프셋으로 함께 남기고,
   오류 글자를 두 번 누르거나 오른쪽 클릭 "오류 위치로 가기"로 쿼리 창의 그 자리에 커서를 두고 줄을 오류 색으로 표시한다(기존 `showSourcePosition`).
-  오류 글자 위에서는 손 모양 커서와 도구 설명이 보인다. `@include`로 읽은 파일의 오류는 창의 글이 아니라서 위치를 남기지 않는다.
+  오류 글자 위에서는 손 모양 커서와 도구 설명이 보인다.
+- `@include`로 읽은 파일 안의 오류(2026-12-15, 앱 변경 412)는 그 파일과 줄·열을 남긴다(`QueryResultsView.FilePosition`). 오류 위치로 가기는
+  File &gt; Open과 같은 길(`MainFrame.openFileAt` → `openFile`)로 그 파일을 열고(이미 열려 있으면 그 창) 그 줄·열에 커서를 두고 줄을 오류 색으로
+  표시한다(`SqlEditorPanel.showLine`). SWT는 포함한 파일을 제 편집기에서 실행해 오류가 그 편집기에 있었다. 파일이 그 뒤 짧아졌으면 마지막 줄로 간다.
 - 위치는 실행 때의 글 기준이다. 그 뒤 글을 고쳤으면 어긋날 수 있다(SSMS와 같음). Messages 오른쪽 클릭에 복사도 넣었다(메뉴가 생겨서).
 
 ## upstream 대비 변경점
@@ -280,3 +283,5 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
   `chromite/grid-copy-excel`, [swing-grid-editing.md](swing-grid-editing.md) "엑셀로 붙여넣는 복사").
 - 2026-12-15 결과 옆 메타데이터 패널(B-R5): 열마다 형식·원본 테이블·키·읽기 전용, 위 줄의 행 식별자나 읽기 전용 이유(앱 변경 401, P25,
   `chromite/port-result-metadata-panel`).
+- 2026-12-15 `@include`로 읽은 파일 안의 오류에서 오류 위치로 가기가 그 파일을 열고 그 줄·열로 감(B-R27, 앱 변경 412, P09,
+  `chromite/port-editor-small-tools`, 위 "오류 위치로 가기").

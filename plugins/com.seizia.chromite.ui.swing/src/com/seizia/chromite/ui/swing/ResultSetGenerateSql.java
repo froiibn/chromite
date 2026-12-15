@@ -116,6 +116,8 @@ import java.util.Locale;
  *   거절하는 문장을 만들었다 (앱 변경 #157, docs/chromite/swing-result-generate-sql.md)
  * - 2026-11-28 "쿼리 창에서 열기"의 새 창이 결과 세션의 기본 스키마·DB에서 돈다. 전에는 연결의 기본 DB에서 열려, PostgreSQL에서 다른
  *   데이터베이스 창의 결과로 만든 문장이 기본 DB의 같은 이름 표에 닿았다 (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-15 행 문장이 생성 옵션 설정(완전한 이름, 간단한 SQL, 자동 생성 열 빼기, 날짜 형식)을 넣음({@link SqlGeneratorOptions}, 작업 412,
+ *   SWT 대조 B-S41, docs/chromite/swing-options.md "SQL 생성")
  */
 final class ResultSetGenerateSql {
 
@@ -366,6 +368,8 @@ final class ResultSetGenerateSql {
             }
             RowsProvider provider = new RowsProvider(source.getDataContainer(), bindings, rows);
             generator.initGenerator(List.of(provider));
+            // Options > Editor > Generate SQL (SWT asked them in the generator's dialog)
+            SqlGeneratorOptions.apply(generator);
             return runGenerator(monitor, generator);
         });
     }

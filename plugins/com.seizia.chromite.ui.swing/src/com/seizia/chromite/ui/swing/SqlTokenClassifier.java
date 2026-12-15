@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import org.fife.ui.rsyntaxtextarea.OccurrenceMarker;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenMaker;
@@ -79,6 +80,8 @@ import java.util.function.Supplier;
  *   아니었다(앱 변경 #218, docs/chromite/design-spec.md "단어 분류")
  * - 2026-12-03 방언의 따옴표 이름(백틱)을 이름 하나로({@link Words#quotedNameEnd}): 위 변경으로 {@code `a#b`}·{@code `x -- y`} 안의
  *   기호부터 줄 끝까지가 주석 색이 되었다(앱 변경 #218 검토)
+ * - 2026-12-15 같은 낱말 강조가 대소문자를 가리지 않음({@link ClassifyingTokenMaker#getOccurrenceMarker}, {@link SqlOccurrenceMarker}):
+ *   SWT처럼 {@code Album}에서 {@code ALBUM}도 강조 (작업 412, SWT 대조 B-S35, docs/chromite/swing-sql-editor-ergonomics.md)
  */
 final class SqlTokenClassifier {
 
@@ -285,9 +288,23 @@ final class SqlTokenClassifier {
         // Reads a line's rest again as code; a plain lexer, so it never calls back into this one
         @Nullable
         private SQLTokenMaker codeLexer;
+        @Nullable
+        private OccurrenceMarker occurrenceMarker;
 
         ClassifyingTokenMaker(@NotNull Supplier<Words> words) {
             this.words = words;
+        }
+
+        /**
+         * Other occurrences of the name at the caret in any letter case: SQL names and keywords are not case-sensitive
+         * (SWT marked occurrences ignoring case).
+         */
+        @Override
+        public OccurrenceMarker getOccurrenceMarker() {
+            if (occurrenceMarker == null) {
+                occurrenceMarker = new SqlOccurrenceMarker(super.getOccurrenceMarker());
+            }
+            return occurrenceMarker;
         }
 
         @Override

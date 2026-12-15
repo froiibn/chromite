@@ -19,8 +19,11 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.PrefUtils;
 import org.fife.ui.rsyntaxtextarea.HtmlUtil;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.TokenTypes;
@@ -30,6 +33,8 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.Element;
 import java.awt.*;
@@ -37,11 +42,14 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.StringTokenizer;
 import java.util.function.UnaryOperator;
 
@@ -54,8 +62,10 @@ import java.util.function.UnaryOperator;
  *     {@code MorphDelimitedListHandler}(구분 목록), {@code CopySourceCodeHandler}와 {@code convert.impl.*} 변환기(소스 코드로 복사),
  *     {@code OpenLinkInWindowHandler}(웹에서 찾기). 그 처리기들은 SWT 번들과 함께 지워져 모델 계층에서 부를 수 없어 Swing 쪽에 다시 썼다.</li>
  *     <li>블록 주석 기호는 연결 방언의 {@link SQLDialect#getMultiLineComments()}(없으면 {@code /* *}{@code /})다.</li>
- *     <li>소스 코드로 복사는 SWT 변환기 선택 대화상자 대신 형식별 메뉴 항목이다. 옵션은 SWT 확장의 기본값을 쓴다(서식 유지 끔, 줄 구분 공백,
- *     Delphi는 {@code #13#10}, StringBuilder 끔). HTML은 SWT처럼 구문 색을 넣은 {@code <pre>}이며 RSyntaxTextArea의 {@link HtmlUtil}로 만든다.
+ *     <li>소스 코드로 복사는 형식별 메뉴 항목으로 바로 복사하고, 메뉴 끝의 "옵션"이 SWT 변환기 선택 대화상자({@code TargetFormatDialog}:
+ *     형식, 서식 유지, 줄 구분, StringBuilder, 미리 보기)다. 그 대화상자에서 복사하면 형식마다의 옵션과 고른 형식을 앱 설정에 남기고, 메뉴
+ *     항목은 그 형식의 저장된 옵션으로 복사한다. 저장된 옵션이 없으면 SWT 확장의 기본값이다(서식 유지 끔, 줄 구분 공백, Delphi는
+ *     {@code #13#10}, StringBuilder 끔). HTML은 SWT처럼 구문 색을 넣은 {@code <pre>}이며 RSyntaxTextArea의 {@link HtmlUtil}로 만든다.
  *     대상은 선택이 2자 이상이면 선택, 아니면 커서가 있는 문장(SWT와 같음, 문장 경계는 {@link SqlFoldParser}), 그것도 없으면 전체다.</li>
  *     <li>구분 목록 설정 대화상자의 값은 앱을 끝낼 때까지 기억한다(SWT는 대화상자 설정 파일에 저장).</li>
  *     <li>웹에서 찾기는 선택한 글자를 SWT와 같은 검색 주소로 기본 브라우저에 연다. 사용자가 고른 글자만 보내며, 선택이 없으면 아무것도 하지 않는다.</li>
@@ -69,6 +79,8 @@ import java.util.function.UnaryOperator;
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-15 {@link HtmlSelection}을 HTML 형식 내보내기의 클립보드 복사({@link SwingPlatformUI#copyTextToClipboard})도 씀
  *   (앱 변경 406, docs/chromite/swing-data-transfer.md "클립보드로 내보낸 HTML")
+ * - 2026-12-15 소스 코드로 복사 옵션({@link #showCopyAsSourceDialog}, {@link SourceOptions}: 서식 유지, 줄 구분, StringBuilder·TStringList)
+ *   (작업 412, SWT 대조 B-S37, docs/chromite/swing-sql-editor-ergonomics.md "소스 코드로 복사")
  */
 final class SqlTextTools {
 
@@ -77,28 +89,61 @@ final class SqlTextTools {
     private static final String SEARCH_WEB_ADDRESS_PREFIX = "https://www.google.com/search?q="; //$NON-NLS-1$
 
     /**
-     * Targets of Copy as Source Code, with the default options of the SWT converters.
+     * Targets of Copy as Source Code, with the options of the SWT converters ({@code plugin.xml} of the SWT editor):
+     * which they read and the default line delimiter.
      */
     enum SourceFormat {
-        JAVA("Java"), //$NON-NLS-1$
-        PYTHON("Python"), //$NON-NLS-1$
-        CPP("C/C++"), //$NON-NLS-1$
-        DELPHI("Delphi"), //$NON-NLS-1$
-        UNFORMATTED(null),
-        HTML("HTML"); //$NON-NLS-1$
+        JAVA("Java", true, " ", true), //$NON-NLS-1$ //$NON-NLS-2$
+        PYTHON("Python", true, null, false), //$NON-NLS-1$
+        CPP("C/C++", true, " ", false), //$NON-NLS-1$ //$NON-NLS-2$
+        DELPHI("Delphi", true, "#13#10", true), //$NON-NLS-1$ //$NON-NLS-2$
+        UNFORMATTED(null, false, null, false),
+        HTML("HTML", false, null, false); //$NON-NLS-1$
 
         @Nullable
         private final String label;
+        private final boolean keepFormattingOption;
+        // Null when the converter has no line delimiter
+        @Nullable
+        private final String defaultLineDelimiter;
+        private final boolean stringBuilderOption;
 
-        SourceFormat(@Nullable String label) {
+        SourceFormat(@Nullable String label, boolean keepFormattingOption, @Nullable String defaultLineDelimiter, boolean stringBuilderOption) {
             this.label = label;
+            this.keepFormattingOption = keepFormattingOption;
+            this.defaultLineDelimiter = defaultLineDelimiter;
+            this.stringBuilderOption = stringBuilderOption;
         }
 
         @NotNull
         String getLabel() {
             return label != null ? label : EditorMessages.editor_text_unformatted_sql;
         }
+
+        /**
+         * Whether the format has options (the source code converters).
+         */
+        boolean hasOptions() {
+            return keepFormattingOption;
+        }
     }
+
+    /**
+     * Options of a source code format (SWT converter properties {@code keep-formatting}, {@code line-delimiter},
+     * {@code use-string-builder}).
+     *
+     * @param lineDelimiter put at the end of each line inside its string; empty is a space (SWT)
+     */
+    record SourceOptions(boolean keepFormatting, @NotNull String lineDelimiter, boolean useStringBuilder) {
+    }
+
+    private static final String PREF_SOURCE_PREFIX = "sqlEditor.copySource."; //$NON-NLS-1$
+    private static final String PREF_SOURCE_FORMAT = PREF_SOURCE_PREFIX + "format"; //$NON-NLS-1$
+    private static final String PREF_KEEP_FORMATTING = ".keepFormatting"; //$NON-NLS-1$
+    private static final String PREF_LINE_DELIMITER = ".lineDelimiter"; //$NON-NLS-1$
+    private static final String PREF_STRING_BUILDER = ".useStringBuilder"; //$NON-NLS-1$
+    private static final int PREVIEW_ROWS = 10;
+    private static final int PREVIEW_COLUMNS = 64;
 
     // Morph settings of this application run (EDT only); the SWT dialog defaults
     private static String morphSourceDelimiter = "\t\n,"; //$NON-NLS-1$
@@ -346,6 +391,20 @@ final class SqlTextTools {
      * Copies the selection (or the statement at the caret, or all) converted for a programming language.
      */
     static void copyAsSourceCode(@NotNull SqlEditorPanel.SqlTextArea textArea, @NotNull SourceFormat format, @Nullable DBPDataSourceContainer container) {
+        int[] range = getSourceRange(textArea);
+        if (range == null) {
+            return;
+        }
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+            convert(textArea, range, format, getSourceOptions(format), container), null);
+    }
+
+    /**
+     * What Copy as Source Code copies: the selection of 2 characters or more, else the statement at the caret, else all;
+     * null when it is blank.
+     */
+    @Nullable
+    private static int[] getSourceRange(@NotNull SqlEditorPanel.SqlTextArea textArea) {
         int start = textArea.getSelectionStart();
         int end = textArea.getSelectionEnd();
         if (end - start < 2) {
@@ -353,39 +412,233 @@ final class SqlTextTools {
             start = statement != null ? statement.start() : 0;
             end = statement != null ? statement.end() : textArea.getDocument().getLength();
         }
-        String text = getText(textArea, start, end);
-        if (text.isBlank()) {
-            return;
-        }
-        Transferable contents = switch (format) {
+        return getText(textArea, start, end).isBlank() ? null : new int[]{start, end};
+    }
+
+    @NotNull
+    private static Transferable convert(
+        @NotNull SqlEditorPanel.SqlTextArea textArea,
+        @NotNull int[] range,
+        @NotNull SourceFormat format,
+        @NotNull SourceOptions options,
+        @Nullable DBPDataSourceContainer container
+    ) {
+        int start = range[0];
+        int end = range[1];
+        return switch (format) {
             case HTML -> {
                 // Plain text targets (editors) get the HTML source, as the SWT converter's text
                 String html = HtmlUtil.getTextAsHtml(textArea, start, end);
                 yield new HtmlSelection(html, html);
             }
             case UNFORMATTED -> new StringSelection(unformat(textArea, start, end, SqlEditCommands.getDialect(container)));
-            default -> new StringSelection(convertToSource(text, format));
+            default -> new StringSelection(convertToSource(getText(textArea, start, end), format, options));
         };
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(contents, null);
     }
 
     /**
-     * The source code converters of the SWT editor ({@code JavaSQLConverter}, {@code PythonCodeConverter},
-     * {@code CPPSQLConverter}, {@code DelphiSQLConverter}) with their default options: each line stripped, a space as
-     * the line delimiter inside the string (Delphi: {@code #13#10}).
+     * Edit &gt; Advanced &gt; Copy as Source Code &gt; Options: the format and its options with a preview of the text that
+     * is copied (SWT {@code CopySourceCodeHandler.TargetFormatDialog}). Copy saves the choice: the menu's items use the
+     * saved options of their format.
+     */
+    static void showCopyAsSourceDialog(@NotNull SqlEditorPanel.SqlTextArea textArea, @Nullable DBPDataSourceContainer container) {
+        int[] range = getSourceRange(textArea);
+        if (range == null) {
+            return;
+        }
+        JComboBox<SourceFormat> formatCombo = new JComboBox<>(SourceFormat.values());
+        formatCombo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                return super.getListCellRendererComponent(list, value instanceof SourceFormat format ? format.getLabel() : value, index,
+                    isSelected, cellHasFocus);
+            }
+        });
+        formatCombo.setSelectedItem(getSavedSourceFormat());
+        JCheckBox keepFormattingBox = new JCheckBox(EditorMessages.editor_text_source_keep_formatting);
+        JTextField delimiterField = new JTextField(12);
+        JCheckBox stringBuilderBox = new JCheckBox(EditorMessages.editor_text_source_string_builder);
+        JTextArea preview = new JTextArea(PREVIEW_ROWS, PREVIEW_COLUMNS);
+        preview.setEditable(false);
+        preview.putClientProperty(FlatClientProperties.STYLE_CLASS, "monospaced"); //$NON-NLS-1$
+
+        JPanel form = new JPanel(new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(3, 0, 3, 8);
+        c.anchor = GridBagConstraints.WEST;
+        addRow(form, c, 0, EditorMessages.editor_text_source_format, formatCombo);
+        c.gridy = 1;
+        c.gridx = 1;
+        form.add(keepFormattingBox, c);
+        addRow(form, c, 2, EditorMessages.editor_text_source_line_delimiter, delimiterField);
+        c.gridy = 3;
+        c.gridx = 1;
+        c.fill = GridBagConstraints.NONE;
+        form.add(stringBuilderBox, c);
+        c.gridy = 4;
+        c.gridx = 0;
+        c.gridwidth = 2;
+        c.fill = GridBagConstraints.BOTH;
+        c.weighty = 1;
+        form.add(new JScrollPane(preview), c);
+
+        // The options shown are the saved ones of the format chosen; changes are kept per format while the dialog is open
+        Map<SourceFormat, SourceOptions> edited = new EnumMap<>(SourceFormat.class);
+        boolean[] loading = {false};
+        Runnable updatePreview = () -> {
+            if (loading[0]) {
+                return;
+            }
+            SourceFormat format = (SourceFormat) formatCombo.getSelectedItem();
+            if (format == null) {
+                return;
+            }
+            SourceOptions options = new SourceOptions(keepFormattingBox.isSelected(), delimiterField.getText(), stringBuilderBox.isSelected());
+            if (format.hasOptions()) {
+                edited.put(format, options);
+            }
+            preview.setText(getPreviewText(convert(textArea, range, format, options, container)));
+            preview.setCaretPosition(0);
+        };
+        Runnable loadFormat = () -> {
+            SourceFormat format = (SourceFormat) formatCombo.getSelectedItem();
+            if (format == null) {
+                return;
+            }
+            SourceOptions options = edited.containsKey(format) ? edited.get(format) : getSourceOptions(format);
+            loading[0] = true;
+            keepFormattingBox.setSelected(options.keepFormatting());
+            delimiterField.setText(options.lineDelimiter());
+            stringBuilderBox.setSelected(options.useStringBuilder());
+            loading[0] = false;
+            keepFormattingBox.setEnabled(format.keepFormattingOption);
+            delimiterField.setEnabled(format.defaultLineDelimiter != null);
+            stringBuilderBox.setEnabled(format.stringBuilderOption);
+            updatePreview.run();
+        };
+        formatCombo.addActionListener(e -> loadFormat.run());
+        keepFormattingBox.addActionListener(e -> updatePreview.run());
+        stringBuilderBox.addActionListener(e -> updatePreview.run());
+        delimiterField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                updatePreview.run();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                updatePreview.run();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                updatePreview.run();
+            }
+        });
+        loadFormat.run();
+
+        String[] buttons = {EditorMessages.editor_text_source_copy, EditorMessages.editor_common_cancel};
+        int choice = JOptionPane.showOptionDialog(textArea, form, EditorMessages.editor_edit_copy_as_source, JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[0]);
+        SourceFormat format = (SourceFormat) formatCombo.getSelectedItem();
+        if (choice != 0 || format == null) {
+            return;
+        }
+        for (Map.Entry<SourceFormat, SourceOptions> entry : edited.entrySet()) {
+            saveSourceOptions(entry.getKey(), entry.getValue());
+        }
+        saveSourceFormat(format);
+        SourceOptions options = format.hasOptions() ? getSourceOptions(format) : new SourceOptions(false, "", false); //$NON-NLS-1$
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(convert(textArea, range, format, options, container), null);
+    }
+
+    /**
+     * The plain text of converted contents for the preview (HTML shows its source, as plain text targets get it).
      */
     @NotNull
-    static String convertToSource(@NotNull String text, @NotNull SourceFormat format) {
-        String[] lines = text.split("[\\n\\r]+"); //$NON-NLS-1$
-        for (int i = 0; i < lines.length; i++) {
-            lines[i] = lines[i].strip();
+    private static String getPreviewText(@NotNull Transferable contents) {
+        try {
+            return String.valueOf(contents.getTransferData(DataFlavor.stringFlavor));
+        } catch (UnsupportedFlavorException | IOException e) {
+            return ""; //$NON-NLS-1$
         }
+    }
+
+    /**
+     * The saved options of a format, else the SWT converter's defaults.
+     */
+    @NotNull
+    private static SourceOptions getSourceOptions(@NotNull SourceFormat format) {
+        DBPPreferenceStore preferences = DBWorkbench.getPlatform().getPreferenceStore();
+        String key = PREF_SOURCE_PREFIX + format.name();
+        setSourceDefaults(preferences, format);
+        return new SourceOptions(
+            preferences.getBoolean(key + PREF_KEEP_FORMATTING),
+            CommonUtils.notEmpty(preferences.getString(key + PREF_LINE_DELIMITER)),
+            preferences.getBoolean(key + PREF_STRING_BUILDER));
+    }
+
+    private static void saveSourceOptions(@NotNull SourceFormat format, @NotNull SourceOptions options) {
+        DBPPreferenceStore preferences = DBWorkbench.getPlatform().getPreferenceStore();
+        String key = PREF_SOURCE_PREFIX + format.name();
+        setSourceDefaults(preferences, format);
+        preferences.setValue(key + PREF_KEEP_FORMATTING, options.keepFormatting());
+        preferences.setValue(key + PREF_LINE_DELIMITER, options.lineDelimiter());
+        preferences.setValue(key + PREF_STRING_BUILDER, options.useStringBuilder());
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    /**
+     * The store drops a value equal to its default and reads an unset key as the default: the line delimiter's default
+     * must be known before it is saved or read, or an emptied delimiter (a space) would read as the format's default.
+     */
+    private static void setSourceDefaults(@NotNull DBPPreferenceStore preferences, @NotNull SourceFormat format) {
+        if (format.defaultLineDelimiter != null) {
+            PrefUtils.setDefaultPreferenceValue(preferences, PREF_SOURCE_PREFIX + format.name() + PREF_LINE_DELIMITER, format.defaultLineDelimiter);
+        }
+    }
+
+    @NotNull
+    private static SourceFormat getSavedSourceFormat() {
+        String name = DBWorkbench.getPlatform().getPreferenceStore().getString(PREF_SOURCE_FORMAT);
+        return CommonUtils.valueOf(SourceFormat.class, name, SourceFormat.JAVA);
+    }
+
+    private static void saveSourceFormat(@NotNull SourceFormat format) {
+        DBPPreferenceStore preferences = DBWorkbench.getPlatform().getPreferenceStore();
+        preferences.setValue(PREF_SOURCE_FORMAT, format.name());
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    /**
+     * The source code converters of the SWT editor ({@code SourceCodeSQLConverter} with {@code JavaSQLConverter},
+     * {@code PythonCodeConverter}, {@code CPPSQLConverter}, {@code DelphiSQLConverter}): lines stripped unless the
+     * formatting is kept, the line delimiter at the end of each line inside its string (empty: a space), Java and Delphi
+     * statements built with a string builder ({@code StringBuilder}, {@code TStringList}) on request.
+     */
+    @NotNull
+    private static String convertToSource(@NotNull String text, @NotNull SourceFormat format, @NotNull SourceOptions options) {
+        String[] lines = text.contains("\n") || text.contains("\r") ? text.split("[\\n\\r]+") : new String[]{text}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (!options.keepFormatting()) {
+            for (int i = 0; i < lines.length; i++) {
+                lines[i] = lines[i].strip();
+            }
+        }
+        String delimiter = options.lineDelimiter().isEmpty() ? " " : options.lineDelimiter(); //$NON-NLS-1$
         StringBuilder result = new StringBuilder();
         switch (format) {
             case JAVA -> {
+                if (options.useStringBuilder()) {
+                    result.append("StringBuilder query = new StringBuilder();\n"); //$NON-NLS-1$
+                }
                 for (int i = 0; i < lines.length; i++) {
-                    result.append('"').append(CommonUtils.escapeJavaString(lines[i])).append(" \""); //$NON-NLS-1$
-                    result.append(i < lines.length - 1 ? " + \n" : ";"); //$NON-NLS-1$ //$NON-NLS-2$
+                    String line = CommonUtils.escapeJavaString(lines[i]);
+                    if (options.useStringBuilder()) {
+                        result.append("query.append(\"").append(line).append(delimiter).append("\");\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    } else {
+                        result.append('"').append(line).append(delimiter).append('"');
+                        result.append(i < lines.length - 1 ? " + \n" : ";"); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
                 }
             }
             case PYTHON -> {
@@ -397,14 +650,31 @@ final class SqlTextTools {
             }
             case CPP -> {
                 for (int i = 0; i < lines.length; i++) {
-                    result.append('"').append(CommonUtils.escapeJavaString(lines[i])).append(" \""); //$NON-NLS-1$
+                    result.append('"').append(CommonUtils.escapeJavaString(lines[i])).append(delimiter).append('"');
                     result.append(i < lines.length - 1 ? "\n" : ";"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             case DELPHI -> {
+                // A delimiter of character codes (#13#10) goes after the closing quote
+                boolean trailingLineFeed = delimiter.startsWith("#"); //$NON-NLS-1$
+                if (options.useStringBuilder()) {
+                    result.append("Query := TStringList.Create;\n"); //$NON-NLS-1$
+                }
                 for (int i = 0; i < lines.length; i++) {
-                    result.append('\'').append(CommonUtils.escapeJavaString(lines[i].replace("'", "''"))).append("'#13#10"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    if (i < lines.length - 1) {
+                    if (options.useStringBuilder()) {
+                        result.append("Query.Add("); //$NON-NLS-1$
+                    }
+                    result.append('\'').append(CommonUtils.escapeJavaString(lines[i].replace("'", "''"))); //$NON-NLS-1$ //$NON-NLS-2$
+                    if (!trailingLineFeed) {
+                        result.append(delimiter);
+                    }
+                    result.append('\'');
+                    if (trailingLineFeed) {
+                        result.append(delimiter);
+                    }
+                    if (options.useStringBuilder()) {
+                        result.append(");\n"); //$NON-NLS-1$
+                    } else if (i < lines.length - 1) {
                         result.append(" + \n"); //$NON-NLS-1$
                     }
                 }

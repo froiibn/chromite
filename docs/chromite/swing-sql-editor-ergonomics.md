@@ -21,12 +21,15 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | `SqlOutlinePanel` (새) | Outline 도구 창. 활성 쿼리 창(또는 DDL 탭)의 문장과 문장 안 구조의 나무, 고르면 편집기에서 그 부분을 선택 |
 | `SqlOutlineBuilder` (새) | 문장 하나의 안 구조(SWT `SQLOutlineNodeFullBuilder`를 옮긴 의미 모델 방문자). 작업 스레드에서 글자와 범위만 담은 노드를 만든다 |
 | `SqlObjectNavigation` (새) | 이름 위 마우스 올림 설명(`ToolTipSupplier`), Ctrl+클릭(`LinkGenerator`), 개체 설명 HTML(`describe`, 자동완성 설명 창도 씀) |
-| `SqlTextTools` (새) | 블록 주석 토글, 공백 다듬기, 구분 목록 바꾸기(설정 대화상자), 소스 코드로 복사, 웹에서 찾기 |
+| `SqlTextTools` (새) | 블록 주석 토글, 공백 다듬기, 구분 목록 바꾸기(설정 대화상자), 소스 코드로 복사(형식별 옵션과 옵션 대화상자), 웹에서 찾기 |
+| `SqlEditorSettings` (새) | 코드 편집 설정(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기)을 읽고 저장, 모든 창의 편집 영역에 적용 |
+| `SqlSymbolInserter` (새) | 따옴표·괄호를 칠 때 설정에 따라 짝을 넣음(괄호는 SWT `SQLSymbolInserter` 규칙) |
+| `SqlOccurrenceMarker` (새) | 같은 이름 강조를 대소문자 없이(`SqlTokenClassifier`의 토큰 생성기가 돌려줌) |
 | `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode`, `Host.openObjectDetails` |
 | `SqlEditCommands` | Edit &gt; Advanced에 새 항목(블록 주석, 공백 다듬기, 구분 목록, 소스 코드로 복사, 웹에서 찾기, 자동 줄 바꿈, 접기) |
 | `SqlCompletionPopup` | 제안 설명 창(목록 옆 두 번째 창) |
 | `SqlCompletionAnalysis` | 문장의 의미 모델 만들기를 `recognizeStatement`로 떼어 자동완성과 이름 탐색이 같이 씀. `Proposal.getObject()` |
-| `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`) |
+| `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`). 결과 탭 이름 바꾸기 |
 | `ToolWindow.SplitHost` | Results를 문서 옆에 놓기(`setBeside`), 최대화(`setMaximized`) |
 | `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`), 열린 탭을 다시 보일 때도 별도 창 뒤의 메인 창을 앞으로(`showDocumentTab`) |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 새 문구(영어·한국어) |
@@ -39,6 +42,9 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | 공백 다듬기(양쪽·앞·뒤) | Edit &gt; Advanced &gt; Trim Whitespace | 없음 | 없음 |
 | 구분 목록 바꾸기 | Edit &gt; Advanced | 없음 | 없음 |
 | 소스 코드로 복사(Java, Python, C/C++, Delphi, 서식 없는 SQL, HTML) | Edit &gt; Advanced &gt; Copy as Source Code | 없음 | 없음(대화상자) |
+| 소스 코드로 복사 옵션(형식, 서식 유지, 줄 구분, StringBuilder, 미리 보기) | Edit &gt; Advanced &gt; Copy as Source Code &gt; Options | 없음 | 없음(같은 대화상자) |
+| 결과 탭 이름 바꾸기 | 결과 탭 오른쪽 클릭 &gt; Rename Tab | 없음 | 같음 |
+| 코드 편집 설정 | Tools &gt; Options &gt; Editor &gt; Code Editing | — | Preferences &gt; SQL Editor &gt; Code Editor |
 | 선택 영역을 웹에서 검색 | Edit &gt; Advanced | 없음 | 없음 |
 | 자동 줄 바꿈 | Edit &gt; Advanced | Ctrl+Alt+Shift+W | 같음 |
 | 블록 접기·펴기, 모두 접기·펴기, 주석 접기 | Edit &gt; Advanced &gt; Folding | Ctrl+숫자패드 - / + / ÷ / × | 접기는 여백 단추 |
@@ -64,7 +70,8 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - `BEGIN TRAN/TRANSACTION/WORK/DISTRIBUTED/ISOLATION`과 `BEGIN;`은 트랜잭션 시작이라 블록을 열지 않는다. `END IF/LOOP/WHILE/REPEAT/FOR`는
   이 파서가 열지 않은 블록을 닫으므로 무시하고, `END CASE`는 `CASE`를 닫는다. 짝이 맞지 않는 `END`·`)`는 무시하고 문장 끝까지 닫히지 않은
   범위는 버린다(입력 중).
-- SWT의 "접기 켜기·끄기" 설정은 옮기지 않았다. 접기는 늘 켜져 있고 여백 단추를 쓰지 않으면 아무 영향이 없다.
+- 접기 켜기·끄기는 Options &gt; Editor &gt; Code Editing의 Folding이다(SWT `SQLEditor.Folding.enabled`, 기본 켬, 아래 "코드 편집 설정").
+  끄면 열린 편집기에서도 접기 표시와 접힌 범위가 사라지고, Edit &gt; Advanced &gt; Folding이 꺼지며 접기 키는 아무것도 하지 않는다.
 - 여백의 펼친 접기 단추는 라이브러리 기본값대로 마우스를 여백에 올렸을 때만 보이고, 접힌 범위의 단추는 늘 보인다.
 - 파서는 텍스트 영역이 처음 만들어지기 전에 등록한다(`SqlTextArea`의 정적 초기화). 접기 관리자는 문법 스타일을 정할 때 파서를 찾으므로
   나중에 등록하면 그 편집기에는 접기가 생기지 않는다(실행 확인 중 발견).
@@ -114,8 +121,9 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 ### 같은 이름 강조, 마우스 올림 설명, Ctrl+클릭 (S35)
 
 - 같은 이름 강조는 RSyntaxTextArea의 `setMarkOccurrences`다. 색은 테마 XML의 `markOccurrencesHighlight`(밝은 `edebfc`, 어두운 `373b39`)다.
-  라이브러리는 같은 종류(이름)이면서 글자가 똑같은 토큰을 표시한다. 대소문자가 다른 같은 SQL 이름은 표시하지 않는다(라이브러리의
-  표시 추가 메서드가 패키지 비공개라 바꾸지 않았다).
+  SWT처럼 대소문자를 가리지 않는다(`EMP`와 `emp`, 2026-12-15). 라이브러리 표시기는 글자가 똑같은 토큰만 표시해서, SQL 토큰 생성기가
+  같은 종류의 토큰을 대소문자 없이 비교하는 표시기(`SqlOccurrenceMarker`)를 돌려준다. 강조를 더하는 라이브러리 메서드가 패키지 비공개라
+  리플렉션으로 부르고, 그 메서드가 없으면(라이브러리 버전이 바뀜) 라이브러리 표시기로 돌아간다. 설정은 두지 않았다(SWT에도 없음).
 - 이름이 가리키는 것은 SWT(`SQLHyperlinkDetector`, `SQLContextInformer`)처럼 모델의 의미 분석으로 찾는다. 이름이 있는 문장 하나를
   파서로 찾아 자동완성과 같은 인자로 의미 모델을 만들고(`SqlCompletionAnalysis.recognizeStatement`), 그 위치 기호의 정의를 따라간다.
   그래서 별칭(`e.salary`)과 열 이름도 실제 열·테이블로 풀린다. 의미 분석이 풀지 못하면(EXEC 뒤 프로시저, DDL) 이름으로 찾는다
@@ -239,8 +247,13 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 공백 다듬기: 여러 줄을 고르면 줄마다, 한 줄 안이면 선택 글자, 선택이 없으면 커서 앞 글자(SWT와 같음).
 - 구분 목록 바꾸기: 원래 구분자(여러 글자 중 아무거나), 결과 구분자, 따옴표, 줄 바꿈 열, 앞뒤 글자를 묻는다(SWT 기본값 `\t\n,`, `,`, `"`, 80).
   대화상자 값은 앱을 끝낼 때까지 기억한다(SWT는 대화상자 설정 파일). 글자를 바꾸는 확인이라 기본 단추는 Cancel이다.
-- 소스 코드로 복사: SWT의 형식 선택 대화상자 대신 형식별 메뉴 항목이다. 옵션은 SWT 확장의 기본값(서식 유지 끔, 줄 구분 공백,
-  Delphi `#13#10`, StringBuilder 끔)이다. 대상은 선택(2자 이상), 없으면 커서가 있는 문장, 그것도 없으면 전체다(SWT와 같음).
+- 소스 코드로 복사: 형식별 메뉴 항목은 한 번에 복사하고, 메뉴 끝의 Options가 SWT의 형식 선택 대화상자다(형식, 서식 유지, 줄 구분,
+  StringBuilder, 미리 보기, Copy·Cancel). 옵션은 형식마다 SWT 확장이 가진 것만 켠다(Java: 셋 다, Python: 서식 유지, C/C++: 서식 유지·줄 구분,
+  Delphi: 셋 다로 `TStringList`, 서식 없는 SQL·HTML: 없음). 대화상자에서 Copy하면 고른 형식과 형식마다의 옵션을 앱 설정에 남기고
+  (`sqlEditor.copySource.<형식>.*`), 메뉴 항목은 그 형식의 저장된 옵션으로 복사한다. 저장된 값이 없으면 SWT 확장의 기본값(서식 유지 끔,
+  줄 구분 공백, Delphi `#13#10`, StringBuilder 끔)이라 옵션을 건드리지 않으면 전과 같은 글이다. 변환 규칙은 SWT 변환기와 같다(서식 유지가
+  꺼지면 줄 앞뒤 공백을 떼고, 빈 줄 구분은 공백, Delphi는 `#`로 시작하는 구분을 따옴표 밖에 둠). 대상은 선택(2자 이상), 없으면 커서가 있는
+  문장, 그것도 없으면 전체다(SWT와 같음).
   HTML은 구문 색을 넣은 `<pre>`이며 RSyntaxTextArea `HtmlUtil`로 만든다. 클립보드에는 HTML 형식과 같은 HTML 글자를 함께 넣는다.
 - 웹에서 찾기: 선택한 글자만 SWT와 같은 검색 주소로 기본 브라우저에 연다. 선택이 없으면 아무것도 보내지 않는다.
 - 자동 줄 바꿈은 쿼리 창마다이고 저장하지 않는다(SWT와 같음).
@@ -258,6 +271,21 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 고정 결과도 필터·정렬·다음 페이지·저장이 그대로 된다(결과 표가 자기 문맥과 다시 읽을 쿼리를 가짐). 창을 닫을 때의 저장 질문에 들어가고,
   다시 실행 전의 "버리고 실행" 질문은 지울 결과(고정하지 않은 결과 탭)만 센다. 상태 줄 행 수는 고른 결과 탭의 행 수다.
 - 실행 중에는 고정하지 않는다(실행이 아직 결과 탭을 더하는 중).
+- 결과 탭 이름 바꾸기(2026-12-15): 결과 탭(Grid 안의 Result 1…)을 오른쪽 클릭 &gt; Rename Tab(SWT 결과 탭 메뉴와 같은 이름). 바꾼 이름은
+  다시 실행해도 같은 자리(몇 번째 결과)의 새 탭이 이어받는다. 쿼리 창이 같은 문장을 다시 돌려 보는 일이 많아서다. 고정한 탭은 그 이름에
+  고정 시각이 붙는다. 창의 결과를 모두 지우면(창 닫기, 연결 바꾸기) 이어받을 이름도 지운다.
+
+### 코드 편집 설정 (S45, S31)
+
+- Options &gt; Editor의 Font 다음 Code Editing 구역: Close single quotes, Close double quotes, Close brackets, Tab width, Insert spaces for
+  tabs, Folding. SWT의 Code Editor 페이지에서 읽는 곳이 있는 것만 옮겼다. 토글은 누르면 저장되고, 탭 너비는 페이지의 저장을 따른다.
+  저장하면 열린 모든 편집 영역(쿼리 창, DDL 탭, 대화상자)에 바로 적용한다(`SqlEditorSettings.applyToAll`).
+- 기본값은 지금까지의 편집기 동작이다: 따옴표 닫기 켬(RSyntaxTextArea가 이미 닫았다), 괄호 닫기 끔, 탭 너비 4, 탭 문자, 접기 켬.
+  괄호 닫기의 SWT 기본은 켬이지만 Swing 편집기는 닫지 않았기 때문에 끔으로 둔다. 따옴표·괄호·접기 키는 SWT 키 이름과 같다.
+- 따옴표를 켜 두면 RSyntaxTextArea의 동작 그대로다(문자열·주석 안, 단어 앞에서는 하나만, 선택은 따옴표로 쌈). 끄면 글자 하나만 들어간다.
+- 괄호 닫기는 SWT `SQLSymbolInserter` 규칙이다: 문자열·주석 안이 아니고, 뒤가 공백이나 줄 끝이며, 같은 줄의 다음 글자가 같은 괄호가
+  아닐 때 `()`·`[]`를 넣고 커서를 가운데 둔다. 선택이 있으면 괄호로 싸고 선택을 남긴다. 넣은 닫는 괄호 앞에서 같은 닫는 괄호를 치면
+  넘어가고, 바로 뒤에서 Backspace를 누르면 둘 다 지운다. 짝 넣기는 실행 취소 한 번에 되돌아간다. 열 선택 중에는 열 선택의 입력이 받는다.
 
 ### 결과 배치 (S44)
 
@@ -271,9 +299,9 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - Outline은 SWT처럼 문장 안 구조의 나무다(2026-12-15). 글자 색이 없고, 조인 노드 이름이 `JOIN`이며, 분석은 작업 스레드에서 하고 결과를 문장 글자별로 기억한다.
 - Ctrl+클릭한 데이터베이스 개체는 개체 편집기 대신 Object Details(F7과 같은 문서)를 열고, Object Explorer에서도 그 노드를 고른다.
   SWT의 F3(개체 열기)은 SSMS의 Find Next라 넣지 않았다.
-- 소스 코드로 복사는 미리 보기·옵션 대화상자 없이 기본 옵션의 형식별 메뉴다.
-- 결과 고정은 탭 이름 바꾸기·분리를 하지 않는다. "새 탭에서 실행"(SWT `run.statementNew`) 명령은 없다.
-- 같은 이름 강조는 대소문자가 같은 이름만 표시한다(위 "같은 이름 강조").
+- 소스 코드로 복사는 형식별 메뉴로 바로 복사하고, 대화상자는 메뉴 끝의 Options다.
+- 결과 탭은 분리하지 않는다(P44). "새 탭에서 실행"(SWT `run.statementNew`) 명령은 없다(제외 X21).
+- 괄호 닫기의 기본값은 끔이다(SWT는 켬).
 
 ## 확인 (2026-11-08)
 
@@ -461,9 +489,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 데이터 형식(`int4`, `text`).
 
 - Outline의 연결 방언 파서 기반 문장 경계.
-- 결과 탭 이름 바꾸기·분리, "새 탭에서 실행".
-- 소스 코드로 복사의 옵션 대화상자(서식 유지, 줄 구분, StringBuilder).
-- 대소문자를 무시하는 같은 이름 강조.
+- 결과 탭 분리(P44), "새 탭에서 실행"(제외 X21).
 - 자동완성의 변수·명령 제안, 세부 설정(S34의 나머지).
 
 ## 변경 이력
@@ -500,3 +526,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   연결 안 된 창은 표준 방언(앱 변경 410, P24, `chromite/port-outline-structure-load-plan`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 FROM 없는 쿼리에 FROM을 보이지 않음, 방언 구문별 구조/문장만 표와 분석 세션 확인(앱 변경 410, 검토 뒤). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Outline 도구 창.
+- 2026-12-15 코드 편집 설정(S45·S31: 따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기 켜기·끄기), 대소문자를 가리지 않는 같은 이름 강조(S35),
+  소스 코드로 복사 옵션 대화상자(S37), 결과 탭 이름 바꾸기(S3). "코드 편집 설정", "결과 고정", "블록 주석 토글과 글자 도구" 절
+  (앱 변경 412, P09, `chromite/port-editor-small-tools`)

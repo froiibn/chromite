@@ -110,6 +110,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import javax.swing.text.Element;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -141,6 +142,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -467,6 +469,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   묶인다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  * - 2026-12-15 Query &gt; Load Execution Plan({@link #loadPlan}, SWT {@code load.plan}): 계획 파일을 창 연결의 계획기로 읽어 계획 탭에 보임.
  *   예상 계획에 계획기를 넘겨 계획 파일로 저장할 수 있게 함 (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ * - 2026-12-15 포함한({@code @include}) 파일 안의 오류에 그 파일의 위치({@code ErrorReport.filePosition}): 오류 위치로 가기가 그 파일을 열고
+ *   그 줄로 감({@link #showLine}, {@link Host#openFileAt}). 편집 영역이 창의 세션을 템플릿 변수 이름 목록에 넘김 (작업 412, SWT 대조 B-R27·S29,
+ *   docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -537,6 +542,15 @@ final class SqlEditorPanel extends JPanel {
          */
         void openScript(@NotNull DBPDataSourceContainer dataSource, @Nullable DBSObject location, @NotNull String script, long maxRows,
                         boolean execute);
+
+        /**
+         * Opens a SQL file as File &gt; Open does (or shows its window) and goes to a line of it (Go to Error on an error
+         * of an {@code @include} file).
+         *
+         * @param line   1-based line
+         * @param column 1-based column, 0 for the line start
+         */
+        void openFileAt(@NotNull Path file, int line, int column);
 
         /**
          * All query windows: tabs, windows of their own and the right pane's ({@link #confirmEndSession}: whether another
@@ -626,6 +640,12 @@ final class SqlEditorPanel extends JPanel {
                 log.debug("Error position out of the text: " + position); //$NON-NLS-1$
             }
             showSourcePosition(new SourcePosition(position, position, List.of(line)));
+        }
+
+        @Override
+        public void goToFile(@NotNull QueryResultsView.FilePosition position) {
+            // An error of an @include file: the file opens (File > Open) at the error
+            host.openFileAt(position.file(), position.line(), position.column());
         }
 
         @Override
@@ -748,6 +768,8 @@ final class SqlEditorPanel extends JPanel {
         textArea = new SqlTextArea();
         // The connection and session at the time of the request (a window without a server gets one later, the session opens later)
         completion = new SqlCompletionPopup(textArea, this::getDataSourceContainer, this::getExecutionContext);
+        // Table and column names of template variables, with the session of the time Tab goes to the variable
+        textArea.setExecutionContextSupplier(this::getExecutionContext);
         // Hover documentation and Ctrl+click of names, with the connection and session at the time of the request
         SqlObjectNavigation.install(textArea, new SqlObjectNavigation.Host() {
             @Nullable
@@ -1049,6 +1071,22 @@ final class SqlEditorPanel extends JPanel {
         textArea.setCaretPosition(start);
         textArea.moveCaretPosition(end);
         textArea.requestFocusInWindow();
+    }
+
+    /**
+     * Goes to a line and column of the text and marks the line as an error line (Go to Error on an error of this file
+     * that an {@code @include} command of another window ran).
+     *
+     * @param line   1-based line
+     * @param column 1-based column, 0 for the line start
+     */
+    void showLine(int line, int column) {
+        Element root = textArea.getDocument().getDefaultRootElement();
+        int index = Math.clamp(line - 1, 0, root.getElementCount() - 1);
+        Element lineElement = root.getElement(index);
+        // Within the line (the file may have changed since the run)
+        int offset = Math.min(lineElement.getStartOffset() + Math.max(column - 1, 0), lineElement.getEndOffset() - 1);
+        showSourcePosition(new SourcePosition(offset, offset, List.of(index)));
     }
 
     /**
@@ -2846,7 +2884,7 @@ final class SqlEditorPanel extends JPanel {
             }
             addErrorLines(errorLines);
             for (ErrorReport report : errorReports) {
-                resultsView.appendError(report.text(), report.offset(), report.action());
+                resultsView.appendError(report.text(), report.offset(), report.filePosition(), report.action());
             }
             if (finalTerminalText != null) {
                 terminalView.append(finalTerminalText);
@@ -2980,10 +3018,12 @@ final class SqlEditorPanel extends JPanel {
     /**
      * An error's Messages text, where it is in the window's text and its link.
      *
-     * @param offset the error position in the editor text at the run (Go to Error), or -1 when it is in an included file
-     * @param action the link under the error ({@link #getErrorAction}), or null
+     * @param offset       the error position in the editor text at the run (Go to Error), or -1 when it is in an included file
+     * @param filePosition the error position in an included file (Go to Error opens it), or null
+     * @param action       the link under the error ({@link #getErrorAction}), or null
      */
-    private record ErrorReport(@NotNull String text, int offset, @Nullable QueryResultsView.ErrorAction action) {
+    private record ErrorReport(@NotNull String text, int offset, @Nullable QueryResultsView.FilePosition filePosition,
+                               @Nullable QueryResultsView.ErrorAction action) {
     }
 
     /**
@@ -3063,14 +3103,19 @@ final class SqlEditorPanel extends JPanel {
         if (column > 0) {
             header.append(NLS.bind(EditorMessages.editor_sql_error_column, column));
         }
-        // The position the header names, in the window's text (Go to Error); an included file's is not in the window
+        // The position the header names, in the window's text (Go to Error); an included file's is in that file, which
+        // Go to Error opens there (SWT ran an included file in an editor of its own, where the error was)
         int sourceOffset = -1;
+        QueryResultsView.FilePosition filePosition = null;
         if (included == null) {
             sourceOffset = errorOffset >= 0 && errorOffset <= text.length() ? errorOffset
                 : Math.min(text.length(), offsetOfLine(text, line) + Math.max(column - 1, 0));
+        } else {
+            filePosition = new QueryResultsView.FilePosition(included.getFile(), line, Math.max(column, 0));
         }
         // The header already shows the error code and state
-        return new ErrorReport(header + "\n" + ErrorText.describeMessages(error), sourceOffset, getErrorAction(session.getDataSource(), error));
+        return new ErrorReport(header + "\n" + ErrorText.describeMessages(error), sourceOffset, filePosition,
+            getErrorAction(session.getDataSource(), error));
     }
 
     /**
@@ -4041,6 +4086,9 @@ final class SqlEditorPanel extends JPanel {
      *   그 다른 자리를 잘라내거나 지운다)(앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
      * - 2026-12-15 메인 창과 따로 띄운 쿼리 창의 편집 영역에 놓은 파일은 글로 넣지 않고 메인 창의 파일 열기로 넘김, 대화상자 안의 편집 영역과
      *   모달 대화상자가 떠 있을 때는 받지 않음({@link FileDropHandler}, 앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
+     * - 2026-12-15 탭 너비·공백 탭·접기를 설정에서({@link SqlEditorSettings}, 고정 4·탭 문자·늘 켬 대신), 따옴표·괄호 닫기({@link SqlSymbolInserter}),
+     *   접기가 꺼지면 접기 명령은 아무것도 하지 않음, 템플릿 변수의 테이블·열 이름 목록({@link SqlTemplateValues}) (작업 412, SWT 대조 B-S45·S31·S29,
+     *   docs/chromite/swing-sql-editor-ergonomics.md "코드 편집 설정", docs/chromite/swing-sql-editor-plus.md "템플릿")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4073,6 +4121,9 @@ final class SqlEditorPanel extends JPanel {
         private DBPDataSourceContainer container;
         @Nullable
         private SqlTemplates.Session templateSession;
+        // The query window's session for the names of template variables (any thread, opens none); null outside query windows
+        @Nullable
+        private Supplier<DBCExecutionContext> executionContext;
         // False in the Options page's template text, which holds the variables as written
         private boolean templatesEnabled = true;
         // Null only while the RSyntaxTextArea constructor runs
@@ -4088,11 +4139,12 @@ final class SqlEditorPanel extends JPanel {
             // Keywords, functions and types of the connection's dialect, SSMS operator words (SqlTokenClassifier)
             ((RSyntaxDocument) getDocument()).setTokenMakerFactory(new SqlTokenClassifier.Factory(() -> words));
             setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_SQL);
-            // Statements, BEGIN/END and CASE blocks, parentheses and block comments (SqlFoldParser, registered above)
-            setCodeFoldingEnabled(true);
-            // Other occurrences of the name at the caret (the theme's markOccurrencesHighlight color)
+            // Other occurrences of the name at the caret (the theme's markOccurrencesHighlight color), in any letter case
+            // (SqlTokenClassifier's occurrence marker)
             setMarkOccurrences(true);
-            setTabSize(4);
+            // Tab width, spaces for tabs and folding (Options > Editor > Code Editing); folding: statements, BEGIN/END and
+            // CASE blocks, parentheses and block comments (SqlFoldParser, registered above)
+            SqlEditorSettings.apply(this);
             // SSMS find keys (Edit menu, the same platform keys: Replace is Option+Cmd+F on macOS); bound here so they win over
             // the text area's own keys (Ctrl+H deletes backwards)
             bindKey(UiKeys.command(KeyEvent.VK_F), "chromite.find", //$NON-NLS-1$
@@ -4130,6 +4182,8 @@ final class SqlEditorPanel extends JPanel {
             getInputMap(JComponent.WHEN_FOCUSED).put(UiKeys.command(KeyEvent.VK_ENTER), "none"); //$NON-NLS-1$
             // Alt+drag, Shift+Alt+arrows (macOS: Option+drag, Shift+Option+Command+arrows)
             columnSelection = new SqlColumnSelection(this);
+            // Closing quotes and brackets by the Code Editing settings (over the text area's own quote and bracket keys)
+            SqlSymbolInserter.install(this, columnSelection::isActive);
             // After the RSyntaxTextArea constructor: its UI installs RSyntaxTextArea's own handler (again on updateUI)
             setTransferHandler(TRANSFER_HANDLER);
             // Token widths measured again when the window moves to a screen of another scale
@@ -4274,6 +4328,14 @@ final class SqlEditorPanel extends JPanel {
             boolean isEdit() {
                 return edits;
             }
+
+            /**
+             * Whether the command collapses or expands folds (does nothing while folding is off).
+             */
+            boolean isFolding() {
+                return this == COLLAPSE_FOLD || this == EXPAND_FOLD || this == COLLAPSE_ALL_FOLDS || this == EXPAND_ALL_FOLDS
+                    || this == COLLAPSE_COMMENT_FOLDS;
+            }
         }
 
         /**
@@ -4281,6 +4343,10 @@ final class SqlEditorPanel extends JPanel {
          */
         void runCommand(@NotNull Command command) {
             if (command.isEdit() && !isEditable()) {
+                return;
+            }
+            if (command.isFolding() && !isCodeFoldingEnabled()) {
+                // Folding is off (Options > Editor > Code Editing): the fold commands do nothing
                 return;
             }
             if (columnSelection.runCommand(command)) {
@@ -4318,6 +4384,13 @@ final class SqlEditorPanel extends JPanel {
             SqlTextTools.copyAsSourceCode(this, format, container);
         }
 
+        /**
+         * Edit &gt; Advanced &gt; Copy as Source Code &gt; Options: the format and its options with a preview, then Copy.
+         */
+        void showCopyAsSourceDialog() {
+            SqlTextTools.showCopyAsSourceDialog(this, container);
+        }
+
         private void runTextAction(@NotNull String actionKey) {
             Action action = getActionMap().get(actionKey);
             if (action != null) {
@@ -4332,6 +4405,7 @@ final class SqlEditorPanel extends JPanel {
                 SqlTemplates.Session session = templateSession;
                 SqlTemplates.TabResult result = session == null ? SqlTemplates.TabResult.OUTSIDE : session.tab();
                 if (result == SqlTemplates.TabResult.MOVED) {
+                    showTemplateValues();
                     return;
                 }
                 templateSession = null;
@@ -4340,6 +4414,7 @@ final class SqlEditorPanel extends JPanel {
                     ? SqlTemplates.findAtCaret(this) : null;
                 if (template != null) {
                     templateSession = SqlTemplates.expand(this, template);
+                    showTemplateValues();
                     return;
                 }
             }
@@ -4370,6 +4445,7 @@ final class SqlEditorPanel extends JPanel {
                     }
                     templateSession = SqlTemplates.expand(this, template, getSelectionStart(), getSelectionEnd());
                     requestFocusInWindow();
+                    showTemplateValues();
                 });
                 menu.add(item);
             }
@@ -4379,6 +4455,25 @@ final class SqlEditorPanel extends JPanel {
             } catch (BadLocationException e) {
                 menu.show(this, 0, 0);
             }
+        }
+
+        /**
+         * The names of the connection for the template variable Tab went to (a table or column variable), when the text
+         * area is a query window's with a session.
+         */
+        private void showTemplateValues() {
+            SqlTemplates.Session session = templateSession;
+            Supplier<DBCExecutionContext> contextSupplier = executionContext;
+            if (session != null && contextSupplier != null) {
+                SqlTemplateValues.show(this, session, contextSupplier.get());
+            }
+        }
+
+        /**
+         * The query window's session for the values of template variables (see {@link SqlTemplateValues}).
+         */
+        void setExecutionContextSupplier(@NotNull Supplier<DBCExecutionContext> supplier) {
+            executionContext = supplier;
         }
 
         private void bindKey(@NotNull KeyStroke keyStroke, @NotNull String actionKey, @NotNull Runnable task) {
