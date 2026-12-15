@@ -58,6 +58,8 @@ import java.util.function.Function;
  * 변경 이력:
  * - 2026-11-07 isCachedChildObject: 같은 객체 클래스를 받는 형제 폴더 중 객체를 담는 폴더를 캐시만 읽어 가린다
  *   (DBNModel#getParentNode, docs/chromite/swing-frontend.md "새 객체의 부모 폴더")
+ * - 2026-12-15 removeChildNode: 객체가 같은 첫 자식이 아니라 그 자식 노드를 뺀다. 한 객체를 여러 폴더가 보일 때 모델이 노드마다
+ *   뺀다(DBNModel#removeObjectNodes, 앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -305,6 +307,29 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         }
         if (childNode != null) {
             DBNUtils.disposeNode(childNode, true);
+        }
+    }
+
+    /**
+     * Removes this child node itself, not the first child showing its object as {@link #removeChildItem} does: the
+     * model removes every node of a removed object ({@link DBNModel#removeObjectNodes}). A node that is no longer a
+     * child (removed already) is left as it is.
+     */
+    void removeChildNode(@NotNull DBNDatabaseNode child) {
+        boolean found = false;
+        synchronized (this) {
+            if (childNodes != null) {
+                for (int i = 0; i < childNodes.length; i++) {
+                    if (childNodes[i] == child) {
+                        childNodes = ArrayUtils.remove(DBNDatabaseNode.class, childNodes, i);
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (found) {
+            DBNUtils.disposeNode(child, true);
         }
     }
 

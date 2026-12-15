@@ -36,6 +36,11 @@ import java.util.*;
 
 /**
  * DBNProjectDatabases
+ *
+ * 변경 이력:
+ * - 2026-12-15 객체 삭제 이벤트가 처음 찾은 노드 하나가 아니라 그 객체와 딸린 객체의 노드를 모두 빼고(DBNModel#removeObjectNodes),
+ *   추가 이벤트는 그 객체를 담는 다른 읽은 폴더에도 넣는다(DBNModel#addObjectToListingFolders). 스키마의 가상 폴더가 지운 객체를
+ *   새로 고칠 때까지 보였다 (앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
  */
 public class DBNProjectDatabases extends DBNNode implements DBNContainer, DBPEventListener
 {
@@ -411,15 +416,17 @@ public class DBNProjectDatabases extends DBNNode implements DBNContainer, DBPEve
                         }
                     }
                 }
+                if (!(event.getObject() instanceof DBPDataSourceContainer)) {
+                    // The other read folders that list it (a removal undone returns to every folder it left)
+                    model.addObjectToListingFolders(event.getObject());
+                }
                 break;
             case OBJECT_REMOVE:
                 if (event.getObject() instanceof DBPDataSourceContainer) {
                     removeDataSource((DBPDataSourceContainer) event.getObject());
                 } else {
-                    final DBNDatabaseNode node = model.getNodeByObject(event.getObject());
-                    if (node != null && node.getParentNode() instanceof DBNDatabaseNode) {
-                        ((DBNDatabaseNode)node.getParentNode()).removeChildItem(event.getObject());
-                    }
+                    // Every node of the object and of the objects that belong to it, not only the first one found
+                    model.removeObjectNodes(event.getObject());
                 }
                 break;
             case BEFORE_CONNECT:
