@@ -66,7 +66,8 @@ origin/devel의 ui.swing에 관련 코드 0건). 그래서 직접 만들었다.
 - **그리기.** 편집기 강조 표시기(`Highlighter`)에 범위와 상관없는 강조 하나를 넣어 글자 밑에 사각형을 칠하고(선택 색), 포커스가 있으면 줄마다
   캐럿(캐럿 색, 1픽셀)을 그린다. 깜빡이는 편집기 자신의 캐럿은 숨긴다(빈 칸에서는 줄 끝에 있어 어긋난다).
 - **줄 명령.** 사각형을 걸친 줄의 보통 선택으로 바꿔 실행한다: `runCommand`의 편집 명령(대문자·소문자는 사각형 안, 템플릿 넣기는 캐럿에서),
-  그리고 키 바인딩 중 줄 단위 RSyntaxTextArea 동작(`LINE_ACTIONS`: 주석 토글, 들여쓰기 빼기, 줄 위·아래로 옮기기, 줄 지우기).
+  그리고 키 바인딩 중 줄 단위 동작(`LINE_ACTIONS`: 편집기의 Shift+Tab 바인딩 `SqlTextArea.BACK_TAB_ACTION`(세션 밖에서는 들여쓰기 빼기),
+  RSyntaxTextArea의 줄 위·아래로 옮기기와 줄 지우기). 주석 토글(Ctrl+/)은 2026-12-02부터 편집 명령이라 `runCommand`로 온다.
 - **macOS 키.** Shift+Option+방향키는 macOS의 단어 선택이므로 VS Code처럼 ⇧⌥⌘+방향키를 쓴다. 마우스는 Option+끌기.
 
 ## 실행 (2026-11-12)
@@ -247,3 +248,6 @@ SSMS 사용자를 위해 SSMS의 키(Alt+끌기, Shift+Alt+방향키)를 따랐�
   (`chromite/column-selection-keys`, 위 "창 단축키"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 열 선택 중의 모든 키(입력, 지우기, 복사·잘라내기, 줄 명령)
 - 2026-12-02 줄 명령의 주석 키가 Ctrl+/ 토글(편집기 명령, `runCommand`로 옴): `LINE_ACTIONS`에서 RSyntaxTextArea의 줄 주석 토글을 뺌
   (앱 변경 #220, [shortcuts.md](shortcuts.md)).
+- 2026-12-16 `LINE_ACTIONS`의 들여쓰기 빼기를 편집기의 Shift+Tab 바인딩 이름(`SqlTextArea.BACK_TAB_ACTION`)으로 바꿈: Shift+Tab이 템플릿 세션의 앞 변수
+  키가 됨(작업 422, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "템플릿"). "줄 명령"의 낡은 주석 토글 언급도 고침. 열 선택 중 Shift+Tab은 그대로.
+  회귀 테스트는 실행하지 않았다.

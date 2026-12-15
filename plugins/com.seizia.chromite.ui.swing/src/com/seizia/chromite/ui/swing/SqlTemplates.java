@@ -55,8 +55,8 @@ import java.util.regex.Pattern;
  *     {@code TemplateReaderWriter} 형식으로 둔다: id가 없는 항목은 사용자 템플릿, id가 기본 템플릿과 같으면 그 기본 템플릿을 바꾼 것,
  *     {@code deleted="true"}면 지운 것이다. 그래서 같은 작업 공간의 SWT 제품과 템플릿을 함께 쓴다.</li>
  *     <li>변수: {@code ${name}}(또는 {@code ${name:type(args)}})은 이름 글자로 넣고, 넣은 뒤 첫 변수를 선택한다. 템플릿을 넣은 동안에는
- *     SWT의 linked mode처럼 같은 이름 변수의 모든 자리가 함께 바뀌고, Tab이 다음 변수로, 마지막 변수 뒤에는 {@code ${cursor}}(없으면 템플릿 끝)로
- *     옮겨 간다({@link Session}). {@code $$}는 {@code $}다. 여러 줄 템플릿은 현재 줄의 들여쓰기를 이어 간다.
+ *     SWT의 linked mode처럼 같은 이름 변수의 모든 자리가 함께 바뀌고, Tab이 다음 변수로, 마지막 변수 뒤에는 {@code ${cursor}}(없으면 템플릿 끝)로,
+ *     Shift+Tab이 앞 변수로 옮겨 가며 변수나 끝 자리에서 누른 Esc가 세션을 끝낸다({@link Session}). {@code $$}는 {@code $}다. 여러 줄 템플릿은 현재 줄의 들여쓰기를 이어 간다.
  *     변수의 형식({@link Variable}, 없으면 이름)이 {@code table}·{@code column}이면 그 변수에 들어가면 연결의 테이블·열 이름을 목록으로
  *     보인다({@link SqlTemplateValues}, SWT의 변수 해석기). 그 밖의 형식은 이름 글자만 넣는다.</li>
  * </ul>
@@ -74,6 +74,9 @@ import java.util.regex.Pattern;
  *   테이블·열 변수의 이름 목록 (작업 412, SWT 대조 B-S29, docs/chromite/swing-sql-editor-plus.md "템플릿")
  * - 2026-12-16 {@link Session} 주석이 끝 자리를 "SWT linked mode를 나온 것과 같다"고 했으나 SWT는 끝 자리에서 Tab이 첫 변수로 돌아갔다:
  *   다른 점(끝의 Tab, Shift+Tab, Esc)을 적음. 동작은 그대로 (작업 420)
+ * - 2026-12-16 Shift+Tab이 앞 변수로 감({@link Session#backTab()}, 첫 변수에서는 끝 자리, 끝 자리에서는 마지막 변수), 캐럿이 변수나 끝 자리에
+ *   있을 때의 Esc가 세션을 끝냄({@link Session#isAtPosition()}):
+ *   SWT linked mode처럼. Shift+Tab은 편집기의 내어쓰기라 줄을 고쳐 세션이 끝났고, scgb는 테이블을 고른 뒤 열 변수로 돌아갈 수 없었다 (작업 422)
  */
 final class SqlTemplates {
 
@@ -379,10 +382,10 @@ final class SqlTemplates {
     }
 
     /**
-     * What Tab does while a template session is open ({@link Session#tab()}).
+     * What Tab and Shift+Tab do while a template session is open ({@link Session#tab()}, {@link Session#backTab()}).
      */
     enum TabResult {
-        /** The next variable or the end of the template is selected. */
+        /** Another variable or the end of the template is selected. */
         MOVED,
         /** The caret is at the end of the template: a plain Tab, never the template name the template itself just inserted. */
         PLAIN,
@@ -398,9 +401,13 @@ final class SqlTemplates {
      * {@code Position}이 아니라 이 세션이 편집마다 직접 고친다: {@code Position}은 바꾼 변수 자리가 빈 범위로 줄고, 템플릿 끝은 바로 뒤에
      * 친 글까지 늘어나 다음 템플릿의 Tab을 가로챘다. Tab은 다음 변수, 마지막 변수 뒤에는 {@code ${cursor}}(없으면 템플릿 끝)로 간다. 그 끝
      * 자리에서는 어떤 편집이든 세션을 끝내고(SWT linked mode와 같다), 거기서 누른 Tab은 보통 Tab이다(템플릿이 자기 이름으로 끝나면 다시
-     * 펼쳐지던 결함). SWT는 끝 자리도 Tab 자리로 두어 거기서 Tab을 누르면 첫 변수로 돌아갔고 Shift+Tab은 앞 변수로 갔다. 여기서는 끝에서 세션이
-     * 끝나고 Shift+Tab은 편집기의 내어쓰기라, 열 변수가 테이블 변수보다 앞인 템플릿(scgb)은 테이블을 고른 뒤 열 변수로 돌아갈 수 없다.
-     * 변수 밖을 고치거나(입력, 되돌리기 포함) 다른 곳에서 Tab을 누르면 세션이 끝난다. Esc는 세션을 끝내지 않는다(SWT는 끝냈다).
+     * 펼쳐지던 결함). SWT는 끝 자리도 Tab 자리로 두어 거기서 Tab을 누르면 첫 변수로 돌아갔다. 이것만 SWT와 다르다.
+     * Shift+Tab은 SWT의 맨 위 linked mode(순환 켬)처럼 앞 변수로, 첫 변수에서는 끝 자리로, 끝 자리에서는 마지막 변수로 간다({@link #backTab()}):
+     * 열 변수가 테이블 변수보다 앞인 템플릿(scgb)도 테이블을 고른 뒤 열 변수로 돌아가 그 테이블의 열을 고른다. 끝 자리로 가는 것은 세션을
+     * 끝내지 않으므로 거기서 다시 Shift+Tab을 누르면 마지막 변수로 돌아온다.
+     * 변수 밖을 고치거나(입력, 되돌리기 포함), 다른 곳에서 Tab·Shift+Tab을 누르면 세션이 끝난다. Esc는 캐럿(선택)이 변수 자리 안이나 끝 자리에
+     * 있을 때만({@link #isAtPosition()}) 세션을 끝낸다({@link #finish()}). 캐럿을 다른 곳으로 옮겼으면 사용자는 템플릿을 떠난 것이라(SWT는 그때
+     * linked mode를 나왔다) Esc는 세션이 없을 때처럼 부모 창의 키로 넘어가고, 남은 세션은 위처럼 밖의 편집이나 다른 곳의 Tab·Shift+Tab에서 끝난다.
      */
     static final class Session implements DocumentListener {
         private final SqlEditorPanel.SqlTextArea textArea;
@@ -469,7 +476,33 @@ final class SqlTemplates {
         }
 
         /**
-         * The variable Tab moved to (selected first), or null after the last one or when the session is over.
+         * Shift+Tab: the previous variable; from the first one the end of the template and from the end the last variable,
+         * as SWT's linked mode cycled (its exit position was the last tab stop). Never {@link TabResult#PLAIN}.
+         */
+        @NotNull
+        TabResult backTab() {
+            if (active && textArea.getDocument() == document) {
+                if (current == variableCount) {
+                    if (variableCount > 0 && textArea.getSelectionStart() == exit && textArea.getSelectionEnd() == exit) {
+                        select(variableCount - 1);
+                        return TabResult.MOVED;
+                    }
+                } else {
+                    int index = findOccurrence(textArea.getSelectionStart(), textArea.getSelectionEnd());
+                    if (index >= 0) {
+                        int variable = occurrences.get(index)[0];
+                        // select(variableCount) puts the caret on the exit
+                        select(variable == 0 ? variableCount : variable - 1);
+                        return TabResult.MOVED;
+                    }
+                }
+            }
+            finish();
+            return TabResult.OUTSIDE;
+        }
+
+        /**
+         * The variable Tab or Shift+Tab moved to (selected first), or null after the last one or when the session is over.
          */
         @Nullable
         Variable getCurrentVariable() {
@@ -546,6 +579,20 @@ final class SqlTemplates {
             }
             current = variableCount;
             textArea.setCaretPosition(exit);
+        }
+
+        /**
+         * Whether the session is open and the selection is at one of its places: inside (or exactly selecting) a variable
+         * occurrence, or the caret on the exit. Esc belongs to the session only there; with the caret elsewhere the user has
+         * left the template (SWT left linked mode then) and Esc goes to whatever handles it without a session.
+         */
+        boolean isAtPosition() {
+            if (!active || textArea.getDocument() != document) {
+                return false;
+            }
+            int from = textArea.getSelectionStart();
+            int to = textArea.getSelectionEnd();
+            return (from == exit && to == exit) || findOccurrence(from, to) >= 0;
         }
 
         /**

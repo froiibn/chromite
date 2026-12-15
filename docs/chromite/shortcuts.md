@@ -120,6 +120,7 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
 | Word Wrap | Ctrl+Alt+Shift+W | ⌥⇧⌘W |
 | 접기 / 펴기 / 모두 접기 / 모두 펴기(RSyntaxTextArea) | Ctrl+NumPad - / + / / / * | ⌘NumPad - / + / / / * |
 | Indent / Outdent | Tab / Shift+Tab | ⇥ / ⇧⇥ |
+| 템플릿을 넣은 동안: 다음 / 앞 변수, 세션 끝(Esc는 캐럿이 변수나 끝 자리에 있을 때만, 그 밖에는 부모 창의 Esc, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "템플릿") | Tab / Shift+Tab, Esc | ⇥ / ⇧⇥, Esc |
 | 열(사각형) 선택(swing-sql-column-selection.md) | Alt+끌기, Shift+Alt+방향키 | ⌥+끌기, **⇧⌥⌘+방향키** |
 
 #### 주석 키와 템플릿 키
@@ -285,3 +286,5 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   회귀 테스트는 실행하지 않았다.
 - 2026-12-02 메뉴의 단축키 글자를 문장 부호 글자로(앱 변경 #222, `chromite/comment-shortcut`, 위 "단축키 글자"): 사용자 보고 "Shlash로 보이는 현상
   수정한다". `ChromiteMenuItemUI`가 FlatLaf 메뉴 렌더러의 `getTextForAccelerator`를 `UiKeys.getText`로 바꿈. 회귀 테스트는 실행하지 않았다.
+- 2026-12-16 템플릿을 넣은 동안의 Tab / Shift+Tab, Esc 줄을 쿼리 편집기 표에 더함(작업 422, `chromite/template-session-shift-tab-esc`). 세션 밖의
+  Shift+Tab은 그대로 Outdent다. 회귀 테스트는 실행하지 않았다.
