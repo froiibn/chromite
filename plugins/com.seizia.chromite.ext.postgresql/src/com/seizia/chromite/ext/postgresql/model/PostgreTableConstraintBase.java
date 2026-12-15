@@ -39,6 +39,9 @@ import java.util.Map;
 
 /**
  * PostgreTableConstraintBase
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 제약 조건 관리자가 지운 키의 인덱스를 찾도록 인덱스 OID({@link #getIndexId})를 내보냄(앱 변경 382)
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
         implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
@@ -140,6 +143,14 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
     public String getDescription()
     {
         return super.getDescription();
+    }
+
+    /**
+     * The OID of the constraint's index ({@code pg_constraint.conindid}), 0 if it has none. For a foreign key it is the
+     * referenced key's index, not an index of this table.
+     */
+    public long getIndexId() {
+        return indexId;
     }
 
     //@Property(viewable = true, order = 12)

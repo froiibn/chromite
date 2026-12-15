@@ -228,8 +228,7 @@ SQL Server의 기본 키·고유 키는 같은 이름의 인덱스로 서버에 
 
 ### 남은 것
 
-- MariaDB·PostgreSQL에서도 키(제약)를 지우면 같은 이름의 인덱스가 새로 고칠 때까지 Indexes에 남는다(두 DB 모두 재현). DDL 글은 맞다
-  (MariaDB는 `SHOW CREATE TABLE`, PostgreSQL은 키의 인덱스를 DDL에서 뺌). 원인은 같은 꼴이지만 코드는 각 드라이버의 제약 관리자라 이 변경에서 고치지 않았다.
+- MariaDB·MySQL·PostgreSQL에서 같은 꼴로 남던 인덱스는 앱 변경 382에서 고쳤다(아래 "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스").
 - SQL Server 키의 인덱스 노드에서 삭제를 누르면 서버가 거절하는 `DROP INDEX`를 미리 보기에 보인다. SSMS처럼 `DROP CONSTRAINT`로 바꿀지, 삭제를 끌지는 정하지 않았다.
 
 ### 확인 (2026-12-15, 전 = `origin/command` 70112b32f7 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
@@ -247,6 +246,85 @@ SQL Server의 기본 키·고유 키는 같은 이름의 인덱스로 서버에 
 | 디자이너 키 삭제·새 고유 키 | 맞음 | 같음 |
 | 새로 고침 뒤 | 서버와 같음 | 같음 |
 
+- 회귀 테스트는 실행하지 않았다.
+
+## MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스 (2026-12-15, 앱 변경 382)
+
+### 문제
+
+위 SQL Server와 같은 꼴이다. 탐색기에서 키(기본 키·고유 키, PostgreSQL은 배제 제약도)를 지우면 Constraints에서는 빠졌지만 같은 이름의 인덱스는
+테이블을 새로 고칠 때까지 Indexes에 남았다. 열 삭제의 종속 개체(앱 변경 360)로 키가 함께 지워질 때도 같았다.
+MariaDB·MySQL에서는 반대쪽도 같았다: Indexes에서 키의 인덱스(`PRIMARY` 포함)를 지우면 서버는 키도 지우는데 키는 Constraints에 남았다.
+
+- DDL 글: MariaDB·MySQL은 `SHOW CREATE TABLE`이라 맞았다. PostgreSQL은 기본 키·고유 키의 인덱스는 DDL에서 빠지지만 배제 제약의 인덱스는 빠지지 않아,
+  배제 제약을 지운 뒤 스크립팅 ▸ CREATE 대상이 서버에 없는 `CREATE INDEX p1_ex ON … (r range_ops)`를 냈다(이 변경으로 없어짐. 제약이 있을 때의 글은 아래 "남은 것").
+
+### 서버가 하는 것 (두 번째 연결로 확인: MariaDB 11.8, MySQL 8.4 명령줄, PostgreSQL 17)
+
+| | MariaDB·MySQL(InnoDB·MyISAM 같음) | PostgreSQL |
+|---|---|---|
+| 키와 인덱스 | 한 개체. 키 이름 = 인덱스 이름(기본 키는 `PRIMARY`) | 기본 키·고유·배제 제약은 자기 인덱스를 가짐(`pg_constraint.conindid`, 이름도 같음) |
+| 키 삭제(`DROP KEY`·`DROP PRIMARY KEY`·`DROP CONSTRAINT`) | 인덱스도 없어짐 | 인덱스도 없어짐 |
+| 키의 인덱스 삭제 | `DROP INDEX`로 키도 없어짐(`PRIMARY`도) | 거절(2BP01 "constraint … requires it") |
+| 외래 키 삭제 | 인덱스는 남음 | 참조한 키의 인덱스(`conindid`)는 그대로 |
+| 외래 키 만들기 | 쓸 인덱스가 없으면 외래 키 이름으로 인덱스를 만듦(InnoDB) | 인덱스를 만들지 않음 |
+| 외래 키가 쓰는 인덱스 삭제 | 1553으로 거절 | — |
+
+### 근본 원인
+
+모델은 키(MariaDB·MySQL: 카탈로그의 고유 키 캐시, PostgreSQL: 스키마의 제약 조건 캐시)와 인덱스(인덱스 캐시)를 따로 둔다. 삭제 명령은 자기 캐시에서
+자기만 빼고 자기 제거 이벤트만 보냈다. 서버에서 함께 없어진 짝을 다른 캐시에 알리는 곳이 없었다.
+
+### 고친 것
+
+각 드라이버의 관리자가 자기 삭제 명령을 쓴다. 저장된 개체의 삭제가 실행된 뒤(`updateModel`은 실행된 명령에만 불림) 짝을 다른 캐시에서 빼고 짝의 제거 이벤트를
+보낸다. 이벤트가 탐색기의 노드를, 캐시가 DDL·목록을 맞춘다. SQL Server(앱 변경 374)와 같은 꼴이고, 테이블을 통째로 다시 읽지 않는다.
+
+- MariaDB·MySQL 키(`MySQLConstraintManager.ConstraintDeleteCommand`): 기본 키·고유 키면 같은 테이블의 같은 이름 인덱스를 인덱스 캐시에서 뺀다(CHECK는 인덱스가 없음).
+  기본 키 바꾸기(DROP·ADD 한 문장)나 AUTO_INCREMENT 열과 함께 지우는 경우처럼 문장을 내지 않는 키 명령도 서버에서 키가 없어지므로 같다.
+- MariaDB·MySQL 인덱스(`MySQLIndexManager.IndexDeleteCommand`): 같은 테이블의 같은 이름 키를 고유 키 캐시에서 뺀다. 고유 키 캐시에는 기본 키·고유 키만 있으므로
+  외래 키(이름이 같은 인덱스를 가질 수 있음)는 건드리지 않는다. 이름은 서버처럼 대소문자를 가리지 않는다.
+- PostgreSQL 제약(`PostgreConstraintManager.ConstraintDeleteCommand`): 기본 키·고유·배제 제약이면 그 테이블의 인덱스 중 OID가 제약의 `conindid`
+  (`PostgreTableConstraintBase.getIndexId`)인 것을 뺀다. 이름이 아니라 OID로 찾고 외래 키를 빼는 것은 외래 키의 `conindid`가 참조한 키의 인덱스라서다(자기 참조 외래 키면 같은 테이블에 있다).
+
+삭제 흐름(확인 → 미리 보기 → 트랜잭션 질문)과 종속 개체 목록은 그대로다. 미리 보기 취소와 스크립팅 ▸ DROP 대상은 명령을 버리므로 모델이 바뀌지 않는다.
+
+### 같은 원인을 본 다른 길
+
+- 테이블 디자이너에서 키·외래 키 만들기·키 지우기(탐색기의 "새 제약 조건…"·"새 외래 키…"도 디자이너를 엶): 저장 뒤 디자이너가 테이블 노드를 다시 읽어
+  고치기 전에도 맞았다. MariaDB에서 디자이너로 만든 외래 키의 인덱스(InnoDB가 만듦)도 바로 Indexes에 보인다.
+- PostgreSQL 키의 인덱스 삭제: 고유·기본 키의 인덱스는 모델이 미리 거절하고("constraint-based unique index"), 배제 제약의 인덱스는 서버가 2BP01로 거절한다. 모델은 그대로다.
+- 외래 키 삭제: 두 DB 모두 서버에 인덱스가 남으므로 모델도 그대로가 맞다.
+
+### 남은 것
+
+- 이름 바꾸기도 서버에서는 짝이 함께 바뀐다(PostgreSQL `ALTER TABLE … RENAME CONSTRAINT`·`ALTER INDEX … RENAME`, MariaDB·MySQL `RENAME INDEX`는 키도 바꿈).
+  모델은 바꾼 쪽만 바꾸므로 짝은 새로 고칠 때까지 옛 이름이다. 이 변경은 삭제만 고쳤다.
+- PostgreSQL 분할 테이블의 키를 지우면 서버는 파티션의 키·인덱스도 지우지만 모델은 부모 테이블의 것만 뺀다(CASCADE로 함께 지워진 개체와 같음).
+- PostgreSQL 테이블 DDL(스크립팅 ▸ CREATE 대상)은 배제 제약이 있으면 `CONSTRAINT p3_ex EXCLUDE …` 뒤에 그 인덱스를 `CREATE INDEX p3_ex … USING gist (r)`로
+  한 번 더 낸다. 붙여 넣어 실행하면 42P07("relation already exists")로 실패한다. 키의 인덱스를 DDL에서 빼는 표시(`PostgreIndex.isPrimaryKeyIndex`)가
+  고유 제약만 보기 때문이다. 이 변경의 범위 밖이다.
+- MySQL 8.4는 이 빌드에 드라이버가 들어 있지 않아(내려받기 없이 연결 불가) 앱에서 확인하지 않았다. 서버 동작은 명령줄로 MariaDB와 같음을 확인했고 코드는 같은 관리자다.
+
+### 확인 (2026-12-15, 전 = `origin/command` 9461e8ffa7 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
+
+시험 DB `chr_382_m`(MariaDB 11.8), 스키마 `chr_382_p`(PostgreSQL 17). 두 번째 연결로 `information_schema.STATISTICS`·`KEY_COLUMN_USAGE`, `pg_indexes`를 읽었다.
+
+| 경우 | 전: Indexes(또는 Constraints) | 후 |
+|---|---|---|
+| MariaDB 고유 키·기본 키 삭제(InnoDB, MyISAM) | `m1_uq`·`PRIMARY` 인덱스 남음 | 빠짐 |
+| MariaDB 열 삭제의 종속 고유 키 | `m2_uq` 남음 | 빠짐(확인 창 목록·스크립트는 같음) |
+| MariaDB Indexes에서 `m3_uq`·`PRIMARY` 인덱스 삭제 | Constraints에 두 키 남음 | 빠짐 |
+| MariaDB 외래 키 삭제 | 인덱스 `m1_fk` 남음(서버도 남음) | 같음 |
+| PostgreSQL 고유·배제·기본 키 삭제 | `p1_uq`·`p1_ex`·`p1_pk` 남음, CREATE 대상에 `CREATE INDEX p1_ex …` | 빠짐, CREATE 대상에 없음 |
+| PostgreSQL 열 삭제의 종속 고유 키 | `p2_uq` 남음 | 빠짐 |
+| PostgreSQL 외래 키·자기 참조 외래 키 삭제 | `p_pk`·`p4_pk` 그대로(서버도 그대로) | 같음 |
+| PostgreSQL 키의 인덱스 삭제 | 모델 거절(고유), 2BP01(배제), 그대로 | 같음 |
+| 미리 보기 취소, 스크립팅 ▸ DROP 대상 | 키·인덱스 그대로(서버도 그대로) | 같음 |
+| 디자이너 키·외래 키 만들기, 키 삭제 | 맞음 | 같음 |
+| 새로 고침 뒤 | 서버와 같음 | 같음 |
+
+- 한국어 UI에서 MariaDB 고유 키·PostgreSQL 기본 키 삭제도 같다(확인 창·미리 보기 글은 전과 같음).
 - 회귀 테스트는 실행하지 않았다.
 
 ## 유지 관리 명령 (2026-11-08)
@@ -974,3 +1052,6 @@ MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이
   위 "유지 관리 명령"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 열 순서 바꾸기: 위로 이동·아래로 이동, MySQL 순서 문장의 AFTER 열을 명령의 새 위치로 찾음
   (`chromite/port-mysql-column-order`, 앱 변경 368, 위 "열 순서 바꾸기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 MariaDB·MySQL·PostgreSQL 키를 지운 뒤 같은 이름의 인덱스가, MariaDB·MySQL 키의 인덱스를 지운 뒤 키가 새로 고칠 때까지 모델에 남던 것을 고침
+  (`MySQLConstraintManager`·`MySQLIndexManager`·`PostgreConstraintManager`, `chromite/key-drop-index-cache-mysql-postgresql`, 앱 변경 382,
+  위 "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스"). 회귀 테스트는 실행하지 않았다.

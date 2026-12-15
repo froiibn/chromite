@@ -31,6 +31,7 @@ import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLConstraintManager;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -67,11 +68,17 @@ import java.util.Map;
  *     <li>새 AUTO_INCREMENT 열 하나의 새 기본 키는 그 열의 문장({@code ADD COLUMN}·{@code MODIFY COLUMN} …)이
  *     {@code PRIMARY KEY}를 함께 쓴다({@link MySQLTableColumnManager#getNestedDeclaration}). 그 열의 명령이 같은 묶음에 없으면
  *     전에는 키가 아무 문장으로도 나가지 않았다. 이제 열의 명령이 있을 때만 키 문장을 뺀다.</li>
+ *     <li>서버에서 기본 키·고유 키와 같은 이름의 인덱스는 한 개체다(키를 지우면 인덱스도, 인덱스를 지우면 키도 없어진다. MariaDB 11·MySQL 8.4,
+ *     InnoDB·MyISAM에서 확인). 모델은 키(고유 키 캐시)와 인덱스(인덱스 캐시)를 따로 두므로, 키의 삭제가 실행된 뒤
+ *     ({@link ConstraintDeleteCommand#updateModel}) 같은 테이블의 같은 이름 인덱스도 인덱스 캐시에서 빼고 제거 이벤트를 보낸다.
+ *     반대쪽(인덱스 삭제)은 {@link MySQLIndexManager}가 맞춘다. 테이블을 통째로 다시 읽지 않고 명령이 바꾼 것만 반영한다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-06 Chromite: 기본 키를 이름 없이 쓰고, 같은 묶음의 기본 키 바꾸기는 DROP·ADD 한 문장, AUTO_INCREMENT 열이 키를 잃는 변경은
  *   보내기 전에 거절(앱 변경 #280, docs/chromite/swing-table-designer.md "MySQL·MariaDB 기본 키 바꾸기")
+ * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 382,
+ *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
  */
 public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConstraint, MySQLTable> {
 
@@ -372,7 +379,8 @@ public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConst
     }
 
     /**
-     * Delete command that knows its command context (to find a primary key replacement).
+     * Delete command that knows its command context (to find a primary key replacement) and, once the drop has been
+     * executed (the model is updated only for executed commands), also takes the key's index out of the model.
      */
     private class ConstraintDeleteCommand extends ObjectDeleteCommand {
         @NotNull
@@ -392,6 +400,23 @@ public class MySQLConstraintManager extends SQLConstraintManager<MySQLTableConst
         ) throws DBException {
             checkPrimaryKeyChange(monitor, commandContext, getObject(), true);
             return super.getPersistActions(monitor, executionContext, options);
+        }
+
+        @Override
+        public void updateModel() {
+            super.updateModel();
+            MySQLTableConstraint constraint = getObject();
+            if (constraint.isPersisted() && constraint.getConstraintType() != DBSEntityConstraintType.CHECK) {
+                // The server drops the key's index with it (they are one object there)
+                MySQLTable table = constraint.getTable();
+                JDBCCompositeCache<MySQLCatalog, MySQLTable, MySQLTableIndex, MySQLTableIndexColumn> indexCache =
+                    table.getContainer().getIndexCache();
+                MySQLTableIndex index = DBUtils.findObject(indexCache.getCachedObjects(table), constraint.getName(), true);
+                if (index != null) {
+                    indexCache.removeObject(index, false);
+                    DBUtils.fireObjectRemove(index);
+                }
+            }
         }
     }
 
