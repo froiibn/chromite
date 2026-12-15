@@ -27,6 +27,7 @@ import com.seizia.chromite.ext.mysql.model.MySQLTableColumn;
 import com.seizia.chromite.ext.mysql.model.MySQLTableConstraint;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -62,6 +63,8 @@ import java.util.Map;
  *   모델의 위치를 바꾸므로, 전에는 열의 지금 앞 열 뒤로 가는(바뀌지 않는) 문장이 나왔다(앱 변경 368,
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 생성 열(VIRTUAL·STORED)은 최소·최대 순번이 자기 순번이라
  *   옮길 수 없음({@link #isGenerated}): 열 선언이 STORED 식을 쓰지 않고 VIRTUAL 뒤에 NULL을 붙여 MariaDB가 거절한다
+ * - 2026-12-16 Chromite: AFTER 열을 형제 목록(호출한 쪽이 이 이동 뒤의 순서로 줌)의 앞 열로 찾음. 여러 열을 한 명령 묶음으로 옮기면 모델의 위치가
+ *   저장 뒤에야 바뀌어, 앞 명령이 옮긴 열을 모델의 위치로는 찾을 수 없다(앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -230,20 +233,16 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     @Override
     protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) {
         final MySQLTableColumn column = command.getObject();
-        int newPosition = command.getNewPosition();
-        // A non-atomic context (an editor) has moved the column in the model already; an atomic one (Object Explorer) moves it
-        // after the save, so the column and its siblings still have their old positions. The column then follows the last
-        // other column before its new position, or the one on it when it moves down. Positions may have gaps (a dropped column).
-        boolean movesDown = newPosition > column.getOrdinalPosition();
-        MySQLTableColumn previous = null;
-        for (MySQLTableColumn col : column.getTable().getCachedAttributes()) {
-            int position = col.getOrdinalPosition();
-            if (col != column && (movesDown ? position <= newPosition : position < newPosition)
-                && (previous == null || position > previous.getOrdinalPosition())) {
-                previous = col;
-            }
+        // The column follows the one before it in the siblings: the caller (Object Explorer) gives them in their order after
+        // this move. Its context is atomic, so the model's positions change only after the save, and a move of several columns
+        // is one command per column, each given the order the ones before it leave.
+        List<? extends DBPOrderedObject> siblings = command.getSiblings();
+        int index = siblings.indexOf(column);
+        if (index < 0) {
+            log.error("Column " + column.getName() + " is not among the reordered columns");
+            return;
         }
-        String order = previous == null ? "FIRST" : "AFTER " + DBUtils.getQuotedIdentifier(previous);
+        String order = index == 0 ? "FIRST" : "AFTER " + DBUtils.getQuotedIdentifier((DBSObject) siblings.get(index - 1));
         actions.add(
             new SQLDatabasePersistAction(
                 "Reorder column",

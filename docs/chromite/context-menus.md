@@ -65,7 +65,7 @@
   | `SourceScripts.appliesModify` / `canModify` | 프로시저·함수·뷰·트리거·패키지이고 정의 텍스트와 객체 편집기가 있음 | 저장된 객체, 편집기가 허락함(`canEditObject`) |
   | `ExplorerObjectCommands.appliesRename` / `canRename` | 폴더·컨테이너 아래 DB 객체이고 그 종류에 이름 바꾸기 관리자가 있음 | 저장됨, 관리자가 허락함(시스템 객체 등) |
   | `ExplorerObjectCommands.appliesDelete` / `canDelete` | 모든 노드가 폴더·컨테이너 아래 DB 객체이고 그 종류에 관리자가 있음 | 저장됨, 관리자가 허락함, 한 연결 |
-  | `ExplorerObjectCommands.appliesMove` / `getMoveTarget` | 노드 하나, 폴더·컨테이너 아래 순서 있는 DB 객체이고 그 종류에 순서 바꾸기 관리자가 있음(MySQL·MariaDB·Firebird 열) | 저장됨, 관리자가 편집함(뷰의 열은 아님), 관리자의 최소·최대 순번이 다름(MySQL·MariaDB 생성 열은 아님), 맨 위(위로)·맨 아래(아래로)가 아님 |
+  | `ExplorerObjectCommands.appliesMove` / `getMoveSiblings`·`getMovedOrder` | 고른 노드 가운데 폴더·컨테이너 아래 순서 있는 DB 객체이고 그 종류에 순서 바꾸기 관리자가 있는 것이 있음(MySQL·MariaDB·Firebird 열) | 모두 한 부모 노드 아래 같은 종류, 저장됨, 관리자가 편집함(뷰의 열은 아님), 관리자의 최소·최대 순번이 다름(MySQL·MariaDB 생성 열은 아님), 명령이 순서를 바꿈 |
   | `DefaultObjectCommands.appliesSetDefault` / `canSetDefault` | 데이터베이스·스키마이고 주 세션이 그 종류를 바꿀 수 있음(연결 전이면 알 수 없어 보임) | 연결됨, 지금 기본값이 아님 |
 
 ## 개체 탐색기 항목별 분류
@@ -118,7 +118,7 @@
 | Copy Qualified Name | 같은 곳 | 모두 DB 객체 | – |
 | Copy Special… | 1329 `canCopy` | 같음 | – |
 | Rename | 1305 | 연결 노드, `appliesRename` | 연결 노드, `canRename` |
-| Move Up, Move Down | (2026-12-15 새 항목) | `appliesMove` | `getMoveTarget`(위·아래 형제가 있음) |
+| Move to Top, Move Up, Move Down, Move to Bottom | (2026-12-15·16 새 항목) | `appliesMove` | `getMoveSiblings`(함께 옮길 수 있음), `getMovedOrder`가 순서를 바꿈 |
 | Delete | 1309 | 연결·보안 주체·에이전트·스케줄러 객체, `appliesDelete` | 그들, `canDelete` |
 | Filter… | 1322 | 같음(객체 폴더) | – |
 | Hide '이름' / Show Only '이름'(여러 개면 Hide N Objects / Show Only the N Selected Objects) | (2026-12-15 새 항목) | 모든 노드가 필터를 걸 수 있는 폴더 안 DB 객체(`getSelectionFolders`) | – |
@@ -479,3 +479,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "열 순서 바꾸기").
 - 2026-12-15 개체 탐색기 테이블·뷰에 Description Columns…(View Diagram 다음)(앱 변경 407, `chromite/port-dictionary-columns`,
   [swing-value-editors.md](swing-value-editors.md) "설명 열").
+- 2026-12-16 개체 탐색기의 열 순서 항목에 Move to Top·Move to Bottom을 더하고 한 표의 여러 열을 함께 옮김(앱 변경 426, `chromite/port-column-order-top-bottom`,
+  [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "열 순서 바꾸기").

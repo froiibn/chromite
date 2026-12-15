@@ -84,9 +84,13 @@ import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -95,9 +99,9 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Object Explorer commands on database objects: Delete (Delete key), Rename (F2), Move Up / Move Down, Copy Name (Ctrl+C),
- * Copy Qualified Name (Ctrl+Shift+C), the Generate SQL menu and Script as &gt; DROP To. Delete, the copy commands and Generate
- * SQL work on the whole selection.
+ * Object Explorer commands on database objects: Delete (Delete key), Rename (F2), Move to Top / Move Up / Move Down / Move to
+ * Bottom, Copy Name (Ctrl+C), Copy Qualified Name (Ctrl+Shift+C), the Generate SQL menu and Script as &gt; DROP To. Delete, the
+ * move commands, the copy commands and Generate SQL work on the whole selection.
  *
  * 설계: 탐색기({@code ObjectExplorerPanel})에는 메뉴 항목과 키만 두고 판단과 실행은 이 클래스가 한다(다른 기능과 겹치는 파일을 적게 고치기 위해,
  * {@link SecurityCommands}와 같은 나눔). SWT 탐색기의 동작을 옮겼고 코드는 옮기지 않았다.
@@ -109,13 +113,22 @@ import java.util.function.Supplier;
  *     원자적 명령 묶음({@code SimpleCommandContext(context, true)}과 같은
  *     {@link AbstractCommandContext})을 만든다. 원자적 묶음은 저장이 끝난 뒤에야 모델과 탐색기를 바꾸므로(이름, 캐시, 노드 제거, 순서),
  *     미리 보기에서 취소하면 아무것도 바뀌지 않는다. 저장 뒤 모델이 객체 이벤트를 보내 탐색기 노드가 빠지거나 이름·순서가 바뀐다.</li>
- *     <li>위로·아래로 이동은 SWT {@code NavigatorHandlerObjectMove}처럼 순서 바꾸기 관리자({@link DBEObjectReorderer#setObjectOrdinalPosition},
- *     MySQL·MariaDB와 Firebird의 열)로 명령을 만든다. 새 위치는 한 칸 위·아래 형제의 위치다({@link #getMoveTarget}): 지운 열 때문에
- *     위치에 빈 번호가 있어도 그 형제와 자리를 바꾼다(지금 위치 ± 1이면 빈 번호로 가서 순서가 그대로일 수 있다). 하나만 고를 때,
- *     맨 위·맨 아래가 아니고 관리자가 그 객체를 편집하고({@link DBEObjectEditor#canEditObject}, 뷰의 열은 아님) 관리자의 최소·최대
- *     순번이 같지 않을 때만(MySQL·MariaDB 생성 열은 같다) 켜진다. 최소·최대를 대상의 순번과 비교하지 않는 것은 빈 번호가 있으면 마지막
- *     열의 순번이 열 개수보다 클 수 있어서다.
- *     SWT의 맨 위·맨 아래로 이동과 여러 개 이동은 옮기지 않았다.</li>
+ *     <li>맨 위로·위로·아래로·맨 아래로 이동은 SWT {@code NavigatorHandlerObjectMove}의 네 명령처럼 순서 바꾸기 관리자
+ *     ({@link DBEObjectReorderer#setObjectOrdinalPosition}, MySQL·MariaDB와 Firebird의 열)로 명령을 만든다. 고른 개체 모두에 쓰고
+ *     그들의 순서를 지킨다: 맨 위·맨 아래는 고른 개체를 차례대로 그 끝에 모으고, 위·아래는 고른 개체가 이어진 덩어리마다 한 칸 옮긴다
+ *     ({@link #getMovedOrder}). SWT는 덩어리를 나누었지만 맨 위·맨 아래의 새 위치를 첫·끝 고른 개체에서 세어 떨어진 개체는 끝에 모이지 않았고,
+ *     개체마다 따로 미리 보기와 저장을 했다.
+ *     <br>한 명령 묶음은 저장 뒤에야 모델의 위치를 바꾸므로, 개체 하나의 이동을 한 걸음으로 차례로 만든다({@link #getMoveSteps}):
+ *     위쪽 이동은 위의 개체부터, 아래쪽 이동은 아래의 개체부터 마지막 자리로 바로 옮긴다. 그러면 한 걸음이 아직 옮기지 않은 개체의 위치를
+ *     바꾸지 않아, 저장 뒤 모델의 위치 고치기(관리자의 reflector: 명령을 만들 때 읽은 옛 위치와 새 위치 사이의 형제를 민다)가 걸음마다 맞다.
+ *     걸음마다 관리자에 그 걸음 뒤의 형제 순서와, 새 위치로 자리를 내주는 형제의 (앞 걸음들 뒤의) 위치를 준다: 관리자는 문장을 순서에서
+ *     만들고(MySQL·MariaDB {@code AFTER} 앞 열, Firebird {@code POSITION} 자리), 모델은 위치로 고친다. 지운 열 때문에 위치에 빈 번호가
+ *     있어도 그 형제와 자리를 바꾼다(지금 위치 ± 1이면 빈 번호로 가서 순서가 그대로일 수 있다). 걸음마다 따로 명령 묶음
+ *     ({@link Change})이라 실패하면 실패한 열의 이름을 알리고 남은 걸음은 버린다.
+ *     <br>고른 노드가 모두 같은 부모 노드(같은 테이블의 열 폴더) 아래의 같은 종류이고, 관리자가 모두를 편집하고({@link DBEObjectEditor#canEditObject},
+ *     뷰의 열은 아님) 관리자의 최소·최대 순번이 같지 않고(MySQL·MariaDB 생성 열은 같다) 순서가 바뀔 때만 켜진다(이미 맨 위·맨 아래면 꺼짐).
+ *     고른 것에 옮길 수 있는 종류가 하나라도 있으면 메뉴에 보인다. 최소·최대를 형제의 순번과 비교하지 않는 것은 빈 번호가 있으면 마지막 열의
+ *     순번이 열 개수보다 클 수 있어서다.</li>
  *     <li>실행 전에는 언제나 스크립트를 보여 준다({@link ScriptPreviewDialog#confirmChange}: 실행, 쿼리 창으로 열기, 취소; 취소가 기본).
  *     SWT는 미리 보기가 선택(View Script)이었지만 DROP은 되돌릴 수 없으므로 SSMS "Script" 단계처럼 늘 보인다. 그래서 연결 유형의
  *     "데이터 변경 확인"을 따로 볼 필요가 없다. 스크립트는 저장과 같은 명령의 실행 동작({@link DBECommand#getPersistActions})으로 만든다.
@@ -192,9 +205,11 @@ import java.util.function.Supplier;
  *   (앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상", "열 삭제의 종속 개체")
  * - 2026-12-15 트리에 놓은 파일을 메인 창의 파일 열기로 넘김({@link FileDropHandler}): 데이터베이스 파일은 연결이 됨
  *   (앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
- * - 2026-12-15 위로 이동·아래로 이동({@link #appliesMove}, {@link #getMoveTarget}, {@link #move}; SWT 이식, 앱 변경 368,
+ * - 2026-12-15 위로 이동·아래로 이동({@link #appliesMove}, {@code getMoveTarget}, {@link #move}; SWT 이식, 앱 변경 368,
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 읽기 전용 알림의 제목이 명령의 제목({@link #checkModifiable}):
  *   전에는 이름 바꾸기·이동에서도 "삭제"였다
+ * - 2026-12-16 맨 위로 이동·맨 아래로 이동과 여러 개 옮기기({@link #getMoveSiblings}, {@link #getMovedOrder}, {@link #getMoveSteps};
+ *   SWT 이식, 앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 관리자에 그 걸음 뒤의 형제 순서를 줌
  */
 final class ExplorerObjectCommands {
 
@@ -304,8 +319,7 @@ final class ExplorerObjectCommands {
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final Action copyNameAction;
     private final Action copyQualifiedNameAction;
-    private final Action moveUpAction;
-    private final Action moveDownAction;
+    private final Map<Move, Action> moveActions = new EnumMap<>(Move.class);
     private final JMenu generateSqlMenu = new JMenu(NavigatorMessages.navigator_generate_sql);
     private final JMenu dropToMenu = new JMenu(NavigatorMessages.navigator_drop_to);
 
@@ -336,20 +350,10 @@ final class ExplorerObjectCommands {
         };
         copyQualifiedNameAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_copy_qualified_name_tip);
         copyQualifiedNameAction.putValue(Action.ACCELERATOR_KEY, UiKeys.command(KeyEvent.VK_C, InputEvent.SHIFT_DOWN_MASK));
-        moveUpAction = new AbstractAction(NavigatorMessages.navigator_move_up) {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                move(true);
-            }
-        };
-        moveUpAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_move_up_tip);
-        moveDownAction = new AbstractAction(NavigatorMessages.navigator_move_down) {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                move(false);
-            }
-        };
-        moveDownAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_move_down_tip);
+        addMoveAction(Move.TOP, NavigatorMessages.navigator_move_top, NavigatorMessages.navigator_move_top_tip);
+        addMoveAction(Move.UP, NavigatorMessages.navigator_move_up, NavigatorMessages.navigator_move_up_tip);
+        addMoveAction(Move.DOWN, NavigatorMessages.navigator_move_down, NavigatorMessages.navigator_move_down_tip);
+        addMoveAction(Move.BOTTOM, NavigatorMessages.navigator_move_bottom, NavigatorMessages.navigator_move_bottom_tip);
         generateSqlMenu.setToolTipText(NavigatorMessages.navigator_generate_sql_tip);
         JMenuItem dropToWindow = new JMenuItem(CoreMessages.explorer_new_query_window);
         dropToWindow.addActionListener(e -> scriptDrop(false));
@@ -369,14 +373,23 @@ final class ExplorerObjectCommands {
         return copyQualifiedNameAction;
     }
 
-    @NotNull
-    Action getMoveUpAction() {
-        return moveUpAction;
+    private void addMoveAction(@NotNull Move move, @NotNull String name, @NotNull String tip) {
+        Action action = new AbstractAction(name) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                move(move, name);
+            }
+        };
+        action.putValue(Action.SHORT_DESCRIPTION, tip);
+        moveActions.put(move, action);
     }
 
+    /**
+     * Move to Top, Move Up, Move Down and Move to Bottom, in this (the menu's) order.
+     */
     @NotNull
-    Action getMoveDownAction() {
-        return moveDownAction;
+    List<Action> getMoveActions() {
+        return List.copyOf(moveActions.values());
     }
 
     @NotNull
@@ -524,12 +537,12 @@ final class ExplorerObjectCommands {
     void update(@NotNull List<DBNNode> nodes) {
         ContextMenus.set(copyNameAction, getNames(nodes, false) != null, true);
         ContextMenus.set(copyQualifiedNameAction, getObjects(nodes) != null, true);
-        DBNNode singleNode = nodes.size() == 1 ? nodes.getFirst() : null;
-        boolean appliesMove = appliesMove(singleNode);
-        ContextMenus.set(moveUpAction, appliesMove, getMoveTarget(singleNode, true) != null);
-        ContextMenus.set(moveDownAction, appliesMove, getMoveTarget(singleNode, false) != null);
-        generateSqlMenu.removeAll();
+        boolean appliesMove = nodes.stream().anyMatch(ExplorerObjectCommands::appliesMove);
         List<DBSObject> objects = getObjects(nodes);
+        List<DBSObject> siblings = getMoveSiblings(nodes);
+        moveActions.forEach((move, action) -> ContextMenus.set(action, appliesMove,
+            siblings != null && objects != null && !getMovedOrder(siblings, objects, move).equals(siblings)));
+        generateSqlMenu.removeAll();
         DBPDataSourceContainer container = objects == null ? null : getContainer(objects);
         if (objects != null && container != null) {
             int lastGroup = 0;
@@ -722,12 +735,38 @@ final class ExplorerObjectCommands {
     }
 
     //////////////////////////////////////////////////////////
-    // Move up / down
+    // Move to top / up / down / to bottom
 
     /**
-     * True if Move Up / Move Down apply to the kind of node: an ordered database object in a folder or container whose
-     * kind has an object reorderer ({@link DBEObjectReorderer}: MySQL/MariaDB and Firebird columns). Whether it can move
-     * now is {@link #getMoveTarget}.
+     * Where the move commands put the selected objects (SWT {@code NavigatorHandlerObjectMove}'s four commands).
+     */
+    private enum Move {
+        TOP(true), UP(true), DOWN(false), BOTTOM(false);
+
+        /**
+         * The objects move towards the first place.
+         */
+        private final boolean upwards;
+
+        Move(boolean upwards) {
+            this.upwards = upwards;
+        }
+    }
+
+    /**
+     * One object's move in a move of the selected objects ({@link #getMoveSteps}).
+     *
+     * @param order    the siblings in their order after this step, which the reorderer writes its statement from
+     * @param position the new position: that of the sibling whose place the object takes, in the positions the steps
+     *                 before leave, which the model takes after the save
+     */
+    private record MoveStep(@NotNull DBSObject object, @NotNull List<DBSObject> order, int position) {
+    }
+
+    /**
+     * True if the move commands apply to the kind of node: an ordered database object in a folder or container whose
+     * kind has an object reorderer ({@link DBEObjectReorderer}: MySQL/MariaDB and Firebird columns). Whether the selection
+     * can move now is {@link #getMoveSiblings} and {@link #getMovedOrder}.
      */
     private static boolean appliesMove(@Nullable DBNNode node) {
         DBSObject object = getObject(node);
@@ -735,26 +774,116 @@ final class ExplorerObjectCommands {
     }
 
     /**
-     * The sibling whose place a saved ordered object takes when it moves one place up or down: null at the first or last
-     * place, or if the object cannot move: its manager does not edit it (a view's column) or gives it a single place
-     * (minimum and maximum position the same: a MySQL/MariaDB generated column). The range is not compared with the
-     * target's position, which may be past the maximum when the positions have gaps. Its position is the new position, so
-     * that a gap in the positions (a column dropped since the table was read) does not leave the order as it is. In-memory
-     * model data only.
+     * The siblings of the selected objects in their order, if they can move together: saved ordered objects of one kind
+     * under the same parent node (the columns of one table), each edited by its manager (not a view's column) and given more
+     * than one place (minimum and maximum position not the same: not a MySQL/MariaDB generated column). Null otherwise.
+     * The range is not compared with the siblings' positions, which may be past the maximum when the positions have gaps.
+     * In-memory model data only.
      */
     @Nullable
     @SuppressWarnings("unchecked")
-    private static DBSObject getMoveTarget(@Nullable DBNNode node, boolean up) {
-        DBSObject object = getEditableObject(node);
-        DBEObjectReorderer<DBSObject> reorderer = object instanceof DBPOrderedObject ? getReorderer(object) : null;
-        if (reorderer == null || reorderer instanceof DBEObjectEditor<?> && !((DBEObjectEditor<DBSObject>) reorderer).canEditObject(object)
-            || reorderer.getMinimumOrdinalPosition(object) >= reorderer.getMaximumOrdinalPosition(object)) {
-            return null;
+    private static List<DBSObject> getMoveSiblings(@NotNull List<DBNNode> nodes) {
+        List<DBSObject> siblings = null;
+        for (DBNNode node : nodes) {
+            DBSObject object = getEditableObject(node);
+            DBEObjectReorderer<DBSObject> reorderer = object instanceof DBPOrderedObject ? getReorderer(object) : null;
+            if (reorderer == null || node.getParentNode() != nodes.getFirst().getParentNode()
+                || reorderer instanceof DBEObjectEditor<?> && !((DBEObjectEditor<DBSObject>) reorderer).canEditObject(object)
+                || reorderer.getMinimumOrdinalPosition(object) >= reorderer.getMaximumOrdinalPosition(object)) {
+                return null;
+            }
+            if (siblings == null) {
+                siblings = getSiblings(node, object);
+            }
+            if (!siblings.contains(object)) {
+                // Another kind of object under the same node
+                return null;
+            }
         }
-        List<DBSObject> siblings = getSiblings(node, object);
-        int index = siblings.indexOf(object);
-        int target = up ? index - 1 : index + 1;
-        return index < 0 || target < 0 || target >= siblings.size() ? null : siblings.get(target);
+        return siblings;
+    }
+
+    /**
+     * The siblings' order after the move: Move to Top / Move to Bottom gather the selected objects at that end, Move Up /
+     * Move Down move each run of selected objects one place, past the object before / after it (a run at that end stays).
+     * The selected objects keep their order among themselves, and so do the others.
+     */
+    @NotNull
+    private static List<DBSObject> getMovedOrder(@NotNull List<DBSObject> siblings, @NotNull Collection<DBSObject> selected, @NotNull Move move) {
+        List<DBSObject> order = new ArrayList<>(siblings);
+        switch (move) {
+            case TOP, BOTTOM -> {
+                List<DBSObject> moved = new ArrayList<>(siblings);
+                moved.retainAll(selected);
+                order.removeAll(moved);
+                order.addAll(move == Move.TOP ? 0 : order.size(), moved);
+            }
+            // The object before a run changes places with each of its objects in turn, so it ends up after the run
+            case UP -> {
+                for (int i = 1; i < order.size(); i++) {
+                    if (selected.contains(order.get(i)) && !selected.contains(order.get(i - 1))) {
+                        Collections.swap(order, i - 1, i);
+                    }
+                }
+            }
+            case DOWN -> {
+                for (int i = order.size() - 2; i >= 0; i--) {
+                    if (selected.contains(order.get(i)) && !selected.contains(order.get(i + 1))) {
+                        Collections.swap(order, i, i + 1);
+                    }
+                }
+            }
+        }
+        return order;
+    }
+
+    /**
+     * The moves of single objects that give {@link #getMovedOrder}, one per object whose place changes. The model's
+     * positions change only after the save, and its reorder reflector shifts the siblings between the position the object
+     * had when its command was made and the new one. So no step may shift an object that has not moved yet: upward moves
+     * go from the top object down, downward moves from the bottom one up, each straight to its last place. The positions
+     * are followed as the reflector changes them, so that each step's new position is the one its target has then.
+     */
+    @NotNull
+    private static List<MoveStep> getMoveSteps(@NotNull List<DBSObject> siblings, @NotNull Collection<DBSObject> selected, @NotNull Move move) {
+        List<DBSObject> moved = getMovedOrder(siblings, selected, move);
+        List<DBSObject> order = new ArrayList<>(siblings);
+        Map<DBSObject, Integer> positions = new IdentityHashMap<>();
+        for (DBSObject sibling : siblings) {
+            positions.put(sibling, ((DBPOrderedObject) sibling).getOrdinalPosition());
+        }
+        List<DBSObject> objects = new ArrayList<>(siblings);
+        objects.retainAll(selected);
+        if (!move.upwards) {
+            Collections.reverse(objects);
+        }
+        List<MoveStep> steps = new ArrayList<>();
+        for (DBSObject object : objects) {
+            int from = order.indexOf(object);
+            int to = moved.indexOf(object);
+            if (from == to) {
+                continue;
+            }
+            int oldPosition = positions.get(object);
+            int newPosition = positions.get(order.get(to));
+            // As the reorder reflector of the object's manager (SQLObjectEditor) does after the save
+            for (DBSObject sibling : order) {
+                int position = positions.get(sibling);
+                if (sibling == object) {
+                    continue;
+                }
+                if (newPosition < oldPosition && position >= newPosition && position < oldPosition) {
+                    positions.put(sibling, position + 1);
+                } else if (newPosition > oldPosition && position <= newPosition && position > oldPosition) {
+                    positions.put(sibling, position - 1);
+                }
+            }
+            positions.put(object, newPosition);
+            order.remove(from);
+            order.add(to, object);
+            steps.add(new MoveStep(object, List.copyOf(order), newPosition));
+        }
+        return steps;
     }
 
     /**
@@ -783,25 +912,26 @@ final class ExplorerObjectCommands {
     }
 
     /**
-     * Shows the script and moves the selected object one place up or down (SWT {@code NavigatorHandlerObjectMove}, one
-     * object).
+     * Shows the script and moves the selected objects (SWT {@code NavigatorHandlerObjectMove}): one change per step
+     * ({@link #getMoveSteps}), all in one preview.
+     *
+     * @param title the command's name
      */
-    private void move(boolean up) {
+    private void move(@NotNull Move move, @NotNull String title) {
         List<DBNNode> nodes = selection.get();
-        DBNNode node = nodes.size() == 1 ? nodes.getFirst() : null;
-        DBSObject object = getEditableObject(node);
-        DBSObject target = getMoveTarget(node, up);
-        DBEObjectReorderer<DBSObject> reorderer = object == null ? null : getReorderer(object);
-        String title = up ? NavigatorMessages.navigator_move_up : NavigatorMessages.navigator_move_down;
-        if (target == null || reorderer == null || !checkModifiable(List.of(object), title)) {
+        List<DBSObject> siblings = getMoveSiblings(nodes);
+        List<DBSObject> objects = getObjects(nodes);
+        List<MoveStep> steps = siblings == null || objects == null ? List.of() : getMoveSteps(siblings, objects, move);
+        if (steps.isEmpty() || !checkModifiable(objects, title)) {
             return;
         }
-        List<DBSObject> siblings = getSiblings(node, object);
-        int position = ((DBPOrderedObject) target).getOrdinalPosition();
-        runChange(title, object.getDataSource().getContainer(), NavigatorMessages.navigator_move_error, (monitor, changes) -> {
-            DBECommandContext context = createCommandContext(getChangeContextObject(object));
-            changes.add(new Change(object, context, new HashMap<>()));
-            reorderer.setObjectOrdinalPosition(context, object, siblings, position);
+        DBEObjectReorderer<DBSObject> reorderer = getReorderer(objects.getFirst());
+        runChange(title, objects.getFirst().getDataSource().getContainer(), NavigatorMessages.navigator_move_error, (monitor, changes) -> {
+            for (MoveStep step : steps) {
+                DBECommandContext context = createCommandContext(getChangeContextObject(step.object()));
+                changes.add(new Change(step.object(), context, new HashMap<>()));
+                reorderer.setObjectOrdinalPosition(context, step.object(), step.order(), step.position());
+            }
         });
     }
 
