@@ -35,6 +35,11 @@ import java.util.List;
 
 /**
  * Describes a certain value in the query value expression represented with a compound name
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 풀리지 않은 행 원본이 있을 때(FROM 없는 {@code SELECT dbo.fn}) 아무 원본에도 맞지 않는 한정 이름을
+ *   알려진 원본이 있을 때처럼 데이터베이스 객체로 풀어 본다(오류 분류 없이). 값 자리의 스키마 이름 뒤 완성이 FROM이 없으면
+ *   스키마를 몰라 아무것도 제안하지 않았다 (앱 변경 359, docs/chromite/swing-sql-completion.md)
  */
 public class SQLQueryValueReferenceExpression extends SQLQueryValueExpression {
 
@@ -336,7 +341,19 @@ public class SQLQueryValueReferenceExpression extends SQLQueryValueExpression {
                     )) {
                         // do nothing more and don't generate errors on failed column resolutions while unresolved sources presented
                         type = SQLQueryExprType.UNKNOWN;
-                        columnRefEntry.setOrigin(columnRefOrigin);
+                        if (tableRef == null && this.name.parts.size() > 1 && statistics.useRealMetadata()
+                            && !context.getRowsSources().getConnectionInfo().isDummy()
+                        ) {
+                            // A qualified name no source answers to may still name a database object (SELECT dbo.fn without
+                            // FROM): resolved as with known sources, without the error class. It sets the first part's
+                            // origin itself (to columnRefOrigin when nothing is found), and an origin is set only once
+                            SQLQuerySemanticUtils.performPartialResolution(
+                                context.getRowsSources(), statistics, this.name, columnRefOrigin,
+                                SQLQuerySymbolOrigin.DbObjectFilterMode.VALUE, SQLQuerySymbolClass.UNKNOWN
+                            );
+                        } else {
+                            columnRefEntry.setOrigin(columnRefOrigin);
+                        }
                     } else {
                         // 2.2: apply column classification
                         if (resultVariable != null) {

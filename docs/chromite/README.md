@@ -81,7 +81,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [swing-driver-manager.md](swing-driver-manager.md) | Swing 드라이버 관리자(Tools > Driver Manager…, Connect 대화상자의 Edit Driver…): 드라이버 만들기·복사·편집·삭제, 로컬 jar·폴더 라이브러리와 상태, 클래스 찾기, 오프라인 모드에서 다운로드 막기 |
 | [swing-l10n.md](swing-l10n.md) | Swing 화면 언어: OS 언어를 따르는 영어/한국어 NLS 묶음, 영역 나눔, 용어집, 영어로 남긴 것, 한글 굵은 글꼴(합성 글꼴 대체 칸) |
 | [swing-followup-fixes.md](swing-followup-fixes.md) | Swing 후속 수정(2026-11-07): 자동완성 프로시저 제안 설정, SQL Server 열 COLLATE, 날짜/시간 소수 초, 남은 영어 문구, 전송 대상 이름, 네이티브 백업 실패. 작은 화면 수정(2026-11-08): 쿼리 상태 줄 폭, 잠금 나무 폭, 테마 전환 뒤 탭 넘침 단추, 연결 중 중지, 감사 기록 열, 줄임표 |
-| [swing-sql-completion.md](swing-sql-completion.md) | SQL 자동완성의 프로시저 제안: CALL/EXEC 뒤 부를 수 있는 루틴(방언 규칙, SQL Server 스칼라 함수 포함)·패키지·스키마, 이름만 넣기, `EXEC dbo.`의 NullPointerException(끝나지 않은 이름) |
+| [swing-sql-completion.md](swing-sql-completion.md) | SQL 자동완성의 프로시저 제안: CALL/EXEC 뒤 부를 수 있는 루틴(방언 규칙, SQL Server 스칼라 함수 포함)·패키지·스키마, 이름만 넣기, `EXEC dbo.`의 NullPointerException(끝나지 않은 이름), 값 자리 스키마 이름 뒤 루틴, 방언 스크립트 변수와 `@` 제어 명령 |
 | [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md) | 쿼리 편집기 편의: 코드 접기, Outline, 같은 이름 강조, 마우스 올림 설명·Ctrl+클릭 이동, 자동완성 설명 창, 블록 주석 토글·글자 도구, 결과 고정, 결과 배치(옆에 놓기·최대화) |
 | [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) | 쿼리 창 세션 표시와 실행 중 표시: USE·SET search_path 뒤 DB 선택·상태 줄 따라가기(#33), 다시 연결 뒤 DB 지키기, 다른 곳(수정·프로시저 실행)에서 바뀐 세션의 DB 따라가기, 개체에서 연 창의 DB, 회전 스피너·문장 n/m·실행 중 문장 강조(#44), 자동완성 창 바깥 누름으로 닫기(#40), 도구 설명에 단축키(#50), 닫기 단추 ×(#57) |
 | [swing-sql-column-selection.md](swing-sql-column-selection.md) | 쿼리 편집기 열(사각형) 선택(#49): Alt+끌기(macOS Option+끌기), Shift+Alt+방향키, 모든 줄에 입력·Backspace·Delete, 세로 캐럿, 줄마다 복사·붙여넣기, 되돌리기 한 번, 탭·한글 폭, 접힌 줄 |
