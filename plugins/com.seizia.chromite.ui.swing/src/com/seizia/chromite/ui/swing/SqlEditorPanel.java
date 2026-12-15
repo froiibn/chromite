@@ -456,6 +456,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-15 Query &gt; Isolation Level: 창 세션의 격리 수준 목록·지금 수준·바꾸기({@link #switchIsolation}, 결정 D1)와 실행의 문장 시간 제한
  *   ({@code QueryHandler.getStatementTimeout}, Options &gt; Query Execution, 결정 D3) (앱 변경 392 P29, docs/chromite/transactions.md
  *   "격리 수준 바꾸기", docs/chromite/swing-options.md "Options &gt; Query Execution")
+ * - 2026-12-15 결과 그리드 수신기를 {@code ResultSetGridReceiver.forQueryResult}로 만들어, 배치의 각 결과가 그 결과를 만든 문장의 테이블에만
+ *   묶인다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3138,7 +3140,8 @@ final class SqlEditorPanel extends JPanel {
             // produced it only. Grid receivers are made in the order of the result sets; plan result sets have none.
             int resultSetNumber = run.gridResultSets.merge(query, 1, Integer::sum) - 1;
             dataContainer.restrictToResultSet(resultSetNumber);
-            return new ResultSetGridReceiver(dataContainer, fetched -> {
+            // The columns are bound by the statement of this result set, not by the batch's text (#408)
+            return ResultSetGridReceiver.forQueryResult(dataContainer, query, fetched -> {
                 run.rowsFetched.addAndGet(fetched.data().rows().size());
                 if (run.terminal) {
                     // Formatted here, off the EDT; written with the query's messages when it ends (reportQueryResult)
