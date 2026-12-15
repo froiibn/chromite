@@ -135,6 +135,10 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-15 매핑 단계의 테이블 속성 탭과 요약의 속성 줄, 기존 테이블 고르기 단추, 대상 별도 연결 여부({@link #isNewTargetConnection}:
  *   동시에 읽는 테이블 수) (앱 변경 411, docs/chromite/swing-data-transfer.md "새 테이블 속성", "기존 테이블 고르기")
+ * - 2026-12-16 로드 설정 페이지가 출력 페이지처럼 보기 폭을 따라 스크롤됨({@link OptionsDialog.PageView}): 최소 크기 마법사에서 아래
+ *   체크 상자와 안내가 잘렸다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
+ * - 2026-12-16 테이블 매핑의 비우기 체크 상자를 단추 위 자기 줄에 둠({@link DataTransferObjects#createCheckBoxRow}, 더 좁으면 줄을 바꿈):
+ *   단추 옆 한 줄 글이라 기본 크기에서도 말줄임표로 잘렸다 (결함 419 검토)
  */
 final class DatabaseCopyPages {
 
@@ -1050,9 +1054,11 @@ final class DatabaseCopyPages {
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
             buttons.add(chooseTableButton);
             buttons.add(rulesButton);
-            JPanel optionsRow = new JPanel(new BorderLayout(12, 0));
-            optionsRow.add(truncateCheck, BorderLayout.CENTER);
-            optionsRow.add(buttons, BorderLayout.EAST);
+            JPanel optionsRow = new JPanel(new BorderLayout(0, 4));
+            // The check box on its own line above the buttons: beside them the text was cut (one line) or, wrapped, took more
+            // lines than this one at the wizard's minimum size. It still wraps where even the whole line is narrower
+            optionsRow.add(DataTransferObjects.createCheckBoxRow(truncateCheck, null), BorderLayout.NORTH);
+            optionsRow.add(buttons, BorderLayout.SOUTH);
             JPanel options = new JPanel(new BorderLayout(0, 4));
             options.add(optionsRow, BorderLayout.NORTH);
             options.add(mappingStatus, BorderLayout.SOUTH);
@@ -1769,7 +1775,12 @@ final class DatabaseCopyPages {
             JPanel content = new JPanel(new BorderLayout(0, 12));
             content.add(form, BorderLayout.NORTH);
             content.add(DataTransferObjects.createNote(DbCopyMessages.load_note), BorderLayout.CENTER);
-            panel.add(content, BorderLayout.NORTH);
+            // Taller than the wizard's minimum size: the rows scroll as on the Output page, as wide as the view so that they wrap
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(content, BorderLayout.NORTH);
+            JScrollPane scroll = new JScrollPane(new OptionsDialog.PageView(top));
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            panel.add(scroll, BorderLayout.CENTER);
             updateEnablement();
         }
 

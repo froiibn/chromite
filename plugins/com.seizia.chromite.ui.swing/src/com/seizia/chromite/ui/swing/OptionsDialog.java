@@ -151,6 +151,8 @@ import java.util.regex.Pattern;
  *   저장하지 않은 서식 설정으로 서식한 견본을 보임(앱 변경 389, P45, docs/chromite/swing-options.md "서식기 세부 설정")
  * - 2026-12-15 Editor 탭에 Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기, {@link SqlEditorSettings})과 Generate SQL
  *   (생성 옵션 열두 개, {@link SqlGeneratorOptions}) 구역 (작업 412, SWT 대조 B-S45·S31·S41, docs/chromite/swing-options.md)
+ * - 2026-12-16 {@link PageView}를 패키지에 열어 데이터 전송 마법사의 원본 읽기 설정·로드 설정·출력 페이지도 씀(결함 419, docs/chromite/swing-data-transfer.md
+ *   "좁은 마법사의 체크 상자 글")
  */
 final class OptionsDialog extends JDialog {
 
@@ -1376,8 +1378,9 @@ final class OptionsDialog extends JDialog {
 
     /**
      * Holds a page in its scroll pane: as wide as the view (no horizontal scrolling), as high as the view when the page is lower.
+     * The data transfer wizards' Source Settings, Load Settings and Output pages use it too.
      */
-    private static final class PageView extends JPanel implements Scrollable {
+    static final class PageView extends JPanel implements Scrollable {
         PageView(@NotNull JComponent page) {
             super(new BorderLayout());
             add(page, BorderLayout.CENTER);
