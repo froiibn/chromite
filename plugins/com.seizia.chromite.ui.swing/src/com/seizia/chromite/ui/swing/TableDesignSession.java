@@ -128,6 +128,8 @@ import java.util.Set;
  * - 2026-12-15 키·인덱스·외래 키 추가는 객체 관리자의 {@code canCreateObject}와 드라이버의 새 테이블 조건
  *   ({@link TableDesignerDriver#isNewTableOnly})을 따름, PK 확인란·저장된 키 삭제도 같은 조건: Generic 계열 드라이버(앱 변경 395, P07)에서
  *   SQLite처럼 ALTER TABLE이 없는 DB의 저장된 테이블에 실패하는 문장이나 테이블 다시 만들기를 내지 않게 (docs/chromite/swing-table-designer.md)
+ * - 2026-12-16 키 대화상자의 CHECK도 고유 키와 같은 조건(관리자의 {@code canCreateObject}, 새 테이블 조건)으로 내줌: Generic 계열 CHECK
+ *   (작업 427, P07)에서 저장된 테이블을 ALTER TABLE로 바꿀 수 없는 DB에 실패할 문장을 내지 않게 (docs/chromite/swing-table-designer.md)
  */
 final class TableDesignSession {
 
@@ -571,7 +573,7 @@ final class TableDesignSession {
     /**
      * Key types offered by the key dialog: the unique keys the table supports with the generic column API
      * ({@code EditAttributePage.createKeysGroup}) and whose manager can create them on this table, and CHECK if the
-     * driver part supports it.
+     * driver part supports it and its manager can create it on this table (the same condition as the unique keys).
      */
     @NotNull
     List<DBSEntityConstraintType> getKeyTypes() {
@@ -584,7 +586,7 @@ final class TableDesignSession {
                 types.add(info.getType());
             }
         }
-        if (driver != null && driver.getCheckConstraintClass(table) != null) {
+        if (driver != null && canCreateChild(driver.getCheckConstraintClass(table))) {
             types.add(DBSEntityConstraintType.CHECK);
         }
         return types;

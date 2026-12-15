@@ -22,12 +22,15 @@ import com.seizia.chromite.ext.generic.model.GenericTableForeignKey;
 import com.seizia.chromite.ext.generic.model.GenericTableForeignKeyColumnTable;
 import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.ext.generic.model.GenericTableIndexColumn;
+import com.seizia.chromite.ext.generic.model.GenericUniqueKey;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
+import com.seizia.chromite.model.struct.rdb.DBSTableCheckConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.eclipse.core.runtime.IAdapterFactory;
@@ -51,7 +54,12 @@ import java.util.List;
  *     SWT 대화상자는 고유 칸을 보이지 않았으므로, 여기서는 고유를 고르면 이유와 함께 거절한다.</li>
  *     <li>외래 키: 규칙 다섯 가지와 {@code NOT DEFERRABLE}을 SWT 설정기처럼 넣는다. 규칙 절은 메타 모델이 쓴다
  *     ({@code GenericMetaModel.generateOnDeleteFK}).</li>
- *     <li>CHECK: SWT 설정기도 만들지 않았으므로 내주지 않는다(키 대화상자는 PK·UK만).</li>
+ *     <li>CHECK: SWT {@code GenericTablePrimaryKeyConfigurator}처럼 키 객체가 {@link DBSTableCheckConstraint}이면 식을 넣는다.
+ *     내주는 조건은 SWT 대화상자의 종류 목록({@code GenericTable.getSupportedConstraints})과 같이 메타 모델의
+ *     {@code supportsCheckConstraints}다(H2, Altibase 계열 등). SQLite·DuckDB 메타 모델은 CHECK를 읽지도 쓰지도 않아 내주지 않는다.
+ *     새 키는 PK·UK와 같은 클래스({@link GenericUniqueKey}, 곧 Generic 키 관리자)로 만든다. 그 관리자가 새 테이블에서는
+ *     {@code CONSTRAINT 이름 CHECK (식)}을 CREATE TABLE 안에, 저장된 테이블에서는 {@code ALTER TABLE … ADD CONSTRAINT 이름 CHECK (식)}을 쓴다.
+ *     관리자가 메타 모델로 만든 객체가 식을 받지 못하면 거절하고 이유를 알린다(식을 버리지 않는다).</li>
  *     <li>저장된 테이블의 키·외래 키({@link #isNewTableOnly}): Generic 관리자는 이 변경을 ALTER TABLE로 쓰고, 방언에 ALTER TABLE이
  *     없으면 만들기·지우기를 막는다({@code GenericUtils.canAlterTable}). 그 관리자를 이어받아 허용하는 관리자(SQLite 외래 키)는
  *     테이블을 다시 만드는 문장(임시 테이블로 옮기고 DROP·CREATE·INSERT)을 내므로, 디자이너는 같은 방언 조건으로 새 테이블에서만 내준다.
@@ -60,6 +68,8 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성: Generic 계열 인덱스·외래 키(앱 변경 395, P07, docs/chromite/swing-table-designer.md)
+ * - 2026-12-16 CHECK 제약: 메타 모델이 CHECK를 지원하는 Generic 계열 드라이버(작업 427, P07, docs/chromite/swing-table-designer.md
+ *   "Generic 계열 CHECK 제약")
  */
 public final class GenericTableDesignerDriver implements TableDesignerDriver, IAdapterFactory {
 
@@ -76,12 +86,19 @@ public final class GenericTableDesignerDriver implements TableDesignerDriver, IA
     @Nullable
     @Override
     public Class<? extends DBSEntityConstraint> getCheckConstraintClass(@NotNull DBSEntity table) {
-        return null;
+        // GenericTable.getSupportedConstraints offers CHECK on the same condition
+        return table instanceof GenericTableBase genericTable && genericTable.getDataSource().getMetaModel().supportsCheckConstraints()
+            ? GenericUniqueKey.class : null;
     }
 
     @Override
     public void setCheckExpression(@NotNull DBSEntityConstraint constraint, @NotNull String expression) throws DBException {
-        throw new DBException("CHECK constraints are not supported by the designer for this database");
+        // The key manager creates the key through the meta model (createConstraintImpl); only some of its classes hold an expression
+        if (!(constraint instanceof GenericUniqueKey key) || !(constraint instanceof DBSTableCheckConstraint checkConstraint)) {
+            throw new DBException("CHECK constraints are not supported by the designer for this database");
+        }
+        key.setConstraintType(DBSEntityConstraintType.CHECK);
+        checkConstraint.setCheckConstraintDefinition(expression);
     }
 
     @NotNull
