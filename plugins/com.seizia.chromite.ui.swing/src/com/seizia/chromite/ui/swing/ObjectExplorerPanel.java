@@ -171,7 +171,8 @@ import java.util.regex.Pattern;
  *     <li>모델 이벤트: 탐색기 모델({@link INavigatorListener}, 모델이 EDT에서 부름)을 듣고 다른 곳에서 일어난 변경을 반영한다.
  *     연결 목록이 바뀌면(추가·삭제·이름 변경, 연 서버 목록 변경) 목록을 다시 읽되 이미 있는 트리 노드와 펼친 상태는 그대로 둔다.
  *     연결이 끊기면({@code UNLOAD}) 그 연결을 접고 다시 펼칠 때 읽게 하고, 연결 상태가 바뀌면 아이콘을 다시 그린다.
- *     모델이 지운 DB 객체 노드는 트리에서 뺀다. 이 패널이 보낸 이벤트(새로 고침의 원천이 이 패널)는 이미 처리했으므로 무시한다.
+ *     모델이 지운 DB 객체 노드는 부모가 읽어 둔 자식({@link ExplorerNode#allChildren})에서 빼고 그 자식으로 다시 보인다({@link #databaseNodeRemoved}):
+ *     폴더 개수와 "더 읽기" 행은 그 목록에서 세므로, 트리 행만 빼면 새로 고침 전까지 지운 개체를 셌다. 이 패널이 보낸 이벤트(새로 고침의 원천이 이 패널)는 이미 처리했으므로 무시한다.
  *     다른 곳에서 새로 만든 DB 객체({@code ADD}, 테이블 디자이너의 새 테이블·열)는 부모의 자식을 모델에서 다시 읽어 보여 주고,
  *     다른 곳에서 새로 읽은 노드({@code UPDATE}·{@code REFRESH}, 디자이너의 저장 뒤)는 그 노드와 펼쳐 둔 하위 노드의 자식을
  *     모델에서 다시 읽는다(DB는 다시 읽지 않고 펼친 상태는 유지).</li>
@@ -337,6 +338,8 @@ import java.util.regex.Pattern;
  *   (앱 변경 369, docs/chromite/swing-explorer-productivity.md "선택한 개체로 거르기", "두 번 클릭")
  * - 2026-12-15 연결 노드 메뉴의 읽기 전용 연결 체크 항목(Edit Connection 뒤, {@link ConnectionCommands#toggleReadOnly}). 트리 밖 노드의
  *   메뉴 사본도 체크 표시를 지킴 (앱 변경 372, docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
+ * - 2026-12-15 모델이 지운 노드를 부모의 읽은 자식에서도 뺌({@link #databaseNodeRemoved}): 지운 뒤 폴더 개수·"더 읽기" 행이 새로 고침 전까지
+ *   그대로였다. 빠른 거르기·쪽 나눔으로 보이지 않던 노드도 뺀다 (앱 변경 381, docs/chromite/swing-frontend.md "탐색기 모델 이벤트")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -2615,16 +2618,15 @@ final class ObjectExplorerPanel extends JPanel {
             databaseNodeAdded(node);
             return;
         }
+        if (event.getAction() == DBNEvent.Action.REMOVE) {
+            databaseNodeRemoved(node);
+            return;
+        }
         ExplorerNode explorerNode = findExplorerNode(node);
         if (explorerNode == null) {
             return;
         }
         switch (event.getAction()) {
-            case REMOVE -> {
-                if (explorerNode.getParent() != null) {
-                    treeModel.removeNodeFromParent(explorerNode);
-                }
-            }
             case UPDATE -> {
                 if (event.getNodeChange() == DBNEvent.NodeChange.UNLOAD) {
                     resetNode(explorerNode);
@@ -2641,8 +2643,30 @@ final class ObjectExplorerPanel extends JPanel {
                 }
             }
             default -> {
-                // ADD is handled before the lookup: the new node has no tree node yet
+                // ADD and REMOVE are handled before the lookup: the new node has no tree node yet, and a removed one may
+                // have none either (hidden by the quick filter, past the page) while its folder still counts it
             }
+        }
+    }
+
+    /**
+     * A database object node removed by the model (dropped here or elsewhere, or with the object it belonged to): it
+     * leaves the children its parent's tree node read, so the folder's count and its "Load more…" row follow it, also
+     * when the tree did not show it (hidden by the quick filter, past the page). Only what was read is changed: no
+     * database read, the model's other children are not read again.
+     */
+    private void databaseNodeRemoved(@NotNull DBNNode node) {
+        DBNNode parent = node.getParentNode();
+        ExplorerNode parentNode = parent == null ? null : findExplorerNode(parent);
+        if (parentNode != null && parentNode.state == LoadState.LOADED && parentNode.allChildren != null
+            && ArrayUtils.containsRef(parentNode.allChildren, node)) {
+            replaceChildrenPreserving(parentNode, ArrayUtils.remove(DBNNode.class, parentNode.allChildren, node));
+            return;
+        }
+        // Not among the read children of a shown parent (a parent being read again shows the new read when it ends)
+        ExplorerNode explorerNode = findExplorerNode(node);
+        if (explorerNode != null && explorerNode.getParent() != null) {
+            treeModel.removeNodeFromParent(explorerNode);
         }
     }
 
