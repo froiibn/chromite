@@ -132,7 +132,8 @@ import java.util.function.Predicate;
  *   (앱 변경 377, docs/chromite/platform-startup.md "IP 주소 선호")
  * - 2026-12-15 Help &gt; Reset Settings로 정한 초기화를 작업 공간을 잠근 뒤, 설정 저장소를 만들기 전에 함({@link SettingsReset}, 백업 먼저).
  *   결과는 디버그 로그와 메인 창 알림 (앱 변경 388, docs/chromite/support-tools.md)
- * - 2026-12-15 작업 공간 전환: {@code -data} 없는 시작은 마지막에 쓴 작업 공간을 열고, 잠근 작업 공간을 최근 목록 맨 앞에 둠. 잠긴
+ * - 2026-12-15 작업 공간 전환: {@code -data} 없는 시작은 마지막에 쓴 작업 공간을 열고, 잠근 작업 공간을 최근 목록 맨 앞에 둠
+ *   ({@code -data}로만 연 작업 공간은 SWT처럼 적지 않음). 잠긴
  *   작업 공간이면 다른 작업 공간 / 끝내기를 물음({@link #showLockedDialog}, "잠금 무시" 없음). File &gt; Switch Workspace로 메인 창이
  *   닫히면 런처의 다시 실행({@code EXIT_RELAUNCH})으로 끝나고 업데이트는 적용하지 않음. 기본 작업 공간이 아닌 작업 공간에는
  *   {@link WorkspaceLocationMigration}을 하지 않음 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md) */
@@ -235,7 +236,11 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             return relaunchWorkspace != null ? WorkspaceSwitch.relaunch(getGlobalDataPath(), relaunchWorkspace) : EXIT_OK;
         }
         setWorkspacePath(RuntimeUtils.getLocalPathFromURL(instanceLoc.getURL()));
-        WorkspaceSwitch.remember(getGlobalDataPath(), getWorkspacePath());
+        if (defaultWorkspace) {
+            // As in the SWT product, only a start without -data records its workspace: a single -data start (a second copy, a
+            // shortcut) must not change what later plain starts open. Switches record theirs in WorkspaceSwitch.relaunch.
+            WorkspaceSwitch.remember(getGlobalDataPath(), getWorkspacePath());
+        }
         // Before the first read of the instance preferences, which are loaded from the copied files. Only into the default
         // workspace: one the user chose (File > Switch Workspace, the locked workspace's question) is used as it is
         String migrationResult = defaultWorkspace && getWorkspacePath().toAbsolutePath().normalize().equals(defaultPath)

@@ -19,6 +19,7 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
 
 - File 메뉴 끝, Exit 앞의 Switch Workspace(Eclipse `IDEActionFactory.OPEN_WORKSPACE`, `ApplicationActionBarAdvisor`): 최근 작업 영역 목록과 Other…(작업 영역 고르기 대화상자). 고르면 Eclipse 런처의 다시 실행(`EXIT_RELAUNCH`)으로 그 작업 영역에서 다시 시작했다.
 - 최근 작업 영역은 Eclipse 설정(구성 영역)과 데이터 폴더의 `.workspaces`(`ChromiteWorkspaces`)에 두고, `-data` 없는 시작은 그 첫 줄의 작업 영역을 열었다(`ChromiteApplication.setIDEWorkspace`).
+  첫 줄을 고친 것은 `-data` 없는 시작(`setIDEWorkspace`의 `fetchRecentWorkspaces`)과 Switch Workspace뿐이다. `-data`로 준 작업 영역이면 `setIDEWorkspace`가 바로 돌아가 목록에 적지 않았다.
 - 잠긴 작업 영역: "Can't lock workspace … You may ignore it …"와 [무시] [다시 시도] [중단](`setDefaultWorkspacePath`). 무시하면 잠금 없이 같은 작업 영역을 썼다.
 
 ## 구조
@@ -50,6 +51,11 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
 - Eclipse 런처의 다시 실행을 쓴다(SWT 제품의 Switch Workspace와 같다). 앱이 `IApplication.EXIT_RELAUNCH`(24)를 돌려주고 종료 데이터 `eclipse.exitdata`에 `-data\n<폴더>\n`을 두면,
   런처가 처음 받은 인수(`-configuration`, `-nl` 등)를 그대로 두고 그 뒤에 이 인수를 붙여 같은 실행 파일을 다시 시작한다. 뒤의 `-data`가 앞의 것을 이긴다.
   환경 변수(`CHROMITE_DATA` 등)는 새 프로세스가 물려받는다.
+- 기대는 런처의 동작: Java 쪽 `org.eclipse.equinox.launcher.Main.setExitData`는 `eclipse.exitdata`를 네이티브 런처에 넘기기만 하고, 다시 실행 명령은 네이티브 런처가 만든다.
+  네이티브 소스는 대상 플랫폼에 없어 실행으로 확인했다(2026-12-15, `org.eclipse.equinox.executable` 3.8.3400.v20260804-1928, Windows x86_64).
+  새 프로세스의 명령줄은 `<실행 파일> --launcher.oldUserArgsStart <처음 인수> --launcher.oldUserArgsEnd <처음 인수> -data <고른 폴더> -vmargs <처음 VM 인수>`였고,
+  새 프로세스는 고른 폴더를 인스턴스 위치로 열었다(File > Switch Workspace와 `-data` 시작의 잠긴 작업 영역 질문 둘 다). Eclipse IDE의 Switch Workspace처럼 VM·VM 인수까지 담은 명령줄 전체를 넣지 않아도 된다.
+  Linux는 같은 네이티브 코드지만 실행해 보지 않았다.
 - 업데이트의 다시 시작(`UpdateService.applyAtExit`, 모델 번들의 도우미)은 쓰지 않았다: 인수 없이 런처를 다시 실행해 작업 영역을 넘길 수 없고, 개발 빌드에서는 꺼져 있으며,
   받아 둔 업데이트를 설치한다(모든 사용자 설치면 관리자 확인). 바꾸려면 모델 번들을 고쳐야 한다.
 - macOS에서는 앱이 `System.exit`로 끝나(`MacOSMainThread`) 런처가 다시 실행하지 못하므로 메뉴를 두지 않는다. 런처 없이 실행한 경우(`eclipse.launcher` 없음)도 같다.
@@ -59,7 +65,8 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
 
 - 파일: 데이터 폴더의 `.workspaces`(Windows `%APPDATA%\ChromiteData\.workspaces`, `CHROMITE_DATA`가 있으면 그 아래 `ChromiteData`). SWT 제품과 같은 이름·형식: UTF-8, 한 줄에 절대 경로 하나, 첫 줄이 마지막에 쓴 작업 영역, 최대 10개.
   여러 작업 영역의 목록이라 작업 영역 안에 두지 않는다. 구성 영역(`-configuration`)에는 쓰지 않는다.
-- 잠근 뒤 시작마다 그 작업 영역을 맨 앞에 둔다(`-data`로 연 것도).
+- 첫 줄을 쓰는 것은 둘뿐이다: `-data` 없는 시작이 잠근 작업 영역(마지막에 쓴 것, 기본 작업 영역, 잠긴 작업 영역 대신 고른 것)과 다시 시작(File > Switch Workspace, `-data` 시작에서 잠긴 작업 영역 대신 고른 것).
+  `-data`로만 연 작업 영역은 SWT처럼 적지 않는다. 두 번째 실행이나 프로젝트 바로 가기의 `-data` 한 번이 다음의 보통 시작을 바꾸지 않게 하기 위해서다.
 - `-data`와 `CHROMITE_WORKSPACE` 없이 시작하면 첫 줄의 작업 영역을 연다. 그 폴더가 없으면 기본 작업 영역(`<데이터 폴더>\workspace6`)을 연다(지워진 작업 영역을 빈 폴더로 되살리지 않는다).
   `CHROMITE_WORKSPACE`는 사용자가 정한 값이라 그대로 우선한다.
 - 고치기 전 작업 공간 복사(`WorkspaceLocationMigration`, [workspace-location.md](workspace-location.md))는 기본 작업 영역에만 한다. 사용자가 고른 작업 영역은 그대로 쓴다.
@@ -87,3 +94,4 @@ SWT 제품(삭제 직전 `263b8ddb45`)이 한 것:
 ## 변경 이력
 
 - 2026-12-15 최초 작성(앱 변경 394, SWT 이식 P35, `chromite/port-switch-workspace`).
+- 2026-12-15 `-data`로만 연 작업 영역은 최근 목록에 적지 않음(SWT와 같게), 다시 실행이 기대는 런처 동작과 실행 확인을 적음(앱 변경 394 검토).

@@ -58,7 +58,9 @@ import java.util.List;
  *     열린 트랜잭션(커밋 / 롤백 / 취소)을 끝낼 때와 똑같이 묻고, 취소하면 전환도 취소된다. "끝내시겠습니까?"는 묻지 않는다.</li>
  *     <li>최근 작업 영역은 SWT와 같은 파일, 데이터 폴더(ChromiteData)의 {@value #RECENT_FILE}(한 줄에 경로 하나, 첫 줄이 마지막에 쓴
  *     작업 영역, 최대 {@value #RECENT_MAX}개)에 둔다. 작업 영역 안이 아닌 까닭은 여러 작업 영역의 목록이기 때문이다.
- *     {@code -data}와 {@code CHROMITE_WORKSPACE} 없이 시작하면 SWT처럼 첫 줄의 작업 영역을 연다(폴더가 없으면 기본 작업 영역).</li>
+ *     {@code -data}와 {@code CHROMITE_WORKSPACE} 없이 시작하면 SWT처럼 첫 줄의 작업 영역을 연다(폴더가 없으면 기본 작업 영역).
+ *     첫 줄을 쓰는 것은 {@code -data} 없는 시작(잠근 작업 영역)과 {@link #relaunch}뿐이다. {@code -data}로만 연 작업 영역은 SWT처럼
+ *     적지 않는다: 두 번째 실행이나 바로 가기 한 번이 다음의 보통 시작을 바꾸지 않게 하기 위해서다.</li>
  *     <li>작업 영역은 사용자가 고른 폴더 그대로다. 옮기거나 복사하거나 지우지 않는다. 아직 작업 영역이 아닌 폴더는 첫 시작처럼
  *     시작이 만든다({@code .metadata}, {@code General} 프로젝트, {@code QueryLibrary}).</li>
  *     <li>잠긴 작업 영역을 만나면 다른 작업 영역을 고르거나 끝낸다. "잠금 무시"는 두지 않는다(결정 D11: 두 프로세스가 한 작업 영역을
@@ -67,6 +69,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md)
+ * - 2026-12-15 {@code -data}로만 연 작업 영역은 최근 목록에 적지 않음(SWT와 같게, 앱 변경 394 검토)
  */
 final class WorkspaceSwitch {
 
