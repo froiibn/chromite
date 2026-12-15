@@ -30,6 +30,7 @@ import com.seizia.chromite.ui.swing.internal.DriverManagerMessages;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
+import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import com.seizia.chromite.ui.swing.internal.QueryManagerMessages;
 import com.seizia.chromite.ui.swing.internal.ScriptsMessages;
@@ -435,6 +436,8 @@ import java.util.stream.Collectors;
  * - 2026-12-15 File &gt; Switch Workspace(최근 작업 영역과 Other, File 메뉴를 열 때 채움, macOS 제외): 끝내기 경로의 질문을 거쳐
  *   고른 작업 영역으로 다시 시작, "끝내시겠습니까?"는 묻지 않음 ({@link WorkspaceSwitch}, 앱 변경 394, SWT 이식 P35,
  *   docs/chromite/workspace-switch.md)
+ * - 2026-12-15 Query &gt; Load Execution Plan(SWT {@code load.plan}), Outline에 창의 연결을 넘겨 문장 안 구조를 분석하게 함
+ *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기", docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -661,6 +664,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      */
     private final Action changeConnectionAction;
     private final Action estimatedPlanAction;
+    // Query > Load Execution Plan: a saved plan file in the active query window's plan tab
+    private final Action loadPlanAction;
     /**
      * Query &gt; Include Actual Execution Plan and the SQL Editor tool bar's Actual Plan button: selected
      * ({@link Action#SELECTED_KEY}) while the active query window includes the actual plan.
@@ -1002,6 +1007,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         estimatedPlanAction = createEditorAction(CoreMessages.main_estimated_plan,
             CoreMessages.main_estimated_plan_tip,
             UiKeys.command(KeyEvent.VK_L), SqlEditorPanel::explainEstimatedPlan);
+        loadPlanAction = createEditorAction(PlanMessages.plan_load, PlanMessages.plan_load_tip, null, SqlEditorPanel::loadPlan);
         actualPlanAction = createAction(CoreMessages.main_actual_plan, CoreMessages.main_actual_plan_tip,
             UiKeys.command(KeyEvent.VK_M), () -> {
                 SqlEditorPanel editor = getActiveEditor();
@@ -2956,6 +2962,19 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
+     * The connection and session Outline analyses the active document's statements with: the query window's, or the DDL
+     * tab's connection (its default session).
+     */
+    @Nullable
+    private SqlOutlinePanel.Connection getActiveOutlineConnection() {
+        Component component = getActiveDocument();
+        if (component instanceof SqlEditorPanel editor) {
+            return new SqlOutlinePanel.Connection(editor::getDataSourceContainer, editor::getExecutionContext);
+        }
+        return component instanceof DdlViewerPanel viewer ? new SqlOutlinePanel.Connection(viewer::getDataSourceContainer, () -> null) : null;
+    }
+
+    /**
      * The main window's selected tab changed: its query window's results and status cells go into the main window, and
      * its picker into the main tool bar unless the right pane is the part worked in ({@link #activeDocumentChanged}).
      */
@@ -2982,7 +3001,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     private void activeDocumentChanged() {
         sqlEditorToolBar.setActiveEditor(getMainWindowEditor());
         textCompareCommand.activeDocumentChanged(getActiveDocument());
-        outlinePanel.setTextArea(getActiveTextArea());
+        outlinePanel.setTextArea(getActiveTextArea(), getActiveOutlineConnection());
         updateQueryActions();
         linkExplorerToDocument();
     }
@@ -3063,6 +3082,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             }
         }
         statementRunActions.forEach(action -> action.setEnabled(editor != null && editor.canExecute()));
+        loadPlanAction.setEnabled(editor != null && editor.canExplain());
         statementEditActions.forEach(action -> action.setEnabled(editor != null));
         variablesAction.setEnabled(editor != null && !editor.isExecuting());
         completeAction.setEnabled(editor != null);
@@ -3240,6 +3260,10 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         if (editor == getActiveEditor() || editor == getTabEditor() || getQueryPane(editor) != null) {
             updateQueryActions();
         }
+        if (editor == getActiveDocument()) {
+            // Connected, disconnected or another session: Outline analyses the statements with the window's connection
+            outlinePanel.connectionChanged();
+        }
     }
 
     @Override
@@ -3380,6 +3404,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         queryMenu.add(autoCompleteItem);
         queryMenu.addSeparator();
         queryMenu.add(new JMenuItem(estimatedPlanAction));
+        queryMenu.add(new JMenuItem(loadPlanAction));
         queryMenu.add(new JCheckBoxMenuItem(actualPlanAction));
         queryMenu.add(new JCheckBoxMenuItem(terminalAction));
         queryMenu.addSeparator();

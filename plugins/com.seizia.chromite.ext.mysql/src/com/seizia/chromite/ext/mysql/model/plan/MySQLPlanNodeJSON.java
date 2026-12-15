@@ -37,6 +37,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-07 비용이 없는 노드의 비용(자식 비용의 합)을 소수로 더함: 정수로 더해 중간 노드가 0%로 보이던 문제
  *   (docs/chromite/model-fixes.md)
+ * - 2026-12-15 저장한 계획의 노드가 형식(연산 이름)을 되찾음: 읽을 때 형식을 받지 않아 불러온 계획의 연산 열이 비었다
+ *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 public class MySQLPlanNodeJSON extends MySQLPlanNode implements DBPPropertySource {
 
@@ -54,8 +56,13 @@ public class MySQLPlanNodeJSON extends MySQLPlanNode implements DBPPropertySourc
         parseObject(name, object);
     }
 
-    public MySQLPlanNodeJSON(MySQLPlanNodeJSON parent,  Map<String, Object> attributes) {
+    /**
+     * A node of a saved plan: its type (the saved node's {@code type}, the name a live node takes from its JSON key) and
+     * its properties.
+     */
+    public MySQLPlanNodeJSON(MySQLPlanNodeJSON parent, @Nullable String name, Map<String, Object> attributes) {
         this.parent = parent;
+        this.name = name;
         this.nodeProps.putAll(attributes);
     }
 

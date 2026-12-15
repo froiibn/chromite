@@ -47,6 +47,9 @@ import java.util.*;
  * - 2026-11-08 Chromite: PARENT_ID를 {@link #getParentId}에 담음(늘 0이라 저장한 계획의 parent_id가 모두 0이었다). 저장한 계획을 읽을 때
  *   부모는 저장한 트리에서 받는다. 예전에는 parent_id(늘 0)로 부모를 찾고 스스로 자식으로 붙어, 읽는 쪽이 붙인 것과 겹쳤다
  *   (evening #24, docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-15 저장한 계획을 읽을 때 operation에서 붙은 options를 뗌: 쓰는 쪽은 표시용 {@link #getOperation}(연산과 옵션)을 쓰므로
+ *   불러온 계획의 연산 열이 "TABLE ACCESS (FULL) (FULL)"이 되었다. 이미 저장된 파일도 그 형식이라 읽는 쪽에서 고친다
+ *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 public class OraclePlanNode extends AbstractExecutionPlanNode implements DBCPlanCostNode {
 
@@ -206,8 +209,12 @@ public class OraclePlanNode extends AbstractExecutionPlanNode implements DBCPlan
         this.plan_id = JSONUtils.getLong(attributes, "plan_id", 0);
         this.timestamp = JSONUtils.getTimestamp(attributes, "timestamp");
         this.remarks = JSONUtils.getString(attributes, "remarks");
-        this.operation = JSONUtils.getString(attributes, "operation");
         this.options = JSONUtils.getString(attributes, "options");
+        // The file has the displayed operation (getOperation: "TABLE ACCESS (FULL)"), the node keeps it without the options
+        String savedOperation = JSONUtils.getString(attributes, "operation");
+        String optionsSuffix = " (" + this.options + ")";
+        this.operation = savedOperation != null && !CommonUtils.isEmpty(this.options) && savedOperation.endsWith(optionsSuffix)
+            ? savedOperation.substring(0, savedOperation.length() - optionsSuffix.length()) : savedOperation;
         this.objectNode = JSONUtils.getString(attributes, "object_node");
         this.objectOwner = JSONUtils.getString(attributes, "object_owner");
         this.objectName = JSONUtils.getString(attributes, "object_name");

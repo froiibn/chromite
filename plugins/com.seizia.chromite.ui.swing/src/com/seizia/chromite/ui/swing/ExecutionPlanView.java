@@ -30,6 +30,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNodeKind;
+import com.seizia.chromite.model.exec.plan.DBCQueryPlannerSerializable;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.preferences.DBPPropertySource;
@@ -111,6 +112,8 @@ import java.util.Set;
  * - 2026-12-15 상세 표의 Error 행이 줄을 바꿈: 한 줄 칸이라 오류 끝이 잘렸다 (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
  * - 2026-12-15 PostgreSQL 예상 계획의 Options 단추({@link #setPlanOptions}, 앱 변경 380, docs/chromite/swing-sql-editor-plus.md
  *   "PostgreSQL 예상 계획 옵션")
+ * - 2026-12-15 도구 막대의 계획 불러오기 단추({@link #setLoadAction}), 예상 계획을 계획 파일로 저장할 수 있게 하는 계획기({@link #setPlanSerializer})
+ *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 final class ExecutionPlanView {
 
@@ -195,6 +198,8 @@ final class ExecutionPlanView {
     private final JButton zoomButton = new JButton();
     private final JButton optionsButton = new JButton();
     private List<SqlPlanExplainer.PlanOption> planOptions = List.of();
+    @Nullable
+    private Runnable loadAction;
     private View view;
 
     ExecutionPlanView() {
@@ -311,6 +316,16 @@ final class ExecutionPlanView {
         toolBar.setBorder(UiSizes.createPadding(UiSizes.TOOL_WINDOW_TOOL_BAR_PADDING));
         toolBar.add(switchPanel);
 
+        // Load a saved plan file, in every view (SWT's plan viewer had it beside its view switch)
+        Action loadPlanAction = createAction(PlanMessages.plan_load, () -> {
+            if (loadAction != null) {
+                loadAction.run();
+            }
+        });
+        loadPlanAction.putValue(Action.SHORT_DESCRIPTION, PlanMessages.plan_load_tip);
+        toolBar.add(Box.createHorizontalStrut(UIScale.scale(8)));
+        toolBar.add(UiIcons.createActionButton(loadPlanAction, "open")); //$NON-NLS-1$
+
         // Graphical: zoom out, zoom ratio (resets to 100%), zoom in, fit
         zoomButton.setAction(createAction("100%", diagramView::zoomActual)); //$NON-NLS-1$
         zoomButton.setToolTipText(PlanMessages.plan_zoom_actual);
@@ -420,6 +435,21 @@ final class ExecutionPlanView {
         optionsButton.setVisible(!planOptions.isEmpty());
     }
 
+    /**
+     * The planner of the estimated plans added after the last {@link #clear} when it writes plan files: the raw view's
+     * Save As offers a plan file (.dbplan) that Load Execution Plan reads.
+     */
+    void setPlanSerializer(@Nullable DBCQueryPlannerSerializable serializer) {
+        rawView.setSerializer(serializer);
+    }
+
+    /**
+     * What the tool bar's Load Execution Plan button does (the query window's {@code loadPlan}).
+     */
+    void setLoadAction(@NotNull Runnable action) {
+        loadAction = action;
+    }
+
     private void showPlanOptions() {
         JPopupMenu popup = new JPopupMenu();
         for (SqlPlanExplainer.PlanOption option : planOptions) {
@@ -521,6 +551,8 @@ final class ExecutionPlanView {
      * Removes the plans and shows a message instead (e.g. while the plan is being made).
      */
     void clear(@NotNull String message) {
+        // The next plans say themselves whether they can be saved as a plan file (setPlanSerializer)
+        rawView.setSerializer(null);
         entries.clear();
         collapsed.clear();
         columns = List.of();

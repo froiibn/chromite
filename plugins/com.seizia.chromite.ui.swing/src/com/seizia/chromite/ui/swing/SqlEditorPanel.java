@@ -29,6 +29,7 @@ import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
+import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import com.seizia.chromite.ui.swing.internal.RoutineMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -75,6 +76,7 @@ import com.seizia.chromite.model.exec.output.DBCOutputWriter;
 import com.seizia.chromite.model.exec.output.DBCServerOutputReader;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
+import com.seizia.chromite.model.exec.plan.DBCQueryPlannerSerializable;
 import com.seizia.chromite.model.impl.jdbc.JDBCTransactionIsolation;
 import com.seizia.chromite.model.impl.struct.ContextDefaultObjectsReader;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -105,6 +107,7 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
 import java.awt.*;
@@ -117,9 +120,13 @@ import java.awt.event.InputMethodEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.im.InputContext;
+import java.io.File;
 import java.io.IOException;
+import java.io.Reader;
 import java.io.Writer;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -458,10 +465,15 @@ import java.util.concurrent.atomic.AtomicLong;
  *   "격리 수준 바꾸기", docs/chromite/swing-options.md "Options &gt; Query Execution")
  * - 2026-12-15 결과 그리드 수신기를 {@code ResultSetGridReceiver.forQueryResult}로 만들어, 배치의 각 결과가 그 결과를 만든 문장의 테이블에만
  *   묶인다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
+ * - 2026-12-15 Query &gt; Load Execution Plan({@link #loadPlan}, SWT {@code load.plan}): 계획 파일을 창 연결의 계획기로 읽어 계획 탭에 보임.
+ *   예상 계획에 계획기를 넘겨 계획 파일로 저장할 수 있게 함 (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 final class SqlEditorPanel extends JPanel {
 
     private static final Log log = Log.getLog(SqlEditorPanel.class);
+    // The folder of the last loaded plan file (Load Execution Plan), for the next one
+    @Nullable
+    private static File lastPlanDirectory;
 
     private static final DateTimeFormatter COMPLETION_TIME_FORMAT = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
     /**
@@ -731,6 +743,7 @@ final class SqlEditorPanel extends JPanel {
         this.host = host;
         // Variable names are normalized with the dialect of the window's session (job thread: QueryWindowContext reads are lock-free)
         this.windowVariables = new SQLScriptContext(null, this::getExecutionContext, null, Writer.nullWriter(), null);
+        planView.setLoadAction(this::loadPlan);
 
         textArea = new SqlTextArea();
         // The connection and session at the time of the request (a window without a server gets one later, the session opens later)
@@ -2326,6 +2339,8 @@ final class SqlEditorPanel extends JPanel {
                             SwingUtilities.invokeLater(() -> {
                                 planView.clear(EditorMessages.editor_sql_making_estimated_plan);
                                 planView.setPlanOptions(SqlPlanExplainer.getOptions(dataSource));
+                                // These plans can be saved as a plan file that Load Execution Plan reads
+                                planView.setPlanSerializer(planner instanceof DBCQueryPlannerSerializable serializable ? serializable : null);
                                 statusLine.setConnection(container);
                             });
                             SqlPlanExplainer.explain(context, planner, queries, planView::addEntry, () -> {
@@ -2344,6 +2359,103 @@ final class SqlEditorPanel extends JPanel {
                     explaining = false;
                     planView.clear(message);
                     updateActions();
+                });
+                return Status.OK_STATUS;
+            }
+        }.schedule();
+    }
+
+    /**
+     * Query &gt; Load Execution Plan (SWT {@code load.plan}): a plan file saved from the plan tab ({@code .dbplan}) shown
+     * in the plan tab. The file is read by the planner of the window's connection, which must be connected (the planner
+     * checks that the file was saved from the same driver); nothing is sent to the server.
+     */
+    void loadPlan() {
+        if (isSessionBusy() || explaining) {
+            return;
+        }
+        DBPDataSourceContainer container = chooseServerIfMissing();
+        if (container == null) {
+            return;
+        }
+        if (container.isConnected()) {
+            choosePlanFile(container);
+            return;
+        }
+        // As Display Estimated Plan: the window's connection is connected first
+        explaining = true;
+        updateActions();
+        statusLine.setState(QueryStatusLine.State.READY, EditorMessages.editor_sql_connecting);
+        new AbstractJob("Connect to load an execution plan") {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                try {
+                    DBUtils.initDataSource(monitor, container, null);
+                } catch (Throwable e) {
+                    // The connection service reports a failed connect itself
+                    log.debug("Connection for loading a plan failed", e);
+                }
+                SwingUtilities.invokeLater(() -> {
+                    explaining = false;
+                    updateActions();
+                    statusLine.setConnection(container);
+                    if (container.isConnected()) {
+                        statusLine.setState(QueryStatusLine.State.READY, EditorMessages.editor_status_ready);
+                        choosePlanFile(container);
+                    } else {
+                        statusLine.setState(QueryStatusLine.State.READY, NLS.bind(EditorMessages.editor_sql_not_connected_to, container.getName()));
+                    }
+                });
+                return Status.OK_STATUS;
+            }
+        }.schedule();
+    }
+
+    /**
+     * Asks for the plan file and reads it with the connected window's planner, when the planner reads plan files.
+     */
+    private void choosePlanFile(@NotNull DBPDataSourceContainer container) {
+        DBPDataSource dataSource = container.getDataSource();
+        if (!(SqlPlanExplainer.getPlanner(dataSource) instanceof DBCQueryPlannerSerializable serializer)) {
+            statusLine.setState(QueryStatusLine.State.READY, PlanMessages.plan_load_unsupported);
+            return;
+        }
+        JFileChooser chooser = new JFileChooser(lastPlanDirectory);
+        chooser.setDialogTitle(PlanMessages.plan_load_tip);
+        chooser.setFileFilter(new FileNameExtensionFilter(PlanMessages.plan_filter_dbplan, PlanRawView.DBPLAN_EXTENSION));
+        if (chooser.showOpenDialog(SwingUtilities.getWindowAncestor(this)) != JFileChooser.APPROVE_OPTION || isSessionBusy() || explaining) {
+            return;
+        }
+        Path file = chooser.getSelectedFile().toPath();
+        lastPlanDirectory = file.getParent() != null ? file.getParent().toFile() : null;
+        explaining = true;
+        updateActions();
+        new AbstractJob("Load execution plan") {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                DBCPlan plan = null;
+                Throwable error = null;
+                try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                    plan = serializer.deserialize(reader);
+                } catch (Throwable e) {
+                    // Not a plan file, a plan of another driver, or a file that can't be read (a planner may also throw a runtime error)
+                    error = e instanceof InvocationTargetException wrapped && wrapped.getCause() != null ? wrapped.getCause() : e;
+                }
+                DBCPlan loaded = plan;
+                Throwable failure = loaded == null && error == null ? new IOException("No plan in " + file.getFileName()) : error;
+                SwingUtilities.invokeLater(() -> {
+                    explaining = false;
+                    updateActions();
+                    if (loaded == null) {
+                        DBWorkbench.getPlatformUI().showError(PlanMessages.plan_load_tip, PlanMessages.plan_load_failed, failure);
+                        return;
+                    }
+                    planView.clear(""); //$NON-NLS-1$
+                    planView.setPlanSerializer(serializer);
+                    planView.addEntry(new ExecutionPlanView.Entry(CommonUtils.notEmpty(loaded.getQueryString()), loaded, null, false));
+                    host.showPlan(SqlEditorPanel.this);
                 });
                 return Status.OK_STATUS;
             }

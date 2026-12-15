@@ -32,8 +32,17 @@ import java.io.Writer;
 import java.lang.reflect.InvocationTargetException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * 설계: 계획기들이 같이 쓰는 계획 파일 쓰기·읽기. 노드 속성은 읽는 계획기의 노드 생성자가 해석하므로 여기서는 JSON을 Java 값으로만 바꾼다.
+ *
+ * 변경 이력:
+ * - 2026-12-15 {@link #getNodeAttributes}가 JSON 값 대신 그 값(글자, 수, 참거짓)을 넘김: 노드 생성자는 {@code JSONUtils}로
+ *   글자·수를 읽는데, JSON 값의 {@code toString()}은 글자를 따옴표째 돌려줘 불러온 계획의 연산 이름에 따옴표가 붙고
+ *   글자로 저장된 수(MySQL 비용·행 수)는 읽히지 않았다. 파일의 순서대로 담는다(MySQL JSON 노드의 속성 순서) (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ */
 public abstract class AbstractExecutionPlanSerializer  implements DBCQueryPlannerSerializable{
 
     public static final String PROP_DESC = "desc";
@@ -130,26 +139,42 @@ public abstract class AbstractExecutionPlanSerializer  implements DBCQueryPlanne
     }
 
     /**
-     * Returns map of node objects from the json object for deserializer
+     * Returns map of node objects from the json object for deserializer: a JSON string as {@link String}, a number as
+     * {@link Number}, a boolean as {@link Boolean} (as the nodes read them with {@code JSONUtils}/{@code CommonUtils}),
+     * anything else as its JSON element.
      *
      * @param nodeObject json node object
      * @return map of attributes from the json object
      */
     protected Map<String, Object> getNodeAttributes(@NotNull JsonObject nodeObject) {
-        Map<String, Object> attributes = new HashMap<>();
+        // In the file's order: a node that lists its properties (MySQL JSON) shows them as the live plan did
+        Map<String, Object> attributes = new LinkedHashMap<>();
         JsonElement attrs = nodeObject.get(AbstractExecutionPlanSerializer.PROP_ATTRIBUTES);
         if (attrs instanceof JsonArray) {
             for (JsonElement attr : (JsonArray)attrs) {
                 for (Map.Entry<String, JsonElement> p : attr.getAsJsonObject().entrySet()) {
-                    attributes.put(p.getKey(), p.getValue());
+                    attributes.put(p.getKey(), toAttributeValue(p.getValue()));
                 }
             }
         } else if (attrs instanceof JsonObject) {
             for (Map.Entry<String, JsonElement> p : ((JsonObject)attrs).entrySet()) {
-                attributes.put(p.getKey(), p.getValue());
+                attributes.put(p.getKey(), toAttributeValue(p.getValue()));
             }
         }
         return attributes;
+    }
+
+    private static Object toAttributeValue(@NotNull JsonElement value) {
+        if (value instanceof JsonPrimitive primitive) {
+            if (primitive.isString()) {
+                return primitive.getAsString();
+            } else if (primitive.isNumber()) {
+                return primitive.getAsNumber();
+            } else if (primitive.isBoolean()) {
+                return primitive.getAsBoolean();
+            }
+        }
+        return value;
     }
 
     /**

@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
  * - 2026-12-15 PostgreSQL 예상 계획의 Options 단추 (앱 변경 380, docs/chromite/swing-sql-editor-plus.md "PostgreSQL 예상 계획 옵션")
+ * - 2026-12-15 계획 파일 불러오기와 계획 파일(.dbplan) 저장 (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 public class PlanMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.PlanMessages"; //$NON-NLS-1$
@@ -88,6 +89,11 @@ public class PlanMessages extends NLS {
     public static String plan_filter_xml;
     public static String plan_filter_json;
     public static String plan_filter_text;
+    public static String plan_filter_dbplan;
+    public static String plan_load;
+    public static String plan_load_tip;
+    public static String plan_load_failed;
+    public static String plan_load_unsupported;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, PlanMessages.class);
