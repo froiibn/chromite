@@ -90,6 +90,8 @@ import java.util.function.UnaryOperator;
  *   캐럿의 문장을 실행했다: 명령 키와 누른 Enter는 넘기고 열 선택은 남긴다 (docs/chromite/swing-sql-column-selection.md "창 단축키")
  * - 2026-12-02 {@link #LINE_ACTIONS}에서 RSyntaxTextArea의 줄 주석 토글을 뺌: Ctrl+/는 편집기 명령(주석 토글)이 되어 {@link #runCommand}로
  *   온다(앱 변경 #220)
+ * - 2026-12-16 {@link #LINE_ACTIONS}의 내어쓰기를 편집기의 Shift+Tab 바인딩 이름({@code SqlTextArea.BACK_TAB_ACTION})으로 바꿈: Shift+Tab이
+ *   템플릿 세션의 앞 변수 키가 되어 RSyntaxTextArea의 내어쓰기 이름으로 걸린 키가 없다(작업 422)
  */
 final class SqlColumnSelection {
 
@@ -107,7 +109,7 @@ final class SqlColumnSelection {
      * Actions that work on the lines of the selection: they get the rectangle's lines as a normal selection.
      */
     private static final Set<String> LINE_ACTIONS = Set.of(
-        RSyntaxTextAreaEditorKit.rstaDecreaseIndentAction,
+        SqlEditorPanel.SqlTextArea.BACK_TAB_ACTION,
         RTextAreaEditorKit.rtaLineUpAction,
         RTextAreaEditorKit.rtaLineDownAction,
         RTextAreaEditorKit.rtaDeleteLineAction);

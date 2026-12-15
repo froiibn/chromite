@@ -4089,6 +4089,8 @@ final class SqlEditorPanel extends JPanel {
      * - 2026-12-15 탭 너비·공백 탭·접기를 설정에서({@link SqlEditorSettings}, 고정 4·탭 문자·늘 켬 대신), 따옴표·괄호 닫기({@link SqlSymbolInserter}),
      *   접기가 꺼지면 접기 명령은 아무것도 하지 않음, 템플릿 변수의 테이블·열 이름 목록({@link SqlTemplateValues}) (작업 412, SWT 대조 B-S45·S31·S29,
      *   docs/chromite/swing-sql-editor-ergonomics.md "코드 편집 설정", docs/chromite/swing-sql-editor-plus.md "템플릿")
+     * - 2026-12-16 템플릿 세션 안의 Shift+Tab은 앞 변수({@link #BACK_TAB_ACTION}, 밖에서는 그대로 내어쓰기), 캐럿이 변수나 끝 자리에 있을 때의 Esc는
+     *   세션을 끝냄(이름·완성 목록이 떠 있으면 첫 Esc는 목록이 받음, 세션이 없거나 캐럿이 템플릿을 떠났으면 그대로)(작업 422, docs/chromite/swing-sql-editor-plus.md "템플릿")
      */
     static final class SqlTextArea extends RSyntaxTextArea {
         static {
@@ -4107,6 +4109,12 @@ final class SqlEditorPanel extends JPanel {
          * (app change #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키").
          */
         static final KeyStroke INSERT_TEMPLATE_KEY = UiKeys.command(KeyEvent.VK_X, InputEvent.SHIFT_DOWN_MASK);
+
+        /**
+         * Key binding name of Shift+Tab: the previous template variable, else decrease indent (a line action of
+         * {@link SqlColumnSelection}, as the text area's own decrease indent was).
+         */
+        static final String BACK_TAB_ACTION = "chromite.backTab"; //$NON-NLS-1$
 
         /**
          * One handler for all SQL text areas, as RSyntaxTextArea shares its own: a drag within the text tracks its source
@@ -4177,6 +4185,26 @@ final class SqlEditorPanel extends JPanel {
                 "chromite.wordWrap", () -> runCommand(Command.WORD_WRAP)); //$NON-NLS-1$
             // Tab: next template variable, a template name before the caret, else the text area's own Tab (indent)
             bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "chromite.tab", this::tab); //$NON-NLS-1$
+            // Shift+Tab: previous template variable, else the text area's own Shift+Tab (decrease indent)
+            bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK), BACK_TAB_ACTION, this::backTab);
+            // Esc ends a template session (SWT linked mode) while the caret is on one of its places. A shown name or completion
+            // list takes the first Esc (its key listener consumes it before the bindings); without a session, or with the caret
+            // moved away from the template, the action is disabled, so the key goes on to the bindings of the parents
+            getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "chromite.endTemplate"); //$NON-NLS-1$
+            getActionMap().put("chromite.endTemplate", new AbstractAction() { //$NON-NLS-1$
+                @Override
+                public boolean isEnabled() {
+                    return templateSession != null && templateSession.isAtPosition();
+                }
+
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    if (templateSession != null) {
+                        templateSession.finish();
+                        templateSession = null;
+                    }
+                }
+            });
             // Ctrl+Enter (Cmd+Enter on macOS, like the text area's own key) is Query > Execute Current Statement (main window);
             // the text area's own word completion would take it
             getInputMap(JComponent.WHEN_FOCUSED).put(UiKeys.command(KeyEvent.VK_ENTER), "none"); //$NON-NLS-1$
@@ -4420,6 +4448,22 @@ final class SqlEditorPanel extends JPanel {
             }
             if (defaultTab != null) {
                 defaultTab.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, DefaultEditorKit.insertTabAction));
+            }
+        }
+
+        private void backTab() {
+            SqlTemplates.Session session = templateSession;
+            if (session != null && isEditable() && !columnSelection.isActive()) {
+                if (session.backTab() == SqlTemplates.TabResult.MOVED) {
+                    // Into a table or column variable: its names as after Tab (scgb: the chosen table's columns)
+                    showTemplateValues();
+                    return;
+                }
+                templateSession = null;
+            }
+            Action outdent = getActionMap().get(RSyntaxTextAreaEditorKit.rstaDecreaseIndentAction);
+            if (outdent != null) {
+                outdent.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, RSyntaxTextAreaEditorKit.rstaDecreaseIndentAction));
             }
         }
 
