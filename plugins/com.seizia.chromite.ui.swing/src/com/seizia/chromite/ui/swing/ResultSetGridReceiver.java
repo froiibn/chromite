@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDCollection;
@@ -40,6 +41,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.sql.SQLQuery;
+import com.seizia.chromite.model.sql.data.SQLBatchResultStatement;
 import com.seizia.chromite.model.sql.data.SQLQueryDataContainer;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataContainer;
@@ -71,7 +73,8 @@ import java.util.function.UnaryOperator;
  * 결과 집합을 닫은 뒤에도 안전하고, LOB 같은 값은 지금처럼 놓아 준다(XLSX용 값에는 배열·구조체도 넣지 않는다). 원래 값이 없는 행은 배열을 만들지 않는다.
  * 결과 편집(G단계): 값 객체({@code DBDValue})가 아닌 원래 값과 배열·구조체 값({@link #isComplexValue})은 모두 {@code fetchEnd}까지 남기고, {@code fetchEnd}에서 SWT 수신기처럼
  * {@link DBExecUtils#bindAttributes}로 열을 테이블 열·행 식별자(기본 키)에 묶는다. 묶으면서 값 처리기가 바뀐 열은 표시 문자열을 다시 만든다.
- * 쿼리 창 결과는 쿼리(배치) 글이 아니라 그 결과를 만든 문장의 글로 묶는다({@link #forQueryResult}): 배치 글은 첫 문장으로만 해석된다.
+ * 여러 문장 배치의 쿼리 창 결과는 배치 글이 아니라 그 결과를 만든 문장의 글로 묶는다({@link #forQueryResult}): 배치 글은 첫 문장으로만
+ * 해석된다. 문장 하나인 쿼리(CALL, EXEC)는 결과가 여럿이어도 전처럼 그 글로 묶는다.
  * 편집할 수 있는지는 {@link ResultSetEditModel#getReadOnlyReason}이 정하고, 편집할 수 있으면 원래 값을 {@link ResultSetEditModel}에 넘긴다.
  * 읽기 전용이면 원래 값은 위의 XLSX용 값만 남긴다. 값 객체(배열·구조체 제외)로 온 열과 값을 읽지 못한 열은 칸에서 편집하지 않는다(LOB 열은 값 패널이나
  * 파일로 값 전체를 바꾼다, {@link ResultSetEditModel#isContentColumn}).
@@ -111,8 +114,9 @@ import java.util.function.UnaryOperator;
  *   해당하지 않는 명령을 숨기고, 연결이 편집을 막은 결과는 편집 명령을 꺼진 채 보임 (앱 변경 #137, docs/chromite/context-menus.md "결과 그리드")
  * - 2026-11-22 로컬 임시 파일에 읽은 LOB(10,000자 이상 CLOB 등)는 "[CLOB]" 대신 앞부분을 칸 글자로 (앱 변경 #160,
  *   docs/chromite/swing-result-viewer.md "긴 LOB 칸")
- * - 2026-12-15 쿼리 창 결과({@link #forQueryResult})는 열을 그 결과를 만든 문장의 글로 묶는다(정하지 못하면 드라이버가 알려 준 테이블로만).
- *   SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과 키에 묶여 편집이 그 테이블에 쓰였다 (앱 변경 408,
+ * - 2026-12-15 여러 문장 배치의 쿼리 창 결과({@link #forQueryResult})는 열을 그 결과를 만든 문장의 글로 묶는다(정하지 못하면 드라이버가
+ *   알려 준 테이블로만). 문장 하나인 쿼리는 모든 결과를 전처럼 그 글로 묶는다. SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과
+ *   키에 묶여 편집이 그 테이블에 쓰였다 (앱 변경 408,
  *   docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
@@ -172,9 +176,11 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
     /**
      * A receiver of a result set of {@code query} as the query window runs it, whose container is restricted to the
      * statement that produced the result set ({@link SQLQueryDataContainer#restrictToResultSet}). The columns are bound
-     * by that statement's text instead of the query's: the text of a batch is parsed as its first statement, which
-     * describes the first result set only. When the statement is not known, the columns are bound only by the table
-     * names the driver reports.
+     * by that statement's text instead of the query's: the text of a batch of several statements is parsed as its first
+     * statement, which describes the first result set only. When the statement of a result of such a batch is not known
+     * (a result after EXEC, SET or DECLARE in the batch), the columns are bound only by the table names the driver
+     * reports. A query of one statement keeps its own text for all its result sets (the later results of CALL or EXEC
+     * stay bound as before): its text describes no other statement.
      */
     @NotNull
     static ResultSetGridReceiver forQueryResult(
@@ -182,7 +188,16 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
         @NotNull SQLQuery query,
         @NotNull Consumer<ResultSetGrid.Fetched> consumer
     ) {
-        SQLQuery statement = dataContainer.isWholeBatchOnly() ? null : (SQLQuery) dataContainer.getQuery();
+        SQLQuery statement;
+        if (!dataContainer.isWholeBatchOnly()) {
+            statement = (SQLQuery) dataContainer.getQuery();
+        } else {
+            // One statement when the restriction finds the query itself as its first result's statement. Not
+            // query.representsOneStatement(): a selection run as one statement (Ctrl+Enter) is not marked so even when it
+            // is one statement
+            DBPDataSource dataSource = query.getDataSource() != null ? query.getDataSource() : dataContainer.getDataSource();
+            statement = dataSource != null && SQLBatchResultStatement.find(dataSource, query, 0) == query ? query : null;
+        }
         return new ResultSetGridReceiver(dataContainer, null, executed -> executed == query ? statement : executed, consumer);
     }
 

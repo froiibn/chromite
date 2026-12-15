@@ -99,7 +99,7 @@ import java.util.function.UnaryOperator;
  *   그대로 보이는 화면 문구라 한국어 화면에 영어 이유가 섞였다 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
  * - 2026-12-15 {@link #bindAttributes}: 결과 집합을 설명하는 쿼리를 호출자가 정할 수 있다({@code resultQuery}). 여러 문장 배치의
  *   쿼리 글은 첫 문장으로만 해석되어, SQL Server 배치의 둘째 이후 결과의 같은 이름 열이 첫 문장의 테이블과 그 키에 묶여 편집이
- *   그 테이블에 쓰였다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
+ *   그 테이블에 쓰였다. 문장 하나인 쿼리는 호출자가 그대로 넘긴다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  */
 public class DBExecUtils {
 
@@ -916,8 +916,10 @@ public class DBExecUtils {
      * @param resultQuery maps the query that the result set's statement ran to the query whose text describes this
      *                    result set, or to null when that is not known. A query of several statements (a SQL Server
      *                    batch) returns a result set per statement, but its text is parsed as its first statement only:
-     *                    the caller that knows which result set this is gives that result set's own statement, or null.
-     *                    Without a query the columns are bound only by the table names the driver reports for them.
+     *                    the caller that knows which result set this is gives that result set's own statement, or null
+     *                    when it is not known. A query of one statement describes all its result sets (the later
+     *                    result sets of CALL or EXEC) and is given as it is. Without a query the columns are bound only
+     *                    by the table names the driver reports for them.
      */
     public static void bindAttributes(
         @NotNull DBCSession session,
