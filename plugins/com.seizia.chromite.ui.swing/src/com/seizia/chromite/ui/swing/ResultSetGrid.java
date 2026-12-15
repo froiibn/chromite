@@ -195,6 +195,8 @@ import java.util.UUID;
  *   DB가 롤백했으면 저장하지 못한 것으로 알리고 변경을 보류로 남기며, 알 수 없으면 둘 다 주장하지 않는다. 전에는 늘 "열린 트랜잭션에
  *   저장했다"고 하고 행을 저장된 것으로 받아들였다(PostgreSQL·Oracle의 지연 제약) (앱 변경 300, docs/chromite/swing-grid-editing.md
  *   "커밋이 실패한 저장하고 커밋")
+ * - 2026-12-15 위 상태 줄의 긴 글(잘못된 값의 오류, 읽기 전용 이유)이 보이지 않던 것: 상태 글을 단추 뒤의 남은 폭에 두고("…"로 줄임)
+ *   전체 글을 도구 설명으로. 흐름 배치에서는 줄 높이가 보여 주지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-frontend.md "편집 동작")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -694,8 +696,9 @@ final class ResultSetGrid extends JPanel {
      */
     @NotNull
     private JComponent createStatusStrip(@Nullable String readOnlyReason) {
-        JPanel strip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JPanel strip = new JPanel(new BorderLayout());
         strip.setBorder(BorderFactory.createEmptyBorder(1, 2, 1, 2));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Label.disabledForeground"); //$NON-NLS-1$
         if (editingApplies) {
             saveAction = createAction(EditorMessages.editor_common_save, UiKeys.command(KeyEvent.VK_S), () -> save(false));
@@ -706,22 +709,35 @@ final class ResultSetGrid extends JPanel {
             cancelChangesAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_cancel_tip);
         }
         if (editModel != null) {
-            strip.add(createStripButton(saveAction));
+            buttons.add(createStripButton(saveAction));
             // Only in manual commit mode, where Save leaves the changes in the open transaction
             saveCommitButton = createStripButton(saveCommitAction);
-            strip.add(saveCommitButton);
-            strip.add(createStripButton(cancelChangesAction));
+            buttons.add(saveCommitButton);
+            buttons.add(createStripButton(cancelChangesAction));
         } else {
             statusLabel.setText(NLS.bind(EditorMessages.editor_grid_read_only, CommonUtils.notEmpty(readOnlyReason)));
+            // The reason may be a database error (reading the table's keys failed)
+            statusLabel.setToolTipText(statusLabel.getText());
         }
-        strip.add(statusLabel);
         // No unique key: a virtual key makes the table editable (SWT ValidateUniqueKeyUsageDialog)
         Runnable defineKey = editModel == null && EditorMessages.editor_grid_reason_no_unique_key.equals(readOnlyReason)
             ? host.defineVirtualKey() : null;
         if (defineKey != null) {
+            // The reason is the short fixed text here: the button follows it
             Action defineKeyAction = createAction(GridNavMessages.gridnav_vkey_define, null, defineKey);
             defineKeyAction.putValue(Action.SHORT_DESCRIPTION, GridNavMessages.gridnav_vkey_define_tip);
-            strip.add(createStripButton(defineKeyAction));
+            buttons.add(statusLabel);
+            buttons.add(createStripButton(defineKeyAction));
+        } else {
+            // The status takes the room that is left and is cut with "…" there (the full text is its tool tip): a
+            // flow row would wrap a long error to a second line that its height does not show
+            if (buttons.getComponentCount() == 0) {
+                statusLabel.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
+            }
+            strip.add(statusLabel, BorderLayout.CENTER);
+        }
+        if (buttons.getComponentCount() > 0) {
+            strip.add(buttons, BorderLayout.WEST);
         }
         return strip;
     }
@@ -792,6 +808,8 @@ final class ResultSetGrid extends JPanel {
                 : NLS.bind(changes == 1 ? EditorMessages.editor_grid_editable_one : EditorMessages.editor_grid_editable_many, table, changes);
         }
         statusLabel.setText(text);
+        // An invalid value's message holds the typed text and the parser's error: it may be cut
+        statusLabel.setToolTipText(!saving && transientStatus != null ? transientStatus : null);
         host.editStateChanged();
     }
 

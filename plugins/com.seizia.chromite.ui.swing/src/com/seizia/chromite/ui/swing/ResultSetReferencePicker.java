@@ -73,6 +73,11 @@ import java.util.Objects;
  *     <li>고른 값은 키 열의 값이고, 열의 값 처리기가 셀 값으로 바꾼다({@link ResultSetValueDialogs.Picked}). 셀만 바뀌므로 OK가 기본 단추다.</li>
  *     <li>아래 줄 "더 읽기" 다음의 "설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
  *     고치고, 저장하면 목록을 다시 읽는다. 테이블은 관계를 푼 뒤에야 알므로 첫 읽기가 관계를 푼 뒤 켜진다.</li>
+ *     <li>값을 읽지 못하면 그 이유(DB 오류 전체, 원인마다 한 줄)를 목록 자리에 줄을 바꾸는 글로 보인다(관리 표의 "읽을 수 없음" 안내와 같은 방식,
+ *     {@link WrappingNote.MessageArea}). 기본 크기에서 아래 줄에 남는 폭은 두 단추와 확인·취소 사이의 몇 글자뿐이라 오류가 들어가지 않고,
+ *     목록은 그때 비어 있다. 글이 목록 자리보다 길면 목록의 스크롤 막대로 본다.</li>
+ *     <li>상태 글(값 수, 읽는 중)은 두 단추 오른쪽의 남은 폭을 쓰고, 넘치면 "…"로 줄이며 전체 글은 도구 설명이다. 흐름 배치(FlowLayout)는
+ *     긴 글을 줄 높이가 보여 주지 않는 둘째 줄로 넘기므로 쓰지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -80,6 +85,8 @@ import java.util.Objects;
  * - 2026-11-28 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML) (앱 변경 #189,
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-15 "설명 열" 단추(앱 변경 407, docs/chromite/swing-value-editors.md "설명 열")
+ * - 2026-12-15 읽지 못한 이유가 보이지 않던 것: 이유를 목록 자리에 줄을 바꾸는 글로, 상태 글은 남은 폭에서 "…"로 줄이고 도구 설명으로.
+ *   상태 줄(FlowLayout)에서는 긴 글이 보이지 않는 둘째 줄로 넘어가 빈 목록만 보였다(결함 413, 같은 문서 "설명 열")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -98,6 +105,11 @@ final class ResultSetReferencePicker extends JDialog {
     private final JTextField searchField = new JTextField(28);
     private final JLabel sourceLabel = new JLabel(" "); //$NON-NLS-1$
     private final JLabel statusLabel = new JLabel(" "); //$NON-NLS-1$
+    /**
+     * Why no values could be read, shown in the list's place.
+     */
+    private final JTextArea reasonArea = new WrappingNote.MessageArea(""); //$NON-NLS-1$
+    private final JScrollPane scroll = new JScrollPane(table);
     private final JButton moreButton = new JButton(ValueEditMessages.valueedit_ref_more);
     private final JButton descriptionButton = new JButton(DictionaryMessages.dict_command);
     private final JButton okButton = new JButton(CoreMessages.common_ok);
@@ -196,16 +208,27 @@ final class ResultSetReferencePicker extends JDialog {
         JPanel north = new JPanel(new BorderLayout(0, 6));
         north.add(sourceLabel, BorderLayout.NORTH);
         north.add(searchField, BorderLayout.CENTER);
-        JScrollPane scroll = new JScrollPane(table);
+        reasonArea.setEditable(false);
+        reasonArea.setLineWrap(true);
+        reasonArea.setWrapStyleWord(true);
+        reasonArea.setOpaque(false);
+        reasonArea.setFocusable(false);
+        reasonArea.setFont(UIManager.getFont("Label.font")); //$NON-NLS-1$
+        reasonArea.setBorder(BorderFactory.createEmptyBorder(16, 10, 16, 10));
+        reasonArea.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.error"); //$NON-NLS-1$
         scroll.setPreferredSize(new Dimension(480, 320));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(okButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout(8, 0));
-        JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        statusRow.add(moreButton);
-        statusRow.add(descriptionButton);
-        statusRow.add(statusLabel);
+        JPanel statusButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        statusButtons.add(moreButton);
+        statusButtons.add(descriptionButton);
+        // The status takes the room that is left and is cut with "…" there (the full text is its tool tip): a flow row
+        // would wrap a longer status to a second line that its height does not show
+        JPanel statusRow = new JPanel(new BorderLayout());
+        statusRow.add(statusButtons, BorderLayout.WEST);
+        statusRow.add(statusLabel, BorderLayout.CENTER);
         south.add(statusRow, BorderLayout.CENTER);
         south.add(buttons, BorderLayout.EAST);
         JPanel root = new JPanel(new BorderLayout(0, 8));
@@ -254,7 +277,7 @@ final class ResultSetReferencePicker extends JDialog {
         int loadGeneration = ++generation;
         String search = searchField.getText().strip();
         int offset = more ? pairs.size() : 0;
-        statusLabel.setText(ValueEditMessages.valueedit_ref_loading);
+        setStatus(ValueEditMessages.valueedit_ref_loading);
         moreButton.setEnabled(false);
         new AbstractJob("Read referenced values") { //$NON-NLS-1$
             @NotNull
@@ -296,12 +319,18 @@ final class ResultSetReferencePicker extends JDialog {
             sourceLabel.setText(source);
         }
         if (error != null || values == null) {
-            statusLabel.setText(error instanceof NoDictionaryException ? ValueEditMessages.valueedit_ref_no_dictionary
-                : NLS.bind(ValueEditMessages.valueedit_ref_error, error == null ? "" : ErrorText.describeLine(error))); //$NON-NLS-1$
-            statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.error"); //$NON-NLS-1$
+            // The list is empty, or would show values of another search: the reason takes its place
+            reasonArea.setText(error instanceof NoDictionaryException ? ValueEditMessages.valueedit_ref_no_dictionary
+                : NLS.bind(ValueEditMessages.valueedit_ref_error, error == null ? "" : ErrorText.describe(error))); //$NON-NLS-1$
+            reasonArea.setCaretPosition(0);
+            table.clearSelection();
+            scroll.setViewportView(reasonArea);
+            setStatus(" "); //$NON-NLS-1$
             return;
         }
-        statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        if (scroll.getViewport().getView() != table) {
+            scroll.setViewportView(table);
+        }
         if (!more) {
             pairs.clear();
         }
@@ -309,7 +338,7 @@ final class ResultSetReferencePicker extends JDialog {
         pairsModel.fireTableDataChanged();
         boolean hasMore = values.size() >= pageSize;
         moreButton.setEnabled(hasMore);
-        statusLabel.setText(NLS.bind(hasMore ? ValueEditMessages.valueedit_ref_count_more : ValueEditMessages.valueedit_ref_count, pairs.size()));
+        setStatus(NLS.bind(hasMore ? ValueEditMessages.valueedit_ref_count_more : ValueEditMessages.valueedit_ref_count, pairs.size()));
         if (!more && current != null) {
             for (int i = 0; i < pairs.size(); i++) {
                 if (isSameKey(current, pairs.get(i).getValue())) {
@@ -318,6 +347,14 @@ final class ResultSetReferencePicker extends JDialog {
                 }
             }
         }
+    }
+
+    /**
+     * The status may be cut where the row has little room left: its tool tip is the whole text.
+     */
+    private void setStatus(@NotNull String text) {
+        statusLabel.setText(text);
+        statusLabel.setToolTipText(text.isBlank() ? null : text);
     }
 
     /**
