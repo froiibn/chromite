@@ -115,6 +115,9 @@ import java.util.Set;
  * - 2026-12-15 Chromite: the dialect features say that a PL/SQL statement calls a routine by its name alone, so
  *   completion offers procedures and packages at a statement start inside a block
  *   (docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출").
+ * - 2026-12-16 Chromite: {@link #supportsTypeConstructor}: object and collection values in statements made from data are
+ *   constructor calls {@code SCHEMA.TYPE(…)}; they were the grid text ({@code [Seoul, 04524]}, {@code {'a','b'}}), which
+ *   Oracle can't run (defect 425, docs/chromite/swing-result-generate-sql.md "구조체 값").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -615,6 +618,11 @@ public class OracleSQLDialect extends JDBCSQLDialect
 
     @Override
     public boolean supportsMergeStatement() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsTypeConstructor() {
         return true;
     }
 

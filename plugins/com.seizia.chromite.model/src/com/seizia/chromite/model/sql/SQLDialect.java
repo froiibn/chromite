@@ -58,6 +58,9 @@ import java.util.List;
  * - 2026-12-12 Chromite: {@link #getExecutableCommentPrefixes}를 추가. 서버가 내용을 문장으로 실행하는 주석(MySQL·MariaDB 실행 주석)을 방언이
  *   알려, 읽기 전용 판단이 그 내용을 주석으로 건너뛰지 않게 한다. 기본은 없음(다른 데이터베이스는 그대로)
  *   (앱 변경 327, docs/chromite/swing-sql-exec-safety.md "MariaDB·MySQL 실행 주석과 SET STATEMENT")
+ * - 2026-12-16 Chromite: {@link #supportsTypeConstructor}를 추가. 데이터로 만든 문장이 사용자 정의 객체·컬렉션 값을 형식 생성자
+ *   {@code TYPE(…)}로 쓰는 데이터베이스(Oracle)를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다
+ *   (결함 425, docs/chromite/swing-result-generate-sql.md "구조체 값")
  */
 public interface SQLDialect {
 
@@ -644,6 +647,16 @@ public interface SQLDialect {
      * upsert is {@code INSERT … ON CONFLICT}, an insert replace method of the dialect).
      */
     default boolean supportsMergeStatement() {
+        return false;
+    }
+
+    /**
+     * Whether a value of a user-defined object or collection type is written as its type's constructor call,
+     * {@code TYPE(member, …)} with the members' SQL literals, in statements made from data (Generate SQL, SQL export,
+     * script of pending changes; {@link SQLUtils#convertValueToSQL}). Off by default: the value handler's native text is
+     * written then.
+     */
+    default boolean supportsTypeConstructor() {
         return false;
     }
 

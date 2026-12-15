@@ -59,8 +59,9 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
 | `model.sql` `SQLGeneratorUpdateFromData`, `SQLGeneratorSelectManyFromData` | 변경 | 고유 키가 꼭 필요하다고 알림. UPDATE의 SET에서 자동 생성 열(IDENTITY)을 뺌 |
 | `model.sql` `SQLGeneratorDeleteFromData` | 변경 | 키 없는 결과에서 나던 `UnsupportedOperationException` 고침 |
 | `model.sql` `plugin.xml`, `OSGI-INF/l10n/bundle*.properties`, `MANIFEST.MF` | 변경 | "DELETE by Unique Key" 레이블 번역 키, `generator.resultset` 패키지 내보내기 |
-| `model` `SQLDialect` | 변경 | `supportsMergeStatement`(기본 false) |
-| `ext.mssql` `SQLServerDialectMssql`, `ext.oracle` `OracleSQLDialect` | 변경 | MERGE 지원 알림 |
+| `model` `SQLDialect` | 변경 | `supportsMergeStatement`(기본 false), `supportsTypeConstructor`(기본 false) |
+| `ext.mssql` `SQLServerDialectMssql`, `ext.oracle` `OracleSQLDialect` | 변경 | MERGE 지원 알림. Oracle은 형식 생성자도 알림 |
+| `model` `SQLUtils` | 변경 | `convertValueToSQL`: 생성자가 있는 방언에서 객체·컬렉션 값을 `스키마.형식(…)`로(아래 "구조체 값") |
 | `ext.postgresql` `PostgreDialect` | 변경 | 정밀도 없는 numeric(정밀도 131089로 보고됨)에 새 열의 정밀도를 붙이지 않음 |
 
 확장점: 고른 행의 생성기는 `com.seizia.chromite.sqlGenerator`에 결과용(`SQLGeneratorResultSet`의 하위 클래스)으로 등록된 것을 순서대로 쓴다.
@@ -97,11 +98,41 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   정규화된 이름, 간결한 SQL, 자동 생성 열 빼기(INSERT), 사용자 날짜·시간 형식이다. 기본값은 생성기 기본값(정규화된 이름 켬, 나머지 끔)이라
   설정을 건드리지 않으면 전과 같다. 결과를 담을 CREATE TABLE은 생성기가 아니라 데이터 전송의 DDL이라 이 설정을 읽지 않는다.
 
+## 구조체 값 (2026-12-16, 결함 425)
+
+데이터로 만든 문장의 값은 모두 `SQLUtils.convertValueToSQL` 하나로 만든다. 이 변환을 쓰는 곳은 결과의 SQL 생성(INSERT, UPDATE, DELETE·SELECT의
+WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장할 변경의 스크립트(저장 미리 보기, 여러 행 INSERT의 바인딩 없는 문장)다.
+값 글자는 값 처리기의 NATIVE 글자인데, 일반 JDBC 구조체 처리기는 어떤 형식에서나 그리드 글자(`[Seoul, 04524]`)를, 배열 처리기는 `{'a','b'}`를 돌려준다.
+그래서 Oracle 객체·VARRAY 값이 그 글자 그대로 들어가 문장이 실행되지 않았다(`ORA-00936 missing expression`).
+
+- **Oracle은 형식 생성자로 쓴다.** 방언이 `SQLDialect.supportsTypeConstructor`를 켜면(지금은 Oracle만) 객체는 `스키마.형식(속성, …)`,
+  컬렉션은 `스키마.형식(원소, …)`가 된다. 속성·원소마다 같은 변환을 다시 하므로 문자열은 따옴표(`'St. John''s'`), 날짜는 방언의 리터럴
+  (`TIMESTAMP '…'`), NULL 속성은 `NULL`, 안의 객체는 다시 생성자다. 형식 이름은 카탈로그 형식의 정규화된 이름(`SYSTEM.CHR_T`)이다.
+  - 객체는 값이 가진 형식, 컬렉션은 열의 형식을 쓴다(컬렉션 값은 원소 형식만 안다). 테이블 속성이 없는 열(SQL 내보내기가 다시 읽은 결과)은
+    열 형식 이름으로 카탈로그에서 찾는다. 값을 읽을 때 같은 이름으로 이미 찾았으므로 캐시에 있다.
+  - NULL 객체는 `NULL`이고, 읽어 온 값의 속성이 모두 NULL이면 `형식(NULL, NULL)`이다(둘은 다른 값, [swing-value-editors.md](swing-value-editors.md)
+    "NULL 구조체는 NULL이다"). 빈 VARRAY는 `형식()`이다.
+- **그리드 글자는 바꾸지 않았다.** 처리기의 NATIVE 글자를 생성자로 바꾸면 고칠 곳이 한 곳이지만, 컬렉션의 그리드 글자가 원소의 NATIVE 글자로
+  만들어지므로(`JDBCCollection.makeArrayString`) 객체 컬렉션의 화면 글자가 바뀐다. 그래서 변환에 따로 두었다.
+- **방언이 켠다.** 일반 JDBC 구조체를 쓰는 다른 DB(ClickHouse, DuckDB 등)는 생성자 문법이 다르거나 없어서 확인하지 않고 켜지 않았다.
+- **생성자로 쓸 수 없는 값은 주석이 된다.** 카탈로그가 이름을 모르는 형식의 값(형식을 찾지 못하고 읽은 구조체)은 `/* 형식 value without SQL form:
+  표시 글자 */`가 된다. 정의를 만들 수 없는 객체의 DDL(`-- … not available`)처럼, 값처럼 보이는 글자를 쓰지 않고 그 자리에서 문장이 실패하게 했다.
+- **PostgreSQL은 그대로다.** 복합 형식은 따옴표 친 복합 리터럴(`'(Seoul,04524,…)'`, 안의 복합은 `"(37.5,127.0)"`), 배열은 `'{a,"b c"}'`로 이미
+  쓰고, INSERT·UPDATE·WHERE에서 서버가 열 형식으로 바꿔 읽는다. `ROW(…)::형식`은 형식 이름과 안의 형식마다 캐스트가 필요해 더 얻는 것이 없다.
+
+확인(Oracle 26ai Free, PostgreSQL 17, 시험 형식·테이블 `chr_425*`는 끝난 뒤 지움):
+
+- Oracle: 객체(날짜·소수 속성), NULL 객체, 속성이 모두 NULL인 객체, 작은따옴표 문자열, 안의 객체(NULL 속성 포함), VARRAY(NULL·따옴표 원소, 빈 배열)의
+  INSERT·UPDATE를 수동 커밋 창에서 실행하고 명시적으로 커밋한 뒤 두 번째 연결에서 원본 표와 비교해 같았다(`IS NULL` 판단 포함).
+  SQL 내보내기 파일도 실행해 같았다. 저장 미리 보기 스크립트(복제한 행의 INSERT)에도 생성자가 나오고 실행된다. 그리드 글자는 고치기 전과 같다.
+- PostgreSQL: 만든 문장·내보내기 글자가 고치기 전과 한 글자도 다르지 않다.
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
   `SQLGeneratorDeleteFromData`(키 없는 결과의 예외), `SQLGeneratorUpdateFromData`(자동 생성 열을 SET에서 뺌), `PostgreDialect.getColumnTypeModifiers`(정밀도 없는 numeric), "DELETE by Unique Key" 레이블 번역.
 - `model.sql`이 `generator.resultset` 패키지를 내보낸다(SWT는 확장점으로만 만들었음).
+- `SQLDialect.supportsTypeConstructor`(Oracle 켬)와 `SQLUtils.convertValueToSQL`의 형식 생성자: upstream은 Oracle 객체·VARRAY 값을 그리드 글자로 썼다.
 - SWT와 다른 동작: 결과는 대화상자(복사·쿼리 창에서 열기)이고 생성 옵션은 Options의 설정이다. 키가 필요한 문장은 키가 없으면 꺼진다. MERGE·중복 키 INSERT·결과 DDL의
   스키마와 이름 정하기는 Chromite가 더한 것이다.
 
@@ -142,6 +173,12 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   Options &gt; Editor &gt; Generate SQL의 자동 생성 열 빼기를 켠다.
 - PostgreSQL 15 이상의 MERGE, DB2·H2·Firebird 등 MERGE가 있는 다른 방언의 `supportsMergeStatement`(확인할 서버가 없어 켜지 않음).
 - CREATE TABLE의 기본 키(결과의 고유 키로 만들기), 같은 이름의 열이 둘인 결과(조인의 `id`, `id`)는 열 이름이 겹친 문장이 된다.
+- 구조체 값(결함 425):
+  - Oracle 객체끼리의 같음 비교는 형식에 MAP·ORDER 메서드가 있어야 한다(`ORA-22950`). 키 없는 테이블의 DELETE·SELECT … =처럼 객체 열이 WHERE에 들어가는
+    문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
+  - "다른 형식으로 복사 › SQL INSERT"는 이 변환을 거치지 않고, 결과 표가 숫자·참거짓·날짜 밖의 값 객체를 남기지 않아 구조체를 표시 글자의 문자열로 쓴다
+    (Oracle `ORA-00932`).
+  - PostgreSQL 복합 형식의 numeric 속성은 값 파서가 실수로 읽어 `127`이 `127.0`으로 돌아간다(그리드에도 그렇게 보임). 리터럴 문법이 아니라 읽기의 문제다.
 
 ## 변경 이력
 
@@ -153,3 +190,5 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   나오지 않음. Altibase 7.3·ShardSphere 5.1.9의 큐에서 확인, 테이블(두 서버, SQL Server, PostgreSQL, MariaDB, Oracle)의 메뉴는 전과 같음.
 - 2026-12-15 생성 옵션(정규화된 이름, 간결한 SQL, 자동 생성 열 빼기, 사용자 날짜·시간 형식)을 Options &gt; Editor &gt; Generate SQL에서 읽음
   (`SqlGeneratorOptions`, 앱 변경 412, P09, SWT 대조 B-S41, `chromite/port-editor-small-tools`, [swing-options.md](swing-options.md) "SQL 생성").
+- 2026-12-16 Oracle 객체·VARRAY 값을 형식 생성자 `스키마.형식(…)`로 씀(`SQLDialect.supportsTypeConstructor`, `SQLUtils.convertValueToSQL`, 결함 425,
+  `chromite/generate-sql-structure-values`): SQL 생성, SQL 내보내기, 저장 미리 보기 스크립트가 그리드 글자 대신 실행되는 값을 씀. 이름 없는 형식의 값은 주석.
