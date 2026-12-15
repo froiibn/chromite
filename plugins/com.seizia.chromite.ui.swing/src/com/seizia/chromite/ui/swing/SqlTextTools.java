@@ -67,6 +67,8 @@ import java.util.function.UnaryOperator;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-11-28 {@link HtmlSelection}을 결과 표의 복사도 쓰도록 패키지에 열고, 글자 형식은 받은 글자를 줌(HTML 복사는 전처럼 HTML 원문을 넘김)
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-15 {@link HtmlSelection}을 HTML 형식 내보내기의 클립보드 복사({@link SwingPlatformUI#copyTextToClipboard})도 씀
+ *   (앱 변경 406, docs/chromite/swing-data-transfer.md "클립보드로 내보낸 HTML")
  */
 final class SqlTextTools {
 
@@ -471,7 +473,8 @@ final class SqlTextTools {
 
     /**
      * Clipboard contents with an HTML flavor and a plain text flavor: Copy as HTML (pasted with colors into mail or
-     * documents) and the copy of result cells ({@link ResultSetCopyFormats}, an HTML table that Excel reads).
+     * documents), the copy of result cells ({@link ResultSetCopyFormats}, an HTML table that Excel reads) and the HTML export
+     * to the clipboard ({@link SwingPlatformUI#copyTextToClipboard}).
      */
     static final class HtmlSelection implements Transferable {
         private static final DataFlavor HTML_FLAVOR = createHtmlFlavor();

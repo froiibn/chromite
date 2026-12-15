@@ -865,6 +865,23 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
     was turned on"으로 실패.
   - 한국어 화면: "완료되면 명령 실행", "명령", "작업 폴더", 요약 "완료되면 실행(먼저 물음)".
 
+## 클립보드로 내보낸 HTML (2026-12-15, 앱 변경 406)
+
+- **목적:** 출력 단계의 "클립보드로 복사"로 HTML 형식을 내보내면 스프레드시트·메일·문서에 표로 붙여 넣을 수 있게 한다. SWT `DesktopUI.copyTextToClipboard`는
+  HTML 처리기(`plugin.xml`의 `html="true"`, 지금은 HTML 하나)의 출력을 `TextTransfer`와 `HTMLTransfer`에 같은 글로 넣었다. Swing은 일반 텍스트만 넣어
+  붙여 넣으면 HTML 원문이 보였다.
+- **구조:** 모델(`StreamTransferConsumer`)은 그대로 `copyTextToClipboard(글, isHTML)`을 부른다. `SwingPlatformUI.createClipboardContents`가 HTML이면
+  `SqlTextTools.HtmlSelection`(결과 셀 복사와 "HTML로 복사"가 쓰는 것)에 같은 글을 두 형식으로 넣는다: `text/html`(표로 붙음)과 일반 텍스트(편집기에는
+  전처럼 HTML 원문). HTML이 아닌 형식(CSV, JSON 등)은 전처럼 일반 텍스트 하나다.
+- **일반 텍스트는 바꾸지 않음:** 일반 텍스트 형식은 전의 `StringSelection`과 같은 글(바이트까지 같음)이다. SWT도 두 형식에 같은 글을 넣었다.
+- **확인 (이 브랜치 빌드, 앱 안 테스트 에이전트, 시스템 클립보드는 쓰지 않음):** SQLite에서 `select '<a&b>' as c1, 'x' || char(9) || 'y' as c2, 'l1' || char(10) || 'l2' as c3, NULL as c4`
+  결과를 Export Data로 HTML, 클립보드로 복사(Finish). 모델이 넘긴 글(849자)을 플랫폼 UI 호출에서 가로채 같은 코드로 만든 내용을 별도 `Clipboard` 개체에 넣고 읽음.
+  - 형식: `text/html; class=java.lang.String`, `application/x-java-serialized-object; class=java.lang.String`(일반 텍스트). 둘 다 넘긴 글과 같음, 일반 텍스트는
+    같은 글의 `StringSelection`과 같음(UTF-8 849바이트).
+  - 표: 머리글 `c1 c2 c3 c4`, 셀 `&lt;a&amp;b&gt;`, `x`(탭)`y`(탭은 그대로), `l1<br>l2`, NULL은 `&nbsp;`(HTML 내보내기의 출력, 이 변경에서 바꾸지 않음).
+  - CSV 같은 일반 텍스트 복사(`htmlFormat=false`): 형식은 전처럼 일반 텍스트뿐.
+  - 확인하지 못함: 실제 다른 프로그램(Excel, Outlook)에 붙여 넣기, Windows의 `CF_HTML` 변환 결과. 시스템 클립보드를 쓰지 않는 규칙 때문이다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템, 동시 추출 수는 이 화면에 없다. 실행 명령 이벤트 처리기는
@@ -1138,3 +1155,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
   [transactions.md](transactions.md) "데이터 전송 대상 DDL의 트랜잭션".
 - 2026-12-15 앱 변경 #371(`chromite/port-export-command`, SWT 대조 C-38): 내보내기 출력 단계의 끝나면 명령 실행(명령, 작업 폴더), 저장된 작업의 명령을
   칸에 넣음, 출력 단계 스크롤. 예약 동의 지문과 확인 문구에 작업 폴더. 위 "끝나면 명령 실행".
+- 2026-12-15 앱 변경 406(`chromite/port-platform-leftovers`, SWT 이식 P18): HTML 형식을 클립보드로 내보내면 HTML과 일반 텍스트 두 형식(일반 텍스트는 전과 같음). 위 "클립보드로 내보낸 HTML".
