@@ -45,6 +45,7 @@ import com.seizia.chromite.model.net.DBWNetworkProfile;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
+import com.seizia.chromite.registry.DataSourceNavigatorSettings;
 import com.seizia.chromite.registry.DataSourceProviderRegistry;
 import com.seizia.chromite.runtime.properties.PropertySourceCustom;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -86,7 +87,7 @@ import java.util.function.Supplier;
  *     <li>드라이버별 주 칸({@link ConnectionDriverFields}: SQL Server Encrypt·Trust server certificate, Oracle Basic/TNS·SID/Service,
  *     BigQuery·Snowflake·SAP HANA·Firebird Embedded·Mimer SQL의 칸)은
  *     범용 칸 사이의 정해진 자리에 넣는다. 그 칸이 맡는 공급자 속성은 Provider Properties 표에서 뺀다(한 값을 두 곳에서 고치지 않게).</li>
- *     <li>Options 탭: Connection Properties(설명, 연결 종류, 자동 커밋, 트랜잭션 격리 수준, 쿼리 창 세션(연결의 설정 저장소, {@link QueryWindowContext}), 기본 DB·스키마, 읽기 전용, 연결별 제한({@link ConnectionRestrictionsDialog}), 연결 색, 연결 직후 SQL, keep-alive, 유휴 연결 닫기,
+ *     <li>Options 탭: Connection Properties(설명, 연결 종류, 자동 커밋, 트랜잭션 격리 수준, 쿼리 창 세션(연결의 설정 저장소, {@link QueryWindowContext}), 기본 DB·스키마, 읽기 전용, 연결별 제한({@link ConnectionRestrictionsDialog}), 개체 탐색기 보기(모델의 미리 정한 보기와 사용자 지정 스위치), 연결 색, 연결 직후 SQL, keep-alive, 유휴 연결 닫기,
  *     유휴 트랜잭션 알림·자동 롤백, 네이티브 도구 드라이버면 로컬 클라이언트. SWT
  *     {@code ConnectionPageGeneral}·{@code ConnectionPageInitialization}과 같은 값), 네트워크 핸들러 탭(SSH, Proxy, SSL: {@link ConnectionNetworkPage},
  *     쓰는 핸들러의 탭에는 확인 표시), Shell Commands(연결 이벤트 명령, {@link ConnectionShellCommandsPage}), Settings(Tools &gt; Options 페이지의 연결별 값, {@link ConnectionSettingsOverrides}), Driver Properties,
@@ -158,6 +159,9 @@ import java.util.function.Supplier;
  *   "PostgreSQL과 H2 (#365)")
  * - 2026-12-15 {@link #focusDriverProperty}: 쿼리 창의 SQLite 확장 오류 링크가 Driver Properties 탭의 {@code enable_load_extension} 줄로 안내
  *   (앱 변경 376, docs/chromite/connection-lifecycle.md "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-15 Connection Properties에 개체 탐색기 보기(SWT {@code ConnectionPageGeneral}의 Connection view와 Customize…). 트리가 읽는
+ *   스위치만 보이고, 아무도 읽지 않는 hide schemas·hide virtual model은 두지 않음(앱 변경 399, docs/chromite/swing-conn-advanced.md
+ *   "개체 탐색기 보기")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -224,6 +228,10 @@ final class ConnectionSettingsPanel extends JPanel {
     private final JButton restrictionsButton = new JButton();
     // The connection's own restrictions; empty: the connection type's restrictions apply
     private List<DBPDataSourcePermission> restrictions = new ArrayList<>();
+    // How Object Explorer shows the connection's objects: a preset, or "Custom" for other switches
+    private final JComboBox<DataSourceNavigatorSettings.Preset> explorerViewCombo = new JComboBox<>();
+    private final JButton explorerCustomizeButton = new JButton(ConnectionMessages.settings_explorer_customize);
+    private DataSourceNavigatorSettings navigatorSettings = new DataSourceNavigatorSettings();
     private final JSpinner keepAliveSpinner = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
     private final JCheckBox closeIdleCheck = new JCheckBox(ConnectionMessages.settings_close_idle);
     private final JSpinner closeIdleSpinner = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
@@ -986,6 +994,7 @@ final class ConnectionSettingsPanel extends JPanel {
             }
         });
         form.addRow(ConnectionMessages.settings_restrictions, leftAligned(restrictionsButton));
+        form.addRow(ConnectionMessages.settings_explorer_view, createExplorerViewRow());
         JPanel colorPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         colorPanel.add(customColorCheck);
         colorPanel.add(Box.createHorizontalStrut(6));
@@ -1158,6 +1167,9 @@ final class ConnectionSettingsPanel extends JPanel {
         readOnlyCheck.setSelected(dataSource.isConnectionReadOnly());
         restrictions = new ArrayList<>(dataSource.getModifyPermission());
         updateRestrictionsButton();
+        // ConnectionPageGeneral: the connection's saved settings, not the ones a user profile may lay over them
+        navigatorSettings = new DataSourceNavigatorSettings(dataSource.getOriginalNavigatorSettings());
+        updateExplorerViewCombo();
         keepAliveSpinner.setValue(Math.max(0, configuration.getKeepAliveInterval()));
         // On only when it acts: the connection's own period, or its type's when the type closes idle connections
         // (DataSourceMonitorJob.getDisconnectTimeoutSeconds); the flag alone defaults to true for every connection
@@ -1335,13 +1347,120 @@ final class ConnectionSettingsPanel extends JPanel {
         restrictionsButton.setToolTipText(tip.append("</html>").toString()); //$NON-NLS-1$
     }
 
+    /**
+     * Object Explorer view (SWT {@code ConnectionPageGeneral} "Connection view"): the model's presets and Customize…, which
+     * edits the switches. Choosing "Custom" in the list opens Customize… as well.
+     */
+    @NotNull
+    private JComponent createExplorerViewRow() {
+        for (DataSourceNavigatorSettings.Preset preset : DataSourceNavigatorSettings.PRESETS.values()) {
+            explorerViewCombo.addItem(preset);
+        }
+        explorerViewCombo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof DataSourceNavigatorSettings.Preset preset) {
+                    setText(preset.getName());
+                    setToolTipText(preset.getDescription());
+                }
+                return this;
+            }
+        });
+        explorerViewCombo.setToolTipText(ConnectionMessages.settings_explorer_view_tip);
+        explorerViewCombo.addActionListener(e -> {
+            if (loading || !(explorerViewCombo.getSelectedItem() instanceof DataSourceNavigatorSettings.Preset preset)) {
+                return;
+            }
+            if (preset == DataSourceNavigatorSettings.PRESET_CUSTOM) {
+                customizeExplorerView();
+            } else {
+                navigatorSettings.copyFrom(preset.getSettings());
+            }
+        });
+        explorerCustomizeButton.setToolTipText(ConnectionMessages.settings_explorer_customize_tip);
+        explorerCustomizeButton.addActionListener(e -> customizeExplorerView());
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        row.add(explorerViewCombo);
+        row.add(Box.createHorizontalStrut(6));
+        row.add(explorerCustomizeButton);
+        return row;
+    }
+
+    /**
+     * Selects the preset whose switches are the connection's, else "Custom" (SWT {@code updateNavigatorSettingsPreset}).
+     */
+    private void updateExplorerViewCombo() {
+        DataSourceNavigatorSettings.Preset selected = DataSourceNavigatorSettings.PRESET_CUSTOM;
+        for (DataSourceNavigatorSettings.Preset preset : DataSourceNavigatorSettings.PRESETS.values()) {
+            if (preset != DataSourceNavigatorSettings.PRESET_CUSTOM && preset.getSettings().equals(navigatorSettings)) {
+                selected = preset;
+                break;
+            }
+        }
+        boolean wasLoading = loading;
+        loading = true;
+        try {
+            explorerViewCombo.setSelectedItem(selected);
+        } finally {
+            loading = wasLoading;
+        }
+    }
+
+    /**
+     * The switches the tree applies (SWT {@code EditConnectionNavigatorSettingsDialog}). "Show all tables in a single list" is
+     * offered only when the database's tree supports it, and it excludes "Hide folders" as in SWT. The model's
+     * "hide schemas" and "hide virtual model" are not offered: nothing in the product reads them.
+     */
+    private void customizeExplorerView() {
+        JCheckBox systemCheck = new JCheckBox(ConnectionMessages.settings_explorer_system, navigatorSettings.isShowSystemObjects());
+        systemCheck.setToolTipText(ConnectionMessages.settings_explorer_system_tip);
+        JCheckBox utilityCheck = new JCheckBox(ConnectionMessages.settings_explorer_utility, navigatorSettings.isShowUtilityObjects());
+        utilityCheck.setToolTipText(ConnectionMessages.settings_explorer_utility_tip);
+        JCheckBox entitiesCheck = new JCheckBox(ConnectionMessages.settings_explorer_only_entities, navigatorSettings.isShowOnlyEntities());
+        entitiesCheck.setToolTipText(ConnectionMessages.settings_explorer_only_entities_tip);
+        JCheckBox foldersCheck = new JCheckBox(ConnectionMessages.settings_explorer_hide_folders, navigatorSettings.isHideFolders());
+        foldersCheck.setToolTipText(ConnectionMessages.settings_explorer_hide_folders_tip);
+        boolean mergeSupported = driver.getProviderDescriptor().getTreeDescriptor() != null
+            && driver.getProviderDescriptor().getTreeDescriptor().supportsEntityMerge();
+        JCheckBox mergeCheck = new JCheckBox(ConnectionMessages.settings_explorer_merge, mergeSupported && navigatorSettings.isMergeEntities());
+        mergeCheck.setToolTipText(ConnectionMessages.settings_explorer_merge_tip);
+        Runnable exclusive = () -> {
+            mergeCheck.setEnabled(!foldersCheck.isSelected());
+            foldersCheck.setEnabled(!mergeCheck.isSelected());
+        };
+        mergeCheck.addActionListener(e -> exclusive.run());
+        foldersCheck.addActionListener(e -> exclusive.run());
+        exclusive.run();
+
+        JPanel panel = new JPanel(new GridLayout(0, 1, 0, 4));
+        panel.add(systemCheck);
+        panel.add(utilityCheck);
+        panel.add(entitiesCheck);
+        panel.add(foldersCheck);
+        if (mergeSupported) {
+            panel.add(mergeCheck);
+        }
+        if (JOptionPane.showConfirmDialog(this, panel, ConnectionMessages.settings_explorer_view, JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            navigatorSettings.setShowSystemObjects(systemCheck.isSelected());
+            navigatorSettings.setShowUtilityObjects(utilityCheck.isSelected());
+            navigatorSettings.setShowOnlyEntities(entitiesCheck.isSelected());
+            navigatorSettings.setHideFolders(foldersCheck.isSelected());
+            if (mergeSupported) {
+                navigatorSettings.setMergeEntities(mergeCheck.isSelected());
+            }
+        }
+        updateExplorerViewCombo();
+    }
+
     private void updateBootstrapButton() {
         bootstrapButton.setText(bootstrapQueries.isEmpty() ? ConnectionMessages.common_edit
             : NLS.bind(ConnectionMessages.settings_bootstrap_edit_count, bootstrapQueries.size()));
     }
 
     /**
-     * Same values as ConnectionPageGeneral.saveSettings (description, type, read-only, restrictions) and ConnectionPageInitialization.saveSettings
+     * Same values as ConnectionPageGeneral.saveSettings (description, type, read-only, restrictions, Object Explorer view) and ConnectionPageInitialization.saveSettings
      * (auto-commit, isolation level, default catalog and schema, keep-alive, idle connections), and Chromite's idle
      * transaction settings.
      * Empty names are saved as "not set".
@@ -1382,6 +1501,7 @@ final class ConnectionSettingsPanel extends JPanel {
         target.setConnectionReadOnly(readOnlyCheck.isSelected());
         // ConnectionPageGeneral.saveSettings: empty restrictions are "the connection type's"
         target.setModifyPermissions(restrictions);
+        target.setNavigatorSettings(navigatorSettings);
         configuration.setKeepAliveInterval((Integer) keepAliveSpinner.getValue());
         int closeIdlePeriod = (Integer) closeIdleSpinner.getValue();
         DBPConnectionType idleType = configuration.getConnectionType();

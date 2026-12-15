@@ -17,7 +17,10 @@
 package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.ui.swing.internal.ConnectionMessages;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DriverManagerMessages;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -25,14 +28,20 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceFolder;
+import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.connection.DBPNativeClientLocation;
+import com.seizia.chromite.model.navigator.DBNDatabaseNode;
+import com.seizia.chromite.model.navigator.DBNEvent;
+import com.seizia.chromite.model.runtime.AbstractJob;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.registry.DataSourceDescriptor;
 import com.seizia.chromite.registry.driver.DriverDescriptor;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.ConnectionTestJob;
 import com.seizia.chromite.utils.DataSourceUtils;
@@ -84,8 +93,12 @@ import java.util.StringTokenizer;
  *     호스트 → 서버 → 드라이버 이름)으로 만들고, 다른 연결과 겹치면 {@code DataSourceUtils.generateUniqueDataSourceName}으로 번호를 붙인다.
  *     사용자가 바꾼 이름 규칙 설정({@code navigator.settings.default.connectionPattern})은 아직 읽지 않는다.</li>
  *     <li>기록: Connect·Save가 끝나면 서버 이름과 드라이버를 {@link ConnectionHistory}에 넣는다(Server name 목록, Database type 콤보의 최근 항목).</li>
+ *     <li>URL에서(새 연결만, SWT {@code new.connection.from.url}): 붙여 넣은 JDBC URL에 맞는 드라이버를 고르면({@link ConnectionUrlDialog})
+ *     그 드라이버의 새 연결에 URL의 주소·사용자·비밀번호를 넣고 양식을 다시 만든다({@link #fillFromUrl}).</li>
+ *     <li>개체 탐색기 보기(Connection Properties 탭): 바뀌어도 다시 연결을 묻지 않는다. 연결되어 있으면 F5처럼 연결의 트리를 다시 읽는다
+ *     ({@link #refreshExplorer}). 메타데이터를 다시 읽지 못하는 데이터 소스(모델의 새로 고침이 다시 연결함)만 다시 연결을 묻는다.</li>
  * </ul>
- * 연결 폴더, 탐색기 설정, 필터는 SWT의 다른 페이지 몫이라 여기서 바꾸지 않는다(편집할 때는 원래 값이 그대로 남는다).
+ * 연결 폴더와 필터는 SWT의 다른 페이지 몫이라 여기서 바꾸지 않는다(편집할 때는 원래 값이 그대로 남는다).
  * 연결 직후 SQL과 네트워크 핸들러(SSH, Proxy, SSL)는 설정 화면의 Options 탭이 고친다.
  *
  * 변경 이력:
@@ -122,6 +135,8 @@ import java.util.StringTokenizer;
  *   그 파일의 연결을 저장(앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
  * - 2026-12-15 있는 연결의 드라이버 바꾸기(앱 변경 390, {@link #changeDriver}): 편집의 Database type 콤보를 같은 공급자의 드라이버로 켬,
  *   연결되어 있으면 끄고 Save도 거절 (docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
+ * - 2026-12-15 새 연결의 "URL에서"({@link #fillFromUrl}), 개체 탐색기 보기를 바꾸면 다시 연결 대신 트리를 다시 읽음({@link #refreshExplorer})
+ *   (앱 변경 399, docs/chromite/swing-frontend.md "JDBC URL로 새 연결", docs/chromite/swing-conn-advanced.md "개체 탐색기 보기")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -191,7 +206,17 @@ final class ConnectionDialog extends JDialog {
         editDriverButton.setToolTipText(DriverManagerMessages.driveredit_button_edit_driver_tip);
         editDriverButton.addActionListener(e -> editDriver());
         driverRow.add(databaseTypeCombo, BorderLayout.CENTER);
-        driverRow.add(editDriverButton, BorderLayout.EAST);
+        if (original == null) {
+            JButton fromUrlButton = new JButton(ConnectionMessages.dialog_from_url);
+            fromUrlButton.setToolTipText(ConnectionMessages.dialog_from_url_tip);
+            fromUrlButton.addActionListener(e -> fillFromUrl());
+            JPanel driverButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+            driverButtons.add(fromUrlButton);
+            driverButtons.add(editDriverButton);
+            driverRow.add(driverButtons, BorderLayout.EAST);
+        } else {
+            driverRow.add(editDriverButton, BorderLayout.EAST);
+        }
 
         connectButton = new JButton(original == null ? ConnectionMessages.dialog_button_connect : ConnectionMessages.dialog_button_save);
         testButton.addActionListener(e -> testConnection());
@@ -345,6 +370,35 @@ final class ConnectionDialog extends JDialog {
         working.setName(settingsPanel.getConnectionName());
         working.setDriver(descriptor);
         createSettingsPanel(false);
+        fitToContent();
+    }
+
+    /**
+     * From URL (new connection only): the user pastes a JDBC URL and picks one of the drivers whose URL template reads it
+     * ({@link ConnectionUrlDialog}); the form is built again for that driver from a new connection holding what the URL
+     * gave (host, port, server, database or file, user, password). What the URL does not give takes the driver's defaults
+     * as for any new connection. A password goes only into the Password field; Remember password decides whether it is saved.
+     */
+    private void fillFromUrl() {
+        ConnectionUrlDialog.Result result = ConnectionUrlDialog.open(this);
+        if (result == null || original != null) {
+            return;
+        }
+        DBPDriver driver = result.driver();
+        DBPConnectionConfiguration fromUrl = result.configuration();
+        databaseTypeCombo.selectDriver(driver);
+        if (working != null) {
+            working.dispose();
+        }
+        working = createNewDataSource(registry, driver, folder);
+        DBPConnectionConfiguration configuration = working.getConnectionConfiguration();
+        configuration.setHostName(fromUrl.getHostName());
+        configuration.setHostPort(fromUrl.getHostPort());
+        configuration.setServerName(fromUrl.getServerName());
+        configuration.setDatabaseName(fromUrl.getDatabaseName());
+        configuration.setUserName(fromUrl.getUserName());
+        configuration.setUserPassword(fromUrl.getUserPassword());
+        createSettingsPanel(true);
         fitToContent();
     }
 
@@ -578,6 +632,7 @@ final class ConnectionDialog extends JDialog {
         boolean autoCommitChanged;
         boolean otherChanged;
         boolean lockedChange;
+        boolean navigatorChanged;
         try {
             settingsPanel.saveSettings(after, false);
             applyName(after);
@@ -603,6 +658,9 @@ final class ConnectionDialog extends JDialog {
             after.setModifyPermissions(before.getModifyPermission());
             // Nor the color: the explorer, the servers list and the status lines read it when they paint (registry event)
             after.getConnectionConfiguration().setConnectionColor(before.getConnectionConfiguration().getConnectionColor());
+            // Nor the Object Explorer view: the navigator reads it when it reads the tree, so the tree is read again instead
+            navigatorChanged = !before.getOriginalNavigatorSettings().equals(after.getOriginalNavigatorSettings());
+            after.setNavigatorSettings(before.getOriginalNavigatorSettings());
             otherChanged = !equalSettings(before, after);
         } finally {
             before.dispose();
@@ -629,9 +687,15 @@ final class ConnectionDialog extends JDialog {
             return;
         }
         Runnable askReconnect = () -> {
-            if (otherChanged && original.isConnected() && DBWorkbench.getPlatformUI().confirmAction(ConnectionMessages.dialog_changed_title,
+            // A data source that cannot read its metadata again is reconnected by the model's refresh: then it is asked
+            boolean refreshable = original.getDataSource() instanceof DBPRefreshableObject;
+            if ((otherChanged || navigatorChanged && !refreshable) && original.isConnected()
+                && DBWorkbench.getPlatformUI().confirmAction(ConnectionMessages.dialog_changed_title,
                 NLS.bind(ConnectionMessages.dialog_changed_reconnect, original.getName()))) {
+                // The reconnect reads the tree again with the new view
                 ConnectionCommands.reconnect(original);
+            } else if (navigatorChanged && refreshable && original.isConnected()) {
+                refreshExplorer(original);
             }
         };
         if (autoCommitChanged) {
@@ -679,6 +743,33 @@ final class ConnectionDialog extends JDialog {
      */
     private static boolean isConnectedOrConnecting(@NotNull DataSourceDescriptor dataSource) {
         return dataSource.isConnected() || dataSource.isConnecting();
+    }
+
+    /**
+     * Reads a connected connection's tree again after its Object Explorer view changed, as Refresh (F5) on the connection
+     * does ({@code DBNDataSource#refreshNode}): the navigator applies the view when it reads children, and the model's
+     * caches that leave out system and utility objects are read again. The data source reads its metadata again
+     * ({@link DBPRefreshableObject}); its sessions stay open. Object Explorer shows the result through the navigator's event.
+     */
+    private static void refreshExplorer(@NotNull DataSourceDescriptor dataSource) {
+        DBNDatabaseNode node = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(dataSource);
+        if (node == null) {
+            return;
+        }
+        new AbstractJob("Refresh " + dataSource.getName()) { //$NON-NLS-1$
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                try {
+                    node.refreshNode(monitor, DBNEvent.FORCE_REFRESH);
+                } catch (DBInterruptedException e) {
+                    // Canceled
+                } catch (DBException e) {
+                    DBWorkbench.getPlatformUI().showError(CoreMessages.explorer_refresh, null, e);
+                }
+                return Status.OK_STATUS;
+            }
+        }.schedule();
     }
 
     /**

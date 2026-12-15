@@ -389,6 +389,32 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
   읽기 전용 연결에서는 데이터나 개체를 바꾸는 시작 쿼리를 보내지 않는다: Ignore SQL errors가 꺼져 있으면 연결이 읽기 전용 거절 글과 그 쿼리로 실패하고, 켜져 있으면
   그 쿼리만 빼고 연결마다 한 번 알린다(2026-12-06, 앱 변경 284, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "시작 쿼리의 읽기 전용 거절").
 
+### 개체 탐색기 보기 (2026-12-15, 앱 변경 399, SWT 감사 B-C2)
+
+연결마다 Object Explorer에 무엇을 보일지 정한다. SWT `ConnectionPageGeneral`의 "Connection view" 콤보와 Customize(`EditConnectionNavigatorSettingsDialog`)를 옮겼다.
+
+- 위치: Connection Properties 탭, 제한 줄 아래 "Object Explorer" / "개체 탐색기" 줄(`ConnectionSettingsPanel.createExplorerViewRow`).
+  콤보는 모델의 미리 정한 보기(`DataSourceNavigatorSettings.PRESETS`: Simple / Advanced / Custom, 한국어 간단히 / 고급 / 사용자 지정)이고 옆에 Customize… / 사용자 지정 단추.
+  콤보에서 Custom을 고르거나 단추를 누르면 확인란 창이 열리고, 값이 미리 정한 보기와 같으면 콤보가 그 이름을 보인다.
+- 값: 연결의 `DataSourceDescriptor.navigatorSettings`(설정 파일의 연결 항목, SWT와 같은 키). 새 연결은 모델 기본값(전역 기본 보기)으로 시작한다.
+- 확인란은 Swing 트리가 실제로 따르는 것만 둔다. Swing Object Explorer는 모델 노드의 자식(`DBNNode.getChildren`)을 그대로 그리므로 모델이 읽는 설정은 모두 효과가 있다.
+
+  | 설정 | 읽는 곳(근거) | 화면 |
+  |---|---|---|
+  | 시스템 개체 보이기 (`showSystemObjects`) | `DBNDatabaseNode`(455행), `DBNModel`(466행), `GenericMetaModel`(653행), CUBRID 사용자 | 둠 |
+  | 유틸리티 개체 보이기 (`showUtilityObjects`) | `PostgreDatabase`(1451행), `GenericMetaModel`(657행), Greenplum·GaussDB·Kingbase·Materialize·Redshift 스키마 목록 | 둠 |
+  | 테이블과 뷰만 (`showOnlyEntities`) | `DBNDatabaseNode`(456행), `PostgreDataSource`(930행) | 둠 |
+  | 폴더 숨기기 (`hideFolders`) | `DBNDatabaseNode`(457행), `PostgreDataSource`(930행) | 둠 |
+  | 테이블·뷰 합치기 (`mergeEntities`) | `DBNDatabaseNode`(135·458행), `DBNUtils`(206행), `GenericDataSource`(794행) | 트리 선언에 `supportsEntityMerge`가 있는 공급자(generic과 그것을 물려받는 SQLite 등, CUBRID, Altibase, Mimer)에서만 둠. 스키마가 있는 데이터베이스에서 스키마 단계를 없애고 테이블을 `스키마.이름`으로 한 목록에 보인다(범용 데이터 원본은 새로 읽을 때 구조를 다시 만듦, `GenericDataSource.refreshObject`). SQLite는 스키마가 없어 켜도 트리가 같다 |
+  | 스키마 숨기기 (`hideSchemas`) | 읽는 코드 없음(grep 0건) | 두지 않음(SWT도 두지 않음) |
+  | 가상 모델 숨기기 (`hideVirtualModel`) | 읽는 코드 없음(grep 0건) | 두지 않음(SWT의 "가상 모델 편집기 보이기"는 Swing에 대응 화면 없음) |
+
+  합치기와 폴더 숨기기는 함께 켤 수 없다(SWT와 같음, 하나를 켜면 다른 하나가 꺼짐). 합치기를 지원하지 않는 공급자에서는 저장된 합치기 값을 바꾸지 않는다.
+- 연결되어 있을 때 보기만 바꾸면(`ConnectionDialog.save`의 `navigatorChanged`): 다시 연결을 묻지 않고 그 연결의 트리를 F5처럼 새로 읽는다(`refreshExplorer` →
+  `DBNDataSource.refreshNode`). JDBC 데이터 원본은 `DBPRefreshableObject`라 모델이 세션을 닫지 않고 메타데이터만 다시 읽는다. 새로 읽기를 지원하지 않는
+  데이터 원본이면 모델의 새로 읽기가 다시 연결이 되므로, 그때는 기존 "다시 연결할까요?" 질문을 거친다(열린 세션을 묻지 않고 닫지 않기 위해, SWT는 바꿀 때마다 다시 연결을 물었다).
+  다른 설정도 함께 바꾸면 기존처럼 다시 연결을 묻는다.
+
 ### 연결별 제한과 연결 잠금 (2026-11-08)
 
 SWT 감사 B-C13. SWT `ConnectionPageGeneral`의 Security 묶음(읽기 전용, Edit permissions)과 `EditConnectionWizard`의 잠금 비밀번호 확인을 옮겼다.
@@ -858,3 +884,5 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
   `CertificateGenHelper.NON_VALIDATING_TRUST_MANAGERS`, `SSLConstants.TLS_1_2_VERSION`. 연결 동작은 바뀌지 않는다. 위 "SSL". 회귀 테스트는 실행하지 않았다.
 - 2026-12-14 확인 기록 두 개(2026-11-08)의 일회용 시험 컨테이너 값을 가림(앱 변경 342, 공개 저장소): 호스트 키 지문의 앞뒤 글자를 `<B의 지문>`, `<B의 새 지문>`으로,
   SSH 컨테이너에서 본 호스트의 Docker 내부 주소를 `<호스트의 Docker 내부 주소>`로. 같은 지문은 같은 자리 표시로 써서 결과(같은 지문이 다시 나옴)는 그대로.
+- 2026-12-15 "개체 탐색기 보기" 절: Connection Properties의 보기 콤보와 Customize…(시스템·유틸리티 개체, 테이블과 뷰만, 폴더 숨기기, 합치기), 연결된 연결에서
+  보기만 바꾸면 다시 연결하지 않고 트리를 새로 읽음(앱 변경 399, SWT 감사 B-C2, `chromite/port-connection-dialog-extras`). 회귀 테스트는 실행하지 않았다.

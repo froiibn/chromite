@@ -61,6 +61,8 @@ import java.util.function.Consumer;
  *   ShardSphere가 들어오고 MySQL은 빠짐
  * - 2026-12-15 있는 연결의 드라이버 바꾸기(앱 변경 390): 같은 공급자의 드라이버만 담는 생성자와 {@link #getReplacementDrivers}
  *   (docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
+ * - 2026-12-15 {@link #selectDriver}를 대화상자가 씀: 붙여 넣은 JDBC URL로 고른 드라이버를 보임(앱 변경 399,
+ *   docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
  */
 final class DatabaseTypeCombo extends JComboBox<Object> {
 
@@ -189,7 +191,10 @@ final class DatabaseTypeCombo extends JComboBox<Object> {
         return selectedDriver;
     }
 
-    private void selectDriver(@NotNull DBPDriver driver) {
+    /**
+     * Selects a driver without calling {@code onDriverSelected} (the dialog chose it itself: a pasted JDBC URL).
+     */
+    void selectDriver(@NotNull DBPDriver driver) {
         updating = true;
         try {
             if (model.getIndexOf(driver) < 0) {

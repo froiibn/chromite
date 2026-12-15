@@ -63,6 +63,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-07 커밋이 실패한 뒤 DB가 트랜잭션을 롤백한 때와 확인하지 못한 때의 문구({@code idle_txn_commit_rolled_back},
  *   {@code idle_txn_commit_unknown}) (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
  * - 2026-12-15 있는 연결의 드라이버 바꾸기({@code dialog_driver_*}) (앱 변경 390, docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
+ * - 2026-12-15 개체 탐색기 보기({@code settings_explorer_*})와 JDBC URL로 새 연결({@code dialog_from_url*}, {@code url_dialog_*})
+ *   (앱 변경 399, docs/chromite/swing-conn-advanced.md "개체 탐색기 보기", docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
  */
 public class ConnectionMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ConnectionMessages"; //$NON-NLS-1$
@@ -104,6 +106,12 @@ public class ConnectionMessages extends NLS {
     public static String dialog_driver_title;
     public static String dialog_driver_change_tip;
     public static String dialog_driver_connected;
+    public static String dialog_from_url;
+    public static String dialog_from_url_tip;
+    public static String url_dialog_title;
+    public static String url_dialog_url;
+    public static String url_dialog_drivers;
+    public static String url_dialog_no_driver;
 
     public static String settings_database_type;
     public static String settings_server_name;
@@ -168,6 +176,20 @@ public class ConnectionMessages extends NLS {
     public static String settings_restrictions_tip;
     public static String settings_restrictions_type;
     public static String settings_restrictions_own;
+    public static String settings_explorer_view;
+    public static String settings_explorer_view_tip;
+    public static String settings_explorer_customize;
+    public static String settings_explorer_customize_tip;
+    public static String settings_explorer_system;
+    public static String settings_explorer_system_tip;
+    public static String settings_explorer_utility;
+    public static String settings_explorer_utility_tip;
+    public static String settings_explorer_only_entities;
+    public static String settings_explorer_only_entities_tip;
+    public static String settings_explorer_hide_folders;
+    public static String settings_explorer_hide_folders_tip;
+    public static String settings_explorer_merge;
+    public static String settings_explorer_merge_tip;
     public static String restrictions_title;
     public static String restrictions_use_type;
     public static String restrictions_own;

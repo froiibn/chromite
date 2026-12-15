@@ -67,6 +67,8 @@ import java.util.stream.Collectors;
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 범주 콤보와 목록에 범주 ID(sql, analytic) 대신 지역화된 범주 이름을 보여 줌
  *   (docs/chromite/swing-l10n.md "남은 한국어 문구 정리")
+ * - 2026-12-15 {@link DriverRenderer}를 패키지에 공개: JDBC URL로 새 연결의 드라이버 목록이 같은 모양으로 보임(앱 변경 399,
+ *   docs/chromite/swing-frontend.md "JDBC URL로 새 연결")
  */
 final class DriverSelectionPanel extends JPanel {
 
@@ -279,7 +281,7 @@ final class DriverSelectionPanel extends JPanel {
     /**
      * Driver icon and name, with the category in a dimmed color.
      */
-    private static final class DriverRenderer extends DefaultListCellRenderer {
+    static final class DriverRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
