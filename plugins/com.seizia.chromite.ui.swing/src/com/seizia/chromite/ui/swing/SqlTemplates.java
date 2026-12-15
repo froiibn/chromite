@@ -72,6 +72,8 @@ import java.util.regex.Pattern;
  *   Ctrl+K Ctrl+X 목록이 캐럿 앞 낱말까지 지웠다 (docs/chromite/swing-sql-editor-plus.md)
  * - 2026-12-15 변수 형식·인자를 읽어 둠({@link Variable}), 세션이 지금 변수와 그 글을 알려 주고 고른 값을 넣음({@link Session#replaceCurrent}):
  *   테이블·열 변수의 이름 목록 (작업 412, SWT 대조 B-S29, docs/chromite/swing-sql-editor-plus.md "템플릿")
+ * - 2026-12-16 {@link Session} 주석이 끝 자리를 "SWT linked mode를 나온 것과 같다"고 했으나 SWT는 끝 자리에서 Tab이 첫 변수로 돌아갔다:
+ *   다른 점(끝의 Tab, Shift+Tab, Esc)을 적음. 동작은 그대로 (작업 420)
  */
 final class SqlTemplates {
 
@@ -395,8 +397,10 @@ final class SqlTemplates {
      * 한다(여러 문장 템플릿의 {@code ${table}}이 첫 문장에만 들어가고 나머지는 변수 이름으로 남던 결함). 자리의 오프셋은 Swing
      * {@code Position}이 아니라 이 세션이 편집마다 직접 고친다: {@code Position}은 바꾼 변수 자리가 빈 범위로 줄고, 템플릿 끝은 바로 뒤에
      * 친 글까지 늘어나 다음 템플릿의 Tab을 가로챘다. Tab은 다음 변수, 마지막 변수 뒤에는 {@code ${cursor}}(없으면 템플릿 끝)로 간다. 그 끝
-     * 자리에서는 SWT linked mode를 나온 것과 같다: 어떤 편집이든 세션을 끝내고, 거기서 누른 Tab은 보통 Tab이다(템플릿이 자기 이름으로 끝나면
-     * 다시 펼쳐지던 결함). 변수 밖을 고치거나(입력, 되돌리기 포함) 다른 곳에서 Tab을 누르면 세션이 끝난다.
+     * 자리에서는 어떤 편집이든 세션을 끝내고(SWT linked mode와 같다), 거기서 누른 Tab은 보통 Tab이다(템플릿이 자기 이름으로 끝나면 다시
+     * 펼쳐지던 결함). SWT는 끝 자리도 Tab 자리로 두어 거기서 Tab을 누르면 첫 변수로 돌아갔고 Shift+Tab은 앞 변수로 갔다. 여기서는 끝에서 세션이
+     * 끝나고 Shift+Tab은 편집기의 내어쓰기라, 열 변수가 테이블 변수보다 앞인 템플릿(scgb)은 테이블을 고른 뒤 열 변수로 돌아갈 수 없다.
+     * 변수 밖을 고치거나(입력, 되돌리기 포함) 다른 곳에서 Tab을 누르면 세션이 끝난다. Esc는 세션을 끝내지 않는다(SWT는 끝냈다).
      */
     static final class Session implements DocumentListener {
         private final SqlEditorPanel.SqlTextArea textArea;
@@ -449,7 +453,7 @@ final class SqlTemplates {
         TabResult tab() {
             if (active && textArea.getDocument() == document) {
                 if (current == variableCount) {
-                    // At the exit: the session is over (as the SWT linked mode), this Tab is a plain one
+                    // At the exit: the session is over, this Tab is a plain one (SWT went back to the first variable)
                     boolean atExit = textArea.getSelectionStart() == exit && textArea.getSelectionEnd() == exit;
                     finish();
                     return atExit ? TabResult.PLAIN : TabResult.OUTSIDE;

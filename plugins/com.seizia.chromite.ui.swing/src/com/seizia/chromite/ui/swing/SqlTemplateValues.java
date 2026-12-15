@@ -35,6 +35,7 @@ import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
+import javax.swing.event.CaretEvent;
 import javax.swing.event.CaretListener;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
@@ -65,8 +66,9 @@ import java.util.Locale;
  *     테이블 변수(인자로 준 변수, 없으면 {@code table})에 지금 쓰인 이름의 테이블 열 이름(SWT는 늘 {@code table}). 이름은 연결 방언의
  *     따옴표 규칙으로 넣는다.</li>
  *     <li>메타데이터는 Job에서 읽고 EDT는 기다리지 않는다. 쿼리 창의 세션이 아직 없으면(실행 전인 새 창) 완성처럼 연결의 기본 세션으로
- *     읽는다. 연결이 끊겨 있으면 목록 없이 변수 이름만 남는다(연결도 세션도 열지 않는다). 다 읽었을 때 그 변수가 아직 선택되어 있을
- *     때만 목록을 보인다.</li>
+ *     읽는다. 연결이 끊겨 있으면 목록 없이 변수 이름만 남는다(연결도 세션도 열지 않는다). 읽는 동안 보인 목록을 닫는 일(Esc, 캐럿 이동,
+ *     포커스 잃음, 편집기 숨음)이 하나라도 있었으면 늦게 온 목록은 버린다({@link Pending}). 도착했을 때도 세션이 그 변수를 고르고
+ *     있고 편집기가 보이며 포커스를 가졌을 때만 보인다. 읽기는 멈추지 않는다(중간에 멈추면 모델 캐시에 일부만 남을 수 있다).</li>
  *     <li>목록이 보이는 동안 위·아래 화살표와 Enter, Esc는 목록이 받고, 그 밖의 입력은 편집기로 가서 목록을 닫는다(직접 치는 값).
  *     고른 이름은 템플릿 세션을 거쳐 같은 변수의 모든 자리에 들어간다({@link SqlTemplates.Session#replaceCurrent}).
  *     목록은 글 상자 밖의 팝업이라, 편집기가 포커스를 잃거나 화면에서 사라지면(다른 창으로 전환, 탭 닫기) 닫는다.</li>
@@ -77,6 +79,8 @@ import java.util.Locale;
  * - 2026-12-15 최초 작성 (작업 412, SWT 대조 B-S29, docs/chromite/swing-sql-editor-plus.md "템플릿")
  * - 2026-12-15 창의 세션이 아직 없으면 연결의 기본 세션으로 읽음(실행 전인 새 창에서도 목록이 보이도록, 작업 412 검토).
  *   편집기가 포커스를 잃거나 숨으면 목록을 닫음(다른 창으로 바꾼 뒤에도 목록이 남았다)
+ * - 2026-12-16 읽는 동안 Esc, 캐럿 이동, 포커스 잃음, 편집기 숨음이 있었으면 늦게 온 목록을 버림({@link Pending}, 작업 420): 도착할 때
+ *   변수가 다시 선택되어 있는지만 보아, Esc 뒤나 포커스를 잃은 뒤, 캐럿이 나갔다 돌아온 뒤에도 목록이 떴다
  */
 final class SqlTemplateValues {
 
@@ -114,6 +118,7 @@ final class SqlTemplateValues {
         } else {
             return;
         }
+        Pending pending = new Pending(textArea);
         AbstractJob job = new AbstractJob("Read template variable values") {
             @NotNull
             @Override
@@ -126,8 +131,10 @@ final class SqlTemplateValues {
                 }
                 List<String> result = values;
                 SwingUtilities.invokeLater(() -> {
-                    // Still the same variable, still selected (the user may have typed or moved on)
-                    if (!result.isEmpty() && session.isActive() && session.getCurrentVariable() == variable && session.isCurrentSelected()) {
+                    // Nothing happened while the names were read (Esc, caret, focus, hidden), the session still waits on
+                    // this variable, and the editor can take the list's keys
+                    if (pending.end() && !result.isEmpty() && session.isActive() && session.getCurrentVariable() == variable
+                        && session.isCurrentSelected() && textArea.isShowing() && textArea.isFocusOwner()) {
                         showList(textArea, session, result);
                     }
                 });
@@ -320,5 +327,63 @@ final class SqlTemplateValues {
         textArea.addCaretListener(caret);
         textArea.addFocusListener(focus);
         textArea.addHierarchyListener(hierarchy);
+    }
+
+    /**
+     * The time between Tab and the arrival of the names: what closes a shown list (Esc, a moved caret, a lost focus,
+     * a hidden editor) drops the list that has not arrived yet. The read itself runs on: stopping it halfway could leave
+     * a partly read object list in the model cache.
+     */
+    private static final class Pending extends KeyAdapter implements CaretListener, FocusListener, HierarchyListener {
+        private final SqlEditorPanel.SqlTextArea textArea;
+        private boolean dropped;
+
+        Pending(@NotNull SqlEditorPanel.SqlTextArea textArea) {
+            this.textArea = textArea;
+            textArea.addKeyListener(this);
+            textArea.addCaretListener(this);
+            textArea.addFocusListener(this);
+            textArea.addHierarchyListener(this);
+        }
+
+        /**
+         * The names arrived: stops listening and tells whether the list may still show.
+         */
+        boolean end() {
+            textArea.removeKeyListener(this);
+            textArea.removeCaretListener(this);
+            textArea.removeFocusListener(this);
+            textArea.removeHierarchyListener(this);
+            return !dropped;
+        }
+
+        @Override
+        public void keyPressed(KeyEvent e) {
+            // Not consumed: Esc does what it does without a list
+            if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                dropped = true;
+            }
+        }
+
+        @Override
+        public void caretUpdate(CaretEvent e) {
+            dropped = true;
+        }
+
+        @Override
+        public void focusGained(FocusEvent e) {
+        }
+
+        @Override
+        public void focusLost(FocusEvent e) {
+            dropped = true;
+        }
+
+        @Override
+        public void hierarchyChanged(HierarchyEvent e) {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !textArea.isShowing()) {
+                dropped = true;
+            }
+        }
     }
 }
