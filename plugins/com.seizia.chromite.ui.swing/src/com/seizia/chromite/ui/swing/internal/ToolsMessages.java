@@ -246,6 +246,7 @@ public class ToolsMessages extends NLS {
     public static String designer_action_delete_tip;
     public static String designer_action_read_only;
     public static String designer_action_not_supported;
+    public static String designer_action_new_table_only;
     public static String designer_sheet_properties;
     public static String designer_sheet_column;
     public static String designer_sheet_key;

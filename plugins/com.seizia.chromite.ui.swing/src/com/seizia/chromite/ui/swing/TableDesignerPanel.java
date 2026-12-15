@@ -95,6 +95,8 @@ import java.util.Set;
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-11-28 스크립트를 여는 창이 테이블의 DB/스키마에서 돈다({@link Host#openScript}, 전에는 연결의 기본 DB,
  *   docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-15 추가 단추를 표를 다시 읽을 때마다 다시 정함: 저장한 새 테이블은 저장된 테이블이 되어, ALTER TABLE이 없는 DB에서는 키·외래 키
+ *   추가가 꺼지고 "새 테이블에서만"을 알림(앱 변경 395, P07, docs/chromite/swing-table-designer.md)
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -770,11 +772,7 @@ final class TableDesignerPanel extends JPanel {
             }, ToolsMessages.designer_action_add_tip, () -> addObject(section));
             deleteAction = createAction(ToolsMessages.designer_action_delete, ToolsMessages.designer_action_delete_tip,
                 () -> deleteObject(section));
-            if (!session.canCreate(section)) {
-                addAction.setEnabled(false);
-                addAction.putValue(Action.SHORT_DESCRIPTION, session.isReadOnly()
-                    ? ToolsMessages.designer_action_read_only : ToolsMessages.designer_action_not_supported);
-            }
+            updateAddAction();
 
             JToolBar toolBar = new JToolBar();
             toolBar.setFloatable(false);
@@ -828,6 +826,20 @@ final class TableDesignerPanel extends JPanel {
                 grid.setRowSelectionInterval(0, 0);
             }
             showSelected();
+            updateAddAction();
+        }
+
+        /**
+         * Enables the add action, or says why it is off. Checked again on every reload: a new table becomes a saved one,
+         * where some databases add keys and foreign keys only with a new table.
+         */
+        private void updateAddAction() {
+            boolean enabled = session.canCreate(section);
+            addAction.setEnabled(enabled);
+            addAction.putValue(Action.SHORT_DESCRIPTION, enabled ? ToolsMessages.designer_action_add_tip
+                : session.isReadOnly() ? ToolsMessages.designer_action_read_only
+                : session.isNewTableOnly(section) ? ToolsMessages.designer_action_new_table_only
+                : ToolsMessages.designer_action_not_supported);
         }
 
         /**

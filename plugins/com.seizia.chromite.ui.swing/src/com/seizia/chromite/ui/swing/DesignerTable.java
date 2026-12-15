@@ -61,6 +61,8 @@ import java.util.stream.Stream;
  * - 2026-11-06 화면 문구를 ToolsMessages로 옮김(OS 언어를 따름)
  * - 2026-11-12 편집기가 글의 앞부분을 보임({@link #showStart}), 표 열 폭을 머리글·값·콤보 화살표 단추의 실제 폭으로 잼
  *   ({@link #getContentWidth}): 데이터 형식 칸 편집기가 "char(80)"처럼 앞을 가렸다(앱 변경 #78, docs/chromite/swing-table-designer.md "열 폭과 편집기")
+ * - 2026-12-15 PK 확인란은 기본 키를 지금 만들 수 있을 때만 편집({@code TableDesignSession.canChangePrimaryKey}): ALTER TABLE이 없는
+ *   DB(SQLite)의 저장된 테이블에서는 키를 보이기만 함(앱 변경 395, P07)
  */
 final class DesignerTable extends JTable {
 
@@ -425,7 +427,7 @@ final class DesignerTable extends JTable {
         public boolean isCellEditable(int row, int column) {
             int index = getPropertyIndex(column);
             if (index < 0) {
-                return !session.isReadOnly();
+                return session.canChangePrimaryKey();
             }
             return session.isEditable(objects.get(row), properties.get(index));
         }

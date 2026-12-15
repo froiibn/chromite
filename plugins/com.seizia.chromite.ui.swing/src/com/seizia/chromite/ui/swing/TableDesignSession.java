@@ -125,6 +125,9 @@ import java.util.Set;
  *   {@link PartialSaveException}으로 알리고 테이블을 DB에서 다시 읽음 (docs/chromite/swing-table-designer.md "후속 29 d–f")
  * - 2026-11-12 저장 중 연결이 끊기면 다시 연결만 하고 저장을 다시 실행하지 않음({@code DBExecUtils.tryExecuteReconnectOnly}, 앱 변경 #86):
  *   실행 중이던 문장(SQL Server 테이블 다시 만들기의 INSERT … SELECT 등)이 반영되었는지 알 수 없다 (docs/chromite/transactions.md "연결이 끊긴 쿼리")
+ * - 2026-12-15 키·인덱스·외래 키 추가는 객체 관리자의 {@code canCreateObject}와 드라이버의 새 테이블 조건
+ *   ({@link TableDesignerDriver#isNewTableOnly})을 따름, PK 확인란·저장된 키 삭제도 같은 조건: Generic 계열 드라이버(앱 변경 395, P07)에서
+ *   SQLite처럼 ALTER TABLE이 없는 DB의 저장된 테이블에 실패하는 문장이나 테이블 다시 만들기를 내지 않게 (docs/chromite/swing-table-designer.md)
  */
 final class TableDesignSession {
 
@@ -479,7 +482,9 @@ final class TableDesignSession {
 
     /**
      * Whether a grid can add objects: the table manager has a child type for it with an object manager.
-     * Indexes and foreign keys also need the driver part ({@link TableDesignerDriver}).
+     * Keys, indexes and foreign keys also need the object manager to allow it on this table ({@code canCreateObject},
+     * as the SWT create commands check) and not to be a change the database makes only with a new table
+     * ({@link #isNewTableOnly}). Indexes and foreign keys also need the driver part ({@link TableDesignerDriver}).
      */
     boolean canCreate(@NotNull Section section) {
         if (isReadOnly()) {
@@ -488,13 +493,37 @@ final class TableDesignSession {
         return switch (section) {
             case COLUMNS -> getChildType(section) != null && getObjectMaker(getChildType(section)) != null;
             case KEYS -> !getKeyTypes().isEmpty();
-            case FOREIGN_KEYS, INDEXES -> driver != null && getChildType(section) != null && getObjectMaker(getChildType(section)) != null;
+            case FOREIGN_KEYS, INDEXES -> driver != null && canCreateChild(getChildType(section));
         };
+    }
+
+    /**
+     * Whether adding to the grid is refused only because the table is saved and the database makes that change only
+     * together with a new table (the disabled add action says so).
+     */
+    boolean isNewTableOnly(@NotNull Section section) {
+        Class<?> childType = section == Section.KEYS
+            ? getUniqueKeyInfos().stream().map(DBSEntityConstraintInfo::getImplClass).findFirst().orElse(null)
+            : getChildType(section);
+        return childType != null && isNewTableOnly(childType);
+    }
+
+    private boolean isNewTableOnly(@NotNull Class<?> childType) {
+        return driver != null && table.isPersisted() && driver.isNewTableOnly(table, childType);
+    }
+
+    private boolean canCreateChild(@Nullable Class<?> childType) {
+        if (childType == null || isNewTableOnly(childType)) {
+            return false;
+        }
+        DBEObjectMaker<DBSObject, Object> maker = getObjectMaker(childType);
+        return maker != null && maker.canCreateObject(table);
     }
 
     boolean canDelete(@NotNull DBSObject object) {
         DBEObjectMaker<DBSObject, Object> maker = getObjectMaker(object.getClass());
-        return !isReadOnly() && maker != null && maker.canDeleteObject(object);
+        return !isReadOnly() && maker != null && maker.canDeleteObject(object)
+            && !(object.isPersisted() && isNewTableOnly(object.getClass()));
     }
 
     /**
@@ -541,7 +570,8 @@ final class TableDesignSession {
 
     /**
      * Key types offered by the key dialog: the unique keys the table supports with the generic column API
-     * ({@code EditAttributePage.createKeysGroup}), and CHECK if the driver part supports it.
+     * ({@code EditAttributePage.createKeysGroup}) and whose manager can create them on this table, and CHECK if the
+     * driver part supports it.
      */
     @NotNull
     List<DBSEntityConstraintType> getKeyTypes() {
@@ -550,7 +580,7 @@ final class TableDesignSession {
             return types;
         }
         for (DBSEntityConstraintInfo info : getUniqueKeyInfos()) {
-            if (!types.contains(info.getType())) {
+            if (canCreateChild(info.getImplClass()) && !types.contains(info.getType())) {
                 types.add(info.getType());
             }
         }
@@ -611,7 +641,9 @@ final class TableDesignSession {
     @NotNull
     DBSEntityConstraint createKey(@NotNull DBRProgressMonitor monitor, @NotNull KeySpec spec) throws DBException {
         Class<?> keyClass;
-        if (spec.type() == DBSEntityConstraintType.CHECK) {
+        if (!getKeyTypes().contains(spec.type())) {
+            keyClass = null;
+        } else if (spec.type() == DBSEntityConstraintType.CHECK) {
             keyClass = driver == null ? null : driver.getCheckConstraintClass(table);
         } else {
             keyClass = getUniqueKeyInfos().stream().filter(i -> i.getType() == spec.type()).map(DBSEntityConstraintInfo::getImplClass)
@@ -654,7 +686,7 @@ final class TableDesignSession {
     @NotNull
     DBSTableIndex createIndex(@NotNull DBRProgressMonitor monitor, @NotNull String name, boolean unique,
                               @NotNull List<TableDesignerDriver.IndexColumn> columns) throws DBException {
-        if (driver == null) {
+        if (!canCreate(Section.INDEXES)) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_index_not_supported, getDriverName(table)));
         }
         DBSObject newObject = createChild(monitor, getRequiredChildType(Section.INDEXES));
@@ -687,7 +719,7 @@ final class TableDesignSession {
         @NotNull DBSForeignKeyModifyRule updateRule,
         @NotNull List<TableDesignerDriver.ForeignKeyColumn> columns
     ) throws DBException {
-        if (driver == null) {
+        if (!canCreate(Section.FOREIGN_KEYS)) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_foreign_key_not_supported, getDriverName(table)));
         }
         DBSObject newObject = createChild(monitor, getRequiredChildType(Section.FOREIGN_KEYS));
@@ -791,6 +823,15 @@ final class TableDesignSession {
         return getUniqueKeyInfos().stream().anyMatch(i -> i.getType() == DBSEntityConstraintType.PRIMARY_KEY);
     }
 
+    /**
+     * Whether the PK flags of the Columns grid can be changed: the primary key can be created on this table now
+     * ({@link #getKeyTypes}). Otherwise the flags only show the key (a saved table whose database adds keys only with
+     * a new table).
+     */
+    boolean canChangePrimaryKey() {
+        return getKeyTypes().contains(DBSEntityConstraintType.PRIMARY_KEY);
+    }
+
     @Nullable
     DBSEntityConstraint findPrimaryKey(@NotNull DBRProgressMonitor monitor) throws DBException {
         for (DBSObject object : readObjects(monitor, Section.KEYS)) {
@@ -807,6 +848,10 @@ final class TableDesignSession {
      * joins the key becomes NOT NULL.
      */
     void setPrimaryKeyColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column, boolean inKey) throws DBException {
+        if (!canChangePrimaryKey()) {
+            throw new DBException(NLS.bind(ToolsMessages.designer_error_key_not_supported,
+                DBSEntityConstraintType.PRIMARY_KEY.getLocalizedName(), getDriverName(table)));
+        }
         DBSEntityConstraint primaryKey = findPrimaryKey(monitor);
         List<DBSEntityAttribute> keyColumns = primaryKey == null ? new ArrayList<>() : readKeyColumns(monitor, primaryKey);
         if (keyColumns.contains(column) == inKey) {
@@ -832,6 +877,10 @@ final class TableDesignSession {
                 removeKeyColumn(monitor, tableConstraint, column);
             }
             return;
+        }
+        if (!canDelete(primaryKey)) {
+            throw new DBException(NLS.bind(ToolsMessages.designer_error_key_not_supported,
+                DBSEntityConstraintType.PRIMARY_KEY.getLocalizedName(), getDriverName(table)));
         }
         String keyName = primaryKey.getName();
         delete(primaryKey);
