@@ -23,6 +23,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-12-11 Chromite: {@code source_unavailable}: 서버가 정의를 주지 않는 개체(암호화된 모듈)의 정의 자리에 두는 주석
  *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
+ * - 2026-12-15 Chromite: {@code dependencies_*}: "종속성" 폴더의 두 묶음 이름과 설명 (앱 변경 400 P16, {@code SQLServerDependencyGroup})
  */
 public class SQLServerMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.mssql.SQLServerMessages"; //$NON-NLS-1$
@@ -57,6 +58,12 @@ public class SQLServerMessages extends NLS {
 
     // Chromite: a definition the server does not give (docs/chromite/schema-compare.md "읽을 수 없는 정의")
     public static String source_unavailable;
+
+    // Chromite: the two groups of the Dependencies folder (SQLServerDependencyGroup)
+    public static String dependencies_dependency_name;
+    public static String dependencies_dependency_description;
+    public static String dependencies_dependent_name;
+    public static String dependencies_dependent_description;
 
     static {
         // initialize resource bundle

@@ -53,12 +53,19 @@ import java.util.regex.Pattern;
  *     읽은 값을 돌려준다. PostgreSQL 시퀀스가 정의를 만들며 값을 읽는 것({@code PostgreSequence#getAdditionalInfo})과 같다.</li>
  *     <li>DDL 글은 서버의 SHOW CREATE SEQUENCE 글이고, 시퀀스 이름에 DB 이름이 없으면 붙인다. 프로시저·트리거·이벤트의 DDL 글
  *     ({@code MySQLProcedure#normalizeCreateStatement}, {@link MySQLTrigger})과 같아, 어느 DB의 쿼리 창에 붙여 실행해도 이 시퀀스의 DB에 만들어진다.</li>
+ *     <li>증가값·최솟값·최댓값·캐시·시작값·순환은 {@code updatable} 속성이라 Properties 창과 Object Details 속성 탭에서 고친다. 문장은
+ *     {@code MySQLSequenceManager}가 바뀐 속성의 절만으로 만든 ALTER SEQUENCE다. 값을 쓰면 읽어 둔 DDL 글을 버려, DDL 보기가 서버의 글을 다시 읽는다.
+ *     최솟값·최댓값을 비우면(NO MINVALUE·NO MAXVALUE) 서버가 정한 값을 다시 읽는다: 빈 값이 남으면 화면이 비어 보이고, 이 속성들은 모니터를 받아
+ *     늦게 읽는 속성이라 다음 변경이 실패했을 때 되돌리기가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰었다({@code PropertySourceEditable}).</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-05 Chromite: 정의를 읽을 때 값도 읽음. Schema Compare가 모니터 없는 조회로 양쪽 null을 받아 증가값·최솟값·최댓값 차이를 찾지 못했고,
  *   한쪽만 Object Explorer에서 본 시퀀스는 다르다고 나와 절 없는 ALTER SEQUENCE(1064)를 만들었다. 순환 여부 조회도 값을 읽음.
  *   DDL 글의 시퀀스 이름에 DB 이름을 붙임: 다른 DB의 창에 붙이면 그 DB에 만들어졌다(docs/chromite/schema-compare.md "MariaDB 시퀀스").
+ * - 2026-12-15 Chromite: 증가값·최솟값·최댓값·캐시·시작값·순환을 고칠 수 있게 함(setter, 읽어 둔 DDL 글 버림)
+ *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스"). 최솟값·최댓값을 비우면 값을 다시 읽음,
+ *   다시 읽을 때 순환 여부도 서버 값으로 둠(전에는 켜기만 했다)
  */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
@@ -113,10 +120,8 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
                             maxValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "maximum_value"));
                             startValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "start_value"));
                             cacheSize = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "cache_size"));
-                            int cycleOption = JDBCUtils.safeGetInt(dbResult, "cycle_option");
-                            if (cycleOption == 1) {
-                                isCycle = true;
-                            }
+                            // Read again after NO MINVALUE or NO MAXVALUE: the server's value either way
+                            isCycle = JDBCUtils.safeGetInt(dbResult, "cycle_option") == 1;
                             isInfoLoaded = true;
                         }
                     }
@@ -138,7 +143,7 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return incrementBy;
     }
 
-    @Property(viewable = true, order = 2)
+    @Property(viewable = true, editable = true, updatable = true, order = 2)
     public Number getIncrementBy(DBRProgressMonitor monitor) {
         if (incrementBy == null) {
             loadInfo(monitor);
@@ -146,12 +151,17 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return incrementBy;
     }
 
+    public void setIncrementBy(Number incrementBy) {
+        this.incrementBy = incrementBy;
+        body = null;
+    }
+
     @Override
     public Number getMinValue() {
         return minValue;
     }
 
-    @Property(viewable = true, order = 3)
+    @Property(viewable = true, editable = true, updatable = true, order = 3)
     public Number getMinValue(DBRProgressMonitor monitor) {
         if (minValue == null) {
             loadInfo(monitor);
@@ -159,12 +169,21 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return minValue;
     }
 
+    public void setMinValue(Number minValue) {
+        this.minValue = minValue;
+        body = null;
+        if (minValue == null) {
+            // NO MINVALUE: the server picks the value; the next read with a monitor reads it
+            isInfoLoaded = false;
+        }
+    }
+
     @Override
     public Number getMaxValue() {
         return maxValue;
     }
 
-    @Property(viewable = true, order = 4)
+    @Property(viewable = true, editable = true, updatable = true, order = 4)
     public Number getMaxValue(DBRProgressMonitor monitor) {
         if (maxValue == null) {
             loadInfo(monitor);
@@ -172,7 +191,16 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return maxValue;
     }
 
-    @Property(viewable = true, order = 5)
+    public void setMaxValue(Number maxValue) {
+        this.maxValue = maxValue;
+        body = null;
+        if (maxValue == null) {
+            // NO MAXVALUE: as NO MINVALUE above
+            isInfoLoaded = false;
+        }
+    }
+
+    @Property(viewable = true, editable = true, updatable = true, order = 5)
     public Number getCache(DBRProgressMonitor monitor) {
         if (cacheSize == null) {
             loadInfo(monitor);
@@ -180,7 +208,12 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return cacheSize;
     }
 
-    @Property(viewable = true, order = 6)
+    public void setCache(Number cacheSize) {
+        this.cacheSize = cacheSize;
+        body = null;
+    }
+
+    @Property(viewable = true, editable = true, updatable = true, order = 6)
     public Number getStartValue(DBRProgressMonitor monitor) {
         if (startValue == null) {
             loadInfo(monitor);
@@ -188,11 +221,39 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
         return startValue;
     }
 
-    @Property(viewable = true, order = 7)
+    public void setStartValue(Number startValue) {
+        this.startValue = startValue;
+        body = null;
+    }
+
+    @Property(viewable = true, editable = true, updatable = true, order = 7)
     public boolean isCycle(DBRProgressMonitor monitor) {
         if (isPersisted) {
             loadInfo(monitor);
         }
+        return isCycle;
+    }
+
+    public void setCycle(boolean cycle) {
+        this.isCycle = cycle;
+        body = null;
+    }
+
+    /**
+     * The value of the property for the ALTER SEQUENCE clause, after {@link #loadInfo} (the manager has no monitor
+     * for the getters above).
+     */
+    @Nullable
+    public Number getCacheSize() {
+        return cacheSize;
+    }
+
+    @Nullable
+    public Number getStartValue() {
+        return startValue;
+    }
+
+    public boolean isCycle() {
         return isCycle;
     }
 

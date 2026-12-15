@@ -65,6 +65,7 @@ import java.util.Map;
 * - 2026-11-06 탐색기에서 함수를 별도 "Functions" 폴더로 분리하고, CLR 함수(FS, FT)도 읽도록 함
 * - 2026-11-07 스키마 새로 고침(refreshObject)에서 트리거 캐시도 비움. 테이블 캐시만 비우면 남은 트리거가 이전 테이블 객체를 가리켜
 *   다시 연결할 때까지 테이블의 트리거 폴더가 비어 보였다
+* - 2026-12-15 시퀀스의 시작 값·순환·캐시를 읽고, 시퀀스 관리자가 쓰는 getSequenceCache()를 둠 (앱 변경 400 P16)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -116,6 +117,10 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
 
     public ProcedureCache getProcedureCache() {
         return procedureCache;
+    }
+
+    public SequenceCache getSequenceCache() {
+        return sequenceCache;
     }
 
     public SynonymCache getSynonymCache() {
@@ -866,6 +871,10 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "minimum_value")),
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "maximum_value")),
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "increment")),
+                CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "start_value")),
+                JDBCUtils.safeGetBoolean(resultSet, "is_cycling"),
+                JDBCUtils.safeGetBoolean(resultSet, "is_cached"),
+                JDBCUtils.safeGetInteger(resultSet, "cache_size"),
                 true);
         }
 

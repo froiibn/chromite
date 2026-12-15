@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.struct.AbstractProcedure;
+import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -37,10 +38,14 @@ import com.seizia.chromite.utils.GeneralUtils;
 
 import java.sql.ResultSet;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
  * SQLServerProcedure
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
  */
 public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, SQLServerSchema> implements DBPRefreshableObject, DBSObjectWithScript, SQLServerObject {
     private static final Log log = Log.getLog(SQLServerProcedure.class);
@@ -120,6 +125,14 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
     public Collection<SQLServerProcedureParameter> getParameters(@NotNull DBRProgressMonitor monitor)
         throws DBException {
         return getContainer().getProcedureCache().getChildren(monitor, getContainer(), this);
+    }
+
+    /**
+     * The two groups of the Dependencies folder (what the routine uses, what uses it).
+     */
+    @Association
+    public List<SQLServerDependencyGroup> getDependencies(DBRProgressMonitor monitor) {
+        return SQLServerDependencyGroup.of(this);
     }
 
     @NotNull

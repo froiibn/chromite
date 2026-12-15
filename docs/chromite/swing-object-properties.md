@@ -347,6 +347,70 @@ SWT 속성 보기의 하이퍼링크(`PropertyTreeViewer`·`ObjectViewerRenderer
 
 회귀 테스트는 실행하지 않았다.
 
+## SQL Server·MariaDB 시퀀스 (2026-12-15, 앱 변경 400 P16)
+
+두 DB의 시퀀스 속성이 Properties 창과 Object Details 속성 탭에서 읽기 전용이었다. 화면은 그대로 두고 모델의 원인을 고쳤다.
+
+### 원인
+
+- SQL Server: `SQLServerSequence`에 객체 관리자가 없고 속성이 `updatable`이 아니며 setter도 없었다. 모델은 시작 값·순환·캐시를 읽지도 않았다.
+  같은 원인(관리자 없음)으로 탐색기의 Delete도 꺼져 있었다.
+- MariaDB: `MySQLSequenceManager`는 있었지만 속성이 `updatable`이 아니었다. 그 관리자의 변경 문장은 읽어 둔 정의로 만든 `CREATE OR REPLACE SEQUENCE`라
+  속성 변경에 쓰면 옛 값으로 시퀀스를 다시 만들었을 것이다(시작 값으로 되돌아감). Delete는 이미 됐다.
+
+### 고친 것
+
+- SQL Server: `SQLServerSequenceManager`(새로, `plugin.xml`에 등록). 바꾼 속성의 절만 적은 `ALTER SEQUENCE 스키마.이름 …`, 삭제는 `DROP SEQUENCE 스키마.이름`.
+  두 문장 모두 DB 이름을 앞에 받지 않아(Msg 166) 다른 SQL Server 관리자처럼 시퀀스의 DB로 갔다 돌아오는 `USE` 쌍을 둔다(같은 DB면 넣지 않음).
+  고칠 수 있는 속성과 절:
+
+  | 속성 | 절 |
+  |---|---|
+  | Min / Max | `MINVALUE n`, 비우면 `NO MINVALUE` / `MAXVALUE n`, `NO MAXVALUE` |
+  | Increment | `INCREMENT BY n` |
+  | Start Value | `RESTART WITH n`(SQL Server에서 시작 값을 바꾸는 유일한 절이라 시퀀스가 그 값에서 다시 시작한다. 속성 설명에 적음) |
+  | Cycle | `CYCLE` / `NO CYCLE` |
+  | Cache Size | `CACHE n`, 0이면 `NO CACHE`, 비우면 `CACHE`(서버 기본 크기) |
+
+  현재 값(Value)은 읽기 전용이다. 모델은 `sys.sequences`의 `start_value`·`is_cycling`·`is_cached`·`cache_size`를 더 읽는다.
+- MariaDB: 증가값·최솟값·최댓값·캐시·시작값·순환을 `updatable`로 하고 setter를 두었다. `MySQLSequenceManager`는 정의 글을 바꾼 변경(소스 편집)이 아니면
+  바꾼 절만 적은 `ALTER SEQUENCE DB.이름 …`(`INCREMENT BY`, `MINVALUE`/`NO MINVALUE`, `MAXVALUE`/`NO MAXVALUE`, `START WITH`, `CACHE`, `CYCLE`/`NOCYCLE`)를 만든다.
+  시작 값은 `START WITH`라 시작 값만 바뀌고 시퀀스는 다시 시작하지 않는다(MariaDB 11.8에서 확인). 모델에 현재 값이 없어 RESTART는 두지 않았다.
+  최솟값·최댓값을 비우면 서버가 정한 값을 다시 읽는다. 이 속성들은 모니터를 받아 늦게 읽는 속성이라, 빈 값이 남으면 다음 변경이 실패했을 때
+  되돌리기(`PropertySourceEditable`)가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰어 그리드에 거절된 값이 남았다.
+- New Sequence…는 두 DB 모두 전부터 폴더 메뉴가 쿼리 창에 여는 CREATE 틀이다(관리자와 상관없음). SQL Server 관리자는 만들기를 하지 않는다(`canCreateObject` false, 동의어 관리자와 같음).
+
+### 알려진 점
+
+- SQL Server에서 Min·Max를 비우면 그리드가 새로 고칠 때까지 빈 값이다(서버는 형식의 끝값을 넣는다). Start Value로 다시 시작해도 Value는 새로 고칠 때까지 옛 값이다.
+- 거절된 변경은 서버 오류(SQL Server Msg 11704, MariaDB 4085)를 그대로 보이고 그리드와 서버가 원래 값이다.
+
+### 확인 (2026-12-15, 이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, Properties 창)
+
+SQL Server 2022(16.0.4315.2)·MariaDB 11.8.9·PostgreSQL 17 시험 서버의 scratch DB `chr_400`, 시퀀스 `chr_400_s`. 결과는 둘째 연결로
+`sys.sequences` / `SHOW CREATE SEQUENCE`·`information_schema.sequences` / `pg_sequences`를 읽어 비교했고, DB는 끝난 뒤 지웠다.
+
+| DB | 바꾼 것 | 미리 보기 문장 | 카탈로그 |
+|---|---|---|---|
+| SQL Server | Cycle true, Cache Size 20, Start Value 100, Increment 5, Max 500000, Min 비움 | `… CYCLE;`, `… CACHE 20;`, `… RESTART WITH 100;`, `… INCREMENT BY 5;`, `… MAXVALUE 500000;`, `… NO MINVALUE;` | start 100, increment 5, min -9223372036854775808, max 500000, cycling 1, cache 20, current 100 |
+| SQL Server | Min 500(현재 값 100) | `… MINVALUE 500;` | 오류 Msg 11704, 그리드·서버 그대로 |
+| SQL Server | Increment `abc` | 없음 | 경고 "\"abc\" is not a valid value for Increment.", 아무것도 실행하지 않음 |
+| SQL Server | Cache Size 0, 비움 | `… NO CACHE;`, `… CACHE;` | is_cached 0 → 1, cache_size NULL |
+| SQL Server | 연결 새로 고침, 끊고 다시 연결 | | 그리드 값이 카탈로그와 같음 |
+| SQL Server | 수동 커밋 연결에서 쿼리 창 INSERT 뒤 Increment 7 | "Uncommitted Transactions" Commit·Roll Back·**Cancel(기본)** | Cancel: increment 5 그대로. Roll Back: INSERT 롤백(행 0), increment 7. 앱 세션의 열린 트랜잭션 0 |
+| SQL Server | 탐색기 Delete | `DROP SEQUENCE dbo.chr_400_d;` | 시퀀스 없어짐 |
+| MariaDB | Increment by 5, Maximum value 100000, Is cycle true, Cache size 20, Start value 50 | 미리 보기에 "DDL을 바로 커밋" 줄, `ALTER SEQUENCE chr_400.chr_400_s INCREMENT BY 5;` 등 | `start with 50 minvalue 1 maxvalue 100000 increment by 5 cache 20 cycle` |
+| MariaDB | Minimum value 비움 | `… NO MINVALUE;` | minvalue 1, 그리드 1 |
+| MariaDB | Minimum value 5000, Start value -5 | `… MINVALUE 5000;`, `… START WITH -5;` | 오류 4085, 그리드·서버 그대로 |
+| MariaDB | 그다음 Minimum value 5000(거절) | `… MINVALUE 5000;` | 오류 4085, 그리드 1로 되돌아감 |
+| MariaDB | 순환 false(한국어) | `… NOCYCLE;` | `nocycle` |
+| SQL Server(한국어, Object Details 속성 탭) | 증분 2, 캐시 크기 10, 최대값 50(현재 값 100) | `… INCREMENT BY 2;`, `… CACHE 10;`, `… MAXVALUE 50;` | increment 2, cache 10. 최대값은 "chr_400.dbo.chr_400_s의 속성을 바꾸지 못했습니다. … [11704]", 그리드 500000 |
+| SQL Server(기본 DB가 master인 연결) | 증분 3 | `USE chr_400;` `ALTER SEQUENCE dbo.chr_400_s INCREMENT BY 3;` `USE master;` | increment 3, 앱 세션은 master 그대로 |
+| PostgreSQL | Increment By 3 | `ALTER SEQUENCE public.chr_400_s INCREMENT BY 3;` | increment_by 3(전과 같음) |
+
+한국어 이름: SQL Server 현재 값·최소값·최대값·증분·시작 값·순환·캐시 크기, MariaDB 증분·최소값·최대값·캐시 크기·시작 값·순환.
+한국어 삭제는 "MS에서 시퀀스 "chr_400.dbo.chr_400_d"을(를) 삭제하시겠습니까?" → `DROP SEQUENCE dbo.chr_400_d;` → 카탈로그에서 없어짐.
+
 ## upstream 대비 변경점
 
 - SWT `EntityEditor`의 Properties 탭(편집·Save·Revert·View Script)을 Properties 창과 Object Details 속성 탭의 바로 저장으로 바꿨다.
@@ -378,10 +442,10 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
 | 시퀀스 Comment, Execute | `COMMENT ON SEQUENCE …`, DB 반영 |
 | SQL Server 테이블 "Object description (comment)", Execute | `EXEC … sp_addextendedproperty 'MS_Description', N'…'`, `fn_listextendedproperty` 반영 |
 | SQL Server 열 Length 50 → 100, Execute | `ALTER TABLE … ALTER COLUMN name nvarchar(100) COLLATE … NULL;`, `sys.columns.max_length` 200 |
-| SQL Server 시퀀스 | 모델에 고칠 수 있는 속성이 없어 모두 읽기 전용 |
+| SQL Server 시퀀스 | 모델에 고칠 수 있는 속성이 없어 모두 읽기 전용(2026-12-15에 고침, "SQL Server·MariaDB 시퀀스") |
 | MariaDB 테이블 Engine = MyISAM | 미리 보기에 "DDL을 바로 커밋" 줄, Cancel → 그리드·DB `InnoDB` |
 | MariaDB 테이블 Description, Auto Increment 500, Execute | `ALTER TABLE … COMMENT='…'`, `AUTO_INCREMENT=500`, DB 주석 반영 |
-| MariaDB 시퀀스 | 모델에 고칠 수 있는 속성이 없어 읽기 전용(소스 편집으로 바꿈) |
+| MariaDB 시퀀스 | 모델에 고칠 수 있는 속성이 없어 읽기 전용(소스 편집으로 바꿈)(2026-12-15에 고침, "SQL Server·MariaDB 시퀀스") |
 | Oracle 테이블 Comment, Execute | `COMMENT ON TABLE CHR_OPE.OPE_TABLE IS '…'`, `all_tab_comments` 반영 |
 | Oracle 시퀀스(한 번도 쓰지 않음) Increment 3, Cache 50 | 오류 ORA-04007(모델이 MINVALUE를 늘 다시 적음, 아래 "알려진 문제"), 그리드 원래 값 |
 | Oracle NEXTVAL 한 번 뒤 Increment 3, Execute | `ALTER SEQUENCE … INCREMENT BY 3 …`, `all_sequences.increment_by` 3 |
@@ -425,3 +489,6 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "객체 값 링크": 값이 DB 객체인 속성을 링크 색으로 보이고 Ctrl+클릭·읽기 전용 값의 두 번 클릭으로 그 객체를 엶(SWT 속성 하이퍼링크, 앱 변경 360 P02 W10,
   `chromite/port-explorer-object-commands`). "다음 작업"의 `openEntityEditor` 줄은 2026-12-05에 이미 이어져 지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "SQL Server·MariaDB 시퀀스": SQL Server 시퀀스 관리자(속성 편집·삭제), MariaDB 시퀀스의 바꾼 절만 적는 ALTER(앱 변경 400 P16,
+  `chromite/port-sequence-edit-mssql-dependencies`). 확인 기록의 두 시퀀스 줄에 고쳤다고 적음. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 두 DB의 시퀀스 소스 편집·DDL 보기·Schema Compare(MariaDB 시퀀스 값 읽기), SQL Server 시퀀스 삭제.

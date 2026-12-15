@@ -90,6 +90,12 @@
                                                 </items>
                                             </items>
                                         </folder>
+                                        <!-- Chromite: sys.sql_expression_dependencies, both directions (SQLServerDependency) -->
+                                        <folder label="%tree.dependencies.node.name" icon="#references" description="Table dependencies" virtual="true">
+                                            <items label="%tree.dependency.node.name" path="dependency" property="dependencies" icon="#reference" virtual="true">
+                                                <items label="%tree.dependencies.node.name" path="entry" property="entries" navigable="false" inline="true" virtual="true"/>
+                                            </items>
+                                        </folder>
                                         <folder type="com.seizia.chromite.ext.mssql.model.SQLServerTableTrigger" label="%tree.triggers.node.name" icon="#triggers" description="Table triggers" visibleIf="object.dataSource.supportsTriggers()">
                                             <items label="%tree.trigger.node.name" path="trigger" property="triggers" icon="#trigger"/>
                                         </folder>
@@ -111,6 +117,11 @@
                                             <items label="%tree.column.node.name" path="attribute" property="attributes" icon="#column">
                                             </items>
                                         </folder>
+                                        <folder label="%tree.dependencies.node.name" icon="#references" description="View dependencies" virtual="true">
+                                            <items label="%tree.dependency.node.name" path="dependency" property="dependencies" icon="#reference" virtual="true">
+                                                <items label="%tree.dependencies.node.name" path="entry" property="entries" navigable="false" inline="true" virtual="true"/>
+                                            </items>
+                                        </folder>
                                         <folder type="com.seizia.chromite.ext.mssql.model.SQLServerTableTrigger" label="%tree.triggers.node.name" icon="#triggers" description="View triggers" visibleIf="object.dataSource.supportsTriggers()">
                                             <items label="%tree.trigger.node.name" path="trigger" property="triggers" icon="#trigger"/>
                                         </folder>
@@ -128,11 +139,21 @@
                                 <folder type="com.seizia.chromite.ext.mssql.model.SQLServerProcedure" label="%tree.procedures.node.name" icon="#procedures" description="%tree.procedures.node.tip">
                                     <items label="%tree.procedure.node.name" itemLabel="%tree.procedure.node.name" path="procedure" property="proceduresOnly" icon="#procedure">
                                         <items label="%tree.procedure_columns.node.name" itemLabel="%tree.column.node.name" path="column" property="parameters" navigable="false"/>
+                                        <folder label="%tree.dependencies.node.name" icon="#references" description="Procedure dependencies" virtual="true">
+                                            <items label="%tree.dependency.node.name" path="dependency" property="dependencies" icon="#reference" virtual="true">
+                                                <items label="%tree.dependencies.node.name" path="entry" property="entries" navigable="false" inline="true" virtual="true"/>
+                                            </items>
+                                        </folder>
                                     </items>
                                 </folder>
                                 <folder type="com.seizia.chromite.ext.mssql.model.SQLServerProcedure" label="%tree.functions.node.name" icon="#functions" description="%tree.functions.node.tip">
                                     <items label="%tree.function.node.name" itemLabel="%tree.function.node.name" path="function" property="functionsOnly" icon="#function">
                                         <items label="%tree.function_columns.node.name" itemLabel="%tree.column.node.name" path="column" property="parameters" navigable="false"/>
+                                        <folder label="%tree.dependencies.node.name" icon="#references" description="Function dependencies" virtual="true">
+                                            <items label="%tree.dependency.node.name" path="dependency" property="dependencies" icon="#reference" virtual="true">
+                                                <items label="%tree.dependencies.node.name" path="entry" property="entries" navigable="false" inline="true" virtual="true"/>
+                                            </items>
+                                        </folder>
                                     </items>
                                 </folder>
                                 <folder type="com.seizia.chromite.ext.mssql.model.SQLServerSequence" label="%tree.sequences.node.name" icon="#sequences" description="Sequences"  visibleIf="object.dataSource.supportsSequences()">
@@ -593,6 +614,8 @@
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerTableTriggerManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerTableTrigger"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerProcedureManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerProcedure"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerSynonymManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerSynonym"/>
+        <!-- Chromite: sequence properties and delete (docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스") -->
+        <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerSequenceManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerSequence"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerViewManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerView"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerDataTypeManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerDataType"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.SQLServerExtendedPropertyManager" objectType="com.seizia.chromite.ext.mssql.model.SQLServerExtendedProperty"/>
