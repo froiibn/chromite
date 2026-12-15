@@ -16,7 +16,7 @@
 |---|---|
 | `-data <폴더>` | 그 폴더(이전·복사 없음) |
 | 환경 변수 `CHROMITE_WORKSPACE` | 그 폴더 |
-| 그 외 | `<데이터 폴더>\workspace6` |
+| 그 외 | 마지막에 쓴 작업 공간(데이터 폴더의 `.workspaces` 첫 줄, 그 폴더가 있을 때, [workspace-switch.md](workspace-switch.md)), 없으면 `<데이터 폴더>\workspace6` |
 
 데이터 폴더는 `RuntimeUtils.getWorkingDirectory("ChromiteData")`다(환경 변수 `CHROMITE_DATA`가 있으면 그 아래).
 
@@ -78,7 +78,7 @@
   1. 기본 라이트 테마 설치(설정을 읽지 않는다)
   2. `-data` 여부 확인(`Location.isSet()`, 이 시점에 위치를 정하는 것은 `-data`뿐이다)
   3. `lockWorkspace`: `-data`가 없으면 기본 작업 공간으로 정하고 잠근다
-  4. `-data`가 없었으면 `WorkspaceLocationMigration.migrate`(아래)
+  4. `-data`가 없고 잠근 것이 기본 작업 공간이면 `WorkspaceLocationMigration.migrate`(아래). 마지막에 쓴 작업 공간이나 잠긴 작업 공간 대신 고른 폴더는 그대로 쓴다
   5. `initPreferences()`: 여기서 처음 인스턴스 설정을 읽는다
   6. 디버그 로그, 이전 결과 한 줄 기록, 플랫폼 초기화(여기서 `LegacyNameMigration`)
 - `-data`는 Equinox가 시작할 때 인스턴스 위치를 정하므로 그대로 우선한다. 기본 작업 공간 계산에는 현재 폴더가 들어가지 않는다
@@ -144,3 +144,4 @@
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 작업 공간이 현재 폴더를 따라가던 원인(jdb 추적), 설정 저장소 생성 시점 변경, 옛 작업 공간 한 번 복사, 이름 변경 이전과의 순서.
+- 2026-12-15 `-data`와 `CHROMITE_WORKSPACE` 없는 시작은 마지막에 쓴 작업 영역을 열고, 고치기 전 작업 공간 복사는 기본 작업 공간에만 함([workspace-switch.md](workspace-switch.md), 앱 변경 394).

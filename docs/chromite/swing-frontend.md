@@ -382,7 +382,7 @@ Windows x64 결과물의 `plugins/`에는 번들 128개가 있고, `swt`, `jface
 
 ### A단계에서 남긴 것 (B단계 이후)
 
-- 작업 공간 선택, 잠긴 작업 공간 무시하고 열기, 이전 버전 작업 공간 이전, 인스턴스 서버, CLI 명령 처리(SWT 앱의 `ChromiteApplication`에 있음)
+- 이전 버전 작업 공간 이전, 인스턴스 서버, CLI 명령 처리(SWT 앱의 `ChromiteApplication`에 있음). 작업 공간 선택·전환은 2026-12-15에 옮겼고 잠긴 작업 공간 무시하고 열기는 두지 않는다([workspace-switch.md](workspace-switch.md))
 - SWT `DesktopPreferencesInitializer`의 나머지 기본 설정(Query Manager 기록 기간 등). Swing용 기본 설정 초기화가 필요하다.
 - 설정 저장 위치: 설정은 이 번들 ID(`com.seizia.chromite.ui.swing`) 기준으로 저장된다(SWT 버전은 자기 제품 번들 기준이라 공유되지 않았다).
 - 테마 전환(DataGrip풍 다크), macOS 메뉴 막대 통합, Windows AppUserModelID(위 "창 아이콘과 JVM 실행 방식")

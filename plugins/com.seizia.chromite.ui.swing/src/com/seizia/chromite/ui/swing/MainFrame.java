@@ -432,6 +432,9 @@ import java.util.stream.Collectors;
  *   (앱 변경 388, SWT 이식 P38, docs/chromite/support-tools.md)
  * - 2026-12-15 Query &gt; Auto-Commit 아래 Isolation Level 하위 메뉴: Query 메뉴를 열 때 활성 쿼리 창 DB가 지원하는 수준으로 채움
  *   ({@link #fillIsolationMenu}, 앱 변경 392, 결정 D1, docs/chromite/transactions.md "격리 수준 바꾸기")
+ * - 2026-12-15 File &gt; Switch Workspace(최근 작업 영역과 Other, File 메뉴를 열 때 채움, macOS 제외): 끝내기 경로의 질문을 거쳐
+ *   고른 작업 영역으로 다시 시작, "끝내시겠습니까?"는 묻지 않음 ({@link WorkspaceSwitch}, 앱 변경 394, SWT 이식 P35,
+ *   docs/chromite/workspace-switch.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -2698,7 +2701,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Window closing, File > Exit, the macOS Quit and an update's [Restart now]: asks whether to exit ({@link #confirmExit}), then to
+     * Window closing, File > Exit, the macOS Quit, an update's [Restart now] and File > Switch Workspace: asks whether to exit ({@link #confirmExit}), then to
      * save the modified query windows and the unsaved changes of their result grids (SSMS lists them in one question), then lets
      * the tool documents end their own
      * sessions ({@link ToolDocument#confirmClose}: the debugger), then what to do with jobs that still run
@@ -2783,11 +2786,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     /**
      * "Exit Chromite?", with "Don't ask again" ({@link ConfirmationAnswers#EXIT}, asked by default as in SWT). It comes first, as
      * SWT's did (before the editors were saved): Cancel then leaves everything as it was, and the questions after it (unsaved
-     * work, running jobs, open transactions) are asked whatever was remembered here. Not asked for an update's [Restart now],
-     * which the user chose in the update menu. Cancel is the default button (SWT's default was No).
+     * work, running jobs, open transactions) are asked whatever was remembered here. Not asked for an update's [Restart now]
+     * and File &gt; Switch Workspace, which the user chose in their menus. Cancel is the default button (SWT's default was No).
      */
     private boolean confirmExit() {
-        if (UpdateUi.isRestartRequested()) {
+        if (UpdateUi.isRestartRequested() || WorkspaceSwitch.getRequested() != null) {
             return true;
         }
         String product = GeneralUtils.getProductName();
@@ -3343,11 +3346,22 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         JMenuItem undoSettingsItem = new JMenuItem(SettingsTransferMessages.settings_menu_undo);
         undoSettingsItem.addActionListener(e -> SettingsTransferCommands.undoImport(this, () -> scriptsPanel.reload()));
         fileMenu.add(undoSettingsItem);
+        // Where the SWT product had it: File > Switch Workspace, before Exit (not on macOS, WorkspaceSwitch.isAvailable)
+        JMenu switchWorkspaceMenu = WorkspaceSwitch.isAvailable() ? new JMenu(CoreMessages.workspace_menu_switch) : null;
+        if (switchWorkspaceMenu != null) {
+            fileMenu.addSeparator();
+            fileMenu.add(switchWorkspaceMenu);
+        }
         if (!appMenu) {
             fileMenu.addSeparator();
             fileMenu.add(exitItem);
         }
-        onMenuSelected(fileMenu, () -> fillRecentFilesMenu(recentMenu));
+        onMenuSelected(fileMenu, () -> {
+            fillRecentFilesMenu(recentMenu);
+            if (switchWorkspaceMenu != null) {
+                WorkspaceSwitch.fillMenu(switchWorkspaceMenu, this);
+            }
+        });
         fillRecentFilesMenu(recentMenu);
 
         JMenu queryMenu = new JMenu(CoreMessages.main_menu_query);
