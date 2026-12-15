@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
+import com.seizia.chromite.model.exec.plan.DBCQueryPlannerSerializable;
 import com.seizia.chromite.model.impl.local.CachedResultSet;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -43,6 +44,7 @@ import java.awt.datatransfer.StringSelection;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,7 +64,10 @@ import java.util.Locale;
  *     <li>구문 색은 RSyntaxTextArea가 아는 XML·JSON만 쓴다. 테마·글꼴은 값 패널과 같이 SQL 편집기 테마 파일과 고정폭 글꼴이다.
  *     SQL 테마는 XML 토큰을 모두 글자색으로 두므로 태그 이름·구분자·속성 값에 같은 테마의 키워드·연산자·문자열 색을 옮겨 쓴다.</li>
  *     <li>계획마다 원문이 따로라서(실제 계획은 문장마다 XML 하나) 여럿이면 고르는 목록({@link #getSelector})을 계획 탭 도구 막대에 보인다.</li>
- *     <li>저장: 형식에 맞는 확장자 하나로 저장한다. SQL Server showplan은 계획 파일 확장자 {@code .sqlplan}이다(다른 도구에서 열 수 있게).</li>
+ *     <li>저장: 형식에 맞는 확장자 하나로 저장한다. SQL Server showplan은 계획 파일 확장자 {@code .sqlplan}이다(다른 도구에서 열 수 있게).
+ *     예상 계획이고 연결의 계획기가 계획을 파일로 쓸 수 있으면({@link #setSerializer}, {@link DBCQueryPlannerSerializable}) 두 번째 형식으로
+ *     Chromite 계획 파일({@code .dbplan}, SWT의 계획 저장과 같은 JSON)을 고를 수 있다. 원문은 서버의 글이라 계획 불러오기가 읽지 못하고,
+ *     불러오기({@code SqlEditorPanel.loadPlan})는 이 파일만 읽는다. 원문이 없는 계획(불러온 계획)은 계획 파일로만 저장한다.</li>
  *     <li>글이 없을 때의 안내: 계획기가 실패한 문장(계획 없음)은 그래픽 보기와 같은 "No plan: 오류"이고, "서버가 계획 텍스트를 반환하지 않았다"는
  *     계획이 왔는데 글이 없을 때만이다. 오류는 보기보다 길 수 있어 안내는 줄을 바꾸는 {@link WrappingNote}다(값 패널의 메시지와 같은 배치).</li>
  * </ul>
@@ -76,6 +81,8 @@ import java.util.Locale;
  * - 2026-11-28 원문 보기는 창이 배율이 다른 화면으로 옮겨지면 토큰 너비를 다시 잼({@link TextAreaScale}, 앱 변경 #187, docs/chromite/design-spec.md "편집기 글꼴과 SQL 색")
  * - 2026-12-15 계획기가 실패한 문장에 "No plan: 오류"를 보임(전에는 "서버가 계획 텍스트를 반환하지 않았다"였다), 안내를 줄을 바꾸는
  *   {@link WrappingNote}로(한 줄 라벨이라 좁은 창에서 끝이 잘렸다) (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
+ * - 2026-12-15 예상 계획을 계획 파일(.dbplan)로도 저장: 원문 파일은 계획 불러오기가 읽지 못한다
+ *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 final class PlanRawView {
 
@@ -87,6 +94,7 @@ final class PlanRawView {
     private static final int WRAP_LINE_LENGTH = 2000;
     private static final int MAX_COLUMN_WIDTH = 80;
     private static final String SHOWPLAN_ROOT = "<ShowPlanXML"; //$NON-NLS-1$
+    static final String DBPLAN_EXTENSION = "dbplan"; //$NON-NLS-1$
 
     @Nullable
     private static File lastDirectory;
@@ -96,8 +104,9 @@ final class PlanRawView {
      *
      * @param text  the plan text, or null when the plan has none or there is no plan
      * @param error why there is no plan (the entry's error), null when a plan came back
+     * @param plan  the estimated plan, which can be saved as a plan file; null for an actual plan or no plan
      */
-    private record Source(@NotNull String label, @Nullable String text, @NotNull DBCPlanSourceFormat format, @Nullable String error) {
+    private record Source(@NotNull String label, @Nullable String text, @NotNull DBCPlanSourceFormat format, @Nullable String error, @Nullable DBCPlan plan) {
         @Override
         public String toString() {
             return label;
@@ -111,6 +120,8 @@ final class PlanRawView {
     private final WrappingNote messageNote = new WrappingNote(""); //$NON-NLS-1$
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
+    @Nullable
+    private DBCQueryPlannerSerializable serializer;
 
     PlanRawView() {
         textArea.setEditable(false);
@@ -148,6 +159,13 @@ final class PlanRawView {
         return selector;
     }
 
+    /**
+     * The planner of the shown estimated plans when it writes plan files, or null: Save As offers a plan file then.
+     */
+    void setSerializer(@Nullable DBCQueryPlannerSerializable serializer) {
+        this.serializer = serializer;
+    }
+
     void setEntries(@NotNull List<ExecutionPlanView.Entry> entries) {
         Source previous = (Source) selector.getSelectedItem();
         List<Source> sources = new ArrayList<>();
@@ -183,8 +201,9 @@ final class PlanRawView {
         DBCPlan plan = entry.plan();
         if (plan == null) {
             // The planner failed: the view says why, as the other views do
-            return new Source(label, null, DBCPlanSourceFormat.NONE, entry.error());
+            return new Source(label, null, DBCPlanSourceFormat.NONE, entry.error(), null);
         }
+        DBCPlan estimated = entry.actual() ? null : plan;
         Object data;
         DBCPlanSourceFormat format;
         try {
@@ -192,13 +211,13 @@ final class PlanRawView {
             format = plan.getPlanSourceDataFormat();
         } catch (Exception e) {
             log.debug("Can't read the plan source", e);
-            return new Source(label, null, DBCPlanSourceFormat.NONE, null);
+            return new Source(label, null, DBCPlanSourceFormat.NONE, null, estimated);
         }
         if (data instanceof CachedResultSet resultSet) {
-            return new Source(label, formatResultSet(resultSet), DBCPlanSourceFormat.TEXT, null);
+            return new Source(label, formatResultSet(resultSet), DBCPlanSourceFormat.TEXT, null, estimated);
         }
         String text = data == null ? null : CommonUtils.nullIfEmpty(data.toString());
-        return new Source(label, text, text == null ? DBCPlanSourceFormat.NONE : format, null);
+        return new Source(label, text, text == null ? DBCPlanSourceFormat.NONE : format, null, estimated);
     }
 
     /**
@@ -279,32 +298,38 @@ final class PlanRawView {
 
     void saveAs() {
         Source source = (Source) selector.getSelectedItem();
-        if (source == null || source.text() == null) {
+        DBCQueryPlannerSerializable planSerializer = source == null || source.plan() == null ? null : serializer;
+        if (source == null || source.text() == null && planSerializer == null) {
             return;
-        }
-        String filterName;
-        String extension;
-        if (source.format() == DBCPlanSourceFormat.XML && source.text().stripLeading().startsWith(SHOWPLAN_ROOT)) {
-            filterName = PlanMessages.plan_filter_sqlplan;
-            extension = "sqlplan"; //$NON-NLS-1$
-        } else if (source.format() == DBCPlanSourceFormat.XML) {
-            filterName = PlanMessages.plan_filter_xml;
-            extension = "xml"; //$NON-NLS-1$
-        } else if (source.format() == DBCPlanSourceFormat.JSON) {
-            filterName = PlanMessages.plan_filter_json;
-            extension = "json"; //$NON-NLS-1$
-        } else {
-            filterName = PlanMessages.plan_filter_text;
-            extension = "txt"; //$NON-NLS-1$
         }
         JFileChooser chooser = new JFileChooser(lastDirectory);
         chooser.setDialogTitle(PlanMessages.plan_raw_save_tip);
-        chooser.setFileFilter(new FileNameExtensionFilter(filterName, extension));
         chooser.setAcceptAllFileFilterUsed(false);
-        chooser.setSelectedFile(new File("execution-plan." + extension)); //$NON-NLS-1$
+        FileNameExtensionFilter rawFilter = source.text() == null ? null : createRawFilter(source);
+        FileNameExtensionFilter planFilter = planSerializer == null ? null : new FileNameExtensionFilter(PlanMessages.plan_filter_dbplan, DBPLAN_EXTENSION);
+        if (rawFilter != null) {
+            chooser.addChoosableFileFilter(rawFilter);
+        }
+        if (planFilter != null) {
+            chooser.addChoosableFileFilter(planFilter);
+        }
+        // The server's text stays the default; the plan file when there is no text
+        FileNameExtensionFilter defaultFilter = rawFilter != null ? rawFilter : planFilter;
+        chooser.setFileFilter(defaultFilter);
+        chooser.setSelectedFile(new File("execution-plan." + defaultFilter.getExtensions()[0])); //$NON-NLS-1$
+        // The file name follows the chosen format
+        chooser.addPropertyChangeListener(JFileChooser.FILE_FILTER_CHANGED_PROPERTY, e -> {
+            if (e.getNewValue() instanceof FileNameExtensionFilter filter && chooser.getSelectedFile() != null) {
+                String name = chooser.getSelectedFile().getName();
+                int dot = name.lastIndexOf('.');
+                chooser.setSelectedFile(new File((dot > 0 ? name.substring(0, dot) : name) + "." + filter.getExtensions()[0])); //$NON-NLS-1$
+            }
+        });
         if (chooser.showSaveDialog(SwingUtilities.getWindowAncestor(component)) != JFileChooser.APPROVE_OPTION) {
             return;
         }
+        boolean planFile = chooser.getFileFilter() == planFilter;
+        String extension = (planFile ? planFilter : rawFilter).getExtensions()[0];
         Path file = chooser.getSelectedFile().toPath();
         if (!file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith("." + extension)) { //$NON-NLS-1$
             file = file.resolveSibling(file.getFileName() + "." + extension); //$NON-NLS-1$
@@ -316,10 +341,32 @@ final class PlanRawView {
             return;
         }
         try {
-            Files.writeString(file, source.text(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
+            if (planFile) {
+                try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                    planSerializer.serialize(writer, source.plan());
+                }
+            } else {
+                Files.writeString(file, source.text(), StandardCharsets.UTF_8);
+            }
+        } catch (Throwable e) {
+            // A planner's serializer may fail with a runtime error on a plan it did not make
             DBWorkbench.getPlatformUI().showError(PlanMessages.plan_raw_save_tip, PlanMessages.plan_raw_save_failed, e);
         }
+    }
+
+    /**
+     * The filter of the server's text: one extension by its format (the plan file extension of SQL Server showplan).
+     */
+    @NotNull
+    private static FileNameExtensionFilter createRawFilter(@NotNull Source source) {
+        if (source.format() == DBCPlanSourceFormat.XML && source.text() != null && source.text().stripLeading().startsWith(SHOWPLAN_ROOT)) {
+            return new FileNameExtensionFilter(PlanMessages.plan_filter_sqlplan, "sqlplan"); //$NON-NLS-1$
+        } else if (source.format() == DBCPlanSourceFormat.XML) {
+            return new FileNameExtensionFilter(PlanMessages.plan_filter_xml, "xml"); //$NON-NLS-1$
+        } else if (source.format() == DBCPlanSourceFormat.JSON) {
+            return new FileNameExtensionFilter(PlanMessages.plan_filter_json, "json"); //$NON-NLS-1$
+        }
+        return new FileNameExtensionFilter(PlanMessages.plan_filter_text, "txt"); //$NON-NLS-1$
     }
 
     /**

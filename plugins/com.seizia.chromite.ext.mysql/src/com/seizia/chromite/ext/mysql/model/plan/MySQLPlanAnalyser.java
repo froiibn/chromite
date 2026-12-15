@@ -40,6 +40,10 @@ import java.util.Map;
 
 /**
  * MySQL execution plan analyser
+ *
+ * 변경 이력:
+ * - 2026-12-15 저장한 JSON 계획의 노드에 저장된 형식({@code type})을 넘김: 불러온 계획의 연산 열이 비었다
+ *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  */
 public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implements DBCQueryPlanner {
 
@@ -144,7 +148,7 @@ public class MySQLPlanAnalyser extends AbstractExecutionPlanSerializer implement
         } else {
             ExecutionPlanDeserializer<MySQLPlanNodeJSON> loader = new ExecutionPlanDeserializer<>();
             List<MySQLPlanNodeJSON> rootNodes = loader.loadRoot(dataSource, jo,
-                (datasource, node, parent) -> new MySQLPlanNodeJSON(parent, getNodeAttributes(node)));
+                (datasource, node, parent) -> new MySQLPlanNodeJSON(parent, node.has(PROP_TYPE) ? node.get(PROP_TYPE).getAsString() : null, getNodeAttributes(node)));
             return new MySQLPlanJSON(dataSource,query,rootNodes);
         }
 

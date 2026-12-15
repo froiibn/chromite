@@ -6,7 +6,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 
 ## 목적
 
-- 긴 스크립트를 읽고 다니기 쉽게 한다: 코드 접기, 문장 목록(Outline), 같은 이름 강조.
+- 긴 스크립트를 읽고 다니기 쉽게 한다: 코드 접기, 문장과 문장 안 구조의 나무(Outline), 같은 이름 강조.
 - 이름이 무엇인지 편집기에서 바로 본다: 마우스 올림 설명, Ctrl+클릭으로 개체로 이동, 자동완성 제안 옆 설명 창.
 - SWT 편집기의 글자 도구를 되살린다: 블록 주석 토글, 공백 다듬기, 구분 목록 바꾸기, 소스 코드로 복사, 웹에서 찾기, 자동 줄 바꿈.
 - 결과를 다루기 쉽게 한다: 결과 고정(다음 실행이 지우지 않음), 결과를 편집기 옆에 놓기, 결과 최대화.
@@ -18,7 +18,8 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | 클래스 | 역할 |
 |---|---|
 | `SqlFoldParser` (새) | RSyntaxTextArea `FoldParser` 구현. 문장, `BEGIN…END`·`CASE…END` 블록, 여러 줄 괄호, 여러 줄 블록 주석을 접는다. Outline과 "소스 코드로 복사"가 쓰는 문장 목록(`findStatements`) |
-| `SqlOutlinePanel` (새) | Outline 도구 창. 활성 쿼리 창(또는 DDL 탭)의 문장 목록, 고르면 편집기에서 그 문장을 선택 |
+| `SqlOutlinePanel` (새) | Outline 도구 창. 활성 쿼리 창(또는 DDL 탭)의 문장과 문장 안 구조의 나무, 고르면 편집기에서 그 부분을 선택 |
+| `SqlOutlineBuilder` (새) | 문장 하나의 안 구조(SWT `SQLOutlineNodeFullBuilder`를 옮긴 의미 모델 방문자). 작업 스레드에서 글자와 범위만 담은 노드를 만든다 |
 | `SqlObjectNavigation` (새) | 이름 위 마우스 올림 설명(`ToolTipSupplier`), Ctrl+클릭(`LinkGenerator`), 개체 설명 HTML(`describe`, 자동완성 설명 창도 씀) |
 | `SqlTextTools` (새) | 블록 주석 토글, 공백 다듬기, 구분 목록 바꾸기(설정 대화상자), 소스 코드로 복사, 웹에서 찾기 |
 | `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode`, `Host.openObjectDetails` |
@@ -72,9 +73,43 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 
 - SWT Outline 보기처럼 스크립트를 탐색하는 도구 창이다. 오른쪽 열(Properties 위)에 처음에는 숨겨 둔다. 2026-11-08부터는 열면 오른쪽 열 위쪽
   Query Library 자리의 탭이다(없으면 Properties의 탭, 둘 다 없으면 Chromite Agent 위, [swing-frontend.md](swing-frontend.md) "기본 배치: Query Library와 Chromite Agent").
-- 문장 목록은 접기와 같은 `SqlFoldParser.findStatements`다. 연결 없는 창에서도 되고, 접기 범위와 목록이 같다.
-- 문장마다 줄 번호와 주석을 뺀 첫 줄을 보인다. SWT는 문장 안의 구조(SELECT 목록, FROM 표)까지 나무로 보였는데 그것은 옮기지 않았다.
-- 문서가 바뀌면 0.4초 뒤 다시 만들고, 커서가 있는 문장을 고른다. 도구 창이 숨어 있으면 만들지 않는다.
+- 나무의 첫 단계는 문장이다. 문장 경계는 접기와 같은 `SqlFoldParser.findStatements`다. 연결 없는 창에서도 되고, 접기 범위와 목록이 같다.
+  문장마다 줄 번호와 주석을 뺀 첫 줄을 보인다.
+- 문장 아래는 SWT처럼 문장 안 구조다(`SqlOutlineBuilder`, 2026-12-15). 자동완성·마우스 올림과 같은 모델 의미 분석(`SQLQueryModelRecognizer`)의
+  문장 모델을 SWT와 같은 방문자로 돈다. 파서를 따로 두지 않는다.
+  - 쿼리: `SELECT (열들)`(열·식과 별칭, `t.*`는 그 표의 열. 연결이 없으면 쓴 그대로), `INTO`, `FROM`(표, `t AS 별칭`, `JOIN`과 `ON`/`USING`, `CROSS JOIN`,
+    집합 연산, 하위 쿼리는 그 글의 노드 아래에 다시 절), `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`. CTE는 `WITH` 아래에 이름마다 그 쿼리.
+  - 값 자리의 하위 쿼리는 "스칼라 하위 쿼리", 함수는 `이름(...)`, 형식을 알면 `: 형식`을 붙인다.
+  - `INSERT INTO t(열들)`(대상 표, 값 또는 SELECT), `UPDATE t SET (열들)`(SET, FROM, WHERE, ORDER BY), `DELETE FROM t`(WHERE),
+    `DROP`, `CREATE TABLE`(열, 제약), `ALTER TABLE`(동작), `CALL`, 제어 명령과 변수.
+  - FROM이 없는 쿼리(`SELECT 1`)에는 `FROM`을 보이지 않는다. 모델은 FROM 자리에 쿼리 전체를 범위로 한 빈 행 원본을 두는데, 쓴 절이 아니다.
+  - 노드를 고르면 편집기에서 그 부분(모델의 범위)을 선택한다.
+- 분석은 작업 스레드에서 한다(EDT를 막지 않는다). 결과는 문장 글자별로 기억해 바뀐 문장만 다시 분석한다. 결과가 오기 전에는 문장만 보인다.
+  노드 수(문장마다 3000)와 깊이(40)에 한도를 둔다.
+- 인식기에는 문장 접두어와 끝 구분자(`;`, 방언의 구분자)를 뺀 글을 넘긴다. SWT 스크립트 파서가 넘기는 쿼리와 같다(둘 다 인식기 문법에 없어 구문 오류가 된다).
+- 구문 오류가 하나라도 있는 문장은 문장만 보인다. 인식기는 오류를 건너뛰며 트리를 짐작하는데, 그 부분은 실제 구조가 아니다(SWT는 짐작한 트리를 보였다).
+  연결한 창에서 확인한 방언 구문(2026-12-15):
+
+  | DB | 구조를 보이는 문장 | 문장만 보이는 문장(인식기 문법에 없음, 오류 위치) |
+  |---|---|---|
+  | SQL Server | `SELECT TOP n`, `[dbo].[t]` 이름, `WITH (NOLOCK)`, `DECLARE @n`, `SET @n = 5`, `@변수` 조건, `SELECT … INTO #임시`, `#임시` 표, `GO`로 나눈 문장 | `EXEC proc @p = 1`(`=`), `ORDER BY … OFFSET … FETCH`(`OFFSET`), `WAITFOR DELAY` |
+  | Oracle | `FROM dual`, `ROWNUM`, `(+)` 조인 | `START WITH … CONNECT BY`(`WITH`), `FETCH FIRST n ROWS ONLY`(`n`), `/`로 끝나는 PL/SQL 블록(`END` 뒤), `MERGE`(`INTO`) |
+  | MariaDB | 백틱 이름, `LIMIT n`, `LIMIT n OFFSET m` | `INSERT … ON DUPLICATE KEY UPDATE`(`ON`), `REPLACE`(`INTO`) |
+  | PostgreSQL | `::` 형 변환, `LIMIT/OFFSET`, `ILIKE`, `->>` | `INSERT … RETURNING`(`RETURNING` 뒤 열), `DISTINCT ON`(`ON`) |
+
+  `LIMIT`·`OFFSET`·`ROWNUM`·`(+)`는 오류가 아니지만 절 노드가 없다(모델에 그 절이 없다). 오류가 난 절만 숨기고 나머지를 보이는 규칙은 두지 않았다.
+  짐작한 트리가 맞는 문장(`OFFSET … FETCH` 앞, `ON DUPLICATE KEY` 앞, `RETURNING` 앞)도 있지만, Oracle `FETCH FIRST`는 `ORDER BY` 범위가 오류 글자까지
+  늘고 PostgreSQL `DISTINCT ON`은 빈 `SELECT ()`와 없는 `FROM`을 짐작해, 오류 위치만으로는 실제 구조만 골라낼 수 없다.
+- 분석 문맥은 자동완성과 같다: 창의 연결이 연결돼 있으면 그 방언, 창의 세션의 기본 카탈로그·스키마(없으면 연결의 기본 세션), 메타데이터 읽기 설정. 연결돼 있지 않으면 연결을
+  열지 않고 표준 SQL 방언으로 메타데이터 없이 분석한다(구조는 같고 표 이름은 쓴 그대로, 형식 없음). 이때 모델은 문장의 이름을 모두 열로 가진 대역 표를 쓰므로 `*`가 가리키는 열은 펼치지 않는다. 창이 연결되거나 끊기거나 연결·세션이 바뀌면 다시 분석한다.
+  메타데이터는 자동완성처럼 모델 캐시로 읽고(캐시에 없으면 모델이 카탈로그를 읽는다), 스크립트의 문장은 실행하지 않는다.
+  카탈로그는 연결의 메타데이터 세션으로 읽고 창의 세션으로는 아무것도 보내지 않는다(2026-12-15, PostgreSQL·SQL Server 수동 커밋 창에서 확인: 캐시에 없는 표를
+  분석해도 창 세션의 마지막 문장·트랜잭션이 그대로, 커밋하지 않은 UPDATE는 그대로 남고, 긴 쿼리 실행 중 편집해도 쿼리는 결과를 내고 EDT 지연은 16 ms 이하).
+- 문장은 SWT처럼 처음에 펼쳐 절을 보인다. 사용자가 접은 문장과 펼친 안쪽 노드는 다시 만들어도 그대로다(같은 글자의 문장일 때).
+- 문서가 바뀌면 0.4초 뒤 다시 만들고, 커서가 있는 노드(펼친 곳까지 가장 깊은 것)를 고른다. 나무는 위아래로만 따라가고 옆으로는 움직이지 않는다(긴 줄이 문장 펼침 단추를 가리지 않게).
+  Outline이 편집기를 선택한 것은 커서 따라가기로 치지 않는다(고른 노드가 그 자리에서 시작하는 첫 자식으로 바뀌지 않게). 도구 창이 숨어 있으면 만들지 않는다.
+- 누르거나 Enter·화살표로 고르면 편집기에서 선택하고, 두 번 누르거나 Enter면 편집기로 초점을 옮긴다(두 번 누르기는 펼치지 않는다).
+- SWT와 다른 점: 글자 색이 없고 아이콘은 Chromite 아이콘이다. 조인 노드는 `JOIN`이다(모델에 조인 종류가 없어 SWT는 모든 조인을 `NATURAL JOIN`이라 했다).
 
 ### 같은 이름 강조, 마우스 올림 설명, Ctrl+클릭 (S35)
 
@@ -233,7 +268,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 
 ## upstream 대비 변경점
 
-- SWT의 Outline은 나무(문장 안 구조), Swing은 문장 목록이다.
+- Outline은 SWT처럼 문장 안 구조의 나무다(2026-12-15). 글자 색이 없고, 조인 노드 이름이 `JOIN`이며, 분석은 작업 스레드에서 하고 결과를 문장 글자별로 기억한다.
 - Ctrl+클릭한 데이터베이스 개체는 개체 편집기 대신 Object Details(F7과 같은 문서)를 열고, Object Explorer에서도 그 노드를 고른다.
   SWT의 F3(개체 열기)은 SSMS의 Find Next라 넣지 않았다.
 - 소스 코드로 복사는 미리 보기·옵션 대화상자 없이 기본 옵션의 형식별 메뉴다.
@@ -425,7 +460,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - MariaDB·MySQL 소문자 `information_schema.tables`: 이름 비교가 대소문자를 가린다.
   - 데이터 형식(`int4`, `text`).
 
-- Outline의 문장 안 구조(SELECT 목록, FROM 표), 연결 방언 파서 기반 문장 경계.
+- Outline의 연결 방언 파서 기반 문장 경계.
 - 결과 탭 이름 바꾸기·분리, "새 탭에서 실행".
 - 소스 코드로 복사의 옵션 대화상자(서식 유지, 줄 구분, StringBuilder).
 - 대소문자를 무시하는 같은 이름 강조.
@@ -461,3 +496,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-12-12 S35 "없는 이름의 메타데이터 조회"의 원인 2를 고침: 모델 캐시가 오류 없이 끝난 빈 목록 읽기도 기억해 빈 스키마에서 없는 이름마다 목록을 다시
   읽지 않음. "남긴 것"에서 그 항목을 지움(앱 변경 323, `chromite/jdbc-cache-empty-read`, [model-fixes.md](model-fixes.md) "성공한 빈 읽기").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Outline을 나무로 바꾸고 SWT의 문장 안 구조(SELECT 목록, FROM의 표·조인·하위 쿼리·CTE, 절, DML 대상)를 의미 모델로 보임. 분석은 작업 스레드, 문장 글자별 기억,
+  연결 안 된 창은 표준 방언(앱 변경 410, P24, `chromite/port-outline-structure-load-plan`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 FROM 없는 쿼리에 FROM을 보이지 않음, 방언 구문별 구조/문장만 표와 분석 세션 확인(앱 변경 410, 검토 뒤). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Outline 도구 창.

@@ -131,6 +131,8 @@ import java.util.function.Supplier;
  *   스크립트 글은 요청이 가진 문자열을 그대로 쓰고 제자리에서 비교함 (앱 변경 359 검토 2)
  * - 2026-12-15 프로시저 제안 설정이 PL/SQL 블록 안 문장 맨 앞에도 적용됨을 적음. 제안은 모델 엔진이 함
  *   (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
+ * - 2026-12-15 문장 접두어 뒤 본문의 시작({@link #getStatementProperStart})을 Outline의 문장 안 구조({@link SqlOutlineBuilder})도 씀
+ *   (앱 변경 410, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  */
 final class SqlCompletionAnalysis {
 
@@ -631,7 +633,7 @@ final class SqlCompletionAnalysis {
      * whitespace after it, or 0 without a prefix: the semantic model is built from there, so the statement completes as
      * the same statement without the prefix (a body starting with whitespace gave no proposals).
      */
-    private static int getStatementProperStart(@NotNull SQLDialect dialect, @NotNull String text) {
+    static int getStatementProperStart(@NotNull SQLDialect dialect, @NotNull String text) {
         int start = Math.max(0, Math.min(text.length(), dialect.getStatementPrefixLength(text)));
         if (start > 0) {
             while (start < text.length() && Character.isWhitespace(text.charAt(start))) {

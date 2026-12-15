@@ -47,6 +47,7 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | 기능 | 키 | 메뉴 |
 |---|---|---|
 | 예상 실행 계획 | Ctrl+L | Query > Display Estimated Execution Plan, 메인 창 SQL Editor 도구 막대의 계획 단추 |
+| 실행 계획 불러오기 | - | Query > Load Execution Plan…, 계획 탭 도구 막대의 열기 단추 |
 | 실제 실행 계획 포함 | Ctrl+M (macOS ⇧⌘M, 쿼리 창마다 켜고 끔) | Query > Include Actual Execution Plan, SQL Editor 도구 막대의 Actual Plan 토글(메뉴와 같은 동작, 활성 쿼리 창의 값을 보임) |
 | 쿼리 기록 | - | Query > Query History… |
 | SQL 서식 | Ctrl+Shift+F | Edit > Advanced > Format SQL |
@@ -138,6 +139,38 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
 | 모든 옵션을 다시 끔 | `EXPLAIN (FORMAT XML) …` |
 | 연결 끊음 / 다시 연결 | Options 단추 숨음 / 보임 |
 | 한국어 | 단추 "옵션", 메뉴의 옵션 이름은 SQL 낱말 그대로 |
+
+### 계획 파일 저장과 불러오기 (2026-12-15, 앱 변경 410)
+
+- **목적:** SWT의 계획 불러오기(`load.plan`)를 옮긴다. 저장한 계획을 다른 때·다른 사람이 계획 탭에서 다시 본다.
+- **형식:** 계획 파일(`.dbplan`)은 SWT와 같은 모델의 계획 직렬화(`DBCQueryPlannerSerializable`)다. JSON에 형식 버전, 서명(드라이버 이름), 날짜, 문장, 노드 트리를 쓴다.
+  원본 보기가 저장하는 서버 원문(showplan XML, `EXPLAIN` XML·JSON, `DBMS_XPLAN` 글자)은 이 형식이 아니어서 불러오기가 읽지 못한다(모델의 읽기는 직렬화 JSON만 안다).
+  그래서 원본 보기의 다른 이름으로 저장에 두 번째 형식 "Chromite 계획(*.dbplan)"을 두었다. 기본 형식은 그대로 서버 원문이고, 원문이 없는 계획(불러온 계획)은 계획 파일로만 저장한다.
+  형식을 바꾸면 파일 이름의 확장자도 따라 바뀐다.
+- **되는 연결:** 계획기가 직렬화를 구현한 연결(PostgreSQL, Oracle, MySQL·MariaDB, Altibase, Exasol, OceanBase, Ocient). SQL Server 계획기는 구현하지 않아
+  SQL Server 계획은 계획 파일로 저장하는 형식이 없고, 불러오기는 상태 줄에 "이 연결의 실행 계획은 파일에서 불러올 수 없습니다"를 보인다(계획 탭은 그대로).
+  계획 파일로 저장하는 것은 예상 계획뿐이다(SWT도 예상 계획 보기에서 저장했다). 실제 계획은 원문만 저장한다.
+- **불러오기:** Query > Load Execution Plan… 또는 계획 탭 도구 막대의 열기 단추. 실행 중이거나 계획을 만드는 중이면 꺼진다(예상 계획과 같은 조건).
+  - 창에 연결이 없으면 예상 계획처럼 연결을 먼저 고르고, 연결이 끊겨 있으면 연결한다. 모델의 읽기가 파일의 서명을 연결된 데이터 소스의 드라이버 이름과 비교하므로
+    연결된 데이터 소스가 있어야 한다. 연결 말고는 서버에 아무것도 보내지 않는다(문장·EXPLAIN 없음).
+  - 파일 고르기는 "Chromite 계획(*.dbplan)" 거르개와 모든 파일이다. 읽기는 작업 스레드에서 한다.
+  - 읽으면 계획 탭을 비우고 그 계획 하나를 예상 계획으로 보이며(세 보기, 문장은 파일의 문장), 계획 탭을 앞으로 가져온다. 불러온 계획도 다시 계획 파일로 저장할 수 있다.
+  - 계획 파일이 아니거나 다른 드라이버의 계획이거나 읽지 못하면 오류 대화상자("이 연결의 실행 계획으로 파일을 불러오지 못했습니다", 세부 정보는 접힘)이고 계획 탭은 그대로다.
+- **불러온 계획 = 예상 계획:** 불러온 계획의 트리 보기 행(모든 열)과 노드 세부 정보는 같은 문장의 예상 계획과 같다(PostgreSQL, Oracle, MariaDB, Altibase에서 조인 계획을
+  저장·불러오기 전후로 비교). 파일 형식에 없어 불러온 계획에 없는 것은 다음뿐이다.
+  - 서버 원문: 원본 보기에 보일 서버의 계획 원문(`EXPLAIN` XML·JSON, `DBMS_XPLAN` 글자)은 파일에 없다. 불러온 계획은 원본 보기가 비고, 다시 저장하면 계획 파일로만 저장한다.
+  - 실제 계획: 파일은 예상 계획만 담는다(위 "되는 연결").
+  - PostgreSQL 노드 세부 정보의 속성 순서: 값은 같지만 PostgreSQL 계획기의 읽기(`PostgrePlanNodeExternal`)가 속성을 순서 없는 맵에 담아 순서가 바뀐다.
+    파일에는 순서대로 있다(PostgreSQL 묶음은 이 변경의 범위 밖이라 고치지 않았다).
+- **모델 읽기 수정(앱 변경 410):** 처음에는 Oracle, MySQL·MariaDB, Altibase의 불러온 계획이 틀렸다. 원인과 수정:
+  - `AbstractExecutionPlanSerializer.getNodeAttributes`가 JSON 값(`JsonElement`)을 그대로 넘겨, 읽는 쪽(`JSONUtils.getString`은 `toString`)에서 글자에 따옴표가 붙고
+    (`"SELECT STATEMENT"`) 글자로 저장된 수(MySQL 비용)는 NaN이 되었다. 이제 글자·수·참거짓은 Java 값으로, 배열·객체는 JSON 그대로 넘기고, 파일의 순서를 지킨다.
+    이 메서드를 쓰는 읽기: Oracle(`OraclePlanNode`), MySQL 평문·JSON(`MySQLPlanAnalyser`), Altibase(`AltibasePlanNode`), Exasol(`ExasolPlanNode`, 글자 따옴표가 없어짐,
+    시험 서버가 없어 실행하지 못함). OceanBase·Ocient는 `getNodeAttributesAsStrings`를 써서 바뀌지 않는다. PostgreSQL은 이 메서드를 쓰지 않는다.
+  - MySQL·MariaDB JSON 노드는 읽을 때 노드 종류(`type`)를 받지 못해 연산 이름이 비었다. 읽기가 종류를 생성자에 넘긴다(`MySQLPlanNodeJSON`).
+  - Oracle은 쓰는 쪽이 표시용 연산(연산과 옵션, `TABLE ACCESS (FULL)`)을 `operation`으로 저장해 불러오면 옵션이 두 번 붙었다(`TABLE ACCESS (FULL) (FULL)`).
+    이미 저장된 파일도 그 형식이라 읽는 쪽(`OraclePlanNode`)이 끝에 붙은 옵션을 뗀다.
+- **SWT와 다른 점:** SWT는 계획 보기의 단추와 저장 단추가 따로였다. Swing은 저장을 원본 보기의 다른 이름으로 저장에 합쳤다(저장 단추가 둘이 되지 않게).
 
 ### 실행 계획 세 보기 (2026-11-07)
 
@@ -575,7 +608,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   `\n`으로 찾음(위 "대화상자와 패널의 줄바꿈", 클래스 Javadoc 추가).
 - Chromite 기존 파일(작은 연결 지점):
   - `SqlEditorPanel`: 실행 계획(도구 막대 단추, Ctrl+L 동작, 실제 계획 켜기·끄기, 수신기 감싸기), 기록 남기기, 매개변수 제공자, 편집 영역 키(편집 명령, 두 번 누르는 키, 템플릿 Tab), 커서 위치.
-  - `MainFrame`: Execution plan 탭, Query 메뉴 3항목(예상 계획, 실제 계획 포함, Query History…), Edit > Advanced 하위 메뉴, `Host.showPlan`.
+  - `MainFrame`: Execution plan 탭, Query 메뉴 4항목(예상 계획, 계획 불러오기, 실제 계획 포함, Query History…), Edit > Advanced 하위 메뉴, `Host.showPlan`.
   - `OptionsDialog`: Formatting 두 줄, Query History 한 줄, Templates 탭.
   - `QueryStatusLine`: Ln/Col 칸. `SqlCompletionPopup`: 템플릿 이름 뒤 Tab.
 - `ResultSetGrid`, `QueryResultsView`, `ResultSetGridReceiver`는 바꾸지 않았다(계획 결과 집합은 감싸는 수신기에서 걸러 냄).
@@ -697,3 +730,9 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   VERBOSE·COSTS·SETTINGS·SUMMARY·BUFFERS를 고른다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 예상 계획, 계획 탭 도구 막대.
 - 2026-12-15 Format SQL 서식기 세부 설정(`chromite/port-formatter-dialect-settings`, 앱 변경 389, 위 "SQL 서식과 편집 명령"): 들여쓰기·줄 바꿈·빈 줄 구분 기호를
   Options에서 정하고, Format SQL은 default·compact 서식기만 쓴다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 계획 파일 저장과 불러오기(`chromite/port-outline-structure-load-plan`, 앱 변경 410, P24, 위 "계획 파일 저장과 불러오기"): Query > Load Execution Plan…과
+  계획 탭의 열기 단추, 원본 보기 저장의 계획 파일(`.dbplan`) 형식. 원본 파일은 불러오기가 읽지 못한다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 계획 탭 도구 막대, 원본 보기의 다른 이름으로 저장, 예상 계획.
+- 2026-12-15 불러온 계획의 모델 읽기 수정(앱 변경 410, 검토 뒤, 위 "계획 파일 저장과 불러오기"): 노드 속성을 Java 값으로 넘기고(`AbstractExecutionPlanSerializer`),
+  MySQL JSON 노드의 종류와 Oracle 연산의 옵션을 바로 읽는다. 불러온 계획이 예상 계획과 같음을 PostgreSQL·Oracle·MariaDB·Altibase에서 확인했다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 계획기들의 계획 파일 읽기(Exasol은 확인하지 못함).

@@ -87,6 +87,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-07 저장점이 없는 드라이버의 실패한 저장 뒤 질문 {@code editor_grid_no_savepoint_question}과 단추 {@code editor_grid_keep},
  *   유지 뒤의 글 {@code editor_grid_kept}, {@code editor_grid_kept_partly}. {@code editor_grid_rollback_whole}은 사용자가 고른 롤백 뒤의 글이 됨
  *   (앱 변경 293, docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
+ * - 2026-12-15 {@code editor_outline_scalar_subquery}: Outline의 문장 안 구조에서 값 자리의 하위 쿼리 노드(앱 변경 410,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -222,6 +224,7 @@ public class EditorMessages extends NLS {
     public static String editor_nav_not_found;
     public static String editor_nav_more;
     public static String editor_outline_none;
+    public static String editor_outline_scalar_subquery;
 
     // Options > Templates (SqlTemplatesPage)
     public static String editor_templates_enabled;
