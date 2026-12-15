@@ -108,6 +108,7 @@ import java.util.Set;
  *   전에는 "성공"만 보여 무시한 오류를 표에서 알 수 없었다. 좁은 창에서 잘리므로 결과 칸의 도구 설명이 그 줄 전체다. 앱 변경 267,
  *   docs/chromite/swing-database-tasks.md "SQL 스크립트 작업"
  * - 2026-12-15 작업 복사(오른쪽 클릭 메뉴의 Copy…, SWT의 Copy task). 앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사"
+ * - 2026-12-15 실행이 끝나면(성공·실패) 작업 완료 소리(켰을 때만, SWT의 작업 완료 알림 소리). 앱 변경 379, docs/chromite/swing-notifications.md
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -474,6 +475,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             NLS.bind(success ? DatabaseTasksMessages.tasks_finished : DatabaseTasksMessages.tasks_failed, task.getName()),
             success || run == null ? null : describeError(run),
             success ? NotificationToast.Kind.INFO : NotificationToast.Kind.ERROR, null);
+        NotificationToast.playCompletionSound();
     }
 
     /**

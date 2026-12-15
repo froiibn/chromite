@@ -40,6 +40,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 효과 없는 Query Results 확인란과 함께 {@code results_transform_complex}를 지움 (앱 변경 370, docs/chromite/swing-options.md)
  * - 2026-12-15 Connections의 네트워크 절: SSL/TLS 디버그({@code conn_section_network}, {@code conn_net_debug*})
  *   (앱 변경 373, docs/chromite/swing-options.md "Options > Connections")
+ * - 2026-12-15 Notifications의 정보 알림 끄기·닫힘 시간·작업 완료 소리({@code notify_info*}, {@code notify_close_delay},
+ *   {@code notify_sound*}) (앱 변경 379, docs/chromite/swing-notifications.md)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -298,6 +300,11 @@ public class SettingsMessages extends NLS {
     public static String nav_folders_first;
     public static String nav_refresh_hint;
     public static String notify_tab;
+    public static String notify_info;
+    public static String notify_info_hint;
+    public static String notify_close_delay;
+    public static String notify_sound;
+    public static String notify_sound_tip;
     public static String notify_long;
     public static String notify_long_tip;
     public static String notify_timeout;

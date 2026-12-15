@@ -537,7 +537,7 @@ B단계는 `JSplitPane`만 쓴다. (2026-11-06 사용자가 끌어서 옮기기�
 |---|---|
 | `runWithProgress`, `runWithMonitor` | EDT에서 부르면 작업을 `AbstractJob`으로 돌리고 모달 진행 대화상자(`ProgressDialog`, 도넛 스피너와 작업 이름(2026-11-12까지는 길이를 모르는 막대, 앱 변경 #60), Cancel)에서 기다린다. 다른 스레드면 그 스레드에서 실행 |
 | `executeWithProgressBlocking` | SWT `DesktopUI`와 같은 Job. EDT에서는 진행 대화상자에서 기다리고(취소 시 `runnable.cancel()`), 다른 스레드는 `join` |
-| `showNotification`, `showWarningNotification` | 로그 + 메인 창 오른쪽 아래의 비모달 알림(`NotificationToast`, 레이어 창에 올림, 몇 초 뒤 사라짐, 누르면 `feedback` 실행) |
+| `showNotification`, `showWarningNotification` | 로그 + 메인 창 오른쪽 아래의 비모달 알림(`NotificationToast`, 레이어 창에 올림, 몇 초 뒤 사라짐, 누르면 `feedback` 실행). 2026-12-15부터 정보 알림 끄기·닫힘 시간·작업 완료 소리 설정([swing-notifications.md](swing-notifications.md)) |
 
 - 진행 대화상자는 짧은 작업에서 깜빡이지 않도록 처음 300ms는 대화상자 없이 기다린다(SWT의 짧은 대기와 같은 방식).
   기다리는 동안 EDT는 모달 대화상자의 이벤트 루프에 있으므로, 작업이 `invokeAndWait`로 띄우는 대화상자(비밀번호 입력 등)도 정상으로 뜬다.
@@ -4330,3 +4330,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
 - 2026-12-07 G단계 저장 절차: 저장점을 만들 수 없는 드라이버에서 저장이 실패하면 롤백하지 않고 롤백 / 유지를 묻는다(사용자 결정 "B: 실패 뒤 묻기",
   앱 변경 293, `chromite/save-no-savepoint-ask`, [swing-grid-editing.md](swing-grid-editing.md) "저장점을 만들 수 없는 드라이버"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-13 "편집 가능 판단": 순서 1의 이유(`DBExecUtils.getResultSetReadOnlyStatus`)를 모델 번들 `ModelMessages`(영어·한국어)에서 가져온다. 한국어 화면의 읽기 전용 줄이 "읽기 전용: Connection is in read-only state"처럼 영어 이유를 보이던 문제(앱 변경 336, `chromite/readonly-reason-text`). 영어 화면의 문구는 그대로다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "DBPPlatformUI B단계 구현"의 알림 줄: 알림 설정(정보 알림 끄기, 닫힘 시간, 작업 완료 소리)을 [swing-notifications.md](swing-notifications.md)로 가리킴
+  (앱 변경 379, `chromite/port-notification-settings`). 회귀 테스트는 실행하지 않았다.

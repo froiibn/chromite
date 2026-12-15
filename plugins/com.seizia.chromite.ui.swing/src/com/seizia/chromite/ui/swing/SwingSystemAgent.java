@@ -24,6 +24,8 @@ import com.seizia.chromite.runtime.ui.DBPPlatformUI;
 import com.seizia.chromite.runtime.ui.UIServiceSystemAgent;
 import org.jkiss.code.NotNull;
 
+import javax.swing.*;
+
 /**
  * 오래 걸린 작업이 끝났음을 알리는 서비스({@link UIServiceSystemAgent})의 Swing 구현.
  *
@@ -41,6 +43,8 @@ import org.jkiss.code.NotNull;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-08 설정 키와 기본값을 Options &gt; Notifications({@link NotificationsOptionsPage})가 쓰도록 패키지에 공개, 읽기를
  *   {@link #isLongOperationNotify}로 모음 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
+ * - 2026-12-15 알림과 함께 작업 완료 소리({@link NotificationToast#playCompletionSound}, 켰을 때만): SWT도 이 알림에 소리를 냈다
+ *   (앱 변경 379, docs/chromite/swing-notifications.md)
  */
 public class SwingSystemAgent implements UIServiceSystemAgent {
 
@@ -77,5 +81,6 @@ public class SwingSystemAgent implements UIServiceSystemAgent {
         } else {
             platformUI.showNotification(ErrorMessages.agent_long_operation_finished, message, status == IStatus.ERROR, null);
         }
+        SwingUtilities.invokeLater(NotificationToast::playCompletionSound);
     }
 }
