@@ -373,16 +373,21 @@ SWT 속성 보기의 하이퍼링크(`PropertyTreeViewer`·`ObjectViewerRenderer
   | Cache Size | `CACHE n`, 0이면 `NO CACHE`, 비우면 `CACHE`(서버 기본 크기) |
 
   현재 값(Value)은 읽기 전용이다. 모델은 `sys.sequences`의 `start_value`·`is_cycling`·`is_cached`·`cache_size`를 더 읽는다.
+  ALTER가 성공하면 같은 세션에서 그 시퀀스의 `sys.sequences` 행을 다시 읽는다(`SQLServerSequence.readValues`, ALTER 문장의 실행 뒤 처리).
+  그래서 비운 최소값·최대값은 서버가 넣은 형식의 끝값으로, RESTART 뒤의 Value는 새 현재 값으로 바로 보인다. 실패한 문장은 읽지 않아 되돌리기가 이전 값을 되살린다.
 - MariaDB: 증가값·최솟값·최댓값·캐시·시작값·순환을 `updatable`로 하고 setter를 두었다. `MySQLSequenceManager`는 정의 글을 바꾼 변경(소스 편집)이 아니면
   바꾼 절만 적은 `ALTER SEQUENCE DB.이름 …`(`INCREMENT BY`, `MINVALUE`/`NO MINVALUE`, `MAXVALUE`/`NO MAXVALUE`, `START WITH`, `CACHE`, `CYCLE`/`NOCYCLE`)를 만든다.
   시작 값은 `START WITH`라 시작 값만 바뀌고 시퀀스는 다시 시작하지 않는다(MariaDB 11.8에서 확인). 모델에 현재 값이 없어 RESTART는 두지 않았다.
   최솟값·최댓값을 비우면 서버가 정한 값을 다시 읽는다. 이 속성들은 모니터를 받아 늦게 읽는 속성이라, 빈 값이 남으면 다음 변경이 실패했을 때
   되돌리기(`PropertySourceEditable`)가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰어 그리드에 거절된 값이 남았다.
+  ALTER가 성공하면 같은 세션에서 시퀀스 표를 다시 읽는다(`MySQLSequence.readValues`). 미리 보기와 실행 사이에 값을 읽는 일이 있어도 그리드는 서버 값을 보인다.
+- 두 관리자 모두 절을 객체의 값이 아니라 명령에 담긴 값(사용자가 넣은 값)으로 만든다. 문장은 미리 보기 때(`ExplorerObjectCommands.prepare`)와
+  실행 때(`AbstractCommandContext.saveChanges`) 두 번 만들어지므로, 그 사이에 객체를 다시 읽는 일이 있으면 미리 보기와 다른 문장이 실행될 수 있다.
+  MariaDB는 최솟값·최댓값을 비우면 다음 모니터 읽기가 서버의 이전 값을 객체에 넣으므로 이 경우가 실제로 생길 수 있는 구조였다.
 - New Sequence…는 두 DB 모두 전부터 폴더 메뉴가 쿼리 창에 여는 CREATE 틀이다(관리자와 상관없음). SQL Server 관리자는 만들기를 하지 않는다(`canCreateObject` false, 동의어 관리자와 같음).
 
 ### 알려진 점
 
-- SQL Server에서 Min·Max를 비우면 그리드가 새로 고칠 때까지 빈 값이다(서버는 형식의 끝값을 넣는다). Start Value로 다시 시작해도 Value는 새로 고칠 때까지 옛 값이다.
 - 거절된 변경은 서버 오류(SQL Server Msg 11704, MariaDB 4085)를 그대로 보이고 그리드와 서버가 원래 값이다.
 
 ### 확인 (2026-12-15, 이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, Properties 창)
@@ -411,6 +416,19 @@ SQL Server 2022(16.0.4315.2)·MariaDB 11.8.9·PostgreSQL 17 시험 서버의 scr
 한국어 이름: SQL Server 현재 값·최소값·최대값·증분·시작 값·순환·캐시 크기, MariaDB 증분·최소값·최대값·캐시 크기·시작 값·순환.
 한국어 삭제는 "MS에서 시퀀스 "chr_400.dbo.chr_400_d"을(를) 삭제하시겠습니까?" → `DROP SEQUENCE dbo.chr_400_d;` → 카탈로그에서 없어짐.
 
+검토 뒤 다시 확인(같은 조건, 값을 다시 읽게 고친 빌드). "읽기"는 미리 보기 창이 열린 동안 다른 스레드에서 객체의 값을 모니터로 읽은 것이다
+(실행 전에 서버의 이전 값을 객체에 넣는 경우). 실행된 문장은 Query Manager 기록이다.
+
+| DB | 바꾼 것 | 실행된 문장 | 카탈로그 | 그리드 |
+|---|---|---|---|---|
+| MariaDB | Minimum value -100, Maximum value 5000000 | `… MINVALUE -100`, `… MAXVALUE 5000000` | minvalue -100, maxvalue 5000000 | 같음 |
+| MariaDB | 읽기(-100) 뒤 Minimum value 비움, 읽기(5000000) 뒤 Maximum value 비움 | `… NO MINVALUE`, `… NO MAXVALUE` | minvalue 1, maxvalue 9223372036854775806 | 1, 9223372036854775806 |
+| MariaDB | -100, 5000(거절 4085), 읽기 뒤 비움 | `… MINVALUE 5000`(4085), `… NO MINVALUE` | minvalue 1 | 거절 뒤 -100, 비운 뒤 1 |
+| MariaDB(한국어) | 최소값 -100, 최대값 5000000, 읽기 뒤 둘 다 비움, 끊고 다시 연결 | `… NO MINVALUE`, `… NO MAXVALUE` | minvalue 1, maxvalue 9223372036854775806 | 같음 |
+| SQL Server | Start Value 300 | `… RESTART WITH 300;` | start 300, current 300 | Value·Start Value 300(새로 고침 없이) |
+| SQL Server | Min 비움, Max 비움, Cache Size 비움 | `… NO MINVALUE;`, `… NO MAXVALUE;`, `… CACHE;` | min -9223372036854775808, max 9223372036854775807, cache_size NULL | 같은 끝값, Cache Size 빈 값 |
+| SQL Server | Min 500(현재 값 300) | `… MINVALUE 500;` | 오류 Msg 11704, 서버 그대로 | 이전 값 -9223372036854775808 |
+| SQL Server(한국어) | 시작 값 700, 최소값 -50, 최대값 비움, 최대값 100(현재 값 700) | `… RESTART WITH 700;`, `… MINVALUE -50;`, `… NO MAXVALUE;`, `… MAXVALUE 100;`(11704) | start 700, current 700, min -50, max 9223372036854775807 | 같음, 끊고 다시 연결·연결 새로 고침 뒤에도 같음 |
 ## upstream 대비 변경점
 
 - SWT `EntityEditor`의 Properties 탭(편집·Save·Revert·View Script)을 Properties 창과 Object Details 속성 탭의 바로 저장으로 바꿨다.
@@ -492,3 +510,5 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
 - 2026-12-15 "SQL Server·MariaDB 시퀀스": SQL Server 시퀀스 관리자(속성 편집·삭제), MariaDB 시퀀스의 바꾼 절만 적는 ALTER(앱 변경 400 P16,
   `chromite/port-sequence-edit-mssql-dependencies`). 확인 기록의 두 시퀀스 줄에 고쳤다고 적음. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 두 DB의 시퀀스 소스 편집·DDL 보기·Schema Compare(MariaDB 시퀀스 값 읽기), SQL Server 시퀀스 삭제.
+- 2026-12-15 "SQL Server·MariaDB 시퀀스" 검토: 두 관리자가 절을 명령의 값으로 만들고, 성공한 ALTER 뒤 같은 세션에서 시퀀스 값을 다시 읽는다.
+  SQL Server의 "알려진 점"(비운 Min·Max, RESTART 뒤 Value가 새로 고칠 때까지 옛 값)을 지움. 다시 확인한 표를 더함. 회귀 테스트는 실행하지 않았다.

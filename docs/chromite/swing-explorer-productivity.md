@@ -224,6 +224,9 @@ PostgreSQL·Oracle과 같은 자리(탐색기의 가상 폴더 → 개체 세부
   쓰는 쪽은 `referenced_id`가 이 개체인 행, 쓰이는 쪽은 `referencing_id`가 이 개체인 행이다. 다른 DB를 가리키는 이름은 DB 칸이 차고 링크가 없다.
 - 개체 유형은 `SQLServerObjectType`의 이름("Table", "View", "SQL Stored Procedure" 등)이고, 그 열거형에 없는 유형(시퀀스 등)은 서버의 `type_desc`(`SEQUENCE_OBJECT`)다.
   링크(Object 칸)는 그 열거형이 찾을 수 있는 개체(테이블·뷰·루틴·동의어)만이다.
+- 행의 고유 이름(트리 노드 ID)은 DB·스키마·이름 중 있는 부분을 점으로 이은 것이다(`chr_400b.dbo.t`, `dbo.t`, 스키마 없이 확인되지 않은 이름은 `t`).
+  같은 개체를 `dbo.t`와 `t`로 쓰면 서버가 찾은 스키마로 채워 한 행이 된다. 같은 DB의 개체를 세 부분 이름(`DB.dbo.t`)으로도 쓰면 카탈로그가 다른 행으로 적으므로
+  고유 이름이 다른 두 행(`dbo.t`, `DB.dbo.t`)으로 보인다. 같은 고유 이름의 두 행은 형식만 다른 행이어야 하는데 한 모듈 안에서는 생기지 않는다.
 
 ### 확인 (2026-12-15, 이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어)
 
@@ -240,6 +243,9 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
 개체 세부 정보의 탭: 테이블 `[Properties] [Columns] [Unique Keys] [Check constraints] [Foreign Keys] [Indexes] [References] [Dependencies] [Triggers] [Extended Properties] [DDL]`,
 프로시저 `[Properties] [Dependencies] [DDL]`. 링크 칸의 테이블·뷰·루틴은 개체다.
 한국어: 탭 "종속성", 묶음 "이 개체가 쓰는 개체"·"이 개체를 쓰는 개체", 열 이름·개체 유형·스키마·데이터베이스·개체, 행은 영어와 같다.
+
+고유 이름(검토 뒤): 프로시저가 `chr_400_missing`, `dbo.chr_400_t`와 `chr_400_t`, `chr_400.dbo.chr_400_t`, 다른 DB의 `chr_400b.dbo.chr_400_t`를 쓰면
+카탈로그 5행이 Depends On 4행이 되고, 노드 ID는 `chr_400_missing`, `dbo.chr_400_t`, `chr_400.dbo.chr_400_t`, `chr_400b.dbo.chr_400_t`다(전에는 `null.null.chr_400_missing` 꼴). 연결 새로 고침 뒤에도 4행이다.
 
 ## 남긴 것
 
@@ -265,4 +271,5 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
 - 2026-12-09 개체 세부 정보 목록 탭의 칸 편집(속성 탭과 같은 규칙·저장)과 테이블 문서의 디자인 단추(앱 변경 #310, `chromite/details-list-edit`). 12-04의 "목록 안 편집 없음"을 사용자가 바꿈.
 - 2026-12-15 선택한 개체로 거르기(Hide / Show Only), Filter 대화상자의 저장한 필터, 연결 두 번 클릭 "최근 스크립트 열기"(앱 변경 369, `chromite/port-explorer-filters-double-click`). "남긴 것"의 이름 붙인 저장 필터를 지움.
 - 2026-12-15 SQL Server 종속성 폴더·탭(앱 변경 400 P16, `chromite/port-sequence-edit-mssql-dependencies`). "SQL Server 종속성", "남긴 것"의 SQL Server 종속성 탭 줄을 지움.
+- 2026-12-15 SQL Server 종속성 행의 고유 이름을 있는 부분(DB·스키마·이름)만으로 만듦(앱 변경 400 검토). 같은 개체가 두 행으로 보이는 경우를 적음. 회귀 테스트는 실행하지 않았다.
   회귀 테스트는 실행하지 않았다.

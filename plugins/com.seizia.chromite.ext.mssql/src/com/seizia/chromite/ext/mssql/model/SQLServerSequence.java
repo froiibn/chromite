@@ -23,10 +23,19 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
+import org.jkiss.utils.CommonUtils;
+
+import java.sql.SQLException;
 
 /**
  * SQLServerSequence
@@ -36,10 +45,13 @@ import com.seizia.chromite.model.struct.rdb.DBSSequence;
  * 시작 값은 따로 바꾸는 절이 없고 {@code RESTART WITH}가 바꾸므로(서버가 {@code sys.sequences.start_value}와 {@code current_value}를 그 값으로 둠)
  * 시작 값을 고치면 시퀀스가 그 값에서 다시 시작한다. 캐시는 Oracle 모델처럼 한 속성이다: 0은 {@code NO CACHE}, 빈 값은 서버 기본 크기의
  * {@code CACHE}({@code is_cached} 1, {@code cache_size} NULL), 그 밖의 수는 {@code CACHE n}.
+ * ALTER가 성공하면 관리자가 같은 세션에서 이 시퀀스의 행을 다시 읽는다({@link #readValues}): 서버가 정한 값(비운 최소값·최대값의 형식 끝값,
+ * RESTART 뒤의 현재 값)을 새로 고치지 않아도 보이고, 실패한 변경은 읽지 않으니 되돌리기가 이전 값을 되살린다.
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 시작 값·순환·캐시를 읽고, 증분·최소값·최대값·시작 값·순환·캐시를 고칠 수 있게 함
  *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
+ * - 2026-12-15 Chromite: 성공한 ALTER 뒤 서버 값을 다시 읽음({@link #readValues}). 생성자의 설명 자기 대입은 그대로(범위 밖, 보고만)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
 {
@@ -208,6 +220,30 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
 
     public SQLServerSchema getSchema() {
         return schema;
+    }
+
+    /**
+     * Reads this sequence's row of {@code sys.sequences} again in the session that changed it (after a successful
+     * ALTER SEQUENCE): the values the server set, as the cache would read them.
+     */
+    public void readValues(@NotNull DBCSession session) throws DBCException {
+        String sql = "SELECT * FROM " + SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences") + " WHERE object_id=?"; //$NON-NLS-1$ //$NON-NLS-2$
+        try (JDBCPreparedStatement dbStat = ((JDBCSession) session).prepareStatement(sql)) {
+            dbStat.setLong(1, objectId);
+            try (JDBCResultSet resultSet = dbStat.executeQuery()) {
+                if (resultSet.next()) {
+                    lastValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "current_value"));
+                    minValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "minimum_value"));
+                    maxValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "maximum_value"));
+                    incrementBy = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "increment"));
+                    startValue = CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "start_value"));
+                    cycle = JDBCUtils.safeGetBoolean(resultSet, "is_cycling");
+                    cacheSize = JDBCUtils.safeGetBoolean(resultSet, "is_cached") ? JDBCUtils.safeGetInteger(resultSet, "cache_size") : Integer.valueOf(0);
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
+        }
     }
 
 }

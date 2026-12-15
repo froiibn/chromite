@@ -18,6 +18,8 @@ package com.seizia.chromite.ext.mssql.edit;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.SQLServerSchema;
 import com.seizia.chromite.ext.mssql.model.SQLServerSequence;
 import com.seizia.chromite.model.DBPDataSource;
@@ -25,6 +27,7 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCFeatureNotSupportedException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -41,11 +44,16 @@ import java.util.Map;
  * ALTER SEQUENCE와 DROP SEQUENCE는 DB 이름을 앞에 받지 않으므로(Msg 166) 스키마 이름까지만 쓰고, 다른 관리자처럼 시퀀스의 DB로
  * 갔다가 돌아오는 {@code USE} 쌍을 둔다. 새 시퀀스는 폴더의 New Sequence…가 쿼리 창에 여는
  * CREATE 틀이 맡으므로 여기서는 만들지 않는다(동의어 관리자와 같음).
+ * 절은 객체가 아니라 명령에 담긴 사용자가 넣은 값으로 만든다: 문장은 미리 보기 때와 실행 때 두 번 만들어지고, 그 사이에 객체 값이 다시 읽힐 수 있다.
+ * ALTER가 성공하면 같은 세션에서 시퀀스의 행을 다시 읽어 서버가 정한 값을 보인다({@code SQLServerSequence#readValues}).
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
+ * - 2026-12-15 절을 명령의 값으로 만듦, 성공한 ALTER 뒤 시퀀스 값을 다시 읽음(앱 변경 400 검토)
  */
 public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSequence, SQLServerSchema> {
+
+    private static final Log log = Log.getLog(SQLServerSequenceManager.class);
 
     @Nullable
     @Override
@@ -92,27 +100,28 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
         @NotNull ObjectChangeCommand command,
         @NotNull Map<String, Object> options
     ) {
+        // The values the user entered (the command's), not the object's: the statement is built again for the execution
+        // after the preview, and the object may have been read again in between
         SQLServerSequence sequence = command.getObject();
         StringBuilder clauses = new StringBuilder();
-        if (command.hasProperty("startValue") && sequence.getStartValue() != null) {
+        if (command.getProperty("startValue") instanceof Number startValue) {
             // The only clause that sets the start value; it restarts the sequence there
-            clauses.append(" RESTART WITH ").append(toText(sequence.getStartValue()));
+            clauses.append(" RESTART WITH ").append(toText(startValue));
         }
-        if (command.hasProperty("incrementBy") && sequence.getIncrementBy() != null) {
-            clauses.append(" INCREMENT BY ").append(toText(sequence.getIncrementBy()));
+        if (command.getProperty("incrementBy") instanceof Number incrementBy) {
+            clauses.append(" INCREMENT BY ").append(toText(incrementBy));
         }
         if (command.hasProperty("minValue")) {
-            clauses.append(sequence.getMinValue() == null ? " NO MINVALUE" : " MINVALUE " + toText(sequence.getMinValue()));
+            clauses.append(command.getProperty("minValue") instanceof Number minValue ? " MINVALUE " + toText(minValue) : " NO MINVALUE");
         }
         if (command.hasProperty("maxValue")) {
-            clauses.append(sequence.getMaxValue() == null ? " NO MAXVALUE" : " MAXVALUE " + toText(sequence.getMaxValue()));
+            clauses.append(command.getProperty("maxValue") instanceof Number maxValue ? " MAXVALUE " + toText(maxValue) : " NO MAXVALUE");
         }
         if (command.hasProperty("cycle")) {
-            clauses.append(sequence.isCycle() ? " CYCLE" : " NO CYCLE");
+            clauses.append(Boolean.TRUE.equals(command.getProperty("cycle")) ? " CYCLE" : " NO CYCLE");
         }
         if (command.hasProperty("cacheSize")) {
-            Number cacheSize = sequence.getCacheSize();
-            if (cacheSize == null) {
+            if (!(command.getProperty("cacheSize") instanceof Number cacheSize)) {
                 clauses.append(" CACHE");
             } else if (cacheSize.longValue() == 0) {
                 clauses.append(" NO CACHE");
@@ -124,10 +133,9 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
             return;
         }
         addDatabaseSwitchAction1(executionContext, actions, sequence.getSchema().getDatabase());
-        actions.add(new SQLDatabasePersistAction("Alter sequence", "ALTER SEQUENCE " + sequence.getSchemaQualifiedName() + clauses)); //$NON-NLS-2$
+        actions.add(new AlterSequenceAction(sequence, "ALTER SEQUENCE " + sequence.getSchemaQualifiedName() + clauses)); //$NON-NLS-1$
         addDatabaseSwitchAction2(executionContext, actions, sequence.getSchema().getDatabase(), options);
     }
-
     @Override
     protected void addObjectDeleteActions(
         @NotNull DBRProgressMonitor monitor,
@@ -140,6 +148,33 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
         addDatabaseSwitchAction1(executionContext, actions, sequence.getSchema().getDatabase());
         actions.add(new SQLDatabasePersistAction("Drop sequence", "DROP SEQUENCE " + sequence.getSchemaQualifiedName())); //$NON-NLS-2$
         addDatabaseSwitchAction2(executionContext, actions, sequence.getSchema().getDatabase(), options);
+    }
+
+    /**
+     * ALTER SEQUENCE that reads the sequence's row again when it succeeded, in the same session: the grid shows the
+     * values the server set (the type's bound for an emptied minimum or maximum, the current value after RESTART). A
+     * failed statement reads nothing, so the change is undone to the old values.
+     */
+    private static class AlterSequenceAction extends SQLDatabasePersistAction {
+        private final SQLServerSequence sequence;
+
+        AlterSequenceAction(@NotNull SQLServerSequence sequence, @NotNull String script) {
+            super("Alter sequence", script); //$NON-NLS-1$
+            this.sequence = sequence;
+        }
+
+        @Override
+        public void afterExecute(@NotNull DBCSession session, @Nullable Throwable error) {
+            if (error != null) {
+                return;
+            }
+            try {
+                sequence.readValues(session);
+            } catch (DBException e) {
+                // The change is done; only the shown values may be the entered ones until a refresh
+                log.debug("Error reading sequence values after ALTER SEQUENCE", e);
+            }
+        }
     }
 
     /**

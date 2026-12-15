@@ -56,6 +56,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 400 P16, docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-15 고유 이름을 빈 부분 없이 만듦(전에는 {@code null.null.이름}) (앱 변경 400 검토)
  */
 public class SQLServerDependency implements DBSObject, DBPUniqueObject, DBPImageProvider {
 
@@ -225,10 +226,21 @@ public class SQLServerDependency implements DBSObject, DBPUniqueObject, DBPImage
         return group.getDataSource();
     }
 
+    /**
+     * The name as the catalog row gives it: database, schema and name, without the parts it has not (an object of this
+     * database has no database, a name-only reference that the server did not resolve has no schema). The tree keys its
+     * node by it, so entries of the same name in two databases stay apart.
+     */
     @NotNull
     @Override
     public String getUniqueName() {
-        return databaseName + '.' + schemaName + '.' + name;
+        StringBuilder uniqueName = new StringBuilder();
+        for (String part : new String[]{databaseName, schemaName}) {
+            if (!CommonUtils.isEmpty(part)) {
+                uniqueName.append(part).append('.');
+            }
+        }
+        return uniqueName.append(name).toString();
     }
 
     @Nullable

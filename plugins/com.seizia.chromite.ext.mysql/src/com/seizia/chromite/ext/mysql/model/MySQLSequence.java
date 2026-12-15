@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -56,7 +57,8 @@ import java.util.regex.Pattern;
  *     <li>증가값·최솟값·최댓값·캐시·시작값·순환은 {@code updatable} 속성이라 Properties 창과 Object Details 속성 탭에서 고친다. 문장은
  *     {@code MySQLSequenceManager}가 바뀐 속성의 절만으로 만든 ALTER SEQUENCE다. 값을 쓰면 읽어 둔 DDL 글을 버려, DDL 보기가 서버의 글을 다시 읽는다.
  *     최솟값·최댓값을 비우면(NO MINVALUE·NO MAXVALUE) 서버가 정한 값을 다시 읽는다: 빈 값이 남으면 화면이 비어 보이고, 이 속성들은 모니터를 받아
- *     늦게 읽는 속성이라 다음 변경이 실패했을 때 되돌리기가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰었다({@code PropertySourceEditable}).</li>
+ *     늦게 읽는 속성이라 다음 변경이 실패했을 때 되돌리기가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰었다({@code PropertySourceEditable}).
+ *     ALTER SEQUENCE가 성공하면 관리자가 같은 세션에서 값을 다시 읽어({@link #readValues}), 화면은 서버가 가진 값을 보인다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -66,6 +68,8 @@ import java.util.regex.Pattern;
  * - 2026-12-15 Chromite: 증가값·최솟값·최댓값·캐시·시작값·순환을 고칠 수 있게 함(setter, 읽어 둔 DDL 글 버림)
  *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스"). 최솟값·최댓값을 비우면 값을 다시 읽음,
  *   다시 읽을 때 순환 여부도 서버 값으로 둠(전에는 켜기만 했다)
+ * - 2026-12-15 Chromite: 관리자용 모니터 없는 조회(캐시·시작값·순환)를 지움. 관리자는 명령에 담긴 값으로 문장을 만든다(앱 변경 400 검토).
+ *   성공한 ALTER SEQUENCE의 세션에서 값을 다시 읽음({@link #readValues}): 미리 보기와 실행 사이에 읽힌 옛 값이 화면에 남았다
  */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
@@ -112,23 +116,39 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
     private void loadInfo(DBRProgressMonitor monitor) {
         if (!isInfoLoaded && !CommonUtils.isEmpty(name)) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load sequence info")) {
-                try (JDBCStatement dbStat = session.createStatement()) {
-                    try (JDBCResultSet dbResult = dbStat.executeQuery("SELECT * FROM " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
-                        if (dbResult != null && dbResult.nextRow()) {
-                            incrementBy = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment"));
-                            minValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "minimum_value"));
-                            maxValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "maximum_value"));
-                            startValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "start_value"));
-                            cacheSize = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "cache_size"));
-                            // Read again after NO MINVALUE or NO MAXVALUE: the server's value either way
-                            isCycle = JDBCUtils.safeGetInt(dbResult, "cycle_option") == 1;
-                            isInfoLoaded = true;
-                        }
-                    }
-                }
+                readInfo(session);
             } catch (SQLException | DBCException e) {
                 log.debug("Error reading sequence info", e);
             }
+        }
+    }
+
+    private void readInfo(@NotNull JDBCSession session) throws SQLException, DBCException {
+        try (JDBCStatement dbStat = session.createStatement()) {
+            try (JDBCResultSet dbResult = dbStat.executeQuery("SELECT * FROM " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
+                if (dbResult != null && dbResult.nextRow()) {
+                    incrementBy = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment"));
+                    minValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "minimum_value"));
+                    maxValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "maximum_value"));
+                    startValue = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "start_value"));
+                    cacheSize = CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "cache_size"));
+                    // Read again after NO MINVALUE or NO MAXVALUE: the server's value either way
+                    isCycle = JDBCUtils.safeGetInt(dbResult, "cycle_option") == 1;
+                    isInfoLoaded = true;
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads the values again in the session of a successful ALTER SEQUENCE: what the server keeps, also when a read
+     * between the preview and the execution put the old values into this object.
+     */
+    public void readValues(@NotNull DBCSession session) throws DBCException {
+        try {
+            readInfo((JDBCSession) session);
+        } catch (SQLException e) {
+            throw new DBCException(e, session.getExecutionContext());
         }
     }
 
@@ -237,24 +257,6 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
     public void setCycle(boolean cycle) {
         this.isCycle = cycle;
         body = null;
-    }
-
-    /**
-     * The value of the property for the ALTER SEQUENCE clause, after {@link #loadInfo} (the manager has no monitor
-     * for the getters above).
-     */
-    @Nullable
-    public Number getCacheSize() {
-        return cacheSize;
-    }
-
-    @Nullable
-    public Number getStartValue() {
-        return startValue;
-    }
-
-    public boolean isCycle() {
-        return isCycle;
     }
 
     @Nullable
