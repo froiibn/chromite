@@ -751,13 +751,16 @@ nativeProceduralCondition: booleanTerm (OR booleanTerm)*;
 firebirdBlock: {isFirebirdProceduralSyntax()}?
     ({this.getInputStream().LA(1) == SQLStandardLexer.DECLARE}? localVariableDeclaration Semicolon)* proceduralBlock;
 // Occupy the former Firebird declaration slot to preserve the ids of subsequent generated rules.
-localTypedVariable: identifier localVariableType ((EqualsOperator|DEFAULT) valueExpression)?;
+// PL/SQL and PL/pgSQL initialise with :=. Without it the declaration section fails, and the script-variable alternative
+// of sqlQuery or the raw routine body takes over the whole block.
+localTypedVariable: identifier localVariableType ((EqualsOperator|DEFAULT|assignmentOperator) valueExpression)?;
 // UNTIL ends the body, rather than being consumed by a permissive unknown statement.
 proceduralRepeat: {isGenericProceduralSyntax()}? REPEAT proceduralStatements UNTIL proceduralRepeatCondition? (END REPEAT)?;
 proceduralRepeatCondition: (~(END|Semicolon))+;
 // T-SQL's END TRY / BEGIN CATCH delimit separate arms, not successive BEGIN/END blocks.
 proceduralTryCatch: {isTsqlProceduralSyntax()}? BEGIN TRY proceduralStatements END TRY BEGIN CATCH proceduralStatements END CATCH;
-localVariableType: dataType typeModifier*;
+// An anchored type (t%ROWTYPE, t.c%TYPE) names a relation or column, not a data type to resolve.
+localVariableType: dataType typeModifier* | anchoredTypeReference;
 typeArguments: LeftParen (anyValue (Comma anyValue?)* )? RightParen?;
 typeModifier: {modifierAhead(false)}? anyWord;
 signatureModifier: {modifierAhead(true)}? anyWord;
@@ -771,4 +774,14 @@ routineResultList: LeftParen (routineResultField (Comma routineResultField?)* )?
 routineResultField: {namedRoutineArgumentAhead()}? identifier dataType typeModifier* | dataType typeModifier*;
 routineTrailing: routineBody routineDefinitionExtension*;
 // A declaration section cannot consume the BEGIN block it is supposed to precede.
-proceduralDeclaration: localVariableDeclaration|cursorDeclaration|localRelationDeclaration|localRoutineDeclaration;
+proceduralDeclaration: localVariableDeclaration|cursorDeclaration|localRelationDeclaration|localRoutineDeclaration
+    |proceduralCursorDeclaration|proceduralExceptionDeclaration|proceduralTypeDeclaration;
+anchoredTypeReference: qualifiedName Percent anyWord;
+// PL/SQL names the cursor after the keyword (CURSOR c [(params)] [RETURN type] IS query). It is a rule of its own, not
+// an alternative of cursorDeclaration, so that CURSOR is not offered as a statement start wherever cursorDeclaration is.
+proceduralCursorDeclaration: CURSOR cursorName routineSignature? (RETURN localVariableType)? IS directSqlDataStatement?;
+proceduralExceptionDeclaration: identifier EXCEPTION;
+// The lexer reads the colon of := as a named-parameter prefix when the dialect has more than one prefix (PostgreSQL).
+assignmentOperator: (Colon|CustomNamedParameterPrefix) EqualsOperator;
+// PL/SQL type definitions (TABLE OF, VARRAY, RECORD, REF CURSOR) declare no rows or variables; the body stays opaque.
+proceduralTypeDeclaration: TYPE identifier (IS|AS) (~(Semicolon|BEGIN|DECLARE|END))+;

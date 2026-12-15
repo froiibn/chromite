@@ -35,7 +35,16 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Cursor, table variable or temporary table declaration. */
+/**
+ * Cursor, table variable or temporary table declaration.
+ * <p>
+ * 설계: 커서는 이름과 질의만 본다. 그래서 커서 이름이 키워드 앞에 오는 형태({@code cursorDeclaration})와 뒤에 오는
+ * PL/SQL 형태({@code proceduralCursorDeclaration})를 같은 길로 읽는다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-15 PL/SQL {@code CURSOR c [(params)] [RETURN type] IS query}도 커서로 읽음(앱 변경 398,
+ *   docs/chromite/swing-sql-completion.md "PL/SQL 선언부")
+ */
 public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatementModel {
     @Nullable
     private final SQLQuerySymbolEntry name;
@@ -63,7 +72,7 @@ public final class SQLQueryRelationDeclarationStatement extends SQLQueryStatemen
     @NotNull
     public static SQLQueryRelationDeclarationStatement recognize(@NotNull SQLQueryModelRecognizer recognizer, @NotNull STMTreeNode node) {
         int kind = node.getNodeKindId();
-        boolean cursor = kind == SQLStandardParser.RULE_cursorDeclaration;
+        boolean cursor = kind == SQLStandardParser.RULE_cursorDeclaration || kind == SQLStandardParser.RULE_proceduralCursorDeclaration;
         boolean create = kind == SQLStandardParser.RULE_createTableStatement;
         STMTreeNode tableName = node.findFirstChildOfName(STMKnownRuleNames.tableName);
         STMTreeNode cursorName = node.findFirstChildOfName(STMKnownRuleNames.cursorName);
