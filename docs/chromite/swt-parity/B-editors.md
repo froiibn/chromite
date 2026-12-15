@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 39 | 21 | 9 | 20 | 5 | **94** |
-| 일부 | 4 | 4 | 3 | 2 | 2 | **15** |
+| 있음 | 40 | 21 | 9 | 20 | 5 | **95** |
+| 일부 | 3 | 4 | 3 | 2 | 2 | **14** |
 | 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -95,7 +95,7 @@
 | S31 | 접기, 모두 펴기·접기 | `FoldingsEnabled`, `Expand/CollapseAllFoldings` | 있음 | 2026-11-08 `SqlFoldParser`(문장, BEGIN/CASE…END, 여러 줄 괄호, 블록 주석), Edit &gt; Advanced &gt; Folding ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 2026-12-15 접기 켜기·끄기 설정(Options &gt; Editor &gt; Code Editing, 기본 켬, 끄면 접기 표시가 사라지고 접기 명령이 꺼짐, 앱 변경 412) |
 | S32 | 찾기·바꾸기 | Eclipse find/replace | 있음 | `FindReplaceDialog`, `SqlEditorPanel.java:1746-1753` | 중간 | |
 | S33 | 주석 넣기·빼기 | `comment.single`, `comment.multi` | 있음 | `SqlEditCommands`(Ctrl+/ 토글, 2026-12-02 앱 변경 #220; 그 전 Ctrl+K Ctrl+C/U), 2026-11-08 블록 주석 토글(Ctrl+Shift+/, `SqlTextTools.toggleBlockComment`) | 낮음 | |
-| S34 | 자동완성 | `SQLCompletionProcessor`, `PrefPageSQLCompletion` | 일부 | `SqlCompletionPopup`, Options(지연, 프로시저 제안), CALL/EXEC 뒤 루틴 제안과 `EXEC dbo.` 예외 수정(2026-11-07, [swing-sql-completion.md](../swing-sql-completion.md)) | 중간 | 2026-11-08 제안 설명 창 추가([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)). 2026-12-15 방언 스크립트 변수(`DECLARE @v`, `SET @v`)와 `@` 뒤 제어 명령 이름, 값 자리 스키마 이름 뒤 루틴(FROM 없어도, 프로시저 제안 설정을 따름) 추가(앱 변경 359). `@set` 클라이언트 변수는 SWT도 제안하지 않음. 세부 설정은 2026-11-08 별칭·짧은 이름·전체 이름 세 키만(Options &gt; Code Completion, `CodeCompletionOptionsPage.java`:95). 2026-12-15 Oracle PL/SQL 블록 안 문장 맨 앞(`BEGIN`·`;`·`THEN`·`ELSE`·`LOOP` 뒤)의 이름만 쓴 호출에 프로시저·패키지 제안(프로시저 제안 설정을 따름, 앱 변경 387). 2026-12-15 선언부에 초기값·`EXCEPTION`·`%ROWTYPE`·`%TYPE`·`TYPE`·`CURSOR`가 있는 블록에서도 그 제안과 FROM 뒤·별칭 점 뒤 완성이 됨(문법, 앱 변경 398). 남은 것: 선언부의 `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA`, `END` 없는 블록, 한 줄에 쓴 두 문장에서는 나오지 않음(문법·스크립트 파서의 문장 나누기, swing-sql-completion.md "남긴 것"). 제외 2026-12-15(X50): SWT 자동완성 설정 나머지 |
+| S34 | 자동완성 | `SQLCompletionProcessor`, `PrefPageSQLCompletion` | 있음(2026-12-16. 그 전: 일부) | `SqlCompletionPopup`, Options(지연, 프로시저 제안), CALL/EXEC 뒤 루틴 제안과 `EXEC dbo.` 예외 수정(2026-11-07, [swing-sql-completion.md](../swing-sql-completion.md)) | 중간 | 2026-11-08 제안 설명 창 추가([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)). 2026-12-15 방언 스크립트 변수(`DECLARE @v`, `SET @v`)와 `@` 뒤 제어 명령 이름, 값 자리 스키마 이름 뒤 루틴(FROM 없어도, 프로시저 제안 설정을 따름) 추가(앱 변경 359). `@set` 클라이언트 변수는 SWT도 제안하지 않음. 세부 설정은 2026-11-08 별칭·짧은 이름·전체 이름 세 키만(Options &gt; Code Completion, `CodeCompletionOptionsPage.java`:95). 2026-12-15 Oracle PL/SQL 블록 안 문장 맨 앞(`BEGIN`·`;`·`THEN`·`ELSE`·`LOOP` 뒤)의 이름만 쓴 호출에 프로시저·패키지 제안(프로시저 제안 설정을 따름, 앱 변경 387). 2026-12-15 선언부에 초기값·`EXCEPTION`·`%ROWTYPE`·`%TYPE`·`TYPE`·`CURSOR`가 있는 블록에서도 그 제안과 FROM 뒤·별칭 점 뒤 완성이 됨(문법, 앱 변경 398). 2026-12-16 선언부의 `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA`, `END` 없는 블록, 한 줄에 쓴 두 문장, 블록 안 빈 줄, 패키지·타입 본문에서도 됨(완성만 블록 범위를 다시 정하고 문법이 읽지 못하는 블록은 선언을 지운 글로 다시 분석, 작업 429, swing-sql-completion.md "PL/SQL 블록의 문장과 선언부"). 남은 한계(트리거 `:NEW.`, 복합 트리거, 따옴표 이름을 쓰는 중)는 기준 빌드에도 같다. 제외 2026-12-15(X50): SWT 자동완성 설정 나머지 |
 | S35 | 마우스 올림 정보, Ctrl+클릭으로 개체 열기, 같은 단어 강조 | `SQLAnnotationHover`, `SQLHyperlinkDetector`, `navigate.object`, `SQLOccurrencesHighlighter` | 있음 | 2026-11-08 `SqlObjectNavigation`(의미 분석으로 별칭·열까지 풀기, 마우스 올림 설명, Ctrl+클릭), `setMarkOccurrences`; 2026-12-04 Ctrl+클릭이 Object Details를 엶(앱 변경 242) ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | Ctrl+클릭한 DB 개체는 Object Explorer에서 고르고 개체 편집기 대신 Object Details(F7)를 엶. 2026-12-15 같은 단어 강조가 SWT처럼 대소문자를 가리지 않음(`SqlOccurrenceMarker`, 앱 변경 412) |
 | S36 | 의미 분석 오류 표시, 빠른 수정 | `SQLEditorSemanticMarkersManager`, `SQLEditorQuickAssistProcessor` | 없음 | grep 0건 | 낮음 | 결정 2026-12-15(D32): 보류 |
 | S37 | 글자 도구: 줄 바꿈 토글, 공백 다듬기, 목록 변환, 소스 코드로 복사(Java·Python 등), 웹 검색 | `word.wrap`, `trim.*`, `morph.delimited.list`, `convert/*`, `search.web` | 있음 | 2026-11-08 Edit &gt; Advanced(`SqlTextTools`, 자동 줄 바꿈 Ctrl+Alt+Shift+W) ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 대소문자 바꾸기는 있음(S30). 2026-12-15 소스 코드로 복사 &gt; 옵션: 형식·서식 유지·줄 구분·StringBuilder와 미리 보기, 메뉴 항목은 저장된 옵션을 씀(앱 변경 412) |
@@ -271,3 +271,4 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
   요약 수를 행 상태로 다시 셈: 결과 뷰어 있음 20 → 21, 일부 5 → 4, 그 밖의 편집기 있음 3 → 5, 일부 4 → 2(합계 있음 94, 일부 15).
 - 2026-12-16 S29 비고: 템플릿 세션의 Shift+Tab 앞 변수와 Esc 세션 끝(작업 422, `chromite/template-session-shift-tab-esc`). 상태(있음) 그대로, 요약 수를 행 상태로 다시 셈: 변화 없음.
 - 2026-12-16 E2 비고: Generic 계열 디자이너의 CHECK 제약(작업 427, `chromite/port-designer-generic-check`). DB2 디자이너가 남아 상태(일부) 그대로, 요약 수를 행 상태로 다시 셈: 변화 없음.
+- 2026-12-16 S34 일부 → 있음: `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA` 선언, `END` 없는 블록, 한 줄의 두 문장이 있는 PL/SQL 블록 안 완성(작업 429, P01 나머지, `chromite/port-plsql-block-completion-rest`). 요약 수를 행 상태로 다시 셈: 있음 95, 일부 14.
