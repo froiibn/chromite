@@ -84,6 +84,8 @@ import java.util.Set;
  * - 2026-11-28 항목 표의 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML)
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-15 Oracle 객체 형식 편집(속성 값으로 새 구조체), 값 보기(구조체·커서, 읽기 전용) (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
+ * - 2026-12-16 NULL 구조체는 "값 전체가 NULL"이 켜진 채 열림(모델이 NULL 객체를 NULL로 나타내게 되어), NULL로 둔 칸(값 객체 없음)도 열의
+ *   처리기가 만든 NULL 구조체로 열어 값으로 바꿀 수 있음 (결함 423, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -341,6 +343,11 @@ final class ResultSetValueDialogs {
     private static Picked editStruct(@NotNull Component parent, @NotNull ResultSetEditModel model, int column, @Nullable Object value)
         throws DBCException {
         DBDAttributeBinding binding = model.getAttributes()[column];
+        if (value == null) {
+            // A cell set to NULL holds no value object: the handler makes the column's NULL structure, which has the
+            // type's attributes to fill
+            value = model.parseObject(column, null);
+        }
         if (!(value instanceof DBDComposite composite) || composite.getAttributeCount() == 0 || !(composite instanceof DBDValueCloneable)) {
             throw new DBCException(ValueEditMessages.valueedit_nested_read_only);
         }
@@ -354,8 +361,10 @@ final class ResultSetValueDialogs {
         DBDValueHandler[] handlers = new DBDValueHandler[attributes.length];
         List<Entry> entries = readStructEntries(model.getExecutionContext().getDataSource(), composite, handlers);
         EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries);
+        // A NULL structure opens as NULL; without the NULL box (NOT NULL column) its attributes stay editable
+        boolean nullable = isNullable(binding);
         return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_struct_title, binding.getName()), editor,
-            isNullable(binding), false, () -> {
+            nullable, nullable && DBUtils.isNullValue(composite), () -> {
                 try (DBCSession session = openSession(model)) {
                     if (rebuilt) {
                         return new Picked(rebuildStruct(session, composite, attributes, handlers, editor));

@@ -30,7 +30,6 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
-import com.seizia.chromite.model.impl.jdbc.JDBCStructImpl;
 import com.seizia.chromite.model.impl.jdbc.data.*;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
@@ -50,6 +49,9 @@ import java.util.Map;
  * - 2026-12-15 NULL 구조체는 형식 이름이 있으면 {@code setNull(i, STRUCT, 형식 이름)}으로 바인딩({@link #bindNull}). Oracle 드라이버는
  *   사용자 정의 형식의 이름 없는 {@code setNull}을 거절한다(ORA-17068): 객체 형식 칸을 NULL로 저장하지 못했다
  *   (앱 변경 414, docs/chromite/swing-value-editors.md)
+ * - 2026-12-16 NULL 구조체({@link #getValueFromObject}의 {@code null})는 읽어 온 구조체 없이 형식의 속성만 가진 값: 전에는 빈 자리표시
+ *   구조체({@code JDBCStructImpl})를 넣어 {@code isNull}이 거짓이라 그리드에 {@code [null, null]}로 보이고 새 행 저장 때 그 자리표시를
+ *   바인딩해 Oracle이 거절했다(ORA-17059). PostgreSQL 처리기의 NULL 표현과 같다 (결함 423, docs/chromite/swing-value-editors.md)
  *
  * @author Serge Rider
  */
@@ -164,11 +166,9 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
             }
         }
         return switch (object) {
-            case null -> new JDBCCompositeStatic(
-                session,
-                dataType,
-                new JDBCStructImpl(dataType.getTypeName(), null, "")
-            );
+            // NULL: the type's attributes (an editor can fill them) without a fetched structure, so isNull() is true and
+            // the value is shown and bound as NULL. A fetched structure whose attributes are all NULL stays a value.
+            case null -> new JDBCCompositeStatic(session, dataType, null);
             case Struct struct -> new JDBCCompositeStatic(session, dataType, struct);
             case Map<?, ?> map -> new JDBCCompositeMap(session, dataType, map);
             default -> new JDBCCompositeUnknown(session, object);

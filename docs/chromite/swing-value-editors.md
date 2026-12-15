@@ -45,7 +45,7 @@
 | `ResultSetEditPersister` | 변경 | 저장 뒤 다시 읽은 행의 배열·구조체 값도 남김 |
 | `ResultSetEnumValues` | 변경 | MySQL `SET` 허용 값도 읽음, `isMultiple` |
 | `ResultSetValuePanel` | 변경 | NULL 배열·구조체(값 없는 값 객체)를 NULL로 보임, 커서의 행을 탭으로 나눈 글자로 보임, 머리글 제목의 도구 설명이 전체 글 |
-| `JDBCStructValueHandler` (`model.jdbc`) | 변경(2026-12-16) | NULL 구조체를 형식 이름과 함께 바인딩(`setNull(i, STRUCT, 형식 이름)`) |
+| `JDBCStructValueHandler` (`model.jdbc`) | 변경(2026-12-16) | NULL 구조체를 형식 이름과 함께 바인딩(`setNull(i, STRUCT, 형식 이름)`), NULL 구조체는 읽어 온 구조체 없이 형식의 속성만 가진 값(`isNull` 참, 결함 423) |
 | `PostgreRefCursor` (`ext.postgresql`) | 변경(2026-12-16) | 처음 n행만 여는 `openResultSet(session, maxRows)`(`FETCH FORWARD n`). `openResultSet(session)`은 그대로 |
 
 ## 설계 결정과 이유
@@ -134,8 +134,13 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   이름 없는 `setNull`을 거절한다(`ORA-17068`). 형식 이름이 없는 형식은 전처럼 두 인수 `setNull`이다. 같은 일반 처리기를 쓰는 다른 DB(ClickHouse, DuckDB,
   등록된 처리기가 없는 일반 JDBC 구조체)도 이 바인딩을 거친다. PostgreSQL 복합 형식(`PostgreStructValueHandler`)과 커서 처리기는 `bindParameter`를
   따로 두어 바뀌지 않는다.
-- 새 행(행 넣기, 행 복제도 같은 값을 복사함)의 객체 칸은 NULL이 아니다: 모델이 NULL 구조체를 빈 자리표시 구조체(`JDBCStructImpl`, 속성 없음)로 만들어 `isNull`이 거짓이고,
-  저장하면 그 구조체를 바인딩해 Oracle이 거절한다(`ORA-17059`). 그 칸에 Set NULL을 하면 NULL로 저장된다(아래 "남긴 것").
+- **NULL 구조체는 NULL이다.** 처리기는 NULL 객체(읽은 값 NULL, 새 행의 `createNewValueObject`)를 읽어 온 구조체 없이 형식의 속성만 가진 값
+  (`JDBCCompositeStatic`, 속성 모두 NULL)으로 만든다. 그래서 `isNull`이 참이라 그리드(회색 NULL), 값 패널, 복사, 내보내기, SQL 생성(`NULL`)이
+  NULL로 다루고 저장은 NULL로 바인딩한다(새 행은 그 열을 `INSERT`에 넣지 않고, 행 복제는 NULL을 그대로 복사). 속성이 있어 대화상자가 값을 채울 수 있다.
+  PostgreSQL 처리기의 NULL 표현과 같다. 읽어 온 구조체가 있는 값은 속성이 모두 NULL이어도 값이다(Oracle `TYPE(NULL, NULL)`은 `IS NULL`이 거짓):
+  그리드에 `[null, null]`로 보이고, 다른 열을 고쳐 저장해도(객체 열은 `UPDATE`에 없음) 행 복제로 넣어도(읽어 온 구조체를 바인딩) 그대로 남는다.
+- 구조체 대화상자는 NULL 값을 "값 전체가 NULL"이 켜진 채 연다(NOT NULL 열은 확인란이 없어 속성을 바로 고침). NULL로 둔 칸(Set NULL이나
+  "값 전체가 NULL" 뒤에는 값 객체가 없음)도 열의 처리기가 만든 NULL 구조체로 열어 값으로 바꿀 수 있다.
   형식을 모르는 구조체(`JDBCCompositeDynamic`)는 같은 형식을 만들 수 없어 이유를 쓰고 열지 않는다.
 - 다른 DB의 일반 JDBC 구조체는 이 길을 확인하지 않아 읽기 전용으로 둔다(값 보기로 속성을 본다).
   배열은 일반 처리기도 지금 요소로 `createArrayOf`를 만들어 바인딩하므로 편집 대상이다(드라이버가 거절하면 저장 오류가 Messages에 나옴).
@@ -353,12 +358,33 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 커서 칸이 있는 결과 읽기(PostgreSQL·Oracle), 구조체 NULL 저장(일반 구조체 처리기를 쓰는 DB),
   PostgreSQL 커서 열기(커서의 `openResultSet`을 부르는 곳은 지금 `ResultSetCursorView`뿐), 값 패널 머리 줄.
 
+## 확인 (2026-12-16, 결함 423: NULL 객체 값)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(단위 테스트 263개 통과). 같은 방법으로 실행(영어·한국어),
+  시험 DB는 Oracle 26ai Free(AL32UTF8)와 PostgreSQL 17의 `chr_423` 스키마(끝난 뒤 지움). 수동 커밋 창과 자동 커밋 두 번째 연결로 커밋 전후를 봤다.
+- 원인(같은 앱, 실제 드라이버): 고치기 전의 자리표시 값(빈 `JDBCStructImpl` 위의 `JDBCCompositeStatic`)은 `isNull` 거짓, 표시 `[null, null]`,
+  처리기로 바인딩한 `INSERT`는 `ORA-17059`. 지금 처리기가 만든 NULL 값은 `isNull` 참, 표시 `[NULL]`, 같은 `INSERT`는 1행이고 `addr IS NULL`.
+- 표시: `TYPE('Seoul','04524')` → `[Seoul, 04524]`, NULL → 회색 NULL, `TYPE(NULL, NULL)` → `[null, null]`(다른 연결의 `IS NULL`: 거짓·참·거짓).
+  값 패널은 NULL 칸에 "NULL", `TYPE(NULL, NULL)`에 두 속성. 머리글 있는 복사·CSV 내보내기·SQL 생성 INSERT는 NULL 칸을 각각 `NULL`·빈 칸·`NULL`로 쓴다.
+- 객체 칸을 그대로 둔 새 행 → "1 pending change" → Save → "1 inserted"(`INSERT … (ID,NAME)`), 열린 트랜잭션(changes), 다른 연결에는 아직 없음 →
+  사용자 COMMIT → 다른 연결에서 `addr IS NULL`.
+- 행 복제: NULL 객체 행 → NULL(새 행 `INSERT`에 객체 열 없음), 실제 객체 행 → 같은 값, `TYPE(NULL, NULL)` 행 → `TYPE(NULL, NULL)`(`IS NULL` 거짓).
+  같은 저장에서 `TYPE(NULL, NULL)` 행의 이름만 고침 → `UPDATE … SET NAME` → COMMIT 뒤에도 `[null, null]`, `IS NOT NULL`.
+- 대화상자: NULL 칸은 "값 전체가 NULL"이 켜진 채 열림(속성 CITY·ZIP NULL, 영어·한국어) → 끄고 `Daegu`·`41940` → Save → 다른 연결은 아직 NULL → COMMIT →
+  `ADDR_T('Daegu','41940')`. 다시 "값 전체가 NULL" → OK → 같은 칸을 저장 전에 다시 열면 켜진 채로 열림 → Save(`SET x.ADDR=NULL`) → COMMIT → NULL.
+  `TYPE(NULL, NULL)` 칸은 꺼진 채 열리고 그대로 OK → 모든 속성 NULL 거절 글(전과 같음).
+- 실패한 저장: 이름을 고쳐 저장한 열린 트랜잭션 위에서 키가 겹치는 새 행 저장 → `ORA-00001`, "이 저장의 문장만 되돌림", 상태 줄은 열린 트랜잭션(changes) 그대로,
+  다른 연결은 옛 값. 사용자 ROLLBACK 뒤 원래 값.
+- PostgreSQL 복합 형식(되풀이): `(10,a)`·NULL·`(,)` 표시, 대화상자로 `x` 10 → 20, NULL 칸은 "값 전체가 NULL"이 켜진 채 열림 → 끄고 `(7,seven)`,
+  `(,)` 칸 Set NULL, 객체 칸을 그대로 둔 새 행 → "1 inserted, 3 updated" → 다른 연결은 옛 값 → COMMIT → `(20,a)`·`(7,seven)`·NULL·NULL.
+- 확인하지 못한 것: ClickHouse·DuckDB·일반 JDBC 구조체(같은 처리기를 쓰나 시험 DB 없음), 데이터 전송 마법사의 내보내기(Export Data…, 코드 경로만: 처리기 표시·`isNullValue`), macOS.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 일반 JDBC 구조체 처리기를 쓰는 열(Oracle 객체 형식, ClickHouse Tuple, DuckDB STRUCT, 등록된
+  처리기가 없는 구조체)의 NULL 표시·바인딩·내보내기, 구조체 대화상자(PostgreSQL 포함)의 처음 NULL 상태.
+
 ## 남긴 것
 
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
-- 새 행의 Oracle 객체 칸: 모델이 NULL 구조체를 자리표시 구조체로 만들어(`JDBCStructValueHandler.getValueFromObject`, `createNewValueObject`) 그대로 저장하면
-  `ORA-17059`. 그 칸에 Set NULL을 하면 된다. 같은 까닭으로 NULL 객체가 그리드에 NULL 대신 `[null, null]`처럼 보인다. 고치려면 모델의 NULL 구조체 표현을 바꿔야 한다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
 - 다른 DB의 일반 JDBC 구조체 편집(이 길을 확인하지 않음, 값 보기만).
 - 안에 든 배열·구조체(다차원 배열, 구조체 안의 배열)의 대화상자 편집. 셀 글자로는 고칠 수 있다.
@@ -385,3 +411,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-16 앱 변경 414 검토: PostgreSQL 커서는 보일 행보다 한 행 더만 엶(`PostgreRefCursor.openResultSet(session, maxRows)`, `FETCH FORWARD n`), `refcursor` 읽기 앞 저장점(실패·취소한 읽기가 사용자의 트랜잭션을
   중단시키지 않게), 취소 뒤 남은 커서는 읽지 않음, Oracle 객체 칸의 NULL 저장(`JDBCStructValueHandler`의 형식 이름 있는 `setNull`), 값 패널 제목의 도구 설명,
   가져온 행 내보내기는 커서 칸을 그 글자로. 비용·한계는 "커서 보기"와 "확인 (2026-12-16 …)".
+- 2026-12-16 NULL 객체 값: 일반 JDBC 구조체 처리기가 NULL을 자리표시 구조체 대신 속성만 가진 NULL 값으로 만듦(그리드의 `[null, null]`, 객체 칸을 그대로 둔 새 행의
+  `ORA-17059`), 구조체 대화상자는 NULL 값을 "값 전체가 NULL"이 켜진 채 열고 NULL로 둔 칸도 엶("배열·구조체", 결함 423, `chromite/null-object-values`).
