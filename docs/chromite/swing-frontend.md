@@ -1620,9 +1620,38 @@ Connection Properties | Driver Properties | Provider Properties | Additional Con
 - "More database types…"는 D단계의 드라이버 고르기 화면(`DriverSelectionPanel`: 검색, 범주, 전체 드라이버)을 작은 창으로 연다. 고른 드라이버는 콤보의 주요 DB 다음에 들어간다.
 - 콤보에 포커스가 있을 때 글자를 치면 이름이 그 글자들로 시작하는 항목으로 간다(1초 안에 친 글자를 이어 붙임. 예: `sqli` → SQLite).
 - 목록을 연 채 화살표로 움직이는 동안에는 드라이버를 바꾸지 않고, 목록이 닫힐 때 고른 것으로 바꾼다(화살표마다 설정 화면을 다시 만들지 않게).
-- 편집에서는 콤보를 끈다(드라이버를 바꾸는 것은 SWT도 별도 기능이다).
+- 편집에서는 그 연결이 옮겨 갈 수 있는 드라이버만 담는다(아래 "있는 연결의 드라이버 바꾸기").
 - 결정: 모든 드라이버(100개 이상)를 편집 가능한 콤보에 넣고 글자로 거르는 방식은 쓰지 않았다. Swing의 편집 가능한 콤보는 편집 칸에 공급자 아이콘을 보일 수 없고,
   목록이 길어 찾기 어렵다. design-spec의 "고급 드라이버 목록은 콤보의 More…"와 같은 결정이다.
+
+### 있는 연결의 드라이버 바꾸기
+
+저장한 연결을 같은 데이터베이스의 다른 드라이버로 옮긴다(2026-12-15, 앱 변경 390, SWT 이식 P31, 결정 D6). 연결의 ID와 설정, 그 ID를 가리키는 것은 그대로다.
+
+- 위치: Edit Connection 대화상자의 Database type 콤보. 새 연결은 전과 같다(콤보 전체 목록, More database types…).
+- 목록(`DatabaseTypeCombo.getReplacementDrivers`): 연결 드라이버와 **공급자가 같은** 연결 가능한 드라이버(`DriverSelectionPanel.getConnectableDrivers`: 임시·스텁·
+  라이선스·내부 드라이버 제외, 사용자가 만든 같은 공급자의 드라이버 포함), 이름순. More… 항목과 구분선은 없다. 고를 것이 지금 드라이버뿐이면(Oracle 등) 콤보는 꺼져 있다.
+  - 실행해서 본 목록: PostgreSQL 연결은 11개(CockroachDB, CrateDB, EDB, Google Cloud SQL - PostgreSQL, Materialize, PostgreSQL, Redshift, RisingWave,
+    TimescaleDB, Yellowbrick, YugabyteDB), SQL Server 연결은 3개(Azure SQL Server, Babelfish via TDS (beta), SQL Server), SQLite 연결은 2개(LibSQL, SQLite).
+    범용(generic) 공급자의 연결은 같은 규칙으로 범용 드라이버 전체가 나온다.
+  - 근거: SWT의 "Change Connection(s) Driver"(`MigrateConnectionWizard`)는 모든 공급자의 드라이버를 보였지만, 모델의 `setDriver`는 드라이버만 바꾸고
+    연결 설정은 그대로 둔다. 다른 공급자로 가면 공급자 속성, 인증 방식, 네트워크 핸들러, 개체 모델의 종류가 달라 남은 설정이 맞지 않는다. 그래서 같은 공급자로 좁혔다.
+    SWT 연결 화면의 "Driver type" 콤보는 드라이버 대체(`driverSubstitution` 확장)용인데 이 제품에는 대체 선언이 없어 SWT에서도 보이지 않았다.
+- 바꾸는 방법(`ConnectionDialog.changeDriver`): 지금 폼 값을 편집용 사본(ID 같음)에 쓰고, 모델의 `DataSourceDescriptor.setDriver`로 사본의 드라이버만 바꾼 뒤
+  폼을 새 드라이버로 다시 만든다(Edit Driver… 뒤와 같은 흐름). 원본은 Save에서만 바뀐다(`setDriver` 뒤 폼 값을 씀, `persistConfiguration`). Cancel은 아무것도 바꾸지 않는다.
+- 설정: 모델이 모두 그대로 둔다. 새 드라이버가 모르는 값(드라이버 속성, 공급자 속성, 다른 인증 방식)도 지우지 않으므로 대화상자에 따로 알릴 것이 없다.
+  - 그대로: ID, 이름, 폴더, 저장한 비밀번호(보안 저장소는 ID로 찾음), 네트워크 핸들러(SSH·프록시·SSL), 연결 종류, 읽기 전용, 필터, 연결 직후 SQL, 연결별 설정, 색, 설명.
+    그 ID를 가리키는 쿼리 창과 저장한 작업·일정도 그대로 쓴다.
+  - 주소 칸으로 만든 연결은 Save 때 새 드라이버의 URL 템플릿으로 URL을 다시 만든다. JDBC URL을 직접 적은 연결은 적은 URL을 그대로 둔다(새 드라이버에 맞게 고치는 것은 사용자 몫,
+    Test Connection으로 확인).
+  - 단일 연결 여부(`forceUseSingleConnection`)는 저장하지 않는 값이라 모델이 새 드라이버의 기본값으로 맞춘다.
+  - 설정 파일(`data-sources.json`)에는 새 드라이버가 `provider`·`driver`로, 연결을 처음 읽을 때의 드라이버가 `original-provider`·`original-driver`로 남는다
+    (모델의 저장 형식, SWT와 같음). 처음 드라이버로 되돌리면 `original-*`는 없어진다. 다시 시작한 뒤에도 새 드라이버로 읽는다.
+- 연결되어 있을 때: 바꾸지 않는다. 연결되어 있거나 연결 중이면 콤보를 끄고 도구 설명에 이유("드라이버를 바꾸려면 'X' 연결을 끊으십시오.")를 보인다. 대화상자를 연 뒤에
+  연결되면 Save가 같은 문구로 거절하고 대화상자는 고친 값과 함께 남는다. 열린 세션을 묻지 않고 닫거나 트랜잭션을 정리하지 않기 위해서다.
+  끊기는 기존 Disconnect 명령이 열린 트랜잭션(Commit / Roll back / Cancel)과 쿼리 창을 물은 뒤 한다. 끊은 뒤 연결하면 새 드라이버로 연결한다.
+- 드라이버 파일: 바꿀 때는 받지 않는다. 새 드라이버 파일이 없으면 처음 연결(또는 Test Connection) 때 기존 내려받기 질문이 묻는다.
+- 잠긴 연결은 드라이버 바꾸기도 다른 설정처럼 잠금 비밀번호를 묻는다.
 
 ### 서버 이름과 기록
 
@@ -4382,3 +4411,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   (앱 변경 379, `chromite/port-notification-settings`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "데이터베이스 파일 열기" 절: File > Open과 메인 창에 끌어 놓은 SQLite·DuckDB·MS Access 파일이 그 파일의 연결(있으면 그것, 없으면 새로 저장)을 Object Explorer에 보임, 파일 대화상자의 데이터베이스 필터, 메인 창·따로 띄운 쿼리 창의 편집 영역·트리·메인 창의 파일 놓기(대화상자 안과 모달 대화상자가 떠 있을 때는 받지 않음)(앱 변경 375, SWT 이식 P37, `chromite/port-open-database-files`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "탐색기 모델 이벤트": 모델이 지운 노드를 부모가 읽은 자식 목록에서도 빼, 삭제 뒤 폴더 개수와 "더 읽기" 행이 새로 고침 전까지 그대로이던 문제를 고침(앱 변경 381, `chromite/explorer-folder-count-after-change`). 같은 절의 `ADD`가 반영되지 않는다던 틀린 문장도 고침. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "있는 연결의 드라이버 바꾸기" 절: Edit Connection의 Database type 콤보가 같은 공급자의 드라이버로 연결을 옮김(ID와 설정 유지, Save에서만 저장),
+  연결되어 있으면 바꾸지 않음(앱 변경 390, SWT 이식 P31, `chromite/port-change-connection-driver`). "Database type 콤보"의 "편집에서는 콤보를 끈다"를 고침. 회귀 테스트는 실행하지 않았다.

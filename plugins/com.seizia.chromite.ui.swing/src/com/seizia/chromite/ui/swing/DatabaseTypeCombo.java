@@ -28,6 +28,7 @@ import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import java.awt.*;
 import java.awt.event.KeyEvent;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -49,6 +50,8 @@ import java.util.function.Consumer;
  *     <li>콤보에 포커스가 있을 때 글자를 치면 이름이 그 글자들로 시작하는 항목으로 간다(1초 안에 친 글자를 이어 붙임).</li>
  * </ul>
  * 묶음 사이에는 1px 구분선을 그린다(색은 테마 키 {@code Chromite.dividerColor}, 없으면 {@code Separator.foreground}).
+ * 있는 연결을 편집할 때는 그 연결이 옮겨 갈 수 있는 드라이버({@link #getReplacementDrivers}: 같은 공급자)만 담는다. 드라이버를 바꿔도
+ * 연결 설정은 그대로 두는데, 다른 공급자는 설정·공급자 속성·개체의 종류가 달라 그대로 둘 수 없기 때문이다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성: SSMS식 Connect 대화상자 (docs/chromite/swing-frontend.md "Connect 대화상자 (SSMS식)")
@@ -56,6 +59,8 @@ import java.util.function.Consumer;
  * - 2026-11-07 MySQL 드라이버 내장을 없앰: 사용자 결정은 내장 여부만 정했으므로 목록은 그대로 두고 설명만 고침
  * - 2026-11-17 맨 위 목록을 손으로 적은 FAVORITES 대신 내장 드라이버에서 정함(앱 변경 #148, 사용자 요청 "드라이버 기본 내장 기준으로"):
  *   ShardSphere가 들어오고 MySQL은 빠짐
+ * - 2026-12-15 있는 연결의 드라이버 바꾸기(앱 변경 390): 같은 공급자의 드라이버만 담는 생성자와 {@link #getReplacementDrivers}
+ *   (docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
  */
 final class DatabaseTypeCombo extends JComboBox<Object> {
 
@@ -79,11 +84,7 @@ final class DatabaseTypeCombo extends JComboBox<Object> {
      */
     DatabaseTypeCombo(@NotNull DBPDriver initial, @NotNull Consumer<DBPDriver> onDriverSelected) {
         this.onDriverSelected = onDriverSelected;
-        setModel(model);
-        setRenderer(new DriverRenderer());
-        setMaximumRowCount(16);
-        setKeySelectionManager(new PrefixKeySelectionManager());
-
+        setUp();
         Map<String, DBPDriver> connectable = new LinkedHashMap<>();
         for (DBPDriver driver : DriverSelectionPanel.getConnectableDrivers()) {
             connectable.put(driver.getFullId(), driver);
@@ -100,7 +101,39 @@ final class DatabaseTypeCombo extends JComboBox<Object> {
         }
         model.addElement(MORE_ITEM);
         selectDriver(initial);
+        listen();
+    }
 
+    /**
+     * The drivers an existing connection can move to ({@link #getReplacementDrivers}): only these, no "More database
+     * types…" and no dividers.
+     *
+     * @param initial          the connection's driver
+     * @param onDriverSelected called when the user selects another driver
+     */
+    DatabaseTypeCombo(@NotNull DBPDriver initial, @NotNull List<DBPDriver> drivers, @NotNull Consumer<DBPDriver> onDriverSelected) {
+        this.onDriverSelected = onDriverSelected;
+        setUp();
+        for (DBPDriver driver : drivers) {
+            model.addElement(driver);
+        }
+        // No item sits at this index, so no divider is drawn
+        favoriteCount = model.getSize();
+        selectDriver(initial);
+        listen();
+    }
+
+    private void setUp() {
+        setModel(model);
+        setRenderer(new DriverRenderer());
+        setMaximumRowCount(16);
+        setKeySelectionManager(new PrefixKeySelectionManager());
+    }
+
+    /**
+     * After the list is filled: adding the first item selects it, which must not count as the user's choice.
+     */
+    private void listen() {
         addActionListener(e -> itemChosen());
         addPopupMenuListener(new PopupMenuListener() {
             @Override
@@ -130,6 +163,25 @@ final class DatabaseTypeCombo extends JComboBox<Object> {
             return bundled.getFirst();
         }
         return drivers.isEmpty() ? null : drivers.getFirst();
+    }
+
+    /**
+     * The drivers a saved connection can move to: the connectable drivers of its own database provider (by name, the
+     * user's own drivers of that provider included), and its current driver. Another provider is not offered: its
+     * connection settings, provider properties and objects are of another kind.
+     */
+    @NotNull
+    static List<DBPDriver> getReplacementDrivers(@NotNull DBPDriver current) {
+        List<DBPDriver> drivers = new ArrayList<>();
+        for (DBPDriver driver : DriverSelectionPanel.getConnectableDrivers()) {
+            if (driver == current || driver.getProviderDescriptor() == current.getProviderDescriptor()) {
+                drivers.add(driver);
+            }
+        }
+        if (!drivers.contains(current)) {
+            drivers.addFirst(current);
+        }
+        return drivers;
     }
 
     @Nullable
