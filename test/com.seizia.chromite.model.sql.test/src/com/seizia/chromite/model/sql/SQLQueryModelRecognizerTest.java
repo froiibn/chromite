@@ -63,6 +63,10 @@ import org.mockito.Mockito;
 import java.lang.reflect.Proxy;
 import java.util.*;
 
+/**
+ * 변경 이력:
+ * - 2026-12-16 인자를 쓴 Tuple 형식 참조의 보이는 이름은 쓴 서명 그대로(결함 418: 인자를 쓴 형식 참조는 쓴 그대로 보인다)
+ */
 public class SQLQueryModelRecognizerTest extends ChromiteUnitTest {
 
     @Test
@@ -324,13 +328,14 @@ public class SQLQueryModelRecognizerTest extends ChromiteUnitTest {
         SQLQueryExprType fallback = SQLQuerySemanticUtils.resolveTypeReference(
             context, statistics, typeReference(signature, "Tuple", true));
         Assertions.assertSame(bareTuple, fallback.getTypedDbObject());
-        Assertions.assertEquals("Tuple", fallback.getDisplayName());
+        // The written signature, not the bare metadata name (defect 418: a type reference with arguments shows as written)
+        Assertions.assertEquals(signature, fallback.getDisplayName());
         Assertions.assertNull(fallback.findNamedMemberType(monitor, "amount"));
         Mockito.when(provider.resolveDataType(monitor, qualifiedSignature)).thenReturn(bareTuple);
         SQLQueryExprType qualifiedFallback = SQLQuerySemanticUtils.resolveTypeReference(
             context, statistics, typeReference(qualifiedSignature, "app.Tuple", true));
         Assertions.assertSame(bareTuple, qualifiedFallback.getTypedDbObject());
-        Assertions.assertEquals("Tuple", qualifiedFallback.getDisplayName());
+        Assertions.assertEquals(qualifiedSignature, qualifiedFallback.getDisplayName());
     }
 
     @Test

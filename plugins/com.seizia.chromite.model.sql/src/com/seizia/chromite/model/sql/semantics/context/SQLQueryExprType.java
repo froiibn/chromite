@@ -31,12 +31,23 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.semantics.*;
 import com.seizia.chromite.model.sql.semantics.model.select.SQLQueryRowsSourceModel;
 import com.seizia.chromite.model.struct.*;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
 /**
  * Represents information about data type in the sql query semantic model
+ *
+ * 설계:
+ * - 열·속성의 형식은 그 데이터 형식으로 만든다(멤버·인덱싱·형식 비교). 데이터 형식의 이름에는 열이 선언한 길이·정밀도가 없고
+ *   카탈로그의 최대값이 붙기도 해서(SQL Server {@code varchar}는 {@code varchar(MAX)}, Oracle {@code NUMBER}는 {@code NUMBER(38,127)}),
+ *   보이는 이름만 열 자신의 형식 이름({@link DBUtils#getFullTypeName(DBSTypedObject)}, 마우스 올림과 같은 글)으로 둔다.
+ *   쓴 형식 참조(CAST)도 길이·정밀도를 쓴 그대로 보인다({@link #forTypeReference}).
+ *
+ * 변경 이력:
+ * - 2026-12-16 열·속성과 인자를 쓴 형식 참조의 보이는 이름을 선언·쓴 그대로. 데이터 형식의 이름이 Outline과 자동완성에
+ *   SQL Server {@code varchar(10)}을 {@code varchar(MAX)}로 보였다 (결함 418, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  */
 public abstract class SQLQueryExprType {
 
@@ -209,6 +220,19 @@ public abstract class SQLQueryExprType {
         );
     }
 
+    /**
+     * Prepare type info based on the metadata of a type the query wrote (CAST): its display name is the written spelling,
+     * which keeps the length and precision the data type's own name does not have
+     */
+    @NotNull
+    public static SQLQueryExprType forTypeReference(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSDataType dataType,
+        @NotNull String writtenName
+    ) throws DBException {
+        return withDeclaredDisplayName(forTypedObject(monitor, dataType, SQLQuerySymbolClass.TYPE), writtenName);
+    }
+
     @NotNull
     private static SQLQueryExprType forTypedObjectImpl(
         @NotNull DBRProgressMonitor monitor,
@@ -218,18 +242,22 @@ public abstract class SQLQueryExprType {
         if (SQLQueryConnectionDummyContext.isDummyObject(typedObj)) {
             return DUMMY;
         }
-        
+
         if (typedObj instanceof DBSTypedObjectEx2 typedEx2) {
             SQLQueryExprType type = forDescribedIfPresented(monitor, typedObj, typedEx2.getTypeDescriptor(monitor), declaratorDefinition);
             if (type != null) {
                 return type;
             }
         }
-        
+
         if (typedObj instanceof DBSTypedObjectEx typedEx) {
             DBSDataType type = typedEx.getDataType();
             if (type != null) {
-                return forTypedObjectImpl(monitor, type, declaratorDefinition);
+                SQLQueryExprType dataTypeType = forTypedObjectImpl(monitor, type, declaratorDefinition);
+                // A column or attribute: its own declared length and precision, which its data type's name lacks
+                return typedObj instanceof DBSAttributeBase && !(typedObj instanceof DBSDataType) && !CommonUtils.isEmpty(typedObj.getTypeName())
+                    ? withDeclaredDisplayName(dataTypeType, DBUtils.getFullTypeName(typedObj))
+                    : dataTypeType;
             }
         }
 
@@ -348,10 +376,27 @@ public abstract class SQLQueryExprType {
             );
     }
 
+    /**
+     * Gives a type just made from a data type the name its column declared or its query wrote. Only the display changes:
+     * the data type stays the type's metadata. The types the data type path makes are new objects, set once here before
+     * they are returned; any other type (a described or predefined one, {@link #DUMMY}) is returned as it is.
+     */
+    @NotNull
+    private static SQLQueryExprType withDeclaredDisplayName(@NotNull SQLQueryExprType type, @NotNull String displayName) {
+        if ((type instanceof SQLQueryExprSimpleType || type instanceof SQLQueryExprComplexType<?> || type instanceof SQLQueryExprIndexableType)
+            && ((SQLQueryExprTypeBase) type).declaredDisplayName == null) {
+            ((SQLQueryExprTypeBase) type).declaredDisplayName = displayName;
+        }
+        return type;
+    }
+
     private static abstract class SQLQueryExprTypeBase extends SQLQueryExprType {
         protected final SQLQuerySymbolDefinition declaratorDefinition;
         protected final DBPDataKind dataKind;
         protected final DBSTypedObject typedObject;
+        // The declared or written name shown instead of the data type's own (withDeclaredDisplayName)
+        @Nullable
+        protected String declaredDisplayName;
 
         private SQLQueryExprTypeBase(@Nullable SQLQuerySymbolDefinition declaratorDefinition, @NotNull DBPDataKind dataKind) {
             this.declaratorDefinition = declaratorDefinition;
@@ -668,7 +713,7 @@ public abstract class SQLQueryExprType {
         @NotNull
         @Override
         public String getDisplayName() {
-            return this.complexType.getFullTypeName();
+            return this.declaredDisplayName != null ? this.declaredDisplayName : this.complexType.getFullTypeName();
         }
 
         @NotNull
@@ -727,9 +772,9 @@ public abstract class SQLQueryExprType {
         
         @Override
         public String getDisplayName() {
-            return this.typedObject.getFullTypeName();
+            return this.declaredDisplayName != null ? this.declaredDisplayName : this.typedObject.getFullTypeName();
         }
-        
+
         private SQLQueryExprType prepareElementType(DBRProgressMonitor monitor) throws DBException {
             return SQLQueryExprType.forTypedObjectImpl(monitor, this.elementType, this.getDeclaratorDefinition());
         }
@@ -850,7 +895,7 @@ public abstract class SQLQueryExprType {
         @NotNull
         @Override
         public String getDisplayName() {
-            return this.typedObject.getFullTypeName();
+            return this.declaredDisplayName != null ? this.declaredDisplayName : this.typedObject.getFullTypeName();
         }
 
         @NotNull

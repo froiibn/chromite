@@ -87,6 +87,13 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 쿼리: `SELECT (열들)`(열·식과 별칭, `t.*`는 그 표의 열. 연결이 없으면 쓴 그대로), `INTO`, `FROM`(표, `t AS 별칭`, `JOIN`과 `ON`/`USING`, `CROSS JOIN`,
     집합 연산, 하위 쿼리는 그 글의 노드 아래에 다시 절), `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`. CTE는 `WITH` 아래에 이름마다 그 쿼리.
   - 값 자리의 하위 쿼리는 "스칼라 하위 쿼리", 함수는 `이름(...)`, 형식을 알면 `: 형식`을 붙인다.
+  - 열의 형식은 열이 선언한 그대로다(`varchar(10)`, `varchar(MAX)`, `decimal(10,2)`, Oracle `VARCHAR2(10 CHAR)`, PostgreSQL `numeric(10,2)`). 마우스 올림과
+    같은 글(`DBUtils.getFullTypeName`)이고, 자동완성의 형식 칸도 같다. 인자를 쓴 형 변환(`CAST(x AS varchar(5))`)은 쓴 그대로, 인자 없이 쓴 형 변환은
+    데이터 형식의 이름이다. 리터럴은 `STRING` 같은 종류, 연결 식은 형식 없음이다(길이를 지어내지 않는다).
+    upstream과 다른 점: 의미 모델(`SQLQueryExprType`)은 열의 형식을 데이터 형식으로 만들고 그 이름을 보였다. 데이터 형식의 이름에는 열의 길이가 없고
+    카탈로그 최대값이 붙기도 해서 SQL Server `varchar(10)`이 `varchar(MAX)`, `decimal(10,2)`가 `decimal(38,38)`, Oracle `NUMBER(10,2)`가 `NUMBER(38,127)`로,
+    PostgreSQL `varchar(10)`은 `varchar`로 보였다. 지금은 데이터 형식은 그대로 두고(멤버, 형식 비교) 보이는 이름만 열의 것이다.
+    PostgreSQL 배열 열과 형식 설명자가 있는 형식은 설명자의 이름 그대로다. 데이터 형식 노드(탐색기의 Data Types)의 이름은 바꾸지 않았다.
   - `INSERT INTO t(열들)`(대상 표, 값 또는 SELECT), `UPDATE t SET (열들)`(SET, FROM, WHERE, ORDER BY), `DELETE FROM t`(WHERE),
     `DROP`, `CREATE TABLE`(열, 제약), `ALTER TABLE`(동작), `CALL`, 제어 명령과 변수.
   - FROM이 없는 쿼리(`SELECT 1`)에는 `FROM`을 보이지 않는다. 모델은 FROM 자리에 쿼리 전체를 범위로 한 빈 행 원본을 두는데, 쓴 절이 아니다.
@@ -529,3 +536,5 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - 2026-12-15 코드 편집 설정(S45·S31: 따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기 켜기·끄기), 대소문자를 가리지 않는 같은 이름 강조(S35),
   소스 코드로 복사 옵션 대화상자(S37), 결과 탭 이름 바꾸기(S3). "코드 편집 설정", "결과 고정", "블록 주석 토글과 글자 도구" 절
   (앱 변경 412, P09, `chromite/port-editor-small-tools`)
+- 2026-12-16 Outline·자동완성의 열 형식을 열이 선언한 그대로, 인자를 쓴 형 변환은 쓴 그대로(결함 418, `chromite/outline-column-type-length`,
+  모델 `SQLQueryExprType`·`SQLQuerySemanticUtils`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Outline, 자동완성의 형식 칸, 의미 분석 오류 글.
