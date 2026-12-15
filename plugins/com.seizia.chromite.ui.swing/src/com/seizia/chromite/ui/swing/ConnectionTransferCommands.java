@@ -32,6 +32,7 @@ import com.seizia.chromite.registry.DataGripConnectionReader;
 import com.seizia.chromite.registry.DbVisualizerConnectionReader;
 import com.seizia.chromite.registry.ForeignConnectionImport;
 import com.seizia.chromite.registry.ForeignConnectionReader;
+import com.seizia.chromite.registry.MySqlWorkbenchConnectionReader;
 import com.seizia.chromite.registry.NavicatConnectionReader;
 import com.seizia.chromite.registry.PgAdminConnectionReader;
 import com.seizia.chromite.registry.SquirrelConnectionReader;
@@ -71,7 +72,7 @@ import java.util.Map;
  *     <li>다른 도구에서 가져오기는 원본 도구와 파일을 고른 뒤 모델({@link ForeignConnectionImport})이 만든 가져오기 파일을 Chromite 파일과
  *     같은 미리 보기·가져오기({@link #previewAndImport})로 넘긴다. 도구 목록에만 그 도구 이름을 쓴다(파일 형식을 고르려면 필요하다).
  *     SQL Developer는 이 PC의 설정 폴더가 있으면 파일 고르기를 그 연결 폴더에서 시작한다(SWT 가져오기가 찾던 위치).
- *     DbVisualizer는 {@code ~/.dbvis}의 설정 폴더, DataGrip은 기본 프로젝트 폴더, SQuirreL은 {@code ~/.squirrel-sql}이 있으면 거기서 시작한다. 폴더가 있는지만 보고
+ *     DbVisualizer는 {@code ~/.dbvis}의 설정 폴더, DataGrip은 기본 프로젝트 폴더, SQuirreL은 {@code ~/.squirrel-sql}, MySQL Workbench는 그 설정 폴더가 있으면 거기서 시작한다. 폴더가 있는지만 보고
  *     사용자가 고르기 전에는 다른 도구의 파일을 읽지 않는다.</li>
  * </ul>
  *
@@ -87,7 +88,7 @@ import java.util.Map;
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
  * - 2026-12-15 DataGrip, DbVisualizer, pgAdmin을 원본 도구 목록에 더하고 DataGrip·DbVisualizer의 파일 고르기 시작 폴더
  *   (앱 변경 405, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
- * - 2026-12-15 Navicat, SQuirreL SQL을 원본 도구 목록에 더하고 SQuirreL의 파일 고르기 시작 폴더
+ * - 2026-12-15 Navicat, SQuirreL SQL, MySQL Workbench를 원본 도구 목록에 더하고 SQuirreL·MySQL Workbench의 파일 고르기 시작 폴더
  *   (앱 변경 409, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  */
 final class ConnectionTransferCommands {
@@ -454,6 +455,7 @@ final class ConnectionTransferCommands {
         PGADMIN(new PgAdminConnectionReader(), "json"), //$NON-NLS-1$
         NAVICAT(new NavicatConnectionReader(), NavicatConnectionReader.FILE_EXTENSION),
         SQUIRREL(new SquirrelConnectionReader(), "xml"), //$NON-NLS-1$
+        MYSQL_WORKBENCH(new MySqlWorkbenchConnectionReader(), "xml"), //$NON-NLS-1$
         CSV(new CsvConnectionReader(), "csv", "txt"); //$NON-NLS-1$ //$NON-NLS-2$
 
         /**
@@ -472,6 +474,12 @@ final class ConnectionTransferCommands {
          * DataGrip's default folder of new projects (each has its data sources in .idea).
          */
         private static final String DATAGRIP_PROJECTS_FOLDER = "DataGripProjects"; //$NON-NLS-1$
+        /**
+         * MySQL Workbench keeps connections.xml here (Windows, macOS, Linux).
+         */
+        private static final String[] MYSQL_WORKBENCH_FOLDERS = {
+            "AppData/Roaming/MySQL/Workbench", "Library/Application Support/MySQL/Workbench", ".mysql/workbench" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        };
 
         private final ForeignConnectionReader reader;
         private final String[] extensions;
@@ -491,6 +499,7 @@ final class ConnectionTransferCommands {
                 case PGADMIN -> ConnectionTransferMessages.transfer_other_pgadmin;
                 case NAVICAT -> ConnectionTransferMessages.transfer_other_navicat;
                 case SQUIRREL -> ConnectionTransferMessages.transfer_other_squirrel;
+                case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_mysqlworkbench;
                 case CSV -> ConnectionTransferMessages.transfer_other_csv;
             };
         }
@@ -505,6 +514,7 @@ final class ConnectionTransferCommands {
                 case PGADMIN -> ConnectionTransferMessages.transfer_other_filter_pgadmin;
                 case NAVICAT -> ConnectionTransferMessages.transfer_other_filter_navicat;
                 case SQUIRREL -> ConnectionTransferMessages.transfer_other_filter_squirrel;
+                case MYSQL_WORKBENCH -> ConnectionTransferMessages.transfer_other_filter_mysqlworkbench;
                 case CSV -> ConnectionTransferMessages.transfer_other_filter_csv;
             };
         }
@@ -520,6 +530,7 @@ final class ConnectionTransferCommands {
                 case DATAGRIP -> getExistingFolder(DATAGRIP_PROJECTS_FOLDER);
                 case DBVISUALIZER -> getExistingFolder(DBVISUALIZER_FOLDERS);
                 case SQUIRREL -> getExistingFolder(SquirrelConnectionReader.HOME_FOLDER);
+                case MYSQL_WORKBENCH -> getExistingFolder(MYSQL_WORKBENCH_FOLDERS);
                 case TOAD, PGADMIN, NAVICAT, CSV -> null;
             };
         }

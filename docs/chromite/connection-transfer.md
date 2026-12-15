@@ -165,11 +165,12 @@
 | DbVisualizer | `dbvis.xml`(`~/.dbvis/config233`, 7.x는 `config70`) | 별칭, 서버·포트·DB 또는 URL, 사용자, DB 종류·드라이버 이름·드라이버 클래스, 같은 폴더 `sshservers.xml`의 SSH 터널 | 읽지 않음(`Password`는 암호화한 값) |
 | pgAdmin 4 | 서버 내보내기 JSON(`servers.json`, Tools > Import/Export Servers) | 이름, 호스트, 포트, 관리 DB, 사용자, 연결 매개변수(SSL 등). 드라이버는 늘 PostgreSQL | 읽지 않음(파일에 없다) |
 | Navicat | 연결 내보내기 파일(`.ncx`, File > Export Connections) | 연결 이름, DB 종류(`ConnType`), 호스트, 포트, DB, 사용자 | 읽지 않음(Navicat이 암호화한 값) |
+| MySQL Workbench | `connections.xml`(Windows `%APPDATA%\MySQL\Workbench`, macOS `~/Library/Application Support/MySQL/Workbench`, Linux `~/.mysql/workbench`) | 연결 이름, 호스트, 포트, 기본 스키마, 사용자, SSH 터널, SSL. 드라이버는 늘 MySQL | 읽지 않음(파일에 없다) |
 | SQuirreL SQL | 별칭 파일 `SQLAliases23.xml`(`~/.squirrel-sql`, 같은 폴더 `SQLDrivers.xml`을 함께 읽음) | 별칭 이름, JDBC URL(호스트·포트·DB를 뽑음), 사용자, 드라이버 이름·클래스 | 별칭의 평문 `password` |
 | CSV | 첫 줄이 열 이름: `name`(필수), `driver`(또는 `type`), `host`, `port`, `database`, `user`, 그리고 있으면 `password`, `url`, `folder`(또는 `group`), `driver_class` | 쉼표, 없으면 세미콜론·탭 구분. UTF-8(BOM 무시), UTF-8이 아니면 이 PC의 기본 인코딩. 따옴표 안의 따옴표는 두 번(RFC 4180), 역슬래시는 글자 그대로 | `password` 열(사용자가 만든 평문 파일) |
 
-SQL Workbench/J는 없다. SWT에도 SQL Workbench/J 가져오기는 없었다: `ui.config.migration`의 `sqlworkbench` 패키지는 MySQL Workbench(`connections.xml`,
-마법사 이름 "MySQL Workbench")를 읽었다. 그 도구를 옮길지는 정하지 않았다.
+감사 표(A-X4)에 SQL Workbench/J로 적혀 있던 것은 SWT `ui.config.migration`의 `sqlworkbench` 패키지이고, 이 패키지는 MySQL Workbench(`connections.xml`,
+마법사 이름 "MySQL Workbench")를 읽었다. 그래서 MySQL Workbench를 옮겼다. SQL Workbench/J 가져오기는 SWT에도 없었다.
 
 ### 비밀번호 (원본 도구의 암호화를 풀지 않는다)
 
@@ -183,6 +184,7 @@ SQL Workbench/J는 없다. SWT에도 SQL Workbench/J 가져오기는 없었다: 
 | CSV(SWT "사용자 정의") | `password` 열을 그대로 넣었다 | 같음 |
 | Navicat | `NavicatEncrypt`로 Navicat의 고정 키 암호화를 풀었다 | 풀지 않는다(원본 도구의 암호화를 풀지 않음). `Password`, SSH·HTTP 터널, SQLite 암호화 비밀번호를 읽지 않는다. 연결할 때 묻는다 |
 | SQuirreL SQL | 별칭의 `password`를 그대로 넣었다(평문) | 같음. 있는 별칭만 "비밀번호 저장"을 켠다. 별칭의 드라이버 속성은 읽지 않는다 |
+| MySQL Workbench | 읽지 않았다(`password`·`sshPassword` 키를 건너뜀). SSH는 "비밀번호 저장"을 켰다 | 같음. MySQL Workbench는 비밀번호를 이 파일이 아니라 자기 보관소("Store in Vault": Windows는 사용자 설정 폴더의 암호화한 `workbench_user_data.dat`, macOS 키체인, Linux 키링)에 둔다. SSH "비밀번호 저장"은 켜지 않는다 |
 
 가져온 비밀번호는 Chromite 파일과 같은 길(`DataSourceRegistry.addDataSource` → 지금 쓰는 저장소, 2026-11-07부터 OS 보안 저장소)로 저장된다.
 
@@ -214,7 +216,7 @@ SQL Workbench/J는 없다. SWT에도 SQL Workbench/J 가져오기는 없었다: 
   역할은 SYSDBA·SYSOPER만 `oracle.logon-as` 공급자 속성(인증 모델과 연결 대화상자가 읽는 값). OS 인증은 `OracleConstants.OS_AUTH_PROP`(`@chromite-os-authentication@`) 공급자 속성.
 - 드라이버 속성: 원본의 드라이버 속성(DataGrip `property`, pgAdmin `ConnectionParameters`)을 연결의 드라이버 속성으로 넣는다. 이름이 `password`(대소문자 무시)인 것은
   어느 원본이든 넣지 않는다: 드라이버 속성은 연결 설정 파일(`data-sources.json`)에 평문으로 저장된다.
-- SSH 터널(DataGrip, DbVisualizer): `ForeignConnectionImport.createSshTunnel`이 켜진 SSH 터널을 만든다. 키 파일이 있으면 키 인증과 그 경로, DataGrip의 OpenSSH 방식은
+- SSH 터널(DataGrip, DbVisualizer, MySQL Workbench): `ForeignConnectionImport.createSshTunnel`이 켜진 SSH 터널을 만든다. 키 파일이 있으면 키 인증과 그 경로, DataGrip의 OpenSSH 방식은
   에이전트 인증, 나머지는 비밀번호 인증이다. "비밀번호 저장"은 꺼 둔다: 켜져 있으면 연결할 때 묻지 않아 비밀번호 없는 터널이 인증에 실패한다(SWT는 켰다).
   경로 앞의 홈 폴더 자리표시(DataGrip 키 파일의 `$USER_HOME$`, pgAdmin 연결 매개변수의 `<STORAGE_DIR>`)는 `resolveHomePath`가 이 PC의 홈 폴더로 바꾼다. SSH 구현은 정하지 않는다(SSH 번들의 기본). SSH 번들이 registry 번들에 의존해 `SSHConstants`를
   쓸 수 없어 속성 이름(`authType`, `keyPath`)을 그 클래스와 같은 값의 상수로 둔다.
@@ -315,13 +317,37 @@ SWT `ConfigImportWizardPageSquirrel`의 규칙을 옮겼다. SWT는 `~/.squirrel
 |---|---|
 | `Bean`(`Class`가 `…client.gui.db.SQLAlias`)의 `name` (없으면 건너뜀) | 연결 이름 |
 | `url` | 드라이버 URL 견본으로 호스트·포트·DB를 뽑으면 호스트 방식, 아니면 URL 방식 |
-| `userName`, `password`(평문) | 사용자, 비밀번호(있으면 ""비밀번호 저장"" 켬, OS 보안 저장소로) |
+| `userName`, `password`(평문) | 사용자, 비밀번호(있으면 "비밀번호 저장" 켬, OS 보안 저장소로) |
 | `driverIdentifier/string` → `SQLDrivers.xml`의 `Bean`(`…fw.sql.SQLDriver`)의 `identifier/string`: `name`, `driverClassName` | 종류 이름 단서, 드라이버 클래스 단서 |
 
 SWT와 다른 점: 드라이버 파일이 없거나 별칭의 드라이버가 그 파일에 없어도 건너뛰지 않는다(SWT는 가져오지 않았다). URL로 드라이버를 고르고, 못 고르면
-""알 수 없는 종류""로 보인다. SWT가 새 드라이버를 만들려고 바꾸던 SQuirreL 드라이버 URL 견본과 라이브러리 경로(`jarFileNames`)는 쓰지 않는다
+"알 수 없는 종류"로 보인다. SWT가 새 드라이버를 만들려고 바꾸던 SQuirreL 드라이버 URL 견본과 라이브러리 경로(`jarFileNames`)는 쓰지 않는다
 (알 수 없는 종류는 다른 도구와 같은 Generic 드라이버가 되고, 드라이버 관리자에서 라이브러리를 넣는다).
 빠지는 것(SWT도 읽지 않았다): 별칭의 드라이버 속성(`driverPropertiesClone`), 스키마 설정, 자동 로그인·시작할 때 연결, 색.
+
+### MySQL Workbench
+
+SWT `SqlWorkbenchImportConfigurationService`(패키지 이름은 `sqlworkbench`지만 MySQL Workbench를 읽었다)의 규칙을 옮겼다. SWT는 Windows에서만 `%APPDATA%\MySQL\Workbench\connections.xml`을
+기본 경로로 채웠다. Chromite는 사용자가 `connections.xml`을 고르며, 파일 고르기는 홈 폴더 아래 `AppData/Roaming/MySQL/Workbench`(Windows),
+`Library/Application Support/MySQL/Workbench`(macOS), `.mysql/workbench`(Linux) 중 있는 첫 폴더에서 시작한다(폴더가 있는지만 본다).
+값은 요소 이름이 아니라 `key` 속성으로 찾는다(MySQL Workbench의 GRT XML). 보안 XML 파서로 읽는다.
+
+| MySQL Workbench | Chromite |
+|---|---|
+| 루트의 첫 자식 목록의 각 연결: `key="name"` (없으면 건너뜀) | 연결 이름 |
+| `parameterValues`의 `hostName`, `port`, `userName` | 호스트, 포트, 사용자(호스트 방식) |
+| `schema` | DB(SWT는 읽지 않았다) |
+| (늘) | 드라이버 `mysql:mysql8` |
+| `sshHost`("호스트:포트"면 나눔), `sshUserName`, `sshKeyFile` | SSH 터널(키 파일이 있으면 키 인증, 없으면 비밀번호 인증. "비밀번호 저장" 꺼짐) |
+| `useSSL`(0이면 끔), `sslCA`, `sslCert`, `sslKey`, `sslCipher` | MySQL SSL 처리기(`mysql_ssl`)의 `ssl.ca.cert`, `ssl.client.cert`, `ssl.client.key`, `ssl.cipher.suites`(공급자 `plugin.xml`에 있는 속성 이름) |
+
+SSL은 SWT처럼 드라이버 속성이 아니라 MySQL 공급자의 SSL 처리기로 넣는다. "SSL 필요"와 "서버 인증서 확인"은 SWT처럼 정하지 않으므로 연결할 때 SSL을 쓰되
+요구하지 않고 서버 인증서를 확인하지 않는다(`MySQLDataSource.initSSL`).
+SWT와 다른 점: `parameterValues`가 없는 연결은 SWT처럼 파일 오류지만 이름이 없는 연결은 건너뛴다. SSH 터널은 "비밀번호 저장"을 끈다(SWT는 켰다).
+빠지는 것: 비밀번호(위), SWT가 드라이버 속성으로 넘기던 나머지 `parameterValues`(`SQL_MODE`, `OPT_ENABLE_CLEARTEXT_PLUGIN` 같은 MySQL Workbench 설정 이름이라
+MySQL JDBC 드라이버의 속성이 아니다), Kerberos 인증(SWT는 드라이버가 `…ldap_kerberos`면 인증 방식 `mysql_krb5`와 `krb5` 경로를 넣었다. 다른 도구의 연결에는 인증 방식을
+둘 곳이 없어 보통 연결로 가져온다), 소켓·명명된 파이프 연결 방식, 서버 관리 설정(`server_instances.xml`).
+연결 목록 아래에 연결이 없는 파일(예: Navicat 내보내기)은 오류가 아니라 "연결을 찾지 못했습니다"로 끝난다(SWT처럼 루트 이름을 보지 않는다).
 
 ## upstream·SWT 대비
 
@@ -416,7 +442,7 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 빌드: 전체 제품 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 회귀 테스트는 요청이 없어 만들지 않았다.
 확인하지 못한 것: 실제 DataGrip·DbVisualizer·pgAdmin이 만든 파일(견본은 SWT 코드가 읽던 요소 이름으로 만들었다), 가져온 연결로 실제 서버에 연결.
 
-## 확인 결과 (2026-12-15, Navicat·SQuirreL SQL)
+## 확인 결과 (2026-12-15, Navicat·SQuirreL SQL·MySQL Workbench)
 
 이 브랜치의 빌드 결과물을 빈 작업 공간, 따로 둔 `-configuration`·`-eclipse.keyring`·`CHROMITE_DATA`로 영어(`-nl en`)와 한국어(`-nl ko`)에서 한 번씩 띄웠다.
 OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에서 Swing API로 조작했고 화면 사진은 창 자체를 그린 것이다. 견본 파일은 SWT가 읽던 요소·속성 이름(Navicat은
@@ -425,7 +451,7 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 
 | # | 확인 | 결과 |
 |---|---|---|
-| 1 | 원본 고르기 | Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, CSV. 비밀번호 안내에 SQuirreL. 거르기 문구 `Navicat connection export (*.ncx)`, `SQuirreL SQL aliases (*.xml)` |
+| 1 | 원본 고르기 | Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, MySQL Workbench, CSV. 비밀번호 안내에 SQuirreL. 거르기 문구 `Navicat connection export (*.ncx)`, `SQuirreL SQL aliases (*.xml)`, `MySQL Workbench connections (*.xml)` |
 | 2 | Navicat `.ncx` 8개(이름 없는 것 1개) | 7개 미리 보기: MYSQL→`mysql8`, POSTGRESQL, SQLSERVER→`microsoft`, MARIADB→`mariaDB`, SQLITE→`sqlite_jdbc`(호스트 없음), FOOBASE→알 수 없는 종류(Generic `imported_foobase`, 호스트 방식), 이름 충돌. 비밀번호 열 모두 "없음", SSH 처리기 없음 |
 | 3 | SQuirreL `SQLAliases23.xml`과 `SQLDrivers.xml` 8개 Bean(이름 없는 별칭, 별칭이 아닌 Bean 각 1개) | 6개 미리 보기: URL에서 호스트·포트·DB를 뽑아 PostgreSQL·MySQL(`mysql8`)·SQL Server(`;databaseName=`), 드라이버 파일에 없는 드라이버의 별칭은 URL로 PostgreSQL, `FooBase Driver`는 알 수 없는 종류(URL 방식, 앞서 Navicat 가져오기가 만든 `imported_foobase`를 URL 하위 프로토콜로 다시 씀), 이름 충돌. 평문 비밀번호가 있는 2개만 "있음"과 `save-password` 켜짐 |
 | 4 | 같은 폴더에 `SQLDrivers.xml`이 없는 별칭 파일 | URL로 MySQL(`mysql8`) |
@@ -433,14 +459,20 @@ OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에�
 | 6 | 빈 파일·깨진 XML·다른 도구의 파일(Navicat에 SQuirreL 파일, SQuirreL에 Navicat 파일) | "이 파일에서 연결을 읽을 수 없습니다"와 이유 한 줄, 아무것도 가져오지 않음 |
 | 7 | 저장된 설정(`data-sources.json`)과 견본을 항목별 비교, 앱을 다시 띄워 읽음 | 위 값 그대로. SQuirreL 평문 비밀번호 2개는 다시 띄운 뒤에도 저장돼 있음(보안 저장소) |
 | 8 | 표지 문자열을 작업 공간·설정·데이터·keyring·테스트 로그에서 바이트 검색(UTF-8, UTF-16) | 0건. 가져온 SQuirreL 평문 비밀번호도 0건(보안 저장소가 암호화해 둔다). 견본 폴더와 UTF-16 대조 파일에서는 찾힘 |
-| 9 | 앱 로그 | 6의 예상한 오류만 |
+| 9 | 앱 로그 | 6과 12의 예상한 오류만 |
+| 10 | MySQL Workbench `connections.xml` 6개(이름 없는 것 1개, 이름 충돌 1개) | 5개 미리 보기, 모두 MySQL(`mysql8`)·비밀번호 없음. `schema`→DB. 파일의 비밀번호·SSH 비밀번호와 `SQL_MODE` 같은 다른 `parameterValues`는 가져오지 않음(드라이버 속성 0개). 이름 충돌 사본 → `(2)` |
+| 11 | MySQL Workbench SSH·SSL | `sshHost`가 "호스트:포트"면 SSH 호스트·포트(비밀번호 인증), 포트 없고 `sshKeyFile`이 있으면 키 인증과 키 경로. 둘 다 "비밀번호 저장" 꺼짐. `useSSL` 0은 SSL 처리기 없음, 나머지는 켠 `mysql_ssl`에 `sslCA`·`sslCipher` 또는 `sslCert`·`sslKey`. Kerberos 연결은 보통 MySQL 연결 |
+| 12 | MySQL Workbench로 빈 파일·깨진 XML·목록 없는 파일·SQuirreL 파일·Navicat 파일 | 앞의 넷은 "이 파일에서 연결을 읽을 수 없습니다"와 이유 한 줄, Navicat 파일은 "연결을 찾지 못했습니다". 아무것도 가져오지 않음 |
+| 13 | MySQL Workbench를 넣은 빌드에서 Navicat·SQuirreL 다시 가져오기 | 2·3과 같은 미리 보기와 결과 |
 
 빌드: 전체 제품 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 회귀 테스트는 요청이 없어 만들지 않았다.
-확인하지 못한 것: 실제 Navicat·SQuirreL이 만든 파일, 가져온 연결로 실제 서버에 연결.
+확인하지 못한 것: 실제 Navicat·SQuirreL·MySQL Workbench가 만든 파일, 가져온 연결로 실제 서버에 연결.
+
 ## 변경 이력
 
-- 2026-12-15 다른 도구에서 가져오기에 Navicat, SQuirreL SQL(앱 변경 409, 감사 P26·A-X4): 모델 읽기 클래스 두 개, 원본 고르기 목록과 SQuirreL 파일 고르기 시작 폴더,
-  비밀번호 안내에 SQuirreL. SQL Workbench/J는 SWT에 없었다(`sqlworkbench` 패키지는 MySQL Workbench)
+- 2026-12-15 다른 도구에서 가져오기에 Navicat, SQuirreL SQL, MySQL Workbench(앱 변경 409, 감사 P26·A-X4): 모델 읽기 클래스 두 개, 원본 고르기 목록과 SQuirreL 파일 고르기 시작 폴더,
+  비밀번호 안내에 SQuirreL. MySQL Workbench(감사 표의 "SQL Workbench/J"는 MySQL Workbench를 읽던 SWT `sqlworkbench` 패키지): 모델 읽기 클래스, SSH 터널과 SSL 처리기,
+  원본 고르기 목록과 설정 폴더에서 시작하는 파일 고르기
 - 2026-12-15 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin(앱 변경 405, 감사 P17·A-X4 일부): 모델 읽기 클래스 세 개, 원본의 드라이버 속성(`password` 제외)과
   SSH 터널을 만드는 공용 코드, 원본 고르기 목록과 DataGrip·DbVisualizer 파일 고르기 시작 폴더
 

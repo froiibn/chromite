@@ -163,7 +163,7 @@
 | A-X1 | 첫 실행 제품 구성 마법사(모양, 기능 켜기, 마지막 단계) | `ui.app.config` `ProductConfigWizard` | 의도적 제외 (2026-12-15, X19). 그 전: 없음 | Swing 검색 0 | 낮음 | |
 | A-X2 | 마법사의 "Data collection" 페이지(사용 통계) | `ui.statistics`(마법사 확장) | 의도적 제외 | [telemetry.md](../telemetry.md):27, 146 | - | |
 | A-X3 | 샘플 데이터베이스 만들기 | `ui.config.sample` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D15): 보류 |
-| A-X4 | 다른 도구 설정 가져오기(DbVisualizer, Navicat, SQuirreL, DataGrip, pgAdmin, SQL Workbench/J, 사용자 정의) | `ui.config.migration` | 일부 (2026-11-08, File > Import Connections > From Another Tool…: Oracle SQL Developer, Toad, CSV(사용자 정의를 대신함), Chromite 파일과 같은 미리 보기·충돌 화면. 2026-12-15 DataGrip, DbVisualizer, pgAdmin 4 더함(앱 변경 405), Navicat, SQuirreL SQL 더함(앱 변경 409). 조사 당시: 없음) | [connection-transfer.md](../connection-transfer.md) "다른 도구에서 가져오기". 읽는 코드가 모두 UI 번들에 있어 SWT와 함께 없어졌으므로 모델(`registry`, `ext.oracle`)로 옮김. DataGrip·DbVisualizer·pgAdmin·Navicat·SQuirreL은 `registry`(SQuirreL의 평문 비밀번호만 가져오고 Navicat의 암호화한 비밀번호는 풀지 않음, 빠지는 설정은 문서에). 남은 것: 이 행의 SQL Workbench/J는 SWT에 없었다(`sqlworkbench` 패키지는 MySQL Workbench `connections.xml`을 읽었다). 옮길지 결정 필요 | 중간 | 다른 도구에서 옮겨 오는 사용자 |
+| A-X4 | 다른 도구 설정 가져오기(DbVisualizer, Navicat, SQuirreL, DataGrip, pgAdmin, MySQL Workbench, 사용자 정의) | `ui.config.migration` | 있음 (2026-12-15, File > Import Connections > From Another Tool…: SWT의 도구 모두. 2026-11-08 Oracle SQL Developer, Toad, CSV(사용자 정의를 대신함), Chromite 파일과 같은 미리 보기·충돌 화면. 2026-12-15 DataGrip, DbVisualizer, pgAdmin 4 더함(앱 변경 405), Navicat, SQuirreL SQL, MySQL Workbench 더함(앱 변경 409). 그 전: 일부. 조사 당시: 없음) | [connection-transfer.md](../connection-transfer.md) "다른 도구에서 가져오기". 읽는 코드가 모두 UI 번들에 있어 SWT와 함께 없어졌으므로 모델(`registry`, `ext.oracle`)로 옮김. DataGrip·DbVisualizer·pgAdmin·Navicat·SQuirreL·MySQL Workbench는 `registry`(SQuirreL의 평문 비밀번호만 가져오고 다른 도구의 암호화한 비밀번호는 풀지 않음, 도구마다 빠지는 설정은 문서에). 감사 때 이 행에 SQL Workbench/J로 잘못 적었다: SWT `sqlworkbench` 패키지는 MySQL Workbench의 `connections.xml`을 읽었다 | 중간 | 다른 도구에서 옮겨 오는 사용자 |
 | A-X5 | 사용자 정의 런처 | `launcher` | 의도적 제외 | swt-removal.md:53 "Swing 제품은 기본 `org.eclipse.equinox.launcher`를 쓴다" | - | |
 | A-X6 | macOS 메뉴 통합, 마우스 휠 설정 | `ui.swt.macos` `CocoaUIService`, `PrefPageMouseConfigurator` | 의도적 제외 (2026-12-15, X2: 마우스 휠 설정. 메뉴 통합은 S14로 있음). 그 전: **일부** (2026-11-08 다시 확인: 메뉴 통합은 S14로 수정함(`ChromiteSwingApplication.java`:318-360, `MacOSAppMenu.java`), 2026-11-08 macOS CI에서 실행 확인(S14). 마우스 휠 설정은 없음). 조사 당시: 없음 | S14 | 높음(Cmd+Q) / 낮음(마우스) | |
 | A-X7 | 내장 브라우저 도우미, Windows 창 테마 | `ui.swt.windows`, `ui.swt.macos` `ChromiteBrowserHelper`, `SWTThemeUtils` | 해당 없음 | SWT 위젯 전용. Swing은 FlatLaf | - | 사용자 기능 없음 |
@@ -235,8 +235,8 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 48 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S3, A-S4, A-S6~A-S10, A-S13, A-S15, A-S17) |
-| 일부 | 4 (§1 S13, A-U11, A-S5, A-X4) |
+| 있음 | 49 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S3, A-S4, A-S6~A-S10, A-S13, A-S15, A-S17, A-X4) |
+| 일부 | 3 (§1 S13, A-U11, A-S5) |
 | 없음 | 4 (A-C11, A-C12, A-C26, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
@@ -312,4 +312,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-S4 없음 → 있음, A-S5 없음 → 일부: 시작 인수의 파일 열기, 같은 작업 영역의 두 번째 실행은 떠 있는 Chromite에 넘김, 설치 프로그램의 .sql "연결 프로그램" 선택 항목. 명령줄 명령은 D13으로 보류(앱 변경 402, `chromite/port-single-instance-open-files`, 결정 D12·D13·P36, [single-instance.md](../single-instance.md)). §7 집계를 상태 칸으로 다시 셈: 있음 47 → 48, 일부 3 → 4, 없음 6 → 4.
 - 2026-12-15 A-X4 비고: 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin 4(앱 변경 405, `chromite/port-import-connections-1`, P17). Navicat·SQuirreL·SQL Workbench/J가 남아 상태(일부)와 §7 집계는 그대로(상태 칸으로 다시 셈: 있음 48, 일부 4, 없음 4, 의도적 제외 17).
 - 2026-12-15 §3 `copyTextToClipboard(…, html=true)` 일부 → 있음, §4 `setHeadlessMode(true)` 일부 → 있음, §3 `readAndDispatchEvents`·`createLoadingService` 조사(EDT에서 부르는 곳 없음, 일부 그대로)(앱 변경 406, `chromite/port-platform-leftovers`, P18). §3·§4 줄은 §7 수에 들지 않아 §7 집계는 바뀌지 않음(상태 칸으로 다시 셈: 있음 47, 일부 3, 없음 6, 의도적 제외 17, 조용히 끊김 0).
-- 2026-12-15 A-X4 비고: 다른 도구에서 가져오기에 Navicat(`.ncx`), SQuirreL SQL(`SQLAliases23.xml`)(앱 변경 409, `chromite/port-import-connections-2`, P26). SWT의 `sqlworkbench` 가져오기는 SQL Workbench/J가 아니라 MySQL Workbench여서 만들지 않고 결정을 기다림. 상태(일부)와 §7 집계는 그대로(상태 칸으로 다시 셈: 있음 48, 일부 4, 없음 4, 의도적 제외 17).
+- 2026-12-15 A-X4 일부 → 있음: 다른 도구에서 가져오기에 Navicat(`.ncx`), SQuirreL SQL(`SQLAliases23.xml`), MySQL Workbench(`connections.xml`)(앱 변경 409, `chromite/port-import-connections-2`, P26). 행의 도구 이름 SQL Workbench/J → MySQL Workbench(SWT `sqlworkbench` 패키지가 읽던 도구). §7 집계를 상태 칸으로 다시 셈: 있음 48 → 49, 일부 4 → 3, 없음 4, 의도적 제외 17.
