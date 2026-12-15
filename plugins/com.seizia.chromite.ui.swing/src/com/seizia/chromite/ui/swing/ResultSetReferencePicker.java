@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
+import com.seizia.chromite.ui.swing.internal.DictionaryMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -70,12 +71,15 @@ import java.util.Objects;
  *     ({@code getValuesNear})는 접근기마다 지원이 달라 쓰지 않고, 읽은 목록에 지금 값이 있으면 고른다.</li>
  *     <li>읽기는 백그라운드 Job이 하고, 입력이 바뀌면 0.3초 뒤 다시 읽는다. 늦게 끝난 이전 읽기 결과는 버린다(세대 번호).</li>
  *     <li>고른 값은 키 열의 값이고, 열의 값 처리기가 셀 값으로 바꾼다({@link ResultSetValueDialogs.Picked}). 셀만 바뀌므로 OK가 기본 단추다.</li>
+ *     <li>"설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
+ *     고치고, 저장하면 목록을 다시 읽는다. 테이블은 관계를 푼 뒤에야 알므로 첫 읽기가 관계를 푼 뒤 켜진다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 참조 값 고르기 (docs/chromite/swing-value-editors.md)
  * - 2026-11-28 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML) (앱 변경 #189,
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-15 "설명 열" 단추(앱 변경 407, docs/chromite/swing-value-editors.md "설명 열")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -95,9 +99,15 @@ final class ResultSetReferencePicker extends JDialog {
     private final JLabel sourceLabel = new JLabel(" "); //$NON-NLS-1$
     private final JLabel statusLabel = new JLabel(" "); //$NON-NLS-1$
     private final JButton moreButton = new JButton(ValueEditMessages.valueedit_ref_more);
+    private final JButton descriptionButton = new JButton(DictionaryMessages.dict_command);
     private final JButton okButton = new JButton(CoreMessages.common_ok);
     private final Timer searchTimer;
     private int generation;
+    /**
+     * The referenced table, known once a load resolved the foreign key (the description columns button edits it).
+     */
+    @Nullable
+    private DBSEntity referencedTable;
     @Nullable
     private ResultSetValueDialogs.Picked result;
 
@@ -171,13 +181,23 @@ final class ResultSetReferencePicker extends JDialog {
         statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
         moreButton.setEnabled(false);
         moreButton.addActionListener(e -> load(true));
+        descriptionButton.setToolTipText(DictionaryMessages.dict_command_tip);
+        descriptionButton.setEnabled(false);
+        descriptionButton.addActionListener(e -> {
+            if (referencedTable != null && DictionaryColumnsDialog.edit(this, referencedTable)) {
+                load(false);
+            }
+        });
         okButton.setEnabled(false);
         okButton.addActionListener(e -> pickSelected());
         JButton cancelButton = new JButton(CoreMessages.common_cancel);
         cancelButton.addActionListener(e -> dispose());
 
         JPanel north = new JPanel(new BorderLayout(0, 6));
-        north.add(sourceLabel, BorderLayout.NORTH);
+        JPanel sourceRow = new JPanel(new BorderLayout(8, 0));
+        sourceRow.add(sourceLabel, BorderLayout.CENTER);
+        sourceRow.add(descriptionButton, BorderLayout.EAST);
+        north.add(sourceRow, BorderLayout.NORTH);
         north.add(searchField, BorderLayout.CENTER);
         JScrollPane scroll = new JScrollPane(table);
         scroll.setPreferredSize(new Dimension(480, 320));
@@ -244,10 +264,12 @@ final class ResultSetReferencePicker extends JDialog {
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 List<DBDLabelValuePair> read = null;
                 String source = null;
+                DBSEntity table = null;
                 Throwable error = null;
                 try {
                     Reader reader = new Reader(monitor);
                     source = reader.source;
+                    table = reader.table;
                     read = reader.read(search, offset);
                 } catch (Throwable e) {
                     error = e;
@@ -255,8 +277,14 @@ final class ResultSetReferencePicker extends JDialog {
                 List<DBDLabelValuePair> values = read;
                 String sourceText = source;
                 Throwable failure = error;
+                DBSEntity refTable = table;
                 SwingUtilities.invokeLater(() -> {
                     if (loadGeneration == generation) {
+                        if (refTable != null) {
+                            // Set before the values: a read that fails on the description columns can still be fixed here
+                            referencedTable = refTable;
+                            descriptionButton.setEnabled(DictionaryColumnsDialog.canEdit(refTable));
+                        }
                         show(values, sourceText, failure, more);
                     }
                 });
@@ -318,6 +346,8 @@ final class ResultSetReferencePicker extends JDialog {
         private final DBSDictionary dictionary;
         @NotNull
         final String source;
+        @NotNull
+        final DBSEntity table;
 
         Reader(@NotNull DBRProgressMonitor monitor) throws DBException {
             this.monitor = monitor;
@@ -335,6 +365,7 @@ final class ResultSetReferencePicker extends JDialog {
             this.referencedColumn = refColumn;
             this.dictionary = refDictionary;
             DBSEntity refTable = fk.getReferencedConstraint().getParentObject();
+            this.table = refTable;
             this.source = NLS.bind(ValueEditMessages.valueedit_ref_source, binding.getName(),
                 refTable.getName() + "." + refColumn.getName() + " (" + fk.getName() + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }

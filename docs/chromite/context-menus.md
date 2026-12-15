@@ -95,6 +95,7 @@
 | Script as | 1266 | 하위 항목에서 | 하위 항목에서 |
 | Generate SQL | `ExplorerObjectCommands.update` 생성기 수 | 생성기가 있음. 행을 쓰는 생성기(INSERT·UPDATE·DELETE·MERGE)는 객체의 데이터 기능이 그 행을 받을 때만(2026-11-22, [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "행을 쓰는 생성기") | – |
 | View Diagram | 1268 `canShow` | 같음 | – |
+| Description Columns… | (2026-12-15 새 항목) | 테이블·뷰(`DictionaryColumnsDialog.canEdit`: 값 목록을 줄 수 있는 저장된 개체) | – |
 | Object Details | 1326 | DB 노드이고 객체이거나 자식이 있는 폴더 | 연결 노드는 연결됨 |
 | Tasks ▸ Back Up…/Restore… | 1272–1273 `canBackUp` | 같음 | – |
 | Tasks ▸ Run Script with Native Client… | 1274 `canRunScript` | 같음, 연결 노드는 `BackupRestoreCommands.appliesRunScript`(PostgreSQL·MySQL/MariaDB의 네이티브 클라이언트, Oracle; 닫혀 있으면 알 수 없어 보임) | `canRunScript`(연결 노드는 DB 하나를 읽었음) |
@@ -476,3 +477,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   메뉴 사본도 체크를 보임(앱 변경 372, `chromite/port-connection-readonly-toggle`, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "연결 메뉴의 읽기 전용 켜고 끄기").
 - 2026-12-15 개체 탐색기에 Move Up·Move Down(Rename 다음, 순서를 바꿀 수 있는 열에서만)(앱 변경 368, `chromite/port-mysql-column-order`,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "열 순서 바꾸기").
+- 2026-12-15 개체 탐색기 테이블·뷰에 Description Columns…(View Diagram 다음)(앱 변경 407, `chromite/port-dictionary-columns`,
+  [swing-value-editors.md](swing-value-editors.md) "설명 열").
