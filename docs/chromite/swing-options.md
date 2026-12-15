@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 99 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키를 더함) |
+| 추가함 | 101 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 201 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 199 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -50,6 +50,7 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 | 변수 | `sql.variables.enabled` | `SQLSyntaxManager.init` |
 | 명령 접두사 | `sql.command.prefix` | `SQLSyntaxManager.init` |
 | 오류가 나면: 스크립트 중지 / 그 문을 건너뛰고 계속 | `script.error.handling` | `SqlEditorPanel` → `SQLQueryExecuteJob.setErrorHandling` |
+| 문장 시간 제한(초, 0 = 없음) | `statement.timeout` | `SqlEditorPanel.QueryHandler.getStatementTimeout` → `SQLQueryExecuteJob`(`setStatementTimeout`)(2026-12-15, 앱 변경 392, [transactions.md](transactions.md) "문장 시간 제한"). 걸린 문장은 다른 오류와 같고 열린 트랜잭션은 그대로다 |
 | 쿼리 창 세션: 창마다(내장·단일 연결 DB 제외, 기본) / 항상 창마다 / 함께 씀 | `database.editor.separate.connection` | `QueryWindowContext.isSeparate`(2026-11-07, [transactions.md](transactions.md) "쿼리 창마다 별도 연결"). 연결 대화상자의 같은 키가 이긴다 |
 
 - 쿼리 창은 실행할 때마다 파서 문맥을 새로 만든다(`SQLScriptBatches.createParserContext`). 그래서 다시 연결하지 않아도 다음 실행부터 적용된다.
@@ -417,6 +418,7 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 | Object Explorer(`NavigatorOptionsPage`) | 이름순 정렬, 대소문자 무시, 폴더 먼저 | `navigator.sort.case.insensitive`, `navigator.sort.case.insensitive.ignore.case`, `navigator.sort.forlers.first` | `DBNUtils.filterNavigableChildren`(개체 탐색기가 자식을 읽을 때, `ObjectExplorerPanel.readChildren`) |
 | Notifications(`NotificationsOptionsPage`) | 오래 걸린 작업이 끝나면 알림, 기준(초) | `agent.long.operation.notify`, `agent.long.operation.timeout` | `SwingSystemAgent`(네이티브 도구 작업이 끝날 때) |
 | Notifications(2026-12-15, 앱 변경 379) | 정보 알림 표시, 알림 닫힘 시간(초), 작업이 끝나면 소리 내기 | `notifications.enabled`, `notifications.closeDelay`, `notifications.soundEnabled` | `NotificationToast`(알림을 띄우고 닫고 소리를 낼 때). 기본값은 켬, 6초, 끔(모델 기본값 10초·소리 켬을 Swing이 바꿔 둠), [swing-notifications.md](swing-notifications.md) |
+| Notifications(2026-12-15, 앱 변경 392) | 커밋·롤백 뒤 알림 | `transaction.show.notifications` | `SwingIdleTransactionService.showTransactionEnded`(고른 커밋·롤백이 트랜잭션을 끝낼 때). 기본값 켬(모델 기본값), 정보 알림 표시를 끄면 함께 꺼짐, [transactions.md](transactions.md) "커밋·롤백 뒤 알림" |
 
 - 정렬은 이미 펼친 노드를 새로 고치거나 다시 펼쳐야 바뀐다.
 - 두지 않은 것: `navigator.show.folder.placeholders`는 프로젝트 리소스 노드(`DBNProjectDesktop`)만 읽는다. Swing 개체 탐색기는 루트에 서버만 보이고
@@ -1093,9 +1095,9 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 
 | SWT 페이지 | 결과 |
 |---|---|
-| Transactions | 효과 있는 키 없음(아래). 자동 커밋 기본값·유휴 트랜잭션 알림은 연결 유형으로, 격리 수준은 연결 대화상자로. "끊을 때 트랜잭션 처리"는 설정이 없고 끊기·다시 연결은 늘 묻는다(#97) |
+| Transactions | **추가함** 1키(2026-12-15, Options > Notifications의 커밋·롤백 뒤 알림 `transaction.show.notifications`). 자동 커밋 기본값·유휴 트랜잭션 알림은 연결 유형으로, 격리 수준은 연결 대화상자로(열린 세션은 Query > Isolation Level). "끊을 때 트랜잭션 처리"는 설정이 없고 끊기·다시 연결은 늘 묻는다(#97) |
 | Connection Types | **추가함**(Options > Connection Types). 스마트 커밋만 뺌 |
-| SQL Processing | **추가함**(Options > Query Execution, 연결별 값 2026-11-08): 구분 기호 4, 매개 변수 7, 오류 처리. 커밋 방식 2키는 규칙상 두지 않음, 나머지 12키는 효과 없음 |
+| SQL Processing | **추가함**(Options > Query Execution, 연결별 값 2026-11-08): 구분 기호 4, 매개 변수 7, 오류 처리, 문장 시간 제한(2026-12-15). 커밋 방식 2키는 규칙상 두지 않음, 나머지 11키는 효과 없음 |
 | Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 5(오후). LOB 5키는 Options > Binary and LOB. 정렬 정책과 중첩 값 펼치기(2026-12-15 지움)는 효과 없음 |
 | Data Formats | **추가함**: 숫자 형식 2(Query Results), 형식 프로필(로캘, 형식별 패턴: Options > Data Formats, 2026-11-08). 연결별 값 있음. 이름 있는 프로필은 두지 않음 |
 | Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 5키, 공급자 속성 3키 |
@@ -1147,7 +1149,7 @@ Swing 제품이 읽지만 화면이 없는 키다. 우선순위 순서로 적었
     Options > PostgreSQL·H2. `postgresql.dd.*`의 전역 기본값(`PostgreDialect`가 연결의
     공급자 속성이 없을 때 플랫폼 저장소를 읽음)은 **결정함**(2026-11-08 사용자 결정 5): Options에 전역 기본값을 두지 않는다. 연결 대화상자의 연결별
     Provider Properties는 그대로 둔다.
-14. 효과 없는 키 중 Swing 기능이 생기면 다시 볼 것: `statement.timeout`(문장 시간 제한).
+14. ~~`statement.timeout`(문장 시간 제한)~~: 2026-12-15 Options > Query Execution(앱 변경 392).
 15. 2026-11-08 효과가 생긴 키([connection-lifecycle.md](connection-lifecycle.md)): `transaction.smart.commit`, `transaction.smart.commit.recover`(연결별 값만 읽음.
     기본값은 Options > Connection Types의 유형 칸), `connection.closeOnSleep`(macOS 절전 알림). 화면은 없다.
 
@@ -1292,6 +1294,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Chromite Agent에 @ai 명령 탭: `@ai`가 만든 SQL의 실행 확인 규칙 4키, 기본값은 지금 그대로(결정 D50·P48, 앱 변경 393,
   `chromite/port-ai-confirm-rule-settings`, 위 "Chromite Agent의 @ai 명령 탭"). 요약 수(추가함 99), 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Query Execution에 문장 시간 제한(`statement.timeout`), Notifications에 커밋·롤백 뒤 알림(`transaction.show.notifications`)(결정 D3·D4, 앱 변경 392,
+  `chromite/port-isolation-timeout-tx-notice`, [transactions.md](transactions.md) "문장 시간 제한"·"커밋·롤백 뒤 알림"). 요약 수(추가함 101, 효과 없음 199),
+  두 페이지 표, 페이지별 정리(Transactions, SQL Processing), "다음 작업" 14, 부록 갱신. 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1343,7 +1348,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Transactions | `transaction.auto.close.enabled` | 효과 없음: #97에서 키를 지움. Options > Connection Types와 연결 대화상자의 유휴 트랜잭션 알림으로 바뀜 |
 | Transactions | `transaction.auto.close.ttl` | 효과 없음: 위와 같음 |
 | Transactions | `transaction.ddl.behavior` | 효과 없음(읽는 곳 없음) |
-| Transactions | `transaction.show.notifications` | 효과 없음(읽는 곳 없음) |
+| Transactions | `transaction.show.notifications` | **추가함**: Options > Notifications의 커밋·롤백 뒤 알림(2026-12-15, 앱 변경 392) |
 | Transactions | `transaction.smart.commit` | 다음 작업: 2026-11-08부터 쿼리 창이 연결별 값을 읽음(`SmartCommit`), 연결별 화면 없음. 유형 기본값은 Connection Types |
 | Transactions | `transaction.smart.commit.recover` | 다음 작업: 위와 같음 |
 | Metadata | `database.meta.casesensitive` | **추가함**: Options > Metadata(2026-11-08) |
@@ -1615,7 +1620,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | SQL Processing | `sql.parameter.prefix` | **추가함**: Options > Query Execution |
 | SQL Processing | `sql.variables.enabled` | **추가함**: Options > Query Execution |
 | SQL Processing | `statement.invalidate.before.execute` | 효과 없음(읽는 곳 없음) |
-| SQL Processing | `statement.timeout` | 효과 없음(읽는 곳 없음) |
+| SQL Processing | `statement.timeout` | **추가함**: Options > Query Execution의 문장 시간 제한, 연결별 값 있음(2026-12-15, 앱 변경 392) |
 | macOS Mouse | `macos.tooltip.delay` | 효과 없음(읽는 곳 없음) |
 | macOS Mouse | `macos.tooltip.delay.enabled` | 효과 없음(읽는 곳 없음) |
 - 2026-11-12 MCP 서버 설명과 템플릿 안내를 줄 바꾸는 글(`WrappingNote`)로(앱 변경 #71 b, `chromite/visual-recheck-fixes`), 위 "잘리던 한 줄 안내". 회귀 테스트는 실행하지 않았다.

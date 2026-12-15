@@ -35,6 +35,9 @@ import java.util.List;
  * 정보 알림을 꺼도 경고·오류 알림은 끌 수 없다(사용자 결정 D10). 그래서 닫힘 시간은 정보 알림을 꺼도 쓸 수 있다(경고·오류도 그보다 일찍 닫히지 않음).
  * 소리 크기 키({@code notifications.soundVolume})는 두지 않는다: SWT도 소리 파일에만 썼고 JDK의 시스템 소리에는 크기가 없다.
  * 오래 걸린 작업 알림(네이티브 도구 작업이 기준보다 오래 걸리면 {@link SwingSystemAgent}가 띄움)의 키와 기본값(켬, 30초)은 그 클래스의 것을 쓴다.
+ * 커밋·롤백 뒤 알림(결정 D4, SWT Transactions 페이지의 "Show transaction end notification")은 SWT와 같은 모델 키
+ * ({@code transaction.show.notifications}, 모델 기본값 켬)를 쓰고 {@link SwingIdleTransactionService}가 사용자가 고른 커밋·롤백이 끝날 때
+ * 연결의 저장소에서 읽는다. 정보 알림이라 정보 알림을 끄면 보이지 않으므로 그때는 이 칸을 끈다.
  * 모두 쓸 때 읽으므로 바로 적용된다.
  *
  * 변경 이력:
@@ -42,6 +45,7 @@ import java.util.List;
  * - 2026-11-12 저장은 읽는 방식(설정 없음 = 켬, 30초)과 비교: 새 작업 공간에서 끄기가 저장되지 않고 기본값이 늘 다시 쓰이던 것
  *   (앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
  * - 2026-12-15 정보 알림 표시, 닫힘 시간(초), 작업이 끝나면 소리(앱 변경 379, 결정 D10, docs/chromite/swing-notifications.md)
+ * - 2026-12-15 커밋·롤백 뒤 알림(앱 변경 392 P29, 결정 D4, docs/chromite/transactions.md "커밋·롤백 뒤 알림")
  */
 final class NotificationsOptionsPage extends SettingsPage {
 
@@ -50,18 +54,22 @@ final class NotificationsOptionsPage extends SettingsPage {
     private final JCheckBox infoBox = new JCheckBox(SettingsMessages.notify_info);
     private final JSpinner closeDelaySpinner = new JSpinner(new SpinnerNumberModel(1, 1, MAX_CLOSE_DELAY_SECONDS, 1));
     private final JCheckBox soundBox = new JCheckBox(SettingsMessages.notify_sound);
+    private final JCheckBox txnEndBox = new JCheckBox(SettingsMessages.notify_txn_end);
     private final JCheckBox notifyBox = new JCheckBox(SettingsMessages.notify_long);
     private final JSpinner timeoutSpinner = new JSpinner(new SpinnerNumberModel(1, 0, 86400, 5));
 
     NotificationsOptionsPage() {
         soundBox.setToolTipText(SettingsMessages.notify_sound_tip);
+        txnEndBox.setToolTipText(SettingsMessages.notify_txn_end_tip);
         notifyBox.setToolTipText(SettingsMessages.notify_long_tip);
+        infoBox.addActionListener(e -> updateEnablement());
         notifyBox.addActionListener(e -> updateEnablement());
         JPanel form = new JPanel(new GridBagLayout());
         int row = OptionsDialog.addSection(form, 0, SettingsMessages.notify_tab);
         row = OptionsDialog.addRow(form, row, null, infoBox, SettingsMessages.notify_info_hint);
         row = OptionsDialog.addRow(form, row, SettingsMessages.notify_close_delay, closeDelaySpinner, null);
         row = OptionsDialog.addRow(form, row, null, soundBox, null);
+        row = OptionsDialog.addRow(form, row, null, txnEndBox, null);
         row = OptionsDialog.addRow(form, row, null, notifyBox, null);
         OptionsDialog.addRow(form, row, SettingsMessages.notify_timeout, timeoutSpinner, null);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
@@ -78,7 +86,8 @@ final class NotificationsOptionsPage extends SettingsPage {
     @Override
     Collection<String> getKeys() {
         return List.of(ModelPreferences.NOTIFICATIONS_ENABLED, ModelPreferences.NOTIFICATIONS_CLOSE_DELAY_TIMEOUT,
-            ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, SwingSystemAgent.PREF_LONG_OPERATION_NOTIFY, SwingSystemAgent.PREF_LONG_OPERATION_TIMEOUT);
+            ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, ModelPreferences.TRANSACTIONS_SHOW_NOTIFICATIONS,
+            SwingSystemAgent.PREF_LONG_OPERATION_NOTIFY, SwingSystemAgent.PREF_LONG_OPERATION_TIMEOUT);
     }
 
     @Override
@@ -86,6 +95,7 @@ final class NotificationsOptionsPage extends SettingsPage {
         infoBox.setSelected(NotificationToast.isInformationShown(store));
         closeDelaySpinner.setValue(getCloseDelaySeconds(store));
         soundBox.setSelected(NotificationToast.isCompletionSound(store));
+        txnEndBox.setSelected(store.getBoolean(ModelPreferences.TRANSACTIONS_SHOW_NOTIFICATIONS));
         notifyBox.setSelected(SwingSystemAgent.isLongOperationNotify(store));
         timeoutSpinner.setValue((int) Math.clamp(SwingSystemAgent.getLongOperationTimeout(store), 0, 86400));
         updateEnablement();
@@ -112,6 +122,8 @@ final class NotificationsOptionsPage extends SettingsPage {
             store.setValue(ModelPreferences.NOTIFICATIONS_SOUND_ENABLED, sound);
             writer.markChanged();
         }
+        // The model registers the default (on), so a typed value reads back as written
+        writer.setBoolean(ModelPreferences.TRANSACTIONS_SHOW_NOTIFICATIONS, txnEndBox.isSelected());
         // Long task keys: compared with the values as they are read (no default is registered for the keys: an unset key reads
         // as on and 30 s), not with getBoolean/getLong of an unset key (false, 0): otherwise "off" on a new workspace was never
         // written and the unchanged defaults were written on every save. "Off" is written as text: the store drops a boolean
@@ -130,6 +142,8 @@ final class NotificationsOptionsPage extends SettingsPage {
 
     @Override
     void updateEnablement() {
+        // It is an information notice: hidden while information notices are off
+        txnEndBox.setEnabled(infoBox.isSelected());
         timeoutSpinner.setEnabled(notifyBox.isSelected());
     }
 

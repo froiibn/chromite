@@ -45,6 +45,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvent;
 import com.seizia.chromite.model.DBPEventListener;
+import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
@@ -429,6 +430,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-database-tasks.md "최근 작업")
  * - 2026-12-15 Help 메뉴에 진단 정보 모으기·기록 지우기·설정 초기화({@link SupportCommands}). macOS에도 Help 메뉴를 두고 About만 앱 메뉴에 남김
  *   (앱 변경 388, SWT 이식 P38, docs/chromite/support-tools.md)
+ * - 2026-12-15 Query &gt; Auto-Commit 아래 Isolation Level 하위 메뉴: Query 메뉴를 열 때 활성 쿼리 창 DB가 지원하는 수준으로 채움
+ *   ({@link #fillIsolationMenu}, 앱 변경 392, 결정 D1, docs/chromite/transactions.md "격리 수준 바꾸기")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -3122,6 +3125,32 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
+     * Query &gt; Isolation Level, filled when the Query menu opens: the levels the active query window's database supports,
+     * the session's level checked when it is known. Enabled when the commit mode could be switched (connected, nothing runs).
+     */
+    private static void fillIsolationMenu(@NotNull JMenu menu, @Nullable SqlEditorPanel editor) {
+        menu.removeAll();
+        List<DBPTransactionIsolation> levels = editor == null ? List.of() : editor.getIsolationLevels();
+        menu.setEnabled(editor != null && editor.canSwitchCommitMode() && !levels.isEmpty());
+        if (!menu.isEnabled()) {
+            return;
+        }
+        DBPTransactionIsolation current = editor.getIsolationLevel();
+        ButtonGroup group = new ButtonGroup();
+        for (DBPTransactionIsolation level : levels) {
+            boolean selected = current != null && current.getCode() == level.getCode();
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(level.getTitle(), selected);
+            item.addActionListener(e -> {
+                if (!selected) {
+                    editor.switchIsolation(level);
+                }
+            });
+            group.add(item);
+            menu.add(item);
+        }
+    }
+
+    /**
      * Activity Monitor needs a connection: the one selected in Object Explorer, or the active query window's. Without one
      * it is disabled and its tool tip says what to do.
      */
@@ -3361,6 +3390,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         queryMenu.add(new JMenuItem(rollbackAction));
         queryMenu.add(new JMenuItem(transactionLogAction));
         queryMenu.add(new JCheckBoxMenuItem(commitModeAction));
+        JMenu isolationMenu = new JMenu(LifecycleMessages.isolation_menu);
+        isolationMenu.setToolTipText(LifecycleMessages.isolation_menu_tip);
+        queryMenu.add(isolationMenu);
         queryMenu.addSeparator();
         queryMenu.add(new JMenuItem(pinResultsAction));
         queryMenu.addSeparator();
@@ -3378,6 +3410,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             debugAction.setEnabled(editor != null && DebugCommands.canDebug(editor.getSourceObject()));
             traceAction.setEnabled(editor != null && ExecutionTraceCommands.canTrace(editor.getSourceObject()));
             nativeScriptAction.setEnabled(editor != null && BackupRestoreCommands.findEditorTarget(editor) != null);
+            fillIsolationMenu(isolationMenu, editor);
         });
 
         JMenu viewMenu = new JMenu(CoreMessages.main_menu_view);

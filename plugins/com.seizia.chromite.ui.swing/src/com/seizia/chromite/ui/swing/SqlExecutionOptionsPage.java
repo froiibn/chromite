@@ -33,7 +33,7 @@ import java.util.List;
 
 /**
  * Tools &gt; Options &gt; Query Execution: how query windows split scripts into statements, which parameters they
- * recognize, and what a failed statement does to the rest of the script.
+ * recognize, what a failed statement does to the rest of the script, and how long a statement may run.
  *
  * 설계:
  * <ul>
@@ -49,6 +49,9 @@ import java.util.List;
  *     ({@link #getEngineErrorHandling}). 열린 트랜잭션은 쿼리 상태 줄에 보이고 사용자가 커밋하거나 롤백한다.</li>
  *     <li>스크립트 커밋 방식({@code script.commit.type}: 끝에서 커밋, N줄마다 커밋, 문장마다 자동 커밋)은 두지 않는다. 모두 묻지 않고 커밋하거나
  *     ({@code AUTOCOMMIT}은 세션을 자동 커밋으로 바꿔 열린 트랜잭션을 커밋한다) 같은 규칙에 어긋난다. 엔진 기본값 {@code NO_COMMIT}을 쓴다.</li>
+ *     <li>문장 시간 제한({@link #PREF_STATEMENT_TIMEOUT}, 결정 D3): SWT와 같은 키, 초, 0은 제한 없음. 이 키를 정의하던 SWT 번들이 지워져 상수를 여기 둔다.
+ *     쿼리 창의 실행 처리기가 실행마다 연결의 저장소에서 읽어 엔진에 넘기고({@code SqlEditorPanel.QueryHandler.getStatementTimeout}) 엔진이
+ *     문장마다 드라이버의 시간 제한으로 건다. 시간이 넘은 문장은 다른 오류와 같이 실패하고 위의 오류 처리대로 트랜잭션은 그대로 둔다.</li>
  *     <li>쿼리 창 세션({@link QueryWindowContext#PREF_SEPARATE_CONNECTION}, SWT SQL Editor 페이지의 "Open separate connection for each editor"):
  *     기본(내장·단일 연결 DB 빼고 창마다) / 항상 / 사용 안 함. 기본은 저장하지 않는다(기본값으로 되돌림). 연결 대화상자에서 연결마다 바꿀 수 있다.
  *     이미 세션을 정한 창은 바뀌지 않고 바꾼 뒤 연결하는 창부터 적용된다.</li>
@@ -63,6 +66,7 @@ import java.util.List;
  * - 2026-11-07 쿼리 창 세션(쿼리 창마다 별도 연결) (docs/chromite/transactions.md "쿼리 창마다 별도 연결")
  * - 2026-11-08 {@link SettingsPage}로 바꿈: 연결별 값(연결 대화상자) (docs/chromite/swing-options.md "연결별 설정")
  * - 2026-11-12 Options 저장 표준(앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
+ * - 2026-12-15 문장 시간 제한(초) (앱 변경 392 P29, 결정 D3, docs/chromite/swing-options.md "Options &gt; Query Execution")
  */
 final class SqlExecutionOptionsPage extends SettingsPage {
 
@@ -70,6 +74,11 @@ final class SqlExecutionOptionsPage extends SettingsPage {
      * SWT {@code SQLPreferenceConstants.SCRIPT_ERROR_HANDLING}: a {@link SQLScriptErrorHandling} name.
      */
     static final String PREF_SCRIPT_ERROR_HANDLING = "script.error.handling"; //$NON-NLS-1$
+
+    /**
+     * SWT {@code SQLPreferenceConstants.STATEMENT_TIMEOUT}: seconds a query window statement may run, 0 for no limit.
+     */
+    static final String PREF_STATEMENT_TIMEOUT = "statement.timeout"; //$NON-NLS-1$
 
     // Order of the query window session combo
     private static final ModelPreferences.SeparateConnectionBehavior[] SEPARATE_CONNECTION_MODES = {
@@ -99,6 +108,7 @@ final class SqlExecutionOptionsPage extends SettingsPage {
     private final JTextField commandPrefixField = new JTextField(3);
     private final JComboBox<String> errorHandlingCombo = new JComboBox<>(new String[]{
         SettingsMessages.exec_on_error_stop, SettingsMessages.exec_on_error_ignore});
+    private final JSpinner statementTimeoutSpinner = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
     private final JComboBox<String> separateConnectionCombo = new JComboBox<>(new String[]{
         SettingsMessages.exec_separate_connection_default, SettingsMessages.exec_separate_connection_always,
         SettingsMessages.exec_separate_connection_never});
@@ -118,6 +128,8 @@ final class SqlExecutionOptionsPage extends SettingsPage {
         embeddedParametersBox.setToolTipText(SettingsMessages.exec_parameters_in_embedded_code_tip);
         commandPrefixField.setToolTipText(SettingsMessages.exec_command_prefix_tip);
         separateConnectionCombo.setToolTipText(SettingsMessages.exec_separate_connection_tip);
+        statementTimeoutSpinner.setEditor(new JSpinner.NumberEditor(statementTimeoutSpinner, "#")); //$NON-NLS-1$
+        statementTimeoutSpinner.setToolTipText(SettingsMessages.exec_statement_timeout_tip);
 
         JPanel form = new JPanel(new GridBagLayout());
         int row = OptionsDialog.addSection(form, 0, SettingsMessages.exec_section_delimiters);
@@ -139,6 +151,8 @@ final class SqlExecutionOptionsPage extends SettingsPage {
             NLS.bind(SettingsMessages.exec_default_hint, SQLConstants.DEFAULT_CONTROL_COMMAND_PREFIX));
         row = OptionsDialog.addSection(form, row, SettingsMessages.exec_section_errors);
         row = OptionsDialog.addRow(form, row, SettingsMessages.exec_on_error, errorHandlingCombo, SettingsMessages.exec_on_error_hint);
+        row = OptionsDialog.addRow(form, row, SettingsMessages.exec_statement_timeout, statementTimeoutSpinner,
+            SettingsMessages.exec_statement_timeout_hint);
         if (global) {
             row = OptionsDialog.addSection(form, row, SettingsMessages.exec_section_sessions);
             OptionsDialog.addRow(form, row, SettingsMessages.exec_separate_connection, separateConnectionCombo,
@@ -163,7 +177,7 @@ final class SqlExecutionOptionsPage extends SettingsPage {
             ModelPreferences.SQL_PARAMETERS_ENABLED, ModelPreferences.SQL_NAMED_PARAMETERS_PREFIX,
             ModelPreferences.SQL_ANONYMOUS_PARAMETERS_ENABLED, ModelPreferences.SQL_ANONYMOUS_PARAMETERS_MARK,
             ModelPreferences.SQL_PARAMETERS_IN_EMBEDDED_CODE_ENABLED, ModelPreferences.SQL_VARIABLES_ENABLED,
-            ModelPreferences.SQL_CONTROL_COMMAND_PREFIX, PREF_SCRIPT_ERROR_HANDLING));
+            ModelPreferences.SQL_CONTROL_COMMAND_PREFIX, PREF_SCRIPT_ERROR_HANDLING, PREF_STATEMENT_TIMEOUT));
         if (global) {
             keys.add(QueryWindowContext.PREF_SEPARATE_CONNECTION);
         }
@@ -184,6 +198,7 @@ final class SqlExecutionOptionsPage extends SettingsPage {
         variablesBox.setSelected(store.getBoolean(ModelPreferences.SQL_VARIABLES_ENABLED));
         commandPrefixField.setText(store.getString(ModelPreferences.SQL_CONTROL_COMMAND_PREFIX));
         errorHandlingCombo.setSelectedIndex(isIgnoreErrors(store) ? 1 : 0);
+        statementTimeoutSpinner.setValue(Math.max(0, store.getInt(PREF_STATEMENT_TIMEOUT)));
         if (global) {
             separateConnectionCombo.setSelectedIndex(List.of(SEPARATE_CONNECTION_MODES).indexOf(
                 ModelPreferences.SeparateConnectionBehavior.parse(store.getString(QueryWindowContext.PREF_SEPARATE_CONNECTION))));
@@ -229,6 +244,7 @@ final class SqlExecutionOptionsPage extends SettingsPage {
             store.setValue(PREF_SCRIPT_ERROR_HANDLING, ignoreErrors ? SQLScriptErrorHandling.IGNORE.name() : SQLScriptErrorHandling.STOP_ROLLBACK.name());
             writer.markChanged();
         }
+        writer.setInt(PREF_STATEMENT_TIMEOUT, ((Number) statementTimeoutSpinner.getValue()).intValue());
         if (!global) {
             return;
         }

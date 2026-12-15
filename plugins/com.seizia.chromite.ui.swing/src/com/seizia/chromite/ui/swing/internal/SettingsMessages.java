@@ -43,6 +43,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 Notifications의 정보 알림 끄기·닫힘 시간·작업 완료 소리({@code notify_info*}, {@code notify_close_delay},
  *   {@code notify_sound*}) (앱 변경 379, docs/chromite/swing-notifications.md)
  * - 2026-12-15 Connections의 네트워크 절: IP 주소 선호({@code conn_ip_*}) (앱 변경 377)
+ * - 2026-12-15 Query Execution의 문장 시간 제한({@code exec_statement_timeout*}), Notifications의 커밋·롤백 뒤 알림({@code notify_txn_end})
+ *   (앱 변경 392 P29, docs/chromite/swing-options.md)
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -77,6 +79,9 @@ public class SettingsMessages extends NLS {
     public static String exec_on_error_hint;
     public static String exec_on_error_stop;
     public static String exec_on_error_ignore;
+    public static String exec_statement_timeout;
+    public static String exec_statement_timeout_hint;
+    public static String exec_statement_timeout_tip;
     public static String exec_section_sessions;
     public static String exec_separate_connection;
     public static String exec_separate_connection_hint;
@@ -312,6 +317,8 @@ public class SettingsMessages extends NLS {
     public static String notify_long;
     public static String notify_long_tip;
     public static String notify_timeout;
+    public static String notify_txn_end;
+    public static String notify_txn_end_tip;
     public static String transfer_tab;
     public static String transfer_section_names;
     public static String transfer_name_case;

@@ -56,6 +56,7 @@ import com.seizia.chromite.model.DBIcon;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
+import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.data.DBDDataReceiver;
@@ -74,6 +75,7 @@ import com.seizia.chromite.model.exec.output.DBCOutputWriter;
 import com.seizia.chromite.model.exec.output.DBCServerOutputReader;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
+import com.seizia.chromite.model.impl.jdbc.JDBCTransactionIsolation;
 import com.seizia.chromite.model.impl.struct.ContextDefaultObjectsReader;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.qm.QMTransactionState;
@@ -451,6 +453,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   "초기화 SQL과 SQLite 확장 승인")
  * - 2026-12-15 계획 탭의 PostgreSQL EXPLAIN 옵션을 창의 연결에 맞춤(연결·서버 바꿈, 예상 계획) (앱 변경 380,
  *   docs/chromite/swing-sql-editor-plus.md "PostgreSQL 예상 계획 옵션")
+ * - 2026-12-15 Query &gt; Isolation Level: 창 세션의 격리 수준 목록·지금 수준·바꾸기({@link #switchIsolation}, 결정 D1)와 실행의 문장 시간 제한
+ *   ({@code QueryHandler.getStatementTimeout}, Options &gt; Query Execution, 결정 D3) (앱 변경 392 P29, docs/chromite/transactions.md
+ *   "격리 수준 바꾸기", docs/chromite/swing-options.md "Options &gt; Query Execution")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -3193,6 +3198,13 @@ final class SqlEditorPanel extends JPanel {
         }
 
         @Override
+        public int getStatementTimeout() {
+            // Options > Query Execution (the connection's own value first). A statement that times out fails like any
+            // other: the error handling never ends the session's transaction (SqlExecutionOptionsPage.getEngineErrorHandling)
+            return Math.max(0, run.dataSourceContainer.getPreferenceStore().getInt(SqlExecutionOptionsPage.PREF_STATEMENT_TIMEOUT));
+        }
+
+        @Override
         public boolean hasBoundParameters(@NotNull SQLQuery query) {
             return run.binding.isBound(query);
         }
@@ -3582,6 +3594,68 @@ final class SqlEditorPanel extends JPanel {
         } finally {
             switchingCommitMode = false;
             // The actual mode, also after a cancel or an error; a shared session's other windows follow refreshOpenTransaction
+            refreshTransactionMode();
+            host.executionStateChanged(this);
+        }
+    }
+
+    /**
+     * The isolation levels Query &gt; Isolation Level offers: the levels the connected database reports as supported, as
+     * SWT's transaction mode menu and the connection dialog list them ("None" is not a level to choose). Empty while the
+     * window is not connected.
+     */
+    @NotNull
+    List<DBPTransactionIsolation> getIsolationLevels() {
+        DBCExecutionContext context = getExecutionContext();
+        List<DBPTransactionIsolation> levels = new ArrayList<>();
+        if (context != null) {
+            for (DBPTransactionIsolation level : CommonUtils.safeCollection(context.getDataSource().getInfo().getSupportedTransactionsIsolation())) {
+                if (level.isEnabled() && level.getCode() != JDBCTransactionIsolation.NONE.getCode()) {
+                    levels.add(level);
+                }
+            }
+        }
+        return levels;
+    }
+
+    /**
+     * The isolation level of the window's session as the session knows it, or null while unknown. Read only once the commit
+     * mode is known ({@link #getAutoCommit}): the session then answers from what it holds without waiting for the driver.
+     * A session that never set a level reports none in auto-commit mode (the driver's default applies).
+     */
+    @Nullable
+    DBPTransactionIsolation getIsolationLevel() {
+        DBCExecutionContext context = getExecutionContext();
+        DBCTransactionManager txnManager = context == null || shownAutoCommit == null ? null : DBUtils.getTransactionManager(context);
+        if (txnManager == null) {
+            return null;
+        }
+        try {
+            DBPTransactionIsolation level = txnManager.getTransactionIsolation();
+            return level == null || level.getCode() == JDBCTransactionIsolation.NONE.getCode() ? null : level;
+        } catch (DBCException e) {
+            log.debug("Can't read the isolation level of '" + context.getDataSource().getContainer().getName() + "'", e);
+            return null;
+        }
+    }
+
+    /**
+     * Query &gt; Isolation Level: sets the isolation level of the window's session, asking first as the transaction rule
+     * says ({@link CommitModeSwitch#switchIsolation}). Available when the commit mode can be switched
+     * ({@link #canSwitchCommitMode}): never mid-execution. The connection's saved default does not change.
+     */
+    void switchIsolation(@NotNull DBPTransactionIsolation level) {
+        DBCExecutionContext context = getExecutionContext();
+        if (context == null || !canSwitchCommitMode()) {
+            return;
+        }
+        switchingCommitMode = true;
+        host.executionStateChanged(this);
+        try {
+            CommitModeSwitch.switchIsolation(this, context, level, isSharedSession(), fileName);
+        } finally {
+            switchingCommitMode = false;
+            // A commit or rollback before the change ended the transaction the status line shows
             refreshTransactionMode();
             host.executionStateChanged(this);
         }
