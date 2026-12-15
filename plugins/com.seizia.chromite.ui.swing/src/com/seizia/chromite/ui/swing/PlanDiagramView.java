@@ -22,6 +22,9 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import javax.accessibility.Accessible;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
@@ -63,8 +66,10 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
  * - 2026-11-09 Ctrl+휠 확대를 플랫폼 명령 키로({@link UiKeys#isCommandDown}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
+ * - 2026-12-15 접근성 역할(캔버스)과 이름(보기 이름 "그래픽"): 없던 접근성 정보(앱 변경 415, P27, docs/chromite/swing-frontend.md
+ *   "아이콘 단추의 접근성 이름")
  */
-final class PlanDiagramView extends JComponent implements Scrollable {
+final class PlanDiagramView extends JComponent implements Scrollable, Accessible {
 
     /**
      * Selection and zoom changes.
@@ -381,6 +386,25 @@ final class PlanDiagramView extends JComponent implements Scrollable {
             width = Math.max(width, metrics.stringWidth(note));
         }
         return Math.min(width, scale(MAX_HEADER_WIDTH));
+    }
+
+    /**
+     * A plain JComponent has no accessible context and is not {@link Accessible}, so it is not a child in its parent's
+     * accessible tree: a screen reader reaching this focusable view read nothing. It is the view's name ("Graphical", the
+     * view switch button's text) as a canvas.
+     */
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) {
+            accessibleContext = new AccessibleJComponent() {
+                @Override
+                public AccessibleRole getAccessibleRole() {
+                    return AccessibleRole.CANVAS;
+                }
+            };
+            accessibleContext.setAccessibleName(PlanMessages.plan_view_graphical);
+        }
+        return accessibleContext;
     }
 
     @Override

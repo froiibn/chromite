@@ -58,6 +58,7 @@ import java.util.List;
  *   경고·오류와 답 단추·닫을 때까지 남는 알림은 거르지 않음), 닫힘 시간(정보는 그 시간, 경고·오류는 그보다 짧지 않게),
  *   작업 완료 소리({@link #playCompletionSound}). 키는 SWT와 같은 모델 키이고, 기본값은 이 제품의 전 동작(정보 6초, 소리 없음)을
  *   지키도록 {@link #getPreferences}가 모델 기본값(10초, 소리 켬)을 바꿔 둔다 (docs/chromite/swing-notifications.md)
+ * - 2026-12-15 × 단추의 화면 낭독기용 이름 "닫기"(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  */
 final class NotificationToast extends JPanel {
 
@@ -118,6 +119,8 @@ final class NotificationToast extends JPanel {
         JLabel titleLabel = new JLabel(title);
         titleLabel.putClientProperty(FlatClientProperties.STYLE_CLASS, "semibold"); //$NON-NLS-1$
         JButton closeButton = new JButton("×"); //$NON-NLS-1$
+        // A screen reader reads "Close" (the tool window × button's name), not the sign
+        closeButton.getAccessibleContext().setAccessibleName(CoreMessages.toolwindow_close);
         closeButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         closeButton.setFocusable(false);
         closeButton.addActionListener(e -> {

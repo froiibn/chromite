@@ -21,6 +21,9 @@ import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import javax.accessibility.Accessible;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
@@ -47,8 +50,10 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
  * - 2026-11-09 Ctrl+클릭 선택·Ctrl+휠 확대를 플랫폼 명령 키로({@link UiKeys#isCommandDown}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
+ * - 2026-12-15 접근성 역할(캔버스)과 이름("ER 다이어그램"): 없던 접근성 정보(앱 변경 415, P27, docs/chromite/swing-frontend.md
+ *   "아이콘 단추의 접근성 이름")
  */
-final class ErdCanvas extends JComponent implements Scrollable {
+final class ErdCanvas extends JComponent implements Scrollable, Accessible {
 
     static final double MIN_ZOOM = 0.1;
     static final double MAX_ZOOM = 3.0;
@@ -250,6 +255,25 @@ final class ErdCanvas extends JComponent implements Scrollable {
     @Nullable
     private JViewport getViewport() {
         return getParent() instanceof JViewport viewport ? viewport : null;
+    }
+
+    /**
+     * A plain JComponent has no accessible context and is not {@link Accessible}, so it is not a child in its parent's
+     * accessible tree: a screen reader reaching this focusable canvas read nothing. It is the diagram's name ("ER Diagram")
+     * as a canvas.
+     */
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) {
+            accessibleContext = new AccessibleJComponent() {
+                @Override
+                public AccessibleRole getAccessibleRole() {
+                    return AccessibleRole.CANVAS;
+                }
+            };
+            accessibleContext.setAccessibleName(ErdMessages.erd_title);
+        }
+        return accessibleContext;
     }
 
     //////////////////////////////////////////////////////////

@@ -132,7 +132,7 @@
 | A-U8 | 확인 대화상자(토글 포함), 새 메시지 상자 | `ConfirmationDialog`, `MessageBoxModern` | 있음 (2026-12-15, 앱 변경 384). 그 전: 일부(토글 없음) | `ConfirmationAnswers.confirm`(질문 + "다시 묻지 않음" 체크 상자, 긍정 답만 기억). `SwingPlatformUI.confirmAction`은 토글 없이 그대로(모델의 일반 확인) | 낮음 | 결정 2026-12-15(D8): 만든다 P33 |
 | A-U9 | 찾기·바꾸기, 자동 새로 고침, 속성 보기, 테마·글꼴 | `controls/findandreplace`, `controls/autorefresh`, `properties`, `css`, `UIFonts` | 있음 | `FindReplaceDialog`, `AutoRefreshBox`, `PropertiesPanel`, `ChromiteTheme`, `EditorFont`, `EditorColors` | - | 다른 영역에서 자세히 봄 |
 | A-U10 | OAuth 브라우저 팝업 | `ui/oauth` | 의도적 제외 (2026-12-15, X1: ClickHouse Cloud SSO·OIDC). 그 전: 없음 | Swing 검색 0 | 낮음 | |
-| A-U11 | 화면 판독기 지원 | `screenreaders/*` | 일부 (2026-12-15 다시 확인. 조사 당시: 없음) | 내장 런타임에 Windows Java Access Bridge(`jdk.accessibility`, [runtime.md](../runtime.md):160)가 있고, 일부 아이콘 단추에 접근성 이름이 있음(`SqlEditorToolBar.java`:275, `AiAssistantPanel.java`:400-406, `QueryLibraryEditor.java`:722-723, `update/UpdateWindow.java`:367-389). 나머지 아이콘 단추는 이름이 없음([swing-frontend.md](../swing-frontend.md):4024-4025). SWT의 화면 판독기 고르기 설정(`ScreenReaderPreferences`, A-C26)은 없음 | 낮음 | 실제 낭독은 화면 판독기(NVDA 등)로만 확인할 수 있다 |
+| A-U11 | 화면 판독기 지원 | `screenreaders/*` | 있음 (2026-12-15, 앱 변경 415). 그 전: 일부(조사 당시: 없음) | 내장 런타임에 Windows Java Access Bridge(`jdk.accessibility`, [runtime.md](../runtime.md):160)가 있고, 아이콘 단추·토글·기호 단추가 도구 설명과 같은 명령 이름(단축키 뺌)을 접근성 이름으로 알림(`UiIcons.createActionButton`·`createActionToggleButton`이 동작 이름에서, 동작 없는 단추는 같은 메시지 키로), 실행 계획 그림·ERD 캔버스에 역할과 이름([swing-frontend.md](../swing-frontend.md) "아이콘 단추의 접근성 이름"). 쿼리 창·결과·실행 계획·테이블 디자이너와 옵션·연결·데이터 전송 대화상자에서 이름 없는 단추 0(영어·한국어). FlatLaf가 그리는 탭 ×·표 머리글 영역 등은 같은 절 "하지 않은 것". SWT의 화면 판독기 고르기 설정(`ScreenReaderPreferences`)은 A-C26 | 낮음 | 결정 없이 만듦 P27. 실제 낭독은 화면 판독기(NVDA 등)로만 확인할 수 있고 확인하지 않았다 |
 
 ### 5.3 `ui.app.standalone` (SWT 제품 앱)
 
@@ -235,8 +235,8 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 49 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S3, A-S4, A-S6~A-S10, A-S13, A-S15, A-S17, A-X4) |
-| 일부 | 3 (§1 S13, A-U11, A-S5) |
+| 있음 | 50 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C5, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-U11, A-S1, A-S2, A-S3, A-S4, A-S6~A-S10, A-S13, A-S15, A-S17, A-X4) |
+| 일부 | 2 (§1 S13, A-S5) |
 | 없음 | 4 (A-C11, A-C12, A-C26, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
@@ -313,3 +313,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-X4 비고: 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin 4(앱 변경 405, `chromite/port-import-connections-1`, P17). Navicat·SQuirreL·SQL Workbench/J가 남아 상태(일부)와 §7 집계는 그대로(상태 칸으로 다시 셈: 있음 48, 일부 4, 없음 4, 의도적 제외 17).
 - 2026-12-15 §3 `copyTextToClipboard(…, html=true)` 일부 → 있음, §4 `setHeadlessMode(true)` 일부 → 있음, §3 `readAndDispatchEvents`·`createLoadingService` 조사(EDT에서 부르는 곳 없음, 일부 그대로)(앱 변경 406, `chromite/port-platform-leftovers`, P18). §3·§4 줄은 §7 수에 들지 않아 §7 집계는 바뀌지 않음(상태 칸으로 다시 셈: 있음 47, 일부 3, 없음 6, 의도적 제외 17, 조용히 끊김 0).
 - 2026-12-15 A-X4 일부 → 있음: 다른 도구에서 가져오기에 Navicat(`.ncx`), SQuirreL SQL(`SQLAliases23.xml`), MySQL Workbench(`connections.xml`)(앱 변경 409, `chromite/port-import-connections-2`, P26). 행의 도구 이름 SQL Workbench/J → MySQL Workbench(SWT `sqlworkbench` 패키지가 읽던 도구). §7 집계를 상태 칸으로 다시 셈: 있음 48 → 49, 일부 4 → 3, 없음 4, 의도적 제외 17.
+- 2026-12-15 A-U11 일부 → 있음: 아이콘 단추·토글·기호 단추의 접근성 이름(명령 이름, 단축키 뺌), 실행 계획 그림·ERD 캔버스의 접근성 역할과 이름(앱 변경 415, `chromite/port-accessible-names`, P27). §7 집계를 상태 칸으로 다시 셈: 있음 49 → 50, 일부 3 → 2, 없음 4, 의도적 제외 17.
