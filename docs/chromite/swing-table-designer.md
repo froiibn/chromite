@@ -384,7 +384,7 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
   - 키·외래 키의 추가 단추. 설명은 "이 데이터베이스에서는 새 테이블을 만들 때만 추가할 수 있습니다"이다(`designer_action_new_table_only`).
   - 키·외래 키의 삭제와 PK 확인란.
   - 판단은 `TableDesignerDriver.isNewTableOnly`가 하고 Generic 구현은 방언의 `supportsAlterTableStatement`를 본다. 인덱스는 CREATE/DROP INDEX라 해당하지 않는다.
-  - 이유: SQLite 외래 키 관리자는 저장된 테이블에서 테이블을 다시 만들어 흉내 낸다(임시 테이블에 복사, DROP, CREATE, INSERT).
+  - 이유: SQLite 외래 키 관리자는 저장된 테이블에서 테이블을 다시 만들어 흉내 낸다(아래 "SQLite 테이블 다시 만들기").
     디자이너는 이 흉내를 쓰지 않는다. 키 추가와 PK 확인란은 실패할 `ALTER TABLE … ADD CONSTRAINT`를 만들었었다.
 - 새 테이블을 저장하면 저장된 테이블이 되므로 추가 단추의 상태와 설명을 다시 읽을 때마다 다시 계산한다(`TableDesignerPanel.updateAddAction`).
 - 스크립트는 전과 같은 미리 보기와 저장 경로를 거친다(열린 트랜잭션 질문 포함).
@@ -448,6 +448,73 @@ CHECK 전용 설정기나 관리자는 없었다. 문장은 모델의 `GenericPr
 - DuckDB는 이 PC에 드라이버가 없어 실행하지 않았다. 모델이 CHECK를 지원하지 않아 디자이너가 내주지 않는 것은 코드로만 확인했다.
 - PostgreSQL 새 테이블의 키 대화상자가 전처럼 CHECK를 내주고 만드는 것을 확인했다(저장하지 않음).
 
+## SQLite 테이블 다시 만들기 (2026-12-16, 결함 430, `chromite/sqlite-rebuild-keeps-definition`)
+
+**보고:** 저장된 SQLite 테이블에서 열을 지우면 앱이 테이블을 다시 만드는 스크립트(임시 테이블, DROP, CREATE, INSERT … SELECT)를 냈고,
+그 스크립트가 테이블의 CHECK 제약을 빠뜨렸다.
+
+**사실(고치기 전 빌드, 시험용 SQLite 파일, 실행 뒤 `sqlite_master`·행·`PRAGMA foreign_key_check`·`integrity_check` 비교):**
+
+| 명령 | 다시 만들었나 | 잃은 것 |
+|---|---|---|
+| 디자이너 열 삭제 | 예 | CHECK(열·테이블), COLLATE, UNIQUE·ON CONFLICT, 생성 열(보통 열이 되어 값이 고정됨), DEFERRABLE, 모든 인덱스(부분·식 인덱스 포함), 트리거, AUTOINCREMENT 값(`sqlite_sequence`가 남은 최대 id로 내려감) |
+| Object Explorer 열 삭제 | 예 | 위와 같음. 게다가 열이 지워지지 않았다(원자적 명령 묶음이라 모델에 열이 남아 CREATE TABLE에 다시 들어감) |
+| Object Explorer 외래 키 삭제 | 예 | 위와 같음. 외래 키도 지워지지 않았다(같은 이유). WITHOUT ROWID 테이블은 rowid 테이블이 됨 |
+| 외래 키 검사가 켜진 연결(`foreign_keys=true`)에서 위 명령 | 예 | 위에 더해, 이 테이블을 `ON DELETE CASCADE`로 참조하는 다른 테이블의 행이 모두 지워짐(DROP TABLE의 암묵적 DELETE) |
+| 디자이너 열 이름 바꾸기 | 아니오(`ALTER TABLE … RENAME COLUMN`) | 없음 |
+| 디자이너 열 형식·NOT NULL·기본값 | 문장 없음(저장된 열은 편집 불가, `GenericUtils.canAlterTable`) | 없음 |
+| 디자이너 외래 키·키 추가·삭제 | 꺼짐(위 "Generic 계열 인덱스·외래 키") | 없음 |
+| 스키마 비교의 SQLite 열·외래 키 삭제·외래 키 추가 | 같은 관리자(코드로 확인) | 위와 같음 |
+
+- 인덱스가 빠진 까닭: 모델 DDL이 CREATE TABLE과 CREATE INDEX를 한 문장 동작에 넣었고, 드라이버는 첫 문장만 실행한다.
+- 트랜잭션: 저장은 명령마다 수동 커밋 트랜잭션으로 실행하고(`AbstractCommandContext.saveChanges`), 실패하면 그 명령의 문장을 롤백한다.
+  SQLite의 DDL은 트랜잭션에 들어가므로 실패한 다시 만들기는 파일을 바꾸지 않는다. 사용자의 열린 트랜잭션은 명령 전에 묻는 기존 흐름이 끝내게 한다.
+  이 동작은 바꾸지 않았다.
+
+**근본 원인:** `SQLiteTableManager.addTableRecreateActions`가 새 테이블을 Generic 메타 모델의 DDL(`DBStructUtils.generateTableDDL`)로 만들었다.
+Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WITHOUT ROWID를 읽지 않으므로 모델로 만든 CREATE TABLE에는
+이것들이 없다. 열 삭제까지 이 다시 만들기를 썼다. 다시 만들기 명령이 명령 집계기(`StructCreateCommand`)여서 삭제 명령을 감추고,
+원자적 명령 묶음에서는 지울 열·외래 키가 아직 모델에 있었다.
+
+**고친 것(명령마다 가는 길):**
+
+| 명령 | 길 |
+|---|---|
+| 열 삭제(디자이너, Object Explorer, 스키마 비교) | SQLite의 `ALTER TABLE … DROP COLUMN`(3.35.0부터, 번들 드라이버는 3.54.1). 다시 만들지 않는다. 그 열을 인덱스·키·외래 키·CHECK·생성 열·트리거·뷰가 쓰면 SQLite가 이유와 함께 거절하고 파일은 그대로다. 3.35.0보다 낮으면 문장 없이 거절("Dropping column {0} needs SQLite 3.35 or later") |
+| 열 이름 바꾸기 | 전과 같이 `ALTER TABLE … RENAME COLUMN` |
+| 외래 키 삭제·추가(Object Explorer 삭제, 스키마 비교) | 저장된 CREATE TABLE 글(`sqlite_master.sql`)에서 그 외래 키 절만 빼거나(열 제약 `[CONSTRAINT 이름] REFERENCES …`, 테이블 제약 `… FOREIGN KEY …`) 테이블 제약을 더해 다시 만든다. 순서: 행을 임시 테이블에 복사(생성 열 뺌), AUTOINCREMENT 값 복사, DROP TABLE, 고친 CREATE TABLE, 행 되돌리기, `sqlite_sequence` 값 되돌리기, 임시 테이블 지우기, 저장된 글로 인덱스·트리거 다시 만들기. 뷰와 다른 테이블의 트리거는 이름으로 가리키므로 그대로다 |
+| 위 다시 만들기의 거절 | 외래 키 검사가 켜져 있고 어떤 테이블(자기 자신 포함)이 이 테이블을 참조하면 거절("{0} cannot be rebuilt while foreign keys are enforced: {1} references it"): DROP TABLE이 참조하는 행에 ON DELETE 동작을 실행하고, 검사는 트랜잭션 안에서 끌 수 없다. 저장된 글에서 그 외래 키 절을 하나로 찾지 못하거나 글을 고칠 수 없을 때도 거절 |
+
+- 한 테이블의 외래 키 변경은 한 다시 만들기 명령에 모은다(`SQLiteTableManager.addRecreateCommand`). 그 명령은 집계기가 아니다.
+  외래 키 명령 자신은 저장된 테이블에서 문장을 내지 않는다.
+- 글은 SQLite 토큰 규칙(문자열, `"…"`·`[…]`·`` `…` `` 식별자, 주석)으로 나누고 괄호 깊이를 센다(`SQLiteTableDefinition`). 외래 키 절의 끝은
+  SQLite 문법(ON DELETE/UPDATE 동작, MATCH, [NOT] DEFERRABLE [INITIALLY …])대로 읽는다. 모델의 외래 키는 자기 열과 참조 테이블로 찾고,
+  같은 것이 여럿이면 이름으로 고른다(드라이버는 열 제약의 이름을 알려 주지 않는다).
+- 미리 보기는 저장 때와 같은 읽기로 만든 같은 문장이다.
+- 메시지는 `SQLiteMessages`(영어·한국어).
+- 다른 Generic 계열 DB(H2, DuckDB, Altibase 계열)는 이 코드를 쓰지 않는다(SQLite 번들만 고침). Cloudflare D1 테이블은 `SQLiteTable`을
+  이어받아 같은 관리자를 쓴다.
+
+**확인(만든 앱, 영어·한국어, 시험용 SQLite 파일: 열·테이블 CHECK, COLLATE NOCASE·RTRIM, DEFAULT 식, AUTOINCREMENT(지운 행으로 값이 최대 id보다 큼),
+생성 열, UNIQUE … ON CONFLICT, 열·테이블 외래 키(DEFERRABLE), 인덱스·부분 인덱스·식 인덱스, 트리거, 뷰, 참조하는 자식 테이블, WITHOUT ROWID·STRICT 테이블, 행.
+실행 전후를 앱 밖의 다른 SQLite 연결로 비교):**
+
+| 명령 | 결과 |
+|---|---|
+| 디자이너 열 삭제 | `ALTER TABLE t430 DROP COLUMN drop_me;`. 달라진 것은 그 열과 그 값뿐 |
+| Object Explorer 열 삭제 | `ALTER TABLE … DROP COLUMN`. 달라진 것은 그 열뿐 |
+| Object Explorer 외래 키 삭제(테이블 제약, 열 제약, WITHOUT ROWID STRICT 테이블) | 다시 만들기. 달라진 것은 그 외래 키 절과 `pragma_foreign_key_list`의 그 줄뿐. 인덱스·트리거·`sqlite_sequence`·행·WITHOUT ROWID·STRICT 그대로, `integrity_check` ok, `foreign_key_check`는 전과 같음 |
+| 외래 키 검사가 켜진 연결에서 참조되는 테이블의 외래 키 삭제 | 문장 없이 거절, 자식 행 3개 그대로 |
+| 외래 키 검사가 켜진 연결에서 고아 행이 있는 테이블의 다른 외래 키 삭제 | INSERT가 실패(FOREIGN KEY constraint failed), 롤백, 파일 내용 그대로 |
+| 인덱스가 쓰는 열 삭제 | SQLite가 거절(error in table t430 after drop column), 파일 내용 그대로 |
+| 열 이름 바꾸기 | 전과 같이 `RENAME COLUMN` |
+
+**남긴 것:**
+- 디자이너는 저장된 SQLite 테이블의 외래 키 추가·삭제를 전처럼 꺼 둔다(위 "Generic 계열 인덱스·외래 키"). 켜는 것은 따로 정한다.
+- rowid 별칭(INTEGER PRIMARY KEY)이 없는 rowid 테이블은 다시 만들면 rowid 값이 새로 매겨진다(SQLite의 VACUUM과 같다). `sqlite_stat1`의 통계도 지워진다.
+- 외래 키 검사가 꺼진 연결에서 외래 키를 더하는 다시 만들기는 이미 어긋난 행을 막지 않는다(SQLite가 검사 없이 받아들이는 것과 같다).
+- 스키마 비교와 Cloudflare D1, LibSQL 경로는 앱에서 돌려 보지 않았다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -494,3 +561,5 @@ CHECK 전용 설정기나 관리자는 없었다. 문장은 모델의 `GenericPr
   `canCreateObject`로 켜고 끔, 저장된 테이블에 ALTER TABLE을 쓸 수 없는 DB의 키·외래 키 추가·삭제와 PK 확인란을 끔. 위 "Generic 계열 인덱스·외래 키".
 - 2026-12-16 작업 427, P07(`chromite/port-designer-generic-check`): 메타 모델이 CHECK를 지원하는 Generic 계열(H2, Altibase 계열 등)의 CHECK 제약,
   키 대화상자의 CHECK를 고유 키와 같은 조건으로 내줌. 위 "Generic 계열 CHECK 제약".
+- 2026-12-16 결함 430(`chromite/sqlite-rebuild-keeps-definition`): SQLite 열 삭제를 `ALTER TABLE … DROP COLUMN`으로, 외래 키 변경의 테이블 다시 만들기를
+  저장된 CREATE TABLE 글로 하고 인덱스·트리거·AUTOINCREMENT 값을 다시 만듦, 외래 키 검사가 켜져 있고 참조되면 거절. 위 "SQLite 테이블 다시 만들기".

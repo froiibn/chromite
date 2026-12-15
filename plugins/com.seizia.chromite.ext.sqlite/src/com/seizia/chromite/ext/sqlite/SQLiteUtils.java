@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
+import com.seizia.chromite.ext.generic.model.GenericTableForeignKey;
 import com.seizia.chromite.ext.sqlite.model.SQLiteObjectType;
 import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
 import com.seizia.chromite.ext.sqlite.edit.SQLiteTableManager;
@@ -37,11 +38,12 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 
-import java.util.HashMap;
-import java.util.Map;
-
 /**
  * SQLiteUtils
+ * <p>
+ * 변경 이력:
+ * - 2026-12-16 {@link #makeRecreateTableCommand}: 외래 키 변경만 테이블 다시 만들기를 쓰고(열 삭제는 DROP COLUMN), 그 외래 키와 추가·삭제를
+ *   함께 넘김(결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  */
 public class SQLiteUtils {
 
@@ -90,10 +92,15 @@ public class SQLiteUtils {
         }
     }
 
-    public static void makeRecreateTableCommand(DBECommandContext commandContext, SQLiteTable table, DBECommand sourceCommand) {
+    /**
+     * Puts a foreign key change of a saved table into the table's rebuild command ({@link SQLiteTableManager#addRecreateCommand}).
+     *
+     * @param created true for a new foreign key, false for a deleted one
+     */
+    public static void makeRecreateTableCommand(@NotNull DBECommandContext commandContext, @NotNull SQLiteTable table, @NotNull DBECommand<?> sourceCommand,
+                                                @NotNull GenericTableForeignKey foreignKey, boolean created) {
         if (DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(table.getClass()) instanceof SQLiteTableManager tableManager) {
-            Map<String, Object> options = new HashMap<>();
-            tableManager.addRecreateCommand(commandContext, table, options, sourceCommand);
+            tableManager.addRecreateCommand(commandContext, table, sourceCommand, foreignKey, created);
         }
     }
 }

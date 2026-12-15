@@ -29,9 +29,22 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * SQLite foreign key manager
+ * <p>
+ * 설계: 저장된 테이블의 외래 키 추가·삭제는 SQLite에서 테이블을 다시 만들어야 한다. 이 관리자의 명령은 문장을 내지 않고, 테이블의
+ * 다시 만들기 명령({@link SQLiteTableManager.TableRecreateCommand})에 변경을 넣는다. 그 명령이 저장된 CREATE TABLE 글에서 절을 빼거나
+ * ({@link SQLiteTableDefinition}) 이 관리자가 쓰는 선언({@link #getTableConstraintDeclaration})을 넣는다. 새 테이블의 외래 키는 테이블의
+ * CREATE TABLE에 들어간다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-16 저장된 테이블의 외래 키 추가·삭제 명령은 문장 없이 다시 만들기 명령에 변경을 넣음(전에는 문장이 오류를 내고, 다시 만들기
+ *   명령이 이 명령들을 집계해 감췄다), 다시 만들기에 넣을 선언을 줌(결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
+ */
 public class SQLiteTableForeignKeyManager extends GenericForeignKeyManager {
     @Override
     public boolean canCreateObject(@NotNull Object container) {
@@ -50,7 +63,10 @@ public class SQLiteTableForeignKeyManager extends GenericForeignKeyManager {
  
     @Override
     protected void addObjectCreateActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectCreateCommand command, @NotNull Map<String, Object> options) throws DBException {
-        throw new DBException("Forein key creation needs table recreation");
+        if (!command.getObject().getTable().isPersisted()) {
+            throw new DBException("Foreign key creation needs table recreation");
+        }
+        // The table's rebuild command adds it
     }
 
     @Override
@@ -60,7 +76,10 @@ public class SQLiteTableForeignKeyManager extends GenericForeignKeyManager {
 
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) throws DBException {
-        throw new DBException("Forein key deletion needs table recreation");
+        if (!command.getObject().getTable().isPersisted()) {
+            throw new DBException("Foreign key deletion needs table recreation");
+        }
+        // The table's rebuild command removes it
     }
 
     @Override
@@ -71,7 +90,7 @@ public class SQLiteTableForeignKeyManager extends GenericForeignKeyManager {
             new DeleteObjectReflector<>(this),
             true);
         if (object.getTable() instanceof SQLiteTable table && table.isPersisted()) {
-            SQLiteUtils.makeRecreateTableCommand(commandContext, table, deleteCommand);
+            SQLiteUtils.makeRecreateTableCommand(commandContext, table, deleteCommand, object, false);
         }
     }
 
@@ -82,8 +101,17 @@ public class SQLiteTableForeignKeyManager extends GenericForeignKeyManager {
         @NotNull ObjectCreateCommand createCommand
     ) {
         if (createCommand.getObject().getTable() instanceof SQLiteTable table && table.isPersisted()) {
-            SQLiteUtils.makeRecreateTableCommand(commandContext, table, createCommand);
+            SQLiteUtils.makeRecreateTableCommand(commandContext, table, createCommand, createCommand.getObject(), true);
         }
+    }
+
+    /**
+     * The table constraint that a rebuild adds to the stored {@code CREATE TABLE} text for a new foreign key.
+     */
+    @NotNull
+    String getTableConstraintDeclaration(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableForeignKey foreignKey) {
+        Map<String, Object> options = new HashMap<>();
+        return getNestedDeclaration(monitor, foreignKey.getTable(), makeCreateCommand(foreignKey, options), options).toString();
     }
 
 }

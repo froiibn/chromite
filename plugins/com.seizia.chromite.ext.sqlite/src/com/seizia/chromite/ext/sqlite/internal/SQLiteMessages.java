@@ -23,6 +23,10 @@ public class SQLiteMessages {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.sqlite.internal.SQLiteMessages"; //$NON-NLS-1$
 
     public static String pseudo_column_rowid_description;
+    public static String column_drop_needs_version;
+    public static String table_rebuild_referenced;
+    public static String table_rebuild_key_not_found;
+    public static String table_rebuild_unsupported;
 
     static {
         // initialize resource bundle

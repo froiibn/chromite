@@ -17,12 +17,12 @@
  */
 package com.seizia.chromite.ext.sqlite.edit;
 
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.edit.GenericTableColumnManager;
 import com.seizia.chromite.ext.generic.model.GenericTableColumn;
-import com.seizia.chromite.ext.sqlite.SQLiteUtils;
-import com.seizia.chromite.ext.sqlite.model.SQLiteTable;
+import com.seizia.chromite.ext.sqlite.internal.SQLiteMessages;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -30,7 +30,6 @@ import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
-import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.util.List;
@@ -38,6 +37,14 @@ import java.util.Map;
 
 /**
  * SQLiteTableColumnManager
+ * <p>
+ * 설계: 저장된 테이블의 열 삭제는 SQLite의 ALTER TABLE … DROP COLUMN(3.35.0부터)으로 한다. 테이블을 다시 만들지 않으므로 열 말고는
+ * 정의가 그대로 남는다. 그 열을 인덱스, 키, 외래 키, CHECK, 생성 열, 트리거, 뷰가 쓰면 SQLite가 이유와 함께 거절하고 아무것도
+ * 바꾸지 않는다. 3.35.0보다 낮은 SQLite에는 문장을 만들지 않고 거절한다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-16 열 삭제를 테이블 다시 만들기(모델의 DDL로, CHECK·COLLATE·인덱스·트리거 등을 잃음) 대신 ALTER TABLE … DROP COLUMN으로 함
+ *   (결함 430, docs/chromite/swing-table-designer.md "SQLite 테이블 다시 만들기")
  */
 public class SQLiteTableColumnManager extends GenericTableColumnManager implements DBEObjectRenamer<GenericTableColumn> {
 
@@ -65,19 +72,10 @@ public class SQLiteTableColumnManager extends GenericTableColumnManager implemen
 
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) throws DBException {
-        throw new DBException("Column deletion needs table recreation");
-    }
-
-    @Override
-    public void deleteObject(@NotNull DBECommandContext commandContext, @NotNull GenericTableColumn object, @NotNull Map<String, Object> options) throws DBException {
-        ObjectDeleteCommand deleteCommand = new ObjectDeleteCommand(object, ModelMessages.model_jdbc_delete_object);
-        commandContext.addCommand(
-            deleteCommand,
-            new DeleteObjectReflector<>(this),
-            true);
-        if (object.getTable() instanceof SQLiteTable table && table.isPersisted()) {
-            SQLiteUtils.makeRecreateTableCommand(commandContext, table, deleteCommand);
+        if (!command.getObject().getDataSource().isServerVersionAtLeast(3, 35)) {
+            throw new DBException(NLS.bind(SQLiteMessages.column_drop_needs_version, command.getObject().getName()));
         }
+        super.addObjectDeleteActions(monitor, executionContext, actions, command, options);
     }
 
     @Override
