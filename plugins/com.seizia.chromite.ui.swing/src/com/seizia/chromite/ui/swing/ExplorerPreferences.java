@@ -35,6 +35,7 @@ import org.jkiss.code.Nullable;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-explorer-productivity.md)
+ * - 2026-12-15 연결 두 번 클릭 {@code RECENT_SCRIPT}(앱 변경 369, 같은 문서 "두 번 클릭")
  */
 final class ExplorerPreferences {
 
@@ -80,6 +81,10 @@ final class ExplorerPreferences {
     enum ConnectionDoubleClick {
         EXPAND,
         NEW_QUERY,
+        /**
+         * The newest script linked to the connection (Recent Scripts), else a new query window.
+         */
+        RECENT_SCRIPT,
         EDIT_CONNECTION;
 
         @NotNull
@@ -87,6 +92,7 @@ final class ExplorerPreferences {
             return switch (this) {
                 case EXPAND -> ObjectExplorerMessages.oe_dblclick_expand_connect;
                 case NEW_QUERY -> ObjectExplorerMessages.oe_dblclick_new_query;
+                case RECENT_SCRIPT -> ObjectExplorerMessages.oe_dblclick_recent_script;
                 case EDIT_CONNECTION -> ObjectExplorerMessages.oe_dblclick_edit_connection;
             };
         }

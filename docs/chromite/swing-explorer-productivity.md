@@ -7,10 +7,10 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 
 | 줄 | 기능 | 화면 |
 |---|---|---|
-| C-4 | 필터 대화상자: 폴더마다 표시·숨길 이름 마스크 여러 개, 필터 적용 켜기/끄기, 이 폴더만/연결 전체 범위, 연결에 저장 | 폴더의 "필터"(도구 막대·오른쪽 클릭) |
+| C-4 | 필터 대화상자: 폴더마다 표시·숨길 이름 마스크 여러 개, 필터 적용 켜기/끄기, 이 폴더만/연결 전체 범위, 연결에 저장, 이름 붙인 저장한 필터(2026-12-15). 선택한 개체로 거르기(숨기기 / 만 표시, 2026-12-15) | 폴더의 "필터"(도구 막대·오른쪽 클릭), 필터 폴더 안 개체의 오른쪽 클릭 "'이름' 숨기기"·"'이름'만 표시" |
 | C-5 | 빠른 거르기: 이미 읽은 객체 폴더에서 이름에 글자가 든 객체만 보이기 | 도구 막대 아래 입력란(트리에서 Ctrl+F, Esc로 지움). 빈 칸의 안내 글자는 "찾기(Ctrl+F)" |
 | C-6 | 편집기와 연결(Link with Editor): 활성 문서의 객체·연결을 트리에서 고르기 | 도구 막대 토글 단추(연결 고리 아이콘) |
-| C-7 | 두 번 클릭 설정: 객체(펼치기 / 편집기 열기 / 데이터 열기), 연결(연결하고 펼치기 / 새 쿼리 창 / 연결 편집) | 옵션 > 일반 > 개체 탐색기 |
+| C-7 | 두 번 클릭 설정: 객체(펼치기 / 편집기 열기 / 데이터 열기), 연결(연결하고 펼치기 / 새 쿼리 창 / 최근 스크립트(2026-12-15) / 연결 편집) | 옵션 > 일반 > 개체 탐색기 |
 | C-9 | 긴 폴더 나눠 보이기: 자식이 N개(기본 5000, 최소 100)보다 많으면 N개와 "더 읽기… (전체 중 보인 수)" 행 | 같은 옵션 절, "더 읽기" 행 두 번 클릭·Enter |
 | C-12 | 선택하여 복사(이름·정규화된 이름·DDL, 구분자)와 연결 복제 | 오른쪽 클릭 "선택하여 복사", 연결의 "연결 복제" |
 | C-16 | 폴더 내용 표(SSMS "개체 탐색기 세부 정보"): 자식 목록을 속성 열로 | 오른쪽 클릭 "개체 세부 정보", F7 |
@@ -23,8 +23,8 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 
 | 위치 | 역할 |
 |---|---|
-| `ObjectExplorerPanel` | 트리 밖 노드의 메뉴·키(`createContextMenu`, `runKey`, `runFor`: 개체 세부 정보 목록이 씀), 메뉴 항목·키(F7, Ctrl+F, Enter), 도구 막대(편집기와 연결 토글), 빠른 거르기 입력란, 두 번 클릭(`openDefault`), 자식 나누기·거르기(`setTreeChildren`, `replaceChildrenPreserving`, `ExplorerNode.allChildren`), "더 읽기" 행(`MoreItem`), `activeDocumentChanged`, 기본 데이터베이스·스키마 굵게, 필터가 걸린 폴더의 "필터됨" |
-| `ObjectFilterDialog`(새 파일) | 필터 대화상자. 모델 `DBSObjectFilter`를 폴더(`DBNDatabaseNode#setNodeFilter`) 또는 연결 전체(`DBPDataSourceContainer#setObjectFilter`의 부모 null)에 저장 |
+| `ObjectExplorerPanel` | 트리 밖 노드의 메뉴·키(`createContextMenu`, `runKey`, `runFor`: 개체 세부 정보 목록이 씀), 메뉴 항목·키(F7, Ctrl+F, Enter), 도구 막대(편집기와 연결 토글), 빠른 거르기 입력란, 두 번 클릭(`openDefault`), 자식 나누기·거르기(`setTreeChildren`, `replaceChildrenPreserving`, `ExplorerNode.allChildren`), "더 읽기" 행(`MoreItem`), `activeDocumentChanged`, 기본 데이터베이스·스키마 굵게, 필터가 걸린 폴더의 "필터됨", 선택한 개체로 거르기(`filterBySelection`), 연결 두 번 클릭의 최근 스크립트(`openRecentScript`) |
+| `ObjectFilterDialog`(새 파일) | 필터 대화상자. 모델 `DBSObjectFilter`를 폴더(`DBNDatabaseNode#setNodeFilter`) 또는 연결 전체(`DBPDataSourceContainer#setObjectFilter`의 부모 null)에 저장. 저장한 필터 목록·저장·지우기(`DBPDataSourceRegistry#getSavedFilters`·`updateSavedFilter`·`removeSavedFilter`) |
 | `ExplorerPreferences`(새 파일) | 두 번 클릭·긴 폴더·편집기와 연결 설정(SWT와 같은 키 이름) |
 | `ObjectDetailsPanel`(새 파일) | 개체 세부 정보 문서 탭(`ToolDocument`): 폴더면 목록 하나, 객체면 속성 탭, 자식 폴더·항목 묶음마다 탭, DDL 탭(`DdlView`). 목록의 메뉴·키(`ListView.showMenu`), 내비게이터 사건으로 목록 다시 읽기 |
 | `CopySpecialDialog`(새 파일) | 선택하여 복사 |
@@ -42,11 +42,13 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 
 ## SWT에서 옮긴 것 (근거, 커밋 `263b8ddb45`)
 
-- 필터: `EditObjectFilterDialog`(포함·제외 표, 켜기, 전역 필터 링크, 이름 붙인 저장 필터), `NavigatorHandlerFilterConfig`. 모델 `DataSourceDescriptor.getObjectFilter`/`FilterMapping.getFilter`:
+- 필터: `EditObjectFilterDialog`(포함·제외 표, 켜기, 전역 필터 링크, 이름 붙인 저장 필터 "Filter template"), `NavigatorHandlerFilterConfig`,
+  `NavigatorHandlerFilterExclude/Include`(`NavigatorUtils.filterSelection`: 고른 노드 이름을 부모 폴더 필터에 `addExclude`/`addInclude`, 켜고 저장, 폴더 새로 고침). 모델 `DataSourceDescriptor.getObjectFilter`/`FilterMapping.getFilter`:
   폴더 자신의 필터가 적용 가능하면 그것, 아니면 형식의 전역 필터.
 - 빠른 거르기: `NavigatorHandlerFocusFilter`, `DatabaseNavigatorTreeFilter`(연결·컨테이너·객체 종류 거르기).
 - 편집기와 연결: `NavigatorHandlerLinkEditor`, 설정 `navigator.sync.editor.datasource`.
 - 두 번 클릭: `NavigatorViewBase`의 처리, `NavigatorPreferences.DoubleClickBehavior`(EDIT, CONNECT, SQL_EDITOR, EXPAND, SQL_EDITOR_NEW), 키 `navigator.object.doubleClick`(기본 EDIT)·`navigator.connection.doubleClick`(기본 EXPAND).
+  연결의 SQL_EDITOR는 `SQLEditorHandlerOpenEditor.openRecentScript`: 연결의 가장 최근 스크립트를 열고, 없으면 새 스크립트를 만들어 열었다.
 - 긴 폴더: `TreeNodeLazyExpander`("More ... (보인 수/전체)"), 키 `navigator.long.list.fetch.size`(기본 5000, 최소 100).
 - 선택하여 복사: `NavigatorHandlerCopySpecial`(`CopyMode.ADVANCED`, 정규화된 이름). 연결 복제: `DataSourceDescriptorManager.createNewObject`의 복사(`copyFrom`, 이름은 `DataSourceUtils.generateUniqueDataSourceName`).
 - 폴더 내용 표·목록 탭: `FolderEditor`, `ItemListControl`, 개체 편집기의 `ObjectListControl` 탭. 종속성·참조는 드라이버 `plugin.xml`의 가상 폴더(`virtual="true"`, 예: PostgreSQL 테이블의 Dependencies·References, Oracle의 Dependencies).
@@ -57,7 +59,17 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 
 - **필터 범위를 대화상자 하나에.** SWT는 폴더 필터 대화상자와 전역 필터 대화상자가 따로였다. 범위 선택(이 폴더만 / 연결의 모든 같은 폴더) 하나로 합쳤다.
   전역으로 저장하면 이 폴더 자신의 필터를 지운다. 모델은 폴더 자신의 필터를 먼저 쓰므로 남겨 두면 전역 필터가 이 폴더에 적용되지 않는다.
-  전역 필터를 바꾸면 같은 연결에서 읽어 둔 같은 형식의 폴더를 모두 다시 읽는다. 이름 붙인 저장 필터와 "선택한 개체로 포함/제외 추가"는 옮기지 않았다.
+  전역 필터를 바꾸면 같은 연결에서 읽어 둔 같은 형식의 폴더를 모두 다시 읽는다.
+- **선택한 개체로 거르기.** 필터를 걸 수 있는 폴더(필터 명령이 보이는 폴더) 안 개체에서 "'이름' 숨기기"·"'이름'만 표시"(여러 개면 "개체 N개 숨기기"·"선택한 개체 N개만 표시")가
+  필터 명령 바로 아래에 보인다. 개체 세부 정보 목록 탭의 행에서도 같다. 숨기기는 이름을 제외 목록에 더하고, 만 표시는 포함 마스크를 고른 이름들로 바꾼다(SWT는 포함 목록에 더했지만,
+  "만 표시"라는 이름과 맞게 바꾼다. 제외 마스크는 그대로). 바꾸는 바탕은 지금 그 폴더에 적용되는 필터다(폴더 자신의 것, 없거나 꺼져 있으면 연결 전체의 것):
+  다른 개체는 보이던 그대로 남는다. 결과는 필터 대화상자의 "이 폴더만"처럼 폴더 자신의 필터로 저장하고(연결 설정), 폴더를 다시 읽는다. 그래서 연결 전체 필터를 따르던 폴더는
+  그 뒤 연결 전체 필터를 바꿔도 따르지 않고, 꺼 둔 폴더 자신의 필터는 새 필터로 바뀐다. 이름은 모델이 필터를 맞춰 보는 이름(오버로드된 루틴은 시그니처, 그 밖에는 객체 이름)이고,
+  마스크 규칙을 그대로 따르므로 이름에 든 `_`는 글자 하나와 맞는다(SWT·대화상자와 같음). 서버에는 다시 읽기 말고 아무것도 보내지 않는다.
+- **저장한 필터.** 대화상자 맨 위 "저장한 필터:" 목록과 저장·지우기 단추. 이름 붙인 필터는 SWT와 같은 프로젝트 레지스트리 목록(`data-sources.json`의 `saved-filters`)이라
+  SWT에서 저장한 것도 보인다. 목록에서 고르면 표시·숨김 마스크를 채우고 OK에 적용한다. 저장은 이름을 묻고 곧바로 레지스트리에 쓴다(같은 이름은 바꿀지 묻고, 지우기도 묻는다. 둘 다 취소가 기본,
+  결과 그리드의 저장한 필터와 같은 흐름). 마스크가 없으면 저장 단추가 꺼진다(빈 필터는 저장되지 않음). 적용한 필터는 고른 이름을 지녀 다음에 열 때 그 이름이 골라져 있다(SWT와 같음).
+  지우기는 이름 붙인 필터만 지우고, 그것으로 적용한 폴더 필터는 남는다.
 - **마스크는 적은 그대로.** 전의 한 줄 입력 창은 `%`가 없으면 앞뒤에 `%`를 붙였다. 여러 마스크에서는 SWT·모델 규칙(와일드카드가 없으면 이름 전체가 같아야 함)대로 저장하고 대화상자에 규칙을 적었다.
   모델 필터는 저장되는 서버 쪽 필터이고, 이름 일부로 빨리 찾는 일은 빠른 거르기가 맡는다.
 - **빠른 거르기는 화면에서만.** SWT의 객체 거르기는 서버에서 다시 읽는 경로가 있었다. Swing은 이미 읽은 객체 폴더의 자식만 거른다(DB를 읽지 않고, 저장하지 않음).
@@ -70,7 +82,10 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 - **두 번 클릭 기본값은 지금 동작(펼치기).** SWT 객체 기본값은 편집기 열기였지만 Swing 트리는 처음부터 SSMS처럼 펼쳤다. 기본값을 바꾸면 손에 익은 동작이 바뀌므로 그대로 두고 설정으로 바꾸게 했다.
   트리 자체의 두 번 클릭 펼치기(`setToggleClickCount(0)`)는 끄고 설정에 따라 펼친다. SQL Server 에이전트·작업 스케줄러 노드의 기본 명령은 전처럼 먼저다.
   편집기 열기 = 디자인(테이블) → 수정(뷰·루틴·트리거·패키지) → 자식이 있으면 개체 세부 정보, 없으면 펼치기. 데이터 열기 = 상위 1000개 행 선택(테이블·뷰), 아니면 펼치기.
-  폴더·연결·데이터베이스·스키마는 늘 펼친다(편집기 열기로 스키마 탭이 열리면 트리를 탐색하기 어렵다). SWT 연결의 "최근 스크립트"는 Swing에 스크립트-연결 묶기가 없어 두지 않았다.
+  폴더·연결·데이터베이스·스키마는 늘 펼친다(편집기 열기로 스키마 탭이 열리면 트리를 탐색하기 어렵다).
+  연결의 "최근 스크립트 열기"는 Recent Scripts 하위 메뉴와 같은 목록(`ScriptFiles.findLinkedScripts`, 연결에 묶은 스크립트를 고친 시각 순)의 맨 위를 그 메뉴처럼 연다
+  (파일 > 열기와 같은 길: 이미 열린 창이면 그 창을 보이기만 하고 연결·데이터베이스를 옮기지 않으며, 아니면 묶인 연결로 새 창). 묶인 스크립트가 없으면 "새 쿼리 창 열기"와 같다.
+  SWT는 이때 새 스크립트 파일을 만들었지만 Swing의 새 쿼리 창이 같은 자리다.
 - **긴 폴더는 트리 행만 나눈다.** 모델은 자식을 한 번에 읽는다(SWT도 같음). 나누는 목적은 수천 행 트리의 느린 그리기와 스크롤을 막는 것이다.
   "더 읽기"는 다음 묶음을 더해 보이고 새로 보인 첫 행을 고른다. 빠른 거르기와 함께 쓰면 거른 뒤의 수로 나눈다. 고르려는 노드가 묶음 뒤에 있으면 그 묶음까지 보인다.
 - **선택하여 복사.** 이름 복사(Ctrl+C)와 정규화된 이름 복사(Ctrl+Shift+C)는 이미 있으므로 대화상자는 구분자(줄마다, 쉼표, 쉼표와 줄 바꿈)와 DDL(객체마다 DDL 보기와 같은 CREATE 문, 빈 줄로 나눔)을 더한다.
@@ -180,11 +195,28 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
   이름 바꾸기(메뉴, F2)는 입력 → 미리 보기 → 실행 뒤 행 이름이 바뀌고, 삭제(메뉴, Delete)는 확인 → 미리 보기에서 취소하면 그대로, 실행하면 행이 빠진다
   (SQL Server 열, PostgreSQL 인덱스, Oracle 열; Oracle 미리 보기에는 DDL이 바로 커밋된다는 줄). 각 결과는 카탈로그 조회로 확인했고, SQL Server·PostgreSQL에서 조회한 열린 트랜잭션은 0이었다.
 
+## 확인 (2026-12-15, 앱 변경 369)
+
+`-Pproduct-chromite-swing` 빌드를 scratch 작업 공간·설정·데이터 폴더의 앱 하나로 띄우고(150%, 영어 밝은·어두운 테마, 한국어 어두운 테마), 같은 프로세스 안의 스크립트로 Swing 객체를 눌러 확인했다(OS 입력 없음).
+scratch SQLite 파일(테이블 `apple`·`banana`·`cherry`·`date_1`·`dateX1`)과 테스트 서버 PostgreSQL의 자기 스키마 `chr_369`(테이블 `alpha`·`beta`·`gamma`·`delta_x`·`deltayx`, 뷰, 오버로드 함수 `f(int)`·`f(text)`)를 썼고, 스키마는 끝난 뒤 지웠다.
+
+- 메뉴: 테이블 하나를 고르면 "Filter…" 자리 아래에 `Hide 'banana'`·`Show Only 'banana'`(한국어 `'cherry' 숨기기`·`'cherry'만 표시`), 둘이면 `Hide 2 Objects`·`Show Only the 2 Selected Objects`(`개체 2개 숨기기`·`선택한 개체 2개만 표시`)가 보인다.
+  폴더와 연결 노드에는 없다.
+- Hide는 폴더의 제외 목록에 이름을 더하고, Show Only는 포함 목록을 고른 이름으로 바꾸며 제외 목록은 그대로 둔다. 폴더는 Filter 대화상자의 확인처럼 다시 읽힌다.
+  PostgreSQL에서 연결 전체 필터(제외 `gamma`) 위에 `delta_x`를 숨기면 폴더 필터가 `exclude=[gamma, delta_x]`가 되고 전체 필터는 그대로다. 함수 `f(int4)`를 숨기면 `f(text)`만 남는다.
+- 이름은 이스케이프하지 않는다(SWT와 같음): `date_1`을 숨기면 `_`가 한 글자와 맞아 `dateX1`도 숨고, `delta_x`를 숨기면 `deltayx`도 숨는다.
+- 저장한 필터: Save…(저장)는 이름을 묻고 목록에 더하며, 같은 이름이면 바꿀지 묻는다(Cancel 기본). 목록에서 고르면 두 마스크 칸만 바뀐다. Delete(지우기)는 묻고 지운다(Cancel 기본).
+  확인하면 적용한 필터에 이름이 남는다. `data-sources.json`의 `saved-filters`에 바로 쓰이고, 앱을 다시 띄워도 목록과 폴더 필터가 그대로다.
+- 두 번 클릭 "Open the recent script (else a new query window)"(`최근 스크립트 열기(없으면 새 쿼리 창)`): 스크립트가 없는 SQLite는 새 쿼리 창을 열고,
+  PostgreSQL은 연결된 두 스크립트 중 새 것을 연다. 그 창을 스키마 `chr_369`로 옮긴 뒤 다시 두 번 클릭해도 창 하나가 그 스키마에 그대로 있다.
+  다른 선택(새 쿼리 창, 연결하고 확장, 연결 편집)도 전과 같다.
+- 이웃: Filter 대화상자의 확인·필터 제거·연결 전체 범위, 빠른 거르기 입력란(`alp`), 같은 스키마의 Views 폴더는 전과 같다. 두 번째 연결(psql)로 본 서버 객체는 바뀌지 않았다.
+
 ## 남긴 것
 
 - 개체 세부 정보의 데이터 탭·ER 탭과 여러 값을 모아 두는 저장 흐름(사용자 결정 2026-12-04 "DDL 탭과 메뉴만"; 목록 안 편집은 2026-12-09 앱 변경 #310에서 값마다 바로 저장으로 더함). 지운 객체의 세부 정보 문서는 열린 채 남는다.
 - SQL Server 종속성 탭: 모델(`ext.mssql`)에 종속성 폴더가 없다. `sys.sql_expression_dependencies`를 읽는 모델 객체와 `plugin.xml` 폴더가 필요하다.
-- 필터: 이름 붙인 저장 필터, "선택한 개체로 포함/제외 추가", "연결된 것만"·객체 종류 거르기.
+- 필터: "연결된 것만"·객체 종류 거르기.
 - 긴 폴더: 통계 렌더러(테이블 크기 막대).
 - 붙여넣기로 DB 객체 복제(C-12의 나머지).
 - 작업 스레드끼리의 교착(앱 변경 #164에서 확인): Oracle·SQL Server는 앱 변경 #165에서 고쳤다(세션을 다시 열 때 기본 스키마를 이름으로 받음,
@@ -203,3 +235,4 @@ Oracle 스키마 `CHR_P4_EXPLORER`). 끝난 뒤 모두 지웠다. 한국어(OS �
 - 2026-12-04 개체 세부 정보의 DDL 탭과 목록 탭의 오른쪽 클릭 메뉴·메뉴 키·F2·Delete(개체 탐색기의 명령), 여러 행 선택, 내비게이터 사건으로 목록 다시 읽기(앱 변경 #249, `chromite/object-details-ddl-menu`). "확인 (2026-12-04)".
 - 2026-12-04 쿼리 창에서 개체 이름을 Ctrl+클릭하면 F7과 같은 길(`openObjectDetails`, 열린 탭이면 그 탭)로 Object Details가 열림(앱 변경 242, [swing-sql-editor-ergonomics.md](swing-sql-editor-ergonomics.md)).
 - 2026-12-09 개체 세부 정보 목록 탭의 칸 편집(속성 탭과 같은 규칙·저장)과 테이블 문서의 디자인 단추(앱 변경 #310, `chromite/details-list-edit`). 12-04의 "목록 안 편집 없음"을 사용자가 바꿈.
+- 2026-12-15 선택한 개체로 거르기(Hide / Show Only), Filter 대화상자의 저장한 필터, 연결 두 번 클릭 "최근 스크립트 열기"(앱 변경 369, `chromite/port-explorer-filters-double-click`). "남긴 것"의 이름 붙인 저장 필터를 지움.
