@@ -45,6 +45,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 Connections의 네트워크 절: IP 주소 선호({@code conn_ip_*}) (앱 변경 377)
  * - 2026-12-15 Query Execution의 문장 시간 제한({@code exec_statement_timeout*}), Notifications의 커밋·롤백 뒤 알림({@code notify_txn_end})
  *   (앱 변경 392 P29, docs/chromite/swing-options.md)
+ * - 2026-12-15 Data Transfer 탭의 대체 출력 폴더({@code transfer_section_output}, {@code transfer_fallback_folder*}) (앱 변경 411,
+ *   docs/chromite/swing-data-transfer.md "대체 출력 폴더")
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -326,6 +328,9 @@ public class SettingsMessages extends NLS {
     public static String transfer_max_length;
     public static String transfer_max_length_hint;
     public static String transfer_hint;
+    public static String transfer_section_output;
+    public static String transfer_fallback_folder;
+    public static String transfer_fallback_folder_hint;
     public static String completion_tab;
     public static String completion_section_names;
     public static String completion_alias;

@@ -23,7 +23,9 @@ import com.seizia.chromite.tools.transfer.database.MappingNameCase;
 import com.seizia.chromite.tools.transfer.database.MappingReplaceMechanism;
 import com.seizia.chromite.tools.transfer.internal.DTActivator;
 import com.seizia.chromite.ui.swing.internal.SettingsMessages;
+import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.jkiss.code.NotNull;
+import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
@@ -32,7 +34,7 @@ import java.util.List;
 
 /**
  * Tools &gt; Options &gt; Data Transfer, and the same page for one target connection: the name and type mapping of new tables
- * and columns (SWT {@code PrefPageDataTransfer}).
+ * and columns, and (global only) the fallback output folder of file exports (SWT {@code PrefPageDataTransfer}).
  *
  * 설계:
  * <ul>
@@ -43,21 +45,28 @@ import java.util.List;
  *     <li>연결 페이지에서 읽을 때 연결이 자기 값을 갖지 않은 키는 번들 저장소의 값을 보인다(연결 저장소의 부모는 플랫폼 저장소라 그대로 읽으면 0이 된다).</li>
  *     <li>값의 번호는 모델 열거형의 선택 번호다({@link MappingNameCase#getCaseBySelectionId}). 콤보의 순서가 그 번호다.</li>
  *     <li>전송할 때 읽으므로 다시 연결하지 않아도 된다.</li>
+ *     <li>대체 출력 폴더({@link DTConstants#PREF_FALLBACK_OUTPUT_DIRECTORY}): 파일 내보내기가 출력 폴더에 파일을 만들지 못하면 쓰는 폴더다
+ *     ({@code StreamTransferConsumer}). 모델은 데이터 전송 번들 저장소에서만 읽으므로 전역 페이지에만 둔다(연결 페이지에 두면 효과가 없다).
+ *     비우면 기본값(임시 폴더)으로 돌아간다. 칸의 안내 글자가 그 기본 폴더다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
+ * - 2026-12-15 전역 페이지에 대체 출력 폴더(SWT의 같은 칸) (앱 변경 411, docs/chromite/swing-data-transfer.md "대체 출력 폴더")
  */
 final class DataTransferOptionsPage extends SettingsPage {
 
     private final JComboBox<String> nameCaseCombo = new JComboBox<>();
     private final JComboBox<String> replaceCombo = new JComboBox<>();
     private final JSpinner maxLengthSpinner = new JSpinner(new SpinnerNumberModel(1, 1, Integer.MAX_VALUE, 1000));
+    private final boolean global;
+    private final JTextField fallbackFolderField = new JTextField(30);
 
     /**
      * @param global the global settings (Options, loaded here); otherwise one connection's settings, loaded by the caller
      */
     DataTransferOptionsPage(boolean global) {
+        this.global = global;
         // Combo index = the model's selection id
         for (int i = 0; i < MappingNameCase.values().length; i++) {
             nameCaseCombo.addItem(MappingNameCase.getCaseBySelectionId(i).getName());
@@ -75,7 +84,18 @@ final class DataTransferOptionsPage extends SettingsPage {
         row = OptionsDialog.addRow(form, row, SettingsMessages.transfer_name_case, nameCaseCombo, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.transfer_replace, replaceCombo, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.transfer_max_length, maxLengthSpinner, SettingsMessages.transfer_max_length_hint);
-        OptionsDialog.addRow(form, row, null, hint, null);
+        row = OptionsDialog.addRow(form, row, null, hint, null);
+        if (global) {
+            fallbackFolderField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
+                CommonUtils.notEmpty(DTConstants.DEFAULT_FALLBACK_OUTPUT_DIRECTORY));
+            JButton browseButton = new JButton(ToolsMessages.button_browse);
+            browseButton.addActionListener(e -> chooseFallbackFolder());
+            JPanel folderRow = new JPanel(new BorderLayout(6, 0));
+            folderRow.add(fallbackFolderField, BorderLayout.CENTER);
+            folderRow.add(browseButton, BorderLayout.EAST);
+            row = OptionsDialog.addSection(form, row, SettingsMessages.transfer_section_output);
+            OptionsDialog.addRow(form, row, SettingsMessages.transfer_fallback_folder, folderRow, SettingsMessages.transfer_fallback_folder_hint);
+        }
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
         if (global) {
             load(getGlobalStore());
@@ -97,6 +117,10 @@ final class DataTransferOptionsPage extends SettingsPage {
     @NotNull
     @Override
     Collection<String> getKeys() {
+        if (global) {
+            return List.of(DTConstants.PREF_NAME_CASE_MAPPING, DTConstants.PREF_REPLACE_MAPPING, DTConstants.PREF_MAX_TYPE_LENGTH,
+                DTConstants.PREF_FALLBACK_OUTPUT_DIRECTORY);
+        }
         return List.of(DTConstants.PREF_NAME_CASE_MAPPING, DTConstants.PREF_REPLACE_MAPPING, DTConstants.PREF_MAX_TYPE_LENGTH);
     }
 
@@ -105,6 +129,9 @@ final class DataTransferOptionsPage extends SettingsPage {
         nameCaseCombo.setSelectedIndex(Math.clamp(getInt(store, DTConstants.PREF_NAME_CASE_MAPPING), 0, nameCaseCombo.getItemCount() - 1));
         replaceCombo.setSelectedIndex(Math.clamp(getInt(store, DTConstants.PREF_REPLACE_MAPPING), 0, replaceCombo.getItemCount() - 1));
         maxLengthSpinner.setValue(Math.max(1, getInt(store, DTConstants.PREF_MAX_TYPE_LENGTH)));
+        if (global) {
+            fallbackFolderField.setText(CommonUtils.notEmpty(store.getString(DTConstants.PREF_FALLBACK_OUTPUT_DIRECTORY)));
+        }
     }
 
     /**
@@ -120,5 +147,23 @@ final class DataTransferOptionsPage extends SettingsPage {
         writer.setInt(DTConstants.PREF_NAME_CASE_MAPPING, nameCaseCombo.getSelectedIndex());
         writer.setInt(DTConstants.PREF_REPLACE_MAPPING, replaceCombo.getSelectedIndex());
         writer.setInt(DTConstants.PREF_MAX_TYPE_LENGTH, ((Number) maxLengthSpinner.getValue()).intValue());
+        if (global) {
+            String folder = fallbackFolderField.getText().trim();
+            if (!folder.isEmpty()) {
+                writer.setString(DTConstants.PREF_FALLBACK_OUTPUT_DIRECTORY, folder);
+            } else if (!writer.getStore().isDefault(DTConstants.PREF_FALLBACK_OUTPUT_DIRECTORY)) {
+                // Empty: the model's default (the temporary folder)
+                writer.getStore().setToDefault(DTConstants.PREF_FALLBACK_OUTPUT_DIRECTORY);
+                writer.markChanged();
+            }
+        }
+    }
+
+    private void chooseFallbackFolder() {
+        JFileChooser chooser = new JFileChooser(fallbackFolderField.getText().trim());
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            fallbackFolderField.setText(chooser.getSelectedFile().getAbsolutePath());
+        }
     }
 }

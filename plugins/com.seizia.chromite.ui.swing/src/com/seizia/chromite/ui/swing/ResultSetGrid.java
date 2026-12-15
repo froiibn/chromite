@@ -42,6 +42,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMTransactionState;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
+import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.struct.DBSDataContainer;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -71,6 +72,7 @@ import java.awt.event.MouseEvent;
 import java.awt.font.TextAttribute;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EventObject;
 import java.util.HashMap;
 import java.util.List;
@@ -197,6 +199,8 @@ import java.util.UUID;
  *   "커밋이 실패한 저장하고 커밋")
  * - 2026-12-15 위 상태 줄의 긴 글(잘못된 값의 오류, 읽기 전용 이유)이 보이지 않던 것: 상태 글을 단추 뒤의 남은 폭에 두고("…"로 줄임)
  *   전체 글을 도구 설명으로. 흐름 배치에서는 줄 높이가 보여 주지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-frontend.md "편집 동작")
+ * - 2026-12-15 Export Data…가 표의 가져온 행과 선택(행·열)을 {@link ResultSetFetchedRows}로 함께 넘김: 마법사가 쿼리를 다시 실행하지 않고
+ *   그 행이나 선택한 행·열만 내보낼 수 있다({@link Host#exportData}, 앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -315,11 +319,14 @@ final class ResultSetGrid extends JPanel {
         }
 
         /**
-         * "Export Data…": runs the result's query again to export all rows. The result viewer overrides it to apply
-         * its filter and sort.
+         * "Export Data…": runs the result's query again to export all rows, or exports the grid's fetched rows (all, or
+         * the selected rows and columns) when the user chooses so in the wizard. The result viewer overrides it to apply
+         * its filter and sort to the query.
+         *
+         * @param fetched the grid's rows and selection, or null when the query is not a query container
          */
-        default void exportData(@NotNull Component parent, @NotNull DBSDataContainer query) {
-            DataExportWizard.openForQuery(parent, query, null, null);
+        default void exportData(@NotNull Component parent, @NotNull DBSDataContainer query, @Nullable ResultSetFetchedRows fetched) {
+            DataExportWizard.openForQuery(parent, query, null, null, fetched);
         }
 
         /**
@@ -885,6 +892,25 @@ final class ResultSetGrid extends JPanel {
         if (row >= 0 && column >= 0 && isContentLink(row, column)) {
             host.editInValuePanel();
         }
+    }
+
+    /**
+     * The grid's rows as shown and its selection, for the export of the fetched rows (in data order, as the copy
+     * of the selection), or null when the query is not a query container.
+     */
+    @Nullable
+    private ResultSetFetchedRows createFetchedRows(@NotNull DBSDataContainer query) {
+        if (!(query instanceof SQLQueryContainer queryContainer)) {
+            return null;
+        }
+        int[] rows = table.getSelectedRows();
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = table.convertRowIndexToModel(rows[i]);
+        }
+        int[] columns = getSelectedModelColumns();
+        Arrays.sort(rows);
+        Arrays.sort(columns);
+        return new ResultSetFetchedRows(queryContainer, getCurrentData(), getPartialContents(), rows, columns);
     }
 
     /**
@@ -1601,7 +1627,7 @@ final class ResultSetGrid extends JPanel {
         Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData()));
         Action exportDataAction = createAction(EditorMessages.editor_grid_export_data, null, () -> {
             if (exportQuery != null) {
-                host.exportData(table, exportQuery);
+                host.exportData(table, exportQuery, createFetchedRows(exportQuery));
             }
         });
         // Applies to the result of one SELECT (kind); its statements are counted with the query's data source (now)

@@ -78,8 +78,10 @@ import java.util.Map;
  *     <li>EDT를 막지 않도록 실행은 {@link AbstractJob}에서 하고, 모델이 부르는 {@code DBRRunnableContext}는 그 Job의 모니터로 바로 실행하는
  *     {@link MonitorRunnableContext}다. Cancel은 Job을 취소하고, {@link AbstractJob}이 실행 중인 문장을 취소한다.</li>
  *     <li>진행 페이지는 파이프(원본 하나 → 대상 하나)마다 한 행이다. 모델의 작업 Job은 {@link DataTransferSettings#acquireDataPipe}로 파이프를
- *     차례로 가져가므로, 이 메서드를 재정의해 지금 처리 중인 파이프를 안다({@link #createSettings}). 모니터의 작업 이름("N rows fetched",
- *     "Insert rows (N)")은 그 행의 메시지 칸에 보인다. 끝나면 원본·대상 통계로 행 수를 쓴다.</li>
+ *     가져가므로, 이 메서드를 재정의해 지금 처리 중인 파이프를 안다({@link #createSettings}). 동시에 읽는 테이블 수가 2 이상이면 여러 Job이
+ *     저마다의 스레드에서 파이프를 가져가므로, 스레드마다 처리 중인 파이프를 기억해 그 스레드가 다음 파이프를 가져갈 때(또는 더 없을 때) 그
+ *     파이프만 끝난 것으로 표시한다. 모니터의 작업 이름("N rows fetched", "Insert rows (N)")은 처리 중인 행의 메시지 칸에 보인다(동시에 읽을 때는
+ *     Job마다 모델의 자기 모니터를 써서 행의 메시지가 바뀌지 않는다). 끝나면 원본·대상 통계로 행 수를 쓴다.</li>
  *     <li>오류는 모델처럼 {@link DBTTaskExecutionListener#taskFinished}의 오류로 받는다. 행을 넣다 난 오류는 모델이
  *     {@code showErrorStopRetryIgnore}(Stop / Retry / Skip / Skip All)로 묻는다({@link SwingPlatformUI}).</li>
  *     <li>작업으로 저장("Save as Task…", SWT 마법사의 같은 단추): 마침과 같이 모든 단계를 떠나 설정을 만들되({@link #prepareTransfer}의
@@ -99,6 +101,8 @@ import java.util.Map;
  *   docs/chromite/swing-notifications.md
  * - 2026-12-15 저장된 내보내기 작업을 고칠 때 작업 저장 옆의 변수… 단추(SWT 마법사의 Variables). 바꾼 변수는 작업 저장이 쓴다
  *   ({@link #editVariables}, 앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-15 동시에 읽는 테이블: 진행 행을 스레드마다 처리 중인 파이프로 끝냄(전에는 다음 파이프를 가져가면 처리 중인 모든 행을 성공으로 표시,
+ *   {@link ReportingSettings}, 앱 변경 411, docs/chromite/swing-data-transfer.md "동시에 읽는 테이블 수")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -381,13 +385,18 @@ abstract class DataTransferWizard extends JDialog {
     }
 
     /**
-     * Data transfer settings that report each pipe the model's transfer job takes ({@link #acquireDataPipe}) to the progress
+     * Data transfer settings that report each pipe the model's transfer jobs take ({@link #acquireDataPipe}) to the progress
      * page of the wizard that runs them. The settings of a saved task are read before its wizard exists, so the wizard is
      * set when it runs them ({@link #startTransfer}).
      */
     static final class ReportingSettings extends DataTransferSettings {
         @Nullable
         private volatile DataTransferWizard wizard;
+        /**
+         * The pipe each job's thread works on: several jobs take pipes at once when tables are read at once. A job takes
+         * its next pipe when it has finished the previous one.
+         */
+        private final Map<Thread, DataTransferPipe> threadPipes = new HashMap<>();
 
         ReportingSettings(
             @Nullable Collection<? extends IDataTransferProducer<?>> producers,
@@ -412,11 +421,21 @@ abstract class DataTransferWizard extends JDialog {
         @Override
         public synchronized DataTransferPipe acquireDataPipe(@NotNull DBRProgressMonitor monitor, @Nullable DBTTask task) {
             DataTransferPipe pipe = super.acquireDataPipe(monitor, task);
+            Thread thread = Thread.currentThread();
+            DataTransferPipe finished = pipe == null ? threadPipes.remove(thread) : threadPipes.put(thread, pipe);
             DataTransferWizard target = wizard;
             if (target != null) {
-                SwingUtilities.invokeLater(() -> target.pipeStarted(pipe));
+                SwingUtilities.invokeLater(() -> target.pipeStarted(finished, pipe));
             }
             return pipe;
+        }
+
+        /**
+         * Forgets the pipes of an earlier run (a failed job leaves its pipe, and the job threads are pooled).
+         */
+        synchronized void startRun(@NotNull DataTransferWizard target) {
+            threadPipes.clear();
+            wizard = target;
         }
     }
 
@@ -606,7 +625,7 @@ abstract class DataTransferWizard extends JDialog {
 
     private void startTransfer(@NotNull DataTransferSettings settings) {
         if (settings instanceof ReportingSettings reporting) {
-            reporting.wizard = this;
+            reporting.startRun(this);
         }
         pipeRows.clear();
         for (DataTransferPipe pipe : settings.getDataPipes()) {
@@ -726,11 +745,14 @@ abstract class DataTransferWizard extends JDialog {
         });
     }
 
-    private void pipeStarted(@Nullable DataTransferPipe pipe) {
+    /**
+     * A job finished a pipe (null: its first one) and took the next one (null: no more).
+     */
+    private void pipeStarted(@Nullable DataTransferPipe finished, @Nullable DataTransferPipe pipe) {
         int done = 0;
         for (int i = 0; i < pipeRows.size(); i++) {
             PipeRow row = pipeRows.get(i);
-            if (row.state == PipeState.RUNNING) {
+            if (finished != null && row.pipe == finished && row.state == PipeState.RUNNING) {
                 completeRow(row, PipeState.SUCCESS);
             }
             if (pipe != null && row.pipe == pipe) {
