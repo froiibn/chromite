@@ -50,6 +50,10 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-08 점프 서버 뒤 서버의 세션은 로컬 포워드 주소로 열되 호스트 키는 그 서버의 이름으로 확인한다
  *   ({@link SSHHostConfiguration#forwardedTo}). 전에는 {@code 127.0.0.1:임의 포트}로 확인해 SSHJ는 묻지 않고 받아들였다(후속 29 a).
+ * - 2026-12-16 공유 세션의 서버·포트 포워딩 읽기와 바로 닫기({@link #closeSession}): 터널 목록 대화상자가 쓴다. 닫기는 세션을 연
+ *   설정을 기억해 두었다가 쓰고, 쓰던 연결 수와 포워딩을 버린다. 연결되었거나 연결하는·끊는 중인 연결이 쓰는 세션은 닫지 않는다.
+ *   포워딩 목록은 잠금 없이 사본으로 읽는다(포워딩을 여는 동안 세션이 잠금을 오래 쥘 수 있음)
+ *   (docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
  */
 public abstract class AbstractSessionController<T extends AbstractSession> implements SSHSessionController {
     private static final Log log = Log.getLog(AbstractSessionController.class);
@@ -139,6 +143,29 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
     @Override
     public DBPDataSourceContainer[] getDependentDataSources(@NotNull SSHSession session) {
         return getDelegateSession(session).getDataSources();
+    }
+
+    @NotNull
+    @Override
+    public SSHHostConfiguration getSessionDestination(@NotNull SSHSession session) {
+        return getDelegateSession(session).destination;
+    }
+
+    @NotNull
+    @Override
+    public SSHPortForwardConfiguration[] getSessionPortForwards(@NotNull SSHSession session) {
+        if (session instanceof ShareableSession<?> shareable) {
+            return shareable.getPortForwards();
+        }
+        return new SSHPortForwardConfiguration[0];
+    }
+
+    @Override
+    public void closeSession(@NotNull DBRProgressMonitor monitor, @NotNull SSHSession session, long timeout) throws DBException {
+        if (!(session instanceof ShareableSession<?> shareable)) {
+            throw new DBException("Not a shared SSH session: " + session);
+        }
+        shareable.close(monitor, timeout);
     }
 
     /**
@@ -419,6 +446,12 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
         protected final Map<SSHPortForwardConfiguration, PortForwardInfo> portForwards = new HashMap<>();
         protected final AbstractSessionController<T> controller;
         protected final T session;
+        // The configuration the session was opened with, for closing it without a connection (closeSession)
+        @Nullable
+        private DBWHandlerConfiguration openConfiguration;
+        // Copy of the resolved forwards for getPortForwards: setupPortForward holds the lock while a forward starts,
+        // which may take long, and the SSH tunnel list reads every second on the UI thread
+        private volatile SSHPortForwardConfiguration[] portForwardsView = new SSHPortForwardConfiguration[0];
 
         public ShareableSession(@NotNull AbstractSessionController<T> controller, @NotNull SSHHostConfiguration destination) {
             super(destination);
@@ -454,6 +487,7 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
             if (dataSources.isEmpty()) {
                 log.debug("SSHSessionController: Creating new session to " + destination);
                 super.connect(monitor, destination, configuration);
+                openConfiguration = configuration;
                 controller.registerSession(this, configuration);
             }
             final DBPDataSourceContainer container = configuration.getDataSource();
@@ -494,6 +528,7 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
             } else {
                 final SSHPortForwardConfiguration resolved = super.setupPortForward(configuration);
                 portForwards.put(resolved, new PortForwardInfo(resolved, new AtomicInteger(1)));
+                updatePortForwardsView();
                 return resolved;
             }
         }
@@ -506,6 +541,46 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
             } else if (info.usages.decrementAndGet() == 0) {
                 super.removePortForward(info.resolved);
                 portForwards.remove(configuration);
+                updatePortForwardsView();
+            }
+        }
+
+        @NotNull
+        SSHPortForwardConfiguration[] getPortForwards() {
+            return portForwardsView.clone();
+        }
+
+        private void updatePortForwardsView() {
+            portForwardsView = portForwards.values().stream().map(PortForwardInfo::resolved).toArray(SSHPortForwardConfiguration[]::new);
+        }
+
+        /**
+         * Closes the SSH session with its forwards and forgets the connections that hold it (closeSession). Refused while
+         * one of them is connected (its database sessions work through the forwards) or is connecting or disconnecting
+         * (it may be opening its database sessions through them; a reconnect can start while the user confirms the close).
+         */
+        synchronized void close(@NotNull DBRProgressMonitor monitor, long timeout) throws DBException {
+            for (DBPDataSourceContainer container : dataSources.keySet()) {
+                if (container.isConnected()) {
+                    throw new DBException("The SSH session to " + destination + " is used by the connected " + container.getName());
+                }
+                if (container.isConnecting()) {
+                    throw new DBException("The SSH session to " + destination + " is used by " + container.getName()
+                        + ", which is connecting or disconnecting");
+                }
+            }
+            DBWHandlerConfiguration configuration = openConfiguration;
+            dataSources.clear();
+            portForwards.clear();
+            updatePortForwardsView();
+            openConfiguration = null;
+            try {
+                if (configuration != null) {
+                    log.debug("SSHSessionController: Closing session to " + destination);
+                    super.disconnect(monitor, configuration, timeout);
+                }
+            } finally {
+                controller.sessions.remove(destination, this);
             }
         }
 
