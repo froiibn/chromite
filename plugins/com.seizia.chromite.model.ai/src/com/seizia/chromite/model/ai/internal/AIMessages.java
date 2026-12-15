@@ -19,6 +19,13 @@ package com.seizia.chromite.model.ai.internal;
 
 import org.eclipse.osgi.util.NLS;
 
+/**
+ * Texts of the AI model bundle.
+ *
+ * 변경 이력:
+ * - 2026-12-15 {@code ai_execute_confirm_transaction_message}: {@code @ai}가 만든 스크립트에 COMMIT·ROLLBACK이 있을 때의 확인 문구
+ *   (앱 변경 397, docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
+ */
 public class AIMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.ai.internal.AIMessages"; //$NON-NLS-1$
 
@@ -40,6 +47,7 @@ public class AIMessages extends NLS {
     public static String ai_execute_command_confirm_dml_message;
     public static String ai_execute_command_confirm_ddl_message;
     public static String ai_execute_command_confirm_other_message;
+    public static String ai_execute_confirm_transaction_message;
     public static String ai_empty_engine_response;
     public static String ai_warning_chat_history_truncated;
     public static String ai_warning_chat_history_truncated_linked;
