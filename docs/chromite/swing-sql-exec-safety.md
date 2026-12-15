@@ -38,6 +38,7 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
 | `model.sql` `SQLToolExecuteHandler`, `ext.altibase`·`ext.db2`·`ext.exasol` `plugin.xml`, `ext.postgresql` `PostgreToolBaseVacuum` | 저장된 SQL 도구 작업의 연결 알림, 바꾸는 도구 형식의 `requiresMutability`, 도구만의 격리된 자동 커밋 문맥(앱 변경 233·235) |
 | `ui.swing/OptionsDialog.java` | 일반 ▸ 쿼리 편집기에 확인란 두 개 |
 | `ui.swing/AiOptionsPage.java` (`CommandRulesTab`), `AiMessages` (+ `_ko`) | Chromite Agent ▸ @ai 명령 탭: `@ai` 확인 규칙 넷(2026-12-15, 아래 "@ai 명령의 확인 규칙") |
+| `model.ai/internal/AIMessages_ko.properties` (새 파일) | `@ai` 명령을 실행할 때 쿼리 창이 보이는 질문·알림·오류의 한국어(2026-12-15, 아래 "@ai 명령의 한국어 문구") |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 화면 문구(영어, 한국어) |
 | `model/SQLQuery` | `isDropDangerous`, `isDeleteUpdateDangerous`, `isTruncate`(2026-11-07) — JSQLParser 판단 |
 | `model.sql/SQLObjectOperationRecognizer`, `model.lsm/STMKnownRuleNames` | `isDropStatement`(2026-11-07) — LSM 파서의 DROP 문 판단 |
@@ -1880,7 +1881,7 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 - 화면은 모델과 같은 읽기로 값을 보인다(`getSavedRule`): 손대지 않은 행은 "실행 전 확인"이다. 데이터 변경이 아닌 키에 손으로 넣은
   `DISABLE_AUTOCOMMIT`은 모델이 묻지 않고 실행하므로(그 키의 수동 커밋 전환은 읽지 않음) "자동 실행"으로 보인다.
 - 콤보라 [저장]으로 저장한다(Options 저장 표준, 같은 페이지의 정책·도구 묶음 콤보와 같음). 바뀐 행만 저장하므로 손대지 않은 키는 값 없이 남는다.
-- "수동 커밋으로 바꾸고 실행"은 자동 커밋 세션을 수동 커밋으로 바꾼 뒤 묻지 않고 실행하고 "Auto-Commit Disabled" 알림을 띄운다(모델 그대로).
+- "수동 커밋으로 바꾸고 실행"은 자동 커밋 세션을 수동 커밋으로 바꾼 뒤 묻지 않고 실행하고 "자동 커밋 꺼짐"(영어 "Auto-Commit Disabled") 알림을 띄운다(모델 그대로).
   자동 커밋 중에는 열린 트랜잭션이 없어 커밋·롤백 없이 바뀐다. 이미 수동 커밋이면 그대로다. 변경은 열린 트랜잭션으로 남아 사용자가 커밋하거나 롤백한다.
 
 ### 확인 (2026-12-15)
@@ -1910,8 +1911,8 @@ AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장이 �
   경로가 보낸 텍스트를 읽는 그 판단) 트랜잭션 문장이다. 파서는 맨 `COMMIT`과 `ROLLBACK [WORK]`만 `TCL`로 분류하고 아래 표의 다른 형태는 `UNKNOWN`으로
   두므로, 첫 낱말 판단이 없으면 "그 밖의 문장" 규칙을 "자동 실행"으로 바꾼 사용자에게서 `COMMIT WORK`·`END`가 묻지 않고 실행된다.
 - **질문은 한 번.** 트랜잭션 문장이 있으면 이 질문만 하고 다른 규칙은 묻지 않는다(INSERT와 COMMIT이 함께 있어도 한 번). 문구는 그 스크립트가
-  커밋하거나 롤백한다고 말한다("The AI-generated script commits or rolls back the current transaction.", `AIMessages.ai_execute_confirm_transaction_message`).
-  `model.ai` 문구 번들에는 한국어 파일이 없어 한국어 화면에서도 이 창의 문구는 영어다(다른 종류의 문구와 같음). 취소하면 아무것도 실행하지 않는다.
+  커밋하거나 롤백한다고 말한다("The AI-generated script commits or rolls back the current transaction.", `AIMessages.ai_execute_confirm_transaction_message`,
+  한국어는 아래 "@ai 명령의 한국어 문구"). 취소하면 아무것도 실행하지 않는다.
 - **규칙은 그대로.** 네 규칙, 기본값, Options 탭, `disableAutoCommitIfNeeded`, 다중 사용자 모드의 바로 돌아감은 바꾸지 않았다.
 
 | 문장 | 파서의 분류 | 묻는가 |
@@ -1937,6 +1938,52 @@ AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장이 �
 | 네 규칙 모두 "자동 실행": SELECT / `COMMIT` / `END` | - | SELECT는 묻지 않고 실행. `COMMIT`·`END`는 확인 창, 취소 뒤 커밋 안 됨, `COMMIT` 실행 뒤 커밋 |
 | 규칙을 되돌린 뒤 `INSERT`만 | - | 전처럼 데이터 변경 문구의 확인 창 |
 | SQLite: `COMMIT` 취소 / 실행 | 묻지 않고 커밋 | 취소 뒤 두 번째 세션 0, 실행 뒤 1 |
+
+### @ai 명령의 한국어 문구 (2026-12-15, 앱 변경 403)
+
+`model.ai`의 `AIMessages`에 한국어 파일(`AIMessages_ko.properties`)을 두었다. 쿼리 창이 `@ai` 명령을 실행하는 길
+(`SqlEditorPanel.prepareAndSchedule` → `SQLQueryExecuteJob` → `SQLCommandAI.handleCommand` → `AIUtils`)에서 화면에 나오는 문구만 옮겼다.
+단추(실행/취소, 예/아니오)는 Swing 번들의 문구라 이미 한국어였다. 영어 문구와 동작은 그대로다.
+
+| 키 | 보이는 곳 | 한국어 |
+|---|---|---|
+| `ai_execute_query_title` | SQL을 보이는 확인 창(`SqlConfirmDialog`)의 제목, 다섯 질문 모두 | 쿼리 실행 확인 |
+| `ai_execute_command_confirm_sql_message` | 조회 규칙의 질문 | 이 명령은 AI로 스크립트를 만들어 실행합니다. 계속하시겠습니까? |
+| `ai_execute_command_confirm_dml_message` | 데이터 변경 규칙의 질문 | 이 명령이 만든 스크립트는 기존 데이터를 바꿀 수 있습니다. … |
+| `ai_execute_command_confirm_ddl_message` | 구조 변경 규칙의 질문 | 이 명령이 만든 스크립트는 기존 구조를 바꿀 수 있습니다. … |
+| `ai_execute_command_confirm_other_message` | 그 밖의 문장 규칙의 질문 | 이 명령이 만든 스크립트는 종류를 알 수 없는 문장입니다(NoSQL일 수 있음). … |
+| `ai_execute_confirm_transaction_message` | 트랜잭션 문장의 질문 | AI가 만든 스크립트가 현재 트랜잭션을 커밋하거나 롤백합니다. … |
+| `ai_execute_query_auto_commit_disabled_title`, `…_message` | "수동 커밋으로 바꾸고 실행"의 알림(`showWarningNotification` → 주 창의 알림) | 자동 커밋 꺼짐 / AI가 만든 데이터 변경 문장을 실행하므로 자동 커밋을 껐습니다. |
+| `ai_command_confirm_usage_title`, `…_message` | 연결에서 처음 `@ai`를 쓸 때의 질문(`confirmAction`) | AI 사용 확인 / '{0}'에 AI를 사용하시겠습니까? |
+| `ai_command_services_restricted` | 그 질문에 아니오를 고른 뒤 메시지 탭의 오류 | '{0}'에서 AI 사용이 제한되었습니다 |
+| `ai_command_empty_prompt` | `@ai` 뒤가 공백뿐일 때 메시지 탭의 오류 | AI 프롬프트가 비어 있습니다 |
+| `ai_command_empty_response` | AI가 빈 답을 보냈을 때 메시지 탭의 오류 | '{0}'에 대한 AI 응답이 비어 있습니다 |
+| `ai_empty_engine_response` | OpenAI 제공자가 빈 출력을 보냈을 때 메시지 탭의 오류(`OpenAIEngine.requestCompletion`) | AI 엔진의 응답이 비어 있습니다 |
+
+옮기지 않은 문구(이 길에서 보이지 않음, 코드 기준):
+
+- `ai_execute_query_confirm_*` 넷: `confirmExecutionIfNeeded`를 부르는 곳은 `SQLCommandAI` 하나이고 늘 `isCommand = true`다.
+- `ai_command_not_connected`: 쿼리 창은 연결되지 않으면 실행 전에 멈춘다(`prepareAndSchedule`의 `editor_sql_not_connected_to_short`).
+- `ai_command_generate_sql`, `ai_command_process_generated_sql`: 작업 모니터의 하위 작업 이름이고, 쿼리 창의 상태 줄은 자기 문구(`showRunState`)만 보인다.
+- `ai_warning_chat_history_truncated*`(스트림 대화 `generateTextStream`만), `ai_error_request_timed_out*`(`AIMessage.error`, 대화만),
+  `ai_scope_*`, `ai_sync_unit_name`(등록되지 않음), `ai_settings_save_error_title`(설정 저장), `AIChatMessages`(대화 취소).
+- 코드에 박힌 예외 글("AI integration is disabled", "Too many AI function calls", "Request failed after … attempts", "Error requesting
+  completion")은 예외 글은 영어로 둔다는 규칙(AGENTS.md)에 따라 그대로 두었다. 확인 질문과 알림 중 코드에 박힌 문구는 없었다.
+
+#### 확인 (앱 변경 403, 2026-12-15)
+
+빈 작업 공간, 이 브랜치의 빌드, 앱 안 시험 에이전트, 150%, 한국어(`-nl ko`)와 영어(`-nl en`). AI는 127.0.0.1의 가짜 Ollama 서버(프롬프트의 `##` 뒤
+SQL을 답하고, `##!empty`면 빈 답)만 썼고 서버 기록으로 요청이 그곳에만 간 것을 확인했다. 데이터베이스는 시험용 SQLite 파일(자동 커밋 연결).
+
+| 확인 | 한국어 | 영어 |
+|---|---|---|
+| `@ai   `(공백뿐) | 메시지 "AI 프롬프트가 비어 있습니다" | "Empty AI prompt" |
+| 처음 `@ai`, 아니오 | "AI 사용 확인" 창, 메시지 "'chr_403 SQLite'에서 AI 사용이 제한되었습니다" | 전과 같은 영어 |
+| 조회·INSERT·CREATE TABLE·PRAGMA·COMMIT을 만드는 `@ai`, 취소 | "쿼리 실행 확인" 창, 규칙별 한국어 질문, 취소 뒤 행 수 0 | 전과 같은 영어 |
+| 빈 답 | 메시지 "'…'에 대한 AI 응답이 비어 있습니다" | "Empty AI response for '…'" |
+| 데이터 변경 "수동 커밋으로 바꾸고 실행", INSERT | 알림 "자동 커밋 꺼짐", 상태 줄 수동 커밋·열린 트랜잭션, ROLLBACK 뒤 0 | "Auto-Commit Disabled" |
+
+OpenAI 제공자의 빈 출력(`ai_empty_engine_response`)은 앱에서 일으키지 않았다. 실행 중인 앱이 그 키를 한국어로 읽은 것만 확인했다.
 
 ## upstream(SWT) 대비 변경점
 
@@ -2157,3 +2204,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   트랜잭션 문장(`TCL`이나 첫 낱말 COMMIT·END·ROLLBACK)이 있으면 규칙과 상관없이 한 번 묻는다(`AIUtils.controlsTransaction`, 새 문구
   `ai_execute_confirm_transaction_message`). 위 "트랜잭션 문장", "남은 것"의 해당 항목을 고침. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 쿼리 창의 `@ai` 명령(트랜잭션 문장이 있는 스크립트는 다른 규칙 대신 이 질문 하나)
+- 2026-12-15, 앱 변경 403 `@ai` 명령의 한국어 문구(`chromite/ai-command-korean-texts`): `model.ai`에 `AIMessages_ko.properties`를 두어
+  쿼리 창의 `@ai`가 보이는 확인 창·알림·오류 14개를 한국어로. 영어와 동작은 그대로. 위 "@ai 명령의 한국어 문구". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 한국어 화면의 쿼리 창 `@ai` 명령 문구
