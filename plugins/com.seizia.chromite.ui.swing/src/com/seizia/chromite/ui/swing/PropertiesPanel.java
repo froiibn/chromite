@@ -118,6 +118,7 @@ import java.util.stream.Stream;
  *   Object Details 목록 탭의 칸 편집이 같은 코드를 쓴다. 동작은 그대로다 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  * - 2026-12-15 DB 객체인 값의 링크({@link #openLink}): SWT 속성 하이퍼링크 이식 C-15 (앱 변경 360, docs/chromite/swing-object-properties.md "객체 값 링크")
  * - 2026-12-15 아이콘 토글(범주별·사전순)의 화면 낭독기용 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
+ * - 2026-12-15 값 글자({@link #formatValue})를 테이블 복사의 새 테이블 속성 탭도 씀 (앱 변경 411)
  */
 final class PropertiesPanel extends JPanel {
 
@@ -450,8 +451,11 @@ final class PropertiesPanel extends JPanel {
         }
     }
 
+    /**
+     * The grid's text of a property value; also used by the table properties of a copy ({@link DatabaseCopyPages}).
+     */
     @NotNull
-    private static String formatValue(@Nullable Object value) {
+    static String formatValue(@Nullable Object value) {
         if (value == null) {
             return "";
         }

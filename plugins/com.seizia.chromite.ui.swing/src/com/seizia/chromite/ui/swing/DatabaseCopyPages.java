@@ -17,6 +17,7 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import com.seizia.chromite.ui.swing.internal.TransferOptionsMessages;
@@ -33,6 +34,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
+import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LoggingProgressMonitor;
 import com.seizia.chromite.model.sql.SQLDialectInsertReplaceMethod;
@@ -61,12 +63,16 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellEditor;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.EventObject;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -84,8 +90,14 @@ import java.util.function.Supplier;
  *     SWT와 같다. 매핑이 설정 객체에 묶이므로 설정은 대상 단계를 떠날 때 만들고, 원본 선택이 바뀌면 다시 만든다.</li>
  *     <li>대상: SWT는 탐색기 트리 대화상자로 컨테이너를 고르지만, 여기서는 연결 → 데이터베이스 → 스키마 콤보로 고른다(SSMS "Choose a Destination").
  *     단계 수는 모델의 주 자식 형식으로 정한다(테이블을 담는 컨테이너에서 멈춤: MySQL은 데이터베이스, PostgreSQL·SQL Server는 스키마).</li>
- *     <li>매핑 단계 아래에는 고른 테이블의 열 매핑(대상 열 이름, 새 열의 형식)과 대상 DDL 미리 보기(SWT "Target DDL")를 둔다. 원본 테이블 자신을 대상으로
+ *     <li>매핑 단계 아래에는 고른 테이블의 열 매핑(대상 열 이름, 새 열의 형식), 새 테이블 속성(SWT {@code ConfigureMetadataStructureDialog}의
+ *     "Table properties"), 대상 DDL 미리 보기(SWT "Target DDL")를 둔다. 원본 테이블 자신을 대상으로
  *     고르면 다음으로 가지 않는다. 비우기·다시 만들기가 원본을 지우기 때문이다(SWT에는 이 검사가 없다).</li>
+ *     <li>새 테이블 속성: 새로 만들거나 다시 만드는 매핑만, 탭을 보일 때 모델이 DDL과 같은 길로 만든 새 테이블 객체의 속성을 읽는다
+ *     ({@link DatabaseCopyMappings#readTableProperties}). 값을 바꾸면 매핑의 바뀐 속성에 넣으므로 DDL 미리 보기, 실행, 작업 저장이 그 값을 쓴다.
+ *     편집기는 속성 창과 같다({@link ObjectPropertyEdits}). 저장은 하지 않는다(테이블은 복사할 때 만든다).</li>
+ *     <li>기존 테이블 고르기(SWT 매핑 페이지의 "[browse]"): 대상 이름 칸의 목록과 같은 대상 컨테이너의 행을 받는 객체를 거르는 목록 대화상자
+ *     ({@link ObjectChooserDialog})로 고른다. 고르면 이름을 적은 것과 같이 {@link DatabaseCopyMappings#setTableTarget}으로 매핑한다.</li>
  *     <li>건너뛴 테이블의 파이프는 실행 전에 뺀다. 모델은 건너뛴 매핑의 파이프도 원본을 읽고 대상 연결을 열기 때문이다.</li>
  *     <li>대상 컨테이너는 하나다(모델의 {@link DatabaseConsumerSettings}가 컨테이너를 하나만 가짐). 데이터베이스 노드에서 여러 스키마의 테이블을
  *     복사하면 같은 대상 스키마로 가므로, 두 원본이 같은 대상 테이블로 가면 다음으로 가지 않는다.</li>
@@ -121,6 +133,8 @@ import java.util.function.Supplier;
  *   (앱 변경 #168, docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-11-28 복사한 표를 여는 창이 그 표의 DB/스키마에서 돈다(전에는 연결의 기본 DB,
  *   docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-15 매핑 단계의 테이블 속성 탭과 요약의 속성 줄, 기존 테이블 고르기 단추, 대상 별도 연결 여부({@link #isNewTargetConnection}:
+ *   동시에 읽는 테이블 수) (앱 변경 411, docs/chromite/swing-data-transfer.md "새 테이블 속성", "기존 테이블 고르기")
  */
 final class DatabaseCopyPages {
 
@@ -184,6 +198,31 @@ final class DatabaseCopyPages {
     private final ColumnMappingModel columnModel = new ColumnMappingModel();
     private final JTable columnMappings = new JTable(columnModel);
     private final JTextArea ddlArea = new JTextArea();
+    private final JScrollPane ddlPane = new JScrollPane(ddlArea);
+    private final TablePropertiesModel propertiesModel = new TablePropertiesModel();
+    private final JTable propertiesTable = new JTable(propertiesModel) {
+        @Override
+        public TableCellEditor getCellEditor(int row, int column) {
+            return column == 1 && row < propertiesModel.getRowCount()
+                ? ObjectPropertyEdits.createCellEditor(propertiesModel.getEdit(row), PropertiesPanel::formatValue)
+                : super.getCellEditor(row, column);
+        }
+
+        @Override
+        public boolean editCellAt(int row, int column, EventObject e) {
+            // Multi-line text (a comment) is edited in a dialog, as in the Properties window
+            if (column == 1 && row >= 0 && row < propertiesModel.getRowCount()) {
+                ObjectPropertyEdits.Edit edit = propertiesModel.getEdit(row);
+                if (ObjectPropertyEdits.editInDialog(this, edit, e, text -> changeTableProperty(edit, text))) {
+                    return false;
+                }
+            }
+            return super.editCellAt(row, column, e);
+        }
+    };
+    private final JLabel propertiesNote = new JLabel(TransferOptionsMessages.mapping_properties_none);
+    private final JPanel propertiesPanel = new JPanel(new BorderLayout(0, 6));
+    private final JButton chooseTableButton = new JButton(TransferOptionsMessages.mapping_choose_table);
     private final JTabbedPane details = new JTabbedPane();
     private final JComboBox<String> columnNameCombo = new JComboBox<>();
     private final JTextArea mappingStatus = new WrappingNote(" "); //$NON-NLS-1$
@@ -311,6 +350,13 @@ final class DatabaseCopyPages {
         skipBindCheck.setSelected(taskConsumer.isSkipBindValues());
         qmLoggingCheck.setSelected(taskConsumer.isEnableQmLogging());
         return true;
+    }
+
+    /**
+     * Whether the copy writes with its own connections (then the tables may be read at once, {@link DataTransferExtractPage}).
+     */
+    boolean isNewTargetConnection() {
+        return newConnectionCheck.isSelected();
     }
 
     /**
@@ -496,6 +542,11 @@ final class DatabaseCopyPages {
                     summary.append("    ").append(NLS.bind(TransferOptionsMessages.summary_transform, //$NON-NLS-1$
                         mapping.getTargetName(), attribute.getTargetName(), value)).append('\n');
                 }
+            }
+            String properties = mapping.hasNewTargetObject() ? describeTableProperties(mapping) : null;
+            if (properties != null) {
+                summary.append("    ").append(NLS.bind(TransferOptionsMessages.summary_table_properties, //$NON-NLS-1$
+                    mapping.getTargetName(), properties)).append('\n');
             }
         }
         summary.append('\n');
@@ -972,9 +1023,21 @@ final class DatabaseCopyPages {
             JPanel columnButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             columnButtons.add(columnValueButton);
             columnsPanel.add(columnButtons, BorderLayout.SOUTH);
+            propertiesTable.setFillsViewportHeight(true);
+            propertiesTable.getTableHeader().setReorderingAllowed(false);
+            propertiesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            propertiesTable.setRowHeight(tableMappings.getRowHeight());
+            propertiesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
+            propertiesNote.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+            propertiesPanel.add(new JScrollPane(propertiesTable), BorderLayout.CENTER);
+            propertiesPanel.add(propertiesNote, BorderLayout.SOUTH);
             details.addTab(DbCopyMessages.mapping_tab_columns, columnsPanel);
-            details.addTab(DbCopyMessages.mapping_tab_ddl, new JScrollPane(ddlArea));
-            details.addChangeListener(e -> updateDdl());
+            details.addTab(TransferOptionsMessages.mapping_tab_properties, propertiesPanel);
+            details.addTab(DbCopyMessages.mapping_tab_ddl, ddlPane);
+            details.addChangeListener(e -> {
+                updateProperties();
+                updateDdl();
+            });
 
             mappingStatus.putClientProperty(FlatClientProperties.STYLE, "foreground: $Component.error.focusedBorderColor"); //$NON-NLS-1$
             JPanel tablePanel = new JPanel(new BorderLayout(0, 6));
@@ -983,9 +1046,13 @@ final class DatabaseCopyPages {
             truncateCheck.addActionListener(e -> updateDdl());
             JButton rulesButton = new JButton(TransferOptionsMessages.rules_button);
             rulesButton.addActionListener(e -> editMappingRules());
+            chooseTableButton.addActionListener(e -> chooseExistingTable());
+            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+            buttons.add(chooseTableButton);
+            buttons.add(rulesButton);
             JPanel optionsRow = new JPanel(new BorderLayout(12, 0));
             optionsRow.add(truncateCheck, BorderLayout.CENTER);
-            optionsRow.add(rulesButton, BorderLayout.EAST);
+            optionsRow.add(buttons, BorderLayout.EAST);
             JPanel options = new JPanel(new BorderLayout(0, 4));
             options.add(optionsRow, BorderLayout.NORTH);
             options.add(mappingStatus, BorderLayout.SOUTH);
@@ -1210,7 +1277,182 @@ final class DatabaseCopyPages {
         }
         columnModel.fireTableDataChanged();
         updateColumnValueButton();
+        chooseTableButton.setEnabled(mapping != null && mapping.getMappingType() != DatabaseMappingType.skip);
+        updateProperties();
         updateDdl();
+    }
+
+    /**
+     * Chooses an existing destination table for the selected source from the tables of the destination container
+     * (SWT "[browse]"), as if its name was typed.
+     */
+    private void chooseExistingTable() {
+        stopEditing();
+        DatabaseMappingContainer mapping = selectedMapping;
+        DatabaseConsumerSettings target = consumerSettings;
+        DBSObjectContainer container = target == null ? null : target.getContainer();
+        if (mapping == null || container == null) {
+            return;
+        }
+        List<DBSObject> tables;
+        try {
+            tables = ProgressDialog.runTask(DbCopyMessages.progress_map, monitor -> {
+                List<DBSObject> result = new ArrayList<>();
+                for (DBSObject child : CommonUtils.safeCollection(container.getChildren(monitor))) {
+                    if (DataTransferObjects.acceptsRows(child)) {
+                        result.add(child);
+                    }
+                }
+                return result;
+            });
+        } catch (DBInterruptedException e) {
+            return;
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(wizard.getTitle(), DbCopyMessages.error_map, e);
+            return;
+        }
+        DBSDataContainer source = mapping.getSource();
+        DBSObject chosen = ObjectChooserDialog.choose(wizard,
+            NLS.bind(TransferOptionsMessages.mapping_choose_table_title, source == null ? mapping.getTargetName() : source.getName()),
+            tables, mapping.getTarget(), DBSObject::getName, table -> NodeIcons.getIcon(DBValueFormatting.getObjectImage(table)));
+        if (chosen == null || chosen == mapping.getTarget()) {
+            return;
+        }
+        String name = DBUtils.getQuotedIdentifier(chosen);
+        mappingErrors.clear();
+        changeMapping(monitor -> {
+            String error = DatabaseCopyMappings.setTableTarget(monitor, target, mapping, name, false, false);
+            if (error != null) {
+                mappingErrors.add(error);
+            }
+        });
+    }
+
+    /**
+     * The properties of the new table of the selected mapping, read when their tab is shown (as the DDL).
+     */
+    private void updateProperties() {
+        if (details.getSelectedComponent() != propertiesPanel) {
+            return;
+        }
+        if (propertiesTable.isEditing()) {
+            propertiesTable.getCellEditor().cancelCellEditing();
+        }
+        DatabaseMappingContainer mapping = selectedMapping;
+        DatabaseConsumerSettings target = consumerSettings;
+        DatabaseCopyMappings.TableProperties properties = null;
+        if (mapping != null && target != null && mapping.hasNewTargetObject()) {
+            try {
+                properties = ProgressDialog.runTask(DbCopyMessages.progress_ddl,
+                    monitor -> DatabaseCopyMappings.readTableProperties(monitor, target, mapping));
+            } catch (DBInterruptedException e) {
+                // No properties shown
+            } catch (DBException e) {
+                DBWorkbench.getPlatformUI().showError(wizard.getTitle(), DbCopyMessages.error_map, e);
+            }
+        }
+        propertiesModel.setProperties(mapping, properties);
+        propertiesNote.setVisible(mapping == null || !mapping.hasNewTargetObject());
+    }
+
+    /**
+     * A property value was edited: the mapping keeps it, and the properties are read again (the DDL tab shows it).
+     */
+    private void changeTableProperty(@NotNull ObjectPropertyEdits.Edit edit, @Nullable Object input) {
+        DatabaseMappingContainer mapping = propertiesModel.mapping;
+        DatabaseCopyMappings.TableProperties properties = propertiesModel.properties;
+        if (mapping == null || properties == null) {
+            return;
+        }
+        Object value;
+        try {
+            value = ObjectPropertyEdits.parse(edit, input);
+        } catch (IllegalArgumentException e) {
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(wizard,
+                NLS.bind(CoreMessages.properties_invalid_value, input, edit.name()), wizard.getTitle(), JOptionPane.WARNING_MESSAGE));
+            return;
+        }
+        if (!ObjectPropertyEdits.isChanged(edit, value)) {
+            return;
+        }
+        DatabaseCopyMappings.setTableProperty(mapping, properties, edit.id(), value);
+        // After the cell editor has closed: reading the properties again replaces the rows
+        SwingUtilities.invokeLater(this::updateProperties);
+    }
+
+    /**
+     * The changed properties of a new table for the summary ("name = value"), or null when it has none.
+     */
+    @Nullable
+    private static String describeTableProperties(@NotNull DatabaseMappingContainer mapping) {
+        List<String> values = new ArrayList<>();
+        if (!CommonUtils.isEmpty(mapping.getChangedPropertiesMap())) {
+            for (Map.Entry<DBPPropertyDescriptor, Object> entry : mapping.getChangedPropertiesMap().entrySet()) {
+                values.add(entry.getKey().getDisplayName() + " = " + PropertiesPanel.formatValue(entry.getValue())); //$NON-NLS-1$
+            }
+        } else if (!CommonUtils.isEmpty(mapping.getRawChangedPropertiesMap())) {
+            // A saved task's properties, by id until the tab reads them
+            for (Map.Entry<String, Object> entry : mapping.getRawChangedPropertiesMap().entrySet()) {
+                values.add(entry.getKey() + " = " + entry.getValue()); //$NON-NLS-1$
+            }
+        }
+        return values.isEmpty() ? null : String.join(", ", values); //$NON-NLS-1$
+    }
+
+    /**
+     * Property and value of the new table of the shown mapping.
+     */
+    private final class TablePropertiesModel extends AbstractTableModel {
+        private final String[] columns = {TransferOptionsMessages.mapping_properties_column_name,
+            TransferOptionsMessages.mapping_properties_column_value};
+        @Nullable
+        private DatabaseMappingContainer mapping;
+        @Nullable
+        private DatabaseCopyMappings.TableProperties properties;
+
+        void setProperties(@Nullable DatabaseMappingContainer mapping, @Nullable DatabaseCopyMappings.TableProperties properties) {
+            this.mapping = mapping;
+            this.properties = properties;
+            fireTableDataChanged();
+        }
+
+        @NotNull
+        ObjectPropertyEdits.Edit getEdit(int row) {
+            return Objects.requireNonNull(properties).edits().get(row);
+        }
+
+        @Override
+        public int getRowCount() {
+            return properties == null ? 0 : properties.edits().size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columns.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return columns[column];
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex == 1;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            ObjectPropertyEdits.Edit edit = getEdit(rowIndex);
+            return columnIndex == 0 ? edit.name() : PropertiesPanel.formatValue(edit.value());
+        }
+
+        @Override
+        public void setValueAt(Object value, int rowIndex, int columnIndex) {
+            if (columnIndex == 1 && rowIndex < getRowCount()) {
+                changeTableProperty(getEdit(rowIndex), value);
+            }
+        }
     }
 
     private void stopColumnEditing() {
@@ -1223,7 +1465,7 @@ final class DatabaseCopyPages {
      * The destination DDL of the selected table, generated when its tab is shown.
      */
     private void updateDdl() {
-        if (details.getSelectedIndex() != 1) {
+        if (details.getSelectedComponent() != ddlPane) {
             return;
         }
         DatabaseMappingContainer mapping = selectedMapping;

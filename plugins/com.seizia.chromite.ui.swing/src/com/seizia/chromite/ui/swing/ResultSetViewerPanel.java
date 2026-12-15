@@ -213,6 +213,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-grid-navigation.md "메타데이터 패널")
  * - 2026-12-15 화살표 단추(뒤로·앞으로)의 화면 낭독기용 이름은 Navigate 메뉴의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md
  *   "아이콘 단추의 접근성 이름")
+ * - 2026-12-15 Export Data…가 표의 가져온 행과 선택도 마법사에 넘김(앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-15 가져온 행 내보내기에 칸의 값 객체를 줌(표의 {@code Host.getCellValue}, 앱 변경 411 검토)
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -423,14 +425,20 @@ final class ResultSetViewerPanel extends JPanel {
                     && getCellValue(row, column) instanceof ResultSetCellContent content && content.isPartial() ? content : null;
             }
 
+            @Nullable
             @Override
-            public void exportData(@NotNull Component parent, @NotNull DBSDataContainer query) {
+            public Object getCellValue(int row, int column) {
+                return column < ResultSetViewerPanel.this.fetched.data().bindings().length ? ResultSetViewerPanel.this.getCellValue(row, column) : null;
+            }
+
+            @Override
+            public void exportData(@NotNull Component parent, @NotNull DBSDataContainer query, @Nullable ResultSetFetchedRows fetched) {
                 // The rows as the server read them (SWT ResultSetHandlerMain passes the model's data filter); a sort done in
                 // the grid only can't be passed on
                 String orderNote = clientOrdered && dataFilter.hasOrdering()
                     ? EditorMessages.editor_viewer_order_note
                     : null;
-                DataExportWizard.openForQuery(parent, query, serverFilter, orderNote);
+                DataExportWizard.openForQuery(parent, query, serverFilter, orderNote, fetched);
             }
 
             @Nullable

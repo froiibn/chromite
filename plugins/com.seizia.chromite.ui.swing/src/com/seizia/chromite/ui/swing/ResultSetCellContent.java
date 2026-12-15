@@ -71,6 +71,8 @@ import java.nio.file.Path;
  *   docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-11-22 복사·CSV 내보내기용 전문({@link #readFullText}): 사용자 결정 "권장대로", 이미 읽은 LOB는 앞 10,000자와 "..." 대신 전문을 복사
  *   (앱 변경 #160 후속, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
+ * - 2026-12-15 메모리에 다 있는 바이트({@link #getCompleteBytes}): 가져온 행 내보내기가 이진 칸을 표시 글자 대신 그 바이트로 씀
+ *   (앱 변경 411 검토, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  */
 final class ResultSetCellContent {
 
@@ -208,6 +210,20 @@ final class ResultSetCellContent {
      */
     boolean isLive() {
         return liveContent != null;
+    }
+
+    /**
+     * The whole binary content when the driver gave it as bytes and they are in memory (PostgreSQL bytea, SQL Server
+     * varbinary), or null: a text, a LOB that only the database can give, or bytes cut at {@link #MAX_LOAD_SIZE}.
+     * Reading them does not query the database.
+     */
+    @Nullable
+    byte[] getCompleteBytes() {
+        Loaded result = loaded;
+        if (liveContent != null || result == null || result.bytes() == null || result.truncated()) {
+            return null;
+        }
+        return result.bytes();
     }
 
     @NotNull

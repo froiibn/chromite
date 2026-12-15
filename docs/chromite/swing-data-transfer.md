@@ -528,8 +528,7 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
     가를 수 없어(저장된 쿼리 작업도 쿼리 원본) 어느 세션인지 말하지 않는 한 문장으로 했다. 체크 상자 문구("열린 쿼리 창의 세션을 쓰지 않음")는 켰을 때의 설명이라
     그대로 둔다. 확인: 고치기 전·뒤 PostgreSQL 결과 표와 탐색기 테이블의 요약(한국어·영어). 고치기 전 실행 중 앱에서 결과 쿼리의 문맥은
     `SQLEditor <…>`(주 문맥 아님), 테이블은 `Main <…>`(주 문맥)이었다.
-  - 두지 않은 것: SWT의 동시 추출 수(여러 Job). 진행 페이지가 파이프를 차례로 가져간다고 보고 다음 파이프를 가져가면 앞 파이프를 성공으로 표시하기 때문이다
-    (`DataTransferWizard.createSettings`의 `acquireDataPipe`). 결과 표의 "가져온 행만/선택한 행만"은 아래 "남긴 것".
+  - 동시에 읽는 테이블 수와 결과 표의 가져온 행·선택한 행·열 내보내기는 2026-12-15에 더했다(아래 "데이터 전송 남은 이식").
 - **내보내기 출력(`DataExportWizard` 출력 단계, SWT `StreamConsumerPageOutput`):** 시각 형식(`${timestamp}`에 쓰임, `SimpleDateFormat`으로 검사해 잘못된
   형식이면 다음으로 가지 않음), 출력을 여러 파일로 나누기와 최대 파일 크기(바이트). 모델은 텍스트 형식만 나누므로(`StreamTransferConsumer.fetchRow`)
   이진 형식(XLSX)에서는 꺼진다. 나눈 파일 이름은 모델이 정한다(`_1`, `_2`…). 이미 있던 문자 집합·BOM·ZIP·폴더·파일 이름 패턴은 그대로다.
@@ -882,14 +881,130 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   - CSV 같은 일반 텍스트 복사(`htmlFormat=false`): 형식은 전처럼 일반 텍스트뿐.
   - 확인하지 못함: 실제 다른 프로그램(Excel, Outlook)에 붙여 넣기, Windows의 `CF_HTML` 변환 결과. 시스템 클립보드를 쓰지 않는 규칙 때문이다.
 
+## 데이터 전송 남은 이식 (2026-12-15, 앱 변경 411)
+
+SWT 대조 C-36·C-37·C-40의 남은 것(감사 P10). 브랜치 `chromite/port-data-transfer-leftovers`. 바꾼 번들은 `com.seizia.chromite.ui.swing`뿐이고
+모델은 읽기만 한다.
+
+### 새 테이블 속성
+
+- **화면:** 테이블 복사 매핑 단계 아래 탭이 "열 / 테이블 속성 / 대상 DDL"이 되었다(SWT `ConfigureMetadataStructureDialog`의 "Table properties" 탭).
+  새로 만들거나 다시 만드는 매핑만 속성이 보이고, 다른 매핑은 안내 한 줄("속성은 새로 만들거나 다시 만드는 테이블에 씁니다").
+- **읽기(`DatabaseCopyMappings.readTableProperties`):** 탭을 보일 때 SWT처럼 모델이 DDL과 같은 길(`DatabaseTransferUtils.generateStructTableDDL`)로
+  새 테이블 객체를 만들고, `PropertySourceEditable(null, 표, 표)`의 속성 가운데 새 객체에 정할 수 있는 것(`isEditPossible`)만 보인다. 이름은 빼고(매핑의
+  대상 이름), 편집기와 값 글자는 속성 창과 같다(`ObjectPropertyEdits`, `PropertiesPanel.formatValue`). DB에는 아무것도 실행하지 않는다.
+- **바꾸기(`DatabaseCopyMappings.setTableProperty`):** 바꾼 값은 매핑의 바뀐 속성(`DatabaseMappingContainer.setChangedPropertiesMap`)에 넣는다. 대상 DDL 탭,
+  실행(`DatabaseTransferConsumer`가 같은 맵으로 표를 만듦), 작업 저장(`changedProperties`, 값은 글자로 저장)이 그 값을 쓴다. 저장된 작업에서 연 매핑은 id로만 된
+  속성(`getRawChangedPropertiesMap`)을 먼저 이어받는다. 값을 비우면 그 속성을 맵에서 뺀다(모델이 값을 `toString`으로 저장해 null을 둘 수 없음).
+- **요약:** 바뀐 속성이 있는 새 테이블마다 "… 의 속성: 이름 = 값" 줄. 저장된 작업에서 연 뒤 고치지 않은 속성은 작업에 저장된 속성 id로 보인다
+  (모델이 작업에 id만 저장).
+- **DDL 확인:** 새 테이블의 DDL은 전과 같이 Finish 때 대상 DDL 탭과 같은 문장으로 실행된다. 속성을 바꾸면 그 문장(`CREATE TABLE … TABLESPACE …` 등)이
+  대상 DDL 탭에 보인다.
+- **한계 (설명):** 테이블 속성에 적은 설명(PostgreSQL "Comment", MariaDB "Description" 등 `description` 속성)은 원본 테이블에 주석이 있으면 원본 주석으로
+  덮인다. 모델(`DatabaseTransferUtils`)이 바뀐 속성을 넣은 바로 뒤에 `transferComment`로 원본 주석을 같은 속성에 넣기 때문이다. 원본에 주석이 없으면 적은
+  설명이 그대로 쓰인다. 모델을 바꿔야 해서 고치지 않았다.
+
+### 기존 테이블 고르기
+
+- **화면:** 매핑 단계의 "테이블 고르기"(영어 "Choose Table…", 매핑 규칙 옆). SWT 매핑 페이지의 "[browse]"(대상 컨테이너를 뿌리로 한 객체 고르기)처럼
+  대상 컨테이너에서 행을 받는 객체(`DataTransferObjects.acceptsRows`, 대상 이름 칸의 목록과 같은 기준)를 아이콘과 함께 거르는 목록
+  (`ObjectChooserDialog`, 스키마 고르기와 같은 대화상자)으로 보인다. 고르면 그 이름을 대상 이름 칸에 적은 것과 같이 `DatabaseCopyMappings.setTableTarget`으로
+  매핑한다(기존 테이블, 열 다시 매핑). 건너뛴 매핑에서는 꺼진다.
+
+### 외래 키 옮기기 (만들지 않음)
+
+- 모델에는 외래 키를 만드는 길이 없다. `DatabaseConsumerSettings`의 `hasExtraTargetStructure`, `hasPostTransferActions`가 늘 거짓이고
+  `generatePostTransferDDL`은 빈 배열, `executePostTransferActions`는 거짓이며, 이 메서드들을 재정의하는 클래스가 저장소에 없다. SWT CE의
+  `ConfigureMetadataStructureDialog`도 같은 빈 연결 고리를 불렀다. 외래 키를 옮기려면 모델을 바꿔야 해서 이 변경에서는 만들지 않았다(아래 "남긴 것").
+
+### 가져온 행 내보내기
+
+- **화면:** 결과 표의 Export Data…로 연 마법사의 원본 읽기 설정 맨 위에 "가져온 행 내보내기(쿼리를 다시 실행하지 않음)"(표의 행 수), "선택한 행만",
+  "선택한 열만"(SWT `DatabaseProducerPageExtractSettings`의 "Use fetched rows"와 그 아래 두 칸). 선택한 행·열은 표에 선택이 있을 때만 켜진다.
+  가져온 행을 고르면 DB를 읽는 칸(별도 연결, 행 수 세기, 가져오기 크기, 구간, 동시에 읽는 수)은 꺼지고 요약은 "쿼리를 다시 실행" 대신 행 수와 선택 줄을 적는다.
+- **흐름:** 표는 Export Data…를 누른 순간의 행(편집 중인 값 포함), LOB 칸의 전문 출처, 선택한 행·열을 `ResultSetFetchedRows`로 넘긴다
+  (`ResultSetGrid.Host.exportData`). 가져온 행을 고르면 producer의 원본이 이 객체가 되고, 마법사는 모델의 `FetchedRowsPolicy`를 넣는다. 모델
+  (`DatabaseTransferProducer`)은 그때 새 연결을 열지 않고 읽기 플래그(`FLAG_USE_FETCHED_ROWS`와 선택 플래그)만 붙인다. `ResultSetFetchedRows`가 그 플래그를 읽어
+  DB에 문장을 보내지 않고 표의 행을 로컬 결과 집합으로 넘긴다(SWT `ResultSetDataContainer`와 같은 자리). 필터는 넘기지 않는다(표가 이미 필터한 행).
+- **값:** NULL은 NULL, 일부만 보이는 LOB 칸은 DB 없이 얻을 수 있는 전문(CSV 내보내기와 같음), 메모리에 다 있는 이진 값(bytea, varbinary)은 그 바이트,
+  그 밖에는 칸의 값 객체(`ResultSetGrid.Host.getCellValue`: 드라이버가 읽은 값, 표에서 고친 값)다. 값 객체가 없는 칸은 표가 따로 남기는 숫자·불리언·날짜,
+  그것도 없으면 표의 표시 글자다. 열 형식은 결과 집합의 열 바인딩이라 값 처리기가 원래 형식으로 정해진다. 처음에는 숫자·불리언·날짜 밖의 값을 표시 글자로
+  넘겨 이진 칸이 깨진 글자가 되었다(SQL INSERT에 따옴표 없는 글자, 빈 bytea는 빈 칸으로 문장이 깨짐). 검토에서 비교해 고쳤다(아래 "값 확인").
+- **세션과 트랜잭션:** 모델은 가져온 행을 읽을 때도 그 쿼리 창의 실행 문맥으로 세션을 연다(새 연결을 열지 않음). 수동 커밋 세션에 잃을 것이 있으면 모델이
+  전과 같이 읽기 앞에 저장점을 잡고 끝나면 놓는다(커밋·롤백하지 않음, [transactions.md](transactions.md) "데이터 전송 원본의 트랜잭션"). 읽기가 실패하거나
+  취소되면 그 저장점까지만 되돌린다(저장점 뒤에는 이 내보내기가 보낸 문장이 없으므로 사용자 변경은 그대로). 데이터는 그 세션에서 읽지 않는다. 자동 커밋
+  세션과 잃을 것이 없는 수동 커밋 세션에는 아무것도 하지 않는다.
+- **트랜잭션 확인 (검토, PostgreSQL과 SQL Server, 이 브랜치 빌드):** 수동 커밋 연결의 쿼리 창에서 작업 행을 `UPDATE`(커밋 안 함)한 뒤 `SELECT`하고
+  가져온 행(선택한 2행)을 CSV로 내보냈다.
+  - 끝난 뒤: 창의 트랜잭션은 그대로 열려 있고(QM `isTransactionActive` 참, 서버 PostgreSQL `idle in transaction`, SQL Server `open_transaction_count` 1),
+    그 세션에서는 바뀐 값, 두 번째 연결(자동 커밋, SQL Server는 작업 DB에 `READ_COMMITTED_SNAPSHOT`)에서는 원래 값이 보였다. 창에서 `ROLLBACK`하자
+    두 연결 모두 원래 값이었다.
+  - 실패·취소: 만들 수 없는 출력 폴더와 만들 수 없는 대체 폴더(대상 준비에서 실패, 원본은 손대지 않음), 그리고 큰 결과(1000행 × 50,000자)를 XLSX로
+    내보내다 진행 중 Cancel(PostgreSQL 156행, SQL Server 141행에서 취소, 행은 "취소됨")에서도 같았다. 취소 때 서버에는 저장점까지 되돌리는 문장만 남았다
+    (PostgreSQL 마지막 문장 `RELEASE SAVEPOINT JDBC_SAVEPOINT_3`, SQL Server `IF @@TRANCOUNT > 0 ROLLBACK TRAN [S10002]`).
+  - 잃을 것이 없는 수동 커밋 창과 자동 커밋 창: 내보내기 앞뒤의 자동 커밋 여부와 QM 트랜잭션 상태가 같았다(자동 커밋 창은 켜진 채, 열린 트랜잭션 없음).
+  - 행을 다시 읽지 않음: 내보내는 동안 QM 수신기(`QMUtils.registerMetaListener`)가 받은 사건은 그 창 문맥의 `UTIL` 세션 열기·닫기 한 쌍뿐이고 실행된 문장
+    (`QMMStatementExecuteInfo`)은 없었다. 서버 쪽에서는 그 세션의 마지막 문장(PostgreSQL `pg_stat_activity.query`, SQL Server
+    `sys.dm_exec_connections.most_recent_sql_handle`)이 저장점 문장이었다(PostgreSQL `RELEASE SAVEPOINT JDBC_SAVEPOINT_0`, SQL Server `… SAVE TRAN`).
+- **값 확인 (검토):** 정수, 소수 자리 있는 숫자, 불리언(bit), 날짜, 시각, 시간대 있는 시각, 12,003자 글자(표의 LOB 한도 10,000자 넘음), 줄바꿈과 따옴표가 든
+  짧은 글자, 이진(bytea·varbinary, 빈 값 포함), JSON(jsonb·nvarchar), NULL만 있는 행, 표에서 고치고 저장하지 않은 칸 하나를 둔 작업 테이블을 PostgreSQL과
+  SQL Server에서 쿼리를 다시 실행해 내보낸 것과 가져온 행으로 내보낸 것을 비교했다.
+  - CSV: 고친 칸(가져온 행은 고친 값, 의도) 말고는 같다. 다만 PostgreSQL의 NULL jsonb는 다시 실행하면 `""`, 가져온 행은 빈 칸이다(아래 "값" 한계).
+  - XLSX(가져온 행): 숫자·불리언은 숫자·불리언 칸, 날짜·시각은 날짜 칸으로 다시 실행한 파일과 같다(고친 칸 말고 같음).
+  - SQL INSERT: 숫자, 글자, 이진(`decode('00FF10AB','hex')`, `0x00FF10AB`), JSON, NULL은 같다. 날짜·시각은 다르다(아래 "값" 한계).
+- **한계 (값):**
+  - SQL 형식의 "원래 날짜 형식"(기본)은 다시 실행할 때 세션을 원래 날짜 형식으로 바꿔 서버 글자를 그대로 쓴다(`2026-12-15 10:20:30.123456+09`). 가져온 행은
+    표가 읽은 값 객체를 값 처리기의 형식으로 쓴다. 그래서 PostgreSQL `timestamp`·`timestamptz`와 SQL Server `datetime2`는 밀리초까지만, PostgreSQL
+    `timestamptz`는 시간대 없이 앱의 시간대로 적힌다(`'2026-12-15 10:20:30.123'`, 대상 세션의 시간대가 다르면 다른 순간이 된다). SQL Server
+    `datetimeoffset`은 같은 순간을 다른 모양(`N'2026-12-15T10:20:30.123456+09:00'`)으로 적는다. 날짜 칸도 `N'…'` 대신 `'…'`이다. 표는 서버 글자를
+    남기지 않으므로 DB 없이 같게 만들 수 없다.
+  - PostgreSQL의 NULL jsonb: 다시 실행한 CSV는 `""`(모델이 NULL 내용 값을 빈 글자로 씀), 가져온 행은 빈 칸.
+  - 값 객체가 없는 칸(DB에서만 다 읽을 수 있는 LOB, 지오메트리, 표에서 고친 LOB)은 표시 글자다.
+- **작업 저장:** 표의 행은 다시 얻을 수 없어 가져온 행을 고르면 작업 저장이 꺼지고 도구 설명이 그 이유다("결과 표의 가져온 행은 작업으로 저장할 수 없습니다.").
+- **내보낼 열 고르기:** 쿼리에 고른 열은 가져온 행에도 쓴다(모델이 원본 객체로 열 매핑을 찾으므로 그 객체로 다시 넣음).
+
+### 동시에 읽는 테이블 수
+
+- **화면:** 원본 읽기 설정의 "동시에 읽는 테이블 수"(1~16, 영어 "Tables read at once", 안내 "테이블마다 따로 연결"). 모델의
+  `DataTransferSettings.setMaxJobCount`다. 원본이 둘 이상이고 "별도 연결로 읽기"가 켜져 있을 때만 켜진다. 테이블 복사는 대상의 "별도 연결로 넣기"도 켜져 있어야
+  실행 때 그 수를 쓴다(아니면 1). 별도 연결이 아니면 여러 Job이 연결의 한 실행 문맥을 동시에 쓰게 되기 때문이다. 요약에 2 이상일 때 한 줄.
+- **여는 연결:** 모델(`DTTaskHandlerTransfer`)은 그 수만큼 `DataTransferJob`을 띄우고 Job마다 파이프(테이블 하나)를 가져간다. 원본은 테이블마다 격리 문맥
+  (`openIsolatedContext`, "Data transfer producer")을 열고 그 테이블을 다 읽으면 닫는다. 테이블 복사의 대상도 테이블마다 격리 문맥("Data transfer consumer")을
+  `fetchStart`에서 열고 끝나면 닫는다. 그래서 동시에 원본 연결이 최대 N개, 복사면 대상 연결도 최대 N개다. 새 테이블 DDL은 전과 같이 Job들이 시작하기 전에 차례로 만든다.
+  사용자의 세션이나 열린 트랜잭션은 쓰지 않는다(별도 연결일 때만 켜지므로).
+- **진행 페이지(`DataTransferWizard.ReportingSettings`):** 전에는 파이프를 가져갈 때마다 처리 중인 모든 행을 성공으로 표시했다(차례로 가져간다고 봄). 이제 스레드마다
+  처리 중인 파이프를 기억해 그 스레드가 다음 파이프를 가져가거나 더 없을 때 그 행만 끝낸다. 실패한 Job의 행은 전처럼 끝에서 오류로 표시한다. 실패한 행의 메시지는
+  그 행을 맡은 `DataTransferJob`의 결과(오류를 담은 상태)에서 얻는다(`collectPipeErrors`). 모델이 첫 오류 하나만 넘겨, 처음에는 두 테이블이 실패하면 둘 다 첫
+  테이블의 오류를 보였다. 행 수는 대상에 넣은 수를 먼저 쓴다(전에는 읽은 수와 넣은 수 가운데 큰 것이라 Skip으로 건너뛴 행이 있어도 읽은 수를 보였다).
+- **실패 확인 (검토, PostgreSQL → SQL Server, 이 브랜치 빌드):** 200,000행 테이블 넷을 셋씩 복사했다. 둘(p2, p3)은 `val`이 NOT NULL인 기존 대상 테이블이고 원본
+  100,000번째 행의 `val`이 NULL이다.
+  - 질문: 행을 넣다 난 오류마다 모델의 "Execution Error"(Stop / Retry / Skip / Skip All)가 뜬다. 두 Job이 거의 같이 실패하면 **두 질문이 겹쳐 뜬다**(모달 둘, 각각
+    자기 테이블 이름). 다른 Job은 질문과 상관없이 계속한다(p1이 끝나고 그 Job이 p4를 가져감).
+  - Stop(둘 다): p1·p4 성공 200,000, p2·p3 **오류**(각자 자기 테이블의 오류 글자), 대상 행 수 200,000 / 90,000 / 90,000 / 200,000(10,000행마다 커밋), 진행
+    글자 "The transfer failed. 2 of 4 completed."
+  - Skip(둘 다): 모두 성공, 행 수 200,000 / 199,999 / 199,999 / 200,000, 대상도 같다(실패한 행 하나만 건너뜀).
+  - Cancel(질문이 뜨기 전): 처리 중이던 셋과 기다리던 p4가 모두 **취소됨**. Cancel 뒤에도 처리 중이던 묶음이 실패하면 모델이 같은 질문을 띄우고, 답할 때까지
+    "취소하는 중"에 머문다. 질문이 떠 있을 때 Cancel하고 둘 다 Stop하면 넷 다 취소됨(넣은 행 110,000 / 90,000 / 90,000 / 0). 성공으로 끝난 행은 없었다.
+  - 연결: 실행 중에는 PostgreSQL에 "Data transfer producer" 최대 3, SQL Server에 "Data transfer consumer" 최대 3. 매번 끝난 뒤 두 서버 모두 0이었다.
+- **한계 (동시에 읽을 때):** 처리 중인 행의 메시지 칸은 바뀌지 않는다(모델이 Job마다 자기 모니터를 씀). 진행 글자는 모델의 영어 글자 "Performing data transfer in
+  parallel"이다(`DTTaskHandlerTransfer`). 오류 질문은 테이블마다 따로 뜨고, Cancel은 떠 있는 질문을 닫지 않는다. 모델을 바꿔야 해서 고치지 않았다.
+- **작업:** 모델이 `maxJobCount`로 저장한다. 저장된 작업을 열면 칸에 넣는다(`DataTransferExtractPage.setJobCount`).
+
+### 대체 출력 폴더
+
+- **화면:** 옵션 > 데이터 전송의 "출력 파일" 절 "대체 출력 폴더"(찾아보기, 안내 글자는 기본값인 임시 폴더). SWT `PrefPageDataTransfer`의 같은 칸이다.
+  모델(`StreamTransferConsumer.makeOutputFile`)은 출력 폴더에 파일을 만들지 못하면(폴더는 있지만 쓸 수 없음) 이 폴더에 쓴다. 비우면 기본값으로 돌아간다.
+- 모델이 데이터 전송 번들 저장소(`DTActivator`)에서만 읽으므로 전역 페이지에만 둔다. 연결별 설정의 같은 페이지에는 없다(두면 효과가 없다).
+
 ## upstream 대비 변경점
 
-- SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템, 동시 추출 수는 이 화면에 없다. 실행 명령 이벤트 처리기는
+- SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
+  2026-12-15에 원본 읽기 설정에 더했다(위 "데이터 전송 남은 이식"). 실행 명령 이벤트 처리기는
   2026-12-15에 출력 단계에 더했다(위 "끝나면 명령 실행"). SWT의 "구성" 링크와 대화상자 대신 출력 단계의 칸이고,
   명령을 기억하지 않는다(SWT 마법사는 노드 설정 전체를 대화상자 설정에 저장해 다음 내보내기에 다시 썼다).
   형식 프로필, 열 고르기, 분할 파일, 원본 읽기 설정은 2026-11-08에 더했다(위 "고급 옵션").
-- 테이블 복사의 대상은 트리 대화상자 대신 연결·데이터베이스·스키마 콤보로 고른다. 새 테이블 속성 편집, 기존 테이블 고르기 대화상자([browse]),
-  매핑 저장·불러오기(작업 저장으로 대신)는 없다. 매핑 규칙, 열 값(변환기), 중복 키 처리는 2026-11-08에 더했다.
+- 테이블 복사의 대상은 트리 대화상자 대신 연결·데이터베이스·스키마 콤보로 고른다. 매핑 저장·불러오기(작업 저장으로 대신)는 없다. 매핑 규칙, 열 값(변환기),
+  중복 키 처리는 2026-11-08에, 새 테이블 속성 탭과 기존 테이블 고르기(트리 대신 거르는 목록)는 2026-12-15에 더했다.
 - 비우기·다시 만들기를 대상 DDL 탭과 요약에 보이고 Finish에서 한 번 묻는다(SWT는 비우기를 체크할 때 묻고 다시 만들기는 고를 때만).
 - 비우기 전에 대상 테이블의 열을 읽어 두는 모델 수정(`DatabaseTransferConsumer`, 위 "비우기 뒤 멈춤").
 - `fetchStart`가 실패해도 수신기를 닫고(`DBDDataReceiver.startFetchWorkflow`), 넣기 트랜잭션의 롤백을 알리며, 별도 연결을 끈 넣기 전에 그 세션의 열린 트랜잭션을 묻는
@@ -1056,9 +1171,8 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 ## 남긴 것
 
 - 결과 표의 쿼리를 다른 DB 테이블로 복사(모델은 지원, 이 마법사에서는 확인하지 않아 "Database"를 두지 않음).
-- 테이블 복사의 새 테이블 속성 편집, 기존 테이블 고르기 대화상자, 외래 키 옮기기. 매핑은 작업으로 저장한다(2026-11-08:
+- 테이블 복사의 외래 키 옮기기: 모델에 빈 연결 고리만 있다(위 "외래 키 옮기기"). 매핑은 작업으로 저장한다(2026-11-08:
   [swing-database-tasks.md](swing-database-tasks.md) "데이터 전송 작업").
-- 원본 읽기의 동시 추출 수(위 "고급 옵션").
 - 이름 붙인 데이터 형식 프로필을 만드는 화면(내보내기는 있는 프로필을 고르기만 함).
 - SQL Server로 하나씩 삽입할 때 한 번 본 "The value is not set for the parameter number 2"(위 "고급 옵션 확인"). 2026-11-08에 같은 설정으로 두 번 더 실행했으나
   다시 만들지 못해 원인을 찾지 못했다(위 "취소·실패 때 넣기 트랜잭션"의 확인).
@@ -1086,7 +1200,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - `MAX_STRING_SIZE = EXTENDED` 경로는 시험 DB에서 확인하지 못했다.
 - 여러 스키마를 복사할 때 원본 스키마마다 같은 이름의 대상 스키마로 나눠 보내기(모델의 대상 컨테이너가 하나라 다루지 않음).
 - 데이터베이스가 여럿인 연결 노드에서 데이터베이스를 고르게 하기(지금은 꺼짐), 펼치지 않은 연결 노드에서 켜기(메타데이터를 EDT에서 읽지 않기 위해 꺼짐).
-- 결과 표의 "가져온 행만/선택한 행만" 내보내기를 마법사에서 고르기(지금은 CSV·XLSX 항목).
 
 ## 변경 이력
 
@@ -1156,3 +1269,9 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-15 앱 변경 #371(`chromite/port-export-command`, SWT 대조 C-38): 내보내기 출력 단계의 끝나면 명령 실행(명령, 작업 폴더), 저장된 작업의 명령을
   칸에 넣음, 출력 단계 스크롤. 예약 동의 지문과 확인 문구에 작업 폴더. 위 "끝나면 명령 실행".
 - 2026-12-15 앱 변경 406(`chromite/port-platform-leftovers`, SWT 이식 P18): HTML 형식을 클립보드로 내보내면 HTML과 일반 텍스트 두 형식(일반 텍스트는 전과 같음). 위 "클립보드로 내보낸 HTML".
+- 2026-12-15 앱 변경 411(`chromite/port-data-transfer-leftovers`, SWT 대조 C-36·C-37·C-40, 감사 P10): 테이블 복사의 새 테이블 속성 탭과 기존 테이블 고르기,
+  결과 표의 가져온 행·선택한 행·열 내보내기, 동시에 읽는 테이블 수와 진행 페이지의 스레드별 행 끝내기, 옵션의 대체 출력 폴더. 외래 키 옮기기는 모델에
+  길이 없어 만들지 않음. 위 "데이터 전송 남은 이식".
+- 2026-12-15 앱 변경 411 검토: 가져온 행 내보내기가 칸의 값 객체와 이진 칸의 바이트를 씀(bytea·varbinary가 표시 글자로 나가 SQL INSERT가 깨졌음), 동시에 읽다
+  실패한 행마다 자기 오류를 보이고 행 수는 넣은 수를 먼저 씀. 트랜잭션·값·실패 경로 확인과 한계(설명 덮어씀, 날짜의 SQL 형식, 동시에 읽을 때 메시지)를 위
+  "가져온 행 내보내기", "동시에 읽는 테이블 수", "새 테이블 속성"에 적음.

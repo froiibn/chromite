@@ -31,6 +31,9 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-transfer.md "고급 옵션")
  * - 2026-12-07 {@code summary_extract_main_session}을 {@code summary_extract_no_new_connection}으로: 결과 표·{@code @export}는
  *   연결의 기본 세션이 아니라 쿼리 창의 세션에서 읽는다 (앱 변경 296)
+ * - 2026-12-15 동시에 읽는 테이블 수({@code extract_jobs*}), 가져온 행·선택한 행·열 내보내기({@code extract_fetched_*},
+ *   {@code extract_selected_*}), 새 테이블 속성 탭({@code mapping_tab_properties}), 기존 테이블 고르기({@code mapping_choose_table*})와
+ *   그 요약 줄 (앱 변경 411)
  */
 public class TransferOptionsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.TransferOptionsMessages"; //$NON-NLS-1$
@@ -44,6 +47,19 @@ public class TransferOptionsMessages extends NLS {
     public static String extract_segments;
     public static String extract_segment_size;
     public static String extract_note;
+    public static String extract_jobs;
+    public static String extract_jobs_note;
+    public static String extract_fetched_rows;
+    public static String extract_fetched_rows_note;
+    public static String extract_selected_rows;
+    public static String extract_selected_columns;
+    public static String extract_fetched_no_task;
+    public static String mapping_tab_properties;
+    public static String mapping_properties_none;
+    public static String mapping_properties_column_name;
+    public static String mapping_properties_column_value;
+    public static String mapping_choose_table;
+    public static String mapping_choose_table_title;
     public static String output_timestamp;
     public static String output_timestamp_note;
     public static String output_split;
@@ -98,6 +114,11 @@ public class TransferOptionsMessages extends NLS {
     public static String summary_extract_no_count;
     public static String summary_extract_fetch_size;
     public static String summary_extract_segments;
+    public static String summary_extract_jobs;
+    public static String summary_extract_fetched;
+    public static String summary_extract_selected_rows;
+    public static String summary_extract_selected_columns;
+    public static String summary_table_properties;
     public static String summary_timestamp;
     public static String summary_split;
     public static String summary_profile;

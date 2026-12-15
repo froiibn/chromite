@@ -29,6 +29,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.struct.RelationalObjectType;
+import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.MonitorRunnableContext;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -41,6 +42,8 @@ import com.seizia.chromite.model.struct.DBSNamespace;
 import com.seizia.chromite.model.struct.DBSNamespaceContainer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
+import com.seizia.chromite.runtime.properties.PropertySourceEditable;
 import com.seizia.chromite.tools.transfer.DataTransferPipe;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseConsumerSettings;
@@ -52,6 +55,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -77,6 +81,9 @@ import java.util.TreeMap;
  *   받는 객체)에는 "다시 만들기"를 내지 않고({@link #getTableMappingTypes}) 맞는 열이 없는 원본 열은 건너뜀({@link #skipNewColumns},
  *   {@link #setColumnTarget}). 다시 만들기·새 열은 스키마의 테이블 관리자가 만드는 DDL인데 그 관리자는 이 객체를 모른다
  *   (앱 변경 #163, docs/chromite/swing-data-transfer.md "구조를 바꿀 수 없는 대상")
+ * - 2026-12-15 새 테이블 속성({@link #readTableProperties}, {@link #setTableProperty}): SWT {@code ConfigureMetadataStructureDialog}의
+ *   "Table properties" 탭처럼 DDL과 같은 길로 새 테이블 객체를 만들어 고칠 수 있는 속성을 읽고, 바꾼 값은 매핑의 바뀐 속성에 넣는다
+ *   (앱 변경 411, docs/chromite/swing-data-transfer.md "새 테이블 속성")
  */
 final class DatabaseCopyMappings {
 
@@ -482,6 +489,83 @@ final class DatabaseCopyMappings {
         DBEPersistAction[] actions = DatabaseTransferUtils.generateTargetTableDDL(
             monitor, context, container, mapping, mapping.getChangedPropertiesMap(), settings);
         return actions.length == 0 ? null : SQLUtils.generateScript(dataSource, actions, false);
+    }
+
+    /**
+     * The editable properties of a new or re-created destination table and their descriptors by id.
+     */
+    record TableProperties(@NotNull List<ObjectPropertyEdits.Edit> edits, @NotNull Map<String, DBPPropertyDescriptor> descriptors) {
+    }
+
+    /**
+     * Reads the properties of the table a mapping creates, as SWT {@code ConfigureMetadataStructureDialog} does: the model
+     * makes the new table object the way the DDL makes it ({@link DatabaseTransferUtils#generateStructTableDDL}, with the
+     * mapping's changed properties, or those of a saved task), and its properties that may be set on a new object are
+     * listed, without the name (the mapping's target name). Nothing is run on the database.
+     */
+    @NotNull
+    static TableProperties readTableProperties(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DatabaseConsumerSettings settings,
+        @NotNull DatabaseMappingContainer mapping
+    ) throws DBException {
+        DBSObjectContainer container = settings.getContainer();
+        DBPDataSource dataSource = container == null ? null : container.getDataSource();
+        DBCExecutionContext context = dataSource == null ? null : DBUtils.getDefaultContext(dataSource, true);
+        if (container == null || context == null || !mapping.hasNewTargetObject()) {
+            return new TableProperties(List.of(), Map.of());
+        }
+        DBSEntity table = DatabaseTransferUtils.generateStructTableDDL(
+            monitor, context, container, mapping, new ArrayList<>(), mapping.getChangedPropertiesMap(), false);
+        PropertySourceEditable source = new PropertySourceEditable(null, table, table);
+        source.collectProperties();
+        List<ObjectPropertyEdits.Edit> edits = new ArrayList<>();
+        Map<String, DBPPropertyDescriptor> descriptors = new LinkedHashMap<>();
+        for (DBPPropertyDescriptor property : source.getProperties()) {
+            if (property instanceof ObjectPropertyDescriptor descriptor && descriptor.isEditPossible(table)) {
+                ObjectPropertyEdits.Edit edit = ObjectPropertyEdits.describe(monitor, source, property);
+                if (edit != null) {
+                    edits.add(edit);
+                    descriptors.put(edit.id(), property);
+                }
+            }
+        }
+        return new TableProperties(edits, descriptors);
+    }
+
+    /**
+     * Sets a property of the table a mapping creates: the mapping keeps the changed properties, which the DDL and the
+     * transfer apply to the new table and a saved task stores. A saved task's properties (by id only) are taken over
+     * first. A property without a value is left out (the table's default).
+     */
+    static void setTableProperty(
+        @NotNull DatabaseMappingContainer mapping,
+        @NotNull TableProperties properties,
+        @NotNull String id,
+        @Nullable Object value
+    ) {
+        Map<DBPPropertyDescriptor, Object> changed = new LinkedHashMap<>();
+        if (!CommonUtils.isEmpty(mapping.getChangedPropertiesMap())) {
+            changed.putAll(mapping.getChangedPropertiesMap());
+        } else if (!CommonUtils.isEmpty(mapping.getRawChangedPropertiesMap())) {
+            for (Map.Entry<String, Object> entry : mapping.getRawChangedPropertiesMap().entrySet()) {
+                DBPPropertyDescriptor descriptor = properties.descriptors().get(entry.getKey());
+                if (descriptor != null) {
+                    changed.put(descriptor, entry.getValue());
+                }
+            }
+        }
+        DBPPropertyDescriptor descriptor = properties.descriptors().get(id);
+        if (descriptor == null) {
+            return;
+        }
+        // The model stores each value as text (DatabaseMappingContainer.saveSettings): a null can't be stored
+        if (value == null) {
+            changed.remove(descriptor);
+        } else {
+            changed.put(descriptor, value);
+        }
+        mapping.setChangedPropertiesMap(changed);
     }
 
     /**

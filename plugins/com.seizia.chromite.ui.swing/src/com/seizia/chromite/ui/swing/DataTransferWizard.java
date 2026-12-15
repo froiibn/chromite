@@ -22,6 +22,7 @@ import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -78,10 +79,14 @@ import java.util.Map;
  *     <li>EDT를 막지 않도록 실행은 {@link AbstractJob}에서 하고, 모델이 부르는 {@code DBRRunnableContext}는 그 Job의 모니터로 바로 실행하는
  *     {@link MonitorRunnableContext}다. Cancel은 Job을 취소하고, {@link AbstractJob}이 실행 중인 문장을 취소한다.</li>
  *     <li>진행 페이지는 파이프(원본 하나 → 대상 하나)마다 한 행이다. 모델의 작업 Job은 {@link DataTransferSettings#acquireDataPipe}로 파이프를
- *     차례로 가져가므로, 이 메서드를 재정의해 지금 처리 중인 파이프를 안다({@link #createSettings}). 모니터의 작업 이름("N rows fetched",
- *     "Insert rows (N)")은 그 행의 메시지 칸에 보인다. 끝나면 원본·대상 통계로 행 수를 쓴다.</li>
+ *     가져가므로, 이 메서드를 재정의해 지금 처리 중인 파이프를 안다({@link #createSettings}). 동시에 읽는 테이블 수가 2 이상이면 여러 Job이
+ *     저마다의 스레드에서 파이프를 가져가므로, 스레드마다 처리 중인 파이프를 기억해 그 스레드가 다음 파이프를 가져갈 때(또는 더 없을 때) 그
+ *     파이프만 끝난 것으로 표시한다. 모니터의 작업 이름("N rows fetched", "Insert rows (N)")은 처리 중인 행의 메시지 칸에 보인다(동시에 읽을 때는
+ *     Job마다 모델의 자기 모니터를 써서 행의 메시지가 바뀌지 않는다). 끝나면 원본·대상 통계로 행 수를 쓴다.</li>
  *     <li>오류는 모델처럼 {@link DBTTaskExecutionListener#taskFinished}의 오류로 받는다. 행을 넣다 난 오류는 모델이
- *     {@code showErrorStopRetryIgnore}(Stop / Retry / Skip / Skip All)로 묻는다({@link SwingPlatformUI}).</li>
+ *     {@code showErrorStopRetryIgnore}(Stop / Retry / Skip / Skip All)로 묻는다({@link SwingPlatformUI}). 동시에 읽다 여러 테이블이 실패하면
+ *     모델은 첫 오류 하나만 넘기므로, 실패한 행의 메시지는 그 행을 맡았던 작업 Job의 결과({@code DataTransferJob}이 오류를 담아 돌려주는
+ *     상태)에서 얻는다({@link ReportingSettings#collectPipeErrors}).</li>
  *     <li>작업으로 저장("Save as Task…", SWT 마법사의 같은 단추): 마침과 같이 모든 단계를 떠나 설정을 만들되({@link #prepareTransfer}의
  *     {@code run}이 false: 실행 확인과 기본값 기억은 하지 않음) 실행하지 않고 {@link DTSavedTasks#saveTransferTask}로 저장한다.
  *     저장한 작업(또는 Database Tasks의 편집으로 연 작업)이 있으면 다음 저장은 그 작업을 고친다. 저장한 작업을 실행할 때의 확인은
@@ -99,6 +104,10 @@ import java.util.Map;
  *   docs/chromite/swing-notifications.md
  * - 2026-12-15 저장된 내보내기 작업을 고칠 때 작업 저장 옆의 변수… 단추(SWT 마법사의 Variables). 바꾼 변수는 작업 저장이 쓴다
  *   ({@link #editVariables}, 앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
+ * - 2026-12-15 동시에 읽는 테이블: 진행 행을 스레드마다 처리 중인 파이프로 끝냄(전에는 다음 파이프를 가져가면 처리 중인 모든 행을 성공으로 표시,
+ *   {@link ReportingSettings}, 앱 변경 411, docs/chromite/swing-data-transfer.md "동시에 읽는 테이블 수")
+ * - 2026-12-15 실패한 행마다 그 행의 오류를 보임: 동시에 읽다 두 테이블이 실패하면 둘 다 첫 오류(다른 테이블 이름)를 보였다. 행 수는
+ *   대상에 넣은 수를 먼저 씀: Skip으로 건너뛴 행이 있어도 읽은 수(200000)를 보였다(넣은 것은 199999) (앱 변경 411 검토)
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -381,13 +390,22 @@ abstract class DataTransferWizard extends JDialog {
     }
 
     /**
-     * Data transfer settings that report each pipe the model's transfer job takes ({@link #acquireDataPipe}) to the progress
+     * Data transfer settings that report each pipe the model's transfer jobs take ({@link #acquireDataPipe}) to the progress
      * page of the wizard that runs them. The settings of a saved task are read before its wizard exists, so the wizard is
      * set when it runs them ({@link #startTransfer}).
      */
     static final class ReportingSettings extends DataTransferSettings {
         @Nullable
         private volatile DataTransferWizard wizard;
+        /**
+         * The pipe each job's thread works on: several jobs take pipes at once when tables are read at once. A job takes
+         * its next pipe when it has finished the previous one.
+         */
+        private final Map<Thread, DataTransferPipe> threadPipes = new HashMap<>();
+        /**
+         * The last pipe each job took: a job that fails stops with the error in its result and takes no other pipe.
+         */
+        private final Map<Job, DataTransferPipe> jobPipes = new HashMap<>();
 
         ReportingSettings(
             @Nullable Collection<? extends IDataTransferProducer<?>> producers,
@@ -412,11 +430,45 @@ abstract class DataTransferWizard extends JDialog {
         @Override
         public synchronized DataTransferPipe acquireDataPipe(@NotNull DBRProgressMonitor monitor, @Nullable DBTTask task) {
             DataTransferPipe pipe = super.acquireDataPipe(monitor, task);
+            Thread thread = Thread.currentThread();
+            DataTransferPipe finished = pipe == null ? threadPipes.remove(thread) : threadPipes.put(thread, pipe);
+            Job job = Job.getJobManager().currentJob();
+            if (job != null) {
+                if (pipe == null) {
+                    jobPipes.remove(job);
+                } else {
+                    jobPipes.put(job, pipe);
+                }
+            }
             DataTransferWizard target = wizard;
             if (target != null) {
-                SwingUtilities.invokeLater(() -> target.pipeStarted(pipe));
+                SwingUtilities.invokeLater(() -> target.pipeStarted(finished, pipe));
             }
             return pipe;
+        }
+
+        /**
+         * Forgets the pipes of an earlier run (a failed job leaves its pipe, and the job threads are pooled).
+         */
+        synchronized void startRun(@NotNull DataTransferWizard target) {
+            threadPipes.clear();
+            jobPipes.clear();
+            wizard = target;
+        }
+
+        /**
+         * The error of each pipe whose job failed on it, after the transfer ended (the jobs are done).
+         */
+        @NotNull
+        synchronized Map<DataTransferPipe, Throwable> collectPipeErrors() {
+            Map<DataTransferPipe, Throwable> errors = new HashMap<>();
+            for (Map.Entry<Job, DataTransferPipe> entry : jobPipes.entrySet()) {
+                IStatus status = entry.getKey().getResult();
+                if (status != null && status.getException() != null) {
+                    errors.put(entry.getValue(), status.getException());
+                }
+            }
+            return errors;
         }
     }
 
@@ -606,7 +658,7 @@ abstract class DataTransferWizard extends JDialog {
 
     private void startTransfer(@NotNull DataTransferSettings settings) {
         if (settings instanceof ReportingSettings reporting) {
-            reporting.wizard = this;
+            reporting.startRun(this);
         }
         pipeRows.clear();
         for (DataTransferPipe pipe : settings.getDataPipes()) {
@@ -677,7 +729,9 @@ abstract class DataTransferWizard extends JDialog {
         job.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
-                SwingUtilities.invokeLater(() -> transferFinished(result[0]));
+                Map<DataTransferPipe, Throwable> pipeErrors = settings instanceof ReportingSettings reporting
+                    ? reporting.collectPipeErrors() : Map.of();
+                SwingUtilities.invokeLater(() -> transferFinished(result[0], pipeErrors));
             }
         });
         runningJob = job;
@@ -726,11 +780,14 @@ abstract class DataTransferWizard extends JDialog {
         });
     }
 
-    private void pipeStarted(@Nullable DataTransferPipe pipe) {
+    /**
+     * A job finished a pipe (null: its first one) and took the next one (null: no more).
+     */
+    private void pipeStarted(@Nullable DataTransferPipe finished, @Nullable DataTransferPipe pipe) {
         int done = 0;
         for (int i = 0; i < pipeRows.size(); i++) {
             PipeRow row = pipeRows.get(i);
-            if (row.state == PipeState.RUNNING) {
+            if (finished != null && row.pipe == finished && row.state == PipeState.RUNNING) {
                 completeRow(row, PipeState.SUCCESS);
             }
             if (pipe != null && row.pipe == pipe) {
@@ -765,8 +822,9 @@ abstract class DataTransferWizard extends JDialog {
     }
 
     /**
-     * Rows transferred by a pipe: fetched by a database producer, or inserted by a database consumer; -1 if there
-     * are no statistics.
+     * Rows transferred by a pipe: inserted by a database consumer, else fetched by a database producer; -1 if there
+     * are no statistics. The inserted rows come first: rows skipped after an insert error (Skip, Skip All) are fetched
+     * but not in the destination.
      */
     private static long getRowCount(@NotNull DataTransferPipe pipe) {
         long rows = -1;
@@ -781,13 +839,16 @@ abstract class DataTransferWizard extends JDialog {
         if (consumer != null) {
             DBCStatistics statistics = consumer.getStatistics();
             if (statistics.getRowsUpdated() > 0) {
-                rows = Math.max(rows, statistics.getRowsUpdated());
+                rows = statistics.getRowsUpdated();
             }
         }
         return rows;
     }
 
-    private void transferFinished(@Nullable Throwable error) {
+    /**
+     * @param pipeErrors the errors of the pipes whose jobs failed (several when tables are read at once)
+     */
+    private void transferFinished(@Nullable Throwable error, @NotNull Map<DataTransferPipe, Throwable> pipeErrors) {
         runningJob = null;
         finished = true;
         boolean canceled = error instanceof DBInterruptedException;
@@ -799,7 +860,8 @@ abstract class DataTransferWizard extends JDialog {
                         completeRow(row, PipeState.SUCCESS);
                     } else {
                         completeRow(row, canceled ? PipeState.CANCELED : PipeState.ERROR);
-                        row.message = canceled ? "" : ErrorText.summary(error);
+                        Throwable rowError = pipeErrors.getOrDefault(row.pipe, error);
+                        row.message = canceled ? "" : ErrorText.summary(rowError);
                         failed = !canceled;
                     }
                 }
