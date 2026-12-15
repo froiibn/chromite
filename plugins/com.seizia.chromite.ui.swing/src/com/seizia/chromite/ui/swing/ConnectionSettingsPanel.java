@@ -32,6 +32,7 @@ import com.seizia.chromite.model.DBPTransactionIsolation;
 import com.seizia.chromite.model.DatabaseURL;
 import com.seizia.chromite.model.admin.ServerDatabaseNames;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
+import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPAuthModelDescriptor;
 import com.seizia.chromite.model.connection.DBPConnectionBootstrap;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -162,6 +163,8 @@ import java.util.function.Supplier;
  * - 2026-12-15 Connection Properties에 개체 탐색기 보기(SWT {@code ConnectionPageGeneral}의 Connection view와 Customize…). 트리가 읽는
  *   스위치만 보이고, 아무도 읽지 않는 hide schemas·hide virtual model은 두지 않음(앱 변경 399, docs/chromite/swing-conn-advanced.md
  *   "개체 탐색기 보기")
+ * - 2026-12-15 {@link #getUnsavedCredentials}: Remember password를 끄고 입력한 로그인을 대화상자의 연결 한 번에 넘기기 위해 돌려줌
+ *   (앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  */
 final class ConnectionSettingsPanel extends JPanel {
 
@@ -499,6 +502,31 @@ final class ConnectionSettingsPanel extends JPanel {
             }
         }
         return driverFields == null ? null : driverFields.validate();
+    }
+
+    /**
+     * The login typed in the form while "Remember password" is off: {@link #saveSettings} does not write that password,
+     * so the dialog hands it to its own connect only ({@code DataSourceDescriptor.setConnectCredentials}).
+     *
+     * @return null when the auth model has no password, the password is remembered, or none was typed (connecting asks)
+     */
+    @Nullable
+    DBPAuthInfo getUnsavedCredentials() {
+        DBPAuthModelDescriptor authModel = getSelectedAuthModel();
+        if (authModel == null) {
+            return null;
+        }
+        ConnectionAuthModels.Fields fields = ConnectionAuthModels.getFields(authModel);
+        if (fields.passwordLabel() == null || savePasswordCheck.isSelected()) {
+            return null;
+        }
+        // Trimmed as saveSettings trims a remembered one
+        String password = GeneralUtils.trimAllWhitespaces(new String(passwordField.getPassword()));
+        if (password.isEmpty()) {
+            return null;
+        }
+        String userName = fields.userLabel() == null ? null : GeneralUtils.trimAllWhitespaces(userField.getText());
+        return new DBPAuthInfo(userName, password, false);
     }
 
     /**

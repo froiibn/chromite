@@ -31,6 +31,7 @@ import com.seizia.chromite.model.DBPDataSourceFolder;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.connection.DBPAuthInfo;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPConnectionType;
 import com.seizia.chromite.model.connection.DBPDriver;
@@ -137,6 +138,8 @@ import java.util.StringTokenizer;
  *   연결되어 있으면 끄고 Save도 거절 (docs/chromite/swing-frontend.md "있는 연결의 드라이버 바꾸기")
  * - 2026-12-15 새 연결의 "URL에서"({@link #fillFromUrl}), 개체 탐색기 보기를 바꾸면 다시 연결 대신 트리를 다시 읽음({@link #refreshExplorer})
  *   (앱 변경 399, docs/chromite/swing-frontend.md "JDBC URL로 새 연결", docs/chromite/swing-conn-advanced.md "개체 탐색기 보기")
+ * - 2026-12-15 Remember password를 끄고 입력한 비밀번호를 새 연결의 Connect와 편집 뒤 받아들인 다시 연결이 묻지 않고 씀(저장은 하지 않음).
+ *   전에는 폼이 그 비밀번호를 버려 연결이 다시 물었다(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -610,8 +613,8 @@ final class ConnectionDialog extends JDialog {
             registered = true;
             rememberHistory();
             dispose();
-            // SSMS: Connect saves the connection and connects to it
-            ConnectionCommands.connect(working);
+            // SSMS: Connect saves the connection and connects to it, with the password typed even when it is not saved
+            ConnectionCommands.connect(working, settingsPanel.getUnsavedCredentials());
             return;
         }
 
@@ -682,6 +685,8 @@ final class ConnectionDialog extends JDialog {
             }
         }
         rememberHistory();
+        // Read before close: the reconnect the user accepts uses the password typed even when it is not saved
+        DBPAuthInfo typedCredentials = settingsPanel.getUnsavedCredentials();
         close();
         if (!changed || !original.isConnected()) {
             return;
@@ -693,7 +698,7 @@ final class ConnectionDialog extends JDialog {
                 && DBWorkbench.getPlatformUI().confirmAction(ConnectionMessages.dialog_changed_title,
                 NLS.bind(ConnectionMessages.dialog_changed_reconnect, original.getName()))) {
                 // The reconnect reads the tree again with the new view
-                ConnectionCommands.reconnect(original);
+                ConnectionCommands.reconnect(original, typedCredentials);
             } else if (navigatorChanged && refreshable && original.isConnected()) {
                 refreshExplorer(original);
             }
