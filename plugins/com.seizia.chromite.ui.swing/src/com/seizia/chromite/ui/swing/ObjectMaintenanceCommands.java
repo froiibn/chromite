@@ -50,10 +50,13 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -71,6 +74,10 @@ import java.util.stream.Collectors;
  *     행이 모두 지워지고 되돌릴 수 없다는 것과, DDL을 바로 커밋하는 DB(MySQL·MariaDB·Oracle, {@link ObjectMaintenanceActions#isDdlCommitting})는
  *     암시적 커밋이라 롤백할 수 없다는 것을 적는다. 여러 테이블이면 목록을 보인다.</li>
  *     <li>트리거·구체화된 뷰는 데이터를 지우지 않으므로 미리 보기 창이 확인이다(삭제 미리 보기와 같은 머리글).</li>
+ *     <li>TRUNCATE·구체화된 뷰 새로 고침의 옵션(모델 {@link ObjectMaintenanceActions#getOptions}, SWT 도구 대화상자의 설정)은 새 대화상자가
+ *     아니라 그 미리 보기 창 안, 스크립트 바로 위에 둔다(결정 D54). 확인란과 Oracle 새로 고침 방식의 고르기 하나다. 바꾸면 모델이 문장을 다시
+ *     만들어 보이므로 보이는 스크립트가 실행되는 스크립트다(쿼리 창으로 열기도 그것). 창이 열릴 때 모두 꺼짐·기본값이고 기억하지 않는다
+ *     (CASCADE 같은 것이 미리 골라져 있지 않게). 여러 객체면 모두에 해당하는 옵션만 보이고 모두에 적용된다.</li>
  *     <li>메뉴 항목은 선택한 객체가 모두 그 명령을 지원하고 한 연결에 있을 때만 보인다(SQL Server 에이전트 메뉴와 같은 방식).
  *     트리거는 모델이 읽은 상태가 이미 그 상태면 그 항목을 끈다.</li>
  *     <li>트리거를 바꾼 뒤에는 트리거 폴더를 다시 읽어 상태(속성)가 맞게 한다(SWT 도구의 {@code needsRefreshOnFinish}).</li>
@@ -121,6 +128,8 @@ import java.util.stream.Collectors;
  * - 2026-11-22 서버 확장의 백그라운드 실행 객체 사용·사용 안 함·실행 설정(앱 변경 #156, docs/chromite/altibase.md "확장 객체의 명령 자리")
  * - 2026-11-28 "쿼리 창에서 열기"의 창이 (첫) 개체의 DB/스키마에서 돈다. 전에는 연결의 기본 DB에서 열려 PostgreSQL에서 다른 데이터베이스 표의
  *   TRUNCATE·VACUUM 등이 기본 DB의 같은 이름 표에 닿을 수 있었다 (docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침의 옵션을 미리 보기 창 안에(앱 변경 383, 결정 D54,
+ *   docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  */
 final class ObjectMaintenanceCommands {
 
@@ -329,16 +338,19 @@ final class ObjectMaintenanceCommands {
         if (isReplicationAction(action) && !confirmReplication(window, action, objects, container)) {
             return;
         }
-        StringBuilder script = new StringBuilder();
-        for (ObjectMaintenanceActions.Statement statement : statements) {
-            script.append(statement.sql()).append(";\n"); //$NON-NLS-1$
-        }
         String header = NLS.bind(ddlCommits[0]
             ? NavigatorMessages.navigator_change_preview_header_ddl_commit
             : NavigatorMessages.navigator_change_preview_header, container.getName());
-        ScriptPreviewDialog.Result result = ScriptPreviewDialog.confirmChange(window, title, header, script.toString());
+        // The statements shown last: the options of TRUNCATE and Refresh Materialized View replace them
+        AtomicReference<List<ObjectMaintenanceActions.Statement>> shown = new AtomicReference<>(statements);
+        List<ObjectMaintenanceActions.Option> options = ObjectMaintenanceActions.getOptions(action, objects);
+        ScriptPreviewDialog.Result result = options.isEmpty()
+            ? ScriptPreviewDialog.confirmChange(window, title, header, toScript(statements))
+            : ScriptPreviewDialog.confirmChange(window, title, header, toScript(statements),
+                showScript -> createOptionsPanel(action, objects, options, shown, showScript, title));
+        List<ObjectMaintenanceActions.Statement> toRun = shown.get();
         if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
-            queryWindows.openScript(container, objects.getFirst(), script.toString(), 0, false);
+            queryWindows.openScript(container, objects.getFirst(), toScript(toRun), 0, false);
             return;
         }
         if (result != ScriptPreviewDialog.Result.EXECUTE || !ExitTransactionCheck.confirmObjectChange(window, container)) {
@@ -383,7 +395,7 @@ final class ObjectMaintenanceCommands {
         boolean executed = false;
         try {
             ProgressDialog.runTask(NavigatorMessages.navigator_change_execute_progress, monitor -> {
-                ObjectMaintenanceActions.execute(monitor, statements);
+                ObjectMaintenanceActions.execute(monitor, toRun);
                 return null;
             });
             executed = true;
@@ -482,6 +494,129 @@ final class ObjectMaintenanceCommands {
         int answer = JOptionPane.showOptionDialog(window, panel, getTitle(ObjectMaintenanceActions.Action.TRUNCATE),
             JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, buttons, buttons[1]);
         return answer == 0;
+    }
+
+    @NotNull
+    private static String toScript(@NotNull List<ObjectMaintenanceActions.Statement> statements) {
+        StringBuilder script = new StringBuilder();
+        for (ObjectMaintenanceActions.Statement statement : statements) {
+            script.append(statement.sql()).append(";\n"); //$NON-NLS-1$
+        }
+        return script.toString();
+    }
+
+    /**
+     * The options of TRUNCATE or Refresh Materialized View above the script: check boxes, and a choice for the Oracle
+     * refresh method (one at most). All are off when the preview opens and nothing is remembered. A change makes the
+     * statements again and shows them, so the script shown is the one that runs; if that fails, the controls go back to
+     * the options of the script shown.
+     */
+    @NotNull
+    private static JComponent createOptionsPanel(
+        @NotNull ObjectMaintenanceActions.Action action,
+        @NotNull List<DBSObject> objects,
+        @NotNull List<ObjectMaintenanceActions.Option> options,
+        @NotNull AtomicReference<List<ObjectMaintenanceActions.Statement>> shown,
+        @NotNull Consumer<String> showScript,
+        @NotNull String title
+    ) {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        Map<ObjectMaintenanceActions.Option, JCheckBox> boxes = new EnumMap<>(ObjectMaintenanceActions.Option.class);
+        List<ObjectMaintenanceActions.Option> methods = new ArrayList<>();
+        for (ObjectMaintenanceActions.Option option : options) {
+            if (option.isRefreshMethod()) {
+                methods.add(option);
+            } else {
+                JCheckBox box = new JCheckBox(getOptionLabel(option));
+                box.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 12));
+                boxes.put(option, box);
+                panel.add(box);
+            }
+        }
+        // The first entry (no option) is the view's own method
+        JComboBox<MethodChoice> method = new JComboBox<>();
+        if (!methods.isEmpty()) {
+            method.addItem(new MethodChoice(null, ObjectMaintenanceMessages.objmaint_option_refresh_default));
+            for (ObjectMaintenanceActions.Option option : methods) {
+                method.addItem(new MethodChoice(option, getOptionLabel(option)));
+            }
+            JLabel label = new JLabel(ObjectMaintenanceMessages.objmaint_option_refresh_method);
+            label.setLabelFor(method);
+            label.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 6));
+            panel.add(label);
+            panel.add(method);
+        }
+        Set<ObjectMaintenanceActions.Option> applied = EnumSet.noneOf(ObjectMaintenanceActions.Option.class);
+        boolean[] restoring = new boolean[1];
+        Runnable rebuild = () -> {
+            if (restoring[0]) {
+                return;
+            }
+            Set<ObjectMaintenanceActions.Option> chosen = EnumSet.noneOf(ObjectMaintenanceActions.Option.class);
+            boxes.forEach((option, box) -> {
+                if (box.isSelected()) {
+                    chosen.add(option);
+                }
+            });
+            if (method.getSelectedItem() instanceof MethodChoice choice && choice.option() != null) {
+                chosen.add(choice.option());
+            }
+            try {
+                List<ObjectMaintenanceActions.Statement> statements = ProgressDialog.runTask(NavigatorMessages.navigator_change_progress,
+                    monitor -> ObjectMaintenanceActions.generateScript(monitor, action, objects, new ObjectMaintenanceActions.Options(chosen)));
+                shown.set(statements);
+                showScript.accept(toScript(statements));
+                applied.clear();
+                applied.addAll(chosen);
+                return;
+            } catch (DBInterruptedException e) {
+                // Canceled: the script shown stays
+            } catch (DBException e) {
+                DBWorkbench.getPlatformUI().showError(title, null, e);
+            }
+            restoring[0] = true;
+            try {
+                boxes.forEach((option, box) -> box.setSelected(applied.contains(option)));
+                for (int i = 0; i < method.getItemCount(); i++) {
+                    ObjectMaintenanceActions.Option option = method.getItemAt(i).option();
+                    if (option == null ? methods.stream().noneMatch(applied::contains) : applied.contains(option)) {
+                        method.setSelectedIndex(i);
+                    }
+                }
+            } finally {
+                restoring[0] = false;
+            }
+        };
+        boxes.values().forEach(box -> box.addActionListener(e -> rebuild.run()));
+        method.addActionListener(e -> rebuild.run());
+        return panel;
+    }
+
+    /**
+     * An entry of the refresh method choice; no option: the view's own method.
+     */
+    private record MethodChoice(@Nullable ObjectMaintenanceActions.Option option, @NotNull String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    @NotNull
+    private static String getOptionLabel(@NotNull ObjectMaintenanceActions.Option option) {
+        return switch (option) {
+            case ONLY -> ObjectMaintenanceMessages.objmaint_option_only;
+            case RESTART_IDENTITY -> ObjectMaintenanceMessages.objmaint_option_restart_identity;
+            case CASCADE -> ObjectMaintenanceMessages.objmaint_option_cascade;
+            case REUSE_STORAGE -> ObjectMaintenanceMessages.objmaint_option_reuse_storage;
+            case DISABLE_FOREIGN_KEY_CHECKS -> ObjectMaintenanceMessages.objmaint_option_fk_checks_off;
+            case WITH_NO_DATA -> ObjectMaintenanceMessages.objmaint_option_with_no_data;
+            case REFRESH_FAST -> ObjectMaintenanceMessages.objmaint_option_refresh_fast;
+            case REFRESH_FORCE -> ObjectMaintenanceMessages.objmaint_option_refresh_force;
+            case REFRESH_COMPLETE -> ObjectMaintenanceMessages.objmaint_option_refresh_complete;
+            case REFRESH_ALWAYS -> ObjectMaintenanceMessages.objmaint_option_refresh_always;
+            case REFRESH_PCT -> ObjectMaintenanceMessages.objmaint_option_refresh_pct;
+        };
     }
 
     private static boolean isReplicationAction(@NotNull ObjectMaintenanceActions.Action action) {

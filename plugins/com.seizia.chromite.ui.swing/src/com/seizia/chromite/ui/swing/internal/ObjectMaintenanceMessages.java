@@ -34,6 +34,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-17 테이블 TTL 명령과 대화상자 문구(앱 변경 #152, docs/chromite/altibase.md "테이블 TTL 자리")
  * - 2026-11-21 Altibase 계열 작업 사용·사용 안 함·설정, 큐 압축 문구(앱 변경 #154, docs/chromite/altibase.md)
  * - 2026-11-22 서버 확장의 백그라운드 실행 객체 사용·사용 안 함·실행 설정 문구(앱 변경 #156, docs/chromite/altibase.md "확장 객체의 명령 자리")
+ * - 2026-12-15 TRUNCATE·구체화된 뷰 새로 고침 옵션 문구(앱 변경 383, docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  */
 public class ObjectMaintenanceMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ObjectMaintenanceMessages"; //$NON-NLS-1$
@@ -65,6 +66,20 @@ public class ObjectMaintenanceMessages extends NLS {
     public static String objmaint_refresh_mview;
     public static String objmaint_refresh_mview_tip;
     public static String objmaint_refresh_mview_title;
+    // Options of TRUNCATE and Refresh Materialized View in the script preview (app change 383)
+    public static String objmaint_option_only;
+    public static String objmaint_option_restart_identity;
+    public static String objmaint_option_cascade;
+    public static String objmaint_option_reuse_storage;
+    public static String objmaint_option_fk_checks_off;
+    public static String objmaint_option_with_no_data;
+    public static String objmaint_option_refresh_method;
+    public static String objmaint_option_refresh_default;
+    public static String objmaint_option_refresh_fast;
+    public static String objmaint_option_refresh_force;
+    public static String objmaint_option_refresh_complete;
+    public static String objmaint_option_refresh_always;
+    public static String objmaint_option_refresh_pct;
     public static String objmaint_error_statement;
     public static String objmaint_compile;
     public static String objmaint_compile_tip;

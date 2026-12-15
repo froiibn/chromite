@@ -266,7 +266,9 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 | 파일 설정… | SQL Server 데이터·로그 파일(읽기 전용 제외, 한 개 선택) | 설정 대화상자(지금 값) 뒤 `ALTER DATABASE d MODIFY FILE (NAME = N'f', SIZE …, FILEGROWTH …, MAXSIZE …)`(바뀐 것만). 바뀐 것이 없으면 "문장 없음" 알림 |
 | 컴파일 | Oracle 저장 코드·뷰·구체화된 뷰·트리거·사용자 형식, Altibase 뷰·프로시저·함수·패키지 | Oracle `getCompileActions`(`ALTER … COMPILE`, 패키지는 `COMPILE BODY`도), Altibase 도구의 `ALTER … COMPILE`. 결과와 오류 목록은 [swing-routines.md](swing-routines.md) "컴파일" |
 
-- **흐름**: (TRUNCATE만) 경고 확인 → 스크립트 미리 보기(삭제와 같은 머리글, 취소가 기본 단추, 쿼리 창으로 열기) → 열린 트랜잭션 질문 → 실행.
+위 표의 문은 옵션을 고르지 않았을 때의 문이다(아래 "옵션").
+
+- **흐름**: (TRUNCATE만) 경고 확인 → 스크립트 미리 보기(삭제와 같은 머리글, 옵션, 취소가 기본 단추, 쿼리 창으로 열기) → 열린 트랜잭션 질문 → 실행.
 - **TRUNCATE 확인**: #120의 규칙(쿼리 창의 TRUNCATE는 늘 확인)을 따른다. "{연결}에서 테이블 {이름}의 모든 행을 삭제하시겠습니까?"(여러 개면 목록),
   "삭제한 행은 되살릴 수 없습니다", DDL을 바로 커밋하는 DB(JDBC `dataDefinitionCausesTransactionCommit`: MySQL·MariaDB·Oracle)는
   "{DB}에서는 TRUNCATE가 암시적으로 커밋되므로 롤백할 수 없습니다"를 더한다. 단추는 잘라내기 / 취소(기본).
@@ -274,13 +276,29 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
   (PG `tgenabled = 'D'`, SQL Server `is_disabled`, Oracle `STATUS`). 실행 뒤 트리거 폴더를 다시 읽어 상태가 맞게 보인다.
 - **실행 위치**: 보안 편집기처럼 대상 인스턴스의 격리된 실행 문맥에서 실행한다. 사용자 쿼리 창의 세션·트랜잭션을 건드리지 않는다. 연결이 수동 커밋이면 끝에서 커밋하고
   실패하면 되돌린다(실행 전 열린 트랜잭션은 질문으로 끝냈다). 모델 도구의 `executeTask`(작업 로그, 기본 실행 문맥, 자동 커밋 강제)는 쓰지 않는다.
-- **도구 설정**: 처리기 기본값. 다만 PostgreSQL 구체화된 뷰 새로 고침의 기본값은 `WITH NO DATA`(뷰를 비움)라 `WITH DATA`로 둔다.
-  SWT 도구 대화상자가 보이던 옵션(PostgreSQL TRUNCATE의 ONLY·RESTART IDENTITY·CASCADE, Oracle TRUNCATE의 REUSE STORAGE와 새로 고침 방식,
-  MySQL/MariaDB TRUNCATE의 외래 키 검사 끄기)은 아직 고를 수 없다. 2026-12-15 결정(D54)으로 미리 보기 흐름 안에 만들기로 했는데, 옵션을 도구 설정에
-  넣는 곳이 `model.admin`의 `ObjectMaintenanceActions`라 UI 번들만 고친 앱 변경 380에서는 남겼다. 트리거 사용/사용 안 함은 SWT에도 옵션이 없었고,
-  PostgreSQL `REFRESH … CONCURRENTLY`는 SWT 도구에도 없었다(모델 `PostgreToolMViewRefresh`는 WITH DATA / WITH NO DATA만).
-- **구조**: `ObjectMaintenanceCommands`(Swing, 새 파일: 메뉴·확인·미리 보기·실행·새로 고침), `internal/ObjectMaintenanceMessages`(+`_ko`, 18개),
-  `model.admin`의 `objects/ObjectMaintenanceActions`(새 패키지, 내보냄: 지원 판단, 트리거 상태, 스크립트, 실행). `ObjectExplorerPanel`은 만들기·메뉴에 넣기·갱신 세 줄.
+- **도구 설정**: 옵션을 고르지 않으면 처리기 기본값. 다만 PostgreSQL 구체화된 뷰 새로 고침의 처리기 기본값은 `WITH NO DATA`(뷰를 비움)라
+  `WITH NO DATA` 옵션을 고를 때만 쓰고, 그 밖에는 `WITH DATA`로 둔다.
+- **옵션**(결정 D54: 확인·미리 보기 흐름 안에 둔다): 미리 보기 창의 머리글과 스크립트 사이에 둔다. 하나를 바꾸면 그 옵션으로 스크립트를 다시 만들어 보여 주고,
+  실행과 "쿼리 창에서 열기"는 보이는 스크립트를 그대로 쓴다. 새 SQL을 쓰지 않고 SWT 도구가 쓰던 처리기 설정(`…Settings`)에 옵션을 넘긴다.
+
+  | 명령 | DB | 옵션 | 바뀌는 문 |
+  |---|---|---|---|
+  | 테이블 잘라내기 | PostgreSQL | ONLY, RESTART IDENTITY, CASCADE(서버 종류가 지원하는 것만, `getTruncateToolModes`) | `TRUNCATE TABLE ONLY t`, `RESTART IDENTITY`(아니면 `CONTINUE IDENTITY`), `CASCADE`(아니면 `RESTRICT`) |
+  | 테이블 잘라내기 | Oracle | REUSE STORAGE | `TRUNCATE TABLE t REUSE STORAGE` |
+  | 테이블 잘라내기 | MySQL·MariaDB | 외래 키 검사 끄기 | `SET FOREIGN_KEY_CHECKS = 0` / `TRUNCATE TABLE t` / `SET FOREIGN_KEY_CHECKS = 1` |
+  | 구체화된 뷰 새로 고침 | PostgreSQL | WITH NO DATA | `REFRESH MATERIALIZED VIEW v WITH NO DATA` |
+  | 구체화된 뷰 새로 고침 | Oracle | 새로 고침 방식: 기본값 / FAST / FORCE / COMPLETE / ALWAYS / PCT | `DBMS_MVIEW.REFRESH('s.v','f'·'?'·'c'·'a'·'p')`(기본값은 `''`, 뷰에 정한 방식) |
+
+  - 창을 열 때 모두 꺼짐·기본값이다. 기억하지 않는다. CASCADE를 미리 고르지 않는다. 고르지 않으면 문은 옵션이 생기기 전과 같다(처리기 설정의 기본값이 모두 꺼짐).
+  - 여러 개를 골랐으면 옵션은 모두에 쓰인다. 고른 개체 모두에 있는 옵션만 보인다.
+  - Oracle 새로 고침 방식은 한 개만 고른다. SWT는 다섯 개 확인란이었지만 `DBMS_MVIEW.REFRESH`의 방식 문자열은 뷰 하나에 한 글자라, 두 개를 이으면 서버가 거부한다.
+  - MySQL·MariaDB의 외래 키 검사: SWT 도구는 공유 문맥에서 실행했고 끝에서 이전 값과 상관없이 1로 두었다. Swing은 명령마다 새 격리 연결에서 실행하고 끝나면 닫으므로,
+    TRUNCATE가 실패해 마지막 `SET`이 실행되지 않아도 다른 세션(쿼리 창·탐색기)의 `foreign_key_checks`는 바뀌지 않는다.
+  - 다시 만드는 동안 진행 창(`ProgressDialog`)을 쓴다. 실패하거나 취소하면 오류를 보이고 옵션을 마지막으로 보인 스크립트의 상태로 되돌린다.
+  - PostgreSQL `CONCURRENTLY`는 SWT에도 없어서 넣지 않았다. 트리거 사용/사용 안 함은 SWT와 모델 처리기 모두 옵션이 없다.
+- **구조**: `ObjectMaintenanceCommands`(Swing, 새 파일: 메뉴·확인·미리 보기·옵션·실행·새로 고침), `internal/ObjectMaintenanceMessages`(+`_ko`, 유지 관리 명령 전체 116개),
+  `model.admin`의 `objects/ObjectMaintenanceActions`(새 패키지, 내보냄: 지원 판단, 트리거 상태, 옵션 목록 `getOptions`·`Option`·`Options`, 스크립트, 실행).
+  옵션 칸은 `ScriptPreviewDialog.confirmChange`의 옵션 오버로드(옵션 칸을 만드는 함수에 스크립트를 바꾸는 콜백을 넘김)로 넣는다. `ObjectExplorerPanel`은 만들기·메뉴에 넣기·갱신 세 줄.
   SQL Server 트리거 도구를 쓰려고 `ext.mssql` MANIFEST가 `com.seizia.chromite.ext.mssql.tasks`를 내보낸다(한 줄).
 
 ### 확인 (2026-11-08)
@@ -300,6 +318,32 @@ SWT 감사 3순위 "TRUNCATE·트리거 켜기/끄기·구체화된 뷰 새로 �
 | MariaDB 11 (`chr_p3_oaa`, 한국어 화면) | 테이블 잘라내기 | 확인 "MariaDB에서는 TRUNCATE가 암시적으로 커밋되므로 롤백할 수 없습니다", `TRUNCATE TABLE chr_p3_oaa.chr_trunc;` | 3행 → 0행 |
 
 영어(`-nl en`)·한국어, 라이트·다크(Oracle 메뉴·미리 보기·잘라내기 확인)에서 화면을 보았다. 시험 객체는 끝난 뒤 모두 지웠다.
+
+### 옵션 확인 (2026-12-15, 앱 변경 383, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
+
+결과는 다른 연결(같은 앱의 두 번째 연결)에서 읽었다. 시험 객체는 `chr_383` 이름만 썼고 끝난 뒤 지웠다.
+
+| DB | 옵션 | 미리 보기 | DB 결과 |
+|---|---|---|---|
+| PostgreSQL 17 | 없음 | `TRUNCATE TABLE chr_383.chr_383_id CONTINUE IDENTITY RESTRICT;`(전과 같음) | 다음 id 4(이어짐) |
+| | RESTART IDENTITY | `… RESTART IDENTITY RESTRICT;` | 다음 id 1 |
+| | 없음(참조되는 표) | `… CONTINUE IDENTITY RESTRICT;` | 오류 0A000, 행 그대로(2, 2) |
+| | CASCADE | `… CONTINUE IDENTITY CASCADE;` | 참조하는 표까지 0, 0 |
+| | ONLY | `TRUNCATE TABLE ONLY chr_383.chr_383_base …` | 부모 0행, 상속 표 1행 그대로 |
+| | CASCADE 켰다 끔 | 처음 문으로 돌아옴, 취소 | 행 그대로 |
+| | 두 표, RESTART IDENTITY | 두 문 모두 `RESTART IDENTITY` | 두 표 모두 비고 id 1부터 |
+| | WITH NO DATA / 없음 | `REFRESH MATERIALIZED VIEW … WITH NO DATA;` / `WITH DATA;`(전과 같음) | `pg_matviews.ispopulated` f / t |
+| | 읽기 전용 연결 | 거부(옵션 창 전) | 행 그대로 |
+| | 수동 커밋 연결의 열린 트랜잭션 | 옵션 고른 뒤 실행 → 트랜잭션 질문(취소가 기본) → 취소 | 행 그대로 |
+| Oracle Free 23ai | REUSE STORAGE | `TRUNCATE TABLE SYSTEM.CHR_383_O1 REUSE STORAGE;` | 0행, 세그먼트 21 익스텐트 그대로 |
+| | 없음 | `TRUNCATE TABLE SYSTEM.CHR_383_O1;`(전과 같음) | 0행, 세그먼트 1 익스텐트 |
+| | 새로 고침 방식 기본값 / COMPLETE / FAST | `REFRESH('SYSTEM.CHR_383_OMV','')`(전과 같음) / `'c'` / `'f'` | `LAST_REFRESH_TYPE` COMPLETE / FAST, FAST 뒤 로그 0행·새 행 반영 |
+| MariaDB 11 | 없음 | `TRUNCATE TABLE chr_383.chr_383_mp;`(전과 같음) | 오류 1701, 행 그대로 |
+| | 외래 키 검사 끄기 | `SET FOREIGN_KEY_CHECKS = 0;` / `TRUNCATE …;` / `SET FOREIGN_KEY_CHECKS = 1;` | 부모 0행, 자식 2행 |
+| | 외래 키 검사 끄기, 실행 직전 표를 지움(TRUNCATE 실패) | 같음 | 오류 1146. 앱 주 세션의 `@@SESSION.foreign_key_checks`는 전후 1, 같은 연결 id. 명령의 연결은 남지 않음(`processlist`) |
+| | 읽기 전용 연결 | 거부 | 행 그대로 |
+
+모든 미리 보기 창에서 기본 단추는 취소였다.
 
 ## 끌어서 이름 넣기 (2026-11-13, 앱 변경 #112)
 
@@ -842,3 +886,6 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
   (`SQLServerUniqueKeyManager`, `chromite/mssql-dropped-key-index-cache`, 앱 변경 374, 위 "SQL Server 키를 지운 뒤 남던 인덱스"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "유지 관리 명령"의 도구 설정: TRUNCATE·구체화된 뷰 새로 고침 옵션(결정 D54)이 아직 없음과 그 까닭을 적음(앱 변경 380,
   `chromite/port-postgresql-command-options`). 코드는 바꾸지 않았다.
+- 2026-12-15 유지 관리 명령의 옵션: TRUNCATE(PostgreSQL ONLY·RESTART IDENTITY·CASCADE, Oracle REUSE STORAGE, MySQL·MariaDB 외래 키 검사 끄기)와
+  구체화된 뷰 새로 고침(PostgreSQL WITH NO DATA, Oracle 새로 고침 방식)을 미리 보기 창 안에 둠(`chromite/port-maintenance-command-options`, 앱 변경 383, 결정 D54,
+  위 "유지 관리 명령"). 회귀 테스트는 실행하지 않았다.

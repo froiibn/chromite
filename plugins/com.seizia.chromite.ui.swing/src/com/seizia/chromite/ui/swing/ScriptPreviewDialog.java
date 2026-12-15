@@ -26,6 +26,8 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyEvent;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * 테이블 디자이너의 변경 스크립트 미리 보기(SSMS "Generate Change Script"에 해당).
@@ -54,6 +56,8 @@ import java.awt.event.KeyEvent;
  *   메인 창을 넘겨 미리 보기가 창 가운데에 뜸(앱 변경 #132, docs/chromite/swing-create-objects.md "대화상자 크기와 위치")
  * - 2026-12-02 스크립트(SQLUtils.generateScript는 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-15 {@link #confirmChange}에 머리글과 스크립트 사이의 옵션(바뀌면 보이는 스크립트를 바꿈, 복사도 그 스크립트). 유지 관리 명령의
+ *   TRUNCATE·구체화된 뷰 새로 고침 옵션이 씀(앱 변경 383, docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -64,11 +68,17 @@ final class ScriptPreviewDialog extends JDialog {
     }
 
     private Result result = Result.CLOSE;
+    private final SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
+    /**
+     * The script shown (Copy copies it); options above it may replace it.
+     */
+    @NotNull
+    private String script;
 
     private ScriptPreviewDialog(@NotNull Component owner, @NotNull String title, @NotNull String script, boolean allowExecute) {
         this(owner, title, script, allowExecute
             ? ToolsMessages.script_preview_execute_question
-            : ToolsMessages.script_preview_header, allowExecute ? ToolsMessages.script_preview_execute : null, true);
+            : ToolsMessages.script_preview_header, allowExecute ? ToolsMessages.script_preview_execute : null, true, null);
     }
 
     /**
@@ -80,6 +90,8 @@ final class ScriptPreviewDialog extends JDialog {
      * @param header       text above the script; a header with line breaks keeps them
      * @param executeLabel label of the button that runs the script, or null to only show the script
      * @param allowOpen    show "Open in Query Window" (not for a save confirmation: the changes stay in the grid)
+     * @param options      makes the options shown between the header and the script, given what replaces the script
+     *                     when they change; null for none
      */
     private ScriptPreviewDialog(
         @NotNull Component owner,
@@ -87,17 +99,15 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @NotNull String header,
         @Nullable String executeLabel,
-        boolean allowOpen
+        boolean allowOpen,
+        @Nullable Function<Consumer<String>, JComponent> options
     ) {
         super(owner instanceof Window window ? window : SwingUtilities.getWindowAncestor(owner), title, ModalityType.APPLICATION_MODAL);
         setIconImages(ChromiteIcons.getWindowIcons());
 
-        SqlEditorPanel.SqlTextArea textArea = new SqlEditorPanel.SqlTextArea();
-        // Scripts of SQLUtils.generateScript have the platform line separator (CRLF on Windows); the document holds "\n" only
-        textArea.setText(SqlFileContent.toEditorText(script));
-        textArea.setCaretPosition(0);
+        this.script = script;
+        showScript(script);
         textArea.setEditable(false);
-        textArea.discardAllEdits();
         RTextScrollPane scrollPane = new RTextScrollPane(textArea, true);
         textArea.applyTheme();
 
@@ -113,7 +123,7 @@ final class ScriptPreviewDialog extends JDialog {
         openButton.setToolTipText(ToolsMessages.script_preview_open_tip);
         openButton.addActionListener(e -> close(Result.OPEN_IN_EDITOR));
         JButton copyButton = new JButton(ToolsMessages.script_preview_copy);
-        copyButton.addActionListener(e -> DBWorkbench.getPlatformUI().copyTextToClipboard(script, false));
+        copyButton.addActionListener(e -> DBWorkbench.getPlatformUI().copyTextToClipboard(this.script, false));
         JButton cancelButton = new JButton(executeLabel != null ? ToolsMessages.button_cancel : ToolsMessages.button_close);
         cancelButton.addActionListener(e -> close(Result.CLOSE));
 
@@ -130,7 +140,17 @@ final class ScriptPreviewDialog extends JDialog {
 
         JPanel content = new JPanel(new BorderLayout());
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        content.add(headerLabel, BorderLayout.NORTH);
+        if (options == null) {
+            content.add(headerLabel, BorderLayout.NORTH);
+        } else {
+            // The options right above the script they change
+            JComponent optionsComponent = options.apply(this::showScript);
+            optionsComponent.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(headerLabel, BorderLayout.NORTH);
+            top.add(optionsComponent, BorderLayout.SOUTH);
+            content.add(top, BorderLayout.NORTH);
+        }
         content.add(scrollPane, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         setContentPane(content);
@@ -140,6 +160,17 @@ final class ScriptPreviewDialog extends JDialog {
         setSize(760, 480);
         setLocationRelativeTo(owner);
         SwingUtilities.invokeLater(cancelButton::requestFocusInWindow);
+    }
+
+    /**
+     * Shows the script in place of the one shown.
+     */
+    private void showScript(@NotNull String script) {
+        this.script = script;
+        // Scripts of SQLUtils.generateScript have the platform line separator (CRLF on Windows); the document holds "\n" only
+        textArea.setText(SqlFileContent.toEditorText(script));
+        textArea.setCaretPosition(0);
+        textArea.discardAllEdits();
     }
 
     private void close(@NotNull Result result) {
@@ -173,7 +204,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @NotNull String saveLabel
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, null);
         dialog.setVisible(true);
         return dialog.result == Result.EXECUTE;
     }
@@ -194,7 +225,7 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         boolean allowOpen
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, null, allowOpen, null);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -208,7 +239,27 @@ final class ScriptPreviewDialog extends JDialog {
      */
     @NotNull
     static Result confirmChange(@NotNull Component owner, @NotNull String title, @NotNull String header, @NotNull String script) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true);
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, null);
+        dialog.setVisible(true);
+        return dialog.result;
+    }
+
+    /**
+     * {@link #confirmChange(Component, String, String, String)} with options of the change between the header and the
+     * script. The options replace the shown script when they change, so that what is shown is what runs; the caller keeps
+     * the script of the last change and runs or opens that one.
+     *
+     * @param options makes the options' component, given what shows a new script (called on the event dispatch thread)
+     */
+    @NotNull
+    static Result confirmChange(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull String header,
+        @NotNull String script,
+        @NotNull Function<Consumer<String>, JComponent> options
+    ) {
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, ToolsMessages.script_preview_execute, true, options);
         dialog.setVisible(true);
         return dialog.result;
     }
