@@ -86,8 +86,8 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
   - **삭제**: 다른 작업과 같다(삭제 / 취소, 취소가 기본).
 - **SWT에서 저장한 작업**: 저장 형식이 같아 목록에 나오고 위와 같이 실행·편집·삭제된다. SWT 작업의 "끝나면 테이블 열기"(Swing 마법사는 끔)는
   그 테이블을 개체 탐색기에서 고르고 Object Details를 연다(F7과 같은 문서, 2026-12-05부터. 그 전에는 고르기만 했고 2026-11-08 전에는 아무 일도
-  하지 않음, swt-parity B-E12). 화면에 칸이 없는 SWT 설정(날짜·숫자 형식 프로필,
-  내보낸 뒤 명령)은 편집 후 다시 저장해도 남는다.
+  하지 않음, swt-parity B-E12). SWT 작업의 데이터 형식 프로필(2026-11-08부터)과 내보낸 뒤 명령(2026-12-15부터)은 마법사의 칸에 들어오고
+  그 칸대로 저장된다([swing-data-transfer.md](swing-data-transfer.md) "고급 옵션", "끝나면 명령 실행").
 - 연결 열: 내보내기·복사는 원본 연결, 가져오기는 대상 연결(저장된 설정에서 읽음, 연결하지 않음).
 
 ### SQL 스크립트 작업
@@ -566,3 +566,5 @@ Database Tasks의 오른쪽 클릭 메뉴.
 - 2026-12-15 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥을 보존(`DTSavedTasks.storeTask`), Database Tasks의 작업 복사(앱 변경 355,
   `chromite/port-saved-task-variables-copy`, swt-parity C-43·C-43a). "작업 복사", "작업 변수", "확인: 작업 변수 보존과 작업 복사". 작업 파일 위치를
   `.chromite/tasks.json`으로 바로잡음.
+- 2026-12-15 내보내기 작업의 끝난 뒤 명령이 마법사의 칸에 들어오고 그 칸대로 저장됨(앱 변경 #371, `chromite/port-export-command`). "SWT에서 저장한 작업"의
+  형식 프로필 문장도 바로잡음(2026-11-08부터 칸이 있음).

@@ -44,7 +44,7 @@ DBeaver의 데이터 전송(`com.seizia.chromite.data.transfer` 모델 + `.ui` S
 | `DataTransferWizard.openWizard` | `DataTransferWizard.createSettings` | `new DataTransferSettings(producers, consumers, …, selectDefaultNodes=true, isExport, false, false)` |
 | `DataTransferPagePipes` (형식 고르기) | `DataExportWizard.FormatPage` | `StreamTransferConsumer` 노드의 `getAvailableProcessors(원본)` → `selectConsumer(노드, 처리기, true)` |
 | `StreamConsumerPageSettings.activatePage/deactivatePage` | `FormatSettingsPage` | `new PropertySourceCustom(processor.getProperties(), 기억한 값)` → `getPropertiesWithDefaults()` → `setProcessorProperties` |
-| `StreamConsumerPageOutput` | `OutputPage` | `StreamConsumerSettings`의 폴더·패턴·문자 집합·BOM·하나의 파일·ZIP·클립보드, 이벤트 처리기 `showInExplorer`, `failedExportFileCleaner` |
+| `StreamConsumerPageOutput` | `OutputPage` | `StreamConsumerSettings`의 폴더·패턴·문자 집합·BOM·하나의 파일·ZIP·클립보드, 이벤트 처리기 `showInExplorer`, `failedExportFileCleaner`, `executeCommand`(아래 "끝나면 명령 실행") |
 | `StreamProducerPageSettings.updateSingleConsumer` | `DataImportWizard.loadMapping` | `new StreamTransferProducer(new StreamEntityMapping(file), 처리기)`, `updateProducerSettingsFromStream`, `new DatabaseMappingContainer(settings, entityMapping)` + `setTarget(테이블)` |
 | `DatabaseConsumerPageMapping.setMappingTargetContainer` | 같은 곳 | `refreshMappingType(monitor, existing, …)`(이름·순서 자동 매핑) |
 | `DataTransferWizard.DataTransferWizardExecutor.runTask` | `DataTransferWizard.startTransfer` | 임시 작업(`createTemporaryTask`) + `DTTaskHandlerTransfer.executeWithSettings` |
@@ -112,6 +112,7 @@ DBeaver의 데이터 전송(`com.seizia.chromite.data.transfer` 모델 + `.ui` S
   마법사가 두 항목을 대신하지 못한다. 그래서 `ResultSetExport`는 지우지 않았다(CLAUDE.md 4번: 쓸모없어진 코드가 아님).
 - **형식:** `StreamTransferConsumer` 노드의 처리기 전체(순서 `order`, 이름). Swing 제품 기준 CSV, DbUnit, HTML, JSON, Markdown, SQL, Source code, TXT, XML, XLSX(`data.office`).
 - **설정 기억:** 폴더, 파일 이름 패턴, 문자 집합, BOM, 형식, 폴더 열기는 이 번들 설정 저장소(`dataTransfer.export.*`)에 저장한다. 형식별 속성은 실행 중에만 기억한다.
+  끝나면 실행할 명령은 기억하지 않는다(아래 "끝나면 명령 실행").
 - **같은 이름 파일:** 기본값은 Ask(모델이 `showUserChoice`로 묻는다). 모델의 `loadSettings` 기본값(PATCHNAME)이 아니라 필드 기본값(ASK)을 따랐다.
 
 ### 테이블 복사 (Database 대상)
@@ -457,7 +458,7 @@ SQL Server·MariaDB 원본 22열). PostgreSQL → SQL Server·MariaDB의 `c_nume
   - `producer`: 원본 읽기 설정 단계의 칸에 들어가는 것 — `fetchSize`, `openNewConnections`, `queryRowCount`, `extractType`, `segmentSize`
     (기본: 새 연결, 행 수 세기, 모델 필드 기본값).
 - 거절(오류로 멈춤, Messages에 이유와 받는 값 목록): `type` 없음, 모르는 형식, 모르는 형식 속성, 위 목록 밖의 `consumer`/`producer` 옵션(`includePipesConfiguration`,
-  `formatterProfile`, 실행 명령, 열 매핑, 결과 표 선택 옵션 등), 다음 문장이 데이터를 바꾸지 않는 SELECT 하나가 아님(`DataExportWizard.canExportQuery`).
+  `formatterProfile`, 실행 명령(마법사의 칸이 있지만 SQL 문서의 글이 명령을 정하게 두지 않는다), 열 매핑, 결과 표 선택 옵션 등), 다음 문장이 데이터를 바꾸지 않는 SELECT 하나가 아님(`DataExportWizard.canExportQuery`).
   SWT는 모르는 형식 속성을 로그만 남기고 건너뛰었지만 그러면 사용자가 준 옵션이 조용히 무시된다. SELECT만 받는 것은 내보내기가 새 연결에서 쿼리를 실행하므로
   데이터를 바꾸는 문장이 쿼리 창의 수동 커밋 트랜잭션 밖에서 커밋되면 안 되기 때문이다.
 - 명령으로 연 마법사는 폴더·패턴·형식·형식 속성을 기억하지 않는다. 스크립트의 옵션이 Export Data…의 기본값을 바꾸면 안 되기 때문이다.
@@ -837,9 +838,38 @@ SWT 대조 C-36(테이블 복사 고급), C-37(내보내기 고급). 브랜치 `
   [기존, 다시 만들기, 건너뛰기], 없는 열은 새 열(전과 같음). 가져오기 대상 목록에 스트림 테이블 둘(연속 스트림 테이블은 뷰 종류라 없음), `acceptsEmptying` false.
   실제 복사·가져오기는 실행하지 않았다.
 
+## 끝나면 명령 실행 (2026-12-15, 앱 변경 #371)
+
+- **목적:** SWT 출력 페이지의 "Execute process on finish"(이벤트 처리기 `executeCommand`, `ExecuteCommandEventProcessor`)를 Swing 내보내기 마법사에서
+  켜고 고칠 수 있게 한다. 전에는 SWT에서 저장한 작업으로만 닿았다.
+- **화면:** 출력 단계의 "Run a command when done" 체크 상자, "Command", "Working directory"(찾아보기). SWT 구성 대화상자의 칸과 같다(명령, 작업 폴더).
+  파일로 내보낼 때만 켜지고(클립보드면 꺼짐, SWT `isApplicable`), 켜고 명령을 비우면 다음으로 넘어가지 않는다(SWT `isComplete`). 작업 폴더는 비우면 저장하지 않는다.
+  요약에 "When done, runs (asks first): 명령"과 작업 폴더 줄. 출력 단계가 기본 창 크기보다 길어져 칸을 스크롤 창에 넣었다.
+- **저장만 한다:** 마법사는 명령을 `eventProcessors.executeCommand`(`command`, `workingDirectory`)에 넣을 뿐 실행하지 않는다. 실행은 늘 모델 처리기가
+  `UIServiceShellCommands.validate`(범위 없음)를 거쳐 `SwingShellCommandsService`의 확인을 받는다([shell-command-approval.md](shell-command-approval.md)).
+  범위가 없어 "항상 허용"이 없고 Finish와 Database Tasks 실행마다 묻는다. 예약 실행은 예약을 켤 때 받은 동의로 실행되고, 명령이나 작업 폴더가 바뀌면
+  예약이 멈춘다([task-scheduling.md](task-scheduling.md) "동의 지문과 한 번만 묻는 확인").
+- **기억하지 않음:** 다른 출력 설정과 달리 명령은 설정 저장소에 남기지 않는다. 다음 내보내기가 사용자가 그때 정하지 않은 명령을 실행하지 않게 하기 위해서다.
+  저장된 작업을 편집하면 그 작업의 명령이 칸에 들어간다(`DataExportWizard.applyTaskCommand`). 끄고 저장하면 작업에서 빠진다.
+- **거절하면:** 처리기의 오류(`Shell command was not approved`)를 모델(`StreamTransferConsumer.finishTransfer`)이 "Transfer event processor" 오류로 보이고
+  전송을 "Failed to finish transfer"로 끝낸다. 파일은 이미 다 쓰였고 "실패하면 파일 삭제"를 켜 두어도 남는다(아래 확인). 거절을 실패가 아닌 것으로 바꾸려면 모델
+  수정이 필요해 이 변경에서는 하지 않았다.
+- **확인 (이 브랜치 빌드, 앱 안 테스트 에이전트, SQLite 테이블 3행, 명령은 표시 파일에 한 줄을 더하는 것):**
+  - Finish, 확인에서 Cancel: 명령 실행 안 됨(표시 파일 없음), CSV 4줄 남음, 진행 페이지 "The transfer failed", 오류 "Failed to finish transfer".
+  - Finish, Run Once, 상대 경로 명령과 작업 폴더: 작업 폴더에 표시 한 줄, 전송 성공. 확인 대화상자에 작업 폴더와 `${table}`을 바꾼 명령이 보임.
+  - 명령 없는 내보내기: 확인 없음, 저장된 이벤트 처리기에 `executeCommand` 없음. 클립보드를 켜면 체크 상자와 칸이 꺼지고 끄면 돌아옴. 빈 명령은
+    "Enter the command to run when done."으로 멈춤. 폴더·패턴·시각 형식·BOM·같은 이름 파일 설정은 작업에 전과 같이 저장됨.
+  - 작업으로 저장 → 편집: 체크·명령·작업 폴더가 칸에 들어옴, 명령을 바꿔 저장하면 작업 파일이 바뀜, 끄고 저장하면 `executeCommand`가 빠지고 다시 켜면 들어감.
+  - Database Tasks 실행: 매번 확인. Cancel이면 실행 실패와 표시 없음, Run Once면 성공과 표시 한 줄.
+  - 예약 실행(예약을 켠 뒤 스케줄러의 작업): 확인 없이 한 번 실행. 작업 폴더만 바꾸면 동의가 맞지 않아 실행하지 않고 "The task was changed after its schedule
+    was turned on"으로 실패.
+  - 한국어 화면: "완료되면 명령 실행", "명령", "작업 폴더", 요약 "완료되면 실행(먼저 물음)".
+
 ## upstream 대비 변경점
 
-- SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 실행 명령 이벤트 처리기, 원격 파일 시스템, 동시 추출 수는 이 화면에 없다.
+- SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템, 동시 추출 수는 이 화면에 없다. 실행 명령 이벤트 처리기는
+  2026-12-15에 출력 단계에 더했다(위 "끝나면 명령 실행"). SWT의 "구성" 링크와 대화상자 대신 출력 단계의 칸이고,
+  명령을 기억하지 않는다(SWT 마법사는 노드 설정 전체를 대화상자 설정에 저장해 다음 내보내기에 다시 썼다).
   형식 프로필, 열 고르기, 분할 파일, 원본 읽기 설정은 2026-11-08에 더했다(위 "고급 옵션").
 - 테이블 복사의 대상은 트리 대화상자 대신 연결·데이터베이스·스키마 콤보로 고른다. 새 테이블 속성 편집, 기존 테이블 고르기 대화상자([browse]),
   매핑 저장·불러오기(작업 저장으로 대신)는 없다. 매핑 규칙, 열 값(변환기), 중복 키 처리는 2026-11-08에 더했다.
@@ -1106,3 +1136,5 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-07 앱 변경 301(`chromite/transfer-ddl-keeps-user-transaction`): 단일 연결에서 새 대상 테이블의 DDL이 기본 세션을 커밋해 사용자의 열린 트랜잭션을
   묻지 않고 커밋하던 것. 별도 연결이 켜져 있으면 DDL을 새 연결에서, 꺼져 있으면 기존 질문을 DDL 전에. 위 "취소·실패 때 넣기 트랜잭션",
   [transactions.md](transactions.md) "데이터 전송 대상 DDL의 트랜잭션".
+- 2026-12-15 앱 변경 #371(`chromite/port-export-command`, SWT 대조 C-38): 내보내기 출력 단계의 끝나면 명령 실행(명령, 작업 폴더), 저장된 작업의 명령을
+  칸에 넣음, 출력 단계 스크롤. 예약 동의 지문과 확인 문구에 작업 폴더. 위 "끝나면 명령 실행".

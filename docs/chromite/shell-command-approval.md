@@ -14,6 +14,8 @@
 Swing 화면에는 이 명령을 편집하는 곳이 없어서, 사용자가 모르는 명령이 연결할 때 실행될 수 있었다.
 2026-11-08부터 연결 대화상자 Options의 Shell Commands 탭에서 연결 이벤트 명령을 고칠 수 있다([swing-conn-advanced.md](swing-conn-advanced.md) "셸 명령").
 그 탭에서 입력하거나 고친 명령도 승인 기록에 바로 넣지 않는다. 처음 실행할 때 이 승인 대화상자를 거친다(SWT는 편집 화면에서 입력한 명령을 승인 기록에 넣었다).
+2026-12-15부터 데이터 내보내기 마법사의 출력 단계에서 전송 뒤 명령을 고칠 수 있다([swing-data-transfer.md](swing-data-transfer.md) "끝나면 명령 실행").
+마법사는 명령을 저장만 하고, 실행할 때마다 이 대화상자를 거친다.
 
 SWT를 지운 뒤(#68) 승인 서비스(`UIServiceShellCommands`)를 등록하는 곳이 없어졌다. 세 호출부가 모두 `if (service != null)`로 확인을 건너뛰어 승인 없이 실행했다.
 감사 기록: [swt-parity/A-platform.md](swt-parity/A-platform.md) S4.
@@ -67,8 +69,8 @@ SWT를 지운 뒤(#68) 승인 서비스(`UIServiceShellCommands`)를 등록하�
   - 프로젝트 폴더 밖이라서 가져오거나 공유한 연결 설정이 승인을 함께 들여올 수 없다.
   - SWT가 남긴 항목(명령 문자열만)은 새 형식과 맞지 않아 쓰이지 않고 파일에 그대로 남는다. 전역 승인을 이어받지 않으므로 처음 한 번은 다시 묻는다.
   - 승인을 지우는 화면은 없다. 파일에서 해당 줄을 지우면 된다(SWT의 "승인한 명령 관리" 링크는 SWT 연결 이벤트 편집 화면에 있었다).
-- **데이터 전송 단계는 기억하지 않는다.** 연결에 묶이지 않는 단계이고, Swing 내보내기 마법사는 이 단계를 고를 수 없다(SWT에서 저장한 작업으로만 닿는다).
-  범위를 따로 만들지 않고 매번 묻는다.
+- **데이터 전송 단계는 기억하지 않는다.** 연결에 묶이지 않는 단계다. 내보내기 마법사의 출력 단계나 저장된 작업에서 명령이 바뀔 수 있으므로
+  범위를 따로 만들지 않고 매번 묻는다(Finish, Database Tasks 실행). 예약 실행은 예약을 켤 때 받은 동의로 실행된다([task-scheduling.md](task-scheduling.md)).
 - **기본 단추는 Cancel이다.** Enter를 누르거나 창을 닫아서 실행되는 일이 없게 한다.
 - **취소는 오류로 알린다.** SWT처럼 예외를 던진다. 연결이 왜 안 됐는지 사용자가 알 수 있다. 예외 문구는 영어다(AGENTS.md "Hardcode").
 
@@ -136,3 +138,5 @@ UI 조작은 실행 중인 앱에 붙이는 스크래치 테스트 도구로 했
 - 2026-11-08 저장된 네이티브 도구 작업의 명령줄 승인(작업 범위 `getTaskScope`, 문맥 문구 `model_shell_command_context_task`·`model_shell_command_event_saved_task`),
   "항상 허용" 안내 문구(`chromite/p4-tasks-native`, [swing-database-tasks.md](swing-database-tasks.md))
 - 2026-11-08 연결 이벤트 명령 편집 탭이 생김. 편집한 명령도 실행 전에 승인을 받는다(실행 확인: Cancel이면 연결 안 됨, Run Once면 연결됨)(`chromite/p4-connection-tools`)
+- 2026-12-15 내보내기 마법사가 전송 뒤 명령을 고칠 수 있게 됨. 승인은 그대로 매번(실행 확인: Cancel이면 실행 안 됨, Run Once면 한 번 실행)
+  (앱 변경 #371, `chromite/port-export-command`)

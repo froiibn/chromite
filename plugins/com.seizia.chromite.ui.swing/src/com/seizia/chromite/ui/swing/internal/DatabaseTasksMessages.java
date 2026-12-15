@@ -34,6 +34,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-17 편집 화면이 없는 작업의 Edit 도구 설명 키를 지움(Edit가 그 작업에서 숨음, 앱 변경 #141, docs/chromite/context-menus.md)
  * - 2026-12-06 결과 글이 있는 성공 tasks_result_success_text 추가(앱 변경 267, docs/chromite/swing-database-tasks.md)
  * - 2026-12-15 작업 복사 문구 tasks_copy* 추가(앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사")
+ * - 2026-12-15 일정을 켤 때 끝나고 실행할 명령의 작업 폴더 문구 tasks_schedule_finish_command_directory 추가(앱 변경 #371,
+ *   docs/chromite/task-scheduling.md)
  */
 public class DatabaseTasksMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages"; //$NON-NLS-1$
@@ -134,6 +136,7 @@ public class DatabaseTasksMessages extends NLS {
     public static String tasks_schedule_manual_commit;
     public static String tasks_schedule_changed;
     public static String tasks_schedule_finish_command;
+    public static String tasks_schedule_finish_command_directory;
     public static String tasks_schedule_open_transaction;
     public static String tasks_schedule_file_ask;
     public static String tasks_schedule_command_note;
