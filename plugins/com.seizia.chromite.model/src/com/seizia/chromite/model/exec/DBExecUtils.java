@@ -68,6 +68,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.net.Authenticator;
 import java.nio.channels.ClosedByInterruptException;
 import java.util.*;
+import java.util.function.UnaryOperator;
 
 /**
  * Execution utils
@@ -96,6 +97,9 @@ import java.util.*;
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-13 {@link #getResultSetReadOnlyStatus}: 이유 문구를 {@code ModelMessages}에서 가져온다. 결과 뷰어의 읽기 전용 줄에
  *   그대로 보이는 화면 문구라 한국어 화면에 영어 이유가 섞였다 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
+ * - 2026-12-15 {@link #bindAttributes}: 결과 집합을 설명하는 쿼리를 호출자가 정할 수 있다({@code resultQuery}). 여러 문장 배치의
+ *   쿼리 글은 첫 문장으로만 해석되어, SQL Server 배치의 둘째 이후 결과의 같은 이름 열이 첫 문장의 테이블과 그 키에 묶여 편집이
+ *   그 테이블에 쓰였다. 문장 하나인 쿼리는 호출자가 그대로 넘긴다 (앱 변경 408, docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  */
 public class DBExecUtils {
 
@@ -901,6 +905,30 @@ public class DBExecUtils {
         @NotNull DBDAttributeBinding[] bindings,
         @Nullable List<Object[]> rows
     ) throws DBException {
+        bindAttributes(session, sourceEntity, resultSet, bindings, rows, UnaryOperator.identity());
+    }
+
+    /**
+     * Binds the columns of a result set to table columns and row identifiers, as {@link #bindAttributes(DBCSession,
+     * DBSEntity, DBCResultSet, DBDAttributeBinding[], List)}, with the query text that describes this result set given
+     * by the caller.
+     *
+     * @param resultQuery maps the query that the result set's statement ran to the query whose text describes this
+     *                    result set, or to null when that is not known. A query of several statements (a SQL Server
+     *                    batch) returns a result set per statement, but its text is parsed as its first statement only:
+     *                    the caller that knows which result set this is gives that result set's own statement, or null
+     *                    when it is not known. A query of one statement describes all its result sets (the later
+     *                    result sets of CALL or EXEC) and is given as it is. Without a query the columns are bound only
+     *                    by the table names the driver reports for them.
+     */
+    public static void bindAttributes(
+        @NotNull DBCSession session,
+        @Nullable DBSEntity sourceEntity,
+        @Nullable DBCResultSet resultSet,
+        @NotNull DBDAttributeBinding[] bindings,
+        @Nullable List<Object[]> rows,
+        @NotNull UnaryOperator<SQLQuery> resultQuery
+    ) throws DBException {
         DBRProgressMonitor monitor = session.getProgressMonitor();
         DBPDataSource dataSource = session.getDataSource();
         DBPDataSourceContainer container = dataSource.getContainer();
@@ -935,8 +963,11 @@ public class DBExecUtils {
                         // Discover from entity metadata
                         Object sourceDescriptor = executionSource.getSourceDescriptor();
                         if (sourceDescriptor instanceof SQLQuery query) {
-                            sqlQuery = query;
-                            entityMeta = sqlQuery.getEntityMetadata(false);
+                            // The text of a batch describes its first result set only (#408)
+                            sqlQuery = resultQuery.apply(query);
+                            if (sqlQuery != null) {
+                                entityMeta = sqlQuery.getEntityMetadata(false);
+                            }
                         }
                         if (entityMeta != null) {
                             entity = DBUtils.getEntityFromMetaData(mdMonitor, session.getExecutionContext(), entityMeta);

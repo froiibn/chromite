@@ -1374,6 +1374,49 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
   다만 MySQL·MariaDB에서 쿼리 글의 `db.table`(파서가 `db`를 스키마로 줌)은 기본 데이터베이스 안에서 `db`를 찾다가 null이 된다(전후 같음, 드라이버 메타데이터가 대신 묶음).
 - 회귀 테스트는 실행하지 않았다. 넣는다면 `DBUtilsTest`에 이름 모양별 `getObjectByPath`(주어진 스키마에 없는 이름 → null, 이름 없음 → 기본 스키마, 시노님 → 시노님)와 `SQLQuery`의 WITH 단일 원본 테스트다.
 
+#### 배치의 둘째 이후 결과 (2026-12-15, 앱 변경 408)
+
+- **결함:** SQL Server에서 `SELECT * FROM a; SELECT * FROM b`를 한 배치로 실행하면 Result 2(b의 행)의 `id` 열이 `a.id`에, 행 식별자가 a의 기본 키에 묶여
+  편집할 수 있었다. 나머지 열은 묶이지 않아 읽기 전용. Result 2의 `id`를 고쳐 저장하면 `UPDATE … chr_408_a SET id=… WHERE id=…`가 실행되어 a의 행이 바뀌었다
+  (미리 보기와 다른 연결의 읽기로 확인).
+- **원인:** `DBExecUtils.bindAttributes`는 결과 집합의 문장이 실행한 쿼리(`DBCExecutionSource.getSourceDescriptor()`)의 글에서 단일 원본 테이블과 선택 항목을 읽는다.
+  쿼리 창은 배치를 쿼리 하나로 보내므로(`SQLScriptBatches`) 모든 결과 집합의 원본이 배치 쿼리 하나이고, `SQLQuery`는 JSQLParser로 첫 문장만 읽는다. SQL Server
+  드라이버는 열의 테이블 이름을 주지 않으므로(위 표) 모든 결과의 열이 첫 문장의 테이블로 대체되고, 그 테이블에 같은 이름의 열이 있는 열(`id`)만 묶였다.
+  첫 문장이 UPDATE면 단일 원본은 있어도 선택 항목이 없어 아무 열도 묶이지 않았다.
+- **고침:** 쿼리 창의 결과 수신기(`ResultSetGridReceiver.forQueryResult`, `SqlEditorPanel.QueryHandler.createGridReceiver`)가 결과를 만든 문장(배치 다시 읽기와 같은
+  `SQLQueryDataContainer.restrictToResultSet`, [sql-batch-reread.md](sql-batch-reread.md))을 `bindAttributes`의 새 인자 `resultQuery`로 넘긴다. 실행한 쿼리가
+  여러 문장 배치면 그 문장의 글로 묶고, 문장을 정하지 못한 결과(배치 안 EXEC 뒤, SET·DECLARE 뒤 결과)는 쿼리 글 없이 드라이버가 알려 준 테이블로만 묶는다.
+  정하지 못하면 SQL Server·Oracle은 묶이는 열이 없어 기존 이유 "읽기 전용: 테이블 열 없음"이다. 문장 하나인 쿼리(따로 실행한 `CALL`·`EXEC`, 블록)는 결과가
+  여럿이어도 모든 결과를 전처럼 그 쿼리 글로 묶는다. 문장 하나인지는 `restrictToResultSet`과 같은 방법으로 정한다(`SQLBatchResultStatement.find`가 첫 결과의
+  문장으로 쿼리 자신을 돌려주면 문장 하나): 스크립트 파서가 문장 하나로 꺼낸 쿼리(`representsOneStatement`, 문장 하나인 SQL Server 배치 포함)와, 선택해서
+  Ctrl+Enter로 실행해 그 표시가 없지만 방언의 분리기로 문장 하나인 쿼리가 여기에 든다. 다시 읽기(필터, 정렬, 새로 고침)는 이미 그 문장만 실행하므로 그대로다.
+  인자가 없는 `bindAttributes`(내보내기의 `DTUtils`, `DataExporterCSV`, `DataExporterXLSX`)는 전처럼 실행한 쿼리를 쓴다.
+- **전후(SQL Server 2022, 수동 커밋, 영어·한국어 같음):**
+
+| 실행 | 전 | 후 |
+|---|---|---|
+| `SELECT * FROM a; SELECT * FROM b` | Result 1 a, Result 2 **a(`id`만, a의 키)** | Result 1 a, Result 2 b(모든 열, b의 키) |
+| `SELECT * FROM a; SELECT * FROM b; SELECT * FROM c` | Result 2·3 **a** | b, c |
+| `SELECT * FROM b; SELECT * FROM a` | Result 2(a의 행) **b(`id`만)** | a |
+| `SELECT * FROM a; SELECT * FROM a WHERE id > 1` | 둘 다 a | 같음 |
+| `UPDATE a …; SELECT * FROM b` | 읽기 전용(테이블 열 없음) | b |
+| `SELECT 1/0 …; SELECT * FROM b`(0으로 나누기) | Result 2 읽기 전용 | Result 2 b |
+| `SET NOCOUNT ON; SELECT * FROM b`, `EXEC proc`(두 결과) | 읽기 전용 | 같음 |
+| 없는 테이블·없는 열·변환 오류가 첫 문장 | (서버가 배치를 멈춤, 뒤 결과 없음) | 같음 |
+| 단일 SELECT, 조인, 식, 키 없는 테이블, Explorer Select Top 1000 Rows | a / 여러 테이블 / a / 고유 키 없음 / b | 같음 |
+| 세미콜론 없는 여러 문장(`a` 줄바꿈 `b`, `a`·`b`·`c` 세 줄, 한 줄 `a b`, `a` 줄바꿈 `b; c`, `UPDATE a …` 줄바꿈 `b`), F5와 선택 뒤 Ctrl+Enter | 모든 결과 읽기 전용(코드로 판단) | 같음: 모든 결과 읽기 전용(테이블 열 없음) |
+| 선택 뒤 Ctrl+Enter: `a; b` / `EXEC proc` | — | a, b / 둘 다 읽기 전용 |
+
+  다른 DB: PostgreSQL·MariaDB·Oracle은 문장마다 따로 실행하므로 단일·조인·식·키 없음·두 문장·Select Top이 전후 같다. MariaDB `CALL proc()`(두 결과)는
+  F5로도 선택 뒤 Ctrl+Enter로도 문장 하나라 전후 둘 다 `CALL` 글로 묶여 읽기 전용이다. Oracle `DBMS_SQL.RETURN_RESULT` 두 결과는 전후 읽기 전용.
+- **한계:** 결과 집합 순서를 문장 종류로 맞추므로(sql-batch-reread.md "한계") 결과 집합을 돌려주는 트리거나, 결과 집합 없이 실패하고 계속된 SELECT가 있으면 결과가
+  다른 SELECT의 문장으로 묶일 수 있다. SQL Server에서 시험한 실패는 어긋나지 않았다.
+  세미콜론 없이 이어 쓴 T-SQL 문장들은 방언의 분리기가 나누지 못해 "문장 하나"로 보이고, 둘째 이후 결과에도 그 글이 넘어간다. 그래도 다른 테이블에 묶이지
+  않는 것은 `SQLQuery`의 파서(JSQLParser 5.3)가 첫 문장 뒤의 `SELECT`·`UPDATE`에서 글 전체를 읽지 못해 단일 원본도 선택 항목도 만들지 않기 때문이다
+  (위 표의 다섯 경우, 결과 1도 읽기 전용). 파서가 이런 글의 첫 문장만 읽게 바뀌면 이 경우가 원래 결함으로 돌아가므로, 그때는 둘째 이후 결과에 글을 넘기는
+  조건을 `bindAttributes`가 글에서 쓰는 것(단일 원본 `getEntityMetadata`, 선택 항목)이 없을 때로 좁혀야 한다.
+- 회귀 테스트는 실행하지 않았다.
+
 ### 편집 동작
 
 | 동작 | 방법 |
@@ -4504,3 +4547,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   (모델의 연결 한 번짜리 넘기기, 저장하지 않음, 앱 변경 404, `chromite/typed-password-reasked`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "EDT에서 모델을 기다리는 곳" 절: `readAndDispatchEvents`·`createLoadingService`를 EDT에서 부르는 곳이 없음을 코드와 앱 안 EDT 표본으로 확인, 바꾸지 않음
   (앱 변경 406, SWT 이식 P18, `chromite/port-platform-leftovers`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "결과 그리드의 테이블 묶기"의 "배치의 둘째 이후 결과": 여러 문장 배치의 쿼리 창 결과의 열을 배치 글이 아니라 그 결과를 만든 문장의 글로 묶음(문장 하나인
+  쿼리는 전처럼, 세미콜론 없는 T-SQL 문장들은 파서가 읽지 못해 읽기 전용임을 확인). SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과 키에 묶여 편집이 그 테이블에 쓰던 결함(앱 변경 408, `chromite/batch-result-wrong-table-binding`). 회귀 테스트는 실행하지 않았다.
