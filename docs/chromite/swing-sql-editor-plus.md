@@ -480,11 +480,14 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
 
 ### SQL 서식과 편집 명령
 
-- 서식은 SWT의 서식 전략(`SQLFormattingStrategy.format`)과 같이 DBeaver 서식기(`SQLFormatUtils.formatSQL`, `SQLFormatterConfigurationRegistry`)를 쓴다.
+- 서식은 SWT의 서식 전략(`SQLFormattingStrategy.format`)과 같이 DBeaver 서식기(`SQLFormatterConfiguration`, `SQLFormatterConfigurationRegistry`)를 쓴다.
   연결 방언과 연결 설정 저장소로 `SQLSyntaxManager`를 만들고, 연결이 없으면 표준 SQL 방언이다(연결 안 된 연결은 드라이버의 스크립트 방언).
 - 설정: Tools > Options > Editor > Formatting의 Style(Default, Compact = 서식기 `default`, `compact`)과 Keyword case(Database default, Upper, Lower, As typed).
   SWT 설정과 같은 플랫폼 설정 키(`sql.format.formatter`, `sql.format.keywordCase`)에 쓰므로 연결별로 따로 정하지 않은 모든 연결에 적용된다.
-  기본값은 DBeaver 그대로(Default, Database default: 키워드를 DB가 이름을 저장하는 대소문자로 바꿈)다. 외부 서식기는 명령줄 설정이 필요해 목록에 넣지 않았다.
+  기본값은 DBeaver 그대로(Default, Database default: 키워드를 DB가 이름을 저장하는 대소문자로 바꿈)다.
+  같은 절의 세부 설정(2026-12-15, 앱 변경 389): 공백으로 들여쓰기·들여쓰기 크기(Swing 키, 기본 공백 4칸), 쉼표·닫는 괄호 앞 줄 바꿈(Default만),
+  빈 줄에 문 구분 기호(SWT 모델 키). Editor 페이지의 미리 보기가 저장하지 않은 값으로 서식한 견본을 보인다([swing-options.md](swing-options.md) "서식기 세부 설정").
+  외부 서식기는 두지 않는다(결정 D33): Format SQL은 default·compact만 쓰고, 저장된 값이 다른 서식기이면 Default로 서식한다.
 - 선택이 있으면 선택만, 없으면 문서 전체를 바꾸고 되돌리기 한 번에 취소된다(`beginAtomicEdit`). 서식기가 지운 선택 끝의 줄바꿈은 되살린다.
 - 줄바꿈: 편집기 문서는 `\n`만 두고, 저장할 때 파일의 원래 줄바꿈(`SqlFileContent.lineSeparator`, 새 쿼리는 플랫폼 줄바꿈)으로 바꾼다.
   모델의 서식기와 생성기(`SQLFormatterTokenized`, `IndentFormatter`, `SQLTableManager` 등)는 플랫폼 줄바꿈(`GeneralUtils.getDefaultLineSeparator`,
@@ -692,3 +695,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   회귀 테스트는 실행하지 않았다.
 - 2026-12-15 PostgreSQL 예상 계획 옵션(`chromite/port-postgresql-command-options`, 앱 변경 380, 위 "PostgreSQL 예상 계획 옵션"): 계획 탭의 Options로
   VERBOSE·COSTS·SETTINGS·SUMMARY·BUFFERS를 고른다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 예상 계획, 계획 탭 도구 막대.
+- 2026-12-15 Format SQL 서식기 세부 설정(`chromite/port-formatter-dialect-settings`, 앱 변경 389, 위 "SQL 서식과 편집 명령"): 들여쓰기·줄 바꿈·빈 줄 구분 기호를
+  Options에서 정하고, Format SQL은 default·compact 서식기만 쓴다. 회귀 테스트는 실행하지 않았다.

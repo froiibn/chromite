@@ -30,7 +30,9 @@ import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLModelPreferences;
 import com.seizia.chromite.model.sql.SQLSyntaxManager;
-import com.seizia.chromite.model.sql.format.SQLFormatUtils;
+import com.seizia.chromite.model.sql.format.SQLFormatter;
+import com.seizia.chromite.model.sql.format.SQLFormatterConfiguration;
+import com.seizia.chromite.model.sql.registry.SQLFormatterConfigurationRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
@@ -56,10 +58,15 @@ import java.util.function.UnaryOperator;
  * 설계:
  * <ul>
  *     <li>Format SQL은 SWT 편집기의 서식 전략({@code SQLFormattingStrategy.format})과 같이 DBeaver 서식기를 쓴다:
- *     연결 방언과 연결 설정 저장소로 {@link SQLSyntaxManager}를 만들고 {@link SQLFormatUtils#formatSQL}이 설정의 서식기
+ *     연결 방언과 연결 설정 저장소로 {@link SQLSyntaxManager}를 만들고 설정의 서식기
  *     ({@link SQLModelPreferences#SQL_FORMAT_FORMATTER}: default, compact)와 키워드 대소문자({@link ModelPreferences#SQL_FORMAT_KEYWORD_CASE})를 적용한다.
+ *     서식기는 Options가 보이는 둘만 쓴다: 저장된 값이 다른 서식기(SWT 설정을 가져온 외부 서식기는 사용자 PC의 프로그램을 실행함)이면
+ *     Options에 보이는 대로 Default로 서식한다(결정 D33: 외부 서식기는 두지 않음).
  *     두 설정은 플랫폼 설정 저장소에 두고(SWT 설정과 같은 키) Tools &gt; Options에서 바꾼다. 연결 설정 저장소는 플랫폼 저장소를 부모로 가지므로
- *     연결별로 따로 정하지 않은 연결에 적용된다. 연결이 없으면 표준 SQL 방언이다. 서식기는 줄을 플랫폼 줄바꿈(Windows에서 {@code \r\n})으로
+ *     연결별로 따로 정하지 않은 연결에 적용된다. 서식기가 직접 읽는 모델 키 셋(쉼표 앞 줄 바꿈, 닫는 괄호 앞 줄 바꿈, 빈 줄에 구분 기호)도
+ *     같은 저장소의 SWT 키다. 들여쓰기는 모델 키가 없어(SWT는 텍스트 편집기의 탭 설정을 씀) 이 번들 키(공백 수, 탭)로 정해 서식기에 넘긴다.
+ *     서식할 때마다 설정을 읽으므로 저장한 값은 열린 쿼리 창의 다음 서식부터 적용된다.
+ *     연결이 없으면 표준 SQL 방언이다. 서식기는 줄을 플랫폼 줄바꿈(Windows에서 {@code \r\n})으로
  *     나누므로 결과를 문서에 넣기 전에 {@code \n}으로 바꾼다({@link SqlFileContent#toEditorText}): 문서는 {@code \n}만 두고, 저장할 때 파일의
  *     줄바꿈으로 되돌린다.</li>
  *     <li>선택이 있으면 선택한 부분만, 없으면 문서 전체를 바꾼다. 바꾸기는 되돌리기 한 번에 취소되도록 한 편집({@code beginAtomicEdit})으로 묶는다.</li>
@@ -84,6 +91,9 @@ import java.util.function.UnaryOperator;
  *   (앱 변경 #220, docs/chromite/shortcuts.md "주석 키와 템플릿 키")
  * - 2026-12-02 Format SQL 결과의 줄바꿈을 {@code \n}으로 바꿈(앱 변경 #217): 서식기의 {@code \r\n}이 문서에 들어가 저장한 CRLF 파일의 줄 끝이
  *   {@code \r\r\n}, LF 파일은 CRLF·LF 섞임이 됐다 (docs/chromite/swing-sql-editor-plus.md "SQL 서식과 편집 명령")
+ * - 2026-12-15 서식기 세부 설정: 들여쓰기(공백 수, 탭)와 모델 키 셋의 읽기·쓰기, Options 미리 보기가 저장하지 않은 값으로 서식하는
+ *   {@code formatSql}(앱 변경 389, P45, docs/chromite/swing-options.md "서식기 세부 설정"). Format SQL은 default·compact 서식기만 씀:
+ *   저장된 외부 서식기 값(SWT 설정 가져오기)으로 외부 프로그램을 실행하던 경로를 막음(결정 D33)
  */
 final class SqlEditCommands {
 
@@ -94,6 +104,17 @@ final class SqlEditCommands {
      */
     static final String FORMATTER_DEFAULT = "default"; //$NON-NLS-1$
     static final String FORMATTER_COMPACT = "compact"; //$NON-NLS-1$
+
+    /**
+     * Formatter indentation (no model key: SWT took it from the text editor's tab settings). In this bundle's store; the default is
+     * four spaces, the indentation before these settings existed.
+     */
+    static final int DEFAULT_INDENT_SIZE = 4;
+    static final int MIN_INDENT_SIZE = 1;
+    static final int MAX_INDENT_SIZE = 16;
+    private static final String PREF_INDENT_SIZE = "sqlEditor.format.indentSize"; //$NON-NLS-1$
+    // Tabs, not spaces: false (the default) is not stored, so the key has no registered default to keep in step
+    private static final String PREF_INDENT_TABS = "sqlEditor.format.indentTabs"; //$NON-NLS-1$
 
     private SqlEditCommands() {
     }
@@ -108,13 +129,37 @@ final class SqlEditCommands {
     @NotNull
     static String formatSql(@NotNull String text, @Nullable DBPDataSourceContainer container) {
         DBPDataSource dataSource = container != null && container.isConnected() ? container.getDataSource() : null;
-        SQLDialect dialect = getDialect(container);
         DBPPreferenceStore preferences = container != null ? container.getPreferenceStore() : DBWorkbench.getPlatform().getPreferenceStore();
+        return formatSql(text, dataSource, getDialect(container), preferences, getIndent(isIndentTabs(), getIndentSize()));
+    }
+
+    /**
+     * Formats with the given settings: the formatter, the keyword case and the formatter options are read from the store (the
+     * Options preview passes its unsaved values in a layer over the platform store).
+     */
+    @NotNull
+    static String formatSql(
+        @NotNull String text,
+        @Nullable DBPDataSource dataSource,
+        @NotNull SQLDialect dialect,
+        @NotNull DBPPreferenceStore preferences,
+        @NotNull String indent
+    ) {
         SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
         syntaxManager.init(dialect, preferences);
         try {
+            // Only the formatters Options offers: another saved id (the external formatter of imported SWT settings, which runs a
+            // program) formats as Default, as Options shows it
+            String formatterId = FORMATTER_COMPACT.equalsIgnoreCase(preferences.getString(SQLModelPreferences.SQL_FORMAT_FORMATTER))
+                ? FORMATTER_COMPACT : FORMATTER_DEFAULT;
+            SQLFormatterConfiguration configuration = new SQLFormatterConfiguration(dataSource, syntaxManager, formatterId);
+            configuration.setIndentString(indent);
+            SQLFormatter formatter = SQLFormatterConfigurationRegistry.getInstance().createFormatter(configuration);
+            if (formatter == null) {
+                return text;
+            }
             // The formatter writes the platform line separator (CRLF on Windows); the document holds "\n" only
-            String formatted = SqlFileContent.toEditorText(SQLFormatUtils.formatSQL(dataSource, syntaxManager, text, getIndent()));
+            String formatted = SqlFileContent.toEditorText(formatter.format(text, configuration));
             // The formatter drops trailing line breaks of the selection; keep them so the following line stays apart
             String trailing = text.substring(text.stripTrailing().length());
             return formatted.stripTrailing() + (trailing.contains("\n") ? trailing : ""); //$NON-NLS-1$ //$NON-NLS-2$
@@ -124,9 +169,12 @@ final class SqlEditCommands {
         }
     }
 
+    /**
+     * One indentation level of the formatter: a tab, or the given number of spaces.
+     */
     @NotNull
-    private static String getIndent() {
-        return "    "; //$NON-NLS-1$
+    static String getIndent(boolean tabs, int size) {
+        return tabs ? "\t" : " ".repeat(Math.clamp(size, MIN_INDENT_SIZE, MAX_INDENT_SIZE)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @NotNull
@@ -533,6 +581,42 @@ final class SqlEditCommands {
         DBPPreferenceStore preferences = getPreferences();
         preferences.setValue(SQLModelPreferences.SQL_FORMAT_FORMATTER, formatterId);
         preferences.setValue(ModelPreferences.SQL_FORMAT_KEYWORD_CASE, keywordCase == null ? "" : keywordCase.name()); //$NON-NLS-1$
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    /**
+     * A formatter option of the model ({@link ModelPreferences#SQL_FORMAT_LF_BEFORE_COMMA},
+     * {@link ModelPreferences#SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET}, {@link ModelPreferences#SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES}).
+     */
+    static boolean getFormatOption(@NotNull String key) {
+        return getPreferences().getBoolean(key);
+    }
+
+    static void setFormatOption(@NotNull String key, boolean value) {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setValue(key, value);
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    static int getIndentSize() {
+        DBPPreferenceStore preferences = getPreferences();
+        return preferences.contains(PREF_INDENT_SIZE)
+            ? Math.clamp(preferences.getInt(PREF_INDENT_SIZE), MIN_INDENT_SIZE, MAX_INDENT_SIZE) : DEFAULT_INDENT_SIZE;
+    }
+
+    static void saveIndentSize(int size) {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setValue(PREF_INDENT_SIZE, size);
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    static boolean isIndentTabs() {
+        return getPreferences().getBoolean(PREF_INDENT_TABS);
+    }
+
+    static void setIndentTabs(boolean tabs) {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setValue(PREF_INDENT_TABS, tabs);
         PrefUtils.savePreferenceStore(preferences);
     }
 

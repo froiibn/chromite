@@ -52,6 +52,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 설정 페이지를 바로 여는 링크 문구(B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-15 끝내기 질문, "다시 묻지 않음", Options General의 Confirmations 절 문구 (앱 변경 384, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
+ * - 2026-12-15 Options &gt; Editor &gt; Formatting의 서식기 세부 설정 문구 (앱 변경 389, docs/chromite/swing-options.md "서식기 세부 설정")
  */
 public class CoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CoreMessages"; //$NON-NLS-1$
@@ -257,6 +258,12 @@ public class CoreMessages extends NLS {
     public static String options_case_upper;
     public static String options_case_lower;
     public static String options_case_as_typed;
+    public static String options_format_indent_spaces;
+    public static String options_format_indent_size;
+    public static String options_format_lf_before_comma;
+    public static String options_format_break_before_bracket;
+    public static String options_format_default_style_only;
+    public static String options_format_empty_line_delimiters;
     public static String options_reset_defaults;
     public static String options_reset_defaults_tip;
     public static String options_color;

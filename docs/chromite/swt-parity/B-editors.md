@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 36 | 19 | 8 | 17 | 3 | **83** |
-| 일부 | 6 | 5 | 4 | 5 | 4 | **24** |
+| 있음 | 37 | 19 | 8 | 17 | 3 | **84** |
+| 일부 | 5 | 5 | 4 | 5 | 4 | **23** |
 | 없음 | 2 | 4 | 0 | 0 | 0 | **6** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -91,7 +91,7 @@
 | S27 | 실행 계획(예상·실제) | `run.explain`, `ExplainPlanViewer` | 있음 | `ExecutionPlanView`, `PlanDiagramView`, `PlanRawView`, swing-sql-editor-plus.md | 중간 | 계획 파일 불러오기(`load.plan`)는 없음, 저장은 원본 보기에서 됨. 실제 계획은 문장을 한 번만 실행하는 SQL Server·Oracle·Altibase(2026-11-08, `SQLActualPlanProvider`), 그 밖의 연결은 토글이 꺼짐([swing-sql-editor-plus.md](../swing-sql-editor-plus.md) "실제 계획 토글을 Altibase·Oracle로") |
 | S28 | 아웃라인 | `show.outline`, `SQLEditorOutlinePage` | 일부 | 2026-11-08 View &gt; Outline 도구 창(`SqlOutlinePanel`, Ctrl+Alt+O): 문장 목록, 고르면 편집기에서 선택 ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 문장 안 구조(SELECT 목록, FROM 표) 나무 없음 |
 | S29 | 템플릿 | `SQLTemplateStore`, `PrefPageSQLTemplates` | 있음 | `SqlTemplates`, `SqlTemplatesPage` | 낮음 | 테이블·열 이름 변수 해석기 없음(swing-sql-editor-plus.md:270). linked mode(같은 이름 변수가 함께 바뀜, Tab으로 다음 변수)는 2026-11-28 더함(`SqlTemplates.java`:57-60) |
-| S30 | SQL 서식 | `SQLFormattingStrategy`, `PrefPageSQLFormat`, 외부·SQL Workbench/J 서식기 | 일부 | `SqlEditCommands`, Options Formatting(Default/Compact, 키워드 대소문자) | 낮음 | 서식기 세부 설정·외부 서식기 없음. 결정 2026-12-15(D33): 만든다 P45(세부 설정). 외부 서식기는 만들지 않음 |
+| S30 | SQL 서식 | `SQLFormattingStrategy`, `PrefPageSQLFormat`, 외부·SQL Workbench/J 서식기 | 있음(2026-12-15. 그 전: 일부) | `SqlEditCommands`, Options Formatting(Default/Compact, 키워드 대소문자; 2026-12-15 들여쓰기 공백·크기, 쉼표·닫는 괄호 앞 줄 바꿈, 빈 줄 구분 기호, 설정을 따르는 미리 보기, 앱 변경 389, [swing-options.md](../swing-options.md) "서식기 세부 설정") | 낮음 | 결정 2026-12-15(D33): 외부 서식기는 만들지 않음(Format SQL은 default·compact만 씀). 현재 쿼리만 서식·키워드 굵게는 효과 없음, SQL Workbench/J는 등록돼 있지 않음. 연결별 서식 값 화면은 없음(가져온 연결별 값은 효과 있음) |
 | S31 | 접기, 모두 펴기·접기 | `FoldingsEnabled`, `Expand/CollapseAllFoldings` | 있음 | 2026-11-08 `SqlFoldParser`(문장, BEGIN/CASE…END, 여러 줄 괄호, 블록 주석), Edit &gt; Advanced &gt; Folding ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 접기 켜기·끄기 설정은 없음(늘 켬) |
 | S32 | 찾기·바꾸기 | Eclipse find/replace | 있음 | `FindReplaceDialog`, `SqlEditorPanel.java:1746-1753` | 중간 | |
 | S33 | 주석 넣기·빼기 | `comment.single`, `comment.multi` | 있음 | `SqlEditCommands`(Ctrl+/ 토글, 2026-12-02 앱 변경 #220; 그 전 Ctrl+K Ctrl+C/U), 2026-11-08 블록 주석 토글(Ctrl+Shift+/, `SqlTextTools.toggleBlockComment`) | 낮음 | |
@@ -106,7 +106,7 @@
 | S42 | 저장 프로시저 실행(매개변수 입력) | `procedure.execute`, `ProcedureParameterBindDialog` | 있음(2026-11-08) | Object Explorer "Execute Procedure…"(`ExecuteProcedureDialog`, 모델 `ProcedureCallScript`: 방언별 호출 스크립트, OUT 값), [swing-routines.md](../swing-routines.md) | 중간 | SSMS "Execute Stored Procedure"에 해당. 조사 당시: 없음 |
 | S43 | SQL 터미널 | `ui.editors.sql.terminal` | 있음(2026-11-08) | Query > SQL Terminal(Ctrl+T), `SqlTerminalView`, `MainFrame.updateTerminalTab` | 낮음 | 쿼리 창마다 켜고 끔(저장 안 함). SWT 설정 3개는 없음. [swing-sql-terminal.md](../swing-sql-terminal.md). 제외 2026-12-15(X26): SWT 설정 3개 |
 | S44 | 결과 창 배치(최대화, 가로/세로, 숨기기) | `maximize.result.panel`, `toggleLayout`, `toggle.result.panel` | 있음 | 도킹 도구 창(`ToolWindowDocking`), Results 자동 숨김(swing-frontend.md "Results 자동 숨김"), 2026-11-08 View &gt; Results Beside Editor·Maximize Results(Ctrl+Shift+T, `ToolWindow.SplitHost`) ([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 놓는 방향은 전역. 제외 2026-12-15(X27): 창마다 결과 패널 위치 |
-| S45 | SQL 편집기 설정 화면 | `PrefPageSQLEditor`, `CodeEditing`, `Completion`, `Execute`, `Format`, `Dialects`, `Resources` | 일부 | `OptionsDialog`(Query Editor, Formatting, Templates, 글꼴·색), swt-removal.md:116 | 중간 | 조사 당시: 실행·방언·코드 편집 설정 없음. 2026-11-07·08 실행(`SqlExecutionOptionsPage`)·자동완성(`CodeCompletionOptionsPage`) 설정 더함. 코드 편집(따옴표·괄호 자동 닫기 등)·방언·스크립트 자원 설정은 없음. 결정 2026-12-15(D35): 만든다 P45(방언 설정, 읽는 곳이 있는 키만). 결정 2026-12-15(D36): 보류(스크립트 설정) |
+| S45 | SQL 편집기 설정 화면 | `PrefPageSQLEditor`, `CodeEditing`, `Completion`, `Execute`, `Format`, `Dialects`, `Resources` | 일부 | `OptionsDialog`(Query Editor, Formatting, Templates, 글꼴·색), swt-removal.md:116 | 중간 | 조사 당시: 실행·방언·코드 편집 설정 없음. 2026-11-07·08 실행(`SqlExecutionOptionsPage`)·자동완성(`CodeCompletionOptionsPage`) 설정 더함. 코드 편집(따옴표·괄호 자동 닫기 등)·방언·스크립트 자원 설정은 없음. 결정 2026-12-15(D35): 만든다 P45(방언 설정, 읽는 곳이 있는 키만). 2026-12-15 확인(앱 변경 389): SWT 방언 페이지는 방언 키워드를 보이기만 하고 저장하는 키가 없어 만들지 않음([swing-options.md](../swing-options.md) "서식기 세부 설정"). 결정 2026-12-15(D36): 보류(스크립트 설정) |
 
 ## B. 결과 뷰어 (`ui.editors.data`, GIS는 `data.gis.view`)
 
@@ -248,3 +248,5 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-15 S34 비고: 스크립트 변수·`@` 명령·스키마 이름 뒤 루틴 제안(앱 변경 359, `chromite/port-completion-gaps`). PL/SQL 블록 안 호출(S34b)과 S34d가 남아 일부 그대로, 요약 수는 그대로.
 - 2026-12-15 R28 조용히 끊김 → 없음: 효과 없는 "중첩 값을 열로 펼쳐 보기" 확인란을 지움(앱 변경 370, 결정 D22, `chromite/port-remove-nested-values-setting`), 요약 9에 고친 것 표시.
   요약 수: 결과 뷰어 없음 3 → 4, 조용히 끊김 1 → 0(합계 없음 6, 조용히 끊김 0).
+- 2026-12-15 S30 일부 → 있음: 서식기 세부 설정과 설정을 따르는 미리 보기(앱 변경 389, P45, `chromite/port-formatter-dialect-settings`). S45 비고: 방언 페이지는 저장하는 키가 없어 만들지 않음(상태 일부 그대로).
+  요약 수: SQL 편집기 있음 36 → 37, 일부 6 → 5(합계 있음 84, 일부 23).

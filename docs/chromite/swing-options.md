@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 90 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어)를 더함) |
+| 추가함 | 95 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키)를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 197 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 201 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -499,6 +499,47 @@ SWT Confirmations 페이지는 `com.seizia.chromite.core.confirm.<질문 id>` �
   "다시 묻지 않음"을 두지 않는다(D8).
 - SWT의 `test_connection_persist`(시험한 연결 저장)는 Swing에 그 질문이 없어 두지 않았다. 질문의 흐름은
   [connection-lifecycle.md](connection-lifecycle.md) "끝내기 질문과 다시 묻지 않음".
+### Options > Editor > Formatting: 서식기 세부 설정 (2026-12-15, 앱 변경 389)
+
+SWT의 SQL 서식 페이지(`PrefPageSQLFormat`)와 그 안의 서식기 설정(`SQLTokenizedFormatterConfigurationPage`)에서 Swing의 Format SQL(Ctrl+Shift+F)에
+효과가 있는 것만 옮겼다(감사 표 P45, 결정 D33·D35, [swt-parity/B-editors.md](swt-parity/B-editors.md) S30·S45). 자리는 이미 있던 Editor 페이지의
+Formatting 절(스타일, 키워드 대/소문자) 아래다. 전역만 있다.
+
+| 항목 | 저장 | 키 | 읽는 곳 |
+|---|---|---|---|
+| 공백으로 들여쓰기(끄면 탭) | 바로(토글) | `sqlEditor.format.indentTabs`(Swing 번들 키, 켬이 기본이라 끌 때만 저장) | `SqlEditCommands.formatSql` → `SQLFormatterConfiguration.setIndentString` → `IndentFormatter` |
+| 들여쓰기 크기(1–16, 탭이면 잠김) | [저장] | `sqlEditor.format.indentSize`(Swing 번들 키, 기본 4) | 위와 같음 |
+| 쉼표 앞에서 줄 바꾸기 | 바로(토글) | `sql.format.lf.before.comma`(SWT와 같은 모델 키) | `IndentFormatter`(기본 스타일만) |
+| 닫는 괄호 앞에서 줄 바꾸기 | 바로(토글) | `sql.format.break.before.close.bracket`(모델 키) | `IndentFormatter`(기본 스타일만) |
+| 빈 줄에 문 구분 기호 넣기 | 바로(토글) | `sql.format.insert.delimiters.in.empty_lines`(모델 키) | `SQLFormatterTokenized.convertEmptyLinesIntoDelimiters`(두 스타일) |
+
+- **들여쓰기 키:** SWT는 들여쓰기를 Eclipse 텍스트 편집기 설정(`tabWidth`, `spacesForTabs`)에서 가져와 서식기에 넘겼다. 모델에는 그 키가 없어 Swing 번들 키를
+  새로 두었다. 기본값(공백 4칸)은 이 설정 전의 Format SQL과 같다.
+- **간결 스타일:** 쉼표·닫는 괄호 두 줄 바꿈은 간결 서식기가 읽지 않는다(`IndentFormatter`가 `isCompact()`이면 건너뜀). 스타일에서 간결을 고르면 두 토글을 잠그고
+  줄 안내 "기본 스타일에만 적용"을 둔다.
+- **미리 보기:** Editor 페이지의 미리 보기가 견본 SQL(주석, 열 목록, 하위 쿼리, 구분 기호 없이 빈 줄로 나뉜 두 문)을 저장하지 않은 서식 설정으로 서식해 보인다.
+  설정 저장소 위의 기록용 층(`OptionsSaving.StagingStore`)에 화면 값을 넣어 서식하므로 저장소는 바뀌지 않는다. 방언은 연결 없는 쿼리 창과 같은 표준 SQL이다.
+  글꼴 크기·글꼴의 미리 보기도 같은 창이다. 서식한 글이 길어 높이를 늘렸다(색 페이지 미리 보기는 그대로).
+- **적용:** Format SQL이 서식할 때마다 설정을 읽으므로 저장한 값은 열린 쿼리 창의 다음 서식부터 적용된다.
+- **연결별 값:** SWT 페이지는 연결별 값을 둘 수 있었다. Swing의 Formatting 절은 전역만이라 연결별 화면은 두지 않았다. 세 모델 키는 연결 저장소에서 읽으므로
+  가져온 연결별 값은 계속 효과가 있다.
+- **외부 서식기(결정 D33: 만들지 않음):** Format SQL은 Options가 보이는 두 서식기(default, compact)만 쓴다. 저장된 서식기 값이 다른 것(SWT 설정을 가져와
+  `EXTERNAL`)이어도 Options에 보이는 대로 기본 서식기로 서식한다. 그래서 `sql.format.external.*` 명령은 Format SQL에서 실행되지 않는다.
+
+효과가 없어 두지 않은 것:
+
+| SWT 설정 | 키 | 이유 |
+|---|---|---|
+| 현재 쿼리만 서식 | `SQLEditor.format.activeQuery` | 읽던 곳이 SWT 편집기(`SQLContentFormatter`)뿐이다. Swing Format SQL은 선택이 있으면 선택, 없으면 문서 전체를 서식한다. 읽는 곳을 만들면 Format SQL의 동작이 바뀐다 |
+| 키워드 굵게 | `SQLEditor.format.boldKeywords` | 읽던 곳이 SWT 색 규칙(`SQLRuleScanner`, `SQLEditorBase`)뿐이다. Swing은 Editor Colors에서 항목마다 굵게를 정한다 |
+| 외부 서식기 명령·파일로 넘기기·시간 제한 | `sql.format.external.cmd`, `sql.format.external.file`, `sql.format.external.timeout` | 결정 D33. 읽는 곳(`SQLFormatterExternal`)을 Format SQL이 부르지 않는다(위) |
+| SQL Workbench/J 서식기 경로 | `workbenchPath` | 서식기가 지워진 SWT 번들에만 등록돼 있었다 |
+| SQL 방언 페이지(`PrefPageSQLDialects`) | 없음 | 방언 키워드를 보이기만 하는 읽기 전용 페이지였다. 저장하는 값이 없고(`performOk`가 아무것도 쓰지 않음) 모델 방언 목록은 `plugin.xml`에서만 온다. 읽는 키가 없어 결정 D35("아직 읽는 곳이 있는 키만")대로 만들지 않았다 |
+
+확인(2026-12-15, 이 브랜치 빌드, 한국어 150%와 영어 100%, 연결하지 않은 SQLite 쿼리 창): 각 설정을 바꾸고 미리 보기와 Format SQL 결과를 비교한 뒤 되돌렸다.
+들여쓰기 2칸(저장 전 "저장하지 않은 변경 1개", 저장 뒤 서식 2칸), 탭(크기 잠김, 서식에 탭), 쉼표 앞 줄 바꿈(`a.AlbumId` / `, count(*) AS cnt`),
+닫는 괄호 앞 줄 바꿈(하위 쿼리가 한 단계 더 들여지고 `)`가 제 줄), 빈 줄 구분 기호(첫 문 끝에 `;`와 빈 줄), 간결 스타일에서 두 토글이 잠김.
+서식기 값을 `EXTERNAL`로, 외부 명령을 파일을 만드는 명령으로 저장한 뒤 Format SQL을 실행해도 기본 서식으로 서식했고 파일이 생기지 않았다. Options는 "기본"을 보였다.
 
 ## 목록, 찾기, 페이지 열기 (2026-11-08, app round 1 #8·#13)
 
@@ -1059,7 +1100,9 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Templates, AI | Swing 자체 저장으로 이미 있음(Options > Templates, Chromite Agent) |
 | SQL Editor | `database.editor.separate.connection`만 **추가함**(Options > Query Execution의 쿼리 창 세션, 연결 대화상자 Connection Properties의 연결별 값, 2026-11-07). 나머지 키는 효과 없음 |
 | Confirmations | **추가함**(2026-12-15, Options > General > Confirmations): 끝내기, 드라이버 다운로드. 위험한 SQL·DROP은 Query Editor 묶음에 이미 있음. 시험한 연결 저장은 Swing에 질문이 없음 |
-| User Interface, Editors, Toolbar Customization, Accessibility, Miscellaneous, GIS, Appearance, Grid, Plain text, ERD, Code Editor, SQL Dialects, Scripts, macOS Mouse, Project Resources | 효과 없음: 키를 읽던 SWT 코드가 지워졌다. Swing에 같은 기능이 생기면 그때 그 기능의 키를 정한다 |
+| Formatting | **추가함**(2026-12-15, Options > Editor > Formatting): 들여쓰기 공백·크기, 쉼표·닫는 괄호 앞 줄 바꿈, 빈 줄 구분 기호. 미리 보기가 설정을 따름. 현재 쿼리만 서식·키워드 굵게·외부 서식기(결정 D33)·SQL Workbench/J는 효과 없음 |
+| SQL Dialects | 효과 없음: 방언 키워드를 보이기만 하는 읽기 전용 페이지로 저장하는 키가 없다(2026-12-15 확인, 결정 D35) |
+| User Interface, Editors, Toolbar Customization, Accessibility, Miscellaneous, GIS, Appearance, Grid, Plain text, ERD, Code Editor, Scripts, macOS Mouse, Project Resources | 효과 없음: 키를 읽던 SWT 코드가 지워졌다. Swing에 같은 기능이 생기면 그때 그 기능의 키를 정한다 |
 | DataDam, Projects | 의도적 제외에 준함(삭제 전에도 어떤 제품에도 없던 기능) |
 
 ## 다음 작업 (키 목록)
@@ -1227,6 +1270,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   선호 IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 앱에서 정할 수 없음(시작 인수로만). 요약 수(추가함 89, 효과 없음 198), 페이지별 정리와 부록 갱신.
 - 2026-12-15 General에 Confirmations 묶음: 끝내기 질문과 드라이버 다운로드 질문의 "다시 묻지 않음"을 되돌리는 스위치(결정 D8·D9·P33, 앱 변경 384,
   `chromite/port-dont-ask-again`, 위 "General의 Confirmations"). 요약 수(추가함 90, 효과 없음 197), 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Editor > Formatting에 서식기 세부 설정 5개와 설정을 따르는 미리 보기, Format SQL은 default·compact 서식기만 씀(결정 D33·D35, P45, 앱 변경 389,
+  `chromite/port-formatter-dialect-settings`, 위 "서식기 세부 설정"). SQL 방언 페이지는 저장하는 키가 없어 두지 않음. 요약 수(추가함 95, 효과 없음 201),
+  페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1494,7 +1540,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Code Completion | `SQLEditor.ContentAssistant.show.values` | 효과 없음(SWT 키). 자동완성 일부는 Swing 자체 키(Options > General) |
 | Code Completion | `SQLEditor.ContentAssistant.use.global.search` | 효과 없음(SWT 키). 자동완성 일부는 Swing 자체 키(Options > General) |
 | Code Completion | `sql.proposals.insert.table.alias` | **추가함**: Options > Code Completion(2026-11-08, 연결별 값) |
-| SQL Dialects | `SQLEditor.script.bind.embedded.read` | 효과 없음(읽는 곳 없음) |
+| SQL Dialects | `SQLEditor.script.bind.embedded.read` | 효과 없음(읽는 곳 없음. 페이지는 방언 키워드를 보이기만 했고 이 키도 주석 처리돼 쓰지 않았음, 2026-12-15 확인) |
 | Scripts | `SQLEditor.script.bigFileLengthBoundary` | 효과 없음(읽는 곳 없음) |
 | Scripts | `SQLEditor.script.bind.commentType` | 효과 없음(읽는 곳 없음) |
 | Scripts | `SQLEditor.script.bind.embedded.read` | 효과 없음(읽는 곳 없음) |
@@ -1508,10 +1554,19 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Scripts | `script.delete.empty` | 효과 없음(읽는 곳 없음) |
 | Scripts | `script.file.name.pattern` | 효과 없음(읽는 곳 없음) |
 | Scripts | `script.title.pattern` | 효과 없음(읽는 곳 없음) |
-| Formatting | `SQLEditor.format.activeQuery` | 효과 없음(읽는 곳 없음) |
-| Formatting | `SQLEditor.format.boldKeywords` | 효과 없음(읽는 곳 없음) |
+| Formatting | `SQLEditor.format.activeQuery` | 효과 없음(읽는 곳 없음. 만들면 Format SQL의 선택·문서 전체 동작이 바뀜, 위 "서식기 세부 설정") |
+| Formatting | `SQLEditor.format.boldKeywords` | 효과 없음(읽는 곳 없음. 굵게는 Editor Colors의 항목별 설정) |
 | Formatting | `sql.format.formatter` | 이미 있음: Options > Editor > Formatting |
 | Formatting | `sql.format.keywordCase` | 이미 있음: Options > Editor > Formatting |
+| Formatting | `sql.format.lf.before.comma` | **추가함**: Options > Editor > Formatting(2026-12-15, 기본 스타일만) |
+| Formatting | `sql.format.break.before.close.bracket` | **추가함**: Options > Editor > Formatting(2026-12-15, 기본 스타일만) |
+| Formatting | `sql.format.insert.delimiters.in.empty_lines` | **추가함**: Options > Editor > Formatting(2026-12-15) |
+| Formatting | `tabWidth`(Eclipse 텍스트 편집기) | **추가함**: Options > Editor > Formatting의 들여쓰기 크기(2026-12-15, Swing 키 `sqlEditor.format.indentSize`) |
+| Formatting | `spacesForTabs`(Eclipse 텍스트 편집기) | **추가함**: Options > Editor > Formatting의 공백으로 들여쓰기(2026-12-15, Swing 키 `sqlEditor.format.indentTabs`) |
+| Formatting | `sql.format.external.cmd` | 효과 없음(결정 D33: 외부 서식기는 두지 않음. Format SQL이 외부 서식기를 부르지 않음) |
+| Formatting | `sql.format.external.file` | 효과 없음(위와 같음) |
+| Formatting | `sql.format.external.timeout` | 효과 없음(위와 같음) |
+| Formatting | `workbenchPath` | 효과 없음(SQL Workbench/J 서식기는 지워진 SWT 번들에만 등록) |
 | SQL Processing | `SQLEditor.beepOnQueryEnd` | 효과 없음(읽는 곳 없음) |
 | SQL Processing | `SQLEditor.clearOutputBeforeExecute` | 효과 없음(읽는 곳 없음) |
 | SQL Processing | `SQLEditor.closeIncludedScriptAfterExecution` | 효과 없음(읽는 곳 없음) |

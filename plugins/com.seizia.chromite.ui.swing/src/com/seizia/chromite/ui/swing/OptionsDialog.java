@@ -28,7 +28,11 @@ import org.fife.ui.rsyntaxtextarea.Theme;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
+import com.seizia.chromite.model.sql.SQLModelPreferences;
+import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
@@ -67,7 +71,9 @@ import java.util.regex.Pattern;
  *     <li>Editor 탭: SQL 편집기 글꼴과 크기({@link EditorFont}). Editor Colors 탭: 테마마다 구문·편집기 색({@link EditorColors}),
  *     SWT 제품의 Colors and Fonts &gt; SQL Editor에 해당한다. 두 탭의 미리 보기는 저장하지 않은 값(한글 포함)을 바로 보여 주고,
  *     [저장]을 누르면 저장해서 열린 모든 편집기와 DDL 탭에 적용한다.</li>
- *     <li>Editor 탭의 Formatting: SQL 서식기 종류와 키워드 대소문자({@link SqlEditCommands}, SWT 서식 설정과 같은 플랫폼 설정 키).
+ *     <li>Editor 탭의 Formatting: SQL 서식기 종류와 키워드 대소문자({@link SqlEditCommands}, SWT 서식 설정과 같은 플랫폼 설정 키),
+ *     서식기 세부 설정(들여쓰기는 이 번들 키, 쉼표·닫는 괄호 앞 줄 바꿈과 빈 줄의 구분 기호는 서식기가 읽는 SWT 모델 키). Editor 탭의
+ *     미리 보기는 견본 SQL을 저장하지 않은 서식 설정으로 서식해 보인다(설정 저장소 위의 기록용 층, {@link OptionsSaving.StagingStore}).
  *     General 탭의 Query History: 쿼리 기록 보관 일수({@link QueryHistory}). Templates 탭: SQL 템플릿({@link SqlTemplatesPage}).</li>
  *     <li>Query Library 기록 보존(실행 수, 일수): {@link QueryLibraryHistory}의 설정. 다음 기록을 덧붙일 때 줄인다.
  *     폴더 확인 간격: {@link QueryLibraryWatcher}의 설정. 지금 기다리는 확인이 끝난 뒤부터 적용된다.</li>
@@ -141,6 +147,8 @@ import java.util.regex.Pattern;
  * - 2026-12-15 데이터베이스 묶음에 PostgreSQL·H2 페이지(앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
  * - 2026-12-15 General에 Confirmations 절: 끝내기·드라이버 다운로드 질문의 기억한 답을 되돌림(앱 변경 384, 결정 D8,
  *   docs/chromite/swing-options.md "General의 Confirmations")
+ * - 2026-12-15 Formatting에 서식기 세부 설정 다섯 행(들여쓰기 공백·크기, 쉼표·닫는 괄호 앞 줄 바꿈, 빈 줄에 구분 기호), Editor 탭 미리 보기가
+ *   저장하지 않은 서식 설정으로 서식한 견본을 보임(앱 변경 389, P45, docs/chromite/swing-options.md "서식기 세부 설정")
  */
 final class OptionsDialog extends JDialog {
 
@@ -164,6 +172,9 @@ final class OptionsDialog extends JDialog {
     private static final Dimension OPENING_SIZE = new Dimension(1080, 760);
     private static final Dimension MINIMUM_SIZE = new Dimension(760, 520);
     private static final double MAX_SCREEN_SHARE = 0.9;
+    // Preview heights (scaled): the formatted text of the Editor page has about three times the lines of the colors sample
+    private static final int PREVIEW_HEIGHT = 130;
+    private static final int FORMAT_PREVIEW_HEIGHT = 300;
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]*>"); //$NON-NLS-1$
     private static final Pattern WHITESPACE = Pattern.compile("\\s+"); //$NON-NLS-1$
     private static final String PREVIEW_TEXT = """
@@ -172,6 +183,13 @@ final class OptionsDialog extends JDialog {
         SELECT a.AlbumId, COUNT(*) AS cnt, UPPER(a.Title), DATEDIFF(SECOND, a.d1, a.d2)
         FROM Album a
         WHERE a.Title LIKE N'%한글%' AND a.AlbumId > 42.5 OR a.Note IS NULL;"""; //$NON-NLS-1$
+    // The Editor page's preview, formatted with the unsaved formatting settings: a column list, a subquery in parentheses and two
+    // statements apart by an empty line without a delimiter show every formatter option
+    private static final String FORMAT_PREVIEW_TEXT = """
+        -- 한글 주석: editor preview
+        select a.AlbumId, count(*) as cnt, upper(a.Title) from Album a where a.Title like N'%한글%' and a.AlbumId in (select t.AlbumId from Track t where t.Milliseconds > 42.5)
+
+        select a.Title from Album a order by a.Title"""; //$NON-NLS-1$
 
     // Theme: one icon button per choice, in a group
     private final Map<ChromiteTheme.Choice, JToggleButton> themeButtons = new EnumMap<>(ChromiteTheme.Choice.class);
@@ -189,6 +207,13 @@ final class OptionsDialog extends JDialog {
     private final JComboBox<String> formatterCombo = new JComboBox<>(new String[]{CoreMessages.options_formatter_default, CoreMessages.options_formatter_compact});
     private final JComboBox<String> keywordCaseCombo = new JComboBox<>(new String[]{
         CoreMessages.options_case_database, CoreMessages.options_case_upper, CoreMessages.options_case_lower, CoreMessages.options_case_as_typed});
+    // Formatter options: the indentation (value) and the model's formatter keys (toggles)
+    private final JCheckBox indentSpacesBox = new JCheckBox(CoreMessages.options_format_indent_spaces);
+    private final JSpinner indentSizeSpinner = new JSpinner(new SpinnerNumberModel(SqlEditCommands.getIndentSize(),
+        SqlEditCommands.MIN_INDENT_SIZE, SqlEditCommands.MAX_INDENT_SIZE, 1));
+    private final JCheckBox lfBeforeCommaBox = new JCheckBox(CoreMessages.options_format_lf_before_comma);
+    private final JCheckBox breakBeforeBracketBox = new JCheckBox(CoreMessages.options_format_break_before_bracket);
+    private final JCheckBox emptyLineDelimitersBox = new JCheckBox(CoreMessages.options_format_empty_line_delimiters);
     private final ConnectionTypesPage connectionTypesPage = new ConnectionTypesPage();
     private final SqlTemplatesPage templatesPage = new SqlTemplatesPage();
     private final UpdateOptionsPage updatesPage = new UpdateOptionsPage();
@@ -773,9 +798,68 @@ final class OptionsDialog extends JDialog {
         row = addRow(form, row, CoreMessages.options_style, formatterCombo,
             NLS.bind(CoreMessages.options_style_hint, UiKeys.getText(UiKeys.command(KeyEvent.VK_F, InputEvent.SHIFT_DOWN_MASK))));
         row = addRow(form, row, CoreMessages.options_keyword_case, keywordCaseCombo, CoreMessages.options_keyword_case_hint);
-        addPreview(form, row, fontPreview);
+        indentSpacesBox.setSelected(!SqlEditCommands.isIndentTabs());
+        row = addRow(form, row, null, indentSpacesBox, null);
+        row = addRow(form, row, CoreMessages.options_format_indent_size, indentSizeSpinner, null);
+        lfBeforeCommaBox.setSelected(SqlEditCommands.getFormatOption(ModelPreferences.SQL_FORMAT_LF_BEFORE_COMMA));
+        row = addRow(form, row, null, lfBeforeCommaBox, CoreMessages.options_format_default_style_only);
+        breakBeforeBracketBox.setSelected(SqlEditCommands.getFormatOption(ModelPreferences.SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET));
+        row = addRow(form, row, null, breakBeforeBracketBox, CoreMessages.options_format_default_style_only);
+        emptyLineDelimitersBox.setSelected(SqlEditCommands.getFormatOption(ModelPreferences.SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES));
+        row = addRow(form, row, null, emptyLineDelimitersBox, null);
+        formatterCombo.addActionListener(e -> updateFormatPreview());
+        keywordCaseCombo.addActionListener(e -> updateFormatPreview());
+        indentSizeSpinner.addChangeListener(e -> updateFormatPreview());
+        for (JCheckBox box : List.of(indentSpacesBox, lfBeforeCommaBox, breakBeforeBracketBox, emptyLineDelimitersBox)) {
+            box.addActionListener(e -> updateFormatPreview());
+        }
+        addPreview(form, row, fontPreview, FORMAT_PREVIEW_HEIGHT);
+        updateFormatPreview();
         updatePreviews();
         return wrapPage(form);
+    }
+
+    /**
+     * The Editor page's preview text formatted with the unsaved formatting settings (in a layer over the platform store, the store is not
+     * changed), as Format SQL formats a query window without a connection. Options that the chosen style ignores are off.
+     */
+    private void updateFormatPreview() {
+        boolean compact = SqlEditCommands.FORMATTER_COMPACT.equals(getFormatterChoice());
+        lfBeforeCommaBox.setEnabled(!compact);
+        breakBeforeBracketBox.setEnabled(!compact);
+        indentSizeSpinner.setEnabled(indentSpacesBox.isSelected());
+        OptionsSaving.StagingStore store = new OptionsSaving.StagingStore(DBWorkbench.getPlatform().getPreferenceStore());
+        store.setValue(SQLModelPreferences.SQL_FORMAT_FORMATTER, getFormatterChoice());
+        DBPIdentifierCase keywordCase = getKeywordCaseChoice();
+        store.setValue(ModelPreferences.SQL_FORMAT_KEYWORD_CASE, keywordCase == null ? "" : keywordCase.name()); //$NON-NLS-1$
+        store.setValue(ModelPreferences.SQL_FORMAT_LF_BEFORE_COMMA, lfBeforeCommaBox.isSelected());
+        store.setValue(ModelPreferences.SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET, breakBeforeBracketBox.isSelected());
+        store.setValue(ModelPreferences.SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES, emptyLineDelimitersBox.isSelected());
+        String indent = SqlEditCommands.getIndent(!indentSpacesBox.isSelected(), ((Number) indentSizeSpinner.getValue()).intValue());
+        String text = SqlEditCommands.formatSql(FORMAT_PREVIEW_TEXT, null, BasicSQLDialect.INSTANCE, store, indent);
+        if (!text.equals(fontPreview.getText())) {
+            fontPreview.setText(text);
+            // The selection color stays visible: "Album" of the first "Album a" selected, as in the other previews
+            int albumStart = text.indexOf("Album a"); //$NON-NLS-1$
+            if (albumStart >= 0) {
+                fontPreview.select(albumStart, albumStart + "Album".length()); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @NotNull
+    private String getFormatterChoice() {
+        return formatterCombo.getSelectedIndex() == 1 ? SqlEditCommands.FORMATTER_COMPACT : SqlEditCommands.FORMATTER_DEFAULT;
+    }
+
+    @Nullable
+    private DBPIdentifierCase getKeywordCaseChoice() {
+        return switch (keywordCaseCombo.getSelectedIndex()) {
+            case 1 -> DBPIdentifierCase.UPPER;
+            case 2 -> DBPIdentifierCase.LOWER;
+            case 3 -> DBPIdentifierCase.MIXED;
+            default -> null;
+        };
     }
 
     private static int getSavedFormatterIndex() {
@@ -938,12 +1022,21 @@ final class OptionsDialog extends JDialog {
             }));
         state.add(OptionsSaving.part(CoreMessages.options_formatting,
             () -> OptionsSaving.differs(formatterCombo.getSelectedIndex(), getSavedFormatterIndex())
-                + OptionsSaving.differs(keywordCaseCombo.getSelectedIndex(), getSavedKeywordCaseIndex()),
+                + OptionsSaving.differs(keywordCaseCombo.getSelectedIndex(), getSavedKeywordCaseIndex())
+                + OptionsSaving.differs(indentSizeSpinner.getValue(), SqlEditCommands.getIndentSize()),
             this::applyFormatSettings,
             () -> {
                 formatterCombo.setSelectedIndex(getSavedFormatterIndex());
                 keywordCaseCombo.setSelectedIndex(getSavedKeywordCaseIndex());
+                indentSizeSpinner.setValue(SqlEditCommands.getIndentSize());
             }));
+        addToggle(state, indentSpacesBox, CoreMessages.options_format_indent_spaces, spaces -> SqlEditCommands.setIndentTabs(!spaces));
+        addToggle(state, lfBeforeCommaBox, CoreMessages.options_format_lf_before_comma,
+            value -> SqlEditCommands.setFormatOption(ModelPreferences.SQL_FORMAT_LF_BEFORE_COMMA, value));
+        addToggle(state, breakBeforeBracketBox, CoreMessages.options_format_break_before_bracket,
+            value -> SqlEditCommands.setFormatOption(ModelPreferences.SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET, value));
+        addToggle(state, emptyLineDelimitersBox, CoreMessages.options_format_empty_line_delimiters,
+            value -> SqlEditCommands.setFormatOption(ModelPreferences.SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES, value));
     }
 
     /**
@@ -1030,7 +1123,7 @@ final class OptionsDialog extends JDialog {
         form.add(themeRow, c);
         c.gridy = 1;
         form.add(items, c);
-        addPreview(form, 2, colorPreview);
+        addPreview(form, 2, colorPreview, PREVIEW_HEIGHT);
         updateColorControls();
         updatePreviews();
         return wrapPage(form);
@@ -1039,10 +1132,10 @@ final class OptionsDialog extends JDialog {
     /**
      * Preview section: a read-only SQL text area with Hangul, keywords, functions, operators, strings and numbers.
      */
-    private static void addPreview(@NotNull JPanel form, int row, @NotNull SqlEditorPanel.SqlTextArea preview) {
+    private static void addPreview(@NotNull JPanel form, int row, @NotNull SqlEditorPanel.SqlTextArea preview, int height) {
         row = addSection(form, row, CoreMessages.options_preview);
         JScrollPane scrollPane = new JScrollPane(preview);
-        scrollPane.setPreferredSize(UIScale.scale(new Dimension(640, 130)));
+        scrollPane.setPreferredSize(UIScale.scale(new Dimension(640, height)));
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = row;
@@ -1152,15 +1245,14 @@ final class OptionsDialog extends JDialog {
     }
 
     private void applyFormatSettings() {
-        String formatterId = formatterCombo.getSelectedIndex() == 1 ? SqlEditCommands.FORMATTER_COMPACT : SqlEditCommands.FORMATTER_DEFAULT;
-        DBPIdentifierCase keywordCase = switch (keywordCaseCombo.getSelectedIndex()) {
-            case 1 -> DBPIdentifierCase.UPPER;
-            case 2 -> DBPIdentifierCase.LOWER;
-            case 3 -> DBPIdentifierCase.MIXED;
-            default -> null;
-        };
+        String formatterId = getFormatterChoice();
+        DBPIdentifierCase keywordCase = getKeywordCaseChoice();
         if (!formatterId.equals(SqlEditCommands.getFormatterId()) || keywordCase != SqlEditCommands.getKeywordCase()) {
             SqlEditCommands.saveFormatSettings(formatterId, keywordCase);
+        }
+        int indentSize = ((Number) indentSizeSpinner.getValue()).intValue();
+        if (indentSize != SqlEditCommands.getIndentSize()) {
+            SqlEditCommands.saveIndentSize(indentSize);
         }
     }
 
