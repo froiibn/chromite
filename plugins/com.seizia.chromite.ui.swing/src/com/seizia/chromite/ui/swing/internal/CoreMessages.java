@@ -51,6 +51,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 UI 글꼴 선택(자동·시스템 글꼴, Options 행과 안내 글) 문구를 지움: UI 글꼴은 운영체제 글꼴 하나 (앱 변경 #67)
  * - 2026-11-12 설정 페이지를 바로 여는 링크 문구(B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-15 끝내기 질문, "다시 묻지 않음", Options General의 Confirmations 절 문구 (앱 변경 384, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  */
 public class CoreMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CoreMessages"; //$NON-NLS-1$
@@ -59,6 +60,7 @@ public class CoreMessages extends NLS {
     public static String common_cancel;
     public static String common_save;
     public static String common_dont_save;
+    public static String common_dont_ask_again;
     public static String common_replace;
     public static String common_error;
     public static String common_input;
@@ -109,6 +111,7 @@ public class CoreMessages extends NLS {
     public static String main_result_change;
     public static String main_result_changes;
     public static String main_save_following;
+    public static String main_exit_question;
     public static String main_welcome_hint;
     public static String main_welcome_next;
     public static String main_menu_file;
@@ -235,6 +238,9 @@ public class CoreMessages extends NLS {
     public static String options_keep_days_hint;
     public static String options_library_refresh;
     public static String options_library_refresh_hint;
+    public static String options_confirmations;
+    public static String options_confirm_exit;
+    public static String options_confirm_driver_download;
     public static String options_font;
     public static String options_family;
     public static String options_family_hint;

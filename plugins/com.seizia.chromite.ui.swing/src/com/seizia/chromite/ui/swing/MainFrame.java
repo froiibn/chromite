@@ -422,6 +422,8 @@ import java.util.stream.Collectors;
  * - 2026-12-15 File &gt; Open과 메인 창에 놓은 파일({@link #openFiles}, {@link FileDropHandler}): SQLite·DuckDB·Access 파일은 그 파일의 연결을
  *   Object Explorer에 보이고({@link DatabaseFileHandler}), 다른 파일은 전처럼 스크립트로 엶. 파일 대화상자에 데이터베이스 파일 필터 (앱 변경 375,
  *   SWT 이식 P37, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
+ * - 2026-12-15 끝내기가 맨 먼저 "Chromite를 끝내시겠습니까?"를 "다시 묻지 않음"과 함께 물음({@link #confirmExit}, 업데이트 다시 시작은 묻지 않음).
+ *   뒤의 저장·작업·트랜잭션 질문은 그대로 (앱 변경 384, 결정 D9, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -2685,8 +2687,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     }
 
     /**
-     * Window closing, File > Exit and an update's [Restart now]: asks to save the modified query windows and the unsaved
-     * changes of their result grids (SSMS lists them in one question), then lets the tool documents end their own
+     * Window closing, File > Exit, the macOS Quit and an update's [Restart now]: asks whether to exit ({@link #confirmExit}), then to
+     * save the modified query windows and the unsaved changes of their result grids (SSMS lists them in one question), then lets
+     * the tool documents end their own
      * sessions ({@link ToolDocument#confirmClose}: the debugger), then what to do with jobs that still run
      * ({@link RunningJobsCheck}), then with uncommitted transactions ({@link ExitTransactionCheck}), then closes the window.
      * A designer or query window asked about one by one is shown first, with the main window when it is a tab
@@ -2694,6 +2697,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * or the main window is minimized, app change 253).
      */
     private void requestExit() {
+        if (!confirmExit()) {
+            return;
+        }
         // Table designers ask one by one: saving shows each change script
         for (int i = 0; i < documentTabs.getTabCount(); i++) {
             if (documentTabs.getComponentAt(i) instanceof TableDesignerPanel designer && designer.isDirty()) {
@@ -2761,6 +2767,21 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             return;
         }
         dispose();
+    }
+
+    /**
+     * "Exit Chromite?", with "Don't ask again" ({@link ConfirmationAnswers#EXIT}, asked by default as in SWT). It comes first, as
+     * SWT's did (before the editors were saved): Cancel then leaves everything as it was, and the questions after it (unsaved
+     * work, running jobs, open transactions) are asked whatever was remembered here. Not asked for an update's [Restart now],
+     * which the user chose in the update menu. Cancel is the default button (SWT's default was No).
+     */
+    private boolean confirmExit() {
+        if (UpdateUi.isRestartRequested()) {
+            return true;
+        }
+        String product = GeneralUtils.getProductName();
+        return ConfirmationAnswers.confirm(this, ConfirmationAnswers.EXIT, NLS.bind(CoreMessages.main_exit_question, product), product,
+            JOptionPane.QUESTION_MESSAGE, CoreMessages.main_menu_exit, true);
     }
 
     /**

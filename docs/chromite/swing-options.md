@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 89 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키를 더함) |
+| 추가함 | 90 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어)를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 198 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 197 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -481,6 +481,24 @@ SWT의 두 DB 페이지(`PrefPagePostgreSQL`, `PrefPageH2`)를 옮겼다(감사 
   모델이 목록을 쉼표로 이어 저장하고 쉼표로 나눠 읽으므로, 페이지도 한 줄을 쉼표에서 나눠 읽는다(`a.*,b.*` 한 줄은 두 항목, 다시 열면 두 줄).
 - **오류 글:** 내장 H2에서 Java 소스 별칭·트리거를 막을 때 모델 오류 글(`H2ConnectionImpl`)이 SWT의 "Preferences > Drivers > H2" 대신
   "Tools > Options > H2"의 허용 클래스에 `*`를 넣고 다시 시작하라고 가리킨다.
+
+### General의 Confirmations (2026-12-15, 앱 변경 384)
+
+SWT Confirmations 페이지는 `com.seizia.chromite.core.confirm.<질문 id>` 키로 "다시 묻지 않음" 답을 모아 되돌리게 했다. 결정 D8, D9에 따라 "다시 묻지 않음"을 둔
+두 질문의 스위치를 Options > General 맨 아래 **Confirmations**(확인 질문) 묶음에 두었다. 켜면 다시 묻고, 끄면 묻지 않는다. 바꾸면 바로 저장한다(같은 페이지의
+다른 스위치와 같음).
+
+| 스위치 | 키 | 읽는 곳 |
+|---|---|---|
+| Confirm exit / 끝내기 전에 확인 | `com.seizia.chromite.core.confirm.exit` | `MainFrame.confirmExit`(창 닫기, File > Exit, macOS 끝내기. 업데이트 다시 시작은 묻지 않음) |
+| Confirm driver file downloads / 드라이버 파일 다운로드 전에 확인 | `com.seizia.chromite.core.confirm.driver_download` | `SwingDriversService.confirmDownload` |
+
+- 값은 SWT와 같다: `always`·`never`이면 묻지 않음, 비었거나 `prompt`이면 물음(`ConfirmationAnswers`). 질문의 "다시 묻지 않음"은 끝내기·다운로드를 고를 때만
+  `always`를 쓴다. 스위치를 켜면 `prompt`를 쓴다.
+- 같은 접두어의 `dangerous_sql`·`drop_sql`은 Query Editor 묶음의 두 스위치가 이미 쓴다(`SqlExecutionSafety`). 이 두 질문과 트랜잭션 질문에는 질문 창의
+  "다시 묻지 않음"을 두지 않는다(D8).
+- SWT의 `test_connection_persist`(시험한 연결 저장)는 Swing에 그 질문이 없어 두지 않았다. 질문의 흐름은
+  [connection-lifecycle.md](connection-lifecycle.md) "끝내기 질문과 다시 묻지 않음".
 
 ## 목록, 찾기, 페이지 열기 (2026-11-08, app round 1 #8·#13)
 
@@ -1040,7 +1058,8 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Network Profiles | 다음 작업: 전역·프로젝트 네트워크 프로필 편집(지금은 연결이 쓰는 프로필을 읽기 전용으로 보임) |
 | Templates, AI | Swing 자체 저장으로 이미 있음(Options > Templates, Chromite Agent) |
 | SQL Editor | `database.editor.separate.connection`만 **추가함**(Options > Query Execution의 쿼리 창 세션, 연결 대화상자 Connection Properties의 연결별 값, 2026-11-07). 나머지 키는 효과 없음 |
-| User Interface, Editors, Toolbar Customization, Accessibility, Confirmations, Miscellaneous, GIS, Appearance, Grid, Plain text, ERD, Code Editor, SQL Dialects, Scripts, macOS Mouse, Project Resources | 효과 없음: 키를 읽던 SWT 코드가 지워졌다. Swing에 같은 기능이 생기면 그때 그 기능의 키를 정한다 |
+| Confirmations | **추가함**(2026-12-15, Options > General > Confirmations): 끝내기, 드라이버 다운로드. 위험한 SQL·DROP은 Query Editor 묶음에 이미 있음. 시험한 연결 저장은 Swing에 질문이 없음 |
+| User Interface, Editors, Toolbar Customization, Accessibility, Miscellaneous, GIS, Appearance, Grid, Plain text, ERD, Code Editor, SQL Dialects, Scripts, macOS Mouse, Project Resources | 효과 없음: 키를 읽던 SWT 코드가 지워졌다. Swing에 같은 기능이 생기면 그때 그 기능의 키를 정한다 |
 | DataDam, Projects | 의도적 제외에 준함(삭제 전에도 어떤 제품에도 없던 기능) |
 
 ## 다음 작업 (키 목록)
@@ -1206,6 +1225,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   소리 크기는 효과 없음으로 둠. 요약 수(추가함 88, 효과 없음 199), "Options > Object Explorer, Notifications" 표, 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 선호 IP 주소를 시작의 맨 앞에서 적용하고 Connections의 네트워크 절에 둠(앱 변경 377, `chromite/network-ip-preference`, 위 "Options > Connections").
   선호 IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 앱에서 정할 수 없음(시작 인수로만). 요약 수(추가함 89, 효과 없음 198), 페이지별 정리와 부록 갱신.
+- 2026-12-15 General에 Confirmations 묶음: 끝내기 질문과 드라이버 다운로드 질문의 "다시 묻지 않음"을 되돌리는 스위치(결정 D8·D9·P33, 앱 변경 384,
+  `chromite/port-dont-ask-again`, 위 "General의 Confirmations"). 요약 수(추가함 90, 효과 없음 197), 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1297,7 +1318,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Navigator | `navigator.sort.case.insensitive` | **추가함**: Options > Object Explorer(2026-11-08) |
 | Navigator | `navigator.sort.case.insensitive.ignore.case` | **추가함**: Options > Object Explorer(2026-11-08) |
 | Navigator | `navigator.sort.forlers.first` | **추가함**: Options > Object Explorer(2026-11-08) |
-| Confirmations | `com.seizia.chromite.core.confirm.` | 효과 없음: Swing 확인 대화상자는 이 키를 읽지 않음(A-C27) |
+| Confirmations | `com.seizia.chromite.core.confirm.` | **추가함**: Options > General > Confirmations(`exit`, `driver_download`, 2026-12-15)와 Query Editor 묶음(`dangerous_sql`, `drop_sql`) |
 | Notifications | `agent.long.operation.notify` | **추가함**: Options > Notifications(2026-11-08) |
 | Notifications | `agent.long.operation.timeout` | **추가함**: Options > Notifications(2026-11-08) |
 | Notifications | `notifications.closeDelay` | **추가함**: Options > Notifications(2026-12-15, 앱 변경 379, `NotificationToast`) |

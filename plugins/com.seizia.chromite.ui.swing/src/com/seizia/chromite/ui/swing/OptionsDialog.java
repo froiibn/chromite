@@ -62,6 +62,8 @@ import java.util.regex.Pattern;
  *     테마는 시스템·밝게·어둡게 아이콘 단추 세 개의 묶음이다(값이라 [저장]에서 적용).</li>
  *     <li>Auto-complete while typing, Completion delay: {@link SqlCompletionPopup}의 설정(Query &gt; Auto-Complete While Typing과 같은 키).</li>
  *     <li>위험한 문 확인(WHERE 없는 UPDATE/DELETE, DROP): {@link SqlExecutionSafety}의 설정(SWT 확인 대화상자와 같은 키).</li>
+ *     <li>Confirmations: "다시 묻지 않음"이 있는 질문(끝내기, 드라이버 파일 다운로드)을 다시 묻게 하거나 묻지 않게 하는 토글
+ *     ({@link ConfirmationAnswers}). 트랜잭션·위험한 SQL 질문은 이 절에 없다(앞의 것은 늘 묻고, 뒤의 것은 Query Editor 절).</li>
  *     <li>Editor 탭: SQL 편집기 글꼴과 크기({@link EditorFont}). Editor Colors 탭: 테마마다 구문·편집기 색({@link EditorColors}),
  *     SWT 제품의 Colors and Fonts &gt; SQL Editor에 해당한다. 두 탭의 미리 보기는 저장하지 않은 값(한글 포함)을 바로 보여 주고,
  *     [저장]을 누르면 저장해서 열린 모든 편집기와 DDL 탭에 적용한다.</li>
@@ -137,6 +139,8 @@ import java.util.regex.Pattern;
  *   (앱 변경 #150, docs/chromite/swing-options.md "연결 Settings 탭의 페이지 목록 (#150)")
  * - 2026-12-02 서식 안내의 키를 두 키 조합 대신 Ctrl+Shift+F로(앱 변경 #220, docs/chromite/shortcuts.md)
  * - 2026-12-15 데이터베이스 묶음에 PostgreSQL·H2 페이지(앱 변경 365, docs/chromite/swing-options.md "PostgreSQL과 H2 (#365)")
+ * - 2026-12-15 General에 Confirmations 절: 끝내기·드라이버 다운로드 질문의 기억한 답을 되돌림(앱 변경 384, 결정 D8,
+ *   docs/chromite/swing-options.md "General의 Confirmations")
  */
 final class OptionsDialog extends JDialog {
 
@@ -176,6 +180,9 @@ final class OptionsDialog extends JDialog {
     private final JCheckBox showProceduresBox = new JCheckBox(CoreMessages.options_show_procedures);
     private final JCheckBox confirmDangerousSqlBox = new JCheckBox(CoreMessages.options_confirm_dangerous_sql);
     private final JCheckBox confirmDropSqlBox = new JCheckBox(CoreMessages.options_confirm_drop_sql);
+    // General tab: Confirmations (the questions with "Don't ask again")
+    private final JCheckBox confirmExitBox = new JCheckBox(CoreMessages.options_confirm_exit);
+    private final JCheckBox confirmDriverDownloadBox = new JCheckBox(CoreMessages.options_confirm_driver_download);
     private final JSpinner delaySpinner;
     private final JSpinner historyDaysSpinner = new JSpinner(new SpinnerNumberModel(
         Math.min(QueryHistory.getRetentionDays(), QueryHistory.MAX_RETENTION_DAYS), 0, QueryHistory.MAX_RETENTION_DAYS, 1));
@@ -287,7 +294,12 @@ final class OptionsDialog extends JDialog {
         row = addSection(form, row, CoreMessages.options_query_library);
         row = addRow(form, row, CoreMessages.options_keep_runs, libraryHistoryRunsSpinner, CoreMessages.options_keep_runs_hint);
         row = addRow(form, row, CoreMessages.options_keep_days, libraryHistoryDaysSpinner, CoreMessages.options_keep_days_hint);
-        addRow(form, row, CoreMessages.options_library_refresh, libraryRefreshSpinner, CoreMessages.options_library_refresh_hint);
+        row = addRow(form, row, CoreMessages.options_library_refresh, libraryRefreshSpinner, CoreMessages.options_library_refresh_hint);
+        row = addSection(form, row, CoreMessages.options_confirmations);
+        confirmExitBox.setSelected(ConfirmationAnswers.isAsking(ConfirmationAnswers.EXIT));
+        row = addRow(form, row, null, confirmExitBox, null);
+        confirmDriverDownloadBox.setSelected(ConfirmationAnswers.isAsking(ConfirmationAnswers.DRIVER_DOWNLOAD));
+        addRow(form, row, null, confirmDriverDownloadBox, null);
 
         // Pages in groups on the left, as the SSMS Options tree: more pages than one row of tabs holds. Settings pages are identified
         // by their class.
@@ -882,6 +894,9 @@ final class OptionsDialog extends JDialog {
         addToggle(state, showProceduresBox, CoreMessages.options_show_procedures, SqlCompletionPopup::setShowProcedures);
         addToggle(state, confirmDangerousSqlBox, CoreMessages.options_confirm_dangerous_sql, SqlExecutionSafety::setConfirmDangerousSql);
         addToggle(state, confirmDropSqlBox, CoreMessages.options_confirm_drop_sql, SqlExecutionSafety::setConfirmDropSql);
+        addToggle(state, confirmExitBox, CoreMessages.options_confirm_exit, ask -> ConfirmationAnswers.setAsking(ConfirmationAnswers.EXIT, ask));
+        addToggle(state, confirmDriverDownloadBox, CoreMessages.options_confirm_driver_download,
+            ask -> ConfirmationAnswers.setAsking(ConfirmationAnswers.DRIVER_DOWNLOAD, ask));
     }
 
     /**
