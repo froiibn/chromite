@@ -134,8 +134,8 @@ import java.util.function.Consumer;
  *     <li><b>외래 키 따라가기</b>(SWT {@code navigateAssociation}/{@code navigateReference}): 칸의 외래 키(Ctrl+B)나 "Navigate" 메뉴의 참조 테이블·참조하는 테이블로
  *     고른 행의 관련 행을 이 뷰어에서 읽는다(대상 테이블을 데이터 컨테이너로, 모델이 만든 필터로). 떠난 결과는 그대로 기록에 남겨({@code HistoryState})
  *     뒤로·앞으로(Alt+←/→, 상태 줄 ←/→)가 다시 읽지 않고 돌려놓는다. 관계 목록은 처음 쓸 때 한 번 읽는다({@link ResultSetReferences}).</li>
- *     <li><b>옆 패널</b>: 참조 패널({@link ResultSetReferencesPanel})과 집계 패널({@link ResultSetAggregatePanel})을 탭으로 결과 오른쪽에 둔다(결과 창은 넓고 낮아서).
- *     켠 패널이 없으면 숨는다.</li>
+ *     <li><b>옆 패널</b>: 참조 패널({@link ResultSetReferencesPanel}), 집계 패널({@link ResultSetAggregatePanel}), 메타데이터 패널
+ *     ({@link ResultSetMetadataPanel})을 탭으로 결과 오른쪽에 둔다(결과 창은 넓고 낮아서). 켠 패널이 없으면 숨는다.</li>
  *     <li><b>열 배치와 이동</b>({@link ResultSetColumnLayout}): 열 숨기기·빈 열 숨기기·머리글 끌어 순서 바꾸기, 행·열로 가기, 확대·축소.
  *     표를 새로 만들 때 같은 열이면 배치를 옮긴다. 찾기 줄({@link ResultSetFindBar}, Ctrl+F)과 텍스트 보기({@link ResultSetTextView})도 있다.</li>
  *     <li><b>전체 행 수</b>(SWT {@code resultset.count}): 더 읽을 행이 있으면 상태 줄 "행 수 세기"가 모델의 {@code countData}(SELECT COUNT)로 센다.</li>
@@ -209,6 +209,8 @@ import java.util.function.Consumer;
  * - 2026-12-12 상태 줄의 모든 칸을 줄 한가운데 한 선에 맞춤({@link StatusLineLayout}): 전에는 왼쪽과 오른쪽이 저마다 자기 쪽에서 가장 높은 칸에
  *   맞춰, 보기 단추로 줄만큼 높은 오른쪽보다 왼쪽(행 수, 링크, 요약)이 3~4픽셀 위에 그려졌다
  *   (앱 변경 #333, docs/chromite/swing-grid-column-filters.md "상태 줄이 좁을 때")
+ * - 2026-12-15 옆 패널에 메타데이터 패널(상태 줄·오른쪽 클릭 "메타데이터", 새 결과를 받으면 다시 채움) (앱 변경 401, P25,
+ *   docs/chromite/swing-grid-navigation.md "메타데이터 패널")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -305,11 +307,13 @@ final class ResultSetViewerPanel extends JPanel {
     private final JToggleButton textToggle;
     private final JToggleButton referencesToggle;
     private final JToggleButton aggregatesToggle;
+    private final JToggleButton metadataToggle;
     private final ResultSetTextView textView;
     private final ResultSetFindBar findBar;
     private final ResultSetReferencesPanel referencesPanel;
     private final ResultSetAggregatePanel aggregatePanel;
-    // The references and aggregates panels beside the result (the results area is wide and low), as tabs; hidden while neither is on
+    private final ResultSetMetadataPanel metadataPanel;
+    // The references, aggregates and metadata panels beside the result (the results area is wide and low), as tabs; hidden while none is on
     private final JTabbedPane sidePanels = new JTabbedPane();
     private final JSplitPane panelSplit;
     private final Action backAction;
@@ -486,6 +490,11 @@ final class ResultSetViewerPanel extends JPanel {
             () -> toggleSidePanel(aggregatePanel, GridNavMessages.gridnav_agg));
         toggleAggregates.putValue(Action.SHORT_DESCRIPTION, GridNavMessages.gridnav_agg_tip);
         aggregatesToggle = createToggle(toggleAggregates);
+        metadataPanel = new ResultSetMetadataPanel(() -> this.fetched);
+        Action toggleMetadata = createAction(GridNavMessages.gridnav_meta, null,
+            () -> toggleSidePanel(metadataPanel, GridNavMessages.gridnav_meta));
+        toggleMetadata.putValue(Action.SHORT_DESCRIPTION, GridNavMessages.gridnav_meta_tip);
+        metadataToggle = createToggle(toggleMetadata);
         backAction = createAction("←", KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK), //$NON-NLS-1$
             () -> navigateHistory(historyPosition - 1));
         // The arrows are the buttons' text: the tool tip is the Navigate menu's name with the shortcut
@@ -630,8 +639,8 @@ final class ResultSetViewerPanel extends JPanel {
             List.of(backButton, forwardButton, navigationLabel, rowsLabel, fetchNextButton, fetchAllButton, countButton,
                 filterSummary, sortSummary),
             List.of(aggregateLabel, valuePanelToggle, recordToggle, textToggle, chartToggle, spatialToggle, referencesToggle,
-                aggregatesToggle),
-            List.of(sortSummary, filterSummary, aggregateLabel, navigationLabel, aggregatesToggle, referencesToggle,
+                aggregatesToggle, metadataToggle),
+            List.of(sortSummary, filterSummary, aggregateLabel, navigationLabel, metadataToggle, aggregatesToggle, referencesToggle,
                 spatialToggle, chartToggle, textToggle, recordToggle, valuePanelToggle, countButton, fetchAllButton,
                 fetchNextButton, forwardButton, backButton, rowsLabel)));
         bar.setBorder(UiSizes.createPadding(UiSizes.VIEWER_STATUS_PADDING));
@@ -842,6 +851,10 @@ final class ResultSetViewerPanel extends JPanel {
             textView.refresh();
         }
         checkLinkTables();
+        // Another table or read: the metadata panel in front shows the new columns (behind, it refreshes when chosen)
+        if (sidePanels.isVisible() && sidePanels.getSelectedComponent() == metadataPanel) {
+            metadataPanel.refresh();
+        }
         scheduleSelectionUpdate();
     }
 
@@ -1135,6 +1148,7 @@ final class ResultSetViewerPanel extends JPanel {
         JCheckBoxMenuItem textItem = new JCheckBoxMenuItem(textToggle.getAction());
         JCheckBoxMenuItem referencesItem = new JCheckBoxMenuItem(referencesToggle.getAction());
         JCheckBoxMenuItem aggregatesItem = new JCheckBoxMenuItem(aggregatesToggle.getAction());
+        JCheckBoxMenuItem metadataItem = new JCheckBoxMenuItem(metadataToggle.getAction());
         JMenu navigateMenu = new JMenu(GridNavMessages.gridnav_menu_navigate);
         JMenu columnsMenu = new JMenu(GridNavMessages.gridnav_menu_columns);
         JMenu virtualMenu = new JMenu(GridNavMessages.gridnav_menu_virtual);
@@ -1180,6 +1194,7 @@ final class ResultSetViewerPanel extends JPanel {
         menu.add(spatialItem);
         menu.add(referencesItem);
         menu.add(aggregatesItem);
+        menu.add(metadataItem);
         menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
             @Override
             public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
@@ -1196,6 +1211,7 @@ final class ResultSetViewerPanel extends JPanel {
                 textItem.setSelected(viewMode == ViewMode.TEXT);
                 referencesItem.setSelected(isSidePanelShown(referencesPanel));
                 aggregatesItem.setSelected(isSidePanelShown(aggregatePanel));
+                metadataItem.setSelected(isSidePanelShown(metadataPanel));
                 fillNavigateMenu(navigateMenu);
                 columnsMenu.removeAll();
                 int lead = table.getColumnModel().getSelectionModel().getLeadSelectionIndex();
@@ -2930,6 +2946,7 @@ final class ResultSetViewerPanel extends JPanel {
         }
         referencesToggle.setSelected(isSidePanelShown(referencesPanel));
         aggregatesToggle.setSelected(isSidePanelShown(aggregatePanel));
+        metadataToggle.setSelected(isSidePanelShown(metadataPanel));
         panelSplit.revalidate();
         panelSplit.repaint();
         refreshSidePanel();
@@ -2958,6 +2975,8 @@ final class ResultSetViewerPanel extends JPanel {
             referencesPanel.scheduleRefresh();
         } else if (panel == aggregatePanel) {
             aggregatePanel.refresh();
+        } else if (panel == metadataPanel) {
+            metadataPanel.refresh();
         }
     }
 

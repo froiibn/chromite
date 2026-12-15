@@ -11,9 +11,9 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 38 | 19 | 8 | 20 | 3 | **88** |
+| 있음 | 38 | 20 | 8 | 20 | 3 | **89** |
 | 일부 | 5 | 5 | 4 | 2 | 4 | **20** |
-| 없음 | 1 | 4 | 0 | 0 | 0 | **5** |
+| 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
 | 합계 | 46 | 30 | 12 | 22 | 7 | **117** |
@@ -116,7 +116,7 @@
 | R2 | 텍스트 보기 | `PlainTextPresentation`, `switch.presentation` | 있음 (2026-11-08) | `ResultSetTextView`, 상태 줄 "텍스트"(Ctrl+`), [swing-grid-navigation.md](../swing-grid-navigation.md). 조사 당시: 없음(grep `PlainText` 0건) | 낮음 | 읽기 전용, 20,000행까지 |
 | R3 | 레코드 보기 | `toggleMode` | 있음 | `ResultSetRecordView` | 중간 | |
 | R4 | 값 패널(글자·JSON·XML·이미지·Hex) | `ValueViewerPanel`, `ContentPanelEditor` | 있음 | `ResultSetValuePanel`, `ResultSetCellContent` | 중간 | 조사 당시: 글자 값만 편집, LOB 읽기 전용. 2026-11-08 글자 LOB(JSON·XML·CLOB)도 값 패널에서 고치고, 잘라 읽은 LOB·이진 LOB는 파일 불러오기·저장(`ResultSetValuePanel.java`:92-93) |
-| R5 | 메타데이터 패널 | `MetaDataPanel` | 없음 | swing-result-viewer.md:179 | 낮음 | |
+| R5 | 메타데이터 패널 | `MetaDataPanel` | 있음 (2026-12-15) | `ResultSetMetadataPanel`: 결과 옆 패널 "메타데이터"(상태 줄·오른쪽 클릭), 열마다 형식·길이·정밀도·NULL 허용·키·읽기 전용·원본 테이블·열·설명, 저장에 쓰는 행 식별자와 읽기 전용 이유, [swing-grid-navigation.md](../swing-grid-navigation.md) "메타데이터 패널". 조사 당시: 없음 | 낮음 | 결과가 가진 것만 읽음(쿼리 없음). 모든 DB에 같은 열(SWT는 드라이버별 속성 열). 이름 거르기·중첩 열·그리드 열 선택 맞추기·결과로 DDL 만들기는 옮기지 않음 |
 | R6 | 집계 패널 | `AggregateColumnsPanel`, `aggregateFunction` 확장 | 있음 (2026-11-08) | `ResultSetAggregatePanel`(함수 9개 고르기, 열마다·전체), [swing-grid-navigation.md](../swing-grid-navigation.md) "집계 패널". 조사 당시: 일부(상태 줄 집계만) | 낮음 | 합계·평균은 숫자 값만(SWT는 글자도 숫자로 읽음). 제외 2026-12-15(X28): 숫자처럼 보이는 글자의 합·평균 |
 | R7 | 참조 패널, 외래 키 따라가기(참조 행 열기, 참조하는 행 보기) | `ReferencesPanel`, `navigateLink`, `referencesMenu` | 있음 (2026-11-08) | Ctrl+B·Ctrl+Shift+1·Navigate 메뉴, 뒤로·앞으로(Alt+←/→), `ResultSetReferencesPanel`, [swing-grid-navigation.md](../swing-grid-navigation.md). 조사 당시: 없음 | 중간 | 참조 패널은 읽기 전용("열기"로 편집), 뒤로는 다시 읽지 않고 남긴 결과. 제외 2026-12-15(X29): 참조 패널 안 편집 |
 | R8 | 그룹 패널(GROUP BY 보기, 중복만) | `GroupingPanel` | 없음 | grep `Grouping` 0건(결과) | 낮음 | 결정 2026-12-15(D24): 보류 |
@@ -259,3 +259,5 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-15 C2 일부 → 있음(연결별 개체 탐색기 보기), C20 일부 → 있음(JDBC URL로 새 연결), C18 비고: 라이브러리 내보내기(앱 변경 399, `chromite/port-connection-dialog-extras`).
   요약 수: 연결 편집기 있음 18 → 20, 일부 4 → 2(합계 있음 88, 일부 20).
 - 2026-12-15 S34 비고: 선언부에 초기값·예외·`%TYPE`·`TYPE`·`CURSOR`가 있는 PL/SQL 블록에서도 완성이 됨(앱 변경 398, `chromite/plsql-declaration-grammar`). `END` 없는 블록 등이 남아 일부 그대로, 요약 수는 그대로.
+- 2026-12-15 R5 없음 → 있음: 결과 옆 메타데이터 패널(앱 변경 401, P25, `chromite/port-result-metadata-panel`).
+  요약 수: 결과 뷰어 있음 19 → 20, 없음 4 → 3(합계 있음 89, 없음 4).

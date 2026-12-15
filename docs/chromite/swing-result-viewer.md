@@ -329,7 +329,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   ([swing-grid-navigation.md](swing-grid-navigation.md)). 저장한 필터·필터 기록과 가상(계산) 열도 2026-11-08에 했다
   ([swing-saved-filters-virtual-columns.md](swing-saved-filters-virtual-columns.md)).
 - 이진 값 형식 바꾸기(SWT의 Binary format 메뉴). LOB·JSON 열 편집과 파일로 저장·파일에서 불러오기는 2026-11-08에 했다([swing-grid-editing.md](swing-grid-editing.md)).
-- 그룹 패널, 메타데이터 패널. 결과 안 찾기(찾기만)와 참조 패널은 2026-11-08에 했다([swing-grid-navigation.md](swing-grid-navigation.md)).
+- 그룹 패널. 결과 안 찾기(찾기만)와 참조 패널은 2026-11-08에, 메타데이터 패널은 2026-12-15에 했다([swing-grid-navigation.md](swing-grid-navigation.md)).
 
 ## 변경 이력
 
@@ -364,3 +364,4 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
 - 2026-12-12 "선택 집계": 좁은 상태 줄에서 정렬·필터 요약이 집계보다 먼저 줄어들게 바꿈(앱 변경 #331 검토).
 - 2026-12-12 상태 줄의 행 수·링크·요약이 집계·보기 단추보다 몇 픽셀 위에 그려지던 것을, 모든 칸을 줄 한가운데 한 선에 맞춰 고침(앱 변경 #333,
   [swing-grid-column-filters.md](swing-grid-column-filters.md) "상태 줄이 좁을 때").
+- 2026-12-15 "남긴 것": 메타데이터 패널을 결과 옆 패널로 함(앱 변경 401, P25, [swing-grid-navigation.md](swing-grid-navigation.md) "메타데이터 패널").
