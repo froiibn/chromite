@@ -1404,11 +1404,17 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 | `SET NOCOUNT ON; SELECT * FROM b`, `EXEC proc`(두 결과) | 읽기 전용 | 같음 |
 | 없는 테이블·없는 열·변환 오류가 첫 문장 | (서버가 배치를 멈춤, 뒤 결과 없음) | 같음 |
 | 단일 SELECT, 조인, 식, 키 없는 테이블, Explorer Select Top 1000 Rows | a / 여러 테이블 / a / 고유 키 없음 / b | 같음 |
+| 세미콜론 없는 여러 문장(`a` 줄바꿈 `b`, `a`·`b`·`c` 세 줄, 한 줄 `a b`, `a` 줄바꿈 `b; c`, `UPDATE a …` 줄바꿈 `b`), F5와 선택 뒤 Ctrl+Enter | 모든 결과 읽기 전용(코드로 판단) | 같음: 모든 결과 읽기 전용(테이블 열 없음) |
+| 선택 뒤 Ctrl+Enter: `a; b` / `EXEC proc` | — | a, b / 둘 다 읽기 전용 |
 
   다른 DB: PostgreSQL·MariaDB·Oracle은 문장마다 따로 실행하므로 단일·조인·식·키 없음·두 문장·Select Top이 전후 같다. MariaDB `CALL proc()`(두 결과)는
-  문장 하나라 전후 둘 다 `CALL` 글로 묶여 읽기 전용이다. Oracle `DBMS_SQL.RETURN_RESULT` 두 결과는 전후 읽기 전용.
+  F5로도 선택 뒤 Ctrl+Enter로도 문장 하나라 전후 둘 다 `CALL` 글로 묶여 읽기 전용이다. Oracle `DBMS_SQL.RETURN_RESULT` 두 결과는 전후 읽기 전용.
 - **한계:** 결과 집합 순서를 문장 종류로 맞추므로(sql-batch-reread.md "한계") 결과 집합을 돌려주는 트리거나, 결과 집합 없이 실패하고 계속된 SELECT가 있으면 결과가
   다른 SELECT의 문장으로 묶일 수 있다. SQL Server에서 시험한 실패는 어긋나지 않았다.
+  세미콜론 없이 이어 쓴 T-SQL 문장들은 방언의 분리기가 나누지 못해 "문장 하나"로 보이고, 둘째 이후 결과에도 그 글이 넘어간다. 그래도 다른 테이블에 묶이지
+  않는 것은 `SQLQuery`의 파서(JSQLParser 5.3)가 첫 문장 뒤의 `SELECT`·`UPDATE`에서 글 전체를 읽지 못해 단일 원본도 선택 항목도 만들지 않기 때문이다
+  (위 표의 다섯 경우, 결과 1도 읽기 전용). 파서가 이런 글의 첫 문장만 읽게 바뀌면 이 경우가 원래 결함으로 돌아가므로, 그때는 둘째 이후 결과에 글을 넘기는
+  조건을 `bindAttributes`가 글에서 쓰는 것(단일 원본 `getEntityMetadata`, 선택 항목)이 없을 때로 좁혀야 한다.
 - 회귀 테스트는 실행하지 않았다.
 
 ### 편집 동작
@@ -4542,4 +4548,4 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
 - 2026-12-15 "EDT에서 모델을 기다리는 곳" 절: `readAndDispatchEvents`·`createLoadingService`를 EDT에서 부르는 곳이 없음을 코드와 앱 안 EDT 표본으로 확인, 바꾸지 않음
   (앱 변경 406, SWT 이식 P18, `chromite/port-platform-leftovers`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "결과 그리드의 테이블 묶기"의 "배치의 둘째 이후 결과": 여러 문장 배치의 쿼리 창 결과의 열을 배치 글이 아니라 그 결과를 만든 문장의 글로 묶음(문장 하나인
-  쿼리는 전처럼). SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과 키에 묶여 편집이 그 테이블에 쓰던 결함(앱 변경 408, `chromite/batch-result-wrong-table-binding`). 회귀 테스트는 실행하지 않았다.
+  쿼리는 전처럼, 세미콜론 없는 T-SQL 문장들은 파서가 읽지 못해 읽기 전용임을 확인). SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과 키에 묶여 편집이 그 테이블에 쓰던 결함(앱 변경 408, `chromite/batch-result-wrong-table-binding`). 회귀 테스트는 실행하지 않았다.

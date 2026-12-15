@@ -115,7 +115,8 @@ import java.util.function.UnaryOperator;
  * - 2026-11-22 로컬 임시 파일에 읽은 LOB(10,000자 이상 CLOB 등)는 "[CLOB]" 대신 앞부분을 칸 글자로 (앱 변경 #160,
  *   docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-12-15 여러 문장 배치의 쿼리 창 결과({@link #forQueryResult})는 열을 그 결과를 만든 문장의 글로 묶는다(정하지 못하면 드라이버가
- *   알려 준 테이블로만). 문장 하나인 쿼리는 모든 결과를 전처럼 그 글로 묶는다. SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과
+ *   알려 준 테이블로만). 문장 하나인 쿼리는 모든 결과를 전처럼 그 글로 묶는다(세미콜론 없는 T-SQL 문장들은
+ *   파서가 읽지 못해 모든 결과가 읽기 전용). SQL Server 배치의 둘째 이후 결과가 첫 문장의 테이블과
  *   키에 묶여 편집이 그 테이블에 쓰였다 (앱 변경 408,
  *   docs/chromite/swing-frontend.md "결과 그리드의 테이블 묶기")
  */
@@ -180,7 +181,10 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
      * statement, which describes the first result set only. When the statement of a result of such a batch is not known
      * (a result after EXEC, SET or DECLARE in the batch), the columns are bound only by the table names the driver
      * reports. A query of one statement keeps its own text for all its result sets (the later results of CALL or EXEC
-     * stay bound as before): its text describes no other statement.
+     * stay bound as before): its text describes no other statement. T-SQL statements written without semicolons are one
+     * statement to the splitter too; their text gives no table because the parser can't read it past the first statement
+     * (all their results are read-only on SQL Server, app change 408). If the parser started to read such a text as its
+     * first statement, a later result would have to get null whenever the text gives a single source or select items.
      */
     @NotNull
     static ResultSetGridReceiver forQueryResult(
