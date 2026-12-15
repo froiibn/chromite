@@ -108,7 +108,9 @@ import java.util.UUID;
  * <ul>
  *     <li>셀 편집은 두 번 누르기나 F2로 시작한다. 글자 입력으로는 시작하지 않는다({@code JTable.autoStartsEdit} 끔): 그러지 않으면 표가 처리하지 않은
  *     단축키(F5, Ctrl+N 등)가 메뉴로 가기 전에 셀 편집을 시작한다. 편집기 글자는 값 처리기의 편집 형식이고, 끝낼 때 값 처리기로 값을 만든다.
- *     값이 맞지 않으면 편집기에 빨간 테두리를 두르고 이유를 상태 줄에 쓴 뒤 편집을 계속한다. 글자를 바꾸지 않았으면 값도 바꾸지 않는다(NULL이 빈 문자열이 되지 않게).</li>
+ *     값이 맞지 않으면 편집기에 빨간 테두리를 두르고 이유를 상태 줄에 쓴 뒤 편집을 계속한다. 이유는 그 편집기가 열려 있는 동안만 보인다:
+ *     편집이 끝나는 모든 길(맞는 값의 Enter, Esc, 포커스 이동, 표가 바뀌어 편집기가 없어짐)이 지나는 {@code JTable.removeEditor}에서 지운다.
+ *     글자를 바꾸지 않았으면 값도 바꾸지 않는다(NULL이 빈 문자열이 되지 않게).</li>
  *     <li>NULL은 Ctrl+0 또는 메뉴 "Set NULL", 새 행은 Alt+Insert 또는 메뉴 "Insert Row"(선택한 행 아래), 행 삭제는 Delete 또는 메뉴 "Delete Row"
  *     (저장 전까지 취소선으로 남는다). 바뀐 셀·새 행·지울 행은 배경색으로 구분한다.</li>
  *     <li>저장은 Ctrl+S(포커스가 이 표나 셀 편집기에 있을 때. 편집할 수 있는 표에서는 바뀐 것이 없어도 SQL 파일 저장으로 넘기지 않는다), Save 단추, 메뉴 "Save Changes"다.
@@ -203,6 +205,8 @@ import java.util.UUID;
  *   그 행이나 선택한 행·열만 내보낼 수 있다({@link Host#exportData}, 앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  * - 2026-12-15 칸의 값 객체도 함께 넘김({@link Host#getCellValue}): 표가 따로 남기는 숫자·불리언·날짜 밖의 값은 표시 글자로 나가 이진 값이 깨진 글자가
  *   됐다(앱 변경 411 검토)
+ * - 2026-12-16 잘못된 값의 이유를 편집기의 것({@code editorInvalidStatus})으로 따로 두고 편집기가 없어질 때 지움: Esc, 포커스 이동, 열이 바뀌어
+ *   편집기가 없어진 뒤에도 이유가 상태 줄에 남았다. 그 전의 알림(저장 실패 등)은 덮어쓰지 않고 다시 보인다 (결함 417, docs/chromite/swing-frontend.md "편집 동작")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -450,6 +454,12 @@ final class ResultSetGrid extends JPanel {
     private ChoiceCellEditor choiceEditor;
     @Nullable
     private String transientStatus;
+    /**
+     * Why the open cell editor did not take its text. It is true only while that editor is open: the strip shows it
+     * until the editor is removed (Enter with a valid value, Esc, focus moving away, the table changing under it).
+     */
+    @Nullable
+    private String editorInvalidStatus;
 
     ResultSetGrid(@NotNull Fetched fetched, @NotNull Host host) {
         super(new BorderLayout());
@@ -482,6 +492,16 @@ final class ResultSetGrid extends JPanel {
                     return choiceEditor;
                 }
                 return super.getCellEditor(row, column);
+            }
+
+            @Override
+            public void removeEditor() {
+                // Every way an edit ends passes here, also a removal without stop or cancel (columns replaced)
+                super.removeEditor();
+                if (editorInvalidStatus != null) {
+                    editorInvalidStatus = null;
+                    updateState();
+                }
             }
         };
         // DataGrip grid: vertical lines in grid.line, horizontal lines in the lighter grid.lineSubtle (one JTable grid
@@ -819,10 +839,11 @@ final class ResultSetGrid extends JPanel {
         pasteAction.setEnabled(!saving && hasRows);
         pasteSpecialAction.setEnabled(!saving);
         String text;
+        String notice = editorInvalidStatus != null ? editorInvalidStatus : transientStatus;
         if (saving) {
             text = EditorMessages.editor_grid_saving;
-        } else if (transientStatus != null) {
-            text = transientStatus;
+        } else if (notice != null) {
+            text = notice;
         } else {
             int changes = editModel.getChangeCount();
             String table = editModel.getSingleSource() != null ? editModel.getSingleSource().getName() : "";
@@ -831,7 +852,7 @@ final class ResultSetGrid extends JPanel {
         }
         statusLabel.setText(text);
         // An invalid value's message holds the typed text and the parser's error: it may be cut
-        statusLabel.setToolTipText(!saving && transientStatus != null ? transientStatus : null);
+        statusLabel.setToolTipText(!saving ? notice : null);
         host.editStateChanged();
     }
 
@@ -2209,7 +2230,7 @@ final class ResultSetGrid extends JPanel {
         private void showInvalid(@NotNull DBCException e) {
             Color errorColor = UIManager.getColor("Component.error.focusedBorderColor"); //$NON-NLS-1$
             field.setBorder(BorderFactory.createLineBorder(errorColor != null ? errorColor : Color.RED, 2));
-            transientStatus = NLS.bind(EditorMessages.editor_grid_invalid_value_status, data.columns()[modelColumn], ErrorText.describeLine(e));
+            editorInvalidStatus = NLS.bind(EditorMessages.editor_grid_invalid_value_status, data.columns()[modelColumn], ErrorText.describeLine(e));
             updateState();
             UIManager.getLookAndFeel().provideErrorFeedback(field);
         }
@@ -2417,7 +2438,7 @@ final class ResultSetGrid extends JPanel {
                 try {
                     value = new EditedValue(choice.value() == null ? null : editModel.parseObject(modelColumn, choice.value()));
                 } catch (DBCException e) {
-                    transientStatus = NLS.bind(EditorMessages.editor_grid_invalid_value_status, data.columns()[modelColumn], ErrorText.describeLine(e));
+                    editorInvalidStatus = NLS.bind(EditorMessages.editor_grid_invalid_value_status, data.columns()[modelColumn], ErrorText.describeLine(e));
                     updateState();
                     UIManager.getLookAndFeel().provideErrorFeedback(combo);
                     return false;
