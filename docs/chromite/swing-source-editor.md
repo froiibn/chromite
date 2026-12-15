@@ -15,7 +15,7 @@ SWT 버전에서는 개체 편집기의 소스 탭(`SQLSourceViewer` 계열)에�
 
 | 위치 | 항목 | 대상 |
 |---|---|---|
-| Object Explorer 오른쪽 클릭 | **Modify** | 저장된 프로시저·함수·뷰(PostgreSQL 구체화된 뷰 포함)·트리거·패키지(Oracle) 중 드라이버가 정의를 고칠 수 있는 것 |
+| Object Explorer 오른쪽 클릭 | **Modify** | 저장된 프로시저·함수·뷰(PostgreSQL 구체화된 뷰 포함)·트리거·패키지(Oracle, MariaDB) 중 드라이버가 정의를 고칠 수 있는 것 |
 | Object Explorer 오른쪽 클릭 | Script as ▸ **ALTER To** ▸ New Query Editor Window / Clipboard | Modify와 같음. New Query Editor Window는 Modify와 같은 창을 연다 |
 | Object Explorer 오른쪽 클릭 | **New View…** | 뷰 폴더(PostgreSQL 구체화된 뷰 폴더 제외) |
 | Object Explorer 오른쪽 클릭 | **New Procedure…** / **New Function…** | 스키마·DB 아래 루틴 폴더. 프로시저와 함수를 한 목록에 두는 드라이버(SQL Server·PostgreSQL·MySQL)는 둘 다, Oracle과 Altibase 계열은 Procedures 폴더에 New Procedure…, Functions 폴더에 New Function… |
@@ -121,6 +121,31 @@ DB에 생긴 개체를 보여 준다. 본문은 모델·SWT 구성기에 있는 
 - 템플릿이 있는 방언은 데이터 소스 클래스(`SQLServerDataSource`, `PostgreDataSource`, `MySQLDataSource`, `OracleDataSource`)로 고른다.
   그 밖의 드라이버는 New 항목이 꺼진다(Modify는 드라이버와 상관없이 위 조건으로 켠다).
 
+### MariaDB 패키지
+
+MariaDB의 패키지(`CREATE PACKAGE` / `CREATE PACKAGE BODY`)는 Oracle 모드(`sql_mode=ORACLE`)에서 만든다. 패키지 폴더는 MariaDB 연결에만 있다
+(ext.mysql `plugin.xml`, `visibleIf="object.dataSource.mariaDB"`).
+
+| 기능 | 동작 |
+|---|---|
+| DDL 보기, CREATE 대상, 선택하여 복사 | 명세(`SHOW CREATE PACKAGE`)와 본문(`SHOW CREATE PACKAGE BODY`, 없으면 명세만)을 한 스크립트로 보인다: `SET @chromite_sql_mode = IFNULL(@chromite_sql_mode, @@sql_mode);` / `SET sql_mode = '<만든 모드>';` / `DELIMITER $$` / 단위마다 `CREATE … PACKAGE [BODY] "db"."이름" … END$$` / `DELIMITER ;` / `SET sql_mode = @chromite_sql_mode, @chromite_sql_mode = NULL;` |
+| 수정(Modify), ALTER 대상 | 같은 부분으로 만든 스크립트에 `DROP PACKAGE IF EXISTS db.이름;`을 모드 전환 뒤에 넣는다(`MySQLPackageManager`). 쿼리 창의 DROP 확인을 거쳐 실행된다 |
+| 삭제 | `DROP PACKAGE db.이름;`, 다른 개체와 같은 미리 보기·실행 확인 |
+| 새 패키지… | 기존 틀 그대로([swing-create-objects.md](swing-create-objects.md)). 관리자는 개체를 만들지 않는다(`canCreateObject` 거짓) |
+| 패키지 아래 노드 | 없다 |
+
+- **만든 `sql_mode`로 감싸기:** 서버는 패키지 글을 만든 모드의 따옴표 규칙(`ANSI_QUOTES`면 `"이름"`)으로 돌려주고, Oracle 모드 문법이라 기본 모드에서는
+  1064 오류다. 그래서 단위마다 `SHOW CREATE`가 함께 주는 `sql_mode`로 바꾸고 끝에 세션의 모드를 되돌린다(mysqldump와 같은 방식).
+  `SET STATEMENT sql_mode=… FOR CREATE PACKAGE`는 문장을 옛 모드로 구문 분석해 1064라 쓰지 않았다. 저장 변수는 앞 실행이 중간에 멈춰 되돌리지 못했으면
+  덮어쓰지 않고(`IFNULL`) 되돌린 뒤 비운다. 그래서 실패한 실행 뒤에 다시 실행해도 처음 모드로 돌아간다.
+- **`DELIMITER $$`:** MySQL 방언은 프로시저·함수·트리거·이벤트 본문을 한 문장으로 두지만 패키지는 아니다(`MySQLDialect.makeDialectSkipTokenPredicatesImpl`).
+  쿼리 창과 mysql 클라이언트 모두에서 본문 안의 `;`에서 나뉘지 않게 둔다.
+- **DB를 붙인 이름:** `CREATE … PACKAGE` 뒤의 이름에 DB를 붙여(`"db"."이름"`) 창의 기본 DB와 상관없이 그 DB에 만든다. 다른 DB에 만들려면 이 DB 이름만 고친다.
+- **삭제는 모드를 바꾸지 않음:** `DROP PACKAGE`는 연결의 주 세션에서 바로 실행되므로 그 세션의 모드를 건드리지 않는다. MariaDB 11.8에서 기본 모드로 실행된다.
+- **패키지 아래 노드 없음:** SWT 탐색기에도 없었다. MariaDB 카탈로그(`information_schema.ROUTINES`, `mysql.proc`)에는 `PACKAGE`와 `PACKAGE BODY` 행만 있고
+  구성 프로시저·함수가 없으며, `SHOW PACKAGE BODY CODE`는 디버그 빌드 서버에서만 된다. 원본 글을 정규식으로 나누지 않는다.
+- SWT는 명세(Source 탭)와 본문(Package Body 탭)을 보였지만 패키지의 객체 관리자가 없어 저장하지 못했다.
+
 ## 설계 결정과 이유
 
 - **소스 탭 대신 쿼리 창:** SSMS 사용자의 흐름(Modify → 고치기 → F5)을 그대로 따른다. 실행 결과·오류 위치·PRINT/NOTICE가 쿼리 창의 Messages에 나오고,
@@ -155,7 +180,8 @@ DB에 생긴 개체를 보여 준다. 본문은 모델·SWT 구성기에 있는 
 
 ## upstream 대비 변경점
 
-- Swing 번들(`com.seizia.chromite.ui.swing`)에만 추가했다. DBeaver 모델·드라이버·SWT 번들은 고치지 않았다.
+- Swing 번들(`com.seizia.chromite.ui.swing`)에 추가했다. 드라이버 번들은 MariaDB 패키지만 고쳤다(ext.mysql `MySQLPackage`의 정의 글,
+  새 `MySQLPackageManager`, `MySQLCatalog.getPackageCache`, `plugin.xml`의 관리자 등록, 쓰지 않게 된 `extendedDefinitionText` 속성 이름 문구).
 
 ## 확인 (2026-11-06)
 
@@ -177,7 +203,7 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - Script as ▸ ALTER To ▸ Clipboard: PostgreSQL 프로시저의 `CREATE OR REPLACE PROCEDURE …`가 클립보드에 들어감.
 - 저장 확인: 고친 Modify 창이 있는 채로 File ▸ 끝내기 → "다음 항목의 변경 내용을 저장하시겠습니까?"에 그 창이 나옴(다른 쿼리 창과 같음).
 - 메뉴: 프로시저 노드에서 Modify·Script as ▸ ALTER To가 켜지고 New …은 꺼짐, 폴더에서는 반대. 한국어(수정, ALTER 대상, 새 뷰…, 새 프로시저…, 새 함수…)와 영어 모두 잘리지 않음.
-- 확인하지 못한 것: macOS, SQL Server 데이터베이스 트리거(DB 수준), PostgreSQL 이벤트 트리거, MySQL 패키지(객체 관리자가 없어 Modify가 꺼짐).
+- 확인하지 못한 것: macOS, SQL Server 데이터베이스 트리거(DB 수준), PostgreSQL 이벤트 트리거.
 - 범위 밖에서 본 것(고치지 않음): SQL Server에서 스키마를 새로 고치면(Object Explorer의 새로 고침도 같음) 테이블 아래 트리거 폴더가 빈다(연결을 다시 열면 보임).
   뷰 폴더에서 New Table…이 켜진다(`TableDesignSession.canCreateTable`이 뷰 클래스도 `DBSTable`로 봄).
 
@@ -225,3 +251,6 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   SQL Server DDL 보기·SQL 생성 ▸ DDL·스키마 비교.
 - 2026-12-15 Altibase 계열의 New Procedure…·New Function… 틀(`chromite/port-altibase-new-objects`, 앱 변경 357,
   [swing-create-objects.md](swing-create-objects.md) "Altibase 계열 틀").
+- 2026-12-15 MariaDB 패키지: DDL 보기·CREATE 대상이 명세와 본문을 그대로 실행되는 스크립트로 보이고, 수정·ALTER 대상·삭제가 켜짐(`MySQLPackageManager`,
+  `chromite/port-mariadb-packages`, 앱 변경 396, 위 "MariaDB 패키지"). MariaDB 11.8에서 영어·한국어로 확인했다(DDL 글을 다른 DB에서 실행, 수정 왕복, 삭제).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 패키지의 DDL 보기·SQL 생성 ▸ DDL·선택하여 복사·개체 세부 정보 DDL.

@@ -60,6 +60,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-07 refreshObject가 패키지 캐시(MariaDB 패키지)도 비움: 데이터베이스나 Packages 폴더를 새로 고쳐도 밖에서 만들거나
  *   지운 패키지가 보이지 않던 문제 (docs/chromite/model-fixes.md)
+ * - 2026-12-15 {@link #getPackageCache}: MariaDB 패키지의 객체 관리자(Modify, 삭제)가 지운 패키지를 캐시에서 뺀다
+ *   (앱 변경 396, docs/chromite/swing-source-editor.md "MariaDB 패키지")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -324,6 +326,10 @@ public class MySQLCatalog implements
 
     public SequenceCache getSequenceCache() {
         return sequenceCache;
+    }
+
+    public JDBCObjectLookupCache<MySQLCatalog, MySQLPackage> getPackageCache() {
+        return packageCache;
     }
 
     @Association

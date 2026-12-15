@@ -18,11 +18,11 @@
 |---|---|---|---|---|---|---|
 | PostgreSQL (`ext.postgresql.ui`, `ext.postgresql.debug.ui`) | 29 | 25 | 2 | 0 | 2 | 0 |
 | SQL Server (`ext.mssql.ui`) | 14 | 13 | 0 | 0 | 1 | 0 |
-| MySQL/MariaDB (`ext.mysql.ui`) | 19 | 18 | 1 | 0 | 0 | 0 |
+| MySQL/MariaDB (`ext.mysql.ui`) | 19 | 19 | 0 | 0 | 0 | 0 |
 | Oracle (`ext.oracle.ui`) | 24 | 23 | 0 | 0 | 1 | 0 |
 | Altibase (`ext.altibase.ui`) | 9 | 9 | 0 | 0 | 0 | 0 |
 | 나머지 26개 번들 (+ 끊김 3행) | 29 | 18 | 5 | 0 | 6 | 0 |
-| **합계** | **124** | **106** | **8** | **0** | **10** | **0** |
+| **합계** | **124** | **107** | **7** | **0** | **10** | **0** |
 
 2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 행 9개를 의도적 제외로 바꿨다(P12, P27, S8, §7 athena·cloudflare.d1·cubrid·gaussdb·iotdb·mimer).
 결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. 바로 전 표는 있음 100, 일부 17, 없음 6, 의도적 제외 1이었다.
@@ -124,7 +124,7 @@ K1–K3의 공통 원인은 SQL 편집기에 서버 출력 패널이 없는 것�
 | M9 | 트리거 만들기 | `MySQLTriggerConfigurator` | 있음(2026-11-08) | 테이블·데이터베이스의 Triggers 폴더 New Trigger…: `DELIMITER` 사이의 CREATE TRIGGER 틀을 쿼리 창에(`SourceScripts.getTemplateKind`). [swing-create-objects.md](../swing-create-objects.md) | 중간 | 조사 당시: 없음 |
 | M10 | 이벤트 만들기 | `MySQLEventConfigurator` | 있음 | `MySQLEventDialog`(swing-job-schedulers.md 14행) | 낮음 | Swing이 사용/사용 안 함·스케줄러 상태를 더함 |
 | M11 | 시퀀스 만들기(MariaDB) | `MySQLSequenceConfigurator` | 있음(2026-11-08) | Sequences 폴더 New Sequence…: CREATE SEQUENCE 틀. MariaDB 패키지(Packages 폴더 New Package…)도 같은 길. [swing-create-objects.md](../swing-create-objects.md) | 낮음 | 조사 당시: 없음 |
-| M12 | Source 탭, 패키지 본문(MariaDB Oracle 모드) | `MySQLSourceViewEditor`, `MySQLPackageBodyEditor` | 일부 | View DDL, Modify(swing-source-editor.md 53행) | 낮음 | 2026-12-15 다시 확인: 프로시저·함수·뷰·트리거는 Modify로 고친다. MariaDB 패키지는 View DDL이 명세만 보이고(`MySQLPackage.getObjectDefinitionText`, `:118-124`, `SHOW CREATE PACKAGE`) 본문(`getExtendedDefinitionText`, `:134-140`)은 보이지 않는다. 객체 관리자가 없어 Modify도 꺼진다([swing-source-editor.md](../swing-source-editor.md) "확인하지 못한 것") |
+| M12 | Source 탭, 패키지 본문(MariaDB Oracle 모드) | `MySQLSourceViewEditor`, `MySQLPackageBodyEditor` | 있음 | View DDL, Modify(swing-source-editor.md 53행) | 낮음 | 프로시저·함수·뷰·트리거는 Modify로 고친다. MariaDB 패키지(2026-12-15, 앱 변경 396, P14): DDL 보기·CREATE 대상이 명세와 본문을 만든 `sql_mode`와 `DELIMITER $$` 사이에 두어 그대로 실행되고, Modify(`MySQLPackageManager`)와 삭제가 켜진다. 패키지 아래 노드는 없다(SWT도 없음, 카탈로그에 구성 루틴이 없음). [swing-source-editor.md](../swing-source-editor.md) "MariaDB 패키지" |
 | M13 | 내보내기(mysqldump) | 도구 `MySQLToolExport`, `MySQLExportWizard*` | 있음 | `NativeBackupRestoreDialog`. 2026-11-08 (`chromite/native-backup-advanced`) 개체 페이지의 테이블·뷰 고르기, `--compress`, 도구 계정, 추가 인수(swing-backup-restore.md "고급 백업·복원") | 중간 | 조사 당시: 일부(테이블 고르기 없음). 2026-12-15 앱 변경 363(P15): 개체 페이지의 데이터베이스 목록으로 여러 데이터베이스를 한 번에 고름(데이터베이스마다 mysqldump 한 번, 자기 파일), MariaDB 11·MySQL 8.4 확인(swing-backup-restore.md "확인 (2026-12-15, MySQL 여러 데이터베이스)") |
 | M14 | 가져오기(mysql로 덤프 복원) | 도구 `MySQLToolImport` | 있음 | `NativeBackupRestoreDialog` | 중간 | |
 | M15 | mysql로 스크립트 실행 + 편집기 네이티브 실행(`sql.executors`) | `MySQLScriptExecuteWizard`, `MySQLScriptExecutor` | 있음(2026-11-08) | 같은 메뉴, 작업 `mysqlScriptExecute`(MariaDB 11.8 클라이언트로 확인, [swing-database-tasks.md](../swing-database-tasks.md)). 조사 당시: 일부 | 낮음 | 조사 당시 근거: 복원이 `MySQLScriptExecuteHandler`로 파일 실행(`NativeBackupRestoreDialog.java:29-30, 516`). 편집기 연동 없음 |
@@ -308,3 +308,4 @@ SWT에도 Altibase 전용 연결 화면은 없었다(`dataSourceConfigurator` �
 - 2026-12-15 앱 변경 375 SQLite·DuckDB·Access 파일 열기(`chromite/port-open-database-files`, P37): §7 `ext.duckdb.ui` 일부 → 있음, `ext.sqlite.ui` 일부 → 있음(앱 변경 376의 K5와 이번 DB 파일 처리기로 SWT 번들에서 남은 것 없음), `ext.generic.ui` 비고(Access 파일 처리기, 디자이너의 Generic 인덱스·FK가 남아 일부 그대로). 요약 표를 행 상태로 다시 셈: 나머지 번들 있음 16 → 18·일부 7 → 5(합계 있음 106, 일부 8, 없음 0, 의도적 제외 10, 조용히 끊김 0).
 - 2026-12-15 앱 변경 383(`chromite/port-maintenance-command-options`, P49, D54): P23·M17·O21 비고(TRUNCATE·구체화된 뷰 새로 고침의 옵션을 미리 보기 창 안에 둠, 트리거는 옵션 없음). 상태는 그대로 있음. 요약 표를 행 상태로 다시 셈: 변화 없음.
 - 2026-12-15 앱 변경 391(`chromite/port-oracle-user-tablespace-quota-profile`, P51, D58): O16 비고. SWT는 Oracle 사용자의 기본·임시 테이블스페이스·할당량·프로필을 만들 때도 나중에도 바꾸지 못했고(보이기만 함) Swing도 같은 것을 보여 주어 만들 것 없음. 상태는 그대로 있음, 요약 수 변화 없음.
+- 2026-12-15 앱 변경 396 MariaDB 패키지(`chromite/port-mariadb-packages`, P14): M12 일부 → 있음. 요약 표를 행 상태로 다시 셈: MySQL/MariaDB 있음 18 → 19·일부 1 → 0(합계 있음 107, 일부 7).
