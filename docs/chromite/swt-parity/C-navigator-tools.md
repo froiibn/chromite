@@ -135,7 +135,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 | 55 | AI 채팅 창(대화 목록, 새로·삭제, 제공자·모델 고르기, 연결 문맥, 함수 호출 허용) | `AIChatView`, `AIChatControl`, `AIFunctionAllowMenu` | 있음 | AI Assistant 도구 창(`AiAssistantPanel`, `ai-agent.md:521-575`). 에이전트 도구·확인·감사로 새로 설계 | 중간 | swt-removal.md:111은 낡음(위 사실 6) |
 | 56 | 채팅 이미지 첨부·붙여넣기 | `AIImageAttachments*`, `AIImageClipboardTransfer` | 없음 | `AiAssistantPanel`에 `image`·`attach` grep 0 | 낮음 | 결정 2026-12-15(D51): 보류 |
 | 57 | SQL 편집기 안 AI 번역(자연어 → SQL, `ui.ai.showCompletion`, SQL 편집기 메뉴·도구 막대) | `AITranslateHandler` | 의도적 제외 (2026-12-15, X46: 편집기 안 AI 번역 명령). 그 전: 일부 | "Ask AI About This Query"(`ai-agent.md:558`), 채팅의 `openInEditor` 도구(`ai-agent.md:575`). 편집기에서 바로 SQL을 만들어 넣는 명령은 없음 | 중간 | |
-| 58 | **SQL 스크립트의 `@ai` 명령 실행 확인** | `ui.editors.sql` `UIServiceSQL.confirmQueryExecution`(SQL을 보여 주는 확인창), `ui.ai` `AIPreferencesInitializer` | 일부(2026-11-07: 확인창에 SQL 표시, `SwingSqlService`, [swing-sql-exec-safety.md](../swing-sql-exec-safety.md). 확인 규칙 설정 화면·기본값 초기화는 없음) | `@ai` 명령은 모델에 남아 Swing 실행 엔진에서도 돈다(`model.ai/plugin.xml:60-64`, `SQLQueryExecuteJob.java:454-460`). AI가 만든 문장을 실행하기 전 `AIUtils.confirmExecutionIfNeeded`(`SQLCommandAI.java:167`) → `UIServiceSQL`이 없어 `confirmAction(제목, 메시지)`로 떨어진다(`AIUtils.java:342-345`): **실행할 SQL을 보여 주지 않고** "데이터를 바꿀 수 있다, 계속?"만 묻는다. 확인 규칙 설정 화면(`AIPreferencePageMain`)도 없다. 기본값 초기화가 없어져 `AI_SEND_TYPE_INFO`가 true→false(`AISchemaGenerationOptions.java:64`), `AI_CONFIRM_SQL`이 EXECUTE→CONFIRM(더 보수적) | 중간 | 사용자는 AI가 만든 DML·DDL을 보지 않고 승인하게 된다. 에이전트 채팅 경로(`AiConfirmationDialog`)와 다른 경로라 정책·감사를 거치지 않는다(실행은 일반 편집기 실행). 실제로 돌려 보지는 않았다. 결정 2026-12-15(D50): 만든다 P48 |
+| 58 | **SQL 스크립트의 `@ai` 명령 실행 확인** | `ui.editors.sql` `UIServiceSQL.confirmQueryExecution`(SQL을 보여 주는 확인창), `ui.ai` `AIPreferencesInitializer` | 있음(2026-12-15, 앱 변경 393: Options > Chromite Agent > @ai 명령 탭의 확인 규칙 넷, [swing-sql-exec-safety.md](../swing-sql-exec-safety.md) "@ai 명령의 확인 규칙". 2026-11-07: 확인창에 SQL 표시, `SwingSqlService`. 기본값 초기화는 결정 D50으로 두지 않음) | `@ai` 명령은 모델에 남아 Swing 실행 엔진에서도 돈다(`model.ai/plugin.xml:60-64`, `SQLQueryExecuteJob.java:454-460`). AI가 만든 문장을 실행하기 전 `AIUtils.confirmExecutionIfNeeded`(`SQLCommandAI.java:167`) → `UIServiceSQL`이 없어 `confirmAction(제목, 메시지)`로 떨어진다(`AIUtils.java:342-345`): **실행할 SQL을 보여 주지 않고** "데이터를 바꿀 수 있다, 계속?"만 묻는다. 확인 규칙 설정 화면(`AIPreferencePageMain`)도 없다. 기본값 초기화가 없어져 `AI_SEND_TYPE_INFO`가 true→false(`AISchemaGenerationOptions.java:64`), `AI_CONFIRM_SQL`이 EXECUTE→CONFIRM(더 보수적) | 중간 | 사용자는 AI가 만든 DML·DDL을 보지 않고 승인하게 된다. 에이전트 채팅 경로(`AiConfirmationDialog`)와 다른 경로라 정책·감사를 거치지 않는다(실행은 일반 편집기 실행). 실제로 돌려 보지는 않았다. 결정 2026-12-15(D50): 만든다 P48. 2026-12-15(앱 변경 393): SWT `DefaultFormattingConfigurator`의 네 콤보(조회·데이터 변경·구조 변경·기타, 데이터 변경만 "수동 커밋으로 바꾸고 실행")를 옮김. 손대지 않은 규칙은 지금처럼 모두 묻는다(SWT 기본값은 조회만 묻지 않음). 로컬 가짜 AI 서버와 SQLite로 앱에서 확인 |
 | 59 | AI 설정: 제공자 설정(OpenAI, Ollama, Copilot), ChatGPT 계정 로그인, 여러 프로필, 채팅 설정, 프롬프트 사용자 정의 | `AIPreferencePageEngines/Configuration/Chat/Prompts`, `OpenAiConfigurator`, `OpenAIAuthMethodDialog`, `CopilotConfigurator`, `AIProfileCreateDialog` | 일부 | Options > AI Assistant(`AiOptionsPage.java:154-260`): OpenAI·Ollama·Anthropic의 키·주소·모델·Test. **없는 것:** GitHub Copilot, ChatGPT 계정 로그인, 프로필, 프롬프트 편집 | 낮음 | 사용자 결정의 제공자는 Claude·OpenAI·Ollama(`ai-agent.md:21`). Copilot을 뺀다는 명시적 결정 문구는 없음. 2026-12-15 다시 확인: 2026-11-11 Google Gemini·vLLM 양식이 더해졌다(`AiOptionsPage.java`:112). 모델의 Copilot 엔진(`model.ai/plugin.xml`:22-26)은 Swing 제공자 목록(`AIAgentProviders`)에 없음. 없는 것은 그대로. 제외 2026-12-15(X57): Copilot, ChatGPT 계정 로그인. 결정 2026-12-15(D52): 보류(프로필, 프롬프트 편집) |
 | 60 | 연결별 AI 설정(AI 사용 여부, 보낼 범위·테이블 고르기) | `PrefPageDataSourceAI`, `ScopeSelectorDialog`, `connectionPageConfigurator` | 의도적 제외 (2026-12-15, X47: 연결별 AI 범위). 그 전: 일부 | 연결별 도구 정책(`AiOptionsPage.java:409-476`). 범위 고르기는 도구 방식이라 해당 개념이 없음 | 낮음 | |
 | 61 | DBeaver가 운영하는 AI 모델 카탈로그(dbeaver.com) | `model.ai` `AIModelCatalog`(설정 화면이 사용) | 의도적 제외 | `ai.md:7, 11, 67` | 낮음 | |
@@ -154,11 +154,11 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 
 | 상태 | 수 | 번호 |
 |---|---|---|
-| 있음 | 35 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 27, 28, 29, 31, 34, 35, 38, 39, 41, 43a, 45, 46, 47, 48, 50, 51, 54, 55, 62 |
-| 일부 | 17 | 5, 8, 9, 12, 26, 32, 33, 36, 37, 40, 42, 43, 44, 49, 58, 59, 64 |
+| 있음 | 36 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 27, 28, 29, 31, 34, 35, 38, 39, 41, 43a, 45, 46, 47, 48, 50, 51, 54, 55, 58, 62 |
+| 일부 | 16 | 5, 8, 9, 12, 26, 32, 33, 36, 37, 40, 42, 43, 44, 49, 59, 64 |
 | 없음 | 5 | 20, 21, 52, 53, 56 |
 | 의도적 제외 | 8 | 61, 2026-12-15 제외: 22, 24, 25, 30, 57, 60, 63 |
-| 조용히 끊김 | 0 | 43a(2026-12-15 찾음)는 같은 날 있음이 됨. 조사 당시 54, 58: 54는 있음(수정함), 58은 일부가 됨 |
+| 조용히 끊김 | 0 | 43a(2026-12-15 찾음)는 같은 날 있음이 됨. 조사 당시 54, 58: 54는 있음(수정함), 58은 일부를 거쳐 있음(2026-12-15) |
 | 해당 없음 | 4 | 즐겨찾기, 작업 스케줄러, 개발자 Test 메뉴, DataDam |
 
 22(자원 탐색기)는 2026-11-08 Scripts 도구 창으로 일부가 되었다([swing-scripts-explorer.md](../swing-scripts-explorer.md)).
@@ -178,7 +178,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 
 이 영역에는 "높음"인 빈칸이 없다. 매일 쓰는 내보내기·가져오기·백업·탐색·SSH 설정은 옮겨졌다. 아래는 모두 "중간"이고, 조용히 끊긴 두 개를 앞에 두었다.
 
-1. **(조용히 끊김) `@ai` 명령의 실행 확인에 SQL이 보이지 않음** (#58) — AI가 만든 DML·DDL을 내용 없이 승인. 확인 규칙 설정도 없음. 2026-11-07 확인 창에 SQL을 보임([swing-sql-exec-safety.md](../swing-sql-exec-safety.md)), 확인 규칙 설정은 남음.
+1. **(조용히 끊김) `@ai` 명령의 실행 확인에 SQL이 보이지 않음** (#58) — AI가 만든 DML·DDL을 내용 없이 승인. 확인 규칙 설정도 없음. 2026-11-07 확인 창에 SQL을 보임([swing-sql-exec-safety.md](../swing-sql-exec-safety.md)), 2026-12-15 확인 규칙 설정(앱 변경 393).
 2. **(조용히 끊김) JSch SSH 구현의 호스트 키 질문·OTP 입력 없음** (#54) — JSch를 고른 연결은 새·바뀐 호스트에서 묻지 않고 실패, 2단계 인증 서버에 로그인 불가. 2026-11-07 수정함([swing-auth-prompts.md](../swing-auth-prompts.md)).
 3. DB 객체 삭제(DROP) 명령 없음 (#11) — 2026-11-07 옮김([swing-explorer-object-actions.md](../swing-explorer-object-actions.md))
 4. 객체 이름 복사·연결 복제·붙여넣기 없음 (#12) — 2026-11-07 이름 복사만 옮김(일부), 2026-11-08 선택하여 복사·연결 복제 옮김(붙여넣기 복제만 남음)
@@ -215,3 +215,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 `chromite/port-explorer-filters-double-click`(앱 변경 369): 4 일부 → 있음(선택한 개체로 Hide / Show Only, 저장한 필터), 7 비고 갱신(연결 두 번 클릭 "최근 스크립트 열기", 있음 그대로). 집계: 있음 33 → 34, 일부 17 → 16.
 - 2026-12-15 `chromite/port-mysql-column-order`(앱 변경 368): 26 없음 → 일부(MySQL·MariaDB·Firebird 열 위로 이동·아래로 이동). 집계: 일부 16 → 17, 없음 6 → 5.
 - 2026-12-15 `chromite/port-saved-task-variables`(앱 변경 385, D45·D47·P46): 43에 최근 작업 메뉴와 작업 변수 편집(폴더·묶기가 남아 일부 그대로), 43a 조용히 끊김 → 있음(실행 때 묻지 않고 작업 로그에 저장된 값으로 쓴 변수 이름을 적음). 집계: 있음 34 → 35, 조용히 끊김 1 → 0.
+- 2026-12-15 `chromite/port-ai-confirm-rule-settings`(앱 변경 393, P48·D50): 58 일부 → 있음(Options > Chromite Agent > @ai 명령 탭, 지금의 엄격한 기본값 유지). 집계: 있음 35 → 36, 일부 17 → 16.

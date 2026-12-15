@@ -8,7 +8,7 @@ SWT → Swing 전수 조사([swt-parity-audit.md](swt-parity-audit.md))의 1순�
 SQL 스크립트 작업의 문장 거절(앱 변경 234, 아래 "SQL 스크립트 작업의 읽기 전용 연결"),
 읽기 전용 연결의 시작 쿼리 거절(앱 변경 284·317, 아래 "시작 쿼리의 읽기 전용 거절", "읽기·쓰기로 바꾸는 시작 쿼리"),
 모든 경로의 읽기·쓰기 전환 거절(앱 변경 326, 아래 "읽기·쓰기 전환을 모든 경로에서 거절"),
-MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT")이다.
+MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaDB·MySQL 실행 주석과 SET STATEMENT"), `@ai` 확인 규칙 설정(앱 변경 393, 아래 "@ai 명령의 확인 규칙")이다.
 
 ## 목적
 
@@ -37,6 +37,7 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
 | `ext.postgresql`·`ext.mysql`·`ext.oracle`·`ext.mssql` `plugin.xml` | 바꾸는 작업 형식에 `requiresMutability="true"`(앱 변경 226) |
 | `model.sql` `SQLToolExecuteHandler`, `ext.altibase`·`ext.db2`·`ext.exasol` `plugin.xml`, `ext.postgresql` `PostgreToolBaseVacuum` | 저장된 SQL 도구 작업의 연결 알림, 바꾸는 도구 형식의 `requiresMutability`, 도구만의 격리된 자동 커밋 문맥(앱 변경 233·235) |
 | `ui.swing/OptionsDialog.java` | 일반 ▸ 쿼리 편집기에 확인란 두 개 |
+| `ui.swing/AiOptionsPage.java` (`CommandRulesTab`), `AiMessages` (+ `_ko`) | Chromite Agent ▸ @ai 명령 탭: `@ai` 확인 규칙 넷(2026-12-15, 아래 "@ai 명령의 확인 규칙") |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 화면 문구(영어, 한국어) |
 | `model/SQLQuery` | `isDropDangerous`, `isDeleteUpdateDangerous`, `isTruncate`(2026-11-07) — JSQLParser 판단 |
 | `model.sql/SQLObjectOperationRecognizer`, `model.lsm/STMKnownRuleNames` | `isDropStatement`(2026-11-07) — LSM 파서의 DROP 문 판단 |
@@ -49,7 +50,8 @@ MariaDB·MySQL 실행 주석 안의 문장 판단(앱 변경 327, 아래 "MariaD
    → 읽기 전용 연결이면 `SqlExecutionSafety.checkReadOnly`(바꾸는 문장이 있으면 엔진을 예약하지 않고 오류로 끝냄) → `SqlExecutionSafety.confirmDangerousStatements`. 위험한 문이 있으면 EDT에서 `SqlConfirmDialog`를 띄우고 기다린다.
    취소하면 엔진을 예약하지 않고 실행을 취소 상태로 끝낸다(상태 줄 "쿼리가 취소되었습니다.", 메시지 탭 "사용자가 쿼리를 취소했습니다.").
 3. 엔진(`SQLQueryExecuteJob`) 안에서 `@ai` 명령 → `SQLCommandAI` → `AIUtils.confirmExecutionIfNeeded` → `SwingSqlService.confirmQueryExecution`
-   → `SqlConfirmDialog`(AI가 만든 SQL을 보여 줌). 취소하면 명령이 실패 결과를 돌려주고 생성된 SQL은 실행되지 않는다.
+   → `SqlConfirmDialog`(AI가 만든 SQL을 보여 줌). 취소하면 명령이 실패 결과를 돌려주고 생성된 SQL은 실행되지 않는다. 문장 종류마다 물을지는
+   확인 규칙이 정한다(아래 "@ai 명령의 확인 규칙", 기본값은 모두 물음).
 
 ## 설계 결정과 이유
 
@@ -1842,6 +1844,61 @@ SQL Server의 후 문장은 `IF @@TRANCOUNT > 0 …`로 감쌌다(트랜잭션�
 BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확인하지 않았다(JDBC로 트랜잭션 안의 3021·3013만 확인). SQL Server에서 자동 커밋으로 바꾼 뒤의 실행은
 새 DB를 만들게 되므로 확인하지 않았다.
 
+## @ai 명령의 확인 규칙 (2026-12-15, 앱 변경 393)
+
+감사 표 P48·D50(C-58). 스크립트의 `@ai` 명령이 만든 SQL을 실행하기 전에 무엇을 물을지 정하는 규칙 넷을 Options > Chromite Agent >
+**@ai 명령** 탭(`AiOptionsPage.CommandRulesTab`)에서 바꾼다. 확인하는 코드(`AIUtils.confirmExecutionIfNeeded`)와 기본값은 바꾸지 않았다.
+
+### 키와 기본값
+
+모델(`model.ai`)이 플랫폼 설정 저장소에서 읽는다. 만든 스크립트의 문장 종류(`SQLQueryCategory.categorizeScript`)마다 키 하나다.
+값이 없거나 모르는 값이면 `CONFIRM`으로 읽는다(`AIUtils.isConfirmationNeeded`, `CommonUtils.valueOf(…, CONFIRM)`).
+
+| 키 | 문장 | SWT 기본값 (`AIPreferencesInitializer`) | 지금 기본값 | 읽는 곳 |
+|---|---|---|---|---|
+| `ai.confirmation.sql` | SELECT | `EXECUTE`(묻지 않음) | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
+| `ai.confirmation.dml` | INSERT, UPDATE, DELETE, MERGE | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded`, `disableAutoCommitIfNeeded`(`DISABLE_AUTOCOMMIT`일 때 세션을 수동 커밋으로) |
+| `ai.confirmation.ddl` | DDL, USE | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
+| `ai.confirmation.other` | 종류를 모르는 문장 | `CONFIRM` | 값 없음 → 물음 | `confirmExecutionIfNeeded` |
+
+- SWT 기본값은 `ui.ai` 번들의 설정 초기화가 넣었고 그 번들은 SWT와 함께 지워졌다. 그래서 지금은 조회도 묻는다(SWT보다 엄격). 결정 D50에 따라
+  이 엄격한 기본값을 그대로 두고 초기화를 다시 만들지 않았다.
+- 네 키 모두 지금 읽는 곳이 있어 네 행을 모두 두었다. COMMIT·ROLLBACK(`TCL`)은 어느 규칙에도 들지 않는다(모델 그대로, 아래 "남은 것").
+
+### 화면
+
+| 행 | 고를 수 있는 값 |
+|---|---|
+| 조회 / Queries | 자동 실행 / 실행 전 확인 |
+| 데이터 변경 / Data changes | 자동 실행 / 실행 전 확인 / 수동 커밋으로 바꾸고 실행 |
+| 구조 변경 / Schema changes | 자동 실행 / 실행 전 확인 |
+| 그 밖의 문장 / Other statements | 자동 실행 / 실행 전 확인 |
+
+- 고를 수 있는 값은 SWT 화면(`DefaultFormattingConfigurator`)과 같다. SWT도 데이터 변경·구조 변경을 "묻지 않음"으로 바꾸게 했으므로 그대로 두었다.
+  "자동 실행"·"실행 전 확인"은 같은 페이지 권한 정책의 낱말을 쓴다. 행의 도구 설명은 그 행에 드는 문장이다.
+- 화면은 모델과 같은 읽기로 값을 보인다(`getSavedRule`): 손대지 않은 행은 "실행 전 확인"이다. 데이터 변경이 아닌 키에 손으로 넣은
+  `DISABLE_AUTOCOMMIT`은 모델이 묻지 않고 실행하므로(그 키의 수동 커밋 전환은 읽지 않음) "자동 실행"으로 보인다.
+- 콤보라 [저장]으로 저장한다(Options 저장 표준, 같은 페이지의 정책·도구 묶음 콤보와 같음). 바뀐 행만 저장하므로 손대지 않은 키는 값 없이 남는다.
+- "수동 커밋으로 바꾸고 실행"은 자동 커밋 세션을 수동 커밋으로 바꾼 뒤 묻지 않고 실행하고 "Auto-Commit Disabled" 알림을 띄운다(모델 그대로).
+  자동 커밋 중에는 열린 트랜잭션이 없어 커밋·롤백 없이 바뀐다. 이미 수동 커밋이면 그대로다. 변경은 열린 트랜잭션으로 남아 사용자가 커밋하거나 롤백한다.
+
+### 확인 (2026-12-15)
+
+빈 작업 공간, 이 브랜치의 빌드, 앱 안 시험 에이전트(Swing 객체를 직접 다룸, OS 입력 없음), 150%, 영어·한국어. AI는 127.0.0.1의 가짜 Ollama 서버
+(프롬프트의 `##` 뒤 SQL을 답함) 하나만 제공자 설정으로 저장했고 서버 기록으로 요청이 그곳에만 간 것을 확인했다. 데이터베이스는 시험용 SQLite 파일.
+
+| 확인 | 결과 |
+|---|---|
+| 새 작업 공간의 @ai 명령 탭 | 네 행 모두 "실행 전 확인", 바뀐 수 0, 설정 저장소에 네 키 값 없음 |
+| 손대지 않은 규칙으로 SELECT, INSERT, CREATE TABLE, PRAGMA를 만드는 `@ai`, 취소 | 넷 모두 SQL을 보이는 확인 창(종류별 문구), 취소 뒤 행 수와 테이블 그대로 |
+| 손대지 않은 규칙으로 INSERT, 실행 | 행이 들어감 |
+| 두 행을 바꾸고 저장하지 않고 닫기 | "저장하지 않은 변경" 질문, 버리기 뒤 키 그대로 없음 |
+| 조회 "자동 실행", 데이터 변경 "수동 커밋으로 바꾸고 실행" 저장 | 두 키만 저장(`EXECUTE`, `DISABLE_AUTOCOMMIT`), 다시 열면 그 값 |
+| 그 뒤 SELECT `@ai` | 확인 창 없이 실행 |
+| 그 뒤 INSERT `@ai`(자동 커밋 연결) | 확인 창 없이 실행, "Auto-Commit Disabled" 알림, 상태 줄 수동 커밋·열린 트랜잭션. ROLLBACK 뒤 행 수가 실행 전으로 |
+| 그 뒤 DROP TABLE `@ai` | 구조 변경 규칙은 손대지 않아 확인 창, 취소 뒤 테이블 그대로 |
+| 두 행을 "실행 전 확인"으로 되돌려 저장, SELECT `@ai` | 다시 확인 창 |
+
 ## upstream(SWT) 대비 변경점
 
 | 항목 | SWT | Swing |
@@ -1855,6 +1912,7 @@ BACKUP(3021)은 공유 서버에서 실행하지 않기로 하여 앱에서 확�
 | SQL 스크립트 작업(`scriptExecute`)의 읽기 전용 연결 | 검사 없음(드라이버의 `setReadOnly`만) | 바꾸는 문장만 보내기 전에 거절, 작업 실패(2026-12-05, 앱 변경 234) |
 | 읽기 전용 전환(`DataSourceReadonlyHandler`) | 도구 막대 토글, 저장 뒤 묻지 않고 세션 무효화 | 연결 메뉴의 체크 항목, 저장 뒤 다시 연결을 물음(대화상자와 같음), 잠긴 연결은 잠금 비밀번호(2026-12-15, 앱 변경 372) |
 | `@ai` 확인 | 메시지 상자 + "쿼리 보기" 단추 | 메시지와 SQL을 한 대화상자에 |
+| `@ai` 확인 규칙 기본값 | 조회는 묻지 않음, 나머지는 물음 | 모두 물음(설정 초기화 없음, 결정 D50). 바꾸는 곳은 Options > Chromite Agent > @ai 명령(2026-12-15) |
 
 ## 검증 (2026-11-07)
 
@@ -1891,8 +1949,11 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   앱 변경 320부터 이런 글의 다음 문장 머리도 본다(위 "구분자 없이 이어 쓴 T-SQL 문장"). 위험한 문 확인은 그대로다.
 - **`@ai` 확인을 취소하면** 엔진이 명령 실패(`SQLControlResult.failure()`, `SQLQueryExecuteJob.java:467`)를 오류 없이 멈춤으로 처리해 상태 줄이
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
-- **`@ai`를 쓸 AI 설정 화면이 없다.** 모델 AI 설정(`ai-configuration.json`)을 만드는 Swing 화면이 없어, 파일을 직접 만들지 않으면 `@ai`는
-  "AI engine is not configured"로 실패한다(C-58 메모의 `AIPreferencePageMain` 없음). AI 확인 규칙(`AI_CONFIRM_*`) 설정 화면도 없다.
+- **`@ai`가 쓰는 AI 설정.** `@ai`는 모델 AI 설정(`ai-configuration.json`)의 기본 프로필을 쓴다. Chromite Agent 제공자 설정의 저장
+  (`AIAgentProviders.saveProperties`)이 같은 설정에 프로필을 저장하므로, 제공자 하나(Ollama)만 저장한 작업 공간에서는 그 프로필로 동작했다
+  (2026-12-15 확인, 위 "@ai 명령의 확인 규칙"). 제공자를 여럿 저장했을 때 어느 프로필이 기본이 되는지는 확인하지 않았다.
+- **`@ai`의 COMMIT·ROLLBACK은 묻지 않는다(모델 그대로).** 확인 규칙은 SELECT·DML·DDL·모르는 문장만 본다(`AIUtils.confirmExecutionIfNeeded`).
+  AI가 `COMMIT`이나 `ROLLBACK`(`SQLQueryCategory.TCL`)만 만들면 묻지 않고 실행해 열린 트랜잭션을 끝낸다. SWT도 같았다. 모델 번들의 일이라 고치지 않았다.
 - **읽기 전용 연결에서 분류하지 못하는 쓰기(사용자 결정 2026-12-02: 그대로 둠).** 위 "읽기 전용 연결의 변경 문 거절"의 프로시저 호출, 동적 SQL
   (`EXEC('…')`, `sp_executesql`, `EXECUTE IMMEDIATE`, `DBMS_SQL`)은 SQL Server·Oracle에서 실행된다(블록 안에 보이는 쓰기는 거절: T-SQL은 2026-12-12부터,
   위 "T-SQL 블록과 조건 안의 문장", PL/SQL은 2026-12-14부터, 위 "PL/SQL 블록 안의 문장"). PostgreSQL·MariaDB·MySQL에서는 세션을 읽기·쓰기로 바꾸는 문장을
@@ -2046,3 +2107,7 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   Object Explorer 연결 노드와 Registered Servers 서버 메뉴의 체크 항목 "Read-only connection"(`ConnectionCommands.toggleReadOnly`). 연결 대화상자와 같은 값과 같은
   저장 뒤 단계(잠금 비밀번호, 연결 중이면 다시 연결 질문). 위 "연결 메뉴의 읽기 전용 켜고 끄기". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   연결 대화상자의 저장(잠금 비밀번호 질문을 함께 씀), Object Explorer와 Object Details 목록의 오른쪽 클릭 메뉴, Registered Servers 서버 메뉴
+- 2026-12-15, 앱 변경 393 `@ai` 확인 규칙 설정(`chromite/port-ai-confirm-rule-settings`, 감사 표 P48·D50, C-58): Options > Chromite Agent > @ai 명령 탭
+  (`AiOptionsPage.CommandRulesTab`)에서 조회·데이터 변경·구조 변경·그 밖의 문장 규칙을 바꿈. 기본값과 확인 코드는 그대로(손대지 않으면 모두 물음).
+  "남은 것"의 AI 설정 항목을 고치고 COMMIT·ROLLBACK을 묻지 않는 것을 적음. 위 "@ai 명령의 확인 규칙". 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Options > Chromite Agent 페이지의 저장·되돌리기·떠날 때 질문, 쿼리 창의 `@ai` 명령

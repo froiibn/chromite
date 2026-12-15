@@ -23,7 +23,7 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 95 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키)를 더함) |
+| 추가함 | 99 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키를 더함) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
@@ -540,6 +540,23 @@ Formatting 절(스타일, 키워드 대/소문자) 아래다. 전역만 있다.
 들여쓰기 2칸(저장 전 "저장하지 않은 변경 1개", 저장 뒤 서식 2칸), 탭(크기 잠김, 서식에 탭), 쉼표 앞 줄 바꿈(`a.AlbumId` / `, count(*) AS cnt`),
 닫는 괄호 앞 줄 바꿈(하위 쿼리가 한 단계 더 들여지고 `)`가 제 줄), 빈 줄 구분 기호(첫 문 끝에 `;`와 빈 줄), 간결 스타일에서 두 토글이 잠김.
 서식기 값을 `EXTERNAL`로, 외부 명령을 파일을 만드는 명령으로 저장한 뒤 Format SQL을 실행해도 기본 서식으로 서식했고 파일이 생기지 않았다. Options는 "기본"을 보였다.
+
+### Chromite Agent의 @ai 명령 탭 (2026-12-15, 앱 변경 393)
+
+SWT AI > Configuration 페이지(`DefaultFormattingConfigurator`)의 "AI queries execution" 묶음을 옮겼다(감사 표 P48·D50,
+[swt-parity/C-navigator-tools.md](swt-parity/C-navigator-tools.md) 58). Options > Chromite Agent에 **@ai 명령** 탭(권한 정책 다음)을 두고
+문장 종류마다 콤보 하나를 둔다. 콤보라 [저장]으로 저장한다(같은 페이지의 도구 묶음·정책 콤보와 같음). 자세한 동작은
+[swing-sql-exec-safety.md](swing-sql-exec-safety.md) "@ai 명령의 확인 규칙".
+
+| 행 | 키 | 고를 수 있는 값 | 읽는 곳 |
+|---|---|---|---|
+| 조회 / Queries | `ai.confirmation.sql` | 자동 실행, 실행 전 확인 | `AIUtils.confirmExecutionIfNeeded`(플랫폼 저장소) |
+| 데이터 변경 / Data changes | `ai.confirmation.dml` | 자동 실행, 실행 전 확인, 수동 커밋으로 바꾸고 실행 | 같은 곳, `AIUtils.disableAutoCommitIfNeeded` |
+| 구조 변경 / Schema changes | `ai.confirmation.ddl` | 자동 실행, 실행 전 확인 | `AIUtils.confirmExecutionIfNeeded` |
+| 그 밖의 문장 / Other statements | `ai.confirmation.other` | 자동 실행, 실행 전 확인 | `AIUtils.confirmExecutionIfNeeded` |
+
+- 네 키에는 등록된 기본값이 없고 모델은 값이 없으면 "실행 전 확인"으로 읽는다. 화면도 같은 읽기로 보이므로 손대지 않은 설정은 지금 동작 그대로
+  모두 "실행 전 확인"이다. SWT 기본값(조회는 자동 실행)은 옮기지 않았다(결정 D50). 바꾼 행만 저장한다.
 
 ## 목록, 찾기, 페이지 열기 (2026-11-08, app round 1 #8·#13)
 
@@ -1097,7 +1114,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Altibase, CUBRID, Mimer | **추가함**(2026-11-08 오후, Options > Altibase·CUBRID·Mimer SQL). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행) |
 | Expert Settings | SSL/TLS 디버그와 선호 IP 주소 **추가함**(2026-12-15, Options > Connections의 네트워크 절, 다시 시작한 뒤 적용). 선호 IP 스택은 효과 없음(JDK가 네트워크 라이브러리를 적재할 때 읽어 시작 인수로만 정함, 위 "Options > Connections") |
 | Network Profiles | 다음 작업: 전역·프로젝트 네트워크 프로필 편집(지금은 연결이 쓰는 프로필을 읽기 전용으로 보임) |
-| Templates, AI | Swing 자체 저장으로 이미 있음(Options > Templates, Chromite Agent) |
+| Templates, AI | Swing 자체 저장으로 이미 있음(Options > Templates, Chromite Agent). AI > Configuration의 `@ai` 확인 규칙 4키는 **추가함**(2026-12-15, Options > Chromite Agent > @ai 명령, 아래 "Chromite Agent의 @ai 명령 탭") |
 | SQL Editor | `database.editor.separate.connection`만 **추가함**(Options > Query Execution의 쿼리 창 세션, 연결 대화상자 Connection Properties의 연결별 값, 2026-11-07). 나머지 키는 효과 없음 |
 | Confirmations | **추가함**(2026-12-15, Options > General > Confirmations): 끝내기, 드라이버 다운로드. 위험한 SQL·DROP은 Query Editor 묶음에 이미 있음. 시험한 연결 저장은 Swing에 질문이 없음 |
 | Formatting | **추가함**(2026-12-15, Options > Editor > Formatting): 들여쓰기 공백·크기, 쉼표·닫는 괄호 앞 줄 바꿈, 빈 줄 구분 기호. 미리 보기가 설정을 따름. 현재 쿼리만 서식·키워드 굵게·외부 서식기(결정 D33)·SQL Workbench/J는 효과 없음 |
@@ -1273,6 +1290,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-15 Editor > Formatting에 서식기 세부 설정 5개와 설정을 따르는 미리 보기, Format SQL은 default·compact 서식기만 씀(결정 D33·D35, P45, 앱 변경 389,
   `chromite/port-formatter-dialect-settings`, 위 "서식기 세부 설정"). SQL 방언 페이지는 저장하는 키가 없어 두지 않음. 요약 수(추가함 95, 효과 없음 201),
   페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Chromite Agent에 @ai 명령 탭: `@ai`가 만든 SQL의 실행 확인 규칙 4키, 기본값은 지금 그대로(결정 D50·P48, 앱 변경 393,
+  `chromite/port-ai-confirm-rule-settings`, 위 "Chromite Agent의 @ai 명령 탭"). 요약 수(추가함 99), 페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1365,6 +1384,10 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Navigator | `navigator.sort.case.insensitive.ignore.case` | **추가함**: Options > Object Explorer(2026-11-08) |
 | Navigator | `navigator.sort.forlers.first` | **추가함**: Options > Object Explorer(2026-11-08) |
 | Confirmations | `com.seizia.chromite.core.confirm.` | **추가함**: Options > General > Confirmations(`exit`, `driver_download`, 2026-12-15)와 Query Editor 묶음(`dangerous_sql`, `drop_sql`) |
+| AI > Configuration | `ai.confirmation.sql` | **추가함**: Options > Chromite Agent > @ai 명령(2026-12-15, 앱 변경 393, 기본값 그대로: 물음) |
+| AI > Configuration | `ai.confirmation.dml` | **추가함**: Options > Chromite Agent > @ai 명령(2026-12-15, 앱 변경 393, 수동 커밋 전환 포함) |
+| AI > Configuration | `ai.confirmation.ddl` | **추가함**: Options > Chromite Agent > @ai 명령(2026-12-15, 앱 변경 393) |
+| AI > Configuration | `ai.confirmation.other` | **추가함**: Options > Chromite Agent > @ai 명령(2026-12-15, 앱 변경 393) |
 | Notifications | `agent.long.operation.notify` | **추가함**: Options > Notifications(2026-11-08) |
 | Notifications | `agent.long.operation.timeout` | **추가함**: Options > Notifications(2026-11-08) |
 | Notifications | `notifications.closeDelay` | **추가함**: Options > Notifications(2026-12-15, 앱 변경 379, `NotificationToast`) |
