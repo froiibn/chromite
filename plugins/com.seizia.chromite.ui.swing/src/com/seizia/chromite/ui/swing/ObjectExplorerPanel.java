@@ -340,6 +340,8 @@ import java.util.regex.Pattern;
  *   메뉴 사본도 체크 표시를 지킴 (앱 변경 372, docs/chromite/swing-sql-exec-safety.md "연결 메뉴의 읽기 전용 켜고 끄기")
  * - 2026-12-15 모델이 지운 노드를 부모의 읽은 자식에서도 뺌({@link #databaseNodeRemoved}): 지운 뒤 폴더 개수·"더 읽기" 행이 새로 고침 전까지
  *   그대로였다. 빠른 거르기·쪽 나눔으로 보이지 않던 노드도 뺀다 (앱 변경 381, docs/chromite/swing-frontend.md "탐색기 모델 이벤트")
+ * - 2026-12-15 메뉴의 이름 바꾸기 다음에 위로 이동·아래로 이동({@link ExplorerObjectCommands}, 앱 변경 368,
+ *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -1101,6 +1103,8 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(objectCommands.getCopyQualifiedNameAction());
         popupMenu.add(copySpecialAction);
         popupMenu.add(renameAction);
+        popupMenu.add(objectCommands.getMoveUpAction());
+        popupMenu.add(objectCommands.getMoveDownAction());
         popupMenu.add(deleteAction);
         popupMenu.addSeparator();
         popupMenu.add(filterAction);

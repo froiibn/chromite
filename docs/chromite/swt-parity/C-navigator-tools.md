@@ -57,7 +57,7 @@
 | 23 | 스크립트를 네이티브 클라이언트로 실행(psql·mysql 등) | `NavigatorHandlerExec`, `SQLNativeExecutorRegistry` | 있음(2026-11-08) | Object Explorer Tasks &gt; Run Script with Native Client…, Query &gt; Run with Native Client…(저장된 쿼리 창 파일), [swing-database-tasks.md](../swing-database-tasks.md) | 낮음 | 조사 당시: 없음. PostgreSQL·MySQL/MariaDB·Oracle만(모델 작업 형식이 있는 DB) |
 | 24 | 연결 노드 인라인 단추(연결 설정, 터널, 읽기 전용, 연결 보기) | `NNAHDataSourceConfiguration/Tunnel/ReadOnly/ConnectionView` | 의도적 제외 (2026-12-15, X42: 연결 행의 작은 단추). 그 전: 일부 | 같은 일은 메뉴·연결 대화상자로(읽기 전용은 `ConnectionSettingsPanel`) | 낮음 | |
 | 25 | Database Browser 보기(하위 트리를 따로 연 보기) | `DatabaseBrowserView` | 의도적 제외 (2026-12-15, X43). 그 전: 없음 | 해당 클래스·명령 없음 | 낮음 | |
-| 26 | 노드 이동 명령(맨 위·아래·위·아래로) | `NavigatorHandlerObjectMove` | 없음 | grep 0 | 낮음 | 순서가 있는 객체에만 쓰이던 명령 |
+| 26 | 노드 이동 명령(맨 위·아래·위·아래로) | `NavigatorHandlerObjectMove` | 일부(2026-12-15. 그 전: 없음) | `ExplorerObjectCommands.move` | 낮음 | 순서가 있는 객체에만 쓰이던 명령. 2026-12-15 위로 이동·아래로 이동(MySQL·MariaDB·Firebird 열, 하나씩, [swing-explorer-object-actions.md](../swing-explorer-object-actions.md) "열 순서 바꾸기", Firebird는 코드로만 확인). 맨 위로·맨 아래로, 여러 개 옮기기 없음 |
 | 27 | 객체로 가기(이름으로 찾아 열기) | `GotoObjectDialog`, `NavigatorHandlerObjectGoto` | 있음 | Find Objects 문서 탭(`ObjectSearchPanel`, 결과에서 `revealNode`) | 중간 | |
 | — | 즐겨찾기 | — | 해당 없음 | SWT CE에 기능 없음(위 사실 4) | — | |
 
@@ -155,8 +155,8 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 | 상태 | 수 | 번호 |
 |---|---|---|
 | 있음 | 34 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 27, 28, 29, 31, 34, 35, 38, 39, 41, 45, 46, 47, 48, 50, 51, 54, 55, 62 |
-| 일부 | 16 | 5, 8, 9, 12, 32, 33, 36, 37, 40, 42, 43, 44, 49, 58, 59, 64 |
-| 없음 | 6 | 20, 21, 26, 52, 53, 56 |
+| 일부 | 17 | 5, 8, 9, 12, 26, 32, 33, 36, 37, 40, 42, 43, 44, 49, 58, 59, 64 |
+| 없음 | 5 | 20, 21, 52, 53, 56 |
 | 의도적 제외 | 8 | 61, 2026-12-15 제외: 22, 24, 25, 30, 57, 60, 63 |
 | 조용히 끊김 | 1 | 43a(2026-12-15 찾음). 조사 당시 54, 58: 54는 있음(수정함), 58은 일부가 됨 |
 | 해당 없음 | 4 | 즐겨찾기, 작업 스케줄러, 개발자 Test 메뉴, DataDam |
@@ -213,3 +213,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 사용자 결정 기록(앱 변경 367, `chromite/parity-decisions-record`): 22·24·25·30·57·60·63 → 의도적 제외(22는 앱 변경 366 뒤 남은 것이 모두 X41), 결정·제외 비고(5, 8, 9, 14, 20, 21, 29, 32, 33, 38, 40, 42, 43, 43a, 44, 49, 53, 56, 58, 59, 64). 집계: 일부 22 → 18, 없음 9 → 6, 의도적 제외 1 → 8.
 - 2026-12-15 `chromite/port-export-command`(앱 변경 371): 38 일부 → 있음(내보내기 출력 단계의 끝나면 명령 실행, 저장된 작업 편집 때 칸에 들어옴, 실행마다 승인). 집계: 있음 32 → 33, 일부 18 → 17.
 - 2026-12-15 `chromite/port-explorer-filters-double-click`(앱 변경 369): 4 일부 → 있음(선택한 개체로 Hide / Show Only, 저장한 필터), 7 비고 갱신(연결 두 번 클릭 "최근 스크립트 열기", 있음 그대로). 집계: 있음 33 → 34, 일부 17 → 16.
+- 2026-12-15 `chromite/port-mysql-column-order`(앱 변경 368): 26 없음 → 일부(MySQL·MariaDB·Firebird 열 위로 이동·아래로 이동). 집계: 일부 16 → 17, 없음 6 → 5.

@@ -1,4 +1,4 @@
-# Swing 개체 탐색기 개체 작업 (삭제, 이름 바꾸기, 이름 복사, 여러 개 선택, SQL 생성, 유지 관리 명령, 끌어서 이름 넣기)
+# Swing 개체 탐색기 개체 작업 (삭제, 이름 바꾸기, 이름 복사, 여러 개 선택, SQL 생성, 유지 관리 명령, 끌어서 이름 넣기, 열 순서 바꾸기)
 
 ## 목적
 
@@ -50,7 +50,7 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 3순위의 탐색�
 | `ObjectScripts` | SQL 생성기 고르기(`getGenerators`)와 실행(`generate`) |
 | `ScriptPreviewDialog.confirmChange` | 개체 변경 스크립트 확인(쿼리 창으로 열기 있음, 취소가 기본 단추, 여러 줄 머리글) |
 | `ExitTransactionCheck.confirmObjectChange` | 실행 전 열린 트랜잭션 질문(끝낼 때·연결 끊을 때와 같은 찾기·질문·끝내기 코드) |
-| `internal/NavigatorMessages`(+`_ko`) | 화면 문구 29개(`navigator_copy_*`, `navigator_generate_sql*`, `navigator_rename_*`, `navigator_delete_*`, `navigator_change_*`) |
+| `internal/NavigatorMessages`(+`_ko`) | 화면 문구 44개(`navigator_copy_*`, `navigator_generate_sql*`, `navigator_rename_*`, `navigator_move_*`, `navigator_delete_*`, `navigator_drop_*`, `navigator_script_*`, `navigator_change_*` 등) |
 
 모델 쪽: `DBEObjectMaker`(삭제, `getMakerOptions`의 `FEATURE_DELETE_CASCADE`·`FEATURE_CLOSE_EXISTING_CONNECTIONS`), `DBEObjectRenamer`,
 `AbstractCommandContext`, `DBExecUtils.tryExecuteRecover`, SQL 생성기 확장점 `com.seizia.chromite.sqlGenerator`
@@ -829,6 +829,89 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
 - 확인하지 않은 것: TiDB(`MySQLDialect`를 물려받음, 코드로 판단), 사용자가 바꾼 스크립트 구분자(`DELIMITER`)가 있는 창.
 - 시험 DB는 끝에 지웠다(카탈로그 조회 0건). 회귀 테스트는 실행하지 않았다.
 
+## 열 순서 바꾸기 (2026-12-15, 앱 변경 368)
+
+### 목적
+
+MySQL·MariaDB·Firebird 표의 열을 개체 탐색기에서 한 칸 위나 아래로 옮긴다. SWT의 `NavigatorHandlerObjectMove`(맨 위·위·아래·맨 아래)를 옮긴 것이다.
+
+### 화면
+
+- 오른쪽 클릭 메뉴의 Rename 다음에 Move Up·Move Down(위로 이동·아래로 이동). Object Details 목록 탭의 메뉴도 같은 메뉴라 함께 생긴다.
+- 노드 하나를 골랐고, 그 개체가 순서 있는 개체(`DBPOrderedObject`)이고, 그 종류의 관리자가 `DBEObjectReorderer`일 때만 보인다(MySQL·MariaDB 열, Firebird 열).
+  표, 인덱스 등에는 보이지 않는다.
+- 맨 위 열의 위로 이동, 맨 아래 열의 아래로 이동은 꺼진다. 뷰의 열은 관리자가 편집하지 않으므로(`DBEObjectEditor.canEditObject`가 false) 둘 다 꺼진다.
+  MySQL·MariaDB 생성 열(VIRTUAL·STORED)도 둘 다 꺼진다(아래 "생성 열").
+- 실행 흐름은 이름 바꾸기와 같다: 읽기 전용·메타데이터 변경 제한 알림(제목은 명령의 이름), 스크립트 미리 보기(복사·쿼리 창에서 열기·실행·취소),
+  실행 전 열린 트랜잭션 질문(커밋·롤백·취소). 암묵적으로 커밋하거나 롤백하지 않는다.
+- 실행하면 트리가 새 순서로 다시 그려지고 옮긴 열이 선택된 채 남는다.
+
+### 구조
+
+| 위치 | 역할 |
+|---|---|
+| `ExplorerObjectCommands.appliesMove` / `getMoveTarget` / `getSiblings` / `move` | 메뉴 조건, 위·아래 형제 찾기, 변경 실행(`runChange`, 원자적 명령 문맥) |
+| `ExplorerObjectCommands.getReorderer` | 개체 종류의 관리자가 `DBEObjectReorderer`이면 돌려줌 |
+| `ObjectExplorerPanel` | 메뉴에 두 항목을 둠 |
+| `MySQLTableColumnManager.addObjectReorderActions` | `ALTER TABLE … CHANGE 열 <선언> FIRST|AFTER 열` |
+| `MySQLTableColumnManager.getMinimumOrdinalPosition` / `getMaximumOrdinalPosition` | 생성 열은 둘 다 자기 순번(옮길 수 없음) |
+| `FireBirdTableColumnManager.addObjectReorderActions` | `ALTER TABLE … ALTER COLUMN 열 POSITION n` |
+| `NavigatorMessages` `navigator_move_*` | 이름, 툴팁, 실패 알림 |
+
+### 설계 결정
+
+- **새 위치는 이웃 형제의 순번.** 위치를 ±1로 계산하지 않고 위·아래 형제의 `getOrdinalPosition`을 새 위치로 넘긴다. 열을 지운 뒤 모델의 순번에
+  빈 자리가 생겨도(예: 1, 2, 3, 5) 이웃과 맞바뀐다.
+- **원자적 명령 문맥.** 다른 개체 변경과 같이 `createCommandContext`(원자적)를 쓴다. 원자적 문맥은 저장 뒤에 반영기를 돌리므로 미리 보기에서 취소하면
+  모델과 트리가 그대로다. 비원자적 문맥은 명령을 넣을 때 형제의 순번까지 바꾸는데, 반영기의 되돌리기는 옮긴 개체의 순번만 되돌린다.
+- **MySQL 순서 문장의 AFTER 열.** 원자적 문맥에서는 문장을 만들 때 열과 형제가 아직 옛 순번이다. 그래서 `addObjectReorderActions`는 명령의 새 위치
+  (`ObjectReorderCommand.getNewPosition`)로 앞에 올 열을 찾는다: 위로 가면 새 위치보다 앞의 마지막 다른 열, 아래로 가면 새 위치에 있는 열.
+  앞에 올 열이 없으면 `FIRST`. 편집기 같은 비원자적 문맥(모델이 이미 바뀜)에서도 같은 결과가 나온다. 전에는 열 자신의 순번을 읽어
+  원자적 문맥에서 지금 앞의 열 뒤로 옮기는(아무것도 안 하는) 문장이 나왔다. SWT도 원자적 문맥을 써서 같았다.
+- **Firebird의 POSITION.** `POSITION n`은 표의 열 가운데 1부터 센 자리다. 같은 이유로 명령의 새 위치에서 자리를 센다: 새 위치보다 앞에 있는
+  다른 열의 수 + 1, 아래로 가면 새 위치의 열도 셈. 순번을 그대로 쓰지 않고 세는 것은 순번에 빈 자리가 있어도 맞게 하려는 것이다.
+  열 A(1)·B(2)·C(3)·D(4)에서 C 위로: 새 위치 2(B), 앞의 다른 열 A → `ALTER TABLE T ALTER COLUMN C POSITION 2`(A, C, B, D).
+  B 아래로: 새 위치 3(C), 3 이하의 다른 열 A, C → `ALTER TABLE T ALTER COLUMN B POSITION 3`(A, C, B, D). 전에는 각각 `POSITION 3`, `POSITION 2`(바뀌지 않음)였다.
+- **한 개만.** SWT는 여러 개를 함께 옮겼으나 여기서는 하나만 옮긴다. 열 정의를 다시 쓰는 DDL이 열마다 하나씩 나가고, 한 번에 한 칸이 미리 보기를 읽기 쉽다.
+
+### 생성 열
+
+MySQL·MariaDB 생성 열(`GENERATED ALWAYS AS (…) VIRTUAL` / `STORED`)은 옮기지 못한다. 순서 문장은 열을 `CHANGE 열 열 <선언>`으로 다시 쓰는데,
+그 선언(열 수정자, 표 디자이너의 DDL도 같은 것을 씀)이 생성 열을 바르게 쓰지 못한다.
+
+- VIRTUAL: ``… GENERATED ALWAYS AS (concat('n',`id`)) VIRTUAL NULL COMMENT … AFTER id`` — 식 뒤에 `NULL`이 붙는다.
+- STORED: `… decimal(12,2) STORED GENERATED NULL COMMENT … AFTER id` — 식 없이 `EXTRA` 값을 그대로 붙인다.
+
+MariaDB 11.8은 둘 다 1064(문법 오류)로 거절한다(복사한 시험 표에서 확인). 문장이 실패할 뿐 열은 바뀌지 않지만 명령이 될 수 없으므로,
+`MySQLTableColumnManager`가 생성 열의 최소·최대 순번을 자기 순번으로 돌려주고(`isGenerated`, `EXTRA`에 `VIRTUAL GENERATED`·`STORED GENERATED`,
+`DEFAULT_GENERATED`는 아님) 개체 탐색기는 최소가 최대보다 작지 않으면 위로·아래로 이동을 끈다(보이되 꺼짐). 고치려면 표 디자이너의 DDL도
+쓰는 열 선언을 바꿔야 해서 이 변경의 범위 밖이다. 보통 열을 생성 열 너머로 옮기는 것은 그 열의 문장만 나가므로 된다(아래 "확인").
+
+### 남은 것
+
+- SWT의 맨 위로·맨 아래로와 여러 개 옮기기는 옮기지 않았다.
+- Firebird는 서버가 없어 코드로만 확인했다(위 "Firebird의 POSITION"의 문장).
+- MySQL·MariaDB 생성 열은 옮기지 못한다(위 "생성 열").
+
+### 확인
+
+2026-12-15, 이 브랜치 빌드, MariaDB 11.8의 시험 DB(끝에 지움). 열 순서는 다른 연결에서 `information_schema.COLUMNS`로 읽었다.
+MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이 없어 연결이 내려받기를 물었다. 문장은 MariaDB와 같은 `MySQLTableColumnManager`가 만든다.
+
+| 확인 | 결과 |
+|---|---|
+| 메뉴(첫·마지막 열, 표, 뷰의 열) | 첫 열 위로 꺼짐, 마지막 열 아래로 꺼짐, 표에는 없음, 뷰의 열은 둘 다 꺼짐. 영어·한국어, 밝은·어두운 테마 |
+| 미리 보기에서 취소 | 모델·트리·DB 순서 그대로 |
+| 열을 지워 순번에 빈 자리가 생긴 뒤 위로 이동 | `AFTER` 이웃의 앞 열, DB 순서 바뀜 |
+| AUTO_INCREMENT 기본 키, latin1·따옴표 기본값·주석, ON UPDATE 타임스탬프, ENUM, 한글 주석 열을 위·아래로 | 형식, NULL, 기본값, 주석, 자동 증가, 문자 집합·정렬, 데이터 모두 그대로 |
+| 수동 커밋 쿼리 창에 UPDATE를 열어 둔 채 이동 | 커밋하지 않은 트랜잭션 질문, 롤백을 고르면 UPDATE가 되돌려지고 순서만 바뀜 |
+| 읽기 전용 연결 | 제한 알림, 제목은 명령의 이름(Move Down / 아래로 이동, Rename Column / 열 이름 바꾸기), 아무것도 실행하지 않음 |
+| 생성 열(STORED·VIRTUAL)의 메뉴 | 위로·아래로 이동 둘 다 꺼짐(영어 밝은, 한국어 어두운) |
+| 보통 열을 생성 열 너머로(`note` 위로 VIRTUAL 너머, `amount` 아래로 STORED 너머) | 그 열의 `CHANGE`만 나감, `SHOW CREATE TABLE`에서 두 생성 열의 식·종류·주석과 데이터 그대로 |
+| 이웃 기능 | 종속 인덱스가 있는 열 삭제(확인 창 목록, `DROP INDEX` 뒤 `DROP COLUMN`), 스크립팅 ▸ DROP 대상 ▸ 새 쿼리 편집기 창(`DROP TABLE …` 창만 열림) |
+
+회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -889,3 +972,5 @@ Ctrl+Enter(커서의 문장 실행)는 전에도 줄마다 성공했다(빈 줄�
 - 2026-12-15 유지 관리 명령의 옵션: TRUNCATE(PostgreSQL ONLY·RESTART IDENTITY·CASCADE, Oracle REUSE STORAGE, MySQL·MariaDB 외래 키 검사 끄기)와
   구체화된 뷰 새로 고침(PostgreSQL WITH NO DATA, Oracle 새로 고침 방식)을 미리 보기 창 안에 둠(`chromite/port-maintenance-command-options`, 앱 변경 383, 결정 D54,
   위 "유지 관리 명령"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 열 순서 바꾸기: 위로 이동·아래로 이동, MySQL 순서 문장의 AFTER 열을 명령의 새 위치로 찾음
+  (`chromite/port-mysql-column-order`, 앱 변경 368, 위 "열 순서 바꾸기"). 회귀 테스트는 실행하지 않았다.

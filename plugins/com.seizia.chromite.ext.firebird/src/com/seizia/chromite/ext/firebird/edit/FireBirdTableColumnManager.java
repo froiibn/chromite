@@ -42,6 +42,10 @@ import java.util.Map;
 
 /**
  * FireBirdTableColumnManager
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: 순서 바꾸기 문장의 POSITION을 명령의 새 위치로 셈. 전에는 열 자신의 순번을 써서 개체 탐색기(원자적 명령 문맥)에서는
+ *   순서가 바뀌지 않았다(앱 변경 368, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  */
 public class FireBirdTableColumnManager extends GenericTableColumnManager
     implements DBEObjectRenamer<GenericTableColumn>, DBEObjectReorderer<GenericTableColumn>
@@ -163,11 +167,29 @@ public class FireBirdTableColumnManager extends GenericTableColumnManager
     @Override
     protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) {
         final GenericTableColumn column = command.getObject();
+        int newPosition = command.getNewPosition();
+        // POSITION is the column's 1-based place among the table's columns. A non-atomic context (an editor) has moved the
+        // column in the model already; an atomic one (Object Explorer) moves it after the save, so the column and its siblings
+        // still have their old positions. The place is one after the other columns before the new position, or also the one on
+        // it when the column moves down. Counting columns instead of using the position keeps it right if positions have gaps.
+        boolean movesDown = newPosition > column.getOrdinalPosition();
+        int place = 1;
+        try {
+            for (GenericTableColumn col : column.getTable().getAttributes(monitor)) {
+                int position = col.getOrdinalPosition();
+                if (col != column && (movesDown ? position <= newPosition : position < newPosition)) {
+                    place++;
+                }
+            }
+        } catch (DBException e) {
+            log.error("Error reading columns for the reorder position", e);
+            place = newPosition;
+        }
         actions.add(
             new SQLDatabasePersistAction(
                 "Reorder column",
                 "ALTER TABLE " + DBUtils.getQuotedIdentifier(command.getObject().getTable()) + " ALTER COLUMN " +
-                    DBUtils.getQuotedIdentifier(command.getObject()) + " POSITION " + column.getOrdinalPosition()));
+                    DBUtils.getQuotedIdentifier(command.getObject()) + " POSITION " + place));
     }
 
     @Override

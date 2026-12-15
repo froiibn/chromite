@@ -58,6 +58,10 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-06 Chromite: 새 AUTO_INCREMENT 기본 키 확인({@link MySQLConstraintManager#tryGetColumnOfPrimaryKeyConstraintForAutoincrementColumn})이
  *   새 키만 보므로 저장 상태 인자를 뺌(앱 변경 #280, docs/chromite/swing-table-designer.md "MySQL·MariaDB 기본 키 바꾸기")
+ * - 2026-12-15 Chromite: 순서 바꾸기 문장의 AFTER 열을 명령의 새 위치로 찾음: 원자적 명령 묶음(개체 탐색기 위로·아래로 이동)은 저장 뒤에야
+ *   모델의 위치를 바꾸므로, 전에는 열의 지금 앞 열 뒤로 가는(바뀌지 않는) 문장이 나왔다(앱 변경 368,
+ *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 생성 열(VIRTUAL·STORED)은 최소·최대 순번이 자기 순번이라
+ *   옮길 수 없음({@link #isGenerated}): 열 선언이 STORED 식을 쓰지 않고 VIRTUAL 뒤에 NULL을 붙여 MariaDB가 거절한다
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -226,15 +230,20 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
     @Override
     protected void addObjectReorderActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectReorderCommand command, @NotNull Map<String, Object> options) {
         final MySQLTableColumn column = command.getObject();
-        String order = "FIRST";
-        if (column.getOrdinalPosition() > 0) {
-            for (MySQLTableColumn col : command.getObject().getTable().getCachedAttributes()) {
-                if (col.getOrdinalPosition() == column.getOrdinalPosition() - 1) {
-                    order = "AFTER " + DBUtils.getQuotedIdentifier(col);
-                    break;
-                }
+        int newPosition = command.getNewPosition();
+        // A non-atomic context (an editor) has moved the column in the model already; an atomic one (Object Explorer) moves it
+        // after the save, so the column and its siblings still have their old positions. The column then follows the last
+        // other column before its new position, or the one on it when it moves down. Positions may have gaps (a dropped column).
+        boolean movesDown = newPosition > column.getOrdinalPosition();
+        MySQLTableColumn previous = null;
+        for (MySQLTableColumn col : column.getTable().getCachedAttributes()) {
+            int position = col.getOrdinalPosition();
+            if (col != column && (movesDown ? position <= newPosition : position < newPosition)
+                && (previous == null || position > previous.getOrdinalPosition())) {
+                previous = col;
             }
         }
+        String order = previous == null ? "FIRST" : "AFTER " + DBUtils.getQuotedIdentifier(previous);
         actions.add(
             new SQLDatabasePersistAction(
                 "Reorder column",
@@ -248,12 +257,23 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
 
     @Override
     public int getMinimumOrdinalPosition(@NotNull MySQLTableColumn object) {
-        return 1;
+        return isGenerated(object) ? object.getOrdinalPosition() : 1;
     }
 
     @Override
     public int getMaximumOrdinalPosition(@NotNull MySQLTableColumn object) {
-        return object.getTable().getCachedAttributes().size();
+        return isGenerated(object) ? object.getOrdinalPosition() : object.getTable().getCachedAttributes().size();
+    }
+
+    /**
+     * A generated column (VIRTUAL or STORED) keeps its place: the reorder statement restates the column with the column
+     * modifiers, which do not write a STORED column's expression and put NULL after a VIRTUAL one; MariaDB rejects both.
+     * DEFAULT_GENERATED (an expression default) is not a generated column.
+     */
+    private static boolean isGenerated(@NotNull MySQLTableColumn column) {
+        String extraInfo = column.getExtraInfo();
+        return extraInfo != null
+            && extraInfo.toUpperCase(Locale.ENGLISH).replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, "").contains("GENERATED");
     }
 
     @Override
