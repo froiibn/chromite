@@ -57,9 +57,9 @@
 | `promptAuthModelCredentials` | `SwingPlatformUI` (2026-11-07). 조사 당시: 재정의 없음 → `false` | registry `DataSourceDescriptor.java`:2136 | 연결이 조용히 취소됨 | 있음 (S5 수정함. 조사 당시: 조용히 끊김, 높음) |
 | `showError`의 DB별 처리 | `// Phase C`(`SwingPlatformUI.java`:108, 115): 일반 오류 창만 | 모든 오류 표시 | SWT는 연결 끊김이면 "다시 연결" 대화상자(`ConnectionLostDialog`), 드라이버 클래스 없음이면 드라이버 설정 안내, 드라이버 라이선스 오류 창을 띄웠다(`DesktopUI.showDatabaseError`) | 있음 (2026-11-08, `DatabaseErrorDialogs`, [connection-lifecycle.md](../connection-lifecycle.md) "연결 끊김·드라이버 오류 대화상자"). 조사 당시: 일부, 중간 |
 | `openEntityEditor` | 2026-12-05부터 Object Explorer에서 그 노드를 고르고 Object Details를 엶(`SwingPlatformUI.java`:641-683, F7과 같은 `MainFrame.openObjectDetails`). 노드가 없는 객체는 디버그 로그만. 조사 당시: 디버그 로그만 | data.transfer `DatabaseTransferConsumer.java`:1257(전송 뒤 대상 테이블 열기) | 대상 테이블의 Object Details가 열림 | 있음 (2026-11-08 B-E12, 2026-12-05 앱 변경 248). 조사 당시: 일부, 낮음 |
-| `copyTextToClipboard(…, html=true)` | 일반 텍스트로 복사(`SwingPlatformUI.java`:634) | data.transfer `StreamTransferConsumer.java`:671(클립보드로 내보내기) | HTML 형식 없음 | 일부, 낮음 |
-| `readAndDispatchEvents` | `false`(`SwingPlatformUI.java`:693-697) | model `RuntimeUtils.java`:316, 706, `SimpleExclusiveLock.java`:73 | EDT에서 기다리면 화면이 멈춤(이벤트를 돌리지 않음) | 일부, 낮음 |
-| `createLoadingService` | 작업 스레드에서 완료 처리(`// Phase C`) | model `PropertySourceAbstract.java`:192 | 지연 속성 로딩 표시 없음 | 일부, 낮음 |
+| `copyTextToClipboard(…, html=true)` | 2026-12-15부터 HTML 형식과 일반 텍스트 형식에 같은 글(`SwingPlatformUI.createClipboardContents`, SWT `DesktopUI`와 같음). 조사 당시: 일반 텍스트로 복사 | data.transfer `StreamTransferConsumer.java`:685(클립보드로 내보내기) | 표로 붙여 넣을 수 있음, 일반 텍스트는 전과 같음([swing-data-transfer.md](../swing-data-transfer.md) "클립보드로 내보낸 HTML") | 있음 (2026-12-15, 앱 변경 406, P18. 다른 프로그램에 붙여 넣기는 확인 안 함). 조사 당시: 일부, 낮음 |
+| `readAndDispatchEvents` | `false`(바꾸지 않음) | model `RuntimeUtils.java`:316, 706, `SimpleExclusiveLock.java`:73 | EDT에서 기다리면 화면이 멈추지만 Swing에서 EDT로 부르는 곳이 없음(코드 대조와 앱 안 EDT 표본, [swing-frontend.md](../swing-frontend.md) "EDT에서 모델을 기다리는 곳") | 일부, 낮음 (2026-12-15 앱 변경 406 P18 조사: 영향 없음, 바꾸지 않음) |
+| `createLoadingService` | 작업 스레드에서 완료 처리(바꾸지 않음) | model `PropertySourceAbstract.java`:192 | Swing 속성 표는 지연 속성을 끄거나 모니터를 넘겨 Job에서 읽어 이 경로에 닿지 않음(같은 절) | 일부, 낮음 (2026-12-15 앱 변경 406 P18 조사: 영향 없음, 바꾸지 않음) |
 | `selectObject` | `null` | 남은 번들 호출 0 | 영향 없음 | 해당 없음 |
 | `openFileSystemSelector` | 지원 안 함 메시지(SWT와 같음) | - | 같음 | 있음 |
 
@@ -76,7 +76,7 @@
 | `initializeApplication` | IP 스택, 네트워크 디버그, Defender 정책 | `ChromiteSwingApplication.configureNetwork`(2026-11-08, 네트워크 디버그), `StartupIpPreferences`(2026-12-15, IP 주소). IP 스택은 시작 인수로만. Defender 정책은 일부러 뺌([platform-startup.md](../platform-startup.md)) | 일부 (S13). 조사 당시: 조용히 끊김 |
 | `start`의 Windows 인증서 저장소, 시간대 | 있음(:330-339) | 인증서 저장소(`ChromiteSwingApplication.useWindowsTrustStore`), 시간대(:179 `TimezoneRegistry.overrideTimezone()`, 2026-11-08) | 있음 (S6·S12 수정함). 조사 당시: 시간대는 조용히 끊김 |
 | `DesktopPlatform.initialize`의 BouncyCastle | 있음 | `ChromiteSwingPlatform.initialize`(:85-87, 2026-11-08) | 있음 (S9 수정함). 조사 당시: 조용히 끊김 |
-| `DesktopPlatform.dispose`의 `setHeadlessMode(true)` | 종료 중 UI 질문을 막음 | 없음 | 일부, 낮음(종료 중 모델이 대화상자를 띄울 수 있음, 실행 확인 안 함) |
+| `DesktopPlatform.dispose`의 `setHeadlessMode(true)` | 종료 중 UI 질문을 막음 | 메인 창이 닫히면 `SwingPlatformUI`의 메시지 상자·질문과 `ErrorDialog`가 로그에만 남김, 질문은 "닫음"의 답(앱 전체 headless 모드는 켜지 않음, [exit-process.md](../exit-process.md) "종료 중에는 대화상자를 띄우지 않음") | 있음 (2026-12-15, 앱 변경 406, P18. 고치기 전 창이 뜨는 것을 앱 안에서 재현함). 조사 당시: 일부, 낮음 |
 | 알림 처리기(`ChromiteNotifications.setHandler`) | `CoreApplicationActivator` | `SwingModelNotifications`(`ChromiteSwingApplication.start`) | 있음 (S7 수정함. 조사 당시: 조용히 끊김) |
 | 절전 감지 | `ApplicationWorkbenchAdvisor` | `ChromiteSwingApplication`(:339-353, JDK 절전 알림 → `toggleSleepMode`, macOS만, 2026-11-08) | 있음 (S8 수정함). 조사 당시: 조용히 끊김 |
 | Eclipse 프록시 서비스 활성화 | `ApplicationWorkbenchAdvisor.activateProxyService`:626-643 | 없음 | 의도적 제외 (2026-12-15, X16). 그 전: 없음 (낮음) |
@@ -247,7 +247,7 @@ A-U11 없음 → 일부. 바로 전 수는 있음 37, 일부 13, 없음 21, 의�
 2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 행 15개를 의도적 제외로 바꿨다(일부 6, 없음 9).
 결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. §2·§4·§6 줄의 제외와 결정도 그 줄에 적었고 위 수에는 넣지 않았다. 바로 전 수는 있음 38, 일부 14, 없음 19, 의도적 제외 2였다.
 
-§3의 `DBPPlatformUI` 차이(HTML 복사, `readAndDispatchEvents`, `createLoadingService`)는 모두 일부·낮음이고 위 수에 넣지 않았다. `openEntityEditor`는 2026-12-05부터 있음.
+§3의 `DBPPlatformUI` 차이(`readAndDispatchEvents`, `createLoadingService`)는 일부·낮음이고 위 수에 넣지 않았다. HTML 복사는 2026-12-15부터 있음(앱 변경 406). `openEntityEditor`는 2026-12-05부터 있음.
 
 환경설정 페이지(§6): 서로 다른 페이지 id 62개(전역과 연결별이 같은 id면 하나로 셈) 중 Swing에서 같은 설정을 바꿀 수 있는 것은 **일부 노출 15개, 전혀 없음 45개, 의도적 제외에 준함 2개(DataDam)**다.
 연결별(`propertyPages`) 설정 화면은 Swing에 하나도 없다. 연결 대화상자의 Options는 연결 설정(`DBPConnectionConfiguration`)만 다루고 연결별 설정 저장소(`DataSourcePreferenceStore`)는 다루지 않는다.
@@ -311,3 +311,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-S3 없음 → 있음: File > Switch Workspace, 마지막에 쓴 작업 영역으로 시작, 잠긴 작업 영역의 다른 작업 영역 / 끝내기(잠금 무시 없음)(앱 변경 394, `chromite/port-switch-workspace`, 결정 D11·P35, [workspace-switch.md](../workspace-switch.md)). §7 집계: 있음 46 → 47, 없음 7 → 6.
 - 2026-12-15 A-S4 없음 → 있음, A-S5 없음 → 일부: 시작 인수의 파일 열기, 같은 작업 영역의 두 번째 실행은 떠 있는 Chromite에 넘김, 설치 프로그램의 .sql "연결 프로그램" 선택 항목. 명령줄 명령은 D13으로 보류(앱 변경 402, `chromite/port-single-instance-open-files`, 결정 D12·D13·P36, [single-instance.md](../single-instance.md)). §7 집계를 상태 칸으로 다시 셈: 있음 47 → 48, 일부 3 → 4, 없음 6 → 4.
 - 2026-12-15 A-X4 비고: 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin 4(앱 변경 405, `chromite/port-import-connections-1`, P17). Navicat·SQuirreL·SQL Workbench/J가 남아 상태(일부)와 §7 집계는 그대로(상태 칸으로 다시 셈: 있음 48, 일부 4, 없음 4, 의도적 제외 17).
+- 2026-12-15 §3 `copyTextToClipboard(…, html=true)` 일부 → 있음, §4 `setHeadlessMode(true)` 일부 → 있음, §3 `readAndDispatchEvents`·`createLoadingService` 조사(EDT에서 부르는 곳 없음, 일부 그대로)(앱 변경 406, `chromite/port-platform-leftovers`, P18). §3·§4 줄은 §7 수에 들지 않아 §7 집계는 바뀌지 않음(상태 칸으로 다시 셈: 있음 47, 일부 3, 없음 6, 의도적 제외 17, 조용히 끊김 0).

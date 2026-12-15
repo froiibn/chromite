@@ -141,7 +141,9 @@ import java.util.function.Predicate;
  *   {@link WorkspaceLocationMigration}을 하지 않음 (앱 변경 394, SWT 이식 P35, docs/chromite/workspace-switch.md)
  * - 2026-12-15 시작 인수의 파일을 메인 창이 뜬 뒤 File &gt; Open 경로로 엶({@link StartFiles}). 작업 공간을 잠그면 이 PC 안의 통로
  *   ({@link InstanceChannel})를 열고, 잠긴 작업 공간을 만난 시작은 먼저 그 통로로 파일을 넘김(받으면 창 없이 끝남, 답이 없으면 전처럼
- *   잠긴 작업 공간 질문). 메인 창이 닫히면 통로를 닫음 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md) */
+ *   잠긴 작업 공간 질문). 메인 창이 닫히면 통로를 닫음 (앱 변경 402, SWT 이식 P36, docs/chromite/single-instance.md)
+ * - 2026-12-15 메인 창이 닫히면(종료 질문 뒤, 플랫폼 {@link #stop}) {@link SwingPlatformUI#setExiting}: 종료 중에 끝나는 Job의 오류·질문은
+ *   창 없이 로그에만 (앱 변경 406, SWT 이식 P18, docs/chromite/exit-process.md "종료 중에는 대화상자를 띄우지 않음") */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
     private static final Log log = Log.getLog(ChromiteSwingApplication.class);
@@ -343,6 +345,7 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
     @Override
     public void stop() {
         stopRequested = true;
+        SwingPlatformUI.setExiting();
         SwingUtilities.invokeLater(() -> {
             StartFiles.mainWindowClosed();
             MainFrame frame = mainFrame;
@@ -455,6 +458,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             public void windowClosed(WindowEvent e) {
                 // Requests and files still waiting are not opened: the application is ending (exit, switch workspace)
                 StartFiles.mainWindowClosed();
+                // The exit path asked its questions before the window closed: jobs that end during the shutdown only log
+                SwingPlatformUI.setExiting();
                 mainWindowClosed.countDown();
             }
         });

@@ -4218,6 +4218,45 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
 원래 창의 세션에는 아무 문장도 가지 않았다. 다시 시작 뒤 복원은 저장하는 값(`getDefaultObjectNames`)이 새 창에서 이름을 돌려주는 것까지 보았고 다시 시작해 보지는 않았다.
 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: New Query·Ctrl+N, 다시 시작 뒤 복원의 기본 DB 적용, Link with Editor).
 
+## EDT에서 모델을 기다리는 곳 (2026-12-15, 앱 변경 406, SWT 이식 P18)
+
+SWT는 UI 스레드에서 모델을 기다리는 동안 `DesktopUI.readAndDispatchEvents`로 이벤트를 돌리고, 지연 속성은 `createLoadingService`의 로딩 표시로 읽었다.
+Swing의 두 메서드는 `false`와 Job 스레드에서의 완료 통지다(`SwingPlatformUI`). 이것이 화면을 멈추게 하는지는 EDT에서 부르는 곳이 있느냐에 달려 있어 먼저 찾았다.
+결론: **EDT에서 부르는 곳이 없어 두 메서드를 바꾸지 않았다.**
+
+### 찾은 것 (코드)
+
+찾은 낱말: `readAndDispatchEvents(`, `RuntimeUtils.runTask(`, `executeJobsForEach(`, `acquireTaskLock(`, `acquireExclusiveLock(`, `createLoadingService(`,
+그리고 `ui.swing`의 `Job.join`, `invokeAndWait`.
+
+| 기다리는 곳 | 부르는 곳 | Swing에서 도는 스레드 |
+|---|---|---|
+| `RuntimeUtils.runTask`(`readAndDispatchEvents`가 `false`면 50ms씩 잠) | `JDBCDataSource`:300(연결 시간 제한), :532(연결 닫기) | 연결·끊기 Job(`ConnectionCommands`, `QueryWindowContext`의 닫기 Job, `AdminConnection`의 닫기 Job) |
+| | `JDBCExecutionContext`:629(자동 커밋 상태를 모를 때) | 쿼리 창이 Job에서 읽음(`SqlEditorPanel`의 자동 커밋 읽기) |
+| | `JDBCUtils`:490(연결 확인), `DBUtils`:2437(지연 인스턴스의 기본 문맥), `TransactionRecoveryGuard`:273 | 모델 Job 안 |
+| | `BaseProjectImpl`:247(연결 목록 처음 읽기) | 시작 때 주 스레드(EDT 밖, `ChromiteSwingApplication`이 창을 열기 전에 셈) |
+| | `DataSourceRegistry`:165(끝날 때 끊기) | 종료 때 주 스레드 |
+| | `SQLCompletionHelper`:60, :73(진행 모니터가 없을 때 도움말) | Swing 자동완성은 이 경로를 쓰지 않음(`SqlCompletionPopup`은 제안의 설명 칸만 읽음) |
+| | `AIChatSession`:171, :739 | Swing은 이 클래스를 만들지 않음 |
+| `RuntimeUtils.executeJobsForEach` | 부르는 곳 없음 | - |
+| `SimpleExclusiveLock.acquireTaskLock` | `InvalidateJob`:166, `acquireExclusiveLock`(연결·문맥 열기, 무효화) | 연결·무효화 Job |
+| `createLoadingService` | `PropertySourceAbstract`:192(진행 모니터 없이 지연 속성을 읽고 `loadLazyProps`가 켜졌을 때만) | Swing 속성 표는 `loadLazyProps`를 끄거나(`PropertiesPanel`, `SessionManagerPanel`, `ExecutionPlanView`) 모니터를 넘겨 Job에서 읽음(`ObjectPropertyEdits`, `TableDesignSession`) |
+
+Swing에서 EDT가 기다리는 곳은 진행 대화상자(`ProgressDialog`의 모달 루프)뿐이고 그 안의 일은 Job에서 돈다.
+
+### 확인 (앱 안, EDT 표본)
+
+앱 안 테스트 에이전트가 5ms마다 EDT의 스택을 보고 위 메서드가 있으면 세고, 50ms마다 이벤트 큐 지연을 쟀다. PostgreSQL 17(테스트 DB)과 SQLite로:
+Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Object Details와 Columns 펼치기, 쿼리 실행, 끊기, 다시 연결, 다른 연결의 쿼리.
+
+| 흐름 | 위 메서드가 EDT에 보인 표본 | 이벤트 큐 최대 지연 |
+|---|---|---|
+| 위 흐름 전체 | 0 | 23ms |
+| 대조: EDT에서 일부러 `RuntimeUtils.runTask`(1.5초) | 504 (`RuntimeUtils.runTask`) | 1471ms, 스택 `RuntimeUtils.pause` ← `runTask` |
+
+대조가 보이듯 EDT에서 부르면 화면이 그동안 멈춘다. 그런 호출이 생기면 `readAndDispatchEvents`를 채우지 말고 그 일을 Job으로 옮긴다(Swing은 다른 스레드에서
+이벤트를 돌릴 수 없고, EDT에서 `SecondaryLoop`로 돌리면 그 사이 다른 이벤트가 같은 상태를 바꿀 수 있다).
+
 ## 변경 이력
 
 - 2026-11-06 최초 작성. Swing 전환 결정, 구조, 재사용 분석, MVP 범위, F5 실행 사양을 정리.
@@ -4463,3 +4502,5 @@ Oracle `ALTER SESSION SET CURRENT_SCHEMA=CHR_NQT_U`, MariaDB `use chr_nqt_db`). 
   (앱 변경 399, SWT 감사 B-C20, `chromite/port-connection-dialog-extras`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 "저장하지 않은 비밀번호로 연결" 절: Remember password를 끄고 입력한 비밀번호를 새 연결의 Connect와 편집 뒤 받아들인 다시 연결이 묻지 않고 씀
   (모델의 연결 한 번짜리 넘기기, 저장하지 않음, 앱 변경 404, `chromite/typed-password-reasked`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 "EDT에서 모델을 기다리는 곳" 절: `readAndDispatchEvents`·`createLoadingService`를 EDT에서 부르는 곳이 없음을 코드와 앱 안 EDT 표본으로 확인, 바꾸지 않음
+  (앱 변경 406, SWT 이식 P18, `chromite/port-platform-leftovers`). 회귀 테스트는 실행하지 않았다.

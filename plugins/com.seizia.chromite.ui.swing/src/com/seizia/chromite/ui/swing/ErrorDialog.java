@@ -42,6 +42,8 @@ import java.util.function.Supplier;
  * - 2026-11-07 최초 작성 (docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-11-22 {@link #show}가 사용자 자신의 취소는 보이지 않음: 이 창을 직접 띄우는 호출도 취소를 오류로 보이지 않게(앱 변경 #167,
  *   docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-15 {@link #show}가 메인 창이 닫힌 뒤(종료 중)에는 창을 띄우지 않고 로그에만 남김(앱 변경 406, docs/chromite/exit-process.md
+ *   "종료 중에는 대화상자를 띄우지 않음")
  */
 final class ErrorDialog {
 
@@ -55,11 +57,15 @@ final class ErrorDialog {
     /**
      * Shows a modal error message box; with an error, the box also has the collapsed Details and a Copy button.
      * Nothing is shown for the user's own cancel ({@link ErrorText#isUserCancel}): callers that show their own errors
-     * through this box need no cancel case of their own.
+     * through this box need no cancel case of their own. Once the main window closed it is only logged
+     * ({@link SwingPlatformUI#skipWhileExiting}): a job's error callback may run while Chromite shuts down.
      */
     static void show(@Nullable Component parent, @NotNull String title, @Nullable String text, @Nullable Throwable error) {
         if (error != null && ErrorText.isUserCancel(error)) {
             log.debug("Canceled: " + title);
+            return;
+        }
+        if (SwingPlatformUI.skipWhileExiting(title, text, error)) {
             return;
         }
         JOptionPane.showMessageDialog(parent, createContent(text, error), title, JOptionPane.ERROR_MESSAGE);

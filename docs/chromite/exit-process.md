@@ -150,14 +150,58 @@
 Alt+Tab에 "작업 영역을 잠글 수 없음" 창이 있는지(원인 2), (2) 작업 공간의 `.metadata\chromite-debug.log`에서 닫은 시각 근처에 "Main window closed"와
 "(Swing) shutdown completed"가 있는지와 그 사이의 시간(원인 1이면 몇 초 벌어지고, 줄이 없으면 창이 실제로 닫히지 않음)을 본다.
 
+## 종료 중에는 대화상자를 띄우지 않음 (2026-12-15, 앱 변경 406, SWT 이식 P18)
+
+### 목적
+
+메인 창이 닫힌 뒤(끝내기 질문을 다 지난 뒤) 끝나는 Job이 오류 창이나 질문을 띄우지 않게 한다. SWT는 `DesktopPlatform.dispose`에서 앱을 headless 모드로
+바꿔 `DesktopUI`의 모든 메시지·질문이 콘솔 UI(`ConsoleUserInterface`)로 가게 했다.
+
+### 재현 (고치기 전, 이 브랜치의 기준 빌드)
+
+앱 안 테스트 에이전트가 메인 창의 `windowClosed`에서 Job 하나를 예약해, 종료 중에 끝나는 Job처럼 `DBWorkbench.getPlatformUI().showError(…)`를 불렀다.
+메인 창이 닫히고 0.05초 뒤 오류 창("P406 error during exit", 숨은 공유 프레임 소유)이 떴고, 플랫폼 정리(0.13초)가 끝나 프로세스가 내려가면서 함께 사라졌다.
+그 Job의 다음 질문은 띄우기 전에 프로세스가 끝났다. 정리가 길면(끊기 시간 제한 5초, 업데이트 적용) 그동안 작업 표시줄에 없는 창이 보이게 된다.
+실제 모델 Job이 이 시점에 오류를 내는 경우(예: 실행 중인 작업 질문의 "멈추고 끝내기" 뒤 10초 안에 멈추지 않은 작업)는 재현하지 못했다: 멈춘 쿼리는 사용자
+취소라 창을 띄우지 않았다.
+
+### 구조
+
+- `SwingPlatformUI.setExiting`: `ChromiteSwingApplication`이 메인 창의 `windowClosed`와 플랫폼의 `stop`에서 부른다.
+- `SwingPlatformUI.skipWhileExiting`: 메시지 상자와 질문의 입구가 먼저 부른다(`showError` 3종, `showMessageBox`, `showWarningMessageBox`, `confirmAction` 2종,
+  `showUserChoice`, `showErrorStopRetryIgnore`, `promptUserCredentials`, `promptAuthModelCredentials`, `promptUserPasswordChange`, `promptProperty`, `promptText`,
+  `acceptLicense`, `openConnectionEditor`). 켜져 있으면 오류는 오류 로그(예외 포함)에, 그 밖은 경고 로그에 "Not shown, Chromite is exiting: 제목 문구"로 남긴다.
+- Job 콜백이 직접 띄우는 오류 창(`ErrorDialog.show`, 18개 파일)도 같은 검사를 한다.
+- 알림(토스트)은 전부터 메인 창이 있을 때만 보였다(`showToast`, `SwingModelNotifications`). 로그에만 남는 것은 그대로다.
+
+### 설계 결정
+
+- **앱 전체 headless 모드를 켜지 않음:** 모델이 `isHeadlessMode`를 읽어 동작을 바꾸는 곳(보안 저장소, 연결 설정 저장, `RuntimeUtils.runTask`)이 있어,
+  UI만 막으려고 그 동작까지 바꾸지 않는다. 막는 것은 `ui.swing` 안의 표시다.
+- **질문의 답은 "대화상자를 닫음"과 같다:** 확인 `false`, 선택 -1, 중지/다시 시도 `STOP`, 입력 `null`, 라이선스 거절. SWT 콘솔 UI는 선택에 기본값을 돌려줬지만
+  기본값이 커밋이나 삭제일 수 있어 사용자 대신 고르지 않는다(트랜잭션 안전 규칙).
+- **끝내기 질문은 그대로:** 끝내기 확인, 저장하지 않은 창, 도구 문서, 실행 중인 작업, 열린 트랜잭션은 `MainFrame.requestExit`가 창을 닫기 **전에** 자기 대화상자로
+  묻는다. 플래그는 창이 닫힌 뒤에만 켜진다.
+- **불리는 순간에만 막음:** 이미 떠 있는 대화상자는 닫지 않는다(창이 닫히기 전에 뜬 것은 끝내기 질문과 같은 때의 것이다).
+
+### 확인 (고친 뒤, 이 브랜치 빌드)
+
+- 같은 재현: `showError` 2ms, `confirmAction` `false` 0ms, `showUserChoice` -1, `showNotification` 모두 창 없이 돌아옴. 5초 감시에서 뜬 창 없음, 프로세스는 정리(0.08~0.12초) 뒤 끝남.
+  오류 로그에 "Not shown, Chromite is exiting: P406 error during exit …"(예외 포함), 질문 둘은 경고 로그.
+- 메인 창이 열려 있을 때 같은 `showError`·`confirmAction`은 전처럼 창이 뜨고 답을 돌려줌.
+- 끝내기 질문(영어, 한국어): "Chromite를 끝내시겠습니까?", 저장하지 않은 쿼리 창의 "다음 항목의 변경 내용을 저장하시겠습니까?", 실행 중인 쿼리(`pg_sleep`)의
+  "실행 중인 작업"([멈추고 끝내기]), 수동 커밋 PostgreSQL 연결의 "커밋하지 않은 트랜잭션"([롤백])이 모두 차례로 보였고, 그 뒤 창이 닫혔다.
+- 확인하지 못함: 업데이트 적용과 작업 영역 전환의 다시 시작 중(창이 닫힌 뒤) 실제 모델 Job이 오류를 내는 경우. Job 콜백이 `ErrorDialog` 밖에서 `JOptionPane`을
+  직접 띄우는 곳은 이 검사 밖이다.
+
 ## 범위 밖에서 본 것 (고치지 않음, 보고만)
 
 - 26.0.5: 끝날 때 쿼리 창을 "저장 안 함"으로 닫았는데 다음 시작이 그 창들을 복원할지 물었다(쿼리 창 복원 기능의 의도인지 확인 안 함).
 - SQL Server: 받기만 하고 답하지 않는 서버에 연결하면 사전 로그인(`SQLServerConnection.prelogin`)이 190초 넘게 시간 제한 없이 기다렸다.
 - Altibase·Oracle: 말없이 사라진 서버의 연결을 닫을 때 드라이버가 읽기 시간 제한 없이 기다린다(Altibase `CmProtocol.disconnect`, keep-alive의 다시 연결 `handshake`).
   끝낼 때는 플랫폼의 끊기 시간 제한 5초와 "실행 중인 작업" 질문이 막는다.
-- 부모 창 없이 뜨는 그 밖의 대화상자(`SwingPlatformUI`가 주 창이 생기기 전이나 닫힌 뒤에 띄우는 것)도 공유 프레임 소유라 작업 표시줄에 없다.
-  재현한 경우는 없다.
+- 부모 창 없이 뜨는 그 밖의 대화상자(`SwingPlatformUI`가 주 창이 생기기 전에 띄우는 것)도 공유 프레임 소유라 작업 표시줄에 없다.
+  재현한 경우는 없다. 주 창이 닫힌 뒤의 것은 위 "종료 중에는 대화상자를 띄우지 않음"으로 뜨지 않는다.
 
 ## 변경 이력
 
@@ -167,3 +211,5 @@ Alt+Tab에 "작업 영역을 잠글 수 없음" 창이 있는지(원인 2), (2) 
 - 2026-11-12 설치 프로그램: [다시 시도] 뒤에도 실행 중이면 창 없이 남은 프로세스를 찾는 방법을 안내("설치 프로그램의 안내").
 - 2026-12-15 두 번째 시작의 "작업 영역을 잠글 수 없음"에 [다른 작업 영역] / [끝내기]를 둠(잠금 무시 없음, [workspace-switch.md](workspace-switch.md), 앱 변경 394).
 - 2026-12-15 같은 작업 영역의 두 번째 시작은 떠 있는 Chromite에 넘기고 끝남, 넘기지 못하면 위 안내("남은 결정"을 닫음, [single-instance.md](single-instance.md), 앱 변경 402).
+- 2026-12-15 메인 창이 닫힌 뒤에는 메시지 상자·질문을 띄우지 않고 로그에만 남김("종료 중에는 대화상자를 띄우지 않음", 앱 변경 406, SWT 이식 P18,
+  `chromite/port-platform-leftovers`). 회귀 테스트는 실행하지 않았다.

@@ -56,6 +56,7 @@ import javax.swing.event.AncestorEvent;
 import javax.swing.event.AncestorListener;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -107,6 +108,11 @@ import java.util.function.Supplier;
  * - 2026-12-05 {@code openEntityEditor}가 Object Explorer에서 고르기만 하던 것: 고른 뒤 그 노드의 Object Details를 엶(F7·Ctrl+클릭과 같은
  *   {@link MainFrame#openObjectDetails}, 같은 노드면 열린 탭). 고르기만 한 것은 Swing에 개체 편집기가 없던 때의 대신이었다. 노드가 없는
  *   객체는 그대로 디버그 로그만 (앱 변경 248, docs/chromite/swing-database-tasks.md "데이터 전송 작업")
+ * - 2026-12-15 SWT 이식 P18(앱 변경 406): {@code copyTextToClipboard}의 HTML 형식(HTML 내보내기를 클립보드로)이 HTML과 일반 텍스트 두 형식을
+ *   넣음({@link #createClipboardContents}, docs/chromite/swing-data-transfer.md "클립보드로 내보낸 HTML"). 메인 창이 닫힌 뒤에는 메시지 상자·질문을
+ *   띄우지 않고 로그에만 남김({@link #skipWhileExiting}, SWT는 종료 때 headless 모드로 콘솔 UI를 썼다; docs/chromite/exit-process.md
+ *   "종료 중에는 대화상자를 띄우지 않음"). {@code readAndDispatchEvents}·{@code createLoadingService}는 EDT에서 부르는 곳이 없어 그대로
+ *   (docs/chromite/swing-frontend.md "EDT에서 모델을 기다리는 곳")
  */
 public class SwingPlatformUI implements DBPPlatformUI {
 
@@ -114,6 +120,11 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     private static final int MESSAGE_WIDTH = 480;
     private static final int MAX_MESSAGE_ROWS = 20;
+
+    /**
+     * Set once the main window closed: after the exit path's questions, or on the platform's stop.
+     */
+    private static volatile boolean exiting;
 
     /**
      * Called reflectively by {@code AbstractApplication.initializePlatform()}, which looks the method up
@@ -137,6 +148,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
             return UserResponse.OK;
         }
         Throwable error = ErrorText.findException(status);
+        if (skipWhileExiting(title, joinText(ErrorText.clean(message), ErrorText.describe(status)), error)) {
+            return UserResponse.OK;
+        }
         if (error != null && showDatabaseError(title, message, error)) {
             return UserResponse.OK;
         }
@@ -151,7 +165,8 @@ public class SwingPlatformUI implements DBPPlatformUI {
             // The user's own cancel is not an error: no window, no "skipped error" note in a scheduled run's log
             return UserResponse.OK;
         }
-        if (UnattendedRuns.skip(title, joinText(ErrorText.clean(message), ErrorText.describe(e)))) {
+        if (UnattendedRuns.skip(title, joinText(ErrorText.clean(message), ErrorText.describe(e)))
+            || skipWhileExiting(title, ErrorText.clean(message), e)) {
             return UserResponse.OK;
         }
         if (showDatabaseError(title, message, e)) {
@@ -173,7 +188,7 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     @Override
     public UserResponse showError(@NotNull String title, @Nullable String message) {
-        if (UnattendedRuns.skip(title, message)) {
+        if (UnattendedRuns.skip(title, message) || skipWhileExiting(title, message, null)) {
             return UserResponse.OK;
         }
         showMessage(title, ErrorText.clean(message), JOptionPane.ERROR_MESSAGE);
@@ -218,7 +233,7 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     @Override
     public void showMessageBox(@NotNull String title, @Nullable String message, boolean error) {
-        if (UnattendedRuns.skip(title, message)) {
+        if (UnattendedRuns.skip(title, message) || skipWhileExiting(title, message, null)) {
             return;
         }
         showMessage(title, error ? ErrorText.clean(message) : message, error ? JOptionPane.ERROR_MESSAGE : JOptionPane.INFORMATION_MESSAGE);
@@ -226,7 +241,7 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     @Override
     public void showWarningMessageBox(@NotNull String title, @Nullable String message) {
-        if (UnattendedRuns.skip(title, message)) {
+        if (UnattendedRuns.skip(title, message) || skipWhileExiting(title, message, null)) {
             return;
         }
         showMessage(title, message, JOptionPane.WARNING_MESSAGE);
@@ -243,6 +258,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
     @Override
     public boolean confirmAction(String title, String message, boolean isWarning) {
         UnattendedRuns.refuseQuestion(title, message);
+        if (skipWhileExiting(title, message, null)) {
+            return false;
+        }
         String yes = UIManager.getString("OptionPane.yesButtonText"); //$NON-NLS-1$
         String no = UIManager.getString("OptionPane.noButtonText"); //$NON-NLS-1$
         Object[] options = {yes, no};
@@ -263,6 +281,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
     @Override
     public boolean confirmAction(@NotNull String title, @NotNull String message, @NotNull String buttonLabel, boolean isWarning) {
         UnattendedRuns.refuseQuestion(title, message);
+        if (skipWhileExiting(title, message, null)) {
+            return false;
+        }
         String cancelLabel = UIManager.getString("OptionPane.cancelButtonText");
         Object[] options = {buttonLabel, cancelLabel};
         Integer result = runOnEdt(() -> JOptionPane.showOptionDialog(
@@ -289,6 +310,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
         int defaultChoice
     ) {
         UnattendedRuns.refuseQuestion(title, message);
+        if (skipWhileExiting(title, message, null)) {
+            return new UserChoiceResponse(-1, null);
+        }
         // Empty labels are placeholders: they get no button, but the returned index refers to the original list
         List<String> options = new ArrayList<>();
         List<Integer> optionIndexes = new ArrayList<>();
@@ -345,6 +369,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
         log.debug(error);
         UnattendedRuns.refuseQuestion(CoreMessages.platform_execution_error,
             joinText(NLS.bind(CoreMessages.platform_error_during, task), ErrorText.describe(error)));
+        if (skipWhileExiting(CoreMessages.platform_execution_error, NLS.bind(CoreMessages.platform_error_during, task), error)) {
+            return UserResponse.STOP;
+        }
         // Same buttons and mapping as ExecutionQueueErrorDialog / ExecutionQueueErrorJob of the SWT UI
         String[] options = queue
             ? new String[]{CoreMessages.platform_stop, CoreMessages.platform_retry, CoreMessages.platform_skip, CoreMessages.platform_skip_all}
@@ -400,6 +427,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
         boolean showSavePassword
     ) {
         UnattendedRuns.refuseQuestion(CommonUtils.isEmpty(prompt) ? CoreMessages.platform_authentication : prompt, description);
+        if (skipWhileExiting(CommonUtils.isEmpty(prompt) ? CoreMessages.platform_authentication : prompt, description, null)) {
+            return null;
+        }
         return runOnEdt(() -> {
             FormPanel form = new FormPanel(description);
             JTextField userField = new JTextField(CommonUtils.notEmpty(userName), 24);
@@ -450,6 +480,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
         }
         UnattendedRuns.refuseQuestion(NLS.bind(ConnectionMessages.auth_prompt_title, dataSourceContainer.getName()),
             NLS.bind(ConnectionMessages.auth_prompt_description, authModel.getName()));
+        if (skipWhileExiting(NLS.bind(ConnectionMessages.auth_prompt_title, dataSourceContainer.getName()), null, null)) {
+            return false;
+        }
         Boolean confirmed = runOnEdt(() -> {
             FormPanel form = new FormPanel(NLS.bind(ConnectionMessages.auth_prompt_description, authModel.getName()));
             JTextField userField = new JTextField(CommonUtils.notEmpty(configuration.getUserName()), 24);
@@ -500,6 +533,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
         boolean oldPasswordVisible
     ) {
         UnattendedRuns.refuseQuestion(CommonUtils.isEmpty(prompt) ? CoreMessages.platform_change_password : prompt, userName);
+        if (skipWhileExiting(CommonUtils.isEmpty(prompt) ? CoreMessages.platform_change_password : prompt, userName, null)) {
+            return null;
+        }
         return runOnEdt(() -> {
             FormPanel form = new FormPanel(null);
             JTextField userField = new JTextField(CommonUtils.notEmpty(userName), 24);
@@ -555,6 +591,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
     @Override
     public String promptProperty(@NotNull String title, @NotNull String prompt, @Nullable String defValue) {
         UnattendedRuns.refuseQuestion(title, prompt);
+        if (skipWhileExiting(title, prompt, null)) {
+            return null;
+        }
         return runOnEdt(() -> (String) JOptionPane.showInputDialog(
             getDialogParent(),
             prompt,
@@ -569,6 +608,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
     @Override
     public String promptText(@Nullable String title, @Nullable String prompt, @Nullable String defValue) {
         UnattendedRuns.refuseQuestion(title, prompt);
+        if (skipWhileExiting(title, prompt, null)) {
+            return null;
+        }
         return runOnEdt(() -> {
             JTextArea textArea = new JTextArea(CommonUtils.notEmpty(defValue), 12, 60);
             JPanel panel = new JPanel(new BorderLayout(0, 6));
@@ -590,6 +632,9 @@ public class SwingPlatformUI implements DBPPlatformUI {
     @Override
     public boolean acceptLicense(String message, String licenseText) {
         UnattendedRuns.refuseQuestion(CoreMessages.platform_license_agreement, message);
+        if (skipWhileExiting(CoreMessages.platform_license_agreement, message, null)) {
+            return false;
+        }
         Integer result = runOnEdt(() -> {
             JTextArea licenseArea = new JTextArea(CommonUtils.notEmpty(licenseText), 20, 70);
             licenseArea.setEditable(false);
@@ -684,7 +729,8 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     @Override
     public void openConnectionEditor(@NotNull DBPDataSourceContainer dataSourceContainer) {
-        if (UnattendedRuns.skip(null, "Edit connection: " + dataSourceContainer.getName())) { //$NON-NLS-1$
+        if (UnattendedRuns.skip(null, "Edit connection: " + dataSourceContainer.getName()) //$NON-NLS-1$
+            || skipWhileExiting(null, "Edit connection: " + dataSourceContainer.getName(), null)) { //$NON-NLS-1$
             return;
         }
         // Generic connection dialog (swing-frontend.md, MVP item 2). Waits until it is closed, like DesktopUI (syncExec):
@@ -812,11 +858,21 @@ public class SwingPlatformUI implements DBPPlatformUI {
         if (CommonUtils.isEmpty(text)) {
             return;
         }
-        // Phase C: HTML flavor when htmlFormat is true (copied as plain text for now)
+        Transferable contents = createClipboardContents(text, htmlFormat);
         runOnEdt(() -> {
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(contents, null);
             return null;
         });
+    }
+
+    /**
+     * The clipboard contents of {@link #copyTextToClipboard}. HTML text (the HTML export to the clipboard, a whole document
+     * with one table) goes as an HTML flavor, so that a spreadsheet or a mail pastes a table, and as the same text in the plain
+     * text flavor, which editors paste as the HTML source: SWT {@code DesktopUI} put the text in both flavors.
+     */
+    @NotNull
+    static Transferable createClipboardContents(@NotNull String text, boolean htmlFormat) {
+        return htmlFormat ? new SqlTextTools.HtmlSelection(text, text) : new StringSelection(text);
     }
 
     @Override
@@ -885,6 +941,34 @@ public class SwingPlatformUI implements DBPPlatformUI {
 
     //////////////////////////////////////////////////////////
     // Helpers
+
+    /**
+     * Called when the main window has closed. The exit path's own questions (unsaved editors, running tasks, open
+     * transactions) were asked before it closed; from now on no message box or question opens.
+     */
+    static void setExiting() {
+        exiting = true;
+    }
+
+    /**
+     * Called first by every message box and question: once the main window closed (a job that ends while Chromite shuts
+     * down) it is only logged. A question then gets the answer of a dialog closed without choosing (no, cancel, stop),
+     * never one of its choices: a default choice could commit or delete for the user.
+     *
+     * @return true when the caller must not show it
+     */
+    static boolean skipWhileExiting(@Nullable String title, @Nullable String message, @Nullable Throwable error) {
+        if (!exiting) {
+            return false;
+        }
+        String text = "Not shown, Chromite is exiting: " + joinText(title, message).replaceAll("\\s*\\R\\s*", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        if (error != null) {
+            log.error(text, error);
+        } else {
+            log.warn(text);
+        }
+        return true;
+    }
 
     /**
      * Runs the task on the EDT and waits for its result. Returns {@code null} if the task failed or the
