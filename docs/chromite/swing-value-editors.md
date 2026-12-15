@@ -8,6 +8,7 @@
 | 기능 | SWT | Swing |
 |---|---|---|
 | 참조 값 고르기(외래 키, 검색) | `ReferenceValueEditor` | `ResultSetReferencePicker` |
+| 테이블의 설명 열(사전) | `EditDictionaryPage` | `DictionaryColumnsDialog` |
 | MySQL/MariaDB `SET` 여러 값 고르기 | `MySQLEnumValueManager` | `ResultSetValueDialogs` (SET) |
 | 배열·구조체 편집 | `ComplexObjectEditor`, `ArrayValueManager`, `StructValueManager` | `ResultSetValueDialogs` (배열, 구조체) |
 | PostgreSQL hstore | (SWT는 값 관리자를 주석 처리, 글자) | `ResultSetValueDialogs` (hstore 키·값 표) |
@@ -27,7 +28,10 @@
 | 클래스 | 새/변경 | 역할 |
 |---|---|---|
 | `ResultSetValueDialogs` | 새 | 칸 형식 판단(`getKind`), SET·배열·구조체·hstore 대화상자, hstore 글자 읽기·만들기 |
-| `ResultSetReferencePicker` | 새 | 참조 값 고르기 대화상자(사전 접근기, 검색, 더 읽기) |
+| `ResultSetReferencePicker` | 새 | 참조 값 고르기 대화상자(사전 접근기, 검색, 더 읽기, 설명 열 단추) |
+| `DictionaryColumnsDialog` | 새(2026-12-15) | 테이블의 설명 열 대화상자(열 고르기·순서, 자동으로 되돌리기, 가상 모델에 저장) |
+| `internal/DictionaryMessages` (+ `.properties`, `_ko.properties`) | 새(2026-12-15) | 설명 열 대화상자와 메뉴·단추의 문구(영어·한국어) |
+| `ObjectExplorerPanel` | 변경(2026-12-15) | 테이블·뷰 메뉴의 Description Columns…(Object Details 목록 탭의 행 메뉴도 같은 항목) |
 | `ResultSetHexEditor` | 새 | 16진수 편집 대화상자 |
 | `ResultSetExternalEditor` | 새 | 임시 파일로 기본 프로그램 열기, 저장 감지, 셀에 넣기 |
 | `internal/ValueEditMessages` (+ `.properties`, `_ko.properties`) | 새 | 이 기능의 화면 문구(영어·한국어) |
@@ -63,6 +67,31 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   "더 읽기"가 다음 묶음을 붙인다. SWT의 지금 값 주변 읽기(`getValuesNear`)는 접근기마다 지원이 달라 쓰지 않았고, 읽은 목록에 지금 값이 있으면 고른다.
 - 읽기는 백그라운드 Job, 입력이 바뀌면 0.3초 뒤 다시 읽고 늦게 끝난 이전 결과는 버린다(세대 번호).
 - 고른 키는 열의 값 처리기가 셀 값으로 바꾼다(`parseObject`).
+- 아래 줄 왼쪽 "더 읽기" 다음의 "설명 열" 단추가 참조하는 테이블의 설명 열 대화상자를 연다(아래). 저장하면 목록을 다시 읽는다. 단추는 첫 읽기가 외래 키를 푼 뒤 켜진다.
+
+### 설명 열
+
+다른 테이블의 외래 키가 이 테이블을 가리킬 때 키 값 옆에 보일 열이다(SWT `EditDictionaryPage`, 모델 이름은 사전 `DBVEntity.descriptionColumnNames`).
+
+- **여는 곳:** 개체 탐색기에서 테이블·뷰의 오른쪽 클릭 Description Columns…(View Diagram 다음, Object Details 목록 탭의 행 메뉴에도 같은 항목), 참조 값 고르기의 "설명 열" 단추(아래 줄, "더 읽기" 다음).
+  SWT는 테이블 편집기의 Virtual 탭, 결과의 가상 엔터티 대화상자, 참조 값 편집기의 단추, 필터 값 목록의 링크, 참조 힌트 Alt+클릭에서 열었다. Swing에는 테이블 편집기 탭과
+  가상 엔터티 대화상자가 없어 테이블 자체의 메뉴(사용자가 테이블 설정을 찾는 곳)와, 틀린 설명을 보는 자리인 고르기 대화상자에 두었다. Swing의 필터 값 목록은 사전을 읽지 않는다.
+- **대화상자:** 위에 자동 값("자동: 열"), 아래에 테이블의 열(확인란, 이름, 형식. PostgreSQL `ctid`·`xmin` 같은 숨은 열과 의사 열은 빼되 저장된 것은 보임)과 위로 이동·아래로 이동. 저장한 설명 열이 고른 채 그 순서로 맨 위, 나머지 열이 테이블 순서로 뒤에 온다.
+  단추는 확인 / 자동으로(설정이 있을 때) / 취소이고 기본 단추는 취소다(가상 키 대화상자처럼 연결 설정을 바꾸므로). 아무 열도 고르지 않은 확인은 받지 않는다:
+  빈 글자는 모델이 질의에 그대로 넣어 참조 값 읽기가 실패한다.
+- **자동 값:** 설정이 없으면 모델이 키 열마다 길이가 맞는 글자 열을 고른다(`DBVEntity.getDefaultDescriptionColumn`, 이름 패턴 `resultset.reference.value.description.column.patterns`).
+  대화상자의 자동 값은 SWT처럼 테이블의 가장 좋은 키(`DBUtils.getBestTableIdentifier`)의 첫 열로 셈한 것이다. 키가 없는 테이블은 "자동: 없음(테이블에 키가 없음)"이다.
+  "자동으로"는 설정을 지운다(`null`). 다른 가상 모델 설정이 없는 테이블이면 저장 파일에서 그 테이블 항목이 사라진다(`hasValuableData`).
+- **저장:** 고른 열을 따옴표 친 이름(`DBUtils.getQuotedIdentifier`)으로 쉼표로 이어 `DBVEntity.setDescriptionColumnNames`에 넣고 `DBPDataSourceContainer.persistConfiguration()`으로
+  연결 설정 파일(`data-sources.json`의 `virtual-models`, 테이블 항목의 `description`)에 쓴다. 열 이름만 남고 데이터는 없다. **DB에는 아무 문장도 보내지 않는다**(열 목록과 키는
+  모델의 메타데이터에서 읽음). 그래서 트랜잭션·읽기 전용 연결과 관계없다. SWT로 정한 설정도 같은 곳·같은 형식이라 그대로 읽힌다.
+- **읽는 곳:** 모델의 `DBVUtils.getDictionaryDescriptionColumns`. Swing에서는 참조 값 고르기(사전 접근기)와 SQL 자동 완성의 값 제안(`SQLCompletionAnalyzer`, 외래 키 열의 값)이다.
+  결과 그리드 칸·툴팁·참조 패널·필터 값 목록은 사전을 읽지 않는다.
+- **없는 열:** 저장한 이름을 열에 맞추는 것은 모델의 규칙(`DBVEntity.getDescriptionColumns`: 쉼표로 나누고 따옴표를 벗겨 대소문자 없이)을 그대로 쓴다. 맞는 열이 없는 이름(나중에 지우거나
+  이름을 바꾼 열, SWT에서 직접 쓴 식)은 형식 칸이 "없음"인 행으로 고른 채 보인다. 고른 채 두면 그 글자를 그대로 다시 쓰고, 끄면 빠진다. 모델은 설정 글자를 질의에 그대로 넣으므로
+  그런 설정이 남아 있으면 참조 값 고르기는 값을 읽지 못하고 확인이 꺼진다(창은 열려 있고 "설명 열" 단추로 고칠 수 있음).
+- **SWT와 다른 점:** SWT의 직접 입력 식 칸(사용자가 쓴 SQL 식을 모델 질의에 넣음)과 열 구분자 칸(앱 전체 설정 `resultset.dictionary.columnDivider`를 이 대화상자에서 바꿈)은
+  옮기지 않았다. 구분자는 기본값(공백)대로 쓰인다. SWT에도 미리 보기는 없었다.
 
 ### SET
 
@@ -125,6 +154,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다.
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
   구조체 편집은 PostgreSQL만, bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
+- 설명 열 대화상자(2026-12-15): 모델은 바꾸지 않았다. SWT의 직접 입력 식 칸과 열 구분자 칸이 없고, 열 순서를 위로·아래로 정하며, 아무 열도 고르지 않은 저장은 받지 않는다.
 
 ## 확인 (2026-11-08)
 
@@ -153,12 +183,30 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 결과 그리드 편집·저장, 값 패널(배열·구조체 표시), "값으로 필터", 저장 뒤 다시 읽기,
   `OBJECT` 열을 가진 결과(이제 편집 가능, 다른 DB의 `OBJECT` 열은 저장 때 드라이버가 거절할 수 있음).
 
+## 확인 (2026-12-15, 설명 열)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`, `python tools/rename/gate.py` → `ALL GATES PASSED`.
+- 실행: 빌드한 앱을 시험 작업 공간·`CHROMITE_DATA`로 열고 앱 안의 시험용 Java 에이전트(제품에 들어가지 않음)가 Swing API로 조작했다. 영어(`-nl en`)와 한국어(`-nl ko`).
+  시험 DB는 PostgreSQL 17의 `chr_407` 스키마와 SQL Server 2022의 `chr_407` 데이터베이스이고 끝난 뒤 지웠다.
+- PostgreSQL: 개체 탐색기 메뉴에 Description Columns…(View Diagram 다음), 참조 값 고르기 자동 설명 `Rock` → 단추로 `code`·`name` 고름 → `RCK Rock`, 앱을 다시 시작한 뒤 설정이 그대로이고
+  탐색기 메뉴로 연 대화상자에서 `name`을 위로 → `Rock RCK`, 연결 끊고 다시 연결해도 같음. 저장한 `name`을 DB에서 `gname`으로 바꾸면 고르기는 값을 읽지 못하고(확인 꺼짐),
+  대화상자에는 `name`이 "Not found" 행으로 고른 채 보임 → 끄고 `gname`을 고르면 `RCK Rock`. "Use Automatic" → `Rock`으로 돌아오고 설정 파일에서 그 테이블 항목이 빠짐.
+  여러 열 키(`(country, code)`)를 가리키는 외래 키: `country`·`name` → `KR Busan`. 키 없는 테이블: "Automatic: none (the table has no key)", 아무 열도 고르지 않은 OK는 거절.
+  설정 파일에는 `"description":"country,\"name\""`처럼 이름만 있다.
+- SQL Server(한국어): 탐색기 메뉴 "설명 열" → `label` → 고르기 `Rock music`, 고르기의 "설명 열" 단추로 `code` 더함 → `Rock music RCK`.
+- 참조 값 고르기의 자리(영어·한국어, PostgreSQL): "설명 열" 단추는 아래 줄 "더 읽기" 다음, 위 줄은 출처 글 전체. 기본 크기에서 긴 외래 키 이름(61자)은 위 줄 끝이 말줄임으로 잘리고,
+  상태 글("3 values"·"값 3개")은 두 단추 옆에 들어간다. 긴 DB 오류 글은 상태 줄에 들어가지 않아 보이지 않으며(아래 "남긴 것"), 확인·취소는 제자리에 있다.
+- 확인하지 못한 것: SQL 자동 완성의 값 제안(같은 모델 함수를 읽음, 화면으로 보지 않음), Object Details 목록 탭의 행 메뉴(트리 메뉴의 사본, 코드 경로만), MariaDB·Oracle 등 다른 DB, macOS.
+- 회귀 테스트는 실행하지 않았다(요청 없음).
+
 ## 남긴 것
 
 - 커서(REFCURSOR) 값 보기(SWT `CursorViewDialog`): 이번 범위(#154가 남긴 목록)에 없다.
 - 일반 JDBC 구조체(Oracle 객체 형식 등) 편집: 모델 처리기가 바꾼 속성을 바인딩하지 않는다(위 "구조체는 PostgreSQL만").
 - 안에 든 배열·구조체(다차원 배열, 구조체 안의 배열)의 대화상자 편집. 셀 글자로는 고칠 수 있다.
 - SWT 16진수 편집기의 찾기·바꾸기, 삽입·덮어쓰기 모드.
+- 설명 열의 직접 입력 식과 열 구분자(위 "설명 열"의 SWT와 다른 점).
+- 참조 값 고르기의 긴 오류 글: 상태 줄(`FlowLayout`)에 다 들어가지 않으면 둘째 줄로 밀려 보이지 않는다. 설명 열 단추 전에도 같았다.
 
 ## 변경 이력
 
@@ -167,3 +215,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-11-16 결과 메뉴의 "16진수로 편집"은 이진 열에서만 보임(앱 변경 #137, `chromite/result-grid-menu`, [context-menus.md](context-menus.md) "결과 그리드").
 - 2026-11-28 배열·구조체·hstore 대화상자의 항목 표와 참조 값 고르기 표의 Ctrl+C가 결과 표처럼 복사(필요할 때 큰따옴표, 이스케이프한 HTML 표)
   (앱 변경 #189, `chromite/grid-copy-excel`, [swing-grid-editing.md](swing-grid-editing.md) "엑셀로 붙여넣는 복사").
+- 2026-12-15 테이블의 설명 열(사전) 대화상자: 개체 탐색기 테이블·뷰 메뉴의 Description Columns…와 참조 값 고르기의 "설명 열" 단추(앱 변경 407, SWT 대조 P21·B-E9,
+  `chromite/port-dictionary-columns`).

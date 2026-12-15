@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 38 | 20 | 8 | 20 | 3 | **89** |
-| 일부 | 5 | 5 | 4 | 2 | 4 | **20** |
+| 있음 | 38 | 20 | 9 | 20 | 3 | **90** |
+| 일부 | 5 | 5 | 3 | 2 | 4 | **19** |
 | 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -155,7 +155,7 @@
 | E6 | ER 탭·ERD 편집기 | `ui.editors.erd` | 일부 | `ErdDiagramPanel`(보기·배치 저장·PNG/SVG/.erd 내보내기) | 낮음 | 다이어그램에서 편집, 메모, .erd 열기, 인쇄 없음(swing-erd.md:96-100). 제외 2026-12-15(X35): Object Details 안 ER 탭. 결정 2026-12-15(D44): 보류(ERD 나머지) |
 | E7 | 개체별 하위 목록 탭(열·제약·인덱스·참조·트리거·종속성·통계·파티션) | `ObjectListControl` 탭 | 있음 | 2026-11-08 개체 세부 정보(F7, `ObjectDetailsPanel`): 자식 폴더마다 속성 열이 있는 목록 탭, 인라인 자식(인덱스 열, Oracle 종속 개체)은 들여 쓴 행. 탭은 드라이버 모델의 구성: PostgreSQL·Oracle은 종속성·참조, SQL Server는 참조([swing-explorer-productivity.md](../swing-explorer-productivity.md)). 2026-12-04 목록 탭의 오른쪽 클릭 메뉴(개체 탐색기와 같은 명령: 세부 정보·스크립팅·이름 바꾸기·삭제 등, 빈 곳은 폴더의 New …), 메뉴 키·Shift+F10·F2·Delete, 여러 행 선택, 명령 뒤 목록 다시 읽기(앱 변경 #249). 조사 당시: 일부(트리 + Properties) | 중간 | 2026-12-15 SQL Server 종속성 폴더·탭(테이블·뷰·프로시저·함수, 쓰는 개체·쓰는 쪽, `sys.sql_expression_dependencies`, 앱 변경 400 P16, swing-explorer-productivity.md "SQL Server 종속성"). SWT 기준 트리에도 SQL Server 종속성 탭은 없었다. 목록 안 편집은 2026-12-09 더함(앱 변경 #310, 사용자 결정 2026-12-09가 12-04의 "DDL 탭과 메뉴만"을 바꿈): 칸은 그 행 객체의 속성 탭과 같은 규칙·값마다 저장, 테이블 문서에 디자인 단추([swing-object-properties.md](../swing-object-properties.md) "목록 탭의 칸 편집") |
 | E8 | DB별 편집기 페이지(`ext.*.ui`: 권한, 컴파일 등) | `databaseEditor` 확장 | 일부 | 보안 창(swing-security.md), 관리 도구(swing-admin-tools.md); swt-removal.md:117 | 중간 | |
-| E9 | 개체 만들기 대화상자(열·제약·FK·인덱스·시퀀스·프로시저 이름, 사전) | `EditObjectDialog`, `Edit*Page`, `CreateSequencePage`, `EditDictionaryPage` | 일부 | `DesignerDialogs`(PostgreSQL·SQL Server·MySQL/MariaDB·Oracle), New View/Procedure/Function 틀, 2026-11-08 폴더의 New Sequence… 등 틀과 이름·데이터베이스 대화상자([swing-create-objects.md](../swing-create-objects.md)) | 중간 | 사전(가상 엔터티의 설명 열) 편집 화면 없음. 2026-11-08부터 참조 값 고르기가 그 설명 열을 읽으므로(`ResultSetReferencePicker.java`:65, R14) 이제 쓰는 곳이 있다. 조사 당시: 시퀀스·사전 없음 |
+| E9 | 개체 만들기 대화상자(열·제약·FK·인덱스·시퀀스·프로시저 이름, 사전) | `EditObjectDialog`, `Edit*Page`, `CreateSequencePage`, `EditDictionaryPage` | 있음 (2026-12-15, 앱 변경 407). 조사 당시: 일부 | `DesignerDialogs`(PostgreSQL·SQL Server·MySQL/MariaDB·Oracle), New View/Procedure/Function 틀, 2026-11-08 폴더의 New Sequence… 등 틀과 이름·데이터베이스 대화상자([swing-create-objects.md](../swing-create-objects.md)). 사전은 테이블·뷰 메뉴의 Description Columns…와 참조 값 고르기의 같은 단추(`DictionaryColumnsDialog`, [swing-value-editors.md](../swing-value-editors.md) "설명 열") | 중간 | 2026-12-15 설명 열을 고르고 순서를 정하고 자동으로 되돌림, 연결의 가상 모델에 저장(DB는 바뀌지 않음). SWT의 직접 입력 식 칸과 열 구분자(앱 전체 설정)는 옮기지 않음. 조사 당시: 시퀀스·사전 없음 |
 | E10 | 저장 흐름과 스크립트 미리 보기 | `EntityEditor` 저장 확인 | 있음 | `ScriptPreviewDialog`(Execute / Open in Query Window / Copy) | 높음 | 디자이너·보안 창에서 |
 | E11 | 개체 삭제·이름 바꾸기(스크립트 미리 보기, 연쇄 옵션) | `DBEObjectMaker.deleteObject`, `DBEObjectRenamer` | **있음** (2026-11-07, #119: Object Explorer의 Delete·Rename(F2)이 객체 관리자가 있는 DB 객체에서 켜짐, 연쇄 삭제·기존 연결 닫기 옵션, 늘 스크립트 미리 보기(`ExplorerObjectCommands.java`:318-420, :530), C-10·C-11, [swing-explorer-object-actions.md](../swing-explorer-object-actions.md)). 조사 당시: 없음 | Delete는 연결·로그인·사용자·역할만(swing-security.md), Rename은 연결만 | 중간 | DROP은 쿼리로 직접. 영역 A(탐색기)와 겹칠 수 있음 |
 | E12 | `openEntityEditor` 호출 | `DesktopUI.openEntityEditor` | 수정함(2026-11-08, `chromite/transfer-tasks`; 2026-12-05 Object Details, `chromite/open-object-details-paths`) | 위 요약 8 | 낮음 | `SwingPlatformUI.openEntityEditor`가 개체 탐색기에서 그 객체를 고르고 Object Details를 엶(F7·Ctrl+클릭과 같은 `MainFrame.openObjectDetails`, 같은 노드면 열린 탭, 앱 변경 248). 2026-12-05 SWT 형식 복사 작업(SQL Server → PostgreSQL 새 테이블, "끝나면 테이블 열기" 켜짐)을 Database Tasks에서 실행하면 새 테이블이 골라지고 그 세부 정보 탭이 열림을 확인([swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md) "확인 (2026-12-05, 앱 변경 247·248)"). 2026-11-08에는 개체 탐색기에서 고르기만 했다(그때 Swing에는 객체 편집기가 없었음). 그 작업은 데이터 전송 마법사로도 열림([swing-database-tasks.md](../swing-database-tasks.md) "데이터 전송 작업"). 조사 당시: 조용히 끊김(디버그 로그만) |
@@ -261,3 +261,5 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-15 S34 비고: 선언부에 초기값·예외·`%TYPE`·`TYPE`·`CURSOR`가 있는 PL/SQL 블록에서도 완성이 됨(앱 변경 398, `chromite/plsql-declaration-grammar`). `END` 없는 블록 등이 남아 일부 그대로, 요약 수는 그대로.
 - 2026-12-15 R5 없음 → 있음: 결과 옆 메타데이터 패널(앱 변경 401, P25, `chromite/port-result-metadata-panel`).
   요약 수: 결과 뷰어 있음 19 → 20, 없음 4 → 3(합계 있음 89, 없음 4).
+- 2026-12-15 E9 일부 → 있음: 테이블의 설명 열(사전) 대화상자(앱 변경 407, P21, `chromite/port-dictionary-columns`).
+  요약 수를 행 상태로 다시 셈: 개체 편집기 있음 8 → 9, 일부 4 → 3(합계 있음 90, 일부 19).

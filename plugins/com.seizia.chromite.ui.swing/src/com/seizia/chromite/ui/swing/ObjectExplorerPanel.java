@@ -29,6 +29,7 @@ import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.DashboardMessages;
 import com.seizia.chromite.ui.swing.internal.DataSearchMessages;
 import com.seizia.chromite.ui.swing.internal.DbCopyMessages;
+import com.seizia.chromite.ui.swing.internal.DictionaryMessages;
 import com.seizia.chromite.ui.swing.internal.ErdMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.NavigatorMessages;
@@ -342,6 +343,8 @@ import java.util.regex.Pattern;
  *   그대로였다. 빠른 거르기·쪽 나눔으로 보이지 않던 노드도 뺀다 (앱 변경 381, docs/chromite/swing-frontend.md "탐색기 모델 이벤트")
  * - 2026-12-15 메뉴의 이름 바꾸기 다음에 위로 이동·아래로 이동({@link ExplorerObjectCommands}, 앱 변경 368,
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
+ * - 2026-12-15 테이블·뷰 메뉴의 View Diagram 다음에 설명 열({@link DictionaryColumnsDialog}, 앱 변경 407,
+ *   docs/chromite/swing-value-editors.md "설명 열")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -557,6 +560,7 @@ final class ObjectExplorerPanel extends JPanel {
     private final Action designAction;
     private final Action newTableAction;
     private final Action viewDiagramAction;
+    private final Action descriptionColumnsAction;
     private final Action debugAction;
     private final Action traceAction;
     private final Action principalPropertiesAction;
@@ -815,6 +819,12 @@ final class ObjectExplorerPanel extends JPanel {
             }
         });
         viewDiagramAction.putValue(Action.SHORT_DESCRIPTION, ErdMessages.erd_view_diagram_tip);
+        descriptionColumnsAction = createAction(DictionaryMessages.dict_command, () -> {
+            if (getSelectedObject() instanceof DBSEntity table && DictionaryColumnsDialog.canEdit(table)) {
+                DictionaryColumnsDialog.edit(tree, table);
+            }
+        });
+        descriptionColumnsAction.putValue(Action.SHORT_DESCRIPTION, DictionaryMessages.dict_command_tip);
         agentCommands = new AgentCommands(this::getSelectedNavigatorNode, this, queryWindows);
         schedulerCommands = new SchedulerCommands(this::getSelectedNavigatorNode, this, queryWindows);
         principalPropertiesAction = createAction(SecurityMessages.security_properties, () -> {
@@ -1075,6 +1085,7 @@ final class ObjectExplorerPanel extends JPanel {
         popupMenu.add(objectCommands.getGenerateSqlMenu());
         popupMenu.add(viewDdlAction);
         popupMenu.add(viewDiagramAction);
+        popupMenu.add(descriptionColumnsAction);
         popupMenu.add(detailsAction);
         popupMenu.add(tasksMenu);
         popupMenu.add(maintenanceAction);
@@ -1576,6 +1587,7 @@ final class ObjectExplorerPanel extends JPanel {
         ContextMenus.set(selectToMenu, canSelect, true);
         ContextMenus.set(viewDdlAction, canScript, true);
         ContextMenus.set(viewDiagramAction, ErdDiagramModel.canShow(object), true);
+        ContextMenus.set(descriptionColumnsAction, DictionaryColumnsDialog.canEdit(object), true);
         // On a connection node the tasks act on its only database, known once it is connected and read (DataTransferObjects)
         DBSObject transferObject = getTransferObject();
         boolean connectionTasks = getSelectedNavigatorNode() instanceof DBNDataSource connection && DataTransferObjects.appliesToConnection(connection);
