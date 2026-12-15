@@ -39,7 +39,7 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 | `design.TableDesignerDriver` | 드라이버별 부분(인덱스·외래 키 열, CHECK 식) 인터페이스 |
 | `AltibaseNewTableTtlPart` | 새 테이블의 TTL 칸(Table 탭 아래, 서버 확장이 새 테이블에 TTL을 줄 때만). 아래 "새 테이블의 TTL" |
 | `design.PostgreTableDesignerDriver`, `SQLServerTableDesignerDriver`, `MySQLTableDesignerDriver` | 위 인터페이스의 드라이버 구현. 테이블 클래스의 어댑터로 등록(plugin.xml) |
-| `design.GenericTableDesignerDriver` | Generic 계열(`ext.generic` 위에 만든 드라이버: SQLite, H2, DuckDB, Altibase 계열 등)의 인덱스·외래 키. `GenericTableBase` 어댑터. 아래 "Generic 계열 인덱스·외래 키" |
+| `design.GenericTableDesignerDriver` | Generic 계열(`ext.generic` 위에 만든 드라이버: SQLite, H2, DuckDB, Altibase 계열 등)의 인덱스·외래 키·CHECK. `GenericTableBase` 어댑터. 아래 "Generic 계열 인덱스·외래 키", "Generic 계열 CHECK 제약" |
 
 - 진입점: `ObjectExplorerPanel`의 오른쪽 클릭 메뉴 Design(테이블, 뷰 제외)·New Table…(Tables 폴더) → `QueryWindows.designTable/newTable` → `MainFrame`이 탭을 연다.
   같은 테이블의 디자이너가 열려 있으면 그 탭을 보여 준다.
@@ -78,9 +78,9 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
   `MySQLTableIndexColumn` 생성자가 모두 다름). SWT에서는 이 일을 SWT 플러그인의 설정기가 하므로 Swing 제품에 넣을 수 없다.
   설정기의 UI 아닌 부분만 `TableDesignerDriver`로 옮기고, 테이블 클래스의 Eclipse 어댑터로 등록했다. 어댑터 관리자는 그 드라이버 테이블을
   어댑트할 때만 클래스를 읽는다(드라이버 번들 의존은 위 MANIFEST 항목). PK·UK는 공통 API(`AbstractTableConstraint.addAttributeReference`)가 있어
-  어댑터가 없는 드라이버(DB2 등)에서도 된다. 인덱스·외래 키는 어댑터가 있는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle·Generic 계열만 되고
-  CHECK는 Generic 계열을 뺀 넷만 된다. 나머지는 추가 단추가 꺼지고 "Not supported for this database yet"을 보여 준다. 어댑터가 있어도 객체 관리자의
-  `canCreateObject`가 거절하면 같은 문구로 꺼진다. Oracle(`OracleTableDesignerDriver`, 2026-11-08)은 외래 키 규칙 중
+  어댑터가 없는 드라이버(DB2 등)에서도 된다. 인덱스·외래 키·CHECK는 어댑터가 있는 PostgreSQL·SQL Server·MySQL/MariaDB·Oracle·Generic 계열만 된다
+  (Generic 계열의 CHECK는 메타 모델이 CHECK를 지원하는 드라이버만, 아래 "Generic 계열 CHECK 제약"). 나머지는 추가 단추가 꺼지고 "Not supported for this database yet"을 보여 준다.
+  어댑터가 있어도 객체 관리자의 `canCreateObject`가 거절하면 같은 문구로 꺼지고, 키 대화상자의 종류 목록(CHECK 포함)도 같은 조건으로 고른다. Oracle(`OracleTableDesignerDriver`, 2026-11-08)은 외래 키 규칙 중
   ON DELETE CASCADE·SET NULL만 받는다(ON UPDATE 없음). 다른 규칙은 추가할 때 이유를 알린다([swing-create-objects.md](swing-create-objects.md)).
 - **저장 전 열린 트랜잭션 질문(2026-11-08).** 저장은 명령마다 커밋하고 MySQL·Oracle DDL은 암묵 커밋이라, 미리 보기에서 실행을 고르면
   연결의 열린 트랜잭션을 먼저 묻는다(커밋 / 롤백 / 취소, 사용자 규칙 "트랜잭션 안전").
@@ -403,8 +403,50 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 **남긴 것:**
 - DuckDB의 저장된 테이블 외래 키 추가는 `ALTER TABLE … ADD CONSTRAINT … FOREIGN KEY`를 만든다. DuckDB 문서로는 이 문장과 ON DELETE CASCADE를 받지 않는다.
   끄려면 `ext.duckdb`에 그 능력을 알리는 값이 있어야 한다. 이 작업 범위 밖이라 따로 다룬다.
-- Generic 계열의 CHECK 제약은 넣지 않았다(`getCheckConstraintClass`가 null이다). SWT `GenericTablePrimaryKeyConfigurator`는 키 객체가
-  `DBSTableCheckConstraint`이면(H2, Altibase 계열 등의 제약 클래스) 식을 넣었다.
+- Generic 계열의 CHECK 제약은 아래 "Generic 계열 CHECK 제약"에서 만들었다.
+
+## Generic 계열 CHECK 제약 (2026-12-16, 작업 427, P07, `chromite/port-designer-generic-check`)
+
+**SWT가 한 것:** `ext.generic.ui`의 `GenericTablePrimaryKeyConfigurator`는 키 대화상자(`EditConstraintPage`) 뒤에 키 객체가 `DBSTableCheckConstraint`이면
+식을 넣었다. 대화상자의 종류 목록은 테이블의 `getSupportedConstraints`이고, `GenericTable`은 메타 모델의 `supportsCheckConstraints`가 참일 때만 CHECK를 넣는다.
+CHECK 전용 설정기나 관리자는 없었다. 문장은 모델의 `GenericPrimaryKeyManager`가 쓴다.
+
+**모델이 할 수 있는 것(코드와 실행으로 확인):**
+
+| DB | 메타 모델 CHECK | 새 테이블(CREATE TABLE 안) | 저장된 테이블 추가·삭제 | 저장된 CHECK 읽기 | 디자이너 |
+|---|---|---|---|---|---|
+| H2 | 지원(`H2MetaModel`, 제약 클래스 `H2Constraint`) | 됨 | 됨(`ALTER TABLE … ADD/DROP CONSTRAINT`) | 됨(`INFORMATION_SCHEMA.CHECK_CONSTRAINTS`, 식은 H2가 다시 쓴 꼴 `"QTY" >= 0`) | CHECK를 내줌 |
+| Altibase 계열 | 지원(`AltibaseMetaModel`, `AltibaseConstraint`) | 됨 | 됨 | 됨(`SYS_CONSTRAINTS_.CHECK_CONDITION`) | CHECK를 내줌 |
+| SQLite | 없음(`SQLiteMetaModel`) | 모델에 식을 담을 객체가 없음 | SQLite에 `ADD CONSTRAINT`가 없음 | 읽지 않음(DDL 텍스트에만 있음) | CHECK를 내주지 않음 |
+| DuckDB | 없음(`DuckMetaModel`) | 모델에 식을 담을 객체가 없음 | 같음 | 읽지 않음 | CHECK를 내주지 않음 |
+| Dameng, DB2 for i, Mimer, Vertica | 지원(각 제약 클래스가 식을 받음) | 코드로만 확인 | 코드로만 확인 | 코드로만 확인 | CHECK를 내줌 |
+| GBase 8s | 지원이라고 알림 | 관리자가 만드는 객체(`GBase8sUniqueKey`)가 식을 받지 못함 | 같음 | — | CHECK를 고르면 이유와 함께 거절(식을 버리지 않음) |
+
+**만든 것:**
+- `GenericTableDesignerDriver.getCheckConstraintClass`: 메타 모델이 CHECK를 지원하면 `GenericUniqueKey`를 돌려준다. 디자이너가 PK·UK를 만드는 클래스와 같아
+  같은 관리자(`GenericPrimaryKeyManager`)가 문장을 쓴다. 새 테이블은 `CONSTRAINT 이름 CHECK(식)`을 CREATE TABLE 안에, 저장된 테이블은
+  `ALTER TABLE … ADD CONSTRAINT 이름 CHECK (식)`을 쓴다. 지우기는 그 제약 클래스의 관리자(`ALTER TABLE … DROP CONSTRAINT`)다.
+- `setCheckExpression`: 관리자가 메타 모델로 만든 키가 `DBSTableCheckConstraint`이면 종류를 CHECK로 바꾸고 식을 넣는다. 아니면 거절하고, 디자이너는 만든 키를 거둔다.
+- `TableDesignSession.getKeyTypes`: CHECK도 고유 키와 같은 조건(관리자의 `canCreateObject`, `isNewTableOnly`)으로 내준다. 저장된 테이블을 ALTER TABLE로 바꿀 수 없는
+  DB에 실패할 문장을 내지 않기 위해서다. PostgreSQL·SQL Server·MySQL/MariaDB·Oracle의 CHECK 관리자는 이 조건에서 전과 같이 내준다.
+- 화면은 그대로다. 키 대화상자의 종류 목록에 CHECK가 더해지고, Keys 표와 속성 시트에 제약 클래스의 식 속성(H2·Altibase "Check clause")이 보인다.
+
+**실행 규칙:** 저장은 이 디자이너의 기존 흐름이다. 스크립트 미리 보기에서 실행을 고르면 연결의 열린 트랜잭션을 먼저 묻고(커밋 / 롤백 / 취소), 명령마다 실행한다.
+문장이 하나도 적용되지 않고 실패하면 아무것도 되돌리지 않고 변경을 그대로 둔다(고쳐서 다시 저장하거나 Don't Save로 버림). 앞 문장이 적용된 뒤 실패하면 적용한 것과 못 한 것을
+알리고 테이블을 다시 읽는다(위 "저장이 중간에 실패할 때"). 사용자의 트랜잭션을 저절로 커밋하거나 롤백하지 않는다.
+
+**확인(만든 앱, 영어·한국어, 두 번째 연결로 카탈로그 조회):**
+
+| 확인 | SQLite 3(번들) | H2 2.2.220 | Altibase 7.3 시험 서버 |
+|---|---|---|---|
+| 키 대화상자의 종류 | 새 테이블: 기본 키만. 저장된 테이블: 추가 꺼짐(새 테이블에서만) | 기본 키, 고유 키, CHECK | 기본 키, 고유 키, CHECK |
+| 새 테이블에 CHECK | 해당 없음 | 됨: `CONSTRAINT CHR427NEW_QTY_CHECK CHECK(QTY >= 0)`, 위반 INSERT 거부 | 됨: 같은 문장, 위반 INSERT 거부 |
+| 다시 열어 읽기 | DDL로 만든 CHECK는 Keys 표에 없음(모델이 읽지 않음, 파일의 DDL에는 있음) | Keys 표에 이름과 식 | Keys 표에 이름과 식 |
+| 저장된 테이블에 추가·삭제 | 해당 없음 | 됨(`ADD CONSTRAINT`, `DROP CONSTRAINT`) | 됨 |
+| 실패하는 CHECK | 해당 없음 | 기존 행 위반(23513)·문법 오류(42001): 오류를 보이고 테이블은 그대로, 변경은 남음 | 기존 행 위반(201618): 같음 |
+
+- DuckDB는 이 PC에 드라이버가 없어 실행하지 않았다. 모델이 CHECK를 지원하지 않아 디자이너가 내주지 않는 것은 코드로만 확인했다.
+- PostgreSQL 새 테이블의 키 대화상자가 전처럼 CHECK를 내주고 만드는 것을 확인했다(저장하지 않음).
 
 ## 남긴 것
 
@@ -412,7 +454,8 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 - 다른 객체(시퀀스, 프로시저 등)의 속성 편집: 같은 `PropertySourceEditable` 시트로 만들 수 있으나 이번에는 하지 않았다.
 - 열 순서 바꾸기(SSMS 끌어 놓기), 실행 취소·다시 실행(Ctrl+Z), 저장된 키·인덱스의 열 구성 편집(지금은 지우고 다시 추가).
 - 다른 스키마의 테이블을 참조하는 외래 키(대화상자는 같은 스키마·카탈로그의 테이블만 보여 줌).
-- DB2 등 어댑터가 없는 드라이버의 인덱스·외래 키·CHECK, Generic 계열의 CHECK(드라이버 구현 추가 필요).
+- DB2 등 어댑터가 없는 드라이버의 인덱스·외래 키·CHECK.
+- SQLite·DuckDB의 CHECK: 메타 모델이 CHECK를 읽지도 쓰지도 않는다. 만들려면 `ext.sqlite`·`ext.duckdb` 모델에 식을 담는 제약 클래스와 읽기가 있어야 한다.
 - ~~(2026-11-08 확인에서 찾음) SQL Server 저장된 열 이름 바꾸기가 `sp_rename` 없이 `ALTER COLUMN`으로 나가는 것, 저장 스크립트가 중간에 실패할 때 앞 문장이 남는 것과
   디자이너가 보이는 상태, 다시 만든 기본값 제약 조건의 이름(위 "확인 (2026-11-08, SQL Server·MariaDB…)").~~ 2026-11-08 고침(위 "후속 29 d–f").
 - ~~SQL Server 테이블·프로시저 이름 바꾸기(`SQLServerBaseTableManager`, `SQLServerProcedureManager`)의 `sp_rename` 첫 인자는 따옴표를 두 번 쓰지 않은 채
@@ -449,3 +492,5 @@ MariaDB는 앞의 DROP이 이미 실행된 뒤 1280으로 실패해 테이블에
 - 2026-12-09 앱 변경 #310(`chromite/details-list-edit`): 개체 세부 정보 도구 막대의 디자인 단추를 진입점에 더함. 위 "구조"의 진입점.
 - 2026-12-15 앱 변경 395, P07(`chromite/port-designer-generic-index-fk`): Generic 계열 인덱스·외래 키(`GenericTableDesignerDriver`), 추가 단추를 관리자의
   `canCreateObject`로 켜고 끔, 저장된 테이블에 ALTER TABLE을 쓸 수 없는 DB의 키·외래 키 추가·삭제와 PK 확인란을 끔. 위 "Generic 계열 인덱스·외래 키".
+- 2026-12-16 작업 427, P07(`chromite/port-designer-generic-check`): 메타 모델이 CHECK를 지원하는 Generic 계열(H2, Altibase 계열 등)의 CHECK 제약,
+  키 대화상자의 CHECK를 고유 키와 같은 조건으로 내줌. 위 "Generic 계열 CHECK 제약".
