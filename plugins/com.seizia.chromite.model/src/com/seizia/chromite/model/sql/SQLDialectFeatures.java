@@ -25,14 +25,20 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * SQL dialect features used exclusively by the semantic analyzer (SQLQueryModelRecognizer)
- * and/or LSMAnalyzerParameters.
+ * SQL dialect features used exclusively by the semantic analyzer (SQLQueryModelRecognizer),
+ * its completion engine (SQLQueryCompletionContext) and/or LSMAnalyzerParameters.
  * <p>
  * Members of this class are not used by any other part of the codebase outside the
  * semantic analysis and LSM parsing infrastructure.
  * <p>
  * Dialects that need custom behaviour create a private nested subclass overriding
  * the required methods and return it from {@link SQLDialect#getDialectFeatures()}.
+ *
+ * 변경 이력:
+ * - 2026-12-15 Chromite: {@link #isRoutineCallByNameInBlocks()} — whether a statement of a procedural block may call a
+ *   routine by its name alone, so the completion engine offers routines at a statement start inside a block. The grammar
+ *   keeps such a statement as unknown tokens, so the switch lives here instead of a grammar rule
+ *   (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
  */
 public abstract class SQLDialectFeatures {
 
@@ -93,6 +99,14 @@ public abstract class SQLDialectFeatures {
      * Whether RETURNS TABLE column names are visible as variables in the routine body.
      */
     public boolean areRoutineTableResultColumnsBodyVisible() {
+        return false;
+    }
+
+    /**
+     * Whether a statement of a procedural block can call a routine by its name alone, without CALL or EXEC
+     * (PL/SQL {@code proc(1);}, {@code pkg.proc;}).
+     */
+    public boolean isRoutineCallByNameInBlocks() {
         return false;
     }
 

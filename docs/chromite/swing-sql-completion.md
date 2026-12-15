@@ -3,7 +3,7 @@
 SQL 편집기 자동완성(model.sql의 새 완성 엔진 `SQLQueryCompletionContext`, Swing은 `SqlCompletionAnalysis`가 연결)에서
 `CALL`·`EXEC` 뒤에 저장 프로시저가 나오지 않던 것(#57)과 SQL Server `EXEC dbo.` 뒤의 `NullPointerException`(#56)을 고친 기록이다.
 값 자리의 스키마 이름 뒤 루틴, 방언의 스크립트 변수, `@` 제어 명령 제안(앱 변경 359)은 아래 "값 자리의 스키마 이름 뒤 루틴"과
-"스크립트 변수와 제어 명령"에 있다.
+"스크립트 변수와 제어 명령"에, Oracle PL/SQL 블록 안 이름만 쓴 호출의 제안(앱 변경 387)은 "PL/SQL 블록 안의 이름만 쓴 호출"에 있다.
 자동완성의 전체 구조는 [swing-frontend.md](swing-frontend.md) "구현 현황 — F단계", 값 자리의 프로시저 제안 설정은
 [swing-followup-fixes.md](swing-followup-fixes.md) "자동완성 프로시저"에 있다.
 
@@ -28,6 +28,10 @@ SQL 편집기 자동완성(model.sql의 새 완성 엔진 `SQLQueryCompletionCon
 | `model.sql` `SQLQueryCompletionContext.collectPrefixedRoutines` (앱 변경 359) | 값 자리 스키마·패키지 이름 뒤의 루틴 |
 | `model.sql` `SQLQueryValueReferenceExpression` (앱 변경 359) | 풀리지 않은 원본 문맥(FROM 없는 SELECT)의 한정 이름을 객체로 찾아 봄 |
 | `ui.swing` `SqlCompletionAnalysis.getVisibleScriptVariables`, `getCommandProposals` (앱 변경 359) | 방언 스크립트 변수 추적, `@` 뒤 명령 이름 |
+| `model` `SQLDialectFeatures.isRoutineCallByNameInBlocks` (새 기본 메서드, 앱 변경 387) | 블록 안 문장이 이름만으로 루틴을 부를 수 있는지. 기본 끔 |
+| `ext.oracle` `OracleSQLDialect.DialectFeatures.isRoutineCallByNameInBlocks` (앱 변경 387) | Oracle은 켬(PL/SQL `proc(1);`, `pkg.proc;`) |
+| `model.sql` `SQLQueryCompletionContext.isProceduralStatementStart`, `prepareBlockCallCompletions` (앱 변경 387) | 블록 안 문장 맨 앞인지 구문 트리로 보고, 그 자리에 호출 대상 루틴·패키지·스키마 |
+| `ui.swing` `CoreMessages` `options_show_procedures_tip` (앱 변경 387) | 설정 도구 설명에 "PL/SQL 블록 안 문장 맨 앞" 추가 |
 
 ## 근본 원인
 
@@ -84,6 +88,7 @@ SQL 편집기 자동완성(model.sql의 새 완성 엔진 `SQLQueryCompletionCon
 - `SQLQueryCompletionContext`의 `CALL` 분기와 `prepareCallTargetCompletions`.
 - `SQLQueryCompletionContext`의 VALUE·FUNCTION 분기와 `collectPrefixedRoutines`, `SQLQueryValueReferenceExpression`의 풀리지 않은 원본
   분기(앱 변경 359).
+- `SQLDialectFeatures.isRoutineCallByNameInBlocks`와 Oracle 재정의, `SQLQueryCompletionContext`의 블록 안 문장 맨 앞 분기(앱 변경 387).
 
 ## 확인 (2026-11-07)
 
@@ -215,15 +220,78 @@ MariaDB 임시 DB `chr_359`(스키마 `chr_359_s`·`chr359s`의 함수·프로�
   (루틴 목록·매개변수·스키마 객체). 변수·명령 제안은 아무것도 보내지 않았다. 끝난 뒤 모든 문맥에 열린 트랜잭션이 없었다.
 - 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번).
 
+## PL/SQL 블록 안의 이름만 쓴 호출
+
+Oracle PL/SQL은 블록 안에서 프로시저를 이름만으로 부른다(`CHR_PKG.PKG_PROC(1);`, `proc;`). 그 자리에서 `CALL`·`EXEC` 뒤와 같은 것
+(프로시저, 패키지, 스키마·카탈로그, 패키지·스키마 이름 뒤에는 그 안의 프로시저)을 제안한다. 설정은 값 자리와 같은
+"저장 프로시저와 함수도 제안"(Options &gt; Code Completion, 기본 끔)이고, 끄면 전과 같다.
+
+원인: 문법에서 블록 안의 일반 문장은 `proceduralStatementTokens`라서(`SQLStandardParser.g4:710-713`) 의미 모델이
+`SQLQueryUnknownStatement`가 되고 이름에 원천이 없다. 그래서 `BEGIN CHR_P|`에는 아무것도 나오지 않았다(`BEGIN CALL CHR_P|`만 나옴).
+
+고친 것(문법은 그대로):
+
+- `SQLDialectFeatures.isRoutineCallByNameInBlocks()`(기본 끔)를 두고 Oracle 방언만 켠다. Oracle 방언을 물려받는 YashanDB도 켜진다.
+- `SQLQueryCompletionContext.prepareCompletionContext`가 방언이 켜져 있으면 커서(이름을 쓰는 중이면 이름의 첫 조각) 바로 앞 단말을
+  구문 트리에서 찾아 블록 안 문장 맨 앞인지 본다(`isProceduralStatementStart`). 맞으면 이름 완성 끝에 `prepareBlockCallCompletions`가
+  `prepareCallTargetCompletions`로 호출 대상을 더한다. 앞 조각(`CHR_PKG.`, `SYSTEM.`)은 `SQLSearchUtils.findObjectByFQN`으로 찾은 컨테이너를 쓴다.
+  키워드와 기존 제안은 그대로 나오고, 같은 글자의 제안은 분석기가 하나로 합친다.
+
+문장 맨 앞으로 보는 자리(앞 단말과 그 부모 규칙):
+
+| 앞 단말 | 부모 규칙 | 예 |
+|---|---|---|
+| `BEGIN` | `proceduralBlock` | 익명 블록, 중첩 블록, `CREATE PROCEDURE … IS BEGIN`, 트리거 본문 |
+| `;` | `proceduralStatements` | 블록 안 앞 문장 뒤(다음 줄) |
+| `THEN`·`ELSE` | `proceduralIf`·`proceduralCase`(그 IF·CASE가 문장 맨 앞일 때), `proceduralExceptionSection` | `IF … THEN`, `ELSIF … THEN`, `ELSE`, `CASE WHEN … THEN`, `WHEN OTHERS THEN` |
+| `LOOP` | `proceduralLoop`(앞이 `END`가 아니고 그 루프가 문장 맨 앞일 때) | `LOOP`, `FOR i IN 1..3 LOOP`, `WHILE … LOOP`, `FOR r IN (SELECT …) LOOP` |
+
+제안하지 않는 자리: 선언부(`DECLARE`·`IS` 뒤), 식 안(`v := CASE WHEN … THEN x`, `IF x THEN`의 조건, 인자 자리), 문자열·주석,
+`END LOOP` 뒤 이름. 다음은 기존 파싱이 블록 구조를 잃어 이 기능도 나오지 않는다(아래 "남긴 것").
+
+- 선언부에 문법이 모르는 선언이 있는 블록: 초기값(`v NUMBER := 1;`), `EXCEPTION`, `%ROWTYPE`, `TYPE … IS TABLE OF`, `CURSOR c IS SELECT …`.
+- `END`가 아직 없는 블록, 한 줄에 쓴 두 문장(`NULL; CHR_P|`). 편집기의 문장 나누기가 블록을 한 문장으로 잡지 못한다.
+- 따옴표 이름을 쓰는 중(`"CHR_P|`).
+
+설계 결정:
+
+- **문법을 바꾸지 않았다.** 이름만 쓴 호출문을 문법에 넣으면(블록 안 모든 문장의 해석이 바뀜) 의미 분석 전체에 영향이 커서, 완성 엔진에서
+  구문 트리의 앞 단말만 본다. 문장 맨 앞인지는 이름이 아니라 그 앞 단말과 부모 규칙으로 정하므로 식 안의 `THEN`·`ELSE`(`CASE` 식이
+  `proceduralCase`로 잘못 읽힌 경우 포함)는 그 구문이 문장 맨 앞인지 한 번 더 본다.
+- **방언 기능 하나로 켬.** PostgreSQL(`PERFORM`·`CALL` 필요), SQL Server(`EXEC` 필요)는 이름만으로 부르지 않아 끔이다. Altibase 계열
+  방언은 `OracleSQLDialect`를 물려받지 않아 꺼져 있다(그 PSM도 이름만으로 부르면 같은 기능을 켜면 됨, 이번 범위 밖).
+- **설정을 따름.** `CALL`·`EXEC` 뒤와 달리 블록 안 문장 맨 앞은 키워드·변수 대입 자리이기도 하다. 값 자리처럼 "저장 프로시저와 함수도 제안"이
+  켜졌을 때만 루틴을 더하고, 정렬은 다른 제안과 같다.
+
+보내는 질의: `CALL` 뒤와 같다(메타데이터 문맥의 카탈로그 SELECT, 캐시에 있으면 없음). 창의 세션에는 아무것도 보내지 않는다.
+
+### 확인 (2026-12-15, 앱 변경 387)
+
+기준 빌드(`a8831c135b`)와 브랜치 빌드를 각자 테스트 작업 공간·설정·데이터 폴더로 실행했다. 임시 개체: Oracle 1521의 `CHR_387_` 테이블·
+프로시저 둘·함수·패키지(프로시저 둘, 함수 하나), PostgreSQL·SQL Server 임시 DB `chr_387`의 프로시저·함수·테이블. 확인 뒤 모두 지웠다.
+제안 목록은 앱 안에서 `SqlCompletionAnalysis.compute`(Ctrl+Space와 같은 요청)로 받았고, 목록 화면은 편집기에서 완성을 열어 찍었다.
+
+- 회귀: Oracle 48자리, PostgreSQL 8자리, SQL Server 8자리 × 설정 켬·끔 = 128개 목록을 두 빌드에서 비교했다. 설정을 끄면 모두 같다.
+  켜면 위 표의 자리(Oracle 24곳)에만 호출 대상이 더해지고(23곳은 프로시저·패키지, 이름 앞 조각이 있으면 그 안의 프로시저,
+  `BEGIN F|`는 글자가 맞는 스키마 셋), 그 밖은 같다. PostgreSQL `DO $$ BEGIN …`,
+  SQL Server `BEGIN … END` 블록은 같다. 다른 것은 SQL Server `BEGIN |`의 다른 세션 임시 DB 이름 한 줄뿐이다.
+- 새로 나옴(설정 켬): `BEGIN CHR_387_P|` → `CHR_387_PROC_A`, `CHR_387_PROC_B`, `CHR_387_PKG`. `CHR_387_PKG.|`, `CHR_387_PKG.PKG_P|` →
+  `PKG_PROC`, `PKG_PROC2`(함수 없음). `SYSTEM.CHR_387_P|`, `SYSTEM.CHR_387_PKG.|`도 같음. 소문자 `chr_387_pkg.|`도 같음.
+  `BEGIN |`, `…; |`에는 키워드·테이블과 함께 두 프로시저.
+- 그대로: 선언부, `v := CHR_387_P|`, 인자 자리, `IF CHR_387_F| THEN`, `CASE` 식의 `ELSE`, 문자열·주석, `END LOOP |`, 블록 안 `SELECT … FROM CHR_387|`의 테이블.
+- 한국어·영어 화면에서 목록이 같고(`- Procedure`), 설정을 끄면 목록이 열리지 않는다. 설정 도구 설명이 바뀐 문구로 나온다.
+- 응답 시간(ms, 한 번 데운 뒤 7번의 가운데값, 설정 켬/끔): 4,566줄(600문장 블록 끝) 기준 110/112 → 100/101, 3,959줄(블록 중간
+  `CHR_387_PKG.|`) 88/85 → 75/80, 4,567줄 끝 `SELECT … FROM` 110/113 → 98/100. 브랜치에서 3,367줄 끝 블록 89/86, 3,365줄 중간 블록
+  68/68, 1,500문장 블록 하나 707/725. 느려지지 않았다(앞 단말 찾기는 트리 깊이만큼만 내려감). 큰 블록의 수백 ms는 기준 빌드에도 있는 파싱 시간이다.
+- Query Manager: 캐시가 찬 뒤 블록 안 완성은 질의 0개. 끝난 뒤 모든 문맥에 열린 트랜잭션이 없었다.
+- 회귀 테스트는 실행하지 않았다(CLAUDE.md 7번).
+
 ## 남긴 것
 
-- Oracle PL/SQL 블록(`BEGIN … END;`) 안의 프로시저 호출(`CHR_CP.usp_chr_orders(1, 'x');`)은 제안하지 않는다(2026-12-15 Oracle 1521에서
-  다시 확인: `BEGIN CHR_359_P` → 없음, `BEGIN CALL CHR_359_P` → 프로시저 둘과 패키지). 문법에서 블록 안의 일반 문장은
-  `proceduralStatementTokens`라서(`SQLStandardParser.g4:710-713`, `:729-731`) 의미 모델이 `SQLQueryUnknownStatement`가 되고 이름의 원천이
-  없다. 블록 안 맨 앞의 이름이 루틴 호출인지 정하는 방언 설정도 없다(`ProceduralSyntaxFamily`는 Oracle·PostgreSQL 모두 `GENERIC`).
-  고치려면 문법(`model.lsm`) 또는 방언(`model` `SQLDialect`·`SQLDialectFeatures`, `ext.oracle`, Altibase 계열)을 바꿔야 해서 앱 변경 359의
-  허용 범위 밖이다. 길: (A) 문법에 방언 설정으로 켜는 "이름만 쓴 호출문"을 두고 `SQLQueryCallModel`처럼 `CALL` 원천을 붙임,
-  (B) 문법은 두고 `SQLDialect`의 기본 메서드(기본 끔, Oracle·Altibase 켬)로 블록 안 문장 맨 앞에서 `prepareCallTargetCompletions`를 부름.
+- PL/SQL 블록 안 이름만 쓴 호출(위 절)은 기존 파싱이 블록 구조를 잡을 때만 나온다. 선언부의 초기값·`EXCEPTION`·`%ROWTYPE`·`TYPE`·
+  `CURSOR … IS SELECT`는 문법의 `proceduralDeclaration`(`SQLStandardParser.g4:774`)이 읽지 못해 블록 전체의 트리가 깨진다(그 블록에서는 FROM 뒤
+  테이블 등 다른 완성도 기준 빌드부터 깨져 있음). `END` 없는 블록과 한 줄의 두 문장은 편집기의 문장 나누기 문제다. 고치려면 문법(`model.lsm`)이나
+  스크립트 파서를 바꿔야 한다.
 - 테이블 자리(`SELECT * FROM sch.`)의 같은 분기(`ROWSET`)도 `prepareProceduresCompletions`의 결과를 버린다. 이름 없는 FROM 뒤는 일부러
   프로시저를 내지 않으므로(`prepareTableCompletions`) 바꾸지 않았다. 테이블 반환 함수를 FROM 뒤에 내려면 따로 정한다.
 - `DROP PROCEDURE x`·`DROP TRIGGER x` 같은 다른 객체 이름 자리도 `DbObjectRef`가 테이블 자리에서만 쓰이는 같은 제한이 있을 수 있다(확인하지 않음).
@@ -246,3 +314,5 @@ MariaDB 임시 DB `chr_359`(스키마 `chr_359_s`·`chr359s`의 함수·프로�
   커서 문장 밖의 글이 같으면 다시 읽지 않음. 응답 시간을 잼(앱 변경 359)
 - 2026-12-15 검토 2: 기억한 스크립트 변수를 정적 필드 대신 쿼리 창이 갖고 탭을 닫거나 연결을 바꾸면 버림. 글은 복사하지 않고 제자리 비교
   (앱 변경 359)
+- 2026-12-15 PL/SQL 블록 안 문장 맨 앞의 이름만 쓴 호출에 프로시저·패키지 제안(방언 기능 `isRoutineCallByNameInBlocks`, Oracle 켬, 문법은 그대로).
+  "남긴 것"의 블록 항목은 파싱이 블록을 잡지 못하는 경우로 줄임(앱 변경 387, SWT 대응 S34b)

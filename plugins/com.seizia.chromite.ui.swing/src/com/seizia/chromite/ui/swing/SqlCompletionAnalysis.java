@@ -103,7 +103,8 @@ import java.util.function.Supplier;
  *     그 설정 키는 SWT 번들({@code SQLPreferenceConstants})에 있어 Swing 제품에서는 읽을 수 없으므로 값을 그대로 옮겼다.
  *     짧은 이름/완전한 이름 형식만 모델 설정({@link SQLModelPreferences})을 연결 설정에서 읽는다(SWT와 같음).
  *     프로시저·함수 제안({@code isSearchProcedures}, SWT {@code SHOW_COLUMN_PROCEDURES})은 Tools &gt; Options의 설정을 따른다(SWT처럼 기본 끔).
- *     이 설정은 SELECT 목록·WHERE 같은 값 자리용이고, CALL/EXEC 뒤의 루틴 이름은 엔진이 설정과 상관없이 제안한다.</li>
+ *     이 설정은 SELECT 목록·WHERE 같은 값 자리와 PL/SQL 블록 안 문장 맨 앞(이름만 쓴 호출)용이고, CALL/EXEC 뒤의 루틴 이름은
+ *     엔진이 설정과 상관없이 제안한다.</li>
  *     <li>분석은 SWT처럼 {@link DBExecUtils#tryExecuteRecover}로 감싸 연결이 끊긴 경우 복구를 시도한다.
  *     실행 문맥은 F5 실행과 같은 연결의 기본(주) 문맥이다.</li>
  *     <li>결과 제안({@link Proposal})은 넣을 글자(교체 문자열), 교체 시작 위치, 표시 문자열·꾸밈 글자·아이콘을 담는다.
@@ -128,6 +129,8 @@ import java.util.function.Supplier;
  *   같으면 다시 계산하지 않음(큰 스크립트에서 요청마다 수십~수백 ms) (앱 변경 359 검토)
  * - 2026-12-15 기억한 변수를 정적 필드 대신 쿼리 창(팝업)이 갖게 함: 닫힌 창·끊긴 연결의 세션과 스크립트 글이 앱이 끝날 때까지 남았다.
  *   스크립트 글은 요청이 가진 문자열을 그대로 쓰고 제자리에서 비교함 (앱 변경 359 검토 2)
+ * - 2026-12-15 프로시저 제안 설정이 PL/SQL 블록 안 문장 맨 앞에도 적용됨을 적음. 제안은 모델 엔진이 함
+ *   (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
  */
 final class SqlCompletionAnalysis {
 

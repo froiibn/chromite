@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
 import com.seizia.chromite.model.impl.struct.RelationalObjectType;
 import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardLexer;
+import com.seizia.chromite.model.lsm.sql.impl.syntax.SQLStandardParser;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.LocalCacheProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
@@ -71,6 +72,10 @@ import java.util.stream.Stream;
  * - 2026-12-15 Chromite: 값 자리에서 스키마·패키지 이름 뒤({@code SELECT dbo.fn})에 그 스키마의 루틴을 제안({@code collectPrefixedRoutines}).
  *   루틴 목록을 읽고도 결과를 버렸고, 스키마의 자식 목록에는 루틴이 없다. 설정은 이름 없는 값 자리와 같다
  *   (앱 변경 359, docs/chromite/swing-sql-completion.md)
+ * - 2026-12-15 Chromite: 블록 안 문장 맨 앞에서 이름만으로 루틴을 부르는 방언(PL/SQL)이면 그 자리에서 호출 대상을 제안
+ *   ({@code prepareBlockCallCompletions}, {@code isProceduralStatementStart}). 문법은 그 문장을 알 수 없는 토큰으로 두어 이름의
+ *   원천이 없으므로, 문법을 바꾸지 않고 구문 트리에서 커서 앞 토큰으로 문장이 시작될 자리인지 본다. 이름이 대입받는 변수일 수도 있어
+ *   "프로시저도 제안" 설정을 따른다 (앱 변경 387, docs/chromite/swing-sql-completion.md "PL/SQL 블록 안의 이름만 쓴 호출")
  */
 public abstract class SQLQueryCompletionContext {
 
@@ -252,7 +257,8 @@ public abstract class SQLQueryCompletionContext {
         @Nullable SQLQueryLexicalScopeItem lexicalItem,
         @NotNull STMTreeNode[] nameNodes,
         boolean hasPeriod,
-        @Nullable STMTreeNode currentTerm
+        @Nullable STMTreeNode currentTerm,
+        boolean blockCallStart
     ) {
         return new SQLQueryCompletionContext(scriptItem.offset, requestOffset) {
             private final Set<DBSObjectContainer> exposedContexts = SQLQueryCompletionContext.obtainExposedContexts(dbcExecutionContext);
@@ -341,6 +347,10 @@ public abstract class SQLQueryCompletionContext {
                 } else {
                     this.tryApplyOriginContext();
                     this.prepareInspectedFreeCompletions(monitor, request, completionSets);
+                }
+
+                if (blockCallStart && request.getContext().isSearchProcedures()) {
+                    this.prepareBlockCallCompletions(monitor, request, parts, completionSets);
                 }
 
                 boolean keywordsAllowed = (lexicalItem == null || (lexicalItem.getOrigin() != null && !lexicalItem.getOrigin().isChained()) || (lexicalItem.getSymbolClass() != null && potentialKeywordPartClassification.contains(lexicalItem.getSymbolClass()))) && !hasPeriod;
@@ -1661,6 +1671,54 @@ public abstract class SQLQueryCompletionContext {
                 this.makeFilteredCompletionSet(filterOrNull, completions, results);
             }
 
+            /**
+             * Call targets at a statement start inside a procedural block of a dialect that calls a routine by its name
+             * alone ({@code BEGIN proc|}, {@code BEGIN pkg.|}): the same routines, packages and schemas as after CALL, and
+             * after a schema or package name the routines it holds. The grammar keeps such a statement as unknown tokens,
+             * so no symbol origin names it a call target.
+             */
+            private void prepareBlockCallCompletions(
+                @NotNull DBRProgressMonitor monitor,
+                @NotNull SQLCompletionRequest request,
+                @NotNull List<SQLQueryWordEntry> parts,
+                @NotNull List<SQLQueryCompletionSet> results
+            ) {
+                if (dbcExecutionContext == null
+                    || !(dbcExecutionContext.getDataSource() instanceof DBSObjectContainer dataSourceContainer)
+                    || !DBStructUtils.isConnectedContainer(dataSourceContainer)
+                ) {
+                    return;
+                }
+                List<SQLQueryWordEntry> prefix = parts.subList(0, parts.size() - 1);
+                SQLQueryWordEntry tail = parts.get(parts.size() - 1);
+                SQLQuerySourcesInfoCollection knownSources = this.deepestContext.getKnownSources();
+                if (prefix.isEmpty()) {
+                    Collection<DBSObjectContainer> containers = this.obtainDefaultContext(monitor, request);
+                    if (containers != null) {
+                        this.prepareCallTargetCompletions(monitor, request, knownSources, containers, null, tail, results);
+                    }
+                    this.prepareContextSchemasAndCatalogs(monitor, this.exposedContexts, null, tail, results);
+                } else {
+                    DBSObject prefixObject = SQLSearchUtils.findObjectByFQN(
+                        monitor,
+                        dataSourceContainer,
+                        dbcExecutionContext,
+                        prefix.stream().map(e -> e.string).toList(),
+                        false,
+                        request.getWordDetector()
+                    );
+                    if (prefixObject instanceof DBSObjectContainer container) {
+                        // Only the name after the period is replaced, as after "CALL schema."
+                        SQLQueryCompletionItem.ContextObjectInfo prefixInfo = new SQLQueryCompletionItem.ContextObjectInfo(
+                            "", prefixObject, true
+                        );
+                        List<DBSObjectContainer> contexts = List.of(container);
+                        this.prepareCallTargetCompletions(monitor, request, knownSources, contexts, prefixInfo, tail, results);
+                        this.prepareContextSchemasAndCatalogs(monitor, contexts, prefixInfo, tail, results);
+                    }
+                }
+            }
+
             private void collectTables(
                 @NotNull DBRProgressMonitor monitor,
                 @NotNull SQLQuerySourcesInfoCollection knownSources,
@@ -1805,6 +1863,11 @@ public abstract class SQLQueryCompletionContext {
                     // lexicalItem is identifier (not an isolated Period character) outside nameNodes (actually, WTF?!)
                     lexicalItem = null;
                 }
+                boolean blockCallStart = dialect.getDialectFeatures().isRoutineCallByNameInBlocks() && isProceduralStatementStart(
+                    syntaxNode,
+                    nameNodes.isEmpty() ? position : nameNodes.getFirst().getRealInterval().a,
+                    !nameNodes.isEmpty()
+                );
                 return SQLQueryCompletionContext.prepare(
                     scriptItem,
                     offset,
@@ -1814,12 +1877,73 @@ public abstract class SQLQueryCompletionContext {
                     lexicalItem,
                     nameNodes.toArray(STMTreeNode[]::new),
                     nameInspectionResult.hasPeriod(),
-                    nameInspectionResult.currentTerm()
+                    nameInspectionResult.currentTerm(),
+                    blockCallStart
                 );
             }
         } else {
             return SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
+    }
+
+    /**
+     * Whether a statement of a procedural block starts at the given position of the statement text: the term before it
+     * opens a list of block statements (BEGIN of a block, THEN or ELSE of IF / CASE / an exception handler, the LOOP
+     * that opens a loop body) or ends the statement before (";" between block statements). Declarations, expressions,
+     * labels and text after END are not statement starts. A position inside a string or a word gets the word itself
+     * as the term before it, which is none of these.
+     *
+     * @param nameTyped whether a name begins at the position (otherwise the position is the caret, and a keyword right
+     *                  before it is still being typed)
+     */
+    private static boolean isProceduralStatementStart(@NotNull STMTreeNode root, int position, boolean nameTyped) {
+        if (!(findLastTermBefore(root, position) instanceof STMTreeTermNode term)) {
+            return false;
+        }
+        int type = term.symbol.getType();
+        if (!nameTyped && type != SQLStandardLexer.Semicolon && term.getRealInterval().b + 1 >= position) {
+            return false;
+        }
+        STMTreeNode parent = term.getParentNode();
+        int rule = parent == null ? -1 : parent.getNodeKindId();
+        return switch (type) {
+            case SQLStandardLexer.Semicolon -> rule == SQLStandardParser.RULE_proceduralStatements;
+            case SQLStandardLexer.BEGIN -> rule == SQLStandardParser.RULE_proceduralBlock;
+            case SQLStandardLexer.THEN, SQLStandardLexer.ELSE -> rule == SQLStandardParser.RULE_proceduralExceptionSection
+                // The grammar also reads a CASE expression after other statement text (v := CASE WHEN ...) as a CASE
+                // statement, so the IF / CASE itself must start a statement
+                || ((rule == SQLStandardParser.RULE_proceduralIf || rule == SQLStandardParser.RULE_proceduralCase)
+                    && isProceduralStatementStart(root, parent.getRealInterval().a, true));
+            case SQLStandardLexer.LOOP -> rule == SQLStandardParser.RULE_proceduralLoop
+                && !(findLastTermBefore(root, term.getRealInterval().a) instanceof STMTreeTermNode before
+                    && before.symbol.getType() == SQLStandardLexer.END)
+                && isProceduralStatementStart(root, parent.getRealInterval().a, true);
+            default -> false;
+        };
+    }
+
+    /**
+     * The last term of the syntax tree that starts before the position, found by descending into the last child that
+     * starts before it (a few nodes per tree level instead of a walk over all terms of a long block).
+     */
+    @Nullable
+    private static STMTreeNode findLastTermBefore(@NotNull STMTreeNode root, int position) {
+        STMTreeNode node = root;
+        while (node.getChildCount() > 0) {
+            STMTreeNode next = null;
+            for (int i = node.getChildCount() - 1; i >= 0 && next == null; i--) {
+                STMTreeNode child = node.getChildNode(i);
+                int start = child.getRealInterval().a;
+                if (start >= 0 && start < position) {
+                    next = child;
+                }
+            }
+            if (next == null) {
+                return null;
+            }
+            node = next;
+        }
+        return node;
     }
 
     public interface SQLQueryDataContextInfo {
