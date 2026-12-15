@@ -35,6 +35,7 @@ Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세�
 | 테이블의 Triggers, 스키마의 모든 트리거 폴더 | **New Trigger…** | 틀(테이블 폴더는 그 테이블, 스키마 폴더는 고칠 자리 표시 이름) |
 | SQL Server 데이터베이스 트리거, Oracle 스키마 트리거 | **New Database Trigger… / New Schema Trigger…**(드라이버의 종류 이름) | DDL 트리거 틀 |
 | PostgreSQL 이벤트 트리거, 테이블의 Policies | **New Event Trigger… / New Policy…** | 틀 |
+| PostgreSQL 데이터베이스의 System Info ▸ Foreign data wrappers | **New Foreign data wrapper…** | 틀(확장, 외부 서버, 현재 사용자의 사용자 매핑, 아래 "PostgreSQL 외부 데이터 래퍼 틀") |
 | Oracle·MariaDB Packages | **New Package…** | 명세와 본문 틀 |
 | PostgreSQL·SQL Server·Oracle Types | **New Type…** | 틀(복합 형식, 별칭 형식, OBJECT 형식) |
 | Oracle Queues | **New Queue…** | `DBMS_AQADM` 틀(큐 테이블, 큐, 시작) |
@@ -371,6 +372,34 @@ SWT의 Altibase 구성기(`AltibaseProcedureConfigurator`, `AltibaseTypesetConfi
 
 한국어 화면은 실행하지 않았다. 항목 이름은 기존 문구(새 프로시저, 새 함수, 폴더 항목 이름의 "새 &lt;종류&gt;…")라 새 문구는 없다.
 
+## PostgreSQL 외부 데이터 래퍼 틀 (2026-12-15, 앱 변경 380)
+
+사용자 결정(2026-12-15, D55): SWT의 FDW 구성 마법사(`PostgreFDWConfigWizard`, 데이터베이스에서 여는 명령)를 스크립트 틀로 옮긴다.
+데이터베이스의 System Info ▸ Foreign data wrappers 폴더에서 New Foreign data wrapper…를 고르면 아래 틀이 그 데이터베이스의 새 쿼리 창에 열린다.
+아무것도 실행하지 않는다.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS postgres_fdw;
+
+CREATE SERVER new_server
+    FOREIGN DATA WRAPPER postgres_fdw
+    OPTIONS (host 'host_name', port '5432', dbname 'database_name');
+
+CREATE USER MAPPING FOR CURRENT_USER
+    SERVER new_server
+    OPTIONS (user 'user_name', password 'password');
+```
+
+- **문장:** SWT 마법사가 실행하던 것과 같은 세 단계다(래퍼의 확장, `CREATE SERVER … FOREIGN DATA WRAPPER … OPTIONS(…)`,
+  `CREATE USER MAPPING FOR CURRENT_USER SERVER …`). 마법사는 확장을 주석으로만 적었는데, 틀은 고치지 않고 실행해도 되도록 `IF NOT EXISTS`로 둔다.
+  래퍼는 처리기·검사기 함수를 가진 확장으로 오므로 `CREATE FOREIGN DATA WRAPPER`를 직접 쓰지 않는다. 마법사의 원격 테이블 고르기
+  (`CREATE FOREIGN TABLE`)는 틀에 없다(`IMPORT FOREIGN SCHEMA` 등 사용자가 쓴다).
+- **이름:** 새 이름은 외부 서버의 이름이라 폴더(래퍼 목록)와 데이터베이스의 외부 서버 이름 모두와 겹치지 않게 고른다(`new_server`, `new_server1`…).
+- **비밀 값 없음:** 옵션 값은 모두 자리 표시다. 암호는 사용자가 쿼리 창에서 바꿔 쓴다.
+- 폴더는 서버 종류가 외부 서버를 지원할 때만 보인다(모델 `supportsForeignServers`). Foreign servers 폴더에는 틀이 없다.
+- **확인 (2026-12-15, 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트, PostgreSQL 17, 시험용 데이터베이스 `chr_380`):** 폴더를 고르면 메뉴에
+  New Foreign data wrapper…(한국어 "새 외부 데이터 래퍼")가 보이고, 고르면 위 글이 `chr_380`의 새 쿼리 창에 열린다. 실행하지 않았다.
+
 ## 남긴 것
 
 - **사전(B-E9 "사전", SWT `EditDictionaryPage`):** 가상 모델의 "설명 열"을 고르는 페이지다. Swing 결과 표에는 이를 쓰는 곳(외래 키 값
@@ -412,3 +441,5 @@ SWT의 Altibase 구성기(`AltibaseProcedureConfigurator`, `AltibaseTypesetConfi
 - 2026-11-21 New Table(테이블 디자이너)의 새 테이블 TTL을 "화면"에 적음(앱 변경 #155, [swing-table-designer.md](swing-table-designer.md) "새 테이블의 TTL").
 - 2026-12-15 "Altibase 계열 틀": New Procedure…·New Function…·New Typeset…·New Sequence…(`SourceScripts`의 `ALTIBASE` 방언), 모델 `AltibaseSequenceManager.canCreateObject`(앱 변경 357,
   `chromite/port-altibase-new-objects`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 방언의 폴더 New 항목(`getNewKinds`·`getTemplateKind`가 고쳐짐), Altibase 계열 시퀀스 만들기를 묻는 다른 화면.
+- 2026-12-15 "PostgreSQL 외부 데이터 래퍼 틀": New Foreign data wrapper…(`SourceScripts`의 `FOREIGN_DATA_WRAPPER`, 앱 변경 380,
+  `chromite/port-postgresql-command-options`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 폴더의 New 항목.

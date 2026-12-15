@@ -449,6 +449,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-15 SQLite에서 확장 불러오기가 꺼져 {@code load_extension}이 거부된 오류에 Messages 링크 "확장 설정 열기"({@link #getErrorAction}).
  *   연결 설정의 Driver Properties {@code enable_load_extension}으로 안내(앱 변경 376, docs/chromite/connection-lifecycle.md
  *   "초기화 SQL과 SQLite 확장 승인")
+ * - 2026-12-15 계획 탭의 PostgreSQL EXPLAIN 옵션을 창의 연결에 맞춤(연결·서버 바꿈, 예상 계획) (앱 변경 380,
+ *   docs/chromite/swing-sql-editor-plus.md "PostgreSQL 예상 계획 옵션")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1216,6 +1218,9 @@ final class SqlEditorPanel extends JPanel {
         host.titleChanged(this);
         statusLine.setConnection(dataSourceContainer);
         refreshSchemas();
+        // The estimated plan's EXPLAIN options follow the connected server (none while disconnected)
+        planView.setPlanOptions(SqlPlanExplainer.getOptions(
+            dataSourceContainer != null && dataSourceContainer.isConnected() ? dataSourceContainer.getDataSource() : null));
         // Connected or disconnected: the Query actions that read the window's session (Commit, Roll Back) follow
         host.executionStateChanged(this);
     }
@@ -1890,6 +1895,7 @@ final class SqlEditorPanel extends JPanel {
         statusLine.setConnection(container);
         host.titleChanged(this);
         refreshSchemas();
+        planView.setPlanOptions(SqlPlanExplainer.getOptions(container.isConnected() ? container.getDataSource() : null));
         host.executionStateChanged(this);
     }
 
@@ -2312,6 +2318,7 @@ final class SqlEditorPanel extends JPanel {
                         } else {
                             SwingUtilities.invokeLater(() -> {
                                 planView.clear(EditorMessages.editor_sql_making_estimated_plan);
+                                planView.setPlanOptions(SqlPlanExplainer.getOptions(dataSource));
                                 statusLine.setConnection(container);
                             });
                             SqlPlanExplainer.explain(context, planner, queries, planView::addEntry, () -> {

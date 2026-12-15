@@ -35,6 +35,8 @@ import com.seizia.chromite.ext.oracle.model.OracleSchemaTrigger;
 import com.seizia.chromite.ext.postgresql.model.PostgreDataSource;
 import com.seizia.chromite.ext.postgresql.model.PostgreDatabase;
 import com.seizia.chromite.ext.postgresql.model.PostgreEventTrigger;
+import com.seizia.chromite.ext.postgresql.model.PostgreForeignDataWrapper;
+import com.seizia.chromite.ext.postgresql.model.PostgreForeignServer;
 import com.seizia.chromite.ext.postgresql.model.PostgreMaterializedView;
 import com.seizia.chromite.ext.postgresql.model.PostgreTablePolicy;
 import com.seizia.chromite.model.DBConstants;
@@ -140,7 +142,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *     표를 쓰므로 고치지 않고 실행하면 실패한다.
  *     Altibase 계열({@link AltibaseDataSource})은 프로시저·함수·타입세트·시퀀스 틀만 있다({@link #ALTIBASE_KINDS}). 루틴 틀도 다른 방언처럼
  *     {@code OR REPLACE}를 쓰지 않는다(이 계열의 프로시저와 함수는 이름 공간 하나를 함께 쓴다). 틀은 모델의 객체 관리자가
- *     만들 수 있다고 할 때만 준다({@link #isOffered}): 모델이 만들지 못한다고 하는 종류에 틀을 열지 않는다.</li>
+ *     만들 수 있다고 할 때만 준다({@link #isOffered}): 모델이 만들지 못한다고 하는 종류에 틀을 열지 않는다.
+ *     PostgreSQL 외부 데이터 래퍼 폴더의 틀은 SWT FDW 마법사({@code PostgreFDWConfigWizard})가 만들던 문장(확장, 서버, 현재 사용자의
+ *     사용자 매핑)이다. 래퍼는 함수 처리기를 가진 확장으로 오므로 {@code CREATE FOREIGN DATA WRAPPER}가 아니라 {@code CREATE EXTENSION}이고,
+ *     새 이름은 외부 서버의 이름이라 그 이름과도 겹치지 않게 고른다. 옵션 값은 자리 표시이고 비밀 값을 넣지 않는다.</li>
  *     <li>실행 뒤 새로 고침: Modify는 객체 노드를, New는 폴더 노드를 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer가
  *     모델 이벤트로 트리에 반영). 폴더를 다시 읽으면 모델이 폴더의 부모(스키마)를 다시 읽는다(Object Explorer의 새로 고침과 같음).</li>
  * </ul>
@@ -184,6 +189,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   만들지 않고 오류로 알림. 전에는 수정 창에 {@code null} 문장이 열렸다 (앱 변경 322, docs/chromite/swing-source-editor.md "읽을 수 없는 정의")
  * - 2026-12-15 Altibase 계열 방언: New Procedure…·New Function…과 New Typeset…·New Sequence… 틀({@link #ALTIBASE_KINDS}, {@link #isOffered}).
  *   SWT 구성기({@code Altibase{Procedure,Typeset,Sequence}Configurator})를 옮김 (앱 변경 357, docs/chromite/swing-create-objects.md)
+ * - 2026-12-15 PostgreSQL 외부 데이터 래퍼 틀(New Foreign data wrapper…, SWT FDW 마법사의 문장) (앱 변경 380,
+ *   docs/chromite/swing-create-objects.md)
  */
 final class SourceScripts {
 
@@ -211,7 +218,9 @@ final class SourceScripts {
         /** Oracle Advanced Queuing queue. */
         QUEUE,
         /** Altibase-family typeset (record and collection types of stored programs). */
-        TYPESET
+        TYPESET,
+        /** PostgreSQL foreign data wrapper with a server of it and the current user's mapping. */
+        FOREIGN_DATA_WRAPPER
     }
 
     /**
@@ -542,7 +551,7 @@ final class SourceScripts {
 
     /**
      * The CREATE template kind the generic "New …" command offers for a folder: sequences, triggers, packages, types,
-     * PostgreSQL event triggers and row security policies, Oracle queues, Altibase-family typesets; null for other
+     * PostgreSQL event triggers, row security policies and foreign data wrappers, Oracle queues, Altibase-family typesets; null for other
      * folders and drivers. A triggers folder of a table gets a trigger of that table, one of a schema (all triggers of
      * the schema) a trigger of a table to fill in; views get none (see the class comment).
      */
@@ -582,6 +591,8 @@ final class SourceScripts {
             return container instanceof DBSSchema ? NewObjectKind.QUEUE : null;
         } else if (AltibaseTypeset.class.isAssignableFrom(childClass)) {
             return container instanceof DBSSchema ? NewObjectKind.TYPESET : null;
+        } else if (PostgreForeignDataWrapper.class.isAssignableFrom(childClass)) {
+            return container instanceof PostgreDatabase ? NewObjectKind.FOREIGN_DATA_WRAPPER : null;
         }
         return null;
     }
@@ -622,6 +633,12 @@ final class SourceScripts {
         Set<String> existingNames = new HashSet<>();
         for (DBSObject child : CommonUtils.safeCollection(folder.getChildrenObjects(monitor))) {
             existingNames.add(child.getName().toLowerCase(Locale.ENGLISH));
+        }
+        if (kind == NewObjectKind.FOREIGN_DATA_WRAPPER && container instanceof PostgreDatabase database) {
+            // The template's new object is a foreign server; the folder lists the wrappers
+            for (PostgreForeignServer server : CommonUtils.safeCollection(database.getForeignServers(monitor))) {
+                existingNames.add(server.getName().toLowerCase(Locale.ENGLISH));
+            }
         }
         String baseName = getBaseName(dialect, kind);
         String name = baseName;
@@ -722,6 +739,7 @@ final class SourceScripts {
                 case TYPE -> "new_type"; //$NON-NLS-1$
                 case QUEUE -> "new_queue"; //$NON-NLS-1$
                 case TYPESET -> "new_typeset"; //$NON-NLS-1$
+                case FOREIGN_DATA_WRAPPER -> "new_server"; //$NON-NLS-1$
             };
         };
         return dialect == Dialect.ORACLE || dialect == Dialect.ALTIBASE ? name.toUpperCase(Locale.ENGLISH) : name;
@@ -832,6 +850,15 @@ final class SourceScripts {
             }
             case TYPESET -> actions.add(new SQLDatabasePersistAction(kind.name(), "CREATE TYPESET " + qualifiedName
                 + "\nAS\n    TYPE T_RECORD IS RECORD (ID INTEGER, NAME VARCHAR(100));\n    TYPE T_TABLE IS TABLE OF T_RECORD INDEX BY INTEGER;\nEND;\n"));
+            case FOREIGN_DATA_WRAPPER -> {
+                // The statements of SWT's FDW wizard: the wrapper comes with its extension, then a server of it and the current
+                // user's mapping. The option values are placeholders (no secret in a template)
+                actions.add(new SQLDatabasePersistAction(kind.name(), "CREATE EXTENSION IF NOT EXISTS postgres_fdw;\n"));
+                actions.add(new SQLDatabasePersistAction(kind.name(), "CREATE SERVER " + quotedName + "\n    FOREIGN DATA WRAPPER postgres_fdw\n"
+                    + "    OPTIONS (host 'host_name', port '5432', dbname 'database_name');\n"));
+                actions.add(new SQLDatabasePersistAction(kind.name(), "CREATE USER MAPPING FOR CURRENT_USER\n    SERVER " + quotedName
+                    + "\n    OPTIONS (user 'user_name', password 'password');\n"));
+            }
             default -> throw new IllegalArgumentException(kind.name());
         }
         return actions;

@@ -67,7 +67,8 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   Swing의 `SqlPlanExplainer`와 `ExecutionPlanView`는 이 순서와 열 결정 방법을 그대로 따른다(UTIL 세션, `DBExecUtils.tryExecuteRecover`,
   `OPTION_KEEP_ORIGINAL`, TABLE_SCAN 오류 색·INDEX_SCAN 경고 색). 그래서 PostgreSQL(`PostgreQueryPlaner`, `EXPLAIN (FORMAT XML)`)과
   MySQL/MariaDB(`MySQLPlanAnalyser`, `EXPLAIN FORMAT=JSON`)는 새 코드 없이 같은 화면에 나온다. 계획기 설정 대화상자
-  (`DBEObjectConfigurator`, SWT UI 플러그인)는 쓰지 않고 기본 설정으로 계획한다.
+  (`DBEObjectConfigurator`, SWT UI 플러그인)는 쓰지 않는다. PostgreSQL만 문장을 실행하지 않는 EXPLAIN 옵션을 계획 탭에서 고른다
+  (아래 "PostgreSQL 예상 계획 옵션"), 다른 DB는 기본 설정으로 계획한다.
 - **계획은 창의 세션에서 구하고 그 트랜잭션을 끝내지 않는다(2026-12-07, 앱 변경 298).** PostgreSQL 계획기(`PostgreExecutionPlan.explain`)는 끝에서 늘
   트랜잭션 전체를 롤백해 수동 커밋 창에서 저장하지 않은 변경이 Ctrl+L만으로 사라졌다. 이제 계획기의 트랜잭션(자동 커밋을 껐거나 EXPLAIN 전 잃을 것이 없음)일
   때만 통째로, 그 밖에는 EXPLAIN 앞 저장점까지만 롤백한다([transactions.md](transactions.md) "실행 계획의 트랜잭션"). Exasol·HANA 계획기는 2026-12-10(앱 변경 312)부터 수동 커밋
@@ -98,6 +99,45 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   (연산 열 200~700px, 속성 열 60~360px, SWT `PlanNodesTree`의 상위 `ObjectListControl.java:520-541`이 내용을 채운 뒤 열을 다시 맞추는 것과 같은 의도),
   열이 보기보다 좁으면 보기를 채우고 넓으면 가로로 스크롤한다(`getScrollableTracksViewportWidth`). 연산 열은 계획 노드만 잰다:
   "Query N" 행은 SQL 글이라 길고, 전체는 오른쪽 상세 표에 보인다.
+
+### PostgreSQL 예상 계획 옵션 (2026-12-15, 앱 변경 380)
+
+사용자 결정(2026-12-15, D53): SWT 계획기 설정 대화상자(`PostgreExplainPlanConfigurator`)의 EXPLAIN 옵션 가운데 문장을 실행하지 않는 것만
+옮긴다. 문장을 실행하는 ANALYZE와, ANALYZE가 있어야 하는 WAL·TIMING은 두지 않는다(2026-11-08 결정: 예상 계획은 문장을 실행하지 않는다).
+
+- **자리:** 계획 탭의 작은 도구 막대(보기 전환, 확대·축소와 같은 줄)의 **Options** 단추. 누르면 확인란 메뉴가 열린다. 쿼리 창의 연결이
+  옵션을 줄 때만 보인다: 연결할 때·창의 연결을 바꿀 때·예상 계획을 만들 때 `SqlPlanExplainer.getOptions`로 다시 정한다(연결이 끊기면 숨음).
+  보기 전환처럼 탭 자체의 고르기라 따로 대화상자를 두지 않았다.
+- **옵션과 버전:** 옵션 이름은 SQL 낱말 그대로 보인다(번역하지 않음). 서버가 ANALYZE 없이 받는 버전에서만 보인다(PostgreSQL 문서의 EXPLAIN).
+
+  | 옵션 | 기본값 | 보이는 서버 | 계획에 더해지는 것 |
+  |---|---|---|---|
+  | VERBOSE | 끔 | 9.0 이상 | 노드의 출력 열(`Output`), 이름의 스키마 |
+  | COSTS | 켬 | 9.0 이상 | 끄면 `COSTS FALSE`(비용·행 추정이 빠짐) |
+  | SETTINGS | 끔 | 12 이상 | 기본값과 다른 계획 설정(`Settings`) |
+  | SUMMARY | 끔 | 10 이상 | 계획 시간(`Planning-Time`) |
+  | BUFFERS | 끔 | 13 이상(그 전에는 ANALYZE가 있어야 함) | 계획하며 읽은 버퍼(`Planning`) |
+
+  XML 계획이 없는 PostgreSQL 계열 서버(서버 종류의 `supportsExplainPlanXML`이 거짓: 9.0 전 PostgreSQL, CockroachDB, 12 전 Greenplum 등.
+  모델이 옛 `EXPLAIN` 문법을 써서 옵션을 넣을 곳이 없다)와 다른 DB에는 단추가 없다. PostgreSQL 계열 서버는 보고한 서버 버전으로 옵션을 고른다.
+- **값:** 사용자 설정 `plan.postgresql.<옵션>`(계획 보기 `plan.view`와 같은 저장소). 기본값이 서버의 기본값이라 아무것도 고치지 않으면
+  예전과 같은 `EXPLAIN (FORMAT XML) <문장>`을 보낸다. 값은 다음 예상 계획부터 쓰이고, 이미 보이는 계획은 바꾸지 않는다.
+- **문장:** 모델(`PostgreExecutionPlan.getPlanQueryString`)이 계획기 설정의 값으로 EXPLAIN을 만든다(SWT 대화상자와 같은 매개 변수
+  `PostgreQueryPlaner.PARAM_*`). UI는 값만 넣는다. ANALYZE 값은 넣지 않으므로 모델이 TIMING도 붙이지 않는다. 트랜잭션 처리(계획기의 트랜잭션이면
+  롤백, 사용자의 트랜잭션이면 저장점까지)는 그대로다.
+- 그래픽·트리 보기는 `Plan` 노드만 그리므로 SETTINGS·SUMMARY·BUFFERS의 계획 바깥 값은 원본 보기(서버가 준 XML)에 보인다.
+
+#### 확인 (2026-12-15, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %, PostgreSQL 17, 시험용 데이터베이스 `chr_380`)
+
+| 확인 | 결과 |
+|---|---|
+| 기본값(아무것도 안 고침)으로 보낸 문장 | `EXPLAIN (FORMAT XML) SELECT …`(전과 같음) |
+| COSTS 끔 | `EXPLAIN (FORMAT XML,COSTS FALSE) …`, 계획에 `Total-Cost` 없음. 설정에 남고 다시 켜면 기본값으로 |
+| VERBOSE·SETTINGS·SUMMARY·BUFFERS 켬 | `EXPLAIN (FORMAT XML,VERBOSE,SETTINGS,SUMMARY,BUFFERS) …`, 계획에 `Output`·`Settings`·`Planning-Time`·`Planning` 있음, `Actual-Rows` 없음 |
+| 모든 옵션으로 `DELETE`·`UPDATE`·`INSERT … SELECT` 계획 | 다른 세션에서 본 행(개수, 글자 수 합, 최대 키)이 전후 같음(1000 / 32000 / 1000) |
+| 모든 옵션을 다시 끔 | `EXPLAIN (FORMAT XML) …` |
+| 연결 끊음 / 다시 연결 | Options 단추 숨음 / 보임 |
+| 한국어 | 단추 "옵션", 메뉴의 옵션 이름은 SQL 낱말 그대로 |
 
 ### 실행 계획 세 보기 (2026-11-07)
 
@@ -650,3 +690,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
 - 2026-12-15 계획을 만들지 못한 문장(`chromite/plan-tab-planner-error`, 앱 변경 350, "계획을 만들지 못한 문장"): 원본 보기가 "서버가 계획 텍스트를 반환하지
   않았다" 대신 그래픽과 같은 `No plan: 오류`를 보이고, 원본 보기의 안내와 상세 표의 Error 행이 좁은 탭에서 줄을 바꿈(한 줄 라벨·칸이라 끝이 잘렸다).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-15 PostgreSQL 예상 계획 옵션(`chromite/port-postgresql-command-options`, 앱 변경 380, 위 "PostgreSQL 예상 계획 옵션"): 계획 탭의 Options로
+  VERBOSE·COSTS·SETTINGS·SUMMARY·BUFFERS를 고른다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 예상 계획, 계획 탭 도구 막대.
