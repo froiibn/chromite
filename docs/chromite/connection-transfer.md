@@ -40,6 +40,7 @@
 | | `ConnectionTransferException` | 읽을 수 없는 이유(파일 아님, 지원하지 않는 형식, 암호 틀림·파일 바뀜, 내용 오류) |
 | | `ForeignConnection`, `ForeignConnectionReader` | 다른 도구의 연결 하나(드라이버 단서, 주소, 사용자, 평문 비밀번호, 공급자 속성, 네트워크 처리기)와 형식별 읽기 인터페이스 |
 | | `CsvConnectionReader` | CSV 읽기 |
+| | `DataGripConnectionReader`, `DbVisualizerConnectionReader`, `PgAdminConnectionReader` | DataGrip(`dataSources.xml`·`dataSources.local.xml`), DbVisualizer(`dbvis.xml`), pgAdmin 4(서버 내보내기 JSON) 읽기 |
 | | `ForeignConnectionImport` | 드라이버 고르기, 연결 설정 만들기, `ConnectionTransfer`의 가져오기 파일로 바꾸기 |
 | `plugins/com.seizia.chromite.ext.oracle` | `importer/SqlDeveloperConnectionReader`, `importer/ToadConnectionReader`, `importer/OracleImportUtils` | Oracle SQL Developer(`connections.json`/`connections.xml`)와 Toad(연결 내보내기 XML) 읽기 |
 | `plugins/com.seizia.chromite.ui.swing` | `ConnectionTransferCommands` | 메뉴 명령, 파일 고르기, 암호 묻기, 진행 대화상자, 결과 알림 |
@@ -160,10 +161,12 @@
 |---|---|---|---|
 | Oracle SQL Developer | `connections.json`(연결 내보내기도 같은 형식), `connections.xml`(SQL Developer 설정의 `system*/o.jdeveloper.db.connection*`) | 이름, 호스트, 포트, SID 또는 서비스 이름, 사용자, 역할(SYSDBA·SYSOPER), OS 인증, 연결 방식(기본, TNS 별칭, 사용자 URL). Oracle URL이 아닌 사용자 URL은 URL로 드라이버를 고른다 | 읽지 않음 |
 | Toad | 연결 내보내기 XML(`ConnectionHierarchy/DbPlatform[name=Oracle]/Connections/Connection`) | Oracle 연결: 별칭, 호스트, 포트, SID, 서비스 이름 여부, 사용자, 역할, SSH 터널(호스트, 포트, 사용자, 키 파일 경로) | SSH 비밀번호만, 파일에 평문 `SSHPassword`로 있을 때 |
+| DataGrip | 프로젝트 `.idea` 또는 IDE 설정 `options` 폴더의 `dataSources.xml`(같은 폴더의 `dataSources.local.xml`을 함께 읽음), 복사한 `<data-source>` 조각을 저장한 파일 | 이름, JDBC URL(호스트·포트·DB를 뽑음), 사용자, DB 종류·드라이버 단서, 드라이버 속성, 같은 폴더 `sshConfigs.xml`의 SSH 터널 | 읽지 않음(파일에 없다) |
+| DbVisualizer | `dbvis.xml`(`~/.dbvis/config233`, 7.x는 `config70`) | 별칭, 서버·포트·DB 또는 URL, 사용자, DB 종류·드라이버 이름·드라이버 클래스, 같은 폴더 `sshservers.xml`의 SSH 터널 | 읽지 않음(`Password`는 암호화한 값) |
+| pgAdmin 4 | 서버 내보내기 JSON(`servers.json`, Tools > Import/Export Servers) | 이름, 호스트, 포트, 관리 DB, 사용자, 연결 매개변수(SSL 등). 드라이버는 늘 PostgreSQL | 읽지 않음(파일에 없다) |
 | CSV | 첫 줄이 열 이름: `name`(필수), `driver`(또는 `type`), `host`, `port`, `database`, `user`, 그리고 있으면 `password`, `url`, `folder`(또는 `group`), `driver_class` | 쉼표, 없으면 세미콜론·탭 구분. UTF-8(BOM 무시), UTF-8이 아니면 이 PC의 기본 인코딩. 따옴표 안의 따옴표는 두 번(RFC 4180), 역슬래시는 글자 그대로 | `password` 열(사용자가 만든 평문 파일) |
 
-다른 도구(DbVisualizer, Navicat, SQuirreL, DataGrip, pgAdmin, SQL Workbench/J)는 아직 없다. 남은 모델 코드에 그 읽기 코드가 없고,
-이번 범위(브리프의 최소 목록)를 넘는다. SWT 코드(`263b8ddb45`의 `ui.config.migration`)를 같은 방식으로 옮기면 된다.
+Navicat, SQuirreL, SQL Workbench/J는 아직 없다. SWT 코드(`263b8ddb45`의 `ui.config.migration`)를 같은 방식으로 옮기면 된다.
 
 ### 비밀번호 (원본 도구의 암호화를 풀지 않는다)
 
@@ -171,6 +174,9 @@
 |---|---|---|
 | SQL Developer | 비밀번호를 읽지 않았다(`info.password`·`password` 주소는 SQL Developer가 자기 키로 암호화한 값) | 같음. 읽지 않는다. 연결할 때 묻는다 |
 | Toad | DB 비밀번호를 읽지 않았다. SSH 비밀번호는 `SSHPassword` 요소의 값을 그대로 넣었다 | 같음. SSH 비밀번호가 있을 때만 SSH "비밀번호 저장"을 켠다(SWT는 늘 켰다) |
+| DataGrip | 읽지 않았다(파일에 없다. DataGrip은 OS 키체인이나 KeePass에 둔다). SSH는 비밀번호 없이 "비밀번호 저장"을 켰다 | 같음. SSH "비밀번호 저장"은 켜지 않는다 |
+| DbVisualizer | 읽지 않았다(`Password`를 푸는 코드가 주석으로 남아 있었다) | 같음. 암호화한 `Password`와 SSH 비밀번호를 읽지 않는다 |
+| pgAdmin | 읽지 않았다(내보내기에 비밀번호가 없다) | 같음. 연결 매개변수 중 이름이 `password`인 것도 넣지 않는다(아래) |
 | CSV(SWT "사용자 정의") | `password` 열을 그대로 넣었다 | 같음 |
 | Navicat(참고) | `NavicatEncrypt`로 Navicat의 고정 키 암호화를 풀었다 | 옮기지 않았다(브리프: 원본 도구의 암호화를 풀지 않음) |
 
@@ -202,6 +208,12 @@
   뽑히면 호스트 방식, 아니면 URL 방식 연결이다.
 - Oracle: SID/서비스(`PROP_SID_SERVICE`), 연결 방식(`PROP_CONNECTION_TYPE`: BASIC, TNS, CUSTOM), TNS 별칭은 DB 이름, TNS 경로는 `TNS_ADMIN`이 없을 때만 기본 Oracle 홈.
   역할은 SYSDBA·SYSOPER만 `oracle.logon-as` 공급자 속성(인증 모델과 연결 대화상자가 읽는 값). OS 인증은 `OracleConstants.OS_AUTH_PROP`(`@chromite-os-authentication@`) 공급자 속성.
+- 드라이버 속성: 원본의 드라이버 속성(DataGrip `property`, pgAdmin `ConnectionParameters`)을 연결의 드라이버 속성으로 넣는다. 이름이 `password`(대소문자 무시)인 것은
+  어느 원본이든 넣지 않는다: 드라이버 속성은 연결 설정 파일(`data-sources.json`)에 평문으로 저장된다.
+- SSH 터널(DataGrip, DbVisualizer): `ForeignConnectionImport.createSshTunnel`이 켜진 SSH 터널을 만든다. 키 파일이 있으면 키 인증과 그 경로, DataGrip의 OpenSSH 방식은
+  에이전트 인증, 나머지는 비밀번호 인증이다. "비밀번호 저장"은 꺼 둔다: 켜져 있으면 연결할 때 묻지 않아 비밀번호 없는 터널이 인증에 실패한다(SWT는 켰다).
+  경로 앞의 홈 폴더 자리표시(DataGrip 키 파일의 `$USER_HOME$`, pgAdmin 연결 매개변수의 `<STORAGE_DIR>`)는 `resolveHomePath`가 이 PC의 홈 폴더로 바꾼다. SSH 구현은 정하지 않는다(SSH 번들의 기본). SSH 번들이 registry 번들에 의존해 `SSHConstants`를
+  쓸 수 없어 속성 이름(`authType`, `keyPath`)을 그 클래스와 같은 값의 상수로 둔다.
 - 구현: 연결을 같은 프로젝트의 메모리 레지스트리에 `DataSourceDescriptor`로 만들고 레지스트리 직렬화기로 `data-sources.json` 형식을 만든다(`connections`와
   `folders`만 남김). 그다음은 Chromite 파일과 같은 `ConnectionTransfer.readConfiguration` → 미리 보기 → `importConnections`다. 새 형식 코드가 없어 SSH 처리기·자격 증명·그룹이
   저장 파일과 같은 규칙으로 들어간다.
@@ -218,6 +230,61 @@
 | 알 수 없는 드라이버 클래스면 그 클래스로 Generic 드라이버, 클래스가 없으면 가져오기 실패 | 클래스가 없어도 `imported_<종류>` 드라이버로 가져오고 미리 보기에서 알림 | 브리프: 알 수 없는 종류는 Generic JDBC 연결로 만들고 표시 |
 | 설치 폴더에서 파일을 찾음(SQL Developer) | 사용자가 파일을 고름. 이 PC의 설정 폴더가 있으면 그 연결 폴더에서 시작 | 다른 PC에서 가져온 파일도 받는다 |
 | 미리 보기는 체크 표, 충돌 처리 없음(이름 뒤 번호) | Chromite 파일과 같은 미리 보기·충돌 화면 | 브리프 |
+
+### DataGrip
+
+SWT `DataGripDataSourceConfigXmlServiceImpl`의 규칙을 옮겼다. 고른 파일이 `dataSources.xml`이나 `dataSources.local.xml`이면 같은 폴더의 두 파일을 `data-source`의
+`uuid`로 합친다(공용 먼저, 로컬이 덮음). 다른 이름의 파일은 그 파일만 읽고, XML 문서가 아니면 그 안의 `<data-source>…</data-source>` 조각을 읽는다(SWT의 "붙여 넣은 설정").
+파일 고르기는 `~/DataGripProjects`가 있으면 거기서 시작한다.
+
+| DataGrip | Chromite |
+|---|---|
+| `data-source@name` (없으면 URL, 그다음 uuid) | 연결 이름 |
+| `jdbc-url` | 드라이버 URL 견본으로 호스트·포트·DB를 뽑으면 호스트 방식, 아니면 URL 방식 |
+| `user-name`(로컬 파일) | 사용자 |
+| `database-info@dbms`(로컬 파일, 예: POSTGRES), 없으면 `driver-ref` | 종류 이름 단서 |
+| `jdbc-driver` | 드라이버 클래스 단서 |
+| `property`(이름이 `com.intellij`로 시작하는 것과 `password`는 빼고) | 드라이버 속성 |
+| `ssh-properties`(`enabled`가 false가 아님)의 `ssh-config-id` → 같은 폴더 `sshConfigs.xml`의 `sshConfig`: `host`, `port`, `username`, `keyPath`(`$USER_HOME$`을 홈 폴더로), `authType` | SSH 터널 |
+
+빠지는 것: 같은 폴더에 `sshConfigs.xml`이 없는 SSH 터널(프로젝트 데이터 소스는 IDE 설정 폴더의 파일을 가리킨다. SWT는 이 PC의 JetBrains 설정 폴더를 모두 뒤져 찾았지만
+사용자가 고르지 않은 설정을 읽지 않으려고 하지 않는다. 터널 없이 가져오고 호스트 없는 터널도 만들지 않는다), 비밀번호, 데이터 소스의 폴더·색·스키마 고르기·SSL 설정,
+`jdbc-additional-properties`의 IDE 설정. SWT가 IDE의 최근 프로젝트 목록(`recentProjects.xml`)으로 채우던 프로젝트 고르기는 하지 않는다(같은 이유).
+
+### DbVisualizer
+
+SWT `DbvisConfigurationCreatorv7`·`DbvisConfigurationCreatorv233`의 규칙을 한 읽기 클래스로 옮겼다(두 형식이 같은 요소 이름을 쓴다). SWT는 `~/.dbvis`에서 파일을 찾았고,
+Chromite는 사용자가 `dbvis.xml`을 고르며 파일 고르기를 `~/.dbvis/config233`, `config70`, `~/.dbvis` 중 있는 첫 폴더에서 시작한다.
+
+| DbVisualizer | Chromite |
+|---|---|
+| `Databases/Database/Alias` (없으면 건너뜀) | 연결 이름 |
+| `UrlVariables/Driver/UrlVariable` Server, Port, Database | 호스트, 포트, DB(호스트 방식) |
+| `Url` | 서버가 없을 때 URL(호스트·포트·DB를 뽑거나 URL 방식). URL도 서버도 없으면 호스트 `localhost`(SWT 23.3 형식) |
+| `Userid` | 사용자 |
+| `Type`(예: postgresql, "generic"은 쓰지 않음), 없으면 `Driver`(SWT 이름 바꾸기 표: Oracle 9i→Oracle, Db2 LUW→Db2 for LUW, H2 2.x Embedded→H2 Embedded V.2) | 종류 이름 단서 |
+| 7.x `Drivers/Driver`의 `Name`→`DefaultClass` | 드라이버 클래스 단서 |
+| `SshServers/SshServer`(Enabled true)의 `id` → 같은 폴더 `sshservers.xml`의 `SshHost`, `SshPort`, `SshUserid`, `AuthenticationType`(PUBLIC_KEY면 `SshPrivateKeyFile`) | SSH 터널 |
+
+빠지는 것: 비밀번호(`Password`, SSH 비밀번호), 폴더, 드라이버 라이브러리 경로, `databaseinfo/user/driverTypes`의 드라이버 정의 파일(SWT는 그 이름으로 드라이버를 찾았다.
+종류와 URL이 같은 일을 한다), SSH 구현·known_hosts·시간 제한, 연결별 속성. SWT와 다른 점: 드라이버 이름이 없어도 건너뛰지 않는다(못 고르면 "알 수 없는 종류"로 보인다),
+SSH 설정을 연결마다 찾는다(SWT는 앞 연결의 SSH 설정이 뒤 연결에 남았다).
+
+### pgAdmin
+
+SWT `PgAdminImportConfigurationService`처럼 pgAdmin 4의 서버 내보내기 JSON만 읽는다(`pgadmin4.db`, pgAdmin 3 설정은 SWT도 읽지 않았다). 내보내기 파일은 정해진 위치가 없어
+파일 고르기의 시작 폴더를 정하지 않는다.
+
+| pgAdmin | Chromite |
+|---|---|
+| `Servers.<번호>.Name` (없으면 호스트) | 연결 이름 |
+| `Host`(없으면 `host`. 둘 다 없으면 건너뜀) | 호스트 |
+| `Port`, `MaintenanceDB`, `Username` | 포트, DB, 사용자 |
+| (늘) | 드라이버 `postgresql:postgres-jdbc` |
+| `ConnectionParameters`의 각 값(이름은 camelCase: `connect_timeout`→`connectTimeout`, 값의 `<STORAGE_DIR>`은 홈 폴더. `password` 제외) | 드라이버 속성 |
+
+빠지는 것: 서버 그룹(`Group`), SSH 터널(`UseSSHTunnel`, `Tunnel*`. SWT도 옮기지 않았다), `Service`만 있는 서버, 역할·색·DB 제한·`PassFile`과 그 밖의 pgAdmin 화면 설정.
+pgAdmin 서버는 늘 PostgreSQL이라 "알 수 없는 종류"가 생기지 않는다.
 
 ## upstream·SWT 대비
 
@@ -289,7 +356,33 @@ Swing API(`doClick`, `setSelected`, `JFileChooser.approveSelection`, 표 모델)
 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` BUILD SUCCESS, `python tools/rename/gate.py` ALL GATES PASSED.
 회귀 테스트는 요청이 없어 만들지 않았다. 영향받을 수 있는 기능: Chromite 파일 가져오기(읽은 뒤 단계를 `readConfiguration`으로 나눔), File 메뉴의 가져오기 항목.
 
+## 확인 결과 (2026-12-15, DataGrip·DbVisualizer·pgAdmin)
+
+이 브랜치의 빌드 결과물을 빈 작업 공간, 따로 둔 `-configuration`·`-eclipse.keyring`·`CHROMITE_DATA`로 영어(`-nl en`)와 한국어(`-nl ko`)에서 한 번씩 띄웠다.
+OS 입력 없이 우리 프로세스에 붙인 테스트 에이전트가 EDT에서 Swing API로 조작했고 화면 사진은 창 자체를 그린 것이다. 견본 파일은 SWT가 읽던 형식으로 손으로 만들었다
+(가짜 호스트 `*.example.invalid`, 이름 `chr405_*`, 각 도구가 비밀번호를 둘 수 있는 자리에 가짜 표지 문자열). 이 PC에 있는 다른 도구의 설정은 읽지 않았다. 두 언어의 결과는 같았다.
+
+| # | 확인 | 결과 |
+|---|---|---|
+| 1 | 원본 고르기 | Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, CSV. 파일 고르기의 거르기 문구가 도구마다 바뀜 |
+| 2 | DataGrip 프로젝트 `.idea/dataSources.xml`(로컬 파일과 함께) 5개 | PostgreSQL·MySQL(`mysql8`)·SQL Server·알 수 없는 종류 `FOODB`(Generic `imported_foodb`, 클래스 `com.example.foodb.Driver`, URL 방식)·이름 충돌. 호스트·포트·DB는 URL에서 뽑고 사용자는 로컬 파일에서. 드라이버 속성 `sslmode`, `ApplicationName`만 들어오고 `password`와 `com.intellij…`는 빠짐 |
+| 3 | DataGrip IDE `options` 폴더(같은 폴더 `sshConfigs.xml`) 3개 | 키 인증 터널(`$USER_HOME$`을 홈 폴더로), OpenSSH 방식은 에이전트 인증, 없는 SSH 설정을 가리키는 연결은 터널 없이. 모든 터널 "비밀번호 저장" 꺼짐 |
+| 4 | DataGrip에서 복사한 `<data-source>` 조각 두 개를 저장한 파일 | 2개(SQLite URL 방식, PostgreSQL 호스트 방식) |
+| 5 | DbVisualizer `config233/dbvis.xml` 6개(별칭 없는 것 1개) | 5개 미리 보기: 서버 변수로 호스트 방식, Oracle URL 방식, 종류 generic인 `FooBar JDBC`는 알 수 없는 종류(7.x 드라이버 정의의 클래스), 서버·URL 없는 MariaDB는 localhost, 이름 충돌. `sshservers.xml`의 키 인증·비밀번호 인증 터널이 그 연결에만 붙음(SSH 없는 뒤 연결에 남지 않음) |
+| 6 | pgAdmin `servers.json` 4개 | 3개(호스트 없는 서비스 서버는 건너뜀, 이름 없는 서버는 호스트 이름). `sslmode`, `connectTimeout`, `sslrootcert`(`<STORAGE_DIR>`을 홈 폴더로) 드라이버 속성, 연결 매개변수의 `password`는 빠짐 |
+| 7 | 이름 충돌(CSV로 먼저 만든 같은 이름 연결) | DataGrip 사본 → `(2)`, DbVisualizer 건너뛰기, pgAdmin 바꾸기(기존 ID 유지, pgAdmin 값으로) |
+| 8 | 빈 파일·깨진 XML·깨진 JSON·다른 JSON | "이 파일에서 연결을 읽을 수 없습니다"와 이유 한 줄(자세히는 접혀 있음), 아무것도 가져오지 않음 |
+| 9 | 저장된 설정(`data-sources.json`)과 견본을 항목별 비교 | 위 값 그대로. 모든 연결 `save-password` 꺼짐 |
+| 10 | 표지 문자열을 작업 공간·설정·데이터·keyring·로그·테스트 로그에서 바이트 검색(UTF-8, UTF-16) | 0건(견본 폴더에서는 찾힘, UTF-16 대조 파일도 찾힘) |
+| 11 | 앱 로그 | 8의 예상한 오류만 |
+
+빌드: 전체 제품 빌드(`-Pproduct-chromite-swing`) BUILD SUCCESS. 회귀 테스트는 요청이 없어 만들지 않았다.
+확인하지 못한 것: 실제 DataGrip·DbVisualizer·pgAdmin이 만든 파일(견본은 SWT 코드가 읽던 요소 이름으로 만들었다), 가져온 연결로 실제 서버에 연결.
+
 ## 변경 이력
+
+- 2026-12-15 다른 도구에서 가져오기에 DataGrip, DbVisualizer, pgAdmin(앱 변경 405, 감사 P17·A-X4 일부): 모델 읽기 클래스 세 개, 원본의 드라이버 속성(`password` 제외)과
+  SSH 터널을 만드는 공용 코드, 원본 고르기 목록과 DataGrip·DbVisualizer 파일 고르기 시작 폴더
 
 - 2026-11-08 설정 내보내기·가져오기([settings-transfer.md](settings-transfer.md))가 쓰도록 파일 내용으로 내보내기·읽기(`exportConnectionsData`, `readData`), 가져오기 결과의 가져온·바꾼 연결 ID, 암호 묻기·결과 알림을 나눔(`ConnectionTransferCommands.readData`, `showImportResult`). 이 기능의 동작은 같다
 - 2026-11-08 다른 도구에서 가져오기(Oracle SQL Developer, Toad, CSV): 모델 읽기 클래스, 드라이버 고르기와 알 수 없는 종류의 Generic 드라이버,

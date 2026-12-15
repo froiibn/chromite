@@ -28,8 +28,11 @@ import com.seizia.chromite.registry.ConnectionTransfer;
 import com.seizia.chromite.registry.ConnectionTransferException;
 import com.seizia.chromite.registry.ConnectionTransferFile;
 import com.seizia.chromite.registry.CsvConnectionReader;
+import com.seizia.chromite.registry.DataGripConnectionReader;
+import com.seizia.chromite.registry.DbVisualizerConnectionReader;
 import com.seizia.chromite.registry.ForeignConnectionImport;
 import com.seizia.chromite.registry.ForeignConnectionReader;
+import com.seizia.chromite.registry.PgAdminConnectionReader;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.ConnectionTransferMessages;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
@@ -65,7 +68,9 @@ import java.util.Map;
  *     <li>암호({@code char[]})는 작업이 끝나면 지운다.</li>
  *     <li>다른 도구에서 가져오기는 원본 도구와 파일을 고른 뒤 모델({@link ForeignConnectionImport})이 만든 가져오기 파일을 Chromite 파일과
  *     같은 미리 보기·가져오기({@link #previewAndImport})로 넘긴다. 도구 목록에만 그 도구 이름을 쓴다(파일 형식을 고르려면 필요하다).
- *     SQL Developer는 이 PC의 설정 폴더가 있으면 파일 고르기를 그 연결 폴더에서 시작한다(SWT 가져오기가 찾던 위치).</li>
+ *     SQL Developer는 이 PC의 설정 폴더가 있으면 파일 고르기를 그 연결 폴더에서 시작한다(SWT 가져오기가 찾던 위치).
+ *     DbVisualizer는 {@code ~/.dbvis}의 설정 폴더, DataGrip은 기본 프로젝트 폴더가 있으면 거기서 시작한다. 폴더가 있는지만 보고
+ *     사용자가 고르기 전에는 다른 도구의 파일을 읽지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -78,6 +83,8 @@ import java.util.Map;
  *   {@link #showImportResult}를 나눔 (docs/chromite/settings-transfer.md)
  * - 2026-11-13 다른 도구 고르기의 안내를 HTML 라벨 대신 {@link WrappingNote}로: Swing 줄 바꿈이 한국어 낱말 가운데서 끊었다
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-15 DataGrip, DbVisualizer, pgAdmin을 원본 도구 목록에 더하고 DataGrip·DbVisualizer의 파일 고르기 시작 폴더
+ *   (앱 변경 405, docs/chromite/connection-transfer.md "다른 도구에서 가져오기")
  */
 final class ConnectionTransferCommands {
 
@@ -438,6 +445,9 @@ final class ConnectionTransferCommands {
     private enum ForeignSource {
         SQL_DEVELOPER(new SqlDeveloperConnectionReader(), "json", "xml"), //$NON-NLS-1$ //$NON-NLS-2$
         TOAD(new ToadConnectionReader(), "xml"), //$NON-NLS-1$
+        DATAGRIP(new DataGripConnectionReader(), "xml"), //$NON-NLS-1$
+        DBVISUALIZER(new DbVisualizerConnectionReader(), "xml"), //$NON-NLS-1$
+        PGADMIN(new PgAdminConnectionReader(), "json"), //$NON-NLS-1$
         CSV(new CsvConnectionReader(), "csv", "txt"); //$NON-NLS-1$ //$NON-NLS-2$
 
         /**
@@ -448,6 +458,14 @@ final class ConnectionTransferCommands {
         };
         private static final String SQL_DEVELOPER_SYSTEM_PREFIX = "system"; //$NON-NLS-1$
         private static final String SQL_DEVELOPER_CONNECTIONS_FOLDER = "o.jdeveloper.db.connection"; //$NON-NLS-1$
+        /**
+         * DbVisualizer keeps dbvis.xml in one of these folders (23.3 and later, 7.x), like the SWT importer looked them up.
+         */
+        private static final String[] DBVISUALIZER_FOLDERS = {".dbvis/config233", ".dbvis/config70", ".dbvis"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        /**
+         * DataGrip's default folder of new projects (each has its data sources in .idea).
+         */
+        private static final String DATAGRIP_PROJECTS_FOLDER = "DataGripProjects"; //$NON-NLS-1$
 
         private final ForeignConnectionReader reader;
         private final String[] extensions;
@@ -462,6 +480,9 @@ final class ConnectionTransferCommands {
             return switch (this) {
                 case SQL_DEVELOPER -> ConnectionTransferMessages.transfer_other_sqldeveloper;
                 case TOAD -> ConnectionTransferMessages.transfer_other_toad;
+                case DATAGRIP -> ConnectionTransferMessages.transfer_other_datagrip;
+                case DBVISUALIZER -> ConnectionTransferMessages.transfer_other_dbvisualizer;
+                case PGADMIN -> ConnectionTransferMessages.transfer_other_pgadmin;
                 case CSV -> ConnectionTransferMessages.transfer_other_csv;
             };
         }
@@ -471,18 +492,44 @@ final class ConnectionTransferCommands {
             return switch (this) {
                 case SQL_DEVELOPER -> ConnectionTransferMessages.transfer_other_filter_sqldeveloper;
                 case TOAD -> ConnectionTransferMessages.transfer_other_filter_toad;
+                case DATAGRIP -> ConnectionTransferMessages.transfer_other_filter_datagrip;
+                case DBVISUALIZER -> ConnectionTransferMessages.transfer_other_filter_dbvisualizer;
+                case PGADMIN -> ConnectionTransferMessages.transfer_other_filter_pgadmin;
                 case CSV -> ConnectionTransferMessages.transfer_other_filter_csv;
             };
         }
 
         /**
-         * Where the file chooser starts: the connection folder of the newest SQL Developer settings on this computer, or null.
+         * Where the file chooser starts: the tool's usual folder on this computer when it exists, or null. Only folder
+         * existence is checked; no file of the tool is read before the user chooses it.
          */
         @Nullable
         File getStartFolder() {
-            if (this != SQL_DEVELOPER) {
-                return null;
+            return switch (this) {
+                case SQL_DEVELOPER -> getSqlDeveloperFolder();
+                case DATAGRIP -> getExistingFolder(DATAGRIP_PROJECTS_FOLDER);
+                case DBVISUALIZER -> getExistingFolder(DBVISUALIZER_FOLDERS);
+                case TOAD, PGADMIN, CSV -> null;
+            };
+        }
+
+        @Nullable
+        private static File getExistingFolder(@NotNull String... homeRelativePaths) {
+            Path userHome = RuntimeUtils.getUserHomePath();
+            for (String relativePath : homeRelativePaths) {
+                Path folder = userHome.resolve(relativePath);
+                if (Files.isDirectory(folder)) {
+                    return folder.toFile();
+                }
             }
+            return null;
+        }
+
+        /**
+         * The connection folder of the newest SQL Developer settings on this computer, or null.
+         */
+        @Nullable
+        private static File getSqlDeveloperFolder() {
             Path userHome = RuntimeUtils.getUserHomePath();
             for (String homeName : SQL_DEVELOPER_HOMES) {
                 Path home = userHome.resolve(homeName);
