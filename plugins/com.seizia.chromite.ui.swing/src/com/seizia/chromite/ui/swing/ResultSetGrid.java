@@ -201,6 +201,8 @@ import java.util.UUID;
  *   전체 글을 도구 설명으로. 흐름 배치에서는 줄 높이가 보여 주지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-frontend.md "편집 동작")
  * - 2026-12-15 Export Data…가 표의 가져온 행과 선택(행·열)을 {@link ResultSetFetchedRows}로 함께 넘김: 마법사가 쿼리를 다시 실행하지 않고
  *   그 행이나 선택한 행·열만 내보낼 수 있다({@link Host#exportData}, 앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-15 칸의 값 객체도 함께 넘김({@link Host#getCellValue}): 표가 따로 남기는 숫자·불리언·날짜 밖의 값은 표시 글자로 나가 이진 값이 깨진 글자가
+ *   됐다(앱 변경 411 검토)
  */
 final class ResultSetGrid extends JPanel {
 
@@ -347,6 +349,19 @@ final class ResultSetGrid extends JPanel {
          */
         @Nullable
         default ResultSetCellContent getPartialContent(int row, int column) {
+            return null;
+        }
+
+        /**
+         * The value object of a cell as the driver read it (or as the grid edited it), or null for NULL and when the host
+         * has none: the export of the fetched rows writes it instead of the cell's text, which is not the value for binary
+         * and other value objects. A grid without a viewer has none.
+         *
+         * @param row    row index of the table model
+         * @param column model column index
+         */
+        @Nullable
+        default Object getCellValue(int row, int column) {
             return null;
         }
 
@@ -910,7 +925,16 @@ final class ResultSetGrid extends JPanel {
         int[] columns = getSelectedModelColumns();
         Arrays.sort(rows);
         Arrays.sort(columns);
-        return new ResultSetFetchedRows(queryContainer, getCurrentData(), getPartialContents(), rows, columns);
+        Data current = getCurrentData();
+        List<Object[]> cellValues = new ArrayList<>(current.rows().size());
+        for (int row = 0; row < current.rows().size(); row++) {
+            Object[] values = new Object[current.columns().length];
+            for (int column = 0; column < values.length; column++) {
+                values[column] = host.getCellValue(row, column);
+            }
+            cellValues.add(values);
+        }
+        return new ResultSetFetchedRows(queryContainer, current, cellValues, getPartialContents(), rows, columns);
     }
 
     /**

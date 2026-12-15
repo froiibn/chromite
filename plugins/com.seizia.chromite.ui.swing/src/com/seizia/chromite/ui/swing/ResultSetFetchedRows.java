@@ -23,10 +23,12 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDDataFilter;
 import com.seizia.chromite.model.data.DBDDataReceiver;
+import com.seizia.chromite.model.data.DBDValue;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionSource;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBCStatistics;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.impl.local.LocalResultSet;
 import com.seizia.chromite.model.impl.local.LocalStatement;
 import com.seizia.chromite.model.sql.SQLQueryContainer;
@@ -39,6 +41,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -52,9 +55,13 @@ import java.util.Map;
  *     {@link DBSDataContainer#FLAG_USE_FETCHED_ROWS}(와 선택 행·열 플래그)를 붙이고 새 연결을 열지 않는다. 그 플래그를 읽는 데이터 컨테이너가
  *     이 클래스다. 플래그가 있으면 DB에 문장을 보내지 않고 표의 행을 로컬 결과 집합({@link LocalResultSet})으로 넘긴다. 플래그가 없으면
  *     쿼리 컨테이너가 쿼리를 다시 실행한다(마법사는 이 경우에 이 클래스를 쓰지 않는다).</li>
- *     <li>값: 표가 원래 값으로 들고 있는 숫자·불리언·날짜는 그 값({@link ResultSetGrid.Data#values()}), NULL은 null, LOB 칸이 값의 일부만 보이면
- *     DB 없이 얻을 수 있는 전문({@link ResultSetCellContent#readFullText}, CSV 내보내기와 같음), 나머지는 표의 표시 글자다. 표는 다른 값 객체를
- *     결과 집합을 닫을 때 놓아 주므로(표 수신기 {@code ResultSetGridReceiver}) 그 값은 다시 얻을 수 없다.</li>
+ *     <li>값: NULL은 null, LOB 칸이 값의 일부만 보이면 DB 없이 얻을 수 있는 전문({@link ResultSetCellContent#readFullText}, CSV 내보내기와 같음),
+ *     메모리에 다 있는 이진 값(PostgreSQL bytea, SQL Server varbinary)은 그 바이트({@link ResultSetCellContent#getCompleteBytes}),
+ *     그 밖에는 칸의 값 객체({@link ResultSetGrid.Host#getCellValue}: 드라이버가 읽은 값이나 표에서 고친 값, 배열 그대로)다.
+ *     값 객체가 없는 칸(DB 연결을 쥐는 LOB 같은 값 객체는 결과 집합을 닫을 때 놓아 줌, 표 수신기 {@code ResultSetGridReceiver})은 표가 따로
+ *     남기는 숫자·불리언·날짜({@link ResultSetGrid.Data#values()}), 그것도 없으면 표의 표시 글자다. 이진 값을 표시 글자로 내보내면
+ *     SQL INSERT가 깨지고 CSV·XLSX의 값도 달라져 바이트를 먼저 쓴다. 날짜·시각은 표가 읽은 값 객체라, 서버 글자를 그대로 쓰는 SQL 형식의
+ *     "원래 날짜 형식"과는 다르다(소수 자리, 시간대; 문서의 "값" 한계).</li>
  *     <li>열은 결과 집합의 열 바인딩을 형식으로 쓴다. 그래서 내보내기의 값 처리기가 원래 열 형식으로 정해진다.</li>
  *     <li>행·열은 내보내기를 연 때의 표 내용이다(편집 중인 값 포함, {@link ResultSetGrid#getCurrentData}). 표가 그 뒤에 바뀌어도 이 사본을 쓴다.</li>
  *     <li>나머지(이름, 쿼리, 실행 문맥)는 쿼리 컨테이너를 따른다. 파일 이름의 {@code ${table}}과 진행 페이지의 원본 이름이 쿼리를 다시 실행할 때와 같다.</li>
@@ -62,6 +69,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-15 최초 작성: 마법사에서 가져온 행·선택한 행·열만 내보내기 (앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-15 칸의 값 객체와 이진 칸의 바이트를 먼저 씀: 숫자·불리언·날짜 밖의 값이 표시 글자로 나가 bytea·varbinary가 SQL INSERT에서
+ *   깨진 글자가 됐다(앱 변경 411 검토, PostgreSQL·SQL Server에서 다시 실행한 내보내기와 비교)
  */
 final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer {
 
@@ -71,6 +80,10 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
     private final SQLQueryContainer queryContainer;
     private final ResultSetGrid.Data data;
     /**
+     * The value objects of the cells ({@link ResultSetGrid.Host#getCellValue}), by row of {@link #data}.
+     */
+    private final List<Object[]> cellValues;
+    /**
      * LOB cells that show only part of their value, by {@link ResultSetGrid#cellKey}.
      */
     private final Map<Long, ResultSetCellContent> partialContents;
@@ -79,12 +92,14 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
 
     /**
      * @param query           the grid's query (also a {@link SQLQueryContainer})
+     * @param cellValues      the value objects of the cells, by row of the data
      * @param selectedRows    the selected rows of the data, in order
      * @param selectedColumns the selected columns of the data, in order
      */
     ResultSetFetchedRows(
         @NotNull SQLQueryContainer query,
         @NotNull ResultSetGrid.Data data,
+        @NotNull List<Object[]> cellValues,
         @NotNull Map<Long, ResultSetCellContent> partialContents,
         @NotNull int[] selectedRows,
         @NotNull int[] selectedColumns
@@ -92,6 +107,7 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
         this.query = (DBSDataContainer) query;
         this.queryContainer = query;
         this.data = data;
+        this.cellValues = cellValues;
         this.partialContents = partialContents;
         this.selectedRows = selectedRows;
         this.selectedColumns = selectedColumns;
@@ -171,7 +187,7 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
             for (int row : rows) {
                 Object[] values = new Object[columns.length];
                 for (int i = 0; i < columns.length; i++) {
-                    values[i] = getValue(row, columns[i]);
+                    values[i] = getValue(session.getExecutionContext(), row, columns[i]);
                 }
                 resultSet.addRow(values);
             }
@@ -199,11 +215,7 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
      * The value of a cell as the export reads it (see the class comment).
      */
     @Nullable
-    private Object getValue(int row, int column) {
-        Object[] kept = data.values().get(row);
-        if (kept != null && kept[column] != null) {
-            return kept[column];
-        }
+    private Object getValue(@NotNull DBCExecutionContext context, int row, int column) {
         Object display = data.rows().get(row)[column];
         if (display == ResultSetGrid.NULL_VALUE) {
             return null;
@@ -218,6 +230,18 @@ final class ResultSetFetchedRows implements DBSDataContainer, SQLQueryContainer 
             } catch (IOException e) {
                 log.debug("Can't read the whole text of a cell", e);
             }
+        }
+        Object value = cellValues.get(row)[column];
+        if (value instanceof ResultSetCellContent cell && cell.getCompleteBytes() != null) {
+            // A content value as the export reads it from the database; the exporter releases it
+            return new JDBCContentBytes(context, cell.getCompleteBytes());
+        }
+        if (value != null && !(value instanceof ResultSetCellContent) && !(value instanceof DBDValue && !ResultSetGridReceiver.isComplexValue(value))) {
+            return value;
+        }
+        Object[] kept = data.values().get(row);
+        if (kept != null && kept[column] != null) {
+            return kept[column];
         }
         return display;
     }

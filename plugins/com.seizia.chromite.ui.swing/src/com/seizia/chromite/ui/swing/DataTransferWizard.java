@@ -22,6 +22,7 @@ import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.IJobChangeEvent;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -83,7 +84,9 @@ import java.util.Map;
  *     파이프만 끝난 것으로 표시한다. 모니터의 작업 이름("N rows fetched", "Insert rows (N)")은 처리 중인 행의 메시지 칸에 보인다(동시에 읽을 때는
  *     Job마다 모델의 자기 모니터를 써서 행의 메시지가 바뀌지 않는다). 끝나면 원본·대상 통계로 행 수를 쓴다.</li>
  *     <li>오류는 모델처럼 {@link DBTTaskExecutionListener#taskFinished}의 오류로 받는다. 행을 넣다 난 오류는 모델이
- *     {@code showErrorStopRetryIgnore}(Stop / Retry / Skip / Skip All)로 묻는다({@link SwingPlatformUI}).</li>
+ *     {@code showErrorStopRetryIgnore}(Stop / Retry / Skip / Skip All)로 묻는다({@link SwingPlatformUI}). 동시에 읽다 여러 테이블이 실패하면
+ *     모델은 첫 오류 하나만 넘기므로, 실패한 행의 메시지는 그 행을 맡았던 작업 Job의 결과({@code DataTransferJob}이 오류를 담아 돌려주는
+ *     상태)에서 얻는다({@link ReportingSettings#collectPipeErrors}).</li>
  *     <li>작업으로 저장("Save as Task…", SWT 마법사의 같은 단추): 마침과 같이 모든 단계를 떠나 설정을 만들되({@link #prepareTransfer}의
  *     {@code run}이 false: 실행 확인과 기본값 기억은 하지 않음) 실행하지 않고 {@link DTSavedTasks#saveTransferTask}로 저장한다.
  *     저장한 작업(또는 Database Tasks의 편집으로 연 작업)이 있으면 다음 저장은 그 작업을 고친다. 저장한 작업을 실행할 때의 확인은
@@ -103,6 +106,8 @@ import java.util.Map;
  *   ({@link #editVariables}, 앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
  * - 2026-12-15 동시에 읽는 테이블: 진행 행을 스레드마다 처리 중인 파이프로 끝냄(전에는 다음 파이프를 가져가면 처리 중인 모든 행을 성공으로 표시,
  *   {@link ReportingSettings}, 앱 변경 411, docs/chromite/swing-data-transfer.md "동시에 읽는 테이블 수")
+ * - 2026-12-15 실패한 행마다 그 행의 오류를 보임: 동시에 읽다 두 테이블이 실패하면 둘 다 첫 오류(다른 테이블 이름)를 보였다. 행 수는
+ *   대상에 넣은 수를 먼저 씀: Skip으로 건너뛴 행이 있어도 읽은 수(200000)를 보였다(넣은 것은 199999) (앱 변경 411 검토)
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -397,6 +402,10 @@ abstract class DataTransferWizard extends JDialog {
          * its next pipe when it has finished the previous one.
          */
         private final Map<Thread, DataTransferPipe> threadPipes = new HashMap<>();
+        /**
+         * The last pipe each job took: a job that fails stops with the error in its result and takes no other pipe.
+         */
+        private final Map<Job, DataTransferPipe> jobPipes = new HashMap<>();
 
         ReportingSettings(
             @Nullable Collection<? extends IDataTransferProducer<?>> producers,
@@ -423,6 +432,14 @@ abstract class DataTransferWizard extends JDialog {
             DataTransferPipe pipe = super.acquireDataPipe(monitor, task);
             Thread thread = Thread.currentThread();
             DataTransferPipe finished = pipe == null ? threadPipes.remove(thread) : threadPipes.put(thread, pipe);
+            Job job = Job.getJobManager().currentJob();
+            if (job != null) {
+                if (pipe == null) {
+                    jobPipes.remove(job);
+                } else {
+                    jobPipes.put(job, pipe);
+                }
+            }
             DataTransferWizard target = wizard;
             if (target != null) {
                 SwingUtilities.invokeLater(() -> target.pipeStarted(finished, pipe));
@@ -435,7 +452,23 @@ abstract class DataTransferWizard extends JDialog {
          */
         synchronized void startRun(@NotNull DataTransferWizard target) {
             threadPipes.clear();
+            jobPipes.clear();
             wizard = target;
+        }
+
+        /**
+         * The error of each pipe whose job failed on it, after the transfer ended (the jobs are done).
+         */
+        @NotNull
+        synchronized Map<DataTransferPipe, Throwable> collectPipeErrors() {
+            Map<DataTransferPipe, Throwable> errors = new HashMap<>();
+            for (Map.Entry<Job, DataTransferPipe> entry : jobPipes.entrySet()) {
+                IStatus status = entry.getKey().getResult();
+                if (status != null && status.getException() != null) {
+                    errors.put(entry.getValue(), status.getException());
+                }
+            }
+            return errors;
         }
     }
 
@@ -696,7 +729,9 @@ abstract class DataTransferWizard extends JDialog {
         job.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
-                SwingUtilities.invokeLater(() -> transferFinished(result[0]));
+                Map<DataTransferPipe, Throwable> pipeErrors = settings instanceof ReportingSettings reporting
+                    ? reporting.collectPipeErrors() : Map.of();
+                SwingUtilities.invokeLater(() -> transferFinished(result[0], pipeErrors));
             }
         });
         runningJob = job;
@@ -787,8 +822,9 @@ abstract class DataTransferWizard extends JDialog {
     }
 
     /**
-     * Rows transferred by a pipe: fetched by a database producer, or inserted by a database consumer; -1 if there
-     * are no statistics.
+     * Rows transferred by a pipe: inserted by a database consumer, else fetched by a database producer; -1 if there
+     * are no statistics. The inserted rows come first: rows skipped after an insert error (Skip, Skip All) are fetched
+     * but not in the destination.
      */
     private static long getRowCount(@NotNull DataTransferPipe pipe) {
         long rows = -1;
@@ -803,13 +839,16 @@ abstract class DataTransferWizard extends JDialog {
         if (consumer != null) {
             DBCStatistics statistics = consumer.getStatistics();
             if (statistics.getRowsUpdated() > 0) {
-                rows = Math.max(rows, statistics.getRowsUpdated());
+                rows = statistics.getRowsUpdated();
             }
         }
         return rows;
     }
 
-    private void transferFinished(@Nullable Throwable error) {
+    /**
+     * @param pipeErrors the errors of the pipes whose jobs failed (several when tables are read at once)
+     */
+    private void transferFinished(@Nullable Throwable error, @NotNull Map<DataTransferPipe, Throwable> pipeErrors) {
         runningJob = null;
         finished = true;
         boolean canceled = error instanceof DBInterruptedException;
@@ -821,7 +860,8 @@ abstract class DataTransferWizard extends JDialog {
                         completeRow(row, PipeState.SUCCESS);
                     } else {
                         completeRow(row, canceled ? PipeState.CANCELED : PipeState.ERROR);
-                        row.message = canceled ? "" : ErrorText.summary(error);
+                        Throwable rowError = pipeErrors.getOrDefault(row.pipe, error);
+                        row.message = canceled ? "" : ErrorText.summary(rowError);
                         failed = !canceled;
                     }
                 }

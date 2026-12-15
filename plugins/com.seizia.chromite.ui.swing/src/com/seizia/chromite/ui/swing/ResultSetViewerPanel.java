@@ -214,6 +214,7 @@ import java.util.function.Consumer;
  * - 2026-12-15 화살표 단추(뒤로·앞으로)의 화면 낭독기용 이름은 Navigate 메뉴의 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md
  *   "아이콘 단추의 접근성 이름")
  * - 2026-12-15 Export Data…가 표의 가져온 행과 선택도 마법사에 넘김(앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-15 가져온 행 내보내기에 칸의 값 객체를 줌(표의 {@code Host.getCellValue}, 앱 변경 411 검토)
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -422,6 +423,12 @@ final class ResultSetViewerPanel extends JPanel {
                 // The LOB content the receiver kept, unless the cell got another value in the grid (panel, file)
                 return column < ResultSetViewerPanel.this.fetched.data().bindings().length
                     && getCellValue(row, column) instanceof ResultSetCellContent content && content.isPartial() ? content : null;
+            }
+
+            @Nullable
+            @Override
+            public Object getCellValue(int row, int column) {
+                return column < ResultSetViewerPanel.this.fetched.data().bindings().length ? ResultSetViewerPanel.this.getCellValue(row, column) : null;
             }
 
             @Override

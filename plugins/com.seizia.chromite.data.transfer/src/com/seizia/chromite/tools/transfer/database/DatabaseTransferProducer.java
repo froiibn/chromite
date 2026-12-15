@@ -73,7 +73,9 @@ import java.util.Map;
  * 연결의 기본 세션)에서 사용자의 일을 쥔 트랜잭션 안에서 읽으면 읽기 앞에 저장점을 잡아 보고(드라이버에 직접), 세기나 읽기가 실패하거나
  * 취소되면 그 저장점까지만 롤백한다(PostgreSQL은 실패한 문장이 트랜잭션을 중단 상태로 둔다). 저장점이 없으면 아무것도 롤백하지 않는다
  * (트랜잭션 안전 규칙, docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션"). 가져온 행만 내보내는 설정({@code FetchedRowsPolicy},
- * {@code FLAG_USE_FETCHED_ROWS})도 같다: 그 플래그를 읽는 데이터 컨테이너가 없어 세기와 읽기가 DB에 질의를 보낸다.
+ * {@code FLAG_USE_FETCHED_ROWS})도 같은 트랜잭션 처리를 거친다: 그 설정이면 원본은 쿼리 창의 가져온 행 컨테이너(Swing
+ * {@code ResultSetFetchedRows})이고, 그 컨테이너는 플래그를 읽어 세기와 읽기에 DB로 문장을 보내지 않고 표의 행을 넘긴다. 저장점은 전과 같이
+ * 쿼리 창의 세션에 잡고 놓는다.
  *
  * 변경 이력:
  * - 2026-11-08 Chromite: 구간으로 나눠 읽을 때 마지막(덜 찬) 구간의 통계도 더함. 전에는 그 구간의 행이 파일에는 쓰였지만 읽은 행 수에서
@@ -88,6 +90,8 @@ import java.util.Map;
  *   {@code Connection.rollback()}으로 쿼리 창의 열린 트랜잭션 전체(사용자의 변경 포함)를 묻지 않고 롤백했다
  *   (docs/chromite/transactions.md "데이터 전송 원본의 트랜잭션")
  * - 2026-12-07 가져온 행만 내보내는 설정에서도 같은 규칙으로 저장점을 잡음(앱 변경 291 검토 반영): 그 플래그는 질의를 막지 않는다
+ * - 2026-12-15 주석만: 가져온 행 컨테이너가 {@code FLAG_USE_FETCHED_ROWS}를 읽어 문장을 보내지 않음(앱 변경 411,
+ *   docs/chromite/swing-data-transfer.md "가져온 행 내보내기"). 트랜잭션 처리는 그대로다
  */
 @DBSerializable("databaseTransferProducer")
 public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseProducerSettings>, IDataTransferNodePrimary {
@@ -295,8 +299,8 @@ public class DatabaseTransferProducer implements IDataTransferProducer<DatabaseP
                     }
                     if (!ownTransaction) {
                         // A manual-commit session the producer did not open (a query window's, the connection's main one).
-                        // Also with fetched rows: no data container reads FLAG_USE_FETCHED_ROWS, so the count and the read
-                        // still send their queries to the database
+                        // Also with fetched rows: the query window's fetched-rows container reads FLAG_USE_FETCHED_ROWS and
+                        // sends no statement for the count or the read, but the savepoint is still taken here as before
                         DBCTransactionManager txnManager = DBUtils.getTransactionManager(context);
                         try {
                             if (txnManager != null && txnManager.isSupportsTransactions() && !txnManager.isAutoCommit()) {
