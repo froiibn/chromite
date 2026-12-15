@@ -58,6 +58,8 @@ public class ScriptsMessages extends NLS {
     public static String scripts_link_reason;
     public static String scripts_unlink;
     public static String scripts_unlink_tip;
+    public static String scripts_open_folder;
+    public static String scripts_open_folder_tip;
     public static String scripts_refresh;
     public static String scripts_refresh_tip;
     public static String scripts_error_create_folder;
