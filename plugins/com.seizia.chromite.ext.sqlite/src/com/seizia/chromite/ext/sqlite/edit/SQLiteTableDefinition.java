@@ -1,0 +1,378 @@
+/*
+ * Chromite - Database Workbench
+ * Copyright (C) 2026 Chromite contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.seizia.chromite.ext.sqlite.edit;
+
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The stored text of an SQLite {@code CREATE TABLE} statement ({@code sqlite_master.sql}), with the two edits a table
+ * rebuild needs: remove one foreign key clause, add one table constraint. Everything else of the text stays as SQLite
+ * stored it.
+ * <p>
+ * 설계: SQLite는 저장된 테이블의 외래 키를 ALTER TABLE로 바꿀 수 없어 테이블을 다시 만들어야 한다. Generic 메타 모델은 CHECK, COLLATE,
+ * 생성 열, ON CONFLICT, DEFERRABLE, WITHOUT ROWID 등을 읽지 않으므로 모델에서 CREATE TABLE을 만들면 이것들이 빠진다.
+ * 그래서 SQLite가 저장한 원래 문장을 기준으로 하고, 바꿀 외래 키 절만 글에서 빼거나 넣는다(SQLite 문서의 12단계 ALTER TABLE 절차가
+ * "원래 문장을 고쳐 새 테이블을 만든다"고 하는 것과 같다). 글은 SQLite 토큰 규칙(문자열, 따옴표·대괄호·역따옴표 식별자, 주석)으로
+ * 나누어 괄호 깊이를 센다. 외래 키 절의 끝은 SQLite 문법(REFERENCES 이름 [(열)] {ON DELETE|UPDATE 동작 | MATCH 이름}
+ * [[NOT] DEFERRABLE [INITIALLY DEFERRED|IMMEDIATE]])대로 읽는다. 찾는 절이 없거나 둘 이상이면 고치지 않고 null을 돌려준다
+ * (호출하는 쪽이 명령을 거절한다): 짐작으로 다른 절을 지우지 않기 위해서다.
+ * <p>
+ * 변경 이력:
+ * - 2026-12-16 최초 작성: SQLite 테이블 다시 만들기가 저장된 정의를 잃지 않게(결함 430, docs/chromite/swing-table-designer.md
+ *   "SQLite 테이블 다시 만들기")
+ */
+final class SQLiteTableDefinition {
+
+    private enum Kind { SPACE, COMMENT, WORD, QUOTED, STRING, PUNCT }
+
+    private record Token(@NotNull Kind kind, int start, int end) {
+    }
+
+    /**
+     * One comma-separated part of the column list: a column definition or a table constraint (indexes into {@link #tokens}).
+     */
+    private record Item(int first, int last) {
+    }
+
+    private final String text;
+    // Significant tokens only (no white space, no comments)
+    private final List<Token> tokens = new ArrayList<>();
+    private final List<Item> items = new ArrayList<>();
+    private int closeIndex = -1;
+
+    private SQLiteTableDefinition(@NotNull String text) {
+        this.text = text;
+    }
+
+    /**
+     * @return null if the text is not a {@code CREATE TABLE … (…)} statement
+     */
+    @Nullable
+    static SQLiteTableDefinition parse(@NotNull String text) {
+        SQLiteTableDefinition definition = new SQLiteTableDefinition(text);
+        for (Token token : tokenize(text)) {
+            if (token.kind() != Kind.SPACE && token.kind() != Kind.COMMENT) {
+                definition.tokens.add(token);
+            }
+        }
+        return definition.splitItems() ? definition : null;
+    }
+
+    /**
+     * The text without the foreign key of these columns that references this table. A table constraint is removed with
+     * its comma, a column constraint ({@code [CONSTRAINT name] REFERENCES …}) with the space before it.
+     *
+     * @param name the constraint name, used only to choose between several clauses of the same columns
+     * @return null if no such clause is found, or more than one and the name does not single one out
+     */
+    @Nullable
+    String removeForeignKey(@NotNull List<String> columns, @NotNull String refTable, @Nullable String name) {
+        List<int[]> candidates = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            int start = item.first();
+            String constraintName = null;
+            if (isWord(start, "CONSTRAINT")) {
+                constraintName = identifier(start + 1);
+                start += 2;
+            }
+            if (isWord(start, "FOREIGN") && isWord(start + 1, "KEY") && isPunct(start + 2, '(')) {
+                // Table constraint: FOREIGN KEY (columns) REFERENCES table ...
+                int close = matchingClose(start + 2);
+                int references = close + 1;
+                if (close < 0 || !isWord(references, "REFERENCES")) {
+                    continue;
+                }
+                if (i > 0 && sameNames(identifierList(start + 2, close), columns) && refTable.equalsIgnoreCase(identifier(references + 1))) {
+                    candidates.add(rangeOfItem(i));
+                    names.add(constraintName);
+                }
+            } else if (!isTableConstraintStart(item.first())) {
+                // Column definition: the column name, then its constraints, one of which may be REFERENCES ...
+                if (columns.size() != 1 || !columns.get(0).equalsIgnoreCase(identifier(item.first()))) {
+                    continue;
+                }
+                for (int k = item.first() + 1; k <= item.last(); k++) {
+                    if (isPunct(k, '(')) {
+                        k = matchingClose(k);
+                        if (k < 0) {
+                            return null;
+                        }
+                        continue;
+                    }
+                    if (isWord(k, "REFERENCES") && refTable.equalsIgnoreCase(identifier(k + 1))) {
+                        int clauseStart = k;
+                        String clauseName = null;
+                        if (k - 2 > item.first() && isWord(k - 2, "CONSTRAINT")) {
+                            clauseStart = k - 2;
+                            clauseName = identifier(k - 1);
+                        }
+                        int clauseEnd = foreignKeyClauseEnd(k, item.last());
+                        candidates.add(new int[]{tokens.get(clauseStart - 1).end(), tokens.get(clauseEnd).end()});
+                        names.add(clauseName);
+                    }
+                }
+            }
+        }
+        if (candidates.size() > 1 && name != null) {
+            List<int[]> named = new ArrayList<>();
+            for (int i = 0; i < candidates.size(); i++) {
+                if (name.equalsIgnoreCase(names.get(i))) {
+                    named.add(candidates.get(i));
+                }
+            }
+            candidates = named;
+        }
+        if (candidates.size() != 1) {
+            return null;
+        }
+        int[] range = candidates.get(0);
+        return text.substring(0, range[0]) + text.substring(range[1]);
+    }
+
+    /**
+     * The text with a table constraint added after the last part of the column list, on a line of its own if the parts
+     * are on lines of their own.
+     */
+    @NotNull
+    String addTableConstraint(@NotNull String declaration) {
+        Item last = items.get(items.size() - 1);
+        // The white space between the last part and the comma or parenthesis before it
+        String separator = text.substring(tokens.get(last.first() - 1).end(), tokens.get(last.first()).start());
+        String indent = separator.contains("\n") ? separator.substring(separator.lastIndexOf('\n')) : " ";
+        int at = tokens.get(last.last()).end();
+        return text.substring(0, at) + "," + indent + declaration + text.substring(at);
+    }
+
+    //////////////////////////////////////////////////////////
+    // Structure
+
+    private boolean splitItems() {
+        if (!isWord(0, "CREATE")) {
+            return false;
+        }
+        int open = -1;
+        for (int i = 1; i < tokens.size(); i++) {
+            if (isWord(i, "AS")) {
+                return false;
+            }
+            if (isPunct(i, '(')) {
+                open = i;
+                break;
+            }
+        }
+        if (open < 0) {
+            return false;
+        }
+        closeIndex = matchingClose(open);
+        if (closeIndex < 0 || closeIndex == open + 1) {
+            return false;
+        }
+        int first = open + 1;
+        for (int i = first; i < closeIndex; i++) {
+            if (isPunct(i, '(')) {
+                i = matchingClose(i);
+            } else if (isPunct(i, ',')) {
+                if (i == first) {
+                    return false;
+                }
+                items.add(new Item(first, i - 1));
+                first = i + 1;
+            }
+        }
+        if (first >= closeIndex) {
+            return false;
+        }
+        items.add(new Item(first, closeIndex - 1));
+        return true;
+    }
+
+    /**
+     * Text range of a whole table constraint with the comma before it (a table constraint always follows a column).
+     */
+    @NotNull
+    private int[] rangeOfItem(int index) {
+        return new int[]{tokens.get(items.get(index - 1).last()).end(), tokens.get(items.get(index).last()).end()};
+    }
+
+    private boolean isTableConstraintStart(int index) {
+        return isWord(index, "CONSTRAINT") || isWord(index, "PRIMARY") || isWord(index, "UNIQUE") || isWord(index, "CHECK")
+            || isWord(index, "FOREIGN");
+    }
+
+    /**
+     * Last token of {@code REFERENCES name [(columns)] {ON DELETE|UPDATE action | MATCH name} [[NOT] DEFERRABLE [INITIALLY x]]}.
+     */
+    private int foreignKeyClauseEnd(int references, int limit) {
+        int end = references + 1;
+        if (end + 1 <= limit && isPunct(end + 1, '(')) {
+            end = matchingClose(end + 1);
+        }
+        while (true) {
+            if (isWord(end + 1, "ON") && (isWord(end + 2, "DELETE") || isWord(end + 2, "UPDATE"))) {
+                if (isWord(end + 3, "SET") || isWord(end + 3, "NO")) {
+                    end += 4;
+                } else {
+                    end += 3;
+                }
+            } else if (isWord(end + 1, "MATCH")) {
+                end += 2;
+            } else {
+                break;
+            }
+        }
+        int deferrable = isWord(end + 1, "NOT") && isWord(end + 2, "DEFERRABLE") ? end + 2 : isWord(end + 1, "DEFERRABLE") ? end + 1 : -1;
+        if (deferrable > 0) {
+            end = deferrable;
+            if (isWord(end + 1, "INITIALLY")) {
+                end += 2;
+            }
+        }
+        return Math.min(end, limit);
+    }
+
+    private int matchingClose(int open) {
+        int depth = 0;
+        for (int i = open; i < tokens.size(); i++) {
+            if (isPunct(i, '(')) {
+                depth++;
+            } else if (isPunct(i, ')') && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    @NotNull
+    private List<String> identifierList(int open, int close) {
+        List<String> names = new ArrayList<>();
+        for (int i = open + 1; i < close; i++) {
+            if (!isPunct(i, ',')) {
+                names.add(identifier(i));
+            }
+        }
+        return names;
+    }
+
+    private static boolean sameNames(@NotNull List<String> names, @NotNull List<String> wanted) {
+        if (names.size() != wanted.size()) {
+            return false;
+        }
+        for (int i = 0; i < names.size(); i++) {
+            if (!names.get(i).equalsIgnoreCase(wanted.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //////////////////////////////////////////////////////////
+    // Tokens
+
+    private boolean isWord(int index, @NotNull String word) {
+        return index >= 0 && index < tokens.size() && tokens.get(index).kind() == Kind.WORD && tokenText(index).equalsIgnoreCase(word);
+    }
+
+    private boolean isPunct(int index, char c) {
+        return index >= 0 && index < tokens.size() && tokens.get(index).kind() == Kind.PUNCT && text.charAt(tokens.get(index).start()) == c;
+    }
+
+    @NotNull
+    private String tokenText(int index) {
+        Token token = tokens.get(index);
+        return text.substring(token.start(), token.end());
+    }
+
+    /**
+     * The name a token stands for: quotes removed and doubled quotes undone (SQLite also takes a string literal as a name).
+     */
+    @NotNull
+    private String identifier(int index) {
+        if (index < 0 || index >= tokens.size()) {
+            return "";
+        }
+        Token token = tokens.get(index);
+        String value = tokenText(index);
+        if (token.kind() == Kind.QUOTED || token.kind() == Kind.STRING) {
+            char quote = value.charAt(0);
+            String body = value.substring(1, value.length() - 1);
+            return quote == '[' ? body : body.replace(String.valueOf(quote) + quote, String.valueOf(quote));
+        }
+        return token.kind() == Kind.WORD ? value : "";
+    }
+
+    @NotNull
+    private static List<Token> tokenize(@NotNull String text) {
+        List<Token> result = new ArrayList<>();
+        int length = text.length();
+        int i = 0;
+        while (i < length) {
+            char c = text.charAt(i);
+            int start = i;
+            Kind kind;
+            if (Character.isWhitespace(c)) {
+                while (i < length && Character.isWhitespace(text.charAt(i))) {
+                    i++;
+                }
+                kind = Kind.SPACE;
+            } else if (c == '-' && i + 1 < length && text.charAt(i + 1) == '-') {
+                int eol = text.indexOf('\n', i);
+                i = eol < 0 ? length : eol;
+                kind = Kind.COMMENT;
+            } else if (c == '/' && i + 1 < length && text.charAt(i + 1) == '*') {
+                int end = text.indexOf("*/", i + 2);
+                i = end < 0 ? length : end + 2;
+                kind = Kind.COMMENT;
+            } else if (c == '\'' || c == '"' || c == '`' || c == '[') {
+                char close = c == '[' ? ']' : c;
+                i++;
+                while (i < length) {
+                    if (text.charAt(i) == close) {
+                        // A doubled quote is part of the name or string ([…] has no escape)
+                        if (close != ']' && i + 1 < length && text.charAt(i + 1) == close) {
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                kind = c == '\'' ? Kind.STRING : Kind.QUOTED;
+            } else if (isWordChar(c)) {
+                while (i < length && isWordChar(text.charAt(i))) {
+                    i++;
+                }
+                kind = Kind.WORD;
+            } else {
+                i++;
+                kind = Kind.PUNCT;
+            }
+            result.add(new Token(kind, start, i));
+        }
+        return result;
+    }
+
+    private static boolean isWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$' || c > 0x7F;
+    }
+}
