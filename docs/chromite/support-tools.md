@@ -8,9 +8,9 @@
 
 | 메뉴 | 한국어 | 하는 일 |
 |---|---|---|
-| Help > Collect Diagnostic Information... | 도움말 > 진단 정보 모으기 | 담길 파일 목록을 보이고, 고른 zip 파일 하나에 저장 |
-| Help > Clear History... | 도움말 > 기록 지우기 | 쿼리 기록, 최근 파일, 연결 기록을 골라 지움 |
-| Help > Reset Settings... | 도움말 > 설정 초기화 | 다음 시작 때 백업한 뒤 옵션과 창 배치를 기본값으로 |
+| Help > Collect Diagnostic Information… | 도움말 > 진단 정보 모으기 | 담길 파일 목록을 보이고, 고른 zip 파일 하나에 저장 |
+| Help > Clear History… | 도움말 > 기록 지우기 | 쿼리 기록, 최근 파일, 연결 기록을 골라 지움 |
+| Help > Reset Settings… | 도움말 > 설정 초기화 | 다음 시작 때 백업한 뒤 옵션과 창 배치를 기본값으로 |
 
 Help 메뉴의 순서는 세 명령, 구분선, About이다. macOS에서는 About이 앱 메뉴에 있어 Help 메뉴에는 세 명령만 있다([mac-ui.md](mac-ui.md)).
 
