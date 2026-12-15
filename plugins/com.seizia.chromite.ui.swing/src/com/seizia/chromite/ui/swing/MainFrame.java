@@ -34,6 +34,7 @@ import com.seizia.chromite.ui.swing.internal.QueryCommandMessages;
 import com.seizia.chromite.ui.swing.internal.QueryManagerMessages;
 import com.seizia.chromite.ui.swing.internal.ScriptsMessages;
 import com.seizia.chromite.ui.swing.internal.SettingsTransferMessages;
+import com.seizia.chromite.ui.swing.internal.SupportMessages;
 import com.seizia.chromite.ui.swing.internal.TerminalMessages;
 import com.seizia.chromite.ui.swing.internal.ToolbarMessages;
 import io.github.andrewauclair.moderndocking.DockingRegion;
@@ -426,6 +427,8 @@ import java.util.stream.Collectors;
  *   뒤의 저장·작업·트랜잭션 질문은 그대로 (앱 변경 384, 결정 D9, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
  * - 2026-12-15 Tools > Recent Tasks(Tools 메뉴를 열 때 채움, 실행은 Database Tasks 창의 실행과 같은 길) (앱 변경 385,
  *   docs/chromite/swing-database-tasks.md "최근 작업")
+ * - 2026-12-15 Help 메뉴에 진단 정보 모으기·기록 지우기·설정 초기화({@link SupportCommands}). macOS에도 Help 메뉴를 두고 About만 앱 메뉴에 남김
+ *   (앱 변경 388, SWT 이식 P38, docs/chromite/support-tools.md)
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -3396,9 +3399,22 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         aboutItem.setMnemonic(KeyEvent.VK_A);
         aboutItem.addActionListener(e -> AboutDialog.open(this));
 
+        JMenuItem diagnosticsItem = new JMenuItem(SupportMessages.support_menu_diagnostics);
+        diagnosticsItem.addActionListener(e -> SupportCommands.collectDiagnostics(this));
+        JMenuItem clearHistoryItem = new JMenuItem(SupportMessages.support_menu_clear_history);
+        clearHistoryItem.addActionListener(e -> SupportCommands.clearHistory(this));
+        JMenuItem resetSettingsItem = new JMenuItem(SupportMessages.support_menu_reset);
+        resetSettingsItem.addActionListener(e -> SupportCommands.resetSettings(this));
         JMenu helpMenu = new JMenu(CoreMessages.main_menu_help);
         helpMenu.setMnemonic(KeyEvent.VK_H);
-        helpMenu.add(aboutItem);
+        helpMenu.add(diagnosticsItem);
+        helpMenu.add(clearHistoryItem);
+        helpMenu.add(resetSettingsItem);
+        // macOS: About is in the application menu
+        if (!appMenu) {
+            helpMenu.addSeparator();
+            helpMenu.add(aboutItem);
+        }
 
         JMenuItem optionsItem = new JMenuItem(CoreMessages.main_options);
         optionsItem.setMnemonic(KeyEvent.VK_O);
@@ -3473,10 +3489,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         menuBar.add(queryMenu);
         menuBar.add(toolsMenu);
         menuBar.add(windowMenu);
-        // Help has only About, which the macOS application menu has
-        if (!appMenu) {
-            menuBar.add(helpMenu);
-        }
+        menuBar.add(helpMenu);
         // View and Tools act on the main window's Results card and tool windows: not bound in a separate query window
         queryWindowMenus = List.of(fileMenu, editMenu.getMenu(), queryMenu, windowMenu);
         return menuBar;

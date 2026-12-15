@@ -33,6 +33,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-06 E단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — E단계")
+ * - 2026-12-15 {@link #clear}: Help &gt; Clear History (앱 변경 388, docs/chromite/support-tools.md)
  */
 final class RecentFiles {
 
@@ -77,6 +78,15 @@ final class RecentFiles {
         if (files.remove(file.toAbsolutePath().normalize())) {
             save(files);
         }
+    }
+
+    /**
+     * Empties the list (Help &gt; Clear History).
+     */
+    static void clear() {
+        DBPPreferenceStore preferences = getPreferences();
+        preferences.setToDefault(PREF_RECENT_FILES);
+        PrefUtils.savePreferenceStore(preferences);
     }
 
     private static void save(@NotNull List<Path> files) {

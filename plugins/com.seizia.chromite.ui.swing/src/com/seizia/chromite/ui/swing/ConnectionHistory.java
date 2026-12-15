@@ -16,11 +16,14 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.jkiss.code.NotNull;
+import com.seizia.chromite.Log;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
+import org.osgi.service.prefs.BackingStoreException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,8 +38,12 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성: SSMS식 Connect 대화상자 (docs/chromite/swing-frontend.md "Connect 대화상자 (SSMS식)")
+ * - 2026-12-15 {@link #count}, {@link #clear}: Help &gt; Clear History. 드라이버별 서버 이름 키는 번들의 인스턴스 노드에서 찾는다
+ *   (앱 변경 388, docs/chromite/support-tools.md)
  */
 final class ConnectionHistory {
+
+    private static final Log log = Log.getLog(ConnectionHistory.class);
 
     static final int MAX_ITEMS = 10;
 
@@ -68,6 +75,46 @@ final class ConnectionHistory {
 
     static void addRecentDriver(@NotNull DBPDriver driver) {
         add(PREF_RECENT_DRIVERS, driver.getFullId());
+    }
+
+    /**
+     * The number of remembered items: server names of every driver and recent database types.
+     */
+    static int count() {
+        int count = 0;
+        for (String key : getKeys()) {
+            count += read(key).size();
+        }
+        return count;
+    }
+
+    /**
+     * Forgets the server names of every driver and the recent database types (Help &gt; Clear History).
+     */
+    static void clear() {
+        DBPPreferenceStore preferences = getPreferences();
+        for (String key : getKeys()) {
+            preferences.setToDefault(key);
+        }
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    /**
+     * The history keys that have a value: the server name keys are per driver, so they are found in the bundle's instance node.
+     */
+    @NotNull
+    private static List<String> getKeys() {
+        List<String> keys = new ArrayList<>();
+        try {
+            for (String key : InstanceScope.INSTANCE.getNode(ChromiteSwingActivator.getInstance().getBundle().getSymbolicName()).keys()) {
+                if (key.startsWith(PREF_SERVER_HISTORY) || key.equals(PREF_RECENT_DRIVERS)) {
+                    keys.add(key);
+                }
+            }
+        } catch (BackingStoreException e) {
+            log.warn("Can't read the connection history keys", e);
+        }
+        return keys;
     }
 
     @NotNull

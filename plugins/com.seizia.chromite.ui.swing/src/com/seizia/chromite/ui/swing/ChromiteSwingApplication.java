@@ -127,7 +127,9 @@ import java.util.concurrent.CountDownLatch;
  *   {@link StartupIpPreferences}). 2026-11-08의 "AWT·연결보다 앞"은 틀렸다: 운영체제 테마를 읽는 Look and Feel 설치가 이미
  *   {@code InetAddress}를 초기화하고, IP 스택 속성은 JDK가 런처보다 앞서 네트워크 라이브러리를 적재할 때 읽어 {@link #configureNetwork}에서
  *   정한 두 속성은 효과가 없었다. IP 스택은 시작 인수로만 정한다. {@link #configureNetwork}에는 SSL/TLS 디버그만 남음
- *   (앱 변경 377, docs/chromite/platform-startup.md "IP 주소 선호") */
+ *   (앱 변경 377, docs/chromite/platform-startup.md "IP 주소 선호")
+ * - 2026-12-15 Help &gt; Reset Settings로 정한 초기화를 작업 공간을 잠근 뒤, 설정 저장소를 만들기 전에 함({@link SettingsReset}, 백업 먼저).
+ *   결과는 디버그 로그와 메인 창 알림 (앱 변경 388, docs/chromite/support-tools.md) */
 public class ChromiteSwingApplication extends DesktopApplicationImpl {
 
     private static final Log log = Log.getLog(ChromiteSwingApplication.class);
@@ -214,6 +216,8 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
         setWorkspacePath(RuntimeUtils.getLocalPathFromURL(instanceLoc.getURL()));
         // Before the first read of the instance preferences, which are loaded from the copied files
         String migrationResult = defaultWorkspace ? WorkspaceLocationMigration.migrate(getWorkspacePath()) : null;
+        // Help > Reset Settings of the last run: the files change before anything reads them (backup first, SettingsReset)
+        SettingsReset.Result resetResult = SettingsReset.applyAtStart(getWorkspacePath());
         ChromiteSwingActivator.getInstance().initPreferences();
 
         initializeApplicationServices();
@@ -229,6 +233,9 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             }
             if (migrationResult != null) {
                 log.info(migrationResult);
+            }
+            if (resetResult != null) {
+                log.info(resetResult.describe());
             }
             useWindowsTrustStore();
             configureNetwork();
@@ -259,6 +266,9 @@ public class ChromiteSwingApplication extends DesktopApplicationImpl {
             // The splash closes when the main window opens (StartupSplash; macOS: the launcher's splash goes)
             SwingUtilities.invokeAndWait(() -> openMainWindow(statusText));
             times.mark("main window"); //$NON-NLS-1$
+            if (resetResult != null) {
+                SwingUtilities.invokeLater(() -> SupportCommands.showResetResult(resetResult));
+            }
             log.debug("Startup times (ms after the process started): " + times);
             platform.setWorkbenchStarted(true);
             mainWindowClosed.await();
