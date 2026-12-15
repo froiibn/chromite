@@ -103,6 +103,7 @@ import java.util.Objects;
  * - 2026-11-16 편집할 수 있는지를 결과의 종류({@link #appliesEditing})와 연결의 지금 상태로 나눔, 결과 뷰어가 쓰는 열 판단
  *   ({@link #isWholeValueColumn}, {@link #isTextContentColumn(DBDAttributeBinding)}, {@link #isFeatureSupported})을 패키지에 엶
  *   (앱 변경 #137, docs/chromite/context-menus.md "결과 그리드")
+ * - 2026-12-15 열을 고칠 수 있는지를 메타데이터 패널에 엶({@link #isColumnEditable}, 앱 변경 401, docs/chromite/swing-grid-navigation.md "메타데이터 패널")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -526,6 +527,13 @@ final class ResultSetEditModel implements DBDResultSetModel {
 
     boolean isCellEditable(int rowIndex, int column) {
         return !saving && editableColumns[column] && rows.get(rowIndex).state != RowState.REMOVED;
+    }
+
+    /**
+     * Whether the grid edits the column at all (its cells, whatever their row), for the metadata panel.
+     */
+    boolean isColumnEditable(int column) {
+        return editableColumns[column];
     }
 
     /**
