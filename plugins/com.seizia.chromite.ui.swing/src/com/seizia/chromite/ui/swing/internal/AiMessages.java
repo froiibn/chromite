@@ -46,6 +46,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-13 입력 상자 안의 모델 단추({@code ai_model_none}, {@code ai_model_choose}, {@code ai_model_filter})와 상자 아래 제공자 콤보
  *   ({@code ai_provider}, {@code ai_provider_setup})를 둠. 합친 모델 선택의 "설정 필요" 항목({@code ai_model_setup})과 직접 입력 대화상자의
  *   제공자 질문({@code ai_model_provider})을 지움 (앱 변경 #110, docs/chromite/ai-agent.md "채팅 도구 창")
+ * - 2026-12-15 {@code ai_options_command}, {@code ai_command_*}: Options의 @ai 명령 탭(실행 확인 규칙) (앱 변경 393,
+ *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
  */
 public class AiMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.AiMessages"; //$NON-NLS-1$
@@ -169,6 +171,16 @@ public class AiMessages extends NLS {
     public static String ai_options_policy;
     public static String ai_options_mcp;
     public static String ai_options_audit;
+    public static String ai_options_command;
+    public static String ai_command_select;
+    public static String ai_command_select_tip;
+    public static String ai_command_dml;
+    public static String ai_command_dml_tip;
+    public static String ai_command_ddl;
+    public static String ai_command_ddl_tip;
+    public static String ai_command_other;
+    public static String ai_command_other_tip;
+    public static String ai_command_rule_manual_commit;
     public static String ai_options_providers_note;
     public static String ai_options_api_key;
     public static String ai_options_api_key_optional;

@@ -1100,7 +1100,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 | | `AiMarkdownView` | 모델 글의 Markdown(제목, 굵게·기울임, 인라인 코드, 목록, 인용, 표, 가로줄)과 코드 블록(복사, 쿼리 창에서 열기) |
 | | `AiToolCard` | 도구 호출 카드(접힘/펼침): 이름, 분류 배지(실행기가 정한 분류, 아래 "분류 배지"), 상태(실행 중·완료·실패·거부·정책으로 막힘·읽기 전용 연결·취소·잘못된 호출), 시간, 결과 요약, 인수·결과 JSON |
 | | `AiConfirmationDialog` (+ `Handler`) | `AIToolConfirmationHandler` 구현. Allow/Deny 또는 Commit/Roll back/Cancel |
-| | `AiOptionsPage` | 옵션의 "Chromite Agent" 탭: Providers, Tool Policy(2026-11-08부터 "도구를 모두 보냄" 확인란), MCP Server, Audit Log |
+| | `AiOptionsPage` | 옵션의 "Chromite Agent" 탭: Providers, Tool Policy(2026-11-08부터 "도구를 모두 보냄" 확인란), @ai 명령(2026-12-15, 쿼리 창 `@ai`의 확인 규칙, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "@ai 명령의 확인 규칙"), MCP Server, Audit Log |
 | | `QueryLibraryThresholdsDialog` | Query Library 쿼리의 `@threshold` 편집 |
 | | `internal/AiMessages` (+ `_ko`) | 화면 문구 198개 |
 | | `MainFrame`, `OptionsDialog`, `QueryLibraryEditor` | 연결 지점만: 도구 창·도구 막대 단추·View 메뉴, 확인 처리기·편집기 연결 등록, 쿼리 창 편집기 메뉴 항목 / 옵션 탭 / Thresholds… 단추 |

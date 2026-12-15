@@ -23,8 +23,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.AIConstants;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
+import com.seizia.chromite.model.ai.AIQueryConfirmationRule;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolAuditLog;
@@ -45,11 +47,13 @@ import com.seizia.chromite.model.ai.tools.chat.AIAgentProviders;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpServer;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpSettings;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBSecurityException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.AiMessages;
+import com.seizia.chromite.utils.PrefUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -77,7 +81,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Tools &gt; Options &gt; Chromite Agent: providers, the tool policy, the local MCP server and the audit log.
+ * Tools &gt; Options &gt; Chromite Agent: providers, the tool policy, the confirmation rules of the query window's {@code @ai} command,
+ * the local MCP server and the audit log.
  *
  * 설계:
  * <ul>
@@ -92,6 +97,10 @@ import java.util.Set;
  *     <li>Policy: {@link AIToolPolicy}의 규칙 사본을 고치고 페이지의 [저장]에서 한 번에 저장한다. "실제 권한" 열은 저장 전 사본으로 실행기와 같은 판정
  *     ({@link AIToolPolicy#resolve(AIToolPolicy.Settings, DBPDataSourceContainer, AIFunctionDescriptor, AIToolAccess)})을 해서 보인다.
  *     운영 연결 규칙과 읽기 전용 연결 규칙은 맨 위에 늘 보인다.</li>
+ *     <li>@ai 명령: 쿼리 창 스크립트의 {@code @ai}가 만든 SQL을 실행하기 전 묻는 규칙(모델의 {@code AIUtils.confirmExecutionIfNeeded},
+ *     플랫폼 설정 저장소의 {@code AIConstants.AI_CONFIRM_*}). 화면은 모델과 같은 읽기(값이 없거나 틀리면 "실행 전 확인")로 보이므로 손대지 않은
+ *     설정은 지금 동작 그대로다. 등록된 기본값이 없어 SWT보다 엄격하고(SWT는 조회를 묻지 않음), 이 화면은 기본값을 바꾸지 않는다(결정 D50).
+ *     고를 수 있는 값은 SWT 설정 화면과 같다(자동 커밋 끄기는 데이터 변경만, 모델도 그 키만 봄). 콤보라 [저장]에서 저장한다.</li>
  *     <li>MCP server: 켜기는 토글이라 누를 때 {@link AIMcpSettings}로 저장하고(서버가 바로 시작·중지), 포트는 [저장]에서 저장한다. 토큰 다시
  *     만들기는 즉시 하고(되돌릴 수 없으므로 묻는다), 토큰은 기본으로 가려 보인다.</li>
  *     <li>저장 표준(Options): 제공자마다, 권한 정책, MCP 포트가 칸({@link OptionsSaving.Part})이다. 키를 입력하거나 [키 지우기]를 누르면 값이
@@ -129,6 +138,8 @@ import java.util.Set;
  * - 2026-11-16 컨텍스트 크기 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142). 쉼표를 지우던 읽기도 없앰(쉼표가 들어오지 않음)
  * - 2026-12-04 감사 기록의 글자 거르기가 옛 ID의 기록을 지금 ID로 찾던 것을 지움(26.2.0에서 별칭이 없어짐). 옛 기록은 옛 ID로 찾는다
  *   (docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-15 @ai 명령 탭: 조회·데이터 변경·구조 변경·기타 문장의 실행 확인 규칙, 기본값은 그대로(앱 변경 393, P48·D50,
+ *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
  */
 final class AiOptionsPage extends JPanel {
 
@@ -137,6 +148,7 @@ final class AiOptionsPage extends JPanel {
 
     private final List<ProviderForm> providerForms = new ArrayList<>();
     private final PolicyTab policyTab = new PolicyTab();
+    private final CommandRulesTab commandRulesTab = new CommandRulesTab();
     private final McpTab mcpTab = new McpTab();
 
     AiOptionsPage() {
@@ -145,18 +157,20 @@ final class AiOptionsPage extends JPanel {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab(AiMessages.ai_options_providers, createProvidersTab());
         tabs.addTab(AiMessages.ai_options_policy, policyTab);
+        tabs.addTab(AiMessages.ai_options_command, commandRulesTab);
         tabs.addTab(AiMessages.ai_options_mcp, mcpTab);
         tabs.addTab(AiMessages.ai_options_audit, new AuditTab());
         add(tabs, BorderLayout.CENTER);
     }
 
     /**
-     * The blocks the page's Save writes: each provider, the tool policy, the MCP port.
+     * The blocks the page's Save writes: each provider, the tool policy, the @ai command rules, the MCP port.
      */
     @NotNull
     List<OptionsSaving.Part> getParts() {
         List<OptionsSaving.Part> parts = new ArrayList<>(providerForms);
         parts.add(policyTab);
+        parts.add(commandRulesTab);
         parts.add(mcpTab);
         return parts;
     }
@@ -950,6 +964,143 @@ final class AiOptionsPage extends JPanel {
             case "agent.editor" -> AiMessages.ai_group_editor; //$NON-NLS-1$
             default -> CommonUtils.notEmpty(categoryId);
         };
+    }
+
+    //////////////////////////////////////////////////////////
+    // @ai command
+
+    /**
+     * What the model asks before it runs the SQL an {@code @ai} command of a script generated: one rule per statement kind.
+     */
+    private static final class CommandRulesTab extends JPanel implements OptionsSaving.Part {
+        // The model's keys in the order of the rows
+        private static final List<String> KEYS = List.of(AIConstants.AI_CONFIRM_SQL, AIConstants.AI_CONFIRM_DML, AIConstants.AI_CONFIRM_DDL,
+            AIConstants.AI_CONFIRM_OTHER);
+        private final Map<String, JComboBox<AIQueryConfirmationRule>> combos = new java.util.LinkedHashMap<>();
+
+        CommandRulesTab() {
+            super(new BorderLayout());
+            setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            JPanel form = new JPanel(new GridBagLayout());
+            int row = 0;
+            for (String key : KEYS) {
+                // SWT's choices: "switch to manual commit" for data changes only, the only rule AIUtils.disableAutoCommitIfNeeded reads
+                JComboBox<AIQueryConfirmationRule> combo = new JComboBox<>(key.equals(AIConstants.AI_CONFIRM_DML)
+                    ? AIQueryConfirmationRule.values()
+                    : new AIQueryConfirmationRule[]{AIQueryConfirmationRule.EXECUTE, AIQueryConfirmationRule.CONFIRM});
+                combo.setRenderer(new DefaultListCellRenderer() {
+                    @Override
+                    public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                        super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                        if (value instanceof AIQueryConfirmationRule rule) {
+                            setText(describeRule(rule));
+                        }
+                        return this;
+                    }
+                });
+                combo.setToolTipText(describeStatements(key));
+                combos.put(key, combo);
+                GridBagConstraints c = new GridBagConstraints();
+                c.gridy = row++;
+                c.anchor = GridBagConstraints.WEST;
+                c.insets = new Insets(4, 0, 4, 10);
+                form.add(new JLabel(describeKind(key)), c);
+                c.gridx = 1;
+                c.weightx = 1;
+                form.add(combo, c);
+            }
+            // One width for the four combos (the data change combo has the longest choice), so that they line up
+            int width = 0;
+            for (JComboBox<AIQueryConfirmationRule> combo : combos.values()) {
+                width = Math.max(width, combo.getPreferredSize().width);
+            }
+            for (JComboBox<AIQueryConfirmationRule> combo : combos.values()) {
+                combo.setPreferredSize(new Dimension(width, combo.getPreferredSize().height));
+            }
+            add(form, BorderLayout.NORTH);
+            revert();
+        }
+
+        /**
+         * The rule the model applies for a key: no value or an unknown one asks (AIUtils.isConfirmationNeeded), and "switch to manual
+         * commit" is read for data changes only, so on another key it runs without asking.
+         */
+        @NotNull
+        private static AIQueryConfirmationRule getSavedRule(@NotNull String key) {
+            DBPPreferenceStore store = DBWorkbench.getPlatform().getPreferenceStore();
+            AIQueryConfirmationRule rule = CommonUtils.valueOf(AIQueryConfirmationRule.class, store.getString(key), AIQueryConfirmationRule.CONFIRM);
+            return rule == AIQueryConfirmationRule.DISABLE_AUTOCOMMIT && !key.equals(AIConstants.AI_CONFIRM_DML)
+                ? AIQueryConfirmationRule.EXECUTE : rule;
+        }
+
+        @NotNull
+        private static String describeRule(@NotNull AIQueryConfirmationRule rule) {
+            return switch (rule) {
+                case EXECUTE -> AiMessages.ai_policy_auto;
+                case CONFIRM -> AiMessages.ai_policy_confirm;
+                case DISABLE_AUTOCOMMIT -> AiMessages.ai_command_rule_manual_commit;
+            };
+        }
+
+        @NotNull
+        private static String describeKind(@NotNull String key) {
+            return switch (key) {
+                case AIConstants.AI_CONFIRM_SQL -> AiMessages.ai_command_select;
+                case AIConstants.AI_CONFIRM_DML -> AiMessages.ai_command_dml;
+                case AIConstants.AI_CONFIRM_DDL -> AiMessages.ai_command_ddl;
+                default -> AiMessages.ai_command_other;
+            };
+        }
+
+        @NotNull
+        private static String describeStatements(@NotNull String key) {
+            return switch (key) {
+                case AIConstants.AI_CONFIRM_SQL -> AiMessages.ai_command_select_tip;
+                case AIConstants.AI_CONFIRM_DML -> AiMessages.ai_command_dml_tip;
+                case AIConstants.AI_CONFIRM_DDL -> AiMessages.ai_command_ddl_tip;
+                default -> AiMessages.ai_command_other_tip;
+            };
+        }
+
+        @NotNull
+        @Override
+        public String getName() {
+            return AiMessages.ai_options_command;
+        }
+
+        @Override
+        public int getChangeCount() {
+            int count = 0;
+            for (Map.Entry<String, JComboBox<AIQueryConfirmationRule>> e : combos.entrySet()) {
+                count += e.getValue().getSelectedItem() == getSavedRule(e.getKey()) ? 0 : 1;
+            }
+            return count;
+        }
+
+        /**
+         * Writes the changed rules only: an untouched rule keeps having no value, as the model reads it today.
+         */
+        @Override
+        public void save() throws Exception {
+            DBPPreferenceStore store = DBWorkbench.getPlatform().getPreferenceStore();
+            boolean changed = false;
+            for (Map.Entry<String, JComboBox<AIQueryConfirmationRule>> e : combos.entrySet()) {
+                if (e.getValue().getSelectedItem() instanceof AIQueryConfirmationRule rule && rule != getSavedRule(e.getKey())) {
+                    store.setValue(e.getKey(), rule.name());
+                    changed = true;
+                }
+            }
+            if (changed) {
+                PrefUtils.savePreferenceStore(store);
+            }
+        }
+
+        @Override
+        public void revert() {
+            for (Map.Entry<String, JComboBox<AIQueryConfirmationRule>> e : combos.entrySet()) {
+                e.getValue().setSelectedItem(getSavedRule(e.getKey()));
+            }
+        }
     }
 
     //////////////////////////////////////////////////////////
