@@ -52,6 +52,8 @@ import java.util.Locale;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-28 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML) (앱 변경 #189,
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-15 긴 오류 글이 보이지 않던 것: 오류 글을 단추 줄의 남은 폭에 두고("…"로 줄임) 전체 글을 도구 설명으로. 흐름 배치에서는
+ *   보이지 않는 둘째 줄로 넘어갔다 (결함 413, docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -141,13 +143,17 @@ final class ResultSetRecordView extends JPanel {
             getActionMap().put(action.getValue(Action.NAME), action);
         }
 
-        JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-        navigation.setBorder(BorderFactory.createEmptyBorder(1, 2, 1, 2));
-        navigation.add(createNavButton(previousAction, "◀")); //$NON-NLS-1$
-        navigation.add(positionLabel);
-        navigation.add(createNavButton(nextAction, "▶")); //$NON-NLS-1$
+        JPanel navigationButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+        navigationButtons.add(createNavButton(previousAction, "◀")); //$NON-NLS-1$
+        navigationButtons.add(positionLabel);
+        navigationButtons.add(createNavButton(nextAction, "▶")); //$NON-NLS-1$
         messageLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.status.error"); //$NON-NLS-1$
-        navigation.add(messageLabel);
+        // The message takes the room that is left and is cut with "…" there (the full text is its tool tip): a flow row
+        // would wrap a long error to a second line that its height does not show
+        JPanel navigation = new JPanel(new BorderLayout());
+        navigation.setBorder(BorderFactory.createEmptyBorder(1, 2, 1, 2));
+        navigation.add(navigationButtons, BorderLayout.WEST);
+        navigation.add(messageLabel, BorderLayout.CENTER);
 
         JScrollPane scrollPane = new JScrollPane(table);
         add(navigation, BorderLayout.NORTH);
@@ -161,6 +167,11 @@ final class ResultSetRecordView extends JPanel {
         button.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         button.setFocusable(false);
         return button;
+    }
+
+    private void setMessage(@NotNull String text) {
+        messageLabel.setText(text);
+        messageLabel.setToolTipText(text.isEmpty() ? null : text);
     }
 
     /**
@@ -305,7 +316,7 @@ final class ResultSetRecordView extends JPanel {
             field.setText(initialText);
             field.setBorder(normalBorder);
             field.setFont(recordTable.getFont());
-            messageLabel.setText("");
+            setMessage("");
             SwingUtilities.invokeLater(field::selectAll);
             return field;
         }
@@ -323,12 +334,12 @@ final class ResultSetRecordView extends JPanel {
                 if (error != null) {
                     Color errorColor = UIManager.getColor("Component.error.focusedBorderColor"); //$NON-NLS-1$
                     field.setBorder(BorderFactory.createLineBorder(errorColor != null ? errorColor : Color.RED, 2));
-                    messageLabel.setText(error);
+                    setMessage(error);
                     UIManager.getLookAndFeel().provideErrorFeedback(field);
                     return false;
                 }
             }
-            messageLabel.setText("");
+            setMessage("");
             return super.stopCellEditing();
         }
     }
