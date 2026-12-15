@@ -193,6 +193,10 @@ Swing 번들에는 패키지·형식 종류의 이름(`SecurityLabels`, `Securit
 - **ORACLE LICENSE GUARD:** `DBA_USERS`, `DBA_ROLES`, `DBA_ROLE_PRIVS`, `DBA_SYS_PRIVS`, `DBA_TAB_PRIVS`, `DBA_COL_PRIVS`, `DBA_OBJECTS`, `DBA_TAB_COLUMNS`,
   `SYSTEM_PRIVILEGE_MAP`만 쓴다(팩 필요 없음).
 - 디렉터리 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필은 다루지 않는다(표에 나오지 않고 바꾸지도 않는다).
+- **기본·임시 테이블스페이스, 할당량, 프로필을 바꾸는 칸이 없는 이유.** SWT에도 없었다(SWT 감사 D58, 커밋 `263b8ddb45`에서 확인). SWT 새 사용자 창
+  (`OracleSchemaConfigurator.NewUserDialog`)은 이름·암호만 받았고, 모델이 만드는 문은 `CREATE USER … IDENTIFIED BY`뿐이며 사용자를 ALTER하는 관리자가 없었다.
+  기본·임시 테이블스페이스와 프로필은 `OracleUser`의 읽기 전용 `@Property`(`editable` 없음, 연결의 "DBA 뷰 항상 사용"이 켜져 있을 때만 보임)였고,
+  할당량은 사용자 DDL(`DBMS_METADATA.GET_GRANTED_DDL`의 TABLESPACE_QUOTA)에만 나왔다. Swing도 같은 모델을 속성 패널(`PropertyCollector`)과 DDL로 보여 준다.
 
 ### 확인 (2026-11-08, Oracle Free 23ai FREEPDB1, system 계정)
 
@@ -285,7 +289,7 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
 
 ## 남긴 것
 
-- **Oracle:** 디렉터리 등 그 밖의 객체 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필, DROP USER CASCADE 선택 칸(위 "Oracle").
+- **Oracle:** 디렉터리 등 그 밖의 객체 권한, 23ai 스키마 권한, 기본 테이블스페이스·할당량·프로필 편집(SWT에도 없음), DROP USER CASCADE 선택 칸(위 "Oracle").
 - **SQL Server 데이터베이스 사용자·역할 폴더와 새 데이터베이스 역할:** 탐색기에 폴더가 없다(위 설계 결정). 서버 역할 만들기, 서버 수준 권한(보안 개체의 서버 종류),
   열 단위 권한, 인증서·비대칭 키 로그인도 하지 않았다.
 - **MySQL 8 역할**(`mysql.role_edges`)과 MariaDB 새 역할 만들기(`CREATE ROLE`): 기존 MariaDB 역할의 편집·멤버 자격·사용 권한은 된다.
@@ -306,3 +310,5 @@ SWT 감사 D-M5. SWT 사용자 편집기 일반 탭(`MySQLUserEditorGeneral`)의
   전에는 주 세션을 함께 쓰는 창에서 성공해도 공유 세션이 마지막 `USE`의 DB에 남았다. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Oracle 패키지·형식·열 권한(`Securable.Kind.PACKAGE`·`TYPE`, `DBA_COL_PRIVS`), 한 객체의 행을 묶어 거두고 다시 주기(`OracleSecurityDialect.diffObjects`)
   (`chromite/port-oracle-object-privileges`, 앱 변경 362, SWT 감사 B-O3·D-O16). 위 "확인 (2026-12-15, 앱 변경 362, …)". 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Oracle 사용자의 기본·임시 테이블스페이스·할당량·프로필: SWT도 편집하지 않았음을 확인해 위 "Oracle"에 근거를 적음(코드 변경 없음,
+  `chromite/port-oracle-user-tablespace-quota-profile`, 앱 변경 391, SWT 감사 D-O16, 결정 D58).
