@@ -143,9 +143,9 @@
 | A-S3 | 작업 공간 선택·전환, 잠긴 작업 공간 무시하고 열기 | `ChromiteWorkspaces`, `setDefaultWorkspacePath` | 없음 | swing-frontend.md:380(B단계 이후로 미룸), `ChromiteSwingApplication.java` lockWorkspace "Phase B" | 낮음 | 결정 2026-12-15(D11): 만든다 P35 |
 | A-S4 | 인스턴스 서버(두 번째 실행이 파일을 첫 창에 넘김) | `rpc/ChromiteInstanceServer` | 없음 | 두 번째 실행은 "작업 공간을 잠글 수 없음" 오류 | 낮음 | 결정 2026-12-15(D12): 만든다 P36 |
 | A-S5 | 명령줄 처리(SQL 번역, DB 정보, 프로젝트 연결·해제, 파일 열기 인수) | `ChromiteCommandLine`, `cli/*`(`plugin.xml`:487-501) | 없음 | swing-frontend.md:380 | 낮음 | 결정 2026-12-15(D13): 만든다 P36(파일 열기, 파일 연결). 명령줄 명령은 보류 |
-| A-S6 | 다시 시작할 때 설정·작업 공간 구성 초기화 | `ResetSettingsHandler`, `loadStartupActions` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D17): 만든다 P38 |
-| A-S7 | 진단 정보 수집(민감 정보 지움) | `CollectDiagnosticInfoHandler`, `DiagnosticInfoSanitizer` | 없음 | Swing 검색 0 | 낮음 | 지원 대응에 쓰던 기능. 결정 2026-12-15(D16): 만든다 P38 |
-| A-S8 | 기록 지우기(브라우저 쿠키 등) | `ClearHistoryHandler` | 없음 | Swing 검색 0 | 낮음 | 결정 2026-12-15(D18): 만든다 P38 |
+| A-S6 | 다시 시작할 때 설정·작업 공간 구성 초기화 | `ResetSettingsHandler`, `loadStartupActions` | 있음 (2026-12-15, 앱 변경 388) | `SettingsReset`, `SupportCommands.resetSettings` | - | Help > Reset Settings. 다음 시작 때 백업 먼저, 그다음 Chromite 설정 파일(데이터에 묶인 키는 둠)과 창 배치만 되돌림. SWT처럼 `.plugins` 전체를 지우지 않아 연결·드라이버·스크립트·쿼리 라이브러리·보안 저장소는 그대로([support-tools.md](../support-tools.md)). 결정 D17 |
+| A-S7 | 진단 정보 수집(민감 정보 지움) | `CollectDiagnosticInfoHandler`, `DiagnosticInfoSanitizer` | 있음 (2026-12-15, 앱 변경 388) | `DiagnosticBundle`, `DiagnosticFilter`, `SupportCommands.collectDiagnostics` | - | Help > Collect Diagnostic Information. 담길 파일을 먼저 보이고 고른 zip 하나에만 씀. 거르기는 늘 켜짐(SWT는 고를 수 있었음), 작업 실행 로그는 SQL이 들어 있어 뺌([support-tools.md](../support-tools.md)). 결정 D16 |
+| A-S8 | 기록 지우기(브라우저 쿠키 등) | `ClearHistoryHandler` | 있음 (2026-12-15, 앱 변경 388) | `SupportCommands.clearHistory` | - | Help > Clear History. 쿼리 기록, 최근 파일, 연결 기록을 한 대화상자에서 고름. 다시 시작하지 않음. 실행 중인 문장·트랜잭션·쿼리 관리자는 건드리지 않음. Swing에는 내장 브라우저 쿠키가 없음([support-tools.md](../support-tools.md)). 결정 D18 |
 | A-S9 | About | `about/*` | 있음 | `AboutDialog` | - | |
 | A-S10 | 업데이트 확인·설치 | `update/*` | 있음 | Chromite 자동 업데이트([auto-update.md](../auto-update.md)), `UpdateUi` | - | dbeaver.io 확인은 브랜딩 규칙으로 쓰지 않음 |
 | A-S11 | 오늘의 팁 | `tipoftheday/*` | 의도적 제외 (2026-12-15, X54). 그 전: 없음 | Swing 검색 0. [commercial-upsell.md](../commercial-upsell.md):28-36은 상용 홍보 팁만 지운 것 | 낮음 | |
@@ -235,9 +235,9 @@ Swing에서 바꿀 수 있는 설정: Options — 테마, 아이콘 모양, 입�
 
 | 상태 | 수 |
 |---|---|
-| 있음 | 42 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S9, A-S10, A-S13, A-S15, A-S17) |
+| 있음 | 45 (§1 S1~S12·S14 수정함 13, A-C1~A-C4, A-C6, A-C7, A-C8, A-C9, A-C14, A-C15, A-C20, A-C21, A-C22, A-C27, A-U1~A-U6, A-U8, A-U9, A-S1, A-S2, A-S6~A-S10, A-S13, A-S15, A-S17) |
 | 일부 | 4 (§1 S13, A-C5, A-U11, A-X4) |
-| 없음 | 10 (A-C11, A-C12, A-C26, A-S3~A-S8, A-X3) |
+| 없음 | 7 (A-C11, A-C12, A-C26, A-S3~A-S5, A-X3) |
 | 의도적 제외 | 17 (A-X2 사용 통계 페이지, A-X5 런처, 2026-12-15 제외: A-C10, A-C13, A-C19, A-C23, A-C24, A-C25, A-C28, A-U7, A-U10, A-S11, A-S12, A-S14, A-X1, A-X6, A-P1) |
 | 조용히 끊김 | 0 (조사 당시 14: S1~S14. S13만 일부, 나머지 수정함. 2026-12-15 다시 셈에서 새로 찾은 것 없음) |
 
@@ -306,3 +306,4 @@ Client Identification, Oracle). Errors and Timeouts·Metadata·Client Identifica
 - 2026-12-15 A-U6 일부 → 있음, §6 Notifications 줄 비고 갱신(일부 그대로): 정보 알림 끄기·닫힘 시간·작업 완료 소리(앱 변경 379, `chromite/port-notification-settings`, 결정 D10·P34). §7 집계: 있음 39 → 40, 일부 7 → 6. §6 줄 단위 집계는 바뀌지 않음.
 - 2026-12-15 S13 수정함 → 일부, §2 `initializeApplication` 줄 있음 → 일부, §6 Expert Settings 비고: IP 주소 선호를 시작의 맨 앞에서 적용하고 Options > Connections에 둠(앱 변경 377, `chromite/network-ip-preference`). 2026-11-08의 IP 두 설정은 시스템 속성만 바뀌고 효과가 없었다. IP 스택은 JDK가 애플리케이션 코드보다 앞서 읽어 시작 인수로만 정한다. §7 집계: 있음 40 → 39, 일부 6 → 7. §6 줄 단위 집계는 그대로.
 - 2026-12-15 A-C27·A-U8·A-S2 일부 → 있음, §6 Confirmations 줄 비고 갱신(일부 그대로): 끝내기 질문과 끝내기·드라이버 다운로드의 "다시 묻지 않음", Options > General > Confirmations(앱 변경 384, `chromite/port-dont-ask-again`, 결정 D8·D9·P33). 테스트 연결 저장은 Swing에 질문이 없어 해당 없음. §7 집계: 있음 39 → 42, 일부 7 → 4. §6 줄 단위 집계는 바뀌지 않음.
+- 2026-12-15 A-S6·A-S7·A-S8 없음 → 있음: Help 메뉴의 설정 초기화, 진단 정보 모으기, 기록 지우기(앱 변경 388, `chromite/port-support-tools`, 결정 D16·D17·D18, P38). §7 집계: 있음 42 → 45, 없음 10 → 7.

@@ -29,7 +29,7 @@ Swing은 `apple.laf.useScreenMenuBar=true`일 때만 `JMenuBar`를 화면 메뉴
 |---|---|---|
 | 런처 인자 | `product/swing/chromite-swing.product` `vmArgsMac` | `-Dapple.laf.useScreenMenuBar=true`(JVM 시작 때, AWT·FlatLaf보다 앞), `--add-opens=java.desktop/com.apple.laf=ALL-UNNAMED` |
 | `MacOSScreenMenuBar` (새) | `plugins/com.seizia.chromite.ui.swing/.../MacOSScreenMenuBar.java` | `isEnabled()`(macOS이고 값이 켜짐), `attach(JMenuBar)`: 메뉴 막대 UI가 `AquaMenuBarUI`면 그 `useScreenMenuBar` 필드를 켜고 창 안 메뉴 막대의 F10 키를 지움. 실패하면 FlatLaf 메뉴 막대 UI로 되돌림(창 안 메뉴) |
-| `MainFrame.createMenuBar` | `MainFrame.java` | 메뉴 막대의 `updateUI`마다 `attach`(테마 바꾸기 뒤에도 화면 메뉴 막대). macOS에서 File > Exit, Tools > Options, Help 메뉴(About만 있음)를 넣지 않음 |
+| `MainFrame.createMenuBar` | `MainFrame.java` | 메뉴 막대의 `updateUI`마다 `attach`(테마 바꾸기 뒤에도 화면 메뉴 막대). macOS에서 File > Exit, Tools > Options, Help > About을 넣지 않음(Help 메뉴의 지원 도구는 그대로, [support-tools.md](support-tools.md)) |
 | `UpdateUi` | `UpdateUi.java` | `isEnabled()`면 업데이트 단추를 메뉴 막대 대신 상태 표시줄 오른쪽 끝, 업데이트 진행 옆에 둠 |
 | `MacOSAppMenu.install` | `MacOSAppMenu.java` | 앱 메뉴 작업(AppKit 스레드)이 끝나기를 기다림(최대 5초) |
 
@@ -63,7 +63,7 @@ macOS 관례대로 창 메뉴에서 뺐다. 앱 메뉴, ⌘Q, ⌘,가 같은 경
 |---|---|
 | File > Exit | 앱 메뉴 > Chromite 끝내기(⌘Q). 같은 창 닫기 경로(저장·열린 트랜잭션 질문) |
 | Tools > Options… | 앱 메뉴 > 옵션(⌘,) |
-| Help > About Chromite | 앱 메뉴 > Chromite 정보. Help 메뉴에는 About만 있어 메뉴째 뺌 |
+| Help > About Chromite | 앱 메뉴 > Chromite 정보. Help 메뉴에는 지원 도구만 남음 |
 
 이 세 항목은 화면 메뉴 막대를 켜지 못해 메뉴가 창 안에 남아도 macOS에서는 빠진다(앱 메뉴는 언제나 있다).
 
@@ -170,3 +170,4 @@ DBeaver(SWT)는 SWT가 화면 메뉴 막대를 직접 다뤘다. Swing 프런트
   갱신, `macos-smoke.sh`의 제목 줄 캡처(`launch`, `titlebar`). macOS에서 실행하지 못했다(macos-smoke로 확인).
 - 2026-11-12 런처 이름 `Chromite`(앱 변경 #65, `chromite/launcher-rename`, [launcher-name.md](launcher-name.md))를 반영. 지난 확인 기록의 옛 이름(`chromite-swing`)은 그때의 결과라 그대로 둠.
 - 2026-11-15 "시작 화면" 절 추가: macOS는 런처 시작 화면 하나(앱 변경 #52 다시 열림, `chromite/mac-splash-single-window`).
+- 2026-12-15 Help 메뉴에 지원 도구가 생겨 macOS에도 Help 메뉴를 두고 About만 뺌(앱 변경 388, [support-tools.md](support-tools.md)).
