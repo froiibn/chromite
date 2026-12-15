@@ -20,14 +20,17 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPOrderedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBECommandRename;
+import com.seizia.chromite.model.edit.DBEObjectEditor;
 import com.seizia.chromite.model.edit.DBEObjectMaker;
 import com.seizia.chromite.model.edit.DBEObjectManager;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
+import com.seizia.chromite.model.edit.DBEObjectReorderer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.prop.DBECommandDeleteObject;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -92,9 +95,9 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Object Explorer commands on database objects: Delete (Delete key), Rename (F2), Copy Name (Ctrl+C), Copy Qualified Name
- * (Ctrl+Shift+C), the Generate SQL menu and Script as &gt; DROP To. Delete, the copy commands and Generate SQL work on the
- * whole selection.
+ * Object Explorer commands on database objects: Delete (Delete key), Rename (F2), Move Up / Move Down, Copy Name (Ctrl+C),
+ * Copy Qualified Name (Ctrl+Shift+C), the Generate SQL menu and Script as &gt; DROP To. Delete, the copy commands and Generate
+ * SQL work on the whole selection.
  *
  * 설계: 탐색기({@code ObjectExplorerPanel})에는 메뉴 항목과 키만 두고 판단과 실행은 이 클래스가 한다(다른 기능과 겹치는 파일을 적게 고치기 위해,
  * {@link SecurityCommands}와 같은 나눔). SWT 탐색기의 동작을 옮겼고 코드는 옮기지 않았다.
@@ -104,8 +107,15 @@ import java.util.function.Supplier;
  *     ({@link DBECommandContext#saveChanges})으로 실행한다. SWT처럼 객체마다 연결의 기본 실행 문맥
  *     ({@code DBUtils.getDefaultContext(object, false)}, 자기 세션을 가진 DB의 삭제·이름 바꾸기는 부모의 것: {@link #getChangeContextObject})으로
  *     원자적 명령 묶음({@code SimpleCommandContext(context, true)}과 같은
- *     {@link AbstractCommandContext})을 만든다. 원자적 묶음은 저장이 끝난 뒤에야 모델과 탐색기를 바꾸므로(이름, 캐시, 노드 제거),
- *     미리 보기에서 취소하면 아무것도 바뀌지 않는다. 저장 뒤 모델이 객체 이벤트를 보내 탐색기 노드가 빠지거나 이름이 바뀐다.</li>
+ *     {@link AbstractCommandContext})을 만든다. 원자적 묶음은 저장이 끝난 뒤에야 모델과 탐색기를 바꾸므로(이름, 캐시, 노드 제거, 순서),
+ *     미리 보기에서 취소하면 아무것도 바뀌지 않는다. 저장 뒤 모델이 객체 이벤트를 보내 탐색기 노드가 빠지거나 이름·순서가 바뀐다.</li>
+ *     <li>위로·아래로 이동은 SWT {@code NavigatorHandlerObjectMove}처럼 순서 바꾸기 관리자({@link DBEObjectReorderer#setObjectOrdinalPosition},
+ *     MySQL·MariaDB와 Firebird의 열)로 명령을 만든다. 새 위치는 한 칸 위·아래 형제의 위치다({@link #getMoveTarget}): 지운 열 때문에
+ *     위치에 빈 번호가 있어도 그 형제와 자리를 바꾼다(지금 위치 ± 1이면 빈 번호로 가서 순서가 그대로일 수 있다). 하나만 고를 때,
+ *     맨 위·맨 아래가 아니고 관리자가 그 객체를 편집하고({@link DBEObjectEditor#canEditObject}, 뷰의 열은 아님) 관리자의 최소·최대
+ *     순번이 같지 않을 때만(MySQL·MariaDB 생성 열은 같다) 켜진다. 최소·최대를 대상의 순번과 비교하지 않는 것은 빈 번호가 있으면 마지막
+ *     열의 순번이 열 개수보다 클 수 있어서다.
+ *     SWT의 맨 위·맨 아래로 이동과 여러 개 이동은 옮기지 않았다.</li>
  *     <li>실행 전에는 언제나 스크립트를 보여 준다({@link ScriptPreviewDialog#confirmChange}: 실행, 쿼리 창으로 열기, 취소; 취소가 기본).
  *     SWT는 미리 보기가 선택(View Script)이었지만 DROP은 되돌릴 수 없으므로 SSMS "Script" 단계처럼 늘 보인다. 그래서 연결 유형의
  *     "데이터 변경 확인"을 따로 볼 필요가 없다. 스크립트는 저장과 같은 명령의 실행 동작({@link DBECommand#getPersistActions})으로 만든다.
@@ -182,6 +192,9 @@ import java.util.function.Supplier;
  *   (앱 변경 360, docs/chromite/swing-explorer-object-actions.md "Script as ▸ DROP 대상", "열 삭제의 종속 개체")
  * - 2026-12-15 트리에 놓은 파일을 메인 창의 파일 열기로 넘김({@link FileDropHandler}): 데이터베이스 파일은 연결이 됨
  *   (앱 변경 375, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
+ * - 2026-12-15 위로 이동·아래로 이동({@link #appliesMove}, {@link #getMoveTarget}, {@link #move}; SWT 이식, 앱 변경 368,
+ *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 읽기 전용 알림의 제목이 명령의 제목({@link #checkModifiable}):
+ *   전에는 이름 바꾸기·이동에서도 "삭제"였다
  */
 final class ExplorerObjectCommands {
 
@@ -291,6 +304,8 @@ final class ExplorerObjectCommands {
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final Action copyNameAction;
     private final Action copyQualifiedNameAction;
+    private final Action moveUpAction;
+    private final Action moveDownAction;
     private final JMenu generateSqlMenu = new JMenu(NavigatorMessages.navigator_generate_sql);
     private final JMenu dropToMenu = new JMenu(NavigatorMessages.navigator_drop_to);
 
@@ -321,6 +336,20 @@ final class ExplorerObjectCommands {
         };
         copyQualifiedNameAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_copy_qualified_name_tip);
         copyQualifiedNameAction.putValue(Action.ACCELERATOR_KEY, UiKeys.command(KeyEvent.VK_C, InputEvent.SHIFT_DOWN_MASK));
+        moveUpAction = new AbstractAction(NavigatorMessages.navigator_move_up) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                move(true);
+            }
+        };
+        moveUpAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_move_up_tip);
+        moveDownAction = new AbstractAction(NavigatorMessages.navigator_move_down) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                move(false);
+            }
+        };
+        moveDownAction.putValue(Action.SHORT_DESCRIPTION, NavigatorMessages.navigator_move_down_tip);
         generateSqlMenu.setToolTipText(NavigatorMessages.navigator_generate_sql_tip);
         JMenuItem dropToWindow = new JMenuItem(CoreMessages.explorer_new_query_window);
         dropToWindow.addActionListener(e -> scriptDrop(false));
@@ -338,6 +367,16 @@ final class ExplorerObjectCommands {
     @NotNull
     Action getCopyQualifiedNameAction() {
         return copyQualifiedNameAction;
+    }
+
+    @NotNull
+    Action getMoveUpAction() {
+        return moveUpAction;
+    }
+
+    @NotNull
+    Action getMoveDownAction() {
+        return moveDownAction;
     }
 
     @NotNull
@@ -485,6 +524,10 @@ final class ExplorerObjectCommands {
     void update(@NotNull List<DBNNode> nodes) {
         ContextMenus.set(copyNameAction, getNames(nodes, false) != null, true);
         ContextMenus.set(copyQualifiedNameAction, getObjects(nodes) != null, true);
+        DBNNode singleNode = nodes.size() == 1 ? nodes.getFirst() : null;
+        boolean appliesMove = appliesMove(singleNode);
+        ContextMenus.set(moveUpAction, appliesMove, getMoveTarget(singleNode, true) != null);
+        ContextMenus.set(moveDownAction, appliesMove, getMoveTarget(singleNode, false) != null);
         generateSqlMenu.removeAll();
         List<DBSObject> objects = getObjects(nodes);
         DBPDataSourceContainer container = objects == null ? null : getContainer(objects);
@@ -657,11 +700,11 @@ final class ExplorerObjectCommands {
     void rename(@NotNull DBNNode node) {
         DBSObject object = getEditableObject(node);
         DBEObjectRenamer<DBSObject> renamer = object == null ? null : getRenamer(object);
-        if (renamer == null || !checkModifiable(List.of(object))) {
+        String title = NLS.bind(NavigatorMessages.navigator_rename_title, node.getNodeTypeLabel());
+        if (renamer == null || !checkModifiable(List.of(object), title)) {
             return;
         }
         String oldName = object.getName();
-        String title = NLS.bind(NavigatorMessages.navigator_rename_title, node.getNodeTypeLabel());
         Object input = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(owner),
             NLS.bind(NavigatorMessages.navigator_rename_prompt, oldName), title, JOptionPane.PLAIN_MESSAGE, null, null, oldName);
         String newName = input == null ? null : input.toString().trim();
@@ -675,6 +718,90 @@ final class ExplorerObjectCommands {
             commandOptions.put(DBEObjectManager.OPTION_UI_SOURCE, this);
             changes.add(new Change(object, context, new HashMap<>()));
             renamer.renameObject(context, object, commandOptions, newName);
+        });
+    }
+
+    //////////////////////////////////////////////////////////
+    // Move up / down
+
+    /**
+     * True if Move Up / Move Down apply to the kind of node: an ordered database object in a folder or container whose
+     * kind has an object reorderer ({@link DBEObjectReorderer}: MySQL/MariaDB and Firebird columns). Whether it can move
+     * now is {@link #getMoveTarget}.
+     */
+    private static boolean appliesMove(@Nullable DBNNode node) {
+        DBSObject object = getObject(node);
+        return object instanceof DBPOrderedObject && node.getParentNode() instanceof DBNContainer && getReorderer(object) != null;
+    }
+
+    /**
+     * The sibling whose place a saved ordered object takes when it moves one place up or down: null at the first or last
+     * place, or if the object cannot move: its manager does not edit it (a view's column) or gives it a single place
+     * (minimum and maximum position the same: a MySQL/MariaDB generated column). The range is not compared with the
+     * target's position, which may be past the maximum when the positions have gaps. Its position is the new position, so
+     * that a gap in the positions (a column dropped since the table was read) does not leave the order as it is. In-memory
+     * model data only.
+     */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private static DBSObject getMoveTarget(@Nullable DBNNode node, boolean up) {
+        DBSObject object = getEditableObject(node);
+        DBEObjectReorderer<DBSObject> reorderer = object instanceof DBPOrderedObject ? getReorderer(object) : null;
+        if (reorderer == null || reorderer instanceof DBEObjectEditor<?> && !((DBEObjectEditor<DBSObject>) reorderer).canEditObject(object)
+            || reorderer.getMinimumOrdinalPosition(object) >= reorderer.getMaximumOrdinalPosition(object)) {
+            return null;
+        }
+        List<DBSObject> siblings = getSiblings(node, object);
+        int index = siblings.indexOf(object);
+        int target = up ? index - 1 : index + 1;
+        return index < 0 || target < 0 || target >= siblings.size() ? null : siblings.get(target);
+    }
+
+    /**
+     * The objects of the object's kind under its parent node, in their order (the reorderer shifts their positions), as
+     * SWT collects them. Only children already read: the node is shown, so its parent's children are in memory.
+     */
+    @NotNull
+    private static List<DBSObject> getSiblings(@NotNull DBNNode node, @NotNull DBSObject object) {
+        List<DBSObject> siblings = new ArrayList<>();
+        DBNNode[] children = null;
+        try {
+            if (node.getParentNode() instanceof DBNDatabaseNode parent && !parent.needsInitialization()) {
+                children = parent.getChildren(new LocalCacheProgressMonitor(new VoidProgressMonitor()));
+            }
+        } catch (DBException e) {
+            log.debug("Cannot read the siblings of " + object.getName(), e); //$NON-NLS-1$
+        }
+        for (DBNNode child : ArrayUtils.safeArray(children)) {
+            DBSObject sibling = getObject(child);
+            if (sibling instanceof DBPOrderedObject && sibling.getClass() == object.getClass()) {
+                siblings.add(sibling);
+            }
+        }
+        siblings.sort(Comparator.comparingInt(sibling -> ((DBPOrderedObject) sibling).getOrdinalPosition()));
+        return siblings;
+    }
+
+    /**
+     * Shows the script and moves the selected object one place up or down (SWT {@code NavigatorHandlerObjectMove}, one
+     * object).
+     */
+    private void move(boolean up) {
+        List<DBNNode> nodes = selection.get();
+        DBNNode node = nodes.size() == 1 ? nodes.getFirst() : null;
+        DBSObject object = getEditableObject(node);
+        DBSObject target = getMoveTarget(node, up);
+        DBEObjectReorderer<DBSObject> reorderer = object == null ? null : getReorderer(object);
+        String title = up ? NavigatorMessages.navigator_move_up : NavigatorMessages.navigator_move_down;
+        if (target == null || reorderer == null || !checkModifiable(List.of(object), title)) {
+            return;
+        }
+        List<DBSObject> siblings = getSiblings(node, object);
+        int position = ((DBPOrderedObject) target).getOrdinalPosition();
+        runChange(title, object.getDataSource().getContainer(), NavigatorMessages.navigator_move_error, (monitor, changes) -> {
+            DBECommandContext context = createCommandContext(getChangeContextObject(object));
+            changes.add(new Change(object, context, new HashMap<>()));
+            reorderer.setObjectOrdinalPosition(context, object, siblings, position);
         });
     }
 
@@ -735,7 +862,7 @@ final class ExplorerObjectCommands {
                 NavigatorMessages.navigator_delete_title, JOptionPane.WARNING_MESSAGE);
             return;
         }
-        if (!checkModifiable(objects)) {
+        if (!checkModifiable(objects, NavigatorMessages.navigator_delete_title)) {
             return;
         }
         Map<DBSObject, DBNNode> dependents = findDependents(objects);
@@ -1221,8 +1348,10 @@ final class ExplorerObjectCommands {
 
     /**
      * Tells the user and returns false when the connection does not allow changing the objects' metadata.
+     *
+     * @param title the command's title, also the notice's title
      */
-    private boolean checkModifiable(@NotNull List<DBSObject> objects) {
+    private boolean checkModifiable(@NotNull List<DBSObject> objects, @NotNull String title) {
         for (DBSObject object : objects) {
             DBPDataSource dataSource = object.getDataSource();
             if (dataSource == null) {
@@ -1232,7 +1361,7 @@ final class ExplorerObjectCommands {
             if (container.isConnectionReadOnly() || DBUtils.isReadOnly(object)) {
                 JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(owner),
                     SwingPlatformUI.createMessageComponent(NLS.bind(NavigatorMessages.navigator_change_restricted, container.getName())),
-                    NavigatorMessages.navigator_delete_title, JOptionPane.WARNING_MESSAGE);
+                    title, JOptionPane.WARNING_MESSAGE);
                 return false;
             }
         }
@@ -1316,5 +1445,11 @@ final class ExplorerObjectCommands {
     @SuppressWarnings("unchecked")
     private static DBEObjectRenamer<DBSObject> getRenamer(@NotNull DBSObject object) {
         return DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(object.getClass(), DBEObjectRenamer.class);
+    }
+
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private static DBEObjectReorderer<DBSObject> getReorderer(@NotNull DBSObject object) {
+        return DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(object.getClass(), DBEObjectReorderer.class);
     }
 }
