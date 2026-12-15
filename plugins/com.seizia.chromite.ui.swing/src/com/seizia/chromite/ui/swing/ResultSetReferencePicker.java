@@ -73,11 +73,14 @@ import java.util.Objects;
  *     <li>고른 값은 키 열의 값이고, 열의 값 처리기가 셀 값으로 바꾼다({@link ResultSetValueDialogs.Picked}). 셀만 바뀌므로 OK가 기본 단추다.</li>
  *     <li>아래 줄 "더 읽기" 다음의 "설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
  *     고치고, 저장하면 목록을 다시 읽는다. 테이블은 관계를 푼 뒤에야 알므로 첫 읽기가 관계를 푼 뒤 켜진다.</li>
- *     <li>값을 읽지 못하면 그 이유(DB 오류 전체, 원인마다 한 줄)를 목록 자리에 줄을 바꾸는 글로 보인다(관리 표의 "읽을 수 없음" 안내와 같은 방식,
- *     {@link WrappingNote.MessageArea}). 기본 크기에서 아래 줄에 남는 폭은 두 단추와 확인·취소 사이의 몇 글자뿐이라 오류가 들어가지 않고,
- *     목록은 그때 비어 있다. 글이 목록 자리보다 길면 목록의 스크롤 막대로 본다.</li>
- *     <li>상태 글(값 수, 읽는 중)은 두 단추 오른쪽의 남은 폭을 쓰고, 넘치면 "…"로 줄이며 전체 글은 도구 설명이다. 흐름 배치(FlowLayout)는
- *     긴 글을 줄 높이가 보여 주지 않는 둘째 줄로 넘기므로 쓰지 않는다.</li>
+ *     <li>상태 글(값 수, 읽는 중)은 목록 바로 아래 제 줄에 대화상자 폭 전체로 있고, 그 아래가 단추 줄(왼쪽 더 읽기·설명 열, 오른쪽 확인·취소)이다.
+ *     단추 줄에 끼우면 기본 크기에서 남는 폭이 몇 글자뿐이라 값 수가 잘렸다. 대화상자 폭보다 긴 글만 "…"로 줄고 전체 글은 도구 설명이다.
+ *     흐름 배치(FlowLayout)는 긴 글을 줄 높이가 보여 주지 않는 둘째 줄로 넘기므로 쓰지 않는다.</li>
+ *     <li>첫 읽기나 찾기가 실패하면 그 이유(DB 오류 전체, 원인마다 한 줄)를 목록 자리에 줄을 바꾸는 글로 보인다(관리 표의 "읽을 수 없음" 안내와
+ *     같은 방식, {@link WrappingNote.MessageArea}). 목록은 그때 비었거나 다른 검색의 값이다. 글이 목록 자리보다 길면 스크롤 막대로 본다.</li>
+ *     <li>"더 읽기"가 실패하면 목록은 같은 검색에서 이미 읽은 값이므로 목록과 선택을 그대로 두고, 이유를 상태 줄에 오류 색 한 줄(전체 글은 도구 설명)로
+ *     보이며 "더 읽기"를 다시 켜 다시 시도하게 한다. 다음 읽기가 상태 줄을 보통 색으로 되돌린다.</li>
+ *     <li>최소 크기는 배치한 크기에서 셈한다: 두 단추 묶음이 겹치지 않고 상태 한 줄이 들어가는 폭과 높이.</li>
  * </ul>
  *
  * 변경 이력:
@@ -85,8 +88,8 @@ import java.util.Objects;
  * - 2026-11-28 Ctrl+C가 결과 표처럼 복사({@link ResultSetCopyFormats.TableCopyHandler}: 필요할 때 따옴표, 이스케이프한 HTML) (앱 변경 #189,
  *   docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-15 "설명 열" 단추(앱 변경 407, docs/chromite/swing-value-editors.md "설명 열")
- * - 2026-12-15 읽지 못한 이유가 보이지 않던 것: 이유를 목록 자리에 줄을 바꾸는 글로, 상태 글은 남은 폭에서 "…"로 줄이고 도구 설명으로.
- *   상태 줄(FlowLayout)에서는 긴 글이 보이지 않는 둘째 줄로 넘어가 빈 목록만 보였다(결함 413, 같은 문서 "설명 열")
+ * - 2026-12-15 읽지 못한 이유가 보이지 않던 것: 첫 읽기·찾기의 이유는 목록 자리에, "더 읽기"의 이유는 상태 줄에. 상태 글은 목록 아래 제 줄로,
+ *   최소 크기는 배치한 크기에서. 단추 줄(FlowLayout)에서는 긴 글이 보이지 않는 둘째 줄로 넘어가 빈 목록만 보였다(결함 413, 같은 문서 "설명 열")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -190,7 +193,7 @@ final class ResultSetReferencePicker extends JDialog {
                 pickSelected();
             }
         });
-        statusLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        setStatus(" ", false); //$NON-NLS-1$
         moreButton.setEnabled(false);
         moreButton.addActionListener(e -> load(true));
         descriptionButton.setToolTipText(DictionaryMessages.dict_command_tip);
@@ -220,17 +223,17 @@ final class ResultSetReferencePicker extends JDialog {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(okButton);
         buttons.add(cancelButton);
-        JPanel south = new JPanel(new BorderLayout(8, 0));
-        JPanel statusButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        statusButtons.add(moreButton);
-        statusButtons.add(descriptionButton);
-        // The status takes the room that is left and is cut with "…" there (the full text is its tool tip): a flow row
-        // would wrap a longer status to a second line that its height does not show
-        JPanel statusRow = new JPanel(new BorderLayout());
-        statusRow.add(statusButtons, BorderLayout.WEST);
-        statusRow.add(statusLabel, BorderLayout.CENTER);
-        south.add(statusRow, BorderLayout.CENTER);
-        south.add(buttons, BorderLayout.EAST);
+        JPanel listButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        listButtons.add(moreButton);
+        listButtons.add(descriptionButton);
+        JPanel buttonRow = new JPanel(new BorderLayout(8, 0));
+        buttonRow.add(listButtons, BorderLayout.WEST);
+        buttonRow.add(buttons, BorderLayout.EAST);
+        // The status has a line of its own, the full width of the dialog: between the button groups only a few
+        // characters fit. A text wider than the dialog is cut with "…" (the full text is its tool tip)
+        JPanel south = new JPanel(new BorderLayout(0, 6));
+        south.add(statusLabel, BorderLayout.NORTH);
+        south.add(buttonRow, BorderLayout.SOUTH);
         JPanel root = new JPanel(new BorderLayout(0, 8));
         root.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         root.add(north, BorderLayout.NORTH);
@@ -241,6 +244,14 @@ final class ResultSetReferencePicker extends JDialog {
         getRootPane().setDefaultButton(okButton);
         getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         pack();
+        // Narrower, the two button groups would overlap; lower, the list and the status line would have no room.
+        // The list keeps a few rows: the packed height less what the list asked for, plus a quarter of it
+        Insets frame = getInsets();
+        Insets pad = root.getInsets();
+        Dimension packed = getSize();
+        setMinimumSize(new Dimension(
+            listButtons.getPreferredSize().width + 8 + buttons.getPreferredSize().width + pad.left + pad.right + frame.left + frame.right,
+            packed.height - scroll.getPreferredSize().height * 3 / 4));
         setLocationRelativeTo(owner);
     }
 
@@ -277,7 +288,7 @@ final class ResultSetReferencePicker extends JDialog {
         int loadGeneration = ++generation;
         String search = searchField.getText().strip();
         int offset = more ? pairs.size() : 0;
-        setStatus(ValueEditMessages.valueedit_ref_loading);
+        setStatus(ValueEditMessages.valueedit_ref_loading, false);
         moreButton.setEnabled(false);
         new AbstractJob("Read referenced values") { //$NON-NLS-1$
             @NotNull
@@ -319,13 +330,18 @@ final class ResultSetReferencePicker extends JDialog {
             sourceLabel.setText(source);
         }
         if (error != null || values == null) {
-            // The list is empty, or would show values of another search: the reason takes its place
-            reasonArea.setText(error instanceof NoDictionaryException ? ValueEditMessages.valueedit_ref_no_dictionary
-                : NLS.bind(ValueEditMessages.valueedit_ref_error, error == null ? "" : ErrorText.describe(error))); //$NON-NLS-1$
+            if (more) {
+                // The list holds the values of this search read so far: it stays, and the next page can be tried again
+                setStatus(reason(error, false), true);
+                moreButton.setEnabled(true);
+                return;
+            }
+            // A first read or a search: the list is empty, or would show values of another search, so the reason takes its place
+            reasonArea.setText(reason(error, true));
             reasonArea.setCaretPosition(0);
             table.clearSelection();
             scroll.setViewportView(reasonArea);
-            setStatus(" "); //$NON-NLS-1$
+            setStatus(" ", false); //$NON-NLS-1$
             return;
         }
         if (scroll.getViewport().getView() != table) {
@@ -338,7 +354,7 @@ final class ResultSetReferencePicker extends JDialog {
         pairsModel.fireTableDataChanged();
         boolean hasMore = values.size() >= pageSize;
         moreButton.setEnabled(hasMore);
-        setStatus(NLS.bind(hasMore ? ValueEditMessages.valueedit_ref_count_more : ValueEditMessages.valueedit_ref_count, pairs.size()));
+        setStatus(NLS.bind(hasMore ? ValueEditMessages.valueedit_ref_count_more : ValueEditMessages.valueedit_ref_count, pairs.size()), false);
         if (!more && current != null) {
             for (int i = 0; i < pairs.size(); i++) {
                 if (isSameKey(current, pairs.get(i).getValue())) {
@@ -350,11 +366,25 @@ final class ResultSetReferencePicker extends JDialog {
     }
 
     /**
-     * The status may be cut where the row has little room left: its tool tip is the whole text.
+     * Why the values could not be read: every cause on its own line, or all on one line for the status line.
      */
-    private void setStatus(@NotNull String text) {
+    @NotNull
+    private static String reason(@Nullable Throwable error, boolean lines) {
+        if (error instanceof NoDictionaryException) {
+            return ValueEditMessages.valueedit_ref_no_dictionary;
+        }
+        return NLS.bind(ValueEditMessages.valueedit_ref_error,
+            error == null ? "" : lines ? ErrorText.describe(error) : ErrorText.describeLine(error)); //$NON-NLS-1$
+    }
+
+    /**
+     * The status is cut with "…" when it is wider than the dialog: its tool tip is the whole text.
+     */
+    private void setStatus(@NotNull String text, boolean error) {
         statusLabel.setText(text);
         statusLabel.setToolTipText(text.isBlank() ? null : text);
+        statusLabel.putClientProperty(FlatClientProperties.STYLE,
+            error ? "foreground: $Chromite.status.error" : "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
