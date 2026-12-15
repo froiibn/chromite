@@ -69,6 +69,9 @@ import java.util.Objects;
  *     <li>한 번에 읽는 수는 연결 설정 {@link ModelPreferences#DICTIONARY_MAX_ROWS}(기본 200)이다. 검색어가 없으면 처음부터({@code getValues}),
  *     있으면 값과 설명에서 대소문자 없이 찾는다({@code getSimilarValues}). "더 읽기"가 다음 묶음을 붙인다. SWT의 지금 값 주변 읽기
  *     ({@code getValuesNear})는 접근기마다 지원이 달라 쓰지 않고, 읽은 목록에 지금 값이 있으면 고른다.</li>
+ *     <li>"더 읽기"는 행을 끝에 붙인다고만 표에 알린다(행 추가 이벤트). 데이터 전체가 바뀌었다는 이벤트는 표가 선택을 지우므로, 고른 값과 스크롤 위치가 그대로 남게 하려는 것이다.
+ *     새 목록(찾기, 설명 열 저장)은 그때까지 고른 값이 새 목록에 있으면 그 값을, 없으면 셀의 지금 값을 고르고, 둘 다 없으면 고른 것 없이(확인 꺼짐) 목록 맨 위를 보인다.
+ *     새 목록은 첫 묶음만 읽으므로 "더 읽기"로 읽었던 뒤쪽 값은 다시 "더 읽기"를 해도 고른 상태로 돌아오지 않는다.</li>
  *     <li>읽기는 백그라운드 Job이 하고, 입력이 바뀌면 0.3초 뒤 다시 읽는다. 늦게 끝난 이전 읽기 결과는 버린다(세대 번호).</li>
  *     <li>고른 값은 키 열의 값이고, 열의 값 처리기가 셀 값으로 바꾼다({@link ResultSetValueDialogs.Picked}). 셀만 바뀌므로 OK가 기본 단추다.</li>
  *     <li>아래 줄 "더 읽기" 다음의 "설명 열" 단추가 참조하는 테이블의 설명 열 대화상자({@link DictionaryColumnsDialog})를 연다(SWT "Define description"). 설명이 틀린 것을 본 자리에서
@@ -90,6 +93,8 @@ import java.util.Objects;
  * - 2026-12-15 "설명 열" 단추(앱 변경 407, docs/chromite/swing-value-editors.md "설명 열")
  * - 2026-12-15 읽지 못한 이유가 보이지 않던 것: 첫 읽기·찾기의 이유는 목록 자리에, "더 읽기"의 이유는 상태 줄에. 상태 글은 목록 아래 제 줄로,
  *   최소 크기는 배치한 크기에서. 단추 줄(FlowLayout)에서는 긴 글이 보이지 않는 둘째 줄로 넘어가 빈 목록만 보였다(결함 413, 같은 문서 "설명 열")
+ * - 2026-12-16 "더 읽기"가 고른 행을 지우던 것: 붙인 행만 알리고, 찾기·설명 열 저장의 새 목록은 고른 값이 있으면 그 값을 다시 고름(결함 421,
+ *   같은 문서 "참조 값 고르기")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -347,22 +352,46 @@ final class ResultSetReferencePicker extends JDialog {
         if (scroll.getViewport().getView() != table) {
             scroll.setViewportView(table);
         }
-        if (!more) {
+        if (more) {
+            // Only rows added at the end: the table keeps its selection and scroll position (a data change clears the selection)
+            int first = pairs.size();
+            pairs.addAll(values);
+            if (!values.isEmpty()) {
+                pairsModel.fireTableRowsInserted(first, pairs.size() - 1);
+            }
+        } else {
+            // A new list (search, description columns): the value picked so far stays picked if the list has it,
+            // else the cell's value; with neither the list starts at its top
+            int selected = table.getSelectedRow();
+            Object picked = selected >= 0 ? pairs.get(selected).getValue() : null;
             pairs.clear();
+            pairs.addAll(values);
+            pairsModel.fireTableDataChanged();
+            if (!selectKey(picked) && !selectKey(current)) {
+                table.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
+            }
         }
-        pairs.addAll(values);
-        pairsModel.fireTableDataChanged();
         boolean hasMore = values.size() >= pageSize;
         moreButton.setEnabled(hasMore);
         setStatus(NLS.bind(hasMore ? ValueEditMessages.valueedit_ref_count_more : ValueEditMessages.valueedit_ref_count, pairs.size()), false);
-        if (!more && current != null) {
-            for (int i = 0; i < pairs.size(); i++) {
-                if (isSameKey(current, pairs.get(i).getValue())) {
-                    table.changeSelection(i, 0, false, false);
-                    break;
-                }
+    }
+
+    /**
+     * Selects the row of a key value and scrolls to it.
+     *
+     * @return false if the list does not have the value
+     */
+    private boolean selectKey(@Nullable Object key) {
+        if (key == null) {
+            return false;
+        }
+        for (int i = 0; i < pairs.size(); i++) {
+            if (isSameKey(key, pairs.get(i).getValue())) {
+                table.changeSelection(i, 0, false, false);
+                return true;
             }
         }
+        return false;
     }
 
     /**
