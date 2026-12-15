@@ -31,6 +31,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-06 최초 작성: 도구 화면 문구를 이 묶음으로 옮김(OS 언어를 따름)
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
+ * - 2026-12-15 내보내기 출력 페이지의 끝나면 명령 실행 문구(앱 변경 #371, docs/chromite/swing-data-transfer.md "끝나면 명령 실행")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -71,6 +72,9 @@ public class ToolsMessages extends NLS {
     public static String export_output_clipboard;
     public static String export_output_open_folder;
     public static String export_output_delete_on_failure;
+    public static String export_output_run_command;
+    public static String export_output_command;
+    public static String export_output_working_directory;
     public static String export_title;
     public static String export_error_read_tables;
     public static String export_error_nothing;
@@ -120,6 +124,7 @@ public class ToolsMessages extends NLS {
     public static String export_output_error_directory;
     public static String export_output_error_pattern;
     public static String export_output_error_encoding;
+    public static String export_output_error_command;
 
     public static String wizard_summary_title;
 
@@ -135,6 +140,8 @@ public class ToolsMessages extends NLS {
     public static String export_summary_single_file;
     public static String export_summary_compress;
     public static String export_summary_open_folder;
+    public static String export_summary_run_command;
+    public static String export_summary_working_directory;
     public static String export_value_format_display;
     public static String export_value_format_edit;
     public static String export_value_format_native;

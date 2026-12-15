@@ -79,7 +79,7 @@ import java.util.Map;
  *     돌린다. 손으로 실행할 때마다 묻는 확인(복원 확인, 대상 비우기·다시 만들기 경고, 스크립트 목록, 끝나고 실행할 프로그램)과 작업의 명령줄은
  *     일정을 켤 때 한 번 보이고 답을 받는다({@link #getConfirmations}, {@link TaskScheduleDialog}). 그 답은 동의 지문({@link #getConsentKey},
  *     {@code consent})으로 예약과 함께 저장하고, 작업을 고쳐 지문이 바뀌면 다시 켤 때까지 예약이 쉰다. 지문은 그 확인들이 근거로 삼는 설정만으로
- *     만든다: 네이티브 도구 작업은 설정 전체(명령줄이 거기서 나옴), 데이터 전송은 대상 비우기·다시 만들 테이블·끝나고 실행할 명령, SQL 스크립트
+ *     만든다: 네이티브 도구 작업은 설정 전체(명령줄이 거기서 나옴), 데이터 전송은 대상 비우기·다시 만들 테이블·끝나고 실행할 명령과 그 작업 폴더, SQL 스크립트
  *     작업은 스크립트와 연결. 다른 설정(출력 폴더 등)을 고쳐도 예약은 계속된다.</li>
  *     <li>실행: 예약 Job을 무인 실행으로 표시하고({@link UnattendedRuns}) 그 Job 안에서 작업 관리자의 {@code runTask}로 바로 실행한다.
  *     실행 기록의 "시작한 것"은 {@value #STARTED_BY}이다. 처리기 전에 {@link #checkBeforeRun}이 무인으로 할 수 없는 것(연결 없음, 바뀐 작업,
@@ -94,6 +94,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-12 최초 작성(앱 변경 #104, docs/chromite/task-scheduling.md)
+ * - 2026-12-15 끝나고 실행할 명령의 작업 폴더를 확인 문구와 동의 지문에 넣음: 내보내기 마법사가 그 칸을 고칠 수 있게 되었고, 상대 경로 명령은
+ *   폴더가 바뀌면 다른 프로그램을 실행한다(앱 변경 #371, docs/chromite/task-scheduling.md "동의 지문과 한 번만 묻는 확인")
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -390,6 +392,11 @@ final class TaskScheduler implements DBTTaskListener {
             DTSavedTasks.TargetChanges changes = DTSavedTasks.getTargetChanges(task);
             material.append('\n').append(changes.truncate()).append('\n').append(changes.recreated())
                 .append('\n').append(CommonUtils.notEmpty(getFinishCommand(task)));
+            String workingDirectory = getFinishCommandDirectory(task);
+            if (workingDirectory != null) {
+                // A relative command runs another program in another folder. Without a folder the key stays as before.
+                material.append('\n').append(workingDirectory);
+            }
         } else {
             material.append('\n').append(task.getProperties());
         }
@@ -424,7 +431,9 @@ final class TaskScheduler implements DBTTaskListener {
         }
         String command = getFinishCommand(task);
         if (!CommonUtils.isEmpty(command)) {
-            result.add(NLS.bind(DatabaseTasksMessages.tasks_schedule_finish_command, command));
+            String workingDirectory = getFinishCommandDirectory(task);
+            result.add(workingDirectory == null ? NLS.bind(DatabaseTasksMessages.tasks_schedule_finish_command, command)
+                : NLS.bind(DatabaseTasksMessages.tasks_schedule_finish_command_directory, command, workingDirectory));
         }
         return result;
     }
@@ -434,9 +443,21 @@ final class TaskScheduler implements DBTTaskListener {
      */
     @Nullable
     private static String getFinishCommand(@NotNull DBTTask task) {
+        return CommonUtils.nullIfEmpty(CommonUtils.toString(getFinishCommandSettings(task).get("command"))); //$NON-NLS-1$
+    }
+
+    /**
+     * The working directory of the command a data export runs when it ends, or null (the application's).
+     */
+    @Nullable
+    private static String getFinishCommandDirectory(@NotNull DBTTask task) {
+        return CommonUtils.nullIfEmpty(CommonUtils.toString(getFinishCommandSettings(task).get("workingDirectory"))); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static Map<String, Object> getFinishCommandSettings(@NotNull DBTTask task) {
         Map<String, Object> stream = JSONUtils.getObject(JSONUtils.getObject(task.getProperties(), PROP_CONFIGURATION), STREAM_CONSUMER);
-        Map<String, Object> processor = JSONUtils.getObject(JSONUtils.getObject(stream, "eventProcessors"), "executeCommand"); //$NON-NLS-1$ //$NON-NLS-2$
-        return CommonUtils.nullIfEmpty(CommonUtils.toString(processor.get("command"))); //$NON-NLS-1$
+        return JSONUtils.getObject(JSONUtils.getObject(stream, "eventProcessors"), "executeCommand"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

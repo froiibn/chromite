@@ -57,6 +57,7 @@ import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseProducerSettings;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferConsumer;
 import com.seizia.chromite.tools.transfer.database.DatabaseTransferProducer;
+import com.seizia.chromite.tools.transfer.processor.ExecuteCommandEventProcessor;
 import com.seizia.chromite.tools.transfer.processor.FailedExportFileCleanerProcessor;
 import com.seizia.chromite.tools.transfer.processor.ShowInExplorerEventProcessor;
 import com.seizia.chromite.tools.transfer.registry.DataTransferNodeDescriptor;
@@ -103,7 +104,10 @@ import java.util.Set;
  *     <li>형식: {@link StreamTransferConsumer} 노드에 등록된 처리기 전체(SWT "Choose export format"과 같은 목록, 원본 형식에 맞는 것만)다.
  *     형식별 설정은 처리기 속성을 {@link PropertySourceCustom}에 담아 {@link ConnectionPropertiesTable}로 고친다(SWT {@code StreamConsumerPageSettings}).</li>
  *     <li>출력: {@link StreamConsumerSettings}의 폴더, 파일 이름 패턴(변수), 문자 집합, BOM, 하나의 파일, ZIP, 클립보드, 같은 이름 파일 처리,
- *     끝나면 폴더 열기({@link ShowInExplorerEventProcessor}), 실패한 파일 지우기({@link FailedExportFileCleanerProcessor}) — SWT {@code StreamConsumerPageOutput}.</li>
+ *     끝나면 폴더 열기({@link ShowInExplorerEventProcessor}), 실패한 파일 지우기({@link FailedExportFileCleanerProcessor}),
+ *     끝나면 명령 실행({@link ExecuteCommandEventProcessor}: 명령, 작업 폴더) — SWT {@code StreamConsumerPageOutput}.
+ *     마법사는 명령을 설정에 넣기만 한다. 실행은 그 단계가 할 때마다 승인 서비스로 묻는다(docs/chromite/shell-command-approval.md).
+ *     명령은 기억하지 않는다: 나중의 내보내기가 사용자가 그때 넣지 않은 명령을 실행하면 안 되기 때문이다.</li>
  *     <li>설정 기억: 폴더·패턴·문자 집합·BOM·형식·폴더 열기는 이 번들 설정 저장소에, 형식별 속성은 실행 중에만 기억한다.</li>
  *     <li>노드 설정은 모델의 저장된 대화상자 설정을 읽는 {@code loadNodeSettings}를 부르지 않고 객체의 기본값에서 시작해 화면 값을 직접 넣는다.
  *     빈 설정을 읽으면 {@link DatabaseProducerSettings}의 새 연결·행 수 세기가 꺼지기 때문이다(그 클래스의 {@code loadSettings}).</li>
@@ -125,7 +129,7 @@ import java.util.Set;
  *     열 고르기는 파일 내보내기만 쓴다(테이블 복사는 열 매핑 단계의 건너뛰기).</li>
  *     <li>저장된 작업 편집({@link #openForTask}): 파일로 내보내는 작업은 {@code @export} 명령과 같은 길로 채운다. 작업의 형식·형식 속성·
  *     출력·원본 옵션을 {@link ExportCommand}로 만들어 넘기므로 옵션이 칸에 들어가고 Export Data…의 기본값은
- *     바뀌지 않는다. 데이터 형식 프로필과 내보낼 열도 칸에 넣고, 화면에 없는 SWT 설정(끝난 뒤 명령)은 그대로 다시 저장한다. 테이블 복사 작업은 읽은 설정과
+ *     바뀌지 않는다. 데이터 형식 프로필, 내보낼 열, 끝난 뒤 명령도 칸에 넣는다. 테이블 복사 작업은 읽은 설정과
  *     매핑을 그대로 복사 단계에 넘긴다(모델이 저장한 매핑이 SWT와 같게 되살아나도록). 결과 표 필터가 걸린 쿼리는 작업으로 저장하지 않는다:
  *     모델이 producer의 필터를 저장하지만 다시 읽지 않아 다른 행을 내보내게 되기 때문이다.</li>
  * </ul>
@@ -154,6 +158,8 @@ import java.util.Set;
  *   필터·정렬을 넣은 다시 쓰기가 접두어를 잃는다(앱 변경 #139, docs/chromite/swing-sql-exec-safety.md "문장 접두어")
  * - 2026-11-17 {@link #appliesExportQuery}: 방언이 하위 질의 형태를 주는 접두어 SELECT는 다시 실행해 내보냄({@code SQLQuery.hasSubqueryForm},
  *   앱 변경 #139 작업 6b, docs/chromite/shardsphere.md "접두어 문장 다시 읽기")
+ * - 2026-12-15 출력 페이지의 끝나면 명령 실행(명령, 작업 폴더), 저장된 작업의 명령을 칸에 넣음(앱 변경 #371,
+ *   docs/chromite/swing-data-transfer.md "끝나면 명령 실행")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -314,6 +320,10 @@ final class DataExportWizard extends DataTransferWizard {
         new JComboBox<>(StreamConsumerSettings.DataFileConflictBehavior.values());
     private final JCheckBox openFolderCheck = new JCheckBox(ToolsMessages.export_output_open_folder);
     private final JCheckBox deleteOnFailureCheck = new JCheckBox(ToolsMessages.export_output_delete_on_failure, true);
+    // The model's "execute process" step (ExecuteCommandEventProcessor); not remembered between exports
+    private final JCheckBox runCommandCheck = new JCheckBox(ToolsMessages.export_output_run_command);
+    private final JTextField commandField = new JTextField(30);
+    private final JTextField workingDirectoryField = new JTextField(30);
     private final JTextField timestampField = new JTextField(20);
     private final JCheckBox splitCheck = new JCheckBox(TransferOptionsMessages.output_split);
     private final JSpinner maxSizeSpinner = new JSpinner(new SpinnerNumberModel(Long.valueOf(1), Long.valueOf(1), Long.valueOf(Long.MAX_VALUE),
@@ -323,11 +333,6 @@ final class DataExportWizard extends DataTransferWizard {
      */
     @Nullable
     private final ExportCommand exportCommand;
-    /**
-     * The output settings of the saved task the wizard was opened for ({@link #openForTask}), or null.
-     */
-    @Nullable
-    private StreamConsumerSettings taskOutput;
 
     private DataExportWizard(
         @Nullable Window owner,
@@ -583,7 +588,8 @@ final class DataExportWizard extends DataTransferWizard {
      *     <li>Tables and views: listed with the other tables and views of their schema (as Export Data… on a table), the task's
      *     ones checked. A query: the query page.</li>
      *     <li>Files: the task's format, format properties and output options go into the fields as the options of an
-     *     {@code @export} command do ({@link ExportCommand}); its data format profile and exported columns too.</li>
+     *     {@code @export} command do ({@link ExportCommand}); its data format profile, exported columns and command after
+     *     the export too.</li>
      *     <li>A database (Copy Tables): the task's settings and mappings become those of the copy pages
      *     ({@link DatabaseCopyPages#applyTask}).</li>
      * </ul>
@@ -642,7 +648,7 @@ final class DataExportWizard extends DataTransferWizard {
             // A file task's source options come with the preset; a copy task's are put into the source settings page here
             wizard.extractPage.applyCommandOptions(getSourceOptions(loaded));
         } else if (loaded.getNodeSettings(consumer) instanceof StreamConsumerSettings output) {
-            wizard.taskOutput = output;
+            wizard.applyTaskCommand(output);
             wizard.selectProfile(output.getFormatterProfile());
             wizard.columnMappings.putAll(output.getDataMappings());
         }
@@ -720,6 +726,19 @@ final class DataExportWizard extends DataTransferWizard {
             sourceSettings.keySet().retainAll(EXPORT_PRODUCER_OPTIONS);
         }
         return sourceSettings;
+    }
+
+    /**
+     * Shows the command a saved task runs after the export (its "execute process" step) in the output page's fields.
+     */
+    private void applyTaskCommand(@NotNull StreamConsumerSettings output) {
+        // getEventProcessors, not getEventProcessorSettings: that one adds the step to the settings
+        Map<String, Object> command = output.getEventProcessors().get(ExecuteCommandEventProcessor.ID);
+        runCommandCheck.setSelected(command != null);
+        if (command != null) {
+            commandField.setText(CommonUtils.toString(command.get(ExecuteCommandEventProcessor.PROP_COMMAND)));
+            workingDirectoryField.setText(CommonUtils.toString(command.get(ExecuteCommandEventProcessor.PROP_WORKING_DIRECTORY)));
+        }
     }
 
     /**
@@ -898,14 +917,13 @@ final class DataExportWizard extends DataTransferWizard {
         if (deleteOnFailureCheck.isSelected()) {
             output.getEventProcessorSettings(FailedExportFileCleanerProcessor.ID);
         }
-        if (taskOutput != null) {
-            // Settings of the saved task that have no field on the pages (an SWT task's command after the export): kept as
-            // they were. Its data format profile and exported columns are in the fields (openForTask).
-            for (Map.Entry<String, Map<String, Object>> processorSettings : taskOutput.getEventProcessors().entrySet()) {
-                if (!processorSettings.getKey().equals(ShowInExplorerEventProcessor.ID)
-                    && !processorSettings.getKey().equals(FailedExportFileCleanerProcessor.ID)) {
-                    output.getEventProcessorSettings(processorSettings.getKey()).putAll(processorSettings.getValue());
-                }
+        if (isRunCommand()) {
+            // Only stored here: the step asks for approval every time it runs (ExecuteCommandEventProcessor)
+            Map<String, Object> command = output.getEventProcessorSettings(ExecuteCommandEventProcessor.ID);
+            command.put(ExecuteCommandEventProcessor.PROP_COMMAND, commandField.getText().trim());
+            String workingDirectory = workingDirectoryField.getText().trim();
+            if (!workingDirectory.isEmpty()) {
+                command.put(ExecuteCommandEventProcessor.PROP_WORKING_DIRECTORY, workingDirectory);
             }
         }
         if (run && exportCommand == null) {
@@ -965,6 +983,13 @@ final class DataExportWizard extends DataTransferWizard {
 
     private boolean isClipboardOutput() {
         return clipboardCheck.isSelected() && clipboardCheck.isEnabled();
+    }
+
+    /**
+     * Whether a command runs after the export: an export to files only, as the SWT output page offered it.
+     */
+    private boolean isRunCommand() {
+        return runCommandCheck.isSelected() && !isClipboardOutput();
     }
 
     @NotNull
@@ -1540,6 +1565,7 @@ final class DataExportWizard extends DataTransferWizard {
      */
     private final class OutputPage implements Page {
         private final JPanel panel = new JPanel(new BorderLayout());
+        private final JButton workingDirectoryBrowse = new JButton(ToolsMessages.button_browse);
 
         OutputPage() {
             DBPPreferenceStore preferences = getPreferences();
@@ -1584,12 +1610,17 @@ final class DataExportWizard extends DataTransferWizard {
             // Byte counts with digit grouping (10,000,000)
             maxSizeSpinner.setEditor(new JSpinner.NumberEditor(maxSizeSpinner, "#,##0")); //$NON-NLS-1$
             splitCheck.addActionListener(e -> updateEnablement());
+            runCommandCheck.addActionListener(e -> updateEnablement());
 
             JButton browse = new JButton(ToolsMessages.button_browse);
-            browse.addActionListener(e -> chooseFolder());
+            browse.addActionListener(e -> chooseFolder(folderField, ToolsMessages.export_output_choose_title));
             JPanel folderPanel = new JPanel(new BorderLayout(6, 0));
             folderPanel.add(folderField, BorderLayout.CENTER);
             folderPanel.add(browse, BorderLayout.EAST);
+            workingDirectoryBrowse.addActionListener(e -> chooseFolder(workingDirectoryField, ToolsMessages.export_output_working_directory));
+            JPanel workingDirectoryPanel = new JPanel(new BorderLayout(6, 0));
+            workingDirectoryPanel.add(workingDirectoryField, BorderLayout.CENTER);
+            workingDirectoryPanel.add(workingDirectoryBrowse, BorderLayout.EAST);
             StringBuilder variables = new StringBuilder();
             for (String variable : VARIABLES) {
                 variables.append(variables.isEmpty() ? "" : ", ").append(GeneralUtils.variablePattern(variable));
@@ -1614,17 +1645,25 @@ final class DataExportWizard extends DataTransferWizard {
                 TransferOptionsMessages.output_max_size_note);
             row = DataTransferObjects.addRow(form, row, null, clipboardCheck, null);
             row = DataTransferObjects.addRow(form, row, null, openFolderCheck, null);
-            DataTransferObjects.addRow(form, row, null, deleteOnFailureCheck, null);
-            panel.add(form, BorderLayout.NORTH);
+            row = DataTransferObjects.addRow(form, row, null, deleteOnFailureCheck, null);
+            row = DataTransferObjects.addRow(form, row, null, runCommandCheck, null);
+            row = DataTransferObjects.addRow(form, row, ToolsMessages.export_output_command, commandField, null);
+            DataTransferObjects.addRow(form, row, ToolsMessages.export_output_working_directory, workingDirectoryPanel, null);
+            // The rows are taller than the wizard's default size: they scroll instead of being cut off
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(form, BorderLayout.NORTH);
+            JScrollPane scroll = new JScrollPane(top);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            panel.add(scroll, BorderLayout.CENTER);
         }
 
-        private void chooseFolder() {
-            JFileChooser chooser = new JFileChooser(folderField.getText().trim());
+        private void chooseFolder(@NotNull JTextField field, @NotNull String title) {
+            JFileChooser chooser = new JFileChooser(field.getText().trim());
             chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-            chooser.setDialogTitle(ToolsMessages.export_output_choose_title);
+            chooser.setDialogTitle(title);
             if (chooser.showDialog(DataExportWizard.this, ToolsMessages.export_output_choose_button) == JFileChooser.APPROVE_OPTION) {
                 File folder = chooser.getSelectedFile();
-                folderField.setText(folder.getAbsolutePath());
+                field.setText(folder.getAbsolutePath());
             }
         }
 
@@ -1646,6 +1685,11 @@ final class DataExportWizard extends DataTransferWizard {
             maxSizeSpinner.setEnabled(splitCheck.isSelected() && splitCheck.isEnabled());
             openFolderCheck.setEnabled(toFile);
             deleteOnFailureCheck.setEnabled(toFile);
+            runCommandCheck.setEnabled(toFile);
+            boolean runCommand = isRunCommand();
+            commandField.setEnabled(runCommand);
+            workingDirectoryField.setEnabled(runCommand);
+            workingDirectoryBrowse.setEnabled(runCommand);
         }
 
         @NotNull
@@ -1693,6 +1737,9 @@ final class DataExportWizard extends DataTransferWizard {
                     return NLS.bind(TransferOptionsMessages.output_error_timestamp, timestampField.getText().trim());
                 } catch (ParseException e) {
                     // The spinner keeps its last valid value
+                }
+                if (isRunCommand() && commandField.getText().isBlank()) {
+                    return ToolsMessages.export_output_error_command;
                 }
             }
             String encoding = getEncoding();
@@ -1825,6 +1872,12 @@ final class DataExportWizard extends DataTransferWizard {
                 }
                 if (openFolderCheck.isSelected()) {
                     summary.append(ToolsMessages.export_summary_open_folder).append('\n');
+                }
+                if (isRunCommand()) {
+                    summary.append(NLS.bind(ToolsMessages.export_summary_run_command, commandField.getText().trim())).append('\n');
+                    if (!workingDirectoryField.getText().isBlank()) {
+                        summary.append(NLS.bind(ToolsMessages.export_summary_working_directory, workingDirectoryField.getText().trim())).append('\n');
+                    }
                 }
             }
             text.setText(summary.toString());
