@@ -37,6 +37,7 @@ import com.seizia.chromite.model.task.DBTTaskFolderEvent;
 import com.seizia.chromite.model.task.DBTTaskListener;
 import com.seizia.chromite.model.task.DBTTaskManager;
 import com.seizia.chromite.model.task.DBTTaskRun;
+import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
@@ -65,7 +66,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -90,6 +93,10 @@ import java.util.Set;
  *     <li>복사(오른쪽 클릭 메뉴): SWT의 Copy task처럼 새 이름을 묻고 형식·설명·폴더·설정(작업 변수 포함)을 깊은 복사한 새 작업을 만든 뒤,
  *     편집 화면이 있는 형식이면 그 편집을 연다. 일정은 복사하지 않는다: 복사본이 같은 시각에 함께 돌게 된다.</li>
  *     <li>삭제는 확인한다(Delete / Cancel, Cancel이 기본).</li>
+ *     <li>도구 > 최근 작업({@link #fillRecentTasksMenu}): 마지막으로 실행한 작업 몇 개를 실행 기록에서 읽어 보이고, 고르면 이 창의 실행과 같은
+ *     {@link #runTask}로 돈다(같은 확인·알림, 실행 중 표시). 이 창이 숨어 있어도 알림은 주 창에 뜬다.</li>
+ *     <li>작업 변수: 실행은 저장된 값으로 돌고 묻지 않는다(사용자 결정 D45). 대신 실행 로그 첫머리에 어떤 변수를 저장된 값으로 썼는지
+ *     이름을 적는다({@link #logStoredVariables}, 손 실행과 예약 실행 모두). 값은 적지 않는다: 비밀인지 알 표시가 없다.</li>
  *     <li>작업 관리자의 변경 알림({@link DBTTaskListener})으로 다른 곳에서 저장한 작업도 바로 보인다. 알림은 아무 스레드에서나 오므로
  *     EDT에서 다시 읽는다.</li>
  * </ul>
@@ -109,6 +116,8 @@ import java.util.Set;
  *   docs/chromite/swing-database-tasks.md "SQL 스크립트 작업"
  * - 2026-12-15 작업 복사(오른쪽 클릭 메뉴의 Copy…, SWT의 Copy task). 앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사"
  * - 2026-12-15 실행이 끝나면(성공·실패) 작업 완료 소리(켰을 때만, SWT의 작업 완료 알림 소리). 앱 변경 379, docs/chromite/swing-notifications.md
+ * - 2026-12-15 실행 로그에 저장된 값으로 쓴 작업 변수의 이름, 도구 > 최근 작업 메뉴(실행은 이 창과 같은 {@link #runTask}). 앱 변경 385,
+ *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업"
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -117,6 +126,8 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     // The log viewer reads at most the end of a long log
     private static final int MAX_LOG_CHARS = 1_000_000;
     private static final DateTimeFormatter SHORT_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm"); //$NON-NLS-1$
+    // As many as SWT's recent tasks menu showed
+    private static final int MAX_RECENT_TASKS = 5;
 
     private final TasksModel model = new TasksModel();
     private final JTable table = new JTable(model);
@@ -402,28 +413,37 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
     //////////////////////////////////////////////////////////
     // Commands
 
-    /**
-     * Runs the selected task in the background. A native tool task needs a local client on its connection (the handler
-     * would otherwise take the driver's first client, which may be downloaded); its command line is approved in the handler.
-     * Other task types are confirmed here.
-     */
     private void runSelected() {
         DBTTask task = getSelectedTask();
-        if (task == null || isRunning(task)) {
+        if (task != null) {
+            runTask(task, this);
+        }
+    }
+
+    /**
+     * Runs a task in the background: Run of this window and Tools > Recent Tasks. A native tool task needs a local client on
+     * its connection (the handler would otherwise take the driver's first client, which may be downloaded); its command line
+     * is approved in the handler. Other task types are confirmed here.
+     *
+     * @param owner where the questions and the notification at the end go (this window, or the main window for the menu,
+     *              which works also while this window is hidden)
+     */
+    void runTask(@NotNull DBTTask task, @NotNull Component owner) {
+        if (isRunning(task)) {
             return;
         }
         if (NativeBackupRestore.isNativeToolTask(task.getType())) {
             DBPDataSourceContainer container = NativeBackupRestore.getTaskConnection(task);
             DBPNativeClientLocation client = container == null ? null : NativeBackupRestore.findConnectionClient(container);
             if (container != null && client == null) {
-                JOptionPane.showMessageDialog(this, NLS.bind(DatabaseTasksMessages.tasks_no_client, container.getName()),
+                JOptionPane.showMessageDialog(owner, NLS.bind(DatabaseTasksMessages.tasks_no_client, container.getName()),
                     task.getName(), JOptionPane.WARNING_MESSAGE);
                 return;
             }
         } else {
             String details = describeRun(task);
             String question = NLS.bind(DatabaseTasksMessages.tasks_run_confirm, task.getName(), task.getType().getName());
-            if (!SwingPlatformUI.confirmChange(this, details == null ? question : question + "\n\n" + details, //$NON-NLS-1$
+            if (!SwingPlatformUI.confirmChange(owner, details == null ? question : question + "\n\n" + details, //$NON-NLS-1$
                 DatabaseTasksMessages.tasks_run_confirm_title, DatabaseTasksMessages.tasks_run,
                 details == null ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE)) {
                 return;
@@ -443,17 +463,22 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
                 @Override
                 public void subTaskFinished(@Nullable DBTTask t, @Nullable Throwable error, @Nullable Object settings) {
                 }
+
+                @Override
+                public void checkBeforeRun(@NotNull DBTTask t) {
+                    logStoredVariables(t);
+                }
             });
         } catch (DBException e) {
             log.debug("Can't run the task", e);
-            ErrorDialog.show(this, task.getName(), ErrorText.describe(e), e);
+            ErrorDialog.show(owner, task.getName(), ErrorText.describe(e), e);
             return;
         }
         running.add(task.getId());
         job.addJobChangeListener(new JobChangeAdapter() {
             @Override
             public void done(IJobChangeEvent event) {
-                SwingUtilities.invokeLater(() -> taskDone(task));
+                SwingUtilities.invokeLater(() -> taskDone(task, owner));
             }
         });
         // Rows updated, not the whole table changed: that would clear the selection
@@ -463,10 +488,65 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
         updateActions();
     }
 
-    private void taskDone(@NotNull DBTTask task) {
+    /**
+     * Writes into the run's log which task variables the run takes with their stored values (job thread, while the task
+     * runner sends this thread's log lines to the run's log). Every run of a saved task, by hand or scheduled, comes here
+     * before its handler starts. The runs never ask for the values (user decision D45, 2026-12-15), also when the task
+     * was saved to ask ({@code promptTaskVariables}); the line says so then. Only the names are written: a task variable
+     * has no mark for a secret, and its value can be a password.
+     */
+    static void logStoredVariables(@NotNull DBTTask task) {
+        Map<DBTTask, Map<String, Object>> variables = new LinkedHashMap<>();
+        try {
+            DBTaskUtils.collectTaskVariables(task, t -> true, variables);
+        } catch (DBException e) {
+            log.debug("Can't read the task variables", e);
+            return;
+        }
+        for (Map.Entry<DBTTask, Map<String, Object>> entry : variables.entrySet()) {
+            DBTTask owner = entry.getKey();
+            boolean prompt = CommonUtils.toBoolean(owner.getProperties().get(DBTaskUtils.TASK_PROMPT_VARIABLES));
+            String line = NLS.bind(prompt ? DatabaseTasksMessages.tasks_log_variables_not_asked : DatabaseTasksMessages.tasks_log_variables,
+                String.join(", ", entry.getValue().keySet())); //$NON-NLS-1$
+            // A task that runs other tasks (none in Chromite yet) names the task of each line
+            log.info(owner == task ? line : owner.getName() + ": " + line); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Tools > Recent Tasks: the tasks of the active project that ran last, the latest first (SWT's recent tasks of
+     * Database > Tasks), each running as Run does. Read from the run records when the menu opens, so a deleted task is gone;
+     * the menu is off when no task has run.
+     */
+    void fillRecentTasksMenu(@NotNull JMenu menu, @NotNull Component owner) {
+        menu.removeAll();
+        DBTTaskManager manager = getTaskManager();
+        List<DBTTask> tasks = new ArrayList<>();
+        if (manager != null) {
+            for (DBTTask task : manager.getAllTasks()) {
+                if (task.getLastRun() != null) {
+                    tasks.add(task);
+                }
+            }
+        }
+        tasks.sort(Comparator.comparing((DBTTask task) -> task.getLastRun().getStartTime()).reversed());
+        for (int i = 0; i < Math.min(tasks.size(), MAX_RECENT_TASKS); i++) {
+            DBTTask task = tasks.get(i);
+            JMenuItem item = new JMenuItem((i + 1) + " " + task.getName()); //$NON-NLS-1$
+            item.setMnemonic(KeyEvent.VK_1 + i);
+            item.setToolTipText(task.getType().getName());
+            item.setEnabled(!isRunning(task));
+            item.addActionListener(e -> runTask(task, owner));
+            menu.add(item);
+        }
+        menu.setEnabled(menu.getItemCount() > 0);
+    }
+
+    private void taskDone(@NotNull DBTTask task, @NotNull Component owner) {
         running.remove(task.getId());
         reload();
-        if (!(SwingUtilities.getWindowAncestor(this) instanceof JFrame frame)) {
+        Window window = owner instanceof Window ownerWindow ? ownerWindow : SwingUtilities.getWindowAncestor(owner);
+        if (!(window instanceof JFrame frame)) {
             return;
         }
         DBTTaskRun run = task.getLastRun();

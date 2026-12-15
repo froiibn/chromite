@@ -36,6 +36,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 작업 복사 문구 tasks_copy* 추가(앱 변경 355, docs/chromite/swing-database-tasks.md "작업 복사")
  * - 2026-12-15 일정을 켤 때 끝나고 실행할 명령의 작업 폴더 문구 tasks_schedule_finish_command_directory 추가(앱 변경 #371,
  *   docs/chromite/task-scheduling.md)
+ * - 2026-12-15 작업 변수 표 variables_*, 실행 로그의 작업 변수 줄 tasks_log_variables*, 최근 작업 메뉴 tasks_recent(앱 변경 385,
+ *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업")
  */
 public class DatabaseTasksMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.DatabaseTasksMessages"; //$NON-NLS-1$
@@ -113,6 +115,17 @@ public class DatabaseTasksMessages extends NLS {
     public static String script_error_connections;
     public static String script_error_scripts;
     public static String script_error_missing;
+    public static String variables_label;
+    public static String variables_button;
+    public static String variables_title;
+    public static String variables_add;
+    public static String variables_column_name;
+    public static String variables_column_value;
+    public static String variables_error_name;
+    public static String variables_error_duplicate;
+    public static String tasks_log_variables;
+    public static String tasks_log_variables_not_asked;
+    public static String tasks_recent;
     public static String tasks_schedule;
     public static String tasks_column_schedule;
     public static String tasks_column_next_run;

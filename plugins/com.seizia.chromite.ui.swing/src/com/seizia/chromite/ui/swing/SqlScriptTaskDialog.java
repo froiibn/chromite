@@ -26,6 +26,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.task.DBTTask;
+import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
@@ -41,6 +42,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * SQL 스크립트 작업(여러 스크립트 파일을 연결에서 순서대로 실행) 만들기·고치기 대화상자. Database Tasks의 새 SQL 스크립트 작업…과
@@ -54,10 +56,13 @@ import java.util.List;
  *     <li>스크립트는 파일 경로를 저장한다(SWT는 프로젝트 안 상대 경로도 씀. 모델이 둘 다 읽음). 순서를 위·아래로 바꾼다.</li>
  *     <li>옵션은 SWT와 같은 세 가지다. "첫 오류에서 멈춤"은 모델의 {@code ignoreErrors}의 반대이고 기본으로 켠다(브리프). "문장마다 커밋"은
  *     SWT의 자동 커밋이며 기본으로 끈다. 커밋하지 않은 트랜잭션은 실행 끝에 묻는다는 안내를 둔다.</li>
+ *     <li>작업 변수(SWT 설정 페이지의 Variables 단추가 연 대화상자)는 이 대화상자 안의 표다({@link TaskVariablesPanel}). 스크립트의
+ *     {@code ${이름}}이 쓰는 값이라 스크립트 바로 아래에 둔다. 저장하면 바뀐 변수만 작업에 쓴다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-database-tasks.md "SQL 스크립트 작업")
+ * - 2026-12-15 작업 변수 표(앱 변경 385, P46, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 final class SqlScriptTaskDialog extends JDialog {
 
@@ -75,6 +80,7 @@ final class SqlScriptTaskDialog extends JDialog {
     private final JCheckBox stopOnErrorCheck = new JCheckBox(DatabaseTasksMessages.script_stop_on_error, true);
     private final JCheckBox autoCommitCheck = new JCheckBox(DatabaseTasksMessages.script_auto_commit);
     private final JCheckBox dumpResultsCheck = new JCheckBox(DatabaseTasksMessages.script_dump_results);
+    private final TaskVariablesPanel variablesPanel;
     @Nullable
     private static File lastDirectory;
 
@@ -83,6 +89,7 @@ final class SqlScriptTaskDialog extends JDialog {
             ModalityType.APPLICATION_MODAL);
         this.project = project;
         this.task = task;
+        variablesPanel = new TaskVariablesPanel(task == null ? Map.of() : DBTaskUtils.getVariables(task));
         setIconImages(ChromiteIcons.getWindowIcons());
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
@@ -147,6 +154,7 @@ final class SqlScriptTaskDialog extends JDialog {
         row = DataTransferObjects.addRow(form, row, DatabaseTasksMessages.script_name, nameField, null);
         row = DataTransferObjects.addRow(form, row, DatabaseTasksMessages.script_connections, connectionPanel, null);
         row = DataTransferObjects.addRow(form, row, DatabaseTasksMessages.script_scripts, scriptPanel, null);
+        row = DataTransferObjects.addRow(form, row, DatabaseTasksMessages.variables_label, variablesPanel, null);
         row = DataTransferObjects.addRow(form, row, null, options, null);
         // Wraps at the form's width (a long label would widen the dialog)
         DataTransferObjects.addRow(form, row, null, DatabaseTaskDialog.FormPanel.note(DatabaseTasksMessages.script_note), null);
@@ -286,7 +294,7 @@ final class SqlScriptTaskDialog extends JDialog {
                 return NLS.bind(DatabaseTasksMessages.script_error_missing, script);
             }
         }
-        return null;
+        return variablesPanel.validateInput();
     }
 
     private static boolean isMissingFile(@NotNull String script) {
@@ -311,7 +319,9 @@ final class SqlScriptTaskDialog extends JDialog {
         settings.setAutoCommit(autoCommitCheck.isSelected());
         settings.setDumpQueryResultsToLog(dumpResultsCheck.isSelected());
         try {
-            DTSavedTasks.saveScriptTask(project, settings, nameField.getText().strip(), task);
+            DBTTask saved = DTSavedTasks.saveScriptTask(project, settings, nameField.getText().strip(), task);
+            // The save keeps the task's variables; a change in the table is written over them
+            TaskVariablesPanel.store(saved, variablesPanel.getVariables());
         } catch (DBException e) {
             log.debug("Can't save the task", e);
             ErrorDialog.show(this, getTitle(), ErrorText.describe(e), e);

@@ -37,6 +37,7 @@ import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.model.task.DBTTaskExecutionListener;
 import com.seizia.chromite.model.task.DBTTaskType;
+import com.seizia.chromite.model.task.DBTaskUtils;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.tools.transfer.DTConstants;
 import com.seizia.chromite.tools.transfer.DataTransferPipe;
@@ -96,6 +97,8 @@ import java.util.Map;
  * - 2026-11-08 작업으로 저장, 저장된 작업 고치기({@link #saveAsTask}, {@link #setSavedTask}) (docs/chromite/swing-database-tasks.md "데이터 전송 작업")
  * - 2026-12-15 전송이 끝나면(성공·실패, 취소는 빼고) 작업 완료 소리(켰을 때만, SWT의 작업 완료 알림 소리). 앱 변경 379,
  *   docs/chromite/swing-notifications.md
+ * - 2026-12-15 저장된 내보내기 작업을 고칠 때 작업 저장 옆의 변수… 단추(SWT 마법사의 Variables). 바꾼 변수는 작업 저장이 쓴다
+ *   ({@link #editVariables}, 앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 abstract class DataTransferWizard extends JDialog {
 
@@ -179,6 +182,7 @@ abstract class DataTransferWizard extends JDialog {
     private final JButton finishButton = new JButton(ToolsMessages.wizard_button_finish);
     private final JButton cancelButton = new JButton(ToolsMessages.button_cancel);
     private final JButton saveTaskButton = new JButton(DatabaseTasksMessages.tasks_save_as);
+    private final JButton variablesButton = new JButton(DatabaseTasksMessages.variables_button);
     private final JLabel progressLabel = new JLabel(" ");
     private final JProgressBar progressBar = new JProgressBar();
     private final JTextArea errorArea = new JTextArea(4, 40);
@@ -196,6 +200,11 @@ abstract class DataTransferWizard extends JDialog {
      */
     @Nullable
     private DBTTask savedTask;
+    /**
+     * The task variables as changed with Variables…, written by the next save; null when they were not changed.
+     */
+    @Nullable
+    private Map<String, Object> editedVariables;
 
     DataTransferWizard(@Nullable Window owner, @NotNull String title) {
         super(owner, title, ModalityType.APPLICATION_MODAL);
@@ -251,8 +260,10 @@ abstract class DataTransferWizard extends JDialog {
         finishButton.addActionListener(e -> finish());
         cancelButton.addActionListener(e -> cancelOrClose());
         saveTaskButton.addActionListener(e -> saveAsTask());
+        variablesButton.addActionListener(e -> editVariables());
         JPanel taskButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         taskButtons.add(saveTaskButton);
+        taskButtons.add(variablesButton);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(backButton);
         buttons.add(nextButton);
@@ -456,6 +467,9 @@ abstract class DataTransferWizard extends JDialog {
         saveTaskButton.setText(savedTask == null ? DatabaseTasksMessages.tasks_save_as : DatabaseTasksMessages.tasks_save);
         saveTaskButton.setEnabled(!progress && saveProblem == null);
         saveTaskButton.setToolTipText(saveProblem != null ? saveProblem : DatabaseTasksMessages.tasks_save_tip);
+        // Only a saved task of a type that takes variables (an export) has them; Save Task writes the change
+        variablesButton.setVisible(savedTask != null && savedTask.getType().supportsVariables());
+        variablesButton.setEnabled(!progress);
         // Finish is never the default button: Enter on the last page must not start the transfer (it can truncate or
         // drop target tables)
         getRootPane().setDefaultButton(progress ? cancelButton : nextButton.isEnabled() ? nextButton : null);
@@ -547,6 +561,11 @@ abstract class DataTransferWizard extends JDialog {
         try {
             savedTask = ProgressDialog.runTask(DatabaseTasksMessages.tasks_saving,
                 monitor -> DTSavedTasks.saveTransferTask(monitor, settings, name.toString().strip(), existing));
+            // The save keeps the task's variables; those changed with Variables… are written over them
+            if (editedVariables != null) {
+                TaskVariablesPanel.store(savedTask, editedVariables);
+                editedVariables = null;
+            }
         } catch (DBException e) {
             log.debug("Can't save the task", e);
             ErrorDialog.show(this, DatabaseTasksMessages.tasks_save_title, ErrorText.describe(e), e);
@@ -555,6 +574,21 @@ abstract class DataTransferWizard extends JDialog {
         updateButtons();
         JOptionPane.showMessageDialog(this, NLS.bind(DatabaseTasksMessages.tasks_saved, savedTask.getName()),
             DatabaseTasksMessages.tasks_save_title, JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /**
+     * Variables…: the task variables of the saved task this wizard edits (the variables of an export query). The change is
+     * kept until Save Task writes it, as the other settings of the wizard.
+     */
+    private void editVariables() {
+        if (savedTask == null) {
+            return;
+        }
+        Map<String, Object> variables = TaskVariablesPanel.edit(this, savedTask.getName(),
+            editedVariables != null ? editedVariables : DBTaskUtils.getVariables(savedTask));
+        if (variables != null) {
+            editedVariables = variables;
+        }
     }
 
     private void cancelOrClose() {

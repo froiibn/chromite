@@ -121,14 +121,32 @@ PostgreSQL·MySQL/MariaDB의 백업·복원([swing-backup-restore.md](swing-back
 ### 작업 변수
 
 SWT 제품의 작업 설정 마법사는 데이터 내보내기·SQL 스크립트 작업에 작업 변수(`taskVariables`), "실행 때 변수 묻기"(`promptTaskVariables`), 실행 문맥
-(`taskContext`: 기본 카탈로그·스키마)을 설정 옆에 저장했다. Swing에는 이 값을 넣거나 고치는 화면이 없고, 이 값을 가진 작업은 SWT 제품이나 손으로 고친
-작업 파일에서 온다.
+(`taskContext`: 기본 카탈로그·스키마)을 설정 옆에 저장했다. Swing은 작업 변수를 편집 화면에서 고친다. 묻기 설정과 실행 문맥은 넣는 화면이 없고
+SWT 제품이나 손으로 고친 작업 파일에서 온다.
 
-- **편집해 저장해도 남는다.** 데이터 전송 마법사의 작업 저장과 SQL 스크립트 작업 대화상자의 저장은 원래 작업의 세 값을 그대로 둔다.
+- **변수 편집**(2026-12-15, 앱 변경 385):
+  - SQL 스크립트 작업 대화상자의 **변수** 표(이름 / 값, 추가 / 제거). 저장할 때 표의 변수가 작업에 저장된다(표가 비면 변수를 지움).
+  - 데이터 내보내기 마법사의 **변수…** 단추(한국어 "변수", 작업 저장 옆): 저장된 작업을 고칠 때만 보인다. 작은 대화상자(이름 / 값, 추가 / 제거,
+    확인 / 취소)에서 고친 값은 **작업 저장**에서 저장된다(SWT와 같음). 가져오기·테이블 복사는 작업 변수를 쓰지 않아 단추가 없다.
+  - 이름이 비었거나 같은 이름이 두 번 있으면 알리고 저장하지 않는다. 고치지 않은 값은 원래 값(숫자 등)으로 남는다.
+  - "실행 때 변수 묻기" 칸은 두지 않는다. 실행 때 묻지 않기로 했기 때문이다(사용자 결정 D45).
+- **편집해 저장해도 남는다.** 데이터 전송 마법사의 작업 저장과 SQL 스크립트 작업 대화상자의 저장은 묻기 설정과 실행 문맥을 그대로 두고,
+  변수는 위 편집에서 고친 것만 바뀐다.
 - **실행은 저장된 값으로 돈다.** SQL 스크립트 작업의 `${이름}`은 저장된 변수 값으로 바뀌고(SQL 스크립트 처리기), 내보내기의 쿼리 원본도 같은 변수를 받는다.
-  데이터 전송 원본은 실행 문맥의 카탈로그·스키마에서 돈다. "실행 때 변수 묻기"가 켜져 있어도 묻지 않는다(손 실행과 예약 실행 모두).
-  작업 로그에는 변수를 쓴다는 줄이 없고, 바뀐 뒤의 문장만 남는다(예: `INSERT … VALUES ('저장된 값')`).
-- 실행 때 묻기와 변수 편집 화면은 사용자 결정을 기다린다(swt-parity C-43a, 아래 "남긴 것").
+  데이터 전송 원본은 실행 문맥의 카탈로그·스키마에서 돈다. "실행 때 변수 묻기"가 켜져 있어도 묻지 않는다(손 실행, 최근 작업 메뉴, 예약 실행 모두).
+- **작업 로그에 남긴다**(2026-12-15, 앱 변경 385): 변수가 있는 작업은 실행 처음(처리기 시작 전)에 한 줄을 남긴다.
+  - `Task variables used with their stored values: chr_v, chr_other`(한국어 "저장된 값으로 쓴 작업 변수: …").
+  - 묻기 설정이 켜진 작업은 `Task variables used with their stored values, not asked (the task is set to ask before a run): …`
+    (한국어 "묻지 않고 저장된 값으로 쓴 작업 변수(작업은 실행 전에 묻도록 저장됨): …").
+  - 이름만 적고 값은 적지 않는다. 작업 변수에는 비밀 값 표시가 없어 어느 값이든 비밀번호일 수 있기 때문이다. 바뀐 뒤의 문장은 지금처럼 로그에 남는다.
+  - 다른 작업을 품은 작업이면 그 작업의 변수는 `이름: `을 앞에 붙여 따로 적는다.
+
+### 최근 작업
+
+- **도구 > 최근 작업**(Recent Tasks, 2026-12-15, 앱 변경 385): 마지막으로 실행한 작업 5개, 최근에 실행한 것부터. 항목은 `1 이름`(번호가 니모닉),
+  도구 설명은 작업 형식. 아직 실행하지 않은 작업은 나오지 않고, 하나도 없으면 메뉴가 꺼진다. 도구 메뉴를 열 때마다 다시 채우므로 새 실행·삭제가 바로 보인다.
+- 고르면 Database Tasks의 **실행**과 같은 길로 돈다: 같은 확인(취소가 기본), 읽기 전용·연결 형식 제한, 네이티브 도구의 명령 승인, 작업 로그와 변수 줄,
+  끝나면 알림과 완료 소리. Database Tasks 창이 숨어 있어도 되고 알림은 주 창에 뜬다. 실행 중인 작업은 꺼진다.
 
 ## 구조
 
@@ -142,20 +160,22 @@ SWT 제품의 작업 설정 마법사는 데이터 내보내기·SQL 스크립�
 | `ui.swing` `NativeBackupRestoreDialog` | 스크립트 방식(세 번째 방식), 실행 전 확인(`confirmRun`), 작업으로 저장·작업 저장(`saveAsTask`), 저장된 작업 열기(`openTask`, `applySettings`) |
 | `ui.swing` `BackupRestoreCommands` | Run Script with Native Client…(Object Explorer), Run with Native Client…(쿼리 창, `findEditorTarget`) |
 | `ui.swing` `ObjectExplorerPanel` | Tasks 메뉴 항목, 대상(`getScriptTarget`) |
-| `ui.swing` `MainFrame` | Database Tasks 도구 창(`databaseTasks`), Query 메뉴 항목 |
-| `ui.swing` `DatabaseTasksPanel` (새) | Database Tasks 도구 창. 2026-11-08 데이터 전송·SQL 스크립트 작업 편집, 새 SQL 스크립트 작업, 실행 확인의 작업 내용. 작업 복사(`copySelected`) |
+| `ui.swing` `MainFrame` | Database Tasks 도구 창(`databaseTasks`), Query 메뉴 항목, 도구 > 최근 작업(도구 메뉴를 열 때 채움) |
+| `ui.swing` `DatabaseTasksPanel` (새) | Database Tasks 도구 창. 2026-11-08 데이터 전송·SQL 스크립트 작업 편집, 새 SQL 스크립트 작업, 실행 확인의 작업 내용. 작업 복사(`copySelected`). 실행 길(`runTask`, 최근 작업 메뉴도 씀), 최근 작업 메뉴 채우기(`fillRecentTasksMenu`), 작업 로그의 변수 줄(`logStoredVariables`, 실행 감시자의 `checkBeforeRun`에서) |
+| `ui.swing` `TaskVariablesPanel` (새) | 작업 변수 표(이름 / 값, 추가 / 제거, 검사), 작은 대화상자(`edit`), 작업에 저장(`store`) |
+| `ui.swing` `TaskScheduler` | 예약 실행의 `checkBeforeRun`에서도 변수 줄을 남김 |
 | `ui.swing` `ConnectionSettingsPanel` | 연결 속성의 로컬 클라이언트 칸 |
 | `ui.swing` `internal/DatabaseTasksMessages` (새), `BackupRestoreMessages`, `ConnectionMessages` | 화면 문구(영어·한국어) |
 | `model.ai.tools` `NativeBackupTools` | 로컬 클라이언트 안내 문구에 연결 편집기의 칸을 더함 |
 | `data.transfer` `tools/transfer/task/DTSavedTasks` (새) | 데이터 전송 작업 저장(`saveTransferTask`, SWT 형식)·읽기(`loadTransferTask`), SQL 스크립트 작업 저장·읽기, 목록용 연결(`findTaskConnection`)·대상 변경(`getTargetChanges`). 고친 작업을 저장할 때 작업 변수·묻기 설정·실행 문맥 보존(`storeTask`, `KEPT_TASK_KEYS`) |
 | `data.transfer` `tools/sql/task/SQLScriptExecuteHandler` | 커밋 방식을 바꾸지 않음, 묻지 않고 커밋·롤백하지 않음, 실행 전·후 열린 트랜잭션 질문 |
 | `data.transfer` `internal/DTMessages` | 스크립트 작업의 트랜잭션 질문 문구(`sql_script_task_txn_*`, 영어·한국어) |
-| `ui.swing` `DataTransferWizard` | 작업으로 저장 단추(`saveAsTask`), 편집 중인 작업(`setSavedTask`), `prepareTransfer(run)`, 작업 설정을 진행 페이지와 돌리는 `ReportingSettings`·`loadTaskSettings` |
+| `ui.swing` `DataTransferWizard` | 작업으로 저장 단추(`saveAsTask`), 편집 중인 작업(`setSavedTask`), `prepareTransfer(run)`, 작업 설정을 진행 페이지와 돌리는 `ReportingSettings`·`loadTaskSettings`. 변수… 단추(`editVariables`, 작업 저장에서 저장) |
 | `ui.swing` `DataExportWizard` | 내보내기·복사 작업 편집(`openForTask`, 작업의 값을 `ExportCommand`로), 필터 걸린 쿼리는 저장하지 않음 |
 | `ui.swing` `DatabaseCopyPages` | 복사 작업의 설정·매핑을 그대로 씀(`applyTask`), 대상 미리 고르기, 건너뛴 테이블 파이프 되살리기 |
 | `ui.swing` `DataImportWizard`, `DataImportTargetPage` | 가져오기 작업 편집(`openForTask`, 열 선택 다시 적용), 새 테이블 이름·스키마 미리 고르기 |
 | `ui.swing` `DataTransferObjects` | 저장된 형식 속성을 속성 형식으로 바꾸기(`convertProcessorProperties`) |
-| `ui.swing` `SqlScriptTaskDialog` (새) | SQL 스크립트 작업 만들기·고치기 |
+| `ui.swing` `SqlScriptTaskDialog` (새) | SQL 스크립트 작업 만들기·고치기, 변수 표 |
 | `ui.swing` `SwingPlatformUI` | `openEntityEditor`: 개체 탐색기에서 그 객체를 고르고 Object Details를 엶(B-E12, `MainFrame.openObjectDetails`) |
 
 작업은 모델의 작업 관리자(`DBTTaskManager`, 프로젝트의 `.chromite/tasks.json`)에 저장되고, 실행 기록과 로그도 모델이 남긴다(`TaskRunJob`, 작업 통계 폴더).
@@ -272,13 +292,13 @@ SWT 제품의 작업 설정 마법사는 데이터 내보내기·SQL 스크립�
 
 | 항목 | DBeaver(SWT) | Chromite |
 |---|---|---|
-| 작업 목록 | Database Tasks 보기(폴더, 범주·형식별 묶기, 만들기 마법사, 작업 변수, 최근 작업 메뉴, 완료 소리) | 한 표(이름, 형식, 연결, 마지막 실행·결과·시간), 실행·편집·복사·로그·삭제. 폴더·묶기·변수 편집·최근 작업 메뉴 없음 |
+| 작업 목록 | Database Tasks 보기(폴더, 범주·형식별 묶기, 만들기 마법사, 작업 변수, 최근 작업 메뉴, 완료 소리) | 한 표(이름, 형식, 연결, 마지막 실행·결과·시간), 실행·편집·복사·로그·삭제. 도구 > 최근 작업(최근 실행 순 5개, SWT는 Database > Tasks에 고친 시각 순). 폴더·묶기 없음 |
 | 저장된 네이티브 작업 실행 | 묻지 않고 실행 | 실행할 때 실제 명령줄 승인(이번만 / 항상 허용 / 취소) |
 | 로컬 클라이언트 없을 때 | 드라이버의 첫 클라이언트(내려받을 수 있음) | 실행하지 않고 안내 |
 | SQL*Plus 로그온 | `user/"암호"@url` 인수 | `/nolog` + 표준 입력 `CONNECT`, 실패하면 종료, 스키마를 현재 스키마로 |
 | 스크립트 실행 화면 | 마법사(작업 설정 페이지) + 편집기 "네이티브 클라이언트로 실행"(`sql.executors`) | 백업·복원 대화상자의 스크립트 방식, Query 메뉴 항목, 실행 전 확인 |
 | 로컬 클라이언트 고르기 | PostgreSQL·MySQL 연결 페이지 | 연결 속성의 로컬 클라이언트 칸(네이티브 클라이언트가 있는 드라이버) + 대화상자의 로컬 클라이언트 페이지 |
-| 데이터 전송 작업 저장·편집 | 작업 설정 마법사(작업 페이지, 작업 변수) | 각 마법사의 작업으로 저장…(이름만 물음), 편집은 같은 마법사. 저장 형식은 같음. 작업 변수는 고쳐 저장해도 남지만 넣는 화면과 실행 때 묻기가 없음. 폴더 없음 |
+| 데이터 전송 작업 저장·편집 | 작업 설정 마법사(작업 페이지, 작업 변수) | 각 마법사의 작업으로 저장…(이름만 물음), 편집은 같은 마법사. 저장 형식은 같음. 작업 변수는 내보내기 마법사의 변수…와 스크립트 작업 대화상자의 변수 표로 고침. 실행 때 묻지 않고 작업 로그에 쓴 변수 이름을 남김. 폴더 없음 |
 | 작업 실행 확인 | 묻지 않음 | 실행 / 취소(취소가 기본), 대상 비우기·다시 만들기와 스크립트 목록을 적음 |
 | SQL 스크립트 작업의 커밋 | 자동 커밋을 끄면 끝에 커밋, 오류면 롤백. 자동 커밋 세션은 수동으로 바꿨다 되돌림 | 세션의 커밋 방식을 바꾸지 않음. 세션에 열린 트랜잭션(자동 커밋의 명시적 트랜잭션 포함)이 있으면 실행 전·후에 커밋 / 롤백을 물음 |
 | SWT 작업의 "끝나면 테이블 열기" | 객체 편집기 | 개체 탐색기에서 그 테이블을 고르고 Object Details를 엶 |
@@ -495,6 +515,29 @@ SELECT COUNT(*) AS cnt FROM chr_267_t;
 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 데이터 내보내기·가져오기·테이블 복사 마법사의 작업 저장, SQL 스크립트 작업 대화상자의 저장,
 Database Tasks의 오른쪽 클릭 메뉴.
 
+## 확인: 작업 변수 편집, 작업 로그의 변수 줄, 최근 작업 (2026-12-15, 앱 변경 385)
+
+빌드한 앱(빈 작업 공간, 앱 안의 시험 에이전트로 조작)에서 번들 SQLite로 확인했다. 스크립트는 `INSERT INTO chr_385_t (v) VALUES ('${chr_v}')`다.
+
+| # | 한 것 | 결과 |
+|---|---|---|
+| 1 | 아무것도 실행하지 않은 작업 공간에서 도구 메뉴 | 최근 작업이 꺼짐 |
+| 2 | 새 SQL 스크립트 작업의 변수 표에 `chr_v=first`를 넣고 저장, 실행 | 작업 파일에 변수. 로그 둘째 줄 `Task variables used with their stored values: chr_v`, 행 `first` |
+| 3 | 편집에서 `chr_v=second`, `chr_other=x`로 고쳐 저장, 실행 | 로그에 `chr_v, chr_other`, 행 `second` |
+| 4 | 작업 파일에 `promptTaskVariables: true`를 넣고 실행 | 묻지 않고 돎. 로그에 "not asked" 줄 |
+| 5 | 묻기 설정이 있는 작업을 편집해 변수 하나를 지우고 저장 | 변수는 표대로, 묻기 설정은 그대로 |
+| 6 | 같은 이름 두 번(한국어) | "'chr_a' 변수가 두 번 있습니다." 알림, 대화상자가 열린 채 남고 작업은 바뀌지 않음 |
+| 7 | 작업 둘을 실행한 뒤 최근 작업 | 최근 실행 순, `1 이름`·`2 이름`, 도구 설명은 형식 |
+| 8 | Database Tasks 창을 숨기고 최근 작업에서 실행 | 같은 확인(실행 / 취소), 로그의 변수 줄, 주 창의 알림 "Task 'chr385-script' finished". 실행 뒤 순서가 바뀜 |
+| 9 | 최근 작업에서 고른 뒤 확인에서 취소 | 실행하지 않음(행 수 그대로) |
+| 10 | 작업을 삭제한 뒤, 모든 작업을 삭제한 뒤 | 삭제한 작업이 빠짐, 모두 지우면 메뉴가 꺼짐 |
+| 11 | 예약 실행(스케줄러의 자기 작업으로 바로 실행, OS 예약 작업 없음) | 로그에 변수 줄, 그 뒤에 일정을 켤 때 받은 확인 줄 |
+| 12 | 내보내기 작업을 저장한 뒤 변수…(`chr_q=alpha`), 작업 저장, Database Tasks의 편집에서 다시 고쳐 저장, 실행 | 단추는 저장된 작업일 때만 보임. 작업 파일에 변수, 로그에 `chr_q, chr_r` |
+| 13 | 앱을 다시 시작(한국어) | 최근 작업 순서와 변수가 그대로. 한국어 로그 줄 "저장된 값으로 쓴 작업 변수: chr_v", 알림, 메뉴·표·단추 문구 |
+
+시험 테이블은 끝에 지웠다. 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Database Tasks의 실행(손 실행), 예약 실행, SQL 스크립트 작업 대화상자의 저장,
+데이터 내보내기·가져오기·테이블 복사 마법사의 작업 저장, 도구 메뉴.
+
 ## 남긴 것
 
 - ~~(2026-12-06, 앱 변경 267) 무시한 오류 수는 실행 기록의 결과 글(`extraMessage`)에 있지만 Database Tasks의 마지막 결과 칸(`DatabaseTasksPanel.describeRunResult`)은
@@ -511,8 +554,11 @@ Database Tasks의 오른쪽 클릭 메뉴.
 - SWT 작업은 이 창에서 저장한 것과 같은 형식으로 직접 만든 작업으로 확인했다(시험 PC에 SWT 제품이 없음).
 - SQL 스크립트 작업의 실행 전·후 질문은 데이터 가져오기와 같은 규칙으로 트랜잭션을 찾는다(위 "열린 트랜잭션 찾기"). Chromite Agent 격리 세션은 주 세션이
   아니므로 대상이 아니다. Oracle·SQL Server의 수동 커밋 연결은 실행해 보지 않았다(PostgreSQL 수동 커밋, SQL Server·MariaDB 자동 커밋을 확인).
-- 작업 폴더, 형식별 묶기, 작업 변수 편집 화면과 실행 때 변수 묻기(`promptTaskVariables`를 읽는 곳이 없음, swt-parity C-43a, 사용자 결정 대기),
-  최근 작업 메뉴, 실행 기록 여러 개 보기(마지막 실행만). 예약 실행은 2026-11-12에 더함([task-scheduling.md](task-scheduling.md)).
+- 작업 폴더, 형식별 묶기, 실행 기록 여러 개 보기(마지막 실행만). 예약 실행은 2026-11-12에, 작업 변수 편집과 최근 작업 메뉴는 2026-12-15에 더함
+  ([task-scheduling.md](task-scheduling.md), 위 "작업 변수", "최근 작업"). 실행 때 변수 묻기는 하지 않는다(사용자 결정 D45: 작업 로그에 남김).
+- 묻기 설정(`promptTaskVariables`)과 실행 문맥(`taskContext`)은 넣거나 끄는 화면이 없다(작업 파일에서만 옴).
+- 일정 동의는 스크립트와 연결로만 정해져, 변수를 고쳐도 일정이 멈추지 않는다(스크립트 파일 내용을 고쳐도 멈추지 않는 것과 같은 설계,
+  [task-scheduling.md](task-scheduling.md)).
 - 범위 밖에서 발견(2026-11-12, `chromite/task-scheduling`): SQL 스크립트 작업을 자동 커밋 세션에서 손으로 실행할 때 스크립트가 `BEGIN TRAN`으로 연 트랜잭션을
   끝내지 않으면, 처리기(`SQLScriptExecuteHandler.askEndTransaction`·`askOpenTransaction`)가 묻지 않고 열어 둔다. 두 질문이 쿼리 관리자의
   `isTransactionActive`(수동 커밋의 트랜잭션)만 보고 명시적 BEGIN을 보는 `getTransactionState().isOpen()`(데이터 넣기가 쓰는 것)을 보지 않기 때문이다.
@@ -568,3 +614,6 @@ Database Tasks의 오른쪽 클릭 메뉴.
   `.chromite/tasks.json`으로 바로잡음.
 - 2026-12-15 내보내기 작업의 끝난 뒤 명령이 마법사의 칸에 들어오고 그 칸대로 저장됨(앱 변경 #371, `chromite/port-export-command`). "SWT에서 저장한 작업"의
   형식 프로필 문장도 바로잡음(2026-11-08부터 칸이 있음).
+- 2026-12-15 작업 변수 편집(스크립트 작업 대화상자의 변수 표, 내보내기 마법사의 변수…), 작업 로그에 저장된 값으로 쓴 변수 이름(손·최근 작업·예약 실행),
+  도구 > 최근 작업(앱 변경 385, `chromite/port-saved-task-variables`, swt-parity C-43·C-43a, 사용자 결정 D45·D47). "작업 변수", "최근 작업",
+  "확인: 작업 변수 편집, 작업 로그의 변수 줄, 최근 작업".

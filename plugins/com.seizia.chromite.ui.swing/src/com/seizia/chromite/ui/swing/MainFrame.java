@@ -424,6 +424,8 @@ import java.util.stream.Collectors;
  *   SWT 이식 P37, docs/chromite/swing-frontend.md "데이터베이스 파일 열기")
  * - 2026-12-15 끝내기가 맨 먼저 "Chromite를 끝내시겠습니까?"를 "다시 묻지 않음"과 함께 물음({@link #confirmExit}, 업데이트 다시 시작은 묻지 않음).
  *   뒤의 저장·작업·트랜잭션 질문은 그대로 (앱 변경 384, 결정 D9, docs/chromite/connection-lifecycle.md "끝내기 질문과 다시 묻지 않음")
+ * - 2026-12-15 Tools > Recent Tasks(Tools 메뉴를 열 때 채움, 실행은 Database Tasks 창의 실행과 같은 길) (앱 변경 385,
+ *   docs/chromite/swing-database-tasks.md "최근 작업")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -485,6 +487,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     private final QueryLibraryPanel queryLibraryPanel;
     private final ScriptsPanel scriptsPanel;
     private final QueryManagerPanel queryManagerPanel;
+    // Tools > Recent Tasks runs through its Run (also while the window is hidden)
+    private final DatabaseTasksPanel databaseTasksPanel;
     private final AiAssistantPanel aiAssistantPanel;
     private final ToolWindow aiWindow;
     private final StatusBar statusBar;
@@ -900,7 +904,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         AIAgentServices.setEditorBridge(new AiQueryWindowBridge(this::getEditors, this::getActiveEditor, this::showQueryWindow, aiAssistantPanel));
         // Saved tasks (backups, restores, native script runs): a tab next to the Query Library, hidden until opened
         ToolWindow tasksWindow = new ToolWindow("databaseTasks", DatabaseTasksMessages.tasks_title, null); //$NON-NLS-1$
-        toolWindowDocking.addToolWindow(tasksWindow, new DatabaseTasksPanel(), false, upperRightPlaces);
+        databaseTasksPanel = new DatabaseTasksPanel();
+        toolWindowDocking.addToolWindow(tasksWindow, databaseTasksPanel, false, upperRightPlaces);
         // Scheduled library queries and saved tasks run while this window is open (docs/chromite/task-scheduling.md)
         RunScheduler.getInstance().start();
         TaskScheduler.getInstance().start();
@@ -3431,6 +3436,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         toolsMenu.addSeparator();
         toolsMenu.add(findObjectsItem);
         toolsMenu.add(compareSchemasItem);
+        // SWT's Database > Tasks had the recent tasks; Database Tasks itself is in View
+        JMenu recentTasksMenu = new JMenu(DatabaseTasksMessages.tasks_recent);
+        toolsMenu.add(recentTasksMenu);
         toolsMenu.addSeparator();
         toolsMenu.add(driverManagerItem);
         toolsMenu.add(networkProfilesItem);
@@ -3439,6 +3447,9 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             toolsMenu.addSeparator();
             toolsMenu.add(optionsItem);
         }
+        // Read when Tools opens, as File > Recent Files: the list follows runs and deleted tasks
+        onMenuSelected(toolsMenu, () -> databaseTasksPanel.fillRecentTasksMenu(recentTasksMenu, this));
+        databaseTasksPanel.fillRecentTasksMenu(recentTasksMenu, this);
 
         JMenu windowMenu = new JMenu(CoreMessages.main_menu_window);
         windowMenu.setMnemonic(KeyEvent.VK_W);

@@ -96,6 +96,8 @@ import java.util.Map;
  * - 2026-11-12 최초 작성(앱 변경 #104, docs/chromite/task-scheduling.md)
  * - 2026-12-15 끝나고 실행할 명령의 작업 폴더를 확인 문구와 동의 지문에 넣음: 내보내기 마법사가 그 칸을 고칠 수 있게 되었고, 상대 경로 명령은
  *   폴더가 바뀌면 다른 프로그램을 실행한다(앱 변경 #371, docs/chromite/task-scheduling.md "동의 지문과 한 번만 묻는 확인")
+ * - 2026-12-15 예약 실행도 손 실행처럼 저장된 값으로 쓴 작업 변수의 이름을 실행 로그에 적음({@link DatabaseTasksPanel#logStoredVariables},
+ *   앱 변경 385, docs/chromite/swing-database-tasks.md "작업 변수")
  */
 final class TaskScheduler implements DBTTaskListener {
 
@@ -608,6 +610,8 @@ final class TaskScheduler implements DBTTaskListener {
 
                 @Override
                 public void checkBeforeRun(@NotNull DBTTask t) throws DBException {
+                    // A scheduled run does not ask for the task variables either (D45): the log names those it takes
+                    DatabaseTasksPanel.logStoredVariables(t);
                     TaskScheduler.checkBeforeRun(t);
                 }
 
