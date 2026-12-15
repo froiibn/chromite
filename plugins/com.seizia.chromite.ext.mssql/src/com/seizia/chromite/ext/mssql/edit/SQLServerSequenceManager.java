@@ -136,6 +136,7 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
         actions.add(new AlterSequenceAction(sequence, "ALTER SEQUENCE " + sequence.getSchemaQualifiedName() + clauses)); //$NON-NLS-1$
         addDatabaseSwitchAction2(executionContext, actions, sequence.getSchema().getDatabase(), options);
     }
+
     @Override
     protected void addObjectDeleteActions(
         @NotNull DBRProgressMonitor monitor,
