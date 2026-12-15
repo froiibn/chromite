@@ -440,6 +440,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   (앱 변경 221, docs/chromite/swing-sql-editor-session-ui.md "중지한 실행 끝의 읽기")
  * - 2026-12-06 {@link #readSessionDefaults}의 설명: 쿼리 관리자는 이제 이미 취소된 모니터로 시작한 문장을 취소로 기록하지 않으므로(앱 변경 269)
  *   자기 모니터로 읽는 이유는 취소된 모니터에서 읽지 않는 개체 캐시(아직 읽지 않은 DB·스키마 목록)뿐이다. 동작은 같다
+ * - 2026-12-15 탭을 닫거나 연결을 바꿀 때 자동완성이 기억한 스크립트 변수도 버림({@code SqlCompletionPopup.reset})
+ *   (앱 변경 359, docs/chromite/swing-sql-completion.md "스크립트 변수와 제어 명령")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -1473,7 +1475,7 @@ final class SqlEditorPanel extends JPanel {
      */
     void dispose() {
         cancel();
-        completion.cancel();
+        completion.reset();
         elapsedTimer.stop();
         tabSpinner.stop();
         transactionTimer.stop();
@@ -1849,7 +1851,7 @@ final class SqlEditorPanel extends JPanel {
         if (!confirmEndSession()) {
             return;
         }
-        completion.cancel();
+        completion.reset();
         resultsView.clearAll();
         planView.clear();
         clearErrorLines();

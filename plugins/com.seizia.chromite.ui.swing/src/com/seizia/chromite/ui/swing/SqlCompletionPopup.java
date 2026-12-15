@@ -99,6 +99,8 @@ import java.util.function.Supplier;
  * - 2026-11-09 Ctrl+Space는 macOS에서도 Control({@link UiKeys#control}, 앱 변경 #24) (docs/chromite/shortcuts.md)
  * - 2026-11-11 목록 밖을 누르거나 휠을 돌리면 닫음(앱 변경 #40: Esc로만 닫혔다) (docs/chromite/swing-sql-editor-session-ui.md "자동완성 창 닫기")
  * - 2026-11-12 열 선택의 줄마다 넣기로는 자동으로 띄우지 않음(앱 변경 #49, docs/chromite/swing-sql-column-selection.md)
+ * - 2026-12-15 창의 마지막 스크립트 변수({@link SqlCompletionAnalysis.KeptVariables})를 팝업이 갖고 요청에 넘김. 탭을 닫거나 연결을
+ *   바꾸면 버림({@link #reset}) (앱 변경 359, docs/chromite/swing-sql-completion.md "스크립트 변수와 제어 명령")
  */
 final class SqlCompletionPopup {
 
@@ -139,6 +141,8 @@ final class SqlCompletionPopup {
     private final Timer activationTimer;
     private final SQLCompletionProposalComparator comparator =
         new SQLCompletionProposalComparator(SqlCompletionAnalysis.SORT_ALPHABETICALLY, SqlCompletionAnalysis.SEARCH_INSIDE_NAMES);
+    // This window's last visible script variables: they hold the session and the script text, so they live with the window
+    private final SqlCompletionAnalysis.KeptVariables keptVariables = new SqlCompletionAnalysis.KeptVariables();
 
     // EDT only
     private int requestSerial;
@@ -289,6 +293,15 @@ final class SqlCompletionPopup {
     }
 
     /**
+     * As {@link #cancel}, and forgets the kept script variables with the session they belong to (tab closed, connection
+     * changed). Focus changes only {@link #cancel}: the variables stay valid while the text outside the statement does.
+     */
+    void reset() {
+        cancel();
+        keptVariables.clear();
+    }
+
+    /**
      * Listens to the application's mouse presses and wheel turns while the list is shown or computed (EDT).
      */
     private void listenOutside(boolean listen) {
@@ -433,7 +446,7 @@ final class SqlCompletionPopup {
         // A click elsewhere before the proposals are shown: they are not shown
         listenOutside(true);
         SqlCompletionAnalysis.Request request = new SqlCompletionAnalysis.Request(
-            container, contextSupplier.get(), textArea.getText(), textArea.getCaretPosition(), explicit);
+            container, contextSupplier.get(), textArea.getText(), textArea.getCaretPosition(), explicit, keptVariables);
         AbstractJob analysisJob = new AbstractJob("Search SQL completion proposals") {
             @NotNull
             @Override

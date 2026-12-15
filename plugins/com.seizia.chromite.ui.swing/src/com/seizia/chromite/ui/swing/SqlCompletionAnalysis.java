@@ -93,6 +93,7 @@ import java.util.function.Supplier;
  *     <li>방언의 스크립트 변수(SQL Server {@code DECLARE @v}, MySQL·MariaDB {@code SET @v})는 SWT 파싱 Job의 변수 추적기와 같은 추적기
  *     ({@code SQLScriptVariablesTracker})로 문장 앞에서 보이는 것을 구해 의미 모델에 넘긴다. 백그라운드 파싱이 없으므로 스크립트 글에서
  *     추적기를 만들고({@link #getVisibleScriptVariables}), 큰 스크립트에서 입력할 때마다 다시 읽지 않도록 커서 문장 밖의 글이 같으면 앞 결과를 쓴다.
+ *     앞 결과는 쿼리 창의 팝업이 갖고 요청으로 넘긴다({@link KeptVariables}). 세션과 스크립트 글을 잡고 있으므로 창보다 오래 남지 않게 했다.
  *     마우스 올림·Ctrl+클릭의 모델은 변수 없이 만든다.</li>
  *     <li>파서 문맥(방언 구문, 연결별 규칙, 주석·문자열 분할기)은 실행과 같은 {@link SQLScriptBatches#createParserContext}로 만든다.
  *     SWT처럼 커서 바로 앞이 한 줄 주석이나 제어 명령이면 제안하지 않고, 커서 위치가 일반 SQL·문자열·따옴표 이름일 때만 분석한다.
@@ -125,6 +126,8 @@ import java.util.function.Supplier;
  *   (앱 변경 359, docs/chromite/swing-sql-completion.md "스크립트 변수와 제어 명령")
  * - 2026-12-15 명령 이름은 명령이 시작될 수 있는 자리에서만(문자열·문장 중간의 {@code @} 제외), 보이는 변수는 커서 문장 밖의 글이
  *   같으면 다시 계산하지 않음(큰 스크립트에서 요청마다 수십~수백 ms) (앱 변경 359 검토)
+ * - 2026-12-15 기억한 변수를 정적 필드 대신 쿼리 창(팝업)이 갖게 함: 닫힌 창·끊긴 연결의 세션과 스크립트 글이 앱이 끝날 때까지 남았다.
+ *   스크립트 글은 요청이 가진 문자열을 그대로 쓰고 제자리에서 비교함 (앱 변경 359 검토 2)
  */
 final class SqlCompletionAnalysis {
 
@@ -149,14 +152,31 @@ final class SqlCompletionAnalysis {
      * @param executionContext the query window's session (its default catalog/schema), or null to use the connection's
      *                         main context (not connected yet, or the window's own session is not open yet)
      * @param explicit         Ctrl+Space (connects if needed) rather than auto-activation while typing
+     * @param keptVariables    the query window's last visible script variables ({@link #getVisibleScriptVariables})
      */
     record Request(
         @NotNull DBPDataSourceContainer dataSourceContainer,
         @Nullable DBCExecutionContext executionContext,
         @NotNull String text,
         int offset,
-        boolean explicit
+        boolean explicit,
+        @NotNull KeptVariables keptVariables
     ) {
+    }
+
+    /**
+     * The last visible script variables of one query window ({@link #getVisibleScriptVariables}), owned by its popup so
+     * that they, the session and the script text they hold live no longer than the window and are dropped when its
+     * connection changes ({@link #clear}). The analysis runs in jobs, and a canceled job may still finish while the
+     * next one runs: each entry is immutable and published whole through a volatile field, the last one written wins.
+     */
+    static final class KeptVariables {
+        @Nullable
+        private volatile VisibleVariables last;
+
+        void clear() {
+            last = null;
+        }
     }
 
     /**
@@ -234,7 +254,7 @@ final class SqlCompletionAnalysis {
         completionRequest.setContentType(contentType);
 
         Analyzer analyzer = new Analyzer(
-            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, offset),
+            m -> obtainCompletionContext(m, analyzedContext, executionContext, activeQuery, offset, request),
             completionRequest,
             () -> offset);
         DBExecUtils.tryExecuteRecover(monitor, dataSource, analyzer);
@@ -403,7 +423,8 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @Nullable SQLScriptElement activeQuery,
-        int offset
+        int offset,
+        @NotNull Request request
     ) {
         if (!(activeQuery instanceof SQLQuery query)) {
             // Between statements (or in a control command): keywords that can start a statement
@@ -411,7 +432,7 @@ final class SqlCompletionAnalysis {
                 ? SQLQueryCompletionContext.prepareOffquery(0, offset)
                 : SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
-        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, true);
+        SQLDocumentSyntaxContext syntaxContext = recognizeStatement(monitor, parserContext, executionContext, query, request);
         if (syntaxContext == null) {
             return SQLQueryCompletionContext.prepareEmpty(0, offset);
         }
@@ -435,12 +456,12 @@ final class SqlCompletionAnalysis {
         @NotNull DBCExecutionContext executionContext,
         @NotNull SQLQuery query
     ) {
-        return recognizeStatement(monitor, parserContext, executionContext, query, false);
+        return recognizeStatement(monitor, parserContext, executionContext, query, null);
     }
 
     /**
      * Same as {@link #recognizeStatement(DBRProgressMonitor, SQLParserContext, DBCExecutionContext, SQLQuery)}, with the
-     * script variables visible at the statement when {@code trackVariables} ({@link #getVisibleScriptVariables}).
+     * script variables visible at the statement for a completion request ({@link #getVisibleScriptVariables}).
      */
     @Nullable
     private static SQLDocumentSyntaxContext recognizeStatement(
@@ -448,7 +469,7 @@ final class SqlCompletionAnalysis {
         @NotNull SQLParserContext parserContext,
         @NotNull DBCExecutionContext executionContext,
         @NotNull SQLQuery query,
-        boolean trackVariables
+        @Nullable Request request
     ) {
         // SWT defaults: READ_METADATA_FOR_SEMANTIC_ANALYSIS = true, VALIDATE_FUNCTIONS = false (the SWT preference
         // initializer sets them; the model layer has no defaults for them). Extra metadata reads can still be disabled
@@ -459,8 +480,8 @@ final class SqlCompletionAnalysis {
         SQLQueryRecognitionContext recognitionContext = new SQLQueryRecognitionContext(
             monitor, executionContext, useRealMetadata, validateFunctions, parserContext.getSyntaxManager(), dialect);
         SQLQueryVariablesSubset variables = SQLQueryVariablesSubset.EMPTY;
-        if (trackVariables) {
-            variables = getVisibleScriptVariables(recognitionContext, parserContext, query);
+        if (request != null) {
+            variables = getVisibleScriptVariables(recognitionContext, parserContext, query, request);
             if (monitor.isCanceled()) {
                 return null;
             }
@@ -494,14 +515,15 @@ final class SqlCompletionAnalysis {
      * editor has no background parse, so a tracker is built from the script text: positional lifetimes (script, batch)
      * read the statements before this one, the session lifetime every other statement of the script.
      * Parsing a large script takes tens to hundreds of milliseconds, and typing changes only the statement at the caret,
-     * so the result is kept for the text outside that statement ({@link VisibleVariables}) and built again only when
-     * that text, the session or the lifetime changes.
+     * so the query window keeps the result ({@link Request#keptVariables}) and it is built again only when the text
+     * outside that statement, the session or the lifetime changes.
      */
     @NotNull
     private static SQLQueryVariablesSubset getVisibleScriptVariables(
         @NotNull SQLQueryRecognitionContext recognitionContext,
         @NotNull SQLParserContext parserContext,
-        @NotNull SQLQuery query
+        @NotNull SQLQuery query,
+        @NotNull Request request
     ) {
         SQLScriptVariableScope scope = parserContext.getPreferenceStore().getBoolean(SQLModelPreferences.TRACK_SCRIPT_VARIABLES)
             ? parserContext.getDialect().getScriptVariableScope() : null;
@@ -509,40 +531,60 @@ final class SqlCompletionAnalysis {
         if (scope == null || length <= 0) {
             return SQLQueryVariablesSubset.EMPTY;
         }
-        // The text the visible variables depend on: before the statement, and for the session lifetime also after it
-        String text = parserContext.getDocument().get();
-        String before = text.substring(0, query.getOffset());
-        String after = scope == SQLScriptVariableScope.SESSION
-            ? text.substring(Math.min(text.length(), query.getOffset() + query.getLength())) : "";
-        DBCExecutionContext executionContext = recognitionContext.getExecutionContext();
-        VisibleVariables cached = visibleVariables;
-        if (cached != null && cached.executionContext() == executionContext && cached.scope() == scope
-            && cached.before().equals(before) && cached.after().equals(after)
-        ) {
-            return cached.variables();
+        // The request's text equals the analyzed document outside the statement (a statement prefix is blanked inside
+        // it only, same offsets), so the kept entry holds the string the request already holds instead of a copy
+        VisibleVariables kept = new VisibleVariables(recognitionContext.getExecutionContext(), scope, request.text(),
+            query.getOffset(), Math.min(request.text().length(), query.getOffset() + query.getLength()), SQLQueryVariablesSubset.EMPTY);
+        KeptVariables window = request.keptVariables();
+        VisibleVariables last = window.last;
+        if (last != null && last.sameOutside(kept)) {
+            // Same variables; keep this request's text so the window holds one script text, not an old one as well
+            window.last = kept.with(last.variables());
+            return last.variables();
         }
         SQLQueryVariablesSubset variables = trackScriptVariables(recognitionContext, parserContext, query, scope, length);
         if (!recognitionContext.getMonitor().isCanceled()) {
-            visibleVariables = new VisibleVariables(executionContext, scope, before, after, variables);
+            window.last = kept.with(variables);
         }
         return variables;
     }
 
     /**
-     * The last result of {@link #getVisibleScriptVariables}, for the requests that follow while typing. One entry: a
-     * request from another window or session just builds it again. The subset is not changed after it is built.
+     * A result of {@link #getVisibleScriptVariables} with what it depends on: the session, the lifetime and the script
+     * text outside the statement ({@code statementStart} to {@code statementEnd}). Immutable; the subset is not changed
+     * after it is built.
      */
     private record VisibleVariables(
         @Nullable DBCExecutionContext executionContext,
         @NotNull SQLScriptVariableScope scope,
-        @NotNull String before,
-        @NotNull String after,
+        @NotNull String text,
+        int statementStart,
+        int statementEnd,
         @NotNull SQLQueryVariablesSubset variables
     ) {
-    }
+        /**
+         * Same session and lifetime, the same text before the statement, and for the session lifetime also after it.
+         * Compared in place, without copying the parts.
+         */
+        boolean sameOutside(@NotNull VisibleVariables other) {
+            if (executionContext != other.executionContext || scope != other.scope || statementStart != other.statementStart
+                || !text.regionMatches(0, other.text, 0, statementStart)
+            ) {
+                return false;
+            }
+            if (scope != SQLScriptVariableScope.SESSION) {
+                return true;
+            }
+            int afterLength = text.length() - statementEnd;
+            return afterLength == other.text.length() - other.statementEnd
+                && text.regionMatches(statementEnd, other.text, other.statementEnd, afterLength);
+        }
 
-    @Nullable
-    private static volatile VisibleVariables visibleVariables;
+        @NotNull
+        VisibleVariables with(@NotNull SQLQueryVariablesSubset variables) {
+            return new VisibleVariables(executionContext, scope, text, statementStart, statementEnd, variables);
+        }
+    }
 
     @NotNull
     private static SQLQueryVariablesSubset trackScriptVariables(
