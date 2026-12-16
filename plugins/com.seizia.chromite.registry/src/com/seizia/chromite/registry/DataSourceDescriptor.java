@@ -92,6 +92,10 @@ import java.util.*;
  * - 2026-12-15 {@link #setConnectCredentials}: 연결 대화상자에서 입력했지만 저장하지 않은 로그인을 다음 연결 한 번에 넘김. 연결이 묻지 않고
  *   실행용 사본({@code resolvedConnectionInfo})에만 쓰고, 그 연결이 끝나면 버림. 입력한 비밀번호를 연결이 다시 묻던 것(앱 변경 404,
  *   docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
+ * - 2026-12-16 SSH 터널 질문: "비밀번호 저장"이 켜져 있어도 저장된 값이 비면 묻는다(처리기의 {@code getRequiredCredentials}에 맡김).
+ *   전에는 묻지 않고 빈 비밀번호로 연결하다 실패했다. 네트워크 프로필의 처리기를 물을 때는 저장을 내놓지 않는다: 저장하면 프로필 처리기
+ *   사본이 연결 자신의 SSH 설정을 덮어썼고, 연결할 때는 프로필 처리기가 그 자리를 다시 차지해 다음 연결도 물었다(결함 436,
+ *   docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  */
 public class DataSourceDescriptor
     implements
@@ -1354,13 +1358,13 @@ public class DataSourceDescriptor
 
         tunnelHandler = tunnelConfiguration.createHandler(DBWTunnel.class);
         try {
-            if (!tunnelConfiguration.isSavePassword()) {
-                DBWTunnel.AuthCredentials rc = tunnelHandler.getRequiredCredentials(tunnelConfiguration);
-                if (rc != DBWTunnel.AuthCredentials.NONE) {
-                    if (!askForPassword(this, tunnelConfiguration, rc)) {
-                        tunnelHandler = null;
-                        return null;
-                    }
+            // Asked also when "Save password" is on: the handler knows whether the saved value is there
+            // (an empty saved password is asked, not sent)
+            DBWTunnel.AuthCredentials rc = tunnelHandler.getRequiredCredentials(tunnelConfiguration);
+            if (rc != DBWTunnel.AuthCredentials.NONE) {
+                if (!askForPassword(this, tunnelConfiguration, rc)) {
+                    tunnelHandler = null;
+                    return null;
                 }
             }
             // We need to resolve jump server differently due to it being a part of ssh configuration
@@ -2196,10 +2200,16 @@ public class DataSourceDescriptor
             "'" + dataSourceContainer.getName() + RegistryMessages.dialog_connection_auth_title; //$NON-NLS-1$
         final String user = networkHandler != null ? networkHandler.getUserName() : actualConfig.getUserName();
         final String password = networkHandler != null ? networkHandler.getPassword() : actualConfig.getUserPassword();
+        // A handler of the connection's network profile is shared by every connection on that profile and replaces
+        // the connection's own handler at each connect (resolvePropertiesFromProfile). Saving the answer into the
+        // connection's own handler overwrote the connection's SSH settings and was never read, so it is not offered:
+        // the answer is used for this connect only, and the profile keeps its own password (Network Profiles)
+        final boolean canSavePassword = !dataSourceContainer.isTemporary() &&
+            (networkHandler == null || !isNetworkProfileHandler(dataSourceContainer, networkHandler));
 
         DBPAuthInfo authInfo;
         try {
-            authInfo = askCredentials(dataSourceContainer, authType, prompt, user, password, !dataSourceContainer.isTemporary());
+            authInfo = askCredentials(dataSourceContainer, authType, prompt, user, password, canSavePassword);
         } catch (Exception e) {
             log.debug(e);
             authInfo = new DBPAuthInfo(user, password, false);
@@ -2249,6 +2259,22 @@ public class DataSourceDescriptor
         }
 
         return true;
+    }
+
+    /**
+     * Whether the connect uses the network profile's configuration of this handler instead of the connection's own
+     * (the same rule as {@link #resolvePropertiesFromProfile}: the profile's handler is enabled).
+     */
+    private static boolean isNetworkProfileHandler(
+        @NotNull DataSourceDescriptor dataSourceContainer,
+        @NotNull DBWHandlerConfiguration handler
+    ) {
+        DBWNetworkProfile profile = DBWUtils.getNetworkProfile(dataSourceContainer);
+        if (profile == null) {
+            return false;
+        }
+        DBWHandlerConfiguration profileHandler = profile.getConfiguration(handler.getHandlerDescriptor());
+        return profileHandler != null && profileHandler.isEnabled();
     }
 
     private static DBPAuthInfo askCredentials(

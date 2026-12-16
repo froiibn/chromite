@@ -52,6 +52,8 @@ import java.util.List;
  *   (docs/chromite/swing-conn-advanced.md "SSH 터널의 로컬 주소")
  * - 2026-12-16 점프 서버 사슬의 뒤 서버에서 실패하면 앞 서버 세션을 놓음. 연결이 실패하면 closeTunnel은 세션이 없어 아무것도 놓지 않아,
  *   연결되지 않은 연결이 점프 서버 세션을 쥔 채 남았다(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ * - 2026-12-16 {@link #getRequiredCredentials}: "비밀번호 저장"이 켜져 있어도 저장된 비밀번호·암호 문구가 비면 묻는다. 연결은 이제
+ *   저장 여부와 관계없이 이 메서드에 묻는다(결함 436, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  */
 public class SSHTunnelImpl implements DBWTunnel {
 
@@ -127,7 +129,10 @@ public class SSHTunnelImpl implements DBWTunnel {
         final SSHHostConfiguration host = hosts[hosts.length - 1];
 
         return switch (host.auth()) {
-            case SSHAuthConfiguration.WithPassword password when password.savePassword() -> AuthCredentials.NONE;
+            // A saved but empty password or passphrase is asked like an unsaved one: SSHJ does not even try password
+            // login without a value, and the connect then failed without a question
+            case SSHAuthConfiguration.WithPassword password when password.savePassword() && password.password() != null ->
+                AuthCredentials.NONE;
             case SSHAuthConfiguration.KeyFile key ->
                 SSHUtils.isKeyFileEncrypted(key.path()) ? AuthCredentials.PASSWORD : AuthCredentials.NONE;
             case SSHAuthConfiguration.KeyData key ->
