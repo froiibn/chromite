@@ -50,6 +50,8 @@ import java.util.List;
  * - 2026-11-06 비어 있는 {@code localHost}를 127.0.0.1로 바꿈. 빈 값은 JSch가 0.0.0.0(모든 인터페이스)으로 듣게 하고
  *   ({@code com.jcraft.jsch.PortWatcher.normalize}), 빈 포트 시험도 모든 인터페이스에서 했다
  *   (docs/chromite/swing-conn-advanced.md "SSH 터널의 로컬 주소")
+ * - 2026-12-16 점프 서버 사슬의 뒤 서버에서 실패하면 앞 서버 세션을 놓음. 연결이 실패하면 closeTunnel은 세션이 없어 아무것도 놓지 않아,
+ *   연결되지 않은 연결이 점프 서버 세션을 쥔 채 남았다(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
  */
 public class SSHTunnelImpl implements DBWTunnel {
 
@@ -169,12 +171,8 @@ public class SSHTunnelImpl implements DBWTunnel {
     @Override
     public void closeTunnel(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (session != null) {
-            DBPDataSourceContainer container = configuration.getDataSource();
-            int timeout = container != null
-                ? container.getPreferenceStore().getInt(ModelPreferences.CONNECTION_VALIDATION_TIMEOUT)
-                : 0;
             try {
-                controller.release(monitor, session, configuration, timeout);
+                controller.release(monitor, session, configuration, getReleaseTimeout());
             } catch (DBException e) {
                 log.debug("Error releasing SSH session controller", e);
             }
@@ -203,14 +201,22 @@ public class SSHTunnelImpl implements DBWTunnel {
         final SSHSession[] sessions = new SSHSession[hosts.length];
 
         for (int index = 0; index < hosts.length; index++) {
-            // NOTE: If acquireSession fails, all previously acquired sessions will not be released. Not sure if it's a problem.
-            sessions[index] = controller.acquireSession(
-                monitor,
-                configuration,
-                hosts[index],
-                index != 0 ? sessions[index - 1] : null,
-                index == hosts.length - 1 ? portForward : null
-            );
+            try {
+                sessions[index] = controller.acquireSession(
+                    monitor,
+                    configuration,
+                    hosts[index],
+                    index != 0 ? sessions[index - 1] : null,
+                    index == hosts.length - 1 ? portForward : null
+                );
+            } catch (Exception e) {
+                // The failed hop gave back what it opened itself. Release the hops before it: the connect fails, so
+                // closeTunnel will not (no session yet). Releasing the last acquired hop releases the whole chain.
+                if (index != 0) {
+                    releaseAfterFailure(monitor, controller, sessions[index - 1], e);
+                }
+                throw e;
+            }
         }
 
         session = sessions[sessions.length - 1];
@@ -218,6 +224,32 @@ public class SSHTunnelImpl implements DBWTunnel {
         connectionInfo = new DBPConnectionConfiguration(connectionInfo);
         DBWUtils.updateConfigWithTunnelInfo(configuration, connectionInfo, portForward.localHost(), portForward.localPort());
         return connectionInfo;
+    }
+
+    private void releaseAfterFailure(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull SSHSessionController controller,
+        @NotNull SSHSession session,
+        @NotNull Exception failure
+    ) {
+        // A canceled connect interrupts this thread; the cleanup must still close the sockets
+        boolean interrupted = Thread.interrupted();
+        try {
+            controller.release(monitor, session, configuration, getReleaseTimeout());
+        } catch (Exception e) {
+            failure.addSuppressed(e);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private int getReleaseTimeout() {
+        DBPDataSourceContainer container = configuration.getDataSource();
+        return container != null
+            ? container.getPreferenceStore().getInt(ModelPreferences.CONNECTION_VALIDATION_TIMEOUT)
+            : 0;
     }
 
     @Nullable

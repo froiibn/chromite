@@ -43,6 +43,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * SSHJ sessions.
+ *
+ * 변경 이력:
+ * - 2026-12-16 연결이나 로그인이 실패하면 클라이언트를 닫음: 소켓과 읽기 스레드가 남았다(결함 435,
+ *   docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ */
 public class SSHJSessionController extends AbstractSessionController<SSHJSession> {
     private static final List<String> DEFAULT_KNOWN_HOSTS_FILE_NAMES = List.of("known_hosts", "known_hosts2");
 
@@ -77,9 +84,36 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
         try {
             client.connect(host.hostname(), host.port());
         } catch (Exception e) {
+            closeAfterFailure(client, e);
             throw new DBException("Error establishing SSHJ tunnel", e);
         }
 
+        try {
+            authenticate(client, host, auth);
+        } catch (DBException e) {
+            closeAfterFailure(client, e);
+            throw e;
+        }
+
+        return client;
+    }
+
+    /**
+     * Without it a failed connect or login leaves the socket and the client's reader thread open.
+     */
+    private static void closeAfterFailure(@NotNull SSHClient client, @NotNull Exception failure) {
+        try {
+            client.close();
+        } catch (Exception e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    private void authenticate(
+        @NotNull SSHClient client,
+        @NotNull SSHHostConfiguration host,
+        @NotNull SSHAuthConfiguration auth
+    ) throws DBException {
         if (auth instanceof SSHAuthConfiguration.Password password && password.password() != null) {
             try {
                 client.authPassword(host.username(), password.password());
@@ -120,8 +154,6 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
                 throw new DBException("SSH agent authentication failed", e);
             }
         }
-
-        return client;
     }
 
     static void setupHostKeyVerification(
