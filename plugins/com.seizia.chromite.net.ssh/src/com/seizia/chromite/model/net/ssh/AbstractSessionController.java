@@ -54,6 +54,8 @@ import java.util.stream.Collectors;
  *   설정을 기억해 두었다가 쓰고, 쓰던 연결 수와 포워딩을 버린다. 연결되었거나 연결하는·끊는 중인 연결이 쓰는 세션은 닫지 않는다.
  *   포워딩 목록은 잠금 없이 사본으로 읽는다(포워딩을 여는 동안 세션이 잠금을 오래 쥘 수 있음)
  *   (docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
+ * - 2026-12-16 열다 실패한 터널이 연 것을 돌려줌: 직접 세션은 포워딩을 못 열면 잡은 세션을 놓고, 점프 세션은 연 포워딩과 다음 서버 세션을
+ *   닫는다(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
  */
 public abstract class AbstractSessionController<T extends AbstractSession> implements SSHSessionController {
     private static final Log log = Log.getLog(AbstractSessionController.class);
@@ -299,14 +301,31 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
                 host.port()
             ));
 
-            // The host key is still checked under the server's own name, not the local forward's address
-            final SSHHostConfiguration jumpHost = host.forwardedTo(jumpPortForward.localHost(), jumpPortForward.localPort());
+            try {
+                // The host key is still checked under the server's own name, not the local forward's address
+                final SSHHostConfiguration jumpHost = host.forwardedTo(jumpPortForward.localHost(), jumpPortForward.localPort());
 
-            jumpDestination = controller.createDirectSession(configuration, jumpHost, null);
-            jumpDestination.connect(monitor, jumpHost, configuration);
+                final DelegateSession destination = controller.createDirectSession(configuration, jumpHost, null);
+                destination.connect(monitor, jumpHost, configuration);
+                jumpDestination = destination;
 
-            if (portForward != null) {
-                portForward = jumpDestination.setupPortForward(portForward);
+                if (portForward != null) {
+                    portForward = jumpDestination.setupPortForward(portForward);
+                }
+            } catch (Exception e) {
+                // Give back what this hop opened; the caller releases the origin (SSHTunnelImpl.initTunnel, or closeTunnel
+                // after a failed revalidation), so a session another connection shares keeps its holders
+                try {
+                    if (jumpDestination != null) {
+                        jumpDestination.disconnect(monitor, configuration, 0);
+                    }
+                    origin.removePortForward(jumpPortForward);
+                } catch (Exception e1) {
+                    e.addSuppressed(e1);
+                }
+                jumpDestination = null;
+                jumpPortForward = null;
+                throw e;
             }
         }
 
@@ -370,7 +389,17 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
             super.connect(monitor, destination, configuration);
 
             if (portForward != null) {
-                portForward = super.setupPortForward(portForward);
+                try {
+                    portForward = super.setupPortForward(portForward);
+                } catch (Exception e) {
+                    // A connection that is not connected must not hold the (maybe shared) session
+                    try {
+                        super.disconnect(monitor, configuration, 0);
+                    } catch (Exception e1) {
+                        e.addSuppressed(e1);
+                    }
+                    throw e;
+                }
             }
         }
 

@@ -412,7 +412,28 @@ SWT의 "SSH tunnel explorer" 보기(`SSHTunnelView`, 탐색기와 도구 감사 
 | 확인 창이 열린 사이 그 세션을 쓰는 연결이 연결 중이 됨(시험 도구가 연결의 연결 중 상태를 켬): 모델이 거절하고 "닫지 못했다" 오류 창에 이유, 세션은 남음. 모델을 바로 불러도 같은 거절 | 통과 |
 | 남은 세션 닫기, 열린 트랜잭션이 있는 터널 닫기(취소·커밋, 서버 쪽 `idle in transaction`과 관찰 연결의 행 수), 다시 연결 | 통과 |
 - 확인하지 못한 것: JSch 구현(시험은 기본 SSHJ), 비밀번호·에이전트 인증, 실제 원격 SSH 서버, 결과 표에 저장하지 않은 편집이 있을 때, macOS.
-- 시험 중 찾은 것(아래 "남긴 것"): SSHJ 터널의 로컬 포트를 이미 쓰는 포트로 정하면 연결이 끝나지 않는다.
+- 시험 중 찾은 것: SSHJ 터널의 로컬 포트를 이미 쓰는 포트로 정하면 연결이 끝나지 않았다. 아래 "SSH 터널을 열다 실패할 때"에서 고쳤다.
+
+## SSH 터널을 열다 실패할 때 (2026-12-16, 결함 435)
+
+터널을 여는 일은 [점프 서버…, 대상 서버] 차례로 세션을 잡고(`SSHTunnelImpl.initTunnel` → `AbstractSessionController.acquireSession`) 마지막
+세션에 로컬 포워드를 연다. 중간에 실패해도 연결은 바로 실패로 끝나고, 그때까지 연 것은 모두 돌려준다.
+
+- **로컬 포워드를 열지 못함(SSHJ, `SSHJSession.LocalPortListener`).** 로컬 주소는 부르는 스레드에서 바인드한다. 포트를 이미 쓰거나 주소가 이 PC에
+  없으면 그 오류(`BindException` 등)가 "Error setting up port forwarding on 주소:포트"의 원인으로 연결 오류 창에 바로 나온다.
+  전에는(upstream) 듣는 스레드가 바인드하고, 부르는 쪽은 성공에서만 풀리는 래치를 기다렸다. 바인드가 실패하면 연결이 끝나지 않았고, 기다리는 스레드가
+  공유 세션의 잠금(`ShareableSession.setupPortForward`, `DirectSession.connect`)을 쥔 채라 같은 SSH 세션을 쓰는 다른 연결과 연결 끊기도 멈췄다.
+  바인드 뒤에는 듣는 스레드가 `listen()`을 시작할 때까지만 기다린다(sshj `LocalPortForwarder.close`가 그 스레드를 쓰므로). 스레드가 먼저 끝나면 기다리지
+  않고 실패한다. JSch는 `setPortForwardingL`이 바로 실패하므로 기다림이 없었다.
+- **연 것을 돌려줌(`AbstractSessionController`).** 직접 세션은 포워드를 열지 못하면 잡은 세션(공유 세션의 사용 수)을 놓는다. 점프 세션은 실패하면 앞 서버에
+  연 포워드와 뒤 서버 세션을 닫는다. 앞 서버 세션은 부른 쪽이 놓는다: `SSHTunnelImpl.initTunnel`이 실패한 서버 앞의 세션을 놓고(점프 세션을 놓으면
+  그 앞 서버도 놓이므로 사슬 전체), 다시 확인(invalidate) 중의 실패는 전처럼 `closeTunnel`이 놓는다. 그래서 다른 연결이 함께 쓰는 점프 서버 세션은
+  사용 수만 줄고 닫히지 않는다. 연결 실패 뒤 `DataSourceDescriptor`의 `closeTunnelHandler`는 터널 세션이 없어 아무것도 놓지 못하므로, 놓는 일은
+  `net.ssh`에 둔다(레지스트리는 고치지 않음). 취소(연결 스레드 인터럽트) 뒤에도 놓는 동안은 인터럽트를 잠시 거둔다.
+- **SSHJ 클라이언트.** 연결(호스트 키 거절 포함)이나 로그인이 실패하면 클라이언트를 닫는다(`SSHJSessionController.createNewSession`). 전에는 소켓과
+  읽기 스레드가 남았다. 세션을 닫을 때(`SSHJSession.disconnect`) 남은 포워드의 로컬 포트도 닫는다. sshj 클라이언트는 포워더를 모르므로
+  "클라이언트가 닫는다"는 upstream 주석과 달리 듣는 포트가 남았다(터널 목록의 "닫기"도 이 길을 쓴다).
+- 실패한 연결에는 DB 세션이 없으므로 커밋·롤백할 것이 없다. 다른 연결의 세션은 닫지 않는다.
 ## 비밀번호 바꾸기 (2026-11-08)
 
 연결한 사용자의 데이터베이스 비밀번호를 바꾼다(SWT `connection.changeCurrentPassword`, `ChangePasswordDialogHandler`).
@@ -886,8 +907,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - Oracle 클라이언트(OCI) 홈 선택, PostgreSQL SSL factory 목록 찾기, Snowflake의 Test 뒤 목록 채우기, Spanner Project·Instance·Database 칸(지금은 JDBC URL),
   CUBRID shard 칸(드라이버 속성 표로는 고칠 수 있음).
 - 연결 색을 문서 탭에도 칠하기(지금은 상태 줄, Registered Servers, Object Explorer).
-- SSHJ 터널의 로컬 포트를 이미 쓰는 포트로 정하면 연결이 끝나지 않는다(upstream `SSHJSession.LocalPortListener`: 듣기 실패를 기록만 하고 기다림을 풀지 않음).
-  그 세션은 잠금을 쥔 채 남는다. 터널 목록은 잠금 없이 읽어 멈추지 않고, 연결 중인 연결이 쓰는 터널은 닫지 않는다(2026-12-16 확인).
 
 ## 변경 이력
 
@@ -946,3 +965,5 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
   끊는 터널 닫기, 남은 세션 닫기, 모델 `SSHSessionController`의 세션 읽기·닫기(앱 변경 428, `chromite/port-ssh-tunnel-list`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-16 같은 브랜치 검토 반영: 바뀐 것이 없으면 목록이 표·선택·접근성 이벤트를 내지 않음(바뀐 행만 알림), 연결 중인 연결이 쓰는 세션도 모델이
   닫기를 거절, 닫기 전 연결 목록 읽기도 읽는 사이 바뀜을 견딤. 위 "SSH 터널 목록"과 그 "확인". 회귀 테스트는 실행하지 않았다.
+- 2026-12-16 "SSH 터널을 열다 실패할 때" 절: 쓰이는 로컬 포트로 연결이 끝나지 않던 것, 중간에 실패한 터널이 연 세션·포워드·로컬 포트를 남기던 것,
+  실패한 SSHJ 로그인이 소켓을 남기던 것을 고침(결함 435, `chromite/ssh-tunnel-open-failures`). "남긴 것"의 해당 항목 삭제. 회귀 테스트는 실행하지 않았다.

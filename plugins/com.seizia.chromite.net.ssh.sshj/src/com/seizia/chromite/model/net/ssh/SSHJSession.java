@@ -39,8 +39,15 @@ import java.net.ServerSocket;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 
+/**
+ * SSHJ session with its local port forwards.
+ *
+ * 변경 이력:
+ * - 2026-12-16 로컬 포워드의 주소를 부르는 스레드에서 바인드한다. 전에는 듣는 스레드가 바인드하고 부르는 쪽은 성공에서만 풀리는 래치를
+ *   기다려, 포트가 쓰이는 중이거나 주소가 없으면 연결이 끝나지 않았다(공유 세션의 잠금을 쥔 채). 세션을 닫을 때 남은 포워드의 로컬 포트도
+ *   닫는다(클라이언트는 포워더를 모른다)(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ */
 public class SSHJSession extends AbstractSession {
     private static final Log log = Log.getLog(SSHJSession.class);
 
@@ -68,7 +75,10 @@ public class SSHJSession extends AbstractSession {
         @NotNull DBWHandlerConfiguration configuration,
         long timeout
     ) throws DBException {
-        // Listeners will be closed by the client itself
+        // The client does not know the listeners: close the local ports of forwards nobody removed
+        for (LocalPortListener listener : listeners.values()) {
+            listener.disconnect();
+        }
         listeners.clear();
 
         try {
@@ -90,7 +100,7 @@ public class SSHJSession extends AbstractSession {
 
             return resolved;
         } catch (Exception e) {
-            throw new DBException("Error setting up port forwarding", e);
+            throw new DBException("Error setting up port forwarding on " + config.localHost() + ":" + config.localPort(), e);
         }
     }
 
@@ -174,28 +184,40 @@ public class SSHJSession extends AbstractSession {
         return sftpClient;
     }
 
+    /**
+     * Listens on the local address of a port forward and forwards each accepted connection through the client.
+     * <p>
+     * The local address is bound on the calling thread, so a port in use or an address that is not available fails the
+     * set-up at once with its real cause. The listening thread only accepts.
+     */
     private static class LocalPortListener extends Thread {
-        private final SSHClient client;
-        private final SSHPortForwardConfiguration config;
-        private final CountDownLatch started = new CountDownLatch(1);
+        private final LocalPortForwarder forwarder;
+        private final SSHPortForwardConfiguration resolved;
 
-        private volatile LocalPortForwarder forwarder;
-        private volatile SSHPortForwardConfiguration resolved;
-
-        public LocalPortListener(@NotNull SSHClient client, @NotNull SSHPortForwardConfiguration config) {
-            this.client = client;
-            this.config = config;
+        private LocalPortListener(@NotNull LocalPortForwarder forwarder, @NotNull SSHPortForwardConfiguration resolved) {
+            super("Port forwarder listener (" + resolved + ")");
+            this.forwarder = forwarder;
+            this.resolved = resolved;
         }
 
         @NotNull
         public static LocalPortListener setup(
             @NotNull SSHClient client,
             @NotNull SSHPortForwardConfiguration config
-        ) throws InterruptedException {
-            final LocalPortListener listener = new LocalPortListener(client, config);
-
-            listener.start();
-            listener.await();
+        ) throws IOException {
+            final ServerSocket socket = new ServerSocket(config.localPort(), 0, InetAddress.getByName(config.localHost()));
+            final LocalPortListener listener;
+            try {
+                final Parameters parameters = new Parameters(config.localHost(), socket.getLocalPort(), config.remoteHost(), config.remotePort());
+                listener = new LocalPortListener(
+                    client.newLocalPortForwarder(parameters, socket),
+                    new SSHPortForwardConfiguration(config.localHost(), socket.getLocalPort(), config.remoteHost(), config.remotePort()));
+                listener.start();
+                listener.awaitListening();
+            } catch (IOException | RuntimeException e) {
+                socket.close();
+                throw e;
+            }
 
             return listener;
         }
@@ -203,15 +225,6 @@ public class SSHJSession extends AbstractSession {
         @Override
         public void run() {
             try {
-                final ServerSocket socket = new ServerSocket(config.localPort(), 0, InetAddress.getByName(config.localHost()));
-                final Parameters parameters = new Parameters(config.localHost(), socket.getLocalPort(), config.remoteHost(), config.remotePort());
-
-                forwarder = client.newLocalPortForwarder(parameters, socket);
-                resolved = new SSHPortForwardConfiguration(config.localHost(), socket.getLocalPort(), config.remoteHost(), config.remotePort());
-
-                setName("Port forwarder listener (" + resolved + ")");
-
-                started.countDown();
                 forwarder.listen();
             } catch (IOException e) {
                 log.error("Error while listening on the port forwarder", e);
@@ -221,17 +234,20 @@ public class SSHJSession extends AbstractSession {
         public void disconnect() {
             try {
                 forwarder.close();
-                forwarder = null;
             } catch (Exception e) {
                 log.error("Error while stopping port forwarding", e);
             }
         }
 
-        private void await() throws InterruptedException {
-            started.await();
-
+        /**
+         * LocalPortForwarder.close needs the listening thread, which listen() records first: wait for it, but not past the
+         * end of the thread (listen() failed).
+         */
+        private void awaitListening() throws IOException {
             while (!forwarder.isRunning()) {
-                // Wait for the forwarder to actually start
+                if (!isAlive()) {
+                    throw new IOException("Port forwarder listener on " + resolved.localHost() + ":" + resolved.localPort() + " stopped");
+                }
                 Thread.yield();
             }
         }
