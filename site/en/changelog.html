@@ -54,6 +54,24 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.2.7">
+    <h2>26.2.7</h2>
+    <div class="body">
+      <p>An SSH tunnel that fails to open now ends instead of hanging and closes what it opened. The SQL formats of Copy As write the same values as Generate SQL, Oracle collection values can be edited and saved, and the result grid selects several rows from the row numbers and drags column names into the query editor.</p>
+      <ul>
+        <li>Fix · SSH tunnels: a local port already in use made the connect hang; it now fails at once with the reason. A failed login or jump server, and a disconnect, no longer leave local ports, sockets or sessions open.</li>
+        <li>Fix · SSH tunnels: a connect to an SSH server that never answered did not end. It now fails after the Connect timeout of the SSH settings, Cancel during the connect ends it at once, and an empty password fails at once.</li>
+        <li>Fix · SSH password prompt: with Save password on and an empty saved password, the connect waited for the driver's timeout without asking; it now asks. On a connection that uses a network profile, saving the password at the prompt overwrote the connection's own SSH settings (port, user) with the profile's. That prompt no longer offers Save password; the profile's password is saved in Tools ▸ Network Profiles.</li>
+        <li>Fix · Copy As ▸ SQL INSERT and SQL IN List wrote each cell's display text in quotes, so Oracle objects and collections, PostgreSQL composites, binary data, MySQL bit and geometry, and SQL Server geography, geometry and hierarchyid failed to run or stored other values. They now write the same values as Generate SQL. A LOB that only the database holds becomes a comment, so the statement fails at that spot.</li>
+        <li>Fix · Generate SQL (also SQL export and the save preview): wrong text for PostgreSQL money, bit varying and the timetz offset, MariaDB inet6, SQL Server sql_variant and geometry, empty CLOB and XML, an empty MySQL binary value, and very large double values (now in exponent form instead of 301 digits). In read-only results of tables without a key, arrays, VARRAYs and nested tables were written as NULL.</li>
+        <li>Added · Oracle VARRAY and nested table values can be edited and saved from the result grid: editing in the dialog, Set NULL, emptying, new and duplicated rows, and objects holding collections. Collection columns are edited in the dialog only; typed or pasted text is refused. An empty collection was saved as NULL (also PostgreSQL arrays); fixed.</li>
+        <li>Added · Result grid row numbers: Ctrl+click adds or removes a row, Shift+click selects a range, and a drag selects the rows it passes. Pressing or dragging over the numbers scrolled them alone, so they no longer matched the rows beside them; fixed.</li>
+        <li>Fix · Result grid column headers: selecting several columns with Ctrl+click and Shift+click lost the click when the mouse moved even slightly. Ctrl+click on a selected column now takes it out, and Shift+Left/Right after a column selection keep every row.</li>
+        <li>Added · Dragging a result grid column header above or below the header strip and dropping it in a query editor inserts the column name. With several columns selected, all are inserted in the order shown, separated by commas; names are quoted only when needed.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.2.6">
     <h2>26.2.6</h2>
     <div class="body">
