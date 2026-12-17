@@ -127,6 +127,38 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   SQL 내보내기 파일도 실행해 같았다. 저장 미리 보기 스크립트(복제한 행의 INSERT)에도 생성자가 나오고 실행된다. 그리드 글자는 고치기 전과 같다.
 - PostgreSQL: 만든 문장·내보내기 글자가 고치기 전과 한 글자도 다르지 않다.
 
+## 결과 칸의 SQL 값 (2026-12-17, 결함 431)
+
+결과 표의 "다른 형식으로 복사 › SQL INSERT"와 "SQL IN 목록"은 숫자·참거짓·날짜 밖의 값을 표시 글자의 문자열로 썼다. 표시 글자는 구조체·배열·이진·XML
+값의 리터럴이 아니어서 Oracle 객체·VARRAY는 `'[St. John''s, …]'`(`ORA-00932`), 이진 값은 깨진 글자, LOB은 `'[BLOB]'`·`'[XML]'`이 값으로
+들어갔다. 이제 복사도 SQL 생성과 같은 값을 같은 변환으로 쓴다.
+
+- **값은 칸의 문장 값이다.** 복사는 SQL 생성이 읽는 칸 값(편집 모델의 저장하지 않은 값, 결과의 칸 값)을 `SQLUtils.convertValueToSQL`로 쓴다
+  (`ResultSetCopyFormats.StatementValues`, `ResultSetViewerPanel.getCopyStatementValue`). IN 목록은 조건용 변환(`inCondition`)이다.
+  NULL 칸은 `NULL`, 문장 값이 없는 칸(읽지 못한 값)은 전처럼 표시 글자의 문자열이다.
+- **복사는 DB를 읽지 않는다.** 쿼리를 다시 실행하거나 사용자의 세션으로 문장을 보내지 않는다. LOB·이진 칸은 이미 읽은 글자·바이트(드라이버가 준
+  값, 모델의 메모리, 값 패널이 읽은 내용)나 칸 전체를 보이는 글자로 값을 만든다(`ResultSetCellContent.toCopyValue`). DB만 가진 LOB(읽지 않은
+  Oracle BLOB, 앞부분만 읽은 큰 LOB)는 `/* 형식 value not read: [BLOB] */` 주석이 되어 자리 표시를 값처럼 넣지 않고 그 자리에서 문장이 실패한다.
+  SQL 생성은 백그라운드 작업에서 그런 LOB도 읽는다(전과 같음).
+- **읽기 전용 결과도 배열 값을 남긴다.** 수신기는 배열·VARRAY·중첩 테이블 값을 편집할 수 있는 결과의 편집 모델에만 남겨, 키 없는 테이블의 결과에서는
+  SQL 생성이 그 칸을 `NULL`로 썼다(데이터 손실). 구조체처럼 칸 값에도 남긴다. 편집할 수 있는 결과가 이미 같은 값을 가지므로 새로 드는 메모리는
+  읽기 전용 결과의 배열 값만큼이다(아래 확인의 측정). 정렬은 전처럼 표시 문자열로 하고(`getSortValue`), 필터 메뉴는 전처럼 배열 값을 쓰지 않는다.
+  값 패널과 가져온 행 내보내기는 편집할 수 있는 결과와 같이 배열 값을 받는다.
+- **변환이 리터럴로 만들지 않던 값을 고쳤다**(SQL 생성·SQL 내보내기·저장 미리 보기에도 해당):
+  - 드라이버가 글자로 준 다른 종류 열의 값(PostgreSQL money·varbit, MariaDB inet6, SQL Server sql_variant의 문자열)은 처리기가 리터럴로 만들지
+    않으면(MySQL bit 처리기는 `b'…'`로 만든다) 문자열 리터럴로 쓴다. 숫자 열의 숫자 글자는 그대로다. 전에는 `$12.34`, `101`, `2001:db8::1`, `v`가
+    그대로 들어가 실행되지 않거나 다른 값이 되었고, 빈 varbit은 값 자리가 비었다. PostgreSQL varbit는 숫자 종류의 열이라 숫자 글자(`101`)가
+    정수로 들어가므로 방언이 bit처럼 따옴표를 붙인다(`PostgreDialect.escapeScriptValue`).
+  - MySQL·MariaDB의 빈 이진 값은 `X''`이다(`MySQLDialect.getNativeBinaryFormatter`). 일반 형식의 `0x`는 리터럴이 아니라 1054(알 수 없는 열)였다.
+  - Float·Double의 원래 형식은 정수 자리가 38자리를 넘으면 지수 표기다(`DBValueFormatting.convertNumberToNativeString`). 1.5E300이 301자리
+    글자가 되어 MySQL은 1E65로 넣고 SQL Server는 거절했다(103).
+  - 바이트 배열 값(SQL Server geometry)은 방언의 이진 리터럴(`0x…`)이다. 전에는 `0x` 없는 16진수였다.
+  - 빈 글자 내용(빈 CLOB·XML)은 `''`이다. 전에는 값 자리가 비어(`, ,`) 문장이 실행되지 않았다.
+  - PostgreSQL timetz는 오프셋과 소수 초를 지킨다(`'10:11:12.5+09:00'`, `JDBCDateTimeValueHandler`의 NATIVE 글자). 전에는 `java.sql.Time`으로
+    바뀌어 `'10:11:12'`였다. UTC 서쪽 오프셋(`-05:30`)의 값은 오프셋 없이 읽혀 JVM 오프셋으로 보이던 것도 고쳤다(`PostgreDateTimeValueHandler`).
+- 그리드 글자, 정렬, 값으로 필터, 찾기, 일반 복사(Ctrl+C, 머리글 포함 복사, CSV·TSV·Markdown·JSON·XML·HTML·고급 복사)는 바뀌지 않는다.
+  예외는 UTC 서쪽 오프셋의 timetz 칸으로, 이제 그 값의 오프셋으로 보인다.
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
@@ -176,9 +208,14 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
 - 구조체 값(결함 425):
   - Oracle 객체끼리의 같음 비교는 형식에 MAP·ORDER 메서드가 있어야 한다(`ORA-22950`). 키 없는 테이블의 DELETE·SELECT … =처럼 객체 열이 WHERE에 들어가는
     문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
-  - "다른 형식으로 복사 › SQL INSERT"는 이 변환을 거치지 않고, 결과 표가 숫자·참거짓·날짜 밖의 값 객체를 남기지 않아 구조체를 표시 글자의 문자열로 쓴다
-    (Oracle `ORA-00932`).
   - PostgreSQL 복합 형식의 numeric 속성은 값 파서가 실수로 읽어 `127`이 `127.0`으로 돌아간다(그리드에도 그렇게 보임). 리터럴 문법이 아니라 읽기의 문제다.
+- 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
+  - 날짜·시각의 소수 초가 밀리초에서 잘린다: PostgreSQL timestamp·timestamptz·time, MySQL·MariaDB datetime(6), SQL Server datetime2·time(7).
+    Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
+  - Oracle TIMESTAMP WITH LOCAL TIME ZONE은 세션 시간대가 아니라 UTC 시각의 리터럴이 되어 9시간 이른 값이 들어간다.
+  - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
+  - Oracle은 빈 문자열이 NULL이라 빈 CLOB은 `''`로 써도 NULL이 된다.
+  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 
 ## 변경 이력
 
@@ -192,3 +229,7 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   (`SqlGeneratorOptions`, 앱 변경 412, P09, SWT 대조 B-S41, `chromite/port-editor-small-tools`, [swing-options.md](swing-options.md) "SQL 생성").
 - 2026-12-16 Oracle 객체·VARRAY 값을 형식 생성자 `스키마.형식(…)`로 씀(`SQLDialect.supportsTypeConstructor`, `SQLUtils.convertValueToSQL`, 결함 425,
   `chromite/generate-sql-structure-values`): SQL 생성, SQL 내보내기, 저장 미리 보기 스크립트가 그리드 글자 대신 실행되는 값을 씀. 이름 없는 형식의 값은 주석.
+- 2026-12-17 "결과 칸의 SQL 값"(결함 431, `chromite/copy-as-sql-structure-values`): Copy As SQL INSERT·SQL IN이 SQL 생성과 같은 칸 값과 변환을 씀(DB를 읽지
+  않음, DB만 가진 LOB는 주석). 읽기 전용 결과의 배열 값을 칸 값에 남김(SQL 생성의 NULL 고침). 변환이 드라이버 글자(PostgreSQL money·varbit, MariaDB inet6,
+  SQL Server sql_variant), 바이트 배열(SQL Server geometry), 빈 CLOB·XML, PostgreSQL timetz 오프셋, MySQL 빈 이진 값, 큰 Float·Double을
+  리터럴로 씀.

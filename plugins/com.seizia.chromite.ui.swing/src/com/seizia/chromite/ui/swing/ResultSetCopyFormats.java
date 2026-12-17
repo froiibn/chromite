@@ -24,9 +24,13 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.data.DBDAttributeBinding;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.DBExecUtils;
+import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 
 import javax.swing.*;
@@ -46,11 +50,15 @@ import java.util.function.Supplier;
  *
  * 설계: 표에 보이는 값(저장하지 않은 변경 포함, {@link ResultSetGrid#getCurrentData})과 고른 행·열만 쓴다. 파일 내보내기({@link ResultSetExport})와
  * 달리 클립보드용 글자만 만든다. NULL은 CSV·TSV에서 빈 칸, Markdown에서 {@code NULL}, IN 목록에서 {@code NULL}이다.
- * IN 목록은 고른 칸의 값을 중복 없이 차례대로 쓰고, 숫자 열의 숫자는 그대로, 나머지는 DB 방언의 문자열 따옴표({@link SQLUtils#quoteString})로 감싼다.
+ * IN 목록은 고른 칸의 값을 중복 없이 차례대로 쓴다.
  * SWT는 JSON·XML·HTML·INSERT 복사에 데이터 전송 처리기를 다시 실행했다. Swing은 표가 가진 값(숫자·불리언·날짜 원래 값과 표시 문자열)으로
  * 바로 만든다: 쿼리를 다시 실행하지 않고 저장하지 않은 변경도 그대로 복사하기 위해서다. LOB 값은 표에 보이는 글자이되, 칸 글자가 값의 일부인 LOB를 DB 없이 얻을 수 있으면
  * 전문이다({@link ResultSetGrid#getCopyData}: 로컬 임시 파일이나 값 패널이 읽은 글자, 백그라운드에서 읽음). 읽지 않은 LOB는 칸 글자(자리 표시)다.
- * INSERT의 테이블은 결과의 단일 원본 테이블, 없으면 {@code table}이고 이름과 값은 DB 방언으로 쓴다({@link SQLUtils#convertValueToSQL}).
+ * SQL을 쓰는 형식(INSERT, IN 목록)의 값은 표시 글자가 아니라 SQL 만들기와 같은 칸의 문장 값({@link StatementValues})을 같은 변환
+ * ({@link SQLUtils#convertValueToSQL})으로 쓴다: 표시 글자는 구조체·배열·이진·XML 값의 리터럴이 아니다(Oracle 객체 {@code '[…]'}, 이진 값의
+ * 글자 깨짐, {@code '[XML]'}). 문장 값은 DB를 읽지 않고 얻는다. DB만 가진 LOB는 그 자리에 SQL 주석({@link #NOT_READ})을 써서 자리 표시를
+ * 값처럼 넣지 않고 문장이 그 자리에서 실패하게 한다. 문장 값이 없는 칸(읽지 못한 값)은 전처럼 표시 글자를 문자열로 쓴다.
+ * INSERT의 테이블은 결과의 단일 원본 테이블, 없으면 {@code table}이고 이름은 DB 방언으로 쓴다.
  * 고급 복사 설정은 이 실행 동안 기억한다.
  * <p>
  * 결과 표의 복사(Ctrl+C, 편집 ▸ 복사, Copy)와 머리글 포함 복사도 여기서 만든다({@link #copySelection}, 결과 값을 보이는 다른 표는
@@ -69,6 +77,8 @@ import java.util.function.Supplier;
  * - 2026-11-28 결과 표의 복사·머리글 포함 복사와 결과 값을 보이는 다른 표의 복사: 고급 복사의 "필요할 때" 따옴표로 만든 글자와 값을 이스케이프한
  *   HTML 표({@link #copySelection}, {@link TableCopyHandler}). 고급 복사의 글자 만들기를 한 {@link StringBuilder}에 쓰는 {@link #appendDelimited}로,
  *   XML 이스케이프를 줄바꿈 표식을 받는 {@link #appendEscaped}로 나눔 (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-17 SQL INSERT·SQL IN 형식이 표시 글자 대신 칸의 문장 값을 SQL 만들기와 같은 변환으로 씀({@link StatementValues}). 구조체·배열이
+ *   따옴표 친 표시 글자로 복사되어 실행하면 ORA-00932 등으로 실패했다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 final class ResultSetCopyFormats {
 
@@ -100,6 +110,33 @@ final class ResultSetCopyFormats {
      */
     record AdvancedOptions(boolean header, boolean rowNumbers, @NotNull String delimiter, int quote, @NotNull String nullText) {
     }
+
+    /**
+     * The value of a cell for the formats that write SQL (SQL INSERT, SQL IN): the value object Generate SQL writes for
+     * it, got without the database.
+     */
+    @FunctionalInterface
+    interface StatementValues {
+        /**
+         * @param data the copied rows (their text of a LOB cell is its whole text when it was available)
+         * @return the value object; {@link #NOT_READ} for content only the database has; null when the cell has no
+         * value object (NULL, or a value known by its text only)
+         */
+        @Nullable
+        Object get(@NotNull ResultSetGrid.Data data, int row, int column);
+    }
+
+    /**
+     * The statement value of a LOB that only the database has (not read, or read in part).
+     */
+    static final Object NOT_READ = new Object();
+
+    /**
+     * Written in place of a {@link #NOT_READ} value: a comment, so the statement fails there instead of storing the cell's
+     * placeholder ("[BLOB]") as the value. Like the model's comment for a structure without a type
+     * ({@code SQLUtils.convertTypeConstructorToSQL}).
+     */
+    private static final String NOT_READ_COMMENT = "/* %s value not read: %s */"; //$NON-NLS-1$
 
     private static final String[] DELIMITERS = {"\\t", ",", ";", "|"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     /**
@@ -362,7 +399,8 @@ final class ResultSetCopyFormats {
     static JMenu createMenu(
         @NotNull JTable table,
         @NotNull Supplier<ResultSetGrid.Data> data,
-        @NotNull Supplier<DBPDataSource> dataSource
+        @NotNull Supplier<DBPDataSource> dataSource,
+        @NotNull StatementValues values
     ) {
         JMenu menu = new JMenu(EditorMessages.editor_copy_as);
         for (Format format : Format.values()) {
@@ -370,7 +408,7 @@ final class ResultSetCopyFormats {
                 ResultSetGrid.Data rows = table.getSelectedRowCount() > 0 && table.getSelectedColumnCount() > 0 ? data.get() : null;
                 // Null: no selection, or reading the whole text of LOB cells was canceled
                 if (rows != null) {
-                    DBWorkbench.getPlatformUI().copyTextToClipboard(format(format, table, rows, dataSource.get()), false);
+                    DBWorkbench.getPlatformUI().copyTextToClipboard(format(format, table, rows, dataSource.get(), values), false);
                 }
             }));
         }
@@ -380,19 +418,62 @@ final class ResultSetCopyFormats {
     }
 
     @NotNull
-    static String format(@NotNull Format format, @NotNull JTable table, @NotNull ResultSetGrid.Data data, @Nullable DBPDataSource dataSource) {
+    static String format(
+        @NotNull Format format,
+        @NotNull JTable table,
+        @NotNull ResultSetGrid.Data data,
+        @Nullable DBPDataSource dataSource,
+        @NotNull StatementValues values
+    ) {
         int[] rows = table.getSelectedRows();
         int[] columns = toModelColumns(table);
         return switch (format) {
             case CSV -> delimited(data, rows, columns, ',');
             case TSV -> delimited(data, rows, columns, '\t');
             case MARKDOWN -> markdown(data, rows, columns);
-            case SQL_IN -> inList(data, rows, columns, dataSource);
+            case SQL_IN -> inList(data, rows, columns, dataSource, values);
             case JSON -> json(data, rows, columns);
             case XML -> xml(data, rows, columns);
             case HTML -> html(data, rows, columns);
-            case SQL_INSERT -> insert(data, rows, columns, dataSource);
+            case SQL_INSERT -> insert(data, rows, columns, dataSource, values);
         };
+    }
+
+    /**
+     * A cell as an SQL literal: NULL; its statement value as Generate SQL writes it ({@link SQLUtils#convertValueToSQL},
+     * {@code inCondition} for an IN list); a comment for content only the database has; without a value object, its
+     * number or text (a quoted string).
+     */
+    @NotNull
+    private static String sqlValue(
+        @NotNull ResultSetGrid.Data data,
+        int row,
+        int column,
+        @Nullable DBPDataSource dataSource,
+        @NotNull StatementValues values,
+        boolean inCondition
+    ) {
+        Object shown = data.rows().get(row)[column];
+        if (shown == ResultSetGrid.NULL_VALUE || shown == null) {
+            return SQLConstants.NULL_VALUE;
+        }
+        DBDAttributeBinding binding = data.bindings()[column];
+        Object value = dataSource == null ? null : values.get(data, row, column);
+        if (value == NOT_READ) {
+            return String.format(NOT_READ_COMMENT, binding.getFullTypeName(), shown.toString().replace("/*", "/ *").replace("*/", "* /")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        // A value object holding no value under a cell that is not NULL (a geometry the driver did not give) has no literal
+        if (value != null && !DBUtils.isNullValue(value)) {
+            DBSTypedObject attribute = binding.getAttribute() != null ? binding.getAttribute() : binding;
+            return SQLUtils.convertValueToSQL(dataSource, attribute, DBUtils.findValueHandler(dataSource, attribute), value,
+                DBDDisplayFormat.NATIVE, inCondition);
+        }
+        Object[] kept = data.values().get(row);
+        if (data.numeric()[column] && kept != null && kept[column] instanceof Number number) {
+            return number instanceof BigDecimal decimal ? decimal.toPlainString() : number.toString();
+        }
+        String text = shown.toString();
+        return dataSource != null ? SQLUtils.quoteString(dataSource, text) : "'" + text.replace("'", "''") + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     /**
@@ -485,7 +566,13 @@ final class ResultSetCopyFormats {
      * SQL INSERT statements into the result's source table (or {@code table}), names and values in the dialect.
      */
     @NotNull
-    private static String insert(@NotNull ResultSetGrid.Data data, @NotNull int[] rows, @NotNull int[] columns, @Nullable DBPDataSource dataSource) {
+    private static String insert(
+        @NotNull ResultSetGrid.Data data,
+        @NotNull int[] rows,
+        @NotNull int[] columns,
+        @Nullable DBPDataSource dataSource,
+        @NotNull StatementValues values
+    ) {
         DBSEntity source = DBExecUtils.detectSingleSourceTable(data.bindings());
         String tableName = source != null ? DBUtils.getObjectFullName(source, DBPEvaluationContext.DML) : "table"; //$NON-NLS-1$
         StringBuilder names = new StringBuilder();
@@ -503,17 +590,7 @@ final class ResultSetCopyFormats {
                 if (i > 0) {
                     out.append(", "); //$NON-NLS-1$
                 }
-                Object value = typedValue(data, row, columns[i]);
-                if (value == null) {
-                    out.append("NULL"); //$NON-NLS-1$
-                } else if (value instanceof Number number && data.numeric()[columns[i]]) {
-                    out.append(number instanceof BigDecimal decimal ? decimal.toPlainString() : number.toString());
-                } else if (!(value instanceof String) && dataSource != null) {
-                    out.append(SQLUtils.convertValueToSQL(dataSource, data.bindings()[columns[i]], value));
-                } else {
-                    String text = value.toString();
-                    out.append(dataSource != null ? SQLUtils.quoteString(dataSource, text) : "'" + text.replace("'", "''") + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                }
+                out.append(sqlValue(data, row, columns[i], dataSource, values, false));
             }
             out.append(");\n"); //$NON-NLS-1$
         }
@@ -627,20 +704,17 @@ final class ResultSetCopyFormats {
     }
 
     @NotNull
-    private static String inList(@NotNull ResultSetGrid.Data data, @NotNull int[] rows, @NotNull int[] columns, @Nullable DBPDataSource dataSource) {
+    private static String inList(
+        @NotNull ResultSetGrid.Data data,
+        @NotNull int[] rows,
+        @NotNull int[] columns,
+        @Nullable DBPDataSource dataSource,
+        @NotNull StatementValues values
+    ) {
         Set<String> items = new LinkedHashSet<>();
         for (int row : rows) {
-            Object[] kept = data.values().get(row);
             for (int column : columns) {
-                Object value = data.rows().get(row)[column];
-                if (value == ResultSetGrid.NULL_VALUE || value == null) {
-                    items.add("NULL"); //$NON-NLS-1$
-                } else if (data.numeric()[column] && kept != null && kept[column] instanceof Number number) {
-                    items.add(number instanceof BigDecimal decimal ? decimal.toPlainString() : number.toString());
-                } else {
-                    String text = value.toString();
-                    items.add(dataSource != null ? SQLUtils.quoteString(dataSource, text) : "'" + text.replace("'", "''") + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                }
+                items.add(sqlValue(data, row, column, dataSource, values, true));
             }
         }
         return "(" + String.join(", ", items) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

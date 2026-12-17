@@ -51,11 +51,16 @@ import java.util.regex.Pattern;
  * 설계: 데이터로 만든 문장(SQL 생성, SQL 내보내기, 저장할 변경의 스크립트)의 값은 {@link #convertValueToSQL} 하나로 만든다. 값 처리기의
  * NATIVE 글자가 리터럴이고, 사용자 정의 객체·컬렉션은 방언이 생성자를 알리면({@link SQLDialect#supportsTypeConstructor}) 구성원마다 같은
  * 변환을 다시 해 형식 생성자 호출로 쓴다. 구성원의 리터럴 규칙(문자열 따옴표, 방언의 날짜 리터럴, NULL)을 그대로 쓰기 위해서다.
+ * 처리기가 리터럴로 만들지 않은 값은 변환이 리터럴로 만든다: 드라이버가 준 글자(숫자 열의 숫자 글자는 그대로)는 문자열 리터럴, 바이트 배열은
+ * 방언의 이진 리터럴, 빈 글자 내용은 {@code ''}. 그대로 쓰면 리터럴이 아니거나(돈 {@code $12.34}, {@code 2001:db8::1}) 값 자리가 비었다.
  *
  * 변경 이력:
  * - 2026-12-16 Chromite: 생성자가 있는 방언(Oracle)에서 객체·컬렉션 값을 {@code SCHEMA.TYPE(…)}로({@link #convertTypeConstructorToSQL}).
  *   전에는 그리드 글자({@code [Seoul, 04524]})가 값 자리에 들어가 문장이 실행되지 않았다. 카탈로그 형식이 없는 값은 표시 글자를 담은
  *   주석으로 써서 실패하는 자리를 드러낸다 (결함 425, docs/chromite/swing-result-generate-sql.md "구조체 값")
+ * - 2026-12-17 Chromite: 처리기가 리터럴로 만들지 않은 값({@link #convertValueToSQLFormat}): 숫자·비트·기타 열의 드라이버 글자(PostgreSQL money·
+ *   varbit, MariaDB inet6, SQL Server sql_variant)를 문자열 리터럴로, 바이트 배열(SQL Server geometry)을 이진 리터럴로, 빈 CLOB·XML을
+ *   {@code ''}로. 전에는 글자 그대로 들어가 문장이 실행되지 않았다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 public final class SQLUtils {
 
@@ -75,6 +80,7 @@ public final class SQLUtils {
     private static final String CHROMITE_SCRIPT_DELIMITER = "$$";
     // In place of a value statements cannot write: its type name and display text ({@link #convertTypeConstructorToSQL})
     private static final String NO_SQL_VALUE_COMMENT = "/* %s value without SQL form: %s */";
+    private static final Pattern NUMBER_LITERAL = Pattern.compile("[-+]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][-+]?\\d+)?");
 
     @Nullable
     public static String stripTransformations(@Nullable String query) {
@@ -889,6 +895,13 @@ public final class SQLUtils {
             return convertTypeConstructorToSQL(dataSource, attribute, valueHandler, value, displayFormat);
         }
 
+        SQLDialect sqlDialect = dataSource.getSQLDialect();
+        if (value instanceof byte[] bytes) {
+            // Bytes a handler gave as the value (a SQL Server geometry): the dialect's binary literal, as content bytes.
+            // Their display text is hex digits without the literal's prefix, which is no literal
+            return sqlDialect.getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
+        }
+
         String strValue;
 
         if (value instanceof DBDContent dbdContent) {
@@ -896,7 +909,6 @@ public final class SQLUtils {
         } else {
             strValue = valueHandler.getValueDisplayString(attribute, value, displayFormat);
         }
-        SQLDialect sqlDialect = dataSource.getSQLDialect();
 
         DBPDataKind dataKind = attribute.getDataKind();
         switch (dataKind) {
@@ -906,7 +918,8 @@ public final class SQLUtils {
                     if (!contentType.startsWith(MimeTypes.TEXT) && CommonUtils.isNotEmpty(strValue)) {
                         // Non-text context. Use as-is
                         return strValue;
-                    } else if (CommonUtils.isNotEmpty(strValue)) { // Quote text/json, text/xml, etc...
+                    } else if (contentType.startsWith(MimeTypes.TEXT) && strValue != null) {
+                        // Quote text/json, text/xml, etc... An empty text too: as it is, it would leave no value at all
                         return sqlDialect.getQuotedString(strValue);
                     }
                 }
@@ -923,10 +936,24 @@ public final class SQLUtils {
                 }
             }
         }
+        if (value instanceof String text && text.equals(strValue) && !(dataKind == DBPDataKind.NUMERIC && isNumberLiteral(text))) {
+            // Text the driver gave for a value of another kind (PostgreSQL money and bit varying, MariaDB inet6, a SQL
+            // Server sql_variant string), whose handler did not make it a literal of its type (as the MySQL bit handler
+            // does, b'…'): a string literal, which the database converts to the column's type, as the text it gave.
+            // Written as it is, "$12.34", "101" or "2001:db8::1" is no literal or a different value, and "" leaves no value
+            return sqlDialect.getQuotedString(text);
+        }
         if (strValue != null) {
             return sqlDialect.escapeScriptValue(attribute, value, strValue);
         }
         return SQLConstants.NULL_VALUE;
+    }
+
+    /**
+     * Whether a text is a number as SQL writes it ({@code 12}, {@code -0.50}, {@code 1.5E300}).
+     */
+    private static boolean isNumberLiteral(@NotNull String text) {
+        return NUMBER_LITERAL.matcher(text).matches();
     }
 
     /**

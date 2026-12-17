@@ -125,6 +125,9 @@ import java.util.function.UnaryOperator;
  * - 2026-12-15 커서 값({@code DBDCursor})의 행을 표가 그 행을 읽을 때 같은 세션으로 읽어 칸 값에 남기고({@link ResultSetCursorView#read})
  *   전처럼 놓아 줌. 구조체 값도 칸 값에 남김(읽기 전용 결과의 값 보기) (앱 변경 414 P11, docs/chromite/swing-value-editors.md "커서 보기")
  * - 2026-12-16 취소한 뒤에는 남은 커서를 읽지 않음(이름만, 전처럼) (앱 변경 414 검토)
+ * - 2026-12-17 배열 값({@code DBDCollection})도 구조체처럼 칸 값에 남김: 읽기 전용 결과(키 없는 테이블)에서 SQL 만들기가 배열·VARRAY·
+ *   중첩 테이블 칸을 NULL로 쓰고 Copy As SQL이 표시 글자를 썼다. 정렬은 전처럼 표시 문자열로 한다 (결함 431,
+ *   docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 final class ResultSetGridReceiver implements DBDDataReceiver {
 
@@ -266,11 +269,10 @@ final class ResultSetGridReceiver implements DBDDataReceiver {
                     : binding.getValueRenderer().getValueDisplayString(binding, value, DBDDisplayFormat.UI);
                 if (isComplexValue(value)) {
                     // Arrays and composites hold their elements as plain values once fetched: kept for the edit model
-                    // (array and structure editors), not released. Composites also for View Value of a read-only result
+                    // (array and structure editors), not released. Also cell values, so that a read-only result has
+                    // them too: View Value of a structure, Generate SQL and Copy As SQL write the value, not NULL
                     raw[i] = value;
-                    if (value instanceof DBDComposite) {
-                        cells[i] = value;
-                    }
+                    cells[i] = value;
                     keepValue = true;
                 } else if (value instanceof DBDCursor cursor && !isNull && !session.getProgressMonitor().isCanceled()) {
                     // A cursor lives in this result set and session (a PostgreSQL refcursor in its transaction): its rows

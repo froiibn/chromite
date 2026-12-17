@@ -24,11 +24,13 @@ import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPIdentifierCase;
+import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.exec.DBCServerTransaction;
 import com.seizia.chromite.model.exec.jdbc.JDBCDatabaseMetaData;
 import com.seizia.chromite.model.exec.jdbc.JDBCServerSessionIdReader;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCTransactionProbe;
+import com.seizia.chromite.model.impl.data.formatters.BinaryFormatterHexNative;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
 import com.seizia.chromite.model.impl.jdbc.JDBCSQLDialect;
 import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
@@ -90,6 +92,8 @@ import java.util.regex.Pattern;
  * - 2026-12-12 Chromite: {@link #getExecutableCommentPrefixes}: 서버가 실행하는 주석({@code /*!}, MariaDB {@code /*M!})을 알린다. 읽기 전용
  *   판단이 그 안의 쓰는 문장과 읽기·쓰기 전환을 주석으로 건너뛰어 보냈다(앱 변경 327, docs/chromite/swing-sql-exec-safety.md
  *   "MariaDB·MySQL 실행 주석과 SET STATEMENT").
+ * - 2026-12-17 Chromite: {@link #getNativeBinaryFormatter}: 빈 이진 값은 {@code X''}. 일반 형식의 {@code 0x}는 MySQL 리터럴이 아니라
+ *   SQL 생성·Copy As SQL의 문장이 1054(알 수 없는 열)로 실패했다(결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값").
  */
 public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaController, SQLDialectDDLExtension, JDBCTransactionProbe,
     JDBCServerSessionIdReader {
@@ -105,6 +109,22 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
     // VARCHAR holds 65535 bytes, that is 16383 utf8mb4 characters; VARBINARY holds 65535 bytes
     private static final long MAX_VARCHAR_CHARACTERS = 16383;
     private static final long MAX_VARBINARY_LENGTH = 65535;
+
+    // The generic 0x… literal, but an empty value is X'': 0x without digits is no MySQL literal (an unknown column)
+    private static final String EMPTY_BINARY_LITERAL = "X''";
+    private static final DBDBinaryFormatter BINARY_FORMATTER = new BinaryFormatterHexNative() {
+        @NotNull
+        @Override
+        public String toString(@NotNull byte[] bytes, int offset, int length) {
+            return length == 0 ? EMPTY_BINARY_LITERAL : super.toString(bytes, offset, length);
+        }
+
+        @NotNull
+        @Override
+        public byte[] toBytes(@NotNull String string) {
+            return EMPTY_BINARY_LITERAL.equalsIgnoreCase(string) ? new byte[0] : super.toBytes(string);
+        }
+    };
     // SERVER_STATUS_IN_TRANS of the client protocol's status flags
     private static final int SERVER_STATUS_IN_TRANS = 1;
 
@@ -293,6 +313,12 @@ public class MySQLDialect extends JDBCSQLDialect implements SQLDialectSchemaCont
                 ProjectionAliasVisibilityScope.ORDER_BY
             );
         }
+    }
+
+    @NotNull
+    @Override
+    public DBDBinaryFormatter getNativeBinaryFormatter() {
+        return BINARY_FORMATTER;
     }
 
     @NotNull

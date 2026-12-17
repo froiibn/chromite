@@ -73,6 +73,8 @@ import java.nio.file.Path;
  *   (앱 변경 #160 후속, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-12-15 메모리에 다 있는 바이트({@link #getCompleteBytes}): 가져온 행 내보내기가 이진 칸을 표시 글자 대신 그 바이트로 씀
  *   (앱 변경 411 검토, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
+ * - 2026-12-17 복사한 문장의 값({@link #toCopyValue}): Copy As SQL이 LOB·이진 칸을 SQL 만들기와 같은 리터럴로 쓰되 DB를 읽지 않음.
+ *   DB만 가진 LOB는 null (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 final class ResultSetCellContent {
 
@@ -358,6 +360,38 @@ final class ResultSetCellContent {
             return new JDBCContentChars(context, result.text());
         }
         return new JDBCContentBytes(context, result.bytes() == null ? new byte[0] : result.bytes());
+    }
+
+    /**
+     * The content as a value of a copied statement (Copy As SQL INSERT, SQL IN, EDT), made without the database: the
+     * text or bytes read already (by the driver, the model or the value panel), or for text {@code wholeText}, the
+     * cell's copied text when it is the whole value. Null when only the database has the content (a LOB not read, or
+     * read in part): reading it would use the user's session for a copy.
+     */
+    @Nullable
+    DBDContent toCopyValue(@NotNull DBCExecutionContext context, @Nullable String wholeText) {
+        Loaded result = loaded;
+        if (result != null) {
+            if (result.truncated()) {
+                return null;
+            }
+            return result.text() != null
+                ? new JDBCContentChars(context, result.text())
+                : new JDBCContentBytes(context, result.bytes() == null ? new byte[0] : result.bytes());
+        }
+        if (isText()) {
+            return wholeText == null ? null : new JDBCContentChars(context, wholeText);
+        }
+        DBDContent content;
+        synchronized (this) {
+            content = liveContent;
+        }
+        // Binary content the model holds in memory; one in a temporary file or not read is the database's
+        DBDContentStorage storage = content instanceof JDBCContentLOB lob ? lob.getLoadedContents() : null;
+        if (storage instanceof DBDContentCached cached && cached.getCachedValue() instanceof byte[] bytes) {
+            return new JDBCContentBytes(context, bytes);
+        }
+        return null;
     }
 
     /**
