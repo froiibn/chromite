@@ -86,7 +86,9 @@ import java.util.UUID;
  * ({@link Data}). 그래서 EDT에서는 모델 계층(값 처리기, LOB 읽기)을 부르지 않고, 결과 집합을 닫은 뒤에도 값을 그대로 보여 줄 수 있다.
  * NULL은 표시 문자열과 구분되는 표지({@link #NULL_VALUE})로 두어 "NULL"이라는 문자열 값과 다르게 그린다(SSMS처럼 "NULL", 보조 글자색 text.secondary).
  * 숫자 열은 오른쪽 정렬한다. 열 너비는 머리글과 앞쪽 행들의 글자 너비로 정하고, 표는 자동 맞춤을 끄고 가로 스크롤한다.
- * 왼쪽에 SSMS처럼 행 번호 열을 둔다(행 머리글, 누르면 그 행 선택, 새 행은 {@code *}). 행 번호 칸은 선택·포커스와 관계없이 늘 그리드 바탕이다:
+ * 왼쪽에 SSMS처럼 행 번호 열을 둔다(행 머리글, 새 행은 {@code *}). 번호를 누르면 그 행 전체를 고르고, 열 머리글 이름 자리처럼 Ctrl+클릭은 행을
+ * 더하거나 빼고 Shift+클릭은 기준 행부터 범위를 고르며, 번호 위로 끌면 지나간 행을 고른다({@link #selectRows}).
+ * 행 번호 칸은 선택·포커스와 관계없이 늘 그리드 바탕이다:
  * 선택한 행의 번호를 칠하면 셀 선택이 번호 열까지 이어졌다가 끊긴 것처럼 보였다.
  * 복사(Ctrl+C)와 머리글 포함 복사는 선택한 칸의 표시 문자열을 탭으로 나눈 글자와 HTML 표로 복사한다({@link ResultSetCopyFormats#copySelection}):
  * 탭·줄바꿈·{@code "}가 든 값만 큰따옴표로 감싸고(고급 복사의 "필요할 때"), HTML은 값을 이스케이프해 엑셀에서 칸이 깨지지 않는다.
@@ -209,6 +211,12 @@ import java.util.UUID;
  *   편집기가 없어진 뒤에도 이유가 상태 줄에 남았다. 그 전의 알림(저장 실패 등)은 덮어쓰지 않고 다시 보인다 (결함 417, docs/chromite/swing-frontend.md "편집 동작")
  * - 2026-12-15 Oracle 객체 형식 칸은 편집하면(F2, 두 번 클릭, Shift+Enter) 값 대화상자를 엶. "값 편집"이 편집하지 않는 칸은
  *   {@link Host#viewValue}로 커서 행·구조체 속성을 보임 (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
+ * - 2026-12-18 행 번호가 여러 행을 고름({@link #selectRows}): Ctrl+클릭은 행을 더하거나 빼고, Shift+클릭은 기준 행부터 범위, 번호 위로 끌기는
+ *   지나간 행. 전에는 누름이 수정 키를 보지 않고 늘 그 한 행만 골랐고 끌기는 표 선택에 닿지 않아, 열 머리글에서 되는 여러 개 선택이
+ *   행에서는 되지 않았다. 선택 모델을 직접 바꿔 가로 스크롤을 막으므로 autoscroll을 잠시 끄던 코드를 지움.
+ *   번호 열이 표를 따름: 반쯤 보이는 행의 번호를 누르거나 번호 위로 끌면 번호 표만 스크롤해(스크롤 창은 행 머리글을 표에 맞출 뿐 반대로는 하지 않음)
+ *   번호가 다른 행 옆에 섰고, 그 뒤 번호를 누르면 옆의 행이 아닌 행이 골라졌다. 이제 표가 그 행으로 세로로만 스크롤하고 번호를 표에 다시 맞춤
+ *   (결함 442, docs/chromite/swing-result-viewer.md "표 편의 기능")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -2026,8 +2034,10 @@ final class ResultSetGrid extends JPanel {
     }
 
     /**
-     * Row numbers like SSMS ({@code *} for a new row). A one-column table keeps the row heights of the grid; clicking
-     * a number selects the row without scrolling the grid sideways.
+     * Row numbers like SSMS ({@code *} for a new row). A one-column table keeps the row heights of the grid; pressing
+     * a number selects the row without scrolling the grid sideways, Ctrl and Shift add and extend as on the column names
+     * ({@link #selectRows}), and a drag over the numbers selects the rows it passes. The numbers always stand beside the
+     * grid's rows: the grid scrolls to the pressed or dragged row and the number column follows it.
      */
     @NotNull
     private JTable createRowHeader() {
@@ -2086,26 +2096,108 @@ final class ResultSetGrid extends JPanel {
         int width = getRowNumberWidth(header, rowCount) + getCellPadding(table);
         header.getColumnModel().getColumn(0).setPreferredWidth(width);
         header.setPreferredScrollableViewportSize(new Dimension(width, 0));
-        header.addMouseListener(new MouseAdapter() {
+        MouseAdapter rowSelection = new MouseAdapter() {
+            // The anchor row of a left press, from which a drag selects; -1 when no drag selects
+            private int dragAnchor = -1;
+            // The rows selected before a Ctrl press: a Ctrl drag adds its rows to them
+            @Nullable
+            private int[] keptRows;
+
             @Override
             public void mousePressed(MouseEvent e) {
+                dragAnchor = -1;
                 int row = header.rowAtPoint(e.getPoint());
-                if (row >= 0 && table.getColumnCount() > 0) {
-                    // changeSelection scrolls to the cell it selects: to the first and then to the last column, so the
-                    // grid would jump to its right end and cut off the first columns. The clicked row is visible already.
-                    boolean autoscrolls = table.getAutoscrolls();
-                    table.setAutoscrolls(false);
-                    try {
-                        table.changeSelection(row, 0, false, false);
-                        table.changeSelection(row, table.getColumnCount() - 1, false, true);
-                    } finally {
-                        table.setAutoscrolls(autoscrolls);
+                if (row < 0 || table.getColumnCount() == 0) {
+                    return;
+                }
+                // Ctrl+click on Windows, Command-click on macOS, as on a column name
+                boolean left = SwingUtilities.isLeftMouseButton(e);
+                boolean add = left && UiKeys.isCommandDown(e);
+                keptRows = add ? table.getSelectedRows() : null;
+                selectRows(row, add, left && e.isShiftDown());
+                if (left) {
+                    dragAnchor = table.getSelectionModel().getAnchorSelectionIndex();
+                }
+                showRow(row);
+                table.requestFocusInWindow();
+            }
+
+            /**
+             * A drag over the numbers selects the rows from the pressed row (the anchor row with Shift) to the row under
+             * the pointer, above the first row the first and below the last the last ({@link #showRow} scrolls to it).
+             */
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (dragAnchor < 0 || dragAnchor >= table.getRowCount() || !SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
+                int row = e.getY() < 0 ? 0 : header.rowAtPoint(new Point(0, e.getY()));
+                if (row < 0) {
+                    row = table.getRowCount() - 1;
+                }
+                ListSelectionModel rows = table.getSelectionModel();
+                rows.setValueIsAdjusting(true);
+                if (keptRows != null) {
+                    rows.clearSelection();
+                    for (int kept : keptRows) {
+                        rows.addSelectionInterval(kept, kept);
                     }
-                    table.requestFocusInWindow();
+                    rows.addSelectionInterval(dragAnchor, row);
+                } else {
+                    rows.setSelectionInterval(dragAnchor, row);
+                }
+                rows.setValueIsAdjusting(false);
+                showRow(row);
+            }
+
+            /**
+             * Scrolls the grid down or up to the row (never sideways) and puts the numbers back beside the grid's rows.
+             * The scroll pane moves the row header with the grid, not the other way, and the number table scrolls itself:
+             * to a partly shown row it is pressed on, and while a drag is outside it (its autoscroll keeps sending drags
+             * then). Alone, the numbers stood beside other rows, and a press on a number selected another row than the
+             * one beside it.
+             */
+            private void showRow(int row) {
+                Rectangle cell = table.getCellRect(row, 0, true);
+                table.scrollRectToVisible(new Rectangle(table.getVisibleRect().x, cell.y, 1, cell.height));
+                if (header.getParent() instanceof JViewport numbers && table.getParent() instanceof JViewport grid) {
+                    numbers.setViewPosition(new Point(0, grid.getViewPosition().y));
                 }
             }
-        });
+        };
+        header.addMouseListener(rowSelection);
+        header.addMouseMotionListener(rowSelection);
         return header;
+    }
+
+    /**
+     * Selects whole rows from a press on a row number, as a press on a column name selects whole columns
+     * ({@code ResultSetViewerPanel.selectColumns}): one row, {@code add} (Ctrl) adds the row or takes it out when the
+     * whole row is selected already (as Ctrl does on a cell), {@code range} (Shift) selects the rows from the anchor row
+     * to this one, {@code add} and {@code range} add that range.
+     * <p>
+     * The selection models are set directly instead of {@code changeSelection}: that scrolls to the cell it selects, so
+     * selecting the row up to its last cell would scroll the grid to its right end and cut off the first columns. The
+     * column anchor goes to the first column and the lead to the last, so Shift+Up/Down keep whole rows.
+     */
+    private void selectRows(int row, boolean add, boolean range) {
+        ListSelectionModel rows = table.getSelectionModel();
+        int anchor = rows.getAnchorSelectionIndex();
+        boolean wholeRows = table.getSelectedColumnCount() == table.getColumnCount();
+        if (range && anchor >= 0 && anchor < table.getRowCount()) {
+            if (add) {
+                rows.addSelectionInterval(anchor, row);
+            } else {
+                rows.setSelectionInterval(anchor, row);
+            }
+        } else if (add && wholeRows && rows.isSelectedIndex(row)) {
+            rows.removeSelectionInterval(row, row);
+        } else if (add) {
+            rows.addSelectionInterval(row, row);
+        } else {
+            rows.setSelectionInterval(row, row);
+        }
+        table.getColumnModel().getSelectionModel().setSelectionInterval(0, table.getColumnCount() - 1);
     }
 
     @NotNull
