@@ -892,7 +892,7 @@ final class ResultSetGrid extends JPanel {
             return;
         }
         if (editModel != null && editModel.isDialogOnlyColumn(table.convertColumnIndexToModel(column))) {
-            // Oracle object types are edited in their dialog only
+            // Oracle object and collection types are edited in their dialog only
             editValueInDialog();
             return;
         }

@@ -24,6 +24,13 @@ import java.util.AbstractList;
 /**
  * AbstractDatabaseList
  *
+ * 설계: NULL 컬렉션(값 없음)과 빈 컬렉션은 다른 값이다. {@link AbstractList}의 같음은 항목만 비교해 둘을 같다고 보므로
+ * {@link #equals}와 {@link #hashCode}에서 NULL을 따로 다룬다.
+ *
+ * 변경 이력:
+ * - 2026-12-17 NULL과 빈 컬렉션을 같지 않게: 같다고 보아 구조체 속성의 빈 컬렉션이 NULL로 바뀌어 저장되고
+ *   (JDBCComposite.setAttributeValue), NULL 칸을 빈 컬렉션으로 바꾼 편집이 "바뀐 것 없음"이 되었다 (결함 432, docs/chromite/swing-value-editors.md)
+ *
  * @author Serge Rider
  */
 public abstract class AbstractDatabaseList extends AbstractList<Object> implements DBDCollection {
@@ -36,5 +43,22 @@ public abstract class AbstractDatabaseList extends AbstractList<Object> implemen
     @Override
     public int size() {
         return getItemCount();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o instanceof DBDCollection other && (isNull() || other.isNull())) {
+            return isNull() && other.isNull();
+        }
+        return super.equals(o);
+    }
+
+    @Override
+    public int hashCode() {
+        // An empty list hashes to 1
+        return isNull() ? 0 : super.hashCode();
     }
 }
