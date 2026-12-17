@@ -214,8 +214,7 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
     Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
   - Oracle TIMESTAMP WITH LOCAL TIME ZONE은 세션 시간대가 아니라 UTC 시각의 리터럴이 되어 9시간 이른 값이 들어간다.
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
-  - Oracle은 빈 문자열이 NULL이라 빈 CLOB은 `''`로 써도 NULL이 된다.
-  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
+  - Oracle은 빈 문자열이 NULL이라 빈 CLOB·BLOB은 `''`로 써도 NULL이 된다(`EMPTY_CLOB()`·`EMPTY_BLOB()`가 필요).  - PostgreSQL xml, Oracle BLOB·XMLTYPE처럼 그리드가 내용을 갖지 않는 칸은 복사에서 주석이 된다(복사는 DB를 읽지 않음). SQL 생성은 읽어서 쓴다.
 
 ## 변경 이력
 
