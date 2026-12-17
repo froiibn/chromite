@@ -128,7 +128,8 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   (`JDBCComposite.getStructValue`가 원래 구조체를 돌려줌) 복제한 값의 속성을 바꿔도 저장되지 않는다. 읽어 온 구조체가 없는 값은 지금 속성 값으로
   `Connection.createStruct(형식 이름, 속성)`을 만들어 바인딩한다. 그래서 Oracle 객체 형식 열(Oracle 연결의 `STRUCT` 열, 처리기 `JDBCStructValueHandler`)은
   대화상자가 복제하지 않고 같은 형식의 새 구조체(`JDBCCompositeStatic`, 읽어 온 구조체 없음)를 만들어 모든 속성을 넣는다(`rebuildStruct`).
-  Oracle 처리기 공급자는 `STRUCT`를 등록하지 않아(plugin.xml) 이 열에는 일반 처리기가 붙는다. 형식 이름은 `OracleDataType.getTypeName`(스키마를 붙인 이름)이다.
+  이 열에는 Oracle 처리기 `OracleObjectValueHandler`(일반 구조체 처리기를 이음)가 붙는다. 형식 이름은 `OracleDataType.getTypeName`(스키마를 붙인 이름)이다.
+  안에 컬렉션이나 객체가 든 값은 속성 값을 드라이버가 받는 값으로 바꿔 만든다(아래 "Oracle 컬렉션"). 그 밖의 값은 일반 처리기와 같다.
 - **Oracle 객체 형식은 대화상자로만 고친다**(`ResultSetEditModel.isDialogOnlyColumn`). 글자는 처리기가 형식을 모르는 구조체로 바꾸므로 받지 않는다(이유를 상태 줄에).
   칸 편집(F2, 두 번 클릭)도 대화상자를 연다. 모든 속성이 NULL인 새 구조체는 바인딩이 NULL로 하므로(`isNull`) 거절하고 "값 전체가 NULL"을 쓰라고 한다.
 - **NULL 저장:** Set NULL이나 "값 전체가 NULL"은 처리기가 `setNull(i, Types.STRUCT, 형식 이름)`으로 바인딩한다. Oracle 드라이버는 사용자 정의 형식의
@@ -145,6 +146,20 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   형식을 모르는 구조체(`JDBCCompositeDynamic`)는 같은 형식을 만들 수 없어 이유를 쓰고 열지 않는다.
 - 다른 DB의 일반 JDBC 구조체는 이 길을 확인하지 않아 읽기 전용으로 둔다(값 보기로 속성을 본다).
   배열은 일반 처리기도 지금 요소로 `createArrayOf`를 만들어 바인딩하므로 편집 대상이다(드라이버가 거절하면 저장 오류가 Messages에 나옴).
+- **Oracle 컬렉션(VARRAY, 중첩 테이블).** Oracle 드라이버는 `createArrayOf`를 구현하지 않는다(`ORA-17023`). 그래서 Oracle 처리기 공급자가
+  `ARRAY`·`STRUCT`를 등록하고(plugin.xml) 컬렉션 열에 `OracleCollectionValueHandler`가 붙는다. 바인딩은 컬렉션 형식 자체의 이름(열·속성의 형식 이름)으로
+  드라이버의 `OracleConnection.createOracleArray(형식 이름, 요소)`를 리플렉션으로 부른다(드라이버는 번들 의존성이 아님). 요소는 드라이버가 받는 값으로
+  바꾼다: 안의 컬렉션은 다시 Oracle 배열(이름은 요소 형식), 객체는 구조체(안에 컬렉션·객체가 없으면 일반 처리기처럼 읽어 온 구조체, 있으면 속성 값을
+  바꿔 `createStruct`), NULL 요소는 NULL. 같은 변환으로 객체 열 안의 컬렉션 속성도 저장된다. NULL 컬렉션은 `setNull(i, ARRAY, 형식 이름)`이다.
+  새 행의 컬렉션 칸은 NULL로 시작한다(객체 형식 열과 같음, 새 행의 `INSERT`에 넣지 않음).
+  글자로는 컬렉션을 만들지 않는다: 일반 변환은 글자 전체를 문자열 요소 하나로 만들어(`{'q','r'}` → 요소 하나) 잘못된 값이 조용히 저장될 수 있었다.
+  처리기가 글자를 거절하고, 결과 표에서는 객체 형식처럼 대화상자로만 고친다(칸 편집·두 번 클릭이 배열 대화상자를 열고, 붙여넣기·값 패널 글자는
+  "Collection values are changed in the value editor…"로 거절). 값 객체가 없는 칸(Set NULL 뒤)은 열의 NULL 컬렉션(요소 형식을 가짐)으로 연다.
+  요소가 객체인 컬렉션은 대화상자가 항목을 고치지 않는다(전과 같음): NULL로 두기, 행 복제, 객체 열 안에 든 채 저장만 된다.
+  저장 실패(VARRAY 최대 개수 초과, 잘못된 숫자 등)는 다른 저장 오류와 같다: 이 저장의 문만 저장점까지 롤백하고 바뀐 내용은 그리드에 남으며 커밋하지 않는다.
+- **NULL 컬렉션과 빈 컬렉션은 다른 값이다.** 컬렉션 값의 같음(`AbstractDatabaseList.equals`)은 목록처럼 항목만 비교해 NULL(항목 수 0)과 빈 컬렉션을 같다고
+  보았다. 그래서 구조체 대화상자로 다시 만든 객체의 빈 컬렉션 속성이 NULL로 남아 저장되었고(`JDBCComposite.setAttributeValue`가 같은 값으로 보고 건너뜀),
+  NULL 배열 칸을 빈 배열로 바꾼 편집은 "바뀐 것 없음"이 되었다. 이제 한쪽이 NULL이면 둘 다 NULL일 때만 같다(모든 DB의 컬렉션 값).
 
 ### 값 보기
 
@@ -382,13 +397,30 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 일반 JDBC 구조체 처리기를 쓰는 열(Oracle 객체 형식, ClickHouse Tuple, DuckDB STRUCT, 등록된
   처리기가 없는 구조체)의 NULL 표시·바인딩·내보내기, 구조체 대화상자(PostgreSQL 포함)의 처음 NULL 상태.
 
+## 확인 (2026-12-17, 결함 432: Oracle 컬렉션 저장)
+
+- 환경: Oracle 23 시험 DB(수동 커밋 창), 스키마의 VARRAY·중첩 테이블(문자열·숫자·날짜), 객체의 VARRAY·중첩 테이블, 컬렉션 속성을 가진 객체.
+  저장 뒤 창에서 COMMIT하고 다른 연결로 읽어 `SELECT 형식(...) FROM dual`과 비교했다.
+- 고치기 전: 대화상자 편집·빈 컬렉션·행 복제 저장은 `ORA-17023`(`createArrayOf`), Set NULL은 `ORA-17068`, 새 행 추가는 "Error creating JDBC array",
+  컬렉션 속성을 가진 객체 편집은 `ORA-17059`, 빈 컬렉션 속성은 NULL로 저장, 붙여넣은 글자는 요소 하나짜리 문자열 컬렉션. 저장 미리보기 스크립트도 같은 오류.
+- 고친 뒤(모두 다른 연결에서 같음): 여섯 컬렉션 대화상자 편집, 아홉 열 Set NULL, NULL→빈 컬렉션·항목→빈 컬렉션(객체 VARRAY 포함), 새 행(컬렉션은 NULL로
+  시작, 고친 칸만 `INSERT`에), 모든 열이 든 행 복제, 객체 라벨 편집(안의 VARRAY·객체 VARRAY·중첩 테이블 유지, 빈 컬렉션 속성은 빈 채로).
+  미리보기 스크립트는 `SCHEMA.TYPE(...)` 생성자로 보인다. 붙여넣기·칸 글자는 "Collection values are changed in the value editor…"로 거절되고 F2는 대화상자를 연다.
+- 실패: VARRAY 최대 개수 초과(`ORA-17071`)와 요소 길이 초과(`ORA-17072`)는 저장 실패로 Messages에 나오고 "Save failed: 1 pending changes kept",
+  트랜잭션은 열린 것 없음(이 저장의 문만 롤백), 다른 연결의 값은 그대로. 숫자 요소의 잘못된 글자는 대화상자가 OK에서 거절한다.
+- PostgreSQL: NULL 배열을 빈 배열로 바꾼 편집이 `SET ia='{}'`로 저장되고 `ia IS NULL`이 거짓이다. 배열 편집·Set NULL은 전과 같다.
+  고치기 전의 PostgreSQL 동작은 실행해 보지 않았다(코드상 NULL과 빈 배열이 같다고 보여 바뀐 것 없음이 되었음).
+- 확인하지 못한 것: 한국어 화면의 새 문구(메시지 파일만), 요소가 객체인 중첩 테이블의 객체 안 중첩, ClickHouse Map 값(`AbstractDatabaseList`를 이음, 시험 DB 없음), macOS.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Oracle 객체 형식 열(이제 Oracle 처리기), 모든 DB의 컬렉션 값 같음(NULL과 빈 컬렉션).
+
 ## 남긴 것
 
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
 - 다른 DB의 일반 JDBC 구조체 편집(이 길을 확인하지 않음, 값 보기만).
-- 안에 든 배열·구조체(다차원 배열, 구조체 안의 배열)의 대화상자 편집. 셀 글자로는 고칠 수 있다.
+- 안에 든 배열·구조체(다차원 배열, 구조체 안의 배열)의 대화상자 편집. 셀 글자로는 고칠 수 있다(Oracle은 글자로도 고치지 않음: 요소가 객체인 컬렉션과
+  객체 안의 컬렉션은 결과 표에서 바꿀 수 없다).
 - 커서의 200행 넘는 행(읽지 않음), 커서 안의 커서·LOB 내용(표시 문자열로만).
 - 설명 열의 직접 입력 식과 열 구분자(위 "설명 열"의 SWT와 다른 점).
 
@@ -415,3 +447,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-16 NULL 객체 값: 일반 JDBC 구조체 처리기가 NULL을 자리표시 구조체 대신 속성만 가진 NULL 값으로 만듦(그리드의 `[null, null]`, 객체 칸을 그대로 둔 새 행의
   `ORA-17059`), 구조체 대화상자는 NULL 값을 "값 전체가 NULL"이 켜진 채 열고 NULL로 둔 칸도 엶("배열·구조체", 결함 423, `chromite/null-object-values`).
 - 2026-12-17 읽기 전용 결과의 배열 값도 칸 값에 남김(SQL 생성·Copy As SQL, 결함 431, `chromite/copy-as-sql-structure-values`, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").
+- 2026-12-17 Oracle 컬렉션 저장: `OracleCollectionValueHandler`(`createOracleArray`, 형식 이름 있는 NULL, 새 행은 NULL), 객체 안의 컬렉션·객체
+  (`OracleObjectValueHandler`), Oracle 컬렉션 열은 대화상자로만, NULL과 빈 컬렉션 구분("배열·구조체", "확인 (2026-12-17, 결함 432)", `chromite/oracle-collection-binding`).

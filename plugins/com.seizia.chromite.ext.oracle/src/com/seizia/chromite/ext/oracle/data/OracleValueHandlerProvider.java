@@ -36,6 +36,8 @@ import java.sql.Types;
  * 변경 이력:
  * - 2026-11-07 Chromite: BINARY_FLOAT/BINARY_DOUBLE get {@link OracleBinaryFloatValueHandler} (values beyond the
  *   NUMBER range overflowed).
+ * - 2026-12-17 ARRAY (VARRAY, nested table) gets {@link OracleCollectionValueHandler}, and STRUCT is registered in plugin.xml
+ *   so object types get {@link OracleObjectValueHandler}: the generic handlers could not bind Oracle collections (defect 432).
  */
 public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
 
@@ -61,6 +63,8 @@ public class OracleValueHandlerProvider implements DBDValueHandlerProvider {
                 }
             case Types.STRUCT:
                 return OracleObjectValueHandler.INSTANCE;
+            case Types.ARRAY:
+                return OracleCollectionValueHandler.INSTANCE;
             case OracleConstants.DATA_TYPE_REFCURSOR:
                 return OracleRefCursorValueHandler.INSTANCE;
         }

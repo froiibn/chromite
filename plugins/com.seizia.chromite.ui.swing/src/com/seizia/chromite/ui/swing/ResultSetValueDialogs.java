@@ -74,6 +74,8 @@ import java.util.Set;
  *     만든다({@link #rebuildStruct}). 일반 JDBC 구조체는 읽어 온 구조체가 있으면 속성과 상관없이 그것을 바인딩하므로, 읽어 온 구조체가 없는 값이어야
  *     바인딩할 때 속성 값으로 구조체를 만든다({@code Connection.createStruct}). 속성이 모두 NULL이면 모델이 값 전체를 NULL로 바인딩하므로 막는다.
  *     형식을 모델이 모르는 구조체는 만들 수 없어 고치지 않는다.</li>
+ *     <li>값 객체가 없는 칸(Set NULL 뒤)의 배열은 처리기가 만든 빈 배열로 연다. 대화상자로만 고치는 열(Oracle 컬렉션)은 처리기가 글자로 값을
+ *     만들지 않으므로 열의 NULL 컬렉션(요소 형식을 가짐)으로 연다.</li>
  *     <li>값 보기({@link #view}): 편집하지 않는 칸의 구조체 속성과 커서 행({@link ResultSetCursorView})을 같은 표 모양으로 읽기 전용으로 보인다.
  *     구조체는 고치지 않는 이유를 아래 줄에 쓴다. 대화상자에는 닫기만 있다({@link #showView}).</li>
  * </ul>
@@ -86,6 +88,8 @@ import java.util.Set;
  * - 2026-12-15 Oracle 객체 형식 편집(속성 값으로 새 구조체), 값 보기(구조체·커서, 읽기 전용) (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  * - 2026-12-16 NULL 구조체는 "값 전체가 NULL"이 켜진 채 열림(모델이 NULL 객체를 NULL로 나타내게 되어), NULL로 둔 칸(값 객체 없음)도 열의
  *   처리기가 만든 NULL 구조체로 열어 값으로 바꿀 수 있음 (결함 423, docs/chromite/swing-value-editors.md)
+ * - 2026-12-17 대화상자로만 고치는 배열 열(Oracle 컬렉션)은 값 객체가 없을 때 열의 NULL 컬렉션으로 엶: "{}" 글자는 그 처리기가 받지 않는다
+ *   (결함 432, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -299,8 +303,10 @@ final class ResultSetValueDialogs {
         DBDAttributeBinding binding = model.getAttributes()[column];
         DBDCollection collection = value instanceof DBDCollection c ? c : null;
         if (collection == null) {
-            // A new row's empty array value, or a column whose value was not made yet: the handler makes an empty array
-            collection = model.parseObject(column, "{}") instanceof DBDCollection c ? c : null; //$NON-NLS-1$
+            // A cell set to NULL holds no value object: the handler makes an empty array, or for a column edited in its
+            // dialog only (no value of text) the column's NULL collection
+            Object made = model.isDialogOnlyColumn(column) ? model.parseObject(column, null) : model.parseObject(column, "{}"); //$NON-NLS-1$
+            collection = made instanceof DBDCollection c ? c : null;
         }
         if (collection == null || collection.getComponentType() == null) {
             throw new DBCException(ValueEditMessages.valueedit_no_element_type);
