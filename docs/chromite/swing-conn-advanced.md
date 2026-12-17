@@ -433,6 +433,28 @@ SWT의 "SSH tunnel explorer" 보기(`SSHTunnelView`, 탐색기와 도구 감사 
 - **SSHJ 클라이언트.** 연결(호스트 키 거절 포함)이나 로그인이 실패하면 클라이언트를 닫는다(`SSHJSessionController.createNewSession`). 전에는 소켓과
   읽기 스레드가 남았다. 세션을 닫을 때(`SSHJSession.disconnect`) 남은 포워드의 로컬 포트도 닫는다. sshj 클라이언트는 포워더를 모르므로
   "클라이언트가 닫는다"는 upstream 주석과 달리 듣는 포트가 남았다(터널 목록의 "닫기"도 이 길을 쓴다).
+- **응답하지 않는 서버(SSHJ, 2026-12-17, 결함 439).** 서버 인사말(SSH 버전 줄)은 SSH 연결 시간 제한(`sshConnectTimeout`, 기본 10초)을 소켓 읽기
+  시간 제한으로 걸고 읽는다. 그 안에 오지 않으면 "SSH server 주소:포트 did not answer within N ms"로 실패한다. 전에는 읽기 시간 제한이 0이라
+  TCP 연결만 받고 아무것도 보내지 않는 서버에서 연결이 끝나지 않았다. 시간 제한은 연결 뒤에도 소켓에 남지만, sshj의 읽기 스레드는 읽기 시간 제한이
+  나면 다시 읽으므로(sshj 0.40 `Reader.run`) 쉬고 있는 터널은 끊기지 않는다. 키 교환과 로그인은 전처럼 sshj 자신의 응답 시간 제한을 쓴다.
+- **취소(SSHJ).** 연결 취소는 연결 스레드를 인터럽트하지만(`ConnectJob.canceling`) 막힌 소켓 읽기는 인터럽트로 풀리지 않는다. 그래서 연결과 로그인
+  동안 모니터의 취소를 지켜보는 스레드가 소켓을 닫는다(`SSHJSessionController.startCancelWatcher`, 소켓은 `CancelableSocketFactory`가 쥔다).
+  취소 뒤 소켓이 만들어져도 바로 닫힌다.
+- **빈 비밀번호(SSHJ, 2026-12-17, 결함 440).** 비밀번호 인증은 비밀번호가 비어 있어도 서버에 보낸다. 서버가 거절하면 "SSH password authentication
+  failed"로 바로 실패한다(빈 비밀번호를 받는 서버면 연결된다). 전에는 비어 있으면 로그인을 건너뛰어, 인증되지 않은 세션으로 포워드를 열다가
+  드라이버 시간 초과까지 멈췄다.
+- **JSch.** 서버 인사말과 키 교환은 같은 연결 시간 제한을 소켓 읽기 시간 제한으로 쓰고(JSch `Session.connect`), 비밀번호가 없으면 로그인을 취소하여
+  바로 실패한다("Auth cancel"). 다만 취소는 막힌 읽기를 풀지 못해 연결 시간 제한이 지나야 끝난다(고치지 않음, "남긴 것").
+- 확인(2026-12-17, SSHJ, 시험용 로컬 SSH 서버와 TCP 연결만 받고 아무것도 보내지 않는 로컬 리스너, 터널 뒤 PostgreSQL):
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 응답 없는 서버, 연결 시간 제한 5초 | 끝나지 않음(인사말 읽기에서 멈춤) | 5.0초 뒤 "SSH server 주소:포트 did not answer within 5000 ms"로 실패, 리스너 쪽 연결 닫힘 |
+| 응답 없는 서버(기본 10초)에서 약 4초 뒤 Cancel | 끝나지 않음 | 0.5초 안에 끝남, 오류 창 없음, 리스너 쪽 연결 닫힘 |
+| 비밀번호 질문에 빈 값 | 로그인 시도 없이 드라이버 시간 초과까지 멈춤 | 서버가 빈 비밀번호를 거절, 1.4초에 "SSH password authentication failed" |
+| 정상 터널, 연결 시간 제한 3초, 12초 쉰 뒤 질의 | — | 연결, 쉰 뒤에도 질의 됨 |
+
+  실패와 취소 뒤 남은 SSH 세션과 sshj 스레드는 없었다.
 - 실패한 연결에는 DB 세션이 없으므로 커밋·롤백할 것이 없다. 다른 연결의 세션은 닫지 않는다.
 
 ## SSH 터널 비밀번호를 물을 때 (2026-12-16, 결함 436)
@@ -931,6 +953,7 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - Oracle 클라이언트(OCI) 홈 선택, PostgreSQL SSL factory 목록 찾기, Snowflake의 Test 뒤 목록 채우기, Spanner Project·Instance·Database 칸(지금은 JDBC URL),
   CUBRID shard 칸(드라이버 속성 표로는 고칠 수 있음).
 - 연결 색을 문서 탭에도 칠하기(지금은 상태 줄, Registered Servers, Object Explorer).
+- JSch로 연 SSH 터널의 연결 취소: 서버가 응답하지 않으면 연결 시간 제한이 지나야 끝난다(JSch의 소켓을 닫을 길이 SSHJ와 달라 결함 439에서 고치지 않음).
 
 ## 변경 이력
 
@@ -993,3 +1016,5 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
   실패한 SSHJ 로그인이 소켓을 남기던 것을 고침(결함 435, `chromite/ssh-tunnel-open-failures`). "남긴 것"의 해당 항목 삭제. 회귀 테스트는 실행하지 않았다.
 - 2026-12-16 "SSH 터널 비밀번호를 물을 때" 절: "Save password"가 켜졌지만 비어 있는 SSH 비밀번호를 묻지 않고 실패하던 것, 네트워크 프로필의 SSH 질문에서
   저장을 고르면 연결 자신의 SSH 설정을 덮어쓰고 다음 연결도 묻던 것을 고침(결함 436, `chromite/ssh-profile-credential-prompt`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-17 "SSH 터널을 열다 실패할 때" 절: SSHJ 연결이 인사말을 보내지 않는 서버에서 끝나지 않고 취소도 안 되던 것, 빈 SSH 비밀번호로 로그인을 건너뛰어
+  드라이버 시간 초과까지 멈추던 것을 고침(결함 439, 440, `chromite/ssh-connect-never-ends`). JSch 취소는 "남긴 것"에 적음. 회귀 테스트는 실행하지 않았다.

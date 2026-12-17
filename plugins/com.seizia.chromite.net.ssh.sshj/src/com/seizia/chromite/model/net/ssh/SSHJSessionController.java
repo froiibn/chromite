@@ -39,9 +39,13 @@ import org.slf4j.helpers.NOPLogger;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import javax.net.SocketFactory;
 
 /**
  * SSHJ sessions.
@@ -49,6 +53,9 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-16 연결이나 로그인이 실패하면 클라이언트를 닫음: 소켓과 읽기 스레드가 남았다(결함 435,
  *   docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ * - 2026-12-17 서버 인사말을 SSH 연결 시간 제한 안에 기다리고(소켓 읽기 시간 제한), 취소하면 소켓을 닫아 끝냄: 인사말을
+ *   보내지 않는 서버에서 연결이 끝나지 않았다. 빈 암호도 로그인에 보냄: 로그인을 건너뛰어 드라이버 시간 제한까지
+ *   멈췄다(결함 439, 440)
  */
 public class SSHJSessionController extends AbstractSessionController<SSHJSession> {
     private static final List<String> DEFAULT_KNOWN_HOSTS_FILE_NAMES = List.of("known_hosts", "known_hosts2");
@@ -72,8 +79,13 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
 
         final SSHAuthConfiguration auth = host.auth();
         final SSHClient client = new SSHClient();
+        final CancelableSocketFactory socketFactory = new CancelableSocketFactory();
 
+        client.setSocketFactory(socketFactory);
         client.setConnectTimeout(connectTimeout);
+        // The server greeting is read with the socket read timeout, 0 (wait forever) by default. sshj's reader thread
+        // reads on after a read timeout, so an idle tunnel is not ended by it.
+        client.setTimeout(connectTimeout);
         client.getConnection().getKeepAlive().setKeepAliveInterval(keepAliveInterval);
         client.getTransport().getConfig().setLoggerFactory(new FilterLoggerFactory());
 
@@ -81,21 +93,58 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
 
         monitor.subTask(String.format("Instantiate tunnel to %s:%d", host.hostname(), host.port()));
 
+        final Thread cancelWatcher = startCancelWatcher(monitor, socketFactory);
         try {
-            client.connect(host.hostname(), host.port());
-        } catch (Exception e) {
-            closeAfterFailure(client, e);
-            throw new DBException("Error establishing SSHJ tunnel", e);
-        }
+            try {
+                client.connect(host.hostname(), host.port());
+            } catch (Exception e) {
+                closeAfterFailure(client, e);
+                if (hasCause(e, SocketTimeoutException.class)) {
+                    throw new DBException(
+                        "SSH server " + host.hostname() + ":" + host.port() + " did not answer within " + connectTimeout + " ms",
+                        e
+                    );
+                }
+                throw new DBException("Error establishing SSHJ tunnel", e);
+            }
 
-        try {
-            authenticate(client, host, auth);
-        } catch (DBException e) {
-            closeAfterFailure(client, e);
-            throw e;
+            try {
+                authenticate(client, host, auth);
+            } catch (DBException e) {
+                closeAfterFailure(client, e);
+                throw e;
+            }
+        } finally {
+            cancelWatcher.interrupt();
         }
 
         return client;
+    }
+
+    /**
+     * Cancel interrupts the connecting thread, but a blocked socket read ignores interrupts: closing the socket ends it.
+     */
+    @NotNull
+    private static Thread startCancelWatcher(@NotNull DBRProgressMonitor monitor, @NotNull CancelableSocketFactory socketFactory) {
+        return Thread.ofVirtual().name("SSH connect cancel watcher").start(() -> {
+            try {
+                while (!monitor.isCanceled()) {
+                    Thread.sleep(50);
+                }
+                socketFactory.cancel();
+            } catch (InterruptedException ignored) {
+                // The connect ended
+            }
+        });
+    }
+
+    private static boolean hasCause(@NotNull Throwable error, @NotNull Class<? extends Throwable> type) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (type.isInstance(cause)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -114,9 +163,10 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
         @NotNull SSHHostConfiguration host,
         @NotNull SSHAuthConfiguration auth
     ) throws DBException {
-        if (auth instanceof SSHAuthConfiguration.Password password && password.password() != null) {
+        if (auth instanceof SSHAuthConfiguration.Password password) {
             try {
-                client.authPassword(host.username(), password.password());
+                // An empty password is sent too: skipping the login left the tunnel unauthenticated and the connect hanging
+                client.authPassword(host.username(), CommonUtils.notEmpty(password.password()));
             } catch (Throwable e) {
                 throw new DBException("SSH password authentication failed", e);
             }
@@ -197,6 +247,64 @@ public class SSHJSessionController extends AbstractSessionController<SSHJSession
                     "'. Check that the file is readable and contains valid OpenSSH host keys.",
                 e
             );
+        }
+    }
+
+    /**
+     * Keeps the client's socket so the cancel watcher can close it; a socket created after the cancel is closed at once.
+     */
+    private static final class CancelableSocketFactory extends SocketFactory {
+        private final SocketFactory delegate = SocketFactory.getDefault();
+        private volatile Socket socket;
+        private volatile boolean canceled;
+
+        void cancel() {
+            canceled = true;
+            closeQuietly(socket);
+        }
+
+        @NotNull
+        private Socket register(@NotNull Socket created) {
+            socket = created;
+            if (canceled) {
+                closeQuietly(created);
+            }
+            return created;
+        }
+
+        private static void closeQuietly(@Nullable Socket target) {
+            if (target != null) {
+                try {
+                    target.close();
+                } catch (IOException ignored) {
+                    // The connecting thread reports the failure
+                }
+            }
+        }
+
+        @Override
+        public Socket createSocket() throws IOException {
+            return register(delegate.createSocket());
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            return register(delegate.createSocket(host, port));
+        }
+
+        @Override
+        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+            return register(delegate.createSocket(host, port, localHost, localPort));
+        }
+
+        @Override
+        public Socket createSocket(InetAddress host, int port) throws IOException {
+            return register(delegate.createSocket(host, port));
+        }
+
+        @Override
+        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+            return register(delegate.createSocket(address, port, localAddress, localPort));
         }
     }
 
