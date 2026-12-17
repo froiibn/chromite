@@ -80,6 +80,8 @@ import java.util.*;
  * - 2026-12-08 Chromite: {@link #readDriverTransaction}: the protocol state {@link #probeTransaction} reads (one read, shared
  *   helpers), alone, for a commit the app must not send to an aborted transaction and for a typed COMMIT/END that ended
  *   one with a rollback (app change 287, docs/chromite/transactions.md "기록과 서버가 다를 때").
+ * - 2026-12-17 Chromite: {@link #escapeScriptValue} quotes bit varying like bit; '101' was written as 101, an integer
+ *   (defect 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1253,6 +1255,7 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         boolean isPgObject = serverExtension != null && serverExtension.isPGObject(value);
         if (isPgObject
             || PostgreConstants.TYPE_BIT.equals(attribute.getTypeName())
+            || PostgreConstants.TYPE_VARBIT.equals(attribute.getTypeName())
             || PostgreConstants.TYPE_INTERVAL.equals(attribute.getTypeName())
             || attribute.getTypeID() == Types.OTHER
             || attribute.getTypeID() == Types.ARRAY

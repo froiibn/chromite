@@ -197,7 +197,7 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
 
 - **열 너비 맞춤:** 머리글 오른쪽 클릭 "Fit Column Width"/"Fit All Column Widths", 머리글 경계 두 번 누르기, 표 오른쪽 클릭 "Fit All Column Widths".
   표의 실제 렌더러로 머리글과 5,000행까지 재어 최대 900px로 맞춘다(처음 너비는 C단계 규칙: 200행, 최대 320px).
-- **Copy As:** CSV(RFC 4180 따옴표), TSV(머리글 포함, 탭·줄바꿈은 공백), Markdown 표(숫자 열 오른쪽 정렬), SQL IN 목록(중복 없이, 숫자는 그대로, 글자는 방언의 따옴표).
+- **Copy As:** CSV(RFC 4180 따옴표), TSV(머리글 포함, 탭·줄바꿈은 공백), Markdown 표(숫자 열 오른쪽 정렬), SQL IN 목록(중복 없이, 값은 SQL 생성과 같은 리터럴, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").
   파일 내보내기(`ResultSetExport`, CSV·XLSX)는 바꾸지 않았다.
 - **Export Data…(데이터 전송, [swing-data-transfer.md](swing-data-transfer.md)):** 정렬·필터·다음 페이지로 다시 읽은 결과도 처음 결과의
   다시 실행할 쿼리(`ResultSetGrid.Fetched#exportQuery`)를 이어받아 메뉴가 켜진 채로 남는다. 내보내기는 그 쿼리를 필터·정렬 없이 다시 실행해 모든 행을 쓴다.
@@ -378,3 +378,4 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   [swing-frontend.md](swing-frontend.md) "편집 동작").
 - 2026-12-15 "값 패널": 이미지 확대·축소·실제 크기·맞추기, 커서 칸의 행(앱 변경 414, P11, SWT 대조 B-O5, `chromite/port-value-viewers-leftovers`).
 - 2026-12-16 "값 패널": 확대 단추가 줄인 제목의 도구 설명이 전체 글(앱 변경 414 검토).
+- 2026-12-17 Copy As SQL IN 목록의 값이 SQL 생성과 같은 리터럴(결함 431, `chromite/copy-as-sql-structure-values`).

@@ -50,11 +50,16 @@ import java.util.Locale;
  * - 2026-11-07 UI 형식에서 제약 조건 유형을 지역화된 이름으로 보여 줌(docs/chromite/swing-l10n.md "남은 한국어 문구 정리")
  * - 2026-11-07 Float·Double의 원래 형식(NATIVE·EDIT)이 값을 반올림하게 되면 지수 표기를 둠: -2.5E-300이 -0으로 보이고
  *   그 글자가 편집 값·생성한 SQL에 쓰이던 문제 (docs/chromite/swing-result-viewer.md)
+ * - 2026-12-17 Float·Double의 원래 형식은 정수 자리가 38자리를 넘으면 지수 표기를 둠: 1.5E300이 301자리 글자가 되어
+ *   MySQL이 1E65로 넣던 문제 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 public final class DBValueFormatting {
 
     public static final DecimalFormat NATIVE_FLOAT_FORMATTER = new DecimalFormat("#.########", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
     public static final DecimalFormat NATIVE_DOUBLE_FORMATTER = new DecimalFormat("#.################", DecimalFormatSymbols.getInstance(Locale.ENGLISH));
+    // The widest exact numeric of most databases (SQL Server DECIMAL, Oracle NUMBER): beyond it a plain literal's digits
+    // are only zeros padding the double, and a database may cut or reject it
+    private static final int MAX_NATIVE_INTEGER_DIGITS = 38;
 
     private static final Log log = Log.getLog(DBValueFormatting.class);
 
@@ -247,7 +252,13 @@ public final class DBValueFormatting {
                 }
                 // We don't want exponential view, unless the plain form would round the value: -2.5E-300 became -0,
                 // which the value editor and generated SQL then used as the value. Then the exponent form is kept.
-                int fractionDigits = new BigDecimal(strValue).scale();
+                // So is it when the plain form would have more integer digits than an exact numeric holds: 1.5E300 became
+                // 301 digits, which MySQL reads as a decimal cut to 65 digits (1E65)
+                BigDecimal decimal = new BigDecimal(strValue);
+                if (decimal.precision() - decimal.scale() > MAX_NATIVE_INTEGER_DIGITS) {
+                    return strValue;
+                }
+                int fractionDigits = decimal.scale();
                 if (value instanceof Float && fractionDigits <= NATIVE_FLOAT_FORMATTER.getMaximumFractionDigits()) {
                     return NATIVE_FLOAT_FORMATTER.format(value);
                 } else if (value instanceof Double && fractionDigits <= NATIVE_DOUBLE_FORMATTER.getMaximumFractionDigits()) {

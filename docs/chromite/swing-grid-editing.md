@@ -96,7 +96,8 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   SWT는 데이터 전송 처리기를 다시 실행했지만 Swing은 표가 가진 값(숫자·불리언·날짜 원래 값과 표시 문자열)으로 바로 만든다: 쿼리를 다시 실행하지 않고, 저장하지 않은 변경도 복사된다.
   LOB 값은 표에 보이는 글자다(저장 미리 보기와 같은 한계). 2026-11-22부터 칸 글자가 값의 일부인 LOB는 DB 없이 얻을 수 있으면 전문이다
   ([swing-result-viewer.md](swing-result-viewer.md) "긴 LOB 칸" "복사·내보내기").
-- SQL INSERT: 테이블은 결과의 단일 원본 테이블(`DBExecUtils.detectSingleSourceTable`), 없으면 `table`. 열 이름은 방언의 따옴표, 날짜·불리언은 `SQLUtils.convertValueToSQL`, 글자는 `SQLUtils.quoteString`.
+- SQL INSERT: 테이블은 결과의 단일 원본 테이블(`DBExecUtils.detectSingleSourceTable`), 없으면 `table`. 열 이름은 방언의 따옴표, 값은 SQL 생성과 같은 칸 값을 `SQLUtils.convertValueToSQL`로 쓴다(2026-12-17, 결함 431,
+  [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값"). 칸 값이 없는 칸만 글자를 `SQLUtils.quoteString`으로 쓴다.
 - 고급 복사…(Copy As 메뉴 끝): 열 이름, 행 번호, 구분자(`\t`, `,`, `;`, `|` 또는 입력), 따옴표(필요할 때·항상·쓰지 않음), NULL 글자. 설정은 이 실행 동안 기억한다.
   SWT의 Ctrl+Shift+C는 Swing에서 이미 Copy with Headers라 고급 복사에는 단축키를 두지 않았다.
 
@@ -715,3 +716,4 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   질문의 커밋, 트랜잭션 상태 표시).
 - 2026-12-16 "남긴 것"의 날짜 값 처리기 줄을 확인한 동작으로 고침: 읽지 못한 글자는 보류 변경이 되고 저장할 때 DB가 거절한다(결함 417,
   `chromite/grid-invalid-value-status`, [swing-frontend.md](swing-frontend.md) "편집 동작"). 코드는 바꾸지 않았다.
+- 2026-12-17 Copy As SQL INSERT의 값이 SQL 생성과 같은 칸 값과 변환(결함 431, `chromite/copy-as-sql-structure-values`, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").

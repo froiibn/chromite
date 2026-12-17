@@ -41,6 +41,13 @@ import java.util.Date;
 
 /**
  * PostgreDateTimeValueHandler.
+ *
+ * 설계: the driver reports timetz as Types.TIME, so a time column's text tells a timetz value by its offset and is read
+ * as an OffsetTime (the offset kept), a plain time as a LocalTime.
+ *
+ * 변경 이력:
+ * - 2026-12-17 Chromite: an offset west of UTC ('-05:30') is an offset too; such a value was read without it and
+ *   shown and written in the JVM's offset (defect 431, docs/chromite/swing-result-generate-sql.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -99,7 +106,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         // org.postgresql.jdbc.TypeInfoCache has hardcoded Types.TIME for both TIMETZ and TIME, so it itself recognizes them
                         // but DOES NOT EXPOSE this information for us. While should have been returning Types.TIME_WITH_TIMEZONE for TIMETZ
                         // jdbc.getObject<OffsetTime> on a LocalTime value throws conversion exception and vice versa, we don't want that!
-                        if (rawString.contains("+")) {
+                        // A time of day has no sign: a '+' or '-' starts the offset of a timetz value (west of UTC too:
+                        // '23:59:59-05:30' was read as a time without offset and shown in the JVM's offset)
+                        if (rawString.indexOf('+') > 0 || rawString.indexOf('-') > 0) {
                             // psql driver does the same startsWith(..) then custom string parsing manually, see
                             // org.postgresql.jdbc.TimestampUtils::toOffsetTime called from PgResultSet::getOffsetTime
                             // let's do the same

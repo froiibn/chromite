@@ -40,6 +40,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
 import com.seizia.chromite.model.data.DBDDataFilter;
@@ -218,6 +219,8 @@ import java.util.function.Consumer;
  * - 2026-12-15 가져온 행 내보내기에 칸의 값 객체를 줌(표의 {@code Host.getCellValue}, 앱 변경 411 검토)
  * - 2026-12-15 칸 메뉴 "값 보기": 커서 행과 편집하지 않는 구조체 속성을 읽기 전용으로({@link ResultSetValueDialogs#view}), 그리드의
  *   "값 편집"도 편집하지 않는 칸에서는 이것을 부름. 가져온 행 내보내기는 커서 칸을 그 글자(커서 이름)로 씀 (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
+ * - 2026-12-17 읽기 전용 결과의 배열 칸 값은 정렬에서 전처럼 표시 문자열({@link #getSortValue}). Copy As SQL에 칸의 문장 값을 줌
+ *   ({@link #getCopyStatementValue}: SQL 만들기와 같은 값, DB를 읽지 않음) (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1160,7 +1163,7 @@ final class ResultSetViewerPanel extends JPanel {
             return;
         }
         JMenu filterMenu = new JMenu(EditorMessages.editor_viewer_filter_by_value);
-        JMenu copyAsMenu = ResultSetCopyFormats.createMenu(table, () -> grid.getCopyData(), this::getDataSource);
+        JMenu copyAsMenu = ResultSetCopyFormats.createMenu(table, () -> grid.getCopyData(), this::getDataSource, this::getCopyStatementValue);
         JMenu generateSqlMenu = new JMenu(GridSqlMessages.gridsql_menu);
         ResultSetGenerateSql.Source generateSqlSource = new GenerateSqlSource(table);
         Action clearFilter = createAction(EditorMessages.editor_common_clear_filter, null, this::clearAllFilters);
@@ -1352,6 +1355,32 @@ final class ResultSetViewerPanel extends JPanel {
             return value;
         }
         return row < cells.size() ? cells.get(row)[column] : null;
+    }
+
+    /**
+     * The value Copy As SQL writes for a cell of the copied rows ({@link ResultSetCopyFormats.StatementValues}): the cell
+     * value Generate SQL writes, without reading the database. LOB content becomes a value of the text or bytes read already,
+     * a text being the cell's copied text when that is the whole value ({@link ResultSetGrid#getCopyData} put the whole
+     * text in place of a part when it was available); content only the database has is
+     * {@link ResultSetCopyFormats#NOT_READ}. A cursor's rows are not a value of a statement.
+     */
+    @Nullable
+    private Object getCopyStatementValue(@NotNull ResultSetGrid.Data copyData, int row, int column) {
+        Object value = getCellValue(row, column);
+        if (value instanceof ResultSetCursorView.Snapshot) {
+            return null;
+        }
+        if (value instanceof ResultSetCellContent content) {
+            DBCExecutionContext context = fetched.source().context();
+            Object shown = copyData.rows().get(row)[column];
+            if (context == null || shown == null || shown == ResultSetGrid.NULL_VALUE) {
+                return null;
+            }
+            boolean whole = !content.isPartial() || !shown.equals(getDisplayValue(row, column));
+            DBDContent statementValue = content.toCopyValue(context, whole ? shown.toString() : null);
+            return statementValue != null ? statementValue : ResultSetCopyFormats.NOT_READ;
+        }
+        return value;
     }
 
     @Nullable
@@ -2054,8 +2083,9 @@ final class ResultSetViewerPanel extends JPanel {
     @Nullable
     private static Object getSortValue(@NotNull ViewerRow row, int column) {
         Object value = row.values() != null ? row.values()[column] : row.cells()[column];
-        if (value == null || value instanceof ResultSetCellContent) {
-            // NULL, or a value known by its display string only
+        if (value == null || value instanceof ResultSetCellContent || row.values() == null && value instanceof DBDCollection) {
+            // NULL, or a value known by its display string only. An array of a read-only result is kept for its SQL
+            // (Generate SQL, Copy As SQL) and sorted by its text as before
             Object display = row.display()[column];
             return display == ResultSetGrid.NULL_VALUE || display == null ? null : display.toString();
         }

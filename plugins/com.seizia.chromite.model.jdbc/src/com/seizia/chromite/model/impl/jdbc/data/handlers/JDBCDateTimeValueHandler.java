@@ -41,7 +41,10 @@ import java.text.Format;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
 import java.util.Date;
 
 /**
@@ -57,6 +60,9 @@ import java.util.Date;
  *   class comment said "string value handler".
  * - 2026-11-07 Chromite: a time of day given as text goes into a TIMESTAMP column on 1970-01-01 (MariaDB TIME into
  *   Oracle failed with ORA-01843).
+ * - 2026-12-17 Chromite: the NATIVE text (SQL literal) of an OffsetTime keeps its offset and fraction
+ *   ('10:11:12.5+09:00'); it was made a java.sql.Time, so Generate SQL wrote a PostgreSQL timetz without them
+ *   (defect 431, docs/chromite/swing-result-generate-sql.md).
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
@@ -65,6 +71,12 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATE_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_DATE_FORMAT + "''"));
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIME_FORMAT + "''"));
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_TZ_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIME_TZ_FORMAT + "''"));
+    // A time with its offset as SQL writes it: fraction only when there is one, offset always as +hh:mm (not "Z")
+    private static final DateTimeFormatter NATIVE_OFFSET_TIME_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .appendOffset("+HH:MM", "+00:00")
+        .toFormatter();
 
     public JDBCDateTimeValueHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
@@ -213,7 +225,8 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             } else if (value instanceof LocalTime localTime) {
                 value = getTimeValue(localTime);
             } else if (value instanceof OffsetTime offsetTime) {
-                value = getTimeValue(offsetTime);
+                // A java.sql.Time has neither the offset nor the fraction: '10:11:12.5+09:00' keeps the value
+                return SQLUtils.quoteString(column, NATIVE_OFFSET_TIME_FORMAT.format(offsetTime));
             }
             if (value instanceof Date) {
                 Format nativeFormat = getNativeValueFormat(column);

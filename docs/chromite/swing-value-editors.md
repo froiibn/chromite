@@ -118,7 +118,8 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 
 - **값을 남긴다.** #154까지 수신기는 배열·구조체 값 객체를 표시 문자열로 바꾸고 놓아 주어 이 열은 읽기 전용이었다. 그런데 `JDBCCollection`·`JDBCComposite`는
   읽을 때 요소를 단순 값으로 바꿔 갖고(드라이버의 `Array`·`Struct`를 붙잡지 않음) `release`는 그 배열을 비울 뿐이다. 그래서 놓아 주지 않고 편집 모델에 남긴다
-  (`ResultSetGridReceiver.isComplexValue`). 저장 뒤 다시 읽은 행도 같다. 값 패널의 칸 값(`cellValues`)과 XLSX용 값은 예전대로 넣지 않는다.
+  (`ResultSetGridReceiver.isComplexValue`). 저장 뒤 다시 읽은 행도 같다. XLSX용 값에는 넣지 않는다. 칸 값(`cellValues`)에는 구조체(아래 "값 보기")와
+  배열(2026-12-17, 읽기 전용 결과의 SQL 생성·Copy As SQL, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값")을 넣는다.
 - **글자 편집:** 값 처리기의 편집 형식(PostgreSQL `{a,"b c"}`, `(1,2,"x")`)으로 고치고 처리기가 값으로 바꾼다(SWT `StringValueManager`의 인라인 편집과 같음).
 - **대화상자:** 항목마다 한 줄. 글자는 항목 형식의 값 처리기가 편집 형식으로 만들고 값으로 바꾼다(SWT `ComplexObjectEditor`와 같은 호출). 새 값은 원래 값 객체를
   복제해(`DBDValueCloneable`) 항목만 바꾼다: 요소 형식과 처리기가 그대로라 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다.
@@ -413,3 +414,4 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   가져온 행 내보내기는 커서 칸을 그 글자로. 비용·한계는 "커서 보기"와 "확인 (2026-12-16 …)".
 - 2026-12-16 NULL 객체 값: 일반 JDBC 구조체 처리기가 NULL을 자리표시 구조체 대신 속성만 가진 NULL 값으로 만듦(그리드의 `[null, null]`, 객체 칸을 그대로 둔 새 행의
   `ORA-17059`), 구조체 대화상자는 NULL 값을 "값 전체가 NULL"이 켜진 채 열고 NULL로 둔 칸도 엶("배열·구조체", 결함 423, `chromite/null-object-values`).
+- 2026-12-17 읽기 전용 결과의 배열 값도 칸 값에 남김(SQL 생성·Copy As SQL, 결함 431, `chromite/copy-as-sql-structure-values`, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").
