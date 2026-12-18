@@ -65,6 +65,10 @@ import java.util.*;
  * - 2026-12-19 Chromite: "char" and "any" are quoted, and bit without a modifier is "bit"; bare, they made table DDL create
  *   character(1) and bit(1) columns and the CALL with cast parameters call no routine or cut bit values (defect 470,
  *   docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-19 Chromite: a composite type's DDL writes each member's type with the member's own type modifier
+ *   ({@link #getTypeNameInSQL}), as table column DDL does; the generic length rule lost bit(3), varbit(5), timestamp(3) and
+ *   interval fields, and wrote bit for "bit", so the DDL made other member types (defect 471,
+ *   docs/chromite/postgresql-type-names-in-sql.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2 {
@@ -735,9 +739,10 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     }
 
     /**
-     * The type in SQL with the type modifier {@code typeMod} (-1: none), as a column or a cast declares it: the qualified
-     * name and the modifier text of the type's handler. bit without a modifier is "bit", as format_type writes it, because
-     * bare bit is bit(1): a column made from a bit literal (CREATE TABLE AS) or a cast of a bit argument would lose bits.
+     * The type in SQL with the type modifier {@code typeMod} (-1: none), as a column, a composite type member or a cast
+     * declares it: the qualified name and the modifier text of the type's handler. bit without a modifier is "bit", as
+     * format_type writes it, because bare bit is bit(1): a column made from a bit literal (CREATE TABLE AS) or a cast of a bit
+     * argument would lose bits.
      */
     @NotNull
     public String getTypeNameInSQL(int typeMod) {
@@ -862,13 +867,19 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                         if (!first) sql.append(","); //$NON-NLS-1$
                         first = false;
 
-                        // The member's type as SQL, not its bare name ("a,b", another schema's type, "char")
+                        // The member's type as SQL with its own type modifier, as a table column's DDL writes it: not its
+                        // bare name ("a,b", another schema's type, "char"), and not the generic length rule, which lost
+                        // bit(3), varbit(5), timestamp(3) and interval fields and wrote bit for "bit"
                         final PostgreDataType attrType = attr.getDataType();
                         sql.append("\n\t") //$NON-NLS-1$
-                            .append(DBUtils.getQuotedIdentifier(attr)).append(" ") //$NON-NLS-1$
-                            .append(attrType == null ? attr.getTypeName() : attrType.getFullyQualifiedName(DBPEvaluationContext.DDL));
-                        String modifiers = SQLUtils.getColumnTypeModifiers(getDataSource(), attr, attr.getTypeName(), attr.getDataKind());
-                        if (modifiers != null) sql.append(modifiers);
+                            .append(DBUtils.getQuotedIdentifier(attr)).append(" "); //$NON-NLS-1$
+                        if (attrType == null) {
+                            sql.append(attr.getTypeName());
+                            String modifiers = SQLUtils.getColumnTypeModifiers(getDataSource(), attr, attr.getTypeName(), attr.getDataKind());
+                            if (modifiers != null) sql.append(modifiers);
+                        } else {
+                            sql.append(attrType.getTypeNameInSQL(attr.getTypeMod()));
+                        }
                     }
                 }
                 sql.append(");\n"); //$NON-NLS-1$

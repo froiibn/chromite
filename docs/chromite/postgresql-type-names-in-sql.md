@@ -12,10 +12,10 @@
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `ext.postgresql` | `PostgreDataType.getFullyQualifiedName` | 형식 이름: `pg_catalog` 형식은 이름 그대로, 다만 `"char"`와 `"any"`는 따옴표(`CATALOG_TYPES_QUOTED_IN_SQL`). 다른 형식은 `스키마.이름`을 방언의 따옴표 규칙으로 |
-| `ext.postgresql` | `PostgreDataType.getTypeNameInSQL(typeMod)` | 형식과 형식 수식자(`(10)`, `(10, 2)`): 열과 캐스트가 쓰는 글자. 수식자 없는 `bit`는 `"bit"` |
+| `ext.postgresql` | `PostgreDataType.getTypeNameInSQL(typeMod)` | 형식과 형식 수식자(`(10)`, `(10, 2)`): 열, 복합 형식 멤버, 캐스트가 쓰는 글자. 수식자 없는 `bit`는 `"bit"` |
 | `ext.postgresql` | `PostgreAttribute.getFullTypeName` | 열 형식(Object Details·속성의 Data type, ALTER COLUMN … TYPE): `getTypeNameInSQL` |
 | `ext.postgresql` | `PostgreTableColumnManager` | 테이블 DDL과 ADD COLUMN의 열 형식: `getTypeNameInSQL` |
-| `ext.postgresql` | `PostgreDataType` (복합 형식 DDL) | 멤버 형식 이름: `getFullyQualifiedName` |
+| `ext.postgresql` | `PostgreDataType` (복합 형식 DDL) | 멤버 형식: 멤버의 형식 수식자로 `getTypeNameInSQL` (테이블 열과 같은 규칙) |
 | `ext.postgresql` | `PostgreDialect.generateStoredProcedureCall` | Generate SQL ▸ CALL의 `cast(:a as 형식)`: `getTypeNameInSQL(-1)` (인수에는 수식자가 없다) |
 | `ext.postgresql` | `PostgreUtils.resolveTypeFullName` | 글자에서 형식 찾기: 스키마 없이 따옴표로 싼 이름(`"char"`, `"bit"`)도 그 이름의 형식으로 찾음 |
 | `ext.kingbase` | `KingbaseProcedure` | 서버 정의가 없을 때 앱이 쓰는 머리글의 매개 변수 이름과 TABLE 열 이름에 따옴표(PostgreSQL 루틴과 같은 규칙) |
@@ -38,8 +38,11 @@ GaussDB, Greenplum 등 다른 PostgreSQL 계열 서버 형식은 같은 클래�
 - **CALL 캐스트는 형식 모델의 글자를 쓴다.** 예전에는 표시 이름(`getFullTypeName`)을 써서 `cast(:a as chr_470,d)`, `cast(:c as Other D)`처럼
   따옴표와 스키마가 빠졌다. 이제 `cast(:a as public."chr_470,d")`, `cast(:c as chr_470_other."Other D")`, `cast(:a as "char")`,
   `cast(:c as "bit")`로 쓴다. `"bit"` 캐스트가 아니면 `B'101'`이 `1`로 잘린다.
-- **복합 형식 DDL은 이름만 고쳤다.** 멤버의 형식 이름은 `getFullyQualifiedName`으로 쓴다. 멤버의 수식자는 예전 규칙(일반 방언의 수식자)을
-  그대로 둬서 보통 형식의 글자(`numeric(10,2)`)가 바뀌지 않는다. 그 규칙이 `bit(3)` 멤버의 길이를 빠뜨리는 것은 따로 남은 문제다.
+- **복합 형식 멤버는 테이블 열과 같은 글자다.** 멤버의 형식은 멤버의 형식 수식자(`atttypmod`)로 `getTypeNameInSQL`이 쓴다. 일반 방언의
+  수식자 규칙(`SQLUtils.getColumnTypeModifiers`)은 문자·숫자 종류의 길이만 알아서 `bit(3)`, `varbit(5)`, `timestamp(3)`, `timetz(2)`,
+  `interval day to second(1)`의 수식자를 빠뜨렸고, 길이 없는 bit 멤버를 `bit`(곧 `bit(1)`)로 썼다. 형식 처리기의 글자이므로
+  `numeric(10,2)`는 테이블 DDL처럼 `numeric(10, 2)`, `numeric(12,0)`은 `numeric(12)`로 써진다(같은 형식). 형식 모델이 없는 멤버만 예전
+  규칙으로 쓴다.
 - **일반 방언(`AbstractSQLDialect`)의 캐스트는 바꾸지 않았다.** 일반 DDL도 열 형식을 형식 이름 그대로 쓰므로(`SQLTableColumnManager`) 일반
   방언에는 따옴표·스키마를 붙일 형식 모델이 없다. 이 경로를 쓰는 Oracle의 인수는 형식 객체를 내주지 않는다(`OracleProcedureArgument`).
 
@@ -57,11 +60,25 @@ PostgreSQL 17, 시험용 데이터베이스에 따옴표가 필요한 이름의 
   `type "chr470enum" does not exist`). 테이블 DDL을 실행하면 `"char"` 열이 `character(1)`, 길이 없는 bit 열이 `bit(1)`이 됐다. 복합 형식 DDL은
   문법 오류였다.
 - 고친 뒤: 같은 문장이 모두 실행되고(각각 되돌림, 다른 스키마만 둔 search_path에서도), 다시 만든 테이블의 열 형식이 원래와 같다.
-  복합 형식은 멤버 형식이 이름대로 만들어지고, `bit` 멤버의 길이만 위에 적은 남은 문제로 `bit(1)`이 된다. `bit` 인수에 `B'101'`을 넘기면 `101` 그대로 간다. 연결을 새로 고친 뒤와 끊고 다시 연결한 뒤에도 같다. 속성에서 열 형식을 `"char"`,
+  복합 형식은 멤버 형식이 이름대로 만들어진다. `bit` 인수에 `B'101'`을 넘기면 `101` 그대로 간다. 연결을 새로 고친 뒤와 끊고 다시 연결한 뒤에도 같다. 속성에서 열 형식을 `"char"`,
   `"bit"`로 바꾸면 ALTER COLUMN … TYPE이 그 형식으로 실행된다. 보통 형식의 글자는 전후 같다.
 - KingbaseES는 시험 서버가 없어 실행하지 못했다(PostgreSQL 루틴과 같은 규칙으로 바꿈).
+
+## 확인 (2026-12-19, 결함 471)
+
+PostgreSQL 17에 `bit(3)`, 길이 없는 bit, `varbit(5)`, `numeric(10,2)`, `numeric(12)`, `char(4)`, `"char"`, `timestamp(3)`, `timestamptz(0)`,
+`timetz(2)`, `interval day to second(1)`, 배열, 다른 스키마 도메인 등 멤버 25개의 복합 형식을 두고, 앱의 DDL 탭과 Generate SQL ▸ DDL의
+글자를 두 번째 연결에서 `DROP TYPE … CASCADE` 뒤에 실행해 다시 만든 멤버 형식을 `format_type`으로 읽었다(되돌림).
+
+- 고치기 전: `bit(3)`과 길이 없는 bit 멤버가 `bit(1)`, `varbit(5)`가 `bit varying`, `timestamp(3)`·`timestamptz(0)`·`timetz(2)`가 정밀도 없이,
+  `interval day to second(1)`이 `interval`로 만들어졌다.
+- 고친 뒤: 배열 멤버를 뺀 모든 멤버가 원래 형식 그대로 만들어진다. 연결을 새로 고친 뒤와 끊고 다시 연결한 뒤에도 같은 글자다.
+- 배열 멤버(`varchar(5)[]`, `bit(2)[]`)는 전후 모두 요소의 수식자를 잃는다(`_varchar`, `_bit`). 테이블 열의 배열도 같다(형식 처리기가 배열
+  형식을 다루지 않음). 이번 변경 밖의 남은 문제다.
 
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 카탈로그 형식 `"char"`·`"any"`와 길이 없는 `"bit"`를 따옴표로 씀, CALL 캐스트·복합 형식 멤버를 형식 모델의 글자로,
   KingbaseES 머리글의 매개 변수 이름에 따옴표 (결함 470, `chromite/defect-470-type-name-quoting`).
+- 2026-12-19 복합 형식 DDL의 멤버 형식을 멤버의 형식 수식자로 `getTypeNameInSQL`이 씀. `bit(3)`, `varbit(5)`, 시간 정밀도, interval 필드를
+  잃고 길이 없는 bit를 `bit`로 쓰던 문제 (결함 471, `chromite/defect-471-pg-ddl-type-text`).
