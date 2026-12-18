@@ -45,9 +45,15 @@ import java.util.*;
 /**
  * ClickHouse Array value handler.
  *
+ * 설계: the text of an array is ClickHouse's array text, strings and dates in single quotes. An element's text is in the
+ * format {@link #getElementFormat} gives: in the grid the text it is edited with, so a number has no grouping comma that
+ * reads as the separator between elements.
+ *
  * 변경 이력:
  * - 2026-12-19 Chromite: the error of an array type that can't be resolved keeps its cause (the parser's error was lost)
  *   (defect 451, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the grid text of an element was the grid text of a single value ([1,234,5] for 1234 and 5, 1.5
+ *   for 1.50) (defect 472, docs/chromite/swing-value-editors.md).
  */
 public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
     private static final Log log = Log.getLog(ClickhouseArrayValueHandler.class);
@@ -198,7 +204,7 @@ public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
                 } else {
                     final DBSDataType componentType = collection.getComponentType();
                     final DBDValueHandler componentHandler = collection.getComponentValueHandler();
-                    member = getArrayMemberDisplayString(componentType, componentHandler, item, format);
+                    member = getArrayMemberDisplayString(componentType, componentHandler, item, getElementFormat(format, item));
                 }
 
                 output.add(member);
