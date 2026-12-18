@@ -134,6 +134,15 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   안에 든 컬렉션·구조체는 제 괄호가 있어 그대로 쓴다. 숫자·논리값은 그대로, 나머지는 작은따옴표로 묶고 안의 작은따옴표는 두 번 쓴다
   (Oracle: `{TIMESTAMP '2020-01-02 00:00:00.000000',NULL}`, `{'a','O''Brien',NULL}`, `{1,2.5,NULL}`). PostgreSQL 배열은 제 처리기가 PostgreSQL 배열
   글자를 만든다(이 규칙과 다름).
+- **PostgreSQL 복합 형식은 속성마다 제 형식으로 읽고 쓴다.** 읽기(`PostgreValueParser.convertStringToValue`): numeric은 정확한 수(`BigDecimal`,
+  NaN·Infinity만 실수로, 드라이버가 numeric 열을 읽는 것과 같음)다. 실수로 읽으면 `127`이 `127.0`, `1.50`이 `1.5`가 되고 긴 값이 잘린다.
+  안에 든 배열·복합 형식, 익명 레코드(`ROW(…)`)의 속성, numeric 배열 열의 요소도 같은 변환이다. 쓰기: 처리기의 NATIVE 글자
+  (`PostgreStructValueHandler.getValueDisplayString`)가 속성마다 그 처리기의 글자를 서버가 쓰는 대로 따옴표로 묶는다(안의 `"`는 `""`, `\`는 `\\`,
+  NULL은 빈 칸, 빈 문자열은 `""`). SQL 생성·Copy As SQL·SQL 내보내기와 편집한 행의 저장(매개변수)이 모두 이 글자를 쓴다. 따로 있던 저장용 글자
+  (속성 값 `toString`의 CSV)는 배열을 따옴표 없이 써서(`{a,b,null,q"q}`) 글자 배열을 가진 복합 형식을 저장하지 못했다(`malformed array literal`).
+- **안에 든 NULL은 NULL로 보인다.** 일반 JDBC 구조체 처리기의 글자(`JDBCComposite.getStringRepresentation`, Oracle 객체 형식의 그리드 글자)는 NULL인 안의
+  구조체·컬렉션을 다른 NULL 속성처럼 `null`로 쓴다(어느 깊이든). 전에는 안의 NULL 구조체가 제 속성 `[null, null]`, NULL 컬렉션이 `[NULL]`로 보였다.
+  읽어 온 값인 안의 구조체는 속성이 모두 NULL이어도 `[null, null]`이다(위 "NULL 구조체는 NULL이다"와 같음). PostgreSQL은 처리기가 따로 쓰며 안의 NULL은 빈 칸이다.
 - **구조체는 PostgreSQL 복합 형식과 Oracle 객체 형식을 편집한다.** 일반 JDBC 구조체 처리기(`JDBCStructValueHandler`)는 읽어 온 `Struct`를 그대로 바인딩해
   (`JDBCComposite.getStructValue`가 원래 구조체를 돌려줌) 복제한 값의 속성을 바꿔도 저장되지 않는다. 읽어 온 구조체가 없는 값은 지금 속성 값으로
   `Connection.createStruct(형식 이름, 속성)`을 만들어 바인딩한다. 그래서 Oracle 객체 형식 열(Oracle 연결의 `STRUCT` 열, 처리기 `JDBCStructValueHandler`)은
@@ -254,7 +263,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 
 ## upstream 대비 변경점
 
-- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳만 바꿨다(아래).
+- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳과 결함 434의 세 곳을 바꿨다(아래).
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
   구조체 편집은 PostgreSQL·Oracle만(Oracle은 대화상자로만), bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
 - 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
@@ -263,6 +272,9 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   (upstream은 늘 두 인수라 Oracle 객체 형식 칸을 NULL로 저장하지 못함, `ORA-17068`). `PostgreRefCursor`에 처음 n행만 여는 `openResultSet(session, maxRows)`
   (`FETCH FORWARD n`, upstream은 `FETCH ALL`로 여는 `openResultSet(session)`뿐이고 그 메서드는 그대로). 그 밖의 모델은 그대로다.
 - 설명 열 대화상자(2026-12-15): 모델은 바꾸지 않았다. SWT의 직접 입력 식 칸과 열 구분자 칸이 없고, 열 순서를 위로·아래로 정하며, 아무 열도 고르지 않은 저장은 받지 않는다.
+- 2026-12-19(결함 434), 모델: `PostgreValueParser`가 numeric을 `BigDecimal`로 읽고 `generateObjectString`을 지움, `PostgreStructValueHandler`가 저장할
+  복합 형식을 NATIVE 글자로 바인딩하고 따옴표 친 속성의 백슬래시를 두 번 씀, `JDBCComposite.getStringRepresentation`이 안의 NULL 값을 `null`로 씀
+  (upstream은 `Arrays.toString`).
 
 ## 확인 (2026-11-08)
 
@@ -440,8 +452,29 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 일반 배열 처리기를 쓰는 모든 DB(Oracle 외 H2·HSQLDB 등)의 배열 칸 글자와 그 원래 형식 글자,
   배열·구조체 대화상자의 오류 안내.
 
+## 확인 (2026-12-19, 결함 434: PostgreSQL 복합 형식의 값)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(단위 테스트 263개 통과).
+  시험 DB는 PostgreSQL 17의 `chr_434` 스키마와 Oracle 26ai Free의 `CHR_434*` 형식·테이블(끝난 뒤 지움). 수동 커밋 창과 자동 커밋 두 번째 연결.
+- 시험 형식: smallint·int·bigint·numeric·numeric(10,2)·real·double·boolean·date·timestamp·time·text(쉼표·따옴표·괄호·백슬래시)·varchar·안의 복합·
+  int[]·numeric[]·text[] 속성 17개, 세 단계로 든 복합 형식, numeric 배열 열. 값 있는 행, NULL 행, 모든 속성이 NULL인 행, 극값 행(긴 numeric, NaN, Infinity, 빈 글자).
+- 고치기 전: numeric 속성 `127` → `127.0`, `1.50` → `1.5`, `0.000123…` → `1.2345678901234567E-4`, `12345678901234567890.123456789` → `12345678901234567000`
+  (그리드·값 대화상자·값 패널·레코드·글 보기·SQL 생성·Copy As SQL 모두). numeric 배열 열도 `{127.0,1.5,-0.5}`. SQL 생성 INSERT를 다시 실행하면
+  `malformed record literal`(따옴표 친 속성의 백슬래시), 대화상자로 고친 행의 저장은 `malformed array literal`(이 저장의 문만 롤백, 값은 그대로).
+- 고친 뒤: 모든 보기와 리터럴이 서버 글자와 같은 수(`127`, `1.50`, `0.000123456789012345678901234567890`, `{127,1.50,-0.5}`). Copy As SQL INSERT와
+  SQL 생성 INSERT를 지운 행에 다시 실행하고 원본 사본과 `::text`로 비교 → 다섯 행 중 네 행 같음, 남은 한 행은 time 속성의 소수 초(아래 "남긴 것")뿐 → ROLLBACK.
+  대화상자로 네 행을 고쳐 저장 → "4 updated", 열린 트랜잭션, 다른 연결은 옛 값 → COMMIT → 사본에 같은 고침을 한 값과 비교해 고친 속성만 바뀜
+  (time 소수 초를 가진 행 하나는 그 소수 초도 잘림). 익명 레코드(`ROW(…)`)는 전처럼 `127`·`1.50`, 백슬래시 글자는 `"a\\b"`로 쓴다.
+- 안의 NULL: Oracle 세 단계 객체(안의 객체와 VARRAY)에서 고치기 전 `[null, [null, [null, null], [NULL]]]`·`[1, [2, [null, null], [NULL]]]` →
+  고친 뒤 `[null, null]`·`[1, [2, null, null]]`. 속성이 모두 NULL인 안의 객체는 `[1, [null, [null, null], {}]]` 그대로. 다시 연결해도 같다.
+- 확인하지 못한 것: DuckDB·ClickHouse 구조체의 글자(같은 `JDBCComposite` 글자, 시험 DB 없음), 데이터 전송 마법사의 SQL 내보내기(같은 NATIVE 글자, 코드 경로만), macOS.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: PostgreSQL 복합 형식·numeric 배열의 표시·편집·저장·SQL 생성·Copy As SQL·내보내기,
+  일반 JDBC 구조체 글자(Oracle 객체 형식, DuckDB STRUCT, ClickHouse Tuple)의 안의 NULL.
+
 ## 남긴 것
 
+- PostgreSQL 복합 형식 안의 time 속성은 소수 초를 잃는다(`23:59:59.5` → `23:59:59`): 속성 글자를 공용 날짜·시각 처리기가 `java.sql.Time`으로 바꾼다.
+  그런 속성을 가진 복합 형식 값을 대화상자로 고쳐 저장하면 그 소수 초도 잘려 저장된다.
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
@@ -481,3 +514,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   `chromite/defect-441-collection-followups`).
 - 2026-12-19 ClickHouse 배열 형식을 풀지 못한 오류의 원인 유지, 쓰지 않게 된 `OracleObjectValue` 삭제("배열·구조체", 결함 451,
   `chromite/defect-451-cleanup-followups`).
+- 2026-12-19 PostgreSQL 복합 형식의 numeric 속성과 numeric 배열 요소를 정확한 수로 읽음, 편집한 복합 형식을 NATIVE 글자로 저장하고 따옴표 친 속성의
+  백슬래시를 두 번 씀, 일반 구조체 글자에서 안의 NULL 구조체·컬렉션을 `null`로 씀("배열·구조체", "확인 (2026-12-19, 결함 434)",
+  `chromite/defect-434-pg-composite-values`).

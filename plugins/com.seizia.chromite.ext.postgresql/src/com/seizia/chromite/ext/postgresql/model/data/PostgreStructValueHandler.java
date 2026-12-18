@@ -55,7 +55,6 @@ import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 
-import java.math.BigDecimal;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Struct;
@@ -72,6 +71,16 @@ import javax.sql.rowset.RowSetMetaDataImpl;
 
 /**
  * PostgreStructValueHandler
+ *
+ * 설계: a composite has one text form, written by {@link #getValueDisplayString} in the NATIVE format: each attribute
+ * through its own value handler, quoted and escaped as the server writes composite fields. Generate SQL, Copy As SQL
+ * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a saved composite is bound as that text; it was bound as CSV text of the attribute values'
+ *   {@code toString}, which wrote arrays unquoted (a text array failed, malformed array literal) and numerics as
+ *   doubles. A backslash in a quoted attribute is doubled; it was lost. Numerics are read exactly by
+ *   {@link PostgreValueParser}, also in anonymous records (defect 434, docs/chromite/swing-value-editors.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -96,8 +105,8 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
             if (struct.isNull()) {
                 statement.setNull(paramIndex, Types.STRUCT);
             } else if (struct instanceof JDBCComposite) {
-                final Object[] values = ((JDBCComposite) struct).getValues();
-                final String string = PostgreValueParser.generateObjectString(values);
+                // The composite's text as Generate SQL writes it: each attribute in its own type's form
+                final String string = getValueDisplayString(paramType, struct, DBDDisplayFormat.NATIVE);
                 statement.setObject(paramIndex, string, Types.OTHER);
             }
         } else {
@@ -336,10 +345,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
                 for (int i = 0; i < values.length; i++) {
                     if (values[i] instanceof String string && !attributes[i].getDataKind().isComplex()) {
                         try {
-                            int typeId = attributes[i].getTypeID();
-                            values[i] = typeId == Types.NUMERIC || typeId == Types.DECIMAL
-                                ? new BigDecimal(string)
-                                : PostgreValueParser.convertStringToValue(session, attributes[i], string);
+                            values[i] = PostgreValueParser.convertStringToValue(session, attributes[i], string);
                         } catch (DBCException | RuntimeException e) {
                             // Preserve a member's textual value if its type cannot be converted.
                         }
@@ -364,7 +370,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         @NotNull
         @Override
         public String getStringRepresentation() {
-            return modified ? PostgreValueParser.generateObjectString(getValues()) : rowString;
+            return modified ? INSTANCE.getValueDisplayString(getDataType(), this, DBDDisplayFormat.NATIVE) : rowString;
         }
     }
 
@@ -405,7 +411,8 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         final String string = handler.getValueDisplayString(type, value, DBDDisplayFormat.NATIVE);
 
         if (format == DBDDisplayFormat.NATIVE && isQuotingRequired(string)) {
-            return '"' + string.replace("\"", "\"\"") + '"';
+            // Inside quotes a backslash escapes the next character: doubled as the server writes it, or it is lost
+            return '"' + string.replace("\\", "\\\\").replace("\"", "\"\"") + '"';
         }
 
         return string;

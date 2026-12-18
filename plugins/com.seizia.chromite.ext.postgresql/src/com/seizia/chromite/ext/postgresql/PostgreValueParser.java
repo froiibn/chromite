@@ -25,13 +25,11 @@ import com.seizia.chromite.ext.postgresql.model.PostgreDataTypeAttribute;
 import com.seizia.chromite.ext.postgresql.model.PostgreTypeType;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCStructImpl;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCollection;
-import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeStatic;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -40,19 +38,30 @@ import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.csv.CSVReaderBuilder;
 import org.jkiss.utils.csv.CSVReaderNullFieldIndicator;
-import org.jkiss.utils.csv.CSVWriter;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.io.StringWriter;
+import java.math.BigDecimal;
 import java.sql.Struct;
 import java.sql.Types;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 
+/**
+ * Reads the text form of PostgreSQL arrays and composites into values.
+ *
+ * 설계: each element and attribute is read with its own declared type, as the driver reads a column of that type, so
+ * that a value shown, written into SQL and saved again is the value the database holds. Composite text is written by
+ * {@code PostgreStructValueHandler} with the value handler of each attribute, not here.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: numeric (and decimal) text is read exactly ({@link #parseNumeric}); it was read as a double,
+ *   so a numeric attribute 127 showed and was written as 127.0, 1.50 as 1.5, and long values were cut. The composite
+ *   writer of this class (CSV text of {@code toString} values) is removed: it wrote arrays unquoted (defect 434,
+ *   docs/chromite/swing-value-editors.md).
+ */
 public class PostgreValueParser {
 
     private static final Log log = Log.getLog(PostgreValueParser.class);
@@ -90,15 +99,31 @@ public class PostgreValueParser {
                 case Types.FLOAT:
                     return Float.parseFloat(string);
                 case Types.REAL:
-                case Types.NUMERIC:
                 case Types.DOUBLE:
                     return Double.parseDouble(string);
+                case Types.NUMERIC:
+                case Types.DECIMAL:
+                    return parseNumeric(string);
                 default: {
                     return convertStringToSimpleValue(session, arrayType, string);
                 }
             }
         } catch (NumberFormatException e) {
             return string;
+        }
+    }
+
+    /**
+     * A numeric as the driver reads a numeric column: exact, with its digits and scale (a double made 127 into 127.0,
+     * 1.50 into 1.5 and cut long values). NaN and Infinity, which BigDecimal has no form for, become a double as there.
+     */
+    @NotNull
+    private static Number parseNumeric(@NotNull String string) {
+        try {
+            return new BigDecimal(string);
+        } catch (NumberFormatException e) {
+            // Other text fails here too and is kept as text by the caller
+            return Double.parseDouble(string);
         }
     }
 
@@ -244,38 +269,6 @@ public class PostgreValueParser {
         } catch (IOException e) {
             throw new DBCException("Error parsing PGObject", e);
         }
-    }
-
-    public static String generateObjectString(Object[] values) {
-        String[] line = new String[values.length];
-        for (int i = 0; i < values.length; i++) {
-            Object value = values[i];
-            if (value instanceof DBDCollection) {
-                value = ((DBDCollection) value).getRawValue();
-            }
-            if (value instanceof Object[]) {
-                String arrayPostgreStyle = Arrays.deepToString((Object[]) value)
-                        .replace("[", "{")
-                        .replace("]", "}")
-                        .replace(" ", "");
-                line[i] = arrayPostgreStyle; //Strings are not quoted
-            } else if (value instanceof JDBCComposite) {
-                line[i] = generateObjectString(((JDBCComposite) value).getValues());
-            } else if (value != null) {
-                // Values are simply skipped if they're NULL.
-                // https://www.postgresql.org/docs/current/rowtypes.html#id-1.5.7.24.6
-                line[i] = value.toString();
-            }
-        }
-        StringWriter out = new StringWriter();
-        final CSVWriter writer = new CSVWriter(out);
-        writer.writeNext(line);
-        try {
-            writer.flush();
-        } catch (IOException e) {
-            log.warn(e);
-        }
-        return "(" + out.toString().trim() + ")";
     }
 
     // Copied from pgjdbc array parser class
