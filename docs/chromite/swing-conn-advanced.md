@@ -154,6 +154,21 @@ SSH 시험 직후 Windows 방화벽이 앱(`chromite-swing.exe`)의 네트워크
   이 표시가 없는 예전 설정은 저장된 것으로 읽는다: 전에는 점프 서버 비밀번호를 늘 저장했기 때문이다(upstream TODO). 그래서 확인란을 꺼도 비밀번호가
   저장되었고, 다시 열면 확인란이 켜져 있었다.
 - Test Tunnel은 폼의 점프 서버까지 넣은 설정으로 시험한다(`saveSettings`를 그대로 쓴다).
+- 저장(2026-12-19, 결함 454): `SSHUtils.saveHostConfigurations`는 점프 서버 속성(`jumpServer.count`, `jumpServerN.*`, 보안 속성인 비밀번호·키 내용
+  포함)을 모두 지우고 지금 목록만 다시 쓴다. 전에는 개수만 줄이고 남은 서버만 덮어써서, 뺀 점프 서버의 호스트·사용자·"비밀번호 저장" 표시가 설정 파일에,
+  저장된 비밀번호가 보안 저장소에 남았다(읽을 때는 개수까지만 읽어 쓰이지는 않음). 점프 서버가 더는 쓰지 않는 인증의 값(예: 키 파일로 바꾼 뒤의 키 내용)도
+  남았다. 그렇게 저장된 설정은 다음에 SSH 탭을 저장할 때 정리된다. 연결의 SSH 탭과 네트워크 프로필(전역·프로젝트)의 SSH 탭이 같은 저장을 쓴다.
+- 확인(2026-12-19, 결함 454, 시험용 로컬 SSH 서버 셋(점프 서버 둘, 대상), 터널 뒤 PostgreSQL. 저장 뒤 설정 파일과 보안 저장소를 다시 읽어 키 이름과 값이
+  있는지만 봄):
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 연결, 점프 서버 둘 중 2를 Remove, 저장 | 개수 1, `jumpServer1.*`(설정 파일)와 `jumpServer1.password`(보안 저장소) 남음 | `jumpServer0.*`만, 보안 저장소도 `jumpServer0.password`만. 점프 서버 1을 거쳐 연결됨 |
+| 같은 연결, 남은 하나도 Remove, 저장 | 개수 0, 두 서버의 속성과 비밀번호 모두 남음 | `jumpServer.count` = 0만, 보안 저장소에 점프 서버 키 없음. 바로 연결됨 |
+| 고치기 전에 저장된 그 연결(남은 값 있음), SSH 탭을 바꾸지 않고 저장 | — | 남은 속성과 비밀번호가 지워짐, 연결됨 |
+| 1은 비밀번호 저장 끔, 2는 켬. 1을 Remove(JSch) | — | 2가 `jumpServer0`이 되고 표시(켬)와 비밀번호가 따라감, 1의 값은 없음. 묻지 않고 연결됨 |
+| 프로젝트 네트워크 프로필, 2를 Remove | `jumpServer1.*`와 그 비밀번호 남음 | `jumpServer0`만. 고치기 전에 저장된 프로필도 바꾸지 않고 저장하면 정리됨 |
+| 전역 네트워크 프로필, 2를 Remove / 모두 Remove | 프로필 비밀에 `jumpServer1.password` 남음 | 프로필 비밀과 `network-profiles.json`에 지금 목록의 키만 |
 
 ### SSH 호스트 키 확인 (2026-11-08, 후속 29 a)
 
@@ -381,6 +396,10 @@ Options의 **Shell Commands** 탭. SWT `ConnectionPageShellCommands`와 같은 �
 - **고르기**: Connection Properties의 **Network profile**(None / 프로필, 전역 프로필은 "(global)"). 고르면 핸들러 탭을 그 프로필로 다시 읽어, 프로필이 켜는 핸들러는
   칸을 끄고 "Configured by the network profile '…'"을 보인다. 저장은 `setConfigProfile`이고, 고른 프로필이 그대로면 다시 쓰지 않는다.
   네트워크 핸들러 탭이 없는 드라이버(내장 DB 등)에는 이 줄이 없다.
+- **전역 프로필의 비밀번호**: 작업 공간 보안 저장소의 프로필 비밀(`global/network-profile/<이름>`)에 처리기마다 사용자 이름, 비밀번호, 보안 속성을 둔다
+  (`DBWNetworkProfile.persistSecrets` → `DBWHandlerConfiguration.saveToMap`). 처리기 자신의 비밀번호는 설정 파일의 자격 증명(`SecureCredentials`)처럼
+  Remember password가 켜졌을 때만 넣는다(2026-12-19, 결함 454). 전에는 꺼도 넣어서, 프록시 탭에서 Remember password를 끄면 비밀번호 칸은 꺼지지만 그 값이
+  전역 프로필 비밀에 그대로 저장되었다(프로젝트 프로필과 연결은 저장하지 않음). SSH 점프 서버 비밀번호는 보안 속성이고 서버마다의 표시를 따른다("SSH 점프 서버").
 
 ## SSH 터널 목록 (2026-12-16, 앱 변경 428, `SshTunnelsDialog`)
 
@@ -1023,6 +1042,11 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - Oracle 클라이언트(OCI) 홈 선택, PostgreSQL SSL factory 목록 찾기, Snowflake의 Test 뒤 목록 채우기, Spanner Project·Instance·Database 칸(지금은 JDBC URL),
   CUBRID shard 칸(드라이버 속성 표로는 고칠 수 있음).
 - 연결 색을 문서 탭에도 칠하기(지금은 상태 줄, Registered Servers, Object Explorer).
+- 프로젝트 비밀 저장소 경로(`DBPProject.isUseSecretStorage`, 서버 제품용)는 데스크톱 프로젝트가 쓰지 않는다(늘 `false`). 이 경로의
+  `DBWHandlerConfiguration.saveToSecret`는 처리기 서버의 "비밀번호 저장"이 꺼지면 사용자 이름, 점프 서버 비밀번호, 키 내용까지 모두 빼고,
+  `DataSourceDescriptor.loadFromSecret`은 그 표시를 저장된 내용이 있는지로 정한다. 이 경로를 켜려면 두 곳을 함께 고쳐야 한다(결함 454에서 확인, 고치지 않음).
+- 대상 SSH 호스트(접두어 없는 속성)는 인증 방식을 바꿔도 전 방식의 값(키 내용 `keyValue` 등)을 지우지 않는다. SSH 탭이 키 파일을 고르지 않으면 서버 제품이
+  저장한 키 내용을 그대로 두는 데 이 값을 쓴다(키 파일 경로가 비면 키 내용을 읽음).
 
 ## 변경 이력
 
@@ -1094,3 +1118,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
 - 2026-12-19 "SSH 호스트 키 확인" 절: JSch가 22가 아닌 포트의 서버를 known_hosts에서 포트 없는 이름으로 찾고 적던 것을 OpenSSH·SSHJ와 같은
   `[호스트]:포트`로 고침(전의 "결정" 항목을 바꿈). "SSH 점프 서버"·"SSH 터널 비밀번호를 물을 때" 절: 점프 서버의 Remember password가 아무 일도
   하지 않던 것(늘 저장)을 고침, 표시 없는 예전 설정은 저장된 것으로 읽음(결함 450, `chromite/defect-450-ssh-followups`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "SSH 점프 서버" 절: 뺀 점프 서버의 속성과 저장된 비밀번호가 설정과 보안 저장소에 남던 것을 고침, 저장할 때 점프 서버 속성을 지우고 다시 씀
+  (예전에 남은 값도 다음 저장에서 정리). "네트워크 프로필" 절: 전역 프로필 비밀이 처리기의 Remember password를 따르게 함. "남긴 것": 쓰지 않는 프로젝트 비밀
+  저장소 경로, 대상 호스트의 전 인증 값(결함 454, `chromite/defect-454-ssh-stored-secrets`). 회귀 테스트는 실행하지 않았다.
