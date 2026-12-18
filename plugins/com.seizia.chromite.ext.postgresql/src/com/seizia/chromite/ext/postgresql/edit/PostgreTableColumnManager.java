@@ -23,8 +23,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.model.*;
-import com.seizia.chromite.ext.postgresql.model.data.type.PostgreTypeHandler;
-import com.seizia.chromite.ext.postgresql.model.data.type.PostgreTypeHandlerProvider;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBECommandWithOptions;
@@ -52,6 +50,8 @@ import java.util.Map;
  * - 2026-11-07 COLLATE는 정렬 규칙을 받는 형식(pg_type.typcollation &lt;&gt; 0)에만, STORAGE는 PLAIN이 아닌 저장 방식을 받는
  *   형식(typstorage &lt;&gt; 'p')에만 붙임: 비기본 정렬 규칙이 있는 text 열을 복사해 형식을 int4로 바꾸면 ADD COLUMN이
  *   "collations are not supported by type integer", "can only have storage PLAIN"으로 실패하던 문제 (docs/chromite/model-fixes.md)
+ * - 2026-12-19 열 형식은 {@link PostgreDataType#getTypeNameInSQL}로 씀: "char" 열과 길이 없는 "bit" 열이 DDL에서 char, bit로 써져
+ *   character(1), bit(1) 열을 만들던 문제 (결함 470, docs/chromite/postgresql-type-names-in-sql.md)
  */
 public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTableColumn, PostgreTableBase>
         implements DBEObjectRenamer<PostgreTableColumn>, DBPScriptObjectExt2 {
@@ -63,12 +63,7 @@ public class PostgreTableColumnManager extends SQLTableColumnManager<PostgreTabl
 
         final PostgreDataType dataType = column.getDataType();
         if (dataType != null) {
-            sql.append(dataType.getFullyQualifiedName(DBPEvaluationContext.DDL));
-
-            final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(dataType);
-            if (handler != null) {
-                sql.append(handler.getTypeModifiersString(dataType, column.getTypeMod()));
-            }
+            sql.append(dataType.getTypeNameInSQL(column.getTypeMod()));
         } else {
             sql.append(column.getTypeName());
         }

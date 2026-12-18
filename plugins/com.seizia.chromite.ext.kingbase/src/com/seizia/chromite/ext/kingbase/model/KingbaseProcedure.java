@@ -55,12 +55,16 @@ import java.util.regex.Pattern;
  * 설계: the argument defaults ({@code sys_get_expr(proargdefaults, 0)}, one text for the whole list) are split as the
  * PostgreSQL routine splits them ({@link PostgreUtils#splitExpressionList}), so both read the same server text alike.
  * The signature in SQL writes argument types as the PostgreSQL routine does ({@link PostgreProcedure#makeOverloadedName}).
+ * The declaration the app writes ({@link #generateFunctionDeclaration}) quotes parameter names as the PostgreSQL
+ * routine does, so that names such as "select" or "Weird Arg" stay names.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
  *   with a comma or line break to the wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
  * - 2026-12-19 Chromite: the signature in SQL writes argument types quoted and schema-qualified as in DDL, not the bare
  *   names of public and catalog types (defect 468, docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-19 Chromite: parameter names in the declaration (arguments and TABLE columns) are quoted where needed; they
+ *   were written bare (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -624,7 +628,7 @@ public class KingbaseProcedure extends PostgreProcedure{
             if (i > 0) {
                 decl.append(", ");
             }
-            decl.append(tp.getName()).append(" ").append(tp.getTypeName());
+            decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ").append(tp.getTypeName());
         }
         return decl;
     }
@@ -752,7 +756,7 @@ public class KingbaseProcedure extends PostgreProcedure{
                 if (forDDL && paramName.startsWith("$")) {
                     // Old PG versions. Skip this specific case, because it is not name, but param order number
                 } else {
-                    parameter.add(paramName);
+                    parameter.add(quote ? DBUtils.getQuotedIdentifier(schema.getDataSource(), paramName) : paramName);
                 }
             }
             final PostgreDataType dataType = param.getParameterType();
