@@ -36,6 +36,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetTime;
@@ -53,7 +54,9 @@ import java.util.Date;
  * as an OffsetTime (the offset kept), a plain time as a LocalTime. Text in the server's own form (a composite attribute,
  * an array element, a typed value) is read the same way with all its fraction digits: the display format parses only
  * what it shows (HH:mm:ss, milliseconds). A value with a finer fraction than that format is written as SQL and bound
- * with all its digits; a java.sql.Time (setTime) has none. The SQL text of a timestamptz carries its offset.
+ * with all its digits; a java.sql.Time (setTime) has none. The SQL text of a timestamptz carries its offset. The server's
+ * text of a value ({@link #getServerText}) is the edit text of array elements and composite members, which is read back
+ * here to the same value.
  *
  * 변경 이력:
  * - 2026-12-17 Chromite: an offset west of UTC ('-05:30') is an offset too; such a value was read without it and
@@ -62,6 +65,9 @@ import java.util.Date;
  *   23:59:59, '…12.123456' as …12.123), the SQL text keeps sub-millisecond digits and a timestamptz offset, and a
  *   time is bound as text, not as a java.sql.Time; an edited composite holding such an attribute was saved without
  *   them (defect 434, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: {@link #getServerText} for the edit text of arrays and composites, and a date in the server's
+ *   form ('2020-05-17') is read whatever the display format; an element in its display format lost its fraction digits
+ *   when an array or composite was edited as text (defect 459, docs/chromite/swing-value-editors.md).
  */
 public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String POSITIVE_INFINITY_STRING_REPRESENTATION = "infinity";
@@ -94,6 +100,19 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
         .appendLiteral(' ')
         .appendOffset("+HHMM", "+0000")
         .toFormatter();
+    // The server's text of a timestamp, its offset and a date. ISO years (uuuu), which parseServerText reads back to the
+    // same value also outside 1-9999
+    private static final DateTimeFormatter SERVER_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("uuuu-MM-dd ")
+        .append(SERVER_TIME_FORMAT)
+        .toFormatter();
+    private static final DateTimeFormatter SERVER_OFFSET_FORMAT = new DateTimeFormatterBuilder()
+        .appendOffset("+HH:MM:ss", "+00:00")
+        .toFormatter();
+    private static final DateTimeFormatter SERVER_TIMESTAMP_TZ_FORMAT = new DateTimeFormatterBuilder()
+        .append(SERVER_TIMESTAMP_FORMAT)
+        .append(SERVER_OFFSET_FORMAT)
+        .toFormatter();
 
     public PostgreDateTimeValueHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
@@ -121,15 +140,19 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     }
 
     /**
-     * Reads a time or timestamp in the server's text form ('23:59:59.5', '10:11:12.123456-05:30',
-     * '2020-05-17 10:11:12.123456', '2020-05-17 10:11:12.654321+09') as the driver reads such a column: a LocalTime,
-     * an OffsetTime, or a Timestamp of the same wall time or instant. Other text (infinity, BC, the display format) is
-     * left to the display format.
+     * Reads a date, time or timestamp in the server's text form ('2020-05-17', '23:59:59.5', '10:11:12.123456-05:30',
+     * '2020-05-17 10:11:12.123456', '2020-05-17 10:11:12.654321+09') as the driver reads such a column: a Date, a
+     * LocalTime, an OffsetTime, or a Timestamp of the same wall time or instant. Other text (infinity, BC, the display
+     * format) is left to the display format.
      */
     @Nullable
     private static Object parseServerText(@NotNull DBSTypedObject type, @NotNull String text) {
         try {
             switch (type.getTypeID()) {
+                case Types.DATE -> {
+                    // The display format may differ (dd.MM.yyyy): a date element of an array text would stay text
+                    return java.sql.Date.valueOf(LocalDate.parse(text));
+                }
                 case Types.TIME, Types.TIME_WITH_TIMEZONE -> {
                     int offset = findOffset(text, 0);
                     String time = offset < 0 ? text : text.substring(0, offset).trim();
@@ -171,6 +194,42 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
             }
         }
         return -1;
+    }
+
+    /**
+     * The value in the server's text form, which {@link #getValueFromObject} reads back to the same value: every fraction
+     * digit and the offset ('23:59:59.5', '10:11:12.5+09:00', '2020-05-17 10:11:12.123456', '2020-05-17 19:11:12.000001+09:00'
+     * for a timestamptz, in the JVM's zone as its SQL text, '2020-05-17', '24:00:00'). The display format (the edit text of a
+     * single value) shows only part of a time. Text (infinity, a value read in the native date/time format) is written as
+     * it is.
+     */
+    @NotNull
+    public String getServerText(@NotNull DBSTypedObject type, @NotNull Object value) {
+        if (value instanceof DBDOffsetEndOfDayValue endOfDay) {
+            return TIME_END_OF_DAY_STRING + SERVER_OFFSET_FORMAT.format(endOfDay.getOffset());
+        } else if (value instanceof DBDEndOfDayValue) {
+            return TIME_END_OF_DAY_STRING;
+        } else if (value instanceof LocalTime localTime) {
+            return SERVER_TIME_FORMAT.format(localTime);
+        } else if (value instanceof OffsetTime offsetTime) {
+            return SERVER_OFFSET_TIME_FORMAT.format(offsetTime);
+        } else if (value instanceof Timestamp timestamp) {
+            return isTimestampWithTimeZone(type) ?
+                SERVER_TIMESTAMP_TZ_FORMAT.format(timestamp.toInstant().atZone(ZoneId.systemDefault())) :
+                SERVER_TIMESTAMP_FORMAT.format(timestamp.toLocalDateTime());
+        } else if (value instanceof java.sql.Date date) {
+            return date.toLocalDate().toString();
+        } else if (value instanceof java.sql.Time time) {
+            return SERVER_TIME_FORMAT.format(time.toLocalTime());
+        } else if (value instanceof String text) {
+            return text;
+        }
+        return getValueDisplayString(type, value, DBDDisplayFormat.EDIT);
+    }
+
+    // The driver reports timestamptz as Types.TIMESTAMP
+    private static boolean isTimestampWithTimeZone(@NotNull DBSTypedObject type) {
+        return type.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE || PostgreConstants.TYPE_TIMESTAMPTZ.equals(type.getTypeName());
     }
 
     @Override
@@ -266,10 +325,9 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 // The default form ('HH:mm:ss') has no fraction
                 return "'" + SERVER_TIME_FORMAT.format(localTime) + "'";
             } else if (value instanceof Timestamp timestamp) {
-                // The driver reports timestamptz as Types.TIMESTAMP: its default form had no offset, so the text named
-                // the instant only in a session of the JVM's zone
-                boolean zoned = column.getTypeID() == Types.TIMESTAMP_WITH_TIMEZONE ||
-                    PostgreConstants.TYPE_TIMESTAMPTZ.equals(column.getTypeName());
+                // The default form of a timestamptz had no offset, so the text named the instant only in a session of the
+                // JVM's zone
+                boolean zoned = isTimestampWithTimeZone(column);
                 if (zoned || timestamp.getNanos() % 1_000_000 != 0) {
                     // The default form has milliseconds only; the same wall time in the JVM's zone, as that form writes it
                     DateTimeFormatter nativeFormat = zoned ? NATIVE_TIMESTAMP_TZ_FORMAT : NATIVE_TIMESTAMP_FORMAT;

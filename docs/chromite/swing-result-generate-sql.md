@@ -161,6 +161,8 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
     글자(`'… 00:00:00.000'`)다. timestamptz는 오프셋을 붙인다(`'2020-05-17 19:11:12.000001 +0900'`): 드라이버가 timestamp와 같은 형식 번호로 알려
     오프셋 없이 JVM 시간대의 시각으로 썼고, 그 글자는 같은 시간대의 세션에서만 같은 순간이었다. 복합 형식 속성과 배열 요소도 같다
     ([swing-value-editors.md](swing-value-editors.md) "배열·구조체", 결함 434).
+  - PostgreSQL 배열 요소에 탭·줄 바꿈이 있으면 빈칸처럼 큰따옴표로 묶는다(서버의 배열 글자와 같음). 전에는 묶지 않아 요소 끝의 탭·줄 바꿈을 서버가
+    버렸다(`E'\tlead'` → `lead`, 결함 459, [swing-value-editors.md](swing-value-editors.md) "배열·구조체 안 요소의 글자").
 - 그리드 글자, 정렬, 값으로 필터, 찾기, 일반 복사(Ctrl+C, 머리글 포함 복사, CSV·TSV·Markdown·JSON·XML·HTML·고급 복사)는 바뀌지 않는다.
   예외는 UTC 서쪽 오프셋의 timetz 칸으로, 이제 그 값의 오프셋으로 보인다.
 
@@ -242,3 +244,5 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   [swing-value-editors.md](swing-value-editors.md) "배열·구조체").
 - 2026-12-19 "구조체 값"의 처리기 NATIVE 글자 설명: 배열·구조체의 그리드 글자가 원소의 편집 글자가 되어 NATIVE 글자와 다름. SQL 글자는 그대로
   (결함 457, `chromite/defect-457-collection-grid-text`, [swing-value-editors.md](swing-value-editors.md) "배열·구조체").
+- 2026-12-19 PostgreSQL 배열 요소의 탭·줄 바꿈을 큰따옴표로 묶음. 다른 SQL 글자는 그대로(결함 459, `chromite/defect-459-pg-edit-text`,
+  [swing-value-editors.md](swing-value-editors.md) "배열·구조체 안 요소의 글자").
