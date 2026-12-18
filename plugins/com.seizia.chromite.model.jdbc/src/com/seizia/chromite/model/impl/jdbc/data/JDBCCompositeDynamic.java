@@ -35,11 +35,13 @@ import java.sql.Struct;
 
 /**
  * Dynamic struct. Self contained entity.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: removed a commented-out constant (defect 441).
  */
 public class JDBCCompositeDynamic extends JDBCComposite {
 
     private static final Log log = Log.getLog(JDBCCompositeDynamic.class);
-        //public static final int MAX_ITEMS_IN_STRING = 100;
 
     public JDBCCompositeDynamic(
         @NotNull JDBCComposite struct,

@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 최초 작성: 결과 값 편집기 나머지 (docs/chromite/swing-value-editors.md)
  * - 2026-12-15 16진수 찾기·바꾸기·오프셋 이동·삽입/덮어쓰기, Oracle 객체 형식 편집, 값 보기(구조체·커서) (앱 변경 414 P11)
  * - 2026-12-17 Oracle 컬렉션 열은 글자로 고치지 않음({@code valueedit_collection_dialog_only}, 결함 432)
+ * - 2026-12-19 대화상자로만 고치는 열의 안에 든 배열·구조체({@code valueedit_nested_not_editable}, 결함 441)
  */
 public class ValueEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ValueEditMessages"; //$NON-NLS-1$
@@ -61,6 +62,7 @@ public class ValueEditMessages extends NLS {
     public static String valueedit_duplicate_key;
     public static String valueedit_empty_key;
     public static String valueedit_nested_read_only;
+    public static String valueedit_nested_not_editable;
     public static String valueedit_cant_edit;
     public static String valueedit_no_element_type;
     public static String valueedit_hint_text;

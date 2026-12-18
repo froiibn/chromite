@@ -123,7 +123,17 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 - **글자 편집:** 값 처리기의 편집 형식(PostgreSQL `{a,"b c"}`, `(1,2,"x")`)으로 고치고 처리기가 값으로 바꾼다(SWT `StringValueManager`의 인라인 편집과 같음).
 - **대화상자:** 항목마다 한 줄. 글자는 항목 형식의 값 처리기가 편집 형식으로 만들고 값으로 바꾼다(SWT `ComplexObjectEditor`와 같은 호출). 새 값은 원래 값 객체를
   복제해(`DBDValueCloneable`) 항목만 바꾼다: 요소 형식과 처리기가 그대로라 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다.
-  배열은 추가·제거·위로·아래로, 구조체는 속성 이름과 형식을 보인다. 안에 든 배열·구조체는 여기서 고치지 않는다(셀 글자로). 빈 글자는 빈 문자열, NULL은 "항목을 NULL로".
+  배열은 추가·제거·위로·아래로, 구조체는 속성 이름과 형식을 보인다. 안에 든 배열·구조체는 여기서 고치지 않는다: 글자로 고치는 열(PostgreSQL)은 셀 글자로(F2)
+  고치고, 대화상자로만 고치는 열(Oracle 컬렉션·객체)에서는 고칠 수 없다. 빈 글자는 빈 문자열, NULL은 "항목을 NULL로".
+- **대화상자를 열지 못하는 까닭은 열에 맞게 쓴다.** 요소가 배열·구조체인 배열은 글자로 고치는 열이면 "Nested arrays and structures are not edited here; edit
+  the cell as text (F2)", 대화상자로만 고치는 열이면 "Nested arrays and structures can't be edited"다(그 열에서 F2는 같은 대화상자를 다시 연다).
+  속성이 없는 구조체(PostgreSQL `CREATE TYPE … AS ()`, 형식을 모르는 값)는 안에 든 값이 아니므로 글자로 고치는 열이면 "This cell has no value editor; edit it as
+  text (F2)", 대화상자로만 고치는 열이면 "The type of this structure is not known…"이다.
+- **컬렉션의 글자**(`JDBCCollection.makeArrayString`, 일반 배열 처리기와 Oracle 컬렉션의 그리드·복사·값 패널 글자): 요소마다 그 처리기의 원래 형식(SQL)
+  글자를 쉼표로 이어 중괄호로 묶는다. NULL 요소는 `NULL`이다. 날짜·시간 요소의 원래 형식 글자는 이미 SQL 리터럴(`TIMESTAMP '…'`, `DATE '…'`, `'…'`)이고
+  안에 든 컬렉션·구조체는 제 괄호가 있어 그대로 쓴다. 숫자·논리값은 그대로, 나머지는 작은따옴표로 묶고 안의 작은따옴표는 두 번 쓴다
+  (Oracle: `{TIMESTAMP '2020-01-02 00:00:00.000000',NULL}`, `{'a','O''Brien',NULL}`, `{1,2.5,NULL}`). PostgreSQL 배열은 제 처리기가 PostgreSQL 배열
+  글자를 만든다(이 규칙과 다름).
 - **구조체는 PostgreSQL 복합 형식과 Oracle 객체 형식을 편집한다.** 일반 JDBC 구조체 처리기(`JDBCStructValueHandler`)는 읽어 온 `Struct`를 그대로 바인딩해
   (`JDBCComposite.getStructValue`가 원래 구조체를 돌려줌) 복제한 값의 속성을 바꿔도 저장되지 않는다. 읽어 온 구조체가 없는 값은 지금 속성 값으로
   `Connection.createStruct(형식 이름, 속성)`을 만들어 바인딩한다. 그래서 Oracle 객체 형식 열(Oracle 연결의 `STRUCT` 열, 처리기 `JDBCStructValueHandler`)은
@@ -155,7 +165,8 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   글자로는 컬렉션을 만들지 않는다: 일반 변환은 글자 전체를 문자열 요소 하나로 만들어(`{'q','r'}` → 요소 하나) 잘못된 값이 조용히 저장될 수 있었다.
   처리기가 글자를 거절하고, 결과 표에서는 객체 형식처럼 대화상자로만 고친다(칸 편집·두 번 클릭이 배열 대화상자를 열고, 붙여넣기·값 패널 글자는
   "Collection values are changed in the value editor…"로 거절). 값 객체가 없는 칸(Set NULL 뒤)은 열의 NULL 컬렉션(요소 형식을 가짐)으로 연다.
-  요소가 객체인 컬렉션은 대화상자가 항목을 고치지 않는다(전과 같음): NULL로 두기, 행 복제, 객체 열 안에 든 채 저장만 된다.
+  요소가 객체인 컬렉션은 대화상자가 항목을 고치지 않는다(전과 같음, "Nested arrays and structures can't be edited"): NULL로 두기, 행 복제, 객체 열 안에 든 채
+  저장만 된다.
   저장 실패(VARRAY 최대 개수 초과, 잘못된 숫자 등)는 다른 저장 오류와 같다: 이 저장의 문만 저장점까지 롤백하고 바뀐 내용은 그리드에 남으며 커밋하지 않는다.
 - **NULL 컬렉션과 빈 컬렉션은 다른 값이다.** 컬렉션 값의 같음(`AbstractDatabaseList.equals`)은 목록처럼 항목만 비교해 NULL(항목 수 0)과 빈 컬렉션을 같다고
   보았다. 그래서 구조체 대화상자로 다시 만든 객체의 빈 컬렉션 속성이 NULL로 남아 저장되었고(`JDBCComposite.setAttributeValue`가 같은 값으로 보고 건너뜀),
@@ -413,6 +424,20 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 확인하지 못한 것: 한국어 화면의 새 문구(메시지 파일만), 요소가 객체인 중첩 테이블의 객체 안 중첩, ClickHouse Map 값(`AbstractDatabaseList`를 이음, 시험 DB 없음), macOS.
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: Oracle 객체 형식 열(이제 Oracle 처리기), 모든 DB의 컬렉션 값 같음(NULL과 빈 컬렉션).
 
+## 확인 (2026-12-19, 결함 441)
+
+- 환경: Oracle 23 시험 DB(AL32UTF8, 수동 커밋 창)의 DATE·TIMESTAMP·VARCHAR2·NUMBER VARRAY, DATE 중첩 테이블, 객체 VARRAY. PostgreSQL 17의 `date[]`·`timestamp[]`·
+  `timestamptz[]`·`time[]`·`text[]`·`int[]`·복합 형식 배열, 속성 없는 복합 형식 열.
+- 고치기 전: Oracle 컬렉션 칸의 글자가 `{'TIMESTAMP '2020-01-02 00:00:00.000000'',''}`(날짜를 두 번 묶음, NULL 요소는 `''`), `{'a','O'Brien','',''}`, `{1,2.5,}`.
+  객체 VARRAY 칸의 Edit Value와 F2 모두 "…edit the cell as text (F2)"(F2가 같은 대화상자를 엶). 속성 없는 PostgreSQL 구조체에 "Nested arrays and structures…".
+- 고친 뒤: 그리드·복사 글자는 위 "컬렉션의 글자"대로. 객체 VARRAY는 "Nested arrays and structures can't be edited", PostgreSQL 복합 형식 배열은 전과 같은 F2 안내
+  (F2로 고쳐 저장됨을 다른 연결에서 확인), 속성 없는 구조체는 "This cell has no value editor; edit it as text (F2)".
+- SQL 생성·Copy As SQL의 Oracle 컬렉션은 #631 뒤로 형식 생성자(`SYSTEM.T(TIMESTAMP '…', NULL)`)라 이 글자를 쓰지 않으며 바뀌지 않았다.
+  PostgreSQL 날짜·시간 배열의 SQL 값(`'{''2020-01-02'',NULL}'`)과 저장 바인딩은 요소의 따옴표를 그대로 넣지만 PostgreSQL이 날짜·시간 입력에서 따옴표를
+  건너뛰어 같은 값으로 읽는다(대화상자 편집 저장과 SQL 실행으로 확인). 그래서 PostgreSQL 처리기는 고치지 않았다.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 일반 배열 처리기를 쓰는 모든 DB(Oracle 외 H2·HSQLDB 등)의 배열 칸 글자와 그 원래 형식 글자,
+  배열·구조체 대화상자의 오류 안내.
+
 ## 남긴 것
 
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
@@ -449,3 +474,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-17 읽기 전용 결과의 배열 값도 칸 값에 남김(SQL 생성·Copy As SQL, 결함 431, `chromite/copy-as-sql-structure-values`, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").
 - 2026-12-17 Oracle 컬렉션 저장: `OracleCollectionValueHandler`(`createOracleArray`, 형식 이름 있는 NULL, 새 행은 NULL), 객체 안의 컬렉션·객체
   (`OracleObjectValueHandler`), Oracle 컬렉션 열은 대화상자로만, NULL과 빈 컬렉션 구분("배열·구조체", "확인 (2026-12-17, 결함 432)", `chromite/oracle-collection-binding`).
+- 2026-12-19 컬렉션 글자의 따옴표(날짜·시간을 두 번 묶음, NULL 요소, 안의 작은따옴표), 대화상자를 열지 못하는 까닭이 열에 맞게(대화상자로만 고치는 열에 F2를
+  권하지 않음), 배열 만들기 오류의 원인 유지와 "struct" 대신 "array", 주석으로 막아 둔 옛 코드 삭제("배열·구조체", "확인 (2026-12-19, 결함 441)",
+  `chromite/defect-441-collection-followups`).

@@ -46,6 +46,9 @@ import java.util.List;
 
 /**
  * abstract struct implementation.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: removed a commented-out method (defect 441).
  */
 public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
 
@@ -339,36 +342,6 @@ public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
             return type.getDataSource();
         }
     }
-
-    /*
-        private String makeStructString() throws SQLException
-        {
-            StringBuilder str = new StringBuilder(200);
-            String typeName = getTypeName();
-            str.append(typeName);
-            str.append("(");
-            int i = 0;
-            for (int i1 = 0; i1 < attributes.length; i1++) {
-                DBSEntityAttribute attr = attributes[i1];
-                Object item = values[i];
-                if (i > 0) str.append(",");
-                //str.append(entry.getKey().getName()).append(':');
-                if (DBUtils.isNullValue(item)) {
-                    str.append("NULL");
-                } else {
-                    DBDValueHandler valueHandler = DBUtils.findValueHandler(dataSource, attr);
-                    String strValue = valueHandler.getValueDisplayString(attr, item, DBDDisplayFormat.UI);
-                    SQLUtils.appendValue(str, attr, strValue);
-                }
-                i++;
-                if (i >= MAX_ITEMS_IN_STRING) {
-                    break;
-                }
-            }
-            str.append(")");
-            return str.toString();
-        }
-    */
 
     protected class ArrayType extends StructType {
         public ArrayType(@NotNull DBPDataSource dataSource) {

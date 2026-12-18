@@ -41,6 +41,10 @@ import java.util.Collection;
  * JDBC Array value handler.
  * Handle ARRAY types.
  *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the error of a new value keeps its cause (the driver's error was lost) (defect 441,
+ *   docs/chromite/swing-value-editors.md).
+ *
  * @author Serge Rider
  */
 public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
@@ -119,7 +123,7 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
             Array array = ((JDBCSession) session).createArrayOf(componentType.getFullTypeName(), new Object[0]);
             return getValueFromObject(session, type, array, false, false);
         } catch (Exception e) {
-            throw new DBCException("Error creating JDBC array " + type.getFullTypeName());
+            throw new DBCException("Error creating JDBC array " + type.getFullTypeName(), e);
         }
     }
 
