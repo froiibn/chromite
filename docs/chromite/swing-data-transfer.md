@@ -1020,6 +1020,37 @@ SWT 대조 C-36·C-37·C-40의 남은 것(감사 P10). 브랜치 `chromite/port-
   높이를 그 폭에서 놓은 줄들의 높이로 정한다(330보다 낮아지지 않음). `pack()`하는 다른 대화상자(열 값, 열 고르기, SQL 스크립트 작업)는 크기와
   줄 위치가 전과 같다.
 
+## Excel에서 열기 (2026-12-19, 앱 변경 447)
+
+결과 표 오른쪽 클릭 ▸ **Open in Excel**(한국어 "Excel에서 열기", Export to Excel (XLSX)… 다음). 결정 D29, P43([swt-parity-audit.md](swt-parity-audit.md)).
+SWT Office 확장(`data.office.ui`의 `OpenSpreadsheetHandler`)의 명령이지만 그 확장은 SWT 제품 피처에 들어 있지 않았다.
+
+- **쓰는 것:** Export to Excel (XLSX)…와 같은 쓰기(`ResultSetExport.writeXlsx`, 모델 XLSX 엔진 `DataExporterXLSX`)라 새 형식 코드는 없다.
+  표가 가져온 행 전부(편집 중인 값 포함)이고 쿼리를 다시 실행하지 않는다. 최대 행 수에서 멈춘 결과는 가져온 행까지만 나간다. 선택은 보지 않는다
+  (Export to Excel과 같음). 열 머리글을 넣고(엔진 기본값) 묻는 대화상자는 없다. 메뉴의 도구 설명이 "가져온 행"을 연다고 알린다.
+- **파일:** 플랫폼 임시 폴더(`DBPPlatform.getTempFolder`: 시스템 임시 폴더 아래 `.chromite-temp\session-…`, 시스템 속성 `chromite.io.tmpdir`로 바꿈)의
+  `office-files\Results-<yyyyMMdd-HHmmss>.xlsx`. 같은 초에 또 열면 `-2`, `-3`을 붙인다. 이름이 매번 다른 이유: 엑셀은 이름이 같은 통합 문서 둘을 함께 열지 못한다.
+- **열기:** `Desktop.open`이 운영체제가 .xlsx에 연결한 앱(엑셀이 아니어도 됨)에 넘긴다. 앱이 뜨는 동안 화면이 멈추지 않도록 따로 스레드에서 부른다
+  (외부 편집기와 같음). 파일을 여는 기능이 없는 플랫폼(`Desktop.Action.OPEN` 없음)에서는 항목이 숨는다(Open Containing Folder와 같은 규칙).
+- **열지 못할 때:** .xlsx에 연결된 앱이 없거나 앱이 뜨지 않으면 파일을 바로 지우고 오류 창(제목 Open in Excel, "Can't open <파일 이름> with the default
+  application for .xlsx files"와 운영체제의 이유)을 보인다. 쓰기에 실패하면 내보내기처럼 쓰다 만 파일을 지우고 오류 창을 보인다.
+- **지우기:** 앱이 열고 있는 파일은 지울 수 없으므로 Chromite가 끝날 때 지운다. 세션 임시 폴더를 통째로 지우고(`BasePlatformImpl.dispose`, 파일에도
+  `deleteOnExit`), 그때 앱이 아직 열고 있어 남은 폴더는 다음에 시작한 Chromite가 임시 폴더를 처음 쓸 때 지운다(`BasePlatformImpl.cleanupAbandonedTempFolders`,
+  그때도 열려 있으면 그다음에).
+- **SWT와 다른 것:** SWT는 쿼리를 다시 실행해 썼고(가져온 행 정책), 두 행 이상을 고르면 고른 행·열만 썼다. 파일 이름은 결과 이름과 시각이었다.
+  여기서는 Export to Excel과 같은 가져온 행 규칙을 따른다.
+
+### 확인 (2026-12-19, `chromite/port-open-results-in-excel`)
+
+- 시험 도구가 `Desktop`의 플랫폼 연결 객체를 바꿔 `open` 호출을 받아 적었다. 그래서 실제 앱은 뜨지 않았다(이 PC는 .xlsx가 엑셀에 연결되어 있음).
+- SQLite 파일의 결과(25행: 정수, 실수, 한글 글자, NULL, `=1+1` 글자)에서 메뉴로 열었다(한국어·영어). `open`은 임시 폴더 `office-files`의
+  `Results-<시각>.xlsx`를 받았다. 통합 문서를 풀어 읽은 시트는 머리글 한 줄과 25행이고(숫자는 숫자 칸, NULL은 빈 칸, `=1+1`은 글자 칸),
+  같은 결과를 Export to Excel (XLSX)…로 저장한 파일과 시트 내용이 같았다. 두 번 열면 두 파일이 생겼다.
+- 연결된 앱 없음: 같은 도구가 Windows가 그때 주는 오류(`No application is associated with the specified file for this operation.`)를 돌려주게 했다.
+  오류 창(위 문구와 운영체제의 이유)이 뜨고 파일은 지워졌다. `OPEN`이 없는 플랫폼으로 바꾸고 다시 실행하면 메뉴에 항목이 없었다.
+- 지우기: 파일 하나를 다른 프로세스가 연 채로 Chromite를 끝내자 그 파일과 폴더만 남고 나머지는 지워졌다. 다음 시작 뒤 임시 폴더를 처음 쓸 때 남은 폴더가 지워졌다.
+- 날짜 열이 날짜 칸이 되는 것은 이번에 보지 않았다(SQLite 날짜는 글자로 읽힘). 쓰기는 Export to Excel과 같은 코드다.
+
 ## upstream 대비 변경점
 
 - SWT `data.transfer.ui` 마법사 대신 Swing 마법사(SSMS 단계 구성). 원격 파일 시스템은 이 화면에 없다. 동시에 읽는 테이블 수와 결과 표의 가져온 행은
@@ -1302,3 +1333,4 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-16 결함 419(`chromite/data-transfer-description-and-labels`): 테이블 속성에 적은 설명이 원본 주석으로 덮이던 것(모델이 원본 주석을 먼저 넣음),
   좁은 마법사에서 체크 상자 글·보조 설명이 잘리던 것(줄을 바꿈), 출력 페이지의 옆 스크롤, 원본 읽기·로드 설정 페이지가 최소 크기에서 넘치던 것(스크롤), 테이블 매핑의 비우기 체크 상자(단추 위 자기 줄), 매핑 규칙 대화상자의
   잘리던 높이. 위 "새 테이블 속성", "좁은 마법사의 체크 상자 글".
+- 2026-12-19 앱 변경 447(P43, D29, `chromite/port-open-results-in-excel`): 결과 표 Open in Excel. 위 "Excel에서 열기".

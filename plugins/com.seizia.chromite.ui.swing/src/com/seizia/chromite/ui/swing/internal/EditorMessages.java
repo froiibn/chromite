@@ -90,6 +90,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 {@code editor_outline_scalar_subquery}: Outline의 문장 안 구조에서 값 자리의 하위 쿼리 노드(앱 변경 410,
  *   docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 값 패널 이미지 확대 단추의 도구 설명 {@code editor_value_zoom_*} (앱 변경 414 P11, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 결과 표의 Excel에서 열기 {@code editor_grid_open_xlsx}, {@code _tip}, {@code editor_export_cant_open_xlsx}
+ *   (앱 변경 447 P43, docs/chromite/swing-data-transfer.md "Excel에서 열기")
  */
 public class EditorMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.EditorMessages"; //$NON-NLS-1$
@@ -432,6 +434,8 @@ public class EditorMessages extends NLS {
     public static String editor_grid_copy_with_headers;
     public static String editor_grid_export_csv;
     public static String editor_grid_export_xlsx;
+    public static String editor_grid_open_xlsx;
+    public static String editor_grid_open_xlsx_tip;
     public static String editor_grid_export_data;
     public static String editor_grid_export_data_tip;
     public static String editor_grid_export_data_blocked;
@@ -615,6 +619,7 @@ public class EditorMessages extends NLS {
     public static String editor_export_xlsx_filter;
     public static String editor_export_task;
     public static String editor_export_error_writing;
+    public static String editor_export_cant_open_xlsx;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, EditorMessages.class);

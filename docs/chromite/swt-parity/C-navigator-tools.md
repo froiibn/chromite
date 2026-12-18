@@ -92,7 +92,7 @@
 | 39 | 데이터 전송을 작업으로 저장·편집 | `DataTransferTaskConfigurator` | 있음(2026-11-08, `chromite/transfer-tasks`) | 내보내기·가져오기·테이블 복사 마법사의 작업으로 저장…(`DataTransferWizard.saveAsTask`, 모델 `DTSavedTasks.saveTransferTask`, SWT와 같은 형식), Database Tasks 편집…이 그 마법사를 작업 설정으로 엶(`DataExportWizard.openForTask`, `DataImportWizard.openForTask`, `DatabaseCopyPages.applyTask`), SWT에서 저장한 작업도 같음([swing-database-tasks.md](../swing-database-tasks.md) "데이터 전송 작업"). 조사 당시: 없음(`swing-data-transfer.md:431, 528`, Swing은 임시 작업만) | 중간 | 여러 파일 가져오기 SWT 작업은 편집 화면 없음(실행·삭제만). 결과 표 필터가 걸린 쿼리는 저장하지 않음(모델이 필터를 다시 읽지 않음) |
 | 40 | 데이터 전송 환경설정(대체 출력 폴더, 새 이름 대소문자·공백 바꾸기 규칙, 다시 연결, 작업 로그) | `PrefPageDataTransfer` | 있음 (2026-11-08, Options &gt; Data Transfer와 연결별 값: 새 이름 대소문자·공백 바꾸기·최대 형식 길이(`DataTransferOptionsPage`), [swing-options.md](../swing-options.md). 2026-12-15 대체 출력 폴더(전역 페이지, 앱 변경 411). 다시 연결, 작업 로그 키는 X51 제외). 조사 당시: 없음 | Options 탭에 없음(`OptionsDialog.java:178-183`) | 낮음 | 제외 2026-12-15(X51): 다시 연결, 작업 로그 키. 대체 출력 폴더는 P10(앱 변경 411에서 옮김) |
 | 41 | SQL 스크립트 실행 작업(여러 스크립트 × 여러 연결) | `SQLScriptTaskConfigurator`, `SQLScriptTaskPageSettings` (작업 형식 `scriptExecute`) | 있음(2026-11-08, `chromite/transfer-tasks`) | Database Tasks의 새 SQL 스크립트 작업…·편집…(`SqlScriptTaskDialog`: 연결 목록, 스크립트 순서, 첫 오류에서 멈춤, 자동 커밋, 결과를 로그에), 실행은 모델 `SQLScriptExecuteHandler`([swing-database-tasks.md](../swing-database-tasks.md) "SQL 스크립트 작업"). 조사 당시: 없음(swt-removal.md:104, grep `scriptExecute` 0) | 낮음 | SWT와 다름: 세션의 커밋 방식을 바꾸지 않고 끝에 묻지 않고 커밋·롤백하지 않음. 수동 커밋 세션은 실행 전(이미 열린 트랜잭션)·후(남긴 트랜잭션)에 커밋 / 롤백을 물음 |
-| 42 | 결과를 스프레드시트로 바로 열기(Open in Excel) | `data.office.ui` `OpenSpreadsheetHandler` | 일부 | 결과 표의 Export to Excel (XLSX)(`ResultSetExport.java:63`)로 파일을 만든 뒤 사용자가 연다 | 낮음 | `ext.office.feature`는 SWT 제품에 없었다(위 사실 1). 결정 2026-12-15(D29): 만든다 P43 |
+| 42 | 결과를 스프레드시트로 바로 열기(Open in Excel) | `data.office.ui` `OpenSpreadsheetHandler` | 있음(2026-12-19, 앱 변경 447, `chromite/port-open-results-in-excel`) | 결과 표 오른쪽 클릭 Open in Excel(Excel에서 열기, Export to Excel (XLSX)… 다음): 표가 가져온 행을 Export to Excel과 같은 XLSX 쓰기(`ResultSetExport.openXlsx`)로 플랫폼 임시 폴더 `office-files`의 새 파일에 쓰고 .xlsx의 기본 앱으로 엶. 열지 못하면(연결된 앱 없음) 파일을 지우고 오류 창, 남은 파일은 Chromite가 끝날 때(열려 있었으면 다음 시작 때) 지움. [swing-data-transfer.md](../swing-data-transfer.md) "Excel에서 열기". 조사 당시: 일부(Export to Excel (XLSX)로 파일을 만든 뒤 사용자가 엶) | 낮음 | `ext.office.feature`는 SWT 제품에 없었다(위 사실 1). 결정 2026-12-15(D29): 만든다 P43 → 앱 변경 447. SWT는 쿼리를 다시 실행해 썼고 두 행 이상 고르면 고른 행·열만 썼다. 여기서는 Export to Excel과 같은 가져온 행 규칙(선택은 보지 않음) |
 
 ## 5. `tasks.ui`, `tasks.ui.view`, `tasks.sql.ui`, `tasks.native.ui`
 
@@ -154,8 +154,8 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 
 | 상태 | 수 | 번호 |
 |---|---|---|
-| 있음 | 41 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 26, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 43a, 45, 46, 47, 48, 50, 51, 53, 54, 55, 58, 62 |
-| 일부 | 12 | 5, 8, 9, 12, 32, 33, 42, 43, 44, 49, 59, 64 |
+| 있음 | 42 | 1, 2, 3, 4, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19, 23, 26, 27, 28, 29, 31, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43a, 45, 46, 47, 48, 50, 51, 53, 54, 55, 58, 62 |
+| 일부 | 11 | 5, 8, 9, 12, 32, 33, 43, 44, 49, 59, 64 |
 | 없음 | 4 | 20, 21, 52, 56 |
 | 의도적 제외 | 8 | 61, 2026-12-15 제외: 22, 24, 25, 30, 57, 60, 63 |
 | 조용히 끊김 | 0 | 43a(2026-12-15 찾음)는 같은 날 있음이 됨. 조사 당시 54, 58: 54는 있음(수정함), 58은 일부를 거쳐 있음(2026-12-15) |
@@ -175,6 +175,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 2026-12-15 사용자 결정(앱 변경 367, [swt-parity-audit.md](../swt-parity-audit.md) "결정한 것", "제외한 것"): 남은 빈자리 전부가 제외(X)에 드는 22·24·57·60(일부)과 25·30·63(없음)을 의도적 제외로 바꿨다. 결정(D)이나 제외가 일부만 덮는 행은 상태를 두고 비고에 적었다. 바로 앞 집계는 있음 32, 일부 22, 없음 9, 조용히 끊김 1, 의도적 제외 1이었다.
 2026-12-15 앱 변경 411: 36, 37, 40 일부 → 있음(데이터 전송 남은 이식, 바로 앞 집계는 있음 36, 일부 16).
 2026-12-16 앱 변경 428: 53 없음 → 있음(SSH 터널 목록, 바로 앞 집계는 있음 40, 없음 5).
+2026-12-19 앱 변경 447: 42 일부 → 있음(Excel에서 열기, 바로 앞 집계는 있음 41, 일부 12).
 
 ## 영향순 상위 10 (없음·일부·조용히 끊김)
 
@@ -221,3 +222,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-15 `chromite/port-data-transfer-leftovers`(앱 변경 411, P10): 36 일부 → 있음(새 테이블 속성 탭, 기존 테이블 고르기. 외래 키는 모델에 길이 없어 만들지 않음), 37 일부 → 있음(결과 표 마법사의 가져온 행·선택한 행·열, 동시에 읽는 테이블 수), 40 일부 → 있음(대체 출력 폴더, 다시 연결·작업 로그는 X51 제외). 집계: 있음 36 → 39, 일부 16 → 13.
 - 2026-12-16 `chromite/port-column-order-top-bottom`(앱 변경 426, P28): 26 일부 → 있음(맨 위로·맨 아래로 이동, 여러 열을 함께 옮기기). 집계: 있음 39 → 40, 일부 13 → 12.
 - 2026-12-16 `chromite/port-ssh-tunnel-list`(앱 변경 428, P32·D7): 53 없음 → 있음(Tools > SSH Tunnels… 대화상자, 터널 닫기는 쓰는 연결을 연결 끊기 흐름으로 끊음). 집계: 있음 40 → 41, 없음 5 → 4.
+- 2026-12-19 `chromite/port-open-results-in-excel`(앱 변경 447, P43·D29): 42 일부 → 있음(결과 표 Open in Excel: 임시 .xlsx를 기본 앱으로 엶). 집계: 있음 41 → 42, 일부 12 → 11.

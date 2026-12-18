@@ -94,9 +94,9 @@ import java.util.UUID;
  * 탭·줄바꿈·{@code "}가 든 값만 큰따옴표로 감싸고(고급 복사의 "필요할 때"), HTML은 값을 이스케이프해 엑셀에서 칸이 깨지지 않는다.
  * 칸 글자가 값의 일부인 LOB는 DB 없이 얻을 수 있으면 전문을 복사한다({@link #installCopy}, {@link #getCopyData}): 파일은 백그라운드 Job에서 읽고,
  * 오래 걸리면 진행 대화상자가 뜬다. 읽지 않은 LOB는 서버를 부르지 않고 칸 글자(자리 표시)를 복사한다.
- * 오른쪽 클릭 메뉴(SSMS 결과 그리드와 같은 항목): Copy, Copy with Headers(Ctrl+Shift+C), Export to CSV…, Export to Excel (XLSX)…({@link ResultSetExport}).
+ * 오른쪽 클릭 메뉴(SSMS 결과 그리드와 같은 항목): Copy, Copy with Headers(Ctrl+Shift+C), Export to CSV…, Export to Excel (XLSX)…, Open in Excel({@link ResultSetExport}).
  * Export Data…는 쿼리를 다시 실행해 모든 행을 모델의 모든 형식으로 내보내는 마법사({@link DataExportWizard})다. 다시 실행할 수 있는 결과
- * (그 결과를 만든 문장이 바꾸지 않는 SELECT 하나인 결과: 배치의 결과는 그 문장만 다시 실행한다, {@link Fetched#exportQuery()}, {@link DataExportWizard#appliesExportQuery})에서만 보인다. CSV·XLSX 항목은 그대로 표에 보이는 행(편집 중인 값 포함)을 쓴다.
+ * (그 결과를 만든 문장이 바꾸지 않는 SELECT 하나인 결과: 배치의 결과는 그 문장만 다시 실행한다, {@link Fetched#exportQuery()}, {@link DataExportWizard#appliesExportQuery})에서만 보인다. CSV·XLSX 항목과 Open in Excel은 그대로 표에 보이는 행(편집 중인 값 포함)을 쓴다.
  * 오른쪽 클릭한 칸이 선택 밖이면 그 칸을 선택한 뒤 메뉴를 연다.
  * 메뉴는 앱의 오른쪽 클릭 메뉴 규칙({@link ContextMenus}, docs/chromite/context-menus.md "결과 그리드")을 따른다: 결과와 칸의 종류에 해당하지 않는
  * 명령은 숨고, 해당하지만 지금 할 수 없는 명령은 꺼진다. 숨김은 메뉴에만 있고 동작의 켜짐은 그대로라 단축키와 Save / Cancel 단추는 전과 같다.
@@ -217,6 +217,8 @@ import java.util.UUID;
  *   번호 열이 표를 따름: 반쯤 보이는 행의 번호를 누르거나 번호 위로 끌면 번호 표만 스크롤해(스크롤 창은 행 머리글을 표에 맞출 뿐 반대로는 하지 않음)
  *   번호가 다른 행 옆에 섰고, 그 뒤 번호를 누르면 옆의 행이 아닌 행이 골라졌다. 이제 표가 그 행으로 세로로만 스크롤하고 번호를 표에 다시 맞춤
  *   (결함 442, docs/chromite/swing-result-viewer.md "표 편의 기능")
+ * - 2026-12-19 메뉴 Open in Excel(Export to Excel (XLSX)… 다음): 가져온 행을 임시 .xlsx로 써 기본 앱으로 엶({@link ResultSetExport#openXlsx}),
+ *   파일을 여는 기능이 없는 플랫폼에서는 숨음 (앱 변경 447 P43, docs/chromite/swing-data-transfer.md "Excel에서 열기")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1700,6 +1702,9 @@ final class ResultSetGrid extends JPanel {
             });
         Action exportCsvAction = createAction(EditorMessages.editor_grid_export_csv, null, () -> ResultSetExport.exportCsv(table, getCurrentData(), getPartialContents()));
         Action exportXlsxAction = createAction(EditorMessages.editor_grid_export_xlsx, null, () -> ResultSetExport.exportXlsx(table, getCurrentData()));
+        Action openXlsxAction = createAction(EditorMessages.editor_grid_open_xlsx, null, () -> ResultSetExport.openXlsx(getCurrentData()));
+        openXlsxAction.putValue(Action.SHORT_DESCRIPTION, EditorMessages.editor_grid_open_xlsx_tip);
+        ContextMenus.setApplies(openXlsxAction, ResultSetExport.canOpenXlsx());
         Action exportDataAction = createAction(EditorMessages.editor_grid_export_data, null, () -> {
             if (exportQuery != null) {
                 host.exportData(table, exportQuery, createFetchedRows(exportQuery));
@@ -1837,6 +1842,7 @@ final class ResultSetGrid extends JPanel {
         popupMenu.add(exportDataAction);
         popupMenu.add(exportCsvAction);
         popupMenu.add(exportXlsxAction);
+        popupMenu.add(openXlsxAction);
         table.setComponentPopupMenu(popupMenu);
         table.addMouseListener(new MouseAdapter() {
             @Override

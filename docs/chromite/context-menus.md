@@ -267,6 +267,7 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
 | Generate SQL ▸ CREATE TABLE | S:227 `bindings.length` | 열이 있음 | – |
 | Export Data… | G:1208 `canExportQuery` | SELECT 하나(`appliesExportQuery`) | 쿼리의 데이터 원본 있음(도구 설명: 연결 안 됨) |
 | Export to CSV… / Excel (XLSX)… | 늘 켜짐 | 늘 | – |
+| Open in Excel (2026-12-19) | – | 파일을 여는 기능이 있는 플랫폼(`ResultSetExport.canOpenXlsx`: `Desktop.Action.OPEN`) | – |
 | Load from File… | V:1337·1341 | 편집할 수 있는 결과의 LOB·이진 열 | 칸을 고칠 수 있음(저장 중·지운 행 아님), 읽는 중 아님 |
 | Save to File… | V:1339·1342 | LOB·이진 열 | 값이 NULL 아님 |
 | Edit as Hex… | V:1344·1346 | 이진 열(글자 LOB 아님) | 이진 값이나 편집할 수 있는 이진 LOB 칸, 읽는 중 아님 |
@@ -481,3 +482,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   [swing-value-editors.md](swing-value-editors.md) "설명 열").
 - 2026-12-16 개체 탐색기의 열 순서 항목에 Move to Top·Move to Bottom을 더하고 한 표의 여러 열을 함께 옮김(앱 변경 426, `chromite/port-column-order-top-bottom`,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "열 순서 바꾸기").
+- 2026-12-19 결과 그리드에 Open in Excel(Export to Excel (XLSX)… 다음, 파일을 여는 기능이 없는 플랫폼에서는 숨음)(앱 변경 447, `chromite/port-open-results-in-excel`,
+  [swing-data-transfer.md](swing-data-transfer.md) "Excel에서 열기").

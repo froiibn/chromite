@@ -44,8 +44,11 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
@@ -68,6 +71,14 @@ import java.util.Map;
  *     나머지 값은 표에 보이는 표시 문자열을 그대로 쓴다({@link GridXlsxExporter}). 그래서 세션·결과 집합 없이 쓸 수 있다(LOB 값이 엔진에 가지 않음).
  *     날짜 셀 형식은 {@value #XLSX_DATE_FORMAT}이다(엔진 기본 속성의 빈 형식 대신. 엑셀 셀 형식과 엔진이 1900년 이전 날짜에 쓰는
  *     {@code SimpleDateFormat}에서 같은 뜻이다). NULL은 빈 칸이다.</li>
+ *     <li>Excel에서 열기({@link #openXlsx}, SWT Office 확장의 "Open in Excel"): 같은 XLSX 쓰기({@link #writeXlsx})로 플랫폼 임시 폴더
+ *     ({@code DBPPlatform.getTempFolder}, 이름 {@value #OPEN_TEMP_FOLDER}, SWT와 같은 이름)의 새 파일에 쓰고 {@link Desktop#open}으로 .xlsx의 기본 앱에
+ *     넘긴다. 내보내기처럼 표가 가져온 행 전부(편집 중인 값 포함)이고 열 머리글을 넣는다(엔진 기본값. 묻는 대화상자는 없다). 파일 이름은 시각을 넣어
+ *     매번 새로 만든다: 엑셀은 이름이 같은 통합 문서 둘을 함께 열지 못한다. 앱이 파일을 열고 있는 동안 지울 수 없으므로 끝날 때 지운다:
+ *     플랫폼 임시 폴더는 이 세션의 폴더라 Chromite를 닫을 때 지워지고, 그때 열려 있어 남은 폴더는 다음 세션이 임시 폴더를 처음 쓸 때 지워진다
+ *     (파일에도 {@code deleteOnExit}).
+ *     열기에 실패하면(.xlsx에 연결된 앱이 없음 등) 파일을 바로 지우고 오류 창에 운영체제의 이유를 보인다. 열기는 프로그램이 뜨는 동안 기다리지
+ *     않도록 따로 스레드에서 부른다({@link ResultSetExternalEditor}와 같음).</li>
  *     <li>LOB 칸: CSV는 칸 글자가 값의 일부(앞부분·자리 표시)인 LOB를 DB 없이 얻을 수 있으면 전문으로 쓴다({@link ResultSetCellContent#readFullText}, 쓰는 동안 한 칸씩 읽음).
  *     XLSX는 칸 글자 그대로다: 엑셀 칸 하나는 32,767자까지라 전문(최대 1,000,000자)을 넣을 수 없다.</li>
  * </ul>
@@ -82,6 +93,8 @@ import java.util.Map;
  * - 2026-11-22 CSV 내보내기가 이미 읽은 LOB의 전문을 씀(앱 변경 #160 후속, docs/chromite/swing-result-viewer.md "긴 LOB 칸")
  * - 2026-11-28 머리글 포함 복사의 글자 만들기를 지움: 복사와 함께 {@link ResultSetCopyFormats#copySelection}으로 옮김
  *   (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
+ * - 2026-12-19 Excel에서 열기({@link #openXlsx}): 임시 파일로 쓰고 .xlsx의 기본 앱으로 엶 (앱 변경 447 P43,
+ *   docs/chromite/swing-data-transfer.md "Excel에서 열기")
  */
 final class ResultSetExport {
 
@@ -100,6 +113,13 @@ final class ResultSetExport {
     private static final String XLSX_HEADER_LABEL = "label"; //$NON-NLS-1$
     private static final String XLSX_HEADER_NONE = "none"; //$NON-NLS-1$
     static final String XLSX_DATE_FORMAT = "yyyy-MM-dd HH:mm:ss"; //$NON-NLS-1$
+
+    /**
+     * Folder of the workbooks opened in the spreadsheet application, under the platform's temporary folder.
+     */
+    private static final String OPEN_TEMP_FOLDER = "office-files"; //$NON-NLS-1$
+    private static final String OPEN_FILE_PREFIX = "Results-"; //$NON-NLS-1$
+    private static final DateTimeFormatter OPEN_FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"); //$NON-NLS-1$
 
     private static final String[] DELIMITER_LABELS = {EditorMessages.editor_export_delimiter_comma, EditorMessages.editor_export_delimiter_semicolon,
         EditorMessages.editor_export_delimiter_tab};
@@ -254,6 +274,71 @@ final class ResultSetExport {
             // Canceled: the partial file was removed
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(EditorMessages.editor_export_xlsx_title, NLS.bind(EditorMessages.editor_export_cant_export, file), e);
+        }
+    }
+
+    /**
+     * Whether the platform opens files in their default application; the command is hidden otherwise.
+     */
+    static boolean canOpenXlsx() {
+        return Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN);
+    }
+
+    /**
+     * Writes the fetched rows as an Excel workbook to a new file of the platform's temporary folder and opens it in the
+     * default application for .xlsx files.
+     */
+    static void openXlsx(@NotNull ResultSetGrid.Data data) {
+        Path file;
+        try {
+            file = ProgressDialog.runTask(EditorMessages.editor_grid_open_xlsx, monitor -> {
+                Path created = createOpenFile(monitor);
+                writeXlsx(monitor, created, data, true);
+                return created;
+            });
+        } catch (DBInterruptedException e) {
+            // Canceled: the partial file was removed
+            return;
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_open_xlsx, null, e);
+            return;
+        }
+        file.toFile().deleteOnExit();
+        Thread thread = new Thread(() -> {
+            try {
+                Desktop.getDesktop().open(file.toFile());
+            } catch (IOException | RuntimeException e) {
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException ignored) {
+                    // Removed with the temporary folder
+                }
+                SwingUtilities.invokeLater(() -> DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_open_xlsx,
+                    NLS.bind(EditorMessages.editor_export_cant_open_xlsx, file.getFileName()), e));
+            }
+        }, "Open results in the spreadsheet application"); //$NON-NLS-1$
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * A new empty file for {@link #openXlsx}, named by the time (with a counter when that name is taken).
+     */
+    @NotNull
+    private static Path createOpenFile(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Path folder = null;
+        try {
+            folder = DBWorkbench.getPlatform().getTempFolder(monitor, OPEN_TEMP_FOLDER);
+            String name = OPEN_FILE_PREFIX + LocalDateTime.now().format(OPEN_FILE_TIME);
+            for (int i = 1; ; i++) {
+                try {
+                    return Files.createFile(folder.resolve(i == 1 ? name + ".xlsx" : name + "-" + i + ".xlsx")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                } catch (FileAlreadyExistsException e) {
+                    // Opened twice in the same second: the next number
+                }
+            }
+        } catch (IOException e) {
+            throw new DBException(NLS.bind(EditorMessages.editor_export_error_writing, folder != null ? folder : OPEN_TEMP_FOLDER), e);
         }
     }
 
