@@ -171,6 +171,8 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 - **NULL 컬렉션과 빈 컬렉션은 다른 값이다.** 컬렉션 값의 같음(`AbstractDatabaseList.equals`)은 목록처럼 항목만 비교해 NULL(항목 수 0)과 빈 컬렉션을 같다고
   보았다. 그래서 구조체 대화상자로 다시 만든 객체의 빈 컬렉션 속성이 NULL로 남아 저장되었고(`JDBCComposite.setAttributeValue`가 같은 값으로 보고 건너뜀),
   NULL 배열 칸을 빈 배열로 바꾼 편집은 "바뀐 것 없음"이 되었다. 이제 한쪽이 NULL이면 둘 다 NULL일 때만 같다(모든 DB의 컬렉션 값).
+- **배열 처리기의 오류는 원인을 남긴다.** 새 배열 값을 만들지 못한 오류(일반 배열 처리기 `JDBCArrayValueHandler`, 드라이버의 오류)와 배열 형식을 풀지
+  못한 오류(`ClickhouseArrayValueHandler`, ClickHouse 형식 파서의 오류)는 잡은 예외를 원인으로 넘겨 오류 대화상자와 로그에 실제 까닭이 남는다.
 
 ### 값 보기
 
@@ -477,3 +479,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 컬렉션 글자의 따옴표(날짜·시간을 두 번 묶음, NULL 요소, 안의 작은따옴표), 대화상자를 열지 못하는 까닭이 열에 맞게(대화상자로만 고치는 열에 F2를
   권하지 않음), 배열 만들기 오류의 원인 유지와 "struct" 대신 "array", 주석으로 막아 둔 옛 코드 삭제("배열·구조체", "확인 (2026-12-19, 결함 441)",
   `chromite/defect-441-collection-followups`).
+- 2026-12-19 ClickHouse 배열 형식을 풀지 못한 오류의 원인 유지, 쓰지 않게 된 `OracleObjectValue` 삭제("배열·구조체", 결함 451,
+  `chromite/defect-451-cleanup-followups`).
