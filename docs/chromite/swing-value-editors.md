@@ -176,6 +176,11 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
     바꾸지 않은 까닭: 칸에 친 글자는 요소로 나누지 않고 글자째(`JDBCArrayValueHandler.getValueFromObject` → `JDBCCollection.makeCollectionFromString`)
     드라이버에 넘어가므로, 고치지 않은 요소의 글자가 바뀌면 저장되는 값이 바뀔 수 있다. 그래서 일반 배열·구조체의 값 패널은 그리드와 글자가 다르다.
     Oracle 문장의 값은 형식 생성자다([swing-result-generate-sql.md](swing-result-generate-sql.md) "구조체 값").
+  - ClickHouse 배열(`ClickhouseArrayValueHandler`; 서버 기본 설정 `flatten_nested=1`에서는 `Nested` 열의 하위 열도 배열)은 ClickHouse의 배열
+    글자처럼 문자열·날짜·시간 요소를 작은따옴표로 묶는다. 그리드 글자에서 숫자 요소는 편집 글자다(`[1234,5,-1000000,NULL]`, Decimal
+    `[1.50,1234.00]`, 안에 든 배열 `[[1234,5],[100000]]`). 문자열·날짜·시간·논리값 요소는 표시 글자와 편집 글자가 같다. 편집 글자와 SQL 글자는
+    요소마다 그 형식(EDIT, NATIVE)의 글자다. 튜플(`Tuple`), `Map`, 배열 안의 튜플은 이 처리기의 요소 글자를 거치지 않고 값의 Java 글자를 쓴다
+    (`{1:1234, 2:1.50, 3:a,b, …}`, `[{Key:a,b, Value:1234}]`): 자릿수 묶음은 없지만 쉼표가 든 문자열을 묶지 않는다(아래 "남긴 것").
 - **PostgreSQL 복합 형식은 속성마다 제 형식으로 읽고 쓴다.** 읽기(`PostgreValueParser.convertStringToValue`): numeric은 정확한 수(`BigDecimal`,
   NaN·Infinity만 실수로, 드라이버가 numeric 열을 읽는 것과 같음)다. 실수로 읽으면 `127`이 `127.0`, `1.50`이 `1.5`가 되고 긴 값이 잘린다.
   안에 든 배열·복합 형식, 익명 레코드(`ROW(…)`)의 속성, numeric 배열 열의 요소도 같은 변환이다. 쓰기: 처리기의 NATIVE 글자
@@ -312,7 +317,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 
 ## upstream 대비 변경점
 
-- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳, 결함 434의 네 곳, 결함 457의 요소 글자를 바꿨다(아래).
+- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳, 결함 434의 네 곳, 결함 457의 요소 글자, 결함 472의 ClickHouse 배열 요소 글자를 바꿨다(아래).
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
   구조체 편집은 PostgreSQL·Oracle만(Oracle은 대화상자로만), bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
 - 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
@@ -328,6 +333,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19(결함 457), 모델: 배열·구조체의 표시 글자(UI)에서 요소는 편집 글자(`JDBCComplexValueHandler.getElementFormat`·`getElementDisplayString`).
   고치기 전에는 PostgreSQL 배열 요소를 표시 글자로(`{100,000}`), PostgreSQL 복합 형식 속성을 SQL 글자로(`'2020-05-17'`), 일반 배열 요소를 SQL
   글자로, 일반 구조체 속성을 Java 글자로 썼다. 편집 글자(EDIT)와 SQL 글자(NATIVE)는 바꾸지 않았다.
+- 2026-12-19(결함 472), ClickHouse 모델: ClickHouse 배열의 그리드 글자(UI)에서 요소도 같은 규칙(`getElementFormat`). 고치기 전에는 숫자 요소를
+  표시 글자로 썼다(`[1,234,5]`). 편집 글자와 SQL 글자는 바꾸지 않았다.
 
 ## 확인 (2026-11-08)
 
@@ -624,12 +631,35 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 확인하지 못한 것: Oracle 컬렉션·객체(대화상자로만 고치는 열의 다른 도구 설명, 코드로만), 도구 설명이 실제 포인터 아래 뜨는 모습(렌더러가 돌려주는
   글을 읽음, OS 입력 없음).
 
+## 확인 (2026-12-19, 결함 472: ClickHouse 배열 요소의 그리드 글자)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0), 고치기 전과 뒤.
+- ClickHouse 시험 서버가 없고 드라이버는 제품에 없어(내려받지 않음) 서버의 값으로는 보지 못했다. 고치기 전과 뒤의 앱 안에서 시험용 에이전트가
+  ClickHouse 처리기 공급자(`ClickhouseValueHandlerProvider`)가 고른 처리기로 Java 값의 배열·튜플·`Map`을 UI·EDIT·NATIVE 글자로 썼다(연결하지 않은
+  ClickHouse 연결의 형식 설정, 영어 지역 설정). 요소의 Java 형식(`Long`, `BigInteger`, `Double`, `BigDecimal`, `LocalDate`·`java.sql.Date`,
+  `LocalDateTime`·`Timestamp`)은 드라이버가 주는 형식으로 짐작한 것이다.
+
+  | 열 | 고치기 전 그리드 | 고친 뒤 그리드 |
+  |---|---|---|
+  | `Array(Int64)` | `[1,234,5,-1,000,000,NULL]` | `[1234,5,-1000000,NULL]` |
+  | `Array(UInt64)` | `[18,446,744,073,709,551,615,1,234]` | `[18446744073709551615,1234]` |
+  | `Array(Float64)` | `[1.5,1,234.5678,0.0000001,12,345,678.9]` | `[1.5,1234.5678,0.0000001,12345678.9]` |
+  | `Array(Decimal(10,2))` | `[1.5,1,234,-0.05]` | `[1.50,1234.00,-0.05]` |
+  | `Array(Array(Int64))` | `[[1,234,5],[100,000],NULL]` | `[[1234,5],[100000],NULL]` |
+
+- 그대로인 것: 문자열·`Date`·`DateTime64`·`Bool` 배열, 튜플 열, 튜플 배열, `Map`의 그리드 글자, 모든 경우의 편집 글자와 SQL 글자(고치기 전과 뒤가
+  글자마다 같음). 숫자 열 하나의 그리드 글자는 표시 형식이다(`1,234,567`, `1,234.5`).
+- 확인하지 못한 것: ClickHouse 서버의 실제 값과 결과 표 화면, 칸 편집·저장(편집 글자를 바꾸지 않아 이 고침과 상관없음), 소수점이 쉼표인 지역 설정.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: ClickHouse 배열 열의 그리드·레코드 보기·일반 복사·값으로 필터·찾기·표시 형식 내보내기 글자.
+
 ## 남긴 것
 
 - 시각 칸(열 하나)의 그리드·값 패널, 대화상자 항목과 배열·구조체 그리드 글자의 시각은 표시 형식(기본 `HH:mm:ss`, 타임스탬프는 밀리초)이라 소수 초가
   보이지 않는다. 칸·항목의 글자를 고치면 친 글자가 값이 된다. PostgreSQL 배열·복합 형식의 편집 글자(값 패널, F2)는 서버 글자라 다 보인다.
 - 결과 표의 칸 편집(F2)은 한 줄 입력 상자라 줄 바꿈이 든 PostgreSQL 배열·복합 형식 값을 고치면 줄 바꿈이 빈칸이 된다. 값 패널은 줄 바꿈을 지킨다.
-- ClickHouse 배열의 그리드 글자는 요소를 표시 글자로 쓴다(`ClickhouseArrayValueHandler`, 이 규칙을 따르지 않음).
+- ClickHouse 배열의 문자열 요소는 안의 작은따옴표를 이스케이프하지 않고(`'O'Brien'`, 그리드·편집·SQL 글자 모두), SQL 글자의 날짜·시간 요소는
+  따옴표가 두 번이다(`[''2020-05-17'']`). ClickHouse 튜플·`Map`의 글자(그리드·SQL 모두)는 값의 Java 글자다(위 "배열·구조체 안 요소의 글자").
+  ClickHouse 시험 서버가 없어 서버에서 확인하지 못했다.
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
@@ -688,3 +718,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 배열·구조체·hstore 대화상자의 항목 편집·NULL로·저장).
 - 2026-12-19 "배열·구조체 안 요소의 글자"의 함수 인수 기본값 문장을 고침: CSV 줄 읽기(`parseSingleObject`)를 지우고 기본값은 SQL 식 목록으로 나눔
   ([postgresql-routine-defaults.md](postgresql-routine-defaults.md), 결함 467).
+- 2026-12-19 ClickHouse 배열의 그리드 글자에서 숫자 요소는 편집 글자: 자릿수 묶음(`[1,234,5]`)과 Decimal 끝의 0(`1.5`)이 없어짐. 편집 글자와 SQL
+  글자는 그대로. "남긴 것"의 ClickHouse 줄을 남은 글자 문제로 바꿈("배열·구조체 안 요소의 글자", "확인 (2026-12-19, 결함 472)",
+  `chromite/defect-472-clickhouse-array-text`).
