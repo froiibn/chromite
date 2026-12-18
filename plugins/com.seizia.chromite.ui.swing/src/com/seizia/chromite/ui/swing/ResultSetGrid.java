@@ -78,6 +78,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * 결과 집합 하나를 보여 주는 표(SSMS 결과 그리드 하나). 단일 테이블 결과는 편집하고 저장할 수 있다(SSMS "Edit Top 200 Rows").
@@ -123,7 +124,10 @@ import java.util.UUID;
  *     성공하면 저장한 행을 키로 다시 읽는다. Cancel은 바뀐 내용을 모두 되돌린다. 저장 중에는 편집을 막는다.</li>
  *     <li>저장 전 스크립트 미리 보기({@link #confirmSave}): SWT {@code ResultSetViewer.applyChanges}처럼 설정 {@value #PREF_CONFIRM_BEFORE_SAVE}가
  *     켜졌거나 연결 유형의 "데이터 변경 확인"(기본: Test, Production)이 켜졌으면 저장할 문장을 먼저 보여 주고 Save를 눌러야 저장한다.
- *     Cancel이면 아무것도 실행하지 않고 바뀐 내용은 표에 남는다. 설정은 SWT처럼 연결의 설정 저장소에서 읽는다(연결별 값이 없으면 전체 설정).</li>
+ *     Cancel이면 아무것도 실행하지 않고 바뀐 내용은 표에 남는다. 설정은 SWT처럼 연결의 설정 저장소에서 읽는다(연결별 값이 없으면 전체 설정).
+ *     지운 행이 있고 외래 키가 그 테이블을 참조하면 미리 보기에 "자식 행도 삭제"가 있다(SWT 저장 미리 보기의 "Delete cascade", 기본은 끔):
+ *     켜면 자식 행을 모든 단계에서 읽어 그 삭제 문장을 먼저 보여 주고 저장도 그 문장을 실행한다. 저장마다 정하며 기억하지 않는다
+ *     (docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기").</li>
  *     <li>복사와 내보내기는 지금 표에 보이는 내용({@link #getCurrentData})을 쓴다.</li>
  *     <li>저장하고 커밋(SWT {@code applyAndCommitChanges}): 수동 커밋 연결에서만 보인다. 그 연결에서 Save는 변경을 열린 트랜잭션에 두고(사용자 규칙:
  *     묻지 않고 커밋하지 않음) 이 명령만 저장 뒤 커밋한다. 트랜잭션에 그 전 변경이 있으면 함께 커밋된다고 먼저 묻는다(기본 단추 Cancel).
@@ -227,6 +231,8 @@ import java.util.UUID;
  *   선택을 이어 가고(칸 누르기·Shift+칸 누르기는 전과 같음), 다른 선택과 Ctrl+A가 끝낸다. 열 선택({@link #selectColumns})을 머리글 표시
  *   패널에서 이리로 옮겨 행 선택과 같은 표지를 씀. 행을 고른 뒤 현재 칸을 마지막 열 대신 첫 열에 둠: 화살표, 값 패널, 붙여넣기가 줄 끝에서
  *   시작했다(열을 고른 뒤 현재 칸이 첫 행인 것과 같음) (결함 443·445, docs/chromite/swing-result-viewer.md "표 편의 기능")
+ * - 2026-12-19 저장 미리 보기의 "자식 행도 삭제"({@link #createDeleteChildRowsOption}, 기본은 끔): 지운 행을 참조하는 행을 모든 단계에서
+ *   먼저 지운다 (P41 결정 D26, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -1560,12 +1566,42 @@ final class ResultSetGrid extends JPanel {
             editModel.getExecutionContext().getDataSource().getContainer().getName(),
             persister.getInsertCount(), persister.getUpdateCount(), persister.getDeleteCount()});
         if (ScriptPreviewDialog.confirmSave(this, EditorMessages.editor_grid_preview_title, header,
-            persister.getScript(EditorMessages.editor_grid_preview_comment), EditorMessages.editor_common_save)) {
+            persister.getScript(EditorMessages.editor_grid_preview_comment), EditorMessages.editor_common_save,
+            persister.hasChildReferences() ? showScript -> createDeleteChildRowsOption(persister, showScript) : null)) {
             return true;
         }
         transientStatus = NLS.bind(EditorMessages.editor_grid_save_canceled, getChangeCount());
         updateState();
         return false;
+    }
+
+    /**
+     * The preview's "Delete child rows" (SWT {@code SavePreviewDialog} "Delete cascade"): off when the preview opens and
+     * not remembered. A change makes the statements again (the child rows are read in a job with a progress dialog) and
+     * shows them; if that fails or is canceled, the box goes back to the setting of the script shown.
+     */
+    @NotNull
+    private JComponent createDeleteChildRowsOption(@NotNull ResultSetEditPersister persister, @NotNull Consumer<String> showScript) {
+        JCheckBox box = new JCheckBox(GridEditMessages.gridedit_delete_child_rows);
+        box.setToolTipText(GridEditMessages.gridedit_delete_child_rows_tip);
+        box.addActionListener(e -> {
+            boolean on = box.isSelected();
+            persister.setDeleteChildRows(on);
+            DataUpdaterJob job = persister.createScriptJob();
+            ProgressDialog.waitForJob(EditorMessages.editor_grid_preview_job, job);
+            Throwable error = job.getError();
+            if (error == null) {
+                showScript.accept(persister.getScript(EditorMessages.editor_grid_preview_comment));
+                return;
+            }
+            if (!(error instanceof DBInterruptedException)) {
+                DBWorkbench.getPlatformUI().showError(EditorMessages.editor_grid_preview_title, null, error);
+            }
+            // The save runs with the setting of the script shown
+            persister.setDeleteChildRows(!on);
+            box.setSelected(!on);
+        });
+        return box;
     }
 
     private void finishSave(@NotNull String tableName, @NotNull ResultSetEditPersister.Outcome outcome, long startTime) {

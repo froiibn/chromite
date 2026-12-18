@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.data.resultset;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeValue;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -25,12 +26,22 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * One statement of a result set save and the values it runs with.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 자식 행 삭제 표시({@link #isCascade})와 스크립트의 주석 줄({@link #getScriptComment}) (P41, docs/chromite/swing-grid-editing.md
+ *   "자식 행과 함께 지우기")
+ */
 public class DBDDataStatementInfo {
     protected final List<DBDAttributeValue> updateAttributes = new ArrayList<>();
     protected final List<DBDAttributeValue> keyAttributes = new ArrayList<>();
     protected final DBSEntity entity;
     protected boolean executed = false;
     private boolean keysRequired;
+    private boolean cascade;
+    @Nullable
+    private String scriptComment;
 
     public DBDDataStatementInfo(@NotNull DBSEntity entity) {
         this.entity = entity;
@@ -73,6 +84,29 @@ public class DBDDataStatementInfo {
 
     public void setKeysRequired(boolean keysRequired) {
         this.keysRequired = keysRequired;
+    }
+
+    /**
+     * The statement deletes a child row of the deleted row it belongs to (delete cascade), not that row itself.
+     */
+    public boolean isCascade() {
+        return cascade;
+    }
+
+    public void setCascade(boolean cascade) {
+        this.cascade = cascade;
+    }
+
+    /**
+     * The comment line written before the statement in a generated script, or null.
+     */
+    @Nullable
+    public String getScriptComment() {
+        return scriptComment;
+    }
+
+    public void setScriptComment(@Nullable String scriptComment) {
+        this.scriptComment = scriptComment;
     }
 
 }

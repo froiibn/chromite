@@ -30,6 +30,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-07 저장하고 커밋의 커밋이 실패한 뒤 DB가 트랜잭션을 롤백한 때와 확인하지 못한 때의 문구 (앱 변경 300,
  *   docs/chromite/swing-grid-editing.md "커밋이 실패한 저장하고 커밋")
+ * - 2026-12-19 변경 미리 보기의 "자식 행도 삭제" 옵션 (P41, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
  */
 public class GridEditMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridEditMessages"; //$NON-NLS-1$
@@ -44,6 +45,8 @@ public class GridEditMessages extends NLS {
     public static String gridedit_commit_failed_unknown;
     public static String gridedit_preview_changes;
     public static String gridedit_preview_changes_tip;
+    public static String gridedit_delete_child_rows;
+    public static String gridedit_delete_child_rows_tip;
 
     // Cell and row commands (ResultSetGrid)
     public static String gridedit_set_default;

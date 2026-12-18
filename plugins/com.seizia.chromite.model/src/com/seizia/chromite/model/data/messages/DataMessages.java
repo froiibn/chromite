@@ -35,6 +35,9 @@ public class DataMessages extends NLS {
     public static String controls_resultset_viewer_monitor_aply_changes;
     public static String controls_resultset_viewer_job_update;
     public static String controls_resultset_check_autocommit_state;
+    public static String controls_resultset_delete_cascade_child_rows;
+    public static String controls_resultset_delete_cascade_keyless_rows;
+    public static String controls_resultset_delete_cascade_deleted_rows;
 
     static {
         // initialize resource bundle

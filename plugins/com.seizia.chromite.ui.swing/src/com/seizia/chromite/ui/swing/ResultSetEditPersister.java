@@ -118,7 +118,11 @@ import java.util.function.Consumer;
  *     사라지기 때문이다(docs/chromite/swing-grid-editing.md "저장 뒤 다시 읽기와 트랜잭션 상태").</li>
  *     <li>저장 전 미리 보기 스크립트({@link #createScriptJob}): 엔진의 스크립트 생성 모드로 저장과 같은 문장을 만든다(SWT
  *     {@code ResultSetViewer.generateChangesScript}). 저장 Job은 문장을 다시 준비하므로({@code prepareStatements}가 이전 문장과
- *     동작을 지움) 같은 객체로 미리 보기와 저장을 차례로 해도 미리 보기의 상태가 저장에 남지 않는다.</li>
+ *     동작을 지움) 같은 객체로 미리 보기와 저장을 차례로 해도 미리 보기 문장의 상태가 저장에 남지 않는다(자식 행 계획만 아래처럼 일부러 다시 쓴다).</li>
+ *     <li>자식 행과 함께 지우기(SWT 저장 미리 보기의 "Delete cascade"): 미리 보기와 저장이 같은 저장 설정({@link #setDeleteChildRows})을 쓴다.
+ *     기본은 끄며 미리 보기에서만 켠다. 자식 행의 계획과 문장은 모델 엔진이 만들고({@code DeleteCascadePlanner}), 엔진은 미리 보기에서 읽은
+ *     자식 행을 이 객체의 저장에서 다시 쓴다. 자식 행 문장은 결과 행의 것이 아니므로({@code isCascade}) 그 문장만 실행되고 결과 행의 문장이
+ *     실패했으면 결과 행은 저장된 것으로 받지 않는다. 지운 행 수에는 자식 행도 든다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -147,6 +151,9 @@ import java.util.function.Consumer;
  * - 2026-12-07 저장하고 커밋의 커밋이 실패하면 DB에 트랜잭션이 남았는지 묻고({@link Outcome#failedCommit}) DB가 롤백했으면 실행된 행을
  *   넘기지 않음. 전에는 늘 열린 트랜잭션에 남았다고 보고 행을 저장된 것으로 넘겼다 (앱 변경 300, docs/chromite/swing-grid-editing.md
  *   "커밋이 실패한 저장하고 커밋")
+ * - 2026-12-19 자식 행과 함께 지우기: 미리 보기와 저장이 같은 저장 설정을 쓰고, 미리 보기 Job이 테이블을 참조하는 외래 키가 있는지 알림
+ *   ({@link #hasChildReferences}). 자식 행 문장은 결과 행을 저장된 것으로 만들지 않음 (P41 결정 D26, docs/chromite/swing-grid-editing.md
+ *   "자식 행과 함께 지우기")
  */
 final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEditPersister.StatementInfo, ResultSetEditModel.Row, ResultSetEditModel> {
 
@@ -215,6 +222,11 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
     private static final int SEVERAL_COLUMNS = -2;
 
     private int zeroRowChanges;
+    // One setting for the preview and the save that follows it: what the preview shows is what the save runs
+    private final ResultSetSaveSettings settings = new ResultSetSaveSettings();
+    // Set by the first script job: the deleted rows' table is referenced by foreign keys
+    private volatile boolean childReferences;
+    private boolean childReferencesChecked;
 
     ResultSetEditPersister(@NotNull ResultSetEditModel model) {
         super(model, model.getExecutionContext());
@@ -261,7 +273,24 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      */
     @NotNull
     DataUpdaterJob createSaveJob(boolean commit, @NotNull Consumer<Outcome> done) {
-        return new SaveJob(new ResultSetSaveSettings(), commit, done);
+        return new SaveJob(settings, commit, done);
+    }
+
+    /**
+     * Deletes the deleted rows with their child rows (rows of other tables that reference them through foreign keys, at
+     * every level), in the preview and the save. Off unless the user turns it on in the preview.
+     */
+    void setDeleteChildRows(boolean deleteChildRows) {
+        settings.setDeleteCascade(deleteChildRows);
+        settings.setDeepCascade(deleteChildRows);
+    }
+
+    /**
+     * After a {@link #createScriptJob script job}: rows are deleted and foreign keys reference their table, so they may
+     * have child rows ({@link #setDeleteChildRows} applies).
+     */
+    boolean hasChildReferences() {
+        return childReferences;
     }
 
     /**
@@ -270,11 +299,11 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
      */
     @NotNull
     DataUpdaterJob createScriptJob() {
-        ResultSetSaveSettings settings = new ResultSetSaveSettings();
         return new DataUpdaterJob(this, true, settings, null, model.getExecutionContext()) {
             @Nullable
             @Override
             protected Throwable executeUpdate(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) {
+                checkChildReferences(monitor);
                 try {
                     prepareStatements(monitor, settings);
                 } catch (DBException e) {
@@ -283,6 +312,27 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
                 return super.executeUpdate(monitor, options);
             }
         };
+    }
+
+    /**
+     * Whether foreign keys reference the table of the deleted rows (SWT {@code ResultSetSaveReport.isHasReferences}); asked once.
+     */
+    private void checkChildReferences(@NotNull DBRProgressMonitor monitor) {
+        if (childReferencesChecked) {
+            return;
+        }
+        childReferencesChecked = true;
+        DBDRowIdentifier identifier = model.getDefaultRowIdentifier();
+        if (!hasDeletes() || identifier == null) {
+            return;
+        }
+        DBSEntity entity = identifier.getEntity();
+        try {
+            childReferences = entity.getDataSource().getInfo().supportsReferentialIntegrity()
+                && !CommonUtils.isEmpty(entity.getReferences(monitor));
+        } catch (DBException e) {
+            log.debug("Can't read the references of " + entity.getName(), e);
+        }
     }
 
     /**
@@ -537,7 +587,8 @@ final class ResultSetEditPersister extends DBDResultSetDataUpdater<ResultSetEdit
             if (keepExecuted) {
                 for (List<StatementInfo> statements : List.of(deleteStatements, insertStatements, updateStatements)) {
                     for (StatementInfo statement : statements) {
-                        if (statement.isExecuted() && !executedRows.contains(statement.row)) {
+                        // A child row's delete (delete cascade) does not save the result row it was found under
+                        if (statement.isExecuted() && !statement.isCascade() && !executedRows.contains(statement.row)) {
                             executedRows.add(statement.row);
                         }
                     }

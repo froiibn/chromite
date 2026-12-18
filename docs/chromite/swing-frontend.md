@@ -1509,7 +1509,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 
 ### G단계에서 남긴 것
 
-- 연쇄 삭제 옵션. 커밋·롤백 명령은 2026-11-07([transactions.md](transactions.md)), 저장하고 커밋은 2026-11-08([swing-grid-editing.md](swing-grid-editing.md)).
+- 커밋·롤백 명령은 2026-11-07([transactions.md](transactions.md)), 저장하고 커밋은 2026-11-08, 자식 행과 함께 지우기(SWT 연쇄 삭제)는 2026-12-19에 했다
+  ([swing-grid-editing.md](swing-grid-editing.md)).
   SWT의 저장 미리 보기(`resultset.confirm.beforeSave`, 연결 종류의 "데이터 변경 확인")는 2026-11-07에 옮겼다("저장 전 스크립트 미리 보기").
 - 키 없는 테이블의 가상 키 정의, 배열 값 편집기, 글자 입력으로 편집 시작. LOB·JSON 편집, 날짜 선택기·불리언 목록, 여러 칸 붙여넣기, 행 복제, 실행 취소(Ctrl+Z)는
   2026-11-08에 했다([swing-grid-editing.md](swing-grid-editing.md)).
@@ -1555,8 +1556,8 @@ Test·Production 연결에서도 확인 없이 저장됐다. 설정값과 연결
 **upstream 대비 변경점**
 
 - SWT 결과 도구 막대의 토글(`toggleConfirmSave`)은 옮기지 않았다. Swing 결과 표에는 그 도구 막대가 없고, 설정은 Options에서 바꾼다.
-- SWT `SavePreviewDialog`의 연쇄 삭제(Delete cascade, Deep cascade) 선택은 없다. Swing 저장 엔진이 연쇄 삭제를 하지 않기 때문이다
-  (`prepareDeleteCascade` 기본 구현은 빈 목록). 연쇄 삭제는 B-R20과 함께 남긴다.
+- SWT `SavePreviewDialog`의 연쇄 삭제(Delete cascade, Deep cascade) 두 선택 대신 미리 보기에 "자식 행도 삭제" 하나를 둔다(늘 모든 단계,
+  [swing-grid-editing.md](swing-grid-editing.md) "자식 행과 함께 지우기").
 - Swing에는 연결 유형 편집 화면이 없다. 연결 편집의 Connection type 콤보로 유형만 고를 수 있고,
   "데이터 변경 확인" 값은 시스템 유형 기본값이나 `data-sources.json`의 `connection-types.<id>.confirm-data-change`를 따른다.
 
@@ -4606,3 +4607,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   실행 계획 그림과 ERD 캔버스에 접근성 역할과 이름. "아이콘 단추의 도구 설명"의 접근성 줄을 고침(앱 변경 415, SWT 이식 P27, `chromite/port-accessible-names`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-16 "편집 동작"의 셀 편집기: 잘못된 값의 이유는 편집기가 열려 있는 동안만 상태 줄에 보임. Esc, 포커스 이동, 열이 바뀌어 편집기가 없어진 뒤에도
   이유가 남던 것(결함 417, `chromite/grid-invalid-value-status`). 날짜·시각 열의 읽지 못한 글자가 보류 변경이 되는 것을 적음. 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "G단계에서 남긴 것"과 저장 전 미리 보기의 upstream 대비 변경점: 연쇄 삭제는 미리 보기의 "자식 행도 삭제"로 넣음(앱 변경 453, SWT 이식 P41,
+  `chromite/port-delete-with-child-rows`). 회귀 테스트는 실행하지 않았다.

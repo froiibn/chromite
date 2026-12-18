@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 41 | 21 | 9 | 20 | 5 | **96** |
-| 일부 | 2 | 4 | 3 | 2 | 2 | **13** |
+| 있음 | 41 | 22 | 9 | 20 | 5 | **97** |
+| 일부 | 2 | 3 | 3 | 2 | 2 | **12** |
 | 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -130,8 +130,8 @@
 | R16 | 고급 복사(설정 대화상자, JSON·XML·HTML·SQL INSERT 등 처리기별 복사), 특수 붙여넣기 | `ResultSetHandlerCopySpecial`, `CopyAs`, `PasteSpecial` | 있음 (2026-11-08) | `ResultSetCopyFormats`(CSV·TSV·Markdown·SQL IN·JSON·XML·HTML·SQL INSERT, 고급 복사), `ResultSetPaste`(여러 칸 붙여넣기, 특수 붙여넣기), [swing-grid-editing.md](../swing-grid-editing.md) | 중간 | 복사 형식은 데이터 전송 처리기가 아니라 표의 값으로 만듦 |
 | R17 | 그리드에서 내보내기 | `resultset.export` | 있음 | `ResultSetExport`(CSV·XLSX), `DataExportWizard`(Export Data…) | 중간 | |
 | R18 | 편집·저장(셀, NULL, 행 추가·삭제, 저장·취소) | `ResultSetViewer`, `ResultSetPersister` | 있음 | `ResultSetEditModel`, `ResultSetEditPersister`(swing-frontend.md G단계) | 높음 | 자동 커밋 연결은 한 트랜잭션으로 저장 |
-| R19 | 저장 전 스크립트 미리 보기, 연결 종류 "데이터 변경 확인" | `ResultSetViewer.java:4735`, `SavePreviewDialog`, `toggleConfirmSave` | 있음 (2026-11-07 수정, 조사 때 조용히 끊김) | `ResultSetGrid.confirmSave`, `ScriptPreviewDialog.confirmSave`, Options "Show the SQL script before saving grid changes" | 높음 | Test·Production 기본 켬. 도구 막대 토글·연쇄 삭제 선택 없음. 제외 2026-12-15(X31): 도구 막대 토글 |
-| R20 | 저장하고 커밋, 변경 스크립트 보기, 연쇄 삭제 옵션 | `applyAndCommitChanges`, `generateScript`, `SaveScriptDialog` | 일부 (2026-11-08) | 저장하고 커밋(수동 커밋 연결, 그 전 변경은 먼저 물음), 변경 미리 보기([swing-grid-editing.md](../swing-grid-editing.md)) | 중간 | 연쇄 삭제는 남음. 결정 2026-12-15(D26): 만든다 P41(연쇄 삭제) |
+| R19 | 저장 전 스크립트 미리 보기, 연결 종류 "데이터 변경 확인" | `ResultSetViewer.java:4735`, `SavePreviewDialog`, `toggleConfirmSave` | 있음 (2026-11-07 수정, 조사 때 조용히 끊김) | `ResultSetGrid.confirmSave`, `ScriptPreviewDialog.confirmSave`, Options "Show the SQL script before saving grid changes" | 높음 | Test·Production 기본 켬. 도구 막대 토글 없음(연쇄 삭제 선택은 R20). 제외 2026-12-15(X31): 도구 막대 토글 |
+| R20 | 저장하고 커밋, 변경 스크립트 보기, 연쇄 삭제 옵션 | `applyAndCommitChanges`, `generateScript`, `SaveScriptDialog` | 있음 (2026-12-19) | 저장하고 커밋(수동 커밋 연결, 그 전 변경은 먼저 물음), 변경 미리 보기, 미리 보기의 "자식 행도 삭제"(기본 끔, 모든 단계, 자식 먼저, 행 순환 거절, `DeleteCascadePlanner`)([swing-grid-editing.md](../swing-grid-editing.md) "자식 행과 함께 지우기") | 중간 | 결정 2026-12-15(D26)대로 P41에서 만듦(앱 변경 453). SWT의 Deep cascade 선택 대신 늘 모든 단계 |
 | R21 | 행 복제·위/아래 행 복사, 기본값으로, 칸 되돌리기, 실행 취소 | `row.copy*`, `cell.setDefault`, `cell.reset` | 있음 (2026-11-08) | `ResultSetGrid`·`ResultSetEditModel`, SWT 단축키([swing-grid-editing.md](../swing-grid-editing.md)) | 낮음 | 셀 되돌리기에 Esc 없음(표의 편집 취소 키). 제외 2026-12-15(X32): Esc로 칸 되돌리기 |
 | R22 | 가상 키(키 없는 테이블 편집), 가상(계산) 열, 가상 외래 키 | `controls/resultset/virtual/*` | 있음 (2026-11-08) | 가상 고유 키(읽기 전용 줄의 "가상 키 정하기"), 가상 외래 키 추가·지우기(`ResultSetVirtualKeys`, 가상 모델에 저장), [swing-grid-navigation.md](../swing-grid-navigation.md) "가상 키". 가상(계산) 열 추가·고치기·지우기(JEXL 식, 미리 보기, 고칠 수 없음, `ResultSetVirtualColumns`, `chromite/saved-filters-virtual-columns`), [swing-saved-filters-virtual-columns.md](../swing-saved-filters-virtual-columns.md) "가상 열". 조사 당시: 없음 | 중간 | 가상 열은 서버 필터·정렬이 없다(정렬은 표 안에서). 제외 2026-12-15(X33): 가상 열의 서버 필터·정렬 |
 | R23 | 값에 따른 색, 행 색, 그룹 줄무늬 | `colors/*` | 없음 | grep 0건 | 낮음 | 결정 2026-12-15(D27): 보류 |
@@ -273,3 +273,4 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-16 E2 비고: Generic 계열 디자이너의 CHECK 제약(작업 427, `chromite/port-designer-generic-check`). DB2 디자이너가 남아 상태(일부) 그대로, 요약 수를 행 상태로 다시 셈: 변화 없음.
 - 2026-12-16 S34 일부 → 있음: `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA` 선언, `END` 없는 블록, 한 줄의 두 문장이 있는 PL/SQL 블록 안 완성(작업 429, P01 나머지, `chromite/port-plsql-block-completion-rest`). 요약 수를 행 상태로 다시 셈: 있음 95, 일부 14.
 - 2026-12-19 S3 일부 → 있음: 결과 탭을 따로 창으로 옮기고 되돌리기(앱 변경 448, P44, 결정 D31, `chromite/port-detach-result-tab`). 남은 "새 탭에서 실행"은 제외(X21). 요약 수를 행 상태로 다시 셈: SQL 편집기 있음 40 → 41, 일부 3 → 2(합계 있음 96, 일부 13).
+- 2026-12-19 R20 일부 → 있음: 변경 미리 보기의 "자식 행도 삭제"로 자식 행과 함께 지우기(작업 453, P41, 결정 D26, `chromite/port-delete-with-child-rows`). R19 메모의 "연쇄 삭제 선택 없음"을 R20으로 옮김. 요약 수를 행 상태로 다시 셈: 결과 뷰어 있음 21 → 22, 일부 4 → 3(합계 있음 96, 일부 13).
