@@ -22,11 +22,12 @@ SWT 대조 4순위 B3 작업이고 대상 항목은 다음과 같다([swt-parity
 
 | 클래스 | 새/변경 | 역할 |
 |---|---|---|
-| `ResultSetGrid` | 변경 | 저장하고 커밋 단추·메뉴, 변경 미리 보기, 행·셀 명령과 단축키, 붙여넣기, 불리언·ENUM 편집기(`ChoiceCellEditor`), 글자 편집기의 날짜 선택 단추 |
+| `ResultSetGrid` | 변경 | 저장하고 커밋 단추·메뉴, 변경 미리 보기, 행·셀 명령과 단축키, 붙여넣기, 불리언·ENUM 편집기(`ChoiceCellEditor`), 글자 편집기의 날짜 선택 단추, 줄바꿈이 있는 칸 → 값 패널(2026-12-19) |
+| `ResultSetRecordView` | 변경(2026-12-19) | 줄바꿈이 있는 값 → 값 패널("줄바꿈이 있는 값") |
 | `ResultSetEditModel` | 변경 | LOB 열 편집(읽지 않은 값), ENUM 값, 실행 취소 기록, 행 복제, 위·아래 값 복사, 기본값, 셀 되돌리기 |
 | `ResultSetEditPersister` | 변경 | 저장하고 커밋(같은 Job에서 커밋), 커밋 오류를 따로 넘김, 생성된 키가 행 위치(ROWID)이면 그 위치로 새 행의 키 값을 읽음(2026-12-06) |
 | `ResultSetGridReceiver` | 변경 | 편집할 수 있는 결과의 ENUM 값을 Job 스레드에서 읽어 넘김, LOB 값 객체로 받은 열을 알림 |
-| `ResultSetViewerPanel` | 변경 | LOB 칸 F2·두 번 누르기 → 값 패널, 파일에서 불러오기·파일로 저장(메뉴, 값 패널 단추), 레코드 보기는 LOB를 칸에서 고치지 않음 |
+| `ResultSetViewerPanel` | 변경 | LOB 칸 F2·두 번 누르기 → 값 패널, 파일에서 불러오기·파일로 저장(메뉴, 값 패널 단추), 레코드 보기는 LOB를 칸에서 고치지 않음, 레코드 보기의 줄바꿈이 있는 값 → 값 패널(2026-12-19) |
 | `ResultSetValuePanel` | 변경 | 글자 LOB 편집, JSON·XML 정리(Format)와 검사, 파일 단추 자리 |
 | `ResultSetCellContent` | 변경 | 칸 값 전체를 파일로 쓰기, 글자 내용 판단 |
 | `ResultSetCopyFormats` | 변경 | JSON·XML·HTML·SQL INSERT 형식, 고급 복사 대화상자, 결과 표 복사의 글자·HTML 표와 전송 처리기(2026-11-28, "엑셀로 붙여넣는 복사") |
@@ -228,6 +229,19 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   - 글자 LOB는 UTF-8(읽을 때 BOM 제거), 이진 LOB는 바이트 그대로. 불러온 파일은 메모리로 읽어 값 처리기가 값을 만든다(SWT는 파일을 저장 때까지 열어 두는 저장소를 썼지만 그 사이 파일이 바뀌면 저장 값이 달라짐).
   - 저장은 값 전체다: 값 패널이 잘라 읽은 LOB도 DB 값에서 끝까지 읽는다. 있는 파일은 덮어쓰기 전에 묻고 기본 단추는 Cancel이다.
   - 저장은 읽기 전용 결과에서도 된다. 불러오기는 편집할 수 있는 LOB 셀에서만.
+
+### 줄바꿈이 있는 값 (2026-12-19, 결함 462)
+
+- 편집 글자(값 처리기의 편집 형식)에 줄바꿈(LF 또는 CR)이 있는 칸은 칸 안에서 고치지 않는다. 표와 레코드 보기에서 F2·두 번 누르기·Edit Cell은
+  LOB 칸처럼 값 패널을 연다. 글 열, 그리고 요소·속성에 줄바꿈이 있는 PostgreSQL 배열·복합 형식 칸이 대상이다. 값 패널에서 고치고 Apply(Ctrl+Enter)로 넣는다.
+- 이유: 칸 편집기는 한 줄 `JTextField`다. 그 문서(`PlainDocument`, `filterNewlines`)는 받은 글자의 LF를 공백으로 바꾼다(CR과 탭은 그대로).
+  편집기가 연 글자가 처음 글자와 달라지므로, 아무것도 치지 않아도 편집이 끝나면(Enter, 다른 칸 누르기, 포커스 이동) 공백이 든 글자가 새 값이 되어 저장되었다.
+  CRLF는 CR과 공백이 되었다. 값 패널의 글 칸(RSyntaxTextArea)은 LF·CRLF·CR·탭을 그대로 둔다.
+- 판단은 표의 `editCellAt`(F2·Edit Cell·두 번 누르기가 모두 지나는 곳)과 레코드 보기 표의 `editCellAt`에서 한다(`ResultSetGrid.isLineBreakCell`,
+  `ResultSetEditModel.hasLineBreak`). 줄바꿈이 없는 칸은 전과 같다: 한 줄 편집기, Enter는 넣기, Esc는 취소, Tab은 다음 칸.
+  탭이 든 값도 한 줄 편집기가 탭을 그대로 두므로 칸에서 고친다. 불리언·ENUM 목록 칸은 글자 편집기를 쓰지 않으므로 대상이 아니다.
+- SWT: 칸 편집기는 한 줄 `Text`(`StringInlineEditor`, `SWT.BORDER`)였고, 칸 편집기를 만들지 않는 값은 값 패널을 열었다
+  (`SpreadsheetPresentation.openValueEditor`). 이 흐름을 따라 새 편집기나 설정을 더하지 않고 값 패널로 보낸다.
 
 ### 오른쪽 클릭 메뉴에 보이는 편집 명령 (2026-11-16, 앱 변경 #137)
 
@@ -663,6 +677,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   - 저장하고 커밋은 그 전 변경이 트랜잭션에 있으면 먼저 묻고, 같은 Job에서 커밋.
   - 불러온 파일은 저장 때까지 열어 두지 않고 메모리로 읽음.
   - 연쇄 삭제는 미리 보기의 상자 하나(늘 모든 단계), 자식 행을 고유 키로 한 행씩, ON DELETE CASCADE도 보이게 지움, 행 순환은 거절.
+  - 줄바꿈이 있는 값은 칸 편집기 대신 값 패널에서 고침(위 "줄바꿈이 있는 값").
 
 ## 확인 (2026-11-08)
 
@@ -812,3 +827,6 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   `DBDResultSetDataUpdater` 연쇄 삭제 자리(SWT 이식 P41, 결정 D26, 앱 변경 453, `chromite/port-delete-with-child-rows`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "데이터베이스가 만드는 열": 생성·계산 열과 `GENERATED ALWAYS` identity(SQL Server IDENTITY·rowversion, Oracle 가상 열)는 그리드에서 읽기 전용이고
   새 행의 INSERT에 들어가지 않음(`DBSAttributeGenerated`, 결함 460, `chromite/defect-460-generated-columns-readonly`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "줄바꿈이 있는 값": 편집 글자에 줄바꿈이 있는 칸은 표·레코드 보기의 F2·두 번 누르기·Edit Cell이 값 패널을 연다. 한 줄 칸 편집기가
+  LF를 공백으로 바꿔 아무것도 치지 않아도 저장했다(결함 462, `chromite/defect-462-f2-line-breaks`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
+  칸 편집 시작(F2, 두 번 누르기, Edit Cell), 레코드 보기 편집, 값 패널 열기).
