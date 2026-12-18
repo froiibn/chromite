@@ -53,14 +53,15 @@ import java.util.List;
  *
  * 설계: the text of a collection ({@link #makeArrayString}) has no number grouping or locale separator to be confused
  * with the comma between elements. Its SQL text (NATIVE) is made of the elements' native text, which is a SQL literal for
- * some elements already, so it is quoted here only where it is not. Its display and edit text is made of the text the
- * elements are edited with ({@link JDBCComplexValueHandler#getElementDisplayString}), as the array dialog shows them.
+ * some elements already, so it is quoted here only where it is not. The edit text is the same, because text typed in a
+ * cell (F2) is read back by the driver. The display text (UI) is made of the text the elements are edited with
+ * ({@link JDBCComplexValueHandler#getElementDisplayString}), as the array dialog shows them.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: date/time elements were quoted a second time ({'TIMESTAMP '2020-01-02 ...''}), NULL elements
  *   were empty ('' or nothing) and a quote inside a string ended it; getArrayValue's error said "struct"
  *   (defect 441, docs/chromite/swing-value-editors.md).
- * - 2026-12-19 Chromite: the display and edit text writes dates and times in the display format; it was the SQL text in
+ * - 2026-12-19 Chromite: the display text (UI) writes dates and times in the display format; it was the SQL text in
  *   every format ({TIMESTAMP '2020-05-17 00:00:00.000000'} in the grid for a DATE element) (defect 457,
  *   docs/chromite/swing-value-editors.md).
  */
@@ -145,12 +146,12 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
     }
 
     /**
-     * The elements' text between the brackets, separated by commas. A NULL element is NULL. In the display and edit
-     * formats an element has the text it is edited with ({@link JDBCComplexValueHandler#getElementDisplayString}).
-     * In the SQL format (NATIVE) it has its native text: that of a date/time is a SQL literal already (the contract
-     * SQLUtils.convertValueToSQL relies on too: {@code DATE '...'}, {@code TIMESTAMP '...'}, {@code '...'}), and a nested
-     * collection or structure is delimited by its own brackets: those are written as they are. Other text is quoted unless
-     * it is a number or a boolean, its quotes doubled.
+     * The elements' text between the brackets, separated by commas. A NULL element is NULL. In the display format (UI) an
+     * element has the text it is edited with ({@link JDBCComplexValueHandler#getElementDisplayString}).
+     * In the SQL format (NATIVE) and the edit format (EDIT), which the driver may read back, it has its native text: that
+     * of a date/time is a SQL literal already (the contract SQLUtils.convertValueToSQL relies on too: {@code DATE '...'},
+     * {@code TIMESTAMP '...'}, {@code '...'}), and a nested collection or structure is delimited by its own brackets: those
+     * are written as they are. Other text is quoted unless it is a number or a boolean, its quotes doubled.
      */
     @NotNull
     public String makeArrayString(@NotNull DBDDisplayFormat format, char ... brackets) {
@@ -166,7 +167,7 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
                 str.append(SQLConstants.NULL_VALUE);
                 continue;
             }
-            if (format != DBDDisplayFormat.NATIVE) {
+            if (format == DBDDisplayFormat.UI) {
                 str.append(JDBCComplexValueHandler.getElementDisplayString(valueHandler, type, item, format));
                 continue;
             }

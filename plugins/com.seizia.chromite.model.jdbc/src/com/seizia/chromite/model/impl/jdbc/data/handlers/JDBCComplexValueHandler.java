@@ -74,7 +74,7 @@ public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
     }
 
     /**
-     * The text of a non-NULL element in the display or edit text of a generic array or structure, which, unlike a
+     * The text of a non-NULL element in the display text (UI) of a generic array or structure, which, unlike a
      * PostgreSQL array or composite, has no text form of its database: the element's text in its
      * {@link #getElementFormat format}, quoted where it could be read as more than one element or as NULL. A number, a
      * boolean and a nested array or structure (inside its own brackets) are written as they are, a date or time too unless

@@ -55,8 +55,8 @@ import java.util.StringJoiner;
  * - 2026-12-16 NULL 구조체({@link #getValueFromObject}의 {@code null})는 읽어 온 구조체 없이 형식의 속성만 가진 값: 전에는 빈 자리표시
  *   구조체({@code JDBCStructImpl})를 넣어 {@code isNull}이 거짓이라 그리드에 {@code [null, null]}로 보이고 새 행 저장 때 그 자리표시를
  *   바인딩해 Oracle이 거절했다(ORA-17059). PostgreSQL 처리기의 NULL 표현과 같다 (결함 423, docs/chromite/swing-value-editors.md)
- * - 2026-12-19 표시·편집 글자는 속성마다 그 처리기의 글자({@link #getAttributesDisplayString}). 전에는 속성 값의 Java 글자라 시각이
- *   {@code 2020-05-17 00:00:00.0}, 쉼표가 든 문자열이 따옴표 없이 보였다. SQL 글자(NATIVE)는 그대로 (결함 457,
+ * - 2026-12-19 표시 글자(UI)는 속성마다 그 처리기의 글자({@link #getAttributesDisplayString}). 전에는 속성 값의 Java 글자라 시각이
+ *   {@code 2020-05-17 00:00:00.0}, 쉼표가 든 문자열이 따옴표 없이 보였다. 편집 글자(EDIT)와 SQL 글자(NATIVE)는 그대로 (결함 457,
  *   docs/chromite/swing-value-editors.md)
  *
  * @author Serge Rider
@@ -81,14 +81,15 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
             if (DBUtils.isNullValue(value)) {
                 return DBValueFormatting.getDefaultValueDisplayString(value, format);
             }
-            return format == DBDDisplayFormat.NATIVE ? composite.getStringRepresentation() : getAttributesDisplayString(composite, format);
+            // The edit text stays the value's own text: text typed in a cell (F2) is read back by the driver
+            return format == DBDDisplayFormat.UI ? getAttributesDisplayString(composite, format) : composite.getStringRepresentation();
         } else {
             return DBValueFormatting.getDefaultValueDisplayString(value, format);
         }
     }
 
     /**
-     * The display or edit text of a structure: its attributes as the elements of a generic array are written
+     * The display text (UI) of a structure: its attributes as the elements of a generic array are written
      * ({@link #getElementDisplayString}), a NULL attribute as null. The text of the value itself
      * ({@link JDBCComposite#getStringRepresentation}) writes each attribute's Java text: a timestamp as
      * {@code 2020-05-17 00:00:00.0}, a decimal in exponent form, a string with a comma unquoted. A structure without its
