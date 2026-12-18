@@ -77,8 +77,9 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write. The grid text (UI)
  * and the edit text (EDIT) are quoted the same way, each attribute in the text {@link PostgreArrayValueHandler#getElementText}
  * gives: in the grid the text it is edited with, in the edit text the server's text, which is read back to the same
- * attribute values when one attribute is changed. The edit text also quotes a line break: it is read back as one CSV
- * record, which an unquoted line break ends.
+ * attribute values when one attribute is changed. The edit text also quotes a line break, as the server's text does.
+ * Composite text is split into attributes by the server's record rules ({@link PostgreValueParser#parseRecordFields}),
+ * which keep every character of a member, CR included.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a saved composite is bound as that text; it was bound as CSV text of the attribute values'
@@ -93,6 +94,10 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *   with a comma, quote, parenthesis or backslash was split or lost its characters when the text was read back, and
  *   dates and times were in SQL quotes. It also quotes a member with a line break, which ended the text when it was
  *   read back (defect 459, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: composite text (read values, anonymous records, the edit text) is split by
+ *   {@link PostgreValueParser#parseRecordFields}; it was read as a CSV line, which turned CR LF and a lone CR in a
+ *   member into LF, so saving after changing another member changed that member too (defect 465,
+ *   docs/chromite/swing-value-editors.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -216,7 +221,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
             if (!(value instanceof String string) || !string.startsWith("(") || !string.endsWith(")")) {
                 return object;
             }
-            String[] attributes = PostgreValueParser.parseSingleObject(string.substring(1, string.length() - 1));
+            String[] attributes = PostgreValueParser.parseRecordFields(string.substring(1, string.length() - 1));
             String[] names = anonymousRecord ? null : getDynamicAttributeNames(session, type, attributes.length);
             ResultSetMetaData metaData = anonymousRecord ? getRecordMetadata(session, type, attributes.length) : null;
             if (!anonymousRecord && names == null) {
@@ -426,9 +431,9 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         final String string = PostgreArrayValueHandler.getElementText(type, handler, value, format);
 
         // Every text is quoted as the server quotes it, or a comma in a member reads as the separator between members.
-        // The edit text is read back as one CSV record (PostgreValueParser.parseSingleObject), which a line break outside
-        // quotes ends, dropping the members after it. The server keeps an unquoted line break, so the SQL text does not
-        // quote it
+        // The edit text quotes a line break as the server's text does, so it shows inside the member's quotes. Both
+        // forms read back the same (the server and PostgreValueParser.parseRecordFields keep an unquoted line break), so
+        // the SQL text does not quote it
         if (isQuotingRequired(string) || (format == DBDDisplayFormat.EDIT && (string.indexOf('\n') >= 0 || string.indexOf('\r') >= 0))) {
             // Inside quotes a backslash escapes the next character: doubled as the server writes it, or it is lost
             return '"' + string.replace("\\", "\\\\").replace("\"", "\"\"") + '"';
@@ -469,7 +474,7 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         if (attributes == null) {
             throw new DBException("Composite type '" + compType.getTypeName() + "' has no attributes");
         }
-        String[] parsedValues = PostgreValueParser.parseSingleObject(value);
+        String[] parsedValues = PostgreValueParser.parseRecordFields(value);
         if (parsedValues.length != attributes.size()) {
             log.debug("Number of attributes (" + attributes.size() + ") doesn't match actual number of parsed strings (" + parsedValues.length + ")");
         }
