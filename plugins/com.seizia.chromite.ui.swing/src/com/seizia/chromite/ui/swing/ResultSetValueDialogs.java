@@ -67,7 +67,9 @@ import java.util.Set;
  *     <li>배열·구조체 항목은 글자로 고친다. 글자는 항목 형식의 값 처리기가 편집 형식으로 만들고 값으로 바꾼다(SWT {@code ComplexObjectEditor}가
  *     항목마다 값 처리기를 부르는 것과 같음). 새 값은 원래 값 객체를 복제해 항목만 바꾼다({@link DBDValueCloneable}): 요소 형식과 바인딩 방식이
  *     그대로 남아 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다. 안에 든 배열·구조체는 여기서 고치지 않는다: 글자로 고치는 열은
- *     셀 글자로(F2) 고치고, 대화상자로만 고치는 열(Oracle 컬렉션·객체, F2도 이 대화상자를 엶)에서는 고칠 수 없다. 안내 문구도 열에 따라 다르다.</li>
+ *     셀 글자로(F2) 고치고, 대화상자로만 고치는 열(Oracle 컬렉션·객체, F2도 이 대화상자를 엶)에서는 고칠 수 없다. 안내 문구도 열에 따라 다르다.
+ *     글자를 바꾸지 않은 항목은 읽어 온 값 그대로다({@link EntriesEditor#parseItem}): 편집 형식은 표시 형식이라 값을 다 보이지 않을 수 있다
+ *     (시각의 소수 초).</li>
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
@@ -93,6 +95,8 @@ import java.util.Set;
  *   (결함 432, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 열지 못하는 까닭이 열에 맞게 나옴: 대화상자로만 고치는 열에는 F2(그 열에서는 같은 대화상자를 엶)를 권하지 않고, 속성이 없는
  *   구조체는 "안에 든 배열·구조체"가 아님 (결함 441, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 글자를 바꾸지 않은 항목은 읽어 온 값 그대로: 모든 항목을 편집 글자에서 다시 읽어, 다른 항목만 고쳐도 시각 속성·요소의
+ *   소수 초가 잘려 저장되었다 (결함 434, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -708,10 +712,15 @@ final class ResultSetValueDialogs {
         boolean isNull;
         boolean readOnly;
         /**
-         * The value read (a read-only entry keeps it).
+         * The value read (a read-only entry keeps it, and so does an entry whose text is still {@link #readText}).
          */
         @Nullable
         Object value;
+        /**
+         * The text the value was shown with when read, or null when the entry has no value read.
+         */
+        @Nullable
+        String readText;
 
         Entry(@Nullable String key, @NotNull String text, boolean isNull) {
             this.key = key;
@@ -724,6 +733,9 @@ final class ResultSetValueDialogs {
             boolean isNull = DBUtils.isNullValue(value);
             Entry entry = new Entry(key, isNull ? "" : handler.getValueDisplayString(type, value, DBDDisplayFormat.EDIT), isNull);
             entry.value = value;
+            if (!isNull) {
+                entry.readText = entry.text;
+            }
             return entry;
         }
     }
@@ -878,7 +890,7 @@ final class ResultSetValueDialogs {
 
         /**
          * The value of an entry, made by the item's handler from its text (null for a NULL entry, the read value for a
-         * read-only one).
+         * read-only one and for one whose text was not changed).
          *
          * @throws DBCException the text is not a valid value; the message names the row
          */
@@ -891,6 +903,11 @@ final class ResultSetValueDialogs {
             }
             if (entry.isNull) {
                 return null;
+            }
+            if (entry.text.equals(entry.readText)) {
+                // The edit text is the display format, which may not show the whole value (the fraction of a time):
+                // read again it would change an item nobody edited
+                return entry.value;
             }
             try {
                 return handler.getValueFromObject(session, type, entry.text, false, true);
