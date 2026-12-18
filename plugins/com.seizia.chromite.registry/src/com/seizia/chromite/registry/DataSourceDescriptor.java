@@ -96,6 +96,9 @@ import java.util.*;
  *   전에는 묻지 않고 빈 비밀번호로 연결하다 실패했다. 네트워크 프로필의 처리기를 물을 때는 저장을 내놓지 않는다: 저장하면 프로필 처리기
  *   사본이 연결 자신의 SSH 설정을 덮어썼고, 연결할 때는 프로필 처리기가 그 자리를 다시 차지해 다음 연결도 물었다(결함 436,
  *   docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
+ * - 2026-12-19 {@link #askForPassword}: "비밀번호 저장"을 고르면 입력한 것만 저장된 설정에 쓴다. 변수를 푼 실행용 사본(처리기 전체,
+ *   보이는 그대로 둔 사용자 이름)을 저장해 {@code ${var}}가 값으로 바뀌었다. 터널의 점프 서버도 연결 순서대로 묻고(전에는 묻지 않음),
+ *   질문에 묻는 서버(사용자@호스트:포트)를 보인다(결함 440, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  */
 public class DataSourceDescriptor
     implements
@@ -1358,6 +1361,11 @@ public class DataSourceDescriptor
 
         tunnelHandler = tunnelConfiguration.createHandler(DBWTunnel.class);
         try {
+            // Jump servers are connected before the tunnel's own server, so their credentials are asked first, in that order
+            if (!askForJumpServerPasswords(this, tunnelHandler, tunnelConfiguration)) {
+                tunnelHandler = null;
+                return null;
+            }
             // Asked also when "Save password" is on: the handler knows whether the saved value is there
             // (an empty saved password is asked, not sent)
             DBWTunnel.AuthCredentials rc = tunnelHandler.getRequiredCredentials(tunnelConfiguration);
@@ -2162,6 +2170,20 @@ public class DataSourceDescriptor
         @Nullable DBWHandlerConfiguration networkHandler,
         @NotNull DBWTunnel.AuthCredentials authType
     ) {
+        return askForPassword(dataSourceContainer, networkHandler, "", authType);
+    }
+
+    /**
+     * Asks for the database login ({@code networkHandler} is {@code null}) or for the credentials of one server of a
+     * network handler: its own server ({@code hostPrefix} is empty) or the jump server stored under {@code hostPrefix}.
+     * The answer goes into the runtime copy of the settings; "Save password" also writes it into the stored settings.
+     */
+    private static boolean askForPassword(
+        @NotNull DataSourceDescriptor dataSourceContainer,
+        @Nullable DBWHandlerConfiguration networkHandler,
+        @NotNull String hostPrefix,
+        @NotNull DBWTunnel.AuthCredentials authType
+    ) {
         DBPConnectionConfiguration actualConfig = dataSourceContainer.getActualConnectionConfiguration();
         DBPConnectionConfiguration connConfig = dataSourceContainer.getConnectionConfiguration();
 
@@ -2198,8 +2220,12 @@ public class DataSourceDescriptor
         final String prompt = networkHandler != null ?
             NLS.bind(RegistryMessages.dialog_connection_auth_title_for_handler, networkHandler.getTitle()) :
             "'" + dataSourceContainer.getName() + RegistryMessages.dialog_connection_auth_title; //$NON-NLS-1$
-        final String user = networkHandler != null ? networkHandler.getUserName() : actualConfig.getUserName();
-        final String password = networkHandler != null ? networkHandler.getPassword() : actualConfig.getUserPassword();
+        final String user = networkHandler != null ? getHandlerUserName(networkHandler, hostPrefix) : actualConfig.getUserName();
+        final String password = networkHandler != null ? getHandlerPassword(networkHandler, hostPrefix) : actualConfig.getUserPassword();
+        // A tunnel may pass through jump servers before its own server: the prompt names the server it asks for
+        final String host = networkHandler != null ? networkHandler.getStringProperty(hostPrefix + DBWHandlerConfiguration.PROP_HOST) : null;
+        final String description = CommonUtils.isEmpty(host) ? null : (CommonUtils.isEmpty(user) ? "" : user + "@") + host + ":" + //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            CommonUtils.notEmpty(networkHandler.getStringProperty(hostPrefix + DBWHandlerConfiguration.PROP_PORT));
         // A handler of the connection's network profile is shared by every connection on that profile and replaces
         // the connection's own handler at each connect (resolvePropertiesFromProfile). Saving the answer into the
         // connection's own handler overwrote the connection's SSH settings and was never read, so it is not offered:
@@ -2209,7 +2235,7 @@ public class DataSourceDescriptor
 
         DBPAuthInfo authInfo;
         try {
-            authInfo = askCredentials(dataSourceContainer, authType, prompt, user, password, canSavePassword);
+            authInfo = askCredentials(dataSourceContainer, authType, prompt, description, user, password, canSavePassword);
         } catch (Exception e) {
             log.debug(e);
             authInfo = new DBPAuthInfo(user, password, false);
@@ -2219,15 +2245,12 @@ public class DataSourceDescriptor
         }
 
         if (networkHandler != null) {
-            networkHandler.setUserName(authInfo.getUserName());
-            networkHandler.setPassword(authInfo.getUserPassword());
-            networkHandler.setSavePassword(authInfo.isSavePassword());
-            actualConfig.updateHandler(networkHandler);
-
-            if (authInfo.isSavePassword() && connConfig != actualConfig) {
-                // Save changes in real connection info
-                connConfig.updateHandler(networkHandler);
+            setHandlerCredentials(networkHandler, hostPrefix, authInfo.getUserName(), authInfo.getUserPassword());
+            if (hostPrefix.isEmpty()) {
+                // Only the handler's own server has a "Save password" flag; a jump server's password is always kept
+                networkHandler.setSavePassword(authInfo.isSavePassword());
             }
+            actualConfig.updateHandler(networkHandler);
         } else {
             if (authType == DBWTunnel.AuthCredentials.CREDENTIALS) {
                 actualConfig.setUserName(authInfo.getUserName());
@@ -2237,16 +2260,22 @@ public class DataSourceDescriptor
         }
         if (authInfo.isSavePassword()) {
             if (connConfig != actualConfig) {
-                if (authType == DBWTunnel.AuthCredentials.CREDENTIALS) {
-                    if (networkHandler != null) {
-                        networkHandler.setUserName(authInfo.getUserName());
-                    } else {
-                        connConfig.setUserName(authInfo.getUserName());
-                    }
-                }
+                // Only what the user entered goes into the stored settings. The runtime copy has its variables resolved
+                // (resolvePropertiesFromProfile): saving it, or a user name the user left as shown, wrote a ${var} as
+                // its value. A changed user name is what the user typed
+                final String typedUser = CommonUtils.equalObjects(authInfo.getUserName(), user) ? null : authInfo.getUserName();
                 if (networkHandler != null) {
-                    networkHandler.setPassword(authInfo.getUserPassword());
+                    final DBWHandlerConfiguration storedHandler = connConfig.getHandler(networkHandler.getId());
+                    if (storedHandler != null) {
+                        setHandlerCredentials(storedHandler, hostPrefix, typedUser, authInfo.getUserPassword());
+                        if (hostPrefix.isEmpty()) {
+                            storedHandler.setSavePassword(true);
+                        }
+                    }
                 } else {
+                    if (authType == DBWTunnel.AuthCredentials.CREDENTIALS && typedUser != null) {
+                        connConfig.setUserName(typedUser);
+                    }
                     connConfig.setUserPassword(authInfo.getUserPassword());
                 }
             }
@@ -2277,10 +2306,99 @@ public class DataSourceDescriptor
         return profileHandler != null && profileHandler.isEnabled();
     }
 
+    /**
+     * Asks for the credentials of the tunnel's jump servers that need them, in the order they are connected.
+     * The tunnel decides whether a jump server needs them as it does for its own server: it is given the jump server's
+     * settings in the place of its own ({@link #getJumpServerConfiguration}).
+     */
+    private static boolean askForJumpServerPasswords(
+        @NotNull DataSourceDescriptor dataSourceContainer,
+        @NotNull DBWTunnel tunnel,
+        @NotNull DBWHandlerConfiguration configuration
+    ) throws DBException {
+        // The same list as SSHUtils.loadHostConfigurations: up to the count, ending at the first one not enabled
+        final int count = configuration.getIntProperty(DataSourceUtils.PROP_JUMP_SERVER + ".count", Integer.MAX_VALUE); //$NON-NLS-1$
+        for (int i = 0; i < count; i++) {
+            final String prefix = DataSourceUtils.getJumpServerSettingsPrefix(i);
+            if (!configuration.getBooleanProperty(prefix + RegistryConstants.ATTR_ENABLED)) {
+                break;
+            }
+            DBWTunnel.AuthCredentials rc = tunnel.getRequiredCredentials(getJumpServerConfiguration(configuration, prefix));
+            if (rc != DBWTunnel.AuthCredentials.NONE && !askForPassword(dataSourceContainer, configuration, prefix, rc)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A jump server's settings in the place of the handler's own server. A jump server is stored under its prefix
+     * (SSHUtils.saveHostConfigurations): its user name and password in properties of its own, and its password is always
+     * kept, there is no "Save password" per jump server.
+     */
+    @NotNull
+    private static DBWHandlerConfiguration getJumpServerConfiguration(
+        @NotNull DBWHandlerConfiguration configuration,
+        @NotNull String prefix
+    ) {
+        DBWHandlerConfiguration jumpServer = new DBWHandlerConfiguration(configuration);
+        Map<String, Object> properties = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> property : configuration.getProperties().entrySet()) {
+            if (property.getKey().startsWith(prefix)) {
+                properties.put(property.getKey().substring(prefix.length()), property.getValue());
+            }
+        }
+        jumpServer.setProperties(properties);
+        Map<String, String> secureProperties = new LinkedHashMap<>();
+        for (Map.Entry<String, String> property : configuration.getSecureProperties().entrySet()) {
+            if (property.getKey().startsWith(prefix)) {
+                secureProperties.put(property.getKey().substring(prefix.length()), property.getValue());
+            }
+        }
+        jumpServer.setSecureProperties(secureProperties);
+        jumpServer.setUserName(getHandlerUserName(configuration, prefix));
+        jumpServer.setPassword(getHandlerPassword(configuration, prefix));
+        jumpServer.setSavePassword(true);
+        return jumpServer;
+    }
+
+    @Nullable
+    private static String getHandlerUserName(@NotNull DBWHandlerConfiguration handler, @NotNull String hostPrefix) {
+        return hostPrefix.isEmpty() ? handler.getUserName() : handler.getStringProperty(hostPrefix + RegistryConstants.ATTR_NAME);
+    }
+
+    @Nullable
+    private static String getHandlerPassword(@NotNull DBWHandlerConfiguration handler, @NotNull String hostPrefix) {
+        return hostPrefix.isEmpty() ? handler.getPassword() : handler.getSecureProperty(hostPrefix + RegistryConstants.ATTR_PASSWORD);
+    }
+
+    /**
+     * Writes the credentials of the handler's own server or of a jump server; a {@code null} user name leaves it as it is.
+     */
+    private static void setHandlerCredentials(
+        @NotNull DBWHandlerConfiguration handler,
+        @NotNull String hostPrefix,
+        @Nullable String userName,
+        @Nullable String password
+    ) {
+        if (hostPrefix.isEmpty()) {
+            if (userName != null) {
+                handler.setUserName(userName);
+            }
+            handler.setPassword(password);
+        } else {
+            if (userName != null) {
+                handler.setProperty(hostPrefix + RegistryConstants.ATTR_NAME, userName);
+            }
+            handler.setSecureProperty(hostPrefix + RegistryConstants.ATTR_PASSWORD, password);
+        }
+    }
+
     private static DBPAuthInfo askCredentials(
         @NotNull DataSourceDescriptor dataSourceContainer,
         @NotNull DBWTunnel.AuthCredentials authType,
         String prompt,
+        @Nullable String description,
         String user,
         String password,
         boolean canSavePassword)
@@ -2288,7 +2406,7 @@ public class DataSourceDescriptor
         DBPAuthInfo authInfo;
         authInfo = DBWorkbench.getPlatformUI().promptUserCredentials(
             prompt,
-            null,
+            description,
             RegistryMessages.dialog_connection_auth_username,
             user,
             authType == DBWTunnel.AuthCredentials.PASSWORD
