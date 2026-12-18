@@ -35,7 +35,7 @@ ResultSetViewerPanel (결과 하나)
 | `SQLQueryColumnValues` (model.sql) | 새 | 결과 쿼리를 감싼 `GROUP BY`로 열의 서로 다른 값과 행 수를 읽는다(다른 열 필터·검색어 반영, 저장점) |
 | `GridFilterMessages` (+ `_ko`) | 새 | 이 기능의 화면 문구 |
 | `SQLSemanticProcessor` (model) | 변경 | 드라이버가 결과 열의 테이블 이름을 주지 않을 때(SQL Server) 바인딩이 묶은 테이블로 필터를 원래 SELECT에 넣음(아래 "SQL Server 열 필터") |
-| `ResultSetViewerPanel` | 변경 | 필터 줄 제거, 머리글 설치(클릭 자리별 동작, 도구 설명, 2026-11-08 이름 자리 열 선택 `selectColumns`), 상태 줄의 필터 요약, 값 패널·레코드 단추를 상태 줄 오른쪽으로, 모든 필터 지우기 |
+| `ResultSetViewerPanel` | 변경 | 필터 줄 제거, 머리글 설치(클릭 자리별 동작, 도구 설명, 2026-11-08 이름 자리 열 선택, 2026-12-19부터 `ResultSetGrid.selectColumns`), 상태 줄의 필터 요약, 값 패널·레코드 단추를 상태 줄 오른쪽으로, 모든 필터 지우기 |
 | `ResultSetFilterBar` | 삭제 | WHERE 입력 줄과 기록 |
 | `EditorMessages` (+ properties, `_ko`) | 변경 | 필터 줄 문구 `editor_filter_*` 5개 삭제 |
 | `UiSizes`, `ChromiteLightLaf/DarkLaf.properties` | 변경 | `Chromite.size.filterBar.padding` 삭제, `Chromite.size.gridHeader.action`(16)·`gap`(4), 색 `Chromite.Table.headerIconForeground`·`headerIconActiveForeground` 추가 |
@@ -298,7 +298,7 @@ DB마다 `chr_results_plan`(시험 사용자 `chr_results_plan`)에 `chr_rpf_ite
 
 - **이름 자리 = 열 선택:** 전에는 이름 자리와 정렬 아이콘이 똑같이 정렬했다. 열을 고르려고 머리글을 누르면 쿼리를 다시 읽어 순서가 바뀌었다.
   엑셀과 SSMS처럼 머리글은 선택, 정렬과 필터는 눈에 보이는 아이콘에서만 하게 나눴다.
-- **선택 모델을 직접 바꾼다**(`ResultSetViewerPanel.selectColumns`): `JTable.changeSelection`은 고른 칸으로 스크롤하고(열을 고르면 표가 마지막 행으로 뛴다),
+- **선택 모델을 직접 바꾼다**(`ResultSetGrid.selectColumns`): `JTable.changeSelection`은 고른 칸으로 스크롤하고(열을 고르면 표가 마지막 행으로 뛴다),
   Ctrl이면 이미 선택된 칸을 끈다. 그래서 행 선택은 0~마지막 행, 열 선택은 그 열(또는 더하기·범위)로 정하고 스크롤하지 않는다. 행 번호 누르기도
   같은 이유로 선택 모델을 직접 바꾼다(`ResultSetGrid.selectRows`, [swing-result-viewer.md](swing-result-viewer.md) "표 편의 기능").
 - **현재 칸은 맨 위:** 현재 칸(행 선택의 lead)을 첫 행에 둔다(엑셀의 활성 셀). 화살표 키, 값 패널, 여러 줄 붙여넣기가 열의 맨 위에서 시작하고, 포커스 테두리가 화면 밖 마지막 행에 가지 않는다.
@@ -352,12 +352,12 @@ Windows의 AWT는 누르고 떼는 사이 포인터가 한 장치 픽셀이라�
 
 **행 번호(행 머리글)의 규칙**(`ResultSetGrid.selectRows`, 결함 442, [swing-result-viewer.md](swing-result-viewer.md) "표 편의 기능"): 누를 때 고른다.
 그냥 누르기는 그 행 × 모든 열, Ctrl은 더하기·빼기, Shift는 기준 행부터 범위, Ctrl+Shift는 범위 더하기, 번호 위로 끌기는 지나간 행. 열 기준은 첫 열,
-현재 칸은 (그 행, 마지막 열)이다. 표는 세로로만 스크롤하고 표에 포커스를 준다.
+현재 칸은 (그 행, 첫 열)이다(2026-12-19, 결함 445). 표는 세로로만 스크롤하고 표에 포커스를 준다.
 
 **열의 규칙**(90도 돌린 것): 단추를 뗄 때 고른다. 그냥 누르기는 그 열 × 모든 행만 남기고(앞의 칸 선택 지움), Ctrl은 더하기·빼기, Shift는 기준 열부터 범위
 (보이는 순서, 숨긴 열은 열 모델에 없으므로 들지 않는다), Ctrl+Shift는 범위 더하기. 기준 열은 Shift 없이 마지막으로 누른 열이다. 스크롤하지 않고 표에 포커스를 준다.
 머리글 끌기는 열 이동(또는 아래 "열 이름을 편집기로 끌기")이라 행 번호처럼 끌어서 여러 열을 고르지는 않는다.
-현재 칸은 (첫 행, 누른 열)이다. 행 번호처럼 끝(마지막 행)으로 보내지 않는 것은 값 패널·레코드 보기·찾기 줄이 첫 행을 보이고, 화살표가 맨 위에서 시작하며,
+현재 칸은 (첫 행, 누른 열)이다. 행 번호의 현재 칸이 첫 열인 것처럼 끝(마지막 행)으로 보내지 않는 것은 값 패널·레코드 보기·찾기 줄이 첫 행을 보이고, 화살표가 맨 위에서 시작하며,
 고른 열에 여러 줄을 붙여넣으면 첫 행부터 채우기 때문이다(붙여넣기는 현재 칸에서 시작한다).
 
 **선택을 읽는 곳**(떨어진 열 1·3·4번째 `id, city, Unit Price`로 확인):
@@ -386,10 +386,10 @@ Windows의 AWT는 누르고 떼는 사이 포인터가 한 장치 픽셀이라�
 앱에서 돌려 본 것은 복사 네 가지(Ctrl+C, 머리글 포함, Copy As CSV·Markdown·SQL IN·JSON·SQL INSERT, 고급 복사), 상태 줄 집계, 열 숨기기, Shift+화살표, Ctrl+A,
 Shift+칸 누르기다. 나머지(집계 패널, 차트, 편집 명령, 값 패널, 레코드 보기, 찾기 줄, 내보내기)는 코드로 확인했다. 편집 명령은 시험에서 편집을 시작하지 않으려고 돌리지 않았다.
 
-Shift+칸 누르기와 Shift+행 번호가 마지막 행부터 고르는 것은 행 기준을 마지막 행에 둔 대가다. 행 기준을 첫 행에 두면 Shift+←/→가 다시 첫 행 하나로 줄고,
-현재 칸을 마지막 행에 두면(행 번호를 그대로 돌린 꼴) 값 패널·레코드 보기가 마지막 행을 보이고, 화살표가 맨 아래에서 시작하며, 고른 열에 붙여넣은 여러 줄이
-마지막 행부터 들어간다. 열을 고른 뒤 키보드로 열 범위를 넓히는 것과 붙여넣기를 지키는 쪽을 골랐다. Shift+↓는 기준(마지막 행)과 현재 칸 사이로 열을 줄인다
-(행 [1–4]). 엑셀처럼 열 전체를 둔 채 늘리려면 현재 칸과 범위 끝을 따로 기억해야 하는데 `JTable`의 선택 모델은 둘을 하나(lead)로 쓴다.
+Shift+칸 누르기와 Shift+행 번호가 마지막 행부터 고르는 것은 행 기준을 마지막 행에 둔 결과다. 현재 칸을 마지막 행에 두면 값 패널·레코드 보기가
+마지막 행을 보이고, 화살표가 맨 아래에서 시작하며, 고른 열에 붙여넣은 여러 줄이 마지막 행부터 들어가므로 현재 칸은 첫 행에 둔다.
+위 표의 Shift+↑/↓(열이 행 [1–4]로 줄어듦)는 2026-12-19에 고쳤다: 머리글로 고른 열 뒤의 Shift 키는 열 전체를 두고, Shift+↑/↓는 선택을 바꾸지 않는다
+(결함 443, [swing-result-viewer.md](swing-result-viewer.md) "표 편의 기능"의 "머리글로 고른 줄과 Shift 키").
 
 **결과 표가 쓰이는 곳:** 쿼리 창의 결과(`QueryResultsView`, 개체 탐색기 "상위 N개 행 선택"으로 연 창과 따로 띄운 쿼리 창 포함)와 참조 패널 안의 결과
 (`ResultSetReferencesPanel`). 모두 `ResultSetViewerPanel.installHeader`를 쓰므로 머리글 동작이 같다.
@@ -562,3 +562,7 @@ OS 끌어 놓기 세션은 열지 않았다: 머리글의 전송 처리기를 �
 - 2026-12-18 머리글 이름을 줄 위나 아래로 끌어 SQL 편집기에 놓으면 열 이름(고른 열이면 고른 열 모두, 필요할 때만 따옴표)이 들어감(앱 변경 330,
   위 "열 이름을 편집기로 끌기"). 개체 탐색기 끌기의 데이터와 편집기 놓기 처리를 그대로 씀. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   머리글 열 이동, 개체 탐색기에서 편집기로 끌기, 편집기의 다른 글 놓기)
+- 2026-12-19 머리글로 고른 열 뒤의 Shift 키(화살표, Page Up/Down, Home/End, Ctrl+Shift 조합)가 열 전체를 둠: Shift+↓가 행을 둘째 행부터로 줄였다.
+  열 선택을 `ResultSetGrid.selectColumns`로 옮김. 행 번호로 고른 행의 현재 칸이 첫 열(결함 443·445, `chromite/defect-443-grid-shift-arrows`,
+  [swing-result-viewer.md](swing-result-viewer.md) "표 편의 기능"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 머리글·행 번호 누르기 뒤의
+  키보드 선택과 스크롤, Shift+칸 누르기, 값 패널·붙여넣기의 시작 칸)

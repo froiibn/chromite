@@ -87,7 +87,9 @@ import java.util.UUID;
  * NULL은 표시 문자열과 구분되는 표지({@link #NULL_VALUE})로 두어 "NULL"이라는 문자열 값과 다르게 그린다(SSMS처럼 "NULL", 보조 글자색 text.secondary).
  * 숫자 열은 오른쪽 정렬한다. 열 너비는 머리글과 앞쪽 행들의 글자 너비로 정하고, 표는 자동 맞춤을 끄고 가로 스크롤한다.
  * 왼쪽에 SSMS처럼 행 번호 열을 둔다(행 머리글, 새 행은 {@code *}). 번호를 누르면 그 행 전체를 고르고, 열 머리글 이름 자리처럼 Ctrl+클릭은 행을
- * 더하거나 빼고 Shift+클릭은 기준 행부터 범위를 고르며, 번호 위로 끌면 지나간 행을 고른다({@link #selectRows}).
+ * 더하거나 빼고 Shift+클릭은 기준 행부터 범위를 고르며, 번호 위로 끌면 지나간 행을 고른다({@link #selectRows}). 열 머리글 이름 자리의 열 선택도
+ * 여기서 한다({@link #selectColumns}). 이렇게 고른 행·열 전체는 Shift 키(화살표, Page Up/Down, Home/End, Ctrl+Shift 조합, Shift+Space)로 넓혀도
+ * 전체로 남고, 표는 움직이는 쪽으로만 스크롤한다({@link #extendHeaderSelection}).
  * 행 번호 칸은 선택·포커스와 관계없이 늘 그리드 바탕이다:
  * 선택한 행의 번호를 칠하면 셀 선택이 번호 열까지 이어졌다가 끊긴 것처럼 보였다.
  * 복사(Ctrl+C)와 머리글 포함 복사는 선택한 칸의 표시 문자열을 탭으로 나눈 글자와 HTML 표로 복사한다({@link ResultSetCopyFormats#copySelection}):
@@ -219,6 +221,12 @@ import java.util.UUID;
  *   (결함 442, docs/chromite/swing-result-viewer.md "표 편의 기능")
  * - 2026-12-19 메뉴 Open in Excel(Export to Excel (XLSX)… 다음): 가져온 행을 임시 .xlsx로 써 기본 앱으로 엶({@link ResultSetExport#openXlsx}),
  *   파일을 여는 기능이 없는 플랫폼에서는 숨음 (앱 변경 447 P43, docs/chromite/swing-data-transfer.md "Excel에서 열기")
+ * - 2026-12-19 행 번호·열 머리글로 고른 줄을 Shift 키가 줄 전체로 둠({@link #extendHeaderSelection}, {@link #installShiftKeys}): 열을 고른 뒤
+ *   Shift+↓가 행을 둘째 행부터 마지막 행으로 줄였고, 행을 고른 뒤 Shift+↓가 표를 마지막 열로 가로 스크롤했다. {@code JTable.changeSelection}은
+ *   기준 칸부터 옮긴 현재 칸까지의 사각형을 고르고 그 칸으로 스크롤하는데, 머리글 선택은 그런 사각형이 아니어서다. 키가 부른 넓히기만 머리글
+ *   선택을 이어 가고(칸 누르기·Shift+칸 누르기는 전과 같음), 다른 선택과 Ctrl+A가 끝낸다. 열 선택({@link #selectColumns})을 머리글 표시
+ *   패널에서 이리로 옮겨 행 선택과 같은 표지를 씀. 행을 고른 뒤 현재 칸을 마지막 열 대신 첫 열에 둠: 화살표, 값 패널, 붙여넣기가 줄 끝에서
+ *   시작했다(열을 고른 뒤 현재 칸이 첫 행인 것과 같음) (결함 443·445, docs/chromite/swing-result-viewer.md "표 편의 기능")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -237,6 +245,19 @@ final class ResultSetGrid extends JPanel {
     private static final int MIN_COLUMN_WIDTH = 40;
     private static final int MAX_COLUMN_WIDTH = 320;
     private static final int MEASURED_ROWS = 200;
+
+    // The look and feel's (BasicTableUI) action names of the Shift keys: "selectNextRowExtendSelection",
+    // "scrollDownExtendSelection", "selectLastColumnExtendSelection"…, and Shift+Space
+    private static final String EXTEND_SELECTION_ACTION_SUFFIX = "ExtendSelection"; //$NON-NLS-1$
+    private static final String EXTEND_TO_ACTION = "extendTo"; //$NON-NLS-1$
+
+    /**
+     * The lines a press on the row numbers or the column names selected whole.
+     */
+    private enum HeaderLines {
+        ROWS,
+        COLUMNS
+    }
 
     /**
      * Show the script before every save (SWT {@code ResultSetPreferences.RESULT_SET_CONFIRM_BEFORE_SAVE}, off by default).
@@ -448,6 +469,11 @@ final class ResultSetGrid extends JPanel {
     private final JTable table;
     private final GridModel gridModel;
     private final JTable rowHeader;
+    // The whole lines of the last press on row numbers or column names, until a selection of cells or Ctrl+A replaces it
+    @Nullable
+    private HeaderLines headerLines;
+    // A Shift key action of the grid runs (installShiftKeys)
+    private boolean shiftKeyRunning;
     private final JLabel statusLabel = new JLabel();
     private final List<Action> editActions = new ArrayList<>();
     private Action saveAction;
@@ -527,6 +553,26 @@ final class ResultSetGrid extends JPanel {
                     updateState();
                 }
             }
+
+            /**
+             * Every cell selection passes here: a click or Shift+click on a cell, a drag, the plain arrow keys and the
+             * Shift keys ({@code installShiftKeys}). Only a Shift key keeps a header selection's whole lines; any other
+             * selection ends the header selection.
+             */
+            @Override
+            public void changeSelection(int rowIndex, int columnIndex, boolean toggle, boolean extend) {
+                if (shiftKeyRunning && extend && !toggle && extendHeaderSelection(rowIndex, columnIndex)) {
+                    return;
+                }
+                headerLines = null;
+                super.changeSelection(rowIndex, columnIndex, toggle, extend);
+            }
+
+            @Override
+            public void selectAll() {
+                headerLines = null;
+                super.selectAll();
+            }
         };
         // DataGrip grid: vertical lines in grid.line, horizontal lines in the lighter grid.lineSubtle (one JTable grid
         // color can't do both), column names left-aligned. The cells keep the look and feel's Table.font, the UI font
@@ -545,6 +591,7 @@ final class ResultSetGrid extends JPanel {
         // Typing does not start editing: unbound shortcuts (F5, Ctrl+N…) would otherwise open a cell editor first
         table.putClientProperty("JTable.autoStartsEdit", Boolean.FALSE); //$NON-NLS-1$
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
+        installShiftKeys();
         if (editModel != null) {
             textEditor = new TextCellEditor();
             choiceEditor = new ChoiceCellEditor();
@@ -2178,13 +2225,15 @@ final class ResultSetGrid extends JPanel {
 
     /**
      * Selects whole rows from a press on a row number, as a press on a column name selects whole columns
-     * ({@code ResultSetViewerPanel.selectColumns}): one row, {@code add} (Ctrl) adds the row or takes it out when the
-     * whole row is selected already (as Ctrl does on a cell), {@code range} (Shift) selects the rows from the anchor row
-     * to this one, {@code add} and {@code range} add that range.
+     * ({@link #selectColumns}): one row, {@code add} (Ctrl) adds the row or takes it out when the whole row is selected
+     * already (as Ctrl does on a cell), {@code range} (Shift) selects the rows from the anchor row to this one, {@code add}
+     * and {@code range} add that range.
      * <p>
      * The selection models are set directly instead of {@code changeSelection}: that scrolls to the cell it selects, so
      * selecting the row up to its last cell would scroll the grid to its right end and cut off the first columns. The
-     * column anchor goes to the first column and the lead to the last, so Shift+Up/Down keep whole rows.
+     * column anchor and the focus cell (lead) go to the first column, as the focus cell of whole columns goes to the first
+     * row: arrow keys, the value panel and a paste start there, not at the row's far end. The Shift keys keep whole rows
+     * ({@link #extendHeaderSelection}).
      */
     private void selectRows(int row, boolean add, boolean range) {
         ListSelectionModel rows = table.getSelectionModel();
@@ -2203,7 +2252,129 @@ final class ResultSetGrid extends JPanel {
         } else {
             rows.setSelectionInterval(row, row);
         }
-        table.getColumnModel().getSelectionModel().setSelectionInterval(0, table.getColumnCount() - 1);
+        ListSelectionModel columns = table.getColumnModel().getSelectionModel();
+        columns.setSelectionInterval(table.getColumnCount() - 1, 0);
+        columns.setAnchorSelectionIndex(0);
+        headerLines = HeaderLines.ROWS;
+    }
+
+    /**
+     * Selects whole columns from a click on a column name, like Excel: one column, {@code add} (Ctrl) adds the column to
+     * the selected ones or takes it out when the whole column is selected already (as Ctrl does on a cell),
+     * {@code range} (Shift) selects the shown columns from the anchor column to this one, {@code add} and {@code range}
+     * add that range.
+     * <p>
+     * The selection models are set directly instead of {@code changeSelection}: that scrolls to the cell it selects (the
+     * grid would jump to the last row) and toggles a selected cell on Ctrl. The row lead goes to the first row, so the
+     * focus cell stays at the top of the column (Excel's active cell): arrow keys, the value panel and a paste of several
+     * lines start there. The row anchor goes to the last row, so a Shift press on a row number or a cell selects from the
+     * last row, not from the first. The Shift keys keep whole columns ({@link #extendHeaderSelection}).
+     */
+    void selectColumns(int column, boolean add, boolean range) {
+        int rowCount = table.getRowCount();
+        if (rowCount == 0) {
+            return;
+        }
+        ListSelectionModel columns = table.getColumnModel().getSelectionModel();
+        int anchor = columns.getAnchorSelectionIndex();
+        if (range && anchor >= 0 && anchor < table.getColumnCount()) {
+            if (add) {
+                columns.addSelectionInterval(anchor, column);
+            } else {
+                columns.setSelectionInterval(anchor, column);
+            }
+        } else if (add && columns.isSelectedIndex(column) && table.getSelectedRowCount() == rowCount) {
+            columns.removeSelectionInterval(column, column);
+        } else if (add) {
+            columns.addSelectionInterval(column, column);
+        } else {
+            columns.setSelectionInterval(column, column);
+        }
+        table.getSelectionModel().setSelectionInterval(rowCount - 1, 0);
+        headerLines = HeaderLines.COLUMNS;
+        table.requestFocusInWindow();
+    }
+
+    /**
+     * Wraps the look and feel's Shift key actions of the grid (the arrows, Page Up/Down and Home/End with Shift or
+     * Ctrl+Shift, and Shift+Space) so {@code changeSelection} knows a Shift key called it. They all select through
+     * {@code changeSelection(…, extend)}, as a Shift press of the mouse on a cell does; only the keys keep a header
+     * selection's whole lines ({@link #extendHeaderSelection}).
+     */
+    private void installShiftKeys() {
+        ActionMap actions = table.getActionMap();
+        Object[] keys = actions.allKeys();
+        if (keys == null) {
+            return;
+        }
+        for (Object key : keys) {
+            if (!(key instanceof String name) || !(name.endsWith(EXTEND_SELECTION_ACTION_SUFFIX) || name.equals(EXTEND_TO_ACTION))) {
+                continue;
+            }
+            Action shiftKey = actions.get(name);
+            actions.put(name, new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    shiftKeyRunning = true;
+                    try {
+                        shiftKey.actionPerformed(e);
+                    } finally {
+                        shiftKeyRunning = false;
+                    }
+                }
+
+                @Override
+                public boolean accept(Object sender) {
+                    return shiftKey.accept(sender);
+                }
+            });
+        }
+    }
+
+    /**
+     * A Shift key after a press on the row numbers or the column names, like a spreadsheet: whole rows stay whole rows,
+     * a key up or down (arrow, page, first or last row) moves their end row and a key left or right leaves them as they
+     * are; whole columns stay whole columns, a key left or right moves their end column and a key up or down leaves them.
+     * The grid scrolls only along the lines that move.
+     * <p>
+     * {@code JTable.changeSelection} selects the rectangle from the anchor cell to the moved lead cell and scrolls to
+     * that cell. A header selection is not such a rectangle: a key along its whole lines cut them down to the anchor and
+     * the lead (Shift+Down after a column name left the rows from the second to the last), and a key across them
+     * scrolled to the lead at the far end of the lines (Shift+Down after a row number went to the last column).
+     *
+     * @return false when no header selection holds (another selection replaced it, or its lines are no longer whole):
+     * the key selects as from a cell
+     */
+    private boolean extendHeaderSelection(int row, int column) {
+        Rectangle visible = table.getVisibleRect();
+        if (headerLines == HeaderLines.ROWS && table.getSelectedRowCount() > 0 && table.getSelectedColumnCount() == table.getColumnCount()) {
+            ListSelectionModel rows = table.getSelectionModel();
+            if (row != rows.getLeadSelectionIndex()) {
+                rows.setSelectionInterval(getAnchor(rows, table.getRowCount(), row), row);
+                if (table.getAutoscrolls()) {
+                    Rectangle cell = table.getCellRect(row, 0, false);
+                    table.scrollRectToVisible(new Rectangle(visible.x, cell.y, 1, cell.height));
+                }
+            }
+            return true;
+        }
+        if (headerLines == HeaderLines.COLUMNS && table.getSelectedColumnCount() > 0 && table.getSelectedRowCount() == table.getRowCount()) {
+            ListSelectionModel columns = table.getColumnModel().getSelectionModel();
+            if (column != columns.getLeadSelectionIndex()) {
+                columns.setSelectionInterval(getAnchor(columns, table.getColumnCount(), column), column);
+                if (table.getAutoscrolls()) {
+                    Rectangle cell = table.getCellRect(0, column, false);
+                    table.scrollRectToVisible(new Rectangle(cell.x, visible.y, cell.width, 1));
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static int getAnchor(@NotNull ListSelectionModel model, int count, int fallback) {
+        int anchor = model.getAnchorSelectionIndex();
+        return anchor >= 0 && anchor < count ? anchor : fallback;
     }
 
     @NotNull
