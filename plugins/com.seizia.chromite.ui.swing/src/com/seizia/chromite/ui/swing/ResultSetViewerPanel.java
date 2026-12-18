@@ -246,6 +246,8 @@ import java.util.function.Consumer;
  *   "열 너비를 값에만 맞추기"를 따름 (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정", docs/chromite/swing-options.md "결과 표 표시")
  * - 2026-12-19 결과 안 바꾸기: Ctrl+H와 오른쪽 클릭 "바꾸기"가 찾기 줄을 바꾸기 줄과 함께 엶. 찾기 줄은 표({@link ResultSetGrid})를 받음
  *   (앱 변경 458 P42 결정 D28, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
+ * - 2026-12-19 레코드 보기에서 줄바꿈이 있는 값의 F2·두 번 누르기가 값 패널을 엶({@code RecordSource.editInValuePanel}, 결함 462,
+ *   docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -3861,6 +3863,13 @@ final class ResultSetViewerPanel extends JPanel {
         @Override
         public String setText(int row, int column, @NotNull String text) {
             return grid == null ? EditorMessages.editor_viewer_no_grid : grid.setCellText(row, column, text);
+        }
+
+        @Override
+        public void editInValuePanel() {
+            // As the grid's Edit Cell on a LOB cell or a value with a line break
+            setValuePanelShown(true);
+            scheduleSelectionUpdate();
         }
 
         @Override

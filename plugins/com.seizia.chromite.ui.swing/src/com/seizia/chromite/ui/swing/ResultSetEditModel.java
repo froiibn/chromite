@@ -95,6 +95,9 @@ import java.util.Objects;
  *     수신기는 이 값 객체를 표시 문자열로 바꾸고 놓아 주므로 행에는 값이 없다(읽지 않은 값, {@link #hasValue}). 읽지 않은 칸은 원래 값을 모르므로
  *     "처음 값으로 돌아감" 판단을 하지 않고, 되돌리면 다시 읽지 않은 상태가 된다. 저장 엔진은 바뀐 열의 지금 값과 키 열만 쓰므로 읽지 않은 값이 문장에 들어가지 않는다.</li>
  *     <li>글자 → 값 변환은 열의 값 처리기({@code DBDValueHandler.getValueFromObject})로 한다(SWT {@code StringInlineEditor}와 같은 호출).</li>
+ *     <li>편집 글자에 줄바꿈(LF, CR)이 있는 칸은 표와 레코드 보기의 칸 편집기가 아니라 값 패널에서 고친다({@link #hasLineBreak}). 칸 편집기는
+ *     한 줄 {@code JTextField}이고, 그 문서는 LF를 공백으로 바꿔 받는다: 편집을 끝내면 아무것도 치지 않아도 바뀐 글자가 값이 되어 줄바꿈이
+ *     공백으로 저장되었다. 값 패널의 글 칸은 줄바꿈을 그대로 둔다. 탭은 {@code JTextField}도 그대로 두므로 칸에서 고친다.</li>
  *     <li>실행 취소: SWT {@code ResultSetUndoRedoManager}처럼 칸 값 변경만 되돌린다(행 추가·삭제는 아님). 한 동작(붙여넣기, 위 행 값 복사 등)의 변경은
  *     한 묶음이다. 저장·취소하면 기록을 지운다.</li>
  *     <li>편집 메서드는 EDT에서 부른다. 저장 중({@link #isSaving})에는 화면이 편집을 막으므로 저장 Job이 행을 읽는 동안 바뀌지 않는다.</li>
@@ -114,6 +117,8 @@ import java.util.Objects;
  * - 2026-12-15 Oracle 객체 형식 열을 값 대화상자로만 편집({@link #isDialogOnlyColumn}, 앱 변경 414 P11, docs/chromite/swing-value-editors.md)
  * - 2026-12-17 Oracle 컬렉션 열도 값 대화상자로만 편집({@link #isOracleCollectionColumn}): 글자는 요소 하나짜리 문자열 컬렉션이 되어
  *   잘못된 값이 저장될 수 있었다 (결함 432, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 {@link #hasLineBreak}: 줄바꿈이 있는 칸은 값 패널에서 고친다. 칸 편집기가 LF를 공백으로 바꿔 저장했다
+ *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  */
 final class ResultSetEditModel implements DBDResultSetModel {
 
@@ -727,6 +732,15 @@ final class ResultSetEditModel implements DBDResultSetModel {
         }
         DBDAttributeBinding binding = bindings[column];
         return binding.getValueHandler().getValueDisplayString(binding, value, DBDDisplayFormat.EDIT);
+    }
+
+    /**
+     * Whether an edit text ({@link #getEditText}) holds a line break (LF or CR). The grid and the record view edit such a
+     * value in the value panel: their one-line cell editor is a {@code JTextField}, whose document turns each line feed
+     * into a space, so ending the edit would change the value even when nothing was typed.
+     */
+    static boolean hasLineBreak(@NotNull String text) {
+        return text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0;
     }
 
     /**

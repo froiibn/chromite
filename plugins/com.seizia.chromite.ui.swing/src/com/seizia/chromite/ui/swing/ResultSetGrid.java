@@ -138,7 +138,8 @@ import java.util.function.Consumer;
  *     저장 실패처럼 변경을 보류로 남긴다. 아무것도 커밋하거나 롤백하지 않는다.
  *     변경 미리 보기(SWT "Generate Script")는 설정과 관계없이 저장할 문장을 보여 주고 Save를 누르면 저장한다.</li>
  *     <li>형식별 칸 편집기: 불리언·ENUM 열은 값 목록({@link ChoiceCellEditor}), 날짜·시각 열은 글자 편집기에 달력 단추({@link ResultSetDateTimePicker}).
- *     LOB 열은 칸에서 고치지 않고 F2·두 번 누르기로 값 패널을 연다({@link Host#editInValuePanel}).</li>
+ *     LOB 열은 칸에서 고치지 않고 F2·두 번 누르기로 값 패널을 연다({@link Host#editInValuePanel}). 편집 글자에 줄바꿈이 있는 칸도
+ *     F2·두 번 누르기·Edit Cell이 값 패널을 연다({@link #isLineBreakCell}): 글자 편집기는 한 줄이라 줄바꿈을 공백으로 바꿔 저장한다.</li>
  *     <li>행 복제, 위·아래 행 값 복사, 기본값으로, 칸 되돌리기, 실행 취소·다시 실행(칸 값), 붙여넣기(Ctrl+V, 여러 칸)와 특수 붙여넣기(새 행, NULL 표지)는
  *     SWT 결과 명령과 같은 단축키다. 한 동작의 변경은 한 번에 되돌린다.</li>
  *     <li>값 편집…(Shift+Enter, SWT "Open value editor")은 외래 키·SET·배열·구조체·hstore 칸의 대화상자({@link ResultSetValueDialogs})를 연다.
@@ -243,6 +244,9 @@ import java.util.function.Consumer;
  * - 2026-12-19 결과 안 바꾸기({@link #replaceCellTexts}): 찾기 줄이 만든 글자를 셀 편집기처럼 열의 값 처리기로 칸에 넣는다(실행 취소 한 단계,
  *   고칠 수 없는 칸과 열이 거절한 값은 세어 알림). 선택 안 찾기가 현재 칸을 옮기면 표에 초점이 없어도 그 칸에 초점 테두리를 그린다
  *   ({@link #setFoundCellShown}) (앱 변경 458 P42 결정 D28, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
+ * - 2026-12-19 줄바꿈이 있는 칸의 F2·두 번 누르기·Edit Cell은 값 패널을 엶(표의 {@code editCellAt}, {@link #isLineBreakCell}). 한 줄
+ *   {@code JTextField} 편집기가 LF를 공백으로 바꿔, 편집을 끝내면(Enter, 다른 칸 누르기) 아무것도 치지 않아도 줄바꿈이 공백으로 저장되었다
+ *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -385,8 +389,9 @@ final class ResultSetGrid extends JPanel {
         }
 
         /**
-         * Edit Cell (F2, double click) on a LOB cell, or a click on the link of a LOB cell that does not show its whole
-         * value ({@link #getPartialContent}): the value panel, which the result viewer opens, shows and edits its value.
+         * Edit Cell (F2, double click) on a LOB cell or on a value with a line break, or a click on the link of a LOB
+         * cell that does not show its whole value ({@link #getPartialContent}): the value panel, which the result viewer
+         * opens, shows and edits its value.
          * A grid without a viewer does nothing.
          */
         default void editInValuePanel() {
@@ -621,6 +626,23 @@ final class ResultSetGrid extends JPanel {
                     return choiceEditor;
                 }
                 return super.getCellEditor(row, column);
+            }
+
+            /**
+             * Every way a cell edit starts passes here (F2 and Edit Cell, a double click): a value with a line break
+             * opens the value panel instead, as a LOB cell does ({@link #isLineBreakCell}).
+             */
+            @Override
+            public boolean editCellAt(int row, int column, EventObject event) {
+                if (row >= 0 && row < getRowCount() && column >= 0 && column < getColumnCount()
+                    && getCellEditor(row, column).isCellEditable(event) && isLineBreakCell(row, column)) {
+                    // An open editor ends first, as super.editCellAt does
+                    if (!isEditing() || getCellEditor().stopCellEditing()) {
+                        host.editInValuePanel();
+                    }
+                    return false;
+                }
+                return super.editCellAt(row, column, event);
             }
 
             @Override
@@ -1132,6 +1154,17 @@ final class ResultSetGrid extends JPanel {
     private boolean isPanelEditedCell(int row, int viewColumn) {
         int column = table.convertColumnIndexToModel(viewColumn);
         return editModel != null && editModel.isContentColumn(column) && editModel.isCellEditable(row, column);
+    }
+
+    /**
+     * A cell of the text editor whose edit text holds a line break: edited in the value panel, not in the grid. The
+     * text editor is one line and would save its line feeds as spaces ({@link ResultSetEditModel#hasLineBreak}).
+     */
+    private boolean isLineBreakCell(int row, int viewColumn) {
+        if (editModel == null || !table.isCellEditable(row, viewColumn) || table.getCellEditor(row, viewColumn) != textEditor) {
+            return false;
+        }
+        return ResultSetEditModel.hasLineBreak(editModel.getEditText(table.convertRowIndexToModel(row), table.convertColumnIndexToModel(viewColumn)));
     }
 
     /**
@@ -2621,7 +2654,8 @@ final class ResultSetGrid extends JPanel {
      * Text editor of a cell: starts with the value in the handler's edit format and makes the value with the
      * handler when editing stops ({@link ResultSetEditModel#parseValue}). A button at its end opens the date picker,
      * or the value dialog of a foreign key, SET, array, structure or hstore cell ({@link ResultSetValueDialogs}, also
-     * Shift+Enter). A PostgreSQL bit string cell takes only 0 and 1 (SWT {@code BitStringInlineEditor}).
+     * Shift+Enter). A PostgreSQL bit string cell takes only 0 and 1 (SWT {@code BitStringInlineEditor}). It is one
+     * line: a value with a line break is not edited here ({@link #isLineBreakCell}).
      */
     private final class TextCellEditor extends AbstractCellEditor implements TableCellEditor {
         private final JTextField field = new JTextField();

@@ -44,6 +44,7 @@ import java.util.Locale;
  * 값은 표가 가진 표시 문자열이고, 편집할 수 있는 결과에서는 값 칸을 두 번 누르거나 F2로 고친다. 고친 글자는 표의 셀 편집기와 같이
  * 열의 값 처리기가 값으로 만든다({@link ResultSetGrid#setCellText}). 틀린 값이면 빨간 테두리로 편집을 계속한다. 그 이유 글은 편집기가 열려 있는
  * 동안만 보이고 편집이 끝나는 모든 길이 지나는 {@code JTable.removeEditor}에서 지운다. Ctrl+S는 표의 변경을 저장한다.
+ * 편집 글자에 줄바꿈이 있는 값은 표처럼 칸에서 고치지 않고 F2·두 번 누르기가 값 패널을 연다: 칸 편집기는 한 줄이라 줄바꿈을 공백으로 바꿔 저장한다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-result-viewer.md "레코드 보기")
@@ -58,6 +59,8 @@ import java.util.Locale;
  * - 2026-12-15 ◀·▶ 단추의 화면 낭독기용 이름은 명령 이름(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
  * - 2026-12-16 잘못된 값의 글을 편집기가 없어질 때 지움: Esc나 포커스 이동으로 편집을 끝낸 뒤에도 남았다. 편집 시작과 맞는 값의 끝에서 지우던
  *   두 줄은 같은 곳으로 모여 지움 (결함 417, docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-19 줄바꿈이 있는 값의 F2·두 번 누르기는 값 패널을 엶({@link Source#editInValuePanel}): 한 줄 편집기가 줄바꿈을 공백으로 바꿔 저장했다
+ *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -91,6 +94,11 @@ final class ResultSetRecordView extends JPanel {
         @Nullable
         String setText(int row, int column, @NotNull String text);
 
+        /**
+         * Edit of a value with a line break: the value panel shows and edits the selected line's value.
+         */
+        void editInValuePanel();
+
         boolean isChanged(int row, int column);
 
         void save();
@@ -115,6 +123,24 @@ final class ResultSetRecordView extends JPanel {
         super(new BorderLayout());
         this.source = source;
         table = new JTable(model) {
+            /**
+             * F2 and a double click start an edit here: a value with a line break goes to the value panel, as in the grid
+             * (the one-line editor would save its line feeds as spaces, {@link ResultSetEditModel#hasLineBreak}).
+             */
+            @Override
+            public boolean editCellAt(int line, int column, EventObject event) {
+                if (line >= 0 && line < getRowCount() && column >= 0 && column < getColumnCount() && isCellEditable(line, column)
+                    && getCellEditor(line, column).isCellEditable(event)
+                    && ResultSetEditModel.hasLineBreak(source.getEditText(ResultSetRecordView.this.row, line))) {
+                    // An open editor ends first, as super.editCellAt does
+                    if (!isEditing() || getCellEditor().stopCellEditing()) {
+                        source.editInValuePanel();
+                    }
+                    return false;
+                }
+                return super.editCellAt(line, column, event);
+            }
+
             @Override
             public void removeEditor() {
                 // The message is the open editor's reason: every way an edit ends passes here (Enter, Esc, focus moving away)
