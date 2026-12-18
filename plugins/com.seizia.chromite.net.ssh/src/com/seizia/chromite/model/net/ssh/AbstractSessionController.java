@@ -56,6 +56,8 @@ import java.util.stream.Collectors;
  *   (docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
  * - 2026-12-16 열다 실패한 터널이 연 것을 돌려줌: 직접 세션은 포워딩을 못 열면 잡은 세션을 놓고, 점프 세션은 연 포워딩과 다음 서버 세션을
  *   닫는다(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ * - 2026-12-19 공유 세션의 포워딩 닫기({@code ShareableSession.removePortForward})도 열기처럼 세션 잠금 안에서: 두 연결이 같은 포워딩을
+ *   함께 열고 닫으면 잠금 없는 쪽이 포워딩 목록(HashMap)과 사용 수를 어긋나게 할 수 있었다(결함 440)
  */
 public abstract class AbstractSessionController<T extends AbstractSession> implements SSHSessionController {
     private static final Log log = Log.getLog(AbstractSessionController.class);
@@ -563,7 +565,7 @@ public abstract class AbstractSessionController<T extends AbstractSession> imple
         }
 
         @Override
-        public void removePortForward(@NotNull SSHPortForwardConfiguration configuration) throws DBException {
+        public synchronized void removePortForward(@NotNull SSHPortForwardConfiguration configuration) throws DBException {
             final PortForwardInfo info = portForwards.get(configuration);
             if (info == null) {
                 log.debug("SSH port forward is not set up: " + configuration + ". Tunnel opening was interrupted?");

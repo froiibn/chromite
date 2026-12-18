@@ -33,6 +33,11 @@ import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.SecurityUtils;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
@@ -43,6 +48,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-11-08 호스트 키 별칭을 키 이름({@link SSHHostConfiguration#hostKeyHostname})으로: 점프 서버 뒤 서버가 모두
  *   {@code 127.0.0.1}로 확인되던 것을 고침(후속 29 a)
+ * - 2026-12-19 취소하면 연결 중인 소켓을 닫아 바로 끝냄: JSch는 막힌 소켓 읽기에서 인터럽트를 보지 않아, 응답하지 않는 서버에서
+ *   취소가 연결 시간 제한까지 기다렸다(결함 446, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
  */
 public class JSCHSessionController extends AbstractSessionController<JSCHSession> {
     private static final Log log = Log.getLog(JSCHSessionController.class);
@@ -107,9 +114,12 @@ public class JSCHSessionController extends AbstractSessionController<JSCHSession
             // A server behind a jump server is reached through a local forward; its key is known under its own name
             session.setHostKeyAlias(destination.hostKeyHostname());
             session.setServerAliveInterval(configuration.getIntProperty(SSHConstants.PROP_ALIVE_INTERVAL));
-            session.setTimeout(configuration.getIntProperty(
+            final int connectTimeout = configuration.getIntProperty(
                 SSHConstants.PROP_CONNECT_TIMEOUT,
-                SSHConstants.DEFAULT_CONNECT_TIMEOUT));
+                SSHConstants.DEFAULT_CONNECT_TIMEOUT);
+            session.setTimeout(connectTimeout);
+            final CancelableSocketFactory socketFactory = new CancelableSocketFactory(connectTimeout);
+            session.setSocketFactory(socketFactory);
             setupHostKeyVerification(jsch, session, configuration);
 
             if (auth instanceof SSHAuthConfiguration.Password) {
@@ -118,7 +128,12 @@ public class JSCHSessionController extends AbstractSessionController<JSCHSession
                 session.setConfig("PreferredAuthentications", "publickey,keyboard-interactive,password");
             }
 
-            session.connect();
+            final Thread cancelWatcher = startCancelWatcher(monitor, socketFactory);
+            try {
+                session.connect();
+            } finally {
+                cancelWatcher.interrupt();
+            }
 
             return session;
         } catch (JSchException e) {
@@ -180,6 +195,79 @@ public class JSCHSessionController extends AbstractSessionController<JSCHSession
             jsch.addIdentity(key.toAbsolutePath().toString());
         } else {
             jsch.addIdentity(key.toAbsolutePath().toString(), password.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * Cancel interrupts the connecting thread, but JSch's blocked socket reads ignore interrupts and end only at the
+     * connect timeout: closing the socket ends them at once.
+     */
+    @NotNull
+    private static Thread startCancelWatcher(@NotNull DBRProgressMonitor monitor, @NotNull CancelableSocketFactory socketFactory) {
+        return Thread.ofVirtual().name("SSH connect cancel watcher").start(() -> {
+            try {
+                while (!monitor.isCanceled()) {
+                    Thread.sleep(50);
+                }
+                socketFactory.cancel();
+            } catch (InterruptedException ignored) {
+                // The connect ended
+            }
+        });
+    }
+
+    /**
+     * Keeps the session's socket so the cancel watcher can close it; a socket created after the cancel is closed at once.
+     * Opens the socket with the connect timeout, as JSch does without a socket factory.
+     */
+    private static final class CancelableSocketFactory implements SocketFactory {
+        private final int connectTimeout;
+        private volatile Socket socket;
+        private volatile boolean canceled;
+
+        CancelableSocketFactory(int connectTimeout) {
+            this.connectTimeout = connectTimeout;
+        }
+
+        void cancel() {
+            canceled = true;
+            closeQuietly(socket);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            Socket created = new Socket();
+            socket = created;
+            if (canceled) {
+                closeQuietly(created);
+            }
+            try {
+                created.connect(new InetSocketAddress(host, port), Math.max(connectTimeout, 0));
+            } catch (IOException e) {
+                closeQuietly(created);
+                throw e;
+            }
+            return created;
+        }
+
+        @Override
+        public InputStream getInputStream(Socket socket) throws IOException {
+            return socket.getInputStream();
+        }
+
+        @Override
+        public OutputStream getOutputStream(Socket socket) throws IOException {
+            return socket.getOutputStream();
+        }
+
+        private static void closeQuietly(@Nullable Socket target) {
+            if (target != null) {
+                try {
+                    target.close();
+                } catch (IOException ignored) {
+                    // The connecting thread reports the failure
+                }
+            }
         }
     }
 

@@ -54,6 +54,8 @@ import java.util.List;
  *   연결되지 않은 연결이 점프 서버 세션을 쥔 채 남았다(결함 435, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
  * - 2026-12-16 {@link #getRequiredCredentials}: "비밀번호 저장"이 켜져 있어도 저장된 비밀번호·암호 문구가 비면 묻는다. 연결은 이제
  *   저장 여부와 관계없이 이 메서드에 묻는다(결함 436, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
+ * - 2026-12-19 {@link #getRequiredCredentials}의 점프 서버 TODO 해소: 연결이 점프 서버마다 그 서버 설정을 자기 서버 자리에 넣어 이
+ *   메서드에 묻는다(결함 440, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  */
 public class SSHTunnelImpl implements DBWTunnel {
 
@@ -124,7 +126,8 @@ public class SSHTunnelImpl implements DBWTunnel {
             return AuthCredentials.NONE;
         }
 
-        // TODO: Check jump hosts as well
+        // The handler's own server. The connection asks for each jump server too, giving it here in the place of the
+        // handler's own server (DataSourceDescriptor.askForJumpServerPasswords)
         final SSHHostConfiguration[] hosts = SSHUtils.loadHostConfigurations(configuration, false);
         final SSHHostConfiguration host = hosts[hosts.length - 1];
 
