@@ -86,6 +86,7 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   자동 생성 열(SQL Server IDENTITY 등)은 UPDATE·INSERT에서 뺀다. 열은 결과 중 그 테이블의 열만 쓴다(식 열은 테이블에 없음).
 - **중복 키 INSERT는 데이터 전송과 같은 방식 확장을 쓴다.** 방식의 앞·뒤 절이 데이터 전송이 실행하는 문장과 같아서 데이터베이스마다 코드를 두지 않았다.
   방식이 판단할 키를 못 찾아 일반 INSERT가 되는 경우(PostgreSQL ON CONFLICT DO UPDATE에 기본 키·고유 인덱스가 없음)는 오류로 알린다.
+  PostgreSQL `ON CONFLICT … DO UPDATE SET`의 갱신 절은 열마다 `열=EXCLUDED.열`이다(아래 "한 열의 ON CONFLICT DO UPDATE").
 - **CREATE TABLE은 데이터 전송의 대상 테이블 DDL을 쓴다.** 테이블 복사 미리 보기와 같은 `DatabaseCopyMappings.generateTableDdl`
   (`DatabaseTransferUtils.generateTargetTableDDL`, 열 형식 매핑과 방언의 열 관리자)로 만든다. 데이터 전송은 쿼리 결과의 열을 쿼리를 다시 실행해 읽으므로,
   결과의 열 메타데이터를 그대로 돌려주는 데이터 컨테이너(`ResultColumns`, 로컬 문장·결과 집합)를 원본으로 넘겼다. SWT도 결과 모델을 감싼 컨테이너를 썼다.
@@ -223,6 +224,23 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
 - 이 결함과 다른 원인의 실패: 탐색기 MERGE의 PostgreSQL 42703(SET 대상에 별칭), Oracle ORA-38107(테이블 별칭의 AS). Oracle은 AS를 지운 글로 열 부분이
   실행되는 것을 확인했다. 두 실패는 결함 466에서 고쳤다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 MERGE의 별칭").
 
+## 한 열의 ON CONFLICT DO UPDATE (2026-12-19, 결함 469)
+
+**증상:** PostgreSQL 결과에서 열 하나(예: 키만)를 골라 "SQL 생성 ▸ 중복 키가 있을 때 INSERT ▸ ON CONFLICT DO UPDATE SET"을 만들면
+`ON CONFLICT (id) DO UPDATE SET (id) = (EXCLUDED.id)`가 되어 PostgreSQL 17이 0A000("source for a multiple-column UPDATE item must be a sub-SELECT or
+ROW() expression")으로 거절했다. 열이 둘 이상이면 실행됐다.
+
+**원인:** 방식(`ext.postgresql`의 `PostgreInsertReplaceMethod.getTrailingClause`)이 갱신 절을 늘 행 형태 `(a, b) = (EXCLUDED.a, EXCLUDED.b)`로 썼다.
+PostgreSQL 10부터 괄호 안 열이 하나인 행 형태는 오른쪽이 부질의나 `ROW()`여야 한다. 같은 방식을 데이터 전송의 "중복 키 처리"(ON CONFLICT DO UPDATE SET)도
+쓰므로 열 하나를 옮기는 전송도 같은 원인으로 실패한다.
+
+**고친 것:** 갱신 절을 열마다 `열=EXCLUDED.열`로 쓴다(`SET id=EXCLUDED.id`, `SET id=EXCLUDED.id, a=EXCLUDED.a`). 열 수와 상관없이 ON CONFLICT가 있는
+모든 PostgreSQL 판(9.5 이상)이 받는다.
+
+**확인**(PostgreSQL 17, 시험 표 `chr_469.two`(키 `id`, 열 `a`), 끝난 뒤 지우고 카탈로그로 확인, 앱 한국어 150%, 앱 안 시험용 에이전트):
+결과 `select id …`의 두 행으로 만든 글은 고치기 전 0A000, 고친 뒤 실행됨. `select * …`(두 열)의 글은 전에도 실행됐고 고친 뒤에도 실행됨.
+데이터 전송 경로는 같은 방식 문자열을 쓰는 것을 코드로만 확인했다(`ExecuteInsertBatchImpl`).
+
 ## upstream 대비 변경점
 
 - 모델: `SQLDialect.supportsMergeStatement`, `SQLGeneratorMergeFromData`·`SQLGeneratorInsertReplaceFromData`(새), `SQLGeneratorResultSet.isUniqueKeyRequired`·`getTableColumns`,
@@ -311,3 +329,6 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
 - 2026-12-19 결함 466(`chromite/defect-466-copy-sql-merge`): "남긴 것"의 Copy As SQL INSERT 줄과 탐색기 MERGE 줄을 지움. Copy As SQL INSERT는
   데이터베이스가 만드는 열을 빼고([swing-grid-editing.md](swing-grid-editing.md) "고급 복사와 복사 형식"), 탐색기 MERGE는 방언이 받는 별칭 형태로 쓴다
   ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 MERGE의 별칭"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "한 열의 ON CONFLICT DO UPDATE"(결함 469, `chromite/defect-469-sql-generator-text`): PostgreSQL 중복 키 INSERT의 갱신 절을 열마다
+  `열=EXCLUDED.열`로 씀. 결과에 없는 테이블 열의 값 자리(결과 INSERT·UPDATE)는 탐색기 틀과 같은 자리표시자를 씀(날짜·이진·LOB 등은 `NULL`,
+  [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다.

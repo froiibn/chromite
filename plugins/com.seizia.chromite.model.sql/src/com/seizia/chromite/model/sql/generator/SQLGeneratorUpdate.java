@@ -34,10 +34,13 @@ import java.util.Collection;
  * UPDATE of a table with placeholder values (Generate SQL > UPDATE on a table).
  *
  * 설계: SET에는 데이터베이스가 늘 값을 만드는 열({@code DBExecUtils.isGeneratedAlways})을 쓰지 않는다. 생성 열과 GENERATED ALWAYS
- * identity는 UPDATE로 바꿀 수 없어 서버가 문장을 거절한다.
+ * identity는 UPDATE로 바꿀 수 없어 서버가 문장을 거절한다. 바꿀 열이 없으면(모든 열이 키이거나 데이터베이스가 만드는 열) 키 열을 그 자리표시자로
+ * SET한다(결과 행 UPDATE와 같은 방식). 할당이 없는 {@code SET}은 SQL이 아니다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: SET에서 데이터베이스가 만드는 열을 뺌 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 Chromite: 바꿀 열이 없으면 키 열을 SET함. 빈 SET으로 실행되지 않았다
+ *   (결함 469, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
  */
 public class SQLGeneratorUpdate extends SQLGeneratorTable {
 
@@ -65,6 +68,17 @@ public class SQLGeneratorUpdate extends SQLGeneratorTable {
             sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML)).append("=");
             appendDefaultValue(sql, attr);
             hasAttr = true;
+        }
+        if (!hasAttr && !CommonUtils.isEmpty(keyAttributes)) {
+            for (DBSEntityAttribute attr : keyAttributes) {
+                if (DBExecUtils.isGeneratedAlways(attr)) {
+                    continue;
+                }
+                if (hasAttr) sql.append(", ");
+                sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML)).append("=");
+                appendDefaultValue(sql, attr);
+                hasAttr = true;
+            }
         }
         if (!CommonUtils.isEmpty(keyAttributes)) {
             sql.append(getLineSeparator()).append("WHERE ");
