@@ -149,6 +149,10 @@ SSH 시험 직후 Windows 방화벽이 앱(`chromite-swing.exe`)의 네트워크
 - 대화상자: 목록(거치는 순서, 첫 줄이 먼저), Add… / Edit… / Remove / Move Up / Move Down, OK / Cancel(Cancel은 아무것도 바꾸지 않음).
 - 서버 하나: 호스트, 포트, 사용자, 인증(Password / Public key / Agent), 키 파일, 비밀번호 또는 키 암호, Remember password. 대상 호스트 칸과 같은 규칙이고
   비밀번호는 핸들러 설정과 함께 레지스트리가 보안 저장소에 둔다. 서버 제품이 저장한 키 내용(`KeyData`)은 키 파일을 고르지 않으면 그대로 둔다.
+- Remember password(2026-12-19, 결함 450)는 대상 호스트의 것과 같다: 끄면 그 점프 서버의 비밀번호(키 암호)를 저장하지 않고, 연결할 때 거치는 순서대로
+  묻는다("SSH 터널 비밀번호를 물을 때"). 표시는 점프 서버마다 `jumpServerN.save-password`로 저장한다(`SSHUtils.saveHostConfigurations`).
+  이 표시가 없는 예전 설정은 저장된 것으로 읽는다: 전에는 점프 서버 비밀번호를 늘 저장했기 때문이다(upstream TODO). 그래서 확인란을 꺼도 비밀번호가
+  저장되었고, 다시 열면 확인란이 켜져 있었다.
 - Test Tunnel은 폼의 점프 서버까지 넣은 설정으로 시험한다(`saveSettings`를 그대로 쓴다).
 
 ### SSH 호스트 키 확인 (2026-11-08, 후속 29 a)
@@ -169,14 +173,31 @@ SSH 시험 직후 Windows 방화벽이 앱(`chromite-swing.exe`)의 네트워크
     (`confirmAction`, 경고, 기본 단추 "아니요"), 바뀐 키는 경고만 보이고 거절(upstream과 같음).
   - 질문과 경고의 지문을 MD5(`SecurityUtils.getFingerprint`) 대신 OpenSSH 기본(`ssh-keygen -l`)과 같은 `SHA256:…`으로 보인다(`getFingerprint`).
     서버 관리자가 알려 주는 지문과 바로 비교할 수 있게 하려는 것이다. JSch 질문은 JSch가 이미 SHA-256으로 보인다.
-  - `JSCHSessionController`: 호스트 키 별칭을 `hostKeyHostname`으로.
+  - `JSCHSessionController`: 호스트 키 별칭을 키 이름으로(known_hosts 이름은 아래 결함 450).
   - SSHJ 질문 문구의 한국어(`SSHJUIMessages_ko.properties`)를 더했다(전에는 한국어 화면에서도 영어).
 - **같은 원인의 다른 경로:** 터널 열기(연결), Test Tunnel 단추, 점프 서버는 모두 `AbstractSessionController.acquireSession` → 구현의 `createNewSession`을 지나
   이 수정이 모두에 걸린다. 공유 터널은 처음 열 때 확인한다. 건너뛰기를 켠 연결과 headless 앱은 그대로 확인하지 않는다(`PromiscuousVerifier`, 사용자가 고른 것).
 - **known_hosts:** 저장은 SWT와 같은 파일(`SSHUtils.getKnownSshHostsFileOrDefault`, 기본 `~/.ssh/known_hosts`, 환경 설정 `org.eclipse.jsch.core/SSH2HOME`).
   SSHJ는 그 뒤에 `~/.ssh/known_hosts`·`known_hosts2`를 읽기만 하는 검사기로 더 본다(키 이름 아닌 소켓 주소로 찾으므로 점프 서버 뒤의 서버에는 맞는 줄이 없다).
-- 결정: JSch 별칭은 upstream처럼 포트 없이 이름만 쓴다(직접 연결과 같음). 그래서 JSch와 SSHJ가 포트가 22가 아닌 서버를 known_hosts에 다른 이름
-  (`127.0.0.1` / `[127.0.0.1]:52322`)으로 적는다. 묻거나 거절하는 쪽으로만 다르므로 바꾸지 않았다.
+- **known_hosts 이름(2026-12-19, 결함 450):** JSch와 SSHJ 모두 OpenSSH와 같은 이름으로 찾고 적는다: 포트가 22가 아니면 `[호스트]:포트`, 22면 호스트만.
+  SSHJ는 키 이름과 포트를 받아 스스로 이렇게 만든다(`OpenSSHKnownHosts.verify`, 새 키도 그 이름으로 적음). JSch는 별칭이 없을 때만 포트를 붙이고
+  별칭이 있으면 별칭을 그대로 찾고 적으므로, `JSCHSessionController`가 별칭을 이 이름으로 만든다(`getKnownHostsName`).
+  전에는 JSch 별칭이 upstream처럼 호스트 이름뿐이라, 22가 아닌 포트의 서버는 OpenSSH·SSHJ가 적은 `[127.0.0.1]:22440` 줄과 맞지 않았다:
+  처음 보는 키로 다시 묻고 "아니요"면 "reject HostKey: 127.0.0.1"로 끝났으며, "예"면 포트 없는 `127.0.0.1` 줄을 적었다(같은 호스트의
+  다른 포트 서버도 그 한 줄로 확인되어, 키가 다르면 "키가 바뀜"으로 거절). 그때 JSch가 적은 포트 없는 줄은 이제 22가 아닌 포트에 맞지 않아,
+  그 서버를 한 번 다시 묻는다(OpenSSH 이름으로 다시 적음).
+- 확인(2026-12-19, 결함 450, 시험용 로컬 SSH 서버: `127.0.0.1`의 22가 아닌 포트 셋(점프 서버 둘, 대상), `127.0.0.2:22` 하나, 터널 뒤 PostgreSQL):
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| known_hosts에 `[127.0.0.1]:포트` 줄, JSch 직접 연결 | "127.0.0.1" 처음 보는 키 질문. 아니요면 "reject HostKey: 127.0.0.1", 예면 `127.0.0.1` 줄을 더 적음 | 묻지 않고 연결 |
+| 같은 known_hosts, JSch 점프 서버 거침 | 점프 서버에서 같은 질문, 아니요면 "reject HostKey: 127.0.0.1" | 묻지 않고 연결 |
+| 같은 known_hosts, SSHJ 직접 연결 | 묻지 않고 연결 | 같음 |
+| `127.0.0.2` 줄, JSch로 22번 포트 | 묻지 않고 연결 | 같음 |
+| 빈 known_hosts, JSch 직접 연결, 예 | — | "[127.0.0.1]:22450" 질문, `[127.0.0.1]:22450` 줄을 적음. 다음 연결과 SSHJ 연결은 묻지 않음 |
+| 빈 known_hosts, SSHJ 직접 연결, 예 | — | 같은 이름으로 묻고 적음. 다음 JSch 연결은 묻지 않음 |
+| 빈 known_hosts, JSch 점프 서버 거침, 예 | — | 점프 서버 `[127.0.0.1]:22451`, 대상 `[127.0.0.1]:22450` 차례로 묻고 둘 다 적음 |
+| 빈 known_hosts, JSch로 22번 포트, 예 | — | "127.0.0.2"로 묻고 `127.0.0.2` 줄을 적음 |
 
 ### Proxy (`SocksProxyPanel`)
 
@@ -483,12 +504,12 @@ SWT의 "SSH tunnel explorer" 보기(`SSHTunnelView`, 탐색기와 도구 감사 
   프로필 처리기를 써서 또 물었다. 연결 자신의 SSH 설정은 이제 질문에 답해도 바뀌지 않는다.
 - **점프 서버도 묻는다(2026-12-19, 결함 440).** 점프 서버마다, 거치는 순서대로 묻고 마지막에 대상 서버를 묻는다
   (`DataSourceDescriptor.askForJumpServerPasswords`). 물을지는 대상 서버처럼 터널 처리기가 정한다: 점프 서버의 설정(`jumpServerN.` 접두어로 저장된 값,
-  `SSHUtils.saveHostConfigurations`)을 처리기 자신의 서버 자리에 넣어 `getRequiredCredentials`에 묻는다. 점프 서버 비밀번호는 늘 저장되는 값이라
-  ("Save password"가 서버마다 따로 없음), 비밀번호 방식과 암호화한 키 파일은 저장된 비밀번호·암호 문구가 비면 묻고 에이전트와 암호화하지 않은 키 파일은
-  묻지 않는다.
+  `SSHUtils.saveHostConfigurations`)을 처리기 자신의 서버 자리에 넣어 `getRequiredCredentials`에 묻는다. 점프 서버마다 Remember password 표시
+  (`jumpServerN.save-password`, 없으면 저장됨)를 그 자리의 "Save password"로 쓰므로(2026-12-19, 결함 450), 대상 서버와 같이 저장하지 않은
+  비밀번호·암호 문구와 저장했지만 빈 값을 묻고, 에이전트와 암호화하지 않은 키 파일은 묻지 않는다. 질문에서 저장을 고르지 않으면 그 연결 한 번에만 쓴다.
   전에는 대상 서버만 보아(`getRequiredCredentials`의 TODO) 빈 점프 서버 비밀번호로 연결하다 SSHJ는 "SSH password authentication failed"로 실패했고,
-  JSch는 로그인 중에 저장하지 않는 따로 된 질문을 띄웠다. 저장을 고르면 그 점프 서버의 비밀번호를 연결 자신의 SSH 설정에 저장한다(네트워크 프로필이면
-  저장을 내놓지 않음). 하나를 Cancel하면 연결이 끝난다.
+  JSch는 로그인 중에 저장하지 않는 따로 된 질문을 띄웠다. 저장을 고르면 그 점프 서버의 비밀번호와 Remember password 표시를 연결 자신의 SSH 설정에
+  저장한다(네트워크 프로필이면 저장을 내놓지 않음). 하나를 Cancel하면 연결이 끝난다.
 - **질문이 묻는 서버를 보인다.** SSH 질문 창에 "사용자@호스트:포트"가 나온다(변수를 푼 값). 점프 서버가 있으면 어느 서버의 비밀번호인지 알 수 있다.
 - **저장은 입력한 것만(2026-12-19, 결함 440).** "Save password"를 고르면 입력한 비밀번호와, 사용자가 바꾼 사용자 이름만 저장된 설정에 쓴다.
   전에는 변수를 푼 실행용 사본(`resolvePropertiesFromProfile`이 `${...}`를 푼 것)을 저장해, SSH 설정의 처리기 전체가 사본으로 바뀌었다:
@@ -518,6 +539,16 @@ SWT의 "SSH tunnel explorer" 보기(`SSHTunnelView`, 탐색기와 도구 감사 
 | 네트워크 프로필의 SSH(점프 서버 비밀번호 없음) | — | 점프 서버, 대상 차례로 물음(둘 다 저장 확인란 없음), 연결됨. 연결 자신의 SSH 설정 그대로 |
 
   한국어 화면에서도 같은 질문("SSH 터널 암호 지정", 서버 줄, "암호 저장")을 확인했다.
+
+- 확인(2026-12-19, 결함 450, 점프 서버의 Remember password. 같은 시험 서버, 앱을 다시 띄워 저장된 설정을 읽음):
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 점프 서버 대화상자에서 Remember password를 끄고 OK, 저장 | 비밀번호가 저장됨. 다시 열면 확인란이 켜져 있고 비밀번호가 채워짐. 연결은 묻지 않음 | 비밀번호 저장 안 됨(`jumpServer0.save-password: false`). 다시 열면 확인란이 꺼져 있고 칸이 빔 |
+| 그 연결에 연결, 질문에서 저장 안 함 | — | 점프 서버 1만 물음(그 서버의 사용자@호스트:포트), 연결됨, 저장 안 됨. 다음 연결도 물음, Cancel이면 연결 끝남 |
+| 같은 연결, 질문에서 저장 | — | 연결됨. 비밀번호와 표시(true)가 저장되고 다음 연결은 묻지 않음 |
+| 점프 서버 1은 저장 안 함, 점프 서버 2와 대상은 저장(JSch) | — | 점프 서버 1만 물음, 연결됨. 앱을 다시 띄워도 점프 서버 1은 비밀번호 없음·표시 false, 다시 물음 |
+| 고치기 전 빌드가 저장한 설정(표시 없음, 점프 서버 비밀번호 저장됨), JSch·SSHJ | — | 저장된 것으로 읽음: 대화상자 확인란 켜짐, 묻지 않고 연결 |
 
 ## 비밀번호 바꾸기 (2026-11-08)
 
@@ -1060,3 +1091,6 @@ GCP 시험 VM의 SQL Server 2022에 이 확인만 쓰는 로그인 `chr_conn_dbl
   점프 서버의 빈 비밀번호를 묻지 않던 것을 고침(질문에 서버를 보임). "SSH 터널을 열다 실패할 때" 절: JSch 연결 취소가 연결 시간 제한까지 기다리던 것,
   공유 세션의 포워드 닫기가 잠금 밖이던 것을 고침(결함 440, 446, `chromite/defect-440-ssh-credentials`). "남긴 것"의 JSch 취소 항목 삭제. 회귀 테스트는
   실행하지 않았다.
+- 2026-12-19 "SSH 호스트 키 확인" 절: JSch가 22가 아닌 포트의 서버를 known_hosts에서 포트 없는 이름으로 찾고 적던 것을 OpenSSH·SSHJ와 같은
+  `[호스트]:포트`로 고침(전의 "결정" 항목을 바꿈). "SSH 점프 서버"·"SSH 터널 비밀번호를 물을 때" 절: 점프 서버의 Remember password가 아무 일도
+  하지 않던 것(늘 저장)을 고침, 표시 없는 예전 설정은 저장된 것으로 읽음(결함 450, `chromite/defect-450-ssh-followups`). 회귀 테스트는 실행하지 않았다.

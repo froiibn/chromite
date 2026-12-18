@@ -99,6 +99,8 @@ import java.util.*;
  * - 2026-12-19 {@link #askForPassword}: "비밀번호 저장"을 고르면 입력한 것만 저장된 설정에 쓴다. 변수를 푼 실행용 사본(처리기 전체,
  *   보이는 그대로 둔 사용자 이름)을 저장해 {@code ${var}}가 값으로 바뀌었다. 터널의 점프 서버도 연결 순서대로 묻고(전에는 묻지 않음),
  *   질문에 묻는 서버(사용자@호스트:포트)를 보인다(결함 440, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
+ * - 2026-12-19 점프 서버도 자기 "비밀번호 저장" 표시를 따른다: 늘 저장된 것으로 보던 것을 점프 서버 설정의 표시로 묻고(없으면 저장됨),
+ *   질문의 저장 선택도 그 표시에 쓴다(결함 450, docs/chromite/swing-conn-advanced.md "SSH 터널 비밀번호를 물을 때")
  */
 public class DataSourceDescriptor
     implements
@@ -2246,10 +2248,7 @@ public class DataSourceDescriptor
 
         if (networkHandler != null) {
             setHandlerCredentials(networkHandler, hostPrefix, authInfo.getUserName(), authInfo.getUserPassword());
-            if (hostPrefix.isEmpty()) {
-                // Only the handler's own server has a "Save password" flag; a jump server's password is always kept
-                networkHandler.setSavePassword(authInfo.isSavePassword());
-            }
+            setHandlerSavePassword(networkHandler, hostPrefix, authInfo.isSavePassword());
             actualConfig.updateHandler(networkHandler);
         } else {
             if (authType == DBWTunnel.AuthCredentials.CREDENTIALS) {
@@ -2268,9 +2267,7 @@ public class DataSourceDescriptor
                     final DBWHandlerConfiguration storedHandler = connConfig.getHandler(networkHandler.getId());
                     if (storedHandler != null) {
                         setHandlerCredentials(storedHandler, hostPrefix, typedUser, authInfo.getUserPassword());
-                        if (hostPrefix.isEmpty()) {
-                            storedHandler.setSavePassword(true);
-                        }
+                        setHandlerSavePassword(storedHandler, hostPrefix, true);
                     }
                 } else {
                     if (authType == DBWTunnel.AuthCredentials.CREDENTIALS && typedUser != null) {
@@ -2333,8 +2330,7 @@ public class DataSourceDescriptor
 
     /**
      * A jump server's settings in the place of the handler's own server. A jump server is stored under its prefix
-     * (SSHUtils.saveHostConfigurations): its user name and password in properties of its own, and its password is always
-     * kept, there is no "Save password" per jump server.
+     * (SSHUtils.saveHostConfigurations): its user name, password and "Save password" flag in properties of its own.
      */
     @NotNull
     private static DBWHandlerConfiguration getJumpServerConfiguration(
@@ -2358,8 +2354,21 @@ public class DataSourceDescriptor
         jumpServer.setSecureProperties(secureProperties);
         jumpServer.setUserName(getHandlerUserName(configuration, prefix));
         jumpServer.setPassword(getHandlerPassword(configuration, prefix));
-        jumpServer.setSavePassword(true);
+        // A jump server saved before it had a flag always kept its password: a missing flag means saved
+        // (the same rule as SSHUtils.loadHostConfigurations)
+        jumpServer.setSavePassword(configuration.getBooleanProperty(prefix + RegistryConstants.ATTR_SAVE_PASSWORD, true));
         return jumpServer;
+    }
+
+    /**
+     * Writes the "Save password" flag of the handler's own server or of a jump server.
+     */
+    private static void setHandlerSavePassword(@NotNull DBWHandlerConfiguration handler, @NotNull String hostPrefix, boolean savePassword) {
+        if (hostPrefix.isEmpty()) {
+            handler.setSavePassword(savePassword);
+        } else {
+            handler.setProperty(hostPrefix + RegistryConstants.ATTR_SAVE_PASSWORD, savePassword);
+        }
     }
 
     @Nullable
