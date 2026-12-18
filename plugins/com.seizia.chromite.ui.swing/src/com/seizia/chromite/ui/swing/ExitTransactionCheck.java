@@ -120,6 +120,8 @@ import java.util.function.Function;
  * - 2026-12-07 커밋이 실패하면 DB에 트랜잭션이 남았는지 묻고({@code SwingIdleTransactionService.checkFailedCommit}) 그 답으로 알림:
  *   DB가 롤백했으면 변경이 저장되지 않았다고, 알 수 없으면 둘 다 주장하지 않는다. 전에는 늘 "트랜잭션을 끝내지 못했습니다"였다
  *   (앱 변경 300, docs/chromite/transactions.md "실패한 커밋 뒤의 트랜잭션")
+ * - 2026-12-19 주석만: {@link #confirmWindowLeave}를 연결의 기본 DB의 주 세션에서 도는 마지막 창도 씀(결함 449,
+ *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
  */
 final class ExitTransactionCheck {
 
@@ -211,10 +213,11 @@ final class ExitTransactionCheck {
     }
 
     /**
-     * Before the last query window that runs in the main session of a database other than the connection's default closes
-     * or changes its connection ({@code SqlEditorPanel.confirmEndSession}): the session stays open and keeps its
-     * transaction, which no window would show any more. The question of {@link #confirmWindowMove}, with its own
-     * explanation. Call in the EDT.
+     * Before the last query window that runs in a main session (the connection's, or that of another database the window
+     * was bound to) closes or changes its connection ({@code SqlEditorPanel.confirmEndSession}): the session stays open
+     * and keeps its transaction, which no window would show any more. The question of {@link #confirmWindowMove}, with
+     * its own explanation; {@code {2}} names the session's database instance (the connection itself when its driver has
+     * one instance). Call in the EDT.
      *
      * @return true when the window may leave: no open transaction, or it was committed or rolled back as asked
      */
