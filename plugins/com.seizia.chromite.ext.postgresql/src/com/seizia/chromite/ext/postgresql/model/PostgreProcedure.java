@@ -22,7 +22,6 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
-import com.seizia.chromite.ext.postgresql.PostgreValueParser;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -52,6 +51,15 @@ import java.util.stream.Collectors;
 
 /**
  * PostgreProcedure
+ *
+ * 설계: the defaults of the arguments come as one text for the whole list ({@code arg_defaults}, the server's
+ * {@code pg_get_expr(proargdefaults, 0)}) and belong to the last input arguments (OUT and TABLE arguments have none).
+ * The text is split by SQL quoting ({@link PostgreUtils#splitExpressionList}), as it is a list of expressions, not of values.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
+ *   literal, call or array, or a line break inside a literal, shifted defaults onto the wrong parameters in Object Details
+ *   and in the declaration written where the server gives no definition (defect 467, docs/chromite/postgresql-routine-defaults.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -228,7 +236,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             String[] argDefaults = null;
             if (!CommonUtils.isEmpty(argDefaultsString)) {
                 try {
-                    argDefaults = PostgreValueParser.parseSingleObject(argDefaultsString);
+                    argDefaults = PostgreUtils.splitExpressionList(argDefaultsString);
                 } catch (DBCException e) {
                     log.debug("Error parsing function parameters defaults", e);
                 }
@@ -243,9 +251,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                         || parameterKind == DBSProcedureParameterKind.RETURN) {
                         continue;
                     }
-                    String defaultValue = argDefaults[argDefaults.length - 1 - paramsAssigned];
-                    if (defaultValue != null) defaultValue = defaultValue.trim();
-                    params.get(i).setDefaultValue(defaultValue);
+                    params.get(i).setDefaultValue(argDefaults[argDefaults.length - 1 - paramsAssigned]);
                     paramsAssigned++;
                     if (paramsAssigned >= argDefaults.length) {
                         break;

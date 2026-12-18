@@ -24,7 +24,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.kingbase.KingbaseUtils;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
-import com.seizia.chromite.ext.postgresql.PostgreValueParser;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -50,6 +49,16 @@ import java.sql.SQLException;
 import java.util.*;
 import java.util.regex.Pattern;
 
+/**
+ * KingbaseES routine.
+ *
+ * 설계: the argument defaults ({@code sys_get_expr(proargdefaults, 0)}, one text for the whole list) are split as the
+ * PostgreSQL routine splits them ({@link PostgreUtils#splitExpressionList}), so both read the same server text alike.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
+ *   with a comma or line break to the wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
+ */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
 
@@ -177,7 +186,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         String[] newArgDefaults = argDefaults;
         if (!CommonUtils.isEmpty(argDefaultsString)) {
             try {
-                newArgDefaults = PostgreValueParser.parseSingleObject(argDefaultsString);
+                newArgDefaults = PostgreUtils.splitExpressionList(argDefaultsString);
             } catch (DBCException e) {
                 log.debug("Error parsing function parameters defaults", e);
             }
@@ -196,11 +205,7 @@ public class KingbaseProcedure extends PostgreProcedure{
                         || parameterKind == DBSProcedureParameterKind.RETURN) {
                     continue;
                 }
-                String defaultValue = argDefaults[argDefaults.length - 1 - paramsAssigned];
-                if (defaultValue != null) {
-                    defaultValue = defaultValue.trim();
-                }
-                params.get(i).setDefaultValue(defaultValue);
+                params.get(i).setDefaultValue(argDefaults[argDefaults.length - 1 - paramsAssigned]);
                 paramsAssigned++;
                 if (paramsAssigned >= argDefaults.length) {
                     break;

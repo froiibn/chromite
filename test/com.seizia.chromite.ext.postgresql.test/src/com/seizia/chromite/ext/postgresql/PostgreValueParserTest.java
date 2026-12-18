@@ -44,6 +44,13 @@ import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+/**
+ * 설계: reads array and composite text through {@link PostgreValueParser} with mocked data types.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the test of {@code parseSingleObject} is removed with that method (defect 467,
+ *   docs/chromite/postgresql-routine-defaults.md).
+ */
 public class PostgreValueParserTest extends ChromiteUnitTest {
 
     private final PostgreDialect sqlDialect = new PostgreDialect();
@@ -140,15 +147,6 @@ public class PostgreValueParserTest extends ChromiteUnitTest {
 //        Assertions.assertArrayEquals(booleans, (Object[]) PostgreValueParser.convertStringToValue(session, arrayBooleanItemType,"{'y','n'}", true));
 //        Assertions.assertArrayEquals(booleans, (Object[]) PostgreValueParser.convertStringToValue(session, arrayBooleanItemType,"{'yes,'no'}", true));
 //        Assertions.assertArrayEquals(booleans, (Object[]) PostgreValueParser.convertStringToValue(session, arrayBooleanItemType,"{'on,'off'}", true));
-    }
-
-    @Test
-    public void parseSingleObject() throws DBCException {
-        Assertions.assertArrayEquals(new String[]{}, PostgreValueParser.parseSingleObject(""));
-        Assertions.assertArrayEquals(new String[]{"colA", " ColB"}, PostgreValueParser.parseSingleObject("colA, ColB"));
-        Assertions.assertArrayEquals(new String[]{"A", " B"}, PostgreValueParser.parseSingleObject("A, B"));
-        Assertions.assertArrayEquals(new String[]{"A", null, "B", null}, PostgreValueParser.parseSingleObject("A,,B,"));
-        Assertions.assertArrayEquals(new String[]{"A a", "", "B", ""}, PostgreValueParser.parseSingleObject("\"A a\",\"\",B,\"\""));
     }
 
     @Test
