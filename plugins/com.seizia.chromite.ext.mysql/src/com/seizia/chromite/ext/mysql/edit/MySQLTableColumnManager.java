@@ -65,6 +65,8 @@ import java.util.Map;
  *   옮길 수 없음({@link #isGenerated}): 열 선언이 STORED 식을 쓰지 않고 VIRTUAL 뒤에 NULL을 붙여 MariaDB가 거절한다
  * - 2026-12-16 Chromite: AFTER 열을 형제 목록(호출한 쪽이 이 이동 뒤의 순서로 줌)의 앞 열로 찾음. 여러 열을 한 명령 묶음으로 옮기면 모델의 위치가
  *   저장 뒤에야 바뀌어, 앞 명령이 옮긴 열을 모델의 위치로는 찾을 수 없다(앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
+ * - 2026-12-19 Chromite: 생성 열 판단을 열의 {@link MySQLTableColumn#isGeneratedAlways()}로 옮김: 결과 그리드도 같은 판단을 쓴다
+ *   (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  */
 public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableColumn, MySQLTableBase>
     implements DBEObjectRenamer<MySQLTableColumn>, DBEObjectReorderer<MySQLTableColumn>
@@ -270,9 +272,7 @@ public class MySQLTableColumnManager extends SQLTableColumnManager<MySQLTableCol
      * DEFAULT_GENERATED (an expression default) is not a generated column.
      */
     private static boolean isGenerated(@NotNull MySQLTableColumn column) {
-        String extraInfo = column.getExtraInfo();
-        return extraInfo != null
-            && extraInfo.toUpperCase(Locale.ENGLISH).replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, "").contains("GENERATED");
+        return column.isGeneratedAlways();
     }
 
     @Override

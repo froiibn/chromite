@@ -44,14 +44,25 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * MySQLTableColumn
+ *
+ * 설계: a generated column (VIRTUAL or STORED) is known by its EXTRA text, as information_schema.COLUMNS gives it on MySQL
+ * and MariaDB ("VIRTUAL GENERATED", "STORED GENERATED"); "DEFAULT_GENERATED" marks an expression default, not a generated
+ * column. The server makes its value and refuses one given by INSERT or UPDATE ({@link #isGeneratedAlways()}).
+ * AUTO_INCREMENT takes a given value, so it is only auto-generated.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 생성 열은 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways()}): 결과 그리드에서 읽기 전용
+ *   (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
-    implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable
+    implements DBSTableColumn, DBPScriptObject, DBSTypedObjectExt3, DBPNamedObject2, DBPOrderedObject, GisAttribute, DBSDescriptionEditable,
+    DBSAttributeGenerated
 {
     private static final Log log = Log.getLog(MySQLTableColumn.class);
 
@@ -341,6 +352,12 @@ public class MySQLTableColumn
 
     public void setExtraInfo(String extraInfo) {
         this.extraInfo = extraInfo;
+    }
+
+    @Override
+    public boolean isGeneratedAlways() {
+        return extraInfo != null
+            && extraInfo.toUpperCase(Locale.ENGLISH).replace(MySQLConstants.EXTRA_INFO_DEFAULT_GENERATED, "").contains("GENERATED");
     }
 
     @Property(viewable = true, editable = true, updatable = true, order = 72)

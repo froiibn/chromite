@@ -1278,7 +1278,8 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 - **이유 문구의 번들:** 순서 1의 문구는 그 판단을 하는 모델 번들(`ModelMessages`, 영어·한국어)에, 2–7은 Swing 번들(`EditorMessages`)에 있다.
   이유는 화면에 보일 뿐 다른 곳에서 비교하거나 키로 쓰지 않는다. 상태 줄이 비교하는 것은 `no unique key`(가상 키 링크) 하나이고, 같은 `EditorMessages` 문구끼리 비교한다.
 - **열 단위:** 원본 테이블의 열이면서 `DBExecUtils.isAttributeReadOnly(binding, true)`가 거짓이고, 의사 열(ROWID 등)이 아니고, 자료형이 문자열·숫자·불리언·날짜인 열만 편집한다.
-  식 열(`upper(Name)`)은 같은 결과 안에서도 읽기 전용이다. LOB·배열·구조체처럼 값 객체로 오는 열은 수신기가 표시 문자열을 만든 뒤 놓아 주므로 편집하지 않는다(글자 편집기로 다룰 수 없음).
+  식 열(`upper(Name)`)은 같은 결과 안에서도 읽기 전용이다. 데이터베이스가 늘 값을 만드는 테이블 열(생성·계산 열, `GENERATED ALWAYS` identity, SQL Server IDENTITY·rowversion,
+  Oracle 가상 열)도 `isAttributeReadOnly`가 읽기 전용으로 본다(2026-12-19, [swing-grid-editing.md](swing-grid-editing.md) "데이터베이스가 만드는 열"). LOB·배열·구조체처럼 값 객체로 오는 열은 수신기가 표시 문자열을 만든 뒤 놓아 주므로 편집하지 않는다(글자 편집기로 다룰 수 없음).
 - **SWT와 다른 점:** 키가 없을 때 SWT는 가상 키를 정하는 대화상자(`ValidateUniqueKeyUsageDialog`, "모든 열을 키로")를 띄우지만 Swing은 읽기 전용으로 둔다(잘못된 행을 고칠 위험을 피함).
   SWT에서 가상 키를 이미 정해 둔 테이블은 모델이 그 키를 돌려주므로 편집할 수 있다. 조인 결과에서 한 테이블의 열만 고르면(`select a.* from Artist a join Album b …`) 단일 원본이 그 테이블이고
   키가 있으면 SWT처럼 편집할 수 있다(키로 찾으므로 안전하다).
@@ -4609,3 +4610,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   이유가 남던 것(결함 417, `chromite/grid-invalid-value-status`). 날짜·시각 열의 읽지 못한 글자가 보류 변경이 되는 것을 적음. 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "G단계에서 남긴 것"과 저장 전 미리 보기의 upstream 대비 변경점: 연쇄 삭제는 미리 보기의 "자식 행도 삭제"로 넣음(앱 변경 453, SWT 이식 P41,
   `chromite/port-delete-with-child-rows`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "편집 가능 판단"의 열 단위: 데이터베이스가 늘 값을 만드는 열은 읽기 전용(결함 460, `chromite/defect-460-generated-columns-readonly`,
+  [swing-grid-editing.md](swing-grid-editing.md) "데이터베이스가 만드는 열"). 회귀 테스트는 실행하지 않았다.

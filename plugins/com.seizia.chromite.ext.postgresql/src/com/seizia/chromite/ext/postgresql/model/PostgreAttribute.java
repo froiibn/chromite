@@ -56,9 +56,12 @@ import java.util.function.Function;
  * 변경 이력:
  * - 2026-12-06 identity 속성은 정수 형식의 열에서만 편집할 수 있음 (docs/chromite/schema-compare.md
  *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-19 생성 열과 GENERATED ALWAYS identity는 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways()}): 결과 그리드에서
+ *   읽기 전용 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
-    implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable
+    implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
+    DBSAttributeGenerated
 {
     private static final Log log = Log.getLog(PostgreAttribute.class);
 
@@ -351,6 +354,16 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         // Also check sequence in def value
         final String def = getDefaultValue();
         return def != null && def.contains("nextval(");
+    }
+
+    /**
+     * A generated column, or an identity GENERATED ALWAYS (a statement sets its value only with OVERRIDING SYSTEM VALUE,
+     * which the result set editor doesn't write; UPDATE only to DEFAULT). Serial columns and identities BY DEFAULT take
+     * a given value.
+     */
+    @Override
+    public boolean isGeneratedAlways() {
+        return isGeneratedColumn || identity == PostgreAttributeIdentity.GENERATED_ALWAYS;
     }
 
     @Nullable
