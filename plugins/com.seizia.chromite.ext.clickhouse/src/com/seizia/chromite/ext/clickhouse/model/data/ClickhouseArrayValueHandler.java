@@ -42,6 +42,13 @@ import java.sql.Array;
 import java.sql.SQLException;
 import java.util.*;
 
+/**
+ * ClickHouse Array value handler.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the error of an array type that can't be resolved keeps its cause (the parser's error was lost)
+ *   (defect 451, docs/chromite/swing-value-editors.md).
+ */
 public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
     private static final Log log = Log.getLog(ClickhouseArrayValueHandler.class);
 
@@ -286,7 +293,7 @@ public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
                 type.getFullTypeName()
             );
         } catch (DBException e) {
-            throw new DBCException("Can't resolve array data type " + type.getFullTypeName());
+            throw new DBCException("Can't resolve array data type " + type.getFullTypeName(), e);
         }
         if (arrayType == null) {
             throw new DBCException("Can't resolve array data type " + type.getFullTypeName());
