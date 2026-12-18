@@ -25,6 +25,10 @@
 #   that got none are printed and kept in neighbor-*.json outside the compared part.
 # - 2026-12-05 The tag's deploy script runs with Windows' OpenSSH and curl first on PATH (Invoke-WithWindowsTools):
 #   started from Git Bash it found Git's ssh, scp and curl.
+# - 2026-12-19 Git's ssh-keyscan (the host key fallback) is found from 'git --exec-path' (Find-GitKeyscan): counted
+#   two folders up from the git on PATH, it was looked for in Git\mingw64 when pwsh was started from Git Bash, was not
+#   found, and the 26.2.6 preflight printed BAD twice with the text of a different key. A missing fallback and a read
+#   without any key now say so in the BAD line.
 
 $script:NeighborChangedCode = 3
 
@@ -60,6 +64,20 @@ function Get-ProductionDeployArgs([string]$Script, [string]$Ver, [int]$Gen, [str
         '-Target', (Get-Cfg 'production.target'), '-Port', "$(Get-Cfg 'production.port')",
         '-IdentityFile', (Resolve-UserPath (Get-Cfg 'production.identityFile')), '-KnownHosts', (Resolve-UserPath (Get-Cfg 'production.knownHosts')),
         '-RemoteRoot', (Get-Cfg 'production.root'), '-SiteUrl', (Get-Cfg 'production.siteUrl').TrimEnd('/'), '-WorkDir', $WorkDir, '-Yes')
+}
+
+# Git for Windows' ssh-keyscan, the second choice of the host key read. The git on PATH is <Git>\cmd\git.exe when pwsh
+# was started from PowerShell and <Git>\mingw64\bin\git.exe when it was started from Git Bash, so no fixed number of
+# folders up from it is the install folder. 'git --exec-path' (<Git>\mingw64\libexec\git-core) is git's own answer in
+# both shells; the folders above it are searched for usr\bin\ssh-keyscan.exe. Returns Path, or no Path and Reason.
+function Find-GitKeyscan {
+    $exec = Get-GitLine @('--exec-path')
+    if (-not $exec) { return [pscustomobject]@{ Path = $null; Reason = 'git --exec-path failed' } }
+    for ($d = [IO.Path]::GetFullPath($exec); $d; $d = [IO.Path]::GetDirectoryName($d)) {
+        $p = [IO.Path]::Combine($d, 'usr', 'bin', 'ssh-keyscan.exe')
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return [pscustomobject]@{ Path = $p; Reason = $null } }
+    }
+    return [pscustomobject]@{ Path = $null; Reason = "no usr\bin\ssh-keyscan.exe in any folder above git --exec-path $exec" }
 }
 
 function Invoke-StageDeploy {
@@ -140,28 +158,39 @@ function Invoke-StageDeploy {
     $keyType = 'ed25519'
     foreach ($l in $pinned) { if ($l -match '\((\w+)\)\s*$') { $keyType = $Matches[1].ToLowerInvariant() } }
     # Windows OpenSSH 9.5 ssh-keyscan stops with "choose_kex: unsupported KEX method sntrup761x25519-sha512" against
-    # newer servers; then Git for Windows' ssh-keyscan is used. Neither logs in.
+    # newer servers; then Git for Windows' ssh-keyscan is used (Find-GitKeyscan). Neither logs in.
     # Both exit 1 and print no key line for every failure (on this PC: name lookup, refused, reset, no answer within
     # its 5 s, a banner and then a closed connection; Git's prints its error texts on stderr, merged into Lines), so
     # "no line '<host> <type> AAAA...'" is no answer and the read is asked again (Invoke-ReadAgain). Any key line is
-    # an answer and goes to the fingerprint check below as it is.
+    # an answer and goes to the fingerprint check below as it is. A read that ends without any key line is BAD with
+    # its own text (and the reason when Git's ssh-keyscan was not found), never with the text of a different key.
+    $keyLine = '^\S+\s+\S+\s+AAAA[0-9A-Za-z+/]+=*\s*$'
+    $gitScan = Find-GitKeyscan
     $scan = Invoke-ReadAgain 'ssh-keyscan of the server' {
         $s = Invoke-Native -Exe $keyscan -Arguments @('-p', "$port", '-t', $keyType, $address) -AllowFail -Quiet
         if ($s.Code -or -not @($s.Lines | Where-Object { $_ -notmatch '^#' -and $_.Trim() })) {
-            $gitScan = Join-Path (Split-Path (Split-Path (Get-Command git -ErrorAction Stop).Source)) 'usr/bin/ssh-keyscan.exe'
-            if (Test-Path -LiteralPath $gitScan) {
-                Say "ssh-keyscan of $keyscan failed ($((@($s.Lines) | Select-Object -Last 1))): using $gitScan"
-                $s = Invoke-Native -Exe $gitScan -Arguments @('-p', "$port", '-t', $keyType, $address) -AllowFail -Quiet
+            $failed = "ssh-keyscan of $keyscan failed ($((@($s.Lines) | Select-Object -Last 1)))"
+            if ($gitScan.Path) {
+                Say "${failed}: using $($gitScan.Path)"
+                $s = Invoke-Native -Exe $gitScan.Path -Arguments @('-p', "$port", '-t', $keyType, $address) -AllowFail -Quiet
+            } else {
+                Say "${failed}: no fallback, Git's ssh-keyscan was not found ($($gitScan.Reason))"
             }
         }
         $s
-    } { param($k) if (-not @($k.Lines | Where-Object { $_ -match '^\S+\s+\S+\s+AAAA[0-9A-Za-z+/]+=*\s*$' })) { "exit $($k.Code), no key line" } }
+    } { param($k) if (-not @($k.Lines | Where-Object { $_ -match $keyLine })) { "exit $($k.Code), no key line" } }
     $scanFile = Join-Path (Get-ReleaseDir $ver) 'keyscan.tmp'
     [IO.File]::WriteAllText($scanFile, ((@($scan.Lines) | Where-Object { $_ -notmatch '^#' }) -join "`n") + "`n")
     $scanned = (Invoke-Native -Exe $keygen -Arguments @('-lf', $scanFile) -AllowFail -Quiet).Text
     Remove-Item -LiteralPath $scanFile -Force
     $scanOk = $scanned -match [regex]::Escape($fingerprint)
-    Test-Check "ssh-keyscan of the server returns the pinned key ($fingerprint)" $scanOk "$scanned (a different key: the server may have moved - ask the user, never weaken host key checking)"
+    if (@($scan.Lines | Where-Object { $_ -match $keyLine })) {
+        $scanDetail = "$scanned (a different key: the server may have moved - ask the user, never weaken host key checking)"
+    } else {
+        $scanDetail = "no host key was read, so none was compared: $((@($scan.Lines) | Select-Object -Last 1))"
+        if (-not $gitScan.Path) { $scanDetail += "; Windows' ssh-keyscan failed and Git's was not found ($($gitScan.Reason))" }
+    }
+    Test-Check "ssh-keyscan of the server returns the pinned key ($fingerprint)" $scanOk $scanDetail
     Test-Check 'the identity file exists (path only, never read)' (Test-Path -LiteralPath $identity -PathType Leaf) 'missing'
 
     $before = Get-NeighborSnapshot

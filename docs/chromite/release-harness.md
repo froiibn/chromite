@@ -37,7 +37,7 @@ PowerShell에서 시작하든 Git Bash에서 시작하든(`pwsh -File …`) 같�
 | `curl.exe` 8.x(Schannel) | `%SystemRoot%\System32\curl.exe` | `Get-Http`, `Get-HttpHead`(피드, `verify`, 이웃 스냅숏, 리허설 사이트) |
 | `ssh`, `scp`, `curl.exe`(태그의 배포 스크립트 안) | 배포 스크립트를 실행하는 동안 PATH 맨 앞에 `System32\OpenSSH`와 `System32` | `rehearse`의 씨앗·리허설 배포, `deploy`의 운영 배포 |
 | `ssh`, `scp`, `ssh-keygen`, `ssh-keyscan`(리허설 호스트) | 설정 `rehearsal.sshExe`와 같은 폴더 | `rehearse`, `deploy` 배포 전 확인 |
-| Git의 `ssh-keyscan` | `git`의 위치에서 `usr/bin/ssh-keyscan.exe` | `deploy` 배포 전 확인: Windows OpenSSH 9.5가 새 서버의 키 교환을 못 할 때의 두 번째 선택(일부러 둔 것) |
+| Git의 `ssh-keyscan` | `git --exec-path`(`<Git>/mingw64/libexec/git-core`)에서 위로 올라가며 처음 나오는 `usr\bin\ssh-keyscan.exe`(`Deploy.ps1`의 `Find-GitKeyscan`). PATH의 `git` 위치는 두 셸에서 달라 쓰지 않는다 | `deploy` 배포 전 확인: Windows OpenSSH 9.5가 새 서버의 키 교환을 못 할 때의 두 번째 선택(일부러 둔 것) |
 | `git`, `gh`, `pwsh`, `powershell.exe` | PATH | 같은 이름의 다른 프로그램이 없다. Git Bash의 `git`은 `mingw64/bin/git.exe`, PowerShell의 `git`은 `cmd/git.exe`로 같은 Git 설치다 |
 
 System32의 프로그램이 없으면 그 경로를 적고 멈춘다(`… is missing: the harness uses Windows' own tar.exe`). 배포 스크립트의 PATH 바꾸기는 그 실행 동안만이고 끝나면 되돌린다.
@@ -108,6 +108,8 @@ PowerShell에서는 이 폴더들이 이미 앞에 있어 달라지는 것이 �
 - `siteHost`의 DNS A 기록 = `production.address`.
 - 고정한 known_hosts에 설정의 지문이 있고, 서버 주소 항목이 있고, `ssh-keyscan`(로그인 없음)으로 받은 키의 지문이 같은지. 다르면 서버가 옮겨졌을 수 있으니 멈추고 사용자에게 묻는다. 호스트 키 검사를 끄지 않는다.
   Windows OpenSSH 9.5의 `ssh-keyscan`은 이 서버에 "unsupported KEX method sntrup761x25519-sha512"로 실패해서, 그때는 Git for Windows의 `ssh-keyscan`을 쓴다.
+  키를 하나도 받지 못하고 끝나면 BAD 줄에 "no host key was read, so none was compared"와 마지막 출력 줄을 적는다. Git의 `ssh-keyscan`을 찾지 못했으면 그 이유도 적는다
+  ("Git's was not found (…)"). 다른 키를 받았을 때만 "a different key"라고 적는다.
 - 키 파일이 있는지(`Test-Path`만). 경로는 PowerShell이 풀고(`~` → `$HOME`) POSIX 셸에 넘기지 않는다. 내용을 읽거나 복사하거나 출력하지 않는다.
 - 이웃 스냅숏: `neighbor.status200`의 주소가 모두 200, `neighbor.feed`의 파일 목록을 `logs/neighbor-before.json`에 저장.
 
@@ -250,6 +252,10 @@ pwsh -NoProfile -File tools/release/release.ps1 -Stage cleanup -Version <버전>
   `Get-Http`·`Get-HttpHead`(운영 피드 200), 없는 프로그램의 멈춤, `-Stage status`(다른 작업 폴더). 같은 Git Bash에서 예전 호출(맨 이름 `tar.exe`)은
   `/usr/bin/tar: Cannot connect to C: resolve failed`(exit 128)로 재현됐다. Git의 `scp`는 이 PC에서 `C:\…` 로컬 경로를 제대로 읽었다: `ssh`·`scp`는 실패가 확인된 것이 아니라
   다른 OpenSSH(Git의 9.0p1, Windows의 9.5p2)라서 맞춘 것이다.
+- Git의 `ssh-keyscan` 찾기(2026-12-19): `deploy` 자체는 이 변경 뒤 돌지 않았고 서버에 `ssh-keyscan`을 보내지 않았다. `Common.ps1`과 `Deploy.ps1`을 불러
+  `Find-GitKeyscan`과 `Deploy.ps1`의 호스트 키 읽기 블록을 그대로, `ssh-keyscan` 호출만 가짜로 바꿔 PowerShell과 Git Bash에서 시작한 pwsh 두 곳에서 돌렸다.
+  두 곳 모두 같은 Git의 `ssh-keyscan`을 찾았고(PATH의 `git`은 `cmd\git.exe`와 `mingw64\bin\git.exe`), 키 없음·다른 키·같은 키·대체 없음·`git --exec-path` 실패의 BAD/OK 문구가 같았다.
+  같은 Git Bash에서 예전 계산은 `Git\mingw64\usr\bin\ssh-keyscan.exe`를 찾아 없었다.
 
 ## upstream 대비 변경점
 
@@ -276,3 +282,7 @@ DBeaver에는 없다. 모두 Chromite에서 새로 만들었다(`tools/release/r
   원인: `Rehearse.ps1`이 `tar.exe`를 맨 이름으로 불렀고, Git Bash에서 물려받은 PATH에서는 Git의 GNU tar 1.34가 먼저 잡혀 `D:\…`를 원격 호스트 `D`로 읽었다.
   같은 원인으로 `curl.exe`(Git의 curl 7.84, OpenSSL)와 태그 배포 스크립트의 `ssh`·`scp`(Git의 MSYS OpenSSH)도 다른 프로그램이 잡혔다. Windows의 tar·curl을 전체 경로로 부르고
   (`Get-WindowsTool`), 배포 스크립트는 `System32\OpenSSH`와 `System32`를 PATH 앞에 둔 채 실행한다(`Invoke-WithWindowsTools`). 없으면 경로를 적고 멈춘다. 단계가 하는 일은 같다.
+- 2026-12-19 Git Bash에서 시작한 26.2.6 `deploy`의 배포 전 확인이 호스트 키 줄에서 두 번 BAD로 멈췄다(2026-12-16, PowerShell에서는 통과, 서버의 키는 같았다).
+  원인: Git의 `ssh-keyscan`을 PATH의 `git` 위치에서 두 폴더 위로 찾았는데, Git Bash의 `git`은 `mingw64\bin\git.exe`라 `Git\mingw64`에서 찾아 없었고,
+  Windows의 `ssh-keyscan` 실패만 남아 빈 결과가 "a different key" 문구로 BAD가 됐다. `git --exec-path`에서 위로 올라가며 찾고(`Find-GitKeyscan`),
+  키를 하나도 받지 못한 BAD와 대체 `ssh-keyscan`이 없는 이유를 따로 적는다. `tools/release`에서 `git`·`ssh` 위치로 경로를 만드는 곳은 여기 하나였다(태스크 438).
