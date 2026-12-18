@@ -55,11 +55,17 @@ import java.util.stream.Collectors;
  * 설계: the defaults of the arguments come as one text for the whole list ({@code arg_defaults}, the server's
  * {@code pg_get_expr(proargdefaults, 0)}) and belong to the last input arguments (OUT and TABLE arguments have none).
  * The text is split by SQL quoting ({@link PostgreUtils#splitExpressionList}), as it is a list of expressions, not of values.
+ * The signature in SQL ({@link #makeOverloadedName} with {@code quote}: DROP, COMMENT ON, ALTER ... OWNER TO / RENAME TO,
+ * GRANT) writes each argument type as the data type model writes it in DDL ({@link PostgreDataType#getFullyQualifiedName}),
+ * so it names the routine whatever the type names and the search path are; the navigator name keeps the short form.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
  *   literal, call or array, or a line break inside a literal, shifted defaults onto the wrong parameters in Object Details
  *   and in the declaration written where the server gives no definition (defect 467, docs/chromite/postgresql-routine-defaults.md).
+ * - 2026-12-19 Chromite: the signature in SQL writes argument types quoted and schema-qualified as in DDL; it wrote the bare
+ *   names of public and catalog types, so a type such as "a,b", "My Type" or "select" made the DDL tab's DROP line, COMMENT
+ *   ON, owner change, GRANT, rename and drop fail (defect 468, docs/chromite/postgresql-routine-signature.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -849,7 +855,12 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             }
             final PostgreDataType dataType = param.getParameterType();
             final PostgreSchema typeContainer = dataType.getParentObject();
-            if (typeContainer.isPublicSchema() || typeContainer.isCatalogSchema()) {
+            if (quote) {
+                // SQL text: the type as the data type model writes it in DDL (catalog types by their name, other types
+                // schema-qualified and quoted where needed), so that a name such as "My Type", "a,b" or "select" and a
+                // type that is not on the session's search path still resolve to the argument's own type
+                parameter.add(dataType.getFullyQualifiedName(DBPEvaluationContext.DDL));
+            } else if (typeContainer.isPublicSchema() || typeContainer.isCatalogSchema()) {
                 parameter.add(dataType.getName());
             } else {
                 parameter.add(dataType.getFullyQualifiedName(DBPEvaluationContext.DDL));

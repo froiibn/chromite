@@ -54,10 +54,13 @@ import java.util.regex.Pattern;
  *
  * 설계: the argument defaults ({@code sys_get_expr(proargdefaults, 0)}, one text for the whole list) are split as the
  * PostgreSQL routine splits them ({@link PostgreUtils#splitExpressionList}), so both read the same server text alike.
+ * The signature in SQL writes argument types as the PostgreSQL routine does ({@link PostgreProcedure#makeOverloadedName}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
  *   with a comma or line break to the wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
+ * - 2026-12-19 Chromite: the signature in SQL writes argument types quoted and schema-qualified as in DDL, not the bare
+ *   names of public and catalog types (defect 468, docs/chromite/postgresql-routine-signature.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -754,7 +757,10 @@ public class KingbaseProcedure extends PostgreProcedure{
             }
             final PostgreDataType dataType = param.getParameterType();
             final PostgreSchema typeContainer = dataType.getParentObject();
-            if (typeContainer.isPublicSchema() || typeContainer.isCatalogSchema()) {
+            if (quote) {
+                // SQL text: the type as the data type model writes it in DDL, as PostgreProcedure#makeOverloadedName
+                parameter.add(dataType.getFullyQualifiedName(DBPEvaluationContext.DDL));
+            } else if (typeContainer.isPublicSchema() || typeContainer.isCatalogSchema()) {
                 parameter.add(dataType.getName());
             } else {
                 parameter.add(dataType.getFullyQualifiedName(DBPEvaluationContext.DDL));
