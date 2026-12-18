@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 111 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기)를 더함. 2026-12-19 결과 표 표시 6키) |
+| 추가함 | 112 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
-| 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 189 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
+| 효과 없음 | 184 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -1197,7 +1197,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Query Manager, Error Logs | **추가함**(2026-11-08 오후, Options > Logs): SQL 로그 파일 5키, 디버그 로그 크기·개수 |
 | Navigator(정렬), Notifications(긴 작업 알림) | **추가함**(2026-11-08 오후, Options > Object Explorer·Notifications): 정렬 3키, 알림 2키. 폴더 자리 표시는 효과 없음. 2026-12-15 Notifications에 정보 알림 표시·닫힘 시간·작업 완료 소리 3키(앱 변경 379). 소리 크기는 효과 없음(시스템 소리에 크기가 없음), 알림 종류별 표는 두지 않음 |
 | Data Transfer(매핑 3키), Code Completion(3키) | **추가함**(2026-11-08 오후, 연결별 값 있음). 단어 완성(hippie)은 효과 없음 |
-| Dictionaries | 효과 없음(2026-11-08 확인: 사전 화면이 Swing에 없음) |
+| Dictionaries | `dictionary.max.rows`는 2026-11-08부터 참조 값 고르기가 읽음(화면 없음, 다음 작업). 설명 열 패턴은 효과 없음(2026-11-08 확인: 사전 화면이 Swing에 없음) |
 | Altibase, CUBRID, Mimer | **추가함**(2026-11-08 오후, Options > Altibase·CUBRID·Mimer SQL). Altibase 실행 계획 방식은 두지 않음(계획 보기가 문장을 실행) |
 | Expert Settings | SSL/TLS 디버그와 선호 IP 주소 **추가함**(2026-12-15, Options > Connections의 네트워크 절, 다시 시작한 뒤 적용). 선호 IP 스택은 효과 없음(JDK가 네트워크 라이브러리를 적재할 때 읽어 시작 인수로만 정함, 위 "Options > Connections") |
 | Network Profiles | 다음 작업: 전역·프로젝트 네트워크 프로필 편집(지금은 연결이 쓰는 프로필을 읽기 전용으로 보임) |
@@ -1352,6 +1352,10 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   `OptionsDialog`는 고치지 않음(재구성 브랜치와 병합 충돌을 피하려고).
 - 2026-11-12 안쪽 스크롤 창이 더 움직일 수 없으면 휠을 바깥 스크롤 창에 넘김(`ChromiteScrollPaneUI`, 모든 스크롤 창), 옵션 페이지 휠 한 칸을 약 세 줄로
   (`PAGE_SCROLL_UNIT` 44)(앱 변경 #97, `chromite/options-wheel-scroll`, 위 "휠 스크롤 (#97)"). 회귀 테스트는 실행하지 않았다.
+- 2026-11-12 MCP 서버 설명과 템플릿 안내를 줄 바꾸는 글(`WrappingNote`)로(앱 변경 #71 b, `chromite/visual-recheck-fixes`), 위 "잘리던 한 줄 안내". 회귀 테스트는 실행하지 않았다.
+- 2026-11-12 `WrappingNote`는 공백에서만 줄을 바꿈(한국어 낱말 가운데서 끊던 것, #71 검토 후속), 위 "잘리던 한 줄 안내"의 "줄 바꾸는 자리". 회귀 테스트는 실행하지 않았다.
+- 2026-11-12 메시지 대화상자의 글도 같은 줄 바꿈(`WrappingNote.breakOffset`, `MessageArea`, 앱 변경 #82, `chromite/small-fixes-r3`), 위 "메시지 대화상자도 같은 줄 바꿈". 회귀 테스트는 실행하지 않았다.
+- 2026-11-12 #82 검토 후속: `MessageArea`는 낱말 단위로 줄을 바꿀 때만 줄 바꿈 보기를 씀(`lineWrap`이 꺼져 있으면 Swing 보기 그대로), 위 "메시지 대화상자도 같은 줄 바꿈". 회귀 테스트는 실행하지 않았다.
 - 2026-11-13 HTML 라벨로 접던 안내 8곳(연결·설정 내보내기와 가져오기, 다른 도구에서 가져오기, 셸 명령 페이지와 승인, 초기화 SQL 승인, URL 안내)을
   `WrappingNote`로: 한국어 낱말 가운데서 끊지 않음. `WrappingNote`에 가장 넓은 폭과 라벨 글꼴을 기본값으로 넣는 UI(앱 변경 #90,
   `chromite/html-label-wrapping`, 위 "HTML 라벨 안내"). 회귀 테스트는 실행하지 않았다.
@@ -1359,8 +1363,13 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   (`WrappingNote.MessageArea`), 굵은 글씨·가운데 맞춤 안내(위 "HTML 라벨 안내 2차"). 회귀 테스트는 실행하지 않았다.
 - 2026-11-17 연결 대화상자 Settings 탭의 왼쪽 배치 탭을 Options와 같은 페이지 목록(`JList` + `CardLayout`, `OptionsDialog.PageListRenderer` 공유)으로
   (앱 변경 #150, `chromite/connection-settings-sidebar`, 위 "연결 Settings 탭의 페이지 목록 (#150)"). 회귀 테스트는 실행하지 않았다.
+- 2026-11-22 "Errors and Timeouts"의 "취소는 늘 가장 안쪽 블록(문장)만"을 바로잡음(가장 안쪽 블록은 세션일 수도 있음), 다른 세션 뒤에서 기다리는 취소(앱 변경 #161,
+  [cancel-busy-connection.md](cancel-busy-connection.md)).
 - 2026-11-28 Connection Types의 "편집 제한 해제" 스위치: 운영 유형이 막거나 확인하는 것의 정리와, 데이터 변경 확인·데이터/구조 편집·가져오기 제한을
   한 번에 끄는 스위치(새 저장 값 없음, 기본 꺼짐)(VOC 191, `chromite/production-edit-option`, 위 "운영 연결의 편집 제한"). 회귀 테스트는 실행하지 않았다.
+- 2026-11-28 보기가 `Scrollable`이 아니고 막대 단위를 정하지 않은 스크롤 창은 휠 단위 16(`ChromiteScrollPaneUI`, 모든 스크롤 창): 연결 대화상자 Options의
+  연결 속성 탭이 휠 한 칸에 3px만 움직이던 문제. `ConnectionNetworkPage`·`ConnectionSettingsOverrides`가 막대에 주던 16은 지움(VOC 192,
+  `chromite/connection-dialog-scroll`, 위 "스크롤 단위 기본값 (VOC 192)"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Options > PostgreSQL(새 PostgreSQL 연결의 공급자 속성 처음 값 7키, 새 연결 대화상자가 채움)과 Options > H2(허용 클래스), H2 오류 글이 가리키는 곳을
   Tools > Options > H2로(앱 변경 365, `chromite/port-options-postgresql-h2`, 위 "Options > PostgreSQL, H2"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Query Results의 "중첩 값(배열, 구조체)을 열로 펼쳐 보기" 확인란과 문구 키를 지움: 결과 표가 중첩 바인딩을 그리지 않아 효과가 없음
@@ -1384,10 +1393,18 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-15 Query Execution에 문장 시간 제한(`statement.timeout`), Notifications에 커밋·롤백 뒤 알림(`transaction.show.notifications`)(결정 D3·D4, 앱 변경 392,
   `chromite/port-isolation-timeout-tx-notice`, [transactions.md](transactions.md) "문장 시간 제한"·"커밋·롤백 뒤 알림"). 요약 수(추가함 101, 효과 없음 199),
   두 페이지 표, 페이지별 정리(Transactions, SQL Processing), "다음 작업" 14, 부록 갱신. 회귀 테스트는 실행하지 않았다.
+- 2026-12-15 Options &gt; Editor에 Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기)과 Generate SQL(생성 옵션 열두 개) 구역(앱 변경 412, P09,
+  SWT 대조 B-S45·S31·S41, `chromite/port-editor-small-tools`, 위 "Options > Editor > Code Editing", "Options > Editor > Generate SQL"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Options > Data Transfer의 대체 출력 폴더(`fallbackOutputDirectory`, 전역 페이지만). 키 표의 "효과 없음(읽는 곳 없음)"은 틀렸다:
   `StreamTransferConsumer`가 읽는다(앱 변경 411, [swing-data-transfer.md](swing-data-transfer.md) "대체 출력 폴더").
+- 2026-12-19 Query Results에 "결과 표" 절(한 행 걸러 배경색, 고른 칸이 있는 행 강조, 열 너비를 값에만 맞추기, 숫자·날짜 오른쪽 정렬, 공백 문자 표시)과 결과 표의
+  "이진 표시 형식" 메뉴(B-R26·B-R15, 앱 변경 452, P03, `chromite/port-grid-display-settings`, 위 "결과 표 표시"). 요약 수(추가함 111, 효과 없음 189),
+  페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 Drivers의 Maven 저장소: 비운 사용자 이름·비밀번호와 제거한 저장소의 인증 값이 보안 저장소에 남아 다시 시작하면 되살아나던 것을 고침
   (`MavenRegistry.saveConfiguration`, 결함 456, `chromite/defect-456-ssh-port-decimal`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 결과 요약을 부록의 행으로 다시 셈(추가함 112, 이미 있음 7, 공급자 속성 7, 규칙상 두지 않음 5, 다음 작업 4, 효과 없음 184, 계 319).
+  전 요약(추가함 111, 다음 작업 0, 효과 없음 189)에는 대체 출력 폴더(앱 변경 411)와, 2026-11-08부터 읽는 스마트 커밋 2키·절전 때 닫기·`dictionary.max.rows`가
+  빠져 있었다. 페이지별 정리의 Dictionaries 줄도 부록에 맞춤. 부록 뒤에 있던 변경 이력 여덟 항목을 날짜 자리로 옮김(글은 그대로)(앱 변경 461, 문서만).
 
 ## 부록: 키별 상태
 
@@ -1714,17 +1731,3 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | SQL Processing | `statement.timeout` | **추가함**: Options > Query Execution의 문장 시간 제한, 연결별 값 있음(2026-12-15, 앱 변경 392) |
 | macOS Mouse | `macos.tooltip.delay` | 효과 없음(읽는 곳 없음) |
 | macOS Mouse | `macos.tooltip.delay.enabled` | 효과 없음(읽는 곳 없음) |
-- 2026-11-12 MCP 서버 설명과 템플릿 안내를 줄 바꾸는 글(`WrappingNote`)로(앱 변경 #71 b, `chromite/visual-recheck-fixes`), 위 "잘리던 한 줄 안내". 회귀 테스트는 실행하지 않았다.
-- 2026-11-12 `WrappingNote`는 공백에서만 줄을 바꿈(한국어 낱말 가운데서 끊던 것, #71 검토 후속), 위 "잘리던 한 줄 안내"의 "줄 바꾸는 자리". 회귀 테스트는 실행하지 않았다.
-- 2026-11-12 메시지 대화상자의 글도 같은 줄 바꿈(`WrappingNote.breakOffset`, `MessageArea`, 앱 변경 #82, `chromite/small-fixes-r3`), 위 "메시지 대화상자도 같은 줄 바꿈". 회귀 테스트는 실행하지 않았다.
-- 2026-11-12 #82 검토 후속: `MessageArea`는 낱말 단위로 줄을 바꿀 때만 줄 바꿈 보기를 씀(`lineWrap`이 꺼져 있으면 Swing 보기 그대로), 위 "메시지 대화상자도 같은 줄 바꿈". 회귀 테스트는 실행하지 않았다.
-- 2026-11-22 "Errors and Timeouts"의 "취소는 늘 가장 안쪽 블록(문장)만"을 바로잡음(가장 안쪽 블록은 세션일 수도 있음), 다른 세션 뒤에서 기다리는 취소(앱 변경 #161,
-  [cancel-busy-connection.md](cancel-busy-connection.md)).
-- 2026-11-28 보기가 `Scrollable`이 아니고 막대 단위를 정하지 않은 스크롤 창은 휠 단위 16(`ChromiteScrollPaneUI`, 모든 스크롤 창): 연결 대화상자 Options의
-  연결 속성 탭이 휠 한 칸에 3px만 움직이던 문제. `ConnectionNetworkPage`·`ConnectionSettingsOverrides`가 막대에 주던 16은 지움(VOC 192,
-  `chromite/connection-dialog-scroll`, 위 "스크롤 단위 기본값 (VOC 192)"). 회귀 테스트는 실행하지 않았다.
-- 2026-12-15 Options &gt; Editor에 Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기)과 Generate SQL(생성 옵션 열두 개) 구역(앱 변경 412, P09,
-  SWT 대조 B-S45·S31·S41, `chromite/port-editor-small-tools`, 위 "Options > Editor > Code Editing", "Options > Editor > Generate SQL"). 회귀 테스트는 실행하지 않았다.
-- 2026-12-19 Query Results에 "결과 표" 절(한 행 걸러 배경색, 고른 칸이 있는 행 강조, 열 너비를 값에만 맞추기, 숫자·날짜 오른쪽 정렬, 공백 문자 표시)과 결과 표의
-  "이진 표시 형식" 메뉴(B-R26·B-R15, 앱 변경 452, P03, `chromite/port-grid-display-settings`, 위 "결과 표 표시"). 요약 수(추가함 111, 효과 없음 189),
-  페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
