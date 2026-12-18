@@ -1255,8 +1255,8 @@ getDefaultInstance()`), 같은 문맥에서 도는 다른 쿼리 창이 없으�
   기존 글은 맞지 않았다: `window_txn_message`는 "세션을 끝내면 트랜잭션이 끝납니다"(세션은 끝나지 않음), `window_move_txn_message`는 "취소하면 실행하지 않습니다".
 - 질문이 닿는 길: 창 닫기 하나의 길(`MainFrame.closeQueryWindow`)을 쓰는 탭 닫기 단추·가운데 누름·탭 메뉴, 모든 탭 닫기·다른 탭 닫기(왼쪽부터 하나씩 닫으므로 같은 DB의
   마지막 창에서 한 번 묻는다), 별도 창의 닫기, 오른쪽 칸의 닫기, 그리고 연결 변경.
-- 묻지 않는 경우(전과 같음): 연결의 기본 DB의 주 세션(다음 새 창이 그 세션을 보인다), 같은 DB에 묶인 다른 창이 남을 때(그 창의 상태 줄·닫기 질문이 보인다), 자기 세션 창
-  (전처럼 `window_txn_message`), DB가 인스턴스가 아닌 드라이버(SQL Server·MySQL/MariaDB·Oracle 등: 공유 창의 문맥은 늘 기본 인스턴스의 것).
+- 묻지 않는 경우: 같은 DB에 묶인 다른 창이 남을 때(그 창의 상태 줄·닫기 질문이 보인다), 자기 세션 창(전처럼 `window_txn_message`). 연결의 기본 DB의 주 세션
+  (DB가 인스턴스가 아닌 드라이버의 공유 창 포함)도 마지막 창이 떠날 때 같은 질문을 한다(2026-12-19, 아래 "함께 쓰는 주 세션의 마지막 창이 떠날 때").
 - 다른 길(바꾸지 않음): 연결 끊기·다시 연결·Chromite 끝내기는 모든 인스턴스의 문맥을 보는 기존 질문(`ExitTransactionCheck.findActive`)이 이미 묻는다. 창의 스키마 선택은 같은 DB
   안이라 세션을 떠나지 않는다. Query Library 실행은 위 절의 질문. 유휴 트랜잭션 알림도 모든 인스턴스를 본다(`IdleTransactionMonitor`, 코드 읽기).
 
@@ -1270,6 +1270,46 @@ getDefaultInstance()`), 같은 문맥에서 도는 다른 쿼리 창이 없으�
 | `MainFrame` | 주석만(`confirmClose`) |
 
 **확인:** 아래 "확인 기록 (2026-12-02, 다른 DB에 묶인 마지막 창이 떠날 때)".
+
+## 함께 쓰는 주 세션의 마지막 창이 떠날 때 (2026-12-19, 결함 449)
+
+**보고:** 앱 변경 448(결과 탭을 따로 창으로) 작업 중 코드 읽기. 연결의 기본 주 세션을 함께 쓰는 쿼리 창(설정 "함께 씀", "단일 연결", SQLite 같은 내장 DB)을
+닫으면 그 세션에 열린 트랜잭션이 있어도 묻지 않고 닫혔다(`SqlEditorPanel.confirmEndSession`이 기본 인스턴스의 문맥이면 `true`). 사용자 원칙(2026-11-08)
+"실제로 쥐고 있을 때만 하라. 이 기능의 목적은 사고의 방지이다. 트랜잭션 활성에 안 잡혔는데 실제로 잡혀 있다면 제품 신뢰성의 큰 문제가 된다."와 열린 트랜잭션을
+숨기지 않는다는 규칙에 맞지 않는다.
+
+**고치기 전 사실(`origin/command` `2d76ee7afa` 빌드, 아래 확인 기록).** PostgreSQL 연결 PGS(수동 커밋, 함께 씀) 창 하나에서 `INSERT` 뒤 창 닫기: 저장 질문만 나오고
+닫혔다. 그 뒤
+- 서버: 주 세션이 `idle in transaction`, `backend_xid` 있음, 표에 `RowExclusiveLock`을 쥠(관리 세션의 `pg_locks`).
+- 앱: 쿼리 관리자 상태는 열림(`Main <postgres>`, 문장 1), 그 트랜잭션을 보이는 창이 없음. 메인 창의 상태 줄·도구 막대·Query > Commit / Roll Back은 쿼리 창의 것이라
+  아무것도 보이지 않는다. Object Explorer는 트랜잭션을 보이지 않는다.
+- 보이는 곳: Tools > Open Transactions(한 줄, 세션 `Main <postgres>`), 유휴 트랜잭션 알림(연결 유형의 기간 뒤, 기본 개발 30분), 연결 끊기·다시 연결·Chromite 끝내기의
+  질문(`ExitTransactionCheck.findActive`가 모든 문맥을 봄). 같은 연결의 새 쿼리 창을 열면 그 창의 상태 줄이 다시 보인다.
+- SQLite(내장 DB, 기본이 함께 씀) 창 하나도 같았다: 묻지 않고 닫히고, 다른 연결에서는 그 행이 보이지 않으며(커밋 안 됨), Open Transactions와 연결 끊기 질문에만 나왔다.
+
+**원인:** 2026-12-02(앱 변경 #212)의 질문(`ExitTransactionCheck.confirmWindowLeave`)을 기본 DB가 아닌 DB의 주 세션에만 걸었다. 기본 DB의 주 세션은 "다음 새 창이 그 세션을
+보인다"는 이유였다. 그러나 창이 하나도 없는 동안에는 보이는 곳이 없고, 사용자가 새 창을 열지 않으면 연결을 끊거나 끝낼 때까지 잠금을 쥔 채 남는다. Query Library 실행이
+창을 다른 세션으로 옮길 때(`QueryLibraryEditor.confirmLeaveSession`)는 이미 DB를 가리지 않고 마지막 창이면 물었다.
+
+**고친 것:** `SqlEditorPanel.confirmEndSession`에서 기본 인스턴스 예외를 지웠다. 창이 함께 쓰는 주 문맥(연결의 것이든 묶인 다른 DB의 것이든)에서 도는 다른 쿼리 창이 없으면
+(`Host.getQueryWindows`: 탭·별도 창·오른쪽 칸) 그 문맥의 열린 트랜잭션을 기존 질문(`confirmWindowLeave`, 커밋/롤백/취소, 트랜잭션이 열려 있을 때만)으로 묻는다.
+- 같은 문맥의 다른 창이 남으면 묻지 않는다. 그 창의 상태 줄이 트랜잭션을 보이고, 그 창이 마지막으로 떠날 때 묻는다.
+- 커밋·롤백은 고른 것만 하고 세션은 닫지 않는다. 취소하면 창이 그대로 남는다(연결 변경은 바뀌지 않음).
+- 새 글·새 키 없음. `{2}`는 그 세션의 DB 인스턴스 이름이다: PostgreSQL은 DB 이름(`postgres`), 인스턴스가 하나인 드라이버(SQLite, SQL Server, MySQL/MariaDB, Oracle)는
+  연결 이름(`JDBCRemoteInstance.getName`).
+- 열림의 기준은 상태 줄·끊기·끝내기와 같다([idle-transactions.md](idle-transactions.md) "트랜잭션 상태"). 그래서 쥔 것이 있는 조회 트랜잭션(PostgreSQL 수동 커밋의
+  `SELECT` 뒤 `AccessShareLock`)과 DB에 물을 수 없는 트랜잭션(SQLite의 `SELECT` 뒤 "확인하지 못함")도 묻고, 목록의 줄이 그 종류를 적는다.
+- 질문이 닿는 길은 위 절과 같다: 창 닫기 하나의 길(`MainFrame.closeQueryWindow`, 탭 닫기·모든 탭 닫기·별도 창·오른쪽 칸), 연결 변경(`changeConnection`).
+- 바꾸지 않은 길: 자기 세션 창(`window_txn_message`), 연결 끊기·다시 연결·끝내기(`findActive`), Query Library 실행, 유휴 알림, Open Transactions.
+
+**구조:**
+
+| 자리 | 바뀐 것 |
+|---|---|
+| `SqlEditorPanel` | `confirmEndSession`의 기본 인스턴스 예외 삭제 |
+| `ExitTransactionCheck`, `MainFrame` | 주석만(`confirmWindowLeave`, `confirmClose`) |
+
+**확인:** 아래 "확인 기록 (2026-12-19, 함께 쓰는 주 세션의 마지막 창이 떠날 때)".
 
 ## 지우는 DB·스키마의 미리 보기 창 (2026-12-02, 앱 변경 #216)
 
@@ -1789,6 +1829,7 @@ PGO(같은 서버, 창마다 자기 세션), MS(SQL Server 2022)·MA(MariaDB 11.
 연결 끊기 질문은 전처럼 B 창의 트랜잭션(SELECT가 연 조회 트랜잭션)도 물었다. 시험 트랜잭션은 모두 질문의 커밋·롤백이나 앱의 `IdleTransactionMonitor.commitOrRollback`
 롤백으로 끝냈다(커밋한 것은 모든 탭 닫기의 B `9` 하나). 시험 DB는 끝에 지우고 카탈로그로 확인했다(`pg_database`·`sys.databases`·`SCHEMATA`의 `chr_212%` 0개).
 `0fae35f932`(#411·#412·#413 병합 뒤) 위로 옮긴 빌드에서 B 창 닫기를 한 번 더 확인했다: 같은 질문, 롤백 뒤 `Main <chr_212_b>` `idle`, xid 없음, B 2행.
+표의 "기본 DB(A)의 마지막 공유 창"과 "MS·MA 공유 창" 줄은 이날의 동작이다. 2026-12-19부터 그 창들도 같은 질문을 한다(위 "함께 쓰는 주 세션의 마지막 창이 떠날 때").
 
 **확인하지 못한 것:** PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase` 인스턴스라 같은 길, 코드 읽기), 100% 배율, 영어 글(키만 추가, 화면에서 보지 않음),
 Chromite 끝내기의 질문(바꾸지 않음, 기존 `findActive`). 회귀 테스트는 실행하지 않았다.
@@ -1821,6 +1862,34 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개).
 **확인하지 못한 것:** 수동 커밋 연결(SQL Server `DROP DATABASE`는 사용자 트랜잭션 안에서 돌 수 없음: 수동 커밋 창에서의 실행은 시험하지 않음), 연결의 기본 DB가 지우는 X인 경우
 (창·실행 모두 X에서 돌아 전처럼 실패할 것, 코드 읽기), "기존 연결 닫기"를 고른 SQL Server 삭제 창, PostgreSQL 계열의 다른 드라이버(Greenplum 등, 같은 `PostgreDatabase`, 코드 읽기),
 여러 DB를 한 번에 지우는 창(첫 개체로 정함, 코드 읽기), 100% 배율. 회귀 테스트는 실행하지 않았다.
+
+### 확인 기록 (2026-12-19, 함께 쓰는 주 세션의 마지막 창이 떠날 때)
+
+Windows 11, 150%, 영어와 한국어, 빈 작업 공간·설정·`CHROMITE_DATA`를 둔 앱 사본 하나, 프로세스 안 시험 에이전트(창 닫기는 `MainFrame.closeQueryWindow`, 연결 변경은
+`changeConnection`과 그 선택 대화상자의 "변경", 연결 끊기는 `ConnectionCommands.disconnect`, 끝내기는 File > Exit와 같은 `requestExit`, 실행은 F5와 같은 `execute`,
+OS 입력 없음). 고치기 전 `origin/command` `2d76ee7afa` 빌드, 고친 빌드는 이 브랜치. 연결: PGS(시험 VM PostgreSQL 17, 수동 커밋, "쿼리 창마다 별도 연결" 안 함),
+PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, 수동 커밋, 내장 DB라 기본이 함께 씀), 관찰용 자동 커밋 연결 둘. 표 `chr_449.t`, `chr_449_t`.
+서버 쪽은 관찰 연결의 `pg_locks`(표의 잠금)와 `pg_stat_activity`, SQLite는 관찰 연결의 행 수로 읽었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| PGS 창 하나 `INSERT 1`, 닫기 | 저장 질문만, 창 닫힘. 주 세션 `idle in transaction`, xid 있음, `RowExclusiveLock` 남음. Open Transactions 한 줄, 끊기 질문에 나옴 | 저장 질문 뒤 "PGS의 주 세션에 커밋하지 않은 트랜잭션이 있습니다 … postgres의 세션에 남고 …". 취소: 창·상태 줄·잠금 그대로. 롤백: 창 닫힘, 잠금 없음, 행 0 |
+| PGS 창 둘, 한 창에서 `INSERT 2`, 그 창 닫기 → 남은 창 닫기 | 둘 다 묻지 않음, 트랜잭션 남음. 새 창을 열면 그 창 상태 줄에 다시 보임 | 첫 창은 묻지 않음(남은 창 상태 줄에 "열린 트랜잭션"), 남은 창에서 물음. 커밋 뒤 행 `2`, 잠금 없음 |
+| PGS 창 하나 `SELECT` 뒤 닫기 | — | "조회 트랜잭션" 줄로 물음(PostgreSQL 수동 커밋의 `AccessShareLock`, 상태 줄도 같음) |
+| PGS 창 하나 연결 변경(SQ로) | — | 같은 질문. 취소: 창은 PGS에 남음. 롤백: 창이 SQ 창, PGS 잠금 없음 |
+| PGS 창 둘, 한 창 `INSERT` 뒤 그 창 연결 변경 → 남은 창 닫기 | — | 연결 변경은 묻지 않음(남은 창이 보임), 남은 창 닫기에서 물음, 롤백 뒤 잠금 없음 |
+| PGO 자기 세션 창 `INSERT 3` 닫기 | "쿼리 창 SQLQuery5.sql의 세션에 …" | 같음(바꾸지 않음) |
+| 연결 끊기, Chromite 끝내기(공유 창에 트랜잭션) | 기존 질문 | 같음(목록 줄의 세션 이름이 그 문맥을 쓰는 창 이름들) |
+| SQ 창 하나 `INSERT 1`, 닫기 | 묻지 않고 닫힘. 관찰 연결 행 0, Open Transactions 한 줄(`Main`), 끊기 질문에 나옴 | 같은 질문("… SQ의 세션에 남고 …"). 취소·롤백 PGS와 같음 |
+| SQ 창 둘, 한 창 `INSERT 2` | — | 첫 창은 묻지 않음, 남은 창에서 물음, 커밋 뒤 관찰 연결에 행 `2` |
+| SQ 창 하나 `SELECT` 뒤 닫기 | — | "DB에 물을 수 없음" 줄로 물음(상태 줄 "트랜잭션 확인 안 됨"과 같음) |
+
+한국어(`-nl ko`)로 PGS 창 하나·창 둘·연결 변경, SQ 창 하나·끝내기·끊기를 다시 했다: 질문 글은 `window_leave_txn_message`의 한국어 글 그대로, 단추 "커밋/롤백/취소".
+시험 트랜잭션은 질문의 커밋·롤백이나 연결 끊기 질문의 롤백으로 끝냈다. 표와 스키마는 끝에 지우고 카탈로그로 확인했다(`pg_namespace`의 `chr_449` 0개,
+`sqlite_master`의 `chr_449%` 0개), SQLite 파일도 지웠다.
+
+**확인하지 못한 것:** SQL Server·MySQL/MariaDB·Oracle의 공유 창(같은 기본 인스턴스 길, 코드 읽기), "단일 연결" 연결(같은 공유 문맥, 코드 읽기), 별도 창·오른쪽 칸의 닫기와
+모든 탭 닫기(같은 `closeQueryWindow`, 코드 읽기), 100% 배율. 회귀 테스트는 실행하지 않았다.
 
 ## 변경 이력
 
@@ -1944,3 +2013,7 @@ Oracle `dba_users`·`dba_objects` `CHR_216%` 0개).
   쿼리 창 실행 끝의 DB/스키마 읽기(모든 DB, 중지한 실행), DB 선택·상태 표시줄 DB 칸, 쿼리 관리자 기록과 SQL 로그 파일.
 - 2026-12-06 "중지한 실행 끝의 읽기"의 근본 원인에 앱 변경 269를 적음: 쿼리 관리자 쪽 이유는 없어졌고 자기 모니터 읽기는 개체 캐시 때문에 그대로
   (`chromite/query-manager-records`).
+- 2026-12-19 `chromite/defect-449-close-shared-session-tx`(결함 449): "함께 쓰는 주 세션의 마지막 창이 떠날 때"와 그 확인 기록, "다른 DB에 묶인 마지막 창이
+  떠날 때"의 "묻지 않는 경우"를 고침. 연결의 기본 DB의 주 세션을 함께 쓰는 마지막 쿼리 창도 닫히거나 연결을 바꾸기 전에 그 세션의 열린 트랜잭션을 같은 질문으로
+  묻는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 주 세션을 함께 쓰는 쿼리 창(설정 "함께 씀", "단일 연결", SQLite·H2 등 내장 DB)의 닫기·모든 탭 닫기·
+  다른 탭 닫기·별도 창과 오른쪽 칸 닫기·연결 변경의 질문.

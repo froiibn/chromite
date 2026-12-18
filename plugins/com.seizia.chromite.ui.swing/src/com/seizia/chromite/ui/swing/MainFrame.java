@@ -445,6 +445,8 @@ import java.util.stream.Collectors;
  * - 2026-12-19 쿼리 창의 결과를 따로 띄운 창({@link ResultWindowFrame}): 제목이 쿼리 창 제목을 따르고({@link #titleChanged}) 메인 창과 함께
  *   닫힘, 놓을 자리 테두리를 {@link #createDropOutline}로 함께 씀, 닫기 단추 자리는 {@link ChromiteTabbedPaneUI}로 옮김
  *   (앱 변경 448, P44, docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
+ * - 2026-12-19 주석만: {@link #confirmClose}가 연결의 기본 DB의 주 세션에서 도는 마지막 창의 트랜잭션도 물음(결함 449,
+ *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -2677,8 +2679,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
 
     /**
      * Asks to save a modified query window before it is closed, then what to do with the uncommitted transaction of its
-     * own session, which closes with the window, or of another database's main session that no window would show after
-     * it ({@link SqlEditorPanel#confirmEndSession}).
+     * own session, which closes with the window, or of a main session that no window would show after it
+     * ({@link SqlEditorPanel#confirmEndSession}).
      *
      * @return true if the window may be closed
      */

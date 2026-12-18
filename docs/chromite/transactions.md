@@ -160,9 +160,10 @@ A의 Roll Back이 B의 작업도 버렸다. 한 창에서 바꾼 기본 DB/스�
 | 기본 DB 콤보로 다른 인스턴스의 DB 고르기(PostgreSQL) | 같음. 격리 문맥은 다른 DB로 다시 연결한다(`PostgreExecutionContext.setDefaultCatalog`) | 콤보가 이전 DB로 돌아감 |
 | 연결 끊기, 다시 연결, 삭제, Chromite 끝내기 | 기존 질문(#97)이 창마다의 세션을 창 이름으로 보임 | 기존과 같음 |
 
-창들이 주 문맥을 함께 쓰는 설정에서는 창을 닫아도 세션이 끝나지 않으므로 묻지 않는다(예전과 같음). 예외(2026-12-02): 연결의 기본 DB가 아닌 DB의 주 세션
-(PostgreSQL에서 그 DB의 개체로 연 창)에서 도는 마지막 창을 닫거나 연결을 바꾸면 그 트랜잭션을 보일 창이 없으므로 같은 커밋/롤백/취소를 묻는다
-(`ExitTransactionCheck.confirmWindowLeave`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "다른 DB에 묶인 마지막 창이 떠날 때").
+창들이 주 문맥을 함께 쓰는 설정에서는 창을 닫아도 세션이 끝나지 않는다. 같은 문맥에서 도는 다른 창이 남으면 그 창의 상태 줄이 트랜잭션을 보이므로 묻지 않는다.
+그 문맥(연결의 기본 DB의 것이든, PostgreSQL에서 다른 DB의 개체로 연 창이 묶인 그 DB의 것이든)에서 도는 마지막 창을 닫거나 연결을 바꾸면 그 트랜잭션을 보일 창이
+없으므로 같은 커밋/롤백/취소를 묻는다(`ExitTransactionCheck.confirmWindowLeave`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md)
+"다른 DB에 묶인 마지막 창이 떠날 때", "함께 쓰는 주 세션의 마지막 창이 떠날 때"). 세션은 닫지 않는다.
 
 오류 복구(아래 "오류 복구와 열린 트랜잭션", `TransactionRecoveryGuard`)와 함께:
 - 창의 세션은 인스턴스의 문맥 목록(`getAllContexts`)에 들어가므로 복구가 끝낼 문맥을 셀 때 창마다의 세션이 모두 들어간다. 코드를 바꿀 필요가 없었다.
@@ -2343,3 +2344,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   Query > Commit / Roll Back과 상태 줄·유휴 알림·열린 트랜잭션 목록의 커밋·롤백, 쿼리 창 실행의 문장 실행)
 - 2026-12-16 결과 표의 커서 읽기(앱 변경 414): 결과를 읽을 때 PostgreSQL `refcursor`의 행을 읽는 `MOVE`·`FETCH`가 실패하거나 취소돼도 사용자의
   트랜잭션이 중단되지 않게, 읽기마다 앞에 저장점을 두고 그 저장점까지만 롤백한다([swing-value-editors.md](swing-value-editors.md) "커서 보기")
+- 2026-12-19 "트랜잭션 안전": 함께 쓰는 주 세션의 기본 DB 예외를 없앰. 연결의 기본 DB의 주 세션에서 도는 마지막 창도 닫거나 연결을 바꾸기 전에 묻는다
+  (`chromite/defect-449-close-shared-session-tx`, 결함 449, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "함께 쓰는 주 세션의 마지막 창이 떠날 때")
