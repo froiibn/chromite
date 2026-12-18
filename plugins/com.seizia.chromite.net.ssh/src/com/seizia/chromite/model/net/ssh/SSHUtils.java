@@ -66,6 +66,9 @@ import java.util.List;
  * - 2026-12-19 점프 서버마다 "비밀번호 저장" 표시({@code jumpServerN.save-password})를 저장하고 읽음: 전에는 점프 서버 비밀번호를
  *   늘 저장해(upstream TODO) 점프 서버 대화상자의 확인란이 아무 일도 하지 않았다. 표시가 없는 예전 설정은 저장된 것으로 읽는다
  *   (결함 450, docs/chromite/swing-conn-advanced.md "SSH 점프 서버")
+ * - 2026-12-19 {@link #saveHostConfigurations}가 점프 서버 속성({@code jumpServer.count}, {@code jumpServerN.*}, 보안 속성 포함)을
+ *   지우고 다시 쓴다: 전에는 개수만 줄여, 뺀 점프 서버의 속성과 저장된 비밀번호·키가 설정에 남았다(결함 454,
+ *   docs/chromite/swing-conn-advanced.md "SSH 점프 서버")
  */
 public class SSHUtils {
 
@@ -366,6 +369,11 @@ public class SSHUtils {
         @NotNull SSHHostConfiguration[] hosts
     ) {
         Assert.isLegal(hosts.length > 0);
+        // The jump servers are written anew. Writing over the old ones kept the properties nothing writes again: a removed
+        // jump server, with its saved password or key, and what a jump server no longer uses. Settings saved that way are
+        // cleaned here too
+        configuration.getProperties().keySet().removeIf(SSHUtils::isJumpServerProperty);
+        configuration.getSecureProperties().keySet().removeIf(SSHUtils::isJumpServerProperty);
         configuration.setProperty(DataSourceUtils.PROP_JUMP_SERVER + ".count", hosts.length - 1);
 
         // jump hosts
@@ -375,6 +383,13 @@ public class SSHUtils {
 
         // primary host
         saveHostConfiguration(configuration, hosts[hosts.length - 1], "", false);
+    }
+
+    /**
+     * A property of the jump server list: its count or a property of one jump server (both start with the list's name).
+     */
+    private static boolean isJumpServerProperty(@NotNull String name) {
+        return name.startsWith(DataSourceUtils.PROP_JUMP_SERVER);
     }
 
     private static void saveHostConfiguration(

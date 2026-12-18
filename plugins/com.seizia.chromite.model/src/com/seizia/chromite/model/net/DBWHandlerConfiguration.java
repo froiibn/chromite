@@ -35,6 +35,15 @@ import java.util.UUID;
 
 /**
  * Network handler configuration
+ *
+ * 설계(Chromite): {@link #saveToMap()}(전역 네트워크 프로필의 비밀)도 설정 파일의 자격 증명과 같이 처리기 서버의 "비밀번호 저장"을 따른다.
+ * 점프 서버 비밀번호 같은 보안 속성은 각자의 표시를 따라 이미 채워지거나 비어 있다(SSHUtils). {@link #saveToSecret()}(프로젝트 비밀 저장소,
+ * 데스크톱 프로젝트는 쓰지 않음)는 표시가 꺼지면 아무것도 넣지 않는 upstream 동작 그대로다(docs/chromite/swing-conn-advanced.md "남긴 것").
+ *
+ * 변경 이력:
+ * - 2026-12-19 {@link #saveToMap()}가 "비밀번호 저장"이 꺼진 처리기의 비밀번호도 저장해, 전역 네트워크 프로필의 SOCKS 프록시
+ *   비밀번호가 확인란을 끈 뒤에도 보안 저장소에 남았다. 비밀번호는 표시가 켜졌을 때만 넣는다(결함 454,
+ *   docs/chromite/swing-conn-advanced.md "네트워크 프로필")
  */
 public class DBWHandlerConfiguration {
 
@@ -258,7 +267,8 @@ public class DBWHandlerConfiguration {
         if (!CommonUtils.isEmpty(userName)) {
             handlerProps.put("user", userName);
         }
-        if (!CommonUtils.isEmpty(password)) {
+        // As the configuration file's credentials (SecureCredentials): the password only with "Save password"
+        if (isSavePassword() && !CommonUtils.isEmpty(password)) {
             handlerProps.put("password", password);
         }
         if (!CommonUtils.isEmpty(secureProperties)) {
