@@ -24,6 +24,7 @@ import com.seizia.chromite.ui.swing.internal.GridFilterMessages;
 import com.seizia.chromite.ui.swing.internal.GridNavMessages;
 import com.seizia.chromite.ui.swing.internal.GridSqlMessages;
 import com.seizia.chromite.ui.swing.internal.GridVirtualMessages;
+import com.seizia.chromite.ui.swing.internal.SettingsMessages;
 import com.seizia.chromite.ui.swing.internal.ValueEditMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -34,12 +35,16 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ModelPreferences;
+import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingCustom;
 import com.seizia.chromite.model.data.DBDAttributeConstraint;
+import com.seizia.chromite.model.data.DBDBinaryFormatter;
 import com.seizia.chromite.model.data.DBDCollection;
 import com.seizia.chromite.model.data.DBDComposite;
 import com.seizia.chromite.model.data.DBDContent;
@@ -70,6 +75,7 @@ import com.seizia.chromite.model.virtual.DBVEntityForeignKey;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
+import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -235,6 +241,9 @@ import java.util.function.Consumer;
  *   제자리로 돌아감 (앱 변경 330, docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
  * - 2026-12-19 머리글 이름 자리의 열 선택을 표({@link ResultSetGrid#selectColumns})로 옮김: 표가 행 번호 선택과 함께 머리글 선택을 기억해
  *   Shift 키가 열 전체를 두게 함 (결함 443, docs/chromite/swing-grid-column-filters.md "머리글 누르기")
+ * - 2026-12-19 열 메뉴(머리글·표의 Columns)에 "이 열까지 고정"·"열 고정 풀기", 표를 새로 만들어도 고정이 남음. 이진 열의 오른쪽 클릭에
+ *   "이진 표시 형식"({@link #fillBinaryFormatMenu}): Options나 그 연결의 Query Results 값을 바꾸고 결과를 다시 읽음. 머리글 너비 맞춤이
+ *   "열 너비를 값에만 맞추기"를 따름 (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정", docs/chromite/swing-options.md "결과 표 표시")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -823,7 +832,7 @@ final class ResultSetViewerPanel extends JPanel {
         ResultSetColumnLayout.State layout = null;
         if (oldGrid != null) {
             JTable oldTable = oldGrid.getTable();
-            layout = ResultSetColumnLayout.capture(oldTable);
+            layout = ResultSetColumnLayout.capture(oldTable, oldGrid.getFrozenColumnCount());
             if (keepView) {
                 JViewport viewport = getViewport(oldTable);
                 viewPosition = viewport != null ? viewport.getViewPosition() : null;
@@ -838,9 +847,13 @@ final class ResultSetViewerPanel extends JPanel {
         cards.add(newGrid, CARD_GRID, 0);
         JTable table = newGrid.getTable();
         // The same rows in another order or with more rows: the user's column layout and widths stay. A new read of the
-        // same columns keeps the hidden columns and their order, its widths are fitted again. Other columns start anew.
+        // same columns keeps the hidden columns, their order and the frozen columns, its widths are fitted again. Other
+        // columns start anew.
         boolean restored = layout != null && (keepView || !ResultSetColumnLayout.isNatural(layout))
             && ResultSetColumnLayout.restore(table, layout, keepView);
+        if (restored) {
+            newGrid.setFrozenColumnCount(layout.frozen());
+        }
         installHeader(newGrid);
         if (!(restored && keepView)) {
             fitHeaderWidths(table);
@@ -1168,13 +1181,15 @@ final class ResultSetViewerPanel extends JPanel {
 
     /**
      * Widens the columns whose first width (set by the grid from the plain header) leaves no room for the header icons.
+     * With "fit to the values only" the name is not measured, the icons still are.
      */
     private static void fitHeaderWidths(@NotNull JTable table) {
         TableCellRenderer renderer = table.getTableHeader().getDefaultRenderer();
         int maxWidth = UIScale.scale(HEADER_FIT_MAX_WIDTH);
+        ResultSetDisplayOptions options = ResultSetDisplayOptions.of(table);
         for (int column = 0; column < table.getColumnCount(); column++) {
             TableColumn tableColumn = table.getColumnModel().getColumn(column);
-            int width = renderer.getTableCellRendererComponent(table, tableColumn.getHeaderValue(), false, false, -1, column)
+            int width = renderer.getTableCellRendererComponent(table, options.headerWidthValue(tableColumn.getHeaderValue()), false, false, -1, column)
                 .getPreferredSize().width + table.getIntercellSpacing().width;
             if (width > tableColumn.getPreferredWidth()) {
                 tableColumn.setPreferredWidth(Math.min(width, Math.max(maxWidth, tableColumn.getPreferredWidth())));
@@ -1268,6 +1283,7 @@ final class ResultSetViewerPanel extends JPanel {
         JMenu virtualMenu = new JMenu(GridNavMessages.gridnav_menu_virtual);
         JMenu savedFiltersMenu = new JMenu(GridVirtualMessages.gridvirt_filters_menu);
         JMenu virtualColumnsMenu = new JMenu(GridVirtualMessages.gridvirt_columns_menu);
+        JMenu binaryFormatMenu = new JMenu(GridNavMessages.gridnav_binary_format);
         JMenuItem findItem = new JMenuItem(createAction(GridNavMessages.gridnav_find,
             UiKeys.command(KeyEvent.VK_F), this::openFindBar));
 
@@ -1289,6 +1305,7 @@ final class ResultSetViewerPanel extends JPanel {
         menu.add(saveFileItem);
         menu.add(new JMenuItem(viewValueAction));
         menu.add(new JMenuItem(hexAction));
+        menu.add(binaryFormatMenu);
         menu.add(new JMenuItem(externalAction));
         menu.addSeparator();
         menu.add(filterMenu);
@@ -1320,6 +1337,7 @@ final class ResultSetViewerPanel extends JPanel {
                 valuePanelItem.setSelected(valuePanelShown);
                 recordItem.setSelected(isRecordMode());
                 updateFileActions();
+                fillBinaryFormatMenu(binaryFormatMenu, table);
                 chartItem.setSelected(viewMode == ViewMode.CHART);
                 spatialItem.setVisible(spatialToggle.isVisible());
                 spatialItem.setSelected(viewMode == ViewMode.SPATIAL);
@@ -1399,6 +1417,71 @@ final class ResultSetViewerPanel extends JPanel {
                 applyFilter(filter);
             }));
         }
+    }
+
+    /**
+     * Binary Format (SWT {@code BinaryFormatAction}) on a binary column: how binary values show (text, hex, Base64). It is
+     * the setting of Tools &gt; Options &gt; Query Results, or of the connection when the connection has its own Query Results
+     * values ({@link #getBinaryFormatStore}).
+     */
+    private void fillBinaryFormatMenu(@NotNull JMenu menu, @NotNull JTable table) {
+        menu.removeAll();
+        int column = table.getSelectedColumn();
+        DBDAttributeBinding binding = column >= 0 ? fetched.data().bindings()[table.convertColumnIndexToModel(column)] : null;
+        boolean applies = binding != null && (binding.getDataKind() == DBPDataKind.BINARY
+            || binding.getDataKind() == DBPDataKind.CONTENT && !ResultSetEditModel.isTextContentColumn(binding));
+        ContextMenus.set(menu, applies, !reading);
+        if (!applies) {
+            return;
+        }
+        String current = getBinaryFormatStore().getString(ModelPreferences.RESULT_SET_BINARY_PRESENTATION);
+        // The names of the Options page's combo, in DBConstants.BINARY_FORMATS order; the first is the model's default
+        String[] names = {SettingsMessages.results_binary_string, SettingsMessages.results_binary_hex, SettingsMessages.results_binary_base64};
+        boolean known = false;
+        for (DBDBinaryFormatter formatter : DBConstants.BINARY_FORMATS) {
+            known |= formatter.getId().equals(current);
+        }
+        ButtonGroup group = new ButtonGroup();
+        for (int i = 0; i < DBConstants.BINARY_FORMATS.length; i++) {
+            DBDBinaryFormatter formatter = DBConstants.BINARY_FORMATS[i];
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(i < names.length ? names[i] : formatter.getTitle(),
+                known ? formatter.getId().equals(current) : i == 0);
+            item.addActionListener(e -> setBinaryFormat(formatter.getId()));
+            group.add(item);
+            menu.add(item);
+        }
+    }
+
+    /**
+     * Where the binary format is kept: the connection's settings when it has its own Query Results values (the page's
+     * keys are then all written there), otherwise the global settings, which every other connection follows.
+     */
+    @NotNull
+    private DBPPreferenceStore getBinaryFormatStore() {
+        DBPDataSource dataSource = getDataSource();
+        DBPPreferenceStore store = dataSource != null ? dataSource.getContainer().getPreferenceStore() : null;
+        return store != null && store.contains(ModelPreferences.RESULT_SET_BINARY_PRESENTATION)
+            ? store : DBWorkbench.getPlatform().getPreferenceStore();
+    }
+
+    /**
+     * Saves the binary format and reads the result again to show it (the grid turns the values into text when it reads
+     * them). Pending changes are discarded after asking; a result that can't be read again, or a kept change, tells to
+     * run the query again.
+     */
+    private void setBinaryFormat(@NotNull String id) {
+        DBPPreferenceStore store = getBinaryFormatStore();
+        if (id.equals(store.getString(ModelPreferences.RESULT_SET_BINARY_PRESENTATION))) {
+            return;
+        }
+        store.setValue(ModelPreferences.RESULT_SET_BINARY_PRESENTATION, id);
+        PrefUtils.savePreferenceStore(store);
+        if (!fetched.source().canRequery() || reading || !checkNoChanges(GridNavMessages.gridnav_action_read_again)) {
+            statusMessage = GridNavMessages.gridnav_binary_format_run_again;
+            updateStatus();
+            return;
+        }
+        requery(new DBDDataFilter(dataFilter));
     }
 
     private static boolean supportsOperator(@NotNull DBDAttributeBinding binding, @NotNull DBCLogicalOperator operator) {
@@ -3167,7 +3250,7 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * Hide, show and hide empty columns, go to column, and zoom, for the header menu and the grid's Columns menu.
+     * Hide, show and hide empty columns, go to column, freeze, and zoom, for the header menu and the grid's Columns menu.
      *
      * @param viewColumn the clicked or selected column, or -1
      */
@@ -3197,6 +3280,15 @@ final class ResultSetViewerPanel extends JPanel {
         menu.add(new JMenuItem(hideEmpty));
         menu.add(new JMenuItem(createAction(GridNavMessages.gridnav_goto_column,
             UiKeys.command(KeyEvent.VK_G, InputEvent.SHIFT_DOWN_MASK), this::goToColumn)));
+        menu.add(new JSeparator());
+        // Freeze (SWT "Pin column"): the leading columns up to this one stay at the left while the grid scrolls sideways
+        ResultSetGrid shownGrid = grid;
+        Action freeze = createAction(GridNavMessages.gridnav_freeze_columns, null, () -> shownGrid.setFrozenColumnCount(viewColumn + 1));
+        freeze.setEnabled(viewColumn >= 0 && shownGrid != null);
+        Action unfreeze = createAction(GridNavMessages.gridnav_unfreeze_columns, null, () -> shownGrid.setFrozenColumnCount(0));
+        unfreeze.setEnabled(shownGrid != null && shownGrid.getFrozenColumnCount() > 0);
+        menu.add(new JMenuItem(freeze));
+        menu.add(new JMenuItem(unfreeze));
         menu.add(new JSeparator());
         Action zoomIn = createAction(GridNavMessages.gridnav_zoom_in, KeyStroke.getKeyStroke(KeyEvent.VK_0, InputEvent.ALT_DOWN_MASK), () -> setZoom(zoom + 1));
         zoomIn.setEnabled(zoom < ResultSetColumnLayout.MAX_ZOOM);

@@ -29,6 +29,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-08 최초 작성: 결과 탐색 (docs/chromite/swing-grid-navigation.md)
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-15 메타데이터 패널 문구 {@code gridnav_meta_*} (앱 변경 401, P25, docs/chromite/swing-grid-navigation.md "메타데이터 패널")
+ * - 2026-12-19 열 고정·이진 표시 형식 메뉴 문구 {@code gridnav_freeze_columns}, {@code gridnav_unfreeze_columns}, {@code gridnav_binary_format*}
+ *   (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정")
  */
 public class GridNavMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridNavMessages"; //$NON-NLS-1$
@@ -121,6 +123,10 @@ public class GridNavMessages extends NLS {
     public static String gridnav_show_all_columns;
     public static String gridnav_show_all_columns_count;
     public static String gridnav_hide_empty_columns;
+    public static String gridnav_freeze_columns;
+    public static String gridnav_unfreeze_columns;
+    public static String gridnav_binary_format;
+    public static String gridnav_binary_format_run_again;
     public static String gridnav_no_empty_columns;
     public static String gridnav_columns_hidden;
     public static String gridnav_goto_row;

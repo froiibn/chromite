@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 105 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기)를 더함) |
+| 추가함 | 111 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기)를 더함. 2026-12-19 결과 표 표시 6키) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 0 | 없음. 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 195 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 189 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -89,6 +89,9 @@ Swing 쿼리 창은 이 값을 넘기지 않아 엔진 기본값을 썼고, 그�
 | 숫자에 과학적 표기법 사용 | `resultset.format.numeric.scientific` | `DataSourceDescriptor.isUseScientificNumericFormat` |
 
 결과 표는 가져올 때 값을 표시 글자로 바꿔 두므로(`ResultSetGridReceiver`) 다음 실행부터 보인다.
+이진 값 표시 형식은 결과 표에서도 바꾼다: 이진·이진 LOB 칸의 오른쪽 클릭 "이진 표시 형식" › 텍스트 / 16진수 / Base64(SWT `BinaryFormatAction`).
+연결이 Query Results 값을 따로 두었으면 그 연결 값을, 아니면 전체 값을 바꾸고 결과를 다시 읽는다. 다시 읽을 수 없는 결과(저장하지 않은 변경을 두기로 함,
+읽는 중, 다시 실행할 쿼리 없음)는 상태 줄에 "쿼리를 다시 실행하면 보인다"고 알린다. 글자 LOB(CLOB)와 다른 형식의 칸에는 메뉴가 보이지 않는다.
 
 ### Options > Connection Types (`ConnectionTypesPage`)
 
@@ -332,6 +335,31 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 - 저장된 값: 전에 끈 사용자의 값(작업 공간 설정 파일, 연결의 `data-sources.json`)은 그대로 남고 모델이 전처럼 읽는다. 표는 전과 같고 오류도 없다(실행 확인).
   이제 화면에서 바꾸거나 지울 수 없다. 연결의 Query Results 덮어쓰기를 끄면 이 키의 연결 값은 지우지 않는다(`SettingsPage.clear`는 `getKeys`의 키만 지움).
   그래도 표에는 효과가 없고, 남는 차이는 BigQuery 연결의 자료형 종류뿐이다.
+
+### Options > Query Results: 결과 표 표시 (2026-12-19, 앱 변경 452, `ResultSetOptionsPage`)
+
+SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과 표에 효과가 있는 여섯 개를 "결과 표" 절로 옮겼다(B-R26).
+읽는 곳은 `ResultSetDisplayOptions`다. 표를 만들 때 결과 연결의 설정 저장소(연결별 값이 없으면 전체 값)에서 한 번 읽으므로 다음 실행·정렬·다시 읽기부터 보인다.
+연결별 값이 있다(같은 페이지의 `getKeys`).
+
+| 항목 | 키 | 기본값 | 효과 |
+|---|---|---|---|
+| 한 행 걸러 배경색 | `resultset.show.oddRows` | 끔 | 둘째·넷째… 행 바탕을 `Chromite.Table.oddRowBackground`로. 바꾼 칸 색이 앞선다 |
+| 고른 칸이 있는 행 강조 | `resultset.highlight.selectedRows` | 끔 | 고른 칸이 있는 행의 다른 칸 바탕을 `Chromite.Table.selectedRowBackground`로(바꾼 칸은 섞은 색) |
+| 열 너비를 값에만 맞추기 | `resultset.calc.columnWidthByValues` | 끔 | 처음 너비와 열 너비 맞춤이 머리글 이름 대신 한 글자를 잰다(SWT처럼, 정렬·필터 아이콘 자리는 남음). 긴 이름은 머리글에서 줄임표 |
+| 숫자 오른쪽 정렬 | `resultset.show.rightJustifyNumbers` | 켬 | 숫자 열의 칸 정렬. 끄면 왼쪽 |
+| 날짜·시각 오른쪽 정렬 | `resultset.show.rightJustifyDateTime` | 끔 | 자료형 종류가 DATETIME인 열(날짜, 시각, 타임스탬프). SQLite의 날짜 열처럼 드라이버가 글자로 주는 열은 해당 없음 |
+| 공백 문자 표시 | `resultset.show.whitespace.characters` | 끔 | 공백 ·, 탭 », 줄바꿈 ¶, 전각 공백 °, 폭 없는 공백 █(SWT `GridCellRenderer`의 표시 글자). 복사·내보내기·편집은 원래 값 |
+
+- 기본값은 지금까지의 Swing 표 모양이다(숫자만 오른쪽 정렬). SWT의 기본값(줄무늬, 행 강조, 날짜 오른쪽 정렬 켬)을 따르면 설정을 바꾸지 않은 사용자의 표가 달라진다.
+  숫자 정렬의 기본값(켬)은 전체 설정에 등록해 연결별 값이 없는 연결이 Tools > Options를 따른다.
+- 두 색은 테마 파일(`ChromiteLightLaf.properties`, `ChromiteDarkLaf.properties`)에 있다. 고정 열 경계선(`Chromite.Table.frozenLineColor`, [swing-grid-navigation.md](swing-grid-navigation.md) "열 고정")도 같은 곳이다.
+- 두지 않은 것(SWT 같은 페이지):
+  - 필터 패널 보이기, 한 탭일 때 필터 패널, 연결 이름 보이기, 필터 자동 완성, 표시 모드 자동 전환: Swing 결과 뷰어에 그 화면이 없다.
+  - 속성·필터·정렬·칸 아이콘(`resultset.show.attIcons`, `attFilters`, `attrOrder`, `cellIcons`): Swing 머리글은 정렬·필터 아이콘을 늘 그린다.
+  - 자료형 색(`resultset.show.colorizeDataTypes`): 결정 D23(보류).
+  - 부드러운 가로 스크롤, 불리언 확인란 모양·클릭으로 바꾸기, 열 위치·머리글 추가 정보, 표 값 형식, 기본 열 너비 상한(%), 두 번 누르기·Enter 동작, 행 묶음 크기:
+    표시가 아니라 편집·읽기 동작이거나 Swing 표의 다른 규칙(열 너비 맞춤, 값 편집기)이 이미 정한다(B-R26의 남은 것).
 
 ### Options > Binary and LOB (5순위, `ContentOptionsPage`)
 
@@ -1142,7 +1170,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | Transactions | **추가함** 1키(2026-12-15, Options > Notifications의 커밋·롤백 뒤 알림 `transaction.show.notifications`). 자동 커밋 기본값·유휴 트랜잭션 알림은 연결 유형으로, 격리 수준은 연결 대화상자로(열린 세션은 Query > Isolation Level). "끊을 때 트랜잭션 처리"는 설정이 없고 끊기·다시 연결은 늘 묻는다(#97) |
 | Connection Types | **추가함**(Options > Connection Types). 스마트 커밋만 뺌 |
 | SQL Processing | **추가함**(Options > Query Execution, 연결별 값 2026-11-08): 구분 기호 4, 매개 변수 7, 오류 처리, 문장 시간 제한(2026-12-15). 커밋 방식 2키는 규칙상 두지 않음, 나머지 11키는 효과 없음 |
-| Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 5(오후). LOB 5키는 Options > Binary and LOB. 정렬 정책과 중첩 값 펼치기(2026-12-15 지움)는 효과 없음 |
+| Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 5(오후), 결과 표 표시 6(2026-12-19, Grid·Appearance 페이지). LOB 5키는 Options > Binary and LOB. 정렬 정책과 중첩 값 펼치기(2026-12-15 지움)는 효과 없음 |
 | Data Formats | **추가함**: 숫자 형식 2(Query Results), 형식 프로필(로캘, 형식별 패턴: Options > Data Formats, 2026-11-08). 연결별 값 있음. 이름 있는 프로필은 두지 않음 |
 | Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 5키, 공급자 속성 3키 |
 | PostgreSQL | **추가함**(2026-12-15, Options > PostgreSQL): 새 연결이 처음 갖는 공급자 속성 7키. `$$` 처리 2키는 사용자 결정 5로 두지 않음. `show-database-statistics`는 효과 없음(통계 수집을 부르는 곳 없음) |
@@ -1521,18 +1549,18 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Appearance | `resultset.behavior.autoCompleteProposial` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.behavior.autoSwitchMode` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.behavior.showFiltersPanelInSingleTabMode` | 효과 없음(읽는 곳 없음) |
-| Appearance | `resultset.calc.columnWidthByValues` | 효과 없음(읽는 곳 없음) |
+| Appearance | `resultset.calc.columnWidthByValues` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
 | Appearance | `resultset.show.columnHeaderExtra` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.show.connectionName` | 효과 없음(읽는 곳 없음) |
 | Appearance | `resultset.show.filterPanel` | 효과 없음(읽는 곳 없음) |
-| Appearance | `resultset.show.rightJustifyDateTime` | 효과 없음(읽는 곳 없음) |
-| Appearance | `resultset.show.rightJustifyNumbers` | 효과 없음(읽는 곳 없음) |
+| Appearance | `resultset.show.rightJustifyDateTime` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
+| Appearance | `resultset.show.rightJustifyNumbers` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
 | Appearance | `resultset.transform.complex.type` | 효과 없음(모델 변환기가 읽지만 결과 표가 중첩 열을 그리지 않음. 2026-11-08에 넣은 확인란을 2026-12-15 지움, BigQuery 자료형 종류는 키의 기본값으로) |
 | Grid | `resultset.behavior.doubleClick` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.behavior.inlineEnter` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.grid.value.format` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.hScroll.smooth` | 효과 없음(읽는 곳 없음) |
-| Grid | `resultset.highlight.selectedRows` | 효과 없음(읽는 곳 없음) |
+| Grid | `resultset.highlight.selectedRows` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
 | Grid | `resultset.max.column.def.width` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.show.attFilters` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.show.attIcons` | 효과 없음(읽는 곳 없음) |
@@ -1542,9 +1570,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Grid | `resultset.show.cellIcons` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.show.colorizeDataTypes` | 효과 없음(읽는 곳 없음) |
 | Grid | `resultset.show.column.position` | 효과 없음(읽는 곳 없음) |
-| Grid | `resultset.show.oddRows` | 효과 없음(읽는 곳 없음) |
+| Grid | `resultset.show.oddRows` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
 | Grid | `resultset.show.row.batch.size` | 효과 없음(읽는 곳 없음) |
-| Grid | `resultset.show.whitespace.characters` | 효과 없음(읽는 곳 없음) |
+| Grid | `resultset.show.whitespace.characters` | **추가함**: Options > Query Results "결과 표"(2026-12-19) |
 | Plain text | `resultset.text.delimiter.bottom` | 효과 없음(읽는 곳 없음) |
 | Plain text | `resultset.text.delimiter.leading` | 효과 없음(읽는 곳 없음) |
 | Plain text | `resultset.text.delimiter.top` | 효과 없음(읽는 곳 없음) |
@@ -1681,3 +1709,6 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   `chromite/connection-dialog-scroll`, 위 "스크롤 단위 기본값 (VOC 192)"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Options &gt; Editor에 Code Editing(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기)과 Generate SQL(생성 옵션 열두 개) 구역(앱 변경 412, P09,
   SWT 대조 B-S45·S31·S41, `chromite/port-editor-small-tools`, 위 "Options > Editor > Code Editing", "Options > Editor > Generate SQL"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 Query Results에 "결과 표" 절(한 행 걸러 배경색, 고른 칸이 있는 행 강조, 열 너비를 값에만 맞추기, 숫자·날짜 오른쪽 정렬, 공백 문자 표시)과 결과 표의
+  "이진 표시 형식" 메뉴(B-R26·B-R15, 앱 변경 452, P03, `chromite/port-grid-display-settings`, 위 "결과 표 표시"). 요약 수(추가함 111, 효과 없음 189),
+  페이지별 정리와 부록 갱신. 회귀 테스트는 실행하지 않았다.
