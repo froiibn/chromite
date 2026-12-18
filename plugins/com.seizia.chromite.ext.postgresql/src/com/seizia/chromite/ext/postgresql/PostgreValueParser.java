@@ -61,6 +61,9 @@ import java.util.function.IntFunction;
  *   so a numeric attribute 127 showed and was written as 127.0, 1.50 as 1.5, and long values were cut. The composite
  *   writer of this class (CSV text of {@code toString} values) is removed: it wrote arrays unquoted (defect 434,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: composite text is split into its fields by the server's record rules ({@link #parseRecordFields});
+ *   it was read as a CSV line, which turned a CR LF or a lone CR inside a member into LF, so saving a composite after
+ *   changing another member changed that member too (defect 465, docs/chromite/swing-value-editors.md).
  */
 public class PostgreValueParser {
 
@@ -255,7 +258,11 @@ public class PostgreValueParser {
         }
     }
 
-    public static String[] parseSingleObject(String string) throws DBCException { //only for objects(structures), not for arrays
+    /**
+     * Splits a comma-separated list as one CSV line (function argument defaults). Composite text is read by
+     * {@link #parseRecordFields}: a CSV line ends at a line break and turns CR LF and a lone CR into LF.
+     */
+    public static String[] parseSingleObject(String string) throws DBCException {
         if (string.isEmpty()) {
             return new String[0];
         }
@@ -269,6 +276,54 @@ public class PostgreValueParser {
         } catch (IOException e) {
             throw new DBCException("Error parsing PGObject", e);
         }
+    }
+
+    /**
+     * Splits the text between the parentheses of a composite into its fields as the server's record input reads it, so a
+     * field read here and written again is the server's value: an empty field is NULL, {@code ""} is an empty string,
+     * double quotes group separators and a doubled quote inside them is one quote, a backslash takes the next character
+     * as it is. Every other character, line breaks and whitespace included, is kept.
+     *
+     * @see <a href="https://www.postgresql.org/docs/current/rowtypes.html#ROWTYPES-IO-SYNTAX">8.16.6. Composite Type Input and Output Syntax</a>
+     */
+    @NotNull
+    public static String[] parseRecordFields(@NotNull String string) throws DBCException {
+        if (string.isEmpty()) {
+            return new String[0];
+        }
+        final List<String> fields = new ArrayList<>();
+        final StringBuilder field = new StringBuilder();
+        boolean empty = true;
+        boolean inQuotes = false;
+        for (int i = 0; i < string.length(); i++) {
+            final char ch = string.charAt(i);
+            if (ch == '\\') {
+                if (++i == string.length()) {
+                    throw new DBCException("Composite text ends with a backslash");
+                }
+                field.append(string.charAt(i));
+            } else if (ch == '"') {
+                if (inQuotes && i + 1 < string.length() && string.charAt(i + 1) == '"') {
+                    field.append('"');
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (ch == ',' && !inQuotes) {
+                fields.add(empty ? null : field.toString());
+                field.setLength(0);
+                empty = true;
+                continue;
+            } else {
+                field.append(ch);
+            }
+            empty = false;
+        }
+        if (inQuotes) {
+            throw new DBCException("Unterminated quoted field in composite text");
+        }
+        fields.add(empty ? null : field.toString());
+        return fields.toArray(new String[0]);
     }
 
     // Copied from pgjdbc array parser class
