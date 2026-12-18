@@ -80,6 +80,10 @@ import java.util.Objects;
  *     두 자리에 같은 값을 넣으므로 범위는 조건 글자로 만든다.</li>
  *     <li>팝업에서 고른 연산자와 입력한 글자는 열 제약의 옵션({@link #OPTION_CONDITION})에 둔다. 조건 글자만으로는 포함·시작·끝을 다시
  *     알아낼 수 없기 때문이다. 옵션은 SQL에 쓰이지 않는다.</li>
+ *     <li>값 칸은 한 줄 {@code JTextField}라 그 문서가 LF를 공백으로 바꿔 받는다. 그래서 줄바꿈이 있는 글자(Filter by Value로 건 값의 편집 글자,
+ *     그 값으로 만든 조건 글자)로 칸을 채우면, 칸에 아무것도 치지 않은 동안 칸은 채운 글자를 뜻한다({@link #getText1}). 고치지 않고 적용해도
+ *     줄바꿈이 공백이 된 값으로 다른 행을 거르지 않는다. 이 글자는 앞뒤 공백도 자르지 않는다(값의 끝 줄바꿈). 칸에 치면(보이는 글자를 그대로
+ *     다시 쳐도) 칸은 친 글자이고 전처럼 앞뒤를 자른다.</li>
  *     <li>값 목록은 서버에서 읽는다({@link SQLQueryColumnValues}: 지금 쿼리를 감싼 {@code GROUP BY}, 다른 열의 필터를 따름, 행이 많은 값 1,000개).
  *     더 있으면 "더 읽기"로 1,000개씩 늘린다. 문자열 열의 검색은 서버에서 다시 읽고(LIKE, 300ms 뒤), 다른 형식은 읽은 값의 표시 글자에서 찾는다.
  *     NULL은 처음 읽을 때 있었으면 맨 위에 늘 둔다. 읽기는 결과의 실행 문맥에서 {@link DataSourceJob}으로 하며 팝업을 닫으면 취소한다.</li>
@@ -91,6 +95,8 @@ import java.util.Objects;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성: 결과 필터 줄을 열별 필터로 바꿈 (docs/chromite/swing-grid-column-filters.md)
+ * - 2026-12-19 줄바꿈이 있는 글자로 채운 값 칸은 치기 전까지 그 글자를 뜻함({@link #getText1}): 한 줄 칸이 LF를 공백으로 바꿔, 줄바꿈이 있는
+ *   값의 필터를 팝업에서 그대로 적용해도 다른 행을 걸렀다 (결함 464, docs/chromite/swing-grid-column-filters.md)
  */
 final class ResultSetColumnFilterPopup {
 
@@ -223,6 +229,12 @@ final class ResultSetColumnFilterPopup {
     private final JComboBox<Op> opCombo = new JComboBox<>();
     private final JTextField valueField1 = new JTextField();
     private final JTextField valueField2 = new JTextField();
+    /**
+     * The text with a line break {@link #valueField1} was filled with, until something is typed in the field; null when
+     * the field was not filled with such a text ({@link #getText1}).
+     */
+    @Nullable
+    private String filledText1;
     private final JLabel andLabel = new JLabel(GridFilterMessages.gridfilter_between_and);
     private final JLabel errorLabel = new JLabel();
     private final Timer searchTimer;
@@ -609,7 +621,7 @@ final class ResultSetColumnFilterPopup {
         Condition condition = constraint != null ? constraint.getOption(OPTION_CONDITION) : null;
         if (condition != null) {
             op = condition.op();
-            valueField1.setText(condition.text1());
+            fillText1(condition.text1());
             valueField2.setText(condition.text2());
         } else if (constraint != null && constraint.getOperator() == DBCLogicalOperator.IN && constraint.getValue() instanceof Object[] array) {
             op = Op.VALUES;
@@ -625,7 +637,7 @@ final class ResultSetColumnFilterPopup {
                 if (candidate.operator == constraint.getOperator()) {
                     op = candidate;
                     if (constraint.getValue() != null) {
-                        valueField1.setText(binding.getValueHandler().getValueDisplayString(binding, constraint.getValue(), DBDDisplayFormat.EDIT));
+                        fillText1(binding.getValueHandler().getValueDisplayString(binding, constraint.getValue(), DBDDisplayFormat.EDIT));
                     }
                 }
             }
@@ -634,6 +646,43 @@ final class ResultSetColumnFilterPopup {
             opCombo.setSelectedItem(op);
         }
         opChanged();
+    }
+
+    /**
+     * Fills the first value field. The field is one line: its document turns each line feed into a space, so a text with a
+     * line break is kept for {@link #getText1} until something is typed in the field.
+     */
+    private void fillText1(@NotNull String text) {
+        valueField1.setText(text);
+        if (ResultSetEditModel.hasLineBreak(text)) {
+            filledText1 = text;
+            // Typing, also the shown text again, makes the field mean what it holds
+            valueField1.getDocument().addDocumentListener(new DocumentListener() {
+                @Override
+                public void insertUpdate(DocumentEvent e) {
+                    filledText1 = null;
+                }
+
+                @Override
+                public void removeUpdate(DocumentEvent e) {
+                    filledText1 = null;
+                }
+
+                @Override
+                public void changedUpdate(DocumentEvent e) {
+                    // Attributes only
+                }
+            });
+        }
+    }
+
+    /**
+     * The text of the first value field: the text with a line break it was filled with while nothing was typed in it
+     * ({@link #fillText1}), so applying without typing keeps the value's line breaks; otherwise what the field holds.
+     */
+    @NotNull
+    private String getText1() {
+        return filledText1 != null ? filledText1 : valueField1.getText();
     }
 
     private boolean hasColumnCondition() {
@@ -924,7 +973,7 @@ final class ResultSetColumnFilterPopup {
     }
 
     private void setCondition(@NotNull DBDAttributeConstraint constraint, @NotNull Op op) throws InvalidInput {
-        String text1 = valueField1.getText();
+        String text1 = getText1();
         String text2 = valueField2.getText();
         switch (op) {
             case VALUES -> {
@@ -972,17 +1021,20 @@ final class ResultSetColumnFilterPopup {
     }
 
     /**
-     * The value of a text as the column's value handler makes it (as the grid's cell editor does).
+     * The value of a text as the column's value handler makes it (as the grid's cell editor does). Typed text is
+     * trimmed; the text with a line break the field was filled with ({@link #getText1}) is a value's own text, whose
+     * leading and trailing line breaks are part of the value.
      */
     @NotNull
     private Object parseValue(@NotNull String text) throws InvalidInput {
+        String input = text.equals(filledText1) ? text : text.trim();
         Object value;
         try (DBCSession session = context.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make filter value")) { //$NON-NLS-1$
-            value = binding.getValueHandler().getValueFromObject(session, binding, text.trim(), false, true);
+            value = binding.getValueHandler().getValueFromObject(session, binding, input, false, true);
         } catch (DBCException | RuntimeException e) {
             // The value handler's message is technical ("Can't parse numeric value … using formatter"): name the input instead
             log.debug("Invalid filter value " + text, e);
-            throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, text.trim()));
+            throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, input));
         }
         if (DBUtils.isNullValue(value)) {
             throw new InvalidInput(NLS.bind(GridFilterMessages.gridfilter_value_invalid, text));

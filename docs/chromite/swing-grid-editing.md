@@ -242,6 +242,9 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   탭이 든 값도 한 줄 편집기가 탭을 그대로 두므로 칸에서 고친다. 불리언·ENUM 목록 칸은 글자 편집기를 쓰지 않으므로 대상이 아니다.
 - SWT: 칸 편집기는 한 줄 `Text`(`StringInlineEditor`, `SWT.BORDER`)였고, 칸 편집기를 만들지 않는 값은 값 패널을 열었다
   (`SpreadsheetPresentation.openValueEditor`). 이 흐름을 따라 새 편집기나 설정을 더하지 않고 값 패널로 보낸다.
+- 같은 한 줄 칸을 쓰는 다른 곳(결함 464): 배열·구조체·hstore 대화상자(Shift+Enter)의 줄바꿈이 있는 항목은 읽기 전용이고 도구 설명이 값 패널로 보낸다
+  ([swing-value-editors.md](swing-value-editors.md) "배열·구조체"). 열 필터 팝업의 값 칸은 줄바꿈이 있는 글자로 채우면 치기 전까지 그 글자를 쓴다
+  ([swing-grid-column-filters.md](swing-grid-column-filters.md) "필터 팝업").
 
 ### 오른쪽 클릭 메뉴에 보이는 편집 명령 (2026-11-16, 앱 변경 #137)
 
@@ -829,3 +832,5 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 - 2026-12-19 "줄바꿈이 있는 값": 편집 글자에 줄바꿈이 있는 칸은 표·레코드 보기의 F2·두 번 누르기·Edit Cell이 값 패널을 연다. 한 줄 칸 편집기가
   LF를 공백으로 바꿔 아무것도 치지 않아도 저장했다(결함 462, `chromite/defect-462-f2-line-breaks`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   칸 편집 시작(F2, 두 번 누르기, Edit Cell), 레코드 보기 편집, 값 패널 열기).
+- 2026-12-19 "줄바꿈이 있는 값"에 같은 한 줄 칸을 쓰는 값 대화상자 항목과 열 필터 팝업의 값 칸을 적음(결함 464,
+  `chromite/defect-464-dialog-element-line-breaks`).
