@@ -103,6 +103,9 @@ import java.util.function.UnaryOperator;
  * - 2026-12-19 {@link #isAttributeReadOnly}, {@link #getAttributeReadOnlyStatus}: 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways}:
  *   생성 열, GENERATED ALWAYS identity)은 읽기 전용. 전에는 JDBC 메타데이터의 읽기 전용 표시(늘 거짓)만 보아 그리드가 값을 받고
  *   저장이 서버 오류로 실패했다 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 {@link #isGeneratedAlways(DBSAttributeBase)}: 결과 열과 테이블 열 모두에 쓰는 같은 판단. SQL 생성·SQL 내보내기가
+ *   그런 열을 INSERT 열 목록과 UPDATE SET에 써서 그 글을 실행하면 서버가 거절했다 (결함 463, docs/chromite/swing-result-generate-sql.md
+ *   "데이터베이스가 만드는 열")
  */
 public class DBExecUtils {
 
@@ -1276,6 +1279,18 @@ public class DBExecUtils {
      */
     public static boolean isGeneratedAlways(@NotNull DBDAttributeBinding attribute) {
         return attribute.getEntityAttribute() instanceof DBSAttributeGenerated generated && generated.isGeneratedAlways();
+    }
+
+    /**
+     * {@link #isGeneratedAlways(DBDAttributeBinding)} for the attributes the SQL text generators write: a result column
+     * (its table column decides) or a table column of the explorer. Such a column is never written in an INSERT column
+     * list or an UPDATE SET, whatever the generator's own options say about auto-generated columns.
+     */
+    public static boolean isGeneratedAlways(@NotNull DBSAttributeBase attribute) {
+        if (attribute instanceof DBDAttributeBinding binding) {
+            return isGeneratedAlways(binding);
+        }
+        return attribute instanceof DBSAttributeGenerated generated && generated.isGeneratedAlways();
     }
 
     /**

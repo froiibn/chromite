@@ -20,6 +20,7 @@ package com.seizia.chromite.model.sql.generator;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQueryGeneratorUpdate;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
@@ -29,6 +30,15 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Collection;
 
+/**
+ * UPDATE of a table with placeholder values (Generate SQL > UPDATE on a table).
+ *
+ * 설계: SET에는 데이터베이스가 늘 값을 만드는 열({@code DBExecUtils.isGeneratedAlways})을 쓰지 않는다. 생성 열과 GENERATED ALWAYS
+ * identity는 UPDATE로 바꿀 수 없어 서버가 문장을 거절한다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: SET에서 데이터베이스가 만드는 열을 뺌 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ */
 public class SQLGeneratorUpdate extends SQLGeneratorTable {
 
     @Override
@@ -48,7 +58,7 @@ public class SQLGeneratorUpdate extends SQLGeneratorTable {
         }
         boolean hasAttr = false;
         for (DBSAttributeBase attr : getValueAttributes(monitor, object, keyAttributes)) {
-            if (DBUtils.isPseudoAttribute(attr) || DBUtils.isHiddenObject(attr)) {
+            if (DBUtils.isPseudoAttribute(attr) || DBUtils.isHiddenObject(attr) || DBExecUtils.isGeneratedAlways(attr)) {
                 continue;
             }
             if (hasAttr) sql.append(", ");

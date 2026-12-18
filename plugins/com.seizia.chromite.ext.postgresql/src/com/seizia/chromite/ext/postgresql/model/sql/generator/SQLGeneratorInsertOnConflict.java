@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model.sql.generator;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.generator.SQLGeneratorTable;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
@@ -29,6 +30,15 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Collection;
 
+/**
+ * INSERT … ON CONFLICT DO UPDATE of a table from a placeholder source (Generate SQL > INSERT ON CONFLICT on a table).
+ *
+ * 설계: DO UPDATE SET에는 데이터베이스가 늘 값을 만드는 열({@code DBExecUtils.isGeneratedAlways}: 생성 열, GENERATED ALWAYS identity)을
+ * 쓰지 않는다. 그런 열은 DEFAULT로만 바꿀 수 있어(428C9) 문장 전체가 실패한다. INSERT 열 목록은 전부터 자동 생성 열을 뺀다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: SET에서 데이터베이스가 만드는 열을 뺌 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ */
 public class SQLGeneratorInsertOnConflict extends SQLGeneratorTable {
 
     @Override
@@ -82,7 +92,7 @@ public class SQLGeneratorInsertOnConflict extends SQLGeneratorTable {
         sql.append("SET ");
         hasAttr = false;
         for (DBSAttributeBase attr : getValueAttributes(monitor, object, keyAttributes)) {
-            if (DBUtils.isPseudoAttribute(attr) || DBUtils.isHiddenObject(attr)) {
+            if (DBUtils.isPseudoAttribute(attr) || DBUtils.isHiddenObject(attr) || DBExecUtils.isGeneratedAlways(attr)) {
                 continue;
             }
             if (hasAttr) {

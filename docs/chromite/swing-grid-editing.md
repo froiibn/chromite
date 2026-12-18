@@ -772,9 +772,8 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   (2026-12-16 확인: PostgreSQL 22007, SQL Server 241, MariaDB 1292, Oracle ORA-01858. 결함 417). 같은 길로 편집 형식과 다른 맞는 글자(소수 초 없는
   `2026-12-20 08:09:10`, PostgreSQL `infinity`)는 DB가 읽어 저장된다. Oracle `DATE` 칸에 날짜만(`2026-12-20`) 넣으면 세션의 NLS 형식과 달라
   ORA-01861로 거절된다. `2026-13-45`는 PostgreSQL 칸에서 글자로 남아 DB가 거절했다. 셀 편집기에서 막으려면 모델 값 처리기를 바꿔야 해서 바꾸지 않았다.
-- 데이터베이스가 만드는 열(위 절): SQL 생성의 INSERT·`ON CONFLICT`·MERGE류(`model.sql`의 `SQLGeneratorInsertFromData` 등, PostgreSQL `SQLGeneratorInsertOnConflict`)와
-  다른 형식으로 복사 > SQL INSERT(`data.transfer`의 `DataExporterSQL`)는 "자동 생성 열 빼기"를 켜지 않으면(기본 꺼짐) 생성 열과 `GENERATED ALWAYS` identity 값을 쓴다.
-  그 글을 실행하면 서버가 거절한다. 그 번들은 이 변경의 범위 밖이라 바꾸지 않았다(`DBExecUtils.isGeneratedAlways`를 쓰면 같은 판단으로 늘 뺄 수 있다).
+- 데이터베이스가 만드는 열(위 절): SQL 생성은 그런 열을 늘 빼고, SQL 내보내기는 "생성된 열 포함"이 꺼져 있을 때 뺀다(결함 463, [swing-result-generate-sql.md](swing-result-generate-sql.md)
+  "데이터베이스가 만드는 열"). 다른 형식으로 복사 > SQL INSERT(`ui.swing`의 `ResultSetCopyFormats`)는 고른 열을 모두 써서 아직 그 값을 쓴다.
 - 자식 행과 함께 지우기: 자기 참조 테이블에서 자식으로 지운 행이 같은 결과에 보이면 저장 뒤에도 표에 남는다(DB에는 없음, 다시 실행하면 사라짐).
   표는 결과에서 지운 행만 뺀다. 행끼리 순환하는 행과, 다른 테이블이 참조하는 키 없는 자식 테이블의 행은 거절한다(위 절).
 
