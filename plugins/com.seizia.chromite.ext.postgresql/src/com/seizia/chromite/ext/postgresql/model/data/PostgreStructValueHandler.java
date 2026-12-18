@@ -74,13 +74,18 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  *
  * 설계: a composite has one text form, written by {@link #getValueDisplayString} in the NATIVE format: each attribute
  * through its own value handler, quoted and escaped as the server writes composite fields. Generate SQL, Copy As SQL
- * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write.
+ * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write. The grid text (UI)
+ * is quoted the same way, each attribute in the text it is edited with ({@link #getElementFormat}). The edit text keeps
+ * each attribute's SQL text unquoted.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a saved composite is bound as that text; it was bound as CSV text of the attribute values'
  *   {@code toString}, which wrote arrays unquoted (a text array failed, malformed array literal) and numerics as
  *   doubles. A backslash in a quoted attribute is doubled; it was lost. Numerics are read exactly by
  *   {@link PostgreValueParser}, also in anonymous records (defect 434, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the grid text writes dates and times in the display format and quotes members as the SQL text
+ *   does; it had the SQL text of each member unquoted ('2020-05-17', a comma in a text member read as a separator)
+ *   (defect 457, docs/chromite/swing-value-editors.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -408,9 +413,14 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
             return "";
         }
 
-        final String string = handler.getValueDisplayString(type, value, DBDDisplayFormat.NATIVE);
+        // The grid text of a member is the text it is edited with, not its SQL text, which puts dates and times in quotes
+        // ('2020-05-17'). The edit text is read back member by member: it keeps the SQL text, which has every fraction
+        // digit of a time
+        final DBDDisplayFormat memberFormat = format == DBDDisplayFormat.UI ? getElementFormat(format, value) : DBDDisplayFormat.NATIVE;
+        final String string = handler.getValueDisplayString(type, value, memberFormat);
 
-        if (format == DBDDisplayFormat.NATIVE && isQuotingRequired(string)) {
+        // The grid text is quoted as the SQL text, or a comma in a member reads as the separator between members
+        if (format != DBDDisplayFormat.EDIT && isQuotingRequired(string)) {
             // Inside quotes a backslash escapes the next character: doubled as the server writes it, or it is lost
             return '"' + string.replace("\\", "\\\\").replace("\"", "\"\"") + '"';
         }

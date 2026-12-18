@@ -31,6 +31,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.data.AbstractDatabaseList;
 import com.seizia.chromite.model.impl.jdbc.JDBCArrayImpl;
 import com.seizia.chromite.model.impl.jdbc.JDBCDataSource;
+import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCComplexValueHandler;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCResultSetImpl;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCDataType;
@@ -50,14 +51,18 @@ import java.util.List;
 /**
  * Array holder
  *
- * 설계: the text of a collection ({@link #makeArrayString}) is made of its elements' native (SQL) text in every display
- * format, so a number or a date has no grouping or locale separator to be confused with the comma between elements.
- * That text is a SQL literal for some elements already, so it is quoted here only where it is not.
+ * 설계: the text of a collection ({@link #makeArrayString}) has no number grouping or locale separator to be confused
+ * with the comma between elements. Its SQL text (NATIVE) is made of the elements' native text, which is a SQL literal for
+ * some elements already, so it is quoted here only where it is not. Its display and edit text is made of the text the
+ * elements are edited with ({@link JDBCComplexValueHandler#getElementDisplayString}), as the array dialog shows them.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: date/time elements were quoted a second time ({'TIMESTAMP '2020-01-02 ...''}), NULL elements
  *   were empty ('' or nothing) and a quote inside a string ended it; getArrayValue's error said "struct"
  *   (defect 441, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the display and edit text writes dates and times in the display format; it was the SQL text in
+ *   every format ({TIMESTAMP '2020-05-17 00:00:00.000000'} in the grid for a DATE element) (defect 457,
+ *   docs/chromite/swing-value-editors.md).
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
@@ -135,18 +140,20 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
         if (isNull()) {
             return DBConstants.NULL_VALUE_LABEL;
         } else {
-            return makeArrayString('{', '}');
+            return makeArrayString(DBDDisplayFormat.NATIVE, '{', '}');
         }
     }
 
     /**
-     * The elements' native text between the brackets, separated by commas. A NULL element is NULL. The native text of a
-     * date/time is a SQL literal already (the contract SQLUtils.convertValueToSQL relies on too: {@code DATE '...'},
-     * {@code TIMESTAMP '...'}, {@code '...'}), and a nested collection or structure is delimited by its own brackets:
-     * those are written as they are. Other text is quoted unless it is a number or a boolean, its quotes doubled.
+     * The elements' text between the brackets, separated by commas. A NULL element is NULL. In the display and edit
+     * formats an element has the text it is edited with ({@link JDBCComplexValueHandler#getElementDisplayString}).
+     * In the SQL format (NATIVE) it has its native text: that of a date/time is a SQL literal already (the contract
+     * SQLUtils.convertValueToSQL relies on too: {@code DATE '...'}, {@code TIMESTAMP '...'}, {@code '...'}), and a nested
+     * collection or structure is delimited by its own brackets: those are written as they are. Other text is quoted unless
+     * it is a number or a boolean, its quotes doubled.
      */
     @NotNull
-    public String makeArrayString(char ... brackets) {
+    public String makeArrayString(@NotNull DBDDisplayFormat format, char ... brackets) {
         if (isNull()) {
             return SQLConstants.NULL_VALUE;
         }
@@ -157,6 +164,10 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
             if (i > 0) str.append(','); //$NON-NLS-1$
             if (DBUtils.isNullValue(item)) {
                 str.append(SQLConstants.NULL_VALUE);
+                continue;
+            }
+            if (format != DBDDisplayFormat.NATIVE) {
+                str.append(JDBCComplexValueHandler.getElementDisplayString(valueHandler, type, item, format));
                 continue;
             }
             String itemString = valueHandler.getValueDisplayString(type, item, DBDDisplayFormat.NATIVE);

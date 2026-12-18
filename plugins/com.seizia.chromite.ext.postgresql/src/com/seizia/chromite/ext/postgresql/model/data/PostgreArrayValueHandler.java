@@ -45,6 +45,14 @@ import java.util.StringJoiner;
 
 /**
  * PostgreArrayValueHandler
+ *
+ * 설계: the text of an array is PostgreSQL's array text, its elements quoted as the server quotes them. An element's text
+ * is in the format {@link #getElementFormat} gives: in the grid the text it is edited with, so a number has no grouping
+ * comma that reads as the separator between elements.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the grid text of an element was the grid text of a single value ({100,000} for 100000, 1.5 for
+ *   1.50) (defect 457, docs/chromite/swing-value-editors.md).
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -166,7 +174,8 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
             } else {
                 final PostgreDataType componentType = (PostgreDataType) collection.getComponentType();
                 final DBDValueHandler componentHandler = collection.getComponentValueHandler();
-                member = getArrayMemberDisplayString(componentType, componentHandler, item, format, quoteMembers);
+                member = getArrayMemberDisplayString(
+                    componentType, componentHandler, item, getElementFormat(format, item), quoteMembers);
             }
 
             output.add(member);

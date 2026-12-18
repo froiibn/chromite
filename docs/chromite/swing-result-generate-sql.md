@@ -102,7 +102,7 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
 
 데이터로 만든 문장의 값은 모두 `SQLUtils.convertValueToSQL` 하나로 만든다. 이 변환을 쓰는 곳은 결과의 SQL 생성(INSERT, UPDATE, DELETE·SELECT의
 WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장할 변경의 스크립트(저장 미리 보기, 여러 행 INSERT의 바인딩 없는 문장)다.
-값 글자는 값 처리기의 NATIVE 글자인데, 일반 JDBC 구조체 처리기는 어떤 형식에서나 그리드 글자(`[Seoul, 04524]`)를, 배열 처리기는 `{'a','b'}`를 돌려준다.
+값 글자는 값 처리기의 NATIVE 글자인데, 일반 JDBC 구조체 처리기의 NATIVE 글자는 `[Seoul, 04524]`, 배열 처리기는 `{'a','b'}`다.
 그래서 Oracle 객체·VARRAY 값이 그 글자 그대로 들어가 문장이 실행되지 않았다(`ORA-00936 missing expression`).
 
 - **Oracle은 형식 생성자로 쓴다.** 방언이 `SQLDialect.supportsTypeConstructor`를 켜면(지금은 Oracle만) 객체는 `스키마.형식(속성, …)`,
@@ -112,8 +112,9 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
     열 형식 이름으로 카탈로그에서 찾는다. 값을 읽을 때 같은 이름으로 이미 찾았으므로 캐시에 있다.
   - NULL 객체는 `NULL`이고, 읽어 온 값의 속성이 모두 NULL이면 `형식(NULL, NULL)`이다(둘은 다른 값, [swing-value-editors.md](swing-value-editors.md)
     "NULL 구조체는 NULL이다"). 빈 VARRAY는 `형식()`이다.
-- **그리드 글자는 바꾸지 않았다.** 처리기의 NATIVE 글자를 생성자로 바꾸면 고칠 곳이 한 곳이지만, 컬렉션의 그리드 글자가 원소의 NATIVE 글자로
-  만들어지므로(`JDBCCollection.makeArrayString`) 객체 컬렉션의 화면 글자가 바뀐다. 그래서 변환에 따로 두었다.
+- **처리기의 NATIVE 글자는 바꾸지 않았다.** 그 글자를 생성자로 바꾸면 고칠 곳이 한 곳이지만, 일반 배열·구조체 처리기의 NATIVE 글자
+  (`JDBCCollection.makeArrayString`, `JDBCComposite.getStringRepresentation`)는 생성자를 켜지 않은 방언에도 쓰인다. 그래서 방언을 묻는 변환에 따로 두었다.
+  그리드 글자는 NATIVE 글자가 아니다(원소의 편집 글자, [swing-value-editors.md](swing-value-editors.md) "배열·구조체").
 - **방언이 켠다.** 일반 JDBC 구조체를 쓰는 다른 DB(ClickHouse, DuckDB 등)는 생성자 문법이 다르거나 없어서 확인하지 않고 켜지 않았다.
 - **생성자로 쓸 수 없는 값은 주석이 된다.** 카탈로그가 이름을 모르는 형식의 값(형식을 찾지 못하고 읽은 구조체)은 `/* 형식 value without SQL form:
   표시 글자 */`가 된다. 정의를 만들 수 없는 객체의 DDL(`-- … not available`)처럼, 값처럼 보이는 글자를 쓰지 않고 그 자리에서 문장이 실패하게 했다.
@@ -239,3 +240,5 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   씀. 따옴표 친 속성 안의 백슬래시를 두 번 써 글자가 그대로 들어감. PostgreSQL time·timestamp·timestamptz(열, 복합 형식 속성, 배열 요소)의 소수 초를
   다 쓰고 timestamptz에 오프셋을 붙임("남긴 것"의 numeric 줄과 PostgreSQL 소수 초를 지움, 결함 434, `chromite/defect-434-pg-composite-values`,
   [swing-value-editors.md](swing-value-editors.md) "배열·구조체").
+- 2026-12-19 "구조체 값"의 처리기 NATIVE 글자 설명: 배열·구조체의 그리드 글자가 원소의 편집 글자가 되어 NATIVE 글자와 다름. SQL 글자는 그대로
+  (결함 457, `chromite/defect-457-collection-grid-text`, [swing-value-editors.md](swing-value-editors.md) "배열·구조체").

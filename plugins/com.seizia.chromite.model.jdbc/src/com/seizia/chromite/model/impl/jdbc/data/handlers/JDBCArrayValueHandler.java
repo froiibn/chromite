@@ -44,6 +44,8 @@ import java.util.Collection;
  * 변경 이력:
  * - 2026-12-19 Chromite: the error of a new value keeps its cause (the driver's error was lost) (defect 441,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the text of a collection is made in the format asked for; the SQL text was shown in the grid
+ *   (defect 457, docs/chromite/swing-value-editors.md).
  *
  * @author Serge Rider
  */
@@ -131,7 +133,7 @@ public class JDBCArrayValueHandler extends JDBCComplexValueHandler {
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
         if (value instanceof JDBCCollection col) {
-            return col.makeArrayString('{', '}');
+            return col.makeArrayString(format, '{', '}');
         }
         return super.getValueDisplayString(column, value, format);
     }

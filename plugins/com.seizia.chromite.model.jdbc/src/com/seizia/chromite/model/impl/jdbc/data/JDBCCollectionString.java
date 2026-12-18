@@ -18,6 +18,7 @@
 package com.seizia.chromite.model.impl.jdbc.data;
 
 import org.jkiss.code.NotNull;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -25,6 +26,10 @@ import com.seizia.chromite.model.struct.DBSDataType;
 /**
  * Collection made from string.
  * Original string representation provided by driver.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: overrides the text in a display format ({@link JDBCCollection#makeArrayString}), which now
+ *   takes one (defect 457, docs/chromite/swing-value-editors.md).
  */
 public class JDBCCollectionString extends JDBCCollection {
 
@@ -41,9 +46,9 @@ public class JDBCCollectionString extends JDBCCollection {
     }
 
     @NotNull
-    public String makeArrayString(char ... brackets) {
+    public String makeArrayString(@NotNull DBDDisplayFormat format, char ... brackets) {
         if (isModified()) {
-            return super.makeArrayString(brackets);
+            return super.makeArrayString(format, brackets);
         }
         return value;
     }
