@@ -418,6 +418,19 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 - 기본 제공 Maven 저장소(plugin.xml)는 사용 여부만 바꾸고, 추가한 저장소만 편집·제거한다. 저장소 순서 바꾸기는 두지 않았다(추가한 저장소는 맨 뒤).
 - **고친 버그(모델)**: 그룹(scope)이 있는 저장소를 저장하면 `MavenRegistry.saveConfiguration`이 scope 자식 요소 뒤에 `snapshot` 속성을 쓰려다
   "Attribute outside of element"로 실패했다(upstream 그대로, SWT에서도 같음). 속성을 자식 요소보다 먼저 쓰게 고쳤다. 실행 확인 중 OK가 이 예외로 멈춰 찾았다.
+- **고친 버그(모델, 2026-12-19, 결함 456)**: 저장소의 사용자 이름·비밀번호를 비우고 저장해도 보안 저장소의 값(`maven/<ID>/auth-user`,
+  `auth-password`)이 그대로 남아 다시 시작하면 되살아났다. `MavenRegistry.saveConfiguration`이 값이 있을 때만 썼기 때문이다(upstream 그대로).
+  제거한 저장소의 값도 남았다. 이제 저장할 때 비운 값은 지우고(비밀번호는 읽을 때처럼 사용자 이름이 있을 때만 둔다), 제거한 저장소(`setCustomRepositories`가
+  기억)의 두 값도 지운다. 고치기 전 빌드에서 이미 제거한 저장소의 값은 남아 있지만 읽히지 않고, 같은 ID로 다시 추가해 저장하면 그 값으로 바뀐다.
+  확인(앱을 다시 띄워 보안 저장소 키가 있는지만 봄, 저장소 주소는 닿지 않는 로컬 주소):
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 사용자 이름·비밀번호를 모두 비우고 Save, 다시 시작 | 두 키 남고 다시 읽힘(편집 창이 채우는 값) | 두 키 없음, 읽힌 값 없음 |
+| 비밀번호만 비우고 Save, 다시 시작 | 비밀번호 키 남고 다시 읽힘 | 사용자 이름만 남음 |
+| 저장소 Remove, Save | 두 키 남음 | 두 키 없음 |
+| 고치기 전 빌드가 저장한 값을 고친 빌드에서 비우고 Save, 다시 시작 | — | 비운 값 없음 |
+
 - dbeaver.io의 버전 확인이나 저장소 주소를 새로 넣지 않았다. 다만 파일 원본의 모델 기본값이 이미 `https://dbeaver.io/files/jdbc/`이다
   (`ModelPreferences` 423행, upstream). 이 페이지는 그 값을 보일 뿐 바꾸지 않았다. 2026-11-08 사용자 결정: 그대로 둔다.
   이 주소는 `repo:/…` 경로의 파일(Caché·jConnect 드라이버, jTDS SSO dll, DBF 라이브러리, Teradata 라이선스, Windows용 PostgreSQL·MySQL·MariaDB 로컬 클라이언트)에만 쓰이고,
@@ -1292,6 +1305,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   페이지 이름과 설정 글로 페이지를 거른다.
 - 모델 변경: `DataFormatterProfile`의 로캘 키 상수 세 개를 공개로 바꿨다(값 변경 없음).
 - 모델 변경(2026-11-08 오후): `MavenRegistry.saveConfiguration`의 속성 순서(그룹이 있는 저장소 저장 실패 고침).
+- 모델 변경(2026-12-19, 결함 456): `MavenRegistry`가 저장할 때 비운 인증 값과 제거한 저장소의 인증 값을 보안 저장소에서 지움.
 - 2026-11-08 오후: 클라이언트 시간대를 바꿔도 실행 중에 JVM 시간대를 바꾸지 않는다(SWT는 OK에서 바꿈). Altibase 실행 계획 방식을 고를 수 없다.
   Maven 저장소 순서를 바꿀 수 없다. 전역 라이브러리는 Options가 아니라 드라이버 관리자에서 고친다. 끝까지 내리면 더 읽기는 연결의 값이 없으면 전역 값을
   따른다(전에는 전역 값을 무시함).
@@ -1372,6 +1386,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   두 페이지 표, 페이지별 정리(Transactions, SQL Processing), "다음 작업" 14, 부록 갱신. 회귀 테스트는 실행하지 않았다.
 - 2026-12-15 Options > Data Transfer의 대체 출력 폴더(`fallbackOutputDirectory`, 전역 페이지만). 키 표의 "효과 없음(읽는 곳 없음)"은 틀렸다:
   `StreamTransferConsumer`가 읽는다(앱 변경 411, [swing-data-transfer.md](swing-data-transfer.md) "대체 출력 폴더").
+- 2026-12-19 Drivers의 Maven 저장소: 비운 사용자 이름·비밀번호와 제거한 저장소의 인증 값이 보안 저장소에 남아 다시 시작하면 되살아나던 것을 고침
+  (`MavenRegistry.saveConfiguration`, 결함 456, `chromite/defect-456-ssh-port-decimal`). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
