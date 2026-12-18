@@ -50,6 +50,9 @@ import java.util.regex.Pattern;
  *   {@code 127.0.0.1}로 확인되던 것을 고침(후속 29 a)
  * - 2026-12-19 취소하면 연결 중인 소켓을 닫아 바로 끝냄: JSch는 막힌 소켓 읽기에서 인터럽트를 보지 않아, 응답하지 않는 서버에서
  *   취소가 연결 시간 제한까지 기다렸다(결함 446, docs/chromite/swing-conn-advanced.md "SSH 터널을 열다 실패할 때")
+ * - 2026-12-19 호스트 키 별칭을 OpenSSH의 known_hosts 이름으로(22가 아닌 포트는 {@code [호스트]:포트}): JSch는 별칭이 있으면 포트를
+ *   붙이지 않아, 22가 아닌 포트의 서버는 OpenSSH·SSHJ가 쓴 줄과 맞지 않아 다시 묻고(아니요면 "reject HostKey") 포트 없는 줄을
+ *   썼다(결함 450, docs/chromite/swing-conn-advanced.md "SSH 호스트 키 확인")
  */
 public class JSCHSessionController extends AbstractSessionController<JSCHSession> {
     private static final Log log = Log.getLog(JSCHSessionController.class);
@@ -112,7 +115,7 @@ public class JSCHSessionController extends AbstractSessionController<JSCHSession
 
             session.setUserInfo(userInfo);
             // A server behind a jump server is reached through a local forward; its key is known under its own name
-            session.setHostKeyAlias(destination.hostKeyHostname());
+            session.setHostKeyAlias(getKnownHostsName(destination));
             session.setServerAliveInterval(configuration.getIntProperty(SSHConstants.PROP_ALIVE_INTERVAL));
             final int connectTimeout = configuration.getIntProperty(
                 SSHConstants.PROP_CONNECT_TIMEOUT,
@@ -139,6 +142,17 @@ public class JSCHSessionController extends AbstractSessionController<JSCHSession
         } catch (JSchException e) {
             throw new DBException("Failed to open JSch tunnel", e);
         }
+    }
+
+    /**
+     * The server's name in known_hosts as OpenSSH and SSHJ write it: {@code [host]:port}, or the bare host on port 22.
+     * JSch adds the port itself only without a host key alias; with an alias it checks and writes the alias as it is.
+     */
+    @NotNull
+    private static String getKnownHostsName(@NotNull SSHHostConfiguration destination) {
+        return destination.hostKeyPort() == SSHConstants.DEFAULT_PORT
+            ? destination.hostKeyHostname()
+            : "[" + destination.hostKeyHostname() + "]:" + destination.hostKeyPort(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private void setupHostKeyVerification(

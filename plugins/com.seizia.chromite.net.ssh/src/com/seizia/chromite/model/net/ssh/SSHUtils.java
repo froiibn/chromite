@@ -63,6 +63,9 @@ import java.util.List;
  * - 2026-11-06 {@link #findFreePort}: {@code IOUtils.findFreePort}는 {@code new ServerSocket(port)}로 모든 인터페이스(0.0.0.0)에서
  *   잠깐 듣기 때문에 Windows 방화벽이 앱마다 허용 여부를 묻는다(SSH 서버에 연결하기 전에도). 포워더가 열 주소에서만 시험하도록 바꿈
  *   (docs/chromite/swing-conn-advanced.md "SSH 터널의 로컬 주소")
+ * - 2026-12-19 점프 서버마다 "비밀번호 저장" 표시({@code jumpServerN.save-password})를 저장하고 읽음: 전에는 점프 서버 비밀번호를
+ *   늘 저장해(upstream TODO) 점프 서버 대화상자의 확인란이 아무 일도 하지 않았다. 표시가 없는 예전 설정은 저장된 것으로 읽는다
+ *   (결함 450, docs/chromite/swing-conn-advanced.md "SSH 점프 서버")
  */
 public class SSHUtils {
 
@@ -280,7 +283,10 @@ public class SSHUtils {
         boolean validate
     ) throws DBException {
         final String prefix = kind.configurationPrefix();
-        final boolean savePassword = configuration.isSavePassword() || kind instanceof ConfigurationKind.JumpHost;
+        // A jump server saved before it had its own flag always kept its password: a missing flag means saved
+        final boolean savePassword = prefix.isEmpty()
+            ? configuration.isSavePassword()
+            : configuration.getBooleanProperty(prefix + RegistryConstants.ATTR_SAVE_PASSWORD, true);
         final String password;
         String username;
 
@@ -364,19 +370,18 @@ public class SSHUtils {
 
         // jump hosts
         for (int i = 0; i < hosts.length - 1; i++) {
-            saveHostConfiguration(configuration, hosts[i], DataSourceUtils.getJumpServerSettingsPrefix(i), true, true);
+            saveHostConfiguration(configuration, hosts[i], DataSourceUtils.getJumpServerSettingsPrefix(i), true);
         }
 
         // primary host
-        saveHostConfiguration(configuration, hosts[hosts.length - 1], "", false, false);
+        saveHostConfiguration(configuration, hosts[hosts.length - 1], "", false);
     }
 
     private static void saveHostConfiguration(
         @NotNull DBWHandlerConfiguration configuration,
         @NotNull SSHHostConfiguration host,
         @NotNull String prefix,
-        boolean markEnabled,
-        boolean forceSavePassword
+        boolean markEnabled
     ) {
         configuration.setProperty(prefix + DBWHandlerConfiguration.PROP_HOST, host.hostname());
         configuration.setProperty(prefix + DBWHandlerConfiguration.PROP_PORT, host.port());
@@ -388,12 +393,13 @@ public class SSHUtils {
         }
 
         if (host.auth() instanceof SSHAuthConfiguration.WithPassword auth) {
-            // TODO: For now, we enforce password saving for jump hosts
-            final boolean savePassword = forceSavePassword || auth.savePassword();
+            final boolean savePassword = auth.savePassword();
             if (prefix.isEmpty()) {
                 configuration.setSavePassword(savePassword);
                 configuration.setPassword(savePassword ? auth.password() : null);
             } else {
+                // A jump server has its own "Save password" flag, kept with its other settings
+                configuration.setProperty(prefix + RegistryConstants.ATTR_SAVE_PASSWORD, savePassword);
                 configuration.setSecureProperty(prefix + RegistryConstants.ATTR_PASSWORD, savePassword ? auth.password() : null);
             }
         }
