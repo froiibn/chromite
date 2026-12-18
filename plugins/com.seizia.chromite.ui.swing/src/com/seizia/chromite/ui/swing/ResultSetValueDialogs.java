@@ -70,6 +70,10 @@ import java.util.Set;
  *     셀 글자로(F2) 고치고, 대화상자로만 고치는 열(Oracle 컬렉션·객체, F2도 이 대화상자를 엶)에서는 고칠 수 없다. 안내 문구도 열에 따라 다르다.
  *     글자를 바꾸지 않은 항목은 읽어 온 값 그대로다({@link EntriesEditor#parseItem}): 편집 형식은 표시 형식이라 값을 다 보이지 않을 수 있다
  *     (시각의 소수 초).</li>
+ *     <li>편집 글자에 줄바꿈(LF, CR)이 있는 항목(hstore는 키도)은 표에서 고치지 않는다({@link #keepLineBreakEntries}). 항목 편집기는 한 줄
+ *     {@code JTextField}이고 그 문서는 LF를 공백으로 바꿔 받아, 편집기를 열었다 닫기만 해도 줄바꿈이 공백으로 저장되었다. 그런 항목은 안에 든
+ *     배열·구조체처럼 읽어 온 값 그대로 두고(흐리게, 까닭은 도구 설명), 값은 셀을 값 패널에서 글자로 고친다(그 칸의 F2가 값 패널을 엶).
+ *     SWT는 항목의 Shift+Enter로 여러 줄 편집기를 열었지만, 이 대화상자에는 여러 줄 편집기가 없어 새로 만들지 않는다.</li>
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
@@ -97,6 +101,8 @@ import java.util.Set;
  *   구조체는 "안에 든 배열·구조체"가 아님 (결함 441, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 글자를 바꾸지 않은 항목은 읽어 온 값 그대로: 모든 항목을 편집 글자에서 다시 읽어, 다른 항목만 고쳐도 시각 속성·요소의
  *   소수 초가 잘려 저장되었다 (결함 434, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 줄바꿈이 있는 항목은 읽기 전용, 까닭은 도구 설명({@link #keepLineBreakEntries}): 한 줄 항목 편집기가 LF를 공백으로 바꿔,
+ *   편집기를 열었다 닫기만 해도 줄바꿈이 공백으로 저장되었다 (결함 464, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -330,6 +336,7 @@ final class ResultSetValueDialogs {
             }
             entries.add(Entry.of(null, itemHandler, itemType, item));
         }
+        keepLineBreakEntries(entries, model, column, false);
         DBDCollection original = collection;
         EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.ARRAY, entries);
         boolean nullable = isNullable(binding);
@@ -378,6 +385,7 @@ final class ResultSetValueDialogs {
         DBSAttributeBase[] attributes = composite.getAttributes();
         DBDValueHandler[] handlers = new DBDValueHandler[attributes.length];
         List<Entry> entries = readStructEntries(model.getExecutionContext().getDataSource(), composite, handlers);
+        keepLineBreakEntries(entries, model, column, false);
         EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries);
         // A NULL structure opens as NULL; without the NULL box (NOT NULL column) its attributes stay editable
         boolean nullable = isNullable(binding);
@@ -422,6 +430,27 @@ final class ResultSetValueDialogs {
     }
 
     /**
+     * Makes the entries whose text holds a line break read-only, with the reason as their tool tip. The table's editor is
+     * a one-line {@code JTextField}, whose document turns each line feed into a space, so ending an edit there changed
+     * the value even when nothing was typed. A read-only entry keeps the value read ({@link EntriesEditor#parseItem}; an
+     * hstore entry its text). The value is edited as the cell's text in the value panel, which F2 opens on a cell with a
+     * line break; a column edited in its dialog only takes no text.
+     *
+     * @param keys whether the keys are edited too (hstore)
+     */
+    private static void keepLineBreakEntries(@NotNull List<Entry> entries, @NotNull ResultSetEditModel model, int column, boolean keys) {
+        String reason = model.isDialogOnlyColumn(column)
+            ? ValueEditMessages.valueedit_line_break_not_editable : ValueEditMessages.valueedit_line_break_read_only;
+        for (Entry entry : entries) {
+            if (!entry.readOnly && (ResultSetEditModel.hasLineBreak(entry.text)
+                || (keys && entry.key != null && ResultSetEditModel.hasLineBreak(entry.key)))) {
+                entry.readOnly = true;
+                entry.readOnlyReason = reason;
+            }
+        }
+    }
+
+    /**
      * A new structure of the composite's type with the edited attribute values. The generic JDBC structure binds the
      * structure it was fetched as, whatever its attributes are now ({@code JDBCComposite.getStructValue}); one made
      * without a fetched structure is created from its attribute values when it is bound ({@code Connection.createStruct}).
@@ -461,6 +490,7 @@ final class ResultSetValueDialogs {
                 entries.add(entry);
             }
         }
+        keepLineBreakEntries(entries, model, column, true);
         EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.HSTORE, entries);
         return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_hstore_title, binding.getName()), editor,
             isNullable(binding), isNull, () -> {
@@ -711,6 +741,11 @@ final class ResultSetValueDialogs {
         String text;
         boolean isNull;
         boolean readOnly;
+        /**
+         * Why a read-only entry is not edited, shown as its tool tip, or null.
+         */
+        @Nullable
+        String readOnlyReason;
         /**
          * The value read (a read-only entry keeps it, and so does an entry whose text is still {@link #readText}).
          */
@@ -979,7 +1014,8 @@ final class ResultSetValueDialogs {
         }
 
         /**
-         * NULL items in the secondary color, read-only (nested) items dimmed.
+         * NULL items in the secondary color, read-only items (nested values, values with a line break) dimmed, with the
+         * reason they are not edited as tool tip.
          */
         private final class EntryRenderer extends DefaultTableCellRenderer {
             @Override
@@ -990,6 +1026,7 @@ final class ResultSetValueDialogs {
                     setForeground(value == ResultSetGrid.NULL_VALUE || entry.readOnly || (column < table.getColumnCount() - 1 && mode != Mode.HSTORE)
                         ? UIManager.getColor("Chromite.secondaryForeground") : table.getForeground()); //$NON-NLS-1$
                 }
+                setToolTipText(entry.readOnlyReason);
                 return this;
             }
         }

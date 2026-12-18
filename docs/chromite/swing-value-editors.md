@@ -132,6 +132,13 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   the cell as text (F2)", 대화상자로만 고치는 열이면 "Nested arrays and structures can't be edited"다(그 열에서 F2는 같은 대화상자를 다시 연다).
   속성이 없는 구조체(PostgreSQL `CREATE TYPE … AS ()`, 형식을 모르는 값)는 안에 든 값이 아니므로 글자로 고치는 열이면 "This cell has no value editor; edit it as
   text (F2)", 대화상자로만 고치는 열이면 "The type of this structure is not known…"이다.
+- **줄바꿈이 있는 항목은 표에서 고치지 않는다**(`ResultSetValueDialogs.keepLineBreakEntries`, 결함 464). 항목 편집기는 한 줄 `JTextField`라 그 문서가 LF를
+  공백으로 바꿔 받는다. 그래서 `a⏎b` 항목을 열면 `a b`가 보이고, 아무것도 치지 않아도 편집이 끝나면(Enter, OK, 다른 칸 누르기) 공백이 값이 되어
+  저장되었다(CRLF는 CR과 공백). 편집 글자에 LF나 CR이 있는 항목(hstore는 키도)은 안에 든 배열·구조체처럼 읽기 전용(흐리게)이고 읽어 온 값 그대로 저장된다.
+  도구 설명이 까닭을 쓴다: 글자로 고치는 열은 "Values with line breaks are not edited here; edit the cell in the value panel (F2)"(그 칸의 F2는 값 패널을 연다,
+  [swing-grid-editing.md](swing-grid-editing.md) "줄바꿈이 있는 값"), 대화상자로만 고치는 열(Oracle 컬렉션·객체)은 "Values with line breaks can't be edited".
+  그런 항목도 지우기·옮기기는 되고 "항목을 NULL로"는 건너뛴다. SWT `ComplexObjectEditor`는 항목의 Enter로 한 줄 `Text`, Shift+Enter로 여러 줄 편집기
+  (`StringInlineEditor`의 편집기 형식)를 열었다. 이 대화상자에는 여러 줄 편집기가 없어 새로 만들지 않고 값 패널로 보낸다.
 - **배열·구조체 안 요소의 글자**(`JDBCComplexValueHandler.getElementFormat`): 그리드·레코드 보기·복사 같은 표시 글자(UI)에서 요소(배열 요소,
   구조체 속성)는 그 값의 편집 글자(EDIT)로 쓴다. 혼자 있는 값의 표시 글자는 숫자에 지역 설정의 자릿수 묶음·소수점 기호를 붙이고 끝의 0을 버려
   (`100,000`, `1.50` → `1.5`) 요소 사이의 쉼표와 헷갈리고(`{100,000}`) 대화상자의 요소와 다른 수로 보였다. 편집 글자는 배열·구조체
@@ -598,6 +605,24 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: PostgreSQL 복합 형식(열, 배열 요소, 안에 든 복합 형식, 익명 레코드)의 읽기·표시·
   편집 글자와 저장.
 
+## 확인 (2026-12-19, 결함 464: 대화상자 항목의 줄바꿈)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
+- PostgreSQL 17, 시험용 데이터베이스 `chr_464`(끝에 지움). 행 1: `text[]` `{"a⏎b",one,"c␍⏎d"}`, 복합 형식 `(1,"p⏎q")`, hstore `"k1"=>"v⏎w", "k2"=>"plain", "k⏎3"=>"z"`.
+  앱 안의 시험용 에이전트가 값 편집(Shift+Enter)으로 대화상자를 열어 한 줄 항목만 고치고(`one` → `oneX`, `n` 1 → 11, `k2` → `plain2`) 저장했다.
+  같은 편집을 SQL로 한 참고 테이블과 다른 연결에서 비교했다.
+
+  | | 고치기 전 | 고친 뒤 |
+  |---|---|---|
+  | 줄바꿈 항목의 편집기 | 열림, `a b`·`c␍ d`·`p q`·`v w`로 보임 | 열리지 않음(읽기 전용, 도구 설명) |
+  | 편집기를 열었다 닫고 OK, 저장 | `{"a b",oneX,"c␍ d"}`, `(11,"p q")`, `"k1"=>"v w"` | 참고 테이블과 같음(배열·복합 형식·hstore 모두 `true`) |
+  | 한 줄 항목 | 고쳐짐 | 고쳐짐(전과 같음) |
+  | "항목을 NULL로"(세 행 선택) | | 줄바꿈 행은 그대로, 한 줄 행만 NULL |
+
+- 대화상자 뒤 그 칸의 F2는 값 패널을 연다(결함 462): 값 패널 글자에 줄바꿈이 그대로다. 한국어 화면(`-nl ko`)의 도구 설명도 확인했다.
+- 확인하지 못한 것: Oracle 컬렉션·객체(대화상자로만 고치는 열의 다른 도구 설명, 코드로만), 도구 설명이 실제 포인터 아래 뜨는 모습(렌더러가 돌려주는
+  글을 읽음, OS 입력 없음).
+
 ## 남긴 것
 
 - 시각 칸(열 하나)의 그리드·값 패널, 대화상자 항목과 배열·구조체 그리드 글자의 시각은 표시 형식(기본 `HH:mm:ss`, 타임스탬프는 밀리초)이라 소수 초가
@@ -657,3 +682,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 PostgreSQL 복합 형식의 글자를 CSV 한 줄 대신 서버의 레코드 입력 규칙으로 나눔(`PostgreValueParser.parseRecordFields`): 속성의 CR LF와
   홀로 있는 CR이 LF가 되어, 다른 속성 하나만 고쳐 저장해도 그 속성이 바뀌던 것을 고침(복합 형식 열, 복합 형식 배열, 안에 든 복합 형식, 익명 레코드)
   ("배열·구조체 안 요소의 글자", "확인 (2026-12-19, 결함 465)", `chromite/defect-465-pg-composite-cr`).
+- 2026-12-19 줄바꿈이 있는 대화상자 항목(hstore는 키도)은 읽기 전용, 까닭은 도구 설명: 한 줄 항목 편집기가 LF를 공백으로 바꿔, 열었다 닫기만 해도
+  줄바꿈이 공백으로 저장되었다("배열·구조체", "확인 (2026-12-19, 결함 464: 대화상자 항목의 줄바꿈)", `chromite/defect-464-dialog-element-line-breaks`).
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 배열·구조체·hstore 대화상자의 항목 편집·NULL로·저장).
