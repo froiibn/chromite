@@ -138,6 +138,9 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   ([swing-result-viewer.md](swing-result-viewer.md) "긴 LOB 칸" "복사·내보내기").
 - SQL INSERT: 테이블은 결과의 단일 원본 테이블(`DBExecUtils.detectSingleSourceTable`), 없으면 `table`. 열 이름은 방언의 따옴표, 값은 SQL 생성과 같은 칸 값을 `SQLUtils.convertValueToSQL`로 쓴다(2026-12-17, 결함 431,
   [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값"). 칸 값이 없는 칸만 글자를 `SQLUtils.quoteString`으로 쓴다.
+  고른 열 가운데 데이터베이스가 늘 값을 만드는 열(아래 "데이터베이스가 만드는 열", `DBExecUtils.isGeneratedAlways`)은 열 목록과 값에서 뺀다. 그 값을 넣는
+  INSERT는 서버가 거절해 복사한 글이 실행되지 않았다(2026-12-19, 결함 466). 값을 받는 자동 생성 열(BY DEFAULT identity, serial)과 보통 열은 그대로 쓴다.
+  결과 열이 테이블 열로 이어지지 않으면(테이블 메타데이터를 읽지 못한 결과) 그 판단을 할 수 없어 그 열도 쓴다.
 - 고급 복사…(Copy As 메뉴 끝): 열 이름, 행 번호, 구분자(`\t`, `,`, `;`, `|` 또는 입력), 따옴표(필요할 때·항상·쓰지 않음), NULL 글자. 설정은 이 실행 동안 기억한다.
   SWT의 Ctrl+Shift+C는 Swing에서 이미 Copy with Headers라 고급 복사에는 단축키를 두지 않았다.
 
@@ -776,7 +779,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   `2026-12-20 08:09:10`, PostgreSQL `infinity`)는 DB가 읽어 저장된다. Oracle `DATE` 칸에 날짜만(`2026-12-20`) 넣으면 세션의 NLS 형식과 달라
   ORA-01861로 거절된다. `2026-13-45`는 PostgreSQL 칸에서 글자로 남아 DB가 거절했다. 셀 편집기에서 막으려면 모델 값 처리기를 바꿔야 해서 바꾸지 않았다.
 - 데이터베이스가 만드는 열(위 절): SQL 생성은 그런 열을 늘 빼고, SQL 내보내기는 "생성된 열 포함"이 꺼져 있을 때 뺀다(결함 463, [swing-result-generate-sql.md](swing-result-generate-sql.md)
-  "데이터베이스가 만드는 열"). 다른 형식으로 복사 > SQL INSERT(`ui.swing`의 `ResultSetCopyFormats`)는 고른 열을 모두 써서 아직 그 값을 쓴다.
+  "데이터베이스가 만드는 열"). 다른 형식으로 복사 > SQL INSERT(`ui.swing`의 `ResultSetCopyFormats`)도 그런 열을 뺀다(결함 466, 위 "고급 복사와 복사 형식").
 - 자식 행과 함께 지우기: 자기 참조 테이블에서 자식으로 지운 행이 같은 결과에 보이면 저장 뒤에도 표에 남는다(DB에는 없음, 다시 실행하면 사라짐).
   표는 결과에서 지운 행만 뺀다. 행끼리 순환하는 행과, 다른 테이블이 참조하는 키 없는 자식 테이블의 행은 거절한다(위 절).
 
@@ -834,3 +837,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   칸 편집 시작(F2, 두 번 누르기, Edit Cell), 레코드 보기 편집, 값 패널 열기).
 - 2026-12-19 "줄바꿈이 있는 값"에 같은 한 줄 칸을 쓰는 값 대화상자 항목과 열 필터 팝업의 값 칸을 적음(결함 464,
   `chromite/defect-464-dialog-element-line-breaks`).
+- 2026-12-19 Copy As SQL INSERT가 데이터베이스가 늘 값을 만드는 열을 빼고 씀(결함 466, `chromite/defect-466-copy-sql-merge`, 위 "고급 복사와 복사 형식").
+  확인: PostgreSQL 17(ALWAYS identity 키, BY DEFAULT identity, STORED 생성 열), Oracle 26ai(ALWAYS identity, 가상 열), SQL Server 2022(IDENTITY,
+  계산 열, PERSISTED 계산 열, rowversion)에서 모든 열을 고른 복사가 전에는 428C9·ORA-32795·271로 실패하고, 뒤에는 `(bd, "name", qty)`·`(NAME, QTY)`·
+  `(name, qty)`로 실행되어 서버가 새 키와 계산 값을 매김(두 번째 연결로 읽음). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Copy As SQL INSERT).

@@ -48,6 +48,8 @@ import java.util.List;
  * - 2026-11-08 최초 작성: 결과 행에서 SQL 만들기 (docs/chromite/swing-result-generate-sql.md)
  * - 2026-12-19 데이터베이스가 만드는 열도 UPDATE와 INSERT에서 뺌. 결과 메타데이터가 Oracle 가상 열을 자동 생성으로 알리지 않아
  *   ORA-54013으로 실패했다 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 UPDATE SET의 대상 열을 별칭 없이 씀(SQL 표준의 SET 대상, 탐색기 MERGE와 같은 형태). 별칭을 붙인 대상은 PostgreSQL이 거절한다
+ *   (결함 466, docs/chromite/swing-explorer-object-actions.md "SQL 생성 MERGE의 별칭")
  */
 public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
 
@@ -134,7 +136,9 @@ public class SQLGeneratorMergeFromData extends SQLGeneratorResultSet {
                     if (i > 0) {
                         sql.append(", ");
                     }
-                    appendPair(sql, updated.get(i), " = ");
+                    // A SET target is a bare column of the target table (SQL standard); PostgreSQL refuses one with the alias
+                    String name = getColumnName(updated.get(i));
+                    sql.append(name).append(" = ").append(SOURCE_ALIAS).append('.').append(name);
                 }
                 sql.append(separator);
             }
