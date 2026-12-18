@@ -43,12 +43,18 @@ import java.sql.*;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.StringJoiner;
 
 /**
  * abstract struct implementation.
  *
+ * 설계: subclasses fill the attributes and their values; this class shows, clones and binds them the same way for all.
+ *
  * 변경 이력:
  * - 2026-12-19 Chromite: removed a commented-out method (defect 441).
+ * - 2026-12-19 Chromite: the text of a value ({@link #getStringRepresentation}, what the generic structure handler shows in
+ *   the grid) shows a NULL nested structure or collection as null like any NULL attribute; a NULL nested structure showed
+ *   its empty attributes, [null, null], at every depth (defect 434, docs/chromite/swing-value-editors.md).
  */
 public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
 
@@ -114,7 +120,13 @@ public abstract class JDBCComposite implements DBDComposite, DBDValueCloneable {
     public String getStringRepresentation()
     {
         if (values != null) {
-            return Arrays.toString(values);
+            // A NULL value object (a nested structure or collection without a value) is shown as a NULL attribute is: its
+            // own text was its empty attributes ([null, null]); a nested structure applies this again at its depth
+            StringJoiner text = new StringJoiner(", ", "[", "]");
+            for (Object value : values) {
+                text.add(DBUtils.isNullValue(value) ? "null" : String.valueOf(value)); //$NON-NLS-1$
+            }
+            return text.toString();
         }
         return CommonUtils.toString(getRawValue());
     }

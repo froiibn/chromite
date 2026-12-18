@@ -33,12 +33,15 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.sql.Struct;
-import java.util.Arrays;
 import java.util.Collection;
 
 /**
  * Static struct holder.
  * Attributes described by static data type.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: its text is the one of {@link JDBCComposite#getStringRepresentation}, which shows a NULL nested
+ *   value as null; this class wrote its values with {@code Arrays.toString} (defect 434, docs/chromite/swing-value-editors.md).
  */
 public class JDBCCompositeStatic extends JDBCComposite {
 
@@ -91,10 +94,6 @@ public class JDBCCompositeStatic extends JDBCComposite {
     @Override
     public JDBCCompositeStatic cloneValue(@NotNull DBRProgressMonitor monitor) throws DBCException {
         return new JDBCCompositeStatic(this, monitor);
-    }
-
-    public String getStringRepresentation() {
-        return Arrays.toString(values);
     }
 
 }

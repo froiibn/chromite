@@ -117,7 +117,7 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
 - **방언이 켠다.** 일반 JDBC 구조체를 쓰는 다른 DB(ClickHouse, DuckDB 등)는 생성자 문법이 다르거나 없어서 확인하지 않고 켜지 않았다.
 - **생성자로 쓸 수 없는 값은 주석이 된다.** 카탈로그가 이름을 모르는 형식의 값(형식을 찾지 못하고 읽은 구조체)은 `/* 형식 value without SQL form:
   표시 글자 */`가 된다. 정의를 만들 수 없는 객체의 DDL(`-- … not available`)처럼, 값처럼 보이는 글자를 쓰지 않고 그 자리에서 문장이 실패하게 했다.
-- **PostgreSQL은 그대로다.** 복합 형식은 따옴표 친 복합 리터럴(`'(Seoul,04524,…)'`, 안의 복합은 `"(37.5,127.0)"`), 배열은 `'{a,"b c"}'`로 이미
+- **PostgreSQL은 그대로다.** 복합 형식은 따옴표 친 복합 리터럴(`'(Seoul,04524,…)'`, 안의 복합은 `"(37.5,127)"`), 배열은 `'{a,"b c"}'`로 이미
   쓰고, INSERT·UPDATE·WHERE에서 서버가 열 형식으로 바꿔 읽는다. `ROW(…)::형식`은 형식 이름과 안의 형식마다 캐스트가 필요해 더 얻는 것이 없다.
 
 확인(Oracle 26ai Free, PostgreSQL 17, 시험 형식·테이블 `chr_425*`는 끝난 뒤 지움):
@@ -156,6 +156,10 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   - 빈 글자 내용(빈 CLOB·XML)은 `''`이다. 전에는 값 자리가 비어(`, ,`) 문장이 실행되지 않았다.
   - PostgreSQL timetz는 오프셋과 소수 초를 지킨다(`'10:11:12.5+09:00'`, `JDBCDateTimeValueHandler`의 NATIVE 글자). 전에는 `java.sql.Time`으로
     바뀌어 `'10:11:12'`였다. UTC 서쪽 오프셋(`-05:30`)의 값은 오프셋 없이 읽혀 JVM 오프셋으로 보이던 것도 고쳤다(`PostgreDateTimeValueHandler`).
+  - PostgreSQL time·timestamp·timestamptz는 소수 초를 다 쓴다(`'23:59:59.5'`, `'2020-05-17 10:11:12.123456'`). 밀리초까지인 값은 전과 같은
+    글자(`'… 00:00:00.000'`)다. timestamptz는 오프셋을 붙인다(`'2020-05-17 19:11:12.000001 +0900'`): 드라이버가 timestamp와 같은 형식 번호로 알려
+    오프셋 없이 JVM 시간대의 시각으로 썼고, 그 글자는 같은 시간대의 세션에서만 같은 순간이었다. 복합 형식 속성과 배열 요소도 같다
+    ([swing-value-editors.md](swing-value-editors.md) "배열·구조체", 결함 434).
 - 그리드 글자, 정렬, 값으로 필터, 찾기, 일반 복사(Ctrl+C, 머리글 포함 복사, CSV·TSV·Markdown·JSON·XML·HTML·고급 복사)는 바뀌지 않는다.
   예외는 UTC 서쪽 오프셋의 timetz 칸으로, 이제 그 값의 오프셋으로 보인다.
 
@@ -208,9 +212,8 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
 - 구조체 값(결함 425):
   - Oracle 객체끼리의 같음 비교는 형식에 MAP·ORDER 메서드가 있어야 한다(`ORA-22950`). 키 없는 테이블의 DELETE·SELECT … =처럼 객체 열이 WHERE에 들어가는
     문장은 생성자로 써도 그런 형식에서는 실행되지 않는다.
-  - PostgreSQL 복합 형식의 numeric 속성은 값 파서가 실수로 읽어 `127`이 `127.0`으로 돌아간다(그리드에도 그렇게 보임). 리터럴 문법이 아니라 읽기의 문제다.
 - 결과 칸의 SQL 값(결함 431)에서 확인했지만 고치지 않은 것(같은 변환이라 SQL 생성도 같다):
-  - 날짜·시각의 소수 초가 밀리초에서 잘린다: PostgreSQL timestamp·timestamptz·time, MySQL·MariaDB datetime(6), SQL Server datetime2·time(7).
+  - 날짜·시각의 소수 초가 밀리초에서 잘린다: MySQL·MariaDB datetime(6), SQL Server datetime2·time(7).
     Oracle은 방언의 TIMESTAMP 리터럴이라 그대로다.
   - Oracle TIMESTAMP WITH LOCAL TIME ZONE은 세션 시간대가 아니라 UTC 시각의 리터럴이 되어 9시간 이른 값이 들어간다.
   - Oracle BINARY_DOUBLE의 큰 값(1.5E300)은 NUMBER 리터럴의 범위를 넘어 `ORA-01426`이다(`1.5E300D`가 필요).
@@ -232,3 +235,7 @@ WHERE, MERGE, 중복 키 INSERT), 데이터 전송의 SQL 내보내기, 저장�
   않음, DB만 가진 LOB는 주석). 읽기 전용 결과의 배열 값을 칸 값에 남김(SQL 생성의 NULL 고침). 변환이 드라이버 글자(PostgreSQL money·varbit, MariaDB inet6,
   SQL Server sql_variant), 바이트 배열(SQL Server geometry), 빈 CLOB·XML, PostgreSQL timetz 오프셋, MySQL 빈 이진 값, 큰 Float·Double을
   리터럴로 씀.
+- 2026-12-19 PostgreSQL 복합 형식의 numeric 속성(안의 복합·배열 포함)과 numeric 배열 열의 요소를 정확한 수로 읽어 `127.0`·`1.5`가 아니라 `127`·`1.50`을
+  씀. 따옴표 친 속성 안의 백슬래시를 두 번 써 글자가 그대로 들어감. PostgreSQL time·timestamp·timestamptz(열, 복합 형식 속성, 배열 요소)의 소수 초를
+  다 쓰고 timestamptz에 오프셋을 붙임("남긴 것"의 numeric 줄과 PostgreSQL 소수 초를 지움, 결함 434, `chromite/defect-434-pg-composite-values`,
+  [swing-value-editors.md](swing-value-editors.md) "배열·구조체").
