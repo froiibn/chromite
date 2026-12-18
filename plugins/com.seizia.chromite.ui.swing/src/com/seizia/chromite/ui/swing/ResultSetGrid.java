@@ -240,6 +240,9 @@ import java.util.function.Consumer;
  *   행 번호와 머리글 선택의 세로 스크롤은 가로 자리를 지키는 사각형({@code ResultSetFrozenColumns.pinned})으로. 표시 설정
  *   ({@link ResultSetDisplayOptions}): 한 행 걸러 배경색, 고른 칸이 있는 행 강조, 숫자·날짜 오른쪽 정렬, 공백 문자 표시, 값에만 맞춘 열 너비
  *   (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정", docs/chromite/swing-options.md "결과 표 표시")
+ * - 2026-12-19 결과 안 바꾸기({@link #replaceCellTexts}): 찾기 줄이 만든 글자를 셀 편집기처럼 열의 값 처리기로 칸에 넣는다(실행 취소 한 단계,
+ *   고칠 수 없는 칸과 열이 거절한 값은 세어 알림). 선택 안 찾기가 현재 칸을 옮기면 표에 초점이 없어도 그 칸에 초점 테두리를 그린다
+ *   ({@link #setFoundCellShown}) (앱 변경 458 P42 결정 D28, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -526,12 +529,23 @@ final class ResultSetGrid extends JPanel {
      */
     @Nullable
     private String editorInvalidStatus;
+    /**
+     * Why the result can't be edited (no edit model), as the strip above the grid says it.
+     */
+    @Nullable
+    private final String readOnlyReason;
+    /**
+     * The find bar moved the current cell inside the selection: the cell shows the focus border also while the bar
+     * has the keyboard focus.
+     */
+    private boolean foundCellShown;
 
     ResultSetGrid(@NotNull Fetched fetched, @NotNull Host host) {
         super(new BorderLayout());
         this.data = fetched.data();
         this.exportQuery = fetched.exportQuery();
         this.editModel = fetched.editModel();
+        this.readOnlyReason = fetched.readOnlyReason();
         this.editingApplies = fetched.editingApplies();
         if (editModel != null) {
             insertApplies = editModel.isInsertSupported();
@@ -749,6 +763,76 @@ final class ResultSetGrid extends JPanel {
         }
         repaintKeepingSelection();
         return null;
+    }
+
+    /**
+     * What a replace in the result did.
+     *
+     * @param replaced cells that got the new text
+     * @param skipped  cells left as they were
+     * @param reason   why the first cell was skipped, or null when none was
+     */
+    record ReplaceOutcome(int replaced, int skipped, @Nullable String reason) {
+    }
+
+    /**
+     * Replace in the result (the find bar): sets cells from new texts as the cell editor does, the column's value
+     * handler making the value. Only cells edited as text in the grid take one: read-only cells, deleted rows, LOB and
+     * binary values (the grid may show only part of them) and values made in their dialog are skipped, as are texts
+     * the column rejects. All changes are one undo step; nothing is written to the database before Save.
+     *
+     * @param rows    row index of the table of each cell
+     * @param columns model column index of each cell
+     * @param texts   the new text of each cell
+     */
+    @NotNull
+    ReplaceOutcome replaceCellTexts(@NotNull int[] rows, @NotNull int[] columns, @NotNull String[] texts) {
+        if (editModel == null) {
+            return new ReplaceOutcome(0, texts.length, NLS.bind(EditorMessages.editor_grid_read_only, CommonUtils.notEmpty(readOnlyReason)));
+        }
+        if (editModel.isSaving()) {
+            return new ReplaceOutcome(0, texts.length, EditorMessages.editor_grid_saving);
+        }
+        if (!stopEditing()) {
+            return new ReplaceOutcome(0, texts.length, EditorMessages.editor_grid_invalid_editor);
+        }
+        int replaced = 0;
+        int skipped = 0;
+        String firstError = null;
+        editModel.beginStep();
+        try {
+            for (int i = 0; i < texts.length; i++) {
+                if (!editModel.isInlineEditable(rows[i], columns[i])) {
+                    skipped++;
+                    continue;
+                }
+                try {
+                    editModel.setValue(rows[i], columns[i], editModel.parseValue(columns[i], texts[i]));
+                    replaced++;
+                } catch (DBCException e) {
+                    skipped++;
+                    if (firstError == null) {
+                        firstError = NLS.bind(EditorMessages.editor_grid_invalid_value, data.columns()[columns[i]], ErrorText.describeLine(e));
+                    }
+                }
+            }
+        } finally {
+            editModel.endStep();
+        }
+        repaintKeepingSelection();
+        return new ReplaceOutcome(replaced, skipped,
+            skipped == 0 ? null : firstError != null ? firstError : GridNavMessages.gridnav_replace_skipped_readonly);
+    }
+
+    /**
+     * Shows the focus border on the current cell also while the grid does not have the keyboard focus (the find bar
+     * moved it inside the selection, which stays as the scope).
+     */
+    void setFoundCellShown(boolean shown) {
+        if (foundCellShown != shown) {
+            foundCellShown = shown;
+            table.repaint();
+        }
     }
 
     /**
@@ -2889,7 +2973,14 @@ final class ResultSetGrid extends JPanel {
             boolean isNull = value == NULL_VALUE;
             // A cell shows one line, as in SSMS; the copied value keeps its line breaks
             String text = isNull ? NULL_VALUE.toString() : displayOptions.toCellText(toDisplayText(value));
-            super.getTableCellRendererComponent(table, text, isSelected, hasFocus, row, column);
+            boolean found = foundCellShown && row == table.getSelectionModel().getLeadSelectionIndex()
+                && column == table.getColumnModel().getSelectionModel().getLeadSelectionIndex();
+            super.getTableCellRendererComponent(table, text, isSelected, hasFocus || found, row, column);
+            if (found) {
+                // The look and feel draws no focus border on a selected cell of a cell selection: the find bar's current
+                // cell inside the selection needs one
+                setBorder(UIManager.getBorder("Table.focusCellHighlightBorder")); //$NON-NLS-1$
+            }
             int modelColumn = table.convertColumnIndexToModel(column);
             DBDAttributeBinding binding = modelColumn < data.bindings().length ? data.bindings()[modelColumn] : null;
             boolean right = displayOptions.isRightAligned(binding, modelColumn < numeric.length && numeric[modelColumn]);

@@ -52,7 +52,7 @@ Ctrl→Command로만 바꾸지 않은 키다. `UiKeys.MAC_KEYS` 한 곳에 있�
 
 | Windows | macOS | 명령 | 이유 |
 |---|---|---|---|
-| Ctrl+H | ⌥⌘F | 바꾸기(Edit 메뉴, 편집기) | ⌘H는 앱 가리기. Xcode·JetBrains IDE의 바꾸기 |
+| Ctrl+H | ⌥⌘F | 바꾸기(Edit 메뉴, 편집기, 결과 표) | ⌘H는 앱 가리기. Xcode·JetBrains IDE의 바꾸기 |
 | Ctrl+M | ⇧⌘M | 실제 실행 계획 포함(Query 메뉴, SQL Editor 도구 막대) | ⌘M은 창 최소화 |
 | Ctrl+Y | ⇧⌘Z | 다시 실행(Edit 메뉴, 결과 표) | macOS 관례. 편집기는 ⌘Y도 받는다(RSyntaxTextArea 기본) |
 | Ctrl+Shift+/ | ⌥⌘/ | 블록 주석 토글(편집기, Edit > Advanced) | ⇧⌘/는 macOS의 도움말 메뉴 검색. JetBrains IDE의 블록 주석 |
@@ -167,7 +167,7 @@ Windows 키와 macOS 키. "같음"이 아닌 줄은 위 표의 키다. 같은 �
 | Duplicate Rows | Ctrl+Alt+Insert | ⌥⌘Insert |
 | Copy from Row Above / Below | Ctrl+D / Ctrl+Alt+D | ⌘D / **⇧⌘D** |
 | Undo / Redo(셀 값) | Ctrl+Z / Ctrl+Y | ⌘Z / **⇧⌘Z** |
-| Find / Go to Row / Go to Column | Ctrl+F / Ctrl+G / Ctrl+Shift+G | ⌘F / ⌘G / ⇧⌘G |
+| Find / Replace / Go to Row / Go to Column | Ctrl+F / Ctrl+H / Ctrl+G / Ctrl+Shift+G | ⌘F / **⌥⌘F** / ⌘G / ⇧⌘G |
 | Navigate Link / References | Ctrl+B / Ctrl+Shift+1 | ⌘B / ⇧⌘1 |
 | Text view | Ctrl+` | **⌃`** |
 | 값 패널: Apply / Format | Ctrl+Enter / Ctrl+Shift+F | ⌘Enter / ⇧⌘F |
@@ -288,3 +288,5 @@ DBeaver(SWT)는 Eclipse 키 바인딩(`M1` = 플랫폼 명령 키)으로 같은 
   수정한다". `ChromiteMenuItemUI`가 FlatLaf 메뉴 렌더러의 `getTextForAccelerator`를 `UiKeys.getText`로 바꿈. 회귀 테스트는 실행하지 않았다.
 - 2026-12-16 템플릿을 넣은 동안의 Tab / Shift+Tab, Esc 줄을 쿼리 편집기 표에 더함(작업 422, `chromite/template-session-shift-tab-esc`). 세션 밖의
   Shift+Tab은 그대로 Outdent다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 결과 표에 Replace(Ctrl+H, macOS ⌥⌘F): 결과 위 찾기 줄에 바꾸기 줄이 붙음(앱 변경 458, P42, `chromite/port-grid-find-replace`,
+  [swing-grid-navigation.md](swing-grid-navigation.md) "결과 안 찾기와 바꾸기"). 회귀 테스트는 실행하지 않았다.

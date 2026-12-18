@@ -279,7 +279,7 @@ Oracle, PostgreSQL, MariaDB, MySQL, Altibase, SQLite 파일), 이 작업이 만�
 | Navigate ▸ Referenced / Referencing Tables | V:2499 | 늘(관계는 메뉴가 열린 뒤 읽음) | – |
 | Navigate ▸ Back / Forward, Go to Row / Column | V:2505–2510 | 늘 | 기록 위치 |
 | Navigate ▸ Count Rows | V:2512 상태 줄 링크가 보임 | 다시 읽을 수 있는 쿼리 + 컨테이너가 행을 셈 | 남은 행이 있음, 센 수 없음, 세는 중 아님 |
-| Fit All Column Widths, Find… | 늘 | 늘 | – |
+| Fit All Column Widths, Find…, Replace… | 늘 | 늘 | – |
 | Columns ▸ | V:2837 | 늘(안 항목은 그대로) | 숨긴 열, 확대 |
 | Virtual Keys ▸ | V:2978 안내 항목만 꺼짐 | 테이블 하나 | – |
 | Virtual Keys ▸ Define Virtual Unique Key… | V:2985 `usesVirtualKey`, 도구 설명 "이미 키" | 실제 키 없는 테이블 | 읽는 중 아님 |
@@ -484,3 +484,5 @@ DBeaver(SWT)의 탐색기 메뉴는 Eclipse 명령의 `visibleWhen`/`enabledWhen
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "열 순서 바꾸기").
 - 2026-12-19 결과 그리드에 Open in Excel(Export to Excel (XLSX)… 다음, 파일을 여는 기능이 없는 플랫폼에서는 숨음)(앱 변경 447, `chromite/port-open-results-in-excel`,
   [swing-data-transfer.md](swing-data-transfer.md) "Excel에서 열기").
+- 2026-12-19 결과 그리드에 Replace…(Find… 다음, Ctrl+H). 읽기 전용 결과에서도 보이고 바꾸지 못한 칸은 찾기 줄이 이유와 함께 센다(앱 변경 458,
+  `chromite/port-grid-find-replace`, [swing-grid-navigation.md](swing-grid-navigation.md) "결과 안 찾기와 바꾸기").

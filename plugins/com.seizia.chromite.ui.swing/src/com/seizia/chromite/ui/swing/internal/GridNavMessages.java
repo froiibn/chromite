@@ -19,7 +19,7 @@ package com.seizia.chromite.ui.swing.internal;
 import org.eclipse.osgi.util.NLS;
 
 /**
- * 결과 탐색(외래 키 따라가기와 기록, 참조·집계·메타데이터 패널, 가상 키, 열 숨기기·이동, 찾기, 텍스트 보기, 전체 행 수, 오류 위치로 가기)의 화면 문구.
+ * 결과 탐색(외래 키 따라가기와 기록, 참조·집계·메타데이터 패널, 가상 키, 열 숨기기·이동, 찾기·바꾸기, 텍스트 보기, 전체 행 수, 오류 위치로 가기)의 화면 문구.
  *
  * 설계: 기능마다 묶음 하나를 두는 Swing 관례({@link GridEditMessages}와 같음, 다른 작업과 같은 파일을 고치지 않게)를 따른다. 영어가 기본
  * ({@code GridNavMessages.properties}), 한국어는 {@code GridNavMessages_ko.properties}이고 OS 언어로 고른다. 키 접두사는 {@code gridnav_}다.
@@ -31,6 +31,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 메타데이터 패널 문구 {@code gridnav_meta_*} (앱 변경 401, P25, docs/chromite/swing-grid-navigation.md "메타데이터 패널")
  * - 2026-12-19 열 고정·이진 표시 형식 메뉴 문구 {@code gridnav_freeze_columns}, {@code gridnav_unfreeze_columns}, {@code gridnav_binary_format*}
  *   (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정")
+ * - 2026-12-19 결과 안 바꾸기와 찾기 선택 문구 {@code gridnav_replace*}, {@code gridnav_find_whole_word}, {@code gridnav_find_regex},
+ *   {@code gridnav_find_in_selection} (앱 변경 458 P42, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
  */
 public class GridNavMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.GridNavMessages"; //$NON-NLS-1$
@@ -152,6 +154,19 @@ public class GridNavMessages extends NLS {
     public static String gridnav_find_none;
     public static String gridnav_find_found;
     public static String gridnav_find_position;
+    public static String gridnav_find_whole_word;
+    public static String gridnav_find_regex;
+    public static String gridnav_find_in_selection;
+    public static String gridnav_replace;
+    public static String gridnav_replace_label;
+    public static String gridnav_replace_placeholder;
+    public static String gridnav_replace_one;
+    public static String gridnav_replace_one_tip;
+    public static String gridnav_replace_all;
+    public static String gridnav_replace_all_tip;
+    public static String gridnav_replace_done;
+    public static String gridnav_replace_skipped;
+    public static String gridnav_replace_skipped_readonly;
 
     // Text view (ResultSetTextView)
     public static String gridnav_text;

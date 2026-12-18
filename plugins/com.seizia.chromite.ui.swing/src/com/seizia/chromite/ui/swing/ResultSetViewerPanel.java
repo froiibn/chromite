@@ -150,7 +150,7 @@ import java.util.function.Consumer;
  *     <li><b>옆 패널</b>: 참조 패널({@link ResultSetReferencesPanel}), 집계 패널({@link ResultSetAggregatePanel}), 메타데이터 패널
  *     ({@link ResultSetMetadataPanel})을 탭으로 결과 오른쪽에 둔다(결과 창은 넓고 낮아서). 켠 패널이 없으면 숨는다.</li>
  *     <li><b>열 배치와 이동</b>({@link ResultSetColumnLayout}): 열 숨기기·빈 열 숨기기·머리글 끌어 순서 바꾸기, 행·열로 가기, 확대·축소.
- *     표를 새로 만들 때 같은 열이면 배치를 옮긴다. 찾기 줄({@link ResultSetFindBar}, Ctrl+F)과 텍스트 보기({@link ResultSetTextView})도 있다.</li>
+ *     표를 새로 만들 때 같은 열이면 배치를 옮긴다. 찾기·바꾸기 줄({@link ResultSetFindBar}, Ctrl+F·Ctrl+H)과 텍스트 보기({@link ResultSetTextView})도 있다.</li>
  *     <li><b>전체 행 수</b>(SWT {@code resultset.count}): 더 읽을 행이 있으면 상태 줄 "행 수 세기"가 모델의 {@code countData}(SELECT COUNT)로 센다.</li>
  *     <li><b>가상 키</b>({@link ResultSetVirtualKeys}): 키가 없어 읽기 전용인 결과의 가상 고유 키, 가상 외래 키. 정하면 결과를 다시 읽는다.</li>
  *     <li><b>저장한 필터·최근 필터</b>({@link ResultSetSavedFilters}): 테이블 하나에서 온 결과의 열 필터와 정렬을 이름으로 저장해 고르고,
@@ -244,6 +244,8 @@ import java.util.function.Consumer;
  * - 2026-12-19 열 메뉴(머리글·표의 Columns)에 "이 열까지 고정"·"열 고정 풀기", 표를 새로 만들어도 고정이 남음. 이진 열의 오른쪽 클릭에
  *   "이진 표시 형식"({@link #fillBinaryFormatMenu}): Options나 그 연결의 Query Results 값을 바꾸고 결과를 다시 읽음. 머리글 너비 맞춤이
  *   "열 너비를 값에만 맞추기"를 따름 (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정", docs/chromite/swing-options.md "결과 표 표시")
+ * - 2026-12-19 결과 안 바꾸기: Ctrl+H와 오른쪽 클릭 "바꾸기"가 찾기 줄을 바꾸기 줄과 함께 엶. 찾기 줄은 표({@link ResultSetGrid})를 받음
+ *   (앱 변경 458 P42 결정 D28, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -528,7 +530,7 @@ final class ResultSetViewerPanel extends JPanel {
         toggleText.putValue(Action.SHORT_DESCRIPTION, UiKeys.format(GridNavMessages.gridnav_text_tip, toggleText));
         textToggle = createToggle(toggleText);
         textView = new ResultSetTextView(new TextSource());
-        findBar = new ResultSetFindBar(() -> grid == null ? null : grid.getTable());
+        findBar = new ResultSetFindBar(() -> grid);
         referencesPanel = new ResultSetReferencesPanel(new ReferencesSource());
         aggregatePanel = new ResultSetAggregatePanel(new AggregateSource());
         Action toggleReferences = createAction(GridNavMessages.gridnav_refs, null,
@@ -566,7 +568,8 @@ final class ResultSetViewerPanel extends JPanel {
         bindViewerKey(toggleText);
         bindViewerKey(backAction);
         bindViewerKey(forwardAction);
-        bindViewerKey(createAction("find", UiKeys.command(KeyEvent.VK_F), findBar::open)); //$NON-NLS-1$
+        bindViewerKey(createAction("find", UiKeys.command(KeyEvent.VK_F), () -> findBar.open(false))); //$NON-NLS-1$
+        bindViewerKey(createAction("replace", UiKeys.command(KeyEvent.VK_H), () -> findBar.open(true))); //$NON-NLS-1$
         bindViewerKey(createAction("gotoRow", UiKeys.command(KeyEvent.VK_G), this::goToRow)); //$NON-NLS-1$
         bindViewerKey(createAction("gotoColumn", UiKeys.command(KeyEvent.VK_G, InputEvent.SHIFT_DOWN_MASK), //$NON-NLS-1$
             this::goToColumn));
@@ -1285,7 +1288,9 @@ final class ResultSetViewerPanel extends JPanel {
         JMenu virtualColumnsMenu = new JMenu(GridVirtualMessages.gridvirt_columns_menu);
         JMenu binaryFormatMenu = new JMenu(GridNavMessages.gridnav_binary_format);
         JMenuItem findItem = new JMenuItem(createAction(GridNavMessages.gridnav_find,
-            UiKeys.command(KeyEvent.VK_F), this::openFindBar));
+            UiKeys.command(KeyEvent.VK_F), () -> openFindBar(false)));
+        JMenuItem replaceItem = new JMenuItem(createAction(GridNavMessages.gridnav_replace,
+            UiKeys.command(KeyEvent.VK_H), () -> openFindBar(true)));
 
         int copyIndex = -1;
         for (int i = 0; i < menu.getComponentCount(); i++) {
@@ -1318,6 +1323,7 @@ final class ResultSetViewerPanel extends JPanel {
         menu.add(virtualMenu);
         menu.add(virtualColumnsMenu);
         menu.add(findItem);
+        menu.add(replaceItem);
         menu.addSeparator();
         menu.add(valuePanelItem);
         menu.add(recordItem);
@@ -3345,9 +3351,9 @@ final class ResultSetViewerPanel extends JPanel {
         }
     }
 
-    private void openFindBar() {
+    private void openFindBar(boolean replace) {
         showGrid();
-        findBar.open();
+        findBar.open(replace);
     }
 
     /**
