@@ -55,9 +55,11 @@ import javax.swing.*;
 import javax.swing.border.Border;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.JTableHeader;
 import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
+import javax.swing.table.TableColumnModel;
 import javax.swing.text.AbstractDocument;
 import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
@@ -86,7 +88,8 @@ import java.util.function.Consumer;
  * 설계: 값은 Job 스레드의 {@link ResultSetGridReceiver}가 결과 집합이 열려 있는 동안 표시 문자열로 바꿔 넘긴다
  * ({@link Data}). 그래서 EDT에서는 모델 계층(값 처리기, LOB 읽기)을 부르지 않고, 결과 집합을 닫은 뒤에도 값을 그대로 보여 줄 수 있다.
  * NULL은 표시 문자열과 구분되는 표지({@link #NULL_VALUE})로 두어 "NULL"이라는 문자열 값과 다르게 그린다(SSMS처럼 "NULL", 보조 글자색 text.secondary).
- * 숫자 열은 오른쪽 정렬한다. 열 너비는 머리글과 앞쪽 행들의 글자 너비로 정하고, 표는 자동 맞춤을 끄고 가로 스크롤한다.
+ * 숫자 열은 오른쪽 정렬한다(표시 설정 {@link ResultSetDisplayOptions}가 정렬·줄무늬·행 강조·공백 표시를 정한다). 열 너비는 머리글과 앞쪽 행들의
+ * 글자 너비로 정하고, 표는 자동 맞춤을 끄고 가로 스크롤한다. 앞쪽 열 몇 개는 고정할 수 있다({@link ResultSetFrozenColumns}).
  * 왼쪽에 SSMS처럼 행 번호 열을 둔다(행 머리글, 새 행은 {@code *}). 번호를 누르면 그 행 전체를 고르고, 열 머리글 이름 자리처럼 Ctrl+클릭은 행을
  * 더하거나 빼고 Shift+클릭은 기준 행부터 범위를 고르며, 번호 위로 끌면 지나간 행을 고른다({@link #selectRows}). 열 머리글 이름 자리의 열 선택도
  * 여기서 한다({@link #selectColumns}). 이렇게 고른 행·열 전체는 Shift 키(화살표, Page Up/Down, Home/End, Ctrl+Shift 조합, Shift+Space)로 넓혀도
@@ -233,6 +236,10 @@ import java.util.function.Consumer;
  *   시작했다(열을 고른 뒤 현재 칸이 첫 행인 것과 같음) (결함 443·445, docs/chromite/swing-result-viewer.md "표 편의 기능")
  * - 2026-12-19 저장 미리 보기의 "자식 행도 삭제"({@link #createDeleteChildRowsOption}, 기본은 끔): 지운 행을 참조하는 행을 모든 단계에서
  *   먼저 지운다 (P41 결정 D26, docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
+ * - 2026-12-19 열 고정({@link #setFrozenColumnCount}, {@link ResultSetFrozenColumns}): 표의 열 모델·머리글·그리기·칸 좌표·스크롤이 고정 열을 거침.
+ *   행 번호와 머리글 선택의 세로 스크롤은 가로 자리를 지키는 사각형({@code ResultSetFrozenColumns.pinned})으로. 표시 설정
+ *   ({@link ResultSetDisplayOptions}): 한 행 걸러 배경색, 고른 칸이 있는 행 강조, 숫자·날짜 오른쪽 정렬, 공백 문자 표시, 값에만 맞춘 열 너비
+ *   (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정", docs/chromite/swing-options.md "결과 표 표시")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -274,7 +281,7 @@ final class ResultSetGrid extends JPanel {
      * Fetched result set.
      *
      * @param columns   column labels
-     * @param numeric   whether a column holds numbers (right-aligned)
+     * @param numeric   whether a column holds numbers (right-aligned by default, {@link ResultSetDisplayOptions})
      * @param rows      display strings or {@link #NULL_VALUE}
      * @param values    per row, the original numbers, booleans and dates by column (null elsewhere), or null when the
      *                  row has none; used by the XLSX export for typed cells
@@ -474,6 +481,9 @@ final class ResultSetGrid extends JPanel {
     private final Host host;
     private final JTable table;
     private final GridModel gridModel;
+    // Frozen leading columns (B-R24): the table's column model, header, painting and scrolling go through it
+    private final ResultSetFrozenColumns frozen = new ResultSetFrozenColumns();
+    private final ResultSetDisplayOptions displayOptions;
     private final JTable rowHeader;
     // The whole lines of the last press on row numbers or column names, until a selection of cells or Ctrl+A replaces it
     @Nullable
@@ -533,12 +543,61 @@ final class ResultSetGrid extends JPanel {
         }
         this.context = fetched.source().context();
         this.host = host;
+        this.displayOptions = ResultSetDisplayOptions.read(context);
         gridModel = new GridModel();
         table = new JTable(gridModel) {
             @Override
             protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
-                paintHorizontalLines(this, g);
+                frozen.paintFrozen(this, g, () -> {
+                    super.paintComponent(g);
+                    paintHorizontalLines(this, g);
+                }, frozenPart -> paintHorizontalLines(this, frozenPart));
+            }
+
+            @Override
+            protected TableColumnModel createDefaultColumnModel() {
+                return frozen.createColumnModel();
+            }
+
+            @Override
+            protected JTableHeader createDefaultTableHeader() {
+                return frozen.createHeader(columnModel);
+            }
+
+            @Override
+            public int columnAtPoint(Point point) {
+                return super.columnAtPoint(frozen.toNatural(this, point));
+            }
+
+            @Override
+            public Rectangle getCellRect(int row, int column, boolean includeSpacing) {
+                return frozen.toShown(this, column, super.getCellRect(row, column, includeSpacing));
+            }
+
+            /**
+             * The table UI moves the cell editor to where it paints the cell, which is not where a frozen cell shows:
+             * while frozen columns paint, the editor keeps its place and the cell under it paints as the others.
+             */
+            @Override
+            public boolean isEditing() {
+                return super.isEditing() && !frozen.isPainting();
+            }
+
+            @Override
+            public void scrollRectToVisible(Rectangle rect) {
+                super.scrollRectToVisible(frozen.toScrollTarget(this, rect));
+            }
+
+            @Override
+            public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+                Rectangle area = frozen.toScrollingArea(visibleRect, orientation);
+                return frozen.natural(() -> super.getScrollableUnitIncrement(area, orientation, direction));
+            }
+
+            @Override
+            public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+                Rectangle area = frozen.toScrollingArea(visibleRect, orientation);
+                return frozen.natural(() -> super.getScrollableBlockIncrement(area, orientation, direction));
             }
 
             @Override
@@ -604,12 +663,14 @@ final class ResultSetGrid extends JPanel {
             table.setDefaultEditor(Object.class, textEditor);
         }
 
+        displayOptions.install(table);
         JScrollPane scrollPane = new JScrollPane(table);
+        frozen.install(table, scrollPane);
         rowHeader = createRowHeader();
         scrollPane.setRowHeaderView(rowHeader);
         add(createStatusStrip(fetched.readOnlyReason()), BorderLayout.NORTH);
         add(scrollPane, BorderLayout.CENTER);
-        fitColumnWidths(table, data);
+        fitColumnWidths(table, data, displayOptions);
         followCellPadding();
         installContextMenu();
         installContentLinks();
@@ -638,6 +699,20 @@ final class ResultSetGrid extends JPanel {
     @NotNull
     JTable getTable() {
         return table;
+    }
+
+    /**
+     * How many leading columns stay at the left while the grid scrolls sideways (0: none).
+     */
+    int getFrozenColumnCount() {
+        return frozen.getCount();
+    }
+
+    /**
+     * Freezes the first {@code count} shown columns, or unfreezes with 0.
+     */
+    void setFrozenColumnCount(int count) {
+        frozen.setCount(count);
     }
 
     /**
@@ -2045,18 +2120,21 @@ final class ResultSetGrid extends JPanel {
     /**
      * Column widths from the header and the first rows. The padding is not a constant: the header width is the
      * preferred width of the look and feel's header renderer (its cell margins, scaled), and the cells add the
-     * insets of the cell border ({@code Table.cellMargins}, scaled) and the vertical grid line.
+     * insets of the cell border ({@code Table.cellMargins}, scaled) and the vertical grid line. With "fit to the values
+     * only" the header measures one letter instead of the name ({@link ResultSetDisplayOptions#headerWidthValue}).
      */
-    private static void fitColumnWidths(@NotNull JTable table, @NotNull Data data) {
+    private static void fitColumnWidths(@NotNull JTable table, @NotNull Data data, @NotNull ResultSetDisplayOptions options) {
         FontMetrics cellMetrics = table.getFontMetrics(table.getFont());
         int cellPadding = getCellPadding(table);
         TableCellRenderer headerRenderer = table.getTableHeader().getDefaultRenderer();
         int measuredRows = Math.min(MEASURED_ROWS, data.rows().size());
         for (int column = 0; column < data.columns().length; column++) {
-            int width = headerRenderer.getTableCellRendererComponent(table, data.columns()[column], false, false, -1, column)
+            int width = headerRenderer.getTableCellRendererComponent(table, options.headerWidthValue(data.columns()[column]), false, false, -1, column)
                 .getPreferredSize().width + table.getIntercellSpacing().width;
             for (int row = 0; row < measuredRows; row++) {
-                width = Math.max(width, cellMetrics.stringWidth(toDisplayText(data.rows().get(row)[column])) + cellPadding);
+                Object value = data.rows().get(row)[column];
+                String text = value == NULL_VALUE ? NULL_VALUE.toString() : options.toCellText(toDisplayText(value));
+                width = Math.max(width, cellMetrics.stringWidth(text) + cellPadding);
             }
             TableColumn tableColumn = table.getColumnModel().getColumn(column);
             tableColumn.setPreferredWidth(Math.clamp(width, UIScale.scale(MIN_COLUMN_WIDTH), UIScale.scale(MAX_COLUMN_WIDTH)));
@@ -2248,7 +2326,7 @@ final class ResultSetGrid extends JPanel {
              */
             private void showRow(int row) {
                 Rectangle cell = table.getCellRect(row, 0, true);
-                table.scrollRectToVisible(new Rectangle(table.getVisibleRect().x, cell.y, 1, cell.height));
+                table.scrollRectToVisible(ResultSetFrozenColumns.pinned(new Rectangle(table.getVisibleRect().x, cell.y, 1, cell.height)));
                 if (header.getParent() instanceof JViewport numbers && table.getParent() instanceof JViewport grid) {
                     numbers.setViewPosition(new Point(0, grid.getViewPosition().y));
                 }
@@ -2389,7 +2467,7 @@ final class ResultSetGrid extends JPanel {
                 rows.setSelectionInterval(getAnchor(rows, table.getRowCount(), row), row);
                 if (table.getAutoscrolls()) {
                     Rectangle cell = table.getCellRect(row, 0, false);
-                    table.scrollRectToVisible(new Rectangle(visible.x, cell.y, 1, cell.height));
+                    table.scrollRectToVisible(ResultSetFrozenColumns.pinned(new Rectangle(visible.x, cell.y, 1, cell.height)));
                 }
             }
             return true;
@@ -2400,7 +2478,7 @@ final class ResultSetGrid extends JPanel {
                 columns.setSelectionInterval(getAnchor(columns, table.getColumnCount(), column), column);
                 if (table.getAutoscrolls()) {
                     Rectangle cell = table.getCellRect(0, column, false);
-                    table.scrollRectToVisible(new Rectangle(cell.x, visible.y, cell.width, 1));
+                    table.scrollRectToVisible(ResultSetFrozenColumns.like(cell, new Rectangle(cell.x, visible.y, cell.width, 1)));
                 }
             }
             return true;
@@ -2810,10 +2888,12 @@ final class ResultSetGrid extends JPanel {
         ) {
             boolean isNull = value == NULL_VALUE;
             // A cell shows one line, as in SSMS; the copied value keeps its line breaks
-            String text = isNull ? NULL_VALUE.toString() : toDisplayText(value).replace('\r', ' ').replace('\n', ' ');
+            String text = isNull ? NULL_VALUE.toString() : displayOptions.toCellText(toDisplayText(value));
             super.getTableCellRendererComponent(table, text, isSelected, hasFocus, row, column);
             int modelColumn = table.convertColumnIndexToModel(column);
-            setHorizontalAlignment(modelColumn < numeric.length && numeric[modelColumn] ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            DBDAttributeBinding binding = modelColumn < data.bindings().length ? data.bindings()[modelColumn] : null;
+            boolean right = displayOptions.isRightAligned(binding, modelColumn < numeric.length && numeric[modelColumn]);
+            setHorizontalAlignment(right ? SwingConstants.RIGHT : SwingConstants.LEFT);
             Font font = table.getFont();
             ResultSetEditModel.Row editRow = editModel != null ? editModel.getRow(table.convertRowIndexToModel(row)) : null;
             if (editRow != null && editRow.state == ResultSetEditModel.RowState.REMOVED) {
@@ -2826,9 +2906,34 @@ final class ResultSetGrid extends JPanel {
                 setForeground(isNull ? UIManager.getColor("Chromite.secondaryForeground") //$NON-NLS-1$
                     : isContentLink(row, column) ? UIManager.getColor("Component.linkColor") : table.getForeground()); //$NON-NLS-1$
                 Color changeColor = editRow == null ? null : getChangeColor(editRow, modelColumn);
-                setBackground(changeColor != null ? changeColor : table.getBackground());
+                setBackground(getRowBackground(table, row, changeColor));
             }
             return this;
+        }
+
+        /**
+         * The background of a cell that is not selected: its change color, the shade of every other row, and over
+         * either the highlight of a row with selected cells (SWT blends a colored cell's color with it).
+         */
+        @NotNull
+        private Color getRowBackground(@NotNull JTable table, int row, @Nullable Color changeColor) {
+            Color background = changeColor;
+            if (background == null && displayOptions.oddRows() && row % 2 == 1) {
+                background = UIManager.getColor("Chromite.Table.oddRowBackground"); //$NON-NLS-1$
+            }
+            if (displayOptions.highlightSelectedRows() && table.isRowSelected(row)) {
+                Color highlight = UIManager.getColor("Chromite.Table.selectedRowBackground"); //$NON-NLS-1$
+                if (highlight != null) {
+                    background = changeColor == null ? highlight : blend(changeColor, highlight);
+                }
+            }
+            return background != null ? background : table.getBackground();
+        }
+
+        @NotNull
+        private static Color blend(@NotNull Color first, @NotNull Color second) {
+            return new Color((first.getRed() + second.getRed()) / 2, (first.getGreen() + second.getGreen()) / 2,
+                (first.getBlue() + second.getBlue()) / 2);
         }
 
         /**

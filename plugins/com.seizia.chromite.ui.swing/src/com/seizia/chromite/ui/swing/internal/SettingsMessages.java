@@ -47,6 +47,8 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 392 P29, docs/chromite/swing-options.md)
  * - 2026-12-15 Data Transfer 탭의 대체 출력 폴더({@code transfer_section_output}, {@code transfer_fallback_folder*}) (앱 변경 411,
  *   docs/chromite/swing-data-transfer.md "대체 출력 폴더")
+ * - 2026-12-19 Query Results의 결과 표 절({@code results_section_grid}, {@code results_odd_rows} 등) (앱 변경 452 P03,
+ *   docs/chromite/swing-options.md "결과 표 표시")
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -213,6 +215,15 @@ public class SettingsMessages extends NLS {
     public static String results_force_subselect_tip;
     public static String results_ignore_label;
     public static String results_ignore_label_tip;
+    public static String results_section_grid;
+    public static String results_odd_rows;
+    public static String results_highlight_rows;
+    public static String results_width_by_values;
+    public static String results_width_by_values_tip;
+    public static String results_right_numbers;
+    public static String results_right_datetime;
+    public static String results_whitespace;
+    public static String results_whitespace_tip;
     public static String content_tab;
     public static String content_section_reading;
     public static String content_cache_clob;

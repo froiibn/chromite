@@ -197,6 +197,10 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
 
 - **열 너비 맞춤:** 머리글 오른쪽 클릭 "Fit Column Width"/"Fit All Column Widths", 머리글 경계 두 번 누르기, 표 오른쪽 클릭 "Fit All Column Widths".
   표의 실제 렌더러로 머리글과 5,000행까지 재어 최대 900px로 맞춘다(처음 너비는 C단계 규칙: 200행, 최대 320px).
+  Options > Query Results의 "열 너비를 값에만 맞추기"를 켜면 두 경우 모두 머리글 이름 대신 한 글자를 잰다([swing-options.md](swing-options.md) "결과 표 표시").
+- **열 고정:** 머리글·표 오른쪽 클릭의 "이 열까지 고정"·"열 고정 풀기". 앞쪽 열이 가로로 스크롤해도 남는다([swing-grid-navigation.md](swing-grid-navigation.md) "열 고정").
+- **표시 설정:** 한 행 걸러 배경색, 고른 칸이 있는 행 강조, 숫자·날짜 오른쪽 정렬, 공백 문자 표시는 Options > Query Results의 "결과 표" 절이다
+  ([swing-options.md](swing-options.md) "결과 표 표시"). 이진 칸의 오른쪽 클릭 "이진 표시 형식"은 텍스트·16진수·Base64를 바꾸고 다시 읽는다.
 - **Copy As:** CSV(RFC 4180 따옴표), TSV(머리글 포함, 탭·줄바꿈은 공백), Markdown 표(숫자 열 오른쪽 정렬), SQL IN 목록(중복 없이, 값은 SQL 생성과 같은 리터럴, [swing-result-generate-sql.md](swing-result-generate-sql.md) "결과 칸의 SQL 값").
   파일 내보내기(`ResultSetExport`, CSV·XLSX)는 바꾸지 않았다.
 - **Export Data…(데이터 전송, [swing-data-transfer.md](swing-data-transfer.md)):** 정렬·필터·다음 페이지로 다시 읽은 결과도 처음 결과의
@@ -423,3 +427,5 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
 - 2026-12-19 "표 편의 기능"의 "머리글로 고른 줄과 Shift 키": 행 번호·열 머리글로 고른 줄이 Shift 키에 전체로 남고 움직이는 쪽으로만 스크롤,
   행 번호로 고른 행의 현재 칸이 첫 열(결함 443·445, `chromite/defect-443-grid-shift-arrows`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   머리글·행 번호 누르기 뒤의 키보드 선택과 스크롤, Shift+칸 누르기, 값 패널·레코드 보기·붙여넣기의 시작 칸, Ctrl+A)
+- 2026-12-19 "표 편의 기능"에 열 고정, 표시 설정(Options > Query Results "결과 표"), 이진 표시 형식 메뉴(앱 변경 452, P03, `chromite/port-grid-display-settings`).
+  회귀 테스트는 실행하지 않았다.

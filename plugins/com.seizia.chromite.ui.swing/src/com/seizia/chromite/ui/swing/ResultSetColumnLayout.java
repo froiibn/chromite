@@ -44,7 +44,8 @@ import java.util.Locale;
  * <ul>
  *     <li>숨기기는 표의 열 모델에서 {@link TableColumn}을 빼는 것이다(값과 편집 모델은 그대로라 저장·복사·내보내기는 모델 열 번호를 쓴다). 다시 보이면
  *     모델 순서 자리에 새 열을 넣는다. 적어도 한 열은 남긴다.</li>
- *     <li>정렬·다음 페이지·다시 읽기는 새 표를 만들므로({@link ResultSetViewerPanel}) 그 전 배치({@link State}: 보이는 열의 모델 번호 순서와 너비)를 옮겨 놓는다.
+ *     <li>정렬·다음 페이지·다시 읽기는 새 표를 만들므로({@link ResultSetViewerPanel}) 그 전 배치({@link State}: 보이는 열의 모델 번호 순서와 너비,
+ *     고정한 열 수)를 옮겨 놓는다.
  *     열이 같은 결과(같은 열 이름)에만 옮긴다. 외래 키로 다른 테이블로 가면 처음 배치다.</li>
  *     <li>확대·축소(SWT {@code zoomIn}/{@code zoomOut}, Alt+0 / Alt+9)는 표의 글꼴과 행 높이를 10%씩 바꾼다. 이 결과 뷰어 안에서만 유지한다.</li>
  *     <li>행으로 가기(Ctrl+G)는 읽은 행의 번호(1부터), 열로 가기(Ctrl+Shift+G)는 이름으로 거르는 목록이다. 숨긴 열로 가면 그 열을 다시 보인다.</li>
@@ -55,6 +56,7 @@ import java.util.Locale;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-grid-navigation.md "열 배치와 이동")
  * - 2026-11-16 행으로 가기 칸이 숫자만 받음({@link NumberInputFilter}, 앱 변경 #142): 입력 대화상자를 {@link JOptionPane}으로 직접 만들어
  *   그 입력 칸에 필터를 단다(모양은 같음). 쉼표를 지우던 읽기도 없앰(쉼표가 들어오지 않음)
+ * - 2026-12-19 {@link State}에 고정한 열 수: 정렬·다음 페이지·다시 읽기 뒤에도 열 고정이 남음 (앱 변경 452 P03, docs/chromite/swing-grid-navigation.md "열 고정")
  */
 final class ResultSetColumnLayout {
 
@@ -68,15 +70,16 @@ final class ResultSetColumnLayout {
      * @param names  the column names of the result (all columns, model order), to check that a new grid has the same columns
      * @param order  model indexes of the visible columns in view order
      * @param widths their widths
+     * @param frozen how many of them are frozen ({@link ResultSetGrid#getFrozenColumnCount})
      */
-    record State(@NotNull List<String> names, @NotNull int[] order, @NotNull int[] widths) {
+    record State(@NotNull List<String> names, @NotNull int[] order, @NotNull int[] widths, int frozen) {
     }
 
     private ResultSetColumnLayout() {
     }
 
     @NotNull
-    static State capture(@NotNull JTable table) {
+    static State capture(@NotNull JTable table, int frozen) {
         List<String> names = new ArrayList<>();
         for (int i = 0; i < table.getModel().getColumnCount(); i++) {
             names.add(table.getModel().getColumnName(i));
@@ -88,14 +91,14 @@ final class ResultSetColumnLayout {
             order[i] = columns.getColumn(i).getModelIndex();
             widths[i] = columns.getColumn(i).getWidth();
         }
-        return new State(names, order, widths);
+        return new State(names, order, widths, frozen);
     }
 
     /**
-     * Whether a grid shows the columns in their own order, all of them.
+     * Whether a grid shows the columns in their own order, all of them, none frozen.
      */
     static boolean isNatural(@NotNull State state) {
-        if (state.order().length != state.names().size()) {
+        if (state.frozen() > 0 || state.order().length != state.names().size()) {
             return false;
         }
         for (int i = 0; i < state.order().length; i++) {

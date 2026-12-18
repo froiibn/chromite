@@ -29,9 +29,11 @@ import java.awt.*;
  *
  * 설계: 처음 열 너비는 표가 앞쪽 200행과 최대 320px로 정한다({@link ResultSetGrid}). 여기서는 사용자가 요청할 때 표의 실제 렌더러로
  * 머리글과 행({@link #MEASURED_ROWS}행까지)을 재어 더 넓게(최대 {@link #MAX_WIDTH}px) 맞춘다. 렌더러로 재므로 글꼴, 셀 여백, NULL 표시가 그대로 들어간다.
+ * 표시 설정 "열 너비를 값에만 맞추기"가 켜져 있으면 머리글은 이름 대신 한 글자를 잰다({@link ResultSetDisplayOptions#headerWidthValue}).
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-result-viewer.md "표 편의 기능")
+ * - 2026-12-19 "열 너비를 값에만 맞추기" 설정을 따름 (앱 변경 452 P03, docs/chromite/swing-options.md "결과 표 표시")
  */
 final class ResultSetColumnFit {
 
@@ -58,7 +60,8 @@ final class ResultSetColumnFit {
         TableColumn tableColumn = table.getColumnModel().getColumn(column);
         TableCellRenderer headerRenderer = tableColumn.getHeaderRenderer() != null
             ? tableColumn.getHeaderRenderer() : table.getTableHeader().getDefaultRenderer();
-        int width = headerRenderer.getTableCellRendererComponent(table, tableColumn.getHeaderValue(), false, false, -1, column)
+        Object headerValue = ResultSetDisplayOptions.of(table).headerWidthValue(tableColumn.getHeaderValue());
+        int width = headerRenderer.getTableCellRendererComponent(table, headerValue, false, false, -1, column)
             .getPreferredSize().width;
         int rows = Math.min(table.getRowCount(), MEASURED_ROWS);
         for (int row = 0; row < rows; row++) {

@@ -639,6 +639,7 @@ P0 전체와 P1 일부를 `com.seizia.chromite.ui.swing`에 적용했다. 동작
 | `Component.borderColor` | `#D1D3D9` | `#40434A` | `control-border` |
 | `Separator.foreground`, `Chromite.dividerColor`, 탭 줄 아래 선, 그리드 세로선 | `#E9EAEE` | `#26282C` | `dialog-border`, `editor-border`, `Table.gridColor` |
 | `Chromite.Table.horizontalLineColor` | `#F7F8F9` | `#212326` | `Table.stripeColor` = `dialog-bg-inline` |
+| `Chromite.Table.oddRowBackground` / `selectedRowBackground` / `frozenLineColor` | `#F4F5F7` / `#EEF3FE` / `#C9CCD3` | `#222327` / `#1F2635` / `#43454A` | Chromite 결정(2026-12-19): 한 행 걸러 배경색·고른 칸이 있는 행 강조(Options > Query Results "결과 표", 기본 끔)와 고정 열 경계선. 줄무늬는 표 바탕과 구분될 만큼, 행 강조는 선택색보다 옅게 |
 | `PopupMenu.borderColor`, `Popup.borderColor` | `#D1D3D9` | `#33353B` | `Popup.borderColor` |
 | `@menuBackground`(팝업) | `#FFFFFF` | `#26282C` | `popup-bg` |
 | `ComboBox.background`(다크) | — | `#26282C` | `ComboBox.background` |
@@ -1561,3 +1562,5 @@ mac은 San Francisco를 쓰고 있는걸로 알고 있다. 폰트 사이즈도 �
 - 2026-12-03 "단어 분류"에 "한 줄 주석" 추가(앱 변경 #218, `chromite/mysql-dash-comment`): SQL 편집기가 한 줄 주석의 시작을 연결 방언의 한 줄 주석 기호로 칠한다.
   MySQL·MariaDB에서 `--SELECT 1`이 주석 색인데 서버는 실행했고(`SELECT 5--1` = 6, `--SELECT 1`은 오류 1064), `#` 주석은 주석 색이 아니었다.
   같은 날 검토로 백틱 이름을 이름 하나로 읽게 함: 그러지 않으면 `` `a#b` ``·`` `x -- y` `` 안의 기호부터 줄 끝까지가 새로 주석 색이 되었다.
+- 2026-12-19 테마 키 표에 `Chromite.Table.oddRowBackground`·`selectedRowBackground`·`frozenLineColor`(앱 변경 452, `chromite/port-grid-display-settings`,
+  [swing-options.md](swing-options.md) "결과 표 표시", [swing-grid-navigation.md](swing-grid-navigation.md) "열 고정").

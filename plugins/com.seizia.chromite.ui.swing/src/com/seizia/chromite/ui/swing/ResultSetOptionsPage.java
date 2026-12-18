@@ -33,7 +33,7 @@ import java.util.List;
 
 /**
  * Tools &gt; Options &gt; Query Results, and the same page for one connection: the model settings of result sets (row limit,
- * fetch size, binary and number display, the save preview, reading and sorting).
+ * fetch size, binary and number display, the save preview, reading and sorting) and how the grid shows its rows.
  *
  * 설계:
  * <ul>
@@ -46,6 +46,9 @@ import java.util.List;
  *     {@link ResultSetViewerPanel#isAutoFetchNextSegment}, 열 정렬 위치 {@link OrderingStrategy}({@link ResultSetViewerPanel}의 서버·표 안 정렬
  *     선택), 필터할 때 감싸기 {@code StandardSQLDialectQueryGenerator}·{@code SQLSemanticProcessor}, 레이블 대신 열 이름
  *     {@code DBDAttributeBindingMeta}. 모두 연결의 설정 저장소에서 읽는다.</li>
+ *     <li>결과 표 절(SWT Data Editor &gt; Grid의 표시 항목): 표가 만들어질 때 연결의 설정 저장소에서 읽는다({@link ResultSetDisplayOptions}).
+ *     그래서 다음 실행·정렬·다시 읽기부터 보인다. 효과가 없거나 Swing 표에 없는 기능에 묶인 SWT 항목(필터·정렬 아이콘 끄기, 열 설명, 확인란 모양의
+ *     불리언, 부드러운 스크롤, 기본 열 너비 %)은 두지 않았다(docs/chromite/swing-options.md "결과 표 표시").</li>
  *     <li>두지 않은 것: 정렬 정책({@code resultset.order.policy}, 기본 키로 정렬)은 서버 정렬일 때 테이블 자체를 읽는 경로({@code JDBCTable.readData})만
  *     쓴다. Swing 결과 표는 늘 쿼리 창의 쿼리를 다시 읽으므로 효과가 없다. 참조 값 설명 열 패턴은 사전(참조 값 고르기) 화면이 Swing에 없어 두지 않았다.
  *     중첩 값(배열, 구조체)을 열로 펼치기({@code resultset.transform.complex.type})는 모델 변환기가 읽어 열에 중첩 바인딩을 만들지만 결과 표는
@@ -57,6 +60,8 @@ import java.util.List;
  * - 2026-11-08 읽기와 정렬 절: SQL에 행 수 제한, 끝까지 내리면 더 읽기, 열 정렬 위치, 필터할 때 감싸기, 열 이름, 중첩 값
  *   (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-12-15 효과 없는 "중첩 값(배열, 구조체)을 열로 펼쳐 보기" 확인란을 지움 (앱 변경 370, docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
+ * - 2026-12-19 결과 표 절({@link ResultSetDisplayOptions}): 한 행 걸러 배경색, 고른 칸이 있는 행 강조, 열 너비를 값에만 맞추기, 숫자·날짜 오른쪽 정렬,
+ *   공백 문자 표시 (앱 변경 452 P03, docs/chromite/swing-options.md "결과 표 표시")
  */
 final class ResultSetOptionsPage extends SettingsPage {
 
@@ -76,6 +81,12 @@ final class ResultSetOptionsPage extends SettingsPage {
         SettingsMessages.results_order_smart, SettingsMessages.results_order_client, SettingsMessages.results_order_server});
     private final JCheckBox forceSubselectBox = new JCheckBox(SettingsMessages.results_force_subselect);
     private final JCheckBox ignoreLabelBox = new JCheckBox(SettingsMessages.results_ignore_label);
+    private final JCheckBox oddRowsBox = new JCheckBox(SettingsMessages.results_odd_rows);
+    private final JCheckBox highlightRowsBox = new JCheckBox(SettingsMessages.results_highlight_rows);
+    private final JCheckBox widthByValuesBox = new JCheckBox(SettingsMessages.results_width_by_values);
+    private final JCheckBox rightNumbersBox = new JCheckBox(SettingsMessages.results_right_numbers);
+    private final JCheckBox rightDateTimeBox = new JCheckBox(SettingsMessages.results_right_datetime);
+    private final JCheckBox whitespaceBox = new JCheckBox(SettingsMessages.results_whitespace);
 
     /**
      * @param global the global settings (Options, loaded here); otherwise one connection's settings, loaded by the caller
@@ -94,6 +105,8 @@ final class ResultSetOptionsPage extends SettingsPage {
         orderModeCombo.setToolTipText(SettingsMessages.results_order_mode_tip);
         forceSubselectBox.setToolTipText(SettingsMessages.results_force_subselect_tip);
         ignoreLabelBox.setToolTipText(SettingsMessages.results_ignore_label_tip);
+        widthByValuesBox.setToolTipText(SettingsMessages.results_width_by_values_tip);
+        whitespaceBox.setToolTipText(SettingsMessages.results_whitespace_tip);
 
         JPanel form = new JPanel(new GridBagLayout());
         int row = OptionsDialog.addSection(form, 0, CoreMessages.options_query_results);
@@ -113,7 +126,15 @@ final class ResultSetOptionsPage extends SettingsPage {
         row = OptionsDialog.addRow(form, row, null, autoFetchBox, null);
         row = OptionsDialog.addRow(form, row, SettingsMessages.results_order_mode, orderModeCombo, null);
         row = OptionsDialog.addRow(form, row, null, forceSubselectBox, null);
-        OptionsDialog.addRow(form, row, null, ignoreLabelBox, null);
+        row = OptionsDialog.addRow(form, row, null, ignoreLabelBox, null);
+        // SWT Data Editor > Grid: how the grid shows its rows (ResultSetDisplayOptions, read when a grid is made)
+        row = OptionsDialog.addSection(form, row, SettingsMessages.results_section_grid);
+        row = OptionsDialog.addRow(form, row, null, oddRowsBox, null);
+        row = OptionsDialog.addRow(form, row, null, highlightRowsBox, null);
+        row = OptionsDialog.addRow(form, row, null, widthByValuesBox, null);
+        row = OptionsDialog.addRow(form, row, null, rightNumbersBox, null);
+        row = OptionsDialog.addRow(form, row, null, rightDateTimeBox, null);
+        OptionsDialog.addRow(form, row, null, whitespaceBox, null);
         add(OptionsDialog.wrapPage(form), BorderLayout.CENTER);
         if (global) {
             load(DBWorkbench.getPlatform().getPreferenceStore());
@@ -135,7 +156,10 @@ final class ResultSetOptionsPage extends SettingsPage {
             ModelPreferences.RESULT_SCIENTIFIC_NUMERIC_FORMAT, ResultSetGrid.PREF_CONFIRM_BEFORE_SAVE,
             ModelPreferences.RESULT_SET_MAX_ROWS_USE_SQL, ResultSetViewerPanel.PREF_AUTO_FETCH_NEXT_SEGMENT,
             ModelPreferences.RESULT_SET_ORDERING_STRATEGY, ModelPreferences.SQL_FILTER_FORCE_SUBSELECT,
-            ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL);
+            ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL, ResultSetDisplayOptions.PREF_ODD_ROWS,
+            ResultSetDisplayOptions.PREF_HIGHLIGHT_SELECTED_ROWS, ResultSetDisplayOptions.PREF_WIDTH_BY_VALUES,
+            ResultSetDisplayOptions.PREF_RIGHT_JUSTIFY_NUMBERS, ResultSetDisplayOptions.PREF_RIGHT_JUSTIFY_DATETIME,
+            ResultSetDisplayOptions.PREF_SHOW_WHITESPACE);
     }
 
     @Override
@@ -153,6 +177,13 @@ final class ResultSetOptionsPage extends SettingsPage {
         orderModeCombo.setSelectedIndex(OrderingStrategy.get(store).ordinal());
         forceSubselectBox.setSelected(store.getBoolean(ModelPreferences.SQL_FILTER_FORCE_SUBSELECT));
         ignoreLabelBox.setSelected(store.getBoolean(ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL));
+        ResultSetDisplayOptions display = ResultSetDisplayOptions.read(store);
+        oddRowsBox.setSelected(display.oddRows());
+        highlightRowsBox.setSelected(display.highlightSelectedRows());
+        widthByValuesBox.setSelected(display.widthByValues());
+        rightNumbersBox.setSelected(display.rightJustifyNumbers());
+        rightDateTimeBox.setSelected(display.rightJustifyDateTime());
+        whitespaceBox.setSelected(display.showWhitespace());
     }
 
     @Override
@@ -174,6 +205,13 @@ final class ResultSetOptionsPage extends SettingsPage {
         writer.setString(ModelPreferences.RESULT_SET_ORDERING_STRATEGY, OrderingStrategy.values()[orderModeCombo.getSelectedIndex()].name());
         writer.setBoolean(ModelPreferences.SQL_FILTER_FORCE_SUBSELECT, forceSubselectBox.isSelected());
         writer.setBoolean(ModelPreferences.RESULT_SET_IGNORE_COLUMN_LABEL, ignoreLabelBox.isSelected());
+        ResultSetDisplayOptions.registerDefaults();
+        writer.setBoolean(ResultSetDisplayOptions.PREF_ODD_ROWS, oddRowsBox.isSelected());
+        writer.setBoolean(ResultSetDisplayOptions.PREF_HIGHLIGHT_SELECTED_ROWS, highlightRowsBox.isSelected());
+        writer.setBoolean(ResultSetDisplayOptions.PREF_WIDTH_BY_VALUES, widthByValuesBox.isSelected());
+        writer.setBoolean(ResultSetDisplayOptions.PREF_RIGHT_JUSTIFY_NUMBERS, rightNumbersBox.isSelected());
+        writer.setBoolean(ResultSetDisplayOptions.PREF_RIGHT_JUSTIFY_DATETIME, rightDateTimeBox.isSelected());
+        writer.setBoolean(ResultSetDisplayOptions.PREF_SHOW_WHITESPACE, whitespaceBox.isSelected());
     }
 
     /**
