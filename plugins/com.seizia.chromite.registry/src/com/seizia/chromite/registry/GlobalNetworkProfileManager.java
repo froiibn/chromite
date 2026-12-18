@@ -41,9 +41,20 @@ import java.io.StringWriter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Global network profile manager.
+ *
+ * 설계(Chromite): 데스크톱에서 전역 프로필의 사용자 이름, 비밀번호, 보안 속성은 {@code network-profiles.json}이 아니라 작업 공간
+ * 보안 저장소의 프로필 비밀에 있다. 프로필을 읽을 때 그 비밀도 함께 읽는다: 프로젝트 프로필과 연결이 읽을 때 저장된 자격 증명을
+ * 함께 읽는 것과 같다. 그래서 메모리의 프로필이 저장된 상태 그대로이고, 저장({@link #saveSettings})은 메모리 상태를 그대로 쓴다.
+ * 비밀을 읽지 못한 프로필은 그 비밀을 저장하지 않는다(프로젝트 자격 증명의 "읽지 못함"과 같은 이유).
+ *
+ * 변경 이력:
+ * - 2026-12-19 다시 시작한 뒤 전역 프로필을 비밀 없이 읽어(연결할 때만 읽음), Network Profiles의 OK가 모든 전역 프로필의 저장된
+ *   사용자 이름과 SSH·프록시 비밀번호를 지웠다. 읽을 때 비밀도 읽는다(결함 455, docs/chromite/swing-conn-advanced.md "네트워크 프로필")
  */
 public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager implements DBWNetworkProfileUsageProvider {
     public static final String CONFIG_FILE_NAME = "network-profiles.json";
@@ -51,6 +62,8 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     private static final Log log = Log.getLog(GlobalNetworkProfileManager.class);
 
     private final DBPPlatform platform;
+    // IDs of the loaded profiles whose secrets could not be read
+    private final Set<String> unreadSecrets = ConcurrentHashMap.newKeySet();
 
     GlobalNetworkProfileManager(@NotNull DBPPlatform platform) {
         this.platform = platform;
@@ -87,7 +100,7 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
             String npConfig = DBWorkbench.getPlatform().getConfigurationController().loadConfigurationFile(CONFIG_FILE_NAME);
             if (!CommonUtils.isEmpty(npConfig)) {
                 Map<String, Object> json = JSONUtils.GSON.fromJson(npConfig, JSONUtils.MAP_TYPE_TOKEN);
-                return DataSourceParser.parseProfiles(
+                List<DBWNetworkProfile> profiles = DataSourceParser.parseProfiles(
                     new DataSourceParser.ContextParameters(
                         null,
                         usesGlobalSecretController() ? null : new DataSourceConfigurationManagerBuffer(),
@@ -95,11 +108,40 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
                     ),
                     json
                 );
+                if (usesGlobalSecretController()) {
+                    resolveProfileSecrets(profiles);
+                }
+                return profiles;
             }
         } catch (DBException e) {
             log.error("Error loading global network profiles", e);
         }
         return super.loadProfiles();
+    }
+
+    /**
+     * Reads the user names, passwords and secure properties of the loaded profiles from the workspace secure storage,
+     * as a project's profiles get theirs from its saved credentials when they are loaded. A profile whose secret
+     * can't be read is remembered: saving it would write its empty state over the stored secret.
+     */
+    private void resolveProfileSecrets(@NotNull List<DBWNetworkProfile> profiles) {
+        unreadSecrets.clear();
+        DBSSecretController secretController;
+        try {
+            secretController = getSecretController();
+        } catch (DBException e) {
+            log.error("Error reading global network profile secrets", e);
+            profiles.forEach(profile -> unreadSecrets.add(profile.getProfileId()));
+            return;
+        }
+        for (DBWNetworkProfile profile : profiles) {
+            try {
+                profile.resolveSecrets(secretController);
+            } catch (DBException e) {
+                log.error("Error reading the secrets of global network profile '" + profile.getProfileName() + "'", e);
+                unreadSecrets.add(profile.getProfileId());
+            }
+        }
     }
 
     @Override
@@ -126,6 +168,10 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
             if (usesGlobalSecretController()) {
                 DBSSecretController secretController = getSecretController();
                 for (DBWNetworkProfile profile : profiles) {
+                    if (unreadSecrets.contains(profile.getProfileId())) {
+                        log.warn("Secrets of global network profile '" + profile.getProfileName() + "' were not read; they are not saved");
+                        continue;
+                    }
                     profile.persistSecrets(secretController);
                 }
                 secretController.flushChanges();
@@ -138,6 +184,7 @@ public final class GlobalNetworkProfileManager extends DBWNetworkProfileManager 
     @Override
     public void removeProfile(@NotNull DBWNetworkProfile profile) {
         super.removeProfile(profile);
+        unreadSecrets.remove(profile.getProfileId());
         if (usesGlobalSecretController()) {
             try {
                 DBSSecretController secretController = getSecretController();
