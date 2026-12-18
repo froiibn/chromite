@@ -53,6 +53,8 @@ import java.util.*;
  * - 2026-11-06 로컬 저장소 조회 순서를 마지막에서 처음으로 변경(docs/chromite/drivers.md).
  * - 2026-11-08 저장할 때 추가한 저장소의 snapshot 속성을 scope 자식 요소보다 먼저 씀. 그룹(scope)이 있는 저장소를 저장하면
  *   "Attribute outside of element"로 실패했다(upstream 결함, docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)").
+ * - 2026-12-19 저장할 때 비운 사용자 이름·비밀번호와 뺀 저장소의 인증 정보를 보안 저장소에서 지움. 전에는 값이 있을 때만 써서 지운 값이
+ *   다시 시작한 뒤 되살아났다(결함 456, docs/chromite/swing-options.md).
  */
 public class MavenRegistry {
     private static final Log log = Log.getLog(MavenRegistry.class);
@@ -77,6 +79,8 @@ public class MavenRegistry {
     private MavenRepository localRepository;
     // Cache for not found artifact ids. Avoid multiple remote metadata reading
     private final Map<String, MavenArtifactVersion> notFoundArtifacts = new HashMap<>();
+    // Added repositories taken out since the last save: the save removes their user name and password from the secure storage
+    private final Set<String> removedRepositoryIds = new HashSet<>();
 
     private MavenRegistry() {
     }
@@ -131,12 +135,17 @@ public class MavenRegistry {
         notFoundArtifacts.clear();
         // Remove old custom repos
         for (Iterator<MavenRepository> iter = this.repositories.iterator(); iter.hasNext(); ) {
-            if (iter.next().getType() == MavenRepository.RepositoryType.CUSTOM) {
+            MavenRepository repository = iter.next();
+            if (repository.getType() == MavenRepository.RepositoryType.CUSTOM) {
+                removedRepositoryIds.add(repository.getId());
                 iter.remove();
             }
         }
         // Add new and reorder
         this.repositories.addAll(customRepositories);
+        for (MavenRepository repository : customRepositories) {
+            removedRepositoryIds.remove(repository.getId());
+        }
         sortRepositories();
     }
 
@@ -324,18 +333,23 @@ public class MavenRegistry {
                                 xml.addAttribute("group", scope);
                             }
                         }
+                        // An empty value removes the stored one. The password goes only with a user name, as it is read
                         final DBPAuthInfo authInfo = repository.getAuthInfo();
-                        if (!CommonUtils.isEmpty(authInfo.getUserName())) {
-                            secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-user", authInfo.getUserName());
-                            if (!CommonUtils.isEmpty(authInfo.getUserPassword())) {
-                                secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-password", authInfo.getUserPassword());
-                            }
-                            secrets.flushChanges();
-                        }
+                        String authUser = CommonUtils.nullIfEmpty(authInfo.getUserName());
+                        secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-user", authUser);
+                        secrets.setPrivateSecretValue("maven/" + repository.getId() + "/auth-password",
+                            authUser == null ? null : CommonUtils.nullIfEmpty(authInfo.getUserPassword()));
+                        secrets.flushChanges();
                     }
                 }
             }
         }
+        for (String repositoryId : removedRepositoryIds) {
+            secrets.setPrivateSecretValue("maven/" + repositoryId + "/auth-user", null);
+            secrets.setPrivateSecretValue("maven/" + repositoryId + "/auth-password", null);
+            secrets.flushChanges();
+        }
+        removedRepositoryIds.clear();
         xml.flush();
 
         DBWorkbench.getPlatform().getConfigurationController().saveConfigurationFile(
