@@ -40,8 +40,14 @@ import java.util.Map;
 /**
  * PostgreTableConstraintBase
  *
+ * 설계: 정의({@code CONSTRAINT 이름}과 {@code pg_get_constraintdef})는 처음 읽은 것을 다음 읽기에 쓰지만, 제약 이름과 그것이 가리키는
+ * 이름을 담는다. 그래서 DDL 생성기가 새로 읽기를 청하면({@link DBPScriptObject#OPTION_REFRESH}, 뷰와 같다) 서버에서 다시 읽어 DDL 탭과
+ * 테이블 DDL이 서버의 지금 이름을 쓴다.
+ *
  * 변경 이력:
  * - 2026-12-15 Chromite: 제약 조건 관리자가 지운 키의 인덱스를 찾도록 인덱스 OID({@link #getIndexId})를 내보냄(앱 변경 382)
+ * - 2026-12-19 Chromite: 새로 읽기를 청하면 정의를 다시 읽음. 처음 읽은 것을 계속 써서 제약 이름을 바꾼 뒤 DDL 탭과 테이블 DDL이 옛 이름을
+ *   보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
         implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
@@ -170,7 +176,9 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
-        if (constrDDL == null && isPersisted()) {
+        // A refresh (the DDL generator asks for one) reads the server's current definition: a rename since the last read
+        // changed the names in it
+        if (isPersisted() && (constrDDL == null || CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH))) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read constraint definition")) {
                 constrDDL =
                     "CONSTRAINT " + DBUtils.getQuotedIdentifier(this) + " " +

@@ -62,6 +62,7 @@ import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -123,7 +124,9 @@ import java.util.stream.Stream;
  *     고른 행에서 메뉴를 열고, F2·Delete는 탐색기 트리의 그 키를 부른다({@link ObjectExplorerPanel#runKey}). 폴더 없이 묶인 항목 탭(루틴 매개 변수 등)의
  *     빈 곳에는 메뉴가 없다: 그 자리의 폴더가 없고, 객체 자신의 메뉴(삭제 등)를 빈 곳에 두면 잘못 누르기 쉽다.</li>
  *     <li>다른 곳에서 바뀐 객체: Object Explorer처럼 내비게이터 사건을 받아, 그 노드·폴더를 보이는 목록을 모델에서 다시 읽는다. 이 객체나 바로 아래
- *     자식의 사건이면 탭을 다시 만든다. 메뉴의 명령으로 지우거나 이름을 바꾼 행이 이렇게 사라지거나 바뀐다.</li>
+ *     자식의 사건이면 탭을 다시 만든다. 메뉴의 명령으로 지우거나 이름을 바꾼 행이 이렇게 사라지거나 바뀐다. 위·아래 노드의 사건이면 DDL 탭만
+ *     다시 읽는다: DDL은 그 이름을 쓰므로(트리거·인덱스의 {@code ON 테이블}, 루틴의 스키마, 테이블 DDL 안의 제약·인덱스·트리거) 이름을 바꾸면
+ *     글이 바뀐다.</li>
  *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음). DDL 탭도 다시 읽는다.</li>
  * </ul>
  *
@@ -140,6 +143,8 @@ import java.util.stream.Stream;
  *   (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
  * - 2026-12-09 주석만: 고친 값이 편집한 행에 가는 이유를 실제 보장(대화상자는 시작 때 행을 잡음, 칸 편집기는 JTable의 편집 행 옮기기와
  *   다시 읽기 전 취소)대로 고침. 전에는 두 길 모두 행을 잡아 둔다고 적었다 (앱 변경 #310)
+ * - 2026-12-19 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 사건이면 DDL 탭을 다시 읽음(그때 보이지 않던 DDL 탭은 다시 보일 때). 열린
+ *   문서의 DDL 탭이 그 이름을 바꾸기 전의 글을 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -473,8 +478,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     /**
      * A navigator event, as Object Explorer gets it (a command of a row's menu dropped or renamed an object, a designer added
      * a column, Object Explorer refreshed a folder): a list that shows the node, its folder or its parent is read again from
-     * the model; a change of this node itself or of its direct children reads the tabs again. Events of this document's own
-     * refresh are left out (that refresh shows its result), as are a connection's unload and lock events. EDT.
+     * the model; a change of this node itself or of its direct children reads the tabs again; a change of a node above or
+     * below it (a renamed schema, table, constraint or index) reads the DDL tab again. Events of this document's own refresh
+     * are left out (that refresh shows its result), as are a connection's unload and lock events. EDT.
      */
     private void navigatorNodeChanged(@NotNull DBNEvent event) {
         if (disposed || event.getSource() == this || event.getAction() == DBNEvent.Action.UPDATE
@@ -491,6 +497,11 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         }
         if (!shown && !(node instanceof DBNDatabaseFolder) && (changed == node || changed.getParentNode() == node)) {
             reloadGroupsLater();
+        }
+        if (ddlView != null && (node.isChildOf(changed) || changed.isChildOf(node))) {
+            // The DDL writes the names of the nodes above (the table of a trigger or index, the schema of a routine) and
+            // below (the constraints, indexes and triggers in a table's DDL)
+            ddlView.readAgain();
         }
     }
 
@@ -1190,6 +1201,12 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
         DdlView() {
             super(new BorderLayout());
+            // Read again when it is shown next (readAgain while another document or tab was in front)
+            addHierarchyListener(e -> {
+                if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) {
+                    showing();
+                }
+            });
         }
 
         void showing() {

@@ -39,6 +39,17 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.SQLException;
 import java.util.Map;
 
+/**
+ * PostgreSQL event trigger.
+ *
+ * 설계: the definition is written by the model from the trigger's name, event and function ({@code body}) and kept for the
+ * next reads; it is dropped when the trigger is renamed, so the DDL tab and Modify write the new name.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the definition is dropped on a rename; it was kept from the first read, so after a rename the DDL
+ *   tab showed the old name and Modify dropped the trigger and created it again under the old name (defect 473,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
+ */
 public class PostgreEventTrigger extends PostgreTriggerBase {
 
     public enum TriggerEventTypes {
@@ -68,6 +79,15 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
 
     public PostgreEventTrigger(@NotNull PostgreDatabase database, String name) {
         super(database, name, false);
+    }
+
+    @Override
+    public void setName(@NotNull String name) {
+        super.setName(name);
+        if (isPersisted()) {
+            // The definition names the trigger: after a rename it is written again under the new name
+            body = null;
+        }
     }
 
     @Override

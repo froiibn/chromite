@@ -41,7 +41,6 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -57,6 +56,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 382,
  *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
+ * - 2026-12-19 Chromite: 테이블 DDL 안의 저장된 제약 정의를 그 DDL의 새로 읽기 옵션으로 읽음. 처음 읽은 글을 써서 제약 이름을 바꾼 뒤에도
+ *   옛 이름이 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -106,7 +107,9 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
             try {
                 String constrDDL = constr.getObjectDefinitionText(
                     monitor,
-                    Collections.singletonMap(DBPScriptObject.OPTION_EMBEDDED_SOURCE, true));
+                    Map.of(
+                        DBPScriptObject.OPTION_EMBEDDED_SOURCE, true,
+                        DBPScriptObject.OPTION_REFRESH, CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)));
                 if (!CommonUtils.isEmpty(constrDDL)) {
                     return new StringBuilder(constrDDL);
                 }
