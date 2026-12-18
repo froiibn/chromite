@@ -161,11 +161,12 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
     그대로 읽으므로 SQL 글자는 묶지 않는다. 그리드 글자(UI)와 SQL 글자(NATIVE)의 요소 글자는 그대로다.
   - PostgreSQL 복합 형식의 글자(읽어 온 값, 익명 레코드 `ROW(…)`, 복합 형식 배열의 요소, 안에 든 복합 형식, 값 패널·F2에서 고친 편집 글자)는 서버의
     레코드 입력 규칙으로 속성을 나눈다(`PostgreValueParser.parseRecordFields`): 빈 칸은 NULL, `""`는 빈 문자열, 큰따옴표 안의 `""`는 `"`, 백슬래시는
-    다음 글자를 그대로 넣고, 나머지 글자(CR·LF·탭·빈칸)는 다 지킨다. 전에는 CSV 한 줄로 읽혀(`parseSingleObject`, 줄 단위 읽기) 속성의 CR LF와 홀로
+    다음 글자를 그대로 넣고, 나머지 글자(CR·LF·탭·빈칸)는 다 지킨다. 전에는 CSV 한 줄로 읽혀(줄 단위 읽기) 속성의 CR LF와 홀로
     있는 CR이 LF가 되었다. 그래서 줄 바꿈이 CR LF인 속성을 가진 복합 형식은 다른 속성 하나만 고쳐 저장해도 그 속성이 LF로 바뀌어 저장되었다
     (복합 형식 열, 복합 형식 배열, 안에 든 복합 형식 모두). 글자 배열(`text[]`)은 따로 읽어(`parseArrayString`) CR을 지켰다. 따옴표 밖 줄 바꿈에서
     끝나 뒤의 속성을 잃던 것도 같은 원인이었다. 편집 글자에 손으로 친 백슬래시도 서버처럼 다음 글자를 그대로 넣는다(`"c:\dir"`은 `c:dir`,
-    값 패널은 백슬래시를 `\\`로 보인다). `parseSingleObject`는 함수 인수 기본값 목록에만 쓴다.
+    값 패널은 백슬래시를 `\\`로 보인다). 함수 인수 기본값 목록은 값이 아니라 SQL 식 목록이라 따로 나눈다
+    ([postgresql-routine-defaults.md](postgresql-routine-defaults.md)).
   - 일반 배열(`JDBCCollection.makeArrayString`: Oracle 컬렉션, 등록된 처리기가 없는 DB)과 일반 구조체(`JDBCStructValueHandler`: Oracle 객체,
     DuckDB STRUCT)는 데이터베이스의 글자 형식이 없다. 표시 글자(UI)에서 숫자·논리값·안에 든 배열·구조체는 그대로, 날짜·시간도 그대로(표시 형식에
     쉼표·따옴표·괄호가 있으면 묶음), 나머지는 작은따옴표로 묶고 안의 작은따옴표는 두 번 쓴다. NULL 요소는 배열에서 `NULL`, 구조체에서 `null`이다
@@ -685,3 +686,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 줄바꿈이 있는 대화상자 항목(hstore는 키도)은 읽기 전용, 까닭은 도구 설명: 한 줄 항목 편집기가 LF를 공백으로 바꿔, 열었다 닫기만 해도
   줄바꿈이 공백으로 저장되었다("배열·구조체", "확인 (2026-12-19, 결함 464: 대화상자 항목의 줄바꿈)", `chromite/defect-464-dialog-element-line-breaks`).
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 배열·구조체·hstore 대화상자의 항목 편집·NULL로·저장).
+- 2026-12-19 "배열·구조체 안 요소의 글자"의 함수 인수 기본값 문장을 고침: CSV 줄 읽기(`parseSingleObject`)를 지우고 기본값은 SQL 식 목록으로 나눔
+  ([postgresql-routine-defaults.md](postgresql-routine-defaults.md), 결함 467).

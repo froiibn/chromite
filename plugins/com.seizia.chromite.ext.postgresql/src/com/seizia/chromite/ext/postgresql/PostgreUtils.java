@@ -72,6 +72,16 @@ import java.util.regex.Pattern;
 
 /**
  * postgresql utils
+ *
+ * 설계: function argument defaults are split from the one text the server writes for the whole list
+ * ({@link #splitExpressionList}), not read per argument with {@code pg_get_function_arg_default}: that function exists only
+ * from PostgreSQL 9.4, and the other servers of this driver family (Greenplum, GaussDB, Kingbase and the rest) give their
+ * routines the same {@code arg_defaults} column from their own queries.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #splitExpressionList} splits function argument defaults by SQL quoting and brackets; they were
+ *   read as a CSV line, so a comma inside a literal, call or array, or a line break inside a literal, gave defaults to the
+ *   wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
  */
 public class PostgreUtils {
 
@@ -1047,6 +1057,112 @@ public class PostgreUtils {
     @Nullable
     public static Boolean[] safeGetBooleanArray(@NotNull ResultSet dbResult, @NotNull String columnName) {
         return safeGetArray(dbResult, columnName, Boolean::valueOf, Boolean[]::new);
+    }
+
+    /**
+     * Splits a list of SQL expressions as the server writes it ({@code pg_get_expr(pg_proc.proargdefaults, 0)}: the
+     * argument defaults of a function, separated by {@code ", "}) into its expressions, each trimmed. A comma separates only
+     * outside string literals ({@code '...'} with {@code ''}, {@code E'...'} with backslash escapes), quoted identifiers
+     * ({@code "..."} with {@code ""}), dollar quotes and parentheses or brackets, so {@code 'a,b'::text},
+     * {@code COALESCE(1, 2)}, {@code ARRAY[1, 2]}, {@code '...'::"a,b"} and a literal with a line break stay one expression.
+     *
+     * @throws DBCException if a literal, quoted identifier or bracket is not closed
+     */
+    @NotNull
+    public static String[] splitExpressionList(@NotNull String text) throws DBCException {
+        if (text.isBlank()) {
+            return new String[0];
+        }
+        final List<String> expressions = new ArrayList<>();
+        int start = 0;
+        int depth = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char ch = text.charAt(i);
+            switch (ch) {
+                case '\'' -> i = skipQuoted(text, i, isEscapeStringPrefix(text, i));
+                case '"' -> i = skipQuoted(text, i, false);
+                case '$' -> i = skipDollarQuote(text, i);
+                case '(', '[' -> depth++;
+                case ')', ']' -> {
+                    if (--depth < 0) {
+                        throw new DBCException("Unbalanced '" + ch + "' in expression list");
+                    }
+                }
+                case ',' -> {
+                    if (depth == 0) {
+                        expressions.add(text.substring(start, i).trim());
+                        start = i + 1;
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        if (depth != 0) {
+            throw new DBCException("Unclosed bracket in expression list");
+        }
+        expressions.add(text.substring(start).trim());
+        return expressions.toArray(new String[0]);
+    }
+
+    /**
+     * {@code E'...'}: the quote follows an {@code E} that does not end an identifier or keyword.
+     */
+    private static boolean isEscapeStringPrefix(@NotNull String text, int quote) {
+        return quote > 0 && Character.toUpperCase(text.charAt(quote - 1)) == 'E'
+            && (quote == 1 || !isIdentifierPart(text.charAt(quote - 2)));
+    }
+
+    /**
+     * Returns the index of the quote that closes the literal or identifier opened at {@code open}; a doubled quote is one
+     * quote inside it, and in an escape string a backslash takes the next character.
+     */
+    private static int skipQuoted(@NotNull String text, int open, boolean backslashEscapes) throws DBCException {
+        final char quote = text.charAt(open);
+        for (int i = open + 1; i < text.length(); i++) {
+            final char ch = text.charAt(i);
+            if (backslashEscapes && ch == '\\') {
+                i++;
+            } else if (ch == quote) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                    i++;
+                } else {
+                    return i;
+                }
+            }
+        }
+        throw new DBCException("Unclosed " + quote + " in expression list");
+    }
+
+    /**
+     * Returns the index of the last character of the dollar-quoted string ({@code $$...$$}, {@code $tag$...$tag$}) opened at
+     * {@code dollar}, or {@code dollar} itself when the {@code $} opens none (a parameter {@code $1}, or part of an identifier).
+     */
+    private static int skipDollarQuote(@NotNull String text, int dollar) throws DBCException {
+        if (dollar > 0 && isIdentifierPart(text.charAt(dollar - 1))) {
+            return dollar;
+        }
+        int tagEnd = dollar + 1;
+        while (tagEnd < text.length() && text.charAt(tagEnd) != '$') {
+            final char ch = text.charAt(tagEnd);
+            if (!(Character.isLetter(ch) || ch == '_' || (tagEnd > dollar + 1 && Character.isDigit(ch)))) {
+                return dollar;
+            }
+            tagEnd++;
+        }
+        if (tagEnd == text.length()) {
+            return dollar;
+        }
+        final String tag = text.substring(dollar, tagEnd + 1);
+        final int close = text.indexOf(tag, tagEnd + 1);
+        if (close < 0) {
+            throw new DBCException("Unclosed " + tag + " in expression list");
+        }
+        return close + tag.length() - 1;
+    }
+
+    private static boolean isIdentifierPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$';
     }
 
     @NotNull

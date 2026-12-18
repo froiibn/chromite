@@ -36,11 +36,7 @@ import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import org.jkiss.utils.CommonUtils;
-import org.jkiss.utils.csv.CSVReaderBuilder;
-import org.jkiss.utils.csv.CSVReaderNullFieldIndicator;
 
-import java.io.IOException;
-import java.io.StringReader;
 import java.math.BigDecimal;
 import java.sql.Struct;
 import java.sql.Types;
@@ -64,6 +60,8 @@ import java.util.function.IntFunction;
  * - 2026-12-19 Chromite: composite text is split into its fields by the server's record rules ({@link #parseRecordFields});
  *   it was read as a CSV line, which turned a CR LF or a lone CR inside a member into LF, so saving a composite after
  *   changing another member changed that member too (defect 465, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the CSV line reader of function argument defaults ({@code parseSingleObject}) is removed; they are
+ *   split by SQL quoting in {@code PostgreUtils.splitExpressionList} (defect 467, docs/chromite/postgresql-routine-defaults.md).
  */
 public class PostgreValueParser {
 
@@ -255,26 +253,6 @@ public class PostgreValueParser {
             return valueHandler.getValueFromObject(session, itemType, string, false, false);
         } else {
             return string;
-        }
-    }
-
-    /**
-     * Splits a comma-separated list as one CSV line (function argument defaults). Composite text is read by
-     * {@link #parseRecordFields}: a CSV line ends at a line break and turns CR LF and a lone CR into LF.
-     */
-    public static String[] parseSingleObject(String string) throws DBCException {
-        if (string.isEmpty()) {
-            return new String[0];
-        }
-        try {
-            // Empty separators are NULLs, empty quotes are empty strings.
-            // https://www.postgresql.org/docs/current/rowtypes.html#id-1.5.7.24.6
-            return new CSVReaderBuilder(new StringReader(string))
-                .withFieldAsNull(CSVReaderNullFieldIndicator.EMPTY_SEPARATORS)
-                .build()
-                .readNext();
-        } catch (IOException e) {
-            throw new DBCException("Error parsing PGObject", e);
         }
     }
 
