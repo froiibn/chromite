@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDComposite;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.*;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -40,6 +42,7 @@ import java.sql.SQLException;
 import java.sql.Struct;
 import java.sql.Types;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * JDBC Struct value handler.
@@ -52,6 +55,9 @@ import java.util.Map;
  * - 2026-12-16 NULL 구조체({@link #getValueFromObject}의 {@code null})는 읽어 온 구조체 없이 형식의 속성만 가진 값: 전에는 빈 자리표시
  *   구조체({@code JDBCStructImpl})를 넣어 {@code isNull}이 거짓이라 그리드에 {@code [null, null]}로 보이고 새 행 저장 때 그 자리표시를
  *   바인딩해 Oracle이 거절했다(ORA-17059). PostgreSQL 처리기의 NULL 표현과 같다 (결함 423, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 표시 글자(UI)는 속성마다 그 처리기의 글자({@link #getAttributesDisplayString}). 전에는 속성 값의 Java 글자라 시각이
+ *   {@code 2020-05-17 00:00:00.0}, 쉼표가 든 문자열이 따옴표 없이 보였다. 편집 글자(EDIT)와 SQL 글자(NATIVE)는 그대로 (결함 457,
+ *   docs/chromite/swing-value-editors.md)
  *
  * @author Serge Rider
  */
@@ -75,10 +81,36 @@ public class JDBCStructValueHandler extends JDBCComplexValueHandler implements D
             if (DBUtils.isNullValue(value)) {
                 return DBValueFormatting.getDefaultValueDisplayString(value, format);
             }
-            return composite.getStringRepresentation();
+            // The edit text stays the value's own text: text typed in a cell (F2) is read back by the driver
+            return format == DBDDisplayFormat.UI ? getAttributesDisplayString(composite, format) : composite.getStringRepresentation();
         } else {
             return DBValueFormatting.getDefaultValueDisplayString(value, format);
         }
+    }
+
+    /**
+     * The display text (UI) of a structure: its attributes as the elements of a generic array are written
+     * ({@link #getElementDisplayString}), a NULL attribute as null. The text of the value itself
+     * ({@link JDBCComposite#getStringRepresentation}) writes each attribute's Java text: a timestamp as
+     * {@code 2020-05-17 00:00:00.0}, a decimal in exponent form, a string with a comma unquoted. A structure without its
+     * attributes (an unknown structure) keeps that text.
+     */
+    @NotNull
+    private static String getAttributesDisplayString(@NotNull JDBCComposite composite, @NotNull DBDDisplayFormat format) {
+        DBSAttributeBase[] attributes = composite.getAttributes();
+        Object[] values = composite.getValues();
+        DBSDataType dataType = composite.getDataType();
+        DBPDataSource dataSource = dataType == null ? null : dataType.getDataSource();
+        if (attributes == null || values == null || attributes.length != values.length || dataSource == null) {
+            return composite.getStringRepresentation();
+        }
+        StringJoiner text = new StringJoiner(", ", "[", "]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (DBSAttributeBase attribute : attributes) {
+            Object item = composite.getAttributeValue(attribute);
+            text.add(DBUtils.isNullValue(item) ? "null" : getElementDisplayString( //$NON-NLS-1$
+                DBUtils.findValueHandler(dataSource, attribute), attribute, item, format));
+        }
+        return text.toString();
     }
 
     @NotNull

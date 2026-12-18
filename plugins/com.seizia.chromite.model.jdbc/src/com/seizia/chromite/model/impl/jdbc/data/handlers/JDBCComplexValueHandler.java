@@ -20,6 +20,9 @@ package com.seizia.chromite.model.impl.jdbc.data.handlers;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.data.DBDComplexValue;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
+import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -33,6 +36,16 @@ import java.sql.SQLException;
  * Complex value handler.
  * Handle complex types.
  *
+ * 설계: the elements of an array or structure shown as one text follow one rule for every database
+ * ({@link #getElementFormat}): in the display text (UI) an element has the text its value is edited with, not the display
+ * text of a value standing alone, whose number grouping and locale separators read as the separator between elements.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #getElementFormat} and {@link #getElementDisplayString}. Elements were shown in the
+ *   display text of a single value ({100,000} for a PostgreSQL numeric[] element 100000) or in their SQL text
+ *   ('2020-05-17' in a PostgreSQL composite, TIMESTAMP '…' in an Oracle collection) (defect 457,
+ *   docs/chromite/swing-value-editors.md).
+ *
  * @author Serge Rider
  */
 public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
@@ -40,6 +53,60 @@ public abstract class JDBCComplexValueHandler extends JDBCAbstractValueHandler {
     private static final Log log = Log.getLog(JDBCComplexValueHandler.class);
 
     public static final String PROP_CATEGORY_COMPLEX = "Complex";
+
+    // Characters that make a date or time element's text read as more than one element or as a string
+    private static final String ELEMENT_DELIMITERS = ",'{}[]()"; //$NON-NLS-1$
+
+    /**
+     * The format of an element's text (an array element, a structure attribute) inside the text of its array or structure
+     * shown in {@code format}.
+     * <p>
+     * The display text (UI) is made for a value standing alone: a number has the locale's grouping and decimal separators,
+     * which inside an array or structure read as the separator between elements ({@code {100,000}}), and loses trailing
+     * zeros ({@code 1.50} as {@code 1.5}). An element is written with the text its value is edited with (EDIT), which the
+     * value panel and the array and structure dialog show for it: a number as plain digits with its scale, a date or time
+     * in the display format, no SQL literal syntax. A nested array or structure keeps the format, so its own elements
+     * follow this rule again. The edit text (EDIT) and the SQL text (NATIVE) keep their format.
+     */
+    @NotNull
+    public static DBDDisplayFormat getElementFormat(@NotNull DBDDisplayFormat format, @Nullable Object element) {
+        return format == DBDDisplayFormat.UI && !(element instanceof DBDComplexValue) ? DBDDisplayFormat.EDIT : format;
+    }
+
+    /**
+     * The text of a non-NULL element in the display text (UI) of a generic array or structure, which, unlike a
+     * PostgreSQL array or composite, has no text form of its database: the element's text in its
+     * {@link #getElementFormat format}, quoted where it could be read as more than one element or as NULL. A number, a
+     * boolean and a nested array or structure (inside its own brackets) are written as they are, a date or time too unless
+     * its display format has a comma, quote or bracket; other text is quoted, its quotes doubled ({@code 'a,b'},
+     * {@code 'O''Brien'}).
+     */
+    @NotNull
+    public static String getElementDisplayString(
+        @NotNull DBDValueHandler handler,
+        @NotNull DBSTypedObject type,
+        @NotNull Object element,
+        @NotNull DBDDisplayFormat format
+    ) {
+        String text = handler.getValueDisplayString(type, element, getElementFormat(format, element));
+        if (element instanceof DBDComplexValue) {
+            return text;
+        }
+        switch (type.getDataKind()) {
+            case NUMERIC, BOOLEAN -> {
+                return text;
+            }
+            case DATETIME -> {
+                if (text.chars().noneMatch(c -> ELEMENT_DELIMITERS.indexOf(c) >= 0)) {
+                    return text;
+                }
+            }
+            default -> {
+                // Quoted below
+            }
+        }
+        return '\'' + text.replace("'", "''") + '\''; //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
     @Override
     protected Object fetchColumnValue(

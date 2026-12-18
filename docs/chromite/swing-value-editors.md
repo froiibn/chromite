@@ -132,11 +132,25 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   the cell as text (F2)", 대화상자로만 고치는 열이면 "Nested arrays and structures can't be edited"다(그 열에서 F2는 같은 대화상자를 다시 연다).
   속성이 없는 구조체(PostgreSQL `CREATE TYPE … AS ()`, 형식을 모르는 값)는 안에 든 값이 아니므로 글자로 고치는 열이면 "This cell has no value editor; edit it as
   text (F2)", 대화상자로만 고치는 열이면 "The type of this structure is not known…"이다.
-- **컬렉션의 글자**(`JDBCCollection.makeArrayString`, 일반 배열 처리기와 Oracle 컬렉션의 그리드·복사·값 패널 글자): 요소마다 그 처리기의 원래 형식(SQL)
-  글자를 쉼표로 이어 중괄호로 묶는다. NULL 요소는 `NULL`이다. 날짜·시간 요소의 원래 형식 글자는 이미 SQL 리터럴(`TIMESTAMP '…'`, `DATE '…'`, `'…'`)이고
-  안에 든 컬렉션·구조체는 제 괄호가 있어 그대로 쓴다. 숫자·논리값은 그대로, 나머지는 작은따옴표로 묶고 안의 작은따옴표는 두 번 쓴다
-  (Oracle: `{TIMESTAMP '2020-01-02 00:00:00.000000',NULL}`, `{'a','O''Brien',NULL}`, `{1,2.5,NULL}`). PostgreSQL 배열은 제 처리기가 PostgreSQL 배열
-  글자를 만든다(이 규칙과 다름).
+- **배열·구조체 안 요소의 글자**(`JDBCComplexValueHandler.getElementFormat`): 그리드·레코드 보기·복사 같은 표시 글자(UI)에서 요소(배열 요소,
+  구조체 속성)는 그 값의 편집 글자(EDIT)로 쓴다. 혼자 있는 값의 표시 글자는 숫자에 지역 설정의 자릿수 묶음·소수점 기호를 붙이고 끝의 0을 버려
+  (`100,000`, `1.50` → `1.5`) 요소 사이의 쉼표와 헷갈리고(`{100,000}`) 대화상자의 요소와 다른 수로 보였다. 편집 글자는 값 패널과 배열·구조체
+  대화상자가 그 요소에 보이는 글자다: 숫자는 자릿수 묶음 없이 제 자릿수(`100000`, `1.50`), 날짜·시간은 표시 형식(같은 형식 열의 칸과 같음),
+  SQL 리터럴의 따옴표·`TIMESTAMP`는 없다. 안에 든 배열·구조체는 같은 규칙을 다시 따른다. 열 칸 하나의 숫자는 전처럼 표시 형식(`100,000`)이다.
+  SQL 글자(NATIVE: SQL 생성, Copy As SQL, SQL 내보내기, 저장)는 바뀌지 않는다.
+  - PostgreSQL 배열은 서버의 배열 글자처럼 요소를 큰따옴표로 묶는다(빈칸·쉼표가 든 요소, `{"2020-05-17 10:11:12.123",NULL}`).
+  - PostgreSQL 복합 형식의 그리드 글자는 SQL 글자처럼 속성을 큰따옴표로 묶는다(`(100000,1.50,2020-05-17,"a,b ""q""","(1,2020-05-17)")`).
+    편집 글자(값 패널, 칸 편집 F2, 대화상자의 안에 든 복합 형식)는 속성의 SQL 글자를 따옴표 없이 쓴다(`(100000,1.50,'2020-05-17',…)`): 이 글자는
+    속성마다 다시 읽히는데 시각의 표시 형식은 소수 초를 다 보이지 않아(`HH:mm:ss`) 고치지 않은 속성의 소수 초가 잘린다.
+  - 일반 배열(`JDBCCollection.makeArrayString`: Oracle 컬렉션, 등록된 처리기가 없는 DB)과 일반 구조체(`JDBCStructValueHandler`: Oracle 객체,
+    DuckDB STRUCT)는 데이터베이스의 글자 형식이 없다. 표시 글자(UI)에서 숫자·논리값·안에 든 배열·구조체는 그대로, 날짜·시간도 그대로(표시 형식에
+    쉼표·따옴표·괄호가 있으면 묶음), 나머지는 작은따옴표로 묶고 안의 작은따옴표는 두 번 쓴다. NULL 요소는 배열에서 `NULL`, 구조체에서 `null`이다
+    (Oracle: `{2020-05-17 00:00:00.000,NULL}`, `{'a,b','O''Brien',NULL}`, `[100000, 1.5, 2020-05-17 00:00:00.000, 'a,b', {100000,1.5}]`).
+    편집 글자(EDIT: 값 패널, F2)와 SQL 글자는 전과 같다: 배열은 요소의 원래 형식 글자(날짜·시간은 이미 SQL 리터럴 `TIMESTAMP '…'`, 안에 든
+    컬렉션·구조체는 그대로, 숫자·논리값 밖은 작은따옴표), 구조체는 속성 값의 Java 글자(`JDBCComposite.getStringRepresentation`). 편집 글자를
+    바꾸지 않은 까닭: 칸에 친 글자는 요소로 나누지 않고 글자째(`JDBCArrayValueHandler.getValueFromObject` → `JDBCCollection.makeCollectionFromString`)
+    드라이버에 넘어가므로, 고치지 않은 요소의 글자가 바뀌면 저장되는 값이 바뀔 수 있다. 그래서 일반 배열·구조체의 값 패널은 그리드와 글자가 다르다.
+    Oracle 문장의 값은 형식 생성자다([swing-result-generate-sql.md](swing-result-generate-sql.md) "구조체 값").
 - **PostgreSQL 복합 형식은 속성마다 제 형식으로 읽고 쓴다.** 읽기(`PostgreValueParser.convertStringToValue`): numeric은 정확한 수(`BigDecimal`,
   NaN·Infinity만 실수로, 드라이버가 numeric 열을 읽는 것과 같음)다. 실수로 읽으면 `127`이 `127.0`, `1.50`이 `1.5`가 되고 긴 값이 잘린다.
   안에 든 배열·복합 형식, 익명 레코드(`ROW(…)`)의 속성, numeric 배열 열의 요소도 같은 변환이다. 쓰기: 처리기의 NATIVE 글자
@@ -149,7 +163,7 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
   timetz·timestamptz 속성은 글자로 남았다. 무한대(`infinity`)·BC·표시 형식 글자는 전처럼 표시 형식이 읽는다. SQL 글자(NATIVE)는 밀리초보다 고운
   소수 초를 다 쓰고(밀리초까지인 값은 전과 같음) timestamptz에 JVM 시간대의 오프셋을 붙인다. time·timetz는 `setTime`(`java.sql.Time`, 소수 초도
   오프셋도 없음) 대신 글자로 바인딩한다. 열의 그리드·값 패널 글자는 표시 형식 설정을 따른다(기본 `HH:mm:ss`).
-- **안에 든 NULL은 NULL로 보인다.** 일반 JDBC 구조체 처리기의 글자(`JDBCComposite.getStringRepresentation`, Oracle 객체 형식의 그리드 글자)는 NULL인 안의
+- **안에 든 NULL은 NULL로 보인다.** 일반 JDBC 구조체 처리기의 글자(그리드 글자와 `JDBCComposite.getStringRepresentation`, Oracle 객체 형식)는 NULL인 안의
   구조체·컬렉션을 다른 NULL 속성처럼 `null`로 쓴다(어느 깊이든). 전에는 안의 NULL 구조체가 제 속성 `[null, null]`, NULL 컬렉션이 `[NULL]`로 보였다.
   읽어 온 값인 안의 구조체는 속성이 모두 NULL이어도 `[null, null]`이다(위 "NULL 구조체는 NULL이다"와 같음). PostgreSQL은 처리기가 따로 쓰며 안의 NULL은 빈 칸이다.
 - **구조체는 PostgreSQL 복합 형식과 Oracle 객체 형식을 편집한다.** 일반 JDBC 구조체 처리기(`JDBCStructValueHandler`)는 읽어 온 `Struct`를 그대로 바인딩해
@@ -272,7 +286,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 
 ## upstream 대비 변경점
 
-- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳과 결함 434의 네 곳을 바꿨다(아래).
+- upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳, 결함 434의 네 곳, 결함 457의 요소 글자를 바꿨다(아래).
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
   구조체 편집은 PostgreSQL·Oracle만(Oracle은 대화상자로만), bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
 - 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
@@ -285,6 +299,9 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   복합 형식을 NATIVE 글자로 바인딩하고 따옴표 친 속성의 백슬래시를 두 번 씀, `JDBCComposite.getStringRepresentation`이 안의 NULL 값을 `null`로 씀
   (upstream은 `Arrays.toString`), `PostgreDateTimeValueHandler`가 서버 글자의 시각을 소수 초까지 읽고 NATIVE 글자에 다 쓰며(timestamptz는 오프셋도)
   time·timetz를 글자로 바인딩함(upstream은 표시 형식으로 읽고 `setTime`으로 바인딩).
+- 2026-12-19(결함 457), 모델: 배열·구조체의 표시 글자(UI)에서 요소는 편집 글자(`JDBCComplexValueHandler.getElementFormat`·`getElementDisplayString`).
+  고치기 전에는 PostgreSQL 배열 요소를 표시 글자로(`{100,000}`), PostgreSQL 복합 형식 속성을 SQL 글자로(`'2020-05-17'`), 일반 배열 요소를 SQL
+  글자로, 일반 구조체 속성을 Java 글자로 썼다. 편집 글자(EDIT)와 SQL 글자(NATIVE)는 바꾸지 않았다.
 
 ## 확인 (2026-11-08)
 
@@ -494,9 +511,37 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   PostgreSQL time·timetz·timestamp·timestamptz 열과 배열의 SQL 글자·바인딩·칸에 친 글자, 배열·구조체 대화상자(모든 DB)의 고치지 않은 항목,
   일반 JDBC 구조체 글자(Oracle 객체 형식, DuckDB STRUCT, ClickHouse Tuple)의 안의 NULL.
 
+## 확인 (2026-12-19, 결함 457: 배열·구조체 안 요소의 그리드 글자)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(단위 테스트 263개 통과).
+  시험 DB는 PostgreSQL 17의 `chr_457` 스키마와 Oracle 26ai Free의 `CHR_457*` 형식·테이블(끝난 뒤 지움). 고치기 전과 뒤의 앱에서 같은 순서로 봤다.
+- PostgreSQL: `numeric[]`·`int[]`·`date[]`·`timestamp(6)[]` 열, numeric·numeric(10,2)·bigint·real·boolean·date·timestamp(6)·time(6)·timestamptz·text·안의 복합·
+  numeric[]·date[] 속성을 가진 복합 형식 열, 복합 형식 배열 열, 같은 값의 단일 열.
+  - 고치기 전 그리드: `{100,000,1.5,-0.5,1,234,567.891}`, `{100,000,2}`, 복합 형식 `(100000,1.50,…,'2020-05-17','2020-05-17 10:11:12.123456','23:59:59.5',…,a,b "q",(1,'2020-05-17'),…)`,
+    복합 형식 배열 `{"(1,'2020-05-17')",NULL}`. 레코드 보기와 일반 복사도 같은 글자.
+  - 고친 뒤 그리드·레코드 보기·일반 복사: `{100000,1.50,-0.5,1234567.891}`, `{100000,2}`, `(100000,1.50,9000000000,1.5,true,2020-05-17,2020-05-17 10:11:12.123,
+    23:59:59,2020-05-17 10:11:12.000 +0900,"a,b ""q""","(1,2020-05-17)","{100000,1.50}",{2020-05-17})`, `{"(1,2020-05-17)",NULL}`. 단일 열은 그대로
+    (`100,000`, `1.5`, `2020-05-17 10:11:12.123`). 대화상자 요소(`100000`, `1.50`)와 배열 값 패널은 전과 같다. 다시 연결해도 같다.
+  - 대화상자로 배열 요소 하나와 복합 형식 속성 하나를 고침 → 그리드 `{100000,2.75,…}`·`(100000,3.25,…)` → Save → 다른 연결은 옛 값 → COMMIT →
+    같은 고침을 한 사본과 `::text`가 같음(시각 속성의 소수 초 그대로).
+- Oracle: NUMBER·DATE·TIMESTAMP(6)·VARCHAR2 VARRAY와 NUMBER·DATE·TIMESTAMP(6)·VARCHAR2·VARRAY 속성을 가진 객체 형식 열.
+  - 고치기 전: `{TIMESTAMP '2020-05-17 00:00:00.000000',NULL}`, `{TIMESTAMP '2020-05-17 10:11:12.123456'}`,
+    `[100000, 1.5, 2020-05-17 00:00:00.0, 2020-05-17 10:11:12.123456, a,b, {100000,1.5}]`(그리드·레코드 보기·복사·값 패널).
+  - 고친 뒤: `{2020-05-17 00:00:00.000,NULL}`, `{2020-05-17 10:11:12.123}`, `{'a,b','O''Brien',NULL}`(전과 같음),
+    `[100000, 1.5, 2020-05-17 00:00:00.000, 2020-05-17 10:11:12.123, 'a,b', {100000,1.5}]`(그리드·레코드 보기·복사). 같은 열 칸 하나는
+    `2020-05-17 00:00:00.000`. 값 패널(편집 글자)은 고치기 전과 한 글자도 같다(`{TIMESTAMP '2020-05-17 10:11:12.123456'}`, 객체는 Java 글자).
+- 편집 글자를 그대로 둔 까닭: 일반 배열 처리기는 칸에 친 글자를 요소로 나누지 않고 글자째 드라이버에 넘긴다(위 "배열·구조체 안 요소의 글자").
+  이 글자를 되읽는 드라이버(H2 등)의 F2 왕복은 시험할 수 없었다(H2 드라이버가 제품에 없고 내려받지 않음). 그래서 일반 배열·구조체는 표시 글자만 바꿨다.
+- SQL 글자: 두 DB에서 칸마다 `SQLUtils.convertValueToSQL`의 글자, Copy As SQL INSERT, SQL 생성 INSERT를 고치기 전과 뒤에 비교 → 모두 같음.
+- 확인하지 못한 것: DuckDB·ClickHouse(시험 DB 없음, 코드로만), 지역 설정이 다른 앱(소수점이 쉼표인 지역), 데이터 전송 마법사의 CSV 등 표시 형식 내보내기, macOS.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: 배열·구조체 열의 그리드·레코드 보기·일반 복사·값으로 필터·찾기·표시 형식 내보내기 글자
+  (PostgreSQL 배열·복합 형식, Oracle 컬렉션·객체, 일반 배열 처리기를 쓰는 DB, DuckDB STRUCT).
+
 ## 남긴 것
 
 - 시각 칸의 그리드·값 패널·대화상자 글자는 표시 형식(기본 `HH:mm:ss`, 타임스탬프는 밀리초)이라 소수 초가 보이지 않는다. 칸·항목의 글자를 고치면 친 글자가 값이 된다.
+- PostgreSQL 복합 형식의 편집 글자(값 패널, F2, 대화상자의 안에 든 복합 형식)는 속성의 SQL 글자라 날짜·시간이 작은따옴표 안에 보인다(위 "배열·구조체 안 요소의 글자").
+- ClickHouse 배열의 그리드 글자는 요소를 표시 글자로 쓴다(`ClickhouseArrayValueHandler`, 이 규칙을 따르지 않음).
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
@@ -538,5 +583,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   `chromite/defect-451-cleanup-followups`).
 - 2026-12-19 PostgreSQL 복합 형식의 numeric 속성과 numeric 배열 요소를 정확한 수로 읽음, 편집한 복합 형식을 NATIVE 글자로 저장하고 따옴표 친 속성의
   백슬래시를 두 번 씀, 일반 구조체 글자에서 안의 NULL 구조체·컬렉션을 `null`로 씀, PostgreSQL 시각(열·속성·요소)의 소수 초를 읽기·SQL 글자·바인딩에서
-  지키고 timestamptz 글자에 오프셋, 대화상자에서 고치지 않은 항목은 읽어 온 값 그대로("배열·구조체", "확인 (2026-12-19, 결함 434)",
+  지키고 timestamptz에 오프셋, 대화상자에서 고치지 않은 항목은 읽어 온 값 그대로("배열·구조체", "확인 (2026-12-19, 결함 434)",
   `chromite/defect-434-pg-composite-values`).
+- 2026-12-19 배열·구조체의 그리드 글자에서 요소는 편집 글자: PostgreSQL 배열 요소의 자릿수 묶음(`{100,000}`)과 끝의 0(`1.5`), PostgreSQL 복합 형식의
+  날짜·시간 따옴표, Oracle 컬렉션 요소의 `TIMESTAMP '…'`, Oracle 객체 속성의 Java 글자(`….0`, 따옴표 없는 쉼표 글자)가 없어짐. SQL 글자는 그대로
+  ("배열·구조체 안 요소의 글자", "확인 (2026-12-19, 결함 457)", `chromite/defect-457-collection-grid-text`).
