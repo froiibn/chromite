@@ -407,7 +407,7 @@ N은 연결의 모든 인스턴스의 실행 문맥 수다(주, 메타데이터,
   |---|---|
   | 결과 표의 데이터 내보내기(`ResultSetGrid`, `ResultSetViewerPanel` → `DataExportWizard.openForQuery`) | 그 쿼리 창의 세션 |
   | `@export` 명령(`SqlExportPragma` → `openForExportCommand`) | 그 쿼리 창의 세션(코드로 확인) |
-  | 탐색기 테이블의 데이터 내보내기(`ObjectExplorerPanel` → `openForObject`), 데이터베이스 복사(`DatabaseCopyPages`) | 연결의 기본 세션(주 문맥). 별도 연결 NEVER인 쿼리 창과 테이블 데이터 탭이 함께 쓴다 |
+  | 탐색기 테이블의 데이터 내보내기(`ObjectExplorerPanel` → `openForObject`), 데이터베이스 복사(`DatabaseCopyPages`) | 연결의 기본 세션(주 문맥). 별도 연결 NEVER인 쿼리 창이 함께 쓴다 |
   | 저장된 데이터 전송 작업(쿼리·테이블 원본) | 연결의 기본 세션(`DataSourceContextProvider`, `DBUtils.getDefaultContext`) |
 
   Chromite Agent 도구는 데이터 전송을 부르지 않는다.
@@ -2346,3 +2346,5 @@ DB에 묻는 네 DB(PostgreSQL 5432, SQL Server 1433, MariaDB 3306, Oracle 1521,
   트랜잭션이 중단되지 않게, 읽기마다 앞에 저장점을 두고 그 저장점까지만 롤백한다([swing-value-editors.md](swing-value-editors.md) "커서 보기")
 - 2026-12-19 "트랜잭션 안전": 함께 쓰는 주 세션의 기본 DB 예외를 없앰. 연결의 기본 DB의 주 세션에서 도는 마지막 창도 닫거나 연결을 바꾸기 전에 묻는다
   (`chromite/defect-449-close-shared-session-tx`, 결함 449, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "함께 쓰는 주 세션의 마지막 창이 떠날 때")
+- 2026-12-19 "데이터 전송 원본의 트랜잭션"의 진입 표: 연결의 기본 세션을 함께 쓰는 것에서 테이블 데이터 탭을 뺌. Swing 제품에는 테이블 데이터 탭이 없고
+  테이블 데이터는 Select Top 1000 Rows가 여는 쿼리 창으로 본다(앱 변경 461, 문서만)
