@@ -27,6 +27,7 @@ import com.seizia.chromite.model.data.*;
 import com.seizia.chromite.model.data.messages.DataMessages;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.*;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.qm.QMUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataManipulator;
@@ -77,6 +78,10 @@ import java.util.Map;
  *   (docs/chromite/swing-grid-editing.md "실패한 저장의 롤백")
  * - 2026-12-07 클래스 설명과 {@code setSaveSavepoint} 주석: 열 값 목록 읽기도 {@code supportsSavepoints()}를 묻지 않는다(앱 변경 294 B). 전에는
  *   그 값을 켜면 열 값 목록의 저장점이 바뀐다고 적었다 (docs/chromite/swing-grid-column-filters.md "같은 실행 문맥인 이유")
+ * - 2026-12-19 자식 행과 함께 지우기({@link #prepareDeleteCascade}, P41 결정 D26): 자식 행을 DB에서 읽어 모든 단계를 순서대로 지우는 계획
+ *   ({@link DeleteCascadePlanner})을 기본 구현으로 둠. 전에는 빈 목록을 돌려주는 자리만 있어 켜면 지울 문장이 모두 사라졌고, 계획의 오류는
+ *   로그에만 남기고 연쇄 없이 저장했다. 이제 오류는 저장 오류로 돌려준다. 미리 보기에서 만든 계획을 같은 객체의 저장이 다시 쓰고(보인 행이
+ *   지울 행), 스크립트에는 자식 행 문장 앞에 주석 줄을 넣는다 (docs/chromite/swing-grid-editing.md "자식 행과 함께 지우기")
  */
 public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R extends DBDValueRow, M extends DBDResultSetModel> {
     private static final Log log = Log.getLog(DBDResultSetDataUpdater.class);
@@ -130,6 +135,11 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
     protected final DBCStatistics updateStats = new DBCStatistics();
     protected final DBCStatistics insertStats = new DBCStatistics();
     protected final DBCStatistics deleteStats = new DBCStatistics();
+    // The deletes with child rows planned by the first preparation that asked for them; later preparations of this
+    // updater (the save after its preview) run the same rows
+    @Nullable
+    private List<DeleteCascadePlanner.PlannedDelete> cascadePlan;
+    private boolean cascadePlanDeep;
 
     public DBDResultSetDataUpdater(@NotNull M model, @Nullable DBCExecutionContext executionContext) {
         this.model = model;
@@ -310,16 +320,20 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         }
 
         if (supportsRI && deleteCascade) {
-            try {
-                List<T> cascadeStats = prepareDeleteCascade(monitor, rowIdentifier, deleteStatements, deepCascade);
-                deleteStatements.clear();
-                deleteStatements.addAll(cascadeStats);
-            } catch (DBException e) {
-                log.debug(e);
-            }
+            // A failed plan fails the save: without the child rows the deletes would fail on them or delete less than asked
+            List<T> cascadeStats = prepareDeleteCascade(monitor, rowIdentifier, deleteStatements, deepCascade);
+            deleteStatements.clear();
+            deleteStatements.addAll(cascadeStats);
         }
     }
 
+    /**
+     * The delete statements with those of the child rows of the deleted rows (rows that reference them through foreign
+     * keys), in the order they can run: every child row before the row it references ({@link DeleteCascadePlanner}).
+     *
+     * @param statements  the deleted rows' own statements, in the order of {@link #deletedRows}
+     * @param deepCascade also the child rows of child rows, at every level
+     */
     @NotNull
     protected List<T> prepareDeleteCascade(
         @NotNull DBRProgressMonitor monitor,
@@ -327,7 +341,33 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
         @NotNull List<T> statements,
         boolean deepCascade
     ) throws DBException {
-        return List.of();
+        if (cascadePlan == null || cascadePlanDeep != deepCascade) {
+            DBCExecutionContext context = getExecutionContext();
+            if (context == null) {
+                throw new DBCException("No execution context");
+            }
+            List<List<DBDAttributeValue>> rootKeys = new ArrayList<>();
+            for (T statement : statements) {
+                rootKeys.add(statement.getKeyAttributes());
+            }
+            cascadePlan = new DeleteCascadePlanner(context, rowIdentifier.getEntity(), rowIdentifier.getAttributes(), deepCascade)
+                .plan(monitor, rootKeys);
+            cascadePlanDeep = deepCascade;
+        }
+        List<T> result = new ArrayList<>();
+        for (DeleteCascadePlanner.PlannedDelete delete : cascadePlan) {
+            T statement;
+            if (delete.rootIndex() >= 0) {
+                statement = statements.get(delete.rootIndex());
+            } else {
+                statement = getDataStatementInfo(DBSManipulationType.DELETE, deletedRows.get(delete.rootRow()), delete.entity());
+                statement.getKeyAttributes().addAll(delete.keys());
+                statement.setCascade(true);
+            }
+            statement.setScriptComment(delete.comment());
+            result.add(statement);
+        }
+        return result;
     }
 
     public boolean execute(
@@ -466,6 +506,10 @@ public abstract class DBDResultSetDataUpdater<T extends DBDDataStatementInfo, R 
                 }
                 try {
                     DBSDataManipulator dataContainer = getDataManipulator(statement.getEntity());
+                    if (generateScript && statement.getScriptComment() != null) {
+                        // Which rows the next statements delete (child rows of a delete cascade)
+                        actions.add(new SQLDatabasePersistActionComment(dataContainer.getDataSource(), statement.getScriptComment()));
+                    }
                     try (
                         DBSDataManipulator.ExecuteBatch batch = dataContainer.deleteData(
                             session,

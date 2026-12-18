@@ -58,6 +58,8 @@ import java.util.function.Function;
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-15 {@link #confirmChange}에 머리글과 스크립트 사이의 옵션(바뀌면 보이는 스크립트를 바꿈, 복사도 그 스크립트). 유지 관리 명령의
  *   TRUNCATE·구체화된 뷰 새로 고침 옵션이 씀(앱 변경 383, docs/chromite/swing-explorer-object-actions.md "유지 관리 명령")
+ * - 2026-12-19 결과 표 저장 확인({@link #confirmSave})에도 같은 옵션 자리: "자식 행도 삭제" (P41, docs/chromite/swing-grid-editing.md
+ *   "자식 행과 함께 지우기")
  */
 final class ScriptPreviewDialog extends JDialog {
 
@@ -204,7 +206,26 @@ final class ScriptPreviewDialog extends JDialog {
         @NotNull String script,
         @NotNull String saveLabel
     ) {
-        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, null);
+        return confirmSave(owner, title, header, script, saveLabel, null);
+    }
+
+    /**
+     * {@link #confirmSave(Component, String, String, String, String)} with options of the save between the header and
+     * the script (Delete child rows). The options replace the shown script when they change; the caller's save runs
+     * with the options of the script shown.
+     *
+     * @param options makes the options' component, given what shows a new script (called on the event dispatch thread);
+     *                null for none
+     */
+    static boolean confirmSave(
+        @NotNull Component owner,
+        @NotNull String title,
+        @NotNull String header,
+        @NotNull String script,
+        @NotNull String saveLabel,
+        @Nullable Function<Consumer<String>, JComponent> options
+    ) {
+        ScriptPreviewDialog dialog = new ScriptPreviewDialog(owner, title, script, header, saveLabel, false, options);
         dialog.setVisible(true);
         return dialog.result == Result.EXECUTE;
     }
