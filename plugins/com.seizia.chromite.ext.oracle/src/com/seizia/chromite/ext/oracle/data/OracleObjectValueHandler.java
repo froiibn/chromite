@@ -39,6 +39,7 @@ import java.sql.Types;
  * 변경 이력:
  * - 2026-12-17 Oracle 처리기 공급자가 STRUCT를 등록해 객체 형식 열이 이 처리기를 쓴다. 컬렉션 속성을 가진 객체를 저장하지 못했다
  *   (결함 432, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 주석으로 막아 둔 옛 값 변환 코드를 지움 (결함 441)
  */
 public class OracleObjectValueHandler extends JDBCStructValueHandler {
 
@@ -58,28 +59,5 @@ public class OracleObjectValueHandler extends JDBCStructValueHandler {
             super.bindParameter(session, statement, paramType, paramIndex, value);
         }
     }
-
-/*
-    @NotNull
-    @Override
-    public Class<Object> getValueObjectType(@NotNull DBSTypedObject attribute)
-    {
-        return java.lang.Object.class;
-    }
-
-    @Override
-    public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, Object object, boolean copy) throws DBCException
-    {
-        if (object == null) {
-            return new OracleObjectValue(null);
-        } else if (object instanceof Struct) {
-            return super.getValueFromObject(session, type, object, copy);
-        } else if (object instanceof OracleObjectValue) {
-            return copy ? new OracleObjectValue(((OracleObjectValue) object).getValue()) : (OracleObjectValue)object;
-        } else {
-            return new OracleObjectValue(object);
-        }
-    }
-*/
 
 }

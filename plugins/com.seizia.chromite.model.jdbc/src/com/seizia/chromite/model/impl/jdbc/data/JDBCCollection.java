@@ -49,6 +49,15 @@ import java.util.List;
 
 /**
  * Array holder
+ *
+ * 설계: the text of a collection ({@link #makeArrayString}) is made of its elements' native (SQL) text in every display
+ * format, so a number or a date has no grouping or locale separator to be confused with the comma between elements.
+ * That text is a SQL literal for some elements already, so it is quoted here only where it is not.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: date/time elements were quoted a second time ({'TIMESTAMP '2020-01-02 ...''}), NULL elements
+ *   were empty ('' or nothing) and a quote inside a string ended it; getArrayValue's error said "struct"
+ *   (defect 441, docs/chromite/swing-value-editors.md).
  */
 public class JDBCCollection extends AbstractDatabaseList implements DBDValueCloneable {
 
@@ -130,29 +139,33 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
         }
     }
 
+    /**
+     * The elements' native text between the brackets, separated by commas. A NULL element is NULL. The native text of a
+     * date/time is a SQL literal already (the contract SQLUtils.convertValueToSQL relies on too: {@code DATE '...'},
+     * {@code TIMESTAMP '...'}, {@code '...'}), and a nested collection or structure is delimited by its own brackets:
+     * those are written as they are. Other text is quoted unless it is a number or a boolean, its quotes doubled.
+     */
     @NotNull
     public String makeArrayString(char ... brackets) {
         if (isNull()) {
             return SQLConstants.NULL_VALUE;
         }
-        // This probably was used for pretty-printing, we can't be sure now.
-        // In any way, this makes interpreting empty and one-length arrays
-        // hard by eye, and some databases complain about malformed format.
-        //
-        // if (contents.length == 0) {
-        //     return "";
-        // } else if (contents.length == 1) {
-        //     return valueHandler.getValueDisplayString(type, contents[0], format);
-        // } else {
         StringBuilder str = new StringBuilder(contents.length * 32);
         str.append(brackets[0]);
         for (int i = 0; i < contents.length; i++) {
             Object item = contents[i];
             if (i > 0) str.append(','); //$NON-NLS-1$
+            if (DBUtils.isNullValue(item)) {
+                str.append(SQLConstants.NULL_VALUE);
+                continue;
+            }
             String itemString = valueHandler.getValueDisplayString(type, item, DBDDisplayFormat.NATIVE);
-            SQLUtils.appendValue(str, type, itemString);
+            if (type.getDataKind() == DBPDataKind.DATETIME || item instanceof DBDCollection || item instanceof DBDComposite) {
+                str.append(itemString);
+            } else {
+                SQLUtils.appendValue(str, type, itemString.replace("'", "''")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
         }
-        // }
         str.append(brackets[1]);
         return str.toString();
     }
@@ -200,7 +213,7 @@ public class JDBCCollection extends AbstractDatabaseList implements DBDValueClon
                 return new JDBCArrayImpl(dataType.getTypeName(), dataType.getTypeID(), attrs);
             }
         } catch (Throwable e) {
-            throw new DBCException("Error creating struct", e);
+            throw new DBCException("Error creating array", e);
         }
     }
 

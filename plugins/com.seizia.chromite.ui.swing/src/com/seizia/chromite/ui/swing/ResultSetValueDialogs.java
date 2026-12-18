@@ -66,7 +66,8 @@ import java.util.Set;
  *     그래서 저장·저장하고 커밋, 실행 취소 규칙이 그대로다(swing-grid-editing.md). DB를 바꾸지 않으므로 OK가 기본 단추이고 Esc는 취소다.</li>
  *     <li>배열·구조체 항목은 글자로 고친다. 글자는 항목 형식의 값 처리기가 편집 형식으로 만들고 값으로 바꾼다(SWT {@code ComplexObjectEditor}가
  *     항목마다 값 처리기를 부르는 것과 같음). 새 값은 원래 값 객체를 복제해 항목만 바꾼다({@link DBDValueCloneable}): 요소 형식과 바인딩 방식이
- *     그대로 남아 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다. 안에 든 배열·구조체는 여기서 고치지 않는다(셀 글자로 고침).</li>
+ *     그대로 남아 PostgreSQL 처리기가 배열 문자열·복합 형식 문자열로 바인딩한다. 안에 든 배열·구조체는 여기서 고치지 않는다: 글자로 고치는 열은
+ *     셀 글자로(F2) 고치고, 대화상자로만 고치는 열(Oracle 컬렉션·객체, F2도 이 대화상자를 엶)에서는 고칠 수 없다. 안내 문구도 열에 따라 다르다.</li>
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
@@ -90,6 +91,8 @@ import java.util.Set;
  *   처리기가 만든 NULL 구조체로 열어 값으로 바꿀 수 있음 (결함 423, docs/chromite/swing-value-editors.md)
  * - 2026-12-17 대화상자로만 고치는 배열 열(Oracle 컬렉션)은 값 객체가 없을 때 열의 NULL 컬렉션으로 엶: "{}" 글자는 그 처리기가 받지 않는다
  *   (결함 432, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 열지 못하는 까닭이 열에 맞게 나옴: 대화상자로만 고치는 열에는 F2(그 열에서는 같은 대화상자를 엶)를 권하지 않고, 속성이 없는
+ *   구조체는 "안에 든 배열·구조체"가 아님 (결함 441, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -317,7 +320,9 @@ final class ResultSetValueDialogs {
         for (int i = 0; i < collection.getItemCount(); i++) {
             Object item = collection.getItem(i);
             if (item instanceof DBDComplexValue && !DBUtils.isNullValue(item)) {
-                throw new DBCException(ValueEditMessages.valueedit_nested_read_only);
+                // F2 opens this dialog again on a column edited in its dialog only
+                throw new DBCException(model.isDialogOnlyColumn(column)
+                    ? ValueEditMessages.valueedit_nested_not_editable : ValueEditMessages.valueedit_nested_read_only);
             }
             entries.add(Entry.of(null, itemHandler, itemType, item));
         }
@@ -355,7 +360,10 @@ final class ResultSetValueDialogs {
             value = model.parseObject(column, null);
         }
         if (!(value instanceof DBDComposite composite) || composite.getAttributeCount() == 0 || !(composite instanceof DBDValueCloneable)) {
-            throw new DBCException(ValueEditMessages.valueedit_nested_read_only);
+            // No attributes to list: a column edited in its dialog only can't make a value of this type, another column
+            // takes its text
+            throw new DBCException(model.isDialogOnlyColumn(column)
+                ? ValueEditMessages.valueedit_struct_type_unknown : ValueEditMessages.valueedit_no_dialog);
         }
         // A generic JDBC structure (Oracle object type) is written as a structure made of its attribute values
         boolean rebuilt = model.isDialogOnlyColumn(column);
@@ -401,7 +409,8 @@ final class ResultSetValueDialogs {
             Object item = composite.getAttributeValue(attributes[i]);
             Entry entry = Entry.of(attributes[i].getName(), handlers[i], attributes[i], item);
             entry.type = attributes[i].getTypeName();
-            // Nested arrays and structures keep their value: edited as the cell's text
+            // Nested arrays and structures keep their value: edited as the cell's text, or not at all in a column edited in
+            // its dialog only
             entry.readOnly = item instanceof DBDComplexValue && !DBUtils.isNullValue(item);
             entries.add(entry);
         }
