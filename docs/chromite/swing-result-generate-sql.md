@@ -190,7 +190,7 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
 | 결과 UPDATE(`SQLGeneratorUpdateFromData`), 탐색기 UPDATE(`SQLGeneratorUpdate`), PostgreSQL UPDATE FROM(`SQLGeneratorUpdateFrom`) | SET |
 | 결과 MERGE(`SQLGeneratorMergeFromData`), 탐색기 MERGE(`SQLGeneratorMerge`) | UPDATE SET과 INSERT(ON의 키는 그대로 씀) |
 | 결과 중복 키 INSERT(`SQLGeneratorInsertReplaceFromData`) | 열 목록과 값, 방식의 갱신 절(`ON CONFLICT … DO UPDATE SET`, `ON DUPLICATE KEY UPDATE`) |
-| PostgreSQL INSERT ON CONFLICT(`SQLGeneratorInsertOnConflict`) | DO UPDATE SET(INSERT 열 목록은 전부터 자동 생성 열을 뺌) |
+| PostgreSQL INSERT ON CONFLICT(`SQLGeneratorInsertOnConflict`) | DO UPDATE SET(INSERT 열 목록은 전부터 자동 생성 열을 뺌. 결함 475부터 SET도 INSERT 열 목록처럼 자동 생성 열을 모두 뺌, [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록") |
 | SQL 내보내기(`DataExporterSQL`) | 열 목록과 값("생성된 열 포함"이 꺼져 있을 때만) |
 
 - 다른 열은 전과 같다. 보통 열과 값을 받는 자동 생성 열(serial, BY DEFAULT identity, AUTO_INCREMENT)은 전처럼 쓰고, "자동 생성 열 빼기"
@@ -331,4 +331,7 @@ PostgreSQL 10부터 괄호 안 열이 하나인 행 형태는 오른쪽이 부�
   ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 MERGE의 별칭"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "한 열의 ON CONFLICT DO UPDATE"(결함 469, `chromite/defect-469-sql-generator-text`): PostgreSQL 중복 키 INSERT의 갱신 절을 열마다
   `열=EXCLUDED.열`로 씀. 결과에 없는 테이블 열의 값 자리(결과 INSERT·UPDATE)는 탐색기 틀과 같은 자리표시자를 씀(날짜·이진·LOB 등은 `NULL`,
+  [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 결과에 없는 테이블 열의 값 자리(결과 INSERT·UPDATE)에서 PostgreSQL enum·bit·varbit·reg* 열은 `NULL`, 탐색기 INSERT ON CONFLICT의 SET은
+  INSERT 열 목록에 없는 자동 생성 열(BY DEFAULT identity, serial)도 뺌(결함 475, `chromite/defect-475-pg-template-conflict`,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다.

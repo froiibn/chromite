@@ -45,7 +45,9 @@ import com.seizia.chromite.model.meta.IPropertyValueValidator;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.generator.SQLGeneratorKindLiteral;
 import com.seizia.chromite.model.struct.*;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
@@ -60,6 +62,8 @@ import java.util.*;
  * 설계: the type is written in SQL ({@link #getFullyQualifiedName}, {@link #getTypeNameInSQL}) as PostgreSQL's format_type
  * writes it, so that the text means this type: catalog types by name, other types schema-qualified and quoted, and the
  * catalog names whose bare word is another type or no type quoted ({@link #CATALOG_TYPES_QUOTED_IN_SQL}, bit without a modifier).
+ * An array with a type modifier is written as its element type with the modifier and {@code []} (varchar(5)[]): the modifier
+ * belongs to the element, and the array's own name (_varchar) takes none.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: "char" and "any" are quoted, and bit without a modifier is "bit"; bare, they made table DDL create
@@ -69,9 +73,16 @@ import java.util.*;
  *   ({@link #getTypeNameInSQL}), as table column DDL does; the generic length rule lost bit(3), varbit(5), timestamp(3) and
  *   interval fields, and wrote bit for "bit", so the DDL made other member types (defect 471,
  *   docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-19 Chromite: an array with a type modifier is written as its element type with the modifier and [] (varchar(5)[]);
+ *   table DDL, composite DDL, ALTER COLUMN ... TYPE and the shown Data type wrote _varchar and _bit, which lose the element's
+ *   length (defect 475, docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-19 Chromite: says whether false, 0 or '' is a value of the type ({@link #takesKindLiteral}): the SQL generator
+ *   templates wrote '' for enums and 0 for bit strings, which the server refuses (defect 475,
+ *   docs/chromite/swing-explorer-object-actions.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
-    implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2 {
+    implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
+    SQLGeneratorKindLiteral {
 
     private static final Log log = Log.getLog(PostgreDataType.class);
 
@@ -469,6 +480,18 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         return elementTypeId != 0;
     }
 
+    /**
+     * The element type of an array type (not of a domain over one): a column of the array keeps the element's type modifier
+     * (varchar(5)[] is _varchar with atttypmod 9), a domain keeps its own.
+     */
+    @Nullable
+    public PostgreDataType getArrayElementType() {
+        if (typeCategory != PostgreTypeCategory.A || typeType == PostgreTypeType.d || elementTypeId == 0) {
+            return null;
+        }
+        return getDatabase().getDataType(new VoidProgressMonitor(), elementTypeId);
+    }
+
     @Property(viewable = true, optional = true, order = 13)
     public PostgreDataType getElementType(DBRProgressMonitor monitor) {
         if (typeType == PostgreTypeType.d) {
@@ -742,10 +765,18 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
      * The type in SQL with the type modifier {@code typeMod} (-1: none), as a column, a composite type member or a cast
      * declares it: the qualified name and the modifier text of the type's handler. bit without a modifier is "bit", as
      * format_type writes it, because bare bit is bit(1): a column made from a bit literal (CREATE TABLE AS) or a cast of a bit
-     * argument would lose bits.
+     * argument would lose bits. An array with a modifier is its element type with the modifier and [] (varchar(5)[], as
+     * format_type writes it): the array's name takes no modifier. Without one the array keeps its name (_varchar, _bit), since
+     * varchar[] is the same type but bit[] would be bit(1)[].
      */
     @NotNull
     public String getTypeNameInSQL(int typeMod) {
+        if (typeMod >= 0) {
+            final PostgreDataType elementType = getArrayElementType();
+            if (elementType != null) {
+                return elementType.getTypeNameInSQL(typeMod) + "[]";
+            }
+        }
         final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(this);
         final String modifiers = handler == null ? "" : handler.getTypeModifiersString(this, typeMod);
         final PostgreSchema owner = getParentObject();
@@ -753,6 +784,26 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             return DBUtils.getQuotedIdentifier(owner.getDataSource(), getName(), true, true);
         }
         return getFullyQualifiedName(DBPEvaluationContext.DDL) + modifiers;
+    }
+
+    /**
+     * Whether false, 0 or '' (the literal of the type's data kind) is a value of the type: only for a type of the matching
+     * category (boolean, numeric, string). An enum and the reg* types are strings to the model but refuse '', a bit string is a
+     * number to the model but refuses 0. A category PostgreSQL does not define, or none (servers without typcategory), keeps
+     * the literal.
+     */
+    @Override
+    public boolean takesKindLiteral() {
+        final PostgreTypeCategory kindCategory = switch (getDataKind()) {
+            case BOOLEAN -> PostgreTypeCategory.B;
+            case NUMERIC -> PostgreTypeCategory.N;
+            case STRING -> PostgreTypeCategory.S;
+            default -> null;
+        };
+        if (kindCategory == null || typeCategory == null || typeCategory == PostgreTypeCategory.X || typeCategory == PostgreTypeCategory.Y) {
+            return true;
+        }
+        return typeCategory == kindCategory;
     }
 
     @Nullable

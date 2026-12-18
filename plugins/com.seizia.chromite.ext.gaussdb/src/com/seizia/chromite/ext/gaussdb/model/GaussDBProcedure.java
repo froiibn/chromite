@@ -21,7 +21,6 @@ package com.seizia.chromite.ext.gaussdb.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
-import com.seizia.chromite.ext.postgresql.model.PostgreDataType;
 import com.seizia.chromite.ext.postgresql.model.PostgreProcedure;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -41,6 +40,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * GaussDB routine.
+ *
+ * 설계: the declaration the app writes itself (a new routine, and servers that give no function definition) writes the RETURNS
+ * type as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}): qualified and quoted as in DDL, so that
+ * a type such as "a,b", "Other D", "char" or one outside the search path is the routine's own return type.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the RETURNS type is written as in DDL; its bare name made RETURNS Other D or SETOF a,d syntax errors and
+ *   RETURNS char a bpchar routine (defect 475, docs/chromite/postgresql-routine-signature.md).
+ */
 public class GaussDBProcedure extends PostgreProcedure {
     public long propackageid;
     public String prokind;
@@ -102,17 +112,13 @@ public class GaussDBProcedure extends PostgreProcedure {
                 throw new DBException("Error reading procedure body", e);
             }
         }
-        PostgreDataType returnType = getReturnType();
-        String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-        return (procDDL + (omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), returnTypeName, procSrc)));
+        return (procDDL + (omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc)));
     }
 
     private String getObjectDefinitionTextWhenBodyNull(DBRProgressMonitor monitor, String procDDL) throws DBException, DBCException {
         if (body == null) {
             if (!isPersisted()) {
-                PostgreDataType returnType = getReturnType();
-                String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-                body = generateFunctionDeclaration(getLanguage(monitor), returnTypeName, "\n\t-- Enter function body here\n");
+                body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
             } else if (getObjectId() == 0) {
                 // No OID so let's use old (bad) way
                 body = this.procSrc;

@@ -60,6 +60,9 @@ import java.util.function.Function;
  *   읽기 전용 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
  * - 2026-12-19 열 형식({@link #getFullTypeName}, ALTER COLUMN … TYPE에도 씀)은 {@link PostgreDataType#getTypeNameInSQL}: "char"와 길이 없는
  *   "bit"를 따옴표로 씀. 그대로 쓰면 character(1), bit(1)이 됨 (결함 470, docs/chromite/postgresql-type-names-in-sql.md)
+ * - 2026-12-19 배열 열의 형식(varchar(8)[])을 받으면 형식 수정자를 요소 형식의 규칙으로 읽음({@link #setFullTypeName}). 일반 규칙은 괄호 앞
+ *   이름만 남겨 배열 열을 요소 형식(varchar(5))으로 바꾸는 ALTER COLUMN … TYPE을 만들었다. [] 붙은 이름은 요소 형식을 먼저 찾아 그 배열
+ *   형식으로 둠: interval day to second(1)[]처럼 요소 이름이 여러 낱말이면 배열 이름(_interval day to second)이 없다 (결함 475, 같은 문서)
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -507,7 +510,17 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         final String typeName = type.getFirst();
         final String[] typeMods = type.getSecond();
 
-        final PostgreDataType dataType = resolveOrCreateDataType(typeName);
+        final PostgreDataType dataType = resolveOrCreateArrayOrDataType(typeName);
+        final PostgreDataType elementType = dataType.getArrayElementType();
+        if (elementType != null) {
+            // An array's type modifier is its element's (varchar(8)[] is _varchar with the typmod of varchar(8)). The generic
+            // rule below keeps only the name before the modifier and would make the column its element type.
+            final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(elementType);
+            this.typeMod = handler == null ? -1 : handler.getTypeModifiers(elementType, getArrayElementTypeName(typeName, elementType), typeMods);
+            this.typeId = dataType.getTypeID();
+            this.dataType = dataType;
+            return;
+        }
         final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(dataType);
         if (handler != null) {
             this.typeMod = handler.getTypeModifiers(dataType, typeName, typeMods);
@@ -516,6 +529,44 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         } else {
             super.setFullTypeName(fullTypeName);
         }
+    }
+
+    /**
+     * The element's type name in an array type name without its modifier ("interval day to second[]" gives "interval day to
+     * second", which the interval handler reads fields from); the element type's name for the array's own name (_interval).
+     */
+    @NotNull
+    private static String getArrayElementTypeName(@NotNull String arrayTypeName, @NotNull PostgreDataType elementType) {
+        final String name = removeArraySuffix(arrayTypeName);
+        return name.equals(arrayTypeName.trim()) ? elementType.getName() : name;
+    }
+
+    @NotNull
+    private static String removeArraySuffix(@NotNull String typeName) {
+        String name = typeName.trim();
+        while (name.endsWith("[]")) {
+            name = name.substring(0, name.length() - 2).trim();
+        }
+        return name;
+    }
+
+    /**
+     * The type of a type name; a name with [] is the array type of its element. The element is found first because an element
+     * name with words ("interval day to second", "character varying") has no array type of its own name (_interval day to
+     * second), so the text shown for such an array column would not lead back to its type.
+     */
+    @NotNull
+    private PostgreDataType resolveOrCreateArrayOrDataType(@NotNull String typeName) throws DBException {
+        final String elementName = removeArraySuffix(typeName);
+        if (!elementName.equals(typeName.trim())) {
+            final VoidProgressMonitor monitor = new VoidProgressMonitor();
+            final PostgreDataType elementType = PostgreUtils.resolveTypeFullName(monitor, getSchema(), elementName);
+            final PostgreDataType arrayType = elementType == null ? null : elementType.getArrayItemType(monitor);
+            if (arrayType != null) {
+                return arrayType;
+            }
+        }
+        return resolveOrCreateDataType(typeName);
     }
 
     @Nullable
