@@ -36,6 +36,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Reads and writes network profiles, network handler settings and their credentials in the configuration files.
+ *
+ * 설계: 연결의 핸들러, 프로젝트 프로필, 전역 프로필이 모두 {@link #parseNetworkHandlerConfig}로 읽히므로 핸들러 속성 값의 형은 여기서
+ * 한 번 맞춘다. 읽는 쪽(접속 때 비밀번호 질문, SSH 탭, 터널)마다 고치지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 핸들러 속성의 정수(포트, 점프 서버 수, 시간)를 Integer로 읽음. JSON 읽기가 숫자를 모두 Double로 돌려주어 다시 시작한 뒤
+ *   SSH 비밀번호 질문에 "127.0.0.1:22.0"처럼 보이고 다음 저장에서 파일에도 "22.0"으로 적혔다(결함 456, docs/chromite/swing-conn-advanced.md).
+ */
 public class DataSourceParser {
 
     private static final Log log = Log.getLog(DataSourceParser.class);
@@ -318,10 +328,25 @@ public class DataSourceParser {
 
             Map<String, Object> properties = JSONUtils.deserializeProperties(handlerCfg, RegistryConstants.TAG_PROPERTIES);
             if (properties != null) {
+                properties.replaceAll((name, value) -> toWholeNumber(value));
                 curNetworkHandler.setProperties(properties);
             }
             return curNetworkHandler;
         }
+    }
+
+    /**
+     * The JSON readers of the configuration return every number as a Double. A handler's numbers are ports, counts and
+     * times, which the dialogs store as Integer: a whole number is given back that way, so that a reader that shows it
+     * (getStringProperty) gets "22" and not "22.0", and the next save writes it back as it was.
+     */
+    @Nullable
+    private static Object toWholeNumber(@Nullable Object value) {
+        if (value instanceof Double number && number == Math.rint(number) && Math.abs(number) < Long.MAX_VALUE) {
+            long whole = number.longValue();
+            return whole == (int) whole ? (Object) (int) whole : (Object) whole;
+        }
+        return value;
     }
 }
 
