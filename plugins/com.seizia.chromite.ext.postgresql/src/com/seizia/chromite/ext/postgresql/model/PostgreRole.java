@@ -52,6 +52,14 @@ import java.util.*;
 
 /**
  * PostgreRole
+ *
+ * 설계: a routine privilege of the role keeps the routine's signature in SQL ({@link PostgreProcedure#makeOverloadedName}
+ * with quoting) as its object name, because the role's DDL writes GRANT/REVOKE ON FUNCTION with it.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the routine privilege's object name is the quoted signature; it was the navigator name, so the
+ *   role's GRANT on a routine with a mixed-case name or a type such as "a,b" failed (defect 468,
+ *   docs/chromite/postgresql-routine-signature.md).
  */
 public class PostgreRole implements
     PostgreObject,
@@ -791,7 +799,10 @@ public class PostgreRole implements
                     log.debug("Can't find routine in schema '" + privilegeObjectName + "'", e);
                 }
                 if (procedure != null && CommonUtils.isNotEmpty(procedure.getOverloadedName())) {
-                    privilege.setObjectName(procedure.getOverloadedName());
+                    // The name goes into GRANT/REVOKE after the schema (PostgreRolePrivilege#getFullObjectName): the
+                    // signature in SQL, not the navigator name with its unquoted routine and type names
+                    privilege.setObjectName(PostgreProcedure.makeOverloadedName(
+                        procedure.getSchema(), procedure.getName(), procedure.getParameters(monitor), true, false, false));
                     if (procedure.getKind() == PostgreProcedureKind.p) {
                         // They all are FUNCTIONS by default
                         privilege.setKind(PostgrePrivilegeGrant.Kind.PROCEDURE);
