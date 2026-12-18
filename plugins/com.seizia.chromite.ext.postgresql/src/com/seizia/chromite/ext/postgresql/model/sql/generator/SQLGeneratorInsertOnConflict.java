@@ -28,16 +28,22 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * INSERT … ON CONFLICT DO UPDATE of a table from a placeholder source (Generate SQL > INSERT ON CONFLICT on a table).
  *
  * 설계: DO UPDATE SET에는 데이터베이스가 늘 값을 만드는 열({@code DBExecUtils.isGeneratedAlways}: 생성 열, GENERATED ALWAYS identity)을
  * 쓰지 않는다. 그런 열은 DEFAULT로만 바꿀 수 있어(428C9) 문장 전체가 실패한다. INSERT 열 목록은 전부터 자동 생성 열을 뺀다.
+ * 바꿀 열이 없으면(모든 열이 키이거나 데이터베이스가 만드는 열) {@code DO UPDATE SET} 대신 {@code DO NOTHING}을 쓴다. 할당이 없는
+ * {@code SET}은 SQL이 아니고, 바꿀 것이 없는 충돌은 건너뛰는 것과 같다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: SET에서 데이터베이스가 만드는 열을 뺌 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 Chromite: 바꿀 열이 없으면 DO NOTHING을 씀. 빈 SET으로 실행되지 않았다
+ *   (결함 469, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
  */
 public class SQLGeneratorInsertOnConflict extends SQLGeneratorTable {
 
@@ -87,21 +93,29 @@ public class SQLGeneratorInsertOnConflict extends SQLGeneratorTable {
         } else {
             sql.append("('/* insert on conflict attributes here, e.g. ID, ... */')").append(getLineSeparator());
         }
-        sql.append("/* or you may use [DO NOTHING;] */").append(getLineSeparator());
-        sql.append("DO UPDATE ").append(getLineSeparator());
-        sql.append("SET ");
-        hasAttr = false;
+        List<DBSAttributeBase> updated = new ArrayList<>();
         for (DBSAttributeBase attr : getValueAttributes(monitor, object, keyAttributes)) {
             if (DBUtils.isPseudoAttribute(attr) || DBUtils.isHiddenObject(attr) || DBExecUtils.isGeneratedAlways(attr)) {
                 continue;
             }
-            if (hasAttr) {
-                sql.append(", ");
+            updated.add(attr);
+        }
+        if (updated.isEmpty()) {
+            sql.append("DO NOTHING");
+        } else {
+            sql.append("/* or you may use [DO NOTHING;] */").append(getLineSeparator());
+            sql.append("DO UPDATE ").append(getLineSeparator());
+            sql.append("SET ");
+            hasAttr = false;
+            for (DBSAttributeBase attr : updated) {
+                if (hasAttr) {
+                    sql.append(", ");
+                }
+                sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML)).append("=");
+                sql.append("EXCLUDED." + DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML));
+                hasAttr = true;
             }
-            sql.append(DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML)).append("=");
-            sql.append("EXCLUDED." + DBUtils.getObjectFullName(attr, DBPEvaluationContext.DML));
-            hasAttr = true;
-        }        
+        }
         sql.append(";").append(getLineSeparator());
     }
 }

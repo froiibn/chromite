@@ -39,6 +39,18 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * PostgreSQL {@code INSERT … ON CONFLICT (key) DO UPDATE SET …}: the insert replace method of data transfer and of Generate
+ * SQL from result rows.
+ *
+ * 설계: 갱신 절은 열마다 {@code 열=EXCLUDED.열}로 쓴다. 행 형태 {@code (a, b) = (EXCLUDED.a, EXCLUDED.b)}는 열이 하나일 때
+ * PostgreSQL 10부터 거절된다("source for a multiple-column UPDATE item must be a sub-SELECT or ROW() expression"). 열마다 쓰는 형태는
+ * 열 수와 상관없이 9.5부터 모든 판에서 통한다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 갱신 절을 열마다 쓰는 형태로 바꿈. 열이 하나인 결과·전송에서 문장이 실행되지 않았다
+ *   (결함 469, docs/chromite/swing-result-generate-sql.md "한 열의 ON CONFLICT DO UPDATE")
+ */
 public class PostgreInsertReplaceMethod implements DBDInsertReplaceMethod {
     private static final Log log = Log.getLog(PostgreInsertReplaceMethod.class);
 
@@ -85,11 +97,7 @@ public class PostgreInsertReplaceMethod implements DBDInsertReplaceMethod {
             }
             if (!constraintAttrNames.isEmpty()) {
                 StringBuilder updateExpression = new StringBuilder();
-                updateExpression.append("(");
-                addAttributesNamesList(table, attributes, false, updateExpression);
-                updateExpression.append(") = (");
-                addAttributesNamesList(table, attributes, true, updateExpression);
-                updateExpression.append(")");
+                addUpdateAssignments(table, attributes, updateExpression);
                 query.append(" ").append(String.format(onConflictExpression, constraintAttrNames, updateExpression));
             } else {
                 log.debug("Can't find table constraints for the correct update on conflict operation.");
@@ -119,10 +127,12 @@ public class PostgreInsertReplaceMethod implements DBDInsertReplaceMethod {
         }
     }
 
-    private void addAttributesNamesList(
+    /**
+     * One {@code column=EXCLUDED.column} per column: the row form {@code (a) = (EXCLUDED.a)} is refused for one column.
+     */
+    private void addUpdateAssignments(
         @NotNull DBSTable table,
         @NotNull DBSAttributeBase[] attributes,
-        boolean isExcluded,
         @NotNull StringBuilder updateExpression
     ) {
         boolean hasKey = false;
@@ -130,12 +140,10 @@ public class PostgreInsertReplaceMethod implements DBDInsertReplaceMethod {
             if (DBUtils.isPseudoAttribute(attribute)) {
                 continue;
             }
-            if (hasKey) updateExpression.append(","); //$NON-NLS-1$
+            if (hasKey) updateExpression.append(", "); //$NON-NLS-1$
             hasKey = true;
-            if (isExcluded) {
-                updateExpression.append("EXCLUDED."); //$NON-NLS-1$
-            }
-            updateExpression.append(getAttributeName(table, attribute));
+            String name = getAttributeName(table, attribute);
+            updateExpression.append(name).append("=EXCLUDED.").append(name); //$NON-NLS-1$
         }
     }
 

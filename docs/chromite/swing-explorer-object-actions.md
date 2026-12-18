@@ -1147,6 +1147,63 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 - 데이터베이스가 만드는 열이 있는 PostgreSQL `t`(ALWAYS identity 키, BY DEFAULT identity, STORED 생성 열)의 탐색기 MERGE: 결함 463이 뺀 열과 함께
   `UPDATE SET "name"=src."name", qty=src.qty`, `INSERT ("name", qty)`가 실행되어 키 1인 행이 갱신되고 서버가 생성 열을 다시 계산함.
 
+## SQL 생성 틀이 실행되도록 (2026-12-19, 결함 469)
+
+### 문제
+
+테이블의 "SQL 생성" 틀(`model.sql`의 `SQLGeneratorInsert`·`SQLGeneratorUpdate`·`SQLGeneratorDelete`·`SQLGeneratorMerge`, PostgreSQL의
+`SQLGeneratorInsertOnConflict`·`SQLGeneratorUpdateFrom`)이 `SOURCE_TABLE`만 바꿔도 실행되지 않았다.
+
+- 기본값이 없는 열의 값 자리: 이진·uuid·배열 등은 `?`, 날짜·시간·LOB·JSON은 `''`였다. `?`는 값이 아니라 매개변수 표시라 PostgreSQL 42601, Oracle
+  ORA-00911, SQL Server 102로 실패했다. `''`는 PostgreSQL date(22007), MariaDB date("Incorrect date value"), SQL Server varbinary(암시적 변환 불가)가
+  거절한다. Oracle은 `''`를 NULL로 받는다.
+- 바꿀 열이 없는 테이블(모든 열이 키): MERGE는 빈 `WHEN MATCHED THEN UPDATE SET`, UPDATE·UPDATE FROM은 빈 `SET`, INSERT ON CONFLICT는 빈
+  `DO UPDATE SET`을 써서 모든 DB에서 구문 오류였다.
+
+### 근본 원인
+
+- `SQLGeneratorBase.appendDefaultValue`가 기본값 없는 열의 자리를 데이터 종류로 정하면서 문자 리터럴 `''`를 날짜·LOB에도 쓰고, 그 밖의 종류에는
+  매개변수 표시 `?`를 썼다. 틀의 값은 사용자가 바꿀 자리표시자지만 그대로 실행해도 문장이어야 한다.
+- 생성기들이 열 목록보다 `UPDATE SET`·`SET`·`DO UPDATE SET`을 먼저 쓰고, 쓸 열이 하나도 없는 경우를 보지 않았다. 결과 행 생성기는 이 경우를 이미
+  다룬다(MERGE는 `WHEN MATCHED`를 빼고, UPDATE는 키 열을 SET).
+
+### 고친 것
+
+- 값 자리(`appendDefaultValue`): 열의 기본값 식, 없으면 논리 `false`·숫자 `0`·문자 `''`, 그 밖의 종류(날짜·시간, 이진, LOB, JSON, uuid, 배열, 객체)는
+  `NULL`. NULL은 형식이 없어 모든 DB와 형식이 받는다. 방언의 날짜 리터럴은 쓰지 않았다: DB마다 문법이 다르고(SQL Server에는 `DATE '…'`가 없음) 같은
+  종류 안에도 받지 않는 형식(time, interval)이 있다. 숫자·문자·논리 리터럴은 그 종류의 보통 형식을 모든 DB가 받으므로 두었다. 그래서 NOT NULL 열이
+  많은 보통 테이블의 틀은 전처럼 실행된다. 결과 행 INSERT·UPDATE에서 결과에 없는 테이블 열의 자리도 이 함수를 쓴다.
+- 바꿀 열이 없을 때: MERGE는 `WHEN MATCHED` 절을 빼고(`WHEN NOT MATCHED`만 있는 MERGE는 MERGE가 있는 DB가 받음), UPDATE는 키 열을 그 자리표시자로,
+  UPDATE FROM은 키 열을 원본의 키로 SET하고(데이터베이스가 만드는 키는 빼고), INSERT ON CONFLICT는 `DO NOTHING`을 쓴다.
+
+### 남은 것
+
+- 종류의 리터럴이 그 종류의 모든 형식에 맞지는 않는다: PostgreSQL enum의 `''`(22P02), PostgreSQL bit(n)의 `0`(42804), SQL Server uniqueidentifier의
+  `''`(8169). 형식마다 리터럴을 정해야 해서 이 변경에 넣지 않았다.
+- NOT NULL이고 기본값이 없는 날짜·이진 열은 `NULL` 자리라 그대로 실행하면 제약 조건 오류다(값을 채울 자리).
+- MERGE가 없는 DB(MySQL, MariaDB, SQLite)에도 탐색기 MERGE가 보인다. 생성기 확장점(`model.sql/plugin.xml`의 `tableMerge`)을 가릴 방언 표시는
+  `SQLDialect.supportsMergeStatement` 하나인데 Oracle과 SQL Server만 켜 있다. 이것으로 가리면 MERGE가 있는 PostgreSQL 15 이상(결함 466에서 실행 확인),
+  Altibase·ShardSphere, DB2, H2, HSQLDB, Firebird 등에서 탐색기 MERGE가 사라진다. 방언마다 표시를 켜거나 "MERGE 없음"을 따로 알리는 일은 여러 확장
+  번들에 걸쳐 이 변경에 넣지 않았다.
+- 모든 열이 데이터베이스가 만드는 열인 테이블의 INSERT·MERGE는 열 목록이 비고(`()`), 키 없는 테이블의 MERGE·INSERT ON CONFLICT·UPDATE FROM은 ON 자리가
+  주석 문자열이라 실행되지 않는다(사용자가 채우는 자리).
+
+### 확인 (2026-12-19, 전 = 이 브랜치의 바탕 `2063cfb01b` 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어·150 %)
+
+시험 객체: PostgreSQL 17 스키마 `chr_469`, Oracle 26ai `CHR_469_*`, SQL Server 2022 DB `chr_469`, MariaDB 11.8 DB `chr_469`, SQLite 파일. 열 하나(키)인 `one`과
+원본 `srcone`, 여러 종류의 열이 있는 `kinds`. 에이전트가 탐색기 "SQL 생성" 항목을 눌러 연 쿼리 창에서 `SOURCE_TABLE`만 바꿔 실행했다. 끝난 뒤 지우고 카탈로그로 확인했다.
+
+| DB | 전 | 후 |
+|---|---|---|
+| PostgreSQL | INSERT·UPDATE(`kinds`) 42601(`?`), MERGE·UPDATE·INSERT ON CONFLICT·UPDATE FROM(`one`) 42601 | 모두 실행. INSERT `VALUES(0, NULL, …, false, 0, '', NULL, NULL)`, MERGE가 `3`을 넣음, INSERT ON CONFLICT `DO NOTHING`, UPDATE FROM `SET id=src.id` |
+| Oracle | INSERT·UPDATE ORA-00911(`?`), MERGE ORA-00927, UPDATE ORA-03050 | 모두 실행, MERGE가 `3`을 넣음 |
+| SQL Server | INSERT·UPDATE 102(`?`), MERGE·UPDATE 156 | 모두 실행, MERGE가 `3`을 넣음 |
+| MariaDB | 열 기본값이 `NULL`이라 INSERT·UPDATE는 실행됨, UPDATE(`one`) 1064 | 모두 실행, UPDATE `SET id=0` |
+| SQLite | INSERT·UPDATE는 실행됨(`?`를 NULL로 묶음), UPDATE(`one`) 구문 오류 | 모두 실행 |
+
+- 키와 열이 있는 PostgreSQL `two`의 MERGE는 전과 같은 글(`WHEN MATCHED THEN UPDATE SET a=src.a`)로 실행되어 한 행을 갱신하고 한 행을 넣었다.
+- 탐색기 "SQL 생성" 메뉴의 MERGE: PostgreSQL·Oracle·SQL Server·MariaDB·SQLite 모두에 보인다(전과 같음, 위 "남은 것").
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -1222,3 +1279,7 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 - 2026-12-19 탐색기 "SQL 생성 ▸ MERGE"의 별칭: `AS`는 방언이 받을 때만, SET 대상은 별칭 없이. 결과 표 MERGE의 SET 대상도 같게(결함 466,
   `chromite/defect-466-copy-sql-merge`, 위 "SQL 생성 MERGE의 별칭"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 탐색기 SQL 생성 ▸ MERGE,
   결과 표 SQL 생성 ▸ MERGE).
+- 2026-12-19 탐색기 "SQL 생성" 틀이 그대로 실행됨: 기본값 없는 날짜·이진·LOB 등의 자리는 `NULL`(전에는 `''`·`?`), 바꿀 열이 없는 테이블의 MERGE는
+  `WHEN MATCHED`를 빼고 UPDATE·UPDATE FROM은 키 열을 SET, INSERT ON CONFLICT는 `DO NOTHING`(결함 469, `chromite/defect-469-sql-generator-text`,
+  위 "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 탐색기 SQL 생성의 INSERT·UPDATE·DELETE·MERGE·INSERT ON CONFLICT·
+  UPDATE FROM, 결과 표 SQL 생성의 INSERT·UPDATE에서 결과에 없는 열의 값).
