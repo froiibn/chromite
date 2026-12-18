@@ -1102,6 +1102,51 @@ MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이
 
 회귀 테스트는 실행하지 않았다.
 
+## SQL 생성 MERGE의 별칭 (2026-12-19, 결함 466)
+
+### 문제
+
+테이블의 "SQL 생성 ▸ MERGE"(`model.sql` `SQLGeneratorMerge`)가 만든 글은 `SOURCE_TABLE`을 원본 테이블로 바꿔도 PostgreSQL과 Oracle에서 실행되지 않았다.
+PostgreSQL은 42703("SET target columns cannot be qualified with the relation name"), Oracle은 ORA-38107. SQL Server에서는 실행됐다.
+
+### 근본 원인
+
+- 테이블 별칭을 모든 방언에 `MERGE INTO t AS tgt`, `USING SOURCE_TABLE AS src`로 썼다. Oracle은 테이블 별칭 앞의 `AS`를 받지 않는다.
+  방언은 이미 이것을 알린다(`SQLDialect.supportsAsKeywordBeforeAliasInFromClause`: Oracle과 그 하위 방언, Sybase는 거짓, Firebird는 서버 버전에 따름).
+  탐색기의 데이터 읽기(`JDBCTable`)가 같은 값으로 `AS`를 정한다.
+- `WHEN MATCHED THEN UPDATE SET`의 대상 열을 `tgt.열`로 썼다. SQL 표준의 SET 대상은 대상 테이블의 열 이름뿐이고, PostgreSQL은 별칭을 붙인 대상을
+  거절한다. Oracle과 SQL Server는 두 형태를 모두 받는다.
+
+### 고친 것
+
+- `SQLGeneratorMerge`: 별칭 앞의 `AS`를 방언이 받을 때만 쓰고, SET 대상은 별칭 없이 쓴다. ON(`tgt.키=src.키`)과 INSERT 값(`src.열`)은 그대로다.
+  어느 열을 쓰는지(키, 자동 생성 열)는 바꾸지 않았다.
+- 결과 표의 "SQL 생성 ▸ MERGE"(`SQLGeneratorMergeFromData`)도 SET 대상을 같은 원인으로 `tgt.열`로 썼다. 이 항목은 MERGE가 있다고 알리는 방언
+  (`supportsMergeStatement`: Oracle, SQL Server)에서만 보이고 두 DB는 그 형태를 받으므로 실패하지는 않았지만, 같은 표준 형태로 바꿨다. 이 생성기는 전부터
+  별칭 앞에 `AS`를 쓰지 않는다.
+
+| DB | 탐색기 MERGE 머리 | SET |
+|---|---|---|
+| PostgreSQL 17 | `MERGE INTO chr_466.m AS tgt` / `USING SOURCE_TABLE AS src` | `"name"=src."name", qty=src.qty` |
+| Oracle 26ai | `MERGE INTO SYSTEM.CHR_466_M tgt` / `USING SOURCE_TABLE src` | `NAME=src.NAME, QTY=src.QTY` |
+| SQL Server 2022 | `MERGE INTO chr_466.dbo.m AS tgt` / `USING SOURCE_TABLE AS src` | `name=src.name, qty=src.qty` |
+
+### 남은 것
+
+- Altibase 계열(방언은 `AS`를 받는다고 알림)은 시험 서버가 없어 MERGE 글을 실행해 보지 못했다.
+- MERGE가 없는 DB(MySQL, MariaDB, SQLite)에도 탐색기 메뉴에 MERGE가 보인다. 생성기 확장점(`model.sql/plugin.xml`의 `tableMerge`)이 객체 형식과 넣기·바꾸기 기능만 본다(코드로 확인, 이 변경과 다른 일).
+
+### 확인 (2026-12-19, 전 = `origin/command` 84a42074b5 빌드, 후 = 이 브랜치(`cd88d1223a` 위) 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어·150 %)
+
+시험 객체: PostgreSQL 스키마 `chr_466`(`m`: 키 `id`와 열 둘, 원본 `src`), Oracle `CHR_466_M`·`CHR_466_SRC`, SQL Server DB `chr_466`(`dbo.m`, `dbo.src`).
+에이전트가 탐색기 "SQL 생성 ▸ MERGE"를 눌러 연 쿼리 창에서 `SOURCE_TABLE`만 원본 테이블 이름으로 바꿔 실행했다. 끝난 뒤 시험 객체를 지우고 카탈로그로 확인했다.
+
+- 전: PostgreSQL 42703, Oracle ORA-38107. SQL Server는 실행됨.
+- 후: 세 DB 모두 "2개 행 적용됨". 다른 연결로 읽은 `m`은 `2 B 20`(갱신), `3 c 3`(새 행).
+- 결과 표 MERGE(Oracle 행 2, SQL Server 행 1): 후의 글 `WHEN MATCHED THEN UPDATE SET NAME = src.NAME, QTY = src.QTY`가 실행됨(전에도 실행됨).
+- 데이터베이스가 만드는 열이 있는 PostgreSQL `t`(ALWAYS identity 키, BY DEFAULT identity, STORED 생성 열)의 탐색기 MERGE: 결함 463이 뺀 열과 함께
+  `UPDATE SET "name"=src."name", qty=src.qty`, `INSERT ("name", qty)`가 실행되어 키 1인 행이 갱신되고 서버가 생성 열을 다시 계산함.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -1174,3 +1219,6 @@ MySQL은 확인하지 않았다: 시험 빌드에 MySQL 8 드라이버 파일이
   `chromite/mssql-schema-index-folder-after-drop`, 앱 변경 386, 위 "스키마의 가상 폴더에 남던 지운 개체"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-18 결과 표 머리글에서 끈 열 이름도 `DragNames`로 와서 같은 놓기 길로 들어감(앱 변경 330, 위 "끌어서 이름 넣기" 편집기 항목,
   [swing-grid-column-filters.md](swing-grid-column-filters.md) "열 이름을 편집기로 끌기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 탐색기 "SQL 생성 ▸ MERGE"의 별칭: `AS`는 방언이 받을 때만, SET 대상은 별칭 없이. 결과 표 MERGE의 SET 대상도 같게(결함 466,
+  `chromite/defect-466-copy-sql-merge`, 위 "SQL 생성 MERGE의 별칭"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 탐색기 SQL 생성 ▸ MERGE,
+  결과 표 SQL 생성 ▸ MERGE).

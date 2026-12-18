@@ -33,9 +33,14 @@ import java.util.Collection;
  *
  * 설계: UPDATE SET과 INSERT에는 자동 생성 열과, 자동 생성으로 알려지지 않아도 데이터베이스가 늘 값을 만드는 열
  * ({@code DBExecUtils.isGeneratedAlways}: Oracle 가상 열, MySQL·MariaDB 생성 열)을 쓰지 않는다. 서버가 그런 열의 값을 거절한다.
+ * 테이블 별칭 앞의 {@code AS}는 방언이 받을 때만 쓴다({@code SQLDialect.supportsAsKeywordBeforeAliasInFromClause}: Oracle은
+ * 받지 않아 ORA-38107). UPDATE SET의 대상 열은 별칭 없이 쓴다. SQL 표준의 SET 대상은 대상 테이블의 열 이름뿐이고 PostgreSQL은 별칭을 붙인
+ * 대상을 거절한다(42703). Oracle과 SQL Server는 두 형태를 다 받는다. ON과 값의 {@code tgt.}·{@code src.}는 그대로 쓴다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 데이터베이스가 만드는 열을 늘 뺌 (결함 463, docs/chromite/swing-result-generate-sql.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 Chromite: 별칭의 AS를 방언에 따라 쓰고 SET 대상에서 별칭을 뺌. PostgreSQL 42703, Oracle ORA-38107로 실행되지 않았다
+ *   (결함 466, docs/chromite/swing-explorer-object-actions.md "SQL 생성 MERGE의 별칭")
  */
 public class SQLGeneratorMerge extends SQLGeneratorTable {
 
@@ -43,8 +48,9 @@ public class SQLGeneratorMerge extends SQLGeneratorTable {
     public void generateSQL(DBRProgressMonitor monitor, StringBuilder sql, DBSEntity object) throws DBException {
         boolean hasAttr = false;
 
-        sql.append("MERGE INTO ").append(getEntityName(object)).append(" AS tgt").append(getLineSeparator());
-        sql.append("USING SOURCE_TABLE AS src").append(getLineSeparator());
+        String aliasSeparator = object.getDataSource().getSQLDialect().supportsAsKeywordBeforeAliasInFromClause() ? " AS " : " ";
+        sql.append("MERGE INTO ").append(getEntityName(object)).append(aliasSeparator).append("tgt").append(getLineSeparator());
+        sql.append("USING SOURCE_TABLE").append(aliasSeparator).append("src").append(getLineSeparator());
         Collection<? extends DBSEntityAttribute> keyAttributes = getKeyAttributes(monitor, object);
         if (!CommonUtils.isEmpty(keyAttributes)) {
             sql.append("ON (");
@@ -65,7 +71,7 @@ public class SQLGeneratorMerge extends SQLGeneratorTable {
                 continue;
             }
             if (hasAttr) sql.append(", ");
-            sql.append("tgt.").append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr.getName()))
+            sql.append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr.getName()))
                 .append("=src.").append(DBUtils.getQuotedIdentifier(object.getDataSource(), attr.getName()));
             hasAttr = true;
         }

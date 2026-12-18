@@ -220,8 +220,8 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
   켬: PostgreSQL `(id,bd,name,qty,price,total)`, Oracle A `(ID,NAME,QTY,PRICE,TOTAL)`, SQL Server `(id,name,qty,price,total,total_p,rv)`로
   고치기 전과 같다.
 - 옵션 "자동 생성 열 빼기"를 켜면 전처럼 BY DEFAULT 열도 빠진다(PostgreSQL `bd`, Oracle B `ID`).
-- 바뀌지 않은 실패(이 결함과 다른 원인, 아래 "남긴 것"): 탐색기 MERGE의 PostgreSQL 42703(SET 대상에 별칭), Oracle ORA-38107(테이블 별칭의 AS).
-  Oracle은 AS를 지운 글로 열 부분이 실행되는 것을 확인했다.
+- 이 결함과 다른 원인의 실패: 탐색기 MERGE의 PostgreSQL 42703(SET 대상에 별칭), Oracle ORA-38107(테이블 별칭의 AS). Oracle은 AS를 지운 글로 열 부분이
+  실행되는 것을 확인했다. 두 실패는 결함 466에서 고쳤다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 MERGE의 별칭").
 
 ## upstream 대비 변경점
 
@@ -268,11 +268,6 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
 ## 남긴 것
 
 - 같은 identity 값을 넣는 글(PostgreSQL `OVERRIDING SYSTEM VALUE`, SQL Server `SET IDENTITY_INSERT`)은 만들지 않는다(위 "데이터베이스가 만드는 열").
-- 결과 표의 "다른 형식으로 복사 › SQL INSERT"(`ui.swing` `ResultSetCopyFormats.insert`)는 고른 열을 모두 쓰므로 데이터베이스가 만드는 열을 고르면
-  그 값이 들어가 서버가 거절한다. 결함 463의 허용 범위(모델·`model.sql`·`data.transfer`·`ext.postgresql`) 밖이라 바꾸지 않았다(`DBExecUtils.isGeneratedAlways`로
-  그 열을 빼면 같은 판단이 된다).
-- 탐색기 MERGE(`SQLGeneratorMerge`)는 PostgreSQL에서 SET 대상에 별칭을 붙여(`tgt."name"=…`, 42703) 실행되지 않고, 테이블 별칭에 AS를 써서
-  Oracle에서도 실행되지 않는다(ORA-38107). 결과 MERGE는 AS 없이 쓴다(결함 463 확인 중 발견).
 - PostgreSQL 15 이상의 MERGE, DB2·H2·Firebird 등 MERGE가 있는 다른 방언의 `supportsMergeStatement`(확인할 서버가 없어 켜지 않음).
 - CREATE TABLE의 기본 키(결과의 고유 키로 만들기), 같은 이름의 열이 둘인 결과(조인의 `id`, `id`)는 열 이름이 겹친 문장이 된다.
 - 구조체 값(결함 425):
@@ -313,3 +308,6 @@ identity, MySQL·MariaDB 생성 열, SQL Server 계산 열·rowversion·IDENTITY
   UPDATE FROM)이 생성·계산 열, ALWAYS identity, SQL Server IDENTITY·rowversion, Oracle 가상 열을 INSERT·SET에 늘 쓰지 않음. SQL 내보내기는
   "생성된 열 포함"이 꺼져 있을 때(기본) 그런 열도 빼고, 켜면 전과 같음.
   "남긴 것"의 SQL Server IDENTITY 줄을 바꾸고 Copy As SQL INSERT와 탐색기 MERGE 줄을 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 결함 466(`chromite/defect-466-copy-sql-merge`): "남긴 것"의 Copy As SQL INSERT 줄과 탐색기 MERGE 줄을 지움. Copy As SQL INSERT는
+  데이터베이스가 만드는 열을 빼고([swing-grid-editing.md](swing-grid-editing.md) "고급 복사와 복사 형식"), 탐색기 MERGE는 방언이 받는 별칭 형태로 쓴다
+  ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 MERGE의 별칭"). 회귀 테스트는 실행하지 않았다.

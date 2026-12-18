@@ -39,6 +39,7 @@ import java.awt.datatransfer.Transferable;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.IntFunction;
@@ -58,7 +59,9 @@ import java.util.function.Supplier;
  * ({@link SQLUtils#convertValueToSQL})으로 쓴다: 표시 글자는 구조체·배열·이진·XML 값의 리터럴이 아니다(Oracle 객체 {@code '[…]'}, 이진 값의
  * 글자 깨짐, {@code '[XML]'}). 문장 값은 DB를 읽지 않고 얻는다. DB만 가진 LOB는 그 자리에 SQL 주석({@link #NOT_READ})을 써서 자리 표시를
  * 값처럼 넣지 않고 문장이 그 자리에서 실패하게 한다. 문장 값이 없는 칸(읽지 못한 값)은 전처럼 표시 글자를 문자열로 쓴다.
- * INSERT의 테이블은 결과의 단일 원본 테이블, 없으면 {@code table}이고 이름은 DB 방언으로 쓴다.
+ * INSERT의 테이블은 결과의 단일 원본 테이블, 없으면 {@code table}이고 이름은 DB 방언으로 쓴다. 고른 열 가운데 데이터베이스가 늘 값을 만드는 열
+ * ({@link DBExecUtils#isGeneratedAlways}: 생성·계산 열, ALWAYS identity, SQL Server IDENTITY·rowversion, Oracle 가상 열)은 INSERT에 쓰지 않는다.
+ * 서버가 그 열의 값을 거절하므로 복사한 글이 실행되지 않았다. 판단은 결과 그리드 편집과 같다.
  * 고급 복사 설정은 이 실행 동안 기억한다.
  * <p>
  * 결과 표의 복사(Ctrl+C, 편집 ▸ 복사, Copy)와 머리글 포함 복사도 여기서 만든다({@link #copySelection}, 결과 값을 보이는 다른 표는
@@ -79,6 +82,8 @@ import java.util.function.Supplier;
  *   XML 이스케이프를 줄바꿈 표식을 받는 {@link #appendEscaped}로 나눔 (앱 변경 #189, docs/chromite/swing-grid-editing.md "엑셀로 붙여넣는 복사")
  * - 2026-12-17 SQL INSERT·SQL IN 형식이 표시 글자 대신 칸의 문장 값을 SQL 만들기와 같은 변환으로 씀({@link StatementValues}). 구조체·배열이
  *   따옴표 친 표시 글자로 복사되어 실행하면 ORA-00932 등으로 실패했다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-19 SQL INSERT 형식이 데이터베이스가 늘 값을 만드는 열을 빼고 씀. 그 열을 고르면 복사한 글이 PostgreSQL 428C9, Oracle ORA-32795,
+ *   SQL Server 271로 실패했다 (결함 466, docs/chromite/swing-grid-editing.md "고급 복사와 복사 형식")
  */
 final class ResultSetCopyFormats {
 
@@ -563,16 +568,19 @@ final class ResultSetCopyFormats {
     }
 
     /**
-     * SQL INSERT statements into the result's source table (or {@code table}), names and values in the dialect.
+     * SQL INSERT statements into the result's source table (or {@code table}), names and values in the dialect. A selected
+     * column whose value the database always makes ({@link DBExecUtils#isGeneratedAlways}) is left out: the server
+     * refuses any value for it.
      */
     @NotNull
     private static String insert(
         @NotNull ResultSetGrid.Data data,
         @NotNull int[] rows,
-        @NotNull int[] columns,
+        @NotNull int[] selectedColumns,
         @Nullable DBPDataSource dataSource,
         @NotNull StatementValues values
     ) {
+        int[] columns = Arrays.stream(selectedColumns).filter(column -> !DBExecUtils.isGeneratedAlways(data.bindings()[column])).toArray();
         DBSEntity source = DBExecUtils.detectSingleSourceTable(data.bindings());
         String tableName = source != null ? DBUtils.getObjectFullName(source, DBPEvaluationContext.DML) : "table"; //$NON-NLS-1$
         StringBuilder names = new StringBuilder();
