@@ -24,6 +24,8 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.ext.postgresql.model.data.type.PostgreTypeHandler;
+import com.seizia.chromite.ext.postgresql.model.data.type.PostgreTypeHandlerProvider;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.exec.DBCAttributeMetaData;
@@ -54,6 +56,15 @@ import java.util.*;
 
 /**
  * PostgreTypeType
+ *
+ * 설계: the type is written in SQL ({@link #getFullyQualifiedName}, {@link #getTypeNameInSQL}) as PostgreSQL's format_type
+ * writes it, so that the text means this type: catalog types by name, other types schema-qualified and quoted, and the
+ * catalog names whose bare word is another type or no type quoted ({@link #CATALOG_TYPES_QUOTED_IN_SQL}, bit without a modifier).
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: "char" and "any" are quoted, and bit without a modifier is "bit"; bare, they made table DDL create
+ *   character(1) and bit(1) columns and the CALL with cast parameters call no routine or cut bit values (defect 470,
+ *   docs/chromite/postgresql-type-names-in-sql.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2 {
@@ -78,6 +89,16 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         "regdictionary",
         "regrole",
     };
+
+    private static final String TYPE_ANY = "any";
+
+    /**
+     * Catalog types whose bare name in SQL is not the type: {@code char} is character(1) and {@code any} is a reserved word.
+     * Every pg_catalog type of PostgreSQL 17 was compared with what its bare name resolves to: besides these, only bit
+     * differs (bit(1) bare, see {@link #getTypeNameInSQL}). The other catalog names that are SQL keywords (varchar, numeric,
+     * time, timestamp, interval, json) mean the same type bare and stay bare, as format_type writes them.
+     */
+    private static final Set<String> CATALOG_TYPES_QUOTED_IN_SQL = Set.of(PostgreConstants.TYPE_CHAR, TYPE_ANY);
 
     private static final String[] VECTOR_TYPES = {
         "int2vector",
@@ -704,10 +725,29 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     public String getFullyQualifiedName(@NotNull DBPEvaluationContext context) {
         final PostgreSchema owner = getParentObject();
         if (owner == null || owner.getName().equals(PostgreConstants.CATALOG_SCHEMA_NAME)) {
+            if (owner != null && CATALOG_TYPES_QUOTED_IN_SQL.contains(getName())) {
+                return DBUtils.getQuotedIdentifier(owner.getDataSource(), getName(), true, true);
+            }
             return getName();
         } else {
             return DBUtils.getQuotedIdentifier(owner) + "." + DBUtils.getQuotedIdentifier(this);
         }
+    }
+
+    /**
+     * The type in SQL with the type modifier {@code typeMod} (-1: none), as a column or a cast declares it: the qualified
+     * name and the modifier text of the type's handler. bit without a modifier is "bit", as format_type writes it, because
+     * bare bit is bit(1): a column made from a bit literal (CREATE TABLE AS) or a cast of a bit argument would lose bits.
+     */
+    @NotNull
+    public String getTypeNameInSQL(int typeMod) {
+        final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(this);
+        final String modifiers = handler == null ? "" : handler.getTypeModifiersString(this, typeMod);
+        final PostgreSchema owner = getParentObject();
+        if (modifiers.isEmpty() && getObjectId() == PostgreOid.BIT && owner != null && owner.isCatalogSchema()) {
+            return DBUtils.getQuotedIdentifier(owner.getDataSource(), getName(), true, true);
+        }
+        return getFullyQualifiedName(DBPEvaluationContext.DDL) + modifiers;
     }
 
     @Nullable
@@ -822,8 +862,11 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                         if (!first) sql.append(","); //$NON-NLS-1$
                         first = false;
 
+                        // The member's type as SQL, not its bare name ("a,b", another schema's type, "char")
+                        final PostgreDataType attrType = attr.getDataType();
                         sql.append("\n\t") //$NON-NLS-1$
-                            .append(DBUtils.getQuotedIdentifier(attr)).append(" ").append(attr.getTypeName()); //$NON-NLS-1$
+                            .append(DBUtils.getQuotedIdentifier(attr)).append(" ") //$NON-NLS-1$
+                            .append(attrType == null ? attr.getTypeName() : attrType.getFullyQualifiedName(DBPEvaluationContext.DDL));
                         String modifiers = SQLUtils.getColumnTypeModifiers(getDataSource(), attr, attr.getTypeName(), attr.getDataKind());
                         if (modifiers != null) sql.append(modifiers);
                     }

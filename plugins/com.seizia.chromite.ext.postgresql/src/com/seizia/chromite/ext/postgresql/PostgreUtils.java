@@ -82,6 +82,8 @@ import java.util.regex.Pattern;
  * - 2026-12-19 Chromite: {@link #splitExpressionList} splits function argument defaults by SQL quoting and brackets; they were
  *   read as a CSV line, so a comma inside a literal, call or array, or a line break inside a literal, gave defaults to the
  *   wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
+ * - 2026-12-19 Chromite: {@link #resolveTypeFullName} finds a type written as a quoted name without a schema ("char", "bit"),
+ *   the text a column of those types now shows and writes (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
  */
 public class PostgreUtils {
 
@@ -513,8 +515,10 @@ public class PostgreUtils {
         @NotNull PostgreSchema schema,
         @NotNull String fullTypeName
     ) throws DBException {
-        final String identifier = DBUtils.getTypeModifiers(fullTypeName).getFirst();
         String[] parts = splitTypeNameIdentifier(dataSource, fullTypeName);
+        // A quoted name without a schema is the type of that name: "char" and "bit" are how a column of those catalog
+        // types is shown and written (PostgreDataType#getTypeNameInSQL), and the name must lead back to the type
+        final String identifier = parts.length == 1 ? parts[0] : DBUtils.getTypeModifiers(fullTypeName).getFirst();
 
         // Try to get cashed data type from specified schema
         PostgreDataType dataType = schema.getDataTypeCache().getObject(monitor, schema, identifier);

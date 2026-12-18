@@ -82,6 +82,10 @@ import java.util.*;
  *   one with a rollback (app change 287, docs/chromite/transactions.md "기록과 서버가 다를 때").
  * - 2026-12-17 Chromite: {@link #escapeScriptValue} quotes bit varying like bit; '101' was written as 101, an integer
  *   (defect 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값").
+ * - 2026-12-19 Chromite: {@link #generateStoredProcedureCall} with cast parameters writes the cast type as SQL
+ *   ({@link PostgreDataType#getTypeNameInSQL}); the display name made cast(:a as chr_470,d) and cast(:c as Other D) fail,
+ *   and cast(:a as char) or cast(:b as bit) call no routine or cut the value (defect 470,
+ *   docs/chromite/postgresql-type-names-in-sql.md).
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1620,7 +1624,12 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         StringJoiner parametersJoiner = new StringJoiner(", ");
 
         for (DBSProcedureParameter parameter : inParameters) {
-            String typeName = parameter.getParameterType().getFullTypeName();
+            // The cast type as SQL: an argument has no type modifier, and its type's display name may need quotes or a
+            // schema ("a,b", "My Type", another schema's type) or mean another type bare ("char", bit)
+            DBSTypedObject parameterType = parameter.getParameterType();
+            String typeName = parameterType instanceof PostgreDataType dataType
+                ? dataType.getTypeNameInSQL(-1)
+                : parameterType.getFullTypeName();
             switch (parameter.getParameterKind()) {
                 case INOUT:
                 case IN:

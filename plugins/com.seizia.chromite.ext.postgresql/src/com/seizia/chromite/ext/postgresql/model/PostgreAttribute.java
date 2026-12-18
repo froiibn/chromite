@@ -58,6 +58,8 @@ import java.util.function.Function;
  *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-19 생성 열과 GENERATED ALWAYS identity는 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways()}): 결과 그리드에서
  *   읽기 전용 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 열 형식({@link #getFullTypeName}, ALTER COLUMN … TYPE에도 씀)은 {@link PostgreDataType#getTypeNameInSQL}: "char"와 길이 없는
+ *   "bit"를 따옴표로 씀. 그대로 쓰면 character(1), bit(1)이 됨 (결함 470, docs/chromite/postgresql-type-names-in-sql.md)
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -495,12 +497,8 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         if (dataType == null) {
             return getTypeName();
         }
-        final PostgreTypeHandler handler = PostgreTypeHandlerProvider.getTypeHandler(dataType);
-        String typeName = dataType.getFullyQualifiedName(DBPEvaluationContext.DDL);
-        if (handler != null) {
-            return typeName + handler.getTypeModifiersString(dataType, typeMod);
-        }
-        return typeName;
+        // As SQL ("char", "bit" without a length), since ALTER COLUMN ... TYPE writes this text
+        return dataType.getTypeNameInSQL(typeMod);
     }
 
     @Override
