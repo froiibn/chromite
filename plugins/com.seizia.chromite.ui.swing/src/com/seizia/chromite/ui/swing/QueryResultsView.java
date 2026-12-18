@@ -28,6 +28,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import javax.swing.*;
 import javax.swing.text.BadLocationException;
@@ -35,6 +36,7 @@ import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.StyleConstants;
 import javax.swing.text.StyledDocument;
 import java.awt.*;
+import java.awt.dnd.DragSource;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
@@ -77,6 +79,13 @@ import java.util.function.IntConsumer;
  *     <li>탭 이름 바꾸기(SWT 결과 탭 메뉴 "Rename Tab"): 결과 탭 오른쪽 클릭. SWT는 다음 실행이 같은 탭을 다시 썼으므로 이름이 남았다.
  *     여기서는 실행마다 탭을 새로 만들므로, 바꾼 이름을 자리(몇 번째 결과)로 기억해 다음 실행의 같은 자리 탭이 받는다({@link #addGrid}).
  *     고정한 탭은 닫을 때까지 이름을 지니고, 연결을 바꾸면({@link #clearAll}) 잊는다.</li>
+ *     <li>결과 탭을 따로 창으로(결정 D31, 앱 변경 448): 결과 탭 오른쪽 클릭 "새 창으로 이동"과 결과 탭을 탭 줄 밖으로 끌어 놓기로 결과 뷰어
+ *     객체를 그대로 {@link ResultWindowFrame}으로 옮긴다(쿼리 탭 떼기와 같은 이름과 몸짓). 떼어 낸 결과는 고정 결과다: 다음 실행이 지우지 않고
+ *     새 결과는 늘 이 쿼리 창의 Grid로 오며, 고정하지 않았던 결과는 뗄 때 고정 시각을 받아 창 제목과 탭이 지난 결과임을 보인다. 결과는 계속
+ *     이 쿼리 창의 것이라 저장하지 않은 변경은 창을 닫을 때·연결을 바꿀 때·끝낼 때의 질문({@link #getChangeCount})과 모두 저장에 들고, 다시 실행
+ *     전의 질문({@link #getCurrentChangeCount})에는 들지 않는다. 결과 창의 "주 창으로 이동"과 그 탭을 이 결과 영역으로 끌어 놓기는 고정 탭으로
+ *     Grid 끝에 돌려놓는다. 결과 창 닫기는 고정 탭 닫기와 같은 질문 뒤에 결과를 닫는다. 쿼리 창이 닫히거나 연결을 바꾸면 결과 창도 닫힌다.
+ *     실행 중에는 떼지 않는다(결과 고정처럼, 실행이 아직 결과 탭을 더한다).</li>
  *     <li>행 수(쿼리 상태 줄)는 Grid가 앞일 때 고른 자식 탭의 행 수다({@link #getRowCount}). 다른 위 탭이 앞에 있으면 쿼리 창이 실행에서 읽은
  *     행 수를 보인다.</li>
  * </ul>
@@ -118,6 +127,9 @@ import java.util.function.IntConsumer;
  * - 2026-12-15 결과 탭 이름 바꾸기({@link #renameTab}), 다음 실행의 같은 자리 탭이 그 이름을 받음. 포함한 파일 안의 오류는 오류 위치로 가기가
  *   그 파일을 열어 그 줄로 감({@link FilePosition}, {@link Listener#goToFile}) (작업 412, SWT 대조 B-S3·R27,
  *   docs/chromite/swing-grid-navigation.md "오류 위치로 가기", docs/chromite/swing-sql-editor-ergonomics.md "결과 탭 이름")
+ * - 2026-12-19 결과 탭을 따로 창으로({@link ResultWindowFrame}): 결과 탭 메뉴의 새 창으로 이동과 탭 줄 밖으로 끌기, 결과 창의 주 창으로 이동과
+ *   결과 영역으로 끌어 놓기, 닫기 질문을 고정 탭과 함께 씀 (앱 변경 448, P44, 결정 D31, SWT 대조 B-S3,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  */
 final class QueryResultsView {
 
@@ -169,6 +181,23 @@ final class QueryResultsView {
          * @param location where the new window runs (the default schema or database of the result's session), or null
          */
         void openScript(@NotNull DBPDataSourceContainer container, @Nullable DBSObject location, @NotNull String script);
+
+        /**
+         * The query window's title (file, connection, session, modified mark), which the title of a result's own window
+         * names.
+         */
+        @NotNull
+        String getQueryWindowTitle();
+
+        /**
+         * A run is adding result tabs: no result tab moves to a window of its own (as Pin Results waits).
+         */
+        boolean isRunning();
+
+        /**
+         * Brings the query window into view with Grid in front: a result came back from its own window.
+         */
+        void showQueryWindow();
     }
 
     /**
@@ -219,6 +248,10 @@ final class QueryResultsView {
     private final List<ResultTab> currentTabs = new ArrayList<>();
     // Pinned results, kept by the next runs until their tabs are closed
     private final List<ResultTab> pinnedTabs = new ArrayList<>();
+    // Results moved into windows of their own (Move to New Window), kept by the next runs as the pinned ones
+    private final List<ResultTab> detachedTabs = new ArrayList<>();
+    // Over the results while a result window's tab dragged there would bring the result back
+    private final JComponent dropOutline = MainFrame.createDropOutline();
     // The names the user gave the result tabs of the last run, by their place (null: "Result N"); the next run's tabs take them
     private final List<String> keptNames = new ArrayList<>();
     private final JTextArea textArea = new JTextArea();
@@ -285,6 +318,46 @@ final class QueryResultsView {
             listener.openScript(container, location, script);
         }
     };
+    private final ResultWindowFrame.Host windowHost = new ResultWindowFrame.Host() {
+        @Override
+        public void renameResult(@NotNull ResultWindowFrame window) {
+            ResultTab tab = findDetached(window);
+            if (tab != null && rename(tab, window)) {
+                updateWindow(tab);
+            }
+        }
+
+        @Override
+        public void closeResult(@NotNull ResultWindowFrame window) {
+            ResultTab tab = findDetached(window);
+            if (tab != null) {
+                closeWindow(tab);
+            }
+        }
+
+        @Override
+        public void moveResultBack(@NotNull ResultWindowFrame window) {
+            ResultTab tab = findDetached(window);
+            if (tab != null) {
+                moveBack(tab);
+            }
+        }
+
+        @Override
+        public void resultTabDragged(@NotNull ResultWindowFrame window, @NotNull Point screen) {
+            showDropOutline(isDropTarget(window, screen));
+        }
+
+        @Override
+        public void resultTabDropped(@NotNull ResultWindowFrame window, @NotNull Point screen) {
+            boolean target = isDropTarget(window, screen);
+            showDropOutline(false);
+            ResultTab tab = findDetached(window);
+            if (target && tab != null) {
+                moveBack(tab);
+            }
+        }
+    };
 
     /**
      * @param planComponent the Execution plan tab's content
@@ -334,7 +407,8 @@ final class QueryResultsView {
             listener.resultsRowsChanged();
         });
         resultTabs.addChangeListener(e -> listener.resultsRowsChanged());
-        installRenameTab();
+        installTabMenu();
+        installTabDrag();
     }
 
     /**
@@ -377,6 +451,7 @@ final class QueryResultsView {
             removeTab(tab);
         }
         pinnedTabs.clear();
+        closeWindows();
         clear();
         // Another connection: the names were for the results of the old one
         keptNames.clear();
@@ -450,16 +525,27 @@ final class QueryResultsView {
         // The tab stays where it is; the next run puts its results before the pinned tabs
         currentTabs.remove(tab);
         pinnedTabs.add(tab);
-        String time = LocalTime.now().format(PIN_TIME_FORMAT);
-        tab.pinTime = time;
+        tab.pinTime = LocalTime.now().format(PIN_TIME_FORMAT);
+        showPinned(tab);
+        tabs.setSelectedComponent(resultTabs);
+        return PinResult.PINNED;
+    }
+
+    /**
+     * A pinned result's tab: its title with the pin time, the pin, the close button, the pin time in the tool tip.
+     */
+    private void showPinned(@NotNull ResultTab tab) {
         int index = resultTabs.indexOfComponent(tab.viewer);
         tab.viewer.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
         tab.viewer.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_TOOLTIPTEXT, DocumentTabMessages.tab_close);
         resultTabs.setTitleAt(index, getTitle(tab));
         resultTabs.setIconAt(index, UiIcons.get("pin")); //$NON-NLS-1$
-        resultTabs.setToolTipTextAt(index, NLS.bind(EditorMessages.editor_results_pinned_tip, tab.sql, time));
-        tabs.setSelectedComponent(resultTabs);
-        return PinResult.PINNED;
+        resultTabs.setToolTipTextAt(index, getPinnedToolTip(tab));
+    }
+
+    @NotNull
+    private static String getPinnedToolTip(@NotNull ResultTab tab) {
+        return NLS.bind(EditorMessages.editor_results_pinned_tip, tab.sql, tab.pinTime);
     }
 
     /**
@@ -467,22 +553,28 @@ final class QueryResultsView {
      */
     private void closePinned(int tabIndex) {
         ResultTab tab = findTab(resultTabs.getComponentAt(tabIndex));
-        if (tab == null || !pinnedTabs.contains(tab) || tab.viewer.getGrid().isSaving()) {
+        if (tab == null || !pinnedTabs.contains(tab) || tab.viewer.getGrid().isSaving() || !confirmDiscard(tab, tabs)) {
             return;
-        }
-        int changes = tab.viewer.getGrid().getChangeCount();
-        if (changes > 0) {
-            String[] options = {EditorMessages.editor_results_unpin_discard, EditorMessages.editor_common_cancel};
-            if (JOptionPane.showOptionDialog(tabs,
-                NLS.bind(changes == 1 ? EditorMessages.editor_results_unpin_confirm_one : EditorMessages.editor_results_unpin_confirm_many, changes),
-                resultTabs.getTitleAt(tabIndex), JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) != 0) {
-                return;
-            }
         }
         pinnedTabs.remove(tab);
         removeTab(tab);
         refreshTextIfShown();
         listener.resultsEditStateChanged();
+    }
+
+    /**
+     * Before a pinned result (a tab, or a result in its own window) closes: whether its grid's unsaved changes may be
+     * discarded (Cancel is the default); true when it has none.
+     */
+    private boolean confirmDiscard(@NotNull ResultTab tab, @NotNull Component parent) {
+        int changes = tab.viewer.getGrid().getChangeCount();
+        if (changes == 0) {
+            return true;
+        }
+        String[] options = {EditorMessages.editor_results_unpin_discard, EditorMessages.editor_common_cancel};
+        return JOptionPane.showOptionDialog(parent,
+            NLS.bind(changes == 1 ? EditorMessages.editor_results_unpin_confirm_one : EditorMessages.editor_results_unpin_confirm_many, changes),
+            getTitle(tab), JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) == 0;
     }
 
     /**
@@ -494,14 +586,24 @@ final class QueryResultsView {
     }
 
     /**
-     * Rename Tab on a result tab's context menu (SWT result tab menu "Rename Tab").
+     * A result tab's context menu: Rename Tab (SWT result tab menu "Rename Tab") and Move to New Window (SWT "Detach Tab",
+     * named as on a query window's tab), which waits while a run adds result tabs.
      */
-    private void installRenameTab() {
+    private void installTabMenu() {
         JPopupMenu menu = new JPopupMenu();
         int[] menuIndex = {-1};
         JMenuItem renameItem = new JMenuItem(DocumentTabMessages.tab_rename);
         renameItem.addActionListener(e -> renameTab(menuIndex[0]));
+        JMenuItem windowItem = new JMenuItem(DocumentTabMessages.tab_move_to_window);
+        windowItem.addActionListener(e -> {
+            ResultTab tab = menuIndex[0] < resultTabs.getTabCount() ? findTab(resultTabs.getComponentAt(menuIndex[0])) : null;
+            if (tab != null) {
+                moveToNewWindow(tab, null);
+            }
+        });
         menu.add(renameItem);
+        menu.addSeparator();
+        menu.add(windowItem);
         resultTabs.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
@@ -517,6 +619,7 @@ final class QueryResultsView {
                 int index = resultTabs.indexAtLocation(e.getX(), e.getY());
                 if (e.isPopupTrigger() && index >= 0) {
                     menuIndex[0] = index;
+                    windowItem.setEnabled(!listener.isRunning());
                     menu.show(resultTabs, e.getX(), e.getY());
                 }
             }
@@ -528,19 +631,246 @@ final class QueryResultsView {
      */
     private void renameTab(int index) {
         ResultTab tab = index >= 0 && index < resultTabs.getTabCount() ? findTab(resultTabs.getComponentAt(index)) : null;
-        if (tab == null) {
+        if (tab == null || !rename(tab, SwingUtilities.getWindowAncestor(resultTabs))) {
             return;
         }
-        Object input = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(resultTabs), NLS.bind(DocumentTabMessages.tab_rename_prompt, tab.name),
+        resultTabs.setTitleAt(resultTabs.indexOfComponent(tab.viewer), getTitle(tab));
+        refreshTextIfShown();
+    }
+
+    /**
+     * Asks a result a new name.
+     *
+     * @return false if the name stayed
+     */
+    private boolean rename(@NotNull ResultTab tab, @Nullable Component parent) {
+        Object input = JOptionPane.showInputDialog(parent, NLS.bind(DocumentTabMessages.tab_rename_prompt, tab.name),
             DocumentTabMessages.tab_rename_title, JOptionPane.PLAIN_MESSAGE, null, null, tab.name);
         String name = input != null ? input.toString().strip() : ""; //$NON-NLS-1$
         if (name.isEmpty() || name.equals(tab.name)) {
-            return;
+            return false;
         }
         tab.name = name;
         tab.renamed = true;
-        resultTabs.setTitleAt(resultTabs.indexOfComponent(tab.viewer), getTitle(tab));
+        return true;
+    }
+
+    /**
+     * A result tab dragged off its tab row moves into a window of its own at the drop point, as a query window's tab dragged
+     * off the main window's tab strip ({@link DocumentTabDrag}): a left press on the tab, not on its close button, moved past
+     * the platform's drag threshold and released more than a tab's height away from the tab row (the row's half-tab spare
+     * and another half beyond it). A release nearer the row does nothing, so that a sloppy click does not open a window.
+     */
+    private void installTabDrag() {
+        MouseAdapter drag = new MouseAdapter() {
+            @Nullable
+            private Component pressed;
+            @Nullable
+            private Point pressedPoint;
+            private boolean dragging;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                pressed = null;
+                pressedPoint = null;
+                dragging = false;
+                if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger()) {
+                    return;
+                }
+                int index = resultTabs.indexAtLocation(e.getX(), e.getY());
+                if (index < 0 || resultTabs.getUI() instanceof ChromiteTabbedPaneUI ui && ui.isCloseButtonAt(index, e.getPoint())) {
+                    return;
+                }
+                pressed = resultTabs.getComponentAt(index);
+                pressedPoint = e.getPoint();
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (pressedPoint != null && !dragging && pressedPoint.distance(e.getPoint()) >= DragSource.getDragThreshold()) {
+                    dragging = true;
+                }
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
+                ResultTab tab = dragging ? findTab(pressed) : null;
+                pressed = null;
+                pressedPoint = null;
+                dragging = false;
+                if (tab != null && isWellOffTabRow(e.getPoint())) {
+                    moveToNewWindow(tab, e.getLocationOnScreen());
+                }
+            }
+        };
+        resultTabs.addMouseListener(drag);
+        resultTabs.addMouseMotionListener(drag);
+    }
+
+    private boolean isWellOffTabRow(@NotNull Point point) {
+        Rectangle first = resultTabs.getTabCount() > 0 ? resultTabs.getBoundsAt(0) : null;
+        return first != null && (point.y < first.y - first.height || point.y >= first.y + 2 * first.height);
+    }
+
+    /**
+     * Result tab menu "Move to New Window" and a result tab dragged off its row: the result, the same viewer object with its
+     * rows, edits and the session it reads and saves through, goes into a window of its own ({@link ResultWindowFrame}).
+     * Nothing connects and no statement is sent. It is a pinned result from then on: the next runs leave it and their
+     * results come to this Grid; a result of the last run gets its pin time now.
+     *
+     * @param drop screen point where the tab was dropped, or null (cascaded from the query window's window)
+     */
+    private void moveToNewWindow(@NotNull ResultTab tab, @Nullable Point drop) {
+        if (listener.isRunning()) {
+            UIManager.getLookAndFeel().provideErrorFeedback(resultTabs);
+            return;
+        }
+        // The window starts at the size the result has here: the Grid tab's area with its tab row
+        Dimension size = resultTabs.isShowing() ? resultTabs.getSize() : null;
+        Window from = SwingUtilities.getWindowAncestor(tabs);
+        if (currentTabs.remove(tab)) {
+            tab.pinTime = LocalTime.now().format(PIN_TIME_FORMAT);
+        } else {
+            pinnedTabs.remove(tab);
+        }
+        resultTabs.remove(tab.viewer);
+        ResultWindowFrame window = new ResultWindowFrame(tab.viewer, windowHost);
+        tab.window = window;
+        detachedTabs.add(tab);
+        updateWindow(tab);
+        window.place(drop, from, detachedTabs.size() - 1, size);
+        window.setVisible(true);
+        window.toFront();
         refreshTextIfShown();
+        // A next run replaces fewer changes (getCurrentChangeCount)
+        listener.resultsEditStateChanged();
+        SwingUtilities.invokeLater(() -> tab.viewer.getGrid().getTable().requestFocusInWindow());
+    }
+
+    /**
+     * A result window's "Move to Main Window" and its tab dropped on these results: the result comes back as the last
+     * pinned tab of Grid, selected, and the query window comes into view. The same object, as when it moved out.
+     */
+    private void moveBack(@NotNull ResultTab tab) {
+        ResultWindowFrame window = tab.window;
+        if (window == null) {
+            return;
+        }
+        detachedTabs.remove(tab);
+        tab.window = null;
+        window.release();
+        window.dispose();
+        pinnedTabs.add(tab);
+        resultTabs.addTab(getTitle(tab), tab.viewer);
+        showPinned(tab);
+        resultTabs.setSelectedComponent(tab.viewer);
+        refreshTextIfShown();
+        listener.resultsEditStateChanged();
+        listener.showQueryWindow();
+        SwingUtilities.invokeLater(() -> tab.viewer.getGrid().getTable().requestFocusInWindow());
+    }
+
+    /**
+     * A result window's Close, close button and window close: the result closes after the question of closing a pinned
+     * tab about its unsaved changes; Cancel keeps it. A result being saved stays, as a pinned tab does.
+     */
+    private void closeWindow(@NotNull ResultTab tab) {
+        ResultWindowFrame window = tab.window;
+        if (window == null || tab.viewer.getGrid().isSaving() || !confirmDiscard(tab, window)) {
+            return;
+        }
+        detachedTabs.remove(tab);
+        tab.window = null;
+        window.dispose();
+        tab.viewer.dispose();
+        listener.resultsEditStateChanged();
+    }
+
+    /**
+     * Closes the result windows without asking: the query window is closing or changes its connection (it asked about
+     * their changes with its own, {@link #getChangeCount}), or the application exits.
+     */
+    void closeWindows() {
+        for (ResultTab tab : detachedTabs) {
+            if (tab.window != null) {
+                tab.window.dispose();
+                tab.window = null;
+            }
+            tab.viewer.dispose();
+        }
+        detachedTabs.clear();
+        showDropOutline(false);
+    }
+
+    /**
+     * The result windows' titles name the query window: its title changed (file, connection, session, modified mark).
+     */
+    void updateWindowTitles() {
+        for (ResultTab tab : detachedTabs) {
+            updateWindow(tab);
+        }
+    }
+
+    private void updateWindow(@NotNull ResultTab tab) {
+        if (tab.window != null) {
+            String title = getTitle(tab);
+            tab.window.setTexts(title, getPinnedToolTip(tab), NLS.bind(DocumentTabMessages.tab_window_title,
+                NLS.bind(DocumentTabMessages.tab_window_title, title, listener.getQueryWindowTitle()), GeneralUtils.getProductName()));
+        }
+    }
+
+    @Nullable
+    private ResultTab findDetached(@NotNull ResultWindowFrame window) {
+        for (ResultTab tab : detachedTabs) {
+            if (tab.window == window) {
+                return tab;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a result window's tab dropped at a screen point brings its result back: over these results while they are
+     * shown, not minimized, and not under the result window itself. AWT does not tell the stacking order of windows, so
+     * another window lying over the results there is not known.
+     */
+    private boolean isDropTarget(@NotNull Window dragged, @NotNull Point screen) {
+        Window window = SwingUtilities.getWindowAncestor(tabs);
+        if (window == null || !tabs.isShowing() || window instanceof Frame frame && (frame.getExtendedState() & Frame.ICONIFIED) != 0
+            || dragged.getBounds().contains(screen)) {
+            return false;
+        }
+        Point point = new Point(screen);
+        SwingUtilities.convertPointFromScreen(point, tabs);
+        return tabs.contains(point);
+    }
+
+    /**
+     * The results' outline in the tab drop line's color ({@link MainFrame#createDropOutline}) while a result window's tab
+     * dragged over them would bring the result back.
+     */
+    private void showDropOutline(boolean show) {
+        JRootPane root = show ? SwingUtilities.getRootPane(tabs) : null;
+        Container parent = dropOutline.getParent();
+        if (root != null) {
+            JLayeredPane layers = root.getLayeredPane();
+            if (parent != layers) {
+                if (parent != null) {
+                    parent.remove(dropOutline);
+                    parent.repaint();
+                }
+                layers.add(dropOutline, JLayeredPane.DRAG_LAYER);
+            }
+            dropOutline.setBounds(SwingUtilities.convertRectangle(tabs.getParent(), tabs.getBounds(), layers));
+            dropOutline.repaint();
+        } else if (parent != null) {
+            Rectangle bounds = dropOutline.getBounds();
+            parent.remove(dropOutline);
+            parent.repaint(bounds.x, bounds.y, bounds.width, bounds.height);
+        }
     }
 
     /**
@@ -674,12 +1004,13 @@ final class QueryResultsView {
     }
 
     /**
-     * The grids of the current results and of the pinned ones.
+     * The grids of the current results and of the pinned ones, in tabs and in windows of their own.
      */
     @NotNull
     private List<ResultSetGrid> getGrids() {
         List<ResultSetGrid> grids = new ArrayList<>(getGrids(currentTabs));
         grids.addAll(getGrids(pinnedTabs));
+        grids.addAll(getGrids(detachedTabs));
         return grids;
     }
 
@@ -693,7 +1024,8 @@ final class QueryResultsView {
     }
 
     /**
-     * Pending (unsaved) changes in all result grids, pinned ones included (closing the window).
+     * Pending (unsaved) changes in all result grids, pinned ones and those in windows of their own included (closing the
+     * window, changing its connection).
      */
     int getChangeCount() {
         int count = 0;
@@ -904,9 +1236,12 @@ final class QueryResultsView {
         String name;
         // The user's name (Rename Tab), kept by the tab at the same place in the next runs
         boolean renamed;
-        // When Pin Results pinned it, null while not pinned
+        // When Pin Results pinned it or it moved into a window of its own, null while not pinned
         @Nullable
         String pinTime;
+        // Its window while it is in a window of its own
+        @Nullable
+        ResultWindowFrame window;
 
         ResultTab(@NotNull ResultSetViewerPanel viewer, @NotNull String name, @NotNull String sql) {
             this.viewer = viewer;

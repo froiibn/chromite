@@ -472,6 +472,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - 2026-12-15 포함한({@code @include}) 파일 안의 오류에 그 파일의 위치({@code ErrorReport.filePosition}): 오류 위치로 가기가 그 파일을 열고
  *   그 줄로 감({@link #showLine}, {@link Host#openFileAt}). 편집 영역이 창의 세션을 템플릿 변수 이름 목록에 넘김 (작업 412, SWT 대조 B-R27·S29,
  *   docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
+ * - 2026-12-19 결과 탭을 따로 창으로: 결과 창의 제목이 이 창의 제목을 쓰고, 돌아온 결과가 이 창을 보이며({@link Host#showQueryWindow}),
+ *   실행 중에는 떼지 않고, 창이 닫히면 결과 창도 닫힘 (앱 변경 448, P44, docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  */
 final class SqlEditorPanel extends JPanel {
 
@@ -521,6 +523,11 @@ final class SqlEditorPanel extends JPanel {
          * The tab title or tool tip changed (file name, connection, modified marker).
          */
         void titleChanged(@NotNull SqlEditorPanel editor);
+
+        /**
+         * Brings the query window into view: its tab selected, or its window of its own to the front.
+         */
+        void showQueryWindow(@NotNull SqlEditorPanel editor);
 
         /**
          * Brings the Execution plan tab of the editor to the front.
@@ -652,6 +659,23 @@ final class SqlEditorPanel extends JPanel {
         public void openScript(@NotNull DBPDataSourceContainer container, @Nullable DBSObject location, @NotNull String script) {
             // Generate SQL from a result: never run here
             host.openScript(container, location, script, 0, false);
+        }
+
+        @NotNull
+        @Override
+        public String getQueryWindowTitle() {
+            return getTitle();
+        }
+
+        @Override
+        public boolean isRunning() {
+            return execution != null;
+        }
+
+        @Override
+        public void showQueryWindow() {
+            host.showQueryWindow(SqlEditorPanel.this);
+            host.showResults(SqlEditorPanel.this, false);
         }
     }, planView.getComponent());
     // EDT only: rows the last run read (all its results), shown while no result tab is selected; null while not known yet
@@ -1541,9 +1565,10 @@ final class SqlEditorPanel extends JPanel {
 
     /**
      * The tab is closing: stop a running query and close the window's own session (the main window asked about its
-     * transaction first, {@link #confirmEndSession}).
+     * transaction first, {@link #confirmEndSession}) and the windows of its results (asked about with its results).
      */
     void dispose() {
+        resultsView.closeWindows();
         cancel();
         completion.reset();
         elapsedTimer.stop();

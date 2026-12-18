@@ -11,8 +11,8 @@
 
 | 상태 | SQL 편집기 | 결과 뷰어 | 개체 편집기 | 연결 편집기 | 그 밖의 편집기 | 합계 |
 |---|---|---|---|---|---|---|
-| 있음 | 40 | 21 | 9 | 20 | 5 | **95** |
-| 일부 | 3 | 4 | 3 | 2 | 2 | **14** |
+| 있음 | 41 | 21 | 9 | 20 | 5 | **96** |
+| 일부 | 2 | 4 | 3 | 2 | 2 | **13** |
 | 없음 | 1 | 3 | 0 | 0 | 0 | **4** |
 | 조용히 끊김 | 0 | 0 | 0 | 0 | 0 | **0** |
 | 의도적 제외 | 2 | 2 | 0 | 0 | 0 | **4** |
@@ -63,7 +63,7 @@
 |---|---|---|---|---|---|---|
 | S1 | 선택 영역·전체 실행, `GO` 배치 | `run.script`, `SQLEditor.processQueries` | 있음 | `SqlEditorPanel`(F5), `SQLScriptBatches`(model.sql), swing-frontend.md "쿼리 실행 사양" | 높음 | SSMS 방식. 선택 1자부터 선택으로 봄 |
 | S2 | 커서 위치 문장 실행(Ctrl+Enter) | `run.statement` | **있음** (2026-11-08, [swing-query-commands.md](../swing-query-commands.md): Query > Execute Current Statement, Ctrl+Enter, 선택은 한 문장, `SqlQueryCommands`). 조사 당시: 일부 | Query 메뉴는 Execute·Cancel·완성·계획·기록뿐(`MainFrame.java:1511-1529`) | 중간 | 조사 당시: 문장을 선택해야 함 |
-| S3 | 새 탭에 결과, 탭마다 결과 여러 개 | `run.statementNew`, `run.scriptNew`, `multipleResultsPerTab` | 일부 | 2026-11-08부터 결과 집합마다 탭, 2026-11-12부터 위 탭 Grid 안의 아래쪽 자식 탭(Result 1, Result 2…, `QueryResultsView`, [swing-frontend.md](../swing-frontend.md) "결과 영역 두 단계 탭", 사용자 결정). 결과 고정(Query &gt; Pin Results, Ctrl+Shift+P): Grid에서 고른 결과 탭을 고정하고 다음 실행이 지우지 않음(`QueryResultsView.pinResults`, [swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)) | 낮음 | 2026-12-15 결과 탭 이름 바꾸기(결과 탭 오른쪽 클릭 Rename Tab, 다시 실행해도 같은 자리의 이름이 남음, 앱 변경 412). 분리, "새 탭에서 실행" 명령 없음. 결정 2026-12-15(D31): 만든다 P44(결과 탭 떼기). 제외 2026-12-15(X21): "새 탭에서 실행" 명령 |
+| S3 | 새 탭에 결과, 탭마다 결과 여러 개 | `run.statementNew`, `run.scriptNew`, `multipleResultsPerTab` | 있음(2026-12-19. 그 전: 일부) | 2026-11-08부터 결과 집합마다 탭, 2026-11-12부터 위 탭 Grid 안의 아래쪽 자식 탭(Result 1, Result 2…, `QueryResultsView`, [swing-frontend.md](../swing-frontend.md) "결과 영역 두 단계 탭", 사용자 결정). 결과 고정(Query &gt; Pin Results, Ctrl+Shift+P): Grid에서 고른 결과 탭을 고정하고 다음 실행이 지우지 않음(`QueryResultsView.pinResults`, [swing-sql-editor-ergonomics.md](../swing-sql-editor-ergonomics.md)). 결과 탭을 따로 창으로(`ResultWindowFrame`, swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로") | 낮음 | 2026-12-15 결과 탭 이름 바꾸기(결과 탭 오른쪽 클릭 Rename Tab, 다시 실행해도 같은 자리의 이름이 남음, 앱 변경 412). 2026-12-19 결과 탭 오른쪽 클릭 Move to New Window·탭을 탭 줄 밖으로 끌기로 결과를 따로 창에, Move to Main Window·쿼리 창 결과에 끌어 놓기로 되돌림. 따로 창의 결과는 쿼리 창의 세션을 쓰는 고정 결과(앱 변경 448, P44). "새 탭에서 실행" 명령 없음. 결정 2026-12-15(D31): 만든다 P44(결과 탭 떼기). 제외 2026-12-15(X21): "새 탭에서 실행" 명령 |
 | S4 | 커서부터 스크립트 실행, 이전·다음 문장 이동, 현재 쿼리 복사 | `run.scriptFromPosition`, `query.next/prev`, `copy.query` | **있음** (2026-11-08, [swing-query-commands.md](../swing-query-commands.md): Execute from Cursor Alt+P, Previous/Next Statement Alt+PageUp/PageDown, Copy Current Statement). 조사 당시: 없음 | grep `FromPosition`, `query.next` 0건 | 낮음 | 이동 키는 SWT Alt+Up/Down 대신(편집기의 줄 옮기기) |
 | S5 | 식 평가, 쿼리 행 수 세기 | `run.expression`, `run.count` | **있음** (2026-11-08, [swing-query-commands.md](../swing-query-commands.md): Evaluate Expression Ctrl+Alt+', Count Rows, 모델 변환기). 조사 당시: 없음 | grep 0건 | 낮음 | |
 | S6 | 연결 종류 "SQL 실행 확인"(Production) | `SQLQueryJob` 확인 | 있음 | 모델 `SQLQueryExecuteJob.java:507` → 핸들러 기본 `confirmQueryExecution` → `SwingPlatformUI.confirmAction`(`:183`) | 높음 | 예/취소뿐. SWT의 "건너뛰기", "모두 예" 없음. 제외 2026-12-15(X58): "건너뛰기", "모두 예" |
@@ -272,3 +272,4 @@ swing-security.md는 DB 보안(로그인·역할·권한) 문서이고 연결 �
 - 2026-12-16 S29 비고: 템플릿 세션의 Shift+Tab 앞 변수와 Esc 세션 끝(작업 422, `chromite/template-session-shift-tab-esc`). 상태(있음) 그대로, 요약 수를 행 상태로 다시 셈: 변화 없음.
 - 2026-12-16 E2 비고: Generic 계열 디자이너의 CHECK 제약(작업 427, `chromite/port-designer-generic-check`). DB2 디자이너가 남아 상태(일부) 그대로, 요약 수를 행 상태로 다시 셈: 변화 없음.
 - 2026-12-16 S34 일부 → 있음: `CONSTANT`·`NOT NULL`·`SUBTYPE`·`PRAGMA` 선언, `END` 없는 블록, 한 줄의 두 문장이 있는 PL/SQL 블록 안 완성(작업 429, P01 나머지, `chromite/port-plsql-block-completion-rest`). 요약 수를 행 상태로 다시 셈: 있음 95, 일부 14.
+- 2026-12-19 S3 일부 → 있음: 결과 탭을 따로 창으로 옮기고 되돌리기(앱 변경 448, P44, 결정 D31, `chromite/port-detach-result-tab`). 남은 "새 탭에서 실행"은 제외(X21). 요약 수를 행 상태로 다시 셈: SQL 편집기 있음 40 → 41, 일부 3 → 2(합계 있음 96, 일부 13).

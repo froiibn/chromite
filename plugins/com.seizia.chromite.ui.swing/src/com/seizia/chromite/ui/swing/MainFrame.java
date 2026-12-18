@@ -442,6 +442,9 @@ import java.util.stream.Collectors;
  *   감 (작업 412, SWT 대조 B-R27, docs/chromite/swing-grid-navigation.md "오류 위치로 가기")
  * - 2026-12-15 주 도구 막대의 도구 창 토글에 화면 낭독기용 이름(창 제목, {@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
  * - 2026-12-16 Tools &gt; SSH Tunnels… ({@link SshTunnelsDialog}, 앱 변경 428, docs/chromite/swing-conn-advanced.md "SSH 터널 목록")
+ * - 2026-12-19 쿼리 창의 결과를 따로 띄운 창({@link ResultWindowFrame}): 제목이 쿼리 창 제목을 따르고({@link #titleChanged}) 메인 창과 함께
+ *   닫힘, 놓을 자리 테두리를 {@link #createDropOutline}로 함께 씀, 닫기 단추 자리는 {@link ChromiteTabbedPaneUI}로 옮김
+ *   (앱 변경 448, P44, docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -607,19 +610,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
      * Painted over the document area while a separate query window's tab dragged there would land in it (no tab open,
      * {@link #showDocumentDropOutline}).
      */
-    private final JComponent documentDropOutline = new JComponent() {
-        @Override
-        protected void paintComponent(Graphics g) {
-            // The color and thickness of the tab drop line (EditorTabbedPane, DocumentTabDrag)
-            Color color = UIManager.getColor("TabbedPane.underlineColor"); //$NON-NLS-1$
-            g.setColor(color != null ? color : getForeground());
-            int thickness = UIScale.scale(2);
-            g.fillRect(0, 0, getWidth(), thickness);
-            g.fillRect(0, getHeight() - thickness, getWidth(), thickness);
-            g.fillRect(0, 0, thickness, getHeight());
-            g.fillRect(getWidth() - thickness, 0, thickness, getHeight());
-        }
-    };
+    private final JComponent documentDropOutline = createDropOutline();
     /**
      * The document tabs, or the welcome content while no document is open.
      */
@@ -1216,7 +1207,11 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             saveLayout();
             // While the query windows are still open (also when the application is stopped from outside, without questions)
             recovery.stop();
-            // The separate query windows close with the main window (their questions were asked by requestExit)
+            // The windows of the query windows' results and the separate query windows close with the main window (their
+            // questions were asked by requestExit)
+            for (SqlEditorPanel editor : getEditors()) {
+                editor.getResultsView().closeWindows();
+            }
             for (QueryWindowFrame frame : List.copyOf(queryFrames)) {
                 frame.dispose();
             }
@@ -2251,6 +2246,27 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
     private static boolean coversAt(@NotNull Window window, @NotNull Point screen) {
         boolean minimized = window instanceof Frame frame && (frame.getExtendedState() & ICONIFIED) != 0;
         return window.isShowing() && !minimized && window.getBounds().contains(screen);
+    }
+
+    /**
+     * An outline in the color and thickness of the tab drop line ({@link EditorTabbedPane}, {@link DocumentTabDrag}),
+     * painted in a layered pane over the area a dragged tab lands in: the document area, a query window's results
+     * ({@link QueryResultsView}).
+     */
+    @NotNull
+    static JComponent createDropOutline() {
+        return new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Color color = UIManager.getColor("TabbedPane.underlineColor"); //$NON-NLS-1$
+                g.setColor(color != null ? color : getForeground());
+                int thickness = UIScale.scale(2);
+                g.fillRect(0, 0, getWidth(), thickness);
+                g.fillRect(0, getHeight() - thickness, getWidth(), thickness);
+                g.fillRect(0, 0, thickness, getHeight());
+                g.fillRect(getWidth() - thickness, 0, thickness, getHeight());
+            }
+        };
     }
 
     /**
@@ -3297,6 +3313,8 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         } else if (isOnRight(editor)) {
             rightPane.updateTab();
         }
+        // The windows of its results name the query window
+        editor.getResultsView().updateWindowTitles();
         // Modified or saved (Save All), or another connection (Activity Monitor, Link with Editor)
         saveAllAction.setEnabled(hasModifiedDocuments());
         updateActivityMonitorAction();
@@ -4042,13 +4060,6 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             if (tabIndex == tabPane.getSelectedIndex() || tabIndex == getRolloverTab()) {
                 super.paintTabCloseButton(g, tabIndex, x, y, w, h);
             }
-        }
-
-        /**
-         * The close button's hit area as FlatLaf uses it (the whole tab height at the button).
-         */
-        boolean isCloseButtonAt(int tabIndex, @NotNull Point point) {
-            return tabIndex >= 0 && tabIndex < tabPane.getTabCount() && isTabClosable(tabIndex) && getTabCloseHitArea(tabIndex).contains(point);
         }
     }
 

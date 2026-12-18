@@ -17,9 +17,11 @@
 package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.ui.FlatTabbedPaneUI;
+import org.jkiss.code.NotNull;
 
 import javax.swing.*;
 import javax.swing.plaf.ComponentUI;
+import java.awt.*;
 
 /**
  * 탭 창 UI: 탭 줄이 넘칠 때 나오는 숨겨진 탭 단추가 테마를 바꾼 뒤에도 도구 설명을 갖게 한다.
@@ -33,9 +35,12 @@ import javax.swing.plaf.ComponentUI;
  * 테마 전환 뒤에 창마다 단추를 찾아 고치지 않고 UI에서 고치므로, 이후에 만들어지는 탭 창에도 적용된다.
  * Look and Feel의 {@code TabbedPaneUI}로 등록한다({@link ChromiteLightLaf#getDefaults()}, {@link ChromiteDarkLaf#getDefaults()}).
  * {@code UIDefaults.getUI}가 리플렉션으로 {@link #createUI}를 부르므로 public이다.
+ * 탭을 끄는 곳(문서 탭, 결과 탭)이 닫기 단추에서 누른 것을 끌지 않도록 닫기 단추 자리를 알려 준다({@link #isCloseButtonAt}).
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: 테마를 바꾸면 숨겨진 탭 단추의 도구 설명이 사라지던 문제 (docs/chromite/swing-followup-fixes.md "작은 화면 수정")
+ * - 2026-12-19 {@link #isCloseButtonAt}을 문서 탭 UI({@code MainFrame.IslandTabbedPaneUI})에서 옮겨 옴: 결과 탭 끌기도 씀(앱 변경 448, P44,
+ *   docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  */
 public class ChromiteTabbedPaneUI extends FlatTabbedPaneUI {
 
@@ -62,5 +67,12 @@ public class ChromiteTabbedPaneUI extends FlatTabbedPaneUI {
             button.setToolTipText(UIManager.getString(MORE_TABS_TOOLTIP_KEY));
         }
         return button;
+    }
+
+    /**
+     * The close button's hit area as FlatLaf uses it (the whole tab height at the button).
+     */
+    boolean isCloseButtonAt(int tabIndex, @NotNull Point point) {
+        return tabIndex >= 0 && tabIndex < tabPane.getTabCount() && isTabClosable(tabIndex) && getTabCloseHitArea(tabIndex).contains(point);
     }
 }

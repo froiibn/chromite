@@ -25,13 +25,15 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | `SqlEditorSettings` (새) | 코드 편집 설정(따옴표·괄호 닫기, 탭 너비, 탭 대신 공백, 접기)을 읽고 저장, 모든 창의 편집 영역에 적용 |
 | `SqlSymbolInserter` (새) | 따옴표·괄호를 칠 때 설정에 따라 짝을 넣음(괄호는 SWT `SQLSymbolInserter` 규칙) |
 | `SqlOccurrenceMarker` (새) | 같은 이름 강조를 대소문자 없이(`SqlTokenClassifier`의 토큰 생성기가 돌려줌) |
-| `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode`, `Host.openObjectDetails` |
+| `SqlEditorPanel` | 편집 영역에 접기·같은 단어 표시를 켜고, 새 명령(`SqlTextArea.Command`)과 키, 이름 탐색 설치, `pinResults`, `Host.revealNode`, `Host.openObjectDetails`, `Host.showQueryWindow`(결과를 되돌릴 때 쿼리 창을 앞으로), 창을 닫을 때 결과 창도 닫기 |
 | `SqlEditCommands` | Edit &gt; Advanced에 새 항목(블록 주석, 공백 다듬기, 구분 목록, 소스 코드로 복사, 웹에서 찾기, 자동 줄 바꿈, 접기) |
 | `SqlCompletionPopup` | 제안 설명 창(목록 옆 두 번째 창) |
 | `SqlCompletionAnalysis` | 문장의 의미 모델 만들기를 `recognizeStatement`로 떼어 자동완성과 이름 탐색이 같이 씀. `Proposal.getObject()` |
-| `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`). 결과 탭 이름 바꾸기 |
+| `QueryResultsView` | 결과 고정: 고정 탭(2026-11-08부터 고른 결과 탭 하나), 닫기 확인, 지울 결과만의 변경 수(`getCurrentChangeCount`). 결과 탭 이름 바꾸기. 결과 탭 메뉴(Rename… │ Move to New Window), 결과 탭을 따로 창으로 옮기기·되돌리기·끌기, 따로 창의 결과 닫기 |
+| `ResultWindowFrame` (새) | 결과 탭 하나를 담는 따로 창. 탭 메뉴(Rename… │ Close │ Move to Main Window), 탭 끌기, 창 크기와 자리 |
+| `ChromiteTabbedPaneUI` | 탭의 닫기 단추 위인지(`isCloseButtonAt`): 문서 탭과 결과 창 탭의 끌기가 같이 씀 |
 | `ToolWindow.SplitHost` | Results를 문서 옆에 놓기(`setBeside`), 최대화(`setMaximized`) |
-| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`), 열린 탭을 다시 보일 때도 별도 창 뒤의 메인 창을 앞으로(`showDocumentTab`) |
+| `MainFrame` | Outline 도구 창, Query &gt; Pin Results, View &gt; Results Beside Editor·Maximize Results, Ctrl+클릭한 개체를 Object Explorer에 보이고 Object Details 열기(F7과 같은 `openObjectDetails`), 열린 탭을 다시 보일 때도 별도 창 뒤의 메인 창을 앞으로(`showDocumentTab`), 놓을 자리 테두리(`createDropOutline`, 문서 탭과 결과 창 탭이 같이 씀), 쿼리 창 제목이 바뀌면 결과 창 제목도, 끝낼 때 결과 창 닫기 |
 | `EditorMessages`, `CoreMessages` (+ `_ko`) | 새 문구(영어·한국어) |
 
 ### 메뉴와 키
@@ -44,6 +46,8 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 | 소스 코드로 복사(Java, Python, C/C++, Delphi, 서식 없는 SQL, HTML) | Edit &gt; Advanced &gt; Copy as Source Code | 없음 | 없음(대화상자) |
 | 소스 코드로 복사 옵션(형식, 서식 유지, 줄 구분, StringBuilder, 미리 보기) | Edit &gt; Advanced &gt; Copy as Source Code &gt; Options | 없음 | 없음(같은 대화상자) |
 | 결과 탭 이름 바꾸기 | 결과 탭 오른쪽 클릭 &gt; Rename Tab | 없음 | 같음 |
+| 결과 탭을 따로 창으로 | 결과 탭 오른쪽 클릭 &gt; Move to New Window, 또는 탭을 탭 줄 밖으로 끌기 | 없음 | 결과 탭 메뉴 Detach Tab(결과 편집기) |
+| 따로 창의 결과를 되돌리기 | 결과 창 탭 오른쪽 클릭 &gt; Move to Main Window, 또는 탭을 쿼리 창 결과 위로 끌어 놓기 | 없음 | 없음 |
 | 코드 편집 설정 | Tools &gt; Options &gt; Editor &gt; Code Editing | — | Preferences &gt; SQL Editor &gt; Code Editor |
 | 선택 영역을 웹에서 검색 | Edit &gt; Advanced | 없음 | 없음 |
 | 자동 줄 바꿈 | Edit &gt; Advanced | Ctrl+Alt+Shift+W | 같음 |
@@ -282,6 +286,26 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   다시 실행해도 같은 자리(몇 번째 결과)의 새 탭이 이어받는다. 쿼리 창이 같은 문장을 다시 돌려 보는 일이 많아서다. 고정한 탭은 그 이름에
   고정 시각이 붙는다. 창의 결과를 모두 지우면(창 닫기, 연결 바꾸기) 이어받을 이름도 지운다.
 
+### 결과 탭을 따로 창으로 (S3, P44)
+
+- 결과 탭(Grid 안의 Result 1…) 하나를 따로 창에 옮긴다. 쿼리 탭의 "새 창으로 이동"(별도 쿼리 창, [swing-frontend.md](swing-frontend.md) "새 창으로 이동")과
+  같은 흐름이다: 결과 탭 오른쪽 클릭 &gt; Move to New Window 또는 탭을 탭 줄 밖으로 끌어 놓기, 되돌리기는 결과 창 탭의 Move to Main Window 또는
+  탭을 쿼리 창 결과 위로 끌어 놓기(놓을 자리에 테두리). 명령 이름도 쿼리 탭과 같다. SWT의 Detach Tab은 결과를 결과 편집기로 열었고 되돌리지 못했다.
+- 따로 창의 결과는 그 창에 놓인 고정 결과다. 다음 실행은 지우지 않고, 새 결과는 언제나 쿼리 창의 Grid에 나온다. 고정하지 않은 결과를 옮기면
+  그때 고정 시각이 붙어(`Result 1 (14:02:11)`) 창 제목과 탭이 이전 실행의 결과라고 보인다. 창 제목은 "결과 - 쿼리 창 제목 - Chromite"이고,
+  쿼리 창 제목이 바뀌면 따라 바뀐다. 결과 창은 여럿 열 수 있다.
+- 옮기는 것은 같은 결과 표 객체다: 데이터, 필터·정렬, 저장하지 않은 변경, 쿼리 창의 세션이 그대로 간다. 옮기기·되돌리기는 연결하지 않고 문장을
+  보내지 않는다. 결과 창의 저장도 쿼리 창의 세션으로 하므로 열린 트랜잭션은 쿼리 창(상태 줄, 도구 막대)에 보이고, 커밋·롤백도 그곳에서 한다.
+  그래서 결과 창에는 도구 막대와 상태 줄을 두지 않았다.
+- 되돌린 결과는 Grid의 마지막 고정 탭으로 돌아와 선택되고 쿼리 창이 앞으로 온다. 쿼리 창이 최소화되었거나 보이지 않으면 끌어 놓을 자리가 아니다
+  (메뉴로 되돌린다).
+- 닫기 규칙은 하나다: 결과 창을 닫는 것은 고정 탭을 닫는 것과 같아서, 저장하지 않은 변경이 있으면 Discard and Close / Cancel을 묻는다(기본 Cancel).
+  쿼리 창을 닫을 때, 연결을 바꿀 때, 끝낼 때는 결과 창의 변경도 그 쿼리 창의 질문(Save / Don't Save / Cancel, 연결 바꾸기는 버리고 변경 / 취소)에
+  들어가고, 쿼리 창이 닫히거나 연결이 바뀌면 결과 창도 닫는다. 결과가 그 쿼리 창의 세션에 묶여 있어서다.
+- 결과 창 탭 메뉴는 Rename… │ Close │ Move to Main Window다. 실행 중에는 옮기지 않는다(Pin Results와 같은 이유, 메뉴 항목이 꺼짐).
+- 창은 쿼리 창에서의 결과 영역 크기로 열린다(최소: 탭 줄과 결과 표 몇 줄). 자리는 끌어 놓은 곳(포인터가 제목 줄 왼쪽에 옴) 또는 쿼리 창에서
+  계단식이고, 화면 밖이면 화면 안으로 옮긴다(별도 쿼리 창과 같은 `QueryWindowFrame.fitToScreen`).
+
 ### 코드 편집 설정 (S45, S31)
 
 - Options &gt; Editor의 Font 다음 Code Editing 구역: Close single quotes, Close double quotes, Close brackets, Tab width, Insert spaces for
@@ -307,7 +331,8 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - Ctrl+클릭한 데이터베이스 개체는 개체 편집기 대신 Object Details(F7과 같은 문서)를 열고, Object Explorer에서도 그 노드를 고른다.
   SWT의 F3(개체 열기)은 SSMS의 Find Next라 넣지 않았다.
 - 소스 코드로 복사는 형식별 메뉴로 바로 복사하고, 대화상자는 메뉴 끝의 Options다.
-- 결과 탭은 분리하지 않는다(P44). "새 탭에서 실행"(SWT `run.statementNew`) 명령은 없다(제외 X21).
+- 결과 탭을 따로 창에 옮기면 되돌릴 수 있다(SWT Detach Tab은 결과 편집기를 열고 되돌리지 못했다). 명령 이름은 쿼리 탭과 같은 Move to New Window다.
+  "새 탭에서 실행"(SWT `run.statementNew`) 명령은 없다(제외 X21).
 - 괄호 닫기의 기본값은 끔이다(SWT는 켬).
 
 ## 확인 (2026-11-08)
@@ -485,6 +510,21 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
 - PostgreSQL `now()` 마우스 올림은 전처럼 찾지 못하고(아래 "남긴 것"), 이제 빈 기본 스키마에서 조회 4개(전 8개)를 보낸다.
 - 회귀 테스트는 작성·실행하지 않았다.
 
+## 확인 (2026-12-19, 앱 변경 448)
+
+앱 안 시험 에이전트(내 앱 창에만 합성 이벤트, 창을 그려 캡처), 150%, 어두운 테마, 한국어·영어, SQLite 시험 파일(자동 커밋 연결과 수동 커밋 연결).
+
+- 결과 탭 메뉴 이름 바꾸기 │ 새 창으로 이동(영어 Rename… │ Move to New Window). 문장 두 개를 실행하고 Result 1을 옮기면 창 `Result 1 (시각) - SQLQuery1.sql - SQA* - Chromite`,
+  12행 그대로, 쿼리 창 Grid에는 Result 2만 남음. 옮기기·되돌리기 동안 QM에 문장 0개.
+- 다시 실행: 새 결과 두 개가 쿼리 창 Grid에 나오고 결과 창(저장하지 않은 변경 1개)은 그대로. 지울 결과에 변경이 없어 "버리고 실행" 질문 없음.
+- 탭 끌기: 조금 끌면 그대로, 탭 줄 밖으로 끌면 놓은 자리에 창. 결과 창 탭을 자기 창 위에 놓으면 그대로, 쿼리 창 결과 위로 끌면 테두리, 놓으면 마지막 고정 탭으로
+  돌아와 변경 1개 그대로. 메뉴의 주 창으로 이동도 같음.
+- 변경이 있는 결과 창 닫기: "버리고 닫기 / 취소", 취소는 남고 버리고 닫기는 창과 변경을 지움. 쿼리 창 닫기: 결과 변경 저장 질문(1개), 취소는 모두 남고,
+  저장 안 함이면 결과 창도 닫힘. 연결 바꾸기: 버리고 변경 질문, 취소는 남고, 버리고 변경이면 결과 창이 닫히고 창이 새 연결로.
+- 수동 커밋: 결과 창에서 고친 행을 저장하면 쿼리 창 상태 줄에 열린 트랜잭션(변경 있음), 다른 연결에서는 바뀌지 않은 값. 그 쿼리 창을 닫아도
+  트랜잭션은 연결의 세션에 열린 채(커밋·롤백 없음)이고, 같은 연결의 다른 쿼리 창에서 롤백하면 값 그대로.
+- 실행 중에는 새 창으로 이동이 꺼짐. 별도 쿼리 창의 결과도 그 창에서 계단식으로 열리고 끌어 놓기로 돌아옴.
+
 ## 남긴 것
 
 - Oracle 공용 시노님은 이름 찾기에서 찾지 않는다(위 S35). 찾으려면 연결의 공용 시노님 목록 전체를 읽어야 해서 이름 하나씩 묻는 조회가 필요하다.
@@ -496,7 +536,7 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   - 데이터 형식(`int4`, `text`).
 
 - Outline의 연결 방언 파서 기반 문장 경계.
-- 결과 탭 분리(P44), "새 탭에서 실행"(제외 X21).
+- "새 탭에서 실행"(제외 X21).
 - 자동완성의 변수·명령 제안, 세부 설정(S34의 나머지).
 
 ## 변경 이력
@@ -538,3 +578,6 @@ SWT 대응 점검 영역 B의 쿼리 편집기 편의 행(S3, S28, S31, S33, S34
   (앱 변경 412, P09, `chromite/port-editor-small-tools`)
 - 2026-12-16 Outline·자동완성의 열 형식을 열이 선언한 그대로, 인자를 쓴 형 변환은 쓴 그대로(결함 418, `chromite/outline-column-type-length`,
   모델 `SQLQueryExprType`·`SQLQuerySemanticUtils`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Outline, 자동완성의 형식 칸, 의미 분석 오류 글.
+- 2026-12-19 결과 탭을 따로 창으로(S3, P44, 결정 D31): 결과 탭 메뉴·끌기로 옮기고 결과 창 탭 메뉴·끌어 놓기로 되돌림, 따로 창의 결과는 고정 결과, 닫기 규칙과
+  질문은 고정 탭·쿼리 창과 같음. "결과 탭을 따로 창으로", "확인 (2026-12-19, 앱 변경 448)" 절(앱 변경 448, `chromite/port-detach-result-tab`).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 결과 고정, 결과 탭 이름 바꾸기, 쿼리 창 닫기·연결 바꾸기의 결과 저장 질문, 문서 탭 끌기.
