@@ -29,14 +29,32 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCComposite;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
+import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.ArrayUtils;
 
+import java.util.StringJoiner;
+
+/**
+ * ClickHouse Tuple value handler.
+ *
+ * 설계: a tuple is written as ClickHouse writes it ({@code (1,'a,b',[1,2])}), its elements as the elements of an array
+ * ({@link ClickhouseArrayValueHandler#getCompositeMemberDisplayString}). That text is also a tuple literal of ClickHouse SQL,
+ * except for a tuple of one element or none, whose SQL text (NATIVE) is the {@code tuple(..)} call: {@code (1)} is the number.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a tuple was written as Java text in every format ({1:1234, 2:a,b}), which is no SQL
+ *   (defect 474, docs/chromite/swing-value-editors.md).
+ */
 public class ClickhouseStructValueHandler extends JDBCStructValueHandler {
     
     public static final ClickhouseStructValueHandler INSTANCE = new ClickhouseStructValueHandler();
 
     private static final Log log = Log.getLog(ClickhouseStructValueHandler.class);
+
+    private static final String TUPLE_PREFIX = "(";
+    private static final String TUPLE_FUNCTION_PREFIX = "tuple(";
+    private static final String TUPLE_SUFFIX = ")";
 
     @Override
     public Object getValueFromObject(@NotNull DBCSession session, @NotNull DBSTypedObject type, @Nullable Object object, boolean copy, boolean validateValue) throws DBCException {
@@ -60,6 +78,13 @@ public class ClickhouseStructValueHandler extends JDBCStructValueHandler {
     @NotNull
     @Override
     public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
+        if (value instanceof ClickhouseTupleValue tuple && !tuple.isNull()) {
+            try {
+                return getTupleDisplayString(tuple, format);
+            } catch (DBCException e) {
+                log.debug("Can't read tuple element", e);
+            }
+        }
         if (value instanceof JDBCComposite) {
             Object[] values = ((JDBCComposite) value).getValues();
             if (!ArrayUtils.isEmpty(values)) {
@@ -67,5 +92,19 @@ public class ClickhouseStructValueHandler extends JDBCStructValueHandler {
             }
         }
         return super.getValueDisplayString(column, value, format);
+    }
+
+    @NotNull
+    private static String getTupleDisplayString(@NotNull ClickhouseTupleValue tuple, @NotNull DBDDisplayFormat format) throws DBCException {
+        final DBSAttributeBase[] attributes = tuple.getAttributes();
+        final StringJoiner output = new StringJoiner(
+            ClickhouseArrayValueHandler.ARRAY_DELIMITER,
+            format == DBDDisplayFormat.NATIVE && attributes.length < 2 ? TUPLE_FUNCTION_PREFIX : TUPLE_PREFIX,
+            TUPLE_SUFFIX
+        );
+        for (DBSAttributeBase attribute : attributes) {
+            output.add(ClickhouseArrayValueHandler.getCompositeMemberDisplayString(tuple, attribute, format));
+        }
+        return output.toString();
     }
 }

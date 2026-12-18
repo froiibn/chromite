@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.clickhouse.model.data;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDFormatSettings;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -33,13 +34,49 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.Format;
 import java.text.SimpleDateFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.util.Date;
 
+/**
+ * ClickHouse date/time value handler.
+ *
+ * 설계: the SQL text (NATIVE) of a DateTime or DateTime64 value has the fraction of a second only when there is one: a
+ * DateTime column reads no fraction, a DateTime64 value without its fraction is another value.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the SQL text of a DateTime64 value had no fraction ('2020-05-17 10:11:12' for 10:11:12.123), so a
+ *   generated statement wrote another value (defect 474, docs/chromite/swing-value-editors.md).
+ */
 public class ClickHouseDateTimeValueHandler extends JDBCDateTimeValueHandler {
     public static final String CLICKHOUSE_TIMESTAMP_FORMAT = "yyyy-MM-dd HH:mm:ss";
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + CLICKHOUSE_TIMESTAMP_FORMAT + "''"));
+    private static final DateTimeFormatter NATIVE_TIMESTAMP_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern(CLICKHOUSE_TIMESTAMP_FORMAT)
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter();
 
     public ClickHouseDateTimeValueHandler(DBDFormatSettings formatSettings) {
         super(formatSettings);
+    }
+
+    @NotNull
+    @Override
+    public String getValueDisplayString(@NotNull DBSTypedObject column, Object value, @NotNull DBDDisplayFormat format) {
+        if (format == DBDDisplayFormat.NATIVE && column.getTypeID() == Types.TIMESTAMP) {
+            final LocalDateTime dateTime = switch (value) {
+                case Timestamp timestamp -> timestamp.toLocalDateTime();
+                case LocalDateTime localDateTime -> localDateTime;
+                case Date date -> new Timestamp(date.getTime()).toLocalDateTime();
+                case null, default -> null;
+            };
+            if (dateTime != null) {
+                return '\'' + NATIVE_TIMESTAMP_FORMAT.format(dateTime) + '\'';
+            }
+        }
+        return super.getValueDisplayString(column, value, format);
     }
 
     @Nullable
