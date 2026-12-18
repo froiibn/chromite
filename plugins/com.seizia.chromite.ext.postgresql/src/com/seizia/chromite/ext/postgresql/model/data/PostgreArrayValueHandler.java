@@ -47,12 +47,18 @@ import java.util.StringJoiner;
  * PostgreArrayValueHandler
  *
  * 설계: the text of an array is PostgreSQL's array text, its elements quoted as the server quotes them. An element's text
- * is in the format {@link #getElementFormat} gives: in the grid the text it is edited with, so a number has no grouping
- * comma that reads as the separator between elements.
+ * is the one {@link #getElementText} gives: in the grid the text it is edited with, so a number has no grouping
+ * comma that reads as the separator between elements; in the edit text the text the server would write, because the
+ * whole text is read back element by element when one element is changed (F2, value panel).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the grid text of an element was the grid text of a single value ({100,000} for 100000, 1.5 for
  *   1.50) (defect 457, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the edit text writes dates and times in the server's form; in their display format, changing one
+ *   element with F2 or the value panel saved every other time and timestamp element without its fraction digits
+ *   (23:59:59.5 as 23:59:59) and a timetz/timestamptz element in the display format's offset. An element holding a tab or
+ *   line break is quoted (only a space was), or it lost that character when the text was read back (defect 459,
+ *   docs/chromite/swing-value-editors.md).
  */
 public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
     public static final PostgreArrayValueHandler INSTANCE = new PostgreArrayValueHandler();
@@ -174,8 +180,7 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
             } else {
                 final PostgreDataType componentType = (PostgreDataType) collection.getComponentType();
                 final DBDValueHandler componentHandler = collection.getComponentValueHandler();
-                member = getArrayMemberDisplayString(
-                    componentType, componentHandler, item, getElementFormat(format, item), quoteMembers);
+                member = getArrayMemberDisplayString(componentType, componentHandler, item, format, quoteMembers);
             }
 
             output.add(member);
@@ -196,13 +201,37 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
             return SQLConstants.NULL_VALUE;
         }
 
-        final String string = handler.getValueDisplayString(type, value, format);
+        final String string = getElementText(type, handler, value, format);
 
         if (quoteMembers && isQuotingRequired(type, string)) {
             return '"' + string.replaceAll("[\\\\\"]", "\\\\$0") + '"';
         }
 
         return string;
+    }
+
+    /**
+     * The text of a non-NULL element of an array or composite (also {@link PostgreStructValueHandler}) shown in
+     * {@code format}, before the container quotes it.
+     * <p>
+     * The edit text (EDIT: the value panel, F2, a nested value in the array and structure dialog) is read back element by
+     * element ({@link PostgreValueParser}) when the text is applied, also the elements nobody changed: a date or time
+     * is written in the server's form ({@link PostgreDateTimeValueHandler#getServerText}), which is read back with every
+     * fraction digit and offset; its display format shows only part of it ('23:59:59' for 23:59:59.5). Other elements
+     * have their edit text, which their handler reads back. The display text (UI) and the SQL text (NATIVE) have the text
+     * {@link #getElementFormat} gives.
+     */
+    @NotNull
+    static String getElementText(
+        @NotNull DBSTypedObject type,
+        @NotNull DBDValueHandler handler,
+        @NotNull Object value,
+        @NotNull DBDDisplayFormat format
+    ) {
+        if (format == DBDDisplayFormat.EDIT && handler instanceof PostgreDateTimeValueHandler dateTimeHandler) {
+            return dateTimeHandler.getServerText(type, value);
+        }
+        return handler.getValueDisplayString(type, value, getElementFormat(format, value));
     }
 
     /**
@@ -227,11 +256,15 @@ public class PostgreArrayValueHandler extends JDBCArrayValueHandler {
                 case '}':
                 case '"':
                 case ',':
-                case ' ':
                 case '\\':
                     return true;
                 default:
                     break;
+            }
+            // Any white space, as the server quotes it: unquoted, a tab or line break is dropped when the text is read
+            // (at the ends by the server, everywhere by PostgreValueParser.parseArrayString)
+            if (Character.isWhitespace(value.charAt(index))) {
+                return true;
             }
         }
 

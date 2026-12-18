@@ -75,8 +75,10 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  * 설계: a composite has one text form, written by {@link #getValueDisplayString} in the NATIVE format: each attribute
  * through its own value handler, quoted and escaped as the server writes composite fields. Generate SQL, Copy As SQL
  * and the parameter of a saved row all use it, so a saved row holds what the generated SQL would write. The grid text (UI)
- * is quoted the same way, each attribute in the text it is edited with ({@link #getElementFormat}). The edit text keeps
- * each attribute's SQL text unquoted.
+ * and the edit text (EDIT) are quoted the same way, each attribute in the text {@link PostgreArrayValueHandler#getElementText}
+ * gives: in the grid the text it is edited with, in the edit text the server's text, which is read back to the same
+ * attribute values when one attribute is changed. The edit text also quotes a line break: it is read back as one CSV
+ * record, which an unquoted line break ends.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a saved composite is bound as that text; it was bound as CSV text of the attribute values'
@@ -86,6 +88,11 @@ import javax.sql.rowset.RowSetMetaDataImpl;
  * - 2026-12-19 Chromite: the grid text writes dates and times in the display format and quotes members as the SQL text
  *   does; it had the SQL text of each member unquoted ('2020-05-17', a comma in a text member read as a separator)
  *   (defect 457, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: the edit text (value panel, F2, a nested composite in the array and structure dialog) quotes
+ *   members and writes dates and times in the server's form; it had each member's SQL text unquoted, so a text member
+ *   with a comma, quote, parenthesis or backslash was split or lost its characters when the text was read back, and
+ *   dates and times were in SQL quotes. It also quotes a member with a line break, which ended the text when it was
+ *   read back (defect 459, docs/chromite/swing-value-editors.md).
  */
 public class PostgreStructValueHandler extends JDBCStructValueHandler {
     private static final Log log = Log.getLog(PostgreStructValueHandler.class);
@@ -414,13 +421,15 @@ public class PostgreStructValueHandler extends JDBCStructValueHandler {
         }
 
         // The grid text of a member is the text it is edited with, not its SQL text, which puts dates and times in quotes
-        // ('2020-05-17'). The edit text is read back member by member: it keeps the SQL text, which has every fraction
-        // digit of a time
-        final DBDDisplayFormat memberFormat = format == DBDDisplayFormat.UI ? getElementFormat(format, value) : DBDDisplayFormat.NATIVE;
-        final String string = handler.getValueDisplayString(type, value, memberFormat);
+        // ('2020-05-17'). The edit text is read back member by member: a date or time is in the server's form, which has
+        // every fraction digit of a time
+        final String string = PostgreArrayValueHandler.getElementText(type, handler, value, format);
 
-        // The grid text is quoted as the SQL text, or a comma in a member reads as the separator between members
-        if (format != DBDDisplayFormat.EDIT && isQuotingRequired(string)) {
+        // Every text is quoted as the server quotes it, or a comma in a member reads as the separator between members.
+        // The edit text is read back as one CSV record (PostgreValueParser.parseSingleObject), which a line break outside
+        // quotes ends, dropping the members after it. The server keeps an unquoted line break, so the SQL text does not
+        // quote it
+        if (isQuotingRequired(string) || (format == DBDDisplayFormat.EDIT && (string.indexOf('\n') >= 0 || string.indexOf('\r') >= 0))) {
             // Inside quotes a backslash escapes the next character: doubled as the server writes it, or it is lost
             return '"' + string.replace("\\", "\\\\").replace("\"", "\"\"") + '"';
         }
