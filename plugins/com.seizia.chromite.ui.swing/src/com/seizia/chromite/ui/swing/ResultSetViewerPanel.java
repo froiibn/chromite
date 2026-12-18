@@ -233,6 +233,8 @@ import java.util.function.Consumer;
  * - 2026-12-18 머리글 이름을 머리글 줄 위나 아래로(줄 높이보다 멀리) 끌면 열 이름(여러 열을 고른 열이면 고른 열 모두, 필요할 때만 따옴표)을 쿼리 편집기로 끌어 놓음
  *   ({@link #createColumnNames}, 개체 탐색기의 {@link ExplorerObjectCommands.DragNames}와 같은 놓기 경로). 줄 안에서 옮긴 열은 줄을 벗어날 때
  *   제자리로 돌아감 (앱 변경 330, docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
+ * - 2026-12-19 머리글 이름 자리의 열 선택을 표({@link ResultSetGrid#selectColumns})로 옮김: 표가 행 번호 선택과 함께 머리글 선택을 기억해
+ *   Shift 키가 열 전체를 두게 함 (결함 443, docs/chromite/swing-grid-column-filters.md "머리글 누르기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -839,7 +841,7 @@ final class ResultSetViewerPanel extends JPanel {
         // same columns keeps the hidden columns and their order, its widths are fitted again. Other columns start anew.
         boolean restored = layout != null && (keepView || !ResultSetColumnLayout.isNatural(layout))
             && ResultSetColumnLayout.restore(table, layout, keepView);
-        installHeader(table);
+        installHeader(newGrid);
         if (!(restored && keepView)) {
             fitHeaderWidths(table);
         }
@@ -907,10 +909,11 @@ final class ResultSetViewerPanel extends JPanel {
     /**
      * Column headers with the column icon, the filter and sort icons ({@link ResultSetHeaderRenderer}); a click on the
      * funnel opens the column's filter popup, on the sort icon it sorts (Ctrl adds the column to the sort), on the name
-     * it selects the whole column when the button is released ({@link #selectColumns}). A name dragged above or below the
+     * it selects the whole column when the button is released ({@link ResultSetGrid#selectColumns}). A name dragged above or below the
      * header strip is dragged to a query editor as text ({@link #createColumnNames}); inside the strip the drag moves the column.
      */
-    private void installHeader(@NotNull JTable table) {
+    private void installHeader(@NotNull ResultSetGrid headerGrid) {
+        JTable table = headerGrid.getTable();
         JTableHeader header = table.getTableHeader();
         TableCellRenderer delegate = header.getDefaultRenderer();
         // The wrapper is not a component, so a look and feel switch would not reach the wrapped renderer
@@ -1003,7 +1006,7 @@ final class ResultSetViewerPanel extends JPanel {
                     || renderer.zoneAt(header, column, point) != ResultSetHeaderRenderer.Zone.NAME) {
                     return;
                 }
-                selectColumns(table, column, UiKeys.isCommandDown(e), (e.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0);
+                headerGrid.selectColumns(column, UiKeys.isCommandDown(e), (e.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0);
             }
 
             @Override
@@ -1139,43 +1142,6 @@ final class ResultSetViewerPanel extends JPanel {
     private static boolean isNearColumnBorder(@NotNull JTableHeader header, int column, int x) {
         Rectangle rect = header.getHeaderRect(column);
         return x - rect.x < HEADER_CLICK_BORDER || rect.x + rect.width - x <= HEADER_CLICK_BORDER;
-    }
-
-    /**
-     * Selects whole columns from a click on a header name, like Excel: one column, {@code add} (Ctrl) adds the column to
-     * the selected ones or takes it out when the whole column is selected already (as Ctrl does on a cell),
-     * {@code range} (Shift) selects the shown columns from the anchor column to this one, {@code add} and {@code range}
-     * add that range.
-     * <p>
-     * The selection models are set directly instead of {@code changeSelection}: that scrolls to the cell it selects (the
-     * grid would jump to the last row) and toggles a selected cell on Ctrl. The row lead goes to the first row, so the
-     * focus cell stays at the top of the column (Excel's active cell): arrow keys, the value panel and a paste of several
-     * lines start there. The row anchor goes to the last row: Shift+Left/Right extend from the anchor to the lead row,
-     * and so keep every row selected, as Shift+Up/Down keep every column after a press on a row number. A Shift press on
-     * a row number or a cell then selects from the last row (the anchor), not from the first.
-     */
-    private static void selectColumns(@NotNull JTable table, int column, boolean add, boolean range) {
-        int rowCount = table.getRowCount();
-        if (rowCount == 0) {
-            return;
-        }
-        ListSelectionModel columns = table.getColumnModel().getSelectionModel();
-        int anchor = columns.getAnchorSelectionIndex();
-        if (range && anchor >= 0 && anchor < table.getColumnCount()) {
-            if (add) {
-                columns.addSelectionInterval(anchor, column);
-            } else {
-                columns.setSelectionInterval(anchor, column);
-            }
-        } else if (add && columns.isSelectedIndex(column) && table.getSelectedRowCount() == rowCount) {
-            columns.removeSelectionInterval(column, column);
-        } else if (add) {
-            columns.addSelectionInterval(column, column);
-        } else {
-            columns.setSelectionInterval(column, column);
-        }
-        table.getSelectionModel().setSelectionInterval(rowCount - 1, 0);
-        table.requestFocusInWindow();
     }
 
     /**
