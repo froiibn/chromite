@@ -58,6 +58,8 @@ import java.util.stream.Collectors;
  * The signature in SQL ({@link #makeOverloadedName} with {@code quote}: DROP, COMMENT ON, ALTER ... OWNER TO / RENAME TO,
  * GRANT) writes each argument type as the data type model writes it in DDL ({@link PostgreDataType#getFullyQualifiedName}),
  * so it names the routine whatever the type names and the search path are; the navigator name keeps the short form.
+ * The declaration the app writes itself ({@link #generateFunctionDeclaration}: a new routine, and servers that give no
+ * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
@@ -66,6 +68,9 @@ import java.util.stream.Collectors;
  * - 2026-12-19 Chromite: the signature in SQL writes argument types quoted and schema-qualified as in DDL; it wrote the bare
  *   names of public and catalog types, so a type such as "a,b", "My Type" or "select" made the DDL tab's DROP line, COMMENT
  *   ON, owner change, GRANT, rename and drop fail (defect 468, docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-19 Chromite: the declaration the app writes itself writes the RETURNS and TABLE column types as in DDL; their bare
+ *   names made RETURNS Other D or SETOF a,d syntax errors and RETURNS char a bpchar routine (defect 471,
+ *   docs/chromite/postgresql-routine-signature.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -452,15 +457,11 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                     throw new DBException("Error reading procedure body", e);
                 }
             }
-            PostgreDataType returnType = getReturnType();
-            String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-            procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), returnTypeName, procSrc);
+            procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc);
         } else {
             if (body == null) {
                 if (!isPersisted()) {
-                    PostgreDataType returnType = getReturnType();
-                    String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-                    body = generateFunctionDeclaration(getLanguage(monitor), returnTypeName, "\n\t-- Enter function body here\n");
+                    body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
                 } else if (oid == 0) {
                     // No OID so let's use old (bad) way
                     body = this.procSrc;
@@ -631,6 +632,17 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         }
     }
 
+    /**
+     * The return type as {@link #generateFunctionDeclaration} writes it after RETURNS (or RETURNS SETOF): as the data type model
+     * writes it in DDL, like the argument types of the signature, so that a type such as "a,b", "Other D", "char" or one outside
+     * the search path is the routine's own return type. No type modifier: the server keeps none for a return type.
+     */
+    @Nullable
+    protected String getReturnTypeNameInSQL() {
+        PostgreDataType returnType = getReturnType();
+        return returnType == null ? null : returnType.getFullyQualifiedName(DBPEvaluationContext.DDL);
+    }
+
     @NotNull
     protected String generateFunctionDeclaration(
         @Nullable PostgreLanguage language,
@@ -656,7 +668,8 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                     for (int i = 0; i < tableParams.size(); i++) {
                         PostgreProcedureParameter tp = tableParams.get(i);
                         if (i > 0) decl.append(", ");
-                        decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ").append(tp.getTypeName());
+                        decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ")
+                            .append(tp.getParameterType().getFullyQualifiedName(DBPEvaluationContext.DDL));
                     }
                     decl.append(")");
                 } else {

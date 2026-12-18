@@ -56,7 +56,8 @@ import java.util.regex.Pattern;
  * PostgreSQL routine splits them ({@link PostgreUtils#splitExpressionList}), so both read the same server text alike.
  * The signature in SQL writes argument types as the PostgreSQL routine does ({@link PostgreProcedure#makeOverloadedName}).
  * The declaration the app writes ({@link #generateFunctionDeclaration}) quotes parameter names as the PostgreSQL
- * routine does, so that names such as "select" or "Weird Arg" stay names.
+ * routine does, so that names such as "select" or "Weird Arg" stay names, and writes the RETURNS type and the TABLE column
+ * types as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
@@ -65,6 +66,8 @@ import java.util.regex.Pattern;
  *   names of public and catalog types (defect 468, docs/chromite/postgresql-routine-signature.md).
  * - 2026-12-19 Chromite: parameter names in the declaration (arguments and TABLE columns) are quoted where needed; they
  *   were written bare (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-19 Chromite: the declaration writes the RETURNS and TABLE column types as in DDL, not their bare names (defect 471,
+ *   docs/chromite/postgresql-routine-signature.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -328,9 +331,7 @@ public class KingbaseProcedure extends PostgreProcedure{
             "-- DROP " + getProcedureTypeName() + " " + getFullQualifiedSignature() + ";\n\n";
         if (isPersisted() && (!getDataSource().getServerType().supportsFunctionDefRead() || omitHeader) && !isAggregate) {
             procSrcJudge(monitor);
-            PostgreDataType returnType = getReturnType();
-            String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-            procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), returnTypeName, procSrc);
+            procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc);
         } else {
             bodyJudge(monitor);
             procDDL += body;
@@ -342,9 +343,7 @@ public class KingbaseProcedure extends PostgreProcedure{
     private String bodyJudge(DBRProgressMonitor monitor) throws DBException {
         if (body == null) {
             if (!isPersisted()) {
-                PostgreDataType returnType = getReturnType();
-                String returnTypeName = returnType == null ? null : returnType.getFullTypeName();
-                body = generateFunctionDeclaration(getLanguage(monitor), returnTypeName, "\n\t-- Enter function body here\n");
+                body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
             } else if (oid == 0) {
                 // No OID so let's use old (bad) way
                 body = this.procSrc;
@@ -628,7 +627,8 @@ public class KingbaseProcedure extends PostgreProcedure{
             if (i > 0) {
                 decl.append(", ");
             }
-            decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ").append(tp.getTypeName());
+            decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ")
+                .append(tp.getParameterType().getFullyQualifiedName(DBPEvaluationContext.DDL));
         }
         return decl;
     }
