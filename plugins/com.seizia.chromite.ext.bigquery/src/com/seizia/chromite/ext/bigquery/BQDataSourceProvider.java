@@ -23,11 +23,21 @@ import com.seizia.chromite.ext.bigquery.model.BQDataSource;
 import com.seizia.chromite.ext.generic.GenericDataSourceProvider;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
-import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
+/**
+ * BigQuery data source provider: builds the JDBC URL of the host fields (endpoint and port only; the project and the
+ * credentials go as driver properties, {@code BQDataSource.getInternalConnectionProperties}).
+ *
+ * 설계: URL에 Google Partner Network 귀속 값({@code PartnerToken})을 넣지 않는다. upstream 값은 DBeaver Corp의 파트너 계정을
+ * 가리키고 Chromite에는 자기 파트너 계정이 없기 때문이다(다른 파트너 값으로 바꾸지도 않는다).
+ *
+ * 변경 이력:
+ * - 2026-12-19 {@code ;PartnerToken="<제품>/v<버전>(GPN:DBeaver;Environment)"} 접미사와 드라이버 매개변수
+ *   {@code supports-partner-attribution}을 지움(사용자 결정, 작업 497). 칸 방식으로 저장된 연결은 연결할 때
+ *   {@code GenericDataSource.getConnectionURL}이 URL을 다시 만들므로 새 URL을 쓴다.
+ */
 public class BQDataSourceProvider extends GenericDataSourceProvider<BQDataSource> {
-    private static final String DRIVER_PARAM_PARTNER_ATTRIBUTION = "supports-partner-attribution";
 
     @DynamicCall
     public BQDataSourceProvider() {
@@ -46,17 +56,6 @@ public class BQDataSourceProvider extends GenericDataSourceProvider<BQDataSource
         url.append("jdbc:bigquery://").append(connectionInfo.getHostName());
         if (!CommonUtils.isEmpty(connectionInfo.getHostPort())) {
             url.append(":").append(connectionInfo.getHostPort());
-        }
-        if (CommonUtils.toBoolean(driver.getDriverParameter(DRIVER_PARAM_PARTNER_ATTRIBUTION), false)) {
-            String product = GeneralUtils.getProductName()
-                .trim()
-                .replace(" ", "+")
-                .replace("/", "-");
-            url.append(";PartnerToken=\"")
-                .append(product)
-                .append("/v")
-                .append(GeneralUtils.getProductVersion())
-                .append("(GPN:DBeaver;Environment)\"");
         }
         return url.toString();
     }
