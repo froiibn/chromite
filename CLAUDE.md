@@ -118,7 +118,7 @@
     `product-chromite-swing`이다. 새 코드도 이 접두어를 쓴다.
   - `org.jkiss.dbeaver` 이름은 `deps/`에 있는 `org.jkiss.dbeaver.DBException` 하나만 남는다. 옛 이름(`org.jkiss.dbeaver`,
     `DBeaver<이름>` 타입, `com.dbeaver.ai` 등)을 다시 넣지 않는다. CI의 `tools/rename/gate.py`가 막는다.
-  - 외부와 약속된 값(OpenAI `originator`, Snowflake·TiDB 앱 이름, DataDam 범위, `jdbc:dbeaver:`, upstream URL)은
+  - 외부와 약속된 값(OpenAI `originator`, Snowflake·TiDB 앱 이름, `jdbc:dbeaver:`, upstream URL)은
     `dbeaver`가 들어 있어도 바꾸지 않는다(internal-rename.md "바꾸지 않는 것").
   - 설정 키, 드라이버 ID, 데이터 폴더(`ChromiteData`), 저장 형식에 쓰는 이름은 사용자 데이터와 묶여 있다. 바꿔야 하면 따로 계획한다.
 - 화면 문구에서 "DBeaver"를 바꿀 때는 일괄 치환하지 않는다. 사용자에게 실제로 보이는 문자열만 골라서 바꾼다.
@@ -209,7 +209,7 @@ Chromite는 2026-11-06 포크 시점부터 DBeaver와 독립적으로 개발한�
   ([docs/chromite/swt-removal.md](docs/chromite/swt-removal.md)). CI는 JBR 25로 빌드한다([docs/chromite/ci.md](docs/chromite/ci.md)).
 
 - 결과물은 `product/swing/target/products/com.seizia.chromite.swing.product/<os>/<ws>/<arch>/`이다.
-- 빌드에 필요한 `dbeaver-common`과 `datadam-api`는 이 저장소의 `deps/`에 들어 있다([docs/chromite/build.md](docs/chromite/build.md)).
+- 빌드에 필요한 `dbeaver-common`은 이 저장소의 `deps/`에 들어 있다([docs/chromite/build.md](docs/chromite/build.md)). `datadam-api`는 2026-12-19에 뺐다([docs/chromite/datadam-removal.md](docs/chromite/datadam-removal.md)).
   AGENTS.md의 "Repo dependencies"(`project.deps`, 상위 폴더에 저장소 clone)는 적용하지 않는다. 다른 저장소를 옆에 clone하지 않는다.
 - `deps/` 아래 파일을 고쳐야 하면 먼저 사용자에게 묻는다. `NOTICE`에 수정하지 않은 사본이라고 적어 두었고,
   고치면 upstream 버전으로 갱신할 때 충돌한다. upstream 버전으로 갱신하는 것은 사용자가 요청할 때만 한다(build.md 참고).

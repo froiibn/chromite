@@ -95,3 +95,5 @@ SWT의 `ui.datadam`은 SWT 프런트엔드 삭제 때 이미 없앴다.
 
 - 2026-12-19 DataDam 제거(사용자 결정, 작업 505, `chromite/remove-505-datadam`): `model.datadam`, 그 테스트, `deps/datadam-api`와 빌드·피처·IDE·
   이름 변경 규칙의 참조를 지움. `NOTICE`, [build.md](build.md)와 DataDam을 있는 것으로 적은 문서를 고침. 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 `CLAUDE.md` 갱신(사용자 승인, 작업 506, `chromite/docs-506-claude-md-datadam`): 바꾸지 않는 외부 값 목록에서 "DataDam 범위"를 빼고,
+  `deps/` 설명을 `dbeaver-common`만 있고 `datadam-api`는 뺐다로 고침.
