@@ -62,6 +62,8 @@ import java.util.*;
  *   지운 패키지가 보이지 않던 문제 (docs/chromite/model-fixes.md)
  * - 2026-12-15 {@link #getPackageCache}: MariaDB 패키지의 객체 관리자(Modify, 삭제)가 지운 패키지를 캐시에서 뺀다
  *   (앱 변경 396, docs/chromite/swing-source-editor.md "MariaDB 패키지")
+ * - 2026-12-20 {@link #getObjectDefinitionText}: 서버가 정의를 주지 않으면(행 없음) 주석 글을 정의로 두지 않고 오류를 올림. 그 글은 새로 고치기
+ *   전까지 DDL로 남았다 (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
  */
 public class MySQLCatalog implements
     DBSCatalog, DBPSaveableObject, DBPRefreshableObject, DBPSystemObject,
@@ -526,11 +528,10 @@ public class MySQLCatalog implements
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load database DDL")) {
                 try (JDBCStatement dbStat = session.createStatement()) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery("SHOW CREATE DATABASE " + DBUtils.getQuotedIdentifier(this))) {
-                        if (dbResult.nextRow()) {
-                            databaseDDL = JDBCUtils.safeGetString(dbResult, "Create Database");
-                        } else {
-                            databaseDDL = "-- Database definition is not available";
+                        if (!dbResult.nextRow()) {
+                            throw new DBException("Database " + DBUtils.getQuotedIdentifier(this) + " definition not found");
                         }
+                        databaseDDL = JDBCUtils.safeGetString(dbResult, "Create Database");
                     }
                 }
             } catch (SQLException e) {

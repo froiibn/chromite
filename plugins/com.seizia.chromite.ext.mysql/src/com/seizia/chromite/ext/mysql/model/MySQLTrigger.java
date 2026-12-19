@@ -47,10 +47,14 @@ import java.util.regex.Pattern;
  * 설계: DDL 글({@link #getObjectDefinitionText})은 서버가 기억하는 원래 문장(SHOW CREATE TRIGGER의 SQL Original Statement)이고,
  * 트리거 이름에 DB 이름이 없으면 붙인다. 프로시저의 DDL 글이 이름에 DB를 붙이는 것({@code MySQLProcedure#normalizeCreateStatement})과 같다.
  * DB를 붙인 트리거의 표({@code ON 표})는 서버가 그 DB에서 찾으므로, 어느 DB의 쿼리 창에 붙여 실행해도 이 트리거의 DB에 만들어진다.
+ * 정의를 읽지 못하면(오류, 행 없음) {@code body}를 비워 둔 채 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 오류 글을 정의로 두면
+ * 새로 고치기 전까지 DDL 탭·Generate SQL·Modify가 그 글을 트리거의 정의처럼 썼다(docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의").
  *
  * 변경 이력:
  * - 2026-11-25 Chromite: DDL 글의 트리거 이름에 DB 이름을 붙임. DB를 고르지 않은 새 쿼리 창에 붙이면 1046(No database selected),
  *   다른 DB의 창이면 그 DB의 같은 이름 표에 만들어졌다(docs/chromite/swing-query-commands.md "저장 루틴 DDL 글을 그대로 실행 (MySQL·MariaDB, SQL Server)").
+ * - 2026-12-20 Chromite: 읽지 못한 정의를 {@code -- 오류 글} 주석으로 두지 않고 오류만 올림, 정의가 없으면(행 없음) 주석 대신 오류
+ *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의").
  */
 public class MySQLTrigger extends AbstractTrigger implements MySQLSourceObject, DBPRefreshableObject
 {
@@ -164,15 +168,13 @@ public class MySQLTrigger extends AbstractTrigger implements MySQLSourceObject, 
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read trigger declaration")) {
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW CREATE TRIGGER " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                        if (dbResult.next()) {
-                            body = qualifyTriggerName(JDBCUtils.safeGetString(dbResult, "SQL Original Statement"));
-                        } else {
-                            body = "-- Trigger definition not found in catalog";
+                        if (!dbResult.next()) {
+                            throw new DBException("Trigger " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
                         }
+                        body = qualifyTriggerName(JDBCUtils.safeGetString(dbResult, "SQL Original Statement"));
                     }
                 }
             } catch (SQLException e) {
-                body = "-- " + e.getMessage();
                 throw new DBDatabaseException(e, getDataSource());
             }
         }

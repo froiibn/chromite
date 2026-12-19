@@ -46,6 +46,15 @@ import java.util.Map;
 
 /**
  * MySQLProcedure
+ *
+ * 설계: 서버에서 읽은 정의({@code SHOW CREATE PROCEDURE/FUNCTION})는 {@code clientBody}에 두고 DDL 탭·Generate SQL·Modify와
+ * 관리자의 {@code CREATE} 문이 함께 쓴다. 정의를 읽다 오류가 나면 {@code clientBody}를 비워 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시
+ * 읽는다. 오류 글을 정의로 두면 그 글이 루틴의 본문처럼 DDL 탭에 보이고 관리자가 {@code DROP} 뒤의 {@code CREATE} 문으로 썼다
+ * ({@link MySQLTrigger}와 같음).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 읽지 못한 정의 자리에 오류 글을 두지 않고 오류만 올림
+ *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의").
  */
 public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCatalog> implements MySQLSourceObject, DBPRefreshableObject
 {
@@ -145,7 +154,6 @@ public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCata
                         }
                     }
                 } catch (SQLException e) {
-                    clientBody = e.getMessage();
                     throw new DBDatabaseException(e, getDataSource());
                 }
             }
