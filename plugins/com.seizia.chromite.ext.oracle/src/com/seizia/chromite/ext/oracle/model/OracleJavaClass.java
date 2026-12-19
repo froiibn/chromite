@@ -38,16 +38,23 @@ import java.util.Map;
 
 /**
  * Java class
+ *
+ * 설계(Chromite): 새로 고침은 스키마의 Java 캐시({@link OracleSchema.JavaCache})가 자기 행을 다시 읽어 이 객체에 복사한다.
+ * 서버에 없으면 null을 주어 노드가 빠진다. 지우고 다시 만든 클래스의 속성도 복사되도록 행에서 읽는 필드는 final이 아니다
+ * (캐시의 복사는 final 필드를 건너뛴다).
+ *
+ * 변경 이력:
+ * - 2026-12-20 새로 고침이 캐시로 자기 행을 다시 읽음, 지워졌으면 null (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class OracleJavaClass extends OracleSchemaObject implements OracleSourceObject, DBPRefreshableObject {
 
-    private final boolean isInner;
-    private final boolean isAbstract;
-    private final boolean isFinal;
-    private final boolean isStatic;
-    private final boolean isDebug;
-    private final String sourceName;
-    private final String superClass;
+    private boolean isInner;
+    private boolean isAbstract;
+    private boolean isFinal;
+    private boolean isStatic;
+    private boolean isDebug;
+    private String sourceName;
+    private String superClass;
 
     private String sourceCode;
 
@@ -172,7 +179,7 @@ public class OracleJavaClass extends OracleSchemaObject implements OracleSourceO
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         sourceCode = null;
-        return this;
+        return getSchema().javaCache.refreshObject(monitor, getSchema(), this);
     }
 
 }

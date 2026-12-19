@@ -62,6 +62,8 @@ import java.util.stream.Collectors;
  * - 2026-11-07 스케줄러 폴더 항목 {@link #getScheduler}, 새로 고침 때 일정 목록을 지움 (docs/chromite/swing-job-schedulers.md)
  * - 2026-12-06 열과 시퀀스를 읽을 때 ALL_TAB_IDENTITY_COLS를 붙임: IDENTITY 열의 종류(ALWAYS/BY DEFAULT)와 시스템 시퀀스의 열
  *   (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-20 패키지 캐시의 새로 고침이 서버에 없는 패키지에 null을 줌, Java·스케줄러 작업 캐시를 한 개체를 읽는 캐시로 바꿈
+ *   (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1575,7 +1577,10 @@ public class OracleSchema extends OracleGlobalObject implements
          * {@link JDBCObjectLookupCache#refreshObject} falls back to {@code loadObjects()} when the
          * cache is not fully loaded; that merge keeps the old instance and drops freshly fetched
          * DDL timestamps (common for packages obtained via findObject/getChild).
+         * A package the server no longer has is removed from the cache and gives null, as in the generic cache:
+         * the navigator removes its nodes (docs/chromite/navigator-refresh-dropped-object.md).
          */
+        @Nullable
         @Override
         public OraclePackage refreshObject(
             @NotNull DBRProgressMonitor monitor,
@@ -1587,6 +1592,7 @@ public class OracleSchema extends OracleGlobalObject implements
                 deepCopyCachedObject(reloaded, oldObject);
             } else {
                 removeObject(oldObject, false);
+                return null;
             }
             return oldObject;
         }
@@ -1777,16 +1783,26 @@ public class OracleSchema extends OracleGlobalObject implements
         }
     }
 
-    static class JavaCache extends JDBCObjectCache<OracleSchema, OracleJavaClass> {
+    /**
+     * A lookup cache, so that a class's Refresh reads its own row again (null when it was dropped)
+     */
+    static class JavaCache extends JDBCObjectLookupCache<OracleSchema, OracleJavaClass> {
 
         @NotNull
         @Override
-        protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner)
-            throws SQLException
-        {
+        public JDBCStatement prepareLookupStatement(
+            @NotNull JDBCSession session,
+            @NotNull OracleSchema owner,
+            @Nullable OracleJavaClass object,
+            @Nullable String objectName
+        ) throws SQLException {
             JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT * FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "JAVA_CLASSES") + " WHERE OWNER=? ");
+                "SELECT * FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "JAVA_CLASSES") + " WHERE OWNER=? " +
+                    (object == null && objectName == null ? "" : "AND NAME=? "));
             dbStat.setString(1, owner.getName());
+            if (object != null || objectName != null) {
+                dbStat.setString(2, object != null ? object.getName() : objectName);
+            }
             return dbStat;
         }
 
@@ -1799,16 +1815,26 @@ public class OracleSchema extends OracleGlobalObject implements
 
     }
 
-    public static class SchedulerJobCache extends JDBCObjectCache<OracleSchema, OracleSchedulerJob> {
+    /**
+     * A lookup cache, so that a job's Refresh reads its own row again (null when it was dropped)
+     */
+    public static class SchedulerJobCache extends JDBCObjectLookupCache<OracleSchema, OracleSchedulerJob> {
 
         @NotNull
         @Override
-        protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner)
-                throws SQLException
-        {
+        public JDBCStatement prepareLookupStatement(
+            @NotNull JDBCSession session,
+            @NotNull OracleSchema owner,
+            @Nullable OracleSchedulerJob object,
+            @Nullable String objectName
+        ) throws SQLException {
             JDBCPreparedStatement dbStat = session.prepareStatement(
-                    "SELECT * FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SCHEDULER_JOBS") + " WHERE OWNER=? ORDER BY JOB_NAME");
+                    "SELECT * FROM " + OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SCHEDULER_JOBS") + " WHERE OWNER=? " +
+                        (object == null && objectName == null ? "" : "AND JOB_NAME=? ") + "ORDER BY JOB_NAME");
             dbStat.setString(1, owner.getName());
+            if (object != null || objectName != null) {
+                dbStat.setString(2, object != null ? object.getName() : objectName);
+            }
             return dbStat;
         }
 

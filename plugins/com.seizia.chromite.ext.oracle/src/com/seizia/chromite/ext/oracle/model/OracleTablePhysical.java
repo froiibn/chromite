@@ -51,6 +51,9 @@ import java.util.stream.Collectors;
 
 /**
  * Oracle physical table
+ *
+ * 변경 이력:
+ * - 2026-12-20 파티션 하나를 파티션 캐시로 다시 읽는 {@link #refreshPartition} (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public abstract class OracleTablePhysical extends OracleTableBase implements DBSObjectLazy<OracleDataSource>, DBSPartitionContainer {
     private static final Log log = Log.getLog(OracleTablePhysical.class);
@@ -317,6 +320,19 @@ public abstract class OracleTablePhysical extends OracleTableBase implements DBS
             return Collections.emptyList();
         }
         return partitionCache.getCachedObjects();
+    }
+
+    /**
+     * Reads one partition of this table again ({@link OracleTablePartition#refreshObject}).
+     *
+     * @return the refreshed partition, or null if the server no longer has it
+     */
+    @Nullable
+    OracleTablePartition refreshPartition(@NotNull DBRProgressMonitor monitor, @NotNull OracleTablePartition partition) throws DBException {
+        if (partitionCache == null) {
+            return null;
+        }
+        return partitionCache.refreshObject(monitor, this, partition);
     }
 
     @Override
