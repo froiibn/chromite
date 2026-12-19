@@ -25,6 +25,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -61,6 +62,8 @@ import java.util.regex.Pattern;
  *     ALTER SEQUENCE가 성공하면 관리자가 같은 세션에서 값을 다시 읽어({@link #readValues}), 화면은 서버가 가진 값을 보인다.</li>
  *     <li>DDL 글을 읽지 못하면(오류, 행 없음) {@code body}를 비워 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시 읽는다. 오류 글을 정의로 두면
  *     새로 고치기 전까지 DDL 탭·Generate SQL이 그 글을 시퀀스의 정의처럼 썼다({@link MySQLTrigger}와 같음).</li>
+ *     <li>DDL 생성기가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 DDL 글을 서버에서 다시 읽는다(트리거와 같음). 값은 다시 읽지
+ *     않는다: 속성 창에서 고치고 아직 저장하지 않은 값일 수 있다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -74,6 +77,7 @@ import java.util.regex.Pattern;
  *   성공한 ALTER SEQUENCE의 세션에서 값을 다시 읽음({@link #readValues}): 미리 보기와 실행 사이에 읽힌 옛 값이 화면에 남았다
  * - 2026-12-20 Chromite: 읽지 못한 DDL 글을 {@code -- 오류 글} 주석으로 두지 않고 오류만 올림, 정의가 없으면(행 없음) 주석 대신 오류
  *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
+ * - 2026-12-20 Chromite: 새로 읽기 옵션이면 DDL 글을 서버에서 다시 읽음(결함 538, 같은 문서 "새로 읽기")
  */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
@@ -314,6 +318,11 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
     @Override
     @Property(hidden = true, editable = true, updatable = true)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator asks for one) reads the server's current text, as MySQLTrigger. The values stay as
+        // read: they may hold an edit of the properties that is not saved yet
+        if (isPersisted && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            body = null;
+        }
         if (isPersisted) {
             // The values the monitor-less DBSSequence getters return (Schema Compare reads the definition first)
             loadInfo(monitor);

@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -51,10 +52,26 @@ import java.util.regex.Pattern;
 
 /**
  * MySQLView
+ *
+ * 설계: 정의 글의 질의는 서버가 저장한 질의({@code information_schema.VIEWS.VIEW_DEFINITION})이고, 뷰 이름은 DB 이름을 붙여 쓴다.
+ * {@code SHOW CREATE VIEW}는 저장된 질의를 세션의 현재 DB에 맞춰 다시 써서, MySQL은 현재 DB의 이름을 모두 빼고(다른 DB의 뷰라도),
+ * MariaDB는 현재 DB가 뷰의 DB이면 그 DB의 이름과 뷰 이름의 DB를 뺀다. 메타 세션의 현재 DB는 연결의 기본 DB라, 그 글을 다른 DB의 쿼리 창에서
+ * 실행하면 이름이 그 DB에서 찾아져 실패하거나 다른 DB에 만들어졌다. 저장된 질의는 읽는 표·뷰를 모두 {@code `DB`.`이름`}으로 쓴다(MySQL은 열도).
+ * 알고리즘과 확인 옵션({@code WITH … CHECK OPTION})은 저장된 질의에 없어 {@code SHOW CREATE VIEW}의 글에서 읽는다. 저장된 질의가 비면
+ * (읽을 권한 없음) 전처럼 {@code SHOW CREATE VIEW}의 글을 쓴다.
+ * 정의를 읽지 못하면(오류, 행 없음) 읽기를 마친 표시를 하지 않고 오류를 올려, 다음 읽기가 서버에서 다시 읽는다. DDL 생성기와 Modify가 새로 읽기
+ * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 다시 읽는다({@link MySQLTrigger}와 같음).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 정의의 질의를 저장된 질의로, 뷰 이름에 DB를 붙임. 행이 없으면 빈 정의를 읽은 것으로 두지 않고 오류. 새로 읽기 옵션이면
+ *   서버에서 다시 읽음(결함 538, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 뷰의 이름", "새로 읽기")
  */
 public class MySQLView extends MySQLTableBase implements DBSView
 {
     private static final Log log = Log.getLog(MySQLView.class);
+
+    // The check option at the end of SHOW CREATE VIEW's text; the stored query (VIEWS.VIEW_DEFINITION) has none
+    private static final Pattern CHECK_OPTION = Pattern.compile("\\s+WITH\\s+(?:CASCADED|LOCAL)\\s+CHECK\\s+OPTION\\s*$", Pattern.CASE_INSENSITIVE);
 
     public enum CheckOption {
         NONE(null),
@@ -192,8 +209,11 @@ public class MySQLView extends MySQLTableBase implements DBSView
             return;
         }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table status")) {
+            // The query as the server stores it: every table and view it reads with its database (see the class comment)
+            String storedQuery = null;
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT " + MySQLConstants.COL_CHECK_OPTION + "," + MySQLConstants.COL_DEFINER + "," + MySQLConstants.COL_IS_UPDATABLE +
+                    "," + MySQLConstants.COL_VIEW_DEFINITION +
                     " FROM " + MySQLConstants.META_TABLE_VIEWS + " WHERE " + MySQLConstants.COL_TABLE_SCHEMA + "=? AND " + MySQLConstants.COL_TABLE_NAME + "=?")) {
                 dbStat.setString(1, getContainer().getName());
                 dbStat.setString(2, getName());
@@ -206,6 +226,7 @@ public class MySQLView extends MySQLTableBase implements DBSView
                         }
                         additionalInfo.setDefiner(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_DEFINER));
                         additionalInfo.setUpdatable("YES".equals(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_IS_UPDATABLE)));
+                        storedQuery = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_VIEW_DEFINITION);
                     }
                 }
             } catch (SQLException e) {
@@ -230,12 +251,21 @@ public class MySQLView extends MySQLTableBase implements DBSView
                                 } else {
                                     statement = "CREATE OR REPLACE";
                                 }
-                                definition = statement + " " + params + definition.substring(divPos);
+                                String view = definition.substring(divPos);
+                                if (!CommonUtils.isEmpty(storedQuery)) {
+                                    Matcher checkOption = CHECK_OPTION.matcher(view);
+                                    view = " VIEW " + quoteName(getContainer().getName()) + "." + quoteName(getName()) + " AS " + storedQuery
+                                        + (checkOption.find() ? checkOption.group() : "");
+                                }
+                                definition = statement + " " + params + view;
                             }
                         }
                         additionalInfo.setDefinition(
                             SQLFormatUtils.formatSQL(getDataSource(), definition));
 
+                    } else {
+                        // No row: the view is gone. Not marked as read, so that the next read asks the server again
+                        throw new DBCException("View " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
                     }
                 }
             } catch (SQLException e) {
@@ -250,11 +280,26 @@ public class MySQLView extends MySQLTableBase implements DBSView
         return matcher.find() ? matcher.group(1) : null;
     }
 
+    /**
+     * A name in backquotes, as the server writes names in the view's text.
+     */
+    @NotNull
+    private static String quoteName(@NotNull String name) {
+        return "`" + name.replace("`", "``") + "`";
+    }
+
     @NotNull
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: another session may
+        // have changed or dropped the view since it was read
+        if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            synchronized (additionalInfo) {
+                additionalInfo.loaded = false;
+            }
+        }
         String definition = getAdditionalInfo(monitor).getDefinition();
         if (definition == null && !isPersisted()) {
             return "";

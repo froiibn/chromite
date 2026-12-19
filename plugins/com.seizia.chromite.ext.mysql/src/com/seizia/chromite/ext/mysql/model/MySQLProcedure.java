@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.mysql.MySQLConstants;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -37,6 +38,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -50,11 +52,13 @@ import java.util.Map;
  * 설계: 서버에서 읽은 정의({@code SHOW CREATE PROCEDURE/FUNCTION})는 {@code clientBody}에 두고 DDL 탭·Generate SQL·Modify와
  * 관리자의 {@code CREATE} 문이 함께 쓴다. 정의를 읽다 오류가 나면 {@code clientBody}를 비워 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시
  * 읽는다. 오류 글을 정의로 두면 그 글이 루틴의 본문처럼 DDL 탭에 보이고 관리자가 {@code DROP} 뒤의 {@code CREATE} 문으로 썼다
- * ({@link MySQLTrigger}와 같음).
+ * ({@link MySQLTrigger}와 같음). DDL 생성기와 Modify가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 다시 읽는다
+ * (트리거와 같음).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 읽지 못한 정의 자리에 오류 글을 두지 않고 오류만 올림
  *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의").
+ * - 2026-12-20 Chromite: 새로 읽기 옵션이면 정의를 서버에서 다시 읽음(결함 538, 같은 문서 "새로 읽기").
  */
 public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCatalog> implements MySQLSourceObject, DBPRefreshableObject
 {
@@ -229,6 +233,10 @@ public class MySQLProcedure extends AbstractProcedure<MySQLDataSource, MySQLCata
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition, as MySQLTrigger
+        if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            clientBody = null;
+        }
         return getDeclaration(monitor);
     }
 

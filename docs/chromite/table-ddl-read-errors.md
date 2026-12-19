@@ -10,7 +10,9 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
-MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽지 못하면 오류 글을 정의로 두지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다.
+MySQL·MariaDB 트리거·시퀀스·루틴·뷰처럼 개체 하나의 정의를 읽지 못하면 오류 글을 정의로 두지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다.
+이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
+MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
 
 ## 구조
 
@@ -31,7 +33,9 @@ MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽
 | `ext.mssql` | `SQLServerSchema.UniqueConstraintCache`, `ForeignKeyCache` | 키의 인덱스, 외래 키가 참조하는 스키마·테이블·키의 인덱스를 찾지 못해도 키·외래 키를 빼지 않는다. 키는 인덱스(열) 없이, 외래 키는 참조 키와 열 없이 두어 DDL이 `ColumnsReadException`으로 멈춘다 |
 | `ext.mssql` | `SQLServerTableColumnManager.IdentityModifier`, `SQLServerExternalTableManager.appendTableModifiers` | IDENTITY의 시작값·증가값, 외부 테이블의 `WITH (…)`을 읽지 못하면 `ColumnsReadException.carry`로 선언을 멈춘다(`Can't read the identity of 열 in 테이블`, `Can't read the external table options of 테이블 in 스키마`) |
 | `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하면 오류를 올린다(DDL 보기·Generate SQL ▸ DDL의 오류 창) |
-| `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
+| `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
+| `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
+| `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
 
 ## 설계 결정
 
@@ -110,6 +114,28 @@ MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽
     1146, 1305)를 주어 이 경우를 시험 서버에서 만들 수 없었다(코드로만 확인).
   - 테이블 DDL의 한 줄 주석(`makeReadErrorComment`)으로 바꾸지 않았다. 이 정의들은 개체 하나의 DDL이라 이어 쓸 나머지가 없고, 주석을 정의로 두면
     위처럼 Modify의 본문이 된다. MySQL 데이터베이스 DDL은 안의 개체를 쓰지 않는다(`OPTION_INCLUDE_NESTED_OBJECTS` 자리가 비어 있음).
+  - 뷰(`MySQLView`, 결함 538)도 `SHOW CREATE VIEW`가 행을 주지 않으면 정의를 비운 채 읽기를 마친 것으로 두어, 다음 읽기부터 DDL 탭이 오류 없이 빈
+    글을 보였다. 이제 읽기를 마친 표시 없이 `View … definition not found` 오류를 올린다(표의 `MySQLTableBase.getDDL`과 같은 글).
+- **새로 읽기(결함 538).** DDL 생성기(DDL 탭, DDL 보기, Generate SQL ▸ DDL)와 Modify는 새로 읽기(`OPTION_REFRESH`)를 청한다
+  ([postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)). MySQL·MariaDB의 트리거·프로시저·함수·뷰·시퀀스·패키지는 이 옵션을 따르지 않고
+  처음 읽은 정의를 개체에 두고 썼다. 그래서 다른 연결이 개체를 바꾸거나 지우거나 지우고 다시 만든 뒤에도 노드를 새로 고칠 때까지 처음 정의가 오류 없이
+  보였고, Modify는 그 정의로 지우고 다시 만드는 스크립트를 만들었다(다시 만든 개체를 옛 정의로 되돌림). PostgreSQL 루틴·트리거(결함 473)처럼 저장된
+  개체는 이 옵션이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다. 지운 개체는 서버의 오류(1360, 1305, 1146 등)가 보이고, 다시 만든 개체는 지금 정의가
+  보인다. 저장되지 않은 새 개체의 글(편집기의 틀)은 버리지 않는다. 시퀀스는 DDL 글만 다시 읽고 값(증가값 등)은 다시 읽지 않는다: 속성 창에서 고치고
+  아직 저장하지 않은 값일 수 있다. 이벤트(`MySQLEvent`)는 서버의 글이 아니라 목록 행의 값으로 글을 만들어 이 변경에 들지 않는다(아래 "남은 것").
+- **MySQL·MariaDB 뷰의 이름(결함 538).** `SHOW CREATE VIEW`는 저장된 질의를 세션의 현재 DB에 맞춰 다시 쓴다. MySQL 8.4는 현재 DB의 이름을 모두 뺀다
+  (다른 DB의 뷰라도: 현재 DB가 `chr_538`이면 `chr_538x.v_far`의 질의가 `from v_a`). MariaDB 11.8은 현재 DB가 뷰의 DB이면 그 DB의 이름과 뷰 이름의 DB를
+  뺀다(`VIEW v_b AS … from v_a`). 현재 DB가 없는 세션에서는 둘 다 모든 이름에 DB를 붙인다. 앱은 이 글을 메타 세션에서 읽고, 그 세션의 현재 DB는
+  연결의 기본 DB다. 그래서 연결의 기본 DB에 걸린 이름이 빠진 DDL이 나왔고, 그 글을 다른 DB의 쿼리 창에서 실행하면 이름을 그 DB에서 찾아 실패하거나
+  (1146) 뷰가 그 DB에 만들어졌다(아래 "확인 (2026-12-20, 결함 538)").
+  - 고친 것: 질의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`, 같은 메서드가 이미 읽던 행)를 쓴다. 이 글은 세션의 현재 DB와
+    관계없이 읽는 표·뷰를 모두 `` `DB`.`이름` ``으로 쓴다(MySQL은 열도 `` `DB`.`표`.`열` ``, 현재 DB 없는 `SHOW CREATE VIEW`와 같은 글). 뷰 이름은
+    `` `DB`.`뷰` ``로 쓴다. 알고리즘과 확인 옵션(`WITH CASCADED|LOCAL CHECK OPTION`)은 저장된 질의에 없어 전처럼 `SHOW CREATE VIEW`의 글에서 가져온다.
+    저장된 질의가 비면(읽을 권한이 없는 경우) 전처럼 `SHOW CREATE VIEW`의 글을 쓴다.
+  - 메타 세션의 현재 DB를 바꾸거나 DB 없는 세션을 따로 여는 방법은 쓰지 않았다. 메타 세션은 다른 읽기와 함께 쓰이고, 현재 DB를 비우는 문은 없으며
+    (`USE`는 DB 이름을 받음), 뷰마다 연결을 여는 것은 무겁다.
+  - 연결의 기본 DB가 아닌 DB의 뷰는 MariaDB에서 글이 전과 같다. 연결의 기본 DB의 뷰(두 서버)와 MySQL의 다른 DB 뷰는 이름에 DB가 붙는다(의도한 변경).
+    표의 DDL(`SHOW CREATE TABLE`)은 서버가 표 이름에 DB를 붙이지 않아 전처럼 그 표의 DB에서 실행하는 글이다.
 - **DDL을 보이는 곳의 오류.** DDL 보기와 Generate SQL ▸ DDL은 앱의 오류 창(`showError`)이라 첫 줄 다음에 `SQL Error [1222] [S0051]: …`,
   `State 55P03`처럼 서버의 글과 번호가 줄마다 보인다. DDL 탭은 같은 글을 한 줄 라벨로 보여 보통 폭에서 뒤(서버의 글, SQLSTATE)가 잘렸다. 탭에
   오류 창을 띄우지 않고(탭을 볼 때마다 창이 뜸) 같은 줄을 탭 가운데에 줄을 바꿔 보인다. 스키마 비교의 DDL 보기는 오류를 스크롤되는 글 상자에
@@ -155,7 +181,7 @@ MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽
   읽기), `SQLServerUtils.isCommentSet`(설명 저장 때만 쓰임), `SQLServerTableColumn`의 데이터 형식 목록, `SQLServerTableBase`의 행 수,
   `SQLServerUtils.extractSource`와 뷰·프로시저·트리거의 정의(오류를 올림), `model.generic` 아래 SQL Server generic 모델(오류를 올림).
 - `ext.mysql`(결함 535)에서 정의를 읽는 곳(`getObjectDefinitionText`, `SHOW CREATE`)을 모두 보았다. 고친 것은 위 "MySQL·MariaDB 개체의 정의".
-  그대로 둔 것: 뷰(`MySQLView`, 오류를 올리고 다음에 다시 읽음), MariaDB 패키지(`MySQLPackage`, 오류와 "not found"를 올림), 이벤트(`MySQLEvent`,
+  그대로 둔 것: 뷰(`MySQLView`, 오류를 올리고 다음에 다시 읽음, 행이 없는 경우는 결함 538에서 고침), MariaDB 패키지(`MySQLPackage`, 오류와 "not found"를 올림), 이벤트(`MySQLEvent`,
   목록 행으로 만든 글), 이벤트 스케줄러의 이벤트 읽기(`MySQLEventDefinition`, 오류와 "not found"를 올림), 열·제약(`generateObjectDDL`)과
   파티션(표의 DDL). MariaDB도 같은 클래스를 쓴다(`ext.mysql` 안에 따로 된 MariaDB 하위 클래스 없음).
 
@@ -166,6 +192,9 @@ MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽
 - upstream은 주석으로 끝나는 DDL·정의 뒤에도 `;`를 붙였다(주석 안에 들어감). Chromite는 마지막 문의 끝에 둔다(`SQLUtils.getStatementEnd`).
 - upstream의 MySQL·MariaDB 트리거·시퀀스·프로시저는 읽지 못한 정의 자리에 오류 글을 두었고, 트리거·시퀀스·데이터베이스·표는 서버가 행을 주지 않으면
   설명 글을 정의로 썼다. Chromite는 정의를 비운 채 오류를 올린다.
+- upstream의 MySQL·MariaDB 트리거·프로시저·뷰·시퀀스·패키지는 새로 읽기 옵션을 따르지 않았고, 뷰는 행이 없으면 빈 정의를 읽은 것으로 두었으며, 뷰의
+  정의를 `SHOW CREATE VIEW`의 글(메타 세션의 현재 DB에 걸린 이름이 빠짐)로 썼다. Chromite는 새로 읽기에서 다시 읽고, 행이 없으면 오류를 올리고, 뷰의
+  질의를 저장된 질의로 써서 이름에 DB를 붙인다.
 
 ## 남은 것
 
@@ -196,15 +225,12 @@ MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽
     글에 없다(이 결함 전부터, 고치지 않음).
 - MySQL·MariaDB의 저장된 테이블 DDL은 서버의 `SHOW CREATE TABLE`이고(`MySQLTableBase.getDDL`) `getTableDDL`은 저장 전 새 테이블에만 쓰인다. 그
   경로에서는 서버를 읽지 않아 이 실패가 생기지 않는다.
-- MySQL·MariaDB(결함 535에서 본 것, 고치지 않음):
-  - 프로시저·함수의 정의 행에 글이 NULL이거나 행이 없으면 빈 정의(`""`)를 두고 쓴다(`MySQLProcedure.getDeclaration`). MySQL 문서는 정의를 볼
-    권한이 없으면 `Create Procedure`·`Create Function`이 NULL이라고 한다(시험하지 않음). 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
+- MySQL·MariaDB(결함 535·538에서 본 것, 고치지 않음):
+  - 프로시저·함수의 정의 행에 글이 NULL이거나 행이 없으면 빈 정의(`""`)를 두고 쓴다(`MySQLProcedure.getDeclaration`). 서버는 정의를 볼 권한이
+    없으면(실행 권한만 있음) `Create Procedure`·`Create Function`을 NULL로 준다. 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
-    따로 정한다.
-  - 뷰가 행 없이 읽히면(`MySQLView.loadAdditionalInfo`) 정의가 null인 채 읽기를 마친 것으로 둔다. 뷰 관리자를 고치는 다른 작업(결함 533)과
-    겹치지 않게 이 결함에서 고치지 않았다.
-  - 트리거의 정의는 새로 읽기 옵션(`OPTION_REFRESH`)을 따르지 않는다. 읽어 둔 정의는 다른 곳에서 바꾼 뒤에도 새로 고칠 때까지 남는다(PostgreSQL
-    결함 473과 같은 꼴, [postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)).
+    따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
+  - 이벤트(`MySQLEvent`)의 글은 이벤트 목록 행의 값으로 만들어 새로 읽기에서도 목록을 다시 읽기 전의 값이다(다른 연결의 `ALTER EVENT` 뒤).
 
 ## 확인 (2026-12-19, 결함 511)
 
@@ -350,6 +376,33 @@ MariaDB 11.8(앱에 번들된 드라이버)과 MySQL 8.4(이 PC에 이미 있던
   다시 연결한 뒤에도 같았다.
 - 여러 줄 오류 글과 서버가 행을 주지 않는 경우는 시험 서버에서 만들 수 없어 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 538)
+
+MariaDB 11.8(번들 드라이버)과 MySQL 8.4(이 PC에 이미 있던 MySQL Connector/J, 해시 확인, 내려받지 않음). 시험용 데이터베이스 `chr_538`에 표 `t`, 뷰
+`v_a`(`t`를 읽음)·`v_b`(`v_a`를 읽고 글자값 안에 `` `chr_538`.`v_a` ``가 있음)·`v_x`, 트리거·프로시저·함수, MariaDB에는 시퀀스·패키지를 두고,
+`chr_538x`에 `chr_538`의 개체를 읽는 뷰 `v_near`·`v_far`(하위 질의, 별칭)와 확인 옵션 뷰 `v_chk`(`ALGORITHM=MERGE … WITH CASCADED CHECK OPTION`)·
+`v_loc`(`WITH LOCAL CHECK OPTION`)를 두었다. 연결은 기본 DB가 `chr_538`인 것과 `chr_538x`인 것.
+
+- 새로 읽기: `_x` 개체의 DDL 탭을 연 뒤 두 번째 연결이 정의를 바꾸고(트리거 `+5`, `SELECT 5`, 뷰에 열 `id5`, 시퀀스 `START WITH 50 INCREMENT BY 5`,
+  패키지 본문 `RETURN 5`) DDL 탭과 Modify를 다시 열었다. 다음에 개체를 지우고 DDL 탭, Generate SQL ▸ DDL(트리거), Modify를 열었다. 다음에 다른 정의로
+  다시 만들고(`+6` 등) DDL 탭을 열었다. 노드는 새로 고치지 않았다.
+  - 고치기 전: 바꾼 뒤, 지운 뒤, 다시 만든 뒤 모두 처음 정의(`+2`, `SELECT 2`, 열 하나의 뷰, `start with 1`, `RETURN 2`)를 오류 없이 보였고, Modify도
+    처음 정의로 지우고 다시 만드는 스크립트였다(두 서버).
+  - 고친 뒤: 바꾼 뒤와 다시 만든 뒤에는 지금 정의를, 지운 뒤에는 서버 오류(트리거 1360, 프로시저·패키지 1305, 뷰·시퀀스 1146)를 DDL 탭과 Generate SQL·
+    Modify의 오류 창에 보였다(두 서버).
+- 뷰의 이름: 고치기 전 기본 DB `chr_538`인 연결에서 MySQL은 모든 뷰(`chr_538x`의 뷰 포함)의 질의에서 `chr_538`을 뺐고(`from v_a`), MariaDB는
+  `chr_538`의 뷰에서 그 DB와 뷰 이름의 DB를 뺐다(`VIEW v_a AS … from t`). 고친 뒤 모든 이름에 DB가 붙었다. 확인 옵션은 전후 같았다.
+  - 표 `t`와 뷰를 모두 지운 뒤(DB는 남김), 앱의 스크립트 나누기로 표의 DDL 탭 글을 `chr_538` 연결에서, 뷰 여섯의 DDL 탭 글을 `chr_538x` 연결에서
+    차례로 실행했다. 고치기 전: MariaDB는 `v_a`·`v_b`·`v_far`가 1146(`chr_538x.t`·`chr_538x.v_a` 없음, `v_a`를 못 만들어 `v_far`도), MySQL은 여섯이
+    모두 1146. 고친 뒤: 두 서버 모두 일곱 문장이 실행되어 각 개체가 제 DB에 만들어졌다(카탈로그로 확인). Generate SQL ▸ DDL로 일곱을 한 번에 만든 글은
+    `chr_538` 창에서 전후 모두 실행됐다. 다시 만든 뷰의 저장된 질의와 확인 옵션은 원래 뷰와 같았다(`VIEW_DEFINITION`의 MD5, `CHECK_OPTION`).
+- 바꾸지 않은 개체(표 `t`, 트리거·프로시저·함수, 시퀀스·패키지, MariaDB의 `chr_538x` 뷰 넷과 MySQL의 `v_loc`)의 DDL 탭, Generate SQL ▸ DDL, Modify
+  글은 고치기 전후 바이트까지 같았다. 데이터베이스를 새로 고친 뒤와 다시 연결한 뒤에도 같았다. 그 밖의 뷰 글은 이름에 DB가 붙은 줄만 달랐다.
+- 프로시저 정의를 볼 권한이 없는 사용자(시험용 사용자, `chr_538`에 `SELECT`·`EXECUTE`만, 끝에 지움): 두 서버 모두 프로시저·함수의 DDL 탭은 오류 없이 빈
+  글이고, Modify는 "The definition of chr_538.p_norm cannot be read." 오류 창이었다(이 결함에서 바꾸지 않음, 위 "남은 것"). 뷰의 DDL 탭은 저장된 질의가
+  비어 `SHOW CREATE VIEW`로 읽고, 서버 오류(1142 `SHOW VIEW command denied`)를 보였다.
+- 뷰가 행 없이 읽히는 경우(서버는 없는 뷰에 1146 오류를 줌)는 만들 수 없어 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -380,3 +433,7 @@ MariaDB 11.8(앱에 번들된 드라이버)과 MySQL 8.4(이 PC에 이미 있던
   정의가 없으면(행 없음) 설명 글 대신 오류(결함 535, `chromite/defect-535-mysql-read-error-body`). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의 트리거·시퀀스·프로시저·함수·데이터베이스·표·뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·
   Modify·스키마 비교·Agent의 DDL 도구, 프로시저 속성 저장(관리자의 `CREATE` 문)
+- 2026-12-20 MySQL·MariaDB 트리거·프로시저·함수·뷰·시퀀스·패키지가 새로 읽기 옵션이면 정의를 서버에서 다시 읽음, 뷰가 행 없이 읽히면 오류, 뷰의
+  질의를 저장된 질의로 쓰고 뷰 이름에 DB를 붙임(결함 538, `chromite/defect-538-mysql-view-trigger-refresh`). 회귀 테스트는 실행하지 않았다. 영향받을
+  수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의 트리거·프로시저·함수·뷰·시퀀스·패키지의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·
+  여러 개체 DDL·스키마 비교·Agent의 DDL 도구, 뷰 편집기의 정의(`MySQLViewManager`가 읽는 정의 글), 트리거·프로시저 속성 저장
