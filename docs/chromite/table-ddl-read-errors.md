@@ -10,7 +10,8 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
-MySQL·MariaDB 트리거·시퀀스·루틴·뷰처럼 개체 하나의 정의를 읽지 못하면 오류 글을 정의로 두지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다.
+MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
+자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 원본이 정말 없는 개체는 카탈로그로 가려 그 답을 둔다.
 이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
 MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
 
@@ -36,6 +37,7 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
 | `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
 | `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
 | `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
+| `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
 
 ## 설계 결정
 
@@ -136,6 +138,32 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
     (`USE`는 DB 이름을 받음), 뷰마다 연결을 여는 것은 무겁다.
   - 연결의 기본 DB가 아닌 DB의 뷰는 MariaDB에서 글이 전과 같다. 연결의 기본 DB의 뷰(두 서버)와 MySQL의 다른 DB 뷰는 이름에 DB가 붙는다(의도한 변경).
     표의 DDL(`SHOW CREATE TABLE`)은 서버가 표 이름에 DB를 붙이지 않아 전처럼 그 표의 DB에서 실행하는 글이다.
+- **Oracle 개체의 정의(결함 537).** 같은 꼴이 `ext.oracle`에도 있었다. 모두 정의 필드를 그대로 둔 채(또는 아무것도 돌려주지 않고) 오류를
+  올린다. 서버가 글을 주지 않은 경우는 MySQL과 같은 꼴의 "… definition not found"(또는 "… not found") 오류다.
+  - 구체화된 뷰(`OracleMaterializedView`)는 `DBMS_METADATA`로 DDL을 읽다 오류가 나면 서버 글을 담은 블록 주석(`Error generating materialized
+    view DDL: …`)을 정의 필드(`query`)에 두었다. 첫 DDL 탭부터 오류 없이 그 주석을 보였고, 새로 고치기 전에는 다시 만든 뒤에도 남았다.
+  - 테이블스페이스(`OracleTablespace`)는 오류를 로그에만 남기고 `-- EMPTY DDL`을 DDL로 두었다(같은 꼴). `OracleUtils.getDDL`(테이블·뷰·구체화된
+    뷰)도 `DBMS_METADATA`가 행을 주지 않으면 `-- EMPTY DDL`을 돌려주었다(뷰·구체화된 뷰는 그 글을 정의로 둠). `SELECT DBMS_METADATA.GET_DDL(…)
+    FROM DUAL`은 늘 행을 주고 없는 개체는 ORA-31603이라 행이 없는 경우는 시험 서버에서 만들 수 없었다(코드로만 확인).
+  - 뷰(`OracleView`)는 `DBMS_METADATA`가 거절하면(다른 스키마의 뷰를 `SELECT_CATALOG_ROLE` 없이 읽을 때 ORA-31603) `ALL_VIEWS`의 글로
+    `CREATE OR REPLACE VIEW`를 만든다(그대로 둠). 둘 다 글을 주지 않으면(지워진 뷰) `-- Oracle view definition is not available`을 정의로
+    돌려주었다. 이제 `DBMS_METADATA`의 오류를, 오류 없이 글이 없었으면 "definition not found" 오류를 올린다.
+  - Java 클래스(`OracleJavaClass`)는 원본 보기(`DBA_SOURCE`·`ALL_SOURCE`)에 줄이 없으면 `-- No source code found for Java class 이름`을 원본
+    필드에 두었다. 지운 클래스도 그 글이었고 다시 만든 뒤에도 남았다. 원본은 클래스 이름이 아니라 `ALL_JAVA_CLASSES.SOURCE`가 가리키는
+    `JAVA SOURCE`의 글이다(`CREATE JAVA SOURCE NAMED "SrcY" AS public class JY`의 `SOURCE`는 `SrcY`). 전에는 클래스 이름으로 찾아 이름이 다른
+    원본이 있어도 "없음"이었다. 줄이 없으면 카탈로그로 가른다.
+    - 클래스 행이 없으면 "Java class … not found" 오류.
+    - 그 `SOURCE`라는 `JAVA SOURCE`가 있는데 줄을 읽지 못했으면 "Source … of Java class … not found" 오류.
+    - 없으면 클래스 파일에서 올린 클래스(`CREATE JAVA CLASS USING BLOB`, loadjava의 `.class`)라 원본이 정말 없다. 전과 같은 주석을 원본으로
+      둔다. 시험 서버(23.26)에서 그런 클래스의 `SOURCE`는 디버그 정보가 없으면 `-`, 있으면 클래스 파일의 원본 파일 이름(`JBin2.java`)이었다.
+  - 패키지 안 루틴(`OracleProcedurePackaged`)은 본문에서 루틴을 찾지 못하면 `-- no definition found`를 정의로 돌려주었고, 본문이 없으면(명세만
+    있는 패키지, 지운 본문) 추출기가 null 본문에서 멈췄다(DDL 탭의 "Unexpected error (internal error)"). 본문이 없으면 "Body of package …
+    not found", 찾지 못하면 "Definition of … not found in the package body" 오류다. 패키지 안 루틴의 정의는 본문에만 있어서, 본문이 없는 것을
+    빈 정의로 두지 않았다.
+  - `OracleUtils.getSource`가 원본 보기에 줄이 없는 종류(뷰·구체화된 뷰)에 돌려주던 `-- ???? CUSTOM SOURCE`는 오류로 바꿨다. 그 종류는 이
+    메서드를 부르지 않는다(코드로만 확인).
+  - 그대로 둔 것(원본이 정말 없음, 서버를 읽지 않은 답): 기본 제공 형식(`OracleDataType`, 카탈로그의 `PREDEFINED = 'YES'`)의
+    `-- Source code not available`, `SOURCE`가 빈 Java 클래스의 `-- Source unavailable for …`.
 - **DDL을 보이는 곳의 오류.** DDL 보기와 Generate SQL ▸ DDL은 앱의 오류 창(`showError`)이라 첫 줄 다음에 `SQL Error [1222] [S0051]: …`,
   `State 55P03`처럼 서버의 글과 번호가 줄마다 보인다. DDL 탭은 같은 글을 한 줄 라벨로 보여 보통 폭에서 뒤(서버의 글, SQLSTATE)가 잘렸다. 탭에
   오류 창을 띄우지 않고(탭을 볼 때마다 창이 뜸) 같은 줄을 탭 가운데에 줄을 바꿔 보인다. 스키마 비교의 DDL 보기는 오류를 스크롤되는 글 상자에
@@ -184,6 +212,10 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
   그대로 둔 것: 뷰(`MySQLView`, 오류를 올리고 다음에 다시 읽음, 행이 없는 경우는 결함 538에서 고침), MariaDB 패키지(`MySQLPackage`, 오류와 "not found"를 올림), 이벤트(`MySQLEvent`,
   목록 행으로 만든 글), 이벤트 스케줄러의 이벤트 읽기(`MySQLEventDefinition`, 오류와 "not found"를 올림), 열·제약(`generateObjectDDL`)과
   파티션(표의 DDL). MariaDB도 같은 클래스를 쓴다(`ext.mysql` 안에 따로 된 MariaDB 하위 클래스 없음).
+- `ext.oracle`(결함 537)에서 정의·원본·DDL을 읽는 곳(`getObjectDefinitionText`, `getExtendedDefinitionText`, `getDDL`, `getSource`, `fetchDDL`)과
+  그 `catch`를 모두 보았다. 고친 것은 위 "Oracle 개체의 정의". 그대로 둔 것: 테이블(`DBMS_METADATA`가 거절하면 서버의 거절과 "빠질 수 있음"을
+  머리 주석으로 밝힌 사전 뷰 DDL, 앱 변경 159의 설계), 인덱스(`OracleTableIndex`, 오류를 올림), 시퀀스·작업(모델 값으로 만든 글), 스케줄러
+  작업(오류를 올림), 사용자·스키마 DDL(코드가 만든 머리 주석). YashanDB의 뷰·구체화된 뷰·테이블스페이스는 이 메서드를 재정의해 바뀌지 않는다.
 
 ## upstream 대비 변경점
 
@@ -195,6 +227,9 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
 - upstream의 MySQL·MariaDB 트리거·프로시저·뷰·시퀀스·패키지는 새로 읽기 옵션을 따르지 않았고, 뷰는 행이 없으면 빈 정의를 읽은 것으로 두었으며, 뷰의
   정의를 `SHOW CREATE VIEW`의 글(메타 세션의 현재 DB에 걸린 이름이 빠짐)로 썼다. Chromite는 새로 읽기에서 다시 읽고, 행이 없으면 오류를 올리고, 뷰의
   질의를 저장된 질의로 써서 이름에 DB를 붙인다.
+- upstream의 Oracle 구체화된 뷰·테이블스페이스는 읽지 못한 DDL 자리에 오류 글·`-- EMPTY DDL`을 두었고, 뷰·Java 클래스·패키지 안 루틴은 정의가
+  없으면 설명 주석을 정의로 썼다(Java 클래스는 원본을 클래스 이름으로 찾았다). Chromite는 오류를 올리고, 원본이 정말 없는 Java 클래스만
+  카탈로그로 가려 주석을 둔다.
 
 ## 남은 것
 
@@ -231,6 +266,28 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
     따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
   - 이벤트(`MySQLEvent`)의 글은 이벤트 목록 행의 값으로 만들어 새로 읽기에서도 목록을 다시 읽기 전의 값이다(다른 연결의 `ALTER EVENT` 뒤).
+- Oracle(결함 537에서 본 것, 고치지 않음):
+  - 원본 보기에 줄이 없으면 `OracleUtils.getSource`는 null을 돌려주고, 독립 프로시저·함수(`OracleProcedureStandalone`), 트리거(`OracleTrigger`),
+    형식(`OracleDataType`), 패키지(`OraclePackage`)는 그 null을 정의로 돌려준다. 두지 않으므로 다음 읽기가 다시 읽는다. 지운 개체는 "not
+    found" 오류가 맞지만 패키지·형식의 본문은 정말 없을 수 있어(명세만) 가르는 기준을 따로 정해야 한다.
+  - `OracleUtils`의 의존 DDL 읽기(테이블의 인덱스·제약·외래 키·트리거·권한, 사용자의 권한)는 오류가 나면 디버그 로그만 남기고 빈 글을 돌려준다
+    (결함 511의 "말없이 빠짐" 꼴). 사용자 DDL(`OracleUser`)은 `DBMS_METADATA`가 행을 주지 않으면 `CREATE USER` 없이 쓴다.
+  - 뷰의 `ALL_VIEWS` 대체 글은 뷰 행이 없어도 지우지 않는다. `DBMS_METADATA`가 거절하는 계정에서 대체 글을 한 번 읽은 뒤 뷰가 지워지면 새로
+    고칠 때까지 그 글이 쓰인다.
+- 다른 드라이버의 같은 꼴(결함 537에서 찾음, 고치지 않음). 메타 모델이 돌려준 글은 Generic 개체가 정의 필드에 둔다(`GenericView.ddl`,
+  `GenericProcedure.source`, `GenericTrigger.source`). 그래서 "돌려줌"도 새로 고치기 전까지 남는다.
+  - 읽기 오류를 자리 글로 바꿈: CUBRID 뷰(`CubridMetaModel.getViewDDL`, 오류는 로그만), DuckDB 뷰(`DuckMetaModel`, 오류는 경고만),
+    Ocient 뷰(`OcientMetaModel.getViewDDL`, 오류면 Generic의 "not available"), Altibase(`AltibaseMetaModel`: `DBMS_METADATA` 오류를 삼키고 카탈로그로,
+    글이 너무 길면 `-- DDL is too long to be fetched.`를 정의로 둠, 동의어의 대상을 읽지 못하면 대상 없는 `CREATE SYNONYM`), ShardSphere 스트림
+    (`StreamTable`, `ContinuousObject`), IoTDB 표(`IoTDBTableMetaModel`, 열 정보를 읽지 못하면 `DROP TABLE`만 남은 DDL).
+  - 행이 없으면 자리 글: DB2 i 뷰·루틴(`DB2IMetaModel`), DB2 z/OS 뷰(`DB2ZOSMetaModel`), Exasol 뷰(`ExasolView`, 행이 없으면 시스템 개체로 봄),
+    H2 뷰(`H2MetaModel`), HANA 뷰·루틴·트리거(`HANAMetaModel`), HSQLDB 뷰·루틴(`HSQLMetaModel`), Netezza 뷰·루틴(`NetezzaMetaModel`), Trino 뷰
+    (`TrinoMetaModel`), Mimer(`MimerUtils`의 `SOURCE_NOT_AVAILABLE`, 뷰는 `CREATE VIEW … AS` 머리 뒤에 붙음), SQL Server의 Generic 모델(Sybase·
+    SQL Anywhere 루틴, `SQLServerMetaModel`), SQL Server 테이블 형식이 카탈로그에 없을 때(`SQLServerDataType`, `-- Error generating table DDL`),
+    GizmoSQL 뷰(`GizmoSQLMetaModel`, 오류 글에 `Catalog Error`가 있으면 "지원하지 않음" 글).
+  - 원본이 정말 없거나 지원하지 않음(같은 꼴이 아님): CUBRID Java 루틴·새 트리거, Altibase 패키지 안 루틴·본문 없는 패키지, Generic 메타 모델의
+    기본값, YashanDB(`-- EMPTY DDL`, `-- ??? CUSTOM SOURCE`, 기본 제공 형식), DB2·Derby의 지원하지 않는 개체, PostgreSQL 새 이벤트 트리거.
+  - PostgreSQL·KingbaseES 집계 함수의 읽기 오류 주석은 정의 필드에 둔다(결함 521의 설계, [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).
 
 ## 확인 (2026-12-19, 결함 511)
 
@@ -403,6 +460,28 @@ MariaDB 11.8(번들 드라이버)과 MySQL 8.4(이 PC에 이미 있던 MySQL Con
   비어 `SHOW CREATE VIEW`로 읽고, 서버 오류(1142 `SHOW VIEW command denied`)를 보였다.
 - 뷰가 행 없이 읽히는 경우(서버는 없는 뷰에 1146 오류를 줌)는 만들 수 없어 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 537)
+
+Oracle AI Database 26ai Free(23.26), 시험용 사용자(스키마) `CHR_537`(로그인 없음)에 표 `T`, 구체화된 뷰 `MV_NORM`·`MV_X`, 뷰 `V_NORM`·`V_X`,
+`JAVA SOURCE` `JNorm`·`JX`·`SrcY`(클래스 `JY`)와 클래스 파일에서 올린 클래스 `JBin`(디버그 정보 없음)·`JBin2`(있음), 패키지 `PKG_X`·`PKG_Y`(본문
+있음)·`PKG_NB`(명세만), 테이블스페이스 `CHR_537_TS`를 두었다. 앱을 새로 띄워 정상 개체의 DDL 탭과 Generate SQL ▸ DDL을 연 뒤 목록을 읽고(정의는
+읽지 않음), 두 번째 세션이 `MV_X`·`V_X`·`JX`(원본)·`CHR_537_TS`·`PKG_Y` 본문을 지웠다. 그다음 DDL 탭을 두 번(문서를 닫고 다시 염), Generate
+SQL ▸ DDL을 차례로 열고, 두 번째 세션이 다른 글로 다시 만든 뒤 같은 모델 개체(새로 고치지 않음)의 DDL 탭을 다시 열었다.
+
+- 고치기 전: 구체화된 뷰는 첫 DDL 탭부터 오류 없이 `/* Error generating materialized view DDL: SQL Error [31603] … */`를, 테이블스페이스는
+  `-- EMPTY DDL`을, Java 클래스는 `-- No source code found for Java class JX`를 DDL로 보였고 Generate SQL ▸ DDL도 같은 글이었다. 다시 만든 뒤에도
+  셋 다 그 글이 남았다. 뷰는 `-- Oracle view definition is not available`(다시 만든 뒤에는 지금 정의), `PKG_Y`의 `P3`와 `PKG_NB`의 `P2`는
+  "Unexpected error (internal error)"였다. `JY`는 원본(`SrcY`)이 있는데도 "No source code found"였다.
+- 고친 뒤: DDL 탭은 두 번 다 서버 오류(ORA-31603, 구체화된 뷰·뷰·테이블스페이스), `Java class CHR_537.JX not found`, `Body of package
+  CHR_537.PKG_Y not found`였고, Generate SQL ▸ DDL은 같은 오류 창이었다. 다시 만든 뒤에는 새로 고치지 않아도 지금 정의(`… WHERE ID > 0`의
+  구체화된 뷰·뷰, `return 5`의 `JX`, `SIZE 9437184`의 테이블스페이스, 새 본문의 `P3`)를 보였다. `JY`는 `SrcY`의 글, `P2`는 `Body of package
+  CHR_537.PKG_NB not found`였다.
+- 정상 개체(`MV_NORM`, `V_NORM`, `T`, `JNorm`, `JBin`, `JBin2`, `USERS` 테이블스페이스, `PKG_X`의 `P1`)의 DDL 탭 글과 네 개체의 Generate SQL ▸
+  DDL 글은 고치기 전후 바이트까지 같았다. `JBin`·`JBin2`는 전처럼 `-- No source code found for Java class …`(원본이 정말 없음)다.
+  구체화된 뷰를 새로 고친 뒤, 연결을 끊고 다시 연결한 뒤에도 DDL 탭이 지금 정의였다.
+- `DBMS_METADATA`가 행을 주지 않는 경우, Java 원본이 있는데 줄을 읽지 못하는 경우, 다른 스키마의 뷰를 `SELECT_CATALOG_ROLE` 없이 읽는 경우는
+  시험하지 않았다(코드로만 확인).
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -437,3 +516,8 @@ MariaDB 11.8(번들 드라이버)과 MySQL 8.4(이 PC에 이미 있던 MySQL Con
   질의를 저장된 질의로 쓰고 뷰 이름에 DB를 붙임(결함 538, `chromite/defect-538-mysql-view-trigger-refresh`). 회귀 테스트는 실행하지 않았다. 영향받을
   수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의 트리거·프로시저·함수·뷰·시퀀스·패키지의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·
   여러 개체 DDL·스키마 비교·Agent의 DDL 도구, 뷰 편집기의 정의(`MySQLViewManager`가 읽는 정의 글), 트리거·프로시저 속성 저장
+- 2026-12-20 Oracle 구체화된 뷰·테이블스페이스가 읽지 못한 DDL 자리에 오류 글·`-- EMPTY DDL`을 두지 않고 오류를 올림, 뷰·Java 클래스·패키지 안
+  루틴이 정의가 없으면 설명 주석 대신 오류, Java 클래스의 원본을 `ALL_JAVA_CLASSES.SOURCE`의 이름으로 읽고 원본이 정말 없는 클래스는 카탈로그로
+  가림(결함 537, `chromite/defect-537-oracle-read-error-cache`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle(과 Oracle 모델을
+  쓰는 YashanDB의 패키지 안 루틴)의 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마
+  비교·Agent의 DDL 도구, Oracle 스키마 DDL의 뷰

@@ -20,12 +20,17 @@ package com.seizia.chromite.ext.oracle.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -34,6 +39,7 @@ import com.seizia.chromite.model.struct.DBSObjectState;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Map;
 
 /**
@@ -43,8 +49,16 @@ import java.util.Map;
  * 서버에 없으면 null을 주어 노드가 빠진다. 지우고 다시 만든 클래스의 속성도 복사되도록 행에서 읽는 필드는 final이 아니다
  * (캐시의 복사는 final 필드를 건너뛴다).
  *
+ * 원본 글({@link #getObjectDefinitionText})은 이 클래스를 만든 {@code JAVA SOURCE}의 글이다. 그 이름은 {@code ALL_JAVA_CLASSES.SOURCE}다
+ * (클래스 이름과 다를 수 있다: {@code CREATE JAVA SOURCE NAMED "Src" AS public class C}). 원본 보기에 줄이 없으면 카탈로그로 가른다: 클래스가
+ * 있고 그 {@code SOURCE}라는 {@code JAVA SOURCE}가 없으면 클래스 파일에서 올린 클래스라 원본이 정말 없다(그 답을 둔다). 클래스가 없거나
+ * 원본이 있는데 줄을 읽지 못했으면 오류를 올리고 아무것도 두지 않아, 다음 읽기가 서버에서 다시 읽는다.
+ *
  * 변경 이력:
  * - 2026-12-20 새로 고침이 캐시로 자기 행을 다시 읽음, 지워졌으면 null (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 원본을 {@code SOURCE} 열의 이름으로 읽음(클래스 이름으로 찾아 이름이 다른 원본을 "없음"으로 보였다). 원본 줄이 없을 때
+ *   "원본 없음" 주석을 늘 원본으로 두지 않고 카탈로그로 가름: 지운 클래스·원본도 새로 고치기 전까지 그 주석이었고 다시 만든 뒤에도 남았다
+ *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  */
 public class OracleJavaClass extends OracleSchemaObject implements OracleSourceObject, DBPRefreshableObject {
 
@@ -78,7 +92,7 @@ public class OracleJavaClass extends OracleSchemaObject implements OracleSourceO
         this.isFinal = JDBCUtils.safeGetBoolean(dbResult, "IS_FINAL", OracleConstants.YES);
         this.isStatic = JDBCUtils.safeGetBoolean(dbResult, "IS_STATIC", OracleConstants.YES);
         this.isDebug = JDBCUtils.safeGetBoolean(dbResult, "IS_DEBUG", OracleConstants.YES);
-        this.sourceName = JDBCUtils.safeGetString(dbResult, "NAME");
+        this.sourceName = JDBCUtils.safeGetString(dbResult, "SOURCE");
         this.superClass = JDBCUtils.safeGetString(dbResult, "SUPER");
     }
 
@@ -163,11 +177,40 @@ public class OracleJavaClass extends OracleSchemaObject implements OracleSourceO
         if (CommonUtils.isEmpty(sourceName)) {
             return "-- Source unavailable for " + getName();
         }
-        sourceCode = OracleUtils.getSource(monitor, this, false, false);
-        if (CommonUtils.isEmpty(sourceCode)) {
-            sourceCode = "-- No source code found for Java class " + getName();
+        String source = OracleUtils.getSource(monitor, this, false, false);
+        if (CommonUtils.isEmpty(source)) {
+            checkNoSource(monitor);
+            source = "-- No source code found for Java class " + getName();
         }
+        sourceCode = source;
         return sourceCode;
+    }
+
+    /**
+     * Returns when the catalog says the class really has no source: it exists and no JAVA SOURCE has the name of its
+     * SOURCE column (a class loaded from a class file). Throws when the class is gone, or its source exists and was not read.
+     */
+    private void checkNoSource(@NotNull DBRProgressMonitor monitor) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Check the source of Java class " + getName())) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT c.SOURCE, (SELECT COUNT(*) FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "OBJECTS") + " o " +
+                    "WHERE o.OWNER = c.OWNER AND o.OBJECT_NAME = c.SOURCE AND o.OBJECT_TYPE = 'JAVA SOURCE') " +
+                    "FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "JAVA_CLASSES") + " c WHERE c.OWNER = ? AND c.NAME = ?")) {
+                dbStat.setString(1, getSchema().getName());
+                dbStat.setString(2, getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    if (!dbResult.next()) {
+                        throw new DBException("Java class " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found");
+                    }
+                    if (dbResult.getInt(2) > 0) {
+                        throw new DBException("Source " + dbResult.getString(1) + " of Java class " +
+                            getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found");
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
     }
 
     @Override

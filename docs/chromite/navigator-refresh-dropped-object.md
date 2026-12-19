@@ -138,7 +138,7 @@
 | `SQLServerDatabaseFile`, `SQLServerFilegroup` | `ext.mssql` | 자기 행 다시 읽기 | 맞음 | `SQLServerDatabaseFile.java:334`, `SQLServerFilegroup.java:228`(없으면 null) |
 | `SQLServerDatabase`, `SQLServerSchema`, `SQLServerTableColumn`, `SQLServerAgent` | `ext.mssql` | 없음(`return this`) | 남음 | `SQLServerDatabase.java:300`, `SQLServerSchema.java:205`, `SQLServerTableColumn.java:373`, `SQLServerAgent.java:242` |
 | `SQLServerDataSource` | `ext.mssql` | — | 연결 | `SQLServerDataSource.java:649` |
-| Oracle 파티션·하위 파티션, 패키지, Java 클래스, 스케줄러 작업 | `ext.oracle` | 결함 515에서 고침 | 맞음 | `OracleTablePartition.java:509`, `OracleTablePhysical.java:339`, `OraclePackage.java:206`, `OracleJavaClass.java:180`, `OracleSchedulerJob.java:825` |
+| Oracle 파티션·하위 파티션, 패키지, Java 클래스, 스케줄러 작업 | `ext.oracle` | 결함 515에서 고침 | 맞음 | `OracleTablePartition.java:509`, `OracleTablePhysical.java:339`, `OraclePackage.java:206`, `OracleJavaClass.java:223`, `OracleSchedulerJob.java:825` |
 | `OracleTableBase`, `OracleTable`, `OracleView`, `OracleMaterializedView`, `OracleProcedureStandalone` | `ext.oracle` | 스키마 테이블·루틴 캐시 | 맞음 | `OracleTableBase.java:272`, `OracleTable.java:363`, `OracleView.java:260`, `OracleMaterializedView.java:327`, `OracleProcedureStandalone.java:152` |
 | `OracleGrantee`, `OracleRole`, `OracleUser`, `OracleSchema` | `ext.oracle` | 없음(`return this`) | 남음 | `OracleGrantee.java:76`, `OracleSchema.java:574`(결함 515 "남은 것") |
 | `OracleTablespace` | `ext.oracle` | 자기 행 다시 읽기 | 맞음 | `OracleTablespace.java:480` |

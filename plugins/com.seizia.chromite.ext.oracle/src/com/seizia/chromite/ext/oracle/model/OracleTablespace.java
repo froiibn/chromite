@@ -60,6 +60,9 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-15 새 테이블스페이스 객체, 이름 바꾸기({@link DBPNamedObject2}), 지원 판단, 행 다시 읽기, 파일 캐시 공개(앱 변경 #127,
  *   docs/chromite/oracle-storage.md)
+ * - 2026-12-20 {@link #getObjectDefinitionText}: DDL을 읽지 못하면(오류, 글 없음) {@code -- EMPTY DDL}을 DDL로 두지 않고 오류를 올림. 다음 읽기는
+ *   서버에서 다시 읽는다. 전에는 오류를 로그에만 남기고 그 글을 새로 고치기 전까지 DDL로 썼다(지우고 다시 만든 테이블스페이스도)
+ *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  */
 public class OracleTablespace extends OracleGlobalObject implements DBPRefreshableObject, DBPObjectStatistics, DBPScriptObject, DBPNamedObject2
 {
@@ -606,7 +609,7 @@ public class OracleTablespace extends OracleGlobalObject implements DBPRefreshab
         }
         String objectType = "TABLESPACE";
         String objectName = getName();
-        String ddl = null;
+        String ddl;
         try (final JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load source code for " + objectType + " '" + objectName + "'")) {
             if (this.getDataSource().isAtLeastV9()) {
                 try {
@@ -621,10 +624,10 @@ public class OracleTablespace extends OracleGlobalObject implements DBPRefreshab
             }
             ddl = OracleUtils.fetchDDL(session, objectType, objectName);
         } catch (SQLException e) {
-            log.error("Can't fetch DDL for " + objectType + ":" + objectName, e);
+            throw new DBDatabaseException(e, getDataSource());
         }
         if (ddl == null) {
-            ddl = "-- EMPTY DDL";
+            throw new DBException("Tablespace " + DBUtils.getQuotedIdentifier(this) + " definition not found");
         }
         ddlStringHolder = ddl.trim();
         return ddlStringHolder;

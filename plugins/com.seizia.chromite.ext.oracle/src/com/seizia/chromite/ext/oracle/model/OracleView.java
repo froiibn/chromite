@@ -46,6 +46,15 @@ import java.util.Map;
 
 /**
  * OracleView
+ *
+ * 설계(Chromite): DDL 글({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}로 읽는다. 그것이 거절하면(다른 스키마의 뷰,
+ * {@code SELECT_CATALOG_ROLE} 없음) {@code ALL_VIEWS}의 글로 {@code CREATE OR REPLACE VIEW}를 만든다. 둘 다 글을 주지 않으면 설명 주석을
+ * 정의로 돌려주지 않고 {@code DBMS_METADATA}의 오류(오류 없이 글이 없었으면 "definition not found" 오류)를 올린다. 지워진 뷰의 DDL 탭·
+ * Generate SQL이 오류 없이 주석 한 줄을 뷰의 정의처럼 보였다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 정의를 읽지 못하면 {@code -- Oracle view definition is not available} 대신 오류 (결함 537,
+ *   docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  */
 public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView {
     private static final Log log = Log.getLog(OracleView.class);
@@ -141,6 +150,7 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
             newFormat = (OracleDDLFormat) options.get(OracleConstants.PREF_KEY_DDL_FORMAT);
         }
 
+        DBException readError = null;
         if (viewText == null || (currentDDLFormat != newFormat && isPersisted())) {
             try {
                 if (viewText == null || !isFormatInOptions) {
@@ -150,13 +160,19 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
                     currentDDLFormat = newFormat;
                 }
             } catch (DBException e) {
+                // The text of ALL_VIEWS stands in below: DBMS_METADATA refuses another schema's view to an account
+                // without SELECT_CATALOG_ROLE (ORA-31603)
+                readError = e;
                 log.warn("Error getting view definition from system package", e);
             }
         }
         if (CommonUtils.isEmpty(viewText)) {
             loadAdditionalInfo(monitor);
             if (CommonUtils.isEmpty(viewSourceText)) {
-                return "-- Oracle view definition is not available";
+                if (readError != null) {
+                    throw readError;
+                }
+                throw new DBException("View " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
             }
             return viewSourceText;
         }
