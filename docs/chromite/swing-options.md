@@ -90,11 +90,42 @@ Swing 쿼리 창은 이 값을 넘기지 않아 엔진 기본값을 썼고, 그�
 
 결과 표는 가져올 때 값을 표시 글자로 바꿔 두므로(`ResultSetGridReceiver`) 다음 실행부터 보인다.
 이진 값 표시 형식은 결과 표에서도 바꾼다: 이진·이진 LOB 칸의 오른쪽 클릭 "이진 표시 형식" › 텍스트 / 16진수 / Base64(SWT `BinaryFormatAction`).
-연결이 Query Results 값을 따로 두었으면 그 연결 값을, 아니면 전체 값을 바꾸고 결과를 다시 읽는다. 다시 읽을 수 없는 결과(저장하지 않은 변경을 두기로 함,
+메뉴의 표시는 값이 보이는 형식(연결 저장소가 읽는 값, 아래 "이진 값 표시 형식의 기본값")이다. 연결이 이진 표시 형식을 따로 두었거나 그 드라이버가
+기본값을 두면(SQL Server) 그 연결 값을, 아니면 전체 값을 바꾸고 결과를 다시 읽는다. 다시 읽을 수 없는 결과(저장하지 않은 변경을 두기로 함,
 읽는 중, 다시 실행할 쿼리 없음)는 상태 줄에 "쿼리를 다시 실행하면 보인다"고 알린다. 글자 LOB(CLOB)와 다른 형식의 칸에는 메뉴가 보이지 않는다.
 16진수 형식에서 친 글자(열 필터 팝업, 저장한 필터 읽기, 데이터 가져오기. 이진 칸은 칸 편집기·값 패널로 글자를 넣지 않는다)는 앞에 `0x`·`0X`가 있어도 되고,
 16진수 숫자가 아닌 글자나 홀수 개의 숫자는 받지 않는다(`BinaryFormatterHex.toBytes`). 텍스트 형식은 글자 하나가 바이트 하나(ISO 8859-1)이지만 제어 바이트를
 공백으로 보여 칸 글자로 같은 바이트를 다시 만들 수 없다([swing-grid-column-filters.md](swing-grid-column-filters.md) "이진 값").
+
+#### 이진 값 표시 형식의 기본값
+
+SQL Server 연결은 이진 값(binary·varbinary·`rowversion`)을 16진수로 보이는 것이 기본값이다(사용자 결정 2026-12-19, 결함 500). 다른 데이터베이스는 텍스트다.
+16진수는 Options와 결과 표 메뉴의 "16진수"(`BinaryFormatterHex`, 앞에 `0x`를 붙이지 않음)이고, 친 글자는 `0x`가 있어도 된다(위).
+
+- 어디서: `ext.mssql` `plugin.xml`의 드라이버 기본값 `@chromite-default-resultset.binary.representation=hex`. 이 값은 JDBC 속성으로 가지 않고
+  연결 설정 저장소의 기본값 층에 들어간다(`DataSourcePreferenceStore` 생성자, `DriverDescriptor`가 `@chromite-` 속성을 드라이버 속성에서 뺌).
+  MySQL 등이 날짜 원본 형식 기본값을 두는 것과 같은 방법이다.
+- 드라이버: `sqlserver` 공급자의 SQL Server·Azure SQL Server·Babelfish via TDS(모두 `SQLServerDataSource`)와, `mssql` 공급자의 SQL Server (Old driver, jTDS).
+  대체된 옛 드라이버(`jtds`, `mssql_jdbc_*`)에는 두지 않는다: 그 연결은 읽을 때 대체 드라이버로 열린다(`DataSourceSerializerModern.getReplacementDriver`).
+  같은 `mssql` 공급자의 Sybase·SAP ASE 드라이버에는 두지 않았다(다른 데이터베이스). 사용자가 만든 드라이버에는 기본값이 없다.
+- 값을 찾는 순서(`SimplePreferenceStore.getString`):
+  1. 연결의 값(연결 Settings 탭에서 Query Results 페이지를 켜고 고른 값, SQL Server 결과 표 메뉴에서 고른 값)
+  2. Options > Query Results에 저장된 값(전역 저장소에 값이 있을 때, 곧 16진수·Base64)
+  3. 드라이버 기본값(SQL Server 16진수)
+  4. 모델 기본값(텍스트, `ModelPreferences`)
+- Options에서 고른 텍스트는 저장되지 않는다: 전역 저장소는 기본값과 같은 값을 지운다(`BundlePreferenceStore.putString`). 그래서 전역 텍스트는 손대지 않은
+  것과 같아 SQL Server는 16진수로 보인다. SQL Server를 텍스트로 보려면 그 연결의 결과 표 메뉴나 Query Results 페이지에서 텍스트를 고른다. 이 값은
+  드라이버 기본값과 달라 연결 설정 파일에 저장된다(`DataSourceSerializerModern`은 기본값과 다른 값만 저장).
+- Mimer는 연결할 때 16진수를 연결의 값으로 쓴다(`MimerDataSource`, 아래 "연결별 설정"). SQL Server는 그렇게 하지 않았다: 연결의 값은 전역 16진수·Base64보다
+  앞서고, 연결에서 고른 텍스트는 모델 기본값과 같아 저장되지 않으므로 다시 시작한 뒤 다시 16진수가 된다.
+- 결과 표의 "이진 표시 형식" 메뉴(`ResultSetViewerPanel.fillBinaryFormatMenu`, `getBinaryFormatStore`): 표시는 연결 저장소가 읽는 값이다. 드라이버
+  기본값이 있는 연결(SQL Server)에서 고른 형식은 늘 그 연결에 쓴다. 전역 저장소는 텍스트를 담지 못해(위) 거기 쓰면 "텍스트"가 보이지 않기 때문이다.
+  그래서 SQL Server에서 고른 형식은 그 연결에만 적용되고, 연결 Settings 탭의 Query Results 페이지가 켜진 채로 보인다. 드라이버 기본값이 없는 연결은
+  전처럼 자기 값이 없으면 전체 값을 바꾼다.
+  - SQL Server 메뉴에서 고른 16진수는 드라이버 기본값과 같아 연결 설정 파일에 저장되지 않는다. Options가 16진수·Base64일 때 SQL Server에서 16진수를
+    고르면 다시 시작한 뒤 Options의 값을 따른다.
+- 연결 Settings 탭에서 페이지를 끄면 페이지는 연결이 자기 값 없이 따르는 값(Options의 값, Options가 모델 기본값으로 둔 키는 드라이버 기본값)을 보인다
+  (`ConnectionSettingsOverrides.getFollowedSettings`). SQL Server 연결의 Query Results 페이지는 Options가 텍스트이면 16진수를 보인다.
 
 ### Options > Connection Types (`ConnectionTypesPage`)
 
@@ -203,7 +234,7 @@ SWT는 설정 페이지 중 일부(`TargetPrefPage`를 쓰는 페이지)를 연�
 |---|---|---|
 | 페이지 틀 | `SettingsPage` | 페이지의 키 목록(`getKeys`), 저장소에서 읽기(`load`), 쓰기(`save(Writer)`), 연결 값 지우기(`clear`), 다시 연결 필요 여부(`isAppliedWithoutReconnect`). Options와 연결 대화상자가 같은 클래스를 쓴다 |
 | 쓰기 방식 | `SettingsPage.Writer` | 전역: 바뀐 값만 쓰고 바뀐 것이 있으면 저장. 연결별: 모든 값을 연결의 값으로 씀(전역과 같은 값도: 나중에 전역을 바꿔도 이 연결은 그대로). 빈 칸이 기본값인 글자(구분 기호, 매개 변수 접두사)는 연결이면 기본값 자체를 씀 |
-| 연결 대화상자 탭 | `ConnectionSettingsOverrides` | Options > Settings 탭. 왼쪽 목록(Tools > Options와 같은 `JList` + `CardLayout`, 아래 "연결 Settings 탭의 페이지 목록 (#150)")에 페이지, 페이지마다 "이 연결에 다른 설정 사용" 확인란. 끄면 Options의 값을 보이고 고칠 수 없음. 켠 페이지 목록에 확인 표시 |
+| 연결 대화상자 탭 | `ConnectionSettingsOverrides` | Options > Settings 탭. 왼쪽 목록(Tools > Options와 같은 `JList` + `CardLayout`, 아래 "연결 Settings 탭의 페이지 목록 (#150)")에 페이지, 페이지마다 "이 연결에 다른 설정 사용" 확인란. 끄면 연결이 따르는 값(Options의 값, Options가 기본값인 키는 드라이버 기본값, "이진 값 표시 형식의 기본값")을 보이고 고칠 수 없음. 켠 페이지 목록에 확인 표시 |
 | 페이지 | `SqlExecutionOptionsPage`, `ResultSetOptionsPage`, `ContentOptionsPage`, `DataFormatOptionsPage`, `ConnectionErrorsOptionsPage`, `MetadataOptionsPage`, `ClientIdentificationOptionsPage`, `CodeCompletionOptionsPage`, `DataTransferOptionsPage`, `OracleOptionsPage`·`AltibaseOptionsPage`·`CubridOptionsPage`(그 데이터베이스 연결만) | 아래 각 절 |
 | 전역 저장소 | `SettingsPage.getGlobalStore` | 페이지의 전역 값이 있는 저장소. 기본은 플랫폼 저장소, Data Transfer는 데이터 전송 번들 저장소. Options의 OK와 연결 페이지를 끌 때 보이는 값이 이것을 쓴다 |
 | 전역만 있는 페이지 | `ConnectionsOptionsPage`, `DriversOptionsPage`, `NavigatorOptionsPage`, `NotificationsOptionsPage`, `LogsOptionsPage`, `MimerOptionsPage` | 모델이 플랫폼 저장소에서만 읽는 키. 같은 틀(`SettingsPage`)을 쓰고 Options에만 넣음 |
@@ -1414,6 +1445,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   회귀 테스트는 실행하지 않았다.
 - 2026-12-19 이진 표시 형식의 글자 읽기: 16진수 형식은 숫자가 아닌 글자와 홀수 개의 숫자를 받지 않고, 텍스트 형식은 0xA1–0xFF 글자를 같은 바이트로 읽음
   (위 "Options > Query Results", 결함 492, `chromite/defect-492-binary-text-parsers`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 SQL Server 연결의 이진 값 표시 형식 기본값이 16진수(드라이버 기본값). 결과 표 "이진 표시 형식" 메뉴의 표시가 값이 보이는 형식을 따르고
+  드라이버 기본값이 있는 연결에서 고른 형식은 그 연결에 씀, 연결 Settings 탭의 끈 페이지가 연결이 따르는 값을 보임(위 "이진 값 표시 형식의 기본값",
+  결함 500, `chromite/defect-500-mssql-binary-hex`). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 

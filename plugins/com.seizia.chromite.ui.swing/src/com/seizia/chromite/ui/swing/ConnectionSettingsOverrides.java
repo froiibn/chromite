@@ -23,6 +23,7 @@ import com.seizia.chromite.ext.cubrid.CubridDataSourceProvider;
 import com.seizia.chromite.ext.oracle.OracleDataSourceProvider;
 import com.seizia.chromite.model.DBPDataSourceProvider;
 import com.seizia.chromite.model.connection.DBPDataSourceType;
+import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.registry.DataSourceDescriptor;
 import com.seizia.chromite.ui.swing.internal.SettingsMessages;
@@ -43,8 +44,9 @@ import java.util.Set;
  * <ul>
  *     <li>페이지는 Options와 같은 {@link SettingsPage} 클래스다(Query Execution, Query Results, Binary and LOB, Data Formats, Errors and Timeouts,
  *     Metadata, Client Identification, Code Completion, Data Transfer, Oracle·Altibase·CUBRID 연결이면 그 데이터베이스 페이지). 페이지마다 위에
- *     "이 연결에 다른 설정 사용" 확인란이 있다(SWT의 "Enable datasource-specific settings"). 끄면 페이지는 Options의 값을 보이고 고칠 수 없다.
- *     Options의 값은 페이지의 전역 저장소({@link SettingsPage#getGlobalStore})에서 읽는다.</li>
+ *     "이 연결에 다른 설정 사용" 확인란이 있다(SWT의 "Enable datasource-specific settings"). 끄면 페이지는 연결이 자기 값 없이 따르는 값을 보이고
+ *     고칠 수 없다({@link #getFollowedSettings}): 페이지의 전역 저장소({@link SettingsPage#getGlobalStore})의 Options 값, Options가 모델 기본값으로
+ *     둔 키는 드라이버 기본값(SQL Server의 이진 값 16진수). Options의 값만 보이면 SQL Server 이진 값이 16진수로 보이는데 페이지는 텍스트였다.</li>
  *     <li>처음 상태: 연결의 설정 저장소가 페이지의 키 중 하나라도 자기 값으로 가지면 켜짐(SWT {@code hasDataSourceSpecificOptions}와 같은 규칙).</li>
  *     <li>저장({@link #saveSettings}): 켠 페이지는 모든 값을 연결의 값으로 쓰고({@link SettingsPage.Writer} 연결별 모드), 끈 페이지는 연결의 값을 지운다.
  *     값은 연결 설정 파일의 {@code custom-properties}에 저장된다(모델의 직렬화가 기본값과 다른 값만 씀).</li>
@@ -64,6 +66,8 @@ import java.util.Set;
  * - 2026-11-17 왼쪽 배치 탭을 Options와 같은 페이지 목록으로 (앱 변경 #150, docs/chromite/swing-options.md "연결 Settings 탭의 페이지 목록 (#150)")
  * - 2026-11-28 페이지 스크롤 창의 막대에 주던 휠 단위 16을 지움: 모든 양식 스크롤 창에 같은 기본값을 {@link ChromiteScrollPaneUI}가 줌
  *   (VOC 192, docs/chromite/swing-options.md "스크롤 단위 기본값 (VOC 192)")
+ * - 2026-12-19 끈 페이지가 Options의 값 대신 연결이 따르는 값(드라이버 기본값 포함)을 보임 (결함 500, docs/chromite/swing-options.md
+ *   "이진 값 표시 형식의 기본값")
  */
 final class ConnectionSettingsOverrides extends JPanel {
 
@@ -76,6 +80,8 @@ final class ConnectionSettingsOverrides extends JPanel {
     private final JList<Entry> pageList = new JList<>(listModel);
     private final CardLayout pageCards = new CardLayout();
     private final JPanel pageHolder = new JPanel(pageCards);
+    // The edited connection's settings: their default layer holds the driver's defaults
+    private final DBPPreferenceStore connectionStore;
 
     /**
      * @param dataSource the edited (or new) connection; it is only read here
@@ -97,6 +103,7 @@ final class ConnectionSettingsOverrides extends JPanel {
             pages.add(new CubridOptionsPage(false));
         }
         DBPPreferenceStore store = dataSource.getPreferenceStore();
+        connectionStore = store;
         for (SettingsPage page : pages) {
             Entry entry = new Entry(page);
             entries.add(entry);
@@ -179,12 +186,34 @@ final class ConnectionSettingsOverrides extends JPanel {
 
     private void overrideChanged(@NotNull Entry entry) {
         if (!entry.overrideBox.isSelected()) {
-            // Back to the global settings: show what applies now
-            entry.page.load(entry.page.getGlobalStore());
+            // Back to the settings the connection follows: show what applies now
+            entry.page.load(getFollowedSettings(entry.page));
         }
         entry.updateState();
         // The row's check mark follows the box (PageRenderer)
         pageList.repaint();
+    }
+
+    /**
+     * What the connection follows without values of its own, as its settings store reads it: the page's Options values over the
+     * driver's defaults (the store's default layer), over the model's defaults. A page whose global store is not the connection
+     * store's parent (Data Transfer: its bundle's store) shows that store as it is.
+     */
+    @NotNull
+    private DBPPreferenceStore getFollowedSettings(@NotNull SettingsPage page) {
+        DBPPreferenceStore global = page.getGlobalStore();
+        if (!(connectionStore instanceof SimplePreferenceStore connection) || connection.getDefaultProperties().isEmpty()
+            || connection.getParentStore() != global) {
+            return global;
+        }
+        SimplePreferenceStore followed = new SimplePreferenceStore(global) {
+            @Override
+            public void save() {
+                // Only read by the page's load
+            }
+        };
+        followed.getDefaultProperties().putAll(connection.getDefaultProperties());
+        return followed;
     }
 
     private static void setEnabledDeep(@NotNull Component component, boolean enabled) {

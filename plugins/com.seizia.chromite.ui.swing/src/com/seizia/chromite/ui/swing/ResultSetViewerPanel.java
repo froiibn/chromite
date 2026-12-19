@@ -61,6 +61,7 @@ import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
+import com.seizia.chromite.model.impl.preferences.SimplePreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -255,6 +256,8 @@ import java.util.function.Consumer;
  *   열의 자료형만 보고 숫자·날짜 오른쪽 정렬 설정을 보지 않았다 (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-19 이진 칸의 "Filter by Value"가 표가 가진 바이트로 =·≠를 둠({@link #fillFilterMenu}): 칸의 값이 값 패널용 내용이라 값 항목이
  *   없었다(SQL Server는 빈 하위 메뉴) (결함 490, docs/chromite/swing-grid-column-filters.md "이진 값")
+ * - 2026-12-19 "이진 표시 형식" 메뉴의 표시가 값이 보이는 형식(연결 저장소의 값)을 따르고, 드라이버 기본값이 있는 연결(SQL Server)에서 고른 형식은
+ *   그 연결에 씀: 전역 저장소는 텍스트를 담지 못해 "텍스트"를 골라도 바뀌지 않았다 (결함 500, docs/chromite/swing-options.md "이진 값 표시 형식의 기본값")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1441,9 +1444,9 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * Binary Format (SWT {@code BinaryFormatAction}) on a binary column: how binary values show (text, hex, Base64). It is
-     * the setting of Tools &gt; Options &gt; Query Results, or of the connection when the connection has its own Query Results
-     * values ({@link #getBinaryFormatStore}).
+     * Binary Format (SWT {@code BinaryFormatAction}) on a binary column: how binary values show (text, hex, Base64). The mark is
+     * the format the values show in: the connection's settings as the model reads them (its own value, the saved Options value,
+     * the driver's default, the model's default). A pick goes to {@link #getBinaryFormatStore}.
      */
     private void fillBinaryFormatMenu(@NotNull JMenu menu, @NotNull JTable table) {
         menu.removeAll();
@@ -1455,7 +1458,9 @@ final class ResultSetViewerPanel extends JPanel {
         if (!applies) {
             return;
         }
-        String current = getBinaryFormatStore().getString(ModelPreferences.RESULT_SET_BINARY_PRESENTATION);
+        DBPDataSource dataSource = getDataSource();
+        String current = (dataSource != null ? dataSource.getContainer().getPreferenceStore() : DBWorkbench.getPlatform().getPreferenceStore())
+            .getString(ModelPreferences.RESULT_SET_BINARY_PRESENTATION);
         // The names of the Options page's combo, in DBConstants.BINARY_FORMATS order; the first is the model's default
         String[] names = {SettingsMessages.results_binary_string, SettingsMessages.results_binary_hex, SettingsMessages.results_binary_base64};
         boolean known = false;
@@ -1474,14 +1479,17 @@ final class ResultSetViewerPanel extends JPanel {
     }
 
     /**
-     * Where the binary format is kept: the connection's settings when it has its own Query Results values (the page's
-     * keys are then all written there), otherwise the global settings, which every other connection follows.
+     * Where the binary format is kept: the connection's settings when it has its own value, or when its driver gives a default
+     * (SQL Server: hex); otherwise the global settings, which every other connection follows. Over a driver default the global
+     * settings can't hold text: the global store drops a value equal to the model default (text), so the driver default would
+     * show again. The pick then goes to the connection, the only place where it wins over the driver default.
      */
     @NotNull
     private DBPPreferenceStore getBinaryFormatStore() {
         DBPDataSource dataSource = getDataSource();
         DBPPreferenceStore store = dataSource != null ? dataSource.getContainer().getPreferenceStore() : null;
-        return store != null && store.contains(ModelPreferences.RESULT_SET_BINARY_PRESENTATION)
+        return store != null && (store.contains(ModelPreferences.RESULT_SET_BINARY_PRESENTATION)
+            || store instanceof SimplePreferenceStore simple && simple.getDefaultProperties().containsKey(ModelPreferences.RESULT_SET_BINARY_PRESENTATION))
             ? store : DBWorkbench.getPlatform().getPreferenceStore();
     }
 
