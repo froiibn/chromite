@@ -59,6 +59,9 @@ import java.util.Map;
  * user edits and the CREATE statement of the routine manager. It is dropped when the routine is renamed
  * ({@link PostgreProcedure#setName}) and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}), as for PostgreSQL, so that the DDL tab and Modify name the routine as the server does.
+ * The server's {@code pg_get_functiondef} gives NULL when the OID finds no routine (dropped, or dropped and created again under a
+ * new OID, since it was read); that is {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed, as for
+ * PostgreSQL and KingbaseES. The routine's source ({@code prosrc}) alone is not its definition.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the RETURNS type is written as in DDL; its bare name made RETURNS Other D or SETOF a,d syntax errors and
@@ -68,6 +71,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the definition is the PostgreSQL routine's body, dropped on rename and read again on refresh; a field of
  *   this class hid it, so after a rename the DDL tab and Modify kept the old name, a refresh kept the old definition, and the
  *   text set by the editor went to the PostgreSQL field, which the DDL tab did not read (defect 532,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: a definition the OID no longer finds is an error; the source (prosrc) read with the routine took its
+ *   place, so the DDL tab of a routine dropped elsewhere showed its body alone with a ";" after it (defect 534,
  *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class GaussDBProcedure extends PostgreProcedure {
@@ -160,9 +166,13 @@ public class GaussDBProcedure extends PostgreProcedure {
             } else {
                 try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read procedure body")) {
                     String res = JDBCUtils.queryString(session, "SELECT pg_get_functiondef(" + getObjectId() + ")");
-                    body = res == null ? this.procSrc : res.substring(4, res.length() - 2);
+                    body = res == null ? null : res.substring(4, res.length() - 2);
                 } catch (SQLException e) {
                     throw new DBException("Error reading procedure body", e);
+                }
+                // NULL: the routine was dropped, or dropped and created again under a new OID, since it was read
+                if (body == null) {
+                    throw PostgreUtils.makeDefinitionNotFoundError(this);
                 }
             }
         }

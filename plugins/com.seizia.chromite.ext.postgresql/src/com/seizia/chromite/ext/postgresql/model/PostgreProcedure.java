@@ -122,6 +122,9 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: the AS clause of the declaration is its own method ({@link #appendBodyInSQL}) so that the KingbaseES
  *   declaration writes its body by the same rule, and the dollar quote takes the kind from {@link #getKind}, which the KingbaseES
  *   routine keeps in its own field; the PostgreSQL text is the same (defect 530, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the delimiter after the definition and the comment of an aggregate that could not be read are methods of
+ *   their own ({@link #getDefinitionEnd}, {@link #makeAggregateReadErrorComment}) so that the KingbaseES routine writes a failed
+ *   aggregate read by the same rule; the PostgreSQL text is the same (defect 534, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -593,10 +596,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             procDDL += body;
         }
         if (this.isPersisted() && !omitHeader) {
-            // The delimiter after the definition. An aggregate that could not be read has only the comment with the reason in
-            // its place, where a delimiter would be part of the comment. Only the aggregate's own text is checked this way: the
-            // rule reads a function's $$ body as code, so a body that ends "$$ SELECT 1; -- note $$" would look ended
-            procDDL += (isAggregate && body != null ? SQLUtils.getStatementEnd(SQLUtils.getDialectFromObject(this), body, ";", "\n") : ";") + "\n";
+            procDDL += getDefinitionEnd() + "\n";
 
             if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS) && !CommonUtils.isEmpty(getDescription())) {
                 procDDL += "\nCOMMENT ON " + getProcedureTypeName() + " " + getFullQualifiedSignature() + " IS " +
@@ -612,6 +612,27 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         }
 
         return procDDL;
+    }
+
+    /**
+     * The delimiter after the definition in the DDL. An aggregate that could not be read has only the comment with the reason in
+     * its place ({@link #makeAggregateReadErrorComment}), where a delimiter would be part of the comment. Only the aggregate's own
+     * text is checked this way: the rule reads a function's $$ body as code, so a body that ends "$$ SELECT 1; -- note $$" would
+     * look ended. The KingbaseES routine ends its DDL with it too.
+     */
+    @NotNull
+    protected String getDefinitionEnd() {
+        return isAggregate && body != null ? SQLUtils.getStatementEnd(SQLUtils.getDialectFromObject(this), body, ";", "\n") : ";";
+    }
+
+    /**
+     * The definition of an aggregate that could not be read: the read error comment of the other DDL parts, one line, as a
+     * multi-line message would leave its other lines as SQL. The KingbaseES routine writes its failed aggregate reads with it too.
+     */
+    @NotNull
+    protected String makeAggregateReadErrorComment(@NotNull SQLException error) {
+        return SQLDatabasePersistActionComment.makeReadErrorComment(
+            getDataSource(), "Aggregate function " + getFullQualifiedSignature(), new DBDatabaseException(error, getDataSource())).getScript();
     }
 
     private void configureAggregateQuery(DBRProgressMonitor monitor) throws DBException {
@@ -736,9 +757,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             }
         } catch (SQLException e) {
             log.debug("Error reading aggregate function body", e);
-            // The read error comment of the other DDL parts: one line, as a multi-line message would leave its other lines as SQL
-            body = SQLDatabasePersistActionComment.makeReadErrorComment(
-                getDataSource(), "Aggregate function " + getFullQualifiedSignature(), new DBDatabaseException(e, getDataSource())).getScript();
+            body = makeAggregateReadErrorComment(e);
         }
     }
 

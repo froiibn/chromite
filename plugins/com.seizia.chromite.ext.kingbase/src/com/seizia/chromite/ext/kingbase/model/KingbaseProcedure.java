@@ -67,7 +67,9 @@ import java.util.*;
  * An aggregate's definition ({@code sys_aggregate}) is read by the routine's OID, as the PostgreSQL routine reads it: the name
  * alone is ambiguous when aggregates of one name take different argument types. A definition the OID no longer finds is
  * {@link PostgreUtils#makeDefinitionNotFoundError}; INITCOND is written as the PostgreSQL routine writes it
- * ({@link PostgreProcedure#getInitialConditionInSQL}).
+ * ({@link PostgreProcedure#getInitialConditionInSQL}). An aggregate that could not be read is the PostgreSQL routine's one-line
+ * read error comment ({@link PostgreProcedure#makeAggregateReadErrorComment}), and the delimiter after the definition is the
+ * PostgreSQL routine's ({@link PostgreProcedure#getDefinitionEnd}), which writes none after that comment.
  * The definition read from the server ({@code sys_get_functiondef}, or the aggregate's text), or written by the user for a new
  * routine, is the PostgreSQL routine's {@code body} ({@link PostgreProcedure#setObjectDefinitionText},
  * {@link PostgreProcedure#getBody}): one field for the DDL tab, the source the user edits and the CREATE statement of the routine
@@ -105,6 +107,9 @@ import java.util.*;
  * - 2026-12-20 Chromite: the definition is the PostgreSQL routine's body, dropped on rename and read again on refresh; a field of
  *   this class hid it, so after a rename the DDL tab and Modify kept the old name and a refresh kept the old definition. A function
  *   definition the OID no longer finds is an error; it was the text "null" (defect 532, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: an aggregate that could not be read is the PostgreSQL routine's one-line read error comment with no
+ *   delimiter after it; it was two comment lines with the raw message, whose own line breaks left its other lines as SQL, and
+ *   a ";" at the end of the last line (defect 534, docs/chromite/postgresql-schema-ddl.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -424,7 +429,7 @@ public class KingbaseProcedure extends PostgreProcedure{
             DBRProgressMonitor monitor) throws DBException {
         String newProcDDL = procDDL;
         if (this.isPersisted() && !omitHeader) {
-            newProcDDL += ";\n";
+            newProcDDL += getDefinitionEnd() + "\n";
 
             if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS) && !CommonUtils.isEmpty(getDescription())) {
                 newProcDDL += "\nCOMMENT ON " + getProcedureTypeName() + " " 
@@ -511,7 +516,7 @@ public class KingbaseProcedure extends PostgreProcedure{
             }
         } catch (SQLException e) {
             log.debug("Error reading aggregate function body", e);
-            body = "-- Aggregate function " + getFullQualifiedSignature() + "\n-- " + e.getMessage();
+            body = makeAggregateReadErrorComment(e);
         }
     }
     
