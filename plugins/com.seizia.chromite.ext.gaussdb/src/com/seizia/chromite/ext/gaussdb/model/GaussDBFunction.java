@@ -20,9 +20,23 @@ package com.seizia.chromite.ext.gaussdb.model;
 
 import java.sql.ResultSet;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 
+/**
+ * GaussDB function outside a package.
+ *
+ * 설계: these functions are listed from the schema's GaussDB function cache, so they are refreshed through it
+ * ({@link #refreshObject}); see {@link GaussDBProcedure}.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: refreshed through the schema's GaussDB function cache (defect 518,
+ *   docs/chromite/navigator-refresh-dropped-object.md).
+ */
 public class GaussDBFunction extends GaussDBProcedure {
 
     public GaussDBFunction(DBRProgressMonitor monitor, PostgreSchema schema, ResultSet dbResult) {
@@ -31,5 +45,14 @@ public class GaussDBFunction extends GaussDBProcedure {
 
     public GaussDBFunction(PostgreSchema schema) {
         super(schema);
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (getContainer() instanceof GaussDBSchema schema) {
+            return schema.getGaussDBFunctionsCache().refreshObject(monitor, schema, this);
+        }
+        return super.refreshObject(monitor);
     }
 }

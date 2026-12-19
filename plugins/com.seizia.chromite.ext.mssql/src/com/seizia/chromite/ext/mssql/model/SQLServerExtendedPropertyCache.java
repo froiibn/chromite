@@ -30,6 +30,16 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 
 import java.sql.SQLException;
 
+/**
+ * Extended properties of one object (table, view, column and so on).
+ *
+ * 설계: 한 속성을 다시 읽을 때(새로 고침)는 이름으로 거른다. 일반 캐시는 조회문의 첫 행을 그 속성으로 받으므로, 거르지 않으면 소유 개체의 다른
+ * 속성 행이 복사되고 지운 속성도 남는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 한 속성 조회를 이름으로 거름(새로 고친 속성이 첫 속성의 이름·값으로 바뀌던 것, 결함 518,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
+ */
 public class SQLServerExtendedPropertyCache extends JDBCObjectLookupCache<SQLServerExtendedPropertyOwner, SQLServerExtendedProperty> {
     @NotNull
     @Override
@@ -43,11 +53,19 @@ public class SQLServerExtendedPropertyCache extends JDBCObjectLookupCache<SQLSer
         }
         sql.append("FROM ");
         sql.append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()));
-        sql.append(" ep WHERE ep.major_id=? AND ep.minor_id=? AND ep.class=? ORDER BY ep.minor_id");
+        sql.append(" ep WHERE ep.major_id=? AND ep.minor_id=? AND ep.class=?");
+        String propertyName = object != null ? object.getName() : objectName;
+        if (propertyName != null) {
+            sql.append(" AND ep.name=?");
+        }
+        sql.append(" ORDER BY ep.minor_id");
         JDBCPreparedStatement dbStat = session.prepareStatement(sql.toString());
         dbStat.setLong(1, owner.getMajorObjectId());
         dbStat.setLong(2, owner.getMinorObjectId());
         dbStat.setLong(3, owner.getExtendedPropertyObjectClass().getClassId());
+        if (propertyName != null) {
+            dbStat.setString(4, propertyName);
+        }
         return dbStat;
 
     }

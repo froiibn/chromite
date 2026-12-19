@@ -38,6 +38,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -58,6 +59,9 @@ import java.util.regex.Pattern;
  * The declaration the app writes ({@link #generateFunctionDeclaration}) quotes parameter names as the PostgreSQL
  * routine does, so that names such as "select" or "Weird Arg" stay names, and writes the RETURNS type and the TABLE column
  * types as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}).
+ * The routine is refreshed through the schema's KingbaseES cache it was listed from ({@link #refreshObject}), not the
+ * PostgreSQL routine cache, which is never read for KingbaseES and keys routines by signature. That cache finds the routine
+ * by OID, so a routine dropped and created again elsewhere has a new OID and its node is removed on Refresh.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
@@ -68,6 +72,8 @@ import java.util.regex.Pattern;
  *   were written bare (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
  * - 2026-12-19 Chromite: the declaration writes the RETURNS and TABLE column types as in DDL, not their bare names (defect 471,
  *   docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-20 Chromite: refreshed through the schema's KingbaseES procedure cache; the PostgreSQL routine cache gave null and
+ *   removed the node of a routine that exists (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -97,6 +103,15 @@ public class KingbaseProcedure extends PostgreProcedure{
 
     public KingbaseProcedure(PostgreSchema schema) {
         super(schema);
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (getContainer() instanceof KingbaseSchema schema) {
+            return schema.getKingbaseProceduresCache().refreshObject(monitor, schema, this);
+        }
+        return super.refreshObject(monitor);
     }
 
     public KingbaseProcedure(DBRProgressMonitor monitor, PostgreSchema schema, ResultSet dbResult) {
