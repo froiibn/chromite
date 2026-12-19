@@ -18,6 +18,10 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   함수가 만들어졌고, `MINITCOND`는 아예 쓰지 않았다.
 - 규칙이 그 테이블 DDL 안에 있어, 뒤에 만드는 테이블이나 함수를 쓰는 규칙(`ON UPDATE TO t DO ALSO INSERT INTO t_log …`)이 실패했다. 뷰의 규칙은
   스키마 DDL에 아예 없었고, 다른 뷰를 읽는 뷰 규칙은 뷰 순서를 거꾸로 만들어 그 뷰가 실패했다.
+- 행 수준 보안 정책도 그 테이블 DDL 안에 있어, 뒤에 만드는 테이블·뷰나 함수를 쓰는 정책(`USING (team IN (SELECT … FROM s.z_team))`,
+  `WITH CHECK (s.f(id))`)이 실패했다.
+- 윈도 함수의 DDL과 스크립트가 개체 형식을 `WINDOW`로 써서(`-- DROP WINDOW`, `COMMENT ON WINDOW`, `ALTER WINDOW … OWNER TO`, Script as ▸ DROP의
+  `DROP WINDOW`) 실행되지 않았다.
 
 같은 일로 고친 개체 DDL:
 
@@ -26,6 +30,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - 기본 형식(`CREATE TYPE … (INPUT = …)`)의 `DEFAULT`를 따옴표 없이, `ALIGNMENT`를 바이트 수로(`char`이면 빼서 기본 `int4`가 됨), `STORAGE`를
   속성 이름(`any`, `secondary`, `compressed`)으로, `CATEGORY`를 따옴표 없는 글자(소문자가 됨)로 써서 실행되지 않거나 다른 형식이 만들어졌다.
 - Dependencies 탭의 Type 열이 함수·집계 함수·윈도 함수도 "Procedure"였다.
+- 뷰의 DDL 탭, View DDL, Generate SQL ▸ DDL에 뷰의 규칙이 없었다(스키마 DDL에만 있었다).
 
 ## 구조
 
@@ -38,7 +43,10 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType.getTypesUsed` | 도메인의 기본 형식, 복합 형식의 멤버 형식, 범위 형식의 하위 형식. 배열은 그 원소 형식으로 본다 |
 | `ext.postgresql` | `PostgreDataType.getObjectDefinitionText`(범위) | `pg_range`를 읽어 `SUBTYPE`, 기본이 아닌 `SUBTYPE_OPCLASS`·`COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, PostgreSQL 14부터 `MULTIRANGE_TYPE_NAME`을 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addTriggerActions`, `OPTION_DDL_SKIP_TRIGGERS` | 테이블 DDL의 트리거 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 트리거를 빼고, 루틴 뒤에 같은 메서드로 쓴다 |
-| `ext.postgresql` | `PostgreTableManagerBase.addRuleActions`, `OPTION_DDL_SKIP_RULES` | 테이블·뷰 DDL의 규칙 부분. 스키마 DDL은 이 옵션으로 테이블·뷰 DDL에서 규칙을 빼고, 트리거 뒤에 같은 메서드로 쓴다 |
+| `ext.postgresql` | `PostgreTableManagerBase.addRuleActions`, `OPTION_DDL_SKIP_RULES` | 테이블·뷰 DDL의 규칙 부분(이름 주석 `Table Rules`, 뷰는 `View Rules`). 스키마 DDL은 이 옵션으로 테이블·뷰 DDL에서 규칙을 빼고, 트리거 뒤에 같은 메서드로 쓴다 |
+| `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰 DDL: 뷰 문, 설명, 트리거, 규칙(DDL 원본일 때만, `addRuleActions`), 권한 |
+| `ext.postgresql` | `PostgreTableManagerBase.addPolicyActions`, `OPTION_DDL_SKIP_POLICIES` | 테이블 DDL의 정책 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 정책을 빼고, 규칙 뒤에 같은 메서드로 쓴다. `ENABLE ROW LEVEL SECURITY`는 테이블 DDL에 남는다 |
+| `ext.postgresql` | `PostgreProcedureKind.getKeyword`, `PostgreProcedure.getProcedureTypeName` | SQL 문이 루틴을 부르는 개체 형식: 함수·윈도 함수 `FUNCTION`, 프로시저 `PROCEDURE`, 집계 함수 `AGGREGATE`. 종류의 이름(`Window` 등)은 화면에만 쓴다 |
 | `ext.postgresql` | `PostgreProcedure.appendConfigurationInSQL` | 앱이 쓰는 선언(`generateFunctionDeclaration`)의 `SET` 절. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
@@ -46,19 +54,20 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL` |
 | `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
 | `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목. 루틴(형식 `p`)은 OID로 찾아 Target Object로 두고, 이름은 탐색기처럼 인자 형식을 붙여(`getOverloadedName`), 아이콘은 그 루틴의 것(함수·프로시저), Type 열은 그 루틴의 종류(Function, Procedure, Aggregate, Window)로 보인다. 규칙(`R`)은 일반 의존 아이콘 |
-| `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers`, `schema_ddl_object_rules` | 트리거 단락과 규칙 단락의 이름 주석(`-- s.c triggers`, `-- s.c rules`, 한국어 `트리거`, `규칙`) |
+| `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers`, `schema_ddl_object_rules`, `schema_ddl_object_policies` | 트리거·규칙·정책 단락의 이름 주석(`-- s.c triggers`, `-- s.c rules`, `-- s.c policies`, 한국어 `트리거`, `규칙`, `정책`) |
 
 ## 순서
 
 1. 스키마(`CREATE SCHEMA`, 설명).
 2. 형식: 도메인·열거·복합·범위·기본 형식. 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤, 그 밖에는 탐색기 순서다.
 3. 시퀀스: identity·serial 열이 만드는 것은 빼고.
-4. 테이블: 트리거와 규칙을 뺀 테이블 DDL. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`).
+4. 테이블: 트리거, 규칙, 정책을 뺀 테이블 DDL. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`).
 5. 뷰·구체화된 뷰와 루틴(함수·프로시저·집계): 서버가 기록한 의존 관계 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다.
 6. 테이블마다 트리거(이름 주석 `-- s.c triggers`). Generate SQL ▸ DDL처럼 DDL 원본을 만들 때만 쓴다. 테이블 DDL도 그때만 트리거를 쓰기 때문이다
    (Agent의 DDL 도구 글에는 전처럼 없다).
 7. 테이블마다, 그다음 뷰마다 규칙(이름 주석 `-- s.c rules`). 트리거와 같이 DDL 원본을 만들 때만 쓴다.
-8. 스키마 권한(옵션).
+8. 테이블마다 정책(이름 주석 `-- s.c policies`). 트리거와 같이 DDL 원본을 만들 때만 쓴다.
+9. 스키마 권한(옵션).
 
 ## 설계 결정과 이유
 
@@ -66,10 +75,24 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   테이블을 읽는 SQL 함수(`check_function_bodies`가 켜져 있으면 본문을 만들 때 검사한다)가 실패한다. 그래서 테이블은 루틴 앞에 두고 트리거만 뒤로 뺀다.
   각 테이블의 DDL 탭은 그대로 트리거를 보인다(옵션은 스키마 DDL만 넣는다).
 - **규칙을 맨 뒤로.** 규칙의 동작은 다른 테이블·뷰·함수를 이름으로 쓰고, 어떤 개체도 규칙(`_RETURN` 말고)에 기대지 않는다. 그래서 모든 테이블·뷰·
-  루틴과 트리거 뒤에 쓴다. 뷰의 규칙도 같다: 뷰 DDL(`CREATE OR REPLACE VIEW`)에는 규칙이 없어 전에는 스키마 DDL에서 빠졌고, 이제 이 단락에 나온다.
+  루틴과 트리거 뒤에 쓴다. 뷰의 규칙도 같다: 스키마 DDL은 뷰 DDL에서 규칙을 빼고(같은 옵션) 이 단락에 쓴다.
   뷰의 순서는 뷰의 질의인 `_RETURN` 규칙의 의존만 보고 정한다. 다른 규칙의 의존까지 보면 다른 뷰를 읽는 규칙(`ON INSERT TO v_a DO INSTEAD …
-  FROM v_b`)이 `v_b → v_a`와 순환을 만들어 `v_b`가 `v_a`보다 먼저 나왔다. 각 테이블의 DDL 탭, View DDL, 테이블을 고른 Generate SQL ▸ DDL은 전처럼
-  규칙을 테이블 DDL 안에 쓴다(옵션은 스키마 DDL만 넣는다).
+  FROM v_b`)이 `v_b → v_a`와 순환을 만들어 `v_b`가 `v_a`보다 먼저 나왔다. 각 테이블·뷰의 DDL 탭, View DDL, 테이블·뷰를 고른 Generate SQL ▸ DDL은
+  규칙을 그 개체의 DDL 안에 쓴다(옵션은 스키마 DDL만 넣는다).
+- **뷰 DDL의 규칙.** 뷰의 DDL은 테이블 DDL처럼 뷰 문, 설명, 트리거 뒤에 규칙을 쓴다(이름 주석 `View Rules`). 전에는 뷰 문과 트리거만 써서, 규칙이
+  있는 뷰(`ON INSERT TO v DO INSTEAD …`)를 DDL 탭이나 View DDL로 옮기면 규칙이 빠졌다. 테이블과 같이 DDL 원본(`OPTION_DDL_SOURCE`: DDL 탭,
+  View DDL, Generate SQL)일 때만 쓴다. 뷰의 Modify는 이 옵션 없이 뷰 정의를 다시 쓰므로 규칙이 들어가지 않는다(기존 규칙은 `CREATE OR REPLACE
+  VIEW`로 바뀌지 않고, `CREATE RULE`을 다시 실행하면 "already exists"로 실패한다).
+- **정책을 맨 뒤로.** 정책의 `USING`·`WITH CHECK` 식은 다른 테이블·뷰·함수를 이름으로 쓰고, 어떤 개체도 정책에 기대지 않는다. 그래서 규칙처럼
+  모든 테이블·뷰·루틴과 트리거·규칙 뒤에 쓴다. `ALTER TABLE … ENABLE ROW LEVEL SECURITY`는 아무것도 쓰지 않으므로 테이블 DDL에 둔다. 파티션도
+  자기 정책을 가질 수 있고 스키마 DDL의 테이블 목록에 있으므로 같은 단락에 나온다. 각 테이블의 DDL 탭, View DDL, 테이블을 고른 Generate SQL ▸
+  DDL은 전처럼 정책을 테이블 DDL 안에 쓴다.
+- **루틴의 개체 형식.** SQL 문은 루틴을 `FUNCTION`, `PROCEDURE`, `AGGREGATE`로 부른다. 서버에 `WINDOW` 개체 형식은 없고, 윈도 함수는 모든 문에서
+  `FUNCTION`이다(`CREATE FUNCTION … WINDOW`). 전에는 종류의 이름(`Window`)을 대문자로 써서 윈도 함수의 DDL 탭 `-- DROP` 줄과 `COMMENT ON`, 권한의
+  `ALTER … OWNER TO`, 삭제(Script as ▸ DROP), 이름 바꾸기, 함수 정의를 주지 않는 서버의 선언(`CREATE OR REPLACE`)이 실행되지 않았다. 집계 함수는
+  `DROP`, `COMMENT ON`, `ALTER … OWNER TO`·`RENAME TO`가 모두 `AGGREGATE`를 받으므로 그대로 쓴다. `GRANT`·`REVOKE`는 전처럼 집계·윈도 함수에
+  `FUNCTION`을 쓴다(`PostgreUtils.getObjectTypeName`). 이벤트 트리거의 `EXECUTE FUNCTION`은 이벤트 트리거 함수(일반 함수)만 부른다.
+  Dependencies의 Type 열은 전처럼 종류의 이름(`Window`)이다.
 - **뷰와 루틴을 한 목록으로.** 뷰가 함수를 부르고(`SELECT s.f(x)`), SQL 표준 본문(`BEGIN ATOMIC`)의 함수가 뷰를 읽고, 집계가 함수를 쓴다. 이 의존은
   서버가 `pg_depend`에 기록한다(뷰는 `_RETURN` 규칙 `pg_rewrite`, 뷰의 INSTEAD OF 트리거는 `pg_trigger`, 루틴은 `pg_proc`, 행 형식은 그 관계).
   깊이 우선으로 쓰이는 쪽을 먼저 쓴다. 순환(서버에서는 나중에 바꿔 만든 경우에만 생김)은 닫히는 곳에서 끊어 개체마다 한 번 쓴다.
@@ -132,7 +155,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 사용자의 세션에서 실행되므로 세션 설정을 바꾸는 문을 넣지 않는다.
 
 - 이 스키마의 함수를 쓰는 도메인의 CHECK·DEFAULT, 범위 형식의 `SUBTYPE_DIFF`·`CANONICAL`.
-- 이 스키마의 함수를 쓰는 열 기본값·검사 제약·생성 열·식 인덱스·정책.
+- 이 스키마의 함수를 쓰는 열 기본값·검사 제약·생성 열·식 인덱스.
 - 기본 형식: 입력·출력 함수가 그 형식을 쓰므로 껍데기 형식(`CREATE TYPE 이름;`)이 먼저 있어야 한다. 스키마 DDL은 껍데기 형식을 쓰지 않는다.
 - 파티션은 부모와의 순서를 따로 다루지 않는다(외래 키 순서만).
 
@@ -143,7 +166,8 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 의존 항목의 루틴 대상은 찾지 못했다. 집계 함수의 글 `INITCOND`는 그대로 따옴표 안에 넣고 빈 글은 뺐으며 `MINITCOND`는 쓰지 않았다. 의존 항목의
 규칙과 루틴 아이콘이 서로 바뀌어 있었고, 루틴 항목은 인자 형식 없는 이름이었다. 규칙은 테이블 DDL 안에 있었고 뷰의 규칙은 스키마 DDL에 없었다.
 선언의 `SET` 값은 그대로 따옴표 안에(숫자로 읽히면 따옴표 없이) 썼고, 기본 형식의 `DEFAULT`·`ALIGNMENT`·`STORAGE`·`CATEGORY`는 카탈로그 값이나 속성
-이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다.
+이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다. 정책은 테이블 DDL 안에 있었고, 뷰 DDL에는 규칙이 없었으며, 윈도 함수의 개체
+형식은 `WINDOW`였다.
 
 ## 변경 이력
 
@@ -156,3 +180,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 테이블·뷰의 규칙을 스키마 DDL 끝(트리거 뒤)에 씀, 뷰 순서는 `_RETURN` 규칙만 봄. 앱이 쓰는 선언의 `SET` 값을 문자열 리터럴로,
   목록 값은 이름마다(PostgreSQL, KingbaseES). 기본 형식의 `DEFAULT`를 문자열 리터럴로, `ALIGNMENT`·`STORAGE`·`CATEGORY`를 `CREATE TYPE`의 낱말로.
   Dependencies의 루틴 Type을 루틴의 종류로(결함 525)
+- 2026-12-20 테이블의 정책을 스키마 DDL 끝(규칙 뒤)에 씀. 뷰의 DDL 탭·View DDL·Generate SQL에 뷰의 규칙을 씀. 윈도 함수의 개체 형식을
+  `FUNCTION`으로(`DROP`, `COMMENT ON`, `ALTER … OWNER TO`·`RENAME TO`, 선언)(결함 526)

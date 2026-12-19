@@ -106,6 +106,8 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: the SET values of the declaration the app writes are string literals of the dialect, a list value
  *   (search_path) one literal per name; the value was put between quotes as it was, so a quote or a backslash broke the DDL, a
  *   value with a unit (1d) was written bare, and a list became one name (defect 525, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the object type in SQL is {@link PostgreProcedureKind#getKeyword}; a window function's DROP, COMMENT
+ *   ON, ALTER ... OWNER TO / RENAME TO and declaration said WINDOW and failed (defect 526, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -1086,8 +1088,11 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             makeOverloadedName(getSchema(), getName(), params, true, false, false);
     }
 
+    /**
+     * The object type that SQL statements name this routine with ({@link PostgreProcedureKind#getKeyword}).
+     */
     public String getProcedureTypeName() {
-        return kind.getName().toUpperCase(Locale.ENGLISH);
+        return kind.getKeyword();
     }
 
     @Override
