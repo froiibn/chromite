@@ -35,7 +35,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - INSTEAD OF 트리거가 있는 뷰의 Modify 스크립트가 뷰 문 뒤에 `create trigger`를 다시 써서 "already exists"로 실패했다.
 - 함수 정의를 주지 않는 서버의 선언이 본문(`prosrc`)을 `AS $$` 다음 줄에 탭을 붙여 쓰고 줄을 바꿔 `$$`로 닫았다. `LANGUAGE internal`·`c` 함수는
   본문이 심볼 이름이라 실행되지 않았고("there is no built-in function named"), C 함수는 목적 파일(`probin`)이 빠졌으며, `$$`가 든 본문은 선언이
-  깨졌고, 다른 본문은 앞뒤에 빈칸이 붙은 다른 본문이 되었다.
+  깨졌고, 다른 본문은 앞뒤에 빈칸이 붙은 다른 본문이 되었다. KingbaseES 선언도 같은 꼴이었다.
 - 11 전 버전에서 프로시저를 지원한다고 하는 서버 형식(GaussDB, Redshift)에서 집계 함수와 윈도 함수의 종류가 Function이 되어, 집계 함수의
   `-- DROP`·`COMMENT ON`·`ALTER … OWNER TO`가 `FUNCTION`으로 나왔다.
 
@@ -57,7 +57,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreProcedureKind.getKeyword`, `PostgreProcedure.getProcedureTypeName` | SQL 문이 루틴을 부르는 개체 형식: 함수·윈도 함수 `FUNCTION`, 프로시저 `PROCEDURE`, 집계 함수 `AGGREGATE`. 종류의 이름(`Window` 등)은 화면에만 쓴다. KingbaseES(`ext.kingbase`의 `KingbaseProcedure.getProcedureTypeName`)도 같다 |
 | `ext.postgresql` | `PostgreProcedure.isWindow` | 윈도 함수 표시(속성 Window, 선언의 `WINDOW`). PostgreSQL 11 전에는 `proiswindow`, 11부터는 `prokind = 'w'`. KingbaseES(`ext.kingbase`의 `KingbaseProcedure`)도 `prokind = 'w'`이면 윈도 함수다 |
 | `ext.postgresql` | `PostgreProcedure.appendConfigurationInSQL` | 앱이 쓰는 선언(`generateFunctionDeclaration`)의 `SET` 절. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
-| `ext.postgresql` | `PostgreProcedure.generateFunctionDeclaration`, `getBodyQuote` | 앱이 쓰는 선언의 `AS` 절: C 함수의 `probin`을 문자열 리터럴로, 본문(`prosrc`)을 그대로 본문에 없는 달러 인용(`$function$`, 프로시저 `$procedure$`) 안에 |
+| `ext.postgresql` | `PostgreProcedure.appendBodyInSQL`, `getBodyQuote` | 앱이 쓰는 선언의 `AS` 절: C 함수의 `probin`을 문자열 리터럴로, 본문(`prosrc`)을 그대로 본문에 없는 달러 인용(`$function$`, 프로시저 `$procedure$`) 안에. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
@@ -162,7 +162,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   한 글자도 더하지 않고 달러 인용 안에 쓴다. 인용 꼬리표는 pg_get_functiondef처럼 `$function$`(프로시저는 `$procedure$`)이고, 본문에 꼬리표(닫는 `$`
   없이)가 있으면 `x`를 붙여 늘린다. 닫는 `$` 없이 찾으므로 `… $function`으로 끝나는 본문도 인용을 일찍 닫지 않는다. pg_dump는 C 함수의 본문을
   문자열 리터럴로 쓰지만, 서버가 주는 정의(pg_get_functiondef)와 같게 하려고 그쪽을 따랐다. 8.4 전 서버는 C가 아닌 루틴의 `probin`을 `-`로 두므로
-  (pg_dump가 읽는 방식) 그 값은 쓰지 않는다. 새 루틴의 틀도 같은 꼴(`AS $function$` 다음 줄에 안내 주석)이다.
+  (pg_dump가 읽는 방식) 그 값은 쓰지 않는다. 새 루틴의 틀도 같은 꼴(`AS $function$` 다음 줄에 안내 주석)이다. KingbaseES 선언은 같은 코드의
+  복사본(`$$`, 탭, `probin` 없음)이었으므로 이 메서드를 부르고 `probin`을 읽는다. KingbaseES 방언은 PostgreSQL 방언(`KingbaseDialect`)이라 꼬리표가 있는
+  달러 인용을 그대로 읽고, 선언은 전부터 달러 인용을 썼다. 꼬리표의 종류(`$procedure$`)는 `getKind`로 정한다: KingbaseES 루틴은 종류를 자기 필드에 둔다.
 - **11 전 버전의 루틴 종류.** 11부터 서버는 `prokind`로 루틴 종류(`f`, `p`, `a`, `w`)를 주고, 그 전에는 `proisagg`·`proiswindow`로 준다. 서버 형식이
   프로시저를 지원한다고 하면(`supportsStoredProcedures`) `prokind`를 읽는데, 11 전 버전 위의 서버 형식(GaussDB는 늘, Redshift는 1.0.6118부터)의
   `prokind`는 함수와 프로시저만 가르거나 없을 수 있다. 그래서 `prokind`가 집계·윈도 함수를 말하지 않으면 앞서 읽은 `proisagg`·`proiswindow`로 정한다.
@@ -197,7 +199,7 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 선언의 `SET` 값은 그대로 따옴표 안에(숫자로 읽히면 따옴표 없이) 썼고, 기본 형식의 `DEFAULT`·`ALIGNMENT`·`STORAGE`·`CATEGORY`는 카탈로그 값이나 속성
 이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다. 정책은 테이블 DDL 안에 있었고, 뷰 DDL에는 규칙이 없었으며, 윈도 함수의 개체
 형식은 `WINDOW`였다. PostgreSQL 11부터 윈도 함수 표시는 읽지 않았고(`proiswindow`만), 뷰의 Modify는 뷰의 트리거를 다시 만들었다. 선언의 본문은
-`AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며, 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
+`AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며(KingbaseES 선언도), 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
 
 ## 변경 이력
 
@@ -218,3 +220,4 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   프로시저를 지원하는 11 전 서버 형식(GaussDB, Redshift)에서 집계·윈도 함수의 종류를 `proisagg`·`proiswindow`로 정함(결함 528)
 - 2026-12-20 여러 테이블·뷰의 DDL(Generate SQL ▸ DDL)이 테이블·뷰의 트리거·규칙·정책을 모든 테이블·뷰 뒤에 씀(딸린 개체 옵션). 스키마 DDL은 같음
   (결함 529, [table-list-ddl.md](table-list-ddl.md))
+- 2026-12-20 KingbaseES 선언의 본문도 PostgreSQL 선언의 `AS` 절(`appendBodyInSQL`)로 씀: `prosrc`를 그대로, C 함수는 `probin`을 먼저(결함 530)
