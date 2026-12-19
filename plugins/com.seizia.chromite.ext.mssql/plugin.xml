@@ -251,6 +251,10 @@
                     <replace provider="mssql" driver="mssql_jdbc_ms_new"/>
                     <replace provider="mssql" driver="mssql_jdbc_legacy"/>
 
+                    <!-- Chromite: binary values show as hex (0x...) by default, as SQL Server writes them. A driver default only: a value set
+                         on the connection or in Options wins (docs/chromite/swing-options.md "이진 값 표시 형식의 기본값") -->
+                    <property name="@chromite-default-resultset.binary.representation" value="hex"/>
+
                     <file type="jar" path="maven:/com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]" bundle="!drivers.mssql.new"/>
                     <file type="lib" path="maven:/com.microsoft.sqlserver:mssql-jdbc_auth:RELEASE[13.4.0.x64]" os="win32" arch="x86_64" optional="true" bundle="!drivers.mssql.new"/>
                     <file type="license" path="https://raw.githubusercontent.com/microsoft/sql-server-samples/master/license.txt" bundle="!drivers.mssql.new"/>
@@ -286,6 +290,8 @@
                         categories="sql">
 
                     <replace provider="mssql" driver="mssql_jdbc_azure"/>
+                    <!-- Chromite: hex binary values by default, as on SQL Server (see the driver "microsoft") -->
+                    <property name="@chromite-default-resultset.binary.representation" value="hex"/>
 
                     <file type="jar" path="maven:/com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]" bundle="!drivers.mssql.new"/>
                     <file type="license" path="https://raw.githubusercontent.com/microsoft/sql-server-samples/master/license.txt" bundle="!drivers.mssql.new"/>
@@ -318,6 +324,8 @@
                     <parameter name="jtds" value="true"/>
 
                     <replace provider="mssql" driver="mssql_jdbc_babelfish"/>
+                    <!-- Chromite: hex binary values by default, as on SQL Server (see the driver "microsoft") -->
+                    <property name="@chromite-default-resultset.binary.representation" value="hex"/>
 
                     <file type="jar" path="maven:/com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]" bundle="!drivers.mssql.new"/>
                     <file type="license" path="https://raw.githubusercontent.com/microsoft/sql-server-samples/master/license.txt" bundle="!drivers.mssql.new"/>
@@ -462,6 +470,8 @@
 
                     <replace provider="mssql" driver="mssql_jdbc_jtds"/>
                     <replace provider="sqlserver" driver="jtds"/>
+                    <!-- Chromite: hex binary values by default, as on SQL Server (see the driver "microsoft" of the provider "sqlserver") -->
+                    <property name="@chromite-default-resultset.binary.representation" value="hex"/>
 
                     <parameter name="query-get-active-db" value="select db_name()"/>
                     <parameter name="query-set-active-db" value="use [?]"/>

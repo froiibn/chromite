@@ -124,7 +124,8 @@ ResultSetViewerPanel (결과 하나)
   - 오른쪽 클릭 "Filter by Value"는 이진 칸에서 표가 가진 바이트로 =·≠를 건다(결함 490, `ResultSetViewerPanel.fillFilterMenu`, 내보내기와 같은
     `ResultSetCellContent.getCompleteBytes`). 칸의 값이 값 패널용 내용이라 전에는 값 항목이 없었다(SQL Server는 빈 하위 메뉴, PostgreSQL은 IS NULL만).
     LOB처럼 표에 바이트가 다 없는 칸은 전처럼 값 항목이 없다. 메뉴 글자는 칸 글자이지만 조건은 바이트다.
-  - **텍스트 형식에서 친 글자**는 바이트를 다 나타내지 못한다(이진 표시 형식의 기본값을 바꾸지 않는 한 남는 한계). 글자 하나가 바이트 하나이고
+  - **텍스트 형식에서 친 글자**는 바이트를 다 나타내지 못한다(텍스트 형식에 남는 한계. SQL Server 연결은 기본값이 16진수라 텍스트를 고르지 않으면
+    해당하지 않는다, 결함 500, [swing-options.md](swing-options.md) "이진 값 표시 형식의 기본값"). 글자 하나가 바이트 하나이고
     `GeneralUtils.convertToString`이 0x00–0x1F·0x7F–0xA0을 공백으로 보이므로, 그 바이트가 든 값은 칸 글자로 다시 만들 수 없다(`0x01`과 `0x20`이 같은
     공백). 0x20–0x7E와 0xA1–0xFF만 든 값은 같은 바이트가 된다(결함 492: `GeneralUtils.convertToBytes`가 글자 c를 바이트 c로 바꾸는 `convertToString`의 역.
     전에는 128 이상을 `-(c-127)`로 바꿔 `Ñ` 0xD1이 0xAE였다). 0xFF보다 큰 글자(한글 등)는 그 글자의 아래 바이트만 남는다.
@@ -749,3 +750,5 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   같은 바이트로 읽으며(`GeneralUtils.convertToBytes`), `x'…'` 형식은 끝을 더 자르지 않음("필터 팝업"의 "이진 값", "확인 (2026-12-19, 결함 492 …)",
   `chromite/defect-492-binary-text-parsers`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 이진 열의 열 필터 팝업 조건(16진수·텍스트 형식),
   저장한 필터·최근 필터의 이진 값 읽기, 데이터 가져오기로 글자를 이진 열에 넣기, MySQL·Oracle·PostgreSQL 등 16진수 하위 형식의 글자 읽기)
+- 2026-12-19 "이진 값"의 텍스트 형식 한계: SQL Server 연결은 이진 표시 형식의 기본값이 16진수라 고르지 않으면 해당하지 않음(결함 500,
+  `chromite/defect-500-mssql-binary-hex`, 문서만 이 파일에서 고침). 회귀 테스트는 실행하지 않았다.
