@@ -48,10 +48,14 @@ import java.util.Map;
  *
  * 설계: SQL 생성 틀의 값 자리({@link SQLGeneratorKindLiteral})에는 형식이 자기 데이터 종류의 리터럴을 받는지 답한다.
  * uniqueidentifier는 모델에서 문자 종류지만 {@code ''}를 거절하므로 받지 않는다고 답하고, 별칭 형식은 시스템 형식대로 답한다.
+ * {@code timestamp}(rowversion)는 이름과 달리 binary(8)이므로 JDBC 형식 번호도 드라이버가 알리는 {@code BINARY}다. 결과 열은 드라이버의 번호
+ * 대신 이 형식의 번호를 쓰므로({@code JDBCColumnMetaData}), 값 처리기가 글자로 받은 값을 binary·varbinary처럼 이진 표시 형식으로 바이트로 만든다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: uniqueidentifier(그 위의 별칭 형식 포함) 열의 틀 자리를 {@code NULL}로. {@code ''}로 INSERT·UPDATE·DELETE 틀이
  *   8169로 실패했다 (결함 477, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
+ * - 2026-12-19 Chromite: {@code timestamp}(rowversion)의 형식 번호를 {@code TIMESTAMP}에서 {@code BINARY}로. 필터 팝업에 칸의 글자를 넣은
+ *   조건이 따옴표 없는 글자({@code rv = 00000000000007D4})가 되어 102로 실패했다 (결함 481, docs/chromite/swing-grid-column-filters.md)
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -473,7 +477,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             case "time":
                 return Types.TIME;
             case "timestamp":
-                return Types.TIMESTAMP;
+                // rowversion: binary(8), not a date-time; the driver reports it as BINARY too
+                return Types.BINARY;
             case "datetimeoffset":
                 return Types.VARCHAR;
             case "binary":
