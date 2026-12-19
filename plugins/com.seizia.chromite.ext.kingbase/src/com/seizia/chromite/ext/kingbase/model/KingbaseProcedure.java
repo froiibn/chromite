@@ -58,7 +58,9 @@ import java.util.*;
  * The declaration the app writes ({@link #generateFunctionDeclaration}) quotes parameter names as the PostgreSQL
  * routine does, so that names such as "select" or "Weird Arg" stay names, and writes the RETURNS type and the TABLE column
  * types as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}), and its SET clauses
- * ({@link PostgreProcedure#appendConfigurationInSQL}).
+ * ({@link PostgreProcedure#appendConfigurationInSQL}) and its AS clause ({@link PostgreProcedure#appendBodyInSQL}: probin of a C
+ * function, then prosrc as it is in a dollar quote it does not contain), so that both servers keep one rule. The KingbaseES
+ * dialect is the PostgreSQL dialect ({@code KingbaseDialect}), whose dollar quotes take a tag.
  * The routine is refreshed through the schema's KingbaseES cache it was listed from ({@link #refreshObject}), not the
  * PostgreSQL routine cache, which is never read for KingbaseES and keys routines by signature. That cache finds the routine
  * by OID, so a routine dropped and created again elsewhere has a new OID and its node is removed on Refresh.
@@ -90,6 +92,10 @@ import java.util.*;
  *   function's DROP, COMMENT ON, ALTER ... OWNER TO and declaration said WINDOW. A routine of kind 'w' is a window function
  *   (the Window property and the declaration's WINDOW) whether or not the server gives proiswindow, as for PostgreSQL
  *   (defect 527, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the AS clause of the declaration is the PostgreSQL routine's ({@link PostgreProcedure#appendBodyInSQL})
+ *   and probin is read; the body was written between $$ with a line break and a tab around it and probin was left out, so an
+ *   internal or C function was rejected, a body with $$ in it broke the declaration, and the other bodies changed (defect 530,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -177,6 +183,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         final long retTypeId = JDBCUtils.safeGetLong(dbResult, "prorettype");
         returnTypeJudge(retTypeId, monitor);
         this.procSrc = JDBCUtils.safeGetString(dbResult, "prosrc");
+        this.procBin = JDBCUtils.safeGetString(dbResult, "probin");
         this.description = JDBCUtils.safeGetString(dbResult, "description");
         this.acl = JDBCUtils.safeGetObject(dbResult, "proacl");
         this.config = PostgreUtils.safeGetStringArray(dbResult, "proconfig");
@@ -618,10 +625,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         execCostJudge(decl, lineSeparator);
         estRowsJudge(decl, lineSeparator);
         appendConfigurationInSQL(decl, lineSeparator);
-        String delimiter = "$$"; // + getProcedureType().name().toLowerCase(Locale.ENGLISH) + "$";
-        decl.append("AS ").append(delimiter).append("\n");
-        functionBodyJudge(functionBody, decl);
-        decl.append(delimiter).append(lineSeparator);
+        appendBodyInSQL(decl, functionBody, lineSeparator);
         return decl.toString();
     }
     
@@ -712,13 +716,6 @@ public class KingbaseProcedure extends PostgreProcedure{
         return decl;
     }
     
-    private StringBuilder functionBodyJudge(String functionBody, StringBuilder decl) {
-        if (!CommonUtils.isEmpty(functionBody)) {
-            decl.append("\t").append(functionBody).append("\n");
-        }
-        return decl;
-    }
-
     @Override
     public void setObjectDefinitionText(String sourceText) {
         body = sourceText;

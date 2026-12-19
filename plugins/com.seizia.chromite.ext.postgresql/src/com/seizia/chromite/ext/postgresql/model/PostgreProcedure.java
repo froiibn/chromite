@@ -63,8 +63,9 @@ import java.util.stream.Collectors;
  * The declaration the app writes itself ({@link #generateFunctionDeclaration}: a new routine, and servers that give no
  * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way, and
  * the SET values as pg_get_functiondef writes them ({@link #appendConfigurationInSQL}), and the body as pg_get_functiondef writes
- * it: the server's prosrc as it is, in a dollar quote it does not contain, after the object file (probin) of a C function. prosrc
- * is the routine's source, the symbol name of an internal or C function: a character added around it changes the routine.
+ * it ({@link #appendBodyInSQL}): the server's prosrc as it is, in a dollar quote it does not contain, after the object file
+ * (probin) of a C function. prosrc is the routine's source, the symbol name of an internal or C function: a character added
+ * around it changes the routine. The KingbaseES declaration writes its SET clauses and body with the same methods.
  * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
@@ -118,6 +119,9 @@ import java.util.stream.Collectors;
  *   rejected ("there is no built-in function named"), a body with $$ in it broke the declaration, and the other bodies changed.
  *   A server type that reports procedures before PostgreSQL 11 (GaussDB, Redshift) keeps aggregates and window functions as
  *   such; its prokind made them functions (defect 528, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the AS clause of the declaration is its own method ({@link #appendBodyInSQL}) so that the KingbaseES
+ *   declaration writes its body by the same rule, and the dollar quote takes the kind from {@link #getKind}, which the KingbaseES
+ *   routine keeps in its own field; the PostgreSQL text is the same (defect 530, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -830,6 +834,17 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             decl.append("\tROWS ").append(CommonUtils.niceFormatFloat(estRows)).append(lineSeparator);
         }
         appendConfigurationInSQL(decl, lineSeparator);
+        appendBodyInSQL(decl, functionBody, lineSeparator);
+
+        return decl.toString();
+    }
+
+    /**
+     * The AS clause of the declaration, as pg_get_functiondef writes it: the object file of a C function ({@code probin}) as a
+     * string literal, then the body as it is in a dollar quote it does not contain ({@link #getBodyQuote}). The KingbaseES
+     * declaration writes its body with this method too, so that both keep one rule.
+     */
+    protected void appendBodyInSQL(@NotNull StringBuilder decl, @Nullable String functionBody, @NotNull String lineSeparator) {
         decl.append("AS ");
         // The object file of a C function. Servers before PostgreSQL 8.4 keep "-" for the other routines (as pg_dump reads it)
         if (!CommonUtils.isEmpty(procBin) && !"-".equals(procBin)) {
@@ -838,18 +853,17 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         String source = CommonUtils.notEmpty(functionBody);
         String quote = getBodyQuote(source);
         decl.append(quote).append(source).append(quote).append(lineSeparator);
-
-        return decl.toString();
     }
 
     /**
      * The dollar quote of the body in the declaration, as pg_get_functiondef chooses it: {@code $function$} ({@code $procedure$}
      * for a procedure), with "x" added while the body contains the tag. The tag is looked for without its closing "$", so that a
-     * body ending with it ("... $function") does not end the quote early.
+     * body ending with it ("... $function") does not end the quote early. The kind is {@link #getKind}: the KingbaseES routine
+     * keeps its own.
      */
     @NotNull
     private String getBodyQuote(@NotNull String body) {
-        StringBuilder tag = new StringBuilder("$").append(kind == PostgreProcedureKind.p ? "procedure" : "function");
+        StringBuilder tag = new StringBuilder("$").append(getKind() == PostgreProcedureKind.p ? "procedure" : "function");
         while (body.contains(tag)) {
             tag.append('x');
         }
