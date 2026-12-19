@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.clickhouse.ClickhouseConstants;
 import com.seizia.chromite.ext.clickhouse.ClickhouseTypeParser;
 import com.seizia.chromite.model.DBValueFormatting;
 import com.seizia.chromite.model.data.DBDDisplayFormat;
@@ -41,10 +42,14 @@ import java.util.StringJoiner;
  * 설계: a tuple is written as ClickHouse writes it ({@code (1,'a,b',[1,2])}), its elements as the elements of an array
  * ({@link ClickhouseArrayValueHandler#getCompositeMemberDisplayString}). That text is also a tuple literal of ClickHouse SQL,
  * except for a tuple of one element or none, whose SQL text (NATIVE) is the {@code tuple(..)} call: {@code (1)} is the number.
+ * A tuple is not made of text: the drivers give a tuple as its elements' values, and how a driver binds a tuple made of
+ * text can't be checked without a server (the same reason as for map text in {@link ClickhouseArrayValueHandler}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a tuple was written as Java text in every format ({1:1234, 2:a,b}), which is no SQL
  *   (defect 474, docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: tuple text is refused with a DBCException; the type parser read it as JSON and failed with an
+ *   unchecked exception (JsonSyntaxException, ArrayIndexOutOfBoundsException) (defect 495, docs/chromite/swing-value-editors.md).
  */
 public class ClickhouseStructValueHandler extends JDBCStructValueHandler {
     
@@ -64,6 +69,11 @@ public class ClickhouseStructValueHandler extends JDBCStructValueHandler {
 
         final String typeName = type.getFullTypeName();
 
+        if (object instanceof String && typeName.startsWith(ClickhouseConstants.DATA_TYPE_TUPLE)) {
+            // A tuple is read from its elements' values (ClickhouseTypeParser.makeValue); a tuple made of text (a filter
+            // value, an imported CSV field) would be bound in a way no server has been checked to take
+            throw new DBCException("ClickHouse Tuple values can't be made from text");
+        }
         if (typeName.startsWith("Tuple") || typeName.startsWith("Map")) {
             try {
                 return ClickhouseTypeParser.makeValue(session, typeName, object);

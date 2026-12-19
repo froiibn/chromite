@@ -17,7 +17,6 @@
  */
 package com.seizia.chromite.ext.clickhouse;
 
-import com.google.gson.Gson;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.jkiss.code.NotNull;
@@ -32,7 +31,6 @@ import com.seizia.chromite.ext.clickhouse.model.data.ClickhouseArrayValueHandler
 import com.seizia.chromite.ext.clickhouse.model.data.ClickhouseMapValue;
 import com.seizia.chromite.ext.clickhouse.model.data.ClickhouseTupleValue;
 import com.seizia.chromite.model.DBUtils;
-import com.seizia.chromite.model.data.json.JSONUtils;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -41,15 +39,24 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
 
-import java.io.StringReader;
 import java.util.*;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
+/**
+ * ClickHouse data type parser: resolves a ClickHouse type text into a data type and makes values of complex types.
+ *
+ * 설계: a tuple value is made of the values the drivers give for a tuple, one per element in element order: an
+ * {@code Object[]} or a list. Anything else (a text, a {@code java.util.Map}, another number of elements) is no value of
+ * the tuple and gives a {@link DBException}, which {@code ClickhouseStructValueHandler} handles as for a type it can't read.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a tuple is no longer made of a {@code java.util.Map} or of JSON text, whose keys and values were
+ *   flattened into one list ({@code {"1":1,"2":"a"}} gave 4 values for 2 elements, an
+ *   {@code ArrayIndexOutOfBoundsException}). Those branches read a map value when a map type was a tuple of key and value,
+ *   which it no longer is (defect 495, docs/chromite/swing-value-editors.md).
+ */
 public class ClickhouseTypeParser {
     private static final Log log = Log.getLog(ClickhouseTypeParser.class);
-
-    private static final Gson gson = new Gson();
 
     private static final boolean ENABLE_COMPLEX_TYPE_PARSING = true;
 
@@ -93,16 +100,15 @@ public class ClickhouseTypeParser {
             );
         } else if (type instanceof ClickhouseTupleType tuple && ENABLE_COMPLEX_TYPE_PARSING) {
             final Object[] values;
-            if (object instanceof Map) {
-                values = ((Map<?, ?>) object).entrySet().stream()
-                    .flatMap(e -> Stream.of(e.getKey(), e.getValue())).toArray();
-            } else if (object instanceof String) {
-                values = JSONUtils.parseMap(gson, new StringReader((String) object)).entrySet().stream()
-                    .flatMap(e -> Stream.of(e.getKey(), e.getValue())).toArray();
-            } else if (object instanceof Object[] array) {
+            if (object instanceof Object[] array) {
                 values = array;
+            } else if (object instanceof Collection<?> collection) {
+                values = collection.toArray();
             } else {
-                values = ((Collection<?>) object).toArray();
+                throw new DBException("Can't make a value of " + tuple.getFullTypeName() + " from " + object.getClass().getName());
+            }
+            if (values.length != tuple.getAttributes().size()) {
+                throw new DBException("Can't make a value of " + tuple.getFullTypeName() + " from " + values.length + " elements");
             }
 
             for (int i = 0; i < values.length; i++) {
