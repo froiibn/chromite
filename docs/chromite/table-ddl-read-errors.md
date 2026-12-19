@@ -10,6 +10,8 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
+MySQL·MariaDB 트리거·시퀀스·루틴처럼 개체 하나의 정의를 읽지 못하면 오류 글을 정의로 두지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다.
+
 ## 구조
 
 | 번들 | 클래스 | 역할 |
@@ -29,6 +31,7 @@
 | `ext.mssql` | `SQLServerSchema.UniqueConstraintCache`, `ForeignKeyCache` | 키의 인덱스, 외래 키가 참조하는 스키마·테이블·키의 인덱스를 찾지 못해도 키·외래 키를 빼지 않는다. 키는 인덱스(열) 없이, 외래 키는 참조 키와 열 없이 두어 DDL이 `ColumnsReadException`으로 멈춘다 |
 | `ext.mssql` | `SQLServerTableColumnManager.IdentityModifier`, `SQLServerExternalTableManager.appendTableModifiers` | IDENTITY의 시작값·증가값, 외부 테이블의 `WITH (…)`을 읽지 못하면 `ColumnsReadException.carry`로 선언을 멈춘다(`Can't read the identity of 열 in 테이블`, `Can't read the external table options of 테이블 in 스키마`) |
 | `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하면 오류를 올린다(DDL 보기·Generate SQL ▸ DDL의 오류 창) |
+| `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
 
 ## 설계 결정
 
@@ -93,6 +96,20 @@
   - **테이블 형식.** 테이블 형식(`CREATE TYPE … AS TABLE`)의 정의를 읽지 못하면 로그만 남기고 `-- DROP TYPE tt;`만 돌려주었다. 오류를 올린다.
   - **쓰이지 않던 `SQLServerTableManager.addExtraDDLCommands`.** 매개변수가 raw `StructCreateCommand`라 공통 메서드를 재정의하지 않았고(브리지
     메서드 없음, `javap`로 확인), 한 번도 불리지 않았다. 불렸더라도 공통 DDL의 검사 제약 묶음과 같은 개체를 더할 뿐이다. 지웠다(DDL은 같음).
+- **MySQL·MariaDB 개체의 정의(결함 535).** 트리거(`MySQLTrigger`)와 MariaDB 시퀀스(`MySQLSequence`)는 정의(`SHOW CREATE TRIGGER`,
+  `SHOW CREATE SEQUENCE`)를 읽다 오류가 나면 `-- ` + 서버 글을, 프로시저·함수(`MySQLProcedure`, `SHOW CREATE PROCEDURE/FUNCTION`)는 서버 글
+  그대로를 정의 필드에 두고 오류를 올렸다. 처음 연 DDL 탭은 오류를 보였지만 새로 고치기 전의 다음 읽기(DDL 탭을 다시 열기, Generate SQL ▸ DDL,
+  Modify)는 그 글을 개체의 정의로 썼고, 다른 연결이 개체를 다시 만든 뒤에도 그 글이 남았다. 루틴의 Modify는 `DROP PROCEDURE IF EXISTS` 뒤에 그
+  글을 본문으로 둔 스크립트라, 실행하면 다시 만든 루틴을 지우고 만들기는 구문 오류로 실패한다. 오류 글이 여러 줄이면 둘째 줄부터는 주석 밖에 남는다.
+  - 정의 필드를 비운 채 오류만 올린다. 같은 번들의 뷰(`MySQLView`: 읽기를 마친 표시를 하지 않음)와 MariaDB 패키지(`MySQLPackage`)가 하던 것이다.
+    다음 읽기가 서버에서 다시 읽어, 개체가 없으면 같은 오류를, 다시 만들어졌으면 지금 정의를 보인다. DDL 탭은 탭 안의 오류 글, Generate SQL ▸
+    DDL과 Modify는 오류 창이다.
+  - 서버가 행을 주지 않는 경우도 그 자리에 둔 글(트리거·시퀀스의 `-- … definition not found in catalog`, 데이터베이스의
+    `-- Database definition is not available`, 표·뷰의 `DDL is not available`)을 정의로 두지 않고 `… definition not found` 오류를 올린다(패키지의
+    "not found" 오류와 같은 꼴). 표·뷰의 글은 주석도 아니어서 실행하면 구문 오류였다. MySQL 8.4·MariaDB 11.8은 없는 개체의 `SHOW CREATE`에 오류(1360,
+    1146, 1305)를 주어 이 경우를 시험 서버에서 만들 수 없었다(코드로만 확인).
+  - 테이블 DDL의 한 줄 주석(`makeReadErrorComment`)으로 바꾸지 않았다. 이 정의들은 개체 하나의 DDL이라 이어 쓸 나머지가 없고, 주석을 정의로 두면
+    위처럼 Modify의 본문이 된다. MySQL 데이터베이스 DDL은 안의 개체를 쓰지 않는다(`OPTION_INCLUDE_NESTED_OBJECTS` 자리가 비어 있음).
 - **DDL을 보이는 곳의 오류.** DDL 보기와 Generate SQL ▸ DDL은 앱의 오류 창(`showError`)이라 첫 줄 다음에 `SQL Error [1222] [S0051]: …`,
   `State 55P03`처럼 서버의 글과 번호가 줄마다 보인다. DDL 탭은 같은 글을 한 줄 라벨로 보여 보통 폭에서 뒤(서버의 글, SQLSTATE)가 잘렸다. 탭에
   오류 창을 띄우지 않고(탭을 볼 때마다 창이 뜸) 같은 줄을 탭 가운데에 줄을 바꿔 보인다. 스키마 비교의 DDL 보기는 오류를 스크롤되는 글 상자에
@@ -137,12 +154,18 @@
   아니거나 오류를 올려 그대로 둔 것: `SQLServerDatabaseFileManager`·`SQLServerFilegroupManager`·`SQLServerSequenceManager`(저장·변경 뒤의 다시
   읽기), `SQLServerUtils.isCommentSet`(설명 저장 때만 쓰임), `SQLServerTableColumn`의 데이터 형식 목록, `SQLServerTableBase`의 행 수,
   `SQLServerUtils.extractSource`와 뷰·프로시저·트리거의 정의(오류를 올림), `model.generic` 아래 SQL Server generic 모델(오류를 올림).
+- `ext.mysql`(결함 535)에서 정의를 읽는 곳(`getObjectDefinitionText`, `SHOW CREATE`)을 모두 보았다. 고친 것은 위 "MySQL·MariaDB 개체의 정의".
+  그대로 둔 것: 뷰(`MySQLView`, 오류를 올리고 다음에 다시 읽음), MariaDB 패키지(`MySQLPackage`, 오류와 "not found"를 올림), 이벤트(`MySQLEvent`,
+  목록 행으로 만든 글), 이벤트 스케줄러의 이벤트 읽기(`MySQLEventDefinition`, 오류와 "not found"를 올림), 열·제약(`generateObjectDDL`)과
+  파티션(표의 DDL). MariaDB도 같은 클래스를 쓴다(`ext.mysql` 안에 따로 된 MariaDB 하위 클래스 없음).
 
 ## upstream 대비 변경점
 
 - upstream은 `getTableDDL`의 묶음 하나를 읽지 못하면 디버그 로그에만 남기고 그 묶음(또는 실패한 인덱스 뒤의 인덱스)을 빠뜨렸다. Chromite는 주석을
   쓰고 나머지를 이어 쓴다.
 - upstream은 주석으로 끝나는 DDL·정의 뒤에도 `;`를 붙였다(주석 안에 들어감). Chromite는 마지막 문의 끝에 둔다(`SQLUtils.getStatementEnd`).
+- upstream의 MySQL·MariaDB 트리거·시퀀스·프로시저는 읽지 못한 정의 자리에 오류 글을 두었고, 트리거·시퀀스·데이터베이스·표는 서버가 행을 주지 않으면
+  설명 글을 정의로 썼다. Chromite는 정의를 비운 채 오류를 올린다.
 
 ## 남은 것
 
@@ -173,6 +196,15 @@
     글에 없다(이 결함 전부터, 고치지 않음).
 - MySQL·MariaDB의 저장된 테이블 DDL은 서버의 `SHOW CREATE TABLE`이고(`MySQLTableBase.getDDL`) `getTableDDL`은 저장 전 새 테이블에만 쓰인다. 그
   경로에서는 서버를 읽지 않아 이 실패가 생기지 않는다.
+- MySQL·MariaDB(결함 535에서 본 것, 고치지 않음):
+  - 프로시저·함수의 정의 행에 글이 NULL이거나 행이 없으면 빈 정의(`""`)를 두고 쓴다(`MySQLProcedure.getDeclaration`). MySQL 문서는 정의를 볼
+    권한이 없으면 `Create Procedure`·`Create Function`이 NULL이라고 한다(시험하지 않음). 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
+    "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
+    따로 정한다.
+  - 뷰가 행 없이 읽히면(`MySQLView.loadAdditionalInfo`) 정의가 null인 채 읽기를 마친 것으로 둔다. 뷰 관리자를 고치는 다른 작업(결함 533)과
+    겹치지 않게 이 결함에서 고치지 않았다.
+  - 트리거의 정의는 새로 읽기 옵션(`OPTION_REFRESH`)을 따르지 않는다. 읽어 둔 정의는 다른 곳에서 바꾼 뒤에도 새로 고칠 때까지 남는다(PostgreSQL
+    결함 473과 같은 꼴, [postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)).
 
 ## 확인 (2026-12-19, 결함 511)
 
@@ -298,6 +330,26 @@ Oracle 23ai와 PostgreSQL 17. Oracle은 시험용 사용자 `CHR_519`에 패키�
   클립보드에 넣는 것이라 실행하지 않았다(코드로만 확인).
 - Altibase 계열(시험 서버 없음)과 GaussDB(시험 서버 없음)는 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 535)
+
+MariaDB 11.8(앱에 번들된 드라이버)과 MySQL 8.4(이 PC에 이미 있던 MySQL Connector/J를 드라이버 파일로 지정, 내려받지 않음), 시험용
+데이터베이스 `chr_535`에 표 `t`, 트리거 `trg_norm`·`trg_x`, 프로시저 `p_norm`·`p_x`, 함수 `f_norm`, MariaDB에는 시퀀스 `seq_norm`·`seq_x`를 두었다. 앱을 새로 띄워 개체 목록을 읽은 뒤(정의는 읽지 않음)
+두 번째 연결이 `trg_x`·`seq_x`·`p_x`를 지웠다. 그다음 개체 세부 정보의 DDL 탭을 두 번(문서를 닫고 다시 염), Generate SQL ▸ DDL, Modify를
+차례로 열고, 두 번째 연결이 세 개체를 다른 본문으로 다시 만든 뒤 같은 모델 개체(새로 고치지 않음)의 DDL 탭과 Modify를 다시 열었다.
+
+- 고치기 전: 첫 DDL 탭은 오류(`SQL Error [1360] … Trigger does not exist`, 시퀀스 1146, 프로시저 1305)였고, 두 번째 DDL 탭부터는 오류 없이
+  `-- (conn=…) Trigger does not exist`, `-- (conn=…) Table 'chr_535.seq_x' doesn't exist`, `(conn=…) PROCEDURE p_x does not exist;`(주석이 아닌
+  글)를 정의로 보였다. Generate SQL ▸ DDL도 같은 글이었다. 프로시저의 Modify는 `DROP PROCEDURE IF EXISTS chr_535.p_x;` 뒤에
+  `(conn=…) PROCEDURE p_x does not exist$$`를 만들 문으로 둔 스크립트였다. 다시 만든 뒤에도 DDL 탭·Modify는 같은 오류 글이었다(그 Modify를
+  실행하면 다시 만든 프로시저를 지운다). 트리거의 Modify는 정의가 주석뿐이라 "정의를 읽을 수 없다"는 오류 창이었다. MySQL도 같았다.
+- 고친 뒤: 두 번째 DDL 탭도 같은 서버 오류였고, Generate SQL ▸ DDL과 Modify는 서버 오류(번호, SQLSTATE, 글)를 보이는 오류 창이었다. 다시 만든
+  뒤에는 새로 고치지 않아도 DDL 탭이 지금 정의(`… NEW.id + 3`, `START WITH 100`의 시퀀스, `SELECT 3`)를, Modify가 그 정의로 만든 스크립트를
+  보였다. MySQL도 같았다.
+- 지우지 않은 개체(`trg_norm`, `seq_norm`, `p_norm`, `f_norm`)의 DDL 탭, Generate SQL ▸ DDL, Modify 글은 고치기 전후 바이트까지 같았다(MariaDB·MySQL).
+  데이터베이스 `chr_535`와 표 `t`의 DDL 탭은 고친 뒤 서버의 `SHOW CREATE DATABASE`·`SHOW CREATE TABLE` 글과 같았다. 데이터베이스를 새로 고친 뒤와
+  다시 연결한 뒤에도 같았다.
+- 여러 줄 오류 글과 서버가 행을 주지 않는 경우는 시험 서버에서 만들 수 없어 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -324,3 +376,7 @@ Oracle 23ai와 PostgreSQL 17. Oracle은 시험용 사용자 `CHR_519`에 패키�
   다시 만들기, 쿼리 관리자의 쿼리 창에서 열기·문장 복사
 - 2026-12-20 읽지 못한 PostgreSQL 집계 함수의 정의가 이 문서의 한 줄 주석이고 뒤에 `;`를 붙이지 않음(결함 521,
   [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).
+- 2026-12-20 MySQL·MariaDB 트리거·시퀀스·프로시저·함수가 읽지 못한 정의 자리에 오류 글을 두지 않고 오류만 올림, 트리거·시퀀스·데이터베이스·표·뷰의
+  정의가 없으면(행 없음) 설명 글 대신 오류(결함 535, `chromite/defect-535-mysql-read-error-body`). 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의 트리거·시퀀스·프로시저·함수·데이터베이스·표·뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·
+  Modify·스키마 비교·Agent의 DDL 도구, 프로시저 속성 저장(관리자의 `CREATE` 문)

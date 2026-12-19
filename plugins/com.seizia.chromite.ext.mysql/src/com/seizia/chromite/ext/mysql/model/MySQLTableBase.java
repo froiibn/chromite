@@ -48,6 +48,13 @@ import java.util.Map;
 
 /**
  * MySQLTable base
+ *
+ * 설계: 저장된 표·뷰의 DDL({@link #getDDL})은 서버의 {@code SHOW CREATE TABLE/VIEW} 글이다. 서버가 글을 주지 않으면 오류를 올린다. 글 대신
+ * 설명 문구를 돌려주면 DDL 탭·Generate SQL이 그 문구를 실행할 수 없는 DDL로 보였다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 행이 없으면 {@code DDL is not available} 글 대신 오류 (결함 535, docs/chromite/table-ddl-read-errors.md
+ *   "MySQL·MariaDB 개체의 정의")
  */
 public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCatalog>
     implements DBPNamedObject2,DBPRefreshableObject, MySQLSourceObject
@@ -151,14 +158,13 @@ public abstract class MySQLTableBase extends JDBCTable<MySQLDataSource, MySQLCat
             try (PreparedStatement dbStat = session.prepareStatement(
                 "SHOW CREATE " + (isView() ? "VIEW" : "TABLE") + " " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
                 try (ResultSet dbResult = dbStat.executeQuery()) {
-                    if (dbResult.next()) {
-                        if (isView()) {
-                            return dbResult.getString("Create View");
-                        } else {
-                            return dbResult.getString("Create Table");
-                        }
+                    if (!dbResult.next()) {
+                        throw new DBException((isView() ? "View " : "Table ") + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
+                    }
+                    if (isView()) {
+                        return dbResult.getString("Create View");
                     } else {
-                        return "DDL is not available";
+                        return dbResult.getString("Create Table");
                     }
                 }
             }

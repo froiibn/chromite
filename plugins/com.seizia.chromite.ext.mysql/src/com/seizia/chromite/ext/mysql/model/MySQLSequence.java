@@ -59,6 +59,8 @@ import java.util.regex.Pattern;
  *     최솟값·최댓값을 비우면(NO MINVALUE·NO MAXVALUE) 서버가 정한 값을 다시 읽는다: 빈 값이 남으면 화면이 비어 보이고, 이 속성들은 모니터를 받아
  *     늦게 읽는 속성이라 다음 변경이 실패했을 때 되돌리기가 빈 이전 값을 "이미 같은 값"으로 보고 건너뛰었다({@code PropertySourceEditable}).
  *     ALTER SEQUENCE가 성공하면 관리자가 같은 세션에서 값을 다시 읽어({@link #readValues}), 화면은 서버가 가진 값을 보인다.</li>
+ *     <li>DDL 글을 읽지 못하면(오류, 행 없음) {@code body}를 비워 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시 읽는다. 오류 글을 정의로 두면
+ *     새로 고치기 전까지 DDL 탭·Generate SQL이 그 글을 시퀀스의 정의처럼 썼다({@link MySQLTrigger}와 같음).</li>
  * </ul>
  *
  * 변경 이력:
@@ -70,6 +72,8 @@ import java.util.regex.Pattern;
  *   다시 읽을 때 순환 여부도 서버 값으로 둠(전에는 켜기만 했다)
  * - 2026-12-15 Chromite: 관리자용 모니터 없는 조회(캐시·시작값·순환)를 지움. 관리자는 명령에 담긴 값으로 문장을 만든다(앱 변경 400 검토).
  *   성공한 ALTER SEQUENCE의 세션에서 값을 다시 읽음({@link #readValues}): 미리 보기와 실행 사이에 읽힌 옛 값이 화면에 남았다
+ * - 2026-12-20 Chromite: 읽지 못한 DDL 글을 {@code -- 오류 글} 주석으로 두지 않고 오류만 올림, 정의가 없으면(행 없음) 주석 대신 오류
+ *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
  */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
@@ -318,18 +322,16 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read sequence declaration")) {
                 try (JDBCPreparedStatement dbStat = session.prepareStatement("SHOW CREATE SEQUENCE " + getFullyQualifiedName(DBPEvaluationContext.DDL))) {
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                        if (dbResult.next()) {
-                            String sequenceDDL = JDBCUtils.safeGetString(dbResult, "Create Table");
-                            if (!CommonUtils.isEmpty(sequenceDDL)) {
-                                body = qualifySequenceName(sequenceDDL.replaceAll("CREATE SEQUENCE", "CREATE OR REPLACE SEQUENCE"));
-                            }
-                        } else {
-                            body = "-- Sequence definition not found in catalog";
+                        if (!dbResult.next()) {
+                            throw new DBException("Sequence " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
+                        }
+                        String sequenceDDL = JDBCUtils.safeGetString(dbResult, "Create Table");
+                        if (!CommonUtils.isEmpty(sequenceDDL)) {
+                            body = qualifySequenceName(sequenceDDL.replaceAll("CREATE SEQUENCE", "CREATE OR REPLACE SEQUENCE"));
                         }
                     }
                 }
             } catch (SQLException e) {
-                body = "-- " + e.getMessage();
                 throw new DBDatabaseException(e, getDataSource());
             }
         } else if (body == null && !CommonUtils.isEmpty(name)) {
