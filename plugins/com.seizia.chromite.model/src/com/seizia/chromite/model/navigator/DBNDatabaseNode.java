@@ -60,6 +60,9 @@ import java.util.function.Function;
  *   (DBNModel#getParentNode, docs/chromite/swing-frontend.md "새 객체의 부모 폴더")
  * - 2026-12-15 removeChildNode: 객체가 같은 첫 자식이 아니라 그 자식 노드를 뺀다. 한 객체를 여러 폴더가 보일 때 모델이 노드마다
  *   뺀다(DBNModel#removeObjectNodes, 앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
+ * - 2026-12-19 refreshNode: 새로 고친 객체가 서버에 없으면(refreshObject가 null) 부모 폴더의 첫 자식 하나가 아니라 그 객체와 딸린
+ *   객체의 노드를 모두 뺀다(DBNModel#removeObjectNodes). 첫 자식 하나만 빼서 스키마의 가상 Indexes·Triggers 폴더에 그 객체나
+ *   딸린 인덱스·트리거가 남았다. 쓰지 않게 된 removeChildItem을 지움 (결함 512, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -291,29 +294,9 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         }
     }
 
-    void removeChildItem(@NotNull DBSObject object) {
-        DBNNode childNode = null;
-        synchronized (this) {
-            if (!ArrayUtils.isEmpty(childNodes)) {
-                for (int i = 0; i < childNodes.length; i++) {
-                    final DBNDatabaseNode child = childNodes[i];
-                    if (child.getObject() == object) {
-                        childNode = child;
-                        childNodes = ArrayUtils.remove(DBNDatabaseNode.class, childNodes, i);
-                        break;
-                    }
-                }
-            }
-        }
-        if (childNode != null) {
-            DBNUtils.disposeNode(childNode, true);
-        }
-    }
-
     /**
-     * Removes this child node itself, not the first child showing its object as {@link #removeChildItem} does: the
-     * model removes every node of a removed object ({@link DBNModel#removeObjectNodes}). A node that is no longer a
-     * child (removed already) is left as it is.
+     * Removes this child node itself, not the first child showing its object: the model removes every node of a removed
+     * object ({@link DBNModel#removeObjectNodes}). A node that is no longer a child (removed already) is left as it is.
      */
     void removeChildNode(@NotNull DBNDatabaseNode child) {
         boolean found = false;
@@ -373,10 +356,11 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
      * Do not actually changes navigation tree. If some underlying object is refreshed it must fire DB model
      * event which will cause actual tree nodes refresh. Underlying object could present multiple times in
      * navigation model - each occurrence will be refreshed then.
+     * An object whose refresh gives null no longer exists: its nodes and those of the objects that belong to it are removed.
      *
      * @param monitor progress monitor
      * @param source  source object
-     * @return real refreshed node or null if nothing was refreshed
+     * @return real refreshed node, or null if nothing was refreshed (a locked node) or the object no longer exists
      * @throws DBException on any internal exception
      */
     @Nullable
@@ -394,8 +378,10 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
                 DBExecUtils.tryExecuteRecover(monitor, dataSource, param ->
                     newObject[0] = refreshableObject.refreshObject(monitor));
                 if (newObject[0] == null) {
-                    if (parentNode instanceof DBNDatabaseNode dbNode) {
-                        dbNode.removeChildItem(object);
+                    // The object is gone: every node of it (several folders may list it) and of the objects that belong to it
+                    DBNModel model = getModel();
+                    if (model != null) {
+                        model.removeObjectNodes(object);
                     }
                     return null;
                 } else {

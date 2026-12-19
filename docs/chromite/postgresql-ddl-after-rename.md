@@ -22,7 +22,7 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 | `ext.postgresql` | `PostgreUtils.makeDefinitionNotFoundError`, `PostgreSQLMessages.error_definition_not_found` | 위 모델이 OID로 정의(이벤트 트리거는 상태·설명)를 찾지 못했을 때의 오류. 루틴·트리거·이벤트 트리거·뷰·인덱스·제약이 같은 오류를 낸다 |
 | `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL의 덧붙임 부분(설명, 열 저장 방식, 트리거, 규칙, 정책, 파티션, 권한)을 부분마다 따로 읽는다. 읽지 못한 부분(트리거·파티션은 하나하나)은 그 자리에 이유를 한 줄 주석으로 쓰고 뒤 부분을 이어 쓴다 |
 | `model` | `SQLDatabasePersistActionComment.makeReadErrorComment` (`ext.postgresql` `PostgreProcedureManager`) | 위 한 줄 주석(`-- 부분 이름: 이유`). 모든 드라이버의 테이블 DDL과 함께 쓴다([table-ddl-read-errors.md](table-ddl-read-errors.md)). 함수 관리자의 DDL 권한 부분도 읽지 못하면 이 주석을 쓴다 |
-| `ext.postgresql` | `PostgreSchema.ProceduresCache` | 루틴 노드의 새로 고침(`reloadObject`)이 스키마 안의 이름으로 행을 읽고 그중 인자 형식(`PostgreProcedure.hasSameSignature`)이 같은 오버로드를 고른다. 다시 읽은 매개변수도 받는다(`deepCopyCachedObject` → `setParametersFrom`). 없으면 null을 주어 노드가 빠진다(`refreshObject`) |
+| `ext.postgresql` | `PostgreSchema.ProceduresCache` | 루틴 노드의 새로 고침(`reloadObject`)이 스키마 안의 이름으로 행을 읽고 그중 인자 형식(`PostgreProcedure.hasSameSignature`)이 같은 오버로드를 고른다. 다시 읽은 매개변수도 받는다(`deepCopyCachedObject` → `setParametersFrom`). 없으면 일반 캐시가 null을 주어 노드가 빠진다 |
 | `ext.postgresql` | `PostgreDataTypeCache.refreshObject`, `PostgreDataType.refreshObject` | 형식 노드의 새로 고침이 `pg_type` 행을 스키마와 이름으로 다시 읽고 OID 지도를 새 OID로 옮긴 뒤 멤버·열거 값·도메인 검사를 버린다 |
 | `ext.postgresql` | `PostgreTrigger.refreshObjectState`, `PostgreEventTrigger.refreshObjectState` | 발동 상태를 테이블 + 이름(이벤트 트리거는 이름)으로 읽는다 |
 | `ui.swing` | `SourceScripts` | Modify(Script as ALTER, Go to Source, Go to Error)의 정의를 `OPTION_REFRESH`로 읽음(`generateAlter`) |
@@ -97,11 +97,11 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
   - 루틴의 정체는 스키마 + 이름 + 입력 인자 형식(`proargtypes`: IN, INOUT, VARIADIC 인자의 형식 OID 순서)이다. 서버도 이 셋으로 오버로드를 가른다.
     이름으로 읽은 행 중 인자 형식이 같은 것만 받고, 없으면 지워진 것으로 본다. 같은 이름의 다른 오버로드를 받지 않는다(인자 이름·본문·반환 형식은
     정체가 아니어서 새 값을 받는다). 캐시 키(`f(int4)`)도 인자 형식으로 만들어 바뀌지 않는다.
-  - 일반 캐시(`JDBCObjectLookupCache.refreshObject`)는 그대로 두고 이 번들의 `reloadObject`만 바꿨다. 일반 캐시의 개체 복사
-    (`deepCopyCachedObject`)는 목록 필드를 건너뛰어 매개변수가 처음 읽은 것으로 남으므로, 루틴 캐시에서만 매개변수를 새 루틴 것으로 바꾼다.
-  - 일반 캐시는 개체를 찾지 못해 캐시에서 뺀 뒤에도 옛 객체를 돌려주어, 탐색기(`DBNDatabaseNode.refreshNode`)가 노드를 빼지 않고 모델에 없는
-    개체를 보였다. 루틴 캐시의 `refreshObject`는 그때 null을 주어 노드가 빠진다(같은 이름의 다른 오버로드만 남은 경우 포함). 형식도 행이 없으면
-    null을 준다. 다른 종류(테이블, 뷰, 트리거, 이벤트 트리거)도 지우기만 한 개체에서 같은 일이 있으나 원인이 일반 캐시라 범위 밖으로 보고했다.
+  - 이 번들은 루틴 캐시의 `reloadObject`만 바꿨다. 일반 캐시의 개체 복사(`deepCopyCachedObject`)는 목록 필드를 건너뛰어 매개변수가 처음 읽은
+    것으로 남으므로, 루틴 캐시에서만 매개변수를 새 루틴 것으로 바꾼다(일반 복사를 바꾸지 않은 이유는
+    [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md) "목록 필드는 복사하지 않는다").
+  - 루틴이 서버에 없으면(같은 이름의 다른 오버로드만 남은 경우 포함) 일반 캐시(`JDBCObjectLookupCache.refreshObject`)가 null을 주어 노드가 빠진다
+    (결함 512, [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md)). 형식도 행이 없으면 null을 준다.
   - 형식은 일반 개체 캐시(`JDBCObjectCache`)라 다시 읽기 단계가 없다. 형식 캐시에 이름으로 한 행을 읽는 `refreshObject`를 두고, OID 지도
     (`dataTypeMap`, 열·인자 형식 찾기에 씀)의 키를 새 OID로 옮긴다. 별칭(serial 등)은 행이 없어 전처럼 둔다.
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
@@ -221,3 +221,6 @@ Refresh, 그것이 그리기만 하는 노드는 개체 세부 정보의 새로 
   그 DDL 탭·Modify, 트리거·이벤트 트리거의 상태 읽기, Greenplum 함수의 새로 고침(다시 읽기 질의는 그대로 OID)
 - 2026-12-19 읽지 못한 부분의 주석 함수를 `model`의 `SQLDatabasePersistActionComment.makeReadErrorComment`로 옮김. 테이블 DDL의 앞부분(제약, 검사
   제약, 외래 키, 인덱스)도 같은 주석을 씀([table-ddl-read-errors.md](table-ddl-read-errors.md)) (결함 511, `chromite/defect-511-table-ddl-silent-drop`)
+- 2026-12-19 루틴 캐시의 `refreshObject` 덮어쓰기를 지움: 일반 캐시가 서버에 없는 개체에 null을 준다 (결함 512,
+  `chromite/defect-512-refresh-dropped-object`, [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md)). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: PostgreSQL 계열 루틴 노드의 새로 고침
