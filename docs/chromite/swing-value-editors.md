@@ -114,6 +114,7 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
 ### SET
 
 허용 값을 확인란으로 고른다. 결과 글자는 고른 값을 선언 순서로 쉼표로 이은 것(MySQL이 쓰는 형식). NULL 열이면 "값 전체가 NULL" 확인란이 있다.
+허용 값은 서버가 저장하는 값 그대로다(모델이 `COLUMN_TYPE`의 이스케이프를 풂, 결함 488, [swing-grid-editing.md](swing-grid-editing.md) "ENUM").
 확인란의 글자는 결과 표의 칸과 같은 한 줄 글자다(`ResultSetDisplayOptions.toCellText`, 결함 486): 확인란은 줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보인다.
 그래서 결과 글자는 확인란의 글자가 아니라 허용 값으로 만든다("공백 문자 표시"를 켜도 `a·b`가 아니라 `a b`).
 글자 편집(F2)도 그대로다. ENUM 콤보는 SET 열에는 쓰지 않는다(`ChoiceCellEditor.hasChoices`).
@@ -769,7 +770,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   | MySQL `SET` 확인란 `a b`, `x⇥y` | `a b`, `xy` | 같음 | `a·b`, `x»y` |
 
   고른 값은 그대로다: ENUM `c¶d`를 고르면 `c␍⏎d`, `SET`의 `a·b`·`x»y`를 고르면 `a b,x⇥y`. 회귀 테스트는 실행하지 않았다.
-- MySQL `ENUM`·`SET`의 허용 값 `a⏎b`는 모델이 `a\nb`(역슬래시와 n) 글자로 읽어 고치기 전과 뒤 모두 `a\nb`로 보인다(모델의 열 형식 읽기, 이 변경 밖).
+- 이때 MySQL `ENUM`·`SET`의 허용 값 `a⏎b`는 모델이 `a\nb`(역슬래시와 n) 글자로 읽어 고치기 전과 뒤 모두 `a\nb`로 보였다. 결함 488에서 고쳤다
+  ([swing-grid-editing.md](swing-grid-editing.md) "확인 (2026-12-19, 결함 488 …)").
 
 ## 남긴 것
 
@@ -852,3 +854,5 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 값 보기의 커서 행, `SET` 확인란이 결과 표처럼 한 줄 글자로 보임. `SET`의 결과 글자는 허용 값으로 만듦("커서 보기", "SET", "확인 (2026-12-19, 결함 486 …)",
   `chromite/defect-486-cursor-view-text`). ENUM 목록은 [swing-grid-editing.md](swing-grid-editing.md) "ENUM", 레코드 보기는 [swing-result-viewer.md](swing-result-viewer.md)
   "레코드 보기". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 커서 값 보기, `SET` 고르기의 표시와 결과 글자)
+- 2026-12-19 "SET": 허용 값이 서버가 저장하는 값 그대로임(MySQL·MariaDB `COLUMN_TYPE`의 이스케이프를 풂, 결함 488, `chromite/defect-488-mysql-enum-escapes`,
+  [swing-grid-editing.md](swing-grid-editing.md) "ENUM"). 회귀 테스트는 실행하지 않았다.

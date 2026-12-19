@@ -202,6 +202,11 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
   MySQL `SET`은 여러 값이라 콤보로 다루지 않는다(확인란 고르기는 [swing-value-editors.md](swing-value-editors.md)).
   목록의 값은 칸과 같은 한 줄 글자로 보인다(`ResultSetDisplayOptions.toCellText`, 결함 486): 목록은 줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보였다.
   고른 값은 허용 값 그대로다.
+  MySQL·MariaDB의 허용 값은 `information_schema.COLUMNS.COLUMN_TYPE` 글자에서 읽는다(`MySQLTableColumn.parseEnumValues`). 두 서버(MySQL 8.4, MariaDB 11)는
+  값마다 작은따옴표로 감싸고, 작은따옴표는 두 개(`''`)로, 역슬래시·줄바꿈(LF)·CR·NUL은 `\\`·`\n`·`\r`·`\0`으로 쓴다. 탭, Ctrl+Z, 한글 같은 다른 글자는 그대로다.
+  세션의 `sql_mode`(`NO_BACKSLASH_ESCAPES` 포함)와 관계없이 같다. 모델은 이 이스케이프를 풀어 서버가 저장하는 값을 허용 값으로 갖는다(결함 488).
+  그래서 목록과 `SET` 확인란은 저장된 `a⏎b`를 고른 채 열리고, 고른 값이 그대로 저장된다.
+  DDL(DDL 탭의 `SHOW CREATE TABLE`, 열 순서 바꾸기 등의 `ALTER … CHANGE`)은 서버가 쓴 `COLUMN_TYPE` 글자를 그대로 쓰므로 바뀌지 않는다.
 - **날짜·시각:** 글자 편집기 오른쪽의 달력 단추나 Alt+↓로 선택기를 연다. 월 달력(주의 첫 요일·요일 이름은 OS 지역), 시:분:초, 오늘/지금, OK, Cancel.
   `DATE`는 날짜만, `TIME`은 시각만, 그 밖은 둘 다다. 고른 값은 `java.sql.Date/Time/Timestamp`로 열의 값 처리기에 넘긴다(SWT 달력 방식과 같음).
   값 처리기가 `Date`를 다루지 않는 열(예: SQL Server `datetimeoffset` 처리기)과 원래 형식 보이기 설정의 글자 값은 단추가 없고 글자로 고친다. 시각을 바꾸지 않으면 소수 초는 남는다.
@@ -677,6 +682,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 - upstream(SWT) 코드와 모델은 바꾸지 않았다. Swing 번들만 바뀌었다. 예외: 2026-12-06 모델의 `DBDResultSetDataUpdater`(실패한 저장의 저장점 롤백, 위 절),
   2026-12-19 모델의 연쇄 삭제 계획(`DeleteCascadePlanner`, 위 "자식 행과 함께 지우기"), 2026-12-19 데이터베이스가 만드는 열의 읽기 전용과 INSERT 제외
   (`DBSAttributeGenerated`, `DBExecUtils`, `DBDResultSetDataUpdater`, 드라이버 열, 위 "데이터베이스가 만드는 열").
+  2026-12-19 MySQL·MariaDB `ENUM`·`SET` 허용 값의 이스케이프 풀기(`MySQLTableColumn.parseEnumValues`, 위 "ENUM").
 - 생성된 키가 ROWID이면 그 위치로 키 값을 읽는다(위 "새 행의 생성된 키와 행 위치"). SWT `ResultSetPersister.KeyDataReceiver`에는 이 규칙이 없다.
 - SWT와 다른 동작:
   - 불리언은 체크 상자 대신 목록(NULL 포함).
@@ -757,6 +763,22 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 - 확인하지 못한 것: #285(Oracle IDENTITY 열을 자동 생성으로 표시)와 함께 쓴 경우. 코드로는 ROWID에는 ② 규칙을 쓰지 않고 위치 읽기가 자동 생성 열도 읽으므로 같은 결과다.
   인덱스 구성 테이블(IOT, 드라이버가 UROWID를 줄 것으로 보임), 뷰에 INSTEAD OF 트리거로 넣는 경우.
 
+## 확인 (2026-12-19, 결함 488: MySQL·MariaDB ENUM·SET 허용 값의 이스케이프)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
+- MySQL 8.4와 MariaDB 11.8(묶은 MariaDB 드라이버로 연결, 자동 커밋), 시험용 데이터베이스 `chr_488`(끝에 지움): 허용 값이 `a⏎b`, `it's`, `b\c`, `x⇥y`,
+  `c,d`(ENUM만), `s p`, `c␍⏎d`, `plain`인 `ENUM`·`SET` 열. 서버 글자 확인용 표에는 ` sp`(끝 공백은 서버가 지움), `q"q`, Ctrl+Z, NUL, `한글`, 백스페이스, `%_`도 넣었다.
+- 서버의 `COLUMN_TYPE`(HEX로 읽음): 두 서버가 같다. `\n`·`\r`·`\\`·`\0`과 `''`만 이스케이프이고 탭(09)·Ctrl+Z(1A)·백스페이스(08)·`"`·`%`·한글은 그대로다.
+  `NO_BACKSLASH_ESCAPES`로 바꾼 세션에서 읽어도, 그 모드에서 만든 표도 같은 규칙이다.
+- 모델의 허용 값(HEX): 고치기 전 `a\nb` → `615C6E62`, `b\c` → `625C5C63`, `c␍⏎d` → `635C725C6E64`, NUL → `6E5C306E`. 고친 뒤 `610A62`, `625C63`, `630D0A64`, `6E006E`로
+  서버에 저장되는 값과 같다(두 서버 모두).
+- 결과 그리드: 고치기 전 `a⏎b` 칸의 ENUM 목록은 아무 항목도 고르지 않았고 `SET` 대화상자는 `a⏎b`를 켜지 않았다. 고친 뒤 목록은 `a⏎b`·`c␍⏎d`를 고른 채 열리고,
+  `SET` 대화상자는 저장된 값을 모두 켠 채 열린다. ENUM에서 `a⏎b`, `it's`, `b\c`, `c␍⏎d`를, `SET`에서 `a⏎b,b\c,x⇥y,c␍⏎d`와 `it's,s p,plain`을 골라 저장 →
+  다른 연결에서 `HEX()`가 `610A62`, `69742773`, `625C63`, `630D0A64`, `610A622C625C632C7809792C630D0A64`, `697427732C7320702C706C61696E`. MariaDB도 같다.
+- DDL: DDL 탭 글(두 서버)을 다른 연결에서, 원래 표 이름을 바꿔 둔 뒤 실행 → 새 표와 원래 표의 `COLUMN_TYPE`이 같다. 열 순서 바꾸기의 `ALTER TABLE … CHANGE s s set(…) … AFTER id`
+  (실행하지 않고 만든 글)을 다른 연결에서 실행 → 열 순서만 바뀌고 `COLUMN_TYPE`과 값의 HEX는 그대로다.
+- 캡처: 고치기 전·뒤의 MySQL ENUM 목록과 SET 대화상자, 고친 뒤 MariaDB ENUM 목록과 SET 대화상자. 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
 - 커서 보기. 참조 값 고르기, 배열·구조체 편집기, 외부 편집기, UUID 만들기, MySQL `SET` 다중 선택,
@@ -784,6 +806,10 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   "데이터베이스가 만드는 열"). 다른 형식으로 복사 > SQL INSERT(`ui.swing`의 `ResultSetCopyFormats`)도 그런 열을 뺀다(결함 466, 위 "고급 복사와 복사 형식").
 - 자식 행과 함께 지우기: 자기 참조 테이블에서 자식으로 지운 행이 같은 결과에 보이면 저장 뒤에도 표에 남는다(DB에는 없음, 다시 실행하면 사라짐).
   표는 결과에서 지운 행만 뺀다. 행끼리 순환하는 행과, 다른 테이블이 참조하는 키 없는 자식 테이블의 행은 거절한다(위 절).
+- 결과를 테이블에 묶는 일(`DBExecUtils.bindAttributes` → `DBUtils.getEntityFromMetaData`)은 연결이 이미 읽어 둔 목록에서 테이블을 찾는다. 연결한 뒤 다른 곳(다른 연결,
+  다른 도구)에서 만든 데이터베이스의 테이블, 표 목록을 이미 읽은 데이터베이스에 다른 곳에서 만든 테이블은 찾지 못해 결과가 "테이블 열 없음"으로 읽기 전용이다.
+  기본 데이터베이스가 있든 없든 같고, 쿼리 창에서 `CREATE DATABASE`로 만든 것은 연결이 새로 읽어 편집된다. 다시 연결하거나 새로 고치면 편집된다(2026-12-19 MySQL 8.4에서 확인,
+  결함 488). 목록에 없는 이름을 서버에서 다시 찾을지는 모든 드라이버의 캐시에 걸린 결정이라 바꾸지 않았다.
 
 ## 변경 이력
 
@@ -846,3 +872,7 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
 - 2026-12-19 "줄바꿈이 있는 값"의 열 필터 팝업 줄: 채운 글자는 줄바꿈이 없어도 그대로 씀(결함 480, `chromite/defect-480-filter-value-text`).
 - 2026-12-19 "ENUM": 목록의 값이 칸처럼 한 줄 글자로 보임(결함 486, `chromite/defect-486-cursor-view-text`, 확인은 [swing-value-editors.md](swing-value-editors.md)
   "확인 (2026-12-19, 결함 486 …)"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "ENUM": MySQL·MariaDB `ENUM`·`SET` 허용 값을 `COLUMN_TYPE`의 이스케이프를 풀어 읽음(`MySQLTableColumn.parseEnumValues`). 줄바꿈·CR·역슬래시·NUL이 든 값이
+  목록·확인란에서 저장된 값과 맞지 않고 고르면 이스케이프 글자가 저장되던 것(결함 488, `chromite/defect-488-mysql-enum-escapes`, "확인 (2026-12-19, 결함 488 …)").
+  "남긴 것"에 연결한 뒤 다른 곳에서 만든 데이터베이스·테이블의 결과가 읽기 전용인 것을 적음. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: MySQL·MariaDB ENUM 목록,
+  `SET` 고르기).

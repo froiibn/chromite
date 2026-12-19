@@ -54,10 +54,14 @@ import java.util.Map;
  * and MariaDB ("VIRTUAL GENERATED", "STORED GENERATED"); "DEFAULT_GENERATED" marks an expression default, not a generated
  * column. The server makes its value and refuses one given by INSERT or UPDATE ({@link #isGeneratedAlways()}).
  * AUTO_INCREMENT takes a given value, so it is only auto-generated.
+ * The ENUM and SET labels are read from COLUMN_TYPE with its escapes undone ({@link #parseEnumValues}), so they are the
+ * values the server stores; the DDL keeps the COLUMN_TYPE text as the server wrote it ({@link #getFullTypeName()}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 생성 열은 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways()}): 결과 그리드에서 읽기 전용
  *   (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-19 Chromite: ENUM·SET 허용 값을 읽을 때 COLUMN_TYPE의 역슬래시 이스케이프를 풂({@link #parseEnumValues}): 줄바꿈이 든 값이
+ *   {@code a\nb} 글자가 되어 결과 그리드의 ENUM 목록·SET 확인란이 저장된 값과 맞지 않던 것(결함 488, docs/chromite/swing-grid-editing.md "ENUM")
  */
 public class MySQLTableColumn
     extends JDBCTableColumn<MySQLTableBase>
@@ -215,6 +219,13 @@ public class MySQLTableColumn
         }
     }
 
+    /**
+     * Reads the labels of an ENUM or SET type from its COLUMN_TYPE text. MySQL 8.4 and MariaDB 11 quote each label, write
+     * a quote as two quotes and a backslash, line feed, carriage return and NUL as {@code \\}, {@code \n}, {@code \r} and
+     * {@code \0}, whatever the sql_mode (NO_BACKSLASH_ESCAPES too); every other character is written as it is (tab,
+     * Ctrl+Z, non-ASCII). The labels are the values the server stores: the result grid's ENUM list and SET check boxes
+     * compare them with stored values and write them as the new value.
+     */
     private static List<String> parseEnumValues(String typeName) {
         List<String> values = new ArrayList<>();
         StringBuilder value = new StringBuilder();
@@ -227,6 +238,11 @@ public class MySQLTableColumn
             int endPos = -1;
             for (int i = startPos + 1; i < typeName.length(); i++) {
                 char c = typeName.charAt(i);
+                if (c == '\\' && i + 1 < typeName.length()) {
+                    i++;
+                    value.append(unescapeEnumChar(typeName.charAt(i)));
+                    continue;
+                }
                 if (c == '\'') {
                     if (i < typeName.length() - 2 && typeName.charAt(i + 1) == '\'') {
                         // Quote escape
@@ -247,6 +263,19 @@ public class MySQLTableColumn
             value.setLength(0);
         }
         return values;
+    }
+
+    /**
+     * The character a backslash escape of COLUMN_TYPE stands for ({@link #parseEnumValues}): the servers escape only a
+     * backslash, NUL, line feed and carriage return.
+     */
+    private static char unescapeEnumChar(char escaped) {
+        return switch (escaped) {
+            case '0' -> '\0';
+            case 'n' -> '\n';
+            case 'r' -> '\r';
+            default -> escaped;
+        };
     }
 
     @NotNull
