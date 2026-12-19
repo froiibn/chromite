@@ -193,6 +193,9 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   편집 글자에 줄바꿈이 있는 값은 표처럼 두 번 누르기·F2가 값 패널을 연다([swing-grid-editing.md](swing-grid-editing.md) "줄바꿈이 있는 값").
 - 값 칸의 글자는 표의 칸과 같은 한 줄 글자다(`ResultSetDisplayOptions.toCellText`, 표가 만들어질 때 읽은 설정, 결함 486). 같은 행을 세워 보이는 것이라
   Options > Query Results의 "공백 문자 표시"도 표를 따른다(`a⏎b`는 기본 `a b`, 켜면 `a¶b`). SWT 레코드 모드도 같은 표 그리기(`SpreadsheetPresentation`)라 같은 설정을 따랐다.
+- 값의 정렬은 표의 판단(`ResultSetGrid.isRightAligned`)이다: "숫자 오른쪽 정렬"(기본 켬)과 "날짜·시각 오른쪽 정렬"(기본 끔)을 표처럼 따르고, 이름·자료형은 왼쪽이다(결함 489).
+  SWT 레코드 모드는 두 설정과 관계없이 값을 모두 왼쪽에 두었다(`getCellAlign`이 레코드 모드면 왼쪽). Swing은 처음부터 숫자를 오른쪽에 두었으므로
+  기본 모양은 그대로 두고 설정을 끄고 켜는 것이 표와 같게 했다.
 - 레코드 보기로 바꾸면 표에서 고른 열의 줄이 선택된다(값 패널이 같은 칸을 계속 보인다).
 - SWT의 Tab 단축키는 쓰지 않았다(표에서 Tab은 다음 칸으로 가는 키라서).
 
@@ -436,3 +439,6 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   [swing-grid-editing.md](swing-grid-editing.md) "줄바꿈이 있는 값"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "레코드 보기": 값 칸이 표의 "공백 문자 표시" 설정을 따름(결함 486, `chromite/defect-486-cursor-view-text`). 확인: PostgreSQL 17에서 `a⏎b`·`c␍⏎d` 행이
   설정을 끈 채 `a b`·`c  d`, 켜면 전에는 그대로 `a b`·`c  d`, 뒤에는 `a¶b`·`c¶d`(표와 같음). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "레코드 보기": 값의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름(결함 489, `chromite/defect-489-record-view-align`). 텍스트 보기도 같은 원인이라
+  함께 고침([swing-grid-navigation.md](swing-grid-navigation.md) "텍스트 보기"). 확인: PostgreSQL 17의 정수·numeric·date·timestamp·time·text 열에서 두 설정의 네 조합마다
+  표·레코드 보기·텍스트 보기의 정렬이 같음(전에는 레코드·텍스트 보기가 숫자는 늘 오른쪽, 날짜는 늘 왼쪽). 회귀 테스트는 실행하지 않았다.

@@ -31,8 +31,8 @@ import java.util.function.IntPredicate;
  *
  * 설계:
  * <ul>
- *     <li>글은 표가 보이는 행과 열(숨긴 열은 빼고 표의 열 순서)로 만든다. 값은 표의 표시 문자열이고 NULL은 표처럼 {@code NULL}, 숫자 열은
- *     오른쪽에 붙인다. 머리글 아래에 {@code -} 줄을 둔다(SWT 기본 "구분선 보이기").</li>
+ *     <li>글은 표가 보이는 행과 열(숨긴 열은 빼고 표의 열 순서)로 만든다. 값은 표의 표시 문자열이고 NULL은 표처럼 {@code NULL}, 표가 오른쪽에
+ *     맞추는 열(숫자·날짜 오른쪽 정렬 설정, {@link ResultSetGrid#isRightAligned})은 오른쪽에 붙인다. 머리글 아래에 {@code -} 줄을 둔다(SWT 기본 "구분선 보이기").</li>
  *     <li>열 너비는 그 열의 가장 긴 값까지, 최대 {@link #MAX_COLUMN_WIDTH}자(SWT 설정 {@code resultset.show.plaintext.maxColumnSize} 기본 255)다.
  *     한글·한자처럼 넓은 글자는 두 칸으로 센다(고정폭 글꼴에서 줄이 맞게). 줄 바꿈과 탭은 공백으로 바꾼다.</li>
  *     <li>읽기 전용이다. 고르고 Ctrl+C로 복사한다. 아주 많은 행은 {@link #MAX_ROWS}행까지만 쓰고 아래에 알린다(EDT에서 만드므로).</li>
@@ -42,6 +42,8 @@ import java.util.function.IntPredicate;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-grid-navigation.md "텍스트 보기")
+ * - 2026-12-19 열의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름({@link Source#isRightAligned}): 숫자 열은 늘 오른쪽, 날짜는 늘 왼쪽이었다
+ *   (결함 489, docs/chromite/swing-grid-navigation.md "텍스트 보기")
  */
 final class ResultSetTextView extends JPanel {
 
@@ -55,7 +57,10 @@ final class ResultSetTextView extends JPanel {
         @Nullable
         JTable getTable();
 
-        boolean isNumeric(int column);
+        /**
+         * Whether the grid right-aligns a model column's cells ({@link ResultSetGrid#isRightAligned}).
+         */
+        boolean isRightAligned(int column);
     }
 
     private final Source source;
@@ -74,17 +79,17 @@ final class ResultSetTextView extends JPanel {
      */
     void refresh() {
         JTable table = source.getTable();
-        textArea.setText(table == null ? "" : format(table, source::isNumeric));
+        textArea.setText(table == null ? "" : format(table, source::isRightAligned));
         textArea.setCaretPosition(0);
     }
 
     /**
      * The fixed-width text of a grid's visible columns and rows.
      *
-     * @param numeric whether a model column holds numbers (right-aligned)
+     * @param rightAligned whether a model column is right-aligned (as in the grid)
      */
     @NotNull
-    static String format(@NotNull JTable table, @NotNull IntPredicate numeric) {
+    static String format(@NotNull JTable table, @NotNull IntPredicate rightAligned) {
         int columns = table.getColumnCount();
         int rows = Math.min(table.getRowCount(), MAX_ROWS);
         String[][] cells = new String[rows + 1][columns];
@@ -107,7 +112,7 @@ final class ResultSetTextView extends JPanel {
                 if (c > 0) {
                     text.append(' ');
                 }
-                boolean right = r > 0 && numeric.test(table.convertColumnIndexToModel(c));
+                boolean right = r > 0 && rightAligned.test(table.convertColumnIndexToModel(c));
                 appendPadded(text, cells[r][c], widths[c], right);
             }
             trimEnd(text);
