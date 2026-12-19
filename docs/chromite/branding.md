@@ -313,12 +313,20 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
   - 파일 첫 줄 주석: 작업 공간 정보 파일 `.metadata/chromite-workspace.properties`는 `#Chromite workspace version`, 전역 설정 파일
     `global-settings.ini`는 `#Chromite configuration`. 두 파일은 `Properties.load`로만 읽어 주석을 건너뛴다. 옛 주석이 있는 파일은 다음에 쓸 때 바뀐다.
   - Cloudflare D1 API 요청의 User-Agent: `Chromite/<버전>`(`CloudflareD1Client`).
-  - 바꾸지 않은 것: About의 출처 표기, BigQuery 파트너 표기(`GPN:`, 따로 결정), [internal-rename.md](internal-rename.md) "바꾸지 않는 것"의 외부 값, 로그에만 남는 글, `deps/`.
+  - 바꾸지 않은 것: About의 출처 표기, BigQuery 파트너 표기(`GPN:`, 아래 "BigQuery JDBC URL에 파트너 귀속 값을 넣지 않는다"에서 뺌), [internal-rename.md](internal-rename.md) "바꾸지 않는 것"의 외부 값, 로그에만 남는 글, `deps/`.
+- **BigQuery JDBC URL에 파트너 귀속 값을 넣지 않는다.** upstream `BQDataSourceProvider`(`ext.bigquery`)는 드라이버 매개변수
+  `supports-partner-attribution`이 켜진 BigQuery 드라이버(`google_bigquery_jdbc`)의 URL 끝에
+  `;PartnerToken="<제품>/v<버전>(GPN:DBeaver;Environment)"`를 붙였다. `GPN:`은 Google Partner Network 계정 이름이라 Chromite가 보내면
+  DBeaver Corp의 파트너 계정으로 귀속되고, Chromite에는 자기 계정이 없다. 2026-12-19 사용자 결정으로 접미사와 매개변수를 지웠고,
+  다른 파트너 값으로 바꾸지 않는다. 연결 대화상자의 JDBC URL(Additional Connection Parameters 탭)도 `jdbc:bigquery://<호스트>:<포트>`만 보인다.
+  - 칸 방식(`MANUAL`)으로 저장된 연결: `data-sources.json`의 `url`에 옛 값이 남아 있어도 보내지 않는다. 연결할 때
+    `GenericDataSource.getConnectionURL`이 드라이버로 URL을 다시 만들고, 연결 대화상자도 칸에서 URL을 다시 만들어 보여 준다.
+  - "JDBC URL" 방식(`URL`)으로 저장된 연결: 사용자가 적은 URL을 그대로 쓴다(`DriverDescriptor.getConnectionURL`). 칸 방식에서 JDBC URL로
+    바꾸면 그때 보이던 URL이 그대로 남으므로, 그 URL에 든 `PartnerToken`은 사용자가 지울 때까지 보낸다. 사용자 데이터라 고치지 않는다.
 
 ## upstream 대비 남은 차이와 미완료 항목
 
-- 화면 문구의 "DBeaver"는 About의 출처 표기만 남는다. 로그에만 남는 글, 출하하지 않는 번들(`model.datadam`, `model.event`, `headless`)의 문자열,
-  BigQuery 파트너 표기(`GPN:`)는 바꾸지 않았다("모델 문자열의 제품 이름").
+- 화면 문구의 "DBeaver"는 About의 출처 표기만 남는다. 로그에만 남는 글, 출하하지 않는 번들(`model.datadam`, `model.event`, `headless`)의 문자열은 바꾸지 않았다("모델 문자열의 제품 이름"). BigQuery 파트너 표기는 뺐다.
 - `product/testing` 제품 구성(테스트 전용)은 아직 바꾸지 않았다.
 - 빌드와 실행은 아직 확인하지 않았다(JDK 21과 Maven 필요).
 
@@ -396,3 +404,5 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
 - 2026-12-19 모델 문자열의 "DBeaver"를 `Chromite`로 바꿈(작업 496, `chromite/branding-496-dbeaver-strings`): LibSQL 드라이버 설명, 애플리케이션이 없을 때의 시작 오류 두 개,
   작업 스레드 이름 접두어와 임시 폴더 정리 작업 이름, 작업 공간 정보·전역 설정 파일의 첫 줄 주석, Cloudflare D1 User-Agent(`Chromite/<버전>`). "모델 문자열의 제품 이름" 절 추가,
   "남은 차이"의 화면 문구 항목을 지금 상태로 고침.
+- 2026-12-19 BigQuery JDBC URL의 파트너 귀속 값 `PartnerToken=…(GPN:DBeaver;Environment)`과 드라이버 매개변수 `supports-partner-attribution`을 지움
+  (사용자 결정, 작업 497, `chromite/branding-497-bigquery-gpn`). "설계 결정과 이유"에 저장된 연결의 동작과 함께 적음.
