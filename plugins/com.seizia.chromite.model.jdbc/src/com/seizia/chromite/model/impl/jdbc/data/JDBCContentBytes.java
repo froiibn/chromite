@@ -41,6 +41,14 @@ import java.util.Arrays;
 /**
  * JDBCContentBytes
  *
+ * 설계: 글자로 만드는 값({@link #JDBCContentBytes(DBCExecutionContext, String)})은 이진 표시 형식이 글자를 읽는다. 형식에 맞지 않는
+ * 글자(16진수 형식의 {@code 0x12G4}, 홀수 개의 숫자)는 {@link DBCException}이다. 숫자·날짜 같은 다른 형식의 잘못된 글자처럼 결과 표의
+ * 열 필터 팝업, 칸 값 설정, 데이터 가져오기가 이미 값의 오류로 알리는 예외이기 때문이다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 형식의 {@link IllegalArgumentException}을 {@link DBCException}으로 알림. 전에는 형식이 아닌 글자도 다른 바이트로
+ *   읽혔다(결함 492, docs/chromite/swing-grid-column-filters.md "이진 값")
+ *
  * @author Serge Rider
  */
 public class JDBCContentBytes extends JDBCContentAbstract implements DBDContentStorage, DBDContentCached {
@@ -60,9 +68,18 @@ public class JDBCContentBytes extends JDBCContentAbstract implements DBDContentS
         this.data = this.originalData = data;
     }
 
-    public JDBCContentBytes(DBCExecutionContext executionContext, String data) {
+    /**
+     * @throws DBCException the text is not of the data source's binary format
+     */
+    public JDBCContentBytes(DBCExecutionContext executionContext, String data) throws DBCException {
         super(executionContext);
-        this.data = this.originalData = DBValueFormatting.getBinaryPresentation(executionContext.getDataSource()).toBytes(data);
+        byte[] bytes;
+        try {
+            bytes = DBValueFormatting.getBinaryPresentation(executionContext.getDataSource()).toBytes(data);
+        } catch (IllegalArgumentException e) {
+            throw new DBCException(e.getMessage(), e);
+        }
+        this.data = this.originalData = bytes;
     }
 
     private JDBCContentBytes(JDBCContentBytes copyFrom) {

@@ -92,8 +92,9 @@ Swing 쿼리 창은 이 값을 넘기지 않아 엔진 기본값을 썼고, 그�
 이진 값 표시 형식은 결과 표에서도 바꾼다: 이진·이진 LOB 칸의 오른쪽 클릭 "이진 표시 형식" › 텍스트 / 16진수 / Base64(SWT `BinaryFormatAction`).
 연결이 Query Results 값을 따로 두었으면 그 연결 값을, 아니면 전체 값을 바꾸고 결과를 다시 읽는다. 다시 읽을 수 없는 결과(저장하지 않은 변경을 두기로 함,
 읽는 중, 다시 실행할 쿼리 없음)는 상태 줄에 "쿼리를 다시 실행하면 보인다"고 알린다. 글자 LOB(CLOB)와 다른 형식의 칸에는 메뉴가 보이지 않는다.
-16진수 형식에서 친 글자(칸 편집기, 값 패널, 열 필터)는 앞에 `0x`·`0X`가 있어도 된다(`BinaryFormatterHex.toBytes`). 텍스트 형식은 제어 바이트를 공백으로
-보여 칸 글자로 같은 바이트를 다시 만들 수 없다([swing-grid-column-filters.md](swing-grid-column-filters.md) "이진 값").
+16진수 형식에서 친 글자(열 필터 팝업, 저장한 필터 읽기, 데이터 가져오기. 이진 칸은 칸 편집기·값 패널로 글자를 넣지 않는다)는 앞에 `0x`·`0X`가 있어도 되고,
+16진수 숫자가 아닌 글자나 홀수 개의 숫자는 받지 않는다(`BinaryFormatterHex.toBytes`). 텍스트 형식은 글자 하나가 바이트 하나(ISO 8859-1)이지만 제어 바이트를
+공백으로 보여 칸 글자로 같은 바이트를 다시 만들 수 없다([swing-grid-column-filters.md](swing-grid-column-filters.md) "이진 값").
 
 ### Options > Connection Types (`ConnectionTypesPage`)
 
@@ -1411,6 +1412,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
   [swing-result-viewer.md](swing-result-viewer.md) "레코드 보기"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 16진수 이진 표시 형식의 글자가 앞의 `0x`·`0X`를 받음(위 "Options > Query Results", 결함 490, `chromite/defect-490-binary-filter-text`).
   회귀 테스트는 실행하지 않았다.
+- 2026-12-19 이진 표시 형식의 글자 읽기: 16진수 형식은 숫자가 아닌 글자와 홀수 개의 숫자를 받지 않고, 텍스트 형식은 0xA1–0xFF 글자를 같은 바이트로 읽음
+  (위 "Options > Query Results", 결함 492, `chromite/defect-492-binary-text-parsers`). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
