@@ -89,6 +89,8 @@ import java.util.regex.Pattern;
  *   the text a column of those types now shows and writes (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
  * - 2026-12-19 Chromite: {@link #makeDefinitionNotFoundError}, the error the models give when their OID no longer finds their
  *   definition (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: {@link #makeReadErrorComment}, the comment written in place of a part of an object's extra DDL that
+ *   could not be read (defect 508, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreUtils {
 
@@ -192,6 +194,24 @@ public class PostgreUtils {
     public static DBException makeDefinitionNotFoundError(@NotNull DBSObject object) {
         return new DBException(NLS.bind(PostgreSQLMessages.error_definition_not_found,
             DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
+    }
+
+    /**
+     * The one-line comment written in place of a part of an object's extra DDL (comments, triggers, rules, policies,
+     * partitions, permissions) that could not be read. The DDL shows what is missing and why, and the parts after it are still
+     * written: an error that was only logged left a DDL that looked complete.
+     *
+     * @param part the part's name as its heading in the DDL, or null when the error message names the object itself
+     */
+    @NotNull
+    public static DBEPersistAction makeReadErrorComment(
+        @NotNull DBPDataSource dataSource,
+        @Nullable String part,
+        @NotNull DBException error
+    ) {
+        // A comment is one line: a multi-line message would leave its other lines as SQL
+        String reason = CommonUtils.notEmpty(error.getMessage()).replaceAll("\\s*\\R\\s*", " ");
+        return new SQLDatabasePersistActionComment(dataSource, part == null ? reason : part + ": " + reason);
     }
 
     public static long[] getIdVector(@Nullable Object pgObject, @NotNull DBPDataSource dataSource) {

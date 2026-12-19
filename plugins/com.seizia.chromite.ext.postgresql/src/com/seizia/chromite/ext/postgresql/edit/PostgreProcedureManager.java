@@ -43,6 +43,13 @@ import java.util.Map;
 
 /**
  * PostgreProcedureManager
+ *
+ * 설계: the function's permissions in its DDL are read from the server; when they can't be read, a one-line comment with the
+ * reason stands in their place, so the DDL does not look complete without them.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: permissions that can't be read are a comment in the DDL; the error was only logged (defect 508,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreProcedureManager extends SQLObjectEditor<PostgreProcedure, PostgreSchema> implements DBEObjectRenamer<PostgreProcedure> {
 
@@ -133,7 +140,9 @@ public class PostgreProcedureManager extends SQLObjectEditor<PostgreProcedure, P
             try {
                 PostgreUtils.getObjectGrantPermissionActions(monitor, command.getObject(), actions, options);
             } catch (DBException e) {
-                log.error(e);
+                // Permissions that can't be read are a comment with the reason, not missing without a trace
+                log.debug("Can't read the permissions of the function DDL", e);
+                actions.add(PostgreUtils.makeReadErrorComment(command.getObject().getDataSource(), "Permissions", e));
             }
         }
 
