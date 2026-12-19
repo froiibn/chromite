@@ -7,14 +7,14 @@ DDL 보기, Generate SQL의 DDL, 테이블 DDL, Modify(Script as ALTER)가 서�
 Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLACE FUNCTION public.옛이름`, 트리거는 새 이름을 지우고 옛 이름으로 만든다).
 다른 연결이 개체를 지우거나 지우고 다시 만들어(새 OID) 모델이 둔 OID로 정의를 찾지 못하면, 글 `null` 대신 새로 고치라는 오류를 보인다(결함 503).
 테이블 DDL의 덧붙임 부분(트리거, 규칙, 정책, 권한 등)을 읽지 못하면 말없이 빠뜨리지 않고 그 자리에 이유를 주석으로 쓰고 나머지를 이어 쓴다(결함 508).
-KingbaseES·GaussDB 루틴도 PostgreSQL 루틴의 정의 필드를 써서 같은 규칙을 따른다(결함 532).
+KingbaseES·GaussDB 루틴도 PostgreSQL 루틴의 정의 필드를 써서 같은 규칙을 따르고(결함 532), OID로 정의를 찾지 못하면 같은 오류다(결함 534).
 
 ## 구조
 
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `ext.postgresql` | `PostgreProcedure` | 정의(`pg_get_functiondef`, 집계 함수는 모델이 만든 글)를 `body`에 둠. 이름을 바꾸면(`setName`, 저장된 개체) 버리고, `OPTION_REFRESH`면 다시 읽음 |
-| `ext.kingbase`, `ext.gaussdb` | `KingbaseProcedure`, `GaussDBProcedure` | 정의(KingbaseES는 `sys_get_functiondef`, 집계 함수는 `sys_aggregate`로 만든 글, GaussDB는 `pg_get_functiondef` 기록의 정의)를 `PostgreProcedure`의 `body`에 둠. 이름을 바꾸면 버리고(`PostgreProcedure.setName`), `OPTION_REFRESH`면 다시 읽음. KingbaseES 함수 정의를 OID로 찾지 못하면 같은 오류 |
+| `ext.kingbase`, `ext.gaussdb` | `KingbaseProcedure`, `GaussDBProcedure` | 정의(KingbaseES는 `sys_get_functiondef`, 집계 함수는 `sys_aggregate`로 만든 글, GaussDB는 `pg_get_functiondef` 기록의 정의)를 `PostgreProcedure`의 `body`에 둠. 이름을 바꾸면 버리고(`PostgreProcedure.setName`), `OPTION_REFRESH`면 다시 읽음. 함수 정의를 OID로 찾지 못하면(KingbaseES는 NULL, GaussDB는 기록 대신 NULL) 같은 오류 |
 | `ext.postgresql` | `PostgreTrigger` | 정의(`pg_get_triggerdef`)를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreEventTrigger` | 모델이 카탈로그 행(`pg_event_trigger`: 이름, 사건, `evttags`의 `WHEN TAG IN (…)`, 함수)으로 만든 정의를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 만듦 |
 | `ext.postgresql` | `PostgreViewBase` | 정의(`pg_get_viewdef`로 만든 `CREATE … VIEW`)를 `source`에 둠. 원래부터 `OPTION_REFRESH`면 다시 읽고, 이제 이름을 바꾸면 버림 |
@@ -113,8 +113,10 @@ KingbaseES·GaussDB 루틴도 PostgreSQL 루틴의 정의 필드를 써서 같�
   보이지 않았다. 자기 필드(와 KingbaseES의 같은 `getBody`·`setObjectDefinitionText` 사본)를 지우고 부모의 필드를 쓴다. 두 클래스가 쓰는 DDL 글
   (KingbaseES의 `sys_get_functiondef`, GaussDB의 기록 자르기, 서버가 정의를 주지 않을 때의 선언)은 그대로이고, 버리고 다시 읽는 조건만 PostgreSQL과 같다.
   - KingbaseES 함수의 정의를 OID로 찾지 못하면(NULL) 글 `null` 대신 PostgreSQL과 같은 새로 고치라는 오류다(KingbaseES 집계 함수는 이미 그랬다).
-    새로 읽기가 정의를 늘 다시 읽게 되어, 다른 곳에서 지운 루틴의 DDL 탭이 처음 읽은 글 대신 `null;`을 보이게 되기 때문이다. GaussDB는 정의가
-    NULL이면 전부터 `prosrc`를 쓰므로 그대로 두었다("남은 것").
+    새로 읽기가 정의를 늘 다시 읽게 되어, 다른 곳에서 지운 루틴의 DDL 탭이 처음 읽은 글 대신 `null;`을 보이게 되기 때문이다.
+  - GaussDB 함수도 정의가 NULL이면 같은 오류다(결함 534). 전에는 함께 읽어 둔 본문(`prosrc`)을 정의 자리에 써서, 다른 곳에서 지운 루틴의 DDL 탭이
+    새로 읽기 뒤 `SELECT a + 1;`처럼 본문만 보였다. openGauss의 `pg_get_functiondef`는 OID의 `pg_proc` 행(과 그 스키마 행)이 없을 때만 기록 대신
+    NULL을 주므로(`IsFunctionVisible`), NULL은 루틴이 서버에 없다는 뜻이다.
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
   고침은 개체 탐색기의 이름 바꾸기처럼 모델에서 이름만 바꾸는 길에 해당한다.
 
@@ -141,8 +143,8 @@ KingbaseES·GaussDB 루틴도 PostgreSQL 루틴의 정의 필드를 써서 같�
 - 개체 탐색기의 Refresh는 펼치지 않은 노드와 자식이 없는 노드(시퀀스, 인덱스, 제약, 트리거, 형식 등)에서 모델을 다시 읽지 않고 그리기만 한다
   (`ui.swing` `ObjectExplorerPanel.refreshSelection`). 그런 개체는 개체 세부 정보의 새로 고침이 다시 읽는다. 결함 509 범위 밖으로 보고했다.
 - Greenplum의 함수 캐시(`ext.greenplum` `GreenplumFunctionsCache`)는 다시 읽기 질의를 따로 두어 여전히 OID로 읽는다. 결함 509 범위 밖으로 보고했다.
-- GaussDB 루틴의 정의가 NULL이면(`pg_get_functiondef`가 그 OID를 찾지 못함) 오류 대신 `prosrc`를 쓴다(upstream 그대로). 다른 곳에서 지운 GaussDB
-  루틴의 DDL 탭은 새로 읽기 뒤 본문만 보인다. GaussDB 서버 없이 그 함수가 언제 NULL을 주는지 확인할 수 없어 결함 532에서 바꾸지 않았다.
+- ~~GaussDB 루틴의 정의가 NULL이면(`pg_get_functiondef`가 그 OID를 찾지 못함) 오류 대신 `prosrc`를 쓴다(upstream 그대로).~~ 2026-12-20 결함 534가
+  고침: PostgreSQL·KingbaseES와 같은 새로 고치라는 오류다.
 - `KingbaseProcedure`는 `kind`·`procSrc`, `GaussDBProcedure`는 `procSrc`를 따로 선언해 부모의 필드를 가린다. 부모에서 그 필드를 직접 읽는 메서드
   (`getKind`·`getProcedureType`·`getProcedureTypeName`, `getObjectDefinitionText`)를 두 클래스가 모두 덮어써 지금은 글이 틀리지 않는다(결함 532에서
   확인). 두 클래스의 `prokind`(글) 필드는 아무 곳에서도 읽지 않는다.
@@ -240,6 +242,21 @@ KingbaseES·GaussDB 서버가 없어 PostgreSQL 17 시험용 데이터베이스�
   같은 NullPointerException이었다.
 - KingbaseES·GaussDB 서버에서의 동작(`sys_get_functiondef`가 없는 OID에 NULL을 주는지, GaussDB 기록의 꼴, 화면의 DDL 탭)은 확인하지 못했다.
 
+## 확인 (2026-12-20, 결함 534)
+
+GaussDB·KingbaseES 서버가 없어 결함 532처럼 PostgreSQL 17 시험용 데이터베이스에서 흉내 냈다. GaussDB 루틴을 실제 `pg_proc` 행으로 만들고, GaussDB의 기록을 주는
+`pg_get_functiondef`(정의가 NULL이면 NULL)를 메타 세션이 먼저 찾는 스키마의 함수로 두었다. DDL 탭의 옵션(새로 읽기 포함)으로 읽었다. 고치기 전·뒤 빌드에서
+같은 순서다.
+
+- 고치기 전: 서버에서 지운 GaussDB 함수, 지우고 다시 만든 함수(새 OID)의 DDL이 새로 읽기 뒤 `-- DROP FUNCTION s.f(int4);` 아래 `SELECT a + 1;`(본문)이었다.
+- 고친 뒤: 두 경우 모두 PostgreSQL·KingbaseES 함수와 같은 새로 고치라는 오류였고, 새로 읽기 없이 다시 읽어도 같은 오류였다. 처음 읽은 정의와 새 루틴의
+  틀은 전후 글자 하나까지 같았다. PostgreSQL 함수의 DDL도 전후 같았다.
+- 같은 실행에서 KingbaseES 집계 함수의 읽기 오류도 확인했다([postgresql-schema-ddl.md](postgresql-schema-ddl.md) "집계 함수의 읽기 오류"). 메타 세션이
+  먼저 찾는 스키마에 두 줄 오류를 내는 `pg_aggregate`·`sys_aggregate` 뷰를 두었다. 고치기 전 KingbaseES DDL은 `-- Aggregate function …`,
+  `-- ERROR: …` 아래 오류의 둘째 줄이 주석 밖에 남고 끝에 `;`가 붙었다. 고친 뒤에는 PostgreSQL 집계 함수의 DDL과 글자 하나까지 같았다(한 줄 주석, 구분자
+  없음). 오류가 사라진 뒤 새로 읽기는 전후 같은 정의였다.
+- GaussDB·KingbaseES 서버에서의 동작(화면의 DDL 탭, Huawei GaussDB가 openGauss와 같이 NULL을 주는지, KingbaseES 오류 글의 꼴)은 확인하지 못했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 정의를 이름 바꾸기에서 버리고 DDL 생성기의 새로 읽기에서 다시 읽음, 테이블 DDL의 인덱스·제약, 열린 DDL 탭의 위·아래 노드 사건 (결함 473,
@@ -264,3 +281,6 @@ KingbaseES·GaussDB 서버가 없어 PostgreSQL 17 시험용 데이터베이스�
 - 2026-12-20 KingbaseES·GaussDB 루틴이 PostgreSQL 루틴의 `body`를 씀: 이름 바꾸기 뒤 버리고 새로 읽기에서 다시 읽음, GaussDB DDL이 편집기의 글을
   보임, OID로 찾지 못한 KingbaseES 함수 정의는 오류 (결함 532, `chromite/defect-532-kingbase-gaussdb-body-field`). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: KingbaseES·GaussDB 루틴의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 DDL, 그 루틴의 저장(관리자의 CREATE 문)
+- 2026-12-20 GaussDB 함수 정의를 OID로 찾지 못하면(`pg_get_functiondef`가 NULL) 본문 대신 새로 고치라는 오류 (결함 534,
+  `chromite/defect-534-gaussdb-kingbase-read-errors`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: GaussDB 루틴의 DDL 탭·DDL 보기·
+  Generate SQL ▸ DDL·Modify·스키마 DDL

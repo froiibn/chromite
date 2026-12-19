@@ -61,7 +61,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
-| `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL` |
+| `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL`. 읽지 못한 집계 함수의 주석과 뒤 구분자는 `PostgreProcedure.makeAggregateReadErrorComment`·`getDefinitionEnd` |
 | `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
 | `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목. 루틴(형식 `p`)은 OID로 찾아 Target Object로 두고, 이름은 탐색기처럼 인자 형식을 붙여(`getOverloadedName`), 아이콘은 그 루틴의 것(함수·프로시저), Type 열은 그 루틴의 종류(Function, Procedure, Aggregate, Window)로 보인다. 규칙(`R`)은 일반 의존 아이콘 |
 | `ext.postgresql` | `PostgreTableReal.supportsObjectDefinitionOption`, `PostgreTableManagerBase.getTableDDL`, `PostgreViewBase.getObjectDefinitionText` | 여러 테이블·뷰의 DDL(`DBStructUtils.generateTableListDDL`)이 쓰는 딸린 개체 옵션(`DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS`·`_ONLY_`): 테이블은 트리거·규칙·정책, 뷰는 트리거·규칙을 빼거나 그것만 쓴다. 그것만 쓰기도 위 세 옵션이 뺀 것은 쓰지 않는다([table-list-ddl.md](table-list-ddl.md)) |
@@ -129,7 +129,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   전처럼 "DDL is not supported" 주석이다(범위가 만든다).
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
-  이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다.
+  이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다. KingbaseES 집계 함수도
+  같은 메서드(`PostgreProcedure.makeAggregateReadErrorComment`, `getDefinitionEnd`)로 쓴다(결함 534). 전에는 PostgreSQL의 옛 꼴처럼 두 줄 주석에 오류 글을
+  그대로 넣어, 여러 줄 오류 글의 둘째 줄부터가 SQL로 남고 마지막 줄 끝에 `;`가 붙었다.
 - **루틴은 OID로 찾는다.** 루틴은 스키마, 이름, 입력 인자 형식이 함께 정체이고 서버는 이름이 같은 루틴(오버로드)을 여럿 둔다. 그래서 정의를 읽을
   때는 이름(`?::regproc`, `proname = ?`)이 아니라 모델이 가진 OID로 찾는다. 집계 함수(`pg_aggregate.aggfnoid`), 일반 드라이버의 루틴 정의, 의존 항목의
   대상 루틴이 이렇게 읽는다. 함수 정의(`pg_get_functiondef`)는 전부터 OID로 읽었다.
@@ -200,6 +202,7 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다. 정책은 테이블 DDL 안에 있었고, 뷰 DDL에는 규칙이 없었으며, 윈도 함수의 개체
 형식은 `WINDOW`였다. PostgreSQL 11부터 윈도 함수 표시는 읽지 않았고(`proiswindow`만), 뷰의 Modify는 뷰의 트리거를 다시 만들었다. 선언의 본문은
 `AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며(KingbaseES 선언도), 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
+읽지 못한 집계 함수는 PostgreSQL·KingbaseES 모두 두 줄 주석에 오류 글을 그대로 넣고 `;`를 붙였다.
 
 ## 변경 이력
 
@@ -221,3 +224,4 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 여러 테이블·뷰의 DDL(Generate SQL ▸ DDL)이 테이블·뷰의 트리거·규칙·정책을 모든 테이블·뷰 뒤에 씀(딸린 개체 옵션). 스키마 DDL은 같음
   (결함 529, [table-list-ddl.md](table-list-ddl.md))
 - 2026-12-20 KingbaseES 선언의 본문도 PostgreSQL 선언의 `AS` 절(`appendBodyInSQL`)로 씀: `prosrc`를 그대로, C 함수는 `probin`을 먼저(결함 530)
+- 2026-12-20 KingbaseES 집계 함수 읽기 오류도 PostgreSQL의 한 줄 주석으로, 뒤 구분자 없이 씀(`makeAggregateReadErrorComment`, `getDefinitionEnd`)(결함 534)
