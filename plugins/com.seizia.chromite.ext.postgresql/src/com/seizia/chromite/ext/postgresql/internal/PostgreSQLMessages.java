@@ -25,6 +25,8 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-12-19 Chromite: {@link #error_definition_not_found}, the error of a definition that is no longer on the server (defect 503,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: {@link #schema_ddl_object_triggers}, the heading of a table's triggers in the schema DDL (defect 521,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages"; //$NON-NLS-1$
@@ -42,6 +44,7 @@ public class PostgreSQLMessages extends NLS {
     public static String global_variable_user_description;
     public static String error_multi_database_mode_disabled_description;
     public static String error_definition_not_found;
+    public static String schema_ddl_object_triggers;
 
     static {
         // initialize resource bundle

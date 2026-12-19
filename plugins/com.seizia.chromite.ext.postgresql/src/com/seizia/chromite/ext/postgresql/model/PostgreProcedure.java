@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
@@ -28,6 +29,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.struct.AbstractProcedure;
 import com.seizia.chromite.model.meta.Association;
@@ -87,6 +89,9 @@ import java.util.stream.Collectors;
  * - 2026-12-19 Chromite: a refresh finds the routine by its name and argument types and takes the parameters read again; it
  *   looked for the old OID, so a routine another connection created again was dropped from the cache and its node kept the
  *   old OID, whose DDL tab could only ask for a refresh (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: an aggregate that can't be read is the one-line read error comment, with no delimiter after it
+ *   ({@link SQLUtils#getStatementEnd}); it was a comment whose message kept its own line breaks (the lines after the first were
+ *   SQL) and ended with a ";" inside the comment (defect 521, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -538,7 +543,10 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             procDDL += body;
         }
         if (this.isPersisted() && !omitHeader) {
-            procDDL += ";\n";
+            // The delimiter after the definition. An aggregate that could not be read has only the comment with the reason in
+            // its place, where a delimiter would be part of the comment. Only the aggregate's own text is checked this way: the
+            // rule reads a function's $$ body as code, so a body that ends "$$ SELECT 1; -- note $$" would look ended
+            procDDL += (isAggregate && body != null ? SQLUtils.getStatementEnd(SQLUtils.getDialectFromObject(this), body, ";", "\n") : ";") + "\n";
 
             if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS) && !CommonUtils.isEmpty(getDescription())) {
                 procDDL += "\nCOMMENT ON " + getProcedureTypeName() + " " + getFullQualifiedSignature() + " IS " +
@@ -674,7 +682,9 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             }
         } catch (SQLException e) {
             log.debug("Error reading aggregate function body", e);
-            body = "-- Aggregate function " + getFullQualifiedSignature() + "\n-- " + e.getMessage();
+            // The read error comment of the other DDL parts: one line, as a multi-line message would leave its other lines as SQL
+            body = SQLDatabasePersistActionComment.makeReadErrorComment(
+                getDataSource(), "Aggregate function " + getFullQualifiedSignature(), new DBDatabaseException(e, getDataSource())).getScript();
         }
     }
 

@@ -84,6 +84,10 @@ import java.util.*;
  * - 2026-12-19 Chromite: a refresh reads the type's row again by schema and name and drops the domain checks it read; it only
  *   cleared the members and enum values, which it then read by the old OID, so a type another connection created again showed
  *   no members ({@code AS ()}), no enum values and the old domain checks (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: a range type's DDL is read from pg_range (SUBTYPE and the other parameters); it was written only when
+ *   the range had a collation, without SUBTYPE, so it could not run. The type says whether the server makes it with another
+ *   object ({@link #isMadeWithAnotherObject}) and which types it is made of ({@link #getTypesUsed}), for the schema DDL
+ *   (defect 521, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -159,6 +163,9 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     private List<String> constraintsText;
     private String description;
     private boolean extraDataType;
+    // pg_class.relkind of the relation of a composite type (typrelid): 'c' for a standalone composite type, the relation's kind
+    // for the row type of a table, view or other relation; null for other types or when the query gave none
+    private String relationKind;
 
     private final AttributeCache attributeCache;
     private Object[] enumValues;
@@ -216,6 +223,9 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         }
         this.arrayDelimiter = JDBCUtils.safeGetString(dbResult, "typdelim"); //$NON-NLS-1$
         this.classId = JDBCUtils.safeGetLong(dbResult, "typrelid"); //$NON-NLS-1$
+        if (this.classId != 0) {
+            this.relationKind = JDBCUtils.safeGetString(dbResult, "relkind"); //$NON-NLS-1$
+        }
         this.elementTypeId = JDBCUtils.safeGetLong(dbResult, "typelem"); //$NON-NLS-1$
         if (getDataSource().getServerType().supportsCustomDataTypes()) {
             this.inputFunc = JDBCUtils.safeGetString(dbResult, "typinput"); //$NON-NLS-1$
@@ -278,6 +288,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         this.isPreferred = realType.isPreferred;
         this.arrayDelimiter = realType.arrayDelimiter;
         this.classId = realType.classId;
+        this.relationKind = realType.relationKind;
         this.elementTypeId = realType.elementTypeId;
         this.arrayItemTypeId = realType.arrayItemTypeId;
         this.inputFunc = realType.inputFunc;
@@ -637,6 +648,110 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         return typeType == PostgreTypeType.c && classId >= 0;
     }
 
+    /**
+     * Whether the server makes this type itself together with another object: an array type (with its element type), the row
+     * type of a table, view or other relation (with the relation) and the multirange type of a range type (with the range
+     * type). Such a type has no DDL of its own, and a script that created it would clash with that object. A standalone
+     * composite type ({@code CREATE TYPE ... AS (...)}, relation kind 'c') is a type of its own.
+     */
+    public boolean isMadeWithAnotherObject() {
+        return isArray()
+            || typeType == PostgreTypeType.m
+            || typeType == PostgreTypeType.c && relationKind != null && !RelKind.c.getCode().equals(relationKind);
+    }
+
+    /**
+     * The types that must exist before this type is created: a domain's base type, a composite type's member types and a
+     * range type's subtype; an array stands for its element type. The schema DDL writes a schema's types in this order.
+     */
+    @NotNull
+    List<PostgreDataType> getTypesUsed(@NotNull DBRProgressMonitor monitor) throws DBException {
+        List<PostgreDataType> used = new ArrayList<>();
+        switch (typeType) {
+            case d -> used.add(getBaseType(monitor));
+            case c -> {
+                for (PostgreDataTypeAttribute attribute : CommonUtils.safeCollection(getAttributes(monitor))) {
+                    used.add(attribute.getDataType());
+                }
+            }
+            case r -> used.add(getDatabase().getDataType(monitor, readRangeDefinition(monitor).subtypeId()));
+            default -> {
+            }
+        }
+        List<PostgreDataType> types = new ArrayList<>();
+        for (PostgreDataType type : used) {
+            if (type != null && type.isArray()) {
+                type = getDatabase().getDataType(monitor, type.elementTypeId);
+            }
+            if (type != null) {
+                types.add(type);
+            }
+        }
+        return types;
+    }
+
+    /**
+     * A range type's row of {@code pg_range}, with the names its DDL writes: the operator class and the collation only when
+     * they are not the subtype's defaults, the functions when set, the multirange type from PostgreSQL 14 (null otherwise).
+     */
+    private record RangeDefinition(
+        long subtypeId,
+        @NotNull String subtypeName,
+        @Nullable String operatorClass,
+        @Nullable String collation,
+        @Nullable String canonical,
+        @Nullable String subtypeDiff,
+        @Nullable String multirangeType
+    ) {
+    }
+
+    @NotNull
+    private RangeDefinition readRangeDefinition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        boolean hasMultirange = getDataSource().isServerVersionAtLeast(14, 0);
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read range type definition");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT r.rngsubtype,pg_catalog.format_type(r.rngsubtype, NULL) AS subtype_name," +
+                 "\nCASE WHEN opc.opcdefault THEN NULL ELSE pg_catalog.quote_ident(opcn.nspname) || '.' || pg_catalog.quote_ident(opc.opcname) END AS opclass_name," +
+                 "\nCASE WHEN r.rngcollation = st.typcollation THEN NULL ELSE pg_catalog.quote_ident(colln.nspname) || '.' || pg_catalog.quote_ident(coll.collname) END AS collation_name," +
+                 "\npg_catalog.quote_ident(cann.nspname) || '.' || pg_catalog.quote_ident(can.proname) AS canonical_name," +
+                 "\npg_catalog.quote_ident(diffn.nspname) || '.' || pg_catalog.quote_ident(diff.proname) AS subtype_diff_name," +
+                 (hasMultirange ?
+                     "\npg_catalog.quote_ident(mrn.nspname) || '.' || pg_catalog.quote_ident(mr.typname) AS multirange_name" :
+                     "\nNULL AS multirange_name") +
+                 "\nFROM pg_catalog.pg_range r" +
+                 "\nJOIN pg_catalog.pg_type st ON st.oid = r.rngsubtype" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_opclass opc ON opc.oid = r.rngsubopc" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_namespace opcn ON opcn.oid = opc.opcnamespace" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_collation coll ON coll.oid = r.rngcollation" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_namespace colln ON colln.oid = coll.collnamespace" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_proc can ON can.oid = r.rngcanonical" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_namespace cann ON cann.oid = can.pronamespace" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_proc diff ON diff.oid = r.rngsubdiff" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_namespace diffn ON diffn.oid = diff.pronamespace" +
+                 (hasMultirange ?
+                     "\nLEFT OUTER JOIN pg_catalog.pg_type mr ON mr.oid = r.rngmultitypid" +
+                     "\nLEFT OUTER JOIN pg_catalog.pg_namespace mrn ON mrn.oid = mr.typnamespace" : "") +
+                 "\nWHERE r.rngtypid = ?")) {
+            dbStat.setLong(1, getObjectId());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                // No row: the type was dropped, or dropped and created again under a new OID, since it was read
+                if (!dbResult.next()) {
+                    throw PostgreUtils.makeDefinitionNotFoundError(this);
+                }
+                return new RangeDefinition(
+                    JDBCUtils.safeGetLong(dbResult, "rngsubtype"),
+                    CommonUtils.notEmpty(JDBCUtils.safeGetString(dbResult, "subtype_name")),
+                    JDBCUtils.safeGetString(dbResult, "opclass_name"),
+                    JDBCUtils.safeGetString(dbResult, "collation_name"),
+                    JDBCUtils.safeGetString(dbResult, "canonical_name"),
+                    JDBCUtils.safeGetString(dbResult, "subtype_diff_name"),
+                    JDBCUtils.safeGetString(dbResult, "multirange_name"));
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+    }
+
     @NotNull
     @Override
     public DBSEntityType getEntityType() {
@@ -879,17 +994,18 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                 break;
             }
             case r: {
-                PostgreCollation collation = getCollationId(monitor);
-                if (collation != null) {
-                    sql.append("CREATE TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(" AS RANGE (\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                    appendCreateTypeParameter(sql, "COLLATION ", collation.getName());
-                    appendCreateTypeParameter(sql, "CANONICAL", canonicalName);
-                    // TODO: read data from pg_range
-//                if (!CommonUtils.isEmpty(su)) {
-//                    sql.append("\n\tCOLLATION ").append(canonicalName);
-//                }
-                    sql.append(");\n"); //$NON-NLS-1$
-                }
+                // The range's own row (pg_range), written as pg_dump writes it. The multirange type is named because the
+                // server makes it with the range under a default name, which the user may have changed
+                RangeDefinition range = readRangeDefinition(monitor);
+                PostgreDataType subtype = getDatabase().getDataType(monitor, range.subtypeId());
+                sql.append("CREATE TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(" AS RANGE ("); //$NON-NLS-1$ //$NON-NLS-2$
+                appendCreateTypeParameter(sql, "SUBTYPE", subtype == null ? range.subtypeName() : subtype.getFullyQualifiedName(DBPEvaluationContext.DDL));
+                appendCreateTypeParameter(sql, "SUBTYPE_OPCLASS", range.operatorClass());
+                appendCreateTypeParameter(sql, "COLLATION", range.collation());
+                appendCreateTypeParameter(sql, "CANONICAL", range.canonical());
+                appendCreateTypeParameter(sql, "SUBTYPE_DIFF", range.subtypeDiff());
+                appendCreateTypeParameter(sql, "MULTIRANGE_TYPE_NAME", range.multirangeType());
+                sql.append(");\n"); //$NON-NLS-1$
                 break;
             }
             case b: {
