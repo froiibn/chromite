@@ -40,6 +40,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -53,11 +54,17 @@ import java.util.regex.Pattern;
  * and comment, and a failing statement leaves the old trigger as it was. Constraint triggers have no {@code OR REPLACE} and
  * older servers have none at all, so they are dropped and created again. Either way the server makes the new trigger fire on
  * origin, so the script ends with the comment and the firing state ({@link PostgreTrigger#getEnabledStateDDL}).
+ * A drop and create runs as one {@code DO} block with the comment and the state ({@link #makeAtomicAction}): the server runs a
+ * statement all or nothing, so a create that fails leaves the old trigger. A {@code BEGIN … COMMIT} would instead commit the
+ * open transaction of a manual-commit session without asking; the block is one statement of that transaction.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: {@code CREATE OR REPLACE TRIGGER} from PostgreSQL 14, comment and firing state after the create. The
  *   script always dropped and created the trigger again: the comment was gone, a disabled trigger came back enabled, and a
  *   create that failed in auto-commit left no trigger (defect 478, docs/chromite/swing-source-editor.md).
+ * - 2026-12-19 Chromite: the drop, create, comment and state statements of constraint triggers and servers below 14 run as one
+ *   {@code DO} block. They ran one by one, so in auto-commit a create that failed left the trigger dropped (defect 499,
+ *   docs/chromite/swing-source-editor.md).
  */
 public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, PostgreTableReal> implements DBEObjectRenamer<PostgreTrigger> {
 
@@ -66,6 +73,12 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
      * for a constraint trigger, which this does not match; the formatter may have changed the keywords' case.
      */
     private static final Pattern CREATE_TRIGGER = Pattern.compile("^(\\s*create)\\s+(trigger\\b)", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * The tag of the dollar quote around a {@code DO} block ({@link #makeAtomicAction}); a number follows it while a statement
+     * of the block contains it.
+     */
+    private static final String BLOCK_QUOTE_TAG = "chr";
 
     @Override
     public boolean canCreateObject(@NotNull Object container) {
@@ -122,23 +135,62 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
             return;
         }
         String replaceText = getCreateOrReplaceText(trigger);
+        List<DBEPersistAction> statements = new ArrayList<>();
         if (replaceText != null) {
-            actions.add(new SQLDatabasePersistAction("Create or replace trigger", replaceText));
+            statements.add(new SQLDatabasePersistAction("Create or replace trigger", replaceText));
         } else {
-            actions.add(new SQLDatabasePersistAction(
+            statements.add(new SQLDatabasePersistAction(
                 "Drop trigger",
                 "DROP TRIGGER IF EXISTS " + DBUtils.getQuotedIdentifier(trigger) + " ON " + trigger.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL)
             ));
-            actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
+            statements.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
         }
         // The created (or replaced) trigger fires on origin, and a dropped one took its comment with it
         if (!CommonUtils.isEmpty(trigger.getDescription())) {
-            actions.add(makeCommentAction(trigger));
+            statements.add(makeCommentAction(trigger));
         }
         String enabledStateDDL = trigger.getEnabledStateDDL();
         if (enabledStateDDL != null) {
-            actions.add(new SQLDatabasePersistAction("Set trigger state", enabledStateDDL));
+            statements.add(new SQLDatabasePersistAction("Set trigger state", enabledStateDDL));
         }
+        if (replaceText != null) {
+            // A failing CREATE OR REPLACE leaves the trigger as it was
+            actions.addAll(statements);
+        } else {
+            actions.add(makeAtomicAction("Recreate trigger", statements));
+        }
+    }
+
+    /**
+     * The statements as one {@code DO} block, which the server runs all or nothing: a drop followed by a create that fails
+     * leaves the object as it was. The block has no transaction control of its own, so in a manual-commit session it is one
+     * more statement of the open transaction. The dollar-quote tag is one that no statement contains. The statements keep
+     * their text; empty ones are left out, as {@code SQLUtils.generateScript} does.
+     */
+    @NotNull
+    static SQLDatabasePersistAction makeAtomicAction(@NotNull String title, @NotNull List<DBEPersistAction> statements) {
+        List<String> texts = new ArrayList<>();
+        for (DBEPersistAction statement : statements) {
+            String text = statement.getScript();
+            if (!CommonUtils.isEmptyTrimmed(text)) {
+                text = text.strip();
+                texts.add(text.endsWith(";") ? text : text + ";");
+            }
+        }
+        String tag = "$" + BLOCK_QUOTE_TAG + "$";
+        for (int i = 1; containsAny(texts, tag); i++) {
+            tag = "$" + BLOCK_QUOTE_TAG + i + "$";
+        }
+        return new SQLDatabasePersistAction(title, "DO " + tag + "\nBEGIN\n" + String.join("\n\n", texts) + "\nEND\n" + tag);
+    }
+
+    private static boolean containsAny(@NotNull List<String> texts, @NotNull String part) {
+        for (String text : texts) {
+            if (text.contains(part)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

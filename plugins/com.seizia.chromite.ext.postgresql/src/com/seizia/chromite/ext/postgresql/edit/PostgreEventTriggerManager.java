@@ -39,6 +39,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -48,11 +49,14 @@ import java.util.Map;
  * 설계: PostgreSQL has no {@code CREATE OR REPLACE EVENT TRIGGER}, and the event, the tags and the function cannot be
  * changed by {@code ALTER EVENT TRIGGER}, so the change script of a saved event trigger (Modify, Script as ALTER) drops it and
  * creates it again. The new trigger fires on origin and has no comment, so the script ends with the comment and the firing
- * state ({@link PostgreEventTrigger#getEnabledStateDDL}).
+ * state ({@link PostgreEventTrigger#getEnabledStateDDL}). The four statements run as one {@code DO} block
+ * ({@link PostgreTriggerManager#makeAtomicAction}), so a create that fails leaves the old trigger.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: comment and firing state after the create; a disabled, replica or always event trigger came back
  *   enabled on origin and without its comment (defect 478, docs/chromite/swing-source-editor.md).
+ * - 2026-12-19 Chromite: the drop, create, comment and state statements run as one {@code DO} block. They ran one by one, so in
+ *   auto-commit a create that failed left the event trigger dropped (defect 499, docs/chromite/swing-source-editor.md).
  */
 public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTrigger, PostgreDatabase> implements DBEObjectRenamer<PostgreEventTrigger> {
 
@@ -106,24 +110,25 @@ public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTr
 
     @Override
     protected void createOrReplaceTriggerQuery(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull PostgreEventTrigger trigger, boolean create) {
-        if (trigger.isPersisted()) {
-            actions.add(new SQLDatabasePersistAction(
-                "Drop event trigger",
-                "DROP EVENT TRIGGER IF EXISTS " + DBUtils.getQuotedIdentifier(trigger)
-            ));
+        if (!trigger.isPersisted()) {
+            actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
+            return;
         }
-
-        actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
-        if (trigger.isPersisted()) {
-            // The created trigger fires on origin and has no comment: give back the dropped one's
-            if (!CommonUtils.isEmpty(trigger.getDescription())) {
-                actions.add(makeCommentAction(trigger));
-            }
-            String enabledStateDDL = trigger.getEnabledStateDDL();
-            if (enabledStateDDL != null) {
-                actions.add(new SQLDatabasePersistAction("Set event trigger state", enabledStateDDL));
-            }
+        List<DBEPersistAction> statements = new ArrayList<>();
+        statements.add(new SQLDatabasePersistAction(
+            "Drop event trigger",
+            "DROP EVENT TRIGGER IF EXISTS " + DBUtils.getQuotedIdentifier(trigger)
+        ));
+        statements.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
+        // The created trigger fires on origin and has no comment: give back the dropped one's
+        if (!CommonUtils.isEmpty(trigger.getDescription())) {
+            statements.add(makeCommentAction(trigger));
         }
+        String enabledStateDDL = trigger.getEnabledStateDDL();
+        if (enabledStateDDL != null) {
+            statements.add(new SQLDatabasePersistAction("Set event trigger state", enabledStateDDL));
+        }
+        actions.add(PostgreTriggerManager.makeAtomicAction("Recreate event trigger", statements));
     }
 
     @Override
