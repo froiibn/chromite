@@ -60,12 +60,17 @@ import java.util.Map;
 * 설계: 저장 프로시저와 함수는 한 캐시(ProcedureCache)와 한 쿼리로 읽고, 탐색기 폴더용으로만
 * getProceduresOnly()/getFunctionsOnly()가 종류별로 걸러 준다(Oracle·generic 드라이버와 같은 방식).
 * getProcedures()/getProcedure(name)은 둘 다 돌려줘야 SQL 자동 완성과 이름 조회가 함수를 찾는다.
+* 키(UniqueConstraintCache)와 외래 키(ForeignKeyCache)는 서버가 알려 준 것을 빼지 않는다. 키의 인덱스, 외래 키가 참조하는 스키마·테이블·
+* 키의 인덱스는 먼저 읽어 둔 다른 캐시에서 찾으므로, 그 뒤에 다른 세션이 만든 것은 없을 수 있다. 그때 키는 인덱스(열) 없이, 외래 키는 참조
+* 키 없이 둔다. 목록에 보이고, DDL은 빈 열 목록을 쓰지 않고 오류로 멈춘다(SQLConstraintManager·SQLForeignKeyManager). 새로 고치면 다 읽는다.
 *
 * 변경 이력:
 * - 2026-11-06 탐색기에서 함수를 별도 "Functions" 폴더로 분리하고, CLR 함수(FS, FT)도 읽도록 함
 * - 2026-11-07 스키마 새로 고침(refreshObject)에서 트리거 캐시도 비움. 테이블 캐시만 비우면 남은 트리거가 이전 테이블 객체를 가리켜
 *   다시 연결할 때까지 테이블의 트리거 폴더가 비어 보였다
 * - 2026-12-15 시퀀스의 시작 값·순환·캐시를 읽고, 시퀀스 관리자가 쓰는 getSequenceCache()를 둠 (앱 변경 400 P16)
+* - 2026-12-20 인덱스 캐시에 없는 인덱스의 키, 참조하는 스키마·테이블·키의 인덱스를 찾지 못한 외래 키를 말없이 빼던 것을 고침. 테이블 DDL에서
+*   그 키·외래 키가 오류 없이 빠졌다 (결함 516, docs/chromite/table-ddl-read-errors.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -693,13 +698,10 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             String type = JDBCUtils.safeGetString(resultSet, "type");
             long indexId = JDBCUtils.safeGetLong(resultSet, "unique_index_id");
             boolean isSystemNamed = JDBCUtils.safeGetInt(resultSet, "is_system_named") != 0;
+            // Null when the table's index list was read before the key was created: kept without its index (no columns)
             SQLServerTableIndex index = table.getIndex(session.getProgressMonitor(), indexId);
-            if (index == null) {
-                return null;
-            } else {
-                DBSEntityConstraintType cType = "PK".equals(type) ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY;
-                return new SQLServerTableUniqueKey(table, name, null, cType, index, true);
-            }
+            DBSEntityConstraintType cType = "PK".equals(type) ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY;
+            return new SQLServerTableUniqueKey(table, name, null, cType, index, true);
         }
 
         @Override
@@ -769,8 +771,22 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         JDBCResultSet dbResult)
             throws SQLException, DBException
         {
+            // What is not found was created after its list was read: the foreign key is kept without its referenced key
+            DBSEntityConstraint refConstraint = findReferencedKey(session.getProgressMonitor(), owner, dbResult);
+
+            String fkName = JDBCUtils.safeGetString(dbResult, "name");
+            DBSForeignKeyModifyRule deleteRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "delete_referential_action"));
+            DBSForeignKeyModifyRule updateRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "update_referential_action"));
+            return new SQLServerTableForeignKey(parent, fkName, null, refConstraint, deleteRule, updateRule, true);
+        }
+
+        @Nullable
+        private DBSEntityConstraint findReferencedKey(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull SQLServerSchema owner,
+            @NotNull JDBCResultSet dbResult
+        ) throws DBException {
             long refSchemaId = JDBCUtils.safeGetLong(dbResult, "referenced_schema_id");
-            DBRProgressMonitor monitor = session.getProgressMonitor();
             SQLServerSchema refSchema = owner.getDatabase().getSchema(monitor, refSchemaId);
             if (refSchema == null) {
                 log.debug("Ref schema " + refSchemaId + " not found");
@@ -788,18 +804,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 log.debug("Ref index " + refIndexId + " not found in table " + refTable.getFullyQualifiedName(DBPEvaluationContext.UI));
                 return null;
             }
-            DBSEntityConstraint refConstraint = index;
             for (SQLServerTableUniqueKey refPK : CommonUtils.safeCollection(refTable.getConstraints(monitor))) {
                 if (refPK.getIndex() == index) {
-                    refConstraint = refPK;
-                    break;
+                    return refPK;
                 }
             }
-
-            String fkName = JDBCUtils.safeGetString(dbResult, "name");
-            DBSForeignKeyModifyRule deleteRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "delete_referential_action"));
-            DBSForeignKeyModifyRule updateRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "update_referential_action"));
-            return new SQLServerTableForeignKey(parent, fkName, null, refConstraint, deleteRule, updateRule, true);
+            return index;
         }
 
         @Nullable
@@ -817,7 +827,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             SQLServerTableBase fkTable = object.getParentObject();
             SQLServerTableBase refTable = object.getReferencedTable();
             SQLServerTableColumn fkColumn = fkTable.getAttribute(monitor, JDBCUtils.safeGetLong(dbResult, "parent_column_id"));
-            SQLServerTableColumn refColumn = refTable.getAttribute(monitor, JDBCUtils.safeGetLong(dbResult, "referenced_column_id"));
+            // No referenced table when its key was not found (fetchObject): its rows are left out like rows of an unknown column
+            // (a column without a referenced column would break the callers that join on it), so the foreign key has no columns
+            SQLServerTableColumn refColumn = refTable == null ? null : refTable.getAttribute(monitor, JDBCUtils.safeGetLong(dbResult, "referenced_column_id"));
             if (fkColumn == null || refColumn == null) {
                 return null;
             }

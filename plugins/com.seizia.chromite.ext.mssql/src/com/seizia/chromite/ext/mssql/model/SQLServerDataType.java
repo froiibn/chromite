@@ -24,7 +24,6 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
-import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -56,6 +55,8 @@ import java.util.Map;
  *   8169로 실패했다 (결함 477, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
  * - 2026-12-19 Chromite: {@code timestamp}(rowversion)의 형식 번호를 {@code TIMESTAMP}에서 {@code BINARY}로. 필터 팝업에 칸의 글자를 넣은
  *   조건이 따옴표 없는 글자({@code rv = 00000000000007D4})가 되어 102로 실패했다 (결함 481, docs/chromite/swing-grid-column-filters.md)
+ * - 2026-12-20 Chromite: 테이블 형식의 정의를 읽지 못하면 DDL이 오류로 멈춤. 오류를 로그에만 남기고 {@code -- DROP TYPE} 주석만 있는
+ *   DDL을 돌려주었다 (결함 516, docs/chromite/table-ddl-read-errors.md)
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -201,7 +202,7 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     @NotNull
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
-    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBCException {
+    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
         sql.append("-- DROP TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (tableTypeId == 0) {
@@ -219,19 +220,16 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
                 sql.append(" NOT NULL;");
             }
         } else {
-            try {
-                SQLServerTableType tableType = getTableType(monitor);
-                if (tableType != null) {
-                    options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, name);
-                    String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
-                    sql.append(objectDefinitionText);
-                } else {
-                    return
-                        "-- Error generating table DDL\n" +
-                        "-- Table type " + tableTypeId + " not found in system catalog (" + tableTypeSchemaId + ")";
-                }
-            } catch (DBException e) {
-                log.debug("Cannot load table type definition", e);
+            // A read error stops the DDL: only its DROP comment would be left, which looks like a type with no definition
+            SQLServerTableType tableType = getTableType(monitor);
+            if (tableType != null) {
+                options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, name);
+                String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
+                sql.append(objectDefinitionText);
+            } else {
+                return
+                    "-- Error generating table DDL\n" +
+                    "-- Table type " + tableTypeId + " not found in system catalog (" + tableTypeSchemaId + ")";
             }
         }
         return sql.toString();

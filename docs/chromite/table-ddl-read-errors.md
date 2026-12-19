@@ -25,6 +25,10 @@
 | `model` | `SQLUtils.generateScript` | 동작(테이블 DDL의 문, 저장 미리 보기 등)을 이을 때 주석이 아닌 동작 뒤의 구분자 |
 | `model.sql` | `SQLGeneratorDDL.generateSQL` | 테이블이 아닌 개체(또는 섞어 고른 개체)의 정의 글 뒤 구분자: Generate SQL ▸ DDL, DDL 탭, DDL 보기, CREATE 대상, Copy Special ▸ DDL |
 | `ui.swing` | `SourceScripts.renderScript` | Schema Compare 스크립트·Modify·새 개체 틀을 쿼리 창 글로 이을 때 문장 뒤의 `;`(MySQL 복합 동작은 `$$`). SQL Server는 `GO` 줄이라 해당 없음 |
+| `ext.mssql` | `SQLServerIndexManager.addObjectCreateActions` | SQL Server 인덱스 문은 이 관리자가 스스로 쓴다(DB에서 읽은 인덱스는 서버의 정의 글, 정의 글이 없으면 모델로). DB에서 읽은 인덱스의 정의 글을 읽지 못하거나, 모델로 쓸 때 키 열이 없거나 열 캐시에 없는 열이 있으면 `SQLIndexManager`와 같은 꼴의 주석(`-- Index 이름: 이유`)을 쓴다. 이유는 서버 오류면 `SQL Error [번호] [SQLSTATE]: 글`, 열이 없으면 `no columns to write (columns not read yet; refresh the table)`. 인덱스 바꾸기(지우고 다시 만듦)는 같은 경우 지우기 전에 오류로 멈춘다 |
+| `ext.mssql` | `SQLServerSchema.UniqueConstraintCache`, `ForeignKeyCache` | 키의 인덱스, 외래 키가 참조하는 스키마·테이블·키의 인덱스를 찾지 못해도 키·외래 키를 빼지 않는다. 키는 인덱스(열) 없이, 외래 키는 참조 키와 열 없이 두어 DDL이 `ColumnsReadException`으로 멈춘다 |
+| `ext.mssql` | `SQLServerTableColumnManager.IdentityModifier`, `SQLServerExternalTableManager.appendTableModifiers` | IDENTITY의 시작값·증가값, 외부 테이블의 `WITH (…)`을 읽지 못하면 `ColumnsReadException.carry`로 선언을 멈춘다(`Can't read the identity of 열 in 테이블`, `Can't read the external table options of 테이블 in 스키마`) |
+| `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하면 오류를 올린다(DDL 보기·Generate SQL ▸ DDL의 오류 창) |
 
 ## 설계 결정
 
@@ -48,8 +52,8 @@
   the table)`)이다. 열이 없는 경우는 오래된 캐시 말고도, 모델에 식 열이 없는 드라이버의 식 인덱스(Generic 모델의 Firebird `COMPUTED BY`처럼
   `getIndexInfo`가 열 이름을 주지 않는 것, `IndexCache.fetchObjectRow`가 그 행을 버림)가 있다.
   - 주석은 `SQLIndexManager`가 쓴다. 테이블 DDL에서 인덱스 문은 `getTableDDL`의 묶음 잡기 밖(`command.getPersistActions`)에서 만들어지므로,
-    인덱스 문을 만드는 곳에서 쓰면 테이블 DDL과 인덱스 하나의 DDL이 같은 결과가 된다. SQL Server·PostgreSQL 관리자도 서버 정의 글을 쓰지 못하면
-    `super`로 와서 같은 주석을 받는다.
+    인덱스 문을 만드는 곳에서 쓰면 테이블 DDL과 인덱스 하나의 DDL이 같은 결과가 된다. PostgreSQL 관리자는 서버 정의 글을 쓰지 못하면 `super`로
+    와서 같은 주석을 받는다. SQL Server 관리자는 `super`로 가지 않고 인덱스 문을 스스로 쓰므로 같은 꼴의 주석을 스스로 쓴다(결함 516, 아래).
   - 인덱스 하나의 DDL: 이 관리자에서 나오는 곳(스크립트 개체가 아닌 인덱스에 대한 Agent의 DDL 도구, `DBStructUtils.generateObjectDDL`)은 같은
     주석이다. 무엇이 빠졌고 왜인지를 보이고, 테이블 DDL 안의 같은 인덱스와 글이 같다. 인덱스 노드의 DDL 보기와 Generate SQL ▸ DDL은 이 관리자를
     지나지 않고 인덱스 자신의 정의 글(`getObjectDefinitionText`, SQL Server·PostgreSQL·Oracle은 서버에서 읽음)을 쓰므로 `()`가 나오지 않고, 읽지
@@ -64,6 +68,31 @@
     잡히지 않고 올라간다. 외래 키만 쓰는 경우(`OPTION_DDL_ONLY_FOREIGN_KEYS`)만 외래 키 하나하나의 명령을 묶음 잡기 안에서 실행하므로, 그 두 잡기
     앞에서 `ColumnsReadException`을 다시 던진다. 그 밖의 `DBException`(목록을 읽지 못함)은 전처럼 주석이다. 스키마 비교의 스크립트 생성
     (`SchemaScriptGenerator.render`)도 `getPersistActions`의 오류를 올린다.
+- **SQL Server 드라이버의 같은 꼴(결함 516, 같은 사용자 결정).**
+  - **인덱스.** `SQLServerIndexManager`는 DB에서 읽은 인덱스의 정의 글을 읽지 못하면 로그만 남기고 모델로 썼다. 모델에는 필터(`WHERE`)와 옵션이
+    없어 `x_v_fx (v)`처럼 필터가 빠진 문이 완전해 보였다. 정의 글이 없는 인덱스(비클러스터형 columnstore: 모든 열이 포함 열이라 정의 질의의 키
+    열 조인이 비고, 인덱싱된 뷰)를 모델로 쓸 때 열 캐시에 없는 열이 있으면 내부 오류(NPE)로 DDL이 통째로 실패했다. 둘 다 그 문 대신 주석이다.
+    이유는 정의 질의의 오류가 `Error reading index definition`만 담고 서버의 글과 번호는 원인(`SQLException`)에 있으므로 원인으로 만든 글
+    (`SQL Error [1222] [S0051]: Lock request time out period exceeded.`)이다. 공통 관리자의 부분 이름(`SQLTableManager.PART_INDEX`)과 열 없음 글
+    (`SQLIndexManager.NO_COLUMNS`)은 `ext.mssql`에서 보이지 않아 같은 글을 상수로 두었다. 열 없음 글은 식 인덱스가 SQL Server에 없어 그 말을
+    뺐다. 키 열이 하나도 없는 DB의 인덱스(` ()`)는 서버 데이터로는 생기지 않는다(캐시에 없는 열도 인덱스 열 행으로 둠). 새 인덱스(편집기)는
+    서버를 읽지 않아 읽기 오류가 없고 전처럼 쓴다. 인덱스 바꾸기는 지우는 문과 다시 만드는 문이라, 주석이 되면 저장이 주석을 건너뛰어 인덱스만
+    지워진다. 그래서 다시 만드는 문을 먼저 만들고, 쓸 수 없으면 지우기 전에 오류로 멈춘다.
+  - **빠지던 키·외래 키(근본 원인: 오래된 다른 캐시).** 키 목록(`UniqueConstraintCache`)은 `sys.key_constraints`를 새로 읽지만 키의 인덱스는
+    테이블의 인덱스 캐시(`getIndex(id)`)에서 찾는다. 외래 키(`ForeignKeyCache`)는 참조하는 스키마·테이블·인덱스를 각 캐시에서 찾는다. 앞의 캐시를
+    읽어 둔 뒤 다른 연결이 키나 참조 대상을 만들면 찾지 못하고, 캐시는 그 키·외래 키를 `null`로 돌려 목록에서 뺐다(디버그 로그
+    `Index '2' not found in table …`, `Ref index 2 not found in table …`, `Ref table … not found in schema dbo`). 그래서 DDL과 Keys·Foreign Keys
+    목록에서 말없이 없었다. 테이블 새로 고침은 세 캐시를 함께 비우므로 새로 고치면 맞다. 고친 것: 키는 인덱스 없이, 외래 키는 참조 키 없이
+    둔다. 목록에 보이고, DDL은 결함 514의 규칙으로 멈춘다(`Can't read the columns of k_a_uk in chr_516.dbo.k`). 외래 키는 참조 테이블을 모르면 열
+    행도 버린다(참조 열이 없는 열 행은 그 열로 조인하는 곳, 예: `SQLUtils`의 조인 글이 `null`을 다룬다는 보장이 없음). 그래서 외래 키의 오류는
+    `referenced columns`가 아니라 `columns`라고 한다. 다른 캐시를 다시 읽는 방법은 쓰지 않았다: 키 목록을 읽을 때마다 인덱스 캐시를 비우면 이미
+    보이는 인덱스 개체가 바뀌고, 오래된 열 캐시(결함 514)처럼 테이블 새로 고침이 맞는 해결이다.
+  - **IDENTITY·외부 테이블.** 열 선언의 IDENTITY(시작값·증가값을 따로 읽음)와 외부 테이블의 `WITH (LOCATION, DATA_SOURCE, FILE_FORMAT)`은 읽지
+    못하면 로그만 남기고 빠져 보통 열·보통 테이블처럼 보였다. `CREATE TABLE` 안이라 주석을 둘 수 없어 키의 열처럼 멈춘다. `ColumnsReadException`의
+    `columns` 자리에 `identity`, `external table options`를 넣는다(그 Javadoc은 `COLUMNS`·`REFERENCED_COLUMNS`만 적고 있음).
+  - **테이블 형식.** 테이블 형식(`CREATE TYPE … AS TABLE`)의 정의를 읽지 못하면 로그만 남기고 `-- DROP TYPE tt;`만 돌려주었다. 오류를 올린다.
+  - **쓰이지 않던 `SQLServerTableManager.addExtraDDLCommands`.** 매개변수가 raw `StructCreateCommand`라 공통 메서드를 재정의하지 않았고(브리지
+    메서드 없음, `javap`로 확인), 한 번도 불리지 않았다. 불렸더라도 공통 DDL의 검사 제약 묶음과 같은 개체를 더할 뿐이다. 지웠다(DDL은 같음).
 - **DDL을 보이는 곳의 오류.** DDL 보기와 Generate SQL ▸ DDL은 앱의 오류 창(`showError`)이라 첫 줄 다음에 `SQL Error [1222] [S0051]: …`,
   `State 55P03`처럼 서버의 글과 번호가 줄마다 보인다. DDL 탭은 같은 글을 한 줄 라벨로 보여 보통 폭에서 뒤(서버의 글, SQLSTATE)가 잘렸다. 탭에
   오류 창을 띄우지 않고(탭을 볼 때마다 창이 뜸) 같은 줄을 탭 가운데에 줄을 바꿔 보인다. 스키마 비교의 DDL 보기는 오류를 스크롤되는 글 상자에
@@ -95,6 +124,10 @@
   읽지 못하면 빈 열 목록(`PRIMARY KEY ()`)을 썼다. 결함 514에서 키·외래 키는 오류로, 인덱스는 주석으로 바꿨다(위 설계 결정). 이 메서드를 부르는 드라이버의 재정의(Generic·MySQL·
   Oracle·PostgreSQL의 `appendConstraintDefinition`, H2·MySQL의 `getNestedDeclaration`, `GenericForeignKeyManager`, `PostgreForeignKeyManager`, 인덱스
   관리자들의 `super` 호출)는 그대로 이 동작을 받는다. 같은 꼴로 빈 열 목록을 쓰는 드라이버 코드는 아래 "남은 것"에 적었다.
+- `ext.mssql`(결함 516)에서 DDL을 만드는 곳의 `catch`와 `return null`을 모두 보았다. 고친 것은 위 "SQL Server 드라이버의 같은 꼴". DDL 생성이
+  아니거나 오류를 올려 그대로 둔 것: `SQLServerDatabaseFileManager`·`SQLServerFilegroupManager`·`SQLServerSequenceManager`(저장·변경 뒤의 다시
+  읽기), `SQLServerUtils.isCommentSet`(설명 저장 때만 쓰임), `SQLServerTableColumn`의 데이터 형식 목록, `SQLServerTableBase`의 행 수,
+  `SQLServerUtils.extractSource`와 뷰·프로시저·트리거의 정의(오류를 올림), `model.generic` 아래 SQL Server generic 모델(오류를 올림).
 
 ## upstream 대비 변경점
 
@@ -104,12 +137,7 @@
 
 ## 남은 것
 
-- SQL Server의 `SQLServerTableManager.addExtraDDLCommands`(`ext.mssql`)는 검사 제약을 한 번 더 읽고 실패를 로그에만 남긴다. SQL Server 테이블은
-  `getTableDDL`의 검사 제약 묶음도 지나므로 그 실패는 위 주석으로 보인다.
-- 드라이버(`ext.*`)의 같은 꼴(결함 514는 `model`·`ui.swing`만 고쳤다):
-  - `SQLServerIndexManager`(`ext.mssql`)는 서버 정의 글을 읽지 못하면 인덱스 문을 스스로 쓴다. 열이 하나도 없으면(목록이 null) 공통 관리자로
-    가서 위 주석이 되지만, 포함 열만 캐시에 있고 키 열이 없으면 ` () INCLUDE (…)`를 쓴다.
-  - SQL Server `UniqueConstraintCache`는 인덱스 캐시에 없는 키를 말없이 건너뛴다(캐시가 오래되면 키가 빠짐).
+- 드라이버(`ext.*`)의 같은 꼴(결함 514는 `model`·`ui.swing`만, 결함 516은 `ext.mssql`만 고쳤다):
   - `PostgreConstraintManager.getNestedDeclaration`(`pg_get_constraintdef`), `PostgreIndexManager.addObjectCreateActions`(인덱스 정의 글)는 서버
     글을 읽지 못하면 경고 로그만 남기고 공통 선언으로 쓴다. `PostgreIndexManager.appendIndexColumnModifiers`는 연산자 클래스를 읽지 못하면 로그만
     남기고 뺀다.
@@ -120,6 +148,17 @@
 - 드라이버(`ext.*`)에도 같은 꼴로 글 끝에 `;`를 붙이는 곳이 있다(결함 517은 `model`·`model.sql`·`ui.swing`만 고쳤다): Oracle 스키마·사용자 DDL
   (`OracleUtils.addDDLLine`), Altibase 패키지(`AltibasePackage.terminated`, 결함 511과 같은 "마지막 줄이 `--`" 규칙), Oracle·GaussDB 패키지 관리자,
   PostgreSQL 트리거·이벤트 트리거 정의. 쿼리 관리자의 "선택한 문장" 스크립트(`QueryManagerPanel.getSelectedScript`, `ui.swing`)도 같다.
+- SQL Server(결함 516에서 본 것, `ext.mssql` 밖이거나 DDL이 아님):
+  - `SQLIndexManager.NO_COLUMNS`(private)와 `SQLTableManager.PART_INDEX`(패키지 전용)를 `ext.mssql`에서 쓸 수 없어 `SQLServerIndexManager`가
+    같은 글을 따로 둔다. 두 상수를 공개하면 한 곳에 둘 수 있다(`model` 변경).
+  - `ColumnsReadException.carry`의 Javadoc은 `columns` 자리에 `COLUMNS`·`REFERENCED_COLUMNS`만 적고 있다. SQL Server는 `identity`,
+    `external table options`를 넣는다. 이름도 열에만 맞다(`model` 변경).
+  - 열 캐시에 없는 열의 키 열은 인덱스 캐시가 행으로 두어(열 속성만 비음) 공통 관리자가 그 열만 건너뛰고 나머지 열로 키를 쓴다. 열이 모두 캐시에
+    없을 때만 멈춘다(결함 514의 "열 하나의 속성이 비면"과 같음).
+  - `SQLServerUtils.isCommentSet`은 모든 예외를 잡고 `false`를 돌려준다(설명 저장 때 `sp_addextendedproperty`·`sp_updateextendedproperty` 고르기).
+    DDL이 아니라 고치지 않았다.
+  - 인덱스 바꾸기(`SQLServerIndexManager.addObjectModifyActions`)는 DB에서 읽은 인덱스의 서버 정의 글로 다시 만든다. 편집기에서 바꾼 속성은 그
+    글에 없다(이 결함 전부터, 고치지 않음).
 - MySQL·MariaDB의 저장된 테이블 DDL은 서버의 `SHOW CREATE TABLE`이고(`MySQLTableBase.getDDL`) `getTableDDL`은 저장 전 새 테이블에만 쓰인다. 그
   경로에서는 서버를 읽지 않아 이 실패가 생기지 않는다.
 
@@ -188,6 +227,37 @@ DDL 보기, Generate SQL ▸ DDL을 열고 그 글을 저장했고, 같은 글�
 - Agent의 DDL 도구는 글 끝에 구분자를 붙이지 않고(`generateTableDDL`·정의 글을 그대로 줌), 데이터 전송의 대상 테이블 DDL은 코드가 만든 문만
   잇는다(`DROP TABLE`·`CREATE TABLE`). 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 516)
+
+SQL Server 2022, 시험용 데이터베이스 `chr_516`. 연결은 부트스트랩 질의 `SET LOCK_TIMEOUT 3000`. 두 번째 연결(컨테이너의 sqlcmd)이 트랜잭션 안에서
+스키마 수정 잠금을 쥐거나(`ALTER TABLE … ADD`, `DROP TYPE`) 앱이 목록을 읽어 둔 뒤 개체를 더했다. 앱 안 테스트 에이전트가 DDL 탭, DDL 보기,
+Generate SQL ▸ DDL을 열고 그 글이나 오류 창을 잡았다. 고치기 전은 `command`의 같은 빌드, 고친 뒤는 이 변경의 빌드다.
+
+- 잠금 없는 테이블 `n`(IDENTITY, 기본 키, 고유 키, 검사 제약, 외래 키, 포함 열 인덱스, 필터 인덱스, 비클러스터형 columnstore)과 테이블 형식
+  `tt`: 세 곳의 글이 고치기 전과 고친 뒤(다시 연결한 뒤 포함) 글자 하나까지 같았다.
+- 검사 제약(`addExtraDDLCommands`): 잠금 중 `c`의 DDL은 고치기 전과 고친 뒤 글자 하나까지 같았다(`-- Constraints`, `-- Check constraints`,
+  `-- Indexes` 주석). 고치기 전에도 이 메서드는 불리지 않았다: 잠금 중 테이블 DDL 시간이 9.1초(읽기 세 번 × 3초)였고, 검사 제약 한 번 읽기가 3초다.
+- 인덱스 정의 글을 읽지 못함(`x`의 부분을 읽어 둔 뒤 `x` 잠금): 고치기 전 세 곳 모두 `CREATE NONCLUSTERED INDEX x_v_fx ON chr_516.dbo.x (v);`
+  (필터 `WHERE v > 0`이 빠짐). 고친 뒤 세 곳 모두 그 자리에 `-- Index x_v_fx: SQL Error [1222] [S0051]: Lock request time out period exceeded.`,
+  뒤에 `;` 없음. 다시 연결한 뒤의 DDL은 필터를 담았다.
+- 열 캐시에 없는 열의 columnstore 인덱스(`s`의 열을 읽어 둔 뒤 `c4`와 `s_cs (v, c4)`를 더함): 고치기 전 DDL 탭은 `Unexpected error (internal
+  error)`, DDL 보기는 `Unexpected error` 오류 창(`SQLServerTableIndexColumn.getName`의 NPE). 고친 뒤 세 곳 모두 `-- Index s_cs: no columns to write
+  (columns not read yet; refresh the table)`. 새로 고친 뒤 `c4`와 `s_cs (v, c4)`가 다 있었다.
+- 키(`k`의 인덱스를 읽어 둔 뒤 `k_a_uk UNIQUE(a)`를 더함): 고치기 전 DDL에 기본 키만 있고 Keys에도 `k_a_uk`가 없었다(디버그 로그
+  `Index '2' not found in table 'chr_516.dbo.k'`만). 고친 뒤 Keys에 `k_a_uk`(인덱스 없음)가 있고 세 곳 모두 `Can't read the columns of k_a_uk in
+  chr_516.dbo.k`로 멈췄다. 같은 꼴로 `c`에 `c_v_uk`를 더한 뒤 테이블을 새로 고치면 `CONSTRAINT c_v_uk UNIQUE (v)`가 있었다.
+- 외래 키: `q`의 인덱스를 읽어 둔 뒤 `q_b_uk`와 그것을 참조하는 `f_q_fk`를, 테이블 목록을 읽어 둔 뒤 새 테이블 `r`과 그것을 참조하는 `g_r_fk`를
+  더했다. 고치기 전 두 외래 키가 DDL과 Foreign Keys에서 말없이 없었다(`Ref index 2 not found in table chr_516.dbo.q`, `Ref table … not found in
+  schema dbo`). 고친 뒤 목록에 참조 키 없이 있고 DDL은 `Can't read the columns of f_q_fk in chr_516.dbo.f`, `… g_r_fk in chr_516.dbo.g`로 멈췄다.
+  다시 연결한 뒤 두 외래 키가 DDL에 있었다.
+- IDENTITY(`i`의 부분을 읽어 둔 뒤 `i` 잠금): 고치기 전 DDL 탭이 `id int NOT NULL`(IDENTITY(5,2) 없음)로 완전해 보였다. 고친 뒤 DDL 탭은
+  `Can't generate the script` / `Can't read the identity of id in chr_516.dbo.i` / `SQL Error [1222] [S0056]: Lock request time out period exceeded.`,
+  DDL 보기와 Generate SQL ▸ DDL은 같은 글의 오류 창이었다.
+- 테이블 형식(다시 연결해 형식 목록만 읽은 뒤 `DROP TYPE dbo.tt`를 트랜잭션 안에서 쥠): 고치기 전 Generate SQL ▸ DDL이 `-- DROP TYPE tt;`만
+  보였다. 고친 뒤 `Could not generate SQL.` / `SQL Error [1222] [S0051]: Lock request time out period exceeded.` 오류 창이었다. 형식 노드의 DDL 탭과
+  DDL 보기는 테스트 에이전트가 형식 노드를 고르지 못해 보지 못했다(Generate SQL만).
+- 외부 테이블의 `WITH (…)`은 시험 서버에 PolyBase가 없어 코드로만 확인했다. 인덱스 바꾸기에서 지우기 전에 멈추는 것도 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -202,3 +272,8 @@ DDL 보기, Generate SQL ▸ DDL을 열고 그 글을 저장했고, 같은 글�
   `chromite/defect-517-generate-sql-comment-delimiter`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버의 DDL 탭·DDL 보기·
   Generate SQL ▸ DDL·CREATE 대상·Copy Special ▸ DDL·스키마 DDL, 저장 미리 보기 등 `generateScript`로 만든 스크립트, Modify·Schema Compare 스크립트·
   새 개체 틀의 쿼리 창 글, Agent의 테이블 DDL
+- 2026-12-20 SQL Server 드라이버의 같은 꼴(결함 516, `chromite/defect-516-mssql-ddl-silent-drop`): 정의 글을 읽지 못하거나 쓸 열이 없는 인덱스는
+  주석, 인덱스 캐시·참조 대상을 찾지 못한 키·외래 키를 빼지 않고 DDL을 멈춤, IDENTITY·외부 테이블 옵션을 읽지 못하면 멈춤, 테이블 형식의 정의 읽기
+  오류를 올림, 쓰이지 않던 `addExtraDDLCommands`를 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 테이블·인덱스·테이블
+  형식 DDL(DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교 스크립트·Agent의 DDL 도구), Keys·Foreign Keys 목록과 그것을 쓰는 곳(ER
+  다이어그램, 참조 탐색, 결과의 외래 키 탐색), 인덱스 바꾸기 저장, 열 추가·변경 스크립트의 IDENTITY

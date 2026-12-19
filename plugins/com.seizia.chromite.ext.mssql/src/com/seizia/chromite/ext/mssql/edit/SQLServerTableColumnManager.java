@@ -55,8 +55,13 @@ import java.util.Map;
  * - 2026-12-11 Chromite: IDENTITY의 시작값·증가값을 읽거나 정한 그대로 씀. 0 이하를 1로 바꿔 {@code IDENTITY(0,1)}·{@code IDENTITY(100,-1)}이
  *   DDL 보기와 Schema Compare 스크립트에서 {@code IDENTITY(1,1)}·{@code IDENTITY(100,1)}이 되었다 (앱 변경 #281,
  *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
+ * - 2026-12-20 Chromite: IDENTITY의 시작값·증가값을 읽지 못하면 열 선언이 오류로 멈춤("Can't read the identity of …"). 오류를 로그에만
+ *   남기고 IDENTITY 없는 열을 써서 테이블 DDL이 빠진 것 없이 보였다 (결함 516, docs/chromite/table-ddl-read-errors.md)
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
+
+    // What can't be read, in the error that stops the declaration (SQLObjectEditor.ColumnsReadException)
+    private static final String IDENTITY = "identity"; //$NON-NLS-1$
 
     protected final ColumnModifier<SQLServerTableColumn> IdentityModifier = (monitor, column, sql, command) -> {
         if (column.isIdentity() && !column.isTimestamp()) {
@@ -65,7 +70,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
                 SQLServerTableColumn.IdentityInfo identityInfo = column.getIdentityInfo(monitor);
                 sql.append(" IDENTITY(").append(identityInfo.getSeedValue()).append(",").append(identityInfo.getIncrementValue()).append(")");
             } catch (DBCException e) {
-                log.error("Error reading identity information", e); //$NON-NLS-1$
+                // Without it the column would look complete as a plain column: the declaration stops instead, as for a key's columns
+                throw SQLObjectEditor.ColumnsReadException.carry(IDENTITY, column, e);
             }
         }
     };

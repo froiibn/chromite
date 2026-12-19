@@ -20,13 +20,13 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.SQLServerExternalTable;
 import com.seizia.chromite.ext.mssql.model.SQLServerSchema;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableColumn;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -34,8 +34,20 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Map;
 
+/**
+ * SQL Server external table manager
+ *
+ * 설계: 외부 테이블의 {@code WITH (LOCATION, DATA_SOURCE, FILE_FORMAT)}은 테이블의 일부다. 읽지 못하면 일반 테이블처럼 보이는 DDL을 쓰지
+ * 않고 키의 열을 읽지 못할 때처럼 오류로 멈춘다({@code SQLObjectEditor.ColumnsReadException}).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 외부 테이블 정보를 읽지 못하면 DDL이 오류로 멈춤. 오류를 로그에만 남기고 {@code WITH (…)} 없이 썼다
+ *   (결함 516, docs/chromite/table-ddl-read-errors.md)
+ */
 public class SQLServerExternalTableManager extends SQLServerBaseTableManager<SQLServerExternalTable> {
-    private static final Log log = Log.getLog(SQLServerExternalTableManager.class);
+
+    // What can't be read, in the error that stops the declaration
+    private static final String EXTERNAL_OPTIONS = "external table options"; //$NON-NLS-1$
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLServerTableColumn.class);
@@ -95,7 +107,8 @@ public class SQLServerExternalTableManager extends SQLServerBaseTableManager<SQL
 
             ddl.append(delimiter).append(")");
         } catch (DBCException e) {
-            log.error("Error retrieving external table info");
+            // Without them the table would look complete as a plain one: the declaration stops instead, as for a key's columns
+            throw SQLObjectEditor.ColumnsReadException.carry(EXTERNAL_OPTIONS, table, e);
         }
     }
 
