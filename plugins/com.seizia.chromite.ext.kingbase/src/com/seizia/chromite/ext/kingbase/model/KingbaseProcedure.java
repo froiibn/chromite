@@ -68,6 +68,12 @@ import java.util.*;
  * alone is ambiguous when aggregates of one name take different argument types. A definition the OID no longer finds is
  * {@link PostgreUtils#makeDefinitionNotFoundError}; INITCOND is written as the PostgreSQL routine writes it
  * ({@link PostgreProcedure#getInitialConditionInSQL}).
+ * The definition read from the server ({@code sys_get_functiondef}, or the aggregate's text), or written by the user for a new
+ * routine, is the PostgreSQL routine's {@code body} ({@link PostgreProcedure#setObjectDefinitionText},
+ * {@link PostgreProcedure#getBody}): one field for the DDL tab, the source the user edits and the CREATE statement of the routine
+ * manager. It is dropped when the routine is renamed ({@link PostgreProcedure#setName}) and read again when the DDL generator asks
+ * for a refresh ({@link DBPScriptObject#OPTION_REFRESH}); a function definition the OID no longer finds is
+ * {@link PostgreUtils#makeDefinitionNotFoundError}, as for PostgreSQL.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
@@ -96,6 +102,9 @@ import java.util.*;
  *   and probin is read; the body was written between $$ with a line break and a tab around it and probin was left out, so an
  *   internal or C function was rejected, a body with $$ in it broke the declaration, and the other bodies changed (defect 530,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the definition is the PostgreSQL routine's body, dropped on rename and read again on refresh; a field of
+ *   this class hid it, so after a rename the DDL tab and Modify kept the old name and a refresh kept the old definition. A function
+ *   definition the OID no longer finds is an error; it was the text "null" (defect 532, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -116,8 +125,6 @@ public class KingbaseProcedure extends PostgreProcedure{
             this.keyword = keyword;
         }
     }
-
-    public String body = getBody();
 
     public long getPropackageid() {
         return propackageid;
@@ -350,11 +357,6 @@ public class KingbaseProcedure extends PostgreProcedure{
         }
     }
 
-    @Property(hidden = true, editable = true, updatable = true, order = -1)
-    public String getBody() {
-        return body;
-    }
-
     @Override
     public void setName(@NotNull String name) {
         super.setName(name);
@@ -373,15 +375,16 @@ public class KingbaseProcedure extends PostgreProcedure{
             procSrcJudge(monitor);
             procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc);
         } else {
-            bodyJudge(monitor);
+            bodyJudge(monitor, options);
             procDDL += body;
         }
         procDDL = omitHeaderJudge(omitHeader, procDDL, options, monitor);
         return procDDL;
     }
     
-    private String bodyJudge(DBRProgressMonitor monitor) throws DBException {
-        if (body == null) {
+    private String bodyJudge(DBRProgressMonitor monitor, Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator asks for one) reads the server's current definition, as for PostgreSQL
+        if (body == null || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
             if (!isPersisted()) {
                 body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
             } else if (oid == 0) {
@@ -395,6 +398,10 @@ public class KingbaseProcedure extends PostgreProcedure{
                         body = JDBCUtils.queryString(session, "SELECT sys_get_functiondef(" + getObjectId() + ")");
                     } catch (SQLException e) {
                         throw new DBException("Error reading procedure body", e);
+                    }
+                    // NULL: the routine was dropped, or dropped and created again under a new OID, since it was read
+                    if (body == null) {
+                        throw PostgreUtils.makeDefinitionNotFoundError(this);
                     }
                 }
             }
@@ -716,12 +723,6 @@ public class KingbaseProcedure extends PostgreProcedure{
         return decl;
     }
     
-    @Override
-    public void setObjectDefinitionText(String sourceText) {
-        body = sourceText;
-    }
-
-
     @Property(category = CAT_PROPS, viewable = true, order = 11)
     public PostgreLanguage getLanguage(DBRProgressMonitor monitor) throws DBException {
         return PostgreUtils.getObjectById(monitor, new KingbaseDatabase.LanguageCache(), container.getDatabase(), languageId);
