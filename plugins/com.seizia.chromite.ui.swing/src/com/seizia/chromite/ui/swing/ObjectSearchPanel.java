@@ -29,6 +29,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -80,7 +81,12 @@ import java.util.function.Consumer;
  *     <li>범위: 탭을 열 때 Object Explorer에서 고른 노드가 스키마·데이터베이스 아래면 그 컨테이너({@link DBSStructContainer})로 좁힐 수 있다
  *     (SWT도 고른 노드의 컨테이너를 {@code setParentObject}로 넘긴다). 다른 연결에는 범위가 없다.</li>
  *     <li>연결되지 않은 연결은 찾기 전에 연결한다(SQL 편집기와 같이 {@link DBUtils#initDataSource}).
- *     연결마다 결과를 다 찾으면 바로 표에 더한다. 최대 결과 수는 연결마다 {@value #MAX_RESULTS}개다.</li>
+ *     연결마다 결과를 다 찾으면 바로 표에 더한다. 표에 보이는 행은 연결마다 최대 {@value #MAX_RESULTS}개다.</li>
+ *     <li>노드가 없거나 풀리지 않는 항목(PostgreSQL 파티션 등)은 표에 넣지 않고, 연결마다 그 수를 상태 줄에 적는다. 모델의 최대 결과 수는
+ *     이런 항목도 세므로, 보이는 행이 {@value #MAX_RESULTS}개를 넘는지 알 때까지 빠진 수만큼 늘려 다시 찾는다(찾기 질의는 그대로).
+ *     더 있으면 상태 줄에 처음 {@value #MAX_RESULTS}개만 보인다고 적는다.</li>
+ *     <li>전체 이름 칸은 한정 이름이다. 오버로드된 루틴({@link DBPOverloadedObject})은 이름 칸(노드 이름)처럼 인자 목록을 붙여
+ *     오버로드끼리 다르게 보인다.</li>
  *     <li>결과를 두 번 누르거나 Enter를 누르면 Object Explorer가 그 노드까지 펼쳐 고른다({@code ObjectExplorerPanel#revealNode}).</li>
  * </ul>
  *
@@ -88,6 +94,8 @@ import java.util.function.Consumer;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-06 화면 문구를 ConnectionMessages로 옮김(OS 언어를 따름)
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
+ * - 2026-12-19 빠진 항목 수와 최대 행 수에 걸린 것을 상태 줄에 적고, 최대 행 수는 보이는 행만 셈. 오버로드된 루틴의 전체 이름에
+ *   인자 목록을 붙임 (결함 493)
  */
 final class ObjectSearchPanel extends JPanel implements ToolDocument {
 
@@ -150,6 +158,13 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
     }
 
     private record Result(@NotNull DBNDatabaseNode node, @NotNull String type, @NotNull String fullName, @NotNull String connection) {
+    }
+
+    /**
+     * What a connection's search shows, how many hits it left out for want of an Object Explorer node, and whether it stopped at
+     * {@link #MAX_RESULTS} rows with more left.
+     */
+    private record Found(@NotNull List<Result> results, int notShown, boolean limited) {
     }
 
     private final Consumer<DBNNode> revealer;
@@ -352,29 +367,35 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                List<String> problems = new ArrayList<>();
+                List<String> notes = new ArrayList<>();
                 for (DBPDataSourceContainer container : containers) {
                     if (monitor.isCanceled()) {
                         break;
                     }
                     try {
-                        List<Result> results = search(monitor, container, mask, matchType == MatchType.LIKE, caseSensitive, groups,
+                        Found found = search(monitor, container, mask, matchType == MatchType.LIKE, caseSensitive, groups,
                             scope != null && scope.getDataSource().getContainer() == container ? scope : null);
+                        if (found.notShown() > 0) {
+                            notes.add(NLS.bind(ConnectionMessages.search_not_shown, container.getName(), found.notShown()));
+                        }
+                        if (found.limited()) {
+                            notes.add(NLS.bind(ConnectionMessages.search_limited, container.getName(), MAX_RESULTS));
+                        }
                         SwingUtilities.invokeLater(() -> {
                             if (serial == searchSerial) {
-                                resultModel.add(results);
+                                resultModel.add(found.results());
                                 statusLabel.setText(NLS.bind(ConnectionMessages.search_searching_count, resultModel.getRowCount()));
                             }
                         });
                     } catch (Throwable e) {
                         log.debug("Error searching " + container.getName(), e);
-                        problems.add(container.getName() + ": " + ErrorText.describeLine(e)); //$NON-NLS-1$
+                        notes.add(container.getName() + ": " + ErrorText.describeLine(e)); //$NON-NLS-1$
                     }
                 }
                 boolean canceled = monitor.isCanceled();
                 SwingUtilities.invokeLater(() -> {
                     if (serial == searchSerial) {
-                        searchFinished(canceled, problems);
+                        searchFinished(canceled, notes);
                     }
                 });
                 return Status.OK_STATUS;
@@ -384,7 +405,7 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
     }
 
     @NotNull
-    private static List<Result> search(
+    private static Found search(
         @NotNull DBRProgressMonitor monitor,
         @NotNull DBPDataSourceContainer container,
         @NotNull String mask,
@@ -412,39 +433,75 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
             }
         }
         if (types.isEmpty()) {
-            return List.of();
+            return new Found(List.of(), 0, false);
         }
         DBSStructureAssistant.ObjectsSearchParams params = new DBSStructureAssistant.ObjectsSearchParams(
             types.toArray(new DBSObjectType[0]), mask);
         params.setParentObject(scope);
         params.setCaseSensitive(caseSensitive);
-        params.setMaxResults(MAX_RESULTS);
         params.setGlobalSearch(true);
         params.setLikeCondition(likeCondition);
 
         DBNModel navigatorModel = DBWorkbench.getPlatform().getNavigatorModel();
-        @SuppressWarnings({"unchecked", "rawtypes"})
-        List<DBSObjectReference> references = ((DBSStructureAssistant) assistant).findObjectsByMask(
-            monitor, DBUtils.getDefaultContext(dataSource, true), params);
-        List<Result> results = new ArrayList<>();
-        for (DBSObjectReference reference : references) {
-            if (monitor.isCanceled()) {
-                break;
-            }
-            try {
-                DBSObject object = reference.resolveObject(monitor);
-                DBNDatabaseNode node = navigatorModel.getNodeByObject(monitor, object, false);
-                if (node != null) {
+        // The model's limit counts every hit, also those that have no node and are not shown (a PostgreSQL partition). One hit
+        // more than is shown tells whether more exist. When hits were left out and the model stopped at its limit, it is asked
+        // again with as many more as were left out, until enough are shown or the model finds no more.
+        int limit = MAX_RESULTS + 1;
+        for (;;) {
+            params.setMaxResults(limit);
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            List<DBSObjectReference> references = ((DBSStructureAssistant) assistant).findObjectsByMask(
+                monitor, DBUtils.getDefaultContext(dataSource, true), params);
+            List<Result> results = new ArrayList<>();
+            int notShown = 0;
+            boolean limited = false;
+            for (DBSObjectReference reference : references) {
+                if (monitor.isCanceled()) {
+                    break;
+                }
+                DBSObject object = null;
+                DBNDatabaseNode node = null;
+                try {
+                    object = reference.resolveObject(monitor);
+                    node = object == null ? null : navigatorModel.getNodeByObject(monitor, object, false);
+                } catch (DBException e) {
+                    log.debug("Can't resolve " + reference.getName(), e);
+                }
+                if (node == null) {
+                    notShown++;
+                } else if (results.size() == MAX_RESULTS) {
+                    limited = true;
+                    break;
+                } else {
                     // The node's type (e.g. "View"): the search type can be broader (PostgreSQL finds views as tables)
                     String type = CommonUtils.isEmpty(node.getNodeTypeLabel()) ? reference.getObjectType().getTypeName() : node.getNodeTypeLabel();
-                    results.add(new Result(node, CommonUtils.notEmpty(type),
-                        DBUtils.getObjectFullName(object, DBPEvaluationContext.UI), container.getName()));
+                    results.add(new Result(node, CommonUtils.notEmpty(type), getFullName(object), container.getName()));
                 }
-            } catch (DBException e) {
-                log.debug("Can't resolve " + reference.getName(), e);
+            }
+            if (limited || references.size() < limit || monitor.isCanceled()) {
+                return new Found(results, notShown, limited);
+            }
+            limit += notShown;
+        }
+    }
+
+    /**
+     * The qualified name; an overloaded routine also gets the argument list of its node name ({@link DBPOverloadedObject},
+     * e.g. PostgreSQL {@code s.f(int4)}), so that overloads differ here as they do in the Name column.
+     */
+    @NotNull
+    private static String getFullName(@NotNull DBSObject object) {
+        String fullName = DBUtils.getObjectFullName(object, DBPEvaluationContext.UI);
+        if (object instanceof DBPOverloadedObject overloaded) {
+            String overloadedName = overloaded.getOverloadedName();
+            // The overloaded name is the name, plain or quoted, followed by the arguments
+            for (String name : List.of(object.getName(), DBUtils.getQuotedIdentifier(object))) {
+                if (overloadedName.length() > name.length() && overloadedName.startsWith(name)) {
+                    return fullName + overloadedName.substring(name.length());
+                }
             }
         }
-        return results;
+        return fullName;
     }
 
     private void stopSearch() {
@@ -453,7 +510,10 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
         }
     }
 
-    private void searchFinished(boolean canceled, @NotNull List<String> problems) {
+    /**
+     * @param notes per connection: hits left out, the row limit, errors
+     */
+    private void searchFinished(boolean canceled, @NotNull List<String> notes) {
         searchJob = null;
         searchButton.setText(ConnectionMessages.search_button);
         int count = resultModel.getRowCount();
@@ -462,11 +522,11 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
         if (canceled) {
             text = NLS.bind(ConnectionMessages.search_stopped, text);
         }
-        if (!problems.isEmpty()) {
-            text += " · " + String.join("; ", problems);
+        if (!notes.isEmpty()) {
+            text += " · " + String.join("; ", notes);
         }
         statusLabel.setText(text);
-        statusLabel.setToolTipText(problems.isEmpty() ? null : String.join("\n", problems));
+        statusLabel.setToolTipText(notes.isEmpty() ? null : String.join("\n", notes));
     }
 
     private void revealSelected() {

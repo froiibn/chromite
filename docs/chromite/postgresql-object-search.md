@@ -11,7 +11,7 @@ Explorer가 그 노드를 고름), 찾기가 Object Explorer의 내용을 바꾸
 |---|---|---|
 | `ext.postgresql` | `PostgreStructureAssistant` | 종류마다 카탈로그를 이름(LIKE/ILIKE)으로 찾아 참조(`DBSObjectReference`)를 만든다. 참조의 `resolveObject`가 모델 캐시에서 개체를 꺼낸다 |
 | `ext.postgresql` | `PostgreSchema.TableCache`, `ConstraintCache`, `ProceduresCache`, `PostgreDataTypeCache` | 찾은 항목이 열리는 캐시 |
-| `ui.swing` | `ObjectSearchPanel` | 참조를 개체로 풀고(`resolveObject`) 탐색기 노드(`DBNModel#getNodeByObject`)가 있는 것만 결과에 보인다. 풀리지 않거나 노드가 없는 항목은 결과에서 빠진다 |
+| `ui.swing` | `ObjectSearchPanel` | 참조를 개체로 풀고(`resolveObject`) 탐색기 노드(`DBNModel#getNodeByObject`)가 있는 것만 결과에 보인다. 풀리지 않거나 노드가 없는 항목은 결과에서 빠지고, 상태 줄에 그 수가 나온다([swing-admin-tools.md](swing-admin-tools.md) "Find Objects") |
 
 찾기 종류와 질의 조건:
 
@@ -26,8 +26,8 @@ Explorer가 그 노드를 고름), 찾기가 Object Explorer의 내용을 바꾸
 
 ## 설계 결정과 이유
 
-- **찾기 질의를 캐시의 조건에 맞춘다.** 결과 표는 열리는 항목만 보이므로 열리지 않는 행은 소리 없이 빠지고, 연결마다 최대 결과 수(500)를
-  차지한다. 질의가 캐시가 담는 행만 찾게 했다.
+- **찾기 질의를 캐시의 조건에 맞춘다.** 결과 표는 열리는 항목만 보이므로 열리지 않는 행은 빠지고(상태 줄에 그 수가 나온다),
+  최대 결과 수에 걸렸으면 패널이 그만큼 더 찾는다. 질의가 캐시가 담는 행만 찾게 했다.
 - **도메인 제약은 찾지 않는다.** 도메인의 검사·NOT NULL 제약(`pg_constraint.contypid`, `conrelid = 0`)은 모델에 개체가 없다. 데이터
   형식의 "Constraints" 속성에 글로만 있고(`PostgreDataType#getConstraintsDefinition`, `getConstraints`는 null) 탐색기에 노드가 없다. 찾은
   항목을 도메인으로 열면 종류가 제약 조건인데 데이터 형식이 열리므로, 열리지 않는 항목처럼 뺐다. 도메인은 데이터 형식 찾기로 찾는다.
@@ -38,8 +38,9 @@ Explorer가 그 노드를 고름), 찾기가 Object Explorer의 내용을 바꾸
   행 형식을 읽지 않는다. 찾기는 그 형식도 찾았고, 찾은 항목을 풀 때 `PostgreDatabase#getDataType`이 캐시에 없는 형식을 읽어 스키마 캐시에
   넣었다. 그래서 찾은 뒤 처음 읽는 Data types 폴더에 테이블 이름의 형식이 나타났다. 질의가 캐시와 같은 조건(`relkind`가 없거나 `c`)을
   쓴다. 설정을 켜면 캐시가 행 형식을 담으므로 찾기도 찾고, 찾은 항목은 열린다.
-- **루틴 이름.** 결과의 이름 칸은 탐색기 노드의 이름(`getOverloadedName`, 예: `f(int4)`, `f(text)`)이라 오버로드가 서로 다르게 보인다.
-  참조가 따로 가진 이름(`스키마.오버로드이름`)은 예전 자동완성 엔진만 쓰고 제품에서는 보이지 않아 바꾸지 않았다.
+- **루틴 이름.** 결과의 이름 칸은 탐색기 노드의 이름(`getOverloadedName`, 예: `f(int4)`, `f(text)`)이고, 전체 이름 칸도 같은 인자 목록을 붙여
+  (`s.f(int4)`, `"Q"."F n"(int4)`) 오버로드가 서로 다르게 보인다. 참조가 따로 가진 이름(`스키마.오버로드이름`)은 예전 자동완성 엔진만 쓰고
+  제품에서는 보이지 않아 바꾸지 않았다.
 
 ## upstream 대비 변경점
 
@@ -48,11 +49,10 @@ Explorer가 그 노드를 고름), 찾기가 Object Explorer의 내용을 바꾸
 
 ## 남은 것
 
-- 파티션(`relispartition`)은 테이블 찾기가 찾고 모델에서 풀리지만 노드가 없어 결과에 나오지 않는다. 파티션의 제약 조건(상속된 검사 제약,
+- 파티션(`relispartition`)은 테이블 찾기가 찾고 모델에서 풀리지만 노드가 없어 결과에 나오지 않는다(상태 줄에 빠진 수로 나온다). 파티션의 제약 조건(상속된 검사 제약,
   파티션의 기본 키)과 열도 같다. 탐색기는 파티션을 부모 테이블의 Partitions 폴더에 두는데, `PostgreTablePartition`의 경로 부모
   (`needFullPath()` false라 스키마)로는 그 노드에 닿지 않는다. 파티션 노드에는 Columns 폴더도 없다. 경로 부모를 부모 테이블로 바꾸면 개체 경로와
   ID가 함께 바뀌므로 따로 정한다.
-- 결과의 Full Name 칸(`DBUtils.getObjectFullName`)은 루틴의 인자를 쓰지 않아 오버로드가 같은 글로 보인다(이름 칸은 다름).
 - 테이블 찾기가 외래 테이블(`f`)과 파티션 테이블(`p`)의 참조에 구체화된 뷰 클래스를 단다. 결과 표는 노드의 종류를 보이므로 화면에는 영향이
   없다.
 
@@ -73,3 +73,5 @@ PostgreSQL 17, 시험용 데이터베이스에 기본이 아닌 스키마와 따
 
 - 2026-12-19 최초 작성: 도메인 제약, 인덱스·복합 형식·시퀀스의 열과 시스템 열·지운 열, 테이블·뷰의 행 형식을 찾지 않음 (결함 491,
   `chromite/defect-491-pg-object-search`)
+- 2026-12-19 빠진 항목은 상태 줄에 수로 나오고, 전체 이름 칸이 오버로드를 인자 목록으로 구분함(`ObjectSearchPanel`, 결함 493,
+  `chromite/defect-493-object-search-panel`)

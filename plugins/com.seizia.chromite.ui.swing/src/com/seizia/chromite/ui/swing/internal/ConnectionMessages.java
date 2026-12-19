@@ -501,6 +501,8 @@ public class ConnectionMessages extends NLS {
     public static String search_found_one;
     public static String search_found_many;
     public static String search_stopped;
+    public static String search_not_shown;
+    public static String search_limited;
     public static String search_column_name;
     public static String search_column_type;
     public static String search_column_full_name;
