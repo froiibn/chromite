@@ -39,12 +39,17 @@ import java.util.List;
 * Dependency
 *
 * 설계: the target object of a routine is found by the dependency's OID ({@link PostgreSchema#getProcedure(DBRProgressMonitor, long)}):
-* the name the query gives ({@code proname}) has no argument types, so it does not tell overloads apart.
+* the name the query gives ({@code proname}) has no argument types, so it does not tell overloads apart. For the same reason a
+* routine entry is named as the navigator names the routine ({@link PostgreProcedure#getOverloadedName}, with its argument
+* types) and shows the routine's own icon (function or procedure); the entry is found when the list is read.
 *
 * 변경 이력:
 * - 2026-12-20 Chromite: a routine's target object is found by its OID; the target of a routine was never found (the
 *   routine branch tested the rule type "R" and looked the rule's name up among the routines), and a lookup by name could
 *   not tell overloads apart (defect 523, docs/chromite/postgresql-schema-ddl.md).
+* - 2026-12-20 Chromite: a routine entry is named with its argument types and has the routine's icon, a rule entry the generic
+*   dependency icon; the icons of rules (function) and routines (generic) were swapped, and overloads showed the same bare
+*   name (defect 524, docs/chromite/postgresql-schema-ddl.md).
 */
 public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DBPImageProvider {
 
@@ -168,6 +173,13 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
         return targetObject;
     }
 
+    /**
+     * A routine ({@code pg_proc}): "p" alone; a partitioned table is "p" with the column number.
+     */
+    private boolean isRoutine() {
+        return "p".equals(objectType);
+    }
+
     private PostgreObject findTargetObject(DBRProgressMonitor monitor) throws DBException {
         if (CommonUtils.isEmpty(schemaName)) {
             return null;
@@ -185,8 +197,8 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
                 return DBUtils.findObject(((PostgreTable)tableBase).getIndexes(monitor), name);
             }
             return null;
-        } else if ("p".equals(objectType)) {
-            // A routine (a partitioned table is "p" with the column number): by OID, the name of an overload is ambiguous
+        } else if (isRoutine()) {
+            // By OID: the name of an overload is ambiguous
             return schema.getProcedure(monitor, objectId);
         } else if (objectType.startsWith("C")) {
             if (objectType.endsWith("f")) {
@@ -231,8 +243,9 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
     public DBPImage getObjectImage() {
         if (objectType.startsWith("i")) {
             return DBIcon.TREE_INDEX;
-        } else if (objectType.startsWith("R")) {
-            return DBIcon.TREE_FUNCTION;
+        } else if (isRoutine()) {
+            // The routine's own icon, as the navigator shows it (function or procedure)
+            return targetObject instanceof PostgreProcedure routine ? routine.getObjectImage() : DBIcon.TREE_FUNCTION;
         } else if (objectType.startsWith("C")) {
             if (objectType.endsWith("f")) {
                 return DBIcon.TREE_FOREIGN_KEY;
@@ -335,6 +348,19 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
             }
         } catch (Exception e) {
             throw new DBCException("Error reading dependencies", e);
+        }
+        // A routine is named as the navigator names it, with its argument types: the query gives the name alone, which
+        // overloads share
+        for (PostgreDependency dependency : dependencies) {
+            if (dependency.isRoutine()) {
+                try {
+                    if (dependency.getTargetObject(monitor) instanceof PostgreProcedure routine) {
+                        dependency.name = routine.getOverloadedName();
+                    }
+                } catch (DBException e) {
+                    log.debug("Can't find routine " + dependency.name + " (" + dependency.objectId + ")", e);
+                }
+            }
         }
 
         return dependencies;

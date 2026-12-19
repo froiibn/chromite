@@ -48,7 +48,6 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
-import java.util.regex.Pattern;
 
 /**
  * KingbaseES routine.
@@ -62,6 +61,10 @@ import java.util.regex.Pattern;
  * The routine is refreshed through the schema's KingbaseES cache it was listed from ({@link #refreshObject}), not the
  * PostgreSQL routine cache, which is never read for KingbaseES and keys routines by signature. That cache finds the routine
  * by OID, so a routine dropped and created again elsewhere has a new OID and its node is removed on Refresh.
+ * An aggregate's definition ({@code sys_aggregate}) is read by the routine's OID, as the PostgreSQL routine reads it: the name
+ * alone is ambiguous when aggregates of one name take different argument types. A definition the OID no longer finds is
+ * {@link PostgreUtils#makeDefinitionNotFoundError}; INITCOND is written as the PostgreSQL routine writes it
+ * ({@link PostgreProcedure#getInitialConditionInSQL}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets instead of as a CSV line, which gave defaults
@@ -74,6 +77,10 @@ import java.util.regex.Pattern;
  *   docs/chromite/postgresql-routine-signature.md).
  * - 2026-12-20 Chromite: refreshed through the schema's KingbaseES procedure cache; the PostgreSQL routine cache gave null and
  *   removed the node of a routine that exists (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-20 Chromite: an aggregate's definition is read by its OID, and a definition the OID no longer finds is an error; it
+ *   was looked up by name ({@code ?::regproc}), which fails when the name is overloaded, and a missing row became the text
+ *   "null". A text INITCOND is a string literal of the dialect and INITCOND '' is written; a quote ended the literal and ''
+ *   was left out (defect 524, docs/chromite/postgresql-schema-ddl.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -408,7 +415,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         return newProcDDL;
     }
 
-    private void configureAggregateQuery(DBRProgressMonitor monitor) throws DBCException {
+    private void configureAggregateQuery(DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read aggregate function body")) {
             String query = "SELECT (sys_identify_object('sys_proc'::regclass, aggfnoid, 0)).identity,\n" +
                 "aggtransfn::regproc,\n" +
@@ -422,9 +429,10 @@ public class KingbaseProcedure extends PostgreProcedure{
                 ",aggfinalmodify, aggmfinalmodify " +
                 "FROM sys_aggregate\n" +
                 "LEFT JOIN sys_operator ON sys_operator.oid = aggsortop\n" +
-                "WHERE aggfnoid = ?::regproc";
+                "WHERE aggfnoid = ?";
             try (JDBCPreparedStatement dbStat = session.prepareStatement(query)) {
-                dbStat.setString(1, getFullyQualifiedName(DBPEvaluationContext.DDL));
+                // By OID: the name alone is ambiguous when aggregates of one name take different argument types
+                dbStat.setLong(1, getObjectId());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         String fullName = JDBCUtils.safeGetString(dbResult, "identity");
@@ -470,6 +478,9 @@ public class KingbaseProcedure extends PostgreProcedure{
                         oprNameJudge(oprname, aggregateBody, delim);
                         aggregateBody.append("\n)");
                         body = aggregateBody.toString();
+                    } else {
+                        // No row: the aggregate was dropped, or dropped and created again under a new OID, since it was read
+                        throw PostgreUtils.makeDefinitionNotFoundError(this);
                     }
                 }
             }
@@ -533,13 +544,8 @@ public class KingbaseProcedure extends PostgreProcedure{
     }
     
     private StringBuilder initvalJudge(String initval, StringBuilder aggregateBody, String delim) {
-        String newInitval = initval;
-        if (CommonUtils.isNotEmpty(initval)) {
-            if (!Pattern.matches("[0-9]+", initval)) {
-                // Quote non numeric values
-                newInitval = "'" + initval + "'";
-            }
-            aggregateBody.append(delim).append("INITCOND = ").append(newInitval);
+        if (initval != null) {
+            aggregateBody.append(delim).append("INITCOND = ").append(getInitialConditionInSQL(initval));
         }
         return aggregateBody;
     }
