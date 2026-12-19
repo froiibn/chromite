@@ -43,6 +43,9 @@ import java.util.Map;
  * - 2026-11-12 Chromite: 실패해도 행을 버리지 않고 실패한 범위를 남김({@code ExecuteBatchImpl.finishExecution}). 전에는 실패한
  *   실행의 행을 모두 남긴 채 처음부터 다시 실행해, 자동 커밋이면 이미 실행한 문장의 행이 다시 시도·복구 때 두 번 들어갔고, 건너뛰기가
  *   아무 행도 빼지 못해 다시 시도와 같았다 (docs/chromite/swing-data-transfer.md "연결이 끊긴 넣기")
+ * - 2026-12-19 Chromite: 문장의 행 수를 그 문장의 첫 행부터 셈. 전에는 행 번호가 문장당 행 수의 배수일 때 끊고 마지막 행을 앞 문장에
+ *   붙여, 실행의 마지막 행 번호가 배수이면 마지막 문장이 한 행 더 실었다(문장당 2행에 5행이면 2, 3). 서버의 매개 변수 한도
+ *   (SQL Server 2100)를 넘을 수 있었다 (docs/chromite/swing-data-transfer.md "여러 행 INSERT의 문장당 행 수")
  */
 public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
@@ -105,12 +108,13 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
 
         DBCStatistics statistics = new DBCStatistics();
 
-        int multiRowInsertBatchSize = CommonUtils.toInt(options.get(DBSDataManipulator.OPTION_MULTI_INSERT_BATCH_SIZE), 100);
+        // At least one row: a size below 1 (only from a hand-edited task) would leave the statements unbounded
+        int multiRowInsertBatchSize = Math.max(1, CommonUtils.toInt(options.get(DBSDataManipulator.OPTION_MULTI_INSERT_BATCH_SIZE), 100));
         boolean skipBindValues = CommonUtils.toBoolean(options.get(DBSDataManipulator.OPTION_SKIP_BIND_VALUES));
 
         int rowsCount = values.size();
         // The statements a failed execution already executed are not run again; each statement carries the rows from
-        // applied to the row before the next statement starts
+        // applied up to the size limit or the last row
         int applied = getAppliedRowCount();
         int failFrom = applied;
         int failTo = applied;
@@ -121,32 +125,19 @@ public class ExecuteBatchWithMultipleInsert extends ExecuteInsertBatchImpl {
                 if (session.getProgressMonitor().isCanceled()) {
                     break;
                 }
-                Object[] objects = values.get(i);
-                // Execute batch if it has a suitable size, or this are the last values
-                if (i == rowsCount - 1 || (i != applied && i % multiRowInsertBatchSize == 0)) {
-                    // We can reuse statement, but not for the last values (their amount can be different from previous batches)
-                    if (i == rowsCount - 1) {
-                        Collections.addAll(multiRowInsertBatchValuesList, objects);
-                        Object[] allMultiInsertValues = multiRowInsertBatchValuesList.toArray(new Object[0]);
-                        failFrom = applied;
-                        failTo = i + 1;
-                        try (DBCStatement statement = prepareStatement(session, handlers, allMultiInsertValues, options)) {
-                            bindAndFlushStatement(handlers, statistics, statement, allMultiInsertValues, skipBindValues);
-                            multiRowInsertBatchValuesList.clear();
-                            applied = i + 1;
-                            break;
-                        }
-                    }
-                    Object[] allMultiInsertValuesBatch = multiRowInsertBatchValuesList.toArray(new Object[0]);
+                Collections.addAll(multiRowInsertBatchValuesList, values.get(i));
+                // The size is counted from the statement's first row, not from the row index: a statement never holds more
+                // rows than the size, which bounds its parameter count (servers limit it, e.g. SQL Server to 2100)
+                if (i + 1 - applied == multiRowInsertBatchSize || i == rowsCount - 1) {
+                    Object[] allMultiInsertValues = multiRowInsertBatchValuesList.toArray(new Object[0]);
                     failFrom = applied;
-                    failTo = i;
-                    try (DBCStatement batchStatement = prepareStatement(session, handlers, allMultiInsertValuesBatch, options)) {
-                        bindAndFlushStatement(handlers, statistics, batchStatement, allMultiInsertValuesBatch, skipBindValues);
+                    failTo = i + 1;
+                    try (DBCStatement statement = prepareStatement(session, handlers, allMultiInsertValues, options)) {
+                        bindAndFlushStatement(handlers, statistics, statement, allMultiInsertValues, skipBindValues);
                         multiRowInsertBatchValuesList.clear();
-                        applied = i;
+                        applied = i + 1;
                     }
                 }
-                Collections.addAll(multiRowInsertBatchValuesList, objects);
             }
             values.clear();
             completed = true;
