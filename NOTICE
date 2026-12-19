@@ -18,8 +18,17 @@ com.seizia.chromite.
 This product also includes the following DBeaver Corp projects, which are
 licensed under the Apache License, Version 2.0. They are kept in the deps/
 directory so that Chromite can be built from this repository alone. They are
-unmodified except for one corrected line in each LICENSE.md: the JSch entry
-said LGPL, but the bundled JSch (mwiede fork) is BSD-style (2026-11-08):
+unmodified except for:
+
+  - one corrected line in each LICENSE.md: the JSch entry said LGPL, but the
+    bundled JSch (mwiede fork) is BSD-style (2026-11-08);
+  - one test file of datadam-api, DDRemoteDamCallbackClientTest.java in
+    apis/com.dbeaver.datadam.dam.remote.api/src/test/java/com/dbeaver/
+    datadam/dam/remote/api/client/: its timeout test failed now and then on
+    busy build hosts and was changed so that the result does not depend on
+    the speed of the host (2026-12-19). The library code is unmodified.
+
+The projects are:
 
   dbeaver-common (deps/dbeaver-common)
   https://github.com/dbeaver/dbeaver-common

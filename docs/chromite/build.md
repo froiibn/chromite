@@ -26,7 +26,7 @@ chromite/
 
 - 두 폴더는 `git subtree add --squash`로 가져왔다. upstream 이력은 커밋 하나로 합쳐져 있고,
   그 커밋 메시지의 `git-subtree-dir`, `git-subtree-split`에 가져온 폴더와 upstream 커밋 ID가 남아 있다.
-- 두 폴더의 파일은 고치지 않았다. 라이선스(Apache 2.0)와 출처는 `NOTICE`에 적었다.
+- 두 폴더의 파일은 아래 "`deps/` 폴더에 둔 이유"의 예외 두 가지 말고는 고치지 않았다. 라이선스(Apache 2.0)와 출처는 `NOTICE`에 적었다.
 - Maven 부모 관계
   - `pom.xml`(Chromite 루트)의 부모: `com.dbeaver.common:com.dbeaver.common.main:2.9.0-SNAPSHOT` →
     `deps/dbeaver-common/pom.xml`
@@ -123,9 +123,21 @@ CI는 작업마다 자기 플랫폼만 넣는다. 자세한 내용은 [runtime.m
   `datadam-api`는 `dbeaver-common`이 옆 폴더에 있다고 가정한다.
   - `deps/datadam-api/apis/pom.xml`의 부모 `relativePath`: `../../dbeaver-common`
   - `deps/datadam-api/apis/aggregate/pom.xml`의 모듈: `../../../dbeaver-common`
-- 그래서 가져온 파일은 고치지 않는다. 예외는 하나: 두 저장소의 `LICENSE.md` 212행 JSch 항목이 "LGPL"이라고 잘못 적혀 있어
-  2026-11-08 사용자 승인으로 저장소 루트 `LICENSE.md`와 같은 BSD 계열 표기로 고쳤다(번들한 JSch는 mwiede 포크, Revised BSD·ISC·Apache 2.0).
-  `NOTICE`에도 이 한 줄을 고쳤다고 적었다.
+- 그래서 가져온 파일은 고치지 않는다. 예외는 둘이고, 둘 다 `NOTICE`에 적었다.
+  - 두 저장소의 `LICENSE.md` 212행 JSch 항목이 "LGPL"이라고 잘못 적혀 있어
+    2026-11-08 사용자 승인으로 저장소 루트 `LICENSE.md`와 같은 BSD 계열 표기로 고쳤다(번들한 JSch는 mwiede 포크, Revised BSD·ISC·Apache 2.0).
+  - `datadam-api`의 테스트 `DDRemoteDamCallbackClientTest`(`apis/com.dbeaver.datadam.dam.remote.api/src/test/java/.../client/`)의
+    `preservesTheExplicitAsyncDeliveryTimeoutAndItsNetworkCause`를 2026-12-19 사용자 승인으로 고쳤다. 라이브러리 코드는 그대로다.
+    - 원인: 이 테스트는 새 JVM의 첫 요청을 시간 제한 250 ms로 보내고 서버가 1초 쉰 뒤 답하게 했다. 시간 제한은 `sendAsync`부터
+      교환 전체에 걸리므로(`DDRemoteDamGraphQlClient.requestAsync`의 `orTimeout`) HTTP 클라이언트 코드를 처음 읽어 들이는 시간과
+      연결·요청 전송도 그 안에 들어간다. 바쁜 Windows CI 러너에서는 요청이 서버에 닿기 전에 시간 제한이 교환을 취소해, 서버가 받은
+      요청 수가 1이 아니라 0이었다(`expected: <1> but was: <0>`). 요청은 늦게 오는 것이 아니라 아예 오지 않으므로, 기다리는 것만으로는
+      고쳐지지 않는다. CPU를 바쁘게 만든 PC에서 첫 요청이 서버에 닿는 데 0.4~2.8초 걸렸고, 먼저 한 번 보낸 뒤 새 클라이언트의 요청은
+      0.6~0.7초 걸렸다. 라이브러리 동작(시간 제한이 교환 전체를 묶음)은 설계대로이고, 다른 테스트가 이 동작을 확인한다.
+    - 수정: 먼저 기본 시간 제한(30초)으로 한 번 전달해 HTTP 클라이언트 코드를 읽어 들인다. 시간 제한을 준 클라이언트는 연결만 하면 되고,
+      시간 제한은 2초다. 서버는 응답을 잠금(latch)에 붙잡아 두고 클라이언트가 실패한 뒤에야 놓으므로(1초 쉬기 대신), 시간 제한은 늘
+      요청이 서버에 있는 동안 난다. 2초는 기본값 30초와 테스트가 기다리는 5초보다 훨씬 짧아, 명시한 시간 제한이 쓰였는지는 그대로 확인한다.
+    - CI 기록(2026-11-05부터 2026-12-19까지 Build 워크플로 1492회): 이 테스트가 6번 실패했다. 모두 Windows x64였고, macOS는 0번이다.
 
 ### `.mvn/` 폴더를 만들지 않은 이유
 
@@ -168,6 +180,9 @@ git subtree pull --prefix=deps/datadam-api   --squash https://github.com/dbeaver
 - `com.dbeaver.common.main` 버전이 바뀌면 Chromite `pom.xml`의 `<parent>` 버전도 같이 바꾼다.
 - 갱신한 뒤 이 문서의 커밋 ID 표와 `NOTICE`의 커밋 ID를 고치고, 변경 이력에 적는다.
 - 갱신하면 두 `LICENSE.md`의 JSch 줄이 upstream 표기로 돌아오므로, upstream이 고치지 않았으면 같은 수정을 다시 적용한다.
+- `datadam-api`를 갱신하면 `DDRemoteDamCallbackClientTest`의 수정도 upstream 판으로 돌아온다. upstream 테스트가 아직
+  250 ms 시간 제한에 기대고 있으면 같은 수정을 다시 적용하고, upstream이 고쳤거나 테스트가 없어졌으면 수정을 버린다.
+  어느 쪽이든 `NOTICE`와 이 문서의 예외 설명을 맞춘다.
 
 ## 남은 위험과 미완료 항목
 
@@ -195,3 +210,5 @@ git subtree pull --prefix=deps/datadam-api   --squash https://github.com/dbeaver
 - 2026-11-08 `deps/` 두 `LICENSE.md`의 JSch 항목을 LGPL에서 BSD 계열로 고침(사용자 승인). "deps/ 폴더에 둔 이유"와 갱신 방법에 예외와 재적용을 적음.
 - 2026-11-09 macOS 앱 묶음 이름을 `ChromiteSwing.app`에서 `Chromite.app`으로 바꾼 것을 반영(앱 변경 #22, `chromite/install-update-2`, [distribution.md](distribution.md) "macOS 앱 이름"). 지난 확인 기록의 옛 이름은 그때의 결과라 그대로 둠.
 - 2026-11-12 버전 체계 변경(앱 변경 #63, `chromite/release-26-0-5`): "버전"의 체계 이름을 `YY.seq.dev`로.
+- 2026-12-19 `deps/datadam-api`의 `DDRemoteDamCallbackClientTest` 시간 제한 테스트가 바쁜 CI 러너에서 가끔 실패하던 것을 고침(사용자 승인,
+  결함 504, `chromite/deps-504-datadam-flaky-test`). "`deps/` 폴더에 둔 이유"의 예외와 갱신 방법, `NOTICE`에 적음.
