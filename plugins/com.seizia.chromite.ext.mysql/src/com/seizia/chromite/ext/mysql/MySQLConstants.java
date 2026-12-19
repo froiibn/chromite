@@ -28,6 +28,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * 변경 이력:
  * - 2026-11-22 취소 보고 {@link #ER_QUERY_INTERRUPTED}, {@link #CJ_STATEMENT_CANCELLED_EXCEPTION} (앱 변경 #169,
  *   docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
+ * - 2026-12-20 {@link #META_TABLE_VIEW_TABLE_USAGE}: 뷰를 읽는 뷰(결함 533, docs/chromite/table-list-ddl.md)
  */
 public class MySQLConstants {
     public static final int DEFAULT_PORT = 3306;
@@ -82,6 +83,7 @@ public class MySQLConstants {
     public static final String META_TABLE_STATISTICS = INFO_SCHEMA_NAME + ".STATISTICS";
     public static final String META_TABLE_PARTITIONS = INFO_SCHEMA_NAME + ".PARTITIONS";
     public static final String META_TABLE_VIEWS = INFO_SCHEMA_NAME + ".VIEWS";
+    public static final String META_TABLE_VIEW_TABLE_USAGE = INFO_SCHEMA_NAME + ".VIEW_TABLE_USAGE";
 
     public static final String COL_ENGINE_NAME = "ENGINE";
     public static final String COL_ENGINE_SUPPORT = "SUPPORT";

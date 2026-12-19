@@ -92,6 +92,7 @@ import java.util.regex.Pattern;
  * - 2026-11-25 {@link #initializeContextState}: 다시 열거나 새로 여는 세션의 현재 DB를 원본 세션이 가진 이름으로 정함
  *   ({@link MySQLExecutionContext#setCurrentDatabaseFrom}). DB 개체를 목록에서 찾지 못하면 아무것도 하지 않아, Invalidate/Reconnect로
  *   다시 연 세션이 옛 이름을 가진 채 DB 없이 실행했다(docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
+ * - 2026-12-20 {@link #supportsViewTableUsage}: 뷰 관리자가 뷰를 읽는 뷰를 어디서 읽을지 정함(결함 533, docs/chromite/table-list-ddl.md)
  */
 public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisticsCollector {
     private static final Log log = Log.getLog(MySQLDataSource.class);
@@ -1041,6 +1042,18 @@ public class MySQLDataSource extends JDBCDataSource implements DBPObjectStatisti
 
     public boolean supportsAlterView() {
         return CommonUtils.getBoolean(getContainer().getDriver().getDriverParameter("supports-alter-view"), false);
+    }
+
+    /**
+     * Whether the server has {@code information_schema.VIEW_TABLE_USAGE} (the tables and views each view reads): MySQL 8.0.13
+     * and later. MariaDB has no such table.
+     */
+    public boolean supportsViewTableUsage() {
+        if (isMariaDB()) {
+            return false;
+        }
+        Version serverVersion = getVersion();
+        return serverVersion != null ? serverVersion.compareTo(new Version(8, 0, 13)) >= 0 : isServerVersionAtLeast(8, 1);
     }
 
     /**
