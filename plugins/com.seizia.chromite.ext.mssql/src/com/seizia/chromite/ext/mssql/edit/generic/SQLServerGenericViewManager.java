@@ -18,20 +18,47 @@
 package com.seizia.chromite.ext.mssql.edit.generic;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.edit.GenericViewManager;
+import com.seizia.chromite.ext.generic.model.GenericCatalog;
+import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
+import com.seizia.chromite.ext.generic.model.GenericView;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerMetaModel;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
 import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public class SQLServerGenericViewManager extends GenericViewManager {
+/**
+ * View manager of the generic SQL Server and Sybase model (the SQL Server jTDS and Sybase drivers).
+ *
+ * 설계: 뷰에 기대는 개체({@link #getDependentObjectsList})는 SQL Server 전용 드라이버의 {@code SQLServerViewManager}와 같이 그 뷰를 읽는
+ * 같은 DB의 뷰다. 여러 뷰의 DDL({@code DBStructUtils.generateTableListDDL})이 뷰마다 그 뷰가 읽는 뷰 뒤에 쓰게 한다. 이 모델의 뷰에는
+ * 개체 id가 없어 DB·스키마·이름으로 {@code OBJECT_ID}를 묻는다. Sybase에는 {@code sys.sql_expression_dependencies}가 없어 알리지 않는다
+ * (고른 순서).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 뷰를 읽는 뷰를 알림({@link DBEObjectWithDependencies}). 전용 드라이버만 알려 이 모델의 여러 뷰 DDL은 고른 순서였다
+ *   (결함 536, docs/chromite/table-list-ddl.md)
+ */
+public class SQLServerGenericViewManager extends GenericViewManager implements DBEObjectWithDependencies {
 
     @Override
     protected void addObjectModifyActions(
@@ -44,5 +71,55 @@ public class SQLServerGenericViewManager extends GenericViewManager {
         actionList.add(new SQLDatabasePersistAction(
             "Create view",
             SQLServerUtils.changeCreateToCreateOrReplace(command.getObject().getDDL())));
+    }
+
+    /**
+     * On SQL Server, the views of the view's database whose query reads it, as the server records it
+     * ({@code sys.sql_expression_dependencies}). Views of other databases that read it are not in this database's catalog.
+     */
+    @NotNull
+    @Override
+    public List<? extends DBSObject> getDependentObjectsList(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        if (!(object instanceof GenericView view) ||
+            !(view.getDataSource().getMetaModel() instanceof SQLServerMetaModel metaModel) ||
+            !metaModel.isSqlServer() ||
+            view.getSchema() == null)
+        {
+            return List.of();
+        }
+        GenericCatalog catalog = view.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(
+            view.getDataSource(), catalog == null ? null : catalog.getName(), SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA);
+        String viewName = catalog == null ?
+            DBUtils.getFullQualifiedName(view.getDataSource(), view.getSchema(), view) :
+            DBUtils.getFullQualifiedName(view.getDataSource(), catalog, view.getSchema(), view);
+        // Schema and name of each view; the views are looked up after the session is closed
+        List<String[]> dependentNames = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, view, "Read the views that read " + view.getName())) {
+            // referencing_class 1: an object or a column of it (one row per column it reads)
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT DISTINCT s.name, o.name FROM " + systemSchema + ".sql_expression_dependencies d\n" +
+                "JOIN " + systemSchema + ".objects o ON o.object_id = d.referencing_id\n" +
+                "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                "WHERE d.referenced_id = OBJECT_ID(?) AND d.referencing_class = 1 AND o.type = 'V' AND o.object_id <> d.referenced_id")) {
+                dbStat.setString(1, viewName);
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        dependentNames.add(new String[] {dbResult.getString(1), dbResult.getString(2)});
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBCException(e, session.getExecutionContext());
+            }
+        }
+        List<GenericView> dependents = new ArrayList<>();
+        for (String[] names : dependentNames) {
+            GenericSchema schema = catalog == null ? view.getDataSource().getSchema(names[0]) : catalog.getSchema(monitor, names[0]);
+            GenericTableBase dependent = schema == null ? null : schema.getTable(monitor, names[1]);
+            if (dependent instanceof GenericView dependentView && dependentView != view) {
+                dependents.add(dependentView);
+            }
+        }
+        return dependents;
     }
 }

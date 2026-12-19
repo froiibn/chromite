@@ -29,6 +29,8 @@
 | `ext.postgresql` | `PostgreViewManager.getDependentObjectsList` | 뷰·구체화된 뷰(`PostgreMViewManager`가 물려받음)에 기대는 개체: 질의(`_RETURN` 규칙)가 그 뷰를 읽는 뷰·구체화된 뷰. `pg_depend`에서 읽고(스키마 DDL과 같은 기준), 다른 스키마의 뷰도 찾는다 |
 | `ext.mysql` | `MySQLViewManager.getDependentObjectsList`, `MySQLDataSource.supportsViewTableUsage` | MySQL·MariaDB 뷰에 기대는 개체: 질의가 그 뷰를 읽는 뷰(다른 DB의 뷰 포함). MySQL 8.0.13 이상은 `information_schema.VIEW_TABLE_USAGE`, MariaDB와 그보다 낮은 MySQL은 서버가 저장한 질의 글(`information_schema.VIEWS.VIEW_DEFINITION`)에서 읽는다 |
 | `ext.mssql` | `SQLServerViewManager.getDependentObjectsList` | SQL Server 뷰에 기대는 개체: 같은 DB에서 질의가 그 뷰를 읽는 뷰. `sys.sql_expression_dependencies`에서 읽는다(Dependencies 폴더와 같은 카탈로그). 스키마 DDL(`SQLServerSchema.getObjectDefinitionText`)도 이 순서를 따른다 |
+| `ext.mssql` | `SQLServerGenericViewManager.getDependentObjectsList` | 일반(generic) SQL Server 모델(SQL Server jTDS 드라이버)의 뷰에 기대는 개체. 위와 같은 카탈로그와 조건이고, 이 모델의 뷰에는 개체 id가 없어 `OBJECT_ID('DB.스키마.뷰')`로 묻는다. 같은 모델의 Sybase 연결은 알리지 않는다(고른 순서) |
+| `ext.mssql` | `SQLServerSchema.getObjectDefinitionText` | SQL Server 스키마 DDL. 아래 "SQL Server 스키마 DDL" |
 
 ## 순서
 
@@ -38,6 +40,17 @@
 4. 딸린 개체: 위에서 쓴 순서대로 테이블·뷰마다 그것만 쓰기 옵션의 DDL. 없으면 그 테이블·뷰는 이 단락에 나오지 않는다.
 
 딸린 개체 단락은 개체를 둘 이상 골랐을 때만 따로 쓴다. 하나만 고르면 그 개체의 DDL 전체가 전과 같이 나온다.
+
+## SQL Server 스키마 DDL
+
+스키마의 DDL 탭과 Generate SQL ▸ DDL은 `CREATE SCHEMA`, 그다음 스키마의 테이블·뷰를 위 순서로 쓴다(`DBStructUtils.generateTableListDDL`).
+
+- **모든 DB에 있는 스키마에는 `CREATE SCHEMA`가 없다.** dbo, guest, INFORMATION_SCHEMA, sys와 고정 데이터베이스 역할의 스키마(db_owner부터
+  db_denydatawriter까지)는 SQL Server가 DB마다 만드는 스키마라 빈 DB에서도 `CREATE SCHEMA`가 실패한다(dbo 2760, guest·db_owner 2714). 이
+  스키마들은 `sys.schemas`의 예약된 id(1~4, 16384~16393)로 가린다. 이 스키마의 DDL은 테이블·뷰로 시작하고, 주석 `-- DROP SCHEMA`도 없다.
+  Babelfish는 스키마 id가 PostgreSQL 개체 id라 같은 범위에 들 수 있어 전처럼 늘 쓴다.
+- **쓰지 않는 것.** 스키마의 루틴, 트리거, 시퀀스, 시노님, 사용자 정의 형식(별칭 형식, 테이블 형식)과 스키마 소유자(`AUTHORIZATION`)는 쓰지 않는다.
+  그래서 테이블이 같은 스키마의 별칭 형식이나 시퀀스(`DEFAULT NEXT VALUE FOR`)를 쓰거나 뷰가 함수를 부르면 빈 DB에서 그 문장이 실패한다.
 
 ## 설계 결정과 이유
 
@@ -76,7 +89,8 @@
 
 - 다른 드라이버는 두 옵션을 받지 않아 글이 바이트까지 전과 같다.
 - 뷰 순서는 뷰 관리자가 `DBEObjectWithDependencies`인 드라이버만 바뀐다: PostgreSQL 계열(`PostgreViewManager`), MySQL·MariaDB와 그 관리자를 쓰는
-  드라이버(`MySQLViewManager`), SQL Server(`SQLServerViewManager`, 스키마 DDL `SQLServerSchema`도 이 경로로 뷰를 쓴다). 다른 드라이버의 뷰는 전처럼
+  드라이버(`MySQLViewManager`), SQL Server(`SQLServerViewManager`, 스키마 DDL `SQLServerSchema`도 이 경로로 뷰를 쓴다)와 일반 SQL Server 모델
+  (`SQLServerGenericViewManager`, SQL Server에서만). 다른 드라이버의 뷰는 전처럼
   고른 순서다. 그 드라이버도 뷰 관리자가 이 인터페이스로 그 뷰를 읽는 뷰를 알리면 공용 경로를 고치지 않고 같은 순서가 된다.
 - MySQL·MariaDB(`SHOW CREATE TABLE`)와 SQL Server(테이블 관리자)의 테이블 DDL에는 트리거가 없다. 트리거는 Triggers 폴더의 개체로 따로 고른다.
   그 트리거를 함께 고른 Generate SQL은 테이블·뷰만 고른 경우가 아니어서 개체마다 정의를 쓴다(`SQLGeneratorDDL`).
@@ -87,7 +101,7 @@
 
 upstream은 테이블마다 그 DDL 전체(트리거·규칙·정책 포함)를 외래 키 순서로 썼다. 딸린 개체 옵션과 끝의 단락은 Chromite에서 넣었다.
 뷰는 고른 순서로 썼다(`TODO: find view dependencies`). 뷰 의존 순서와 PostgreSQL·MySQL·SQL Server 뷰 관리자의 `DBEObjectWithDependencies`는
-Chromite에서 넣었다.
+Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모든 DB에 있는 스키마에도 `CREATE SCHEMA`를 썼다.
 
 ## 변경 이력
 
@@ -97,3 +111,5 @@ Chromite에서 넣었다.
   `DBEObjectWithDependencies`로 그 뷰를 읽는 뷰를 알림(결함 531)
 - 2026-12-20 MySQL·MariaDB와 SQL Server 뷰 관리자도 그 뷰를 읽는 뷰를 알림: MySQL 8.0.13 이상 `VIEW_TABLE_USAGE`, MariaDB와 낮은 MySQL은 저장된 질의 글,
   SQL Server `sys.sql_expression_dependencies`. SQL Server 스키마 DDL도 뷰를 읽는 뷰 뒤에 씀(결함 533)
+- 2026-12-20 SQL Server 스키마 DDL이 모든 DB에 있는 스키마(dbo, guest, 고정 역할의 스키마)에는 `CREATE SCHEMA`를 쓰지 않음. 일반 SQL Server
+  모델의 뷰 관리자도 그 뷰를 읽는 뷰를 알림(결함 536)
