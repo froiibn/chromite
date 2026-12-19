@@ -1,6 +1,7 @@
 /*
  * DBeaver - Universal Database Manager
  * Copyright (C) 2010-2026 DBeaver Corp
+ * Modifications Copyright (C) 2026 Chromite contributors
  *
  * All Rights Reserved.
  *
@@ -58,6 +59,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Design: every check runs against a real local HTTP server. The async timeout bounds the whole exchange from the send,
+ * so a check that expects the timed request to reach the server first warms the HTTP client code up with a normal
+ * delivery and gives the timed client time to connect; the server then holds its response on a latch the test
+ * releases, instead of sleeping, so the timeout always fires while the request is in flight.
+ *
+ * Change history:
+ * - 2026-12-19 Chromite: the explicit-timeout check used a 250 ms timeout on a cold client and a 1 s handler sleep.
+ *   On busy Windows CI runners the first request took longer than 250 ms to reach the server, so the timeout cancelled
+ *   it before the server counted it (expected 1 request, was 0). It now warms up first, uses a 2 s timeout and holds
+ *   the response.
+ */
 @Timeout(10)
 class DDRemoteDamCallbackClientTest {
     private static final String SECRET = "remote-dam-callback-secret-2026-test";
@@ -201,14 +214,23 @@ class DDRemoteDamCallbackClientTest {
     }
 
     @Test
-    void preservesTheExplicitAsyncDeliveryTimeoutAndItsNetworkCause() {
-        responseDelay.set(1000);
-        client = new DDRemoteDamCallbackClient(url(), SECRET, Duration.ofMillis(250));
+    void preservesTheExplicitAsyncDeliveryTimeoutAndItsNetworkCause() throws Exception {
+        // The timeout bounds the whole exchange from the send, so the request must reach the server within it. The first
+        // request of a JVM loads the HTTP client code, which on a busy host takes seconds: do it with the default timeout.
+        // The timed client then only has to connect; 2 s leave room for that and stay far below the 30 s default and
+        // the 5 s wait of assertAsyncFailureOnce. The server holds its response until the client has given up.
+        assertNull(deliverAsync().toCompletableFuture().get(8, TimeUnit.SECONDS));
+        CountDownLatch release = new CountDownLatch(1);
+        responseGate.set(release);
+        client = new DDRemoteDamCallbackClient(url(), SECRET, Duration.ofSeconds(2));
+        try {
+            DDRemoteDamException failure = assertAsyncFailureOnce();
 
-        DDRemoteDamException failure = assertAsyncFailureOnce();
-
-        assertEquals("Remote DAM service request failed", failure.getMessage());
-        assertInstanceOf(HttpTimeoutException.class, failure.getCause());
+            assertEquals("Remote DAM service request failed", failure.getMessage());
+            assertInstanceOf(HttpTimeoutException.class, failure.getCause());
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
