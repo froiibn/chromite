@@ -67,9 +67,9 @@ import java.util.stream.Collectors;
  * 루틴 캐시({@link ProceduresCache})는 노드를 새로 고칠 때 루틴을 OID가 아니라 이름과 인자 형식으로 다시 읽는다. 다른 연결이 지우고 다시
  * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 일반 캐시({@code JDBCObjectLookupCache.refreshObject})가 null을 주어
  * 노드가 빠진다.
- * 안의 개체를 포함한 스키마 DDL은 빈 데이터베이스에서 그대로 실행되는 순서로 쓴다: 형식(서로 쓰는 순서대로), 시퀀스, 트리거를 뺀 테이블, 뷰와
- * 루틴(서버가 기록한 의존 관계 순서), 테이블의 트리거, 테이블과 뷰의 규칙. 트리거는 함수를, 뷰와 SQL 표준 본문의 루틴은 서로를, 규칙의 동작은
- * 다른 테이블·뷰·함수를 쓰기 때문이다. 서버가 다른 개체와
+ * 안의 개체를 포함한 스키마 DDL은 빈 데이터베이스에서 그대로 실행되는 순서로 쓴다: 형식(서로 쓰는 순서대로), 시퀀스, 트리거·규칙·정책을 뺀
+ * 테이블, 뷰와 루틴(서버가 기록한 의존 관계 순서), 테이블의 트리거, 테이블과 뷰의 규칙, 테이블의 정책. 트리거는 함수를, 뷰와 SQL 표준 본문의
+ * 루틴은 서로를, 규칙의 동작과 정책의 식은 다른 테이블·뷰·함수를 쓰기 때문이다. 서버가 다른 개체와
  * 함께 만드는 개체(배열 형식, 관계의 행 형식, 다중 범위 형식, 범위 생성자 함수, identity·serial 열의 시퀀스)는 쓰지 않는다. 따로 만들면 그
  * 개체와 부딪친다.
  *
@@ -87,6 +87,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/postgresql-schema-ddl.md)
  * - 2026-12-20 Chromite: 테이블과 뷰의 규칙을 트리거 뒤에 씀. 테이블 DDL 안에서 뒤에 오는 테이블이나 함수를 부르는 규칙이 실패했다. 뷰의 순서는
  *   {@code _RETURN} 규칙(뷰의 질의)만 보고 정한다(결함 525, docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 테이블의 정책을 규칙 뒤에 씀. 테이블 DDL 안에서 뒤에 오는 테이블, 뷰나 함수를 쓰는 정책이 실패했다(결함 526,
+ *   docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -617,8 +619,8 @@ public class PostgreSchema implements
                 addDDLLine(sql, ext.getObjectDefinitionText(monitor, options));
             }
 */
-            // The order the script can run in (see the class comment): types, sequences, tables without their triggers and
-            // rules, views without their rules and routines, triggers, rules
+            // The order the script can run in (see the class comment): types, sequences, tables without their triggers, rules
+            // and policies, views without their rules and routines, triggers, rules, policies
             List<PostgreDataType> dataTypes = getDataTypesInCreateOrder(monitor);
             monitor.beginTask("Load data types", dataTypes.size());
             for (PostgreDataType dataType : dataTypes) {
@@ -652,6 +654,7 @@ public class PostgreSchema implements
                 Map<String, Object> tableOptions = new HashMap<>(options);
                 tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS, true);
                 tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_RULES, true);
+                tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_POLICIES, true);
                 StringBuilder tablesDDL = new StringBuilder();
                 DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), tablesDDL, allTables, tableOptions, false);
                 addDDLLine(sql, tablesDDL.toString());
@@ -678,7 +681,7 @@ public class PostgreSchema implements
                 }
                 monitor.done();
             }
-            // Only where the tables' DDL would have them: the table DDL writes its triggers and rules for a DDL source only
+            // Only where the tables' DDL would have them: the table DDL writes its triggers, rules and policies for a DDL source only
             if (!monitor.isCanceled() && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
                 for (PostgreTableBase table : allTables) {
                     List<DBEPersistAction> triggerActions = new ArrayList<>();
@@ -699,6 +702,16 @@ public class PostgreSchema implements
                         addDDLLine(sql,
                             DBStructUtils.getObjectNameComment(table, PostgreSQLMessages.schema_ddl_object_rules) +
                             SQLUtils.generateScript(getDataSource(), ruleActions.toArray(new DBEPersistAction[0]), false));
+                    }
+                }
+                // The policies of the tables, once every table, view and routine their expressions may name exists
+                for (PostgreTableBase table : allTables) {
+                    List<DBEPersistAction> policyActions = new ArrayList<>();
+                    PostgreTableManagerBase.addPolicyActions(monitor, table, policyActions, options, false);
+                    if (!policyActions.isEmpty()) {
+                        addDDLLine(sql,
+                            DBStructUtils.getObjectNameComment(table, PostgreSQLMessages.schema_ddl_object_policies) +
+                            SQLUtils.generateScript(getDataSource(), policyActions.toArray(new DBEPersistAction[0]), false));
                     }
                 }
             }

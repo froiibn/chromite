@@ -62,6 +62,10 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the rule part is {@link #addRuleActions}, and {@link #OPTION_DDL_SKIP_RULES} leaves it out, so the
  *   schema DDL writes the rules after the routines; a rule that named a later table or a function made the script fail
  *   (defect 525, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the policy part is {@link #addPolicyActions}, and {@link #OPTION_DDL_SKIP_POLICIES} leaves it out, so
+ *   the schema DDL writes the policies after the routines; a policy that named a later table, a view or a function made the
+ *   script fail. A view's rules have the heading "View Rules", as the view's DDL writes them too (defect 526,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -71,6 +75,7 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
     private static final String PART_COLUMN_STORAGE = "Column storage";
     private static final String PART_TRIGGERS = "Table Triggers";
     private static final String PART_RULES = "Table Rules";
+    private static final String PART_VIEW_RULES = "View Rules";
     private static final String PART_POLICIES = "Table Policies";
     private static final String PART_PARTITIONS = "Partitions";
     private static final String PART_PERMISSIONS = "Permissions";
@@ -87,6 +92,13 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
      * created.
      */
     public static final String OPTION_DDL_SKIP_RULES = "postgresql.ddl.skipRules"; //$NON-NLS-1$
+
+    /**
+     * DDL option: leave the policies out of the table's DDL. The schema DDL writes them ({@link #addPolicyActions}) after the
+     * routines, as a policy's expressions name other tables, views and functions, which may not exist yet where its table is
+     * created.
+     */
+    public static final String OPTION_DDL_SKIP_POLICIES = "postgresql.ddl.skipPolicies"; //$NON-NLS-1$
 
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTableBase, PropertyHandler> command, @NotNull Map<String, Object> options) {
@@ -200,27 +212,9 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                 ));
             }
 
-            // Add policy DDL
-            if (table instanceof PostgreTable pgTable
-                && table.getDataSource().getServerType().supportsRowLevelSecurity()
-                && !monitor.isCanceled()
-            ) {
-                try {
-                    Collection<PostgreTablePolicy> policies = pgTable.getPolicies(monitor);
-                    if (!CommonUtils.isEmpty(policies)) {
-                        if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_POLICIES));
-                        }
-                        for (PostgreTablePolicy policy : policies) {
-                            actions.add(new SQLDatabasePersistAction(
-                                "Create policy",
-                                policy.getObjectDefinitionText(monitor, options)
-                            ));
-                        }
-                    }
-                } catch (DBException e) {
-                    addReadError(actions, dataSource, PART_POLICIES, e);
-                }
+            // Policies
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_POLICIES)) {
+                addPolicyActions(monitor, table, actions, options, addExtraActionComment);
             }
 
             // Partitions
@@ -298,8 +292,9 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
     }
 
     /**
-     * The rule part of a table's or view's DDL: the heading (with the connection's "extra DDL info" option) and each rule's
-     * definition. The rule list that can't be read is the read error comment in its place.
+     * The rule part of a table's or view's DDL ({@link PostgreViewBase#getObjectDefinitionText} writes a view's): the heading
+     * (with the connection's "extra DDL info" option) and each rule's definition. The rule list that can't be read is the read
+     * error comment in its place.
      */
     public static void addRuleActions(
         @NotNull DBRProgressMonitor monitor,
@@ -312,11 +307,12 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             return;
         }
         PostgreDataSource dataSource = table.getDataSource();
+        String part = table.isView() ? PART_VIEW_RULES : PART_RULES;
         try {
             Collection<PostgreRule> rules = realTable.getRules(monitor);
             if (!CommonUtils.isEmpty(rules)) {
                 if (addHeading) {
-                    actions.add(new SQLDatabasePersistActionComment(dataSource, PART_RULES));
+                    actions.add(new SQLDatabasePersistActionComment(dataSource, part));
                 }
 
                 for (PostgreRule rule : rules) {
@@ -324,7 +320,43 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                 }
             }
         } catch (DBException e) {
-            addReadError(actions, dataSource, PART_RULES, e);
+            addReadError(actions, dataSource, part, e);
+        }
+    }
+
+    /**
+     * The policy part of a table's DDL: the heading (with the connection's "extra DDL info" option) and each policy's
+     * definition. The policy list that can't be read is the read error comment in its place.
+     */
+    public static void addPolicyActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull Map<String, Object> options,
+        boolean addHeading
+    ) {
+        if (!(table instanceof PostgreTable pgTable)
+            || !table.getDataSource().getServerType().supportsRowLevelSecurity()
+            || monitor.isCanceled()
+        ) {
+            return;
+        }
+        PostgreDataSource dataSource = table.getDataSource();
+        try {
+            Collection<PostgreTablePolicy> policies = pgTable.getPolicies(monitor);
+            if (!CommonUtils.isEmpty(policies)) {
+                if (addHeading) {
+                    actions.add(new SQLDatabasePersistActionComment(dataSource, PART_POLICIES));
+                }
+                for (PostgreTablePolicy policy : policies) {
+                    actions.add(new SQLDatabasePersistAction(
+                        "Create policy",
+                        policy.getObjectDefinitionText(monitor, options)
+                    ));
+                }
+            }
+        } catch (DBException e) {
+            addReadError(actions, dataSource, PART_POLICIES, e);
         }
     }
 

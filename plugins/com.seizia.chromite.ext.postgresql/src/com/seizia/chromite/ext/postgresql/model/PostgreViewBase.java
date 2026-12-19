@@ -22,6 +22,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.edit.PostgreTableColumnManager;
+import com.seizia.chromite.ext.postgresql.edit.PostgreTableManagerBase;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
@@ -55,6 +56,10 @@ import java.util.Map;
  * renamed: Modify reads it without a refresh. It is read by the view's OID: when the server no longer has it (dropped, or
  * created again under a new OID by another connection) the read fails with {@link PostgreUtils#makeDefinitionNotFoundError},
  * the error of the other PostgreSQL objects read by OID, until the view is refreshed.
+ * After the view's own statements come its comments, triggers, rules and permissions, as a table's DDL writes them. The rules
+ * ({@link PostgreTableManagerBase#addRuleActions}) are written for a DDL source only ({@link DBPScriptObject#OPTION_DDL_SOURCE}:
+ * the DDL tab, View DDL, Generate SQL), as the table's are, and not with {@link PostgreTableManagerBase#OPTION_DDL_SKIP_RULES}:
+ * the schema DDL writes them at its end, after the objects their actions name.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; when it had been read before the rename, Modify wrote
@@ -62,6 +67,8 @@ import java.util.Map;
  *   docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-19 Chromite: a view the OID no longer finds gives the error of the other PostgreSQL objects (it said "doesn't
  *   exist" of a view that had been created again) (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: the view's rules are written after its triggers; the DDL tab, View DDL and Generate SQL showed none
+ *   (defect 526, docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreViewBase extends PostgreTableReal implements DBSView {
 
@@ -166,6 +173,11 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
                 for (PostgreTrigger trigger : triggers) {
                     actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
                 }
+            }
+            if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)
+                && !CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_RULES)) {
+                PostgreTableManagerBase.addRuleActions(monitor, this, actions, options,
+                    getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO));
             }
         }
         if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_PERMISSIONS)) {
