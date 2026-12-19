@@ -57,6 +57,8 @@ import java.util.Map;
  *   docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-19 Chromite: the comment is SQLDatabasePersistActionComment.makeReadErrorComment, shared with the generic table
  *   DDL (defect 511, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: the trigger part is {@link #addTriggerActions}, and {@link #OPTION_DDL_SKIP_TRIGGERS} leaves it out, so
+ *   the schema DDL writes the triggers after the routines (defect 521, docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -69,6 +71,12 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
     private static final String PART_POLICIES = "Table Policies";
     private static final String PART_PARTITIONS = "Partitions";
     private static final String PART_PERMISSIONS = "Permissions";
+
+    /**
+     * DDL option: leave the triggers out of the table's DDL. The schema DDL writes them ({@link #addTriggerActions}) after the
+     * routines, as a trigger names its function, which does not exist yet where the table is created.
+     */
+    public static final String OPTION_DDL_SKIP_TRIGGERS = "postgresql.ddl.skipTriggers"; //$NON-NLS-1$
 
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTableBase, PropertyHandler> command, @NotNull Map<String, Object> options) {
@@ -164,27 +172,8 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             }
 
             // Triggers
-            if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
-                try {
-                    Collection<PostgreTrigger> triggers = ((PostgreTableReal) table).getTriggers(monitor);
-                    if (!CommonUtils.isEmpty(triggers)) {
-                        if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_TRIGGERS));
-                        }
-
-                        for (PostgreTrigger trigger : triggers) {
-                            try {
-                                actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
-                            } catch (DBException e) {
-                                // Each trigger reads its own definition (it may have been dropped or created again elsewhere
-                                // since the table's triggers were read); the message names the trigger
-                                addReadError(actions, dataSource, null, e);
-                            }
-                        }
-                    }
-                } catch (DBException e) {
-                    addReadError(actions, dataSource, PART_TRIGGERS, e);
-                }
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_TRIGGERS)) {
+                addTriggerActions(monitor, table, actions, options, addExtraActionComment);
             }
 
             // Rules
@@ -271,6 +260,43 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                     addReadError(actions, dataSource, PART_PERMISSIONS, e);
                 }
             }
+        }
+    }
+
+    /**
+     * The trigger part of a table's DDL: the heading (with the connection's "extra DDL info" option) and each trigger's
+     * definition. A trigger, or the trigger list, that can't be read is the read error comment in its place.
+     */
+    public static void addTriggerActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull Map<String, Object> options,
+        boolean addHeading
+    ) {
+        if (!(table instanceof PostgreTableReal realTable) || table.isPartition() || monitor.isCanceled()) {
+            return;
+        }
+        PostgreDataSource dataSource = table.getDataSource();
+        try {
+            Collection<PostgreTrigger> triggers = realTable.getTriggers(monitor);
+            if (!CommonUtils.isEmpty(triggers)) {
+                if (addHeading) {
+                    actions.add(new SQLDatabasePersistActionComment(dataSource, PART_TRIGGERS));
+                }
+
+                for (PostgreTrigger trigger : triggers) {
+                    try {
+                        actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
+                    } catch (DBException e) {
+                        // Each trigger reads its own definition (it may have been dropped or created again elsewhere
+                        // since the table's triggers were read); the message names the trigger
+                        addReadError(actions, dataSource, null, e);
+                    }
+                }
+            }
+        } catch (DBException e) {
+            addReadError(actions, dataSource, PART_TRIGGERS, e);
         }
     }
 

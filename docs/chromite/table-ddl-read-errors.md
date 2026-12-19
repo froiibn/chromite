@@ -15,7 +15,7 @@
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `model` | `SQLTableManager.getTableDDL` | 모든 드라이버가 함께 쓰는 테이블 DDL 생성. 열 다음에 제약(`getConstraints`), 검사 제약(`getCheckConstraints`), 외래 키(`getAssociations`), 인덱스(`getIndexes`)를 묶음마다 서버에서 읽는다. 묶음마다 따로 잡고, 인덱스는 DDL에 넣을지 정하는 검사(`isIncludeIndexInDDL`, SQL Server는 키 제약을 읽음)를 인덱스마다 따로 잡는다. 외래 키만 쓰는 경우(`OPTION_DDL_ONLY_FOREIGN_KEYS`)는 목록과 외래 키 하나하나를 따로 잡는다 |
-| `model` | `SQLDatabasePersistActionComment.makeReadErrorComment` | 위 한 줄 주석. 오류 문구의 줄바꿈은 공백 하나로 합친다(여러 줄 문구의 나머지 줄이 SQL로 남지 않게). PostgreSQL 테이블 DDL의 덧붙임 부분과 함수 DDL의 권한 부분도 같은 주석을 쓴다([postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md) "테이블 DDL의 덧붙임 부분") |
+| `model` | `SQLDatabasePersistActionComment.makeReadErrorComment` | 위 한 줄 주석. 오류 문구의 줄바꿈은 공백 하나로 합친다(여러 줄 문구의 나머지 줄이 SQL로 남지 않게). PostgreSQL 테이블 DDL의 덧붙임 부분과 함수 DDL의 권한 부분도 같은 주석을 쓴다([postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md) "테이블 DDL의 덧붙임 부분"). 읽지 못한 PostgreSQL 집계 함수의 정의도 이 주석이고 뒤에 구분자를 붙이지 않는다(`getStatementEnd`, [postgresql-schema-ddl.md](postgresql-schema-ddl.md)) |
 | `model` | `SQLObjectEditor.ColumnsReadException` | 키·외래 키(와 편집기의 새 인덱스)의 열을 읽지 못한 오류(`DBException`). 선언 메서드가 `throws`가 없어 `DBRuntimeException`에 담아 던지고(`carry`), 명령의 `getPersistActions`(`ObjectCreateCommand`, `ObjectChangeCommand`, `StructCreateCommand`)가 꺼내 그대로 던진다(`carried`). 다른 실행 시간 예외는 그대로 둔다 |
 | `model` | `SQLConstraintManager.appendConstraintDefinition`, `SQLForeignKeyManager.getNestedDeclarationScript` | 열(외래 키는 참조하는 열도)을 읽다 오류가 나거나, DB에서 읽은 키·외래 키에 열이 하나도 없으면 `ColumnsReadException`을 던진다 |
 | `model` | `SQLIndexManager.addObjectCreateActions` | DB에서 읽은 인덱스의 열을 읽다 오류가 나면 `makeReadErrorComment`(`-- Index 이름: 오류 글`), 열이 하나도 없으면 `-- Index 이름: no columns to write (an expression index, or columns not read yet; refresh the table)`를 그 인덱스의 문 대신 쓴다. 부분 이름은 `SQLTableManager.PART_INDEX`(결함 511의 인덱스 주석과 같음). 새 인덱스의 읽기 오류는 `ColumnsReadException` |
@@ -322,3 +322,5 @@ Oracle 23ai와 PostgreSQL 17. Oracle은 시험용 사용자 `CHR_519`에 패키�
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle 스키마 DDL(DDL 탭·Generate SQL ▸ DDL·스키마 비교)과 사용자 DDL, Oracle·GaussDB
   패키지의 Modify·저장, Altibase 계열의 패키지·테이블·인덱스 DDL, PostgreSQL 트리거·이벤트 트리거의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·
   다시 만들기, 쿼리 관리자의 쿼리 창에서 열기·문장 복사
+- 2026-12-20 읽지 못한 PostgreSQL 집계 함수의 정의가 이 문서의 한 줄 주석이고 뒤에 `;`를 붙이지 않음(결함 521,
+  [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).

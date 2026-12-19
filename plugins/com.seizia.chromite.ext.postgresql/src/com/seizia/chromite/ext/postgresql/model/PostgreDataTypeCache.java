@@ -49,6 +49,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-19 Chromite: {@link #refreshObject} reads a type again by schema and name; a refresh of a type node did not read
  *   its row, so a type another connection created again kept the old OID (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: the lookup by name reads the relation kind as the other reads do: a type tells a table's row type from a
+ *   standalone composite type by it (defect 521, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, PostgreDataType>
 {
@@ -302,7 +304,7 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
         // Initially cache only base types (everything but composite and arrays)
         try (JDBCSession session = database.getDefaultContext(monitor, true).openSession(monitor, DBCExecutionPurpose.META, "Resolve data type by name")) {
             try (final JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT t.oid,t.*," + getBaseTypeNameClause(database.getDataSource()) + " FROM pg_catalog.pg_type t" +
+                "SELECT t.oid,t.*,c.relkind," + getBaseTypeNameClause(database.getDataSource()) + " FROM pg_catalog.pg_type t" +
                     "\nLEFT OUTER JOIN pg_class c ON c.oid=t.typrelid" +
                     "\nLEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid" +
                     "\nWHERE t.typname=? ")) {

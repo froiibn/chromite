@@ -24,6 +24,8 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
+import com.seizia.chromite.ext.postgresql.edit.PostgreTableManagerBase;
+import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -65,6 +67,10 @@ import java.util.stream.Collectors;
  * 루틴 캐시({@link ProceduresCache})는 노드를 새로 고칠 때 루틴을 OID가 아니라 이름과 인자 형식으로 다시 읽는다. 다른 연결이 지우고 다시
  * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 일반 캐시({@code JDBCObjectLookupCache.refreshObject})가 null을 주어
  * 노드가 빠진다.
+ * 안의 개체를 포함한 스키마 DDL은 빈 데이터베이스에서 그대로 실행되는 순서로 쓴다: 형식(서로 쓰는 순서대로), 시퀀스, 트리거를 뺀 테이블, 뷰와
+ * 루틴(서버가 기록한 의존 관계 순서), 테이블의 트리거. 트리거는 함수를, 뷰와 SQL 표준 본문의 루틴은 서로를 쓰기 때문이다. 서버가 다른 개체와
+ * 함께 만드는 개체(배열 형식, 관계의 행 형식, 다중 범위 형식, 범위 생성자 함수, identity·serial 열의 시퀀스)는 쓰지 않는다. 따로 만들면 그
+ * 개체와 부딪친다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 제약 트리거의 행을 제약 조건 캐시에서 뺌. 테이블 DDL의 CREATE TABLE 안에 실행되지 않는
@@ -75,6 +81,9 @@ import java.util.stream.Collectors;
  *   docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-19 Chromite: 루틴 캐시의 {@code refreshObject}를 지움. 일반 캐시가 서버에 없는 객체에 null을 주게 되어 필요 없다(결함 512,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 Chromite: 스키마 DDL이 빈 데이터베이스에서 실행되게 함. 독립 복합 형식을 쓰고, 형식을 서로 쓰는 순서로, 트리거를 루틴 뒤에,
+ *   뷰와 루틴을 의존 관계 순서로 쓰며, 서버가 함께 만드는 형식·범위 생성자·열의 시퀀스를 뺀다. 첫 테이블의 이름 주석 앞에 줄을 바꾼다(결함 521,
+ *   docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -605,14 +614,11 @@ public class PostgreSchema implements
                 addDDLLine(sql, ext.getObjectDefinitionText(monitor, options));
             }
 */
-            Collection<PostgreDataType> dataTypes = getDataTypes(monitor);
+            // The order the script can run in (see the class comment): types, sequences, tables without their triggers, views
+            // and routines, triggers
+            List<PostgreDataType> dataTypes = getDataTypesInCreateOrder(monitor);
             monitor.beginTask("Load data types", dataTypes.size());
-            boolean readAllTypes = getDatabase().getDataSource().supportReadingAllDataTypes();
             for (PostgreDataType dataType : dataTypes) {
-                if (!readAllTypes && (dataType.hasAttributes() || dataType.isArray())) {
-                    // Skipp table types and arrays
-                    continue;
-                }
                 addDDLLine(sql, dataType.getObjectDefinitionText(monitor, options));
                 if (monitor.isCanceled()) {
                     break;
@@ -621,33 +627,62 @@ public class PostgreSchema implements
             }
             monitor.done();
 
+            List<PostgreTableBase> allTables = new ArrayList<>();
+            List<PostgreTableBase> views = new ArrayList<>();
             if (!monitor.isCanceled()) {
                 Collection<PostgreTableBase> tablesOrViews = getTableCache().getAllObjects(monitor, this);
 
-                List<PostgreTableBase> allTables = new ArrayList<>();
                 for (PostgreTableBase tableOrView : tablesOrViews) {
                     monitor.subTask(tableOrView.getName());
-                    if (tableOrView instanceof PostgreSequence) {
-                        addDDLLine(sql, tableOrView.getObjectDefinitionText(monitor, options));
+                    if (tableOrView instanceof PostgreSequence sequence) {
+                        // The sequence of an identity or serial column comes with the column: created here as well, the
+                        // column would make a second one (<name>1)
+                        if (sequence.getIdentityOf(monitor) == null) {
+                            addDDLLine(sql, sequence.getObjectDefinitionText(monitor, options));
+                        }
+                    } else if (tableOrView.isView()) {
+                        views.add(tableOrView);
                     } else {
                         allTables.add(tableOrView);
                     }
                 }
-                DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), sql, allTables, new HashMap<>(options), false);
+                Map<String, Object> tableOptions = new HashMap<>(options);
+                tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS, true);
+                StringBuilder tablesDDL = new StringBuilder();
+                DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), tablesDDL, allTables, tableOptions, false);
+                addDDLLine(sql, tablesDDL.toString());
                 monitor.done();
             }
             if (!monitor.isCanceled()) {
-                Collection<PostgreProcedure> procedures = getProcedures(monitor);
-                monitor.beginTask("Load procedures", procedures.size());
-                for (PostgreProcedure procedure : procedures) {
-                    monitor.subTask(procedure.getName());
-                    addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options));
+                List<DBSObject> viewsAndRoutines = getViewsAndRoutinesInCreateOrder(monitor, views);
+                monitor.beginTask("Load views and procedures", viewsAndRoutines.size());
+                for (DBSObject object : viewsAndRoutines) {
+                    monitor.subTask(object.getName());
+                    if (object instanceof PostgreTableBase view) {
+                        StringBuilder viewDDL = new StringBuilder();
+                        DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), viewDDL, List.of(view), new HashMap<>(options), false);
+                        addDDLLine(sql, viewDDL.toString());
+                    } else if (object instanceof PostgreProcedure procedure) {
+                        addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options));
+                    }
                     monitor.worked(1);
                     if (monitor.isCanceled()) {
                         break;
                     }
                 }
                 monitor.done();
+            }
+            // Only where the tables' DDL would have them: the table DDL writes its triggers for a DDL source only
+            if (!monitor.isCanceled() && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
+                for (PostgreTableBase table : allTables) {
+                    List<DBEPersistAction> triggerActions = new ArrayList<>();
+                    PostgreTableManagerBase.addTriggerActions(monitor, table, triggerActions, options, false);
+                    if (!triggerActions.isEmpty()) {
+                        addDDLLine(sql,
+                            DBStructUtils.getObjectNameComment(table, PostgreSQLMessages.schema_ddl_object_triggers) +
+                            SQLUtils.generateScript(getDataSource(), triggerActions.toArray(new DBEPersistAction[0]), false));
+                    }
+                }
             }
         }
 
@@ -666,6 +701,140 @@ public class PostgreSchema implements
         if (!CommonUtils.isEmpty(ddl)) {
             sql.append("\n").append(ddl);
         }
+    }
+
+    /**
+     * The schema's types the schema DDL writes, each after the types of this schema it is made of
+     * ({@link PostgreDataType#getTypesUsed}), otherwise in the navigator's order. The types the server makes with another
+     * object ({@link PostgreDataType#isMadeWithAnotherObject}: arrays, row types of relations, multiranges) are left out.
+     */
+    @NotNull
+    private List<PostgreDataType> getDataTypesInCreateOrder(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Map<Long, PostgreDataType> types = new LinkedHashMap<>();
+        for (PostgreDataType dataType : getDataTypes(monitor)) {
+            if (!dataType.isMadeWithAnotherObject()) {
+                types.put(dataType.getObjectId(), dataType);
+            }
+        }
+        Map<Long, List<Long>> dependencies = new HashMap<>();
+        for (PostgreDataType dataType : types.values()) {
+            List<Long> used = new ArrayList<>();
+            try {
+                for (PostgreDataType usedType : dataType.getTypesUsed(monitor)) {
+                    used.add(usedType.getObjectId());
+                }
+            } catch (DBException e) {
+                // The type's own DDL reads the same and shows the error; it keeps its place in the order
+                log.debug("Can't read the types used by " + dataType.getFullTypeName(), e);
+            }
+            dependencies.put(dataType.getObjectId(), used);
+        }
+        List<PostgreDataType> ordered = new ArrayList<>();
+        Set<Long> visited = new HashSet<>();
+        for (Long typeId : types.keySet()) {
+            addInCreateOrder(typeId, types, dependencies, visited, ordered);
+        }
+        return ordered;
+    }
+
+    /**
+     * The views (and materialized views) and routines of the schema in the order the schema DDL writes them: each after the
+     * views and routines of this schema it uses as the server records it (pg_depend: a view's query and its triggers' functions,
+     * a routine's SQL-standard body and its row type arguments and result, an aggregate's functions), otherwise the views first,
+     * then the routines, each in the navigator's order. The routines the server makes with another object (the constructors of
+     * a range and multirange type) are left out. A routine with a {@code $$} body records nothing it uses inside the body; it
+     * comes after the views unless one of them uses it.
+     */
+    @NotNull
+    private List<DBSObject> getViewsAndRoutinesInCreateOrder(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<PostgreTableBase> views
+    ) throws DBException {
+        // Keys: "r" and the OID of a relation, "p" and the OID of a routine (OIDs are unique per catalog only)
+        Map<String, DBSObject> objects = new LinkedHashMap<>();
+        for (PostgreTableBase view : views) {
+            objects.put("r" + view.getObjectId(), view);
+        }
+        Map<String, List<String>> dependencies = new HashMap<>();
+        Set<Long> routinesMadeWithOtherObjects = new HashSet<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read schema object dependencies")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT d.objid FROM pg_catalog.pg_depend d" +
+                "\nJOIN pg_catalog.pg_proc p ON p.oid = d.objid" +
+                "\nWHERE d.classid = 'pg_catalog.pg_proc'::regclass AND d.deptype = 'i' AND p.pronamespace = ?")) {
+                dbStat.setLong(1, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        routinesMadeWithOtherObjects.add(dbResult.getLong(1));
+                    }
+                }
+            }
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT DISTINCT" +
+                "\nCASE WHEN d.classid = 'pg_catalog.pg_proc'::regclass THEN 'p' ELSE 'r' END AS obj_kind," +
+                "\nCASE WHEN d.classid = 'pg_catalog.pg_rewrite'::regclass THEN rw.ev_class" +
+                "\n WHEN d.classid = 'pg_catalog.pg_trigger'::regclass THEN tg.tgrelid ELSE d.objid END AS obj_id," +
+                "\nCASE WHEN d.refclassid = 'pg_catalog.pg_proc'::regclass THEN 'p' ELSE 'r' END AS ref_kind," +
+                "\nCASE WHEN d.refclassid = 'pg_catalog.pg_type'::regclass THEN rt.typrelid ELSE d.refobjid END AS ref_id" +
+                "\nFROM pg_catalog.pg_depend d" +
+                "\nLEFT OUTER JOIN pg_catalog.pg_proc pr ON d.classid = 'pg_catalog.pg_proc'::regclass AND pr.oid = d.objid" +
+                "\nLEFT OUTER JOIN pg_catalog.pg_rewrite rw ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND rw.oid = d.objid" +
+                "\nLEFT OUTER JOIN pg_catalog.pg_trigger tg ON d.classid = 'pg_catalog.pg_trigger'::regclass AND tg.oid = d.objid" +
+                "\nLEFT OUTER JOIN pg_catalog.pg_type rt ON d.refclassid = 'pg_catalog.pg_type'::regclass AND rt.oid = d.refobjid" +
+                "\nWHERE d.deptype = 'n'" +
+                "\nAND d.refclassid IN ('pg_catalog.pg_class'::regclass, 'pg_catalog.pg_proc'::regclass, 'pg_catalog.pg_type'::regclass)" +
+                "\nAND (pr.pronamespace = ?" +
+                "\n OR rw.ev_class IN (SELECT c.oid FROM pg_catalog.pg_class c WHERE c.relnamespace = ?)" +
+                "\n OR tg.tgrelid IN (SELECT c.oid FROM pg_catalog.pg_class c WHERE c.relnamespace = ?))")) {
+                dbStat.setLong(1, getObjectId());
+                dbStat.setLong(2, getObjectId());
+                dbStat.setLong(3, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        String object = JDBCUtils.safeGetString(dbResult, "obj_kind") + JDBCUtils.safeGetLong(dbResult, "obj_id");
+                        String reference = JDBCUtils.safeGetString(dbResult, "ref_kind") + JDBCUtils.safeGetLong(dbResult, "ref_id");
+                        if (!object.equals(reference)) {
+                            dependencies.computeIfAbsent(object, key -> new ArrayList<>()).add(reference);
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            // Servers built on PostgreSQL may lack a catalog read here: the DDL is still complete, in the navigator's order
+            log.warn("Can't read the dependencies of the objects of schema " + getName(), e);
+        }
+        for (PostgreProcedure procedure : getProcedures(monitor)) {
+            if (!routinesMadeWithOtherObjects.contains(procedure.getObjectId())) {
+                objects.put("p" + procedure.getObjectId(), procedure);
+            }
+        }
+        List<DBSObject> ordered = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        for (String key : objects.keySet()) {
+            addInCreateOrder(key, objects, dependencies, visited, ordered);
+        }
+        return ordered;
+    }
+
+    /**
+     * Adds the object after the objects it depends on (depth first). Dependencies outside {@code objects} are ignored; a cycle
+     * is cut where it closes, so each object is added once.
+     */
+    private static <K, T> void addInCreateOrder(
+        @NotNull K key,
+        @NotNull Map<K, ? extends T> objects,
+        @NotNull Map<K, List<K>> dependencies,
+        @NotNull Set<K> visited,
+        @NotNull List<T> ordered
+    ) {
+        T object = objects.get(key);
+        if (object == null || !visited.add(key)) {
+            return;
+        }
+        for (K dependency : dependencies.getOrDefault(key, Collections.emptyList())) {
+            addInCreateOrder(dependency, objects, dependencies, visited, ordered);
+        }
+        ordered.add(object);
     }
 
     @Override
