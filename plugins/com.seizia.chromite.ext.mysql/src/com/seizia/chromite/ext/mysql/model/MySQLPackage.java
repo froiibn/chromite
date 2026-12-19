@@ -63,6 +63,8 @@ import java.util.Map;
  * - 2026-12-15 정의 글을 명세와 본문, {@code sql_mode}, {@code DELIMITER}를 갖춘 스크립트로({@code DBPScriptObjectExt}를 뺌), 본문이 없는
  *   패키지도 읽음, 객체 관리자용 {@link #getDeclarationSource}·{@link #getBodySource} (앱 변경 396,
  *   docs/chromite/swing-source-editor.md "MariaDB 패키지")
+ * - 2026-12-20 {@link #refreshObject}: 패키지 캐시로 자기 행을 다시 읽음, 서버에 없으면 null(지운 패키지의 노드가 남던 것, 결함 518,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class MySQLPackage
     implements DBPScriptObject, DBSObjectContainer, DBPRefreshableObject, DBSProcedureContainer, DBSPackage, DBPQualifiedObject
@@ -271,7 +273,7 @@ public class MySQLPackage
         this.declaration = null;
         this.body = null;
         this.bodyRead = false;
-        return this;
+        return catalog.getPackageCache().refreshObject(monitor, catalog, this);
     }
 
     /**

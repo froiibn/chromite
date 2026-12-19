@@ -42,10 +42,15 @@ import java.util.Set;
  * 설계: {@link #refreshObject} keeps the cached instance (other objects and navigator nodes hold it), copies the object read
  * again into it and forgets its children. An object the server no longer has is removed from the cache and the refresh gives
  * null, which callers take as "gone" ({@code DBPRefreshableObject.refreshObject}: the navigator removes the object's nodes).
+ * Reading one object takes the row with the same name; with a case-insensitive name lookup in the dialect, a row whose name
+ * differs only in case is taken when there is no exact one. Other rows (a lookup that reads more than the name, a LIKE
+ * pattern) are never taken: their object would be copied into the refreshed one.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a refresh that finds the object gone gives null; it gave the removed instance back, so the navigator
  *   kept the node of a table or view dropped by another connection (defect 512, docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-20 Chromite: the case-insensitive fallback takes only a row whose name matches ignoring case; it took any other row
+ *   (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -144,7 +149,7 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
                             if (remoteObject != null && isValidObject(monitor, owner, remoteObject)) {
                                 if (remoteObject.getName().equals(checkName)) {
                                     return remoteObject;
-                                } else {
+                                } else if (firstFoundObject == null && remoteObject.getName().equalsIgnoreCase(checkName)) {
                                     firstFoundObject = remoteObject;
                                 }
                             }

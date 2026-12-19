@@ -3,7 +3,7 @@
 ## 목적
 
 다른 연결(다른 도구, 다른 사람, 쿼리 창이 아닌 길)이 테이블·뷰·트리거·루틴 같은 개체를 지운 뒤, 개체 탐색기나 개체 세부 정보에서 그 노드만
-새로 고치면 노드가 트리에서 빠지게 한다. 같은 개체를 보이는 다른 폴더(스키마의 가상 Indexes·Triggers 폴더 등)의 노드와 그 개체에 딸린
+새로 고치면 노드가 트리에서 빠지게 한다. 서버에 있는 개체의 노드는 새로 고쳐도 남는다(파티션처럼 테이블 캐시에 없는 개체도). 같은 개체를 보이는 다른 폴더(스키마의 가상 Indexes·Triggers 폴더 등)의 노드와 그 개체에 딸린
 개체(지운 테이블의 인덱스·트리거)의 노드도 함께 빠진다. 지우고 다시 만든 개체는 전처럼 같은 노드가 새 정의로 남는다. 모든 드라이버에 해당한다.
 
 ## 구조
@@ -18,6 +18,12 @@
 | `ext.oracle` | `OracleSchema.PackageCache.refreshObject` | 캐시가 다 읽혔든 아니든 패키지 행 하나를 다시 읽어 복사한다. 서버에 없으면 캐시에서 빼고 null을 준다 |
 | `ext.oracle` | `OracleSchema.JavaCache`, `OracleSchema.SchedulerJobCache` | 한 개체를 읽는 캐시(`JDBCObjectLookupCache`). Java 클래스와 스케줄러 작업의 `refreshObject`가 이 캐시의 `refreshObject`를 부른다 |
 | `ext.oracle` | `OracleTablePartition.refreshObject`, `OracleTablePhysical.refreshPartition` | 파티션은 테이블의 파티션 캐시로 다시 읽는다. 하위 파티션은 파티션의 하위 파티션 목록을 다시 읽어 같은 이름의 것(없으면 null)을 준다 |
+| `model.jdbc` | `JDBCStructLookupCache.reloadObject` | 한 개체를 읽을 때 이름이 같은 행을 고른다. 방언이 대소문자 무시 찾기면 이름이 대소문자만 다른 행도 받는다. 그 밖의 행은 받지 않는다 |
+| `ext.mysql` | `MySQLPartition.refreshObject`, `MySQLTable.refreshPartition` | 파티션·하위 파티션은 테이블의 파티션 캐시를 다시 읽어 같은 이름의 새 객체(없으면 null)를 준다 |
+| `ext.mysql` | `MySQLPackage.refreshObject` | MariaDB 패키지는 카탈로그의 패키지 캐시(한 개체를 읽는 캐시)로 자기 행을 다시 읽는다 |
+| `ext.hana`, `ext.cubrid` | `HANAPartition.refreshObject`, `HANATable.refreshPartition`, `CubridPartition.refreshObject`, `CubridTable.refreshPartition` | 파티션은 테이블의 파티션 캐시를 다시 읽어 같은 이름의 새 객체(없으면 null)를 준다 |
+| `ext.kingbase`, `ext.gaussdb` | `KingbaseProcedure`·`KingbaseFunction`·`GaussDBProcedure`·`GaussDBFunction`의 `refreshObject` | 루틴은 목록을 읽은 그 드라이버의 캐시(스키마의 프로시저·함수 캐시, GaussDB 패키지 루틴은 패키지의 캐시)로 OID로 다시 읽는다 |
+| `ext.mssql` | `SQLServerExtendedPropertyCache.prepareLookupStatement` | 한 확장 속성을 다시 읽을 때 이름으로 거른다 |
 
 새로 고침이 드라이버 캐시까지 가는 길: 개체 탐색기의 Refresh(펼친 노드, `ObjectExplorerPanel.loadChildren`), 개체 세부 정보의 Refresh
 (`ObjectDetailsPanel.loadGroups`), 그것이 그리기만 하는 노드의 Refresh(`refreshOutsideNode`), 쿼리 창 DDL 뒤의 노드 다시 읽기
@@ -42,6 +48,18 @@
   캐시에는 파티션이 없어 결함 512 뒤로는 있는 파티션·하위 파티션도 "지워짐"(null)이 되어 노드가 빠졌다. 파티션은 테이블의 파티션 캐시로 새로
   고친다. 하위 파티션은 캐시가 없어 파티션의 목록을 다시 읽고 같은 이름의 새 객체를 준다(노드가 새 객체로 바뀐다. 같은 파티션의 다른 하위
   파티션 노드는 자기를 새로 고칠 때까지 옛 객체를 보인다).
+- **다른 드라이버의 파티션도 같다(결함 518).** MySQL·MariaDB, HANA, CUBRID 파티션도 테이블 클래스를 물려받아 테이블 캐시로 새로 고쳤고 결함
+  512 뒤로 있는 파티션의 노드가 빠졌다. 세 드라이버의 파티션 캐시는 한 행을 읽지 못하는 목록 캐시라, 테이블의 파티션 캐시를 비우고 다시 읽어 같은
+  이름의 새 객체를 준다. 노드는 새 객체로 바뀌고(하위 파티션 노드도), 같은 테이블의 다른 파티션 노드는 자기를 새로 고칠 때까지 옛 객체를 보인다.
+- **루틴은 목록을 읽은 캐시로 새로 고친다(결함 518).** Kingbase·GaussDB 루틴은 PostgreSQL 루틴 객체를 물려받아 PostgreSQL 스키마의 루틴 캐시로
+  새로 고쳤다. 그 캐시는 두 드라이버에서 읽히지 않고 키가 서명(`f(int4)`)이라 다시 읽은 목록에서 이름(`f`)으로 찾지 못해 있는 루틴도 null이었다.
+  탐색기 목록을 만든 드라이버 캐시로 새로 고친다. 그 캐시는 OID로 행을 찾으므로 다른 연결이 지우고 같은 이름·서명으로 다시 만든 루틴은 OID가
+  바뀌어 노드가 빠진다(폴더를 새로 고치면 새 루틴이 나온다). 이름과 서명으로 찾는 것은 PostgreSQL 루틴 캐시의 다시 읽기(`ProceduresCache.reloadObject`)를
+  두 드라이버의 시스템 표(`sys_proc` 등)에 맞춰 옮겨야 해 하지 않았다.
+- **다시 읽기는 이름으로 거른다(결함 518).** 일반 캐시(`JDBCObjectLookupCache.reloadObject`)는 조회문의 첫 행을 그 개체로 받는다. SQL Server 확장
+  속성의 조회문은 소유 개체의 속성을 모두 읽어, 새로 고친 속성이 첫 속성의 이름·값으로 바뀌고 지운 속성도 남았다. 조회문을 이름으로 거른다.
+  `JDBCStructLookupCache.reloadObject`의 대소문자 무시 대안은 이름이 다른 아무 행이나 받던 것을 대소문자만 다른 행으로 좁혔다(MySQL 클라이언트 쪽
+  거르기의 LIKE처럼 다른 이름이 걸리는 조회에서 다른 개체가 복사되지 않게).
 - **캐시 객체는 그대로 둔다.** 다시 읽은 개체는 전처럼 캐시에 있던 객체에 복사한다. 다른 객체와 노드가 그 객체를 잡고 있기 때문이다.
 - **목록 필드는 복사하지 않는다(그대로 둠).** `AbstractObjectCache.deepCopyCachedObject`는 목록(`Collection`) 필드와 `final` 필드를 건너뛴다.
   목록의 원소가 다시 읽은 새 객체를 부모로 잡고 있어(예: 루틴 매개변수의 루틴) 그대로 옮기면 캐시의 객체가 버려질 객체의 자식을 갖게 된다.
@@ -57,6 +75,106 @@
   `removeChildItem`(부모의 첫 자식 하나)은 지웠다.
 - Oracle: 패키지 캐시의 새로 고침이 서버에 없는 패키지에 null을 준다(upstream은 옛 객체). Java·스케줄러 작업 캐시가 한 개체를 읽는 캐시이고 두
   개체의 새로 고침이 그 캐시를 거친다(upstream은 자기 자신을 줌). 파티션의 새로 고침이 파티션 캐시·하위 파티션 목록을 읽는다(upstream은 테이블 캐시).
+- MySQL·MariaDB, HANA, CUBRID: 파티션의 새로 고침이 테이블의 파티션 캐시를 읽는다(upstream은 테이블 캐시). MariaDB 패키지의 새로 고침이 패키지
+  캐시를 거친다(upstream은 자기 자신을 줌).
+- Kingbase·GaussDB: 루틴의 새로 고침이 드라이버의 루틴 캐시를 거친다(upstream은 PostgreSQL 루틴 캐시).
+- SQL Server: 확장 속성 조회가 이름으로 거른다(upstream은 소유 개체의 속성 모두).
+- `JDBCStructLookupCache.reloadObject`: 대소문자 무시 대안이 대소문자만 다른 행만 받는다(upstream은 이름이 다른 아무 행).
+
+## 새로 고침 감사 (2026-12-20, 결함 518)
+
+결함 512 뒤로 개체의 `refreshObject`가 null을 주면 그 개체의 노드가 모두 빠진다. 모든 번들의 `refreshObject` 덮어쓰기(154개)와 캐시의
+`refreshObject`를 부르는 곳을 읽고 두 가지를 판정했다: 서버에 있는 개체가 null을 받는가(노드가 빠짐), 서버에서 지운 개체가 옛 객체를 받는가(노드가 남음).
+코드 판정이고, 시험 서버가 있는 PostgreSQL 17, MariaDB 11, MySQL 8.4, SQL Server는 앱에서도 확인했다(아래 "확인 (결함 518)"). 결함 518에서
+고친 것은 판정에 "고침"을 적었다(판정은 고친 뒤의 동작).
+
+일반 캐시의 동작(판정의 근거):
+
+- `JDBCObjectLookupCache.refreshObject`(`model.jdbc`): 캐시가 다 읽혔으면 `reloadObject`가 조회문(`prepareLookupStatement`)의 **첫 행을 이름 확인 없이**
+  가져와 캐시의 객체에 복사한다. 조회문이 이름으로 거르지 않으면 다른 개체의 행이 복사된다. 다 읽히지 않았으면 목록을 다시 읽고
+  `getCachedObject(getName())`으로 찾는다. 캐시 키는 고유 이름(`DBPUniqueObject.getUniqueName()`)이라 이름과 키가 다르면 있는 개체도 null이다.
+- `JDBCStructLookupCache.reloadObject`(`model.jdbc`): 행 가운데 이름이 같은 것을 고른다. 없으면 방언이 대소문자 무시 찾기
+  (`useCaseInsensitiveNameLookup`, MySQL·MariaDB의 `lower_case_table_names`≠0)일 때 이름이 대소문자만 다른 첫 행을 준다(고침: 전에는 이름이
+  다른 아무 행, `JDBCStructLookupCache.java:157`).
+- 결함 512가 바꾼 것은 "다 읽힌 캐시에서 다시 읽기가 행을 못 찾으면 옛 객체 대신 null"뿐이다. 그래서 새 회귀는 "다시 읽기가 있는 개체를 찾지
+  못하는 캐시"(개체 종류를 담지 않는 캐시로 새로 고치는 것)에서만 생긴다.
+
+판정: **빠짐** = 서버에 있는 개체의 노드가 빠짐(출시 차단). **다른 행** = 다른 개체의 행이 복사됨. **남음** = 지운 개체의 노드가 남음.
+**ID** = OID 같은 내부 번호로 찾음(있는 개체는 남고 지운 개체는 빠짐, 지우고 다시 만든 개체도 빠짐). 맞음 = 있으면 남고 지우면 빠짐. 연결 = 데이터 소스 노드(연결 전체를 다시 읽음, 판정 밖).
+
+| 덮어쓰기 | 번들 | 쓰는 캐시 | 판정 | 근거 |
+|---|---|---|---|---|
+| `MySQLPartition.refreshObject` → `MySQLTable.refreshPartition` | `ext.mysql` | 테이블의 파티션 캐시(목록을 다시 읽음) | 맞음(**고침**, 전에는 빠짐: 파티션·하위 파티션) | `MySQLPartition.java:168`, `MySQLTable.java:422`, 파티션 캐시 `MySQLTable.java:756`. 전에는 `MySQLTableBase.java:139`의 테이블 캐시(`MySQLCatalog.java:588`)에 파티션이 없어 null. 앱: MariaDB·MySQL에서 있는 `p_keep`·`s_keep`이 남음 |
+| `MySQLTable.refreshObject` | `ext.mysql` | 테이블 캐시 | 맞음 | `MySQLTable.java:822` → `MySQLTableBase.java:139`. 파티션 캐시(`MySQLTable.java:756`)는 비우지 않음(아래 "남은 것") |
+| `MySQLTableBase.refreshObject` | `ext.mysql` | 테이블 캐시(`JDBCStructLookupCache`) | 맞음 | `MySQLTableBase.java:139`, 조회 `MySQLCatalog.java:588`(서버 쪽 거르기 기본 `=`) |
+| `MySQLProcedure.refreshObject` | `ext.mysql` | 루틴 캐시 | 맞음 | `MySQLProcedure.java:234` |
+| `MySQLTrigger.refreshObject` | `ext.mysql` | 카탈로그 트리거 캐시 | 맞음 | `MySQLTrigger.java:208` |
+| `MySQLPackage.refreshObject` | `ext.mysql` | 카탈로그 패키지 캐시(한 개체를 읽는 캐시, 이름으로 거름) | 맞음(**고침**, 전에는 남음: `return this`) | `MySQLPackage.java:270`, `MySQLCatalog.java:331`, 조회 `MySQLCatalog.java:1065`. 앱: MariaDB에서 지운 `pkg_drop`이 빠짐 |
+| `MySQLCatalog`, `MySQLUser` | `ext.mysql` | 없음(`return this`) | 남음 | `MySQLCatalog.java:548`, `MySQLUser.java:307` |
+| `MySQLDataSource` | `ext.mysql` | — | 연결 | `MySQLDataSource.java:482` |
+| `OceanbaseMySQLCatalog` | `ext.oceanbase` | `super` → `MySQLCatalog` | 남음 | `OceanbaseMySQLCatalog.java:78` |
+| `PostgreTableBase.refreshObject` | `ext.postgresql` | 개체 자신의 스키마의 테이블 캐시 | 맞음(선언 파티션, 하위 파티션, 다른 스키마의 파티션, 상속 자식) | `PostgreTableBase.java:262`, 조회 `PostgreSchema.java:899`(`relkind not in ('i','I','c') AND relname=?`). 파티션·자식은 자기 스키마의 테이블 캐시에서 온 객체(`PostgreTable.java:464`, `:489`). 앱: 있는 것은 남고 지운 것은 빠짐 |
+| `PostgreTable`, `PostgreTableReal`, `PostgreViewBase`, `PostgreSequence`, `RedshiftTable` | `ext.postgresql` | `super` → 테이블 캐시 | 맞음 | `PostgreTable.java:525`, `PostgreTableReal.java:213`, `PostgreViewBase.java:204`, `PostgreSequence.java:433`, `RedshiftTable.java:75` |
+| `PostgreProcedure.refreshObject` | `ext.postgresql` | 스키마 루틴 캐시 | 맞음 | `PostgreProcedure.java:979`, `ProceduresCache.reloadObject`가 이름과 서명으로 찾음(`PostgreSchema.java:1362`) |
+| `PostgreTrigger.refreshObject` | `ext.postgresql` | 테이블 트리거 캐시 | 맞음 | `PostgreTrigger.java:370`, 조회 `PostgreTableReal.java:258`(`tgrelid`, `tgname`) |
+| `PostgreEventTrigger.refreshObject` | `ext.postgresql` | 데이터베이스 이벤트 트리거 캐시 | 맞음 | `PostgreEventTrigger.java:250` |
+| `PostgreDataType.refreshObject` | `ext.postgresql` | 데이터 형식 캐시(자체 `refreshObject`) | 맞음 | `PostgreDataType.java:727`, `PostgreDataTypeCache.java:241` |
+| `PostgreSchema.refreshObject` | `ext.postgresql` | 데이터베이스 스키마 캐시 | 맞음(이름에 `_`가 있으면 LIKE라 다른 스키마 행이 올 수 있음) | `PostgreSchema.java:519`, 조회 `PostgreDatabase.java:1408` |
+| `RedshiftExternalTable.refreshObject` | `ext.postgresql` | 외부 테이블 캐시 | 맞음 | `RedshiftExternalTable.java:241` |
+| `PostgreJob`, `PostgreJobStep`, `PostgreJobSchedule` | `ext.postgresql` | pgAgent 캐시 | ID | `PostgreJob.java:229`, `PostgreJobStep.java:197`, `PostgreJobSchedule.java:187` |
+| `PostgreDatabase`, `PostgreRole`, `PostgreCronScheduler` | `ext.postgresql` | 없음(`return this`) | 남음 | `PostgreDatabase.java:928`, `PostgreRole.java:842`, `PostgreCronScheduler.java:289` |
+| `PostgreDataSource` | `ext.postgresql` | — | 연결 | `PostgreDataSource.java:570` |
+| `KingbaseProcedure.refreshObject`, `KingbaseFunction.refreshObject` | `ext.kingbase` | 스키마의 Kingbase 프로시저·함수 캐시(탐색기 목록과 같은 캐시) | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `KingbaseProcedure.java:110`, `KingbaseFunction.java:52`, 캐시 `KingbaseSchema.java:90`, `:133`(OID로 거름). 전에는 읽힌 적 없는 PostgreSQL 루틴 캐시 → 다 읽히지 않은 길 → 키 `f(int4)`와 이름 `f` 불일치 → null. 코드로만(서버 없음) |
+| `KingbaseDatabase` | `ext.kingbase` | `super` → `return this` | 남음 | `KingbaseDatabase.java:129` |
+| `GaussDBProcedure.refreshObject`, `GaussDBFunction.refreshObject` | `ext.gaussdb` | 패키지 루틴은 패키지의 루틴 캐시, 그 밖은 스키마의 GaussDB 프로시저·함수 캐시 | ID(**고침**, 전에는 빠짐, 결함 512 전부터) | `GaussDBProcedure.java:86`, `GaussDBFunction.java:52`, 캐시 `GaussDBSchema.java:123`, `:156`, `GaussDBPackage.java:202`(OID로 거름). 패키지 루틴은 스키마가 읽어 둔 패키지 가운데 `propackageid`가 같은 것의 캐시. 코드로만(서버 없음) |
+| `GaussDBDatabase.SchemaCache` | `ext.gaussdb` | — | 해당 없음 | 조회가 이름을 거르지 않지만 쓰는 곳이 없음(`PostgreServerGaussDB.java:71`은 `GaussDBSchemaCache`) |
+| Greenplum 함수(`GreenplumSchema` 캐시) | `ext.greenplum` | 스키마 함수 캐시 | ID | 조회 `GreenplumSchema.java:166`(OID) |
+| `SQLServerTableBase.refreshObject`(테이블, 뷰) | `ext.mssql` | 스키마 테이블 캐시 | 맞음 | `SQLServerTableBase.java:302`, 조회 `SQLServerSchema.java:419`(`o.type IN ('U','S','V','TT') AND o.name = ...`). 앱 확인 |
+| `SQLServerTable`, `SQLServerView` | `ext.mssql` | `super` | 맞음 | `SQLServerTable.java:183`, `SQLServerView.java:164` |
+| `SQLServerProcedure.refreshObject` | `ext.mssql` | 스키마 루틴 캐시 | 맞음 | `SQLServerProcedure.java:170`, 조회 `SQLServerSchema.java:980`. 앱 확인 |
+| `SQLServerTableTrigger.refreshObject` | `ext.mssql` | 스키마 트리거 캐시 | 맞음 | `SQLServerTableTrigger.java:66`, 조회 `SQLServerSchema.java:1041`. 앱 확인 |
+| `SQLServerDatabaseTrigger.refreshObject` | `ext.mssql` | 데이터베이스 트리거 캐시 | 맞음 | `SQLServerDatabaseTrigger.java:77`, 조회 `SQLServerDatabase.java:683` |
+| `SQLServerExtendedProperty.refreshObject` | `ext.mssql` | 소유 개체의 확장 속성 캐시(이름으로 거름) | 맞음(**고침**, 전에는 다른 행) | `SQLServerExtendedProperty.java:158`, 조회 `SQLServerExtendedPropertyCache.java:46`. 전에는 개체·이름을 쓰지 않고 소유 개체의 속성을 모두 읽어 첫 행(`chr_a`)이 복사됨. 앱: 있는 `chr_b`는 `chr_b`로 남고 지운 `chr_c`는 빠짐 |
+| `SQLServerDatabaseFile`, `SQLServerFilegroup` | `ext.mssql` | 자기 행 다시 읽기 | 맞음 | `SQLServerDatabaseFile.java:334`, `SQLServerFilegroup.java:228`(없으면 null) |
+| `SQLServerDatabase`, `SQLServerSchema`, `SQLServerTableColumn`, `SQLServerAgent` | `ext.mssql` | 없음(`return this`) | 남음 | `SQLServerDatabase.java:300`, `SQLServerSchema.java:205`, `SQLServerTableColumn.java:373`, `SQLServerAgent.java:242` |
+| `SQLServerDataSource` | `ext.mssql` | — | 연결 | `SQLServerDataSource.java:649` |
+| Oracle 파티션·하위 파티션, 패키지, Java 클래스, 스케줄러 작업 | `ext.oracle` | 결함 515에서 고침 | 맞음 | `OracleTablePartition.java:509`, `OracleTablePhysical.java:339`, `OraclePackage.java:206`, `OracleJavaClass.java:180`, `OracleSchedulerJob.java:825` |
+| `OracleTableBase`, `OracleTable`, `OracleView`, `OracleMaterializedView`, `OracleProcedureStandalone` | `ext.oracle` | 스키마 테이블·루틴 캐시 | 맞음 | `OracleTableBase.java:272`, `OracleTable.java:363`, `OracleView.java:260`, `OracleMaterializedView.java:327`, `OracleProcedureStandalone.java:152` |
+| `OracleGrantee`, `OracleRole`, `OracleUser`, `OracleSchema` | `ext.oracle` | 없음(`return this`) | 남음 | `OracleGrantee.java:76`, `OracleSchema.java:574`(결함 515 "남은 것") |
+| `OracleTablespace` | `ext.oracle` | 자기 행 다시 읽기 | 맞음 | `OracleTablespace.java:480` |
+| `OracleDataSource` | `ext.oracle` | — | 연결 | `OracleDataSource.java:687` |
+| `GenericTableBase.refreshObject` | `ext.generic` | 컨테이너 테이블 캐시(`JDBCStructLookupCache`) | 맞음(메타 모델이 이름으로 거를 때) | `GenericTableBase.java:317`, `GenericMetaModel.java:573`(`getTables`에 이름) |
+| `GenericView`, `ClickhouseTable`, `DatabricksTable`, `DatabricksView`, `HiveTable`, `MimerTable`, `MimerView`, `VerticaTable` | 여러 번들 | `super` → `GenericTableBase` | 맞음 | `GenericView.java:79`, `ClickhouseTable.java:209`, `DatabricksTable.java:168`, `DatabricksView.java:153`, `HiveTable.java:72`, `MimerTable.java:224`, `MimerView.java:85`, `VerticaTable.java:136` |
+| `HANAPartition.refreshObject` → `HANATable.refreshPartition` | `ext.hana` | 테이블의 파티션 캐시(목록을 다시 읽음) | 맞음(**고침**, 전에는 빠짐) | `HANAPartition.java:170`, `HANATable.java:148`. 전에는 `HANATable.java:130` → `GenericTableBase.java:317`의 테이블 캐시에 그 이름(파티션 번호 `"1"`)의 행이 없어 null. 코드로만(서버 없음) |
+| `CubridPartition.refreshObject` → `CubridTable.refreshPartition` | `ext.cubrid` | 테이블의 파티션 캐시(목록을 다시 읽음) | 맞음(**고침**, 전에는 빠짐) | `CubridPartition.java:81`, `CubridTable.java:134`. 전에는 `CubridTable.java:233`의 테이블 캐시 조회(`CubridMetaModel.java:104`)가 파티션 클래스를 빼 null. 코드로만(서버 없음) |
+| `CubridTable.refreshObject` | `ext.cubrid` | 일반 테이블 캐시 | 맞음 | 조회가 이름을 거르지 않지만 `JDBCStructLookupCache`가 행 가운데 같은 이름을 고름 |
+| Doris·StarRocks 테이블 | `ext.doris`, `ext.starrocks` | 일반 테이블 캐시 | 맞음 | 조회 `DorisMetaModel.java:131`, `StarRocksMetaModel.java:133`이 이름을 거르지 않지만 방언이 대소문자 구분(`DorisDialect.java:39`, `StarRocksDialect.java:59`)이라 같은 이름 행만 고름 |
+| `GenericProcedure`, `GenericObjectContainer`(`GenericPackage`, `GenericCatalog`, `ClickhouseCatalog`, `ClickhouseSchema`, `DatabricksSchema`, `HANASchema`, `VerticaSchema`, `MimerSchema`), `MimerProcedure`, `MimerModuleRoutine`, `MimerUdtMethod`, `VerticaUDF`, `VerticaSequence` | 여러 번들 | 없음(`return this`) | 남음 | `GenericProcedure.java:337`, `GenericObjectContainer.java:431`, `VerticaUDF.java:259`, `VerticaSequence.java:181` |
+| `GenericDataSource`, `CubridDataSource`, `DenodoDataSource`, `CloudflareD1Catalog`, `IoTDBDataSource`, `MimerDataSource`, `DamengDataSource`, `DB2DataSource`, `ExasolDataSource`, `AltibaseDataSource`, `JDBCDataSource`, `DataSourceDescriptor` | 여러 번들 | — | 연결 | 각 `refreshObject`가 하위 캐시를 비우고 자기 자신 |
+| `AltibaseTable` | `ext.altibase` | `super` → 일반 테이블 캐시 | 맞음 | `AltibaseTable.java:208`, 조회 `AltibaseMetaModel.java:181`(이름) |
+| `AltibaseDbLink`, `AltibaseDirectory`, `AltibaseJob`, `AltibaseLibrary`, `AltibaseReplication` | `ext.altibase` | 각자의 한 개체 캐시 | 맞음 | `AltibaseDbLink.java:134`, `AltibaseDirectory.java:90`, `AltibaseJob.java:313`, `AltibaseLibrary.java:97`, `AltibaseReplication.java:248`(조회가 이름으로 거름) |
+| `AltibaseTablespace` | `ext.altibase` | 자기 행 다시 읽기 | 맞음 | `AltibaseTablespace.java:532`(없으면 null) |
+| `AltibaseGrantee`, `AltibaseRole`, `AltibaseUser`, `AltibaseSchema`, `AltibasePackage`, `AltibaseProcedureBase` | `ext.altibase` | 없음(`return this`) | 남음 | `AltibaseGrantee.java:78`, `AltibasePackage.java:153`, `AltibaseProcedureBase.java:167` |
+| `DB2Table`, `DB2View`, `DB2MaterializedQueryTable`, `DB2Nickname` | `ext.db2` | 스키마의 테이블·뷰·MQT·닉네임 캐시 | 맞음 | `DB2Table.java:203`, `DB2View.java:70`, `DB2MaterializedQueryTable.java:71`, `DB2Nickname.java:124`(조회가 `TABNAME`으로 거름) |
+| `DB2TableBase`, `DB2ViewBase`, `DB2Package`, `DB2Routine`, `DB2Schema`, `DB2Sequence`, `DB2Tablespace`, `DB2Trigger`, `DB2XMLSchema`, `DB2RemoteServer`, `DB2Wrapper`, `DB2Module`, `DB2Grantee`, `DB2Role` | `ext.db2` | 없음(`return this`) | 남음 | 각 파일의 `refreshObject`(`DB2Routine.java:180`, `DB2Trigger.java:172` 등) |
+| `ExasolFunction`, `ExasolScript` | `ext.exasol` | 목록 다시 읽기 | 맞음 | `ExasolFunction.java:71`, `ExasolScript.java:80` |
+| `ExasolGrantee` | `ext.exasol` | 자기 행 다시 읽기 | 지운 개체에 예외(노드 남음, 오류) | `ExasolGrantee.java:97` |
+| `ExasolTable`, `ExasolView`, `ExasolTableBase`, `ExasolSchema`, `ExasolConnection`, `ExasolConsumerGroup`, `ExasolPriority`, `ExasolPriorityGroup`, `ExasolSecurityPolicy` | `ext.exasol` | 없음(`return this`) | 남음 | `ExasolTableBase.java:107`, `ExasolSchema.java:276` 등 |
+| `DamengRole`, `DamengSequence`, `DamengTablespace` | `ext.dameng` | 없음(`return this`) | 남음 | `DamengRole.java:131`, `DamengSequence.java:138`, `DamengTablespace.java:142` |
+| `MimerDatabank`, `MimerGroup`, `MimerProgram`, `MimerStatement`, `MimerUser`, `MimerUserDefinedType` | `ext.mimer` | 없음(`return this`) | 남음 | `MimerDatabank.java:393`, `MimerStatement.java:213` 등 |
+| `IoTDBAbstractUser` | `ext.iotdb` | 없음(`return this`) | 남음 | `IoTDBAbstractUser.java:182` |
+| `ContinuousObject` | `ext.shardsphere` | 자기 행 다시 읽기 | 맞음 | `ContinuousObject.java:333`(없으면 null) |
+| `ShardObject`, `ShardSphereServer`, `StreamSchema` | `ext.shardsphere` | 없음(`return this`) | 남음 | `ShardObject.java:245`, `ShardSphereServer.java:307`, `StreamSchema.java:220` |
+
+캐시의 `refreshObject`를 직접 부르는 곳(노드를 거치지 않음):
+
+| 부르는 곳 | 번들 | 판정 | 근거 |
+|---|---|---|---|
+| `DBNDatabaseNode.refreshNode` | `model` | null이면 노드를 모두 뺌(위 판정이 그대로 화면에 나옴) | `DBNDatabaseNode.java:366-398` |
+| `DBUtils` 두 곳 | `model` | 돌려받은 값을 쓰지 않음(노드 없음) | `DBUtils.java:750`, `DBUtils.java:774` |
+| `SqlMetadataRefresh` | `ui.swing` | 노드가 없을 때만 부르고 값을 쓰지 않음 | `SqlMetadataRefresh.java:183` |
+| `DatabaseTransferConsumer` 두 곳, `DatabaseTransferUtils`, `DatabaseMappingAttribute` | `data.transfer` | 값을 쓰지 않음 | `DatabaseTransferConsumer.java:1222`, `:1250`, `DatabaseTransferUtils.java:89`, `DatabaseMappingAttribute.java:181` |
+| `MetadataTools` | `model.ai` | 노드 없는 컨테이너·개체, 값을 쓰지 않음 | `MetadataTools.java:505` |
 
 ## 남은 것
 
@@ -72,8 +190,17 @@
 - GaussDB·Kingbase 루틴 캐시(`ext.gaussdb`, `ext.kingbase`)는 PostgreSQL 루틴 객체를 물려받지만 자기 캐시라 매개변수 받기(`setParametersFrom`)가
   없어, 새로 고친 루틴의 매개변수가 처음 읽은 것으로 남는다(코드로만 확인, 서버 없음). 범위 밖으로 보고했다.
 - 일반 캐시가 다 읽히지 않은 상태의 새로 고침은 목록을 다시 읽은 뒤 `getCachedObject(이름)`으로 찾는다. 캐시 키가 고유 이름(`DBPUniqueObject`:
-  PostgreSQL 계열 루틴의 `f(int4)`)인 개체는 이름만으로 찾지 못해 있는 개체도 null이 된다. 루틴 폴더를 펼친 뒤(다 읽힌 상태)의 새로
-  고침에서는 일어나지 않는다. 범위 밖으로 보고했다.
+  PostgreSQL 계열 루틴의 `f(int4)`, SQL Server 확장 속성의 `이름:번호:번호`)인 개체는 이름만으로 찾지 못해 있는 개체도 null이 된다. 폴더를
+  펼친 뒤(다 읽힌 상태)의 새로 고침에서는 일어나지 않는다. 범위 밖으로 보고했다.
+- 감사 표에서 "남음"인 개체(자기 자신을 주는 데이터베이스·스키마·사용자·역할, DB2·Exasol·Altibase·Generic·Vertica·Mimer·Dameng의 루틴 등)는
+  다른 연결이 지운 뒤 새로 고쳐도 노드가 남는다. 대부분 한 개체를 읽는 캐시가 없어 캐시를 새로 만들어야 하고 시험 서버가 없어 결함 518에서 고치지
+  않았다. ExasolGrantee는 지운 개체에 null 대신 오류를 낸다.
+- "ID"인 캐시(pgAgent 작업·단계·일정, Greenplum 함수, Kingbase·GaussDB 루틴)는 다른 연결이 지우고 다시 만든 개체의 노드를 뺀다(폴더를 새로
+  고치면 다시 나온다).
+- MySQL·MariaDB 테이블의 새로 고침은 파티션 캐시를 비우지 않는다. 테이블만 새로 고친 뒤 Partitions 폴더는 그 캐시를 그대로 보인다(앱에서는 폴더를
+  다시 펼칠 때 서버와 같은 목록이었다, 결함 518 확인).
+- PostgreSQL 스키마 한 개 조회(`PostgreDatabase.SchemaCache`)는 이름에 `_`가 있으면 LIKE로 걸러 이름이 다른 스키마 행이 먼저 올 수 있다.
+  `JDBCObjectLookupCache`는 첫 행을 받으므로 그 스키마가 복사될 수 있다(코드로만 확인).
 
 ## 확인 (2026-12-19, 결함 512)
 
@@ -124,6 +251,40 @@ PostgreSQL 17과 MariaDB 11.8(MariaDB 드라이버. 개발 빌드에는 드라�
 - 연결을 끊고 다시 연결한 뒤 파티션을 새로 고치면 앱 로그에 경고 `Object 'USERS' not found`가 한 줄 남는다(화면의 Tablespace 속성은 `USERS`).
   테이블 Refresh에서는 남지 않는다. 그 밖의 오류는 없었다.
 
+## 확인 (2026-12-20, 결함 518)
+
+전 = 결함 515 브랜치(`08d69595a2`) 빌드, 후 = 이 브랜치 빌드. 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어, 150 %. PostgreSQL 17,
+MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 MariaDB 드라이버 3.5.10 jar를 시험 작업 공간의 MySQL 드라이버에 지정), SQL Server
+2022에 시험용 데이터베이스 `chr_518`을 두었다.
+
+- PostgreSQL: 범위 파티션 테이블 `p_range`와 파티션 `p_keep`·`p_drop`, 목록으로 다시 나눈 파티션 `p_sub`(`p_sub_keep`·`p_sub_drop`), 다른 스키마
+  `chr_518_other`의 파티션 `p_other`, 상속 부모 `inh_parent`와 자식 `inh_keep`·`inh_drop`.
+- MariaDB·MySQL: 범위 파티션 테이블 `t_part`(`p_keep`·`p_drop`·`p_max`), 범위-해시 하위 파티션 테이블 `t_sub`(`s_keep`·`s_drop`, 각 하위 파티션 둘).
+  MariaDB에는 패키지 `pkg_keep`·`pkg_drop`(Oracle 모드, 명세와 본문)도 두었다.
+- SQL Server: 테이블 `t_keep`·`t_drop`, 뷰 `v_drop`, 프로시저 `pr_keep`·`pr_drop`, `t_keep`의 트리거 `trg_keep`·`trg_drop`과 확장 속성 `chr_a`·`chr_b`·`chr_c`.
+
+앱에서 폴더를 펼친 뒤 두 번째 연결(컨테이너의 psql, mariadb, mysql, sqlcmd)에서 `_drop` 개체와 `chr_c`를 지우고(MariaDB·MySQL은
+`ALTER TABLE ... DROP PARTITION`), 노드 하나씩 개체 탐색기의 Refresh를 눌렀다. 전과 후는 같은 절차(`chr_518`을 다시 만듦)다.
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| PostgreSQL 파티션 `p_keep`, 하위 파티션 `p_sub_keep`, 다른 스키마 파티션 `p_other`, 상속 자식 `chr_518.inh_keep`(있음) | 행이 남음, 같은 객체 | 같음 |
+| PostgreSQL `p_drop`, `p_sub_drop`, `chr_518.inh_drop`(지움) | 행이 빠짐 | 같음 |
+| MariaDB·MySQL 파티션 `p_keep`, 하위 파티션이 있는 파티션 `s_keep`(있음) | 행이 빠짐(하위 파티션도) | 행이 남음(하위 파티션 `s_keepsp0`·`s_keepsp1`도), 새 객체 |
+| MariaDB 하위 파티션 `s_keepsp0`(있음) | (파티션과 같은 길) | 행이 남음, 새 객체 |
+| MariaDB·MySQL `p_drop`, `s_drop`(지움) | 행이 빠짐 | 같음 |
+| MariaDB·MySQL 테이블 `t_part` Refresh 뒤 Partitions 폴더 | `p_keep`, `p_max` | 같음 |
+| MariaDB 패키지 `pkg_drop`(지움) | 행이 남음 | 행이 빠짐 |
+| MariaDB 패키지 `pkg_keep`(있음) | 행이 남음 | 같음 |
+| SQL Server `t_drop`, `v_drop`, `pr_drop`, `trg_drop`(지움) | 행이 빠짐 | 같음 |
+| SQL Server `pr_keep`, `trg_keep`(있음) | 행이 남음 | 같음 |
+| SQL Server 확장 속성 `chr_b`(있음) | 이름이 `chr_a`로 바뀜 | `chr_b`로 남음 |
+| SQL Server 확장 속성 `chr_c`(지움) | 남고 이름이 `chr_a`로 바뀜(폴더에 `chr_a`가 셋) | 행이 빠짐(폴더에 `chr_a`, `chr_b`) |
+
+- 전후 모두 앱 로그에는 SQL Server 행 수 읽기 취소(`HY008`, "Can't fetch row count") 한 줄 말고 오류가 없었다.
+- HANA, CUBRID, Kingbase, GaussDB는 시험 서버가 없어 코드로만 확인했다(파티션·루틴의 새로 고침이 목록을 읽은 캐시를 거치는 것).
+- `JDBCStructLookupCache`의 대소문자 무시 대안은 `lower_case_table_names`≠0 서버가 없어 앱에서 확인하지 못했다(시험 서버는 0).
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 노드 새로 고침이 서버에 없는 개체에서 일반 캐시의 null을 받아 그 개체와 딸린 개체의 노드를 모두 뺌, PostgreSQL 루틴 캐시의
@@ -134,3 +295,9 @@ PostgreSQL 17과 MariaDB 11.8(MariaDB 드라이버. 개발 빌드에는 드라�
   대신 파티션 캐시·하위 파티션 목록으로 새로 고침(결함 512 뒤 있는 파티션의 노드도 빠지던 것) (결함 515, `chromite/defect-515-oracle-package-refresh`).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle과 같은 캐시를 물려받는 YashanDB의 패키지·Java 클래스·스케줄러 작업·파티션 노드
   새로 고침, Java 클래스와 스케줄러 작업 목록 읽기, 이름으로 Java 클래스 찾기(`OracleObjectType.JAVA_CLASS`)
+- 2026-12-20 모든 번들의 `refreshObject` 덮어쓰기와 캐시 새로 고침 호출을 감사해 표로 남김. MySQL·MariaDB·HANA·CUBRID 파티션이 테이블의
+  파티션 캐시로, Kingbase·GaussDB 루틴이 드라이버의 루틴 캐시로 새로 고침(있는 개체의 노드가 빠지던 것), MariaDB 패키지가 패키지 캐시로 새로
+  고침(지운 패키지가 남던 것), SQL Server 확장 속성 조회가 이름으로 거름(다른 속성의 행이 복사되던 것), `JDBCStructLookupCache`의 대소문자 무시
+  대안이 대소문자만 다른 행만 받음 (결함 518, `chromite/defect-518-refresh-null-audit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  MySQL·MariaDB·HANA·CUBRID 파티션 노드와 세부 정보의 새로 고침, MariaDB 패키지 새로 고침, Kingbase·GaussDB 루틴 새로 고침, SQL Server 확장 속성
+  새로 고침과 이름으로 한 속성 찾기, MySQL·MariaDB(`lower_case_table_names`≠0)와 데이터 전송 스트림 모델의 이름으로 한 개체 읽기

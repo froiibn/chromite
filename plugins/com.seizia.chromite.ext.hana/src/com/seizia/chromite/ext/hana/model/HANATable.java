@@ -24,6 +24,7 @@ import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.GenericTable;
 import com.seizia.chromite.model.DBConstants;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.DBPObjectStatistics;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -42,6 +43,15 @@ import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
 
+/**
+ * HANA table.
+ *
+ * 설계: 파티션({@link HANAPartition})은 이 테이블의 파티션 캐시에만 있고 스키마의 테이블 캐시에는 없다. 파티션의 새로 고침은 그 캐시를
+ * 다시 읽어 같은 이름(파티션 번호)의 새 객체를 준다({@link #refreshPartition}).
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #refreshPartition}: 파티션의 새로 고침 (결함 518, docs/chromite/navigator-refresh-dropped-object.md)
+ */
 public class HANATable extends GenericTable implements DBPObjectStatistics {
 
     private final PartitionCache partitionCache = new PartitionCache();
@@ -128,6 +138,16 @@ public class HANATable extends GenericTable implements DBPObjectStatistics {
     @NotNull
     public Collection<HANAPartition> getPartitions(@NotNull DBRProgressMonitor monitor) throws DBException {
         return partitionCache.getAllObjects(monitor, this);
+    }
+
+    /**
+     * Re-reads this table's partitions and returns the new object of the given partition, null when it is gone.
+     * The other partition nodes keep their old objects until they are refreshed themselves.
+     */
+    @Nullable
+    HANAPartition refreshPartition(@NotNull DBRProgressMonitor monitor, @NotNull HANAPartition partition) throws DBException {
+        partitionCache.clearCache();
+        return DBUtils.findObject(partitionCache.getAllObjects(monitor, this), partition.getName());
     }
 
     private static class PartitionCache extends JDBCObjectCache<HANATable, HANAPartition> {

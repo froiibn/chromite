@@ -40,6 +40,16 @@ import com.seizia.chromite.model.struct.DBSObject;
 import java.sql.SQLException;
 import java.util.List;
 
+/**
+ * CUBRID table.
+ *
+ * 설계: 파티션({@link CubridPartition})은 이 테이블의 파티션 캐시에만 있다. 스키마의 테이블 캐시는 파티션 클래스를 빼고 읽는다
+ * ({@code CubridMetaModel#prepareTableLoadStatement}). 파티션의 새로 고침은 파티션 캐시를 다시 읽어 같은 이름의 새 객체를 준다
+ * ({@link #refreshPartition}).
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #refreshPartition}: 파티션의 새로 고침 (결함 518, docs/chromite/navigator-refresh-dropped-object.md)
+ */
 public class CubridTable extends GenericTable
 {
     private final PartitionCache partitionCache = new PartitionCache();
@@ -114,6 +124,16 @@ public class CubridTable extends GenericTable
     @NotNull
     public List<CubridPartition> getPartitions(@NotNull DBRProgressMonitor monitor) throws DBException {
         return partitionCache.getAllObjects(monitor, this);
+    }
+
+    /**
+     * Re-reads this table's partitions and returns the new object of the given partition, null when it is gone.
+     * The other partition nodes keep their old objects until they are refreshed themselves.
+     */
+    @Nullable
+    CubridPartition refreshPartition(@NotNull DBRProgressMonitor monitor, @NotNull CubridPartition partition) throws DBException {
+        partitionCache.clearCache();
+        return DBUtils.findObject(partitionCache.getAllObjects(monitor, this), partition.getName());
     }
 
     @SuppressWarnings("unchecked")

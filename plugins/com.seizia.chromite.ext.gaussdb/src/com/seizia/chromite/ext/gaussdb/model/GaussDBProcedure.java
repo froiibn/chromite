@@ -19,6 +19,7 @@
 package com.seizia.chromite.ext.gaussdb.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.ext.postgresql.model.PostgreProcedure;
@@ -32,6 +33,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
@@ -47,9 +49,16 @@ import java.util.Map;
  * type as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}): qualified and quoted as in DDL, so that
  * a type such as "a,b", "Other D", "char" or one outside the search path is the routine's own return type.
  *
+ * The routine is refreshed through the GaussDB cache it was listed from ({@link #refreshObject}): its package's cache for a
+ * package routine, the schema's procedure cache otherwise. The PostgreSQL routine cache is never read for GaussDB and keys
+ * routines by signature. The GaussDB caches find the routine by OID, so a routine dropped and created again elsewhere has a
+ * new OID and its node is removed on Refresh.
+ *
  * 변경 이력:
  * - 2026-12-19 Chromite: the RETURNS type is written as in DDL; its bare name made RETURNS Other D or SETOF a,d syntax errors and
  *   RETURNS char a bpchar routine (defect 475, docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-20 Chromite: refreshed through the GaussDB cache it was listed from; the PostgreSQL routine cache gave null and
+ *   removed the node of a routine that exists (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
  */
 public class GaussDBProcedure extends PostgreProcedure {
     public long propackageid;
@@ -70,6 +79,22 @@ public class GaussDBProcedure extends PostgreProcedure {
         super(monitor, schema, dbResult);
         this.propackageid = JDBCUtils.safeGetLong(dbResult, "propackageid");
         this.procSrc = JDBCUtils.safeGetString(dbResult, "prosrc");
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!(getContainer() instanceof GaussDBSchema schema)) {
+            return super.refreshObject(monitor);
+        }
+        if (propackageid != 0) {
+            for (GaussDBPackage gaussDBPackage : schema.packageCache.getCachedObjects()) {
+                if (gaussDBPackage.getObjectId() == propackageid) {
+                    return gaussDBPackage.getGaussDBProceduresCache().refreshObject(monitor, schema, this);
+                }
+            }
+        }
+        return schema.getGaussDBProceduresCache().refreshObject(monitor, schema, this);
     }
 
     @NotNull

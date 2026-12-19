@@ -48,6 +48,12 @@ import java.util.*;
 
 /**
  * MySQLTable
+ *
+ * 설계: 파티션({@link MySQLPartition})은 이 테이블의 파티션 캐시에만 있다. 파티션의 새로 고침은 그 캐시를 다시 읽어 같은 이름의 새 객체를
+ * 준다({@link #refreshPartition}). 파티션 캐시는 한 행을 읽지 못하는 목록 캐시이고 하위 파티션은 파티션 객체의 목록에 있다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #refreshPartition}: 파티션·하위 파티션의 새로 고침 (결함 518, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
@@ -406,6 +412,21 @@ public class MySQLTable extends MySQLTableBase
         throws DBException
     {
         return partitionCache.getAllObjects(monitor, this);
+    }
+
+    /**
+     * Re-reads this table's partitions and returns the new object of the given partition or sub-partition, null when it is gone.
+     * The other partition nodes keep their old objects until they are refreshed themselves.
+     */
+    @Nullable
+    MySQLPartition refreshPartition(@NotNull DBRProgressMonitor monitor, @NotNull MySQLPartition partition) throws DBException {
+        partitionCache.clearCache();
+        MySQLPartition parent = partition.getPartitionParent();
+        if (parent == null) {
+            return DBUtils.findObject(partitionCache.getAllObjects(monitor, this), partition.getName());
+        }
+        MySQLPartition newParent = DBUtils.findObject(partitionCache.getAllObjects(monitor, this), parent.getName());
+        return newParent == null ? null : DBUtils.findObject(newParent.getSubPartitions(), partition.getName());
     }
 
     private void loadAdditionalInfo(@NotNull DBRProgressMonitor monitor) throws DBCException {

@@ -18,11 +18,25 @@
 
 package com.seizia.chromite.ext.kingbase.model;
 
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.model.PostgreSchema;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 
 import java.sql.ResultSet;
 
+/**
+ * KingbaseES function.
+ *
+ * 설계: functions are listed from the schema's KingbaseES function cache, so they are refreshed through it
+ * ({@link #refreshObject}); see {@link KingbaseProcedure}.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: refreshed through the schema's KingbaseES function cache (defect 518,
+ *   docs/chromite/navigator-refresh-dropped-object.md).
+ */
 public class KingbaseFunction extends KingbaseProcedure {
 
     public KingbaseFunction(DBRProgressMonitor monitor, PostgreSchema schema, ResultSet dbResult) {
@@ -31,5 +45,14 @@ public class KingbaseFunction extends KingbaseProcedure {
 
     public KingbaseFunction(PostgreSchema schema) {
         super(schema);
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (getContainer() instanceof KingbaseSchema schema) {
+            return schema.getKingbaseFunctionsCache().refreshObject(monitor, schema, this);
+        }
+        return super.refreshObject(monitor);
     }
 }

@@ -33,6 +33,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTablePartition;
 
@@ -44,6 +45,13 @@ import java.util.Map;
 
 /**
  * MySQLPartition
+ *
+ * 설계: 파티션은 테이블 클래스를 물려받지만 데이터베이스의 테이블 캐시에는 없다. 그래서 새로 고침은 테이블 캐시가 아니라 테이블의 파티션
+ * 목록을 다시 읽는다({@link MySQLTable#refreshPartition}). 서버에 없는 파티션은 null이 되어 노드가 빠진다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #refreshObject}: 테이블 캐시 대신 테이블의 파티션 목록으로 새로 고침(있는 파티션·하위 파티션의 노드도 빠지던 것,
+ *   결함 518, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class MySQLPartition extends MySQLTable implements DBSTablePartition {
 
@@ -153,6 +161,12 @@ public class MySQLPartition extends MySQLTable implements DBSTablePartition {
     public List<MySQLPartition> getSubPartitions()
     {
         return subPartitions;
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return table.refreshPartition(monitor, this);
     }
 
     @Override

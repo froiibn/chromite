@@ -18,9 +18,13 @@
 package com.seizia.chromite.ext.hana.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTablePartition;
 import org.jkiss.utils.ByteNumberFormat;
@@ -29,6 +33,16 @@ import org.jkiss.utils.CommonUtils;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 
+/**
+ * HANA table partition.
+ *
+ * 설계: 파티션은 테이블 클래스를 물려받지만 스키마의 테이블 캐시에는 없다(이름이 파티션 번호). 새로 고침은 테이블의 파티션 목록을 다시
+ * 읽는다({@link HANATable#refreshPartition}). 서버에 없는 파티션은 null이 되어 노드가 빠진다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #refreshObject}: 테이블 캐시 대신 테이블의 파티션 목록으로 새로 고침(있는 파티션의 노드도 빠지던 것, 결함 518,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
+ */
 public class HANAPartition extends HANATable implements DBSTablePartition {
 
     private final HANATable parentTable;
@@ -149,6 +163,12 @@ public class HANAPartition extends HANATable implements DBSTablePartition {
     @Override
     public DBSTable getParentTable() {
         return this.parentTable;
+    }
+
+    @Nullable
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return parentTable.refreshPartition(monitor, this);
     }
 
     @Override 
