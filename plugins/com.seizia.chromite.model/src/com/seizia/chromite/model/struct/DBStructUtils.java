@@ -73,6 +73,8 @@ import java.util.stream.Stream;
  *   "definition already starts with the line" compared the platform's line ends with the stored definition's, so on
  *   SQL Server and Altibase 7.3 the line was shown once more after every run of the DDL text
  *   (docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
+ * - 2026-12-19 Chromite: {@link #addDDLLine} writes no delimiter after a DDL that ends with a comment line (a part that could
+ *   not be read); the ";" landed inside the comment (defect 511, docs/chromite/table-ddl-read-errors.md).
  */
 public final class DBStructUtils {
 
@@ -323,7 +325,9 @@ public final class DBStructUtils {
         ddl = ddl.trim();
         if (!CommonUtils.isEmpty(ddl)) {
             sql.append(ddl);
-            if (!ddl.endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER)) {
+            // After a closing comment line (a part of the DDL that could not be read) the delimiter would only be part of the comment
+            String lastLine = ddl.substring(ddl.lastIndexOf('\n') + 1).strip();
+            if (!ddl.endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER) && !lastLine.startsWith(SQLConstants.SL_COMMENT)) {
                 sql.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
             }
             String lf = GeneralUtils.getDefaultLineSeparator();

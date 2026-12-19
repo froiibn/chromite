@@ -43,6 +43,15 @@ import java.util.*;
 
 /**
  * JDBC table manager
+ *
+ * 설계: {@link #getTableDDL} reads the table's constraints, check constraints, foreign keys and indexes from the server, group
+ * by group. Each group, and each index or foreign key whose own check reads the server, is caught on its own: a part that
+ * can't be read is written as a one-line comment with the reason and the rest of the DDL follows, so the DDL shows what is
+ * missing instead of looking complete.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a group or object of the table DDL that can't be read is a comment; the error was only logged and the
+ *   group, or the objects after the failing one, were left out (defect 511, docs/chromite/table-ddl-read-errors.md).
  */
 public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_TYPE extends DBSObjectContainer>
     extends SQLStructEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -51,6 +60,14 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
     public static final String BASE_TABLE_NAME = "NewTable"; //$NON-NLS-1$
     public static final String BASE_VIEW_NAME = "NewView"; //$NON-NLS-1$
     public static final String BASE_MATERIALIZED_VIEW_NAME = "NewMView"; //$NON-NLS-1$
+
+    // Names of the parts of the table DDL in the comment written when a part can't be read
+    private static final String PART_CONSTRAINTS = "Constraints"; //$NON-NLS-1$
+    private static final String PART_CHECK_CONSTRAINTS = "Check constraints"; //$NON-NLS-1$
+    private static final String PART_FOREIGN_KEYS = "Foreign keys"; //$NON-NLS-1$
+    private static final String PART_FOREIGN_KEY = "Foreign key"; //$NON-NLS-1$
+    private static final String PART_INDEXES = "Indexes"; //$NON-NLS-1$
+    private static final String PART_INDEX = "Index"; //$NON-NLS-1$
 
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource) {
@@ -265,14 +282,17 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                             skipObject(foreignKey)) {
                             continue;
                         }
-                        DBEPersistAction[] cmdActions = fkm.makeCreateCommand((DBSTableForeignKey) foreignKey, options).getPersistActions(monitor, executionContext, options);
-                        if (cmdActions != null) {
-                            Collections.addAll(actions, cmdActions);
+                        try {
+                            DBEPersistAction[] cmdActions = fkm.makeCreateCommand((DBSTableForeignKey) foreignKey, options).getPersistActions(monitor, executionContext, options);
+                            if (cmdActions != null) {
+                                Collections.addAll(actions, cmdActions);
+                            }
+                        } catch (DBException e) {
+                            addReadError(actions, table, PART_FOREIGN_KEY + " " + foreignKey.getName(), e);
                         }
                     }
                 } catch (DBException e) {
-                    // Ignore primary keys
-                    log.debug(e);
+                    addReadError(actions, table, PART_FOREIGN_KEYS, e);
                 }
             }
             return actions.toArray(new DBEPersistAction[0]);
@@ -307,6 +327,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                 command.aggregateCommand(tcm.makeCreateCommand(column, options));
             }
         }
+        // The comments of the parts that can't be read go before the table's statements: keys, check constraints and foreign
+        // keys are declared inside CREATE TABLE, where a statement-level comment can't stand
         if (pkm != null && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_UNIQUE_KEYS)) {
             try {
                 for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
@@ -316,8 +338,7 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                     command.aggregateCommand(pkm.makeCreateCommand(constraint, options));
                 }
             } catch (DBException e) {
-                // Ignore primary keys
-                log.debug(e);
+                addReadError(actions, table, PART_CONSTRAINTS, e);
             }
         }
         if (ccm != null) {
@@ -331,8 +352,7 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                     }
                 }
             } catch (DBException e) {
-                // Ignore check constraints
-                log.debug(e);
+                addReadError(actions, table, PART_CHECK_CONSTRAINTS, e);
             }
         }
         if (fkm != null && !CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS)) {
@@ -344,27 +364,41 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                     command.aggregateCommand(fkm.makeCreateCommand((DBSTableForeignKey) foreignKey, options));
                 }
             } catch (DBException e) {
-                // Ignore foreign keys
-                log.debug(e);
+                addReadError(actions, table, PART_FOREIGN_KEYS, e);
             }
         }
         if (im != null && table instanceof DBSTable && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_INDEXES)) {
             try {
                 for (DBSTableIndex index : CommonUtils.safeCollection(((DBSTable)table).getIndexes(monitor))) {
-                    if (!isIncludeIndexInDDL(monitor, index)) {
+                    // Deciding whether an index is in the DDL may read the server (its key constraints): only that index is missing
+                    try {
+                        if (!isIncludeIndexInDDL(monitor, index)) {
+                            continue;
+                        }
+                    } catch (DBException e) {
+                        addReadError(actions, table, PART_INDEX + " " + index.getName(), e);
                         continue;
                     }
                     command.aggregateCommand(im.makeCreateCommand(index, options));
                 }
             } catch (DBException e) {
-                // Ignore indexes
-                log.debug(e);
+                addReadError(actions, table, PART_INDEXES, e);
             }
         }
         addExtraDDLCommands(monitor, table, options, command);
         Collections.addAll(actions, command.getPersistActions(monitor, executionContext, options));
 
         return actions.toArray(new DBEPersistAction[0]);
+    }
+
+    private static void addReadError(
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull DBSEntity table,
+        @NotNull String part,
+        @NotNull DBException error
+    ) {
+        log.debug("Can't read " + part + " of the table DDL", error);
+        actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(table.getDataSource(), part, error));
     }
 
     private boolean skipObject(Object object) {
