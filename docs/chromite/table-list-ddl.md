@@ -1,0 +1,65 @@
+# 여러 테이블·뷰의 DDL 순서
+
+## 목적
+
+테이블·뷰를 여러 개 골라 만든 DDL(Generate SQL ▸ DDL, Script as ▸ CREATE To, Copy Special ▸ DDL)을 빈 데이터베이스에서 그대로 실행하면 같은
+개체가 만들어지게 한다. 전에는 테이블마다 그 테이블의 DDL 전체를 외래 키 순서로 써서, 테이블에 딸린 개체가 뒤에 만드는 테이블·뷰를 쓰면 실행되지
+않았다. PostgreSQL 17에서 테이블 `t`, `t_log`, 뷰 `v_log`를 고르면 `t`의 DDL 안에 있는 다음이 `CREATE TABLE t_log`보다 앞에 나와
+"relation … does not exist"로 실패했다.
+
+- 규칙 `ON UPDATE TO t DO ALSO INSERT INTO t_log …`
+- 제약 트리거 `CREATE CONSTRAINT TRIGGER … ON t FROM t_log …`
+- 정책 `USING (id IN (SELECT t_id FROM t_log))`, `USING (id IN (SELECT t_id FROM v_log))`(뷰는 늘 테이블 뒤)
+- 파티션을 함께 쓰면(Generate SQL의 파티션 옵션) 파티션의 정책도 같다
+
+## 구조
+
+| 번들 | 클래스 | 역할 |
+|---|---|---|
+| `model` | `DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS`, `OPTION_DDL_ONLY_ATTACHED_OBJECTS` | 테이블·뷰의 DDL 옵션: 딸린 개체(다른 개체를 이름으로 쓸 수 있고 그 개체의 다른 DDL이 기대지 않는 것)를 빼거나 그것만 쓴다. 두 옵션을 받는 개체는 `DBPScriptObjectExt2.supportsObjectDefinitionOption`으로 알린다 |
+| `model` | `DBStructUtils.generateTableListDDL` | 여러 테이블·뷰의 DDL. 아래 "순서"대로 쓴다 |
+| `model` | `ModelMessages.struct_utils_object_ddl_attached_objects` | 딸린 개체 단락의 이름 줄(`-- s.t attached objects`, 한국어 `딸린 개체`). "추가 DDL 정보" 연결 옵션이 켜져 있을 때만 쓴다(다른 이름 줄과 같음) |
+| `ext.postgresql` | `PostgreTableReal.supportsObjectDefinitionOption` | 테이블(파티션·외부 테이블 포함)·뷰·구체화된 뷰가 두 옵션을 받는다 |
+| `ext.postgresql` | `PostgreTableManagerBase.addObjectExtraActions`, `getTableDDL` | 테이블의 딸린 개체는 트리거·규칙·정책이다. 빼기 옵션이면 셋을 빼고(`ENABLE ROW LEVEL SECURITY`는 남음), 그것만 쓰기 옵션이면 테이블 DDL이 쓰는 그대로(DDL 원본일 때만, PostgreSQL 옵션 `OPTION_DDL_SKIP_TRIGGERS`·`_RULES`·`_POLICIES`가 뺀 것 빼고) 셋과 DDL에 넣는 파티션의 것만 쓴다 |
+| `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰의 딸린 개체는 트리거와 규칙이다. 빼기 옵션이면 둘을 빼고, 그것만 쓰기 옵션이면 뷰 DDL이 쓰는 그대로 둘만 쓴다 |
+
+## 순서
+
+1. 외래 키가 없는 테이블, 그다음 외래 키 순서의 테이블(전과 같음).
+2. 서로 참조하는 테이블: 외래 키를 뺀 DDL, 그다음 외래 키(전과 같음).
+3. 뷰(고른 순서, 전과 같음).
+4. 딸린 개체: 위에서 쓴 순서대로 테이블·뷰마다 그것만 쓰기 옵션의 DDL. 없으면 그 테이블·뷰는 이 단락에 나오지 않는다.
+
+딸린 개체 단락은 개체를 둘 이상 골랐을 때만 따로 쓴다. 하나만 고르면 그 개체의 DDL 전체가 전과 같이 나온다.
+
+## 설계 결정과 이유
+
+- **외래 키처럼 옵션 두 개로.** 이 경로는 이미 서로 참조하는 테이블의 외래 키를 `OPTION_DDL_SKIP_FOREIGN_KEYS`·`OPTION_DDL_ONLY_FOREIGN_KEYS`로 떼어
+  뒤에 쓴다. 딸린 개체도 같은 모양(빼기·그것만 쓰기, 개체가 받는지 묻기)으로 떼어, 공용 경로에 드라이버별 분기를 두지 않는다. 받지 않는 개체의 DDL은
+  전과 같다.
+- **모든 테이블과 뷰 뒤에.** 딸린 개체는 고른 어느 테이블·뷰든 쓸 수 있고, 그 개체의 다른 DDL이나 다른 테이블·뷰는 딸린 개체에 기대지 않는다. 정책이
+  뷰를 읽을 수 있고 뷰는 테이블 뒤에 쓰므로 뷰 뒤에 둔다. 뷰의 규칙도 같은 까닭으로 함께 뒤로 간다(다른 뷰를 쓰는 뷰 규칙).
+- **하나만 고르면 그대로.** 개체 하나의 DDL에는 그 개체 말고 만들 것이 없어 떼어도 실행 결과가 같다. DDL 탭, View DDL, Agent의 DDL 도구,
+  테이블 하나를 고른 Generate SQL은 전과 같은 글을 보인다.
+- **PostgreSQL 옵션을 그대로 따른다.** 스키마 DDL([postgresql-schema-ddl.md](postgresql-schema-ddl.md))은 테이블 목록을 이 경로로 쓰면서 트리거·규칙·
+  정책을 PostgreSQL 옵션으로 빼고 루틴 뒤에 따로 쓴다. 그것만 쓰기 옵션도 그 옵션이 뺀 것을 쓰지 않으므로 딸린 개체 단락이 비고, 스키마 DDL은 전과 같다.
+  스키마 DDL의 뷰는 하나씩 이 경로를 지나므로 떼지 않는다.
+- **단락이 빈 개체는 이름 줄도 없다.** 딸린 개체 글은 개체의 `getObjectDefinitionText`로 직접 읽는다. `DBStructUtils.getTableDDL`은 빈 글이면 테이블
+  관리자로 DDL 전체를 다시 만들기 때문이다.
+
+## 다른 드라이버
+
+- 다른 드라이버는 두 옵션을 받지 않아 글이 바이트까지 전과 같다.
+- MySQL·MariaDB(`SHOW CREATE TABLE`)와 SQL Server(테이블 관리자)의 테이블 DDL에는 트리거가 없다. 트리거는 Triggers 폴더의 개체로 따로 고른다.
+  그 트리거를 함께 고른 Generate SQL은 테이블·뷰만 고른 경우가 아니어서 개체마다 정의를 쓴다(`SQLGeneratorDDL`).
+- Oracle 테이블 DDL(`DBMS_METADATA`)은 트리거를 함께 쓴다. Oracle은 본문의 이름을 만들 때 확인하지 않고 트리거를 "컴파일 오류와 함께" 만든 뒤 처음 쓸 때
+  다시 컴파일하므로, 뒤에 만드는 테이블을 쓰는 트리거도 스크립트를 멈추지 않는다. 그래서 옵션을 받게 하지 않았다(확인하지 않음, 코드로 판단).
+
+## upstream 대비 변경점
+
+upstream은 테이블마다 그 DDL 전체(트리거·규칙·정책 포함)를 외래 키 순서로 썼다. 딸린 개체 옵션과 끝의 단락은 Chromite에서 넣었다.
+
+## 변경 이력
+
+- 2026-12-20 딸린 개체(PostgreSQL 트리거·규칙·정책)를 모든 테이블·뷰 뒤에 씀: 옵션 `OPTION_DDL_SKIP_ATTACHED_OBJECTS`·`OPTION_DDL_ONLY_ATTACHED_OBJECTS`,
+  PostgreSQL 테이블·뷰가 받음(결함 529)

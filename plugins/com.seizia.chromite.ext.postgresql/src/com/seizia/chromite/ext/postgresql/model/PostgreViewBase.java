@@ -61,7 +61,10 @@ import java.util.Map;
  * the DDL tab, View DDL, Generate SQL), as the table's are, and not with {@link PostgreTableManagerBase#OPTION_DDL_SKIP_RULES}:
  * the schema DDL writes them at its end, after the objects their actions name. The triggers are left out with
  * {@link PostgreTableManagerBase#OPTION_DDL_SKIP_TRIGGERS}: Modify replaces the view's own statement only, and its triggers
- * stay on the view ({@code CREATE TRIGGER} again fails with "already exists").
+ * stay on the view ({@code CREATE TRIGGER} again fails with "already exists"). The triggers and rules are the view's attached
+ * objects: {@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS} leaves both out and
+ * {@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS} writes only them, so the DDL of several tables and views writes them
+ * after all of them.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; when it had been read before the rename, Modify wrote
@@ -73,6 +76,8 @@ import java.util.Map;
  *   (defect 526, docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-20 Chromite: {@link PostgreTableManagerBase#OPTION_DDL_SKIP_TRIGGERS} leaves the triggers out; Modify of a view
  *   with an INSTEAD OF trigger wrote {@code create trigger} again and failed (defect 527, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the triggers and rules are left out or written alone with the attached object options (defect 529,
+ *   docs/chromite/table-list-ddl.md).
  */
 public abstract class PostgreViewBase extends PostgreTableReal implements DBSView {
 
@@ -127,6 +132,15 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS)) {
+            // Only the triggers and rules, as the view's DDL writes them
+            List<DBEPersistAction> attachedActions = new ArrayList<>();
+            if (isPersisted()) {
+                addAttachedObjectActions(monitor, attachedActions, options);
+            }
+            return attachedActions.isEmpty() ? "" : SQLUtils.generateScript(
+                getDataSource(), attachedActions.toArray(new DBEPersistAction[0]), false);
+        }
         boolean needRefresh = false;
         if (options != null) {
             needRefresh = CommonUtils.toBoolean(options.get(DBPScriptObject.OPTION_REFRESH));
@@ -168,22 +182,8 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
             }
 
         }
-        if (isPersisted()) {
-            Collection<PostgreTrigger> triggers = CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS)
-                ? List.of() : getTriggers(monitor);
-            if (!CommonUtils.isEmpty(triggers)) {
-                if (getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO)) {
-                    actions.add(new SQLDatabasePersistActionComment(getDataSource(), "View Triggers"));
-                }
-                for (PostgreTrigger trigger : triggers) {
-                    actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
-                }
-            }
-            if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)
-                && !CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_RULES)) {
-                PostgreTableManagerBase.addRuleActions(monitor, this, actions, options,
-                    getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO));
-            }
+        if (isPersisted() && !CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS)) {
+            addAttachedObjectActions(monitor, actions, options);
         }
         if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_PERMISSIONS)) {
             PostgreUtils.getObjectGrantPermissionActions(monitor, this, actions, options);
@@ -196,6 +196,32 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
         }
 
         return ddl.toString();
+    }
+
+    /**
+     * The view's attached objects in its DDL: its triggers (without {@link PostgreTableManagerBase#OPTION_DDL_SKIP_TRIGGERS}),
+     * then its rules (for a DDL source, without {@link PostgreTableManagerBase#OPTION_DDL_SKIP_RULES}).
+     */
+    private void addAttachedObjectActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        Collection<PostgreTrigger> triggers = CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS)
+            ? List.of() : getTriggers(monitor);
+        if (!CommonUtils.isEmpty(triggers)) {
+            if (getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO)) {
+                actions.add(new SQLDatabasePersistActionComment(getDataSource(), "View Triggers"));
+            }
+            for (PostgreTrigger trigger : triggers) {
+                actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
+            }
+        }
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)
+            && !CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_RULES)) {
+            PostgreTableManagerBase.addRuleActions(monitor, this, actions, options,
+                getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO));
+        }
     }
 
     private String fetchViewQueryResultIfItNull(JDBCSession session) throws SQLException, DBException {

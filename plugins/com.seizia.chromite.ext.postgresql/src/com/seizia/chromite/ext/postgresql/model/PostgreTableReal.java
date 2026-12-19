@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPObjectStatistics;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -51,6 +52,13 @@ import java.util.List;
 
 /**
  * PostgreTable base
+ *
+ * 설계: tables and views have triggers and rules (tables also policies), which name other objects and which nothing else in
+ * their DDL needs. They answer the attached object options ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS}), so the
+ * DDL of several tables and views writes them after all of them.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: supports the attached object options (defect 529, docs/chromite/table-list-ddl.md).
  */
 public abstract class PostgreTableReal extends PostgreTableBase implements DBPObjectStatistics
 {
@@ -94,6 +102,16 @@ public abstract class PostgreTableReal extends PostgreTableBase implements DBPOb
     @Nullable
     public TriggerCache getTriggerCache() {
         return triggerCache;
+    }
+
+    @Override
+    public boolean supportsObjectDefinitionOption(@NotNull String option) {
+        // The triggers, rules and policies: the table's DDL (PostgreTableManagerBase) and the view's (PostgreViewBase) leave
+        // them out or write only them
+        if (DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS.equals(option) || DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS.equals(option)) {
+            return true;
+        }
+        return super.supportsObjectDefinitionOption(option);
     }
 
     @Property(category = DBConstants.CAT_STATISTICS, viewable = true, order = 22)

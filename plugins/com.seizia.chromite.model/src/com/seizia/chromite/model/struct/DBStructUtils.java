@@ -80,6 +80,9 @@ import java.util.stream.Stream;
  *   The check of the last line missed a comment after code on the same line ("-- note;") and left a statement followed by a
  *   comment line without its delimiter (a SQL Server view kept with a trailing comment) (defect 517,
  *   docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: {@link #generateTableListDDL} writes the attached objects of the tables and views (PostgreSQL triggers,
+ *   rules, policies) after all of them; a rule, trigger or policy that named a table or view written later made the script fail
+ *   (defect 529, docs/chromite/table-list-ddl.md).
  */
 public final class DBStructUtils {
 
@@ -204,6 +207,13 @@ public final class DBStructUtils {
         return generateTableDDL(monitor, table, options, addComments);
     }
 
+    /**
+     * The DDL of several tables and views as one script that runs in this order: the tables in foreign key order, the tables
+     * that refer to each other in a cycle (their foreign keys separately where the table can leave them out), the views, then
+     * the objects attached to the tables and views ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS}). The attached
+     * objects (PostgreSQL triggers, rules, policies) may name any table or view of the list, so with more than one object they
+     * come after all of them; with one object the DDL is the object's whole DDL, as before.
+     */
     public static <T extends DBSEntity> void generateTableListDDL(
         @NotNull DBRProgressMonitor monitor,
         @NotNull StringBuilder sql,
@@ -213,19 +223,35 @@ public final class DBStructUtils {
     ) throws DBException {
         List<T> goodTableList = new ArrayList<>();
         List<T> cycleTableList = new ArrayList<>();
+        List<T> goodCycleTableList = new ArrayList<>();
         List<T> viewList = new ArrayList<>();
 
         DBStructUtils.sortTableList(monitor, tablesOrViews, goodTableList, cycleTableList, viewList);
 
+        // The tables and views whose attached objects are written after all tables and views
+        Set<T> attachedObjectsLater = new HashSet<>();
+        if (tablesOrViews.size() > 1) {
+            for (T table : tablesOrViews) {
+                if (
+                    table instanceof DBPScriptObject &&
+                    table instanceof DBPScriptObjectExt2 so2 &&
+                    so2.supportsObjectDefinitionOption(DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS) &&
+                    so2.supportsObjectDefinitionOption(DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS))
+                {
+                    attachedObjectsLater.add(table);
+                }
+            }
+        }
+
         // Good tables: generate full DDL
         for (T table : goodTableList) {
             sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-            addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
+            addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
+                SQLUtils.getDialectFromObject(table));
         }
         {
             // Cycle tables: generate CREATE TABLE and CREATE FOREIGN KEY separately
             // This doesn't work if table implementation doesn't support DDL restructure
-            List<T> goodCycleTableList = new ArrayList<>();
             for (T table : cycleTableList) {
                 if (
                     table instanceof DBPScriptObjectExt2 so2 &&
@@ -240,14 +266,16 @@ public final class DBStructUtils {
             if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS, true)) {
                 for (T table : goodCycleTableList) {
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
+                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
+                        SQLUtils.getDialectFromObject(table));
                 }
             } else {
                 Map<String, Object> optionsNoFK = new HashMap<>(options);
                 optionsNoFK.put(DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS, true);
                 for (T table : goodCycleTableList) {
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsNoFK, addComments), SQLUtils.getDialectFromObject(table));
+                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, optionsNoFK, attachedObjectsLater), addComments),
+                        SQLUtils.getDialectFromObject(table));
                 }
                 Map<String, Object> optionsOnlyFK = new HashMap<>(options);
                 optionsOnlyFK.put(DBPScriptObject.OPTION_DDL_ONLY_FOREIGN_KEYS, true);
@@ -260,18 +288,56 @@ public final class DBStructUtils {
             // the rest - tables which can't split their DDL
             for (T table : cycleTableList) {
                 sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
+                addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
+                    SQLUtils.getDialectFromObject(table));
             }
         }
         // Views: generate them after all tables.
         // TODO: find view dependencies and generate them in right order
         for (T table : viewList) {
             String objectNameComment = getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_source);
-            String tableDDL = DBStructUtils.getTableDDL(monitor, table, options, addComments);
+            String tableDDL = DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments);
             sql.append(objectNameComment);
             addDDLLine(sql, withoutObjectNameComment(tableDDL, objectNameComment), SQLUtils.getDialectFromObject(table));
         }
+        // Attached objects: once every table and view they may name exists, in the order of their tables and views
+        if (!attachedObjectsLater.isEmpty()) {
+            Map<String, Object> optionsOnlyAttached = new HashMap<>(options);
+            optionsOnlyAttached.put(DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS, true);
+            List<T> writtenTables = new ArrayList<>(goodTableList);
+            writtenTables.addAll(goodCycleTableList);
+            writtenTables.addAll(cycleTableList);
+            writtenTables.addAll(viewList);
+            for (T table : writtenTables) {
+                if (!attachedObjectsLater.contains(table)) {
+                    continue;
+                }
+                // The object's own text: an empty one means it has none (getTableDDL would generate the whole DDL instead)
+                String attachedDDL = ((DBPScriptObject) table).getObjectDefinitionText(monitor, optionsOnlyAttached);
+                if (!CommonUtils.isEmptyTrimmed(attachedDDL)) {
+                    sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_attached_objects));
+                    addDDLLine(sql, attachedDDL, SQLUtils.getDialectFromObject(table));
+                }
+            }
+        }
         monitor.done();
+    }
+
+    /**
+     * The options of the DDL of a table or view of a list: without its attached objects when the list writes them after all
+     * tables and views.
+     */
+    private static Map<String, Object> getDefinitionOptions(
+        @NotNull DBSEntity table,
+        Map<String, Object> options,
+        @NotNull Set<? extends DBSEntity> attachedObjectsLater
+    ) {
+        if (!attachedObjectsLater.contains(table)) {
+            return options;
+        }
+        Map<String, Object> definitionOptions = new HashMap<>(options);
+        definitionOptions.put(DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS, true);
+        return definitionOptions;
     }
 
     /**
