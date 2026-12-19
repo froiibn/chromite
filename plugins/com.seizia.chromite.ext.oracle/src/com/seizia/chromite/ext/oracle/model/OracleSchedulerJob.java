@@ -48,6 +48,13 @@ import java.util.StringJoiner;
 
 /**
  * Oracle scheduler job
+ *
+ * 설계(Chromite): 새로 고침은 스키마의 작업 캐시({@link OracleSchema.SchedulerJobCache})가 자기 행을 다시 읽어 이 객체에 복사한다.
+ * 서버에 없으면 null을 주어 노드가 빠지고, 지우고 다시 만든 작업은 새 정의를 보인다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 새로 고침이 캐시로 자기 행을 다시 읽음, 지워졌으면 null. 전에는 캐시에서 빼고 옛 객체를 주어 노드와 옛 속성이 남았다
+ *   (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class OracleSchedulerJob extends OracleSchemaObject implements OracleStatefulObject, DBPScriptObject, DBPRefreshableObject {
 
@@ -817,10 +824,10 @@ public class OracleSchedulerJob extends OracleSchemaObject implements OracleStat
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         OracleSchema schema = getSchema();
-        if (schema != null) {
-            schema.getSchedulerJobCache().removeObject(this, false);
+        if (schema == null) {
+            return this;
         }
-        return this;
+        return schema.getSchedulerJobCache().refreshObject(monitor, schema, this);
     }
 
     public static class OracleSchedulerJobModifyValueValidator implements IPropertyValueValidator<OracleSchedulerJob, Object> {

@@ -52,6 +52,13 @@ import java.util.stream.Stream;
 
 /**
  * Oracle abstract partition
+ *
+ * 설계(Chromite): 파티션은 테이블 클래스를 물려받지만 스키마의 테이블 캐시에 없다. 그래서 새로 고침은 테이블의 파티션 캐시로,
+ * 하위 파티션은 파티션의 하위 파티션 목록으로 다시 읽는다({@link #refreshObject}).
+ *
+ * 변경 이력:
+ * - 2026-12-20 새로 고침이 테이블 캐시 대신 파티션 캐시·하위 파티션 목록을 읽음. 테이블 캐시가 null(지워짐)을 주어 있는 파티션의
+ *   노드도 빠졌다 (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class OracleTablePartition extends OracleTablePhysical implements DBSTablePartition, DBPImageProvider {
 
@@ -490,9 +497,21 @@ public class OracleTablePartition extends OracleTablePhysical implements DBSTabl
             .append(")");
     }
 
+    /**
+     * A partition is read again through its table's partition cache, not through the schema's table cache that the table
+     * classes refresh through (that cache has no partitions, so every partition was "gone"). A subpartition has no cache of
+     * its own: its partition's list is read again and the subpartition of the same name is given.
+     *
+     * @return the refreshed partition, or null if the server no longer has it
+     */
+    @Nullable
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         subPartitions = null;
-        return super.refreshObject(monitor);
+        if (partitionParent != null) {
+            partitionParent.subPartitions = null;
+            return DBUtils.findObject(partitionParent.getSubPartitions(monitor), getName());
+        }
+        return parent.refreshPartition(monitor, this);
     }
 }
