@@ -577,6 +577,48 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   공용 모델 코드라 고치지 않았다. MariaDB·MySQL 뷰는 주석을 저장하지 않는다.
 - 회귀 테스트는 실행하지 않았다.
 
+### PostgreSQL 스크립트 나누기: BEGIN ATOMIC 본문과 달러 따옴표 본문 (2026-12-20)
+
+**결함(522, 520에서 발견):** psql에서는 되는 스크립트가 쿼리 창 스크립트 실행(F5)·현재 문장(Ctrl+Enter)·DDL 탭·Generate SQL 글에서 잘못 나뉘었다.
+1. SQL 표준 본문(`CREATE FUNCTION|PROCEDURE … BEGIN ATOMIC … END`, PostgreSQL 14)이 본문 안의 `;`마다 나뉘었다(함수 둘째 문장이 있으면 2문장, 프로시저 3문장).
+   첫 조각이 `syntax error at end of input`(42601)으로 실패했다.
+2. 기본 설정("`$$`를 코드 블록으로")에서 본문 안 `--` 주석이 같은 줄의 닫는 꼬리표를 가렸다(`AS $$ SELECT 1; -- 메모 $$;`, `… END; -- 메모 $function$;`).
+   본문이 닫히지 않아 뒤 문장이 모두 한 문장으로 합쳐졌다.
+
+**근본 원인:**
+- PostgreSQL 방언에는 블록이 없다(`BLOCK_BOUND_KEYWORDS`가 비어 있음). `BEGIN`을 블록 낱말로 더할 수 없다: `BEGIN;`·`BEGIN ISOLATION LEVEL …`은 트랜잭션 시작이다.
+  그래서 `BEGIN ATOMIC` 본문 안의 `;`에서 문장이 끝났다.
+- 코드 블록 방식에서 `SQLDollarQuoteRule`은 여는 꼬리표만 토글 토큰으로 돌려주고, 본문은 다른 규칙이 보통 SQL처럼 읽는다. 줄 주석 규칙은 줄 끝까지,
+  문자열·블록 주석 규칙은 닫는 글자까지 읽으므로 그 안에 든 닫는 꼬리표를 넘어갔다. 서버에게 본문은 문자열이라 그 안의 무엇도 주석이 아니고, 꼬리표가
+  어디에 있든 본문을 닫는다. 같은 원인: 본문 안의 문자열(`'…$$`), 블록 주석(`/* … $$`), 꼬리표에 붙은 낱말(`x$$`). 문자열 방식(`postgresql.dd.*.string`)은
+  본문을 한 토큰으로 읽어 이 결함이 없었다.
+
+**고친 것:**
+
+| 위치 | 바꾼 것 |
+|---|---|
+| `PostgreDialect.makeRoutineBodyPredicates` (새, 생성자에서) | `CREATE [OR REPLACE] FUNCTION\|PROCEDURE`로 시작한 문장에서만 `BEGIN ATOMIC`이 블록을 열고 `END`가 닫는다. `CASE`도 블록을 열어 `CASE … END`의 `END`가 본문을 닫지 않는다. MySQL·Oracle 방언과 같은 건너뛸 토큰 조건이다 |
+| `TPRuleBasedScanner.enterQuotedBody` (새) | 규칙이 알린 본문 끝을 범위 끝처럼 다룬다: 본문 안의 어떤 토큰도 그 끝을 넘지 못하고, 스캔이 끝에 닿으면 거기서 닫는 꼬리표 토큰이 시작한다. 본문은 겹칠 수 있다 |
+| `SQLDollarQuoteRule` | 코드 블록 방식의 여는 꼬리표에서 같은 꼬리표를 찾아 본문 끝을 스캐너에 알린다. 닫는 꼬리표가 없으면 전과 같다(맨 바깥). 본문 안에서 그 본문이 끝나기 전에 닫히지 않는 꼬리표는 본문의 글자다 |
+| `SQLScriptParser` | 블록 토글이 연 본문 안의 토큰은 방언의 블록 조건에 넣지 않는다. PL/pgSQL 본문의 `END`가 위 조건으로 블록을 닫지 않게 한다 |
+
+- **조건을 생성자에서 만든 이유:** MySQL·Oracle은 연결할 때(`initDriverSettings`) 규칙 관리자로 낱말의 토큰 종류를 붙여 조건을 만든다. 여기 낱말은 종류 없이
+  글자만 맞춘다(따옴표 문자열·따옴표 이름은 따옴표가 붙어 맞지 않음). 그래서 연결 전에 만든 방언 객체에서도 같고, 다시 연결해도 같다.
+- **`BEGIN ATOMIC` 블록의 자리:** 조건의 머리가 `CREATE … FUNCTION|PROCEDURE`라 트랜잭션 명령(`BEGIN;`, `BEGIN WORK`, `BEGIN ISOLATION LEVEL …`, `START TRANSACTION`/`END`)과
+  `DO $$ … $$`·`$$` 본문 안의 `BEGIN`/`END`는 블록이 아니다.
+- **남은 것:** `BEGIN ATOMIC` 본문 안에서 따옴표 없이 `end`를 별칭으로 쓰면(`SELECT 1 AS end`) 본문이 거기서 끝난 것으로 읽힌다(서버도 예약어라 `AS "end"`를 권함,
+  서버가 돌려주는 정의 글은 따옴표를 붙인다). 닫히지 않은 맨 바깥 `$$`는 전처럼 코드 블록 방식에서 스크립트 끝까지 한 문장이다.
+
+**확인 (2026-12-20, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 시험 VM의 PostgreSQL 17·Oracle·SQL Server·MariaDB):**
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 실행 스크립트(ATOMIC 함수 4·프로시저 1, `--` 뒤 꼬리표 함수 3, PL/pgSQL `CASE … END CASE`, `BEGIN`/`COMMIT`, `BEGIN ISOLATION LEVEL`/`ROLLBACK`, `START TRANSACTION`/`END`, `DO` 둘, `CALL` 둘, 조회 둘) | 14문장, 쿼리 창 F5가 셋째 문장에서 42601 | 25문장(psql과 같음), 모두 실행, 함수 결과·행이 psql 실행과 같음, 열린 트랜잭션 없음 |
+| 나누기 스크립트(위 + `BEGIN WORK`, 소문자 `begin`/`end`, `RETURN` 본문, 따옴표 본문, 겹친 `CASE`와 문자열·주석 속 `END;`가 든 ATOMIC, 안쪽 `$q$`가 든 `$outer$`, 주석 속 `$$`) | 기본 14문장 / 문자열 방식 49문장 | 두 방식 모두 39문장, 두 방식의 결과가 같음. 문자열 방식에서 바뀐 것은 ATOMIC 문장뿐 |
+| Ctrl+Enter: ATOMIC 함수 첫 줄 / 본문 줄 / `--` 뒤 꼬리표 함수 / 그 뒤 조회 | 첫 조각 42601 / 본문 조각 42703 / 뒤 문장까지 합쳐 실행 / 합친 문장 실행 | 함수 전체 / 함수 전체 / 그 함수만 / 그 조회만 |
+| Oracle(`/` 블록, 패키지, 트리거, `q'[…]'`), SQL Server(`GO`, `BEGIN … END`, TRY/CATCH), MariaDB(`DELIMITER`, `BEGIN;`, 루틴) 스크립트 | 12·5·13문장 | 문장 목록과 줄마다 고른 문장이 바이트까지 같음 |
+| 다시 연결한 뒤 | — | 같은 나누기 |
+
 ## upstream 대비 변경점
 
 - SWT `SQLCommandInclude`(ui.editors.sql)는 SWT 프런트엔드와 함께 삭제되었다. 모델 번들에 같은 이름으로 다시 만들었다(편집기 대신 엔진, 현재 폴더 찾기 없음,
@@ -684,3 +726,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지 본문 나누기
 - 2026-12-01 "저장 루틴 DDL 글을 그대로 실행"의 "창의 DB는 숨겨 바꾸지 않는다"에 CREATE 대상·SQL 생성 ▸ DDL 창의 실행 기준을 더함(`chromite/scripting-create-own-session`,
   앱 변경 #199). 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 PostgreSQL `BEGIN ATOMIC … END` 본문을 한 문장으로 둠(방언 조건), 코드 블록 방식 `$$` 본문 안의 주석·문자열이 닫는 꼬리표를 가리지 않음(스캐너의
+  본문 끝)(결함 522, `chromite/defect-522-pg-parser-atomic-dollar`). "PostgreSQL 스크립트 나누기" 절 추가. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
+  기능: PostgreSQL 계열 연결의 모든 스크립트 나누기(쿼리 창 F5·Ctrl+Enter, 커서부터 실행, `@include`, 작업의 스크립트 실행, Agent 실행 도구, DDL 탭·Generate
+  SQL 글의 실행), 달러 따옴표를 코드 블록으로 읽는 DuckDB·Snowflake·Vertica의 나누기, 매개변수 찾기(`DefaultSQLQueryParameterParser`)
