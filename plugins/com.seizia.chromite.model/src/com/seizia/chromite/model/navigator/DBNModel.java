@@ -73,6 +73,8 @@ import java.util.stream.Collectors;
  *   MySQL/MariaDB 등)가 새로 고칠 때까지 지운 인덱스·트리거와 지운 테이블의 인덱스·트리거를 보였다. 되돌린 삭제(스크립트 미리 보기에서 취소)가
  *   그 폴더들로 돌아오도록 추가 쪽도 읽은 폴더 중 캐시가 그 객체를 담는 폴더에 넣는다({@link #addObjectToListingFolders}).
  *   있는 노드만 다루고 아무것도 읽지 않는다 (앱 변경 386, docs/chromite/swing-explorer-object-actions.md)
+ * - 2026-12-19 {@link #removeObjectNodes}를 노드의 새로 고침이 객체가 서버에 없다고 볼 때도 부른다(DBNDatabaseNode#refreshNode, 결함 512,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class DBNModel {
 
@@ -613,7 +615,8 @@ public class DBNModel {
     }
 
     /**
-     * Removes the nodes of a database object the model removed (dropped, or a creation undone): every node that shows the
+     * Removes the nodes of a database object the model removed (dropped, a creation undone, or found gone by a refresh of its
+     * node, {@link DBNDatabaseNode#refreshNode}): every node that shows the
      * object, and every node of an object that belongs to it (its parent chain reaches the object). An object can be shown
      * in several folders (a table's Indexes folder and the schema's virtual Indexes folder list the same index), and the
      * objects of a dropped table (its indexes and triggers) stay listed in such folders, where no event of their own comes.
