@@ -69,6 +69,8 @@ import java.util.regex.Pattern;
  * - 2026-12-19 Chromite: {@link #convertToBytes}가 {@link #convertToString}의 역이 되게 128 이상의 글자를 같은 바이트로 바꿈. 전에는
  *   {@code -(c-127)}로 바꿔 {@code Ñ}(0xD1)가 0xAE가 되었다(결함 492, docs/chromite/swing-grid-column-filters.md "이진 값")
  * - 2026-12-19 DataDam 요청에만 쓰던 {@code getProductUserAgent()}를 지움(작업 507, docs/chromite/datadam-removal.md)
+ * - 2026-12-19 Chromite: {@link #convertToBytes}가 0xFF보다 큰 글자를 {@link IllegalArgumentException}으로 거부함. 전에는 아래 바이트만
+ *   남겨 {@code 가}(U+AC00)가 0x00이 되었다(결함 510, docs/chromite/swing-grid-column-filters.md "이진 값")
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -178,14 +180,20 @@ public class GeneralUtils {
     /**
      * Converts string to byte array, one byte per char: the inverse of {@link #convertToString}, which shows byte b as
      * char b (ISO 8859-1). Bytes that it shows as a space (0x00-0x1F, 0x7F-0xA0) come back as 0x20.
-     * This is lossy for chars above 0xFF because it keeps only the low byte of each char.
+     * A char above 0xFF is no byte: keeping its low byte would make other bytes than the text shows.
+     *
+     * @throws IllegalArgumentException a char is above 0xFF
      */
     @NotNull
     public static byte[] convertToBytes(@NotNull String strValue) {
         int length = strValue.length();
         byte[] bytes = new byte[length];
         for (int i = 0; i < length; i++) {
-            bytes[i] = (byte) strValue.charAt(i);
+            char c = strValue.charAt(i);
+            if (c > 0xFF) {
+                throw new IllegalArgumentException("Character '" + c + "' at position " + (i + 1) + " is not a single byte (above U+00FF)");
+            }
+            bytes[i] = (byte) c;
         }
         return bytes;
     }
