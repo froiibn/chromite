@@ -63,7 +63,7 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
 | DB | 만드는 동작 (SWT 관리자) | 스크립트 모양 |
 |---|---|---|
 | SQL Server | `SQLServerProcedureManager.createOrReplaceProcedureQuery`(111행), `SQLServerViewManager.createOrReplaceViewQuery`, `SQLServerTableTriggerManager.createOrReplaceTriggerQuery`(71행): `SQLServerUtils.changeCreateToAlterDDL` | `USE <db>` / `GO` / `ALTER PROCEDURE·FUNCTION·VIEW·TRIGGER …` / `GO` |
-| PostgreSQL | `PostgreProcedureManager.createOrReplaceProcedureQuery`(116행, `pg_get_functiondef`), `PostgreViewManager.createOrReplaceViewQuery`(140행), `PostgreTriggerManager.createOrReplaceTriggerQuery`(94행) | `CREATE OR REPLACE FUNCTION·PROCEDURE·VIEW …;`, 트리거는 `DROP TRIGGER IF EXISTS …;` + `CREATE TRIGGER …;` |
+| PostgreSQL | `PostgreProcedureManager.createOrReplaceProcedureQuery`(116행, `pg_get_functiondef`), `PostgreViewManager.createOrReplaceViewQuery`(140행), `PostgreTriggerManager.createOrReplaceTriggerQuery`, `PostgreEventTriggerManager.createOrReplaceTriggerQuery` | `CREATE OR REPLACE FUNCTION·PROCEDURE·VIEW …;`, 트리거는 아래 "PostgreSQL 트리거·이벤트 트리거" |
 | MySQL/MariaDB | `MySQLProcedureManager.createOrReplaceProcedureQuery`(101행), `MySQLViewManager.createOrReplaceViewQuery` | `DROP PROCEDURE·FUNCTION IF EXISTS …;` + `DELIMITER $$` / `CREATE DEFINER=… BEGIN … END$$` / `DELIMITER ;`, 뷰는 `SHOW CREATE VIEW`의 `CREATE OR REPLACE … VIEW …;` |
 | Oracle | `OracleProcedureManager.createOrReplaceProcedureQuery`(96행), `OraclePackageManager`(헤더 + 본문), `OracleViewManager`, `OracleUtils.addSchemaChangeActions`(464행) | `ALTER SESSION SET CURRENT_SCHEMA=<스키마>;` + `CREATE OR REPLACE …` |
 
@@ -99,6 +99,32 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
   Oracle 규칙대로 알아본다(`OracleUtils.SOURCE_IDENTIFIER`). 2026-12-06 전에는 ASCII만 알아봐 이름이 한글로 시작하는 프로시저·함수·패키지의 Modify 글에
   `CREATE OR REPLACE`가 없어 F5가 ORA-00900이었고, 스크립트를 만들 때 본문 주석·중첩 루틴의 이름으로 탐색기의 개체 이름이 바뀌었다
   ([model-fixes.md](model-fixes.md) "Oracle 원본 글의 이름 (앱 변경 283)").
+
+### PostgreSQL 트리거·이벤트 트리거
+
+수정 글을 실행해도 트리거, 그 설명, 발동 상태(`tgenabled`·`evtenabled`: `O` 기본, `D` 사용 안 함, `R` 복제, `A` 항상)를 잃지 않게 만든다.
+`CREATE [EVENT] TRIGGER`는 늘 기본 상태로 만들고, 지운 트리거의 설명은 함께 지워지기 때문이다.
+
+| 개체 | 글 |
+|---|---|
+| 트리거, 서버 14 이상, 제약 트리거 아님 | `CREATE OR REPLACE TRIGGER …;` + 설명이 있으면 `COMMENT ON TRIGGER … IS '…';` + 기본 상태가 아니면 `ALTER TABLE … DISABLE TRIGGER …;`(`ENABLE REPLICA`·`ENABLE ALWAYS`) |
+| 제약 트리거, 서버 14 미만 | `DROP TRIGGER IF EXISTS …;` + `CREATE [CONSTRAINT] TRIGGER …;` + 같은 설명·상태 문장 |
+| 이벤트 트리거 | `DROP EVENT TRIGGER IF EXISTS …;` + `CREATE EVENT TRIGGER …;` + 설명이 있으면 `COMMENT ON EVENT TRIGGER … IS '…';` + 기본 상태가 아니면 `ALTER EVENT TRIGGER … DISABLE;`(`ENABLE REPLICA`·`ENABLE ALWAYS`) |
+
+- **`CREATE OR REPLACE TRIGGER`(PostgreSQL 14):** 서버는 같은 이름의 트리거를 제자리에서 바꾼다. OID와 설명이 남고, 글에 오류가 있으면 문장이 실패해도
+  옛 트리거가 그대로다. 그래서 고친 글이 실패해도 트리거를 잃지 않고, 쿼리 창의 DROP 확인도 뜨지 않는다. 발동 상태는 서버가 기본으로 되돌리므로
+  (PostgreSQL 17에서 확인) 상태 문장은 이 길에도 붙인다. 설명은 남지만 글이 그 트리거의 모습을 다 보이도록 붙인다.
+- **고르는 법:** 서버 버전(`isServerVersionAtLeast(14, 0)`, 계열 서버는 바탕이 된 PostgreSQL 버전을 알림)과 정의 글이다. `pg_get_triggerdef`는 제약 트리거를
+  `CREATE CONSTRAINT TRIGGER`로 쓰고 제약 트리거는 `OR REPLACE`가 없어(서버 오류 "is a constraint trigger") 글이 `CREATE TRIGGER`로 시작할 때만 바꾼다.
+  서식기가 바꾼 낱말의 대소문자는 따른다(`create or replace trigger`).
+- **설명·상태는 서버의 지금 값:** 수정은 정의를 새로 읽기(`OPTION_REFRESH`)로 읽는다. 그때 트리거는 `pg_get_triggerdef`와 함께 `tgenabled`·설명을, 이벤트 트리거는
+  `evtenabled`·설명을 다시 읽는다. 목록을 읽은 뒤 다른 세션이 상태나 설명을 바꿨어도 수정 글이 옛 값으로 되돌리지 않는다.
+- **DDL 탭:** 같은 정의를 쓴다. 기본 상태가 아니면 DDL 탭, SQL 생성 ▸ DDL, 테이블 DDL의 트리거 글 끝에 상태 문장이 붙는다(`OPTION_DDL_SOURCE`, 설명은 전처럼
+  `OPTION_INCLUDE_COMMENTS`). 정의 본문(`body`)은 `CREATE` 문장 하나로 남고, 수정 글은 관리자가 본문에 설명·상태를 붙여 만든다. 스키마 비교는 옵션 없이
+  읽으므로 비교 글은 바뀌지 않는다.
+- **지우고 다시 만드는 길의 원자성(남은 것):** 제약 트리거, 14 미만 서버, 이벤트 트리거는 `DROP` 뒤 `CREATE`가 실패하면 자동 커밋에서는 개체가 없어진다.
+  스크립트에 `BEGIN` … `COMMIT`을 넣으면 수동 커밋 세션의 열린 트랜잭션을 그 `COMMIT`이 사용자 모르게 커밋하므로 트랜잭션 안전 규칙(묻지 않고 커밋하지 않음)에
+  어긋나 넣지 않았다. 다른 길(`DO` 블록 안에 두 문장, 옛 트리거의 이름을 먼저 바꾸기)은 수정 글의 모양을 바꾸므로 결정을 기다린다.
 
 ### 템플릿 (New View/Procedure/Function)
 
@@ -203,9 +229,24 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - Script as ▸ ALTER To ▸ Clipboard: PostgreSQL 프로시저의 `CREATE OR REPLACE PROCEDURE …`가 클립보드에 들어감.
 - 저장 확인: 고친 Modify 창이 있는 채로 File ▸ 끝내기 → "다음 항목의 변경 내용을 저장하시겠습니까?"에 그 창이 나옴(다른 쿼리 창과 같음).
 - 메뉴: 프로시저 노드에서 Modify·Script as ▸ ALTER To가 켜지고 New …은 꺼짐, 폴더에서는 반대. 한국어(수정, ALTER 대상, 새 뷰…, 새 프로시저…, 새 함수…)와 영어 모두 잘리지 않음.
-- 확인하지 못한 것: macOS, SQL Server 데이터베이스 트리거(DB 수준), PostgreSQL 이벤트 트리거.
+- 확인하지 못한 것: macOS, SQL Server 데이터베이스 트리거(DB 수준). PostgreSQL 이벤트 트리거는 2026-12-19에 확인했다(아래 "확인 (2026-12-19, 결함 478)").
 - 범위 밖에서 본 것(고치지 않음): SQL Server에서 스키마를 새로 고치면(Object Explorer의 새로 고침도 같음) 테이블 아래 트리거 폴더가 빈다(연결을 다시 열면 보임).
   뷰 폴더에서 New Table…이 켜진다(`TableDesignSession.canCreateTable`이 뷰 클래스도 `DBSTable`로 봄).
+
+## 확인 (2026-12-19, 결함 478)
+
+PostgreSQL 17, 시험용 데이터베이스에 트리거(보통, 사용 안 함, 설명이 있는 것(따옴표 포함), `WHEN`이 있고 `ENABLE ALWAYS`인 것, 사용 안 함·설명이 있는
+제약 트리거, 전이 테이블(`REFERENCING NEW TABLE`)이 있고 `ENABLE REPLICA`·설명이 있는 문장 트리거)와 이벤트 트리거(사용 안 함, `ENABLE REPLICA`·설명,
+설명·`WHEN TAG`)를 두었다. 개체 탐색기의 Modify로 연 쿼리 창을 F5로 실행하고(DROP 확인 창은 실행), 두 번째 연결의 `pg_trigger`·`pg_event_trigger`·
+`obj_description`과 견주었다. PostgreSQL 14 미만 서버는 시험 VM에 없어 지우고 다시 만드는 길은 제약 트리거와 이벤트 트리거로만 확인했다.
+
+- 고치기 전: 함수 이름을 고친 수정 글을 실행하자 모든 트리거·이벤트 트리거의 설명이 지워지고 상태가 `O`가 되었다(사용 안 함·복제·항상 모두). 본문에 없는 함수를
+  쓴 글은 `DROP`만 실행되어 트리거가 없어졌다. DDL 탭에 상태 문장이 없었다.
+- 고친 뒤: 트리거 다섯은 `create or replace trigger`(OID 그대로), 제약 트리거와 이벤트 트리거는 지우고 만든 뒤 설명·상태 문장이 붙었다. 고친 글을 실행한 뒤
+  설명·상태·`evttags`가 모두 실행 전과 같고 고친 함수·태그가 들어갔다. 본문에 없는 함수를 쓴 글은 `create or replace`에서 실패하고 트리거(상태, OID 포함)가
+  그대로였다. 두 번째 연결에서 상태·설명을 바꾼 뒤 새로 고침 없이 연 수정 글과 DDL 탭이 바뀐 값을 썼다. 연결을 끊고 다시 연결한 뒤에도 같았다. DDL 탭의 글
+  (트리거 둘, 이벤트 트리거 하나)을 두 번째 연결에서 개체를 지운 뒤 실행하자(롤백) 상태와 설명까지 같게 만들어졌다.
+- 남은 것: 제약 트리거와 이벤트 트리거의 글에 오류가 있으면 `DROP`이 실행된 뒤 `CREATE`가 실패해 개체가 없어진다(위 "지우고 다시 만드는 길의 원자성").
 
 ## 남긴 것
 
@@ -258,3 +299,7 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
   트리거는 지운 뒤 옛 테이블에 만들다 실패했다(결함 476, `chromite/defect-476-pg-rename-leftovers`, [postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 수정·ALTER 대상·Go to Source·Go to Error(정의를 한 번 더 읽음; 새로 읽기를 따르는 모델은
   PostgreSQL 루틴·트리거·이벤트 트리거·뷰, SQL Server 뷰, 일반 드라이버 뷰).
+- 2026-12-19 PostgreSQL 트리거·이벤트 트리거의 수정 글: 서버 14 이상의 보통 트리거는 `CREATE OR REPLACE TRIGGER`, 모든 트리거·이벤트 트리거는 만든 뒤 설명과
+  발동 상태 문장을 붙이고, 정의를 새로 읽을 때 상태·설명도 다시 읽음. DDL 탭에도 상태 문장(위 "PostgreSQL 트리거·이벤트 트리거", 결함 478,
+  `chromite/defect-478-pg-trigger-modify`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 트리거·이벤트 트리거의 수정·ALTER 대상,
+  DDL 탭·SQL 생성 ▸ DDL·테이블 DDL, 트리거 설명 바꾸기(속성).

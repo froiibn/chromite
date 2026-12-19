@@ -42,11 +42,30 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * PostgreTriggerManager
+ *
+ * 설계: the change script of a saved trigger (Modify, Script as ALTER) must not lose the trigger, its comment or its firing
+ * state. From PostgreSQL 14 a plain trigger is replaced in place ({@code CREATE OR REPLACE TRIGGER}): the trigger keeps its OID
+ * and comment, and a failing statement leaves the old trigger as it was. Constraint triggers have no {@code OR REPLACE} and
+ * older servers have none at all, so they are dropped and created again. Either way the server makes the new trigger fire on
+ * origin, so the script ends with the comment and the firing state ({@link PostgreTrigger#getEnabledStateDDL}).
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@code CREATE OR REPLACE TRIGGER} from PostgreSQL 14, comment and firing state after the create. The
+ *   script always dropped and created the trigger again: the comment was gone, a disabled trigger came back enabled, and a
+ *   create that failed in auto-commit left no trigger (defect 478, docs/chromite/swing-source-editor.md).
  */
 public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, PostgreTableReal> implements DBEObjectRenamer<PostgreTrigger> {
+
+    /**
+     * The start of a plain {@code CREATE TRIGGER} statement. {@code pg_get_triggerdef} writes {@code CREATE CONSTRAINT TRIGGER}
+     * for a constraint trigger, which this does not match; the formatter may have changed the keywords' case.
+     */
+    private static final Pattern CREATE_TRIGGER = Pattern.compile("^(\\s*create)\\s+(trigger\\b)", Pattern.CASE_INSENSITIVE);
 
     @Override
     public boolean canCreateObject(@NotNull Object container) {
@@ -84,23 +103,61 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTrigger, PropertyHandler> command, @NotNull Map<String, Object> options) throws DBException {
         if (command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
-            actions.add(new SQLDatabasePersistAction(
-                "Comment trigger",
-                "COMMENT ON TRIGGER " + DBUtils.getQuotedIdentifier(command.getObject()) + " ON " + command.getObject().getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) +
-                    " IS " + SQLUtils.quoteString(command.getObject(), CommonUtils.notEmpty(command.getObject().getDescription()))));
+            actions.add(makeCommentAction(command.getObject()));
         }
+    }
+
+    @NotNull
+    private static SQLDatabasePersistAction makeCommentAction(@NotNull PostgreTrigger trigger) {
+        return new SQLDatabasePersistAction(
+            "Comment trigger",
+            "COMMENT ON TRIGGER " + DBUtils.getQuotedIdentifier(trigger) + " ON " + trigger.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) +
+                " IS " + SQLUtils.quoteString(trigger, CommonUtils.notEmpty(trigger.getDescription())));
     }
 
     @Override
     protected void createOrReplaceTriggerQuery(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull PostgreTrigger trigger, boolean create) {
-        if (trigger.isPersisted()) {
+        if (!trigger.isPersisted()) {
+            actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
+            return;
+        }
+        String replaceText = getCreateOrReplaceText(trigger);
+        if (replaceText != null) {
+            actions.add(new SQLDatabasePersistAction("Create or replace trigger", replaceText));
+        } else {
             actions.add(new SQLDatabasePersistAction(
                 "Drop trigger",
                 "DROP TRIGGER IF EXISTS " + DBUtils.getQuotedIdentifier(trigger) + " ON " + trigger.getTable().getFullyQualifiedName(DBPEvaluationContext.DDL)
             ));
+            actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
         }
+        // The created (or replaced) trigger fires on origin, and a dropped one took its comment with it
+        if (!CommonUtils.isEmpty(trigger.getDescription())) {
+            actions.add(makeCommentAction(trigger));
+        }
+        String enabledStateDDL = trigger.getEnabledStateDDL();
+        if (enabledStateDDL != null) {
+            actions.add(new SQLDatabasePersistAction("Set trigger state", enabledStateDDL));
+        }
+    }
 
-        actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getBody()));
+    /**
+     * The trigger's definition as {@code CREATE OR REPLACE TRIGGER} (PostgreSQL 14 and later), null where the server or the
+     * statement has no such form (constraint triggers).
+     */
+    @Nullable
+    private static String getCreateOrReplaceText(@NotNull PostgreTrigger trigger) {
+        String body = trigger.getBody();
+        if (body == null || !trigger.getDataSource().isServerVersionAtLeast(14, 0)) {
+            return null;
+        }
+        Matcher matcher = CREATE_TRIGGER.matcher(body);
+        if (!matcher.find()) {
+            return null;
+        }
+        // Keep the case the formatter gave the keywords
+        String orReplace = Character.isLowerCase(matcher.group(2).charAt(0)) ? "or replace" : "OR REPLACE";
+        return matcher.group(1) + " " + orReplace + " " + matcher.group(2) + body.substring(matcher.end());
     }
 
     @Override

@@ -19,12 +19,14 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -47,6 +49,8 @@ import java.util.Map;
  * catalog row ({@code pg_event_trigger}: the name, the event, the command tags of {@code WHEN TAG IN} and the function) and
  * keeps it for the next reads. It is written again when the trigger is renamed and when the DDL generator or Modify asks for
  * a refresh ({@link DBPScriptObject#OPTION_REFRESH}): the function's name in it follows a rename of the function or its schema.
+ * The DDL ends with the firing state when it is not origin ({@link #getEnabledStateDDL}); the body stays the CREATE statement.
+ * The state and the comment are read again on a refresh, so the DDL and Modify write the server's current ones.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; it was kept from the first read, so after a rename the DDL
@@ -56,6 +60,9 @@ import java.util.Map;
  *   It had no filter, so Modify (drop and create) made the trigger fire on every command of its event, and after a rename of
  *   its function's schema Modify dropped the trigger and failed to create it with the old schema name (defect 476,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the DDL ends with the firing state ({@link #getEnabledStateDDL}, also used by the Modify script),
+ *   and a refresh reads the state and the comment again; a disabled, replica or always event trigger's DDL and Modify created
+ *   it enabled on origin (defect 478, docs/chromite/swing-source-editor.md).
  */
 public class PostgreEventTrigger extends PostgreTriggerBase {
 
@@ -152,6 +159,9 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
         }
         // A refresh (the DDL generator and Modify ask for one) writes it again: the function or its schema may have been renamed
         if (CommonUtils.isEmpty(body) || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            if (isPersisted()) {
+                readStateAndComment(monitor);
+            }
             StringBuilder definition = new StringBuilder("CREATE EVENT TRIGGER ").append(getFullyQualifiedName(DBPEvaluationContext.DDL))
                 .append(" ON ").append(eventType);
             if (tags != null && tags.length > 0) {
@@ -171,8 +181,48 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
                 .append(" IS ")
                 .append(SQLUtils.quoteString(this, getDescription())).append(";");
         }
+        // The DDL creates the trigger enabled on origin: a disabled, replica or always trigger needs its state after it
+        String enabledStateDDL = getEnabledStateDDL();
+        if (enabledStateDDL != null && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
+            if (!ddl.toString().trim().endsWith(";")) {
+                ddl.append(";");
+            }
+            ddl.append("\n\n").append(enabledStateDDL).append(";");
+        }
 
         return ddl.toString();
+    }
+
+    /**
+     * {@code ALTER EVENT TRIGGER … DISABLE} (or {@code ENABLE REPLICA}/{@code ENABLE ALWAYS}) that gives the trigger its firing
+     * state after a {@code CREATE EVENT TRIGGER}; null when it fires on origin, as a created event trigger does.
+     */
+    @Nullable
+    public String getEnabledStateDDL() {
+        String clause = getEnabledStateClause();
+        return clause == null ? null : "ALTER EVENT TRIGGER " + DBUtils.getQuotedIdentifier(this) + " " + clause;
+    }
+
+    /**
+     * Reads the firing state and the comment again: the DDL and the Modify script write them after the definition, and another
+     * session may have changed them since the list was read.
+     */
+    private void readStateAndComment(@NotNull DBRProgressMonitor monitor) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read event trigger state");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT e.evtenabled,d.description FROM pg_catalog.pg_event_trigger e" +
+                 "\nLEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=e.oid AND d.objsubid=0" +
+                 "\nWHERE e.oid=?")) {
+            dbStat.setLong(1, objectId);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (dbResult.next()) {
+                    enabledState = JDBCUtils.safeGetString(dbResult, "evtenabled");
+                    description = JDBCUtils.safeGetString(dbResult, "description");
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
     }
 
     @Override
