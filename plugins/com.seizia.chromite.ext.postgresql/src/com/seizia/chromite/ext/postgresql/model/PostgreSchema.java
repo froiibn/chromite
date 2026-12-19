@@ -68,7 +68,8 @@ import java.util.stream.Collectors;
  * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 일반 캐시({@code JDBCObjectLookupCache.refreshObject})가 null을 주어
  * 노드가 빠진다.
  * 안의 개체를 포함한 스키마 DDL은 빈 데이터베이스에서 그대로 실행되는 순서로 쓴다: 형식(서로 쓰는 순서대로), 시퀀스, 트리거를 뺀 테이블, 뷰와
- * 루틴(서버가 기록한 의존 관계 순서), 테이블의 트리거. 트리거는 함수를, 뷰와 SQL 표준 본문의 루틴은 서로를 쓰기 때문이다. 서버가 다른 개체와
+ * 루틴(서버가 기록한 의존 관계 순서), 테이블의 트리거, 테이블과 뷰의 규칙. 트리거는 함수를, 뷰와 SQL 표준 본문의 루틴은 서로를, 규칙의 동작은
+ * 다른 테이블·뷰·함수를 쓰기 때문이다. 서버가 다른 개체와
  * 함께 만드는 개체(배열 형식, 관계의 행 형식, 다중 범위 형식, 범위 생성자 함수, identity·serial 열의 시퀀스)는 쓰지 않는다. 따로 만들면 그
  * 개체와 부딪친다.
  *
@@ -84,6 +85,8 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: 스키마 DDL이 빈 데이터베이스에서 실행되게 함. 독립 복합 형식을 쓰고, 형식을 서로 쓰는 순서로, 트리거를 루틴 뒤에,
  *   뷰와 루틴을 의존 관계 순서로 쓰며, 서버가 함께 만드는 형식·범위 생성자·열의 시퀀스를 뺀다. 첫 테이블의 이름 주석 앞에 줄을 바꾼다(결함 521,
  *   docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 테이블과 뷰의 규칙을 트리거 뒤에 씀. 테이블 DDL 안에서 뒤에 오는 테이블이나 함수를 부르는 규칙이 실패했다. 뷰의 순서는
+ *   {@code _RETURN} 규칙(뷰의 질의)만 보고 정한다(결함 525, docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -614,8 +617,8 @@ public class PostgreSchema implements
                 addDDLLine(sql, ext.getObjectDefinitionText(monitor, options));
             }
 */
-            // The order the script can run in (see the class comment): types, sequences, tables without their triggers, views
-            // and routines, triggers
+            // The order the script can run in (see the class comment): types, sequences, tables without their triggers and
+            // rules, views without their rules and routines, triggers, rules
             List<PostgreDataType> dataTypes = getDataTypesInCreateOrder(monitor);
             monitor.beginTask("Load data types", dataTypes.size());
             for (PostgreDataType dataType : dataTypes) {
@@ -648,6 +651,7 @@ public class PostgreSchema implements
                 }
                 Map<String, Object> tableOptions = new HashMap<>(options);
                 tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS, true);
+                tableOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_RULES, true);
                 StringBuilder tablesDDL = new StringBuilder();
                 DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), tablesDDL, allTables, tableOptions, false);
                 addDDLLine(sql, tablesDDL.toString());
@@ -656,11 +660,13 @@ public class PostgreSchema implements
             if (!monitor.isCanceled()) {
                 List<DBSObject> viewsAndRoutines = getViewsAndRoutinesInCreateOrder(monitor, views);
                 monitor.beginTask("Load views and procedures", viewsAndRoutines.size());
+                Map<String, Object> viewOptions = new HashMap<>(options);
+                viewOptions.put(PostgreTableManagerBase.OPTION_DDL_SKIP_RULES, true);
                 for (DBSObject object : viewsAndRoutines) {
                     monitor.subTask(object.getName());
                     if (object instanceof PostgreTableBase view) {
                         StringBuilder viewDDL = new StringBuilder();
-                        DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), viewDDL, List.of(view), new HashMap<>(options), false);
+                        DBStructUtils.generateTableListDDL(new SubTaskProgressMonitor(monitor), viewDDL, List.of(view), new HashMap<>(viewOptions), false);
                         addDDLLine(sql, viewDDL.toString());
                     } else if (object instanceof PostgreProcedure procedure) {
                         addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options));
@@ -672,7 +678,7 @@ public class PostgreSchema implements
                 }
                 monitor.done();
             }
-            // Only where the tables' DDL would have them: the table DDL writes its triggers for a DDL source only
+            // Only where the tables' DDL would have them: the table DDL writes its triggers and rules for a DDL source only
             if (!monitor.isCanceled() && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
                 for (PostgreTableBase table : allTables) {
                     List<DBEPersistAction> triggerActions = new ArrayList<>();
@@ -681,6 +687,18 @@ public class PostgreSchema implements
                         addDDLLine(sql,
                             DBStructUtils.getObjectNameComment(table, PostgreSQLMessages.schema_ddl_object_triggers) +
                             SQLUtils.generateScript(getDataSource(), triggerActions.toArray(new DBEPersistAction[0]), false));
+                    }
+                }
+                // The rules of the tables and views, once every table, view and routine their actions may name exists
+                List<PostgreTableBase> tablesAndViews = new ArrayList<>(allTables);
+                tablesAndViews.addAll(views);
+                for (PostgreTableBase table : tablesAndViews) {
+                    List<DBEPersistAction> ruleActions = new ArrayList<>();
+                    PostgreTableManagerBase.addRuleActions(monitor, table, ruleActions, options, false);
+                    if (!ruleActions.isEmpty()) {
+                        addDDLLine(sql,
+                            DBStructUtils.getObjectNameComment(table, PostgreSQLMessages.schema_ddl_object_rules) +
+                            SQLUtils.generateScript(getDataSource(), ruleActions.toArray(new DBEPersistAction[0]), false));
                     }
                 }
             }
@@ -739,7 +757,8 @@ public class PostgreSchema implements
 
     /**
      * The views (and materialized views) and routines of the schema in the order the schema DDL writes them: each after the
-     * views and routines of this schema it uses as the server records it (pg_depend: a view's query and its triggers' functions,
+     * views and routines of this schema it uses as the server records it (pg_depend: a view's query (its {@code _RETURN} rule;
+     * its other rules are written after the routines and do not count) and its triggers' functions,
      * a routine's SQL-standard body and its row type arguments and result, an aggregate's functions), otherwise the views first,
      * then the routines, each in the navigator's order. The routines the server makes with another object (the constructors of
      * a range and multirange type) are left out. A routine with a {@code $$} body records nothing it uses inside the body; it
@@ -779,6 +798,7 @@ public class PostgreSchema implements
                 "\nFROM pg_catalog.pg_depend d" +
                 "\nLEFT OUTER JOIN pg_catalog.pg_proc pr ON d.classid = 'pg_catalog.pg_proc'::regclass AND pr.oid = d.objid" +
                 "\nLEFT OUTER JOIN pg_catalog.pg_rewrite rw ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND rw.oid = d.objid" +
+                " AND rw.rulename = '_RETURN'" +
                 "\nLEFT OUTER JOIN pg_catalog.pg_trigger tg ON d.classid = 'pg_catalog.pg_trigger'::regclass AND tg.oid = d.objid" +
                 "\nLEFT OUTER JOIN pg_catalog.pg_type rt ON d.refclassid = 'pg_catalog.pg_type'::regclass AND rt.oid = d.refobjid" +
                 "\nWHERE d.deptype = 'n'" +

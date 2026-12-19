@@ -61,7 +61,8 @@ import java.util.stream.Collectors;
  * GRANT) writes each argument type as the data type model writes it in DDL ({@link PostgreDataType#getFullyQualifiedName}),
  * so it names the routine whatever the type names and the search path are; the navigator name keeps the short form.
  * The declaration the app writes itself ({@link #generateFunctionDeclaration}: a new routine, and servers that give no
- * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way.
+ * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way, and
+ * the SET values as pg_get_functiondef writes them ({@link #appendConfigurationInSQL}).
  * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
@@ -102,6 +103,9 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: an aggregate's text INITCOND is a string literal of the dialect, INITCOND '' is written, and MINITCOND
  *   is written; a quote in the value ended the literal (the DDL did not run), '' was left out (the aggregate started from NULL)
  *   and MINITCOND was never written (defect 524, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the SET values of the declaration the app writes are string literals of the dialect, a list value
+ *   (search_path) one literal per name; the value was put between quotes as it was, so a quote or a backslash broke the DDL, a
+ *   value with a unit (1d) was written bare, and a list became one name (defect 525, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -110,6 +114,15 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     private static final String MISSING_AGGREGATE_FUNCTION = "-";
     private static final String PARALLEL_SAFE_CODE = "s";
     private static final String PARALLEL_RESTRICTED_CODE = "r";
+
+    /**
+     * Configuration parameters whose value the server keeps as a list of names (GUC_LIST_QUOTE), the list pg_dump uses
+     * ({@code variable_is_guc_list_quote}).
+     */
+    private static final Set<String> LIST_CONFIGURATION_PARAMETERS = Set.of(
+        "local_preload_libraries", "search_path", "session_preload_libraries", "shared_preload_libraries", "temp_tablespaces",
+        "unix_socket_directories");
+    private static final Pattern CONFIGURATION_NUMBER = Pattern.compile("-?[0-9]+(\\.[0-9]+)?");
 
     protected static final String CAT_FLAGS = "Flags";
     protected static final String CAT_PROPS = "Properties";
@@ -793,26 +806,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         if (estRows > 0 && estRows != DEFAULT_EST_ROWS) {
             decl.append("\tROWS ").append(CommonUtils.niceFormatFloat(estRows)).append(lineSeparator);
         }
-        if (!ArrayUtils.isEmpty(config)) {
-            for (String configLine : config) {
-                int divPos = configLine.indexOf('=');
-                if (divPos != -1) {
-                    String paramName = configLine.substring(0, divPos);
-                    String paramValue = configLine.substring(divPos + 1);
-                    boolean isNumeric = true;
-                    try {
-                        Double.parseDouble(paramValue);
-                    } catch (NumberFormatException e) {
-                        isNumeric = false;
-                    }
-                    decl.append("\tSET ").append(paramName).append(" = ")
-                        .append(isNumeric ? paramValue : "'" + paramValue + "'")
-                        .append(lineSeparator);
-                } else {
-                    log.debug("Wrong function configuration parameter [" + configLine + "]");
-                }
-            }
-        }
+        appendConfigurationInSQL(decl, lineSeparator);
         String delimiter = "$$";// + getProcedureType().name().toLowerCase(Locale.ENGLISH) + "$";
         decl.append("AS ").append(delimiter).append("\n");
         if (!CommonUtils.isEmpty(functionBody)) {
@@ -821,6 +815,105 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         decl.append(delimiter).append(lineSeparator);
 
         return decl.toString();
+    }
+
+    /**
+     * The SET clauses of the declaration, one per configuration parameter of the routine ({@code proconfig}, kept as
+     * {@code name=value}), with the value as pg_get_functiondef and pg_dump write it: a string literal of the dialect, so that
+     * a quote or a backslash stays part of the value and a value with a unit (1d, 64MB) is not read as a number. A list value
+     * ({@link #LIST_CONFIGURATION_PARAMETERS}: search_path and the like) is kept by the server as a list of names, each
+     * double-quoted where needed; it is written as one literal per name, as one literal for the whole list would be one name.
+     * A plain number stays bare.
+     */
+    protected void appendConfigurationInSQL(@NotNull StringBuilder decl, @NotNull String lineSeparator) {
+        if (ArrayUtils.isEmpty(config)) {
+            return;
+        }
+        for (String configLine : config) {
+            int divPos = configLine.indexOf('=');
+            if (divPos == -1) {
+                log.debug("Wrong function configuration parameter [" + configLine + "]");
+                continue;
+            }
+            String paramName = configLine.substring(0, divPos);
+            String paramValue = configLine.substring(divPos + 1);
+            String valueInSQL = null;
+            if (LIST_CONFIGURATION_PARAMETERS.contains(paramName.toLowerCase(Locale.ENGLISH))) {
+                List<String> items = splitConfigurationList(paramValue);
+                if (items != null) {
+                    valueInSQL = items.stream().map(item -> SQLUtils.quoteString(this, item)).collect(Collectors.joining(", "));
+                } else {
+                    log.debug("Wrong list in function configuration parameter [" + configLine + "]");
+                }
+            } else if (CONFIGURATION_NUMBER.matcher(paramValue).matches()) {
+                valueInSQL = paramValue;
+            }
+            if (valueInSQL == null) {
+                valueInSQL = SQLUtils.quoteString(this, paramValue);
+            }
+            decl.append("\tSET ").append(paramName).append(" = ").append(valueInSQL).append(lineSeparator);
+        }
+    }
+
+    /**
+     * The names of a list value as the server keeps it (its {@code SplitGUCList}): separated by commas, each bare or
+     * double-quoted with {@code ""} for a quote inside. Null if the text is not such a list.
+     */
+    @Nullable
+    private static List<String> splitConfigurationList(@NotNull String value) {
+        List<String> items = new ArrayList<>();
+        int pos = skipWhitespace(value, 0);
+        if (pos == value.length()) {
+            return null;
+        }
+        while (true) {
+            StringBuilder item = new StringBuilder();
+            if (value.charAt(pos) == '"') {
+                pos++;
+                while (true) {
+                    int end = value.indexOf('"', pos);
+                    if (end < 0) {
+                        return null;
+                    }
+                    item.append(value, pos, end);
+                    pos = end + 1;
+                    if (pos < value.length() && value.charAt(pos) == '"') {
+                        item.append('"');
+                        pos++;
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                int start = pos;
+                while (pos < value.length() && value.charAt(pos) != ',' && !Character.isWhitespace(value.charAt(pos))) {
+                    pos++;
+                }
+                if (pos == start) {
+                    return null;
+                }
+                item.append(value, start, pos);
+            }
+            items.add(item.toString());
+            pos = skipWhitespace(value, pos);
+            if (pos == value.length()) {
+                return items;
+            }
+            if (value.charAt(pos) != ',') {
+                return null;
+            }
+            pos = skipWhitespace(value, pos + 1);
+            if (pos == value.length()) {
+                return null;
+            }
+        }
+    }
+
+    private static int skipWhitespace(@NotNull String value, int pos) {
+        while (pos < value.length() && Character.isWhitespace(value.charAt(pos))) {
+            pos++;
+        }
+        return pos;
     }
 
     @Override
