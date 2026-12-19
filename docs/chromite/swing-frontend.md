@@ -466,7 +466,8 @@ B단계는 `JSplitPane`만 쓴다. (2026-11-06 사용자가 끌어서 옮기기�
    연결 실패·취소(`DBInterruptedException`)는 연결 서비스가 이미 알렸으므로 다시 알리지 않는다.
 7. **새로 고침:** F5는 쿼리 실행용이라 쓰지 않고, Object Explorer 머리말의 Refresh 단추와 오른쪽 클릭 메뉴 "Refresh"로 한다.
    선택한 노드(없으면 연결 목록 전체)에 `DBNNode.refreshNode(monitor, …)`를 부른 뒤 자식을 다시 읽는다. 새로 고침이 조상 노드로 넘어가면 그 조상의 하위 트리를 다시 그린다.
-   아직 펼친 적 없는 노드는 자식을 읽으면 연결이 열리므로 다시 그리기만 한다.
+   자식을 읽지 않은 노드(잎, 펼친 적 없는 노드)는 객체만 다시 읽고 자식은 읽지 않는다. 연결되지 않은 연결 노드는 읽으면 연결이 열리므로
+   다시 그리기만 한다(아래 "Object Explorer 잎 노드의 새로 고침").
 8. **그리기는 DB를 읽지 않는다(2026-11-22, 앱 변경 #164).** 셀 렌더러(아이콘, 이름, 회색 보조 글자, 도구 설명, 기본값 굵게)는 모델이 메모리에 가진
    것만 쓴다. 렌더러는 Swing이 줄마다·그릴 때마다 부르므로, 거기서 서버를 읽으면 메타데이터 연결이 바쁠 때 창 전체가 멈추고 무효화와 겹치면 교착된다.
    아직 읽지 않은 값은 그리지 않고(기본 스키마는 보통 글꼴), 모델이 작업 스레드에서 읽은 뒤 그 가지를 다시 그릴 때 나타난다
@@ -4361,6 +4362,55 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
 대조가 보이듯 EDT에서 부르면 화면이 그동안 멈춘다. 그런 호출이 생기면 `readAndDispatchEvents`를 채우지 말고 그 일을 Job으로 옮긴다(Swing은 다른 스레드에서
 이벤트를 돌릴 수 없고, EDT에서 `SecondaryLoop`로 돌리면 그 사이 다른 이벤트가 같은 상태를 바꿀 수 있다).
 
+## Object Explorer 잎 노드의 새로 고침 (2026-12-19, 결함 513)
+
+Object Explorer의 Refresh(메뉴, 도구 막대, 트리의 F5)는 고른 노드의 객체를 서버에서 다시 읽는다. 노드 종류와 드라이버를 가리지 않는다.
+
+| 고른 노드 | Refresh |
+|---|---|
+| 자식을 읽은 노드(펼친 적 있음) | 전과 같음: `DBNNode.refreshNode` 뒤 자식을 다시 읽음(`loadChildren`) |
+| 자식을 읽지 않은 노드(잎: 시퀀스·인덱스·함수·제약 조건·트리거·형식 등, 펼친 적 없는 노드) | 작업(Job)에서 `DBNNode.refreshNode`만 부름(`refreshNodeObject`). 자식은 읽지 않아 접힌 채다 |
+| 연결되지 않은 연결 노드 | 다시 그리기만(읽으면 연결이 열림) |
+
+- **근본 원인:** `ObjectExplorerPanel.refreshSelection`이 새로 고칠지를 트리의 자식 읽기 상태(`LoadState.NOT_LOADED`)로 정했다. 그 상태는 "자식을 아직 안 읽음"일 뿐인데
+  "연결이 안 됨"의 뜻으로 써서, 잎과 펼친 적 없는 노드는 연결된 서버의 객체여도 다시 그리기만 했다. 그래서 다른 세션에서 바꾼 속성·DDL이 옛 값으로 남았다.
+  이제 "다시 읽을 수 있는가"는 노드의 연결 상태(`getDataSourceContainer().isConnected()`)로 정하고, 자식 읽기 상태는 "자식도 다시 읽는가"에만 쓴다.
+- **모델의 새로 고침을 그대로 씀:** Object Details의 Refresh, 펼친 노드의 Refresh와 같은 `DBNNode.refreshNode`다. 스스로 다시 읽을 수 없는 객체는 모델이
+  위 노드로 넘긴다(PostgreSQL 인덱스·제약 조건 → 테이블, SQL Server 시퀀스 → 스키마). 그때는 그 위 노드의 하위 트리를 모델이 가진 것으로 다시 보이며
+  펼침과 선택을 지킨다(`reloadLoadedSubtree`). 넘김은 모델이 정한다. 확인한 두 DB의 스키마 아래 객체는 많아야 스키마까지 넘어가고(두 DB의 스키마는
+  스스로 다시 읽음), 연결 전체를 새로 고치는 것은 연결 노드를 고른 때뿐이다.
+- 모델이 노드를 버렸으면(객체가 없어짐) 트리에서 뺀다. 모델이 아무것도 새로 고치지 않았는데 노드가 남아 있으면(이미 새로 고치는 중이라 잠김) 그대로 둔다.
+- 여러 개를 고르면 전처럼 첫 번째 고른 노드에 적용된다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "여러 개 선택").
+- 바뀐 파일: `ObjectExplorerPanel`(`refreshSelection`, 새 `refreshNodeObject`·`showNodeRefreshed`). 모델은 바꾸지 않았다.
+
+### 확인 (2026-12-19)
+
+시험 VM의 PostgreSQL 17과 SQL Server 2022, 시험 DB `chr_513`, 앱 안 시험 에이전트(OS 입력 없음). 노드를 고르고 Properties와 Object Details의 DDL을 읽은 뒤,
+앱 밖의 둘째 세션(컨테이너 안 `psql`·`sqlcmd`)에서 객체를 바꾸고 그 노드 하나에서 Refresh(탐색기의 Refresh 동작)를 누른 뒤 다시 읽었다.
+"전"은 `origin/command` e32a89b411 빌드, "후"는 이 변경의 빌드다. 둘째 세션 값은 Refresh 뒤 카탈로그에서 다시 읽은 서버 값이다.
+
+| DB | 노드(트리 상태) | 둘째 세션 | 전 | 후 |
+|---|---|---|---|---|
+| PostgreSQL | 시퀀스(잎) | `ALTER SEQUENCE … INCREMENT BY 5`, `COMMENT ON SEQUENCE` | Increment By 1, 주석 before, DDL `INCREMENT BY 1` | 5, after, `INCREMENT BY 5` |
+| | 인덱스(펼친 적 없음) | `COMMENT ON INDEX` | 주석 빈 값 | after |
+| | 테이블(펼친 적 없음) | `ADD COLUMN c2`, `COMMENT ON TABLE` | 주석 before, DDL에 c2 없음 | after, DDL에 `c2 int4 NULL` |
+| | 함수(펼친 적 없음) | 본문 바꿈 | DDL 새 본문(이 DB는 DDL을 늘 서버에서 읽음) | 같음 |
+| SQL Server | 시퀀스(잎) | `ALTER SEQUENCE … INCREMENT BY 5` | Increment 1 | 5 |
+| | 함수(펼친 적 없음) | `ALTER FUNCTION` | DDL `RETURN @a + 1` | `RETURN @a + 2` |
+| | 테이블(펼친 적 없음) | `ADD c2`, `MS_Description` | 설명 빈 값, DDL에 c2 없음 | after, DDL에 `c2 int NULL` |
+| 두 DB | 시퀀스·함수 둘을 고르고 Refresh | 시퀀스 7, 함수 본문 바꿈 | 시퀀스 1 | 시퀀스 7(첫 번째 고른 노드), 두 행 선택 그대로 |
+
+- 넘긴 새로 고침(PostgreSQL 인덱스 → 테이블, SQL Server 시퀀스 → 스키마) 뒤에도 펼친 폴더(테이블의 Indexes, 스키마의 Functions·Sequences)와 고른 행이 그대로였다.
+- 잎·펼친 적 없는 노드는 Refresh 뒤에도 접힌 채였고 오류 창은 없었다.
+- SQL Server에서 지운 시퀀스의 Refresh: 행이 트리에서 빠졌다. 다른 곳에서 끊은 연결의 Refresh: 연결하지 않았다(연결 상태 false 그대로).
+- 펼친 테이블의 Refresh: 전과 같이 테이블과 자식을 다시 읽고 테이블은 펼친 채였다.
+- PostgreSQL에서 둘째 세션이 지운 잎 시퀀스, 펼친 적 없는 테이블, 펼친 테이블(결함 512의 모델 변경 뒤, 모델이 노드를 버리고 제거 사건을 냄): 그 노드에서
+  Refresh하면 행이 한 번만 빠졌다. 같은 폴더의 다른 행과 폴더가 읽은 자식 목록이 일치했고, 지운 테이블의 인덱스 행은 스키마의 Indexes 폴더에서도 빠졌다.
+  선택은 비고 오류 창·로그 오류는 없었다. 모델의 제거 사건(`databaseNodeRemoved`)과 이 새로 고침의 `removeNode` 중 늦게 온 쪽은 이미 빠진 노드를 다시
+  빼지 않는다(부모가 없는 노드, 또는 부모의 읽은 자식 목록에서 다시 만든 행).
+
+남은 것(모델 쪽, 이 변경 밖): SQL Server 인덱스의 설명(`MS_Description`)은 모델이 서버에서 읽지 않아 새로 고쳐도 빈 값이다.
+
 ## 변경 이력
 
 - 2026-11-06 최초 작성. Swing 전환 결정, 구조, 재사용 분석, MVP 범위, F5 실행 사양을 정리.
@@ -4622,3 +4672,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   [swing-grid-editing.md](swing-grid-editing.md) "데이터베이스가 만드는 열"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "편집 가능 판단"에 연결한 뒤 다른 곳에서 만든 데이터베이스·테이블의 결과가 읽기 전용인 이유와 새로 고침·다시 연결을 적음. 서버에서 다시 찾기는
   하지 않기로 함(사용자 결정, 결함 488에서 찾음, 문서 작업 501, `chromite/docs-501-readonly-results`). [swing-grid-editing.md](swing-grid-editing.md) "남긴 것"의 같은 줄을 이리 옮김. 코드는 바꾸지 않았다.
+- 2026-12-19 "Object Explorer 잎 노드의 새로 고침": 자식을 읽지 않은 노드(잎, 펼친 적 없는 노드)의 Refresh가 객체를 다시 읽음. "Object Explorer 데이터 흐름과
+  스레드"의 새로 고침 항목을 고침(결함 513, `chromite/defect-513-explorer-refresh-leaf`). 회귀 테스트는 실행하지 않았다.
