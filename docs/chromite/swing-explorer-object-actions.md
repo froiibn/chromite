@@ -1133,7 +1133,7 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 ### 남은 것
 
 - Altibase 계열(방언은 `AS`를 받는다고 알림)은 시험 서버가 없어 MERGE 글을 실행해 보지 못했다.
-- MERGE가 없는 DB(MySQL, MariaDB, SQLite)에도 탐색기 메뉴에 MERGE가 보인다. 생성기 확장점(`model.sql/plugin.xml`의 `tableMerge`)이 객체 형식과 넣기·바꾸기 기능만 본다(코드로 확인, 이 변경과 다른 일).
+- MERGE가 없는 DB(MySQL, MariaDB, SQLite)의 탐색기 MERGE는 결함 498에서 가렸다(아래 "MERGE가 없는 DB의 MERGE 메뉴").
 
 ### 확인 (2026-12-19, 전 = `origin/command` 84a42074b5 빌드, 후 = 이 브랜치(`cd88d1223a` 위) 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어·150 %)
 
@@ -1180,10 +1180,7 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 - 종류의 리터럴이 그 종류의 모든 형식에 맞지는 않는다. PostgreSQL enum·bit·varbit·reg* 형식은 결함 475에서, SQL Server
   uniqueidentifier의 `''`(8169)는 결함 477에서 고쳤다(아래).
 - NOT NULL이고 기본값이 없는 날짜·이진 열은 `NULL` 자리라 그대로 실행하면 제약 조건 오류다(값을 채울 자리).
-- MERGE가 없는 DB(MySQL, MariaDB, SQLite)에도 탐색기 MERGE가 보인다. 생성기 확장점(`model.sql/plugin.xml`의 `tableMerge`)을 가릴 방언 표시는
-  `SQLDialect.supportsMergeStatement` 하나인데 Oracle과 SQL Server만 켜 있다. 이것으로 가리면 MERGE가 있는 PostgreSQL 15 이상(결함 466에서 실행 확인),
-  Altibase·ShardSphere, DB2, H2, HSQLDB, Firebird 등에서 탐색기 MERGE가 사라진다. 방언마다 표시를 켜거나 "MERGE 없음"을 따로 알리는 일은 여러 확장
-  번들에 걸쳐 이 변경에 넣지 않았다.
+- MERGE가 없는 DB(MySQL, MariaDB, SQLite)의 탐색기 MERGE는 결함 498에서 가렸다(아래 "MERGE가 없는 DB의 MERGE 메뉴").
 - 모든 열이 데이터베이스가 만드는 열인 테이블의 INSERT·MERGE는 열 목록이 비고(`()`), 키 없는 테이블의 MERGE·INSERT ON CONFLICT·UPDATE FROM은 ON 자리가
   주석 문자열이라 실행되지 않는다(사용자가 채우는 자리).
 
@@ -1201,7 +1198,7 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 | SQLite | INSERT·UPDATE는 실행됨(`?`를 NULL로 묶음), UPDATE(`one`) 구문 오류 | 모두 실행 |
 
 - 키와 열이 있는 PostgreSQL `two`의 MERGE는 전과 같은 글(`WHEN MATCHED THEN UPDATE SET a=src.a`)로 실행되어 한 행을 갱신하고 한 행을 넣었다.
-- 탐색기 "SQL 생성" 메뉴의 MERGE: PostgreSQL·Oracle·SQL Server·MariaDB·SQLite 모두에 보인다(전과 같음, 위 "남은 것").
+- 탐색기 "SQL 생성" 메뉴의 MERGE: 이 확인 때는 PostgreSQL·Oracle·SQL Server·MariaDB·SQLite 모두에 보였다(MariaDB·SQLite는 결함 498에서 가림).
 
 ### 형식이 받지 않는 리터럴, ON CONFLICT가 덮어쓰던 identity·serial (결함 475)
 
@@ -1321,6 +1318,57 @@ PostgreSQL 17 시험용 데이터베이스에 오버로드 11개(함수 `chr_494
 `"Chr 494 Q"."chr_494 f(x)"(int4)`. 한국어: `pg494에서 함수 "chr_494_s.chr_494_f(int4)"을(를) 삭제하시겠습니까?`, `chr_494_f(text)의 새 이름:`.
 Find Objects의 루틴 11행 전체 이름은 전과 같다. 디버거와 Modify 오류는 시험 서버에 디버거 확장(pldbgapi)이 없고 오류를 낼 루틴이 없어 코드로만 확인했다.
 
+## MERGE가 없는 DB의 MERGE 메뉴 (2026-12-19, 결함 498)
+
+### 문제
+
+MERGE 문이 없는 MySQL·MariaDB·SQLite에서도 탐색기 "SQL 생성"에 MERGE가 나왔다. 이 틀은 그 DB에서 실행될 수 없다.
+
+### 근본 원인
+
+생성기 확장점의 MERGE 생성기(`com.seizia.chromite.model.sql/plugin.xml`의 `tableMerge`)가 객체 형식과 데이터 기능(넣기·바꾸기)만 보고 연결의 방언을 보지
+않았다. 방언의 MERGE 표시는 `SQLDialect.supportsMergeStatement` 하나인데, 결과 행 MERGE를 위해 실행을 확인한 SQL Server·Oracle만 켜 있어(기본값 꺼짐) MERGE가
+있는 PostgreSQL 15 이상, DB2, H2, Firebird, Altibase 등을 가리지 못한다.
+
+### 고친 것
+
+- 방언 확장(`com.seizia.chromite.sqlDialect`)의 속성 `mergeStatement=false`로 "MERGE 없음"을 알린다. 방언이 지원하는 문장 모양을 확장에 적는 `insertMethods`와
+  같은 자리다. MySQL 방언(`ext.mysql`, MySQL·MariaDB 드라이버)과 SQLite 방언(`ext.sqlite`)에 넣었다.
+- `tableMerge`의 `objectType` 조건(`if`, JEXL)에 `object.dataSource.container.scriptDialect.getProperty('mergeStatement') != 'false'`를 더했다. 행을 쓰는
+  생성기가 데이터 기능을 묻는 것과 같은 방식이다(위 "행을 쓰는 생성기"). 메뉴와 생성(`ObjectScripts`)이 같은 `appliesTo`를 쓴다. UI 코드에 DB 이름은 없다.
+- 방언 확장의 이름 없는 속성(`SQLDialectDescriptor.getProperty`)은 자기 값이 없으면 부모 방언의 값을 돌려준다. 하위 방언이 부모 방언 클래스를 확장하듯 속성도
+  물려받아, MySQL 방언의 하위 방언 TiDB도 MERGE를 가린다. 이 속성을 읽는 다른 코드는 없다.
+- 속성이 없는 방언은 전처럼 MERGE를 보인다. 결과 표 "SQL 생성"의 MERGE는 그대로 `supportsMergeStatement`(켜진 방언만)로 정한다: 결과 행 MERGE는 그대로 실행되는
+  글이라 실행을 확인한 방언만 켰고, 탐색기 MERGE는 사용자가 원본을 채우는 틀이라 없다고 알려진 방언만 가린다.
+
+### MERGE를 가리는 방언과 드라이버
+
+앱 안에서 방언 등록부를 읽은 결과(후 빌드): `mergeStatement=false`인 방언은 `mysql`, `sqlite`, `tidb`(부모 `mysql`). 드라이버는 MySQL·MySQL 5(Legacy)·MySQL 3·NDB
+Cluster·MariaDB·StarRocks(MySQL 드라이버 목록)·OceanBase(MySQL 모드)·TiDB·SQLite·LibSQL·Cloudflare D1 11개.
+
+MERGE가 없지만 속성을 넣지 않은 방언(그 번들은 이 변경의 범위 밖이라 그대로 MERGE가 보임): ClickHouse, Manticore, Doris(`doris` 방언), StarRocks(`starrocks`
+방언), Apache Phoenix(UPSERT), Spanner. 버전에 따라 다른 방언(DuckDB 1.4 이상, Hive ACID 표, Athena Iceberg 표 등에만 MERGE)도 그대로 둔다. MERGE가 있는
+PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·Snowflake·SAP HANA·Teradata 등은 전과 같다(PostgreSQL 14 이하는 버전을 알리는 표시가 없어
+그대로 보임).
+
+### 확인 (2026-12-19, 전 = `origin/command` c429becb68 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어·150 %)
+
+시험 객체: PostgreSQL 17 스키마 `chr_498`, SQL Server 2022 DB `chr_498`, MariaDB 11.8 DB `chr_498`, MySQL 8.4 DB `chr_498`(번들 MariaDB 드라이버), SQLite 파일. 모두 키
+`id`와 열 `name`인 표 `t`. 에이전트가 탐색기에서 `t`를 고르고 오른쪽 클릭 메뉴의 "SQL 생성"을 펼쳤고, 쿼리 창에서 `t`를 읽은 결과 표의 첫 행에서 오른쪽 클릭 메뉴의
+"SQL 생성"을 펼쳤다(항목은 누르지 않음). 끝난 뒤 시험 객체를 지우고 카탈로그로 확인했다.
+
+| DB | 탐색기 "SQL 생성" 전 | 탐색기 "SQL 생성" 후 | 결과 표 "SQL 생성"의 MERGE(전·후) |
+|---|---|---|---|
+| PostgreSQL 17 | SELECT INSERT UPDATE DELETE MERGE INSERT ON CONFLICT UPDATE FROM DELETE USING DDL | 같음 | 없음 |
+| SQL Server 2022 | SELECT INSERT UPDATE DELETE MERGE DDL | 같음 | 있음 |
+| MariaDB 11.8 | SELECT INSERT UPDATE DELETE MERGE DDL | SELECT INSERT UPDATE DELETE DDL | 없음 |
+| MySQL 8.4 | SELECT INSERT UPDATE DELETE MERGE DDL | SELECT INSERT UPDATE DELETE DDL | 없음 |
+| SQLite | SELECT INSERT UPDATE DELETE MERGE DDL | SELECT INSERT UPDATE DELETE DDL | 없음 |
+
+- 후 빌드에서 PostgreSQL·SQL Server의 탐색기 MERGE를 누르면 전과 같은 틀(`MERGE INTO chr_498.t AS tgt` …, `MERGE INTO chr_498.dbo.t AS tgt` …)이 쿼리 창에 열린다.
+- MySQL·SQLite 연결을 다시 연결한 뒤에도 탐색기 MERGE는 없다.
+- 결과 표의 다른 항목(SELECT … =, SELECT … IN, INSERT, UPDATE, 고유 키로 DELETE, 중복 키가 있을 때 INSERT, CREATE TABLE)은 전후가 같다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -1411,3 +1459,5 @@ Find Objects의 루틴 11행 전체 이름은 전과 같다. 디버거와 Modify
 - 2026-12-19 오버로드된 루틴의 이름: 삭제 확인·이름 바꾸기 질문·변경 오류·Object Details 탭 설명·DDL 탭·Execute Procedure·디버거·Modify 오류에 인자 목록을 붙임
   (`ObjectExplorerPanel#getObjectFullName`, 결함 494, `chromite/defect-494-overload-names`, 위 "오버로드된 루틴의 이름"). 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 삭제·이름 바꾸기 확인과 오류, Object Details 탭 설명, View DDL, Execute Procedure, 프로시저 디버거, Modify·Go to Source 오류, Find Objects 전체 이름).
+- 2026-12-19 MERGE가 없는 DB(MySQL·MariaDB·SQLite, TiDB 등 그 방언을 쓰는 드라이버)의 탐색기 "SQL 생성"에서 MERGE를 뺌: 방언 확장 속성 `mergeStatement=false`와 `tableMerge`의
+  조건, 부모 방언 속성 물려받기(`chromite/defect-498-merge-menu`, 결함 498, 위 "MERGE가 없는 DB의 MERGE 메뉴"). 회귀 테스트는 실행하지 않았다.

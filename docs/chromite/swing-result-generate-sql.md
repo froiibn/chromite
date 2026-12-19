@@ -81,6 +81,8 @@ Altibase 계열 큐는 넣기·바꾸기를 받지 않으므로(서버 201248, 2
   키는 결과의 첫 행 식별자가 완전할 때만 쓴다(일부 키 열만 있는 결과는 다른 행까지 맞을 수 있음).
 - **MERGE는 방언이 알린다.** 키워드 목록은 모든 방언에 MERGE를 넣어서 근거가 되지 못한다. `SQLDialect.supportsMergeStatement`를 두고
   SQL Server와 Oracle만 켰다. PostgreSQL 15의 MERGE는 켜지 않았다: 버전마다 다르고, PostgreSQL의 upsert는 `ON CONFLICT`(중복 키 INSERT)로 이미 만든다.
+  탐색기 "SQL 생성"의 MERGE 틀은 이 표시가 아니라 방언 확장의 "MERGE 없음" 속성(`mergeStatement=false`, MySQL·MariaDB·SQLite)으로 가린다
+  ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "MERGE가 없는 DB의 MERGE 메뉴").
 - **MERGE의 원본은 그 행 값의 SELECT다.** `USING (SELECT 1 AS id, 'a' AS name [FROM DUAL]) src`. `VALUES` 행 생성자보다 여러 DB에서 통하고,
   이중 테이블이 필요한 방언은 `getDualTableName`으로 붙인다. 테이블 별칭에 AS를 쓰지 않는다(Oracle). ON의 키 열은 UPDATE SET에서 뺀다(Oracle ORA-38104).
   자동 생성 열(SQL Server IDENTITY 등)은 UPDATE·INSERT에서 뺀다. 열은 결과 중 그 테이블의 열만 쓴다(식 열은 테이블에 없음).
@@ -335,3 +337,4 @@ PostgreSQL 10부터 괄호 안 열이 하나인 행 형태는 오른쪽이 부�
 - 2026-12-19 결과에 없는 테이블 열의 값 자리(결과 INSERT·UPDATE)에서 PostgreSQL enum·bit·varbit·reg* 열은 `NULL`, 탐색기 INSERT ON CONFLICT의 SET은
   INSERT 열 목록에 없는 자동 생성 열(BY DEFAULT identity, serial)도 뺌(결함 475, `chromite/defect-475-pg-template-conflict`,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 탐색기 MERGE 틀을 가리는 방언 속성과 결과 행 MERGE의 `supportsMergeStatement`가 따로임을 적음(결함 498, `chromite/defect-498-merge-menu`). 결과 행 메뉴는 바뀌지 않았다.

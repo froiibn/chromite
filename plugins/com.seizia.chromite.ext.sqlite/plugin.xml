@@ -143,6 +143,9 @@
         <dialect id="sqlite" parent="generic" class="com.seizia.chromite.ext.sqlite.model.SQLiteSQLDialect" label="SQLite"
                  description="SQLite dialect." icon="icons/sqlite_icon.png">
             <property name="insertMethods" value="sqLiteInsertIgnore,sqLiteReplaceIgnore"/>
+            <!-- Chromite (2026-12-19): SQLite has no MERGE statement; Generate SQL hides its MERGE item
+                 (com.seizia.chromite.model.sql plugin.xml, generator tableMerge) -->
+            <property name="mergeStatement" value="false"/>
         </dialect>
     </extension>
 

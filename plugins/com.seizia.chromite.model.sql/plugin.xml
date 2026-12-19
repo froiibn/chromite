@@ -38,8 +38,11 @@
         <generator id="tableDelete" class="com.seizia.chromite.model.sql.generator.SQLGeneratorDelete" label="DELETE" description="DELETE from table" order="4">
             <objectType name="com.seizia.chromite.model.struct.DBSDataManipulator" if="object.isFeatureSupported('data.delete')"/>
         </generator>
+        <!-- Chromite (2026-12-19): MERGE also not where the connection's SQL dialect says it has no MERGE statement
+             (dialect property mergeStatement=false: MySQL, MariaDB, SQLite) (docs/chromite/swing-explorer-object-actions.md
+             "MERGE가 없는 DB의 MERGE 메뉴") -->
         <generator id="tableMerge" class="com.seizia.chromite.model.sql.generator.SQLGeneratorMerge" label="MERGE" description="MERGE table" order="5">
-            <objectType name="com.seizia.chromite.model.struct.DBSDataManipulator" if="object.isFeatureSupported('data.insert') and object.isFeatureSupported('data.update')"/>
+            <objectType name="com.seizia.chromite.model.struct.DBSDataManipulator" if="object.isFeatureSupported('data.insert') and object.isFeatureSupported('data.update') and object.dataSource.container.scriptDialect.getProperty('mergeStatement') != 'false'"/>
         </generator>
         <generator id="tableJoin" class="com.seizia.chromite.model.sql.generator.SQLGeneratorSimpleJoin" label="SIMPLE JOIN" description="JOIN tables" order="6" multiObject="true">
             <objectType name="com.seizia.chromite.model.struct.DBSDataContainer"/>

@@ -37,6 +37,14 @@ import java.util.*;
 
 /**
  * SQLDialectDescriptor
+ *
+ * 설계: 방언 확장의 {@code property} 중 이름이 정해진 것(키워드 목록, {@code insertMethods})은 필드로 읽고, 나머지는
+ * {@link #getProperty}로 묻는다. 그 나머지 속성은 부모 방언의 값을 물려받는다(하위 방언이 부모 방언 클래스를 확장하듯):
+ * MySQL 방언의 {@code mergeStatement=false}가 하위 방언 TiDB에도 맞는다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #getProperty}가 자기 값이 없으면 부모 방언의 값을 돌려줌. 생성기 확장점의 조건이 방언의
+ *   {@code mergeStatement} 속성으로 MERGE 생성기를 가린다(결함 498, docs/chromite/swing-explorer-object-actions.md)
  */
 public class SQLDialectDescriptor extends AbstractContextDescriptor implements SQLDialectMetadata {
 
@@ -196,9 +204,16 @@ public class SQLDialectDescriptor extends AbstractContextDescriptor implements S
         return ";";
     }
 
+    /**
+     * A property of the dialect's extension that has no field of its own, else the parent dialect's.
+     */
     @Override
     public Object getProperty(String name) {
-        return properties == null ? null : properties.get(name);
+        Object value = properties == null ? null : properties.get(name);
+        if (value == null && parentDialect != null) {
+            return parentDialect.getProperty(name);
+        }
+        return value;
     }
 
     @Nullable
