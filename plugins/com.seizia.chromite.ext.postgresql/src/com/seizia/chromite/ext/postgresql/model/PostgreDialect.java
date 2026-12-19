@@ -39,7 +39,13 @@ import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLDialectFeatures;
 import com.seizia.chromite.model.sql.*;
+import com.seizia.chromite.model.sql.parser.SQLParserActionKind;
 import com.seizia.chromite.model.sql.parser.rules.SQLDollarQuoteRule;
+import com.seizia.chromite.model.sql.parser.tokens.SQLTokenType;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateFactory;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateNode;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicateSet;
+import com.seizia.chromite.model.sql.parser.tokens.predicates.TokenPredicatesCondition;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
@@ -86,6 +92,9 @@ import java.util.*;
  *   ({@link PostgreDataType#getTypeNameInSQL}); the display name made cast(:a as chr_470,d) and cast(:c as Other D) fail,
  *   and cast(:a as char) or cast(:b as bit) call no routine or cut the value (defect 470,
  *   docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-20 Chromite: {@link #makeRoutineBodyPredicates}: a function's or procedure's {@code BEGIN ATOMIC … END} body is
+ *   one block of the statement; the script splitter ended the statement at the body's first ';' (defect 522,
+ *   docs/chromite/swing-query-commands.md "PostgreSQL 스크립트 나누기").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -320,7 +329,8 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
         {"'", "'"}
     };
 
-    // In PgSQL there are no blocks. DO $$ ... $$ queries are processed as strings
+    // No block words: BEGIN is also a transaction command. DO $$ ... $$ bodies are quoted bodies (SQLDollarQuoteRule), and
+    // a routine's BEGIN ATOMIC ... END body is a block by makeRoutineBodyPredicates only
     public static final String[][] BLOCK_BOUND_KEYWORDS = {
 //        {SQLConstants.BLOCK_BEGIN, SQLConstants.BLOCK_END},
 //        {"LOOP", "END LOOP"}
@@ -1058,6 +1068,32 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
 
     public PostgreDialect() {
         super("PostgreSQL", "postgresql");
+        cachedDialectSkipTokenPredicates = makeRoutineBodyPredicates();
+    }
+
+    /**
+     * The SQL-standard body of a function or procedure ({@code BEGIN ATOMIC … END}, PostgreSQL 14) is one block of the
+     * statement: its statements end with ';' and the CREATE statement ends at the delimiter after its {@code END}. Only in
+     * the routine's statement, so {@code BEGIN;} and {@code BEGIN ISOLATION LEVEL …} stay transaction commands; a
+     * {@code CASE … END} in the body is a block of its own, so its {@code END} does not end the body. A {@code $$} body is a
+     * string the parser does not look into for these words. The words match whatever type the scanner gives them (made
+     * here, without a connection, so a script of a dialect not yet connected splits the same way).
+     */
+    @NotNull
+    private static TokenPredicateSet makeRoutineBodyPredicates() {
+        TokenPredicateFactory tt = new TokenPredicateFactory() {
+            @Nullable
+            @Override
+            protected SQLTokenType classifyToken(@NotNull String tokenString) {
+                return null;
+            }
+        };
+        TokenPredicateNode routine = tt.sequence("CREATE", tt.optional("OR", "REPLACE"), tt.alternative("FUNCTION", "PROCEDURE"));
+        return TokenPredicateSet.of(
+            new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, routine, tt.sequence("BEGIN", "ATOMIC")),
+            new TokenPredicatesCondition(SQLParserActionKind.BEGIN_BLOCK, routine, tt.token("CASE")),
+            new TokenPredicatesCondition(SQLParserActionKind.END_BLOCK, routine, tt.token("END"))
+        );
     }
 
     public void addExtraKeywords(String... keywords) {
