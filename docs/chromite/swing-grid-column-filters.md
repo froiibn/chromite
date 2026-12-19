@@ -95,6 +95,9 @@ ResultSetViewerPanel (결과 하나)
   칸을 채우면 칸에 아무것도 치지 않은 동안 칸은 그 글자를 뜻하고(`ResultSetColumnFilterPopup.getText1`), 그 글자는 앞뒤를 자르지 않는다. 연산자만 바꿔도
   (≠, 포함 등) 같은 글자다. 칸에 치면(보이는 글자를 다시 쳐도) 친 글자가 조건이다. 팝업 글자(옵션)에 줄바꿈이 남으므로 다시 열어도 같다.
   저장한 필터의 값과 팝업 글자는 한 줄 칸을 거치지 않고 JSON에 그대로 들어간다(`ResultSetSavedFilters.encodeScalar`, 코드로 확인).
+- **이진 값**(결함 481): binary·varbinary·SQL Server `rowversion`(`timestamp`) 열의 값 칸 글자는 열의 값 처리기가 지금의 이진 표시 형식(텍스트 / 16진수 / Base64,
+  [swing-options.md](swing-options.md))으로 바이트로 만들고, 조건은 방언의 이진 리터럴이다(SQL Server `rv = 0x00000000000007D4`). 그리드에 보이는 글자를 그대로 넣으면 같은 행이다.
+  SQL Server `timestamp`는 이름과 달리 binary(8)이므로 그 형식 번호는 드라이버가 알리는 `BINARY`다(`SQLServerDataType.getDataTypeIDByName`).
 - **창:** 꾸밈 없는 모달리스 `JDialog`(테두리 `PopupMenu.border`, 바탕 `PopupMenu.background`). `JPopupMenu` 안의 콤보는 목록을 고르는 순간 메뉴가 닫히는 문제가 있어서다.
   앱 안의 다른 곳을 누르거나 Esc로 닫히고(다른 앱으로 갔다 와도 남음, 고른 값을 잃지 않게), Enter는 적용이다. 같은 열의 깔때기를 다시 누르면 닫힌다(포커스를 잃어 닫힌 직후의 클릭으로 다시 열지 않음). 한 번에 하나만 연다.
   머리글 칸 아래 오른쪽 끝에 맞춰 열고, 화면 아래가 모자라면 위로 연다.
@@ -523,6 +526,23 @@ PostgreSQL 17(시험용 데이터베이스 `chr_464`)과 SQLite(시험 파일)�
 
 칸에 `lf1 lf2`를 쳐서 적용하면 `lf1 lf2` 행이다(친 글자). 회귀 테스트는 실행하지 않았다.
 
+## 확인 (2026-12-19, 결함 481: SQL Server rowversion 필터)
+
+SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowversion, b8 binary(8), vb varbinary(16))`, `t2(id, ts timestamp, name)`)의 쿼리 창 결과에서
+열 필터 팝업의 = / ≠에 그리드 글자를 넣고 적용했다. 비교는 다른 연결의 `CONVERT(varchar(20), CAST(rv AS binary(8)), 1)`과 행 수다
+(`CONVERT(varchar(20), rv, 1)`은 `timestamp`에 형식 1을 쓰지 않아 바이트를 그대로 준다).
+
+| 열 · 이진 표시 형식 16진수 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `rv = 00000000000007D4` | `rv = 00000000000007D4` 102 "Incorrect syntax near 'D4'" | `rv = 0x00000000000007D4`, 1행(다른 연결 1행) |
+| `rv ≠ 00000000000007D4` | (돌리지 않음) | 2행(다른 연결 2행) |
+| `ts = 00000000000007D5`(`timestamp`로 만든 열) | 102 | 1행(다른 연결 1행), ≠는 1행 |
+| `b8 = 00000000000007D1`, `vb = 0102` | 1행 | 1행(그대로) |
+
+연결을 다시 연 뒤에도 같다. 그리드·레코드·값 패널·복사 글자·SQL 생성·Copy As SQL에서 `rv`는 고치기 전에도 `b8`과 같은 이진 표시 형식을 따랐다
+(16진수 `00000000000007D4`, 텍스트는 두 열 모두 바이트를 글자로 보임). SQL 생성·Copy As SQL INSERT는 `rv`를 빼고, 키가 없는 표의 WHERE는 `rv=0x00000000000007D7`이다.
+`name`을 고쳐 저장하면 `UPDATE … SET name=N'a3' WHERE id=1`이고 `rv`는 서버가 새로 만든다. 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
 - 결과 창 기본 높이(280)에서는 결과 표의 최소 높이(220)가 커서 뷰어 상태 줄(행 수, 필터 요약)이 바깥 스크롤 밑에 있다(전부터 그랬음, 필터 줄 34px가 빠져 조금 나아짐).
@@ -589,3 +609,6 @@ PostgreSQL 17(시험용 데이터베이스 `chr_464`)과 SQLite(시험 파일)�
 - 2026-12-19 줄바꿈이 있는 글자로 채운 값 칸은 치기 전까지 그 글자를 뜻함: 한 줄 칸이 LF를 공백으로 바꿔, 줄바꿈이 있는 값의 필터를 팝업에서 그대로
   적용해도 다른 행을 걸렀다("필터 팝업"의 "줄바꿈이 있는 값", "확인 (2026-12-19, 결함 464: 줄바꿈이 있는 값의 필터)",
   `chromite/defect-464-dialog-element-line-breaks`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 열 필터 팝업의 값 칸 조건, 저장한 필터·최근 필터의 팝업 글자)
+- 2026-12-19 SQL Server `rowversion`(`timestamp`) 열의 필터가 102로 실패하던 것: `timestamp`의 형식 번호가 `TIMESTAMP`라 값 처리기가 칸 글자를 글자 내용으로 만들고
+  따옴표 없이 썼다. 형식 번호를 `BINARY`로 바꿔 binary처럼 이진 리터럴이 된다("필터 팝업"의 "이진 값", "확인 (2026-12-19, 결함 481: SQL Server rowversion 필터)",
+  `chromite/defect-481-mssql-rowversion-text`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server `rowversion` 열의 값 처리, 데이터 옮기기의 형식 대응)
