@@ -1286,6 +1286,14 @@ G단계의 목표는 쿼리 결과를 표에서 고치고 DB에 저장하는 것
 - **수신기 변경:** 값 객체가 아닌 원래 값(문자열 포함)을 `fetchEnd`까지 남긴다. `bindAttributes`가 테이블 열의 값 처리기로 바꾼 열은 남긴 값을 변환하므로 표시 문자열도 다시 만든다.
   편집할 수 있으면 원래 값을 편집 모델에 넘기고, 읽기 전용이면 F단계처럼 XLSX용 값(숫자·불리언·날짜)만 남긴다. `bindAttributes`는 SWT가 모든 결과에 부르는 것과 같아서
   테이블 메타데이터(열, 인덱스, 제약 조건)를 처음 한 번 읽는다(연결 설정 `isExtraMetadataReadEnabled`가 꺼져 있으면 캐시만 씀).
+- **연결한 뒤 다른 곳에서 만든 테이블:** 연결한 뒤 다른 연결이나 다른 도구가 만든 데이터베이스의 테이블, 표 목록을 이미 읽은 데이터베이스(스키마)에 다른 곳에서 만든
+  테이블을 읽은 결과는 `no table columns`(테이블 열 없음)로 읽기 전용이다. 결과를 테이블에 묶는 일(`DBExecUtils.bindAttributes` → `DBUtils.getEntityFromMetaData` →
+  `getObjectByPath` → 그릇의 `getChild`)은 연결이 읽어 둔 개체 목록에서 찾고, 목록을 다 읽은 캐시(`JDBCObjectCache`, `JDBCObjectLookupCache`)는 목록에 없는 이름을
+  서버에 묻지 않고 없다고 한다. 드라이버마다 같다(예: MySQL `MySQLDataSource.getChild`는 읽어 둔 데이터베이스 목록만 본다). 기본 데이터베이스가 있든 없든 같다
+  (2026-12-19 MySQL 8.4에서 확인, 결함 488).
+  - 쿼리 창에서 `CREATE`로 만든 것은 실행 뒤 그 그릇을 다시 읽으므로([swing-query-commands.md](swing-query-commands.md) "DDL 뒤 탐색기 갱신") 편집된다.
+  - 다른 곳에서 만든 것은 Object Explorer에서 그 데이터베이스·스키마(새 데이터베이스면 연결)를 새로 고치거나(Refresh) 다시 연결(Reconnect)한 뒤 쿼리를 다시 실행하면 편집된다.
+  - 목록에 없는 이름을 서버에서 다시 찾는 것은 하지 않았다. 모든 드라이버의 이름 찾기(`getChild`와 그 캐시)가 바뀌기 때문이다(2026-12-19 사용자 결정).
 
 ### 결과 그리드의 테이블 묶기 (2026-11-15, 앱 변경 #121)
 
@@ -4612,3 +4620,5 @@ Object Explorer의 연결(EDT의 `ConnectionCommands.connect`), 테이블의 Obj
   `chromite/port-delete-with-child-rows`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "편집 가능 판단"의 열 단위: 데이터베이스가 늘 값을 만드는 열은 읽기 전용(결함 460, `chromite/defect-460-generated-columns-readonly`,
   [swing-grid-editing.md](swing-grid-editing.md) "데이터베이스가 만드는 열"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "편집 가능 판단"에 연결한 뒤 다른 곳에서 만든 데이터베이스·테이블의 결과가 읽기 전용인 이유와 새로 고침·다시 연결을 적음. 서버에서 다시 찾기는
+  하지 않기로 함(사용자 결정, 결함 488에서 찾음, 문서 작업 501, `chromite/docs-501-readonly-results`). [swing-grid-editing.md](swing-grid-editing.md) "남긴 것"의 같은 줄을 이리 옮김. 코드는 바꾸지 않았다.
