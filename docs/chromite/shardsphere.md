@@ -370,8 +370,9 @@ SELECT만 준비하므로 막지 않았다. 결과(메타 노드, JDBC와 앱 �
 ### 새로 고침
 
 - 샤드 객체 노드: 그 객체의 분산만 다시 읽는다(`ShardObject.refreshObject`). ShardSphere 노드와 그 아래 폴더: 앱의 다른 폴더처럼 부모 객체로 넘어가
-  ShardSphere 노드가 사전 전부(버전·노드·객체·펼친 객체의 분산·속성·연결)를 비우고 다시 읽는다. 잎 노드(데이터 노드, 분산 행, 속성 하나, 연결 하나)는 앱의
-  다른 잎처럼 다시 그리기만 한다. 연결의 새로 고침은 감지부터 다시 한다(새 `ShardSphereServer`).
+  ShardSphere 노드가 사전 전부(버전·노드·객체·펼친 객체의 분산·속성·연결)를 비우고 다시 읽는다. 잎 노드(데이터 노드, 분산 행, 속성 하나, 연결 하나)는 스스로
+  다시 읽을 수 없는 객체라 앱의 다른 노드처럼 모델이 위 노드로 넘긴다: 분산 행은 그 샤드 객체를, 나머지는 ShardSphere 노드를 다시 읽는다
+  ([swing-frontend.md](swing-frontend.md) "Object Explorer 잎 노드의 새로 고침", 이 서버로는 확인하지 못함). 연결의 새로 고침은 감지부터 다시 한다(새 `ShardSphereServer`).
 
 ### 오른쪽 클릭 메뉴
 
@@ -1401,3 +1402,5 @@ AltibaseSchema.refreshObject → AltibaseDataSource.schemaRefreshed → Altibase
   만들어 문법과 종류별 결과를 확인하고 지움. 위 "상위 1000개 행 선택의 행 수 제한".
 - 2026-11-25 TTL 표의 "실행 뒤 TTL 읽기 SELECT가 오류 0으로 남는 때" 줄을 고쳤다고 적음: 속성 창은 한 번만 읽고, 앱이 취소한 읽기는 "취소됨"
   (`chromite/properties-read-once`, [swing-query-manager.md](swing-query-manager.md) "앱이 취소한 읽기"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "새로 고침"의 잎 노드: 다시 그리기만 하지 않고 모델이 위 노드(샤드 객체, ShardSphere 노드)를 다시 읽는다(결함 513,
+  `chromite/defect-513-explorer-refresh-leaf`, 탐색기 코드만 바뀜). ShardSphere 서버로는 확인하지 못했다. 회귀 테스트는 실행하지 않았다.

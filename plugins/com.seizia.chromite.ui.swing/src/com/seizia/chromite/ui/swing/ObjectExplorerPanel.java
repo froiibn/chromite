@@ -144,7 +144,8 @@ import java.util.regex.Pattern;
  *     <li>오류는 {@code DBWorkbench.getPlatformUI().showError}({@link SwingPlatformUI})로 보여 주고 노드를 접어 다시 펼치면 다시 읽게 한다.
  *     연결 취소({@link DBInterruptedException})는 연결 서비스가 이미 알렸으므로 다시 알리지 않는다.</li>
  *     <li>새로 고침(도구 막대 단추, 오른쪽 클릭 메뉴, 트리에 초점이 있을 때 F5)은 {@code DBNNode#refreshNode} 뒤에
- *     자식을 다시 읽는다. 아직 펼친 적 없는 노드는 연결을 새로 열지 않도록 다시 그리기만 한다. F5는 SSMS처럼 초점에 따라 나뉜다:
+ *     자식을 다시 읽는다. 자식을 읽지 않은 노드(잎, 펼친 적 없는 노드)는 객체만 다시 읽고 자식은 읽지 않는다({@link #refreshNodeObject}).
+ *     연결되지 않은 연결 노드는 연결을 새로 열지 않도록 다시 그리기만 한다. F5는 SSMS처럼 초점에 따라 나뉜다:
  *     트리의 키 바인딩(초점 컴포넌트)이 메인 창 Query 메뉴의 F5(Execute, 창 전체 단축키)보다 먼저 처리되므로, 트리에서는 새로 고침, 그 밖에서는 실행이다.</li>
  *     <li>두 번 클릭({@link #openDefault}): 트리 자체의 펼치기(toggle click count)는 끄고 여기서 정한다. SQL Server 에이전트·작업 스케줄러 노드는
  *     그 기본 명령, "더 읽기" 행은 다음 묶음, 연결은 설정({@link ExplorerPreferences.ConnectionDoubleClick}: 펼치기, 새 쿼리, 최근 스크립트, 연결 편집),
@@ -350,6 +351,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
  * - 2026-12-19 화면에 보이는 개체 전체 이름({@link #getObjectFullName}): 오버로드된 루틴은 인자 목록을 붙인다({@link #addOverloadArguments}).
  *   View DDL 탭 제목도 이를 씀 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-19 자식을 읽지 않은 노드(잎: 시퀀스·인덱스·함수 등, 펼친 적 없는 노드)의 Refresh가 객체를 다시 읽음({@link #refreshNodeObject}).
+ *   전에는 트리의 읽기 상태만 보고 다시 그리기만 해서, 서버에서 바뀐 속성·DDL이 옛 값으로 남았다. 연결되지 않은 연결 노드만 다시 그리기로 둠
+ *   (결함 513, docs/chromite/swing-frontend.md "Object Explorer 잎 노드의 새로 고침")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -2399,11 +2403,75 @@ final class ObjectExplorerPanel extends JPanel {
             return;
         }
         if (node.state == LoadState.NOT_LOADED) {
-            // Never expanded: reading children would connect the data source, so only repaint the label and icon
-            treeModel.nodeChanged(node);
+            // No children read (a leaf, or never expanded): the object itself is read again, its children are not
+            if (node.getUserObject() instanceof DBNDatabaseNode databaseNode && databaseNode.getDataSourceContainer().isConnected()) {
+                refreshNodeObject(node);
+            } else {
+                // Not connected (a connection never opened, or disconnected): nothing to read again, and reading would connect
+                treeModel.nodeChanged(node);
+            }
             return;
         }
         loadChildren(node, node != rootNode);
+    }
+
+    /**
+     * Refresh of a node whose children the tree has not read (a leaf such as a sequence, an index or a function, or a node
+     * that was never expanded): the navigator reads the node's object again in a background job ({@code DBNNode#refreshNode},
+     * as Object Details' Refresh and {@link #loadChildren} do), and the tree leaves the children unread, so that the node
+     * stays collapsed and nothing more is read than the object. The Properties view reads the selection again
+     * ({@link #selectionRefreshed}). The model may refresh an ancestor instead (an object that is not refreshable by itself,
+     * e.g. an index refreshed by its table): the ancestor's subtree then shows what the model has now, with its expansion
+     * and selection kept ({@link #reloadLoadedSubtree}).
+     */
+    private void refreshNodeObject(@NotNull ExplorerNode node) {
+        DBNNode navigatorNode = (DBNNode) node.getUserObject();
+        int serial = ++node.loadSerial;
+        new AbstractJob("Refresh " + navigatorNode.getNodeDisplayName()) {
+            @NotNull
+            @Override
+            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
+                try {
+                    DBNNode refreshed = navigatorNode.refreshNode(monitor, ObjectExplorerPanel.this);
+                    SwingUtilities.invokeLater(() -> showNodeRefreshed(node, serial, refreshed));
+                } catch (DBInterruptedException e) {
+                    // Canceled
+                } catch (Throwable e) {
+                    SwingUtilities.invokeLater(() -> DBWorkbench.getPlatformUI().showError(CoreMessages.explorer_refresh, null, e));
+                }
+                return Status.OK_STATUS;
+            }
+        }.schedule();
+    }
+
+    /**
+     * @param refreshed the node the model refreshed: the node itself or an ancestor; null when nothing was refreshed (the
+     *                  object no longer exists, or the node is being refreshed already)
+     */
+    private void showNodeRefreshed(@NotNull ExplorerNode node, int serial, @Nullable DBNNode refreshed) {
+        if (node.loadSerial != serial) {
+            // Expanded or refreshed again meanwhile: that read shows the node
+            return;
+        }
+        if (refreshed == null) {
+            // The model disposes the node of an object that no longer exists; a locked node (a refresh still running) stays
+            if (((DBNNode) node.getUserObject()).isDisposed()) {
+                removeNode(node, serial);
+            }
+            return;
+        }
+        ExplorerNode target = node;
+        while (target != null && target.getUserObject() != refreshed) {
+            target = (ExplorerNode) target.getParent();
+        }
+        if (target != null && target != node) {
+            reloadLoadedSubtree(target);
+        } else {
+            target = node;
+        }
+        // The name and icon may have changed
+        treeModel.nodeChanged(node);
+        selectionRefreshed(target);
     }
 
     /**
