@@ -46,11 +46,21 @@ import java.util.List;
 /**
  * PostgreStructureAssistant
  *
- * 설계: 제약 조건 찾기는 제약 조건 캐시가 담는 제약만 찾는다. 찾은 항목은 그 캐시에서 열린다.
+ * 설계: 찾은 항목은 모델의 캐시에서 열린다(resolveObject). 그래서 각 찾기의 질의는 그 캐시가 담는 행만 찾는다. 캐시에 없는 행을
+ * 찾으면 열리지 않고, 데이터 형식처럼 캐시에 끼워 넣으면 Object Explorer에 없던 항목이 생긴다.
+ * <ul>
+ *     <li>제약 조건: 테이블의 제약 조건 캐시가 담는 행. 제약 트리거의 행(contype 't')과 도메인 제약(conrelid 0)은 담지 않는다.</li>
+ *     <li>열: 테이블 찾기와 같은 relkind의 사용자 열. 시스템 열(attnum 0 이하, 숨은 열이라 노드가 없다)과 지운 열, 인덱스·복합 형식·
+ *     시퀀스의 열은 뺀다.</li>
+ *     <li>데이터 형식: 스키마의 데이터 형식 캐시와 같은 조건. "모든 데이터 형식 읽기"가 꺼져 있으면 테이블·뷰의 행 형식은 뺀다.</li>
+ * </ul>
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 제약 조건 찾기에서 제약 트리거의 행(contype 't')을 뺌. 제약 조건 캐시가 그 행을 담지 않아 찾은 항목이
  *   열리지 않는다 (결함 479, docs/chromite/postgresql-table-ddl-constraints.md)
+ * - 2026-12-19 Chromite: 도메인 제약, 인덱스·복합 형식·시퀀스의 열, 시스템 열, 지운 열, 테이블·뷰의 행 형식을 찾지 않음. 앞의 것은
+ *   열리지 않고, 행 형식은 찾을 때 스키마의 데이터 형식 캐시에 들어가 Data types 폴더에 나타났다 (결함 491,
+ *   docs/chromite/postgresql-object-search.md)
  */
 public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreExecutionContext> {
     private static final Log log = Log.getLog(PostgreStructureAssistant.class);
@@ -195,14 +205,20 @@ public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreE
 
         PostgreQueryBuilder queryParams = new PostgreQueryBuilder(
             "t.oid, t.typname, t.typnamespace",
-            "pg_catalog.pg_type t",
+            "pg_catalog.pg_type t LEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid",
             "t.typname",
             schemas,
             "t.typnamespace",
             "t.typname"
         );
         // Exclude implicit array types (named _typename) and pseudo-types
-        queryParams.setWhereClause("t.typname NOT LIKE '\\_%' AND t.typtype <> 'p'");
+        String whereClause = "t.typname NOT LIKE '\\_%' AND t.typtype <> 'p'";
+        if (!database.getDataSource().supportReadingAllDataTypes()) {
+            // The row types of tables and views, as the schema's data type cache leaves them out (PostgreDataTypeCache):
+            // resolving such a hit would put it into that cache, and so into the schema's Data types folder
+            whereClause += " AND (c.relkind IS NULL OR c.relkind = 'c')";
+        }
+        queryParams.setWhereClause(whereClause);
         queryParams.setCaseSensitive(params.isCaseSensitive());
         if (params.isSearchInComments()) {
             queryParams.setDescriptionClause("obj_description(t.oid, 'pg_type')");
@@ -434,8 +450,9 @@ public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreE
             "pc.connamespace",
             "pc.conname"
         );
-        // A constraint trigger's row is no table constraint: the constraint cache does not hold it, a hit would not open
-        queryParams.setWhereClause("pc.contype <> 't'");
+        // Only the rows the table constraint cache holds, a hit would not open otherwise: a constraint trigger's row is no
+        // table constraint, and a domain's constraint (conrelid 0) belongs to no table
+        queryParams.setWhereClause("pc.contype <> 't' AND pc.conrelid <> 0");
         queryParams.setCaseSensitive(params.isCaseSensitive());
         if (params.isSearchInComments()) {
             queryParams.setDescriptionClause("obj_description(pc.oid, 'pg_constraint')");
@@ -492,7 +509,9 @@ public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreE
             "c.relnamespace",
             "x.attname"
         );
-        queryParams.setWhereClause("c.oid=x.attrelid");
+        // User columns of the relations the table search finds: system columns are hidden attributes with no node, and the
+        // table cache does not hold indexes and composite types (a sequence's columns have no node either)
+        queryParams.setWhereClause("c.oid=x.attrelid AND x.attnum > 0 AND NOT x.attisdropped AND c.relkind in('r','v','m','f','p')");
         if (objectsSearchParams.isSearchInComments()) {
             queryParams.setDescriptionClause("col_description(c.oid, x.attnum)");
         }
