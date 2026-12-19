@@ -533,7 +533,9 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - SQL Server 루틴·뷰·트리거의 글은 `sys.sql_modules`의 원문이라 DB 이름이 없고 넣을 수도 없다(`CREATE PROCEDURE`는 스키마까지만). 그 글을 내주는 DDL 보기·
   CREATE 대상은 Modify와 달리 `USE` 배치를 붙이지 않았다(`ObjectScripts.generateCreate`).
 - 같은 원인(글이 DB를 말하지 않음)이 MySQL·MariaDB의 트리거(`SHOW CREATE TRIGGER`의 원래 문장)와 이벤트(모델이 `CREATE EVENT 이름`으로 만듦)에도 있었다.
-  프로시저·함수·뷰·표의 글은 이미 DB 이름을 붙였다(`MySQLProcedure.normalizeCreateStatement`).
+  프로시저·함수의 글은 이미 DB 이름을 붙였다(`MySQLProcedure.normalizeCreateStatement`). 뷰의 글은 연결의 기본 DB에 걸린 이름이 빠져 있었다
+  (2026-12-20 결함 538에서 고침, [table-ddl-read-errors.md](table-ddl-read-errors.md) "MySQL·MariaDB 뷰의 이름"). 표의 글(`SHOW CREATE TABLE`)은
+  서버가 표 이름에 DB를 붙이지 않는다.
 
 **고친 것:**
 

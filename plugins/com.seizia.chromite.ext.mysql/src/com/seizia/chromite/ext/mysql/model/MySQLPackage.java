@@ -58,6 +58,7 @@ import java.util.Map;
  * 이름은 데이터베이스를 붙여 쓴다({@link #qualifyCreateStatement}, 프로시저의 {@code MySQLProcedure#getDeclaration}과 같음).
  * 패키지 안의 프로시저·함수는 MariaDB 카탈로그에 없다({@code information_schema.ROUTINES}·{@code mysql.proc}에는 {@code PACKAGE}와
  * {@code PACKAGE BODY} 행만 있음), 그래서 탐색기에 패키지 아래 노드가 없다.
+ * DDL 생성기와 Modify가 새로 읽기({@link #OPTION_REFRESH})를 청하면 명세와 본문을 서버에서 다시 읽는다({@link MySQLTrigger}와 같음).
  *
  * 변경 이력:
  * - 2026-12-15 정의 글을 명세와 본문, {@code sql_mode}, {@code DELIMITER}를 갖춘 스크립트로({@code DBPScriptObjectExt}를 뺌), 본문이 없는
@@ -65,6 +66,7 @@ import java.util.Map;
  *   docs/chromite/swing-source-editor.md "MariaDB 패키지")
  * - 2026-12-20 {@link #refreshObject}: 패키지 캐시로 자기 행을 다시 읽음, 서버에 없으면 null(지운 패키지의 노드가 남던 것, 결함 518,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 새로 읽기 옵션이면 명세와 본문을 서버에서 다시 읽음(결함 538, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class MySQLPackage
     implements DBPScriptObject, DBSObjectContainer, DBPRefreshableObject, DBSProcedureContainer, DBSPackage, DBPQualifiedObject
@@ -168,6 +170,12 @@ public class MySQLPackage
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current specification and body, as MySQLTrigger
+        if (persisted && CommonUtils.getOption(options, OPTION_REFRESH)) {
+            declaration = null;
+            body = null;
+            bodyRead = false;
+        }
         List<Source> units = new ArrayList<>();
         units.add(getDeclarationSource(monitor));
         Source bodySource = getBodySource(monitor);
