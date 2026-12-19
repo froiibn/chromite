@@ -197,6 +197,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   실패했다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-19 수정할 수 없음·정의 없음·스크립트 없음 오류의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName})
  *   (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-20 {@link #renderScript}: 문장 뒤의 구분자({@code ;}, MySQL {@code $$})를 {@code SQLUtils.getStatementEnd}로. 주석으로 끝나는
+ *   정의(Schema Compare의 정의 글)는 구분자가 주석 안에 들어가 문장이 끝나지 않았다 (결함 517, docs/chromite/table-ddl-read-errors.md
+ *   "끝의 구분자")
  */
 final class SourceScripts {
 
@@ -385,6 +388,8 @@ final class SourceScripts {
      * action instead, since {@code CREATE/ALTER PROCEDURE} must start its batch, and comment actions before a statement end
      * with one too (SQL Server stores a module's text from the start of its batch). Unlike {@code generateScript}, no empty
      * {@code $$} statement follows the {@code DELIMITER} line, and lines end with LF (the editor's line separator).
+     * A statement that ends with comments gets its delimiter after them on a line of its own, or none when the delimiter is
+     * before them ({@link SQLUtils#getStatementEnd}): written right after a line comment it would be part of the comment.
      * The prefix owns the switch to the object's database: an action that is the same switch (the SQL Server object
      * managers add it when the generating context's default database is another one) is left out while no other
      * {@code USE} has moved the script away, so the script does not switch twice.
@@ -400,7 +405,7 @@ final class SourceScripts {
         String redefiner = dialect.getScriptDelimiterRedefiner();
         StringBuilder script = new StringBuilder();
         if (prefix != null) {
-            appendStatement(script, prefix, batchDelimiter, delimiter);
+            appendStatement(script, dialect, prefix, batchDelimiter, delimiter);
         }
         boolean inPrefixDatabase = prefix != null;
         boolean commentsBefore = false;
@@ -430,13 +435,10 @@ final class SourceScripts {
             commentsBefore = false;
             if (batchDelimiter == null && action.isComplex() && redefiner != null && !redefiner.equals(delimiter.strip())) {
                 script.append(redefiner).append(' ').append(BLOCK_DELIMITER).append('\n');
-                script.append(text);
-                if (!text.endsWith(BLOCK_DELIMITER)) {
-                    script.append(BLOCK_DELIMITER);
-                }
+                script.append(text).append(SQLUtils.getStatementEnd(dialect, text, BLOCK_DELIMITER, "\n")); //$NON-NLS-1$
                 script.append('\n').append(redefiner).append(' ').append(delimiter.strip()).append("\n\n"); //$NON-NLS-1$
             } else {
-                appendStatement(script, text, batchDelimiter, delimiter);
+                appendStatement(script, dialect, text, batchDelimiter, delimiter);
             }
         }
         return script.toString();
@@ -447,6 +449,7 @@ final class SourceScripts {
      */
     private static void appendStatement(
         @NotNull StringBuilder script,
+        @NotNull SQLDialect dialect,
         @NotNull String statement,
         @Nullable String batchDelimiter,
         @NotNull String delimiter
@@ -454,8 +457,8 @@ final class SourceScripts {
         script.append(statement);
         if (batchDelimiter != null) {
             script.append('\n').append(batchDelimiter);
-        } else if (!statement.endsWith(delimiter.strip())) {
-            script.append(delimiter);
+        } else {
+            script.append(SQLUtils.getStatementEnd(dialect, statement, delimiter, "\n")); //$NON-NLS-1$
         }
         script.append("\n\n"); //$NON-NLS-1$
     }

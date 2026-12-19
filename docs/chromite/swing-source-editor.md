@@ -77,7 +77,9 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
   잘려 보내지는 것을 확인하고 바꿨다). 2026-11-25부터 MySQL 방언이 저장 프로그램 본문을 한 문장으로 두어(`MySQLDialect.makeDialectSkipTokenPredicatesImpl`,
   [swing-query-commands.md](swing-query-commands.md) "저장 루틴 DDL 글을 그대로 실행") 쿼리 창에는 `DELIMITER`가 없어도 되지만, 클립보드로 mysql 클라이언트
   등에 붙여도 실행되도록 그대로 둔다. 쿼리 창은 `DELIMITER` 줄을 처리한다(실행 엔진의 구문 분석기가 구분자를 바꿈). `generateScript`와 달리
-  `DELIMITER $$` 뒤의 빈 `$$` 문장은 넣지 않고, 줄 끝은 편집기와 같은 LF다.
+  `DELIMITER $$` 뒤의 빈 `$$` 문장은 넣지 않고, 줄 끝은 편집기와 같은 LF다. 주석으로 끝나는 문장(서버가 주석과 함께 둔 정의)은 `;`·`$$`를 주석
+  안에 쓰지 않는다: 주석 앞이 이미 구분자로 끝나면 붙이지 않고, 아니면 주석 다음 줄에 둔다(`SQLUtils.getStatementEnd`,
+  [table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자").
 - **DB/스키마 맞추기:** 2026-11-29부터 스크립트를 만들기 전에 주 문맥을 옮기지 않는다(아래 "창이 도는 DB/스키마"). 그래서 주 문맥의 기본 DB/스키마가
   개체의 것과 다르면 관리자가 DB·스키마 전환 문장(`USE`, `ALTER SESSION`)을 앞에 넣고 끝에 되돌리는 문장을 붙인다. 쿼리 창 글은 되돌리는 문장을 뺀다
   (`OPTION_SKIP_DEFAULTS_RESTORE`). 창의 기본 DB/스키마 콤보와 상태 줄은 개체의 DB/스키마를 보인다(SSMS에서 Modify 창이 `USE`로 그 DB에 있는 것과 같음).
@@ -341,3 +343,6 @@ PostgreSQL 17, 시험용 데이터베이스에 사용 안 함·설명이 있는 
 - 2026-12-19 PostgreSQL 트리거·이벤트 트리거를 다른 곳에서 지우거나 다시 만든 뒤의 DDL 탭·수정: 새로 고치라는 오류(위 "다른 곳에서 지우거나 다시 만든
   트리거", 결함 503, `chromite/defect-503-trigger-ddl-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 개체의 DDL 탭·
   수정·ALTER 대상·테이블 DDL.
+- 2026-12-20 스크립트 글의 문장 뒤 구분자를 `SQLUtils.getStatementEnd`로: 주석으로 끝나는 정의(Schema Compare의 정의 글 등)의 `;`·`$$`가 주석 안에
+  들어가지 않음(위 "구분자", 결함 517, `chromite/defect-517-generate-sql-comment-delimiter`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  Modify·ALTER 대상·Schema Compare 스크립트·새 개체 틀의 쿼리 창 글(SQL Server 외 방언).

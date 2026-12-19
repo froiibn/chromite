@@ -20,7 +20,11 @@
 | `model` | `SQLConstraintManager.appendConstraintDefinition`, `SQLForeignKeyManager.getNestedDeclarationScript` | 열(외래 키는 참조하는 열도)을 읽다 오류가 나거나, DB에서 읽은 키·외래 키에 열이 하나도 없으면 `ColumnsReadException`을 던진다 |
 | `model` | `SQLIndexManager.addObjectCreateActions` | DB에서 읽은 인덱스의 열을 읽다 오류가 나면 `makeReadErrorComment`(`-- Index 이름: 오류 글`), 열이 하나도 없으면 `-- Index 이름: no columns to write (an expression index, or columns not read yet; refresh the table)`를 그 인덱스의 문 대신 쓴다. 부분 이름은 `SQLTableManager.PART_INDEX`(결함 511의 인덱스 주석과 같음). 새 인덱스의 읽기 오류는 `ColumnsReadException` |
 | `ui.swing` | `ObjectDetailsPanel.createMessage`, `DdlView.load` | 탭 자리의 안내(읽는 중, 항목 없음, 오류)는 가운데 맞춘 `WrappingNote`(값 패널의 안내와 같은 모양)라 줄을 바꾼다. DDL 탭의 오류는 DDL 보기 오류 창처럼 첫 줄 다음 줄에 `ErrorText.describe`(서버의 글과 오류 번호·SQLSTATE) |
-| `model` | `DBStructUtils.addDDLLine` | 여러 테이블의 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)을 이어 붙일 때 DDL 끝에 `;`를 붙인다. DDL이 주석 줄로 끝나면 붙이지 않는다 |
+| `model` | `SQLUtils.getStatementEnd` | 문장 글 뒤에 쓸 구분자를 정하는 규칙 하나(아래 "끝의 구분자"). 아래 네 곳이 함께 쓴다 |
+| `model` | `DBStructUtils.addDDLLine` | 여러 테이블의 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL, Agent의 스키마 글)을 이어 붙일 때 DDL 끝의 구분자 |
+| `model` | `SQLUtils.generateScript` | 동작(테이블 DDL의 문, 저장 미리 보기 등)을 이을 때 주석이 아닌 동작 뒤의 구분자 |
+| `model.sql` | `SQLGeneratorDDL.generateSQL` | 테이블이 아닌 개체(또는 섞어 고른 개체)의 정의 글 뒤 구분자: Generate SQL ▸ DDL, DDL 탭, DDL 보기, CREATE 대상, Copy Special ▸ DDL |
+| `ui.swing` | `SourceScripts.renderScript` | Schema Compare 스크립트·Modify·새 개체 틀을 쿼리 창 글로 이을 때 문장 뒤의 `;`(MySQL 복합 동작은 `$$`). SQL Server는 `GO` 줄이라 해당 없음 |
 
 ## 설계 결정
 
@@ -66,9 +70,21 @@
   `-- ` 한 줄로 보여 잘리지 않는다.
 - **실행해도 같다.** 주석은 실행되지 않으므로 이 DDL을 실행하면 읽지 못한 부분만 빠진다. 새 테이블 저장은 `getTableDDL`을 지나지 않고, 명령 실행
   (`AbstractCommandContext`)은 주석 동작을 건너뛴다.
-- **끝의 `;`.** PostgreSQL의 덧붙임 부분처럼 DDL이 주석 줄로 끝나면 `addDDLLine`이 붙이던 `;`는 주석 안에 들어갈 뿐이었다(`-- 이유;`). 앞의 문은
-  이미 끝나 있으므로(`SQLUtils.generateScript`는 주석이 아닌 동작마다 구분자를 쓴다) 붙이지 않는다. 마지막 줄이 `--`로 시작하는지로 본다(번들된
-  방언의 첫 한 줄 주석 기호는 모두 `--`로 시작한다).
+- **끝의 구분자(결함 511, 517).** 글 끝에 구분자를 붙이는 곳이 저마다 "글이 구분자로 끝나지 않으면 붙인다"였다. 글이 주석으로 끝나면 붙인 `;`는
+  주석 안에 들어간다. 테이블 DDL의 마지막 부분을 읽지 못한 경우(PostgreSQL의 정책·권한 등, `-- 이유;`)는 앞의 문이 이미 끝나 있어 겉모양만
+  틀리지만, 서버가 주석과 함께 둔 정의(SQL Server의 뷰·프로시저·함수·트리거는 배치의 글을 그대로 둔다: `… FROM p -- 메모`, `END` 다음 줄의
+  `-- 메모`)는 문이 끝나지 않아 다음 문과 하나로 이어졌다(쿼리 창의 구문 분석기가 Generate SQL ▸ DDL의 뷰·프로시저 셋을 한 문장으로 나눴다).
+  결함 511은 `addDDLLine`에만 "마지막 줄이 `--`로 시작하면 붙이지 않는다"를 두어, 같은 줄의 주석은 놓치고 주석 줄 앞의 끝나지 않은 문(SQL Server
+  뷰)은 구분자 없이 두었다. 그래서 규칙 하나(`SQLUtils.getStatementEnd`)를 두고 구분자를 붙이는 곳이 모두 쓴다.
+  - 글을 처음부터 읽어 끝의 주석(한 줄 주석, 블록 주석)과 공백을 뺀 앞부분을 본다. 방언의 주석 기호와 따옴표(문자열, 따옴표 친 이름)를 쓰므로
+    문자열 안의 `--`는 주석이 아니다.
+  - 앞부분이 구분자로 끝나거나 주석뿐이면 아무것도 붙이지 않는다(읽지 못한 부분의 주석으로 끝나는 DDL).
+  - 아니면 구분자를 붙인다. 글이 한 줄 주석 안에서 끝나면 다음 줄에 붙인다(`-- 메모` 다음 줄의 `;`). 주석을 문 앞으로 옮기거나 지우지 않는 것은
+    서버가 둔 정의 글을 그대로 보이기 위해서다.
+  - 붙이는 구분자와 "이미 끝났는지" 비교하는 구분자는 자리마다 전과 같다(`generateScript`·`renderScript`는 방언의 줄 구분자, MySQL 복합 동작은
+    `$$`, `addDDLLine`은 `;`, `generateSQL`은 방언의 구분자로 끝났는지 본 뒤 `;`). 그래서 주석으로 끝나지 않는 글의 결과는 전과 글자 하나까지 같다.
+  - PostgreSQL의 `$$` 본문은 따옴표로 보지 않는다. 마지막 줄의 `$$` 안에 `--`가 있으면 주석으로 잘못 읽어 다음 줄에 `;`를 붙일 수 있지만, 그래도
+    문은 끝난다(구분자를 빼는 쪽으로 틀리는 것은 그 줄이 `$$ … ; -- … $$`처럼 생긴 경우뿐이다).
 
 ## 같은 꼴을 찾아본 곳
 
@@ -84,7 +100,7 @@
 
 - upstream은 `getTableDDL`의 묶음 하나를 읽지 못하면 디버그 로그에만 남기고 그 묶음(또는 실패한 인덱스 뒤의 인덱스)을 빠뜨렸다. Chromite는 주석을
   쓰고 나머지를 이어 쓴다.
-- upstream은 주석 줄로 끝나는 DDL 뒤에도 `;`를 붙였다.
+- upstream은 주석으로 끝나는 DDL·정의 뒤에도 `;`를 붙였다(주석 안에 들어감). Chromite는 마지막 문의 끝에 둔다(`SQLUtils.getStatementEnd`).
 
 ## 남은 것
 
@@ -101,7 +117,9 @@
   열을 찾지 못한 행을 버리므로 생기지 않았다.
 - 열 목록을 읽어 둔 뒤 다른 곳에서 더한 열은 새로 고치기 전에는 `CREATE TABLE`에도 없다(캐시가 오래된 것, 이 문서의 범위 밖). 그 열의 키·외래 키가
   있으면 위 오류로 멈추고, 인덱스면 위 주석이다.
-- `SQLGeneratorDDL.generateSQL`(`model.sql`, 테이블이 아닌 개체를 섞어 고를 때)도 주석 줄로 끝나는 정의 뒤에 `;`를 붙인다.
+- 드라이버(`ext.*`)에도 같은 꼴로 글 끝에 `;`를 붙이는 곳이 있다(결함 517은 `model`·`model.sql`·`ui.swing`만 고쳤다): Oracle 스키마·사용자 DDL
+  (`OracleUtils.addDDLLine`), Altibase 패키지(`AltibasePackage.terminated`, 결함 511과 같은 "마지막 줄이 `--`" 규칙), Oracle·GaussDB 패키지 관리자,
+  PostgreSQL 트리거·이벤트 트리거 정의. 쿼리 관리자의 "선택한 문장" 스크립트(`QueryManagerPanel.getSelectedScript`, `ui.swing`)도 같다.
 - MySQL·MariaDB의 저장된 테이블 DDL은 서버의 `SHOW CREATE TABLE`이고(`MySQLTableBase.getDDL`) `getTableDDL`은 저장 전 새 테이블에만 쓰인다. 그
   경로에서는 서버를 읽지 않아 이 실패가 생기지 않는다.
 
@@ -150,6 +168,26 @@ SQL Server 2022와 PostgreSQL 17, 시험용 데이터베이스 `chr_514`. 연결
   잠금은 목록 읽기를 실패시킨다(결함 511의 주석). 외래 키만 쓰는 경우의 다시 던지기는 코드로만 확인했다.
 - 스키마 비교의 스크립트 생성은 같은 `getPersistActions`를 지나 오류를 올린다(코드로만 확인).
 
+## 확인 (2026-12-20, 결함 517)
+
+SQL Server 2022와 PostgreSQL 17, 시험용 데이터베이스 `chr_517`. 연결은 부트스트랩 질의로 잠금 시간 제한 3초를 썼다. 앱 안 테스트 에이전트가 DDL 탭,
+DDL 보기, Generate SQL ▸ DDL을 열고 그 글을 저장했고, 같은 글을 모델의 스크립트 구문 분석기(`SQLScriptParser.parseScript`)로 나눴다. SQL Server에는
+주석으로 끝나는 뷰 둘(`v1`: 다음 줄의 주석, `v2`: 같은 줄의 주석)과 프로시저 둘(`pr`: `END` 다음 줄의 주석, `pr2`: `;` 뒤 같은 줄의 주석)을 두었다.
+
+- PostgreSQL, 두 번째 연결(컨테이너의 psql)이 `t`에 `ACCESS EXCLUSIVE` 잠금을 쥔 동안 `t`와 함수 `f`를 함께 고른 Generate SQL ▸ DDL: 고치기 전
+  `-- Table Policies: SQL Error [55P03]: …;`, 고친 뒤 `;` 없음. `t`만의 DDL 탭·Generate SQL은 전후 같았다(결함 511 규칙으로 이미 맞음).
+- SQL Server, 두 번째 연결이 `t`의 스키마 수정 잠금을 쥔 동안(열은 읽어 둠) `t`의 DDL은 전후 같았고(`-- Foreign keys: …`로 끝나며 `;` 없음), `t`와
+  `pr2`를 고른 Generate SQL은 `pr2` 뒤의 `;`만 없어졌다.
+- SQL Server의 주석으로 끝나는 정의(잠금 없음): 고치기 전 DDL 탭·DDL 보기·Generate SQL이 `-- v2 note after the query;`, `-- pr note on its own line;`,
+  `-- pr2 note after the statement;`였고 `v1`은 구분자가 없었다. `v2`, `pr`, `pr2`를 함께 고른 Generate SQL을 구문 분석기가 한 문장으로 나눴다.
+  고친 뒤 `v1`·`v2`·`pr`은 주석 다음 줄에 `;`, `pr2`는 붙이지 않았고, 같은 글을 세 문장으로 나눴다.
+- Schema Compare 스크립트의 글(`SourceScripts.generateContainerScript`, PostgreSQL 방언, 동작 하나를 넣어 시험): 다음 줄 주석·같은 줄 주석은 주석
+  안의 `;`에서 다음 줄의 `;`로, `;` 뒤의 주석은 붙이지 않음으로 바뀌었다. 주석이 없는 글, `;`로 끝나는 글, 문자열 안에 `--`가 있는 글은 전후 같았다.
+- 주석으로 끝나지 않는 개체(SQL Server 테이블 `n`·뷰 `nv`·프로시저 `np`와 둘씩의 조합, PostgreSQL 테이블 `n`·함수 `f`와 그 조합)의 DDL 탭·DDL 보기·
+  Generate SQL은 고치기 전과 고친 뒤, 연결을 끊고 다시 연결한 뒤 모두 글자 하나까지 같았다.
+- Agent의 DDL 도구는 글 끝에 구분자를 붙이지 않고(`generateTableDDL`·정의 글을 그대로 줌), 데이터 전송의 대상 테이블 DDL은 코드가 만든 문만
+  잇는다(`DROP TABLE`·`CREATE TABLE`). 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -159,3 +197,8 @@ SQL Server 2022와 PostgreSQL 17, 시험용 데이터베이스 `chr_514`. 연결
   외래 키만 쓰는 경우의 묶음 잡기가 그 오류를 주석으로 바꾸지 않음, DDL 탭의 오류를 줄을 바꿔 다 보임(결함 514, `chromite/defect-514-ddl-column-read-error`). 회귀 테스트는 실행하지 않았다. 영향받을
   수 있는 기능: 모든 드라이버의 테이블·키·외래 키·인덱스 DDL(DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교 스크립트·Agent의 DDL 도구),
   테이블 디자이너·속성 편집의 스크립트 미리 보기와 저장, 개체 세부 정보 탭의 안내 글
+- 2026-12-20 글 끝의 구분자를 규칙 하나(`SQLUtils.getStatementEnd`)로: 주석으로 끝나는 DDL·정의는 구분자를 주석 안에 쓰지 않고 마지막 문의 끝에 둠.
+  `DBStructUtils.addDDLLine`, `SQLUtils.generateScript`, `SQLGeneratorDDL.generateSQL`, `SourceScripts.renderScript`가 함께 씀(결함 517,
+  `chromite/defect-517-generate-sql-comment-delimiter`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버의 DDL 탭·DDL 보기·
+  Generate SQL ▸ DDL·CREATE 대상·Copy Special ▸ DDL·스키마 DDL, 저장 미리 보기 등 `generateScript`로 만든 스크립트, Modify·Schema Compare 스크립트·
+  새 개체 틀의 쿼리 창 글, Agent의 테이블 DDL
