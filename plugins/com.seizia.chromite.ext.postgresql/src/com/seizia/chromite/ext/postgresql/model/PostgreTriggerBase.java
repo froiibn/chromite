@@ -18,12 +18,25 @@
 package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
 
+/**
+ * Base of PostgreSQL table triggers and event triggers.
+ *
+ * 설계: both kinds keep the firing state the catalog gives ({@code tgenabled}, {@code evtenabled}: {@code O} origin,
+ * {@code D} disabled, {@code R} replica, {@code A} always). {@code CREATE [EVENT] TRIGGER} always makes the origin state, so a
+ * definition that creates the trigger again is followed by the clause that gives back any other state
+ * ({@link #getEnabledStateClause}); the subclasses write the statement around it.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #getEnabledStateClause}. Modify dropped and created the trigger again, so a disabled, replica
+ *   or always trigger came back enabled on origin (defect 478, docs/chromite/swing-source-editor.md).
+ */
 public abstract class PostgreTriggerBase implements DBSTrigger, DBPQualifiedObject, PostgreObject, PostgreScriptObject, DBPStatefulObject, DBPScriptObjectExt2, DBPNamedObject2, DBPRefreshableObject, DBPSaveableObject {
 
     private final PostgreDatabase database;
@@ -70,6 +83,24 @@ public abstract class PostgreTriggerBase implements DBSTrigger, DBPQualifiedObje
     }
 
     public abstract String getEnabledState();
+
+    /**
+     * The clause of {@code ALTER TABLE … TRIGGER} / {@code ALTER EVENT TRIGGER} that gives a saved trigger its firing state
+     * ({@code DISABLE}, {@code ENABLE REPLICA}, {@code ENABLE ALWAYS}); null for the origin state {@code CREATE} makes, for an
+     * unknown state and for a trigger not saved yet.
+     */
+    @Nullable
+    protected String getEnabledStateClause() {
+        if (!isPersisted() || getEnabledState() == null) {
+            return null;
+        }
+        return switch (getEnabledState()) {
+            case "D" -> "DISABLE";
+            case "R" -> "ENABLE REPLICA";
+            case "A" -> "ENABLE ALWAYS";
+            default -> null;
+        };
+    }
 
     public abstract String getBody();
 

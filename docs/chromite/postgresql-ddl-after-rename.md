@@ -65,8 +65,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 
 ## 남은 것
 
-- 트리거·이벤트 트리거의 Modify는 지우고 다시 만든다. 정의에 설명(`COMMENT ON`)과 사용 안 함 상태(`ENABLE`/`DISABLE`)가 없어, 실행하면 설명이 지워지고
-  사용 안 함이던 트리거가 사용으로 만들어진다(코드로 확인, 시험하지 않음).
+- ~~트리거·이벤트 트리거의 Modify가 설명과 사용 안 함 상태를 잃음~~ 2026-12-19 결함 478이 고침: 설명과 발동 상태를 만든 뒤 다시 주고, 서버 14 이상의 보통
+  트리거는 `CREATE OR REPLACE TRIGGER`로 바꾼다([swing-source-editor.md](swing-source-editor.md) "PostgreSQL 트리거·이벤트 트리거").
 - 키와 인덱스의 짝 이름 바꾸기는 PostgreSQL의 규칙이다. 같은 관리자를 쓰는 다른 PostgreSQL 계열 서버(CockroachDB 등)에서는 확인하지 않았다.
 
 ## 확인 (2026-12-19, 결함 473)
@@ -103,3 +103,4 @@ PostgreSQL 17, 시험용 데이터베이스에 스키마, 기본 키·인덱스�
   `chromite/defect-473-ddl-after-rename`)
 - 2026-12-19 Modify가 정의를 새로 읽음, 키와 그 인덱스의 이름 바꾸기를 서로 모델에 반영, 이벤트 트리거 정의의 `WHEN TAG IN` (결함 476,
   `chromite/defect-476-pg-rename-leftovers`)
+- 2026-12-19 "남은 것"의 트리거·이벤트 트리거 Modify 항목을 고침으로 표시 (결함 478, `chromite/defect-478-pg-trigger-modify`)

@@ -27,6 +27,8 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.IPropertyValueTransformer;
@@ -54,12 +56,17 @@ import java.util.Map;
  * 설계: the definition read from the server ({@code pg_get_triggerdef}) is kept for the next reads, but it names the trigger,
  * its table and the table's schema: it is dropped when the trigger is renamed and read again when the DDL generator asks for
  * a refresh ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab, the table's DDL and Modify write the
- * server's current names.
+ * server's current names. The DDL (DDL tab, table DDL) ends with the firing state when it is not origin
+ * ({@link #getEnabledStateDDL}): {@code pg_get_triggerdef} does not write it and a created trigger fires on origin. The state
+ * and the comment are read again with the definition, so the DDL and Modify write the server's current ones.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename and read again on a refresh; it was kept from the first read,
  *   so after a rename of the trigger or its table the DDL tab showed the old names and Modify dropped the trigger and created
  *   it again under the old name (defect 473, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the DDL ends with the firing state ({@link #getEnabledStateDDL}, also used by the Modify script),
+ *   and a refresh reads the state and the comment with the definition; a disabled trigger's DDL and Modify created it enabled
+ *   (defect 478, docs/chromite/swing-source-editor.md).
  */
 public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityElement
 {
@@ -271,12 +278,26 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder ddl = new StringBuilder();
-        // A refresh (the DDL generator asks for one) reads the server's current definition: a rename of the table or an
-        // ALTER since the last read changed the names in it
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: a rename of the table or
+        // an ALTER since the last read changed the names in it. The firing state and the comment are read with it: the DDL and
+        // the Modify script write them after the definition, and another session may have changed them since the list was read
         if (CommonUtils.isEmpty(body) || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
             if (isPersisted()) {
-                try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read trigger definition")) {
-                    body = JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_triggerdef(?)", objectId);
+                try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read trigger definition");
+                     JDBCPreparedStatement dbStat = session.prepareStatement(
+                         "SELECT pg_catalog.pg_get_triggerdef(t.oid) AS definition,t.tgenabled,d.description" +
+                         "\nFROM pg_catalog.pg_trigger t" +
+                         "\nLEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=t.oid AND d.objsubid=0" +
+                         "\nWHERE t.oid=?")) {
+                    dbStat.setLong(1, objectId);
+                    body = null;
+                    try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                        if (dbResult.next()) {
+                            body = JDBCUtils.safeGetString(dbResult, "definition");
+                            enabledState = JDBCUtils.safeGetString(dbResult, "tgenabled");
+                            description = JDBCUtils.safeGetString(dbResult, "description");
+                        }
+                    }
                     if (body != null) {
                         body = SQLFormatUtils.formatSQL(getDataSource(), body);
                     }
@@ -299,8 +320,31 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
                 .append(" IS ")
                 .append(SQLUtils.quoteString(this, getDescription())).append(";");
         }
+        // The DDL creates the trigger on origin: a disabled, replica or always trigger needs its state after it. The body
+        // itself stays the CREATE statement alone (Modify writes its script from the body)
+        String enabledStateDDL = getEnabledStateDDL();
+        if (enabledStateDDL != null && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
+            if (!ddl.toString().trim().endsWith(";")) {
+                ddl.append(";");
+            }
+            ddl.append("\n\n").append(enabledStateDDL).append(";");
+        }
 
         return ddl.toString();
+    }
+
+    /**
+     * {@code ALTER TABLE … DISABLE TRIGGER} (or {@code ENABLE REPLICA}/{@code ENABLE ALWAYS}) that gives the trigger its firing
+     * state after a {@code CREATE TRIGGER}; null when it fires on origin, as a created trigger does.
+     */
+    @Nullable
+    public String getEnabledStateDDL() {
+        String clause = getEnabledStateClause();
+        if (clause == null) {
+            return null;
+        }
+        return "ALTER TABLE " + getTable().getFullyQualifiedName(DBPEvaluationContext.DDL) + " " + clause + " TRIGGER "
+            + DBUtils.getQuotedIdentifier(this);
     }
 
     @Override
