@@ -84,7 +84,6 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
 
 - `WebUtils.openURLConnection()`(`plugins/com.seizia.chromite.model/src/com/seizia/chromite/runtime/WebUtils.java` 150~157행)은
   모든 요청에 `User-Agent: <제품명> <버전>`(예: `Chromite 26.2.5`)을 넣고, 호출자가 referrer를 주면 `X-Referrer` 헤더로 보낸다.
-- DataDam REST 클라이언트(`DDClient.java` 44~45행)는 `User-Agent: <제품명> (<OS>; <플랫폼>; <아키텍처>)`를 쓴다.
 
 ### 1. AI 모델 카탈로그 (2026-11-06 제거)
 
@@ -107,19 +106,14 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
   108~110행에서 제품 속성 `versionUpdateURL`이 없으면 네트워크 요청 없이 끝난다. Chromite는 이 속성을 지웠다(branding.md).
 - 속성을 다시 넣으면 `VersionDescriptor.java` 72행이 `X-Referrer: <작업 공간 ID>`를 붙여 시작할 때마다 요청한다.
 
-### 3. DataDam (빌드는 되지만 제품 피처에 포함되지 않음)
+### 3. DataDam (2026-12-19 제거)
 
-- `plugins/com.seizia.chromite.model.datadam`과 `plugins/com.seizia.chromite.ui.datadam`은 `plugins/pom.xml` 모듈이지만 어떤 제품 피처에도
-  들어 있지 않다(`features/com.seizia.chromite.test.feature`에 테스트 플러그인만 있음). 아래 내용은 이 번들을 설치했을 때만 해당한다.
-- 주소(`DDEndpoints.java` 29~35행): `https://account.datadam.cloud`, `https://dbeaver-storage.datadam.cloud`, `wss://dam.datadam.cloud`.
-  각각 `-Ddbeaver.datadam.*.url`로 바꿀 수 있다. AI 엔진 기본 주소 `https://ai.datadam.cloud/v1/`(`DDAIEngineProperties.java` 32행)은
-  사용자가 그 엔진을 고를 때만 쓴다.
-- 시작할 때(`DDDesktopInitializer` 41~59행): 전에 로그인한 적이 있으면(`datadam.desktop.sso.logged-in`, 기본 false) 토큰을 갱신하고
-  계정을 확인한다(`POST https://account.datadam.cloud/graphql`). 로그인한 적이 없으면 요청하지 않는다.
-- 로그인 상태면 시작할 때 WebSocket(`wss://dam.datadam.cloud`)을 열고 배포 ID, 실행 UUID, 작업 공간 ID,
-  `clientDamId`(작업 공간 ID와 MAC 주소 MD5), 제품명과 버전을 보낸다(`DDRemoteDamDesktopSessionService.getInstance()` 84~92행).
-  이 서비스는 제품 기능 "datadam" 토글을 직접 확인하지 않는다.
-- `ui.datadam`의 `DDTrackingUIMessages`, `DDTrackingUIIcons`는 메시지와 아이콘일 뿐 추적 코드가 없다.
+- 제거 전: `model.datadam`(SWT의 `ui.datadam`은 2026-11-07 SWT와 함께 삭제)은 `plugins/pom.xml` 모듈이었지만 어떤 제품 피처에도 없어 제품에 들어간
+  적이 없다. 설치했다면 로그인한 사용자만 `account.datadam.cloud`(토큰 갱신·계정 확인), `dbeaver-storage.datadam.cloud`(프로젝트 동기화),
+  `wss://dam.datadam.cloud`(배포 ID, 실행 UUID, 작업 공간 ID, 작업 공간 ID와 MAC 주소로 만든 `clientDamId`, 제품명과 버전),
+  고른 경우 AI 엔진 `ai.datadam.cloud`로 요청했다. REST 클라이언트는 `User-Agent: <제품명> (<OS>; <플랫폼>; <아키텍처>)`를 썼다.
+- 2026-12-19 사용자 결정으로 `model.datadam`, 그 테스트 플러그인, `deps/datadam-api`를 지웠다([datadam-removal.md](datadam-removal.md)).
+  datadam.cloud로 요청하는 코드는 이 저장소에 없다.
 
 ### 4. 드라이버·네이티브 클라이언트 파일 저장소 (사용자가 확인한 뒤)
 
@@ -158,3 +152,4 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
 - 2026-11-06 외부 전송 5번(dbeaver.io Office, Git, Debug 확장 p2 업데이트 사이트) 제거.
 - 2026-11-07 내부 이름 변경([internal-rename.md](internal-rename.md)) 뒤에도 upstream 플러그인 이름을 가리키도록 "upstream 대비" 문구를 고침.
 - 2026-11-07 SWT 프런트엔드 삭제([swt-removal.md](swt-removal.md)): p2 업데이트 사이트 절에 `Chromite.p2.inf` 삭제를 적음. 외부 전송 현황의 SWT 번들 경로(업데이트 확인, `ui.datadam`)는 조사 당시 기록이며 그 번들은 삭제됐다.
+- 2026-12-19 외부 전송 3번(DataDam) 제거(작업 505, [datadam-removal.md](datadam-removal.md)). 공통 헤더의 DataDam REST 클라이언트 줄을 3번으로 옮김.

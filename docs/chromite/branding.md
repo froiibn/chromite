@@ -326,7 +326,7 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
 
 ## upstream 대비 남은 차이와 미완료 항목
 
-- 화면 문구의 "DBeaver"는 About의 출처 표기만 남는다. 로그에만 남는 글, 출하하지 않는 번들(`model.datadam`, `model.event`, `headless`)의 문자열은 바꾸지 않았다("모델 문자열의 제품 이름"). BigQuery 파트너 표기는 뺐다.
+- 화면 문구의 "DBeaver"는 About의 출처 표기만 남는다. 로그에만 남는 글, 출하하지 않는 번들(`model.event`, `headless`)의 문자열은 바꾸지 않았다("모델 문자열의 제품 이름"). `model.datadam`은 2026-12-19 지웠다([datadam-removal.md](datadam-removal.md)). BigQuery 파트너 표기는 뺐다.
 - `product/testing` 제품 구성(테스트 전용)은 아직 바꾸지 않았다.
 - 빌드와 실행은 아직 확인하지 않았다(JDK 21과 Maven 필요).
 
@@ -406,3 +406,4 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
   "남은 차이"의 화면 문구 항목을 지금 상태로 고침.
 - 2026-12-19 BigQuery JDBC URL의 파트너 귀속 값 `PartnerToken=…(GPN:DBeaver;Environment)`과 드라이버 매개변수 `supports-partner-attribution`을 지움
   (사용자 결정, 작업 497, `chromite/branding-497-bigquery-gpn`). "설계 결정과 이유"에 저장된 연결의 동작과 함께 적음.
+- 2026-12-19 "남은 차이"의 출하하지 않는 번들 목록에서 `model.datadam`을 뺌(DataDam 삭제, 작업 505, [datadam-removal.md](datadam-removal.md)).

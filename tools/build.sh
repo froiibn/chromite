@@ -23,7 +23,7 @@ log() {
 ###############################################################################
 
 # Define paths relative to the script location.
-# dbeaver-common and datadam-api are part of this repository (deps/), see docs/chromite/build.md
+# dbeaver-common is part of this repository (deps/), see docs/chromite/build.md
 DBEAVER_COMMON_DIR="${SCRIPT_DIR}/../deps/dbeaver-common"
 PRODUCT_DIR="${SCRIPT_DIR}/../product"
 AGGREGATE_DIR="${PRODUCT_DIR}/aggregate"

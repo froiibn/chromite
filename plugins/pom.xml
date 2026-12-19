@@ -15,7 +15,6 @@
     <modules>
         <module>com.seizia.chromite.model</module>
         <module>com.seizia.chromite.model.ai</module>
-        <module>com.seizia.chromite.model.datadam</module>
         <module>com.seizia.chromite.model.cli</module>
         <module>com.seizia.chromite.model.event</module>
         <module>com.seizia.chromite.model.dashboard</module>

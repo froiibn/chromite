@@ -29,11 +29,11 @@ Chromite 이름으로 한 번에 바꾼다. 2026-11-06 독립 개발로 정하�
 | 대상 | 이유 |
 |---|---|
 | `deps/` 전체, 그 안의 `org.jkiss.dbeaver.DBException` | `deps/`는 수정하지 않은 upstream 사본이다(NOTICE, [build.md](build.md)). 그래서 `org.jkiss.dbeaver` 이름은 이 클래스 하나만 남는다 |
-| `org.jkiss.code`, `org.jkiss.utils`, `org.jkiss.api`, `com.dbeaver.common/datadam/jdbc/rest/messaging…` | `deps/`가 정의한 이름 |
+| `org.jkiss.code`, `org.jkiss.utils`, `org.jkiss.api`, `com.dbeaver.common/jdbc/rest…` | `deps/`가 정의한 이름(`com.dbeaver.datadam`·`com.dbeaver.messaging`은 2026-12-19 `deps/datadam-api`와 함께 지웠다, [datadam-removal.md](datadam-removal.md)) |
 | `org.jkiss.bundle.*`, `org.jkiss.wmi`, `org.jkiss.awt` | 외부에서 받은 바이너리 번들, JNI 라이브러리가 아는 이름 |
 | `${dbeaver-version}`, `repo.p2.dbeaver-*` | `deps/dbeaver-common/root/pom.xml`의 속성 |
 | http(s) 주소, 메일, `dbeaver.com/io/net` 호스트 | upstream 문서와 서비스를 가리킨다 |
-| OpenAI 로그인 `originator: dbeaver`, Copilot OAuth 앱 `DBEAVER_OAUTH_APP`, Snowflake `DBeaver_<앱>`, TiDB `dbeaver_tidb_plugin`, DataDam 범위·클라이언트(`dbeaver-storage`, `dbeaver-desktop`), `jdbc:dbeaver:` | 외부 서비스에 등록된 값. 바꾸면 로그인·연결이 깨진다 |
+| OpenAI 로그인 `originator: dbeaver`, Copilot OAuth 앱 `DBEAVER_OAUTH_APP`, Snowflake `DBeaver_<앱>`, TiDB `dbeaver_tidb_plugin`, `jdbc:dbeaver:` | 외부 서비스에 등록된 값. 바꾸면 로그인·연결이 깨진다. DataDam 범위·클라이언트(`dbeaver-storage`, `dbeaver-desktop`)도 여기 있었으나 2026-12-19 DataDam과 함께 지웠고 `tools/rename/rules.py`의 유지 규칙도 뺐다([datadam-removal.md](datadam-removal.md)) |
 | `dbeaver-ce` 애플리케이션 ID, `com.dbeaver.app.team`, `PRODUCT_PROPRIETARY_DBEAVER_DESKTOP_PREFIX` | DBeaver 판을 알아보는 값 |
 | upstream 이슈·저장소 참조(`dbeaver/dbeaver#…`, `dbeaver/pro#…`), `dbeaver-community-license.txt` | 출처 표기 |
 | DBeaver Corp 저작권 머리말, `NOTICE`, `LICENSE.md` | 라이선스(CLAUDE.md) |
@@ -108,7 +108,7 @@ CLAUDE.md의 클래스 Javadoc "변경 이력" 규칙은 이름만 바뀐 파일
 | 전역 데이터 폴더 `%APPDATA%\DBeaverData` → `ChromiteData` | `drivers/`(내려받은 드라이버 캐시) | `ChromiteData\drivers` | 다시 내려받기를 물음(데이터 손실 아님) | 하지 않음: 설치된 DBeaver와 같이 쓰던 캐시이고, 제품에 들어 있는 드라이버는 내려받지 않는다 |
 | 전역 작업 공간 `DBeaverData\workspace6` | SWT 제품의 기본 작업 공간 | `ChromiteData\workspace6` | 이름 변경 전 Swing 제품은 이 폴더를 쓰지 않음(`-data`나 실행 폴더의 `workspace`) | 하지 않음: 설치된 DBeaver의 작업 공간과 같은 폴더라 Chromite로 가져오면 안 된다. 실행 폴더의 `workspace`는 위치 이전이 `ChromiteData\workspace6`으로 복사한 뒤 이 이전이 이름을 바꾼다(아래 "위치 이전과의 순서") |
 | Equinox 보안 저장소 루트 노드, macOS 키체인 모듈 ID | `dbeaver`, `org.jkiss.dbeaver.model.security.MacOSSecureStorageKeychain` | `chromite`, `com.seizia.chromite.…` | 이름 변경 전 Swing 제품은 쓰지 않음(AI 계정 토큰만 씀, 이름 변경 뒤 기능) | 하지 않음 |
-| Java 환경 설정 노드 `DeploymentId` | `org/jkiss/dbeaver` | `com/seizia/chromite` | 설치 ID 새로 생성(DataDam 연결에만 쓰임). 설치된 DBeaver와 나눠 쓰지 않게 하려는 의도된 변화 | 하지 않음 |
+| Java 환경 설정 노드 `DeploymentId` | `org/jkiss/dbeaver` | `com/seizia/chromite` | 설치 ID 새로 생성(DataDam 연결에만 쓰였고, DataDam은 2026-12-19 지웠다). 설치된 DBeaver와 나눠 쓰지 않게 하려는 의도된 변화 | 하지 않음 |
 | 환경 변수·시스템 속성 | `DBEAVER_DATA`, `DBEAVER_WORKSPACE`, `dbeaver.drivers.configuration-file` 등 | `CHROMITE_*`, `chromite.*` | 사용자가 설정해 둔 값이 무시됨 | 하지 않음(사용자 환경). 릴리스 노트에 적을 것 |
 | Windows 정책 레지스트리 | `Software\DBeaver Corp\DBeaver\policy` | `Software\Chromite\policy` | DBeaver 관리자 정책이 더는 적용되지 않음(의도) | 하지 않음 |
 | 경로 변수 | `${dbeaver_home}` | `${chromite_home}` | 그 변수를 쓴 경로가 풀리지 않음 | 복사한 파일에서 치환 |
@@ -268,3 +268,4 @@ git apply -3 chromite.patch
 - 2026-11-07 작업 공간 위치 수정과의 관계: 기본 작업 공간 행, 설계 "위치 이전과의 순서" 추가, 남은 옛 이름에서 현재 폴더 `workspace` 항목 삭제
   ([workspace-location.md](workspace-location.md)).
 - 2026-11-17 "진행 중이던 브랜치 옮기기"에 더 쓰지 않는다는 안내 추가(이력 정리, [history-cleanup.md](history-cleanup.md)). 태그 `pre-internal-rename`을 지워 두 곳의 언급을 커밋 해시로 바꿈.
+- 2026-12-19 DataDam 삭제(작업 505, [datadam-removal.md](datadam-removal.md)): 유지하는 이름 표의 `deps/` 이름과 외부 등록 값에서 DataDam을 뺌, `DeploymentId` 줄에 삭제를 적음.

@@ -49,7 +49,7 @@ CData 연동을 Chromite에서 모두 제거한다. 이유는 다음과 같다.
   `DataGripDataSourceConfigXmlServiceImpl.java`(`Node.CDATA_SECTION_NODE`), `ui.ai/web/*.js`(외부 JS 라이브러리).
 - `test/com.seizia.chromite.test.platform/.../DriverLibraryMavenArtifactTest.java`: Maven 경로 처리 테스트의 예시 문자열
   (`maven:/cdata:box-jdbc:...`)이다. CData 플러그인에 의존하지 않는다.
-- `deps/datadam-api/README.md`: 수정하지 않는 의존 저장소 사본이다(CLAUDE.md "빌드 환경").
+- `deps/datadam-api/README.md`: 수정하지 않는 의존 저장소 사본이었다(CLAUDE.md "빌드 환경"). 2026-12-19 DataDam과 함께 지웠다([datadam-removal.md](datadam-removal.md)).
 
 ## 남긴 것과 이유
 
@@ -66,8 +66,8 @@ CData 연동을 Chromite에서 모두 제거한다. 이유는 다음과 같다.
   이 기능을 정의하던 CData 플러그인이 없어졌으므로 확인란이 나타나지 않는다. `DBPDriverWithLicense`를 구현하는 드라이버도 없다.
 - 드라이버 공급자 기능: `DriverProvider` 인터페이스와 `dataSourceProvider` 확장 지점의 `driverProvider` 속성
   (`DataSourceProviderDescriptor`). 이 속성을 켠 공급자가 없으면 아무 일도 하지 않는다.
-- `deps/datadam-api`의 `com.dbeaver.datadam.lm.api` 번들: CData UI만 `Require-Bundle`로 썼다.
-  `deps/`는 사용자 확인 없이 고치지 않으므로 그대로 둔다. 이 번들은 어떤 피처에도 포함되지 않아 제품에는 들어가지 않는다.
+- `deps/datadam-api`의 `com.dbeaver.datadam.lm.api` 번들: CData UI만 `Require-Bundle`로 썼다. 2026-12-19 `deps/datadam-api` 전체를
+  DataDam과 함께 지웠다([datadam-removal.md](datadam-removal.md)).
 
 ## 기존 연결의 동작
 
@@ -94,3 +94,4 @@ CData 드라이버로 만든 연결은 `data-sources.json`에 공급자 `cdata`�
 - 2026-11-06 CData 연동(플러그인 2개, 피처, 테스트 플러그인, 빌드·피처 참조, 쓰이지 않던 pl 메시지 키)을 제거.
   CData 사용권 조건과 dbeaver.com 의존이 이유다.
 - 2026-11-07 내부 이름 변경([internal-rename.md](internal-rename.md)) 뒤에도 upstream 플러그인 이름을 가리키도록 "upstream 대비" 문구를 고침.
+- 2026-12-19 `deps/datadam-api`(남겨 둔 `lm.api` 번들 포함) 삭제를 반영(작업 505, [datadam-removal.md](datadam-removal.md)).

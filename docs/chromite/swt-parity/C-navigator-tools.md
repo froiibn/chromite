@@ -13,7 +13,7 @@
    `ui.extra.feature`(`tasks.ui`, `tasks.ui.view`, `tasks.native.ui`, `tasks.sql.ui`, `cmp.simple.ui`, `ui.dashboard`)다.
    `debug.feature`, `git.feature`, `ext.office.feature`(`data.office.ui`), `ui.test.feature`(`ui.app.devtools`)는 `features/pom.xml`의 빌드 모듈일 뿐
    어느 제품·p2 카테고리(`product/community/category.xml`은 ui, runtime, db, db.ui 피처만)에도 들어 있지 않았다.
-   `ui.datadam`은 어떤 피처에도 없다(docs/chromite/telemetry.md:110-113).
+   `ui.datadam`은 어떤 피처에도 없다(docs/chromite/telemetry.md "3. DataDam").
    → **PostgreSQL 디버거, Git, "Open in Excel", 개발자 Test 메뉴, DataDam은 Chromite SWT 제품 사용자도 쓸 수 없던 기능이다.**
 2. **"의도적 제외" 근거가 있는 것은 AI 모델 카탈로그뿐이다.** 디버거와 Git은 문서에 "삭제 결정"이 아니라 "Swing으로 옮길 때까지 없는 기능"
    (docs/chromite/swt-removal.md:95, 103, 109)으로 적혀 있다. 브리프가 말한 "이식 대기"라는 낱말은 저장소 문서·브리프·메모리 어디에도 없다
@@ -148,7 +148,7 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 | 63 | Git 연동(프로젝트 공유, Git에서 프로젝트 가져오기, 커밋, 갱신, 기록, Repositories 보기) | `team.git.ui` (+EGit) | 의도적 제외 (2026-12-15, X53: 프로젝트 Git). 그 전: 없음(이식 대기) | swt-removal.md:109, build.md:82-85 | 낮음 | `git.feature`는 SWT 제품에 없었다. 삭제 결정 문서는 없음(위 사실 2). 2026-12-15 다시 확인: 프로젝트 Git은 그대로 없음. Chromite 고유의 Query Library가 Git 작업 사본 루트에서 상태·Pull·Commit &amp; Push를 시스템 `git`으로 한다(`QueryLibraryGit`, [swing-query-library.md](../swing-query-library.md) "공유 (④)") |
 | 64 | 공간 데이터(GIS) 보기: 결과의 지도 보기(Leaflet, 타일 고르기, SRID), 기하 값 패널, GIS 환경설정 | `data.gis.view` `GeometryValueManager`, `results.geometry` 프레젠테이션, `PrefPageGIS` | 일부 (2026-11-08) | 결과 공간 보기 `ResultSetSpatialView`, 값 패널의 WKT([swing-result-charts-spatial.md](../swing-result-charts-spatial.md)). 조사 당시: 없음(swt-removal.md:106, `DBGeometry` grep 0) | 낮음 | 밑그림 없는 평면(폐쇄망), 타일 고르기·SRID 변환·GIS 환경설정 없음. 제외 2026-12-15(X56): 지도 타일. 결정 2026-12-15(D25): 보류(SRID 변환, GIS 환경설정) |
 | — | 개발자 Test 메뉴(노드·연결 검증, 연결 스트레스 시험, 대화상자·아이콘·색 보기) | `ui.app.devtools` | 해당 없음 | `ui.test.feature`(테스트 제품)에만 포함 | — | |
-| — | DataDam(프로젝트 공유·동기화, DataDam AI 엔진, MCP 연결) | `ui.datadam` | 해당 없음 | 어떤 피처에도 없음(telemetry.md:110-113, swt-removal.md:29, 140) | — | 모델 번들 정리는 swt-removal.md "남은 일" |
+| — | DataDam(프로젝트 공유·동기화, DataDam AI 엔진, MCP 연결) | `ui.datadam` | 해당 없음 | 어떤 피처에도 없음(telemetry.md "3. DataDam", swt-removal.md:29, 140) | — | 2026-12-19 모델 번들(`model.datadam`)과 `deps/datadam-api`를 지움([datadam-removal.md](../datadam-removal.md)) |
 
 ## 집계
 
@@ -226,3 +226,4 @@ MView 새로 고침, TRUNCATE, 트리거 켜기/끄기), MySQL(ANALYZE·CHECK·O
 - 2026-12-19 `chromite/port-open-results-in-excel`(앱 변경 447, P43·D29): 42 일부 → 있음(결과 표 Open in Excel: 임시 .xlsx를 기본 앱으로 엶). 집계: 있음 41 → 42, 일부 12 → 11.
 - 2026-12-19 문서 정리(앱 변경 461, 문서만): 52 없음 → 해당 없음. SWT `SSHTunnelCredsOnlyConfiguratorUI`는 편집 의도 `CREDENTIALS_ONLY`에서만 만들어지는데 SWT 제품에서 그 의도로 연 곳이 없었다(앱 변경 433 조사, P20 만들 것 없음).
   12 비고에 P02의 남은 것(붙여넣기로 DB 객체 복제)을 만들지 않기로 한 결정(2026-12-15, 앱 변경 387)을 적음(일부 그대로). 집계: 없음 4 → 3, 해당 없음 4 → 5(있음 42, 일부 11, 의도적 제외 8, 조용히 끊김 0, 계 64).
+- 2026-12-19 9절 DataDam 줄 비고에 DataDam 삭제를 적음(작업 505, [datadam-removal.md](../datadam-removal.md)). 상태(해당 없음)와 집계는 바뀌지 않음.

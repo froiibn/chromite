@@ -68,7 +68,7 @@ import java.util.stream.Stream;
  *   위치로 옮긴 뒤 전역 컨트롤러 쪽을 지운다 (docs/chromite/credential-storage.md).
  * - OS 보안 저장소를 쓸 수 없거나 값을 암호화하지 않으면 예외를 낸다. 평문으로 대신 저장하지 않는다.
  * - 0.1.0이 평문으로 저장한 값은 처음 읽을 때 보안 저장소로 옮기고(쓰고 flush한 뒤) 평문 항목을 지운다. 보안 저장소는 OS 사용자
- *   단위라(OpenAI 계정 토큰, DataDam과 같은 노드) 이미 값이 있으면 그 작업 공간의 평문 사본은 쓰이지 않으므로 지운다.
+ *   단위라(OpenAI 계정 토큰과 같은 노드) 이미 값이 있으면 그 작업 공간의 평문 사본은 쓰이지 않으므로 지운다.
  * - AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장(COMMIT, ROLLBACK과 그 변형)이 있으면 문장 종류 규칙과 상관없이 늘 묻는다
  *   ({@link #confirmExecutionIfNeeded}). 트랜잭션은 사용자에게 묻지 않고 커밋하거나 롤백하지 않는다는 제품 규칙이라 끄는 설정을 두지
  *   않는다. 파서가 TCL로 분류하지 못하는 형태(COMMIT WORK, END, ROLLBACK TRANSACTION 등)도 잡으려고 쿼리 창 밖 경로가 함께 쓰는
@@ -79,6 +79,7 @@ import java.util.stream.Stream;
  * - 2026-11-07 설계 주석 갱신: 전역 비밀 컨트롤러도 OS 보안 저장소를 쓰게 됨(코드 변경 없음)
  * - 2026-12-15 {@code @ai}가 만든 COMMIT·ROLLBACK을 묻지 않고 실행해 열린 트랜잭션을 끝내던 결함: 트랜잭션 문장이 있으면 늘 묻는다
  *   (앱 변경 397)
+ * - 2026-12-19 설계 주석에서 DataDam을 뺌(DataDam 삭제, 작업 505, docs/chromite/datadam-removal.md)
  */
 public final class AIUtils {
     private static final Log log = Log.getLog(AIUtils.class);

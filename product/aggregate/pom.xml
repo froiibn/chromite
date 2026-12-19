@@ -13,8 +13,6 @@
   <modules>
     <!-- dbeaver common (in-repo copy, see docs/chromite/build.md) -->
     <module>../../deps/dbeaver-common</module>
-    <!-- datadam api (in-repo copy, see docs/chromite/build.md) -->
-    <module>../../deps/datadam-api/apis</module>
     <!-- dbeaver ce -->
     <module>../..</module>
   </modules>
