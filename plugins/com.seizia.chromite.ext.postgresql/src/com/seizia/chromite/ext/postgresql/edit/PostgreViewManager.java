@@ -20,14 +20,19 @@ package com.seizia.chromite.ext.postgresql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEObjectRenamer;
+import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -37,6 +42,8 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,12 +55,17 @@ import java.util.Map;
  * from the view's definition without its triggers ({@link #OPTION_DDL_SKIP_TRIGGERS}): replacing a view keeps its triggers
  * and rules, so writing them again would fail with "already exists". The rules and comments are not in that text either
  * (they need the DDL source and comment options).
+ * The objects that depend on a view ({@link #getDependentObjectsList}) are the views and materialized views whose query reads
+ * it, from {@code pg_depend} as the schema DDL reads it, so that the DDL of a list of views writes each after the views it
+ * reads ({@code DBStructUtils.generateTableListDDL}).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: the view's statement leaves out its triggers; Modify of a view with an INSTEAD OF trigger wrote
  *   {@code create trigger} after the view and the script failed (defect 527, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: names the views that read a view ({@link DBEObjectWithDependencies}); the DDL of several views came in
+ *   the order they were selected and failed when a view came before a view it reads (defect 531, docs/chromite/table-list-ddl.md).
  */
-public class PostgreViewManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase> {
+public class PostgreViewManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase>, DBEObjectWithDependencies {
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         PostgreTableColumn.class);
@@ -181,6 +193,48 @@ public class PostgreViewManager extends PostgreTableManagerBase implements DBEOb
 
     public void appendViewDeclarationPostfix(DBRProgressMonitor monitor, StringBuilder sqlBuf, PostgreViewBase view) {
 
+    }
+
+    /**
+     * The views and materialized views whose query reads the view, as the server records it: the dependencies of their
+     * {@code _RETURN} rule (pg_depend). Their other rules and their triggers do not count; the DDL of a list of tables and
+     * views writes those after all tables and views.
+     */
+    @NotNull
+    @Override
+    public List<? extends DBSObject> getDependentObjectsList(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        if (!(object instanceof PostgreTableBase view)) {
+            return List.of();
+        }
+        // Schema and relation OIDs; the relations are looked up after the session is closed
+        List<long[]> dependentIds = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, view, "Read the views that read " + view.getName())) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT DISTINCT c.relnamespace, c.oid FROM pg_catalog.pg_depend d" +
+                "\nJOIN pg_catalog.pg_rewrite rw ON rw.oid = d.objid AND rw.rulename = '_RETURN'" +
+                "\nJOIN pg_catalog.pg_class c ON c.oid = rw.ev_class" +
+                "\nWHERE d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass" +
+                "\nAND d.refobjid = ? AND d.deptype = 'n' AND c.oid <> d.refobjid" +
+                "\nORDER BY c.oid")) {
+                dbStat.setLong(1, view.getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        dependentIds.add(new long[] {dbResult.getLong(1), dbResult.getLong(2)});
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, view.getDataSource());
+        }
+        List<PostgreTableBase> dependents = new ArrayList<>();
+        for (long[] ids : dependentIds) {
+            PostgreSchema schema = view.getDatabase().getSchema(monitor, ids[0]);
+            PostgreTableBase dependent = schema == null ? null : schema.getTable(monitor, ids[1]);
+            if (dependent != null) {
+                dependents.add(dependent);
+            }
+        }
+        return dependents;
     }
 
     @Override

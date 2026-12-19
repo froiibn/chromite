@@ -25,6 +25,7 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import com.seizia.chromite.model.data.DBDAttributeBindingMeta;
+import com.seizia.chromite.model.edit.DBEObjectWithDependencies;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -83,6 +84,9 @@ import java.util.stream.Stream;
  * - 2026-12-20 Chromite: {@link #generateTableListDDL} writes the attached objects of the tables and views (PostgreSQL triggers,
  *   rules, policies) after all of them; a rule, trigger or policy that named a table or view written later made the script fail
  *   (defect 529, docs/chromite/table-list-ddl.md).
+ * - 2026-12-20 Chromite: {@link #generateTableListDDL} writes each view after the views of the list it reads, as the view's
+ *   manager names a view's dependents ({@link DBEObjectWithDependencies}); the views came in the given order and a view
+ *   written before the view it reads made the script fail (defect 531, docs/chromite/table-list-ddl.md).
  */
 public final class DBStructUtils {
 
@@ -209,10 +213,11 @@ public final class DBStructUtils {
 
     /**
      * The DDL of several tables and views as one script that runs in this order: the tables in foreign key order, the tables
-     * that refer to each other in a cycle (their foreign keys separately where the table can leave them out), the views, then
-     * the objects attached to the tables and views ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS}). The attached
-     * objects (PostgreSQL triggers, rules, policies) may name any table or view of the list, so with more than one object they
-     * come after all of them; with one object the DDL is the object's whole DDL, as before.
+     * that refer to each other in a cycle (their foreign keys separately where the table can leave them out), the views (each
+     * after the views of the list it reads, {@link #getViewsInCreateOrder}), then the objects attached to the tables and views
+     * ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS}). The attached objects (PostgreSQL triggers, rules, policies)
+     * may name any table or view of the list, so with more than one object they come after all of them; with one object the
+     * DDL is the object's whole DDL, as before.
      */
     public static <T extends DBSEntity> void generateTableListDDL(
         @NotNull DBRProgressMonitor monitor,
@@ -292,8 +297,8 @@ public final class DBStructUtils {
                     SQLUtils.getDialectFromObject(table));
             }
         }
-        // Views: generate them after all tables.
-        // TODO: find view dependencies and generate them in right order
+        // Views: after all tables, each after the views of the list it reads
+        viewList = getViewsInCreateOrder(monitor, viewList);
         for (T table : viewList) {
             String objectNameComment = getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_source);
             String tableDDL = DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments);
@@ -321,6 +326,60 @@ public final class DBStructUtils {
             }
         }
         monitor.done();
+    }
+
+    /**
+     * The views of a list in the order their DDL runs: each after the views of the list it reads, as the view's object
+     * manager names the objects that depend on a view ({@link DBEObjectWithDependencies}), otherwise in the given order.
+     * Depth first: a view that another one reads and that comes later moves up to just before the first view that reads it.
+     * Views whose manager names nothing keep the given order, so a driver without such a manager writes them as before. If
+     * the dependencies can't be read the given order stays; a cycle is cut where it closes, so each view is written once.
+     */
+    @NotNull
+    private static <T extends DBSEntity> List<T> getViewsInCreateOrder(@NotNull DBRProgressMonitor monitor, @NotNull List<T> views) {
+        if (views.size() < 2) {
+            return views;
+        }
+        final DBERegistry editorsRegistry = DBWorkbench.getPlatform().getEditorsRegistry();
+        // For each view, the views of the list it reads, in the given order
+        Map<T, List<T>> viewsRead = new HashMap<>();
+        for (T view : views) {
+            DBEObjectWithDependencies manager = editorsRegistry.getObjectManager(view.getClass(), DBEObjectWithDependencies.class);
+            if (manager == null) {
+                continue;
+            }
+            try {
+                for (DBSObject dependent : manager.getDependentObjectsList(monitor, view)) {
+                    int index = views.indexOf(dependent);
+                    if (index >= 0 && dependent != view) {
+                        viewsRead.computeIfAbsent(views.get(index), key -> new ArrayList<>()).add(view);
+                    }
+                }
+            } catch (DBException e) {
+                log.warn("Can't read the objects that depend on " + DBUtils.getObjectFullName(view, DBPEvaluationContext.DDL) +
+                    ": the views are written in the given order", e);
+                return views;
+            }
+        }
+        if (viewsRead.isEmpty()) {
+            return views;
+        }
+        List<T> ordered = new ArrayList<>(views.size());
+        Set<T> visited = new HashSet<>();
+        for (T view : views) {
+            addAfterViewsRead(view, viewsRead, visited, ordered);
+        }
+        return ordered;
+    }
+
+    private static <T> void addAfterViewsRead(@NotNull T view, @NotNull Map<T, List<T>> viewsRead, @NotNull Set<T> visited, @NotNull List<T> ordered) {
+        if (!visited.add(view)) {
+            return;
+        }
+        for (T viewRead : viewsRead.getOrDefault(view, Collections.emptyList())) {
+            addAfterViewsRead(viewRead, viewsRead, visited, ordered);
+        }
+        ordered.add(view);
     }
 
     /**

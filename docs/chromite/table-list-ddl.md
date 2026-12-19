@@ -12,22 +12,27 @@
 - 정책 `USING (id IN (SELECT t_id FROM t_log))`, `USING (id IN (SELECT t_id FROM v_log))`(뷰는 늘 테이블 뒤)
 - 파티션을 함께 쓰면(Generate SQL의 파티션 옵션) 파티션의 정책도 같다
 
+뷰는 고른 순서대로 써서, 다른 뷰를 읽는 뷰를 그 뷰보다 먼저 고르면(`v_a`가 `v_b`를 읽고 `v_a`, `v_b` 순서로 고름) `CREATE VIEW v_a`가
+"relation … does not exist"로 실패했다. 구체화된 뷰도 같다.
+
 ## 구조
 
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `model` | `DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS`, `OPTION_DDL_ONLY_ATTACHED_OBJECTS` | 테이블·뷰의 DDL 옵션: 딸린 개체(다른 개체를 이름으로 쓸 수 있고 그 개체의 다른 DDL이 기대지 않는 것)를 빼거나 그것만 쓴다. 두 옵션을 받는 개체는 `DBPScriptObjectExt2.supportsObjectDefinitionOption`으로 알린다 |
 | `model` | `DBStructUtils.generateTableListDDL` | 여러 테이블·뷰의 DDL. 아래 "순서"대로 쓴다 |
+| `model` | `DBStructUtils.getViewsInCreateOrder` | 뷰의 순서. 뷰마다 그 뷰의 관리자가 `DBEObjectWithDependencies`이면 그 뷰에 기대는 개체를 묻고, 목록의 뷰가 읽는 목록의 뷰를 먼저 둔다(깊이 우선). 알려진 의존이 없으면 고른 순서 |
 | `model` | `ModelMessages.struct_utils_object_ddl_attached_objects` | 딸린 개체 단락의 이름 줄(`-- s.t attached objects`, 한국어 `딸린 개체`). "추가 DDL 정보" 연결 옵션이 켜져 있을 때만 쓴다(다른 이름 줄과 같음) |
 | `ext.postgresql` | `PostgreTableReal.supportsObjectDefinitionOption` | 테이블(파티션·외부 테이블 포함)·뷰·구체화된 뷰가 두 옵션을 받는다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addObjectExtraActions`, `getTableDDL` | 테이블의 딸린 개체는 트리거·규칙·정책이다. 빼기 옵션이면 셋을 빼고(`ENABLE ROW LEVEL SECURITY`는 남음), 그것만 쓰기 옵션이면 테이블 DDL이 쓰는 그대로(DDL 원본일 때만, PostgreSQL 옵션 `OPTION_DDL_SKIP_TRIGGERS`·`_RULES`·`_POLICIES`가 뺀 것 빼고) 셋과 DDL에 넣는 파티션의 것만 쓴다 |
 | `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰의 딸린 개체는 트리거와 규칙이다. 빼기 옵션이면 둘을 빼고, 그것만 쓰기 옵션이면 뷰 DDL이 쓰는 그대로 둘만 쓴다 |
+| `ext.postgresql` | `PostgreViewManager.getDependentObjectsList` | 뷰·구체화된 뷰(`PostgreMViewManager`가 물려받음)에 기대는 개체: 질의(`_RETURN` 규칙)가 그 뷰를 읽는 뷰·구체화된 뷰. `pg_depend`에서 읽고(스키마 DDL과 같은 기준), 다른 스키마의 뷰도 찾는다 |
 
 ## 순서
 
 1. 외래 키가 없는 테이블, 그다음 외래 키 순서의 테이블(전과 같음).
 2. 서로 참조하는 테이블: 외래 키를 뺀 DDL, 그다음 외래 키(전과 같음).
-3. 뷰(고른 순서, 전과 같음).
+3. 뷰: 뷰마다 그 뷰가 읽는 목록의 뷰 뒤. 그런 의존이 없으면 고른 순서(전과 같음).
 4. 딸린 개체: 위에서 쓴 순서대로 테이블·뷰마다 그것만 쓰기 옵션의 DDL. 없으면 그 테이블·뷰는 이 단락에 나오지 않는다.
 
 딸린 개체 단락은 개체를 둘 이상 골랐을 때만 따로 쓴다. 하나만 고르면 그 개체의 DDL 전체가 전과 같이 나온다.
@@ -39,6 +44,15 @@
   전과 같다.
 - **모든 테이블과 뷰 뒤에.** 딸린 개체는 고른 어느 테이블·뷰든 쓸 수 있고, 그 개체의 다른 DDL이나 다른 테이블·뷰는 딸린 개체에 기대지 않는다. 정책이
   뷰를 읽을 수 있고 뷰는 테이블 뒤에 쓰므로 뷰 뒤에 둔다. 뷰의 규칙도 같은 까닭으로 함께 뒤로 간다(다른 뷰를 쓰는 뷰 규칙).
+- **뷰 순서는 관리자가 아는 의존으로.** 모델에는 개체에 기대는 개체를 묻는 관리자 인터페이스 `DBEObjectWithDependencies`(열 삭제 확인이
+  쓰는 것)가 이미 있다. 새 인터페이스를 만들지 않고 뷰의 관리자가 이것을 구현해 "이 뷰를 읽는 뷰"를 알린다. 공용 경로는 드라이버를 모르고, 목록
+  안의 의존만 본다. 뷰가 둘 이상일 때만 묻는다(뷰 하나면 질의도 없음). 깊이 우선으로 읽히는 뷰를 먼저 쓰므로, 고른 순서에서 늦게 나온 뷰가
+  그것을 읽는 첫 뷰 바로 앞으로 오고 나머지는 고른 순서다. 의존을 읽지 못하면 경고를 남기고 고른 순서로 쓴다. 딸린 개체 단락도 바뀐 뷰
+  순서를 따른다.
+- **`_RETURN` 규칙만.** PostgreSQL에서 뷰의 질의는 `_RETURN` 규칙이고, 서버는 그 규칙이 읽는 관계를 `pg_depend`에 기록한다. 뷰의 다른 규칙과
+  트리거는 딸린 개체로 모든 테이블·뷰 뒤에 오므로 순서에 넣지 않는다. 스키마 DDL(`PostgreSchema.getViewsAndRoutinesInCreateOrder`)과 같은 기준이다.
+  목록 밖의 뷰를 거쳐 읽는 경우(목록의 `v_a`가 목록 밖 `v_x`를, `v_x`가 목록의 `v_b`를 읽음)는 보지 않는다. 그 스크립트는 `v_x`가 없으면 어차피
+  실패하고, 있으면 `v_b`도 이미 있다.
 - **하나만 고르면 그대로.** 개체 하나의 DDL에는 그 개체 말고 만들 것이 없어 떼어도 실행 결과가 같다. DDL 탭, View DDL, Agent의 DDL 도구,
   테이블 하나를 고른 Generate SQL은 전과 같은 글을 보인다.
 - **PostgreSQL 옵션을 그대로 따른다.** 스키마 DDL([postgresql-schema-ddl.md](postgresql-schema-ddl.md))은 테이블 목록을 이 경로로 쓰면서 트리거·규칙·
@@ -50,6 +64,9 @@
 ## 다른 드라이버
 
 - 다른 드라이버는 두 옵션을 받지 않아 글이 바이트까지 전과 같다.
+- 뷰 순서는 PostgreSQL 계열(뷰 관리자가 `PostgreViewManager`인 것)만 바뀐다. 다른 드라이버의 뷰 관리자는 `DBEObjectWithDependencies`가 아니어서
+  뷰를 전처럼 고른 순서로 쓴다(SQL Server 스키마 DDL `SQLServerSchema`도 이 경로로 뷰를 쓴다). 다른 드라이버도 뷰 관리자가 이 인터페이스로 그
+  뷰를 읽는 뷰를 알리면 공용 경로를 고치지 않고 같은 순서가 된다.
 - MySQL·MariaDB(`SHOW CREATE TABLE`)와 SQL Server(테이블 관리자)의 테이블 DDL에는 트리거가 없다. 트리거는 Triggers 폴더의 개체로 따로 고른다.
   그 트리거를 함께 고른 Generate SQL은 테이블·뷰만 고른 경우가 아니어서 개체마다 정의를 쓴다(`SQLGeneratorDDL`).
 - Oracle 테이블 DDL(`DBMS_METADATA`)은 트리거를 함께 쓴다. Oracle은 본문의 이름을 만들 때 확인하지 않고 트리거를 "컴파일 오류와 함께" 만든 뒤 처음 쓸 때
@@ -58,8 +75,11 @@
 ## upstream 대비 변경점
 
 upstream은 테이블마다 그 DDL 전체(트리거·규칙·정책 포함)를 외래 키 순서로 썼다. 딸린 개체 옵션과 끝의 단락은 Chromite에서 넣었다.
+뷰는 고른 순서로 썼다(`TODO: find view dependencies`). 뷰 의존 순서와 PostgreSQL 뷰 관리자의 `DBEObjectWithDependencies`는 Chromite에서 넣었다.
 
 ## 변경 이력
 
 - 2026-12-20 딸린 개체(PostgreSQL 트리거·규칙·정책)를 모든 테이블·뷰 뒤에 씀: 옵션 `OPTION_DDL_SKIP_ATTACHED_OBJECTS`·`OPTION_DDL_ONLY_ATTACHED_OBJECTS`,
   PostgreSQL 테이블·뷰가 받음(결함 529)
+- 2026-12-20 뷰를 그 뷰가 읽는 목록의 뷰 뒤에 씀: `DBStructUtils.getViewsInCreateOrder`, PostgreSQL 뷰·구체화된 뷰 관리자가
+  `DBEObjectWithDependencies`로 그 뷰를 읽는 뷰를 알림(결함 531)
