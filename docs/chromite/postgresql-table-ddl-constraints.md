@@ -14,7 +14,7 @@ PostgreSQL 계열 테이블의 DDL(개체 세부 정보의 DDL 탭, DDL 보기, 
 | `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL: `CREATE TABLE (…)` 안에 열과 제약 캐시의 제약, 뒤에 키가 아닌 인덱스(`isIncludeIndexInDDL`), 설명, 트리거(`pg_get_triggerdef`, 제약 트리거는 `CREATE CONSTRAINT TRIGGER`)… |
 | `ext.postgresql` | `PostgreIndex` | `isPrimaryKeyIndex`: 기본 키·고유·배제 제약이 만든 인덱스(제약과 이름이 같음). 테이블 DDL, 테이블 복사, 인덱스 삭제가 이 표시를 본다 |
 | `ext.postgresql` | `PostgreIndexManager` | 키의 인덱스 삭제를 미리 거절한다("constraint-based index", 제약을 지우라고 알림) |
-| `ext.postgresql` | `PostgreStructureAssistant` | 개체 찾기의 제약 조건 찾기. 제약 조건 캐시가 담는 행만 찾는다(`contype <> 't'`) |
+| `ext.postgresql` | `PostgreStructureAssistant` | 개체 찾기의 제약 조건 찾기. 제약 조건 캐시가 담는 행만 찾는다(`contype <> 't'`, 도메인 제약 제외, [postgresql-object-search.md](postgresql-object-search.md)) |
 
 ## 설계 결정과 이유
 
@@ -51,7 +51,6 @@ PostgreSQL 계열 테이블의 DDL(개체 세부 정보의 DDL 탭, DDL 보기, 
   흔한 쓰임이 아니고 pgAdmin도 보이지 않는다.
 - PostgreSQL 18은 열의 NOT NULL을 `pg_constraint`(`contype = 'n'`)에 둔다. 그 서버에서 테이블 DDL이 열의 `NOT NULL`과 함께 `CONSTRAINT 이름 NOT NULL 열`을
   쓰는지, 그 글이 실행되는지는 시험 VM에 18이 없어 확인하지 않았다.
-- 개체 찾기의 제약 조건 찾기는 도메인 제약(`conrelid = 0`)도 찾지만 제약 조건 캐시에 없어 열리지 않는다(전부터 그랬다).
 
 ## 확인 (2026-12-19, 결함 479)
 
@@ -72,3 +71,4 @@ DDL 탭과 Generate SQL ▸ DDL의 글을 읽고, 두 번째 연결에서 한 �
 
 - 2026-12-19 최초 작성: 제약 트리거의 행을 제약 조건 캐시에서 뺌, 배제 제약의 인덱스를 키의 인덱스로 봄 (결함 479,
   `chromite/defect-479-pg-table-ddl-constraint-trigger`)
+- 2026-12-19 개체 찾기가 도메인 제약을 찾지 않게 되어 "남은 것"에서 뺌 (결함 491, [postgresql-object-search.md](postgresql-object-search.md))
