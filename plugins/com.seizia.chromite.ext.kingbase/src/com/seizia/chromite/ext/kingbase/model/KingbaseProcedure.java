@@ -57,7 +57,8 @@ import java.util.*;
  * The signature in SQL writes argument types as the PostgreSQL routine does ({@link PostgreProcedure#makeOverloadedName}).
  * The declaration the app writes ({@link #generateFunctionDeclaration}) quotes parameter names as the PostgreSQL
  * routine does, so that names such as "select" or "Weird Arg" stay names, and writes the RETURNS type and the TABLE column
- * types as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}).
+ * types as the PostgreSQL routine does ({@link PostgreProcedure#getReturnTypeNameInSQL}), and its SET clauses
+ * ({@link PostgreProcedure#appendConfigurationInSQL}).
  * The routine is refreshed through the schema's KingbaseES cache it was listed from ({@link #refreshObject}), not the
  * PostgreSQL routine cache, which is never read for KingbaseES and keys routines by signature. That cache finds the routine
  * by OID, so a routine dropped and created again elsewhere has a new OID and its node is removed on Refresh.
@@ -81,6 +82,10 @@ import java.util.*;
  *   was looked up by name ({@code ?::regproc}), which fails when the name is overloaded, and a missing row became the text
  *   "null". A text INITCOND is a string literal of the dialect and INITCOND '' is written; a quote ended the literal and ''
  *   was left out (defect 524, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the SET clauses of the declaration are the PostgreSQL routine's
+ *   ({@link PostgreProcedure#appendConfigurationInSQL}); the copy here put the value between quotes as it was, so a quote or a
+ *   backslash broke the DDL, a value with a unit was written bare and a search_path list became one name (defect 525,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -606,9 +611,7 @@ public class KingbaseProcedure extends PostgreProcedure{
         strictJudge(decl, lineSeparator);
         execCostJudge(decl, lineSeparator);
         estRowsJudge(decl, lineSeparator);
-        if (!ArrayUtils.isEmpty(config)) {
-            configJudge(decl, lineSeparator);
-        }
+        appendConfigurationInSQL(decl, lineSeparator);
         String delimiter = "$$"; // + getProcedureType().name().toLowerCase(Locale.ENGLISH) + "$";
         decl.append("AS ").append(delimiter).append("\n");
         functionBodyJudge(functionBody, decl);
@@ -650,27 +653,6 @@ public class KingbaseProcedure extends PostgreProcedure{
             }
             decl.append(DBUtils.getQuotedIdentifier(getDataSource(), tp.getName())).append(" ")
                 .append(tp.getParameterType().getFullyQualifiedName(DBPEvaluationContext.DDL));
-        }
-        return decl;
-    }
-    
-    private StringBuilder configJudge(StringBuilder decl, String lineSeparator) {
-        for (String configLine : config) {
-            int divPos = configLine.indexOf('=');
-            if (divPos != -1) {
-                String paramName = configLine.substring(0, divPos);
-                String paramValue = configLine.substring(divPos + 1);
-                boolean isNumeric = true;
-                try {
-                    Double.parseDouble(paramValue);
-                } catch (NumberFormatException e) {
-                    isNumeric = false;
-                }
-                decl.append("\tSET ").append(paramName).append(" = ")
-                .append(isNumeric ? paramValue : "'" + paramValue + "'").append(lineSeparator);
-            } else {
-                log.debug("Wrong function configuration parameter [" + configLine + "]");
-            }
         }
         return decl;
     }

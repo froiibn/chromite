@@ -16,6 +16,16 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   Generate SQL ▸ DDL에도 정의 대신 오류 주석이 나왔다.
 - 집계 함수의 글 `INITCOND`에 따옴표가 있으면 문자열이 거기서 끝나 DDL이 실행되지 않았다. `INITCOND ''`(빈 글)는 빠져 NULL에서 시작하는 집계
   함수가 만들어졌고, `MINITCOND`는 아예 쓰지 않았다.
+- 규칙이 그 테이블 DDL 안에 있어, 뒤에 만드는 테이블이나 함수를 쓰는 규칙(`ON UPDATE TO t DO ALSO INSERT INTO t_log …`)이 실패했다. 뷰의 규칙은
+  스키마 DDL에 아예 없었고, 다른 뷰를 읽는 뷰 규칙은 뷰 순서를 거꾸로 만들어 그 뷰가 실패했다.
+
+같은 일로 고친 개체 DDL:
+
+- 함수 정의를 주지 않는 서버와 새 루틴에서 앱이 쓰는 선언의 `SET`은 값을 그대로 따옴표 안에 넣었다. 따옴표·역슬래시가 든 값은 DDL이 깨지고,
+  단위가 붙은 값(`1d`)은 숫자로 보아 따옴표 없이 썼으며, 여러 스키마의 `search_path`는 이름 하나가 되었다.
+- 기본 형식(`CREATE TYPE … (INPUT = …)`)의 `DEFAULT`를 따옴표 없이, `ALIGNMENT`를 바이트 수로(`char`이면 빼서 기본 `int4`가 됨), `STORAGE`를
+  속성 이름(`any`, `secondary`, `compressed`)으로, `CATEGORY`를 따옴표 없는 글자(소문자가 됨)로 써서 실행되지 않거나 다른 형식이 만들어졌다.
+- Dependencies 탭의 Type 열이 함수·집계 함수·윈도 함수도 "Procedure"였다.
 
 ## 구조
 
@@ -28,29 +38,38 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType.getTypesUsed` | 도메인의 기본 형식, 복합 형식의 멤버 형식, 범위 형식의 하위 형식. 배열은 그 원소 형식으로 본다 |
 | `ext.postgresql` | `PostgreDataType.getObjectDefinitionText`(범위) | `pg_range`를 읽어 `SUBTYPE`, 기본이 아닌 `SUBTYPE_OPCLASS`·`COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, PostgreSQL 14부터 `MULTIRANGE_TYPE_NAME`을 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addTriggerActions`, `OPTION_DDL_SKIP_TRIGGERS` | 테이블 DDL의 트리거 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 트리거를 빼고, 루틴 뒤에 같은 메서드로 쓴다 |
+| `ext.postgresql` | `PostgreTableManagerBase.addRuleActions`, `OPTION_DDL_SKIP_RULES` | 테이블·뷰 DDL의 규칙 부분. 스키마 DDL은 이 옵션으로 테이블·뷰 DDL에서 규칙을 빼고, 트리거 뒤에 같은 메서드로 쓴다 |
+| `ext.postgresql` | `PostgreProcedure.appendConfigurationInSQL` | 앱이 쓰는 선언(`generateFunctionDeclaration`)의 `SET` 절. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
+| `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL` |
 | `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
-| `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목. 루틴(형식 `p`)은 OID로 찾아 Target Object로 두고, 이름은 탐색기처럼 인자 형식을 붙여(`getOverloadedName`), 아이콘은 그 루틴의 것(함수·프로시저)으로 보인다. 규칙(`R`)은 일반 의존 아이콘 |
-| `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers` | 테이블 트리거 단락의 이름 주석(`-- s.c triggers`, 한국어 `트리거`) |
+| `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목. 루틴(형식 `p`)은 OID로 찾아 Target Object로 두고, 이름은 탐색기처럼 인자 형식을 붙여(`getOverloadedName`), 아이콘은 그 루틴의 것(함수·프로시저), Type 열은 그 루틴의 종류(Function, Procedure, Aggregate, Window)로 보인다. 규칙(`R`)은 일반 의존 아이콘 |
+| `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers`, `schema_ddl_object_rules` | 트리거 단락과 규칙 단락의 이름 주석(`-- s.c triggers`, `-- s.c rules`, 한국어 `트리거`, `규칙`) |
 
 ## 순서
 
 1. 스키마(`CREATE SCHEMA`, 설명).
 2. 형식: 도메인·열거·복합·범위·기본 형식. 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤, 그 밖에는 탐색기 순서다.
 3. 시퀀스: identity·serial 열이 만드는 것은 빼고.
-4. 테이블: 트리거를 뺀 테이블 DDL. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`).
+4. 테이블: 트리거와 규칙을 뺀 테이블 DDL. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`).
 5. 뷰·구체화된 뷰와 루틴(함수·프로시저·집계): 서버가 기록한 의존 관계 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다.
 6. 테이블마다 트리거(이름 주석 `-- s.c triggers`). Generate SQL ▸ DDL처럼 DDL 원본을 만들 때만 쓴다. 테이블 DDL도 그때만 트리거를 쓰기 때문이다
    (Agent의 DDL 도구 글에는 전처럼 없다).
-7. 스키마 권한(옵션).
+7. 테이블마다, 그다음 뷰마다 규칙(이름 주석 `-- s.c rules`). 트리거와 같이 DDL 원본을 만들 때만 쓴다.
+8. 스키마 권한(옵션).
 
 ## 설계 결정과 이유
 
 - **트리거를 루틴 뒤로.** 트리거는 함수를 이름으로 부르므로 함수보다 먼저 만들 수 없다. 루틴을 테이블 앞에 두면 행 형식(`RETURNS SETOF 테이블`)이나
   테이블을 읽는 SQL 함수(`check_function_bodies`가 켜져 있으면 본문을 만들 때 검사한다)가 실패한다. 그래서 테이블은 루틴 앞에 두고 트리거만 뒤로 뺀다.
   각 테이블의 DDL 탭은 그대로 트리거를 보인다(옵션은 스키마 DDL만 넣는다).
+- **규칙을 맨 뒤로.** 규칙의 동작은 다른 테이블·뷰·함수를 이름으로 쓰고, 어떤 개체도 규칙(`_RETURN` 말고)에 기대지 않는다. 그래서 모든 테이블·뷰·
+  루틴과 트리거 뒤에 쓴다. 뷰의 규칙도 같다: 뷰 DDL(`CREATE OR REPLACE VIEW`)에는 규칙이 없어 전에는 스키마 DDL에서 빠졌고, 이제 이 단락에 나온다.
+  뷰의 순서는 뷰의 질의인 `_RETURN` 규칙의 의존만 보고 정한다. 다른 규칙의 의존까지 보면 다른 뷰를 읽는 규칙(`ON INSERT TO v_a DO INSTEAD …
+  FROM v_b`)이 `v_b → v_a`와 순환을 만들어 `v_b`가 `v_a`보다 먼저 나왔다. 각 테이블의 DDL 탭, View DDL, 테이블을 고른 Generate SQL ▸ DDL은 전처럼
+  규칙을 테이블 DDL 안에 쓴다(옵션은 스키마 DDL만 넣는다).
 - **뷰와 루틴을 한 목록으로.** 뷰가 함수를 부르고(`SELECT s.f(x)`), SQL 표준 본문(`BEGIN ATOMIC`)의 함수가 뷰를 읽고, 집계가 함수를 쓴다. 이 의존은
   서버가 `pg_depend`에 기록한다(뷰는 `_RETURN` 규칙 `pg_rewrite`, 뷰의 INSTEAD OF 트리거는 `pg_trigger`, 루틴은 `pg_proc`, 행 형식은 그 관계).
   깊이 우선으로 쓰이는 쪽을 먼저 쓴다. 순환(서버에서는 나중에 바꿔 만든 경우에만 생김)은 닫히는 곳에서 끊어 개체마다 한 번 쓴다.
@@ -89,6 +108,20 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   겹치고, `standard_conforming_strings`가 꺼진 서버에서는 역슬래시도 겹침)로 쓴다. pg_dump는 정수도 따옴표로 쓰지만, 그러면 다른 집계 함수의
   DDL 글까지 달라지므로 전처럼 둔다. `MINITCOND`는 `MSFUNC`가 있을 때만 서버에 있을 수 있어 그 묶음 안에 쓴다. KingbaseES는 `INITCOND`만 같은 규칙을
   쓴다: 서버 없이 `sys_aggregate`에 `aggminitval`이 있는지 확인할 수 없어 `MINITCOND`는 넣지 않았다.
+- **선언의 `SET` 값.** 서버는 루틴의 설정을 `proconfig`에 `이름=값` 글로 둔다. 앱이 쓰는 선언은 pg_get_functiondef·pg_dump처럼 값을 방언의
+  문자열 리터럴(`SQLUtils.quoteString`)로 쓴다. `search_path`처럼 값이 이름 목록인 설정(pg_dump의 `variable_is_guc_list_quote` 목록)은 서버가
+  필요한 이름만 큰따옴표로 묶어 `s, "My Schema", public`으로 두므로, 이름마다 나눠 `'s', 'My Schema', 'public'`로 쓴다. 목록 전체를 리터럴 하나로 쓰면
+  이름 하나가 된다. `""`(빈 `search_path`)는 `''`가 된다. 숫자만으로 된 값(`1.5`, `-1`)은 전처럼 따옴표 없이 쓴다: 단위가 붙은 값(`1d`, `64MB`)을
+  숫자로 보면 실행되지 않는다. 설정 이름은 전처럼 그대로 쓴다. PostgreSQL 17은 함수 정의를 주므로 이 선언은 새 루틴과 함수 정의를 주지 않는 서버
+  (`supportsFunctionDefRead`가 거짓: Redshift, CockroachDB, 12 전 Greenplum 등)에서 보인다. KingbaseES 선언은 같은 코드의 복사본이었으므로 이 메서드를 부른다.
+- **형식의 `DEFAULT`.** `pg_type.typdefault`는 `typdefaultbin`이 있으면(도메인) 식이고, 없으면(기본 형식) 형식의 입력 함수가 읽는 값의 글이다.
+  pg_dump처럼 식은 그대로, 값의 글은 문자열 리터럴로 쓴다(`DEFAULT = 'it''s'`). 따옴표 없이 쓰면 따옴표·빈칸이 든 값은 실행되지 않고,
+  `Q`는 이름으로 읽혀 `q`가 된다. 도메인의 글은 전과 같다.
+- **기본 형식의 다른 매개 변수.** 기본 형식 DDL이 실행되려면 `DEFAULT`만으로는 모자라, 같은 단락의 `ALIGNMENT`·`STORAGE`·`CATEGORY`도 `CREATE TYPE`이
+  받는 낱말로 쓴다: `ALIGNMENT = char|int2|int4|double`(늘 씀: 빠지면 `int4`), `STORAGE = plain|external|main|extended`, `CATEGORY = 'U'`.
+  속성 탭에 보이는 이름(`int`, `any`, `secondary`, `compressed`)은 그대로 둔다.
+- **의존 항목의 Type.** 의존 질의는 루틴을 `p` 하나로 준다. 목록을 읽을 때 이미 OID로 찾은 루틴의 종류(`PostgreProcedureKind`: Function,
+  Procedure, Aggregate, Window)를 Type 열에 쓴다. 루틴을 찾지 못하면(그 사이 지워짐) `Routine`이다.
 - **줄 바꿈.** 테이블·뷰 단락은 따로 만들어 다른 개체처럼 앞에 줄을 바꿔 붙인다.
 - **의존을 읽지 못하면.** PostgreSQL을 바탕으로 한 다른 서버에 `pg_depend`·`pg_trigger`를 읽을 수 없으면 경고를 남기고 탐색기 순서로 쓴다. DDL은
   빠짐없이 나온다.
@@ -99,7 +132,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 사용자의 세션에서 실행되므로 세션 설정을 바꾸는 문을 넣지 않는다.
 
 - 이 스키마의 함수를 쓰는 도메인의 CHECK·DEFAULT, 범위 형식의 `SUBTYPE_DIFF`·`CANONICAL`.
-- 이 스키마의 함수를 쓰는 열 기본값·검사 제약·생성 열·식 인덱스·정책·규칙.
+- 이 스키마의 함수를 쓰는 열 기본값·검사 제약·생성 열·식 인덱스·정책.
+- 기본 형식: 입력·출력 함수가 그 형식을 쓰므로 껍데기 형식(`CREATE TYPE 이름;`)이 먼저 있어야 한다. 스키마 DDL은 껍데기 형식을 쓰지 않는다.
 - 파티션은 부모와의 순서를 따로 다루지 않는다(외래 키 순서만).
 
 ## upstream 대비 변경점
@@ -107,7 +141,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, 범위 형식은 콜레이션이 있을 때 `SUBTYPE` 없이 썼다(`TODO: read data from pg_range`).
 트리거는 테이블 DDL 안에, 루틴은 뷰 뒤에 이름 순서로 썼다. 집계 함수는 이름(`?::regproc`)으로, 일반 드라이버의 루틴 정의는 스키마와 이름으로 읽었고,
 의존 항목의 루틴 대상은 찾지 못했다. 집계 함수의 글 `INITCOND`는 그대로 따옴표 안에 넣고 빈 글은 뺐으며 `MINITCOND`는 쓰지 않았다. 의존 항목의
-규칙과 루틴 아이콘이 서로 바뀌어 있었고, 루틴 항목은 인자 형식 없는 이름이었다.
+규칙과 루틴 아이콘이 서로 바뀌어 있었고, 루틴 항목은 인자 형식 없는 이름이었다. 규칙은 테이블 DDL 안에 있었고 뷰의 규칙은 스키마 DDL에 없었다.
+선언의 `SET` 값은 그대로 따옴표 안에(숫자로 읽히면 따옴표 없이) 썼고, 기본 형식의 `DEFAULT`·`ALIGNMENT`·`STORAGE`·`CATEGORY`는 카탈로그 값이나 속성
+이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다.
 
 ## 변경 이력
 
@@ -117,3 +153,6 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   연결의 루틴 정의, Dependencies의 루틴 Target Object(결함 523)
 - 2026-12-20 집계 함수 초기값: 글 `INITCOND`를 방언의 문자열 리터럴로, `INITCOND ''`와 `MINITCOND`도 씀. Dependencies의 루틴 항목에 인자 형식을
   붙인 이름과 루틴의 아이콘, 규칙 항목에 일반 아이콘. KingbaseES 집계 함수 정의를 OID로 읽음(결함 524)
+- 2026-12-20 테이블·뷰의 규칙을 스키마 DDL 끝(트리거 뒤)에 씀, 뷰 순서는 `_RETURN` 규칙만 봄. 앱이 쓰는 선언의 `SET` 값을 문자열 리터럴로,
+  목록 값은 이름마다(PostgreSQL, KingbaseES). 기본 형식의 `DEFAULT`를 문자열 리터럴로, `ALIGNMENT`·`STORAGE`·`CATEGORY`를 `CREATE TYPE`의 낱말로.
+  Dependencies의 루틴 Type을 루틴의 종류로(결함 525)

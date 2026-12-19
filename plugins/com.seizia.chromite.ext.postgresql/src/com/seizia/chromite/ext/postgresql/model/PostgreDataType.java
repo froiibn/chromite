@@ -88,6 +88,10 @@ import java.util.*;
  *   the range had a collation, without SUBTYPE, so it could not run. The type says whether the server makes it with another
  *   object ({@link #isMadeWithAnotherObject}) and which types it is made of ({@link #getTypesUsed}), for the schema DDL
  *   (defect 521, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: a base type's DEFAULT is a string literal (the catalog keeps a domain's default as an expression and a
+ *   base type's as the value's text, {@link #getDefaultValueInSQL}), and ALIGNMENT, STORAGE and CATEGORY are written as
+ *   CREATE TYPE takes them; the bare text, the byte count, the property names and the bare letter made the DDL fail or change
+ *   the default and category (defect 525, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -159,6 +163,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
     private int arrayDim;
     private long collationId;
     private String defaultValue;
+    private boolean defaultIsExpression;
     private String canonicalName;
     private List<String> constraintsText;
     private String description;
@@ -264,6 +269,8 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             this.collationId = JDBCUtils.safeGetLong(dbResult, "typcollation"); //$NON-NLS-1$
         }
         this.defaultValue = JDBCUtils.safeGetString(dbResult, "typdefault"); //$NON-NLS-1$
+        // typdefaultbin (a domain's default) makes typdefault an expression; without it typdefault is the value's text
+        this.defaultIsExpression = JDBCUtils.safeGetString(dbResult, "typdefaultbin") != null; //$NON-NLS-1$
 
         this.attributeCache = hasAttributes() ? new AttributeCache() : null;
 
@@ -306,6 +313,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
         this.arrayDim = realType.arrayDim;
         this.collationId = realType.collationId;
         this.defaultValue = realType.defaultValue;
+        this.defaultIsExpression = realType.defaultIsExpression;
 
         this.attributeCache = null;
         this.enumValues = null;
@@ -969,7 +977,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                     sql.append("\n\tCOLLATE ").append(DBUtils.getQuotedIdentifier(collation)); //$NON-NLS-1$
                 }
                 if (!CommonUtils.isEmpty(defaultValue)) {
-                    sql.append("\n\tDEFAULT ").append(defaultValue); //$NON-NLS-1$
+                    sql.append("\n\tDEFAULT ").append(getDefaultValueInSQL()); //$NON-NLS-1$
                 }
                 List<String> constraints = getConstraintsDefinition(monitor);
                 for (String constraint : constraints) {
@@ -1020,11 +1028,14 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
                 if (isValidFuncRef(analyzeFunc)) appendCreateTypeParameter(sql, "ANALYZE", analyzeFunc);
                 if (getMaxLength() > 0) appendCreateTypeParameter(sql, "INTERNALLENGTH", getMaxLength());
                 if (isByValue) appendCreateTypeParameter(sql, "PASSEDBYVALUE");
-                if (align != null && align.getBytes() > 1) appendCreateTypeParameter(sql, "ALIGNMENT", align.getBytes());
-                if (storage != null) appendCreateTypeParameter(sql, "STORAGE", storage.getName());
-                if (typeCategory != null) appendCreateTypeParameter(sql, "CATEGORY", typeCategory.name());
+                // The words CREATE TYPE takes, as pg_dump writes them: the alignment and storage names the properties show
+                // (int, any, ...) and their byte counts are not among them, and a bare category letter would be read as a
+                // lower-case name. The alignment is always written: an omitted one is int4, not char
+                if (align != null) appendCreateTypeParameter(sql, "ALIGNMENT", getAlignmentInSQL(align));
+                if (storage != null) appendCreateTypeParameter(sql, "STORAGE", getStorageInSQL(storage));
+                if (typeCategory != null) appendCreateTypeParameter(sql, "CATEGORY", SQLUtils.quoteString(this, typeCategory.name()));
                 if (isPreferred) appendCreateTypeParameter(sql, "PREFERRED", isPreferred);
-                appendCreateTypeParameter(sql, "DEFAULT", defaultValue);
+                appendCreateTypeParameter(sql, "DEFAULT", getDefaultValueInSQL());
 
                 PostgreDataType elementType = getElementType(monitor);
                 if (elementType != null) {
@@ -1083,6 +1094,39 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
 
     private boolean isValidFuncRef(String func) {
         return !CommonUtils.isEmpty(func) && !func.equals("-"); //$NON-NLS-1$
+    }
+
+    /**
+     * The default as SQL. With {@code typdefaultbin} (a domain's default) the catalog's {@code typdefault} is an expression;
+     * without it (a base type's default) it is the value's text, which the type's input function reads, and is written as a
+     * string literal of the dialect, as pg_dump writes it.
+     */
+    @Nullable
+    private String getDefaultValueInSQL() {
+        if (defaultValue == null || defaultIsExpression) {
+            return defaultValue;
+        }
+        return SQLUtils.quoteString(this, defaultValue);
+    }
+
+    @NotNull
+    private static String getAlignmentInSQL(@NotNull PostgreTypeAlign align) {
+        return switch (align) {
+            case c -> "char"; //$NON-NLS-1$
+            case s -> "int2"; //$NON-NLS-1$
+            case i -> "int4"; //$NON-NLS-1$
+            case d -> "double"; //$NON-NLS-1$
+        };
+    }
+
+    @NotNull
+    private static String getStorageInSQL(@NotNull PostgreTypeStorage storage) {
+        return switch (storage) {
+            case p -> "plain"; //$NON-NLS-1$
+            case e -> "external"; //$NON-NLS-1$
+            case m -> "main"; //$NON-NLS-1$
+            case x -> "extended"; //$NON-NLS-1$
+        };
     }
 
     private void appendCreateTypeParameter(@NotNull StringBuilder sql, @NotNull String name, @Nullable Object value) {

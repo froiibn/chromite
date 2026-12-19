@@ -59,6 +59,9 @@ import java.util.Map;
  *   DDL (defect 511, docs/chromite/table-ddl-read-errors.md).
  * - 2026-12-20 Chromite: the trigger part is {@link #addTriggerActions}, and {@link #OPTION_DDL_SKIP_TRIGGERS} leaves it out, so
  *   the schema DDL writes the triggers after the routines (defect 521, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the rule part is {@link #addRuleActions}, and {@link #OPTION_DDL_SKIP_RULES} leaves it out, so the
+ *   schema DDL writes the rules after the routines; a rule that named a later table or a function made the script fail
+ *   (defect 525, docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -77,6 +80,13 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
      * routines, as a trigger names its function, which does not exist yet where the table is created.
      */
     public static final String OPTION_DDL_SKIP_TRIGGERS = "postgresql.ddl.skipTriggers"; //$NON-NLS-1$
+
+    /**
+     * DDL option: leave the rules out of the table's or view's DDL. The schema DDL writes them ({@link #addRuleActions}) after
+     * the routines, as a rule's actions name other tables, views and functions, which may not exist yet where its table is
+     * created.
+     */
+    public static final String OPTION_DDL_SKIP_RULES = "postgresql.ddl.skipRules"; //$NON-NLS-1$
 
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTableBase, PropertyHandler> command, @NotNull Map<String, Object> options) {
@@ -177,21 +187,8 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             }
 
             // Rules
-            if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
-                try {
-                    Collection<PostgreRule> rules = ((PostgreTableReal) table).getRules(monitor);
-                    if (!CommonUtils.isEmpty(rules)) {
-                        if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_RULES));
-                        }
-
-                        for (PostgreRule rule : rules) {
-                            actions.add(new SQLDatabasePersistAction("Create rule", rule.getObjectDefinitionText(monitor, options)));
-                        }
-                    }
-                } catch (DBException e) {
-                    addReadError(actions, dataSource, PART_RULES, e);
-                }
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_RULES)) {
+                addRuleActions(monitor, table, actions, options, addExtraActionComment);
             }
 
             // Add RLS enable DDL
@@ -297,6 +294,37 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             }
         } catch (DBException e) {
             addReadError(actions, dataSource, PART_TRIGGERS, e);
+        }
+    }
+
+    /**
+     * The rule part of a table's or view's DDL: the heading (with the connection's "extra DDL info" option) and each rule's
+     * definition. The rule list that can't be read is the read error comment in its place.
+     */
+    public static void addRuleActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull Map<String, Object> options,
+        boolean addHeading
+    ) {
+        if (!(table instanceof PostgreTableReal realTable) || table.isPartition() || monitor.isCanceled()) {
+            return;
+        }
+        PostgreDataSource dataSource = table.getDataSource();
+        try {
+            Collection<PostgreRule> rules = realTable.getRules(monitor);
+            if (!CommonUtils.isEmpty(rules)) {
+                if (addHeading) {
+                    actions.add(new SQLDatabasePersistActionComment(dataSource, PART_RULES));
+                }
+
+                for (PostgreRule rule : rules) {
+                    actions.add(new SQLDatabasePersistAction("Create rule", rule.getObjectDefinitionText(monitor, options)));
+                }
+            }
+        } catch (DBException e) {
+            addReadError(actions, dataSource, PART_RULES, e);
         }
     }
 

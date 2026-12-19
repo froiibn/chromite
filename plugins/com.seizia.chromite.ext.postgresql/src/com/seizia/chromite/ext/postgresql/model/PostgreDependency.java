@@ -41,7 +41,8 @@ import java.util.List;
 * 설계: the target object of a routine is found by the dependency's OID ({@link PostgreSchema#getProcedure(DBRProgressMonitor, long)}):
 * the name the query gives ({@code proname}) has no argument types, so it does not tell overloads apart. For the same reason a
 * routine entry is named as the navigator names the routine ({@link PostgreProcedure#getOverloadedName}, with its argument
-* types) and shows the routine's own icon (function or procedure); the entry is found when the list is read.
+* types) and shows the routine's own icon (function or procedure) and kind as its Type; the entry is found when the list is
+* read.
 *
 * 변경 이력:
 * - 2026-12-20 Chromite: a routine's target object is found by its OID; the target of a routine was never found (the
@@ -50,10 +51,15 @@ import java.util.List;
 * - 2026-12-20 Chromite: a routine entry is named with its argument types and has the routine's icon, a rule entry the generic
 *   dependency icon; the icons of rules (function) and routines (generic) were swapped, and overloads showed the same bare
 *   name (defect 524, docs/chromite/postgresql-schema-ddl.md).
+* - 2026-12-20 Chromite: a routine entry's Type is the routine's kind (Function, Procedure, Aggregate, Window); every routine
+*   was "Procedure" (defect 525, docs/chromite/postgresql-schema-ddl.md).
 */
 public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DBPImageProvider {
 
     private static final Log log = Log.getLog(PostgreDependency.class);
+
+    // The type of a routine entry whose routine was not found (dropped since the list was read): its kind is unknown
+    private static final String ROUTINE_TYPE = "Routine";
 
     private final PostgreDatabase database;
     private final long objectId;
@@ -117,9 +123,10 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
         if (CommonUtils.isEmpty(objectType)) {
             return objectType;
         }
-        // Disambiguate a standalone procedure ('p') from a partitioned table relkind ('p' + sub-object number)
-        if ("p".equals(objectType)) {
-            return "Procedure";
+        // Disambiguate a routine ('p') from a partitioned table relkind ('p' + sub-object number). The query gives no kind of
+        // routine: the routine found when the list was read tells it (function, procedure, aggregate or window function)
+        if (isRoutine()) {
+            return targetObject instanceof PostgreProcedure routine ? routine.getKind().getName() : ROUTINE_TYPE;
         }
         char code = objectType.charAt(0);
         return switch (code) {
