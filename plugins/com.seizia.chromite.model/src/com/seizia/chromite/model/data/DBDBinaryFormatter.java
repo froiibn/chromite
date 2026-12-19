@@ -21,6 +21,10 @@ import org.jkiss.code.NotNull;
 
 /**
  * Binary content presentation
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #toBytes}는 형식에 맞지 않는 글자를 {@link IllegalArgumentException}으로 거부한다고 적음. 짐작한 바이트를
+ *   돌려주지 않게 16진수 형식이 그렇게 바뀌었다(결함 492, docs/chromite/swing-grid-column-filters.md "이진 값")
  */
 public interface DBDBinaryFormatter {
 
@@ -33,6 +37,11 @@ public interface DBDBinaryFormatter {
     @NotNull
     String toString(@NotNull byte[] bytes, int offset, int length);
 
+    /**
+     * The bytes a text of this format stands for.
+     *
+     * @throws IllegalArgumentException the text is not of this format (a formatter that can tell)
+     */
     @NotNull
     byte[] toBytes(@NotNull String string);
 

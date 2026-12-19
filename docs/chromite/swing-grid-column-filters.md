@@ -109,15 +109,27 @@ ResultSetViewerPanel (결과 하나)
 - **이진 값**(결함 481): binary·varbinary·SQL Server `rowversion`(`timestamp`) 열의 값 칸 글자는 열의 값 처리기가 지금의 이진 표시 형식(텍스트 / 16진수 / Base64,
   [swing-options.md](swing-options.md))으로 바이트로 만들고, 조건은 방언의 이진 리터럴이다(SQL Server `rv = 0x00000000000007D4`). 16진수·Base64 형식에서는 그리드에 보이는 글자를 그대로 넣으면 같은 행이다(텍스트 형식은 아래).
   SQL Server `timestamp`는 이름과 달리 binary(8)이므로 그 형식 번호는 드라이버가 알리는 `BINARY`다(`SQLServerDataType.getDataTypeIDByName`).
-  - 16진수 형식의 글자는 앞에 `0x`·`0X`가 있어도 된다(결함 490, `BinaryFormatterHex.toBytes`). SQL Server·MySQL이 이진 값을 `0x…`로 보여 그렇게 치기 때문이다.
-    같은 읽기를 결과 표의 칸 편집기·값 패널·붙여넣기도 쓰므로 거기서도 받는다(전에는 `x`를 숫자로 읽어 `0x07D1`이 `0xFF07D1` 같은 다른 바이트였다).
+  - 16진수 형식의 글자는 앞에 `0x`·`0X`가 있어도 된다(결함 490, `BinaryFormatterHex.toBytes`). SQL Server·MySQL이 이진 값을 `0x…`로 보여 그렇게 치기 때문이다
+    (전에는 `x`를 숫자로 읽어 `0x07D1`이 `0xFF07D1` 같은 다른 바이트였다). 같은 읽기를 저장한 필터 읽기와 데이터 가져오기(글자를 이진 열에 넣기)도 쓴다.
+    이진 칸에는 칸 편집기가 없고, 값 패널은 16진수 덤프를 읽기 전용으로 보이며, 붙여넣기는 이진 칸을 건너뛴다. 결과 표에서 친 글자가 이 읽기에 닿는 곳은 열 필터 팝업이다.
+  - 16진수 숫자가 아닌 글자(공백, 다른 문자의 숫자, 전각 글자 포함)와 홀수 개의 숫자는 받지 않는다(결함 492, `BinaryFormatterHex.toBytes`가
+    `IllegalArgumentException`, `JDBCContentBytes`가 `DBCException`으로 알림). 팝업은 "값이 올바르지 않습니다: 0x12G4"를 보이고 조건을 걸지 않는다.
+    전에는 아닌 글자를 다른 바이트로(`0x12G4` → `0x12F4`), 홀수 개는 마지막 숫자를 버리고(`0x123` → `0x12`) 읽어 조용히 0행이었다.
+    홀수 개를 앞에 0을 붙여 읽지 않는 것은 서버가 글자를 이진 값으로 바꿀 때와 같다: SQL Server `CONVERT(varbinary(4), '0x123', 1)`, PostgreSQL
+    `decode('123', 'hex')`·`'\x123'::bytea`, MySQL `X'123'`은 오류다. SQL 리터럴 `0x123`(SQL Server·MySQL)과 Oracle `HEXTORAW('123')`은 `0x0123`이지만,
+    잘못 친 숫자 하나를 짐작으로 채우지 않는다. 저장한 필터의 글자가 지금 형식으로 읽히지 않으면 전처럼 글자 그대로 둔다(`ResultSetSavedFilters.decodeScalar`,
+    데이터베이스가 바꿀 수 있으면 바꿈). 데이터 가져오기는 그 값을 오류로 알린다(코드로 확인).
+    방언의 16진수 하위 형식(`x'…'`, DB2·Firebird·HANA의 `BinaryFormatterHexString`)은 앞뒤를 둘 다 있을 때만 떼고 읽는다(결함 492: 끝을 두 글자 더 잘라
+    `x'0102'`이 `01`이었다). 지금 이 형식으로 글자를 읽는 곳은 없다(방언 형식은 SQL 글자를 만들 때만 쓴다).
   - 오른쪽 클릭 "Filter by Value"는 이진 칸에서 표가 가진 바이트로 =·≠를 건다(결함 490, `ResultSetViewerPanel.fillFilterMenu`, 내보내기와 같은
     `ResultSetCellContent.getCompleteBytes`). 칸의 값이 값 패널용 내용이라 전에는 값 항목이 없었다(SQL Server는 빈 하위 메뉴, PostgreSQL은 IS NULL만).
     LOB처럼 표에 바이트가 다 없는 칸은 전처럼 값 항목이 없다. 메뉴 글자는 칸 글자이지만 조건은 바이트다.
   - **텍스트 형식에서 친 글자**는 바이트를 다 나타내지 못한다(이진 표시 형식의 기본값을 바꾸지 않는 한 남는 한계). 글자 하나가 바이트 하나이고
     `GeneralUtils.convertToString`이 0x00–0x1F·0x7F–0xA0을 공백으로 보이므로, 그 바이트가 든 값은 칸 글자로 다시 만들 수 없다(`0x01`과 `0x20`이 같은
-    공백). 0x20–0x7E만 든 값은 같은 바이트가 된다. 0xA1–0xFF는 보이는 글자(`Ñ`)지만 `GeneralUtils.convertToBytes`가 128 이상을 `-(c-127)`로 바꿔
-    다른 바이트가 된다(`Ñ` 0xD1 → 0xAE). 숫자가 아닌 형식이라 친 글자의 앞뒤 공백도 잘린다. 이런 값은 Filter by Value나 16진수·Base64 형식으로 건다.
+    공백). 0x20–0x7E와 0xA1–0xFF만 든 값은 같은 바이트가 된다(결함 492: `GeneralUtils.convertToBytes`가 글자 c를 바이트 c로 바꾸는 `convertToString`의 역.
+    전에는 128 이상을 `-(c-127)`로 바꿔 `Ñ` 0xD1이 0xAE였다). 0xFF보다 큰 글자(한글 등)는 그 글자의 아래 바이트만 남는다.
+    숫자가 아닌 형식이라 친 글자의 앞뒤 공백도 잘린다. 결과 표가 줄여 보인 긴 값(끝의 `...`, "이진 값 길이")은 어느 형식이든 칸 글자로 같은 값을 만들 수 없다.
+    이런 값은 Filter by Value나 16진수·Base64 형식으로 건다.
 - **창:** 꾸밈 없는 모달리스 `JDialog`(테두리 `PopupMenu.border`, 바탕 `PopupMenu.background`). `JPopupMenu` 안의 콤보는 목록을 고르는 순간 메뉴가 닫히는 문제가 있어서다.
   앱 안의 다른 곳을 누르거나 Esc로 닫히고(다른 앱으로 갔다 와도 남음, 고른 값을 잃지 않게), Enter는 적용이다. 같은 열의 깔때기를 다시 누르면 닫힌다(포커스를 잃어 닫힌 직후의 클릭으로 다시 열지 않음). 한 번에 하나만 연다.
   머리글 칸 아래 오른쪽 끝에 맞춰 열고, 화면 아래가 모자라면 위로 연다.
@@ -615,6 +627,43 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   Filter by Value 뒤 팝업 ≠(`id <> 3` 5행, `name <> N'nonprint'`), 친 문자열 조건을 다시 열어 ≠로 적용(`name <> N'high'`)은 전과 같다.
 - 회귀 테스트는 실행하지 않았다.
 
+## 확인 (2026-12-19, 결함 492: 이진 값 글자 읽기)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0). 고치기 전은 같은 명령으로 만든 `command` 빌드.
+- 형식 단위: 앱 안의 시험용 에이전트로 실제 형식 객체(텍스트·16진수·Base64, `BinaryFormatterHexNative`, `BinaryFormatterHexString`, SQL Server·PostgreSQL·MySQL·Oracle
+  방언의 형식)에 바이트 0x00–0xFF를 하나씩, 그리고 256바이트 한 값으로 글자로 바꿨다 다시 읽었다.
+
+  | 형식 | 고치기 전 | 고친 뒤 |
+  |---|---|---|
+  | 텍스트 | 95/256 같음(0x20–0x7E만, 0xA1–0xFF는 다른 바이트) | 190/256 같음(0x00–0x1F·0x7F–0xA0만 0x20, 공백으로 보이는 바이트) |
+  | `x'…'`(DB2·Firebird·HANA) | 0/256(`x'0102'` → `01`, `x''`는 예외) | 256/256 |
+  | 16진수, `0x…`, MySQL·Oracle·PostgreSQL 방언 | 256/256 | 256/256 |
+
+  잘못된 글자: `0x12G4` → `0x12F4`, `0x123`·`123` → `0x12`, `01 02` → `0x01F0`, `٣٣`(아랍 숫자) → `0x33`, `ＡＡ`(전각) → `0xAA`, `0xx1` → `0xF1`이던 것이
+  모두 `IllegalArgumentException`("Invalid hexadecimal digit 'G' at position 5", "Odd number of hexadecimal digits (3)"). 빈 글자·`0x`·`x''`·MySQL `X''`는 빈 값.
+- 홀수 개의 숫자(다른 연결의 SQL): SQL Server `SELECT 0x123` → `0x0123`, `CONVERT(varbinary(4), '0x123', 1)`·`CONVERT(varbinary(4), '123', 2)` → 오류,
+  PostgreSQL `decode('123', 'hex')`·`'\x123'::bytea` → "odd number of digits", MySQL `0x123` → `0123`, `X'123'` → 문법 오류, Oracle `HEXTORAW('123')` → `0123`.
+- SQL Server 2022(시험용 데이터베이스 `chr_492`, `t(id, name, vb varbinary(300))`)와 PostgreSQL 17(스키마 `chr_492`, `t(id, name, b bytea)`), 끝에 지움.
+  값: `0x0102`, `0xA1…FF`(95바이트), `0xD1`, `0x41D1E9FF`, NULL, `0xA1…C0`·`0xC1…E0`·`0xE1…FF`(32·32·31바이트). 보낸 SQL은 쿼리 관리자 기록,
+  행 수는 다른 연결의 SQL과 비교했다. 두 연결을 다시 연 뒤에도 같았다.
+
+  | 경우 (SQL Server·PostgreSQL 같음) | 다른 연결 | 고치기 전 | 고친 뒤 |
+  |---|---|---|---|
+  | 16진수 형식, 팝업에 `0x12G4` = | — | `vb = 0x12F4`, 0행 | "값이 올바르지 않습니다: 0x12G4", 조건 없음 |
+  | 16진수 형식, 팝업에 `0x123` = | — | `vb = 0x12`, 0행 | "값이 올바르지 않습니다: 0x123", 조건 없음 |
+  | 16진수 형식, `0x0102` = | — | 1행 | 1행(같음) |
+  | Base64 형식, `AQI=` = (다시 연 뒤) | — | (보지 않음) | 1행 |
+  | 칸 값 설정(`ResultSetGrid.setCellText`)에 `0x12G4` / `0x123` | — | 변경 미리 보기 `SET vb=0x12F4` / `0x12` | "vb의 값이 잘못됨: Invalid hexadecimal digit …" / "… Odd number …", 변경 없음 |
+  | 텍스트 형식, 칸 글자 `Ñ` / `AÑéÿ`를 쳐서 = | — | `0xAE` / `0x41AE9680`, 0행 | `0xD1` / `0x41D1E9FF`, 1행 |
+  | 텍스트 형식, `0xA1…C0`·`0xC1…E0`·`0xE1…FF` 칸 글자를 쳐서 = | 1·1·1 | 0·0·0행 | 1·1·1행 |
+  | 텍스트 형식, `0xE1…FF` 칸 글자를 쳐서 ≠ | 6 | 7행 | 6행 |
+  | 텍스트 형식, 칸 값 설정에 `¡Ñÿ`(SQL Server) | — | `SET vb=0xDEAE80` | `SET vb=0xA1D1FF` |
+  | 저장한 필터 글자 `ABCDEFGH`를 16진수 형식으로 읽기(`decodeScalar`) | — | 바이트 `0xABCDEFEF` | 글자 `ABCDEFGH` 그대로 |
+
+  이진 칸은 결과 표에서 칸 편집기가 열리지 않고, 값 패널은 16진수 덤프를 읽기 전용으로 보이며(Apply 없음), 붙여넣기 단계는 이진 칸을 건너뛰었다(고치기 전과 같음).
+  `0xA1…FF`(95바이트)처럼 결과 표가 줄여 보인 값은 칸 글자에 `...`가 붙어 어느 쪽이든 0행이다.
+- 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
 - 결과 창 기본 높이(280)에서는 결과 표의 최소 높이(220)가 커서 뷰어 상태 줄(행 수, 필터 요약)이 바깥 스크롤 밑에 있다(전부터 그랬음, 필터 줄 34px가 빠져 조금 나아짐).
@@ -696,3 +745,7 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   "확인 (2026-12-19, 결함 490 …)", `chromite/defect-490-binary-filter-text`). 텍스트 형식에서 친 글자의 한계는 "이진 값"에 적음(바꾸지 않음).
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 16진수 형식의 칸 편집기·값 패널·붙여넣기·저장한 필터 읽기, MySQL·Oracle·PostgreSQL 등 16진수 하위
   형식의 글자 읽기, Filter by Value 메뉴, Filter by Value 뒤 팝업 적용(모든 형식), 팝업 조건을 다시 열어 적용)
+- 2026-12-19 이진 값 글자 읽기: 16진수 형식은 숫자가 아닌 글자와 홀수 개의 숫자를 받지 않고(팝업은 "값이 올바르지 않습니다"), 텍스트 형식은 0xA1–0xFF 글자를
+  같은 바이트로 읽으며(`GeneralUtils.convertToBytes`), `x'…'` 형식은 끝을 더 자르지 않음("필터 팝업"의 "이진 값", "확인 (2026-12-19, 결함 492 …)",
+  `chromite/defect-492-binary-text-parsers`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 이진 열의 열 필터 팝업 조건(16진수·텍스트 형식),
+  저장한 필터·최근 필터의 이진 값 읽기, 데이터 가져오기로 글자를 이진 열에 넣기, MySQL·Oracle·PostgreSQL 등 16진수 하위 형식의 글자 읽기)
