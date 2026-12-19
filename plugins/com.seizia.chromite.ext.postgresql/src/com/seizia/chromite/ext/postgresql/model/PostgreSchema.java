@@ -63,7 +63,8 @@ import java.util.stream.Collectors;
  * {@code pg_constraint} 행(contype 't')은 트리거의 것이라 담지 않는다. 그 트리거는 테이블의 트리거 캐시가 읽고 트리거의 DDL
  * ({@code CREATE CONSTRAINT TRIGGER})이 쓴다(pgAdmin과 같다).
  * 루틴 캐시({@link ProceduresCache})는 노드를 새로 고칠 때 루틴을 OID가 아니라 이름과 인자 형식으로 다시 읽는다. 다른 연결이 지우고 다시
- * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 null을 주어 노드가 빠지게 한다(일반 캐시는 지운 뒤에도 옛 객체를 준다).
+ * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 일반 캐시({@code JDBCObjectLookupCache.refreshObject})가 null을 주어
+ * 노드가 빠진다.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 제약 트리거의 행을 제약 조건 캐시에서 뺌. 테이블 DDL의 CREATE TABLE 안에 실행되지 않는
@@ -72,6 +73,8 @@ import java.util.stream.Collectors;
  * - 2026-12-19 Chromite: 루틴 노드의 새로 고침이 이름과 인자 형식으로 다시 읽고 매개변수도 받으며, 없는 루틴은 노드를 뺀다. 옛 OID로 읽어
  *   다른 연결이 다시 만든 루틴을 캐시에서 빼, 노드가 옛 OID로 남아 DDL 탭이 새로 고치라는 오류만 보였다(결함 509,
  *   docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-19 Chromite: 루틴 캐시의 {@code refreshObject}를 지움. 일반 캐시가 서버에 없는 객체에 null을 주게 되어 필요 없다(결함 512,
+ *   docs/chromite/navigator-refresh-dropped-object.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1380,21 +1383,6 @@ public class PostgreSchema implements
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, owner.getDataSource());
             }
-        }
-
-        @Nullable
-        @Override
-        public PostgreProcedure refreshObject(
-            @NotNull DBRProgressMonitor monitor,
-            @NotNull PostgreSchema owner,
-            @NotNull PostgreProcedure oldObject
-        ) throws DBException {
-            PostgreProcedure refreshed = super.refreshObject(monitor, owner, oldObject);
-            // The lookup cache gives the old object back also when it removed it (the routine is gone): null removes its node
-            if (refreshed == oldObject && !getCachedObjects().contains(oldObject)) {
-                return null;
-            }
-            return refreshed;
         }
 
         @Override

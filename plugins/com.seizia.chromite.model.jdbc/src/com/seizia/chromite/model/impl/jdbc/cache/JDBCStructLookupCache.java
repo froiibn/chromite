@@ -38,6 +38,14 @@ import java.util.Set;
 
 /**
  * Struct cache with ability to load/search single object by name.
+ * <p>
+ * 설계: {@link #refreshObject} keeps the cached instance (other objects and navigator nodes hold it), copies the object read
+ * again into it and forgets its children. An object the server no longer has is removed from the cache and the refresh gives
+ * null, which callers take as "gone" ({@code DBPRefreshableObject.refreshObject}: the navigator removes the object's nodes).
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a refresh that finds the object gone gives null; it gave the removed instance back, so the navigator
+ *   kept the node of a table or view dropped by another connection (defect 512, docs/chromite/navigator-refresh-dropped-object.md).
  */
 public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT extends DBSObject, CHILD extends DBSObject>
     extends JDBCStructCache<OWNER, OBJECT, CHILD>
@@ -71,6 +79,12 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
         return object;
     }
 
+    /**
+     * Reads the object again.
+     *
+     * @return the cached object with the state read again, or null if the server no longer has it (it is removed from the cache)
+     */
+    @Nullable
     public OBJECT refreshObject(@NotNull DBRProgressMonitor monitor, @NotNull OWNER owner, @NotNull OBJECT oldObject)
         throws DBException
     {
@@ -92,6 +106,7 @@ public abstract class JDBCStructLookupCache<OWNER extends DBSObject, OBJECT exte
                 deepCopyCachedObject(newObject, oldObject);
             } else {
                 removeObject(oldObject, false);
+                return null;
             }
             return oldObject;
         }
