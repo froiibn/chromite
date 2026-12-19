@@ -1266,6 +1266,61 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
   8169. 고친 뒤 `kinds`는 `u NULL, ua NULL`로 모두 실행, `ukey`·`ualias`의 UPDATE·DELETE는 실행(0 rows), INSERT는 515(위 "남은 것"), 쿼리 창은 실행(0 rows).
   MERGE는 전후 모두 실행.
 
+## 오버로드된 루틴의 이름 (2026-12-19, 결함 494)
+
+### 문제
+
+PostgreSQL 함수·프로시저·집계는 같은 스키마에 같은 이름으로 여럿(오버로드) 있을 수 있다. 트리의 노드 이름은 `chr_f(int4)`처럼 인자 목록을 붙여
+서로 다르지만, 삭제 확인("함수 "s.f"을(를) 삭제하시겠습니까?"와 여러 개일 때의 목록), Object Details 탭의 설명, View DDL 탭 제목, Execute Procedure 창
+제목은 모두 `s.f`였다. 어느 오버로드를 지우는지 확인 창에서 알 수 없었다.
+
+### 근본 원인
+
+이 자리들이 이름을 `DBUtils.getObjectFullName(object, UI)`(문서 탭 설명은 `DBNNode#getNodeFullName`)로 만들었다. 둘 다 스키마와 개체 이름만 잇고,
+오버로드를 가르는 인자 목록은 `DBPOverloadedObject#getOverloadedName`(노드 이름)에만 있다. Find Objects의 전체 이름 칸은 결함 493에서 같은 방법으로
+고쳤지만 그 도우미가 `ObjectSearchPanel` 안에만 있었다.
+
+### 고친 것 (`ui.swing`만)
+
+- 도우미를 `ObjectExplorerPanel`로 옮겼다(Find Objects, 삭제 확인, Object Details 등 이 번들의 화면이 모두 쓴다).
+  - `getObjectFullName(object)`: 한정 이름 + 오버로드된 루틴의 인자 목록.
+  - `addOverloadArguments(object, name)`: 주어진 이름(한정 이름이나 개체 이름) 뒤에 인자 목록을 붙인다. 오버로드된 이름은 개체 이름(그대로나 따옴표 붙은 것)
+    뒤에 인자가 오는 모양이라, 그 앞부분을 떼고 남은 인자 부분을 붙인다. 이름 자체에 괄호가 있어도(`"chr f(x)"`) 맞다. 오버로드가 아닌 개체는 이름 그대로다.
+- 쓰는 곳:
+
+  | 화면 | 전 | 후 |
+  |---|---|---|
+  | 삭제 확인 질문(하나) | `Delete Function "chr_494_s.chr_494_f" from pg?` | `… "chr_494_s.chr_494_f(int4)" …` |
+  | 삭제 확인 목록(여러 개) | 두 줄 모두 `chr_494_s.chr_494_f` | `chr_494_s.chr_494_f(int4)`, `chr_494_s.chr_494_f(text)` |
+  | 변경 실패 오류(삭제·이름 바꾸기 등 `runChange`) | `s.f` | `s.f(int4)` |
+  | 이름 바꾸기 질문 | `New name of chr_494_f:` | `New name of chr_494_f(text):` (입력란의 처음 값은 그대로 `chr_494_f`) |
+  | Object Details 탭 설명 | `chr_494_s.chr_494_f (pg)` | `chr_494_s.chr_494_f(int4) (pg)` |
+  | View DDL 탭 제목·머리글, Object Details의 DDL 탭 머리글 | `chr_494_s.chr_494_f [DDL]` | `chr_494_s.chr_494_f(int4, text) [DDL]` |
+  | Execute Procedure 창 제목 | `Execute Procedure - chr_494_s.chr_494_proc` | `… chr_494_s.chr_494_proc(text, int4)` |
+  | 디버거 탭 제목·시작 창·상태 줄·오류(`DebugCommands`, `ProcedureDebuggerPanel`) | `s.f` | `s.f(int4)` |
+  | Modify·Go to Source의 "수정할 수 없음/정의 없음/스크립트 없음" 오류(`SourceScripts`) | `s.f` | `s.f(int4)` |
+  | Find Objects 전체 이름 칸 | (결함 493부터) `s.f(int4)` | 같음, 같은 도우미 |
+
+  SQL 글에 들어가는 이름(이름 복사, 끌기, 생성기, `DBPEvaluationContext.DML`)은 바꾸지 않았다: SQL 이름이지 화면 이름이 아니다.
+
+### 같은 원인을 살핀 곳 (`ui.swing`에서 `getObjectFullName`·`getNodeFullName`을 화면에 쓰는 곳 전부)
+
+- 고침: 위 표.
+- 루틴이 오지 않아 그대로 둠: SQL Server 실행 추적(`ExecutionTraceCommands`, `ExecutionTracePanel`, SQL Server 프로시저만이고 SQL Server 루틴은 오버로드가 없다),
+  유지 관리 명령(`ObjectMaintenanceCommands`, PostgreSQL 루틴에 해당하는 동작이 없고 `DBPOverloadedObject`를 구현하는 다른 루틴도 없다),
+  데이터 전송·가져오기·내보내기·스키마 비교·결과 표·가상 키·ERD·테이블 디자이너(테이블·스키마), 기본값 설정(`DefaultObjectCommands`, 데이터베이스·스키마),
+  보안 명령(역할·사용자 이름), 작업 목록(`DatabaseTasksPanel`, 작업 이름).
+- 그대로 둠: SQL 편집기의 개체 설명 풍선(`SqlObjectNavigation#describe`)은 아래에 루틴의 매개 변수를 따로 보인다. Object Explorer 트리의 풍선은 개체 설명
+  (`getNodeDescription`)이고 이름이 없다. Generate SQL 진행 창 제목과 쿼리 창 제목에는 개체 이름이 없다.
+
+### 확인 (2026-12-19, 전 = `origin/command` c429becb68 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
+
+PostgreSQL 17 시험용 데이터베이스에 오버로드 11개(함수 `chr_494_f`(int4/text/int4,text), 프로시저 `chr_494_proc`(int4/text,int4), 따옴표 스키마
+`"Chr 494 Q"`의 `"Chr494 Fn"`(int4/복합 형식 `"Chr 494 Q"."Chr494 Type"`), 이름에 괄호가 있는 `"chr_494 f(x)"`(int4/text), 프로시저 `"Chr494 Proc"`(int4/text)).
+삭제 확인은 모두 취소로 닫았다(지운 것 없음). 위 표의 전·후 글을 그대로 보았다. 따옴표·괄호 이름은 `"Chr 494 Q"."Chr494 Fn"("Chr 494 Q"."Chr494 Type")`,
+`"Chr 494 Q"."chr_494 f(x)"(int4)`. 한국어: `pg494에서 함수 "chr_494_s.chr_494_f(int4)"을(를) 삭제하시겠습니까?`, `chr_494_f(text)의 새 이름:`.
+Find Objects의 루틴 11행 전체 이름은 전과 같다. 디버거와 Modify 오류는 시험 서버에 디버거 확장(pldbgapi)이 없고 오류를 낼 루틴이 없어 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-11-07 최초 작성. 개체 삭제·이름 바꾸기(객체 관리자, 스크립트 미리 보기, 트랜잭션 질문), 이름·정규화된 이름 복사, 여러 개 선택, SQL 생성 메뉴.
@@ -1353,3 +1408,6 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
   결과 표 SQL 생성의 INSERT·UPDATE에서 결과에 없는 열의 값).
 - 2026-12-19 "남은 것"의 PostgreSQL 배제 제약 인덱스 항목을 고침으로 표시, 키의 인덱스 삭제 거절에 배제 제약의 인덱스 포함 (결함 479,
   `chromite/defect-479-pg-table-ddl-constraint-trigger`)
+- 2026-12-19 오버로드된 루틴의 이름: 삭제 확인·이름 바꾸기 질문·변경 오류·Object Details 탭 설명·DDL 탭·Execute Procedure·디버거·Modify 오류에 인자 목록을 붙임
+  (`ObjectExplorerPanel#getObjectFullName`, 결함 494, `chromite/defect-494-overload-names`, 위 "오버로드된 루틴의 이름"). 회귀 테스트는 실행하지 않았다
+  (영향받을 수 있는 기능: 삭제·이름 바꾸기 확인과 오류, Object Details 탭 설명, View DDL, Execute Procedure, 프로시저 디버거, Modify·Go to Source 오류, Find Objects 전체 이름).

@@ -135,7 +135,9 @@ import java.util.function.Supplier;
  *     새 개체의 암호({@link Secrets})는 미리 보기·복사·쿼리 창으로 열기에 가린 값으로 나가고, 저장하는 동안에만 객체에 들어간다
  *     (보안 편집기의 {@code SecurityStatement#displaySql}과 같은 방식). 실행 동작은 저장할 때 객체에서 다시 만들어지기 때문이다.</li>
  *     <li>삭제 확인은 객체 목록(이름·형식)과, 관리자가 지원할 때만 {@link DeleteOption} 확인란(테이블스페이스의 내용·데이터 파일, 연쇄 삭제, 기존 연결 닫기)을 보인다
- *     ({@link DBEObjectMaker#getMakerOptions}의 기능 비트, SWT와 같다). 서로 다른 연결의 객체는 SWT처럼 함께 지우지 않는다.</li>
+ *     ({@link DBEObjectMaker#getMakerOptions}의 기능 비트, SWT와 같다). 서로 다른 연결의 객체는 SWT처럼 함께 지우지 않는다.
+ *     질문·목록·오류의 이름과 이름 바꾸기 질문의 이름은 {@link ObjectExplorerPanel#getObjectFullName}·{@link ObjectExplorerPanel#addOverloadArguments}다:
+ *     오버로드된 루틴은 인자 목록이 붙어 어느 오버로드를 지우거나 바꾸는지 보인다.</li>
  *     <li>열 삭제의 종속 개체: 열의 관리자가 {@link DBEObjectWithDependencies}이면 그 열을 쓰는 키·외래 키·인덱스를 작업에서 읽어 같은 확인 창에
  *     목록으로 보이고, 열보다 먼저 지우는 명령으로 같은 미리 보기에 넣는다(SWT {@code confirmDependenciesDelete}는 확인 창을 하나 더 띄우고 먼저 지웠다).
  *     SQL Server는 쓰이는 열을 지우지 않으므로 먼저 지워야 한다. 키가 덮는 인덱스는 SWT처럼 뺀다.</li>
@@ -212,6 +214,8 @@ import java.util.function.Supplier;
  *   SWT 이식, 앱 변경 426, docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기"). 관리자에 그 걸음 뒤의 형제 순서를 줌
  * - 2026-12-18 결과 표 머리글에서 끈 열 이름도 {@link DragNames}로 옴(DB 부분 없음): 편집기가 같은 놓기 경로로 넣는다(주석만, 앱 변경 330,
  *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
+ * - 2026-12-19 삭제 확인(질문·목록), 변경 실패 오류, 이름 바꾸기 질문의 이름에 오버로드된 루틴의 인자 목록을 붙임: 전에는 PostgreSQL
+ *   {@code s.f}의 오버로드가 모두 같은 이름이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class ExplorerObjectCommands {
 
@@ -724,7 +728,8 @@ final class ExplorerObjectCommands {
         }
         String oldName = object.getName();
         Object input = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(owner),
-            NLS.bind(NavigatorMessages.navigator_rename_prompt, oldName), title, JOptionPane.PLAIN_MESSAGE, null, null, oldName);
+            NLS.bind(NavigatorMessages.navigator_rename_prompt, ObjectExplorerPanel.addOverloadArguments(object, oldName)), title,
+            JOptionPane.PLAIN_MESSAGE, null, null, oldName);
         String newName = input == null ? null : input.toString().trim();
         if (CommonUtils.isEmpty(newName) || newName.equals(oldName)) {
             return;
@@ -1143,7 +1148,7 @@ final class ExplorerObjectCommands {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         String question = nodes.size() == 1
             ? NLS.bind(NavigatorMessages.navigator_delete_question_one,
-                new Object[]{nodes.get(0).getNodeTypeLabel(), DBUtils.getObjectFullName(objects.get(0), DBPEvaluationContext.UI), container.getName()})
+                new Object[]{nodes.get(0).getNodeTypeLabel(), ObjectExplorerPanel.getObjectFullName(objects.get(0)), container.getName()})
             : NLS.bind(NavigatorMessages.navigator_delete_question_many, nodes.size(), container.getName());
         panel.add(new JLabel(question), BorderLayout.NORTH);
         JPanel lists = new JPanel(new BorderLayout(0, 8));
@@ -1228,7 +1233,7 @@ final class ExplorerObjectCommands {
             }
         };
         for (int i = 0; i < nodes.size(); i++) {
-            model.addRow(new Object[]{DBUtils.getObjectFullName(objects.get(i), DBPEvaluationContext.UI), nodes.get(i).getNodeTypeLabel()});
+            model.addRow(new Object[]{ObjectExplorerPanel.getObjectFullName(objects.get(i)), nodes.get(i).getNodeTypeLabel()});
         }
         JTable table = new JTable(model);
         table.setFillsViewportHeight(true);
@@ -1310,7 +1315,7 @@ final class ExplorerObjectCommands {
         } catch (DBException e) {
             // Objects changed before the failing one stay changed (each command commits); the rest are discarded
             discard(prepared.changes());
-            String objectName = current[0] == null ? "" : DBUtils.getObjectFullName(current[0], DBPEvaluationContext.UI); //$NON-NLS-1$
+            String objectName = current[0] == null ? "" : ObjectExplorerPanel.getObjectFullName(current[0]); //$NON-NLS-1$
             DBWorkbench.getPlatformUI().showError(title, NLS.bind(errorMessage, objectName), e);
         }
     }

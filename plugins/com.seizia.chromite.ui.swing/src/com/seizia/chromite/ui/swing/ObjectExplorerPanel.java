@@ -348,6 +348,8 @@ import java.util.regex.Pattern;
  * - 2026-12-15 도구 막대 토글(편집기와 연결)에 화면 낭독기용 이름({@link UiIcons#createActionToggleButton}, 앱 변경 415, P27)
  * - 2026-12-16 이름 바꾸기 다음의 이동 명령이 맨 위로·위로·아래로·맨 아래로 이동({@link ExplorerObjectCommands#getMoveActions}, 앱 변경 426,
  *   docs/chromite/swing-explorer-object-actions.md "열 순서 바꾸기")
+ * - 2026-12-19 화면에 보이는 개체 전체 이름({@link #getObjectFullName}): 오버로드된 루틴은 인자 목록을 붙인다({@link #addOverloadArguments}).
+ *   View DDL 탭 제목도 이를 씀 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -778,7 +780,7 @@ final class ObjectExplorerPanel extends JPanel {
             if (object != null) {
                 String ddl = generate(CoreMessages.explorer_view_ddl, monitor -> ObjectScripts.generateCreate(monitor, object));
                 if (ddl != null) {
-                    queryWindows.showDdl(getSelectedDataSource(), DBUtils.getObjectFullName(object, DBPEvaluationContext.UI), ddl,
+                    queryWindows.showDdl(getSelectedDataSource(), getObjectFullName(object), ddl,
                         createDdlFormats(object));
                 }
             }
@@ -2514,6 +2516,36 @@ final class ObjectExplorerPanel extends JPanel {
             return NavigatorMessages.navigator_parameter_returns;
         }
         return CommonUtils.notEmpty(node.getNodeDisplayName());
+    }
+
+    /**
+     * The qualified name of an object as dialogs, tabs and lists show it ({@link DBUtils#getObjectFullName}, UI), with the
+     * argument list of an overloaded routine ({@link #addOverloadArguments}).
+     */
+    @NotNull
+    static String getObjectFullName(@NotNull DBSObject object) {
+        return addOverloadArguments(object, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI));
+    }
+
+    /**
+     * The name followed by the argument part of the object's overloaded name ({@link DBPOverloadedObject}, e.g. PostgreSQL
+     * {@code s.f} becomes {@code s.f(int4)}), as the node name shows it; other objects keep the name. The qualified name alone
+     * is the same for every overload, so a dialog or tab could not tell which overload it means.
+     *
+     * @param name the object's name, plain or qualified
+     */
+    @NotNull
+    static String addOverloadArguments(@NotNull DBSObject object, @NotNull String name) {
+        if (object instanceof DBPOverloadedObject overloaded) {
+            String overloadedName = overloaded.getOverloadedName();
+            // The overloaded name is the name, plain or quoted, followed by the arguments; the name itself may contain parentheses
+            for (String objectName : List.of(object.getName(), DBUtils.getQuotedIdentifier(object))) {
+                if (overloadedName.length() > objectName.length() && overloadedName.startsWith(objectName)) {
+                    return name + overloadedName.substring(objectName.length());
+                }
+            }
+        }
+        return name;
     }
 
     /**

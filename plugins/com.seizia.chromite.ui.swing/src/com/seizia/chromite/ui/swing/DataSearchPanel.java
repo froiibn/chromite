@@ -74,11 +74,13 @@ import java.util.Set;
  *     ({@link ObjectScripts#generateFilteredSelect}, Select Top과 같은 행 수 제한)를 새 쿼리 창에서 바로 실행한다. 쿼리 창은
  *     사용자의 SQL이므로 값은 SQL 안에 글자로 들어간다.</li>
  *     <li>범위가 같으면(같은 연결과 같은 범위 이름) 이미 열린 탭을 보인다({@link ObjectExplorerPanel.QueryWindows#openToolDocument}).</li>
+ *     <li>찾기·옵션 줄은 탭이 좁으면 다음 줄로 넘기고 그만큼 높아진다({@link WrapFlowLayout}, Find Objects와 같음): 찾기 단추와 옵션이 늘 보인다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-search.md)
  * - 2026-11-28 행 열기의 창이 표의 DB/스키마에서 돈다(전에는 연결의 기본 DB, docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-19 찾기·옵션 줄이 좁은 폭에서 넘긴 줄만큼 높아짐: FlowLayout은 넘겨도 한 줄 높이를 알려 넘긴 옵션이 잘렸다 (결함 494)
  */
 final class DataSearchPanel extends JPanel implements ToolDocument {
 
@@ -194,14 +196,14 @@ final class DataSearchPanel extends JPanel implements ToolDocument {
         fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
         fieldConstraints.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0);
 
-        JPanel findRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(6), 0));
+        JPanel findRow = new JPanel(new WrapFlowLayout(UIScale.scale(6)));
         findRow.setOpaque(false);
         findRow.add(textField);
         findRow.add(searchButton);
         form.add(new JLabel(DataSearchMessages.datasearch_label_find), labelConstraints);
         form.add(findRow, fieldConstraints);
 
-        JPanel optionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(10), 0));
+        JPanel optionsRow = new JPanel(new WrapFlowLayout(UIScale.scale(10)));
         optionsRow.setOpaque(false);
         optionsRow.add(caseSensitiveCheck);
         optionsRow.add(numbersCheck);

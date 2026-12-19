@@ -30,8 +30,6 @@ import com.seizia.chromite.debug.DBGSession;
 import com.seizia.chromite.debug.DBGStackFrame;
 import com.seizia.chromite.debug.DBGTargetResult;
 import com.seizia.chromite.debug.DBGVariable;
-import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
@@ -105,6 +103,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   docs/chromite/cancel-busy-connection.md "취소는 오류가 아님")
  * - 2026-12-02 원본의 CRLF만 {@code \n}으로 바꿔 넣음(앱 변경 #223): CR이 문서에 남아 End가 CR 뒤에 섰다. 홀로 있는 CR은 두는데,
  *   서버(SQL Server, PostgreSQL)가 줄로 세지 않아 바꾸면 디버거의 줄 번호가 문서의 줄과 어긋난다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-19 탭 제목·시작 창·상태 줄의 루틴 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName}):
+ *   PostgreSQL 오버로드의 디버거 탭이 같은 제목이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEventHandler {
 
@@ -214,7 +214,7 @@ final class ProcedureDebuggerPanel extends JPanel implements ToolDocument, DBGEv
         this.factory = factory;
         this.rootSourceId = rootSourceId;
         this.inputParameters = inputParameters;
-        this.routineName = DBUtils.getObjectFullName(routine, DBPEvaluationContext.UI);
+        this.routineName = ObjectExplorerPanel.getObjectFullName(routine);
         sources.put(rootSourceId, source);
 
         continueAction = createAction(DebugMessages.debug_continue, DebugMessages.debug_continue_tip, this::startOrContinue);
