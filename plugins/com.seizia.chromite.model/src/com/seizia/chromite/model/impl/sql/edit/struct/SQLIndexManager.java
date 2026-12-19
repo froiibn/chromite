@@ -26,6 +26,7 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.struct.AbstractTable;
 import com.seizia.chromite.model.impl.struct.AbstractTableIndex;
@@ -39,11 +40,26 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * JDBC constraint manager
+ * JDBC index manager
+ *
+ * 설계: an index read from the database whose columns can't be read (an error), or that has none, is written as a one-line
+ * comment with the reason ({@code -- Index name: reason}) in place of its statement, never as an empty column list
+ * ({@code CREATE INDEX … ()}), which fails when it is run. An index is a statement of its own after {@code CREATE TABLE}, so
+ * the rest of the table DDL can follow; keys and foreign keys are declared inside {@code CREATE TABLE} and stop the DDL
+ * instead ({@link ColumnsReadException}). Where the DDL of the index alone comes from here (the Agent's DDL tool for an
+ * index that is not a script object) it is the same comment, which says what is missing and why; View DDL and Generate SQL
+ * of an index node use the index's own definition text instead. An expression index of a driver whose model has no
+ * expression columns (Firebird {@code COMPUTED BY} in the generic model) has no columns here too. A new index (an editor) is
+ * not commented, as saving skips comments: a read error stops it.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: an index whose columns can't be read, or that has none, is a comment; the error was only logged and
+ *   the column list left empty (defect 514, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
 {
+    private static final String NO_COLUMNS = "no columns to write (an expression index, or columns not read yet; refresh the table)"; //$NON-NLS-1$
 
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource)
@@ -75,9 +91,9 @@ public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TA
         decl.append(" ON ").append(tableName); //$NON-NLS-1$
         appendIndexTypeAfterOn(index, decl);
         decl.append(" ("); //$NON-NLS-1$
+        boolean firstColumn = true;
         try {
             // Get columns using void monitor
-            boolean firstColumn = true;
             for (DBSTableIndexColumn indexColumn : CommonUtils.safeCollection(command.getObject().getAttributeReferences(new VoidProgressMonitor()))) {
                 if (!firstColumn) decl.append(","); //$NON-NLS-1$
                 firstColumn = false;
@@ -85,7 +101,19 @@ public abstract class SQLIndexManager<OBJECT_TYPE extends AbstractTableIndex, TA
                 appendIndexColumnModifiers(monitor, decl, indexColumn);
             }
         } catch (DBException e) {
-            log.error(e);
+            if (!index.isPersisted()) {
+                throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, index, e);
+            }
+            actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(
+                index.getDataSource(), SQLTableManager.PART_INDEX + " " + index.getName(), e));
+            return;
+        }
+        // An index read from the database has columns: none means the model has none for it (an expression index) or a column
+        // the cache does not have yet
+        if (firstColumn && index.isPersisted()) {
+            actions.add(new SQLDatabasePersistActionComment(
+                index.getDataSource(), SQLTableManager.PART_INDEX + " " + index.getName() + ": " + NO_COLUMNS));
+            return;
         }
         decl.append(")"); //$NON-NLS-1$
 

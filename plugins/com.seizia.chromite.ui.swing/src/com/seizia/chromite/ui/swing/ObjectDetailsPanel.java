@@ -115,7 +115,9 @@ import java.util.stream.Stream;
  *     문서의 객체는 바뀌지 않으므로, 세션 관리자의 스크립트 단추처럼 그 문서에서 쓸 수 없는 명령은 도구 막대에 넣지 않는다.</li>
  *     <li>DDL 탭: View DDL로 DDL을 볼 수 있는 객체({@link ObjectScripts#canScriptCreate})는 마지막 탭이 DDL이다. View DDL과 같은 생성기와
  *     보기({@link DdlViewerPanel}, Oracle DDL 형식 포함)를 써서 글이 같다(SQL Server는 {@code USE}/{@code GO}로 시작). 처음 볼 때 작업 스레드에서
- *     읽고, 오류는 View DDL 오류 창의 첫 줄(권한 없음 등)과 서버의 글로 보인다. SWT 객체 편집기의 DDL 탭에 해당한다.</li>
+ *     읽고, 오류는 View DDL 오류 창처럼 첫 줄(권한 없음 등)과 그 아래 서버의 글(오류 번호·SQLSTATE 포함)로 보인다. SWT 객체 편집기의 DDL 탭에
+ *     해당한다.</li>
+ *     <li>탭 자리의 안내(읽는 중, 항목 없음, 오류)는 가운데 맞춘 {@link WrappingNote}다: 탭보다 넓거나 여러 줄인 오류를 줄을 바꿔 다 보인다.</li>
  *     <li>목록 탭의 메뉴: 행을 오른쪽 클릭하면 Object Explorer가 그 노드에 보이는 메뉴, 빈 곳이면 그 탭 폴더의 메뉴(New Column… 등)다.
  *     메뉴를 따로 만들지 않고 탐색기 메뉴를 그 노드들에 대해 받아 쓴다({@link ObjectExplorerPanel#createContextMenu}): 명령·켜짐·여러 개 선택 규칙·
  *     확인·스크립트 미리 보기·트랜잭션 질문이 탐색기와 같아야 하고, 따로 두면 탐색기 메뉴가 바뀔 때마다 어긋나기 때문이다. 메뉴 키·Shift+F10은
@@ -145,6 +147,8 @@ import java.util.stream.Stream;
  *   문서의 DDL 탭이 그 이름을 바꾸기 전의 글을 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
  * - 2026-12-19 탭 설명과 DDL 탭 머리글의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#addOverloadArguments}): 전에는
  *   PostgreSQL {@code s.f}의 오버로드 문서가 모두 같은 설명이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-20 탭 자리의 안내를 줄을 바꾸는 {@link WrappingNote}로, DDL 탭의 오류를 View DDL 오류 창처럼 여러 줄로. 한 줄 라벨이라 보통 폭에서
+ *   오류의 뒤(서버의 글, SQLSTATE)가 잘렸다 (결함 514, docs/chromite/table-ddl-read-errors.md "DDL을 보이는 곳의 오류")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -553,9 +557,17 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     @NotNull
     private static JComponent createMessage(@NotNull String text) {
-        JLabel label = new JLabel(text, SwingConstants.CENTER);
-        label.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
-        return label;
+        // An error with the server's message and code has several lines and may be wider than the tab: the note wraps where
+        // a label cut it off, and keeps the label's look (centred, secondary colour), as the value panel's message does
+        WrappingNote note = new WrappingNote(text);
+        note.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        note.setCentered(true);
+        JPanel panel = new JPanel(new GridBagLayout());
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        panel.add(note, constraints);
+        return panel;
     }
 
     /**
@@ -1192,8 +1204,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     /**
      * The DDL tab: the text View DDL shows (the same generator, {@link ObjectScripts#generateCreate}, and viewer,
-     * {@link DdlViewerPanel} with its DDL formats), read in a job the first time the tab is shown. An error shows the first
-     * line of View DDL's error window (no privilege, or that the script cannot be generated) and the server's message.
+     * {@link DdlViewerPanel} with its DDL formats), read in a job the first time the tab is shown. An error shows the lines
+     * of View DDL's error window: its first line (no privilege, or that the script cannot be generated), then the error
+     * with the server's message and code.
      */
     private final class DdlView extends JPanel {
         @Nullable
@@ -1260,9 +1273,10 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         });
                     } catch (Throwable e) {
                         log.debug("Error reading the DDL of " + node.getNodeDisplayName(), e);
+                        // The lines of View DDL's error window: its first line, then the error with the server's code
                         String message = (e instanceof DBException dbException
                             ? ObjectScripts.errorMessage(dbException, CoreMessages.explorer_cant_generate)
-                            : CoreMessages.explorer_cant_generate) + " " + ErrorText.describeLine(e);
+                            : CoreMessages.explorer_cant_generate) + "\n" + ErrorText.describe(e); //$NON-NLS-1$
                         SwingUtilities.invokeLater(() -> {
                             if (loadSerial == serial && !disposed) {
                                 setContent(createMessage(message));

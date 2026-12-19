@@ -43,6 +43,14 @@ import java.util.Map;
 
 /**
  * JDBC constraint manager
+ *
+ * 설계: a key whose columns can't be read (an error), or a key read from the database that has none, stops the DDL with
+ * {@link ColumnsReadException} instead of writing an empty column list ({@code PRIMARY KEY ()}), which fails when it is run.
+ * Only keys (unique types) need columns: a check constraint without them is not an error here.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the columns that can't be read stop the DDL; the error was only logged and the column list left empty
+ *   (defect 514, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class SQLConstraintManager<OBJECT_TYPE extends AbstractTableConstraint, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE> {
@@ -118,12 +126,13 @@ public abstract class SQLConstraintManager<OBJECT_TYPE extends AbstractTableCons
     }
 
     protected void appendConstraintDefinition(@NotNull StringBuilder decl, @NotNull DBECommandAbstract<OBJECT_TYPE> command) {
+        OBJECT_TYPE constraint = command.getObject();
         decl.append(" ("); //$NON-NLS-1$
+        boolean firstColumn = true;
         // Get columns using void monitor
         try {
-            List<? extends DBSEntityAttributeRef> attrs = command.getObject().getAttributeReferences(new VoidProgressMonitor());
+            List<? extends DBSEntityAttributeRef> attrs = constraint.getAttributeReferences(new VoidProgressMonitor());
             if (attrs != null) {
-                boolean firstColumn = true;
                 for (DBSEntityAttributeRef constraintColumn : attrs) {
                     final DBSEntityAttribute attribute = constraintColumn.getAttribute();
                     if (attribute == null) {
@@ -138,7 +147,11 @@ public abstract class SQLConstraintManager<OBJECT_TYPE extends AbstractTableCons
                 }
             }
         } catch (DBException e) {
-            log.warn("Can't obtain attribute references", e);
+            throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, constraint, e);
+        }
+        // A key read from the database has columns: none means they were not read (a column the cache does not have yet)
+        if (firstColumn && constraint.isPersisted() && constraint.getConstraintType().isUnique()) {
+            throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, constraint, null);
         }
         decl.append(")"); //$NON-NLS-1$
     }
