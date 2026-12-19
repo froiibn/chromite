@@ -26,7 +26,7 @@ Swing 제품의 번들 수는 삭제 전과 같다(Windows x64 138개, macOS arm
 |---|---|
 | Swing 제품 (76) | `ui.swing`, `model*`(admin, ai, cli, dashboard, erd, jdbc, lsm, nio, rcp, security, sql, sql.jdbc), `registry`, `data.transfer`, `data.office`, `data.gis`, `cmp.simple`, `tasks.native`, `net.ssh*`, `slf4j`, `drivers.public`, `ext.*` 모델 번들 52개 |
 | 테스트 (28) | `test/` 25개, `headless`, `osgi.test.runner`, `test/…test.platform` |
-| 제품에 없던 모델 번들 (4) | `model.datadam`, `model.event`, `model.lsp`, `model.sm`. 삭제 전에도 어떤 제품 피처에도 없었다. SWT와 관계없는 기존 상태라 이번 범위 밖으로 두었다(아래 "남은 일") |
+| 제품에 없던 모델 번들 (4) | `model.datadam`, `model.event`, `model.lsp`, `model.sm`. 삭제 전에도 어떤 제품 피처에도 없었다. SWT와 관계없는 기존 상태라 이번 범위 밖으로 두었다(아래 "남은 일"). `model.datadam`은 2026-12-19 지웠다([datadam-removal.md](datadam-removal.md)) |
 
 | 삭제한 피처 | 내용 |
 |---|---|
@@ -130,7 +130,7 @@ Swing 소스에서 해당 모델 API나 기능을 찾지 못한 검색으로 확
   이번 삭제 전부터 `.product`의 uid와 맞지 않던 상태다([branding.md](branding.md) "남은 차이").
 - **모델 API는 지우지 않았다.** 남는 번들에는 SWT UI만 쓰던 모델 클래스·메서드가 많다(위 기능 목록의 "남은 모델"). 이것들은 Swing으로 옮길 때의 바탕이라 남겼다.
   지운 것은 NLS 문구, 확장, 리소스처럼 삭제한 화면에만 묶인 것이다.
-- **`deps/`는 건드리지 않았다.** `deps/datadam-api`는 `model.datadam`(제품에 없던 번들)만 쓰고, 삭제 전과 같다.
+- **`deps/`는 건드리지 않았다.** `deps/datadam-api`는 `model.datadam`(제품에 없던 번들)만 썼고, 이 삭제에서는 그대로 두었다. 둘 다 2026-12-19 지웠다([datadam-removal.md](datadam-removal.md)).
 
 ## upstream 대비 변경점
 
@@ -138,7 +138,7 @@ DBeaver CE의 Eclipse RCP 제품, SWT UI 번들 79개, SWT 전용 피처 12개, 
 
 ## 남은 일
 
-- `model.datadam`, `model.event`, `model.lsp`, `model.sm`: 어떤 제품에도 없고 빌드만 된다(삭제 전부터). 지울지 따로 정한다.
+- `model.event`, `model.lsp`, `model.sm`: 어떤 제품에도 없고 빌드만 된다(삭제 전부터). 지울지 따로 정한다. `model.datadam`은 2026-12-19 지웠다([datadam-removal.md](datadam-removal.md)).
 - Swing 번들 Javadoc의 "SWT 버전은 `com.seizia.chromite.core`의 …" 같은 설계 참고 문구는 옮겨 온 원본을 가리키는 기록이라 두었다(삭제 직전 커밋에서 볼 수 있음).
 - `DashboardConstants.DASHBOARDS_LEGACY_PLUGIN_ID2`(`"com.seizia.chromite.ui.dashboard"`)는 예전 대시보드 설정 폴더 이름을 읽는 값이라 두었다.
 - 위 "Swing으로 옮길 때까지 없는 기능".
@@ -166,3 +166,4 @@ DBeaver CE의 Eclipse RCP 제품, SWT UI 번들 79개, SWT 전용 피처 12개, 
 - 2026-11-08 작업 관리 줄 갱신: Database Tasks 도구 창과 작업으로 저장([swing-database-tasks.md](swing-database-tasks.md)).
 - 2026-11-09 macOS 앱 묶음 이름을 `ChromiteSwing.app`에서 `Chromite.app`으로 바꾼 것을 반영(앱 변경 #22, `chromite/install-update-2`, [distribution.md](distribution.md) "macOS 앱 이름"). 지난 확인 기록의 옛 이름은 그때의 결과라 그대로 둠.
 - 2026-11-12 런처 이름 `Chromite`(앱 변경 #65, `chromite/launcher-rename`, [launcher-name.md](launcher-name.md))를 반영. 지난 확인 기록의 옛 이름(`chromite-swing`)은 그때의 결과라 그대로 둠.
+- 2026-12-19 `model.datadam`과 `deps/datadam-api` 삭제를 반영(작업 505, [datadam-removal.md](datadam-removal.md)): 기능 목록의 모델 번들 줄, `deps/` 결정, "남은 일".

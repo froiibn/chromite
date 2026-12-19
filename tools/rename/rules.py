@@ -66,15 +66,14 @@ GLOBAL_KEEP = [
 
 # Values defined by deps/ or by external services. Generic lower/upper case rules leave them alone.
 LOWER_KEEP = [
-    # com.dbeaver.* left after R3 is defined by deps/ (common, datadam, jdbc, rest, messaging) or by DBeaver products.
+    # com.dbeaver.* left after R3 is defined by deps/ (common, jdbc, rest) or by DBeaver products.
     r'(?<![A-Za-z0-9_])com[./]dbeaver(?![A-Za-z0-9_])',
     r'jdbc:dbeaver',
     r'dbeaver-common', r'dbeaver-deps-ce', r'dbeaver-ce\b', r'dbeaver-version(?![\w-])', r'repo\.p2\.dbeaver[\w.-]*',
     r'repo\.maven\.dbeaver[\w.-]*', r'dbeaver\.common\.version',
     r'(?<="originator", ")dbeaver',  # OpenAI account login: registered client originator
     r'dbeaver_tidb_plugin',  # TiDB server-side application name
-    r'dbeaver-storage', r'dbeaver-desktop', r'dbeaver-com\b', r'dbeaver-project-(?:file|revision)',  # DataDam
-    r'dbeaver\.rpc\.', r'dbeaver\.mcp\.', r'dbeaver\.disable\.secure\.masking',
+    r'dbeaver\.disable\.secure\.masking',
     r'dbeaver\.ssl\.disableCertificateValidation',  # system properties read by deps/ code
     r'(?<![\w.-])dbeaver/(?:dbeaver|pro|github-actions|checkstyle-nullability-annotations|action-java-checkstyle|'
     r'dbeaver-common|cloudbeaver|repo)\b',  # upstream GitHub repositories and issue references
@@ -86,7 +85,6 @@ LOWER_KEEP = [
     r'dbeaver-packaging',  # upstream developer folder in a devtools path
 ]
 UPPER_KEEP = [
-    r'SCOPE_DBEAVER_STORAGE_FULL_ACCESS',  # defined in deps/ (datadam sso api)
     r'DBEAVER_COMMON_DIR',  # tools/build.sh: path of deps/dbeaver-common
     r'DBEAVER_OAUTH_APP',  # GitHub OAuth app registered by DBeaver Corp (Copilot login), the value is theirs
     r'PRODUCT_PROPRIETARY_DBEAVER_DESKTOP_PREFIX',  # value "com.dbeaver": detects DBeaver Corp products

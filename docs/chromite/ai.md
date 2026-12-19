@@ -22,8 +22,8 @@ DBeaver가 운영하는 카탈로그(`https://dbeaver.com/info/ai_models_api.jso
 | 요청 조립 | `model.ai/.../impl/AIEngineRequestFactory.java` | 컨텍스트 크기를 모르면 `AIConstants.DEFAULT_CONTEXT_WINDOW_SIZE`(16384)를 쓴다(240~248행) |
 | 설정 화면 공통 | `ui.ai/.../preferences/AbstractAIEngineConfigurator.java`, `ui.ai/.../model/ModelSelectorField.java`, `ContextWindowSizeField.java` | 모델 콤보(직접 입력 가능), 컨텍스트 크기 입력 |
 
-DataDam AI 엔진(`DDAIEngine`, `plugins/com.seizia.chromite.model.datadam`)도 OpenAI 엔진을 상속하지만 제품 피처에 포함되어 있지 않다
-([telemetry.md](telemetry.md) "DataDam").
+DataDam AI 엔진(`DDAIEngine`, 제품 피처에 없던 `model.datadam` 번들)은 2026-12-19 DataDam과 함께 지웠다
+([datadam-removal.md](datadam-removal.md)).
 
 ## 엔진별 모델 목록과 모델 정보
 
@@ -98,5 +98,6 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-19 DataDam AI 엔진 문단을 삭제 사실로 고침(작업 505, [datadam-removal.md](datadam-removal.md)).
 - 2026-11-07 Anthropic 엔진 추가(모델 목록은 `GET /v1/models`, 이 문서의 원칙대로 정적 목록 없음). 도구 사용·에이전트는 [ai-agent.md](ai-agent.md).
 - 2026-11-06 문서 작성. dbeaver.com AI 모델 카탈로그를 제거하고 모델 목록과 메타데이터를 제공자에서만 받도록 바꿨다.

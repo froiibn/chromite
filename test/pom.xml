@@ -34,7 +34,6 @@
         <module>com.seizia.chromite.model.lsm.test</module>
         <module>com.seizia.chromite.model.navigator.test</module>
         <module>com.seizia.chromite.model.net.test</module>
-        <module>com.seizia.chromite.model.datadam.test</module>
         <module>com.seizia.chromite.model.ai.test</module>
         <module>com.seizia.chromite.net.ssh.sshj.test</module>
         <module>com.seizia.chromite.model.sql.test</module>

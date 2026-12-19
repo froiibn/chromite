@@ -916,7 +916,7 @@ values")에 썼기 때문이다. 결과는 `<작업 공간>/.metadata/.plugins/o
 
 | 항목 | 내용 |
 |---|---|
-| 대상 | `AIUtils.getSecretValueOrDefault`/`setSecretValue`/`deleteSecretValue`를 쓰는 AI 비밀 전부: Anthropic·OpenAI·Google Gemini·vLLM API 키(`gemini.apiKey`, `vllm.apiKey`, 2026-11-11), OpenAI 사용자 헤더, Copilot 토큰(DataDam 엔진도 같은 경로) |
+| 대상 | `AIUtils.getSecretValueOrDefault`/`setSecretValue`/`deleteSecretValue`를 쓰는 AI 비밀 전부: Anthropic·OpenAI·Google Gemini·vLLM API 키(`gemini.apiKey`, `vllm.apiKey`, 2026-11-11), OpenAI 사용자 헤더, Copilot 토큰 |
 | 저장소 | Eclipse secure storage + OS 제공자(`DBSecurityUtils.findNativeOSProvider`): Windows는 `org.eclipse.equinox.security.win32`(마스터 비밀번호를 DPAPI로 보호, 값은 그 비밀번호로 암호화), macOS는 `model.security`의 키체인 제공자. 노드 `chromite`, 키 이름은 예전과 같다(`anthropic.apiKey_anthropic`). 파일은 기본 위치(`%USERPROFILE%\.eclipse\org.eclipse.equinox.security\secure_storage`, `-eclipse.keyring`으로 바꿀 수 있음)라 작업 공간이 아니라 OS 사용자 단위다. Swing 제품에 두 제공자 번들이 이미 있다(`com.seizia.chromite.swing.feature`) |
 | 쓰기 | 값을 쓰고 `isPrivateSecretEncrypted`로 암호화를 확인한 뒤 flush한다. 암호화되지 않았으면 지우고 예외. 이어서 같은 키의 평문 사본이 있으면 지운다 |
 | 이전 | 읽을 때 보안 저장소에 값이 없고 평문 사본이 있으면 보안 저장소에 쓰고(확인·flush) 평문 줄을 지운 뒤 설정 파일을 저장한다. 로그에는 키 이름만 남긴다(`AI secret '…' was moved from the workspace settings to the secure storage`). 보안 저장소에 이미 값이 있으면(다른 작업 공간이 먼저 옮김) 이 작업 공간의 평문 사본은 쓰이지 않으므로 지운다 |
@@ -2777,7 +2777,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
   다른 에이전트가 Query Library 창을 고치는 중이라 옮기지 않았다. 도구는 같은 설정(`com.seizia.chromite.ui.swing` 설정 `queryLibrary.roots`, 기본
   `<작업 공간>/QueryLibrary`)과 같은 머리말 형식을 읽기만 한다. 2단계 이후 저장소를 모델 번들로 옮기면 이 읽기 코드를 지운다(위험 목록).
 - **AI 비밀만 OS 보안 저장소로**: 작업 공간 전역 비밀 컨트롤러를 바꾸면 모든 호출자(네트워크 프로필, 프록시, Maven)의 실패 처리가 함께 바뀐다. AI 비밀만
-  `AIUtils`에서 옮겼다. 이미 OpenAI 계정 토큰과 DataDam이 같은 방식(`SecurePreferencesSecretController` + `DBSecurityUtils.findNativeOSProvider`, 암호화 확인)을
+  `AIUtils`에서 옮겼다. 이미 OpenAI 계정 토큰이 같은 방식(`SecurePreferencesSecretController` + `DBSecurityUtils.findNativeOSProvider`, 암호화 확인)을
   쓰고 있어 새 의존성이 없다. 저장 위치는 OS 사용자 단위라 같은 사용자의 작업 공간들이 제공자 키 하나를 함께 쓴다(프로필 ID = 엔진 ID). 평문 대체 저장은
   두지 않았다(위 "API 키 저장").
 - **MCP는 JDK HTTP 서버**: 새 라이브러리 없이 `com.sun.net.httpserver`(내장 런타임에 `jdk.httpserver` 있음, `runtime.md`). 기존 CLI REST 서버(`BearerRequestHandler`)와 같다.
@@ -2825,7 +2825,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 
 - **실제 LLM은 Anthropic만 시험했다**: 2026-11-08에 실제 Anthropic API(`claude-sonnet-5-5`)로 확인했다(위 "실제 API 확인"). OpenAI Responses·Ollama 스트림의
   도구 호출 흐름은 확인하지 못했다. ~~OpenAI 엔진도 요청마다 temperature(전역 설정값, 기본 0.0)를 보내므로 그것을 받지 않는 모델에서는 같은 식으로 실패할 수 있다.~~
-  2026-11-08 고침(후속 39): OpenAI도 명시적으로 정했을 때만 보낸다(`OpenAIProperties.getRequestTemperature`). 같은 클래스를 잇는 DataDam 엔진 설정도 같다.
+  2026-11-08 고침(후속 39): OpenAI도 명시적으로 정했을 때만 보낸다(`OpenAIProperties.getRequestTemperature`).
   Ollama는 여전히 설정값(기본 0.0)을 보낸다. Ollama는 이 값을 받아들이므로(거부하지 않음) 바꾸지 않았다.
   긴 대화의 문맥 크기는 2026-11-08에 줄였다(위 "요청 크기").
 - **요청 크기의 남은 점(2026-11-08)**: 도구 정의 약 52 KB(≈13k 토큰)가 요청마다 간다. SQL Server 연결은 거의 모든 도구를 쓸 수 있어 고르기로 줄지 않는다.
@@ -2865,6 +2865,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-19 DataDam 삭제(작업 505, [datadam-removal.md](datadam-removal.md)): 비밀 저장 표와 설계 결정, temperature 줄에서 DataDam 엔진 언급을 뺌.
 - 2026-12-15 DB에 물을 수 없는 연결(Altibase 등)의 공유 세션에서 에이전트가 보낸 `COMMIT`·`ROLLBACK` 문장 하나가 성공하면 기록을 끝내고, SQLite는
   주석 뒤의 끝 문장도 찾음(앱 변경 352, `chromite/transaction-end-records`): 위 "공유 세션의 작업과 기록"의 "호출 안의 끝"·"남는 것", 측정은
   [transactions.md](transactions.md) "보낸 텍스트 안의 끝". 전에는 끝난 트랜잭션이 결과에 `transactionOpen` true·"not committed"로, 상태 줄과

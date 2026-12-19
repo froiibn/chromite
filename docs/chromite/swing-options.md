@@ -1242,7 +1242,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | SQL Dialects | 효과 없음: 방언 키워드를 보이기만 하는 읽기 전용 페이지로 저장하는 키가 없다(2026-12-15 확인, 결정 D35) |
 | Code Editor | **추가함**(2026-12-15, Options > Editor > Code Editing): 따옴표·괄호 닫기 3키, 접기, 탭 너비·탭 대신 공백(Swing 번들 키). 나머지 키는 효과 없음 |
 | User Interface, Editors, Toolbar Customization, Accessibility, Miscellaneous, GIS, Appearance, Grid, Plain text, ERD, Scripts, macOS Mouse, Project Resources | 효과 없음: 키를 읽던 SWT 코드가 지워졌다. Swing에 같은 기능이 생기면 그때 그 기능의 키를 정한다 |
-| DataDam, Projects | 의도적 제외에 준함(삭제 전에도 어떤 제품에도 없던 기능) |
+| DataDam, Projects | 의도적 제외에 준함(삭제 전에도 어떤 제품에도 없던 기능). DataDam은 2026-12-19 저장소에서 지웠다([datadam-removal.md](datadam-removal.md)) |
 
 ## 다음 작업 (키 목록)
 
@@ -1448,6 +1448,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-19 SQL Server 연결의 이진 값 표시 형식 기본값이 16진수(드라이버 기본값). 결과 표 "이진 표시 형식" 메뉴의 표시가 값이 보이는 형식을 따르고
   드라이버 기본값이 있는 연결에서 고른 형식은 그 연결에 씀, 연결 Settings 탭의 끈 페이지가 연결이 따르는 값을 보임(위 "이진 값 표시 형식의 기본값",
   결함 500, `chromite/defect-500-mssql-binary-hex`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 페이지별 정리의 DataDam 줄에 DataDam 삭제를 적음(작업 505, [datadam-removal.md](datadam-removal.md)).
 
 ## 부록: 키별 상태
 

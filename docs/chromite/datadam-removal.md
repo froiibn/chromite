@@ -1,0 +1,97 @@
+# DataDam 제거
+
+## 목적
+
+DataDam은 DBeaver Corp의 상용 클라우드 서비스(datadam.cloud)다. 팀 단위 데이터베이스 작업 공유·동기화, 팀 AI 서비스,
+사설망 너머 데이터 소스 연결을 제공한다. DBeaver Community에는 이 서비스에 붙는 모델 번들과 API 의존 저장소가 들어 있었다.
+Chromite는 이 연동을 저장소에서 모두 지운다.
+
+## 결정 (2026-12-19 사용자 결정)
+
+> 맞다. 그런기능이라면 통채로 빼는게 타당하다. 필요하면 나중에 우리가 독자적으로 만든다
+
+- DataDam은 DBeaver Corp 계정과 서버(datadam.cloud)가 있어야 쓰는 기능이다. Chromite는 DBeaver Corp 서버에 의존하지 않는다
+  ([telemetry.md](telemetry.md), [cdata-removal.md](cdata-removal.md)와 같은 이유).
+- 제품에 들어간 적이 없다. `model.datadam`은 어떤 제품 피처에도 없었고, 테스트 피처만 그 테스트 플러그인을 넣었다.
+  SWT의 `ui.datadam`은 2026-11-07 SWT 프런트엔드와 함께 이미 지웠다([swt-removal.md](swt-removal.md)).
+- 팀 공유·동기화나 팀 AI 같은 기능이 필요해지면 DataDam을 다시 들이지 않고 Chromite가 따로 만든다.
+
+## 지운 것
+
+| 경로 | 파일 | 내용 |
+|---|---|---|
+| `plugins/com.seizia.chromite.model.datadam` | 61 | 데스크톱 SSO 로그인·토큰 저장(`DDDesktopTokenManager`, `DDKeyStore`, `DDSecretStorage`), DataDam REST·GraphQL 클라이언트, 프로젝트 동기화(`sync/`), Remote DAM WebSocket 세션(`rpc/`, `transport/`), DataDam MCP 함수, DataDam AI 엔진(`DDAIEngine`, 확장 `com.seizia.chromite.ai.engine`의 `datadam`), 확장 지점 `desktopRpcService`·`desktopMcpFunction`, `pluginService` 기여 |
+| `test/com.seizia.chromite.model.datadam.test` | 24 | 위 번들의 단위 테스트 프래그먼트(`@Test` 128개, `@ParameterizedTest` 10개). `mvn package`에서는 실행되지 않던 OSGi 테스트다 |
+| `deps/datadam-api` | 163 | upstream `dbeaver/datadam-api` 사본(커밋 `e1b28c3b4572cb29ddf0f04db1435fc51e835c45`): API 번들 `com.dbeaver.datadam.{dam.remote,dm,lm,mcp,share,sso}.api`와 그 안의 `com.dbeaver.messaging` 패키지, 집계 POM, 테스트 |
+
+### 다른 파일에서 지운 참조
+
+- `product/aggregate/pom.xml`: 모듈 `../../deps/datadam-api/apis`와 그 주석
+- `plugins/pom.xml`: 모듈 `com.seizia.chromite.model.datadam`
+- `test/pom.xml`: 모듈 `com.seizia.chromite.model.datadam.test`
+- `features/com.seizia.chromite.test.feature/feature.xml`: 플러그인 `com.seizia.chromite.model.datadam.test`
+- `osgi-app.properties`: IDEA 작업 공간 생성기의 번들 경로 `dbeaver/deps/datadam-api/apis`
+- `tools/rename/rules.py`: DataDam만을 위한 이름 유지 규칙(`dbeaver-storage`, `dbeaver-desktop`, `dbeaver-com`,
+  `dbeaver-project-file|revision`, `dbeaver.rpc.`, `dbeaver.mcp.`, `SCOPE_DBEAVER_STORAGE_FULL_ACCESS`). 이 값들은 지운 파일에만 있었다.
+  `python tools/rename/gate.py`는 지운 뒤에도 통과한다.
+- `NOTICE`: `datadam-api` 출처 항목과 그 테스트 파일 수정 메모
+- `.github/codeql/codeql-config.yml`, `tools/build.sh`의 주석
+- `plugins/com.seizia.chromite.model.ai/.../AIUtils.java`의 설계 주석(같은 보안 저장소 노드를 쓰는 예에서 DataDam을 뺌, 코드 변경 없음)
+
+## 확인한 참조
+
+지우기 전에 저장소의 추적 파일 전체(Java, `MANIFEST.MF`의 `Require-Bundle`·`Import-Package`, `plugin.xml` 확장 지점과 확장,
+`.product`, 피처, POM, `.github/`, `tools/`(이름 변경 게이트, 릴리스 하네스), 대상 플랫폼, 스크립트, 문서)에서 `datadam`, `DataDam`,
+`com.dbeaver.datadam`, `com.dbeaver.messaging`, `desktopRpcService`, `desktopMcpFunction`, `model.datadam`을 찾았다.
+
+- 출하하는 번들 중 지운 번들이나 `com.dbeaver.datadam.*` 번들을 `Require-Bundle`·`Import-Package`로 쓰는 것은 없었다.
+  `com.dbeaver.datadam.*`을 요구한 것은 `model.datadam`과 그 테스트뿐이다. `lm.api`, `dm.api`는 이미 아무도 쓰지 않았다(`lm.api`는
+  지운 CData UI만 썼다).
+- `model.datadam`이 선언한 확장 지점 두 개에 기여하는 곳은 그 번들 자신뿐이었다. 클래스 이름 문자열이나 리플렉션으로 DataDam 클래스를
+  부르는 곳도 없었다. 제품 기능 `datadam`을 선언하는 `plugin.xml`도 없다(`DDProductConfig`만 그 이름을 물었다).
+- `deps/dbeaver-common`은 `datadam-api`를 쓰지 않는다. `datadam-api`의 부모 POM이 `deps/dbeaver-common`이었을 뿐이다.
+  `deps/dbeaver-common/root/pom.xml`의 속성 `datadam.api.version`은 upstream 그대로 둔다(읽는 곳이 없다).
+- 릴리스 하네스, CI 워크플로, `.product`, 대상 플랫폼에는 DataDam 참조가 없었다.
+
+## 사용자 데이터
+
+`model.datadam`이 쓰던 저장 위치는 다음과 같다. 이 번들은 제품에 들어간 적이 없으므로 사용자 PC에 이 값이 만들어진 적이 없고,
+옮기거나 지우는 코드는 두지 않는다.
+
+- 환경설정 키: `datadam.desktop.sso.logged-in`, `datadam.mcp.desktop.enabled`, `datadam.mcp.enabled`
+- 보안 저장소 노드 `datadam`(`DDSecretStorage`): `datadam.key-bundle`, `datadam.desktop.access-token`. AI 엔진 비밀 `datadam.token`
+- 프로젝트 폴더의 동기화 연결 파일 `datadam-sync.json`
+
+## 남긴 것과 이유
+
+다음은 출하하는 번들에 있는 공통 코드로, 지금은 DataDam만 불렀다. DataDam이 없어도 오류 없이 동작한다(부르는 곳이 없을 뿐이다).
+model, registry, model.ai 세 번들의 공개 API와 확장 지점에 걸치고, 작업 범위가 "출하 번들을 바꾸지 않는 삭제"였으므로 이번에는 지우지 않았다.
+동기화 확장 지점은 "나중에 우리가 독자적으로 만든다"의 바탕이 될 수도 있어, 지울지 남길지는 따로 정한다.
+
+- 동기화 틀: 확장 지점 `com.seizia.chromite.syncUnit`(`model/plugin.xml`, `schema/com.seizia.chromite.syncUnit.exsd`), 패키지
+  `com.seizia.chromite.model.sync`(`DBPSyncRegistry`, `DBPSyncUnit`, `DBPFileSyncUnit`, `DBPSyncFiles`, `DBPSyncScope`, `DBPSyncSettings`,
+  `DBPSyncTarget`), 등록된 단위 `DataSourceSyncUnit`(`registry/plugin.xml`), 등록하지 않은 `AISyncUnit`(model.ai).
+  `DBPSyncSettings`의 환경설정 키 이름이 `datadam.sync.*`다.
+- `DBPPlatform.getDeploymentId()`와 `DeploymentId`(registry): 설치 ID. Remote DAM 세션만 읽었다.
+- `BaseWorkspaceImpl.getLocalHostId()`, `GeneralUtils.getProductUserAgent()`, `JSONUtils.parseJwtClaims()`, `DBPProject.isPasswordProtected()`:
+  지금은 부르는 곳이 없다.
+
+## 확인 결과
+
+- 전체 빌드 `mvn package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing`: BUILD SUCCESS, 모듈 146개 → 137개.
+  빌드 중 실행되는 단위 테스트는 `org.jkiss.utils` 189개와 `com.dbeaver.rest.client` 2개만 남는다. 지운 테스트는 `datadam-api`의
+  Maven 테스트(`dam.remote.api` 263, `sso.api` 131, `share.api` 8, `mcp.api` 3, 합계 405)다.
+- 제품 `plugins/` 폴더: 지우기 전과 뒤의 번들 이름과 버전이 같다(Windows 145개, macOS 146개, 빌드 시각 한정자만 다름). DataDam 번들은
+  지우기 전에도 들어 있지 않았다.
+- 빌드한 앱을 빈 작업 공간으로 시작: 시작 로그에 번들 누락·해석 실패 오류가 없고 주 창이 열린다.
+- `python tools/rename/gate.py`: ALL GATES PASSED.
+
+## upstream 대비 변경점
+
+DBeaver Community의 `com.dbeaver.model.datadam`에 해당하는 번들, 그 테스트, 빌드 의존 저장소 `datadam-api`가 없다.
+SWT의 `ui.datadam`은 SWT 프런트엔드 삭제 때 이미 없앴다.
+
+## 변경 이력
+
+- 2026-12-19 DataDam 제거(사용자 결정, 작업 505, `chromite/remove-505-datadam`): `model.datadam`, 그 테스트, `deps/datadam-api`와 빌드·피처·IDE·
+  이름 변경 규칙의 참조를 지움. `NOTICE`, [build.md](build.md)와 DataDam을 있는 것으로 적은 문서를 고침. 회귀 테스트는 실행하지 않았다.
