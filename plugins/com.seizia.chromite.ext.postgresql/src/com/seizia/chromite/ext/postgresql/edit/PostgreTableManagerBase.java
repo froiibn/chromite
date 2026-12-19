@@ -55,6 +55,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: every extra part that can't be read is a comment and the later parts are still written; one try
  *   around all parts only logged the error and left out the rest of the DDL (defect 508,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the comment is SQLDatabasePersistActionComment.makeReadErrorComment, shared with the generic table
+ *   DDL (defect 511, docs/chromite/table-ddl-read-errors.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -279,7 +281,7 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
         @NotNull DBException error
     ) {
         log.debug("Can't read " + (part == null ? "a part" : part) + " of the table DDL", error);
-        actions.add(PostgreUtils.makeReadErrorComment(dataSource, part, error));
+        actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(dataSource, part, error));
     }
 
     @Override

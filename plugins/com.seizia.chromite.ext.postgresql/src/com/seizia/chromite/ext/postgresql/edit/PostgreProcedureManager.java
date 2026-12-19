@@ -32,6 +32,7 @@ import com.seizia.chromite.model.edit.DBEObjectRenamer;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -50,6 +51,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-19 Chromite: permissions that can't be read are a comment in the DDL; the error was only logged (defect 508,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the comment is SQLDatabasePersistActionComment.makeReadErrorComment, shared with the generic table
+ *   DDL (defect 511, docs/chromite/table-ddl-read-errors.md).
  */
 public class PostgreProcedureManager extends SQLObjectEditor<PostgreProcedure, PostgreSchema> implements DBEObjectRenamer<PostgreProcedure> {
 
@@ -142,7 +145,7 @@ public class PostgreProcedureManager extends SQLObjectEditor<PostgreProcedure, P
             } catch (DBException e) {
                 // Permissions that can't be read are a comment with the reason, not missing without a trace
                 log.debug("Can't read the permissions of the function DDL", e);
-                actions.add(PostgreUtils.makeReadErrorComment(command.getObject().getDataSource(), "Permissions", e));
+                actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(command.getObject().getDataSource(), "Permissions", e));
             }
         }
 

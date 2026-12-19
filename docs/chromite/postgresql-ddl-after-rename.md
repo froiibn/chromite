@@ -21,7 +21,7 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 | `ext.postgresql` | `PostgreIndexManager`, `PostgreConstraintManager` | 테이블 DDL 안의 저장된 인덱스·제약 정의를 그 DDL의 옵션(새로 읽기 포함)으로 읽음. 키(기본 키·고유·배제 제약)나 그 인덱스의 이름 바꾸기가 실행되면 짝의 이름도 모델에서 바꿈(`ConstraintRenameCommand`·`IndexRenameCommand`의 `updateModel`) |
 | `ext.postgresql` | `PostgreUtils.makeDefinitionNotFoundError`, `PostgreSQLMessages.error_definition_not_found` | 위 모델이 OID로 정의(이벤트 트리거는 상태·설명)를 찾지 못했을 때의 오류. 루틴·트리거·이벤트 트리거·뷰·인덱스·제약이 같은 오류를 낸다 |
 | `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL의 덧붙임 부분(설명, 열 저장 방식, 트리거, 규칙, 정책, 파티션, 권한)을 부분마다 따로 읽는다. 읽지 못한 부분(트리거·파티션은 하나하나)은 그 자리에 이유를 한 줄 주석으로 쓰고 뒤 부분을 이어 쓴다 |
-| `ext.postgresql` | `PostgreUtils.makeReadErrorComment`, `PostgreProcedureManager` | 위 한 줄 주석(`-- 부분 이름: 이유`). 함수 관리자의 DDL 권한 부분도 읽지 못하면 이 주석을 쓴다 |
+| `model` | `SQLDatabasePersistActionComment.makeReadErrorComment` (`ext.postgresql` `PostgreProcedureManager`) | 위 한 줄 주석(`-- 부분 이름: 이유`). 모든 드라이버의 테이블 DDL과 함께 쓴다([table-ddl-read-errors.md](table-ddl-read-errors.md)). 함수 관리자의 DDL 권한 부분도 읽지 못하면 이 주석을 쓴다 |
 | `ext.postgresql` | `PostgreSchema.ProceduresCache` | 루틴 노드의 새로 고침(`reloadObject`)이 스키마 안의 이름으로 행을 읽고 그중 인자 형식(`PostgreProcedure.hasSameSignature`)이 같은 오버로드를 고른다. 다시 읽은 매개변수도 받는다(`deepCopyCachedObject` → `setParametersFrom`). 없으면 null을 주어 노드가 빠진다(`refreshObject`) |
 | `ext.postgresql` | `PostgreDataTypeCache.refreshObject`, `PostgreDataType.refreshObject` | 형식 노드의 새로 고침이 `pg_type` 행을 스키마와 이름으로 다시 읽고 OID 지도를 새 OID로 옮긴 뒤 멤버·열거 값·도메인 검사를 버린다 |
 | `ext.postgresql` | `PostgreTrigger.refreshObjectState`, `PostgreEventTrigger.refreshObjectState` | 발동 상태를 테이블 + 이름(이벤트 트리거는 이름)으로 읽는다 |
@@ -125,9 +125,6 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - 키와 인덱스의 짝 이름 바꾸기는 PostgreSQL의 규칙이다. 같은 관리자를 쓰는 다른 PostgreSQL 계열 서버(CockroachDB 등)에서는 확인하지 않았다.
 - ~~다른 곳에서 지우고 다시 만든 함수의 노드를 새로 고치면 함수가 탐색기 목록에서 빠진다(옛 OID로 다시 읽어 없다고 봄). 스키마나 함수 폴더를
   새로 고치면 다시 나타난다. 결함 503 전부터 그랬다.~~ 2026-12-19 결함 509가 고침: 이름과 인자 형식으로 다시 읽는다(형식, 트리거 상태도).
-- 테이블 DDL의 앞부분(열, 제약, 검사 제약, 외래 키, 인덱스)은 모든 드라이버가 함께 쓰는 `SQLTableManager.getTableDDL`(`model` 번들)이 모은다. 이
-  묶음마다 하나의 `try`가 목록을 읽고 오류를 디버그 로그에만 남겨, 목록을 읽지 못하면 그 묶음이, 중간 개체에서 실패하면 그 뒤 개체가 말없이 빠진다.
-  PostgreSQL도 이를 물려받는다. 결함 508의 범위(`ext.postgresql`) 밖이라 고치지 않았다.
 - 개체 탐색기의 Refresh는 펼치지 않은 노드와 자식이 없는 노드(시퀀스, 인덱스, 제약, 트리거, 형식 등)에서 모델을 다시 읽지 않고 그리기만 한다
   (`ui.swing` `ObjectExplorerPanel.refreshSelection`). 그런 개체는 개체 세부 정보의 새로 고침이 다시 읽는다. 결함 509 범위 밖으로 보고했다.
 - Greenplum의 함수 캐시(`ext.greenplum` `GreenplumFunctionsCache`)는 다시 읽기 질의를 따로 두어 여전히 OID로 읽는다. 결함 509 범위 밖으로 보고했다.
@@ -222,3 +219,5 @@ Refresh, 그것이 그리기만 하는 노드는 개체 세부 정보의 새로 
 - 2026-12-19 노드 새로 고침이 루틴은 이름과 인자 형식으로, 형식은 이름으로 다시 읽고 없는 루틴은 노드를 뺌, 트리거·이벤트 트리거 상태를 이름으로 읽음 (결함 509,
   `chromite/defect-509-pg-refresh-recreated`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 루틴·형식 노드의 새로 고침,
   그 DDL 탭·Modify, 트리거·이벤트 트리거의 상태 읽기, Greenplum 함수의 새로 고침(다시 읽기 질의는 그대로 OID)
+- 2026-12-19 읽지 못한 부분의 주석 함수를 `model`의 `SQLDatabasePersistActionComment.makeReadErrorComment`로 옮김. 테이블 DDL의 앞부분(제약, 검사
+  제약, 외래 키, 인덱스)도 같은 주석을 씀([table-ddl-read-errors.md](table-ddl-read-errors.md)) (결함 511, `chromite/defect-511-table-ddl-silent-drop`)
