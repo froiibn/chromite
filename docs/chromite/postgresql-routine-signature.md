@@ -21,7 +21,7 @@
   형식은 `PostgreProcedure`의 메서드를 그대로 쓴다.
 - 서버 정의를 읽지 못하는 서버 형식과 새 루틴에서 앱이 쓰는 `CREATE OR REPLACE` 머리글(`generateFunctionDeclaration`)도 같은 목록을 쓴다.
   그 머리글의 `RETURNS`(`SETOF`) 형식(`PostgreProcedure.getReturnTypeNameInSQL`)과 `RETURNS TABLE (…)`의 열 형식도 인수 형식과 같은
-  `getFullyQualifiedName(DDL)`로 쓴다(PostgreSQL 루틴과 `KingbaseProcedure`).
+  `getFullyQualifiedName(DDL)`로 쓴다(PostgreSQL 루틴, `KingbaseProcedure`, `GaussDBProcedure`).
 
 ## 설계 결정과 이유
 
@@ -75,9 +75,19 @@ PostgreSQL 17, 시험용 데이터베이스에 인수 형식이 `"a,b"` 꼴 도�
   뒤에도 같은 글자다. 보통 형식(`int4`, `TABLE (a int4, b text, c numeric)`)의 글자와 서버가 준 정의(DDL 탭)는 전후 같다.
 - 실제 KingbaseES·Redshift 등 함수 정의를 주지 않는 서버에서는 실행하지 못했다.
 
+## 확인 (2026-12-19, 결함 475)
+
+GaussDB 시험 서버가 없어 PostgreSQL 17에서 모델을 직접 불러 확인했다: 실제 루틴의 필드로 `GaussDBProcedure`를 만들어 새 루틴의 머리글과,
+서버 형식의 `supportsFunctionDefRead`만 거짓으로 둔 저장된 루틴의 머리글을 쓰고 두 번째 연결에서 `CREATE OR REPLACE`로 실행했다(되돌림).
+
+- 고치기 전: `RETURNS char`(반환 형식을 바꿀 수 없음), `RETURNS Other D`, `RETURNS SETOF chr_475,d`, `RETURNS _chr_475,d`(문법 오류).
+- 고친 뒤: `RETURNS "char"`, `chr_475_other."Other D"`, `SETOF public."chr_475,d"`, `public."_chr_475,d"`로 7개 루틴이 모두 실행되고 `pg_get_function_result`가
+  원래 루틴과 같다. `bit`, `int4`, `RETURNS TABLE (…)`은 전과 같은 글자다. 실제 GaussDB 서버에서는 실행하지 못했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: SQL 시그니처의 인수 형식을 DDL처럼 따옴표·스키마와 함께 씀, 역할 DDL의 루틴 권한도 같은 시그니처 (결함 468,
   `chromite/defect-468-pg-signature-quoting`).
 - 2026-12-19 앱이 쓰는 머리글의 `RETURNS`·`SETOF` 형식과 `RETURNS TABLE (…)` 열 형식을 DDL 이름으로 씀(PostgreSQL, KingbaseES) (결함 471,
   `chromite/defect-471-pg-ddl-type-text`).
+- 2026-12-19 GaussDB 머리글의 `RETURNS` 형식도 `getReturnTypeNameInSQL`로 씀(결함 475, `chromite/defect-475-pg-template-conflict`).
