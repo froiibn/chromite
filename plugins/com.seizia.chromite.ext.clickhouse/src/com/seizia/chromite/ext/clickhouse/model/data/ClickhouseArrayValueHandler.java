@@ -58,7 +58,10 @@ import java.util.*;
  * format {@link #getElementFormat} gives: in the grid the text it is edited with, so a number has no grouping comma that
  * reads as the separator between elements. Array text typed in a cell (F2) is split into its elements by the same rules
  * ({@link ValueTextReader}); each element stays a string, as the model has made array text until now, because the binding
- * of other values can't be checked without a server.
+ * of other values can't be checked without a server. Map text typed in a cell is refused with a message: a map value is
+ * bound as its list of entries (JDBCArrayValueHandler binds a collection that is not a JDBC array by its raw value), not
+ * as a map, so a map made of text would send the driver a value it can't take as a map, which can't be checked without a
+ * server either.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the error of an array type that can't be resolved keeps its cause (the parser's error was lost)
@@ -70,6 +73,8 @@ import java.util.*;
  *   comma split an element, single quotes stayed in the value), a map is written as
  *   ClickHouse's map text and the map() call (it was Java text, [{Key:a,b, Value:1}]) (defect 474,
  *   docs/chromite/swing-value-editors.md).
+ * - 2026-12-19 Chromite: Map text typed in a cell is refused with a message (the type parser cast the text to a map, a
+ *   ClassCastException) (defect 485, docs/chromite/swing-value-editors.md).
  */
 public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
     private static final Log log = Log.getLog(ClickhouseArrayValueHandler.class);
@@ -142,6 +147,11 @@ public class ClickhouseArrayValueHandler extends JDBCArrayValueHandler {
     ) throws DBCException {
         final String typeName = type.getTypeName();
         if (typeName.startsWith("Map")) {
+            if (object instanceof String) {
+                // Text typed in a cell: a map made of it would be bound as its list of entries (JDBCArrayValueHandler),
+                // which the driver can't take as a map, and that binding can't be checked without a server
+                throw new DBCException("ClickHouse Map values can't be changed as text; change them with an SQL statement");
+            }
             return ClickhouseStructValueHandler.INSTANCE.getValueFromObject(session, type, object, copy, validateValue);
         }
         if (object == null) {

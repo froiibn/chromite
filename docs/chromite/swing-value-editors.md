@@ -200,6 +200,13 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
     고친 뒤에는 문자열 요소로 보인다(`['1234','5']`, 전과 같음). 전에는 글자를 모든 쉼표에서 나누고 큰따옴표만 벗겨(모델
     `DBUtils.convertArrayStringToList`) `['a,b']`가 두 요소, 작은따옴표와 이스케이프는 값에 남았다. 닫히지 않은 따옴표·괄호 같은 잘못된 글자는
     오류로 알린다.
+  - ClickHouse `Map` 열 칸에 친 글자(F2, 값 패널, 붙여넣기, NULL 칸의 배열 대화상자가 만드는 `{}`)는 값으로 만들지 않고 오류로 알린다
+    (`ClickhouseArrayValueHandler.getValueFromObject`, "ClickHouse Map values can't be changed as text; change them with an SQL statement").
+    까닭: `Map` 값(`ClickhouseMapValue`)은 저장할 때 `Map`이 아니라 항목 객체의 목록으로 바인딩된다(모델 `JDBCArrayValueHandler.bindParameter`가
+    JDBC 배열이 아닌 컬렉션은 `getRawValue()`를 `setObject`로 넘김). 드라이버가 그 목록을 `Map`으로 받지 못하고, `Map`으로 바인딩하는 길은 서버와
+    드라이버 없이 확인할 수 없다. 전에는 형식 파서(`ClickhouseTypeParser.makeValue`)가 글자를 `Map`으로 바꾸다 `ClassCastException`이 났다
+    (`DBCException`이 아니라 칸 편집기가 오류를 보이지 못하고, 붙여넣기는 도중에 멈춤). 값으로 필터의 `Map` 글자는 전처럼 "잘못된 값"이다.
+    튜플 열은 결과 표에서 고치는 열이 아니어서(구조체는 PostgreSQL 복합 형식·Oracle 객체만) 칸 글자가 들어오지 않는다.
 - **PostgreSQL 복합 형식은 속성마다 제 형식으로 읽고 쓴다.** 읽기(`PostgreValueParser.convertStringToValue`): numeric은 정확한 수(`BigDecimal`,
   NaN·Infinity만 실수로, 드라이버가 numeric 열을 읽는 것과 같음)다. 실수로 읽으면 `127`이 `127.0`, `1.50`이 `1.5`가 되고 긴 값이 잘린다.
   안에 든 배열·복합 형식, 익명 레코드(`ROW(…)`)의 속성, numeric 배열 열의 요소도 같은 변환이다. 쓰기: 처리기의 NATIVE 글자
@@ -337,7 +344,7 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 ## upstream 대비 변경점
 
 - upstream(SWT) 코드는 바꾸지 않았다. 모델은 앱 변경 414의 두 곳, 결함 434의 네 곳, 결함 457의 요소 글자, 결함 472의 ClickHouse 배열 요소 글자, 결함 474의 ClickHouse 배열·튜플·`Map` 글자를
-  바꿨다(아래).
+  바꿨다(아래). 결함 485는 ClickHouse `Map` 칸 글자를 거절한다(아래).
 - SWT와 다른 동작: 16진수 편집기는 글 상자, 외부 편집기는 저장하면 셀에 넣음, UUID 만들기는 글자·UUID 열만, 참조 값은 지금 값 주변 읽기 대신 처음부터·검색,
   구조체 편집은 PostgreSQL·Oracle만(Oracle은 대화상자로만), bit string 길이를 입력 때 막지 않음, hstore 키·값 표.
 - 2026-12-15(앱 변경 414): 16진수 찾기·바꾸기는 대화상자 대신 창 안의 줄, 커서는 결과를 읽을 때 처음 200행만 읽어 둔다
@@ -359,6 +366,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   요소를 한 번만 묶음, `DateTime64` SQL 글자의 소수 초, 배열 칸 글자를 따옴표·괄호를 알고 나눔(upstream은 모델
   `JDBCCollection.makeCollectionFromString`, 요소 값은 그대로 문자열), 튜플·`Map`의 ClickHouse 글자(upstream은 Java 글자). 모델(`DBUtils`)은
   바꾸지 않았다.
+- 2026-12-19(결함 485), ClickHouse 모델: `Map` 열 칸에 친 글자는 오류로 알림(upstream은 형식 파서가 글자를 `Map`으로 바꾸다
+  `ClassCastException`). 모델(`JDBCArrayValueHandler`)은 바꾸지 않았다.
 
 ## 확인 (2026-11-08)
 
@@ -706,6 +715,28 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   데이터로 SQL 만들기·Copy As SQL·SQL 내보내기·값으로 필터의 값(배열·튜플·`Map`·`DateTime64`), 배열 칸 편집(F2, 값 패널, 붙여넣기)과 드라이버가
   배열을 글자로 준 열(IPv4·IPv6·UUID 배열)의 읽기.
 
+## 확인 (2026-12-19, 결함 485: ClickHouse Map 칸 글자)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
+- ClickHouse 시험 서버가 없고 드라이버는 제품에 없어(내려받지 않음) 서버와 드라이버로는 확인하지 못했다. 결함 474의 확인과 같은 방법이다: 앱 안에서
+  시험용 에이전트가 연결하지 않은 ClickHouse 데이터 원본 객체를 만들어 열의 처리기에 글자를 넘기고(`ResultSetEditModel.parseObject`가 하는 호출),
+  저장할 때의 바인딩은 문장 대신 호출을 기록하는 `JDBCPreparedStatement`로 보았다. 고치기 전 동작은 전의 `Map` 분기가 하던 호출
+  (`ClickhouseStructValueHandler.getValueFromObject`, 바꾸지 않음)을 같은 글자로 불러 보았다.
+
+  | 입력 | 고치기 전 | 고친 뒤 |
+  |---|---|---|
+  | `Map(String, Int64)` 칸 `{'k':1,'l':NULL}` | `ClassCastException`(`ClickhouseTypeParser.makeValue`) | 오류(`DBCException`) "ClickHouse Map values can't be changed as text; …" |
+  | `{}`(NULL 칸의 배열 대화상자), `map('k',1)`, `abc`, 빈 글자, `Map(String, String)`·`Map(String, Array(Int64))` 글자 | 같은 `ClassCastException` | 같은 오류 |
+  | 드라이버의 `java.util.Map`, `Map` 값 객체, NULL | `ClickhouseMapValue`, 값 그대로, NULL | 같음(글자 `{'a,b':1234,'O\'Brien':5,'n':NULL}`, SQL `map('a,b',1234,…)`) |
+
+- 저장할 때의 바인딩(거절한 까닭): 읽어 온 `Map(String, Int64)` 값은 `setObject(1, ArrayList[EntryComposite «{a,b : 1234}», …])`, NULL은
+  `setNull(1, ARRAY)`다. `Map` 값은 항목 객체의 목록으로 넘어간다.
+- 튜플: `(1,'a')` 글자는 `JsonSyntaxException`(형식 파서가 글자를 JSON으로 읽음)이지만 튜플 열은 결과 표에서 고치지 않아 칸 글자가 들어오지 않고, 값으로
+  필터는 그 오류를 "잘못된 값"으로 알린다. 드라이버의 `Object[]`·목록, 안에 `Map`이 든 튜플은 전과 같다. 배열 칸 글자(결함 474의 읽기)도 같다.
+- 확인하지 못한 것: 결과 표 화면에서 칸 편집기가 보이는 오류(처리기만 불렀다), ClickHouse 서버와 드라이버(0.10.0, 옛 드라이버 0.3.2)가 `Map` 열에 주는 값.
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: ClickHouse `Map` 열의 칸 편집·붙여넣기·값 패널·NULL 칸의 배열 대화상자, 값으로 필터와
+  저장한 필터의 `Map` 글자.
+
 ## 확인 (2026-12-19, 결함 480: 항목과 참조 값의 줄바꿈 글자)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
@@ -727,7 +758,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   보이지 않는다. 칸·항목의 글자를 고치면 친 글자가 값이 된다. PostgreSQL 배열·복합 형식의 편집 글자(값 패널, F2)는 서버 글자라 다 보인다.
 - 결과 표의 칸 편집(F2)은 한 줄 입력 상자라 줄 바꿈이 든 PostgreSQL 배열·복합 형식 값을 고치면 줄 바꿈이 빈칸이 된다. 값 패널은 줄 바꿈을 지킨다.
 - ClickHouse 배열·튜플·`Map`의 글자와 다시 읽기는 ClickHouse 시험 서버가 없어 서버에서 확인하지 못했다(위 "확인 (2026-12-19, 결함 474 …)").
-  `Map` 열 칸에 친 글자는 값이 되지 않는다(처리기가 글자를 `Map`으로 바꾸지 못해 `ClassCastException`).
+  `Map` 열 칸에 친 글자는 값이 되지 않고 오류로 알린다(위 "배열·구조체 안 요소의 글자"). `Map` 값을 결과 표에서 고치려면 `Map`으로 바인딩하는 길을
+  ClickHouse 서버와 드라이버로 확인해야 한다(읽어 온 `Map` 값도 저장할 때 항목 목록으로 바인딩된다).
 - 커서 칸이 많은 결과는 느리다: 커서 칸마다 PostgreSQL은 왕복 약 5번, Oracle은 약 1번(위 "비용", 왕복 60 ms에서 칸 200개 PostgreSQL 약 60초, Oracle 약 12초).
   커서 칸을 처음 몇 개만 미리 읽거나, 설정으로 끄는 일은 하지 않았다.
 - 값 패널이 약 240 px보다 좁으면 이미지 칸의 머리 줄에 제목이 보이지 않는다(열 이름은 결과 표의 열 머리글에 있다).
@@ -795,3 +827,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 2026-12-19 항목 표와 참조 값 고르기의 칸이 결과 표처럼 한 줄 글자로 보임("배열·구조체"의 "항목의 글자", "참조 값 고르기", "확인 (2026-12-19, 결함 480 …)",
   `chromite/defect-480-filter-value-text`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 배열·구조체·hstore 대화상자와 값 보기의 칸 표시,
   참조 값 고르기의 표시)
+- 2026-12-19 ClickHouse `Map` 열 칸에 친 글자를 오류로 알림: 전에는 형식 파서가 글자를 `Map`으로 바꾸다 `ClassCastException`. `Map` 값은 저장할 때
+  항목 목록으로 바인딩되어 글자로 만든 값을 서버 없이 안전하게 저장할 수 없다("배열·구조체 안 요소의 글자", "확인 (2026-12-19, 결함 485 …)",
+  `chromite/defect-485-clickhouse-map-input`). 회귀 테스트는 실행하지 않았다.
