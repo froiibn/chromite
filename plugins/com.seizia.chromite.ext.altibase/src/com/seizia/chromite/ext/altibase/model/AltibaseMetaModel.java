@@ -43,6 +43,8 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.QueryTransformerLimit;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.exec.SQLActualPlanSupport;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
@@ -94,6 +96,8 @@ import java.util.regex.Pattern;
  *   테이블 DDL에 제약조건의 인덱스와 서버의 테이블 글에 이미 있는 인덱스를 다시 붙이지 않음(Altibase 7.3에서도 글을 실행하면 같은 이름의
  *   인덱스가 한 번 더 만들어져 실패했다), 테이블 글이 이미 ';'로 끝나면 더 붙이지 않음, GET_DDL의 거절(990001)이 아닌 SQLException을
  *   디버그 로그에 남김(docs/chromite/altibase.md "인덱스 DDL")
+ * - 2026-12-20 테이블·인덱스 DDL 끝의 ';'를 {@code SQLUtils.getStatementEnd}로({@link #terminated}): 글이 주석으로 끝나면 ';'가 주석 안에
+ *   들어가지 않게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlanSupport, DBCQueryTransformProvider {
 
@@ -311,7 +315,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
         
         ddlFromMetadata = getDDLFromDbmsMetadata(monitor, sourceObject, schemaName, AltibaseConstants.DBOBJ_INDEX);
         if (!CommonUtils.isEmpty(ddlFromMetadata)) {
-            ddlFromMetadata = terminated(ddlFromMetadata);
+            ddlFromMetadata = terminated(ddlFromMetadata, sourceObject.getDataSource().getSQLDialect());
         } else {
             String built = getIndexDDLFromCatalog(monitor, sourceObject, schemaName);
             if (built != null) {
@@ -350,7 +354,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
             ddl.append(AltibaseConstants.NO_DBMS_METADATA).append(super.getTableDDL(monitor, sourceObject, options));
         } else {
             // ShardSphere's text ends with ';' already, Altibase 7.3's does not
-            ddl.append(terminated(ddlFromMetadata)).append(AltibaseConstants.NEW_LINE);
+            ddl.append(terminated(ddlFromMetadata, sourceObject.getDataSource().getSQLDialect())).append(AltibaseConstants.NEW_LINE);
 
             // Comment
             addTableDependentDdl(ddl, DEP_OBJECT_COMMENT, monitor, sourceObject, schemaName);
@@ -1436,11 +1440,12 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
     
     /**
      * The text with one ';' at its end: a server's DDL text may end with one (ShardSphere's table text) or not.
+     * {@link SQLUtils#getStatementEnd} reads the code before trailing comments, so a ';' is never put into a comment.
      */
     @NotNull
-    private static String terminated(@NotNull String ddl) {
+    private static String terminated(@NotNull String ddl, @NotNull SQLDialect dialect) {
         String text = ddl.stripTrailing();
-        return text.endsWith(";") ? text : text + ";";
+        return text + SQLUtils.getStatementEnd(dialect, text, SQLConstants.DEFAULT_STATEMENT_DELIMITER, AltibaseConstants.NEW_LINE);
     }
 
     /**

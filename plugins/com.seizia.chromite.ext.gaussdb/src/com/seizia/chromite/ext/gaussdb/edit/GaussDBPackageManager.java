@@ -34,6 +34,9 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
@@ -41,6 +44,16 @@ import org.jkiss.utils.CommonUtils;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * GaussDB package manager.
+ *
+ * 설계: 머리와 본문을 각자의 문장으로 실행하므로 둘 다 {@code ;}로 끝낸다. 끝의 판단은 다른 DDL 생성기와 같은
+ * {@code SQLUtils.getStatementEnd}에 맡긴다: 원본이 주석으로 끝나도 {@code ;}가 주석 안에 들어가지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 머리·본문 끝의 {@code ;}를 {@code SQLUtils.getStatementEnd}로 (결함 519,
+ *   docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ */
 public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, GaussDBDatabase>
     implements DBEObjectRenamer<GaussDBPackage> {
 
@@ -112,19 +125,16 @@ public class GaussDBPackageManager extends SQLObjectEditor<GaussDBPackage, Gauss
     }
 
     private void createOrReplaceProcedureQuery(List<DBEPersistAction> actionList, GaussDBPackage pack) throws DBException {
+        SQLDialect dialect = pack.getDataSource().getSQLDialect();
         String header = pack.getObjectDefinitionText().trim();
-        if (!header.endsWith(";")) {
-            header += ";";
-        }
+        header += SQLUtils.getStatementEnd(dialect, header, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
         if (!CommonUtils.isEmpty(header)) {
             actionList.add(new SQLDatabasePersistAction("Create package header", header)); // $NON-NLS-1$
         }
         String body = pack.getExtendedDefinitionText();
         if (!CommonUtils.isEmpty(body)) {
             body = body.trim();
-            if (!body.endsWith(";")) {
-                body += ";";
-            }
+            body += SQLUtils.getStatementEnd(dialect, body, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
             actionList.add(new SQLDatabasePersistAction("Create package body", body));
         } else {
             actionList.add(new SQLDatabasePersistAction("Drop package header", "DROP PACKAGE BODY " + pack.getName(),

@@ -31,6 +31,9 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
@@ -45,6 +48,8 @@ import java.util.Map;
  * - 2026-11-29 Chromite: 만들기·고치기가 명령 옵션을 {@code OracleUtils.addSchemaChangeActions}에
  *   넘김: {@link com.seizia.chromite.model.DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code ALTER SESSION SET CURRENT_SCHEMA=<기본>}을 넣지 않음
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-20 Chromite: 머리·본문 끝의 {@code ;}를 {@code SQLUtils.getStatementEnd}로. 서버는 END 뒤의 주석을 원본 글에 두므로
+ *   Modify 스크립트에서 {@code ;}가 그 주석 안에 들어갔다 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class OraclePackageManager extends SQLObjectEditor<OraclePackage, OracleSchema> {
 
@@ -109,10 +114,11 @@ public class OraclePackageManager extends SQLObjectEditor<OraclePackage, OracleS
     )
     {
         try {
+            // The server keeps a package's source with the comment after its END: the delimiter goes after that comment's line,
+            // not into it
+            SQLDialect dialect = pack.getDataSource().getSQLDialect();
             String header = pack.getObjectDefinitionText(new VoidProgressMonitor(), DBPScriptObject.EMPTY_OPTIONS).trim();
-            if (!header.endsWith(";")) {
-                header += ";";
-            }
+            header += SQLUtils.getStatementEnd(dialect, header, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
             if (!CommonUtils.isEmpty(header)) {
                 actionList.add(
                     new OracleObjectValidateAction(
@@ -123,9 +129,7 @@ public class OraclePackageManager extends SQLObjectEditor<OraclePackage, OracleS
             String body = pack.getExtendedDefinitionText(new VoidProgressMonitor());
             if (!CommonUtils.isEmpty(body)) {
                 body = body.trim();
-                if (!body.endsWith(";")) {
-                    body += ";";
-                }
+                body += SQLUtils.getStatementEnd(dialect, body, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n");
                 actionList.add(
                     new OracleObjectValidateAction(
                         pack, OracleObjectType.PACKAGE_BODY,

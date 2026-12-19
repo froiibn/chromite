@@ -35,6 +35,8 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTriggerManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -65,6 +67,8 @@ import java.util.regex.Pattern;
  * - 2026-12-19 Chromite: the drop, create, comment and state statements of constraint triggers and servers below 14 run as one
  *   {@code DO} block. They ran one by one, so in auto-commit a create that failed left the trigger dropped (defect 499,
  *   docs/chromite/swing-source-editor.md).
+ * - 2026-12-20 Chromite: the ';' after each statement of the {@code DO} block comes from {@code SQLUtils.getStatementEnd}; a
+ *   statement that ended with a comment got the ';' in the comment (defect 519, docs/chromite/table-ddl-read-errors.md).
  */
 public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, PostgreTableReal> implements DBEObjectRenamer<PostgreTrigger> {
 
@@ -157,7 +161,7 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
             // A failing CREATE OR REPLACE leaves the trigger as it was
             actions.addAll(statements);
         } else {
-            actions.add(makeAtomicAction("Recreate trigger", statements));
+            actions.add(makeAtomicAction("Recreate trigger", statements, trigger.getDataSource().getSQLDialect()));
         }
     }
 
@@ -165,16 +169,21 @@ public class PostgreTriggerManager extends SQLTriggerManager<PostgreTrigger, Pos
      * The statements as one {@code DO} block, which the server runs all or nothing: a drop followed by a create that fails
      * leaves the object as it was. The block has no transaction control of its own, so in a manual-commit session it is one
      * more statement of the open transaction. The dollar-quote tag is one that no statement contains. The statements keep
-     * their text; empty ones are left out, as {@code SQLUtils.generateScript} does.
+     * their text; empty ones are left out, as {@code SQLUtils.generateScript} does, and the ';' after each is the one
+     * {@code SQLUtils.getStatementEnd} gives (after a trailing comment's line, not into it).
      */
     @NotNull
-    static SQLDatabasePersistAction makeAtomicAction(@NotNull String title, @NotNull List<DBEPersistAction> statements) {
+    static SQLDatabasePersistAction makeAtomicAction(
+        @NotNull String title,
+        @NotNull List<DBEPersistAction> statements,
+        @NotNull SQLDialect dialect
+    ) {
         List<String> texts = new ArrayList<>();
         for (DBEPersistAction statement : statements) {
             String text = statement.getScript();
             if (!CommonUtils.isEmptyTrimmed(text)) {
                 text = text.strip();
-                texts.add(text.endsWith(";") ? text : text + ";");
+                texts.add(text + SQLUtils.getStatementEnd(dialect, text, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
             }
         }
         String tag = "$" + BLOCK_QUOTE_TAG + "$";

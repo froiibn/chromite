@@ -57,6 +57,8 @@ import java.util.Map;
  *   enabled on origin and without its comment (defect 478, docs/chromite/swing-source-editor.md).
  * - 2026-12-19 Chromite: the drop, create, comment and state statements run as one {@code DO} block. They ran one by one, so in
  *   auto-commit a create that failed left the event trigger dropped (defect 499, docs/chromite/swing-source-editor.md).
+ * - 2026-12-20 Chromite: passes the dialect to {@link PostgreTriggerManager#makeAtomicAction}, which ends each statement with
+ *   {@code SQLUtils.getStatementEnd} (defect 519, docs/chromite/table-ddl-read-errors.md).
  */
 public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTrigger, PostgreDatabase> implements DBEObjectRenamer<PostgreEventTrigger> {
 
@@ -128,7 +130,7 @@ public class PostgreEventTriggerManager extends SQLTriggerManager<PostgreEventTr
         if (enabledStateDDL != null) {
             statements.add(new SQLDatabasePersistAction("Set event trigger state", enabledStateDDL));
         }
-        actions.add(PostgreTriggerManager.makeAtomicAction("Recreate event trigger", statements));
+        actions.add(PostgreTriggerManager.makeAtomicAction("Recreate event trigger", statements, trigger.getDataSource().getSQLDialect()));
     }
 
     @Override

@@ -35,6 +35,8 @@ import com.seizia.chromite.model.meta.IPropertyValueTransformer;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.format.SQLFormatUtils;
 import com.seizia.chromite.model.struct.DBSActionTiming;
@@ -74,6 +76,9 @@ import java.util.Map;
  *   tab and the table's DDL, and Modify's script only dropped the trigger (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-19 Chromite: {@link #refreshObjectState} reads the state by the table and name; by the old OID the state of a
  *   trigger created again by another connection became null (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-20 Chromite: the ';' after the body before the comment and the state statements comes from
+ *   {@code SQLUtils.getStatementEnd}: a body that ends with a comment got the ';' in the comment, and one that ends with ';'
+ *   got a second one (defect 519, docs/chromite/table-ddl-read-errors.md).
  */
 public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityElement
 {
@@ -323,8 +328,12 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
         }
 
         ddl.append(body);
+        // The delimiter after each statement as the script parser reads it: none after one that has it, and after a comment's line,
+        // not into the comment, when the body ends with a comment
+        SQLDialect dialect = getDataSource().getSQLDialect();
         if (!CommonUtils.isEmpty(getDescription()) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
-            ddl.append(";\n\nCOMMENT ON TRIGGER ").append(DBUtils.getQuotedIdentifier(this))
+            ddl.append(SQLUtils.getStatementEnd(dialect, ddl.toString(), SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"))
+                .append("\n\nCOMMENT ON TRIGGER ").append(DBUtils.getQuotedIdentifier(this))
                 .append(" ON ").append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL))
                 .append(" IS ")
                 .append(SQLUtils.quoteString(this, getDescription())).append(";");
@@ -333,9 +342,7 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
         // itself stays the CREATE statement alone (Modify writes its script from the body)
         String enabledStateDDL = getEnabledStateDDL();
         if (enabledStateDDL != null && CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE)) {
-            if (!ddl.toString().trim().endsWith(";")) {
-                ddl.append(";");
-            }
+            ddl.append(SQLUtils.getStatementEnd(dialect, ddl.toString(), SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
             ddl.append("\n\n").append(enabledStateDDL).append(";");
         }
 
