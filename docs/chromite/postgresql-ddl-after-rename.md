@@ -7,12 +7,14 @@ DDL 보기, Generate SQL의 DDL, 테이블 DDL, Modify(Script as ALTER)가 서�
 Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLACE FUNCTION public.옛이름`, 트리거는 새 이름을 지우고 옛 이름으로 만든다).
 다른 연결이 개체를 지우거나 지우고 다시 만들어(새 OID) 모델이 둔 OID로 정의를 찾지 못하면, 글 `null` 대신 새로 고치라는 오류를 보인다(결함 503).
 테이블 DDL의 덧붙임 부분(트리거, 규칙, 정책, 권한 등)을 읽지 못하면 말없이 빠뜨리지 않고 그 자리에 이유를 주석으로 쓰고 나머지를 이어 쓴다(결함 508).
+KingbaseES·GaussDB 루틴도 PostgreSQL 루틴의 정의 필드를 써서 같은 규칙을 따른다(결함 532).
 
 ## 구조
 
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `ext.postgresql` | `PostgreProcedure` | 정의(`pg_get_functiondef`, 집계 함수는 모델이 만든 글)를 `body`에 둠. 이름을 바꾸면(`setName`, 저장된 개체) 버리고, `OPTION_REFRESH`면 다시 읽음 |
+| `ext.kingbase`, `ext.gaussdb` | `KingbaseProcedure`, `GaussDBProcedure` | 정의(KingbaseES는 `sys_get_functiondef`, 집계 함수는 `sys_aggregate`로 만든 글, GaussDB는 `pg_get_functiondef` 기록의 정의)를 `PostgreProcedure`의 `body`에 둠. 이름을 바꾸면 버리고(`PostgreProcedure.setName`), `OPTION_REFRESH`면 다시 읽음. KingbaseES 함수 정의를 OID로 찾지 못하면 같은 오류 |
 | `ext.postgresql` | `PostgreTrigger` | 정의(`pg_get_triggerdef`)를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreEventTrigger` | 모델이 카탈로그 행(`pg_event_trigger`: 이름, 사건, `evttags`의 `WHEN TAG IN (…)`, 함수)으로 만든 정의를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 만듦 |
 | `ext.postgresql` | `PostgreViewBase` | 정의(`pg_get_viewdef`로 만든 `CREATE … VIEW`)를 `source`에 둠. 원래부터 `OPTION_REFRESH`면 다시 읽고, 이제 이름을 바꾸면 버림 |
@@ -104,6 +106,15 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
     (결함 512, [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md)). 형식도 행이 없으면 null을 준다.
   - 형식은 일반 개체 캐시(`JDBCObjectCache`)라 다시 읽기 단계가 없다. 형식 캐시에 이름으로 한 행을 읽는 `refreshObject`를 두고, OID 지도
     (`dataTypeMap`, 열·인자 형식 찾기에 씀)의 키를 새 OID로 옮긴다. 별칭(serial 등)은 행이 없어 전처럼 둔다.
+- **KingbaseES·GaussDB 루틴(결함 532).** 두 드라이버의 루틴(`KingbaseProcedure`, `GaussDBProcedure`)은 PostgreSQL 루틴을 물려받지만 `body` 필드를
+  따로 선언해 부모의 필드를 가렸다. 부모의 `setName`은 부모의 필드만 버리고 두 클래스의 DDL은 자기 필드를 읽어, 이름을 바꾼 뒤 DDL 탭과 Modify가 옛
+  이름을 썼다. 두 클래스의 DDL은 `OPTION_REFRESH`도 따르지 않아 스키마 이름 바꾸기나 다른 곳의 `ALTER` 뒤에도 처음 읽은 정의를 보였다. GaussDB는
+  `getBody`·`setObjectDefinitionText`를 물려받아 부모의 필드를 썼으므로, 편집기가 넣은 글(새 루틴의 글 포함)을 관리자의 CREATE 문은 쓰지만 DDL 탭은
+  보이지 않았다. 자기 필드(와 KingbaseES의 같은 `getBody`·`setObjectDefinitionText` 사본)를 지우고 부모의 필드를 쓴다. 두 클래스가 쓰는 DDL 글
+  (KingbaseES의 `sys_get_functiondef`, GaussDB의 기록 자르기, 서버가 정의를 주지 않을 때의 선언)은 그대로이고, 버리고 다시 읽는 조건만 PostgreSQL과 같다.
+  - KingbaseES 함수의 정의를 OID로 찾지 못하면(NULL) 글 `null` 대신 PostgreSQL과 같은 새로 고치라는 오류다(KingbaseES 집계 함수는 이미 그랬다).
+    새로 읽기가 정의를 늘 다시 읽게 되어, 다른 곳에서 지운 루틴의 DDL 탭이 처음 읽은 글 대신 `null;`을 보이게 되기 때문이다. GaussDB는 정의가
+    NULL이면 전부터 `prosrc`를 쓰므로 그대로 두었다("남은 것").
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
   고침은 개체 탐색기의 이름 바꾸기처럼 모델에서 이름만 바꾸는 길에 해당한다.
 
@@ -117,6 +128,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
   새로 고치라는 오류를 내고, 테이블 DDL의 그런 트리거는 주석이 된다.
 - upstream은 테이블 DDL의 덧붙임 부분 하나가 실패하면 로그에만 남기고 그 뒤 부분을 모두 빠뜨렸고, 함수 DDL의 권한도 그랬다. Chromite는 실패한 부분을
   주석으로 쓰고 나머지를 이어 쓴다.
+- upstream의 KingbaseES·GaussDB 루틴은 `body` 필드를 따로 두어 이름 바꾸기와 새로 읽기가 정의에 닿지 않았고, GaussDB의 DDL 탭은 편집기가 넣은 글을
+  보이지 않았다. Chromite는 PostgreSQL 루틴의 필드를 쓴다.
 
 ## 남은 것
 
@@ -128,6 +141,13 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - 개체 탐색기의 Refresh는 펼치지 않은 노드와 자식이 없는 노드(시퀀스, 인덱스, 제약, 트리거, 형식 등)에서 모델을 다시 읽지 않고 그리기만 한다
   (`ui.swing` `ObjectExplorerPanel.refreshSelection`). 그런 개체는 개체 세부 정보의 새로 고침이 다시 읽는다. 결함 509 범위 밖으로 보고했다.
 - Greenplum의 함수 캐시(`ext.greenplum` `GreenplumFunctionsCache`)는 다시 읽기 질의를 따로 두어 여전히 OID로 읽는다. 결함 509 범위 밖으로 보고했다.
+- GaussDB 루틴의 정의가 NULL이면(`pg_get_functiondef`가 그 OID를 찾지 못함) 오류 대신 `prosrc`를 쓴다(upstream 그대로). 다른 곳에서 지운 GaussDB
+  루틴의 DDL 탭은 새로 읽기 뒤 본문만 보인다. GaussDB 서버 없이 그 함수가 언제 NULL을 주는지 확인할 수 없어 결함 532에서 바꾸지 않았다.
+- `KingbaseProcedure`는 `kind`·`procSrc`, `GaussDBProcedure`는 `procSrc`를 따로 선언해 부모의 필드를 가린다. 부모에서 그 필드를 직접 읽는 메서드
+  (`getKind`·`getProcedureType`·`getProcedureTypeName`, `getObjectDefinitionText`)를 두 클래스가 모두 덮어써 지금은 글이 틀리지 않는다(결함 532에서
+  확인). 두 클래스의 `prokind`(글) 필드는 아무 곳에서도 읽지 않는다.
+- 새 루틴(`new PostgreProcedure(schema)`, KingbaseES·GaussDB도)은 종류가 null이라 `getProcedureTypeName`과 DDL이 NullPointerException이다. 앱의
+  New Procedure·New Function은 고정 틀을 쓰고 모델의 새 루틴을 만들지 않아(`SourceScripts.generateNew`, `NewObjectCommands`는 루틴을 뺌) 닿지 않는다.
 
 ## 확인 (2026-12-19, 결함 473)
 
@@ -203,6 +223,23 @@ Refresh, 그것이 그리기만 하는 노드는 개체 세부 정보의 새로 
   D였다. 나머지 종류는 전후 같다. `f(text)`만 다시 만들고 새로 고치면 `f(text)`만 새 OID였고 `f(int4)`는 그대로, `f(text)`를 지우고 새로 고치면 `f(text)`만
   빠졌다. 연결을 끊고 다시 연결한 뒤에도 목록과 DDL 탭이 맞았다.
 
+## 확인 (2026-12-20, 결함 532)
+
+KingbaseES·GaussDB 서버가 없어 PostgreSQL 17 시험용 데이터베이스에서 흉내 냈다. 두 클래스의 개체를 실제 `pg_proc` 행(캐시가 읽는 열)으로 만들고, 그
+데이터베이스에 KingbaseES 카탈로그 이름(`sys_proc`, `sys_get_functiondef`, `sys_aggregate`, `sys_operator`, `sys_identify_object`,
+`sys_catalog.sys_language`)을 PostgreSQL 카탈로그 위의 뷰·함수로, GaussDB의 기록(`(n,"정의")`)을 주는 `pg_get_functiondef`를 메타 세션이 먼저 찾는
+스키마의 함수로 두었다. 앱 안에서 DDL 탭의 옵션(새로 읽기 포함)으로 정의를 읽었다: 처음, 서버에서 이름을 바꾸고 `setName`(이름 바꾸기 반영과 같음)을
+부른 뒤, 서버에서 본문을 바꾼 뒤, 편집기처럼 글을 넣은 뒤(`setObjectDefinitionText`), 서버에서 지운 뒤, 새 루틴의 틀. 고치기 전·뒤 빌드에서 같은 순서다.
+
+- 고치기 전: KingbaseES 함수·프로시저·집계 함수와 GaussDB 함수의 이름을 바꾼 뒤 DDL 글이 `-- DROP FUNCTION s.새이름(…)` 아래 `CREATE OR REPLACE
+  FUNCTION s.옛이름(…)`이었다(새로 읽기여도). 서버에서 본문을 바꾸고 새로 읽어도 옛 본문이었다. GaussDB는 편집기가 넣은 글을 DDL이 보이지 않고
+  (관리자의 `getBody`는 그 글), 새 루틴에 글을 넣어도 DDL은 틀이었다. 서버에서 지운 KingbaseES 함수는 새로 읽어도 처음 읽은 글이었다.
+- 고친 뒤: 이름을 바꾼 뒤에는 새로 읽기와 관계없이 새 이름, 새로 읽기에서 바뀐 본문이었다. GaussDB DDL이 편집기의 글과 새 루틴의 글을 보였다. 지운
+  KingbaseES 함수는 새로 고치라는 오류였다. 처음 읽은 정의, 새 루틴의 틀, KingbaseES에서 편집한 글은 전후 글자 하나까지 같았다.
+- PostgreSQL 함수·프로시저·집계 함수의 DDL과 새 루틴의 틀은 전후 글자 하나까지 같았다. 종류를 주지 않은 새 루틴은 PostgreSQL·KingbaseES 모두 전후
+  같은 NullPointerException이었다.
+- KingbaseES·GaussDB 서버에서의 동작(`sys_get_functiondef`가 없는 OID에 NULL을 주는지, GaussDB 기록의 꼴, 화면의 DDL 탭)은 확인하지 못했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 정의를 이름 바꾸기에서 버리고 DDL 생성기의 새로 읽기에서 다시 읽음, 테이블 DDL의 인덱스·제약, 열린 DDL 탭의 위·아래 노드 사건 (결함 473,
@@ -224,3 +261,6 @@ Refresh, 그것이 그리기만 하는 노드는 개체 세부 정보의 새로 
 - 2026-12-19 루틴 캐시의 `refreshObject` 덮어쓰기를 지움: 일반 캐시가 서버에 없는 개체에 null을 준다 (결함 512,
   `chromite/defect-512-refresh-dropped-object`, [navigator-refresh-dropped-object.md](navigator-refresh-dropped-object.md)). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: PostgreSQL 계열 루틴 노드의 새로 고침
+- 2026-12-20 KingbaseES·GaussDB 루틴이 PostgreSQL 루틴의 `body`를 씀: 이름 바꾸기 뒤 버리고 새로 읽기에서 다시 읽음, GaussDB DDL이 편집기의 글을
+  보임, OID로 찾지 못한 KingbaseES 함수 정의는 오류 (결함 532, `chromite/defect-532-kingbase-gaussdb-body-field`). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: KingbaseES·GaussDB 루틴의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 DDL, 그 루틴의 저장(관리자의 CREATE 문)

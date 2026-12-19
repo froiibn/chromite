@@ -54,18 +54,26 @@ import java.util.Map;
  * routines by signature. The GaussDB caches find the routine by OID, so a routine dropped and created again elsewhere has a
  * new OID and its node is removed on Refresh.
  *
+ * The definition read from the server, or written by the user for a new routine, is the PostgreSQL routine's {@code body}
+ * ({@link PostgreProcedure#setObjectDefinitionText}, {@link PostgreProcedure#getBody}): one field for the DDL tab, the source the
+ * user edits and the CREATE statement of the routine manager. It is dropped when the routine is renamed
+ * ({@link PostgreProcedure#setName}) and read again when the DDL generator asks for a refresh
+ * ({@link DBPScriptObject#OPTION_REFRESH}), as for PostgreSQL, so that the DDL tab and Modify name the routine as the server does.
+ *
  * 변경 이력:
  * - 2026-12-19 Chromite: the RETURNS type is written as in DDL; its bare name made RETURNS Other D or SETOF a,d syntax errors and
  *   RETURNS char a bpchar routine (defect 475, docs/chromite/postgresql-routine-signature.md).
  * - 2026-12-20 Chromite: refreshed through the GaussDB cache it was listed from; the PostgreSQL routine cache gave null and
  *   removed the node of a routine that exists (defect 518, docs/chromite/navigator-refresh-dropped-object.md).
+ * - 2026-12-20 Chromite: the definition is the PostgreSQL routine's body, dropped on rename and read again on refresh; a field of
+ *   this class hid it, so after a rename the DDL tab and Modify kept the old name, a refresh kept the old definition, and the
+ *   text set by the editor went to the PostgreSQL field, which the DDL tab did not read (defect 532,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class GaussDBProcedure extends PostgreProcedure {
     public long propackageid;
     public String prokind;
     public String procSrc;
-
-    public String body = getBody();
 
     public long getPropackageid() {
         return propackageid;
@@ -108,7 +116,7 @@ public class GaussDBProcedure extends PostgreProcedure {
         if (isPersisted() && (!getDataSource().getServerType().supportsFunctionDefRead() || omitHeader) && !isAggregate()) {
             procDDL = getObjectDefinitionTextWhenPersisted(monitor, omitHeader, procDDL);
         } else {
-            procDDL = getObjectDefinitionTextWhenBodyNull(monitor, procDDL);
+            procDDL = getObjectDefinitionTextWhenBodyNull(monitor, options, procDDL);
         }
         if (this.isPersisted() && !omitHeader) {
             procDDL += ";\n";
@@ -140,8 +148,10 @@ public class GaussDBProcedure extends PostgreProcedure {
         return (procDDL + (omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc)));
     }
 
-    private String getObjectDefinitionTextWhenBodyNull(DBRProgressMonitor monitor, String procDDL) throws DBException, DBCException {
-        if (body == null) {
+    private String getObjectDefinitionTextWhenBodyNull(DBRProgressMonitor monitor, Map<String, Object> options, String procDDL)
+        throws DBException, DBCException {
+        // A refresh (the DDL generator asks for one) reads the server's current definition, as for PostgreSQL
+        if (body == null || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
             if (!isPersisted()) {
                 body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
             } else if (getObjectId() == 0) {
