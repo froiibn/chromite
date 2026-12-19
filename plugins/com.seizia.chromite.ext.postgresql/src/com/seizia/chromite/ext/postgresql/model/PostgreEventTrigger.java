@@ -50,7 +50,9 @@ import java.util.Map;
  * keeps it for the next reads. It is written again when the trigger is renamed and when the DDL generator or Modify asks for
  * a refresh ({@link DBPScriptObject#OPTION_REFRESH}): the function's name in it follows a rename of the function or its schema.
  * The DDL ends with the firing state when it is not origin ({@link #getEnabledStateDDL}); the body stays the CREATE statement.
- * The state and the comment are read again on a refresh, so the DDL and Modify write the server's current ones.
+ * The state and the comment are read again on a refresh, so the DDL and Modify write the server's current ones. They are read
+ * by the trigger's OID: when the server no longer has it (dropped, or created again under a new OID by another connection) the
+ * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the trigger is refreshed, which reads it by name.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; it was kept from the first read, so after a rename the DDL
@@ -63,6 +65,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: the DDL ends with the firing state ({@link #getEnabledStateDDL}, also used by the Modify script),
  *   and a refresh reads the state and the comment again; a disabled, replica or always event trigger's DDL and Modify created
  *   it enabled on origin (defect 478, docs/chromite/swing-source-editor.md).
+ * - 2026-12-19 Chromite: a refresh whose OID no longer finds the trigger is an error; the DDL tab and Modify wrote the old
+ *   trigger from the list read (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreEventTrigger extends PostgreTriggerBase {
 
@@ -205,7 +209,7 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
 
     /**
      * Reads the firing state and the comment again: the DDL and the Modify script write them after the definition, and another
-     * session may have changed them since the list was read.
+     * session may have changed them since the list was read. Fails when the server no longer has the trigger's OID.
      */
     private void readStateAndComment(@NotNull DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read event trigger state");
@@ -215,10 +219,13 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
                  "\nWHERE e.oid=?")) {
             dbStat.setLong(1, objectId);
             try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                if (dbResult.next()) {
-                    enabledState = JDBCUtils.safeGetString(dbResult, "evtenabled");
-                    description = JDBCUtils.safeGetString(dbResult, "description");
+                if (!dbResult.next()) {
+                    // The trigger was dropped, or dropped and created again under a new OID, since it was read: the event,
+                    // tags and function the definition is written from are those of the old one
+                    throw PostgreUtils.makeDefinitionNotFoundError(this);
                 }
+                enabledState = JDBCUtils.safeGetString(dbResult, "evtenabled");
+                description = JDBCUtils.safeGetString(dbResult, "description");
             }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, getDataSource());

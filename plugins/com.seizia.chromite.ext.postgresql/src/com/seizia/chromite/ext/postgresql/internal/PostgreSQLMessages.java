@@ -19,6 +19,13 @@ package com.seizia.chromite.ext.postgresql.internal;
 
 import org.eclipse.osgi.util.NLS;
 
+/**
+ * Texts of the PostgreSQL driver.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #error_definition_not_found}, the error of a definition that is no longer on the server (defect 503,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
+ */
 public class PostgreSQLMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages"; //$NON-NLS-1$
 
@@ -34,6 +41,7 @@ public class PostgreSQLMessages extends NLS {
     public static String global_variable_system_user_description;
     public static String global_variable_user_description;
     public static String error_multi_database_mode_disabled_description;
+    public static String error_definition_not_found;
 
     static {
         // initialize resource bundle

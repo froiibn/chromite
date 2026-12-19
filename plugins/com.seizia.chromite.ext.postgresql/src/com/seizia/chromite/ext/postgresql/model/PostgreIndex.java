@@ -50,6 +50,9 @@ import java.util.Map;
  * 설계: the definition read from the server ({@code pg_get_indexdef}) is kept for the next reads, but it names the index, its
  * table and the table's schema: it is read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and the table's DDL write the server's current names.
+ * It is read by the index's OID: when the server no longer has it (dropped, or created again under a new OID by another
+ * connection) the read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the index is refreshed. The table's
+ * DDL then writes the index the model declares ({@code PostgreIndexManager.addObjectCreateActions}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is read again on a refresh; it was kept from the first read, so after a rename of the
@@ -58,6 +61,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: the index of an exclusion constraint counts as a key's index ({@link #isPrimaryKeyIndex}) as those of
  *   primary keys and unique constraints do; the table's DDL wrote it again as CREATE INDEX after the constraint, which fails
  *   with "relation already exists" (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
+ * - 2026-12-19 Chromite: a definition the OID no longer finds ({@code pg_get_indexdef} gives NULL) is an error; the index's DDL
+ *   tab was empty and the materialized view's DDL wrote "null" for it (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase>
         implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2 {
@@ -302,6 +307,10 @@ public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase
                 indexDDL = JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_indexdef(?)", indexId);
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, getDataSource());
+            }
+            // NULL: the index was dropped, or dropped and created again under a new OID, since it was read
+            if (indexDDL == null) {
+                throw PostgreUtils.makeDefinitionNotFoundError(this);
             }
         }
         return indexDDL;

@@ -5,6 +5,7 @@
 개체 탐색기에서 함수·프로시저·트리거·인덱스·제약·이벤트 트리거·뷰나 그 테이블·스키마의 이름을 바꾼 뒤에도, 개체 세부 정보의 DDL 탭,
 DDL 보기, Generate SQL의 DDL, 테이블 DDL, Modify(Script as ALTER)가 서버의 지금 이름을 쓰게 한다. 옛 이름이 남은 DDL을 복사해 실행하거나
 Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLACE FUNCTION public.옛이름`, 트리거는 새 이름을 지우고 옛 이름으로 만든다).
+다른 연결이 개체를 지우거나 지우고 다시 만들어(새 OID) 모델이 둔 OID로 정의를 찾지 못하면, 글 `null` 대신 새로 고치라는 오류를 보인다(결함 503).
 
 ## 구조
 
@@ -17,6 +18,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 | `ext.postgresql` | `PostgreIndex` | 정의(`pg_get_indexdef`)를 `indexDDL`에 둠. `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreTableConstraintBase` | 정의(`CONSTRAINT 이름` + `pg_get_constraintdef`)를 `constrDDL`에 둠. `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreIndexManager`, `PostgreConstraintManager` | 테이블 DDL 안의 저장된 인덱스·제약 정의를 그 DDL의 옵션(새로 읽기 포함)으로 읽음. 키(기본 키·고유·배제 제약)나 그 인덱스의 이름 바꾸기가 실행되면 짝의 이름도 모델에서 바꿈(`ConstraintRenameCommand`·`IndexRenameCommand`의 `updateModel`) |
+| `ext.postgresql` | `PostgreUtils.makeDefinitionNotFoundError`, `PostgreSQLMessages.error_definition_not_found` | 위 모델이 OID로 정의(이벤트 트리거는 상태·설명)를 찾지 못했을 때의 오류. 루틴·트리거·이벤트 트리거·뷰·인덱스·제약이 같은 오류를 낸다 |
+| `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL의 트리거 중 정의를 읽지 못한 것은 그 자리에 이유를 한 줄 주석으로 쓰고 나머지 DDL을 이어 쓴다 |
 | `ui.swing` | `SourceScripts` | Modify(Script as ALTER, Go to Source, Go to Error)의 정의를 `OPTION_REFRESH`로 읽음(`generateAlter`) |
 | `ui.swing` | `ObjectDetailsPanel` | 열린 개체 세부 정보 문서는 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 내비게이터 사건에 DDL 탭을 다시 읽음(그때 보이지 않으면 다시 보일 때) |
 
@@ -53,6 +56,21 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
   다시 만듦)를 실행하면 트리거가 그 사건의 모든 명령에 걸렸다. 목록을 읽는 질의(`pg_event_trigger.*`)에 이미 있는 `evttags`를 읽어
   `WHEN TAG IN ('…', …)`으로 쓴다. 새로 읽기면 글을 다시 만들어, 함수나 그 스키마의 이름이 바뀐 뒤에도 함수의 지금 이름을 쓴다(태그·사건·함수 OID는
   `ALTER EVENT TRIGGER`로 바꿀 수 없어 목록을 읽은 값이 서버와 같다).
+- **다른 곳에서 지우거나 다시 만든 개체(결함 503).** 새로 읽기는 모델이 둔 OID로 읽는다. 다른 연결이나 스크립트가 개체를 지우거나 지우고 다시
+  만들면 그 OID가 서버에 없고, PostgreSQL 17의 `pg_get_functiondef`·`pg_get_indexdef`·`pg_get_constraintdef`·`pg_get_viewdef`는 NULL을 주며
+  트리거·이벤트 트리거의 질의는 행이 없다. 전에는 이것이 빈 정의로 읽혀 DDL 탭이 `null;`(트리거, 함수), `ADD CONSTRAINT 이름 null`(제약), 빈 글(인덱스)을
+  보였고, 테이블 DDL에 `CONSTRAINT 이름 null`과 트리거마다 `null;`이, 구체화된 뷰 DDL에 인덱스 자리 `null;`이 들어갔다. 트리거의 Modify 글은
+  `DROP TRIGGER IF EXISTS`만 담은 블록이라 실행하면 다시 만든 트리거를 지웠다. 이벤트 트리거는 목록에서 읽은 옛 정의를 그대로 보였다.
+  - 두 길을 견주었다. (가) OID로 못 찾으면 이름(테이블 + 이름)으로 다시 읽기: 정의 글만 새 개체의 것이 되고 모델의 OID·함수·속성은 옛 값으로
+    남아(개체 세부 정보의 속성 탭, 상태 읽기 `refreshObjectState`) 한 화면에 두 개체가 섞인다. 지우기만 한 개체에는 여전히 다른 처리가 필요하다.
+    (나) 새로 고치라는 오류: 이 번들의 뷰가 이미 하던 것(정의가 없으면 `DBException`)이고, DDL 탭은 오류 문구를, Modify는 기존 오류 창을 보인다.
+    탐색기의 새로 고침은 이름으로 다시 읽어 새 OID를 얻는다. (나)를 골랐다. 모델이 서버와 다르다는 것을 숨기지 않고, 새 화면 요소가 없다.
+  - 오류 문구는 개체의 전체 이름과 "새로 고치십시오"를 앞에 둔다(DDL 탭의 한 줄 문구가 창 너비에서 잘려도 할 일이 보이게). 뷰의 "doesn't exist"도
+    같은 문구로 바꿨다(다시 만든 뷰에 "없다"는 틀린 말이었다).
+  - 부모의 DDL: 테이블 DDL 안의 제약·인덱스는 원래대로 관리자가 오류를 받아 모델이 만든 선언을 쓴다(`PostgreConstraintManager`,
+    `PostgreIndexManager`). 트리거는 테이블 DDL의 덧붙임 단계가 오류를 기록만 하고 뒤(규칙, 정책, 권한)를 빠뜨리므로, 그 트리거 자리에 이유를
+    한 줄 주석으로 쓰고 이어 간다. 뷰의 트리거와 구체화된 뷰의 인덱스는 오류가 그대로 올라가 그 DDL 탭이 같은 오류를 보인다.
+  - 규칙·정책은 정의를 목록 질의에서 함께 읽어 두고 OID로 다시 읽지 않으므로 이 오류가 없다(다른 곳에서 다시 만든 뒤에도 같은 글을 보인다).
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
   고침은 개체 탐색기의 이름 바꾸기처럼 모델에서 이름만 바꾸는 길에 해당한다.
 
@@ -62,12 +80,16 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
   정의를 빈 옵션으로 읽었다.
 - upstream의 SWT 소스 탭은 정의를 새로 읽기 없이 읽었다. Chromite의 Modify는 새로 읽기를 더한다.
 - upstream은 키나 그 인덱스의 이름을 바꾼 뒤 짝의 이름을 모델에서 바꾸지 않았고, 이벤트 트리거의 정의에 `WHEN TAG IN`을 쓰지 않았다.
+- upstream은 OID로 정의를 찾지 못하면 빈 정의로 이어 글 `null`을 썼다(뷰만 오류). Chromite는 루틴·트리거·이벤트 트리거·뷰·인덱스·제약 모두
+  새로 고치라는 오류를 내고, 테이블 DDL의 그런 트리거는 주석이 된다.
 
 ## 남은 것
 
 - ~~트리거·이벤트 트리거의 Modify가 설명과 사용 안 함 상태를 잃음~~ 2026-12-19 결함 478이 고침: 설명과 발동 상태를 만든 뒤 다시 주고, 서버 14 이상의 보통
   트리거는 `CREATE OR REPLACE TRIGGER`로 바꾼다([swing-source-editor.md](swing-source-editor.md) "PostgreSQL 트리거·이벤트 트리거").
 - 키와 인덱스의 짝 이름 바꾸기는 PostgreSQL의 규칙이다. 같은 관리자를 쓰는 다른 PostgreSQL 계열 서버(CockroachDB 등)에서는 확인하지 않았다.
+- 다른 곳에서 지우고 다시 만든 함수의 노드를 새로 고치면 함수가 탐색기 목록에서 빠진다(옛 OID로 다시 읽어 없다고 봄). 스키마나 함수 폴더를
+  새로 고치면 다시 나타난다. 결함 503 전부터 그랬다.
 
 ## 확인 (2026-12-19, 결함 473)
 
@@ -97,6 +119,24 @@ PostgreSQL 17, 시험용 데이터베이스에 스키마, 기본 키·인덱스�
   `evttags`도 같음). 기본 키 이름을 바꾸자 Indexes 목록이, 그 인덱스 이름을 바꾸자 Constraints 목록이 서버와 같은 새 이름이었다. 트리거 자신의 이름
   바꾸기 뒤 Modify, 태그 없는 이벤트 트리거의 Modify, 연결을 끊고 다시 연결한 뒤의 목록·DDL 탭·Modify도 맞았다.
 
+## 확인 (2026-12-19, 결함 503)
+
+PostgreSQL 17, 시험용 데이터베이스에 테이블(검사 제약, 인덱스, 트리거 둘, 규칙, 정책), 함수, 뷰, 인덱스가 있는 구체화된 뷰, 이벤트 트리거를 두었다.
+앱에서 각 개체의 DDL 탭을 한 번 읽고 문서를 닫은 뒤, 두 번째 연결(컨테이너의 psql)에서 한 트랜잭션으로 모두 지우고 같은 정의로 다시 만들었다(트리거 하나는
+지우기만). 그 뒤 새로 고침 없이 DDL 탭을 다시 열고 Modify를 만들었고, 개체를 새로 고친 뒤 다시 읽었다.
+
+- 고치기 전: 트리거 둘과 함수의 DDL 탭이 `null;`, 제약이 `ALTER TABLE … ADD CONSTRAINT t_v_check null;`, 인덱스 둘이 `;`, 구체화된 뷰가
+  `-- View indexes:` 아래 `null;`, 테이블 DDL이 `CONSTRAINT t_v_check null`과 트리거 자리 `null;` 둘이었다. 뷰는 "View 'v' doesn't exist",
+  이벤트 트리거는 옛 정의를 오류 없이 보였다. 트리거의 Modify 글은 `DO $chr$ BEGIN DROP TRIGGER IF EXISTS t_trg ON chr_503.t; END $chr$;`(만들기 없음),
+  함수의 Modify 글은 비어 있었다.
+- 고친 뒤: 트리거 둘·함수·뷰·구체화된 뷰(인덱스 때문)·인덱스 둘·제약·이벤트 트리거의 DDL 탭이 "스크립트를 생성할 수 없습니다. 서버에 t.t_trg 개체가
+  없습니다. 새로 고치십시오(…)"였다(영어·한국어). 테이블 DDL은 제약을 모델의 선언(`CHECK (((v > 0)))`)으로, 인덱스를 모델의 선언으로 쓰고 트리거 자리에
+  같은 문구의 주석 두 줄을 둔 채 규칙·정책까지 이어졌다. 트리거·함수·이벤트 트리거·뷰의 Modify는 스크립트를 만들지 않고 같은 문구의 오류 창을 띄웠다.
+  규칙·정책은 전후 같다.
+- 새로 고친 뒤(전후 같음): 트리거·뷰·인덱스·제약·이벤트 트리거·구체화된 뷰·테이블의 DDL 탭이 새 OID의 정의였고, 트리거·함수·이벤트 트리거의
+  Modify 글도 맞았다. 함수 노드만 새로 고치면 함수가 목록에서 빠져(아래 "남은 것") 스키마를 새로 고친 뒤 읽었다. 연결을 끊고 다시 연결한 뒤에도
+  DDL 탭이 맞았다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 정의를 이름 바꾸기에서 버리고 DDL 생성기의 새로 읽기에서 다시 읽음, 테이블 DDL의 인덱스·제약, 열린 DDL 탭의 위·아래 노드 사건 (결함 473,
@@ -104,3 +144,6 @@ PostgreSQL 17, 시험용 데이터베이스에 스키마, 기본 키·인덱스�
 - 2026-12-19 Modify가 정의를 새로 읽음, 키와 그 인덱스의 이름 바꾸기를 서로 모델에 반영, 이벤트 트리거 정의의 `WHEN TAG IN` (결함 476,
   `chromite/defect-476-pg-rename-leftovers`)
 - 2026-12-19 "남은 것"의 트리거·이벤트 트리거 Modify 항목을 고침으로 표시 (결함 478, `chromite/defect-478-pg-trigger-modify`)
+- 2026-12-19 OID로 정의를 찾지 못한 루틴·트리거·이벤트 트리거·뷰·인덱스·제약은 새로 고치라는 오류, 테이블 DDL의 그런 트리거는 주석 (결함 503,
+  `chromite/defect-503-trigger-ddl-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 개체의 DDL 탭·DDL 보기·
+  Generate SQL ▸ DDL·테이블 DDL·구체화된 뷰 DDL·스키마 DDL(중첩 개체 포함)·Modify·스키마 비교(지워진 개체를 읽을 때)

@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -42,12 +43,16 @@ import java.util.Map;
  *
  * 설계: 정의({@code CONSTRAINT 이름}과 {@code pg_get_constraintdef})는 처음 읽은 것을 다음 읽기에 쓰지만, 제약 이름과 그것이 가리키는
  * 이름을 담는다. 그래서 DDL 생성기가 새로 읽기를 청하면({@link DBPScriptObject#OPTION_REFRESH}, 뷰와 같다) 서버에서 다시 읽어 DDL 탭과
- * 테이블 DDL이 서버의 지금 이름을 쓴다.
+ * 테이블 DDL이 서버의 지금 이름을 쓴다. 정의는 제약의 OID로 읽으므로, 다른 연결이 제약을 지우거나 다시 만들어 서버에 그 OID가 없으면
+ * 새로 고칠 때까지 읽기가 {@link PostgreUtils#makeDefinitionNotFoundError} 오류다. 테이블 DDL은 그때 모델이 만든 선언을 쓴다
+ * ({@code PostgreConstraintManager.getNestedDeclaration}).
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 제약 조건 관리자가 지운 키의 인덱스를 찾도록 인덱스 OID({@link #getIndexId})를 내보냄(앱 변경 382)
  * - 2026-12-19 Chromite: 새로 읽기를 청하면 정의를 다시 읽음. 처음 읽은 것을 계속 써서 제약 이름을 바꾼 뒤 DDL 탭과 테이블 DDL이 옛 이름을
  *   보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-19 Chromite: OID로 정의를 찾지 못하면 오류. 서버가 준 NULL이 글 "null"이 되어 DDL 탭과 테이블 DDL에 {@code CONSTRAINT 이름 null}이
+ *   나왔다 (결함 503, docs/chromite/postgresql-ddl-after-rename.md)
  */
 public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableConstraintColumn> extends JDBCTableConstraint<PostgreTableBase, COLUMN>
         implements PostgreObject, PostgreScriptObject, DBPInheritedObject, DBPNamedObject2 {
@@ -180,9 +185,13 @@ public abstract class PostgreTableConstraintBase<COLUMN extends PostgreTableCons
         // changed the names in it
         if (isPersisted() && (constrDDL == null || CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH))) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read constraint definition")) {
-                constrDDL =
-                    "CONSTRAINT " + DBUtils.getQuotedIdentifier(this) + " " +
-                    JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_constraintdef(?)", getObjectId());
+                constrDDL = null;
+                String definition = JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_constraintdef(?)", getObjectId());
+                // NULL: the constraint was dropped, or dropped and created again under a new OID, since it was read
+                if (definition == null) {
+                    throw PostgreUtils.makeDefinitionNotFoundError(this);
+                }
+                constrDDL = "CONSTRAINT " + DBUtils.getQuotedIdentifier(this) + " " + definition;
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, getDataSource());
             }
