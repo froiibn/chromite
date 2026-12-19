@@ -50,6 +50,16 @@ import java.util.Map;
 
 /**
  * PostgreTrigger
+ *
+ * 설계: the definition read from the server ({@code pg_get_triggerdef}) is kept for the next reads, but it names the trigger,
+ * its table and the table's schema: it is dropped when the trigger is renamed and read again when the DDL generator asks for
+ * a refresh ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab, the table's DDL and Modify write the
+ * server's current names.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the definition is dropped on a rename and read again on a refresh; it was kept from the first read,
+ *   so after a rename of the trigger or its table the DDL tab showed the old names and Modify dropped the trigger and created
+ *   it again under the old name (defect 473, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityElement
 {
@@ -158,6 +168,10 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
 
     public void setName(@NotNull String name) {
         this.name = name;
+        if (isPersisted()) {
+            // The definition read from the server names the trigger: after a rename it is read again under the new name
+            body = null;
+        }
     }
 
     @Property(viewable = true, order = 2)
@@ -257,7 +271,9 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder ddl = new StringBuilder();
-        if (CommonUtils.isEmpty(body)) {
+        // A refresh (the DDL generator asks for one) reads the server's current definition: a rename of the table or an
+        // ALTER since the last read changed the names in it
+        if (CommonUtils.isEmpty(body) || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
             if (isPersisted()) {
                 try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read trigger definition")) {
                     body = JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_triggerdef(?)", objectId);

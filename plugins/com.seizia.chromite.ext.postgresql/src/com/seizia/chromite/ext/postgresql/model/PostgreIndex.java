@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -44,6 +45,15 @@ import java.util.Map;
 
 /**
  * PostgreIndex
+ *
+ * 설계: the definition read from the server ({@code pg_get_indexdef}) is kept for the next reads, but it names the index, its
+ * table and the table's schema: it is read again when the DDL generator asks for a refresh
+ * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and the table's DDL write the server's current names.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the definition is read again on a refresh; it was kept from the first read, so after a rename of the
+ *   index or its table the DDL tab and the table's DDL showed the old names (defect 473,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase>
         implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2 {
@@ -279,7 +289,9 @@ public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        if (indexDDL == null && isPersisted()) {
+        // A refresh (the DDL generator asks for one) reads the server's current definition: a rename of the index or its
+        // table since the last read changed the names in it
+        if (isPersisted() && (indexDDL == null || CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH))) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read index definition")) {
                 indexDDL = JDBCUtils.queryString(session, "SELECT pg_catalog.pg_get_indexdef(?)", indexId);
             } catch (SQLException e) {

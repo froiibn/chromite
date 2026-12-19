@@ -106,7 +106,9 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
   목록 안 편집은 2026-12-09 앱 변경 #310에서 더함).
   DDL 보기로 DDL을 볼 수 있는 객체(`ObjectScripts.canScriptCreate`, 폴더 아님)는 마지막 탭이 "DDL"이다. 새 생성기를 쓰지 않고 DDL 보기와 같은
   `ObjectScripts.generateCreate`와 `DdlViewerPanel`(Oracle 테이블·뷰의 DDL 형식 콤보 포함, `ObjectExplorerPanel.createDdlFormats`)을 쓴다. 그래서 글이 같고
-  SQL Server는 `USE`/`GO`로 시작한다. 처음 볼 때 작업 스레드에서 읽고, 문서를 닫거나 새로 고치면 읽기를 취소하며, 새로 고침이 다시 읽는다. 오류는 탭 가운데에
+  SQL Server는 `USE`/`GO`로 시작한다. 처음 볼 때 작업 스레드에서 읽고, 문서를 닫거나 새로 고치면 읽기를 취소하며, 새로 고침이 다시 읽는다. 객체 자신의 이름을
+  바꾸면 탭을 다시 만들고, 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 사건이면 DDL 탭만 다시 읽는다(트리거·인덱스의 `ON 테이블`, 루틴의 스키마, 테이블 DDL 안의
+  제약·인덱스·트리거처럼 DDL이 그 이름을 쓴다. 그때 보이지 않던 탭은 다시 보일 때, [postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)). 오류는 탭 가운데에
   DDL 보기 오류 창의 첫 줄(권한이 없으면 "권한이 없어 개체 정의를 읽을 수 없습니다", 아니면 "스크립트를 생성할 수 없습니다")과 서버의 글로 보인다.
   DDL이 없는 객체(SQL Server 시퀀스 등, 탐색기에 DDL 보기가 없는 것)는 탭이 없다. 탭 이름은 `oe_details_ddl`("DDL", 두 언어 같음).
 - **목록 탭의 메뉴(2026-12-04, 앱 변경 #249).** 행을 오른쪽 클릭하면 개체 탐색기가 그 노드에 보이는 메뉴, 빈 곳이면 그 탭 폴더의 메뉴(새 열 등)가 뜬다.
@@ -273,3 +275,4 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
 - 2026-12-15 SQL Server 종속성 폴더·탭(앱 변경 400 P16, `chromite/port-sequence-edit-mssql-dependencies`). "SQL Server 종속성", "남긴 것"의 SQL Server 종속성 탭 줄을 지움.
 - 2026-12-15 SQL Server 종속성 행의 고유 이름을 있는 부분(DB·스키마·이름)만으로 만듦(앱 변경 400 검토). 같은 개체가 두 행으로 보이는 경우를 적음. 회귀 테스트는 실행하지 않았다.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-19 개체 세부 정보의 DDL 탭이 위·아래 노드의 사건에 다시 읽힘(결함 473, `chromite/defect-473-ddl-after-rename`). 회귀 테스트는 실행하지 않았다.

@@ -49,6 +49,15 @@ import java.util.Map;
 
 /**
  * PostgreViewBase
+ *
+ * 설계: the definition read from the server ({@code source}) is kept for the next reads and read again when the DDL generator
+ * asks for a refresh ({@link DBPScriptObject#OPTION_REFRESH}). It names the view, so it is also dropped when the view is
+ * renamed: Modify reads it without a refresh.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: the definition is dropped on a rename; when it had been read before the rename, Modify wrote
+ *   {@code CREATE OR REPLACE VIEW} with the old name, which would have created the view again under that name (defect 473,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public abstract class PostgreViewBase extends PostgreTableReal implements DBSView {
 
@@ -72,6 +81,15 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
     public String getName()
     {
         return super.getName();
+    }
+
+    @Override
+    public void setName(@NotNull String name) {
+        super.setName(name);
+        if (isPersisted()) {
+            // The definition read from the server names the view: after a rename it is read again under the new name
+            source = null;
+        }
     }
 
     @Override

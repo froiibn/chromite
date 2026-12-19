@@ -60,6 +60,9 @@ import java.util.stream.Collectors;
  * so it names the routine whatever the type names and the search path are; the navigator name keeps the short form.
  * The declaration the app writes itself ({@link #generateFunctionDeclaration}: a new routine, and servers that give no
  * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way.
+ * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
+ * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
+ * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
@@ -71,6 +74,10 @@ import java.util.stream.Collectors;
  * - 2026-12-19 Chromite: the declaration the app writes itself writes the RETURNS and TABLE column types as in DDL; their bare
  *   names made RETURNS Other D or SETOF a,d syntax errors and RETURNS char a bpchar routine (defect 471,
  *   docs/chromite/postgresql-routine-signature.md).
+ * - 2026-12-19 Chromite: the definition read from the server ({@code pg_get_functiondef}) is dropped when the routine is
+ *   renamed and read again when the DDL generator asks for a refresh; it was kept from the first read, so after a rename of
+ *   the routine or its schema the DDL tab and Modify showed (and would have recreated) the old name (defect 473,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -439,6 +446,10 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     public void setName(@NotNull String name) {
         super.setName(name);
         this.overloadedName = makeOverloadedName(getSchema(), getName(), params, false, false, false);
+        if (isPersisted()) {
+            // The definition read from the server names the routine: after a rename it is read again under the new name
+            body = null;
+        }
     }
 
     @NotNull
@@ -459,7 +470,9 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             }
             procDDL += omitHeader ? procSrc : generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), procSrc);
         } else {
-            if (body == null) {
+            // A refresh (the DDL generator asks for one) reads the server's current definition: a rename of the schema or
+            // an ALTER since the last read changed the names in it
+            if (body == null || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
                 if (!isPersisted()) {
                     body = generateFunctionDeclaration(getLanguage(monitor), getReturnTypeNameInSQL(), "\n\t-- Enter function body here\n");
                 } else if (oid == 0) {
