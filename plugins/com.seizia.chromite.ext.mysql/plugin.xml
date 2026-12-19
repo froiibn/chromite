@@ -409,6 +409,9 @@
     <extension point="com.seizia.chromite.sqlDialect">
         <dialect id="mysql" parent="basic" class="com.seizia.chromite.ext.mysql.model.MySQLDialect" label="MySQL" description="MySQL dialect." icon="icons/mysql_icon.png">
             <property name="insertMethods" value="mysqlInsertIgnore,mysqlReplaceIgnore,mysqlReplaceIgnoreUpdate"/>
+            <!-- Chromite (2026-12-19): MySQL and MariaDB have no MERGE statement; Generate SQL hides its MERGE item
+                 (com.seizia.chromite.model.sql plugin.xml, generator tableMerge) -->
+            <property name="mergeStatement" value="false"/>
             <keywords value=""/>
             <execKeywords value=""/>
             <ddlKeywords value=""/>
