@@ -38,6 +38,8 @@ import java.util.Map;
  * - 2026-12-06 Chromite: {@link #ERROR_ACTIVE_SQL_TRANSACTION}, {@link #ROUTINE_PREVENT_IN_TRANSACTION_BLOCK}: 트랜잭션 블록 안에서
  *   실행할 수 없는 문장의 거절을 SET TRANSACTION의 25001과 가름(앱 변경 #268,
  *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-19 Chromite: 제약 트리거의 제약 형식(CONSTRAINT_TRIGGER)을 지움. 제약 조건 캐시가 제약 트리거의 행을 담지 않는다
+ *   (결함 479, docs/chromite/postgresql-table-ddl-constraints.md)
  */
 public class PostgreConstants {
 
@@ -83,7 +85,6 @@ public class PostgreConstants {
     public static final String PROP_SERVER_TYPE = "serverType";
 
     public static final DBSObjectState STATE_UNAVAILABLE = new DBSObjectState("Unavailable", DBIcon.OVER_EXTERNAL);
-    public static final DBSEntityConstraintType CONSTRAINT_TRIGGER = new DBSEntityConstraintType("trigger", "TRIGGER", "Trigger constraint", false, false, false, false); //$NON-NLS-1$
     public static final DBSEntityConstraintType CONSTRAINT_EXCLUSIVE = new DBSEntityConstraintType("exclusive", "EXCLUSIVE", "Exclusive constraint", false, false, false, false); //$NON-NLS-1$
 
     public static final String INFO_SCHEMA_NAME = "information_schema";

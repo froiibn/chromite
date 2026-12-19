@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPHiddenObject;
@@ -54,6 +55,9 @@ import java.util.Map;
  * - 2026-12-19 Chromite: the definition is read again on a refresh; it was kept from the first read, so after a rename of the
  *   index or its table the DDL tab and the table's DDL showed the old names (defect 473,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the index of an exclusion constraint counts as a key's index ({@link #isPrimaryKeyIndex}) as those of
+ *   primary keys and unique constraints do; the table's DDL wrote it again as CREATE INDEX after the constraint, which fails
+ *   with "relation already exists" (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
  */
 public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase>
         implements PostgreObject, PostgreScriptObject, DBPHiddenObject, DBPNamedObject2 {
@@ -106,10 +110,12 @@ public class PostgreIndex extends JDBCTableIndex<PostgreSchema, PostgreTableBase
             this.indexNumScans = JDBCUtils.safeGetLong(dbResult, "index_num_scans");
         }
 
-        // Unique key indexes (including PK) are implicit. We don't want to show them separately
-        if (this.isUnique) {
+        // The index of a primary key, unique or exclusion constraint is made by its constraint (same name): the table DDL,
+        // a copy of the table and a drop of the index go through the constraint
+        if (this.isUnique || this.isExclusion) {
             PostgreTableConstraintBase ownerConstraint = parent.getConstraint(monitor, getName());
-            if (ownerConstraint != null && ownerConstraint.getConstraintType().isUnique()) {
+            if (ownerConstraint != null
+                && (ownerConstraint.getConstraintType().isUnique() || ownerConstraint.getConstraintType() == PostgreConstants.CONSTRAINT_EXCLUSIVE)) {
                 this.isPrimaryKeyIndex = true;
             }
         }

@@ -54,6 +54,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: the constraint that owns a renamed index gets the new name in the model; the server renamed it, but
  *   the model and the explorer's Constraints list kept the old name until a refresh (defect 476,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the refusal to drop a key's index no longer says "unique": the index of an exclusion constraint is
+ *   refused the same way now (defect 479, docs/chromite/postgresql-table-ddl-constraints.md).
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -110,7 +112,7 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
     @Override
     public void deleteObject(@NotNull DBECommandContext commandContext, @NotNull PostgreIndex object, @NotNull Map<String, Object> options) throws DBException {
         if (object.isPrimaryKeyIndex()) {
-            throw new DBException("You can not drop constraint-based unique index.\n" +
+            throw new DBException("You can not drop constraint-based index.\n" +
                 "Try to drop constraint '" + object.getName() + "'.");
         }
         super.deleteObject(commandContext, object, options);
