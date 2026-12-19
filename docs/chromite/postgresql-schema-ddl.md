@@ -12,6 +12,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - serial 열의 시퀀스를 따로 만들어, 테이블의 serial 열이 이름이 겹치지 않는 둘째 시퀀스(`…_seq1`)를 만들었다.
 - 시퀀스 다음 첫 테이블의 이름 주석이 앞 문과 한 줄에 붙었다(`…';-- s.p definition`).
 - 읽지 못한 집계 함수는 여러 줄 오류 글을 주석으로 쓰고 그 끝 주석 안에 `;`를 붙였다.
+- 이름이 같고 인자 형식이 다른 집계 함수(오버로드)는 이름으로 찾아 둘 다 읽지 못했다("more than one function named"). DDL 탭, View DDL,
+  Generate SQL ▸ DDL에도 정의 대신 오류 주석이 나왔다.
 
 ## 구조
 
@@ -25,7 +27,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType.getObjectDefinitionText`(범위) | `pg_range`를 읽어 `SUBTYPE`, 기본이 아닌 `SUBTYPE_OPCLASS`·`COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, PostgreSQL 14부터 `MULTIRANGE_TYPE_NAME`을 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addTriggerActions`, `OPTION_DDL_SKIP_TRIGGERS` | 테이블 DDL의 트리거 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 트리거를 빼고, 루틴 뒤에 같은 메서드로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
-| `ext.postgresql` | `PostgreProcedure` | 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd` |
+| `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd` |
+| `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
+| `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목의 Target Object. 루틴은 OID로 찾는다 |
 | `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers` | 테이블 트리거 단락의 이름 주석(`-- s.c triggers`, 한국어 `트리거`) |
 
 ## 순서
@@ -61,6 +65,17 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
   이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다.
+- **루틴은 OID로 찾는다.** 루틴은 스키마, 이름, 입력 인자 형식이 함께 정체이고 서버는 이름이 같은 루틴(오버로드)을 여럿 둔다. 그래서 정의를 읽을
+  때는 이름(`?::regproc`, `proname = ?`)이 아니라 모델이 가진 OID로 찾는다. 집계 함수(`pg_aggregate.aggfnoid`), 일반 드라이버의 루틴 정의, 의존 항목의
+  대상 루틴이 이렇게 읽는다. 함수 정의(`pg_get_functiondef`)는 전부터 OID로 읽었다.
+  - 집계 함수가 OID로 행을 찾지 못하면(다른 곳에서 지웠거나 지우고 다시 만듦) 함수와 같은 오류다([postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)
+    "다른 곳에서 지우거나 다시 만든 개체"). 전에는 이름으로 찾아 행이 없으면 처음 읽기에서 글 `null`, 새로 읽기에서 지운 집계 함수의 옛 정의가 남았다.
+  - 정의 안의 `SFUNC`·`FINALFUNC` 같은 지원 함수는 전처럼 이름만 쓴다(`regproc` 출력, 이름이 겹치면 스키마를 붙임). `CREATE AGGREGATE`는 이 함수를
+    이름과 집계 함수의 인자 형식으로 찾으므로 지원 함수가 오버로드여도 된다.
+  - 일반 드라이버 연결의 루틴은 모델에 OID가 없다. PostgreSQL JDBC 드라이버는 `getFunctions`·`getProcedures`의 specific name을 `이름_OID`로 쓰므로 거기서
+    OID를 꺼낸다. 다른 꼴의 specific name을 주는 드라이버는 전처럼 이름으로 읽는다.
+  - Dependencies 폴더의 Target Object는 루틴 항목(형식 `p`)을 그 OID로 찾는다. 전에는 규칙 형식(`R`)에서 규칙 이름을 루틴 사이에서 찾아(캐시의 키는
+    인자 형식을 붙인 이름이라 늘 없음) 루틴의 대상이 비어 있었다.
 - **줄 바꿈.** 테이블·뷰 단락은 따로 만들어 다른 개체처럼 앞에 줄을 바꿔 붙인다.
 - **의존을 읽지 못하면.** PostgreSQL을 바탕으로 한 다른 서버에 `pg_depend`·`pg_trigger`를 읽을 수 없으면 경고를 남기고 탐색기 순서로 쓴다. DDL은
   빠짐없이 나온다.
@@ -77,9 +92,12 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 ## upstream 대비 변경점
 
 upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, 범위 형식은 콜레이션이 있을 때 `SUBTYPE` 없이 썼다(`TODO: read data from pg_range`).
-트리거는 테이블 DDL 안에, 루틴은 뷰 뒤에 이름 순서로 썼다.
+트리거는 테이블 DDL 안에, 루틴은 뷰 뒤에 이름 순서로 썼다. 집계 함수는 이름(`?::regproc`)으로, 일반 드라이버의 루틴 정의는 스키마와 이름으로 읽었고,
+의존 항목의 루틴 대상은 찾지 못했다.
 
 ## 변경 이력
 
 - 2026-12-20 스키마 DDL이 빈 데이터베이스에서 실행되게 함: 독립 복합 형식, 형식끼리의 순서, 범위 형식 DDL, 트리거를 루틴 뒤로, 뷰와 루틴의 의존
   순서, 서버가 함께 만드는 형식·생성자·열의 시퀀스 제외, 첫 테이블 앞 줄 바꿈, 집계 함수 읽기 오류의 주석(결함 521)
+- 2026-12-20 루틴을 OID로 찾음: 집계 함수 정의(오버로드된 집계 함수가 읽기 오류였음, 행이 없으면 새로 고치라는 오류), 일반 드라이버 "PostgreSQL (Old)"
+  연결의 루틴 정의, Dependencies의 루틴 Target Object(결함 523)

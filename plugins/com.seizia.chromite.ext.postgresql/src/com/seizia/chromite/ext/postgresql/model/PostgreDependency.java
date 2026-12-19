@@ -37,6 +37,14 @@ import java.util.List;
 
 /**
 * Dependency
+*
+* 설계: the target object of a routine is found by the dependency's OID ({@link PostgreSchema#getProcedure(DBRProgressMonitor, long)}):
+* the name the query gives ({@code proname}) has no argument types, so it does not tell overloads apart.
+*
+* 변경 이력:
+* - 2026-12-20 Chromite: a routine's target object is found by its OID; the target of a routine was never found (the
+*   routine branch tested the rule type "R" and looked the rule's name up among the routines), and a lookup by name could
+*   not tell overloads apart (defect 523, docs/chromite/postgresql-schema-ddl.md).
 */
 public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DBPImageProvider {
 
@@ -177,8 +185,9 @@ public class PostgreDependency implements PostgreObject, DBPOverloadedObject, DB
                 return DBUtils.findObject(((PostgreTable)tableBase).getIndexes(monitor), name);
             }
             return null;
-        } else if (objectType.startsWith("R")) {
-            return schema.getProcedure(monitor, name);
+        } else if ("p".equals(objectType)) {
+            // A routine (a partitioned table is "p" with the column number): by OID, the name of an overload is ambiguous
+            return schema.getProcedure(monitor, objectId);
         } else if (objectType.startsWith("C")) {
             if (objectType.endsWith("f")) {
                 if (tableBase instanceof PostgreTable) {

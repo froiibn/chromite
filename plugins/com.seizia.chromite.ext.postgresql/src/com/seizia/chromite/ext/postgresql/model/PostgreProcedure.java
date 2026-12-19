@@ -65,8 +65,9 @@ import java.util.stream.Collectors;
  * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
- * by the routine's OID: when the server no longer has it (dropped, or created again under a new OID by another connection) the
- * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed. The refresh reads the
+ * by the routine's OID, an aggregate's ({@code pg_aggregate}) too: its name alone is ambiguous when the name is overloaded. When
+ * the server no longer has it (dropped, or created again under a new OID by another connection) the read fails with
+ * {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed. The refresh reads the
  * routine again by its name and argument types ({@link #hasSameSignature}), which stay when it is created again, and takes the
  * parameters read with it ({@link #setParametersFrom}).
  *
@@ -92,6 +93,10 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: an aggregate that can't be read is the one-line read error comment, with no delimiter after it
  *   ({@link SQLUtils#getStatementEnd}); it was a comment whose message kept its own line breaks (the lines after the first were
  *   SQL) and ended with a ";" inside the comment (defect 521, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: an aggregate's definition is read by its OID, and a definition the OID no longer finds is the error of
+ *   the other routines; it was looked up by name ({@code ?::regproc}), so each of two aggregates of one name with different
+ *   argument types was a read error ("more than one function named"), and a refresh after the aggregate was dropped kept the
+ *   old definition (defect 523, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -564,7 +569,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         return procDDL;
     }
 
-    private void configureAggregateQuery(DBRProgressMonitor monitor) throws DBCException {
+    private void configureAggregateQuery(DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read aggregate function body")) {
             String query = "SELECT (pg_identify_object('pg_proc'::regclass, aggfnoid, 0)).identity,\n" +
                 "aggtransfn::regproc,\n" +
@@ -580,9 +585,9 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                 "FROM pg_aggregate\n" +
                 "LEFT JOIN pg_proc ON pg_proc.oid = pg_aggregate.aggfnoid\n" +
                 "LEFT JOIN pg_operator ON pg_operator.oid = aggsortop\n" +
-                "WHERE aggfnoid = ?::regproc";
+                "WHERE aggfnoid = ?";
             try (JDBCPreparedStatement dbStat = session.prepareStatement(query)) {
-                dbStat.setString(1, getFullyQualifiedName(DBPEvaluationContext.DDL));
+                dbStat.setLong(1, getObjectId());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
                         String fullName = JDBCUtils.safeGetString(dbResult, "identity");
@@ -677,6 +682,9 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                         }
                         aggregateBody.append("\n)");
                         body = aggregateBody.toString();
+                    } else {
+                        // No row: the aggregate was dropped, or dropped and created again under a new OID, since it was read
+                        throw PostgreUtils.makeDefinitionNotFoundError(this);
                     }
                 }
             }
