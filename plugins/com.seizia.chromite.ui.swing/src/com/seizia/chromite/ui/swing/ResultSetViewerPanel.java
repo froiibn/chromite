@@ -250,6 +250,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  * - 2026-12-19 레코드 보기의 값 칸이 표의 표시 설정으로 그려짐({@code RecordSource.getDisplayOptions}, 결함 486,
  *   docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-19 레코드 보기·텍스트 보기(결과 영역의 Text 탭 포함)의 정렬이 표의 판단({@link ResultSetGrid#isRightAligned})을 따름: 숫자
+ *   열의 자료형만 보고 숫자·날짜 오른쪽 정렬 설정을 보지 않았다 (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -639,7 +641,7 @@ final class ResultSetViewerPanel extends JPanel {
     String formatText() {
         ResultSetTextView.Source source = new TextSource();
         JTable table = source.getTable();
-        return table == null ? "" : ResultSetTextView.format(table, source::isNumeric); //$NON-NLS-1$
+        return table == null ? "" : ResultSetTextView.format(table, source::isRightAligned); //$NON-NLS-1$
     }
 
     /**
@@ -3854,6 +3856,11 @@ final class ResultSetViewerPanel extends JPanel {
         }
 
         @Override
+        public boolean isRightAligned(int column) {
+            return grid != null && grid.isRightAligned(column);
+        }
+
+        @Override
         public boolean isEditable(int row, int column) {
             // LOB cells are edited in the value panel, as in the grid
             ResultSetEditModel editModel = fetched.editModel();
@@ -3910,9 +3917,8 @@ final class ResultSetViewerPanel extends JPanel {
         }
 
         @Override
-        public boolean isNumeric(int column) {
-            boolean[] numeric = fetched.data().numeric();
-            return column >= 0 && column < numeric.length && numeric[column];
+        public boolean isRightAligned(int column) {
+            return grid != null && grid.isRightAligned(column);
         }
     }
 

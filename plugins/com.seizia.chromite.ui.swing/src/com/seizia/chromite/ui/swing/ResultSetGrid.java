@@ -249,6 +249,8 @@ import java.util.function.Consumer;
  *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  * - 2026-12-19 ENUM 목록의 값이 칸처럼 한 줄로 보임({@code ChoiceCellEditor}, {@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져
  *   "a⏎b"가 "ab"로 보였다 (결함 486, docs/chromite/swing-grid-editing.md "ENUM")
+ * - 2026-12-19 칸 정렬을 {@link #isRightAligned}로 모음: 레코드 보기·텍스트 보기가 같은 판단을 쓴다. 둘은 숫자 열을 늘 오른쪽에 두고
+ *   숫자·날짜 오른쪽 정렬 설정을 보지 않았다 (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -690,7 +692,7 @@ final class ResultSetGrid extends JPanel {
         table.setCellSelectionEnabled(true);
         table.setFillsViewportHeight(true);
         table.getTableHeader().setReorderingAllowed(false);
-        table.setDefaultRenderer(Object.class, new CellRenderer(data.numeric()));
+        table.setDefaultRenderer(Object.class, new CellRenderer());
         // Typing does not start editing: unbound shortcuts (F5, Ctrl+N…) would otherwise open a cell editor first
         table.putClientProperty("JTable.autoStartsEdit", Boolean.FALSE); //$NON-NLS-1$
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE); //$NON-NLS-1$
@@ -2991,13 +2993,17 @@ final class ResultSetGrid extends JPanel {
         }
     }
 
+    /**
+     * Whether a model column's cells are right-aligned (numbers and date/time columns by the display settings). The record
+     * and text views of the same rows ask here, so they align as the grid does.
+     */
+    boolean isRightAligned(int modelColumn) {
+        DBDAttributeBinding binding = modelColumn >= 0 && modelColumn < data.bindings().length ? data.bindings()[modelColumn] : null;
+        boolean[] numeric = data.numeric();
+        return displayOptions.isRightAligned(binding, modelColumn >= 0 && modelColumn < numeric.length && numeric[modelColumn]);
+    }
+
     private final class CellRenderer extends DefaultTableCellRenderer {
-        private final boolean[] numeric;
-
-        CellRenderer(@NotNull boolean[] numeric) {
-            this.numeric = numeric;
-        }
-
         @Override
         public Component getTableCellRendererComponent(
             JTable table,
@@ -3019,9 +3025,7 @@ final class ResultSetGrid extends JPanel {
                 setBorder(UIManager.getBorder("Table.focusCellHighlightBorder")); //$NON-NLS-1$
             }
             int modelColumn = table.convertColumnIndexToModel(column);
-            DBDAttributeBinding binding = modelColumn < data.bindings().length ? data.bindings()[modelColumn] : null;
-            boolean right = displayOptions.isRightAligned(binding, modelColumn < numeric.length && numeric[modelColumn]);
-            setHorizontalAlignment(right ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            setHorizontalAlignment(isRightAligned(modelColumn) ? SwingConstants.RIGHT : SwingConstants.LEFT);
             Font font = table.getFont();
             ResultSetEditModel.Row editRow = editModel != null ? editModel.getRow(table.convertRowIndexToModel(row)) : null;
             if (editRow != null && editRow.state == ResultSetEditModel.RowState.REMOVED) {

@@ -347,8 +347,8 @@ SWT Data Editor › Grid·Appearance 페이지의 표시 항목 중 Swing 결과
 | 한 행 걸러 배경색 | `resultset.show.oddRows` | 끔 | 둘째·넷째… 행 바탕을 `Chromite.Table.oddRowBackground`로. 바꾼 칸 색이 앞선다 |
 | 고른 칸이 있는 행 강조 | `resultset.highlight.selectedRows` | 끔 | 고른 칸이 있는 행의 다른 칸 바탕을 `Chromite.Table.selectedRowBackground`로(바꾼 칸은 섞은 색) |
 | 열 너비를 값에만 맞추기 | `resultset.calc.columnWidthByValues` | 끔 | 처음 너비와 열 너비 맞춤이 머리글 이름 대신 한 글자를 잰다(SWT처럼, 정렬·필터 아이콘 자리는 남음). 긴 이름은 머리글에서 줄임표 |
-| 숫자 오른쪽 정렬 | `resultset.show.rightJustifyNumbers` | 켬 | 숫자 열의 칸 정렬. 끄면 왼쪽 |
-| 날짜·시각 오른쪽 정렬 | `resultset.show.rightJustifyDateTime` | 끔 | 자료형 종류가 DATETIME인 열(날짜, 시각, 타임스탬프). SQLite의 날짜 열처럼 드라이버가 글자로 주는 열은 해당 없음 |
+| 숫자 오른쪽 정렬 | `resultset.show.rightJustifyNumbers` | 켬 | 숫자 열의 칸 정렬. 끄면 왼쪽. 레코드 보기의 값과 텍스트 보기도 같다(`ResultSetGrid.isRightAligned`) |
+| 날짜·시각 오른쪽 정렬 | `resultset.show.rightJustifyDateTime` | 끔 | 자료형 종류가 DATETIME인 열(날짜, 시각, 타임스탬프). SQLite의 날짜 열처럼 드라이버가 글자로 주는 열은 해당 없음. 레코드 보기·텍스트 보기도 같다 |
 | 공백 문자 표시 | `resultset.show.whitespace.characters` | 끔 | 공백 ·, 탭 », 줄바꿈 ¶, 전각 공백 °, 폭 없는 공백 █(SWT `GridCellRenderer`의 표시 글자). 복사·내보내기·편집은 원래 값 |
 
 - 기본값은 지금까지의 Swing 표 모양이다(숫자만 오른쪽 정렬). SWT의 기본값(줄무늬, 행 강조, 날짜 오른쪽 정렬 켬)을 따르면 설정을 바꾸지 않은 사용자의 표가 달라진다.
@@ -1405,6 +1405,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-19 결과 요약을 부록의 행으로 다시 셈(추가함 112, 이미 있음 7, 공급자 속성 7, 규칙상 두지 않음 5, 다음 작업 4, 효과 없음 184, 계 319).
   전 요약(추가함 111, 다음 작업 0, 효과 없음 189)에는 대체 출력 폴더(앱 변경 411)와, 2026-11-08부터 읽는 스마트 커밋 2키·절전 때 닫기·`dictionary.max.rows`가
   빠져 있었다. 페이지별 정리의 Dictionaries 줄도 부록에 맞춤. 부록 뒤에 있던 변경 이력 여덟 항목을 날짜 자리로 옮김(글은 그대로)(앱 변경 461, 문서만).
+- 2026-12-19 "결과 표 표시": 숫자·날짜 오른쪽 정렬이 레코드 보기의 값과 텍스트 보기에도 적용됨(결함 489, `chromite/defect-489-record-view-align`,
+  [swing-result-viewer.md](swing-result-viewer.md) "레코드 보기"). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 

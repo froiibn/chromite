@@ -210,7 +210,9 @@ SWT: `MetaDataPanel`(기준 커밋 `263b8ddb45`의 `ui.editors.data` 번들 `pan
 
 SWT: `PlainTextPresentation`(Ctrl+` switchPresentation).
 
-- 상태 줄 "텍스트"(Ctrl+`, macOS에서도 Control+`: ⌘`는 창 순환)가 표 자리에 고정폭 글자로 열을 맞춘 결과를 보인다(머리글, `-` 줄, 숫자 오른쪽 맞춤, NULL은 `NULL`). 보이는 열과 표의 순서를 따른다.
+- 상태 줄 "텍스트"(Ctrl+`, macOS에서도 Control+`: ⌘`는 창 순환)가 표 자리에 고정폭 글자로 열을 맞춘 결과를 보인다(머리글, `-` 줄, NULL은 `NULL`). 보이는 열과 표의 순서를 따른다.
+  값은 표가 오른쪽에 맞추는 열만 오른쪽에 맞춘다(`ResultSetGrid.isRightAligned`: Options > Query Results의 "숫자 오른쪽 정렬"·"날짜·시각 오른쪽 정렬",
+  SWT `PlainTextFormatter`도 같은 두 설정). 결과 영역의 Text 탭도 같은 글이다.
 - 열 너비는 가장 긴 값까지 최대 255자(SWT 기본), 한글·한자는 두 칸으로 센다. 20,000행까지 쓴다. 읽기 전용이고 골라 복사한다.
   코드 글꼴의 한글 글자 폭이 정확히 영문 두 글자가 아니어서 한글이 든 줄은 화면에서 조금 어긋난다(복사한 글은 맞음, 2026-11-08 PostgreSQL에서 확인).
 
@@ -383,3 +385,5 @@ SWT: `GoToErrorAction`, `ErrorPresentation`.
   (앱 변경 452, P03, `chromite/port-grid-display-settings`, 위 "열 고정"). "남긴 것"과 upstream 대비 변경점을 고침.
 - 2026-12-19 결과 안 바꾸기(B-R25, 결정 D28): 찾기 줄에 Ctrl+H 바꾸기 줄(바꾸기·모두 바꾸기), 단어 단위·정규식·선택 영역에서. 바꾼 칸은 저장 전 편집
   (`ResultSetGrid.replaceCellTexts`). 오른쪽 클릭 "바꾸기"(앱 변경 458, P42, `chromite/port-grid-find-replace`, 위 "결과 안 찾기와 바꾸기").
+- 2026-12-19 텍스트 보기의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름: 숫자 열은 늘 오른쪽, 날짜는 늘 왼쪽이었다(결함 489,
+  `chromite/defect-489-record-view-align`, 위 "텍스트 보기"). 회귀 테스트는 실행하지 않았다.

@@ -21,7 +21,6 @@ import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.data.DBDAttributeBinding;
 import org.jkiss.utils.CommonUtils;
 
@@ -46,7 +45,8 @@ import java.util.Locale;
  * 동안만 보이고 편집이 끝나는 모든 길이 지나는 {@code JTable.removeEditor}에서 지운다. Ctrl+S는 표의 변경을 저장한다.
  * 편집 글자에 줄바꿈이 있는 값은 표처럼 칸에서 고치지 않고 F2·두 번 누르기가 값 패널을 연다: 칸 편집기는 한 줄이라 줄바꿈을 공백으로 바꿔 저장한다.
  * 값 칸의 글자는 표의 칸과 같은 한 줄 글자다({@link ResultSetDisplayOptions#toCellText}, 표가 만들어질 때 읽은 표시 설정): 같은 행을 세워 보이는
- * 것이라 공백 문자 표시도 표를 따른다(SWT 레코드 모드는 같은 표 그리기였다).
+ * 것이라 공백 문자 표시도 표를 따른다(SWT 레코드 모드는 같은 표 그리기였다). 값의 정렬도 표의 판단({@link Source#isRightAligned})이라
+ * 숫자·날짜 오른쪽 정렬 설정을 따른다.
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-result-viewer.md "레코드 보기")
@@ -65,6 +65,8 @@ import java.util.Locale;
  *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
  * - 2026-12-19 값 칸이 표의 공백 문자 표시 설정을 따름({@link Source#getDisplayOptions}): 줄바꿈만 공백으로 바꾸고 설정을 보지 않았다
  *   (결함 486, docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-19 값의 정렬이 표의 숫자·날짜 오른쪽 정렬 설정을 따름({@link Source#isRightAligned}): 숫자는 늘 오른쪽, 날짜는 늘 왼쪽이었다
+ *   (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetRecordView extends JPanel {
 
@@ -92,6 +94,11 @@ final class ResultSetRecordView extends JPanel {
          */
         @NotNull
         ResultSetDisplayOptions getDisplayOptions();
+
+        /**
+         * Whether the grid right-aligns the column's cells ({@link ResultSetGrid#isRightAligned}).
+         */
+        boolean isRightAligned(int column);
 
         boolean isEditable(int row, int column);
 
@@ -328,8 +335,7 @@ final class ResultSetRecordView extends JPanel {
             // A value as the grid shows its cell (one line, whitespace signs by the grid's setting); names and types on one line
             text = column == COLUMN_VALUE && !isNull ? source.getDisplayOptions().toCellText(text) : text.replace('\r', ' ').replace('\n', ' ');
             super.getTableCellRendererComponent(recordTable, text, isSelected, hasFocus, line, column);
-            setHorizontalAlignment(column == COLUMN_VALUE && source.getBindings()[line].getDataKind() == DBPDataKind.NUMERIC
-                ? SwingConstants.RIGHT : SwingConstants.LEFT);
+            setHorizontalAlignment(column == COLUMN_VALUE && source.isRightAligned(line) ? SwingConstants.RIGHT : SwingConstants.LEFT);
             if (!isSelected) {
                 boolean secondary = isNull || column == COLUMN_TYPE;
                 setForeground(secondary ? UIManager.getColor("Chromite.secondaryForeground") : recordTable.getForeground()); //$NON-NLS-1$
