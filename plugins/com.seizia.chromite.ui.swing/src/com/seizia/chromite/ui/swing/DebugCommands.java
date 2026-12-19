@@ -19,8 +19,6 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.debug.DBGController;
 import com.seizia.chromite.debug.DBGControllerFactory;
 import com.seizia.chromite.debug.DBGPrivilegeException;
-import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
@@ -57,6 +55,8 @@ import java.util.function.Supplier;
  * - 2026-11-07 최초 작성 (docs/chromite/procedure-debugger.md)
  * - 2026-11-07 Oracle 디버거: 디버그 컴파일 질문, 권한 안내, 탭 열쇠에 루틴 이름·입력 형식
  * - 2026-11-08 디버그 컴파일 확인은 컴파일 / 취소 단추(취소가 기본) (docs/chromite/swing-frontend.md "실행 확인의 기본 단추")
+ * - 2026-12-19 오류 창의 루틴 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName}). 탭 열쇠에도 같은 이름이
+ *   들어가지만 열쇠는 전에도 입력 형식으로 오버로드를 갈랐다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class DebugCommands {
 
@@ -104,7 +104,7 @@ final class DebugCommands {
         if (factory == null) {
             return;
         }
-        String routineName = DBUtils.getObjectFullName(routine, DBPEvaluationContext.UI);
+        String routineName = ObjectExplorerPanel.getObjectFullName(routine);
         OpenInfo info;
         try {
             info = ProgressDialog.runTask(DebugMessages.debug_progress_open, monitor -> {

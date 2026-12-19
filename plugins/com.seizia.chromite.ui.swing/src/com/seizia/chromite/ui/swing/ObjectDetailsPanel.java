@@ -20,10 +20,8 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
-import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPNamedObject;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
@@ -145,6 +143,8 @@ import java.util.stream.Stream;
  *   다시 읽기 전 취소)대로 고침. 전에는 두 길 모두 행을 잡아 둔다고 적었다 (앱 변경 #310)
  * - 2026-12-19 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 사건이면 DDL 탭을 다시 읽음(그때 보이지 않던 DDL 탭은 다시 보일 때). 열린
  *   문서의 DDL 탭이 그 이름을 바꾸기 전의 글을 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-19 탭 설명과 DDL 탭 머리글의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#addOverloadArguments}): 전에는
+ *   PostgreSQL {@code s.f}의 오버로드 문서가 모두 같은 설명이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -304,7 +304,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     @NotNull
     @Override
     public String getToolTip() {
-        return NLS.bind(ObjectExplorerMessages.oe_details_tooltip, node.getNodeFullName(), node.getDataSourceContainer().getName());
+        DBSObject object = node.getObject();
+        String fullName = object == null ? node.getNodeFullName() : ObjectExplorerPanel.addOverloadArguments(object, node.getNodeFullName());
+        return NLS.bind(ObjectExplorerMessages.oe_details_tooltip, fullName, node.getDataSourceContainer().getName());
     }
 
     @NotNull
@@ -1252,7 +1254,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                         String ddl = ObjectScripts.generateCreate(monitor, object);
                         SwingUtilities.invokeLater(() -> {
                             if (loadSerial == serial && !disposed) {
-                                setContent(new DdlViewerPanel(node.getDataSourceContainer(), DBUtils.getObjectFullName(object, DBPEvaluationContext.UI),
+                                setContent(new DdlViewerPanel(node.getDataSourceContainer(), ObjectExplorerPanel.getObjectFullName(object),
                                     ddl, ObjectExplorerPanel.createDdlFormats(object)));
                             }
                         });

@@ -29,7 +29,6 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -85,9 +84,10 @@ import java.util.function.Consumer;
  *     <li>노드가 없거나 풀리지 않는 항목(PostgreSQL 파티션 등)은 표에 넣지 않고, 연결마다 그 수를 상태 줄에 적는다. 모델의 최대 결과 수는
  *     이런 항목도 세므로, 보이는 행이 {@value #MAX_RESULTS}개를 넘는지 알 때까지 빠진 수만큼 늘려 다시 찾는다(찾기 질의는 그대로).
  *     더 있으면 상태 줄에 처음 {@value #MAX_RESULTS}개만 보인다고 적는다.</li>
- *     <li>전체 이름 칸은 한정 이름이다. 오버로드된 루틴({@link DBPOverloadedObject})은 이름 칸(노드 이름)처럼 인자 목록을 붙여
- *     오버로드끼리 다르게 보인다.</li>
+ *     <li>전체 이름 칸은 한정 이름이다. 오버로드된 루틴은 이름 칸(노드 이름)처럼 인자 목록을 붙여 오버로드끼리 다르게 보인다
+ *     ({@link ObjectExplorerPanel#getObjectFullName}, 삭제 확인 등 다른 화면과 같은 이름).</li>
  *     <li>결과를 두 번 누르거나 Enter를 누르면 Object Explorer가 그 노드까지 펼쳐 고른다({@code ObjectExplorerPanel#revealNode}).</li>
+ *     <li>이름·종류·연결 줄은 탭이 좁으면 다음 줄로 넘기고 그만큼 높아진다({@link WrapFlowLayout}): 찾기 단추와 체크 상자가 늘 보인다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -96,6 +96,8 @@ import java.util.function.Consumer;
  * - 2026-11-07 오류 문구를 {@link ErrorText}로 만듦(클래스 이름이 화면에 나오지 않게, docs/chromite/swing-frontend.md "오류 문구")
  * - 2026-12-19 빠진 항목 수와 최대 행 수에 걸린 것을 상태 줄에 적고, 최대 행 수는 보이는 행만 셈. 오버로드된 루틴의 전체 이름에
  *   인자 목록을 붙임 (결함 493)
+ * - 2026-12-19 전체 이름은 {@link ObjectExplorerPanel#getObjectFullName}으로 만듦(삭제 확인·탭 설명과 같은 도우미). 폼 줄이 좁은 폭에서
+ *   넘긴 줄만큼 높아짐: FlowLayout은 넘겨도 한 줄 높이를 알려 찾기 단추가 잘렸다 (결함 494)
  */
 final class ObjectSearchPanel extends JPanel implements ToolDocument {
 
@@ -227,7 +229,7 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
         fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
         fieldConstraints.insets = new Insets(UIScale.scale(2), 0, UIScale.scale(2), 0);
 
-        JPanel nameRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(6), 0));
+        JPanel nameRow = new JPanel(new WrapFlowLayout(UIScale.scale(6)));
         nameRow.setOpaque(false);
         nameRow.add(nameField);
         nameRow.add(matchCombo);
@@ -236,7 +238,7 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
         form.add(new JLabel(ConnectionMessages.search_label_name), labelConstraints);
         form.add(nameRow, fieldConstraints);
 
-        JPanel typesRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(10), 0));
+        JPanel typesRow = new JPanel(new WrapFlowLayout(UIScale.scale(10)));
         typesRow.setOpaque(false);
         for (TypeGroup group : TypeGroup.values()) {
             JCheckBox check = new JCheckBox(group.label, group != TypeGroup.OTHER);
@@ -250,7 +252,7 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
         form.add(new JLabel(ConnectionMessages.search_label_types), labelConstraints);
         form.add(typesRow, fieldConstraints);
 
-        JPanel connectionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UIScale.scale(10), 0));
+        JPanel connectionsRow = new JPanel(new WrapFlowLayout(UIScale.scale(10)));
         connectionsRow.setOpaque(false);
         DBPProject project = DBWorkbench.getPlatform().getWorkspace().getActiveProject();
         if (project != null) {
@@ -475,7 +477,8 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
                 } else {
                     // The node's type (e.g. "View"): the search type can be broader (PostgreSQL finds views as tables)
                     String type = CommonUtils.isEmpty(node.getNodeTypeLabel()) ? reference.getObjectType().getTypeName() : node.getNodeTypeLabel();
-                    results.add(new Result(node, CommonUtils.notEmpty(type), getFullName(object), container.getName()));
+                    results.add(new Result(node, CommonUtils.notEmpty(type), ObjectExplorerPanel.getObjectFullName(object),
+                        container.getName()));
                 }
             }
             if (limited || references.size() < limit || monitor.isCanceled()) {
@@ -483,25 +486,6 @@ final class ObjectSearchPanel extends JPanel implements ToolDocument {
             }
             limit += notShown;
         }
-    }
-
-    /**
-     * The qualified name; an overloaded routine also gets the argument list of its node name ({@link DBPOverloadedObject},
-     * e.g. PostgreSQL {@code s.f(int4)}), so that overloads differ here as they do in the Name column.
-     */
-    @NotNull
-    private static String getFullName(@NotNull DBSObject object) {
-        String fullName = DBUtils.getObjectFullName(object, DBPEvaluationContext.UI);
-        if (object instanceof DBPOverloadedObject overloaded) {
-            String overloadedName = overloaded.getOverloadedName();
-            // The overloaded name is the name, plain or quoted, followed by the arguments
-            for (String name : List.of(object.getName(), DBUtils.getQuotedIdentifier(object))) {
-                if (overloadedName.length() > name.length() && overloadedName.startsWith(name)) {
-                    return fullName + overloadedName.substring(name.length());
-                }
-            }
-        }
-        return fullName;
     }
 
     private void stopSearch() {

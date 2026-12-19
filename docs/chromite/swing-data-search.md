@@ -154,3 +154,6 @@ SWT는 그 테이블 전체를 로그에만 남기고 건너뛰었다. 테이블
 ## 변경 이력
 
 - 2026-11-08 최초 작성: Search Data… 문서 탭, `DataSearch` 모델, 매개 변수 쿼리, 자기 자동 커밋 컨텍스트, 결과에서 행 열기 (`chromite/data-search`)
+- 2026-12-19 찾기·옵션 줄이 좁은 탭에서 다음 줄로 넘긴 만큼 높아짐(`WrapFlowLayout`, Find Objects와 같음, [swing-admin-tools.md](swing-admin-tools.md) "Find Objects").
+  전에는 패널 폭 약 560 이하에서 Rows per table, 460 이하에서 Search 단추가 잘렸다(고친 빌드에서 두 줄을 옛 `FlowLayout`으로 되돌려 재현). 380·460·560·700·900에서 모두 보임을 확인(영어·한국어, 결함 494).
+  회귀 테스트는 실행하지 않았다.

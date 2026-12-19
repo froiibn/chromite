@@ -509,7 +509,7 @@ SWT 메타데이터 검색(`plugins/com.seizia.chromite.ui.search/.../SearchMeta
   보일 행이 500개를 넘으면 처음 500개만 보이고 상태 줄에 "only the first 500 shown"을 적는다. SWT도 노드가 없는 항목을 말없이 빼고 모델의
   최대 결과 수를 그대로 썼다.
 - 범위: 탭을 열 때 고른 노드의 스키마·데이터베이스(`DBSStructContainer`)를 `setParentObject`로 넘긴다(SWT와 같음). 그 연결에만 적용한다.
-- 결과: 이름(탐색기 아이콘), 종류, 전체 이름, 연결. 전체 이름은 한정 이름(`DBUtils.getObjectFullName`)이고, 오버로드된 루틴
+- 결과: 이름(탐색기 아이콘), 종류, 전체 이름, 연결. 전체 이름은 한정 이름(`ObjectExplorerPanel#getObjectFullName`, 삭제 확인 등과 같은 도우미)이고, 오버로드된 루틴
   (`DBPOverloadedObject`, PostgreSQL 함수·프로시저·집계)은 이름 칸(노드 이름 `getOverloadedName`)의 인자 목록을 붙여 `s.f(int4)`, `s.f(text)`처럼
   서로 다르게 보인다. SWT 결과는 노드 이름의 나무(연결 › 데이터베이스 › 스키마 › `f(int4)`)였다. 오버로드가 없는 DB(SQL Server의 번호 붙은 프로시저도
   모델과 탐색기에서 하나다)는 전과 같다. 두 번 누르거나 Enter를 누르면 Object Explorer를 보이고 그 노드까지 펼쳐 고른다
@@ -517,6 +517,13 @@ SWT 메타데이터 검색(`plugins/com.seizia.chromite.ui.search/.../SearchMeta
   Object Explorer는 연 서버만 보이므로([swing-registered-servers.md](swing-registered-servers.md)), 결과의 서버가 아직 없으면 Registered Servers의
   "Object Explorer" 명령처럼 그 서버를 먼저 Object Explorer에 넣고(맨 아래) 서버 목록을 다시 읽은 뒤 이어서 펼친다.
   없는 서버의 결과에서 조용히 멈추지 않게 하려는 것이다. 되돌리기: `revealNode`의 서버 넣기 분기를 지우면 Object Explorer에 있는 서버의 결과만 펼친다.
+- 좁은 탭: 이름·종류·연결 줄은 `WrapFlowLayout`이다. 탭 폭에 들어가지 않는 단추·체크 상자는 다음 줄로 넘기고 줄이 그만큼 높아진다. 전에는 `FlowLayout`이
+  넘긴 줄을 그리면서도 한 줄 높이만 알려, GridBag 폼이 한 줄 높이만 주어 넘긴 것이 잘려 보이지 않았다(영어에서 패널 폭 약 600 이하에서 Search 단추와
+  "Other objects", 한국어에서도 같은 폭에서 찾기 단추). 폭은 폼이 줄을 배치한 뒤에야 알므로, 높이를 잰 폭과 배치한 폭이 다르면 한 번 더 배치한다
+  (줄 폭은 폼의 칸 폭이라 두 번째에 멈춘다). Find Data([swing-data-search.md](swing-data-search.md))의 찾기·옵션 줄도 같다.
+  확인(2026-12-19, 결함 494, 앱 안 테스트 에이전트, 150 %): 패널 폭 1086·886·786·686·606·526·446에서, 전에는 606 이하에서 Search가 줄 밖(`hidden`)이고
+  종류 상자 1~2개가 잘렸고, 후에는 모든 폭에서 Search·Case sensitive·종류·연결 상자가 다 보였다(한국어 같음). 메인 창 폭 900의 실제 탭(패널 폭 278)에서도
+  Search가 보였다. 좁은 창에서 10초 동안 쉬는 CPU는 0.1초 남짓으로, 다시 배치가 되풀이되지 않는다.
 
 ## Altibase 잠금 (2026-11-08)
 
@@ -824,3 +831,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   검사(DBCC CHECKDB, CHECK TABLE, VALIDATE STRUCTURE)는 실행(앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
 - 2026-12-19 Find Objects: 노드가 없어 빠진 항목 수와 최대 행 수에 걸린 것을 상태 줄에 적고, 최대 행 수는 보이는 행만 센다. 오버로드된 루틴의
   전체 이름에 인자 목록을 붙인다(결함 493, 위 "Find Objects").
+- 2026-12-19 Find Objects: 전체 이름을 `ObjectExplorerPanel#getObjectFullName`으로 만든다(삭제 확인 등과 같은 도우미). 이름·종류·연결 줄이 좁은 폭에서
+  넘긴 줄만큼 높아져 Search 단추가 잘리지 않는다(`WrapFlowLayout`, 결함 494, 위 "Find Objects"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Find Objects·Find Data 폼 배치).

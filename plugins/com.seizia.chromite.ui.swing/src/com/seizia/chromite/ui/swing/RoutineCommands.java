@@ -19,8 +19,6 @@ package com.seizia.chromite.ui.swing;
 import com.seizia.chromite.ext.oracle.model.OraclePackage;
 import com.seizia.chromite.ext.oracle.model.OracleProcedurePackaged;
 import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBPEvaluationContext;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.admin.oracle.OracleCompileErrors;
 import com.seizia.chromite.model.admin.routines.ProcedureCallScript;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -72,6 +70,8 @@ import java.util.regex.Pattern;
  *   ({@link SourceScripts#generateAlter}) (같은 문서 같은 절)
  * - 2026-11-29 위 질문과 주 세션 옮기기를 지움: 세 명령의 창이 루틴(패키지, 개체)의 DB/스키마에서 열린다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-19 Execute Procedure 창 제목의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName})
+ *   (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class RoutineCommands {
 
@@ -131,7 +131,7 @@ final class RoutineCommands {
         if (parameters == null) {
             return;
         }
-        ExecuteProcedureDialog.Result result = ExecuteProcedureDialog.show(parent, DBUtils.getObjectFullName(procedure, DBPEvaluationContext.UI),
+        ExecuteProcedureDialog.Result result = ExecuteProcedureDialog.show(parent, ObjectExplorerPanel.getObjectFullName(procedure),
             parameters, ProcedureCallScript.capturesOutputs(procedure));
         if (result == null) {
             return;

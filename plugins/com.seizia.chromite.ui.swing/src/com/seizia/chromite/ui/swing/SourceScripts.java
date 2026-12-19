@@ -41,7 +41,6 @@ import com.seizia.chromite.ext.postgresql.model.PostgreMaterializedView;
 import com.seizia.chromite.ext.postgresql.model.PostgreTablePolicy;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
-import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
@@ -196,6 +195,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * - 2026-12-19 {@link #generateAlter}: 정의를 새로 읽기 옵션({@link DBPScriptObject#OPTION_REFRESH})으로 읽어 서버의 지금 글로 만든다.
  *   모델이 처음 읽은 글을 두어, PostgreSQL에서 테이블·스키마 이름을 바꾼 뒤 연 Modify가 옛 이름을 써서 트리거를 지우고 옛 테이블에 만들다
  *   실패했다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-19 수정할 수 없음·정의 없음·스크립트 없음 오류의 이름에 오버로드된 루틴의 인자 목록을 붙임({@link ObjectExplorerPanel#getObjectFullName})
+ *   (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  */
 final class SourceScripts {
 
@@ -301,7 +302,7 @@ final class SourceScripts {
         DBEObjectEditor<DBSObject> editor = getObjectEditor(object);
         ObjectPropertyDescriptor property = getSourceProperty(object.getClass());
         if (dataSource == null || editor == null || property == null) {
-            throw new DBException(NLS.bind(SourceEditMessages.source_error_not_modifiable, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
+            throw new DBException(NLS.bind(SourceEditMessages.source_error_not_modifiable, ObjectExplorerPanel.getObjectFullName(object)));
         }
         DBCExecutionContext context = getObjectContext(monitor, object);
         // Reads the definition as the SWT source tab shows it (SQLSourceViewer#getSourceOptions); the object managers build
@@ -314,7 +315,7 @@ final class SourceScripts {
         // it has no definition to apply (SQL Server: a comment where the ALTER goes; managers that drop first would drop only)
         if (!monitor.isCanceled() && (CommonUtils.isEmptyTrimmed(source)
             || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(dataSource.getSQLDialect(), source)))) {
-            throw new DBException(NLS.bind(SourceEditMessages.source_error_no_definition, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
+            throw new DBException(NLS.bind(SourceEditMessages.source_error_no_definition, ObjectExplorerPanel.getObjectFullName(object)));
         }
 
         AbstractCommandContext commandContext = new AbstractCommandContext(context, false) {
@@ -340,7 +341,7 @@ final class SourceScripts {
             throw new DBInterruptedException("Script generation canceled");
         }
         if (actions.isEmpty()) {
-            throw new DBException(NLS.bind(SourceEditMessages.source_error_no_script, DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
+            throw new DBException(NLS.bind(SourceEditMessages.source_error_no_script, ObjectExplorerPanel.getObjectFullName(object)));
         }
         return renderScript(dataSource, getDatabaseSwitch(object), actions);
     }
