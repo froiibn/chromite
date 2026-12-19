@@ -32,6 +32,7 @@ import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.sql.generator.SQLGeneratorKindLiteral;
 import com.seizia.chromite.model.struct.*;
 import org.jkiss.utils.CommonUtils;
 
@@ -44,8 +45,16 @@ import java.util.Map;
 
 /**
  * SQL Server data type
+ *
+ * 설계: SQL 생성 틀의 값 자리({@link SQLGeneratorKindLiteral})에는 형식이 자기 데이터 종류의 리터럴을 받는지 답한다.
+ * uniqueidentifier는 모델에서 문자 종류지만 {@code ''}를 거절하므로 받지 않는다고 답하고, 별칭 형식은 시스템 형식대로 답한다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: uniqueidentifier(그 위의 별칭 형식 포함) 열의 틀 자리를 {@code NULL}로. {@code ''}로 INSERT·UPDATE·DELETE 틀이
+ *   8169로 실패했다 (결함 477, docs/chromite/swing-explorer-object-actions.md "SQL 생성 틀이 실행되도록")
  */
-public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity {
+public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
+    SQLGeneratorKindLiteral {
 
     private static final Log log = Log.getLog(SQLServerDataType.class);
 
@@ -160,6 +169,16 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             return getDataSource().getSystemDataType(systemTypeId);
         }
         return this;
+    }
+
+    /**
+     * Whether false, 0 or '' (the literal of the type's data kind) is a value of the type. uniqueidentifier is a string to the
+     * model but refuses '' (8169); an alias type answers as its system type. The other string and numeric types take it.
+     */
+    @Override
+    public boolean takesKindLiteral() {
+        SQLServerDataType systemType = getSystemDataType();
+        return systemType == null || !SQLServerConstants.TYPE_UNIQUEIDENTIFIER.equalsIgnoreCase(systemType.getName());
     }
 
     public SQLServerDatabase getContainer() {
