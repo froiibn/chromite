@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.sql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.edit.*;
 import com.seizia.chromite.model.edit.prop.*;
@@ -54,6 +55,8 @@ import java.util.Map;
  * - 2026-11-08 Chromite: 합쳐진 이름 바꾸기 명령({@code ObjectRenameCommand.merge})이 첫 명령의 옛 이름을 이어받음. 객체 이름이 이미
  *   새 이름으로 바뀐 뒤에 만들어져 옛 이름과 새 이름이 같아졌고, 명령 대기열을 다시 만들면(다른 편집 뒤의 스크립트·저장) 이름 바꾸기
  *   문장이 빠졌다 (docs/chromite/swing-table-designer.md "저장된 열 이름 바꾸기")
+ * - 2026-12-20 Chromite: {@link ColumnsReadException}, 명령의 {@code getPersistActions}가 선언에서 나온 그 오류를 다시 던짐. 키·외래 키의
+ *   열을 읽지 못하면 빈 열 목록({@code PRIMARY KEY ()})을 썼다 (결함 514, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
         extends AbstractObjectManager<OBJECT_TYPE>
@@ -378,6 +381,52 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
 
     }
 
+    /**
+     * The columns of a key or foreign key could not be read while its declaration was written. Written anyway, the
+     * declaration had an empty column list ({@code PRIMARY KEY ()}) and the DDL failed when it was run, so the DDL stops
+     * with this error instead. (An index read from the database is a comment instead, a new index this error:
+     * {@code SQLIndexManager}.)
+     * <p>
+     * The declaration methods ({@link SQLObjectEditor#getNestedDeclaration}, the index manager's create actions) are
+     * overridden by the drivers without {@code throws DBException}: the managers throw it unchecked, inside a
+     * {@link DBRuntimeException} ({@link #carry}), and the commands' {@code getPersistActions} throw it again as it is
+     * ({@link #carried}). It is not a part of the table that could not be listed, so the table DDL does not turn it into a
+     * comment
+     * ({@code SQLTableManager#getTableDDL}).
+     */
+    public static final class ColumnsReadException extends DBException {
+        public static final String COLUMNS = "columns"; //$NON-NLS-1$
+        public static final String REFERENCED_COLUMNS = "referenced columns"; //$NON-NLS-1$
+
+        private ColumnsReadException(@NotNull String message, @Nullable Throwable cause) {
+            super(message, cause);
+        }
+
+        /**
+         * @param columns {@link #COLUMNS} or {@link #REFERENCED_COLUMNS}
+         * @param object  the key, foreign key or index
+         * @param cause   the read error; null when the read gave no columns
+         */
+        @NotNull
+        public static DBRuntimeException carry(@NotNull String columns, @NotNull DBSObject object, @Nullable DBException cause) {
+            DBSObject table = object.getParentObject();
+            String message = "Can't read the " + columns + " of " + object.getName()
+                + (table == null ? "" : " in " + DBUtils.getObjectFullName(table, DBPEvaluationContext.UI));
+            return new DBRuntimeException(message, new ColumnsReadException(message, cause));
+        }
+
+        /**
+         * The error {@link #carry} put in a runtime exception; any other runtime exception is thrown as it is.
+         */
+        @NotNull
+        static ColumnsReadException carried(@NotNull DBRuntimeException error) {
+            if (error.getCause() instanceof ColumnsReadException columnsError) {
+                return columnsError;
+            }
+            throw error;
+        }
+    }
+
     //////////////////////////////////////////////////
     // Command objects
 
@@ -406,8 +455,12 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @Override
         public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) throws DBException {
             List<DBEPersistAction> actions = new ArrayList<>();
-            addObjectModifyActions(monitor, executionContext, actions, this, options);
-            addObjectExtraActions(monitor, executionContext, actions, this, options);
+            try {
+                addObjectModifyActions(monitor, executionContext, actions, this, options);
+                addObjectExtraActions(monitor, executionContext, actions, this, options);
+            } catch (DBRuntimeException e) {
+                throw ColumnsReadException.carried(e);
+            }
             return actions.toArray(new DBEPersistAction[0]);
         }
 
@@ -478,8 +531,12 @@ public abstract class SQLObjectEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
             @NotNull Map<String, Object> options
         ) throws DBException {
             List<DBEPersistAction> actions = new ArrayList<>();
-            addObjectCreateActions(monitor, executionContext, actions, this, options);
-            addObjectExtraActions(monitor, executionContext, actions, this, options);
+            try {
+                addObjectCreateActions(monitor, executionContext, actions, this, options);
+                addObjectExtraActions(monitor, executionContext, actions, this, options);
+            } catch (DBRuntimeException e) {
+                throw ColumnsReadException.carried(e);
+            }
             return actions.toArray(new DBEPersistAction[0]);
         }
 

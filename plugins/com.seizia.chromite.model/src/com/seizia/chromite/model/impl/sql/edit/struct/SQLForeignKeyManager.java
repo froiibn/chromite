@@ -47,6 +47,15 @@ import java.util.Map;
 
 /**
  * JDBC foreign key manager
+ *
+ * 설계: a foreign key whose own or referenced columns can't be read (an error), or a foreign key read from the database
+ * that has none of them, stops the DDL with {@link ColumnsReadException} instead of writing an empty column list
+ * ({@code FOREIGN KEY () REFERENCES <?>()}), which fails when it is run. A new foreign key in an editor keeps the empty
+ * list until its columns are chosen.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the columns that can't be read stop the DDL; the error was only logged and the column list left empty
+ *   (defect 514, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableConstraint & DBSTableForeignKey, TABLE_TYPE extends AbstractTable>
     extends SQLObjectEditor<OBJECT_TYPE, TABLE_TYPE>
@@ -115,10 +124,10 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
         }
         decl.append(foreignKey.getConstraintType().getName().toUpperCase(Locale.ENGLISH)) //$NON-NLS-1$
             .append(" ("); //$NON-NLS-1$
+        boolean firstColumn = true;
         try {
             // Get columns using void monitor
             final Collection<? extends DBSEntityAttributeRef> columns = command.getObject().getAttributeReferences(new VoidProgressMonitor());
-            boolean firstColumn = true;
             for (DBSEntityAttributeRef constraintColumn : CommonUtils.safeCollection(columns)) {
                 final DBSEntityAttribute attribute = constraintColumn.getAttribute();
                 if (!firstColumn) decl.append(","); //$NON-NLS-1$
@@ -128,7 +137,11 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
                 }
             }
         } catch (DBException e) {
-            log.error("Can't obtain reference attributes", e);
+            throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, foreignKey, e);
+        }
+        // A foreign key read from the database has columns: none means they were not read (a column the cache does not have yet)
+        if (firstColumn && foreignKey.isPersisted()) {
+            throw ColumnsReadException.carry(ColumnsReadException.COLUMNS, foreignKey, null);
         }
         final DBSEntityConstraint refConstraint = foreignKey.getReferencedConstraint();
 
@@ -136,9 +149,9 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
             refConstraint == null ? "<?>" : DBUtils.getEntityScriptName(refConstraint.getParentObject(), options);
 
         decl.append(") REFERENCES ").append(refTableName).append("("); //$NON-NLS-1$ //$NON-NLS-2$
+        firstColumn = true;
         if (refConstraint instanceof DBSEntityReferrer) {
             try {
-                boolean firstColumn = true;
                 List<? extends DBSEntityAttributeRef> columns = ((DBSEntityReferrer) refConstraint).getAttributeReferences(new VoidProgressMonitor());
                 for (DBSEntityAttributeRef constraintColumn : CommonUtils.safeCollection(columns)) {
                     if (!firstColumn) decl.append(","); //$NON-NLS-1$
@@ -149,8 +162,12 @@ public abstract class SQLForeignKeyManager<OBJECT_TYPE extends AbstractTableCons
                     }
                 }
             } catch (DBException e) {
-                log.error("Can't obtain ref constraint reference attributes", e);
+                throw ColumnsReadException.carry(ColumnsReadException.REFERENCED_COLUMNS, foreignKey, e);
             }
+        }
+        // Also when the referenced key is not known ("<?>"), which only a new foreign key in an editor may lack
+        if (firstColumn && foreignKey.isPersisted()) {
+            throw ColumnsReadException.carry(ColumnsReadException.REFERENCED_COLUMNS, foreignKey, null);
         }
         decl.append(")"); //$NON-NLS-1$
         appendUpdateDeleteRule(foreignKey, decl);

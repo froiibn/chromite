@@ -47,11 +47,15 @@ import java.util.*;
  * 설계: {@link #getTableDDL} reads the table's constraints, check constraints, foreign keys and indexes from the server, group
  * by group. Each group, and each index or foreign key whose own check reads the server, is caught on its own: a part that
  * can't be read is written as a one-line comment with the reason and the rest of the DDL follows, so the DDL shows what is
- * missing instead of looking complete.
+ * missing instead of looking complete. The columns of a key or foreign key that can't be read while its declaration is
+ * written are not such a part: that error ({@link ColumnsReadException}) stops the DDL, also where foreign keys are written
+ * one by one. An index whose columns can't be written is a comment of the same form, written by the index manager.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a group or object of the table DDL that can't be read is a comment; the error was only logged and the
  *   group, or the objects after the failing one, were left out (defect 511, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: the column read error of a foreign key written on its own stops the DDL instead of becoming its
+ *   comment; the index manager writes its comment with the same part name (defect 514, docs/chromite/table-ddl-read-errors.md).
  */
 public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_TYPE extends DBSObjectContainer>
     extends SQLStructEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -67,7 +71,8 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
     private static final String PART_FOREIGN_KEYS = "Foreign keys"; //$NON-NLS-1$
     private static final String PART_FOREIGN_KEY = "Foreign key"; //$NON-NLS-1$
     private static final String PART_INDEXES = "Indexes"; //$NON-NLS-1$
-    private static final String PART_INDEX = "Index"; //$NON-NLS-1$
+    // Also the index manager's comment for an index it can't write (SQLIndexManager)
+    static final String PART_INDEX = "Index"; //$NON-NLS-1$
 
     @Override
     public long getMakerOptions(@NotNull DBPDataSource dataSource) {
@@ -287,10 +292,14 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
                             if (cmdActions != null) {
                                 Collections.addAll(actions, cmdActions);
                             }
+                        } catch (ColumnsReadException e) {
+                            throw e;
                         } catch (DBException e) {
                             addReadError(actions, table, PART_FOREIGN_KEY + " " + foreignKey.getName(), e);
                         }
                     }
+                } catch (ColumnsReadException e) {
+                    throw e;
                 } catch (DBException e) {
                     addReadError(actions, table, PART_FOREIGN_KEYS, e);
                 }

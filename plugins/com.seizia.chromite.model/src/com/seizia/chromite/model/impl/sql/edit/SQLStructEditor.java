@@ -20,6 +20,7 @@ package com.seizia.chromite.model.impl.sql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.*;
@@ -34,6 +35,10 @@ import java.util.*;
 
 /**
  * JDBC struct editor
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@code StructCreateCommand.getPersistActions} throws the column read error of a nested declaration
+ *   ({@link ColumnsReadException}) as it is (defect 514, docs/chromite/table-ddl-read-errors.md)
  */
 public abstract class SQLStructEditor<OBJECT_TYPE extends DBSObject, CONTAINER_TYPE extends DBSObject>
     extends SQLObjectEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -189,8 +194,12 @@ public abstract class SQLStructEditor<OBJECT_TYPE extends DBSObject, CONTAINER_T
         @Override
         public DBEPersistAction[] getPersistActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull Map<String, Object> options) throws DBException {
             List<DBEPersistAction> actions = new ArrayList<>();
-            addStructObjectCreateActions(monitor, executionContext, actions, this, options);
-            addObjectExtraActions(monitor, executionContext, actions, this, options);
+            try {
+                addStructObjectCreateActions(monitor, executionContext, actions, this, options);
+                addObjectExtraActions(monitor, executionContext, actions, this, options);
+            } catch (DBRuntimeException e) {
+                throw ColumnsReadException.carried(e);
+            }
             return actions.toArray(new DBEPersistAction[0]);
         }
     }
