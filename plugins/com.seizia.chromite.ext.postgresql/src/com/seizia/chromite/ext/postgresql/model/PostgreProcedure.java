@@ -108,6 +108,9 @@ import java.util.stream.Collectors;
  *   value with a unit (1d) was written bare, and a list became one name (defect 525, docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-20 Chromite: the object type in SQL is {@link PostgreProcedureKind#getKeyword}; a window function's DROP, COMMENT
  *   ON, ALTER ... OWNER TO / RENAME TO and declaration said WINDOW and failed (defect 526, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: a window function is a window function from prokind = 'w' too; the flag was read from proiswindow only,
+ *   which servers from PostgreSQL 11 no longer have, so the Window property was false and the declaration the app writes left out
+ *   WINDOW (defect 527, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -366,8 +369,11 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         if (dataSource.getServerType().supportsStoredProcedures()) {
             String proKind = JDBCUtils.safeGetString(dbResult, "prokind");
             kind = CommonUtils.valueOf(PostgreProcedureKind.class, proKind, PostgreProcedureKind.f);
+            // From PostgreSQL 11 prokind replaces proisagg and proiswindow
             if (kind == PostgreProcedureKind.a) {
                 isAggregate = true;
+            } else if (kind == PostgreProcedureKind.w) {
+                isWindow = true;
             }
         } else {
             if (isAggregate) {

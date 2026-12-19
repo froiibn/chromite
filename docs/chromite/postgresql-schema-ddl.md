@@ -31,6 +31,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   속성 이름(`any`, `secondary`, `compressed`)으로, `CATEGORY`를 따옴표 없는 글자(소문자가 됨)로 써서 실행되지 않거나 다른 형식이 만들어졌다.
 - Dependencies 탭의 Type 열이 함수·집계 함수·윈도 함수도 "Procedure"였다.
 - 뷰의 DDL 탭, View DDL, Generate SQL ▸ DDL에 뷰의 규칙이 없었다(스키마 DDL에만 있었다).
+- PostgreSQL 11부터 윈도 함수의 속성 Window가 false였고, 앱이 쓰는 선언에 `WINDOW`가 빠졌다. KingbaseES 윈도 함수도 개체 형식을 `WINDOW`로 썼다.
+- INSTEAD OF 트리거가 있는 뷰의 Modify 스크립트가 뷰 문 뒤에 `create trigger`를 다시 써서 "already exists"로 실패했다.
 
 ## 구조
 
@@ -44,9 +46,11 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType.getObjectDefinitionText`(범위) | `pg_range`를 읽어 `SUBTYPE`, 기본이 아닌 `SUBTYPE_OPCLASS`·`COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, PostgreSQL 14부터 `MULTIRANGE_TYPE_NAME`을 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addTriggerActions`, `OPTION_DDL_SKIP_TRIGGERS` | 테이블 DDL의 트리거 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 트리거를 빼고, 루틴 뒤에 같은 메서드로 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addRuleActions`, `OPTION_DDL_SKIP_RULES` | 테이블·뷰 DDL의 규칙 부분(이름 주석 `Table Rules`, 뷰는 `View Rules`). 스키마 DDL은 이 옵션으로 테이블·뷰 DDL에서 규칙을 빼고, 트리거 뒤에 같은 메서드로 쓴다 |
-| `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰 DDL: 뷰 문, 설명, 트리거, 규칙(DDL 원본일 때만, `addRuleActions`), 권한 |
+| `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰 DDL: 뷰 문, 설명, 트리거(`OPTION_DDL_SKIP_TRIGGERS`가 없을 때), 규칙(DDL 원본일 때만, `addRuleActions`), 권한 |
+| `ext.postgresql` | `PostgreViewManager.createOrReplaceViewQuery` | 뷰를 만들거나 바꾸는 문(새 뷰, Modify). 뷰의 정의를 `OPTION_DDL_SKIP_TRIGGERS`로 읽어 뷰 문만 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addPolicyActions`, `OPTION_DDL_SKIP_POLICIES` | 테이블 DDL의 정책 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 정책을 빼고, 규칙 뒤에 같은 메서드로 쓴다. `ENABLE ROW LEVEL SECURITY`는 테이블 DDL에 남는다 |
-| `ext.postgresql` | `PostgreProcedureKind.getKeyword`, `PostgreProcedure.getProcedureTypeName` | SQL 문이 루틴을 부르는 개체 형식: 함수·윈도 함수 `FUNCTION`, 프로시저 `PROCEDURE`, 집계 함수 `AGGREGATE`. 종류의 이름(`Window` 등)은 화면에만 쓴다 |
+| `ext.postgresql` | `PostgreProcedureKind.getKeyword`, `PostgreProcedure.getProcedureTypeName` | SQL 문이 루틴을 부르는 개체 형식: 함수·윈도 함수 `FUNCTION`, 프로시저 `PROCEDURE`, 집계 함수 `AGGREGATE`. 종류의 이름(`Window` 등)은 화면에만 쓴다. KingbaseES(`ext.kingbase`의 `KingbaseProcedure.getProcedureTypeName`)도 같다 |
+| `ext.postgresql` | `PostgreProcedure.isWindow` | 윈도 함수 표시(속성 Window, 선언의 `WINDOW`). PostgreSQL 11 전에는 `proiswindow`, 11부터는 `prokind = 'w'`. KingbaseES(`ext.kingbase`의 `KingbaseProcedure`)도 `prokind = 'w'`이면 윈도 함수다 |
 | `ext.postgresql` | `PostgreProcedure.appendConfigurationInSQL` | 앱이 쓰는 선언(`generateFunctionDeclaration`)의 `SET` 절. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
@@ -83,6 +87,10 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   있는 뷰(`ON INSERT TO v DO INSTEAD …`)를 DDL 탭이나 View DDL로 옮기면 규칙이 빠졌다. 테이블과 같이 DDL 원본(`OPTION_DDL_SOURCE`: DDL 탭,
   View DDL, Generate SQL)일 때만 쓴다. 뷰의 Modify는 이 옵션 없이 뷰 정의를 다시 쓰므로 규칙이 들어가지 않는다(기존 규칙은 `CREATE OR REPLACE
   VIEW`로 바뀌지 않고, `CREATE RULE`을 다시 실행하면 "already exists"로 실패한다).
+- **뷰 Modify에는 뷰 문만.** 트리거도 규칙처럼 `CREATE OR REPLACE VIEW`가 그대로 두므로, Modify 스크립트(`PostgreViewManager.createOrReplaceViewQuery`)는
+  뷰의 정의를 `OPTION_DDL_SKIP_TRIGGERS`로 읽어 트리거를 쓰지 않는다. 전에는 뷰의 트리거가 옵션과 관계없이 늘 뷰 DDL에 붙어, INSTEAD OF 트리거가
+  있는 뷰의 Modify가 뷰를 바꾼 뒤 `create trigger`에서 "already exists"로 실패했다. 트리거를 DDL 원본일 때만 쓰게(테이블처럼) 바꾸지 않은 까닭은
+  Agent의 DDL 도구 글이 달라지기 때문이다: 그 글은 전처럼 뷰의 트리거를 보인다. DDL 탭, View DDL, Generate SQL, 스키마 DDL도 전처럼 뷰의 트리거를 쓴다.
 - **정책을 맨 뒤로.** 정책의 `USING`·`WITH CHECK` 식은 다른 테이블·뷰·함수를 이름으로 쓰고, 어떤 개체도 정책에 기대지 않는다. 그래서 규칙처럼
   모든 테이블·뷰·루틴과 트리거·규칙 뒤에 쓴다. `ALTER TABLE … ENABLE ROW LEVEL SECURITY`는 아무것도 쓰지 않으므로 테이블 DDL에 둔다. 파티션도
   자기 정책을 가질 수 있고 스키마 DDL의 테이블 목록에 있으므로 같은 단락에 나온다. 각 테이블의 DDL 탭, View DDL, 테이블을 고른 Generate SQL ▸
@@ -92,7 +100,10 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   `ALTER … OWNER TO`, 삭제(Script as ▸ DROP), 이름 바꾸기, 함수 정의를 주지 않는 서버의 선언(`CREATE OR REPLACE`)이 실행되지 않았다. 집계 함수는
   `DROP`, `COMMENT ON`, `ALTER … OWNER TO`·`RENAME TO`가 모두 `AGGREGATE`를 받으므로 그대로 쓴다. `GRANT`·`REVOKE`는 전처럼 집계·윈도 함수에
   `FUNCTION`을 쓴다(`PostgreUtils.getObjectTypeName`). 이벤트 트리거의 `EXECUTE FUNCTION`은 이벤트 트리거 함수(일반 함수)만 부른다.
-  Dependencies의 Type 열은 전처럼 종류의 이름(`Window`)이다.
+  Dependencies의 Type 열은 전처럼 종류의 이름(`Window`)이다. KingbaseES 루틴은 자기 종류 필드를 따로 가지므로 같은 규칙(`getKeyword`)을 그 필드로 쓴다.
+- **윈도 함수 표시.** PostgreSQL 11은 `proisagg`·`proiswindow`를 `prokind`로 바꿨다. 집계 함수는 `prokind = 'a'`에서 표시를 세웠지만 윈도 함수는
+  `proiswindow`만 읽어, 11부터는 속성 Window가 늘 false였고 앱이 쓰는 선언(함수 정의를 주지 않는 서버)에 `WINDOW`가 빠져 일반 함수가 만들어졌다.
+  이제 `prokind = 'w'`이면 윈도 함수다. KingbaseES도 같다.
 - **뷰와 루틴을 한 목록으로.** 뷰가 함수를 부르고(`SELECT s.f(x)`), SQL 표준 본문(`BEGIN ATOMIC`)의 함수가 뷰를 읽고, 집계가 함수를 쓴다. 이 의존은
   서버가 `pg_depend`에 기록한다(뷰는 `_RETURN` 규칙 `pg_rewrite`, 뷰의 INSTEAD OF 트리거는 `pg_trigger`, 루틴은 `pg_proc`, 행 형식은 그 관계).
   깊이 우선으로 쓰이는 쪽을 먼저 쓴다. 순환(서버에서는 나중에 바꿔 만든 경우에만 생김)은 닫히는 곳에서 끊어 개체마다 한 번 쓴다.
@@ -167,7 +178,7 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 규칙과 루틴 아이콘이 서로 바뀌어 있었고, 루틴 항목은 인자 형식 없는 이름이었다. 규칙은 테이블 DDL 안에 있었고 뷰의 규칙은 스키마 DDL에 없었다.
 선언의 `SET` 값은 그대로 따옴표 안에(숫자로 읽히면 따옴표 없이) 썼고, 기본 형식의 `DEFAULT`·`ALIGNMENT`·`STORAGE`·`CATEGORY`는 카탈로그 값이나 속성
 이름을 그대로 썼다. 의존 항목의 루틴은 모두 "Procedure"였다. 정책은 테이블 DDL 안에 있었고, 뷰 DDL에는 규칙이 없었으며, 윈도 함수의 개체
-형식은 `WINDOW`였다.
+형식은 `WINDOW`였다. PostgreSQL 11부터 윈도 함수 표시는 읽지 않았고(`proiswindow`만), 뷰의 Modify는 뷰의 트리거를 다시 만들었다.
 
 ## 변경 이력
 
@@ -182,3 +193,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   Dependencies의 루틴 Type을 루틴의 종류로(결함 525)
 - 2026-12-20 테이블의 정책을 스키마 DDL 끝(규칙 뒤)에 씀. 뷰의 DDL 탭·View DDL·Generate SQL에 뷰의 규칙을 씀. 윈도 함수의 개체 형식을
   `FUNCTION`으로(`DROP`, `COMMENT ON`, `ALTER … OWNER TO`·`RENAME TO`, 선언)(결함 526)
+- 2026-12-20 PostgreSQL 11부터 윈도 함수 표시를 `prokind`에서 읽음(속성 Window, 선언의 `WINDOW`). KingbaseES 윈도 함수의 개체 형식을 `FUNCTION`으로.
+  뷰의 Modify가 뷰의 트리거를 다시 만들지 않음(결함 527)

@@ -59,7 +59,9 @@ import java.util.Map;
  * After the view's own statements come its comments, triggers, rules and permissions, as a table's DDL writes them. The rules
  * ({@link PostgreTableManagerBase#addRuleActions}) are written for a DDL source only ({@link DBPScriptObject#OPTION_DDL_SOURCE}:
  * the DDL tab, View DDL, Generate SQL), as the table's are, and not with {@link PostgreTableManagerBase#OPTION_DDL_SKIP_RULES}:
- * the schema DDL writes them at its end, after the objects their actions name.
+ * the schema DDL writes them at its end, after the objects their actions name. The triggers are left out with
+ * {@link PostgreTableManagerBase#OPTION_DDL_SKIP_TRIGGERS}: Modify replaces the view's own statement only, and its triggers
+ * stay on the view ({@code CREATE TRIGGER} again fails with "already exists").
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; when it had been read before the rename, Modify wrote
@@ -69,6 +71,8 @@ import java.util.Map;
  *   exist" of a view that had been created again) (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-20 Chromite: the view's rules are written after its triggers; the DDL tab, View DDL and Generate SQL showed none
  *   (defect 526, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: {@link PostgreTableManagerBase#OPTION_DDL_SKIP_TRIGGERS} leaves the triggers out; Modify of a view
+ *   with an INSTEAD OF trigger wrote {@code create trigger} again and failed (defect 527, docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreViewBase extends PostgreTableReal implements DBSView {
 
@@ -165,7 +169,8 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
 
         }
         if (isPersisted()) {
-            Collection<PostgreTrigger> triggers = getTriggers(monitor);
+            Collection<PostgreTrigger> triggers = CommonUtils.getOption(options, PostgreTableManagerBase.OPTION_DDL_SKIP_TRIGGERS)
+                ? List.of() : getTriggers(monitor);
             if (!CommonUtils.isEmpty(triggers)) {
                 if (getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO)) {
                     actions.add(new SQLDatabasePersistActionComment(getDataSource(), "View Triggers"));
