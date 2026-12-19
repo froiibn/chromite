@@ -210,6 +210,17 @@ SWT는 값 관리자 확장점이 형식마다 편집기를 골랐다. Swing에�
     드라이버 없이 확인할 수 없다. 전에는 형식 파서(`ClickhouseTypeParser.makeValue`)가 글자를 `Map`으로 바꾸다 `ClassCastException`이 났다
     (`DBCException`이 아니라 칸 편집기가 오류를 보이지 못하고, 붙여넣기는 도중에 멈춤). 값으로 필터의 `Map` 글자는 전처럼 "잘못된 값"이다.
     튜플 열은 결과 표에서 고치는 열이 아니어서(구조체는 PostgreSQL 복합 형식·Oracle 객체만) 칸 글자가 들어오지 않는다.
+  - ClickHouse 튜플 값(`ClickhouseTupleValue`)은 드라이버가 튜플로 주는 요소 값으로만 만든다(`ClickhouseTypeParser.makeValue`): `Object[]`나
+    목록, 요소마다 하나씩 요소 순서대로. 튜플 글자는 값으로 만들지 않고 오류로 알린다(`ClickhouseStructValueHandler.getValueFromObject`,
+    "ClickHouse Tuple values can't be made from text"). 글자가 들어오는 길은 값으로 필터의 입력("잘못된 값", 전과 같음), 저장한 필터(글자
+    그대로 조건에 씀, 전과 같음), 데이터 가져오기·옮기기에서 튜플 열로 가는 글자 값(CSV 칸, 다른 DB의 글자 열: 전송 오류)이다. 글자로 만든
+    튜플을 드라이버가 어떻게 바인딩하는지 서버 없이 확인할 수 없어 `Map` 글자와 같이 거절한다. `java.util.Map`이나 요소 수가 다른 값은 튜플
+    값이 아니어서 처리기가 형식을 읽지 못한 값처럼 일반 구조체 값으로 둔다.
+    전에는 형식 파서가 글자를 JSON으로 읽어 열쇠와 값을 한 줄로 늘어놓았다: `{"1":1,"2":"a"}`는 요소 2개에 값 4개라
+    `ArrayIndexOutOfBoundsException`, `(1,'a')`는 `JsonSyntaxException`이었다(둘 다 `DBCException`이 아님). `java.util.Map`도 같게 늘어놓았다.
+    이 두 분기는 `Map` 형식이 열쇠·값 두 요소의 튜플이던 때(upstream 2023-10 #20958, `ClickhouseMapType`이 `ClickhouseTupleType`을 이음)
+    `Array(Map(…))`의 요소, 곧 항목 하나짜리 `Map`과 옛 드라이버의 `Map` 글자(`{'k':'v'}`, Gson이 작은따옴표도 읽음)를 `(Key, Value)`로 읽던 것이다.
+    `Map` 형식은 2026-08(upstream #41700)부터 튜플이 아니고(`ClickhouseTuplesArrayType`) `Map` 분기가 따로 읽으므로 두 분기를 지웠다.
 - **PostgreSQL 복합 형식은 속성마다 제 형식으로 읽고 쓴다.** 읽기(`PostgreValueParser.convertStringToValue`): numeric은 정확한 수(`BigDecimal`,
   NaN·Infinity만 실수로, 드라이버가 numeric 열을 읽는 것과 같음)다. 실수로 읽으면 `127`이 `127.0`, `1.50`이 `1.5`가 되고 긴 값이 잘린다.
   안에 든 배열·복합 형식, 익명 레코드(`ROW(…)`)의 속성, numeric 배열 열의 요소도 같은 변환이다. 쓰기: 처리기의 NATIVE 글자
@@ -373,6 +384,8 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   바꾸지 않았다.
 - 2026-12-19(결함 485), ClickHouse 모델: `Map` 열 칸에 친 글자는 오류로 알림(upstream은 형식 파서가 글자를 `Map`으로 바꾸다
   `ClassCastException`). 모델(`JDBCArrayValueHandler`)은 바꾸지 않았다.
+- 2026-12-19(결함 495), ClickHouse 모델: 형식 파서의 튜플 분기에서 `java.util.Map`과 JSON 글자를 읽던 두 분기를 지우고, 튜플이 아닌 값은
+  `DBException`, 튜플 글자는 처리기에서 오류로 알림(upstream은 열쇠와 값을 늘어놓아 `ArrayIndexOutOfBoundsException`·`JsonSyntaxException`).
 
 ## 확인 (2026-11-08)
 
@@ -742,6 +755,32 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
 - 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: ClickHouse `Map` 열의 칸 편집·붙여넣기·값 패널·NULL 칸의 배열 대화상자, 값으로 필터와
   저장한 필터의 `Map` 글자.
 
+## 확인 (2026-12-19, 결함 495: ClickHouse 튜플의 JSON 글자)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
+- ClickHouse 시험 서버가 없고 드라이버(0.10.0, 옛 드라이버 0.3.2)는 제품과 이 PC에 없어(내려받지 않음) 서버와 드라이버로는 확인하지 못했다.
+  결함 474·485의 확인과 같은 방법이다: 앱 안에서 시험용 에이전트가 연결하지 않은 ClickHouse 데이터 원본 객체를 만들어 열의 처리기에 값을 넘겼다
+  (`ResultSetEditModel.parseObject`·값으로 필터가 하는 호출, 데이터 전송이 하는 `copy=false, validate=false` 호출). 고치기 전은 같은 코드에서 한
+  결함 485의 확인 기록이다.
+- JSON 글자가 오는 길: 드라이버가 튜플을 JSON 글자로 주는 길은 코드에서 찾지 못했다. 이 저장소의 코드는 튜플을 `Object[]`(jdbc-v2,
+  `ClickhouseArrayValueHandler`의 튜플 배열)와 목록으로 받는다. 지운 분기는 upstream 2023-10(#20958 "array of map parsing for old driver")에
+  `Map` 형식이 `Tuple(Key, Value)`이던 때 넣은 것이다: Gson은 `{'k':'v'}`를 `{k=v}`로 읽고 분기는 `[k, v]` 값 2개를 만들어 `(Key, Value)` 튜플과
+  맞았다. 지금 `Map(String, Int64)`는 `ClickhouseMapType`(튜플 아님)으로 풀린다. `{"1":1,"2":"a"}`는 값 4개였다.
+
+  | 입력(`Tuple(Int64, String)`) | 고치기 전 | 고친 뒤 |
+  |---|---|---|
+  | `{"1":1,"2":"a"}` | `ArrayIndexOutOfBoundsException`(`ClickhouseTypeParser.java:109`) | 오류(`DBCException`) "ClickHouse Tuple values can't be made from text" |
+  | `(1,'a')` | `JsonSyntaxException` | 같은 오류 |
+  | `[1,"a"]`, 이름 있는 튜플의 `{"a":1,"b":"x"}`, `{"1":5}`(요소 하나), `tuple(1,'a')`, 빈 글자, 데이터 전송의 같은 글자 | (같은 JSON 읽기) | 같은 오류 |
+  | 드라이버의 `Object[]`·목록, 이름 있는 튜플, 안에 튜플·`Map`·배열이 든 튜플, 요소 하나 튜플, NULL, 튜플 값 객체 | 튜플 값 | 같음(`(1,'O\'Brien')`, `(1,('a',2))`, `(1,{'k':1,'l':2})`, `tuple('x')`) |
+  | `Array(Tuple)`의 `java.sql.Array`(요소 `Object[]`), 배열 글자 `[(1,'a,b'),(2,'x')]` | 튜플 값 배열, 글자 요소 | 같음 |
+  | `java.util.Map`, 요소 수가 다른 `Object[]`, `Long` | 열쇠·값을 늘어놓음 / 같은 예외 / `ClassCastException` | 일반 구조체 값(`JDBCCompositeUnknown`), 형식 파서는 `DBException` |
+
+- `Map` 열은 그대로다(글자는 결함 485의 오류, 읽어 온 `Map`은 `{'a,b':1234,'n':NULL}`).
+- 확인하지 못한 것: ClickHouse 서버와 드라이버가 튜플 열에 주는 값(특히 옛 드라이버 0.3.2), 데이터 가져오기 마법사 화면에서 보이는 오류(처리기만 불렀다).
+- 회귀 테스트는 실행하지 않았다(요청 없음). 영향받을 수 있는 기능: ClickHouse 튜플 열과 튜플 배열 열의 읽기와 표시, 튜플 열의 값으로 필터·저장한 필터,
+  튜플 열로 가는 데이터 가져오기·옮기기.
+
 ## 확인 (2026-12-19, 결함 480: 항목과 참조 값의 줄바꿈 글자)
 
 - 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
@@ -856,3 +895,6 @@ SWT `GenerateUUIDHandler`처럼 고른 셀마다 새 무작위 UUID를 넣는다
   "레코드 보기". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 커서 값 보기, `SET` 고르기의 표시와 결과 글자)
 - 2026-12-19 "SET": 허용 값이 서버가 저장하는 값 그대로임(MySQL·MariaDB `COLUMN_TYPE`의 이스케이프를 풂, 결함 488, `chromite/defect-488-mysql-enum-escapes`,
   [swing-grid-editing.md](swing-grid-editing.md) "ENUM"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 ClickHouse 튜플 값은 드라이버가 주는 요소 값으로만 만들고 튜플 글자는 오류로 알림: 형식 파서가 JSON 글자와 `java.util.Map`의 열쇠와
+  값을 늘어놓아 `ArrayIndexOutOfBoundsException`·`JsonSyntaxException`이 나던 두 분기(`Map` 형식이 튜플이던 때의 것)를 지움("배열·구조체 안 요소의
+  글자", "확인 (2026-12-19, 결함 495 …)", `chromite/defect-495-clickhouse-tuple-json`). 회귀 테스트는 실행하지 않았다.
