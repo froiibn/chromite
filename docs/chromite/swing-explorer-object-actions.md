@@ -1178,8 +1178,8 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 
 ### 남은 것
 
-- 종류의 리터럴이 그 종류의 모든 형식에 맞지는 않는다. PostgreSQL enum·bit·varbit·reg* 형식은 결함 475에서 고쳤다(아래). SQL Server
-  uniqueidentifier의 `''`(8169)는 남아 있다.
+- 종류의 리터럴이 그 종류의 모든 형식에 맞지는 않는다. PostgreSQL enum·bit·varbit·reg* 형식은 결함 475에서, SQL Server
+  uniqueidentifier의 `''`(8169)는 결함 477에서 고쳤다(아래).
 - NOT NULL이고 기본값이 없는 날짜·이진 열은 `NULL` 자리라 그대로 실행하면 제약 조건 오류다(값을 채울 자리).
 - MERGE가 없는 DB(MySQL, MariaDB, SQLite)에도 탐색기 MERGE가 보인다. 생성기 확장점(`model.sql/plugin.xml`의 `tableMerge`)을 가릴 방언 표시는
   `SQLDialect.supportsMergeStatement` 하나인데 Oracle과 SQL Server만 켜 있다. 이것으로 가리면 MERGE가 있는 PostgreSQL 15 이상(결함 466에서 실행 확인),
@@ -1248,6 +1248,24 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
   쿼리 창에서 실행됨(1 row affected). `keys`의 UPDATE·DELETE는 실행되고(0 rows) INSERT는 NOT NULL 키라 23502(위 "남은 것"). `idk`는
   `INSERT … (k, a) … DO UPDATE SET a=EXCLUDED.a`로, 충돌한 행의 ia·ib·s·bs·sq가 그대로이고 a만 바뀜. `idonly`는 `DO NOTHING`. 연결을 새로 고친 뒤와 끊고
   다시 연결한 뒤에도 같은 글.
+
+### SQL Server uniqueidentifier의 자리 (결함 477)
+
+- **문제:** uniqueidentifier 열(그 위의 별칭 형식 포함)의 자리가 `''`라 INSERT·UPDATE가 8169("Conversion failed when converting from a character string
+  to uniqueidentifier")로 실패했다. 키가 uniqueidentifier인 테이블은 UPDATE·DELETE의 `WHERE u=''`도 실패했다.
+- **근본 원인:** 결함 475와 같다. SQL Server 모델(`SQLServerDataType.getDataKindByName`)은 uniqueidentifier를 문자 종류로 두는데 이 형식은 `''`를 받지 않는다.
+- **고친 것:** `SQLServerDataType`이 `SQLGeneratorKindLiteral`을 구현해 uniqueidentifier는 받지 않는다고 답한다. 별칭 형식은 시스템 형식(`getSystemDataType`)대로
+  답한다. 다른 형식은 전과 같다.
+- **본 다른 형식(고치기 전에도 실행됨):** xml·image(내용 종류), geography·hierarchyid·binary·varbinary(이진), geometry·sql_variant(객체), datetimeoffset과 다른
+  날짜·시간 형식은 `NULL`, bit·money·smallmoney와 숫자 형식은 `0`, char·varchar·nvarchar·text·sysname은 `''`. rowversion(timestamp)·계산 열·identity는
+  자동 생성 열이라 틀에 없다.
+- **남은 것:** NOT NULL인 uniqueidentifier 키 열은 INSERT의 `NULL` 자리가 515(제약 조건)이고, UPDATE·DELETE의 `WHERE u=NULL`은 실행되지만 행을 고르지
+  않는다(결함 469·475와 같은 채울 자리).
+- **확인** (2026-12-19, SQL Server 2022, 시험용 데이터베이스, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·150 %): 위 형식 열 32개와
+  uniqueidentifier·별칭 열의 `kinds`, uniqueidentifier 키의 `ukey`, 별칭 형식 키의 `ualias`. 생성기 글은 두 번째 연결에서 각각 트랜잭션 안에서 되돌리며
+  실행했다. 고치기 전 `kinds` INSERT와 `id=1` UPDATE, `ukey`·`ualias`의 INSERT·UPDATE·DELETE가 8169, 탐색기 "SQL 생성" ▸ UPDATE로 연 쿼리 창(`ukey`)도
+  8169. 고친 뒤 `kinds`는 `u NULL, ua NULL`로 모두 실행, `ukey`·`ualias`의 UPDATE·DELETE는 실행(0 rows), INSERT는 515(위 "남은 것"), 쿼리 창은 실행(0 rows).
+  MERGE는 전후 모두 실행.
 
 ## 변경 이력
 
@@ -1331,3 +1349,6 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 - 2026-12-19 PostgreSQL enum·bit·varbit·reg* 열(그 위의 도메인 포함)의 틀 자리는 `NULL`(`SQLGeneratorKindLiteral`), INSERT ON CONFLICT의 SET은 INSERT 열
   목록에서 뺀 identity·serial 열도 뺌(결함 475, `chromite/defect-475-pg-template-conflict`, 위 "SQL 생성 틀이 실행되도록"). 회귀 테스트는 실행하지
   않았다(영향받을 수 있는 기능: 탐색기 SQL 생성의 INSERT·UPDATE·DELETE·INSERT ON CONFLICT, 결과 표 SQL 생성의 INSERT·UPDATE에서 결과에 없는 열의 값).
+- 2026-12-19 SQL Server uniqueidentifier 열(그 위의 별칭 형식 포함)의 틀 자리는 `NULL`(결함 477, `chromite/defect-477-transfer-conflict-placeholder`,
+  위 "SQL Server uniqueidentifier의 자리"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server 탐색기 SQL 생성의 INSERT·UPDATE·DELETE,
+  결과 표 SQL 생성의 INSERT·UPDATE에서 결과에 없는 열의 값).
