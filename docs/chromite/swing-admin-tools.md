@@ -502,9 +502,17 @@ SWT 메타데이터 검색(`plugins/com.seizia.chromite.ui.search/.../SearchMeta
 - 객체 종류: SWT는 연결 하나의 지원 종류를 그대로 보이지만, 여러 연결을 한 번에 찾으므로 묶음(Tables, Views, Procedures and functions,
   Columns, Other objects)으로 보이고 연결마다 지원 종류(`getSupportedObjectTypes`)를 종류 클래스로 나눈다
   (`DBSView` → Views, `DBSTable`/`DBSEntity` → Tables, `DBSProcedure`, `DBSEntityAttribute` → Columns).
-- 연결: 활성 프로젝트의 연결 목록(체크 상자). 연결되지 않은 연결은 찾을 때 연결한다. 연결마다 최대 500개.
+- 연결: 활성 프로젝트의 연결 목록(체크 상자). 연결되지 않은 연결은 찾을 때 연결한다. 표에 보이는 행은 연결마다 최대 500개다.
+- 빠진 항목과 최대 행 수: 풀리지 않거나 Object Explorer 노드가 없는 항목(PostgreSQL 파티션 등)은 표에 넣지 않고, 상태 줄에 연결마다
+  "pg: 30 not shown (not in Object Explorer)"처럼 그 수를 적는다. 모델의 최대 결과 수(`setMaxResults`)는 이런 항목도 세므로 501개를 청하고,
+  빠진 항목이 있는데 모델이 그 수에서 멈췄으면 빠진 수만큼 늘려 다시 찾는다(찾기 질의는 그대로, 보이는 행이 501개가 되거나 모델이 더 찾지 못할 때까지).
+  보일 행이 500개를 넘으면 처음 500개만 보이고 상태 줄에 "only the first 500 shown"을 적는다. SWT도 노드가 없는 항목을 말없이 빼고 모델의
+  최대 결과 수를 그대로 썼다.
 - 범위: 탭을 열 때 고른 노드의 스키마·데이터베이스(`DBSStructContainer`)를 `setParentObject`로 넘긴다(SWT와 같음). 그 연결에만 적용한다.
-- 결과: 이름(탐색기 아이콘), 종류, 전체 이름, 연결. 두 번 누르거나 Enter를 누르면 Object Explorer를 보이고 그 노드까지 펼쳐 고른다
+- 결과: 이름(탐색기 아이콘), 종류, 전체 이름, 연결. 전체 이름은 한정 이름(`DBUtils.getObjectFullName`)이고, 오버로드된 루틴
+  (`DBPOverloadedObject`, PostgreSQL 함수·프로시저·집계)은 이름 칸(노드 이름 `getOverloadedName`)의 인자 목록을 붙여 `s.f(int4)`, `s.f(text)`처럼
+  서로 다르게 보인다. SWT 결과는 노드 이름의 나무(연결 › 데이터베이스 › 스키마 › `f(int4)`)였다. 오버로드가 없는 DB(SQL Server의 번호 붙은 프로시저도
+  모델과 탐색기에서 하나다)는 전과 같다. 두 번 누르거나 Enter를 누르면 Object Explorer를 보이고 그 노드까지 펼쳐 고른다
   (`ObjectExplorerPanel#revealNode`: 루트에서부터 대상의 조상 노드를 따라 내려가며, 읽지 않은 노드는 펼쳐 읽은 뒤 이어 간다).
   Object Explorer는 연 서버만 보이므로([swing-registered-servers.md](swing-registered-servers.md)), 결과의 서버가 아직 없으면 Registered Servers의
   "Object Explorer" 명령처럼 그 서버를 먼저 Object Explorer에 넣고(맨 아래) 서버 목록을 다시 읽은 뒤 이어서 펼친다.
@@ -814,3 +822,5 @@ EDT 테스트 에이전트로 조작했다. 네 연결 모두 수동 커밋 연�
   앱 변경 #139 작업 8). 위 "Altibase 계열 개요", 서버 정보는 [altibase.md](altibase.md) "개요 차트와 서버 정보".
 - 2026-12-02 유지 관리 대화상자: 읽기 전용 연결에서 데이터베이스를 바꾸는 동작은 실행 확인 없이 거절하고(`MaintenanceRunner.checkReadOnly`, `MaintenanceCommand.changesDatabase`),
   검사(DBCC CHECKDB, CHECK TABLE, VALIDATE STRUCTURE)는 실행(앱 변경 226, [swing-sql-exec-safety.md](swing-sql-exec-safety.md) "읽기 전용 연결의 작업 거절")
+- 2026-12-19 Find Objects: 노드가 없어 빠진 항목 수와 최대 행 수에 걸린 것을 상태 줄에 적고, 최대 행 수는 보이는 행만 센다. 오버로드된 루틴의
+  전체 이름에 인자 목록을 붙인다(결함 493, 위 "Find Objects").
