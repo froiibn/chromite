@@ -70,6 +70,8 @@ import java.util.stream.Collectors;
  * {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed. The refresh reads the
  * routine again by its name and argument types ({@link #hasSameSignature}), which stay when it is created again, and takes the
  * parameters read with it ({@link #setParametersFrom}).
+ * An aggregate's initial conditions (INITCOND, MINITCOND) are written as the server keeps them ({@link #getInitialConditionInSQL}):
+ * text, in which '' is a value of its own and not NULL.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
@@ -97,6 +99,9 @@ import java.util.stream.Collectors;
  *   the other routines; it was looked up by name ({@code ?::regproc}), so each of two aggregates of one name with different
  *   argument types was a read error ("more than one function named"), and a refresh after the aggregate was dropped kept the
  *   old definition (defect 523, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: an aggregate's text INITCOND is a string literal of the dialect, INITCOND '' is written, and MINITCOND
+ *   is written; a quote in the value ended the literal (the DDL did not run), '' was left out (the aggregate started from NULL)
+ *   and MINITCOND was never written (defect 524, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -577,7 +582,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                 "CASE aggfinalfn WHEN '-'::regproc THEN NULL ELSE aggfinalfn::text END,\n" +
                 "CASE aggsortop WHEN 0 THEN NULL ELSE oprname END,\n" +
                 "agginitval, " +
-                (getDataSource().isServerVersionAtLeast(9, 4) ? "aggmtransfn, aggminvtransfn,\n" +
+                (getDataSource().isServerVersionAtLeast(9, 4) ? "aggmtransfn, aggminvtransfn, aggminitval,\n" +
                 "aggfinalextra, aggmfinalextra, aggserialfn, aggdeserialfn, aggmfinalfn,\n" +
                 "format_type(aggmtranstype, NULL) as aggmtranstype\n" : "") +
                 (getDataSource().isServerVersionAtLeast(9, 6) ? ",aggcombinefn, pg_proc.proparallel\n" : "") +
@@ -607,6 +612,8 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
 
                         // Inverse transition function for moving-aggregate mode
                         String minvtransfn = JDBCUtils.safeGetString(dbResult, "aggminvtransfn");
+                        // The initial value of the moving-aggregate state
+                        String minitval = JDBCUtils.safeGetString(dbResult, "aggminitval");
 
                         final String serialfn = JDBCUtils.safeGetString(dbResult, "aggserialfn");
                         final String deserialfn = JDBCUtils.safeGetString(dbResult, "aggdeserialfn");
@@ -652,17 +659,16 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                         if (CommonUtils.isNotEmpty(deserialfn) && !MISSING_AGGREGATE_FUNCTION.equals(deserialfn)) {
                             aggregateBody.append(delim).append("DESERIALFUNC = ").append(deserialfn);
                         }
-                        if (CommonUtils.isNotEmpty(initval)) {
-                            if (!Pattern.matches("[0-9]+", initval)) {
-                                // Quote non numeric values
-                                initval = "'" + initval + "'";
-                            }
-                            aggregateBody.append(delim).append("INITCOND = ").append(initval);
+                        if (initval != null) {
+                            aggregateBody.append(delim).append("INITCOND = ").append(getInitialConditionInSQL(initval));
                         }
                         if (CommonUtils.isNotEmpty(mtransfn) && !MISSING_AGGREGATE_FUNCTION.equals(mtransfn)) {
                             aggregateBody.append(delim).append("MSFUNC = ").append(mtransfn);
                             if (CommonUtils.isNotEmpty(mtranstype) && !MISSING_AGGREGATE_FUNCTION.equals(mtranstype)) {
                                 aggregateBody.append(delim).append("MSTYPE = ").append(mtranstype);
+                            }
+                            if (minitval != null) {
+                                aggregateBody.append(delim).append("MINITCOND = ").append(getInitialConditionInSQL(minitval));
                             }
                         }
                         if (CommonUtils.isNotEmpty(minvtransfn) && !MISSING_AGGREGATE_FUNCTION.equals(minvtransfn)) {
@@ -706,6 +712,16 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
         } else if (PARALLEL_RESTRICTED_CODE.equals(parallel)) {
             ddl.append(",\n\tPARALLEL = RESTRICTED");
         }
+    }
+
+    /**
+     * An aggregate's initial condition (INITCOND, MINITCOND) as SQL. The server keeps it as text, in which an empty text is a
+     * value of its own, not NULL. A whole number stays bare; any other text is a string literal of the dialect, so that a
+     * quote or a backslash in it stays part of the value.
+     */
+    @NotNull
+    protected String getInitialConditionInSQL(@NotNull String value) {
+        return Pattern.matches("[0-9]+", value) ? value : SQLUtils.quoteString(this, value);
     }
 
     /**

@@ -14,6 +14,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - 읽지 못한 집계 함수는 여러 줄 오류 글을 주석으로 쓰고 그 끝 주석 안에 `;`를 붙였다.
 - 이름이 같고 인자 형식이 다른 집계 함수(오버로드)는 이름으로 찾아 둘 다 읽지 못했다("more than one function named"). DDL 탭, View DDL,
   Generate SQL ▸ DDL에도 정의 대신 오류 주석이 나왔다.
+- 집계 함수의 글 `INITCOND`에 따옴표가 있으면 문자열이 거기서 끝나 DDL이 실행되지 않았다. `INITCOND ''`(빈 글)는 빠져 NULL에서 시작하는 집계
+  함수가 만들어졌고, `MINITCOND`는 아예 쓰지 않았다.
 
 ## 구조
 
@@ -27,9 +29,10 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType.getObjectDefinitionText`(범위) | `pg_range`를 읽어 `SUBTYPE`, 기본이 아닌 `SUBTYPE_OPCLASS`·`COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, PostgreSQL 14부터 `MULTIRANGE_TYPE_NAME`을 쓴다 |
 | `ext.postgresql` | `PostgreTableManagerBase.addTriggerActions`, `OPTION_DDL_SKIP_TRIGGERS` | 테이블 DDL의 트리거 부분. 스키마 DDL은 이 옵션으로 테이블 DDL에서 트리거를 빼고, 루틴 뒤에 같은 메서드로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
-| `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd` |
+| `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
+| `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL` |
 | `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
-| `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목의 Target Object. 루틴은 OID로 찾는다 |
+| `ext.postgresql` | `PostgreDependency` | Dependencies 폴더 항목. 루틴(형식 `p`)은 OID로 찾아 Target Object로 두고, 이름은 탐색기처럼 인자 형식을 붙여(`getOverloadedName`), 아이콘은 그 루틴의 것(함수·프로시저)으로 보인다. 규칙(`R`)은 일반 의존 아이콘 |
 | `ext.postgresql` | `PostgreSQLMessages.schema_ddl_object_triggers` | 테이블 트리거 단락의 이름 주석(`-- s.c triggers`, 한국어 `트리거`) |
 
 ## 순서
@@ -76,6 +79,16 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
     OID를 꺼낸다. 다른 꼴의 specific name을 주는 드라이버는 전처럼 이름으로 읽는다.
   - Dependencies 폴더의 Target Object는 루틴 항목(형식 `p`)을 그 OID로 찾는다. 전에는 규칙 형식(`R`)에서 규칙 이름을 루틴 사이에서 찾아(캐시의 키는
     인자 형식을 붙인 이름이라 늘 없음) 루틴의 대상이 비어 있었다.
+  - 같은 까닭으로 루틴 항목의 이름(Name 열, 탐색기 노드)은 질의가 주는 `proname`이 아니라 탐색기의 루틴 이름(`agg_o(int4)`)이다. 목록을 읽을 때
+    루틴을 OID로 찾아 이름을 바꾼다. 찾지 못하면 `proname`대로 둔다. 아이콘은 그 루틴의 것(함수 또는 프로시저)이고, 규칙 항목은 일반 의존 아이콘이다
+    (전에는 규칙이 함수 아이콘, 루틴이 일반 아이콘이었다). Object 열(Target Object)은 화면이 개체의 이름(`getName`)으로 그리므로 인자 형식 없이
+    나온다.
+  - KingbaseES 집계 함수(`sys_aggregate`)도 같은 까닭으로 OID로 읽고, 행이 없으면 같은 오류다. 전에는 행이 없으면 글 `null`이 DDL에 들어갔다.
+- **집계 함수의 초기값.** 서버는 `INITCOND`·`MINITCOND`를 글로 둔다. `''`(빈 글)는 NULL과 다른 값이다(그 집계 함수는 빈 글에서 시작한다).
+  그래서 NULL만 빼고 쓴다. 정수 모양 글은 전처럼 따옴표 없이(`INITCOND = 0`), 나머지는 방언의 문자열 리터럴(`SQLUtils.quoteString`: 따옴표를
+  겹치고, `standard_conforming_strings`가 꺼진 서버에서는 역슬래시도 겹침)로 쓴다. pg_dump는 정수도 따옴표로 쓰지만, 그러면 다른 집계 함수의
+  DDL 글까지 달라지므로 전처럼 둔다. `MINITCOND`는 `MSFUNC`가 있을 때만 서버에 있을 수 있어 그 묶음 안에 쓴다. KingbaseES는 `INITCOND`만 같은 규칙을
+  쓴다: 서버 없이 `sys_aggregate`에 `aggminitval`이 있는지 확인할 수 없어 `MINITCOND`는 넣지 않았다.
 - **줄 바꿈.** 테이블·뷰 단락은 따로 만들어 다른 개체처럼 앞에 줄을 바꿔 붙인다.
 - **의존을 읽지 못하면.** PostgreSQL을 바탕으로 한 다른 서버에 `pg_depend`·`pg_trigger`를 읽을 수 없으면 경고를 남기고 탐색기 순서로 쓴다. DDL은
   빠짐없이 나온다.
@@ -93,7 +106,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 
 upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, 범위 형식은 콜레이션이 있을 때 `SUBTYPE` 없이 썼다(`TODO: read data from pg_range`).
 트리거는 테이블 DDL 안에, 루틴은 뷰 뒤에 이름 순서로 썼다. 집계 함수는 이름(`?::regproc`)으로, 일반 드라이버의 루틴 정의는 스키마와 이름으로 읽었고,
-의존 항목의 루틴 대상은 찾지 못했다.
+의존 항목의 루틴 대상은 찾지 못했다. 집계 함수의 글 `INITCOND`는 그대로 따옴표 안에 넣고 빈 글은 뺐으며 `MINITCOND`는 쓰지 않았다. 의존 항목의
+규칙과 루틴 아이콘이 서로 바뀌어 있었고, 루틴 항목은 인자 형식 없는 이름이었다.
 
 ## 변경 이력
 
@@ -101,3 +115,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   순서, 서버가 함께 만드는 형식·생성자·열의 시퀀스 제외, 첫 테이블 앞 줄 바꿈, 집계 함수 읽기 오류의 주석(결함 521)
 - 2026-12-20 루틴을 OID로 찾음: 집계 함수 정의(오버로드된 집계 함수가 읽기 오류였음, 행이 없으면 새로 고치라는 오류), 일반 드라이버 "PostgreSQL (Old)"
   연결의 루틴 정의, Dependencies의 루틴 Target Object(결함 523)
+- 2026-12-20 집계 함수 초기값: 글 `INITCOND`를 방언의 문자열 리터럴로, `INITCOND ''`와 `MINITCOND`도 씀. Dependencies의 루틴 항목에 인자 형식을
+  붙인 이름과 루틴의 아이콘, 규칙 항목에 일반 아이콘. KingbaseES 집계 함수 정의를 OID로 읽음(결함 524)
