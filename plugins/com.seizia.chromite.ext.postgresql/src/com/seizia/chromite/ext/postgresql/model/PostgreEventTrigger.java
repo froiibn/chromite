@@ -53,6 +53,7 @@ import java.util.Map;
  * The state and the comment are read again on a refresh, so the DDL and Modify write the server's current ones. They are read
  * by the trigger's OID: when the server no longer has it (dropped, or created again under a new OID by another connection) the
  * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the trigger is refreshed, which reads it by name.
+ * The firing state alone ({@link #refreshObjectState}) is read by name too.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; it was kept from the first read, so after a rename the DDL
@@ -67,6 +68,8 @@ import java.util.Map;
  *   it enabled on origin (defect 478, docs/chromite/swing-source-editor.md).
  * - 2026-12-19 Chromite: a refresh whose OID no longer finds the trigger is an error; the DDL tab and Modify wrote the old
  *   trigger from the list read (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: {@link #refreshObjectState} reads the state by name; by the old OID the state of an event trigger
+ *   created again by another connection became null (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreEventTrigger extends PostgreTriggerBase {
 
@@ -261,7 +264,8 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
     public void refreshObjectState(@NotNull DBRProgressMonitor monitor) throws DBCException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Refresh triggers state")) {
             try {
-                enabledState = JDBCUtils.queryString(session, "SELECT evtenabled FROM pg_catalog.pg_event_trigger WHERE oid=?", getObjectId());
+                // By name, as the event trigger cache reads it again: the OID changes when the trigger is created again
+                enabledState = JDBCUtils.queryString(session, "SELECT evtenabled FROM pg_catalog.pg_event_trigger WHERE evtname=?", getName());
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
             }

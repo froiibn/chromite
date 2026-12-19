@@ -64,7 +64,9 @@ import java.util.stream.Collectors;
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
  * by the routine's OID: when the server no longer has it (dropped, or created again under a new OID by another connection) the
- * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed.
+ * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed. The refresh reads the
+ * routine again by its name and argument types ({@link #hasSameSignature}), which stay when it is created again, and takes the
+ * parameters read with it ({@link #setParametersFrom}).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
@@ -82,6 +84,9 @@ import java.util.stream.Collectors;
  *   docs/chromite/postgresql-ddl-after-rename.md).
  * - 2026-12-19 Chromite: a definition the OID no longer finds ({@code pg_get_functiondef} gives NULL) is an error; it became
  *   the text "null" in the DDL tab, and Modify opened an empty script (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: a refresh finds the routine by its name and argument types and takes the parameters read again; it
+ *   looked for the old OID, so a routine another connection created again was dropped from the cache and its node kept the
+ *   old OID, whose DDL tab could only ask for a refresh (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -399,6 +404,38 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     @Override
     public List<PostgreProcedureParameter> getParameters(@NotNull DBRProgressMonitor monitor) {
         return params;
+    }
+
+    /**
+     * Whether the routine has the same argument types as {@code other}: those of the IN, INOUT and VARIADIC arguments in order
+     * (the server's {@code proargtypes}), which tell the overloads of a name apart.
+     */
+    boolean hasSameSignature(@NotNull PostgreProcedure other) {
+        return Arrays.equals(getSignatureTypeIds(), other.getSignatureTypeIds());
+    }
+
+    @NotNull
+    private long[] getSignatureTypeIds() {
+        return params.stream()
+            .filter(param -> param.getArgumentMode() == ArgumentMode.i
+                || param.getArgumentMode() == ArgumentMode.b
+                || param.getArgumentMode() == ArgumentMode.v)
+            .mapToLong(param -> param.getParameterType().getObjectId())
+            .toArray();
+    }
+
+    /**
+     * Takes the parameters of the routine as read again from the server (refresh of its node, {@link PostgreSchema.ProceduresCache}).
+     */
+    void setParametersFrom(@NotNull PostgreProcedure source) {
+        List<PostgreProcedureParameter> copies = new ArrayList<>(source.params.size());
+        for (PostgreProcedureParameter param : source.params) {
+            PostgreProcedureParameter copy = new PostgreProcedureParameter(
+                this, param.getName(), param.getParameterType(), param.getArgumentMode(), param.getOrdinalPosition());
+            copy.setDefaultValue(param.getDefaultValue());
+            copies.add(copy);
+        }
+        params = copies;
     }
 
     public List<PostgreProcedureParameter> getInputParameters() {
