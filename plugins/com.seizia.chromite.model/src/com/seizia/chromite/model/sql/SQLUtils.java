@@ -61,6 +61,8 @@ import java.util.regex.Pattern;
  * - 2026-12-17 Chromite: 처리기가 리터럴로 만들지 않은 값({@link #convertValueToSQLFormat}): 숫자·비트·기타 열의 드라이버 글자(PostgreSQL money·
  *   varbit, MariaDB inet6, SQL Server sql_variant)를 문자열 리터럴로, 바이트 배열(SQL Server geometry)을 이진 리터럴로, 빈 CLOB·XML을
  *   {@code ''}로. 전에는 글자 그대로 들어가 문장이 실행되지 않았다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-20 Chromite: 문장 끝 구분자는 {@link #getStatementEnd} 한 규칙으로({@link #generateScript}와 DDL을 잇는 곳들). 글이 주석으로
+ *   끝나면 구분자가 주석 안에 들어가 문장이 끝나지 않았다(결함 517, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public final class SQLUtils {
 
@@ -271,6 +273,66 @@ public final class SQLUtils {
             pos++;
         }
         return -1;
+    }
+
+    /**
+     * What to write after a statement's text so that it ends with the delimiter. Comments at the end of the text do not end
+     * the statement, and a delimiter written right after a line comment would be part of the comment: a definition the
+     * server keeps with its comments (SQL Server modules), a DDL whose last part is the comment of a part that could not be
+     * read ({@code SQLDatabasePersistActionComment.makeReadErrorComment}).
+     *
+     * @param delimiter     the delimiter to write (compared without surrounding white space)
+     * @param lineSeparator written before the delimiter when the text ends inside a line comment
+     * @return empty when the text before its trailing comments ends with the delimiter or holds no statement (only comments);
+     * the delimiter on a line of its own when the text ends inside a line comment; the delimiter otherwise
+     */
+    @NotNull
+    public static String getStatementEnd(
+        @NotNull SQLDialect dialect,
+        @NotNull String text,
+        @NotNull String delimiter,
+        @NotNull String lineSeparator
+    ) {
+        List<String> lineComments = ArrayUtils.safeArray(dialect.getSingleLineComments()).stream()
+            .filter(marker -> !CommonUtils.isEmpty(marker))
+            .toList();
+        Pair<String, String> blockComment = dialect.getMultiLineComments();
+        String[][] stringQuotes = dialect.getStringQuoteStrings();
+        String[][] identifierQuotes = dialect.getIdentifierQuoteStrings();
+        char escapeChar = dialect.getStringEscapeCharacter();
+        // The text is read from its start: a comment marker inside a string or a quoted identifier is not a comment
+        int codeEnd = 0;
+        boolean endsInLineComment = false;
+        int pos = 0;
+        while (pos < text.length()) {
+            endsInLineComment = false;
+            String[] stringQuote = stringQuotes == null ? null : quoteStartingAt(text, pos, stringQuotes);
+            String[] identifierQuote = stringQuote != null || identifierQuotes == null ? null : quoteStartingAt(text, pos, identifierQuotes);
+            if (stringQuote != null) {
+                pos = skipQuoted(text, pos, stringQuote, escapeChar);
+                codeEnd = pos;
+            } else if (identifierQuote != null) {
+                // Identifiers escape a quote by doubling it, so escapeChar must not consume the closing quote
+                pos = skipQuoted(text, pos, identifierQuote, (char) 0);
+                codeEnd = pos;
+            } else if (blockComment != null && startsWith(text, blockComment.getFirst(), pos)) {
+                int end = text.indexOf(blockComment.getSecond(), pos + blockComment.getFirst().length());
+                pos = end < 0 ? text.length() : end + blockComment.getSecond().length();
+            } else if (startsWithAny(text, pos, lineComments)) {
+                pos = getLineEnd(text, pos);
+                endsInLineComment = pos == text.length();
+            } else {
+                if (!Character.isWhitespace(text.charAt(pos))) {
+                    codeEnd = pos + 1;
+                }
+                pos++;
+            }
+        }
+        String statement = text.substring(0, codeEnd);
+        if (statement.isBlank() || statement.endsWith(delimiter.strip())) {
+            return "";
+        }
+        return endsInLineComment ? lineSeparator + delimiter : delimiter;
     }
 
     @Nullable
@@ -1274,10 +1336,7 @@ public final class SQLUtils {
                 }
                 script.append(scriptLine);
                 if (action.getType() != DBEPersistAction.ActionType.COMMENT) {
-                    String testLine = scriptLine.trim();
-                    if (testLine.lastIndexOf(delimiter) != (testLine.length() - delimiter.length())) {
-                        script.append(delimiter);
-                    }
+                    script.append(getStatementEnd(sqlDialect, scriptLine, delimiter, lineSeparator));
                 } else {
                     script.append(lineSeparator);
                 }

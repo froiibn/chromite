@@ -29,6 +29,7 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
+import com.seizia.chromite.model.impl.sql.BasicSQLDialect;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.messages.ModelMessages;
@@ -75,6 +76,10 @@ import java.util.stream.Stream;
  *   (docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
  * - 2026-12-19 Chromite: {@link #addDDLLine} writes no delimiter after a DDL that ends with a comment line (a part that could
  *   not be read); the ";" landed inside the comment (defect 511, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: {@link #addDDLLine} ends the DDL as {@link SQLUtils#getStatementEnd} decides, in the table's dialect.
+ *   The check of the last line missed a comment after code on the same line ("-- note;") and left a statement followed by a
+ *   comment line without its delimiter (a SQL Server view kept with a trailing comment) (defect 517,
+ *   docs/chromite/table-ddl-read-errors.md).
  */
 public final class DBStructUtils {
 
@@ -215,7 +220,7 @@ public final class DBStructUtils {
         // Good tables: generate full DDL
         for (T table : goodTableList) {
             sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-            addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments));
+            addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
         }
         {
             // Cycle tables: generate CREATE TABLE and CREATE FOREIGN KEY separately
@@ -235,27 +240,27 @@ public final class DBStructUtils {
             if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS, true)) {
                 for (T table : goodCycleTableList) {
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments));
+                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
                 }
             } else {
                 Map<String, Object> optionsNoFK = new HashMap<>(options);
                 optionsNoFK.put(DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS, true);
                 for (T table : goodCycleTableList) {
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsNoFK, addComments));
+                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsNoFK, addComments), SQLUtils.getDialectFromObject(table));
                 }
                 Map<String, Object> optionsOnlyFK = new HashMap<>(options);
                 optionsOnlyFK.put(DBPScriptObject.OPTION_DDL_ONLY_FOREIGN_KEYS, true);
                 for (T table : goodCycleTableList) {
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_foreign_keys));
-                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsOnlyFK, addComments));
+                    addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsOnlyFK, addComments), SQLUtils.getDialectFromObject(table));
                 }
             }
 
             // the rest - tables which can't split their DDL
             for (T table : cycleTableList) {
                 sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
-                addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments));
+                addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, options, addComments), SQLUtils.getDialectFromObject(table));
             }
         }
         // Views: generate them after all tables.
@@ -264,7 +269,7 @@ public final class DBStructUtils {
             String objectNameComment = getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_source);
             String tableDDL = DBStructUtils.getTableDDL(monitor, table, options, addComments);
             sql.append(objectNameComment);
-            addDDLLine(sql, withoutObjectNameComment(tableDDL, objectNameComment));
+            addDDLLine(sql, withoutObjectNameComment(tableDDL, objectNameComment), SQLUtils.getDialectFromObject(table));
         }
         monitor.done();
     }
@@ -321,16 +326,24 @@ public final class DBStructUtils {
         return rest < 0 ? definition : definition.substring(rest);
     }
 
+    /**
+     * {@link #addDDLLine(StringBuilder, String, SQLDialect)} with the comments and quotes of standard SQL.
+     */
     public static void addDDLLine(@NotNull StringBuilder sql, @NotNull String ddl) {
+        addDDLLine(sql, ddl, BasicSQLDialect.INSTANCE);
+    }
+
+    /**
+     * Appends the DDL and the statement delimiter after it, if it does not end with one yet, then empty lines. A DDL that
+     * ends with comments ends with the delimiter of its last statement, as {@link SQLUtils#getStatementEnd} decides.
+     *
+     * @param dialect the DDL's dialect, for its comments and quotes
+     */
+    public static void addDDLLine(@NotNull StringBuilder sql, @NotNull String ddl, @NotNull SQLDialect dialect) {
         ddl = ddl.trim();
         if (!CommonUtils.isEmpty(ddl)) {
-            sql.append(ddl);
-            // After a closing comment line (a part of the DDL that could not be read) the delimiter would only be part of the comment
-            String lastLine = ddl.substring(ddl.lastIndexOf('\n') + 1).strip();
-            if (!ddl.endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER) && !lastLine.startsWith(SQLConstants.SL_COMMENT)) {
-                sql.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
-            }
             String lf = GeneralUtils.getDefaultLineSeparator();
+            sql.append(ddl).append(SQLUtils.getStatementEnd(dialect, ddl, SQLConstants.DEFAULT_STATEMENT_DELIMITER, lf));
             sql.append(lf).append(lf).append(lf);
         }
     }

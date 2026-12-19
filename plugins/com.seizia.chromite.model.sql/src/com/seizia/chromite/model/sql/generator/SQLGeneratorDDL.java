@@ -36,6 +36,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Generate SQL ▸ DDL, and the text of the DDL tab, View DDL, Script as CREATE and Copy Special ▸ DDL.
+ *
+ * 설계: 테이블·뷰만 고르면 {@link DBStructUtils#generateTableListDDL}(외래 키 순서), 그 밖에는 개체마다 정의 글과 그 뒤의 구분자. 구분자는
+ * {@link SQLUtils#getStatementEnd}가 정한다: 정의가 주석으로 끝나면(SQL Server가 모듈과 함께 둔 주석, 테이블 DDL의 읽지 못한 부분) 그 주석 안에
+ * 쓰지 않고 마지막 문장의 끝에 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 정의 뒤의 구분자를 {@link SQLUtils#getStatementEnd}로. 전에는 주석 뒤에 붙어({@code -- 이유;}) 주석 안에 들어갔다
+ *   (결함 517, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ */
 public class SQLGeneratorDDL extends SQLGenerator<DBPScriptObject> {
 
     @Override
@@ -82,13 +93,15 @@ public class SQLGeneratorDDL extends SQLGenerator<DBPScriptObject> {
 
         String definitionText = CommonUtils.notEmpty(object.getObjectDefinitionText(monitor, options)).trim();
         sql.append(definitionText);
+        SQLDialect sqlDialect = SQLUtils.getDialectFromObject(object);
         String delimiter = SQLConstants.DEFAULT_STATEMENT_DELIMITER;
         if (object instanceof DBSObject) {
-            SQLDialect sqlDialect = ((DBSObject) object).getDataSource().getSQLDialect();
             delimiter =  SQLUtils.getDefaultScriptDelimiter(sqlDialect);
         }
+        // A definition that ends with comments (a server keeps them with the source, a part of a table's DDL could not be
+        // read) ends with the delimiter of its last statement, not with one inside the comment
         if (!definitionText.endsWith(delimiter)) {
-            sql.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
+            sql.append(SQLUtils.getStatementEnd(sqlDialect, definitionText, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
         }
         sql.append("\n");
         if (object instanceof DBPScriptObjectExt) {
@@ -97,9 +110,7 @@ public class SQLGeneratorDDL extends SQLGenerator<DBPScriptObject> {
                 String definition2 = extendedDefinitionText.trim();
                 sql.append("\n");
                 sql.append(definition2);
-                if (!definition2.endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER)) {
-                    sql.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
-                }
+                sql.append(SQLUtils.getStatementEnd(sqlDialect, definition2, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
                 sql.append("\n");
             }
         }
