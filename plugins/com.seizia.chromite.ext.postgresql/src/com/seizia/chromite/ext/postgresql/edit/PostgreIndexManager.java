@@ -43,10 +43,17 @@ import java.util.Map;
 /**
  * Postgre index manager
  *
+ * 설계: the server renames the primary key, unique or exclusion constraint that owns an index when the index is renamed
+ * (and the index when the constraint is): once the rename has been executed ({@link IndexRenameCommand#updateModel}) the
+ * constraint gets the new name in the model too, as {@code PostgreConstraintManager} does for the other way.
+ *
  * 변경 이력:
  * - 2026-12-19 Chromite: a saved index's definition in a table's DDL is read with the options of that DDL, so the DDL
  *   generator's refresh reaches the index; with no options the index kept the text of its first read, with the names before a
  *   rename of the index or its table (defect 473, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the constraint that owns a renamed index gets the new name in the model; the server renamed it, but
+ *   the model and the explorer's Constraints list kept the old name until a refresh (defect 476,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTableBase> implements DBEObjectRenamer<PostgreIndex> {
 
@@ -149,7 +156,8 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
 
     @Override
     public void renameObject(@NotNull DBECommandContext commandContext, @NotNull PostgreIndex object, @NotNull Map<String, Object> options, @NotNull String newName) throws DBException {
-        processObjectRename(commandContext, object, options, newName);
+        // processObjectRename, with the command that also renames the constraint owning the index in the model
+        commandContext.addCommand(new IndexRenameCommand(object, options, newName), new RenameObjectReflector(), true);
     }
 
     @Override
@@ -163,5 +171,31 @@ public class PostgreIndexManager extends SQLIndexManager<PostgreIndex, PostgreTa
                                 DBUtils.getQuotedIdentifier(dataSource, command.getOldName()) +
                                 " RENAME TO " + DBUtils.getQuotedIdentifier(dataSource, command.getNewName())) //$NON-NLS-1$
         );
+    }
+
+    /**
+     * Rename command that also gives the constraint owning the index (its {@code conindid}: a primary key, unique or
+     * exclusion constraint) the new name in the model once the rename has been executed: the server renames it with the
+     * index. Constraints the model has not read yet are read with the new name.
+     */
+    private class IndexRenameCommand extends ObjectRenameCommand {
+
+        IndexRenameCommand(@NotNull PostgreIndex object, @NotNull Map<String, Object> options, @NotNull String newName) {
+            super(object, ModelMessages.model_jdbc_rename_object, options, newName);
+        }
+
+        @Override
+        public void updateModel() {
+            super.updateModel();
+            PostgreIndex index = getObject();
+            PostgreTableBase table = index.getTable();
+            PostgreSchema.ConstraintCache constraintCache = table.getContainer().getSchema().getConstraintCache();
+            for (PostgreTableConstraintBase<?> constraint : CommonUtils.safeList(constraintCache.getCachedObjects(table))) {
+                if (constraint.isPersisted() && constraint.getIndexId() == index.getObjectId()
+                    && PostgreConstraintManager.ownsIndex(constraint.getConstraintType())) {
+                    PostgreConstraintManager.renameInModel(constraintCache, constraint, getNewName());
+                }
+            }
+        }
     }
 }

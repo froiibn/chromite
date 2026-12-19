@@ -103,7 +103,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *     쿼리 창에 넣는다. 그래서 방언별 문장은 드라이버가 정한다: SQL Server {@code ALTER PROCEDURE/FUNCTION/VIEW/TRIGGER}
  *     ({@code SQLServerUtils.changeCreateToAlterDDL}), PostgreSQL {@code CREATE OR REPLACE}(트리거는 DROP + CREATE),
  *     MySQL/MariaDB {@code DROP … IF EXISTS} + {@code CREATE}, Oracle {@code ALTER SESSION SET CURRENT_SCHEMA} + {@code CREATE OR REPLACE}.
- *     명령 묶음은 저장하지 않고 버리며, 객체의 값을 쓰지 않는다(속성 쓰기 없이 명령만 만든다).</li>
+ *     명령 묶음은 저장하지 않고 버리며, 객체의 값을 쓰지 않는다(속성 쓰기 없이 명령만 만든다).
+ *     정의는 DDL 생성기처럼 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})로 읽는다: 모델이 처음 읽어 둔 글은 그 뒤 위 개체(테이블, 스키마)의
+ *     이름이 바뀌면 옛 이름을 담는다.</li>
  *     <li>스크립트 글: {@code SQLUtils.generateScript}처럼 동작을 차례로 잇되, 쿼리 창이 실행할 수 있게 구분자를 정한다.
  *     배치 구분자가 있는 방언(SQL Server의 {@code GO})은 동작마다 {@code GO} 줄을 둔다({@code CREATE/ALTER PROCEDURE}는 배치의 첫 문장이어야 한다).
  *     주석 동작(Schema Compare의 머리말·"직접 하세요" 주석)이 이어지다 문장이 오면 그 앞에도 {@code GO} 줄을 둬 주석만의 배치로 만든다.
@@ -191,6 +193,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   SWT 구성기({@code Altibase{Procedure,Typeset,Sequence}Configurator})를 옮김 (앱 변경 357, docs/chromite/swing-create-objects.md)
  * - 2026-12-15 PostgreSQL 외부 데이터 래퍼 틀(New Foreign data wrapper…, SWT FDW 마법사의 문장) (앱 변경 380,
  *   docs/chromite/swing-create-objects.md)
+ * - 2026-12-19 {@link #generateAlter}: 정의를 새로 읽기 옵션({@link DBPScriptObject#OPTION_REFRESH})으로 읽어 서버의 지금 글로 만든다.
+ *   모델이 처음 읽은 글을 두어, PostgreSQL에서 테이블·스키마 이름을 바꾼 뒤 연 Modify가 옛 이름을 써서 트리거를 지우고 옛 테이블에 만들다
+ *   실패했다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
  */
 final class SourceScripts {
 
@@ -300,8 +305,11 @@ final class SourceScripts {
         }
         DBCExecutionContext context = getObjectContext(monitor, object);
         // Reads the definition as the SWT source tab shows it (SQLSourceViewer#getSourceOptions); the object managers build
-        // their statements from the definition read here
-        String source = ((DBPScriptObject) object).getObjectDefinitionText(monitor, Map.of(DBPScriptObject.OPTION_DDL_SOURCE, true));
+        // their statements from the definition read here. A refresh (as the DDL generator asks) reads the server's current
+        // text: a model keeps the text of its first read, and a rename of the object's table or schema since then left the old
+        // names in it (a PostgreSQL trigger's script dropped the trigger and failed to create it on the old table)
+        String source = ((DBPScriptObject) object).getObjectDefinitionText(monitor,
+            Map.of(DBPScriptObject.OPTION_DDL_SOURCE, true, DBPScriptObject.OPTION_REFRESH, true));
         // A definition the server does not give is a comment in its place (SQL Server encrypted modules): a script made from
         // it has no definition to apply (SQL Server: a comment where the ALTER goes; managers that drop first would drop only)
         if (!monitor.isCanceled() && (CommonUtils.isEmptyTrimmed(source)

@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.postgresql.PostgreUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
@@ -42,12 +43,18 @@ import java.util.Map;
 /**
  * PostgreSQL event trigger.
  *
- * 설계: the definition is written by the model from the trigger's name, event and function ({@code body}) and kept for the
- * next reads; it is dropped when the trigger is renamed, so the DDL tab and Modify write the new name.
+ * 설계: the server has no function that writes an event trigger's definition, so the model writes it ({@code body}) from the
+ * catalog row ({@code pg_event_trigger}: the name, the event, the command tags of {@code WHEN TAG IN} and the function) and
+ * keeps it for the next reads. It is written again when the trigger is renamed and when the DDL generator or Modify asks for
+ * a refresh ({@link DBPScriptObject#OPTION_REFRESH}): the function's name in it follows a rename of the function or its schema.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; it was kept from the first read, so after a rename the DDL
  *   tab showed the old name and Modify dropped the trigger and created it again under the old name (defect 473,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: the definition has the {@code WHEN TAG IN} filter ({@code evttags}) and is written again on a refresh.
+ *   It had no filter, so Modify (drop and create) made the trigger fire on every command of its event, and after a rename of
+ *   its function's schema Modify dropped the trigger and failed to create it with the old schema name (defect 476,
  *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreEventTrigger extends PostgreTriggerBase {
@@ -65,6 +72,9 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
     private TriggerEventTypes eventType;
     private String enabledState;
     private String description;
+    /** The command tags of {@code WHEN TAG IN}, null for none (the trigger fires on every command of its event). */
+    @Nullable
+    private String[] tags;
     private String body;
 
     PostgreEventTrigger(@NotNull PostgreDatabase database, @NotNull String name, @NotNull JDBCResultSet dbResult) {
@@ -75,6 +85,7 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
         this.eventType = CommonUtils.valueOf(TriggerEventTypes.class, eventTypeName);
         this.enabledState = JDBCUtils.safeGetString(dbResult, "evtenabled");
         this.description = JDBCUtils.safeGetString(dbResult, "description");
+        this.tags = PostgreUtils.safeGetStringArray(dbResult, "evttags");
     }
 
     public PostgreEventTrigger(@NotNull PostgreDatabase database, String name) {
@@ -139,9 +150,19 @@ public class PostgreEventTrigger extends PostgreTriggerBase {
         if (function == null) {
             return "-- Event trigger definition is not available - can't read trigger function";
         }
-        if (CommonUtils.isEmpty(body)) {
-            body = "CREATE EVENT TRIGGER " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " ON " +
-                eventType + "\n\tEXECUTE " + function.getProcedureTypeName() + " " + function.getFullQualifiedSignature();
+        // A refresh (the DDL generator and Modify ask for one) writes it again: the function or its schema may have been renamed
+        if (CommonUtils.isEmpty(body) || isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            StringBuilder definition = new StringBuilder("CREATE EVENT TRIGGER ").append(getFullyQualifiedName(DBPEvaluationContext.DDL))
+                .append(" ON ").append(eventType);
+            if (tags != null && tags.length > 0) {
+                definition.append("\n\tWHEN TAG IN (");
+                for (int i = 0; i < tags.length; i++) {
+                    definition.append(i == 0 ? "" : ", ").append(SQLUtils.quoteString(this, tags[i]));
+                }
+                definition.append(")");
+            }
+            definition.append("\n\tEXECUTE ").append(function.getProcedureTypeName()).append(" ").append(function.getFullQualifiedSignature());
+            body = definition.toString();
         }
         ddl.append(body); // Body is the main part of the trigger DDL. It doesn't include comments
 
