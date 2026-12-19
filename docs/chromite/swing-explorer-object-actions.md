@@ -293,7 +293,7 @@ MariaDB·MySQL에서는 반대쪽도 같았다: Indexes에서 키의 인덱스(`
 
 - 테이블 디자이너에서 키·외래 키 만들기·키 지우기(탐색기의 "새 제약 조건…"·"새 외래 키…"도 디자이너를 엶): 저장 뒤 디자이너가 테이블 노드를 다시 읽어
   고치기 전에도 맞았다. MariaDB에서 디자이너로 만든 외래 키의 인덱스(InnoDB가 만듦)도 바로 Indexes에 보인다.
-- PostgreSQL 키의 인덱스 삭제: 고유·기본 키의 인덱스는 모델이 미리 거절하고("constraint-based unique index"), 배제 제약의 인덱스는 서버가 2BP01로 거절한다. 모델은 그대로다.
+- PostgreSQL 키의 인덱스 삭제: 고유·기본 키·배제 제약의 인덱스는 모델이 미리 거절한다("constraint-based index", 배제 제약은 결함 479부터; 전에는 서버가 2BP01로 거절). 모델은 그대로다.
 - 외래 키 삭제: 두 DB 모두 서버에 인덱스가 남으므로 모델도 그대로가 맞다.
 
 ### 남은 것
@@ -301,9 +301,8 @@ MariaDB·MySQL에서는 반대쪽도 같았다: Indexes에서 키의 인덱스(`
 - 이름 바꾸기도 서버에서는 짝이 함께 바뀐다(PostgreSQL `ALTER TABLE … RENAME CONSTRAINT`·`ALTER INDEX … RENAME`, MariaDB·MySQL `RENAME INDEX`는 키도 바꿈).
   모델은 바꾼 쪽만 바꾸므로 짝은 새로 고칠 때까지 옛 이름이다. 이 변경은 삭제만 고쳤다.
 - PostgreSQL 분할 테이블의 키를 지우면 서버는 파티션의 키·인덱스도 지우지만 모델은 부모 테이블의 것만 뺀다(CASCADE로 함께 지워진 개체와 같음).
-- PostgreSQL 테이블 DDL(스크립팅 ▸ CREATE 대상)은 배제 제약이 있으면 `CONSTRAINT p3_ex EXCLUDE …` 뒤에 그 인덱스를 `CREATE INDEX p3_ex … USING gist (r)`로
-  한 번 더 낸다. 붙여 넣어 실행하면 42P07("relation already exists")로 실패한다. 키의 인덱스를 DDL에서 빼는 표시(`PostgreIndex.isPrimaryKeyIndex`)가
-  고유 제약만 보기 때문이다. 이 변경의 범위 밖이다.
+- ~~PostgreSQL 테이블 DDL이 배제 제약의 인덱스를 `CREATE INDEX`로 한 번 더 냄~~ 2026-12-19 결함 479가 고침: 키의 인덱스 표시(`PostgreIndex.isPrimaryKeyIndex`)가
+  배제 제약의 인덱스도 본다([postgresql-table-ddl-constraints.md](postgresql-table-ddl-constraints.md)).
 - MySQL 8.4는 이 빌드에 드라이버가 들어 있지 않아(내려받기 없이 연결 불가) 앱에서 확인하지 않았다. 서버 동작은 명령줄로 MariaDB와 같음을 확인했고 코드는 같은 관리자다.
 
 ### 확인 (2026-12-15, 전 = `origin/command` 9461e8ffa7 빌드, 후 = 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·한국어·150 %)
@@ -1352,3 +1351,5 @@ PostgreSQL은 42703("SET target columns cannot be qualified with the relation na
 - 2026-12-19 SQL Server uniqueidentifier 열(그 위의 별칭 형식 포함)의 틀 자리는 `NULL`(결함 477, `chromite/defect-477-transfer-conflict-placeholder`,
   위 "SQL Server uniqueidentifier의 자리"). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server 탐색기 SQL 생성의 INSERT·UPDATE·DELETE,
   결과 표 SQL 생성의 INSERT·UPDATE에서 결과에 없는 열의 값).
+- 2026-12-19 "남은 것"의 PostgreSQL 배제 제약 인덱스 항목을 고침으로 표시, 키의 인덱스 삭제 거절에 배제 제약의 인덱스 포함 (결함 479,
+  `chromite/defect-479-pg-table-ddl-constraint-trigger`)

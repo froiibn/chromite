@@ -56,6 +56,15 @@ import java.util.stream.Collectors;
 
 /**
  * PostgreSchema
+ *
+ * 설계: 제약 조건 캐시({@link ConstraintCache})는 테이블 제약(기본 키, 고유, 외래 키, 검사, 배제, NOT NULL)만 담는다. 제약 트리거의
+ * {@code pg_constraint} 행(contype 't')은 트리거의 것이라 담지 않는다. 그 트리거는 테이블의 트리거 캐시가 읽고 트리거의 DDL
+ * ({@code CREATE CONSTRAINT TRIGGER})이 쓴다(pgAdmin과 같다).
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 제약 트리거의 행을 제약 조건 캐시에서 뺌. 테이블 DDL의 CREATE TABLE 안에 실행되지 않는
+ *   {@code CONSTRAINT 이름 TRIGGER ...}가 들어가고, Constraints 폴더에 지울 수 없는 항목이 보였다
+ *   (결함 479, docs/chromite/postgresql-table-ddl-constraints.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1041,8 +1050,10 @@ public class PostgreSchema implements
                     constraintType = DBSEntityConstraintType.UNIQUE_KEY;
                     break;
                 case "t":
-                    constraintType = PostgreConstants.CONSTRAINT_TRIGGER;
-                    break;
+                    // The row of a constraint trigger (CREATE CONSTRAINT TRIGGER) belongs to that trigger: the table's
+                    // trigger cache reads it and the trigger's DDL writes it. It is no table constraint, there is no
+                    // ALTER TABLE ... ADD CONSTRAINT for it and the server refuses to drop it on its own.
+                    return null;
                 case "x":
                     constraintType = PostgreConstants.CONSTRAINT_EXCLUSIVE;
                     break;

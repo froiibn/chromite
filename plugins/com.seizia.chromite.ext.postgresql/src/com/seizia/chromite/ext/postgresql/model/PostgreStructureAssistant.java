@@ -45,6 +45,12 @@ import java.util.List;
 
 /**
  * PostgreStructureAssistant
+ *
+ * 설계: 제약 조건 찾기는 제약 조건 캐시가 담는 제약만 찾는다. 찾은 항목은 그 캐시에서 열린다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: 제약 조건 찾기에서 제약 트리거의 행(contype 't')을 뺌. 제약 조건 캐시가 그 행을 담지 않아 찾은 항목이
+ *   열리지 않는다 (결함 479, docs/chromite/postgresql-table-ddl-constraints.md)
  */
 public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreExecutionContext> {
     private static final Log log = Log.getLog(PostgreStructureAssistant.class);
@@ -428,6 +434,8 @@ public class PostgreStructureAssistant implements DBSStructureAssistant<PostgreE
             "pc.connamespace",
             "pc.conname"
         );
+        // A constraint trigger's row is no table constraint: the constraint cache does not hold it, a hit would not open
+        queryParams.setWhereClause("pc.contype <> 't'");
         queryParams.setCaseSensitive(params.isCaseSensitive());
         if (params.isSearchInComments()) {
             queryParams.setDescriptionClause("obj_description(pc.oid, 'pg_constraint')");
