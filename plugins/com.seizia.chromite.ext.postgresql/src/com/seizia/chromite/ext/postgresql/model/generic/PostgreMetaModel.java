@@ -55,6 +55,15 @@ import java.util.regex.Pattern;
 
 /**
  * PostgreMetaModel
+ *
+ * 설계: a routine's definition is read by its OID, which the PostgreSQL JDBC driver puts in the routine's specific name
+ * ({@link #getRoutineOid}): the schema and the name alone find any one of the routines of an overloaded name. A driver that
+ * writes another specific name is read by name as before.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: a routine's definition is read by its OID; it was read by its schema and name, so a routine whose
+ *   name is overloaded could show the definition of another routine of that name (defect 523,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -86,13 +95,34 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read procedure definition")) {
-            return JDBCUtils.queryString(session, "SELECT " +
-                (sourceObject.getDataSource().isServerVersionAtLeast(8, 4) ? "pg_get_functiondef(p.oid)" : "prosrc") +
+            String definition = sourceObject.getDataSource().isServerVersionAtLeast(8, 4) ? "pg_get_functiondef(p.oid)" : "prosrc";
+            long oid = getRoutineOid(sourceObject);
+            if (oid != 0) {
+                return JDBCUtils.queryString(session, "SELECT " + definition + " FROM pg_catalog.pg_proc p WHERE p.oid=?", oid);
+            }
+            // A driver that gives another specific name: by name, which finds one of the routines of an overloaded name
+            return JDBCUtils.queryString(session, "SELECT " + definition +
                 " FROM pg_catalog.pg_proc P, pg_catalog.pg_namespace NS\n" +
                 "WHERE ns.oid=p.pronamespace AND ns.nspname=? AND p.proname=?", sourceObject.getContainer().getName(), sourceObject.getName());
         } catch (SQLException e) {
             throw new DBDatabaseException(e, sourceObject.getDataSource());
         }
+    }
+
+    /**
+     * The routine's OID from its specific name, {@code proname_oid} as the PostgreSQL JDBC driver writes it
+     * ({@code getFunctions}, {@code getProcedures}); 0 for any other form.
+     */
+    private static long getRoutineOid(@NotNull GenericProcedure procedure) {
+        String prefix = procedure.getName() + "_";
+        String specificName = procedure.getUniqueName();
+        if (specificName.length() > prefix.length() && specificName.startsWith(prefix)) {
+            String oid = specificName.substring(prefix.length());
+            if (oid.length() <= 10 && oid.chars().allMatch(c -> c >= '0' && c <= '9')) {
+                return Long.parseLong(oid);
+            }
+        }
+        return 0;
     }
 
     @Override
