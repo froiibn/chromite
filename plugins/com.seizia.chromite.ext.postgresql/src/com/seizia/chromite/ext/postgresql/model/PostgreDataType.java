@@ -64,6 +64,8 @@ import java.util.*;
  * catalog names whose bare word is another type or no type quoted ({@link #CATALOG_TYPES_QUOTED_IN_SQL}, bit without a modifier).
  * An array with a type modifier is written as its element type with the modifier and {@code []} (varchar(5)[]): the modifier
  * belongs to the element, and the array's own name (_varchar) takes none.
+ * A refresh ({@link #refreshObject}) reads the type's row again by its schema and name ({@link PostgreDataTypeCache#refreshObject})
+ * before the members, enum values and domain checks, which are read by the type's OID.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: "char" and "any" are quoted, and bit without a modifier is "bit"; bare, they made table DDL create
@@ -79,6 +81,9 @@ import java.util.*;
  * - 2026-12-19 Chromite: says whether false, 0 or '' is a value of the type ({@link #takesKindLiteral}): the SQL generator
  *   templates wrote '' for enums and 0 for bit strings, which the server refuses (defect 475,
  *   docs/chromite/swing-explorer-object-actions.md).
+ * - 2026-12-19 Chromite: a refresh reads the type's row again by schema and name and drops the domain checks it read; it only
+ *   cleared the members and enum values, which it then read by the old OID, so a type another connection created again showed
+ *   no members ({@code AS ()}), no enum values and the old domain checks (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreDataType extends JDBCDataType<PostgreSchema> 
     implements PostgreClass, DBSDataTypeSerial, PostgreScriptObject, DBPQualifiedObject, DBPImageProvider, DBSBindableDataType, DBPNamedObject2,
@@ -720,6 +725,11 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
 
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        // The members, enum values and domain checks are read by the type's OID, which changes when another connection drops
+        // the type and creates it again: the type's row is read again by its schema and name first
+        if (!alias && isPersisted() && getParentObject().getDataTypeCache().refreshObject(monitor, getParentObject(), this) == null) {
+            return null;
+        }
         if (attributeCache != null) {
             attributeCache.clearCache();
         }
@@ -727,6 +737,7 @@ public class PostgreDataType extends JDBCDataType<PostgreSchema>
             getDatabase().getEnumValueCache().clearCache();
             enumValues = null;
         }
+        constraintsText = null;
         return this;
     }
 

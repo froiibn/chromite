@@ -18,6 +18,8 @@
 package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -40,6 +42,13 @@ import java.util.*;
 
 /**
  * PostgreDataTypeCache
+ *
+ * 설계: the schema's data types by name, and by OID ({@code dataTypeMap}) for the lookups of columns and arguments. A type read
+ * again ({@link #refreshObject}) is found by its name, and the OID map follows its OID.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@link #refreshObject} reads a type again by schema and name; a refresh of a type node did not read
+ *   its row, so a type another connection created again kept the old OID (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, PostgreDataType>
 {
@@ -221,6 +230,43 @@ public class PostgreDataTypeCache extends JDBCObjectCache<PostgreSchema, Postgre
 
     public PostgreDataType getDataType(long oid) {
         return dataTypeMap.get(oid);
+    }
+
+    /**
+     * Reads a data type of the schema again by its name (refresh of its node) into the cached object, or removes it and gives
+     * null when the schema no longer has it. The OID map follows the row's OID: it changes when another connection drops the
+     * type and creates it again.
+     */
+    @Nullable
+    PostgreDataType refreshObject(@NotNull DBRProgressMonitor monitor, @NotNull PostgreSchema schema, @NotNull PostgreDataType type)
+        throws DBException {
+        PostgreDataType newType;
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, schema, "Reload data type '" + type.getName() + "'");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT t.oid,t.*,c.relkind," + getBaseTypeNameClause(schema.getDataSource()) + ", d.description" +
+                     "\nFROM pg_catalog.pg_type t" +
+                     "\nLEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid" +
+                     "\nLEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid" +
+                     "\nWHERE t.typnamespace=? AND t.typname=?")) {
+            dbStat.setLong(1, schema.getObjectId());
+            dbStat.setString(2, type.getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                newType = dbResult.next() ? fetchObject(session, schema, dbResult) : null;
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, schema.getDataSource());
+        }
+        if (newType == null) {
+            removeObject(type, false);
+            return null;
+        }
+        long oldId = type.getObjectId();
+        deepCopyCachedObject(newType, type);
+        if (type.getObjectId() != oldId) {
+            dataTypeMap.remove(oldId);
+            dataTypeMap.put(type.getObjectId(), type);
+        }
+        return type;
     }
 
     @NotNull

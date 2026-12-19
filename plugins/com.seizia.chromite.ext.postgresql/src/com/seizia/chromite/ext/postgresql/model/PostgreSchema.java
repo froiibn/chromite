@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -46,6 +47,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
 import java.lang.reflect.Array;
@@ -60,11 +62,16 @@ import java.util.stream.Collectors;
  * 설계: 제약 조건 캐시({@link ConstraintCache})는 테이블 제약(기본 키, 고유, 외래 키, 검사, 배제, NOT NULL)만 담는다. 제약 트리거의
  * {@code pg_constraint} 행(contype 't')은 트리거의 것이라 담지 않는다. 그 트리거는 테이블의 트리거 캐시가 읽고 트리거의 DDL
  * ({@code CREATE CONSTRAINT TRIGGER})이 쓴다(pgAdmin과 같다).
+ * 루틴 캐시({@link ProceduresCache})는 노드를 새로 고칠 때 루틴을 OID가 아니라 이름과 인자 형식으로 다시 읽는다. 다른 연결이 지우고 다시
+ * 만든 루틴은 OID가 바뀌기 때문이다. 그런 루틴이 서버에 없으면 null을 주어 노드가 빠지게 한다(일반 캐시는 지운 뒤에도 옛 객체를 준다).
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: 제약 트리거의 행을 제약 조건 캐시에서 뺌. 테이블 DDL의 CREATE TABLE 안에 실행되지 않는
  *   {@code CONSTRAINT 이름 TRIGGER ...}가 들어가고, Constraints 폴더에 지울 수 없는 항목이 보였다
  *   (결함 479, docs/chromite/postgresql-table-ddl-constraints.md)
+ * - 2026-12-19 Chromite: 루틴 노드의 새로 고침이 이름과 인자 형식으로 다시 읽고 매개변수도 받으며, 없는 루틴은 노드를 뺀다. 옛 OID로 읽어
+ *   다른 연결이 다시 만든 루틴을 캐시에서 빼, 노드가 옛 OID로 남아 DDL 탭이 새로 고치라는 오류만 보였다(결함 509,
+ *   docs/chromite/postgresql-ddl-after-rename.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1322,16 +1329,13 @@ public class PostgreSchema implements
                     (versionAtLeast7 ? " and d.classoid='pg_proc'::regclass " : "") + // to avoid objects duplication
                     (versionAtLeast7 ? " AND d.objsubid = 0" : "") + // no links to columns
                     "\nWHERE p.pronamespace=?" +
-                    (object == null ? "" : " AND p." + oidColumn + "=?") +
-                    (object != null || objectName == null ? "" : " AND p." + nameColumn + "=?") +
+                    // A routine read again is looked up by its name, not its OID: see reloadObject
+                    (object == null && objectName == null ? "" : " AND p." + nameColumn + "=?") +
                     "\nORDER BY p.proname"
             );
             dbStat.setLong(1, owner.getObjectId());
-            if (object != null) {
-                dbStat.setLong(2, object.getObjectId());
-            }
-            if (object == null && objectName != null) {
-                dbStat.setString(2, objectName);
+            if (object != null || objectName != null) {
+                dbStat.setString(2, object != null ? object.getName() : objectName);
             }
             return dbStat;
         }
@@ -1343,6 +1347,63 @@ public class PostgreSchema implements
             @NotNull JDBCResultSet dbResult
         ) throws SQLException, DBException {
             return new PostgreProcedure(session.getProgressMonitor(), owner, dbResult);
+        }
+
+        /**
+         * Reads a routine again (refresh of its node) by its name in the schema and its argument types: they stay when another
+         * connection drops the routine and creates it again, its OID does not. Of the overloads of the name only the one with the
+         * same argument types ({@link PostgreProcedure#hasSameSignature}) is taken; none means the routine is gone.
+         */
+        @Nullable
+        @Override
+        protected PostgreProcedure reloadObject(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull PostgreSchema owner,
+            @Nullable PostgreProcedure object,
+            @Nullable String objectName
+        ) throws DBException {
+            if (object == null || DBWorkbench.getPlatform().isUnitTestMode()) {
+                return super.reloadObject(monitor, owner, object, objectName);
+            }
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Reload routine '" + object + "' from " + owner.getName());
+                 JDBCStatement dbStat = prepareLookupStatement(session, owner, object, null)) {
+                dbStat.executeStatement();
+                try (JDBCResultSet dbResult = dbStat.getResultSet()) {
+                    while (dbResult != null && dbResult.next()) {
+                        PostgreProcedure routine = fetchObject(session, owner, dbResult);
+                        if (routine.hasSameSignature(object)) {
+                            return routine;
+                        }
+                    }
+                }
+                return null;
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, owner.getDataSource());
+            }
+        }
+
+        @Nullable
+        @Override
+        public PostgreProcedure refreshObject(
+            @NotNull DBRProgressMonitor monitor,
+            @NotNull PostgreSchema owner,
+            @NotNull PostgreProcedure oldObject
+        ) throws DBException {
+            PostgreProcedure refreshed = super.refreshObject(monitor, owner, oldObject);
+            // The lookup cache gives the old object back also when it removed it (the routine is gone): null removes its node
+            if (refreshed == oldObject && !getCachedObjects().contains(oldObject)) {
+                return null;
+            }
+            return refreshed;
+        }
+
+        @Override
+        protected void deepCopyCachedObject(@NotNull Object srcObject, @NotNull Object dstObject) {
+            super.deepCopyCachedObject(srcObject, dstObject);
+            // The copy leaves lists out: the parameters (names, defaults, OUT arguments) would stay those of the first read
+            if (srcObject instanceof PostgreProcedure source && dstObject instanceof PostgreProcedure target) {
+                target.setParametersFrom(source);
+            }
         }
 
     }

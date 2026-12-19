@@ -61,6 +61,7 @@ import java.util.Map;
  * and the comment are read again with the definition, so the DDL and Modify write the server's current ones. The definition is
  * read by the trigger's OID: when the server no longer has it (dropped, or created again under a new OID by another connection)
  * the read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the trigger is refreshed, which reads it by name.
+ * The firing state alone ({@link #refreshObjectState}) is read by the table and name too.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename and read again on a refresh; it was kept from the first read,
@@ -71,6 +72,8 @@ import java.util.Map;
  *   (defect 478, docs/chromite/swing-source-editor.md).
  * - 2026-12-19 Chromite: a definition the OID no longer finds is an error; the missing row became the text "null" in the DDL
  *   tab and the table's DDL, and Modify's script only dropped the trigger (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: {@link #refreshObjectState} reads the state by the table and name; by the old OID the state of a
+ *   trigger created again by another connection became null (defect 509, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityElement
 {
@@ -393,7 +396,9 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
     public void refreshObjectState(@NotNull DBRProgressMonitor monitor) throws DBCException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Refresh triggers state")) {
             try {
-                enabledState = JDBCUtils.queryString(session, "SELECT tgenabled FROM pg_catalog.pg_trigger WHERE oid=?", getObjectId());
+                // By the table and name, as the trigger cache reads it again: the OID changes when the trigger is created again
+                enabledState = JDBCUtils.queryString(session,
+                    "SELECT tgenabled FROM pg_catalog.pg_trigger WHERE tgrelid=? AND tgname=?", table.getObjectId(), getName());
             } catch (SQLException e) {
                 throw new DBCException(e, session.getExecutionContext());
             }
