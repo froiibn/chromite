@@ -724,6 +724,50 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 여러 번 읽혀 같은 객체가 겹쳤다. 읽었는지를 따로 둔 표시로 알고 잠금 안에서 다시 보도록 고쳤다. 원인, 같은 원인에 드는 드라이버와 기능,
 확인은 [altibase.md](altibase.md) "루틴 폴더의 겹친 읽기"에 있다.
 
+## SQL Server 사용자 정의 형식 열과 일반 SQL Server 모델의 소스 (2026-12-20, 결함 539)
+
+결함 536에서 찾은 두 가지(`chromite/defect-539-mssql-alias-type-generic-source`). 시험: SQL Server 2022, 사설 작업 공간·설정·데이터 폴더의 앱 사본,
+앱 안 시험 에이전트. 시험 DB에는 스키마 `s539`의 별칭 형식(varchar·decimal·datetime2·varbinary·image 바탕)과 테이블 형식, dbo의 별칭 형식 `code`와
+`s539.phone`과 이름이 같은 `dbo.phone`, 그 형식들을 쓰는 두 스키마의 테이블·뷰·루틴·트리거를 두었다.
+
+### SQL Server 사용자 정의 형식 열
+
+- 증상: 별칭 형식 열의 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL, 테이블 형식 DDL)이 `phone phone COLLATE … NULL`처럼 형식을 스키마 없이 쓰고
+  문자형 바탕이면 `COLLATE`를 붙였다. 형식이 있는 빈 DB에서도 452("COLLATE clause cannot be used on user-defined data types")로, `COLLATE`가 없는
+  열은 2715로 실패했다. 테이블 디자이너의 열 추가(`ALTER TABLE … ADD`)와 변경(`ALTER COLUMN`)도 같았고, `s539.phone`을 고른 새 열은 오류 없이
+  `dbo.phone`(char(8)) 열이 되었다. 형식 자체의 DDL `CREATE TYPE phone`은 dbo에 형식을 만들었고, `s539.phone` 삭제 스크립트 `DROP TYPE phone`은
+  `dbo.phone`을 지웠다.
+- 원인: 사용자 정의 형식은 DB의 형식 목록(`SQLServerDatabase` `DataTypeCache`)이 DB를 소유자로 만든다. `SQLServerDataType.getFullyQualifiedName`은
+  소유자가 스키마일 때만 이름을 한정했으므로 늘 이름만 돌려주었고, 열 형식(`getTypeName`), 형식 DDL, 테이블 형식의 `CREATE TYPE`, `DROP TYPE`이
+  모두 이 이름을 쓴다. SQL Server는 한정하지 않은 형식 이름을 기본 스키마(dbo)에서만 찾는다. `COLLATE`는 `SQLServerTableColumnManager.isCollatableType`이
+  별칭 형식을 바탕 형식으로 판단해 붙였다.
+- 고친 것: 형식 목록이 형식마다 스키마 이름(`sys.schemas`)을 함께 읽고, 사용자 정의 형식(별칭·테이블·CLR)의 SQL 이름은 `스키마.형식`이다.
+  형식 이름에는 접두어가 하나만 올 수 있어 DB는 넣지 않는다. 화면에 보이는 이름(UI 문맥)은 전처럼 형식 이름만이다. 스키마 이름을 탐색기의 스키마
+  목록에서 찾지 않는 것은, 그 목록이 필터나 "모든 스키마 보이기" 끔(개체가 있는 스키마만)으로 형식의 스키마를 빼놓을 수 있기 때문이다. 사용자 정의
+  형식의 열에는 `COLLATE`를 붙이지 않는다(그 열의 정렬 규칙은 서버가 정한다).
+- 길이·정밀도: 열의 형식 수식어는 방언(`SQLServerDialectBase.getColumnTypeModifiers`)이 시스템 형식 이름으로만 붙이므로, 스키마가 붙은 이름에는
+  붙지 않는다. decimal·datetime2·varbinary·nvarchar 바탕 형식과 형식을 바꾼 열(nvarchar(40) → `s539.phone`, datetime2(3) → `s539.amount`)에서 확인했다.
+- 같은 원인: 루틴 매개변수 형식도 같은 이름을 쓰므로 SQL 생성 ▸ CALL의 `DECLARE @a amount`가 `DECLARE @a s539.amount`가 되었다. CLR 사용자 형식은
+  같은 경로를 지나지만 시험하지 못했다(어셈블리를 올리려면 서버 설정을 바꿔야 한다).
+- 확인(만든 글을 앱의 스크립트 파서로 새로 만든 DB에 실행): 테이블 두 개의 DDL 탭·Generate SQL(테이블+뷰), dbo 스키마 DDL, 테이블 형식 DDL은 형식만
+  있는 DB에서 고치기 전 실패 1·1·4·2·1, 고친 뒤 0. 열마다 형식·길이·정밀도·NULL 허용·정렬 규칙이 원본과 같다. 형식 DDL은 스키마만 있는 DB에서
+  `s539.phone`·`s539.amount`를 만든다(고치기 전 `dbo.phone`·`dbo.amount`). 삭제 스크립트는 `s539.phone`을 지운다(고치기 전 `dbo.phone`). 디자이너 열 추가
+  스크립트 실패 1 → 0이고 `Column1`이 `s539.phone`이다. 변경 스크립트는 실패 4 → 1이며 남은 하나는 datetime2 열을 decimal 형식으로 바꿀 수 없다는
+  SQL Server의 거절(206)이다. 이 밖의 DDL 글(뷰, 루틴, 트리거)은 고치기 전과 바이트까지 같다. 연결을 끊었다 다시 잇고 새로 고친 뒤에도 같다.
+
+### 일반 SQL Server 모델의 소스
+
+- 증상: 일반(Generic) 공급자로 연 SQL Server(공급자의 `mssql_jdbc_legacy` 항목, 예전 MS·jTDS 드라이버)에서 뷰·프로시저·함수·트리거의 DDL이 모두
+  "The value is not set for the parameter number 1"이었고, 뷰를 여럿 고른 Generate SQL은 오류 창이었다.
+- 원인: `SQLServerMetaModel.extractSource`는 개체가 `SQLServerObject`일 때만 SQL Server 질의를 썼다. 이 모델의 개체(`GenericView`·`GenericProcedure`·
+  `GenericTableBase`의 하위 클래스)는 `SQLServerObject`가 아니어서 늘 매개 변수 둘의 `syscomments` 질의로 갔고, 매개 변수는 Sybase에서만 넣었다.
+  `getProcedureDDL`의 `SQLServerObject` 분기도 같은 까닭으로 닿지 않았다.
+- 고친 것: SQL Server 2005 이상은 전용 드라이버처럼 `sys.sql_modules`에서 읽되, 개체 id가 없으므로 `sys.objects`·`sys.schemas`로 스키마·이름을 찾는다.
+  `syscomments`의 `user_name(uid)`는 스키마를 사용자로 찾으므로 사용자가 없는 스키마(`s539`)를 찾지 못한다. 세 질의 모두 스키마·이름 매개 변수를 받고
+  늘 넣는다. 닿지 않던 두 분기와 쓰지 않게 된 `extractSource`의 개체 매개 변수를 지웠다. Sybase·SAP IQ 질의는 그대로다.
+- 확인: 뷰 2·프로시저 2·함수 2(스칼라, 인라인 테이블)·트리거 2의 DDL 탭이 고치기 전 모두 오류, 고친 뒤 전용 드라이버와 같은 글이다. 뷰 두 개의
+  Generate SQL도 글이 나온다. 연결을 끊었다 다시 이은 뒤에도 같다. jTDS·Sybase는 시험하지 못했다(드라이버를 내려받지 않음).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -784,3 +828,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 JDBC 드라이버의 탐색기 목록, 자동완성, 이름 찾기.
 - 2026-12-15 "일반 드라이버의 프로시저·패키지 목록"(앱 변경 361, `chromite/altibase-duplicate-routine-nodes`): `GenericObjectContainer`가 두 목록을 한 번만 읽음.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-20 "SQL Server 사용자 정의 형식 열과 일반 SQL Server 모델의 소스"(결함 539, `chromite/defect-539-mssql-alias-type-generic-source`): 사용자 정의
+  형식의 SQL 이름이 `스키마.형식`, 그 열에 `COLLATE`를 붙이지 않음. 일반 SQL Server 모델이 뷰·루틴·트리거 소스를 `sys.sql_modules`에서 읽음.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 테이블·테이블 형식·형식·스키마 DDL, 테이블 디자이너 열 추가·변경, 형식 삭제,
+  SQL 생성 ▸ CALL, 일반 공급자 SQL Server의 뷰·루틴·트리거 DDL.

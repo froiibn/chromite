@@ -57,6 +57,8 @@ import java.util.Map;
  *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  * - 2026-12-20 Chromite: IDENTITY의 시작값·증가값을 읽지 못하면 열 선언이 오류로 멈춤("Can't read the identity of …"). 오류를 로그에만
  *   남기고 IDENTITY 없는 열을 써서 테이블 DDL이 빠진 것 없이 보였다 (결함 516, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-20 Chromite: 사용자 정의 형식(별칭·CLR 형식)의 열에는 COLLATE를 붙이지 않음. 문자형 별칭 형식의 열이 기본 형식대로 COLLATE를 받아
+ *   452로 실패했다 (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -153,16 +155,15 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
 
     /**
      * The collation read with the column stays when its type is changed (e.g. varchar to int in a table designer),
-     * but SQL Server rejects COLLATE on non-character types (error 447). Alias types are checked by their base type.
+     * but SQL Server rejects COLLATE on non-character types (error 447) and on user-defined types (error 452): a column of
+     * an alias type of a character type gets its collation from the server, although the catalog reports one for it.
      * An unknown type keeps the collation, as before.
      */
     private static boolean isCollatableType(@NotNull SQLServerTableColumn column) {
         if (!(column.getDataType() instanceof SQLServerDataType dataType)) {
             return true;
         }
-        SQLServerDataType systemType = dataType.getSystemDataType();
-        String typeName = (systemType != null ? systemType : dataType).getName();
-        return column.getTable().getDatabase().isCollatableType(typeName);
+        return !dataType.isUserType() && column.getTable().getDatabase().isCollatableType(dataType.getName());
     }
 
     private boolean isTableType(SQLServerTableColumn column) {
