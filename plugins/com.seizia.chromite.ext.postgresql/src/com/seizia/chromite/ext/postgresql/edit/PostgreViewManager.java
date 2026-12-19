@@ -43,6 +43,15 @@ import java.util.Map;
 
 /**
  * PostgreViewManager
+ *
+ * 설계: Create and Modify write the view's own statement ({@code CREATE OR REPLACE VIEW}, {@code CREATE MATERIALIZED VIEW})
+ * from the view's definition without its triggers ({@link #OPTION_DDL_SKIP_TRIGGERS}): replacing a view keeps its triggers
+ * and rules, so writing them again would fail with "already exists". The rules and comments are not in that text either
+ * (they need the DDL source and comment options).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the view's statement leaves out its triggers; Modify of a view with an INSTEAD OF trigger wrote
+ *   {@code create trigger} after the view and the script failed (defect 527, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreViewManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase> {
 
@@ -144,8 +153,9 @@ public class PostgreViewManager extends PostgreTableManagerBase implements DBEOb
         @NotNull PostgreViewBase view,
         @NotNull Map<String, Object> options
     ) throws DBException {
-        // Source may be empty if it wasn't yet read. Then it definitely wasn't changed
-        String sql = view.getObjectDefinitionText(monitor, Map.of());
+        // Source may be empty if it wasn't yet read. Then it definitely wasn't changed.
+        // The view's own statement only: CREATE OR REPLACE VIEW keeps the view's triggers, and creating them again fails
+        String sql = view.getObjectDefinitionText(monitor, Map.of(OPTION_DDL_SKIP_TRIGGERS, true));
         if (!sql.toLowerCase(Locale.ENGLISH).contains("create")) {
             StringBuilder sqlBuf = new StringBuilder();
             sqlBuf.append("CREATE ");

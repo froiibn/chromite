@@ -66,6 +66,8 @@ import java.util.Map;
  *   the schema DDL writes the policies after the routines; a policy that named a later table, a view or a function made the
  *   script fail. A view's rules have the heading "View Rules", as the view's DDL writes them too (defect 526,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: {@link #OPTION_DDL_SKIP_TRIGGERS} leaves a view's triggers out too; Modify of a view uses it (defect 527,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -81,8 +83,10 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
     private static final String PART_PERMISSIONS = "Permissions";
 
     /**
-     * DDL option: leave the triggers out of the table's DDL. The schema DDL writes them ({@link #addTriggerActions}) after the
-     * routines, as a trigger names its function, which does not exist yet where the table is created.
+     * DDL option: leave the triggers out of the table's or view's DDL. The schema DDL writes a table's triggers
+     * ({@link #addTriggerActions}) after the routines, as a trigger names its function, which does not exist yet where the table
+     * is created. Modify of a view writes the view's statement without its triggers ({@code PostgreViewManager}): they stay on the
+     * view it replaces.
      */
     public static final String OPTION_DDL_SKIP_TRIGGERS = "postgresql.ddl.skipTriggers"; //$NON-NLS-1$
 

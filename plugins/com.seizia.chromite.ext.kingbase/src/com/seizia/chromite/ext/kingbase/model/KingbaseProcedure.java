@@ -86,6 +86,10 @@ import java.util.*;
  *   ({@link PostgreProcedure#appendConfigurationInSQL}); the copy here put the value between quotes as it was, so a quote or a
  *   backslash broke the DDL, a value with a unit was written bare and a search_path list became one name (defect 525,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the object type in SQL is {@link PostgreProcedureKind#getKeyword}, as for PostgreSQL; a window
+ *   function's DROP, COMMENT ON, ALTER ... OWNER TO and declaration said WINDOW. A routine of kind 'w' is a window function
+ *   (the Window property and the declaration's WINDOW) whether or not the server gives proiswindow, as for PostgreSQL
+ *   (defect 527, docs/chromite/postgresql-schema-ddl.md).
  */
 public class KingbaseProcedure extends PostgreProcedure{
     private static final Log log = Log.getLog(KingbaseProcedure.class);
@@ -293,6 +297,8 @@ public class KingbaseProcedure extends PostgreProcedure{
     private void kindAJudge() {
         if (kind == PostgreProcedureKind.a) {
             isAggregate = true;
+        } else if (kind == PostgreProcedureKind.w) {
+            isWindow = true;
         }
     }
     
@@ -794,8 +800,13 @@ public class KingbaseProcedure extends PostgreProcedure{
             makeOverloadedName(getSchema(), getName(), params, true, false, false);
     }
 
+    /**
+     * The object type that SQL statements name this routine with ({@link PostgreProcedureKind#getKeyword}), from this class's
+     * own kind.
+     */
+    @Override
     public String getProcedureTypeName() {
-        return kind.getName().toUpperCase(Locale.ENGLISH);
+        return kind.getKeyword();
     }
 
     @Override
