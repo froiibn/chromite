@@ -1053,7 +1053,8 @@ SWT Office 확장(`data.office.ui`의 `OpenSpreadsheetHandler`)의 명령이지�
 
 ## 중복 키일 때 갱신 (2026-12-19, 결함 477)
 
-로드 설정의 "중복 키일 때"가 PostgreSQL `ON CONFLICT DO UPDATE SET`이나 MySQL·MariaDB `ON DUPLICATE KEY UPDATE`이고 여러 행 INSERT를 끈 경우(한 행씩).
+로드 설정의 "중복 키일 때"가 PostgreSQL `ON CONFLICT DO UPDATE SET`이나 MySQL·MariaDB `ON DUPLICATE KEY UPDATE`인 경우. 여러 행 INSERT는 아래
+"여러 행 INSERT(결함 482)".
 
 - **증상:** 원본 값이 NULL인 serial·identity·AUTO_INCREMENT 열이 있으면 충돌한 기존 행의 그 열이 새 시퀀스 값으로 바뀌었다(PostgreSQL seq_no·rid 1→3,
   MySQL id 1→3). GENERATED ALWAYS identity나 생성 열이 있으면 충돌 없는 행까지 모든 행이 실패했다(PostgreSQL 428C9 "column … can only be updated to
@@ -1067,10 +1068,8 @@ SWT Office 확장(`data.office.ui`의 `OpenSpreadsheetHandler`)의 명령이지�
 - **고르지 않은 것:** 탐색기 틀(결함 475)처럼 INSERT 열 목록에 있는 열만 갱신하면 기본값만 있거나 기본값도 없는 보통 열(원본 NULL)이 충돌한 행에서
   바뀌지 않는다. 지금은 그 열이 새 행과 같은 값(기본값, 없으면 NULL)이 되고, 여러 행 INSERT(모든 열을 쓰고 NULL을 그대로 씀)도 그 열을 덮어쓴다. 원본의
   NULL이 기존 값을 지우지 않게 바꾸는 것은 이 결함이 아닌 동작 변경이라 넣지 않았다.
-- **바뀌지 않는 것:** 여러 행 INSERT의 글과 행, 충돌이 없을 때 넣는 행(INSERT 열 목록은 그대로), 결과 표 "SQL 생성"의 중복 키 INSERT(`SQLGeneratorInsertReplaceFromData`,
-  다른 길).
-- **남은 것:** 여러 행 INSERT는 모든 열을 쓰므로 MySQL에서 원본 NULL인 AUTO_INCREMENT 열이 `id=VALUES(id)`로 충돌한 행의 번호를 바꾼다(id 1→3). 한 행씩과
-  여러 행이 원본 NULL을 다르게 쓰는 것(기본값과 NULL)도 전과 같다.
+- **바뀌지 않는 것:** 충돌이 없을 때 넣는 행(INSERT 열 목록은 그대로), 결과 표 "SQL 생성"의 중복 키 INSERT(`SQLGeneratorInsertReplaceFromData`, 다른 길).
+- **남은 것:** 한 행씩과 여러 행이 원본 NULL을 다르게 쓰는 것(기본값과 NULL). 아래 "여러 행 INSERT"의 "남은 것".
 
 ### 확인 (2026-12-19, `chromite/defect-477-transfer-conflict-placeholder`)
 
@@ -1092,6 +1091,47 @@ B(모든 값), C(새 행). `tgt2`는 ALWAYS identity와 생성 열.
 - 후의 한 행씩 글: PostgreSQL `INSERT INTO public.tgt (code,val) VALUES ('A',10) ON CONFLICT (code) DO UPDATE SET code=EXCLUDED.code, note=EXCLUDED.note,
   val=EXCLUDED.val, memo=EXCLUDED.memo`, MySQL `… ON DUPLICATE KEY UPDATE code=VALUES(code),note=VALUES(note),val=VALUES(val),memo=VALUES(memo)`. 모든 값이
   있는 B는 전처럼 모든 열을 갱신한다. 연결을 끊고 다시 연결한 뒤에도 같은 글과 행. 끝난 뒤 데이터베이스를 지우고 카탈로그로 확인했다.
+
+### 여러 행 INSERT (2026-12-19, 결함 482)
+
+- **증상:** MySQL·MariaDB에서 원본 값이 NULL인 AUTO_INCREMENT 열이 있으면 충돌한 기존 행의 번호가 새 값으로 바뀌었다(id 1→3). PostgreSQL에서는 원본 NULL인
+  `nextval` 기본값 열(NULL 허용)이 충돌한 행에서 NULL로 바뀌었다(한 행씩은 그대로).
+- **근본 원인:** 여러 행 INSERT(`ExecuteBatchWithMultipleInsert`)는 문장 하나에 열 목록 하나와 갱신 절 하나를 쓴다. 그래서 NULL인 열을 행마다 뺄 수 없어
+  모든 열을 쓰고 NULL을 그대로 보내며, 위 고친 것(INSERT가 뺀 열)은 이 길에 해당하지 않았다. MySQL은 AUTO_INCREMENT 열에 온 NULL 대신 새 번호를 만들고
+  `VALUES(id)`가 그 번호라 `id=VALUES(id)`가 충돌한 행의 번호를 바꾼다(두 번째 연결에서 같은 문장으로 확인).
+- **고친 것:** `ExecuteInsertBatchImpl.prepareQueryForStatement`가 여러 행 문장이면 그 문장의 어느 행이든 NULL을 보내는 열 가운데 데이터베이스가 값을 만드는 열
+  (위와 같은 판단)을 갱신 절에서 뺀다. 충돌한 행의 그 열은 그대로다.
+- **고른 것:** NULL을 보낼 때만 뺀다(문장 단위). 언제나 빼면 원본이 값을 준 경우(B id 77)까지 충돌한 행의 번호를 원본 값으로 바꾸지 않게 되어 한 행씩·지금의
+  여러 행과 달라진다. 갱신 절이 문장의 모든 행에 하나라서 행마다 다르게 할 수 없다: NULL인 행과 같은 문장에 든 값이 있는 행도 그 열을 바꾸지 않는다(B id 2
+  그대로). 어느 행도 NULL을 보내지 않는 문장은 전과 같은 글이다.
+- **바뀌지 않는 것:** INSERT 열 목록과 값, 충돌이 없을 때 넣는 행, NULL을 보내지 않는 문장, 한 행씩 넣기. 확장 플러그인(`MySQLInsertReplaceMethodUpdate`,
+  `PostgreInsertReplaceMethod`)은 고치지 않았다.
+- **남은 것(전과 같음):** 여러 행 INSERT는 원본 NULL을 그대로 쓰고 한 행씩은 열을 빼서 기본값을 쓴다. 그래서 여러 행에서 새 행의 기본값 열은 NULL이 되고,
+  PostgreSQL serial·identity에 NULL을 보내면 23502(NOT NULL)로, ALWAYS identity·생성 열에 값을 보내면 PostgreSQL 428C9·MySQL 3105로 문장 전체가 실패한다.
+  NULL 대신 `DEFAULT`를 쓰면 충돌이 없을 때 넣는 행이 바뀌므로 이 결함에서 고치지 않았다.
+
+#### 확인 (2026-12-19, `chromite/defect-482-transfer-multirow-conflict`)
+
+전 = 바탕 `4d23bb84d4` 빌드, 후 = 이 브랜치 빌드. 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·150 %. 위 결함 477 확인과 같은 방법(테이블
+복사 마법사, 쿼리 관리자 기록, 매번 두 번째 연결로 대상을 되돌린 뒤 행을 읽음), 여러 행 INSERT(문장당 100행, `src4`만 2행). MySQL 8.4 `tgt`: AUTO_INCREMENT
+`id`, 키 `code`, 기본값 `note`, 기존 행 A(id 1)·B(id 2). 원본 `src` A(id NULL)·B(id 77)·C(id NULL, 새 행), `srcv` B(77)·D(99), `src4` B·D·A·C.
+PostgreSQL 17 `tgt`: 키 `code`, serial `seq_no`, 기본값 `note`, identity `rid`, NULL 허용 `nextval` 기본값 `nx`, 기존 행 A(nx 100)·B(nx 101). 원본 `src`는
+seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `tgt2`는 생성 열(PostgreSQL은 ALWAYS identity도).
+
+| 경우 | 전 | 후 |
+|---|---|---|
+| MySQL `src` | `id=VALUES(id)` 포함, A id 1→3, B 77, C 4 | 갱신 절에 id 없음, A id 1 그대로, B id 2 그대로(같은 문장), C 3. 다른 열은 전과 같음 |
+| MySQL `src4`, 문장당 2행 | 두 문장 모두 `id=VALUES(id)`, B 77, D 99, A 1→100, C 101 | 첫 문장(B·D, NULL 없음)은 전과 같은 글로 B 77, D 99. 둘째 문장(A·C)은 id 없음, A 1 그대로, C 100 |
+| MySQL `srcv`(NULL 없음) | B 77, D 99 | 같은 글과 행 |
+| MySQL `tgt2` | 3105, 멈춤 | 갱신 절에서 g가 빠졌지만 INSERT가 g에 NULL을 써서 같은 3105(위 "남은 것") |
+| MySQL 한 행씩 | A id 1·note `dflt`, B 77, C 78 | 같은 글과 행 |
+| PostgreSQL `src` | `nx=EXCLUDED.nx` 포함, A nx 100→NULL, B nx 99 | 갱신 절에 nx 없음, A nx 100 그대로, B nx 101 그대로(같은 문장). C nx NULL(새 행, 전과 같음) |
+| PostgreSQL `srcn` | 23502, 멈춤 | 같은 23502(위 "남은 것") |
+| PostgreSQL `srcv`(NULL 없음) | B 77/88/99, D 넣음 | 같은 글과 행 |
+| PostgreSQL `tgt2` | 428C9, 멈춤 | 같은 428C9 |
+| PostgreSQL 한 행씩 `src`·`srcn` | `src` A seq_no 5·rid 6(원본 값)·nx 100, `srcn` A seq_no·rid 1·nx 100 | 같은 글과 행 |
+
+- 연결을 끊고 다시 연결한 뒤 MySQL·PostgreSQL `src`를 다시 넣어도 같은 글과 행. 끝난 뒤 시험용 데이터베이스를 지우고 카탈로그로 확인했다.
 
 ## upstream 대비 변경점
 
@@ -1379,3 +1419,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-19 결함 477(`chromite/defect-477-transfer-conflict-placeholder`): 한 행씩 넣을 때 중복 키 갱신 절이 INSERT가 뺀 identity·serial·AUTO_INCREMENT·생성
   열을 쓰지 않음(충돌한 행의 번호가 바뀌고 ALWAYS identity·생성 열이 있으면 모든 행이 실패했음). 위 "중복 키일 때 갱신". 회귀 테스트는 실행하지 않았다
   (영향받을 수 있는 기능: 테이블 복사·가져오기의 중복 키 처리 중 PostgreSQL DO UPDATE와 MySQL·MariaDB ON DUPLICATE KEY UPDATE).
+- 2026-12-19 결함 482(`chromite/defect-482-transfer-multirow-conflict`): 여러 행 INSERT에서도 문장의 어느 행이든 NULL을 보내는 identity·serial·AUTO_INCREMENT·
+  `nextval`·생성 열을 중복 키 갱신 절에서 뺌(MySQL에서 충돌한 행의 번호가 새 AUTO_INCREMENT 값으로 바뀌었음). 위 "여러 행 INSERT". 회귀 테스트는 실행하지
+  않았다(영향받을 수 있는 기능: 테이블 복사·가져오기의 여러 행 INSERT 중 PostgreSQL DO UPDATE와 MySQL·MariaDB ON DUPLICATE KEY UPDATE).
