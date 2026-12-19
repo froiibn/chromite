@@ -27,6 +27,8 @@
 | `ext.postgresql` | `PostgreTableManagerBase.addObjectExtraActions`, `getTableDDL` | 테이블의 딸린 개체는 트리거·규칙·정책이다. 빼기 옵션이면 셋을 빼고(`ENABLE ROW LEVEL SECURITY`는 남음), 그것만 쓰기 옵션이면 테이블 DDL이 쓰는 그대로(DDL 원본일 때만, PostgreSQL 옵션 `OPTION_DDL_SKIP_TRIGGERS`·`_RULES`·`_POLICIES`가 뺀 것 빼고) 셋과 DDL에 넣는 파티션의 것만 쓴다 |
 | `ext.postgresql` | `PostgreViewBase.getObjectDefinitionText` | 뷰의 딸린 개체는 트리거와 규칙이다. 빼기 옵션이면 둘을 빼고, 그것만 쓰기 옵션이면 뷰 DDL이 쓰는 그대로 둘만 쓴다 |
 | `ext.postgresql` | `PostgreViewManager.getDependentObjectsList` | 뷰·구체화된 뷰(`PostgreMViewManager`가 물려받음)에 기대는 개체: 질의(`_RETURN` 규칙)가 그 뷰를 읽는 뷰·구체화된 뷰. `pg_depend`에서 읽고(스키마 DDL과 같은 기준), 다른 스키마의 뷰도 찾는다 |
+| `ext.mysql` | `MySQLViewManager.getDependentObjectsList`, `MySQLDataSource.supportsViewTableUsage` | MySQL·MariaDB 뷰에 기대는 개체: 질의가 그 뷰를 읽는 뷰(다른 DB의 뷰 포함). MySQL 8.0.13 이상은 `information_schema.VIEW_TABLE_USAGE`, MariaDB와 그보다 낮은 MySQL은 서버가 저장한 질의 글(`information_schema.VIEWS.VIEW_DEFINITION`)에서 읽는다 |
+| `ext.mssql` | `SQLServerViewManager.getDependentObjectsList` | SQL Server 뷰에 기대는 개체: 같은 DB에서 질의가 그 뷰를 읽는 뷰. `sys.sql_expression_dependencies`에서 읽는다(Dependencies 폴더와 같은 카탈로그). 스키마 DDL(`SQLServerSchema.getObjectDefinitionText`)도 이 순서를 따른다 |
 
 ## 순서
 
@@ -53,6 +55,15 @@
   트리거는 딸린 개체로 모든 테이블·뷰 뒤에 오므로 순서에 넣지 않는다. 스키마 DDL(`PostgreSchema.getViewsAndRoutinesInCreateOrder`)과 같은 기준이다.
   목록 밖의 뷰를 거쳐 읽는 경우(목록의 `v_a`가 목록 밖 `v_x`를, `v_x`가 목록의 `v_b`를 읽음)는 보지 않는다. 그 스크립트는 `v_x`가 없으면 어차피
   실패하고, 있으면 `v_b`도 이미 있다.
+- **MySQL은 `VIEW_TABLE_USAGE`, MariaDB는 저장된 질의 글.** MySQL 8.0.13부터 서버가 뷰가 읽는 테이블·뷰를 `VIEW_TABLE_USAGE`에 기록한다. MariaDB(11.8 포함)와
+  그보다 낮은 MySQL에는 뷰 의존을 기록한 곳이 없다. 그 서버들은 뷰를 만들 때 질의를 정규화해 저장하고(`VIEWS.VIEW_DEFINITION`), 질의가 읽는 테이블·뷰를
+  모두 `` `DB`.`이름` ``(정확히 두 부분)으로 쓴다(`v_c`처럼 DB 없이 써도). 그래서 그 글에 이 두 부분이 있는 뷰를 그 뷰를 읽는 뷰로 본다. 문자열 상수
+  안은 보지 않고, 점으로 이어진 세 부분(MySQL의 `` `DB`.`별칭`.`열` ``)은 테이블이 아니다. 별칭이 DB 이름과 같고 열이 뷰 이름과 같은 두 부분
+  `` `별칭`.`열` ``만 잘못 맞을 수 있다(그러면 그 뷰가 앞으로 옮겨질 뿐이다). 서버의 `LOCATE`로 후보를 거르고, 이름은 대소문자 없이 비교한다.
+  저장된 글을 읽을 권한이 없으면 글이 비어 의존이 없고 고른 순서다.
+- **SQL Server는 `sys.sql_expression_dependencies`.** 서버는 뷰가 읽는 개체를 이름으로 기록하고, 읽히는 개체의 `referenced_id`를 물을 때 채운다.
+  스키마 없이 쓴 이름(`FROM v_c`)도, 읽히는 뷰를 지우고 다시 만든 뒤에도 채워진다(SQL Server 2022에서 확인). 이 카탈로그는 DB마다 있어서 다른 DB의
+  뷰가 이 뷰를 읽는 것은 보지 않는다(다른 DB의 뷰는 그 DB의 스크립트에 따로 나온다). 다른 스키마의 뷰는 찾는다.
 - **하나만 고르면 그대로.** 개체 하나의 DDL에는 그 개체 말고 만들 것이 없어 떼어도 실행 결과가 같다. DDL 탭, View DDL, Agent의 DDL 도구,
   테이블 하나를 고른 Generate SQL은 전과 같은 글을 보인다.
 - **PostgreSQL 옵션을 그대로 따른다.** 스키마 DDL([postgresql-schema-ddl.md](postgresql-schema-ddl.md))은 테이블 목록을 이 경로로 쓰면서 트리거·규칙·
@@ -64,9 +75,9 @@
 ## 다른 드라이버
 
 - 다른 드라이버는 두 옵션을 받지 않아 글이 바이트까지 전과 같다.
-- 뷰 순서는 PostgreSQL 계열(뷰 관리자가 `PostgreViewManager`인 것)만 바뀐다. 다른 드라이버의 뷰 관리자는 `DBEObjectWithDependencies`가 아니어서
-  뷰를 전처럼 고른 순서로 쓴다(SQL Server 스키마 DDL `SQLServerSchema`도 이 경로로 뷰를 쓴다). 다른 드라이버도 뷰 관리자가 이 인터페이스로 그
-  뷰를 읽는 뷰를 알리면 공용 경로를 고치지 않고 같은 순서가 된다.
+- 뷰 순서는 뷰 관리자가 `DBEObjectWithDependencies`인 드라이버만 바뀐다: PostgreSQL 계열(`PostgreViewManager`), MySQL·MariaDB와 그 관리자를 쓰는
+  드라이버(`MySQLViewManager`), SQL Server(`SQLServerViewManager`, 스키마 DDL `SQLServerSchema`도 이 경로로 뷰를 쓴다). 다른 드라이버의 뷰는 전처럼
+  고른 순서다. 그 드라이버도 뷰 관리자가 이 인터페이스로 그 뷰를 읽는 뷰를 알리면 공용 경로를 고치지 않고 같은 순서가 된다.
 - MySQL·MariaDB(`SHOW CREATE TABLE`)와 SQL Server(테이블 관리자)의 테이블 DDL에는 트리거가 없다. 트리거는 Triggers 폴더의 개체로 따로 고른다.
   그 트리거를 함께 고른 Generate SQL은 테이블·뷰만 고른 경우가 아니어서 개체마다 정의를 쓴다(`SQLGeneratorDDL`).
 - Oracle 테이블 DDL(`DBMS_METADATA`)은 트리거를 함께 쓴다. Oracle은 본문의 이름을 만들 때 확인하지 않고 트리거를 "컴파일 오류와 함께" 만든 뒤 처음 쓸 때
@@ -75,7 +86,8 @@
 ## upstream 대비 변경점
 
 upstream은 테이블마다 그 DDL 전체(트리거·규칙·정책 포함)를 외래 키 순서로 썼다. 딸린 개체 옵션과 끝의 단락은 Chromite에서 넣었다.
-뷰는 고른 순서로 썼다(`TODO: find view dependencies`). 뷰 의존 순서와 PostgreSQL 뷰 관리자의 `DBEObjectWithDependencies`는 Chromite에서 넣었다.
+뷰는 고른 순서로 썼다(`TODO: find view dependencies`). 뷰 의존 순서와 PostgreSQL·MySQL·SQL Server 뷰 관리자의 `DBEObjectWithDependencies`는
+Chromite에서 넣었다.
 
 ## 변경 이력
 
@@ -83,3 +95,5 @@ upstream은 테이블마다 그 DDL 전체(트리거·규칙·정책 포함)를 
   PostgreSQL 테이블·뷰가 받음(결함 529)
 - 2026-12-20 뷰를 그 뷰가 읽는 목록의 뷰 뒤에 씀: `DBStructUtils.getViewsInCreateOrder`, PostgreSQL 뷰·구체화된 뷰 관리자가
   `DBEObjectWithDependencies`로 그 뷰를 읽는 뷰를 알림(결함 531)
+- 2026-12-20 MySQL·MariaDB와 SQL Server 뷰 관리자도 그 뷰를 읽는 뷰를 알림: MySQL 8.0.13 이상 `VIEW_TABLE_USAGE`, MariaDB와 낮은 MySQL은 저장된 질의 글,
+  SQL Server `sys.sql_expression_dependencies`. SQL Server 스키마 DDL도 뷰를 읽는 뷰 뒤에 씀(결함 533)
