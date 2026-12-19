@@ -248,6 +248,8 @@ import java.util.function.Consumer;
  *   (앱 변경 458 P42 결정 D28, docs/chromite/swing-grid-navigation.md "결과 안 찾기와 바꾸기")
  * - 2026-12-19 레코드 보기에서 줄바꿈이 있는 값의 F2·두 번 누르기가 값 패널을 엶({@code RecordSource.editInValuePanel}, 결함 462,
  *   docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
+ * - 2026-12-19 레코드 보기의 값 칸이 표의 표시 설정으로 그려짐({@code RecordSource.getDisplayOptions}, 결함 486,
+ *   docs/chromite/swing-result-viewer.md "레코드 보기")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -3843,6 +3845,12 @@ final class ResultSetViewerPanel extends JPanel {
         @Override
         public Object getDisplayValue(int row, int column) {
             return ResultSetViewerPanel.this.getDisplayValue(row, column);
+        }
+
+        @NotNull
+        @Override
+        public ResultSetDisplayOptions getDisplayOptions() {
+            return grid != null ? ResultSetDisplayOptions.of(grid.getTable()) : ResultSetDisplayOptions.read((DBCExecutionContext) null);
         }
 
         @Override

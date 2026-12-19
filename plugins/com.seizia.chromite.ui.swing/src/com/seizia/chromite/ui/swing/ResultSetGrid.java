@@ -247,6 +247,8 @@ import java.util.function.Consumer;
  * - 2026-12-19 줄바꿈이 있는 칸의 F2·두 번 누르기·Edit Cell은 값 패널을 엶(표의 {@code editCellAt}, {@link #isLineBreakCell}). 한 줄
  *   {@code JTextField} 편집기가 LF를 공백으로 바꿔, 편집을 끝내면(Enter, 다른 칸 누르기) 아무것도 치지 않아도 줄바꿈이 공백으로 저장되었다
  *   (결함 462, docs/chromite/swing-grid-editing.md "줄바꿈이 있는 값")
+ * - 2026-12-19 ENUM 목록의 값이 칸처럼 한 줄로 보임({@code ChoiceCellEditor}, {@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져
+ *   "a⏎b"가 "ab"로 보였다 (결함 486, docs/chromite/swing-grid-editing.md "ENUM")
  */
 final class ResultSetGrid extends JPanel {
 
@@ -2865,6 +2867,7 @@ final class ResultSetGrid extends JPanel {
      * Editor of a boolean or ENUM cell (SWT {@code BooleanInlineEditor}, {@code EnumValueManager}): a list of the
      * allowed values, with NULL when the column takes it. The list opens with the editor; picking a value ends the
      * edit. A SET column holds several values: it is typed, or picked in the value dialog ({@link ResultSetValueDialogs}).
+     * An allowed value is labeled on one line as its cell shows it (the list would draw "a&lt;LF&gt;b" as "ab").
      */
     private final class ChoiceCellEditor extends AbstractCellEditor implements TableCellEditor {
 
@@ -2920,7 +2923,7 @@ final class ResultSetGrid extends JPanel {
                 if (enumValues != null) {
                     String currentText = DBUtils.isNullValue(current) ? null : current.toString();
                     for (String enumValue : enumValues) {
-                        Choice choice = new Choice(enumValue, enumValue);
+                        Choice choice = new Choice(displayOptions.toCellText(enumValue), enumValue);
                         combo.addItem(choice);
                         if (enumValue.equals(currentText)) {
                             selected = choice;

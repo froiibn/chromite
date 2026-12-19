@@ -200,6 +200,8 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - **ENUM:** PostgreSQL ENUM 형식(`PostgreDataType.getEnumValues`, 형식 범주 E)과 MySQL/MariaDB `ENUM` 열(`MySQLTableColumn.getEnumValues`)은 허용 값 목록으로 고친다.
   SWT의 `PostgreEnumValueManager`, `MySQLEnumValueManager`와 같은 모델 값이다. PostgreSQL 값 읽기는 형식 캐시가 비면 질의하므로 결과를 받는 Job 스레드에서 읽어 편집 모델에 넘긴다.
   MySQL `SET`은 여러 값이라 콤보로 다루지 않는다(확인란 고르기는 [swing-value-editors.md](swing-value-editors.md)).
+  목록의 값은 칸과 같은 한 줄 글자로 보인다(`ResultSetDisplayOptions.toCellText`, 결함 486): 목록은 줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보였다.
+  고른 값은 허용 값 그대로다.
 - **날짜·시각:** 글자 편집기 오른쪽의 달력 단추나 Alt+↓로 선택기를 연다. 월 달력(주의 첫 요일·요일 이름은 OS 지역), 시:분:초, 오늘/지금, OK, Cancel.
   `DATE`는 날짜만, `TIME`은 시각만, 그 밖은 둘 다다. 고른 값은 `java.sql.Date/Time/Timestamp`로 열의 값 처리기에 넘긴다(SWT 달력 방식과 같음).
   값 처리기가 `Date`를 다루지 않는 열(예: SQL Server `datetimeoffset` 처리기)과 원래 형식 보이기 설정의 글자 값은 단추가 없고 글자로 고친다. 시각을 바꾸지 않으면 소수 초는 남는다.
@@ -842,3 +844,5 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   계산 열, PERSISTED 계산 열, rowversion)에서 모든 열을 고른 복사가 전에는 428C9·ORA-32795·271로 실패하고, 뒤에는 `(bd, "name", qty)`·`(NAME, QTY)`·
   `(name, qty)`로 실행되어 서버가 새 키와 계산 값을 매김(두 번째 연결로 읽음). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Copy As SQL INSERT).
 - 2026-12-19 "줄바꿈이 있는 값"의 열 필터 팝업 줄: 채운 글자는 줄바꿈이 없어도 그대로 씀(결함 480, `chromite/defect-480-filter-value-text`).
+- 2026-12-19 "ENUM": 목록의 값이 칸처럼 한 줄 글자로 보임(결함 486, `chromite/defect-486-cursor-view-text`, 확인은 [swing-value-editors.md](swing-value-editors.md)
+  "확인 (2026-12-19, 결함 486 …)"). 회귀 테스트는 실행하지 않았다.

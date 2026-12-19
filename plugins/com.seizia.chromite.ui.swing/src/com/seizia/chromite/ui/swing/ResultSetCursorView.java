@@ -64,6 +64,8 @@ import java.util.List;
  *     상태 줄에 열린 트랜잭션이 보이며, 커서마다 왕복이 하나 는다.</li>
  *     <li>대화상자는 값 대화상자처럼 모달이고 닫기만 있다. 표의 Ctrl+C는 결과 표처럼 복사한다({@link ResultSetCopyFormats.TableCopyHandler}).
  *     값 패널은 같은 행을 탭으로 나눈 글자로 보인다({@link Snapshot#toText}).</li>
+ *     <li>표의 칸은 결과 표의 칸과 같은 한 줄 글자로 보인다({@link ResultSetDisplayOptions#toCellText}, 결과 연결의 공백 문자 표시 설정을 따름).
+ *     칸을 그리는 레이블은 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 값과 같아 보이기 때문이다. 복사되는 글자는 그대로다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -71,6 +73,8 @@ import java.util.List;
  * - 2026-12-16 PostgreSQL {@code refcursor} 읽기 앞 저장점: 실패하거나 취소된 읽기가 사용자의 트랜잭션을 중단시켰다 (앱 변경 414 검토)
  * - 2026-12-16 PostgreSQL {@code refcursor}는 보일 행보다 한 행 더만 엶({@code PostgreRefCursor.openResultSet(session, maxRows)}): 큰 커서도 서버가
  *   끝까지 실행하지 않음 (앱 변경 414 검토)
+ * - 2026-12-19 표의 칸이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
+ *   (결함 486, docs/chromite/swing-value-editors.md "커서 보기")
  */
 final class ResultSetCursorView {
 
@@ -236,8 +240,10 @@ final class ResultSetCursorView {
     }
     /**
      * Shows the rows of a cursor (EDT, modal).
+     *
+     * @param displayOptions the display settings of the result's connection
      */
-    static void show(@NotNull Component parent, @NotNull String columnName, @NotNull Snapshot snapshot) {
+    static void show(@NotNull Component parent, @NotNull String columnName, @NotNull Snapshot snapshot, @NotNull ResultSetDisplayOptions displayOptions) {
         JTable table = new JTable(new AbstractTableModel() {
             @Override
             public int getRowCount() {
@@ -268,7 +274,9 @@ final class ResultSetCursorView {
         table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-                super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
+                // One line, as the grid shows a cell: the label would draw "a<LF>b" as "ab"
+                super.getTableCellRendererComponent(t, value instanceof String text ? displayOptions.toCellText(text) : value,
+                    isSelected, hasFocus, row, column);
                 if (!isSelected) {
                     setForeground(value == ResultSetGrid.NULL_VALUE ? UIManager.getColor("Chromite.secondaryForeground") : t.getForeground()); //$NON-NLS-1$
                 }
