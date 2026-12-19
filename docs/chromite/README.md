@@ -21,7 +21,7 @@ upstream의 전체 구조는 [AGENTS.md](../../AGENTS.md)와 [AGENTS-Architectur
 | [branding.md](branding.md) | 제품명, 아이콘, 스플래시, About 화면, 라이선스 고지 등 Chromite 브랜딩 |
 | [commercial-upsell.md](commercial-upsell.md) | DBeaver 상용판 홍보 기능과 문구 제거, 다른 판을 가리키는 문구의 일반화 |
 | [cdata-removal.md](cdata-removal.md) | CData 연동 제거 이유, 제거한 항목, 기존 CData 연결의 동작 |
-| [datadam-removal.md](datadam-removal.md) | DataDam(DBeaver Corp 상용 클라우드 서비스: 팀 공유·동기화, 팀 AI, 사설망 연결) 제거: 결정과 이유, 지운 번들·`deps/datadam-api`·빌드 연결, 확인한 참조, 남긴 공통 코드 |
+| [datadam-removal.md](datadam-removal.md) | DataDam(DBeaver Corp 상용 클라우드 서비스: 팀 공유·동기화, 팀 AI, 사설망 연결) 제거: 결정과 이유, 지운 번들·`deps/datadam-api`·빌드 연결, 확인한 참조, 출하 번들에서 지운 DataDam 전용 공통 코드(동기화 틀, 설치 ID) |
 | [telemetry.md](telemetry.md) | 사용 통계(텔레메트리) 제거, DBeaver 소유 서버로 나가는 요청 현황 |
 | [ai.md](ai.md) | AI 제공자별 모델 목록과 모델 정보의 출처, dbeaver.com 모델 카탈로그 제거, 구독·API 키 연결 계획 |
 | [ai-agent.md](ai-agent.md) | Chromite Agent(에이전트 기능의 공식 이름): DBA 도구 카탈로그, 연결·도구별 권한 정책과 감사 기록, 로컬 MCP 서버, Anthropic·OpenAI·Google Gemini·Ollama·vLLM 엔진, 시나리오 플레이북(1단계), Chromite Agent 채팅 창·확인 대화상자·설정·기준값 편집(2단계) |

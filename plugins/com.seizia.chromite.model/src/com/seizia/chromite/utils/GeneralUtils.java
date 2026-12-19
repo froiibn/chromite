@@ -68,6 +68,7 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-12-19 Chromite: {@link #convertToBytes}가 {@link #convertToString}의 역이 되게 128 이상의 글자를 같은 바이트로 바꿈. 전에는
  *   {@code -(c-127)}로 바꿔 {@code Ñ}(0xD1)가 0xAE가 되었다(결함 492, docs/chromite/swing-grid-column-filters.md "이진 값")
+ * - 2026-12-19 DataDam 요청에만 쓰던 {@code getProductUserAgent()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -323,12 +324,6 @@ public class GeneralUtils {
             return product.getName();
         }
         return "Chromite";
-    }
-
-    @NotNull
-    public static String getProductUserAgent() {
-        return getProductName() + " (" + System.getProperty(StandardConstants.ENV_OS_NAME) + "; "
-            + Platform.getOS() + "; " + Platform.getOSArch() + ")";
     }
 
     @NotNull

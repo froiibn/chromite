@@ -79,6 +79,8 @@ import java.util.*;
  *   in the global store (docs/chromite/swing-options.md "Errors and Timeouts").
  * - 2026-12-19 Chromite: the temp folder cleanup job names Chromite instead of the upstream product, because the job name becomes
  *   the worker thread name (docs/chromite/branding.md).
+ * - 2026-12-19 Chromite: removed getDeploymentId() and the DeploymentId class; only DataDam read the installation id
+ *   (task 507, docs/chromite/datadam-removal.md).
  */
 public abstract class BasePlatformImpl implements DBPPlatform, DBPApplicationConfigurator, DBPPlatformLanguageManager {
 
@@ -475,12 +477,6 @@ public abstract class BasePlatformImpl implements DBPPlatform, DBPApplicationCon
     @Override
     public DBNModel getNavigatorModel() {
         return navigatorModel;
-    }
-
-    @NotNull
-    @Override
-    public String getDeploymentId() {
-        return DeploymentId.get();
     }
 
     @NotNull

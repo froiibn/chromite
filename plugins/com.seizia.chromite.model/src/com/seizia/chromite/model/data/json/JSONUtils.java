@@ -29,7 +29,6 @@ import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.Type;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -39,6 +38,9 @@ import java.util.*;
 
 /**
  * JSON utils
+ *
+ * 변경 이력:
+ * - 2026-12-19 DataDam 토큰만 읽던 {@code parseJwtClaims()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public class JSONUtils {
 
@@ -54,28 +56,6 @@ public class JSONUtils {
 
     public static final Gson GSON = new GsonBuilder().create();
     public static final Gson PRETTY_GSON = new GsonBuilder().setPrettyPrinting().create();
-
-    /**
-     * Decodes JWT claims without verifying the signature or expiration. Returns null for malformed tokens.
-     */
-    @Nullable
-    public static JsonObject parseJwtClaims(@NotNull String token) {
-        if (token.length() > 16_384) {
-            return null;
-        }
-        String[] parts = token.split("\\.", -1);
-        if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
-            return null;
-        }
-        try {
-            var decoder = Base64.getUrlDecoder();
-            JsonParser.parseString(new String(decoder.decode(parts[0]), StandardCharsets.UTF_8)).getAsJsonObject();
-            decoder.decode(parts[2]);
-            return JsonParser.parseString(new String(decoder.decode(parts[1]), StandardCharsets.UTF_8)).getAsJsonObject();
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
 
     public static String formatDate(Date date) {
         try {

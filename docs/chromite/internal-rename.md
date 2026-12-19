@@ -108,7 +108,7 @@ CLAUDE.md의 클래스 Javadoc "변경 이력" 규칙은 이름만 바뀐 파일
 | 전역 데이터 폴더 `%APPDATA%\DBeaverData` → `ChromiteData` | `drivers/`(내려받은 드라이버 캐시) | `ChromiteData\drivers` | 다시 내려받기를 물음(데이터 손실 아님) | 하지 않음: 설치된 DBeaver와 같이 쓰던 캐시이고, 제품에 들어 있는 드라이버는 내려받지 않는다 |
 | 전역 작업 공간 `DBeaverData\workspace6` | SWT 제품의 기본 작업 공간 | `ChromiteData\workspace6` | 이름 변경 전 Swing 제품은 이 폴더를 쓰지 않음(`-data`나 실행 폴더의 `workspace`) | 하지 않음: 설치된 DBeaver의 작업 공간과 같은 폴더라 Chromite로 가져오면 안 된다. 실행 폴더의 `workspace`는 위치 이전이 `ChromiteData\workspace6`으로 복사한 뒤 이 이전이 이름을 바꾼다(아래 "위치 이전과의 순서") |
 | Equinox 보안 저장소 루트 노드, macOS 키체인 모듈 ID | `dbeaver`, `org.jkiss.dbeaver.model.security.MacOSSecureStorageKeychain` | `chromite`, `com.seizia.chromite.…` | 이름 변경 전 Swing 제품은 쓰지 않음(AI 계정 토큰만 씀, 이름 변경 뒤 기능) | 하지 않음 |
-| Java 환경 설정 노드 `DeploymentId` | `org/jkiss/dbeaver` | `com/seizia/chromite` | 설치 ID 새로 생성(DataDam 연결에만 쓰였고, DataDam은 2026-12-19 지웠다). 설치된 DBeaver와 나눠 쓰지 않게 하려는 의도된 변화 | 하지 않음 |
+| Java 환경 설정 노드 `DeploymentId` | `org/jkiss/dbeaver` | 없음 | 설치 ID. DataDam 연결에만 쓰였고, 2026-12-19 DataDam과 이 값을 만들던 `DeploymentId`를 지워 Chromite는 이 노드를 만들지 않는다 | 하지 않음 |
 | 환경 변수·시스템 속성 | `DBEAVER_DATA`, `DBEAVER_WORKSPACE`, `dbeaver.drivers.configuration-file` 등 | `CHROMITE_*`, `chromite.*` | 사용자가 설정해 둔 값이 무시됨 | 하지 않음(사용자 환경). 릴리스 노트에 적을 것 |
 | Windows 정책 레지스트리 | `Software\DBeaver Corp\DBeaver\policy` | `Software\Chromite\policy` | DBeaver 관리자 정책이 더는 적용되지 않음(의도) | 하지 않음 |
 | 경로 변수 | `${dbeaver_home}` | `${chromite_home}` | 그 변수를 쓴 경로가 풀리지 않음 | 복사한 파일에서 치환 |
@@ -269,3 +269,4 @@ git apply -3 chromite.patch
   ([workspace-location.md](workspace-location.md)).
 - 2026-11-17 "진행 중이던 브랜치 옮기기"에 더 쓰지 않는다는 안내 추가(이력 정리, [history-cleanup.md](history-cleanup.md)). 태그 `pre-internal-rename`을 지워 두 곳의 언급을 커밋 해시로 바꿈.
 - 2026-12-19 DataDam 삭제(작업 505, [datadam-removal.md](datadam-removal.md)): 유지하는 이름 표의 `deps/` 이름과 외부 등록 값에서 DataDam을 뺌, `DeploymentId` 줄에 삭제를 적음.
+- 2026-12-19 `DeploymentId` 줄: 이 값을 만들던 코드를 지워 새 이름 칸을 "없음"으로 고침(작업 507, [datadam-removal.md](datadam-removal.md)).

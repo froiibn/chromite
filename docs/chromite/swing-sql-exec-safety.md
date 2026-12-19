@@ -1966,7 +1966,7 @@ AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장이 �
 - `ai_command_not_connected`: 쿼리 창은 연결되지 않으면 실행 전에 멈춘다(`prepareAndSchedule`의 `editor_sql_not_connected_to_short`).
 - `ai_command_generate_sql`, `ai_command_process_generated_sql`: 작업 모니터의 하위 작업 이름이고, 쿼리 창의 상태 줄은 자기 문구(`showRunState`)만 보인다.
 - `ai_warning_chat_history_truncated*`(스트림 대화 `generateTextStream`만), `ai_error_request_timed_out*`(`AIMessage.error`, 대화만),
-  `ai_scope_*`, `ai_sync_unit_name`(등록되지 않음), `ai_settings_save_error_title`(설정 저장), `AIChatMessages`(대화 취소).
+  `ai_scope_*`, `ai_settings_save_error_title`(설정 저장), `AIChatMessages`(대화 취소).
 - 코드에 박힌 예외 글("AI integration is disabled", "Too many AI function calls", "Request failed after … attempts", "Error requesting
   completion")은 예외 글은 영어로 둔다는 규칙(AGENTS.md)에 따라 그대로 두었다. 확인 질문과 알림 중 코드에 박힌 문구는 없었다.
 
@@ -2207,3 +2207,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
 - 2026-12-15, 앱 변경 403 `@ai` 명령의 한국어 문구(`chromite/ai-command-korean-texts`): `model.ai`에 `AIMessages_ko.properties`를 두어
   쿼리 창의 `@ai`가 보이는 확인 창·알림·오류 14개를 한국어로. 영어와 동작은 그대로. 위 "@ai 명령의 한국어 문구". 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 한국어 화면의 쿼리 창 `@ai` 명령 문구
+- 2026-12-19 작업 507(`chromite/remove-507-sync-framework`): "@ai 명령의 한국어 문구"의 옮기지 않은 문구 목록에서 지운 문구 `ai_sync_unit_name`을 뺌
+  ([datadam-removal.md](datadam-removal.md))

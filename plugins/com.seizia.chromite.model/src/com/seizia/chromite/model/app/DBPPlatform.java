@@ -40,6 +40,9 @@ import java.nio.file.Path;
 
 /**
  * DBPPlatform
+ *
+ * 변경 이력:
+ * - 2026-12-19 DataDam만 읽던 설치 ID {@code getDeploymentId()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public interface DBPPlatform {
 
@@ -48,9 +51,6 @@ public interface DBPPlatform {
 
     @NotNull
     DBPWorkspace getWorkspace();
-
-    @NotNull
-    String getDeploymentId();
 
     // Deprecated? use navigator model from DBPProject when possible
     // But we still use it in desktop for global tree.

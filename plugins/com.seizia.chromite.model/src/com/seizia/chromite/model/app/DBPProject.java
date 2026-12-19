@@ -36,6 +36,9 @@ import java.util.UUID;
 
 /**
  * Project meta information.
+ *
+ * 변경 이력:
+ * - 2026-12-19 DataDam만 부르던 {@code isPasswordProtected()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public interface DBPProject extends DBFFileSystemContainer, SMAuthSpace, DBAPermissionRealm {
     String METADATA_FOLDER = ".chromite";
@@ -83,11 +86,6 @@ public interface DBPProject extends DBFFileSystemContainer, SMAuthSpace, DBAPerm
     void ensureOpen();
 
     boolean isRegistryLoaded();
-
-    /** Whether loading the project's connections may require a project password. */
-    default boolean isPasswordProtected() {
-        return false;
-    }
 
     /**
      * Encrypted project configuration files are stored in encrypted form

@@ -35,18 +35,13 @@ import com.seizia.chromite.model.impl.auth.SessionContextImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.virtual.DBVModel;
-import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.SecurityUtils;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.Enumeration;
 import java.util.Properties;
 
 /**
@@ -57,6 +52,7 @@ import java.util.Properties;
  *   그 캐시 필드 globalWorkspaceId 삭제 (docs/chromite/telemetry.md)
  * - 2026-12-19 작업 공간 정보 파일의 첫 줄 주석을 "Chromite workspace version"으로 바꿈. Properties.load가 주석을 건너뛰므로
  *   읽기에는 영향이 없다 (docs/chromite/branding.md)
+ * - 2026-12-19 DataDam만 부르던 장비 식별값 getLocalHostId()를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public abstract class BaseWorkspaceImpl implements DBPWorkspace {
 
@@ -249,42 +245,6 @@ public abstract class BaseWorkspaceImpl implements DBPWorkspace {
             BaseWorkspaceImpl.writeWorkspaceInfo(metadataFolder, workspaceInfo);
         }
         return workspaceId;
-    }
-
-    public static String getLocalHostId() {
-        // Here we get local machine identifier. It is hashed and thus depersonalized
-        try {
-            InetAddress localHost = RuntimeUtils.getLocalHostOrLoopback();
-            NetworkInterface ni = NetworkInterface.getByInetAddress(localHost);
-            if (ni == null || ni.getHardwareAddress() == null) {
-                Enumeration<NetworkInterface> niEnum = NetworkInterface.getNetworkInterfaces();
-                while (niEnum.hasMoreElements()) {
-                    ni = niEnum.nextElement();
-                    if (ni.getHardwareAddress() != null) {
-                        break;
-                    }
-                }
-            }
-            if (ni == null) {
-                log.debug("Cannot detect local network interface");
-                return "NOMACADDR";
-            }
-            byte[] hardwareAddress = ni.getHardwareAddress();
-
-            // Use MD5
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] messageDigest = md.digest(hardwareAddress);
-
-            long lValue = 0;
-            for (int i = 0; i < messageDigest.length; i++) {
-                lValue += (long)messageDigest[i] << (i * 8);
-            }
-
-            return Long.toString(Math.abs(lValue), 36).toUpperCase();
-        } catch (Exception e) {
-            log.debug(e);
-            return "XXXXXXXXXX";
-        }
     }
 
     ////////////////////////////////////////////////////////
