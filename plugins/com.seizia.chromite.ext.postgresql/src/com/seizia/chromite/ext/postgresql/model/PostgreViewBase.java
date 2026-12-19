@@ -52,12 +52,16 @@ import java.util.Map;
  *
  * 설계: the definition read from the server ({@code source}) is kept for the next reads and read again when the DDL generator
  * asks for a refresh ({@link DBPScriptObject#OPTION_REFRESH}). It names the view, so it is also dropped when the view is
- * renamed: Modify reads it without a refresh.
+ * renamed: Modify reads it without a refresh. It is read by the view's OID: when the server no longer has it (dropped, or
+ * created again under a new OID by another connection) the read fails with {@link PostgreUtils#makeDefinitionNotFoundError},
+ * the error of the other PostgreSQL objects read by OID, until the view is refreshed.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename; when it had been read before the rename, Modify wrote
  *   {@code CREATE OR REPLACE VIEW} with the old name, which would have created the view again under that name (defect 473,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: a view the OID no longer finds gives the error of the other PostgreSQL objects (it said "doesn't
+ *   exist" of a view that had been created again) (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public abstract class PostgreViewBase extends PostgreTableReal implements DBSView {
 
@@ -181,7 +185,8 @@ public abstract class PostgreViewBase extends PostgreTableReal implements DBSVie
         // Do not use view id as a parameter. For some reason it doesn't work for Redshift
         String definition = JDBCUtils.queryString(session, "SELECT pg_get_viewdef(" + getObjectId() + ", true)");
         if (definition == null) {
-            throw new DBException("View '" + getName() + "' doesn't exist");
+            // The view was dropped, or dropped and created again under a new OID, since it was read
+            throw PostgreUtils.makeDefinitionNotFoundError(this);
         }
         return definition;
     }

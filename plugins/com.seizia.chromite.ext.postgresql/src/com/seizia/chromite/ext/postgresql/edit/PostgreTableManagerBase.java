@@ -42,6 +42,13 @@ import java.util.Map;
 
 /**
  * Postgre table manager
+ *
+ * 설계: the table's DDL lists its triggers from the table's trigger list, which may be older than the server's triggers. A trigger
+ * whose definition can't be read is written as a comment with the reason, and the rest of the DDL follows.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: a trigger whose definition can't be read is a comment in the table's DDL; it was the text "null"
+ *   (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -134,7 +141,15 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                         }
 
                         for (PostgreTrigger trigger : triggers) {
-                            actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
+                            try {
+                                actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
+                            } catch (DBException e) {
+                                // A trigger whose definition can't be read (dropped or created again elsewhere since the table's
+                                // triggers were read) is a one-line comment with the reason in its place: thrown on, the error
+                                // would only be logged below and the rest of the table's DDL left out
+                                actions.add(new SQLDatabasePersistActionComment(dataSource,
+                                    CommonUtils.notEmpty(e.getMessage()).replaceAll("\\s*\\R\\s*", " ")));
+                            }
                         }
                     }
                 }

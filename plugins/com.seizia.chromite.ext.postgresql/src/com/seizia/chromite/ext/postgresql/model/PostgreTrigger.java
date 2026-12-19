@@ -58,7 +58,9 @@ import java.util.Map;
  * a refresh ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab, the table's DDL and Modify write the
  * server's current names. The DDL (DDL tab, table DDL) ends with the firing state when it is not origin
  * ({@link #getEnabledStateDDL}): {@code pg_get_triggerdef} does not write it and a created trigger fires on origin. The state
- * and the comment are read again with the definition, so the DDL and Modify write the server's current ones.
+ * and the comment are read again with the definition, so the DDL and Modify write the server's current ones. The definition is
+ * read by the trigger's OID: when the server no longer has it (dropped, or created again under a new OID by another connection)
+ * the read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the trigger is refreshed, which reads it by name.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the definition is dropped on a rename and read again on a refresh; it was kept from the first read,
@@ -67,6 +69,8 @@ import java.util.Map;
  * - 2026-12-19 Chromite: the DDL ends with the firing state ({@link #getEnabledStateDDL}, also used by the Modify script),
  *   and a refresh reads the state and the comment with the definition; a disabled trigger's DDL and Modify created it enabled
  *   (defect 478, docs/chromite/swing-source-editor.md).
+ * - 2026-12-19 Chromite: a definition the OID no longer finds is an error; the missing row became the text "null" in the DDL
+ *   tab and the table's DDL, and Modify's script only dropped the trigger (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityElement
 {
@@ -298,9 +302,11 @@ public class PostgreTrigger extends PostgreTriggerBase implements DBSEntityEleme
                             description = JDBCUtils.safeGetString(dbResult, "description");
                         }
                     }
-                    if (body != null) {
-                        body = SQLFormatUtils.formatSQL(getDataSource(), body);
+                    // No row: the trigger was dropped, or dropped and created again under a new OID, since it was read
+                    if (body == null) {
+                        throw PostgreUtils.makeDefinitionNotFoundError(this);
                     }
+                    body = SQLFormatUtils.formatSQL(getDataSource(), body);
                 } catch (SQLException e) {
                     throw new DBDatabaseException(e, getDataSource());
                 }

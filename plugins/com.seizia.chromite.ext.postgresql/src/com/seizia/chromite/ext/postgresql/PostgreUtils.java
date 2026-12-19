@@ -26,12 +26,14 @@ import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.postgresql.edit.PostgreCommandGrantPrivilege;
 import com.seizia.chromite.ext.postgresql.edit.PostgreViewManager;
+import com.seizia.chromite.ext.postgresql.internal.PostgreSQLMessages;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerType;
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerTypeRegistry;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
@@ -55,6 +57,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.cache.AbstractObjectCache;
 import com.seizia.chromite.runtime.DBWorkbench;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
@@ -84,6 +87,8 @@ import java.util.regex.Pattern;
  *   wrong parameters (defect 467, docs/chromite/postgresql-routine-defaults.md).
  * - 2026-12-19 Chromite: {@link #resolveTypeFullName} finds a type written as a quoted name without a schema ("char", "bit"),
  *   the text a column of those types now shows and writes (defect 470, docs/chromite/postgresql-type-names-in-sql.md).
+ * - 2026-12-19 Chromite: {@link #makeDefinitionNotFoundError}, the error the models give when their OID no longer finds their
+ *   definition (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreUtils {
 
@@ -175,6 +180,18 @@ public class PostgreUtils {
             }
         }
         return null;
+    }
+
+    /**
+     * The error of a definition read by the object's OID that the server no longer has: the object was dropped, or dropped and
+     * created again under a new OID (another connection, a script), after the model read it. Refreshing the object reads it
+     * again by name. The definition is not written in its place: a missing row read as an empty definition became the text
+     * "null" in the DDL, and Modify made a script from it that only dropped the object.
+     */
+    @NotNull
+    public static DBException makeDefinitionNotFoundError(@NotNull DBSObject object) {
+        return new DBException(NLS.bind(PostgreSQLMessages.error_definition_not_found,
+            DBUtils.getObjectFullName(object, DBPEvaluationContext.UI)));
     }
 
     public static long[] getIdVector(@Nullable Object pgObject, @NotNull DBPDataSource dataSource) {

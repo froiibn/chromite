@@ -62,7 +62,9 @@ import java.util.stream.Collectors;
  * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way.
  * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
- * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names.
+ * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
+ * by the routine's OID: when the server no longer has it (dropped, or created again under a new OID by another connection) the
+ * read fails with {@link PostgreUtils#makeDefinitionNotFoundError} until the routine is refreshed.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: the defaults are split by SQL quoting and brackets; they were read as a CSV line, so a comma inside a
@@ -78,6 +80,8 @@ import java.util.stream.Collectors;
  *   renamed and read again when the DDL generator asks for a refresh; it was kept from the first read, so after a rename of
  *   the routine or its schema the DDL tab and Modify showed (and would have recreated) the old name (defect 473,
  *   docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: a definition the OID no longer finds ({@code pg_get_functiondef} gives NULL) is an error; it became
+ *   the text "null" in the DDL tab, and Modify opened an empty script (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -486,6 +490,10 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                             body = JDBCUtils.queryString(session, "SELECT pg_get_functiondef(" + getObjectId() + ")");
                         } catch (SQLException e) {
                             throw new DBException("Error reading procedure body", e);
+                        }
+                        // NULL: the routine was dropped, or dropped and created again under a new OID, since it was read
+                        if (body == null) {
+                            throw PostgreUtils.makeDefinitionNotFoundError(this);
                         }
                     }
                 }
