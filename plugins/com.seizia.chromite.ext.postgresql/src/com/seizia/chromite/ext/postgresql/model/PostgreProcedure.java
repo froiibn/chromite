@@ -62,7 +62,9 @@ import java.util.stream.Collectors;
  * so it names the routine whatever the type names and the search path are; the navigator name keeps the short form.
  * The declaration the app writes itself ({@link #generateFunctionDeclaration}: a new routine, and servers that give no
  * function definition) writes the RETURNS type ({@link #getReturnTypeNameInSQL}) and the TABLE column types the same way, and
- * the SET values as pg_get_functiondef writes them ({@link #appendConfigurationInSQL}).
+ * the SET values as pg_get_functiondef writes them ({@link #appendConfigurationInSQL}), and the body as pg_get_functiondef writes
+ * it: the server's prosrc as it is, in a dollar quote it does not contain, after the object file (probin) of a C function. prosrc
+ * is the routine's source, the symbol name of an internal or C function: a character added around it changes the routine.
  * The definition read from the server ({@code body}) is kept for the next reads, but it names the routine and its schema: it
  * is dropped when the routine is renamed and read again when the DDL generator asks for a refresh
  * ({@link DBPScriptObject#OPTION_REFRESH}, as views do), so the DDL tab and Modify write the server's current names. It is read
@@ -111,6 +113,11 @@ import java.util.stream.Collectors;
  * - 2026-12-20 Chromite: a window function is a window function from prokind = 'w' too; the flag was read from proiswindow only,
  *   which servers from PostgreSQL 11 no longer have, so the Window property was false and the declaration the app writes left out
  *   WINDOW (defect 527, docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the declaration the app writes puts the body as it is in a dollar quote the body does not contain, after
+ *   the object file of a C function; it put a line break and a tab around it between $$, so an internal or C function was
+ *   rejected ("there is no built-in function named"), a body with $$ in it broke the declaration, and the other bodies changed.
+ *   A server type that reports procedures before PostgreSQL 11 (GaussDB, Redshift) keeps aggregates and window functions as
+ *   such; its prokind made them functions (defect 528, docs/chromite/postgresql-schema-ddl.md).
  */
 public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, PostgreSchema>
     implements PostgreObject, PostgreScriptObject, PostgrePrivilegeOwner, DBPUniqueObject,
@@ -193,6 +200,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
     protected long oid;
     protected PostgreProcedureKind kind;
     protected String procSrc;
+    protected String procBin;
     protected String body;
     protected long ownerId;
     protected long languageId;
@@ -358,6 +366,7 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             }
         }
         this.procSrc = JDBCUtils.safeGetString(dbResult, "prosrc");
+        this.procBin = JDBCUtils.safeGetString(dbResult, "probin");
         this.description = JDBCUtils.safeGetString(dbResult, "description");
 
         this.acl = JDBCUtils.safeGetObject(dbResult, "proacl");
@@ -374,6 +383,12 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
                 isAggregate = true;
             } else if (kind == PostgreProcedureKind.w) {
                 isWindow = true;
+            } else if (isAggregate) {
+                // A server type with procedures before PostgreSQL 11 (GaussDB, Redshift): its prokind tells only functions from
+                // procedures, or is missing; proisagg and proiswindow, read above, tell the aggregates and window functions
+                kind = PostgreProcedureKind.a;
+            } else if (isWindow) {
+                kind = PostgreProcedureKind.w;
             }
         } else {
             if (isAggregate) {
@@ -815,14 +830,30 @@ public class PostgreProcedure extends AbstractProcedure<PostgreDataSource, Postg
             decl.append("\tROWS ").append(CommonUtils.niceFormatFloat(estRows)).append(lineSeparator);
         }
         appendConfigurationInSQL(decl, lineSeparator);
-        String delimiter = "$$";// + getProcedureType().name().toLowerCase(Locale.ENGLISH) + "$";
-        decl.append("AS ").append(delimiter).append("\n");
-        if (!CommonUtils.isEmpty(functionBody)) {
-            decl.append("\t").append(functionBody).append("\n");
+        decl.append("AS ");
+        // The object file of a C function. Servers before PostgreSQL 8.4 keep "-" for the other routines (as pg_dump reads it)
+        if (!CommonUtils.isEmpty(procBin) && !"-".equals(procBin)) {
+            decl.append(SQLUtils.quoteString(this, procBin)).append(", ");
         }
-        decl.append(delimiter).append(lineSeparator);
+        String source = CommonUtils.notEmpty(functionBody);
+        String quote = getBodyQuote(source);
+        decl.append(quote).append(source).append(quote).append(lineSeparator);
 
         return decl.toString();
+    }
+
+    /**
+     * The dollar quote of the body in the declaration, as pg_get_functiondef chooses it: {@code $function$} ({@code $procedure$}
+     * for a procedure), with "x" added while the body contains the tag. The tag is looked for without its closing "$", so that a
+     * body ending with it ("... $function") does not end the quote early.
+     */
+    @NotNull
+    private String getBodyQuote(@NotNull String body) {
+        StringBuilder tag = new StringBuilder("$").append(kind == PostgreProcedureKind.p ? "procedure" : "function");
+        while (body.contains(tag)) {
+            tag.append('x');
+        }
+        return tag.append('$').toString();
     }
 
     /**
