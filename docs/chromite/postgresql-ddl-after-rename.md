@@ -12,15 +12,16 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 |---|---|---|
 | `ext.postgresql` | `PostgreProcedure` | 정의(`pg_get_functiondef`, 집계 함수는 모델이 만든 글)를 `body`에 둠. 이름을 바꾸면(`setName`, 저장된 개체) 버리고, `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreTrigger` | 정의(`pg_get_triggerdef`)를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 읽음 |
-| `ext.postgresql` | `PostgreEventTrigger` | 모델이 이름·사건·함수로 만든 정의를 `body`에 둠. 이름을 바꾸면 버림(다음 읽기에서 새 이름으로 다시 만듦) |
+| `ext.postgresql` | `PostgreEventTrigger` | 모델이 카탈로그 행(`pg_event_trigger`: 이름, 사건, `evttags`의 `WHEN TAG IN (…)`, 함수)으로 만든 정의를 `body`에 둠. 이름을 바꾸면 버리고, `OPTION_REFRESH`면 다시 만듦 |
 | `ext.postgresql` | `PostgreViewBase` | 정의(`pg_get_viewdef`로 만든 `CREATE … VIEW`)를 `source`에 둠. 원래부터 `OPTION_REFRESH`면 다시 읽고, 이제 이름을 바꾸면 버림 |
 | `ext.postgresql` | `PostgreIndex` | 정의(`pg_get_indexdef`)를 `indexDDL`에 둠. `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreTableConstraintBase` | 정의(`CONSTRAINT 이름` + `pg_get_constraintdef`)를 `constrDDL`에 둠. `OPTION_REFRESH`면 다시 읽음 |
-| `ext.postgresql` | `PostgreIndexManager`, `PostgreConstraintManager` | 테이블 DDL 안의 저장된 인덱스·제약 정의를 그 DDL의 옵션(새로 읽기 포함)으로 읽음 |
+| `ext.postgresql` | `PostgreIndexManager`, `PostgreConstraintManager` | 테이블 DDL 안의 저장된 인덱스·제약 정의를 그 DDL의 옵션(새로 읽기 포함)으로 읽음. 키(기본 키·고유·배제 제약)나 그 인덱스의 이름 바꾸기가 실행되면 짝의 이름도 모델에서 바꿈(`ConstraintRenameCommand`·`IndexRenameCommand`의 `updateModel`) |
+| `ui.swing` | `SourceScripts` | Modify(Script as ALTER, Go to Source, Go to Error)의 정의를 `OPTION_REFRESH`로 읽음(`generateAlter`) |
 | `ui.swing` | `ObjectDetailsPanel` | 열린 개체 세부 정보 문서는 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 내비게이터 사건에 DDL 탭을 다시 읽음(그때 보이지 않으면 다시 보일 때) |
 
 - `OPTION_REFRESH`(`DBPScriptObject`)는 DDL 생성기(`SQLGeneratorDDL`)가 늘 넣는 옵션이다. DDL 탭(`ObjectScripts.generateCreate`), DDL 보기,
-  Generate SQL의 DDL이 이 생성기를 쓴다. Modify(`SourceScripts.generateAlter`)는 이 옵션 없이 `OPTION_DDL_SOURCE`로 읽는다.
+  Generate SQL의 DDL이 이 생성기를 쓴다. Modify(`SourceScripts.generateAlter`)는 `OPTION_DDL_SOURCE`에 이 옵션을 더해 읽는다.
 - 이름 바꾸기는 `SQLObjectEditor`의 `RenameObjectReflector`가 저장 뒤 `setName`을 부르고 탐색기 사건(`DBPEvent.RENAME` → 노드 갱신)을 보낸다.
   개체 자신의 문서는 이 사건에 탭을 다시 만들어 DDL을 생성기로 다시 읽는다.
 
@@ -29,8 +30,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - **원인.** 정의는 처음 읽을 때 서버에서 가져와 모델 객체에 두고 다시 쓴다. 이름 바꾸기는 모델에서 이름만 바꾸므로(`setName`, 캐시 키) 둔 정의에는
   옛 이름이 남는다. DDL 생성기는 새로 읽기(`OPTION_REFRESH`)를 청하지만 뷰만 따랐다(`PostgreViewBase`). 그래서 뷰의 DDL 탭은 맞고 함수·프로시저·
   트리거·인덱스·이벤트 트리거·제약은 옛 이름이었다. Modify는 새로 읽기를 청하지 않으므로 뷰도 정의를 그 전에 읽었으면 옛 이름이었다(코드로 확인; 시험에서는 열린 DDL 탭이 먼저 다시 읽어 드러나지 않았다).
-- **두 길로 고친다.** (1) 개체 자신의 이름이 바뀌면 그 정의를 버린다(루틴, 트리거, 이벤트 트리거, 뷰: Modify가 있는 종류). Modify처럼 새로 읽기를
-  청하지 않는 길도 새 이름을 쓴다. 저장되지 않은 새 개체의 글(사용자가 쓴 정의, 틀)은 버리지 않는다. (2) DDL 생성기가 새로 읽기를 청하면 서버에서
+- **두 길로 고친다.** (1) 개체 자신의 이름이 바뀌면 그 정의를 버린다(루틴, 트리거, 이벤트 트리거, 뷰: Modify가 있는 종류). 새로 읽기를 청하지
+  않는 길(관리자가 둔 정의를 쓰는 곳)도 새 이름을 쓴다. 저장되지 않은 새 개체의 글(사용자가 쓴 정의, 틀)은 버리지 않는다. (2) DDL 생성기가 새로 읽기를 청하면 서버에서
   다시 읽는다(루틴, 트리거, 인덱스, 제약: 뷰가 이미 하던 것). 테이블·스키마 이름 바꾸기처럼 개체 자신이 아닌 이름이 바뀐 것도, 다른 곳에서 바뀐 것도
   DDL에 맞게 보인다. 새 옵션이나 새 새로 고침 길을 만들지 않고 DDL 생성기의 기존 옵션을 따른다.
 - **테이블 DDL 안의 인덱스·제약.** 테이블 DDL은 저장된 인덱스·제약의 정의를 관리자가 빈 옵션으로 읽어 새로 읽기가 닿지 않았다. 테이블 DDL의 옵션을
@@ -38,6 +39,20 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - **열린 DDL 탭.** 개체 세부 정보 문서는 자기 노드나 바로 아래 자식의 사건에만 탭을 다시 만들어, 트리거 문서는 테이블의 이름 바꾸기를, 루틴 문서는
   스키마의 이름 바꾸기를, 테이블 문서는 Constraints 폴더 아래 제약의 이름 바꾸기를 모른 채 앞의 글을 보였다. 위·아래 노드의 사건이면 DDL 탭만 다시
   읽는다(보이는 중이면 바로, 다른 문서나 탭이 앞에 있으면 DDL 탭이 다시 보일 때: `DdlView`가 보이게 될 때 읽기를 확인한다). 목록 탭은 그대로다.
+- **Modify도 새로 읽는다.** 위 (1)만으로는 테이블·스키마의 이름을 바꾼 뒤 그 아래 트리거·루틴·뷰의 Modify가 옛 이름을 썼다(위 개체의 이름 바꾸기는
+  아래 개체의 정의를 버리지 않는다). 트리거의 Modify는 새 테이블에서 지운 뒤 옛 테이블에 만들다 실패해 트리거를 잃었다. 두 길을 견주었다. (가) 이름 바꾸기
+  뒤 노드를 서버에서 다시 읽기: 탐색기의 이름 바꾸기 명령에만 닿고(속성 창, 다른 연결이 바꾼 이름은 남음), 스키마 이름 하나에 스키마 전체를 다시 읽는다.
+  (나) Modify가 DDL 생성기처럼 새로 읽기를 청하기: Modify로 가는 모든 길(Modify, Script as ALTER, Go to Source, Go to Error)이 지나는
+  `generateAlter` 한 줄이고, 모델은 이미 이 옵션을 따른다(결함 473). (나)를 골랐다. 이 옵션을 따르는 다른 모델(SQL Server 뷰, 일반 드라이버 뷰)도
+  Modify에서 정의를 한 번 더 읽을 뿐 글은 같다.
+- **키와 그 인덱스의 이름.** 서버는 기본 키·고유·배제 제약의 이름을 바꾸면 그 인덱스(`conindid`)도 같은 새 이름으로 바꾸고, 그 인덱스의 이름을 바꾸면
+  제약도 바꾼다. 모델은 제약과 인덱스를 따로 두어(스키마의 제약 캐시, 인덱스 캐시) 탐색기의 Indexes(또는 Constraints) 목록이 새로 고침 전까지 옛 이름이었다.
+  이름 바꾸기가 실행된 뒤(`updateModel`, 실패하거나 취소하면 부르지 않음) 짝을 OID로 찾아 이름, 캐시의 이름 키를 바꾸고 이름 바꾸기 사건을 보낸다(키를
+  지울 때 인덱스를 빼는 앱 변경 382와 같은 자리). 외래 키의 `conindid`는 참조한 키의 인덱스라 뺀다. 테이블을 통째로 다시 읽지 않는다.
+- **이벤트 트리거의 `WHEN TAG`.** 서버에는 이벤트 트리거의 정의를 쓰는 함수가 없어 모델이 글을 만든다. 그 글에 명령 태그 조건이 없어, Modify(지우고
+  다시 만듦)를 실행하면 트리거가 그 사건의 모든 명령에 걸렸다. 목록을 읽는 질의(`pg_event_trigger.*`)에 이미 있는 `evttags`를 읽어
+  `WHEN TAG IN ('…', …)`으로 쓴다. 새로 읽기면 글을 다시 만들어, 함수나 그 스키마의 이름이 바뀐 뒤에도 함수의 지금 이름을 쓴다(태그·사건·함수 OID는
+  `ALTER EVENT TRIGGER`로 바꿀 수 없어 목록을 읽은 값이 서버와 같다).
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
   고침은 개체 탐색기의 이름 바꾸기처럼 모델에서 이름만 바꾸는 길에 해당한다.
 
@@ -45,13 +60,14 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 
 - upstream은 함수·트리거·인덱스·제약의 정의를 처음 읽은 뒤 이름이 바뀌어도, DDL 생성기가 새로 읽기를 청해도 다시 읽지 않았다. 테이블 DDL은 인덱스·제약
   정의를 빈 옵션으로 읽었다.
+- upstream의 SWT 소스 탭은 정의를 새로 읽기 없이 읽었다. Chromite의 Modify는 새로 읽기를 더한다.
+- upstream은 키나 그 인덱스의 이름을 바꾼 뒤 짝의 이름을 모델에서 바꾸지 않았고, 이벤트 트리거의 정의에 `WHEN TAG IN`을 쓰지 않았다.
 
 ## 남은 것
 
-- 테이블·스키마의 이름을 바꾼 뒤, 그 아래 트리거·루틴의 DDL 탭을 읽지 않고 곧바로 Modify를 열면 옛 테이블·스키마 이름이 남는다(Modify는 새로 읽기를 청하지
-  않고, 위 노드의 이름 바꾸기는 아래 개체의 정의를 버리지 않는다). 트리거의 Modify는 새 테이블에서 지운 뒤 옛 테이블에 만들려다 실패한다. 고치려면 이름
-  바꾸기 뒤 노드를 서버에서 다시 읽거나(앱이 다른 저장 뒤에 하는 `DBNNode#refreshNode`) Modify가 새로 읽기를 청해야 하며, 둘 다 `ui.swing`의 명령 흐름이다.
-- 이벤트 트리거의 정의는 모델이 만든 글이라 `WHEN TAG IN (…)` 조건을 담지 않는다(이름과 상관없는 기존 동작).
+- 트리거·이벤트 트리거의 Modify는 지우고 다시 만든다. 정의에 설명(`COMMENT ON`)과 사용 안 함 상태(`ENABLE`/`DISABLE`)가 없어, 실행하면 설명이 지워지고
+  사용 안 함이던 트리거가 사용으로 만들어진다(코드로 확인, 시험하지 않음).
+- 키와 인덱스의 짝 이름 바꾸기는 PostgreSQL의 규칙이다. 같은 관리자를 쓰는 다른 PostgreSQL 계열 서버(CockroachDB 등)에서는 확인하지 않았다.
 
 ## 확인 (2026-12-19, 결함 473)
 
@@ -67,7 +83,23 @@ PostgreSQL 17, 시험용 데이터베이스에 함수, 프로시저, 다른 스�
   함수 문서도 다시 보일 때 새 이름이었고, 열린 테이블 문서는 제약·인덱스 이름 바꾸기 뒤 새 이름이었다. 문서를 열지 않은 채 이름을 바꾸고 곧바로 연
   Modify(뷰, 함수, 트리거, 이벤트 트리거)도 새 이름이었다. 연결을 끊고 다시 연결한 뒤에도 같았다. 시퀀스와 뷰의 DDL 탭은 전후 같다.
 
+## 확인 (2026-12-19, 결함 476)
+
+PostgreSQL 17, 시험용 데이터베이스에 스키마, 기본 키·인덱스·트리거(`UPDATE OF`, `WHEN`)를 가진 테이블, 함수, 뷰, `WHEN TAG IN`이 있는 이벤트 트리거와
+없는 이벤트 트리거(함수는 그 스키마)를 두었다. 트리거·함수·뷰·이벤트 트리거의 DDL 탭을 한 번 읽고 문서를 닫은 뒤, 앱에서 이름을 바꾸고(입력 창 → 스크립트
+미리 보기 → 실행) 새로 고침 없이 개체 탐색기의 Modify를 열어 그 쿼리 창을 F5로 실행했다(DROP 확인 창은 실행). 두 번째 연결의 `pg_get_triggerdef`·
+`pg_get_functiondef`·`pg_get_viewdef`·`pg_event_trigger`·`pg_constraint`와 견주었다.
+
+- 고치기 전: 테이블 이름 바꾸기 뒤 트리거의 Modify가 `ON 스키마.옛테이블`로 만들다 실패해 트리거가 없어졌다. 스키마 이름 바꾸기 뒤 함수·뷰의 Modify가
+  옛 스키마 이름으로 실패했고, 이벤트 트리거의 Modify는 지운 뒤 옛 스키마의 함수로 만들다 실패해 이벤트 트리거가 없어졌다. 이벤트 트리거의 DDL 탭과
+  Modify에 `WHEN TAG IN`이 없었다. 기본 키 이름을 바꾼 뒤 모델과 탐색기의 Indexes 목록이 옛 이름이었고, 그 이름의 인덱스를 찾을 수 없었다.
+- 고친 뒤: 위 Modify가 모두 서버의 지금 이름으로 실행되었고, 트리거·함수·뷰·이벤트 트리거가 남았다(두 번째 연결의 정의와 같음, 이벤트 트리거는
+  `evttags`도 같음). 기본 키 이름을 바꾸자 Indexes 목록이, 그 인덱스 이름을 바꾸자 Constraints 목록이 서버와 같은 새 이름이었다. 트리거 자신의 이름
+  바꾸기 뒤 Modify, 태그 없는 이벤트 트리거의 Modify, 연결을 끊고 다시 연결한 뒤의 목록·DDL 탭·Modify도 맞았다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 정의를 이름 바꾸기에서 버리고 DDL 생성기의 새로 읽기에서 다시 읽음, 테이블 DDL의 인덱스·제약, 열린 DDL 탭의 위·아래 노드 사건 (결함 473,
   `chromite/defect-473-ddl-after-rename`)
+- 2026-12-19 Modify가 정의를 새로 읽음, 키와 그 인덱스의 이름 바꾸기를 서로 모델에 반영, 이벤트 트리거 정의의 `WHEN TAG IN` (결함 476,
+  `chromite/defect-476-pg-rename-leftovers`)

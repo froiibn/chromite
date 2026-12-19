@@ -49,7 +49,7 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
 
 | 단계 | SWT 위치 | Swing (`SourceScripts.generateAlter`) |
 |---|---|---|
-| 보여 줄 정의 읽기 | `SQLSourceViewer.getSourceText`(ui.editors.sql, 95행)·`getSourceOptions`(108행): `getObjectDefinitionText(monitor, {OPTION_DDL_SOURCE: true})` | 같은 호출. 관리자가 문장을 만들 때 쓰는 본문이 이때 읽힌다 |
+| 보여 줄 정의 읽기 | `SQLSourceViewer.getSourceText`(ui.editors.sql, 95행)·`getSourceOptions`(108행): `getObjectDefinitionText(monitor, {OPTION_DDL_SOURCE: true})` | 같은 호출에 새로 읽기(`OPTION_REFRESH`, DDL 생성기와 같음)를 더한다. 관리자가 문장을 만들 때 쓰는 본문이 이때 서버에서 읽힌다. 모델이 처음 읽어 둔 글은 그 뒤 테이블·스키마 이름이 바뀌면 옛 이름을 담는다([postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)) |
 | 고친 글을 명령으로 | `SQLServerSourceViewEditor.setSourceText`(ext.mssql.ui, 49행), `PostgreSourceViewEditor`(ext.postgresql.ui, 99행), `MySQLSourceViewEditor`(ext.mysql.ui, 42행), `OracleSourceDeclarationEditor`(ext.oracle.ui, 50–53행): `setPropertyValue(monitor, "objectDefinitionText", text)` → `PropertySourceEditable.setPropertyValue`(model, 92–127행)가 `makePropertyHandler`로 `DBECommandProperty`를 만든다 | `DBECommandProperty(object, editor.makePropertyHandler(object, property), source, source)`를 바로 명령 묶음(`AbstractCommandContext`)에 넣는다. `setPropertyValue`는 값이 같으면 명령을 만들지 않아(`updatePropertyValue` 202–204행) 쓸 수 없고, 객체에 값을 쓰지도 않는다 |
 | 실행 동작 | `EntityEditor.showChanges`/`saveCommandContext`(ui.navigator): `getFinalCommands` → `validateCommand` → `getPersistActions(OPTION_OBJECT_SAVE)` → `SQLObjectEditor.ObjectChangeCommand.getPersistActions`(model, 401–406행) → 드라이버의 `addObjectModifyActions` | 같은 순서. 명령 묶음은 저장하지 않고 버린다 |
 | 스크립트 글 | `SQLUtils.generateScript`(model, 1119행) | 같은 규칙(빈 동작 건너뛰기, 주석, 구분자)에 쿼리 창 실행용 구분자 규칙을 더함(아래) |
@@ -254,3 +254,7 @@ Swing 제품을 띄우고 EDT 테스트 에이전트로 조작했다(한국어 O
 - 2026-12-15 MariaDB 패키지: DDL 보기·CREATE 대상이 명세와 본문을 그대로 실행되는 스크립트로 보이고, 수정·ALTER 대상·삭제가 켜짐(`MySQLPackageManager`,
   `chromite/port-mariadb-packages`, 앱 변경 396, 위 "MariaDB 패키지"). MariaDB 11.8에서 영어·한국어로 확인했다(DDL 글을 다른 DB에서 실행, 수정 왕복, 삭제).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 패키지의 DDL 보기·SQL 생성 ▸ DDL·선택하여 복사·개체 세부 정보 DDL.
+- 2026-12-19 수정·ALTER 대상: 정의를 새로 읽기(`OPTION_REFRESH`)로 읽음. PostgreSQL에서 테이블·스키마 이름을 바꾼 뒤 연 수정 글이 모델이 둔 옛 이름을 써서,
+  트리거는 지운 뒤 옛 테이블에 만들다 실패했다(결함 476, `chromite/defect-476-pg-rename-leftovers`, [postgresql-ddl-after-rename.md](postgresql-ddl-after-rename.md)).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 DB의 수정·ALTER 대상·Go to Source·Go to Error(정의를 한 번 더 읽음; 새로 읽기를 따르는 모델은
+  PostgreSQL 루틴·트리거·이벤트 트리거·뷰, SQL Server 뷰, 일반 드라이버 뷰).

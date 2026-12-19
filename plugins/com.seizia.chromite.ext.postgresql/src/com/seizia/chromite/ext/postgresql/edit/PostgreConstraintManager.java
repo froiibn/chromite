@@ -24,6 +24,8 @@ import com.seizia.chromite.ext.postgresql.PostgreConstants;
 import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPEvent;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -38,9 +40,11 @@ import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -52,12 +56,17 @@ import java.util.Map;
  * ({@link ConstraintDeleteCommand#updateModel}) 그 인덱스도 인덱스 캐시에서 빼고 제거 이벤트를 보낸다. 이벤트는 탐색기의 Indexes 노드를,
  * 캐시는 인덱스 목록을 맞춘다. 인덱스는 이름이 아니라 OID로 찾는다(외래 키의 conindid는 참조한 키의 인덱스라 빼야 하고, 자기 참조 외래 키면
  * 같은 테이블에 있다). 테이블을 통째로 다시 읽지 않고 명령이 바꾼 것만 반영한다. 반대쪽(키의 인덱스 삭제)은 서버가 거절한다.
+ * 이름 바꾸기도 같다: 서버는 제약의 이름을 바꾸면 그 인덱스도 같은 새 이름으로 바꾸고, 인덱스의 이름을 바꾸면 그 제약도 바꾼다. 이름 바꾸기가
+ * 실행된 뒤({@link ConstraintRenameCommand#updateModel}, {@link PostgreIndexManager}의 같은 명령) 짝의 이름도 모델에서 바꾸고 이름 바꾸기
+ * 이벤트를 보낸다({@link #renameInModel}).
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 382,
  *   docs/chromite/swing-explorer-object-actions.md "MariaDB·MySQL·PostgreSQL 키를 지운 뒤 남던 인덱스")
  * - 2026-12-19 Chromite: 테이블 DDL 안의 저장된 제약 정의를 그 DDL의 새로 읽기 옵션으로 읽음. 처음 읽은 글을 써서 제약 이름을 바꾼 뒤에도
  *   옛 이름이 보였다 (결함 473, docs/chromite/postgresql-ddl-after-rename.md)
+ * - 2026-12-19 Chromite: 키의 이름을 바꾼 뒤 그 인덱스도 모델에서 새 이름으로 바꿈. 서버는 바꾸었는데 모델과 탐색기의 Indexes 목록이 새로 고침
+ *   전까지 옛 이름이었다 (결함 476, docs/chromite/postgresql-ddl-after-rename.md)
  */
 public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableConstraintBase<?>, PostgreTableBase> implements DBEObjectRenamer<PostgreTableConstraintBase<?>> {
 
@@ -152,7 +161,8 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
 
     @Override
     public void renameObject(@NotNull DBECommandContext commandContext, @NotNull PostgreTableConstraintBase<?> object, @NotNull Map<String, Object> options, @NotNull String newName) throws DBException {
-        processObjectRename(commandContext, object, options, newName);
+        // processObjectRename, with the command that also renames the key's own index in the model
+        commandContext.addCommand(new ConstraintRenameCommand(object, options, newName), new RenameObjectReflector(), true);
     }
 
     @Override
@@ -188,26 +198,86 @@ public class PostgreConstraintManager extends SQLConstraintManager<PostgreTableC
         @Override
         public void updateModel() {
             super.updateModel();
-            PostgreTableConstraintBase<?> constraint = getObject();
-            DBSEntityConstraintType type = constraint.getConstraintType();
-            PostgreTableBase table = constraint.getTable();
-            JDBCCompositeCache<PostgreTableContainer, PostgreTableBase, PostgreIndex, PostgreIndexColumn> indexCache =
-                table.getContainer().getSchema().getIndexCache();
-            if (!constraint.isPersisted() || constraint.getIndexId() == 0 || indexCache == null
-                || (type != DBSEntityConstraintType.PRIMARY_KEY && type != DBSEntityConstraintType.UNIQUE_KEY
-                    && type != PostgreConstants.CONSTRAINT_EXCLUSIVE)) {
-                return;
-            }
-            PostgreIndex ownIndex = null;
-            for (PostgreIndex index : CommonUtils.safeList(indexCache.getCachedObjects(table))) {
-                if (index.getObjectId() == constraint.getIndexId()) {
-                    ownIndex = index;
-                }
-            }
+            PostgreIndex ownIndex = getOwnIndex(getObject());
             if (ownIndex != null) {
-                indexCache.removeObject(ownIndex, false);
+                getIndexCache(ownIndex.getTable()).removeObject(ownIndex, false);
                 DBUtils.fireObjectRemove(ownIndex);
             }
         }
+    }
+
+    /**
+     * Rename command that also gives the constraint's own index the new name in the model once the rename has been
+     * executed: the server renames the index of a primary key, unique or exclusion constraint with it.
+     */
+    private class ConstraintRenameCommand extends ObjectRenameCommand {
+
+        ConstraintRenameCommand(@NotNull PostgreTableConstraintBase<?> object, @NotNull Map<String, Object> options, @NotNull String newName) {
+            super(object, ModelMessages.model_jdbc_rename_object, options, newName);
+        }
+
+        @Override
+        public void updateModel() {
+            super.updateModel();
+            PostgreIndex ownIndex = getOwnIndex(getObject());
+            if (ownIndex != null) {
+                renameInModel(getIndexCache(ownIndex.getTable()), ownIndex, getNewName());
+            }
+        }
+    }
+
+    /**
+     * The index a saved primary key, unique or exclusion constraint owns ({@code conindid}), as the model has it read; null
+     * for other constraints and when the table's indexes have not been read. A foreign key's {@code conindid} is the
+     * referenced key's index, which it does not own (it may be on the same table).
+     */
+    @Nullable
+    private static PostgreIndex getOwnIndex(@NotNull PostgreTableConstraintBase<?> constraint) {
+        PostgreTableBase table = constraint.getTable();
+        JDBCCompositeCache<PostgreTableContainer, PostgreTableBase, PostgreIndex, PostgreIndexColumn> indexCache = getIndexCache(table);
+        if (!constraint.isPersisted() || constraint.getIndexId() == 0 || indexCache == null || !ownsIndex(constraint.getConstraintType())) {
+            return null;
+        }
+        for (PostgreIndex index : CommonUtils.safeList(indexCache.getCachedObjects(table))) {
+            if (index.getObjectId() == constraint.getIndexId()) {
+                return index;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The schema's index cache, typed as its public base class (the cache class is not visible here).
+     */
+    private static JDBCCompositeCache<PostgreTableContainer, PostgreTableBase, PostgreIndex, PostgreIndexColumn> getIndexCache(
+        @NotNull PostgreTableBase table
+    ) {
+        return table.getContainer().getSchema().getIndexCache();
+    }
+
+    /**
+     * True for the constraint types that own their index ({@code conindid}): primary keys, unique and exclusion constraints.
+     */
+    static boolean ownsIndex(@NotNull DBSEntityConstraintType type) {
+        return type == DBSEntityConstraintType.PRIMARY_KEY || type == DBSEntityConstraintType.UNIQUE_KEY
+            || type == PostgreConstants.CONSTRAINT_EXCLUSIVE;
+    }
+
+    /**
+     * Gives an object the name the server gave it as a side effect of another object's rename (a key and its index), as
+     * the rename reflector does for the renamed object: the name, the cache's name key and a rename event, which the
+     * explorer's node and the open documents follow.
+     */
+    static <T extends DBSObject & DBPNamedObject2> void renameInModel(@NotNull DBSObjectCache<?, T> cache, @NotNull T object, @NotNull String newName) {
+        String oldName = object.getName();
+        if (oldName.equals(newName)) {
+            return;
+        }
+        object.setName(newName);
+        cache.renameObject(object, oldName, newName);
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put(DBEObjectRenamer.PROP_OLD_NAME, oldName);
+        options.put(DBEObjectRenamer.PROP_NEW_NAME, newName);
+        DBUtils.fireObjectUpdate(object, options, DBPEvent.RENAME);
     }
 }
