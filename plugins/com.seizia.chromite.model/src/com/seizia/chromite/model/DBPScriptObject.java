@@ -30,6 +30,8 @@ import java.util.Map;
  * - 2026-11-29 Chromite: {@link #OPTION_SKIP_DEFAULTS_RESTORE}. Modify 스크립트를 받는 자기 세션 쿼리 창은 개체의 DB/스키마에서 열리므로,
  *   객체 관리자가 끝에 붙이던 "실행 문맥의 기본 DB/스키마로 돌아가기" 문장이 그 창의 세션을 다른 곳으로 옮겼다
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-20 Chromite: {@link #OPTION_DDL_SKIP_ATTACHED_OBJECTS}, {@link #OPTION_DDL_ONLY_ATTACHED_OBJECTS}. 여러 테이블의 DDL에서
+ *   테이블의 규칙·트리거·정책이 뒤에 만드는 테이블을 써서 실행되지 않았다(결함 529, docs/chromite/table-list-ddl.md)
  */
 public interface DBPScriptObject extends DBPObject {
 
@@ -71,6 +73,16 @@ public interface DBPScriptObject extends DBPObject {
 
     String OPTION_DDL_SKIP_FOREIGN_KEYS = "ddl.skipForeignKeys"; //$NON-NLS-1$
     String OPTION_DDL_ONLY_FOREIGN_KEYS = "ddl.onlyForeignKeys"; //$NON-NLS-1$
+
+    /**
+     * DDL options of a table or view (Boolean, default false): leave out, or write only, the objects attached to it whose
+     * definitions may name other tables, views or routines (PostgreSQL triggers, rules and policies). Nothing else in the
+     * table's or view's DDL needs them, so {@link com.seizia.chromite.model.struct.DBStructUtils#generateTableListDDL} writes them
+     * after all tables and views of the list: written with their table, one that names a table written later fails. A table or
+     * view that honours both says so through {@link DBPScriptObjectExt2#supportsObjectDefinitionOption}.
+     */
+    String OPTION_DDL_SKIP_ATTACHED_OBJECTS = "ddl.skipAttachedObjects"; //$NON-NLS-1$
+    String OPTION_DDL_ONLY_ATTACHED_OBJECTS = "ddl.onlyAttachedObjects"; //$NON-NLS-1$
     String OPTION_SKIP_UNIQUE_KEYS = "ddl.skipUniqueKeys"; //$NON-NLS-1$
     String OPTION_SKIP_INDEXES = "ddl.skipIndexes"; //$NON-NLS-1$
     String OPTION_SKIP_DROPS = "ddl.skipDrops"; //$NON-NLS-1$

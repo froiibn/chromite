@@ -39,6 +39,8 @@ import org.eclipse.osgi.util.NLS;
  *   (앱 변경 287, docs/chromite/transactions.md "기록과 서버가 다를 때")
  * - 2026-12-13 결과 집합을 편집할 수 없는 연결 쪽 이유(result_set_read_only_*) 추가: 결과 뷰어의 읽기 전용 줄에 보이는
  *   {@code DBExecUtils.getResultSetReadOnlyStatus}의 문구 (앱 변경 336, docs/chromite/swing-frontend.md "편집 가능 판단")
+ * - 2026-12-20 여러 테이블 DDL 끝의 딸린 개체 단락 이름(struct_utils_object_ddl_attached_objects) 추가 (결함 529,
+ *   docs/chromite/table-list-ddl.md)
  */
 public class ModelMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.model.messages.ModelResources"; //$NON-NLS-1$
@@ -212,6 +214,7 @@ public class ModelMessages extends NLS {
     public static String struct_utils_object_ddl_source;
     public static String struct_utils_object_ddl_definition;
     public static String struct_utils_object_ddl_foreign_keys;
+    public static String struct_utils_object_ddl_attached_objects;
 
     public static String duration_formatter_hours;
     public static String duration_formatter_minutes;

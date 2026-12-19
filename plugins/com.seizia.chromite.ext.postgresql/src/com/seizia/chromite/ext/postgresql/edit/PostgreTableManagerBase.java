@@ -37,6 +37,7 @@ import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +69,10 @@ import java.util.Map;
  *   docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-20 Chromite: {@link #OPTION_DDL_SKIP_TRIGGERS} leaves a view's triggers out too; Modify of a view uses it (defect 527,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-20 Chromite: the triggers, rules and policies are the table's attached objects
+ *   ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS} leaves them out, {@link #getTableDDL} with
+ *   {@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS} writes only them), so the DDL of several tables writes them after
+ *   all tables and views (defect 529, docs/chromite/table-list-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -197,13 +202,16 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                 }
             }
 
+            // Triggers, rules and policies: left out where a list of tables writes them after all its tables and views
+            boolean skipAttached = CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS);
+
             // Triggers
-            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_TRIGGERS)) {
+            if (!skipAttached && !CommonUtils.getOption(options, OPTION_DDL_SKIP_TRIGGERS)) {
                 addTriggerActions(monitor, table, actions, options, addExtraActionComment);
             }
 
             // Rules
-            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_RULES)) {
+            if (!skipAttached && !CommonUtils.getOption(options, OPTION_DDL_SKIP_RULES)) {
                 addRuleActions(monitor, table, actions, options, addExtraActionComment);
             }
 
@@ -217,7 +225,7 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             }
 
             // Policies
-            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_POLICIES)) {
+            if (!skipAttached && !CommonUtils.getOption(options, OPTION_DDL_SKIP_POLICIES)) {
                 addPolicyActions(monitor, table, actions, options, addExtraActionComment);
             }
 
@@ -256,6 +264,62 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                 }
             }
         }
+    }
+
+    /**
+     * With {@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS}: only the parts of the table's DDL that
+     * {@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS} leaves out, as the table's DDL writes them (for a DDL source or a
+     * new table, without the parts the PostgreSQL options leave out): triggers, rules, policies, then those of the partitions
+     * the DDL includes.
+     */
+    @NotNull
+    @Override
+    public DBEPersistAction[] getTableDDL(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS)) {
+            return super.getTableDDL(monitor, table, options);
+        }
+        List<DBEPersistAction> actions = new ArrayList<>();
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE) || !table.isPersisted()) {
+            PostgreDataSource dataSource = table.getDataSource();
+            boolean addHeading = dataSource.getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO);
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_TRIGGERS)) {
+                addTriggerActions(monitor, table, actions, options, addHeading);
+            }
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_RULES)) {
+                addRuleActions(monitor, table, actions, options, addHeading);
+            }
+            if (!CommonUtils.getOption(options, OPTION_DDL_SKIP_POLICIES)) {
+                addPolicyActions(monitor, table, actions, options, addHeading);
+            }
+            if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_PARTITIONS)
+                && table instanceof PostgreTable postgreTable
+                && !monitor.isCanceled()
+            ) {
+                try {
+                    List<PostgreTableBase> partitions = postgreTable.getPartitions(monitor);
+                    if (postgreTable.hasPartitions() && !CommonUtils.isEmpty(partitions)) {
+                        for (PostgreTableBase partition : partitions) {
+                            try {
+                                // The partition's DDL with the same option: only its attached objects
+                                String partitionDDL = partition.getObjectDefinitionText(monitor, options);
+                                if (!CommonUtils.isEmptyTrimmed(partitionDDL)) {
+                                    actions.add(new SQLDatabasePersistAction("Create partition objects", partitionDDL));
+                                }
+                            } catch (DBException e) {
+                                addReadError(actions, dataSource, partition.getFullyQualifiedName(DBPEvaluationContext.DDL), e);
+                            }
+                        }
+                    }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_PARTITIONS, e);
+                }
+            }
+        }
+        return actions.toArray(new DBEPersistAction[0]);
     }
 
     /**
