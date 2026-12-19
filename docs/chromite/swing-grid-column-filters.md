@@ -121,6 +121,20 @@ ResultSetViewerPanel (결과 하나)
     데이터베이스가 바꿀 수 있으면 바꿈). 데이터 가져오기는 그 값을 오류로 알린다(코드로 확인).
     방언의 16진수 하위 형식(`x'…'`, DB2·Firebird·HANA의 `BinaryFormatterHexString`)은 앞뒤를 둘 다 있을 때만 떼고 읽는다(결함 492: 끝을 두 글자 더 잘라
     `x'0102'`이 `01`이었다). 지금 이 형식으로 글자를 읽는 곳은 없다(방언 형식은 SQL 글자를 만들 때만 쓴다).
+  - Base64 형식의 글자는 RFC 4648 기본 문자(`A-Z a-z 0-9 + /`)만 받는다(결함 510, `BinaryFormatterBase64.toBytes`가 `IllegalArgumentException`,
+    `JDBCContentBytes`가 `DBCException`). 팝업은 "값이 올바르지 않습니다: AQ#D"를 보이고 조건을 걸지 않으며, 칸 값 설정은 "vb의 값이 잘못됨: Invalid
+    Base64 character '#' at position 3"이다. 전에는 아닌 글자를 건너뛰고 네 글자가 안 되는 끝 묶음을 버려, 오타 `AQ#D`·한 글자 `A`·`가나`·`=` 없는 `AQI`가
+    빈 값(`vb = 0x`, 빈 값의 행만 보임)이 되고 `AQ==AQ==`는 `0x0101`, `AR==`는 `0x01`이었다.
+    - 공백·탭·줄바꿈은 건너뛴다. 이 앱은 Base64를 한 줄로 보이지만 PostgreSQL `encode(…, 'base64')`는 76글자마다 줄을 바꾸고, PostgreSQL `decode`와
+      SQL Server `xs:base64Binary`도 이 글자를 건너뛴다. 팝업의 한 줄 칸은 붙여 넣은 줄바꿈을 공백으로 바꾼다(`JTextField`의 `filterNewlines`).
+      다른 공백(줄바꿈 없는 공백 U+00A0 등)은 받지 않는다.
+    - 네 글자가 안 되는 끝 묶음은 `=`로 채워야 한다(`AQI=`는 `0x0102`, `AQI`는 "Missing Base64 padding"). 이 형식이 보이는 글자는 늘 채워져 있고,
+      PostgreSQL `decode`("invalid base64 end sequence")와 SQL Server `xs:base64Binary`도 채우지 않은 글자를 받지 않는다. 받으면 글자 하나를 빠뜨린
+      오타가 다른 바이트가 된다(`AQID`에서 하나 빠진 `AQI`가 `0x0102`). 16진수 형식이 홀수 개의 숫자를 받지 않는 것과 같다(결함 492). `=`는 마지막
+      묶음을 네 글자로 채우는 개수여야 하고(`AQ=`·`AQID====`는 아님) 끝에만 올 수 있다(`AQ==AQ==`를 PostgreSQL은 `0x0101`, SQL Server는 `0x01`로
+      달리 읽는다).
+    - 마지막 묶음이 한 글자이거나(`A`), 마지막 글자가 마지막 바이트 뒤에 0이 아닌 비트를 가지면(`AR==`, 바른 글자는 `AQ==`) 받지 않는다. 형식이
+      보이는 글자로는 생기지 않는 글자이고 SQL Server `xs:base64Binary`도 받지 않는다(PostgreSQL은 `AR==`를 `0x01`로 읽는다, RFC 4648 3.5).
   - 오른쪽 클릭 "Filter by Value"는 이진 칸에서 표가 가진 바이트로 =·≠를 건다(결함 490, `ResultSetViewerPanel.fillFilterMenu`, 내보내기와 같은
     `ResultSetCellContent.getCompleteBytes`). 칸의 값이 값 패널용 내용이라 전에는 값 항목이 없었다(SQL Server는 빈 하위 메뉴, PostgreSQL은 IS NULL만).
     LOB처럼 표에 바이트가 다 없는 칸은 전처럼 값 항목이 없다. 메뉴 글자는 칸 글자이지만 조건은 바이트다.
@@ -128,7 +142,8 @@ ResultSetViewerPanel (결과 하나)
     해당하지 않는다, 결함 500, [swing-options.md](swing-options.md) "이진 값 표시 형식의 기본값"). 글자 하나가 바이트 하나이고
     `GeneralUtils.convertToString`이 0x00–0x1F·0x7F–0xA0을 공백으로 보이므로, 그 바이트가 든 값은 칸 글자로 다시 만들 수 없다(`0x01`과 `0x20`이 같은
     공백). 0x20–0x7E와 0xA1–0xFF만 든 값은 같은 바이트가 된다(결함 492: `GeneralUtils.convertToBytes`가 글자 c를 바이트 c로 바꾸는 `convertToString`의 역.
-    전에는 128 이상을 `-(c-127)`로 바꿔 `Ñ` 0xD1이 0xAE였다). 0xFF보다 큰 글자(한글 등)는 그 글자의 아래 바이트만 남는다.
+    전에는 128 이상을 `-(c-127)`로 바꿔 `Ñ` 0xD1이 0xAE였다). 0xFF보다 큰 글자(한글 등)는 바이트 하나가 아니라 받지 않는다(결함 510,
+    `GeneralUtils.convertToBytes`가 `IllegalArgumentException`. 팝업은 "값이 올바르지 않습니다: 가". 전에는 아래 바이트만 남아 `가`가 `0x00`이었다).
     숫자가 아닌 형식이라 친 글자의 앞뒤 공백도 잘린다. 결과 표가 줄여 보인 긴 값(끝의 `...`, "이진 값 길이")은 어느 형식이든 칸 글자로 같은 값을 만들 수 없다.
     이런 값은 Filter by Value나 16진수·Base64 형식으로 건다.
 - **창:** 꾸밈 없는 모달리스 `JDialog`(테두리 `PopupMenu.border`, 바탕 `PopupMenu.background`). `JPopupMenu` 안의 콤보는 목록을 고르는 순간 메뉴가 닫히는 문제가 있어서다.
@@ -665,6 +680,40 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   `0xA1…FF`(95바이트)처럼 결과 표가 줄여 보인 값은 칸 글자에 `...`가 붙어 어느 쪽이든 0행이다.
 - 회귀 테스트는 실행하지 않았다.
 
+## 확인 (2026-12-19, 결함 510: Base64·텍스트 형식 글자 읽기)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 191, 실패 0). 고치기 전은 같은 명령으로 만든 `command` 빌드.
+- 서버가 Base64 글자를 읽는 방법(다른 연결의 SQL): PostgreSQL `decode(…, 'base64')`는 공백·탭·CR·LF를 건너뛰고 `AQI`·`AQ=`·`A`는 "invalid base64 end
+  sequence", `AQ*I=`·`AQ#D`·`AQ-_`는 "invalid symbol", `AQ==AQ==`는 `0x0101`, `AR==`는 `0x01`. `encode`는 60바이트 값을 76글자에서 줄을 바꾼다.
+  SQL Server `xs:base64Binary`는 공백·탭·CR·LF를 건너뛰고 `AQI`·`AQ*I=`·`AR==`는 오류, `AQ==AQ==`는 `0x01`. `FOR XML … BINARY BASE64`는 줄을 바꾸지 않는다.
+- SQL Server 2022(시험용 데이터베이스 `chr_510`, `t(id, name, vb varbinary(100))`)와 PostgreSQL 17(스키마 `chr_510`, `t(id, name, b bytea)`), 끝에 지움.
+  값: `0x0102`(`AQI=`), `0x010203`(`AQID`), `0x01`(`AQ==`), `0xFBFF`(`+/8=`), NULL, `A` 60바이트, 빈 값. 결과 표의 이진 표시 형식을 Base64로 바꾸고 앱 안의
+  시험용 에이전트로 열 필터 팝업과 칸 값 설정(`ResultSetGrid.setCellText`)을 다뤘다. 보낸 SQL은 쿼리 관리자 기록이다. 두 데이터베이스가 같았고, 두 연결을
+  다시 연 뒤에도 같았다.
+
+  | 경우 (SQL Server·PostgreSQL 같음) | 고치기 전 | 고친 뒤 |
+  |---|---|---|
+  | 팝업에 `AQ#D` / `A` / `가나` / `AQI` = | `vb = 0x`, 빈 값의 행 1행 | "값이 올바르지 않습니다: …", 조건 없음 |
+  | 팝업에 `AQ==AQ==` / `AR==` = | `vb = 0x0101` 0행 / `vb = 0x01` 1행 | "값이 올바르지 않습니다: …", 조건 없음 |
+  | 팝업에 `AQI=` / `AQ I=` =, `+/8=` ≠, 그리드 글자 `+/8=` = | 1 / 1 / 5 / 1행 | 같음 |
+  | 팝업에 60바이트 값의 글자(76글자 뒤 공백) = | 1행 | 1행 |
+  | Filter by Value `AQID` = | 1행 | 1행(같음) |
+  | 칸 값 설정에 `AQ#D` / `AQ==AQ==` | 변경 미리 보기 `SET vb=0x` / `0x0101` | "vb의 값이 잘못됨: Invalid Base64 character '#' at position 3" / "… after the padding …", 변경 없음 |
+  | 칸 값 설정에 `AQI` / `AQ I=` | `SET vb=0x` / `0x0102` | "vb의 값이 잘못됨: Missing Base64 padding …", 변경 없음 / `SET vb=0x0102` |
+  | 다시 연 뒤 칸 값 설정에 `AR==` / `A` | — | "… has bits after the last byte" / "Incomplete Base64 text …", 변경 없음 |
+  | 저장한 필터 글자 `AQ#D` 읽기(`decodeScalar`) | 바이트 빈 값 | 글자 `AQ#D` 그대로 |
+  | 데이터 가져오기의 값 처리기 호출(`getValueFromObject`, 검사 없음)에 `AQ#D` | 바이트 빈 값 | `DBCException` |
+  | 텍스트 형식, 팝업에 `가` = | `vb = 0x00` | "값이 올바르지 않습니다: 가", 조건 없음 |
+  | 텍스트 형식, 칸 값 설정·가져오기 호출에 `가` | `SET vb=0x00`, 바이트 `0x00` | "… is not a single byte (above U+00FF)", 변경 없음 |
+  | 텍스트 형식 `Ñ` = | `vb = 0xD1`, 0행 | 같음 |
+  | 텍스트 형식 `ûÿ` =, 16진수 형식 `0x010203` = / `0x12G4` = (SQL Server) | — | 1행, 1행 / "값이 올바르지 않습니다: 0x12G4" |
+
+  형식 단위(실제 형식 객체): 바이트 0x00–0xFF 하나씩과 256바이트 한 값의 글자→바이트 왕복은 고친 뒤에도 Base64·16진수 256/256, 텍스트 190/256이다.
+  `AQ⏎⇥I=`(CR·LF·탭)은 `0x0102`, `AQ=`·`AQID====`는 "Wrong number of Base64 padding characters", `AQ-_`(URL용 문자)는 받지 않는다.
+  `=` 없는 글자를 받지 않게 바꾼 뒤 PostgreSQL에서 다시 확인했다: 팝업의 `AQI`는 "값이 올바르지 않습니다: AQI"(조건 없음), `AQI=`는 `b = decode('0102', 'hex')`
+  1행, 칸 값 설정의 `AQI`는 "b의 값이 잘못됨: Missing Base64 padding '=' after the last 3 characters"(변경 없음).
+- 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
 - 결과 창 기본 높이(280)에서는 결과 표의 최소 높이(220)가 커서 뷰어 상태 줄(행 수, 필터 요약)이 바깥 스크롤 밑에 있다(전부터 그랬음, 필터 줄 34px가 빠져 조금 나아짐).
@@ -752,3 +801,7 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   저장한 필터·최근 필터의 이진 값 읽기, 데이터 가져오기로 글자를 이진 열에 넣기, MySQL·Oracle·PostgreSQL 등 16진수 하위 형식의 글자 읽기)
 - 2026-12-19 "이진 값"의 텍스트 형식 한계: SQL Server 연결은 이진 표시 형식의 기본값이 16진수라 고르지 않으면 해당하지 않음(결함 500,
   `chromite/defect-500-mssql-binary-hex`, 문서만 이 파일에서 고침). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 Base64·텍스트 형식 글자 읽기: Base64 형식은 아닌 글자, `=`로 채우지 않은 끝 묶음, 끝이 아닌 `=`, 맞지 않는 `=` 개수, 한 글자 끝 묶음,
+  마지막 바이트 뒤 비트를 받지 않고(공백·줄바꿈은 건너뜀), 텍스트 형식은 0xFF보다 큰 글자를 받지 않음("필터 팝업"의 "이진 값", "확인 (2026-12-19, 결함 510 …)",
+  `chromite/defect-510-base64-parse`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Base64·텍스트 형식에서 이진 열의 열 필터 팝업 조건과 칸 값 설정,
+  저장한 필터·최근 필터의 이진 값 읽기, 데이터 가져오기로 글자를 이진 열에 넣기)
