@@ -71,6 +71,8 @@ import java.util.Map;
 * - 2026-12-15 시퀀스의 시작 값·순환·캐시를 읽고, 시퀀스 관리자가 쓰는 getSequenceCache()를 둠 (앱 변경 400 P16)
 * - 2026-12-20 인덱스 캐시에 없는 인덱스의 키, 참조하는 스키마·테이블·키의 인덱스를 찾지 못한 외래 키를 말없이 빼던 것을 고침. 테이블 DDL에서
 *   그 키·외래 키가 오류 없이 빠졌다 (결함 516, docs/chromite/table-ddl-read-errors.md)
+* - 2026-12-20 스키마 DDL이 모든 DB에 있는 스키마(dbo, guest, 고정 역할의 스키마)에는 CREATE SCHEMA를 쓰지 않음({@link #isCreatedWithDatabase}).
+*   빈 DB에서 그 문장이 늘 실패했다 (결함 536, docs/chromite/table-list-ddl.md "SQL Server 스키마 DDL")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -339,9 +341,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
-        sql.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
-        sql.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
-        sql.append(";\n");
+        // A schema every database has (dbo, guest, a fixed role's) exists wherever the script runs and can't be dropped
+        if (!isCreatedWithDatabase()) {
+            sql.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+            sql.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
+            sql.append(";\n");
+        }
 
         if (!monitor.isCanceled()) {
             Collection<SQLServerTableBase> tablesOrViews = tableCache.getAllObjects(monitor, this);
@@ -350,6 +355,19 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         }
 
         return sql.toString();
+    }
+
+    /**
+     * Whether SQL Server creates the schema in every database: dbo, guest, INFORMATION_SCHEMA, sys and the schemas of the fixed
+     * database roles. Their ids are reserved (sys.schemas). Babelfish gives schemas PostgreSQL object ids, which can fall in
+     * the same range, so there no schema counts as one.
+     */
+    private boolean isCreatedWithDatabase() {
+        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver())) {
+            return false;
+        }
+        return (schemaId > 0 && schemaId <= SQLServerConstants.LAST_BUILT_IN_SCHEMA_ID) ||
+            (schemaId >= SQLServerConstants.FIRST_FIXED_ROLE_SCHEMA_ID && schemaId <= SQLServerConstants.LAST_FIXED_ROLE_SCHEMA_ID);
     }
 
     @Override

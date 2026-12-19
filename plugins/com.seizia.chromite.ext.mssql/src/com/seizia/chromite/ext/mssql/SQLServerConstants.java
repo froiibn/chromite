@@ -30,6 +30,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   분류되지 않았다 (docs/chromite/connection-lifecycle.md "끊긴 세션의 오류 분류")
  * - 2026-12-06 Chromite: 트랜잭션 안에서 거절되는 문장의 오류 번호 226, 574, 3021, 15002. 드라이버의 SQLState는 "S000" + 오류의
  *   상태 번호라 원인을 말하지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-20 Chromite: 모든 DB에 있는 스키마의 id({@link #LAST_BUILT_IN_SCHEMA_ID}, 고정 역할 스키마의 범위). 스키마 DDL이 그 스키마에
+ *   {@code CREATE SCHEMA}를 써서 늘 실패했다 (결함 536, docs/chromite/table-list-ddl.md "SQL Server 스키마 DDL")
  */
 public class SQLServerConstants {
 
@@ -143,6 +145,11 @@ public class SQLServerConstants {
     public static final String SQL_SERVER_SYSTEM_SCHEMA = "sys";
     public static final String SYBASE_SYSTEM_SCHEMA = "dbo";
     public static final String INFORMATION_SCHEMA_SCHEMA = "information_schema";
+    /** Ids of the schemas SQL Server creates in every database (sys.schemas): dbo, guest, INFORMATION_SCHEMA, sys */
+    public static final long LAST_BUILT_IN_SCHEMA_ID = 4;
+    /** Ids of the schemas of the fixed database roles, also in every database: db_owner to db_denydatawriter */
+    public static final long FIRST_FIXED_ROLE_SCHEMA_ID = 16384;
+    public static final long LAST_FIXED_ROLE_SCHEMA_ID = 16393;
 
     public static final DBSIndexType INDEX_TYPE_HEAP = new DBSIndexType("HEAP", SQLServerMessages.index_type_Heap); //$NON-NLS-1$
     public static final DBSIndexType INDEX_TYPE_NON_CLUSTERED = new DBSIndexType("NON_CLUSTERED", SQLServerMessages.index_type_NonClustered); //$NON-NLS-1$
