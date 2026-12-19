@@ -27,15 +27,12 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
-import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
-import com.seizia.chromite.model.impl.sql.edit.SQLStructEditor;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
-import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.Collection;
@@ -44,6 +41,14 @@ import java.util.Map;
 
 /**
  * SQLServer table manager
+ *
+ * 설계: the check constraints of the table DDL are written by the generic table DDL ({@code SQLTableManager.getTableDDL}),
+ * which reads them as one part and writes a comment when they can't be read. This manager adds no second reading of them.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: removed {@code addExtraDDLCommands}, which read the check constraints again and only logged a read
+ *   error. It was never called: its raw {@code StructCreateCommand} parameter did not override the generic method, and the
+ *   generic DDL already aggregates the same check constraints (defect 516, docs/chromite/table-ddl-read-errors.md).
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -150,27 +155,6 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         }
         
         return !index.isPrimary() && super.isIncludeIndexInDDL(monitor, index);
-    }
-
-    protected void addExtraDDLCommands(DBRProgressMonitor monitor, SQLServerTableBase table, Map<String, Object> options, SQLStructEditor.StructCreateCommand createCommand) {
-        SQLObjectEditor<SQLServerTableCheckConstraint, SQLServerTableBase> ccm = getObjectEditor(
-            DBWorkbench.getPlatform().getEditorsRegistry(),
-            SQLServerTableCheckConstraint.class);
-        if (ccm != null) {
-            try {
-                if (table instanceof SQLServerTable) {
-                    Collection<SQLServerTableCheckConstraint> checkConstraints = CommonUtils.safeCollection(((SQLServerTable) table).getCheckConstraints(monitor));
-                    if (!CommonUtils.isEmpty(checkConstraints)) {
-                        for (SQLServerTableCheckConstraint checkConstraint : checkConstraints) {
-                            createCommand.aggregateCommand(ccm.makeCreateCommand(checkConstraint, options));
-                        }
-                    }
-                }
-            } catch (DBException e) {
-                // Ignore indexes
-                log.debug(e);
-            }
-        }
     }
 
     @Override

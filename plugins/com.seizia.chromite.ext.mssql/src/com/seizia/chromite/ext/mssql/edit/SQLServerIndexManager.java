@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLIndexManager;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -37,14 +39,34 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * SQL Server index manager
+ *
+ * 설계: an index read from the database is written as the server's definition. When it can't be written (its definition
+ * can't be read, or the definition is not there and the model has no key column or a column it does not know) its
+ * statement is the comment {@code -- Index name: reason} of the generic index manager ({@code SQLIndexManager}), never a
+ * statement without the definition's filter and options or with an empty column list: an index is a statement of its own
+ * after {@code CREATE TABLE}, so the rest of the table DDL follows. Changing an index drops and creates it again, so there
+ * it stops with the error instead. A new index (an editor) reads nothing and is written from the model as before.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: an index read from the database that can't be written is a comment, and its change stops before
+ *   the drop; a definition read error was only logged and the index written from the model without its filter and options,
+ *   a column the column list did not have failed with an internal error (defect 516, docs/chromite/table-ddl-read-errors.md).
  */
 public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, SQLServerTableBase> {
+
+    // The comment of an index that can't be written has the generic index manager's form (SQLIndexManager,
+    // SQLTableManager.PART_INDEX), whose constants are not visible to this bundle
+    private static final String PART_INDEX = "Index"; //$NON-NLS-1$
+    private static final String COLUMNS_NOT_READ = "no columns to write (columns not read yet; refresh the table)"; //$NON-NLS-1$
 
     @Nullable
     @Override
@@ -76,22 +98,46 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
     @Override
     protected void addObjectCreateActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectCreateCommand command, @NotNull Map<String, Object> options) {
         SQLServerTableIndex index = command.getObject();
+        try {
+            addIndexCreateActions(monitor, executionContext, actions, command, options);
+        } catch (DBException e) {
+            // Only an index read from the database gets here; the definition's error names only what was read, the
+            // server's message and error number are its cause's
+            DBException reason = e.getCause() instanceof SQLException sqlError
+                ? new DBDatabaseException(sqlError, index.getDataSource())
+                : e;
+            actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(
+                index.getDataSource(), PART_INDEX + " " + index.getName(), reason));
+        }
+    }
+
+    /**
+     * The statement of the index: the server's definition of an index read from the database, else written from the model.
+     *
+     * @throws DBException when an index read from the database can't be written: its definition can't be read, or the
+     *                     model has no key column for it or a column it does not know
+     */
+    private void addIndexCreateActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectCreateCommand command,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        SQLServerTableIndex index = command.getObject();
         SQLServerTableBase indexTable = index.getTable();
         if (indexTable instanceof SQLServerTableType) {
             return;
         }
         if (index.isPersisted()) {
-            try {
-
-                String indexDDL = index.getObjectDefinitionText(monitor, DBPScriptObject.EMPTY_OPTIONS);
-                if (!CommonUtils.isEmpty(indexDDL)) {
-                    actions.add(
-                        new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_index, indexDDL)
-                    );
-                    return;
-                }
-            } catch (DBException e) {
-                log.warn("Can't extract index DDL", e);
+            // The definition has what the model has not (a filter, the options, the storage): written from the model
+            // instead, the index would look complete without them
+            String indexDDL = index.getObjectDefinitionText(monitor, DBPScriptObject.EMPTY_OPTIONS);
+            if (!CommonUtils.isEmpty(indexDDL)) {
+                actions.add(
+                    new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_index, indexDDL)
+                );
+                return;
             }
         }
         DBSIndexType indexType = index.getIndexType();
@@ -118,22 +164,30 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
         if (columnStore && index.getIndexType() == DBSIndexType.CLUSTERED) {
             // Do not add columns list in this case, it will not work (SQL Error [35335] [S0001])
         } else if (indexColumns != null) {
-            ddl.append(indexColumns.stream()
+            List<SQLServerTableIndexColumn> keyColumns = indexColumns.stream()
                 .filter(x -> !x.isIncluded() || columnStore)
+                .toList();
+            List<SQLServerTableIndexColumn> includedColumns = columnStore ? List.of() : indexColumns.stream()
+                .filter(SQLServerTableIndexColumn::isIncluded)
+                .toList();
+            // An index read from the database has key columns; a column the column list read before does not have (added
+            // since) has no table column
+            if (index.isPersisted() && (keyColumns.isEmpty()
+                || Stream.concat(keyColumns.stream(), includedColumns.stream()).anyMatch(x -> x.getTableColumn() == null))) {
+                throw new DBException(COLUMNS_NOT_READ);
+            }
+            ddl.append(keyColumns.stream()
                 .map(DBUtils::getQuotedIdentifier)
                 .collect(Collectors.joining(", ", " (", ")"))
             );
 
-            if (!columnStore) {
-                final String includedColumns = indexColumns.stream()
-                    .filter(SQLServerTableIndexColumn::isIncluded)
+            if (!includedColumns.isEmpty()) {
+                ddl.append(" INCLUDE (").append(includedColumns.stream()
                     .map(DBUtils::getQuotedIdentifier)
-                    .collect(Collectors.joining(", "));
-
-                if (!includedColumns.isEmpty()) {
-                    ddl.append(" INCLUDE (").append(includedColumns).append(")");
-                }
+                    .collect(Collectors.joining(", "))).append(")");
             }
+        } else if (index.isPersisted()) {
+            throw new DBException(COLUMNS_NOT_READ);
         } else {
             super.addObjectCreateActions(monitor, executionContext, actions, command, options);
             return;
@@ -157,8 +211,12 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
         @NotNull ObjectChangeCommand command,
         @NotNull Map<String, Object> options
     ) throws DBException {
+        // Dropped and created again: an index that can't be written stops the change before the drop (its comment, as the
+        // DDL has it, is skipped when saving and would leave the index dropped)
+        List<DBEPersistAction> createActions = new ArrayList<>();
+        addIndexCreateActions(monitor, executionContext, createActions, makeCreateCommand(command.getObject(), options), options);
         addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(command.getObject(), command.getTitle()), options);
-        addObjectCreateActions(monitor, executionContext, actionList, makeCreateCommand(command.getObject(), options), options);
+        actionList.addAll(createActions);
     }
 
 }
