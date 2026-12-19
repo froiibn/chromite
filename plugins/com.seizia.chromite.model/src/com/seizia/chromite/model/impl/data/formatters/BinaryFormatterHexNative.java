@@ -22,13 +22,18 @@ import org.jkiss.code.NotNull;
 /**
  * Hex formatter.
  * Formats binary data to hex with preceding 0x
+ *
+ * 설계: 글자를 바이트로 읽는 것은 {@link BinaryFormatterHex#toBytes}다. 그것이 앞의 {@code 0x}·{@code 0X}를 받으므로 따로 떼지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-19 Chromite: {@code 0x}·{@code 0X}를 떼던 {@code toBytes}를 지움. 상위 형식이 같은 앞붙이를 받게 되었다
+ *   (결함 490, docs/chromite/swing-grid-column-filters.md)
  */
 public class BinaryFormatterHexNative extends BinaryFormatterHex {
 
     public static final BinaryFormatterHexNative INSTANCE = new BinaryFormatterHexNative();
 
     private static final String HEX_PREFIX = "0x";
-    private static final String HEX_PREFIX2 = "0X";
 
     @NotNull
     @Override
@@ -49,16 +54,6 @@ public class BinaryFormatterHexNative extends BinaryFormatterHex {
     public String toString(@NotNull byte[] bytes, int offset, int length)
     {
         return HEX_PREFIX + super.toString(bytes, offset, length);
-    }
-
-    @NotNull
-    @Override
-    public byte[] toBytes(@NotNull String string)
-    {
-        if (string.startsWith(HEX_PREFIX) || string.startsWith(HEX_PREFIX2)) {
-            string = string.substring(2);
-        }
-        return super.toBytes(string);
     }
 
 }

@@ -60,6 +60,7 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.gis.DBGeometry;
 import com.seizia.chromite.model.impl.AbstractExecutionSource;
+import com.seizia.chromite.model.impl.jdbc.data.JDBCContentBytes;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLQuery;
@@ -252,6 +253,8 @@ import java.util.function.Consumer;
  *   docs/chromite/swing-result-viewer.md "레코드 보기")
  * - 2026-12-19 레코드 보기·텍스트 보기(결과 영역의 Text 탭 포함)의 정렬이 표의 판단({@link ResultSetGrid#isRightAligned})을 따름: 숫자
  *   열의 자료형만 보고 숫자·날짜 오른쪽 정렬 설정을 보지 않았다 (결함 489, docs/chromite/swing-result-viewer.md "레코드 보기")
+ * - 2026-12-19 이진 칸의 "Filter by Value"가 표가 가진 바이트로 =·≠를 둠({@link #fillFilterMenu}): 칸의 값이 값 패널용 내용이라 값 항목이
+ *   없었다(SQL Server는 빈 하위 메뉴) (결함 490, docs/chromite/swing-grid-column-filters.md "이진 값")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1396,7 +1399,13 @@ final class ResultSetViewerPanel extends JPanel {
             return;
         }
         filterMenu.setToolTipText(null);
-        Object value = getCellValue(row, modelColumn);
+        Object cellValue = getCellValue(row, modelColumn);
+        DBCExecutionContext context = fetched.source().context();
+        // A binary cell keeps its content for the value panel; the bytes the grid has are the value (as the export reads
+        // them). Its text in the binary format can't stand for it: the text format shows control bytes as spaces
+        Object value = cellValue instanceof ResultSetCellContent content && content.getCompleteBytes() != null && context != null
+            ? new JDBCContentBytes(context, content.getCompleteBytes())
+            : cellValue;
         String name = binding.getName();
         // Geometries are kept for the spatial view only, arrays and structures for their editors, cursor rows for View
         // Value; they are not offered as filter values

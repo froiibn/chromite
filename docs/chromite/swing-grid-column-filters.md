@@ -96,6 +96,9 @@ ResultSetViewerPanel (결과 하나)
   조건도 다시 걸린다(빈 칸이지만 채운 글자이므로 "값을 입력하십시오."가 아님). 연산자만 바꿔도(≠, 포함 등) 같은 글자다. 칸에 치면(보이는 글자를 다시 쳐도)
   친 글자가 조건이다. 인자가 없는 조건(IS NULL)의 팝업 글자는 칸을 채우지 않으므로 그 뒤 =로 바꾸면 값을 묻는다. 팝업 글자(옵션)에 줄바꿈·공백이 남으므로
   다시 열어도 같다. 저장한 필터의 값과 팝업 글자는 한 줄 칸을 거치지 않고 JSON에 그대로 들어간다(`ResultSetSavedFilters.encodeScalar`, 코드로 확인).
+  연산자 조건(Filter by Value, 팝업의 =·≠·>·≥·<·≤)으로 채운 칸은 치기 전까지 글자가 아니라 그 조건의 **값**이다(결함 490, `ResultSetColumnFilterPopup.parseValue`).
+  칸 편집기가 고치지 않은 글자의 값을 그대로 두는 것과 같다. 글자를 값 처리기로 다시 읽으면 같은 값이 되지 않는 형식이 있기 때문이다: 텍스트 이진 표시 형식은
+  제어 바이트를 공백으로 보이고, 16진수로 건 조건을 텍스트 형식에서 다시 열면 칸의 16진수 글자가 그 글자들의 바이트로 읽혔다.
 - **친 글자**(결함 480): 문자열 열의 값은 글자 그대로라 친 글자의 앞뒤 공백·탭도 값이다(` x `로 거르면 ` x `인 행). 공백만 친 칸도 값이고 빈 칸만 값이 없다
   (`requireText`). 다른 형식은 값 처리기가 글자를 읽는데 앞뒤 공백을 받지 않으므로 친 글자의 앞뒤를 자른다(`parseValue`): 숫자는 ` 5 `를 읽지 못하고
   (`DBValueFormatting.convertStringToNumber`, `Long.valueOf`), 참거짓은 ` true `가 거짓이 된다(`JDBCBooleanValueHandler`, `Boolean.valueOf`).
@@ -104,8 +107,17 @@ ResultSetViewerPanel (결과 하나)
 - **값 목록의 글자**(결함 480): 값은 결과 표의 칸과 같은 한 줄 글자로 보인다(`ResultSetDisplayOptions.toCellText`: 줄바꿈은 공백, "공백 문자 표시"를 켜면
   `¶`·`·`·`»`, 결과 연결의 설정). 확인란 글자는 줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보였다. 검색과 고른 값은 원래 값이다.
 - **이진 값**(결함 481): binary·varbinary·SQL Server `rowversion`(`timestamp`) 열의 값 칸 글자는 열의 값 처리기가 지금의 이진 표시 형식(텍스트 / 16진수 / Base64,
-  [swing-options.md](swing-options.md))으로 바이트로 만들고, 조건은 방언의 이진 리터럴이다(SQL Server `rv = 0x00000000000007D4`). 그리드에 보이는 글자를 그대로 넣으면 같은 행이다.
+  [swing-options.md](swing-options.md))으로 바이트로 만들고, 조건은 방언의 이진 리터럴이다(SQL Server `rv = 0x00000000000007D4`). 16진수·Base64 형식에서는 그리드에 보이는 글자를 그대로 넣으면 같은 행이다(텍스트 형식은 아래).
   SQL Server `timestamp`는 이름과 달리 binary(8)이므로 그 형식 번호는 드라이버가 알리는 `BINARY`다(`SQLServerDataType.getDataTypeIDByName`).
+  - 16진수 형식의 글자는 앞에 `0x`·`0X`가 있어도 된다(결함 490, `BinaryFormatterHex.toBytes`). SQL Server·MySQL이 이진 값을 `0x…`로 보여 그렇게 치기 때문이다.
+    같은 읽기를 결과 표의 칸 편집기·값 패널·붙여넣기도 쓰므로 거기서도 받는다(전에는 `x`를 숫자로 읽어 `0x07D1`이 `0xFF07D1` 같은 다른 바이트였다).
+  - 오른쪽 클릭 "Filter by Value"는 이진 칸에서 표가 가진 바이트로 =·≠를 건다(결함 490, `ResultSetViewerPanel.fillFilterMenu`, 내보내기와 같은
+    `ResultSetCellContent.getCompleteBytes`). 칸의 값이 값 패널용 내용이라 전에는 값 항목이 없었다(SQL Server는 빈 하위 메뉴, PostgreSQL은 IS NULL만).
+    LOB처럼 표에 바이트가 다 없는 칸은 전처럼 값 항목이 없다. 메뉴 글자는 칸 글자이지만 조건은 바이트다.
+  - **텍스트 형식에서 친 글자**는 바이트를 다 나타내지 못한다(이진 표시 형식의 기본값을 바꾸지 않는 한 남는 한계). 글자 하나가 바이트 하나이고
+    `GeneralUtils.convertToString`이 0x00–0x1F·0x7F–0xA0을 공백으로 보이므로, 그 바이트가 든 값은 칸 글자로 다시 만들 수 없다(`0x01`과 `0x20`이 같은
+    공백). 0x20–0x7E만 든 값은 같은 바이트가 된다. 0xA1–0xFF는 보이는 글자(`Ñ`)지만 `GeneralUtils.convertToBytes`가 128 이상을 `-(c-127)`로 바꿔
+    다른 바이트가 된다(`Ñ` 0xD1 → 0xAE). 숫자가 아닌 형식이라 친 글자의 앞뒤 공백도 잘린다. 이런 값은 Filter by Value나 16진수·Base64 형식으로 건다.
 - **창:** 꾸밈 없는 모달리스 `JDialog`(테두리 `PopupMenu.border`, 바탕 `PopupMenu.background`). `JPopupMenu` 안의 콤보는 목록을 고르는 순간 메뉴가 닫히는 문제가 있어서다.
   앱 안의 다른 곳을 누르거나 Esc로 닫히고(다른 앱으로 갔다 와도 남음, 고른 값을 잃지 않게), Enter는 적용이다. 같은 열의 깔때기를 다시 누르면 닫힌다(포커스를 잃어 닫힌 직후의 클릭으로 다시 열지 않음). 한 번에 하나만 연다.
   머리글 칸 아래 오른쪽 끝에 맞춰 열고, 화면 아래가 모자라면 위로 연다.
@@ -580,6 +592,29 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
 - 값 목록 글자: 고치기 전 `a⏎b`·`x⏎`의 확인란 글자가 `ab`·`x`로 그려졌다. 고친 뒤 기본 설정에서 `a b`·`x `, "공백 문자 표시"를 켜면 `a¶b`·`x¶`·`·x·`·`»x`.
 - 회귀 테스트는 실행하지 않았다.
 
+## 확인 (2026-12-19, 결함 490: 이진 값의 필터)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0). 고치기 전은 같은 명령으로 만든 `command` 빌드.
+- SQL Server 2022(시험용 데이터베이스 `chr_490`, `t(id, name, b8 binary(8), vb varbinary(16))`)와 PostgreSQL 17(스키마 `chr_490`, `t(id, name, b bytea)`), 끝에 지움.
+  값: `ABCDEFGH`·`ABC`(보이는 바이트), `0x00000000000007D1`·`0x0102`, `0xA1B2C3D4E5F6FFAE`, `0x01…`, `0x20…`, NULL. 앱 안의 시험용 에이전트로 오른쪽 클릭
+  메뉴와 열 필터 팝업을 다루고, 보낸 SQL은 쿼리 관리자 기록, 행 수는 다른 연결의 SQL과 비교했다. 두 연결을 다시 연 뒤에도 같았다.
+
+  | 경우 | 다른 연결 | 고치기 전 | 고친 뒤 |
+  |---|---|---|---|
+  | 16진수 형식, `0x00000000000007D1` 쳐서 = (SQL Server·PostgreSQL) | 1 | `0xFF00000000000007D1`, 0행 | `0x00000000000007D1`, 1행 |
+  | 16진수 형식, `0X…07d1` = / `0x0102` ≠ / `0X01` ≠ | 1 / 4 / 4 | `0xFF…`, 0 / 5 / 5행 | 1 / 4 / 4행 |
+  | 텍스트 형식, `0x…07D1` 칸 Filter by Value | 1 | 하위 메뉴가 비었음(SQL Server), IS NULL만(PostgreSQL) | `b8 = 0x00000000000007D1`, 1행 |
+  | 그 뒤 팝업에서 ≠로만 바꿔 적용 / 다시 =로 | 4 / 1 | (걸 수 없음) | 4 / 1행, 바이트 그대로 |
+  | 텍스트 형식, `0x01` 칸(공백으로 보임) Filter by Value, 팝업 다시 적용 | 1 | (걸 수 없음) | `vb = 0x01`, 1행 |
+  | 텍스트 형식, `0xA1B2…FFAE` 칸 Filter by Value, 팝업 다시 적용 | 1 | (걸 수 없음) | 1행 |
+  | 16진수로 친 `b8 = …07D1`, 텍스트 형식으로 바꾼 뒤 팝업에서 ≠로 적용 | 4 | `b8 <> 0x3030…374431`, 5행 | `b8 <> 0x00000000000007D1`, 4행 |
+  | 텍스트 형식 Filter by Value, 16진수로 바꾼 뒤 팝업에서 ≠로 적용 | 4 | (걸 수 없음) | 4행 |
+  | 텍스트 형식, 칸 글자를 쳐서 = (`…07D1` / `A1B2…` / `ABCDEFGH`) | 1 / 1 / 1 | `0xAE` 0 / `0xDECDBCAB9A8980D1` 0 / 1행 | 같음(바꾸지 않음, "이진 값") |
+
+  칸 편집기(16진수 형식): `vb`에 `0x0A0B`를 넣으면 변경 미리 보기가 `SET vb=0x0A0B`, `0A0C`는 `SET vb=0x0A0C`(저장하지 않고 취소). 숫자·문자열 열의
+  Filter by Value 뒤 팝업 ≠(`id <> 3` 5행, `name <> N'nonprint'`), 친 문자열 조건을 다시 열어 ≠로 적용(`name <> N'high'`)은 전과 같다.
+- 회귀 테스트는 실행하지 않았다.
+
 ## 남긴 것
 
 - 결과 창 기본 높이(280)에서는 결과 표의 최소 높이(220)가 커서 뷰어 상태 줄(행 수, 필터 요약)이 바깥 스크롤 밑에 있다(전부터 그랬음, 필터 줄 34px가 빠져 조금 나아짐).
@@ -597,6 +632,9 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
 - 행을 고르는 쿼리(TOP·LIMIT)에 필터를 걸면 조건이 쿼리 안에 들어가 "조건에 맞는 행 중 처음 N개"가 된다(upstream 그대로, 정렬해도 같음). "보이는 N개 중 거르기"로 바꿀지는 정하지 않았다.
 - 같은 "ORDER BY가 행을 고름" 판단이 값 목록(`SQLQueryColumnValues.removeOrdering`, `DISTINCT ON`을 보지 않음)과 행 수 세기(`SQLQueryTransformerCount`, LIMIT이 있어도 ORDER BY를 지움)에도 따로 있다.
   두 곳 모두 세는 데에만 쓰여 결과 순서에는 영향이 없어 고치지 않았다.
+- 이진 값(결함 490에서 본 것, 고치지 않음): 저장한 필터는 이진 값을 지금 형식의 편집 글자로 저장하고 읽을 때 그때 형식으로 다시 읽는다
+  (`ResultSetSavedFilters.encodeScalar`·`decodeScalar`, 코드로 확인). 텍스트 형식이면 제어 바이트를 잃고, 저장과 읽기 사이에 형식을 바꾸면 다른 바이트가 된다.
+  저장 형식을 바꾸는 일이라 따로 정한다. SQL Server의 NULL 이진 칸은 Filter by Value 하위 메뉴가 비어 있다(값 처리기가 IS NULL을 알리지 않음, 팝업은 늘 둠).
 - 정렬 아이콘과 깔때기는 아직 `mouseClicked`에서 동작해, 누르고 떼는 사이 포인터가 움직이면 Windows에서 아무것도 하지 않는다(이름 자리와 같은 원인,
   "열 여러 개 고르기"). 앱 변경 329는 이 둘을 바꾸지 말라는 범위라 그대로 두었다.
 
@@ -653,3 +691,8 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
   한 줄로("필터 팝업"의 "채운 값 칸"·"친 글자"·"값 목록의 글자", "확인 (2026-12-19, 결함 480 …)", `chromite/defect-480-filter-value-text`).
   회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 열 필터 팝업의 값 칸 조건(문자열·숫자·날짜·참거짓), Filter by Value 뒤 팝업 적용, 저장한 필터·최근 필터의 팝업 글자,
   값 목록 표시)
+- 2026-12-19 이진 값의 필터: 16진수 글자의 `0x`·`0X`를 받음(`BinaryFormatterHex.toBytes`, 칸 편집기·값 패널에도 적용, `BinaryFormatterHexNative`의 같은 처리는 지움),
+  이진 칸의 Filter by Value가 표의 바이트로 =·≠를 둠, 연산자 조건으로 채운 팝업 칸은 치기 전까지 그 조건의 값("필터 팝업"의 "채운 값 칸"·"이진 값",
+  "확인 (2026-12-19, 결함 490 …)", `chromite/defect-490-binary-filter-text`). 텍스트 형식에서 친 글자의 한계는 "이진 값"에 적음(바꾸지 않음).
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 16진수 형식의 칸 편집기·값 패널·붙여넣기·저장한 필터 읽기, MySQL·Oracle·PostgreSQL 등 16진수 하위
+  형식의 글자 읽기, Filter by Value 메뉴, Filter by Value 뒤 팝업 적용(모든 형식), 팝업 조건을 다시 열어 적용)
