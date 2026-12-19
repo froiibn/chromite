@@ -6,6 +6,7 @@
 DDL 보기, Generate SQL의 DDL, 테이블 DDL, Modify(Script as ALTER)가 서버의 지금 이름을 쓰게 한다. 옛 이름이 남은 DDL을 복사해 실행하거나
 Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLACE FUNCTION public.옛이름`, 트리거는 새 이름을 지우고 옛 이름으로 만든다).
 다른 연결이 개체를 지우거나 지우고 다시 만들어(새 OID) 모델이 둔 OID로 정의를 찾지 못하면, 글 `null` 대신 새로 고치라는 오류를 보인다(결함 503).
+테이블 DDL의 덧붙임 부분(트리거, 규칙, 정책, 권한 등)을 읽지 못하면 말없이 빠뜨리지 않고 그 자리에 이유를 주석으로 쓰고 나머지를 이어 쓴다(결함 508).
 
 ## 구조
 
@@ -19,7 +20,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 | `ext.postgresql` | `PostgreTableConstraintBase` | 정의(`CONSTRAINT 이름` + `pg_get_constraintdef`)를 `constrDDL`에 둠. `OPTION_REFRESH`면 다시 읽음 |
 | `ext.postgresql` | `PostgreIndexManager`, `PostgreConstraintManager` | 테이블 DDL 안의 저장된 인덱스·제약 정의를 그 DDL의 옵션(새로 읽기 포함)으로 읽음. 키(기본 키·고유·배제 제약)나 그 인덱스의 이름 바꾸기가 실행되면 짝의 이름도 모델에서 바꿈(`ConstraintRenameCommand`·`IndexRenameCommand`의 `updateModel`) |
 | `ext.postgresql` | `PostgreUtils.makeDefinitionNotFoundError`, `PostgreSQLMessages.error_definition_not_found` | 위 모델이 OID로 정의(이벤트 트리거는 상태·설명)를 찾지 못했을 때의 오류. 루틴·트리거·이벤트 트리거·뷰·인덱스·제약이 같은 오류를 낸다 |
-| `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL의 트리거 중 정의를 읽지 못한 것은 그 자리에 이유를 한 줄 주석으로 쓰고 나머지 DDL을 이어 쓴다 |
+| `ext.postgresql` | `PostgreTableManagerBase` | 테이블 DDL의 덧붙임 부분(설명, 열 저장 방식, 트리거, 규칙, 정책, 파티션, 권한)을 부분마다 따로 읽는다. 읽지 못한 부분(트리거·파티션은 하나하나)은 그 자리에 이유를 한 줄 주석으로 쓰고 뒤 부분을 이어 쓴다 |
+| `ext.postgresql` | `PostgreUtils.makeReadErrorComment`, `PostgreProcedureManager` | 위 한 줄 주석(`-- 부분 이름: 이유`). 함수 관리자의 DDL 권한 부분도 읽지 못하면 이 주석을 쓴다 |
 | `ui.swing` | `SourceScripts` | Modify(Script as ALTER, Go to Source, Go to Error)의 정의를 `OPTION_REFRESH`로 읽음(`generateAlter`) |
 | `ui.swing` | `ObjectDetailsPanel` | 열린 개체 세부 정보 문서는 위·아래 노드(스키마, 테이블, 제약, 인덱스 등)의 내비게이터 사건에 DDL 탭을 다시 읽음(그때 보이지 않으면 다시 보일 때) |
 
@@ -68,9 +70,22 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
   - 오류 문구는 개체의 전체 이름과 "새로 고치십시오"를 앞에 둔다(DDL 탭의 한 줄 문구가 창 너비에서 잘려도 할 일이 보이게). 뷰의 "doesn't exist"도
     같은 문구로 바꿨다(다시 만든 뷰에 "없다"는 틀린 말이었다).
   - 부모의 DDL: 테이블 DDL 안의 제약·인덱스는 원래대로 관리자가 오류를 받아 모델이 만든 선언을 쓴다(`PostgreConstraintManager`,
-    `PostgreIndexManager`). 트리거는 테이블 DDL의 덧붙임 단계가 오류를 기록만 하고 뒤(규칙, 정책, 권한)를 빠뜨리므로, 그 트리거 자리에 이유를
-    한 줄 주석으로 쓰고 이어 간다. 뷰의 트리거와 구체화된 뷰의 인덱스는 오류가 그대로 올라가 그 DDL 탭이 같은 오류를 보인다.
+    `PostgreIndexManager`). 트리거는 그 트리거 자리에 이유를 한 줄 주석으로 쓰고 이어 간다(아래 "테이블 DDL의 덧붙임 부분"). 뷰의 트리거와
+    구체화된 뷰의 인덱스는 오류가 그대로 올라가 그 DDL 탭이 같은 오류를 보인다.
   - 규칙·정책은 정의를 목록 질의에서 함께 읽어 두고 OID로 다시 읽지 않으므로 이 오류가 없다(다른 곳에서 다시 만든 뒤에도 같은 글을 보인다).
+- **테이블 DDL의 덧붙임 부분(결함 508).** 테이블 DDL은 `CREATE TABLE`과 인덱스 뒤에 설명, 열 저장 방식, 트리거, 규칙, 행 수준 보안과 정책, 파티션,
+  권한을 덧붙인다(`PostgreTableManagerBase.addObjectExtraActions`). 부분마다 서버에서 목록이나 정의를 읽는데, 전에는 하나의 `try`가 모든 부분을
+  감싸 한 부분이 실패하면 오류를 로그에만 남기고 그 뒤 부분을 모두 빠뜨렸다. DDL 탭은 오류 없이 끝나 완전해 보였다. 예: 규칙을 읽는 질의가 잠금
+  시간 초과로 실패하면 규칙, `ENABLE ROW LEVEL SECURITY`, 정책, 권한이 말없이 없었다.
+  - 부분마다 따로 잡는다. 실패한 부분은 그 자리에 `-- 부분 이름: 이유` 한 줄 주석을 쓰고(부분 이름은 그 부분의 머리 주석과 같은 글: `Table Rules`,
+    `Table Policies`, `Permissions` 등), 뒤 부분을 이어 쓴다. 트리거와 파티션은 하나하나가 자기 정의를 읽으므로 하나씩 잡는다(트리거는 오류 문구가
+    트리거를 가리키므로 문구만, 파티션은 파티션 이름을 앞에 둔다). 오류를 DDL 탭 전체의 오류로 올리지 않는 것은 읽은 부분까지 버리지 않기 위해서다.
+  - 주석은 실행되지 않으므로 이 DDL을 실행해도 읽지 못한 부분만 빠진다. 새 테이블을 저장할 때(같은 단계를 지난다)도 주석은 실행 목록에서 빠진다.
+  - 함수 관리자(`PostgreProcedureManager`)의 DDL 권한 부분도 같은 식으로 오류를 로그에만 남겼다. 같은 주석을 쓴다.
+  - 같은 꼴을 다른 PostgreSQL DDL에서 찾아보았다. 뷰·구체화된 뷰(`PostgreViewBase`), 시퀀스(`PostgreSequence`), 함수(`PostgreProcedure`), 스키마
+    (`PostgreSchema`, 안의 개체 포함)의 DDL은 덧붙임 부분의 오류를 잡지 않고 올려 DDL 탭이 오류를 보인다(말없이 빠지는 것은 없다). 뷰·구체화된 뷰·
+    시퀀스 관리자의 덧붙임 단계는 서버를 읽지 않는다(설명만). 테이블 DDL 안의 제약·인덱스(`PostgreConstraintManager`, `PostgreIndexManager`)는 서버의
+    정의를 읽지 못하면 모델이 만든 선언을 쓴다(위 "부모의 DDL").
 - **SqlMetadataRefresh와 겹치지 않는다.** 쿼리 창에서 `ALTER … RENAME`을 실행하면 앱이 그 노드를 서버에서 다시 읽는다(새 객체라 둔 정의가 없다). 이번
   고침은 개체 탐색기의 이름 바꾸기처럼 모델에서 이름만 바꾸는 길에 해당한다.
 
@@ -82,6 +97,8 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - upstream은 키나 그 인덱스의 이름을 바꾼 뒤 짝의 이름을 모델에서 바꾸지 않았고, 이벤트 트리거의 정의에 `WHEN TAG IN`을 쓰지 않았다.
 - upstream은 OID로 정의를 찾지 못하면 빈 정의로 이어 글 `null`을 썼다(뷰만 오류). Chromite는 루틴·트리거·이벤트 트리거·뷰·인덱스·제약 모두
   새로 고치라는 오류를 내고, 테이블 DDL의 그런 트리거는 주석이 된다.
+- upstream은 테이블 DDL의 덧붙임 부분 하나가 실패하면 로그에만 남기고 그 뒤 부분을 모두 빠뜨렸고, 함수 DDL의 권한도 그랬다. Chromite는 실패한 부분을
+  주석으로 쓰고 나머지를 이어 쓴다.
 
 ## 남은 것
 
@@ -90,6 +107,9 @@ Modify 창을 실행하면 옛 개체가 다시 만들어진다(`CREATE OR REPLA
 - 키와 인덱스의 짝 이름 바꾸기는 PostgreSQL의 규칙이다. 같은 관리자를 쓰는 다른 PostgreSQL 계열 서버(CockroachDB 등)에서는 확인하지 않았다.
 - 다른 곳에서 지우고 다시 만든 함수의 노드를 새로 고치면 함수가 탐색기 목록에서 빠진다(옛 OID로 다시 읽어 없다고 봄). 스키마나 함수 폴더를
   새로 고치면 다시 나타난다. 결함 503 전부터 그랬다.
+- 테이블 DDL의 앞부분(열, 제약, 검사 제약, 외래 키, 인덱스)은 모든 드라이버가 함께 쓰는 `SQLTableManager.getTableDDL`(`model` 번들)이 모은다. 이
+  묶음마다 하나의 `try`가 목록을 읽고 오류를 디버그 로그에만 남겨, 목록을 읽지 못하면 그 묶음이, 중간 개체에서 실패하면 그 뒤 개체가 말없이 빠진다.
+  PostgreSQL도 이를 물려받는다. 결함 508의 범위(`ext.postgresql`) 밖이라 고치지 않았다.
 
 ## 확인 (2026-12-19, 결함 473)
 
@@ -137,6 +157,19 @@ PostgreSQL 17, 시험용 데이터베이스에 테이블(검사 제약, 인덱�
   Modify 글도 맞았다. 함수 노드만 새로 고치면 함수가 목록에서 빠져(아래 "남은 것") 스키마를 새로 고친 뒤 읽었다. 연결을 끊고 다시 연결한 뒤에도
   DDL 탭이 맞았다.
 
+## 확인 (2026-12-19, 결함 508)
+
+PostgreSQL 17, 시험용 데이터베이스에 설명·열 설명·인덱스·트리거·규칙·행 수준 보안·정책을 가진 테이블 둘(`t`, `n`)을 두었다. 앱의 연결은 부트스트랩
+질의 `SET lock_timeout = '3s'`를 썼다. 두 번째 연결(컨테이너의 psql)이 `t`에 `ACCESS EXCLUSIVE` 잠금을 쥔 동안 앱을 새로 띄워 `t`의 DDL 탭을 처음
+열었다. 규칙 목록 질의(`pg_get_ruledef`)와 정책 목록 질의가 그 테이블을 잠그려다 잠금 시간 초과로 실패한다.
+
+- 고치기 전: DDL 탭이 트리거에서 오류 없이 끝났다. 규칙, `ENABLE ROW LEVEL SECURITY`, 정책이 없었고 로그에만 `canceling statement due to lock timeout`이
+  남았다.
+- 고친 뒤: 트리거 뒤에 `-- Table Rules: SQL Error [55P03]: ERROR: canceling statement due to lock timeout`, `ENABLE ROW LEVEL SECURITY`,
+  `-- Table Policies: …` 주석이 이어졌다. 잠금이 풀린 뒤 다시 연 DDL 탭과 연결을 끊고 다시 연결한 뒤의 DDL 탭은 규칙·정책까지 모두 있었다.
+- 잠금 없는 테이블 `n`의 DDL은 고치기 전, 고친 뒤, 다시 연결한 뒤 글자 하나까지 같았다.
+- 함수 관리자의 권한 부분은 코드로만 확인했다(함수의 DDL 탭은 모델의 정의를 쓰고 이 단계를 지나지 않는다).
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 정의를 이름 바꾸기에서 버리고 DDL 생성기의 새로 읽기에서 다시 읽음, 테이블 DDL의 인덱스·제약, 열린 DDL 탭의 위·아래 노드 사건 (결함 473,
@@ -147,3 +180,6 @@ PostgreSQL 17, 시험용 데이터베이스에 테이블(검사 제약, 인덱�
 - 2026-12-19 OID로 정의를 찾지 못한 루틴·트리거·이벤트 트리거·뷰·인덱스·제약은 새로 고치라는 오류, 테이블 DDL의 그런 트리거는 주석 (결함 503,
   `chromite/defect-503-trigger-ddl-null`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 개체의 DDL 탭·DDL 보기·
   Generate SQL ▸ DDL·테이블 DDL·구체화된 뷰 DDL·스키마 DDL(중첩 개체 포함)·Modify·스키마 비교(지워진 개체를 읽을 때)
+- 2026-12-19 테이블 DDL의 덧붙임 부분을 부분마다 따로 읽고, 읽지 못한 부분은 이유를 주석으로 쓰고 나머지를 이어 씀(함수 DDL의 권한 포함) (결함 508,
+  `chromite/defect-508-pg-table-ddl-extras`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 테이블·외부 테이블·파티션의 DDL 탭·
+  DDL 보기·Generate SQL ▸ DDL(파티션 포함)·스키마 DDL·새 테이블 저장

@@ -18,6 +18,7 @@
 package com.seizia.chromite.ext.postgresql.edit;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ModelPreferences;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
@@ -43,14 +44,29 @@ import java.util.Map;
 /**
  * Postgre table manager
  *
- * 설계: the table's DDL lists its triggers from the table's trigger list, which may be older than the server's triggers. A trigger
- * whose definition can't be read is written as a comment with the reason, and the rest of the DDL follows.
+ * 설계: the extra parts of the table's DDL (comments, column storage, triggers, rules, policies, partitions, permissions) each
+ * read their own metadata, so each is caught on its own. A part, or a trigger or partition, that can't be read is written as a
+ * one-line comment with the reason, and the parts after it follow: the DDL shows what is missing instead of looking complete.
+ * The table's trigger list may be older than the server's triggers, so a trigger's definition can fail on its own.
  *
  * 변경 이력:
  * - 2026-12-19 Chromite: a trigger whose definition can't be read is a comment in the table's DDL; it was the text "null"
  *   (defect 503, docs/chromite/postgresql-ddl-after-rename.md).
+ * - 2026-12-19 Chromite: every extra part that can't be read is a comment and the later parts are still written; one try
+ *   around all parts only logged the error and left out the rest of the DDL (defect 508,
+ *   docs/chromite/postgresql-ddl-after-rename.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
+
+    // Headings of the extra parts in the DDL; a part that can't be read is named by its heading
+    private static final String PART_COLUMN_COMMENTS = "Column comments";
+    private static final String PART_CONSTRAINT_COMMENTS = "Constraint comments";
+    private static final String PART_COLUMN_STORAGE = "Column storage";
+    private static final String PART_TRIGGERS = "Table Triggers";
+    private static final String PART_RULES = "Table Rules";
+    private static final String PART_POLICIES = "Table Policies";
+    private static final String PART_PARTITIONS = "Partitions";
+    private static final String PART_PERMISSIONS = "Permissions";
 
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTableBase, PropertyHandler> command, @NotNull Map<String, Object> options) {
@@ -78,28 +94,34 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
             PostgreDataSource dataSource = table.getDataSource();
             boolean addExtraActionComment =
                 table.getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO);
-            try {
-                if (showComments) {
-                    // Column comments
+            // Each part reads its own metadata and is caught on its own: a part that can't be read is a comment with the reason
+            // in its place, and the parts after it are still written
+            if (showComments) {
+                // Column comments
+                try {
                     boolean hasComments = false;
                     for (PostgreTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
                         if (!CommonUtils.isEmpty(column.getDescription())) {
                             if (!hasComments && addExtraActionComment) {
-                                actions.add(new SQLDatabasePersistActionComment(dataSource, "Column comments"));
+                                actions.add(new SQLDatabasePersistActionComment(dataSource, PART_COLUMN_COMMENTS));
                             }
                             PostgreTableColumnManager.addColumnCommentAction(actions, column);
                             hasComments = true;
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_COLUMN_COMMENTS, e);
                 }
+            }
 
-                if (showComments && !table.isPartition() && !monitor.isCanceled()) {
-                    // Constraint comments
+            if (showComments && !table.isPartition() && !monitor.isCanceled()) {
+                // Constraint comments
+                try {
                     boolean hasComments = false;
                     for (PostgreTableConstraintBase constr : CommonUtils.safeCollection(table.getConstraints(monitor))) {
                         if (!CommonUtils.isEmpty(constr.getDescription())) {
                             if (!hasComments && addExtraActionComment) {
-                                actions.add(new SQLDatabasePersistActionComment(dataSource, "Constraint comments"));
+                                actions.add(new SQLDatabasePersistActionComment(dataSource, PART_CONSTRAINT_COMMENTS));
                             }
                             PostgreConstraintManager.addConstraintCommentAction(actions, constr);
                             hasComments = true;
@@ -114,78 +136,92 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                             hasComments = true;
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_CONSTRAINT_COMMENTS, e);
                 }
+            }
 
-                // Column storage
-                if (!table.isPartition() && !monitor.isCanceled()
-                    && table.getDataSource().getServerType().supportsAlterStorageStrategy()
-                    && !table.getDataSource().getServerType().supportsStorageModifier()) {
+            // Column storage
+            if (!table.isPartition() && !monitor.isCanceled()
+                && table.getDataSource().getServerType().supportsAlterStorageStrategy()
+                && !table.getDataSource().getServerType().supportsStorageModifier()) {
+                try {
                     boolean hasStorage = false;
                     for (PostgreTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
                         if (!column.isHidden() && !column.hasDefaultStorage()) {
                             if (!hasStorage && addExtraActionComment) {
-                                actions.add(new SQLDatabasePersistActionComment(dataSource, "Column storage"));
+                                actions.add(new SQLDatabasePersistActionComment(dataSource, PART_COLUMN_STORAGE));
                             }
                             PostgreTableColumnManager.addColumnStorageAction(actions, column);
                             hasStorage = true;
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_COLUMN_STORAGE, e);
                 }
+            }
 
-                // Triggers
-                if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
+            // Triggers
+            if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
+                try {
                     Collection<PostgreTrigger> triggers = ((PostgreTableReal) table).getTriggers(monitor);
                     if (!CommonUtils.isEmpty(triggers)) {
                         if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, "Table Triggers"));
+                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_TRIGGERS));
                         }
 
                         for (PostgreTrigger trigger : triggers) {
                             try {
                                 actions.add(new SQLDatabasePersistAction("Create trigger", trigger.getObjectDefinitionText(monitor, options)));
                             } catch (DBException e) {
-                                // A trigger whose definition can't be read (dropped or created again elsewhere since the table's
-                                // triggers were read) is a one-line comment with the reason in its place: thrown on, the error
-                                // would only be logged below and the rest of the table's DDL left out
-                                actions.add(new SQLDatabasePersistActionComment(dataSource,
-                                    CommonUtils.notEmpty(e.getMessage()).replaceAll("\\s*\\R\\s*", " ")));
+                                // Each trigger reads its own definition (it may have been dropped or created again elsewhere
+                                // since the table's triggers were read); the message names the trigger
+                                addReadError(actions, dataSource, null, e);
                             }
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_TRIGGERS, e);
                 }
+            }
 
-                // Rules
-                if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
+            // Rules
+            if (table instanceof PostgreTableReal && !table.isPartition() && !monitor.isCanceled()) {
+                try {
                     Collection<PostgreRule> rules = ((PostgreTableReal) table).getRules(monitor);
                     if (!CommonUtils.isEmpty(rules)) {
                         if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, "Table Rules"));
+                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_RULES));
                         }
 
                         for (PostgreRule rule : rules) {
                             actions.add(new SQLDatabasePersistAction("Create rule", rule.getObjectDefinitionText(monitor, options)));
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_RULES, e);
                 }
+            }
 
-                // Add RLS enable DDL
-                if (table instanceof PostgreTable pgTable && pgTable.isHasRowLevelSecurity()) {
-                    actions.add(new SQLDatabasePersistAction(
-                        "Enable row level security",
-                        "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL)
-                            + " ENABLE ROW LEVEL SECURITY"
-                    ));
-                }
+            // Add RLS enable DDL
+            if (table instanceof PostgreTable pgTable && pgTable.isHasRowLevelSecurity()) {
+                actions.add(new SQLDatabasePersistAction(
+                    "Enable row level security",
+                    "ALTER TABLE " + table.getFullyQualifiedName(DBPEvaluationContext.DDL)
+                        + " ENABLE ROW LEVEL SECURITY"
+                ));
+            }
 
-                // Add policy DDL
-                if (table instanceof PostgreTable pgTable
-                    && table.getDataSource().getServerType().supportsRowLevelSecurity()
-                    && !monitor.isCanceled()
-                ) {
+            // Add policy DDL
+            if (table instanceof PostgreTable pgTable
+                && table.getDataSource().getServerType().supportsRowLevelSecurity()
+                && !monitor.isCanceled()
+            ) {
+                try {
                     Collection<PostgreTablePolicy> policies = pgTable.getPolicies(monitor);
                     if (!CommonUtils.isEmpty(policies)) {
                         if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, "Table Policies"));
+                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_POLICIES));
                         }
                         for (PostgreTablePolicy policy : policies) {
                             actions.add(new SQLDatabasePersistAction(
@@ -194,33 +230,56 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                             ));
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_POLICIES, e);
                 }
+            }
 
-                // Partitions
-                if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_PARTITIONS)
-                    && table instanceof PostgreTable
-                    && !monitor.isCanceled()
-                ) {
+            // Partitions
+            if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_PARTITIONS)
+                && table instanceof PostgreTable
+                && !monitor.isCanceled()
+            ) {
+                try {
                     PostgreTable postgreTable = (PostgreTable) table;
                     List<PostgreTableBase> partitions = postgreTable.getPartitions(monitor);
                     if (postgreTable.hasPartitions() && !CommonUtils.isEmpty(partitions)) {
                         if (addExtraActionComment) {
-                            actions.add(new SQLDatabasePersistActionComment(dataSource, "Partitions"));
+                            actions.add(new SQLDatabasePersistActionComment(dataSource, PART_PARTITIONS));
                         }
                         for (PostgreTableBase partition : partitions) {
-                            actions.add(
-                                new SQLDatabasePersistAction("Create partition", partition.getObjectDefinitionText(monitor, options)));
+                            try {
+                                actions.add(
+                                    new SQLDatabasePersistAction("Create partition", partition.getObjectDefinitionText(monitor, options)));
+                            } catch (DBException e) {
+                                // Each partition reads its own DDL; the reason may not name it
+                                addReadError(actions, dataSource, partition.getFullyQualifiedName(DBPEvaluationContext.DDL), e);
+                            }
                         }
                     }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_PARTITIONS, e);
                 }
+            }
 
-                if (isDDL && !table.isPartition() && !monitor.isCanceled()) {
+            if (isDDL && !table.isPartition() && !monitor.isCanceled()) {
+                try {
                     PostgreUtils.getObjectGrantPermissionActions(monitor, table, actions, options);
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_PERMISSIONS, e);
                 }
-            } catch (DBException e) {
-                log.error(e);
             }
         }
+    }
+
+    private static void addReadError(
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull PostgreDataSource dataSource,
+        @Nullable String part,
+        @NotNull DBException error
+    ) {
+        log.debug("Can't read " + (part == null ? "a part" : part) + " of the table DDL", error);
+        actions.add(PostgreUtils.makeReadErrorComment(dataSource, part, error));
     }
 
     @Override
