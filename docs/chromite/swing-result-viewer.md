@@ -191,6 +191,8 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
 - 상태 줄 오른쪽 "Record" 단추(2026-11-07 전에는 필터 줄 오른쪽)나 오른쪽 클릭 "Record"로 바꾼다. 표의 선택 행을 "Column | Type | Value"로 보여 주고 ◀ ▶(Alt+←/→)로 행을 옮긴다(표의 선택도 옮겨 돌아와도 같은 행).
 - 편집할 수 있는 결과는 값 칸을 두 번 누르거나 F2로 고친다(표의 셀 편집기와 같은 값 처리기, 틀린 값은 빨간 테두리와 ◀ ▶ 오른쪽의 이유. 이유는 남은 폭에서 "…"로 줄고 전체 글은 도구 설명이다. 이유는 편집기가 열려 있는 동안만 보이고 Esc나 포커스 이동으로 편집이 끝나면 지운다). 바뀐 칸은 표처럼 노란 바탕이고, Ctrl+S가 표의 변경을 저장한다.
   편집 글자에 줄바꿈이 있는 값은 표처럼 두 번 누르기·F2가 값 패널을 연다([swing-grid-editing.md](swing-grid-editing.md) "줄바꿈이 있는 값").
+- 값 칸의 글자는 표의 칸과 같은 한 줄 글자다(`ResultSetDisplayOptions.toCellText`, 표가 만들어질 때 읽은 설정, 결함 486). 같은 행을 세워 보이는 것이라
+  Options > Query Results의 "공백 문자 표시"도 표를 따른다(`a⏎b`는 기본 `a b`, 켜면 `a¶b`). SWT 레코드 모드도 같은 표 그리기(`SpreadsheetPresentation`)라 같은 설정을 따랐다.
 - 레코드 보기로 바꾸면 표에서 고른 열의 줄이 선택된다(값 패널이 같은 칸을 계속 보인다).
 - SWT의 Tab 단축키는 쓰지 않았다(표에서 Tab은 다음 칸으로 가는 키라서).
 
@@ -432,3 +434,5 @@ SWT: 결과 뷰어의 레코드 모드(`ResultSetViewer.toggleMode`).
   회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "레코드 보기": 줄바꿈이 있는 값의 두 번 누르기·F2는 값 패널을 연다(결함 462, `chromite/defect-462-f2-line-breaks`,
   [swing-grid-editing.md](swing-grid-editing.md) "줄바꿈이 있는 값"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-19 "레코드 보기": 값 칸이 표의 "공백 문자 표시" 설정을 따름(결함 486, `chromite/defect-486-cursor-view-text`). 확인: PostgreSQL 17에서 `a⏎b`·`c␍⏎d` 행이
+  설정을 끈 채 `a b`·`c  d`, 켜면 전에는 그대로 `a b`·`c  d`, 뒤에는 `a¶b`·`c¶d`(표와 같음). 회귀 테스트는 실행하지 않았다.

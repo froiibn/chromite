@@ -34,6 +34,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.data.DBDValueCloneable;
 import com.seizia.chromite.model.data.DBDValueHandler;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeStatic;
@@ -75,7 +76,8 @@ import java.util.Set;
  *     배열·구조체처럼 읽어 온 값 그대로 두고(흐리게, 까닭은 도구 설명), 값은 셀을 값 패널에서 글자로 고친다(그 칸의 F2가 값 패널을 엶).
  *     SWT는 항목의 Shift+Enter로 여러 줄 편집기를 열었지만, 이 대화상자에는 여러 줄 편집기가 없어 새로 만들지 않는다.</li>
  *     <li>항목은 결과 표의 칸과 같은 한 줄 글자로 보인다({@link ResultSetDisplayOptions#toCellText}, 결과 연결의 공백 문자 표시 설정을 따름).
- *     표의 칸 그리기는 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 항목과 같아 보이기 때문이다. 표의 값(복사되는 글자)은 항목 글자 그대로다.</li>
+ *     표의 칸 그리기는 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 항목과 같아 보이기 때문이다. 표의 값(복사되는 글자)은 항목 글자 그대로다.
+ *     {@code SET}의 확인란 글자와 커서 행의 칸도 같다. 확인란은 보이는 글자가 아니라 허용 값으로 결과 글자를 만든다.</li>
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
@@ -107,6 +109,8 @@ import java.util.Set;
  *   편집기를 열었다 닫기만 해도 줄바꿈이 공백으로 저장되었다 (결함 464, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 항목이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
  *   (결함 480, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 {@code SET} 확인란과 값 보기의 커서 행이 결과 표처럼 한 줄로 보임: 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다. 확인란의 결과 글자는
+ *   허용 값에서 만듦 (결함 486, docs/chromite/swing-value-editors.md "SET", "커서 보기")
  */
 final class ResultSetValueDialogs {
 
@@ -205,7 +209,10 @@ final class ResultSetValueDialogs {
      */
     static void view(@NotNull Component parent, @NotNull DBDAttributeBinding binding, @NotNull Object value, @Nullable String reason) {
         if (value instanceof ResultSetCursorView.Snapshot snapshot) {
-            ResultSetCursorView.show(parent, binding.getName(), snapshot);
+            DBPDataSource dataSource = binding.getDataSource();
+            ResultSetCursorView.show(parent, binding.getName(), snapshot, dataSource != null
+                ? ResultSetDisplayOptions.read(dataSource.getContainer().getPreferenceStore())
+                : ResultSetDisplayOptions.read((DBCExecutionContext) null));
         } else if (value instanceof DBDComposite composite && binding.getDataSource() != null) {
             List<Entry> entries;
             try {
@@ -257,7 +264,9 @@ final class ResultSetValueDialogs {
 
     /**
      * MySQL/MariaDB {@code SET} (SWT {@code MySQLEnumValueManager}): check boxes of the allowed values. The text is the
-     * checked values in their declared order, separated by commas, as MySQL writes it.
+     * checked values in their declared order, separated by commas, as MySQL writes it. A box shows its value on one line as
+     * the grid shows a cell (the box would draw "a&lt;LF&gt;b" as "ab"), so the text is made from the allowed values, not
+     * from the boxes' labels.
      */
     @Nullable
     private static Picked chooseSetValues(@NotNull Component parent, @NotNull ResultSetEditModel model, int column, @Nullable Object value) {
@@ -273,8 +282,9 @@ final class ResultSetValueDialogs {
         }
         JPanel boxes = new JPanel(new GridLayout(0, 1, 0, 2));
         List<JCheckBox> checks = new ArrayList<>();
+        ResultSetDisplayOptions displayOptions = ResultSetDisplayOptions.read(model.getExecutionContext());
         for (String allowedValue : allowed) {
-            JCheckBox check = new JCheckBox(allowedValue, current.contains(allowedValue));
+            JCheckBox check = new JCheckBox(displayOptions.toCellText(allowedValue), current.contains(allowedValue));
             checks.add(check);
             boxes.add(check);
         }
@@ -296,12 +306,12 @@ final class ResultSetValueDialogs {
                 return new Picked(null);
             }
             StringBuilder text = new StringBuilder();
-            for (JCheckBox check : checks) {
-                if (check.isSelected()) {
+            for (int i = 0; i < checks.size(); i++) {
+                if (checks.get(i).isSelected()) {
                     if (!text.isEmpty()) {
                         text.append(',');
                     }
-                    text.append(check.getText());
+                    text.append(allowed[i]);
                 }
             }
             return new Picked(text.toString());
