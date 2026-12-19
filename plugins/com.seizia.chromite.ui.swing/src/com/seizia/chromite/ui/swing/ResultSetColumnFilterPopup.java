@@ -82,7 +82,10 @@ import java.util.Objects;
  *     알아낼 수 없기 때문이다. 옵션은 SQL에 쓰이지 않는다.</li>
  *     <li>값 칸은 한 줄 {@code JTextField}라 그 문서가 LF를 공백으로 바꿔 받는다. 그래서 칸을 채운 글자(Filter by Value로 건 값의 편집 글자,
  *     팝업이 둔 조건 글자)는 칸에 아무것도 치지 않은 동안 칸이 뜻하는 글자다({@link #getText1}). 고치지 않고 적용해도 줄바꿈이 공백이 된 값으로
- *     다른 행을 거르지 않고, 빈 문자열 값의 조건도 다시 걸린다. 칸에 치면(보이는 글자를 그대로 다시 쳐도) 칸은 친 글자다.</li>
+ *     다른 행을 거르지 않고, 빈 문자열 값의 조건도 다시 걸린다. 칸에 치면(보이는 글자를 그대로 다시 쳐도) 칸은 친 글자다.
+ *     연산자 조건(Filter by Value, 팝업의 =·≠·&gt;·≥·&lt;·≤)으로 채운 칸은 치기 전까지 그 조건의 값이다({@link #parseValue}). 칸 편집기가 고치지
+ *     않은 글자의 값을 그대로 두는 것과 같다. 글자가 같은 값으로 읽히지 않는 형식이 있기 때문이다: 텍스트 이진 표시 형식은 제어 바이트를 공백으로
+ *     보인다.</li>
  *     <li>문자열 열의 값은 글자 그대로다. 친 글자의 앞뒤 공백·탭도 값이라 자르지 않고, 공백만 친 칸도 값이다(빈 칸만 값이 없음). 다른 형식은
  *     값 처리기가 글자를 읽는데, 숫자는 앞뒤 공백이 있으면 읽지 못하고 참거짓은 거짓이 되므로 친 글자의 앞뒤를 자른다({@link #parseValue}).
  *     채운 글자는 값 자신의 글자라 어느 형식이든 자르지 않는다.</li>
@@ -104,6 +107,9 @@ import java.util.Objects;
  * - 2026-12-19 문자열 열의 값은 친 글자 그대로, 채운 글자는 늘 그대로({@link #parseValue}, {@link #requireText}): 앞뒤 공백·탭을 잘라
  *   " x "로 거르면 "x"인 행이 나왔고, 공백만 있는 값·빈 문자열 값은 "값을 입력하십시오."로 걸 수 없었다. 값 목록은 결과 표처럼 한 줄로 보임
  *   ({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다 (결함 480, docs/chromite/swing-grid-column-filters.md)
+ * - 2026-12-19 연산자 조건으로 채운 칸은 치기 전까지 그 조건의 값({@link #parseValue}): 채운 글자를 지금의 이진 표시 형식으로 다시 읽어
+ *   다른 바이트가 되었다. 16진수로 건 {@code b8 = 0x00000000000007D1}을 텍스트 형식에서 ≠로 바꾸면 {@code b8 <> 0x3030…374431}로 걸렀다
+ *   (결함 490, docs/chromite/swing-grid-column-filters.md)
  */
 final class ResultSetColumnFilterPopup {
 
@@ -242,6 +248,12 @@ final class ResultSetColumnFilterPopup {
      */
     @Nullable
     private String filledText1;
+    /**
+     * The value {@link #filledText1} is the text of (the condition's value), while nothing is typed in the field; null when
+     * the field was not filled with a value's text ({@link #parseValue}).
+     */
+    @Nullable
+    private Object filledValue1;
     /**
      * How the value list shows a value: as the result's grid shows a cell.
      */
@@ -634,7 +646,9 @@ final class ResultSetColumnFilterPopup {
         if (condition != null) {
             op = condition.op();
             if (op.arguments > 0) {
-                fillText1(condition.text1());
+                // An operator condition holds the value its text was made into
+                boolean valueOfText = op.operator != null && constraint.getOperator() == op.operator;
+                fillText1(condition.text1(), valueOfText ? constraint.getValue() : null);
             }
             valueField2.setText(condition.text2());
         } else if (constraint != null && constraint.getOperator() == DBCLogicalOperator.IN && constraint.getValue() instanceof Object[] array) {
@@ -651,7 +665,8 @@ final class ResultSetColumnFilterPopup {
                 if (candidate.operator == constraint.getOperator()) {
                     op = candidate;
                     if (constraint.getValue() != null) {
-                        fillText1(binding.getValueHandler().getValueDisplayString(binding, constraint.getValue(), DBDDisplayFormat.EDIT));
+                        fillText1(binding.getValueHandler().getValueDisplayString(binding, constraint.getValue(), DBDDisplayFormat.EDIT),
+                            constraint.getValue());
                     }
                 }
             }
@@ -666,20 +681,26 @@ final class ResultSetColumnFilterPopup {
      * Fills the first value field with a value's text or the popup's condition text. The field is one line: its document
      * turns each line feed into a space, so the text is kept for {@link #getText1} until something is typed in the
      * field. It is also how an empty string value is told from an empty field ({@link #requireText}).
+     *
+     * @param value the value the text is the text of, kept for {@link #parseValue} until something is typed: a binary
+     *              value's text in the text format can't be read back to its bytes (control bytes are shown as spaces)
      */
-    private void fillText1(@NotNull String text) {
+    private void fillText1(@NotNull String text, @Nullable Object value) {
         valueField1.setText(text);
         filledText1 = text;
+        filledValue1 = value;
         // Typing, also the shown text again, makes the field mean what it holds
         valueField1.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
                 filledText1 = null;
+                filledValue1 = null;
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
                 filledText1 = null;
+                filledValue1 = null;
             }
 
             @Override
@@ -1053,12 +1074,17 @@ final class ResultSetColumnFilterPopup {
     /**
      * The value of a text as the column's value handler makes it (as the grid's cell editor does, which does not trim
      * either). A filled text is a value's own text and a string column's text is its value, so neither is trimmed; a
-     * text typed for another kind is trimmed for its value handler ({@link #isTextValue}).
+     * text typed for another kind is trimmed for its value handler ({@link #isTextValue}). A text filled with a value's
+     * text stands for that value, as the cell editor keeps the value of an unchanged text: its text need not read back to
+     * the same value (a binary value in the text format).
      *
      * @param filled the text is the one the field was filled with ({@link #getText1})
      */
     @NotNull
     private Object parseValue(@NotNull String text, boolean filled) throws InvalidInput {
+        if (filled && filledValue1 != null) {
+            return filledValue1;
+        }
         String input = filled || isTextValue() ? text : text.trim();
         Object value;
         try (DBCSession session = context.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make filter value")) { //$NON-NLS-1$
