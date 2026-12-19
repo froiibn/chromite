@@ -55,6 +55,8 @@ import java.util.Properties;
  * 변경 이력:
  * - 2026-11-06 사용 통계 기능 제거: 통계 전송용 작업 공간 ID를 읽던 readWorkspaceIdProperty()와
  *   그 캐시 필드 globalWorkspaceId 삭제 (docs/chromite/telemetry.md)
+ * - 2026-12-19 작업 공간 정보 파일의 첫 줄 주석을 "Chromite workspace version"으로 바꿈. Properties.load가 주석을 건너뛰므로
+ *   읽기에는 영향이 없다 (docs/chromite/branding.md)
  */
 public abstract class BaseWorkspaceImpl implements DBPWorkspace {
 
@@ -121,7 +123,7 @@ public abstract class BaseWorkspaceImpl implements DBPWorkspace {
         Path versionFile = metadataFolder.resolve(DBConstants.WORKSPACE_PROPS_FILE);
 
         try (OutputStream os = Files.newOutputStream(versionFile)) {
-            props.store(os, "DBeaver workspace version");
+            props.store(os, "Chromite workspace version");
         } catch (Exception e) {
             log.error(e);
         }

@@ -84,7 +84,7 @@
                         class="com.dbeaver.jdbc.driver.libsql.LibSqlDriver"
                         sampleURL="jdbc:dbeaver:libsql:{server}"
                         defaultDatabase="http://localhost"
-                        description="LibSQL DBeaver JDBC driver. Works with standalone LibSQL server and with Turso."
+                        description="LibSQL JDBC driver. Works with standalone LibSQL server and with Turso."
                         webURL="https://github.com/tursodatabase/libsql"
                         databaseDocumentationSuffixURL="Database-driver-LibSQL"
                         singleConnection="true"

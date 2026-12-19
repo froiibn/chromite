@@ -24,6 +24,7 @@ import com.google.gson.JsonParser;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import java.io.IOException;
 import java.net.URI;
@@ -40,6 +41,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
+/**
+ * Cloudflare D1 REST API client.
+ *
+ * Change history:
+ * - 2026-12-19 The User-Agent is the product token "Chromite/<version>" instead of a text with the upstream product name
+ *   (docs/chromite/branding.md).
+ */
 public class CloudflareD1Client {
     private static final String DEFAULT_API_URL = "https://api.cloudflare.com/client/v4";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9_-]+");
@@ -111,7 +119,7 @@ public class CloudflareD1Client {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint))
             .header("Accept", "application/json")
             .header("Authorization", "Bearer " + apiToken)
-            .header("User-Agent", "DBeaver Cloudflare D1 administration")
+            .header("User-Agent", GeneralUtils.getProductName() + "/" + GeneralUtils.getPlainVersion())
             .timeout(requestTimeout);
         if (body == null) {
             builder.method(method, HttpRequest.BodyPublishers.noBody());

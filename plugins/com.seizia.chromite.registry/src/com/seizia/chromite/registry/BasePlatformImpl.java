@@ -77,6 +77,8 @@ import java.util.*;
  *   the file directly and the Swing product has no earlier save that creates it (docs/chromite/swing-sql-editor-plus.md).
  * - 2026-11-08 Chromite: initialize resets the preferences Chromite removed for transaction safety ({@link RemovedPreferences})
  *   in the global store (docs/chromite/swing-options.md "Errors and Timeouts").
+ * - 2026-12-19 Chromite: the temp folder cleanup job names Chromite instead of the upstream product, because the job name becomes
+ *   the worker thread name (docs/chromite/branding.md).
  */
 public abstract class BasePlatformImpl implements DBPPlatform, DBPApplicationConfigurator, DBPPlatformLanguageManager {
 
@@ -561,7 +563,7 @@ public abstract class BasePlatformImpl implements DBPPlatform, DBPApplicationCon
     }
 
     private static void scheduleAbandonedTempFoldersCleanup(@NotNull Path root, @NotNull Path currentSession) {
-        var cleanupJob = new AbstractJob("Clean abandoned DBeaver temp folders") {
+        var cleanupJob = new AbstractJob("Clean abandoned Chromite temp folders") {
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 cleanupAbandonedTempFolders(root, currentSession);

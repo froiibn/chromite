@@ -304,11 +304,21 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
   Swing 번들은 예외 문구를 모두 `ErrorText`로 만들고, 패키지 이름이 있는 스택 추적은 오류 대화상자의 접힌 "자세히"에만 둔다
   ([swing-frontend.md](swing-frontend.md) "오류 문구"). 오류 대화상자 제목에 쓰이던 모델 Job 이름(`Connect to '…'`)도 지역화된 문구로 바꿨다.
 - **버전 표시 위치를 옮긴다.** upstream 위치(154,53)는 새 로고와 겹쳐서 로고 아래(60,225)로 옮겼다.
+- **모델 문자열의 제품 이름.** 사용자나 외부에 보이지만 아무도 해석·저장하지 않는 글만 `Chromite`로 바꿨다(2026-12-19, 사용자 결정 "모두 권장대로 한다").
+  - LibSQL 드라이버 설명(`ext.sqlite/plugin.xml`, 새 연결의 데이터베이스 종류 목록과 드라이버 편집 대화상자에 보임): `LibSQL JDBC driver. …`.
+    드라이버를 고친 적이 있는 사용자는 저장된 설명을 그대로 본다. 드라이버 클래스·Maven 경로·`jdbc:dbeaver:libsql:`은 실제 드라이버 이름이라 그대로다.
+  - 애플리케이션 확장이 없을 때의 시작 오류(`AbstractApplication`, `ApplicationRegistry`): `No Chromite application …`. 시작 오류 대화상자에 보인다.
+  - 작업 스레드 이름 접두어 `Chromite: `(`RuntimeUtils.setThreadName`, 모든 `AbstractJob`)와 임시 폴더 정리 작업 이름. 스레드 덤프와 외부 진단 도구에 보인다.
+    이 접두어로 스레드를 찾는 코드·테스트·로그 설정은 없다.
+  - 파일 첫 줄 주석: 작업 공간 정보 파일 `.metadata/chromite-workspace.properties`는 `#Chromite workspace version`, 전역 설정 파일
+    `global-settings.ini`는 `#Chromite configuration`. 두 파일은 `Properties.load`로만 읽어 주석을 건너뛴다. 옛 주석이 있는 파일은 다음에 쓸 때 바뀐다.
+  - Cloudflare D1 API 요청의 User-Agent: `Chromite/<버전>`(`CloudflareD1Client`).
+  - 바꾸지 않은 것: About의 출처 표기, BigQuery 파트너 표기(`GPN:`, 따로 결정), [internal-rename.md](internal-rename.md) "바꾸지 않는 것"의 외부 값, 로그에만 남는 글, `deps/`.
 
 ## upstream 대비 남은 차이와 미완료 항목
 
-- 메뉴, 대화상자, 메시지 등 화면 문구의 "DBeaver"는 아직 바꾸지 않았다(2단계 예정).
-  properties 198개 파일, Java 93개 파일에 있다.
+- 화면 문구의 "DBeaver"는 About의 출처 표기만 남는다. 로그에만 남는 글, 출하하지 않는 번들(`model.datadam`, `model.event`, `headless`)의 문자열,
+  BigQuery 파트너 표기(`GPN:`)는 바꾸지 않았다("모델 문자열의 제품 이름").
 - `product/testing` 제품 구성(테스트 전용)은 아직 바꾸지 않았다.
 - 빌드와 실행은 아직 확인하지 않았다(JDK 21과 Maven 필요).
 
@@ -383,3 +393,6 @@ macOS는 `macos-smoke.yml`의 `launch` 단계가 시작 화면 스크린숏과 "
   Build 배지에서 브랜치 이름을 뺌(기본 브랜치의 상태를 보여 주므로 기본 브랜치 이름이 바뀌어도 그대로 쓴다). 원래 로고 `chromite_full_dark.png`는 바탕이
   불투명해 GitHub의 두 테마에서 상자로 보여 쓰지 않음.
 - 2026-12-12 "원본(SVG)과 다시 만드는 방법"의 명령에서 이 PC의 도구 폴더 경로를 `<가상 환경 폴더>`, `<Maven 저장소>`로 바꿈(공개 저장소). 단계와 옵션은 그대로.
+- 2026-12-19 모델 문자열의 "DBeaver"를 `Chromite`로 바꿈(작업 496, `chromite/branding-496-dbeaver-strings`): LibSQL 드라이버 설명, 애플리케이션이 없을 때의 시작 오류 두 개,
+  작업 스레드 이름 접두어와 임시 폴더 정리 작업 이름, 작업 공간 정보·전역 설정 파일의 첫 줄 주석, Cloudflare D1 User-Agent(`Chromite/<버전>`). "모델 문자열의 제품 이름" 절 추가,
+  "남은 차이"의 화면 문구 항목을 지금 상태로 고침.

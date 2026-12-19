@@ -32,6 +32,10 @@ import java.util.Properties;
 
 /**
  * GlobalSettings
+ *
+ * Change history:
+ * - 2026-12-19 The comment line written at the top of the file names Chromite instead of the upstream product. The file is read
+ *   only through Properties.load, which skips comments (docs/chromite/branding.md).
  */
 public class GlobalSettings {
 
@@ -101,7 +105,7 @@ public class GlobalSettings {
             Files.createDirectories(file.getParent());
 
             try (Writer writer = Files.newBufferedWriter(file)) {
-                properties.store(writer, "DBeaver configuration");
+                properties.store(writer, "Chromite configuration");
             }
         } catch (IOException e) {
             log.error("Error saving global properties", e);
