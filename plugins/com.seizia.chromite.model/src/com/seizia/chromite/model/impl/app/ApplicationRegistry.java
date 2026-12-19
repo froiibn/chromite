@@ -28,6 +28,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Registry of the applications contributed through the application extension point.
+ *
+ * Change history:
+ * - 2026-12-19 The error for a missing application names Chromite instead of the upstream product: it can reach the startup
+ *   error dialog (docs/chromite/branding.md).
+ */
 public class ApplicationRegistry {
     private static final Log log = Log.getLog(ApplicationRegistry.class);
 
@@ -112,7 +119,7 @@ public class ApplicationRegistry {
 
     public ApplicationDescriptor getApplication() {
         if (defaultApplication == null) {
-            throw new IllegalStateException("No DBeaver application was defined");
+            throw new IllegalStateException("No Chromite application was defined");
         }
         return defaultApplication;
     }

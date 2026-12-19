@@ -54,6 +54,8 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-11-07 Microsoft Store 제품 삭제: 그 번들이 켜던 시스템 속성만 보던 isWindowsStoreApplication()을 지웠다.
+ * - 2026-12-19 작업 스레드 이름 접두어를 "Chromite: "로 바꿈(스레드 덤프와 외부 진단 도구에 보임). 이 접두어로 스레드를 찾는 코드는 없다
+ *   (docs/chromite/branding.md).
  */
 public final class RuntimeUtils {
 
@@ -486,7 +488,7 @@ public final class RuntimeUtils {
     }
 
     public static void setThreadName(@NotNull String name) {
-        Thread.currentThread().setName("DBeaver: " + name);
+        Thread.currentThread().setName("Chromite: " + name);
     }
 
     @NotNull

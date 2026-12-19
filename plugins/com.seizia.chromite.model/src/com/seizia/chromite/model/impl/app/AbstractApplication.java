@@ -40,6 +40,8 @@ import java.util.UUID;
  * 변경 이력:
  * - 2026-11-06 사용 통계 기능 제거: 통계 전송 헤더에만 쓰이던 getAdditionalApplicationProperties() 삭제
  *   (docs/chromite/telemetry.md)
+ * - 2026-12-19 애플리케이션이 없을 때의 시작 오류 문구에서 upstream 제품 이름을 Chromite로 바꿈(시작 오류 대화상자에 보임,
+ *   docs/chromite/branding.md)
  */
 public abstract class AbstractApplication implements IApplication, DBPApplication {
 
@@ -74,7 +76,7 @@ public abstract class AbstractApplication implements IApplication, DBPApplicatio
                 log.error(e);
             }
             if (instance == null) {
-                throw new IllegalStateException("No DBeaver application found");
+                throw new IllegalStateException("No Chromite application found");
             }
             INSTANCE = instance;
         }
