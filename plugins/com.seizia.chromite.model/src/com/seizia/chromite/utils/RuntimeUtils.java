@@ -56,6 +56,7 @@ import java.util.*;
  * - 2026-11-07 Microsoft Store 제품 삭제: 그 번들이 켜던 시스템 속성만 보던 isWindowsStoreApplication()을 지웠다.
  * - 2026-12-19 작업 스레드 이름 접두어를 "Chromite: "로 바꿈(스레드 덤프와 외부 진단 도구에 보임). 이 접두어로 스레드를 찾는 코드는 없다
  *   (docs/chromite/branding.md).
+ * - 2026-12-19 설치 ID({@code DeploymentId})를 지워 쓰는 곳이 없어진 {@code getLocalMacAddress()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  */
 public final class RuntimeUtils {
 
@@ -69,8 +70,6 @@ public final class RuntimeUtils {
     private static final boolean IS_LINUX;
     private static final boolean IS_MACOS;
     private static final boolean IS_WINDOWS;
-
-    private static final byte[] NULL_MAC_ADDRESS = new byte[] {0, 0, 0, 0, 0, 0};
 
     static {
         String arch = Platform.getOSArch();
@@ -489,19 +488,6 @@ public final class RuntimeUtils {
 
     public static void setThreadName(@NotNull String name) {
         Thread.currentThread().setName("Chromite: " + name);
-    }
-
-    @NotNull
-    public static byte[] getLocalMacAddress() throws IOException {
-        InetAddress localHost = getLocalHostOrLoopback();
-        NetworkInterface ni = NetworkInterface.getByInetAddress(localHost);
-        if (ni == null) {
-            Enumeration<NetworkInterface> niEnum = NetworkInterface.getNetworkInterfaces();
-            if (niEnum.hasMoreElements()) {
-                ni = niEnum.nextElement();
-            }
-        }
-        return ni == null || ni.getHardwareAddress() == null ? NULL_MAC_ADDRESS : ni.getHardwareAddress();
     }
 
     @NotNull

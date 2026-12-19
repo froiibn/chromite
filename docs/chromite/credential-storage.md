@@ -133,7 +133,7 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 | `isUseSecretStorage` 경로(`DataSourceDescriptor`, `DataSourceRegistry`, `DataSourceParser`, `DesktopWorkspaceImpl.deleteProject`) | 바꾸지 않음(데스크톱에서 false) |
 | `DataSourceConfigurationManagerBuffer`(내보내기·가져오기, RM), `DataSourceConfigurationManagerRM` | 바꾸지 않음. 버퍼는 "secure" 관리자라 자격 증명을 JSON 안에 둔다 |
 | `getValueEncryptor()`/`getLocalSecretKey()`의 다른 사용처: 암호화 프로젝트 설정(`isEncryptedProject`), 네이티브 도구 작업의 `tool.user`/`tool.password`(`AbstractNativeToolSettings`, `tasks.json`) | **옮기지 않음**(아래 "남은 일"). 같은 고정 키다 |
-| `DataSourceSyncUnit`(DataDam 프로젝트 동기화가 `credentials-config*.json`을 올리고 내리던 단위) | 바꾸지 않음. 이 단위를 부르던 DataDam 번들(`model.datadam`)은 2026-12-19 지웠고, 지금은 부르는 곳이 없다([datadam-removal.md](datadam-removal.md)) |
+| `DataSourceSyncUnit`(DataDam 프로젝트 동기화가 `credentials-config*.json`을 올리고 내리던 단위) | 2026-12-19 동기화 틀과 함께 지웠다([datadam-removal.md](datadam-removal.md)) |
 | `DDKeyStore`·`DDSecretStorage`(DataDam) | 2026-12-19 DataDam과 함께 지웠다. 제품에 들어간 적이 없어 보안 저장소의 `datadam` 노드도 만들어진 적이 없다([datadam-removal.md](datadam-removal.md)) |
 | 프록시의 예전 설정 키(`ui.proxy.user/password`, `SecuredPasswordEncrypter`) | 그대로(upstream 하위 호환 읽기, 저장하면 지운다) |
 | 이전 전 작업 공간 위치의 사본(작업 공간 위치 이전이 복사하고 남긴 옛 작업 공간, `.dbeaver`) | 지우지 않음 |
@@ -203,3 +203,4 @@ PC를 옮길 때는 #108 내보내기가 있으므로 남길 이유가 없다.
 - 2026-12-19 "읽기 실패" 다음 항목: 전역 네트워크 프로필이 읽을 때 비밀도 읽고, 읽지 못한 비밀은 저장하지 않음. Swing에 이 비밀들을 편집하는 화면이
   없다는 문장을 지움(Network Profiles, Options의 프록시·Maven 화면이 있음)(결함 455).
 - 2026-12-19 "옮기지 않은 것" 표의 DataDam 두 줄을 삭제 사실로 고침(작업 505, [datadam-removal.md](datadam-removal.md)).
+- 2026-12-19 "옮기지 않은 것" 표의 `DataSourceSyncUnit` 줄을 삭제 사실로 고침(작업 507, [datadam-removal.md](datadam-removal.md)).

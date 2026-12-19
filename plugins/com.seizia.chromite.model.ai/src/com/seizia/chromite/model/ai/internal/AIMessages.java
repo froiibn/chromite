@@ -25,6 +25,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-12-15 {@code ai_execute_confirm_transaction_message}: {@code @ai}가 만든 스크립트에 COMMIT·ROLLBACK이 있을 때의 확인 문구
  *   (앱 변경 397, docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
+ * - 2026-12-19 동기화 틀과 함께 지운 AISyncUnit의 이름 문구(ai_sync_unit_name) 삭제(작업 507, docs/chromite/datadam-removal.md)
  */
 public class AIMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.model.ai.internal.AIMessages"; //$NON-NLS-1$
@@ -33,8 +34,6 @@ public class AIMessages extends NLS {
     public static String ai_scope_current_database;
     public static String ai_scope_current_datasource;
     public static String ai_scope_custom;
-
-    public static String ai_sync_unit_name;
 
     public static String ai_execute_query_title;
     public static String ai_execute_query_confirm_sql_message;

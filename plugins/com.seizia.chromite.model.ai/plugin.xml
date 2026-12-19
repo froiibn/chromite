@@ -160,6 +160,4 @@
         </function>
     </extension>
 
-    <!-- AISyncUnit sync is disabled for now, see pro#9577. Class kept, just not registered. -->
-
 </plugin>

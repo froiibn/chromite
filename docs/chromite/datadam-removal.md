@@ -62,19 +62,35 @@ Chromite는 이 연동을 저장소에서 모두 지운다.
 - 보안 저장소 노드 `datadam`(`DDSecretStorage`): `datadam.key-bundle`, `datadam.desktop.access-token`. AI 엔진 비밀 `datadam.token`
 - 프로젝트 폴더의 동기화 연결 파일 `datadam-sync.json`
 
-## 남긴 것과 이유
+## 출하 번들에서 지운 DataDam 전용 공통 코드
 
-다음은 출하하는 번들에 있는 공통 코드로, 지금은 DataDam만 불렀다. DataDam이 없어도 오류 없이 동작한다(부르는 곳이 없을 뿐이다).
-model, registry, model.ai 세 번들의 공개 API와 확장 지점에 걸치고, 작업 범위가 "출하 번들을 바꾸지 않는 삭제"였으므로 이번에는 지우지 않았다.
-동기화 확장 지점은 "나중에 우리가 독자적으로 만든다"의 바탕이 될 수도 있어, 지울지 남길지는 따로 정한다.
+출하하는 model, registry, model.ai 번들에 DataDam만 부르던 공통 코드가 남아 있었다. DataDam 번들을 지운 뒤에는 부르는 곳이 없었다.
+2026-12-19 사용자 결정("권장대로 한다")으로 이것도 지웠다(작업 507). 팀 동기화 같은 독자 기능이 필요해지면 그때 새로 설계한다.
 
-- 동기화 틀: 확장 지점 `com.seizia.chromite.syncUnit`(`model/plugin.xml`, `schema/com.seizia.chromite.syncUnit.exsd`), 패키지
-  `com.seizia.chromite.model.sync`(`DBPSyncRegistry`, `DBPSyncUnit`, `DBPFileSyncUnit`, `DBPSyncFiles`, `DBPSyncScope`, `DBPSyncSettings`,
-  `DBPSyncTarget`), 등록된 단위 `DataSourceSyncUnit`(`registry/plugin.xml`), 등록하지 않은 `AISyncUnit`(model.ai).
-  `DBPSyncSettings`의 환경설정 키 이름이 `datadam.sync.*`다.
-- `DBPPlatform.getDeploymentId()`와 `DeploymentId`(registry): 설치 ID. Remote DAM 세션만 읽었다.
-- `BaseWorkspaceImpl.getLocalHostId()`, `GeneralUtils.getProductUserAgent()`, `JSONUtils.parseJwtClaims()`, `DBPProject.isPasswordProtected()`:
-  지금은 부르는 곳이 없다.
+| 번들 | 지운 것 | 쓰던 곳 |
+|---|---|---|
+| model | 확장 지점 `com.seizia.chromite.syncUnit`(`plugin.xml`)과 `schema/com.seizia.chromite.syncUnit.exsd` | 기여는 registry의 `DataSourceSyncUnit` 하나 |
+| model | 패키지 `com.seizia.chromite.model.sync` 7개 클래스(`DBPSyncRegistry`, `DBPSyncUnit`, `DBPFileSyncUnit`, `DBPSyncFiles`, `DBPSyncScope`, `DBPSyncSettings`, `DBPSyncTarget`)와 `MANIFEST.MF`의 `Export-Package` 항목 | DataDam 프로젝트 동기화(`DDProjectSyncContentAdapter`)만 단위 목록을 읽었다 |
+| registry | `DataSourceSyncUnit`(프로젝트 연결 파일 `data-sources*.json`, `credentials-config*.json`, 프로젝트 설정을 올리고 내리던 단위), `plugin.xml`의 `syncUnit` 등록, 문구 `data_source_sync_unit_name`(영어, 한국어, 폴란드어) | 동기화 틀 |
+| model.ai | `AISyncUnit`(등록하지 않은 채 남아 있던 AI 설정 단위), `plugin.xml`의 설명 주석, 문구 `ai_sync_unit_name`(영어, 폴란드어) | 없음 |
+| model, registry | `DBPPlatform.getDeploymentId()`, `BasePlatformImpl.getDeploymentId()`, 클래스 `DeploymentId`(Java 환경 설정 노드 `com/seizia/chromite`의 `deploymentId`에 설치 ID를 만들어 두던 곳) | Remote DAM 세션 |
+| model | `RuntimeUtils.getLocalMacAddress()`와 상수 `NULL_MAC_ADDRESS` | `DeploymentId`만 |
+| model | `BaseWorkspaceImpl.getLocalHostId()`, `GeneralUtils.getProductUserAgent()`, `JSONUtils.parseJwtClaims()`, `DBPProject.isPasswordProtected()` | DataDam만 |
+
+지우기 전에 Java, `plugin.xml`, `MANIFEST.MF`, `.exsd`, 테스트, 클래스 이름 문자열, 환경설정 키, 빌드·도구 파일에서 위 이름을 찾았다.
+DataDam 삭제 커밋(#697)이 지운 코드가 위 메서드를 부른 유일한 곳이었고, `DataSourceSyncUnit`·`AISyncUnit` 말고는 동기화 패키지를 쓰는 곳이
+없었다. 인터페이스 메서드(`getDeploymentId`, `isPasswordProtected`)를 구현하거나 재정의한 곳은 `BasePlatformImpl` 하나였다. 테스트에는 이
+코드를 부르는 곳이 없었다. 위 코드는 모두 `plugins/` 아래에 있었고 `deps/`에는 없다.
+
+남긴 것: `DBPProject.setProjectProperties()`와 `DBPDataSourceRegistry.refreshConfig()`는 `DataSourceSyncUnit`도 불렀지만 다른 곳에서도 쓴다
+(`BaseProjectImpl.updateProject`, 탐색기 새로 고침 등).
+
+### 사용자 데이터
+
+- 환경설정 키 `datadam.sync.<단위 ID>`와 프로젝트 속성 `datadam.sync`: 값을 쓰는 `DBPSyncSettings.setEnabled`를 부르는 코드가 저장소에 없었다
+  (SWT 프런트엔드를 지우기 전 트리에서도 DataDam이 `isEnabled`로 읽기만 했다). 사용자 PC에 만들어진 적이 없다.
+- Java 환경 설정 `com/seizia/chromite`의 `deploymentId`: `getDeploymentId()`를 부르던 DataDam이 제품에 들어간 적이 없어 만들어진 적이 없다.
+- 동기화 단위는 파일을 읽고 쓰기만 했고 따로 저장한 것이 없다. 옮기거나 지우는 코드는 두지 않는다.
 
 ## 확인 결과
 
@@ -84,6 +100,14 @@ model, registry, model.ai 세 번들의 공개 API와 확장 지점에 걸치고
 - 제품 `plugins/` 폴더: 지우기 전과 뒤의 번들 이름과 버전이 같다(Windows 145개, macOS 146개, 빌드 시각 한정자만 다름). DataDam 번들은
   지우기 전에도 들어 있지 않았다.
 - 빌드한 앱을 빈 작업 공간으로 시작: 시작 로그에 번들 누락·해석 실패 오류가 없고 주 창이 열린다.
+- `python tools/rename/gate.py`: ALL GATES PASSED.
+
+공통 코드 삭제(작업 507) 뒤:
+
+- 전체 빌드: BUILD SUCCESS, 모듈 137개 그대로, 단위 테스트 191개(`org.jkiss.utils` 189, `com.dbeaver.rest.client` 2) 통과.
+- 빌드한 앱을 연결 없는 빈 작업 공간으로 시작: 시작 로그와 `.metadata/.log`에 확장 지점·클래스 누락 오류가 없다. 실행 중인 앱에서
+  확장 지점 `com.seizia.chromite.syncUnit`과 `DBPSyncRegistry`·`DeploymentId` 클래스가 없음을 확인했다. Tools > Options를 열어 모든
+  페이지를 한 번씩 고르고 닫았고, Object Explorer와 Registered Servers가 열린다.
 - `python tools/rename/gate.py`: ALL GATES PASSED.
 
 ## upstream 대비 변경점
@@ -97,3 +121,7 @@ SWT의 `ui.datadam`은 SWT 프런트엔드 삭제 때 이미 없앴다.
   이름 변경 규칙의 참조를 지움. `NOTICE`, [build.md](build.md)와 DataDam을 있는 것으로 적은 문서를 고침. 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 `CLAUDE.md` 갱신(사용자 승인, 작업 506, `chromite/docs-506-claude-md-datadam`): 바꾸지 않는 외부 값 목록에서 "DataDam 범위"를 빼고,
   `deps/` 설명을 `dbeaver-common`만 있고 `datadam-api`는 뺐다로 고침.
+- 2026-12-19 출하 번들의 DataDam 전용 공통 코드 삭제(사용자 결정, 작업 507, `chromite/remove-507-sync-framework`): 동기화 틀(확장 지점
+  `syncUnit`, 패키지 `model.sync`, `DataSourceSyncUnit`, `AISyncUnit`), 설치 ID(`getDeploymentId`, `DeploymentId`, `getLocalMacAddress`),
+  `getLocalHostId`, `getProductUserAgent`, `parseJwtClaims`, `isPasswordProtected`와 그 문구를 지움. "남긴 것과 이유"를 "출하 번들에서 지운
+  DataDam 전용 공통 코드"로 바꿈. 회귀 테스트는 실행하지 않았다.

@@ -12,7 +12,6 @@
     <extension-point id="com.seizia.chromite.serialize" name="Object serializers" schema="schema/com.seizia.chromite.serialize.exsd"/>
     <extension-point id="com.seizia.chromite.navigator" name="Object navigator extensions" schema="schema/com.seizia.chromite.navigator.exsd"/>
     <extension-point id="com.seizia.chromite.settings" name="DBeaver Settings" schema="schema/com.seizia.chromite.settings.exsd"/>
-    <extension-point id="com.seizia.chromite.syncUnit" name="Synchronization unit" schema="schema/com.seizia.chromite.syncUnit.exsd"/>
     <extension-point id="com.seizia.chromite.fileSystem" name="Virtual file systems" schema="schema/com.seizia.chromite.fileSystem.exsd"/>
     <extension-point id="com.seizia.chromite.fileTypeHandler" name="File type handlers" schema="schema/com.seizia.chromite.fileTypeHandlers.exsd"/>
 

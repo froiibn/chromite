@@ -138,8 +138,4 @@
         -->
     </extension>
 
-    <extension point="com.seizia.chromite.syncUnit">
-        <unit class="com.seizia.chromite.registry.DataSourceSyncUnit"/>
-    </extension>
-
 </plugin>
