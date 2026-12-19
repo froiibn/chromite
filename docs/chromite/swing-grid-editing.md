@@ -246,8 +246,8 @@ SWT: `ResultSetHandlerPasteSpecial`, `ResultSetPasteSettings`.
 - SWT: 칸 편집기는 한 줄 `Text`(`StringInlineEditor`, `SWT.BORDER`)였고, 칸 편집기를 만들지 않는 값은 값 패널을 열었다
   (`SpreadsheetPresentation.openValueEditor`). 이 흐름을 따라 새 편집기나 설정을 더하지 않고 값 패널로 보낸다.
 - 같은 한 줄 칸을 쓰는 다른 곳(결함 464): 배열·구조체·hstore 대화상자(Shift+Enter)의 줄바꿈이 있는 항목은 읽기 전용이고 도구 설명이 값 패널로 보낸다
-  ([swing-value-editors.md](swing-value-editors.md) "배열·구조체"). 열 필터 팝업의 값 칸은 줄바꿈이 있는 글자로 채우면 치기 전까지 그 글자를 쓴다
-  ([swing-grid-column-filters.md](swing-grid-column-filters.md) "필터 팝업").
+  ([swing-value-editors.md](swing-value-editors.md) "배열·구조체"). 열 필터 팝업의 값 칸은 채운 글자를 치기 전까지 그대로 쓴다
+  ([swing-grid-column-filters.md](swing-grid-column-filters.md) "필터 팝업"의 "채운 값 칸").
 
 ### 오른쪽 클릭 메뉴에 보이는 편집 명령 (2026-11-16, 앱 변경 #137)
 
@@ -841,3 +841,4 @@ INSERT(성공)와 그 UPDATE, c3 = 그 전 작업 없이 c1의 저장(c3b: c2의
   확인: PostgreSQL 17(ALWAYS identity 키, BY DEFAULT identity, STORED 생성 열), Oracle 26ai(ALWAYS identity, 가상 열), SQL Server 2022(IDENTITY,
   계산 열, PERSISTED 계산 열, rowversion)에서 모든 열을 고른 복사가 전에는 428C9·ORA-32795·271로 실패하고, 뒤에는 `(bd, "name", qty)`·`(NAME, QTY)`·
   `(name, qty)`로 실행되어 서버가 새 키와 계산 값을 매김(두 번째 연결로 읽음). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: Copy As SQL INSERT).
+- 2026-12-19 "줄바꿈이 있는 값"의 열 필터 팝업 줄: 채운 글자는 줄바꿈이 없어도 그대로 씀(결함 480, `chromite/defect-480-filter-value-text`).

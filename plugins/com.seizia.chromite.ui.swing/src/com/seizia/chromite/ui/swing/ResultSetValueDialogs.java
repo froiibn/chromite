@@ -74,6 +74,8 @@ import java.util.Set;
  *     {@code JTextField}이고 그 문서는 LF를 공백으로 바꿔 받아, 편집기를 열었다 닫기만 해도 줄바꿈이 공백으로 저장되었다. 그런 항목은 안에 든
  *     배열·구조체처럼 읽어 온 값 그대로 두고(흐리게, 까닭은 도구 설명), 값은 셀을 값 패널에서 글자로 고친다(그 칸의 F2가 값 패널을 엶).
  *     SWT는 항목의 Shift+Enter로 여러 줄 편집기를 열었지만, 이 대화상자에는 여러 줄 편집기가 없어 새로 만들지 않는다.</li>
+ *     <li>항목은 결과 표의 칸과 같은 한 줄 글자로 보인다({@link ResultSetDisplayOptions#toCellText}, 결과 연결의 공백 문자 표시 설정을 따름).
+ *     표의 칸 그리기는 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 항목과 같아 보이기 때문이다. 표의 값(복사되는 글자)은 항목 글자 그대로다.</li>
  *     <li>hstore 값은 모델이 문자열로 다룬다({@code PostgreHStoreValueHandler}). 키·값 표로 고치고 PostgreSQL hstore 입력 형식
  *     ({@code "키"=>"값", "키"=>NULL}, 큰따옴표·역슬래시는 역슬래시로 이스케이프)으로 만든다({@link #formatHStore}, {@link #parseHStore}).</li>
  *     <li>NULL 항목은 회색 NULL로 보이고 "항목을 NULL로"로 만든다. 빈 글자는 빈 문자열이다(빈 문자열과 NULL을 구분).</li>
@@ -103,6 +105,8 @@ import java.util.Set;
  *   소수 초가 잘려 저장되었다 (결함 434, docs/chromite/swing-value-editors.md)
  * - 2026-12-19 줄바꿈이 있는 항목은 읽기 전용, 까닭은 도구 설명({@link #keepLineBreakEntries}): 한 줄 항목 편집기가 LF를 공백으로 바꿔,
  *   편집기를 열었다 닫기만 해도 줄바꿈이 공백으로 저장되었다 (결함 464, docs/chromite/swing-value-editors.md)
+ * - 2026-12-19 항목이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
+ *   (결함 480, docs/chromite/swing-value-editors.md)
  */
 final class ResultSetValueDialogs {
 
@@ -212,7 +216,8 @@ final class ResultSetValueDialogs {
                 return;
             }
             entries.forEach(entry -> entry.readOnly = true);
-            EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries, true);
+            EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries,
+                ResultSetDisplayOptions.read(binding.getDataSource().getContainer().getPreferenceStore()), true);
             showView(parent, NLS.bind(ValueEditMessages.valueedit_struct_view_title, binding.getName()), editor.panel, reason);
         }
     }
@@ -338,7 +343,7 @@ final class ResultSetValueDialogs {
         }
         keepLineBreakEntries(entries, model, column, false);
         DBDCollection original = collection;
-        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.ARRAY, entries);
+        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.ARRAY, entries, ResultSetDisplayOptions.read(model.getExecutionContext()));
         boolean nullable = isNullable(binding);
         return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_array_title, binding.getName()), editor,
             nullable, DBUtils.isNullValue(value), () -> {
@@ -386,7 +391,7 @@ final class ResultSetValueDialogs {
         DBDValueHandler[] handlers = new DBDValueHandler[attributes.length];
         List<Entry> entries = readStructEntries(model.getExecutionContext().getDataSource(), composite, handlers);
         keepLineBreakEntries(entries, model, column, false);
-        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries);
+        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.STRUCT, entries, ResultSetDisplayOptions.read(model.getExecutionContext()));
         // A NULL structure opens as NULL; without the NULL box (NOT NULL column) its attributes stay editable
         boolean nullable = isNullable(binding);
         return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_struct_title, binding.getName()), editor,
@@ -491,7 +496,7 @@ final class ResultSetValueDialogs {
             }
         }
         keepLineBreakEntries(entries, model, column, true);
-        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.HSTORE, entries);
+        EntriesEditor editor = new EntriesEditor(EntriesEditor.Mode.HSTORE, entries, ResultSetDisplayOptions.read(model.getExecutionContext()));
         return openEntries(parent, NLS.bind(ValueEditMessages.valueedit_hstore_title, binding.getName()), editor,
             isNullable(binding), isNull, () -> {
                 List<String[]> pairs = new ArrayList<>();
@@ -788,21 +793,27 @@ final class ResultSetValueDialogs {
 
         private final Mode mode;
         final List<Entry> entries;
+        /**
+         * How an entry's text is shown: as the result's grid shows a cell.
+         */
+        private final ResultSetDisplayOptions displayOptions;
         final JPanel panel = new JPanel(new BorderLayout(6, 6));
         private final JTable table;
         private final EntriesModel tableModel = new EntriesModel();
         private final List<JComponent> controls = new ArrayList<>();
 
-        EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries) {
-            this(mode, entries, false);
+        EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries, @NotNull ResultSetDisplayOptions displayOptions) {
+            this(mode, entries, displayOptions, false);
         }
 
         /**
-         * @param viewOnly the entries are shown only: no buttons and no typing hint
+         * @param displayOptions the display settings of the result's connection
+         * @param viewOnly       the entries are shown only: no buttons and no typing hint
          */
-        EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries, boolean viewOnly) {
+        EntriesEditor(@NotNull Mode mode, @NotNull List<Entry> entries, @NotNull ResultSetDisplayOptions displayOptions, boolean viewOnly) {
             this.mode = mode;
             this.entries = entries;
+            this.displayOptions = displayOptions;
             table = new JTable(tableModel);
             table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
             table.setFillsViewportHeight(true);
@@ -1014,13 +1025,15 @@ final class ResultSetValueDialogs {
         }
 
         /**
-         * NULL items in the secondary color, read-only items (nested values, values with a line break) dimmed, with the
-         * reason they are not edited as tool tip.
+         * Texts on one line as the grid shows a cell (the label would draw "a<LF>b" as "ab"), NULL items in the secondary
+         * color, read-only items (nested values, values with a line break) dimmed, with the reason they are not edited as
+         * tool tip.
          */
         private final class EntryRenderer extends DefaultTableCellRenderer {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-                super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                super.getTableCellRendererComponent(table, value instanceof String text ? displayOptions.toCellText(text) : value,
+                    isSelected, hasFocus, row, column);
                 Entry entry = entries.get(row);
                 if (!isSelected) {
                     setForeground(value == ResultSetGrid.NULL_VALUE || entry.readOnly || (column < table.getColumnCount() - 1 && mode != Mode.HSTORE)

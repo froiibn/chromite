@@ -48,6 +48,7 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -84,6 +85,8 @@ import java.util.Objects;
  *     <li>"더 읽기"가 실패하면 목록은 같은 검색에서 이미 읽은 값이므로 목록과 선택을 그대로 두고, 이유를 상태 줄에 오류 색 한 줄(전체 글은 도구 설명)로
  *     보이며 "더 읽기"를 다시 켜 다시 시도하게 한다. 다음 읽기가 상태 줄을 보통 색으로 되돌린다.</li>
  *     <li>최소 크기는 배치한 크기에서 셈한다: 두 단추 묶음이 겹치지 않고 상태 한 줄이 들어가는 폭과 높이.</li>
+ *     <li>값과 설명은 결과 표의 칸과 같은 한 줄 글자로 보인다({@link ResultSetDisplayOptions#toCellText}, 결과 연결의 공백 문자 표시 설정을 따름).
+ *     표의 칸 그리기는 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 값과 같아 보이기 때문이다. 복사되는 글자는 그대로다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -95,6 +98,8 @@ import java.util.Objects;
  *   최소 크기는 배치한 크기에서. 단추 줄(FlowLayout)에서는 긴 글이 보이지 않는 둘째 줄로 넘어가 빈 목록만 보였다(결함 413, 같은 문서 "설명 열")
  * - 2026-12-16 "더 읽기"가 고른 행을 지우던 것: 붙인 행만 알리고, 찾기·설명 열 저장의 새 목록은 고른 값이 있으면 그 값을 다시 고름(결함 421,
  *   같은 문서 "참조 값 고르기")
+ * - 2026-12-19 값과 설명이 결과 표처럼 한 줄로 보임({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다
+ *   (결함 480, docs/chromite/swing-value-editors.md "참조 값 고르기")
  */
 final class ResultSetReferencePicker extends JDialog {
 
@@ -178,6 +183,15 @@ final class ResultSetReferencePicker extends JDialog {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setTransferHandler(new ResultSetCopyFormats.TableCopyHandler());
         table.setFillsViewportHeight(true);
+        // One line, as the grid shows a cell: the label would draw "a<LF>b" as "ab"
+        ResultSetDisplayOptions displayOptions = ResultSetDisplayOptions.read(model.getExecutionContext());
+        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int col) {
+                return super.getTableCellRendererComponent(t, value instanceof String text ? displayOptions.toCellText(text) : value,
+                    isSelected, hasFocus, row, col);
+            }
+        });
         table.getTableHeader().setReorderingAllowed(false);
         table.getColumnModel().getColumn(0).setPreferredWidth(160);
         table.getColumnModel().getColumn(1).setPreferredWidth(300);

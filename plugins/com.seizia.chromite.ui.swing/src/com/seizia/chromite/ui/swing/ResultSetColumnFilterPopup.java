@@ -80,13 +80,17 @@ import java.util.Objects;
  *     두 자리에 같은 값을 넣으므로 범위는 조건 글자로 만든다.</li>
  *     <li>팝업에서 고른 연산자와 입력한 글자는 열 제약의 옵션({@link #OPTION_CONDITION})에 둔다. 조건 글자만으로는 포함·시작·끝을 다시
  *     알아낼 수 없기 때문이다. 옵션은 SQL에 쓰이지 않는다.</li>
- *     <li>값 칸은 한 줄 {@code JTextField}라 그 문서가 LF를 공백으로 바꿔 받는다. 그래서 줄바꿈이 있는 글자(Filter by Value로 건 값의 편집 글자,
- *     그 값으로 만든 조건 글자)로 칸을 채우면, 칸에 아무것도 치지 않은 동안 칸은 채운 글자를 뜻한다({@link #getText1}). 고치지 않고 적용해도
- *     줄바꿈이 공백이 된 값으로 다른 행을 거르지 않는다. 이 글자는 앞뒤 공백도 자르지 않는다(값의 끝 줄바꿈). 칸에 치면(보이는 글자를 그대로
- *     다시 쳐도) 칸은 친 글자이고 전처럼 앞뒤를 자른다.</li>
+ *     <li>값 칸은 한 줄 {@code JTextField}라 그 문서가 LF를 공백으로 바꿔 받는다. 그래서 칸을 채운 글자(Filter by Value로 건 값의 편집 글자,
+ *     팝업이 둔 조건 글자)는 칸에 아무것도 치지 않은 동안 칸이 뜻하는 글자다({@link #getText1}). 고치지 않고 적용해도 줄바꿈이 공백이 된 값으로
+ *     다른 행을 거르지 않고, 빈 문자열 값의 조건도 다시 걸린다. 칸에 치면(보이는 글자를 그대로 다시 쳐도) 칸은 친 글자다.</li>
+ *     <li>문자열 열의 값은 글자 그대로다. 친 글자의 앞뒤 공백·탭도 값이라 자르지 않고, 공백만 친 칸도 값이다(빈 칸만 값이 없음). 다른 형식은
+ *     값 처리기가 글자를 읽는데, 숫자는 앞뒤 공백이 있으면 읽지 못하고 참거짓은 거짓이 되므로 친 글자의 앞뒤를 자른다({@link #parseValue}).
+ *     채운 글자는 값 자신의 글자라 어느 형식이든 자르지 않는다.</li>
  *     <li>값 목록은 서버에서 읽는다({@link SQLQueryColumnValues}: 지금 쿼리를 감싼 {@code GROUP BY}, 다른 열의 필터를 따름, 행이 많은 값 1,000개).
  *     더 있으면 "더 읽기"로 1,000개씩 늘린다. 문자열 열의 검색은 서버에서 다시 읽고(LIKE, 300ms 뒤), 다른 형식은 읽은 값의 표시 글자에서 찾는다.
- *     NULL은 처음 읽을 때 있었으면 맨 위에 늘 둔다. 읽기는 결과의 실행 문맥에서 {@link DataSourceJob}으로 하며 팝업을 닫으면 취소한다.</li>
+ *     NULL은 처음 읽을 때 있었으면 맨 위에 늘 둔다. 읽기는 결과의 실행 문맥에서 {@link DataSourceJob}으로 하며 팝업을 닫으면 취소한다.
+ *     값은 결과 표의 칸과 같은 한 줄 글자로 보인다({@link ResultSetDisplayOptions#toCellText}, 결과 연결의 공백 문자 표시 설정을 따름).
+ *     확인란의 글자는 줄바꿈을 그리지 않아 "a⏎b"가 "ab"인 값과 같아 보이기 때문이다.</li>
  *     <li>LOB·이진·구조 형식과 이름이 겹치는 열은 묶을 수 없거나 바깥 쿼리에서 가리킬 수 없으므로 값 목록 대신 이유를 보이고 조건만 쓴다.</li>
  *     <li>창은 꾸밈 없는 모달리스 {@link JDialog}다. 팝업 메뉴 안의 콤보는 목록을 고를 때 메뉴가 닫히는 문제가 있어서다. 앱 안의 다른 곳을
  *     누르거나 Esc를 누르면 닫히고, 다른 앱으로 갔다 와도 남는다. 한 번에 하나만 연다.</li>
@@ -97,6 +101,9 @@ import java.util.Objects;
  * - 2026-11-07 최초 작성: 결과 필터 줄을 열별 필터로 바꿈 (docs/chromite/swing-grid-column-filters.md)
  * - 2026-12-19 줄바꿈이 있는 글자로 채운 값 칸은 치기 전까지 그 글자를 뜻함({@link #getText1}): 한 줄 칸이 LF를 공백으로 바꿔, 줄바꿈이 있는
  *   값의 필터를 팝업에서 그대로 적용해도 다른 행을 걸렀다 (결함 464, docs/chromite/swing-grid-column-filters.md)
+ * - 2026-12-19 문자열 열의 값은 친 글자 그대로, 채운 글자는 늘 그대로({@link #parseValue}, {@link #requireText}): 앞뒤 공백·탭을 잘라
+ *   " x "로 거르면 "x"인 행이 나왔고, 공백만 있는 값·빈 문자열 값은 "값을 입력하십시오."로 걸 수 없었다. 값 목록은 결과 표처럼 한 줄로 보임
+ *   ({@link ResultSetDisplayOptions#toCellText}): 줄바꿈이 빠져 "a⏎b"가 "ab"로 보였다 (결함 480, docs/chromite/swing-grid-column-filters.md)
  */
 final class ResultSetColumnFilterPopup {
 
@@ -230,11 +237,15 @@ final class ResultSetColumnFilterPopup {
     private final JTextField valueField1 = new JTextField();
     private final JTextField valueField2 = new JTextField();
     /**
-     * The text with a line break {@link #valueField1} was filled with, until something is typed in the field; null when
-     * the field was not filled with such a text ({@link #getText1}).
+     * The text {@link #valueField1} was filled with, until something is typed in the field; null when the field was not
+     * filled ({@link #getText1}).
      */
     @Nullable
     private String filledText1;
+    /**
+     * How the value list shows a value: as the result's grid shows a cell.
+     */
+    private final ResultSetDisplayOptions displayOptions;
     private final JLabel andLabel = new JLabel(GridFilterMessages.gridfilter_between_and);
     private final JLabel errorLabel = new JLabel();
     private final Timer searchTimer;
@@ -275,6 +286,7 @@ final class ResultSetColumnFilterPopup {
         this.host = host;
         this.valuesUnavailable = getValuesUnavailableReason();
         this.serverSearch = binding.getDataKind() == DBPDataKind.STRING;
+        this.displayOptions = ResultSetDisplayOptions.read(context);
         dialog = new JDialog(owner, Dialog.ModalityType.MODELESS);
         dialog.setUndecorated(true);
         searchTimer = new Timer(SEARCH_DELAY, e -> searchChanged());
@@ -621,7 +633,9 @@ final class ResultSetColumnFilterPopup {
         Condition condition = constraint != null ? constraint.getOption(OPTION_CONDITION) : null;
         if (condition != null) {
             op = condition.op();
-            fillText1(condition.text1());
+            if (op.arguments > 0) {
+                fillText1(condition.text1());
+            }
             valueField2.setText(condition.text2());
         } else if (constraint != null && constraint.getOperator() == DBCLogicalOperator.IN && constraint.getValue() instanceof Object[] array) {
             op = Op.VALUES;
@@ -649,40 +663,48 @@ final class ResultSetColumnFilterPopup {
     }
 
     /**
-     * Fills the first value field. The field is one line: its document turns each line feed into a space, so a text with a
-     * line break is kept for {@link #getText1} until something is typed in the field.
+     * Fills the first value field with a value's text or the popup's condition text. The field is one line: its document
+     * turns each line feed into a space, so the text is kept for {@link #getText1} until something is typed in the
+     * field. It is also how an empty string value is told from an empty field ({@link #requireText}).
      */
     private void fillText1(@NotNull String text) {
         valueField1.setText(text);
-        if (ResultSetEditModel.hasLineBreak(text)) {
-            filledText1 = text;
-            // Typing, also the shown text again, makes the field mean what it holds
-            valueField1.getDocument().addDocumentListener(new DocumentListener() {
-                @Override
-                public void insertUpdate(DocumentEvent e) {
-                    filledText1 = null;
-                }
+        filledText1 = text;
+        // Typing, also the shown text again, makes the field mean what it holds
+        valueField1.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                filledText1 = null;
+            }
 
-                @Override
-                public void removeUpdate(DocumentEvent e) {
-                    filledText1 = null;
-                }
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                filledText1 = null;
+            }
 
-                @Override
-                public void changedUpdate(DocumentEvent e) {
-                    // Attributes only
-                }
-            });
-        }
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // Attributes only
+            }
+        });
     }
 
     /**
-     * The text of the first value field: the text with a line break it was filled with while nothing was typed in it
-     * ({@link #fillText1}), so applying without typing keeps the value's line breaks; otherwise what the field holds.
+     * The text of the first value field: the text it was filled with while nothing was typed in it ({@link #fillText1}),
+     * so applying without typing keeps the value's line breaks; otherwise what the field holds.
      */
     @NotNull
     private String getText1() {
         return filledText1 != null ? filledText1 : valueField1.getText();
+    }
+
+    /**
+     * Whether a typed text is the value as it is: the value of a string column is its text, with the spaces and tabs
+     * around it. The value handlers of other kinds don't read them (a number with spaces is invalid, a boolean with spaces
+     * is false), so a text typed for them is trimmed.
+     */
+    private boolean isTextValue() {
+        return binding.getDataKind() == DBPDataKind.STRING;
     }
 
     private boolean hasColumnCondition() {
@@ -974,6 +996,7 @@ final class ResultSetColumnFilterPopup {
 
     private void setCondition(@NotNull DBDAttributeConstraint constraint, @NotNull Op op) throws InvalidInput {
         String text1 = getText1();
+        boolean filled1 = filledText1 != null;
         String text2 = valueField2.getText();
         switch (op) {
             case VALUES -> {
@@ -994,40 +1017,49 @@ final class ResultSetColumnFilterPopup {
             case IS_NULL, IS_NOT_NULL -> constraint.setOperator(op.operator);
             case LIKE -> {
                 constraint.setOperator(op.operator);
-                constraint.setValue(requireText(text1));
+                constraint.setValue(requireText(text1, filled1));
             }
             case EQUALS, NOT_EQUALS, GREATER, GREATER_EQUALS, LESS, LESS_EQUALS -> {
                 constraint.setOperator(op.operator);
-                constraint.setValue(parseValue(requireText(text1)));
+                constraint.setValue(parseValue(requireText(text1, filled1), filled1));
             }
-            case CONTAINS -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1)) + "%")); //$NON-NLS-1$ //$NON-NLS-2$
-            case STARTS_WITH -> constraint.setCriteria(likeCriteria(escapeLike(requireText(text1)) + "%")); //$NON-NLS-1$
-            case ENDS_WITH -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1)))); //$NON-NLS-1$
+            case CONTAINS -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1, filled1)) + "%")); //$NON-NLS-1$ //$NON-NLS-2$
+            case STARTS_WITH -> constraint.setCriteria(likeCriteria(escapeLike(requireText(text1, filled1)) + "%")); //$NON-NLS-1$
+            case ENDS_WITH -> constraint.setCriteria(likeCriteria("%" + escapeLike(requireText(text1, filled1)))); //$NON-NLS-1$
             case BETWEEN -> {
-                String low = toSqlLiteral(parseValue(requireText(text1)));
-                String high = toSqlLiteral(parseValue(requireText(text2)));
+                String low = toSqlLiteral(parseValue(requireText(text1, filled1), filled1));
+                String high = toSqlLiteral(parseValue(requireText(text2, false), false));
                 constraint.setCriteria("BETWEEN " + low + " AND " + high); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
         constraint.setOption(OPTION_CONDITION, new Condition(op, text1, op.arguments == 2 ? text2 : "")); //$NON-NLS-1$
     }
 
+    /**
+     * The text of a condition, refused when nothing was entered: an empty field, or for a column that is not a string one
+     * a field of spaces only. A string column's spaces are a value ({@link #isTextValue}), and a filled text is a value's
+     * own text, an empty string too ({@link #fillText1}).
+     *
+     * @param filled the text is the one the field was filled with
+     */
     @NotNull
-    private static String requireText(@NotNull String text) throws InvalidInput {
-        if (text.isBlank()) {
+    private String requireText(@NotNull String text, boolean filled) throws InvalidInput {
+        if (!filled && (isTextValue() ? text.isEmpty() : text.isBlank())) {
             throw new InvalidInput(GridFilterMessages.gridfilter_value_required);
         }
         return text;
     }
 
     /**
-     * The value of a text as the column's value handler makes it (as the grid's cell editor does). Typed text is
-     * trimmed; the text with a line break the field was filled with ({@link #getText1}) is a value's own text, whose
-     * leading and trailing line breaks are part of the value.
+     * The value of a text as the column's value handler makes it (as the grid's cell editor does, which does not trim
+     * either). A filled text is a value's own text and a string column's text is its value, so neither is trimmed; a
+     * text typed for another kind is trimmed for its value handler ({@link #isTextValue}).
+     *
+     * @param filled the text is the one the field was filled with ({@link #getText1})
      */
     @NotNull
-    private Object parseValue(@NotNull String text) throws InvalidInput {
-        String input = text.equals(filledText1) ? text : text.trim();
+    private Object parseValue(@NotNull String text, boolean filled) throws InvalidInput {
+        String input = filled || isTextValue() ? text : text.trim();
         Object value;
         try (DBCSession session = context.openSession(new VoidProgressMonitor(), DBCExecutionPurpose.UTIL, "Make filter value")) { //$NON-NLS-1$
             value = binding.getValueHandler().getValueFromObject(session, binding, input, false, true);
@@ -1111,7 +1143,8 @@ final class ResultSetColumnFilterPopup {
                 SwingUtilities.updateComponentTreeUI(panel);
                 checkBox.setOpaque(false);
             }
-            checkBox.setText(item.display());
+            // One line, as the grid shows the value: the check box would draw "a<LF>b" as "ab"
+            checkBox.setText(displayOptions.toCellText(item.display()));
             checkBox.setSelected(isChecked(item));
             checkBox.setEnabled(jList.isEnabled());
             checkBox.setFont(jList.getFont());

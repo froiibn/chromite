@@ -90,11 +90,19 @@ ResultSetViewerPanel (결과 하나)
 - **팝업 상태 보관:** 고른 연산자와 입력한 글자는 열 제약의 옵션(`chromite.columnFilter`)에 둔다. 포함·시작·끝·범위는 조건 글자만으로 다시 알아낼 수 없기 때문이다.
   옵션은 SQL에 쓰이지 않고(`DBDAttributeConstraintBase.isDirty`에만 쓰임) 다시 읽을 때 열 이름으로 옮긴다. 오른쪽 클릭 "Filter by Value"나 열 필터 지우기는 옵션도 지운다.
   옵션이 없으면 `IN` 값 배열(확인란), 단일 연산자(값 칸)로 보인다.
-- **줄바꿈이 있는 값**(결함 464): 값 칸은 한 줄 `JTextField`라 LF를 공백으로 바꿔 받는다. Filter by Value로 건 `lf1⏎lf2`의 팝업을 열면 칸에 `lf1 lf2`가
-  보이고, 그대로 적용하면 `= 'lf1 lf2'`로 다른 행을 걸렀다(CRLF는 CR과 공백, 끝의 줄바꿈은 공백이 된 뒤 앞뒤 자르기로 빠짐). 이제 줄바꿈이 있는 글자로
-  칸을 채우면 칸에 아무것도 치지 않은 동안 칸은 그 글자를 뜻하고(`ResultSetColumnFilterPopup.getText1`), 그 글자는 앞뒤를 자르지 않는다. 연산자만 바꿔도
-  (≠, 포함 등) 같은 글자다. 칸에 치면(보이는 글자를 다시 쳐도) 친 글자가 조건이다. 팝업 글자(옵션)에 줄바꿈이 남으므로 다시 열어도 같다.
-  저장한 필터의 값과 팝업 글자는 한 줄 칸을 거치지 않고 JSON에 그대로 들어간다(`ResultSetSavedFilters.encodeScalar`, 코드로 확인).
+- **채운 값 칸**(결함 464, 480): 값 칸은 한 줄 `JTextField`라 LF를 공백으로 바꿔 받는다. Filter by Value로 건 `lf1⏎lf2`의 팝업을 열면 칸에 `lf1 lf2`가
+  보인다. 그래서 칸을 채운 글자(Filter by Value로 건 값의 편집 글자, 팝업이 둔 조건 글자)는 칸에 아무것도 치지 않은 동안 칸이 뜻하는 글자다
+  (`ResultSetColumnFilterPopup.getText1`). 그대로 적용해도 `= 'lf1 lf2'`로 다른 행을 거르지 않고, 앞뒤를 자르지 않으며(`tail⏎`, ` x `), 빈 문자열 값의
+  조건도 다시 걸린다(빈 칸이지만 채운 글자이므로 "값을 입력하십시오."가 아님). 연산자만 바꿔도(≠, 포함 등) 같은 글자다. 칸에 치면(보이는 글자를 다시 쳐도)
+  친 글자가 조건이다. 인자가 없는 조건(IS NULL)의 팝업 글자는 칸을 채우지 않으므로 그 뒤 =로 바꾸면 값을 묻는다. 팝업 글자(옵션)에 줄바꿈·공백이 남으므로
+  다시 열어도 같다. 저장한 필터의 값과 팝업 글자는 한 줄 칸을 거치지 않고 JSON에 그대로 들어간다(`ResultSetSavedFilters.encodeScalar`, 코드로 확인).
+- **친 글자**(결함 480): 문자열 열의 값은 글자 그대로라 친 글자의 앞뒤 공백·탭도 값이다(` x `로 거르면 ` x `인 행). 공백만 친 칸도 값이고 빈 칸만 값이 없다
+  (`requireText`). 다른 형식은 값 처리기가 글자를 읽는데 앞뒤 공백을 받지 않으므로 친 글자의 앞뒤를 자른다(`parseValue`): 숫자는 ` 5 `를 읽지 못하고
+  (`DBValueFormatting.convertStringToNumber`, `Long.valueOf`), 참거짓은 ` true `가 거짓이 된다(`JDBCBooleanValueHandler`, `Boolean.valueOf`).
+  공백만 친 숫자·날짜 칸은 전처럼 "값을 입력하십시오."다. 칸 편집기도 글자를 자르지 않고 값 처리기에 넘긴다(`ResultSetEditModel.parseObject`).
+  LIKE·포함·시작·끝은 전에도 자르지 않았다.
+- **값 목록의 글자**(결함 480): 값은 결과 표의 칸과 같은 한 줄 글자로 보인다(`ResultSetDisplayOptions.toCellText`: 줄바꿈은 공백, "공백 문자 표시"를 켜면
+  `¶`·`·`·`»`, 결과 연결의 설정). 확인란 글자는 줄바꿈을 그리지 않아 `a⏎b`가 `ab`인 값과 같아 보였다. 검색과 고른 값은 원래 값이다.
 - **이진 값**(결함 481): binary·varbinary·SQL Server `rowversion`(`timestamp`) 열의 값 칸 글자는 열의 값 처리기가 지금의 이진 표시 형식(텍스트 / 16진수 / Base64,
   [swing-options.md](swing-options.md))으로 바이트로 만들고, 조건은 방언의 이진 리터럴이다(SQL Server `rv = 0x00000000000007D4`). 그리드에 보이는 글자를 그대로 넣으면 같은 행이다.
   SQL Server `timestamp`는 이름과 달리 binary(8)이므로 그 형식 번호는 드라이버가 알리는 `BINARY`다(`SQLServerDataType.getDataTypeIDByName`).
@@ -542,6 +550,35 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
 연결을 다시 연 뒤에도 같다. 그리드·레코드·값 패널·복사 글자·SQL 생성·Copy As SQL에서 `rv`는 고치기 전에도 `b8`과 같은 이진 표시 형식을 따랐다
 (16진수 `00000000000007D4`, 텍스트는 두 열 모두 바이트를 글자로 보임). SQL 생성·Copy As SQL INSERT는 `rv`를 빼고, 키가 없는 표의 WHERE는 `rv=0x00000000000007D7`이다.
 `name`을 고쳐 저장하면 `UPDATE … SET name=N'a3' WHERE id=1`이고 `rv`는 서버가 새로 만든다. 회귀 테스트는 실행하지 않았다.
+## 확인 (2026-12-19, 결함 480: 값의 앞뒤 공백, 빈 문자열, 값 목록의 줄바꿈)
+
+- 빌드: `mvn -B clean package -f product/aggregate/pom.xml -T1C -Pproduct-chromite-swing` → `BUILD SUCCESS`(테스트 263, 실패 0).
+- PostgreSQL 17, 시험용 데이터베이스 `chr_480`(끝에 지움). `text` 열에 `x`, ` x `, `x `, ` x`, `⇥x`, `x⇥`, `a⏎b`, `ab`, `a b`, 빈 문자열, NULL, 공백 둘,
+  `x⏎` 13행, 숫자·날짜 열. 앱 안의 시험용 에이전트로 열 필터 팝업을 다루고, 행 수는 다른 연결의 SQL(`count(*)`)과 비교했다.
+
+  | 경우 | SQL 행 수 | 고치기 전 | 고친 뒤 |
+  |---|---|---|---|
+  | ` x ` 쳐서 = | 1 | `x` 행(값 `x`) | ` x ` 행 |
+  | ` x ` 쳐서 ≠ | 11 | 11(`x`가 빠짐) | 11(` x `가 빠짐) |
+  | ` x%` 쳐서 LIKE | 2 | 2 | 2 |
+  | `⇥x` 쳐서 = | 1 | `x` 행 | `⇥x` 행 |
+  | 공백 둘 쳐서 = | 1 | "Enter a value." | 공백 둘인 행 |
+  | 공백 하나 쳐서 = | 0 | (안 봄) | 0 |
+  | ` x` 쳐서 포함 | 2 | (안 봄) | 2 |
+  | 숫자 열에 ` 5 `, 날짜 열에 ` 2024-01-02 ` | 2, 2 | 2, 2 | 2, 2(자름) |
+  | ` x ` 행 Filter by Value 뒤 팝업 그대로 적용 | 1 | `x` 행 | ` x ` 행 |
+  | `x ` 행 Filter by Value ≠ 뒤 그대로 적용 | 11 | 값 `x` | 값 `x `, 11 |
+  | `⇥x` 행 Filter by Value 뒤 그대로 적용 | 1 | `x` 행 | `⇥x` 행 |
+  | 빈 문자열 행 Filter by Value 뒤 그대로 적용 | 1 | "Enter a value." | 빈 문자열 행 |
+  | `x⏎` 행(결함 464) | 1 | `x⏎` 행 | `x⏎` 행 |
+  | NULL 행 Filter by Value(IS NULL) 뒤 그대로 적용 | 1 | 1 | 1 |
+  | 값 목록에서 ` x `, `x ` 골라 IN | 2 | (안 봄, 값은 글자가 아님) | 2 |
+
+  빈 칸을 =로 적용, 숫자 열에 공백만 쳐서 적용, IS NULL 조건을 다시 열어 =로만 바꿔 적용하면 고친 뒤에도 "Enter a value."다. 팝업 조건 `x `를 다시 열면 칸에
+  `x `가 있고 ≠로 바꿔 적용하면 11행이다. 값 처리기에 자르지 않은 글자를 주면 숫자 ` 5 `는 "Can't parse numeric value", 참거짓 ` true `는 false,
+  날짜 ` 2024-01-02 `는 읽히고 문자열 ` x `는 그대로다(숫자 외 형식의 자르기 근거).
+- 값 목록 글자: 고치기 전 `a⏎b`·`x⏎`의 확인란 글자가 `ab`·`x`로 그려졌다. 고친 뒤 기본 설정에서 `a b`·`x `, "공백 문자 표시"를 켜면 `a¶b`·`x¶`·`·x·`·`»x`.
+- 회귀 테스트는 실행하지 않았다.
 
 ## 남긴 것
 
@@ -612,3 +649,7 @@ SQL Server 2022(시험용 데이터베이스 `chr_481`, 표 `t(id, name, rv rowv
 - 2026-12-19 SQL Server `rowversion`(`timestamp`) 열의 필터가 102로 실패하던 것: `timestamp`의 형식 번호가 `TIMESTAMP`라 값 처리기가 칸 글자를 글자 내용으로 만들고
   따옴표 없이 썼다. 형식 번호를 `BINARY`로 바꿔 binary처럼 이진 리터럴이 된다("필터 팝업"의 "이진 값", "확인 (2026-12-19, 결함 481: SQL Server rowversion 필터)",
   `chromite/defect-481-mssql-rowversion-text`). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: SQL Server `rowversion` 열의 값 처리, 데이터 옮기기의 형식 대응)
+- 2026-12-19 문자열 열의 친 글자는 앞뒤를 자르지 않고 공백만 친 칸도 값, 채운 글자는 줄바꿈이 없어도 그대로(빈 문자열 값 포함), 값 목록은 결과 표처럼
+  한 줄로("필터 팝업"의 "채운 값 칸"·"친 글자"·"값 목록의 글자", "확인 (2026-12-19, 결함 480 …)", `chromite/defect-480-filter-value-text`).
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 열 필터 팝업의 값 칸 조건(문자열·숫자·날짜·참거짓), Filter by Value 뒤 팝업 적용, 저장한 필터·최근 필터의 팝업 글자,
+  값 목록 표시)
