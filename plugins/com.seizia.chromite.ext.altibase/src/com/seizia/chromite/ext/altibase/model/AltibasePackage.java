@@ -33,6 +33,9 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectState;
 
@@ -48,6 +51,9 @@ import java.util.Map;
  * - 2026-11-24 Chromite: 머리 글이 {@code ;}로 끝나지 않으면 붙임({@link #terminated}), 머리·본문 이름 줄을 상수로. 쿼리 창이 머리를
  *   {@code END}까지만 보내 서버에 그렇게 저장된 패키지는 DDL 보기 글의 머리와 본문이 한 문장이 되어 두 번째 실행에서 구문 오류가 났다
  *   (앱 변경 182, docs/chromite/altibase.md "저장 루틴의 문장 나누기")
+ * - 2026-12-20 Chromite: {@link #terminated}가 {@code SQLUtils.getStatementEnd}로 끝을 판단(방언을 받음). 마지막 줄이 {@code --}로 시작하면
+ *   붙이지 않던 규칙은 END 뒤에 {@code ;} 없이 주석 줄이 온 머리를 본문과 한 문장으로 두었고, {@code END; -- 메모}에는 {@code ;}를 주석 안에
+ *   붙였다 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class AltibasePackage extends GenericPackage implements DBPStatefulObject {
 
@@ -79,7 +85,7 @@ public class AltibasePackage extends GenericPackage implements DBPStatefulObject
             source = AltibaseConstants.PACKAGE_SPEC_HEADER
                     + AltibaseConstants.NEW_LINE 
                     + terminated(((AltibaseMetaModel) getDataSource().getMetaModel())
-                        .getPackageDDL(monitor, this, AltibaseConstants.PACKAGE_TYPE_SPEC))
+                        .getPackageDDL(monitor, this, AltibaseConstants.PACKAGE_TYPE_SPEC), getDataSource().getSQLDialect())
                     + AltibaseConstants.NEW_LINE 
                     + AltibaseConstants.PACKAGE_BODY_HEADER
                     + AltibaseConstants.NEW_LINE;
@@ -97,16 +103,14 @@ public class AltibasePackage extends GenericPackage implements DBPStatefulObject
     /**
      * The specification ending in ";", so that the body after it in this text is a statement of its own. The server keeps the
      * text it was sent as the source: one sent without the ";" after END (as the query window did before app change 182) is
-     * stored that way.
+     * stored that way, and so is a comment after END. {@link SQLUtils#getStatementEnd} reads the code before such a comment, and
+     * puts the ";" on a line of its own when the text ends inside a line comment.
      */
     @NotNull
-    private static String terminated(@NotNull String specification) {
+    private static String terminated(@NotNull String specification, @NotNull SQLDialect dialect) {
         String text = specification.stripTrailing();
-        String lastLine = text.substring(text.lastIndexOf('\n') + 1).strip();
-        if (text.isEmpty() || text.endsWith(";") || lastLine.startsWith("--")) {
-            return specification;
-        }
-        return text + ";";
+        String end = SQLUtils.getStatementEnd(dialect, text, SQLConstants.DEFAULT_STATEMENT_DELIMITER, AltibaseConstants.NEW_LINE);
+        return end.isEmpty() ? specification : text + end;
     }
 
     @Property(viewable = true, order = 5)

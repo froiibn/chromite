@@ -114,6 +114,15 @@
     `$$`, `addDDLLine`은 `;`, `generateSQL`은 방언의 구분자로 끝났는지 본 뒤 `;`). 그래서 주석으로 끝나지 않는 글의 결과는 전과 글자 하나까지 같다.
   - PostgreSQL의 `$$` 본문은 따옴표로 보지 않는다. 마지막 줄의 `$$` 안에 `--`가 있으면 주석으로 잘못 읽어 다음 줄에 `;`를 붙일 수 있지만, 그래도
     문은 끝난다(구분자를 빼는 쪽으로 틀리는 것은 그 줄이 `$$ … ; -- … $$`처럼 생긴 경우뿐이다).
+  - 드라이버(결함 519)도 같은 규칙을 쓴다: Oracle 스키마·사용자 DDL(`OracleUtils.addDDLLine`), Oracle·GaussDB 패키지 관리자의 머리·본문
+    (Modify 스크립트), Altibase 패키지 DDL의 머리(`AltibasePackage.terminated`)와 테이블·인덱스 DDL(`AltibaseMetaModel.terminated`),
+    PostgreSQL 트리거·이벤트 트리거 DDL의 주석·상태 문 앞, 트리거를 다시 만드는 `DO` 블록 안의 문(`PostgreTriggerManager.makeAtomicAction`),
+    쿼리 관리자의 열기·복사(`QueryManagerPanel.getSelectedScript`, 문장 연결의 방언). 붙이는 구분자는 모두 `;`다. Oracle PL/SQL 블록은 이 코드에서
+    `END 이름;`의 `;`로 끝나고(방언의 `isDelimiterAfterBlock`, 구문 분석기의 블록 규칙) DDL 생성기는 `/`를 쓰지 않으므로 `;`를 그대로 둔다.
+    Oracle 서버는 `END` 뒤의 주석을 원본 글(`DBA_SOURCE`)에 두고, 컴파일 오류로 저장된 루틴은 `END` 뒤에 `;`가 없을 수 있다.
+  - 전 코드와 다른 점이 하나 더 있다: `OracleUtils.addDDLLine`은 글을 다듬지 않고 끝 글자만 보았으므로, `;` 뒤에 줄바꿈이 있는 글(스키마 DDL의
+    테이블, `DBMS_METADATA` 글)에도 `;`를 붙여 `;`만 있는 줄(빈 문)이 생겼다. 이제 끝의 공백을 보지 않으므로 그 줄이 없다. 구문 분석기는 그 줄을
+    문으로 세지 않았으므로 나뉘는 문은 같다.
 
 ## 같은 꼴을 찾아본 곳
 
@@ -145,9 +154,12 @@
   열을 찾지 못한 행을 버리므로 생기지 않았다.
 - 열 목록을 읽어 둔 뒤 다른 곳에서 더한 열은 새로 고치기 전에는 `CREATE TABLE`에도 없다(캐시가 오래된 것, 이 문서의 범위 밖). 그 열의 키·외래 키가
   있으면 위 오류로 멈추고, 인덱스면 위 주석이다.
-- 드라이버(`ext.*`)에도 같은 꼴로 글 끝에 `;`를 붙이는 곳이 있다(결함 517은 `model`·`model.sql`·`ui.swing`만 고쳤다): Oracle 스키마·사용자 DDL
-  (`OracleUtils.addDDLLine`), Altibase 패키지(`AltibasePackage.terminated`, 결함 511과 같은 "마지막 줄이 `--`" 규칙), Oracle·GaussDB 패키지 관리자,
-  PostgreSQL 트리거·이벤트 트리거 정의. 쿼리 관리자의 "선택한 문장" 스크립트(`QueryManagerPanel.getSelectedScript`, `ui.swing`)도 같다.
+- 글 끝에 `;`를 붙이는 같은 꼴 중 결함 519의 범위(`ext.oracle`·`ext.altibase`·`ext.gaussdb`·`ext.postgresql`·`ui.swing`) 밖에 남은 곳:
+  - `SQLUtils.addMultiStatementDDL`(`model`, Oracle 사용자 DDL의 권한·역할 줄): 줄마다 방언의 구분자로 끝나지 않으면 붙인다. 주석 줄이면 `;`가
+    주석 안에 들어간다(서버의 `DBMS_METADATA` 권한 글은 주석 줄이 없어 지금은 생기지 않음).
+  - `SQLTableManager`(`model`)의 `DROP TABLE` 주석 동작: 코드가 만든 문이라 주석으로 끝나지 않는다.
+- PostgreSQL 스키마 DDL(`PostgreSchema.addDDLLine`)은 개체 DDL 사이에 구분자를 붙이지 않는다. 함수 정의(`pg_get_functiondef`)는 `$function$`로
+  끝나고 `;`가 없다. 같은 꼴(주석 안의 `;`)이 아니라 이 결함에서 고치지 않았고, 구문 분석기가 어떻게 나누는지는 확인하지 않았다.
 - SQL Server(결함 516에서 본 것, `ext.mssql` 밖이거나 DDL이 아님):
   - `SQLIndexManager.NO_COLUMNS`(private)와 `SQLTableManager.PART_INDEX`(패키지 전용)를 `ext.mssql`에서 쓸 수 없어 `SQLServerIndexManager`가
     같은 글을 따로 둔다. 두 상수를 공개하면 한 곳에 둘 수 있다(`model` 변경).
@@ -258,6 +270,34 @@ Generate SQL ▸ DDL을 열고 그 글이나 오류 창을 잡았다. 고치기 
   DDL 보기는 테스트 에이전트가 형식 노드를 고르지 못해 보지 못했다(Generate SQL만).
 - 외부 테이블의 `WITH (…)`은 시험 서버에 PolyBase가 없어 코드로만 확인했다. 인덱스 바꾸기에서 지우기 전에 멈추는 것도 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 519)
+
+Oracle 23ai와 PostgreSQL 17. Oracle은 시험용 사용자 `CHR_519`에 패키지 셋(`PKG_NORMAL`; `PKG_CMT`: 머리는 `END PKG_CMT; -- 메모`, 본문은 `END`
+다음 줄의 주석; `PKG_OPEN`: 머리가 `END PKG_OPEN -- 메모`로 `;` 없이 저장됨, INVALID), 프로시저 셋(`PR_NORMAL`, `PR_CMT`: `END PR_CMT; -- 메모`,
+`PR_OPEN`: `END` 다음 줄의 주석, `;` 없음, INVALID), 테이블 `T_N`, 시퀀스 `SQ_N`을 두었다. PostgreSQL은 시험용 데이터베이스 `chr_519`에 끈 트리거
+`t_trg`(설명 있음), 제약 트리거 `t_ctrg`, 보통 트리거 `n_trg`, 끈 이벤트 트리거(설명 있음), 본문 `$$` 안이 주석으로 끝나는 트리거 함수를 두었다.
+앱 안 테스트 에이전트가 DDL 탭, DDL 보기, Generate SQL ▸ DDL, Modify 스크립트(`SourceScripts.generateAlter`)를 열고 그 글을 저장했고, 같은 글을 모델의
+스크립트 구문 분석기(`SQLScriptParser.parseScript`)로 나눴다. 고치기 전은 `command`의 같은 빌드, 고친 뒤는 이 변경의 빌드다.
+
+- Oracle 스키마 `CHR_519`의 DDL 탭·Generate SQL ▸ DDL: 고치기 전 `END PR_CMT; -- procedure note after END;`, `PR_OPEN`의 주석 줄 끝에 `;`가 붙어
+  `PR_OPEN`과 `SQ_N`이 한 문장이었다(다섯 문장). 고친 뒤 `PR_CMT`에는 붙이지 않고 `PR_OPEN`은 주석 다음 줄에 `;`, 여섯 문장(사용자, 테이블,
+  프로시저 셋, 시퀀스). 테이블 뒤의 `;`만 있는 줄이 없어졌다(위 "끝의 구분자"). 연결을 끊고 다시 연결한 뒤의 DDL 탭도 같았다.
+- Oracle 패키지의 Modify 스크립트: `PKG_CMT`는 고치기 전 `-- spec note after END;`, `-- body note on its own line;`(`;`가 주석 안), 고친 뒤 붙이지
+  않음. `PKG_OPEN`은 고치기 전 주석 안의 `;`와 다음 줄의 `;`(결함 517의 `renderScript`), 고친 뒤 다음 줄의 `;` 하나. 세 문장으로 나뉘는 것은 전후
+  같다. 패키지의 DDL 탭·DDL 보기·Generate SQL ▸ DDL은 결함 517의 `SQLGeneratorDDL`을 지나 전후 같았다(`PKG_OPEN`의 머리는 주석 다음 줄의 `;`).
+- 사용자 `CHR_519`의 Generate SQL ▸ DDL, 주석으로 끝나지 않는 개체(`PKG_NORMAL`, `PR_NORMAL`, PostgreSQL의 세 트리거·이벤트 트리거·두 함수)의
+  DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify 스크립트는 고치기 전과 고친 뒤, 연결을 끊고 다시 연결한 뒤 모두 글자 하나까지 같았다.
+- PostgreSQL 서버는 주석으로 끝나는 트리거 정의를 주지 않는다(`pg_get_triggerdef`, 이벤트 트리거는 모델이 쓰는 글). 그래서 앱 안 테스트 에이전트가
+  읽어 둔 `t_trg` 정의를 주석으로 끝나는 글로 바꾸고(시뮬레이션, `setObjectDefinitionText`) 새로 고치지 않은 DDL을 읽었다. 같은 줄의 주석과 다음
+  줄의 주석: 고치기 전 `;`가 주석 안에 들어가 `CREATE TRIGGER`와 `COMMENT ON`이 한 문장(두 문장), 고친 뒤 주석 다음 줄의 `;`로 세 문장. `;` 뒤의
+  주석: 고치기 전 주석 끝에 `;`가 하나 더(세 문장, 겉모양만 틀림), 고친 뒤 붙이지 않음. 새로 고친 뒤의 DDL은 전후 같았다.
+- `DO` 블록(`PostgreTriggerManager.makeAtomicAction`을 시험 글로 부름, 시뮬레이션): 주석으로 끝나는 문은 고치기 전 `-- note;`(블록 안에서 다음 문과
+  이어짐), 고친 뒤 주석 다음 줄의 `;`. 주석이 없는 문의 블록은 전후 같았다.
+- 쿼리 관리자의 열기(쿼리 창에 넣기만, 실행하지 않음): PostgreSQL 네 문장(`SELECT 1 AS a -- 메모`, `SELECT 2 AS b`, `SELECT 3 AS c; -- 메모`,
+  `SELECT 4 AS d`)은 고치기 전 세 문장으로 나뉘었고 고친 뒤 네 문장, Oracle 두 문장은 한 문장에서 두 문장이 되었다. 복사는 같은 메서드의 글을
+  클립보드에 넣는 것이라 실행하지 않았다(코드로만 확인).
+- Altibase 계열(시험 서버 없음)과 GaussDB(시험 서버 없음)는 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -277,3 +317,8 @@ Generate SQL ▸ DDL을 열고 그 글이나 오류 창을 잡았다. 고치기 
   오류를 올림, 쓰이지 않던 `addExtraDDLCommands`를 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server의 테이블·인덱스·테이블
   형식 DDL(DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교 스크립트·Agent의 DDL 도구), Keys·Foreign Keys 목록과 그것을 쓰는 곳(ER
   다이어그램, 참조 탐색, 결과의 외래 키 탐색), 인덱스 바꾸기 저장, 열 추가·변경 스크립트의 IDENTITY
+- 2026-12-20 드라이버의 같은 꼴(결함 519, `chromite/defect-519-driver-ddl-delimiter`): Oracle 스키마·사용자 DDL, Oracle·GaussDB 패키지 관리자,
+  Altibase 패키지·테이블·인덱스 DDL, PostgreSQL 트리거·이벤트 트리거 DDL과 `DO` 블록, 쿼리 관리자의 열기·복사가 `SQLUtils.getStatementEnd`를 씀.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle 스키마 DDL(DDL 탭·Generate SQL ▸ DDL·스키마 비교)과 사용자 DDL, Oracle·GaussDB
+  패키지의 Modify·저장, Altibase 계열의 패키지·테이블·인덱스 DDL, PostgreSQL 트리거·이벤트 트리거의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·
+  다시 만들기, 쿼리 관리자의 쿼리 창에서 열기·문장 복사

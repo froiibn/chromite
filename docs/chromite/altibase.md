@@ -1486,7 +1486,7 @@ Firebird UPDATE OR INSERT 생성기에도 같은 `if`(지금은 결과가 같음
 | `AltibaseSQLDialect.makeDialectSkipTokenPredicatesImpl` | Oracle과 같은 `BLOCK_HEADER` 조건: `CREATE [OR REPLACE] FUNCTION\|PROCEDURE\|TRIGGER` 뒤의 `AS\|IS`. 외부 루틴(`AS LANGUAGE C … LIBRARY …;`)은 `BEGIN`이 없으므로 `END_BLOCK` 조건(`AS\|IS LANGUAGE`)이 그 머리를 닫는다 |
 | `AltibaseSQLDialect.isDelimiterAfterBlock` | `true`(Oracle과 같음): `END;`의 `;`가 문장에 남는다 |
 | `AltibaseSQLDialect.makeDialectSkipTokenPredicatesImpl`(2026-11-25) | 패키지 본문도 `AS\|IS`에서 머리를 연다(`BLOCK_HEADER`, 문장 머리의 `BEGIN_BLOCK` 조건을 지움). 본문의 서브프로그램은 `NESTED_BLOCK_HEADER`로 자기 머리를 열고 외부 서브프로그램은 `AS\|IS LANGUAGE`가 그 머리만 닫는다. 초기화 부분(`BEGIN … END;`)이 있는 본문이 뒤 문장을 모두 삼켰다(swing-query-commands.md "Oracle 스크립트 나누기 3") |
-| `AltibasePackage.terminated` | DDL 글의 머리가 `;`로 끝나지 않으면 붙인다(전 빌드가 `END`까지만 보내 저장된 패키지도 두 문장으로 나뉨) |
+| `AltibasePackage.terminated` | DDL 글의 머리가 `;`로 끝나지 않으면 붙인다(전 빌드가 `END`까지만 보내 저장된 패키지도 두 문장으로 나뉨). 2026-12-20부터 끝의 판단은 `SQLUtils.getStatementEnd`(주석을 뺀 코드로 보고, 줄 주석으로 끝나면 다음 줄에 `;`, 결함 519, [table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자") |
 | `AltibaseMetaModel.withoutGeneratedHeader`, `AltibaseConstants.PACKAGE_SPEC_HEADER`·`PACKAGE_BODY_HEADER` | 카탈로그 원본 맨 앞의, 이 모델이 붙이는 주석 줄(경고, 머리·본문 이름)을 한 번만 보인다(2026-11-25: 스크립트의 객체 이름 줄도, 아래 "뷰 DDL의 경고 줄") |
 
 - **트리거를 더한 이유:** 이 계열의 트리거 본문은 `AS|IS 선언부 BEGIN … END`다(Oracle 트리거는 `DECLARE`라 머리 낱말로 된다).
@@ -1890,3 +1890,7 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   (앱 변경 357, [swing-create-objects.md](swing-create-objects.md) "Altibase 계열 틀").
 - 2026-12-15 "루틴 폴더의 겹친 읽기"(앱 변경 361, `chromite/altibase-duplicate-routine-nodes`): `GenericObjectContainer`가 프로시저·패키지 목록을
   한 번만 읽음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 드라이버 계열의 루틴·패키지 폴더, SQL 완성의 루틴 후보, 스키마 비교.
+- 2026-12-20 패키지 DDL 글의 머리(`AltibasePackage.terminated`)와 테이블·인덱스 DDL(`AltibaseMetaModel.terminated`) 끝의 `;`를 `SQLUtils.getStatementEnd`로
+  (결함 519, `chromite/defect-519-driver-ddl-delimiter`, [table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). `END; -- 메모`로 끝나는 머리는 `;`를 주석 안에
+  받았고, `END` 다음 줄이 주석인 머리는 `;`가 없어 본문과 한 문장이 되었다. 시험 서버가 없어 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지·테이블·인덱스 DDL 보기, Generate SQL ▸ DDL, 스키마 DDL.

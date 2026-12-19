@@ -42,6 +42,8 @@ import com.seizia.chromite.model.qm.meta.QMMTransactionSavepointInfo;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.qm.DefaultEventFilter;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
@@ -109,7 +111,8 @@ import java.util.function.ToLongFunction;
  *     <li>트랜잭션 보기: 고른 행이 속한 트랜잭션({@code QMMTransactionInfo})의 행만 보인다. 연결 필터 대신 쓰이고 찾기 글자와 보일 종류는 그대로
  *     적용한다. 자동 커밋으로 실행한 문장은 트랜잭션이 없어 켜지지 않는다. 트랜잭션 열은 각 문장의 트랜잭션이 아직 열렸는지, 언제 커밋·롤백했는지다
  *     (트랜잭션 로그와 같은 문구).</li>
- *     <li>열기와 복사는 실행한 순서(오래된 것 먼저)로 문장을 잇는다. 둘 이상이면 끝에 구분 기호가 없는 문장에 {@code ;}를 붙인다. 쿼리 창은 첫 문장의
+ *     <li>열기와 복사는 실행한 순서(오래된 것 먼저)로 문장을 잇는다. 둘 이상이면 끝에 구분 기호가 없는 문장에 {@code ;}를 붙인다. 끝은 문장 연결의 방언으로
+ *     주석을 뺀 코드에서 보고, 줄 주석으로 끝나는 문장은 {@code ;}를 다음 줄에 둔다({@link SQLUtils#getStatementEnd}). 쿼리 창은 첫 문장의
  *     연결로 열고(지운 연결이면 연결 없이) 실행하지 않는다. 문장에 들어간 값은 기록된 그대로다(바인딩한 실행은 쿼리 관리자가 값을 넣어 적은 문장).</li>
  *     <li>정렬은 앱의 다른 표와 같은 행 정렬기다(머리글을 누를 때마다 오름차순·내림차순, 머리글의 화살표). 모델은 늘 새 행이 위이고 보기만 정렬하므로,
  *     정렬한 채 새 행이 오면 정렬한 자리에 들어가고 선택은 행으로 지킨다. 행 번호로 행을 읽는 곳(선택, 그리기)은 보기 번호를 모델 번호로 바꾼다.
@@ -135,6 +138,8 @@ import java.util.function.ToLongFunction;
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
  * - 2026-12-15 열 머리글 정렬과 목록에서 빼기(Delete, 오른쪽 클릭 메뉴): SWT Query Manager 보기에 있던 두 기능(앱 변경 356,
  *   docs/chromite/swing-query-manager.md "정렬과 목록에서 빼기")
+ * - 2026-12-20 열기·복사의 문장 끝 {@code ;}를 {@link SQLUtils#getStatementEnd}로: 주석으로 끝나는 문장은 {@code ;}가 주석 안에 들어가
+ *   다음 문장과 한 문장이 되었다 (결함 519, docs/chromite/swing-query-manager.md "열기와 복사의 문장 끝")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -676,7 +681,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
     }
 
     /**
-     * The selected statements as one text: a single statement as it ran, several ones each ended by a delimiter.
+     * The selected statements as one text: a single statement as it ran, several ones each ended by a delimiter where the script
+     * parser reads its end ({@link SQLUtils#getStatementEnd}).
      */
     @Nullable
     private String getSelectedScript() {
@@ -694,9 +700,10 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
                 script.append('\n');
             }
             script.append(query);
-            if (!query.endsWith(SQLConstants.DEFAULT_STATEMENT_DELIMITER)) {
-                script.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER);
-            }
+            // In the dialect of the statement's connection: a statement that ends with a comment gets the delimiter after the
+            // comment's line, not in the comment (the parser would join it with the next statement)
+            SQLDialect dialect = SqlEditCommands.getDialect(QueryHistoryDialog.findConnection(exec.getConnection().getContainerId()));
+            script.append(SQLUtils.getStatementEnd(dialect, query, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
             script.append('\n');
         }
         return script.toString();

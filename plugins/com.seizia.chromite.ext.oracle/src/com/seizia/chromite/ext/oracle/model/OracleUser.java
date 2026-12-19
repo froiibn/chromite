@@ -47,6 +47,10 @@ import java.util.Map;
 
 /**
  * OracleUser
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 사용자 DDL이 서버의 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 글 끝의 {@code ;}를 한 규칙으로
+ *   (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<OracleDataSource>, DBPSaveableObject, DBPRefreshableObject,
     DBPScriptObject {
@@ -235,7 +239,7 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
         )) {
             String userDDL = OracleUtils.fetchDDL(session, "USER", this.getName());
             SQLDialect sqlDialect = getDataSource().getSQLDialect();
-            OracleUtils.addDDLLine(sql, userDDL);
+            OracleUtils.addDDLLine(sql, userDDL, sqlDialect);
 
             if (getDataSource().isAtLeastV10()) {
                 SQLUtils.addMultiStatementDDL(
@@ -275,7 +279,8 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
                         session,
                         this,
                         OracleUtils.DBMSMetaGrantedObjectType.TABLESPACE_QUOTA
-                    )
+                    ),
+                    sqlDialect
                 );
 
                 appendDefaultRolesDDL(monitor, sql);

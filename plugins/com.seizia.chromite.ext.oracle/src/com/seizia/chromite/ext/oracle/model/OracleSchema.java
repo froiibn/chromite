@@ -37,6 +37,7 @@ import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructLookupCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
@@ -64,6 +65,8 @@ import java.util.stream.Collectors;
  *   (docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-20 패키지 캐시의 새로 고침이 서버에 없는 패키지에 null을 줌, Java·스케줄러 작업 캐시를 한 개체를 읽는 캐시로 바꿈
  *   (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 스키마 DDL이 개체 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 주석으로 끝나는 루틴 뒤의 {@code ;}가 주석 밖에
+ *   오게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -670,6 +673,7 @@ public class OracleSchema extends OracleGlobalObject implements
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
+        SQLDialect dialect = getDataSource().getSQLDialect();
         sql.append("-- DROP USER ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
         sql.append("CREATE USER ").append(DBUtils.getQuotedIdentifier(this)).append("\n-- IDENTIFIED BY <password>\n").append(";\n");
 
@@ -682,7 +686,7 @@ public class OracleSchema extends OracleGlobalObject implements
         if (!monitor.isCanceled()) {
             monitor.beginTask("Load data types", dataTypes.size());
             for (OracleDataType dataType : dataTypes) {
-                OracleUtils.addDDLLine(sql, dataType.getObjectDefinitionText(monitor, options));
+                OracleUtils.addDDLLine(sql, dataType.getObjectDefinitionText(monitor, options), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -701,7 +705,7 @@ public class OracleSchema extends OracleGlobalObject implements
                     continue;
                 }
                 monitor.subTask("Load table '" + tableBase.getName() + "' DDL");
-                OracleUtils.addDDLLine(sql, tableBase.getDDL(monitor, OracleDDLFormat.getCurrentFormat(getDataSource()), options));
+                OracleUtils.addDDLLine(sql, tableBase.getDDL(monitor, OracleDDLFormat.getCurrentFormat(getDataSource()), options), dialect);
                 if (monitor.isCanceled()) {
                     break;
                 }
@@ -714,7 +718,7 @@ public class OracleSchema extends OracleGlobalObject implements
             monitor.beginTask("Load procedures", procedures.size());
             for (OracleProcedureStandalone procedure : procedures) {
                 monitor.subTask(procedure.getName());
-                OracleUtils.addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options));
+                OracleUtils.addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -728,7 +732,7 @@ public class OracleSchema extends OracleGlobalObject implements
             monitor.beginTask("Load triggers", triggers.size());
             for (OracleSchemaTrigger trigger : triggers) {
                 monitor.subTask(trigger.getName());
-                OracleUtils.addDDLLine(sql, trigger.getObjectDefinitionText(monitor, options));
+                OracleUtils.addDDLLine(sql, trigger.getObjectDefinitionText(monitor, options), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -742,7 +746,7 @@ public class OracleSchema extends OracleGlobalObject implements
             monitor.beginTask("Load sequences", sequences.size());
             for (OracleSequence sequence : sequences) {
                 monitor.subTask(sequence.getName());
-                OracleUtils.addDDLLine(sql, sequence.getObjectDefinitionText(monitor, options));
+                OracleUtils.addDDLLine(sql, sequence.getObjectDefinitionText(monitor, options), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;

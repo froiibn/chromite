@@ -38,6 +38,7 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectLazy;
@@ -88,6 +89,9 @@ import java.util.regex.Pattern;
  *   (따옴표 이름은 공백·{@code $}·{@code #}로 시작하는 것도)의 수정 글에 {@code CREATE OR REPLACE}가 없어 실행이 실패했다.
  *   {@link #normalizeSourceName}은 머리의 이름만 읽고 따옴표 이름을 따옴표 없이 견줌: 본문의 중첩 루틴·주석({@code procedure x (})이나
  *   따옴표 이름의 일부를 이름으로 보고 메모리의 개체 이름을 바꿨다 (앱 변경 #283, docs/chromite/model-fixes.md "Oracle 원본 글의 이름 (앱 변경 283)")
+ * - 2026-12-20 {@link #addDDLLine}: 끝의 {@code ;}를 {@link SQLUtils#getStatementEnd}로(방언을 받음). 스키마·사용자 DDL에서 주석으로 끝나는
+ *   루틴(서버는 END 뒤의 주석을 원본 글에 둠)은 {@code ;}가 주석 안에 들어가, END 뒤에 {@code ;}가 없는 루틴은 다음 개체와 한 문장이 되었다
+ *   (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  */
 public class OracleUtils {
 
@@ -428,18 +432,18 @@ public class OracleUtils {
     }
 
     /**
-     * Appends the provided DDL statement to the given SQL buffer with proper formatting.
-     * Adds a semicolon at the end if it's not already present.
+     * Appends the provided DDL statement to the given SQL buffer with proper formatting, and the semicolon after it as
+     * {@link SQLUtils#getStatementEnd} decides: none when the code before its trailing comments ends with one, on a line of its
+     * own when the DDL ends inside a line comment (a routine the server keeps with the comment after its END).
      *
      * @param sql the StringBuilder to append the DDL to
      * @param ddl the DDL string to append; if null or empty, nothing is added
+     * @param dialect the DDL's dialect, for its comments and quotes
      */
-    public static void addDDLLine(@NotNull StringBuilder sql, @Nullable String ddl) {
+    public static void addDDLLine(@NotNull StringBuilder sql, @Nullable String ddl, @NotNull SQLDialect dialect) {
         if (CommonUtils.isNotEmpty(ddl)) {
             sql.append("\n").append(ddl);
-            if (!ddl.endsWith(";")) {
-                sql.append(";");
-            }
+            sql.append(SQLUtils.getStatementEnd(dialect, ddl, SQLConstants.DEFAULT_STATEMENT_DELIMITER, "\n"));
             sql.append("\n");
         }
     }
