@@ -29,6 +29,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.meta.IPropertyValueValidator;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -38,6 +39,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSequence;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
@@ -61,6 +63,12 @@ import java.util.function.Predicate;
  * 값이 바뀌므로 정의를 만들 때마다 {@code LAST_NUMBER}를 서버에서 다시 읽는다(목록을 읽은 때의 값이면 그 뒤에 나간 값을 다시 냄). 새 시퀀스
  * (만들기)는 그 값이 없어 전처럼 {@code START WITH}를 쓰지 않는다(Oracle은 MINVALUE에서, 내림차순은 MAXVALUE에서 시작).
  *
+ * 설계: {@code KEEP}·{@code SCALE}({@code EXTEND})·{@code SESSION}은 Oracle 자신의 DDL(DBMS_METADATA의 시퀀스 스타일시트)과 같이 늘 켜짐·꺼짐을
+ * 모두 쓴다({@code NOKEEP}·{@code NOSCALE}·{@code GLOBAL}). 쓰지 않으면 다시 만든 시퀀스가 기본값이 되어 {@code SCALE} 시퀀스는 다른 모양의 값을,
+ * {@code SESSION} 시퀀스는 세션 사이에 이어지는 값을 낸다. 값은 시퀀스 목록({@code s.*})에 그 열이 있을 때만 읽고, 없는 서버(그 절이 없는 옛 버전)에서는
+ * null이라 절을 쓰지 않고 속성도 보이지 않는다. {@code SHARD}는 쓰지 않는다: DBMS_METADATA도 기본으로 쓰지 않고, 샤딩 DDL이 꺼진 곳에서는
+ * {@code SHARD}·{@code NOSHARD} 모두 ORA-02511로 거절된다.
+ *
  * 변경 이력:
  * - 2026-11-08 ALTER SEQUENCE는 바뀐 절만 적음(전에는 MINVALUE·MAXVALUE·CYCLE·CACHE·ORDER를 늘 다시 적어 ORA-04007),
  *   CREATE와 ALTER 문을 나눔 (docs/chromite/model-fixes.md "Oracle ALTER SEQUENCE")
@@ -69,6 +77,9 @@ import java.util.function.Predicate;
  * - 2026-12-20 데이터베이스에 있는 시퀀스의 DDL에 {@code START WITH <LAST_NUMBER>}를 씀(정의를 만들 때 서버에서 다시 읽음). 전에는 그 절이
  *   없어 DDL로 다시 만든 시퀀스가 처음 값에서 시작했고, 옮긴 데이터 뒤에 넣는 행이 키 중복(ORA-00001)으로 실패했다
  *   (결함 555, docs/chromite/model-fixes.md "Oracle 시퀀스 DDL의 START WITH")
+ * - 2026-12-20 DDL에 {@code KEEP}·{@code SCALE}({@code EXTEND})·{@code SESSION}을 씀(서버에 그 열이 있을 때만), 그 속성을 Properties에서 보고
+ *   바꿈(ALTER는 바뀐 절만). 전에는 DDL로 다시 만든 시퀀스가 {@code NOKEEP}·{@code NOSCALE}·{@code GLOBAL}이 되었다
+ *   (결함 557, docs/chromite/model-fixes.md "Oracle 시퀀스 DDL의 KEEP·SCALE·SESSION")
  */
 public class OracleSequence extends OracleSchemaObject implements DBSSequence, DBPScriptObject, DBSTypedObjectEx2 {
 
@@ -79,6 +90,10 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     private static final String PROP_CYCLE = "cycle"; //$NON-NLS-1$
     private static final String PROP_CACHE_SIZE = "cacheSize"; //$NON-NLS-1$
     private static final String PROP_ORDER = "order"; //$NON-NLS-1$
+    private static final String PROP_KEEP = "keep"; //$NON-NLS-1$
+    private static final String PROP_SCALE = "scale"; //$NON-NLS-1$
+    private static final String PROP_EXTEND = "extend"; //$NON-NLS-1$
+    private static final String PROP_SESSION = "session"; //$NON-NLS-1$
 
     private BigDecimal minValue;
     private BigDecimal maxValue;
@@ -87,6 +102,15 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     private BigDecimal lastValue;
     private boolean flagCycle;
     private boolean flagOrder;
+    // Null where the server's sequence list has no such column (and a new sequence): no clause, no property
+    @Nullable
+    private Boolean flagKeep;
+    @Nullable
+    private Boolean flagScale;
+    @Nullable
+    private Boolean flagExtend;
+    @Nullable
+    private Boolean flagSession;
     @Nullable
     private String identityOf;
 
@@ -104,7 +128,7 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         this.flagOrder = false;
     }
 
-    public OracleSequence(OracleSchema schema, ResultSet dbResult)
+    public OracleSequence(OracleSchema schema, ResultSet dbResult) throws SQLException
     {
         super(schema, JDBCUtils.safeGetString(dbResult, "SEQUENCE_NAME"), true);
         this.minValue = JDBCUtils.safeGetBigDecimal(dbResult, "MIN_VALUE");
@@ -114,7 +138,26 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         this.lastValue = JDBCUtils.safeGetBigDecimal(dbResult, "LAST_NUMBER");
         this.flagCycle = JDBCUtils.safeGetBoolean(dbResult, "CYCLE_FLAG", OracleConstants.RESULT_YES_VALUE);
         this.flagOrder = JDBCUtils.safeGetBoolean(dbResult, "ORDER_FLAG", OracleConstants.RESULT_YES_VALUE);
+        this.flagKeep = readFlag(dbResult, "KEEP_VALUE");
+        this.flagScale = readFlag(dbResult, "SCALE_FLAG");
+        this.flagExtend = readFlag(dbResult, "EXTEND_FLAG");
+        this.flagSession = readFlag(dbResult, "SESSION_FLAG");
         this.identityOf = JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_IDENTITY_OF);
+    }
+
+    /**
+     * A Y/N column of the sequence list ({@code s.*}), or null when the server's dictionary view has no such column: the
+     * clause it stands for does not exist there (DBMS_METADATA writes KEEP and SESSION from 12.1 on, SCALE from 12.2 on).
+     */
+    @Nullable
+    private static Boolean readFlag(@NotNull ResultSet dbResult, @NotNull String column) throws SQLException {
+        ResultSetMetaData metaData = dbResult.getMetaData();
+        for (int i = 1; i <= metaData.getColumnCount(); i++) {
+            if (column.equalsIgnoreCase(metaData.getColumnLabel(i))) {
+                return OracleConstants.RESULT_YES_VALUE.equals(dbResult.getString(i));
+            }
+        }
+        return null;
     }
 
     public OracleDataType getValueType() {
@@ -220,6 +263,49 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         return identityOf;
     }
 
+    @Nullable
+    @Property(updatable = true, visibleIf = KeepVisibility.class, order = 10)
+    public Boolean getKeep() {
+        return flagKeep;
+    }
+
+    public void setKeep(@Nullable Boolean keep) {
+        this.flagKeep = keep;
+    }
+
+    @Nullable
+    @Property(updatable = true, visibleIf = ScaleVisibility.class, order = 11)
+    public Boolean getScale() {
+        return flagScale;
+    }
+
+    public void setScale(@Nullable Boolean scale) {
+        this.flagScale = scale;
+    }
+
+    /**
+     * EXTEND of a scalable sequence (Oracle writes and keeps it only with SCALE: NOSCALE clears it).
+     */
+    @Nullable
+    @Property(updatable = true, visibleIf = ExtendVisibility.class, order = 12)
+    public Boolean getExtend() {
+        return flagExtend;
+    }
+
+    public void setExtend(@Nullable Boolean extend) {
+        this.flagExtend = extend;
+    }
+
+    @Nullable
+    @Property(updatable = true, visibleIf = SessionVisibility.class, order = 13)
+    public Boolean getSession() {
+        return flagSession;
+    }
+
+    public void setSession(@Nullable Boolean session) {
+        this.flagSession = session;
+    }
+
     /**
      * CREATE SEQUENCE with every clause (new sequences and the DDL view). A sequence of the database starts with its last
      * number ({@code LAST_NUMBER}), as Oracle's own DDL writes it, so that the sequence made from it does not give again the
@@ -246,13 +332,16 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         appendCycle(sb);
         appendCache(sb);
         appendOrder(sb);
+        appendKeep(sb);
+        appendScale(sb);
+        appendSession(sb);
 
         return sb.toString();
     }
 
     /**
      * ALTER SEQUENCE with the clauses of the changed properties only, or {@code null} when none of them has a clause
-     * here (the last value has no ALTER clause here).
+     * here (the last value has no ALTER clause here). A change of EXTEND writes it with SCALE, the only place Oracle takes it.
      * Oracle validates every clause of the statement against the sequence's current value, so restating an unchanged
      * clause can fail: 23ai rejects the unchanged MINVALUE of a sequence that was never used (ORA-04007).
      *
@@ -279,6 +368,15 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         if (changed.test(PROP_ORDER)) {
             appendOrder(clauses);
         }
+        if (changed.test(PROP_KEEP)) {
+            appendKeep(clauses);
+        }
+        if (changed.test(PROP_SCALE) || changed.test(PROP_EXTEND)) {
+            appendScale(clauses);
+        }
+        if (changed.test(PROP_SESSION)) {
+            appendSession(clauses);
+        }
         if (clauses.isEmpty()) {
             return null;
         }
@@ -299,6 +397,25 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
 
     private void appendOrder(@NotNull StringBuilder sb) {
         sb.append(isOrder() ? "ORDER " : "NOORDER ");
+    }
+
+    private void appendKeep(@NotNull StringBuilder sb) {
+        if (flagKeep != null) {
+            sb.append(flagKeep ? "KEEP " : "NOKEEP ");
+        }
+    }
+
+    private void appendScale(@NotNull StringBuilder sb) {
+        if (flagScale != null) {
+            // As DBMS_METADATA: EXTEND or NOEXTEND only after SCALE (NOSCALE EXTEND is ORA-64600)
+            sb.append(!flagScale ? "NOSCALE " : Boolean.TRUE.equals(flagExtend) ? "SCALE EXTEND " : "SCALE NOEXTEND ");
+        }
+    }
+
+    private void appendSession(@NotNull StringBuilder sb) {
+        if (flagSession != null) {
+            sb.append(flagSession ? "SESSION " : "GLOBAL ");
+        }
     }
 
     @NotNull
@@ -379,6 +496,36 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         @Override
         public String getTypeName() {
             return OracleSequence.this.getName();
+        }
+    }
+
+    // The flag properties show where the server has the flag (see readFlag), EXTEND only with SCALE
+
+    public static class KeepVisibility implements IPropertyValueValidator<OracleSequence, Object> {
+        @Override
+        public boolean isValidValue(@NotNull OracleSequence object, @Nullable Object value) {
+            return object.flagKeep != null;
+        }
+    }
+
+    public static class ScaleVisibility implements IPropertyValueValidator<OracleSequence, Object> {
+        @Override
+        public boolean isValidValue(@NotNull OracleSequence object, @Nullable Object value) {
+            return object.flagScale != null;
+        }
+    }
+
+    public static class ExtendVisibility implements IPropertyValueValidator<OracleSequence, Object> {
+        @Override
+        public boolean isValidValue(@NotNull OracleSequence object, @Nullable Object value) {
+            return Boolean.TRUE.equals(object.flagScale) && object.flagExtend != null;
+        }
+    }
+
+    public static class SessionVisibility implements IPropertyValueValidator<OracleSequence, Object> {
+        @Override
+        public boolean isValidValue(@NotNull OracleSequence object, @Nullable Object value) {
+            return object.flagSession != null;
         }
     }
 

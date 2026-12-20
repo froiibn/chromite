@@ -73,7 +73,8 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
 - 구체화된 뷰 로그(`MLOG$_…` 테이블)는 테이블로 쓰이고, 로그 자체(`CREATE MATERIALIZED VIEW LOG`)는 쓰지 않는다.
 - DB 링크, Java 원본·클래스, 큐, 작업·스케줄러, 다른 스키마의 테이블에 건 이 스키마의 트리거(그 테이블의 DDL에 나온다)는 쓰지 않는다.
 - 시퀀스 DDL은 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로(시퀀스의 DDL 탭과 같음, `DBMS_METADATA`와 같은 값) 새 시퀀스는 원본이 DDL을 만든 때의 값에서
-  이어 간다. `KEEP`·`SCALE`·`SESSION` 절은 쓰지 않는다([model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH").
+  이어 간다. `KEEP`·`SCALE`(`EXTEND`)·`SESSION`도 원본대로 쓰고 `SHARD`는 쓰지 않는다([model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH",
+  "Oracle 시퀀스 DDL의 KEEP·SCALE·SESSION").
 - 사용자 머리(`CREATE USER` 뒤의 비밀번호 자리 주석)는 그대로는 실행되지 않는다(비밀번호를 쓰지 않는다). 개체 부분은 이미 있는 사용자에 실행한다.
 - 개체 부분은 그 스키마의 사용자로, 또는 현재 스키마를 그 스키마로 둔 세션(`ALTER SESSION SET CURRENT_SCHEMA`)에서 실행한다. 테이블 DDL의
   트리거(`DBMS_METADATA`)는 `ON` 뒤의 테이블 이름을 만든 사람이 쓴 대로(스키마 없이) 두어, 다른 현재 스키마에서는 ORA-00942로 실패한다. 뷰 질의와
@@ -93,3 +94,4 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
   읽지 못한 의존·테이블 순서는 주석 한 줄(결함 553)
 - 2026-12-20 시퀀스 DDL이 `START WITH <LAST_NUMBER>`를 씀, 옵션 없는 테이블 DDL도 외래 키를 따로 씀(결함 555): "이 순서로 풀리지 않는 것"의 시퀀스 줄과
   "옵션"을 고침
+- 2026-12-20 시퀀스 DDL이 `KEEP`·`SCALE`(`EXTEND`)·`SESSION`을 씀(결함 557): "이 순서로 풀리지 않는 것"의 시퀀스 줄을 고침
