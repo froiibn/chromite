@@ -22,10 +22,10 @@ import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNodeKind;
 import com.seizia.chromite.model.impl.plan.AbstractExecutionPlanNode;
 import com.seizia.chromite.model.meta.Property;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.StringJoiner;
 
 /**
@@ -40,6 +40,10 @@ import java.util.StringJoiner;
  * - 2026-11-06 속성 이름을 번들 지역화(OSGI-INF/l10n/bundle*.properties의 meta 키)로 옮김(OS 언어를 따름)
  * - 2026-11-07 경고({@link Warning}), 누락 인덱스({@link MissingIndex}), 예상 실행 수: 그래픽 계획의 배지·머리말과 예상/실제 행 비교
  *   (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
+ * - 2026-12-21 노드 종류를 연산 이름에 든 낱말로 정해 Index Seek·Clustered Index Seek가 인덱스 읽기가 아니었고, Hash Match의 Union과
+ *   Flow Distinct는 AGGREGATE, Inserted Scan·Deleted Scan은 MODIFY, Table Merge·Clustered Index Merge는 DEFAULT, 문장은 모두 SELECT였다.
+ *   PhysicalOp(문장은 StatementType) 값 전체로, 한 연산이 다른 일을 하는 곳만 LogicalOp 값 전체로 정함(결함 640,
+ *   docs/chromite/model-fixes.md "SQL Server 계획 노드의 종류")
  */
 public class SQLServerPlanNode extends AbstractExecutionPlanNode implements DBCPlanCostNode {
 
@@ -135,31 +139,64 @@ public class SQLServerPlanNode extends AbstractExecutionPlanNode implements DBCP
         this.logicalOp = logicalOp;
     }
 
+    /**
+     * The kind of the operator, by the whole PhysicalOp value SQL Server writes in the showplan, and by the whole
+     * LogicalOp value where one physical operator does different work: Hash Match joins, aggregates, removes duplicates
+     * or makes a union, Merge Join joins or makes a union, Sort sorts or removes duplicates. The names share words
+     * ("Index" in Index Seek and Index Insert, "Insert" in Inserted Scan, "Merge" in Merge Join and Table Merge), so a
+     * word found in a name gives another operator's kind. A statement node's kind is its whole StatementType.
+     */
     @NotNull
     @Override
     public DBCPlanNodeKind getNodeKind() {
         if (statement) {
-            return DBCPlanNodeKind.SELECT;
+            return switch (physicalOp) {
+                case "SELECT" -> DBCPlanNodeKind.SELECT; //$NON-NLS-1$
+                // SELECT ... INTO creates the table and writes the rows into it
+                case "INSERT", "UPDATE", "DELETE", "MERGE", "SELECT INTO" -> DBCPlanNodeKind.MODIFY; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                default -> DBCPlanNodeKind.DEFAULT;
+            };
         }
-        String op = physicalOp.toLowerCase(Locale.ENGLISH);
-        if (op.equals("table scan") || op.equals("clustered index scan")) { //$NON-NLS-1$ //$NON-NLS-2$
-            // A full scan of the table (the clustered index is the table)
-            return DBCPlanNodeKind.TABLE_SCAN;
-        } else if (op.endsWith("index scan")) { //$NON-NLS-1$
-            return DBCPlanNodeKind.INDEX_SCAN;
-        } else if (op.contains("join") || op.equals("nested loops") || (op.equals("hash match") && logicalOp != null //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            && logicalOp.toLowerCase(Locale.ENGLISH).contains("join"))) { //$NON-NLS-1$
-            return DBCPlanNodeKind.JOIN;
-        } else if (op.contains("sort")) { //$NON-NLS-1$
-            return DBCPlanNodeKind.SORT;
-        } else if (op.contains("aggregate") || op.equals("hash match")) { //$NON-NLS-1$ //$NON-NLS-2$
-            return DBCPlanNodeKind.AGGREGATE;
-        } else if (op.equals("filter")) { //$NON-NLS-1$
-            return DBCPlanNodeKind.FILTER;
-        } else if (op.contains("insert") || op.contains("update") || op.contains("delete")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            return DBCPlanNodeKind.MODIFY;
-        }
-        return DBCPlanNodeKind.DEFAULT;
+        String logical = CommonUtils.notEmpty(logicalOp);
+        return switch (physicalOp) {
+            // A heap, a clustered index (it is the table) or a remote object read whole
+            case "Table Scan", "Clustered Index Scan", "Remote Scan" -> DBCPlanNodeKind.TABLE_SCAN; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "Index Scan", "Index Seek", "Clustered Index Seek", "Remote Index Scan", "Remote Index Seek", "Vector Index Seek" -> //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                DBCPlanNodeKind.INDEX_SCAN;
+            // The logical operation says whether the scanned columnstore index is the table (clustered) or not
+            case "Columnstore Index Scan" -> //$NON-NLS-1$
+                "Clustered Index Scan".equals(logical) ? DBCPlanNodeKind.TABLE_SCAN : DBCPlanNodeKind.INDEX_SCAN; //$NON-NLS-1$
+            case "Nested Loops", "Adaptive Join" -> DBCPlanNodeKind.JOIN; //$NON-NLS-1$ //$NON-NLS-2$
+            case "Merge Join" -> switch (logical) { //$NON-NLS-1$
+                case "Union", "Concatenation" -> DBCPlanNodeKind.UNION; //$NON-NLS-1$ //$NON-NLS-2$
+                default -> DBCPlanNodeKind.JOIN;
+            };
+            case "Hash Match" -> switch (logical) { //$NON-NLS-1$
+                case "Inner Join", "Left Outer Join", "Right Outer Join", "Full Outer Join", "Left Semi Join", "Right Semi Join", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+                    "Left Anti Semi Join", "Right Anti Semi Join", "Cross Join" -> DBCPlanNodeKind.JOIN; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                case "Aggregate", "Partial Aggregate" -> DBCPlanNodeKind.AGGREGATE; //$NON-NLS-1$ //$NON-NLS-2$
+                case "Distinct", "Flow Distinct" -> DBCPlanNodeKind.SET; //$NON-NLS-1$ //$NON-NLS-2$
+                case "Union" -> DBCPlanNodeKind.UNION; //$NON-NLS-1$
+                default -> DBCPlanNodeKind.HASH;
+            };
+            // Distinct Sort removes duplicates while it sorts
+            case "Sort" -> "Distinct Sort".equals(logical) ? DBCPlanNodeKind.SET : DBCPlanNodeKind.SORT; //$NON-NLS-1$ //$NON-NLS-2$
+            case "Stream Aggregate", "Window Aggregate" -> DBCPlanNodeKind.AGGREGATE; //$NON-NLS-1$ //$NON-NLS-2$
+            // Bitmap filters the rows of the other join input early, like Oracle's JOIN FILTER
+            case "Filter", "Bitmap" -> DBCPlanNodeKind.FILTER; //$NON-NLS-1$ //$NON-NLS-2$
+            case "Concatenation", "Union", "Union All" -> DBCPlanNodeKind.UNION; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            // Spools keep their input's rows (or only their count) in a worktable to read them again
+            case "Table Spool", "Index Spool", "Row Count Spool" -> DBCPlanNodeKind.MATERIALIZE; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "Table-valued function" -> DBCPlanNodeKind.FUNCTION; //$NON-NLS-1$
+            // Put writes into an external table
+            case "Insert", "Update", "Delete", "Table Insert", "Table Update", "Table Delete", "Table Merge", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+                "Clustered Index Insert", "Clustered Index Update", "Clustered Index Delete", "Clustered Index Merge", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "Clustered Update", "Index Insert", "Index Update", "Index Delete", "Online Index Insert", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                "Columnstore Index Insert", "Columnstore Index Update", "Columnstore Index Delete", "Columnstore Index Merge", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "Remote Insert", "Remote Update", "Remote Delete", "Put" -> DBCPlanNodeKind.MODIFY; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            // Key Lookup and RID Lookup read single rows an index found; Inserted Scan and Deleted Scan read a trigger's rows
+            default -> DBCPlanNodeKind.DEFAULT;
+        };
     }
 
     @Nullable

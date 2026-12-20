@@ -2109,6 +2109,56 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   서버 문장 로그의 `SET search_path`에는 스키마 이름만 있었다.
 - 남은 것: 다른 데이터베이스 노드에서 연 쿼리 창은 연결한 데이터베이스에서 열린다(일반 모델은 데이터베이스마다 연결을 열지 않음, 전용 모델을 쓰면 된다).
 
+## SQL Server 계획 노드의 종류 (2026-12-21, 결함 640)
+
+결함 636에서 찾은 것(`chromite/defect-640-mssql-plan-node-kinds`). 노드 종류(`DBCPlanNodeKind`)가 쓰이는 곳은 "Altibase 계열 계획 노드의
+종류"와 같다. SQL Server 계획기는 계획 파일 저장(`DBCQueryPlannerSerializable`)을 주지 않아(원문 저장은 showplan XML) 저장한 파일에 `kind`가
+남지 않으므로, 보이는 곳은 계획 표의 행 바탕색(테이블 전체 읽기는 오류 색, 인덱스 읽기는 경고 색)이다.
+
+- 근본 원인: `SQLServerPlanNode.getNodeKind`가 PhysicalOp를 소문자로 바꿔 낱말이 들었는지(`contains("join")`, `"sort"`, `"aggregate"`,
+  `"insert"`, `"update"`, `"delete"`)와 끝말(`endsWith("index scan")`)로 종류를 정했고, 문장 노드는 모두 SELECT였다.
+  - Index Seek·Clustered Index Seek가 DEFAULT라 인덱스 읽기 색이 칠해지지 않았다(인덱스 읽기는 Scan만 INDEX_SCAN).
+  - Hash Match의 Union과 Flow Distinct가 AGGREGATE(Hash Match에서 조인이 아니면 모두 집계), Merge Join의 Union이 JOIN, Sort의 Distinct Sort가
+    SORT였다.
+  - 트리거 계획의 Inserted Scan·Deleted Scan이 MODIFY("insert"·"delete"가 들어서), Table Merge·Clustered Index Merge가 DEFAULT("merge" 규칙이
+    없음)였다. Concatenation, Table Spool·Index Spool, Table-valued function, Bitmap도 DEFAULT였다.
+  - INSERT·UPDATE·DELETE·MERGE·SELECT INTO 문장 노드가 SELECT였다.
+- 고친 것(ext.mssql `SQLServerPlanNode`): 서버가 쓴 PhysicalOp 값 전체로 종류를 정하고, 한 물리 연산이 다른 일을 하는 곳만 LogicalOp 값
+  전체로 나눈다. 문장 노드는 StatementType 값 전체로 정한다. 근거는 Microsoft의 "Showplan Logical and Physical Operators Reference"와 SQL Server
+  2022 showplan 스키마(`showplanxml.xsd`의 `PhysicalOpType`·`LogicalOpType`)이고, Oracle·PostgreSQL·Altibase의 같은 연산과 맞췄다.
+  - 문장: SELECT는 SELECT, INSERT·UPDATE·DELETE·MERGE·SELECT INTO(테이블을 만들고 행을 쓴다)는 MODIFY, 나머지(COND, ASSIGN, DECLARE 들)는
+    DEFAULT.
+  - TABLE_SCAN: Table Scan, Clustered Index Scan(클러스터형 인덱스가 테이블이다. 클러스터형 columnstore 읽기도 SQL Server 2022는 이 이름으로
+    쓴다), Remote Scan. Columnstore Index Scan은 LogicalOp가 Clustered Index Scan이면 TABLE_SCAN, 아니면 INDEX_SCAN.
+  - INDEX_SCAN: Index Scan, Index Seek, Clustered Index Seek, Remote Index Scan, Remote Index Seek, Vector Index Seek.
+  - JOIN: Nested Loops, Adaptive Join, Merge Join(LogicalOp가 Union·Concatenation이면 UNION), Hash Match의 조인(Inner·Left Outer·Right Outer·
+    Full Outer·Left Semi·Right Semi·Left Anti Semi·Right Anti Semi·Cross Join).
+  - Hash Match의 나머지: Aggregate·Partial Aggregate는 AGGREGATE, Distinct·Flow Distinct는 SET, Union은 UNION, 그 밖은 HASH.
+  - SORT: Sort(Distinct Sort는 SET, Oracle의 SORT UNIQUE와 같다). AGGREGATE: Stream Aggregate, Window Aggregate(문서가 Aggregate 논리 연산의
+    구현으로 적는다).
+  - FILTER: Filter, Bitmap(조인 상대 입력의 행을 미리 거른다, Oracle의 JOIN FILTER와 같다). UNION: Concatenation, Union, Union All.
+  - MATERIALIZE: Table Spool, Index Spool, Row Count Spool(입력 행이나 그 수를 작업 테이블에 담아 다시 읽는다). FUNCTION: Table-valued function.
+  - MODIFY: Insert, Update, Delete, Table Insert·Update·Delete·Merge, Clustered Index Insert·Update·Delete·Merge, Clustered Update, Index
+    Insert·Update·Delete, Online Index Insert, Columnstore Index Insert·Update·Delete·Merge, Remote Insert·Update·Delete, Put(외부 테이블에 씀).
+  - DEFAULT: 나머지(Key Lookup·RID Lookup은 인덱스가 찾은 행 하나씩을 읽으므로 Oracle의 TABLE ACCESS BY INDEX ROWID·Altibase의 RID SCAN과
+    같다. Inserted Scan·Deleted Scan, Window Spool(Oracle의 WINDOW BUFFER와 같다), Compute Scalar, Constant Scan, Top, Assert, Segment,
+    Sequence Project, Sequence, Parallelism, Split, Collapse, Merge Interval 들).
+- Sybase(SAP ASE): 계획기가 없다. 전용 SQL Server 계획기는 견본 URL이 `:sqlserver`인 드라이버에만 붙고(`SQLServerQueryPlanner.isSupported`),
+  Sybase jTDS·jConnect 드라이버와 일반 공급자의 Sybase 항목은 일반 메타 모델이라 계획기를 주지 않는다(`GenericMetaModel.getQueryPlanner`가 null).
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드로 계획 표와 노드를 읽음): SQL Server 2022(호환성 수준 160)의 시험 데이터베이스에서 힙, 클러스터형
+  테이블, 클러스터형·비클러스터형 columnstore, 트리거, 다중 문 표 함수로 예상 계획(Ctrl+L)과 실제 계획 토글의 계획을 만들어 노드마다
+  PhysicalOp, LogicalOp, 종류를 고치기 전과 뒤에 찍었다. 나온 연산: Table Scan, Clustered Index Scan·Seek, Index Scan·Seek, Key Lookup, RID
+  Lookup, Nested Loops, Hash Match(조인 네 가지, Aggregate, Partial Aggregate, Union, Flow Distinct), Merge Join(Inner Join, Right Outer Join, Union),
+  Adaptive Join, Sort(Sort, Distinct Sort, TopN Sort), Stream Aggregate, Window Aggregate, Filter, Bitmap, Concatenation, Compute Scalar, Top,
+  Constant Scan, Index Spool·Table Spool(Lazy Spool), Window Spool, Assert, Segment, Sequence Project, Sequence, Parallelism, Table-valued
+  function, Split, Collapse, Inserted Scan·Deleted Scan, Table·Clustered Index의 Insert·Update·Delete·Merge와 INSERT·UPDATE·DELETE·MERGE·
+  SELECT INTO 문장. 나무 모양과 다른 열은 같고 종류만 위 목록대로 바뀌었으며, 고친 뒤 Index Seek·Clustered Index Seek 행이 경고 색으로
+  칠해진다. 실제 계획도 예상 계획과 종류가 같다.
+- 서버에서 보지 못한 것: Columnstore Index Scan·Columnstore Index Insert 같은 Columnstore 이름(SQL Server 2022는 columnstore 읽기와 쓰기를
+  Clustered Index·Index 이름과 Storage 속성으로 쓴다), Remote 연산(연결된 서버), Row Count Spool, Online Index Insert, Clustered Update, Put,
+  Vector Index Seek(SQL Server 2025), Hash Match의 Distinct·Full Outer Join·Cross Join, Merge Join의 Concatenation은 문서와 스키마의 이름으로만
+  정했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2410,3 +2460,8 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   (전: 스키마 비교 스크립트 창과 스키마에서 연 창이 `SET search_path = "postgres"`, 목록이 데이터베이스만 보여 줌). PostgreSQL 17에서 확인.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 PostgreSQL·HSQLDB·Vertica·H2 연결의 쿼리 창 데이터베이스 고르기 목록, "기본값으로 설정",
   개체에서 연 쿼리 창, 스키마 비교 스크립트 창, 새 쿼리 창과 다시 연결 뒤의 세션 스키마
+- 2026-12-21 "SQL Server 계획 노드의 종류"(결함 640, `chromite/defect-640-mssql-plan-node-kinds`): PhysicalOp(문장은 StatementType) 값
+  전체로, Hash Match·Merge Join·Sort·Columnstore Index Scan은 LogicalOp 값 전체로 계획 노드의 종류를 정함(전: 이름에 든 낱말로 정해 Index Seek·
+  Clustered Index Seek가 인덱스 읽기가 아니었고 Hash Match의 Union·Flow Distinct가 AGGREGATE, Inserted Scan·Deleted Scan이 MODIFY, Table Merge·
+  Clustered Index Merge가 DEFAULT, 문장이 모두 SELECT). Sybase는 계획기가 없음을 적음. SQL Server 2022에서 앱으로 확인. 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: SQL Server 연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글)
