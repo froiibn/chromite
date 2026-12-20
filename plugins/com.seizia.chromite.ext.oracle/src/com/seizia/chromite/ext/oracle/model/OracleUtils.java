@@ -35,6 +35,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
@@ -75,6 +76,14 @@ import java.util.regex.Pattern;
  * 원본 글(ALL_SOURCE, CREATE 문)의 개체 이름은 {@link #SOURCE_IDENTIFIER}로 알아본다: Oracle이 쓰는 그대로(따옴표 이름은 {@code "}만 빼고
  * 아무 글자, 따옴표 없는 이름은 DB 문자 집합의 글자·숫자·{@code _ $ #}). Java의 {@code \w}는 ASCII만이라 한글 이름을 놓쳤다.
  *
+ * {@link #getSource}가 원본 보기에서 줄을 하나도 얻지 못하면 카탈로그({@code ALL_OBJECTS})로 가른다. 개체(패키지·형식은 명세)가 없으면 목록을
+ * 읽은 뒤 지워진 것이라 "… not found" 오류다. 있으면 전처럼 null(본문 없는 패키지·형식, 이 계정이 읽지 못하는 원본)이다. 이 답을 정의로
+ * 돌려주는 독립 루틴·트리거·형식·패키지의 DDL 탭이 지운 개체에서 오류 없이 비었다.
+ *
+ * 테이블 DDL의 의존 부분(인덱스·제약·외래 키·트리거·권한·열 설명)과 사용자 DDL의 권한은 읽지 못하면 그 자리에 한 줄 주석
+ * ({@link #makeReadErrorComment})을 쓰고 나머지를 이어 쓴다(공통 테이블 DDL의 규칙). {@code ORA-31608}은 {@code DBMS_METADATA}가 그 종류의
+ * 의존 개체·권한이 없다고 하는 답이라 빈 글이다.
+ *
  * 변경 이력:
  * - 2026-11-08 {@link #quotePassword} 추가: 암호 바꾸기·새 스키마의 암호 따옴표 처리 (docs/chromite/password-handling.md)
  * - 2026-11-22 {@link #getDDL}: 취소면 {@link DBInterruptedException}(대신 만들지 않음), 대신 만든 테이블 DDL에 서버 오류와
@@ -95,6 +104,10 @@ import java.util.regex.Pattern;
  * - 2026-12-20 {@link #getDDL}: {@code DBMS_METADATA}가 글을 주지 않으면 {@code -- EMPTY DDL} 대신 "definition not found" 오류. 그 글을 받은
  *   뷰·구체화된 뷰는 정의로 두어 새로 고치기 전까지 DDL로 남았다. {@link #getSource}: 원본 글이 없는 종류(뷰·구체화된 뷰)는 자리 글 대신 오류
  *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
+ * - 2026-12-20 {@link #getSource}: 줄이 없고 카탈로그에 개체가 없으면 null 대신 "… not found" 오류. 의존 DDL 읽기
+ *   ({@code invokeDBMSMetadataGetDependentDDL}, 인덱스, 열 설명)가 오류를 디버그 로그에만 남기고 빈 글을 돌려주던 것을 한 줄 주석으로,
+ *   {@link #invokeDBMSMetadataGetGrantedDDL}은 오류를 올림({@code ORA-31608}은 전처럼 빈 글) (결함 544,
+ *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  */
 public class OracleUtils {
 
@@ -301,12 +314,25 @@ public class OracleUtils {
     }
 
     private enum DBMSMetaDependentObjectType {
-        INDEX,
-        CONSTRAINT,
-        REF_CONSTRAINT,
-        TRIGGER,
-        OBJECT_GRANT
+        INDEX("Indexes"),
+        CONSTRAINT("Constraints"),
+        REF_CONSTRAINT("Foreign keys"),
+        TRIGGER("Triggers"),
+        OBJECT_GRANT("Permissions");
+
+        // The part's name in the comment written when it can't be read
+        private final String part;
+
+        DBMSMetaDependentObjectType(String part) {
+            this.part = part;
+        }
     }
+
+    /**
+     * DBMS_METADATA's error for "no object of this type": its {@code GET_DEPENDENT_DDL} and {@code GET_GRANTED_DDL} answer so
+     * when there is no dependent object or grant of the type (a table without grants, a user without roles).
+     */
+    private static final int ERROR_NO_OBJECT_OF_TYPE = 31608;
 
     private static String invokeDBMSMetadataGetDependentDDL(JDBCSession session, OracleSchema schema, OracleTableBase object, DBMSMetaDependentObjectType dependentObjectType) {
         String ddl = "";
@@ -321,12 +347,34 @@ public class OracleUtils {
                     ddl = "\n\n" + dbResult.getString(1).trim();
                 }
             }
-        } catch (Exception e) {
-            // No dependent index DDL or something went wrong
-            log.debug("Error reading dependent DDL '" + dependentObjectType +
-                "' for '" + object.getFullyQualifiedName(DBPEvaluationContext.DDL) + "': " + e.getMessage());
+        } catch (SQLException e) {
+            if (e.getErrorCode() == ERROR_NO_OBJECT_OF_TYPE) {
+                return "";
+            }
+            return "\n\n" + makeDependentReadError(object, dependentObjectType.part, e);
         }
         return ddl;
+    }
+
+    /**
+     * The one-line comment written in place of a part of an object's DDL that could not be read (the rule of the generic
+     * table DDL): the DDL shows what is missing and why, the parts after it are still written. The part was only logged
+     * before, and the DDL looked complete without it.
+     */
+    @NotNull
+    private static String makeDependentReadError(@NotNull DBSObject object, @NotNull String part, @NotNull SQLException error) {
+        log.debug("Can't read " + part + " of the DDL of " + DBUtils.getObjectFullName(object, DBPEvaluationContext.DDL), error);
+        return makeReadErrorComment(object.getDataSource(), part, new DBDatabaseException(error, object.getDataSource()));
+    }
+
+    /**
+     * The one-line comment of a part of a DDL that could not be read: {@code -- part: SQL Error [number] [state]: ORA-…}. Only
+     * the message's first line: Oracle goes on with the PL/SQL call stack ({@code ORA-06512} lines) and a help link.
+     */
+    @NotNull
+    public static String makeReadErrorComment(@NotNull DBPDataSource dataSource, @NotNull String part, @NotNull DBException error) {
+        String reason = CommonUtils.notEmpty(error.getMessage()).lines().findFirst().orElse("").trim();
+        return SQLDatabasePersistActionComment.makeReadErrorComment(dataSource, part, new DBException(reason)).getScript();
     }
 
     private static boolean isSeparateConstraintIndexesDDL(@NotNull OracleTableBase object, Map<String, Object> options) {
@@ -378,9 +426,9 @@ public class OracleUtils {
                 }
                 ddl = ddlBuilder.toString();
             }
-        } catch (Exception e) {
-            log.debug("Error reading dependent DDL 'INDEX' for '"
-                + object.getFullyQualifiedName(DBPEvaluationContext.DDL) + "': " + e.getMessage());
+        } catch (SQLException e) {
+            // One index's GET_DDL error (an index of another schema this account may not read, ORA-31603) ends the query
+            return "\n\n" + makeDependentReadError(object, DBMSMetaDependentObjectType.INDEX.part, e);
         }
         return ddl;
     }
@@ -397,10 +445,24 @@ public class OracleUtils {
      * </ul>
      */
     public enum DBMSMetaGrantedObjectType {
-        SYSTEM_GRANT,
-        ROLE_GRANT,
-        OBJECT_GRANT,
-        TABLESPACE_QUOTA
+        SYSTEM_GRANT("System privileges"),
+        ROLE_GRANT("Role grants"),
+        OBJECT_GRANT("Object privileges"),
+        TABLESPACE_QUOTA("Tablespace quotas");
+
+        private final String part;
+
+        DBMSMetaGrantedObjectType(String part) {
+            this.part = part;
+        }
+
+        /**
+         * The part's name in the comment written when it can't be read ({@link OracleUtils#makeReadErrorComment})
+         */
+        @NotNull
+        public String getPart() {
+            return part;
+        }
     }
 
     /**
@@ -410,14 +472,15 @@ public class OracleUtils {
      * @param session              the active JDBC session connected to the Oracle database
      * @param grantee              the grantee (user or role) whose granted privileges are to be fetched
      * @param dependentObjectType  the type of granted object (e.g., SYSTEM_GRANT, ROLE_GRANT, OBJECT_GRANT)
-     * @return the DDL string representing the granted privileges, or an empty string if none found or an error occurs
+     * @return the DDL string representing the granted privileges, or an empty string if the grantee has none of the type
+     * @throws DBException if the grants can't be read
      */
     @NotNull
     public static String invokeDBMSMetadataGetGrantedDDL(
         @NotNull JDBCSession session,
         @NotNull OracleGrantee grantee,
         @NotNull DBMSMetaGrantedObjectType dependentObjectType
-    ) {
+    ) throws DBException {
         String ddl = "";
         try (JDBCPreparedStatement dbStat = session.prepareStatement(
             "SELECT DBMS_METADATA.GET_GRANTED_DDL(?,?) TXT FROM DUAL")) {
@@ -428,10 +491,11 @@ public class OracleUtils {
                     ddl = dbResult.getString(1).trim();
                 }
             }
-        } catch (Exception e) {
-            // No dependent index DDL or something went wrong
-            log.debug("Error reading dependent DDL '" + dependentObjectType +
-                "' for '" + grantee.getName() + "': " + e.getMessage());
+        } catch (SQLException e) {
+            if (e.getErrorCode() == ERROR_NO_OBJECT_OF_TYPE) {
+                return "";
+            }
+            throw new DBDatabaseException(e, grantee.getDataSource());
         }
         return ddl;
     }
@@ -488,6 +552,7 @@ public class OracleUtils {
             }
         } catch (DBException e) {
             log.debug("Error reading object columns", e);
+            ddlBuilder.append("\n\n").append(makeReadErrorComment(object.getDataSource(), "Column comments", e));
         }
 
         return ddlBuilder.toString();
@@ -636,6 +701,10 @@ public class OracleUtils {
                         monitor.subTask("Line " + lineCount);
                     }
                     if (source == null) {
+                        // A Java class's source has its own catalog check (OracleJavaClass)
+                        if (!monitor.isCanceled() && sourceObject.isPersisted() && !(sourceObject instanceof OracleJavaClass)) {
+                            checkSourceObjectExists(session, sourceObject, sourceType);
+                        }
                         return null;
                     }
                     if (insertCreateReplace) {
@@ -649,6 +718,33 @@ public class OracleUtils {
             }
         } finally {
             monitor.done();
+        }
+    }
+
+    /**
+     * Decides from the catalog what a source with no lines means: when the object itself (the specification of a package or
+     * type) is gone, it was dropped since the object list was read, and that is an error. When it is there, the answer stays
+     * "no text": a package or type without a body, or a source this account can't read.
+     *
+     * @throws DBCException when the catalog has no object of the source's type and name
+     */
+    private static void checkSourceObjectExists(
+        @NotNull JDBCSession session,
+        @NotNull OracleSourceObject sourceObject,
+        @NotNull String sourceType
+    ) throws SQLException, DBCException {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT COUNT(*) FROM " + getAdminAllViewPrefix(session.getProgressMonitor(), sourceObject.getDataSource(), "OBJECTS") +
+                " WHERE OWNER=? AND OBJECT_NAME=? AND OBJECT_TYPE=?")) {
+            dbStat.setString(1, sourceObject.getSchema().getName());
+            dbStat.setString(2, sourceObject.getName());
+            dbStat.setString(3, sourceType);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (dbResult.next() && dbResult.getInt(1) == 0) {
+                    throw new DBCException(formatWord(sourceType) + " " +
+                        DBUtils.getObjectFullName(sourceObject, DBPEvaluationContext.DDL) + " not found");
+                }
+            }
         }
     }
 
