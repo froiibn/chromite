@@ -98,6 +98,8 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-21 대화 기록을 토큰 예산에 맞춰 줄일 때(`ChatTruncator`) 메시지를 두 반쪽 문자 사이에서 자르지 않음(결함 653,
+  [ai-agent.md](ai-agent.md) "두 반쪽 문자를 가르지 않는 자르기").
 - 2026-12-19 DataDam AI 엔진 문단을 삭제 사실로 고침(작업 505, [datadam-removal.md](datadam-removal.md)).
 - 2026-11-07 Anthropic 엔진 추가(모델 목록은 `GET /v1/models`, 이 문서의 원칙대로 정적 목록 없음). 도구 사용·에이전트는 [ai-agent.md](ai-agent.md).
 - 2026-11-06 문서 작성. dbeaver.com AI 모델 카탈로그를 제거하고 모델 목록과 메타데이터를 제공자에서만 받도록 바꿨다.

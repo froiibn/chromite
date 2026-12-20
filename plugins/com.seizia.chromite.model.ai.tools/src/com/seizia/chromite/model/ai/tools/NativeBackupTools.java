@@ -38,6 +38,7 @@ import com.seizia.chromite.ext.postgresql.tasks.PostgreDatabaseRestoreSettings;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
@@ -98,6 +99,8 @@ import java.util.stream.Stream;
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-20 데이터베이스·스키마·표를 모델에서 찾지 못하면 가장 가까운 컨테이너를 한 번 새로 고친 뒤 다시 찾음({@link AgentModelLookup}).
  *   연결한 뒤 만든 데이터베이스는 "is not on connection"이었다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
+ * - 2026-12-21 도구 출력의 긴 줄을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd})
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 final class NativeBackupTools {
 
@@ -647,7 +650,7 @@ final class NativeBackupTools {
                 return;
             }
             if (text.length() > MAX_LINE_CHARS) {
-                text = text.substring(0, MAX_LINE_CHARS) + "..."; //$NON-NLS-1$
+                text = text.substring(0, AITextUtils.characterEnd(text, MAX_LINE_CHARS)) + "..."; //$NON-NLS-1$
             }
             lines.addLast(text);
             while (lines.size() > LOG_LINES) {

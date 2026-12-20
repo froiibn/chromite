@@ -706,7 +706,8 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
   넘었고 실행기가 `text`를 다시 잘랐다. 안내는 "first 1048576"인데 실제 글은 1,036,008자였고, 따옴표가 많은 글은 도구의 안내 없이 실행기의 `cut`만
   남았다. `maxChars`가 두 반쪽 문자를 가르면 반쪽이 남았다.
 - `model.ai.tools`에서 글자 수로 결과를 자르는 다른 곳(찾음: `substring`, `maxChars`, `MAX_RESULT_CHARS`)은 모두 값 하나의 한도다(`maxCellChars`,
-  문장 300자, XML 4,000자, Oracle 교착 12,000자, 백업 줄 400자 등). 실행기 한도에 닿는 것은 이 도구 하나였다.
+  문장 300자, XML 4,000자, Oracle 교착 12,000자, 백업 줄 400자 등). 목록 하나로 실행기 한도에 닿던 다른 도구는 `getEditorHistory`였다(아래
+  "쿼리 창 기록의 크기"). 값 하나를 자르는 곳은 모두 두 반쪽 문자를 가르지 않는다(아래 "두 반쪽 문자를 가르지 않는 자르기").
 
 #### 확인 (결함 652, 2026-12-21)
 
@@ -734,6 +735,69 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
   기본 칸 한도의 쪽, MariaDB 3행 표(쪽 없음).
   쿼리 창의 150,000자(`maxChars` 기본)와 9자 글은 창 ID·제목만 다르다.
 
+### 두 반쪽 문자를 가르지 않는 자르기 (2026-12-21, 결함 653)
+
+모델에 가는 글을 글자 수로 자르는 곳은 모두 `AITextUtils.characterEnd`(model.ai, model.ai.tools도 씀)로 자르는 곳을 정한다. 자르는 곳의 앞 글자와 뒤
+글자가 두 반쪽 문자(UTF-16 서로게이트 쌍, 예: 이모지)면 한 자 앞에서 자른다. 그래서 한 자 덜 남는다(`"..."`를 붙이는 곳은 그대로 붙인다).
+
+- 쓰는 곳:
+  - 칸 한도(`maxCellChars`): `AgentJson`의 글(`text`), 문자 스트림(`CLOB`·`NCLOB`·`LONGVARCHAR`·`LONGNVARCHAR`, MariaDB `MEDIUMTEXT` 등),
+    `Clob` 값. 스트림과 `Clob`은 한도 뒤 한 자까지 읽어 글과 같은 규칙으로 자른다. 한도보다 큰 행 하나의 글 줄이기(`Rows.shortenValue`)도 같다.
+  - 목록의 글: `runScript` 항목의 문장 300자, `getEditorHistory`의 문장(칸 한도), SQL Server 에이전트 작업의 명령·기록 메시지·설명
+    (`AgentJobTools`), 진단 후처리(`DiagnosticPostProcessor`: 막는 세션의 마지막 문장 300자, 기다리는 세션의 문장 200자, 교착 상태 XML 4,000자,
+    프레임 문장 1,000자, 입력 버퍼 2,000자, Oracle 교착 그래프 12,000자, InnoDB 교착 상태 절 20,000자), 원시 백업 도구의 출력 줄 400자
+    (`NativeBackupTools`), 열 형식에 맞지 않는 값을 넣은 오류 글의 앞 100자(`AgentValues`).
+  - 이미 반쪽을 피하던 자르기도 같은 함수를 쓴다(동작은 같다): 실행기의 자르기(`AIToolExecutor.cutText`), 기록 줄이기의 미리 보기
+    (`AIAgentChat.previewEnd`), `getQueryWindowText`(`EditorTools`). 각자 두던 같은 검사는 지웠다.
+  - AI 도우미의 대화 기록 줄이기(`ChatTruncator`, 토큰 예산에 맞춰 메시지 앞부분을 남김).
+- 원인: 이 자리들은 `substring(0, n)`으로 n자째에서 잘랐다. n자째가 쌍의 앞 반쪽이면 뒤 반쪽 없이 남았다. Gson은 반쪽을 이스케이프하지 않고 그대로
+  써서 결과 글은 엄격한 JSON 검사를 지나지만 유니코드가 아니다. 요청 본문을 UTF-8로 쓰면 그 자리가 바뀌고(Java의 `String.getBytes`는 `?`로 씀), 반쪽을
+  거절하는 제공자도 있다.
+- 바꾸지 않은 것: 모델에 가지 않는 글(감사 기록 인수 `AIToolAuditLog`, 엑셀 칸 `TransferTools`, 사용자에게 보이는 오류 글, 대화 제목)은 이 작업에 넣지 않았다.
+
+### 쿼리 창 기록의 크기 (2026-12-21, 결함 653)
+
+`getEditorHistory`는 최근 항목부터 `limit`개(기본 50, 최대 10,000)까지, 결과 전체가 쓰인 그대로(따옴표·이스케이프 포함) 도구 결과 한도
+(`AIToolExecutor.MAX_TOOL_RESULT_CHARS`, 1,048,064자) 안에 드는 만큼 항목을 통째로 돌려준다. 그래서 실행기가 결과를 자르지 않고, `count`는 돌려준
+항목 수이며 문장은 그대로이거나 칸 한도(`maxCellChars`)에서만 잘린다.
+
+- 재는 법: 항목 없는 결과(`count`를 `limit`의 자릿수로, `note`를 넣은 모양)를 한도에서 빼고, 항목마다 쓰인 길이와 앞의 쉼표를 더한다. 들어가지 않는 첫
+  항목에서 멈춘다(항목은 최근 순으로 이어진다). 그때 `note` "Older entries did not fit in one tool result and were left out; give contains to find an
+  older statement"를 넣는다.
+- 원인: 크기를 재지 않았다. 3,000자 문장 1,500개 기록에 `limit` 1000이면 결과가 1 MB를 넘어 실행기가 `entries`를 280개로 줄이고 280번째 문장을
+  2,216자로 잘랐는데 `count`는 1000이었다.
+- 다른 목록 도구: 행을 크기로 나누는 도구(`runReadOnlySql`·`sampleRows`, 위 "한 쪽의 크기")와 `getQueryWindowText`(위 "쿼리 창 글의 크기")는 이미
+  쓰인 그대로 잰다. 나머지 목록 도구는 행 수로만 나누고 칸 한도를 쓴다.
+
+### runReadOnlySql의 행 모양 (2026-12-21, 결함 653)
+
+`runReadOnlySql`은 `offset`이 없어도(결과 집합 전체) `rowFormat=arrays`를 따른다(`columns`에 이름과 형식, 행은 값의 배열). 전에는 쪽(`offset`)일 때만
+따르고 표 전체는 늘 행 객체였다(`QueryTools.runReadOnlySql`이 `execute`에 `objects`로 늘 true를 넘김). 도구 정의는 `rowFormat`을 쪽에만 한정하지
+않는다. `rowFormat`을 주지 않거나 `objects`면 전과 같다. 행 배열은 더 작아서 같은 크기 한도에 행이 더 들어간다(아래 확인의 300행 표: 254행 → 255행).
+
+#### 확인 (결함 653, 2026-12-21)
+
+결함 652와 같은 방법(빌드한 앱 안의 시험 코드가 `AIToolExecutor.execute`(클라이언트 CHAT)를 부름, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음)으로
+고치기 전(`origin/command` b62b7a6f41)과 고친 뒤 빌드에서 같은 호출을 보냈다. SQLite 파일(시험 표 `chr_653_t`, `chr_653_e`, 끝에 지움), MariaDB 11과
+PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 넣은 쿼리 창 기록 파일(1,501줄)이다. DB에 닿지 않는 길(작업 기록, 진단 후처리, 백업
+도구 출력, `Clob`, AI 도우미의 기록 줄이기)은 빌드한 번들의 메서드를 직접 불렀다. 쌍은 U+1F600이고 자르는 곳 바로 앞에 앞 반쪽이 오게 했다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `runReadOnlySql` 칸 한도 4,000자: SQLite·PostgreSQL 글, MariaDB `MEDIUMTEXT`(문자 스트림), MariaDB 쪽(`offset`) | 값이 `a` 3,999자 + 반쪽 + `...`, UTF-8로 쓰면 바뀜 | `a` 3,999자 + `...`, 결과는 고치기 전에서 반쪽만 빠진 글 |
+| `runScript` 항목의 문장 300자, `insertRows` 오류 글의 값 100자, `getEditorHistory` 문장 4,000자 | 끝이 반쪽 | 반쪽 없음(그 밖은 같은 글) |
+| `AgentJson`의 `Clob`, 문자 스트림, 글(직접 부름) | 4,003자, 끝이 반쪽 + `...` | 4,002자 |
+| 작업 기록 2,000자, 진단 `truncate` 12,000자, 교착 상태 XML 4,000자, 막는 세션 문장 300·200자, InnoDB 교착 절 20,000자, 백업 출력 줄 400자, `ChatTruncator` 100자 | 끝이 반쪽 | 반쪽 없음 |
+| 쌍이 자르는 곳에 걸리지 않는 같은 값(`a` 3,998자 + 쌍) | 이모지 하나를 남김 | 같음 |
+| `getEditorHistory` `limit` 1000, 3,000자 문장 1,500개(쓰인 항목 하나 약 3,740자) | 실행기가 줄임: 1,046,929자, `entries` 280개에 `count` 1000, 280번째 문장 2,216/3,000자, `cut` | 1,047,619자, 온전한 280개, `count` 280, `note`, `cut` 없음. 앞 279개는 같은 항목 |
+| `getEditorHistory` `limit` 10,000 + `maxCellChars` 100,000 | 같은 꼴(`count` 1501) | 같은 280개와 `note` |
+| `runReadOnlySql` `rowFormat=arrays`, `offset` 없음(SQLite 2행, MariaDB 1행, SQLite 300행 4,085자) | 행 객체(`rowFormat`을 주지 않은 결과와 바이트까지 같음) | `columns`에 이름·형식, 배열 행. 300행 표는 255행(행 객체는 254행), 값은 같음 |
+
+- 바이트까지 같은 결과: `getEditorHistory` 기본(50개, 187,074자)과 `contains`, `rowFormat`을 주지 않거나 `objects`인 `runReadOnlySql`, 쪽의
+  `rowFormat=arrays`, 결함 650·651의 성공·오류·실행기의 오류 결과(898,780자, 실행기가 줄인 1 MB 넘는 스크립트 2개, 이모지 글을 실행기가 줄인 스크립트),
+  1,044,954·1,044,879·1,044,324자 쪽과 표, `sampleRows`, 결함 652의 쿼리 창 3가지(이모지 `maxChars` 51, 이모지 1,200,001자, `<` 1,100,000자), 한도보다
+  큰 이모지 행 하나(`maxCellChars` 100,000·99,999), 기록 줄이기의 미리 보기 2가지(300자째가 쌍 사이인 것과 아닌 것), 시험 표 준비·정리.
+
 ## 도구 카탈로그
 
 ### 공통 규칙
@@ -750,7 +814,7 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
   쓰일 JSON 글 그대로 잼(위 "한 쪽의 크기"). 넘으면 잘라 내고 `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다. 혼자 한도를 넘는
   행은 글을 줄여 돌려주고 `note`로 알린다(위 "한도보다 큰 행 하나"). 그래도 실행기 한도(1 MB)를 넘는 결과는 값을 바꾸지 않고 줄이고 `cut`에 적는다
   (위 "결과 자르기").
-- 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
+- 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 글을 자르는 곳은 두 반쪽 문자를 가르지 않는다(위 "두 반쪽 문자를 가르지 않는 자르기"). 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
 - 모든 도구는 `DBRProgressMonitor`로 실행되고 취소된다. MCP의 `notifications/cancelled`, 채팅의 중지 단추가 모니터를 취소한다.
 - 쓰기 도구는 연결의 "읽기 전용" 설정(`DBPDataSourceContainer.isConnectionReadOnly()`)이면 실행하지 않는다(`writes="database"`인 도구만. 파일로 내보내기는 허용).
 - DB 종류 표기: MS = SQL Server, PG = PostgreSQL(같은 드라이버 계열 포함), MY = MySQL/MariaDB, OR = Oracle, G = 모델 계층으로 모든 연결.
@@ -856,7 +920,7 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
-| `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). 26.1.0에서 `runSelect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
+| `runReadOnlySql` | 모델이 쓴 읽기 전용 문장 하나(SELECT, 시스템 뷰, `SHOW`, 읽기 전용 `DBCC`·시스템 프로시저). 결과 집합 여러 개와 서버 메시지, `offset`을 주면 한 페이지(`hasMore`, `nextOffset`). `rowFormat`은 둘 다에 적용(위 "runReadOnlySql의 행 모양"). 26.1.0에서 `runSelect`를 합침(옛 ID는 26.1.x까지 별칭) | R | `connection`, `sql`, `database`, `limit`, `offset`, `rowFormat`, `maxCellChars` | `results[]`, `messages[]` 또는 한 페이지 | G | 1 |
 | `runSql` | 아무 문장 하나 실행(갱신 수 또는 결과). 연결의 커밋 방식 그대로: 수동 커밋 연결이면 트랜잭션을 열어 둔 채 `transactionOpen: true`를 알린다 | W (R→W/D) | `connection`, `sql` | `updateCount` 또는 표, `transactionOpen`. 실패는 아래 "배치의 부분 실패" | G | 1 |
 | `runScript` | 스크립트(여러 문장, 드라이버의 구분자 규칙. 쿼리 창과 같은 단위: SQL Server `GO` 배치는 한 번에, 2026-11-12). 커밋 방식은 `runSql`과 같다 | W (W/D) | `connection`, `script`, `stopOnError` | 문장별 결과, `transactionOpen`. 실패한 문장이 있으면 오류(아래 "배치의 부분 실패") | G | 1 |
 | `getTransactionStatus` | 에이전트 문맥의 열린 트랜잭션(DB에 직접 확인: 쿼리 창과 같은 방언 질의 `JDBCTransactionProbe`, [idle-transactions.md](idle-transactions.md) "트랜잭션 상태")과 이 연결의 쿼리 창 트랜잭션(`otherOpenTransactions`, DB에 확인할 수 없는 것은 `otherUnverifiedTransactions`) | R | `connection` | 객체 | MS PG MY OR, G | 1 |
@@ -867,7 +931,7 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
 | `getActualPlan` | 실제 실행 계획과 실행 통계(실제 행, 반복, 시간, 논리 읽기·버퍼, SET STATISTICS IO/TIME, EXPLAIN ANALYZE BUFFERS, OR: `GATHER_PLAN_STATISTICS` + `DISPLAY_CURSOR('ALLSTATS LAST')`) | R→W | `connection`, `sql`, `database` | `plan`, `runtime` | MS PG MY OR | 1 (OR 1b) |
 | `comparePlans` | 두 쿼리(또는 같은 쿼리의 인덱스 전후)의 계획 비교: 비용, 연산자 바뀜(스캔→탐색), 행 추정. `actual=false`에서 두 문장 가운데 하나라도 `explainQuery`처럼 WRITE로 묻는 문장이면 호출이 WRITE(질문 하나) | R (MY·G: R→W) | `connection`, `sqlA`, `sqlB`, `actual` | `a`, `b`, `diff` | MS PG MY OR | 1 |
 | `validateSql` | 구문 검사(해석 오류 위치), 문장 분류, 서버 검사(MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장은 하지 않고 `serverNote`) | R | `connection`, `sql` | `valid`, `type`, `readOnly`, `error` | G | 1 |
-| `getEditorHistory` | 쿼리 창 실행 기록(Swing 기록 파일)(26.1.0 전 `getQueryHistory`) | R | `connection`, `contains`, `limit` | `entries[]` | G | 1 |
+| `getEditorHistory` | 쿼리 창 실행 기록(Swing 기록 파일)(26.1.0 전 `getQueryHistory`). 최근 항목부터 도구 결과 한도 안에 드는 만큼 통째로(위 "쿼리 창 기록의 크기") | R | `connection`, `contains`, `limit` | `entries[]`, `count`, 다 들지 못하면 `note` | G | 1 |
 
 ### 데이터 (`agent.data`)
 
@@ -3155,6 +3219,11 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 모델에 가는 글을 자르는 모든 곳이 두 반쪽 문자를 가르지 않음(`AITextUtils.characterEnd`), `getEditorHistory`가 쓰인 그대로 도구 결과 한도
+  안의 항목만 통째로 돌려줌, `runReadOnlySql`이 `offset` 없이도 `rowFormat=arrays`를 따름(결함 653, `chromite/defect-653-agent-text-cuts`, 위 "두 반쪽
+  문자를 가르지 않는 자르기", "쿼리 창 기록의 크기", "runReadOnlySql의 행 모양"). 전에는 칸 한도 등이 이모지를 갈라 반쪽이 남았고, 큰 기록은 실행기가 잘라
+  `count`와 항목 수가 달랐고, 표 전체는 늘 행 객체였다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 집합을 읽는 모든 Agent SQL 도구의 칸
+  한도, `runScript`·`getEditorHistory`·진단·SQL Server 에이전트 작업·백업 도구의 글, `runReadOnlySql`의 `rowFormat`, AI 도우미의 대화 기록 줄이기)
 - 2026-12-21 혼자 크기 한도를 넘는 행을 빼지 않고 글을 줄여 돌려주고, `getQueryWindowText`의 글을 결과 전체가 쓰인 그대로 도구 결과 한도 안에 둠
   (결함 652, `chromite/defect-652-agent-oversize-values`, 위 "한도보다 큰 행 하나", "쿼리 창 글의 크기"). 전에는 그런 행에서 쪽이 0행에 `nextOffset` =
   `offset`이라 쪽 넘기기가 멈췄고, 쿼리 창 글은 실행기가 다시 잘라 도구의 안내와 달랐다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 결과 집합을

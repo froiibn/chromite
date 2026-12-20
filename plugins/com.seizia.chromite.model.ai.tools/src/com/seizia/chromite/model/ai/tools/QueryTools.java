@@ -26,12 +26,14 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.ai.agent.AIToolTransactionGuard;
 import com.seizia.chromite.model.sql.SQLControlCommand;
@@ -66,7 +68,9 @@ import java.util.Map;
  *     MySQL/MariaDB·Oracle의 DDL은 열린 트랜잭션을 암묵적으로 커밋하므로, 에이전트 트랜잭션이 열려 있으면 실행기가 Commit / Roll back / Cancel을 묻는다.</li>
  *     <li>{@code runScript}는 쿼리 창이 실행하는 단위({@link SQLScriptBatches#extractQueries})로 보낸다: SQL Server처럼 배치 구분자({@code GO})가 있는
  *     방언은 배치 하나를 한 번에, 아니면 문장 하나씩. 쿼리 창의 명령({@code DELIMITER}, {@code @set} 등)은 서버로 보내지 않고 건너뛴 것으로 알린다.</li>
- *     <li>{@code getEditorHistory}는 Swing 쿼리 창 기록 파일({@code .metadata/chromite-query-history.jsonl}, Swing {@code QueryHistory})을 읽기만 한다.</li>
+ *     <li>{@code getEditorHistory}는 Swing 쿼리 창 기록 파일({@code .metadata/chromite-query-history.jsonl}, Swing {@code QueryHistory})을 읽기만 한다.
+ *     최근 항목을 {@code limit}개까지, 결과가 쓰인 그대로 도구 결과 한도({@link AIToolExecutor#MAX_TOOL_RESULT_CHARS}) 안에 드는 만큼 통째로 돌려준다.
+ *     실행기가 목록을 자르면 {@code count}와 항목 수가 다르고 마지막 문장이 잘린 채로 남기 때문이다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -94,11 +98,20 @@ import java.util.Map;
  * - 2026-12-15 {@code validateSql}: MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장({@link PlanTools#plannedRolledBack})은 서버에서
  *   검사하지 않고 {@code serverNote}로 이유와 explainQuery를 알림(앱 변경 348). 전에는 올바른 DML을 "Cannot execute statement in a READ ONLY
  *   transaction"과 함께 {@code serverValid: false}로 답했다 (docs/chromite/ai-agent.md "MariaDB·MySQL 데이터 변경의 예상 계획")
+ * - 2026-12-21 {@code runScript} 항목의 문장 300자와 {@code getEditorHistory}의 문장을 칸 한도에서 자를 때 두 반쪽 문자를 가르지 않음
+ *   ({@link AITextUtils#characterEnd}) (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-21 {@code getEditorHistory}가 쓰인 그대로 도구 결과 한도 안에 드는 최근 항목만 통째로 돌려주고, 들지 못한 옛 항목은 {@code note}로
+ *   알림. 전에는 크기를 재지 않아 1 MB를 넘으면 실행기가 목록을 잘라 {@code count} 1000에 항목 280개, 마지막 문장이 잘린 채였다
+ *   (결함 653, docs/chromite/ai-agent.md "쿼리 창 기록의 크기")
+ * - 2026-12-21 {@code runReadOnlySql}이 {@code offset} 없이도 {@code rowFormat=arrays}를 따름. 전에는 쪽일 때만 따르고 표 전체는 늘 행 객체였다
+ *   (결함 653, docs/chromite/ai-agent.md "runReadOnlySql의 행 모양")
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
     private static final String HISTORY_FILE = "chromite-query-history.jsonl"; //$NON-NLS-1$
     private static final int SCRIPT_RESULT_ROWS = 20;
+    private static final String HISTORY_SIZE_NOTE =
+        "Older entries did not fit in one tool result and were left out; give contains to find an older statement"; //$NON-NLS-1$
 
     @NotNull
     @Override
@@ -132,14 +145,14 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         requireReadOnly(dataSource, sql, "runReadOnlySql");
         AgentLimits limits = AgentLimits.of(args);
         String database = AgentArgs.getString(args, "database");
+        boolean objects = !"arrays".equalsIgnoreCase(AgentArgs.getString(args, "rowFormat"));
         if (AgentArgs.getString(args, "offset") != null) {
             int offset = Math.max(0, AgentArgs.getInt(args, "offset", 0));
-            boolean objects = !"arrays".equalsIgnoreCase(AgentArgs.getString(args, "rowFormat"));
             return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
                 (connection, runner) -> runner.queryPage(connection, sql, offset, limits, objects));
         }
         return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY,
-            (connection, runner) -> runner.execute(connection, sql, null, limits, true));
+            (connection, runner) -> runner.execute(connection, sql, null, limits, objects));
     }
 
     static void requireReadOnly(@Nullable DBPDataSource dataSource, @NotNull String sql, @NotNull String tool) throws AIToolArgumentException {
@@ -187,7 +200,8 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                     }
                     JsonObject item = new JsonObject();
                     item.addProperty("index", i + 1);
-                    item.addProperty("sql", statements.get(i).length() > 300 ? statements.get(i).substring(0, 300) + "..." : statements.get(i));
+                    String statement = statements.get(i);
+                    item.addProperty("sql", statement.length() > 300 ? statement.substring(0, AITextUtils.characterEnd(statement, 300)) + "..." : statement);
                     if (units.get(i) instanceof SQLControlCommand) {
                         // DELIMITER, @set, @include...: the query window handles them itself and never sends them
                         item.addProperty("skipped", "A command of the query window, not SQL: not sent to the server");
@@ -382,6 +396,11 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         }
     }
 
+    /**
+     * The newest entries of the query windows' history: at most {@code limit}, and only as many whole entries as keep the result
+     * within {@link AIToolExecutor#MAX_TOOL_RESULT_CHARS} as written (quotes and escapes counted). The executor then never cuts
+     * the list, so {@code count} is the number of entries and each statement is whole or cut at {@code maxCellChars} only.
+     */
     @NotNull
     private static JsonElement history(@NotNull AIToolCallContext context, @NotNull Map<String, Object> args) throws DBException {
         Path file = GeneralUtils.getMetadataFolder().resolve(HISTORY_FILE);
@@ -389,6 +408,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
         String contains = AgentArgs.getString(args, "contains");
         AgentLimits limits = AgentLimits.of(args, 50);
         JsonArray entries = new JsonArray();
+        boolean full = false;
         if (Files.exists(file)) {
             List<String> lines;
             try {
@@ -396,6 +416,9 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
             } catch (IOException e) {
                 throw new DBException("Can't read the query history", e);
             }
+            // The entries' room: the limit less the result without them, its count at the most digits and with the note
+            int room = AIToolExecutor.MAX_TOOL_RESULT_CHARS - AgentJson.toText(historyResult(new JsonArray(), limits.maxRows(), true)).length();
+            int used = 0;
             for (int i = lines.size() - 1; i >= 0 && entries.size() < limits.maxRows(); i--) {
                 JsonObject entry;
                 try {
@@ -411,17 +434,33 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                     continue;
                 }
                 if (query != null && query.length() > limits.maxCellChars()) {
-                    entry.addProperty("query", query.substring(0, limits.maxCellChars()) + "...");
+                    entry.addProperty("query", query.substring(0, AITextUtils.characterEnd(query, limits.maxCellChars())) + "...");
                 }
                 if (entry.has("time")) {
                     entry.addProperty("time", java.time.Instant.ofEpochMilli(entry.get("time").getAsLong()).toString());
                 }
+                // An entry and the comma before it, as written; the entries stay the newest ones in order, so the first that
+                // does not fit ends the list
+                int length = AgentJson.toText(entry).length() + (entries.isEmpty() ? 0 : 1);
+                if (used + length > room) {
+                    full = true;
+                    break;
+                }
+                used += length;
                 entries.add(entry);
             }
         }
+        return historyResult(entries, entries.size(), full);
+    }
+
+    @NotNull
+    private static JsonObject historyResult(@NotNull JsonArray entries, int count, boolean full) {
         JsonObject json = new JsonObject();
         json.add("entries", entries);
-        json.addProperty("count", entries.size());
+        json.addProperty("count", count);
+        if (full) {
+            json.addProperty("note", HISTORY_SIZE_NOTE);
+        }
         return json;
     }
 

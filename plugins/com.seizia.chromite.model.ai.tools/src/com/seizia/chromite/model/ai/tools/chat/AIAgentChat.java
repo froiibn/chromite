@@ -22,6 +22,7 @@ import com.seizia.chromite.model.ai.AIFunctionCall;
 import com.seizia.chromite.model.ai.AIFunctionResult;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.AIMessage;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.tools.AgentJson;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -67,6 +68,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   (docs/chromite/ai-agent.md "별칭")
  * - 2026-12-21 줄인 도구 결과의 미리 보기({@link #previewEnd})가 수·{@code true}·{@code false}·{@code null}과 두 반쪽 문자를 가르지 않음. 전에는
  *   300자째에서 잘라 {@code 1234567890}이 온전한 값처럼 보이는 {@code 1234}가 됐다 (결함 651, docs/chromite/ai-agent.md "기록 줄이기")
+ * - 2026-12-21 미리 보기가 두 반쪽 문자를 가르지 않는 규칙을 모든 도구가 쓰는 {@link AITextUtils#characterEnd}로 옮김
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public final class AIAgentChat {
 
@@ -596,7 +599,7 @@ public final class AIAgentChat {
         if (literal >= 0 && isLiteralChar(result.charAt(end))) {
             end = literal;
         }
-        return end > 0 && Character.isHighSurrogate(result.charAt(end - 1)) ? end - 1 : end;
+        return AITextUtils.characterEnd(result, end);
     }
 
     // A character of a JSON number or of true, false, null

@@ -45,6 +45,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // All these ideally should be a part of a given AI engine
+/**
+ * Text helpers of the AI features: code blocks and links of a model's answer, and cuts of texts sent to a model.
+ *
+ * 설계: 모델에 가는 글을 글자 수로 자르는 곳(도구 결과의 칸 한도, 목록의 글, 실행기의 자르기, 대화 기록 줄이기)은 모두
+ * {@link #characterEnd}로 자르는 곳을 정한다. 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르면 반쪽이 남는데, 그것은 유니코드가 아니라서
+ * 요청 본문을 UTF-8로 쓸 때 {@code ?}로 바뀌거나 제공자가 요청을 거절할 수 있다. 규칙을 한 곳에 두어 자르는 곳마다 따로 고치지 않게 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link #characterEnd}: 모델에 가는 글을 자르는 곳이 두 반쪽 문자를 가르지 않게 하는 한 규칙(결함 653,
+ *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ */
 public class AITextUtils {
     private static final Log log = Log.getLog(AITextUtils.class);
     public static final String SQL_LANGUAGE_ID = "sql";
@@ -328,5 +339,15 @@ public class AITextUtils {
             messageChunks,
             dbContext.getExecutionContext().getDataSource()
         );
+    }
+
+    /**
+     * Where a cut of a text after its first {@code end} characters ends without splitting a character of two halves (a
+     * UTF-16 surrogate pair): {@code end}, or {@code end - 1} when the characters at {@code end - 1} and {@code end} are
+     * such a pair. A cut there keeps one character less.
+     */
+    public static int characterEnd(@NotNull CharSequence text, int end) {
+        return end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1)) &&
+            Character.isLowSurrogate(text.charAt(end)) ? end - 1 : end;
     }
 }

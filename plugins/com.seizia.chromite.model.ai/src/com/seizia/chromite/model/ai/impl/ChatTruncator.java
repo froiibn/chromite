@@ -23,11 +23,23 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.ai.AIImageAttachment;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AIMessageType;
+import com.seizia.chromite.model.ai.AITextUtils;
 
 import java.util.*;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
+/**
+ * Fits a conversation into the model's token budget: drops the oldest messages and cuts the content of a message that does
+ * not fit whole.
+ *
+ * 설계: 메시지 내용은 앞부분을 남기고 자른다(이진 탐색). 자르는 곳은 {@link AITextUtils#characterEnd}가 정한다: 두 반쪽 문자 사이에서
+ * 자르면 모델에 가는 글에 반쪽이 남는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 메시지 내용을 자르는 곳({@link #safeHead})이 두 반쪽 문자를 가르지 않음 (결함 653, docs/chromite/ai-agent.md
+ *   "두 반쪽 문자를 가르지 않는 자르기")
+ */
 public final class ChatTruncator {
 
     private static final String DEFAULT_TRUNCATED_SUFFIX  = "\n[...truncated, don't try again]";
@@ -270,7 +282,7 @@ public final class ChatTruncator {
         if (headLen >= s.length()) {
             return s;
         }
-        return s.substring(0, headLen);
+        return s.substring(0, AITextUtils.characterEnd(s, headLen));
     }
 
     // ----- builder -----
