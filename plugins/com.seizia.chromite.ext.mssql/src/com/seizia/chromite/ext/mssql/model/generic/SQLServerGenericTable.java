@@ -24,6 +24,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.GenericTable;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPObjectStatistics;
@@ -51,6 +52,9 @@ import java.util.Map;
 * - 2026-12-20 Chromite: 정렬 규칙이 데이터베이스 기본값과 다른 열을 DDL을 쓸 때 한 번 읽어 둠({@link #getColumnCollation}), 새로 고치면 다시 읽음.
 *   테이블 DDL이 {@code COLLATE}를 빠뜨려 실행한 열이 데이터베이스 기본 정렬 규칙이 되었다(결함 551, docs/chromite/model-fixes.md
 *   "일반 SQL Server 모델의 열 길이와 정렬 규칙")
+* - 2026-12-20 Chromite: 설명을 테이블의 DB의 {@code fn_listextendedproperty}로 읽음({@code db.sys.fn_listextendedproperty}). 전에는 실행 문맥의 기본
+*   카탈로그로 {@code USE} 쌍을 쓸지 정했는데, jTDS 항목에서는 기본 카탈로그가 비어 세션의 DB(연결의 기본 DB)에서 읽어 다른 DB 테이블의 설명이
+*   비었다(같은 스키마·이름의 테이블이 세션의 DB에 있으면 그 설명) (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
 */
 public class SQLServerGenericTable extends GenericTable implements DBPObjectWithLazyDescription, DBPObjectStatistics {
 
@@ -137,13 +141,14 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
         }
         // Query row count
         try (JDBCSession session = DBUtils.openUtilSession(monitor, this, "Read table description")) {
-            DBSObject defaultDatabase = DBUtils.getDefaultContext(getDataSource(), true).getContextDefaults().getDefaultCatalog();
-            boolean switchSchema = getCatalog() != null && defaultDatabase != null && defaultDatabase != getCatalog();
+            // The function of the table's database reads that database's properties, wherever the session is (SQL Server 2005
+            // and later; before them, where there is no sys schema, the unqualified function reads the session's database)
+            String function = getCatalog() != null && SQLServerUtils.supportsCrossDatabaseQueries(getDataSource())
+                ? DBUtils.getQuotedIdentifier(getCatalog()) + "." + SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA + ".fn_listextendedproperty"
+                : "fn_listextendedproperty";
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                (switchSchema ? "USE " + DBUtils.getQuotedIdentifier(getCatalog()) + ";\n" : "") +
                 "SELECT cast(value as varchar(8000)) as value " +
-                    "FROM fn_listextendedproperty ('MS_DESCRIPTION', 'schema', ?, 'table', ?, default, default);\n" +
-                    (switchSchema ? "USE "+ DBUtils.getQuotedIdentifier(defaultDatabase) + ";\n" : "")))
+                    "FROM " + function + " ('MS_DESCRIPTION', 'schema', ?, 'table', ?, default, default)"))
             {
                 dbStat.setString(1, getSchema().getName());
                 dbStat.setString(2, getName());

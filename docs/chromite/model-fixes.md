@@ -1105,6 +1105,62 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   - 일반 모델에는 New Sequence가 없다(관리자가 만들기를 받지 않고, 쿼리 창 틀은 전용 드라이버에만 있다. 전과 같다). 만들기는 쿼리 창이나 Schema
     Compare 스크립트로 한다(위 스크립트의 `CREATE SEQUENCE`가 일반 연결에서 실행됐다).
 
+## 일반 SQL Server 모델의 다른 DB 개체 (2026-12-20, 결함 576)
+
+결함 569에서 찾은 것(`chromite/defect-576-generic-mssql-synonyms-triggers`). 시험 환경은 결함 569와 같다: SQL Server 2022, 연결의 기본 DB는 `master`
+(하나는 `chr_576b`), 개체는 다른 두 DB에 같은 스키마·이름으로 두었다(시노님, 테이블 트리거, 프로시저, 뷰, 인덱스, 시퀀스, 설명이 있는 테이블,
+다른 스키마의 같은 이름 테이블과 그 트리거). 닿는 길은 결함 569와 같다: 사용자가 닿는 일반 공급자의 SQL Server 항목은 jTDS 항목
+(`mssql_jtds_legacy`)이고, jTDS 드라이버 파일이 없어 예전 MS 드라이버 항목에 jTDS 항목의 드라이버 매개변수(`query-get-active-db`,
+`query-set-active-db`)를 넣어 jTDS처럼 세션의 DB를 읽게 하고 확인했다. 매개변수가 없는 그 항목은 "세션의 DB를 모르는 연결"로 확인했다. Sybase
+항목(jTDS·jConnect 셋)도 같은 메타 모델과 관리자를 쓰고 세션의 DB를 읽는다(`query-get-active-db`). Sybase 서버가 없어 Sybase로는 실행하지 못했다.
+
+- 증상:
+  - 시노님 폴더가 연결의 기본 DB가 아닌 DB에서 비었다.
+  - 테이블의 Description(Properties)이 다른 DB 테이블에서 비었다(세션의 DB에 같은 스키마·이름의 테이블이 있으면 그 설명이 보일 수 있었다).
+  - 트리거 Delete가 "Unexpected error"(NullPointerException)로 실패했다.
+  - 프로시저·함수·뷰·인덱스 Delete가 세션의 DB에서 돌았다: 그 DB에 같은 스키마·이름이 없으면 3701로 실패했고, 있으면 그것을 지웠다(기본 DB가
+    `chr_576b`인 연결에서 `chr_576a.s576.p_same`을 지우면 `chr_576b.s576.p_same`이 지워졌다).
+  - 스키마의 "Table triggers" 폴더에 다른 스키마의 같은 이름 테이블의 트리거가 섞였다(DB의 모든 트리거를 읽어 이름으로 테이블에 붙였다).
+- 원인:
+  - `SCHEMA_NAME()`·`USER_NAME()`은 개체의 DB가 아니라 세션의 DB에서 이름을 찾는다. 시노님 목록은 `schema_name(schema_id)=?`를 썼다. 테이블
+    설명은 `fn_listextendedproperty`를 세션의 DB에서 불렀다(실행 문맥의 기본 카탈로그가 있을 때만 `USE` 쌍).
+  - 일반 실행 문맥의 기본 카탈로그(`getDefaultCatalog`)는 드라이버 매개변수 `active-entity-type`이 `catalog`이거나 DB를 고른 뒤에만 찬다. jTDS·
+    Sybase 항목은 세션의 DB를 읽어도(문맥의 기본 개체) 기본 카탈로그가 비어, 트리거 관리자가 돌아오는 `USE null`을 쓰려다 실패했다.
+  - DROP TRIGGER·PROCEDURE·FUNCTION·VIEW와 옛 형식의 `DROP INDEX 스키마.테이블.인덱스`는 DB 이름을 받지 않는다. 루틴·뷰·인덱스 관리자는 `USE`
+    없이 그 문장만 썼다.
+- 고친 것(ext.mssql):
+  - `SQLServerMetaModel`: 시노님 목록이 시노님의 DB의 `sys.schemas`에서 이름으로 스키마를 찾는다(`prepareSynonymsLoadStatement`, 시퀀스와 같다).
+    트리거 목록이 스키마 id가 없는 스키마(스키마를 읽지 못해 쓰는 대신의 스키마)의 소유자를, Sybase·SQL Server 2000의 소스 읽기(`syscomments`)가
+    소유자를 개체의 DB의 `sysusers`에서 이름으로 찾는다(같은 파일의 Sybase 루틴 목록과 같은 꼴). 스키마의 "Table triggers" 폴더는 그 스키마의
+    테이블 트리거만 읽는다(`prepareTableTriggersLoadStatement`). SAP IQ의 소스 읽기(`USER_NAME()`)는 두었다(IQ는 서버에 DB가 하나다).
+  - `SQLServerGenericTable.getDescription`: 테이블의 DB의 함수(`db.sys.fn_listextendedproperty`)로 읽는다. 세션을 옮기지 않는다.
+  - `SQLServerGenericDatabaseSwitch`(새 클래스): 결함 569의 시퀀스 관리자에 있던 `USE` 쌍과 세션의 DB 판단을 옮긴 곳. 개체의 DB가 세션의 DB와
+    다르면 `USE <개체 DB>`, 문장, `USE <세션 DB>`를 쓴다. 세션의 DB는 문맥의 기본 개체(읽은 DB), 없으면 기본 카탈로그다. 세션의 DB를 모르면
+    문장을 쓰지 않고 오류를 낸다. 명령 옵션 `OPTION_SKIP_DEFAULTS_RESTORE`(Schema Compare 글)이면 돌아오는 `USE`가 없고, 세션의 DB를 몰라도 개체의
+    DB로 가는 `USE`를 쓴다.
+  - 그것을 쓰는 지우기: 시퀀스(`SQLServerGenericSequenceManager`, 동작은 전과 같다), 트리거(`SQLServerGenericTriggerManager`), 프로시저·함수
+    (`SQLServerGenericProcedureManager`), 뷰(`SQLServerGenericViewManager`), 인덱스(`SQLServerGenericIndexManager`, 새 클래스, ext.mssql `plugin.xml`에
+    관리자 한 줄). 인덱스는 문장을 `DROP INDEX 스키마.테이블.인덱스`로 둔다: Sybase 항목도 이 관리자를 쓰고, SQL Server만 받는 `DROP INDEX … ON
+    db.스키마.테이블`은 Sybase가 받지 않는다. 테이블·열·키의 문장은 테이블 이름에 DB를 붙여(`db.스키마.테이블`) 세션의 DB와 관계없다.
+  - 세션의 DB를 모를 때의 오류: 시퀀스 관리자는 상위 메서드가 `DBException`을 선언해 오류 창에 이유만 나온다. 트리거·루틴·뷰·인덱스 관리자의 상위
+    메서드(ext.generic·model)는 검사 예외를 선언하지 않아 실행 시간 예외로 내고, 오류 창은 "Unexpected error" 줄 아래 이유를 보인다. 사용자가 닿는
+    jTDS·Sybase 항목은 세션의 DB를 읽으므로 이 오류는 그 읽기가 실패할 때만 나온다.
+- 확인(앱 안 시험 코드, Object Explorer의 Delete 명령(확인 대화상자의 Delete와 스크립트 미리 보기의 Execute), DDL 탭, Properties, Schema Compare,
+  다른 연결의 sqlcmd로 본 카탈로그):
+  - 고치기 전: 시노님 폴더가 두 DB 모두 비었다. 두 테이블의 Description이 비었다. 트리거 Delete는 "Unexpected error", 프로시저·뷰·인덱스 Delete는
+    3701, 기본 DB가 `chr_576b`인 연결의 `chr_576a.s576.p_same` Delete는 `chr_576b`의 `p_same`을 지웠다. `s576x`의 "Table triggers"에 `s576.t1`의
+    트리거 둘이 섞였다.
+  - 고친 뒤, 세션의 DB를 읽는 연결(jTDS의 매개변수): 두 DB의 시노님 폴더가 각자의 시노님을 보이고 대상(Base object)이 그 DB의 테이블이다.
+    Description이 DB마다 제 설명이다. 트리거 DDL 탭이 그 DB의 글이다. 미리 보기가 `USE chr_576a; DROP TRIGGER s576.tr_del; USE master;` 모양이고
+    (프로시저·뷰·인덱스·시퀀스도 같은 꼴), 실행 뒤 카탈로그에서 `chr_576a`의 그 다섯 개체만 없어지고 `chr_576b`의 같은 이름 개체는 남는다. 주 세션은
+    `master`에 남는다. 기본 DB가 `chr_576b`인 연결에서 `chr_576a.s576.p_same`을 지우면 `USE chr_576a; DROP PROCEDURE s576.p_same; USE chr_576b;`이고
+    `chr_576a`의 것만 지워지며 세션은 `chr_576b`에 남는다. 세션의 DB에 있는 트리거는 `DROP TRIGGER s576.tr_only_b;`만 쓴다. 다시 연결한 뒤, 스키마를
+    새로 고친 뒤에도 목록과 설명이 같다. `s576x`의 "Table triggers"는 `tr_x`만 보인다.
+  - 고친 뒤, 세션의 DB를 모르는 연결: 시노님·설명·트리거 목록은 위와 같다. 다섯 종류의 Delete가 모두 오류 창("… the connection's current database is
+    not known, and DROP TRIGGER takes no database name")만 보이고 카탈로그는 그대로이며 세션은 `master`·`chr_576b`에 남는다.
+  - Schema Compare(일반 연결, `chr_576a.s576` → `chr_576b.s576`): 지우는 개체마다 `USE chr_576b;` 다음에 `DROP …`이고 돌아오는 `USE`가 없다(글만 만들고
+    실행하지 않음).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1151,12 +1207,10 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
 - Oracle 시퀀스 DDL은 `SHARD`를 쓰지 않는다(DBMS_METADATA 기본과 같음). 샤딩된 데이터베이스가 없어 확인하지 못했다(결함 557).
 - Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
-- 일반 SQL Server 모델의 시노님 목록(`SQLServerMetaModel.prepareSynonymsLoadStatement`)도 `schema_name(schema_id)=?`로 스키마를 찾아, 시퀀스처럼
-  연결의 기본 DB가 아닌 DB의 시노님 폴더가 빌 수 있다(결함 569에서 같은 원인을 찾음, 시노님은 확인하지 않음).
-- 일반 SQL Server 모델의 실행 문맥은 기본 카탈로그(`getDefaultCatalog`)를 드라이버 매개변수 `active-entity-type`이 `catalog`이거나 DB를 고른
-  뒤에만 준다. jTDS 항목은 그 매개변수가 없어 세션의 DB를 읽어도(`query-get-active-db`) 기본 카탈로그가 비고, 예전 MS 항목은 세션의 스키마(`dbo`)를
-  골라 비어 있다. 트리거 지우기(`SQLServerGenericTriggerManager`)는 기본 카탈로그로 돌아오는 `USE`를 쓰므로 그때 `null`을 이름으로 쓰려다 실패할 수
-  있다(코드만 확인, 결함 569). 시퀀스 관리자는 문맥의 기본 개체(읽은 DB)를 쓴다.
+- 일반 SQL Server 모델의 시노님에는 DDL 탭과 지우기가 없다(`GenericSynonym`이 스크립트 개체가 아니고 관리자가 없다, 고치기 전과 같다. 결함 576에서 확인).
+- Schema Compare 글의 일반 SQL Server 지우기는 개체마다 같은 `USE <대상 DB>`를 다시 쓴다(겹칠 뿐 결과는 같다, 결함 576).
+- 일반 SQL Server 뷰의 Modify(`SQLServerGenericViewManager.addObjectModifyActions`, `CREATE OR ALTER VIEW`)는 `USE`를 쓰지 않는다. 그 글을 받는 쿼리
+  창이 뷰의 DB에서 도는지는 확인하지 않았다(결함 576, 지우기만 고침).
 - 일반 공급자의 SQL Server 연결로 여는 쿼리 창 글(DDL 탭의 Open in Query Window, Generate SQL)에는 `USE <개체 DB>`가 붙지 않고, New Sequence 틀이
   없다(`SourceScripts`가 전용 드라이버만 안다, ui.swing). 일반 모델의 시퀀스는 설명(`MS_Description`)을 읽지 않는다(결함 569에서 확인).
 
@@ -1242,3 +1296,9 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   모르면 지우지 않음. 실제로 닿는 항목은 jTDS 항목이다. "남긴 것"에 시노님 목록의 같은 원인, 실행 문맥의 빈 기본 카탈로그와 트리거 지우기, 일반
   연결 쿼리 창의 `USE`·New Sequence·시퀀스 설명을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)의 시퀀스
   목록·Properties·DDL 탭·Generate SQL·Delete, Schema Compare의 시퀀스 비교와 동기화 글, 전용 드라이버 시퀀스의 Properties(설명)·DDL·스키마 DDL.
+- 2026-12-20 "일반 SQL Server 모델의 다른 DB 개체"(결함 576, `chromite/defect-576-generic-mssql-synonyms-triggers`): 시노님 목록·테이블 설명·트리거
+  목록·Sybase 소스 읽기가 개체의 DB의 카탈로그에서 이름을 찾음. 트리거·루틴·뷰·인덱스 지우기가 시퀀스처럼 개체의 DB에서 돌고(`USE` 쌍, 한 곳
+  `SQLServerGenericDatabaseSwitch`), 세션의 DB를 모르면 지우지 않음. 스키마의 "Table triggers"가 그 스키마의 트리거만 읽음. "남긴 것"의 시노님
+  목록과 트리거 지우기 항목을 이 절로 옮기고 시노님의 DDL·지우기, Schema Compare의 겹치는 `USE`, 뷰 Modify를 더함. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)·Sybase 연결의 시노님 목록, 테이블 Properties의 Description, 테이블·스키마의 트리거 목록, Sybase·
+  SQL Server 2000의 뷰·루틴·트리거 소스, 트리거·프로시저·함수·뷰·인덱스·시퀀스의 Delete와 Script as ▸ DROP To, Schema Compare의 지우기 글.

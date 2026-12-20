@@ -36,27 +36,31 @@ import java.util.Map;
  * SQL Server Generic procedure manager
  *
  * 설계: 전용 드라이버({@code SQLServerProcedureManager})처럼 루틴의 종류로 {@code DROP PROCEDURE}·{@code DROP FUNCTION}을 쓴다. 이름은
- * {@code 스키마.이름}이다(SQL Server의 DROP은 데이터베이스 이름을 받지 않는다). 종류는 메타 모델이 카탈로그에서 읽은 경우만 믿는다
+ * {@code 스키마.이름}이다(SQL Server의 DROP은 데이터베이스 이름을 받지 않는다). 그래서 루틴의 DB로 갔다가 세션의 DB로 돌아오는 {@code USE} 쌍 안에서
+ * 지운다({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류). 종류는 메타 모델이 카탈로그에서 읽은 경우만 믿는다
  * ({@link SQLServerMetaModel#readsRoutineKinds}). 그 밖(SQL Server 2000 등)에서는 JDBC 메타데이터가 모든 루틴을 함수로 주므로 전처럼
  * {@code DROP PROCEDURE}다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 함수를 {@code DROP FUNCTION}으로 지움. 모든 루틴을 {@code DROP PROCEDURE}로 써서 함수 삭제가 3705로 실패했다
  *   (결함 562, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 삭제")
+ * - 2026-12-20 Chromite: 루틴의 DB에서 지움({@code USE} 쌍). 문장이 세션의 DB에서 돌아 다른 DB의 루틴은 3701로 실패했고, 세션의 DB에 같은
+ *   스키마·이름의 루틴이 있으면 그것을 지웠다 (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
  */
 public class SQLServerGenericProcedureManager extends GenericProcedureManager {
 
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options)
     {
-        // Do not use database name (not supported)
+        // DROP takes no database name: the statement runs in the routine's database
         GenericProcedure object = command.getObject();
-        actions.add(
-            new SQLDatabasePersistAction(
-                ModelMessages.model_jdbc_drop_table,
-                "DROP " + (isFunction(object) ? "FUNCTION " : "PROCEDURE ") +
-                    DBUtils.getQuotedIdentifier(object.getContainer()) + "." + DBUtils.getQuotedIdentifier(object))
-        );
+        String statement = "DROP " + (isFunction(object) ? "FUNCTION" : "PROCEDURE");
+        SQLServerGenericDatabaseSwitch.addActionsInDatabaseUnchecked(executionContext, actions, object, object.getCatalog(), statement, options,
+            () -> actions.add(
+                new SQLDatabasePersistAction(
+                    ModelMessages.model_jdbc_drop_table,
+                    statement + " " + DBUtils.getQuotedIdentifier(object.getContainer()) + "." + DBUtils.getQuotedIdentifier(object))
+            ));
     }
 
     private static boolean isFunction(@NotNull GenericProcedure procedure) {

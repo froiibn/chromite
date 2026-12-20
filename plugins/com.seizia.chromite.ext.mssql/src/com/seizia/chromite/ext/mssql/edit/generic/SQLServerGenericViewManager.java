@@ -52,11 +52,14 @@ import java.util.Map;
  * 설계: 뷰에 기대는 개체({@link #getDependentObjectsList})는 SQL Server 전용 드라이버의 {@code SQLServerViewManager}와 같이 그 뷰를 읽는
  * 같은 DB의 뷰다. 여러 뷰의 DDL({@code DBStructUtils.generateTableListDDL})이 뷰마다 그 뷰가 읽는 뷰 뒤에 쓰게 한다. 이 모델의 뷰에는
  * 개체 id가 없어 DB·스키마·이름으로 {@code OBJECT_ID}를 묻는다. Sybase에는 {@code sys.sql_expression_dependencies}가 없어 알리지 않는다
- * (고른 순서).
+ * (고른 순서). {@code DROP VIEW}는 DB 이름을 받지 않으므로 뷰의 DB로 갔다가 세션의 DB로 돌아오는 {@code USE} 쌍 안에서 지운다
+ * ({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 뷰를 읽는 뷰를 알림({@link DBEObjectWithDependencies}). 전용 드라이버만 알려 이 모델의 여러 뷰 DDL은 고른 순서였다
  *   (결함 536, docs/chromite/table-list-ddl.md)
+ * - 2026-12-20 Chromite: 뷰의 DB에서 지움({@code USE} 쌍). 문장이 세션의 DB에서 돌아 다른 DB의 뷰는 3701로 실패했고, 세션의 DB에 같은
+ *   스키마·이름의 뷰가 있으면 그것을 지웠다 (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
  */
 public class SQLServerGenericViewManager extends GenericViewManager implements DBEObjectWithDependencies {
 
@@ -71,6 +74,19 @@ public class SQLServerGenericViewManager extends GenericViewManager implements D
         actionList.add(new SQLDatabasePersistAction(
             "Create view",
             SQLServerUtils.changeCreateToCreateOrReplace(command.getObject().getDDL())));
+    }
+
+    @Override
+    protected void addObjectDeleteActions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull List<DBEPersistAction> actions,
+        @NotNull ObjectDeleteCommand command,
+        @NotNull Map<String, Object> options
+    ) {
+        GenericTableBase view = command.getObject();
+        SQLServerGenericDatabaseSwitch.addActionsInDatabaseUnchecked(executionContext, actions, view, view.getCatalog(), "DROP VIEW", options,
+            () -> super.addObjectDeleteActions(monitor, executionContext, actions, command, options));
     }
 
     /**
