@@ -1272,6 +1272,45 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
     설명 문장이 하나도 없다. 그 여섯 문장을 지운 뒤 DDL 탭의 문장을 `master` 세션에서 실행해 `chr_588a`에만 다시 생김(카탈로그가 고치기 전과
     같다). 외래 키의 Delete 글은 전과 같다(`ALTER TABLE chr_588a.s588.t1 DROP CONSTRAINT fk_t1_t2`).
 
+## 일반 SQL Server 모델의 클러스터형 인덱스 (2026-12-20, 결함 612)
+
+결함 610에서 찾은 것(`chromite/defect-612-mssql-generic-index-clustered`). 시험 환경은 결함 582·602·605와 같다: SQL Server 2022, jTDS 항목을
+흉내 낸 예전 MS 드라이버 항목(jTDS 항목의 매개변수 `query-get-active-db`, `query-set-active-db`), 연결의 기본 DB는 `master`, 개체는 다른 DB
+(`chr_612`)에 두었다: 비클러스터형 기본 키와 이름이 뒤에 오는 클러스터형 인덱스, 클러스터형 고유 키와 비클러스터형 기본 키, 기본 키 없는 클러스터형
+고유 키, 힙의 비클러스터형 기본 키, 이름이 뒤에 오는 클러스터형 고유 인덱스, 클러스터형 기본 키만 있는 테이블.
+
+- 고치기 전에 본 것: 이 모델의 테이블 DDL(DDL 탭, Generate SQL ▸ DDL)은 인덱스에 `CLUSTERED`를, 기본 키에 `NONCLUSTERED`를 쓰지 않았고 인덱스는
+  이름 순이었다. 그 글을 빈 DB에서 실행하면 오류는 없지만 14개 인덱스 가운데 7개가 다르게 만들어졌다: 비클러스터형 기본 키는 클러스터형으로(힙이던
+  테이블도 클러스터형 테이블로), 따로 선 클러스터형 인덱스·클러스터형 고유 키·클러스터형 고유 인덱스는 비클러스터형으로.
+- 원인:
+  - 이 모델은 인덱스가 클러스터형인지 안다. 인덱스를 JDBC `getIndexInfo`(서버의 `sp_statistics`)로 읽고, 그 `TYPE`이 클러스터형이면 1
+    (`tableIndexClustered`), 아니면 3이며, ext.generic `IndexCache`가 그것을 인덱스 종류 `CLUSTERED`·`OTHER`로 둔다. 추가 질의가 필요 없다. 그런데
+    인덱스 글(`SQLIndexManager`의 `CREATE [UNIQUE] INDEX`)은 종류를 쓰지 않는다.
+  - 기본 키는 `getPrimaryKeys`(`sp_pkeys`)로 읽어 키가 인덱스를 들지 않고, 키 선언(`GenericPrimaryKeyManager`)은 `PRIMARY KEY`만 쓴다.
+  - 인덱스 목록은 이름 순이다(`JDBCCompositeCache`가 이름으로 정렬).
+- 고친 것(ext.mssql, SQL Server 항목만):
+  - 인덱스: `SQLServerGenericIndexManager.appendIndexModifiers`가 클러스터형 인덱스에 `CLUSTERED`를 붙인다(`CREATE [UNIQUE] CLUSTERED INDEX`).
+    비클러스터형은 서버의 기본이라 아무것도 붙이지 않아 그 글은 전과 같다.
+  - 기본 키: 새 `SQLServerGenericUniqueKeyManager`(ext.mssql `plugin.xml`에 관리자 한 줄)가 저장된 기본 키의 인덱스(테이블 인덱스 목록에서 키
+    이름)가 클러스터형이 아니면 `PRIMARY KEY NONCLUSTERED`로 쓴다. 테이블 DDL은 키를 쓰기 전에 인덱스를 읽어 두므로 캐시에서 찾는다. 테이블 관리자가
+    그 관리자를 찾도록 키의 자식 형식을 `SQLServerGenericUniqueKey`로 바꿨다. 클러스터형 기본 키(기본)와 새 키(인덱스가 없음)는 전과 같다.
+  - 순서: `SQLServerGenericTableManager.getNestedOrderedCommands`가 클러스터형 인덱스를 첫 인덱스 자리로 옮긴다(전용 드라이버의 결함 610과 같다,
+    [mssql-schema-ddl.md](mssql-schema-ddl.md) "인덱스의 순서"). 나머지는 이름 순이다.
+  - 고유 키는 이 모델이 읽지 않는다(`getPrimaryKeys`뿐). 고유 제약 조건은 같은 이름의 고유 인덱스로 읽혀 `CREATE UNIQUE [CLUSTERED] INDEX`로
+    쓰이므로 클러스터형은 인덱스 쪽에서 맞는다(아래 "남긴 것").
+  - Sybase 항목(메타 모델의 `isSqlServer`가 거짓)은 세 가지 모두 전과 같다. Sybase ASE도 `CLUSTERED`를 받지만 서버가 없어 확인할 수 없어 바꾸지
+    않았다.
+- 확인(앱 안 시험 코드가 Object Details의 DDL 탭과 Generate SQL ▸ DDL을 읽음, 다른 연결의 sqlcmd로 본 카탈로그):
+  - DDL 탭과 Generate SQL ▸ DDL(여섯 테이블): 비클러스터형 기본 키가 `PRIMARY KEY NONCLUSTERED`, 클러스터형 인덱스·고유 인덱스가
+    `CREATE [UNIQUE] CLUSTERED INDEX`로 다른 인덱스보다 먼저 나온다. 클러스터형 기본 키만 있는 테이블의 글은 바이트 단위로 같다(SHA-256).
+    다른 글은 그 줄만 다르다.
+  - 그 Generate SQL 글을 빈 DB에서 실행해 오류 0, `sys.indexes`의 종류(클러스터형·비클러스터형)·고유·기본 키·열과 방향이 원본과 같다(14개 중 차이
+    0, 고치기 전 7개 다름). 남는 차이는 고유 제약 조건이 고유 인덱스가 되는 것과 필터 인덱스의 필터가 없는 것으로, 고치기 전과 같다(아래 "남긴 것").
+  - 테이블·DB를 새로 고친 뒤 같은 글. 메타 모델을 Sybase로 둔(시험 코드가 `isSqlServer`를 거짓으로 바꿈) 같은 Generate SQL 글은 고치기 전 글과
+    바이트 단위로 같다.
+  - 다시 연결한 뒤의 글은 확인하지 못했다: 이 시험 구성(jTDS 대신 Microsoft JDBC 드라이버)에서는 DDL을 읽고 실행한 뒤 끊었다 다시 이으면 키 목록을
+    읽지 못한다(아래 "남긴 것", 고치기 전 빌드에서도 같음).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1325,6 +1364,13 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
 - 일반 SQL Server 모델은 뷰와 열의 설명을 읽지 않는다(뷰는 비고, 열은 JDBC `REMARKS`가 비어 있다). 그래서 테이블 DDL에 열의 설명이 없고, 뷰의
   DDL에도 설명이 없다. 서버가 지은 이름의 기본값 설명은 DDL에 없다(전용 드라이버도 같다, 결함 589). 이 모델의 인덱스·시노님에는 DDL 탭이 없고,
   형식 목록에는 사용자 정의 형식이 없다(결함 588에서 확인).
+- 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
+  `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
+  포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
+- 일반 공급자의 SQL Server 항목을 Microsoft JDBC 드라이버로 연 연결에서 테이블 DDL을 읽고 쿼리를 실행한 뒤 끊었다 다시 이으면, 테이블의 키 목록을
+  읽지 못한다(15250 "The database name component of the object qualifier must be the name of the current database", 그 뒤로 586 "The prepared
+  statement handle … is not valid in this context"). 그 DDL은 기본 키 대신 읽기 오류 주석과 같은 이름의 `CREATE UNIQUE INDEX`를 쓴다. 고치기 전
+  빌드에서도 같다. 사용자가 닿는 jTDS 드라이버에서 일어나는지는 드라이버 파일이 없어 확인하지 못했다(결함 612에서 확인).
 
 ## 변경 이력
 
@@ -1430,3 +1476,8 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   시퀀스·루틴 목록과 루틴 매개변수(탐색기, Execute Procedure, SQL 생성 ▸ CALL), 인덱스·키·외래 키의 Properties, 테이블 Properties의
   Description, 트리거·루틴·시퀀스·테이블의 DDL 탭과 Generate SQL ▸ DDL, 스키마 DDL, 외래 키의 만들기·지우기 글(관리자가 바뀜), Schema
   Compare의 정의 비교와 스크립트, 전용 드라이버의 설명 문장(`getLevelCommentStatement`, 같은 글을 쓰는 메서드).
+- 2026-12-20 "일반 SQL Server 모델의 클러스터형 인덱스"(결함 612, `chromite/defect-612-mssql-generic-index-clustered`): 일반 SQL Server 모델의
+  테이블 DDL이 클러스터형 인덱스를 `CREATE [UNIQUE] CLUSTERED INDEX`로, 비클러스터형 기본 키를 `PRIMARY KEY NONCLUSTERED`로 쓰고 클러스터형
+  인덱스를 다른 인덱스보다 먼저 씀. Sybase 항목은 그대로. "남긴 것"에 고유 제약 조건·필터, 다시 연결한 뒤 키 목록 읽기 실패를 더함. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS) 연결의 테이블 DDL 탭, Generate SQL ▸ DDL, 인덱스·기본 키를 쓰는 글(테이블
+  디자이너의 저장, Schema Compare가 읽는 테이블 정의와 그 스크립트), 기본 키의 만들기·지우기(관리자가 바뀜)

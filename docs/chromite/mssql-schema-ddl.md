@@ -354,6 +354,8 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
   인덱스가 필요로 하는 클러스터형 기본 키는 `CREATE TABLE` 안에 있어 늘 먼저다.
 - **인덱스된 뷰.** 뷰의 인덱스는 뷰의 DDL이 따로 쓰고 이미 클러스터형 인덱스가 먼저다(위 "인덱스된 뷰"). 바뀌지 않았다.
 - **Schema Compare.** 스크립트도 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만든다([schema-compare.md](schema-compare.md) "인덱스의 순서").
+- **일반 SQL Server 모델.** 다른 드라이버 설정으로 연 SQL Server(jTDS)의 테이블 DDL도 클러스터형 인덱스를 먼저 쓰고, 클러스터형 인덱스에 `CLUSTERED`,
+  비클러스터형 기본 키에 `NONCLUSTERED`를 쓴다([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 클러스터형 인덱스").
 
 ## XML·공간·columnstore 인덱스
 
@@ -567,3 +569,5 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   카탈로그(종류, 열, 필터, 놓인 곳, XML·공간 설정, 옵션, 설명)가 원본과 같다. 다른 것은 일반 인덱스의 채우기 비율 0이 100으로 쓰이는 것뿐(전과 같음).
   Schema Compare: 스크립트의 문법이 맞고, 보조 XML 인덱스의 테이블과 파티션된 테이블을 빼면 실행 오류 0, 카탈로그가 같다. 두 테이블은 위 한계대로
   6333·35316으로 실패한다. 다시 연결한 뒤·새로 고친 뒤 같음. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "인덱스의 순서": 일반 SQL Server 모델(jTDS)의 테이블 DDL도 클러스터형 인덱스를 먼저 쓰고 `CLUSTERED`·`NONCLUSTERED`를 씀(결함 612,
+  [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 클러스터형 인덱스")

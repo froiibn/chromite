@@ -41,9 +41,11 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -58,12 +60,17 @@ import java.util.Set;
  * ({@code <DB>.sys.sp_addextendedproperty}, 카탈로그가 없으면 세션의 DB) 세션의 DB와 관계없이 개체의 DB에 쓴다. 이 모델은 열의 설명을 읽지
  * 않으므로 열 설명은 없다. 외래 키를 테이블 밖에서 따로 쓰는 글({@code OPTION_DDL_SKIP_FOREIGN_KEYS}과 {@code OPTION_DDL_ONLY_FOREIGN_KEYS}:
  * DDL 탭, 여러 테이블·스키마 DDL)에서는 외래 키의 설명을 그 문장을 쓰는 {@link SQLServerGenericForeignKeyManager}가 쓴다. 테이블 DDL은 그
- * 관리자를 자식 형식({@code CHILD_TYPES})으로 찾으므로 외래 키의 자식 형식을 {@link SQLServerGenericForeignKey}로 둔다.
+ * 관리자를 자식 형식({@code CHILD_TYPES})으로 찾으므로 외래 키의 자식 형식을 {@link SQLServerGenericForeignKey}로, 키의 자식 형식을
+ * {@link SQLServerGenericUniqueKey}({@link SQLServerGenericUniqueKeyManager}: 비클러스터형 기본 키)로 둔다. SQL Server 테이블의 DDL은
+ * 따로 선 {@code CREATE INDEX} 가운데 클러스터형 인덱스를 먼저 쓴다({@link #getNestedOrderedCommands}): 앞선 비클러스터형 인덱스는 힙에
+ * 만들어졌다가 클러스터형 인덱스를 만들 때 다시 만들어진다. Sybase 항목의 순서는 전과 같다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 주석을 쓰는 테이블 DDL에 테이블·기본값 제약 조건·키·외래 키·인덱스의 설명을 씀({@link #addObjectExtraActions}).
  *   전에는 하나도 쓰지 않았다. 외래 키의 자식 형식을 SQLServerGenericForeignKey로 바꿔 따로 쓰는 외래 키 문장도 이 모듈의 관리자가 씀
  *   (결함 588, docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+ * - 2026-12-20 Chromite: 키의 자식 형식을 SQLServerGenericUniqueKey로 바꿔 키 선언을 이 모듈의 관리자가 씀. SQL Server 테이블의 클러스터형
+ *   인덱스를 다른 인덱스보다 먼저 씀. 인덱스는 이름 순이었다 (결함 612, docs/chromite/model-fixes.md "일반 SQL Server 모델의 클러스터형 인덱스")
  */
 public class SQLServerGenericTableManager extends GenericTableManager {
 
@@ -71,7 +78,7 @@ public class SQLServerGenericTableManager extends GenericTableManager {
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLServerGenericTableColumn.class,
-        GenericUniqueKey.class,
+        SQLServerGenericUniqueKey.class,
         SQLServerGenericForeignKey.class,
         SQLServerGenericIndex.class
     );
@@ -80,6 +87,39 @@ public class SQLServerGenericTableManager extends GenericTableManager {
     @Override
     public Class<? extends DBSObject>[] getChildTypes() {
         return CHILD_TYPES;
+    }
+
+    /**
+     * The table's statements in the generic order, except that on SQL Server the clustered index comes before the other
+     * indexes (as the dedicated driver's table DDL writes it). The other indexes keep their order (by name). A primary key
+     * is declared inside {@code CREATE TABLE}, before every index.
+     */
+    @NotNull
+    @Override
+    protected Collection<NestedObjectCommand> getNestedOrderedCommands(@NotNull StructCreateCommand structCommand) {
+        Collection<NestedObjectCommand> ordered = super.getNestedOrderedCommands(structCommand);
+        if (!(structCommand.getObject().getDataSource().getMetaModel() instanceof SQLServerMetaModel metaModel) || !metaModel.isSqlServer()) {
+            return ordered;
+        }
+        List<NestedObjectCommand> commands = new ArrayList<>(ordered);
+        // The generic order puts the indexes together: the clustered one moves to the place of the first
+        int firstIndex = -1;
+        List<NestedObjectCommand> clustered = new ArrayList<>();
+        for (int i = 0; i < commands.size(); i++) {
+            if (commands.get(i).getObject() instanceof GenericTableIndex index) {
+                if (firstIndex < 0) {
+                    firstIndex = i;
+                }
+                if (DBSIndexType.CLUSTERED.equals(index.getIndexType())) {
+                    clustered.add(commands.get(i));
+                }
+            }
+        }
+        if (!clustered.isEmpty()) {
+            commands.removeAll(clustered);
+            commands.addAll(firstIndex, clustered);
+        }
+        return commands;
     }
 
     @Override
