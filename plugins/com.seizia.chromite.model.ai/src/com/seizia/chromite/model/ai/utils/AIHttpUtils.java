@@ -22,6 +22,7 @@ import com.google.gson.JsonSyntaxException;
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.data.json.JSONUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -41,6 +42,8 @@ import java.util.regex.Pattern;
  * 변경 이력:
  * - 2026-11-08 404 응답의 글에 "not found"가 없으면 덧붙임: 없는 모델 이름의 오류가 "model: claude-x"로만 보였다
  *   (docs/chromite/ai-agent.md "실제 API 확인", 후속 39)
+ * - 2026-12-21 JSON이 아닌 오류 응답의 글을 300자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}, 결함 654,
+ *   docs/chromite/ai.md)
  */
 public final class AIHttpUtils {
     private static final Log log = Log.getLog(AIHttpUtils.class);
@@ -141,7 +144,8 @@ public final class AIHttpUtils {
         } else if (text.startsWith("<")) {
             text = "";
         }
-        text = CommonUtils.truncateString(text.replaceAll("\\s+", " ").trim(), MAX_ERROR_TEXT_LENGTH);
+        text = text.replaceAll("\\s+", " ").trim();
+        text = text.substring(0, AITextUtils.characterEnd(text, Math.min(text.length(), MAX_ERROR_TEXT_LENGTH)));
         return CommonUtils.isEmpty(text) ? status : status + " (" + text + ")";
     }
 }

@@ -46,15 +46,17 @@ import java.util.regex.Pattern;
 
 // All these ideally should be a part of a given AI engine
 /**
- * Text helpers of the AI features: code blocks and links of a model's answer, and cuts of texts sent to a model.
+ * Text helpers of the AI features: code blocks and links of a model's answer, and cuts of texts.
  *
- * 설계: 모델에 가는 글을 글자 수로 자르는 곳(도구 결과의 칸 한도, 목록의 글, 실행기의 자르기, 대화 기록 줄이기)은 모두
- * {@link #characterEnd}로 자르는 곳을 정한다. 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르면 반쪽이 남는데, 그것은 유니코드가 아니라서
- * 요청 본문을 UTF-8로 쓸 때 {@code ?}로 바뀌거나 제공자가 요청을 거절할 수 있다. 규칙을 한 곳에 두어 자르는 곳마다 따로 고치지 않게 한다.
+ * 설계: AI 번들에서 글을 글자 수로 자르는 곳(도구 결과의 칸 한도, 목록의 글, 실행기의 자르기, 대화 기록 줄이기, 감사 기록의 인수, XLSX 칸,
+ * 오류 글)은 모두 {@link #characterEnd}로 자르는 곳을 정한다. 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르면 반쪽이 남는데, 그것은
+ * 유니코드가 아니라서 UTF-8로 쓸 때 {@code ?}로 바뀌거나(요청 본문, XLSX 파일) 쓰기가 실패하고(감사 기록 줄) 제공자가 요청을 거절할 수 있다.
+ * 규칙을 한 곳에 두어 자르는 곳마다 따로 고치지 않게 한다.
  *
  * 변경 이력:
  * - 2026-12-21 {@link #characterEnd}: 모델에 가는 글을 자르는 곳이 두 반쪽 문자를 가르지 않게 하는 한 규칙(결함 653,
  *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-21 모델에 가지 않는 글(감사 기록의 인수, XLSX 칸, 오류 글, 날짜 값의 앞 10자)도 이 규칙으로 자름 (결함 654, 같은 절)
  */
 public class AITextUtils {
     private static final Log log = Log.getLog(AITextUtils.class);

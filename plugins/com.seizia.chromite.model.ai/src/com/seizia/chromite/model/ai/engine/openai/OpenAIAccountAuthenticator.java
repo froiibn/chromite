@@ -25,6 +25,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.access.DBAuthUtils;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.OAuthDeviceCodeFlow;
 import com.seizia.chromite.utils.GeneralUtils;
@@ -56,6 +57,8 @@ import java.util.concurrent.*;
  * - 2026-11-06 dbeaver.com AI 모델 카탈로그 제거: listModelDetails()에서 카탈로그로 메타데이터를 보강하던 코드를 삭제했다.
  *   진행 모니터는 카탈로그 다운로드에만 쓰였으므로 listModelDetails(DBRProgressMonitor, OpenAIProperties) 오버로드를 없애고
  *   listModelDetails(OpenAIProperties) 하나로 합쳤다.
+ * - 2026-12-21 오류 응답 본문을 1,000자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}, 결함 654,
+ *   docs/chromite/ai.md)
  */
 public class OpenAIAccountAuthenticator implements AIAccountAuthenticator {
     private static final String ISSUER = "https://auth.openai.com";
@@ -405,7 +408,7 @@ public class OpenAIAccountAuthenticator implements AIAccountAuthenticator {
         if (response.statusCode() / 100 != 2) {
             String responseBody = response.body();
             if (responseBody.length() > 1_000) {
-                responseBody = responseBody.substring(0, 1_000) + "...";
+                responseBody = responseBody.substring(0, AITextUtils.characterEnd(responseBody, 1_000)) + "...";
             }
             throw new DBException("OpenAI request failed: " + response.statusCode() + ": " + responseBody);
         }

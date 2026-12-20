@@ -28,6 +28,7 @@ import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.AIImageAttachment;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AIMessageType;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.AIUsage;
 import com.seizia.chromite.model.ai.engine.AIEngineResponse;
 import com.seizia.chromite.model.ai.engine.AIEngineResponseChunk;
@@ -76,6 +77,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-11 최초 작성: vLLM·Google Gemini 제공자 (app round 2 #34, #35)
  * - 2026-11-12 모델 목록에서 vLLM의 {@code max_model_len}(모델의 컨텍스트 크기)도 읽음 (앱 변경 #64)
+ * - 2026-12-21 JSON이 아닌 도구 호출 인수를 오류 글에 200자까지 넣을 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd},
+ *   결함 654, docs/chromite/ai.md)
  */
 public class ChatCompletionsClient extends AbstractHttpAIClient {
 
@@ -387,7 +390,7 @@ public class ChatCompletionsClient extends AbstractHttpAIClient {
                 parsed = JsonParser.parseString(argumentsJson);
             } catch (RuntimeException e) {
                 throw new DBException("The model returned arguments of tool '" + name + "' that are not JSON: " +
-                    CommonUtils.truncateString(argumentsJson, 200));
+                    argumentsJson.substring(0, AITextUtils.characterEnd(argumentsJson, Math.min(argumentsJson.length(), 200))));
             }
             if (!parsed.isJsonObject()) {
                 throw new DBException("The model returned arguments of tool '" + name + "' that are not a JSON object");

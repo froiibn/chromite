@@ -753,7 +753,46 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
 - 원인: 이 자리들은 `substring(0, n)`으로 n자째에서 잘랐다. n자째가 쌍의 앞 반쪽이면 뒤 반쪽 없이 남았다. Gson은 반쪽을 이스케이프하지 않고 그대로
   써서 결과 글은 엄격한 JSON 검사를 지나지만 유니코드가 아니다. 요청 본문을 UTF-8로 쓰면 그 자리가 바뀌고(Java의 `String.getBytes`는 `?`로 씀), 반쪽을
   거절하는 제공자도 있다.
-- 바꾸지 않은 것: 모델에 가지 않는 글(감사 기록 인수 `AIToolAuditLog`, 엑셀 칸 `TransferTools`, 사용자에게 보이는 오류 글, 대화 제목)은 이 작업에 넣지 않았다.
+- 모델에 가지 않는 글(감사 기록의 인수, XLSX 칸, 오류 글)도 같은 함수로 자른다(아래 "모델에 가지 않는 글의 자르기").
+
+### 모델에 가지 않는 글의 자르기 (2026-12-21, 결함 654)
+
+AI 번들(model.ai, model.ai.tools)에서 모델에 가지 않는 글을 글자 수로 자르는 곳도 `AITextUtils.characterEnd`로 자르는 곳을 정한다(위와 같은
+규칙: 자르는 곳이 쌍 사이면 한 자 앞에서 자른다).
+
+- 쓰는 곳:
+  - `exportData`의 XLSX 칸(`TransferTools.writeXlsx`): 32,767자. Excel의 칸 글 한도이고, Apache POI가 UTF-16 단위로 세어 더 긴 글을 거절한다.
+    칸을 잘랐다는 것은 결과에 나오지 않는다(`truncated`는 행 수 한도만 뜻한다). CSV·JSON은 값을 자르지 않는다.
+  - 감사 기록의 인수(`AIToolAuditLog.maskSecrets`): 2,000자 + `... (N chars)`. 확인 요청의 인수도 같은 함수를 거친다.
+  - 오류 글: ChatGPT 계정 로그인 요청의 오류 본문 1,000자(`OpenAIAccountAuthenticator`), JSON이 아닌 도구 호출 인수 200자
+    (`ChatCompletionsClient`), JSON이 아닌 HTTP 오류 본문 300자(`AIHttpUtils`). 뒤 둘은 `deps/`의 `CommonUtils.truncateString` 대신 부르는 곳에서
+    자른다.
+  - 날짜 열에 넣을 값의 앞 10자(`AgentValues`, `insertRows`·`updateRows`·`importCsv` 등). 해석하지 못하면 그 부분이 오류 글에 들어가 모델에 간다.
+- 원인과 결과: 이 자리들도 `substring(0, n)`으로 잘랐다.
+  - XLSX: 남은 반쪽을 POI가 파일을 UTF-8로 쓰면서 `?`로 바꿨다. 사용자가 받는 파일의 값이 원래 값에 없던 `?`로 끝났다.
+  - 감사 기록: 기록 줄은 `Files.writeString(..., UTF_8)`로 쓰는데, 반쪽이 있으면 `UnmappableCharacterException`으로 실패해 그 호출의 기록이 통째로
+    빠졌다(로그에 경고만 남음). 날짜 값의 오류 글에 반쪽이 남은 호출도 `error` 때문에 같은 이유로 기록이 빠졌다.
+  - 오류 글: 끝이 반쪽이었다.
+- 대화 제목(`AIChatConversation`, `StringUtils.truncateToSpace`)은 빈칸 앞에서 자르므로 쌍을 가르지 않는다.
+
+#### 확인 (결함 654, 2026-12-21)
+
+결함 653과 같은 방법(빌드한 앱 안의 시험 코드, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음)으로 고치기 전(`origin/command` cba92f531e)과 고친 뒤
+빌드에서 같은 호출을 보냈다. 도구는 `AIToolExecutor.execute`(클라이언트 CHAT)로 SQLite 파일(시험 표 `chr_654_d`, 끝에 지움)에 불렀고, 엔진의 오류 글과
+`maskSecrets`, 날짜 값 묶기는 빌드한 번들의 메서드를 직접 불렀다. 쌍은 U+1F600이다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `exportData` XLSX, `a` 32,766자 + 쌍(32,767자째가 쌍 사이), 파일을 POI로 다시 읽음 | 칸 32,767자, 끝이 `?` | 칸 32,766자, `a`만 |
+| 같은 파일의 다른 칸: `a` 32,765자 + 쌍, `short` + 쌍, `a` 40,000자 | 32,767자(끝이 이모지), 8자, 32,767자 | 같음 |
+| `runReadOnlySql`, 2,016자 문장(2,000자째가 쌍 사이)의 감사 기록 | 기록 없음, 로그에 "Can't write the AI tool audit log" | 기록 있음, 인수 2,015자 |
+| 같은 호출, 쌍이 자르는 곳에 걸리지 않는 문장 | 기록 있음, 인수 2,016자 | 같음(결과 글은 바이트까지 같음) |
+| `insertRows` 날짜 열에 `2024-01-0` + 쌍 | 오류 글에 반쪽, 감사 기록 없음 | `Text '2024-01-0' could not be parsed`, 기록 있음 |
+| 로그인 오류 본문 1,000자, 도구 호출 인수 200자, HTTP 오류 본문 300자 | 끝이 반쪽 | 반쪽 없음 |
+| 위 셋에서 쌍이 자르는 곳에 걸리지 않는 글, HTML `<title>`의 이모지, 짧은 본문 | 이모지 그대로 | 같음 |
+
+- 감사 기록: 고치기 전 8번 호출에 기록 6줄, 고친 뒤 8줄이다. 그 밖의 결과(시험 표 준비·정리, 올바른 날짜 값 `insertRows`, 읽기 전용 확인)는 바이트까지
+  같다.
 
 ### 쿼리 창 기록의 크기 (2026-12-21, 결함 653)
 
@@ -1179,7 +1218,7 @@ Chromite는 연결 종류(`DBPConnectionConfiguration.getConnectionType()`)로 �
 | `operation` | 합친 도구의 작업(`plugin.xml`의 `operationParameter`: `changeSchema`의 `operation`, `getTopQueries`의 `source`). 2026-11-15부터 |
 | `calledAs` | 옛 ID(별칭)로 부른 호출의 그 ID. 26.1.x의 기록에만 있다(26.2.0에서 별칭과 함께 지움) |
 | `connectionId`, `connectionName` | 연결(없으면 생략) |
-| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 긴 문자열은 2,000자에서 자름 |
+| `arguments` | 인수. 이름에 password·secret·token·key·credential이 들어가면 `***`, 긴 문자열은 2,000자에서 자름(두 반쪽 문자는 가르지 않음, 위 "모델에 가지 않는 글의 자르기") |
 | `permission`, `reason` | 정책 판정과 이유 |
 | `outcome` | `SUCCESS`, `ERROR`, `DENIED`, `BLOCKED`, `READ_ONLY`, `CANCELED`, `INVALID` |
 | `durationMs`, `error` | 실행 시간, 오류 문구(부분 실패면 도구 결과의 `error`와 같은 요약, 아래 "배치의 부분 실패") |
@@ -3219,6 +3258,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 모델에 가지 않는 글을 자르는 곳(XLSX 칸, 감사 기록의 인수, 엔진의 오류 글)과 날짜 값의 앞 10자도 두 반쪽 문자를 가르지 않음(결함 654,
+  `chromite/defect-654-ai-text-cuts-rest`, 위 "모델에 가지 않는 글의 자르기"). 전에는 XLSX 값이 `?`로 끝났고, 감사 기록은 그 호출의 줄을 쓰지 못해
+  기록이 빠졌다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: `exportData` XLSX, 감사 기록과 Audit Log 화면, 확인 대화상자의 인수, OpenAI
+  계정 로그인·Chat Completions 엔진·HTTP 오류 글, 날짜 열에 값을 넣는 도구)
 - 2026-12-21 모델에 가는 글을 자르는 모든 곳이 두 반쪽 문자를 가르지 않음(`AITextUtils.characterEnd`), `getEditorHistory`가 쓰인 그대로 도구 결과 한도
   안의 항목만 통째로 돌려줌, `runReadOnlySql`이 `offset` 없이도 `rowFormat=arrays`를 따름(결함 653, `chromite/defect-653-agent-text-cuts`, 위 "두 반쪽
   문자를 가르지 않는 자르기", "쿼리 창 기록의 크기", "runReadOnlySql의 행 모양"). 전에는 칸 한도 등이 이모지를 갈라 반쪽이 남았고, 큰 기록은 실행기가 잘라
