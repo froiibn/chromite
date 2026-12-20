@@ -2005,6 +2005,65 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
     objects"). 일반 SQL Server 항목(값이 거짓): 루틴이 전처럼 이름(`p_x`)으로 짝지어지고 매개변수를 읽지 않는다.
   - 앱 기록에 오류가 없다.
 
+## Oracle·PostgreSQL 계획 노드의 종류 (2026-12-21, 결함 636)
+
+결함 635에서 찾은 것(`chromite/defect-636-oracle-pg-plan-node-kinds`). 노드 종류(`DBCPlanNodeKind`)가 쓰이는 곳은 "Altibase 계열 계획 노드의
+종류"와 같다(계획 표의 행 바탕색, 저장한 계획 파일의 `kind`).
+
+- 근본 원인: `OraclePlanNode.getNodeKind`와 `PostgrePlanNodeBase.getNodeKind`가 같은 낱말 목록("result", "index", "hash", "join", "merge" …)을
+  차례로 보며 연산 이름에 그 낱말이 들었는지로 종류를 정했다. 목록에 오타("inset", "foregin")와 두 번 든 "merge"가 있었고, 테이블 전체 읽기
+  규칙이 없었다. Oracle은 OPTIONS를 보지 않았다.
+  - Oracle: `TABLE ACCESS FULL`·`TABLE ACCESS SAMPLE`이 DEFAULT라 테이블 전체 읽기 색이 칠해지지 않았다. HASH JOIN은 HASH, HASH GROUP BY·
+    HASH UNIQUE도 HASH, SORT AGGREGATE·SORT GROUP BY는 SORT, INSERT 문(`INSERT STATEMENT`, `LOAD TABLE CONVENTIONAL`, `LOAD AS SELECT`,
+    `MULTI-TABLE INSERT`)은 DEFAULT, MERGE 문은 MERGE였다. UNION-ALL, MINUS, INTERSECTION, VIEW, SELECT STATEMENT, 표 함수, STATISTICS
+    COLLECTOR(AGGREGATE)도 맞지 않았다.
+  - PostgreSQL: `Seq Scan`, `Sample Scan`, `Foreign Scan`이 DEFAULT라 칠해지지 않았다. Hash Join은 HASH, Gather Merge는 MERGE, ProjectSet은 SET,
+    Append·Recursive Union·SetOp·Unique는 DEFAULT였다.
+  - 같은 원인의 다른 경로: PostgreSQL 저장 계획을 불러오면 병렬 노드의 형식이 "Parallel Parallel Seq Scan"이 되었다(`PostgrePlanNodeExternal`).
+    파일에는 표시용 형식("Parallel Seq Scan")과 `Parallel-Aware`가 함께 있고, 읽은 뒤 표시용 앞말을 다시 붙였다.
+- 고친 것(ext.oracle `OraclePlanNode`): OPERATION 값 전체로 종류를 정하고, 같은 연산이 다른 일을 하는 곳만 OPTIONS 값 전체로 나눈다. 목록에
+  없는 옵션은 그 연산의 종류다. 근거는 Oracle SQL Tuning Guide의 PLAN_TABLE 연산·옵션 표와 시험 서버(23ai)의 `V$SQL_PLAN`에 있는 연산·옵션.
+  - TABLE_SCAN: `TABLE ACCESS`, `MAT_VIEW ACCESS`, `MAT_VIEW REWRITE ACCESS`의 FULL, SAMPLE, INMEMORY FULL, STORAGE FULL. 다른 옵션(BY INDEX
+    ROWID, BY USER ROWID, BY ROWID RANGE, CLUSTER, HASH)은 행 번호나 키로 읽으므로 DEFAULT.
+  - INDEX_SCAN: INDEX(모든 옵션), BITMAP INDEX, DOMAIN INDEX.
+  - JOIN: NESTED LOOPS, HASH JOIN, MERGE JOIN, CUBE JOIN(모든 옵션).
+  - HASH: GROUP BY·GROUP BY PIVOT·GROUP BY ROLLUP은 AGGREGATE, UNIQUE는 SET, 나머지는 HASH.
+  - SORT: AGGREGATE·GROUP BY·GROUP BY NOSORT·GROUP BY PIVOT·GROUP BY ROLLUP은 AGGREGATE(SORT AGGREGATE는 아무것도 정렬하지 않는다),
+    UNIQUE·UNIQUE NOSORT는 SET, 나머지(ORDER BY, JOIN …)는 SORT. WINDOW SORT·WINDOW SORT PUSHED RANK는 SORT, 다른 WINDOW는 DEFAULT.
+  - MATERIALIZE: BUFFER(BUFFER SORT는 자식 행을 다시 읽으려 담아 둘 뿐 정렬하지 않는다), RESULT CACHE, `LOAD AS SELECT (CURSOR DURATION MEMORY)`
+    (WITH 질의를 임시 테이블에 담음).
+  - FILTER: FILTER, JOIN FILTER, PART JOIN FILTER. UNION: UNION-ALL, UNION ALL PUSHED PREDICATE, UNION ALL (RECURSIVE WITH), CONCATENATION, UNION.
+    SET: MINUS, INTERSECTION. SELECT: SELECT STATEMENT, VIEW, VIEW PUSHED PREDICATE.
+  - FUNCTION: COLLECTION ITERATOR, POLYMORPHIC TABLE FUNCTION, XMLTABLE EVALUATION, JSONTABLE EVALUATION.
+  - MODIFY: INSERT·UPDATE·DELETE·MERGE STATEMENT, LOAD TABLE CONVENTIONAL, 다른 LOAD AS SELECT, MULTI-TABLE INSERT와 그 INTO, UPDATE, DELETE, MERGE.
+  - DEFAULT: 나머지(COUNT, COUNT STOPKEY, FIRST ROW, FOR UPDATE, INLIST ITERATOR, BITMAP CONVERSION·AND·OR·MERGE·MINUS, PARTITION *, PX *,
+    REMOTE, SEQUENCE, CONNECT BY, FAST DUAL, FIXED TABLE, STATISTICS COLLECTOR, TEMP TABLE TRANSFORMATION 들).
+- 고친 것(ext.postgresql `PostgrePlanNodeBase`, `PostgrePlanNodeExternal`): 서버가 쓴 노드 형식 이름 전체로 정한다(XML 계획의 "Node Type",
+  PostgreSQL 17 `explain.c`의 `ExplainNode`). 화면의 형식은 병렬 노드에 "Parallel "을 붙인 것이라 종류는 붙이기 전 이름으로 정한다.
+  - TABLE_SCAN: Seq Scan, Sample Scan, Foreign Scan(Operation이 Select이거나 없음; Insert·Update·Delete면 외부 서버가 바꾸는 것이라 MODIFY).
+  - INDEX_SCAN: Index Scan, Index Only Scan, Bitmap Index Scan. Bitmap Heap Scan은 Bitmap Index Scan이 찾은 페이지를 읽으므로 DEFAULT.
+  - JOIN: Nested Loop, Hash Join, Merge Join. HASH: Hash. SORT: Sort, Incremental Sort. AGGREGATE: Aggregate(모든 Strategy). GROUP: Group.
+  - UNION: Append, Merge Append, Recursive Union. SET: SetOp, Unique. MATERIALIZE: Materialize, Memoize. RESULT: Result.
+  - FUNCTION: ProjectSet(선택 목록의 집합 반환 함수), Function Scan, Table Function Scan. MODIFY: ModifyTable.
+  - DEFAULT: 나머지(Bitmap Heap Scan, Tid Scan, Tid Range Scan, Subquery Scan, Values Scan, CTE Scan, WorkTable Scan, Named Tuplestore Scan,
+    Custom Scan, Gather, Gather Merge, BitmapAnd, BitmapOr, LockRows, Limit, WindowAgg).
+  - 저장 계획을 읽을 때 `Parallel-Aware`가 참이고 형식이 "Parallel "로 시작하면 그 앞말을 뗀다(이미 저장된 파일도 그 형식이다).
+- TEXT 형식 계획(XML 계획이 없는 서버, `supportsExplainPlanXML`이 거짓)은 `PostgrePlanNodeText`가 줄의 첫 낱말을 떼고 형식을 읽어("Seq Scan"이
+  "Scan", "Nested Loop"이 "Loop", "Hash Join"이 "Join") 위 이름과 맞지 않는다. 한 낱말 형식(Sort, Hash, Aggregate, Result, Materialize, Append,
+  Unique, Limit)만 종류가 나오고 나머지는 DEFAULT다. 전에는 "Loop"·"Join"이 JOIN, "HashAggregate"가 HASH였다. 형식 읽기는 이 결함에서 고치지 않았다.
+- 확인(빌드한 앱, 예상 계획 Ctrl+L, 같은 프로세스 안의 시험 코드로 계획 표와 노드를 읽음): Oracle 23ai(1521)와 PostgreSQL 17의 시험 테이블에서
+  테이블 전체·표본 읽기, 인덱스 고유·범위·내림차순·전체·빠른 전체·비트맵 읽기, NESTED LOOPS·HASH JOIN·MERGE JOIN(외부 조인, 카티션 곱 포함),
+  SORT·HASH 집계와 중복 제거, FILTER, UNION·UNION ALL·MINUS·INTERSECT, WINDOW, ROWNUM, 재귀 WITH, 표 함수, JSON_TABLE, WITH 구체화,
+  INSERT(일반, APPEND, INSERT ALL)·UPDATE·DELETE·MERGE와, PostgreSQL의 Seq·Index·Index Only·Bitmap·Tid·Sample·Foreign Scan, Nested Loop·Hash
+  Join·Merge Join, Sort, Aggregate(Plain·Sorted·Hashed), Unique, Append, SetOp, Materialize, Limit, WindowAgg, ProjectSet, Function Scan, 재귀
+  CTE, LockRows, ModifyTable(Insert·Update·Delete·Merge), 병렬 계획(Gather, Gather Merge, Parallel Seq Scan·Hash Join·Hash·Index Only Scan)의
+  고치기 전과 뒤 종류를 찍었다. 고친 뒤 테이블 전체 읽기가 오류 색으로 칠해지고, 저장한 계획 파일의 `kind`와 그 파일을 다시 읽은 계획의
+  종류가 같다. 병렬 계획을 다시 읽으면 형식이 "Parallel Seq Scan"이다. TEXT 형식은 PostgreSQL 17에 `EXPLAIN`(XML 아님)을 보낸 계획을
+  `PostgreExecutionPlan`의 TEXT 읽기로 만들어 위 설명대로임을 보았다.
+- 서버에서 보지 못한 것: Oracle의 INMEMORY·STORAGE 읽기(In-Memory, Exadata), MAT_VIEW ACCESS, CUBE JOIN, POLYMORPHIC TABLE FUNCTION,
+  XMLTABLE EVALUATION, DOMAIN INDEX, RESULT CACHE(시험 서버에서 결과 캐시가 계획에 나오지 않음)와 PostgreSQL의 Incremental Sort, Merge
+  Append, Memoize, Group, Table Function Scan, 외부 서버가 바꾸는 Foreign Scan(Insert·Update·Delete)은 문서와 소스의 이름으로만 정했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2295,3 +2354,8 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   오버로드를 지웠다. "남긴 것"의 그 항목을 지우고 모델 사이의 키, Snowflake·Vertica, 매개변수 이름의 CREATE OR REPLACE를 더함. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: Schema Compare의 루틴 짝짓기·항목 이름·동기화 글(일반 PostgreSQL·EDB·Redshift·Snowflake·Vertica 항목),
   일반 PostgreSQL 모델의 메타데이터 질의 수
+- 2026-12-21 "Oracle·PostgreSQL 계획 노드의 종류"(결함 636, `chromite/defect-636-oracle-pg-plan-node-kinds`): Oracle은 OPERATION과 OPTIONS
+  값 전체로, PostgreSQL은 노드 형식 이름 전체로 계획 노드의 종류를 정함(전: 이름에 든 낱말을 차례로 보아 TABLE ACCESS FULL·Seq Scan·Foreign Scan이
+  테이블 전체 읽기가 아니었고 HASH JOIN·Hash Join이 HASH, Gather Merge가 MERGE). PostgreSQL 저장 계획의 병렬 노드가 "Parallel Parallel …"로
+  읽히던 것을 고침. Oracle 23ai와 PostgreSQL 17에서 앱으로 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·PostgreSQL 계열
+  연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글), 저장한 계획 파일의 `kind`, PostgreSQL 저장 계획 불러오기
