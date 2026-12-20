@@ -248,9 +248,12 @@ GO
   `objectDefinitionText` 속성 변경)에서 나온다. 쿼리 창에서 사용자가 `WITH SCHEMABINDING`을 지우고 실행하면 `ALTER VIEW` 뒤의 인덱스 배치가 1939로
   실패한다(글의 주석이 인덱스가 지워진다고 알린다).
 - **인덱스가 없는 뷰의 수정 글은 전과 같다**(바이트 단위). 트랜잭션은 건드리지 않는다: 글은 쿼리 창이 다른 글처럼 실행한다.
-- **일반 SQL Server 모델(jTDS)은 그대로다.** 그 모델의 수정(`SQLServerGenericViewManager`)도 `ALTER VIEW`만 써서 같은 일이 생긴다. 그 모델의 인덱스는
-  JDBC 메타데이터(`sp_statistics`)로 읽어 포함 열·필터·파일 그룹·옵션이 없으므로, 같은 방법으로 다시 만들면 다른 인덱스가 된다. Sybase(ASE)의 뷰에는
-  인덱스가 없다.
+- **일반 SQL Server 모델(jTDS)은 경고만 쓴다.** 그 모델의 인덱스는 JDBC 메타데이터(`getIndexInfo`, `sp_statistics`)로 읽어 포함 열·필터·파일 그룹·옵션이
+  없으므로, 같은 방법으로 다시 만들면 다른 인덱스가 된다. 그래서 그 모델의 수정(`SQLServerGenericViewManager`)은 인덱스를 다시 만들지 않고, 뷰에 인덱스가
+  있으면 `ALTER VIEW` 앞(`USE` 다음)에 경고 주석을 쓴다:
+  `-- WARNING: the view's 3 indexes will be dropped: ALTER VIEW drops them, and they must be created again after it`.
+  인덱스는 글을 만들 때 그 모델의 인덱스 목록(뷰의 인덱스 캐시를 비우고 다시 읽음)으로 센다. 읽지 못하면 그 자리에 읽기 오류 한 줄 주석(`Indexes`)이다.
+  인덱스가 없는 뷰의 글은 전과 같다. Sybase(ASE)의 뷰에는 인덱스가 없어 읽지 않는다.
 
 ## 파티션
 
@@ -450,3 +453,10 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   확인: SQL Server 2022, 전용 모델(뷰·프로시저·함수·트리거)과 일반 모델(뷰·트리거), 앞에 블록 주석(겹친 주석 포함)과 `--` 주석이 있는 개체와 주석 없는
   개체. 수정 글을 F5로 실행해 오류 0, `sys.sql_modules`의 주석은 바이트 그대로 남음. 주석 없는 개체의 수정 글은 전과 바이트 단위로 같다. Schema Compare
   스크립트도 오류 0. 다시 연결한 뒤·새로 고친 뒤 같음. Sybase는 서버가 없어 확인하지 않았다. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "인덱스된 뷰의 수정": 일반 SQL Server 모델(jTDS)의 뷰 수정(Modify, Script as ▸ ALTER To)이 뷰에 인덱스가 있으면 `ALTER VIEW` 앞에
+  몇 개가 지워지고 다시 만들어야 한다는 경고 주석을 씀(인덱스는 다시 만들지 않음, 사용자 결정). 인덱스는 그 모델의 인덱스 목록(`sp_statistics`)을 글을
+  만들 때 다시 읽어 셈(결함 605). 확인: SQL Server 2022, Microsoft JDBC 드라이버에 jTDS 항목의 매개변수를 넣은 일반 공급자 항목, 연결 기본 DB `master`,
+  개체는 다른 DB. 인덱스 3개(고유 클러스터형·비클러스터형 둘, `'`·`]`가 든 이름)와 1개인 인덱스된 뷰, 인덱스 없는 일반 뷰와 스키마 바인딩 뷰.
+  고치기 전에는 수정 글에 아무 말이 없었고 실행하면 인덱스 3개가 사라졌다. 이제 Modify 창과 ALTER To 글에 경고가 있고(3개·1개), 목록을 읽은 뒤 다른
+  연결에서 더한 인덱스도 세며, 다시 연결한 뒤·새로 고친 뒤에도 같다. 경고가 든 글은 오류 없이 실행된다. 인덱스가 없는 두 뷰의 Modify·ALTER To 글은
+  고치기 전과 바이트 단위로 같다. 회귀 테스트는 실행하지 않았다
