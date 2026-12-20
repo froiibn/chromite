@@ -137,6 +137,9 @@ import java.util.Set;
  * - 2026-12-20 연결을 닫은 뒤에는 편집·추가·삭제를 끄고({@link #isCurrent}), 다시 연결한 뒤 변경이 없으면 새 연결의 테이블 객체로 다시 엶
  *   ({@link #reopen}). 저장 전 검사가 새 테이블도 연결의 데이터 소스를 봄: 전에는 닫힌 연결의 옛 객체를 끊긴 뒤에도 편집할 수 있었고, 다시 연결한
  *   뒤의 저장하지 않은 새 테이블은 닫힌 연결의 실행 문맥으로 저장하려 했다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
+ * - 2026-12-20 PK 확인란이 저장된 기본 키를 지우고 다시 만들 때 옛 키를 관리자의 복사 원본({@code copyFrom})으로 넘김: 새 키가 빈 키로 만들어져
+ *   SQL Server의 비클러스터형 기본 키가 클러스터형으로, 내림차순 열이 오름차순으로 바뀌고 파티션된 테이블의 키가 놓인 곳을 잃었다
+ *   (결함 609, docs/chromite/swing-table-designer.md "저장된 기본 키의 열 바꾸기")
  */
 final class TableDesignSession {
 
@@ -630,6 +633,15 @@ final class TableDesignSession {
 
     @NotNull
     private DBSObject createChild(@NotNull DBRProgressMonitor monitor, @NotNull Class<?> childClass) throws DBException {
+        return createChild(monitor, childClass, null);
+    }
+
+    /**
+     * @param copyFrom the object the new one replaces, given to the manager as its copy source; null for a new object
+     */
+    @NotNull
+    private DBSObject createChild(@NotNull DBRProgressMonitor monitor, @NotNull Class<?> childClass, @Nullable DBSObject copyFrom)
+        throws DBException {
         DBEObjectMaker<DBSObject, Object> maker = getObjectMaker(childClass);
         if (maker == null) {
             throw new DBException("Object manager not found for type '" + childClass.getName() + "'");
@@ -638,7 +650,7 @@ final class TableDesignSession {
         // The SWT configuration dialogs are not available; the designer fills the object itself
         options.put(SQLObjectEditor.OPTION_SKIP_CONFIGURATION, true);
         options.put(DBEObjectManager.OPTION_OBJECT_TYPE, childClass);
-        DBSObject newObject = maker.createNewObject(monitor, commandContext, table, null, options);
+        DBSObject newObject = maker.createNewObject(monitor, commandContext, table, copyFrom, options);
         if (newObject == null) {
             throw new DBException("Object of type '" + childClass.getSimpleName() + "' was not created");
         }
@@ -717,6 +729,19 @@ final class TableDesignSession {
      */
     @NotNull
     DBSEntityConstraint createKey(@NotNull DBRProgressMonitor monitor, @NotNull KeySpec spec) throws DBException {
+        return createKey(monitor, spec, null);
+    }
+
+    /**
+     * Adds a PK, UK or CHECK constraint.
+     *
+     * @param replaced the saved key the new one replaces (dropped in the same change), given to the key manager as the copy
+     *                 source so that the new key keeps what the manager keeps of it (SQL Server: the clustering, data space
+     *                 and column directions of the key's index); null for a new key
+     */
+    @NotNull
+    private DBSEntityConstraint createKey(@NotNull DBRProgressMonitor monitor, @NotNull KeySpec spec,
+                                          @Nullable DBSEntityConstraint replaced) throws DBException {
         Class<?> keyClass;
         if (!getKeyTypes().contains(spec.type())) {
             keyClass = null;
@@ -729,7 +754,7 @@ final class TableDesignSession {
         if (keyClass == null) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_key_not_supported, spec.type().getLocalizedName(), getDriverName(table)));
         }
-        DBSObject newObject = createChild(monitor, keyClass);
+        DBSObject newObject = createChild(monitor, keyClass, replaced);
         if (!(newObject instanceof DBSEntityConstraint constraint)) {
             throw new DBException("Unexpected key object " + newObject.getClass().getName());
         }
@@ -921,8 +946,9 @@ final class TableDesignSession {
 
     /**
      * Adds a column to the primary key or removes it, as the SSMS designer's key toggle. A new (unsaved) key is changed
-     * in place; a saved key is dropped and created again with the new column list (SSMS does the same). A column that
-     * joins the key becomes NOT NULL.
+     * in place; a saved key is dropped and created again with the new column list (SSMS does the same), from the saved key
+     * so that the manager keeps the key's own options (otherwise a nonclustered SQL Server key came back clustered). A column
+     * that joins the key becomes NOT NULL.
      */
     void setPrimaryKeyColumn(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAttribute column, boolean inKey) throws DBException {
         if (!canChangePrimaryKey()) {
@@ -962,7 +988,7 @@ final class TableDesignSession {
         String keyName = primaryKey.getName();
         delete(primaryKey);
         if (!keyColumns.isEmpty()) {
-            createKey(monitor, new KeySpec(keyName, DBSEntityConstraintType.PRIMARY_KEY, keyColumns, null));
+            createKey(monitor, new KeySpec(keyName, DBSEntityConstraintType.PRIMARY_KEY, keyColumns, null), primaryKey);
         }
     }
 

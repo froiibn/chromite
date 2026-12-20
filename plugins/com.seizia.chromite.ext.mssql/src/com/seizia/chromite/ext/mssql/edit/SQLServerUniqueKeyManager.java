@@ -55,7 +55,11 @@ import java.util.Map;
  * 키의 형식({@link #getAddConstraintTypeClause})은 키의 인덱스가 SQL Server의 기본과 다를 때만 {@code CLUSTERED}·{@code NONCLUSTERED}를
  * 붙인다: 기본 키는 클러스터형이 기본이라 {@code PRIMARY KEY NONCLUSTERED}, 고유 키는 비클러스터형이 기본이라 {@code UNIQUE CLUSTERED}.
  * 붙이지 않으면 비클러스터형 기본 키가 클러스터형으로 만들어져, 뒤따르는 테이블의 클러스터형 인덱스가 1902로 실패한다. 기본과 같은 키는
- * 쓰지 않아 대부분의 테이블 글은 전과 같다. 인덱스를 모르는 키(디자이너가 새로 만든 키)는 서버의 기본을 따른다.
+ * 쓰지 않아 대부분의 테이블 글은 전과 같다. 인덱스를 모르는 키(디자이너나 New가 새로 만든 키)는 서버의 기본을 따른다.
+ * 저장된 키를 지우고 다른 열로 다시 만드는 키(테이블 디자이너의 PK 확인란: 그 키를 복사 원본으로 넘긴다, {@link #createDatabaseObject})는 옛 키의
+ * 인덱스를 들고 있어, 클러스터형·놓인 곳({@code ON})·열 방향({@link SQLServerTableUniqueKey#addAttributeReference})이 옛 키와 같게 쓰인다.
+ * 놓인 곳({@code SQLServerTable#getDataSpaces})은 처음 쓸 때 읽어 새로 고칠 때까지 두므로, 디자이너가 저장 전에 만드는 글이 읽은 것을 옛 키를
+ * 지운 뒤 만드는 저장 글도 쓴다.
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 374,
@@ -64,6 +68,8 @@ import java.util.Map;
  *   (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
  * - 2026-12-20 Chromite: 키의 인덱스가 기본과 다르면 {@code PRIMARY KEY NONCLUSTERED}, {@code UNIQUE CLUSTERED}로 씀. 비클러스터형 기본 키와
  *   다른 클러스터형 인덱스가 있는 테이블의 DDL이 1902로 실패했다 (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
+ * - 2026-12-20 Chromite: 저장된 키를 복사 원본으로 받은 새 키가 그 키의 인덱스를 들고, 그 키의 선언이 저장된 키처럼 {@code ON}을 씀. 테이블
+ *   디자이너가 열을 바꾸며 다시 만든 키가 서버의 기본으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  */
 public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTableUniqueKey, SQLServerTableBase> {
 
@@ -98,8 +104,9 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
     ) {
         StringBuilder decl = super.getNestedDeclaration(monitor, owner, command, options);
         SQLServerTableUniqueKey key = command.getObject();
+        // A saved key, or a key that replaces one (it holds the replaced key's index); a new key has no index
         SQLServerTableIndex index = key.getIndex();
-        if (!key.isPersisted() || index == null || !(owner instanceof SQLServerTable table)) {
+        if (index == null || !(owner instanceof SQLServerTable table)) {
             return decl;
         }
         try {
@@ -118,7 +125,7 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
     /**
      * The key type with the clustering of the key's index where it is not SQL Server's default for that key type: a primary
      * key is clustered and a unique key nonclustered unless the declaration says otherwise. A key without an index (a new key
-     * of the designer) is left to the server's default.
+     * of the designer or New) is left to the server's default; a key that replaces a saved key has that key's index.
      */
     @NotNull
     @Override
@@ -139,6 +146,11 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
         return clause;
     }
 
+    /**
+     * A new key. Created from a saved key of the same table ({@code from}: the table designer drops that key and creates it
+     * again with other columns), it takes that key's index, so that its declaration keeps what the index says: the clustering,
+     * the data space and the column directions. Without it the key came back with the server's defaults.
+     */
     @Override
     protected SQLServerTableUniqueKey createDatabaseObject(
         @NotNull DBRProgressMonitor monitor,
@@ -148,12 +160,14 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
         @NotNull Map<String, Object> options
     ) {
         SQLServerTable table = (SQLServerTable) container;
+        SQLServerTableIndex index = from instanceof SQLServerTableUniqueKey source && source.isPersisted() && source.getTable() == table
+            ? source.getIndex() : null;
         return new SQLServerTableUniqueKey(
             table,
             "PK",
             null,
             DBSEntityConstraintType.PRIMARY_KEY,
-            null,
+            index,
             false);
     }
 

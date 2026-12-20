@@ -23,22 +23,34 @@ import com.seizia.chromite.model.impl.struct.AbstractTableConstraint;
 import com.seizia.chromite.model.impl.struct.AbstractTableConstraintColumn;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraintColumn;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndexOrdering;
 
 /**
- * SQLServerTableUniqueKeyColumn.
- * No needed? Unique keys use index columns
+ * SQLServerTableUniqueKeyColumn: a column of a key that is not saved yet (a saved key's columns are its index's columns), and
+ * the base of the foreign key columns, which are always ascending.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 방향({@link #isAscending})을 가짐. 저장된 키를 바꾸는 새 키는 옛 인덱스의 방향을 받아 그 선언이 {@code DESC}를 쓴다
+ *   (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  */
-public class SQLServerTableUniqueKeyColumn extends AbstractTableConstraintColumn
+public class SQLServerTableUniqueKeyColumn extends AbstractTableConstraintColumn implements DBSTableIndexOrdering
 {
     private AbstractTableConstraint<SQLServerTableBase, ? extends DBSTableConstraintColumn> constraint;
     private SQLServerTableColumn tableColumn;
     private int ordinalPosition;
+    private final boolean ascending;
 
     public SQLServerTableUniqueKeyColumn(AbstractTableConstraint<SQLServerTableBase, ? extends DBSTableConstraintColumn> constraint, SQLServerTableColumn tableColumn, int ordinalPosition)
+    {
+        this(constraint, tableColumn, ordinalPosition, true);
+    }
+
+    public SQLServerTableUniqueKeyColumn(AbstractTableConstraint<SQLServerTableBase, ? extends DBSTableConstraintColumn> constraint, SQLServerTableColumn tableColumn, int ordinalPosition, boolean ascending)
     {
         this.constraint = constraint;
         this.tableColumn = tableColumn;
         this.ordinalPosition = ordinalPosition;
+        this.ascending = ascending;
     }
 
     @Property(viewable = true, order = 1)
@@ -62,6 +74,12 @@ public class SQLServerTableUniqueKeyColumn extends AbstractTableConstraintColumn
     public int getOrdinalPosition()
     {
         return ordinalPosition;
+    }
+
+    @Override
+    public boolean isAscending()
+    {
+        return ascending;
     }
 
     @Nullable

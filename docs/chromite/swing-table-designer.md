@@ -100,7 +100,7 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
   `PropertySourceEditable`이 이름 변경 뒤에 하는 것처럼 캐시를 다시 만든다(`recache`).
 - **PK 확인란.** 저장하지 않은 PK는 열 목록을 바로 고치고, 저장된 PK는 지우고 새 열 목록으로 다시 만든다(SSMS와 같음, 스크립트에 DROP·ADD가 보임).
   키에 들어가는 열은 NOT NULL로 바꾼다(`required` 속성). MySQL·MariaDB는 지우기와 만들기가 한 문장(`DROP PRIMARY KEY, ADD PRIMARY KEY (…)`)이다
-  (아래 "MySQL·MariaDB 기본 키 바꾸기").
+  (아래 "MySQL·MariaDB 기본 키 바꾸기"). 다시 만드는 키는 옛 키를 키 관리자의 복사 원본으로 넘겨 만든다(아래 "저장된 기본 키의 열 바꾸기").
 - **편집마다 다시 읽기.** 한 편집이 다른 칸을 바꿀 수 있고(PK → NOT NULL, 형식 → 길이), 값은 모델 캐시에서 읽으므로 DB 왕복이 없다.
   읽기는 진행 대화상자의 작업 스레드에서 하고(300ms 안에 끝나면 창이 뜨지 않음), 게으른 속성도 같은 작업에서 읽는다.
 - **Object Explorer 갱신.** 디자이너는 SWT처럼 모델 노드를 새로 읽고, Object Explorer는 모델 이벤트로 반영한다:
@@ -620,6 +620,53 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 - 연결이 닫힌 뒤의 변경은 옮겨 담지 않는다. 디자이너를 닫고 테이블을 다시 열어 다시 편집해야 한다.
 - 변경이 없는 디자이너의 다시 열기는 연결이 열릴 때 한 번 읽는다. 표의 칸에 입력하는 중에 다시 연결된 경우는 앱에서 돌려 보지 않았다(포커스가 필요해서).
 
+## 저장된 기본 키의 열 바꾸기 (2026-12-20, 결함 609, `chromite/defect-609-designer-pk-clustering`)
+
+**보고(결함 600에서 찾음):** PK 확인란으로 저장된 기본 키의 열을 바꾸면 디자이너가 키를 지우고 다시 만드는데, 다시 만든 SQL Server 키가 서버의 기본
+클러스터형을 따른다.
+
+**사실(고치기 전 빌드, SQL Server 2022, scratch 객체 `chr_609`):** 다시 만드는 문장은 늘 `ADD CONSTRAINT … PRIMARY KEY (열)`이었다.
+- 힙(클러스터형 인덱스 없음)의 비클러스터형 기본 키는 `sys.indexes`에서 클러스터형이 되었다(알림 없음).
+- 다른 클러스터형 인덱스나 클러스터형 고유 키가 있는 테이블의 비클러스터형 기본 키는 서버 규칙(클러스터형이 이미 있으면 기본 키는 비클러스터형)으로
+  비클러스터형으로 남았다. 클러스터형 고유 키도 그대로였다.
+- 내림차순 열(`a DESC`)은 오름차순이 되었다.
+- 파티션된 테이블에서 `PRIMARY`에 있던 비클러스터형 기본 키는 `ON`이 없어 테이블의 구성표에 만들려다 1908로 실패했다. 앞의 `DROP`은 실행되어 테이블에
+  기본 키가 없이 남았다(부분 저장 알림).
+- 채우기 비율 80은 0(서버 기본)이 되었다.
+
+**근본 원인:** `TableDesignSession.setPrimaryKeyColumn`이 저장된 키를 지운 뒤 새 키를 빈 객체로 만들었다(`createChild`가 관리자에 복사 원본 없이
+`createNewObject`). 새 SQL Server 키는 인덱스가 없어, 키의 형식 글(`getAddConstraintTypeClause`)·놓인 곳(`getNestedDeclaration`)·열 방향이 모두
+"인덱스를 모르는 새 키"로 쓰였다. 고유 키의 열은 디자이너에서 바꿀 수 없어(지우고 새로 더함) 다시 만드는 길은 기본 키의 PK 확인란 하나다.
+
+**고친 것:**
+- 디자이너(`TableDesignSession`): 다시 만드는 키를 옛 키를 복사 원본(`copyFrom`)으로 넘겨 만든다. 키 대화상자와 키가 없던 테이블의 PK 확인란은 전처럼
+  원본 없이 만든다.
+- SQL Server 모델(`ext.mssql`): 같은 테이블의 저장된 키를 원본으로 받은 새 키가 그 키의 인덱스를 든다. 그 키의 선언은 옛 키의 클러스터형과 놓인 곳을
+  쓰고, 디자이너가 더한 열은 옛 인덱스에서의 방향을 가진다
+  ([mssql-schema-ddl.md](mssql-schema-ddl.md) "키의 클러스터형"의 "다시 만드는 키").
+- 다른 DB의 키 관리자는 복사 원본을 쓰지 않으므로 글이 같다.
+
+**확인(이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, SQL Server 2022·PostgreSQL 17·MariaDB 11, scratch 객체 `chr_609`(끝에 지움)).
+PK 확인란 → 저장 → 미리 보기 실행, 다른 연결에서 `sys.indexes`·`sys.index_columns`:**
+
+| 테이블 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 힙, 비클러스터형 기본 키(`id`) + `v` | `PRIMARY KEY (id,v)` → CLUSTERED | `PRIMARY KEY NONCLUSTERED (id,v)` → NONCLUSTERED, 힙 그대로 |
+| 다른 클러스터형 인덱스, 비클러스터형 기본 키(채우기 비율 80) + `w` | NONCLUSTERED, 채우기 비율 0 | `NONCLUSTERED` 명시, NONCLUSTERED, 채우기 비율 0 |
+| 클러스터형 고유 키 `code DESC`, 비클러스터형 기본 키 + `k` | 둘 다 그대로 | 같음(`NONCLUSTERED` 명시) |
+| 클러스터형 기본 키 `a DESC` + `b` | `(a,b)`: `DESC` 사라짐 | `PRIMARY KEY (a DESC,b)` → `a DESC,b` |
+| 파티션된 테이블, `PRIMARY`의 비클러스터형 기본 키 + `customer` | 1908, 키 없이 남음 | `PRIMARY KEY NONCLUSTERED (id,customer) ON [PRIMARY]` → `PRIMARY`에 만들어짐 |
+| 기본 키 없는 힙 + `id`(새 키) | — | `PRIMARY KEY (id)` → CLUSTERED(서버 기본, 전과 같음) |
+| 다시 연결한 뒤 열 빼기(힙, 내림차순 키) | — | `PRIMARY KEY NONCLUSTERED (id)`, `PRIMARY KEY (a DESC)` |
+| 저장 전에 두 번 바꾸기(열 더하고 빼기) | — | `PRIMARY KEY NONCLUSTERED (id,v)` |
+| PostgreSQL·MariaDB 기본 키에 열 더하기 | 스크립트 | 바이트 단위로 같음 |
+
+디자이너의 Keys 표는 다시 만든 키(저장 전)의 Clustered를 옛 키의 값으로 보인다(전에는 빈칸). 저장한 뒤의 트랜잭션은 열려 있지 않았다.
+
+**남긴 것:**
+- 채우기 비율 같은 인덱스 옵션과 파티션과 관계없는 키의 파일 그룹은 키 선언이 쓰지 않아 다시 만든 키에 남지 않는다(테이블 DDL과 같은 한계).
+- 저장된 고유 키의 열 구성은 디자이너에서 바꿀 수 없다(아래 "남긴 것"). 지우고 새로 더한 고유 키는 새 키라 서버의 기본(비클러스터형)을 따른다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -673,3 +720,5 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 - 2026-12-20 결함 592(`chromite/defect-592-designer-er-after-reconnect`): 연결이 닫히면 안내 줄과 편집·스크립트·되돌리기 끄기, 다시 연결하면 변경이 없을 때
   테이블 노드의 자리로 새 객체를 찾아 세션을 다시 엶, 변경이 있거나 새 테이블이면 저장을 문장 없이 거절, 지운 테이블은 그렇다고 보임. 위 "연결을 끊었다
   다시 연결하면". 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 결함 609(`chromite/defect-609-designer-pk-clustering`): PK 확인란이 저장된 기본 키를 다시 만들 때 옛 키를 관리자의 복사 원본으로 넘기고,
+  SQL Server의 새 키가 옛 키의 클러스터형·놓인 곳·열 방향을 씀. 위 "저장된 기본 키의 열 바꾸기". 회귀 테스트는 실행하지 않았다.
