@@ -1452,7 +1452,8 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
     행이 섞이지 않고, 이미 읽은 루틴의 목록에는 행을 붙이지 않는다.
   - `loadProcedureColumns`를 바로 부르는 하위 클래스(Altibase 계열)도 같은 잠금과 표시를 거친다. `loadProcedureColumns`를 재정의한 드라이버
     (Firebird, HANA, Mimer, Altibase 패키지 루틴)는 `getParameters`의 잠금 안에서 자기 읽기를 한다.
-  - 행을 루틴에 나누는 방식(위치가 줄면 다음 루틴)과 루틴 노드의 새로 고침(정의만 다시 읽음)은 그대로다.
+  - 루틴 노드의 새로 고침(정의만 다시 읽음)은 그대로다. 행을 루틴에 나누는 방식과 한 읽기가 표시하는 루틴은 결함 624에서 특정 이름을 보도록
+    바꿨다(아래 "일반 모델의 겹쳐 쓴 함수").
   - 일반 SQL Server 모델(ext.mssql `SQLServerGenericProcedure`)은 바꾸지 않았다. 그 프로시저 잠금은 읽은 매개변수를 한 번만 고치는 일
     (`completeParameters`, 결함 558)을 지켜 여전히 필요하다. 잠금 순서는 프로시저 다음 컨테이너 하나이고, 컨테이너 잠금 안에서 프로시저 잠금을
     잡는 곳은 없다.
@@ -1559,6 +1560,60 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   매개변수 없는 루틴은 셋 모두 빈 목록이고 다시 읽지 않는다.
 - 서버에서 실행하지 못한 것: Altibase·CUBRID·ShardSphere 서버에서 탐색기·Object Details로 본 확인은 하지 않았다(서버 없음).
 
+## 일반 모델의 겹쳐 쓴 함수 (2026-12-21, 결함 624)
+
+결함 619에서 찾은 것(`chromite/defect-624-generic-overloaded-functions`). 시험 환경: 일반 PostgreSQL 항목(PostgreSQL (Old), PgJDBC 42.7.14,
+PostgreSQL 17)의 scratch 스키마에 같은 이름의 함수 넷(매개변수 0~3개, 형식도 다름), 매개변수 수는 같고 형식만 다른 함수 둘, 같은 이름의
+프로시저 둘, 이름이 같은 함수 하나와 프로시저 하나, 매개변수 없는 함수·프로시저, 매개변수 셋인 함수, INOUT 프로시저, 테이블 반환 함수.
+일반 SQL Server 항목(결함 615와 같은 구성)의 scratch DB에 프로시저 둘(OUTPUT 매개변수, 매개변수 없음), 스칼라 함수, 인라인 테이블 반환 함수.
+SQLite 항목(번들 드라이버, 로컬 jar).
+
+- 고치기 전에 본 것:
+  - 루틴 목록에 같은 이름의 함수가 하나만 있었다(함수 넷 중 첫째, 형식만 다른 둘 중 첫째). 그 하나의 매개변수(탐색기 노드, Object Details의
+    Procedure parameters 탭)는 같은 이름 함수 모두의 것이었다(함수 넷이면 10행, 둘이면 4행). DDL 탭은 그 하나의 정의였고 나머지는 볼 곳이
+    없었다. Execute Procedure의 글은 그 10행의 입력 여섯 개로 `SELECT …f_ov(7, 7, 'abc', NULL, NULL, NULL)`이 되어 "function … does not
+    exist"였다. 루틴·스키마·DB 노드를 새로 고쳐도 같았다.
+  - 같은 이름의 프로시저 둘, 이름이 같은 함수와 프로시저는 목록과 매개변수가 맞았다(`getProcedures`는 같은 이름을 건너뛰지 않고, 루틴 순서가
+    드라이버의 행 순서와 같아 위치로 나눈 결과가 우연히 맞았다).
+- 원인(ext.generic):
+  - `GenericMetaModel.loadProcedures`의 함수 목록 읽기가 같은 이름의 함수가 이미 목록에 있으면 중복으로 보고 건너뛰었다(`hasProcedure(이름)`).
+    이 검사는 2015년 upstream("SQL Server: functions read fix")에서 프로시저를 먼저 읽던 때에 넣은 것으로, `getProcedures`가 이미 낸 루틴을
+    `getFunctions`가 또 낼 때 건너뛰려던 것이다. 2019년 upstream(#6286)에서 함수를 먼저 읽도록 순서를 바꾸고, 두 목록에 같은 루틴을 내는
+    드라이버는 프로시저 쪽에서 특정 이름으로 알아보게 했다(`funcMap`, "Broken driver"). 그 뒤로 이 검사는 함수 목록 안의 같은 이름, 곧 겹쳐 쓴
+    함수만 건너뛰었다.
+  - `GenericProcedure`가 매개변수 행을 같은 이름의 루틴들에 위치로만 나누었다(위치가 줄면 다음 루틴). 목록에 하나만 있으면 다음 루틴이 없어
+    모든 행이 그 하나에 붙었다. 목록에 모두 있어도 루틴 순서가 드라이버의 행 순서와 다르면 행이 다른 루틴에 붙는다. PgJDBC는 행마다
+    `SPECIFIC_NAME`(`f_ov_<oid>`)을 주지만 보지 않았다.
+- 고친 것(ext.generic):
+  - 함수 목록(`GenericMetaModel.isFunctionListed`): 드라이버가 특정 이름을 준 함수는 그 특정 이름의 루틴이 이미 목록에 있을 때만 건너뛴다.
+    특정 이름을 주지 않는 드라이버(Microsoft SQL Server 드라이버는 그 열이 없고 `이름;번호`만 준다)는 같은 이름의 함수를 가를 수 없으므로
+    전처럼 이름으로 건너뛴다. 그래서 목록의 루틴은 어느 드라이버에서나 고유 이름(`getUniqueName`, 탐색기 노드 id)이 겹치지 않는다. 두 목록에
+    같은 루틴을 내는 드라이버의 검사(`funcMap`)는 그대로다.
+  - 매개변수 행(`GenericProcedure.readProcedureColumns`): 같은 이름의 루틴들이 저마다 다른 특정 이름을 가지면 행을 그 행의 `SPECIFIC_NAME`이
+    가리키는 루틴에 준다. 그 읽기는 자기와 행을 받은 루틴만 읽은 것으로 표시한다. 행을 내지 않은 루틴(한 메서드가 함수 행만 내는 드라이버의
+    같은 이름 프로시저 등)은 자기 차례에 자기 메서드로 읽으므로 빈 목록으로 굳지 않는다. 행에 특정 이름이 없거나 어느 루틴과도 맞지 않으면
+    그 행부터 전처럼 위치로 나누고 같은 이름의 루틴 모두를 읽은 것으로 표시한다. 특정 이름이 없거나 겹치는 루틴들도 전처럼 위치로 나눈다.
+  - 결함 619의 잠금과 표시는 그대로다. 읽기는 컨테이너 잠금 안에서 하고, 이미 읽은 루틴의 목록에는 행을 붙이지 않으며, 표시한 루틴은
+    다시 읽지 않는다.
+  - 탐색기의 노드 이름은 루틴 이름이라 겹쳐 쓴 함수는 같은 이름으로 여럿 보인다(같은 이름의 프로시저는 전에도 그랬다). 노드 id는 특정
+    이름이라 겹치지 않아, 새로 고침과 다시 연결 뒤 열린 문서가 제 루틴을 다시 찾는다. 전용 PostgreSQL 모델은 인수 형식을 붙인 이름
+    (`DBPOverloadedObject`, `f_ov(int4, text)`)을 보이지만, 일반 모델은 목록을 읽을 때 인수를 모르고 노드 이름을 그리는 곳(EDT)에서
+    매개변수를 읽을 수 없어 그렇게 하지 않았다(아래 "남긴 것").
+- 확인(고친 빌드, 같은 시험 구성):
+  - 루틴 목록: 함수 넷과 둘이 모두 보이고(노드 15개, 고치기 전 11개), 루틴마다 제 매개변수와 매개변수 노드를 가진다(1·2·3·4행, 2·2행). 같은
+    이름의 프로시저, 이름이 같은 함수와 프로시저, 매개변수 없는 루틴은 고치기 전과 같다. 노드 id가 모두 다르다.
+  - DDL 탭: 겹쳐 쓴 함수마다 제 정의(`f_ov()`, `f_ov(a integer)`, `f_ov(a integer, b text)`, `f_ov(x date, y date, z date)`).
+  - Execute Procedure(같은 글 생성과 창 열기, 실행): `f_ov(7, 'abc')`는 `abc`, `f_ov()`는 0, 날짜 셋은 셋째 날짜, 형식만 다른 함수의 text
+    쪽은 `text`, 이름이 같은 함수는 `SELECT`, 프로시저는 `CALL`로 오류 없이 돈다.
+  - 루틴·스키마·DB 노드를 새로 고친 뒤 목록과 매개변수가 같다.
+  - 한 읽기의 표시: 넷 중 하나를 읽으면 넷 모두 제 목록으로 표시된다(PgJDBC는 두 메서드 모두 같은 이름의 함수·프로시저 행을 다 준다). 이름이
+    같은 함수와 프로시저는 어느 쪽을 먼저 읽어도 둘 다 맞다.
+  - 여덟 스레드 시험(한 루틴을 함께, 겹쳐 쓴 루틴을 나누어, 10번씩)과 스키마 새로 고침과 함께 읽기(10번): 틀린 목록 0. 겹쳐 쓴 함수 넷과
+    프로시저 하나의 Object Details를 연 채 다시 연결 5번: 다섯 문서 모두 제 루틴을 다시 찾고 탭 행이 맞다. 앱 기록에 오류가 없다.
+  - 일반 SQL Server: 루틴 목록, 매개변수(`nvarchar(10)`, `nchar(4)`, 반환 값 RESULTSET, 매개변수 없는 프로시저 0개), 스키마 새로 고침, 여덟
+    스레드 시험이 고치기 전과 같다(행에 특정 이름 열이 없어 위치로 나뉜다).
+  - SQLite: 루틴 폴더가 없다(드라이버 매개변수 `supports-stored-code` false). 고치기 전과 같다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1615,16 +1670,21 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
 - 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
   `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
   포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
-- 일반 PostgreSQL 항목에서 같은 이름의 함수는 첫 하나만 목록에 든다. `GenericMetaModel.loadProcedures`(ext.generic)가 `getFunctions`의 같은
-  이름을 중복으로 보고 건너뛴다. 그 하나의 매개변수 탭에 같은 이름 함수 모두의 매개변수가 나온다(함수 넷이면 한 루틴에 10행). 매개변수 행을
-  루틴에 나눌 때 위치만 보고 `SPECIFIC_NAME`을 보지 않아서이기도 하다. 같은 이름의 프로시저는 `getProcedures`로 따로 읽혀 맞다. 고치기 전후
-  같다(결함 619에서 확인).
 - CUBRID 루틴의 `getParameters`(루틴 공통 목록. 예: Swing `SqlObjectNavigation`의 매개변수 목록)는 늘 비어 있다. 매개변수를
   탐색기 트리용 목록(`getParams`, 형식 `CubridProcedureParameter`)에만 읽고 상위 클래스의 목록에는 넣지 않아서다(ext.cubrid `CubridProcedure`,
   코드로 봄, 서버 없음, 결함 625).
 - Altibase 패키지 안의 같은 이름 서브프로그램(겹쳐 쓴 것)은 매개변수 질의가 패키지와 이름으로만 골라(`prepareProcedurePackagedColumnLoadStatement`),
   서브프로그램마다 같은 이름 모두의 매개변수가 붙는다. 그 질의의 문장은 닫지 않는다(`AltibaseProcedurePackaged.loadProcedureColumns`, 결과 집합만
   닫음). 코드로 봄, 서버 없음(결함 625).
+- 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
+  모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
+  늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
+- 일반 PostgreSQL 항목에서 겹쳐 쓴 함수 하나를 지우는 글은 `DROP FUNCTION chr_x.f`처럼 인수 없이 쓰여 같은 이름이 둘 이상이면 서버가
+  거절할 것이다. `GenericProcedureManager`는 메타 모델이 `supportsOverloadedProcedureNames`일 때만 서명을 쓰고, `PostgreMetaModel`
+  (ext.postgresql)은 그 값을 바꾸지 않는다(코드로만 봄, 같은 이름의 프로시저는 전에도 같았다, 결함 624).
+- `MimerMetaModel.loadProcedures`(ext.mimer)의 주석은 기본 읽기가 같은 이름의 겹쳐 쓴 루틴을 이름으로 건너뛴다고 적고 있다. 이제 기본 읽기는
+  드라이버가 특정 이름을 주면 겹쳐 쓴 함수를 건너뛰지 않고, Mimer의 보충은 이미 읽힌 특정 이름을 건너뛰므로 결과는 같다. 주석만 옛
+  설명이다(코드로만 봄, 시험 서버가 없다, 결함 624).
 - 여러 스키마의 테이블 목록을 한 연결에서 동시에 읽으면(다시 연결한 뒤 열린 문서들이 노드를 함께 다시 찾을 때) 앱 기록에 쿼리 관리자 경고
   ("… meta info not found", "Can't properly handle statement close")가 남는다. 쿼리 관리자가 한 연결의 문장 기록을 잠그지 않아서이고(model
   `QMMConnectionInfo`), 읽기 결과와는 상관없다(결함 617에서 확인).
@@ -1782,3 +1842,9 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   지우고 CUBRID `getParameters`의 빈 목록과 Altibase 패키지의 같은 이름 서브프로그램을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   Altibase·ShardSphere·CUBRID 연결의 루틴 매개변수(탐색기의 매개변수 노드, 매개변수 탭, Execute Procedure, SQL 생성 ▸ CALL, 루틴 서명, SQL 완성의
   루틴 인수), 같은 스키마의 루틴 목록 읽기와 새로 고침(같은 잠금)
+- 2026-12-21 "일반 모델의 겹쳐 쓴 함수"(결함 624, `chromite/defect-624-generic-overloaded-functions`): 일반 모델의 함수 목록이 드라이버가 준
+  특정 이름이 이미 있을 때만 건너뛰고, 매개변수 행을 특정 이름으로 루틴에 나누며, 한 읽기가 자기와 행을 받은 루틴만 표시함. 일반 PostgreSQL
+  항목에서 겹쳐 쓴 함수가 하나만 보이고 그 하나가 모든 함수의 매개변수를 가졌다. 결함 619 절의 나누는 방식 문장을 고치고, "남긴 것"의 그
+  항목을 지우고 겹쳐 쓴 루틴의 노드 이름, 겹쳐 쓴 함수 지우기, Mimer 주석을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반
+  모델을 쓰는 연결(일반 공급자 항목, H2, HSQLDB, Firebird, HANA, Mimer, Snowflake, Vertica, Altibase 계열 들)의 루틴 목록(탐색기, 이름으로 찾기,
+  Schema Compare의 루틴), 루틴 매개변수(매개변수 노드·탭, Execute Procedure, SQL 생성 ▸ CALL, 루틴 서명, SQL 완성), 루틴 DDL 탭

@@ -63,6 +63,11 @@ import java.util.regex.Pattern;
  * 고칠 때의 잠금이기도 해서({@link GenericObjectContainer}), 읽는 사이에 목록이 바뀌지 않고 잠금 순서도 하나다. 같은 메타데이터
  * 연결로 읽으므로 잃는 동시성은 적다. 읽었는지는 목록이 아니라 표시({@code parametersRead})로 알아, 행이 없는 루틴도 다시 읽지 않고
  * 다른 작업이 채우는 중인 목록을 받지 않는다.
+ * 행은 그 행의 특정 이름({@code SPECIFIC_NAME})이 가리키는 루틴에 준다. 같은 이름의 루틴들이 저마다 다른 특정 이름을 가질 때(PostgreSQL
+ * {@code f_<oid>})만 그렇게 하고, 그 읽기는 자기와 행을 받은 루틴만 읽은 것으로 표시한다. 행을 내지 않은 다른 루틴(다른 메서드로만 행이
+ * 나오는 같은 이름의 프로시저 등)은 자기 차례에 읽는다. 특정 이름이 없거나 겹치는 루틴, 행에 어느 루틴의 특정 이름도 없는
+ * 드라이버(Microsoft SQL Server 드라이버는 그 열이 없다)는 전처럼 위치가 줄면 다음 루틴으로 나누고(그런 행부터 끝까지), 같은 이름의 루틴
+ * 모두를 읽은 것으로 표시한다.
  *
  * 변경 이력:
  * - 2026-11-14 Chromite: {@code getFunctionColumns}가 없는 드라이버(ShardSphere 5.1.9, JDBC 3.0)에서 함수 매개변수를 읽을 때
@@ -73,6 +78,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: 매개변수를 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음 함께 읽으면 매개변수가 겹쳐 들어갔고(매개변수 3개인
  *   함수가 24개), 채우는 중인 목록을 읽던 작업은 {@code ConcurrentModificationException}을 냈다 (결함 619, docs/chromite/model-fixes.md
  *   "일반 모델의 루틴 매개변수 동시 읽기")
+ * - 2026-12-21 Chromite: 매개변수 행을 특정 이름으로 루틴에 나눔. 위치로만 나누어, 겹쳐 쓴 함수가 하나만 목록에 있으면 그 하나가 모든
+ *   함수의 매개변수를 가졌다(함수 넷이면 10행) (결함 624, docs/chromite/model-fixes.md "일반 모델의 겹쳐 쓴 함수")
  */
 public class GenericProcedure extends AbstractProcedure<GenericDataSource, GenericStructContainer>
     implements GenericScriptObject, DBPUniqueObject, DBPRefreshableObject
@@ -173,7 +180,9 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
     /**
      * Reads the parameters of every routine of this name in the container (overloads) in one query and gives each routine its
      * rows. Runs under the container's lock, which its routine list is read and refreshed under too. A routine whose
-     * parameters were read already keeps them; the others start empty and are read when this read ends.
+     * parameters were read already keeps them; the others start empty. When every routine of the name has a specific name of
+     * its own, a row goes to the routine its SPECIFIC_NAME names, and this routine and the ones that got rows are read when
+     * this read ends; otherwise rows are split by position and every routine of the name is read.
      */
     public void loadProcedureColumns(DBRProgressMonitor monitor) throws DBException
     {
@@ -197,6 +206,10 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
         }
         Iterator<? extends GenericProcedure> procIter = procedures.iterator();
         GenericProcedure procedure = null;
+        Map<String, GenericProcedure> bySpecificName = getRoutinesBySpecificName(procedures);
+        // The routines that got rows by their specific names; a row split by position makes the rest of the read positional
+        Set<GenericProcedure> named = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean positional = bySpecificName == null;
 
         final GenericMetaObject pcObject = getDataSource().getMetaObject(GenericConstants.OBJECT_PROCEDURE_COLUMN);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load procedure columns")) {
@@ -255,11 +268,25 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
                         }
                     }
 
-                    if (procedure == null || (previousPosition >= 0 && position <= previousPosition && procIter.hasNext())) {
-                        procedure = procIter.next();
+                    GenericProcedure target = null;
+                    if (!positional) {
+                        String rowSpecificName = GenericUtils.safeGetStringTrimmed(pcObject, dbResult, JDBCConstants.SPECIFIC_NAME);
+                        target = rowSpecificName == null ? null : bySpecificName.get(rowSpecificName);
+                    }
+                    if (target != null) {
+                        named.add(target);
+                    } else {
+                        // A row the driver names no routine of the name for (no SPECIFIC_NAME column, as Microsoft's SQL
+                        // Server driver, or another form of it): this row and the rest are split by position
+                        positional = true;
+                        if (procedure == null || (previousPosition >= 0 && position <= previousPosition && procIter.hasNext())) {
+                            procedure = procIter.next();
+                        }
+                        target = procedure;
+                        previousPosition = position;
                     }
                     GenericProcedureParameter column = new GenericProcedureParameter(
-                        procedure,
+                        target,
                         columnName,
                         typeName,
                         valueType,
@@ -269,11 +296,9 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
                         remarks,
                         parameterType);
 
-                    if (!procedure.parametersRead) {
-                        procedure.addColumn(column);
+                    if (!target.parametersRead) {
+                        target.addColumn(column);
                     }
-
-                    previousPosition = position;
                 }
             } finally {
                 dbResult.close();
@@ -281,15 +306,31 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
         } catch (SQLException e) {
             throw new DBDatabaseException(e, getDataSource());
         }
-        // Read for every routine of the name: none reads them again (and adds them twice) when its parameters are asked for
+        // Read for every routine of the name (split by position) or for this one and the ones its rows named: none of them
+        // reads them again (and adds them twice) when its parameters are asked for
         for (GenericProcedure overload : procedures) {
-            if (!overload.parametersRead) {
+            if (!overload.parametersRead && (positional || overload == this || named.contains(overload))) {
                 if (overload.columns == null) {
                     overload.columns = new ArrayList<>();
                 }
                 overload.parametersRead = true;
             }
         }
+    }
+
+    /**
+     * The routines of one name by their specific names, or null if a routine has none or two share one: their rows cannot be
+     * told apart by it then.
+     */
+    @Nullable
+    private static Map<String, GenericProcedure> getRoutinesBySpecificName(@NotNull Collection<? extends GenericProcedure> procedures) {
+        Map<String, GenericProcedure> result = new HashMap<>();
+        for (GenericProcedure procedure : procedures) {
+            if (CommonUtils.isEmpty(procedure.specificName) || result.put(procedure.specificName, procedure) != null) {
+                return null;
+            }
+        }
+        return result;
     }
 
     @NotNull
