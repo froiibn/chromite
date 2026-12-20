@@ -137,7 +137,9 @@ import java.util.regex.Pattern;
  *     그 이름을 받지 않고(MariaDB 1280), Oracle은 이름 없는 제약 조건에 {@code SYS_C…}를 붙인다. 두 DB의 DDL은 이 이름을 쓰지 않으므로
  *     대상 DB가 이름 없는 키처럼 이름을 붙인다. 이름 규칙을 DB마다 코드에 적지 않고 DB(드라이버)의 DDL에 맡긴다.</li>
  *     <li>순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 →
- *     기본 키·UNIQUE → 자동 생성 → 인덱스 → 외래 키 → 뷰·루틴·트리거). 의존하는 것을 먼저 지우고, 가리킬 것을 먼저 만든다.</li>
+ *     기본 키·UNIQUE → 자동 생성 → 테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거). 의존하는 것을 먼저 지우고, 가리킬 것을
+ *     먼저 만든다. 클러스터형 인덱스가 다른 인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형 인덱스에 맞춰 그 테이블의 비클러스터형
+ *     인덱스를 다시 만들기 때문이다. 다른 인덱스의 순서는 그대로다.</li>
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
  * </ul>
  * 스크립트는 실행하지 않는다. 화면은 쿼리 창에 열어 사용자가 검토하고 실행한다. 작업 스레드에서 부른다(DB를 읽는다).
@@ -182,6 +184,8 @@ import java.util.regex.Pattern;
  *   (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-20 정의가 같은 뷰의 바뀐 인덱스만 지우고 만듦({@link #changeViewIndexes}). 전에는 뷰의 인덱스를 비교하지 않아 인덱스만 다른
  *   SQL Server 인덱스된 뷰가 스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
+ * - 2026-12-20 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만듦({@link #addTableIndex}). 전에는 이름 순이라 이름이 앞서는 비클러스터형
+ *   인덱스가 힙에 만들어진 뒤 클러스터형 인덱스를 만들 때 다시 만들어졌다 (결함 610, docs/chromite/schema-compare.md "인덱스의 순서")
  */
 public final class SchemaScriptGenerator {
 
@@ -243,6 +247,11 @@ public final class SchemaScriptGenerator {
      * Auto-generation set on a column after the keys: MySQL takes AUTO_INCREMENT only on a key column (1075).
      */
     private final List<DBEPersistAction> autoGeneration = new ArrayList<>();
+    /**
+     * Tables' clustered indexes, made before the other indexes: SQL Server builds a table's nonclustered indexes again when
+     * its clustered index is made after them.
+     */
+    private final List<DBEPersistAction> addClusteredIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addForeignKeys = new ArrayList<>();
     private final List<DBEPersistAction> createCode = new ArrayList<>();
@@ -344,7 +353,7 @@ public final class SchemaScriptGenerator {
     private List<DBEPersistAction> collect() {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropIndexes, dropKeys, dropColumns, dropTables, dropSequences,
-            sequences, createTables, columns, addKeys, autoGeneration, addIndexes, addForeignKeys, createCode)) {
+            sequences, createTables, columns, addKeys, autoGeneration, addClusteredIndexes, addIndexes, addForeignKeys, createCode)) {
             actions.addAll(phase);
         }
         return actions;
@@ -401,7 +410,7 @@ public final class SchemaScriptGenerator {
             case PRIMARY_KEY -> addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
             case UNIQUE_KEY -> addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
             case FOREIGN_KEY -> addForeignKeys.add(addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
-            case INDEX -> addIndexes.add(createIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source));
+            case INDEX -> addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
         }
     }
 
@@ -439,7 +448,7 @@ public final class SchemaScriptGenerator {
             }
             case INDEX -> {
                 drop(item.getKind(), target);
-                addIndexes.add(createIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source));
+                addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
             }
             default -> throw new IllegalStateException("Unexpected item " + item);
         }
@@ -605,7 +614,7 @@ public final class SchemaScriptGenerator {
         setAutoGenerationLater(table, pending);
         if (sourceTable instanceof DBSTable sourceRdb) {
             for (DBSTableIndex index : SchemaComparer.getIndexes(monitor, sourceTable, sourceRdb)) {
-                addIndexes.add(createIndex(qualifiedName, sourceTable, index));
+                addTableIndex(qualifiedName, sourceTable, index);
             }
             for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, sourceRdb)) {
                 createFromDefinition(trigger, createCode);
@@ -1193,6 +1202,13 @@ public final class SchemaScriptGenerator {
         if (rule != null && !CommonUtils.isEmpty(rule.getClause())) {
             sql.append(prefix).append(rule.getClause());
         }
+    }
+
+    /**
+     * Makes an index of a table: a clustered index goes before the other indexes of the script, whose order stays.
+     */
+    private void addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
+        (isClustered(index) ? addClusteredIndexes : addIndexes).add(createIndex(tableName, sourceTable, index));
     }
 
     @NotNull
