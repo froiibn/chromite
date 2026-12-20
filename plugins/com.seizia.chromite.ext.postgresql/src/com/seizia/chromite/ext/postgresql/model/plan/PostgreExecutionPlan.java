@@ -57,9 +57,16 @@ import java.util.Map;
  * {@link QMUtils#isNothingToLose})일 때만 트랜잭션 전체를 롤백하고, 그 밖에는 EXPLAIN 앞에 잡은 저장점까지만 롤백한다(앱 변경 290/291과
  * 같은 꼴, docs/chromite/transactions.md "실행 계획의 트랜잭션"). 저장점을 잡을 수 없으면 아무것도 롤백하지 않는다.
  *
+ * 설계: TEXT 형식 계획({@link #parsePlanText})은 노드 나무만 노드로 읽는다. explain.c는 나무 다음에 계획 전체의 줄(Settings, Planning Time,
+ * JIT 들)을 왼쪽 끝에서 쓰는데, XML 계획을 읽을 때도 첫 Query의 Plan 요소만 노드가 되고 그 줄들은 원문({@link #getPlanSourceData})에만 남기
+ * 때문이다.
+ *
  * 변경 이력:
  * - 2026-12-07 수동 커밋 세션에서 사용자의 트랜잭션을 롤백하지 않음(앱 변경 298). 전에는 끝에서 늘 {@code Connection.rollback()}을 불러
  *   쿼리 창에서 저장하지 않은 변경이 실행 계획(Ctrl+L, 일반 EXPLAIN)만으로 묻지 않고 사라졌다
+ * - 2026-12-21 TEXT 계획에서 나무 다음 왼쪽 끝 줄을 노드로 읽지 않음. 전에는 둘째 줄부터 새 뿌리가 되어 EXPLAIN ANALYZE의
+ *   "Execution Time" 줄이 계획 전체를 바꿨고, "JIT:" 묶음의 줄은 마지막 노드의 속성이 되었다(결함 642, docs/chromite/model-fixes.md
+ *   "PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름")
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -276,6 +283,14 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         }
     }
 
+    /**
+     * Reads the TEXT format plan as explain.c writes it: the root node at the left margin, then every other line of the
+     * tree indented (a child node line starts with "->  ", other lines are properties of the node above them). The first
+     * line after the root at the left margin ends the tree. From there on come the plan-level lines (Settings, Query
+     * Identifier, "Planning:", Planning Time, Trigger, "JIT:", Serialization, Execution Time; a block's own lines are
+     * indented under it) and, for a statement that rules rewrite into several, the next plans. They are not nodes: the XML
+     * reading takes the Plan elements of the first Query only, and the plan text keeps them.
+     */
     private void parsePlanText(DBCSession session, List<String> lines) {
         DBPDataSource dataSource = session.getDataSource();
         List<PostgrePlanNodeText> nodes = new ArrayList<>(lines.size());
@@ -289,7 +304,11 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                 }
                 lineIndent++;
             }
-            if (curIndent == 0 && lineIndent == 0) {
+            if (lineIndent == 0) {
+                if (rootNode != null) {
+                    // The end of the tree
+                    break;
+                }
                 // Root node
                 curParentNode = curNode = rootNode = new PostgrePlanNodeText(dataSource, null, line, lineIndent);
                 nodes.add(rootNode);
@@ -317,26 +336,22 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                 }
                 curIndent = lineIndent;
             } else if (lineIndent < curIndent) {
-                 if (lineIndent == 0) {
-                    // Trailing plan statuses
-                } else {
-                     if (lineIndent + NODE_PREFIX.length() < curNode.getIndent()) {
-                        //need find upper parent
-                        curParentNode =  rootNode;
-                        for(int i = 0;i<nodes.size();i++) {
-                            if(nodes.get(i).getIndent() == lineIndent - 2) {
-                                curParentNode = nodes.get(i);
-                                break;
-                            }
+                if (lineIndent + NODE_PREFIX.length() < curNode.getIndent()) {
+                    //need find upper parent
+                    curParentNode =  rootNode;
+                    for(int i = 0;i<nodes.size();i++) {
+                        if(nodes.get(i).getIndent() == lineIndent - 2) {
+                            curParentNode = nodes.get(i);
+                            break;
                         }
                     }
-                    if (!line.substring(lineIndent).startsWith(NODE_PREFIX)) {
-                        curNode.addProp(line);
-                    } else {
-                        lineIndent += NODE_PREFIX.length();
-                        curNode = new PostgrePlanNodeText(dataSource, curParentNode, line, lineIndent);
-                        nodes.add(0,curNode);
-                    }
+                }
+                if (!line.substring(lineIndent).startsWith(NODE_PREFIX)) {
+                    curNode.addProp(line);
+                } else {
+                    lineIndent += NODE_PREFIX.length();
+                    curNode = new PostgrePlanNodeText(dataSource, curParentNode, line, lineIndent);
+                    nodes.add(0,curNode);
                 }
                 curIndent = lineIndent;
             }
