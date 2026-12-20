@@ -1822,6 +1822,67 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   전과 같다. 콜백 등록 실패는 스택 추적과 `Caused by: java.sql.SQLException`(드라이버의 메시지)까지 앱 로그에 남는다.
 - 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 드라이버가 실제로 빈 계획 글이나 들여쓰인 첫 줄을 주는 문장이 있는지는 보지 못했다.
 
+## 일반 PostgreSQL 모델의 루틴 지우기 (2026-12-21, 결함 628)
+
+결함 624에서 찾은 것(`chromite/defect-628-generic-overloaded-drop`). 시험 환경: 일반 PostgreSQL 항목(PostgreSQL (Old), PgJDBC 42.7.14,
+PostgreSQL 17)의 scratch 스키마에 같은 이름의 함수 넷, 형식만 다른 함수 여덟(`varchar`, `numeric(10,2)`, `character(5)`,
+`timestamp with time zone`, `integer[]`, 스키마의 도메인과 복합 형식, `double precision`·`bit varying` 둘), OUT 매개변수가 있는 함수 둘,
+VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, OUT·INOUT 매개변수가 있는 같은 이름의 프로시저 둘, 이름이 같은 함수와 프로시저,
+따옴표가 필요한 이름(`"F Mixed"`)의 함수 둘, 겹치지 않는 함수·프로시저 셋(27개). Schema Compare용으로 원본 스키마(겹친 이름마다 하나)와
+대상 스키마(같은 이름의 함수 셋, 프로시저 둘).
+
+- 고치기 전에 본 것(Object Explorer의 Delete, 확인 대화상자의 Delete, 스크립트 미리 보기):
+  - 모든 루틴의 글이 `DROP FUNCTION postgres.chr_628.f_ov;`처럼 인수가 없었다. 같은 이름의 함수 넷 가운데 어느 것을 골라도 같은 글이다.
+  - 실행하면 겹친 이름은 서버가 거절했다(42725 "function name … is not unique", 프로시저도 같다).
+  - 탐색기가 `f_stale(integer)`를 보이는 사이에 다른 연결이 그 함수를 지우고 `f_stale(text)`를 만든 뒤 탐색기에서 `f_stale`을 지우면, 글이
+    `DROP FUNCTION postgres.chr_628.f_stale;`이라 고르지 않은 `f_stale(text)`가 지워졌다(다른 연결의 `pg_proc`로 확인).
+  - Schema Compare에서 대상에만 있는 겹친 루틴을 고르면 동기화 글이 `DROP FUNCTION postgres.chr_628t.f_ov`를 두 번,
+    `DROP PROCEDURE postgres.chr_628t.p_ov`를 한 번 썼다.
+- 원인:
+  - `GenericProcedureManager.addObjectDeleteActions`(ext.generic)는 메타 모델의 `supportsOverloadedProcedureNames`가 참일 때만 DROP에 입력
+    인수 형식을 쓴다. 이 값의 기본은 거짓이고, 일반 공급자의 PostgreSQL 항목이 쓰는 `PostgreMetaModel`(ext.postgresql)은 바꾸지 않았다(참인
+    메타 모델은 Snowflake와 Vertica뿐). PostgreSQL은 같은 이름의 루틴을 입력 인수 형식으로 가르고, 인수 없는 이름은 그 이름이 스키마에 하나일
+    때만 받는다(PostgreSQL 문서 DROP FUNCTION·DROP PROCEDURE). 같은 메타 모델을 쓰는 Redshift는 늘 인수 형식을 요구한다(Redshift 문서
+    DROP FUNCTION). PgJDBC는 루틴마다 `SPECIFIC_NAME`을 `이름_oid`로 따로 준다.
+  - 그 값만 참으로 한 빌드에서 두 가지가 더 보였다.
+    - Schema Compare 글은 여전히 인수가 없었다. 지우기 명령은 루틴을 모델의 목록에서 먼저 빼고(`SQLObjectEditor.deleteObject`의 반영) 글은
+      그 뒤에 만든다. 그때까지 매개변수를 읽지 않은 루틴은 `GenericProcedure`가 "목록에 없는 루틴"이라며 매개변수 읽기를 거절했고, 관리자는
+      그 오류를 삼키고 인수 없는 이름을 썼다. 탐색기의 Delete는 대개 노드를 보일 때 매개변수를 읽어 이 길을 타지 않았다.
+    - 매개변수는 루틴의 이름으로 읽는다. 위 `f_stale` 순서에서 매개변수를 아직 읽지 않았으면 새 함수의 매개변수가 읽혀 글이
+      `DROP FUNCTION postgres.chr_628.f_stale(text);`가 되었고, 고르지 않은 함수가 또 지워졌다.
+- 고친 것:
+  - `PostgreMetaModel.supportsOverloadedProcedureNames`(ext.postgresql)가 참이다.
+  - DROP이 쓰는 서명을 메타 모델이 정한다(`GenericMetaModel.getProcedureSignature`, 기본은 전처럼 읽은 매개변수). `PostgreMetaModel`은 루틴의
+    OID(특정 이름, 결함 523)로 서버가 루틴을 가리키는 인수(`pg_get_function_identity_arguments`)를 읽어
+    `DROP FUNCTION postgres.chr_628.f_ov(a integer, b text);`처럼 쓴다. 이름·모드가 붙은 인수 목록이고 서버가 그대로 받는다(함수는 OUT 인수를
+    빼고, 프로시저는 넣는다). 그 OID의 루틴이 없으면 글을 쓰지 않고 "no longer exists" 오류다. 특정 이름에 OID가 없는 드라이버와 8.4 앞의
+    서버(Redshift는 8.0)는 읽은 매개변수로 쓴다.
+  - `GenericProcedure.readProcedureColumns`(ext.generic): 컨테이너의 목록에 없는 루틴은 혼자 읽고 자기 특정 이름의 행만 받는다. 목록의 같은
+    이름 루틴은 건드리지 않는다. 특정 이름이 없거나 목록의 같은 이름 루틴과 같으면(특정 이름 자리에 루틴 이름을 쓰는 드라이버), 또 행에 특정
+    이름이 없으면 행을 가를 수 없어 오류다(기본 서명을 쓰는 Snowflake·Vertica의 지우기).
+  - `GenericProcedureManager`(ext.generic): 서명을 쓰는 메타 모델에서 서명을 읽지 못하면 인수 없는 이름으로 대신하지 않고 오류를 낸다.
+- 같은 플래그나 같은 관리자로 루틴을 가리키는 다른 곳(코드와 앱에서 확인):
+  - 이 플래그를 읽는 곳은 `GenericProcedureManager`의 DROP뿐이다(Snowflake 메타 모델의 DDL은 자기 서명을 직접 쓴다). Script as ▸ DROP To와
+    Schema Compare의 지우기는 같은 관리자의 글이라 함께 고쳐졌다(Script as는 코드로 봄).
+  - 이름 바꾸기: 일반 모델의 루틴 관리자는 이름 바꾸기를 하지 않는다(`DBEObjectRenamer`가 아니다). 탐색기에 Rename이 없다.
+  - DDL·CREATE OR REPLACE: `PostgreMetaModel.getProcedureDDL`이 OID로 `pg_get_functiondef`를 읽는다(결함 523). 겹쳐 쓴 함수와 OUT 매개변수
+    프로시저의 DDL 탭이 제 정의다. Schema Compare의 만들기 글(CREATE OR REPLACE)도 그 정의다.
+  - Execute Procedure: 호출 글(`ProcedureCallScript`)은 루틴 이름과 값이고 서버가 값의 형식으로 겹친 루틴을 고른다. 플래그를 쓰지 않는다.
+  - Schema Compare의 짝짓기: 일반 모델의 루틴은 이름으로 짝짓는다(아래 "남긴 것").
+- 확인(고친 빌드, 새 작업 공간의 앱, 같은 시험 구성, 앱 안 시험 코드가 Object Explorer의 Delete 명령과 Schema Compare의 모델을 부름):
+  - 미리 보기: 27개 루틴 모두 자기 인수(`f_ov()`, `f_ov(a integer)`, `f_ov(a integer, b text)`, `f_ov(x date, y date, z date)`,
+    `f_ty(v character varying)`, `f_ty(v numeric)`, `f_ty(v character)`, `f_ty(v timestamp with time zone)`, `f_ty(v integer[])`,
+    `f_ty(v chr_628.d_code)`, `f_ty(v chr_628.t_pair)`, `f_ty(v double precision, w bit varying)`, `f_out(a integer, OUT b integer, OUT c text)`,
+    `f_var(VARIADIC v integer[])`, `DROP PROCEDURE …p_ov(IN a integer, IN b integer)`, `p_out(IN a text, INOUT b text)`, `fp_same(a integer)`와
+    `DROP PROCEDURE …fp_same(IN a text, IN b text)`, `"F Mixed"(a integer)`, `f_none()` 등). 매개변수를 읽지 않은 루틴도 같다.
+  - 실행: 27개를 하나씩 Execute로 지웠다. 오류 대화상자가 없고 다른 연결의 `pg_proc`에 그 27개가 남지 않았다.
+  - 위 `f_stale` 순서(매개변수를 읽은 함수와 읽지 않은 함수 둘 다): 미리 보기 전에 "Routine '…f_stale' no longer exists" 오류이고 서버에
+    `f_stale(text)`가 남았다.
+  - 매개변수를 읽지 않은 채 Schema Compare: 대상에만 있는 셋이 `DROP FUNCTION postgres.chr_628t.f_ov(a integer)`,
+    `…f_ov(a integer, b text)`, `DROP PROCEDURE …p_ov(IN a integer, IN b integer)`다.
+  - 목록에서 뺀 루틴(시험 코드가 지우기 명령을 만들고 되돌림): 매개변수가 자기 행만(`f_ov(int4)`, `p_ov(int4)`)이다.
+  - DDL 탭, Execute Procedure(`f_ov(7, 'abc')`는 `abc`, `CALL p_ov(7, 8)`)가 고치기 전과 같다. 앱 기록에 오류가 없다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1885,9 +1946,16 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
   모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
   늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
-- 일반 PostgreSQL 항목에서 겹쳐 쓴 함수 하나를 지우는 글은 `DROP FUNCTION chr_x.f`처럼 인수 없이 쓰여 같은 이름이 둘 이상이면 서버가
-  거절할 것이다. `GenericProcedureManager`는 메타 모델이 `supportsOverloadedProcedureNames`일 때만 서명을 쓰고, `PostgreMetaModel`
-  (ext.postgresql)은 그 값을 바꾸지 않는다(코드로만 봄, 같은 이름의 프로시저는 전에도 같았다, 결함 624).
+- 같은 이름의 루틴을 인수 형식으로 가르는 다른 서버의 일반 메타 모델도 `supportsOverloadedProcedureNames`를 말하지 않아 지우기 글에 인수가
+  없다. 문서로 확인한 것: DB2 for i(같은 이름이 둘 이상이면 이름만으로는 오류), Db2 for z/OS(함수), HSQLDB(SPECIFIC 이름, 프로시저는 매개변수
+  수로 겹침), Informix(인수 형식이나 SPECIFIC), Netezza(인수 형식이 꼭 필요), Teradata(인수 형식이나 SPECIFIC). 문서로 확인하지 못한 것:
+  GBase 8s(Informix 계열), Mimer(자기 코드 주석이 겹쳐 쓰기를 말함). 모두 다른 번들(ext.db2.i·ext.db2.zos·ext.hsqldb·ext.informix·
+  ext.gbase8s·ext.netezza·ext.teradata·ext.mimer)이라 고치지 않았다. 드라이버가 루틴마다 다른 특정 이름을 주는지는 서버가 없어 보지 못했다
+  (결함 628).
+- Schema Compare는 일반 모델의 루틴을 이름으로 짝짓는다(일반 루틴은 `DBPOverloadedObject`가 아니어서 키가 이름뿐). 같은 이름이 양쪽에 여럿이면
+  목록 순서로 짝지어, 원본 `f_ov(integer)`가 대상 `f_ov()`와, 원본 `p_ov(integer, integer)`가 대상 `p_ov(integer)`와 짝이 되었다(그 짝은
+  "다름"으로 CREATE OR REPLACE를 쓰고, 대상에 같은 인수의 루틴이 이미 있으면 그 루틴을 바꾼다). 결함 628과 다른 원인이고 Schema Compare
+  번들의 일이라 두었다.
 - `MimerMetaModel.loadProcedures`(ext.mimer)의 주석은 기본 읽기가 같은 이름의 겹쳐 쓴 루틴을 이름으로 건너뛴다고 적고 있다. 이제 기본 읽기는
   드라이버가 특정 이름을 주면 겹쳐 쓴 함수를 건너뛰지 않고, Mimer의 보충은 이미 읽힌 특정 이름을 건너뛰므로 결과는 같다. 주석만 옛
   설명이다(코드로만 봄, 시험 서버가 없다, 결함 624).
@@ -2083,3 +2151,9 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   줄이 노드가 됨. ext.altibase의 메시지만 남기던 로그 네 곳이 예외와 함께 남김. 시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다. 영향받을
   수 있는 기능: Altibase 계열 연결의 예상 계획(Ctrl+L, 에이전트의 계획 도구)과 실제 계획 토글, DBMS 출력(Server Output) 켜기, 시노님의 대상 개체,
   SQL 키워드 목록
+- 2026-12-21 "일반 PostgreSQL 모델의 루틴 지우기"(결함 628, `chromite/defect-628-generic-overloaded-drop`): 일반 PostgreSQL 메타 모델이 겹쳐 쓴
+  루틴 이름을 말하고 DROP의 인수를 OID로 서버에서 읽으며, 모델 목록에서 빠진 루틴은 자기 특정 이름의 매개변수만 읽고, 일반 루틴 관리자는 서명을
+  읽지 못하면 인수 없는 이름 대신 오류를 냄. 루틴 하나를 지우는 글에 인수가 없어 겹친 이름은 서버가 거절했고, 다른 연결이 루틴을 바꾼 뒤에는
+  고르지 않은 루틴이 지워졌다. "남긴 것"의 그 항목을 지우고 다른 메타 모델의 겹쳐 쓴 이름과 Schema Compare의 짝짓기를 더함. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 일반 PostgreSQL·EDB·Redshift 항목의 루틴 지우기(탐색기 Delete, Script as ▸ DROP To, Schema Compare의
+  지우기 글), Snowflake·Vertica의 루틴 지우기(서명을 읽지 못하면 오류), 일반 모델 루틴의 매개변수 읽기(목록에서 빠진 루틴)

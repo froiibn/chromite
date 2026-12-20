@@ -63,6 +63,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-21 Chromite: 함수 목록이 같은 이름의 함수를 특정 이름이 달라도 중복으로 건너뛰어, 일반 PostgreSQL 항목에서 겹쳐 쓴 함수가 하나만
  *   보였다 (결함 624, docs/chromite/model-fixes.md "일반 모델의 겹쳐 쓴 함수")
+ * - 2026-12-21 Chromite: DROP이 쓰는 루틴 서명을 메타 모델이 정함({@link #getProcedureSignature}). 기본은 전처럼 읽은 매개변수로 쓰고,
+ *   PostgreSQL은 서버에서 OID로 읽는다 (결함 628, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기")
  */
 public class GenericMetaModel {
 
@@ -563,6 +565,15 @@ public class GenericMetaModel {
 
     public boolean showProcedureParamNames() {
         return false;
+    }
+
+    /**
+     * The routine with its input argument types, as a statement that names one routine of an overloaded name writes it (DROP
+     * where {@link #supportsOverloadedProcedureNames}). By default from the parameters the model read.
+     */
+    @NotNull
+    public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        return procedure.getProcedureSignature(monitor, showProcedureParamNames());
     }
 
     //////////////////////////////////////////////////////

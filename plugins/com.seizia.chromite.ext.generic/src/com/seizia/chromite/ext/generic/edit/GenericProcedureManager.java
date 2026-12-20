@@ -44,6 +44,14 @@ import java.util.Map;
 
 /**
  * Generic procedure manager
+ *
+ * 설계: 같은 이름의 루틴을 인수 형식으로 가르는 서버(메타 모델의 {@code supportsOverloadedProcedureNames})에서는 DROP에 루틴의 입력 인수
+ * 형식을 쓴다(메타 모델의 {@code getProcedureSignature}). 서명을 읽지 못하면 인수 없는 이름으로 대신하지 않고 오류를 낸다. 인수 없는 이름은
+ * 같은 이름이 여럿이면 서버가 거절하고, 하나만 남았으면 고르지 않은 루틴이라도 그 이름의 루틴을 지운다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 서명을 메타 모델에서 받고, 읽지 못하면 인수 없는 이름을 쓰던 것을 오류로 바꿈 (결함 628,
+ *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기")
  */
 public class GenericProcedureManager extends SQLObjectEditor<GenericProcedure, GenericStructContainer> {
 
@@ -73,17 +81,13 @@ public class GenericProcedureManager extends SQLObjectEditor<GenericProcedure, G
     }
 
     @Override
-    protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) {
+    protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) throws DBException {
         GenericProcedure object = command.getObject();
         String procedureName;
         GenericMetaModel metaModel = object.getDataSource().getMetaModel();
         if (metaModel.supportsOverloadedProcedureNames()) {
-            try {
-                procedureName = object.getProcedureSignature(monitor, metaModel.showProcedureParamNames());
-            } catch (DBException e) {
-                log.debug("Can't read procedure/function parameters", e);
-                procedureName = object.getFullyQualifiedName(DBPEvaluationContext.DDL);
-            }
+            // No bare name in place of the signature: it drops whichever routine has the name when only one is left
+            procedureName = metaModel.getProcedureSignature(monitor, object);
         } else {
             procedureName = object.getFullyQualifiedName(DBPEvaluationContext.DDL);
         }

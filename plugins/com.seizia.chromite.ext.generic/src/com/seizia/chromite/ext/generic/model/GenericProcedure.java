@@ -68,6 +68,9 @@ import java.util.regex.Pattern;
  * 나오는 같은 이름의 프로시저 등)은 자기 차례에 읽는다. 특정 이름이 없거나 겹치는 루틴, 행에 어느 루틴의 특정 이름도 없는
  * 드라이버(Microsoft SQL Server 드라이버는 그 열이 없다)는 전처럼 위치가 줄면 다음 루틴으로 나누고(그런 행부터 끝까지), 같은 이름의 루틴
  * 모두를 읽은 것으로 표시한다.
+ * 컨테이너의 목록에 없는 루틴(지우기 명령이 모델에서 먼저 뺀 루틴. 그 DROP 글은 뺀 뒤에 매개변수로 서명을 쓴다)은 혼자 읽고 자기 특정
+ * 이름의 행만 받는다. 목록의 같은 이름 루틴은 건드리지 않는다. 특정 이름이 없거나 목록의 같은 이름 루틴과 같으면(특정 이름 자리에 루틴 이름을
+ * 쓰는 드라이버) 행을 가를 수 없어 전처럼 오류다.
  *
  * 변경 이력:
  * - 2026-11-14 Chromite: {@code getFunctionColumns}가 없는 드라이버(ShardSphere 5.1.9, JDBC 3.0)에서 함수 매개변수를 읽을 때
@@ -80,6 +83,9 @@ import java.util.regex.Pattern;
  *   "일반 모델의 루틴 매개변수 동시 읽기")
  * - 2026-12-21 Chromite: 매개변수 행을 특정 이름으로 루틴에 나눔. 위치로만 나누어, 겹쳐 쓴 함수가 하나만 목록에 있으면 그 하나가 모든
  *   함수의 매개변수를 가졌다(함수 넷이면 10행) (결함 624, docs/chromite/model-fixes.md "일반 모델의 겹쳐 쓴 함수")
+ * - 2026-12-21 Chromite: 목록에 없는 루틴은 자기 특정 이름의 행만 혼자 읽음. 지우기 명령이 루틴을 목록에서 뺀 뒤에 DROP 글의 서명을 읽으면
+ *   "not found in container" 오류였고, 관리자는 인수 없는 이름을 썼다 (결함 628, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의
+ *   루틴 지우기")
  */
 public class GenericProcedure extends AbstractProcedure<GenericDataSource, GenericStructContainer>
     implements GenericScriptObject, DBPUniqueObject, DBPRefreshableObject
@@ -182,7 +188,8 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
      * rows. Runs under the container's lock, which its routine list is read and refreshed under too. A routine whose
      * parameters were read already keeps them; the others start empty. When every routine of the name has a specific name of
      * its own, a row goes to the routine its SPECIFIC_NAME names, and this routine and the ones that got rows are read when
-     * this read ends; otherwise rows are split by position and every routine of the name is read.
+     * this read ends; otherwise rows are split by position and every routine of the name is read. A routine that is not in
+     * the container's list (a pending delete took it out) reads alone and takes the rows of its own specific name only.
      */
     public void loadProcedureColumns(DBRProgressMonitor monitor) throws DBException
     {
@@ -196,8 +203,22 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
     private void readProcedureColumns(DBRProgressMonitor monitor) throws DBException
     {
         Collection<? extends GenericProcedure> procedures = getContainer().getProcedures(monitor, getName());
-        if (procedures == null || !procedures.contains(this)) {
-            throw new DBException("Internal error - cannot read columns for procedure '" + getName() + "' because its not found in container");
+        // Not in the container's list: the model dropped it (a delete command removes the routine from the list at once, and
+        // the DROP that names it with its parameters is written after that). Read alone, it takes only the rows of its own
+        // specific name; the routines of the name in the list are left to their own reads. A specific name that a listed
+        // routine of the name shares (a driver that writes the routine name there) does not tell its rows apart.
+        boolean alone = procedures == null || !procedures.contains(this);
+        if (alone) {
+            boolean ownRows = !CommonUtils.isEmpty(specificName);
+            if (ownRows && procedures != null) {
+                for (GenericProcedure listed : procedures) {
+                    ownRows &= !specificName.equals(listed.specificName);
+                }
+            }
+            if (!ownRows) {
+                throw new DBException("Internal error - cannot read columns for procedure '" + getName() + "' because its not found in container");
+            }
+            procedures = List.of(this);
         }
         for (GenericProcedure overload : procedures) {
             if (!overload.parametersRead) {
@@ -272,6 +293,13 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
                     if (!positional) {
                         String rowSpecificName = GenericUtils.safeGetStringTrimmed(pcObject, dbResult, JDBCConstants.SPECIFIC_NAME);
                         target = rowSpecificName == null ? null : bySpecificName.get(rowSpecificName);
+                        if (alone && target == null) {
+                            if (rowSpecificName == null) {
+                                throw new DBException("Cannot read the parameters of '" + getName() + "': the driver names no routine for them");
+                            }
+                            // A row of another routine of the name
+                            continue;
+                        }
                     }
                     if (target != null) {
                         named.add(target);
