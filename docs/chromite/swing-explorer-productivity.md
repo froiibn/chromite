@@ -119,6 +119,9 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
     ([navigator-children-read.md](navigator-children-read.md)), 문서마다 탐색기와 같은 노드를 받는다.
   - 이름을 바꾸면 노드 ID도 바뀌므로 노드나 그 위 노드의 갱신 사건마다 자리를 다시 읽는다. 연결 노드 자신의 문서도 같은 길을 탄다(연결 시각 등 속성이
     연결 상태에 따라 바뀜, [swing-object-properties.md](swing-object-properties.md) "연결 상태와 속성").
+  - 스크립트로 바꾼 이름은 탐색기를 새로 고칠 때 모델에 들어온다. 그때 모델은 옛 노드를 버리고 새 이름의 노드를 새로 만들어 노드 ID가 다르므로, 그 단계에서
+    노드 ID가 같은 자식이 없으면 객체 번호(PostgreSQL OID, SQL Server object_id)가 같은 같은 종류의 자식을 고른다(결함 595). 번호가 없는 드라이버의
+    객체는 이름이 바뀌면 찾지 못하고 "더 이상 없습니다"를 보인다.
   - 자리 기억, 풀기, 다시 찾기, 없어진 객체 판단은 `DocumentNodeBinding` 하나에 있고, 테이블 디자이너와 ER 다이어그램도 같은 코드로 따른다(결함 592,
     [swing-table-designer.md](swing-table-designer.md)·[swing-erd.md](swing-erd.md) "연결을 끊었다 다시 연결하면"). 문서마다 내비게이터 리스너는
     그 바인딩의 것 하나이고, 바인딩이 사건을 먼저 처리한(풀기·다시 찾기·자리 다시 읽기) 뒤 문서에 넘긴다. 문서가 따로 들으면 리스너 순서에 따라
@@ -347,3 +350,5 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
 - 2026-12-20 테이블 디자이너와 ER 다이어그램도 다시 연결하면 노드의 자리로 새 객체를 따름(결함 592, `chromite/defect-592-designer-er-after-reconnect`).
   개체 세부 정보의 자리 기억·풀기·다시 찾기를 `DocumentNodeBinding`으로 옮겨 세 문서가 같은 코드를 씀(사건은 바인딩이 먼저 처리하고 문서에 넘김).
   위 절의 "다른 노드 문서" 줄을 고치고 "남긴 것"의 디자이너·다이어그램 줄을 지움. 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 다시 찾을 때 노드 ID가 같은 자식이 없으면 객체 번호가 같은 자식을 고름: 스크립트로 이름을 바꾼 뒤 탐색기를 새로 고치면 열린 문서가 "더 이상
+  없습니다"를 보였다(결함 595, `chromite/defect-595-erd-rename-title`, [swing-erd.md](swing-erd.md) "이름을 바꾸면"). 회귀 테스트는 실행하지 않았다.

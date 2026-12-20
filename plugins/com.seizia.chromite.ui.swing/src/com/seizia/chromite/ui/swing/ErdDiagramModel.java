@@ -46,7 +46,8 @@ import java.util.*;
  *     {@link ERDDiagram#fillEntities}(열과 관계, {@link ERDContentProviderDefault}). 뷰는 SWT 기본값처럼 넣고 파티션은 뺀다.
  *     모델 번들 {@code com.seizia.chromite.model.erd}는 SWT·GEF에 의존하지 않는다.</li>
  *     <li>그리는 데 필요한 것(제목, 열 이름·형식·NOT NULL·키 표시, 관계 끝의 카디널리티, 관계 설명)은 여기서 모두 문자열·값으로 복사해 둔다.
- *     화면(EDT)은 그릴 때 DB 메타데이터를 읽지 않는다(지연 로딩이 EDT를 막지 않게).</li>
+ *     화면(EDT)은 그릴 때 DB 메타데이터를 읽지 않는다(지연 로딩이 EDT를 막지 않게). 저장한 배치의 열쇠(이름)도 읽을 때의 이름으로 둔다:
+ *     모델이 이름을 바꾸면 다이어그램은 다시 읽고, 옛 열쇠와 새 열쇠를 견주어 저장한 배치가 옛 이름이 되었는지 안다.</li>
  *     <li>관계 끝 표시는 SWT 까마귀발 표기(CrowsFootDiagramNotation)와 같은 규칙이다: 외래 키 쪽은 외래 키 열이 고유 인덱스면 1, 아니면 0..n,
  *     기본 키 쪽은 외래 키 열이 NULL을 허용하면 0..1, 아니면 1.</li>
  *     <li>저장한 배치({@link ErdDiagramState})는 SWT와 같은 곳, 곧 루트 객체(스키마 또는 테이블)의 가상 모델 속성
@@ -55,6 +56,8 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-11-06 최초 작성 (docs/chromite/swing-erd.md)
+ * - 2026-12-20 저장한 배치의 열쇠를 읽을 때의 이름으로 둠({@link Entity#getLayoutKey}). 전에는 그때그때 객체의 이름을 읽어, 모델이 이름을 바꾼 뒤
+ *   열쇠가 제목·부모 이름과 어긋났다 (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
  */
 final class ErdDiagramModel {
 
@@ -95,6 +98,7 @@ final class ErdDiagramModel {
         final List<String> path;
         @Nullable
         final String qualifiedName;
+        private final String layoutKey;
 
         double x;
         double y;
@@ -113,11 +117,15 @@ final class ErdDiagramModel {
             this.dataSourceId = dataSourceId;
             this.path = path;
             this.qualifiedName = qualifiedName;
+            this.layoutKey = layoutKey(dataSourceId, path, object.getName());
         }
 
+        /**
+         * The key with the names as read (a rename in the model does not change it; the diagram is read again).
+         */
         @NotNull
         String getLayoutKey() {
-            return layoutKey(dataSourceId, path, object.getName());
+            return layoutKey;
         }
 
         double centerX() {
