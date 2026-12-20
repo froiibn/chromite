@@ -38,11 +38,22 @@ import java.util.List;
 
 /**
  * GenericCatalog
+ *
+ * 설계: 스키마 목록은 카탈로그 잠금 안에서 한 번만 읽는다({@link #readSchemas}). 읽기마다 새 스키마 객체로 목록을 만들므로, 여러 작업이 목록을
+ * 동시에 처음 읽으면(다시 연결한 뒤 열린 문서들이 노드를 함께 다시 찾을 때) 마지막에 끝난 목록이 캐시에 남고, 탐색기 노드는 먼저 끝난 목록의
+ * 객체를 든다. 그러면 캐시의 객체로 노드를 찾지 못한다. 잠금을 기다린 작업은 다 읽은 목록을 그대로 받는다(객체 캐시의
+ * {@code JDBCObjectCache#loadObjects}, {@link GenericObjectContainer}의 프로시저 목록과 같은 방식). 새로 고침도 같은 잠금 안에서 목록을 비워,
+ * 새로 고침 전에 시작한 읽기가 끝난 뒤 옛 목록을 되살리지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 스키마 목록을 한 번만 읽음. 동시에 처음 읽은 목록이 서로를 바꿔 탐색기 노드가 캐시에 없는 스키마 객체를 가리켰다
+ *   (결함 617, docs/chromite/model-fixes.md "일반 모델 카탈로그의 스키마 목록 동시 읽기")
  */
 public class GenericCatalog extends GenericObjectContainer implements DBSCatalog, DBPSystemObject {
     private final String catalogName;
     private List<GenericSchema> schemas;
-    private boolean isInitialized = false;
+    // The schema list has been read (it stays null for a meta model that reads none); read without the lock by getSchemas
+    private volatile boolean isInitialized = false;
 
     public GenericCatalog(@NotNull GenericDataSource dataSource, @NotNull String catalogName)
     {
@@ -83,12 +94,22 @@ public class GenericCatalog extends GenericObjectContainer implements DBSCatalog
         throws DBException
     {
         if (schemas == null && !isInitialized && !monitor.isForceCacheUsage()) {
-            try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load catalog schemas")) {
-                this.schemas = this.getDataSource().getMetaModel().loadSchemas(session, getDataSource(), this);
-                this.isInitialized = true;
-            }
+            readSchemas(monitor);
         }
         return schemas;
+    }
+
+    /**
+     * Reads the schema list once: a thread that waited for the lock finds it read and gets the same schema objects.
+     */
+    private synchronized void readSchemas(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (isInitialized) {
+            return;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load catalog schemas")) {
+            this.schemas = this.getDataSource().getMetaModel().loadSchemas(session, getDataSource(), this);
+            this.isInitialized = true;
+        }
     }
 
     public GenericSchema getSchema(DBRProgressMonitor monitor, String name)
@@ -165,7 +186,7 @@ public class GenericCatalog extends GenericObjectContainer implements DBSCatalog
     }
 
     @Override
-    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+    public synchronized DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         this.schemas = null;
         this.isInitialized = false;
         return super.refreshObject(monitor);
