@@ -29,6 +29,7 @@ import com.seizia.chromite.ext.postgresql.model.PostgreGenericTrigger;
 import com.seizia.chromite.ext.postgresql.model.PostgreGenericTypeCache;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCQueryTransformProvider;
 import com.seizia.chromite.model.exec.DBCQueryTransformType;
@@ -59,11 +60,19 @@ import java.util.regex.Pattern;
  * 설계: a routine's definition is read by its OID, which the PostgreSQL JDBC driver puts in the routine's specific name
  * ({@link #getRoutineOid}): the schema and the name alone find any one of the routines of an overloaded name. A driver that
  * writes another specific name is read by name as before.
+ * The server tells routines of one name apart by their input argument types, so this model reports overloaded names
+ * ({@link #supportsOverloadedProcedureNames}): the generic routine manager then writes a routine's input argument types
+ * where it names one routine (DROP). They are read by the OID too ({@link #getProcedureSignature}): the parameters the
+ * model read are those of whatever routine has the name and arguments now.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: a routine's definition is read by its OID; it was read by its schema and name, so a routine whose
  *   name is overloaded could show the definition of another routine of that name (defect 523,
  *   docs/chromite/postgresql-schema-ddl.md).
+ * - 2026-12-21 Chromite: reports overloaded routine names and reads a routine's arguments by its OID; DROP of one routine
+ *   wrote its bare name, which the server refused while the name was overloaded and which dropped another routine of the
+ *   name when only that one was left (defect 628,
+ *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기").
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -123,6 +132,41 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
             }
         }
         return 0;
+    }
+
+    /**
+     * Routines of one name are told apart by their input argument types (overloads), so a statement that names one routine
+     * writes them: a bare name is refused while the name is overloaded and drops whatever routine has the name otherwise.
+     * Redshift, which shares this model, requires the argument types in DROP FUNCTION and DROP PROCEDURE always.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
+     * The routine's input arguments as the server identifies it ({@code pg_get_function_identity_arguments} by its OID). The
+     * parameters the model read follow the routine's name: after another session replaced the routine by one with other
+     * arguments they are the new routine's, and the statement would name a routine the user did not pick. A routine that no
+     * longer exists is an error. A driver that writes another specific name, and servers before 8.4, use the parameters.
+     */
+    @NotNull
+    @Override
+    public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        long oid = getRoutineOid(procedure);
+        if (oid == 0 || !procedure.getDataSource().isServerVersionAtLeast(8, 4)) {
+            return super.getProcedureSignature(monitor, procedure);
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, procedure, "Read routine arguments")) {
+            String arguments = JDBCUtils.queryString(session,
+                "SELECT pg_catalog.pg_get_function_identity_arguments(p.oid) FROM pg_catalog.pg_proc p WHERE p.oid=?", oid);
+            if (arguments == null) {
+                throw new DBException("Routine '" + procedure.getFullyQualifiedName(DBPEvaluationContext.UI) + "' no longer exists");
+            }
+            return procedure.getFullyQualifiedName(DBPEvaluationContext.DML) + "(" + arguments + ")";
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, procedure.getDataSource());
+        }
     }
 
     @Override
