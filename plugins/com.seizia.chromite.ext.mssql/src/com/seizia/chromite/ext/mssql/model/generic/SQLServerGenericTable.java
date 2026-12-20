@@ -55,6 +55,12 @@ import java.util.Map;
 * - 2026-12-20 Chromite: 설명을 테이블의 DB의 {@code fn_listextendedproperty}로 읽음({@code db.sys.fn_listextendedproperty}). 전에는 실행 문맥의 기본
 *   카탈로그로 {@code USE} 쌍을 쓸지 정했는데, jTDS 항목에서는 기본 카탈로그가 비어 세션의 DB(연결의 기본 DB)에서 읽어 다른 DB 테이블의 설명이
 *   비었다(같은 스키마·이름의 테이블이 세션의 DB에 있으면 그 설명) (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
+* - 2026-12-20 Chromite: 인덱스·키·외래 키의 설명을 처음 물을 때 테이블마다 한 번 읽어 둠({@link #getChildDescription}), 새로 고치면 다시 읽음.
+*   테이블의 설명을 nvarchar로 읽음. varchar로 바꿔 읽어 DB의 코드 페이지에 없는 글자(한글 등)가 '?'로 보였다 (결함 588,
+*   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+* - 2026-12-20 Chromite: 열의 기본값 제약 조건(이름, 서버가 지은 이름인지, 설명)을 DDL이 처음 물을 때 테이블마다 한 번 읽어 둠
+*   ({@link #getDefaultConstraint}). 테이블 DDL이 이름을 붙인 기본값 제약 조건의 이름과 설명을 쓴다 (결함 588, 결함 589의 전용 드라이버와 같게,
+*   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
 */
 public class SQLServerGenericTable extends GenericTable implements DBPObjectWithLazyDescription, DBPObjectStatistics {
 
@@ -66,6 +72,20 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
     // Column name -> collation, for the columns whose collation is not the database's default; null until the DDL needs it
     @Nullable
     private volatile Map<String, String> columnCollations;
+    // Kind and name (SQLServerMetaModel.INDEX_DESCRIPTION, CONSTRAINT_DESCRIPTION) -> description, of the indexes, keys and
+    // foreign keys that have one; null until a description is first asked for
+    @Nullable
+    private volatile Map<String, String> childDescriptions;
+    // Column name -> its default constraint; null until a DDL first needs one
+    @Nullable
+    private volatile Map<String, DefaultConstraint> defaultConstraints;
+
+    /**
+     * A column's default constraint: its name, whether the server made the name up ({@code DF__…}, a DDL that runs elsewhere
+     * gets another one) and its description (the constraint's own MS_Description, not the column's).
+     */
+    public record DefaultConstraint(@NotNull String name, boolean systemNamed, @Nullable String description) {
+    }
 
     public SQLServerGenericTable(GenericStructContainer container, String tableName, String tableType, JDBCResultSet dbResult) {
         super(container, tableName, tableType, dbResult);
@@ -113,9 +133,49 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
         return collations.get(columnName);
     }
 
+    /**
+     * The description of the table's index, key or foreign key of that kind ({@code SQLServerMetaModel.INDEX_DESCRIPTION},
+     * {@code CONSTRAINT_DESCRIPTION}) and name, or null. The table's descriptions are read once, when one is first asked
+     * for: the generic model reads those lists through JDBC metadata, which has no description.
+     */
+    @Nullable
+    String getChildDescription(@NotNull DBRProgressMonitor monitor, @NotNull String kind, @NotNull String name) throws DBException {
+        Map<String, String> descriptions = childDescriptions;
+        if (descriptions == null) {
+            descriptions = ((SQLServerMetaModel) getDataSource().getMetaModel()).readTableChildDescriptions(monitor, this);
+            childDescriptions = descriptions;
+        }
+        return descriptions.get(kind + name);
+    }
+
+    /**
+     * The default constraint of the column, or null. The table's default constraints are read once, when a DDL first needs
+     * one: JDBC column metadata gives the default's text only.
+     */
+    @Nullable
+    public DefaultConstraint getDefaultConstraint(@NotNull DBRProgressMonitor monitor, @NotNull String columnName) throws DBException {
+        Map<String, DefaultConstraint> constraints = defaultConstraints;
+        if (constraints == null) {
+            constraints = ((SQLServerMetaModel) getDataSource().getMetaModel()).readDefaultConstraints(monitor, this);
+            defaultConstraints = constraints;
+        }
+        return constraints.get(columnName);
+    }
+
+    /**
+     * {@link #getChildDescription(DBRProgressMonitor, String, String)} when the descriptions were read, otherwise null.
+     */
+    @Nullable
+    String getChildDescription(@NotNull String kind, @NotNull String name) {
+        Map<String, String> descriptions = childDescriptions;
+        return descriptions == null ? null : descriptions.get(kind + name);
+    }
+
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         columnCollations = null;
+        childDescriptions = null;
+        defaultConstraints = null;
         return super.refreshObject(monitor);
     }
 
@@ -147,7 +207,7 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
                 ? DBUtils.getQuotedIdentifier(getCatalog()) + "." + SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA + ".fn_listextendedproperty"
                 : "fn_listextendedproperty";
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT cast(value as varchar(8000)) as value " +
+                "SELECT cast(value as nvarchar(4000)) as value " +
                     "FROM " + function + " ('MS_DESCRIPTION', 'schema', ?, 'table', ?, default, default)"))
             {
                 dbStat.setString(1, getSchema().getName());

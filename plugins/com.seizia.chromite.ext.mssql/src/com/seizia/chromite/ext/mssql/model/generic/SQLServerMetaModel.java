@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mssql.model.SQLServerObjectClass;
 import com.seizia.chromite.ext.mssql.model.SQLServerObjectType;
 import com.seizia.chromite.ext.mssql.model.ServerType;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -42,7 +43,11 @@ import com.seizia.chromite.model.impl.jdbc.JDBCConstants;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.QueryTransformerTop;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
+import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
+import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.CommonUtils;
@@ -53,6 +58,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
 
 /**
@@ -91,10 +97,20 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 카탈로그가 없는 컨테이너(드라이버 매개변수 {@code omit-catalog})의 트리거·시노님 목록과 Sybase 루틴 목록·소스가
  *   세션의 DB의 카탈로그 표를 읽음({@link #getDatabasePrefix}). 전에는 카탈로그 이름을 읽다 NullPointerException으로 실패했고, Sybase 루틴
  *   목록은 연결 이름을 DB 이름으로 썼다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
+ * - 2026-12-20 Chromite: SQL Server(2005 이상)의 트리거·시노님·시퀀스·루틴 목록과 루틴 매개변수 읽기가 설명(확장 속성 {@code MS_Description})을
+ *   개체의 DB의 {@code sys.extended_properties}에서 함께 읽음({@link #appendDescriptionJoin}). 테이블의 인덱스·키·외래 키 설명을 테이블마다 한
+ *   번 읽음({@link #readTableChildDescriptions}). JDBC 메타데이터에는 SQL Server의 설명이 없어 모두 비어 있었다. Sybase는 전과 같다 (결함 588,
+ *   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+ * - 2026-12-20 Chromite: 테이블 열의 기본값 제약 조건(이름, 서버가 지은 이름인지, 설명)을 DDL이 쓸 때 테이블마다 한 번 읽음
+ *   ({@link #readDefaultConstraints}). JDBC 열 메타데이터는 기본값의 글만 준다 (결함 588, docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
     private static final Log log = Log.getLog(SQLServerMetaModel.class);
+
+    // The key prefixes of readTableChildDescriptions: an index, a key or foreign key (a constraint)
+    static final String INDEX_DESCRIPTION = "I:";
+    static final String CONSTRAINT_DESCRIPTION = "K:";
 
     private final boolean sqlServer;
     private final Map<String, Boolean> sysViewsCache = new HashMap<>();
@@ -120,6 +136,34 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     @NotNull
     private static String getDatabasePrefix(@Nullable GenericCatalog catalog) {
         return catalog == null ? "" : DBUtils.getQuotedIdentifier(catalog) + ".";
+    }
+
+    /**
+     * Whether the lists read descriptions: the {@code MS_Description} extended properties of SQL Server 2005 and later
+     * ({@code sys.extended_properties}). Sybase has no extended properties; JDBC metadata gives no SQL Server description.
+     */
+    public boolean readsDescriptions(@NotNull GenericDataSource dataSource) {
+        return isSqlServer() && dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0);
+    }
+
+    /**
+     * Appends the join that reads an item's description from the extended properties of the system schema given (the item's
+     * database, {@code ep}), as the dedicated model's lists read it, and returns the select expression of the description.
+     * The value is a sql_variant: it is read as nvarchar, which keeps every character (a description is at most 7500 bytes).
+     */
+    @NotNull
+    private static String appendDescriptionJoin(
+        @NotNull StringBuilder sql,
+        @NotNull String systemSchema,
+        @NotNull SQLServerObjectClass objectClass,
+        @NotNull String majorId,
+        @NotNull String minorId
+    ) {
+        sql.append("LEFT OUTER JOIN ").append(systemSchema).append(".").append(SQLServerConstants.SYS_TABLE_EXTENDED_PROPERTIES)
+            .append(" ep ON ep.class = ").append(objectClass.getClassId())
+            .append(" AND ep.major_id = ").append(majorId).append(" AND ep.minor_id = ").append(minorId)
+            .append(" AND ep.name = N'").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'\n");
+        return "CAST(ep.value AS nvarchar(4000))";
     }
 
     private boolean isSapIQ(GenericDataSource dataSource) {
@@ -235,11 +279,13 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         GenericDataSource dataSource = container.getDataSource();
         GenericCatalog catalog = container.getCatalog();
         String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+        // Each routine's description with it (SQL Server 2005 and later, as readsRoutineKinds)
+        StringBuilder sql = new StringBuilder("FROM ").append(systemSchema).append(".all_objects o\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = o.schema_id\n");
+        String description = appendDescriptionJoin(sql, systemSchema, SQLServerObjectClass.OBJECT_OR_COLUMN, "o.object_id", "0");
         try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Load routines")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT o.name, o.type\n" +
-                    "FROM " + systemSchema + ".all_objects o\n" +
-                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                "SELECT o.name, o.type, " + description + " AS description\n" + sql +
                     "WHERE s.name=? AND o.type IN ('P', 'PC', 'FN', 'IF', 'TF')\n" +
                     "ORDER BY o.name")) {
                 dbStat.setString(1, container.getSchema().getName());
@@ -264,7 +310,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                             container,
                             name,
                             name + (type == SQLServerObjectType.P ? ";1" : ";0"),
-                            null,
+                            JDBCUtils.safeGetString(dbResult, 3),
                             procedureType,
                             resultType));
                     }
@@ -281,8 +327,9 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
      * schema. The length becomes the number of characters, as the dedicated model and the table columns show it; the JDBC
      * type tells the unit, so an alias type of nchar is counted the same way. A (max) parameter, the largest int there,
      * keeps it. A user type is named {@code schema.type}, as the dedicated
-     * model names it and as a variable of it is declared (SQL Server looks an unqualified type name up in dbo only);
-     * its schema is read from the catalog (SQL Server 2005 and later) only for a routine that has such a parameter.
+     * model names it and as a variable of it is declared (SQL Server looks an unqualified type name up in dbo only).
+     * Each parameter gets its description ({@link SQLServerGenericProcedureParameter}). The types' schemas and the
+     * descriptions are read from the catalog of the routine's database in one query (SQL Server 2005 and later).
      */
     void completeParameters(
         @NotNull DBRProgressMonitor monitor,
@@ -301,37 +348,29 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 parameter.setMaxLength(length / 2);
             }
         }
-        if (!dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
-            || !(dataSource instanceof SQLServerGenericDataSource sqlServerDataSource) || procedure.getSchema() == null) {
+        if (!readsDescriptions(dataSource) || procedure.getSchema() == null) {
             return;
         }
-        try (JDBCSession session = DBUtils.openMetaSession(monitor, procedure, "Read parameter types")) {
-            boolean userTypes = false;
-            for (GenericProcedureParameter parameter : parameters) {
-                if (!CommonUtils.isEmpty(parameter.getTypeName()) && !sqlServerDataSource.isSystemTypeName(session, parameter.getTypeName())) {
-                    userTypes = true;
-                    break;
-                }
-            }
-            if (!userTypes) {
-                return;
-            }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, procedure, "Read parameter types and descriptions")) {
             GenericCatalog catalog = procedure.getCatalog();
             String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+            StringBuilder sql = new StringBuilder("FROM ").append(systemSchema).append(".parameters p\n")
+                .append("JOIN ").append(systemSchema).append(".objects o ON o.object_id = p.object_id\n")
+                .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = o.schema_id\n")
+                .append("JOIN ").append(systemSchema).append(".types t ON t.user_type_id = p.user_type_id\n")
+                .append("JOIN ").append(systemSchema).append(".schemas ts ON ts.schema_id = t.schema_id\n");
+            String description = appendDescriptionJoin(sql, systemSchema, SQLServerObjectClass.PARAMETER, "p.object_id", "p.parameter_id");
             Map<Integer, String> typeSchemas = new HashMap<>();
+            Map<Integer, String> descriptions = new HashMap<>();
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT p.parameter_id, ts.name\n" +
-                    "FROM " + systemSchema + ".parameters p\n" +
-                    "JOIN " + systemSchema + ".objects o ON o.object_id = p.object_id\n" +
-                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
-                    "JOIN " + systemSchema + ".types t ON t.user_type_id = p.user_type_id\n" +
-                    "JOIN " + systemSchema + ".schemas ts ON ts.schema_id = t.schema_id\n" +
-                    "WHERE s.name=? AND o.name=? AND t.is_user_defined = 1")) {
+                "SELECT p.parameter_id, CASE WHEN t.is_user_defined = 1 THEN ts.name END, " + description + "\n" + sql +
+                    "WHERE s.name=? AND o.name=?")) {
                 dbStat.setString(1, procedure.getSchema().getName());
                 dbStat.setString(2, procedure.getName());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     while (dbResult.next()) {
                         typeSchemas.put(dbResult.getInt(1), dbResult.getString(2));
+                        descriptions.put(dbResult.getInt(1), dbResult.getString(3));
                     }
                 }
             }
@@ -341,6 +380,14 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 if (typeSchema != null && !CommonUtils.isEmpty(parameter.getTypeName())) {
                     // The type name as read, as in a table column's DDL (SQLServerGenericTableColumn.getUserTypeSqlName)
                     parameter.setTypeName(DBUtils.getQuotedIdentifier(dataSource, typeSchema) + "." + parameter.getTypeName());
+                }
+            }
+            if (parameters instanceof List<GenericProcedureParameter> list) {
+                // Every parameter becomes one that has its description (JDBC gives none), so the routine's parameter list
+                // has one kind of item
+                for (ListIterator<GenericProcedureParameter> it = list.listIterator(); it.hasNext(); ) {
+                    GenericProcedureParameter parameter = it.next();
+                    it.set(new SQLServerGenericProcedureParameter(parameter, descriptions.get(parameter.getOrdinalPosition())));
                 }
             }
         } catch (SQLException e) {
@@ -416,7 +463,14 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     public JDBCStatement prepareTableTriggersLoadStatement(@NotNull JDBCSession session, @NotNull GenericStructContainer container, @Nullable GenericTableBase table) throws SQLException {
         GenericCatalog catalog = container.getCatalog();
         String schema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), catalog == null ? null : catalog.getName(), getSystemSchema());
-        StringBuilder query = new StringBuilder("SELECT triggers.name as TRIGGER_NAME, triggers.*, tables.name as OWNER FROM " + schema + ".sysobjects triggers");
+        StringBuilder query = new StringBuilder("SELECT triggers.name as TRIGGER_NAME, triggers.*, tables.name as OWNER");
+        // Each trigger's description on SQL Server (sysobjects.id is the object id there)
+        StringBuilder descriptionJoin = new StringBuilder();
+        if (readsDescriptions(container.getDataSource())) {
+            query.append(", ").append(appendDescriptionJoin(descriptionJoin, schema, SQLServerObjectClass.OBJECT_OR_COLUMN, "triggers.id", "0"))
+                .append(" AS description");
+        }
+        query.append(" FROM ").append(schema).append(".sysobjects triggers\n").append(descriptionJoin);
         // The triggers of the table, or of all the tables of the schema (its Table triggers folder): the cache gives each one
         // to the container's table of that name, so triggers of another schema's table of the same name do not belong here
         GenericSchema tableSchema = table == null ? container.getSchema() : table.getSchema();
@@ -458,7 +512,8 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             return null;
         }
         name = name.trim();
-        return  new SQLServerGenericTrigger(genericTableBase, name, null);
+        return  new SQLServerGenericTrigger(genericTableBase, name,
+            readsDescriptions(genericTableBase.getDataSource()) ? JDBCUtils.safeGetString(resultSet, "description") : null);
     }
 
     @Override
@@ -475,7 +530,8 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                             continue;
                         }
                         name = name.trim();
-                        SQLServerGenericTrigger trigger = new SQLServerGenericTrigger(table, name, null);
+                        SQLServerGenericTrigger trigger = new SQLServerGenericTrigger(table, name,
+                            readsDescriptions(container.getDataSource()) ? JDBCUtils.safeGetString(dbResult, "description") : null);
                         result.add(trigger);
                     }
                 }
@@ -576,6 +632,33 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     @Override
     public SQLServerGenericIndex createIndexImpl(@NotNull GenericTableBase table, boolean nonUnique, String qualifier, long cardinality, String indexName, DBSIndexType indexType, boolean persisted) {
         return new SQLServerGenericIndex(table, nonUnique, qualifier, cardinality, indexName, indexType, persisted);
+    }
+
+    @NotNull
+    @Override
+    public GenericUniqueKey createConstraintImpl(
+        @NotNull GenericTableBase table,
+        String constraintName,
+        DBSEntityConstraintType constraintType,
+        JDBCResultSet dbResult,
+        boolean persisted
+    ) {
+        return new SQLServerGenericUniqueKey(table, constraintName, null, constraintType, persisted);
+    }
+
+    @NotNull
+    @Override
+    public GenericTableForeignKey createTableForeignKeyImpl(
+        @NotNull GenericTableBase table,
+        String name,
+        @Nullable String remarks,
+        DBSEntityReferrer referencedKey,
+        DBSForeignKeyModifyRule deleteRule,
+        DBSForeignKeyModifyRule updateRule,
+        DBSForeignKeyDeferability deferability,
+        boolean persisted
+    ) {
+        return new SQLServerGenericForeignKey(table, name, remarks, referencedKey, deleteRule, updateRule, deferability, persisted);
     }
 
     @Override
@@ -682,9 +765,9 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
 
     /**
      * The sequences of the schema with their type (its name, its schema for a user type: the sequence's CREATE SEQUENCE
-     * names it, {@link SQLServerGenericSequence}). The schema is matched by name in the sequence's own database:
-     * SCHEMA_NAME() reads the session's current database, so a connection whose default database is another one found
-     * no sequences (or those of a schema with the same id).
+     * names it, {@link SQLServerGenericSequence}) and their description. The schema is matched by name in the sequence's
+     * own database: SCHEMA_NAME() reads the session's current database, so a connection whose default database is another
+     * one found no sequences (or those of a schema with the same id).
      */
     @Override
     public JDBCStatement prepareSequencesLoadStatement(
@@ -695,12 +778,14 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             container.getDataSource(),
             container.getCatalog() == null ? null : container.getCatalog().getName(),
             getSystemSchema());
+        StringBuilder sql = new StringBuilder("FROM ").append(systemSchema).append(".sequences q\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = q.schema_id\n")
+            .append("LEFT JOIN ").append(systemSchema).append(".types t ON t.user_type_id = q.user_type_id\n")
+            .append("LEFT JOIN ").append(systemSchema).append(".schemas ts ON ts.schema_id = t.schema_id\n");
+        String description = appendDescriptionJoin(sql, systemSchema, SQLServerObjectClass.OBJECT_OR_COLUMN, "q.object_id", "0");
         JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT q.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name\n" +
-                "FROM " + systemSchema + ".sequences q\n" +
-                "JOIN " + systemSchema + ".schemas s ON s.schema_id = q.schema_id\n" +
-                "LEFT JOIN " + systemSchema + ".types t ON t.user_type_id = q.user_type_id\n" +
-                "LEFT JOIN " + systemSchema + ".schemas ts ON ts.schema_id = t.schema_id\n" +
+            "SELECT q.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name, " +
+                description + " AS description\n" + sql +
                 "WHERE s.name=?");
         dbStat.setString(1, container.getSchema().getName());
         return dbStat;
@@ -716,6 +801,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         return new SQLServerGenericSequence(
             container,
             name,
+            JDBCUtils.safeGetString(dbResult, "description"),
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "current_value")),
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "minimum_value")),
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "maximum_value")),
@@ -736,9 +822,9 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     }
 
     /**
-     * The synonyms of the schema. The schema is matched by name in the synonym's own database: SCHEMA_NAME() reads the
-     * session's current database, so a connection whose default database is another one found no synonyms (or those of a
-     * schema with the same id), as the sequences did ({@link #prepareSequencesLoadStatement}).
+     * The synonyms of the schema with their description. The schema is matched by name in the synonym's own database:
+     * SCHEMA_NAME() reads the session's current database, so a connection whose default database is another one found no
+     * synonyms (or those of a schema with the same id), as the sequences did ({@link #prepareSequencesLoadStatement}).
      */
     @Override
     public JDBCStatement prepareSynonymsLoadStatement(
@@ -747,9 +833,11 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     ) throws SQLException {
         GenericCatalog catalog = container.getCatalog();
         String systemSchema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), catalog == null ? null : catalog.getName(), getSystemSchema());
+        StringBuilder sql = new StringBuilder("FROM ").append(systemSchema).append(".synonyms y\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = y.schema_id\n");
+        String description = appendDescriptionJoin(sql, systemSchema, SQLServerObjectClass.OBJECT_OR_COLUMN, "y.object_id", "0");
         JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT y.* FROM " + systemSchema + ".synonyms y\n" +
-                "JOIN " + systemSchema + ".schemas s ON s.schema_id = y.schema_id\n" +
+            "SELECT y.*, " + description + " AS description\n" + sql +
                 "WHERE s.name=?");
         dbStat.setString(1, container.getSchema().getName());
         return dbStat;
@@ -769,7 +857,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         return new SQLServerGenericSynonym(
             container,
             name,
-            null,
+            JDBCUtils.safeGetString(dbResult, "description"),
             JDBCUtils.safeGetString(dbResult, "base_object_name"));
     }
 
@@ -909,6 +997,96 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             throw new DBDatabaseException(e, dataSource);
         }
         return collations;
+    }
+
+    /**
+     * The descriptions of a table's indexes ({@link #INDEX_DESCRIPTION} and the name) and of its keys and foreign keys
+     * ({@link #CONSTRAINT_DESCRIPTION} and the name), from the catalog of the table's database. JDBC index and key metadata
+     * (sp_statistics, sp_pkeys, sp_fkeys) has no description, and the generic model reads those lists through it, so they
+     * are read once per table, when a description is first asked for. Empty where the lists read no descriptions.
+     */
+    @NotNull
+    Map<String, String> readTableChildDescriptions(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        GenericDataSource dataSource = table.getDataSource();
+        Map<String, String> descriptions = new HashMap<>();
+        if (!readsDescriptions(dataSource) || !table.isPersisted() || table.getSchema() == null) {
+            return descriptions;
+        }
+        GenericCatalog catalog = table.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+        StringBuilder indexes = new StringBuilder("FROM ").append(systemSchema).append(".indexes i\n")
+            .append("JOIN ").append(systemSchema).append(".objects o ON o.object_id = i.object_id\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = o.schema_id\n");
+        String indexDescription = appendDescriptionJoin(indexes, systemSchema, SQLServerObjectClass.INDEX, "i.object_id", "i.index_id");
+        // Primary and unique keys and foreign keys are objects whose parent is the table
+        StringBuilder constraints = new StringBuilder("FROM ").append(systemSchema).append(".objects k\n")
+            .append("JOIN ").append(systemSchema).append(".objects o ON o.object_id = k.parent_object_id\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = o.schema_id\n");
+        String constraintDescription = appendDescriptionJoin(constraints, systemSchema, SQLServerObjectClass.OBJECT_OR_COLUMN, "k.object_id", "0");
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read index and key descriptions")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT '" + INDEX_DESCRIPTION + "', i.name, " + indexDescription + "\n" + indexes +
+                    "WHERE s.name=? AND o.name=? AND i.name IS NOT NULL\n" +
+                    "UNION ALL\n" +
+                    "SELECT '" + CONSTRAINT_DESCRIPTION + "', k.name, " + constraintDescription + "\n" + constraints +
+                    "WHERE s.name=? AND o.name=? AND k.type IN ('PK', 'UQ', 'F')")) {
+                dbStat.setString(1, table.getSchema().getName());
+                dbStat.setString(2, table.getName());
+                dbStat.setString(3, table.getSchema().getName());
+                dbStat.setString(4, table.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        String description = dbResult.getString(3);
+                        if (description != null) {
+                            descriptions.put(dbResult.getString(1) + dbResult.getString(2), description);
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
+        }
+        return descriptions;
+    }
+
+    /**
+     * The default constraints of a table's columns, by column name, from the catalog of the table's database: the name,
+     * whether the server made it up, and the constraint's description. JDBC column metadata gives the default's text only.
+     * Read in one query per table (SQL Server 2005 and later), when its DDL is written; empty elsewhere.
+     */
+    @NotNull
+    Map<String, SQLServerGenericTable.DefaultConstraint> readDefaultConstraints(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericTableBase table
+    ) throws DBException {
+        GenericDataSource dataSource = table.getDataSource();
+        Map<String, SQLServerGenericTable.DefaultConstraint> constraints = new HashMap<>();
+        if (!readsDescriptions(dataSource) || !table.isPersisted() || table.getSchema() == null) {
+            return constraints;
+        }
+        GenericCatalog catalog = table.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+        StringBuilder sql = new StringBuilder("FROM ").append(systemSchema).append(".default_constraints dc\n")
+            .append("JOIN ").append(systemSchema).append(".columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id\n")
+            .append("JOIN ").append(systemSchema).append(".objects o ON o.object_id = dc.parent_object_id\n")
+            .append("JOIN ").append(systemSchema).append(".schemas s ON s.schema_id = o.schema_id\n");
+        String description = appendDescriptionJoin(sql, systemSchema, SQLServerObjectClass.OBJECT_OR_COLUMN, "dc.object_id", "0");
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read default constraints")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT c.name, dc.name, dc.is_system_named, " + description + "\n" + sql + "WHERE s.name=? AND o.name=?")) {
+                dbStat.setString(1, table.getSchema().getName());
+                dbStat.setString(2, table.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        constraints.put(dbResult.getString(1), new SQLServerGenericTable.DefaultConstraint(
+                            dbResult.getString(2), dbResult.getBoolean(3), dbResult.getString(4)));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
+        }
+        return constraints;
     }
 
     @Override

@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * SQLServerTableTriggerManager
+ * SQLServerGenericTriggerManager
  *
  * 설계: {@code DROP TRIGGER}는 DB 이름을 받지 않으므로 트리거의 테이블 DB로 갔다가 세션의 DB로 돌아오는 {@code USE} 쌍 안에서 지운다
  * ({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류, 명령 옵션
@@ -52,6 +52,7 @@ import java.util.Map;
  *   오류를 냄 (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
  * - 2026-12-20 Chromite: SQL Server 트리거의 Modify를 트리거의 DB에서 도는 {@code ALTER TRIGGER}로 씀. 전에는 상위 관리자가 문장을 만들지
  *   못해 "Not implemented" 오류만 났다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
+ * - 2026-12-20 Chromite: 클래스 Javadoc이 이 클래스를 SQLServerTableTriggerManager(전용 드라이버의 관리자)라고 부르던 것을 고침 (결함 588)
  */
 public class SQLServerGenericTriggerManager extends GenericTriggerManager<SQLServerGenericTrigger> {
 
