@@ -71,6 +71,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: 설명(MS_Description) 문장 {@link #getCommentStatement}, 테이블·뷰와 열의 설명 문장 {@link #getTableCommentStatements},
  *   뷰·루틴 DDL 뒤의 설명 배치 {@link #appendCommentBatch}. DDL이 주석을 쓰라고 할 때 설명을 쓴다 (결함 574,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 데이터 소스 없이 방언으로 CREATE를 ALTER로 바꾸는 {@link #changeCreateToAlterDDL(SQLDialect, String)}. 일반 공급자의
+ *   SQL Server 연결(jTDS)의 뷰·트리거 Modify가 쓴다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
  */
 public class SQLServerUtils {
 
@@ -500,10 +502,31 @@ public class SQLServerUtils {
         @NotNull SQLServerDataSource dataSource,
         @NotNull String ddl
     ) {
-        var sqlDialect = dataSource.getSQLDialect();
-        var firstKeyword = SQLUtils.getFirstKeyword(sqlDialect, ddl);
         var replacement = dataSource.isAtLeastV16() && !SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver())
             ? "CREATE OR ALTER" : "ALTER";
+        return changeCreateTo(dataSource.getSQLDialect(), ddl, replacement);
+    }
+
+    /**
+     * Replaces the "CREATE" keyword of the given DDL statement with "ALTER", as {@link #changeCreateToAlterDDL(SQLServerDataSource, String)}
+     * for a connection that is no {@link SQLServerDataSource} (the generic provider's SQL Server entries): ALTER runs on every
+     * SQL Server version. If the DDL already starts with "CREATE OR ALTER", no replacement is performed.
+     */
+    @NotNull
+    public static String changeCreateToAlterDDL(
+        @NotNull SQLDialect sqlDialect,
+        @NotNull String ddl
+    ) {
+        return changeCreateTo(sqlDialect, ddl, "ALTER");
+    }
+
+    @NotNull
+    private static String changeCreateTo(
+        @NotNull SQLDialect sqlDialect,
+        @NotNull String ddl,
+        @NotNull String replacement
+    ) {
+        var firstKeyword = SQLUtils.getFirstKeyword(sqlDialect, ddl);
         var strippedQuery = SQLUtils.stripComments(sqlDialect, ddl);
         var fullDeclarationFirstKeyWord = getFullDeclarationFirstKeyWord(strippedQuery);
         if ("CREATE".equalsIgnoreCase(firstKeyword) && !"CREATE OR ALTER".equalsIgnoreCase(fullDeclarationFirstKeyWord)) {

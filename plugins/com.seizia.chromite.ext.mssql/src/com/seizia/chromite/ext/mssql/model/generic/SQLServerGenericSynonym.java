@@ -33,6 +33,13 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 /**
 * SQL server synonym
+*
+* 설계: 대상(Base object)은 시노님의 DB에서 이름으로 찾는다. 카탈로그가 없는 연결(드라이버 매개변수 {@code omit-catalog})에서는 연결의
+* 스키마(세션의 DB의 스키마)에서 찾는다.
+*
+* 변경 이력:
+* - 2026-12-20 Chromite: 카탈로그가 없는 연결에서 대상을 연결의 스키마에서 찾음. 전에는 NullPointerException으로 실패했다 (결함 582,
+*   docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
 */
 public class SQLServerGenericSynonym extends GenericSynonym implements DBPQualifiedObject {
 
@@ -65,7 +72,7 @@ public class SQLServerGenericSynonym extends GenericSynonym implements DBPQualif
         String schemaName = DBUtils.getUnQuotedIdentifier(getDataSource(), targetObjectName.substring(0, divPos + 1));
         String objectName = DBUtils.getUnQuotedIdentifier(getDataSource(), targetObjectName.substring(divPos + 2));
         GenericCatalog database = getParentObject().getCatalog();
-        GenericSchema schema = database.getSchema(monitor, schemaName);
+        GenericSchema schema = database == null ? getDataSource().getSchema(schemaName) : database.getSchema(monitor, schemaName);
         if (schema == null) {
             log.debug("Schema '" + schemaName + "' not found for synonym '" + getName() + "'");
             return null;

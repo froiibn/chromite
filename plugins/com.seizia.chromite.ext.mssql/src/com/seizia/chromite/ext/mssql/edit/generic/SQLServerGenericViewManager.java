@@ -53,13 +53,18 @@ import java.util.Map;
  * 같은 DB의 뷰다. 여러 뷰의 DDL({@code DBStructUtils.generateTableListDDL})이 뷰마다 그 뷰가 읽는 뷰 뒤에 쓰게 한다. 이 모델의 뷰에는
  * 개체 id가 없어 DB·스키마·이름으로 {@code OBJECT_ID}를 묻는다. Sybase에는 {@code sys.sql_expression_dependencies}가 없어 알리지 않는다
  * (고른 순서). {@code DROP VIEW}는 DB 이름을 받지 않으므로 뷰의 DB로 갔다가 세션의 DB로 돌아오는 {@code USE} 쌍 안에서 지운다
- * ({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류).
+ * ({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류). 고치기(Modify)는 SQL Server에서 정의의 {@code CREATE}를
+ * {@code ALTER}로 바꾼 {@code ALTER VIEW}(SQL Server에는 {@code CREATE OR REPLACE}가 없다), Sybase에서 전처럼 {@code create or replace}이고,
+ * 이 문장도 DB 이름을 받지 않으므로 같은 {@code USE} 쌍 안에 쓴다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 뷰를 읽는 뷰를 알림({@link DBEObjectWithDependencies}). 전용 드라이버만 알려 이 모델의 여러 뷰 DDL은 고른 순서였다
  *   (결함 536, docs/chromite/table-list-ddl.md)
  * - 2026-12-20 Chromite: 뷰의 DB에서 지움({@code USE} 쌍). 문장이 세션의 DB에서 돌아 다른 DB의 뷰는 3701로 실패했고, 세션의 DB에 같은
  *   스키마·이름의 뷰가 있으면 그것을 지웠다 (결함 576, docs/chromite/model-fixes.md "일반 SQL Server 모델의 다른 DB 개체")
+ * - 2026-12-20 Chromite: SQL Server 뷰의 Modify를 뷰의 DB에서 도는 {@code ALTER VIEW}로 씀. 대문자 정의는 {@code CREATE VIEW} 그대로여서
+ *   2714(이미 있음)로 실패했고, 소문자 정의는 {@code create or replace view}가 되어 102로 실패했으며, {@code USE}가 없어 다른 DB 창에 붙인
+ *   글은 그 DB에 뷰를 만들 수 있었다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
  */
 public class SQLServerGenericViewManager extends GenericViewManager implements DBEObjectWithDependencies {
 
@@ -71,9 +76,15 @@ public class SQLServerGenericViewManager extends GenericViewManager implements D
         @NotNull SQLObjectEditor<GenericTableBase, GenericStructContainer>.ObjectChangeCommand command,
         @NotNull Map<String, Object> options
     ) {
-        actionList.add(new SQLDatabasePersistAction(
-            "Create view",
-            SQLServerUtils.changeCreateToCreateOrReplace(command.getObject().getDDL())));
+        GenericTableBase view = command.getObject();
+        // SQL Server has no CREATE OR REPLACE: ALTER VIEW, which runs where the session is (no database name)
+        boolean sqlServer = view.getDataSource().getMetaModel() instanceof SQLServerMetaModel metaModel && metaModel.isSqlServer();
+        String ddl = sqlServer
+            ? SQLServerUtils.changeCreateToAlterDDL(view.getDataSource().getSQLDialect(), view.getDDL())
+            : SQLServerUtils.changeCreateToCreateOrReplace(view.getDDL());
+        SQLServerGenericDatabaseSwitch.addActionsInDatabaseUnchecked(executionContext, actionList, view, view.getCatalog(),
+            sqlServer ? "ALTER VIEW" : "CREATE OR REPLACE VIEW", options,
+            () -> actionList.add(new SQLDatabasePersistAction("Alter view", ddl)));
     }
 
     @Override

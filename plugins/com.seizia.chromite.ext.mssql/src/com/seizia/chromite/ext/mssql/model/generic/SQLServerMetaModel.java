@@ -88,6 +88,9 @@ import java.util.Map;
  *   다른 DB면 시노님 폴더가 비었다. 스키마의 "Table triggers" 폴더가 그 스키마의 테이블 트리거만 읽음({@link #prepareTableTriggersLoadStatement}).
  *   전에는 DB의 모든 트리거를 읽어 다른 스키마의 같은 이름 테이블의 트리거가 섞였다 (결함 576, docs/chromite/model-fixes.md
  *   "일반 SQL Server 모델의 다른 DB 개체")
+ * - 2026-12-20 Chromite: 카탈로그가 없는 컨테이너(드라이버 매개변수 {@code omit-catalog})의 트리거·시노님 목록과 Sybase 루틴 목록·소스가
+ *   세션의 DB의 카탈로그 표를 읽음({@link #getDatabasePrefix}). 전에는 카탈로그 이름을 읽다 NullPointerException으로 실패했고, Sybase 루틴
+ *   목록은 연결 이름을 DB 이름으로 썼다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -108,6 +111,15 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
 
     public boolean isSqlServer() {
         return sqlServer;
+    }
+
+    /**
+     * The database part of a catalog table's name ({@code db.}), or none for a container without a catalog (a connection whose
+     * driver omits catalogs, {@code omit-catalog}): its tables are then those of the session's database.
+     */
+    @NotNull
+    private static String getDatabasePrefix(@Nullable GenericCatalog catalog) {
+        return catalog == null ? "" : DBUtils.getQuotedIdentifier(catalog) + ".";
     }
 
     private boolean isSapIQ(GenericDataSource dataSource) {
@@ -160,13 +172,14 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     public void loadProcedures(@NotNull DBRProgressMonitor monitor, @NotNull GenericObjectContainer container) throws DBException {
         if (!isSqlServer()) {
             GenericDataSource dataSource = container.getDataSource();
-            String dbName = DBUtils.getQuotedIdentifier(container.getParentObject());
+            // The routines' database; a connection without catalogs (omit-catalog) reads the session's
+            String dbPrefix = getDatabasePrefix(container.getCatalog());
             try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Sybase procedure list")) {
                 // P – Transact-SQL or SQLJ procedure
                 // SF – scalar or user-defined functions - from SAP Adaptive Server version 16
                 try (JDBCPreparedStatement dbStat = session.prepareStatement(
                     "select distinct so.name as proc_name,su.name as schema_name, so.[type] as type_name\n" +
-                        "from " + dbName + ".dbo.sysobjects so, "+ dbName + ".dbo.sysusers su\n" +
+                        "from " + dbPrefix + "dbo.sysobjects so, "+ dbPrefix + "dbo.sysusers su\n" +
                         "where so.type IN ('P', 'SF')\n" +
                         "and su.uid = so.uid\n" +
                         "and su.name=?"))
@@ -361,10 +374,10 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                         "SELECT source, proc_defn " +
                             "FROM SYS.SYSPROCEDURE s\n" +
                             "LEFT JOIN " +
-                            DBUtils.getQuotedIdentifier(sourceObject.getCatalog()) + ".dbo.sysobjects so " +
+                            getDatabasePrefix(sourceObject.getCatalog()) + "dbo.sysobjects so " +
                             "ON so.id = s.object_id\n" +
                             "LEFT JOIN " +
-                            DBUtils.getQuotedIdentifier(sourceObject.getCatalog()) + ".dbo.sysusers su " +
+                            getDatabasePrefix(sourceObject.getCatalog()) + "dbo.sysusers su " +
                             "ON s.creator = su.uid\n" +
                             "WHERE s.proc_name=? AND su.name=?")) {
                         dbStat.setString(1, objectName);
@@ -401,7 +414,8 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     @NotNull
     @Override
     public JDBCStatement prepareTableTriggersLoadStatement(@NotNull JDBCSession session, @NotNull GenericStructContainer container, @Nullable GenericTableBase table) throws SQLException {
-        String schema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), container.getCatalog().getName(), getSystemSchema());
+        GenericCatalog catalog = container.getCatalog();
+        String schema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), catalog == null ? null : catalog.getName(), getSystemSchema());
         StringBuilder query = new StringBuilder("SELECT triggers.name as TRIGGER_NAME, triggers.*, tables.name as OWNER FROM " + schema + ".sysobjects triggers");
         // The triggers of the table, or of all the tables of the schema (its Table triggers folder): the cache gives each one
         // to the container's table of that name, so triggers of another schema's table of the same name do not belong here
@@ -731,7 +745,8 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         @NotNull JDBCSession session,
         @NotNull GenericStructContainer container
     ) throws SQLException {
-        String systemSchema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), container.getCatalog().getName(), getSystemSchema());
+        GenericCatalog catalog = container.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), catalog == null ? null : catalog.getName(), getSystemSchema());
         JDBCPreparedStatement dbStat = session.prepareStatement(
             "SELECT y.* FROM " + systemSchema + ".synonyms y\n" +
                 "JOIN " + systemSchema + ".schemas s ON s.schema_id = y.schema_id\n" +

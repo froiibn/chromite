@@ -1161,6 +1161,54 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   - Schema Compare(일반 연결, `chr_576a.s576` → `chr_576b.s576`): 지우는 개체마다 `USE chr_576b;` 다음에 `DROP …`이고 돌아오는 `USE`가 없다(글만 만들고
     실행하지 않음).
 
+## 일반 SQL Server 모델의 Modify와 카탈로그 없는 연결 (2026-12-20, 결함 582)
+
+결함 576에서 남긴 것(`chromite/defect-582-generic-mssql-modify-in-db`). 시험 환경은 결함 576과 같다: SQL Server 2022, 연결의 기본 DB는 `master`
+(하나는 `chr_582b`), 개체는 두 DB(`chr_582a`, `chr_582b`)에 같은 스키마·이름으로 두었다(뷰, 소문자로 쓴 뷰, 프로시저, 함수, 테이블 트리거, 시노님).
+jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항목의 매개변수(`query-get-active-db`, `query-set-active-db`)를 넣어 흉내 냈고, 매개변수가
+없는 그 항목을 "세션의 DB를 모르는 연결"로, 드라이버 매개변수 `omit-catalog`를 켠 그 항목을 "카탈로그 없는 연결"로 썼다.
+
+- 고치기 전에 본 것:
+  - 다른 DB의 뷰를 고치는 Modify 창은 늘 뷰의 DB에서 돈다(`SourceScripts`가 창을 개체의 DB에 연다, 결함 576 뒤). 그래서 Modify 창이 다른 DB의
+    뷰를 바꾸는 일은 일어나지 않았다. 대신 실행이 늘 실패했다: 정의가 `CREATE VIEW`이면 글이 그대로 `CREATE VIEW`라 2714(이미 있음)로, 정의가
+    소문자 `create view`이면 `create or replace view`가 되어 102(SQL Server에 없는 구문)로 실패했다. "남긴 것"에 적었던 `CREATE OR ALTER VIEW`는
+    틀렸다.
+  - Script as ▸ ALTER To(쿼리 창이 아닌 글)도 같은 `CREATE VIEW`였고 `USE`가 없어, 다른 DB 창에 붙여 실행하면 그 DB에 같은 이름의 뷰를 만들 수 있었다.
+  - 트리거 Modify는 "Not implemented" 오류 창만 났다(`GenericTriggerManager`가 문장을 만들지 않는다).
+  - 프로시저·함수에는 Modify가 없고(편집할 수 있는 원본 속성이 없다), 이 모델의 관리자에는 이름 바꾸기가 없다. 인덱스 만들기(테이블 디자이너)는
+    `CREATE INDEX … ON db.스키마.테이블`이라 세션의 DB와 관계없이 맞는 DB에 만들어진다. 뷰 만들기는 Swing에서 관리자가 아니라 쿼리 창 틀로 한다.
+    그래서 `USE`가 필요한 저장 길은 뷰·트리거의 Modify뿐이었다.
+  - 카탈로그 없는 연결에서 시노님 목록, 스키마의 "Table triggers", 테이블의 트리거 목록이 NullPointerException으로 실패했다(카탈로그 이름을 읽었다).
+- 원인:
+  - `SQLServerGenericViewManager.addObjectModifyActions`가 정의의 소문자 `create`만 `create or replace`로 바꿨다(Sybase용 변환). SQL Server에는
+    `CREATE OR REPLACE`가 없고 `ALTER VIEW`·`ALTER TRIGGER`는 DB 이름을 받지 않는다.
+  - 드라이버 매개변수 `omit-catalog`이면 데이터 소스가 카탈로그 없이 스키마를 읽어 컨테이너의 카탈로그가 비는데, 트리거·시노님 목록 질의가
+    `getCatalog().getName()`을 그대로 불렀다. 같은 꼴로 Sybase의 루틴 목록은 카탈로그 대신 부모(연결)의 이름을 DB 이름으로 썼고, Sybase 소스 읽기
+    (`SYS.SYSPROCEDURE`)는 카탈로그 이름을 그대로 불렀다.
+- 고친 것(ext.mssql):
+  - 뷰 Modify(SQL Server): 정의의 첫 `CREATE`를 `ALTER`로 바꾼 `ALTER VIEW`(`SQLServerUtils.changeCreateToAlterDDL(SQLDialect, …)`, 전용 드라이버의
+    같은 이름 메서드와 같은 판단으로, 이미 `CREATE OR ALTER`이면 두고, 데이터 소스가 없어 버전에 관계없는 `ALTER`를 쓴다). Sybase는 전처럼
+    `create or replace`.
+  - 트리거 Modify(SQL Server): `SQLServerGenericTriggerManager`가 정의의 `CREATE`를 `ALTER`로 바꾼 `ALTER TRIGGER`를 쓴다(전용 드라이버의 트리거
+    관리자와 같다). Sybase는 상위 관리자 그대로다.
+  - 두 문장 모두 `SQLServerGenericDatabaseSwitch`의 `USE` 쌍 안에 쓴다. 세션의 DB를 모르면 문장을 쓰지 않고 오류를 낸다. Modify의 쿼리 창 글
+    (`OPTION_SKIP_DEFAULTS_RESTORE`)은 창이 개체의 DB에서 돌고 그곳에 머물므로 `USE <개체 DB>`만 쓰고, 세션의 DB를 몰라도 쓴다(전용 드라이버의
+    쿼리 창 머리 `USE`와 같은 꼴). 오류 글은 지우기만이 아니라 문장 이름을 적는다("Cannot write ALTER VIEW for …").
+  - 카탈로그 없는 컨테이너: 트리거·시노님 목록은 시스템 스키마를 DB 없이(`sys`) 읽고, Sybase 루틴 목록·소스는 `dbo.sysobjects`처럼 DB 없이 읽는다
+    (세션의 DB, `SQLServerMetaModel.getDatabasePrefix`). 시노님의 대상은 연결의 스키마에서 찾는다(`SQLServerGenericSynonym.getTargetObject`).
+    카탈로그가 없으면 개체의 DB도 없으므로 Modify·지우기는 `USE` 없이 세션에서 돈다.
+- 확인(앱 안 시험 코드, Object Explorer의 Modify 명령과 그 쿼리 창의 실행, Script as ▸ ALTER To가 부르는 글 생성 메서드(클립보드는 쓰지 않음)를
+  연결의 주 세션에서 문장마다 실행, 다른 연결의 sqlcmd로 본 카탈로그):
+  - 세션의 DB를 읽는 연결: 기본 DB가 `master`인 연결의 `chr_582a` 뷰(대문자·소문자 정의)와 트리거, 기본 DB가 `chr_582b`인 연결의 `chr_582a` 뷰와
+    트리거의 Modify 창 글이 `USE chr_582a` / `ALTER VIEW|TRIGGER …`이고, 글을 고쳐 실행하면 성공하며 `chr_582a`의 정의만 바뀐다(`chr_582b`·`master`는
+    그대로). 주 세션은 `master`·`chr_582b`에 남는다. ALTER To 글은 `USE chr_582a` / `ALTER …` / `USE master`(또는 `USE chr_582b`)이고, 주 세션에서
+    실행하면 `chr_582a`만 바뀌고 세션은 제 DB에 남는다. 세션의 DB에 있는 개체는 `ALTER …`만 쓴다. 다시 연결하고 새로 고친 뒤에도 같다.
+  - 세션의 DB를 모르는 연결: ALTER To는 오류("Cannot write ALTER VIEW for chr_582a.s582.v1: the connection's current database is not known, and ALTER
+    VIEW takes no database name")를 내고 아무것도 바뀌지 않는다. Modify 창 글은 `USE chr_582a` / `ALTER …`이고 실행하면 `chr_582a`만 바뀐다.
+  - 카탈로그 없는 연결(기본 DB `chr_582a`): 시노님과 그 대상(`s582.t1`), "Table triggers", 테이블의 트리거, 루틴 목록이 보인다. 뷰·트리거의 ALTER와
+    뷰 지우기 글은 `USE` 없이 문장만이다.
+  - 결함 576의 지우기 글(`USE chr_582a;` / `DROP …;` / `USE master;`)은 그대로다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1209,8 +1257,10 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
 - Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
 - 일반 SQL Server 모델의 시노님에는 DDL 탭과 지우기가 없다(`GenericSynonym`이 스크립트 개체가 아니고 관리자가 없다, 고치기 전과 같다. 결함 576에서 확인).
 - Schema Compare 글의 일반 SQL Server 지우기는 개체마다 같은 `USE <대상 DB>`를 다시 쓴다(겹칠 뿐 결과는 같다, 결함 576).
-- 일반 SQL Server 뷰의 Modify(`SQLServerGenericViewManager.addObjectModifyActions`, `CREATE OR ALTER VIEW`)는 `USE`를 쓰지 않는다. 그 글을 받는 쿼리
-  창이 뷰의 DB에서 도는지는 확인하지 않았다(결함 576, 지우기만 고침).
+- 일반 SQL Server 뷰의 설명(Description)만 고치는 저장은 SQL Server 구문이 아닌 `COMMENT ON VIEW`를 쓴다(`GenericViewManager`의 추가 문장, ext.generic,
+  결함 582에서 코드로 확인). Sybase 트리거의 Modify는 여전히 "Not implemented"다(Sybase 서버가 없어 문장을 확인하지 못했다, 결함 582).
+- 일반 실행 문맥의 기본 카탈로그(문맥의 "model default")는 처음에 비어 있다가, 같은 연결의 다른 창이 카탈로그를 고른 뒤 연결의 기본 DB로 채워진다
+  (고른 개체 종류를 데이터 소스가 함께 쓴다, ext.generic). 세션의 DB 판단은 기본 개체를 먼저 보므로 결과는 같다(결함 582에서 확인).
 - 일반 공급자의 SQL Server 연결로 여는 쿼리 창 글(DDL 탭의 Open in Query Window, Generate SQL)에는 `USE <개체 DB>`가 붙지 않고, New Sequence 틀이
   없다(`SourceScripts`가 전용 드라이버만 안다, ui.swing). 일반 모델의 시퀀스는 설명(`MS_Description`)을 읽지 않는다(결함 569에서 확인).
 
@@ -1302,3 +1352,8 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   목록과 트리거 지우기 항목을 이 절로 옮기고 시노님의 DDL·지우기, Schema Compare의 겹치는 `USE`, 뷰 Modify를 더함. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)·Sybase 연결의 시노님 목록, 테이블 Properties의 Description, 테이블·스키마의 트리거 목록, Sybase·
   SQL Server 2000의 뷰·루틴·트리거 소스, 트리거·프로시저·함수·뷰·인덱스·시퀀스의 Delete와 Script as ▸ DROP To, Schema Compare의 지우기 글.
+- 2026-12-20 "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결"(결함 582, `chromite/defect-582-generic-mssql-modify-in-db`): SQL Server 뷰·트리거의
+  Modify가 개체의 DB에서 도는 `ALTER VIEW`·`ALTER TRIGGER`(`USE` 쌍, 세션의 DB를 모르면 오류). 카탈로그 없는 연결의 트리거·시노님 목록, 시노님 대상,
+  Sybase 루틴 목록·소스가 세션의 DB를 읽음. "남긴 것"의 뷰 Modify 항목을 이 절로 옮기고 뷰 설명 저장·Sybase 트리거 Modify·기본 카탈로그 항목을
+  더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)·Sybase 연결의 뷰·트리거 Modify와 Script as ▸ ALTER To,
+  트리거·시노님 목록과 시노님 대상, Sybase 루틴 목록과 소스, 전용 드라이버의 `changeCreateToAlterDDL`(같은 판단을 나눈 메서드).
