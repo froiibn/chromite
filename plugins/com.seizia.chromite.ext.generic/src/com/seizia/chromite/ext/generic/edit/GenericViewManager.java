@@ -46,6 +46,13 @@ import java.util.Map;
 
 /**
  * Generic view manager
+ *
+ * 설계: the statements that name a view (DROP, COMMENT ON) name its kind ({@link #getViewType}); a materialized view, which the
+ * driver reports with the table type {@code MATERIALIZED VIEW} (PgJDBC), is one, as the servers that have them require.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: a materialized view is dropped and commented as one; {@code DROP VIEW} of it failed, and Schema
+ *   Compare's script replaces a changed one by dropping it (defect 641, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 뷰 DDL").
  */
 public class GenericViewManager extends SQLObjectEditor<GenericTableBase, GenericStructContainer> {
 
@@ -118,8 +125,12 @@ public class GenericViewManager extends SQLObjectEditor<GenericTableBase, Generi
         );
     }
 
+    /**
+     * The kind of view as the statements name it: {@code MATERIALIZED VIEW} for a view of that table type, else {@code VIEW}.
+     */
     protected String getViewType(GenericTableBase object) {
-        return "VIEW";
+        return GenericConstants.TABLE_TYPE_MATERIALIZED_VIEW.equalsIgnoreCase(object.getTableType())
+            ? GenericConstants.TABLE_TYPE_MATERIALIZED_VIEW : "VIEW";
     }
 
     private void createOrReplaceViewQuery(List<DBEPersistAction> actions, DBECommandComposite<GenericTableBase, PropertyHandler> command)

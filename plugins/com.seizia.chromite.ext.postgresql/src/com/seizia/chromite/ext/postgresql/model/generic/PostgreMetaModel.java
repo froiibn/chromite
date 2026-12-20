@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.generic.GenericConstants;
 import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.postgresql.PostgreUtils;
@@ -43,6 +44,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCBasicDataTypeCache;
 import com.seizia.chromite.model.impl.sql.QueryTransformerLimit;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import org.jkiss.utils.CommonUtils;
 import org.osgi.framework.Version;
 
@@ -53,6 +55,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -69,6 +72,9 @@ import java.util.regex.Pattern;
  * model read are those of whatever routine has the name and arguments now. Schema Compare pairs routines by their names and
  * input argument types, which are read for a whole schema in one query by the OIDs ({@link #getProcedureArgumentTypes}): the
  * parameters are read with one driver call per routine name.
+ * A view's DDL is its CREATE statement ({@link #getViewDDL}), as the dedicated PostgreSQL model writes it: the server keeps
+ * only the query, and every caller shows or runs the text as a statement (the DDL tab, Generate SQL, Modify, Schema
+ * Compare's script).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: a routine's definition is read by its OID; it was read by its schema and name, so a routine whose
@@ -81,6 +87,9 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: reads the input argument types of a schema's routines in one query; Schema Compare paired the
  *   routines of an overloaded name by the name alone (defect 634,
  *   docs/chromite/model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기").
+ * - 2026-12-21 Chromite: a view's DDL is its CREATE statement, and a materialized view has one; the DDL was the bare query,
+ *   so Schema Compare's script dropped a changed view and ran a SELECT in place of making it (defect 641,
+ *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 뷰 DDL").
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -101,12 +110,54 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
         return new PostgreGenericTypeCache(container);
     }
 
+    /**
+     * The view's CREATE statement, in the shape of the dedicated PostgreSQL model ({@code PostgreUtils.getViewDDL}): a view is
+     * {@code CREATE OR REPLACE VIEW}, a materialized view {@code CREATE MATERIALIZED VIEW … WITH [NO] DATA} (the server has
+     * no OR REPLACE for a materialized view; the last clause keeps whether it holds rows). The server keeps only the query
+     * ({@code pg_views}, {@code pg_matviews}), and a materialized view is in {@code pg_matviews} only. A definition that is
+     * already a CREATE statement (Redshift views without schema binding) is kept as it is. A view no longer in the catalog
+     * has no definition (null).
+     */
+    @Override
     public String getViewDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericView sourceObject, @NotNull Map<String, Object> options) throws DBException {
+        boolean materialized = GenericConstants.TABLE_TYPE_MATERIALIZED_VIEW.equalsIgnoreCase(sourceObject.getTableType());
+        String definition;
+        boolean populated = true;
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read view definition")) {
-            return JDBCUtils.queryString(session, "SELECT definition FROM PG_CATALOG.PG_VIEWS WHERE SchemaName=? and ViewName=?", sourceObject.getContainer().getName(), sourceObject.getName());
+            if (materialized) {
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                    "SELECT definition, ispopulated FROM pg_catalog.pg_matviews WHERE schemaname=? AND matviewname=?")) {
+                    dbStat.setString(1, sourceObject.getContainer().getName());
+                    dbStat.setString(2, sourceObject.getName());
+                    try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                        if (!dbResult.next()) {
+                            return null;
+                        }
+                        definition = dbResult.getString(1);
+                        populated = dbResult.getBoolean(2);
+                    }
+                }
+            } else {
+                definition = JDBCUtils.queryString(session, "SELECT definition FROM PG_CATALOG.PG_VIEWS WHERE SchemaName=? and ViewName=?", sourceObject.getContainer().getName(), sourceObject.getName());
+            }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, sourceObject.getDataSource());
         }
+        if (definition == null
+            || SQLUtils.stripComments(sourceObject.getDataSource().getSQLDialect(), definition).strip().toLowerCase(Locale.ENGLISH).startsWith("create ")) {
+            return definition;
+        }
+        String query = definition.strip();
+        while (query.endsWith(";")) {
+            query = query.substring(0, query.length() - 1).stripTrailing();
+        }
+        StringBuilder ddl = new StringBuilder(materialized ? "CREATE MATERIALIZED VIEW " : "CREATE OR REPLACE VIEW ")
+            .append(DBUtils.getEntityScriptName(sourceObject, options))
+            .append("\nAS ").append(query);
+        if (materialized) {
+            ddl.append(populated ? "\nWITH DATA" : "\nWITH NO DATA");
+        }
+        return ddl.append(';').toString();
     }
 
     @Override

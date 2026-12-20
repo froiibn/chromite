@@ -2204,6 +2204,40 @@ CockroachDB, Materialize, CrateDB, RisingWave, Yellowbrick, Greenplum 12 전, Po
 - 서버에서 보지 못한 것: Custom Scan, Async, Foreign Insert·Update·Delete, Hash Right Anti Join, Nested Loop Semi Join, Named Tuplestore Scan, XML이 없는 서버
   자체(CockroachDB 같은 서버의 EXPLAIN이 이 줄 형식인지는 보지 못했다; 모르는 줄은 줄 전체가 형식이 된다). 이 이름들은 `explain.c`로만 정했다.
 
+## 일반 PostgreSQL 모델의 뷰 DDL (2026-12-21, 결함 641)
+
+결함 638에서 찾은 것(`chromite/defect-641-generic-pg-view-ddl`). 시험 환경: 일반 PostgreSQL 항목(PostgreSQL (Old), PgJDBC 42.7.14,
+PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음, 정의가 다름, 같음, 열 이름을 준 뷰)와 구체화된 뷰(원본에만 있음, `WITH NO DATA`,
+정의가 다름, 설명만 다름).
+
+- 고치기 전에 본 것(앱): 뷰의 DDL 탭, Generate SQL ▸ DDL, Modify가 모두 `SELECT …`(질의만)였다. Modify 창을 실행하면 SELECT만 돌고 뷰는 그대로다.
+  구체화된 뷰는 정의가 없어 DDL 탭이 "Can't generate DDL: table editor not found"였다. 스키마 비교의 동기화 글은 정의가 다른 대상 뷰를
+  `DROP VIEW`로 지운 뒤 만들지 않고 SELECT를 실행했다. 실행한 뒤 대상에는 원본에만 있던 뷰가 생기지 않았고 정의가 다른 뷰는 사라졌다.
+  원본에만 있는 구체화된 뷰는 "the source has no definition to copy"였다.
+- 근본 원인(ext.postgresql `PostgreMetaModel.getViewDDL`): 서버가 둔 질의(`pg_views.definition`)만 돌려주었다. 그 글은 `GenericView`의 정의
+  글이 되고, 부르는 곳은 모두 그 글을 실행할 수 있는 문장으로 쓴다. DDL 탭과 Generate SQL·Script as CREATE(`SQLGeneratorDDL`, 테이블 목록
+  DDL `DBStructUtils.getTableDDL`), 스키마 비교의 비교와 동기화 글(`SchemaComparer.readDefinition`), Modify(`SourceScripts.generateAlter` →
+  `GenericViewManager`가 정의 글을 그대로 실행 동작으로 씀), Agent가 읽는 DDL(`AIUtils`)이다. 다른 일반 메타 모델(H2, SQLite, HSQLDB, DuckDB,
+  SQL Server 등)과 전용 PostgreSQL 모델(`PostgreUtils.getViewDDL`)은 CREATE 문을 돌려준다. 구체화된 뷰는 `pg_views`에 없어 정의가 null이었다.
+- 고친 것:
+  - `PostgreMetaModel.getViewDDL`: 전용 모델과 같은 모양의 CREATE 문을 만든다. 뷰는 `CREATE OR REPLACE VIEW <이름>\nAS <질의>;`, 구체화된 뷰
+    (드라이버의 테이블 형식 `MATERIALIZED VIEW`)는 `pg_matviews`에서 읽어 `CREATE MATERIALIZED VIEW <이름>\nAS <질의>\nWITH [NO] DATA;`다
+    (서버에 구체화된 뷰의 OR REPLACE가 없고, 마지막 절이 행을 가졌는지를 지킨다). 이름은 전용 모델처럼 `DBUtils.getEntityScriptName`
+    (Generate SQL의 "완전한 이름" 선택을 따름)이다. 정의가 이미 CREATE 문이면(Redshift의 스키마 바인딩 없는 뷰) 그대로 둔다. 열 이름은 서버의
+    질의가 별칭으로 지닌다(`CREATE VIEW v(k, label) AS SELECT id, name` → `SELECT id AS k, name AS label`). 일반 모델의 DDL은 설명(COMMENT ON)을
+    쓰지 않으므로 열 설명도 넣지 않았다.
+  - `GenericViewManager.getViewType`(ext.generic): 테이블 형식이 `MATERIALIZED VIEW`인 뷰의 DROP과 COMMENT ON이 `MATERIALIZED VIEW`를 쓴다.
+    정의가 생기자 스키마 비교가 다른 구체화된 뷰를 지우고 다시 만드는 글을 쓰는데, `DROP VIEW`는 PostgreSQL이 받지 않기 때문이다. 이 형식을
+    알리는 다른 일반 드라이버에도 같이 적용된다(Altibase는 자기 관리자가 이미 `DROP MATERIALIZED VIEW`를 쓴다).
+- 확인(고친 빌드, 새 작업 공간의 앱): DDL 탭과 Generate SQL ▸ DDL이 위 CREATE 문이다(뷰, 열 이름을 준 뷰, 구체화된 뷰 `WITH DATA`·`WITH NO DATA`).
+  Modify 창은 `CREATE OR REPLACE VIEW`이고 실행되었다. 스키마 비교는 "7 differences, 2 identical objects"(같은 뷰는 같다고 나옴)이고 동기화 글이
+  `DROP MATERIALIZED VIEW …mv_diff`, `DROP VIEW …v_diff`, 대상 스키마 이름의 CREATE 문 여섯이다. 실행하니 오류 없이 끝났고 대상의 뷰·구체화된
+  뷰의 정의와 `ispopulated`가 원본과 같아졌다(psql로 카탈로그 확인). 연결을 새로 고친 뒤 다시 비교하면 남은 다름은 구체화된 뷰의 설명 하나다
+  (일반 모델은 뷰 설명을 바꾸지 못한다는 주석, 전과 같음). 앱 기록에 오류가 없다. 전용 PostgreSQL 연결의 같은 뷰 DDL과 모양이 같다
+  (전용 모델은 구체화된 뷰에 `TABLESPACE`를 더 쓴다).
+- 남은 것: 구체화된 뷰의 Modify는 `CREATE MATERIALIZED VIEW`라 "already exists"로 실패한다(전에는 SELECT만 돌았다). 일반 모델은 지우고 다시
+  만들지 않는다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2515,3 +2549,8 @@ CockroachDB, Materialize, CrateDB, RisingWave, Yellowbrick, Greenplum 12 전, Po
   "Loop", "Hash Join"이 "Join"이 되어 종류와 행 바탕색이 거의 나오지 않았다). PostgreSQL 17에서 같은 질의의 XML·TEXT 계획을 앱에서 견주어 확인.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: XML 계획이 없는 PostgreSQL 계열 연결의 예상 계획 표(형식, 대상, 비용, 행 바탕색),
   그 계획의 저장 파일과 불러오기
+- 2026-12-21 "일반 PostgreSQL 모델의 뷰 DDL"(결함 641, `chromite/defect-641-generic-pg-view-ddl`): 일반 PostgreSQL 연결의 뷰 DDL이
+  `CREATE OR REPLACE VIEW`, 구체화된 뷰는 `CREATE MATERIALIZED VIEW … WITH [NO] DATA`. 일반 뷰 관리자가 구체화된 뷰를 `DROP/COMMENT ON
+  MATERIALIZED VIEW`로 씀(전: 질의만, 스키마 비교 글이 다른 뷰를 지우고 SELECT를 실행). PostgreSQL 17에서 확인. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 일반 PostgreSQL(Redshift·EDB 포함) 연결의 뷰 DDL 탭, Generate SQL ▸ DDL, Script as CREATE, Modify, 스키마 비교,
+  Agent가 읽는 뷰 DDL, 일반 공급자 연결의 구체화된 뷰 지우기와 설명
