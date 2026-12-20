@@ -19,12 +19,21 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import com.seizia.chromite.ext.postgresql.model.impls.PostgreServerPostgreSQL;
 import com.seizia.chromite.ext.postgresql.model.impls.yellowbrick.PostgreServerYellowBrick;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.List;
 
+/**
+ * 설계: the declaration and signature PostgreSQL routines write, with mocked schemas and argument types.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the mocked argument type also gives its DDL name: the SQL signature, which the declaration uses, writes
+ *   each argument type as the data type model writes it in DDL since defect 468, a catalog type by its name (task 608,
+ *   docs/chromite/postgresql-routine-signature.md).
+ */
 public class PostgreProcedureDDLTest {
     @Test
     public void preservesQuotedParameterNamesAndYellowbrickReturnType() {
@@ -82,6 +91,8 @@ public class PostgreProcedureDDLTest {
         PostgreDataType type = Mockito.mock(PostgreDataType.class);
         Mockito.when(type.getParentObject()).thenReturn(schema);
         Mockito.when(type.getName()).thenReturn(name);
+        // As PostgreDataType writes a catalog type in DDL (the SQL signature uses it)
+        Mockito.when(type.getFullyQualifiedName(DBPEvaluationContext.DDL)).thenReturn(name);
         return type;
     }
 }

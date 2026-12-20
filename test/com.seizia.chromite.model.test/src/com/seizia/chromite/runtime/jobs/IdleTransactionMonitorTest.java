@@ -49,6 +49,9 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "트랜잭션 안전")
+ * - 2026-12-20 알림 시험의 문장 시각을 실제 순서대로: 쿼리 관리자는 트랜잭션이 끝났다고 본 뒤 시작한 문장부터 세므로
+ *   ({@link QMTestSession}의 추적기), 앞 문장보다 먼저 끝난 뒤 문장은 세지 않는다. 기간 안·밖은 시간을 되돌리지 않고 연결의 기간을
+ *   줄여서 만든다 (작업 608)
  */
 public class IdleTransactionMonitorTest {
 
@@ -105,16 +108,17 @@ public class IdleTransactionMonitorTest {
             try (QMTestSession qm = new QMTestSession();
                  MockedStatic<DBWorkbench> ignored = TestConnections.services(Map.of(UIServiceIdleTransactions.class, ui))) {
                 DBCExecutionContext context = qm.openContext(true);
-                DBPDataSourceContainer container = TestConnections.container(minutes(1), context);
+                DBPConnectionConfiguration configuration = minutes(3);
+                DBPDataSourceContainer container = TestConnections.container(configuration, context);
 
                 // Idle for less than the period: nothing
-                qm.execute(context, DBCExecutionPurpose.USER, "UPDATE t SET a = 1", 1, 30_000);
+                qm.execute(context, DBCExecutionPurpose.USER, "UPDATE t SET a = 2", 1, 2 * MINUTE);
+                qm.execute(context, DBCExecutionPurpose.META, "SELECT * FROM pg_catalog.pg_class", -1, 0);
                 pass(container);
                 Mockito.verifyNoInteractions(ui);
 
-                // Over the period, counted from the last user statement: a later metadata read does not count
-                qm.execute(context, DBCExecutionPurpose.USER, "UPDATE t SET a = 2", 1, 2 * MINUTE);
-                qm.execute(context, DBCExecutionPurpose.META, "SELECT * FROM pg_catalog.pg_class", -1, 0);
+                // Over the period, counted from the last user statement: the later metadata read does not count
+                configuration.setIdleTransactionPeriod(60);
                 pass(container);
                 pass(container);
                 Mockito.verify(ui, Mockito.times(1)).showIdleTransactionReminder(Mockito.eq(context), Mockito.any(QMTransactionState.class));

@@ -25,6 +25,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceInfo;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
+import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.impl.struct.RelationalObjectType;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.sql.SQLDialect;
@@ -44,6 +45,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/**
+ * 설계: a mocked data source with the object tree the builders make, for completion and semantic analysis requests.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the mocked connection has a driver ({@code DBPDataSourceContainer.getDriver} is never null): the
+ *   editor's name lookup reads the driver's navigator tree for objects that are not children (sequences, synonyms,
+ *   indexes) since app change 246; a mocked driver has no tree, so nothing more is looked up (task 608,
+ *   docs/chromite/regression-tests.md).
+ */
 public class RequestBuilder {
     private final DataSource dataSource;
     private final DBSObject object;
@@ -114,6 +124,7 @@ public class RequestBuilder {
         when(dataSourceContainer.getConnectionConfiguration()).thenReturn(connectionConfiguration);
         when(dataSourceContainer.getActualConnectionConfiguration()).thenReturn(connectionConfiguration);
         when(dataSourceContainer.getPreferenceStore()).thenReturn(preferenceStore);
+        when(dataSourceContainer.getDriver()).thenReturn(mock(DBPDriver.class));
 
         when(dataSource.getContainer()).thenReturn(dataSourceContainer);
         when(dataSource.getChild(any(), any())).then(x -> DBUtils.findObject(children, x.getArgument(1, String.class)));

@@ -43,6 +43,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/regression-tests.md "트랜잭션 안전")
+ * - 2026-12-20 시간 시험: 연결에서 켜고 시간을 비우면 연결 종류를 따르는데, 기본 연결 종류는 2026-11-11부터 유휴 연결을 닫지 않는다
+ *   (앱 변경 #48, docs/chromite/idle-transactions.md "유휴 연결 닫기"). 종류가 닫지 않으면 0, 종류에서 켜면 그 기간을 본다 (작업 608)
  */
 public class DataSourceMonitorJobIdleTest {
 
@@ -57,6 +59,9 @@ public class DataSourceMonitorJobIdleTest {
         configuration.setCloseIdleInterval(300);
         Assertions.assertEquals(300, DataSourceMonitorJob.getDisconnectTimeoutSeconds(container));
         configuration.setCloseIdleInterval(0);
+        // Without its own period the connection follows its type, whose idle connections are not closed by default
+        Assertions.assertEquals(0, DataSourceMonitorJob.getDisconnectTimeoutSeconds(container));
+        configuration.getConnectionType().setAutoCloseConnections(true);
         Assertions.assertEquals(DBPConnectionType.DEV.getCloseIdleConnectionPeriod(), DataSourceMonitorJob.getDisconnectTimeoutSeconds(container));
         configuration.setCloseIdleConnection(false);
         Assertions.assertEquals(0, DataSourceMonitorJob.getDisconnectTimeoutSeconds(container));
