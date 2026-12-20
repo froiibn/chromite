@@ -88,6 +88,7 @@ import java.util.Set;
 *   (결함 552 리뷰, docs/chromite/mssql-schema-ddl.md)
 * - 2026-12-20 스키마 DDL의 시퀀스·시노님 글을 그 개체의 DDL(getObjectDefinitionText, DDL 탭의 글)로 씀. 시퀀스·시노님이 스크립트 개체가 됨, 글은 같다
 *   (결함 560, docs/chromite/mssql-schema-ddl.md)
+* - 2026-12-20 시퀀스 목록이 설명(확장 속성 MS_Description)을 함께 읽음. 시퀀스의 설명이 늘 비어 있었다 (결함 569, docs/chromite/mssql-schema-ddl.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -1168,13 +1169,17 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerSchema schema) throws SQLException {
             StringBuilder sql = new StringBuilder(500);
             // The type's name and, for a user type, its schema: the sequence's DDL names the type (SQLServerSequence.getDataType)
+            // and the description (the MS_Description extended property, as tables and routines read theirs)
             sql.append(
-                "SELECT s.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name FROM \n")
+                "SELECT s.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name, ep.value AS description FROM \n")
                 .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences")).append(" s\n")
                 .append("LEFT JOIN ").append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "types"))
                 .append(" t ON t.user_type_id = s.user_type_id\n")
                 .append("LEFT JOIN ").append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "schemas"))
-                .append(" ts ON ts.schema_id = t.schema_id\n");
+                .append(" ts ON ts.schema_id = t.schema_id\n")
+                .append("LEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(schema.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                .append(" AND ep.major_id=s.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'\n");
             sql.append("WHERE s.schema_id=?");
             sql.append("\nORDER BY s.name");
 
@@ -1188,6 +1193,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             return new SQLServerSequence(schema,
                 JDBCUtils.safeGetLong(resultSet, "object_id"),
                 JDBCUtils.safeGetString(resultSet, "name"),
+                JDBCUtils.safeGetString(resultSet, "description"),
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "current_value")),
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "minimum_value")),
                 CommonUtils.toLong(JDBCUtils.safeGetObject(resultSet, "maximum_value")),

@@ -80,6 +80,9 @@ import java.util.Map;
  *   {@code 스키마.형식}으로 고침({@link #completeParameters}) (결함 558, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 종류와 매개변수")
  * - 2026-12-20 Chromite: 루틴의 종류가 카탈로그의 것인지 알림({@link #readsRoutineKinds}). 루틴 삭제가 그때만 함수를 {@code DROP FUNCTION}으로
  *   쓴다 (결함 562, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 삭제")
+ * - 2026-12-20 Chromite: 시퀀스를 {@link SQLServerGenericSequence}로 만들고 형식·시작 값·순환·캐시를 함께 읽음. 스키마는 시퀀스의 DB의
+ *   {@code sys.schemas}에서 이름으로 찾음({@link #prepareSequencesLoadStatement}). {@code SCHEMA_NAME()}은 세션의 DB에서 찾아, 연결의 기본 DB가
+ *   다른 DB면 시퀀스 폴더가 비었다 (결함 569, docs/chromite/model-fixes.md "일반 SQL Server 모델의 시퀀스")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -649,18 +652,28 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         return getServerType() == ServerType.SQL_SERVER;
     }
 
+    /**
+     * The sequences of the schema with their type (its name, its schema for a user type: the sequence's CREATE SEQUENCE
+     * names it, {@link SQLServerGenericSequence}). The schema is matched by name in the sequence's own database:
+     * SCHEMA_NAME() reads the session's current database, so a connection whose default database is another one found
+     * no sequences (or those of a schema with the same id).
+     */
     @Override
     public JDBCStatement prepareSequencesLoadStatement(
         @NotNull JDBCSession session,
         @NotNull GenericStructContainer container
     ) throws SQLException {
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(
+            container.getDataSource(),
+            container.getCatalog() == null ? null : container.getCatalog().getName(),
+            getSystemSchema());
         JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT * FROM " +
-                SQLServerUtils.getSystemSchemaFQN(
-                    container.getDataSource(),
-                    container.getCatalog() == null ? null : container.getCatalog().getName(),
-                    getSystemSchema()) +
-                ".sequences WHERE schema_name(schema_id)=?");
+            "SELECT q.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name\n" +
+                "FROM " + systemSchema + ".sequences q\n" +
+                "JOIN " + systemSchema + ".schemas s ON s.schema_id = q.schema_id\n" +
+                "LEFT JOIN " + systemSchema + ".types t ON t.user_type_id = q.user_type_id\n" +
+                "LEFT JOIN " + systemSchema + ".schemas ts ON ts.schema_id = t.schema_id\n" +
+                "WHERE s.name=?");
         dbStat.setString(1, container.getSchema().getName());
         return dbStat;
     }
@@ -672,14 +685,20 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             return null;
         }
         name = name.trim();
-        return new GenericSequence(
+        return new SQLServerGenericSequence(
             container,
             name,
-            null,
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "current_value")),
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "minimum_value")),
             CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "maximum_value")),
-            CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment"))
+            CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "increment")),
+            CommonUtils.toLong(JDBCUtils.safeGetObject(dbResult, "start_value")),
+            JDBCUtils.safeGetBoolean(dbResult, "is_cycling"),
+            JDBCUtils.safeGetBoolean(dbResult, "is_cached"),
+            JDBCUtils.safeGetInteger(dbResult, "cache_size"),
+            JDBCUtils.safeGetString(dbResult, "type_name"),
+            JDBCUtils.safeGetString(dbResult, "type_schema_name"),
+            JDBCUtils.safeGetInt(dbResult, "precision")
         );
     }
 

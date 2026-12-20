@@ -19,7 +19,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerSchema.getObjectDefinitionText` | 스키마 DDL. 아래 "순서"대로 개체마다 한 배치를 쓰고, 배치 사이에 방언의 배치 구분자(`GO`) 줄을 둔다 |
 | `ext.mssql` | `SQLServerSchema.readOwnerName` | 스키마 소유자(`sys.schemas.principal_id`의 `sys.database_principals` 이름). DDL을 쓸 때마다 서버에서 읽는다 |
 | `ext.mssql` | `SQLServerSchema.getViewsAndRoutinesInCreateOrder` | 뷰와 루틴의 순서. `sys.sql_expression_dependencies`에서 이 스키마의 뷰·루틴 사이 의존(개체가 개체를 쓰는 행, class 1)을 읽어 쓰이는 쪽을 먼저 둔다 |
-| `ext.mssql` | `SQLServerSequence.getObjectDefinitionText`, `getDataType`, `SQLServerSchema.SequenceCache` | 시퀀스의 DDL `CREATE SEQUENCE …;`: 형식(`getDataType`: 별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마는 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`에서 함께 읽는다 |
+| `ext.mssql` | `SQLServerSequence.getObjectDefinitionText`, `getDataType`, `SQLServerSchema.SequenceCache` | 시퀀스의 DDL `CREATE SEQUENCE …;`: 형식(`getDataType`: 별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마, 설명(확장 속성 `MS_Description`)은 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`·`sys.extended_properties`에서 함께 읽는다. 글을 쓰는 정적 메서드(`getDataTypeText`, `getCreateStatement`)는 일반 SQL Server 모델의 시퀀스도 쓴다([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 시퀀스") |
 | `ext.mssql` | `SQLServerSynonym.getObjectDefinitionText` | 시노님의 DDL `CREATE SYNONYM 스키마.이름 FOR 대상;`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
 | `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
 
@@ -64,7 +64,7 @@ DB 이름은 UI와 DML 문맥에만 붙는다(`NEXT VALUE FOR`, `SELECT`는 다�
   다르면 `DROP TYPE`이 기본 DB에서 돌아 218("Could not find the type")로 실패했고, 기본 DB에 같은 이름의 형식이 있으면 그것을 지울 수 있었다.
   이제 다른 관리자처럼 `SQLServerObjectManager`를 이어받아 `USE` 쌍을 둔다.
 - 이름 바꾸기는 시퀀스·시노님·형식에 없다(관리자가 `DBEObjectRenamer`가 아니라 Object Explorer에 Rename이 나오지 않는다). 시퀀스에는 확장 속성(설명)을
-  쓰는 길이 없다(Description은 읽기 전용이고 모델이 읽지도 않는다).
+  쓰는 길이 없다(Description은 읽기 전용이다). 모델은 설명을 읽어 Properties에 보이지만 DDL에는 쓰지 않는다.
 
 ## 순서
 
@@ -134,3 +134,7 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
   확인: SQL Server 2022, 연결 기본 DB `master`, 개체는 다른 DB. 시퀀스 Properties(증가·캐시·순환·최솟값·최댓값·시작 값), 시퀀스·시노님·별칭 형식·
   테이블 형식 지우기, New Sequence 틀 실행, 같은 DB·다른 DB 대상의 Schema Compare 스크립트 실행 뒤 다시 비교 "No differences", 다시 연결한 뒤
   형식 지우기·Properties. 고치기 전 형식 지우기는 218로 실패했다. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 시퀀스의 설명을 확장 속성 `MS_Description`에서 읽음(`SequenceCache`). 생성자가 설명을 자기에게 대입해 Properties의 Description이
+  늘 비어 있었다. 형식 글과 `CREATE SEQUENCE` 글을 정적 메서드로 옮겨 일반 SQL Server 모델의 시퀀스와 함께 씀(글은 같다)(결함 569).
+  확인: SQL Server 2022, 설명이 있는 시퀀스는 Properties에 그 설명이 보이고 없는 시퀀스는 비어 있음, DDL 탭(`USE`·`GO`, 형식·시작 값·캐시)과 Delete 미리 보기(`USE` 쌍)의 모양은 결함 565 때와 같음.
+  회귀 테스트는 실행하지 않았다

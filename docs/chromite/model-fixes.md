@@ -1063,6 +1063,48 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   - 새 연결 목록(`DriverSelectionPanel.getConnectableDrivers`)의 SQL Server 계열은 일반 공급자의 `mssql_jtds_legacy`·Sybase 셋과 전용 공급자의
     `microsoft`·`azure`·`babelfish`다.
 
+## 일반 SQL Server 모델의 시퀀스 (2026-12-20, 결함 569)
+
+결함 565에서 찾은 것(`chromite/defect-569-generic-mssql-sequence-names`). 시험 환경은 SQL Server 2022, 연결의 기본 DB는 `master`, 시퀀스는 다른 두 DB에
+두었다(bigint·decimal(12)·별칭 형식, 순환·NO CACHE·캐시 크기, 설명이 있는 것 하나).
+
+- 닿는 길: 일반 공급자의 SQL Server 항목 가운데 실제로 쓰이는 것은 jTDS 항목(`mssql_jtds_legacy`)뿐이다. 예전 MS 드라이버 항목(`mssql_jdbc_legacy`)과
+  다른 `mssql_jdbc_*` 항목은 전용 드라이버로 바뀌어(`replace`) 사용자가 닿지 않는다. jTDS 항목도 메타 모델이 `SQLServerMetaModel`이고 서버가
+  SQL Server면 시퀀스를 읽으므로(`supportsSequences`) 이 고침이 닿는다. Sybase 항목은 시퀀스를 읽지 않아 닿지 않는다. jTDS 드라이버 파일이 없어
+  jTDS로는 실행하지 못했고, 시험 코드가 바꾸기를 건너뛴 예전 MS 드라이버 항목으로 확인했다. jTDS 항목의 드라이버 매개변수(`query-get-active-db`,
+  `query-set-active-db`)를 그 항목에 넣어 jTDS처럼 세션의 DB를 읽는 경우도 확인했다.
+- 증상:
+  - 시퀀스 폴더가 연결의 기본 DB가 아닌 DB에서 비었다(기본 DB가 `master`면 모든 DB가 빈 폴더). 기본 DB의 스키마 id가 우연히 같은 DB만 보였다.
+  - Delete가 `DROP SEQUENCE db.스키마.이름`을 써서 Msg 166("'DROP SEQUENCE' does not allow specifying the database name")으로 실패했다. Schema
+    Compare가 바꾸는 시퀀스에 쓰는 표준 `ALTER SEQUENCE`도 같은 이름을 썼다.
+  - DDL 탭과 Generate SQL ▸ DDL이 없었고, Schema Compare 스크립트는 한쪽에만 있는 시퀀스를 만들지 못했다("no definition to copy").
+- 원인:
+  - 시퀀스 목록이 `schema_name(schema_id)=?`로 스키마를 찾았다. `SCHEMA_NAME()`은 시퀀스의 DB가 아니라 세션의 DB에서 이름을 찾는다.
+  - 일반 모델의 시퀀스(`GenericSequence`)는 DDL 문맥의 이름에도 DB를 붙이고(`getFullyQualifiedName`), 스크립트 개체가 아니다. 관리자
+    (`GenericSequenceManager`)는 그 이름으로 지운다. 둘 다 ext.generic의 공용 클래스라 고치지 않았다.
+- 고친 것(ext.mssql):
+  - `SQLServerMetaModel.prepareSequencesLoadStatement`가 시퀀스의 DB의 `sys.schemas`에서 이름으로 스키마를 찾고, 형식(`sys.types`, 별칭 형식은
+    그 스키마)을 함께 읽는다. `createSequenceImpl`이 시작 값·순환·캐시·형식을 가진 `SQLServerGenericSequence`를 만든다.
+  - `SQLServerGenericSequence`: DDL 문맥의 이름은 `스키마.이름`, 다른 문맥은 전처럼 `db.스키마.이름`(다른 DB의 시퀀스를 `NEXT VALUE FOR`로 가리킨다).
+    스크립트 개체이고 그 글은 전용 드라이버와 같은 메서드가 쓴다(`SQLServerSequence.getCreateStatement`). 그래서 DDL 탭, Generate SQL ▸ DDL,
+    Schema Compare의 DDL 창과 스크립트가 `CREATE SEQUENCE 스키마.이름 AS 형식 START WITH … ;`를 쓴다. 바꿀 수 있는 속성은 없다(전과 같다).
+  - `SQLServerGenericSequenceManager`(ext.mssql `plugin.xml`에 관리자 한 줄): 지우기를 `USE <시퀀스 DB>`, `DROP SEQUENCE 스키마.이름`,
+    `USE <세션 DB>`로 쓴다(세션 DB가 시퀀스 DB면 `DROP`만). 세션의 DB는 일반 실행 문맥이 읽은 DB(`query-get-active-db`의 결과, 문맥의 기본 개체)다.
+    세션의 DB를 모르면 지우지 않고 오류를 낸다: `USE` 없이 `DROP`하면 세션 DB의 같은 스키마·이름 시퀀스를 지울 수 있고, `USE`만 하면 세션이
+    다른 DB에 남는다. Schema Compare 글(`OPTION_SKIP_DEFAULTS_RESTORE`)은 돌아오는 `USE`가 없으므로 세션 DB를 몰라도 `USE <시퀀스 DB>`를 쓴다.
+- 확인(앱 안 시험 코드, Object Explorer의 Delete 명령, DDL 탭, Generate SQL, Schema Compare 패널의 Generate Script와 쿼리 창의 실행, 다른 연결의
+  sqlcmd로 본 카탈로그):
+  - 기본 DB가 `master`인 연결에서 두 DB의 시퀀스 폴더가 모두 보인다(고치기 전 빈 폴더). 다시 연결한 뒤, 스키마를 새로 고친 뒤에도 같다.
+  - DDL 탭·Generate SQL ▸ DDL이 세 형식(bigint, `decimal(12)`, `s569.big_id`)과 `CYCLE`·`NO CACHE`·`CACHE 20`·`CACHE`를 쓰고, 그 글은 전용 드라이버의
+    DDL에서 `USE`·`GO` 줄을 뺀 것과 같다(일반 연결에는 쿼리 창의 `USE`가 없다, 아래 "남긴 것").
+  - Delete: 세션 DB를 읽는 연결(jTDS의 매개변수)에서 미리 보기가 `USE chr_569a; DROP SEQUENCE s569.seq_del; USE master;`이고 실행이 성공한다.
+    카탈로그에서 그 시퀀스만 없어지고 다른 DB의 같은 이름 시퀀스는 남으며, 주 세션은 `master`에 남는다. 고치기 전 Msg 166. 세션 DB를 모르는
+    연결(예전 MS 항목, 기본 DB에 같은 스키마·이름의 시퀀스가 있음)에서는 오류 대화상자만 나오고, 두 DB의 시퀀스가 모두 남으며 목록에도 남는다.
+  - Schema Compare(일반 연결, 두 DB): 지우기 하나, 만들기 셋(세 형식), 바꾸기 하나(`ALTER SEQUENCE s569.seq_diff INCREMENT BY 2 MINVALUE 0
+    MAXVALUE 5000`)의 스크립트가 오류 없이 실행되고(카탈로그가 원본과 같다), 다시 비교하면 차이가 없다. 전용 드라이버로 다시 비교해도 차이가 없다.
+  - 일반 모델에는 New Sequence가 없다(관리자가 만들기를 받지 않고, 쿼리 창 틀은 전용 드라이버에만 있다. 전과 같다). 만들기는 쿼리 창이나 Schema
+    Compare 스크립트로 한다(위 스크립트의 `CREATE SEQUENCE`가 일반 연결에서 실행됐다).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1109,6 +1151,14 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
 - Oracle 시퀀스 DDL은 `SHARD`를 쓰지 않는다(DBMS_METADATA 기본과 같음). 샤딩된 데이터베이스가 없어 확인하지 못했다(결함 557).
 - Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
+- 일반 SQL Server 모델의 시노님 목록(`SQLServerMetaModel.prepareSynonymsLoadStatement`)도 `schema_name(schema_id)=?`로 스키마를 찾아, 시퀀스처럼
+  연결의 기본 DB가 아닌 DB의 시노님 폴더가 빌 수 있다(결함 569에서 같은 원인을 찾음, 시노님은 확인하지 않음).
+- 일반 SQL Server 모델의 실행 문맥은 기본 카탈로그(`getDefaultCatalog`)를 드라이버 매개변수 `active-entity-type`이 `catalog`이거나 DB를 고른
+  뒤에만 준다. jTDS 항목은 그 매개변수가 없어 세션의 DB를 읽어도(`query-get-active-db`) 기본 카탈로그가 비고, 예전 MS 항목은 세션의 스키마(`dbo`)를
+  골라 비어 있다. 트리거 지우기(`SQLServerGenericTriggerManager`)는 기본 카탈로그로 돌아오는 `USE`를 쓰므로 그때 `null`을 이름으로 쓰려다 실패할 수
+  있다(코드만 확인, 결함 569). 시퀀스 관리자는 문맥의 기본 개체(읽은 DB)를 쓴다.
+- 일반 공급자의 SQL Server 연결로 여는 쿼리 창 글(DDL 탭의 Open in Query Window, Generate SQL)에는 `USE <개체 DB>`가 붙지 않고, New Sequence 틀이
+  없다(`SourceScripts`가 전용 드라이버만 안다, ui.swing). 일반 모델의 시퀀스는 설명(`MS_Description`)을 읽지 않는다(결함 569에서 확인).
 
 ## 변경 이력
 
@@ -1187,3 +1237,8 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
 - 2026-12-20 "일반 공급자 SQL Server 항목의 여러 결과"(결함 568, `chromite/defect-568-mssql-legacy-multiple-results`): 예전 MS 드라이버 항목은 전용
   드라이버가 대체해 사용자가 닿지 않으므로 코드는 그대로 두고, "남긴 것"의 그 항목을 확인한 사실과 함께 이 절로 옮김. 회귀 테스트는 실행하지 않았다
   (코드 변경 없음).
+- 2026-12-20 "일반 SQL Server 모델의 시퀀스"(결함 569, `chromite/defect-569-generic-mssql-sequence-names`): 일반 모델의 시퀀스를 시퀀스의 DB의 스키마
+  이름으로 읽고, DDL 이름을 `스키마.이름`으로, 스크립트 개체로(전용 드라이버와 같은 `CREATE SEQUENCE` 글) 함. 지우기에 `USE` 쌍을 두고 세션의 DB를
+  모르면 지우지 않음. 실제로 닿는 항목은 jTDS 항목이다. "남긴 것"에 시노님 목록의 같은 원인, 실행 문맥의 빈 기본 카탈로그와 트리거 지우기, 일반
+  연결 쿼리 창의 `USE`·New Sequence·시퀀스 설명을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)의 시퀀스
+  목록·Properties·DDL 탭·Generate SQL·Delete, Schema Compare의 시퀀스 비교와 동기화 글, 전용 드라이버 시퀀스의 Properties(설명)·DDL·스키마 DDL.
