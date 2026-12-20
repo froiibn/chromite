@@ -1697,6 +1697,25 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - 서버에서 실행하지 못한 것: Altibase 계열 서버에서 탐색기·Object Details로 본 확인은 하지 않았다(서버 없음). `SUB_ID` 열과 질의 문장은 문서와
   코드로만 맞춰 봤다.
 
+## Altibase 계열의 표준 오류 스택 추적 (2026-12-21, 결함 630)
+
+결함 626에서 코드로 찾은 것(`chromite/defect-630-altibase-stack-traces`). ext.altibase의 세 곳이 문장을 닫지 못한 오류를 `e.printStackTrace()`로
+표준 오류 출력에 썼다. 앱 로그(`com.seizia.chromite.Log`)를 거치지 않아 사용자의 오류 보고에 그 스택 추적이 없었다.
+
+- 세 곳 모두 결과를 읽은 뒤 `finally`에서 문장을 닫다가 난 오류다. 결과(DDL 글, 계획 글)는 그대로 돌려주는 것이 맞으므로 삼키는 것은 두고,
+  클래스의 로그에 경고로 남긴다(경고는 앱 로그 파일에 들어가고, 디버그는 설정에 따라 빠진다):
+  - `AltibaseMetaModel.getDDLFromDbmsMetadata`: `DBMS_METADATA.GET_DDL` 호출을 닫지 못함.
+  - `AltibaseMetaModel.getDepDDLFromDbmsMetadata`: `DBMS_METADATA.GET_DEPENDENT_DDL` 호출을 닫지 못함.
+  - `AltibaseExecutionPlan.getExplainPlan`: 실행 계획 문장을 닫지 못함.
+- `getDepDDLFromDbmsMetadata`는 닫기와 `SQLTERMINATOR`를 `F`로 되돌리는 호출이 한 `try`에 있어, 닫기가 실패하면 되돌리기를 건너뛰었다. 앞에서
+  `T`로 바꾼 값이 연결에 남는다. 닫기와 되돌리기를 따로 감싸 닫기가 실패해도 되돌린다(메서드 안의 변경).
+- 확인(시험 코드, 서버 없음): 빌드한 번들의 두 클래스를 가짜 JDBC 연결 위에서 부르고, 앱 로그를 따로 모으고 표준 오류 출력을 따로 잡아 각 문장의
+  닫기를 하나씩 실패시켰다. 고치기 전: 세 경우 모두 스택 추적이 표준 오류 출력에만 있고 앱 로그는 비었다. `GET_DEPENDENT_DDL`의 닫기가 실패하면
+  `SET_TRANSFORM_PARAM(SQLTERMINATOR, F)`가 불리지 않았다. 고친 뒤: 세 경우 모두 앱 로그에 경고와 스택 추적이 남고 표준 오류 출력은 비었다.
+  `F`로 되돌리는 호출이 불린다. 돌려준 글과 다른 호출은 전과 같고, 실패가 없는 경우는 앱 로그와 표준 오류 출력 모두 비었다.
+- ext.altibase에 남은 `System.out`은 `AltibaseSQLDialect.main`(개발자가 키워드 목록을 소스 글로 뽑는 도구, `AltibaseConstants.DEBUG`가 `false`라
+  아무것도 하지 않음)뿐이다. 로그가 아니라 출력이 목적이라 두었다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1939,3 +1958,7 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 패키지 서브프로그램 목록과 매개변수(탐색기의 매개변수 노드, 매개변수 탭, Execute Procedure,
   SQL 생성 ▸ CALL, 루틴 서명, SQL 완성의 루틴 인수), 서브프로그램 노드를 경로로 다시 찾는 곳(다시 연결한 뒤의 문서), 뷰·루틴·타입세트·패키지·
   트리거의 DDL 보기(카탈로그 대체 글), 테이블 DDL의 주석
+- 2026-12-21 "Altibase 계열의 표준 오류 스택 추적"(결함 630, `chromite/defect-630-altibase-stack-traces`): ext.altibase가 문장을 닫지 못한 오류를
+  `printStackTrace` 대신 앱 로그에 경고로 남기고, `GET_DEPENDENT_DDL` 호출을 닫지 못해도 `SQLTERMINATOR`를 되돌림. 시험 코드로 확인(서버 없음).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 DBMS_METADATA DDL 보기(테이블·인덱스·뷰·시노님·트리거 등),
+  테이블 DDL의 주석, 실행 계획

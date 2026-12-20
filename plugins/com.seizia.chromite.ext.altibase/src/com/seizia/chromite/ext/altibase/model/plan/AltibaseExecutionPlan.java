@@ -45,6 +45,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 Chromite: 실행한 문장의 실제 계획 글자로 만드는 생성자(실제 계획 토글, {@link AltibaseActualPlanProvider},
  *   docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
+ * - 2026-12-21 계획 문장을 닫지 못한 오류를 표준 오류 출력이 아니라 로그에 경고로 남김: 스택 추적이 앱 로그에 없어 오류 보고에서 빠졌다
+ *   (결함 630, docs/chromite/model-fixes.md "Altibase 계열의 표준 오류 스택 추적")
  */
 public class AltibaseExecutionPlan extends AbstractExecutionPlan {
 
@@ -182,7 +184,7 @@ public class AltibaseExecutionPlan extends AbstractExecutionPlan {
                 try {
                     stmt.close();
                 } catch (SQLException e) {
-                    e.printStackTrace();
+                    log.warn("Can't close the explain plan statement", e);
                 }
             }
         }

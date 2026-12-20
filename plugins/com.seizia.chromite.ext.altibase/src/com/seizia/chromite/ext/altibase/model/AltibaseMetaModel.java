@@ -106,6 +106,9 @@ import java.util.regex.Pattern;
  *   서브프로그램마다 같은 이름 모두의 매개변수가 붙었다. 카탈로그 원본 읽기({@link #geDDLFromCatalog})와 {@link #setTransformParam}이
  *   문장을 모든 길에서 닫음: 앞의 것은 준비·실행이 실패하면 문장을 두고 null 결과 집합에서 NPE를 냈고, 뒤의 것은 성공하면 닫지 않았다
  *   (결함 626, docs/chromite/model-fixes.md "Altibase 패키지의 같은 이름 서브프로그램과 닫지 않은 문장")
+ * - 2026-12-21 DBMS_METADATA 호출을 닫지 못한 오류를 표준 오류 출력이 아니라 로그에 경고로 남김: 스택 추적이 앱 로그에 없어 오류 보고에서
+ *   빠졌다. GET_DEPENDENT_DDL 호출을 닫지 못해도 SQLTERMINATOR를 되돌림: 같은 try에 있어 닫기가 실패하면 되돌리기를 건너뛰었다
+ *   (결함 630, docs/chromite/model-fixes.md "Altibase 계열의 표준 오류 스택 추적")
  */
 public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlanSupport, DBCQueryTransformProvider {
 
@@ -1352,7 +1355,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                     cstmt.close();
                 }
             } catch (SQLException e) {
-                e.printStackTrace();
+                log.warn("Can't close the DBMS_METADATA.GET_DDL call", e);
             }
         }
 
@@ -1414,14 +1417,18 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                 if (cstmt != null) {
                     cstmt.close();
                 }
-                
-                // SQLTERMINATOR: F
+            } catch (SQLException e) {
+                log.warn("Can't close the DBMS_METADATA.GET_DEPENDENT_DDL call", e);
+            }
+
+            // SQLTERMINATOR: F, also when the close failed: the T set above must not outlive this call
+            try {
                 if (conn != null && hasTransformParam) {
                     setTransformParam(conn, sqlTerm, "F");
                 }
             } catch (SQLException e) {
-                e.printStackTrace();
-            } 
+                log.warn("Can't reset DBMS_METADATA transform parameter " + sqlTerm, e);
+            }
         }
 
         return ddl;
