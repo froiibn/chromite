@@ -51,6 +51,8 @@ import java.util.Map;
  * - 2026-12-21 계획을 만들지 못하면 오류를 던짐(전에는 로그에 한 줄을 남기고 빈 계획이나 앞 계획을 돌려줌), 계획 모드를 켜기 전 값으로
  *   되돌림(전에는 켠 채 두어 그 세션의 다음 문장에 계획 모드가 남았다), 쓰지 않는 문장 준비를 지움
  *   (결함 631, docs/chromite/model-fixes.md "Altibase 계열 예상 계획의 오류와 계획 모드")
+ * - 2026-12-21 실제 계획 생성자가 계획 글을 읽지 못한 오류({@link AltibasePlanBuilder#build})를 던짐(결함 632, docs/chromite/model-fixes.md
+ *   "Altibase 계열의 빈 계획 글과 들여쓰기")
  */
 public class AltibaseExecutionPlan extends AbstractExecutionPlan {
 
@@ -75,7 +77,7 @@ public class AltibaseExecutionPlan extends AbstractExecutionPlan {
     /**
      * Plan of a statement that was executed: the plan text the driver gave for it, which is also the plan source.
      */
-    AltibaseExecutionPlan(AltibaseDataSource dataSource, String query, String planText) {
+    AltibaseExecutionPlan(AltibaseDataSource dataSource, String query, String planText) throws DBException {
         this.dataSource = dataSource;
         this.query = query;
         this.planQuery = planText;

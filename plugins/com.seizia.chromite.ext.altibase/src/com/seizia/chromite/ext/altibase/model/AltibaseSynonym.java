@@ -33,6 +33,13 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.Map;
 
+/**
+ * Altibase synonym.
+ *
+ * 변경 이력:
+ * - 2026-12-21 대상 개체를 찾지 못한 오류를 메시지만이 아니라 예외와 함께 로그에 남김
+ *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
+ */
 public class AltibaseSynonym extends GenericSynonym implements DBPScriptObject {
 
     private static final Log log = Log.getLog(AltibaseSynonym.class);
@@ -76,8 +83,7 @@ public class AltibaseSynonym extends GenericSynonym implements DBPScriptObject {
             } catch (DBException e) {
                 log.warn("Failed to get a synonym's target object: " 
                         + getFullyQualifiedName(DBPEvaluationContext.DDL)
-                        + " for " + refObjectSchema + "." + refObjectName + ": "
-                        + e.getMessage());
+                        + " for " + refObjectSchema + "." + refObjectName, e);
             }
         }
         

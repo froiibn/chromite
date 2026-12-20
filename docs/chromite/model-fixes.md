@@ -1784,6 +1784,44 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - 서버에서 실행하지 못한 것: Altibase 계열 서버가 없다. 계획 모드가 남은 세션에서 다음 문장이 서버에서 어떻게 도는지는 보지 못했다. 드라이버가
   모드를 서버에 보내고 기억한다는 것은 바이트코드로만 확인했다.
 
+## Altibase 계열의 빈 계획 글과 들여쓰기 (2026-12-21, 결함 632)
+
+결함 631에서 코드로 찾은 것(`chromite/defect-632-altibase-empty-plan`). 예상 계획과 실제 계획은 드라이버가 준 계획 글을
+`AltibasePlanBuilder.build`로 노드 나무로 만든다. 글은 깊이 우선 순서이고 들여쓰기가 깊이다. 같은 깊이의 연속된 줄을 모아 두었다가 깊이가
+바뀔 때 모은 줄로 노드를 만든다.
+
+- 근본 원인: 깊이가 바뀔 때와 글이 끝날 때 모은 줄이 있다고 보고 노드를 만들었다. 모은 줄이 없으면 NPE였다. 그래서 다음 글이 모두 계획 보기에
+  "예기치 않은 오류가 발생했습니다(내부 오류)."만 보였다.
+  - 계획 줄이 없는 글: `null`, 빈 글, 빈 줄만 있는 글, 구분선(`-----`)만 있는 글, `* SIMPLE QUERY PLAN`으로 시작하는 글.
+  - 첫 계획 줄이 들여쓰인 글(그 줄 앞에는 모은 줄이 없다).
+- 다른 계획기를 따랐다: SQL Server는 서버가 계획을 주지 않으면 "The server returned no execution plan" 오류를 낸다. Oracle 예상 계획은 계획 표의
+  행을 읽어 비는 일이 없고, 실제 계획(Oracle, Altibase 계열)은 계획이 없는 문장에 항목을 만들지 않는다. 그래서 예상 계획에서 계획 줄이 없으면 같은
+  글의 오류를 낸다. 실제 계획은 빈 글이면 전처럼 항목을 만들지 않는다(`AltibaseActualPlanProvider`). 다른 계획기도 읽지 못한 계획은 일부만 만든
+  나무가 아니라 오류로 멈추므로(SQL Server "Can't parse the showplan XML", PostgreSQL "Can't parse plan XML") 같게 했다.
+- 고친 것(ext.altibase):
+  - `build`는 모은 줄이 있을 때만 노드를 만든다. 끝까지 계획 줄이 없으면 `DBException`("The server returned no execution plan")을 던진다.
+  - 첫 계획 줄이 들여쓰였거나, 줄이 위에 같은 깊이의 줄이 없는 깊이로 내어 쓰였으면(예: 깊이 0, 3, 1) 그 줄들을 적은 `DBException`
+    ("Can't read the execution plan: these lines are indented to depth …")을 던진다. 전에는 앞은 NPE, 뒤는 `AltibasePlanNode.getParentNodeAtDepth`의
+    `IllegalArgumentException`("Argument depth: 1, this.depth: 0")이었다. 이 메서드는 그 깊이의 노드가 없으면 `null`을 돌려준다.
+  - 같은 꼴(글 모양을 가정한 색인): 노드의 연산 이름과 옵션을 `(`에서 나누다 줄이 `(`로 끝나거나 `(`뿐이면 `ArrayIndexOutOfBoundsException`이었다.
+    끝의 빈 조각도 남겨 나눈다(`split("\\(", -1)`). 앞 두 조각은 전과 같다.
+  - 실제 계획의 생성자는 `build`의 오류를 던지고, 실제 계획 실행은 그 문장의 항목에 오류 글을 보인다(`SqlEditorPanel.addActualPlan`).
+- 정상 글의 나무는 같다: 첫 계획 줄이 깊이 0이면 깊이가 바뀔 때 모은 줄이 늘 있으므로 노드를 만드는 곳이 바뀌지 않는다.
+- 같은 결함에서 고친 로그(결함 630의 같은 꼴, 메시지만 남겨 스택 추적이 없음): `AltibaseDataSource`의 DBMS 출력 콜백 등록 실패(리플렉션 호출의
+  오류는 메시지가 없어 로그에 `...: null`만 남았다), `AltibaseSynonym`의 대상 개체를 찾지 못한 경고, `AltibaseSQLDialect`의 `V$RESERVED_WORDS`
+  읽기 실패(디버그), `AltibasePlanBuilder.main`(개발자용, `AltibaseConstants.DEBUG`가 `false`라 돌지 않음)의 경고를 예외와 함께 남긴다.
+  그대로 둔 것: 복제 카탈로그가 없다는 디버그 줄(`isReplicationCatalogMissing`, 오류 코드로 가려낸 예상된 경우라 메시지로 충분하다), 기하 값의
+  SRID와 WKT를 읽지 못한 경고(`AltibaseGeometryValueHandler`, 값의 글 오류라 스택 추적이 정보를 더하지 않고 행마다 남을 수 있다).
+- 확인(시험 코드, 서버 없음): 빌드한 번들 위에서 `build`, 가짜 드라이버(`getExplainPlan()`이 주어진 글을 돌려줌) 위의
+  `AltibaseQueryPlanner.planQueryExecution`(예상 계획)과 `AltibaseActualPlanProvider`의 `readOpenStatementPlan`(실제 계획), 등록이 실패하는 가짜
+  드라이버 연결 위의 DBMS 출력 켜기를 불렀다. 고치기 전(같은 시험 코드에 이 결함 전의 세 클래스를 앞에 둠): 계획 줄이 없는 다섯 글과 첫 줄이
+  들여쓰인 글은 NPE, `(`로 끝나는 줄과 `(`뿐인 줄은 `ArrayIndexOutOfBoundsException`이라 계획 보기에 "내부 오류"가 보였고, 깊이 0, 3, 1은
+  "Argument depth: 1, this.depth: 0"이 보였다. 콜백 등록 실패의 로그는 `Failed to register DBMS output message callback method: null` 한 줄이었다.
+  고친 뒤: 계획 줄이 없는 글은 "The server returned no execution plan", 들여쓰기 오류는 그 줄들을 적은 글이 보이고, `(`로 끝나는 줄은 노드가 된다.
+  예상 계획의 계획 모드는 모든 경우 켜기 전 값(0)으로 돌아간다. 정상 글과 추적 로그(`||`)가 앞에 붙은 글의 나무(노드, 깊이, 부모, 연산, 옵션)는 고치기
+  전과 같다. 콜백 등록 실패는 스택 추적과 `Caused by: java.sql.SQLException`(드라이버의 메시지)까지 앱 로그에 남는다.
+- 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 드라이버가 실제로 빈 계획 글이나 들여쓰인 첫 줄을 주는 문장이 있는지는 보지 못했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2040,3 +2078,8 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   서버의 메시지와 코드를 단 오류로 보이고(전: 내부 오류), 계획 모드를 켜기 전 값으로 되돌리며(전: 세션에 남음), 쓰지 않는 문장 준비를 지움.
   시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 예상 계획(쿼리 창의 Ctrl+L, 에이전트의
   계획 도구)과 그 뒤 같은 세션의 문장, 실제 계획 토글(같은 모드 메서드)
+- 2026-12-21 "Altibase 계열의 빈 계획 글과 들여쓰기"(결함 632, `chromite/defect-632-altibase-empty-plan`): 계획 줄이 없는 계획 글(빈 글,
+  `null`, 구분선만 있는 글)과 들여쓰기로 나무를 만들 수 없는 글이 NPE나 `IllegalArgumentException` 대신 이유를 적은 오류가 되고, `(`로 끝나는 계획
+  줄이 노드가 됨. ext.altibase의 메시지만 남기던 로그 네 곳이 예외와 함께 남김. 시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다. 영향받을
+  수 있는 기능: Altibase 계열 연결의 예상 계획(Ctrl+L, 에이전트의 계획 도구)과 실제 계획 토글, DBMS 출력(Server Output) 켜기, 시노님의 대상 개체,
+  SQL 키워드 목록
