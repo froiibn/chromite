@@ -17,6 +17,8 @@
 package com.seizia.chromite.tools.compare.schema;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.generic.model.GenericProcedure;
+import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
@@ -109,6 +111,9 @@ import java.util.regex.Pattern;
  *     <li>짝짓기: 이름이 같은 것, 남은 것 중 대소문자만 다른 것(다른 종류 DB: PostgreSQL {@code users} ↔ Oracle {@code USERS}).
  *     오버로드된 루틴은 인자 목록을 붙인 이름({@link DBPOverloadedObject})으로 짝짓는다. 원본 인자 형식의 스키마는 정의처럼 대상 이름으로
  *     바꾸고({@link #getMatchKey}), 남은 것은 따옴표를 빼고 다시 짝짓는다(PostgreSQL은 형식 이름에 따옴표를 붙이기도 안 붙이기도 한다).
+ *     일반 모델의 루틴은 {@link DBPOverloadedObject}가 아니다(목록을 읽을 때 인자를 모른다). 그 메타 모델이 같은 이름의 루틴을 인자 형식으로
+ *     가르는 서버면({@code supportsOverloadedProcedureNames}) 컨테이너마다 한 번 입력 인자 형식을 읽어({@code getProcedureArgumentTypes})
+ *     이름 뒤에 붙인 것으로 짝짓는다({@link #readRoutineKeys}). 그렇지 않은 서버의 루틴은 전처럼 이름으로 짝짓고 인자를 읽지 않는다.
  *     외래 키는 이름보다 정의(열 → 참조 테이블(열))로,
  *     인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다. 이름은 DB가 자동으로 붙이는 경우가 많기 때문이다(SQL Server {@code PK__…}).
  *     기본 키는 테이블에 하나라 이름을 보지 않고 열을 비교한다.</li>
@@ -190,6 +195,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 외래 키의 정의를 외래 키 자신의 참조 열로 비교함({@link #getReferencedColumnNames}). 전에는 드라이버가 알려 주는 참조 키의
  *   열을 썼다. MySQL·MariaDB의 외래 키는 키의 앞 열만 가리킬 수 있어 {@code c1(a) → p1(a)}가 {@code p1(a,b)}로 나오고, 같은 키의 다른 열을
  *   가리키는 두 외래 키가 같다고 나왔다 (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
+ * - 2026-12-21 같은 이름의 루틴을 인자 형식으로 가르는 서버의 일반 모델 루틴을 이름과 입력 인자 형식으로 짝지음({@link #readRoutineKeys}).
+ *   전에는 이름으로만 짝지어 일반 PostgreSQL에서 원본 {@code f_ov(integer)}가 대상 {@code f_ov()}와 짝이 되었고, 스크립트가 원본에도 있는
+ *   대상의 오버로드를 지웠다 (결함 634, docs/chromite/model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기")
  */
 public final class SchemaComparer {
 
@@ -255,6 +263,11 @@ public final class SchemaComparer {
     private final boolean sameDialect;
     private final SchemaNameMapper nameMapper;
     private final Map<DBSEntity, DBSEntity> tablePairs = new IdentityHashMap<>();
+    /**
+     * Routines of a generic model whose server tells the routines of one name apart by their argument types, with their
+     * keys: name and input argument types ({@link #readRoutineKeys}).
+     */
+    private final Map<DBSObject, String> routineKeys = new IdentityHashMap<>();
     private int identical;
     private int notCompared;
 
@@ -312,6 +325,8 @@ public final class SchemaComparer {
         monitor.worked(1);
         monitor.subTask("Read " + target.getName());
         Map<SchemaCompareItem.Kind, List<DBSObject>> targetObjects = readObjects(target);
+        readRoutineKeys(sourceObjects.get(SchemaCompareItem.Kind.ROUTINE));
+        readRoutineKeys(targetObjects.get(SchemaCompareItem.Kind.ROUTINE));
         monitor.worked(1);
 
         List<SchemaCompareItem> items = new ArrayList<>();
@@ -426,14 +441,39 @@ public final class SchemaComparer {
     }
 
     /**
+     * Reads the keys of the generic model's routines whose server tells the routines of one name apart by their input
+     * argument types (the meta model's {@code supportsOverloadedProcedureNames}): {@code f_ov(integer, text)}, as an
+     * overloaded routine of a dedicated model is keyed ({@link DBPOverloadedObject}). The types are read for each container
+     * at once (the meta model's {@code getProcedureArgumentTypes}: one query per schema on PostgreSQL). Routines of other
+     * servers keep their names as keys and their parameters are not read.
+     */
+    private void readRoutineKeys(@NotNull List<DBSObject> routines) throws DBException {
+        Map<GenericStructContainer, List<GenericProcedure>> byContainer = new LinkedHashMap<>();
+        for (DBSObject routine : routines) {
+            if (routine instanceof GenericProcedure procedure && procedure.getDataSource().getMetaModel().supportsOverloadedProcedureNames()) {
+                byContainer.computeIfAbsent(procedure.getContainer(), c -> new ArrayList<>()).add(procedure);
+            }
+        }
+        for (Map.Entry<GenericStructContainer, List<GenericProcedure>> entry : byContainer.entrySet()) {
+            List<GenericProcedure> procedures = entry.getValue();
+            Map<GenericProcedure, String> types = procedures.get(0).getDataSource().getMetaModel()
+                .getProcedureArgumentTypes(monitor, entry.getKey(), procedures);
+            for (GenericProcedure procedure : procedures) {
+                routineKeys.put(procedure, procedure.getName() + "(" + CommonUtils.notEmpty(types.get(procedure)) + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+    }
+
+    /**
      * The name objects are matched by: routines with their argument types (overloads share a name).
      */
     @NotNull
-    private static String getObjectKey(@NotNull DBSObject object) {
+    private String getObjectKey(@NotNull DBSObject object) {
         if (object instanceof DBPOverloadedObject overloaded && !CommonUtils.isEmpty(overloaded.getOverloadedName())) {
             return overloaded.getOverloadedName();
         }
-        return object.getName();
+        String routineKey = routineKeys.get(object);
+        return routineKey != null ? routineKey : object.getName();
     }
 
     /**
@@ -444,7 +484,7 @@ public final class SchemaComparer {
     @NotNull
     private String getMatchKey(@NotNull DBSObject object, boolean source) {
         String key = getObjectKey(object);
-        return source && object instanceof DBPOverloadedObject ? nameMapper.remap(key) : key;
+        return source && (object instanceof DBPOverloadedObject || routineKeys.containsKey(object)) ? nameMapper.remap(key) : key;
     }
 
     /**

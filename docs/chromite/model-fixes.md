@@ -1963,6 +1963,48 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
 - 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 안내서에 없는 연산(COUNTER, DELAY, GROUP-CUBE, GROUP-ROLLUP, MERGE, MOVE, MULTIPLE-INSERT,
   SHARD-*, WINDOW SORT, RECURSIVE UNION ALL, SEMI-JOIN 들)이 실제로 하는 일과 `RID SCAN` 줄의 모양은 이름과 안내서의 표로만 판단했다.
 
+## 일반 모델 루틴의 Schema Compare 짝짓기 (2026-12-21, 결함 634)
+
+결함 628에서 찾은 것(`chromite/defect-634-compare-generic-overloads`). 시험 환경: 일반 PostgreSQL 항목(PostgreSQL (Old), PgJDBC 42.7.14,
+PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹친 이름 `f_ov`가 원본에 `(integer)`·`(integer, text)`, 대상에 `()`·`(integer)`·
+`(integer, text)`(본문이 다름), 프로시저 `p_ov`가 원본에 `(integer, integer)`, 대상에 `(integer)`·`(integer, integer)`, `f_sig`가 원본에
+`(integer)`, 대상에 `(text)`, 따옴표가 필요한 이름 `"F Mixed"`가 원본에 `(integer)`·`(text)`, 대상에 `(text)`, 이름이 같은 함수
+`fp_same(integer)`와 프로시저 `fp_same(text, text)`(프로시저 본문이 다름), 매개변수 이름만 다른 `f_pn`, 스키마의 도메인·배열·VARIADIC 인수,
+겹치지 않는 함수 스물.
+
+- 고치기 전에 본 것(앱의 Schema Compare, 그 Generate Script, 쿼리 창에서 실행):
+  - "10 differences, 22 identical objects". 원본에만 `F Mixed` 하나, 대상에만 `f_ov`(`(integer, text)`)와 `p_ov`(`(integer, integer)`), 다름 일곱.
+    다름의 짝은 원본 `F Mixed(integer)`↔대상 `F Mixed(text)`, `f_ov(integer)`↔`f_ov()`, `f_ov(integer, text)`↔`f_ov(integer)`,
+    `f_sig(integer)`↔`f_sig(text)`, `p_ov(integer, integer)`↔`p_ov(integer)`였다. 같은 이름이 양쪽에 여럿이면 목록 순서로 짝지었기 때문이다.
+  - 동기화 글이 원본에도 있는 대상의 `f_ov(a integer, b text)`와 `p_ov(IN a integer, IN b integer)`를 지우고, 원본에 없는 `f_ov()`·
+    `p_ov(integer)`·`f_sig(text)`는 남겼다. 실행한 뒤 대상에서 `p_ov(integer, integer)`가 사라졌다(지운 뒤 다시 만들지 않음).
+- 원인: `SchemaComparer`(cmp.simple)는 루틴을 `getObjectKey`의 키로 짝짓는다. 키는 `DBPOverloadedObject`면 인수 형식을 붙인 이름, 아니면
+  이름이다. 전용 PostgreSQL 모델의 루틴(`PostgreProcedure`)은 `DBPOverloadedObject`라 `f_ov(int4)`처럼 짝지어지지만, 일반 모델의 루틴
+  (`GenericProcedure`)은 아니다. 목록을 읽을 때 인수를 모르기 때문이다(탐색기 이름에 형식을 붙이지 않은 결함 624와 같은 이유).
+- 고친 것:
+  - `GenericMetaModel.getProcedureArgumentTypes`(ext.generic): 컨테이너의 루틴들의 입력 인수 형식(IN·INOUT 매개변수, `int4, text`처럼).
+    기본은 읽은 매개변수다(드라이버 호출이 루틴 이름마다 하나).
+  - `PostgreMetaModel`(ext.postgresql)은 스키마의 루틴 전부를 질의 하나로 읽는다. 루틴의 OID(특정 이름, 결함 523)로 `pg_proc`의
+    `oidvectortypes(proargtypes)`를 받는다. 서버가 루틴을 가리키는 입력 인수 형식이고(함수·프로시저 모두 OUT 인수는 빠진다), 매개변수 이름은
+    없다(`f_pn(a integer)`와 `f_pn(x integer)`는 같은 루틴의 다른 판이다). OID가 없는 루틴과 그 스키마에 없는 루틴은 매개변수로 읽는다.
+    결함 628의 `getProcedureSignature`(DROP 글)는 쓰지 않았다. 인수 이름·모드가 들어가 위 `f_pn`을 가르고, 루틴마다 질의 하나다.
+  - `SchemaComparer`(cmp.simple, ext.generic을 새로 요구): 메타 모델이 `supportsOverloadedProcedureNames`를 말하는 일반 모델의 루틴은
+    `이름(입력 인수 형식)`으로 짝짓는다(`readRoutineKeys`, 컨테이너마다 한 번). 원본 키의 스키마는 전용 모델의 키처럼 대상 이름으로 바꾼다
+    (`f_dom(chr_634s.d_code)` ↔ `f_dom(chr_634t.d_code)`). 그 값이 거짓인 서버의 루틴은 전처럼 이름으로 짝짓고 매개변수를 읽지 않는다.
+    항목 이름에도 인수 형식이 붙는다(`f_ov(integer, text)`).
+- 확인(고친 빌드, 새 작업 공간의 앱, 같은 시험 구성):
+  - "8 differences, 25 identical objects". 원본에만 `F Mixed(integer)`·`f_sig(integer)`, 대상에만 `f_ov()`·`f_sig(text)`·`p_ov(integer)`,
+    다름 `f_ov(integer, text)`·`f_pn(integer)`·`fp_same(text, text)`. 정의 비교 창의 두 쪽이 같은 인수의 루틴이다.
+  - 동기화 글(대상에만 있는 것도 고름)이 `DROP FUNCTION …f_ov()`, `…f_sig(a text)`, `DROP PROCEDURE …p_ov(IN a integer)`와 다섯 루틴의
+    CREATE OR REPLACE다. `f_pn`을 빼고 실행하니 오류 없이 끝났고, 두 스키마의 루틴(이름·입력 인수·종류·본문)이 같아졌다(다른 연결의 `pg_proc`).
+    다시 비교하면 다름은 뺀 `f_pn(integer)` 하나다.
+  - 비용(새로 연결한 뒤 첫 비교, 드라이버 문장 수): 고치기 전 126, 고친 뒤 126. 늘어난 것은 스키마마다 질의 하나(둘)이고, 짝이 하나 줄어 정의
+    읽기가 둘 줄었다. 같은 30개 루틴의 인수를 매개변수로 읽으면 스키마마다 29문장(약 1.6초), 질의 하나는 1문장(62 ms)이다. 고친 뒤 비교는
+    매개변수를 읽지 않는다.
+  - 전용 PostgreSQL 연결의 같은 두 스키마: 고친 빌드에서도 키가 `f_ov(int4, text)`처럼 그대로이고 결과가 위와 같다("8 differences, 25 identical
+    objects"). 일반 SQL Server 항목(값이 거짓): 루틴이 전처럼 이름(`p_x`)으로 짝지어지고 매개변수를 읽지 않는다.
+  - 앱 기록에 오류가 없다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2032,10 +2074,11 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
   GBase 8s(Informix 계열), Mimer(자기 코드 주석이 겹쳐 쓰기를 말함). 모두 다른 번들(ext.db2.i·ext.db2.zos·ext.hsqldb·ext.informix·
   ext.gbase8s·ext.netezza·ext.teradata·ext.mimer)이라 고치지 않았다. 드라이버가 루틴마다 다른 특정 이름을 주는지는 서버가 없어 보지 못했다
   (결함 628).
-- Schema Compare는 일반 모델의 루틴을 이름으로 짝짓는다(일반 루틴은 `DBPOverloadedObject`가 아니어서 키가 이름뿐). 같은 이름이 양쪽에 여럿이면
-  목록 순서로 짝지어, 원본 `f_ov(integer)`가 대상 `f_ov()`와, 원본 `p_ov(integer, integer)`가 대상 `p_ov(integer)`와 짝이 되었다(그 짝은
-  "다름"으로 CREATE OR REPLACE를 쓰고, 대상에 같은 인수의 루틴이 이미 있으면 그 루틴을 바꾼다). 결함 628과 다른 원인이고 Schema Compare
-  번들의 일이라 두었다.
+- Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
+  일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
+- Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
+- Schema Compare의 "다름" 루틴은 CREATE OR REPLACE로 쓴다. PostgreSQL은 입력 매개변수 이름이 바뀌는 CREATE OR REPLACE를 거절한다(42P13
+  "cannot change name of input parameter"). 매개변수 이름만 다른 루틴의 동기화 글은 실행에서 멈춘다(두 모델 같다, cmp.simple, 결함 634에서 확인).
 - `MimerMetaModel.loadProcedures`(ext.mimer)의 주석은 기본 읽기가 같은 이름의 겹쳐 쓴 루틴을 이름으로 건너뛴다고 적고 있다. 이제 기본 읽기는
   드라이버가 특정 이름을 주면 겹쳐 쓴 함수를 건너뛰지 않고, Mimer의 보충은 이미 읽힌 특정 이름을 건너뛰므로 결과는 같다. 주석만 옛
   설명이다(코드로만 봄, 시험 서버가 없다, 결함 624).
@@ -2246,3 +2289,9 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
   정함(전: 이름에 든 낱말을 차례로 보아 VIEW-SCAN·PARALLEL-SCAN-COORDINATOR가 인덱스 읽기, 인덱스 전체 읽기가 테이블 전체 읽기). SCAN은 옵션의
   `INDEX:` 항목으로 나눔. 개발자용 예시와 시험 플러그인 예시의 빠진 줄바꿈을 더함. 시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Altibase 계열 연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글), 저장한 계획 파일의 `kind`
+- 2026-12-21 "일반 모델 루틴의 Schema Compare 짝짓기"(결함 634, `chromite/defect-634-compare-generic-overloads`): Schema Compare가 겹쳐 쓴 이름을
+  말하는 일반 메타 모델의 루틴을 이름과 입력 인수 형식으로 짝짓고(cmp.simple이 ext.generic을 요구), 일반 PostgreSQL 메타 모델이 스키마의 입력
+  인수 형식을 질의 하나로 읽음. 같은 이름이 양쪽에 여럿이면 목록 순서로 짝지어 다른 오버로드와 비교했고, 동기화 글이 원본에도 있는 대상의
+  오버로드를 지웠다. "남긴 것"의 그 항목을 지우고 모델 사이의 키, Snowflake·Vertica, 매개변수 이름의 CREATE OR REPLACE를 더함. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: Schema Compare의 루틴 짝짓기·항목 이름·동기화 글(일반 PostgreSQL·EDB·Redshift·Snowflake·Vertica 항목),
+  일반 PostgreSQL 모델의 메타데이터 질의 수
