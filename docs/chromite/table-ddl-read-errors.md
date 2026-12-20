@@ -519,7 +519,6 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   - YashanDB의 형식·패키지·독립 루틴·표 트리거(`YashanDBDataType`, `YashanDBPackage`, `YashanDBProcedureStandalone`, `YashanDBTableTrigger`)는
     정의 읽기를 재정의해 결함 546의 새로 읽기를 따르지 않는다(Oracle에서 고치기 전과 같은 꼴). 형식 본문도 원본 보기의 글(`TYPE BODY …`)이다.
     YashanDB 시험 서버가 없어 고치지 않았다(`ext.yashandb`).
-  - 스키마 DDL(`OracleSchema`)은 형식의 명세만 쓰고 형식 본문과 패키지를 쓰지 않는다(결함 546에서 코드로 봄).
   - 뷰의 열 목록(Columns 탭)은 노드를 새로 고치기 전까지 앞서 읽은 열이다. `ALL_VIEWS` 대체 글은 그 열 목록으로 `CREATE OR REPLACE VIEW 이름
     (열, …)`을 만들어, 다른 세션이 열을 바꿔 다시 만든 뷰의 글은 새 질의에 옛 열(예: 개체 뷰였을 때의 `SYS_NC_OID$`)이 남는다(결함 546에서 봄,
     결함 549에서 앱으로 확인: 실행하면 ORA-01730). 오래된 열 캐시라 결함 514·516의 결정대로 새로 고침에 맡겼다. 대체 글만 맞추려면 그 글의 열

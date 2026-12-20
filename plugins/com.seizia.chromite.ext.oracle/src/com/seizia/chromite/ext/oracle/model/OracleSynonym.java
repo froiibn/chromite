@@ -32,6 +32,13 @@ import java.sql.ResultSet;
 
 /**
  * Oracle synonym
+ *
+ * 설계(Chromite): 동의어에는 DDL 탭이 없다. 스키마 DDL이 쓰는 문장({@link #getCreateStatement})은 {@code ALL_SYNONYMS}에서 읽은 값으로
+ * 만든다. {@code DBMS_METADATA}를 부르지 않는 것은 다른 스키마의 동의어에 {@code SELECT_CATALOG_ROLE}이 필요하기 때문이고, 동의어 문장에는
+ * 그 값(대상 소유자, 이름, DB 링크) 밖의 것이 없다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 스키마 DDL이 쓰는 {@code CREATE OR REPLACE SYNONYM} 문장 (결함 553, docs/chromite/oracle-schema-ddl.md)
  */
 public class OracleSynonym extends OracleSchemaObject implements DBSAlias {
 
@@ -112,5 +119,27 @@ public class OracleSynonym extends OracleSchemaObject implements DBSAlias {
             return DBUtils.getQuotedIdentifier(this);
         }
         return super.getFullyQualifiedName(context);
+    }
+
+    /**
+     * The statement that makes this synonym, for the schema DDL. Oracle does not check the target when it creates a synonym,
+     * so the statement runs before the target exists.
+     */
+    @NotNull
+    String getCreateStatement() {
+        StringBuilder sql = new StringBuilder("CREATE OR REPLACE ");
+        if (OracleConstants.USER_PUBLIC.equals(getSchema().getName())) {
+            sql.append("PUBLIC ");
+        }
+        sql.append("SYNONYM ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(" FOR ");
+        if (objectOwner != null && !objectOwner.isEmpty()) {
+            sql.append(DBUtils.getQuotedIdentifier(getDataSource(), objectOwner)).append(".");
+        }
+        sql.append(DBUtils.getQuotedIdentifier(getDataSource(), objectName));
+        if (dbLink != null && !dbLink.isEmpty()) {
+            // A database link name is a dotted global name (or a plain name): written as the dictionary keeps it
+            sql.append("@").append(dbLink);
+        }
+        return sql.toString();
     }
 }

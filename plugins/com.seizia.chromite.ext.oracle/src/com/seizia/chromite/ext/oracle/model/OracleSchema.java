@@ -42,9 +42,11 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSVisibilityScopeProvider;
+import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import com.seizia.chromite.runtime.DBInterruptedException;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -59,6 +61,12 @@ import java.util.stream.Collectors;
  * 설계(Chromite): 스케줄러 폴더의 일정·작업 실행 기록·실행 중인 작업 항목은 {@link #getScheduler}가 돌려주는
  * {@link OracleSchemaScheduler}에서 읽는다(Chromite, {@code model.scheduler} 패키지).
  *
+ * 스키마 DDL({@link #getObjectDefinitionText})은 스키마의 모든 개체를 빈 스키마에서 실행되는 순서로 쓴다: 동의어, 형식 명세, 시퀀스, 테이블,
+ * 패키지 명세·독립 루틴·뷰·구체화된 뷰, 형식 본문, 패키지 본문, 스키마 트리거. 순서는 서버가 적어 둔 의존 관계({@code ALL_DEPENDENCIES})로
+ * 정하고, 각 개체의 글은 그 개체의 DDL 탭과 같은 글이다. Oracle은 없는 개체를 쓰는 PL/SQL을 컴파일 오류와 함께 만들고 나중에 다시
+ * 컴파일하지만, 없는 개체 위의 구체화된 뷰와 테이블 기본값의 시퀀스는 거절하기 때문이다. 한 개체를 읽지 못하면 오류를 주석 한 줄로 쓰고
+ * 나머지를 쓴다(docs/chromite/oracle-schema-ddl.md).
+ *
  * 변경 이력:
  * - 2026-11-07 스케줄러 폴더 항목 {@link #getScheduler}, 새로 고침 때 일정 목록을 지움 (docs/chromite/swing-job-schedulers.md)
  * - 2026-12-06 열과 시퀀스를 읽을 때 ALL_TAB_IDENTITY_COLS를 붙임: IDENTITY 열의 종류(ALWAYS/BY DEFAULT)와 시스템 시퀀스의 열
@@ -67,6 +75,8 @@ import java.util.stream.Collectors;
  *   (결함 515, docs/chromite/navigator-refresh-dropped-object.md)
  * - 2026-12-20 스키마 DDL이 개체 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 주석으로 끝나는 루틴 뒤의 {@code ;}가 주석 밖에
  *   오게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-20 스키마 DDL에 형식 본문, 패키지, 동의어, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀. 구체화된 뷰의 테이블과
+ *   IDENTITY 열의 시스템 시퀀스는 쓰지 않음. 읽지 못한 개체는 주석 한 줄 (결함 553, docs/chromite/oracle-schema-ddl.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -669,6 +679,27 @@ public class OracleSchema extends OracleGlobalObject implements
         }
     }
 
+    /**
+     * The DDL of the user and of every object of the schema, in an order that runs in an empty schema:
+     * <ol>
+     *     <li>private synonyms: Oracle does not check a synonym's target, and views, materialized views and PL/SQL may read
+     *     through one;</li>
+     *     <li>type specifications, each after the types of this schema it uses;</li>
+     *     <li>sequences, as column defaults use them (not the system sequences of identity columns, which come with their
+     *     column);</li>
+     *     <li>tables in foreign key order, with their indexes and triggers as their own DDL writes them; tables that refer to
+     *     each other in a cycle without their foreign keys, then the foreign keys (as {@link DBStructUtils#generateTableListDDL});
+     *     not the container tables of materialized views, which come with the materialized view, nor nested tables;</li>
+     *     <li>package specifications, standalone procedures and functions, views and materialized views, each after the ones of
+     *     this schema it uses as the server records it ({@code ALL_DEPENDENCIES}), otherwise PL/SQL first: Oracle creates
+     *     PL/SQL that uses a missing object with compilation errors and compiles it again when it is used, but refuses a
+     *     materialized view (and a view without {@code FORCE}) on a missing object;</li>
+     *     <li>type bodies and package bodies, which may use everything above;</li>
+     *     <li>schema and database triggers, last, so that a trigger on the schema's DDL does not fire while the script runs.</li>
+     * </ol>
+     * Each object's text is the text of its own DDL (as its DDL tab shows it). An object whose DDL can't be read is written
+     * as a comment line with the error, and the rest goes on.
+     */
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
@@ -682,11 +713,34 @@ public class OracleSchema extends OracleGlobalObject implements
         cacheStructure(monitor, DBSObjectContainer.STRUCT_ALL);
         monitor.done();
 
-        Collection<OracleDataType> dataTypes = getDataTypes(monitor);
+        Map<String, List<String>> dependencies = readObjectDependencies(monitor);
+
+        // PUBLIC's synonyms are the public synonyms of every schema, not objects of this one
+        if (!monitor.isCanceled() && !isPublic()) {
+            Collection<OracleSynonym> synonyms = readSchemaDDLPart(sql, "Synonyms", () -> getSynonyms(monitor));
+            if (synonyms != null) {
+                monitor.beginTask("Load synonyms", synonyms.size());
+                for (OracleSynonym synonym : synonyms) {
+                    OracleUtils.addDDLLine(sql, synonym.getCreateStatement(), dialect);
+                    monitor.worked(1);
+                    if (monitor.isCanceled()) {
+                        break;
+                    }
+                }
+                monitor.done();
+            }
+        }
+
+        List<OracleDataType> dataTypes = new ArrayList<>();
         if (!monitor.isCanceled()) {
+            List<OracleDataType> typesInOrder = readSchemaDDLPart(sql, "Types", () -> getDataTypesInCreateOrder(monitor, dependencies));
+            if (typesInOrder != null) {
+                dataTypes = typesInOrder;
+            }
             monitor.beginTask("Load data types", dataTypes.size());
             for (OracleDataType dataType : dataTypes) {
-                OracleUtils.addDDLLine(sql, dataType.getObjectDefinitionText(monitor, options), dialect);
+                monitor.subTask(dataType.getName());
+                addObjectDDL(sql, "Type", dataType, () -> dataType.getObjectDefinitionText(monitor, options), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -696,16 +750,84 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         if (!monitor.isCanceled()) {
-            List<OracleTableBase> tablesOrViews = getTableCache().getAllObjects(monitor, this);
-            monitor.beginTask("Read tables DDL", tablesOrViews.size());
-            for (OracleTableBase tableBase : tablesOrViews) {
-                monitor.worked(1);
-                if (tableBase instanceof OracleTable && ((OracleTable) tableBase).isNested()) {
-                    // To avoid java.sql.SQLException: ORA-31603
-                    continue;
+            Collection<OracleSequence> sequences = readSchemaDDLPart(sql, "Sequences", () -> getSequences(monitor));
+            if (sequences != null) {
+                monitor.beginTask("Load sequences", sequences.size());
+                for (OracleSequence sequence : sequences) {
+                    if (sequence.getIdentityOf() != null) {
+                        // Made by its identity column: created here too, the column would make a second one
+                        continue;
+                    }
+                    monitor.subTask(sequence.getName());
+                    addObjectDDL(sql, "Sequence", sequence, () -> sequence.getObjectDefinitionText(monitor, options), dialect);
+                    monitor.worked(1);
+                    if (monitor.isCanceled()) {
+                        break;
+                    }
                 }
-                monitor.subTask("Load table '" + tableBase.getName() + "' DDL");
-                OracleUtils.addDDLLine(sql, tableBase.getDDL(monitor, OracleDDLFormat.getCurrentFormat(getDataSource()), options), dialect);
+                monitor.done();
+            }
+        }
+
+        // Package specifications, standalone routines, views and materialized views, written together after the tables
+        Map<String, DBSObject> sourceObjects = new LinkedHashMap<>();
+        if (!monitor.isCanceled()) {
+            List<OracleTableBase> tablesOrViews = readSchemaDDLPart(sql, "Tables", () -> getTableCache().getAllObjects(monitor, this));
+            if (tablesOrViews != null) {
+                Set<String> materializedViewNames = new HashSet<>();
+                for (OracleTableBase tableBase : tablesOrViews) {
+                    if (tableBase instanceof OracleMaterializedView) {
+                        materializedViewNames.add(tableBase.getName());
+                    }
+                }
+                List<OracleTableBase> tables = new ArrayList<>();
+                List<OracleTableBase> views = new ArrayList<>();
+                for (OracleTableBase tableBase : tablesOrViews) {
+                    if (tableBase instanceof OracleView || tableBase instanceof OracleMaterializedView) {
+                        views.add(tableBase);
+                    } else if (tableBase instanceof OracleTable table && table.isNested()) {
+                        // Created by its column of a collection type (and ORA-31603 to DBMS_METADATA)
+                    } else if (!materializedViewNames.contains(tableBase.getName())) {
+                        // A materialized view's container table has its name and comes with it
+                        tables.add(tableBase);
+                    }
+                }
+                addTablesDDL(monitor, sql, tables, options, dialect);
+                for (OracleTableBase view : views) {
+                    sourceObjects.put(view.getName(), view);
+                }
+            }
+        }
+        if (!monitor.isCanceled()) {
+            // In the default order (no dependencies read) PL/SQL comes before the views: see the method comment
+            Map<String, DBSObject> plsqlObjects = new LinkedHashMap<>();
+            Collection<OraclePackage> packages = readSchemaDDLPart(sql, "Packages", () -> getPackages(monitor));
+            if (packages != null) {
+                for (OraclePackage oraclePackage : packages) {
+                    plsqlObjects.put(oraclePackage.getName(), oraclePackage);
+                }
+            }
+            Collection<OracleProcedureStandalone> procedures = readSchemaDDLPart(sql, "Procedures", () -> getProcedures(monitor));
+            if (procedures != null) {
+                for (OracleProcedureStandalone procedure : procedures) {
+                    plsqlObjects.put(procedure.getName(), procedure);
+                }
+            }
+            plsqlObjects.putAll(sourceObjects);
+            sourceObjects = plsqlObjects;
+        }
+
+        if (!monitor.isCanceled()) {
+            List<DBSObject> objectsInOrder = new ArrayList<>();
+            Set<String> visited = new HashSet<>();
+            for (String name : sourceObjects.keySet()) {
+                addInCreateOrder(name, sourceObjects, dependencies, visited, objectsInOrder);
+            }
+            monitor.beginTask("Load packages, procedures and views", objectsInOrder.size());
+            for (DBSObject object : objectsInOrder) {
+                monitor.subTask(object.getName());
+                addObjectDDL(sql, getSourceObjectKind(object), object, () -> ((DBPScriptObject) object).getObjectDefinitionText(monitor, options), dialect);
+                monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
                 }
@@ -714,11 +836,10 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         if (!monitor.isCanceled()) {
-            Collection<OracleProcedureStandalone> procedures = getProcedures(monitor);
-            monitor.beginTask("Load procedures", procedures.size());
-            for (OracleProcedureStandalone procedure : procedures) {
-                monitor.subTask(procedure.getName());
-                OracleUtils.addDDLLine(sql, procedure.getObjectDefinitionText(monitor, options), dialect);
+            monitor.beginTask("Load type bodies", dataTypes.size());
+            for (OracleDataType dataType : dataTypes) {
+                monitor.subTask(dataType.getName());
+                addObjectDDL(sql, "Type body", dataType, () -> dataType.getExtendedDefinitionText(monitor), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -728,11 +849,16 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         if (!monitor.isCanceled()) {
-            Collection<OracleSchemaTrigger> triggers = getTriggers(monitor);
-            monitor.beginTask("Load triggers", triggers.size());
-            for (OracleSchemaTrigger trigger : triggers) {
-                monitor.subTask(trigger.getName());
-                OracleUtils.addDDLLine(sql, trigger.getObjectDefinitionText(monitor, options), dialect);
+            List<OraclePackage> packages = new ArrayList<>();
+            for (DBSObject object : sourceObjects.values()) {
+                if (object instanceof OraclePackage oraclePackage) {
+                    packages.add(oraclePackage);
+                }
+            }
+            monitor.beginTask("Load package bodies", packages.size());
+            for (OraclePackage oraclePackage : packages) {
+                monitor.subTask(oraclePackage.getName());
+                addObjectDDL(sql, "Package body", oraclePackage, () -> oraclePackage.getExtendedDefinitionText(monitor), dialect);
                 monitor.worked(1);
                 if (monitor.isCanceled()) {
                     break;
@@ -742,20 +868,207 @@ public class OracleSchema extends OracleGlobalObject implements
         }
 
         if (!monitor.isCanceled()) {
-            Collection<OracleSequence> sequences = getSequences(monitor);
-            monitor.beginTask("Load sequences", sequences.size());
-            for (OracleSequence sequence : sequences) {
-                monitor.subTask(sequence.getName());
-                OracleUtils.addDDLLine(sql, sequence.getObjectDefinitionText(monitor, options), dialect);
-                monitor.worked(1);
-                if (monitor.isCanceled()) {
-                    break;
+            Collection<OracleSchemaTrigger> triggers = readSchemaDDLPart(sql, "Triggers", () -> getTriggers(monitor));
+            if (triggers != null) {
+                monitor.beginTask("Load triggers", triggers.size());
+                for (OracleSchemaTrigger trigger : triggers) {
+                    monitor.subTask(trigger.getName());
+                    addObjectDDL(sql, "Trigger", trigger, () -> trigger.getObjectDefinitionText(monitor, options), dialect);
+                    monitor.worked(1);
+                    if (monitor.isCanceled()) {
+                        break;
+                    }
                 }
+                monitor.done();
             }
-            monitor.done();
         }
 
         return sql.toString();
+    }
+
+    /**
+     * The tables of the schema DDL: the tables in foreign key order, then the tables that refer to each other in a cycle,
+     * without their foreign keys and then only their foreign keys (all of each table's DDL if the options keep foreign keys in
+     * the CREATE TABLE statement), as {@link DBStructUtils#generateTableListDDL} writes a table list.
+     */
+    private void addTablesDDL(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull StringBuilder sql,
+        @NotNull List<OracleTableBase> tables,
+        @NotNull Map<String, Object> options,
+        @NotNull SQLDialect dialect
+    ) throws DBException {
+        List<OracleTableBase> orderedTables = new ArrayList<>();
+        List<OracleTableBase> cyclicTables = new ArrayList<>();
+        try {
+            DBStructUtils.sortTableList(monitor, tables, orderedTables, cyclicTables, new ArrayList<>());
+        } catch (DBException e) {
+            if (e instanceof DBInterruptedException) {
+                throw e;
+            }
+            // The tables' own DDL reads the same and shows the error; they keep the navigator's order
+            log.debug("Can't sort the tables of schema " + getName(), e);
+            orderedTables = tables;
+            cyclicTables = new ArrayList<>();
+        }
+        OracleDDLFormat ddlFormat = OracleDDLFormat.getCurrentFormat(getDataSource());
+        Map<String, Object> optionsNoFK = new HashMap<>(options);
+        Map<String, Object> optionsOnlyFK = new HashMap<>(options);
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS, true)) {
+            optionsNoFK.put(DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS, true);
+            optionsOnlyFK.put(DBPScriptObject.OPTION_DDL_ONLY_FOREIGN_KEYS, true);
+        } else {
+            orderedTables.addAll(cyclicTables);
+            cyclicTables.clear();
+        }
+        monitor.beginTask("Read tables DDL", orderedTables.size() + cyclicTables.size() * 2);
+        for (OracleTableBase table : orderedTables) {
+            monitor.subTask("Load table '" + table.getName() + "' DDL");
+            addObjectDDL(sql, "Table", table, () -> table.getDDL(monitor, ddlFormat, options), dialect);
+            monitor.worked(1);
+            if (monitor.isCanceled()) {
+                break;
+            }
+        }
+        for (OracleTableBase table : cyclicTables) {
+            if (monitor.isCanceled()) {
+                break;
+            }
+            monitor.subTask("Load table '" + table.getName() + "' DDL");
+            addObjectDDL(sql, "Table", table, () -> table.getDDL(monitor, ddlFormat, optionsNoFK), dialect);
+            monitor.worked(1);
+        }
+        for (OracleTableBase table : cyclicTables) {
+            if (monitor.isCanceled()) {
+                break;
+            }
+            monitor.subTask("Load table '" + table.getName() + "' foreign keys");
+            addObjectDDL(sql, "Foreign keys of table", table, () -> table.getDDL(monitor, ddlFormat, optionsOnlyFK), dialect);
+            monitor.worked(1);
+        }
+        monitor.done();
+    }
+
+    /**
+     * The schema's own types (not the predefined ones), each after the types of this schema it uses, otherwise in the
+     * navigator's order. Types that use each other (through {@code REF}) need an incomplete type first: the cycle is cut.
+     */
+    @NotNull
+    private List<OracleDataType> getDataTypesInCreateOrder(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull Map<String, List<String>> dependencies
+    ) throws DBException {
+        Map<String, OracleDataType> types = new LinkedHashMap<>();
+        for (OracleDataType dataType : getDataTypes(monitor)) {
+            if (!dataType.isPredefined()) {
+                types.put(dataType.getName(), dataType);
+            }
+        }
+        List<OracleDataType> ordered = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        for (String name : types.keySet()) {
+            addInCreateOrder(name, types, dependencies, visited, ordered);
+        }
+        return ordered;
+    }
+
+    /**
+     * The objects of this schema each object of this schema uses, by name, as the server records them: types, tables, views,
+     * sequences, synonyms, procedures, functions and packages share one namespace, and a view on a materialized view records
+     * its container table, which has the materialized view's name. The bodies are left out: they come after every
+     * specification. Empty, with a warning, if the dependencies can't be read: the DDL is still complete, in the default order.
+     */
+    @NotNull
+    private Map<String, List<String>> readObjectDependencies(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        Map<String, List<String>> dependencies = new HashMap<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read schema object dependencies")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT NAME, REFERENCED_NAME FROM " + OracleUtils.getAdminAllViewPrefix(monitor, getDataSource(), "DEPENDENCIES") +
+                "\nWHERE OWNER = ? AND REFERENCED_OWNER = ? AND REFERENCED_LINK_NAME IS NULL" +
+                "\nAND TYPE NOT IN ('PACKAGE BODY', 'TYPE BODY') AND REFERENCED_TYPE NOT IN ('PACKAGE BODY', 'TYPE BODY')")) {
+                dbStat.setString(1, getName());
+                dbStat.setString(2, getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        String name = dbResult.getString(1);
+                        String referencedName = dbResult.getString(2);
+                        if (name != null && referencedName != null && !name.equals(referencedName)) {
+                            dependencies.computeIfAbsent(name, key -> new ArrayList<>()).add(referencedName);
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            log.warn("Can't read the dependencies of the objects of schema " + getName(), e);
+        }
+        return dependencies;
+    }
+
+    /**
+     * Adds the object after the objects it depends on (depth first). Dependencies outside {@code objects} are ignored; a cycle
+     * is cut where it closes, so each object is added once.
+     */
+    private static <K, T> void addInCreateOrder(
+        @NotNull K key,
+        @NotNull Map<K, ? extends T> objects,
+        @NotNull Map<K, List<K>> dependencies,
+        @NotNull Set<K> visited,
+        @NotNull List<T> ordered
+    ) {
+        T object = objects.get(key);
+        if (object == null || !visited.add(key)) {
+            return;
+        }
+        for (K dependency : dependencies.getOrDefault(key, Collections.emptyList())) {
+            addInCreateOrder(dependency, objects, dependencies, visited, ordered);
+        }
+        ordered.add(object);
+    }
+
+    /**
+     * Reads a part of the schema DDL. A read error other than a cancel is written in its place as a comment line, and
+     * {@code null} is returned: the schema DDL goes on with the other parts.
+     */
+    @Nullable
+    private <T> T readSchemaDDLPart(@NotNull StringBuilder sql, @NotNull String part, @NotNull SchemaDDLReader<T> reader) throws DBException {
+        try {
+            return reader.read();
+        } catch (DBException e) {
+            if (e instanceof DBInterruptedException) {
+                throw e;
+            }
+            log.debug("Can't read " + part + " of the DDL of schema " + getName(), e);
+            OracleUtils.addDDLLine(sql, OracleUtils.makeReadErrorComment(getDataSource(), part, e), getDataSource().getSQLDialect());
+            return null;
+        }
+    }
+
+    private void addObjectDDL(
+        @NotNull StringBuilder sql,
+        @NotNull String kind,
+        @NotNull DBSObject object,
+        @NotNull SchemaDDLReader<String> reader,
+        @NotNull SQLDialect dialect
+    ) throws DBException {
+        String part = kind + " " + DBUtils.getObjectFullName(object, DBPEvaluationContext.DDL);
+        OracleUtils.addDDLLine(sql, readSchemaDDLPart(sql, part, reader), dialect);
+    }
+
+    @NotNull
+    private static String getSourceObjectKind(@NotNull DBSObject object) {
+        if (object instanceof OraclePackage) {
+            return "Package";
+        } else if (object instanceof OracleProcedureStandalone procedure) {
+            return procedure.getProcedureType() == DBSProcedureType.FUNCTION ? "Function" : "Procedure";
+        } else if (object instanceof OracleMaterializedView) {
+            return "Materialized view";
+        }
+        return "View";
+    }
+
+    @FunctionalInterface
+    private interface SchemaDDLReader<T> {
+        T read() throws DBException;
     }
 
 
