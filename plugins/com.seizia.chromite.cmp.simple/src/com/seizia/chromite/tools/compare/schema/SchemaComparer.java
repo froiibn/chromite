@@ -49,6 +49,7 @@ import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
@@ -78,6 +79,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -101,7 +103,9 @@ import java.util.regex.Pattern;
  *     속성을 쓴다.
  *     테이블의 열·키·외래 키·인덱스·트리거는 모델 API로 읽는다({@link DBSEntity#getAttributes} 등, 테이블 디자이너와 같음).</li>
  *     <li>짝짓기: 이름이 같은 것, 남은 것 중 대소문자만 다른 것(다른 종류 DB: PostgreSQL {@code users} ↔ Oracle {@code USERS}).
- *     오버로드된 루틴은 인자 목록을 붙인 이름({@link DBPOverloadedObject})으로 짝짓는다. 외래 키는 이름보다 정의(열 → 참조 테이블(열))로,
+ *     오버로드된 루틴은 인자 목록을 붙인 이름({@link DBPOverloadedObject})으로 짝짓는다. 원본 인자 형식의 스키마는 정의처럼 대상 이름으로
+ *     바꾸고({@link #getMatchKey}), 남은 것은 따옴표를 빼고 다시 짝짓는다(PostgreSQL은 형식 이름에 따옴표를 붙이기도 안 붙이기도 한다).
+ *     외래 키는 이름보다 정의(열 → 참조 테이블(열))로,
  *     인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다. 이름은 DB가 자동으로 붙이는 경우가 많기 때문이다(SQL Server {@code PK__…}).
  *     기본 키는 테이블에 하나라 이름을 보지 않고 열만 비교한다.</li>
  *     <li>열 비교: 형식은 대상 DB의 형식으로 바꾼 원본 형식(데이터 옮기기와 같은 {@link DBStructUtils#mapTargetDataType})과 대상 형식을
@@ -147,6 +151,12 @@ import java.util.regex.Pattern;
  * - 2026-12-20 시퀀스의 증가값·최솟값·최댓값 밖의 옵션(드라이버가 바꿀 수 있는 속성)도 비교함. 전에는 캐시·순환·순서와 Oracle
  *   {@code KEEP}·{@code SCALE}·{@code SESSION}만 다른 시퀀스가 같다고 나와 스크립트가 그대로 두었다 (결함 559,
  *   docs/chromite/schema-compare.md "시퀀스 옵션")
+ * - 2026-12-20 {@link #getDefinitionTypeNames}: 시퀀스의 형식과 루틴의 매개변수·반환 형식 중 스키마에 속한 것. 스크립트가 대상에 없는
+ *   형식을 쓰는 시퀀스·루틴을 빼는 데 쓴다. 전에는 그 정의가 그대로 들어가 SQL Server에서 243·2715로 멈췄다 (결함 570,
+ *   docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 루틴을 짝짓는 이름의 인자 형식에서 원본 스키마를 대상 이름으로 바꾸고({@link #getMatchKey}), 남은 것은 따옴표 없이 다시 짝지음.
+ *   전에는 PostgreSQL {@code s1} → {@code s2} 스크립트가 만든 {@code f_a(s2.dom)}이 다시 비교해도 원본의 {@code f_a(s1.dom)}과 짝이 되지 않아
+ *   "원본에만"·"대상에만"으로 남았다 (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
  */
 public final class SchemaComparer {
 
@@ -177,6 +187,11 @@ public final class SchemaComparer {
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
      */
     private static final List<String> SEQUENCE_COLUMN_PROPERTIES = List.of("identityOf"); //$NON-NLS-1$
+    /**
+     * Sequence property of the drivers that says the sequence's type as its definition names it ({@code AS <type>}: SQL
+     * Server, PostgreSQL).
+     */
+    private static final List<String> SEQUENCE_TYPE_PROPERTIES = List.of("dataType"); //$NON-NLS-1$
     /**
      * Sequence properties of the drivers that say where the sequence's values are, not how it makes them: the current
      * value (Oracle {@code LAST_NUMBER}, which its DDL writes as {@code START WITH}; PostgreSQL {@code last_value}) and the
@@ -263,8 +278,11 @@ public final class SchemaComparer {
         List<SchemaCompareItem> items = new ArrayList<>();
         for (SchemaCompareItem.Kind kind : List.of(SchemaCompareItem.Kind.TABLE, SchemaCompareItem.Kind.VIEW,
             SchemaCompareItem.Kind.ROUTINE, SchemaCompareItem.Kind.SEQUENCE)) {
+            Set<DBSObject> sources = Collections.newSetFromMap(new IdentityHashMap<>());
+            sources.addAll(sourceObjects.get(kind));
+            Function<DBSObject, String> key = o -> getMatchKey(o, sources.contains(o));
             List<Pair<DBSObject>> pairs = match(sourceObjects.get(kind), targetObjects.get(kind),
-                List.of(SchemaComparer::getObjectKey, o -> getObjectKey(o).toLowerCase(Locale.ROOT)));
+                List.of(key, o -> key.apply(o).toLowerCase(Locale.ROOT), o -> stripQuotes(key.apply(o).toLowerCase(Locale.ROOT))));
             for (Pair<DBSObject> pair : pairs) {
                 if (monitor.isCanceled()) {
                     break;
@@ -377,6 +395,39 @@ public final class SchemaComparer {
             return overloaded.getOverloadedName();
         }
         return object.getName();
+    }
+
+    /**
+     * The key ({@link #getObjectKey}) a top-level object is matched by. A source routine's argument types get the target's
+     * schema names, as its definition does: PostgreSQL {@code f(s1.dom)} of {@code s1} is {@code f(s2.dom)} once the
+     * script has made it in {@code s2}.
+     */
+    @NotNull
+    private String getMatchKey(@NotNull DBSObject object, boolean source) {
+        String key = getObjectKey(object);
+        return source && object instanceof DBPOverloadedObject ? nameMapper.remap(key) : key;
+    }
+
+    /**
+     * A key without the target dialect's identifier quotes: PostgreSQL quotes a type name in a routine's key once the
+     * connection has read its types (they become keywords of its dialect), so one connection may write {@code f(s2."dom")}
+     * where another writes {@code f(s2.dom)}.
+     */
+    @NotNull
+    private String stripQuotes(@NotNull String key) {
+        String result = key;
+        DBPDataSource dataSource = target.getDataSource();
+        String[][] quotes = dataSource == null ? null : dataSource.getSQLDialect().getIdentifierQuoteStrings();
+        if (quotes != null) {
+            for (String[] pair : quotes) {
+                for (String quote : pair) {
+                    if (!CommonUtils.isEmpty(quote)) {
+                        result = result.replace(quote, ""); //$NON-NLS-1$
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -685,13 +736,62 @@ public final class SchemaComparer {
      */
     @Nullable
     static String getSchemaTypeName(@NotNull DBSEntityAttribute column) {
-        DBPDataSource dataSource = column.getDataSource();
-        if (dataSource == null || !(column instanceof DBSTypedObjectEx typed)
-            || !(typed.getDataType() instanceof DBPQualifiedObject qualified)) {
+        return column instanceof DBSTypedObjectEx typed ? getSchemaTypeName(column.getDataSource(), typed.getDataType()) : null;
+    }
+
+    /**
+     * The SQL name of a data type when it belongs to a schema, as {@link #getSchemaTypeName(DBSEntityAttribute)} says it.
+     */
+    @Nullable
+    private static String getSchemaTypeName(@Nullable DBPDataSource dataSource, @Nullable DBSDataType type) {
+        if (dataSource == null || !(type instanceof DBPQualifiedObject qualified)) {
             return null;
         }
         String name = qualified.getFullyQualifiedName(DBPEvaluationContext.DDL);
-        return name.endsWith(dataSource.getSQLDialect().getStructSeparator() + DBUtils.getQuotedIdentifier(typed.getDataType())) ? name : null;
+        return name.endsWith(dataSource.getSQLDialect().getStructSeparator() + DBUtils.getQuotedIdentifier(type)) ? name : null;
+    }
+
+    /**
+     * The types of a schema ({@link #getSchemaTypeName}) that a routine or sequence definition names, as the model knows
+     * them: a routine's parameter and return types, a sequence's type ({@link #SEQUENCE_TYPE_PROPERTIES}: its text, a type
+     * of a schema written with the schema). Empty for other objects. A type named only in a routine's body (a variable, a
+     * cast) is not known here.
+     */
+    @NotNull
+    static Set<String> getDefinitionTypeNames(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        Set<String> names = new LinkedHashSet<>();
+        DBPDataSource dataSource = object.getDataSource();
+        if (dataSource == null) {
+            return names;
+        }
+        if (object instanceof DBSSequence) {
+            addSchemaTypeName(names, dataSource, readProperty(monitor, object, SEQUENCE_TYPE_PROPERTIES));
+        } else if (object instanceof DBSProcedure procedure) {
+            for (DBSProcedureParameter parameter : CommonUtils.safeCollection(procedure.getParameters(monitor))) {
+                addSchemaTypeName(names, dataSource, parameter.getParameterType());
+            }
+            addSchemaTypeName(names, dataSource, procedure.getReturnType(monitor));
+        }
+        return names;
+    }
+
+    private static void addSchemaTypeName(@NotNull Set<String> names, @NotNull DBPDataSource dataSource, @Nullable Object type) {
+        String name = null;
+        if (type instanceof DBSDataType dataType) {
+            name = getSchemaTypeName(dataSource, dataType);
+        } else if (type instanceof DBSTypedObjectEx typed) {
+            name = getSchemaTypeName(dataSource, typed.getDataType());
+        } else if (type instanceof String text) {
+            // The type as the definition writes it: a system type has no schema, a type of a schema is written with it
+            SQLDialect dialect = dataSource.getSQLDialect();
+            String plain = SQLUtils.stripColumnTypeModifiers(text).trim();
+            if (SQLUtils.splitFullIdentifier(plain, dialect.getStructSeparator(), dialect.getIdentifierQuoteStrings()).length > 1) {
+                name = plain;
+            }
+        }
+        if (name != null) {
+            names.add(name);
+        }
     }
 
     /**
