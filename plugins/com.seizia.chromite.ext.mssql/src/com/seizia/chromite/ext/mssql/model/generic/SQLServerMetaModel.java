@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mssql.model.SQLServerObjectType;
 import com.seizia.chromite.ext.mssql.model.ServerType;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
@@ -47,7 +48,9 @@ import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +75,9 @@ import java.util.Map;
  *   정렬 규칙이 없어 테이블 DDL이 {@code COLLATE}를 빠뜨렸다(결함 551, docs/chromite/model-fixes.md "일반 SQL Server 모델의 열 길이와 정렬 규칙")
  * - 2026-12-20 Chromite: 드라이버 형식 목록을 {@link SQLServerGenericDataType}으로 만듦({@link #createDataTypeCache}). {@code nchar}가 문자열 형식이
  *   되어 테이블 DDL이 길이를 쓴다(결함 556, docs/chromite/model-fixes.md "일반 SQL Server 모델의 nchar 길이")
+ * - 2026-12-20 Chromite: SQL Server(2005 이상) 스키마의 루틴을 카탈로그의 종류로 읽음({@link #loadRoutines}). JDBC 루틴 메타데이터가 모든 루틴을
+ *   SQL_PT_FUNCTION으로 주어 프로시저까지 테이블 반환 함수였다. 루틴 매개변수의 nchar·nvarchar 길이를 글자 수로, 사용자 정의 형식을
+ *   {@code 스키마.형식}으로 고침({@link #completeParameters}) (결함 558, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 종류와 매개변수")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -178,8 +184,135 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, dataSource);
             }
+        } else if (container.getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
+            && container.getSchema() != null) {
+            loadRoutines(monitor, container);
         } else {
             super.loadProcedures(monitor, container);
+        }
+    }
+
+    /**
+     * The routines of a SQL Server schema, of the kind the catalog gives them (sys.all_objects.type). The JDBC routine
+     * metadata of SQL Server (sp_stored_procedures, behind getProcedures and getFunctions) reports every routine as
+     * SQL_PT_FUNCTION, so the generic reading made every procedure a function returning a table. These are the routines
+     * that procedure lists (SQL and CLR procedures, scalar and table-valued SQL functions; the system routines in the sys
+     * schema) under the unique names it gives them (name;1 for a SQL procedure, name;0 for the others).
+     */
+    private void loadRoutines(@NotNull DBRProgressMonitor monitor, @NotNull GenericObjectContainer container) throws DBException {
+        GenericDataSource dataSource = container.getDataSource();
+        GenericCatalog catalog = container.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Load routines")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT o.name, o.type\n" +
+                    "FROM " + systemSchema + ".all_objects o\n" +
+                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                    "WHERE s.name=? AND o.type IN ('P', 'PC', 'FN', 'IF', 'TF')\n" +
+                    "ORDER BY o.name")) {
+                dbStat.setString(1, container.getSchema().getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        if (monitor.isCanceled()) {
+                            break;
+                        }
+                        String name = JDBCUtils.safeGetString(dbResult, 1);
+                        SQLServerObjectType type = SQLServerObjectType.valueOf(CommonUtils.notEmpty(JDBCUtils.safeGetStringTrimmed(dbResult, 2)));
+                        if (CommonUtils.isEmpty(name) || container.hasProcedure(name)) {
+                            continue;
+                        }
+                        DBSProcedureType procedureType = type == SQLServerObjectType.P || type == SQLServerObjectType.PC
+                            ? DBSProcedureType.PROCEDURE : DBSProcedureType.FUNCTION;
+                        GenericFunctionResultType resultType = switch (type) {
+                            case FN -> GenericFunctionResultType.NO_TABLE;
+                            case IF, TF -> GenericFunctionResultType.TABLE;
+                            default -> null;
+                        };
+                        container.addProcedure(createProcedureImpl(
+                            container,
+                            name,
+                            name + (type == SQLServerObjectType.P ? ";1" : ";0"),
+                            null,
+                            procedureType,
+                            resultType));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
+        }
+    }
+
+    /**
+     * Completes the parameters JDBC procedure metadata (sp_sproc_columns) gives for a SQL Server routine: the length of an
+     * nchar or nvarchar parameter there is in bytes (nvarchar(12) is 24), and a user-defined type is named without its
+     * schema. The length becomes the number of characters, as the dedicated model and the table columns show it; the JDBC
+     * type tells the unit, so an alias type of nchar is counted the same way. A (max) parameter, the largest int there,
+     * keeps it. A user type is named {@code schema.type}, as the dedicated
+     * model names it and as a variable of it is declared (SQL Server looks an unqualified type name up in dbo only);
+     * its schema is read from the catalog (SQL Server 2005 and later) only for a routine that has such a parameter.
+     */
+    void completeParameters(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericProcedure procedure,
+        @NotNull Collection<GenericProcedureParameter> parameters
+    ) throws DBException {
+        GenericDataSource dataSource = procedure.getDataSource();
+        if (getServerType() != ServerType.SQL_SERVER || parameters.isEmpty()) {
+            return;
+        }
+        for (GenericProcedureParameter parameter : parameters) {
+            long length = parameter.getMaxLength();
+            int typeID = parameter.getTypeID();
+            if ((typeID == Types.NCHAR || typeID == Types.NVARCHAR) && length > 0 && length < Integer.MAX_VALUE) {
+                // Two bytes a character (UCS-2), as SQLServerUtils.getDisplayMaxLength counts them
+                parameter.setMaxLength(length / 2);
+            }
+        }
+        if (!dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
+            || !(dataSource instanceof SQLServerGenericDataSource sqlServerDataSource) || procedure.getSchema() == null) {
+            return;
+        }
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, procedure, "Read parameter types")) {
+            boolean userTypes = false;
+            for (GenericProcedureParameter parameter : parameters) {
+                if (!CommonUtils.isEmpty(parameter.getTypeName()) && !sqlServerDataSource.isSystemTypeName(session, parameter.getTypeName())) {
+                    userTypes = true;
+                    break;
+                }
+            }
+            if (!userTypes) {
+                return;
+            }
+            GenericCatalog catalog = procedure.getCatalog();
+            String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+            Map<Integer, String> typeSchemas = new HashMap<>();
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT p.parameter_id, ts.name\n" +
+                    "FROM " + systemSchema + ".parameters p\n" +
+                    "JOIN " + systemSchema + ".objects o ON o.object_id = p.object_id\n" +
+                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                    "JOIN " + systemSchema + ".types t ON t.user_type_id = p.user_type_id\n" +
+                    "JOIN " + systemSchema + ".schemas ts ON ts.schema_id = t.schema_id\n" +
+                    "WHERE s.name=? AND o.name=? AND t.is_user_defined = 1")) {
+                dbStat.setString(1, procedure.getSchema().getName());
+                dbStat.setString(2, procedure.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        typeSchemas.put(dbResult.getInt(1), dbResult.getString(2));
+                    }
+                }
+            }
+            for (GenericProcedureParameter parameter : parameters) {
+                // JDBC ORDINAL_POSITION is sys.parameters.parameter_id (0 for a function's result)
+                String typeSchema = typeSchemas.get(parameter.getOrdinalPosition());
+                if (typeSchema != null && !CommonUtils.isEmpty(parameter.getTypeName())) {
+                    // The type name as read, as in a table column's DDL (SQLServerGenericTableColumn.getUserTypeSqlName)
+                    parameter.setTypeName(DBUtils.getQuotedIdentifier(dataSource, typeSchema) + "." + parameter.getTypeName());
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
         }
     }
 
