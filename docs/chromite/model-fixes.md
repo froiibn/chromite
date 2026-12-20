@@ -768,6 +768,28 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 확인: 뷰 2·프로시저 2·함수 2(스칼라, 인라인 테이블)·트리거 2의 DDL 탭이 고치기 전 모두 오류, 고친 뒤 전용 드라이버와 같은 글이다. 뷰 두 개의
   Generate SQL도 글이 나온다. 연결을 끊었다 다시 이은 뒤에도 같다. jTDS·Sybase는 시험하지 못했다(드라이버를 내려받지 않음).
 
+## 일반 SQL Server 모델의 사용자 정의 형식 열 (2026-12-20, 결함 547)
+
+결함 539에서 찾은 것(`chromite/defect-547-mssql-type-names`). 시험: SQL Server 2022, 일반 공급자의 SQL Server 연결(예전 MS 드라이버 항목)과 전용
+드라이버 연결, 사설 작업 공간·설정·데이터 폴더의 앱 사본, 앱 안 시험 에이전트. 시험 DB에는 `dbo.phone`(char(8))과 `sales.phone`(varchar(20)),
+`sales.amount`, `dbo.code`, 그 형식을 쓰는 테이블 두 개와 사용자 정의 형식이 없는 테이블 하나를 두었다.
+
+- 증상: 일반 모델의 테이블 DDL(DDL 탭, Generate SQL ▸ DDL)이 별칭 형식을 `phone`, `amount`처럼 스키마 없이 썼다. 형식만 있는 빈 DB에서
+  `amount`(sales)는 2715로 실패했고, `sales` 스키마의 테이블에서도 `phone`은 오류 없이 `dbo.phone`(char(8)) 열이 되었다.
+- 원인: 이 모델은 열을 JDBC `getColumns`(SQL Server `sp_columns_100`)로 읽는다. 그 `TYPE_NAME`은 형식 이름뿐이고 `SS_UDT_SCHEMA_NAME`은 CLR
+  형식에만 값이 있다. 열 관리자는 이 이름을 그대로 썼다.
+- 고친 것: SQL Server 2005 이상에서 테이블 열의 형식이 서버의 시스템 형식(`sys.types`의 `is_user_defined = 0`, 데이터 소스마다 한 번 읽음)이
+  아니면 그 열의 형식 스키마를 `sys.columns`·`sys.types`·`sys.schemas`에서 읽어 열에 둔다. SQL Server는 시스템 형식 이름으로 사용자 형식을 만들지
+  못하므로(219) 이 판단으로 빠지는 사용자 형식은 없고, 사용자 정의 형식이 없는 테이블은 더 읽지 않는다. DDL의 형식(열 관리자)만 `스키마.형식`을
+  쓰고 길이·정밀도는 붙이지 않는다(별칭 형식의 정의에 있다). 형식 이름은 읽은 그대로 쓴다. 이 모델의 방언은 드라이버의 형식 목록(사용자 형식 포함)을
+  한 번 읽은 뒤부터 그 이름을 형식 키워드로 보아 따옴표를 붙이기 때문이다(아래 "남긴 것"). 열의 형식 이름 속성과 화면(열 목록, 탐색기)은
+  전용 드라이버처럼 이름만 보인다. 디자이너에서 형식 이름을 바꾸면 쓴 그대로 쓴다. 뷰, Sybase, SQL Server 2000은 전과 같다.
+- 확인(만든 글을 앱의 스크립트 파서로 형식만 있는 빈 DB에 실행): DDL 탭 `sales.contact`·`dbo.orders`와 Generate SQL(테이블 세 개)이 고치기 전
+  실패 1·1·3, 고친 뒤 0·0·1이다. 남은 하나는 형식과 관계없는 `sales.plain`의 `nvarchar(max)`가 `nvarchar(8000)`으로 쓰인 2717이며 고치기 전과 같은
+  글이다. 실행 뒤 열마다 원본과 같은 스키마의 형식(`sales.phone`, `dbo.phone`, `sales.amount`, `dbo.code`)이다. 사용자 정의 형식이 없는 테이블의
+  DDL, 전용 드라이버의 DDL, Schema Compare 결과와 스크립트는 고치기 전과 바이트까지 같다. 연결을 끊었다 다시 잇고, 테이블과 데이터베이스를
+  새로 고친 뒤에도 같다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -790,6 +812,11 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - PostgreSQL 기존 열의 정렬 규칙만 바꾸는 변경은 스크립트를 만들지 않는다(upstream 그대로).
 - Altibase·Dameng·DB2·CUBRID 시퀀스의 ALTER도 모든 절을 다시 적는다(위 "Oracle ALTER SEQUENCE"). 그 DB가 바꾸지 않은 절을 거절하는지 확인한 뒤 고친다.
 - Oracle 시퀀스의 Value(마지막 값)는 고칠 수 있게 보이지만 문장이 없다. Oracle 18c 이상 `ALTER SEQUENCE … RESTART START WITH n`으로 넣을 수 있다(새 기능이라 두지 않음).
+- Schema Compare는 열 형식을 화면용 이름(`getFullTypeName`, SQL Server 사용자 정의 형식은 이름만)으로 비교해 `sales.phone`과 `dbo.phone`을 같다고
+  본다. 동기화 스크립트의 새 열은 전용 드라이버에서 형식을 찾지 못해 기본 형식(`varchar(길이)`)이, 일반 모델에서 이름만 쓰인다. 스키마를 바꾸는
+  비교(`sales` → `sales2`)에서는 형식의 스키마도 바꿔야 하므로 비교 모듈(`cmp.simple`)을 함께 고쳐야 한다(결함 547에서 확인).
+- 일반 공급자 SQL Server의 방언은 처음 SQL 글을 칠할 때(`JDBCSQLDialect.getDataTypes`) 드라이버의 형식 목록(현재 DB의 사용자 형식 포함)을 형식
+  키워드로 넣는다. 그 뒤로 형식 이름과 같은 열 이름에 따옴표가 붙어(`[phone]`) 같은 테이블의 DDL이 앞서 연 글에 따라 달라진다(결함 547에서 확인).
 
 ## 변경 이력
 
@@ -832,3 +859,6 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   형식의 SQL 이름이 `스키마.형식`, 그 열에 `COLLATE`를 붙이지 않음. 일반 SQL Server 모델이 뷰·루틴·트리거 소스를 `sys.sql_modules`에서 읽음.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 테이블·테이블 형식·형식·스키마 DDL, 테이블 디자이너 열 추가·변경, 형식 삭제,
   SQL 생성 ▸ CALL, 일반 공급자 SQL Server의 뷰·루틴·트리거 DDL.
+- 2026-12-20 "일반 SQL Server 모델의 사용자 정의 형식 열"(결함 547, `chromite/defect-547-mssql-type-names`): 일반 모델의 테이블 DDL이 사용자 정의 형식을
+  `스키마.형식`으로 씀. "남긴 것"에 Schema Compare의 형식 이름과 일반 SQL Server 방언의 따옴표. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  일반 공급자 SQL Server의 테이블 열 읽기, 테이블 DDL·Generate SQL·새 열 스크립트.

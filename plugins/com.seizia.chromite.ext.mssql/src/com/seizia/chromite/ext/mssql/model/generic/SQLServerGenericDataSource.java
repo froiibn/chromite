@@ -35,6 +35,8 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.PropertyDescriptor;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
@@ -46,14 +48,25 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
+/**
+ * SQL Server (and Sybase) data source of the generic model.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 서버의 시스템 형식 이름({@link #isSystemTypeName})을 한 번 읽어 둠. 열 형식이 그 밖의 이름이면 사용자 정의 형식이고,
+ *   그 열만 형식의 스키마를 찾는다(결함 547, docs/chromite/model-fixes.md "일반 SQL Server 모델의 사용자 정의 형식 열")
+ */
 public class SQLServerGenericDataSource extends GenericDataSource {
 
     private static final Log log = Log.getLog(SQLServerGenericDataSource.class);
 
     private static final String PROP_ENCRYPT_PASS = "ENCRYPT_PASSWORD";
     private boolean hasMetaDataProcedureView = false;
+    // System type names of the server (sys.types), read when a column needs them: SQL Server refuses a user type of such a name
+    private volatile Set<String> systemTypeNames;
 
     public SQLServerGenericDataSource(DBRProgressMonitor monitor, DBPDataSourceContainer container)
         throws DBException
@@ -158,6 +171,26 @@ public class SQLServerGenericDataSource extends GenericDataSource {
      */
     public boolean hasMetaDataProcedureView() {
         return hasMetaDataProcedureView;
+    }
+
+    /**
+     * True for a type name of the server's own types. Any other column type is a user-defined type: JDBC column metadata
+     * names it without its schema, so the column's type schema is read for it alone (SQL Server 2005 and later).
+     */
+    boolean isSystemTypeName(@NotNull JDBCSession session, @NotNull String typeName) throws SQLException {
+        Set<String> names = systemTypeNames;
+        if (names == null) {
+            names = new HashSet<>();
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT name FROM " + SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA + ".types WHERE is_user_defined = 0");
+                 JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    names.add(dbResult.getString(1));
+                }
+            }
+            systemTypeNames = names;
+        }
+        return names.contains(typeName);
     }
 
 }
