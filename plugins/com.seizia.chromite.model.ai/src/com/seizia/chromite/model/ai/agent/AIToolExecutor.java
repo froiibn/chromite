@@ -98,12 +98,16 @@ import java.util.function.Consumer;
  * - 2026-12-21 도구 결과를 엄격한 JSON으로({@link #toStrictJson}): 계획 노드의 NaN 비용·행 수가 맨 {@code NaN}으로 나가 결과가 JSON이 아니었다.
  *   {@link #describe}가 JVM이 만든 프로그래밍 오류의 글("Cannot invoke … because … is null")과 원인의 {@code toString()}뿐인 감싼 예외의 글을
  *   뺌 (결함 648, docs/chromite/ai-agent.md "도구 결과의 JSON과 오류 글")
+ * - 2026-12-21 실행기가 만들거나 다시 쓰는 결과 글(오류 결과와 그에 붙인 도구의 결과, Commit/Roll back 답을 붙인 결과, 잘라 낸 결과)을 도구와
+ *   같은 설정의 Gson 하나({@code RESULT_GSON})로 씀. 기본 Gson이 null 멤버(행의 null 값 포함)를 빼고 {@code ' < > & =}를 유니코드
+ *   이스케이프로 바꿨다 (결함 649, docs/chromite/ai-agent.md "도구 결과의 JSON과 오류 글")
  */
 public final class AIToolExecutor {
 
     private static final Log log = Log.getLog(AIToolExecutor.class);
-    private static final Gson GSON = new Gson();
-    // Writes a tool's result again as the tools write it (AgentJson): no HTML escaping, null members kept
+    // Writes every result text the executor makes or writes again (a strict-JSON rewrite, an error result, a result with the
+    // transaction answer, a cut result, and the sizes the cut measures) as the tools write theirs (AgentJson): no HTML
+    // escaping, null members kept. Another writer here changed the tools' texts and dropped their null members.
     private static final Gson RESULT_GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
 
     /**
@@ -306,7 +310,7 @@ public final class AIToolExecutor {
             json.addProperty("result", result.text());
         }
         json.add(RESULT_TRANSACTIONS_BEFORE_CALL, note);
-        return new AIToolCallResult(result.outcome(), result.access(), GSON.toJson(json));
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
     }
 
     /**
@@ -564,7 +568,7 @@ public final class AIToolExecutor {
                 JsonObject cut = new JsonObject();
                 cut.addProperty("truncatedText", text.substring(0, MAX_RESULT_CHARS));
                 cut.addProperty("note", "Result was cut at " + MAX_RESULT_CHARS + " characters; ask for fewer rows or columns");
-                return withResolution(new AIToolCallResult(outcome, access, GSON.toJson(cut)), resolution);
+                return withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(cut)), resolution);
             }
             return withResolution(new AIToolCallResult(outcome, access, text), resolution);
         }
@@ -579,7 +583,7 @@ public final class AIToolExecutor {
         if (text != null) {
             addPartialResult(json, text);
         }
-        return withResolution(new AIToolCallResult(outcome, access, GSON.toJson(json)), resolution);
+        return withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json)), resolution);
     }
 
     /**
@@ -671,12 +675,12 @@ public final class AIToolExecutor {
             cut.add(path + ": " + kept.size() + " of " + source.size() + " items kept");
             return kept;
         }
-        String text = GSON.toJson(value);
+        String text = RESULT_GSON.toJson(value);
         cut.add(path + ": text cut");
         return new JsonPrimitive(text.substring(0, Math.max(0, Math.min(text.length(), budget))));
     }
 
     private static int length(@NotNull JsonElement value) {
-        return GSON.toJson(value).length();
+        return RESULT_GSON.toJson(value).length();
     }
 }
