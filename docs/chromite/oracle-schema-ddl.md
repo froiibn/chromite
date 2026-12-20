@@ -59,7 +59,8 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
   DDL에서 떼어 내는 옵션을 넣지 않았다(테이블의 DDL 탭과 같은 글을 쓴다).
 - **스키마 트리거는 맨 뒤에.** 스키마의 DDL에 걸리는 트리거(`AFTER CREATE ON 스키마.SCHEMA`)를 먼저 만들면 뒤의 `CREATE`마다 트리거가 실행된다.
 - **옵션.** 테이블 DDL 옵션(DDL 형식, 정규화된 이름, 외래 키를 따로 쓸지)은 그대로 각 개체에 넘긴다. 서로 가리키는 테이블은
-  `DBStructUtils.generateTableListDDL`처럼 외래 키를 따로 쓰는 옵션이 꺼져 있으면 나누지 않는다. Oracle 스키마 DDL은 전부터
+  `DBStructUtils.generateTableListDDL`처럼 외래 키를 따로 쓰는 옵션이 꺼져 있으면 나누지 않는다. 옵션이 없으면 따로 쓰는 것으로 보고, 테이블 DDL도
+  같은 기본값이라 테이블마다 외래 키를 테이블 뒤에 쓴다(결함 555). Oracle 스키마 DDL은 전부터
   `OPTION_INCLUDE_NESTED_OBJECTS`와 관계없이 안의 개체를 썼으므로 그대로 둔다(DDL 탭과 Agent의 DDL 도구 글이 바뀌지 않게).
 - **읽기 오류.** 한 개체를 읽지 못해도 나머지는 쓴다. 오류는 그 개체 자리에 한 줄 주석으로 둔다([table-ddl-read-errors.md](table-ddl-read-errors.md)의
   주석 꼴). 테이블 DDL은 전처럼 `DBMS_METADATA`가 거절하면 딕셔너리 뷰로 만든 DDL을 쓴다.
@@ -71,7 +72,8 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
 - `ON PREBUILT TABLE` 구체화된 뷰: 그 테이블은 구체화된 뷰와 이름이 같아 테이블로 쓰지 않는다.
 - 구체화된 뷰 로그(`MLOG$_…` 테이블)는 테이블로 쓰이고, 로그 자체(`CREATE MATERIALIZED VIEW LOG`)는 쓰지 않는다.
 - DB 링크, Java 원본·클래스, 큐, 작업·스케줄러, 다른 스키마의 테이블에 건 이 스키마의 트리거(그 테이블의 DDL에 나온다)는 쓰지 않는다.
-- 시퀀스 DDL은 `START WITH`를 쓰지 않아(시퀀스의 DDL 탭과 같음) 새 시퀀스는 처음 값에서 시작한다.
+- 시퀀스 DDL은 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로(시퀀스의 DDL 탭과 같음, `DBMS_METADATA`와 같은 값) 새 시퀀스는 원본이 DDL을 만든 때의 값에서
+  이어 간다. `KEEP`·`SCALE`·`SESSION` 절은 쓰지 않는다([model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH").
 - 사용자 머리(`CREATE USER` 뒤의 비밀번호 자리 주석)는 그대로는 실행되지 않는다(비밀번호를 쓰지 않는다). 개체 부분은 이미 있는 사용자에 실행한다.
 - 개체 부분은 그 스키마의 사용자로, 또는 현재 스키마를 그 스키마로 둔 세션(`ALTER SESSION SET CURRENT_SCHEMA`)에서 실행한다. 테이블 DDL의
   트리거(`DBMS_METADATA`)는 `ON` 뒤의 테이블 이름을 만든 사람이 쓴 대로(스키마 없이) 두어, 다른 현재 스키마에서는 ORA-00942로 실패한다. 뷰 질의와
@@ -89,3 +91,5 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 - 2026-12-20 스키마 DDL에 동의어, 형식 본문, 패키지 명세·본문, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀(`ALL_DEPENDENCIES` 의존 순서,
   시퀀스를 테이블 앞에, 외래 키 순서). 구체화된 뷰의 컨테이너 테이블과 IDENTITY 열의 시스템 시퀀스를 쓰지 않음, 읽지 못한 개체와
   읽지 못한 의존·테이블 순서는 주석 한 줄(결함 553)
+- 2026-12-20 시퀀스 DDL이 `START WITH <LAST_NUMBER>`를 씀, 옵션 없는 테이블 DDL도 외래 키를 따로 씀(결함 555): "이 순서로 풀리지 않는 것"의 시퀀스 줄과
+  "옵션"을 고침

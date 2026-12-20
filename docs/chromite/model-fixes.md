@@ -820,6 +820,59 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   실행 결과가 원본과 같다(고치기 전에는 그 열이 `-1`). 기본 정렬 규칙만 있는 테이블의 DDL, 루틴 DDL, 일반 모델의 CALL 글은 고치기 전과 같다
   (제약 이름만 다시 만든 것이라 다름). 정렬 규칙을 바꾼 뒤 테이블을 새로 고치면 새 값을 쓰고, 연결을 끊었다 다시 이어도 같다.
 
+## Oracle 시퀀스 DDL의 START WITH와 테이블 DDL의 외래 키 (2026-12-20, 결함 555)
+
+결함 553(Oracle 스키마 DDL)에서 찾은 두 가지(`chromite/defect-555-oracle-sequence-start-fk-option`, `ext.oracle`만). 시험 서버는 Oracle 26ai Free
+23.26, 시험용 스키마 `CHR_555`(시퀀스 여덟, 외래 키 테이블 넷)와 빈 스키마 `CHR_555B`다.
+
+### Oracle 시퀀스 DDL의 START WITH
+
+- 증상: 시퀀스의 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL, Agent의 DDL 도구, Schema Compare가 만드는 새 시퀀스)에 `START WITH`가 없었다. 그 DDL로
+  다시 만든 시퀀스는 처음 값(MINVALUE, 내림차순은 MAXVALUE)에서 시작해, 데이터를 옮긴 뒤 시퀀스로 넣는 행이 키 중복(ORA-00001)으로 실패했다.
+- 원인: `OracleSequence.buildStatement`(고치기 전 `:213-233`)가 `START WITH`를 쓰지 않았다(upstream도 같음). 모델은 `ALL_SEQUENCES.LAST_NUMBER`를
+  읽어 두지만(Value 속성) DDL에 쓰지 않았다. 또 `getObjectDefinitionText`(고치기 전 `:288-293`)가 처음 만든 글을 객체에 두고 다시 썼다.
+- Oracle의 답: `DBMS_METADATA.GET_DDL('SEQUENCE')`는 모든 시퀀스에 `START WITH <LAST_NUMBER>`를 쓴다(딕셔너리에 처음 `START WITH`는 없다).
+  `LAST_NUMBER`는 아직 내지 않은 값이다(캐시를 쓰면 캐시에 받아 둔 값들 다음: `CACHE 30`인 시퀀스에서 세 번 쓴 뒤 1150). 다 쓴 `NOCYCLE` 시퀀스는
+  `MAXVALUE 3 START WITH 4`인데 23.26은 이 문장을 받고 그 시퀀스는 원본처럼 ORA-08004를 낸다.
+- 고친 것: 데이터베이스에 있는 시퀀스의 CREATE 글에 `START WITH <LAST_NUMBER>`를 `MAXVALUE` 다음에 쓴다(다른 절의 글과 순서는 그대로). 시퀀스는 쓸 때마다
+  값이 바뀌므로 정의를 만들 때마다 같은 딕셔너리 뷰(연결 설정 "항상 DBA 뷰 사용"이면 `DBA_SEQUENCES`)에서 `LAST_NUMBER`를 다시 읽고 Value 속성도 그 값이 된다.
+  글을 두지 않는다. 시퀀스가 지워졌으면 "Sequence … not found" 오류다. 새 시퀀스(관리자의 만들기)는 마지막 값이 없어 전처럼 `START WITH`를 쓰지 않는다.
+  IDENTITY 열의 시스템 시퀀스(`ISEQ$$_n`)의 DDL 탭도 같은 절을 쓴다(그 시퀀스는 열이 만들고, Schema Compare는 비교하지 않는다). 테이블 DDL의
+  IDENTITY 절(`DBMS_METADATA`)은 바뀌지 않는다.
+- 확인: 시퀀스 여덟(`CACHE`·`CYCLE`·`ORDER`, 내림차순, 다 쓴 것, 쓰지 않은 것, `SCALE EXTEND`, `KEEP`, `SESSION`)의 `START WITH`가 `DBMS_METADATA`의 값과
+  모두 같았다. 다른 절의 글은 고치기 전과 같다. Generate SQL ▸ DDL(시퀀스와 테이블)과 Schema Compare 스크립트를 `CHR_555B`에서 실행하면 고치기 전후 모두
+  오류 0이고, 고치기 전에는 시퀀스 여덟의 `LAST_NUMBER`가 처음 값(1, 10, 100)이라 원본 행을 넣은 뒤 `SEQ_PLAIN.NEXTVAL`이 ORA-00001, 고친 뒤에는
+  여덟 모두 원본과 같고 그 행이 들어갔다(`ID` 6). 다른 세션이 `NEXTVAL`을 세 번 쓴 뒤 새로 고치지 않고 연 DDL 탭은 `START WITH 9`였다. 지운 시퀀스의
+  DDL 탭은 "Sequence CHR_555.SEQ_NEW not found"였다. 끊고 다시 연결한 뒤에도 같다.
+
+### Oracle 테이블 DDL의 외래 키 옵션 기본값
+
+- 증상: 옵션 없이 부르는 Oracle 테이블 DDL에 외래 키가 없었다. Schema Compare의 DDL 창(`SchemaComparePanel.readDdl`), 스크립트의 키 이름 판단
+  (`SchemaComparer.readDefinition`), 옵션을 넘기는 스키마 DDL(Agent의 DDL 도구가 스키마에 쓰는 옵션: 안의 개체·주석만)이다. 그래서 Schema Compare
+  스크립트는 외래 키를 이름 없이 만들어 대상이 `SYS_C…`를 붙였고, Agent의 스키마 DDL에는 외래 키가 하나도 없었다.
+- 원인: `OracleUtils.getDDL`이 `OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS`를 두 곳에서 다른 기본값으로 읽었다. `CREATE TABLE` 안에 넣을지
+  (`DBMS_METADATA`의 `REF_CONSTRAINTS`, `:183`)는 기본 true(따로 씀, 안에 넣지 않음)로, 뒤에 따로 쓸지(고치기 전 `:219`)는 기본 false로. 옵션이 없으면
+  두 곳 모두 쓰지 않았다(upstream도 같음). 옵션의 기본값은 따로 쓰는 것이다: SQL 생성기(`SQLGenerator.useSeparateForeignKeys = true`)와
+  `DBStructUtils.generateTableListDDL`(`getOption(…, true)`)이 그렇게 읽는다. 다른 드라이버는 이 옵션을 읽지 않는다(grep).
+- 고친 것: 따로 쓰는 곳도 기본 true로 읽는다. 옵션이 없으면 테이블 다음에 `ALTER TABLE … ADD CONSTRAINT … FOREIGN KEY`가 온다(옵션을 true로 주는 DDL 탭,
+  Generate SQL과 같은 글). 옵션을 false로 주면 전처럼 `CREATE TABLE` 안에 쓴다. 모델 번들(`DBPScriptObject`)은 바꾸지 않았다.
+- 호출하는 곳별 결과(고치기 전 → 고친 뒤):
+
+  | 호출 | 옵션 | 결과 |
+  |---|---|---|
+  | DDL 탭, View DDL, Generate SQL ▸ DDL(`SQLGeneratorDDL`) | 따로 씀 true | 외래 키 있음, 전후 같은 글 |
+  | Schema Compare DDL 창 | 없음 | 외래 키 없음 → 있음 |
+  | Schema Compare 스크립트(키 이름) | 없음 | 외래 키 `SYS_C…`로 만들어짐 → 원본 이름(`T_CHILD_PARENT_FK` 등) |
+  | Agent의 DDL 도구, 테이블 | 테이블 관리자의 DDL(`DBStructUtils.generateTableDDL`) | `OracleUtils.getDDL`을 부르지 않음, 전후 같은 글(외래 키 안에 있음) |
+  | Agent의 DDL 도구, 스키마(`OracleSchema`) | 안의 개체·주석만 | 외래 키 없음 → 테이블마다 뒤에 있음 |
+  | 데이터 옮기기의 대상 테이블(`DatabaseTransferUtils.generateTargetTableDDL`) | 테이블 관리자 | `OracleUtils.getDDL`을 부르지 않음 |
+  | `PostgreTablePartition` | false | Oracle과 무관 |
+
+- 확인: 위 표의 글을 고치기 전후 앱에서 읽어 비교했다. Schema Compare(`CHR_555` → 빈 `CHR_555B`) 스크립트를 실행하면 전후 모두 오류 0이고 외래 키 이름이
+  `SYS_C…` → 원본 이름이었다. Agent의 스키마 DDL은 확인한 기준 커밋(결함 553 전)의 스키마 DDL이 테이블을 이름 순서로 써서, 부모 테이블보다 앞에 오는
+  테이블의 외래 키 둘이 ORA-00942였다(고치기 전에는 외래 키가 없어 오류도 없었다). 테이블을 외래 키 순서로 쓰는 것은 스키마 DDL의 일이다(결함 553). 같은 테이블 글을
+  부모 먼저 실행한 Generate SQL ▸ DDL은 오류 0이고 외래 키 셋이 모두 걸렸다(ORA-02291로 확인).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -853,6 +906,8 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 일반 SQL Server 모델은 프로시저도 함수(FUNCTION)로 읽는다. 매개변수 탭의 사용자 정의 형식은 스키마 없이(`phone`) 보이고, 전용 드라이버는
   `sales.phone`으로 보인다(결함 551에서 확인).
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
+- Oracle 시퀀스 DDL은 `KEEP`, `SCALE`/`EXTEND`, `SESSION`(18c 이상의 절)을 쓰지 않는다. 모델이 `KEEP_VALUE`·`SCALE_FLAG`·`EXTEND_FLAG`·`SESSION_FLAG`를
+  읽지 않는다. 그 DDL로 다시 만든 시퀀스는 `NOKEEP`·`NOSCALE`·`GLOBAL`이 되어, `SCALE` 시퀀스는 다른 모양의 값을 낸다(23.26에서 확인, 결함 555).
 
 ## 변경 이력
 
@@ -903,3 +958,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   `nchar` 길이, 루틴 종류와 매개변수 형식 이름, 전용 드라이버의 `COLLATE`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server
   (두 모델) 테이블 DDL·Generate SQL·새 열 스크립트, 별칭 형식 DDL, SQL 생성 ▸ CALL의 형식 주석, Schema Compare 스크립트의 길이 8000 열,
   일반 공급자 Sybase 테이블 DDL.
+- 2026-12-20 "Oracle 시퀀스 DDL의 START WITH와 테이블 DDL의 외래 키"(결함 555, `chromite/defect-555-oracle-sequence-start-fk-option`): 데이터베이스에 있는
+  시퀀스의 DDL에 `START WITH <LAST_NUMBER>`(정의를 만들 때 서버에서 다시 읽음), Oracle 테이블 DDL은 외래 키 옵션이 없으면 외래 키를 따로 씀. "남긴 것"에
+  시퀀스의 `KEEP`·`SCALE`·`SESSION`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle 시퀀스의 DDL 탭·Generate SQL·스키마 DDL·Value 속성,
+  Schema Compare의 새 Oracle 시퀀스·외래 키 이름·DDL 창, Agent의 Oracle 스키마 DDL.

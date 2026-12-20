@@ -19,9 +19,14 @@ package com.seizia.chromite.ext.oracle.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
@@ -33,6 +38,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSequence;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -49,11 +55,20 @@ import java.util.function.Predicate;
  * (ORA-32794) 열을 만들면 따라 생긴다. {@link #getIdentityOf()}가 그 열을 알려 주어, 시퀀스를 따로 다루는 기능(스키마 비교)이
  * 그것을 독립된 객체로 내놓지 않게 한다. 탐색기에는 그대로 보인다(값을 볼 수 있음).
  *
+ * 설계: 데이터베이스에 있는 시퀀스의 DDL은 {@code START WITH <LAST_NUMBER>}로 시작한다. Oracle 자신의 DDL
+ * ({@code DBMS_METADATA.GET_DDL('SEQUENCE')})과 같은 값이다. 딕셔너리는 처음 {@code START WITH}를 두지 않고, {@code LAST_NUMBER}는 아직 내지 않은 값
+ * (캐시를 쓰면 캐시에 받아 둔 값들 다음)이라 그 DDL로 다시 만든 시퀀스는 이미 낸 값을 다시 내지 않는다(데이터를 옮긴 뒤 키가 겹치지 않음). 시퀀스는 쓸 때마다
+ * 값이 바뀌므로 정의를 만들 때마다 {@code LAST_NUMBER}를 서버에서 다시 읽는다(목록을 읽은 때의 값이면 그 뒤에 나간 값을 다시 냄). 새 시퀀스
+ * (만들기)는 그 값이 없어 전처럼 {@code START WITH}를 쓰지 않는다(Oracle은 MINVALUE에서, 내림차순은 MAXVALUE에서 시작).
+ *
  * 변경 이력:
  * - 2026-11-08 ALTER SEQUENCE는 바뀐 절만 적음(전에는 MINVALUE·MAXVALUE·CYCLE·CACHE·ORDER를 늘 다시 적어 ORA-04007),
  *   CREATE와 ALTER 문을 나눔 (docs/chromite/model-fixes.md "Oracle ALTER SEQUENCE")
  * - 2026-12-06 IDENTITY 열의 시스템 시퀀스에 그 열을 적음({@link #getIdentityOf()}) (docs/chromite/schema-compare.md
  *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-20 데이터베이스에 있는 시퀀스의 DDL에 {@code START WITH <LAST_NUMBER>}를 씀(정의를 만들 때 서버에서 다시 읽음). 전에는 그 절이
+ *   없어 DDL로 다시 만든 시퀀스가 처음 값에서 시작했고, 옮긴 데이터 뒤에 넣는 행이 키 중복(ORA-00001)으로 실패했다
+ *   (결함 555, docs/chromite/model-fixes.md "Oracle 시퀀스 DDL의 START WITH")
  */
 public class OracleSequence extends OracleSchemaObject implements DBSSequence, DBPScriptObject, DBSTypedObjectEx2 {
 
@@ -74,8 +89,6 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     private boolean flagOrder;
     @Nullable
     private String identityOf;
-
-    private String sourceText;
 
     private OracleDataType valueType = null;
     private DBSTypeDescriptor typeDescriptor = null;
@@ -208,7 +221,9 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     }
 
     /**
-     * CREATE SEQUENCE with every clause (new sequences and the DDL view).
+     * CREATE SEQUENCE with every clause (new sequences and the DDL view). A sequence of the database starts with its last
+     * number ({@code LAST_NUMBER}), as Oracle's own DDL writes it, so that the sequence made from it does not give again the
+     * values already given; a new one has no last number and starts where Oracle starts it.
      */
     @NotNull
     public String buildStatement() {
@@ -225,6 +240,9 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
         if (getMaxValue() != null) {
             sb.append("MAXVALUE ").append(getMaxValue()).append(" ");
         }
+        if (isPersisted() && getLastValue() != null) {
+            sb.append("START WITH ").append(getLastValue().toPlainString()).append(" ");
+        }
         appendCycle(sb);
         appendCache(sb);
         appendOrder(sb);
@@ -234,7 +252,7 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
 
     /**
      * ALTER SEQUENCE with the clauses of the changed properties only, or {@code null} when none of them has a clause
-     * here (the last value is not written by CREATE or ALTER).
+     * here (the last value has no ALTER clause here).
      * Oracle validates every clause of the statement against the sequence's current value, so restating an unchanged
      * clause can fail: 23ai rejects the unchanged MINVALUE of a sequence that was never used (ORA-04007).
      *
@@ -286,10 +304,36 @@ public class OracleSequence extends OracleSchemaObject implements DBSSequence, D
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        if (sourceText == null) {
-            sourceText = buildStatement();
+        if (isPersisted()) {
+            // Every NEXTVAL moves the last number: the one read with the sequence list would give values already given
+            readLastValue(monitor);
         }
-        return sourceText;
+        return buildStatement();
+    }
+
+    /**
+     * Reads the sequence's current {@code LAST_NUMBER} from the same dictionary view as the sequence list.
+     *
+     * @throws DBException if it cannot be read or the sequence no longer exists
+     */
+    private void readLastValue(@NotNull DBRProgressMonitor monitor) throws DBException {
+        OracleDataSource dataSource = getDataSource();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read sequence last number");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT LAST_NUMBER FROM " + OracleUtils.getAdminAllViewPrefix(monitor, dataSource, "SEQUENCES") +
+                     " WHERE SEQUENCE_OWNER=? AND SEQUENCE_NAME=?"))
+        {
+            dbStat.setString(1, getSchema().getName());
+            dbStat.setString(2, getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (!dbResult.next()) {
+                    throw new DBException("Sequence " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found");
+                }
+                lastValue = dbResult.getBigDecimal(1);
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
+        }
     }
 
     private class OracleSequenceTypeDescriptor implements DBSTypeDescriptor {
