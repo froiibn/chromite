@@ -452,6 +452,10 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 - 미리 보기: `-- Planned by the database's own planner in a transaction that is rolled back;` / `-- a planner may execute the statement to plan
   it, and what a rollback can't undo stays`. 결과의 `note`: `The statement was planned by the database's own planner in a transaction that was
   rolled back. A planner may execute the statement to plan it; what a rollback can't undo stays.`
+- 계획기 노드 읽기(결함 646): 노드 목록 안의 null은 노드가 없는 것으로 건너뛴다. 뿌리가 모두 null이면 `nodes`가 빈 배열이다. 게터가 예외를 던지는
+  노드가 있으면 호출은 ERROR이고 `error`는 `The execution plan has a node that can't be read | <노드의 오류>`다. 계획 파일 쓰기와 같은 모델의
+  `DBCPlanUtils`를 쓴다([model-fixes.md](model-fixes.md) "계획 파일 쓰기와 Agent 실행 계획의 null 노드"). 전에는 null에서 NPE의 JVM 글
+  (``Cannot invoke "…DBCPlanNode.getNodeType()" because "node" is null``)만 `error`에 남았다.
 
 | 계획기 | 읽기 문장 | 읽기가 아닌 문장 | 단일 연결 |
 |---|---|---|---|
@@ -2923,6 +2927,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 드라이버 계획기의 예상 계획(`explainQuery`, `comparePlans`)이 노드 목록의 null을 건너뛰고, 읽지 못하는 노드는 계획의 오류로 알림(결함 646,
+  `chromite/defect-646-plan-model-null-nodes`, 위 "드라이버 계획기의 예상 계획"). 전에는 도구 결과가 NPE의 JVM 글뿐이었다. 회귀 테스트는 실행하지
+  않았다(영향받을 수 있는 기능: SQL Server·PostgreSQL·MySQL·MariaDB·Oracle 밖 DB의 `explainQuery`·`comparePlans`)
 - 2026-12-20 "`getObjectDdl`"의 DDL 탭이 없는 개체 예에서 Oracle 동의어를 뺌: 결함 572부터 동의어는 스크립트 개체라 DDL 탭의 글을 받는다(결함 579, 문서만)
 - 2026-12-20 "모델에서 이름 찾기": 스키마도 DB도 주지 않은 이름은 연결이 아니라 세션의 기본 스키마(없으면 기본 DB)를 새로 고침(결함 575 검토).
   없는 이름 하나가 연결 전체를 다시 읽을 수 있었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 위 결함 575 항목과 같음)

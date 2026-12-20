@@ -35,6 +35,7 @@ import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerConfiguration;
 import com.seizia.chromite.model.sql.SQLQueryType;
@@ -127,6 +128,9 @@ import java.util.regex.Pattern;
  * - 2026-12-15 그 밖의 DB의 계획기가 에이전트 세션의 롤백되는 트랜잭션에서 계획함({@link #genericPlan}, 앱 변경 351). 전에는 연결의 기본
  *   문맥에서 READ로 묻지 않고 계획해, 계획기가 문장을 실행하거나 트랜잭션을 끝내면 그 문맥(단일 연결이면 쿼리 창의 세션)에 닿았고 database
  *   인자도 보지 않았다. 읽기라고 증명되지 않은 문장은 WRITE로 묻고({@link #plannerMayExecute}), "단일 연결" 연결에서는 묻기 전에 거절한다
+ *   (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
+ * - 2026-12-21 드라이버 계획기의 노드 목록에서 null을 건너뛰고, 읽지 못하는 노드(게터의 런타임 예외)는 그 계획의 오류로 알림({@link DBCPlanUtils},
+ *   결함 646). 전에는 null 뿌리·자식에서 도구 결과가 NPE의 JVM 글("Cannot invoke … because "node" is null")뿐이었다
  *   (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
  */
 public class PlanTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
@@ -709,7 +713,8 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
      * EXPLAIN PLAN = ON), and some end the session's transaction (SAP HANA, Exasol). So the planner gets the agent's own
      * session in a transaction that is always rolled back ({@link AgentSql.Mode#ROLLBACK}): never the connection's or a
      * query window's session, never the agent's open transaction (another agent context, or refused), and refused before
-     * the question on a "single connection" connection ({@link #classifyEstimate}).
+     * the question on a "single connection" connection ({@link #classifyEstimate}). A null in the plan's node lists is no
+     * node, and a node the planner can't read (a getter that throws) fails the call with the plan's error ({@link DBCPlanUtils}).
      */
     private static void genericPlan(
         @NotNull AIToolCallContext context,
@@ -726,8 +731,13 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
         DBCPlan plan = AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.ROLLBACK,
             (connection, runner) -> planner.planQueryExecution(runner.getSession(), sql, new DBCQueryPlannerConfiguration()));
         JsonArray nodes = new JsonArray();
-        for (DBCPlanNode node : plan.getPlanNodes(Map.of())) {
-            nodes.add(genericNode(node));
+        try {
+            for (DBCPlanNode node : DBCPlanUtils.getRootNodes(plan, Map.of())) {
+                nodes.add(genericNode(node));
+            }
+        } catch (RuntimeException e) {
+            // A planner's node getter failed: the plan's error, not only the JVM's text of an NPE
+            throw new DBException(DBCPlanUtils.UNREADABLE_NODE, e);
         }
         JsonObject json = new JsonObject();
         JsonArray statements = new JsonArray();
@@ -752,9 +762,10 @@ public class PlanTools extends AgentTool implements AIToolAccessClassifier, AITo
                 json.addProperty("estRows", cost.getNodeRowCount());
             }
         }
-        if (node.getNested() != null && !node.getNested().isEmpty()) {
+        List<DBCPlanNode> nested = DBCPlanUtils.getChildNodes(node);
+        if (!nested.isEmpty()) {
             JsonArray children = new JsonArray();
-            for (DBCPlanNode child : node.getNested()) {
+            for (DBCPlanNode child : nested) {
                 children.add(genericNode(child));
             }
             json.add("children", children);
