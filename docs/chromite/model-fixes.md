@@ -2377,9 +2377,10 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   - 노드를 읽다 난 런타임 예외는 그 계획의 오류다. 글은 "The execution plan has a node that can't be read"(`DBCPlanUtils.UNREADABLE_NODE`)이고,
     원인은 노드의 예외다. 계획 파일 쓰기는 `IOException`, 도구는 `DBException`으로 알린다.
     - 저장 오류 창은 "The file could not be saved." 다음에 이 글과 원인의 글을 보인다. NPE의 JVM 글은 오류 창이 감춘다(`ErrorText`).
-    - 도구 결과는 이 글과 원인의 글을 ` | `로 잇는다.
+    - 도구 결과는 이 글과 원인의 글을 ` | `로 잇는다. NPE의 JVM 글은 도구의 오류 글도 뺀다(결함 648, [ai-agent.md](ai-agent.md) "도구 결과의 JSON과 오류 글").
     - 계획 보기는 다 쓴 뒤에 파일을 쓰므로(결함 645) 반쯤 쓴 파일은 없다.
-  - null 노드 종류(`getNodeKind()`)와 NaN 비용은 전과 같다. 파일에는 빈 종류와 NaN을 쓰고, 도구 결과에는 NaN을 쓴다.
+  - null 노드 종류(`getNodeKind()`)와 NaN 비용은 전과 같다. 파일에는 빈 종류와 NaN을 쓰고, 도구 결과에는 문자열 `"NaN"`을
+    쓴다(결함 648, 같은 절).
 - 쿼리 창 계획 보기(ui.swing `ExecutionPlanView`·`PlanDiagramBuilder`·`PlanRawView`, 결함 645)도 같은 `DBCPlanUtils`로 노드 목록을 읽는다(결함 647).
   노드 목록의 null 규칙은 이 한 곳에 있다.
 - 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음):
