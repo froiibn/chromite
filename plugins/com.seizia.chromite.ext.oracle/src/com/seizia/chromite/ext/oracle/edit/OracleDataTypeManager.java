@@ -36,6 +36,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * OracleDataTypeManager
@@ -45,8 +46,12 @@ import java.util.Map;
  *   읽은 선언({@code OracleDataType#getObjectDefinitionText})은 이미 {@code CREATE OR REPLACE TYPE …}이라 앞에 또 붙어
  *   {@code CREATE OR REPLACE CREATE OR REPLACE TYPE …}가 되었다. 새 형식의 선언({@code TYPE … AS OBJECT})에는 전처럼 붙는다
  *   (앱 변경 #256, docs/chromite/swing-source-editor.md "Oracle 형식 머리의 CREATE OR REPLACE")
+ * - 2026-12-20 Chromite: 본문도 읽은 글이 이미 {@code CREATE}로 시작하면 그대로 씀. 읽은 본문이 {@code CREATE OR REPLACE TYPE BODY 스키마.이름}이
+ *   되어 앞에 또 붙으면 {@code CREATE OR REPLACE CREATE OR REPLACE …}가 된다 (결함 546, docs/chromite/table-ddl-read-errors.md "Oracle 형식 본문")
  */
 public class OracleDataTypeManager extends SQLObjectEditor<OracleDataType, OracleSchema> {
+
+    private static final Pattern CREATE_PREFIX = Pattern.compile("\\s*CREATE\\s", Pattern.CASE_INSENSITIVE);
 
     @Nullable
     @Override
@@ -126,10 +131,12 @@ public class OracleDataTypeManager extends SQLObjectEditor<OracleDataType, Oracl
         }
         String body = OracleUtils.normalizeSourceName(monitor, dataType, true);
         if (!CommonUtils.isEmpty(body)) {
+            // The body read is already CREATE OR REPLACE TYPE BODY schema.name (OracleDataType#getExtendedDefinitionText); a body
+            // whose name was not recognized, or one set by the editor, starts with TYPE BODY
             actionList.add(
                 new SQLDatabasePersistAction(
                     "Create type body",
-                    "CREATE OR REPLACE " + body)); //$NON-NLS-1$
+                    CREATE_PREFIX.matcher(body).lookingAt() ? body : "CREATE OR REPLACE " + body)); //$NON-NLS-1$
         }
         OracleUtils.addSchemaChangeActions(executionContext, actionList, dataType);
     }

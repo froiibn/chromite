@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPScriptObjectExt;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -51,6 +52,15 @@ import java.util.stream.Collectors;
 
 /**
  * GenericProcedure
+ *
+ * 설계(Chromite): 원본 보기에서 읽은 명세와 본문({@link OracleUtils#getSource})은 {@code sourceDeclaration}·{@code sourceDefinition}에 둔다.
+ * DDL 생성기와 Modify가 명세를 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})로 청하면 서버에서 읽은 명세와 본문을 함께 버리고 다시 읽는다.
+ * 본문을 읽는 메서드({@link #getExtendedDefinitionText})는 옵션을 받지 않고, DDL 생성기와 Modify 관리자는 명세를 읽은 뒤에 본문을 읽기 때문이다.
+ * 그러지 않으면 다른 세션이 패키지를 바꾼 뒤에도 노드를 새로 고칠 때까지 처음 읽은 글이 보였고, Modify는 그 글로 패키지를 되돌리는 스크립트를
+ * 만들었다. 패키지 안 루틴도 새로 읽기에서 본문을 다시 읽는다({@link #forgetReadSource}). 새 패키지의 글과 편집기가 넣은 글은 버리지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 새로 읽기 옵션이면 서버에서 읽은 명세·본문을 다시 읽음 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class OraclePackage extends OracleSchemaObject
     implements OracleSourceObject, DBPScriptObjectExt, DBSObjectContainer, DBSPackage, DBPRefreshableObject, DBSProcedureContainer
@@ -66,6 +76,9 @@ public class OraclePackage extends OracleSchemaObject
     private boolean temporary;
     protected String sourceDeclaration;
     protected String sourceDefinition;
+    // The specification and the body were read from the source views: a refresh reads them again
+    private boolean declarationRead;
+    private boolean definitionRead;
 
     public OraclePackage(OracleSchema schema, ResultSet dbResult) {
         super(schema, JDBCUtils.safeGetString(dbResult, OracleConstants.COLUMN_OBJECT_NAME), true);
@@ -119,8 +132,14 @@ public class OraclePackage extends OracleSchemaObject
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBCException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current specification and body: another
+        // session may have changed or dropped the package since it was read
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            forgetReadSource();
+        }
         if (sourceDeclaration == null && monitor != null) {
             sourceDeclaration = OracleUtils.getSource(monitor, this, false, true);
+            declarationRead = true;
         }
         return sourceDeclaration;
     }
@@ -128,6 +147,7 @@ public class OraclePackage extends OracleSchemaObject
     public void setObjectDefinitionText(String sourceDeclaration)
     {
         this.sourceDeclaration = sourceDeclaration;
+        this.declarationRead = false;
     }
 
     @NotNull
@@ -137,6 +157,7 @@ public class OraclePackage extends OracleSchemaObject
     {
         if (sourceDefinition == null && monitor != null) {
             sourceDefinition = OracleUtils.getSource(monitor, this, true, true);
+            definitionRead = true;
         }
         return sourceDefinition;
     }
@@ -144,6 +165,23 @@ public class OraclePackage extends OracleSchemaObject
     public void setExtendedDefinitionText(String source)
     {
         this.sourceDefinition = source;
+        this.definitionRead = false;
+    }
+
+    /**
+     * Drops the specification and the body read from the source views, so that the next read takes the server's current
+     * text. Text set by the editor is kept.
+     */
+    void forgetReadSource()
+    {
+        if (declarationRead) {
+            sourceDeclaration = null;
+            declarationRead = false;
+        }
+        if (definitionRead) {
+            sourceDefinition = null;
+            definitionRead = false;
+        }
     }
 
     @Association
