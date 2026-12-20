@@ -251,6 +251,24 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   - 저장 뒤 DDL 탭: 이벤트의 Object Details가 DDL 탭을 보인 채 속성 창에서 값을 바꾸면, DDL 탭은 값을 객체에 쓸 때의 알림으로 실행 전에 서버의
     행을 다시 읽어(바꾸기 전 값) 그 글을 Refresh까지 보였다. 저장이 성공한 뒤에는 알림이 없었다. 이제 속성 저장이 성공하면 개체의 변경 알림을 한 번
     더 내어(`ObjectPropertyEdits.apply`) 모든 개체의 열린 보기가 다시 읽는다([swing-object-properties.md](swing-object-properties.md) "저장 뒤 다른 보기").
+- **MySQL·MariaDB 관리자의 USE 쌍(결함 554).** 결함 550이 이벤트 관리자에서 뺀 `USE <개체 DB>` … `USE <기본 DB>` 쌍이 MariaDB 시퀀스 관리자의 정의 글
+  변경과 트리거 관리자의 만들기·고치기에도 있었다. 둘 다 뺐고, 문장은 이름의 DB로 개체의 DB에서 돈다. 어느 세션의 DB도 옮기지 않는다("기존 세션은
+  건들지 않게 한다").
+  - 시퀀스(`MySQLSequenceManager`): 정의 글(`CREATE OR REPLACE SEQUENCE`)의 변경은 그 글 하나다. 서버의 `SHOW CREATE SEQUENCE` 글에는 DB가 없고
+    (`` CREATE SEQUENCE `s1` …``, MariaDB 11.8) 모델이 붙인다(`MySQLSequence.qualifySequenceName`). 관리자는 실행할 글도 이 메서드에 넘겨, 사용자가
+    고친 글에 DB가 없어도 시퀀스의 DB에 만든다(DB가 있으면 그대로). 전에는 실행 문맥의 기본 DB가 다르면 쌍으로 감싸, 가운데 문장이 실패하면
+    (`AbstractCommandContext.saveChanges`는 다음 동작을 실행하지 않음) 세션이 시퀀스의 DB에 남고 모델의 기본 DB와 어긋났다. Swing에는 이 길에 닿는
+    화면이 없다: 정의 속성은 숨은 속성이라 Properties 창에 없고, Modify(`SourceScripts.appliesModify`)는 시퀀스를 다루지 않으며, 다른 Swing 코드는
+    정의 속성의 명령을 만들지 않는다. 속성 변경은 `ALTER SEQUENCE`(쌍 없음)다.
+  - 트리거(`MySQLTriggerManager`): 글은 `DROP TRIGGER IF EXISTS <db>.<트리거>`와 트리거의 정의 글이다. 정의 글의 트리거 이름에는 DB가 붙어 있고
+    (`MySQLTrigger`, MySQL 8.4의 `SHOW CREATE TRIGGER` 글에는 없어 모델이 붙임), 서버는 `ON 표`를 트리거의 DB에서 찾고 본문도 그 DB에서 실행한다:
+    다른 DB의 세션에서 `CREATE TRIGGER chr_554.trg … ON t … INSERT INTO lg VALUES (DATABASE())`를 만들면 두 서버 모두 표 `chr_554.t`에 붙고,
+    본문은 `chr_554.lg`에 `chr_554`를 쓰며, `DATABASE_COLLATION`은 트리거 DB의 정렬 규칙이다. 그래서 `USE`가 필요 없다. 전에는 쌍이 있었고
+    Modify의 쿼리 창 글은 돌아오는 `USE`만 뺐다(창은 트리거의 DB에서 열려 앞의 `USE`는 아무것도 바꾸지 않음). "ALTER 대상 ▸ 클립보드" 글은 쌍을
+    그대로 두어, 다른 DB의 창에 붙여 실행하면 창의 세션이 글을 만든 문맥의 기본 DB로 가고, `CREATE TRIGGER`가 실패하면 트리거의 DB에 남았다. 이제 두
+    글 모두 쌍이 없다. 돌아오는 `USE`를 빼라는 명령 옵션(`OPTION_SKIP_DEFAULTS_RESTORE`)도 볼 일이 없어 옵션을 받는 메서드를 지웠다.
+  - 이벤트 창의 일정 변경 글이 쿼리 창 세션의 시간대를 바꾸던 것도 결함 554에서 고쳤다([swing-job-schedulers.md](swing-job-schedulers.md) "MySQL 이벤트
+    시간대").
 - **Oracle 개체의 정의(결함 537).** 같은 꼴이 `ext.oracle`에도 있었다. 모두 정의 필드를 그대로 둔 채(또는 아무것도 돌려주지 않고) 오류를
   올린다. 서버가 글을 주지 않은 경우는 MySQL과 같은 꼴의 "… definition not found"(또는 "… not found") 오류다.
   - 구체화된 뷰(`OracleMaterializedView`)는 `DBMS_METADATA`로 DDL을 읽다 오류가 나면 서버 글을 담은 블록 주석(`Error generating materialized
@@ -507,12 +525,6 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     없으면(실행 권한만 있음) `Create Procedure`·`Create Function`을 NULL로 준다. 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
     따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
-  - MariaDB 시퀀스 관리자(`MySQLSequenceManager`)의 정의 글 변경(`CREATE OR REPLACE SEQUENCE`)도 실행 문맥의 기본 DB가 다르면 `USE` 쌍으로
-    감싸, 가운데 문장이 실패하면 세션이 시퀀스의 DB에 남는다(결함 550의 이벤트와 같은 꼴). Swing에는 이 길에 닿는 화면이 없다(속성 변경은
-    `ALTER SEQUENCE`, Modify는 시퀀스를 다루지 않음). `SHOW CREATE SEQUENCE`의 글에 DB가 붙는지 확인하지 않아 고치지 않았다. 트리거 관리자
-    (`MySQLTriggerManager`)의 `USE` 쌍은 Modify가 쿼리 창 글로만 쓴다(창은 트리거의 DB에서 열리고 돌아오는 `USE`는 빠짐).
-  - 이벤트 창의 "Open in Query Window"는 일정이 바뀐 문장 앞의 `SET time_zone = '<이벤트 시간대>'`도 창 글에 넣는다. 그 글을 실행하면 새 창의
-    세션 시간대가 그대로 남는다(창의 자기 세션, 결함 550에서 봄, 고치지 않음).
 - Oracle(결함 537·544·546·549에서 본 것, 고치지 않음):
   - 원본 줄이 없는데 개체가 있는 경우(이 계정이 원본을 읽지 못함)는 전처럼 빈 정의다. 패키지의 Modify는 본문 자리에 `DROP PACKAGE BODY`를
     둔다(선택 동작). 본문이 정말 없는지 읽지 못하는지 가르려면 권한을 따로 읽어야 한다.
@@ -977,6 +989,28 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
 확인했다(`chr_550.t`가 바뀜, `chr_550_other.t`는 그대로). MariaDB는 event_scheduler가 OFF라 본문 실행은 확인하지 못했다(서버 설정은 바꾸지 않음).
 모르는 상태 값이 절이 되지 않는 것(`statusClause`의 `IllegalStateException`)은 그런 값을 고를 화면이 없어 코드로만 확인했다.
 
+## 확인 (2026-12-20, 결함 554)
+
+이 브랜치 빌드(`BUILD SUCCESS`, 단위 테스트 191개 통과), 스크래치 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 시험 서버 MySQL 8.4.13·MariaDB
+11.8.10의 임시 DB `chr_554`(개체)·`chr_554_other`(연결의 기본 DB, 주 문맥)·`chr_554_third`(다른 창의 DB), 끝난 뒤 지움. 고치기 전 빌드
+(`origin/command`)로 같은 순서를 먼저 실행했다. 세션의 DB와 시간대는 그 세션에서 `SELECT DATABASE(), @@session.time_zone`으로 읽었다.
+
+| 확인 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MariaDB 시퀀스 정의 글 변경(화면에 길이 없어 에이전트가 관리자 명령을 불러 흉내 냄), 실패하는 글(4085) | `USE chr_554` · `CREATE OR REPLACE …` · `USE chr_554_other`, 오류 뒤 주 세션 `chr_554`(모델은 `chr_554_other`) | 글 하나, 오류 뒤 주 세션 `chr_554_other` |
+| 같은 흉내, 성공하는 글 | 같은 `USE` 쌍 | 글 하나, 시퀀스 `chr_554.s1`이 바뀌고 주 세션 `chr_554_other` |
+| 같은 흉내, DB 없는 글(`CREATE OR REPLACE SEQUENCE s1 …`) | `USE` 쌍 안의 글이라 `chr_554`에 만들어짐 | `CREATE OR REPLACE SEQUENCE chr_554.s1 …`, `chr_554`에 만들어지고 다른 DB에 시퀀스 없음 |
+| 트리거 Modify(쿼리 창이 `chr_554`에서 열림), 실행 | 글에 `USE chr_554;`, 실행 뒤 창 세션 `chr_554` | 글에 `USE` 없음, 실행 뒤 창 세션 `chr_554` |
+| ALTER 대상 ▸ 클립보드 글(메뉴의 메서드로 만들기만 함)을 `chr_554_third`에서 연 쿼리 창에서 실행 | 글 끝 `USE chr_554_other;`, 실행 뒤 창 세션 `chr_554_other` | 글에 `USE` 없음, 창 세션 `chr_554_third` |
+| 같은 글의 `CREATE TRIGGER`를 틀리게 고쳐 실행(1064에서 멈춤) | 창 세션 `chr_554` | 창 세션 `chr_554_third` |
+| 이벤트 창(시간대 `+05:00`인 이벤트, 세션은 `SYSTEM`)의 STARTS를 바꾸고 "Open in Query Window", 실행 | 글 `SET time_zone = '+05:00'` · `ALTER EVENT …`, 실행 뒤 창 세션 `+05:00` | 앞에 `SET @chromite_saved_time_zone = @@session.time_zone`, 끝에 `SET time_zone = @chromite_saved_time_zone`. 실행 뒤 창 세션 `SYSTEM`, 이벤트 STARTS가 바뀌고 `TIME_ZONE` `+05:00` |
+| 같은 창의 STARTS를 `'not a date'`로 고쳐 실행(`ALTER EVENT`에서 멈춤) | 창 세션 `+05:00` | 창 세션 `+05:00`(되돌리는 문장이 실행되지 않음, 창에 남음) |
+| 이벤트 창의 Execute(격리된 연결) | `TIME_ZONE` `+05:00`, 주 세션 `chr_554_other`·`SYSTEM` | 같음 |
+
+두 서버 모두 결과가 같다(MySQL은 시퀀스가 없어 시퀀스 줄은 MariaDB만). 고친 뒤 트리거는 다른 DB의 세션에서 `INSERT INTO chr_554.t`를 하면 본문이
+`chr_554.lg`에 `fired in chr_554`를 쓴다. 연결을 끊고 다시 연 뒤에도 시퀀스 흉내(실패 뒤 주 세션 `chr_554_other`), 트리거의 클립보드 글(`USE` 없음),
+이벤트 창의 글(되돌리기 문장 포함)이 같았다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -1062,3 +1096,7 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
   `chromite/defect-550-mysql-event-dialog`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의
   새 이벤트·이벤트 속성 창의 상태 칸과 문장, 이벤트 속성 변경의 간격 값, 이벤트 관리자로 만드는 글, 모든 개체의 속성 변경 뒤 탐색기·Properties·
   Object Details 다시 그리기
+- 2026-12-20 MariaDB 시퀀스 관리자의 정의 글 변경과 MySQL·MariaDB 트리거 관리자의 만들기·고치기에서 `USE` 쌍을 뺌(시퀀스는 실행할 글의 이름에 DB를
+  붙임), 이벤트 창의 일정 변경 글이 세션의 시간대를 되돌림(`MySQLSequenceManager`, `MySQLSequence`, `MySQLTriggerManager`, `MySQLEventDefinition`)
+  (결함 554, `chromite/defect-554-mysql-sequence-use-time-zone`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 시퀀스의 정의 글 저장
+  (화면 없음), MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버) 트리거의 Modify·ALTER 대상 글과 관리자로 만드는 트리거, 이벤트 속성 창의 일정 변경 글

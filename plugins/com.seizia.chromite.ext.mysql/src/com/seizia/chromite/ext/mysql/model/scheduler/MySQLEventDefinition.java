@@ -41,8 +41,12 @@ import java.util.Objects;
  *
  * 설계: 기존 이벤트는 바뀐 절만 ALTER EVENT에 넣는다(일정 칸 하나라도 바뀌면 ON SCHEDULE 절 전체, 이름은 RENAME TO). 날짜는
  * {@code information_schema.EVENTS}의 값(이벤트의 시간대 기준)을 글자로 다룬다. CREATE/ALTER EVENT는 날짜를 세션 시간대로 읽고
- * 일정을 바꾸면 이벤트의 시간대도 세션 시간대가 되므로, 기존 이벤트의 일정을 바꿀 때는 먼저 세션 시간대를 이벤트의 시간대로 맞춘다
- * ({@code SET time_zone}, 격리된 연결이라 다른 세션에는 영향이 없다). 새 이벤트는 그 연결의 시간대(서버 기본값)를 따른다.
+ * 일정을 바꾸면 이벤트의 시간대도 세션 시간대가 되므로, 기존 이벤트의 일정을 바꿀 때는 먼저 세션 시간대를 이벤트의 시간대로 맞추고
+ * ({@code SET time_zone}) ALTER EVENT 뒤에 세션의 원래 시간대로 되돌린다. 원래 시간대는 사용자 변수에 담아 두는 문장으로 글에 보인다:
+ * 실행은 격리된 연결이라 상관없지만, 같은 글을 "쿼리 창으로 열기"·"스크립트"로 연 창은 자기 세션에서 실행해 그 세션에 이벤트의 시간대가
+ * 남았다. 문장 하나로 끝내는 MariaDB의 {@code SET STATEMENT time_zone = … FOR ALTER EVENT …}는 MySQL에 없고, 쿼리 창이 본문
+ * ({@code DO BEGIN … END})을 한 문장으로 두는 것은 {@code ALTER EVENT}로 시작하는 문장뿐이라 쓰지 않았다. ALTER EVENT가 실패해 창의 스크립트가
+ * 멈추면 되돌리는 문장은 실행되지 않는다(창에 그 문장이 남아 있다). 새 이벤트는 그 연결의 시간대(서버 기본값)를 따른다.
  * 본문은 {@code information_schema.EVENTS.EVENT_DEFINITION}이고(DBeaver {@link MySQLEvent}에는 본문 게터가 없다) 창을 열 때 새로 읽는다.
  * 상태 절과 간격 값은 Properties 창의 변경({@code MySQLEventManager})과 같은 규칙으로 쓴다({@link MySQLEvent#getStatusClause},
  * {@link MySQLEvent#toIntervalValue}): 상태는 서버가 주는 값(MySQL 8.4 {@code REPLICA_SIDE_DISABLED}, MariaDB {@code SLAVESIDE_DISABLED})을
@@ -54,6 +58,8 @@ import java.util.Objects;
  *   (MySQL 8.4의 {@code REPLICA_SIDE_DISABLED})를 {@code ENABLE}로 썼고, 대화상자는 그 이벤트의 상태 칸을 Enabled로 보여 다른 값만 바꿔도
  *   이벤트를 켰다. 겹친 단위의 간격 값에는 따옴표를 또 붙였다({@code '''1:30'''}) (결함 550, docs/chromite/table-ddl-read-errors.md
  *   "MySQL·MariaDB 이벤트 속성 대화상자")
+ * - 2026-12-20 일정을 바꾸는 글이 세션의 시간대를 사용자 변수에 담고 ALTER EVENT 뒤에 되돌림. 쿼리 창으로 연 글을 실행하면 창의 세션에
+ *   이벤트의 시간대가 남았다(결함 554, docs/chromite/swing-job-schedulers.md "MySQL 이벤트 시간대")
  */
 public class MySQLEventDefinition {
 
@@ -63,6 +69,9 @@ public class MySQLEventDefinition {
     public static final String STATUS_REPLICA_DISABLED = "SLAVESIDE_DISABLED"; //$NON-NLS-1$
     /** Disabled on a replica, as MySQL 8.4 names it */
     public static final String STATUS_REPLICA_SIDE_DISABLED = "REPLICA_SIDE_DISABLED"; //$NON-NLS-1$
+
+    /** User variable that keeps the session time zone while ALTER EVENT runs in the event's time zone */
+    private static final String SAVED_TIME_ZONE = "@chromite_saved_time_zone"; //$NON-NLS-1$
 
     /**
      * Interval units of {@code EVERY n unit}.
@@ -301,7 +310,7 @@ public class MySQLEventDefinition {
 
     /**
      * CREATE EVENT for a new event; for an existing one the ALTER EVENT of the changed clauses (with the session time zone
-     * set first when the schedule changes); empty when nothing changed.
+     * set to the event's first and set back after it when the schedule changes); empty when nothing changed.
      */
     @NotNull
     public List<String> generateStatements() {
@@ -344,11 +353,17 @@ public class MySQLEventDefinition {
             return List.of();
         }
         List<String> statements = new ArrayList<>();
-        if (scheduleChanged && !CommonUtils.isEmpty(timeZone)) {
-            // The dates are in the event's time zone; ALTER EVENT reads them in the session time zone
+        boolean setTimeZone = scheduleChanged && !CommonUtils.isEmpty(timeZone);
+        if (setTimeZone) {
+            // The dates are in the event's time zone; ALTER EVENT reads them in the session time zone. The session's own zone
+            // is kept and set back, so that a query window that runs the script keeps its time zone
+            statements.add("SET " + SAVED_TIME_ZONE + " = @@session.time_zone"); //$NON-NLS-1$ //$NON-NLS-2$
             statements.add("SET time_zone = " + literal(timeZone)); //$NON-NLS-1$
         }
         statements.add("ALTER EVENT " + MySQLEventScheduler.eventName(catalog, original.name) + "\n" + String.join("\n", clauses)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (setTimeZone) {
+            statements.add("SET time_zone = " + SAVED_TIME_ZONE); //$NON-NLS-1$
+        }
         return statements;
     }
 

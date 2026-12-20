@@ -132,7 +132,12 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   속성 창은 바뀐 속성만 `SET_ATTRIBUTE`(비우면 `SET_ATTRIBUTE_NULL`)로 고친다. 프로그램이나 이름 있는 일정을 쓰는 작업은 그 칸을 읽기 전용으로 둔다.
   "다음 실행 날짜"는 `DBMS_SCHEDULER.EVALUATE_CALENDAR_STRING`(아무것도 바꾸지 않음)으로 서버가 계산한 날짜다.
 - **MySQL 이벤트 시간대.** CREATE/ALTER EVENT는 날짜를 세션 시간대로 읽고 일정을 바꾸면 이벤트의 시간대도 세션 시간대가 된다. 기존 이벤트의 일정을 바꿀 때는
-  먼저 `SET time_zone = '<이벤트 시간대>'`를 실행한다(격리된 연결이라 다른 세션에 영향 없음, 미리 보기에도 보인다).
+  세션의 시간대를 사용자 변수에 담고(`SET @chromite_saved_time_zone = @@session.time_zone`) `SET time_zone = '<이벤트 시간대>'`, `ALTER EVENT …`, 끝에
+  `SET time_zone = @chromite_saved_time_zone`으로 되돌린다(미리 보기에도 보인다). 실행은 격리된 연결이라 되돌리기가 필요 없지만, 같은 글을 "쿼리 창으로
+  열기"나 "스크립트"로 연 창은 자기 세션에서 실행하므로 되돌리지 않으면 그 세션에 이벤트의 시간대가 남았다(결함 554). 문장 하나로 시간대를 그 문장에만
+  거는 MariaDB의 `SET STATEMENT time_zone = … FOR ALTER EVENT …`는 MySQL 8.4에 없고(1064), 쿼리 창이 본문(`DO BEGIN … END`)을 한 문장으로 두는 것은
+  `ALTER EVENT`로 시작하는 문장뿐이라 쓰지 않았다. `ALTER EVENT`가 실패해 창의 스크립트가 멈추면(오류 처리 기본값) 되돌리는 문장은 실행되지 않고 창에
+  남는다. 이벤트의 시간대(`information_schema.EVENTS.TIME_ZONE`)는 전처럼 이벤트의 시간대다.
 - **MySQL 이벤트 상태와 간격 값.** 상태 칸은 이벤트의 상태를 그대로 고른다. "복제본에서 사용 안 함"은 서버가 준 이름을 갖는다(MySQL 8.4
   `REPLICA_SIDE_DISABLED`, MariaDB `SLAVESIDE_DISABLED`, 새로 고르면 `SLAVESIDE_DISABLED`). 그 밖의 상태는 서버의 글 그대로 항목이 되고, 그대로 두면
   상태 절을 쓰지 않는다. 바뀐 상태의 절과 간격 값은 Properties 창의 변경과 같은 규칙으로 쓴다(`MySQLEvent.getStatusClause`·`toIntervalValue`):
@@ -219,3 +224,6 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 - 2026-12-20 MySQL 이벤트 창의 상태 칸이 서버의 상태를 그대로 고르고 모르는 상태를 절로 바꾸지 않음, 간격 값에 따옴표를 한 번만 붙임
   (결함 550, `chromite/defect-550-mysql-event-dialog`, "설계 결정과 이유"의 "MySQL 이벤트 상태와 간격 값"). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: MySQL·MariaDB 새 이벤트·이벤트 속성 창의 상태 칸과 만든 문장(일정 절, 상태 절).
+- 2026-12-20 이벤트 속성 창의 일정 변경 글이 세션의 시간대를 사용자 변수에 담고 `ALTER EVENT` 뒤에 되돌림(결함 554,
+  `chromite/defect-554-mysql-sequence-use-time-zone`, "설계 결정과 이유"의 "MySQL 이벤트 시간대"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  MySQL·MariaDB 이벤트 속성 창에서 일정을 바꾼 미리 보기·실행·쿼리 창으로 열기·스크립트의 글(문장 둘이 더해짐).
