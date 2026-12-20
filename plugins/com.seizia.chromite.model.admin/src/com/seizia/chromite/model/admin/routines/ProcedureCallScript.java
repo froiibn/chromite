@@ -17,7 +17,11 @@
 package com.seizia.chromite.model.admin.routines;
 
 import com.seizia.chromite.ext.altibase.model.AltibaseDataSource;
+import com.seizia.chromite.ext.generic.model.GenericFunctionResultType;
 import com.seizia.chromite.ext.mssql.model.SQLServerDataSource;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericDataSource;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericProcedure;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerMetaModel;
 import com.seizia.chromite.ext.mysql.model.MySQLDataSource;
 import com.seizia.chromite.ext.oracle.model.OracleDataSource;
 import com.seizia.chromite.ext.oracle.model.OracleDataType;
@@ -56,9 +60,11 @@ import java.util.Set;
  * 스크립트를 만들고, OUT·IN OUT 값과 함수 결과를 쿼리 창에서 볼 수 있게 방언마다 받아 둔다. 값은 SQL 식이다({@code 10}, {@code 'text'}, {@code NULL};
  * 디버거 시작 대화상자와 같은 규칙). 비어 있으면 NULL이다.
  * <ul>
- *     <li>SQL Server: SSMS 스크립트와 같은 모양. {@code USE} 배치, OUTPUT 매개 변수마다 같은 이름의 변수, {@code EXEC @return_value = …},
- *     OUTPUT 값과 반환 값을 SELECT로 보인다. 스칼라 함수는 {@code SELECT f(…)}, 테이블 반환 함수는 {@code SELECT * FROM f(…)}이다
- *     (구분은 #122의 {@link SQLDialect#isCallStatementTarget}).</li>
+ *     <li>SQL Server(전용 드라이버와 일반 공급자의 SQL Server 드라이버): SSMS 스크립트와 같은 모양. {@code USE} 배치, OUTPUT 매개 변수마다
+ *     같은 이름의 변수, {@code EXEC @return_value = …}, OUTPUT 값과 반환 값을 SELECT로 보인다. 스칼라 함수는 {@code SELECT f(…)}, 테이블 반환
+ *     함수는 {@code SELECT * FROM f(…)}이다. 구분은 #122의 {@link SQLDialect#isCallStatementTarget}이고, 일반 모델의 함수는 카탈로그에서 읽은
+ *     결과 종류다(그 방언은 모든 함수를 호출문 대상에서 뺀다). 일반 공급자의 Sybase는 아래 "그 밖의 드라이버"다: OUTPUT 변수를 처음 값과 함께
+ *     선언하는 {@code DECLARE @x int = 1}은 SQL Server(2008 이상)의 문법이다.</li>
  *     <li>PostgreSQL: 프로시저는 {@code CALL p(…)}(OUT 자리에는 NULL, 서버가 OUT·INOUT 값을 한 행으로 돌려준다), 함수는 {@code SELECT * FROM f(…)}
  *     (OUT 매개 변수는 결과 열이다). 이름 없는 인수가 있을 수 있어 위치 표기로 넘긴다.</li>
  *     <li>Oracle: 익명 블록. 인수는 이름 표기({@code 이름 => 값})로 넘겨 패키지의 겹친 루틴도 골라지고, OUT·IN OUT 값과 함수 결과는 블록 변수로 받아
@@ -73,6 +79,9 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: Execute Procedure… (SWT 감사 B-S42, docs/chromite/swing-routines.md)
+ * - 2026-12-20 일반 공급자의 SQL Server도 SQL Server 스크립트로 부름({@link #isSqlServer}), 일반 모델의 스칼라 함수는 카탈로그의 결과 종류로
+ *   가림({@link #isScalarFunction}). 그 연결은 "그 밖의 드라이버"의 {@code CALL db.s.p(…)}(102)와 {@code SELECT db.s.f(…)}(테이블 반환 함수 4121)로
+ *   실패했고 OUTPUT 값도 보이지 않았다 (결함 566, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Execute Procedure")
  */
 public final class ProcedureCallScript {
 
@@ -102,7 +111,7 @@ public final class ProcedureCallScript {
      */
     public static boolean capturesOutputs(@NotNull DBSProcedure procedure) {
         DBPDataSource dataSource = procedure.getDataSource();
-        return dataSource instanceof SQLServerDataSource || dataSource instanceof PostgreDataSource || dataSource instanceof OracleDataSource
+        return isSqlServer(dataSource) || dataSource instanceof PostgreDataSource || dataSource instanceof OracleDataSource
             || dataSource instanceof MySQLDataSource || dataSource instanceof AltibaseDataSource;
     }
 
@@ -164,7 +173,7 @@ public final class ProcedureCallScript {
         }
         List<DBSProcedureParameter> all = new ArrayList<>(CommonUtils.safeCollection(procedure.getParameters(monitor)));
         List<DBSProcedureParameter> parameters = getParameters(monitor, procedure);
-        if (dataSource instanceof SQLServerDataSource) {
+        if (isSqlServer(dataSource)) {
             return sqlServer(procedure, parameters, values);
         } else if (dataSource instanceof PostgreDataSource) {
             return postgres(procedure, parameters, values);
@@ -205,6 +214,28 @@ public final class ProcedureCallScript {
     //////////////////////////////////////////////////////////
     // SQL Server
 
+    /**
+     * SQL Server through the dedicated driver or through a SQL Server driver of the generic provider. The generic
+     * provider's Sybase driver has the same data source class with a non-SQL Server meta model.
+     */
+    private static boolean isSqlServer(@Nullable DBPDataSource dataSource) {
+        return dataSource instanceof SQLServerDataSource
+            || (dataSource instanceof SQLServerGenericDataSource genericDataSource
+                && genericDataSource.getMetaModel() instanceof SQLServerMetaModel metaModel && metaModel.isSqlServer());
+    }
+
+    /**
+     * A scalar function is called in a SELECT list, a table-valued one in FROM. The generic model's function knows its
+     * kind from the catalog's object type ({@code SQLServerMetaModel}); its dialect keeps every function out of the call
+     * statements.
+     */
+    private static boolean isScalarFunction(@NotNull DBSProcedure procedure) {
+        if (procedure instanceof SQLServerGenericProcedure genericProcedure) {
+            return genericProcedure.getFunctionResultType() == GenericFunctionResultType.NO_TABLE;
+        }
+        return procedure.getDataSource().getSQLDialect().isCallStatementTarget(procedure);
+    }
+
     @NotNull
     private static String sqlServer(
         @NotNull DBSProcedure procedure,
@@ -225,7 +256,7 @@ public final class ProcedureCallScript {
                 }
             }
             String call = name(procedure) + "(" + String.join(", ", arguments) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            if (procedure.getDataSource().getSQLDialect().isCallStatementTarget(procedure)) {
+            if (isScalarFunction(procedure)) {
                 script.append("SELECT ").append(call).append(" AS ").append(quote(procedure, RETURN_VALUE)).append(";\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             } else {
                 script.append("SELECT * FROM ").append(call).append(";\n"); //$NON-NLS-1$ //$NON-NLS-2$

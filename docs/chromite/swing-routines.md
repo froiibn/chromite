@@ -68,14 +68,15 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창").
 - **재사용:** 인수 표는 디버거 시작 대화상자의 표를 `RoutineArgumentTable`로 옮겨 함께 쓴다. 형식 칸은 매개 변수 자신의 길이·정밀도를 보이게 바꿨다
   (전에는 데이터 형식 이름이라 SQL Server에서 `nvarchar(4000)`, `decimal(38,38)`처럼 선언과 달랐다). 스칼라 함수와 테이블 반환 함수의 구분은
-  #122의 `SQLDialect.isCallStatementTarget`을 쓴다. Oracle 변수 선언은 Oracle 디버거(`OracleDebugCall`)와 같은 규칙이다(그 클래스는 디버그 번들의
+  #122의 `SQLDialect.isCallStatementTarget`을 쓴다(일반 공급자의 SQL Server는 카탈로그에서 읽은 함수 결과 종류,
+  [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 Execute Procedure"). Oracle 변수 선언은 Oracle 디버거(`OracleDebugCall`)와 같은 규칙이다(그 클래스는 디버그 번들의
   내부 클래스이고 바인드 변수로 돌려받는 구조라 그대로 쓰지 않았다).
 
 방언별 스크립트(값은 예):
 
 | DB | 프로시저 | 함수 | OUT 값 |
 |---|---|---|---|
-| SQL Server | `USE db` / `GO` / `DECLARE @return_value int;` / OUTPUT 매개 변수마다 `DECLARE @b int = NULL;` / `EXEC @return_value = dbo.p @a = 21, @b = @b OUTPUT;` / `SELECT @b AS [@b];` / `SELECT @return_value AS [Return Value];` / `GO` | 스칼라 `SELECT dbo.f(1, 2) AS [Return Value];`, 테이블 반환 `SELECT * FROM dbo.f(1);` | 결과 표 |
+| SQL Server(일반 공급자의 SQL Server 드라이버 포함, Sybase 제외) | `USE db` / `GO` / `DECLARE @return_value int;` / OUTPUT 매개 변수마다 `DECLARE @b int = NULL;` / `EXEC @return_value = dbo.p @a = 21, @b = @b OUTPUT;` / `SELECT @b AS [@b];` / `SELECT @return_value AS [Return Value];` / `GO` | 스칼라 `SELECT dbo.f(1, 2) AS [Return Value];`, 테이블 반환 `SELECT * FROM dbo.f(1);` | 결과 표 |
 | PostgreSQL | `CALL s.p(5, 'abc', NULL);`(OUT 자리 NULL) | `SELECT * FROM s.f(2, 40);` | 서버가 돌려준 결과 행 |
 | Oracle | `DECLARE v_1 VARCHAR2(32767); … BEGIN S.P(A => 7, B => v_1, …); DBMS_OUTPUT.PUT_LINE('B = ' \|\| v_1); END;` | `v_result := S.F(…)` 뒤 `PUT_LINE('Return Value = ' …)` | Messages 탭(DBMS_OUTPUT, 기본 켬) |
 | MySQL/MariaDB | `SET @c = 'hey';` / `CALL db.p(4, @b, @c);` / `SELECT @b AS b, @c AS c;` | ``SELECT db.f(5, 6) AS `Return Value`;`` | 결과 표 |
@@ -234,3 +235,6 @@ SWT에 있었지만 Swing에 없던 것을 옮긴다.
 - 2026-11-29 프로시저 실행 창: SQL Server·MySQL/MariaDB·Oracle에서 주 세션을 함께 쓰는 창이 루틴의 DB/스키마가 그 세션과 다르면 첫 실행에서 자기 세션을 열어
   거기서 돎(`chromite/shared-window-own-session`, [swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "주 세션을 함께 쓰는 창의 자기 세션").
   전에는 SQL Server 호출 글의 `USE` 배치가 공유 세션을 옮겼다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 프로시저 실행: 일반 공급자의 SQL Server 연결도 SQL Server 스크립트로 부르고 OUTPUT 값을 보임(결함 566,
+  `chromite/defect-566-generic-mssql-execute-procedure`, [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 Execute Procedure").
+  회귀 테스트는 실행하지 않았다.
