@@ -61,7 +61,8 @@ import java.util.regex.Pattern;
  * (읽을 권한 없음) 전처럼 {@code SHOW CREATE VIEW}의 글을 쓴다.
  * 정의를 읽지 못하면(오류, 행 없음) 읽기를 마친 표시를 하지 않고 오류를 올려, 다음 읽기가 서버에서 다시 읽는다. DDL 생성기와 Modify가 새로 읽기
  * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 다시 읽는다({@link MySQLTrigger}와 같음).
- * 확인 옵션 속성({@link CheckOption})의 상수 이름은 {@code information_schema.VIEWS.CHECK_OPTION}의 값과 같아 그 값을 그대로 읽는다.
+ * 확인 옵션 속성({@link CheckOption})의 상수 이름은 {@code information_schema.VIEWS.CHECK_OPTION}의 값과 같아 그 값을 그대로 읽는다. 값이 없거나
+ * 모르는 값이면 모르는 확인 옵션(null)이다.
  * 정의 글은 서버의 확인 옵션 절을 담고, 관리자({@code MySQLViewManager})는 속성과 다를 때만 그 절을 바꾼다.
  *
  * 변경 이력:
@@ -69,6 +70,8 @@ import java.util.regex.Pattern;
  *   서버에서 다시 읽음(결함 538, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 뷰의 이름", "새로 읽기")
  * - 2026-12-20 Chromite: 확인 옵션 상수 {@code CASCADE}를 서버 값과 같은 {@code CASCADED}로. {@code valueOf("CASCADED")}가 실패해 CASCADED 뷰의
  *   속성이 비었다. 확인 옵션 절의 패턴을 관리자와 함께 씀(결함 543, 같은 문서 "MySQL·MariaDB 뷰의 확인 옵션")
+ * - 2026-12-20 Chromite: {@code CHECK_OPTION}이 NULL이면 {@code valueOf(null)}의 NullPointerException이 읽기를 깨뜨렸다. NULL과 모르는 값은
+ *   모르는 확인 옵션(null)으로 읽고 앞의 값을 남기지 않음(결함 545, 같은 문서 "MySQL·MariaDB 뷰의 확인 옵션")
  */
 public class MySQLView extends MySQLTableBase implements DBSView
 {
@@ -230,11 +233,7 @@ public class MySQLView extends MySQLTableBase implements DBSView
                 dbStat.setString(2, getName());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
-                        try {
-                            additionalInfo.setCheckOption(CheckOption.valueOf(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_CHECK_OPTION)));
-                        } catch (IllegalArgumentException e) {
-                            log.warn(e);
-                        }
+                        additionalInfo.setCheckOption(readCheckOption(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_CHECK_OPTION)));
                         additionalInfo.setDefiner(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_DEFINER));
                         additionalInfo.setUpdatable("YES".equals(JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_IS_UPDATABLE)));
                         storedQuery = JDBCUtils.safeGetString(dbResult, MySQLConstants.COL_VIEW_DEFINITION);
@@ -283,6 +282,24 @@ public class MySQLView extends MySQLTableBase implements DBSView
                 throw new DBCException(e, session.getExecutionContext());
             }
             additionalInfo.loaded = true;
+        }
+    }
+
+    /**
+     * The check option of a {@code VIEWS.CHECK_OPTION} value; null (unknown) for no value or a value that is no
+     * {@link CheckOption}. Unknown leaves the definition's own clause as it is ({@code MySQLViewManager}), and replaces
+     * the value read before, so that a refresh never keeps an old one.
+     */
+    @Nullable
+    private static CheckOption readCheckOption(@Nullable String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return CheckOption.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            log.warn(e);
+            return null;
         }
     }
 

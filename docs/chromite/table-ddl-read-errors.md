@@ -188,6 +188,35 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   - 이제 속성이 절을 정한다. 글 끝의 절이 속성과 같으면 글을 그대로 쓰고(Modify 글은 전과 같은 바이트), 다르면 그 절을 빼고 속성의 절을 붙인다
     (`NONE`이면 붙이지 않음). 속성 값이 없는 새 뷰는 전처럼 글을 그대로 쓴다. 글 끝 절의 꼴은 `MySQLView.CHECK_OPTION` 하나를 함께 쓴다.
   - 절을 정의 글에서 빼고 속성으로만 붙이는 방법은 쓰지 않았다. DDL 탭·Generate SQL ▸ DDL은 정의 글을 그대로 보이므로 그 글에도 절이 있어야 한다.
+  - `CHECK_OPTION`이 NULL이면 `valueOf(null)`의 NullPointerException이 잡히지 않아 뷰의 속성 읽기(속성 창, DDL, Modify)가 깨졌다(결함 545). 이제
+    NULL과 모르는 값은 모르는 확인 옵션(빈 값)으로 읽고 앞의 값을 남기지 않는다. 빈 값이면 관리자는 정의 글의 절을 그대로 쓴다(`NONE`으로 읽으면
+    Modify가 글의 절을 뺄 수 있다). MySQL 8.4의 이 열은 NULL을 허락하지만(`information_schema.VIEWS`는 `mysql.tables.view_check_option`을 그대로 보임)
+    뷰의 행에는 늘 값이 있고 권한과 관계없다(권한은 `VIEW_DEFINITION`만 비움). MariaDB 11.8은 `NOT NULL`이다. `sys` 뷰(MySQL 100개, MariaDB 101개)와
+    기본 표가 지워진 뷰도 값이 있었다. 그러니 번들된 서버에서는 생기지 않고, MySQL 모델을 쓰는 다른 서버를 위한 막음이다.
+- **MySQL·MariaDB 이벤트의 속성 변경(결함 545).** 속성 창(과 Object Details 속성 탭)의 이벤트 값 변경(`MySQLEventManager.addObjectModifyActions`)은
+  개체의 모든 값으로 모든 절(일정, ON COMPLETION, 상태, 설명, 본문)을 쓰는 `ALTER EVENT`였다. 다른 연결이 일정·본문·상태를 바꾼 뒤 노드를 새로
+  고치지 않고 설명 하나만 바꾸면, 그 글이 처음 읽은 일정·본문·상태로 되돌렸다(오류 없음). 이벤트의 Object Details(DDL 탭)가 열려 있으면 값을
+  바꾼 알림에 DDL 탭이 행을 다시 읽어(결함 543의 새로 읽기) 개체의 값이 서버 값으로 돌아가, 미리 보기 뒤 실행 때 다시 만든 글은 바꾼 값이 아닌
+  서버 값이었다. 미리 보기에는 바꾼 값이 보이고 실행은 오류 없이 끝나지만 아무것도 바뀌지 않았다.
+  - 이제 바뀐 속성의 절만 쓴다(MariaDB 시퀀스 관리자와 같은 방법). 절의 값은 명령의 값(사용자가 넣은 값)이고 절의 순서는 서버의 문법 순서다(ON
+    SCHEDULE, ON COMPLETION, ENABLE/DISABLE, COMMENT). 순서가 다르면 1064다. 설명은 `COMMENT '…'`(빈 값은 `COMMENT ''`로 지움), ON COMPLETION은
+    `PRESERVE`·`NOT PRESERVE`, 상태는 목록 행의 값(`ENABLED`·`DISABLED`·`SLAVESIDE_DISABLED`·`REPLICA_SIDE_DISABLED`, 대소문자 무관)을 DDL 글과 같은
+    `ENABLE`·`DISABLE`·`DISABLE ON SLAVE`로 쓴다. 그 밖의 값은 서버에 보내지 않고 오류다(전에는 모르는 상태가 모두 `DISABLE ON SLAVE`였다).
+    `DISABLE ON SLAVE`는 MySQL 8.4에서 경고 1287(곧 없어짐)과 함께 받아들여지고 `DISABLE ON REPLICA`는 MariaDB 11.8도 받지만, 예전 서버를 위해 DDL
+    글과 같은 꼴을 둔다.
+  - 일정: 서버는 `ON SCHEDULE`을 받으면 일정 전체를 바꾼다. STARTS가 빠지면 지금 시각이 되고, ENDS가 빠지면 MySQL은 지우고 MariaDB는 둔다(두
+    서버에서 확인). 그래서 간격 값(Interval Value)이나 단위(Interval Field) 하나만 바꿔도 `ON SCHEDULE EVERY 값 단위` 다음에 STARTS·ENDS를 쓰고, 사용자가
+    바꾸지 않은 조각은 서버의 지금 값이다(`MySQLEvent.readCurrent`, 목록 행을 새로 읽어 새 개체로 만들고 개체의 값은 그대로 둠). 다른 연결이 STARTS를
+    옮긴 뒤 간격 값만 바꿔도 STARTS가 되돌려지지 않는다. 값이나 단위가 없으면(한 번 실행하는 이벤트) 오류다. 한 번 실행과 되풀이 사이의 전환은 이벤트
+    속성 대화상자(`MySQLEventDialog`)가 한다. 단위가 둘인 간격(`HOUR_MINUTE` 등)의 값은 서버가 따옴표를 붙여 주고(`'1:30'`) 그대로 쓴다. 따옴표 없이
+    넣은 값(`3:45`)은 따옴표를 붙인다(전에는 1064).
+  - Body 속성(`EVENT_BODY`)은 본문의 언어(늘 `SQL`)라 바꾸는 절이 없다. 고칠 수 있게 두면 값이 서버에 가지 않으므로 고칠 수 없는 속성으로 바꿨다(전에는
+    고치면 모든 절을 다시 쓰는 글이 나왔다). 이름은 전처럼 고칠 수 없어(이름 바꾸기 명령 없음) `RENAME TO`는 나오지 않는다. 본문(`DO`)은 속성이 없다.
+  - 일정 절과 상태 절은 DDL 글(`MySQLEvent.getObjectDefinitionText`)과 함께 쓴다(`appendSchedule`, `getStatusClause`). DDL 글은 바이트가 같다.
+  - 정의 글(`objectDefinitionText`)의 변경은 전처럼 그 글을 `ALTER EVENT`로 바꿔 쓴다. 속성 변경의 글에는 `USE` 줄을 붙이지 않는다: 이벤트 이름에 DB가
+    붙어 있고 다른 이름이 없다.
+  - `ALTER EVENT`가 성공하면 같은 세션에서 이벤트의 행을 다시 읽는다(`MySQLEvent.readValues`, 시퀀스 관리자와 같음). 속성 창은 서버의 값(바꾼 값과
+    다른 연결이 바꾼 값)을 보인다. 실패하면 읽지 않고, 변경은 전처럼 되돌려진다.
 - **Oracle 개체의 정의(결함 537).** 같은 꼴이 `ext.oracle`에도 있었다. 모두 정의 필드를 그대로 둔 채(또는 아무것도 돌려주지 않고) 오류를
   올린다. 서버가 글을 주지 않은 경우는 MySQL과 같은 꼴의 "… definition not found"(또는 "… not found") 오류다.
   - 구체화된 뷰(`OracleMaterializedView`)는 `DBMS_METADATA`로 DDL을 읽다 오류가 나면 서버 글을 담은 블록 주석(`Error generating materialized
@@ -432,9 +461,11 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     없으면(실행 권한만 있음) `Create Procedure`·`Create Function`을 NULL로 준다. 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
     따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
-  - 이벤트 속성 창의 변경(`MySQLEventManager.addObjectModifyActions`)은 모든 절을 개체의 값으로 쓰는 `ALTER EVENT`이고 새로 읽기를 청하지 않는다.
-    다른 연결이 일정·본문을 바꾼 뒤 노드를 새로 고치지도 DDL을 열지도 않고 설명 하나만 바꾸면, 그 글이 옛 일정·본문으로 되돌린다(결함 543에서 확인,
-    고치지 않음). 바꾼 절만 쓸지, 변경 전에 행을 다시 읽을지는 따로 정한다.
+  - 이벤트 속성 대화상자(`MySQLEventDefinition`)의 상태 값은 `SLAVESIDE_DISABLED`만 안다. MySQL 8.4는 `REPLICA_SIDE_DISABLED`를 주므로 그런
+    이벤트는 상태 칸이 맞는 값을 고르지 못하고, 상태 절(`statusClause`)은 모르는 값을 `ENABLE`로 쓴다(결함 545에서 코드로 봄, 앱에서 확인하지
+    않음, 고치지 않음). 같은 대화상자는 겹친 단위의 간격 값(`'1:30'`, 서버가 따옴표를 붙여 줌)에 따옴표를 또 붙여 쓴다(`literal`, 코드로 봄).
+  - 이벤트의 Object Details(DDL 탭)가 열린 채 속성을 바꾸면 DDL 탭은 실행 전에 다시 읽은 글(바꾸기 전 값)을 그대로 보인다. 저장 뒤에는 탐색기
+    알림이 없어 다시 읽지 않는다. 속성 창과 카탈로그는 바뀐 값이고, Refresh하면 DDL 탭도 맞다(Swing `ObjectDetailsPanel`, 결함 545에서 봄, 고치지 않음).
 - Oracle(결함 537·544·546에서 본 것, 고치지 않음):
   - 다른 스키마가 표에 만든 트리거는 표의 DDL에 없다. `GET_DEPENDENT_DDL('TRIGGER', 표, 주인)`은 표 주인 스키마의 트리거만 주고 다른 스키마의
     트리거만 있으면 `ORA-31608`이다(DBA 계정에서도 같음). 인덱스는 `ALL_INDEXES`로 따로 읽어 다른 스키마의 것도 쓴다.
@@ -818,6 +849,37 @@ Modify와 사용자 `CHR_546`의 DDL 탭·Generate SQL ▸ DDL을 연 뒤 `_x` �
 - 다른 스키마가 만든 `TRG_B`는 고친 뒤에도 `T2`의 DDL에 없다(보고만 함, 위 "남은 것").
 - 편집기가 넣은 글(저장하지 않은 원본 편집)이 새로 읽기에서 버려지지 않는 것은 앱에서 확인하지 않았다(코드로만 확인: 세터가 읽은 표시를 끔).
 
+## 확인 (2026-12-20, 결함 545)
+
+MySQL 8.4.13과 MariaDB 11.8.10의 시험용 DB에 표 `t`, 뷰 `v_casc`·`v_loc`·`v_none`, 이벤트 11개(되풀이 `EVERY 1 DAY STARTS … ENDS …`,
+한 번 `ev_at`, 겹친 단위 `ev_cpd`(`'1:30' HOUR_MINUTE`), 모두 `DISABLE`)를 두고, 앱의 연결 둘(다른 세션은 두 번째 연결)로 고치기 전과 뒤에 같은
+순서로 확인했다. 두 서버의 결과는 같다(상태 `DISABLE ON SLAVE`는 MariaDB `SLAVESIDE_DISABLED`, MySQL `REPLICA_SIDE_DISABLED`로 읽힌다).
+
+- 낡은 값의 되돌림: 두 번째 연결이 `ev_stale`의 일정·완료 뒤·상태·본문을 바꾼 뒤(`EVERY 7 HOUR STARTS '2031-06-01' ENDS '2034-01-01'`,
+  `NOT PRESERVE`, `ENABLE`, 본문 `'b'`) 새로 고치지 않고 설명만 `c1`로 바꿨다. 고치기 전 미리 보기 글은 처음 읽은 일정·`PRESERVE`·`DISABLE`·본문의
+  `ALTER EVENT`였고, 실행 뒤 카탈로그는 `EVERY 1 DAY`, 2031-01-01~2033-01-01, `DISABLED`, `PRESERVE`, 본문 `'a'`로 되돌아갔다(오류 없음). 고친 뒤
+  글은 `ALTER EVENT chr_545.ev_stale COMMENT 'c1'` 하나이고 카탈로그는 두 번째 연결의 일정·상태·본문과 설명 `c1`이다. 속성 창도 그 값이다
+  (고치기 전에는 되돌린 값).
+- 간격 값만: 두 번째 연결이 `ev_val`의 STARTS를 2031-03-03으로 바꾼 뒤 간격 값을 3으로 바꿨다. 고치기 전 글은 처음 읽은 STARTS(2031-01-01)와
+  모든 절을 써 STARTS를 되돌렸다. 고친 뒤 글은 `ON SCHEDULE EVERY 3 DAY STARTS '2031-03-03 …' ENDS '2033-01-01 …'`이고 STARTS가 남는다.
+- Object Details가 열린 채: `ev_open`의 DDL 탭을 열어 둔 채 설명을 `o1`로 바꿨다. 고치기 전 미리 보기에는 `o1`이 보였지만 실행 뒤 카탈로그와
+  모델은 `o0` 그대로였다(오류 없음). 고친 뒤 글은 `COMMENT 'o1'`이고 카탈로그와 모델이 `o1`이다. DDL 탭의 글은 둘 다 `o0`이다("남은 것").
+- 속성 하나씩(고친 뒤, 모두 실행되고 카탈로그에 보임): 간격 단위 `HOUR`(일정 절 전체, STARTS·ENDS는 서버 값), 완료 뒤 `NOT PRESERVE`
+  (`ON COMPLETION NOT PRESERVE`), 상태 `ENABLED`·`SLAVESIDE_DISABLED`·`DISABLED`(`ENABLE`, `DISABLE ON SLAVE`, `DISABLE`), 설명 `it's "q" \ x`
+  (`COMMENT 'it''s "q" \\ x'`, 카탈로그에 그대로)와 빈 설명(`COMMENT ''`), 한 번 이벤트 `ev_at`의 설명(일정 절 없음), 겹친 단위의 간격 값
+  `'2:15'`와 따옴표 없는 `3:45`(둘 다 `EVERY '…' HOUR_MINUTE`). 고치기 전에는 모두 모든 절의 글이었고, 따옴표 없는 `3:45`는 1064였다.
+- 여러 속성을 한 번에(명령 묶음 하나): 간격 2, 단위 `HOUR`, `NOT PRESERVE`, `ENABLED`, 설명 `k1`의 글은 문법 순서의 절 다섯 줄이고 실행되어 카탈로그가
+  그 값이다.
+- 쓸 수 없는 값: 상태 `bogus`는 고치기 전 `DISABLE ON SLAVE`로 바뀐 글이었고, 고친 뒤 `Unknown event status 'bogus': …` 오류 창이며 실행하지 않는다.
+  한 번 이벤트 `ev_at`의 간격 값 2는 고치기 전 `ON SCHEDULE AT …`의 글(값을 버림), 고친 뒤 `ON SCHEDULE EVERY of event chr_545.ev_at needs an
+  interval value and an interval field` 오류 창이다.
+- 고칠 수 없는 속성: Body는 고치기 전 속성 창에서 고칠 수 있었고(`ALTER EVENT` 전체 글), 고친 뒤 고칠 수 없다. 이름은 둘 다 고칠 수 없다.
+- DB를 새로 고친 뒤와 연결을 끊고 다시 연 뒤에도 설명 변경의 글이 `COMMENT` 한 줄이고 실행된다.
+- 뷰: 속성 창의 Check Option은 `CASCADED`, `LOCAL`, `NONE`으로 고치기 전과 같다. 앱 안에서 `CHECK_OPTION` 값 `null`을 읽으면 고치기 전
+  `NullPointerException: Name is null`, 고친 뒤 값 없음(null)이고, `CASCADED`·`NONE`은 같은 값이다.
+- 그 밖의 출력은 고치기 전과 바이트가 같다: 이벤트 `ev_norm`·`ev_at`·`ev_cpd`·`ev_open`과 바뀌기 전 `ev_stale`의 DDL 탭, 이벤트 여러 개의
+  Generate SQL ▸ DDL.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -887,3 +949,8 @@ Modify와 사용자 `CHR_546`의 DDL 탭·Generate SQL ▸ DDL을 연 뒤 `_x` �
   영향받을 수 있는 기능: Oracle 독립 루틴·트리거·형식·패키지·패키지 안 루틴의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 DDL·스키마 비교·
   Agent의 DDL 도구(새로 읽기마다 원본 보기를 한 번 더 읽음), 형식 본문의 편집기 글과 형식 저장(`OracleDataTypeManager`), 사용자 DDL, 뷰의 속성 탭
   (형식·OID·상위 뷰)
+- 2026-12-20 MySQL·MariaDB 이벤트의 속성 변경은 바뀐 속성의 절만 적은 `ALTER EVENT`(일정은 서버의 지금 값과 합침), 실행 뒤 같은 세션에서 다시
+  읽음, Body 속성을 고칠 수 없게 함(`MySQLEventManager`, `MySQLEvent`), 뷰의 확인 옵션이 NULL이거나 모르는 값이면 값 없음(`MySQLView`)(결함 545,
+  `chromite/defect-545-mysql-event-edit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의
+  이벤트 속성 변경(속성 창, Object Details)과 그 미리 보기 글, 이벤트의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 비교(같은 글 만들기를 함께 씀),
+  이벤트 정의 글의 변경, 뷰의 Check Option 읽기
