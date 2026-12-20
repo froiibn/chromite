@@ -2048,9 +2048,8 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   - DEFAULT: 나머지(Bitmap Heap Scan, Tid Scan, Tid Range Scan, Subquery Scan, Values Scan, CTE Scan, WorkTable Scan, Named Tuplestore Scan,
     Custom Scan, Gather, Gather Merge, BitmapAnd, BitmapOr, LockRows, Limit, WindowAgg).
   - 저장 계획을 읽을 때 `Parallel-Aware`가 참이고 형식이 "Parallel "로 시작하면 그 앞말을 뗀다(이미 저장된 파일도 그 형식이다).
-- TEXT 형식 계획(XML 계획이 없는 서버, `supportsExplainPlanXML`이 거짓)은 `PostgrePlanNodeText`가 줄의 첫 낱말을 떼고 형식을 읽어("Seq Scan"이
-  "Scan", "Nested Loop"이 "Loop", "Hash Join"이 "Join") 위 이름과 맞지 않는다. 한 낱말 형식(Sort, Hash, Aggregate, Result, Materialize, Append,
-  Unique, Limit)만 종류가 나오고 나머지는 DEFAULT다. 전에는 "Loop"·"Join"이 JOIN, "HashAggregate"가 HASH였다. 형식 읽기는 이 결함에서 고치지 않았다.
+- TEXT 형식 계획(XML 계획이 없는 서버, `supportsExplainPlanXML`이 거짓)도 노드를 위 이름으로 읽어 같은 종류가 나온다("PostgreSQL TEXT 계획의
+  노드 이름").
 - 확인(빌드한 앱, 예상 계획 Ctrl+L, 같은 프로세스 안의 시험 코드로 계획 표와 노드를 읽음): Oracle 23ai(1521)와 PostgreSQL 17의 시험 테이블에서
   테이블 전체·표본 읽기, 인덱스 고유·범위·내림차순·전체·빠른 전체·비트맵 읽기, NESTED LOOPS·HASH JOIN·MERGE JOIN(외부 조인, 카티션 곱 포함),
   SORT·HASH 집계와 중복 제거, FILTER, UNION·UNION ALL·MINUS·INTERSECT, WINDOW, ROWNUM, 재귀 WITH, 표 함수, JSON_TABLE, WITH 구체화,
@@ -2058,8 +2057,7 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   Join·Merge Join, Sort, Aggregate(Plain·Sorted·Hashed), Unique, Append, SetOp, Materialize, Limit, WindowAgg, ProjectSet, Function Scan, 재귀
   CTE, LockRows, ModifyTable(Insert·Update·Delete·Merge), 병렬 계획(Gather, Gather Merge, Parallel Seq Scan·Hash Join·Hash·Index Only Scan)의
   고치기 전과 뒤 종류를 찍었다. 고친 뒤 테이블 전체 읽기가 오류 색으로 칠해지고, 저장한 계획 파일의 `kind`와 그 파일을 다시 읽은 계획의
-  종류가 같다. 병렬 계획을 다시 읽으면 형식이 "Parallel Seq Scan"이다. TEXT 형식은 PostgreSQL 17에 `EXPLAIN`(XML 아님)을 보낸 계획을
-  `PostgreExecutionPlan`의 TEXT 읽기로 만들어 위 설명대로임을 보았다.
+  종류가 같다. 병렬 계획을 다시 읽으면 형식이 "Parallel Seq Scan"이다. TEXT 형식 계획의 확인은 "PostgreSQL TEXT 계획의 노드 이름"에 있다.
 - 서버에서 보지 못한 것: Oracle의 INMEMORY·STORAGE 읽기(In-Memory, Exadata), MAT_VIEW ACCESS, CUBE JOIN, POLYMORPHIC TABLE FUNCTION,
   XMLTABLE EVALUATION, DOMAIN INDEX, RESULT CACHE(시험 서버에서 결과 캐시가 계획에 나오지 않음)와 PostgreSQL의 Incremental Sort, Merge
   Append, Memoize, Group, Table Function Scan, 외부 서버가 바꾸는 Foreign Scan(Insert·Update·Delete)은 문서와 소스의 이름으로만 정했다.
@@ -2158,6 +2156,53 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   Clustered Index·Index 이름과 Storage 속성으로 쓴다), Remote 연산(연결된 서버), Row Count Spool, Online Index Insert, Clustered Update, Put,
   Vector Index Seek(SQL Server 2025), Hash Match의 Distinct·Full Outer Join·Cross Join, Merge Join의 Concatenation은 문서와 스키마의 이름으로만
   정했다.
+
+## PostgreSQL TEXT 계획의 노드 이름 (2026-12-21, 결함 639)
+
+결함 636에서 찾은 것(`chromite/defect-639-pg-text-plan-node-names`). TEXT 형식 계획은 XML 계획이 없는 서버(`supportsExplainPlanXML`이 거짓:
+CockroachDB, Materialize, CrateDB, RisingWave, Yellowbrick, Greenplum 12 전, PostgreSQL 9.0 전)에서 `PostgreExecutionPlan`이 `EXPLAIN [VERBOSE]`의
+줄을 읽어 만든다. 노드 한 줄은 `PostgrePlanNodeText`가 읽는다.
+
+- 근본 원인: `PostgrePlanNodeText`가 노드 줄을 빈칸으로 나눠 첫 낱말을 떼고, 나머지에서 `on`과 그 뒤 한 낱말을 뺀 것을 노드 형식으로 두었다.
+  "Seq Scan on t"는 "Scan", "Nested Loop"은 "Loop", "Hash Join"은 "Join", "Merge Left Join"은 "Left Join", "Index Scan using i on t a"는
+  "Scan using i a", "Bitmap Index Scan on i"는 "Index Scan"이 되었다. `on` 뒤 이름은 첫 낱말이 Seq·Insert·Update·Delete·Foreign일 때만
+  테이블, Index일 때 인덱스 이름이 되어 Index Scan의 테이블이 인덱스 이름 칸에 들어갔다. 비용 괄호의 `rows`는 계획 행 수와 실제 행 수에 함께
+  들어갔고(`width`·`time`·`loops`는 그 낱말을 이름으로), 따옴표 안 빈칸(`"*SELECT* 2"`, `"chr Q"`)에서 이름이 끊겼다. 결함 636 뒤로 종류는 형식
+  이름 전체로 정하므로 Sort·Hash·Limit 같은 한 낱말 노드 말고는 종류가 나오지 않아 행 바탕색이 없었다.
+  - 같은 원인의 다른 경로: 저장한 TEXT 계획 파일의 `type`과 `kind`가 이 이름이라("Scan", "Node") 다시 읽은 계획도 같았다. 이미 저장된
+    파일에는 노드 줄이 없어 고치지 못한다(파일의 `type`이 그대로 보인다).
+- 고친 것(ext.postgresql `PostgrePlanNodeText`, `PostgrePlanNodeBase`의 속성 이름 넷을 패키지에 엶): 노드 줄 전체를 PostgreSQL 17 `explain.c`
+  (`ExplainNode`, `ExplainIndexScanDetails`, `ExplainTargetRel`)의 형식대로 읽어 XML 계획과 같은 형식과 속성으로 둔다. 그래서 결함 636의 종류
+  표(`PostgrePlanNodeBase.getNodeKind`, 바꾸지 않음)가 같은 질의의 TEXT와 XML 계획에 같은 종류를 준다.
+  - 형식: TEXT 이름이 XML의 "Node Type"과 다른 것은 이름 전체로 표에서 찾는다. 조인은 Nested Loop·Hash Join·Merge Join과 Join-Type(말이 없으면
+    Inner, Left, Full, Right, Semi, Anti, Right Anti; "Hash Left Join"은 Hash Join·Left), 집계는 Aggregate와 Strategy(Aggregate=Plain,
+    GroupAggregate=Sorted, HashAggregate=Hashed, MixedAggregate=Mixed)·Partial-Mode(앞말 Partial·Finalize, 없으면 Simple), 집합 연산은 SetOp과
+    Strategy(SetOp=Sorted, HashSetOp=Hashed)·Command(Intersect, Intersect All, Except, Except All), Insert·Update·Delete·Merge는 ModifyTable과
+    Operation, Foreign Scan·Foreign Insert·Foreign Update·Foreign Delete는 Foreign Scan과 Operation(Select, Insert …). 표에 없는 이름은 그대로
+    형식이다(Seq Scan, Index Only Scan, Bitmap Heap Scan, Gather Merge …).
+  - 앞말 "Parallel "·"Async "는 Parallel-Aware·Async-Capable(true), "Custom Scan (이름)"은 Custom Scan과 Custom-Plan-Provider, 인덱스 읽기의
+    "Backward"는 Scan-Direction(말이 없으면 Forward).
+  - `using 인덱스`는 Index-Name. `on [스키마.]대상 [별칭]`은 노드에 따라 Relation-Name(테이블 읽기, Foreign·Custom Scan, ModifyTable),
+    Function-Name, Table-Function-Name, CTE-Name(CTE Scan, WorkTable Scan), Tuplestore-Name과 Schema(EXPLAIN VERBOSE), Alias(PostgreSQL은 대상
+    이름과 같으면 별칭을 쓰지 않으므로 그 이름)다. Subquery Scan·Values Scan은 Alias만, Bitmap Index Scan은 Index-Name만. 따옴표 이름은 푼다.
+    모르는 노드의 대상은 전처럼 "Object name".
+  - 괄호: `cost=a..b rows width`는 Startup-Cost·Total-Cost·Plan-Rows·Plan-Width, `actual time=a..b rows loops`(TIMING OFF면 time 없음)는
+    Actual-Startup-Time·Actual-Total-Time·Actual-Rows·Actual-Loops, `never executed`는 XML처럼 Actual-Rows·Actual-Loops 0. 읽지 못한 괄호(예:
+    Greenplum의 `(slice1; segments: 3)`)는 Info.
+  - TEXT 형식에 없어 넣지 못하는 것: Parent-Relationship, Subplan-Name(그 줄은 전처럼 앞 노드의 속성), XML이 늘 쓰는 Parallel-Aware·
+    Async-Capable false.
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드): PostgreSQL 17의 시험 데이터베이스에서 질의마다 XML 계획(연결의 계획기, Ctrl+L이 부르는 것)과
+  TEXT 계획(`PostgreExecutionPlan`을 XML 없는 서버처럼 만들어 같은 세션에서 `EXPLAIN`, VERBOSE 한 묶음 포함)을 한 계획 창에 나란히 넣고 두 나무를
+  노드마다 형식, 종류, 대상, 위 속성, 비용·행 수·폭으로 견주었다. 고치기 전에는 비교한 노드 169개가 모두 달랐고, 고친 뒤 모두 같다. 견준 노드:
+  Seq·Index·Index Only(Backward, Parallel 포함)·Bitmap Heap·Bitmap Index·Tid·Tid Range·Sample·Foreign·Function·Table Function(JSON_TABLE)·
+  Values·Subquery·CTE·WorkTable Scan, Nested Loop(Inner·Left·Anti Join), Hash Join(Inner·Left·Right·Semi·Anti·Full), Merge Join(Left·Full·
+  Anti), Aggregate(Plain·Sorted·Hashed·Mixed, Partial·Finalize), SetOp(Sorted·Hashed, Intersect·Except·Except All), Insert·Update·Delete·Merge
+  on, Gather, Gather Merge, Parallel Seq Scan·Hash Join·Hash, Recursive Union, ProjectSet, WindowAgg, LockRows, Unique, Append, Materialize, Limit,
+  Sort, Result, 스키마 붙은 이름과 따옴표 이름(빈칸 든 테이블, `"*SELECT* 2"`). 계획 창에서 TEXT 행이 XML 행과 같은 이름과 바탕색이다. 저장한
+  TEXT 계획 파일의 `type`·`kind`가 XML의 것과 같고 다시 읽은 계획도 같다(병렬 노드는 "Parallel Seq Scan"). `EXPLAIN (ANALYZE)`의 TEXT 줄(시간
+  있음·TIMING OFF·COSTS OFF·never executed)을 같은 읽기에 넣어 실제 값이 행 수·시간 열에 나옴을 보았다.
+- 서버에서 보지 못한 것: Custom Scan, Async, Foreign Insert·Update·Delete, Hash Right Anti Join, Nested Loop Semi Join, Named Tuplestore Scan, XML이 없는 서버
+  자체(CockroachDB 같은 서버의 EXPLAIN이 이 줄 형식인지는 보지 못했다; 모르는 줄은 줄 전체가 형식이 된다). 이 이름들은 `explain.c`로만 정했다.
 
 ## 확인 (2026-11-07)
 
@@ -2465,3 +2510,8 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   Clustered Index Seek가 인덱스 읽기가 아니었고 Hash Match의 Union·Flow Distinct가 AGGREGATE, Inserted Scan·Deleted Scan이 MODIFY, Table Merge·
   Clustered Index Merge가 DEFAULT, 문장이 모두 SELECT). Sybase는 계획기가 없음을 적음. SQL Server 2022에서 앱으로 확인. 회귀 테스트는 실행하지
   않았다. 영향받을 수 있는 기능: SQL Server 연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글)
+- 2026-12-21 "PostgreSQL TEXT 계획의 노드 이름"(결함 639, `chromite/defect-639-pg-text-plan-node-names`): TEXT 형식 계획의 노드 줄 전체를
+  PostgreSQL 17 explain.c의 형식대로 읽어 XML 계획과 같은 노드 형식과 속성으로 둠(전: 첫 낱말을 떼어 "Seq Scan"이 "Scan", "Nested Loop"이
+  "Loop", "Hash Join"이 "Join"이 되어 종류와 행 바탕색이 거의 나오지 않았다). PostgreSQL 17에서 같은 질의의 XML·TEXT 계획을 앱에서 견주어 확인.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: XML 계획이 없는 PostgreSQL 계열 연결의 예상 계획 표(형식, 대상, 비용, 행 바탕색),
+  그 계획의 저장 파일과 불러오기
