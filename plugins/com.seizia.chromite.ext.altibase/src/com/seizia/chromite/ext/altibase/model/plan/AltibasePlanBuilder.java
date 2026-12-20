@@ -47,6 +47,8 @@ import java.util.List;
  *   연산 줄마다 노드를 만들고 자세한 줄은 그 노드에 붙임. 빈 줄에서 깊이를 되돌린다는 주석과 달리 쓰지 않는 변수만 바꿨다: 빈 줄에서 노드를
  *   끝내고 다음 줄부터 새 나무를 시작함. CRLF 글을 줄로 나눔. 계획 뒤의 "* " 알림 줄을 노드로 만들지 않음(결함 633,
  *   docs/chromite/model-fixes.md "Altibase 계열 계획 나무의 형제 노드")
+ * - 2026-12-21 개발자용 {@code main} 예시의 "[[ SORTING GRAPH ]]" 줄에 줄바꿈이 빠져 다음 구분선이 그 줄에 붙었음(결함 635,
+ *   docs/chromite/model-fixes.md "Altibase 계열 계획 노드의 종류")
  */
 public class AltibasePlanBuilder {
 
@@ -273,7 +275,7 @@ public class AltibasePlanBuilder {
                         + "||TOTAL_DISK_COST    : 0" + "\n"
                         + "||TOTAL_ALL_COST     : 11210.6750981" + "\n"
                         + "|  |-------------------------------------------------" + "\n"
-                        + "|  |[[ SORTING GRAPH ]]"
+                        + "|  |[[ SORTING GRAPH ]]" + "\n"
                         + "|  |-------------------------------------------------" + "\n"
                         + "|  |== Cost Information ==" + "\n"
                         + "|  |INPUT_RECORD_COUNT : 1137.77777778" + "\n"
