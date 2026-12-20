@@ -790,6 +790,36 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   DDL, 전용 드라이버의 DDL, Schema Compare 결과와 스크립트는 고치기 전과 바이트까지 같다. 연결을 끊었다 다시 잇고, 테이블과 데이터베이스를
   새로 고친 뒤에도 같다.
 
+## 일반 SQL Server 모델의 열 길이와 정렬 규칙 (2026-12-20, 결함 551)
+
+결함 547에서 찾은 것(`chromite/defect-551-generic-mssql-column-types`). 시험 환경은 결함 547과 같다. 시험 DB에는 `(max)` 열, 길이 8000·4000 열,
+기본값이 아닌 정렬 규칙(`Korean_Wansung_CI_AS`, `Latin1_General_BIN2`, `sysname` 포함)의 열, 거의 모든 시스템 형식의 열을 가진 테이블과 기본
+정렬 규칙이 `Korean_Wansung_CI_AS`인 DB 하나를 두었다.
+
+- 증상 1: 일반 모델의 테이블 DDL이 `nvarchar(max)`·`varchar(max)`·`varbinary(max)`를 `(8000)`으로 썼다. `nvarchar(8000)`은 2717로 실패하고,
+  `varchar(8000)`·`varbinary(8000)`은 오류 없이 길이가 줄어든다. 전용 드라이버는 반대로 `varchar(8000)`·`varbinary(8000)` 열을 `(MAX)`로 썼다.
+- 원인 1: `SQLServerDialectBase.getColumnTypeModifiers`(고치기 전 `:259-260`)가 길이 `-1`이거나 최대 길이(8000) 이상이면 `(MAX)`로 보았고,
+  `(MAX)`는 전용 데이터 소스(`SQLServerDataSource`)에만 썼다. 일반 모델의 열 길이는 JDBC `getColumns`의 `COLUMN_SIZE`라 `(max)` 열이
+  `2147483647`이다. 그래서 일반 모델은 `(8000)`을 쓰고, 두 모델 모두 길이가 정확히 8000인 열도 `(MAX)`로 썼다.
+- 고친 것 1: 8000보다 긴 길이(카탈로그의 `-1`, JDBC의 가장 큰 정수)만 `(MAX)`이고, 일반 공급자에서도 드라이버가 SQL Server이고 서버가 2005
+  이상이면 `(MAX)`를 쓴다(`SQLServerUtils.isDriverSqlServer`). Sybase와 SQL Server 2000은 전처럼 최대 길이를 쓴다(`(max)`가 없다).
+  같은 메서드를 쓰는 별칭 형식 DDL(`CREATE TYPE … FROM varchar(8000)`)과 SQL 생성 ▸ CALL의 형식 주석도 8000을 8000으로 쓴다.
+- 증상 2: 일반 모델의 테이블 DDL에 `COLLATE`가 없어, 실행하면 기본값이 아닌 정렬 규칙의 열이 데이터베이스 기본 정렬 규칙이 되었다.
+- 원인 2: JDBC 열 메타데이터에 정렬 규칙이 없고, 열 관리자(`SQLServerGenericTableColumnManager`)에 `COLLATE`를 쓰는 부분이 없었다.
+- 고친 것 2: 테이블 DDL을 쓸 때 그 테이블의 열 중 정렬 규칙이 데이터베이스 기본값과 다른 열을 `sys.columns`에서 한 번 읽어 두고(새로 고치면 다시 읽음),
+  형식 다음에 `COLLATE`를 쓴다. 기본값과 같은 열은 쓰지 않는다. 전용 드라이버는 정렬 규칙이 있는 모든 열에 쓰지만, 일반 모델은 기본값인 열의 DDL을
+  고치기 전과 같게 두려고 다른 열만 쓴다. `COLLATE` 없이 실행한 열은 대상 DB의 기본값이 되므로, 원본과 기본값이 같은 DB에서는 결과가 같다.
+  사용자 정의 형식의 열은 쓰지 않는다(452, 결함 539). 디자이너에서 형식 이름을 바꾼 열, 새 열은 쓰지 않는다(447). 정렬 규칙을 읽지 못하면 열 선언을
+  멈춘다(`ColumnsReadException`, 전용 드라이버의 IDENTITY와 같은 방식). 뷰, Sybase, SQL Server 2000은 읽지 않는다.
+- 3번(루틴 매개변수의 사용자 정의 형식): 일반 모델의 루틴 DDL은 `sys.sql_modules`의 원본 글이라(결함 539) `@a sales.phone`처럼 쓴 그대로다.
+  SQL 생성 ▸ CALL은 이 모델에서 형식을 쓰지 않는다(`SELECT * FROM [sales].[p_types](:_a, :_c)`). 매개변수에서 만드는 글이 없어 고치지 않았다.
+  매개변수 탭의 형식 이름은 `phone`처럼 이름만 보인다(아래 "남긴 것").
+- 확인(만든 글을 앱의 스크립트 파서로 빈 DB에 실행하고 카탈로그를 원본과 비교): 일반 모델의 DDL 탭 네 테이블·Generate SQL(테이블 여섯 개)·기본
+  정렬 규칙이 다른 DB의 테이블이 고치기 전 실패 3·3·1(모두 2717), 고친 뒤 0·0·0이다. 고친 뒤 길이(`-1`, 8000)와 정렬 규칙은 원본과 같다.
+  남은 차이는 `nchar(n)`이 `nchar`(길이 1)로 쓰이는 것 하나다(아래 "남긴 것", 고치기 전과 같은 글). 전용 드라이버의 DDL은 길이 8000인 열만 바뀌었고
+  실행 결과가 원본과 같다(고치기 전에는 그 열이 `-1`). 기본 정렬 규칙만 있는 테이블의 DDL, 루틴 DDL, 일반 모델의 CALL 글은 고치기 전과 같다
+  (제약 이름만 다시 만든 것이라 다름). 정렬 규칙을 바꾼 뒤 테이블을 새로 고치면 새 값을 쓰고, 연결을 끊었다 다시 이어도 같다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -817,6 +847,12 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   비교(`sales` → `sales2`)에서는 형식의 스키마도 바꿔야 하므로 비교 모듈(`cmp.simple`)을 함께 고쳐야 한다(결함 547에서 확인).
 - 일반 공급자 SQL Server의 방언은 처음 SQL 글을 칠할 때(`JDBCSQLDialect.getDataTypes`) 드라이버의 형식 목록(현재 DB의 사용자 형식 포함)을 형식
   키워드로 넣는다. 그 뒤로 형식 이름과 같은 열 이름에 따옴표가 붙어(`[phone]`) 같은 테이블의 DDL이 앞서 연 글에 따라 달라진다(결함 547에서 확인).
+- 일반 SQL Server 모델의 `nchar(n)` 열은 DDL에 `nchar`(길이 1)로 쓰인다. JDBC 형식 번호 `NCHAR`(-15)를 `JDBCUtils.getDataKindByTypeID`(model.jdbc)가
+  STRING으로 보지 않아(UNKNOWN) 길이를 붙이지 않는다. `datetimeoffset`(-155)과 `sql_variant`(-150)도 UNKNOWN이다(DDL 글은 맞음). model.jdbc에서
+  고치거나 일반 SQL Server 데이터 소스가 그 형식의 종류를 정해야 한다(결함 551에서 확인).
+- 일반 SQL Server 모델은 프로시저도 함수(FUNCTION)로 읽는다. 매개변수 탭의 사용자 정의 형식은 스키마 없이(`phone`) 보이고, 전용 드라이버는
+  `sales.phone`으로 보인다(결함 551에서 확인).
+- 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
 
 ## 변경 이력
 
@@ -862,3 +898,8 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 2026-12-20 "일반 SQL Server 모델의 사용자 정의 형식 열"(결함 547, `chromite/defect-547-mssql-type-names`): 일반 모델의 테이블 DDL이 사용자 정의 형식을
   `스키마.형식`으로 씀. "남긴 것"에 Schema Compare의 형식 이름과 일반 SQL Server 방언의 따옴표. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   일반 공급자 SQL Server의 테이블 열 읽기, 테이블 DDL·Generate SQL·새 열 스크립트.
+- 2026-12-20 "일반 SQL Server 모델의 열 길이와 정렬 규칙"(결함 551, `chromite/defect-551-generic-mssql-column-types`): 8000보다 긴 길이만 `(MAX)`,
+  일반 공급자의 SQL Server(2005 이상)도 `(MAX)`. 일반 모델의 테이블 DDL이 기본값과 다른 정렬 규칙을 `COLLATE`로 씀. "남긴 것"에 일반 모델의
+  `nchar` 길이, 루틴 종류와 매개변수 형식 이름, 전용 드라이버의 `COLLATE`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server
+  (두 모델) 테이블 DDL·Generate SQL·새 열 스크립트, 별칭 형식 DDL, SQL 생성 ▸ CALL의 형식 주석, Schema Compare 스크립트의 길이 8000 열,
+  일반 공급자 Sybase 테이블 DDL.
