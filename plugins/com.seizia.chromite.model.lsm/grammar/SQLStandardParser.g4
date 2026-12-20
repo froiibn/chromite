@@ -554,8 +554,10 @@ containerStatementTail: (~Semicolon)+;
 dropSchemaStatement: DROP SCHEMA ifExistsSpec? schemaName dropBehaviour?;
 dropBehaviour: (CASCADE|RESTRICT);
 alterTableStatement: ALTER anyWord* TABLE (IF EXISTS)? ONLY? (tableName (alterTableAction (Comma alterTableAction)*)?)?;
-alterTableAction: addColumnDefinition|alterColumnDefinition|renameColumnDefinition|dropColumnDefinition|addTableConstraintDefinition|dropTableConstraintDefinition|setTableSchemaAction|anyWordsWithProperty;
+alterTableAction: addColumnDefinition|alterColumnDefinition|renameColumnDefinition|renameTableAction|dropColumnDefinition|addTableConstraintDefinition|dropTableConstraintDefinition|setTableSchemaAction|anyWordsWithProperty;
 setTableSchemaAction: SET SCHEMA schemaName;
+// RENAME of the table itself (PostgreSQL, Oracle, MySQL TO|AS|bare new name) or of a constraint or index of it; the new name is not a table reference
+renameTableAction: RENAME ((TO|AS)? qualifiedName|(CONSTRAINT|INDEX|KEY) identifier TO identifier);
 addColumnDefinition: ADD (COLUMN)? columnDefinition;
 renameColumnDefinition: RENAME (COLUMN)? columnName TO identifier;
 alterColumnDefinition: ALTER (COLUMN)? columnName alterColumnAction;

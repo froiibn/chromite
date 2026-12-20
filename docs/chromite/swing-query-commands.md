@@ -69,6 +69,9 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
   "연결 전체를 다시 읽은 뒤의 탐색기 (#111)").
 - 프로시저·함수의 `CREATE`/`ALTER`는 본문을 문법이 읽지 못해도 머리의 이름으로 그 스키마를 다시 읽는다. 패키지·형식·Altibase 타입세트·트리거도 같다.
   그래서 DDL 보기의 글을 쿼리 창에 붙여 고쳐 실행한 뒤 다시 연 DDL 보기·Script as·Modify가 새 정의를 보인다(아래 "저장 루틴 DDL 뒤 (앱 변경 181)").
+- 이름 바꾸기 문장도 같다: `ALTER TABLE … RENAME TO`(PostgreSQL·Oracle·MySQL/MariaDB, `RENAME COLUMN|CONSTRAINT|INDEX|KEY` 포함), `ALTER VIEW|INDEX|SEQUENCE … RENAME TO`,
+  `RENAME TABLE`, Oracle·Altibase `RENAME a TO b`, SQL Server `EXEC sp_rename`(열·인덱스 형식 포함)·`sp_renamedb`. 이름이 가리키는 스키마를 다시 읽으므로
+  Object Explorer와 열어 둔 Object Details·테이블 디자이너·ER 다이어그램이 새 이름을 따른다(아래 "이름 바꾸기 문장 뒤 (결함 598)").
 
 ## 구조
 
@@ -83,7 +86,8 @@ DDL 뒤 탐색기 갱신이 있었다. Swing 쿼리 창에는 이것들이 없�
 | `model.sql` `plugin.xml`, `ext.mysql` `plugin.xml` | `sqlCommand` 확장 `include`, `mysql.source` |
 | `ui.swing` `SqlQueryCommands` (새로 만듦) | 실행 방식(`ExecuteMode`)별 문장 찾기(준비 Job), 커서 위치 문장, 이전·다음 선택 |
 | `ui.swing` `SqlEditorPanel` | `execute(ExecuteMode)`, 창의 변수 문맥(`windowVariables`), 실행 문맥에 창의 파일, 포함 파일 검사와 오류 줄, 복사·이동·변수 명령, DDL 수집과 갱신 시점, 편집기의 Ctrl+Enter 풀기 |
-| `ui.swing` `SqlMetadataRefresh` (새로 만듦) | 성공한 문장의 바뀐 개체 그릇 모으기, 트랜잭션이 끝난 뒤 탐색기 노드 다시 읽기 |
+| `ui.swing` `SqlMetadataRefresh` (새로 만듦) | 성공한 문장의 바뀐 개체 그릇 모으기(DDL 문법이 아닌 `sp_rename`·종류 없는 `RENAME`은 글에서 읽음), 트랜잭션이 끝난 뒤 탐색기 노드 다시 읽기 |
+| `model.lsm` `SQLStandardParser.g4` | `alterTableAction`의 `renameTableAction`: `ALTER TABLE`의 표 자체·제약·인덱스 이름 바꾸기 |
 | `model.sql` `SQLMetadataRefreshTargetResolver` (upstream, 2026-11-13 고침) | 바뀐 개체를 담는 가장 좁은 그릇(스키마, DB, 연결 전체) 정하기. 두 부분 이름은 이름 구조로 읽음(#108) |
 | `ui.swing` `QueryVariablesDialog` (새로 만듦) | Query > Variables… |
 | `ui.swing` `SqlExecutionSafety` | 위험한 문 목록에 포함 파일 이름 |
@@ -622,6 +626,54 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 | Oracle(`/` 블록, 패키지, 트리거, `q'[…]'`), SQL Server(`GO`, `BEGIN … END`, TRY/CATCH), MariaDB(`DELIMITER`, `BEGIN;`, 루틴) 스크립트 | 12·5·13문장 | 문장 목록과 줄마다 고른 문장이 바이트까지 같음 |
 | 다시 연결한 뒤 | — | 같은 나누기 |
 
+### 이름 바꾸기 문장 뒤 (결함 598)
+
+**결함(595에서 발견):** 쿼리 창에서 이름 바꾸기 문장을 실행해도 Object Explorer를 다시 읽지 않았다. 트리, 열어 둔 Object Details, 테이블 디자이너,
+ER 다이어그램이 손으로 새로 고칠 때까지 옛 이름이었다. PostgreSQL `ALTER TABLE … RENAME TO`, SQL Server `EXEC sp_rename`에서 보았다.
+
+**근본 원인:** 쿼리 창은 성공한 문장에서 바뀐 개체를 LSM 문법으로 찾는다(위 "DDL 뒤 탐색기 갱신"). 이름 바꾸기 중 셋이 그 길에 닿지 못했다.
+- `ALTER TABLE t RENAME TO t2`: 문법의 `alterTableAction`에 표 자체의 `RENAME`이 없었다. `RENAME`은 예약어라 `anyWordsWithProperty`도 받지 않아 문장 전체가
+  문법 오류였고, 인식기는 오류가 있는 문장에서 개체를 찾지 않는다. 같은 원인: `RENAME AS t2`·`RENAME t2`(MySQL), `RENAME CONSTRAINT`(PostgreSQL·Oracle),
+  `RENAME INDEX|KEY`(MySQL). `RENAME COLUMN`(`renameColumnDefinition`)과 `ALTER VIEW|INDEX|SEQUENCE … RENAME TO`(`alterNamedObjectStatement`의 꼬리)는 전에도 읽혔다.
+- SQL Server `EXEC sp_rename …`: 이름 바꾸기가 DDL이 아니라 시스템 프로시저 호출이다. 먼저 보는 낱말 검사(`\bRENAME\b`)에서 `sp_rename`은 `_` 때문에 낱말이 아니고,
+  LSM 문법에도 이 호출의 뜻이 없다.
+- Oracle·Altibase `RENAME a TO b`: 문법의 `renameNamedObjectStatement`는 개체 종류(`RENAME TABLE`)를 요구하고, 인식기는 종류 노드가 없으면 아무것도 돌려주지 않는다.
+
+**고친 것:**
+
+| 위치 | 바꾼 것 |
+|---|---|
+| `model.lsm` `SQLStandardParser.g4` | `renameTableAction: RENAME ((TO\|AS)? qualifiedName\|(CONSTRAINT\|INDEX\|KEY) identifier TO identifier)`를 `alterTableAction`에 더함. 새 이름은 `tableName`이 아니라 `qualifiedName`이라 의미 분석이 표 참조로 보지 않는다. 인식기는 전과 같이 `ALTER TABLE`의 원래 이름(그 스키마)을 돌려준다 |
+| `ui.swing` `SqlMetadataRefresh.recognizeRenameProcedure` | `[EXEC] [db.[schema].]sp_rename`의 인자(위치·이름 붙인 문자열)에서 개체 이름을 읽는다. 열·인덱스·통계(`@objtype`)는 그 표, `sp_renamedb`와 `'DATABASE'`는 DB(연결 전체, 다른 DB 이름 바꾸기와 같음), DB를 붙인 호출에서 스키마 없는 이름은 그 DB를 다시 읽는다. 변수 인자는 읽지 않는다 |
+| `ui.swing` `SqlMetadataRefresh.recognizeRenameWithoutKind` | 인식기가 아무것도 찾지 못한 문장이 `RENAME a TO b`이면 `a`(세션의 스키마)를 돌려준다. 방언의 문장 접두어와 앞의 공백·방언 주석을 건너뛴다 |
+
+- **문법은 `ALTER TABLE`만 넓혔다.** 종류 없는 `RENAME`을 문법에 더하면 인식기(model.sql)도 고쳐야 한다. 이 두 경우와 `sp_rename`은 다시 읽을 그릇만 알면 되므로
+  쿼리 창의 갱신 쪽에서 이름만 읽어 같은 그릇 해석(`SQLMetadataRefreshTargetResolver`)에 넘긴다. 범위는 다른 DDL과 같다: 이름이 가리키는 스키마, 이름이 없으면
+  세션의 기본 스키마. 수동 커밋 세션이면 트랜잭션이 끝난 뒤 읽는다.
+- **같은 문법을 쓰는 다른 곳:** `SQLReadOnlyCheck`도 인식기를 부르지만 `RENAME`을 이미 쓰는 문장 머리 낱말로 거절하므로 판단이 바뀌지 않는다. 의미 분석
+  (`SQLQueryTableAlterModel`)은 모르는 동작 노드를 건너뛴다. 전에는 문법 오류로 표시되던 `ALTER TABLE … RENAME TO`가 이제 오류 없이 읽힌다.
+- **사용자 글 위의 패턴은 되짚지 않는다.** 글은 사용자가 쓴 것이라 길 수 있다. 문장 앞 공백·주석은 패턴의 반복 묶음(`(\s+|주석)*`, 맞지 않으면
+  지수 시간)이 아니라 방언의 주석 표시로 한 번 훑어 건너뛰고, `sp_rename` 호출·인자·이름 조각 패턴은 독점 수량자와 이름 길이 상한(128자, SQL Server 이름의
+  최대)으로 실패해도 글 길이에 비례한 시간만 쓴다. 공백 100만 자, `/*` 뒤 `*//*` 반복 같은 글에서도 길이에 비례함을 앱 안에서 쟀다.
+- **남은 것:** MySQL `ALTER TABLE db1.t RENAME db2.t2`처럼 다른 DB로 옮기는 이름 바꾸기는 원래 DB만 다시 읽는다(옮겨 간 DB는 펼칠 때 읽음, `RENAME TABLE`은
+  둘 다 읽음). SQL Server `ALTER DATABASE a MODIFY NAME = b`는 옛 이름의 DB 노드를 다시 읽는다. `sp_executesql` 안의 `sp_rename`처럼 동적 SQL은 읽지 않는다.
+
+**확인 (2026-12-20, 고치기 전은 기준 빌드, 고친 뒤는 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, 시험 VM의 PostgreSQL 17·SQL Server 2022):**
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| PostgreSQL `ALTER TABLE chr_598.t1 RENAME TO t1_r`, Ctrl+Enter / 스크립트(F5) | 서버는 `t1_r`, 트리·탐색기 모델은 `t1`, 탐색기 사건 0, 남은 갱신 없음 | 스키마 `chr_598`을 한 번 다시 읽음, 트리 `t1_r`, Object Details 탭 `t1_r - Details`, ER 상자 `chr_598.t1_r`(관계 선도 따름) |
+| PostgreSQL `RENAME COLUMN`, `RENAME CONSTRAINT`, `ALTER VIEW\|INDEX\|SEQUENCE … RENAME TO`, Ctrl+Enter | (`RENAME CONSTRAINT`만 인식 안 됨, 나머지는 전에도 인식) | 각 폴더가 새 이름(`c1_r`, `t1_pk`, `v1_r`, `t1_r.ix1_r`, `s1_r`) |
+| PostgreSQL 위 여섯 문장을 되돌리는 스크립트(F5) | — | 실행 끝에 스키마를 한 번 다시 읽음, 모든 폴더가 원래 이름 |
+| SQL Server `EXEC sp_rename 'dbo.t1', 't1_r'`, Ctrl+Enter / 스크립트 | 서버는 `t1_r`, 트리·모델은 `t1`, 사건 0 | `dbo` 스키마를 다시 읽음, 트리·Object Details·ER 상자 `t1_r` |
+| SQL Server `sp_rename … 'COLUMN'`, `N'…', N'INDEX'`, `@objname = … @objtype = N'COLUMN'`, `chr_598.sys.sp_rename N'chr_598.dbo.t1_r', N't1', 'OBJECT'` | — | 표의 열·인덱스 폴더와 표 이름이 새 이름 |
+| `SELECT`, `INSERT`(자동 커밋) | 사건 0 | 사건 0, 남은 갱신 없음 |
+| 수동 커밋 연결에서 `INSERT` 뒤 이름 바꾸기(PostgreSQL `ALTER TABLE`, SQL Server `sp_rename`) | — | 트랜잭션이 그대로 열려 있음(다른 연결에서 `INSERT` 행 0, PostgreSQL 표 이름은 옛 이름), 다시 읽지 않고 그릇만 기억. Query ▸ Commit 뒤 한 번 다시 읽어 새 이름 |
+| 연결을 끊고 다시 연결한 뒤 Ctrl+Enter·F5 | — | 같음 |
+| 인식만(연결 없이 방언으로): MySQL `RENAME TABLE`, `ALTER TABLE … RENAME [TO\|AS]`·`RENAME COLUMN\|INDEX\|KEY`, Oracle `RENAME t1 TO t1_r`·`ALTER TABLE … RENAME TO\|COLUMN\|CONSTRAINT`·`ALTER INDEX … RENAME TO` | MySQL `ALTER TABLE … RENAME [TO\|AS]`·`RENAME INDEX\|KEY`, Oracle `RENAME`·`ALTER TABLE … RENAME TO\|CONSTRAINT`는 없음 | 모두 표(또는 인덱스)의 스키마 |
+
+MySQL·MariaDB·Oracle은 실행해 보지 않았다(인식 결과만 확인).
+
 ## upstream 대비 변경점
 
 - SWT `SQLCommandInclude`(ui.editors.sql)는 SWT 프런트엔드와 함께 삭제되었다. 모델 번들에 같은 이름으로 다시 만들었다(편집기 대신 엔진, 현재 폴더 찾기 없음,
@@ -632,6 +684,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   SWT의 갱신 알림·끄기 설정(`SHOW_METADATA_REFRESH_NOTIFICATION`)은 없다.
 - upstream `SQLMetadataRefreshTargetResolver`의 두 부분 이름 해석을 세션이 바꿀 수 있는 것 대신 이름 구조로 바꿨다(위 "두 부분 이름 (#108)").
 - LSM 문법(`SQLStandardParser.g4`)의 `createObjectKind`에 `USER`를 더했다(위 "연결 전체를 다시 읽은 뒤의 탐색기 (#111)").
+- LSM 문법의 `alterTableAction`에 `renameTableAction`(표 자체·제약·인덱스 이름 바꾸기)을 더했다(위 "이름 바꾸기 문장 뒤 (결함 598)").
 - 단축키: 이전·다음 문장이 Alt+Up/Down에서 Alt+PageUp/PageDown으로 바뀌었다(위 결정). "새 탭에 결과"(Ctrl+\) 명령은 옮기지 않았다(B-S3).
 
 ## 확인
@@ -735,3 +788,8 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   SQL 글의 실행), 달러 따옴표를 코드 블록으로 읽는 DuckDB·Snowflake·Vertica의 나누기, 매개변수 찾기(`DefaultSQLQueryParameterParser`)
 - 2026-12-20 "저장 루틴 DDL 글을 그대로 실행"의 SQL Server 뷰 이름 주석 항목에 뒤의 고침을 적음(작업 586, 문서만)
 - 2026-12-20 같은 절의 "남은 것"에서 여러 개체 글의 `GO` 한계를 뺌(작업 590, 문서만)
+- 2026-12-20 이름 바꾸기 문장 뒤에도 Object Explorer를 다시 읽음: LSM 문법의 `ALTER TABLE … RENAME TO|AS|CONSTRAINT|INDEX|KEY`, 쿼리 창의 SQL Server `sp_rename`·`sp_renamedb`와
+  종류 없는 `RENAME a TO b` 읽기(결함 598, `chromite/defect-598-rename-script-refresh`). "이름 바꾸기 문장 뒤 (결함 598)" 절 추가. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 쿼리 창 DDL 뒤 Object Explorer 갱신(모든 DB), LSM 문법을 쓰는 SQL 편집기 분석·자동 완성의 `ALTER TABLE` 문장, 읽기 전용 검사의 인식기 판단
+- 2026-12-20 이름 바꾸기 글 읽기의 패턴이 사용자 글에서 되짚기로 오래 걸릴 수 있던 것을 고침(CodeQL java/redos): 문장 앞 공백·주석은 한 번 훑어 건너뛰고,
+  나머지는 독점 수량자와 이름 길이 상한을 씀(결함 598 후속). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창의 `sp_rename`·종류 없는 `RENAME` 뒤 갱신
