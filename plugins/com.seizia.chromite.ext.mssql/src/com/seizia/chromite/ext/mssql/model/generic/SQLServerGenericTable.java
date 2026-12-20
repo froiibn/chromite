@@ -42,9 +42,15 @@ import org.jkiss.utils.ByteNumberFormat;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 
 /**
 * SQL Server table
+*
+* 변경 이력:
+* - 2026-12-20 Chromite: 정렬 규칙이 데이터베이스 기본값과 다른 열을 DDL을 쓸 때 한 번 읽어 둠({@link #getColumnCollation}), 새로 고치면 다시 읽음.
+*   테이블 DDL이 {@code COLLATE}를 빠뜨려 실행한 열이 데이터베이스 기본 정렬 규칙이 되었다(결함 551, docs/chromite/model-fixes.md
+*   "일반 SQL Server 모델의 열 길이와 정렬 규칙")
 */
 public class SQLServerGenericTable extends GenericTable implements DBPObjectWithLazyDescription, DBPObjectStatistics {
 
@@ -53,6 +59,9 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
     private long tableSize = -1;
     private long rowCount;
     private long pages;
+    // Column name -> collation, for the columns whose collation is not the database's default; null until the DDL needs it
+    @Nullable
+    private volatile Map<String, String> columnCollations;
 
     public SQLServerGenericTable(GenericStructContainer container, String tableName, String tableType, JDBCResultSet dbResult) {
         super(container, tableName, tableType, dbResult);
@@ -84,6 +93,26 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
     @Override
     public SQLServerGenericTableColumn getAttribute(@NotNull DBRProgressMonitor monitor, @NotNull String attributeName) throws DBException {
         return (SQLServerGenericTableColumn)super.getAttribute(monitor, attributeName);
+    }
+
+    /**
+     * The collation of the column when it is not the database's default, or null. The table's collations are read once,
+     * when a DDL first needs one, rather than with the columns: the explorer and the completion read columns far more often.
+     */
+    @Nullable
+    String getColumnCollation(@NotNull DBRProgressMonitor monitor, @NotNull String columnName) throws DBException {
+        Map<String, String> collations = columnCollations;
+        if (collations == null) {
+            collations = ((SQLServerMetaModel) getDataSource().getMetaModel()).readColumnCollations(monitor, this);
+            columnCollations = collations;
+        }
+        return collations.get(columnName);
+    }
+
+    @Override
+    public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
+        columnCollations = null;
+        return super.refreshObject(monitor);
     }
 
 /*

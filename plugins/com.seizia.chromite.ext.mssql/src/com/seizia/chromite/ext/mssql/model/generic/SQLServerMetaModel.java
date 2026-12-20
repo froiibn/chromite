@@ -67,6 +67,8 @@ import java.util.Map;
  *   (결함 539, docs/chromite/model-fixes.md "일반 SQL Server 모델의 소스")
  * - 2026-12-20 Chromite: SQL Server(2005 이상) 테이블 열이 사용자 정의 형식이면 형식의 스키마를 읽음({@link #createTableColumnImpl}). JDBC 열
  *   메타데이터는 형식 이름만 주어 테이블 DDL이 형식을 스키마 없이 썼다(결함 547, docs/chromite/model-fixes.md "일반 SQL Server 모델의 사용자 정의 형식 열")
+ * - 2026-12-20 Chromite: 테이블 열 중 정렬 규칙이 데이터베이스 기본값과 다른 열을 읽음({@link #readColumnCollations}). JDBC 열 메타데이터에는
+ *   정렬 규칙이 없어 테이블 DDL이 {@code COLLATE}를 빠뜨렸다(결함 551, docs/chromite/model-fixes.md "일반 SQL Server 모델의 열 길이와 정렬 규칙")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -639,6 +641,50 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * The collations of a table's columns that differ from its database's default, by column name. JDBC column metadata
+     * has no collation. A column written without COLLATE gets the database's default, so only the others are written.
+     * Columns of user-defined types are left out: their collation comes from the type, and COLLATE on them fails (452).
+     * Read in one query per table (SQL Server 2005 and later), when its DDL is written.
+     */
+    @NotNull
+    Map<String, String> readColumnCollations(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase table) throws DBException {
+        GenericDataSource dataSource = table.getDataSource();
+        Map<String, String> collations = new HashMap<>();
+        if (getServerType() != ServerType.SQL_SERVER
+            || !dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
+            || table.isView() || !table.isPersisted() || table.getSchema() == null) {
+            return collations;
+        }
+        GenericCatalog catalog = table.getCatalog();
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read column collations")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT c.name, c.collation_name\n" +
+                    "FROM " + systemSchema + ".columns c\n" +
+                    "JOIN " + systemSchema + ".objects o ON o.object_id = c.object_id\n" +
+                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                    "JOIN " + systemSchema + ".types t ON t.user_type_id = c.user_type_id\n" +
+                    "WHERE s.name=? AND o.name=? AND t.is_user_defined = 0\n" +
+                    // The default as a plain value: compared with the column's own collation, no collation conflict
+                    "AND c.collation_name <> CAST(DATABASEPROPERTYEX(" + (catalog != null ? "?" : "DB_NAME()") + ", 'Collation') AS sysname)")) {
+                dbStat.setString(1, table.getSchema().getName());
+                dbStat.setString(2, table.getName());
+                if (catalog != null) {
+                    dbStat.setString(3, catalog.getName());
+                }
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        collations.put(dbResult.getString(1), dbResult.getString(2));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, dataSource);
+        }
+        return collations;
     }
 
     @Override

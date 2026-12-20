@@ -61,6 +61,9 @@ import java.util.*;
  *   (앱 변경 #215, docs/chromite/swing-explorer-object-actions.md "SQL 생성 ▸ CALL의 SQL Server 글")
  * - 2026-12-06 Chromite: {@link #generateStoredProcedureCall}의 DB·스키마·루틴 이름을 {@link #quoteIdentifier}로 씀. 손으로 {@code [}·{@code ]}를
  *   둘러 이름의 {@code ]}가 겹쳐지지 않아 {@code USE}가 911, 호출이 102로 실패했다 (앱 변경 265, docs/chromite/model-fixes.md)
+ * - 2026-12-20 Chromite: {@link #getColumnTypeModifiers}가 8000보다 긴 길이만 {@code (MAX)}로 쓰고, 일반 공급자의 SQL Server(2005 이상)도
+ *   {@code (MAX)}를 씀. 일반 모델은 {@code nvarchar(max)}를 {@code nvarchar(8000)}으로 써 DDL이 2717로 실패했고, 두 모델 모두
+ *   {@code varchar(8000)}·{@code varbinary(8000)}을 {@code (MAX)}로 썼다 (결함 551, docs/chromite/model-fixes.md "일반 SQL Server 모델의 열 길이와 정렬 규칙")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -256,8 +259,10 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
                     int maxStringLength = CommonUtils.toInt(dataSource.getDataSourceFeature(DBPDataSource.FEATURE_MAX_STRING_LENGTH));
                     if (maxLength == 0) {
                         return null;
-                    } else if (maxLength == -1 || maxLength >= maxStringLength) {
-                        if (dataSource instanceof SQLServerDataSource) {
+                    } else if (maxLength == -1 || maxLength > maxStringLength) {
+                        // Longer than the largest declared length (8000): a MAX column, -1 in the catalog, the largest int
+                        // in JDBC column metadata
+                        if (supportsMaxLength(dataSource)) {
                             return "(MAX)";
                         } else {
                             return "(" + maxStringLength + ")";
@@ -297,6 +302,16 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         }
 
         return super.getColumnTypeModifiers(dataSource, column, typeName, dataKind);
+    }
+
+    /**
+     * {@code (MAX)} lengths came with SQL Server 2005. Sybase has none: a longer column is written with its largest length.
+     */
+    private static boolean supportsMaxLength(@NotNull DBPDataSource dataSource) {
+        return dataSource instanceof SQLServerDataSource
+            || (dataSource instanceof JDBCDataSource jdbcDataSource
+                && SQLServerUtils.isDriverSqlServer(jdbcDataSource.getContainer().getDriver())
+                && jdbcDataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0));
     }
 
     /**
