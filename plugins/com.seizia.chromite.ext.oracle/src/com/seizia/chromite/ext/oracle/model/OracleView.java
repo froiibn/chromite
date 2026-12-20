@@ -50,14 +50,16 @@ import java.util.Map;
  * 설계(Chromite): DDL 글({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}로 읽는다. 그것이 거절하면(다른 스키마의 뷰,
  * {@code SELECT_CATALOG_ROLE} 없음) {@code ALL_VIEWS}의 글로 {@code CREATE OR REPLACE VIEW}를 만든다. 둘 다 글을 주지 않으면 설명 주석을
  * 정의로 돌려주지 않고 {@code DBMS_METADATA}의 오류(오류 없이 글이 없었으면 "definition not found" 오류)를 올린다. 지워진 뷰의 DDL 탭·
- * Generate SQL이 오류 없이 주석 한 줄을 뷰의 정의처럼 보였다. {@code ALL_VIEWS}의 글은 읽을 때마다 그 행으로 다시 만들고, 행이 없으면
- * 비운다: 앞서 읽은 글이 지워진 뷰의 정의로 남지 않게.
+ * Generate SQL이 오류 없이 주석 한 줄을 뷰의 정의처럼 보였다. {@code ALL_VIEWS}의 글과 추가 정보(형식 글, OID 글, 형식, 상위 뷰)는 읽을 때마다
+ * 그 행으로 다시 채우고, 행이 없거나 값이 없으면 비운다: 앞서 읽은 값이 지워지거나 다시 만든 뷰의 것으로 남지 않게.
  *
  * 변경 이력:
  * - 2026-12-20 정의를 읽지 못하면 {@code -- Oracle view definition is not available} 대신 오류 (결함 537,
  *   docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  * - 2026-12-20 {@code ALL_VIEWS}에 행이 없으면 대체 글을 비움. 그 글을 한 번 읽은 계정은 뷰가 지워진 뒤에도 새로 고칠 때까지 그 글을 보았다
  *   (결함 544, docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
+ * - 2026-12-20 {@code ALL_VIEWS}에 행이 없으면 추가 정보도 비우고, {@code SUPERVIEW_NAME}이 비면 상위 뷰를 비움. 지워진 뷰와 {@code UNDER} 없이
+ *   다시 만든 뷰의 속성 탭이 앞서 읽은 형식·상위 뷰를 보였다 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView {
     private static final Log log = Log.getLog(OracleView.class);
@@ -240,12 +242,18 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
                         additionalInfo.typeOwner = JDBCUtils.safeGetStringTrimmed(dbResult, "VIEW_TYPE_OWNER");
                         additionalInfo.typeName = JDBCUtils.safeGetStringTrimmed(dbResult, "VIEW_TYPE");
                         if (isOracle9) {
+                            // No super view now (the view was re-created without UNDER): the one of an earlier read is not the view's
                             String superViewName = JDBCUtils.safeGetString(dbResult, "SUPERVIEW_NAME");
-                            if (!CommonUtils.isEmpty(superViewName)) {
-                                additionalInfo.setSuperView(getContainer().getView(monitor, superViewName));
-                            }
+                            additionalInfo.setSuperView(
+                                CommonUtils.isEmpty(superViewName) ? null : getContainer().getView(monitor, superViewName));
                         }
                     } else {
+                        // No row (the view was dropped since the list was read): the values of an earlier read are not the view's
+                        additionalInfo.setTypeText(null);
+                        additionalInfo.setOidText(null);
+                        additionalInfo.typeOwner = null;
+                        additionalInfo.typeName = null;
+                        additionalInfo.setSuperView(null);
                         log.warn("Cannot find view '" + getFullyQualifiedName(DBPEvaluationContext.UI) + "' metadata");
                     }
                     additionalInfo.loaded = true;

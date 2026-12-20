@@ -24,6 +24,7 @@ import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -41,6 +42,13 @@ import java.util.Map;
 
 /**
  * OracleTrigger
+ *
+ * 설계(Chromite): 원본 보기에서 읽은 정의({@link OracleUtils#getSource})는 {@code sourceDeclaration}에 둔다. DDL 생성기와 Modify가 새로 읽기
+ * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 읽은 글을 버리고 다시 읽는다(독립 루틴과 같음). 새 트리거의 글과 편집기가 넣은 글
+ * ({@link #setObjectDefinitionText})은 버리지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 새로 읽기 옵션이면 서버에서 읽은 정의를 다시 읽음 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public abstract class OracleTrigger<PARENT extends DBSObject> extends OracleObject<PARENT> implements DBSTrigger, DBPQualifiedObject, OracleSourceObject
 {
@@ -80,6 +88,8 @@ public abstract class OracleTrigger<PARENT extends DBSObject> extends OracleObje
     private String description;
     private ActionType actionType;
     protected String sourceDeclaration;
+    // The declaration was read from the source views: a refresh reads it again
+    private boolean sourceRead;
 
     public OracleTrigger(PARENT parent, String name)
     {
@@ -179,8 +189,14 @@ public abstract class OracleTrigger<PARENT extends DBSObject> extends OracleObje
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: another session may
+        // have changed or dropped the trigger since it was read
+        if (sourceRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            sourceDeclaration = null;
+        }
         if (sourceDeclaration == null && monitor != null) {
             sourceDeclaration = OracleUtils.getSource(monitor, this, false, true);
+            sourceRead = true;
         }
         return sourceDeclaration;
     }
@@ -188,6 +204,7 @@ public abstract class OracleTrigger<PARENT extends DBSObject> extends OracleObje
     public void setObjectDefinitionText(String source)
     {
         this.sourceDeclaration = source;
+        this.sourceRead = false;
     }
 
     @NotNull

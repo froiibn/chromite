@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -33,18 +34,29 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectState;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.util.Map;
 
 /**
  * GenericProcedure
+ *
+ * 설계(Chromite): 원본 보기에서 읽은 정의({@link OracleUtils#getSource})는 {@code sourceDeclaration}에 두고 DDL 탭·Generate SQL·Modify와
+ * 관리자의 {@code CREATE OR REPLACE} 문이 함께 쓴다. DDL 생성기와 Modify가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서
+ * 읽은 글을 버리고 다시 읽는다. 그러지 않으면 다른 세션이 루틴을 바꾼 뒤에도 노드를 새로 고칠 때까지 처음 읽은 글이 보였고, Modify는 그 글로
+ * 루틴을 되돌리는 스크립트를 만들었다. 새 루틴의 틀과 편집기가 넣은 글({@link #setObjectDefinitionText})은 서버에서 읽은 글이 아니어서 버리지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 새로 읽기 옵션이면 서버에서 읽은 정의를 다시 읽음 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class OracleProcedureStandalone extends OracleProcedureBase<OracleSchema> implements OracleSourceObject, DBPRefreshableObject
 {
 
     private boolean valid;
     protected String sourceDeclaration;
+    // The declaration was read from the source views: a refresh reads it again
+    private boolean sourceRead;
 
     public OracleProcedureStandalone(
         OracleSchema schema,
@@ -110,8 +122,14 @@ public class OracleProcedureStandalone extends OracleProcedureBase<OracleSchema>
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBCException
     {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: another session may
+        // have changed or dropped the routine since it was read
+        if (sourceRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            sourceDeclaration = null;
+        }
         if (sourceDeclaration == null && monitor != null) {
             sourceDeclaration = OracleUtils.getSource(monitor, this, false, true);
+            sourceRead = true;
         }
         return sourceDeclaration;
     }
@@ -119,6 +137,7 @@ public class OracleProcedureStandalone extends OracleProcedureBase<OracleSchema>
     public void setObjectDefinitionText(String sourceDeclaration)
     {
         this.sourceDeclaration = sourceDeclaration;
+        this.sourceRead = false;
     }
 
     @Override

@@ -44,23 +44,30 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * OracleUser
  *
  * 설계(Chromite): 사용자 DDL({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}의 {@code CREATE USER}와 종류별 권한이다.
  * {@code CREATE USER}를 받지 못하면 그것 없이 권한만 쓰지 않고 오류를 올린다. 권한 한 종류를 읽지 못하면 그 자리에 한 줄 주석을 쓰고
- * 나머지를 이어 쓴다(테이블 DDL의 읽지 못한 부분과 같은 규칙).
+ * 나머지를 이어 쓴다(테이블 DDL의 읽지 못한 부분과 같은 규칙). 테이블스페이스 할당량의 PL/SQL 블록은 자기 {@code END;}로 끝낸다:
+ * 메타 세션에 {@code SQLTERMINATOR}가 켜져 있으면(테이블 DDL을 읽은 뒤) {@code DBMS_METADATA}가 그 뒤에 {@code /} 줄을 붙이는데, 그 줄을 두면
+ * 글 끝의 구분자와 이어져 {@code /;}(ORA-00900)가 되고, 같은 사용자의 DDL이 세션이 앞서 읽은 것에 따라 달라진다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 사용자 DDL이 서버의 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 글 끝의 {@code ;}를 한 규칙으로
  *   (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  * - 2026-12-20 Chromite: {@code CREATE USER}가 없으면 오류, 읽지 못한 권한은 말없이 빠지지 않고 한 줄 주석 (결함 544,
  *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
+ * - 2026-12-20 Chromite: 할당량 블록 끝의 {@code /} 줄을 뺌. 사용자 DDL이 {@code /;}로 끝났다 (결함 546,
+ *   docs/chromite/table-ddl-read-errors.md "Oracle 사용자 DDL의 끝")
  */
 public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<OracleDataSource>, DBPSaveableObject, DBPRefreshableObject,
     DBPScriptObject {
     private static final Log log = Log.getLog(OracleUser.class);
+    // A "/" line at the end of the text: the SQL*Plus terminator of a PL/SQL block
+    private static final Pattern BLOCK_TERMINATOR_LINE = Pattern.compile("\\s*\\n\\s*/$");
 
     private long id;
     private String name;
@@ -289,7 +296,10 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
         if (statementPerLine) {
             SQLUtils.addMultiStatementDDL(dialect, sql, ddl);
         } else {
-            OracleUtils.addDDLLine(sql, ddl, dialect);
+            // The block ends with its END;. The SQL*Plus "/" line DBMS_METADATA adds after it when the meta session has
+            // SQLTERMINATOR on (a table's DDL turns it on, OracleUtils.getDDL) is left out: the delimiter written after the
+            // text made it "/;" (ORA-00900), and the DDL differed with what the session had read before
+            OracleUtils.addDDLLine(sql, BLOCK_TERMINATOR_LINE.matcher(ddl).replaceFirst(""), dialect);
         }
     }
 

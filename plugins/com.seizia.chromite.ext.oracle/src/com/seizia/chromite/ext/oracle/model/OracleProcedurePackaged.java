@@ -40,9 +40,12 @@ import java.util.Map;
  * 설계(Chromite): 패키지 안 루틴의 정의({@link #getObjectDefinitionText})는 패키지 본문에서 잘라 낸다. 본문이 없거나 본문에서 루틴을 찾지
  * 못하면 자리 글({@link ProcedureBodyExtractor#NO_DEFINITION_FOUND})을 정의로 돌려주지 않고 "not found" 오류를 올린다. 그 글은 DDL 탭·
  * Generate SQL에 오류 없이 루틴의 정의처럼 보였고, 본문이 없으면 추출기가 null 본문에서 멈췄다(내부 오류).
+ * DDL 생성기가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 잘라 둔 정의와 패키지가 읽어 둔 본문을 버리고 다시 읽는다
+ * (패키지와 같음). 그러지 않으면 다른 세션이 패키지 본문을 바꾼 뒤에도 노드를 새로 고칠 때까지 처음 읽은 루틴이 보였다.
  *
  * 변경 이력:
  * - 2026-12-20 본문이 없거나 루틴을 찾지 못하면 오류 (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
+ * - 2026-12-20 새로 읽기 옵션이면 패키지 본문을 다시 읽어 정의를 다시 자름 (결함 546, 같은 문서 "새로 읽기")
  */
 public class OracleProcedurePackaged extends OracleProcedureBase<OraclePackage> implements DBPUniqueObject, DBPScriptObject, DBSObject
 {
@@ -99,6 +102,11 @@ public class OracleProcedurePackaged extends OracleProcedureBase<OraclePackage> 
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator asks for one) cuts the definition out of the server's current package body
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            procedureDefinition = null;
+            parent.forgetReadSource();
+        }
         if (procedureDefinition == null) {
             String packageDefinition = parent.getExtendedDefinitionText(monitor);
             if (CommonUtils.isEmpty(packageDefinition)) {

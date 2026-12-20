@@ -50,8 +50,15 @@ import java.util.Map;
 /**
  * Oracle data type
  *
+ * 설계(Chromite): 원본 보기에서 읽은 명세와 본문({@link OracleUtils#getSource})은 {@code sourceDeclaration}·{@code sourceDefinition}에 둔다.
+ * 명세를 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})로 청하면 서버에서 읽은 명세와 본문을 함께 버리고 다시 읽는다(본문을 읽는 메서드는
+ * 옵션을 받지 않는다, {@link OraclePackage}와 같음). 본문은 패키지 본문처럼 {@code CREATE OR REPLACE TYPE BODY 스키마.이름}으로 읽는다:
+ * 원본 보기의 글({@code TYPE BODY 이름 AS …})은 그대로 실행할 수 없고, 스키마가 없어 실행한 세션의 스키마에 만들어진다.
+ *
  * 변경 이력:
  * - 2026-11-08 Chromite: 형식 컴파일 동작의 개체 종류를 VIEW에서 TYPE으로 고침(evening #31, docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-20 Chromite: 새로 읽기 옵션이면 서버에서 읽은 명세·본문을 다시 읽음, 본문을 스키마를 붙인 {@code CREATE OR REPLACE TYPE BODY}로
+ *   (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기", "Oracle 형식 본문")
  */
 public class OracleDataType extends OracleObject<DBSObject>
     implements DBSDataType, DBSEntity, DBPQualifiedObject, OracleSourceObject, DBPScriptObjectExt, DBPImageProvider {
@@ -166,6 +173,9 @@ public class OracleDataType extends OracleObject<DBSObject>
     private int valueType = java.sql.Types.OTHER;
     protected String sourceDeclaration;
     protected String sourceDefinition;
+    // The specification and the body were read from the source views: a refresh reads them again
+    private boolean declarationRead;
+    private boolean definitionRead;
     private OracleDataType componentType;
     protected boolean hasMethods;
 
@@ -276,8 +286,21 @@ public class OracleDataType extends OracleObject<DBSObject>
         if (flagPredefined) {
             return "-- Source code not available";
         }
+        // A refresh (the DDL generator asks for one) reads the server's current specification and body: another session may
+        // have changed or dropped the type since it was read
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            if (declarationRead) {
+                sourceDeclaration = null;
+                declarationRead = false;
+            }
+            if (definitionRead) {
+                sourceDefinition = null;
+                definitionRead = false;
+            }
+        }
         if (sourceDeclaration == null && monitor != null) {
             sourceDeclaration = OracleUtils.getSource(monitor, this, false, true);
+            declarationRead = true;
         }
         return sourceDeclaration;
     }
@@ -285,6 +308,7 @@ public class OracleDataType extends OracleObject<DBSObject>
     public void setObjectDefinitionText(String sourceDeclaration)
     {
         this.sourceDeclaration = sourceDeclaration;
+        this.declarationRead = false;
     }
 
     @Override
@@ -307,7 +331,9 @@ public class OracleDataType extends OracleObject<DBSObject>
     public String getExtendedDefinitionText(@NotNull DBRProgressMonitor monitor) throws DBException
     {
         if (sourceDefinition == null && monitor != null) {
-            sourceDefinition = OracleUtils.getSource(monitor, this, true, false);
+            // CREATE OR REPLACE TYPE BODY schema.name, as a package body: the source views keep the text from TYPE BODY on
+            sourceDefinition = OracleUtils.getSource(monitor, this, true, true);
+            definitionRead = true;
         }
         return sourceDefinition;
     }
@@ -315,6 +341,7 @@ public class OracleDataType extends OracleObject<DBSObject>
     public void setExtendedDefinitionText(String source)
     {
         this.sourceDefinition = source;
+        this.definitionRead = false;
     }
 
     @NotNull
