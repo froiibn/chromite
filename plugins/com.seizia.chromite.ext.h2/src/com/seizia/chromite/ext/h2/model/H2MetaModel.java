@@ -56,12 +56,17 @@ import java.util.Optional;
  * H2 1.x는 뷰의 {@code CREATE} 문 전체를 정의로 두지만 2.x는 질의만 둔다. 2.x에서는 H2 자신이 {@code SCRIPT}로 쓰는 꼴의
  * {@code CREATE FORCE VIEW}를 만든다. 질의에는 뷰의 열 이름이 없어(열 이름을 준 뷰) 열 목록을 함께 읽는다.
  * 루틴 목록과 루틴 하나의 정의 다시 읽기({@link H2RoutineAlias})는 같은 행을 읽는다({@link #prepareRoutinesStatement}).
+ * 뷰는 {@link H2View}로 만든다: 정의가 {@code CREATE} 문이라 Modify 글을 H2 관리자가 {@code CREATE OR REPLACE}로 만든다.
+ * 인덱스 목록(JDBC {@code getIndexInfo})에는 제약이 만든 인덱스(기본 키·고유·외래 키의 인덱스)도 있다. 테이블 DDL은 그 인덱스를 빼야
+ * 하므로({@link #isConstraintIndex}) 인덱스가 제약의 것인지를 H2의 {@code INFORMATION_SCHEMA.INDEXES.IS_GENERATED}로 읽는다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 뷰 정의 행이 없으면 {@code -- H2 view definition not found} 대신 오류
  *   (결함 540, docs/chromite/table-ddl-read-errors.md "H2 뷰").
  * - 2026-12-20 Chromite: H2 2.x 뷰의 정의가 질의만이 아니라 실행할 수 있는 {@code CREATE FORCE VIEW}, 루틴 하나의 행을 읽는 문을 목록과 함께 씀
  *   (결함 541, docs/chromite/table-ddl-read-errors.md "H2 뷰").
+ * - 2026-12-20 Chromite: 뷰를 {@link H2View}로 만듦, 인덱스가 제약이 만든 것인지 읽음({@link #isConstraintIndex})
+ *   (결함 542, docs/chromite/table-ddl-read-errors.md "H2 뷰", "H2 표의 제약 인덱스").
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -97,7 +102,7 @@ public class H2MetaModel extends GenericMetaModel {
         @Nullable JDBCResultSet dbResult
     ) {
         if (tableType != null && isView(tableType)) {
-            return new GenericView(container, tableName, tableType, dbResult);
+            return new H2View(container, tableName, tableType, dbResult);
         }
         return new H2Table(container, tableName, tableType, dbResult);
     }
@@ -178,6 +183,30 @@ public class H2MetaModel extends GenericMetaModel {
             ddl.append('(').append(String.join(", ", columns)).append(')');
         }
         return ddl.append(" AS\n").append(query).toString();
+    }
+
+    /**
+     * True if H2 made the index for a constraint (primary key, unique key, foreign key; {@code IS_GENERATED}, 1.x and 2.x).
+     * The constraint makes it again when it is created, so a {@code CREATE INDEX} of it fails with "Index ... already
+     * exists", or makes a second index when H2 names the constraint's own index differently. H2's {@code SCRIPT} leaves
+     * these indexes out. An index without a row (dropped since the list was read) is not one.
+     */
+    public static boolean isConstraintIndex(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableIndex index) throws DBException {
+        GenericTableBase table = index.getTable();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read H2 index origin")) {
+            // H2 1.x has a row per index column, all with the same IS_GENERATED
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT IS_GENERATED FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND INDEX_NAME=?")) {
+                dbStat.setString(1, table.getContainer().getName());
+                dbStat.setString(2, table.getName());
+                dbStat.setString(3, index.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    return dbResult.nextRow() && dbResult.getBoolean(1);
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
+        }
     }
 
     @Override

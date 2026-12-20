@@ -15,7 +15,8 @@ MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 
 이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
 Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거와 H2 루틴(별칭)도 같다.
 MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
-H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CREATE FORCE VIEW` 문이라 그대로 실행할 수 있다.
+H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CREATE FORCE VIEW` 문이라 그대로 실행할 수 있다. H2 뷰의 Modify 글은
+`CREATE OR REPLACE`라 있는 뷰에서 실행된다. H2 표의 DDL은 키·외래 키 제약이 만드는 인덱스를 따로 쓰지 않아 빈 DB에서 그대로 실행된다.
 
 ## 구조
 
@@ -41,6 +42,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
 | `ext.generic` | `GenericView`, `GenericProcedure`, `GenericTrigger`의 `getObjectDefinitionText` | Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거 정의. 메타 모델(`getViewDDL`, `getProcedureDDL`, `getTriggerDDL`)이 읽은 글을 개체에 두고, 새로 읽기 옵션이면 버리고 다시 읽는다(아래 "Generic 모델의 정의") |
 | `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다. H2 2.x는 질의와 열 이름으로 `CREATE FORCE VIEW` 문을 만든다(아래 "H2 뷰") |
+| `ext.h2` | `H2View`, `H2ViewManager` | H2 뷰(`H2MetaModel.createTableOrViewImpl`가 만듦)의 객체 관리자. Modify 글은 정의 글 머리의 `CREATE`에 `OR REPLACE`를 붙인다(아래 "H2 뷰") |
+| `ext.h2` | `H2TableManager.isIncludeIndexInDDL`, `H2MetaModel.isConstraintIndex` | 테이블 DDL에서 제약(기본 키·고유·외래 키)이 만든 인덱스를 뺀다(아래 "H2 표의 제약 인덱스") |
 | `ext.h2` | `H2RoutineAlias.getObjectDefinitionText`, `H2MetaModel.prepareRoutinesStatement` | 새로 읽기 옵션이면 루틴 목록과 같은 보기에서 그 별칭의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "H2 루틴") |
 | `ext.sqlite` | `SQLiteUtils.readMasterDefinition` | 표·뷰·트리거·인덱스의 정의(`sqlite_master`의 글)를 읽지 못하면 오류를 올리고, 이름으로 찾은 개체의 행이 없으면 "definition not found" 오류다(아래 "SQLite 정의") |
 | `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
@@ -191,7 +194,21 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     `INFORMATION_SCHEMA.COLUMNS`로 읽고(이름은 앱의 따옴표 규칙), 설명은 `VIEWS.REMARKS`다. `FORCE`는 읽는 표가 아직 없어도 뷰를 만든다(H2의
     `SCRIPT`와 같음, 여러 개체의 DDL을 어떤 순서로 실행해도 됨). H2가 컴파일하지 못한 뷰(`STATUS = 'INVALID'`)는 열이 없어 열 목록을 쓰지 않는다
     (`SCRIPT`와 같음). `VIEW_DEFINITION`이 NULL이면 행이 없는 것과 같은 오류다. 1.x는 서버의 글을 그대로 둔다(1.x jar가 없어 확인하지 못함).
-    Generic의 뷰 관리자는 이 정의 글을 그대로 실행하므로(`GenericViewManager`) 2.x의 Modify 글도 질의 대신 `CREATE` 문이 된다.
+  - Modify(결함 542): Generic의 뷰 관리자(`GenericViewManager`)는 정의 글을 그대로 실행해, 정의가 `CREATE` 문인 H2 뷰(1.x는 서버의 글, 2.x는
+    위 글)의 Modify·ALTER 대상 글이 있는 뷰에서 "View … already exists"(90038)로 실패했다. H2 뷰는 `H2View`이고 그 관리자 `H2ViewManager`가
+    글 머리(공백·주석 뒤)의 `CREATE`에 H2의 `OR REPLACE`를 붙인다(`CREATE OR REPLACE FORCE VIEW …`). 열 목록·설명·`FORCE`·질의는 사용자가 고친
+    그대로이고, 이미 `OR REPLACE`가 있거나 `CREATE`로 시작하지 않는 글은 고치지 않는다(H2가 그 글의 오류를 알린다). `DROP` 뒤 `CREATE`(SQLite
+    관리자)와 달리 권한과 이 뷰를 읽는 뷰가 남는다. 새 뷰와 설명만 바꾸기(`COMMENT ON VIEW`)는 Generic 관리자 그대로다. 관리자는 객체 클래스로
+    고르므로(`ObjectManagerRegistry`) 다른 Generic 드라이버의 Modify 글은 바뀌지 않는다(드라이버마다 `OR REPLACE`를 받는지가 다름).
+    질의의 열 수를 바꾸면 정의 글의 열 목록(`V(ID, A)`)도 함께 고쳐야 한다(H2의 `SCRIPT` 꼴, 결함 541).
+- **H2 표의 제약 인덱스(결함 542).** 기본 키·고유 제약·외래 키를 만들면 H2가 그 제약의 인덱스를 스스로 만든다(`PRIMARY_KEY_n`,
+  `이름_INDEX_n`, 이름 없는 고유 제약은 `CONSTRAINT_INDEX_n`). JDBC `getIndexInfo`의 인덱스 목록에는 이 인덱스도 있어, 테이블 DDL(DDL 탭, DDL 보기,
+  Generate SQL ▸ DDL)이 제약 다음에 `CREATE UNIQUE INDEX PRIMARY_KEY_5 …`처럼 따로 썼다. 빈 DB에서 실행하면 그 문이 "Index … already
+  exists"(42111)로 실패하고, 고유 제약은 H2가 새 이름(`CONSTRAINT_54_INDEX_5`)을 주어 옛 이름의 문이 같은 열에 인덱스를 하나 더 만들었다. 이제
+  `H2TableManager.isIncludeIndexInDDL`이 H2가 인덱스마다 두는 표시(`INFORMATION_SCHEMA.INDEXES.IS_GENERATED`, `H2MetaModel.isConstraintIndex`)로
+  제약의 인덱스를 뺀다. H2의 `SCRIPT`도 같은 인덱스를 쓰지 않는다. 이름(Generic 관리자는 제약과 이름이 같은 인덱스만 뺀다)이나 열로는 사용자가 같은 열에
+  만든 인덱스(`UX_BA`)와 가를 수 없다. 표시는 인덱스마다 한 번 읽는다(행이 없으면 제약의 인덱스가 아니라고 본다). 1.x에도 같은 열이 있지만 jar가
+  없어 확인하지 못했다.
 - **H2 루틴(결함 541).** H2 별칭(`H2RoutineAlias`)의 정의(원본 글, Java 클래스·메서드)는 루틴 목록 행(2.x `INFORMATION_SCHEMA.ROUTINES`, 1.x
   `FUNCTION_ALIASES`)에서 읽는다. 다른 연결이 별칭을 지우거나 다시 만든 뒤에도 목록을 새로 고칠 때까지 처음 읽은 글이 DDL 탭·Generate SQL ▸ DDL에
   오류 없이 보였다. 글이 서버에서 온 것이므로 Generic 모델의 루틴(결함 540)과 같은 규칙을 따른다: 새로 읽기 옵션이면 같은 보기에서 그 별칭의 행을
@@ -281,6 +298,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   돌려주었다. Chromite는 다시 읽고 오류를 올린다.
 - upstream의 SQLite 정의 읽기는 오류를 디버그 로그에만 남기고 지운 개체에 빈 글을 돌려주었고, H2 2.x 뷰의 정의는 질의뿐이었으며, H2 별칭은 새로
   읽기 옵션을 따르지 않았다. Chromite는 오류와 "definition not found"를 올리고, H2 2.x 뷰는 `CREATE FORCE VIEW` 문으로 쓰고, 별칭은 다시 읽는다.
+- upstream의 H2 뷰는 Generic 뷰 관리자를 써서 Modify가 정의 글을 그대로 실행했고, H2 표의 DDL은 제약이 만든 인덱스를 `CREATE INDEX`로 따로 썼다.
+  Chromite는 H2 뷰의 Modify 글을 `CREATE OR REPLACE`로 쓰고, 표의 DDL에서 제약의 인덱스를 뺀다.
 
 ## 남은 것
 
@@ -345,12 +364,10 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
       `CREATE VIEW AS null`이다. HSQLDB 루틴은 이름이 같은 루틴(오버로드)이 여럿이면 첫 행의 정의를 쓴다. HSQLDB 트리거(`HSQLTrigger`)는
       목록 행으로 정의를 만들어 새로 읽기에서도 목록을 다시 읽기 전의 글이다. HSQLDB 드라이버가 이 PC에 없어 결함 541에서도 고치지 않았다.
     - `GenericView`는 저장되지 않은 새 뷰라도 새로 읽기 옵션이면 편집기가 넣은 글을 버린다(MySQL은 저장된 개체만 다시 읽음).
-  - 결함 541에서 더 찾은 것(고치지 않음):
-    - H2 표의 DDL은 기본 키 제약 뒤에 그 키의 인덱스(`CREATE UNIQUE INDEX PRIMARY_KEY_5 …`)를 따로 써서, 빈 DB에서 실행하면 그 문이
-      "Index already exists"로 실패한다(H2 2.2.220, 고치기 전과 같음).
-    - Generic의 뷰 관리자(`GenericViewManager`)는 Modify에서 정의 글을 그대로 실행한다. H2 2.x 뷰의 Modify 글은 이제 `CREATE FORCE VIEW …`라 있는
-      뷰에서 실행하면 "already exists"로 실패한다(전에는 질의만 있어 실행해도 뷰를 바꾸지 않았다. 1.x는 정의가 전부터 `CREATE` 문이라 같은 꼴로
-      보이나 확인하지 못함). SQLite는 자기 관리자가 `DROP` 뒤에 `CREATE`를 쓴다.
+  - Generic의 뷰 관리자(`GenericViewManager`)는 Modify에서 정의 글을 그대로 실행한다(결함 542에서 H2만 고침, 위 "H2 뷰"). 정의가 `OR REPLACE` 없는
+    `CREATE VIEW` 문 전체인 드라이버는 있는 뷰에서 같은 "already exists"로 실패할 것으로 보인다(코드로만 봄: Derby의 `SYSVIEWS.VIEWDEFINITION`,
+    DuckDB의 `duckdb_views().sql`, HSQLDB는 이름 없는 `CREATE VIEW AS …`). 드라이버가 이 PC에 없어 확인하지 못했다. Mimer·SQLite·ClickHouse·CUBRID·
+    SQL Server Generic 모델은 자기 관리자가 있다.
   - 원본이 정말 없거나 지원하지 않음(같은 꼴이 아님): CUBRID Java 루틴·새 트리거, Altibase 패키지 안 루틴·본문 없는 패키지, Generic 메타 모델의
     기본값, YashanDB(`-- EMPTY DDL`, `-- ??? CUSTOM SOURCE`, 기본 제공 형식), DB2·Derby의 지원하지 않는 개체, PostgreSQL 새 이벤트 트리거.
   - PostgreSQL·KingbaseES 집계 함수의 읽기 오류 주석은 정의 필드에 둔다(결함 521의 설계, [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).
@@ -587,13 +604,32 @@ SQLite 3.54.1(번들 드라이버)과 H2 2.2.220(이 PC에 이미 있던 jar를 
 - H2 뷰: 고치기 전 DDL 탭·Generate SQL ▸ DDL은 질의뿐이었고, `V_COLS(X, Y)`도 열 이름 없이 `SELECT "ID", "A" …`였다. 고친 뒤
   `CREATE FORCE VIEW PUBLIC.V_COLS COMMENT 'two columns'(X, Y) AS` 다음 줄에 질의다. 빈 H2 DB에 `V_COLS`의 Generate SQL ▸ DDL을 실행하면 고치기 전에는
   `Table "T" not found`, 고친 뒤 오류 0개로 뷰가 생긴다(`STATUS = INVALID`, 표가 없으므로). 표 `T`와 두 뷰의 Generate SQL ▸ DDL을 실행하면 두 뷰가
-  `VALID`, 열 `X, Y`와 설명이 그대로 생긴다(고치기 전에는 뷰가 생기지 않음). 표 DDL의 인덱스 문 하나는 전과 같이 실패한다(위 "남은 것").
+  `VALID`, 열 `X, Y`와 설명이 그대로 생긴다(고치기 전에는 뷰가 생기지 않음). 표 DDL의 인덱스 문 하나는 전과 같이 실패했다(결함 542에서 고침).
 - H2 별칭 `MY_X`(`FOR "java.lang.Math.abs(long)"`): 두 번째 연결이 지운 뒤 고치기 전에는 DDL 탭 두 번과 Generate SQL ▸ DDL이 지운 별칭의 글을,
   `negateExact(int)`로 다시 만든 뒤에도 옛 글을 보였다. 고친 뒤에는 `Alias PUBLIC.MY_X definition not found`, 다시 만든 뒤에는 새 글이다. 앱이
   원본 글 별칭(`AS $$ … $$`)을 막아 두어(내장 H2의 허용 클래스 설정) Java 메서드 별칭만 시험했다.
 - 정상 개체의 출력은 고치기 전과 바이트가 같다: SQLite `t`·`v_norm`·`trg_norm`(DDL 탭, Generate SQL ▸ DDL), 지우기 전·다시 만든 뒤의 `trg_x`·
   `v_x`·`t_x`, 내부 표 둘, SQLite 뷰의 Modify 글, H2 표 `T`, 별칭 `MY_ABS`(DDL 탭, Generate SQL ▸ DDL). 노드를 새로 고친 뒤와 연결을 끊고 다시 연
   뒤에도 같다. H2 1.x는 jar가 없어 확인하지 못했다(그 경로는 바뀌지 않음).
+
+## 확인 (2026-12-20, 결함 542)
+
+H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일로 지정, 내려받지 않음)의 시험용 파일 DB에 표 `P`(기본 키), `T`(이름 있는
+기본 키 `PK_T`, 고유 제약 `UQ_A`, 이름 없는 고유 제약, `P`를 참조하는 외래 키 `FK_P`, 보통 인덱스 `IX_B`, 사용자 고유 인덱스 `UX_BA`), `N`(인덱스
+`IX_N`만), 뷰 `V_MOD`, `V_COLS(X, Y)`(설명 있음)를 두고 두 번째 연결로 카탈로그를 읽었다. 고치기 전과 뒤에 같은 순서로 앱에서 확인했다.
+
+- 뷰 Modify: 탐색기의 Modify가 연 쿼리 창에서 `V_MOD`의 질의에 열 `B`를 더하고(열 목록도 `(ID, A, B)`로) F5, `V_COLS`의 `WHERE "ID" > 1`을
+  `> 2`로 고쳐 F5. 고치기 전에는 둘 다 `View "V_MOD" already exists`(90038)이고 카탈로그(`INFORMATION_SCHEMA.VIEWS`·`COLUMNS`)는 그대로였다.
+  고친 뒤 창의 글은 `CREATE OR REPLACE FORCE VIEW PUBLIC.V_MOD(ID, A) AS …`, `CREATE OR REPLACE FORCE VIEW PUBLIC.V_COLS COMMENT 'two
+  columns'(X, Y) AS …`로 열리고, 실행은 오류 없이 끝나며 카탈로그에 새 질의(열 `ID, A, B`, `WHERE "ID" > 2`와 설명 `two columns`)가 있다.
+  노드를 새로 고친 DDL 탭은 새 질의의 `CREATE FORCE VIEW`이고, 다시 연 Modify 글을 고치지 않고 실행해도 오류가 없다.
+- 표 DDL: 고치기 전 `T`의 DDL 탭은 보통 인덱스 둘 말고도 `CONSTRAINT_INDEX_5`, `FK_P_INDEX_5`, `PRIMARY_KEY_54`, `UQ_A_INDEX_5`를, `P`는
+  `PRIMARY_KEY_5`를 `CREATE … INDEX`로 썼다. `P`·`T`·`N`·`V_COLS`의 Generate SQL ▸ DDL을 빈 H2 DB의 쿼리 창에서 F5로 실행하면 `Index
+  "PRIMARY_KEY_5" already exists`(42111)에서 멈췄고, 문장마다 실행하면 12개 중 4개가 같은 오류였으며 `CONSTRAINT_INDEX_5`는 같은 열에 사용자
+  인덱스를 하나 더 만들었다. 고친 뒤 그 다섯 줄이 없고, 같은 글은 F5로 오류 0개(문장마다 7개 모두 성공), `P`·`T`의 DDL 탭 글을 이어 실행해도
+  오류 0개다. 만든 DB의 인덱스·제약은 원본과 같다(제약의 인덱스는 H2가 만든 것, `IX_B`·`UX_BA`·`IX_N`은 사용자 인덱스).
+- 그 밖의 출력은 고치기 전과 바이트가 같다: 뷰 `V_MOD`·`V_COLS`와 표 `N`의 DDL 탭, `P`·`T`의 나머지 줄, Generate SQL ▸ DDL의 나머지 줄(`V_COLS`의
+  질의는 위에서 고친 것만 다름). 스키마를 새로 고친 뒤와 연결을 끊고 다시 연 뒤에도 같다. H2 1.x는 jar가 없어 확인하지 못했다.
 
 ## 변경 이력
 
@@ -644,3 +680,7 @@ SQLite 3.54.1(번들 드라이버)과 H2 2.2.220(이 PC에 이미 있던 jar를 
   `chromite/defect-541-sqlite-h2-definitions`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite(와 같은 메타 모델의 libSQL)의 표·뷰·
   트리거 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 비교·Agent의 DDL 도구, H2 뷰의 같은 곳과 뷰 Modify 글, H2 별칭의 DDL 탭·Generate
   SQL ▸ DDL(새로 읽기마다 서버를 한 번 더 읽음)과 루틴 목록 읽기
+- 2026-12-20 H2 뷰의 Modify 글을 `CREATE OR REPLACE`로(`H2View`, `H2ViewManager`), H2 표의 DDL에서 제약이 만든 인덱스를 뺌
+  (`H2TableManager.isIncludeIndexInDDL`, `H2MetaModel.isConstraintIndex`)(결함 542, `chromite/defect-542-h2-view-modify-pk-index`). 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: H2·H2GIS 뷰의 Modify·ALTER 대상 글과 뷰 개체를 클래스로 고르는 곳(객체 관리자), H2·H2GIS 표의 DDL 탭·
+  DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교·Agent의 DDL 도구(인덱스마다 서버를 한 번 더 읽음)

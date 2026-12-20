@@ -211,6 +211,7 @@
         <manager class="com.seizia.chromite.ext.h2.edit.H2RoutineAliasManager" objectType="com.seizia.chromite.ext.h2.model.H2RoutineAlias"/>
         <manager class="com.seizia.chromite.ext.h2.edit.H2TableManager" objectType="com.seizia.chromite.ext.h2.model.H2Table"/>
         <manager class="com.seizia.chromite.ext.h2.edit.H2ConstraintManager" objectType="com.seizia.chromite.ext.h2.model.H2Constraint"/>
+        <manager class="com.seizia.chromite.ext.h2.edit.H2ViewManager" objectType="com.seizia.chromite.ext.h2.model.H2View"/>
     </extension>
 
     <extension point="com.seizia.chromite.sqlBackup">
