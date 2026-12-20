@@ -33,10 +33,12 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSObjectWithScript;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -44,20 +46,23 @@ import java.util.Map;
 /**
  * A CUBRID stored procedure or function (a Java stored routine).
  *
- * 설계: 매개변수는 탐색기 트리가 쓰는 자기 목록({@link #getParams})에 둔다. 읽기는 컨테이너 잠금 안에서 한 번만 하고, 다 읽은 뒤에야
- * 읽었다고 표시한다({@code paramsRead}). 잠금은 {@link GenericProcedure}가 매개변수를 읽을 때와 같은 컨테이너 잠금이라 상위 클래스의
- * {@code getParameters}가 {@link #loadProcedureColumns}를 부를 때와 잠금 순서가 하나다. 표시는 읽기 안에서 보므로 그 경로로 불려도 목록에
- * 행을 또 붙이지 않는다.
+ * 설계: 매개변수는 두 목록에 둔다. 탐색기 트리의 매개변수 노드는 자기 목록({@link #getParams}, {@link CubridProcedureParameter})이고,
+ * 루틴 공통 목록({@link #getParameters}, {@link GenericProcedureParameter})은 Execute Procedure, SQL 생성 ▸ CALL, 개체 정보, 완성처럼
+ * 형식이 있는 매개변수를 쓰는 곳이 읽는다. 트리의 행이 공통 목록의 행을 함께 만들어 들고 있어(그 행의 형식) 한 번의 읽기
+ * ({@link #loadProcedureColumns})가 두 목록을 채운다. 트리의 행을 공통 목록의 형식으로 바꾸지 않은 것은 그 상위 클래스(JDBC 특성)의 길이,
+ * 정밀도, NOT NULL 같은 속성이 트리의 매개변수 속성에 더해지기 때문이다. 읽기는 상위 클래스의 {@code getParameters}가 컨테이너 잠금 안에서
+ * 한 번만 하고 다 읽은 뒤에 표시한다. {@link #getParams}도 그 메서드를 거치므로 두 목록의 잠금과 표시가 하나다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 매개변수를 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음 함께 읽으면 행이 겹치거나 채우는 중인 목록이 보였고,
  *   상위 클래스의 {@code getParameters}가 불리면 트리의 목록에 행이 한 번 더 붙었다 (결함 625, docs/chromite/model-fixes.md
  *   "Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기")
+ * - 2026-12-21 Chromite: 한 번의 읽기가 트리의 목록과 루틴 공통 목록을 함께 채움. 공통 목록이 늘 비어 개체 정보, Execute Procedure,
+ *   SQL 생성, 완성에 매개변수가 없었다. 자기 표시({@code paramsRead}) 대신 상위 클래스의 잠금과 표시를 씀 (결함 627,
+ *   docs/chromite/model-fixes.md "CUBRID 루틴의 공통 매개변수 목록")
  */
 public class CubridProcedure extends GenericProcedure implements DBSObjectWithScript, DBPRefreshableObject {
     private List<CubridProcedureParameter> proColumns;
-    // The parameters have been read into proColumns; read without the lock
-    private volatile boolean paramsRead;
     private DBSProcedureType procedureType;
     private String returnType;
     private String source;
@@ -135,9 +140,8 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
 
     @Nullable
     public List<CubridProcedureParameter> getParams(@NotNull DBRProgressMonitor monitor) throws DBException {
-        if (!paramsRead) {
-            loadProcedureColumns(monitor);
-        }
+        // The read, its lock and its (volatile) marker are those of getParameters: one read fills both lists
+        getParameters(monitor);
         return proColumns;
     }
 
@@ -180,19 +184,18 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
     }
 
     /**
-     * Reads the parameters once, under the container's lock: a thread that waited for the lock gets the whole list, and a read
-     * that failed half way leaves nothing behind.
+     * Reads the parameters into both lists: the tree's ({@link #getParams}) and the routine's ({@link #getParameters}).
+     * {@link GenericProcedure#getParameters} calls this under the container's lock while the parameters are unread, after
+     * emptying its own list, and marks them read when this returns.
      */
     @Override
     public void loadProcedureColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
         synchronized (getContainer()) {
-            if (!paramsRead) {
-                proColumns = null;
-                readParams(monitor);
-                if (proColumns == null) {
-                    proColumns = new ArrayList<>();
-                }
-                paramsRead = true;
+            // Nothing of a read that failed half way stays in the tree's list
+            proColumns = null;
+            readParams(monitor);
+            if (proColumns == null) {
+                proColumns = new ArrayList<>();
             }
         }
     }
@@ -204,12 +207,18 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
             try (JDBCPreparedStatement dbStat = session.prepareStatement(stmt)) {
                 dbStat.setString(1, getName());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    int position = 0;
                     while (dbResult.next()) {
                         String argName = JDBCUtils.safeGetString(dbResult, "arg_name");
                         String dataType = JDBCUtils.safeGetString(dbResult, "data_type");
                         String mode = JDBCUtils.safeGetString(dbResult, "mode");
                         String comment = JDBCUtils.safeGetString(dbResult, CubridConstants.COMMENT);
-                        addColumn(new CubridProcedureParameter(this, argName, dataType, mode, comment));
+                        DBSDataType type = getDataSource().getLocalDataType(dataType);
+                        CubridProcedureParameter parameter = new CubridProcedureParameter(
+                            this, argName, dataType, mode, comment, ++position, type == null ? Types.OTHER : type.getTypeID());
+                        addColumn(parameter);
+                        // The routine's list: the same row as a typed parameter
+                        addColumn(parameter.getRoutineParameter());
                     }
                 }
             }

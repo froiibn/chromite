@@ -1552,7 +1552,8 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   - ext.cubrid `CubridProcedure`: 자기 목록(탐색기 트리가 쓰는 `params`)을 컨테이너 잠금 안에서 한 번만 읽고, 다 읽은 뒤에 표시(`paramsRead`)한다.
     읽기 전에 목록을 비워 실패한 읽기의 행이 남지 않고, 잠금을 기다린 작업은 다 읽은 목록을 받는다. 표시를 `loadProcedureColumns` 안에서 보므로
     상위 클래스의 `getParameters`가 불러도 행이 또 붙지 않는다. 잠금은 그 `getParameters`가 잡는 것과 같아 잠금 순서가 하나다. 행을 읽는
-    질의(`db_stored_procedure_args`)는 그대로다.
+    질의(`db_stored_procedure_args`)는 그대로다. (결함 627에서 이 표시를 지우고 상위 클래스의 표시를 쓴다. 아래 "CUBRID 루틴의 공통 매개변수
+    목록".)
   - ShardSphere 번들은 루틴 클래스를 상속하거나 바뀐 메서드를 재정의하지 않는다(Altibase 데이터 원본의 서버 확장). 그 루틴은 위 Altibase 클래스라
     같은 고침을 받는다. 바꾸지 않았다.
 - 확인(고친 빌드, 같은 시험 코드): 세 클래스 모두 한순간에·늦게 와서 10번씩 모든 스레드가 3행 `[a, b, c]`, 읽기 1번. 2행에서 실패한 읽기 뒤에
@@ -1614,6 +1615,49 @@ SQLite 항목(번들 드라이버, 로컬 jar).
     스레드 시험이 고치기 전과 같다(행에 특정 이름 열이 없어 위치로 나뉜다).
   - SQLite: 루틴 폴더가 없다(드라이버 매개변수 `supports-stored-code` false). 고치기 전과 같다.
 
+## CUBRID 루틴의 공통 매개변수 목록 (2026-12-21, 결함 627)
+
+결함 625에서 코드로 찾은 것(`chromite/defect-627-cubrid-get-parameters`). CUBRID 서버가 없어 시험 코드로 확인했다: 빌드한 번들의 진짜
+`CubridProcedure`를 Mockito로 흉내 낸 JDBC 객체 위에서 부르고, `db_stored_procedure_args`의 결과 집합은 매개변수 3행(`a` INTEGER IN, `b` STRING
+INOUT, `c` INTEGER OUT)을 돌려준다.
+
+- CUBRID 루틴의 매개변수를 읽는 곳은 둘이다.
+  - 트리의 목록(`getParams`): ext.cubrid `plugin.xml`의 프로시저·함수 아래 Parameters 폴더(`property="params"`). 탐색기 트리의 매개변수 노드와
+    그 속성(이름, 형식, 종류, 설명)이다. 다른 곳은 부르지 않는다.
+  - 루틴 공통 목록(`getParameters`): Swing `SqlObjectNavigation`(쿼리 창의 개체 정보), Execute Procedure(`RoutineCommands` →
+    `ProcedureCallScript`), SQL 생성 ▸ CALL(`SQLGeneratorProcedureCall` → 방언의 `generateStoredProcedureCall`), SQL 완성
+    (`SQLCompletionProposalBase`, `SQLQueryCompletionTextProvider`), 의미 분석의 함수 인수 확인(`SQLQueryValueFunctionExpression`), 호출 문장의
+    OUT 매개변수 등록(`JDBCCallableStatementImpl`), Schema Compare의 형식 이름(`SchemaComparer`). 루틴 서명(`getProcedureSignature`)은
+    CUBRID에서 쓰지 않는다(삭제 문장은 겹친 이름을 지원하는 메타 모델만 서명을 쓴다). 디버거는 CUBRID에 없다.
+- 고치기 전에 본 것(결함 625가 들어간 빌드):
+  - `getParameters`는 늘 빈 목록이었다(어느 쪽을 먼저 불러도, 여덟 스레드가 섞어 불러도, 실패한 읽기 뒤에도). 그래서 개체 정보에 매개변수가
+    없고, Execute Procedure 대화상자에 입력 칸이 없어 스크립트가 `p3()`, SQL 생성 ▸ CALL도 `p3()`였다. 완성은 인수 없이 넣고, 의미 분석은 인수가
+    있는 호출을 인수 수가 다르다고 보며, 호출 문장은 OUT 매개변수를 등록하지 않았다(코드로 봄).
+  - 트리의 행에 형식을 물으면(`getParameterType`) `ClassCastException`이었다. 그 클래스가 형식 객체가 아닌데 자기를 형식으로 바꿔 돌려줬다.
+    탐색기 트리는 매개변수 행 옆에 형식을 쓸 때 이것을 묻는다(`ObjectExplorerPanel`의 셀 그리기, 코드로 봄).
+- 원인: `CubridProcedure`가 `loadProcedureColumns`를 재정의해 행을 트리의 목록(`CubridProcedureParameter`)에만 넣었다. 상위 클래스의
+  `getParameters`는 그 메서드를 부른 뒤 자기 목록을 보는데, 그 목록에는 아무도 넣지 않았다.
+- 고친 것(ext.cubrid):
+  - `CubridProcedureParameter`가 같은 행을 루틴 공통 목록의 형식(`GenericProcedureParameter`)으로도 만들어 든다. 형식 이름은 `data_type`, JDBC
+    형식은 데이터 원본의 형식 목록에서 그 이름으로 찾고(없으면 `Types.OTHER`), 위치는 읽은 차례(1부터), 설명은 `comment`, 종류는 트리의 행과 같다.
+    트리의 행의 `getParameterType`은 그 객체를 돌려준다.
+  - `CubridProcedure`의 한 번의 읽기가 트리의 행을 자기 목록에, 그 행이 든 객체를 상위 클래스의 목록에 넣는다. 읽기는 상위 클래스의
+    `getParameters`가 컨테이너 잠금 안에서 한 번만 하고 다 읽은 뒤에 표시한다(결함 619). `getParams`도 `getParameters`를 거친 뒤 트리의 목록을
+    돌려주어, 결함 625의 자기 표시(`paramsRead`)를 지웠다. 읽기 전에 트리의 목록을 비우므로(상위 클래스는 자기 목록을 비운다) 실패한 읽기의 행이
+    남지 않는다.
+  - 트리는 그대로 `params`를 가리킨다. 공통 목록 하나로 트리도 보이려면 트리의 행이 `GenericProcedureParameter`여야 하는데, 그 상위 클래스(JDBC
+    특성)의 길이, 정밀도, NOT NULL, 위치 같은 속성이 트리의 매개변수 속성에 더해진다. 트리의 노드와 속성은 바꾸지 않았다.
+  - 공통 목록에는 트리와 같은 행만 넣는다. 함수의 반환 형식은 전처럼 루틴의 속성(`getReturnType`)이고 RETURN 행을 만들지 않는다.
+- 확인(고친 빌드, 같은 시험 코드):
+  - 두 목록 모두 3행이고 형식이 있다(`INTEGER`는 JDBC 4, 형식 목록에 없게 둔 `STRING`은 1111). 트리의 행의 `getParameterType`은 그 형식이다.
+  - 어느 쪽을 먼저 불러도 두 목록이 3행이고 읽기 1번. 여덟 스레드가 둘을 섞어 한순간에·늦게 와서 10번씩: 모든 스레드가 3행, 읽기 1번.
+  - 2행에서 실패한 읽기(어느 쪽으로 불렀든) 뒤에 다시 물으면 두 목록이 3행. 매개변수 없는 루틴은 두 목록이 빈 목록이고 다시 읽지 않는다.
+  - Execute Procedure: 대화상자에 3행, 스크립트에 인수 셋(IN·INOUT은 값, OUT은 NULL). SQL 생성 ▸ CALL: 인수 셋(형식 변환 포함). 함수는
+    `SELECT p3(…)`. (시험 코드의 방언은 드라이버 설정을 읽지 않아 프로시저 호출 키워드가 실제와 다를 수 있다.)
+- 서버에서 실행하지 못한 것: CUBRID 서버에서 탐색기, 개체 정보, Execute Procedure, SQL 생성으로 본 확인은 하지 않았다(서버 없음).
+  `data_type`의 실제 값(예: CUBRID의 `STRING`)이 드라이버의 형식 목록에 있는지도 확인하지 못했다. 없으면 그 매개변수의 JDBC 형식은
+  `Types.OTHER`(데이터 종류 OBJECT)다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1670,9 +1714,9 @@ SQLite 항목(번들 드라이버, 로컬 jar).
 - 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
   `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
   포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
-- CUBRID 루틴의 `getParameters`(루틴 공통 목록. 예: Swing `SqlObjectNavigation`의 매개변수 목록)는 늘 비어 있다. 매개변수를
-  탐색기 트리용 목록(`getParams`, 형식 `CubridProcedureParameter`)에만 읽고 상위 클래스의 목록에는 넣지 않아서다(ext.cubrid `CubridProcedure`,
-  코드로 봄, 서버 없음, 결함 625).
+- CUBRID 루틴의 매개변수 질의(`CubridProcedure`, `db_stored_procedure_args`)는 루틴 이름으로만 고르고 소유자를 보지 않으며 순서
+  (`ORDER BY`)를 주지 않는다. 루틴 목록은 소유자로 고른다(`CubridMetaModel.loadProcedures`). 소유자가 다른 같은 이름의 루틴이 있을 수 있는
+  버전이면 매개변수가 섞이고, 뷰가 정한 순서가 없으면 행 차례가 인수 차례와 다를 수 있다. 코드로 봄, 서버 없음(결함 627).
 - Altibase 패키지 안의 같은 이름 서브프로그램(겹쳐 쓴 것)은 매개변수 질의가 패키지와 이름으로만 골라(`prepareProcedurePackagedColumnLoadStatement`),
   서브프로그램마다 같은 이름 모두의 매개변수가 붙는다. 그 질의의 문장은 닫지 않는다(`AltibaseProcedurePackaged.loadProcedureColumns`, 결과 집합만
   닫음). 코드로 봄, 서버 없음(결함 625).
@@ -1848,3 +1892,8 @@ SQLite 항목(번들 드라이버, 로컬 jar).
   항목을 지우고 겹쳐 쓴 루틴의 노드 이름, 겹쳐 쓴 함수 지우기, Mimer 주석을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반
   모델을 쓰는 연결(일반 공급자 항목, H2, HSQLDB, Firebird, HANA, Mimer, Snowflake, Vertica, Altibase 계열 들)의 루틴 목록(탐색기, 이름으로 찾기,
   Schema Compare의 루틴), 루틴 매개변수(매개변수 노드·탭, Execute Procedure, SQL 생성 ▸ CALL, 루틴 서명, SQL 완성), 루틴 DDL 탭
+- 2026-12-21 "CUBRID 루틴의 공통 매개변수 목록"(결함 627, `chromite/defect-627-cubrid-get-parameters`): CUBRID 루틴의 한 번의 읽기가 트리의
+  목록과 루틴 공통 목록(`getParameters`)을 함께 채우고, 트리의 행이 형식을 돌려줌. 공통 목록이 늘 비어 개체 정보, Execute Procedure, SQL 생성
+  ▸ CALL, 완성에 매개변수가 없었고, 트리의 행에 형식을 물으면 `ClassCastException`이었다(시험 코드, 서버 없음). "남긴 것"의 그 항목을 매개변수
+  질의의 소유자·순서 항목으로 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 연결의 루틴 매개변수(탐색기의 매개변수 노드와
+  그 옆 형식, 개체 정보, Execute Procedure, SQL 생성 ▸ CALL, SQL 완성, 호출 문장의 OUT 매개변수, Schema Compare)
