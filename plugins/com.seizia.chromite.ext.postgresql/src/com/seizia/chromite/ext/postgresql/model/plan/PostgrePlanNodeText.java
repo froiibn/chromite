@@ -30,12 +30,15 @@ import java.util.*;
  * 명령, ModifyTable과 외부 테이블 읽기의 연산, Custom Scan 제공자, 역방향 인덱스 읽기)은 XML과 같은 이름의 속성으로 옮긴다. 그래서 같은
  * 질의의 XML 계획과 TEXT 계획이 같은 노드 형식과 종류({@link PostgrePlanNodeBase#getNodeKind})를 갖는다. 이름 뒤의 "using 인덱스",
  * "on 대상 [별칭]", 괄호 안의 비용과 실제 값도 XML의 속성 이름으로 둔다. 이름은 PostgreSQL 17 explain.c(ExplainNode,
- * ExplainIndexScanDetails, ExplainTargetRel)가 쓰는 이름 전체로 찾고, 모르는 이름은 그대로 형식으로 둔다.
+ * ExplainIndexScanDetails, ExplainTargetRel)가 쓰는 이름 전체로 찾고, 모르는 이름은 그대로 형식으로 둔다. 속성 줄("Index Cond: …")은
+ * explain.c가 XML 요소 이름을 만드는 규칙(ExplainXMLTag)대로 이름을 바꿔("Index-Cond") 계획 표와 그림이 XML 계획과 같은 이름으로 찾는다.
  *
  * 변경 이력:
  * - 2026-12-21 노드 줄의 첫 낱말을 떼고 나머지를 형식으로 읽어 "Seq Scan"이 "Scan", "Nested Loop"이 "Loop", "Hash Join"이 "Join",
  *   "Index Scan using i on t a"가 "Scan using i a"가 되었고 노드 종류가 거의 나오지 않았다. 줄 전체를 위 설계대로 읽음(결함 639,
  *   docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 노드 이름")
+ * - 2026-12-21 속성 줄을 XML 이름으로 둠. 전에는 "Index Cond", "Hash Cond"처럼 빈칸 든 이름 그대로라 XML 이름("Index-Cond")을 찾는
+ *   Condition 열에 Filter만 나왔다(결함 642, docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름")
  */
 public class PostgrePlanNodeText extends PostgrePlanNodeBase<PostgrePlanNodeText> {
 
@@ -375,6 +378,25 @@ public class PostgrePlanNodeText extends PostgrePlanNodeBase<PostgrePlanNodeText
         }
     }
     
+    /**
+     * The XML name of a property line's label, as explain.c's ExplainXMLTag writes it: every character other than a
+     * letter, a digit, '-', '_' and '.' becomes '-' ("Index Cond" is Index-Cond, "Rows Removed by Filter" is
+     * Rows-Removed-by-Filter). The TEXT and XML formats write a property under the same label.
+     */
+    private static String getXmlPropertyName(String label) {
+        StringBuilder name = new StringBuilder(label.length());
+        for (int i = 0; i < label.length(); i++) {
+            char c = label.charAt(i);
+            boolean valid = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+            name.append(valid ? c : '-');
+        }
+        return name.toString();
+    }
+
+    /**
+     * A property line of the node: "Label: value" under the label's XML name, so the plan table (the Condition column) and
+     * the plan diagram find it as they find it in an XML plan; a line without a label under "Info n".
+     */
     public void addProp(String line) {
         
         
@@ -386,7 +408,7 @@ public class PostgrePlanNodeText extends PostgrePlanNodeBase<PostgrePlanNodeText
             
         } else {
             
-            this.attributes.put( line.substring(0,optIdx).trim(),line.substring(optIdx+1,line.length()).trim());
+            this.attributes.put(getXmlPropertyName(line.substring(0, optIdx).trim()), line.substring(optIdx + 1).trim());
             
         }
         

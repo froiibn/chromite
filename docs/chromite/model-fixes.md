@@ -2238,6 +2238,50 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
 - 남은 것: 구체화된 뷰의 Modify는 `CREATE MATERIALIZED VIEW`라 "already exists"로 실패한다(전에는 SELECT만 돌았다). 일반 모델은 지우고 다시
   만들지 않는다.
 
+## PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름 (2026-12-21, 결함 642)
+
+결함 639에서 찾은 것(`chromite/defect-642-pg-text-plan-lines`). TEXT 형식 계획을 읽는 곳은 "PostgreSQL TEXT 계획의 노드 이름"과 같다
+(`PostgreExecutionPlan.parsePlanText`가 줄로 나무를 만들고 `PostgrePlanNodeText`가 노드 줄과 속성 줄을 읽는다).
+
+- 근본 원인 1(나무 다음 줄): `parsePlanText`가 왼쪽 끝에서 시작하는 줄을 이전 줄의 들여쓰기에 따라 새 뿌리로 읽거나 버렸다. explain.c는
+  뿌리 노드만 왼쪽 끝에 쓰고 나무의 다른 줄은 모두 들여 쓴 뒤, 나무 다음에 계획 전체의 줄(Settings, Query Identifier, "Planning:"과 그 아래
+  Buffers·Memory, Planning Time, Trigger, "JIT:"과 그 아래 Functions·Options·Timing, Serialization, Execution Time)을 왼쪽 끝에서 쓴다. 그래서
+  나무 다음 첫 줄은 버려지고 그다음 왼쪽 끝 줄이 새 뿌리가 되어 계획 전체를 바꿨다. EXPLAIN ANALYZE에서는 계획이 "Execution Time: … ms"
+  한 줄이 되었다. 앱의 TEXT 경로(`EXPLAIN [VERBOSE]`, ANALYZE 없음)에서는 비용이 `jit_above_cost`를 넘으면 "JIT:" 묶음의 Functions·Options가
+  마지막 노드의 속성이 되었고, VERBOSE에 질의 식별자(`compute_query_id`)가 함께 나오면 계획이 "JIT:" 한 줄이 되었다. 규칙이 한 문장을 여러
+  계획으로 바꾸면(빈 줄로 나뉜다) 다음 계획의 노드가 첫 계획 뿌리의 자식으로 붙었다.
+- 근본 원인 2(속성 이름): `PostgrePlanNodeText.addProp`가 속성 줄의 이름을 TEXT 형식 그대로("Index Cond", "Hash Cond", "Merge Cond",
+  "Join Filter", "Recheck Cond", "TID Cond", "One-Time Filter") 두었는데, 계획 표의 Condition 열(`PostgrePlanNodeBase.getNodeCondition`)과
+  계획 그림(`PlanDiagramBuilder`의 인덱스 찾기 표시)은 XML 이름("Index-Cond", "Hash-Cond")으로 찾는다. 그래서 TEXT 계획의 Condition 열에는
+  Filter만 나왔다(Index Scan의 인덱스 조건 대신 Filter, Hash Join의 조건은 빈칸).
+- 고친 것(ext.postgresql `PostgreExecutionPlan`, `PostgrePlanNodeText`):
+  - 뿌리 다음 왼쪽 끝 줄에서 나무 읽기를 끝낸다. 그 뒤 줄(계획 전체의 줄과 규칙이 만든 다음 계획)은 노드로 읽지 않는다. XML 계획을 읽을
+    때도 첫 `Query`의 `Plan` 요소만 노드가 되고 Planning-Time, Triggers, JIT, Execution-Time, Settings 같은 Query 단계 요소는 버린다. 두 형식
+    모두 그 줄들은 계획 원문(Raw 보기, `getPlanSourceData`)에 그대로 남는다. 나무 안의 줄을 읽는 방법은 바꾸지 않았다.
+  - 속성 줄의 이름을 explain.c `ExplainXMLTag`가 XML 요소 이름을 만드는 규칙대로 바꾼다: 영문자, 숫자, `-`, `_`, `.` 말고는 모두 `-`
+    ("Index Cond"는 Index-Cond, "Rows Removed by Filter"는 Rows-Removed-by-Filter, "I/O Timings"는 I-O-Timings). explain.c는 한 속성을 두
+    형식에서 같은 이름으로 쓰므로 `PostgrePlanNodeBase`가 이름으로 읽는 속성(Index-Cond, Hash-Cond, Filter; 나머지는 노드 줄에서 나온다)이
+    XML 계획과 같은 값이 된다. 이름 없는 줄은 전처럼 "Info n"이다.
+- 바꾸지 않은 것: TEXT 형식이 여러 값을 한 줄에 쓰는 줄은 그 줄의 첫 이름 아래 나머지가 값으로 남는다("Sort Method: quicksort  Memory:
+  25kB", "Buckets: 1024  Batches: 1  Memory Usage: 26kB", "Heap Blocks: exact=167", "Buffers: shared hit=440"; XML은 Sort-Method·
+  Sort-Space-Used, Hash-Buckets·Hash-Batches, Exact-Heap-Blocks, Shared-Hit-Blocks처럼 나눠 쓴다). 모두 EXPLAIN ANALYZE나 BUFFERS에서만 나와
+  앱의 TEXT 경로에는 없고, 계획 표의 열은 읽지 않는다. 이 결함 전에 저장한 TEXT 계획 파일은 속성 이름이 빈칸 든 그대로라 불러와도 Condition
+  열에 Filter만 나온다.
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, 결함 639와 같은 방법): PostgreSQL 17의 시험 데이터베이스에서 질의마다 XML 계획(연결의 계획기)과
+  TEXT 계획(`PostgreExecutionPlan`을 XML 없는 서버처럼 만들어 같은 세션에서; 옵션이 없으면 앱이 보내는 `EXPLAIN [VERBOSE]` 그대로)을 한 계획
+  창에 나란히 넣고 노드마다 형식, 종류, 대상, 비용·행 수, 조건 속성(Filter, Index-Cond, Hash-Cond, Merge-Cond, Join-Filter, Recheck-Cond,
+  One-Time-Filter, TID-Cond), Condition 열, 뿌리 수를 견주었다. 견준 것: Index·Index Only·Bitmap·Tid·Seq Scan, Hash Join, Nested Loop(Join
+  Filter), Merge Join(Merge Cond, Join Filter), Result(One-Time Filter), `jit_above_cost = 0`의 JIT 묶음(VERBOSE와 질의 식별자 포함),
+  EXPLAIN ANALYZE(Planning·Execution Time), ANALYZE·BUFFERS·SETTINGS·VERBOSE·MEMORY·SERIALIZE의 모든 계획 줄, 트리거가 있는 시험 테이블
+  INSERT의 EXPLAIN ANALYZE(Trigger 줄; 시험 코드가 롤백, 다른 연결에서 행 수가 그대로임을 확인), 규칙이 두 계획으로 바꾸는 INSERT. 고치기 전에는
+  EXPLAIN ANALYZE의 TEXT 계획이 모두 "Execution Time" 한 줄이었고, JIT VERBOSE 계획은 "JIT:" 한 줄, 다른 계획은 Condition 열이 비거나 Filter였다.
+  고친 뒤 뿌리 수와 노드 나무가 XML과 같고 Condition 열이 모두 같다. 남은 차이는 TEXT 형식이 0일 때 쓰지 않는 Rows-Removed-by-Index-Recheck와
+  위의 여러 값 한 줄뿐이다. 저장한 TEXT 계획 파일의 속성 이름도 XML 이름이다.
+- 서버에서 보지 못한 것: XML 계획이 없는 서버 자체. CockroachDB, Materialize, CrateDB, RisingWave, Yellowbrick의 EXPLAIN은 PostgreSQL의 줄
+  형식이 아니어서 이 읽기가 고치기 전에도 뒤에도 그 계획을 노드로 읽지 못한다(코드로 본 것: 고치기 전에는 왼쪽 끝 마지막 줄 근처, 고친 뒤에는
+  첫 줄이 뿌리). Greenplum 12 전과 PostgreSQL 9.0 전의 끝 줄("Total runtime", "Optimizer: …", "Slice statistics:")도 왼쪽 끝에서 시작하므로 같은
+  규칙으로 노드가 되지 않는다(서버에서 보지 못함).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2554,3 +2598,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   MATERIALIZED VIEW`로 씀(전: 질의만, 스키마 비교 글이 다른 뷰를 지우고 SELECT를 실행). PostgreSQL 17에서 확인. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 일반 PostgreSQL(Redshift·EDB 포함) 연결의 뷰 DDL 탭, Generate SQL ▸ DDL, Script as CREATE, Modify, 스키마 비교,
   Agent가 읽는 뷰 DDL, 일반 공급자 연결의 구체화된 뷰 지우기와 설명
+- 2026-12-21 "PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름"(결함 642, `chromite/defect-642-pg-text-plan-lines`): TEXT 형식 계획에서 뿌리
+  다음 왼쪽 끝 줄(계획 전체의 줄, 규칙이 만든 다음 계획)을 노드로 읽지 않고, 속성 줄의 이름을 XML 이름("Index Cond"는 Index-Cond)으로 둠
+  (전: EXPLAIN ANALYZE의 TEXT 계획이 "Execution Time" 한 줄이 되었고, JIT 줄이 마지막 노드의 속성이 되었으며, Condition 열에 Filter만 나왔다).
+  PostgreSQL 17에서 같은 질의의 XML·TEXT 계획을 앱에서 견주어 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: XML 계획이 없는
+  PostgreSQL 계열 연결의 예상 계획 표(노드 나무, Condition 열)와 계획 그림, 그 계획의 저장 파일과 불러오기
