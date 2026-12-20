@@ -19,9 +19,9 @@ Oracle 스키마의 DDL(스키마의 DDL 탭, Generate SQL ▸ DDL, Agent의 DDL
 | 번들 | 클래스 | 역할 |
 |---|---|---|
 | `ext.oracle` | `OracleSchema.getObjectDefinitionText` | 스키마 DDL. 아래 "순서"대로 쓴다 |
-| `ext.oracle` | `OracleSchema.readObjectDependencies` | `ALL_DEPENDENCIES`(연결 설정 "항상 DBA 뷰 사용"이면 `DBA_DEPENDENCIES`)에서 이 스키마 개체 사이의 의존을 이름으로 읽는다. 본문(`PACKAGE BODY`, `TYPE BODY`)의 의존은 뺀다 |
+| `ext.oracle` | `OracleSchema.readObjectDependencies` | `ALL_DEPENDENCIES`(연결 설정 "항상 DBA 뷰 사용"이면 `DBA_DEPENDENCIES`)에서 이 스키마 개체 사이의 의존을 이름으로 읽는다. 본문(`PACKAGE BODY`, `TYPE BODY`)의 의존은 뺀다. 읽지 못하면 사용자 머리 뒤에 읽기 오류 주석 한 줄(`-- Object dependencies (default order): …`)을 쓰고 기본 순서로 쓴다 |
 | `ext.oracle` | `OracleSchema.getDataTypesInCreateOrder` | 쓸 형식(미리 정의된 형식 제외)과 순서. 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤 |
-| `ext.oracle` | `OracleSchema.addTablesDDL` | 테이블: 외래 키 순서(`DBStructUtils.sortTableList`), 서로 가리키는 테이블은 외래 키 없이 쓴 뒤 외래 키만(`OPTION_DDL_SKIP_FOREIGN_KEYS`, `OPTION_DDL_ONLY_FOREIGN_KEYS`) |
+| `ext.oracle` | `OracleSchema.addTablesDDL` | 테이블: 외래 키 순서(`DBStructUtils.sortTableList`), 서로 가리키는 테이블은 외래 키 없이 쓴 뒤 외래 키만(`OPTION_DDL_SKIP_FOREIGN_KEYS`, `OPTION_DDL_ONLY_FOREIGN_KEYS`). 정렬하지 못하면 테이블 앞에 읽기 오류 주석 한 줄(`-- Table order (navigator order): …`)을 쓰고 탐색기 순서로 쓴다 |
 | `ext.oracle` | `OracleSchema.addInCreateOrder` | 의존하는 개체 뒤에 두는 깊이 우선 정렬. 순환은 닫히는 곳에서 끊는다(PostgreSQL 스키마 DDL과 같은 방법) |
 | `ext.oracle` | `OracleSchema.readSchemaDDLPart`, `addObjectDDL` | 개체 하나(또는 목록 하나)를 읽지 못하면 그 자리에 주석 한 줄(`-- View S.V: SQL Error …`, `OracleUtils.makeReadErrorComment`)을 쓰고 나머지를 쓴다. 취소(`DBInterruptedException`)는 올린다 |
 | `ext.oracle` | `OracleSynonym.getCreateStatement` | 동의어 문장 `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`. 동의어에는 DDL 탭이 없어 `ALL_SYNONYMS`에서 읽은 값으로 만든다 |
@@ -48,7 +48,7 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
 - **시퀀스를 테이블 앞에.** 열 기본값의 시퀀스(`DEFAULT seq.NEXTVAL`)는 테이블을 만들 때 있어야 한다(ORA-02289). 시퀀스는 다른 개체에 기대지 않는다.
   IDENTITY 열의 시스템 시퀀스는 열이 만들므로 쓰지 않는다(쓰면 같은 이름의 시퀀스가 하나 더 생긴다).
 - **PL/SQL과 뷰를 한 목록으로.** 뷰는 함수와 패키지 명세를 부르고, 함수는 뷰를 읽는다. 따로 두면 어느 쪽을 앞에 두어도 한쪽이 무효가 된다. 그래서
-  `ALL_DEPENDENCIES`의 의존 순서로 함께 쓴다. 의존을 읽지 못하면(권한 등) 경고를 남기고 PL/SQL을 먼저 쓴다: Oracle은 없는 개체를 쓰는 PL/SQL을
+  `ALL_DEPENDENCIES`의 의존 순서로 함께 쓴다. 의존을 읽지 못하면(권한 등) 그 오류를 주석 한 줄로 남기고 PL/SQL을 먼저 쓴다: Oracle은 없는 개체를 쓰는 PL/SQL을
   컴파일 오류와 함께 만들고(오류 없이 `CREATE`가 끝나고 개체는 `INVALID`) 쓰일 때 다시 컴파일하지만, 없는 개체 위의 구체화된 뷰는 거절한다.
   이름 하나로 찾을 수 있는 것은 Oracle에서 테이블·뷰·시퀀스·동의어·프로시저·함수·패키지·형식이 한 이름 공간이기 때문이다. 구체화된 뷰를 읽는 뷰는
   그 컨테이너 테이블(`REFERENCED_TYPE = 'TABLE'`, 구체화된 뷰와 같은 이름)을 가리키므로 구체화된 뷰 뒤에 온다.
@@ -87,4 +87,5 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 ## 변경 이력
 
 - 2026-12-20 스키마 DDL에 동의어, 형식 본문, 패키지 명세·본문, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀(`ALL_DEPENDENCIES` 의존 순서,
-  시퀀스를 테이블 앞에, 외래 키 순서). 구체화된 뷰의 컨테이너 테이블과 IDENTITY 열의 시스템 시퀀스를 쓰지 않음, 읽지 못한 개체는 주석 한 줄(결함 553)
+  시퀀스를 테이블 앞에, 외래 키 순서). 구체화된 뷰의 컨테이너 테이블과 IDENTITY 열의 시스템 시퀀스를 쓰지 않음, 읽지 못한 개체와
+  읽지 못한 의존·테이블 순서는 주석 한 줄(결함 553)

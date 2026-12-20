@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.oracle.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.scheduler.OracleSchemaScheduler;
@@ -76,7 +77,8 @@ import java.util.stream.Collectors;
  * - 2026-12-20 스키마 DDL이 개체 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 주석으로 끝나는 루틴 뒤의 {@code ;}가 주석 밖에
  *   오게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  * - 2026-12-20 스키마 DDL에 형식 본문, 패키지, 동의어, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀. 구체화된 뷰의 테이블과
- *   IDENTITY 열의 시스템 시퀀스는 쓰지 않음. 읽지 못한 개체는 주석 한 줄 (결함 553, docs/chromite/oracle-schema-ddl.md)
+ *   IDENTITY 열의 시스템 시퀀스는 쓰지 않음. 읽지 못한 개체와 읽지 못한 의존·테이블 순서는 주석 한 줄 (결함 553,
+ *   docs/chromite/oracle-schema-ddl.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -698,7 +700,8 @@ public class OracleSchema extends OracleGlobalObject implements
      *     <li>schema and database triggers, last, so that a trigger on the schema's DDL does not fire while the script runs.</li>
      * </ol>
      * Each object's text is the text of its own DDL (as its DDL tab shows it). An object whose DDL can't be read is written
-     * as a comment line with the error, and the rest goes on.
+     * as a comment line with the error, and the rest goes on. So are the dependencies and the table order when they can't be
+     * read: the objects are then written in the default order.
      */
     @NotNull
     @Override
@@ -713,7 +716,7 @@ public class OracleSchema extends OracleGlobalObject implements
         cacheStructure(monitor, DBSObjectContainer.STRUCT_ALL);
         monitor.done();
 
-        Map<String, List<String>> dependencies = readObjectDependencies(monitor);
+        Map<String, List<String>> dependencies = readObjectDependencies(monitor, sql, dialect);
 
         // PUBLIC's synonyms are the public synonyms of every schema, not objects of this one
         if (!monitor.isCanceled() && !isPublic()) {
@@ -906,8 +909,9 @@ public class OracleSchema extends OracleGlobalObject implements
             if (e instanceof DBInterruptedException) {
                 throw e;
             }
-            // The tables' own DDL reads the same and shows the error; they keep the navigator's order
+            // The tables keep the navigator's order; the comment line says why they may not run in that order
             log.debug("Can't sort the tables of schema " + getName(), e);
+            OracleUtils.addDDLLine(sql, OracleUtils.makeReadErrorComment(getDataSource(), "Table order (navigator order)", e), dialect);
             orderedTables = tables;
             cyclicTables = new ArrayList<>();
         }
@@ -976,10 +980,15 @@ public class OracleSchema extends OracleGlobalObject implements
      * The objects of this schema each object of this schema uses, by name, as the server records them: types, tables, views,
      * sequences, synonyms, procedures, functions and packages share one namespace, and a view on a materialized view records
      * its container table, which has the materialized view's name. The bodies are left out: they come after every
-     * specification. Empty, with a warning, if the dependencies can't be read: the DDL is still complete, in the default order.
+     * specification. Empty if the dependencies can't be read, with a read-error comment line in {@code sql}: the DDL is still
+     * complete, in the default order.
      */
     @NotNull
-    private Map<String, List<String>> readObjectDependencies(@NotNull DBRProgressMonitor monitor) throws DBCException {
+    private Map<String, List<String>> readObjectDependencies(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull StringBuilder sql,
+        @NotNull SQLDialect dialect
+    ) throws DBCException {
         Map<String, List<String>> dependencies = new HashMap<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read schema object dependencies")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
@@ -1000,6 +1009,8 @@ public class OracleSchema extends OracleGlobalObject implements
             }
         } catch (SQLException e) {
             log.warn("Can't read the dependencies of the objects of schema " + getName(), e);
+            OracleUtils.addDDLLine(sql, OracleUtils.makeReadErrorComment(getDataSource(), "Object dependencies (default order)",
+                new DBDatabaseException(e, getDataSource())), dialect);
         }
         return dependencies;
     }
