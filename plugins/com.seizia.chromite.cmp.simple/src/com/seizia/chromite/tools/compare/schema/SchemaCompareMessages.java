@@ -33,6 +33,8 @@ import org.eclipse.osgi.util.NLS;
  *   스크립트에서 뺐다는 주석 (결함 548, docs/chromite/schema-compare.md "사용자 정의 형식")
  * - 2026-12-20 {@code script_type_not_found_object}: 시퀀스·루틴이 쓰는 사용자 정의 형식이 대상에 없어 그 객체를 스크립트에서 뺐다는 주석
  *   (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 {@code script_cannot_change_sequence_type}: 시퀀스의 형식을 그 자리에서 바꿀 수 없어 스크립트가 그대로 둔다는 주석
+ *   (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -44,6 +46,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_cannot_create;
     public static String script_cannot_change_type;
     public static String script_cannot_change_sequence;
+    public static String script_cannot_change_sequence_type;
     public static String script_other_database;
     public static String script_no_definition;
     public static String script_default_not_copied;

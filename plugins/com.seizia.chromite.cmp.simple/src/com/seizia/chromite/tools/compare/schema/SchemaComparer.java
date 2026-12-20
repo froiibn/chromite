@@ -130,7 +130,9 @@ import java.util.regex.Pattern;
  *     {@link #getChangedSequenceOptions})으로 비교해 "정의 다름" 하나로 알린다(어느 절인지는 아래 DDL 비교가 보인다). 정의 글을 비교하지 않는
  *     이유: 글에는 현재 값이 들어가고(Oracle {@code START WITH <LAST_NUMBER>}) 스크립트는 바뀐 절만 다시 써야 하는데(Oracle ORA-04007)
  *     글에서 절을 골라내려면 DB마다 문법을 풀어야 한다. 속성은 드라이버 관리자가 Properties 화면과 같은 {@code ALTER SEQUENCE}로 쓴다.
- *     현재 값과 시작값({@link #SEQUENCE_POSITION_PROPERTIES})은 데이터이고 바꾸면 시퀀스가 다시 시작하므로 비교하지 않는다.</li>
+ *     현재 값과 시작값({@link #SEQUENCE_POSITION_PROPERTIES})은 데이터이고 바꾸면 시퀀스가 다시 시작하므로 비교하지 않는다.
+ *     값의 형식({@code AS <형식>}, {@link #SEQUENCE_TYPE_PROPERTIES})은 드라이버가 바꿀 수 없게 해도(PostgreSQL, SQL Server) 값과 함께 "형식 다름"으로
+ *     알린다. 원본 형식의 스키마는 정의처럼 대상 이름으로 바꿔 비교한다(원본 스키마의 별칭 형식은 대상 스키마의 같은 이름 형식).</li>
  * </ul>
  * 모든 메서드는 작업 스레드에서 부른다(DB를 읽는다).
  *
@@ -157,6 +159,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 루틴을 짝짓는 이름의 인자 형식에서 원본 스키마를 대상 이름으로 바꾸고({@link #getMatchKey}), 남은 것은 따옴표 없이 다시 짝지음.
  *   전에는 PostgreSQL {@code s1} → {@code s2} 스크립트가 만든 {@code f_a(s2.dom)}이 다시 비교해도 원본의 {@code f_a(s1.dom)}과 짝이 되지 않아
  *   "원본에만"·"대상에만"으로 남았다 (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 시퀀스의 형식({@code AS <형식>})을 비교함. 바꿀 수 있는 옵션만 비교해 형식만 다른 두 시퀀스가 같다고 나왔다
+ *   (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
  */
 public final class SchemaComparer {
 
@@ -189,9 +193,9 @@ public final class SchemaComparer {
     private static final List<String> SEQUENCE_COLUMN_PROPERTIES = List.of("identityOf"); //$NON-NLS-1$
     /**
      * Sequence property of the drivers that says the sequence's type as its definition names it ({@code AS <type>}: SQL
-     * Server, PostgreSQL).
+     * Server, PostgreSQL). Compared as a type difference of its own, not as one of the options.
      */
-    private static final List<String> SEQUENCE_TYPE_PROPERTIES = List.of("dataType"); //$NON-NLS-1$
+    static final List<String> SEQUENCE_TYPE_PROPERTIES = List.of("dataType"); //$NON-NLS-1$
     /**
      * Sequence properties of the drivers that say where the sequence's values are, not how it makes them: the current
      * value (Oracle {@code LAST_NUMBER}, which its DDL writes as {@code START WITH}; PostgreSQL {@code last_value}) and the
@@ -537,10 +541,18 @@ public final class SchemaComparer {
         compareValue(item, SchemaCompareItem.Property.INCREMENT, sourceSequence.getIncrementBy(), targetSequence.getIncrementBy());
         compareValue(item, SchemaCompareItem.Property.MIN_VALUE, sourceSequence.getMinValue(), targetSequence.getMinValue());
         compareValue(item, SchemaCompareItem.Property.MAX_VALUE, sourceSequence.getMaxValue(), targetSequence.getMaxValue());
+        // The type, with both values and apart from the options below, most of which a driver lets change on a saved
+        // sequence and the type not (PostgreSQL, SQL Server). The source's schema is the target's, as in its definition
+        // (alias type s.id is t.id).
+        Object sourceType = readProperty(monitor, sourceSequence, SEQUENCE_TYPE_PROPERTIES);
+        Object targetType = readProperty(monitor, targetSequence, SEQUENCE_TYPE_PROPERTIES);
+        if (sourceType != null && targetType != null && !isSameSequenceType(nameMapper.remap(sourceType.toString()), targetType.toString())) {
+            item.addDifference(SchemaCompareItem.Property.TYPE, sourceType.toString(), targetType.toString());
+        }
         // The driver's other options (cache, cycle, order, Oracle KEEP/SCALE/SESSION): one "definition" difference, the DDL
         // of both sides shows which clause
         for (ObjectPropertyDescriptor option : getChangedSequenceOptions(monitor, sourceSequence, targetSequence).keySet()) {
-            if (!SEQUENCE_VALUE_PROPERTIES.containsValue(option.getId())) {
+            if (!SEQUENCE_VALUE_PROPERTIES.containsValue(option.getId()) && !SEQUENCE_TYPE_PROPERTIES.contains(option.getId())) {
                 item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
                 break;
             }
@@ -588,6 +600,20 @@ public final class SchemaComparer {
             }
         }
         return changed;
+    }
+
+    /**
+     * Whether two sequence types ({@link #SEQUENCE_TYPE_PROPERTIES}, the source's schema already mapped) are the same:
+     * the same text without spaces and letter case, or the same type of a schema with its quotes aside
+     * ({@link #isSameSchemaType}) and the same text in parentheses.
+     */
+    private boolean isSameSequenceType(@NotNull String sourceType, @NotNull String targetType) {
+        if (normalizeType(sourceType).equals(normalizeType(targetType))) {
+            return true;
+        }
+        DBPDataSource dataSource = target.getDataSource();
+        return dataSource != null && getModifiers(sourceType).equals(getModifiers(targetType)) && isSameSchemaType(dataSource,
+            SQLUtils.stripColumnTypeModifiers(sourceType).trim(), SQLUtils.stripColumnTypeModifiers(targetType).trim());
     }
 
     private static boolean isSameValue(@Nullable Object sourceValue, @Nullable Object targetValue) {
