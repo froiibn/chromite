@@ -26,6 +26,8 @@ import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.edit.DBEPersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
@@ -52,6 +54,7 @@ import java.util.*;
  * View DDL, SQL 생성 ▸ DDL, 스키마 DDL, Agent의 DDL 도구)에는 그 뒤에 뷰의 인덱스가 인덱스마다 한 배치로 붙는다. 클러스터형 인덱스가 먼저다
  * (비클러스터형 인덱스와 {@code NOEXPAND}로 읽는 뷰가 그것을 요구한다). 스키마 비교가 읽는 글(옵션 없음)과 {@code OPTION_SKIP_INDEXES}에는
  * 붙지 않는다. 뷰의 인덱스는 스키마의 인덱스 캐시에 있고, {@link #getIndexes}는 전처럼 비어 있다(탐색기와 결과 편집기의 키 찾기가 보던 것 그대로).
+ * 인덱스마다의 글({@link #getIndexActions})은 수정의 {@code ALTER VIEW} 뒤에도 같은 순서로 쓰인다: {@code ALTER VIEW}가 뷰의 인덱스를 모두 지운다.
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
@@ -62,6 +65,8 @@ import java.util.*;
  * - 2026-12-20 Chromite: DDL 원본이 뷰 뒤에 뷰의 인덱스(와 주석을 쓰라고 하면 그 설명)를 씀. 인덱스된 뷰의 인덱스가 뷰 DDL에도 스키마 DDL에도
  *   없어, 실행한 DB에 인덱스가 없었고 {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다. 뷰를 새로 고치면 그 인덱스도 다시 읽음
  *   (작업 593, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰")
+ * - 2026-12-20 Chromite: 인덱스마다의 글을 {@link #getIndexActions}로 냄. 수정의 {@code ALTER VIEW}가 지운 인덱스를 DDL과 같은 글로 다시 만든다
+ *   (결함 596, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -187,10 +192,8 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
     }
 
     /**
-     * The view's DDL with each index of the view after it in a batch of its own, the clustered index first (a nonclustered
-     * index needs it), as SSMS scripts an indexed view. Each index's text is its own DDL (the index's DDL tab, with its
-     * description when comments are asked for); an index whose DDL can't be read is the one-line comment of the error. A
-     * view whose source the server does not give (encrypted) gets no index: the view itself is not created.
+     * The view's DDL with each index of the view after it in a batch of its own ({@link #getIndexActions}), as SSMS scripts
+     * an indexed view. A view whose source the server does not give (encrypted) gets no index: the view itself is not created.
      */
     @NotNull
     private String appendIndexBatches(@NotNull DBRProgressMonitor monitor, @NotNull String text, @NotNull Map<String, Object> options) throws DBException {
@@ -199,33 +202,52 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
         if (ArrayUtils.isEmpty(batchDelimiters) || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(dialect, text))) {
             return text;
         }
+        List<DBEPersistAction> indexActions = getIndexActions(monitor, options);
+        if (indexActions.isEmpty()) {
+            return text;
+        }
+        StringBuilder sql = new StringBuilder(text.stripTrailing());
+        for (DBEPersistAction indexAction : indexActions) {
+            sql.append("\n").append(batchDelimiters[0]).append("\n").append(indexAction.getScript());
+        }
+        return sql.append("\n").toString();
+    }
+
+    /**
+     * The statements that make the view's indexes, one action per index, the clustered index first (a nonclustered index
+     * and a view that reads this one {@code WITH (NOEXPAND)} need it), then by index id. Each is the index's own DDL (the
+     * index's DDL tab, with its description when comments are asked for) ending with {@code ;}; an index whose DDL can't
+     * be read is the one-line comment of the error. The view's DDL source writes them after the view, and Modify after its
+     * {@code ALTER VIEW}, which drops every index of the view ({@code SQLServerViewManager}).
+     */
+    @NotNull
+    public List<DBEPersistAction> getIndexActions(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         // The schema's index cache holds the views' indexes too (getIndexes stays empty for a view, as before)
         Collection<SQLServerTableIndex> cachedIndexes = getContainer().getIndexCache().getObjects(monitor, getContainer(), this);
         if (CommonUtils.isEmpty(cachedIndexes)) {
-            return text;
+            return List.of();
         }
         List<SQLServerTableIndex> indexes = new ArrayList<>(cachedIndexes);
         indexes.sort(Comparator.comparing((SQLServerTableIndex index) -> index.getIndexType() != DBSIndexType.CLUSTERED)
             .thenComparingLong(SQLServerTableIndex::getObjectId));
-        StringBuilder sql = new StringBuilder(text.stripTrailing());
+        List<DBEPersistAction> actions = new ArrayList<>();
         for (SQLServerTableIndex index : indexes) {
-            String indexDDL;
             try {
-                indexDDL = CommonUtils.notEmpty(index.getObjectDefinitionText(monitor, options)).strip();
+                String indexDDL = CommonUtils.notEmpty(index.getObjectDefinitionText(monitor, options)).strip();
                 if (indexDDL.isEmpty()) {
                     throw new DBException(INDEX_DEFINITION_NOT_READ);
                 }
                 if (!indexDDL.endsWith(";")) {
                     indexDDL += ";";
                 }
+                actions.add(new SQLDatabasePersistAction("Create index", indexDDL)); //$NON-NLS-1$
             } catch (DBException e) {
                 // The definition's error names only what was read; the server's message and error number are its cause's
                 DBException reason = e.getCause() instanceof SQLException sqlError ? new DBDatabaseException(sqlError, getDataSource()) : e;
-                indexDDL = SQLDatabasePersistActionComment.makeReadErrorComment(getDataSource(), PART_INDEX + " " + index.getName(), reason).getScript();
+                actions.add(SQLDatabasePersistActionComment.makeReadErrorComment(getDataSource(), PART_INDEX + " " + index.getName(), reason));
             }
-            sql.append("\n").append(batchDelimiters[0]).append("\n").append(indexDDL);
         }
-        return sql.append("\n").toString();
+        return actions;
     }
 
     @Override

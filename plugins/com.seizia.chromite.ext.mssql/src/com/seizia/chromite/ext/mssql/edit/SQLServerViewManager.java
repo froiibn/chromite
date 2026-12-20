@@ -25,6 +25,8 @@ import com.seizia.chromite.ext.mssql.model.SQLServerDatabase;
 import com.seizia.chromite.ext.mssql.model.SQLServerExecutionContext;
 import com.seizia.chromite.ext.mssql.model.SQLServerSchema;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableBase;
+import com.seizia.chromite.ext.mssql.model.SQLServerTableIndex;
+import com.seizia.chromite.ext.mssql.model.SQLServerTableIndexColumn;
 import com.seizia.chromite.ext.mssql.model.SQLServerView;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -39,6 +41,8 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
+import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -56,20 +60,26 @@ import java.util.Map;
  * 설계: 뷰에 기대는 개체({@link #getDependentObjectsList})는 그 뷰를 읽는 같은 DB의 뷰다. 여러 뷰의 DDL({@code DBStructUtils.generateTableListDDL},
  * 스키마 DDL)이 뷰마다 그 뷰가 읽는 뷰 뒤에 쓰게 한다. 서버가 기록한 {@code sys.sql_expression_dependencies}에서 읽는다(Dependencies 폴더와 같은
  * 카탈로그). 스키마 없이 쓴 이름도, 읽히는 뷰를 지우고 다시 만든 뒤에도 서버가 물을 때 {@code referenced_id}를 채운다.
+ * <p>
+ * 수정의 {@code ALTER VIEW}({@link #getAlterViewActions})는 인덱스된 뷰의 인덱스와 그 설명을 서버가 모두 지운다. 그래서 글이 실행 전에 보이는 그대로
+ * 인덱스를 다시 만든다: {@code ALTER VIEW} 다음에 그렇다고 알리는 주석과, 뷰의 DDL과 같은 인덱스 글({@code SQLServerView.getIndexActions},
+ * 클러스터형 먼저, 설명 포함)을 인덱스마다 한 동작(쿼리 창의 한 배치)으로 쓴다. 인덱스는 지금 서버의 것을 읽는다(그 사이 더한 인덱스도 지워지므로).
+ * 새 정의에 {@code WITH SCHEMABINDING}이 없으면 인덱스를 만들 수 없어(1939) 쓰지 않고, {@code ALTER VIEW} 앞에 몇 개가 지워지는지 경고 주석을 쓴다.
  *
  * 변경 이력:
  * - 2026-11-29 Chromite: 명령 옵션 {@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}이면 끝의 {@code USE <기본 DB>}를 넣지 않음
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
  * - 2026-12-20 Chromite: 뷰를 읽는 뷰를 알림({@link DBEObjectWithDependencies}). 여러 뷰의 DDL이 고른 순서·캐시 순서로 나와, 읽는 뷰보다 먼저
  *   나온 뷰에서 스크립트가 실패했다(결함 533, docs/chromite/table-list-ddl.md)
+ * - 2026-12-20 Chromite: 인덱스된 뷰의 {@code ALTER VIEW} 뒤에 그 인덱스(와 설명)를 다시 만듦, 스키마 바인딩이 없는 새 정의는 경고 주석.
+ *   전에는 수정이 알리지 않고 뷰의 인덱스와 그 설명을 모두 잃었고, {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다
+ *   (결함 596, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
  */
 public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerView> implements DBEObjectWithDependencies {
 
-    enum ViewAction {
-        CREATE,
-        ALTER,
-        DROP
-    }
+    private static final String INDEXES_RECREATED = "ALTER VIEW drops the view's indexes: they are created again below"; //$NON-NLS-1$
+    private static final String INDEXES_DROPPED =
+        "WARNING: the view's %d %s will be dropped: ALTER VIEW drops them, and without WITH SCHEMABINDING they can't be created again"; //$NON-NLS-1$
 
     @NotNull
     @Override
@@ -115,7 +125,8 @@ public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerVie
         @NotNull StructCreateCommand command,
         @NotNull Map<String, Object> options
     ) {
-        createOrReplaceViewQuery(monitor, executionContext, actions, command.getObject(), ViewAction.CREATE, options);
+        SQLServerView view = command.getObject();
+        createOrReplaceViewQuery(executionContext, actions, view, List.of(new SQLDatabasePersistAction("Create view", view.getDDL())), options);
     }
 
     @Override
@@ -127,7 +138,8 @@ public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerVie
         @NotNull Map<String, Object> options
     ) throws DBException {
         if (command.getProperties().size() > 1 || !command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
-            createOrReplaceViewQuery(monitor, executionContext, actionList, command.getObject(), ViewAction.ALTER, options);
+            SQLServerView view = command.getObject();
+            createOrReplaceViewQuery(executionContext, actionList, view, getAlterViewActions(monitor, view), options);
         }
     }
 
@@ -139,15 +151,20 @@ public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerVie
         @NotNull ObjectDeleteCommand command,
         @NotNull Map<String, Object> options
     ) {
-        createOrReplaceViewQuery(monitor, executionContext, actions, command.getObject(), ViewAction.DROP, options);
+        SQLServerView view = command.getObject();
+        createOrReplaceViewQuery(executionContext, actions, view, List.of(new SQLDatabasePersistAction("Drop view",
+            "DROP VIEW " + view.getFullyQualifiedName(DBPEvaluationContext.DDL))), options); //$NON-NLS-2$
     }
 
+    /**
+     * The view's statements in the view's database: between a switch to it and back to the context's default database when
+     * that is another one.
+     */
     private void createOrReplaceViewQuery(
-        @NotNull DBRProgressMonitor monitor,
         @NotNull DBCExecutionContext executionContext,
         @NotNull List<DBEPersistAction> actions,
         @NotNull SQLServerView view,
-        @NotNull ViewAction action,
+        @NotNull List<DBEPersistAction> statements,
         @NotNull Map<String, Object> options
     ) {
         SQLServerDatabase procDatabase = view.getContainer().getDatabase();
@@ -157,21 +174,121 @@ public class SQLServerViewManager extends SQLServerBaseTableManager<SQLServerVie
             actions.add(new SQLDatabasePersistAction("Set current database", "USE " + DBUtils.getQuotedIdentifier(procDatabase), false)); //$NON-NLS-2$
         }
 
-        switch (action) {
-            case CREATE:
-                actions.add(new SQLDatabasePersistAction("Create view", view.getDDL()));
-                break;
-            case ALTER:
-                actions.add(new SQLDatabasePersistAction("Alter view", SQLServerUtils.changeCreateToAlterDDL(view.getDataSource(), view.getDDL())));
-                break;
-            case DROP:
-                actions.add(new SQLDatabasePersistAction("Drop view", "DROP VIEW " + view.getFullyQualifiedName(DBPEvaluationContext.DDL))); //$NON-NLS-2$
-                break;
-        }
+        actions.addAll(statements);
 
         if (addUse && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE)) {
             actions.add(new SQLDatabasePersistAction("Set current database ", "USE " + DBUtils.getQuotedIdentifier(defaultDatabase), false)); //$NON-NLS-2$
         }
+    }
+
+    /**
+     * {@code ALTER VIEW} with the view's definition, and what it does to the view's indexes in the text shown before it runs:
+     * the server drops every index of an indexed view, with the indexes' descriptions. They follow the statement as the
+     * view's DDL writes them, one action each (a batch of its own in the query window), after a comment that says why. A
+     * definition without {@code WITH SCHEMABINDING} can't have an index: then a warning comment before the statement says
+     * how many are dropped, and no index follows.
+     */
+    @NotNull
+    private List<DBEPersistAction> getAlterViewActions(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerView view) throws DBException {
+        String definition = view.getDDL();
+        List<DBEPersistAction> actions = new ArrayList<>();
+        List<DBEPersistAction> indexActions = List.of();
+        if (view.isPersisted()) {
+            // The server's indexes now: one made since the list was read would be dropped too
+            JDBCCompositeCache<SQLServerSchema, SQLServerTableBase, SQLServerTableIndex, SQLServerTableIndexColumn> indexCache =
+                view.getContainer().getIndexCache();
+            indexCache.clearObjectCache(view);
+            // ALTER VIEW drops the descriptions with the indexes
+            indexActions = view.getIndexActions(monitor, Map.of(DBPScriptObject.OPTION_INCLUDE_COMMENTS, true));
+        }
+        boolean createIndexes = !indexActions.isEmpty() && isSchemaBound(CommonUtils.notEmpty(definition));
+        if (!indexActions.isEmpty() && !createIndexes) {
+            actions.add(new SQLDatabasePersistActionComment(view.getDataSource(),
+                String.format(INDEXES_DROPPED, indexActions.size(), indexActions.size() == 1 ? "index" : "indexes"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        actions.add(new SQLDatabasePersistAction("Alter view", SQLServerUtils.changeCreateToAlterDDL(view.getDataSource(), definition)));
+        if (createIndexes) {
+            actions.add(new SQLDatabasePersistActionComment(view.getDataSource(), INDEXES_RECREATED));
+            actions.addAll(indexActions);
+        }
+        return actions;
+    }
+
+    /**
+     * Whether a {@code CREATE}/{@code ALTER VIEW} text declares {@code WITH SCHEMABINDING}: the word after {@code WITH} in the
+     * header, between {@code VIEW} and the {@code AS} of the query. Comments (block comments nest in T-SQL), quoted names,
+     * strings and the column list are skipped, so a name or a comment with these words does not count.
+     */
+    private static boolean isSchemaBound(@NotNull String definition) {
+        boolean afterView = false;
+        boolean afterWith = false;
+        int depth = 0;
+        int length = definition.length();
+        int i = 0;
+        while (i < length) {
+            char c = definition.charAt(i);
+            char next = i + 1 < length ? definition.charAt(i + 1) : 0;
+            if (c == '-' && next == '-') {
+                int end = definition.indexOf('\n', i);
+                i = end < 0 ? length : end + 1;
+            } else if (c == '/' && next == '*') {
+                int nesting = 1;
+                i += 2;
+                while (i < length && nesting > 0) {
+                    if (definition.startsWith("/*", i)) {
+                        nesting++;
+                        i += 2;
+                    } else if (definition.startsWith("*/", i)) {
+                        nesting--;
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+            } else if (c == '[' || c == '"' || c == '\'') {
+                // A quoted name or a string; a doubled closing quote is part of it
+                char close = c == '[' ? ']' : c;
+                i++;
+                while (i < length) {
+                    if (definition.charAt(i) == close) {
+                        if (i + 1 < length && definition.charAt(i + 1) == close) {
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+            } else if (c == '(') {
+                depth++;
+                i++;
+            } else if (c == ')') {
+                depth--;
+                i++;
+            } else if (Character.isLetter(c) || c == '_' || c == '@' || c == '#') {
+                int start = i;
+                while (i < length && (Character.isLetterOrDigit(definition.charAt(i)) || "_@#$".indexOf(definition.charAt(i)) >= 0)) {
+                    i++;
+                }
+                String word = definition.substring(start, i);
+                if (depth != 0) {
+                    continue;
+                }
+                if (!afterView) {
+                    afterView = word.equalsIgnoreCase("VIEW"); //$NON-NLS-1$
+                } else if (word.equalsIgnoreCase("AS")) { //$NON-NLS-1$
+                    return false;
+                } else if (word.equalsIgnoreCase("WITH")) { //$NON-NLS-1$
+                    afterWith = true;
+                } else if (afterWith && word.equalsIgnoreCase("SCHEMABINDING")) { //$NON-NLS-1$
+                    return true;
+                }
+            } else {
+                i++;
+            }
+        }
+        return false;
     }
 
     /**

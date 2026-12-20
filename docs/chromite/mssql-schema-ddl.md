@@ -191,7 +191,8 @@ CREATE NONCLUSTERED INDEX ix ON s.v (  [b] DESC  ) WITH ( … ) ON [fg];
 - **어디에 쓰나.** DDL 원본(`OPTION_DDL_SOURCE`)인 글에만: 뷰의 DDL 탭, View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(뷰 하나, 여러 개체,
   스키마), 스키마 DDL, Agent의 DDL 도구. 스키마 DDL과 여러 개체의 DDL은 뷰를 `generateTableListDDL`로 쓰므로 같은 글이 들어간다.
   `OPTION_SKIP_INDEXES`(Agent가 대화에 넣는 개체 DDL)와 Schema Compare가 읽는 정의(옵션 없음)에는 붙지 않는다.
-- **수정(Modify)은 전과 같다.** 수정이 고치는 글(`SQLServerView.getDDL`)은 뷰 정의 그대로다. 인덱스·설명은 돌려주는 글에만 붙는다.
+- **수정이 고치는 글은 뷰 정의 그대로다.** 수정이 고치는 글(`SQLServerView.getDDL`)에는 인덱스·설명이 붙지 않는다(돌려주는 글에만 붙는다).
+  수정의 `ALTER VIEW`는 인덱스를 지우므로 수정 글이 그 뒤에 인덱스를 따로 쓴다(아래 "인덱스된 뷰의 수정").
 - **순서.** 클러스터형 인덱스가 먼저다(`sys.indexes.type` 1). 비클러스터형 인덱스와 `NOEXPAND`로 읽는 뷰는 그것이 있어야 만들어진다. 나머지는 인덱스 id 순서다.
 - **인덱스의 글은 그 인덱스의 DDL이다.** 인덱스 DDL 탭과 같은 `CREATE … INDEX`(파일 그룹 포함)와, 주석을 쓰라고 하면 그 설명 문장(수준 `'view'`).
   전에는 인덱스 정의가 `sys.tables`와 이어 읽어 뷰의 인덱스는 정의가 비어 있었다. 이제 `sys.objects`와 잇는다.
@@ -203,6 +204,45 @@ CREATE NONCLUSTERED INDEX ix ON s.v (  [b] DESC  ) WITH ( … ) ON [fg];
   정의를 읽을 수 없는(암호화한) 뷰는 주석 한 줄만 나오므로 인덱스도 쓰지 않는다.
 - **새로 고침.** 뷰를 새로 고치면 그 뷰의 인덱스도 다시 읽는다(테이블과 같다). 탐색기의 뷰 노드에는 전처럼 Indexes 폴더가 없다
   (`SQLServerView.getIndexes`는 비어 있다). 뷰의 인덱스는 스키마의 인덱스 캐시에서 읽는다.
+
+## 인덱스된 뷰의 수정
+
+`ALTER VIEW`는 인덱스된 뷰의 인덱스를 모두 지우고, 인덱스의 설명(확장 속성)도 함께 지운다. 뷰와 뷰 열의 설명은 남는다(SQL Server 2022에서 확인).
+그 뷰를 `WITH (NOEXPAND)`로 읽는 뷰는 그 뒤 8171로 실패한다. 그래서 수정(Modify, Script as ▸ ALTER To)의 글(`SQLServerViewManager`)이 실행하기 전에
+보이는 그대로 인덱스를 다시 만든다:
+
+```
+USE db
+GO
+
+ALTER VIEW s.v WITH SCHEMABINDING AS …
+GO
+
+-- ALTER VIEW drops the view's indexes: they are created again below
+GO
+
+CREATE UNIQUE CLUSTERED INDEX ucx ON s.v (  [a] ASC  ) WITH ( … ) ON [PRIMARY];
+EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N's', 'view', N'v', 'index', N'ucx';
+GO
+
+CREATE NONCLUSTERED INDEX ix ON s.v (  [b] DESC  ) WITH ( … ) ON [fg];
+GO
+```
+
+- **인덱스의 글은 뷰의 DDL과 같다.** `SQLServerView.getIndexActions`가 인덱스마다 한 동작을 만들고, 뷰의 DDL("인덱스된 뷰")과 수정 글이 함께 쓴다.
+  클러스터형 인덱스가 먼저이고, 인덱스의 설명은 늘 쓴다(`ALTER VIEW`가 함께 지우므로). 읽지 못한 인덱스는 그 자리에 읽기 오류 한 줄 주석이다.
+  쿼리 창 글에서는 인덱스마다 한 배치다.
+- **지금 서버의 인덱스.** 글을 만들 때 뷰의 인덱스를 서버에서 다시 읽는다. 목록을 읽은 뒤 다른 곳에서 더한 인덱스도 `ALTER VIEW`가 지우기 때문이다.
+- **스키마 바인딩이 없는 새 정의.** 인덱스는 `WITH SCHEMABINDING` 뷰에만 둘 수 있다(1939). 관리자가 받은 정의의 머리(`VIEW`와 쿼리 앞 `AS` 사이,
+  주석·따옴표 이름·문자열·열 목록 밖)에 `WITH … SCHEMABINDING`이 없으면 인덱스를 쓰지 않고, `ALTER VIEW` 앞에 경고 주석을 쓴다:
+  `-- WARNING: the view's 3 indexes will be dropped: ALTER VIEW drops them, and without WITH SCHEMABINDING they can't be created again`.
+  Swing의 수정 글은 서버의 지금 정의로 만들므로 인덱스된 뷰라면 늘 스키마 바인딩이다. 이 경고는 관리자에 고친 정의를 넘기는 길(SWT 소스 탭과 같은
+  `objectDefinitionText` 속성 변경)에서 나온다. 쿼리 창에서 사용자가 `WITH SCHEMABINDING`을 지우고 실행하면 `ALTER VIEW` 뒤의 인덱스 배치가 1939로
+  실패한다(글의 주석이 인덱스가 지워진다고 알린다).
+- **인덱스가 없는 뷰의 수정 글은 전과 같다**(바이트 단위). 트랜잭션은 건드리지 않는다: 글은 쿼리 창이 다른 글처럼 실행한다.
+- **일반 SQL Server 모델(jTDS)은 그대로다.** 그 모델의 수정(`SQLServerGenericViewManager`)도 `ALTER VIEW`만 써서 같은 일이 생긴다. 그 모델의 인덱스는
+  JDBC 메타데이터(`sp_statistics`)로 읽어 포함 열·필터·파일 그룹·옵션이 없으므로, 같은 방법으로 다시 만들면 다른 인덱스가 된다. Sybase(ASE)의 뷰에는
+  인덱스가 없다.
 
 ## 이 순서로 풀리지 않는 것
 
@@ -220,7 +260,8 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
 형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
 upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다. 트리거·매개 변수·형식·인덱스·키·
 외래 키·검사 제약 조건·시노님·기본값 제약 조건의 설명은 읽지도 않았고, 테이블 DDL은 기본값 제약 조건의 이름을 쓰지 않았다. upstream의 뷰 DDL과 스키마
-DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.tables`와 이어 읽어 뷰의 인덱스 DDL이 비어 있었다.
+DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.tables`와 이어 읽어 뷰의 인덱스 DDL이 비어 있었다. upstream의 뷰 수정은 `ALTER VIEW`만
+써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다.
 
 ## 변경 이력
 
@@ -273,3 +314,12 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   전에는 스키마 DDL을 빈 DB에서 실행하면 8171(`NOEXPAND` 힌트가 잘못됨)로 실패했고 인덱스 4개와 그 설명이 없었다. 이제 스키마 DDL(s593, dbo)과
   여러 개체의 Generate SQL ▸ DDL을 빈 DB에서 실행하면 오류 0, `sys.indexes`·`sys.extended_properties`·`sys.sql_modules`가 원본과 같다(차이 0).
   주석을 끈 Generate SQL은 인덱스만, Schema Compare가 읽는 정의와 `OPTION_SKIP_INDEXES`는 뷰만. 수정의 글은 고치기 전과 같다. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "인덱스된 뷰의 수정": 수정(Modify, Script as ▸ ALTER To)의 `ALTER VIEW` 뒤에 뷰의 인덱스를 뷰 DDL과 같은 글로 인덱스마다 한 배치로
+  다시 만들고(클러스터형 먼저, 설명 포함, 그렇다고 알리는 주석), 새 정의가 스키마 바인딩이 아니면 인덱스 대신 `ALTER VIEW` 앞에 경고 주석을 씀. 인덱스는
+  글을 만들 때 서버에서 다시 읽음. 인덱스마다의 글을 `SQLServerView.getIndexActions`로 모음(결함 596).
+  확인: SQL Server 2022, 연결 기본 DB `master`, 고유 클러스터형·비클러스터형(다른 파일 그룹, `'`·`]`가 든 이름) 인덱스와 설명이 있는 인덱스된 뷰,
+  `NOEXPAND`로 읽는 뷰. 고치기 전에는 수정 글을 실행하면 경고 없이 인덱스 3개와 인덱스 설명 2개가 사라지고 `NOEXPAND` 뷰가 8171로 실패했다.
+  이제 수정 글을 실행한 뒤 `sys.indexes`·`sys.extended_properties`·`sys.sql_modules`가 원본과 같고(차이 0) `NOEXPAND` 뷰가 읽힌다. 고친 정의에서
+  `WITH SCHEMABINDING`을 빼면 경고 주석이 나오고 `CREATE INDEX`가 없다(실행 오류 0). 주석 안의 `WITH SCHEMABINDING`은 바인딩으로 보지 않고,
+  `WITH VIEW_METADATA, SCHEMABINDING`은 바인딩으로 본다. 목록을 읽은 뒤 다른 연결에서 더한 인덱스도 글에 들어가고, 다시 연결한 뒤에도 같다.
+  인덱스가 없는 뷰의 수정 글(창·클립보드)은 고치기 전과 바이트 단위로 같다. 회귀 테스트는 실행하지 않았다
