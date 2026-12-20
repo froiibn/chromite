@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPScriptObject;
@@ -74,6 +75,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: DDL 문맥의 이름을 스키마까지로({@link #getFullyQualifiedName}). DB까지 붙인 이름은 어떤 시퀀스 문장도 받지 않아, 관리자와
  *   CREATE 글은 따로 둔 스키마 이름 메서드({@code getSchemaQualifiedName}, 지움)를 썼고, DDL 이름을 쓰는 길(관리자가 바꾸지 못할 때 Schema Compare가
  *   쓰는 표준 {@code ALTER SEQUENCE})은 Msg 166으로 실패했다 (결함 565, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 설명을 시퀀스의 확장 속성 {@code MS_Description}에서 읽음(목록과 함께, {@code SQLServerSchema.SequenceCache}). 생성자가
+ *   설명을 자기에게 대입해 늘 비어 있었다. 형식 글과 {@code CREATE SEQUENCE} 글을 일반 SQL Server 모델의 시퀀스와 함께 쓰는 정적 메서드로 옮김
+ *   ({@link #getDataTypeText}, {@link #getCreateStatement}, 글은 같음) (결함 569, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {
@@ -101,6 +105,7 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
         SQLServerSchema schema,
         long objectId,
         String name,
+        @Nullable String description,
         Number lastValue,
         Number minValue,
         Number maxValue,
@@ -260,11 +265,21 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
     @Nullable
     @Property(viewable = true, order = 9)
     public String getDataType() {
+        return getDataTypeText(getDataSource(), typeName, typeSchemaName, precision);
+    }
+
+    /**
+     * The type of a sequence as its {@code CREATE SEQUENCE} names it, from its row of {@code sys.sequences} and its type's
+     * row of {@code sys.types}: an alias type with its schema, decimal and numeric with their precision. Null without a
+     * type name. The generic SQL Server model's sequences ({@code SQLServerGenericSequence}) name theirs the same way.
+     */
+    @Nullable
+    public static String getDataTypeText(@NotNull DBPDataSource dataSource, @Nullable String typeName, @Nullable String typeSchemaName, int precision) {
         if (typeName == null) {
             return null;
         }
         if (typeSchemaName != null) {
-            return DBUtils.getQuotedIdentifier(getDataSource(), typeSchemaName) + '.' + DBUtils.getQuotedIdentifier(getDataSource(), typeName);
+            return DBUtils.getQuotedIdentifier(dataSource, typeSchemaName) + '.' + DBUtils.getQuotedIdentifier(dataSource, typeName);
         }
         if (precision > 0 && isDecimalType(typeName)) {
             // The scale of a sequence's type is 0
@@ -281,12 +296,33 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        String dataType = getDataType();
+        return getCreateStatement(getFullyQualifiedName(DBPEvaluationContext.DDL), getDataType(), startValue, incrementBy, minValue, maxValue,
+            cycle, cacheSize);
+    }
+
+    /**
+     * The {@code CREATE SEQUENCE} statement of a sequence named {@code ddlName} (its schema and name: no sequence statement
+     * takes a database prefix, Msg 166) with these values; a cache size of 0 is {@code NO CACHE}, none the server's default
+     * {@code CACHE}. The generic SQL Server model's sequences ({@code SQLServerGenericSequence}) write theirs with it.
+     *
+     * @throws DBException without a data type (the type of the sequence was not read)
+     */
+    @NotNull
+    public static String getCreateStatement(
+        @NotNull String ddlName,
+        @Nullable String dataType,
+        @Nullable Number startValue,
+        @Nullable Number incrementBy,
+        @Nullable Number minValue,
+        @Nullable Number maxValue,
+        boolean cycle,
+        @Nullable Number cacheSize
+    ) throws DBException {
         if (dataType == null) {
-            throw new DBException("Data type of sequence " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found (refresh the schema)");
+            throw new DBException("Data type of sequence " + ddlName + " not found (refresh the schema)");
         }
         StringBuilder sql = new StringBuilder();
-        sql.append("CREATE SEQUENCE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL));
+        sql.append("CREATE SEQUENCE ").append(ddlName);
         sql.append("\n    AS ").append(dataType);
         if (startValue != null) {
             sql.append("\n    START WITH ").append(toText(startValue));
