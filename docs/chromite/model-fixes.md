@@ -1524,6 +1524,41 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
     같다(행 수·크기는 결함 620의 값 그대로).
   - Sybase: 서버가 없어 실행하지 못했다. 문장은 코드로만 확인했다.
 
+## Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기 (2026-12-21, 결함 625)
+
+결함 619에서 코드로 찾은 것(`chromite/defect-625-altibase-cubrid-param-locking`). Altibase·CUBRID 서버가 없어 시험 코드로 확인했다: 빌드한 번들의
+진짜 루틴 클래스(`AltibaseProcedureStandAlone`, `AltibaseProcedurePackaged`, `CubridProcedure`)를 Mockito로 흉내 낸 JDBC 객체 위에서 부르고,
+결과 집합은 매개변수 3행을 한 행에 5ms씩 돌려준다. 여덟 스레드가 한순간에, 또는 3ms씩 늦게 매개변수를 묻는 것을 10번씩 했다.
+
+- 고치기 전에 본 것(결함 619가 들어간 일반 모델 위):
+  - Altibase 독립 루틴: 읽기는 일반 모델의 잠금 안에서 한 번이었지만, 늦게 온 스레드가 채우는 중인 목록(1·2행)을 받거나 목록을 도는 중에
+    `ConcurrentModificationException`을 냈다(10번 모두). `getParameters`가 자기 목록이 null인지만 보고, 첫 행이 들어가면 그 목록을 돌려줬다.
+  - Altibase 패키지 루틴: 잠금도 표시도 없어 스레드마다 읽어 3행이 17~24행이 되었다(10번 모두. 24보다 적은 것은 `ArrayList`에 동시에 넣다 잃은 행,
+    빈 칸도 있었다). 늦게 온 스레드들은 `ConcurrentModificationException`.
+  - CUBRID(`getParams`, 탐색기의 매개변수 노드): 패키지 루틴과 같다(3행이 10~21행, 한 번은 `ArrayIndexOutOfBoundsException`). 또 상위 클래스의
+    `getParameters`가 불리면 `loadProcedureColumns`가 트리의 목록에 행을 한 번 더 붙였다(차례로 불러도 3행이 6행).
+  - 셋 모두 첫 읽기가 2행에서 실패하면(연결 끊김) 다음에 물어도 그 2행이 남았다(다시 읽지 않음).
+  - 매개변수 없는 Altibase 루틴은 null을 돌려줬고, 패키지 루틴은 물을 때마다 다시 읽었다.
+- 원인: 세 클래스가 매개변수를 자기 목록에 두고 결함 619의 잠금·표시 밖에서 채웠다. `AltibaseProcedureBase`는 상위 클래스의 목록을 같은 이름의
+  필드(`columns`)로 가리고 `getParameters`를 재정의해 목록이 null인지만 봤다. 패키지 루틴은 `loadProcedureColumns`를 재정의해 일반 모델의 표시를
+  거치지 않았다. `CubridProcedure.getParams`도 목록이 null인지만 보고 읽었고, 상위 클래스가 부르는 `loadProcedureColumns`는 무조건 행을 붙였다.
+- 고친 것:
+  - ext.altibase `AltibaseProcedureBase`: 자기 목록과 `getParameters` 재정의를 지웠다. 매개변수는 `GenericProcedure`의 목록에 들고, 읽기는 결함
+    619의 `getParameters`(컨테이너 잠금, 읽음 표시, 읽기 전에 목록 비움)가 한다. `addColumn`은 전처럼 행을 `AltibaseProcedureParameter`로 감싸
+    상위 클래스의 목록에 넣는다. 독립 루틴은 일반 모델의 읽기(`getProcedureColumns`/`getFunctionColumns`, ShardSphere 드라이버의
+    `getProcedureColumns` 대체 포함)를 그대로 쓰고, 패키지 루틴은 자기 질의(`SYS_PACKAGE_PARAS_`)를 그대로 쓴다. 패키지 루틴의 컨테이너는 스키마라
+    잠금이 독립 루틴과 같다. 매개변수 없는 루틴은 빈 목록이다.
+  - ext.cubrid `CubridProcedure`: 자기 목록(탐색기 트리가 쓰는 `params`)을 컨테이너 잠금 안에서 한 번만 읽고, 다 읽은 뒤에 표시(`paramsRead`)한다.
+    읽기 전에 목록을 비워 실패한 읽기의 행이 남지 않고, 잠금을 기다린 작업은 다 읽은 목록을 받는다. 표시를 `loadProcedureColumns` 안에서 보므로
+    상위 클래스의 `getParameters`가 불러도 행이 또 붙지 않는다. 잠금은 그 `getParameters`가 잡는 것과 같아 잠금 순서가 하나다. 행을 읽는
+    질의(`db_stored_procedure_args`)는 그대로다.
+  - ShardSphere 번들은 루틴 클래스를 상속하거나 바뀐 메서드를 재정의하지 않는다(Altibase 데이터 원본의 서버 확장). 그 루틴은 위 Altibase 클래스라
+    같은 고침을 받는다. 바꾸지 않았다.
+- 확인(고친 빌드, 같은 시험 코드): 세 클래스 모두 한순간에·늦게 와서 10번씩 모든 스레드가 3행 `[a, b, c]`, 읽기 1번. 2행에서 실패한 읽기 뒤에
+  다시 물으면 3행. CUBRID는 `getParams`, `getParameters`, `getParams` 차례로도, 여덟 스레드가 둘을 섞어 불러도 트리의 목록이 3행이고 읽기 1번.
+  매개변수 없는 루틴은 셋 모두 빈 목록이고 다시 읽지 않는다.
+- 서버에서 실행하지 못한 것: Altibase·CUBRID·ShardSphere 서버에서 탐색기·Object Details로 본 확인은 하지 않았다(서버 없음).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1584,9 +1619,12 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   이름을 중복으로 보고 건너뛴다. 그 하나의 매개변수 탭에 같은 이름 함수 모두의 매개변수가 나온다(함수 넷이면 한 루틴에 10행). 매개변수 행을
   루틴에 나눌 때 위치만 보고 `SPECIFIC_NAME`을 보지 않아서이기도 하다. 같은 이름의 프로시저는 `getProcedures`로 따로 읽혀 맞다. 고치기 전후
   같다(결함 619에서 확인).
-- 다른 드라이버의 루틴 매개변수 읽기 가운데 자기 목록을 따로 두는 것은 잠그지 않는다: Altibase 계열(`AltibaseProcedureBase.getParameters`는
-  자기 목록을 잠금 없이 채우며 보이고, 패키지 루틴 `AltibaseProcedurePackaged.loadProcedureColumns`는 같은 표시도 거치지 않는다), Cubrid
-  (`CubridProcedure.getParams`). 여러 작업이 처음 함께 읽으면 같은 겹침이 날 수 있다(코드로만 봄, 시험 서버가 없다, 결함 619).
+- CUBRID 루틴의 `getParameters`(루틴 공통 목록. 예: Swing `SqlObjectNavigation`의 매개변수 목록)는 늘 비어 있다. 매개변수를
+  탐색기 트리용 목록(`getParams`, 형식 `CubridProcedureParameter`)에만 읽고 상위 클래스의 목록에는 넣지 않아서다(ext.cubrid `CubridProcedure`,
+  코드로 봄, 서버 없음, 결함 625).
+- Altibase 패키지 안의 같은 이름 서브프로그램(겹쳐 쓴 것)은 매개변수 질의가 패키지와 이름으로만 골라(`prepareProcedurePackagedColumnLoadStatement`),
+  서브프로그램마다 같은 이름 모두의 매개변수가 붙는다. 그 질의의 문장은 닫지 않는다(`AltibaseProcedurePackaged.loadProcedureColumns`, 결과 집합만
+  닫음). 코드로 봄, 서버 없음(결함 625).
 - 여러 스키마의 테이블 목록을 한 연결에서 동시에 읽으면(다시 연결한 뒤 열린 문서들이 노드를 함께 다시 찾을 때) 앱 기록에 쿼리 관리자 경고
   ("… meta info not found", "Can't properly handle statement close")가 남는다. 쿼리 관리자가 한 연결의 문장 기록을 잠그지 않아서이고(model
   `QMMConnectionInfo`), 읽기 결과와는 상관없다(결함 617에서 확인).
@@ -1738,3 +1776,9 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   수를 `pages`로 돌려주고 일반 SQL Server 모델의 Pages가 SQL Server에서도 그 값을 씀. "남긴 것"에서 그 두 항목을 지우고 Pages getter의 한계를 더함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 Sybase 항목의 테이블 통계(Properties의 Table size·Row Count·Pages), 두 SQL
   Server 모델의 테이블 통계(같은 문장에 열 하나가 더해짐), 일반 SQL Server 모델의 Pages
+- 2026-12-21 "Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기"(결함 625, `chromite/defect-625-altibase-cubrid-param-locking`): Altibase 계열 루틴이
+  자기 매개변수 목록 대신 일반 모델의 목록과 잠금(결함 619)을 쓰고, CUBRID 루틴이 트리용 목록을 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음
+  함께 읽으면 패키지 루틴·CUBRID는 3행이 최대 24행으로 겹쳤고, 독립 루틴은 채우는 중인 목록이 보였다(시험 코드, 서버 없음). "남긴 것"의 그 항목을
+  지우고 CUBRID `getParameters`의 빈 목록과 Altibase 패키지의 같은 이름 서브프로그램을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  Altibase·ShardSphere·CUBRID 연결의 루틴 매개변수(탐색기의 매개변수 노드, 매개변수 탭, Execute Procedure, SQL 생성 ▸ CALL, 루틴 서명, SQL 완성의
+  루틴 인수), 같은 스키마의 루틴 목록 읽기와 새로 고침(같은 잠금)
