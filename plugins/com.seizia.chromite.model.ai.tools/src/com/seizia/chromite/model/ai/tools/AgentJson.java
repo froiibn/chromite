@@ -38,8 +38,10 @@ import java.sql.SQLException;
 import java.sql.SQLXML;
 import java.sql.Types;
 import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -51,13 +53,18 @@ import java.util.Map;
  *     {@code format="arrays"}(열 목록 + 배열 행)로 크기를 줄인다.</li>
  *     <li>값: 수·참거짓은 JSON 수·참거짓, 날짜·시각은 ISO 문자열, 이진 값은 앞부분 16진수, LOB·긴 문자열은 칸 한도에서 자른다.
  *     정밀도를 잃지 않게 {@link BigDecimal}은 그대로 JSON 수로 쓴다.</li>
- *     <li>결과 전체 크기는 대략의 글자 수로 센다(행마다 JSON 문자열 길이). 한도를 넘으면 그 행에서 멈추고 {@code truncated.bytes}를 켠다.</li>
+ *     <li>결과 크기는 쓰일 JSON 글 그대로 센다: 행, 행 사이의 쉼표, 표의 다른 멤버, 한 쪽이면 쪽의 멤버(offset, nextOffset, 서버 메시지,
+ *     도구의 멤버)까지. 한도를 넘으면 그 행에서 멈추고 {@code truncated.bytes}를 켠다. 한 쪽은 넘으면 끝 행을 빼고 {@code rowCount}·
+ *     {@code nextOffset}을 남긴 행에 맞춘다({@link Rows#page}). 그래서 한 쪽은 실행기의 자르기에 닿지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-08 시간대가 있는 시각(Oracle TIMESTAMP WITH [LOCAL] TIME ZONE)을 드라이버 글자로 읽음. 전에는 Oracle 드라이버 객체 이름
  *   ({@code oracle.sql.TIMESTAMPTZ@…})이 값 대신 나갔다(getErrorLog, getDeadlocks의 Oracle 경고 로그 시각)
+ * - 2026-12-21 크기 한도를 쓰일 글 그대로 잼(쉼표, 표와 쪽의 멤버), 한 쪽은 넘으면 끝 행을 빼고 {@code rowCount}·{@code nextOffset}을 맞춤,
+ *   {@code truncated.cells}는 남긴 행만 셈. 전에는 행 길이만 더해 쪽이 1 MB를 넘었고, 실행기가 끝 행을 빼거나 마지막 값을 잘라도
+ *   {@code nextOffset}이 그 행을 지나가서 다음 쪽이 그 행을 건너뛰었다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  */
 public final class AgentJson {
 
@@ -76,12 +83,26 @@ public final class AgentJson {
     }
 
     /**
-     * Reads a result set into {@code {columns, rows, rowCount, hasMore, truncated}}.
+     * Reads a result set into {@code {columns, rows, rowCount, hasMore, truncated}}: rows up to the row limit and while the
+     * table as it will be written stays within the size limit.
      *
      * @param objects rows as objects (true) or arrays (false)
      */
     @NotNull
     public static JsonObject readResultSet(
+        @NotNull ResultSet rs,
+        @NotNull AgentLimits limits,
+        boolean objects
+    ) throws SQLException {
+        return readRows(rs, limits, objects).table();
+    }
+
+    /**
+     * Reads the rows of a result set as {@link #readResultSet} does, to be written as a table ({@link Rows#table}) or as one
+     * page of rows ({@link Rows#page}).
+     */
+    @NotNull
+    static Rows readRows(
         @NotNull ResultSet rs,
         @NotNull AgentLimits limits,
         boolean objects
@@ -104,17 +125,14 @@ public final class AgentJson {
                 columns.add(column);
             }
         }
-        JsonArray rows = new JsonArray();
-        int cutCells = 0;
-        long size = 0;
-        boolean bytesCut = false;
-        boolean hasMore = false;
+        Rows rows = new Rows(columns, limits.maxBytes());
         while (rs.next()) {
             if (rows.size() >= limits.maxRows()) {
-                hasMore = true;
+                rows.hasMore = true;
                 break;
             }
             JsonElement row;
+            int cutCells = 0;
             if (objects) {
                 JsonObject object = new JsonObject();
                 for (int i = 0; i < count; i++) {
@@ -134,27 +152,156 @@ public final class AgentJson {
                 }
                 row = array;
             }
-            size += GSON.toJson(row).length();
-            if (size > limits.maxBytes()) {
-                bytesCut = true;
-                hasMore = true;
+            int length = GSON.toJson(row).length();
+            if (rows.boundWith(length, cutCells) > limits.maxBytes()) {
+                rows.bytesCut = true;
+                rows.hasMore = true;
                 break;
             }
-            rows.add(row);
+            rows.add(row, length, cutCells);
         }
-        JsonObject result = new JsonObject();
-        result.add("columns", columns);
-        result.add("rows", rows);
-        result.addProperty("rowCount", rows.size());
-        result.addProperty("hasMore", hasMore);
-        if (hasMore || cutCells > 0) {
+        return rows;
+    }
+
+    /**
+     * Rows read from a result set, with the characters each takes as written and the number of its values cut at the cell
+     * limit: a table or a page is measured as it will be written, and a page left without its last rows, without writing the
+     * rows again (a page holds up to 10,000 of them).
+     * <p>
+     * The size is that of the whole text, not of the rows alone: the commas between rows and the members around them count
+     * too. Counting the rows alone let a page over the size limit through, and the executor then cut it
+     * ({@code AIToolExecutor.fit}): it left out the last rows (or cut the last value) while {@code rowCount} and
+     * {@code nextOffset} still counted them, so the next page skipped them.
+     */
+    static final class Rows {
+        private final JsonArray columns;
+        private final int columnsLength;
+        private final int maxBytes;
+        private final List<JsonElement> items = new ArrayList<>();
+        // At index n: the characters of the first n rows' JSON, and the number of their values cut at the cell limit
+        private final List<Long> lengths = new ArrayList<>(List.of(0L));
+        private final List<Integer> cuts = new ArrayList<>(List.of(0));
+        private boolean hasMore;
+        private boolean bytesCut;
+
+        private Rows(@NotNull JsonArray columns, int maxBytes) {
+            this.columns = columns;
+            this.columnsLength = GSON.toJson(columns).length();
+            this.maxBytes = maxBytes;
+        }
+
+        private int size() {
+            return items.size();
+        }
+
+        private void add(@NotNull JsonElement row, int length, int cutCells) {
+            items.add(row);
+            lengths.add(lengths.getLast() + length);
+            cuts.add(cuts.getLast() + cutCells);
+        }
+
+        // Characters of the first n rows inside the rows array: each row, and a comma between two
+        private long rowsLength(int n) {
+            return lengths.get(n) + Math.max(0, n - 1);
+        }
+
+        /**
+         * The most characters the table can take as written with one more row of this length: the members around the rows are
+         * counted for their longest values (every flag false, the truncated member present), because whether more rows follow
+         * is known only later.
+         */
+        private long boundWith(int length, int cutCells) {
+            int n = size() + 1;
+            JsonObject frame = new JsonObject();
+            frame.add("columns", new JsonArray());
+            frame.add("rows", new JsonArray());
+            frame.addProperty("rowCount", n);
+            frame.addProperty("hasMore", false);
+            frame.add("truncated", truncated(false, cuts.getLast() + cutCells, false));
+            // The empty column list of the frame stands for the real one
+            return GSON.toJson(frame).length() - 2 + columnsLength + rowsLength(size()) + (size() > 0 ? 1 : 0) + length;
+        }
+
+        /**
+         * The rows as a table, {@code {columns, rows, rowCount, hasMore, truncated}}.
+         */
+        @NotNull
+        JsonObject table() {
+            return build(size(), true, hasMore, bytesCut, null, null);
+        }
+
+        /**
+         * The rows as one page: the table with {@code offset}, {@code nextOffset} when more rows follow, and the members of
+         * {@code more} after them (a statement's messages, the tool's own members). Over the size limit as written, the page
+         * leaves out its last rows until it fits; {@code rowCount}, {@code hasMore}, {@code truncated} and {@code nextOffset}
+         * then describe the rows it keeps, so {@code nextOffset} is the first row not returned. Only members that alone are
+         * over the limit can keep the page over it.
+         */
+        @NotNull
+        JsonObject page(int offset, @NotNull JsonObject more) {
+            int kept = size();
+            boolean pageHasMore = hasMore;
+            boolean pageBytesCut = bytesCut;
+            while (kept > 0) {
+                // The page without the rows' text, which is counted from the lengths kept
+                long excess = GSON.toJson(build(kept, false, pageHasMore, pageBytesCut, offset, more)).length() + rowsLength(kept) -
+                    maxBytes;
+                if (excess <= 0) {
+                    break;
+                }
+                // Leave out the last rows that make up the excess, then measure again: hasMore, truncated and nextOffset can grow
+                while (kept > 0 && excess > 0) {
+                    excess -= lengths.get(kept) - lengths.get(kept - 1) + (kept > 1 ? 1 : 0);
+                    kept--;
+                }
+                pageHasMore = true;
+                pageBytesCut = true;
+            }
+            return build(kept, true, pageHasMore, pageBytesCut, offset, more);
+        }
+
+        @NotNull
+        private JsonObject build(
+            int n,
+            boolean withRows,
+            boolean tableHasMore,
+            boolean tableBytesCut,
+            @Nullable Integer offset,
+            @Nullable JsonObject more
+        ) {
+            JsonArray rows = new JsonArray();
+            if (withRows) {
+                items.subList(0, n).forEach(rows::add);
+            }
+            JsonObject result = new JsonObject();
+            result.add("columns", columns);
+            result.add("rows", rows);
+            result.addProperty("rowCount", n);
+            result.addProperty("hasMore", tableHasMore);
+            int cutCells = cuts.get(n);
+            if (tableHasMore || cutCells > 0) {
+                result.add("truncated", truncated(tableHasMore && !tableBytesCut, cutCells, tableBytesCut));
+            }
+            if (offset != null) {
+                result.addProperty("offset", offset);
+                if (tableHasMore) {
+                    result.addProperty("nextOffset", offset + n);
+                }
+            }
+            if (more != null) {
+                more.entrySet().forEach(e -> result.add(e.getKey(), e.getValue()));
+            }
+            return result;
+        }
+
+        @NotNull
+        private static JsonObject truncated(boolean rows, int cells, boolean bytes) {
             JsonObject truncated = new JsonObject();
-            truncated.addProperty("rows", hasMore && !bytesCut);
-            truncated.addProperty("cells", cutCells);
-            truncated.addProperty("bytes", bytesCut);
-            result.add("truncated", truncated);
+            truncated.addProperty("rows", rows);
+            truncated.addProperty("cells", cells);
+            truncated.addProperty("bytes", bytes);
+            return truncated;
         }
-        return result;
     }
 
     /**

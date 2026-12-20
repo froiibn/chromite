@@ -592,7 +592,8 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
 ### 결과 자르기 (2026-12-21, 결함 650)
 
 실행기 한도(`AIToolExecutor.MAX_RESULT_CHARS`, 1 MB = 1,048,576자)를 넘는 결과는 성공이든 오류든, Commit/Roll back 답을 붙였든 실행기가 마지막에 한
-곳(`fit`)에서 줄인다. 도구의 한도(`AgentLimits`: 결과 집합 하나에 1 MB)는 결과 집합마다라서 여러 문장(`runScript`)이나 표 바깥 멤버를 더하면 넘을 수 있다.
+곳(`fit`)에서 줄인다. 도구의 한도(`AgentLimits`: 결과 집합 하나, 한 쪽이면 쪽 전체에 1 MB − 512자, 아래 "한 쪽의 크기")는 결과 집합마다라서 여러
+문장(`runScript`)이나 표 바깥 멤버를 더하면 넘을 수 있다.
 
 - 규칙(`fit`, `shorten`): 결과 JSON을 읽어(JSON 객체가 아닌 글은 객체의 `result` 멤버가 된다) 가장 큰 멤버부터 줄인다. 남는 값은 하나도 바뀌지 않는다.
   - 수·불·null은 바꾸지 않는다. 남거나 통째로 빠진다.
@@ -621,13 +622,53 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
 | 섞인 값 15문장 스크립트(오류) | 마지막 행의 `i`·`num`·`n`·`last`가 `""`, `s`가 `"\"it's \\\"q\\\" <&> "`, `columns` 5/6개 | 행 17/20개, 마지막 행의 `c`만 166자, 다른 값은 DB 값 그대로 |
 | 같은 14문장(성공), MariaDB에서 DROP TABLE을 앞에 두어 Roll back 답을 붙인 것 | `truncatedText` 조각 하나(JSON 아님), 결과 1,054,216·1,054,446자 | 표 그대로 줄이고 `transactionOpen`·`transactionsBeforeCall`이 남음, 1,046,994자 |
 | Roll back 답 + 실패한 스크립트 | `columns` 5/6개, 마지막 행의 값이 `""` | 행 16/20개, 잘린 값 없음 |
-| `runReadOnlySql` 한 쪽(`offset`, 256행, 행 배열/행 객체) | `truncatedText`, 1,049,212·1,050,726자 | 행 배열은 255/256행(행을 통째로 뺌), 행 객체는 256행에 마지막 `c`만 잘림 |
+| `runReadOnlySql` 한 쪽(`offset`, 256행, 행 배열/행 객체) | `truncatedText`, 1,049,212·1,050,726자 | 행 배열은 255/256행(행을 통째로 뺌), 행 객체는 256행에 마지막 `c`만 잘림(결함 651부터 한 쪽은 이 자르기에 닿지 않음, 아래) |
 
 - 고친 뒤 7개 모두 1 MB 안의 엄격한 JSON이고, 남은 값 가운데 DB 값과 다른 것은 `cut`에 적힌 잘린 글뿐이다(고치기 전 17곳).
 - 1 MB 이하 결과 19개(성공, 오류, 실행기의 오류, 899,354자 오류 결과, 819,619자 행 배열 쪽, Roll back 답을 붙인 결과, MariaDB 준비·정리 호출)는
   고치기 전과 바이트까지 같다.
 - 앱이 만들지 않는 모양은 빌드한 번들의 `fit`을 직접 불러 확인했다: 1.1 MB 일반 글(앞부분 그대로, 서로게이트 쌍을 가르지 않음), 맨 위 배열(`result`가 됨),
   수 20만 개의 목록(앞 130,819개), 1 MB가 넘는 열 목록(`columns: left out`, 그 전에 줄인 행과 작은 글 멤버는 비어 있음), 줄인 곳 1,774개(메모 1,955자, 결과 1,048,540자).
+
+### 한 쪽의 크기 (2026-12-21, 결함 651)
+
+행을 크기로 나누는 도구(`runReadOnlySql`에 `offset`, `sampleRows`: `AgentSql.Runner.queryPage`)의 한 쪽은 실행기의 자르기에 닿지 않는다. 그래서
+`rowCount`는 돌려준 행 수이고 `nextOffset`은 돌려주지 않은 첫 행이다.
+
+- 한도: 도구 결과는 `AIToolExecutor.MAX_TOOL_RESULT_CHARS`(1 MB − 512 = 1,048,064자) 안이다. 512자는 실행기가 덧붙이는 Commit/Roll back 답
+  (`transactionsBeforeCall`, 가장 길어 234자)의 자리다. `AgentLimits.DEFAULT_BYTES`가 이 값이다.
+- 재는 법(`AgentJson.Rows`): 쓰일 JSON 글 그대로 센다. 행마다 JSON 길이, 행 사이의 쉼표, 표의 멤버(`columns`, `rowCount`, `hasMore`, `truncated`).
+  읽는 동안에는 뒤에 행이 더 있는지 모르므로 멤버를 가장 긴 값(플래그는 모두 false, `truncated` 있음)으로 센다. 그래서 표 하나(`readResultSet`)는
+  한도 안이다.
+- 한 쪽(`Rows.page`): 표에 `offset`, `nextOffset`, 서버 메시지(`messages`), 도구의 멤버(`sampleRows`의 `table`)까지 붙인 쪽 전체를 잰다. 넘으면
+  끝 행을 빼고 다시 재며(`hasMore`·`truncated`·`nextOffset`이 생길 수 있음), `rowCount`·`hasMore`·`truncated.bytes`·`nextOffset`을 남긴 행에 맞춘다.
+  행의 글은 다시 쓰지 않고 읽을 때 잰 길이로 센다. 멤버만으로 한도를 넘는 쪽만 실행기가 줄인다.
+- `truncated.cells`는 남긴 행의 잘린 값만 센다(전에는 들어가지 못한 행의 것도 셌다).
+- 원인: `readResultSet`이 행의 JSON 길이만 더해 1 MB와 비교했다. 쉼표, 표의 멤버, 쪽의 `offset`·`nextOffset`·메시지가 빠져 쪽이 1 MB를 넘었고, 실행기가
+  끝 행을 빼거나(행 배열) 마지막 값을 잘랐는데(행 객체) `rowCount`·`nextOffset`은 그대로였다. 다음 쪽은 빠진 행을 건너뛰었다. 모든 행이 표에는
+  들어가고 메시지를 더해 넘친 쪽은 `hasMore`가 false라 빠진 행을 얻을 길이 없었다.
+- 행을 크기로 나누는 곳은 `readResultSet` 하나다(`model.ai.tools`를 찾음). 다른 목록 도구(`listTables`, `searchObjects`, `getAgentJobHistory` 등)는 행 수로만
+  나누고 쪽 위치를 돌려주지 않는다. 여러 결과 집합(`runScript`, `offset` 없는 `runReadOnlySql`)의 합이 넘는 것은 그대로 실행기가 줄이고 `cut`에 적는다.
+- 실행기 한도(1 MB)보다 512자 안쪽까지 차던 표는 이제 한 행 앞에서 멈추고 `hasMore`·`truncated.bytes`로 알린다. 그 밖의 결과는 바이트까지 그대로다.
+
+#### 확인 (결함 651, 2026-12-21)
+
+결함 650과 같은 방법(빌드한 앱 안의 시험 코드가 `AIToolExecutor.execute`(클라이언트 CHAT)를 부름, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음)으로
+고치기 전(`origin/command` 0302537edf)과 고친 뒤 빌드에서 같은 호출을 보냈다. SQLite 파일(시험 표 `chr_651_t` 1,500행: 2,000–3,899자 글, 따옴표·
+역슬래시가 든 글, 실수, NULL. 끝에 지움)과 MariaDB 11(읽기 전용 SELECT만, 개체 없음)이다. 쪽 넘기기는 `nextOffset`으로 `hasMore`가 false일 때까지
+불러 행 ID를 모았다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 결함 650의 한 쪽, 행 배열(300행 중) | 1,045,247자, `cut` "rows: first 255 of 256", `rowCount` 256·`nextOffset` 256: 256번째 행을 건너뜀 | 1,044,954자, 255행, `nextOffset` 255, `cut` 없음 |
+| 같은 쪽, 행 객체 | 256행, 마지막 `c`가 1,670/4,071자로 잘림, `nextOffset` 256 | 255행, 잘린 값 없음, `nextOffset` 255 |
+| 1,500행 표를 끝까지(`runReadOnlySql`·`sampleRows` × 행 객체·행 배열) | 행 객체는 두 도구 모두 둘째 쪽의 마지막 `c`가 잘림(819·799/3,126자, 나머지는 다시 얻을 길 없음). 행 배열은 이 자료에서 닿지 않음 | 넷 모두 5쪽, 1,500행이 한 번씩, `cut` 없음, 가장 긴 쪽 1,047,831자 |
+| MariaDB 400행, 행마다 경고(메시지 64개) | 첫 쪽 `rowCount` 261·`nextOffset` 261인데 258행: 259–261번 행이 빠짐 | 258행·`nextOffset` 258, 400행이 한 번씩 |
+| MariaDB 259·261행(행은 표에 들어가고 메시지를 더해 넘침) | 258행인데 `rowCount` 259·261, `hasMore` false, `nextOffset` 없음 | 258행, `hasMore` true·`nextOffset` 258, 둘째 쪽에 나머지 1·3행 |
+
+- 한도 안의 결과 14개(성공, 오류, 실행기의 오류, 899,354자 결과, 819,619자 행 배열 쪽, 시험 표 준비·정리)와 1 MB를 넘는 스크립트 3개(실행기가 줄임)는
+  고치기 전과 바이트까지 같다. 한도 안이던 쪽(행 배열 쪽 넘기기의 모든 쪽, MariaDB 258행 쪽 1,045,651자)도 길이와 행이 같다.
+- 달라진 한도 안 결과는 `offset` 없는 `runReadOnlySql` 하나다: 1,048,435자(255행)가 새 한도를 넘어 254행·1,044,324자가 됐고 `hasMore`·`truncated.bytes`가 그것을 알린다.
 
 ## 도구 카탈로그
 
@@ -641,8 +682,8 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
   `"-Infinity"`다(위 "도구 결과의 JSON과 오류 글"). null 값은 `null` 멤버로 남고, `'`·`<`·`>`·`&`·`=`는 이스케이프하지 않는다(오류 결과와
   트랜잭션 답을 붙인 결과도 같다, 같은 절). 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
 - 실패한 호출의 `error`는 예외 사슬의 메시지를 바깥부터 ` | `로 잇는다. JVM이 만든 프로그래밍 오류의 글과 예외 클래스 이름은 넣지 않는다(같은 절).
-- 결과 크기 한도(`AgentLimits`): 행 수 기본 100·최대 10,000(`limit`), 칸 하나 4,000자(`maxCellChars`), 결과 전체 1 MB. 넘으면 잘라 내고
-  `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다. 그래도 실행기 한도(1 MB)를 넘는 결과는 값을 바꾸지 않고 줄이고 `cut`에 적는다
+- 결과 크기 한도(`AgentLimits`): 행 수 기본 100·최대 10,000(`limit`), 칸 하나 4,000자(`maxCellChars`), 표 하나(한 쪽이면 쪽 전체) 1 MB − 512자를
+  쓰일 JSON 글 그대로 잼(위 "한 쪽의 크기"). 넘으면 잘라 내고 `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다. 그래도 실행기 한도(1 MB)를 넘는 결과는 값을 바꾸지 않고 줄이고 `cut`에 적는다
   (위 "결과 자르기").
 - 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
 - 모든 도구는 `DBRProgressMonitor`로 실행되고 취소된다. MCP의 `notifications/cancelled`, 채팅의 중지 단추가 모니터를 취소한다.
@@ -1740,7 +1781,7 @@ D: 드라이브에 이미 풀어 둔 PostgreSQL 17.11(`pgsql-17`)·MariaDB 11.8.
   인수 JSON, 결과(성공한 결과는 `AIMessage`가 "<함수> was completed.\n"을 앞에 붙이므로 함께 셈. 처음에는 빠뜨려 예산을 400~900자 넘었다).
 - 차례 = 사용자 글 하나와 다음 사용자 글 전까지. 최근 2차례(`KEEP_TURNS`, 지금 차례와 그 앞)는 그대로 둔다.
 - 넘으면 이 순서로 맞춘다: ① 그 앞 차례들의 도구 결과(600자 넘는 것)를 오래된 것부터 앞 300자 미리 보기 + `originalChars` + "shortened … call the tool again"으로
-  바꾼다 ② 그래도 넘으면 오래된 차례를 통째로 뺀다 ③ 그래도 넘으면(최근 차례 자체가 큼) 최근 차례의 오래된 결과를 줄이되 가장 최근 결과 4개는 둔다.
+  바꾼다(미리 보기는 수·`true`·`false`·`null`과 두 반쪽 문자를 가르지 않게 그 앞에서 끝난다: `previewEnd`) ② 그래도 넘으면 오래된 차례를 통째로 뺀다 ③ 그래도 넘으면(최근 차례 자체가 큼) 최근 차례의 오래된 결과를 줄이되 가장 최근 결과 4개는 둔다.
 - 호출과 결과는 한 메시지(`AIMessage.functionCall`)이고 차례는 통째로 빠지므로 짝이 나뉘지 않고 기록은 늘 사용자 글로 시작한다. 저장된 대화와 화면은
   그대로이고 보내는 사본만 줄인다. 줄였으면 시스템 프롬프트 끝에 "N earlier turn(s) … left out and M earlier tool result(s) were shortened …"를 붙인다.
 
@@ -3048,6 +3089,13 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 Agent 미리 보기: 기록을 줄일 때 오래된 도구 결과의 앞 300자 미리 보기(`AIAgentChat.previewEnd`)가 수·`true`·`false`·`null`과 두 반쪽
+  문자를 가르지 않고 그 앞에서 끝남(결함 651, `chromite/defect-651-agent-page-size`, 위 "기록 줄이기"). 전에는 300자째에서 잘라 `1234567890`이 온전한
+  값처럼 보이는 `1234...`가 됐고, 이모지의 반쪽만 남았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 긴 대화에서 모델에 보내는 기록)
+- 2026-12-21 행을 크기로 나누는 Agent 도구의 한 쪽(`runReadOnlySql`의 `offset`, `sampleRows`)을 쓰일 JSON 글 그대로 재고, 실행기가 덧붙이는 자리를 남김
+  (결함 651, `chromite/defect-651-agent-page-size`, 위 "한 쪽의 크기"). 전에는 행 길이만 세어 쪽이 1 MB를 넘었고, 실행기가 끝 행을 빼거나 마지막 값을
+  잘라도 `rowCount`·`nextOffset`이 그 행을 세어 다음 쪽이 건너뛰었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 1 MB 가까운 Agent 도구 결과
+  (채팅, MCP), 결과 집합을 읽는 모든 SQL 도구의 크기 한도)
 - 2026-12-21 1 MB를 넘는 Agent 도구 결과의 자르기가 값을 바꾸지 않음(결함 650, `chromite/defect-650-agent-result-cut`, 위 "결과 자르기"). 전에는 잘린
   값이 JSON 글 앞부분을 담은 문자열이 되어 null이 `"n"`, 수가 `""`가 됐고 표의 `columns`가 행보다 짧아졌으며, 성공 결과는 1 MB를 넘는 `truncatedText`
   조각이었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 1 MB를 넘는 Agent 도구 결과(채팅, MCP)와 그 채팅 카드)

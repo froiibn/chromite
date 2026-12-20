@@ -105,6 +105,8 @@ import java.util.function.Consumer;
  *   적고, 목록은 앞 항목을 남기고 나머지를 통째로 빼고, 표의 {@code columns}는 줄이지 않는다. 성공 결과와 Commit/Roll back 답을 붙인 결과도
  *   같은 규칙으로 자른다. 전에는 잘린 값이 JSON 글의 앞부분을 담은 문자열이 되어 null이 {@code "n"}, 수가 {@code ""}가 됐고 {@code columns}가
  *   행보다 짧아졌으며, 성공 결과는 1 MB를 넘는 {@code truncatedText} 조각이었다 (결함 650, docs/chromite/ai-agent.md "결과 자르기")
+ * - 2026-12-21 도구 자신의 결과 한도({@link #MAX_TOOL_RESULT_CHARS}): 실행기가 덧붙이는 트랜잭션 답의 자리를 뺀 크기다. 행을 크기로 나누는
+ *   도구의 한 쪽이 이 안에 들어가 실행기의 자르기에 닿지 않는다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  */
 public final class AIToolExecutor {
 
@@ -118,6 +120,12 @@ public final class AIToolExecutor {
      * Upper bound of a result text; tools cap their own output earlier and report what they cut.
      */
     public static final int MAX_RESULT_CHARS = 1024 * 1024;
+    /**
+     * Upper bound of a tool's own result text: {@link #MAX_RESULT_CHARS} less the room of what the executor adds to it, the
+     * Commit / Roll back answer ({@link #withResolution}, at most 234 characters). A result within it is never cut
+     * ({@link #fit}), so a tool that pages its rows by size keeps every row and value it counts.
+     */
+    public static final int MAX_TOOL_RESULT_CHARS = MAX_RESULT_CHARS - 512;
     // Smallest room in which the first item of a list that does not fit (a statement's entry, a result set, a row) is still
     // worth keeping shortened
     private static final int MIN_SHORTENED_PART = 200;

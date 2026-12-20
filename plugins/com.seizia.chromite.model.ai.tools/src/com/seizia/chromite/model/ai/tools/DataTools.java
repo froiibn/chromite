@@ -58,6 +58,8 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): sampleRows의 format → rowFormat, compareQueryResults의 maxRows → limit
+ * - 2026-12-21 sampleRows의 {@code table} 멤버를 쪽과 함께 재도록 {@link AgentSql.Runner#queryPage}에 넘김. 전에는 잰 뒤에 붙였다
+ *   (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  */
 public class DataTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -104,9 +106,9 @@ public class DataTools extends AgentTool implements AIToolPreviewProvider {
             AgentNames.QName name = AgentNames.resolve(connection, family, table);
             String sql = "SELECT * FROM " + name.quoted(dataSource) + where(args) + orderBy(args);
             QueryTools.requireReadOnly(dataSource, sql, "sampleRows");
-            JsonObject result = runner.queryPage(connection, sql, Math.max(0, AgentArgs.getInt(args, "offset", 0)), limits, objects);
-            result.addProperty("table", name.display());
-            return result;
+            JsonObject members = new JsonObject();
+            members.addProperty("table", name.display());
+            return runner.queryPage(connection, sql, Math.max(0, AgentArgs.getInt(args, "offset", 0)), limits, objects, members);
         });
     }
 
