@@ -54,6 +54,15 @@ import java.util.*;
 
 /**
  * Generic meta model
+ *
+ * 설계: 루틴 목록은 함수({@code getFunctions})를 먼저, 프로시저({@code getProcedures})를 나중에 읽는다. 두 목록에 같은 루틴을 내는
+ * 드라이버는 프로시저 쪽에서 특정 이름({@code SPECIFIC_NAME})으로 알아본다({@code funcMap}, "Broken driver"). 함수 목록 안에서는 드라이버가
+ * 준 특정 이름이 이미 목록에 있는 함수만 건너뛴다. 같은 이름의 다른 함수는 겹쳐 쓴 함수다. 특정 이름을 주지 않는 드라이버는 같은 이름의
+ * 함수를 가를 수 없어 전처럼 이름으로 건너뛴다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 함수 목록이 같은 이름의 함수를 특정 이름이 달라도 중복으로 건너뛰어, 일반 PostgreSQL 항목에서 겹쳐 쓴 함수가 하나만
+ *   보였다 (결함 624, docs/chromite/model-fixes.md "일반 모델의 겹쳐 쓴 함수")
  */
 public class GenericMetaModel {
 
@@ -357,12 +366,13 @@ public class GenericMetaModel {
                                 continue;
                             }
                             String specificName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, JDBCConstants.SPECIFIC_NAME);
+                            boolean driverSpecificName = specificName != null;
                             if (specificName == null && functionName.indexOf(';') != -1) {
                                 // [JDBC: SQL Server native driver]
                                 specificName = functionName;
                                 functionName = functionName.substring(0, functionName.lastIndexOf(';'));
                             }
-                            if (container.hasProcedure(functionName)) {
+                            if (isFunctionListed(container, functionName, driverSpecificName ? specificName : null)) {
                                 // Seems to be a duplicate
                                 continue;
                             }
@@ -467,6 +477,28 @@ public class GenericMetaModel {
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * Whether a function row of {@code getFunctions} is listed already. A function the driver gave a specific name is a
+     * duplicate only if a routine of that specific name is listed: another one of the same name is an overload (PostgreSQL
+     * names them {@code f_<oid>}). Without a specific name from the driver, functions of one name cannot be told apart (nor
+     * their parameter rows, nor their navigator nodes), so the name decides.
+     */
+    private static boolean isFunctionListed(
+        @NotNull GenericObjectContainer container,
+        @NotNull String functionName,
+        @Nullable String specificName
+    ) {
+        if (specificName == null) {
+            return container.hasProcedure(functionName);
+        }
+        for (GenericProcedure procedure : CommonUtils.safeCollection(container.getProcedureCache())) {
+            if (specificName.equals(procedure.getUniqueName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
