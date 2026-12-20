@@ -13,8 +13,9 @@
 MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰·루틴, SQL Server 테이블 형식, SQLite 표·뷰·트리거처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
 자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 원본이 정말 없는 개체는 카탈로그로 가려 그 답을 둔다.
 이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
-Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거와 H2 루틴(별칭)도 같다.
+Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거와 H2 루틴(별칭), 목록 행으로 글을 만드는 MySQL·MariaDB 이벤트도 같다.
 MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
+MySQL·MariaDB 뷰의 확인 옵션은 속성 창에 서버의 값(`NONE`·`CASCADED`·`LOCAL`)으로 보이고, Modify와 속성 변경의 글은 확인 옵션 절을 한 번만 쓴다.
 H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CREATE FORCE VIEW` 문이라 그대로 실행할 수 있다. H2 뷰의 Modify 글은
 `CREATE OR REPLACE`라 있는 뷰에서 실행된다. H2 표의 DDL은 키·외래 키 제약이 만드는 인덱스를 따로 쓰지 않아 빈 DB에서 그대로 실행된다.
 
@@ -39,7 +40,9 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하거나 그 개체를 스키마의 개체 목록에서 찾지 못하면 오류를 올린다(DDL 탭의 오류 글, DDL 보기·Generate SQL ▸ DDL의 오류 창). 아래 "SQL Server 테이블 형식" |
 | `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
 | `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
-| `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
+| `ext.mysql` | `MySQLEvent.getObjectDefinitionText`, `readInfo` | 이벤트의 글은 목록 행(`information_schema.EVENTS`)의 값으로 만든다. 새로 읽기 옵션이면 그 이벤트의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "새로 읽기") |
+| `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션 절은 `SHOW CREATE VIEW`의 글에서, 확인 옵션 속성(`MySQLView.CheckOption`)은 `VIEWS.CHECK_OPTION`에서(아래 "MySQL·MariaDB 뷰의 이름", "MySQL·MariaDB 뷰의 확인 옵션") |
+| `ext.mysql` | `MySQLViewManager.createOrReplaceViewQuery` | 뷰의 `CREATE`·Modify·속성 변경 문. 정의 글 끝의 확인 옵션 절이 속성과 다를 때만 그 절을 속성의 절로 바꾼다(아래 "MySQL·MariaDB 뷰의 확인 옵션") |
 | `ext.generic` | `GenericView`, `GenericProcedure`, `GenericTrigger`의 `getObjectDefinitionText` | Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거 정의. 메타 모델(`getViewDDL`, `getProcedureDDL`, `getTriggerDDL`)이 읽은 글을 개체에 두고, 새로 읽기 옵션이면 버리고 다시 읽는다(아래 "Generic 모델의 정의") |
 | `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다. H2 2.x는 질의와 열 이름으로 `CREATE FORCE VIEW` 문을 만든다(아래 "H2 뷰") |
 | `ext.h2` | `H2View`, `H2ViewManager` | H2 뷰(`H2MetaModel.createTableOrViewImpl`가 만듦)의 객체 관리자. Modify 글은 정의 글 머리의 `CREATE`에 `OR REPLACE`를 붙인다(아래 "H2 뷰") |
@@ -133,7 +136,12 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   보였고, Modify는 그 정의로 지우고 다시 만드는 스크립트를 만들었다(다시 만든 개체를 옛 정의로 되돌림). PostgreSQL 루틴·트리거(결함 473)처럼 저장된
   개체는 이 옵션이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다. 지운 개체는 서버의 오류(1360, 1305, 1146 등)가 보이고, 다시 만든 개체는 지금 정의가
   보인다. 저장되지 않은 새 개체의 글(편집기의 틀)은 버리지 않는다. 시퀀스는 DDL 글만 다시 읽고 값(증가값 등)은 다시 읽지 않는다: 속성 창에서 고치고
-  아직 저장하지 않은 값일 수 있다. 이벤트(`MySQLEvent`)는 서버의 글이 아니라 목록 행의 값으로 글을 만들어 이 변경에 들지 않는다(아래 "남은 것").
+  아직 저장하지 않은 값일 수 있다.
+  - 이벤트(`MySQLEvent`, 결함 543)는 서버의 글(`SHOW CREATE EVENT`)이 아니라 이벤트 목록 행(`information_schema.EVENTS`)의 값으로 글을 만든다.
+    새로 읽기 옵션이면 목록과 같은 보기에서 그 이벤트의 행을 다시 읽어 값을 바꾼 뒤 글을 만든다(H2 별칭과 같은 방법). 행이 없으면(지운 이벤트)
+    `Event … definition not found` 오류를 올리고 읽어 둔 값은 그대로 둔다. 글의 꼴은 전과 같다: 서버의 글로 바꾸면 바뀌지 않은 이벤트의 DDL도
+    달라진다(`DEFINER`, DB 없는 이름). 값을 다시 읽으므로 속성 창의 값도 서버의 지금 값이 된다. 속성 창의 변경은 저장하거나 되돌리고 끝나
+    (`ObjectPropertyEdits`) 저장하지 않은 값이 개체에 남지 않는다. 이벤트에는 Modify가 없다(`SourceScripts.appliesModify`는 루틴·뷰·트리거·패키지만).
 - **MySQL·MariaDB 뷰의 이름(결함 538).** `SHOW CREATE VIEW`는 저장된 질의를 세션의 현재 DB에 맞춰 다시 쓴다. MySQL 8.4는 현재 DB의 이름을 모두 뺀다
   (다른 DB의 뷰라도: 현재 DB가 `chr_538`이면 `chr_538x.v_far`의 질의가 `from v_a`). MariaDB 11.8은 현재 DB가 뷰의 DB이면 그 DB의 이름과 뷰 이름의 DB를
   뺀다(`VIEW v_b AS … from v_a`). 현재 DB가 없는 세션에서는 둘 다 모든 이름에 DB를 붙인다. 앱은 이 글을 메타 세션에서 읽고, 그 세션의 현재 DB는
@@ -147,6 +155,18 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     (`USE`는 DB 이름을 받음), 뷰마다 연결을 여는 것은 무겁다.
   - 연결의 기본 DB가 아닌 DB의 뷰는 MariaDB에서 글이 전과 같다. 연결의 기본 DB의 뷰(두 서버)와 MySQL의 다른 DB 뷰는 이름에 DB가 붙는다(의도한 변경).
     표의 DDL(`SHOW CREATE TABLE`)은 서버가 표 이름에 DB를 붙이지 않아 전처럼 그 표의 DB에서 실행하는 글이다.
+- **MySQL·MariaDB 뷰의 확인 옵션(결함 543).** 뷰의 확인 옵션 속성(`MySQLView.CheckOption`, 속성 창의 Check Option)은
+  `information_schema.VIEWS.CHECK_OPTION`(`NONE`·`CASCADED`·`LOCAL`)을 `valueOf`로 읽는데, 상수 이름이 `CASCADE`라 `CASCADED`에서 실패했다(경고
+  로그만 남음). 그래서 `WITH CASCADED CHECK OPTION` 뷰의 Check Option이 비었고, 새로 읽어도 앞의 값이 남아 `LOCAL` 뷰를 다른 연결이 `CASCADED`로
+  다시 만들면 `LOCAL`로 보였다.
+  - 상수 이름을 서버의 값과 같은 `CASCADED`로 바꿨다. 속성 창의 값과 고를 수 있는 값도 서버가 쓰는 말(`NONE`·`CASCADED`·`LOCAL`)이 된다. 코드에서
+    이 상수를 이름으로 쓰는 곳은 이 클래스의 읽기와 관리자의 `NONE` 비교뿐이다.
+  - 정의 글(`SHOW CREATE VIEW`에서 만든 글)은 끝에 서버의 확인 옵션 절을 가진다. 관리자(`MySQLViewManager.createOrReplaceViewQuery`)는 그 뒤에
+    속성의 절을 또 붙여, `LOCAL` 뷰(와 다시 만든 뷰)의 Modify 글과 속성 창의 Check Option 변경 글이 절을 두 번 써서 1064 구문 오류였다. `NONE`으로
+    바꾸면 붙이지 않을 뿐 글의 절이 남아 아무것도 바뀌지 않았다. `CASCADED` 뷰는 속성이 비어 우연히 한 번이었다(위 수정만 하면 두 번이 됨).
+  - 이제 속성이 절을 정한다. 글 끝의 절이 속성과 같으면 글을 그대로 쓰고(Modify 글은 전과 같은 바이트), 다르면 그 절을 빼고 속성의 절을 붙인다
+    (`NONE`이면 붙이지 않음). 속성 값이 없는 새 뷰는 전처럼 글을 그대로 쓴다. 글 끝 절의 꼴은 `MySQLView.CHECK_OPTION` 하나를 함께 쓴다.
+  - 절을 정의 글에서 빼고 속성으로만 붙이는 방법은 쓰지 않았다. DDL 탭·Generate SQL ▸ DDL은 정의 글을 그대로 보이므로 그 글에도 절이 있어야 한다.
 - **Oracle 개체의 정의(결함 537).** 같은 꼴이 `ext.oracle`에도 있었다. 모두 정의 필드를 그대로 둔 채(또는 아무것도 돌려주지 않고) 오류를
   올린다. 서버가 글을 주지 않은 경우는 MySQL과 같은 꼴의 "… definition not found"(또는 "… not found") 오류다.
   - 구체화된 뷰(`OracleMaterializedView`)는 `DBMS_METADATA`로 DDL을 읽다 오류가 나면 서버 글을 담은 블록 주석(`Error generating materialized
@@ -274,7 +294,7 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   `SQLServerUtils.extractSource`와 뷰·프로시저·트리거의 정의(오류를 올림), `model.generic` 아래 SQL Server generic 모델(오류를 올림).
 - `ext.mysql`(결함 535)에서 정의를 읽는 곳(`getObjectDefinitionText`, `SHOW CREATE`)을 모두 보았다. 고친 것은 위 "MySQL·MariaDB 개체의 정의".
   그대로 둔 것: 뷰(`MySQLView`, 오류를 올리고 다음에 다시 읽음, 행이 없는 경우는 결함 538에서 고침), MariaDB 패키지(`MySQLPackage`, 오류와 "not found"를 올림), 이벤트(`MySQLEvent`,
-  목록 행으로 만든 글), 이벤트 스케줄러의 이벤트 읽기(`MySQLEventDefinition`, 오류와 "not found"를 올림), 열·제약(`generateObjectDDL`)과
+  목록 행으로 만든 글, 새로 읽기는 결함 543에서 고침), 이벤트 스케줄러의 이벤트 읽기(`MySQLEventDefinition`, 오류와 "not found"를 올림), 열·제약(`generateObjectDDL`)과
   파티션(표의 DDL). MariaDB도 같은 클래스를 쓴다(`ext.mysql` 안에 따로 된 MariaDB 하위 클래스 없음).
 - `ext.oracle`(결함 537)에서 정의·원본·DDL을 읽는 곳(`getObjectDefinitionText`, `getExtendedDefinitionText`, `getDDL`, `getSource`, `fetchDDL`)과
   그 `catch`를 모두 보았다. 고친 것은 위 "Oracle 개체의 정의". 그대로 둔 것: 테이블(`DBMS_METADATA`가 거절하면 서버의 거절과 "빠질 수 있음"을
@@ -300,6 +320,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   읽기 옵션을 따르지 않았다. Chromite는 오류와 "definition not found"를 올리고, H2 2.x 뷰는 `CREATE FORCE VIEW` 문으로 쓰고, 별칭은 다시 읽는다.
 - upstream의 H2 뷰는 Generic 뷰 관리자를 써서 Modify가 정의 글을 그대로 실행했고, H2 표의 DDL은 제약이 만든 인덱스를 `CREATE INDEX`로 따로 썼다.
   Chromite는 H2 뷰의 Modify 글을 `CREATE OR REPLACE`로 쓰고, 표의 DDL에서 제약의 인덱스를 뺀다.
+- upstream의 MySQL·MariaDB 뷰 확인 옵션 상수는 `CASCADE`라 `CASCADED` 뷰의 속성을 읽지 못했고, 뷰 관리자는 정의 글의 확인 옵션 절 뒤에 속성의
+  절을 또 붙였으며, 이벤트는 새로 읽기 옵션을 따르지 않았다. Chromite는 상수를 `CASCADED`로, 절을 한 번만 쓰고, 이벤트의 행을 다시 읽는다.
 
 ## 남은 것
 
@@ -335,7 +357,9 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     없으면(실행 권한만 있음) `Create Procedure`·`Create Function`을 NULL로 준다. 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
     따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
-  - 이벤트(`MySQLEvent`)의 글은 이벤트 목록 행의 값으로 만들어 새로 읽기에서도 목록을 다시 읽기 전의 값이다(다른 연결의 `ALTER EVENT` 뒤).
+  - 이벤트 속성 창의 변경(`MySQLEventManager.addObjectModifyActions`)은 모든 절을 개체의 값으로 쓰는 `ALTER EVENT`이고 새로 읽기를 청하지 않는다.
+    다른 연결이 일정·본문을 바꾼 뒤 노드를 새로 고치지도 DDL을 열지도 않고 설명 하나만 바꾸면, 그 글이 옛 일정·본문으로 되돌린다(결함 543에서 확인,
+    고치지 않음). 바꾼 절만 쓸지, 변경 전에 행을 다시 읽을지는 따로 정한다.
 - Oracle(결함 537에서 본 것, 고치지 않음):
   - 원본 보기에 줄이 없으면 `OracleUtils.getSource`는 null을 돌려주고, 독립 프로시저·함수(`OracleProcedureStandalone`), 트리거(`OracleTrigger`),
     형식(`OracleDataType`), 패키지(`OraclePackage`)는 그 null을 정의로 돌려준다. 두지 않으므로 다음 읽기가 다시 읽는다. 지운 개체는 "not
@@ -631,6 +655,31 @@ H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일�
 - 그 밖의 출력은 고치기 전과 바이트가 같다: 뷰 `V_MOD`·`V_COLS`와 표 `N`의 DDL 탭, `P`·`T`의 나머지 줄, Generate SQL ▸ DDL의 나머지 줄(`V_COLS`의
   질의는 위에서 고친 것만 다름). 스키마를 새로 고친 뒤와 연결을 끊고 다시 연 뒤에도 같다. H2 1.x는 jar가 없어 확인하지 못했다.
 
+## 확인 (2026-12-20, 결함 543)
+
+MySQL 8.4.13과 MariaDB 11.8.10의 시험용 DB에 표 `t`, 뷰 `v_casc`(`ALGORITHM=MERGE`, `WITH CASCADED CHECK OPTION`), `v_loc`(`v_casc`를 읽음,
+`LOCAL`), `v_none`, `v_set`·`v_re`(`LOCAL`), 이벤트 `ev_norm`(되풀이, 설명), `ev_at`(한 번), `ev_x`를 두고, 앱의 연결 둘(바꾸는 쪽은 두 번째 연결)로
+고치기 전과 뒤에 같은 순서로 확인했다. 두 서버의 결과는 같다.
+
+- 확인 옵션 속성: 고치기 전 `v_casc`의 속성 창 Check Option이 비었고(`valueOf` 실패), 고를 수 있는 값은 `NONE, CASCADE, LOCAL`이었다. 고친 뒤
+  `CASCADED`, `LOCAL`, `NONE`이 보이고 고를 수 있는 값은 `NONE, CASCADED, LOCAL`이다.
+- Modify: 고치기 전 `v_loc`의 Modify 글은 `… WITH LOCAL CHECK OPTION` 다음 줄에 `WITH LOCAL CHECK OPTION;`을 또 써 실행하면 1064였다. 고친 뒤
+  절이 한 번이고 실행된다. `v_casc`·`v_none`의 Modify 글은 고치기 전과 바이트가 같고 실행된다.
+- 속성 변경: 고치기 전 `v_set`(`LOCAL`)의 Check Option을 `CASCADE`로 바꾸면 미리 보기 글이 두 절을 써 Execute가 1064 오류 창(`near 'WITH
+  CASCADED CHECK OPTION' at line 9`)이고 카탈로그는 `LOCAL` 그대로였다. `NONE`으로 바꾸면 미리 보기 글이 `LOCAL` 절을 그대로 둬 바뀌는 것이
+  없었다. 고친 뒤 `CASCADED`의 글은 `WITH CASCADED CHECK OPTION;` 한 번이고 Execute가 오류 없이 끝나 카탈로그(`information_schema.VIEWS.CHECK_OPTION`)가
+  `CASCADED`다. `NONE`의 글은 절이 없다. (`NONE`과 첫 `CASCADED`는 미리 보기 창을 닫아 실행하지 않았다.)
+- 다시 만든 뷰: 두 번째 연결이 `v_re`(`LOCAL`)를 지우고 `CASCADED`로 다시 만든 뒤 새로 고치지 않고 DDL 탭(두 번)·Generate SQL ▸ DDL은 고치기 전에도
+  새 글이었다(결함 538). 고치기 전 속성 창은 `LOCAL`로 남고 Modify 글은 `… WITH CASCADED CHECK OPTION` 다음 줄에 `WITH LOCAL CHECK OPTION;`이라
+  1064였다. 고친 뒤 속성 창은 `CASCADED`, Modify 글은 절이 한 번이고 실행된다.
+- 이벤트: 두 번째 연결이 `ev_x`를 `ALTER EVENT`로 바꾼 뒤 고치기 전 DDL 탭(두 번)·Generate SQL ▸ DDL·속성 창은 처음 읽은 일정·설명·본문이었고, 설명
+  하나만 바꾸는 속성 변경의 미리 보기 글도 옛 일정·본문의 `ALTER EVENT`였다. `DROP EVENT` 뒤에도, 다른 일정으로 다시 만든 뒤에도 옛 글이 오류 없이
+  보였다. 고친 뒤 `ALTER` 뒤의 DDL 탭·Generate SQL ▸ DDL은 새 일정·설명·본문이고, DDL을 본 뒤 속성 창과 속성 변경의 글도 새 값이다. 지운 뒤 DDL
+  탭(두 번)은 `Event chr_543.ev_x definition not found`, Generate SQL ▸ DDL은 같은 글의 오류 창이다. 다시 만든 뒤에는 새 이벤트의 글이다.
+- 그 밖의 출력은 고치기 전과 바이트가 같다: 표 `t`, 뷰 `v_casc`·`v_loc`·`v_none`, 이벤트 `ev_norm`·`ev_at`의 DDL 탭, 뷰·이벤트 여러 개의
+  Generate SQL ▸ DDL, 바뀌기 전 `ev_x`와 다시 만든 `v_re`의 DDL 탭·Generate SQL ▸ DDL. DB를 새로 고친 뒤와 연결을 끊고 다시 연 뒤에도 뷰·이벤트의
+  DDL 탭과 Modify 글, Check Option이 같다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -684,3 +733,8 @@ H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일�
   (`H2TableManager.isIncludeIndexInDDL`, `H2MetaModel.isConstraintIndex`)(결함 542, `chromite/defect-542-h2-view-modify-pk-index`). 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: H2·H2GIS 뷰의 Modify·ALTER 대상 글과 뷰 개체를 클래스로 고르는 곳(객체 관리자), H2·H2GIS 표의 DDL 탭·
   DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교·Agent의 DDL 도구(인덱스마다 서버를 한 번 더 읽음)
+- 2026-12-20 MySQL·MariaDB 뷰의 확인 옵션 상수를 `CASCADED`로, 뷰 관리자가 확인 옵션 절을 한 번만 씀(`MySQLView.CHECK_OPTION`,
+  `MySQLViewManager.createOrReplaceViewQuery`), 이벤트가 새로 읽기 옵션이면 목록 행을 다시 읽고 행이 없으면 오류(`MySQLEvent`)(결함 543,
+  `chromite/defect-543-mysql-check-option-event`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는
+  드라이버)의 뷰 Modify·ALTER 대상 글, 뷰의 Check Option 속성 표시와 변경, 관리자로 만드는 새 뷰의 글, 이벤트의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·
+  스키마 비교·Agent의 DDL 도구(새로 읽기마다 서버를 한 번 더 읽음)와 DDL을 본 뒤의 이벤트 속성 값

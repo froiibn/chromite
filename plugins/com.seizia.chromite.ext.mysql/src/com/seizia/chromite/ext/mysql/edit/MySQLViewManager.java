@@ -49,6 +49,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 
 /**
  * MySQLViewManager
@@ -58,10 +59,15 @@ import java.util.Map;
  * later record them in {@code information_schema.VIEW_TABLE_USAGE}. MariaDB and older MySQL record no view dependencies, so
  * they come from the query text the server stores ({@code information_schema.VIEWS.VIEW_DEFINITION}), where the server writes
  * every table and view the query reads as {@code `database`.`name`} ({@link #readsTableOrView}).
+ * The CREATE/ALTER statement writes the check option clause once ({@link #createOrReplaceViewQuery}): the definition read
+ * from the server already ends with it, and the Check Option property only replaces it when the two differ (a property edit).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: names the views that read a view ({@link DBEObjectWithDependencies}); the DDL of several views came in
  *   the order they were selected and failed when a view came before a view it reads (defect 533, docs/chromite/table-list-ddl.md).
+ * - 2026-12-20 Chromite: the check option clause is written once. It was appended to a definition that already ended with it, so
+ *   Modify and a Check Option property edit wrote {@code WITH … CHECK OPTION} twice (1064), and choosing NONE left the old clause
+ *   (defect 543, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 뷰의 확인 옵션").
  */
 public class MySQLViewManager extends MySQLTableManager implements DBEObjectWithDependencies {
 
@@ -266,15 +272,23 @@ public class MySQLViewManager extends MySQLTableManager implements DBEObjectWith
                 .append("AS "); //$NON-NLS-1$
         }
 
+        // A definition read from the server already ends with its check option clause (SHOW CREATE VIEW's text): the property
+        // decides the clause, so a clause that says the property's option is kept and any other is replaced. Without a
+        // property value (a new view) the text stays as written
         final MySQLView.CheckOption checkOption = view.getAdditionalInfo().getCheckOption();
-        if (checkOption != null && checkOption != MySQLView.CheckOption.NONE) {
-            if (viewDDL.endsWith(";")) {
-                viewDDL = viewDDL.substring(0, viewDDL.length() - 1); //$NON-NLS-1$
+        if (checkOption != null) {
+            String body = viewDDL.endsWith(";") ? viewDDL.substring(0, viewDDL.length() - 1) : viewDDL; //$NON-NLS-1$
+            Matcher clause = MySQLView.CHECK_OPTION.matcher(body);
+            boolean hasClause = clause.find();
+            String option = checkOption.getDefinitionName();
+            if (hasClause ? !clause.group(1).equalsIgnoreCase(option) : option != null) {
+                if (hasClause) {
+                    body = body.substring(0, clause.start());
+                }
+                viewDDL = option == null ? body : body + lineSeparator + "WITH " + option + " CHECK OPTION"; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            decl.append(viewDDL).append(lineSeparator).append("WITH ").append(checkOption.getDefinitionName()).append(" CHECK OPTION"); //$NON-NLS-1$ //$NON-NLS-2$
-        } else {
-            decl.append(viewDDL);
         }
+        decl.append(viewDDL);
         
         actions.add(new SQLDatabasePersistAction("Create view", decl.toString()) {
             @Override

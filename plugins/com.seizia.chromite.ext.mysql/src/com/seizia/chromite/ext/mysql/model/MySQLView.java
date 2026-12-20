@@ -61,21 +61,32 @@ import java.util.regex.Pattern;
  * (읽을 권한 없음) 전처럼 {@code SHOW CREATE VIEW}의 글을 쓴다.
  * 정의를 읽지 못하면(오류, 행 없음) 읽기를 마친 표시를 하지 않고 오류를 올려, 다음 읽기가 서버에서 다시 읽는다. DDL 생성기와 Modify가 새로 읽기
  * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 서버에서 다시 읽는다({@link MySQLTrigger}와 같음).
+ * 확인 옵션 속성({@link CheckOption})의 상수 이름은 {@code information_schema.VIEWS.CHECK_OPTION}의 값과 같아 그 값을 그대로 읽는다.
+ * 정의 글은 서버의 확인 옵션 절을 담고, 관리자({@code MySQLViewManager})는 속성과 다를 때만 그 절을 바꾼다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 정의의 질의를 저장된 질의로, 뷰 이름에 DB를 붙임. 행이 없으면 빈 정의를 읽은 것으로 두지 않고 오류. 새로 읽기 옵션이면
  *   서버에서 다시 읽음(결함 538, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 뷰의 이름", "새로 읽기")
+ * - 2026-12-20 Chromite: 확인 옵션 상수 {@code CASCADE}를 서버 값과 같은 {@code CASCADED}로. {@code valueOf("CASCADED")}가 실패해 CASCADED 뷰의
+ *   속성이 비었다. 확인 옵션 절의 패턴을 관리자와 함께 씀(결함 543, 같은 문서 "MySQL·MariaDB 뷰의 확인 옵션")
  */
 public class MySQLView extends MySQLTableBase implements DBSView
 {
     private static final Log log = Log.getLog(MySQLView.class);
 
-    // The check option at the end of SHOW CREATE VIEW's text; the stored query (VIEWS.VIEW_DEFINITION) has none
-    private static final Pattern CHECK_OPTION = Pattern.compile("\\s+WITH\\s+(?:CASCADED|LOCAL)\\s+CHECK\\s+OPTION\\s*$", Pattern.CASE_INSENSITIVE);
+    /**
+     * The check option clause at the end of a view's text (SHOW CREATE VIEW's text and the definition made from it; the
+     * stored query, VIEWS.VIEW_DEFINITION, has none). Group 1 is the option as the server writes it (CASCADED or LOCAL).
+     */
+    public static final Pattern CHECK_OPTION = Pattern.compile("\\s+WITH\\s+(CASCADED|LOCAL)\\s+CHECK\\s+OPTION\\s*$", Pattern.CASE_INSENSITIVE);
 
+    /**
+     * The view's check option. The constant names are the values of {@code information_schema.VIEWS.CHECK_OPTION}
+     * (NONE, CASCADED, LOCAL), which are read with {@link #valueOf}.
+     */
     public enum CheckOption {
         NONE(null),
-        CASCADE("CASCADED"),
+        CASCADED("CASCADED"),
         LOCAL("LOCAL");
         private final String definitionName;
 
