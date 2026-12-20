@@ -37,6 +37,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
 | | `PostgreForeignKeyManager` | 설명만 바뀐 외래 키는 지우고 다시 만들지 않고 `COMMENT ON CONSTRAINT`만 쓴다(아래 "설명") |
+| `ext.mysql` | `MySQLTable` (외래 키 읽기) | 키가 아닌 인덱스를 가리키는 외래 키의 대신 만든 참조 키를 외래 키마다 따로, 그 외래 키가 참조하는 열을 모두 넣어 만든다(아래 "외래 키의 참조 열") |
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
 | | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
 | | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
@@ -81,6 +82,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 짝짓기: 같은 이름, 남은 것끼리 대소문자 무시. 오버로드된 루틴은 인자 형식을 붙인 이름(`DBPOverloadedObject`, PostgreSQL `fn_total(int4)`).
   원본 루틴 이름의 인자 형식은 정의처럼 원본 스키마를 대상 이름으로 바꿔 짝짓고(`f(s1.dom)` ↔ `f(s2.dom)`), 남은 것은 따옴표를 빼고 다시 짝짓는다(아래 "사용자 정의 형식").
   외래 키와 UNIQUE 제약 조건은 정의(`열 → 참조 테이블(열)`, 열 목록)로 먼저, 이름으로 다음에, 인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다(자동 이름이 DB마다 다르다).
+  외래 키의 참조 열은 외래 키 자신의 열마다의 참조 열이다(아래 "외래 키의 참조 열").
   기본 키는 이름을 보지 않고 열을 비교한다. 키의 열은 모델이 방향을 알 때(SQL Server) 내림차순 열에 `DESC`를 붙여 비교하고, 키가 서버의 인덱스인 DB(SQL Server)는
   클러스터형 여부도 비교한다(아래 "키의 클러스터형"). UNIQUE는 열 목록으로 짝지어진 것은 방향·클러스터형만, 이름으로 짝지어진 것은 열 목록도 "다름"이 된다. 제약 조건 목록에 인덱스 객체를 그대로 넣는 드라이버의 고유 인덱스는 인덱스 비교에 맡긴다.
 - 열: 형식은 "원본 열로 대상에 만들 형식"(데이터 옮기기와 같은 `DBStructUtils.mapTargetDataType`)과 대상 형식을 공백·대소문자 없이 비교한다.
@@ -979,7 +981,8 @@ PostgreSQL 같은 오류, MariaDB 1451), 참조되는 UNIQUE 인덱스 지우기
 - **원인.** `SchemaScriptGenerator`는 고른 항목의 지우기만 썼고, 대상에서 그 키·테이블·열에 기대는 외래 키를 찾지 않았다. 외래 키 지우기는 외래 키 항목에서만 나왔다.
 - **고친 것.** `generate`가 항목을 돌기 전에(지우기가 모델을 바꾸기 전에) `addDependentForeignKeys`가 대상의 외래 키 가운데 이 스크립트가 지우거나 바꾸는 것에
   기대는 것을 찾는다(`DBSEntity.getReferences`, 모델 변경 없음).
-  - 기대는 것: 스크립트가 지우거나 다시 만드는 기본 키·UNIQUE·인덱스를 가리키는 외래 키(드라이버가 알려 주는 참조 키가 그 키이거나, 참조 열이 그 키의 열과 같음),
+  - 기대는 것: 스크립트가 지우거나 다시 만드는 기본 키·UNIQUE·인덱스를 가리키는 외래 키(드라이버가 알려 주는 참조 키가 그 키이거나, 참조 열이 그 키의 열과 같거나,
+    키의 앞 열만 가리키는 외래 키의 참조 열로 그 키가 시작함. 아래 "외래 키의 참조 열"),
     스크립트가 지우는 테이블을 가리키는 외래 키(그 테이블 자신의 외래 키는 빼고), 스크립트가 지우거나 형식을 바꾸는 열을 참조하거나 가진 외래 키.
     설명만 다른 키·인덱스(설명만 바꿈)와 NULL 허용·기본값만 바뀌는 열은 넣지 않는다: 세 서버 모두 외래 키를 둔 채 그것을 바꾼다(아래 확인).
   - 그 외래 키를 외래 키 단계의 맨 앞에서 지우고(`CASCADE` 없음), 키를 만든 뒤 외래 키 단계에서 다시 만든다. 원본에 짝이 있는 외래 키는 원본 정의로, 아니면 대상
@@ -1012,8 +1015,55 @@ PostgreSQL 같은 오류, MariaDB 1451), 참조되는 UNIQUE 인덱스 지우기
   `chr_616n2`: 열 형식·열 더하기, 원본에만 있는 외래 키·인덱스·UNIQUE, 기본 키 열 바뀜, 대상에만 있는 테이블)는 고치기 전 비교 코드와 고친 빌드의 스크립트가
   바이트 단위로 같다(SHA-256 같음).
 - **한계.** 대상 정의로 다시 만드는 외래 키는 표준 `FOREIGN KEY … REFERENCES … ON DELETE … ON UPDATE`로 쓴다. SQL Server `NOT FOR REPLICATION`·`NOCHECK`,
-  PostgreSQL `DEFERRABLE`·`MATCH FULL`은 잃는다. 다시 만든 외래 키의 설명은 쓰지 않는다(위 "설명"의 한계와 같다). MySQL·MariaDB에서 UNIQUE가 아닌 인덱스나
-  열 일부가 같은 키를 가리키는 외래 키는 참조 열이 그 인덱스 열과 같을 때만 찾는다.
+  PostgreSQL `DEFERRABLE`·`MATCH FULL`은 잃는다. 다시 만든 외래 키의 설명은 쓰지 않는다(위 "설명"의 한계와 같다).
+
+### 외래 키의 참조 열 (2026-12-20, 결함 618)
+
+MySQL·MariaDB의 외래 키는 키나 인덱스의 앞 열만 가리킬 수 있다: 기본 키 `p1(a, b)`의 `a`(`c1(a) → p1(a)`), UNIQUE가 아닌 인덱스 `ix_p2_xy(x, y)`의 `x`.
+비교와 스크립트는 외래 키의 참조 열을 드라이버가 알려 주는 참조 키(`getReferencedConstraint`)의 열로 읽었는데, 그 키는 외래 키가 가리키는 열이 아니다.
+
+- **원인.** 서버는 그런 외래 키에 키를 알려 주지 않거나(MySQL `REFERENTIAL_CONSTRAINTS.UNIQUE_CONSTRAINT_NAME`이 NULL) 인덱스 이름을 알려 준다(MariaDB).
+  MySQL 모델(`MySQLTable` 외래 키 읽기)은 참조 열을 가진 UNIQUE 키(없으면 그 이름의 키, 없으면 대신 만든 키)를 참조 키로 둔다. 그래서 `c1(a) → p1(a)`의
+  참조 키는 기본 키 `(a, b)`이고, `p5(b, a)` 인덱스를 거쳐 `b`를 가리키는 외래 키도 기본 키 `(a, b)`다. 키가 아닌 인덱스를 가리키는 외래 키의 대신 만든 키는
+  첫 열만 가졌다(`c3(x, y) → p3(x, y)`의 참조 키 `(x)`). 열마다의 참조 열(`DBSTableForeignKeyColumn.getReferencedColumn`)은 카탈로그(`KEY_COLUMN_USAGE.
+  REFERENCED_COLUMN_NAME`) 그대로다. PostgreSQL도 기본 키 `(a, b)`의 열을 다른 순서로 가리키는 외래 키(`REFERENCES p9 (b, a)`)는 모델이 알려 주는 참조 키의 열이 비어 있었다.
+- **틀린 것.** 정의(`열 → 참조 테이블(열)`)가 `a->p1(a,b)`, `x,y->p3(x)`로 나와 `k → p5(a)`와 `k → p5(b)`가 같다고 나왔다(차이 없음). 원본의 외래 키를 만드는 글이
+  `FOREIGN KEY (a) REFERENCES p1 (a, b)`, `FOREIGN KEY (x, y) REFERENCES p3 (x)`여서 MariaDB·MySQL이 1239로 거부했고, PostgreSQL은 `REFERENCES p9 ()`(구문 오류)를 써
+  대상의 외래 키를 지운 채 다시 만들지 못했다. 위 "참조되는 키의 외래 키"는 참조 열이 키의 열과 같을 때만 찾아, UNIQUE가 아닌 인덱스 `ix_p6(x, w)`를 바꾸는
+  스크립트가 그 인덱스의 앞 열을 가리키는 외래 키를 두고 인덱스를 지우다 1553("needed in a foreign key constraint")으로 멈췄다.
+- **고친 것.**
+  - `SchemaComparer.getReferencedColumnNames`: 외래 키의 열마다의 참조 열(드라이버가 열마다 알려 주지 않으면 전처럼 참조 키의 열). 비교의 정의, 원본 정의로
+    만드는 외래 키, 대상 정의로 다시 만드는 외래 키, 외래 키가 기대는 것 찾기가 모두 이것을 쓴다.
+  - 키의 앞 열만 가리키는 외래 키(참조 열이 참조 테이블의 어느 기본 키·UNIQUE·고유 인덱스의 열과도 같지 않음, `SchemaScriptGenerator.isPartialReference`)는
+    그 참조 열로 시작하는 키·인덱스를 지우거나 다시 만들 때도 기댄다: 서버가 참조 열로 시작하는 인덱스를 요구한다. 키 전체를 가리키는 외래 키(PostgreSQL·
+    SQL Server의 모든 외래 키)는 전과 같아, 그 외래 키의 열로 시작하는 다른 인덱스가 바뀌어도 건드리지 않는다.
+  - `MySQLTable`: 대신 만드는 참조 키를 외래 키마다 따로 두고 외래 키가 참조하는 열을 모두 넣는다. 전에는 첫 열만 넣었고, 키 이름이 없는 MySQL
+    Connector/J에서는 같은 테이블을 가리키는 외래 키들이 대신 만든 키 하나를 나눠 가졌다. 기본 키의 앞 열을 가리키는 외래 키의 참조 키는 전처럼 그 기본 키다
+    (서버가 알려 주는 키, MySQL·MariaDB `UNIQUE_CONSTRAINT_NAME` = `PRIMARY`).
+- **MySQL 8.4.** 서버 기본값 `restrict_fk_on_non_standard_key = ON`은 키의 앞 열이나 UNIQUE가 아닌 인덱스를 가리키는 외래 키를 만들지 않는다(6125).
+  스크립트는 원본의 정의를 그대로 쓰므로 그 서버에서는 이 변수를 끈 세션에서 실행해야 한다. 스크립트는 서버 설정을 바꾸지 않는다.
+- 확인(MariaDB 11.8, MySQL 8.4(MySQL Connector/J 9.7.0), PostgreSQL 17, SQL Server 2022, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트). MariaDB·MySQL
+  `chr_618a` → `chr_618b`: 기본 키의 앞 열(`c1(a) → p1(a)`), UNIQUE가 아닌 인덱스의 앞 열(`c2(x) → p2(x)`, 두 열 `c3(x, y) → p3(x, y)`), 보통 외래 키
+  (`c4(u) → p4(u)`, UNIQUE `uq_p4_u`)는 대상에 없음. `c5(k)`는 원본 `p5(a)`, 대상 `p5(b)`(인덱스 `ix_p5_ba(b, a)`). `p6`의 인덱스 `ix_p6`이 원본 `(x, y)`,
+  대상 `(x, w)`이고 양쪽의 `c6(x) → p6(x)`가 그 앞 열을 가리킴. PostgreSQL `chr_618`의 `r1` → `r2`: `c9(x, y) → p9(b, a)`가 대상에서 `p9(a, b)`.
+  고치기 전은 같은 앱에서 origin/command(`8913ad7cc1`)의 비교 코드로 만든 스크립트를 서버의 클라이언트(`mariadb --force`, `mysql --force`, `psql`)로 문장마다
+  실행했다. MySQL은 두 스크립트 모두 `restrict_fk_on_non_standard_key`를 끈 세션에서 실행했다(위).
+
+| 경우 | 고치기 전 | 고친 빌드 |
+|---|---|---|
+| 기본 키의 앞 열 `fk_c1_p1` | 원본에만, `REFERENCES p1 (a, b)` 1239 | 원본에만, `REFERENCES p1 (a)` |
+| UNIQUE가 아닌 인덱스의 앞 열 `fk_c2_p2`·`fk_c3_p3` | 원본에만, `fk_c3_p3`은 `REFERENCES p3 (x)` 1239 | 원본에만, `REFERENCES p3 (x, y)` |
+| 보통 외래 키 `fk_c4_p4` | 원본에만, 실행됨 | 같은 글 |
+| 같은 키의 다른 열 `fk_c5_p5` | 차이 없음(둘 다 `k->p5(a,b)`), 대상은 `p5(b)` 그대로 | 다름 `k->p5(a)` / `k->p5(b)`, 지우고 `REFERENCES p5 (a)` |
+| 외래 키가 기대는 인덱스 `ix_p6` | 인덱스 지우기 1553, 만들기 1061 | `fk_c6_p6`을 먼저 지우고 인덱스 뒤에 다시 만듦 |
+| PostgreSQL 다른 순서 `fk_c9_p9` | `REFERENCES p9 ()` 구문 오류, 외래 키를 잃음 | `REFERENCES p9 (b, a)` |
+
+  고친 빌드의 스크립트는 쿼리 창에서 실행 실패 0, 대상 `KEY_COLUMN_USAGE`의 외래 키 열·참조 열(PostgreSQL `pg_get_constraintdef`)이 원본과 같고, 다시 연결한
+  뒤 다시 비교하면 차이 없음. 고치기 전 스크립트로는 다시 비교해도 `fk_c1_p1`·`fk_c3_p3`·`ix_p6`이 남았다. 보통 외래 키의 비교(PostgreSQL `n1` → `n2`,
+  SQL Server `chr_618a.dbo` → `chr_618b.dbo`: 원본에만 있는 외래 키, 규칙이 다른 외래 키, 참조 열이 다른 외래 키, 참조 열로 시작하는 인덱스가 바뀜)는 고치기 전
+  비교 코드와 고친 빌드의 스크립트가 바이트 단위로 같다(SHA-256 같음).
+- **한계.** 키의 앞 열만 가리키는 외래 키는 그 열로 시작하는 키·인덱스가 바뀌면 다른 인덱스가 남아 서버가 받아 줄 때도 지우고 다시 만든다. 그 키·인덱스를
+  아주 지우는 스크립트에서 원본에 없는 그 외래 키는 위 "참조되는 키의 외래 키"처럼 주석과 함께 지우기만 한다.
 
 ## 설계 결정
 
@@ -1025,6 +1075,7 @@ PostgreSQL 같은 오류, MariaDB 1451), 참조되는 UNIQUE 인덱스 지우기
 | 같은 종류 DB에서 인덱스가 있는 키는 원본 드라이버의 키 선언(모델 훅 `DBSTableConstraint.getKeyIndex`) | 표준 SQL은 SQL Server 키의 클러스터형·방향·놓인 곳을 잃는다. 원본 키의 선언은 원본 테이블 DDL과 같은 글이고 새 객체를 만들지 않는다. 대상 관리자로 새 키를 만들면 원본 키가 다른 테이블의 것이라 놓인 곳과 열 방향을 읽지 못한다 |
 | 같은 종류 DB의 새 테이블은 원본 테이블을 관리자 옵션(`SQLTableManager.OPTION_STORAGE_SOURCE`)으로 넘겨 원본이 놓인 곳에 만듦. 파티션 함수·구성표·파일 그룹은 만들지 않고, 없으면 서버 오류(1921)로 멈춤 | 놓인 곳의 문법(`ON`, `TEXTIMAGE_ON`)은 드라이버의 테이블 DDL이 이미 쓴다. 구성표는 스키마의 개체가 아니라 비교 범위 밖이고, 서버의 오류가 없는 이름을 말한다 |
 | 스크립트가 지우거나 바꾸는 키·인덱스·테이블·열에 기대는 대상의 외래 키는 고르지 않았어도 지우고 다시 만듦(원본에 짝이 있으면 원본 정의, 아니면 대상 정의). 비교하는 스키마 밖의 외래 키도 같다. `CASCADE`는 쓰지 않음 | 그대로 두면 키·테이블 지우기가 서버 오류로 멈춘다. 외래 키는 데이터 무결성이라 말없이 잃으면 안 되고, 다시 만들 수 없을 때만 주석과 함께 지운다 |
+| 외래 키의 참조 열은 열마다의 참조 열(`DBSTableForeignKeyColumn.getReferencedColumn`)로 읽고, 참조 키(`getReferencedConstraint`)는 그것을 알려 주지 않는 드라이버에서만 씀 | MySQL·MariaDB는 키의 앞 열이나 UNIQUE가 아닌 인덱스를 가리키는 외래 키를 받고, PostgreSQL은 키의 열을 다른 순서로 가리킬 수 있다. 그때 참조 키의 열은 외래 키의 정의가 아니다. 열마다의 참조 열은 카탈로그 그대로다 |
 | 다른 인덱스 위의 인덱스는 모델 훅(`DBSTableIndex.getBaseIndex`)으로 알고 뒤에 만들고 앞에 지움 | 비교 번들은 드라이버를 모른다. 기본 XML 인덱스가 먼저 있어야 하고, 그것을 지우면 보조 인덱스도 지워진다 |
 | 모델 객체를 잠깐 바꾸고 되돌림(`resetChanges`) | Delete·Rename 미리 보기, 테이블 디자이너와 같은 기존 길. 관리자는 바뀐 객체에서 문장을 만든다 |
 | 시퀀스 옵션은 드라이버의 바꿀 수 있는 속성으로 비교하고 관리자의 ALTER로 맞춤 | 정의 글에는 현재 값이 들어가고, 바뀐 절만 써야 한다(Oracle ORA-04007). 현재 값·시작값은 데이터라 비교하지 않는다 |
@@ -1229,3 +1280,10 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `script_foreign_key_not_remade`). 전에는 SQL Server 3725, PostgreSQL "other objects depend on it", MariaDB 1553·errno 150으로 키 지우기에서 멈췄다.
   SQL Server 2022, PostgreSQL 17, MariaDB 11.8에서 고치기 전과 고친 빌드로 확인. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 같은 종류·다른 종류 비교 스크립트의 외래 키 지우기·만들기(키·인덱스·테이블·열 형식을 바꾸는 비교)
+- 2026-12-20 결함 618(`chromite/defect-618-compare-fk-referenced-columns`, 위 "외래 키의 참조 열"): 외래 키의 정의와 스크립트의 참조 열을 외래 키 자신의
+  열마다의 참조 열로 읽음(`SchemaComparer.getReferencedColumnNames`). 키의 앞 열만 가리키는 외래 키가 그 열로 시작하는 키·인덱스에 기댐
+  (`SchemaScriptGenerator.isPartialReference`). MySQL 모델의 대신 만든 참조 키를 외래 키마다, 참조하는 열을 모두 넣어 만듦(`MySQLTable`). 전에는 MySQL·MariaDB의
+  `REFERENCES p1 (a, b)`가 1239로 실패하고 같은 키의 다른 열을 가리키는 외래 키가 같다고 나왔으며, PostgreSQL은 다른 순서로 가리키는 외래 키를 `REFERENCES p9 ()`로
+  써 잃었다. "참조되는 키의 외래 키"의 한계(참조 열이 인덱스 열과 같을 때만 찾음)를 뺌. MariaDB 11.8, MySQL 8.4, PostgreSQL 17, SQL Server 2022에서 고치기 전과
+  고친 빌드로 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 외래 키 비교와 스크립트(모든 DB), MySQL·MariaDB 외래 키의 참조 키(키가 아닌
+  인덱스를 가리킬 때, 외래 키 속성의 참조 키 열)

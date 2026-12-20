@@ -55,6 +55,7 @@ import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
+import com.seizia.chromite.model.struct.rdb.DBSTableForeignKeyColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexOrdering;
@@ -186,6 +187,9 @@ import java.util.regex.Pattern;
  *   설명을 옮기지 않았다 (작업 607, docs/chromite/schema-compare.md "설명")
  * - 2026-12-20 키의 클러스터형 여부와 열 방향, 테이블 인덱스의 클러스터형 여부를 비교함({@link #getKeyColumns}, {@link #compareKeyClustering}).
  *   전에는 그것만 다른 키·인덱스가 같다고 나왔다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
+ * - 2026-12-20 외래 키의 정의를 외래 키 자신의 참조 열로 비교함({@link #getReferencedColumnNames}). 전에는 드라이버가 알려 주는 참조 키의
+ *   열을 썼다. MySQL·MariaDB의 외래 키는 키의 앞 열만 가리킬 수 있어 {@code c1(a) → p1(a)}가 {@code p1(a,b)}로 나오고, 같은 키의 다른 열을
+ *   가리키는 두 외래 키가 같다고 나왔다 (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
  */
 public final class SchemaComparer {
 
@@ -1205,6 +1209,27 @@ public final class SchemaComparer {
     }
 
     /**
+     * The columns a foreign key references, in its column order: each column's own referenced column, or the referenced
+     * key's columns when the driver doesn't say them per column. Not the referenced key's columns as a rule: MySQL and
+     * MariaDB let a foreign key reference the first columns of a key or of any index, and the driver's referenced key is
+     * then a key that holds the column ({@code c1(a) → p1(a)} gets {@code p1}'s primary key {@code (a, b)}); PostgreSQL
+     * lets it reference a key's columns in another order.
+     */
+    @NotNull
+    static List<String> getReferencedColumnNames(@NotNull DBRProgressMonitor monitor, @NotNull DBSEntityAssociation key) throws DBException {
+        List<String> names = new ArrayList<>();
+        if (key instanceof DBSEntityReferrer referrer) {
+            for (DBSEntityAttributeRef reference : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
+                if (!(reference instanceof DBSTableForeignKeyColumn column) || column.getReferencedColumn() == null) {
+                    return getColumnNames(monitor, key.getReferencedConstraint());
+                }
+                names.add(column.getReferencedColumn().getName());
+            }
+        }
+        return names;
+    }
+
+    /**
      * A key's columns in key order as the compare shows them: a descending one with " DESC" where the model knows the
      * direction (the column reference says it, {@link DBSTableIndexOrdering}: a SQL Server key's columns are its index's).
      */
@@ -1348,14 +1373,14 @@ public final class SchemaComparer {
 
     /**
      * "columns → referenced table (referenced columns)", lower case: foreign keys with the same definition match
-     * whatever their names.
+     * whatever their names. The referenced columns are the foreign key's own ({@link #getReferencedColumnNames}).
      */
     @NotNull
     private String getForeignKeySignature(@NotNull DBSEntityAssociation key) {
         try {
             DBSEntity referenced = key.getAssociatedEntity();
             return (String.join(",", getColumnNames(monitor, key)) + "->" + (referenced == null ? "?" : referenced.getName()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + "(" + String.join(",", getColumnNames(monitor, key.getReferencedConstraint())) + ")").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "(" + String.join(",", getReferencedColumnNames(monitor, key)) + ")").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         } catch (DBException e) {
             log.debug("Can't read foreign key " + key.getName(), e); //$NON-NLS-1$
             return key.getName();

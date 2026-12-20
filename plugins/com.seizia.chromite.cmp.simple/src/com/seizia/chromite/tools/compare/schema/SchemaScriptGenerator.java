@@ -156,7 +156,12 @@ import java.util.regex.Pattern;
  *     지우거나 형식을 바꾸는 열에 걸린 외래 키(양 끝)는 첫 단계에서 지우고 외래 키 단계에서 다시 만든다. 서버가 그 아래의 키·테이블·열을 지우거나
  *     바꾸지 않고(SQL Server 3725·3723·3726·5074, PostgreSQL, MariaDB 1553·1451·1832·1833), 스크립트는 {@code CASCADE}를 쓰지 않기 때문이다.
  *     외래 키 자신의 항목이 골라져 있으면 그 항목이 하고, 다시 만들 때는 원본에 있으면 원본의 정의, 없으면 대상 자신의 정의를 쓴다.
- *     비교하는 스키마 밖 테이블의 외래 키도 같다(참조되는 테이블로 찾는다). 기대는 것이 아주 지워지면 주석을 남기고 다시 만들지 않는다.</li>
+ *     비교하는 스키마 밖 테이블의 외래 키도 같다(참조되는 테이블로 찾는다). 기대는 것이 아주 지워지면 주석을 남기고 다시 만들지 않는다.
+ *     키나 인덱스의 앞 열만 가리키는 외래 키(MySQL·MariaDB: 참조 열이 참조 테이블의 어느 기본 키·UNIQUE와도 같지 않음)는 그 열로 시작하는
+ *     키·인덱스에 기댄다. 서버가 참조 열로 시작하는 인덱스를 요구하기 때문이다(1553).</li>
+ *     <li>외래 키의 참조 열은 드라이버가 알려 주는 참조 키의 열이 아니라 외래 키 자신의 열마다의 참조 열이다
+ *     ({@link SchemaComparer#getReferencedColumnNames}). MySQL·MariaDB에서 {@code c1(a) → p1(a)}의 참조 키는 {@code p1}의 기본 키
+ *     {@code (a, b)}다.</li>
  *     <li>새 테이블이 놓이는 곳: 같은 종류 DB에서는 원본 테이블을 {@code SQLTableManager.OPTION_STORAGE_SOURCE}로 대상 관리자에 넘겨, 관리자가
  *     원본이 놓인 곳(SQL Server 파티션 구성표와 분할 열, 파일 그룹, {@code TEXTIMAGE_ON})에 만든다. 이름은 데이터베이스의 것이라 대상 DB에 같은
  *     이름이 있어야 한다. 파티션 함수·구성표·파일 그룹은 만들지 않는다(없으면 서버가 그 이름으로 거부한다, 1921).</li>
@@ -228,6 +233,10 @@ import java.util.regex.Pattern;
  * - 2026-12-20 스크립트가 지우거나 바꾸는 키·인덱스·테이블·열에 기대는 대상의 외래 키를 먼저 지우고 키 뒤에 다시 만듦
  *   ({@link #addDependentForeignKeys}). 전에는 다른 테이블이 참조하는 기본 키·UNIQUE를 바꾸면 SQL Server가 3725, PostgreSQL이 "other objects
  *   depend on it", MariaDB가 1553으로 키 지우기에서 멈췄다 (결함 616, docs/chromite/schema-compare.md "참조되는 키의 외래 키")
+ * - 2026-12-20 원본의 외래 키를 외래 키 자신의 참조 열로 만들고, 키·인덱스의 앞 열만 가리키는 외래 키가 그 열로 시작하는 키·인덱스에 기댐
+ *   ({@link #isPartialReference}). 전에는 MySQL·MariaDB의 {@code c1(a) → p1(a)}를 참조 키의 열로 {@code REFERENCES p1 (a, b)}라고 써
+ *   실패했고(1239·6125), 그 외래 키가 기대는 UNIQUE가 아닌 인덱스를 지우는 스크립트가 1553으로 멈췄다
+ *   (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
  */
 public final class SchemaScriptGenerator {
 
@@ -1419,7 +1428,7 @@ public final class SchemaScriptGenerator {
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);
         return addForeignKey(sql, getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key)), getTargetTableName(referenced),
-            getTargetColumnList(referenced, SchemaComparer.getColumnNames(monitor, key.getReferencedConstraint())), key);
+            getTargetColumnList(referenced, SchemaComparer.getReferencedColumnNames(monitor, key)), key);
     }
 
     /**
@@ -1431,7 +1440,7 @@ public final class SchemaScriptGenerator {
     private DBEPersistAction addOwnForeignKey(@NotNull DBSEntityAssociation key) throws DBException {
         DBSEntity table = key.getParentObject();
         DBSEntity referenced = key.getAssociatedEntity();
-        List<String> referencedColumns = getReferencedColumnNames(key);
+        List<String> referencedColumns = SchemaComparer.getReferencedColumnNames(monitor, key);
         if (table == null || referenced == null || referencedColumns.isEmpty()) {
             return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(key)));
         }
@@ -1467,24 +1476,6 @@ public final class SchemaScriptGenerator {
             quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, name));
         }
         return String.join(", ", quoted); //$NON-NLS-1$
-    }
-
-    /**
-     * The columns a foreign key references, in its order: each column's referenced column, or the referenced key's columns
-     * when the driver doesn't say them per column.
-     */
-    @NotNull
-    private List<String> getReferencedColumnNames(@NotNull DBSEntityAssociation key) throws DBException {
-        List<String> names = new ArrayList<>();
-        if (key instanceof DBSEntityReferrer referrer) {
-            for (DBSEntityAttributeRef reference : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
-                if (!(reference instanceof DBSTableForeignKeyColumn column) || column.getReferencedColumn() == null) {
-                    return SchemaComparer.getColumnNames(monitor, key.getReferencedConstraint());
-                }
-                names.add(column.getReferencedColumn().getName());
-            }
-        }
-        return names;
     }
 
     /**
@@ -1561,10 +1552,12 @@ public final class SchemaScriptGenerator {
                             continue;
                         }
                         DBSEntityConstraint dropped = (DBSEntityConstraint) child.getTarget();
-                        Set<String> columns = toLowerCase(SchemaComparer.getColumnNames(monitor, dropped));
+                        List<String> columns = SchemaComparer.getColumnNames(monitor, dropped);
                         references = references != null ? references : getReferencingKeys(table);
                         for (DBSEntityAssociation key : references) {
-                            if (key.getReferencedConstraint() == dropped || toLowerCase(getReferencedColumnNames(key)).equals(columns)) {
+                            List<String> referenced = SchemaComparer.getReferencedColumnNames(monitor, key);
+                            if (key.getReferencedConstraint() == dropped || toLowerCase(referenced).equals(toLowerCase(columns))
+                                || isPrefix(referenced, columns) && isPartialReference(key, referenced)) {
                                 addDependent(dependent, remade, key, kept);
                             }
                         }
@@ -1577,7 +1570,7 @@ public final class SchemaScriptGenerator {
                         String column = child.getTarget().getName().toLowerCase(Locale.ROOT);
                         references = references != null ? references : getReferencingKeys(table);
                         for (DBSEntityAssociation key : references) {
-                            if (toLowerCase(getReferencedColumnNames(key)).contains(column)) {
+                            if (toLowerCase(SchemaComparer.getReferencedColumnNames(monitor, key)).contains(column)) {
                                 addDependent(dependent, remade, key, kept);
                             }
                         }
@@ -1657,6 +1650,48 @@ public final class SchemaScriptGenerator {
             lower.add(name.toLowerCase(Locale.ROOT));
         }
         return lower;
+    }
+
+    /**
+     * Whether the key's first columns are these, in this order (case ignored).
+     */
+    private static boolean isPrefix(@NotNull List<String> columns, @NotNull List<String> keyColumns) {
+        if (columns.isEmpty() || columns.size() > keyColumns.size()) {
+            return false;
+        }
+        for (int i = 0; i < columns.size(); i++) {
+            if (!columns.get(i).equalsIgnoreCase(keyColumns.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a foreign key references part of a key or index (MySQL, MariaDB): no primary key, unique key or unique index
+     * of the referenced table has its referenced columns. The server then needs an index that begins with them, whichever
+     * key the driver names as the referenced one. Elsewhere a foreign key references a whole unique key or index, and the
+     * keys that only begin with its columns are not its.
+     */
+    private boolean isPartialReference(@NotNull DBSEntityAssociation key, @NotNull List<String> referencedColumns) throws DBException {
+        DBSEntity referenced = key.getAssociatedEntity();
+        if (referenced == null) {
+            return false;
+        }
+        Set<String> columns = toLowerCase(referencedColumns);
+        for (DBSEntityConstraint constraint : CommonUtils.safeCollection(referenced.getConstraints(monitor))) {
+            if (constraint.getConstraintType().isUnique() && toLowerCase(SchemaComparer.getColumnNames(monitor, constraint)).equals(columns)) {
+                return false;
+            }
+        }
+        if (referenced instanceof DBSTable table) {
+            for (DBSTableIndex index : CommonUtils.safeCollection(table.getIndexes(monitor))) {
+                if (index.isUnique() && toLowerCase(SchemaComparer.getColumnNames(monitor, index)).equals(columns)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static void appendRule(@NotNull StringBuilder sql, @NotNull String prefix, @Nullable DBSForeignKeyModifyRule rule) {
