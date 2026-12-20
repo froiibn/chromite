@@ -21,6 +21,13 @@ import com.seizia.chromite.junit.ChromiteUnitTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+/**
+ * 설계: the Type column of the Dependencies folder ({@link PostgreDependency#getObjectType}) for each code the dependency query gives.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: a routine entry ("p") whose routine was not found is "Routine"; a found routine shows its own kind
+ *   (Function, Procedure, Aggregate, Window) since defect 525 (task 608, docs/chromite/postgresql-schema-ddl.md).
+ */
 public class PostgreDependencyTest extends ChromiteUnitTest {
 
     @Test
@@ -46,8 +53,9 @@ public class PostgreDependencyTest extends ChromiteUnitTest {
     }
 
     @Test
-    public void getObjectTypeWhenProcedureShouldReturnProcedure() {
-        Assertions.assertEquals("Procedure", testType("p"));
+    public void getObjectTypeWhenRoutineIsNotFoundShouldReturnRoutine() {
+        // No target object: the query gives no kind of routine
+        Assertions.assertEquals("Routine", testType("p"));
     }
 
     @Test

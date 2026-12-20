@@ -43,7 +43,6 @@ import com.seizia.chromite.model.impl.data.transformers.ComplexTypeAttributeTran
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCCompositeDynamic;
 import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
-import com.seizia.chromite.model.impl.jdbc.data.handlers.JDBCStructValueHandler;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCColumnMetaData;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
@@ -65,6 +64,14 @@ import java.sql.Types;
 import java.util.Collections;
 import java.util.Map;
 
+/**
+ * 설계: reads PostgreSQL composites and records through {@link PostgreStructValueHandler} with mocked sessions and types.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: the grid text of a derived-table record is checked with the handler the provider gives the column
+ *   (this one), not the generic structure handler, whose grid text lists the attributes in brackets since defect 457
+ *   (task 608, docs/chromite/swing-value-editors.md).
+ */
 public class PostgreStructValueHandlerTest extends ChromiteUnitTest {
     @Mock
     private DBCSession session;
@@ -271,7 +278,7 @@ public class PostgreStructValueHandlerTest extends ChromiteUnitTest {
         Assertions.assertEquals("Attr0", composite.getAttributes()[0].getName());
         Assertions.assertEquals("Attr1", composite.getAttributes()[1].getName());
         Assertions.assertEquals("(1,pg_class)", composite.getStringRepresentation());
-        Assertions.assertEquals("(1,pg_class)", JDBCStructValueHandler.INSTANCE.getValueDisplayString(
+        Assertions.assertEquals("(1,pg_class)", PostgreStructValueHandler.INSTANCE.getValueDisplayString(
             column, composite, DBDDisplayFormat.UI));
         Mockito.when(session.getProgressMonitor()).thenReturn(new VoidProgressMonitor());
         JDBCCompositeDynamic copy = Assertions.assertInstanceOf(JDBCCompositeDynamic.class,

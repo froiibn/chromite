@@ -39,6 +39,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * 설계: streamed responses of {@link MonitoredHttpClient} from local loopback servers that hold the end of the body.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: closing from a response callback ends another response still in progress and does not wait for it.
+ *   {@link MonitoredHttpClient#close} ends every request in progress since 2026-11-08 (the agent chat's Stop); the test
+ *   expected the upstream close, which waited for the other response (task 608, docs/chromite/ai-agent.md).
+ */
 public class MonitoredHttpClientTest extends ChromiteUnitTest {
     @Test
     public void closesFromResponseCallbackWithoutWaitingForBody() throws Exception {
@@ -84,32 +92,30 @@ public class MonitoredHttpClientTest extends ChromiteUnitTest {
     }
 
     @Test
-    public void preservesAnotherResponseDuringCallbackClose() throws Exception {
+    public void endsAnotherResponseDuringCallbackClose() throws Exception {
         try (StreamingServer canceledServer = new StreamingServer(); StreamingServer otherServer = new StreamingServer();
             MonitoredHttpClient client = createClient()) {
             CountDownLatch otherResponseStarted = new CountDownLatch(1);
-            CountDownLatch closeStarted = new CountDownLatch(1);
             CountDownLatch closeReturned = new CountDownLatch(1);
             List<String> events = new ArrayList<>();
+            AtomicReference<Throwable> otherError = new AtomicReference<>();
             var otherFuture = client.sendAsync(otherServer.request(), event -> {
                 events.add(event);
                 otherResponseStarted.countDown();
-            }, Assertions::fail, () -> { });
+            }, otherError::set, Assertions::fail);
             try {
                 Assertions.assertTrue(otherResponseStarted.await(2, TimeUnit.SECONDS));
                 var canceledFuture = client.sendAsync(canceledServer.request(), event -> {
-                    closeStarted.countDown();
                     client.close();
                     closeReturned.countDown();
                 }, error -> { }, () -> { });
 
-                Assertions.assertTrue(closeStarted.await(2, TimeUnit.SECONDS));
-                Assertions.assertFalse(closeReturned.await(200, TimeUnit.MILLISECONDS), "Another response was interrupted");
-                otherServer.finishResponse.countDown();
-                otherFuture.get(5, TimeUnit.SECONDS);
-                Assertions.assertTrue(closeReturned.await(5, TimeUnit.SECONDS));
+                // Closing ends every request in progress: it does not wait for the other response to be read to its end
+                Assertions.assertTrue(closeReturned.await(2, TimeUnit.SECONDS), "Closing waited for another response");
+                otherFuture.handle((result, error) -> null).get(5, TimeUnit.SECONDS);
                 canceledFuture.handle((result, error) -> null).get(5, TimeUnit.SECONDS);
-                Assertions.assertEquals(List.of("first", "last"), events);
+                Assertions.assertEquals(List.of("first"), events);
+                Assertions.assertNotNull(otherError.get(), "The other response was not ended");
             } finally {
                 otherServer.finishResponse.countDown();
                 client.getHttpClient().shutdownNow();
