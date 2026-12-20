@@ -25,6 +25,7 @@ Oracle 스키마의 DDL(스키마의 DDL 탭, Generate SQL ▸ DDL, Agent의 DDL
 | `ext.oracle` | `OracleSchema.addInCreateOrder` | 의존하는 개체 뒤에 두는 깊이 우선 정렬. 순환은 닫히는 곳에서 끊는다(PostgreSQL 스키마 DDL과 같은 방법) |
 | `ext.oracle` | `OracleSchema.readSchemaDDLPart`, `addObjectDDL` | 개체 하나(또는 목록 하나)를 읽지 못하면 그 자리에 주석 한 줄(`-- View S.V: SQL Error …`, `OracleUtils.makeReadErrorComment`)을 쓰고 나머지를 쓴다. 취소(`DBInterruptedException`)는 올린다 |
 | `ext.oracle` | `OracleSynonym.getObjectDefinitionText` | 동의어의 DDL `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`. 동의어 목록이 `ALL_SYNONYMS`에서 읽은 값으로 만든다(아래 "동의어의 DDL") |
+| `ext.oracle` | `OracleSchema.SynonymCache` | 스키마(PUBLIC 포함)의 동의어 목록과 이름 하나의 동의어를 읽는다. 대상의 개체 형식은 동의어마다 스칼라 부질의로 읽는다(아래 "동의어 목록 질의") |
 
 각 개체의 글은 그 개체의 DDL 탭과 같은 글이다: 동의어는 그 동의어의 DDL, 형식·패키지는 원본 보기의 명세와 본문(`CREATE OR REPLACE TYPE BODY`, `CREATE OR REPLACE PACKAGE
 BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 포함), 뷰·구체화된 뷰는 그 개체의 정의 읽기(`OracleView`, `OracleMaterializedView`),
@@ -52,6 +53,25 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
   (시퀀스 DDL과 같다).
 - **값은 읽어 둔 값이다.** `DBMS_METADATA`를 부르지 않는다: 다른 스키마의 동의어에는 `SELECT_CATALOG_ROLE`이 필요하고, 동의어 문장에는 위 값 밖의
   것이 없다. DDL 생성기가 새로 읽기를 청해도 서버에서 다시 읽지 않고, 탐색기에서 그 동의어를 새로 고치면(Refresh) 다시 읽는다.
+
+## 동의어 목록 질의
+
+동의어 캐시(`OracleSchema.SynonymCache`)는 동의어 뷰(`ALL_SYNONYMS`, 연결 설정 "항상 DBA 뷰 사용"이면 `DBA_SYNONYMS`)에서 스키마의 동의어를 읽고,
+대상의 개체 형식(`OBJECT_TYPE`)은 동의어마다 개체 뷰(`ALL_OBJECTS`/`DBA_OBJECTS`)의 스칼라 부질의 `(SELECT MAX(O.OBJECT_TYPE) … WHERE O.OWNER=S.TABLE_OWNER
+AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL)`로 읽는다. 대상이 없거나 보이지 않으면 형식은 비어 있다. Options ▸ Oracle의 "모든 동의어
+읽기"를 끄면 부질의가 `JAVA CLASS`·`PACKAGE BODY`를 뺀다. 목록은 이름 순서다. 이름 하나를 찾을 때(`SYNONYM_NAME = ?`)도 같은 질의다.
+
+- **조인이 아니라 부질의.** 이 질의는 메타데이터 세션에서 돈다. 그 세션은 사전 질의를 빠르게 하려고 옵티마이저 값을 바꾼다(`OPTIMIZER_FEATURES_ENABLE`
+  23ai 이상 `11.2.0.4`, 그 아래 `10.2.0.5`, 비용 기반 변환 끄기 등, `OracleDataSource.initializeContextState`, [model-fixes.md](model-fixes.md) #30).
+  그 값에서 동의어 뷰와 개체 뷰의 조인은 이름 조건을 개체 뷰 안으로 넣지 못해, 동의어마다 대상 소유자의 개체를 모두 읽었다(`OBJ$` 전체 읽기를 동의어 수만큼).
+  스칼라 부질의의 조건은 어느 옵티마이저 값에서나 개체 뷰 안의 색인 조건이 된다. 세션의 옵티마이저 값은 다른 사전 질의(열·테이블·인덱스)에 필요해 그대로 둔다.
+- **읽는 행은 같다.** 전에는 동의어 행(형식 없음)과 조인 행을 `UNION ALL`로 합치고 `MAX(OBJECT_TYPE)`로 묶었다. 부질의의 `MAX`는 그 조인 행의 형식 가운데
+  가장 큰 것이라 결과가 같다. 묶기(`GROUP BY OWNER, SYNONYM_NAME`)와 순서는 그대로다.
+- 확인(시험 서버 26ai Free 23.26.4, SYSTEM, PUBLIC 동의어 13,607개, 메타데이터 세션과 같은 옵티마이저 값): 예전 질의는 동의어 279개에 `DBA_` 11초,
+  `ALL_` 43초였고(전체는 몇 분), Object Explorer에서 Public Synonyms를 열면 60초 안에 끝나지 않았다. 바꾼 질의는 전체가 `DBA_` 0.7초, `ALL_` 1.0초이고,
+  결과(6열, 순서 포함)는 서버 기본 옵티마이저 값에서 돈 예전 질의와 같았다(PUBLIC, SYS, SYSTEM, "모든 동의어 읽기" 끔, 이름 하나 찾기).
+- 같은 모양의 다른 질의(개체 뷰와 이름으로 잇는 것)는 이 값에서 느려지지 않았다: 개체 찾기의 동의어 검색(`OracleStructureAssistant`), 권한 대상의
+  개체 권한(`OracleGrantee`, PUBLIC 39,306행), 패키지 목록(`PackageCache`, SYS). 그래서 고치지 않았다.
 
 ## 순서
 
@@ -112,6 +132,7 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
 upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨테이너 테이블 포함), 독립 루틴, 스키마 트리거, 시퀀스(IDENTITY 열의 시스템 시퀀스 포함)
 순서로 썼고, 형식 본문·패키지·동의어는 쓰지 않았다. 뷰·구체화된 뷰는 개체의 정의 읽기가 아니라 `DBMS_METADATA`를 바로 불렀다. 한 개체를 읽지 못하면
 스키마 DDL 전체가 오류였다. 동의어는 스크립트 개체가 아니어서 DDL 탭이 없었다.
+동의어 목록은 동의어 뷰와 개체 뷰를 조인해 대상의 형식을 읽었다(메타데이터 세션에서 PUBLIC 동의어가 몇 분).
 
 ## 변경 이력
 
@@ -123,3 +144,5 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 - 2026-12-20 시퀀스 DDL이 `KEEP`·`SCALE`(`EXTEND`)·`SESSION`을 씀(결함 557): "이 순서로 풀리지 않는 것"의 시퀀스 줄을 고침
 - 2026-12-20 동의어를 스크립트 개체로 함: DDL 탭, View DDL, Script as ▸ CREATE, Generate SQL ▸ DDL, Agent의 DDL 도구가 그 DDL을 씀. 스키마 DDL은
   그 DDL을 불러 같은 글을 씀(결함 572)
+- 2026-12-20 동의어 목록 질의가 대상의 형식을 개체 뷰 조인 대신 스칼라 부질의로 읽음: Public Synonyms가 메타데이터 세션의 옵티마이저 값에서 몇 분 걸리던 것을
+  1초 남짓으로(결함 577, "동의어 목록 질의")
