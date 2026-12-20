@@ -44,7 +44,7 @@ import java.awt.datatransfer.StringSelection;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -83,6 +83,8 @@ import java.util.Locale;
  *   {@link WrappingNote}로(한 줄 라벨이라 좁은 창에서 끝이 잘렸다) (앱 변경 350, docs/chromite/swing-sql-editor-plus.md "계획을 만들지 못한 문장")
  * - 2026-12-15 예상 계획을 계획 파일(.dbplan)로도 저장: 원문 파일은 계획 불러오기가 읽지 못한다
  *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ * - 2026-12-21 계획 파일은 다 쓴 뒤에 파일로: 계획기가 계획을 쓰다 실패하면 빈 파일이 남았다(결함 645,
+ *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  */
 final class PlanRawView {
 
@@ -342,9 +344,10 @@ final class PlanRawView {
         }
         try {
             if (planFile) {
-                try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                    planSerializer.serialize(writer, source.plan());
-                }
+                // In memory first: a plan the serializer can't write (a node it can't read) must not leave an empty or cut file
+                StringWriter writer = new StringWriter();
+                planSerializer.serialize(writer, source.plan());
+                Files.writeString(file, writer.toString(), StandardCharsets.UTF_8);
             } else {
                 Files.writeString(file, source.text(), StandardCharsets.UTF_8);
             }

@@ -82,6 +82,11 @@ import java.util.Set;
  * 모두 같은 오류 글이다. 트리 줄과 그래픽 글은 한 줄이라 긴 오류는 잘릴 수 있으므로, 온전한 글은 오른쪽 상세 표의 Error 행이 줄을 바꿔 보인다
  * ({@link #fitWrappedRow}).
  *
+ * 보이지 못하는 계획: 세 보기는 EDT에서 계획기의 노드를 읽는다(노드 목록, 이름, 종류, 속성, 비용). 노드의 게터가 예외를 던지거나 모델이 약속한
+ * 값이 null이면 {@link #addEntry}는 그 문장을 계획기가 실패한 문장과 같이 오류({@link ErrorText})로 보인다. 예외가 EDT로 나가면 보기가 반쯤 만들어진
+ * 채 멈추고 탭이 비어 오류는 로그에만 남았다. 노드 목록의 null은 노드가 없는 것으로 보고 건너뛴다({@link #getRootNodes}, {@link #getChildNodes}).
+ * 노드를 골랐을 때만 읽는 값(설명, 속성 목록)을 읽지 못하면 상세 표가 읽은 값 다음에 Error 행을 보인다.
+ *
  * 트리 보기 설계: SWT 편집기의 계획 보기({@code ExplainPlanViewer}의 단순 보기 {@code PlanNodesTree}, {@code SQLPlanTreeViewer})를 옮겼다.
  * <ul>
  *     <li>계획은 DBeaver 계획 모델({@link DBCPlan}, {@link DBCPlanNode})이라 DB마다 다른 화면을 만들지 않는다. 노드는
@@ -114,6 +119,9 @@ import java.util.Set;
  *   "PostgreSQL 예상 계획 옵션")
  * - 2026-12-15 도구 막대의 계획 불러오기 단추({@link #setLoadAction}), 예상 계획을 계획 파일로 저장할 수 있게 하는 계획기({@link #setPlanSerializer})
  *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ * - 2026-12-21 읽지 못하는 노드가 있는 계획은 문장 줄의 오류로, 노드 목록의 null은 건너뜀, 상세 표가 읽지 못한 노드 값에 Error 행, {@link #clear}가
+ *   속성 열을 표에서도 지움(속성 열이 없는 계획이 앞 계획의 열을 읽다 멈췄다): 전에는 EDT 예외로 계획 탭이 비었다 (결함 645,
+ *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  */
 final class ExecutionPlanView {
 
@@ -250,7 +258,7 @@ final class ExecutionPlanView {
         detailsTable.setShowVerticalLines(false);
         detailsTable.getTableHeader().setReorderingAllowed(false);
         detailsTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            // The error of a failed statement in lines: the one value that says why there is no plan (other values keep one line and their tool tip)
+            // The error in lines: the one value that says why there is no plan or why a node's properties are missing (other values keep one line and their tool tip)
             private final WrappingNote.MessageArea wrappedCell = createWrappedCell();
 
             @Override
@@ -555,7 +563,11 @@ final class ExecutionPlanView {
         rawView.setSerializer(null);
         entries.clear();
         collapsed.clear();
-        columns = List.of();
+        if (!columns.isEmpty()) {
+            // The table's columns follow this list: a next plan without property columns compares equal to it and keeps them
+            columns = List.of();
+            tableModel.fireTableStructureChanged();
+        }
         headerLabel.setText(message);
         rebuild();
         refreshViews();
@@ -566,18 +578,39 @@ final class ExecutionPlanView {
         clear(UiKeys.format(EditorMessages.editor_plan_empty, UiKeys.command(KeyEvent.VK_L), UiKeys.command(KeyEvent.VK_M)));
     }
 
+    /**
+     * Adds a statement's plan to the three views. A plan whose nodes the views can't read (a planner's node getter that
+     * throws, a null where the model promises a value) is shown as a statement whose plan failed, with that error
+     * ({@link ErrorText}, as the explain step reports a planner's failure): otherwise the exception would stop the views
+     * half-built on the EDT, and the tab would stay blank with the error in the log only.
+     */
     void addEntry(@NotNull Entry entry) {
         entries.add(entry);
-        if (entry.plan() != null) {
+        try {
+            showEntries(entry.plan() != null);
+        } catch (Throwable e) {
+            log.debug("Can't show the execution plan", e);
+            entries.set(entries.size() - 1, new Entry(entry.query(), null, ErrorText.describe(e), entry.actual()));
+            // The columns may hold the failed plan's node classes
+            showEntries(true);
+        }
+        if (table.getSelectedRow() < 0 && !rows.isEmpty()) {
+            table.getSelectionModel().setSelectionInterval(0, 0);
+        }
+    }
+
+    /**
+     * Rebuilds the header, the tree rows and their column widths (which read every shown node through the table's
+     * renderer), the graphical and the raw view from the entries.
+     */
+    private void showEntries(boolean newPlan) {
+        if (newPlan) {
             collectColumns();
         }
         updateHeader();
         rebuild();
         fitColumns();
         refreshViews();
-        if (table.getSelectedRow() < 0 && !rows.isEmpty()) {
-            table.getSelectionModel().setSelectionInterval(0, 0);
-        }
     }
 
     private void updateHeader() {
@@ -628,7 +661,7 @@ final class ExecutionPlanView {
 
     private static void collectClasses(@NotNull DBCPlanNode node, @NotNull Map<Class<?>, Boolean> classes) {
         classes.putIfAbsent(node.getClass(), Boolean.TRUE);
-        for (DBCPlanNode child : CommonUtils.safeCollection(node.getNested())) {
+        for (DBCPlanNode child : getChildNodes(node)) {
             collectClasses(child, classes);
         }
     }
@@ -661,12 +694,32 @@ final class ExecutionPlanView {
     }
 
     /**
-     * The root nodes of a plan, as all three views show them.
+     * The root nodes of a plan, as all three views show them. A null in the list is no node: the model does not rule
+     * nulls out of its node lists, and one null must not hide the rest of the plan ({@link #getChildNodes} likewise).
      */
     @NotNull
-    static List<? extends DBCPlanNode> getRootNodes(@NotNull DBCPlan plan) {
+    static List<DBCPlanNode> getRootNodes(@NotNull DBCPlan plan) {
         // Keep the server's own node structure, as the SWT plan tree does
-        return plan.getPlanNodes(Collections.singletonMap(DBCPlan.OPTION_KEEP_ORIGINAL, true));
+        return withoutNulls(plan.getPlanNodes(Collections.singletonMap(DBCPlan.OPTION_KEEP_ORIGINAL, true)));
+    }
+
+    /**
+     * The children of a plan node, as all three views show them: none when the node has no list, without nulls.
+     */
+    @NotNull
+    static List<DBCPlanNode> getChildNodes(@NotNull DBCPlanNode node) {
+        return withoutNulls(CommonUtils.safeCollection(node.getNested()));
+    }
+
+    @NotNull
+    private static List<DBCPlanNode> withoutNulls(@NotNull Collection<? extends DBCPlanNode> nodes) {
+        List<DBCPlanNode> result = new ArrayList<>(nodes.size());
+        for (DBCPlanNode node : nodes) {
+            if (node != null) {
+                result.add(node);
+            }
+        }
+        return result;
     }
 
     //////////////////////////////////////////////////////////
@@ -706,8 +759,8 @@ final class ExecutionPlanView {
     }
 
     private void addNodeRows(@NotNull DBCPlanNode node, int depth) {
-        Collection<? extends DBCPlanNode> nested = node.getNested();
-        boolean expandable = !CommonUtils.isEmpty(nested);
+        List<DBCPlanNode> nested = getChildNodes(node);
+        boolean expandable = !nested.isEmpty();
         rows.add(new Row(node, depth, expandable, 0));
         if (expandable && !collapsed.contains(node)) {
             for (DBCPlanNode child : nested) {
@@ -920,7 +973,14 @@ final class ExecutionPlanView {
                     properties.add(new String[]{EditorMessages.editor_plan_error, entry.error()});
                 }
             } else if (item instanceof DBCPlanNode node) {
-                readNodeProperties(node, properties);
+                try {
+                    readNodeProperties(node, properties);
+                } catch (Throwable e) {
+                    // A node getter only the details read (its description, its property list) failed: what was read, then why the rest is missing
+                    log.debug("Can't read the plan node properties", e);
+                    errorRow = properties.size();
+                    properties.add(new String[]{EditorMessages.editor_plan_error, ErrorText.describe(e)});
+                }
             }
         }
         detailsModel.setProperties(properties, errorRow);
@@ -986,7 +1046,7 @@ final class ExecutionPlanView {
 
     private static final class DetailsModel extends AbstractTableModel {
         private List<String[]> properties = List.of();
-        // The row whose value is shown in lines (a failed statement's error), -1 for none
+        // The row whose value is shown in lines (the error of a failed statement or of a node that can't be read), -1 for none
         private int wrappedRow = -1;
 
         void setProperties(@NotNull List<String[]> properties, int wrappedRow) {
