@@ -48,7 +48,9 @@ import java.util.Map;
  * 설계: the check constraints of the table DDL are written by the generic table DDL ({@code SQLTableManager.getTableDDL}),
  * which reads them as one part and writes a comment when they can't be read. This manager adds no second reading of them.
  * A partitioned table is written on its partition scheme ({@code ON [ps]([column])}, its heap's or clustered index's data
- * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup. The separate
+ * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup. A new table
+ * made like a saved one ({@code SQLTableManager#OPTION_STORAGE_SOURCE}, Schema Compare) is written where that one is: its
+ * partition scheme, or its filegroup with {@code TEXTIMAGE_ON} where its large values are elsewhere. The separate
  * {@code CREATE INDEX} statements start with the clustered index, so that no nonclustered index is built on the heap first,
  * and end with the secondary XML indexes, which are made on a primary XML index.
  *
@@ -65,6 +67,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the secondary XML indexes are written after the other indexes ({@link #getNestedOrderedCommands}).
  *   In name order one named before its primary XML index came first and failed (defect 611,
  *   docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스").
+ * - 2026-12-20 Chromite: a new table made like a saved one ({@code SQLTableManager#OPTION_STORAGE_SOURCE}) is written on that
+ *   one's partition scheme or filegroup and {@code TEXTIMAGE_ON}. Schema Compare made a partitioned table unpartitioned, so
+ *   its partition-aligned clustered columnstore index failed with 35316 (defect 614, docs/chromite/mssql-schema-ddl.md "파티션").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -117,17 +122,33 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         @NotNull StringBuilder ddl,
         boolean alter,
         @NotNull Map<String, Object> options) {
-        if (alter || !table.isPersisted() || !(table instanceof SQLServerTable sqlServerTable)) {
+        if (alter || !(table instanceof SQLServerTable sqlServerTable)) {
             return;
         }
+        // A saved table's own DDL places it only on a partition scheme. A new table made like a saved one (Schema Compare)
+        // goes where that one is, a filegroup too: the database's default filegroup may be another
+        boolean copy = !table.isPersisted();
+        SQLServerTable placed = sqlServerTable;
+        if (copy) {
+            placed = options.get(OPTION_STORAGE_SOURCE) instanceof SQLServerTable source && source.isPersisted() ? source : null;
+            if (placed == null) {
+                return;
+            }
+        }
         try {
-            SQLServerTable.DataSpace dataSpace = sqlServerTable.getTableDataSpace(monitor);
-            if (dataSpace != null && dataSpace.partitionScheme()) {
-                ddl.append(" ON ").append(dataSpace.clause()); //$NON-NLS-1$
+            SQLServerTable.DataSpace dataSpace = placed.getTableDataSpace(monitor);
+            if (dataSpace == null || !copy && !dataSpace.partitionScheme()) {
+                return;
+            }
+            ddl.append(" ON ").append(dataSpace.clause()); //$NON-NLS-1$
+            // Large values are where the rows are unless TEXTIMAGE_ON put them elsewhere; a partition scheme takes them along
+            SQLServerTable.DataSpace lobSpace = copy && !dataSpace.partitionScheme() ? placed.getLobDataSpace(monitor) : null;
+            if (lobSpace != null && !lobSpace.equals(dataSpace)) {
+                ddl.append(" TEXTIMAGE_ON ").append(lobSpace.clause()); //$NON-NLS-1$
             }
         } catch (DBException e) {
-            // Without it the table would look complete and be created without partitions: the declaration stops instead
-            throw SQLObjectEditor.ColumnsReadException.carry(PARTITION_SCHEME, table, e);
+            // Without it the table would look complete and be created elsewhere (without partitions): the declaration stops instead
+            throw SQLObjectEditor.ColumnsReadException.carry(PARTITION_SCHEME, placed, e);
         }
     }
 

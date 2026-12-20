@@ -76,6 +76,8 @@ import java.util.TreeMap;
  *   {@code sysindexes}의 행과 키 열이 있어야 글을 만들어, XML·공간 인덱스는 정의가 없어 모델에서 {@code CREATE INDEX px ON t (doc)}로(1977로 실패),
  *   columnstore 인덱스는 필터·놓인 곳 없이 쓰였고, Schema Compare는 columnstore 인덱스를 행 저장 인덱스로 만들었다. 인덱스 종류 번호와 보조 XML
  *   인덱스의 기본 XML 인덱스 id를 목록과 함께 읽음({@link #isSecondaryXmlIndex}) (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
+ * - 2026-12-20 Chromite: 보조 XML 인덱스가 모델 훅 {@link #getBaseIndex}로 기본 XML 인덱스를 알림. 스키마 비교가 이름 순으로 만들어 이름이 앞서는
+ *   보조 XML 인덱스가 6333으로 실패했다 (결함 614, docs/chromite/schema-compare.md "인덱스의 순서")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -188,6 +190,24 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
      */
     public boolean isSecondaryXmlIndex() {
         return usingXmlIndexId != 0;
+    }
+
+    /**
+     * A secondary XML index's primary XML index (its table's index whose id is {@code using_xml_index_id}): it must be there
+     * first, and dropping it drops the secondary ones. Null for other indexes.
+     */
+    @Nullable
+    @Override
+    public DBSTableIndex getBaseIndex(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isSecondaryXmlIndex()) {
+            return null;
+        }
+        for (SQLServerTableIndex index : CommonUtils.safeCollection(getTable().getIndexes(monitor))) {
+            if (index.getObjectId() == usingXmlIndexId) {
+                return index;
+            }
+        }
+        return null;
     }
 
     @Nullable

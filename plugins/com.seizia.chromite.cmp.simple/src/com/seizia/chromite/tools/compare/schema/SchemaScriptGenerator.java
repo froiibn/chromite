@@ -36,6 +36,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.AbstractCommandContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
@@ -138,10 +139,16 @@ import java.util.regex.Pattern;
  *     카탈로그가 알려 주는 이름이 늘 되돌려 줄 수 있는 이름은 아니다: MySQL 계열은 모든 기본 키를 {@code PRIMARY}라고 알려 주지만
  *     그 이름을 받지 않고(MariaDB 1280), Oracle은 이름 없는 제약 조건에 {@code SYS_C…}를 붙인다. 두 DB의 DDL은 이 이름을 쓰지 않으므로
  *     대상 DB가 이름 없는 키처럼 이름을 붙인다. 이름 규칙을 DB마다 코드에 적지 않고 DB(드라이버)의 DDL에 맡긴다.</li>
- *     <li>순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 →
- *     테이블의 클러스터형 인덱스·키 → 기본 키·UNIQUE → 자동 생성 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명). 의존하는 것을 먼저 지우고, 가리킬
- *     것을 먼저 만든다. 클러스터형 인덱스(클러스터형 키({@link #getKeyPhase})도)가 다른 키·인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형
- *     인덱스에 맞춰 그 테이블의 비클러스터형 인덱스(키의 인덱스도)를 다시 만들기 때문이다. 다른 키·인덱스의 순서는 그대로다.</li>
+ *     <li>순서: 지우기(외래 키 → 뷰·루틴·트리거 → 다른 인덱스 위의 인덱스 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음
+ *     만들기(시퀀스 → 테이블 → 열 → 테이블의 클러스터형 인덱스·키 → 기본 키·UNIQUE → 자동 생성 → 인덱스 → 다른 인덱스 위의 인덱스 → 외래 키 →
+ *     뷰·루틴·트리거 → 설명). 의존하는 것을 먼저 지우고, 가리킬 것을 먼저 만든다. 클러스터형 인덱스(클러스터형 키({@link #getKeyPhase})도)가
+ *     다른 키·인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형 인덱스에 맞춰 그 테이블의 비클러스터형 인덱스(키의 인덱스도)를 다시 만들기
+ *     때문이다. 다른 인덱스 위에 만들어지는 인덱스({@code DBSTableIndex.getBaseIndex}: SQL Server 보조 XML 인덱스)는 그 인덱스가 먼저 있어야
+ *     하고(6333), 그 인덱스를 지우면 함께 지워진다(뒤의 DROP이 3701로 실패). 비교 번들은 드라이버를 모르므로 모델이 그 의존을 알린다.
+ *     다른 키·인덱스의 순서는 그대로다.</li>
+ *     <li>새 테이블이 놓이는 곳: 같은 종류 DB에서는 원본 테이블을 {@code SQLTableManager.OPTION_STORAGE_SOURCE}로 대상 관리자에 넘겨, 관리자가
+ *     원본이 놓인 곳(SQL Server 파티션 구성표와 분할 열, 파일 그룹, {@code TEXTIMAGE_ON})에 만든다. 이름은 데이터베이스의 것이라 대상 DB에 같은
+ *     이름이 있어야 한다. 파티션 함수·구성표·파일 그룹은 만들지 않는다(없으면 서버가 그 이름으로 거부한다, 1921).</li>
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
  *     <li>설명({@link #changeDescription}): 대상 객체의 설명 속성({@link SchemaComparer#DESCRIPTION_PROPERTIES})을 같은 방법으로 원본 값(없으면
  *     빈 값)으로 바꿔 관리자가 DB의 문장을 쓰게 한다(SQL Server {@code sp_add/update/dropextendedproperty}, PostgreSQL·Oracle
@@ -202,6 +209,11 @@ import java.util.regex.Pattern;
  *   먼저 만듦({@link #getKeyPhase}). 전에는 표준 SQL로 써서 {@code CLUSTERED}·{@code NONCLUSTERED}, 열의 {@code DESC}, 키의 {@code ON}을
  *   잃었다: 비클러스터형 기본 키와 다른 클러스터형 인덱스가 있는 테이블은 1902로 멈추고, 클러스터형 UNIQUE는 비클러스터형으로, 힙의 비클러스터형
  *   기본 키는 클러스터형으로 만들어졌다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
+ * - 2026-12-20 같은 종류 DB의 새 테이블을 원본이 놓인 곳에 만듦({@code SQLTableManager.OPTION_STORAGE_SOURCE}), 다른 인덱스 위의 인덱스를 그
+ *   인덱스 뒤에 만들고 앞에 지움({@link #addTableIndex}, {@link #dropDependentIndexes}). 전에는 SQL Server의 파티션된 테이블이 파티션 없이
+ *   만들어져 파티션 정렬된 클러스터형 columnstore 인덱스가 35316으로 실패하고, 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스가 6333으로,
+ *   대상의 기본 XML 인덱스 뒤에 지운 보조 XML 인덱스가 3701로 실패했다 (결함 614, docs/chromite/schema-compare.md "새 테이블이 놓이는 곳",
+ *   "인덱스의 순서")
  */
 public final class SchemaScriptGenerator {
 
@@ -257,6 +269,12 @@ public final class SchemaScriptGenerator {
 
     private final List<DBEPersistAction> dropForeignKeys = new ArrayList<>();
     private final List<DBEPersistAction> dropCode = new ArrayList<>();
+    /**
+     * Indexes made on another index of their table ({@code DBSTableIndex.getBaseIndex}: SQL Server secondary XML indexes),
+     * dropped before the other indexes and made after them: dropping the base index drops them (a later DROP fails, 3701),
+     * and it must be there before them (6333).
+     */
+    private final List<DBEPersistAction> dropDependentIndexes = new ArrayList<>();
     private final List<DBEPersistAction> dropIndexes = new ArrayList<>();
     private final List<DBEPersistAction> dropKeys = new ArrayList<>();
     private final List<DBEPersistAction> dropColumns = new ArrayList<>();
@@ -276,6 +294,7 @@ public final class SchemaScriptGenerator {
      */
     private final List<DBEPersistAction> addClusteredIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addIndexes = new ArrayList<>();
+    private final List<DBEPersistAction> addDependentIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addForeignKeys = new ArrayList<>();
     private final List<DBEPersistAction> createCode = new ArrayList<>();
     /**
@@ -296,6 +315,10 @@ public final class SchemaScriptGenerator {
      */
     private final Set<DBSObject> tablesChanged;
     /**
+     * The target indexes the selected items drop that are made on another index ({@link #getDependentIndexes}).
+     */
+    private final Set<DBSObject> dependentIndexes;
+    /**
      * A new table of the target (undone with the other changes) whose new columns look user types up, made at the first
      * lookup; null when the driver can't make one there.
      */
@@ -315,6 +338,30 @@ public final class SchemaScriptGenerator {
         this.names = result.getNameMapper();
         this.registry = DBWorkbench.getPlatform().getEditorsRegistry();
         this.tablesChanged = getTablesChanged(result);
+        this.dependentIndexes = getDependentIndexes(monitor, result);
+    }
+
+    /**
+     * The target indexes of the selected table items that the script drops (only in the target, or changed) and that are made
+     * on another index of their table ({@code DBSTableIndex.getBaseIndex}). Found before the script drops anything: a
+     * dropped index leaves its table's index list in the model until the end, so the base of an index dropped after it is
+     * not found there any more.
+     */
+    @NotNull
+    private static Set<DBSObject> getDependentIndexes(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
+        Set<DBSObject> indexes = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE) {
+                continue;
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.isSelected() && child.getKind() == SchemaCompareItem.Kind.INDEX
+                    && child.getTarget() instanceof DBSTableIndex index && index.getBaseIndex(monitor) != null) {
+                    indexes.add(index);
+                }
+            }
+        }
+        return indexes;
     }
 
     /**
@@ -379,8 +426,9 @@ public final class SchemaScriptGenerator {
     @NotNull
     private List<DBEPersistAction> collect() {
         List<DBEPersistAction> actions = new ArrayList<>();
-        for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropIndexes, dropKeys, dropColumns, dropTables, dropSequences,
-            sequences, createTables, columns, addClusteredIndexes, addKeys, autoGeneration, addIndexes, addForeignKeys, createCode, descriptions)) {
+        for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropDependentIndexes, dropIndexes, dropKeys, dropColumns,
+            dropTables, dropSequences, sequences, createTables, columns, addClusteredIndexes, addKeys, autoGeneration, addIndexes,
+            addDependentIndexes, addForeignKeys, createCode, descriptions)) {
             actions.addAll(phase);
         }
         return actions;
@@ -634,7 +682,7 @@ public final class SchemaScriptGenerator {
             case COLUMN -> dropColumns;
             case PRIMARY_KEY, UNIQUE_KEY -> dropKeys;
             case FOREIGN_KEY -> dropForeignKeys;
-            case INDEX -> dropIndexes;
+            case INDEX -> dependentIndexes.contains(object) ? dropDependentIndexes : dropIndexes;
         };
         DBEObjectMaker maker = getManager(object.getClass(), DBEObjectMaker.class);
         if (maker == null || !maker.canDeleteObject(object)) {
@@ -679,6 +727,12 @@ public final class SchemaScriptGenerator {
         }
         DBECommandContext context = newContext();
         Map<String, Object> options = createOptions();
+        if (result.isSameDialect()) {
+            // Where the source table is (SQL Server: its partition scheme or filegroup), which the same database type names
+            // alike: a table made elsewhere can't take the source's partition-aligned indexes (a clustered columnstore index
+            // fails with 35316) and puts its keys and indexes without ON there
+            options.put(SQLTableManager.OPTION_STORAGE_SOURCE, sourceTable);
+        }
         DBSEntity table = tableManager.createNewObject(monitor, context, target, null, options);
         if (!(table instanceof DBPNamedObject2 namedTable)) {
             createTables.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(sourceTable))));
@@ -1367,13 +1421,16 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * Makes an index of a table: a clustered index goes before the other indexes of the script, whose order stays.
-     * Returns the statement (a changed index's description is checked against it).
+     * Makes an index of a table: a clustered index goes before the other indexes of the script, an index made on another
+     * index ({@code DBSTableIndex.getBaseIndex}) after them; the order of the others stays. Returns the statement (a changed
+     * index's description is checked against it).
      */
     @NotNull
     private DBEPersistAction addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
         DBEPersistAction action = createIndex(tableName, sourceTable, index);
-        (SchemaComparer.isClustered(index) ? addClusteredIndexes : addIndexes).add(action);
+        List<DBEPersistAction> phase = SchemaComparer.isClustered(index) ? addClusteredIndexes
+            : index.getBaseIndex(monitor) != null ? addDependentIndexes : addIndexes;
+        phase.add(action);
         return action;
     }
 
