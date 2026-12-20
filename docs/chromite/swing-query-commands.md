@@ -554,7 +554,7 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   ([swing-sql-editor-session-ui.md](swing-sql-editor-session-ui.md) "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창").
 - **남은 것:** Ctrl+Enter(현재 문장)는 커서 줄 앞의 구분자 줄부터 문장을 찾으므로(`extractQueryAtPos`, upstream) 본문 가운데에 커서를 두면 본문 조각을 실행한다.
   Oracle 본문과 같은 동작이다. MariaDB의 이름 없는 블록(`BEGIN NOT ATOMIC … END`)은 저장 프로그램이 아니라 전처럼 나뉜다.
-  Generate SQL DDL에서 SQL Server 루틴 여러 개를 고르면 문장 사이에 `GO`가 없다(생성기 `SQLGeneratorDDL`, 이 변경 전과 같음).
+  Generate SQL DDL에서 SQL Server 개체 여러 개를 고르면 개체 사이에 `GO`가 있고 개체 글 뒤에 `;`가 없다([table-list-ddl.md](table-list-ddl.md) "배치 구분자").
 
 **확인 (2026-11-25, 이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, GCP 시험 VM):**
 
@@ -734,3 +734,4 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   기능: PostgreSQL 계열 연결의 모든 스크립트 나누기(쿼리 창 F5·Ctrl+Enter, 커서부터 실행, `@include`, 작업의 스크립트 실행, Agent 실행 도구, DDL 탭·Generate
   SQL 글의 실행), 달러 따옴표를 코드 블록으로 읽는 DuckDB·Snowflake·Vertica의 나누기, 매개변수 찾기(`DefaultSQLQueryParameterParser`)
 - 2026-12-20 "저장 루틴 DDL 글을 그대로 실행"의 SQL Server 뷰 이름 주석 항목에 뒤의 고침을 적음(작업 586, 문서만)
+- 2026-12-20 같은 절의 "남은 것"에서 여러 개체 글의 `GO` 한계를 뺌(작업 590, 문서만)

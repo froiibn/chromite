@@ -135,7 +135,8 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 2. 사용자 정의 형식: 별칭 형식(과 CLR 형식) 먼저, 그다음 테이블 형식. 테이블 형식의 열이 별칭 형식을 쓸 수 있다.
 3. 시퀀스. 테이블의 열 기본값(`DEFAULT NEXT VALUE FOR`)이 쓴다.
 4. 시노님. 서버는 시노님을 만들 때 대상을 확인하지 않으므로 대상보다 앞에 와도 된다. 뷰·루틴이 시노님을 읽을 수 있어 그 앞에 둔다.
-5. 테이블: 한 배치. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`, [table-list-ddl.md](table-list-ddl.md)).
+5. 테이블: 테이블마다 한 배치. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`이 목록의 개체 사이에 `GO`를 씀,
+   [table-list-ddl.md](table-list-ddl.md) "배치 구분자").
 6. 뷰와 루틴(함수·프로시저): 서버가 기록한 의존 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다. 뷰는 전처럼
    `generateTableListDDL`로 하나씩 쓴다. 뷰 앞에 이름 주석(`-- s.v source`)은 없다: 서버가 배치 앞의 주석까지 뷰 정의로 저장하기 때문이다
    ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버"). 테이블 배치의 이름 주석(`… definition`)은 둔다.
@@ -145,11 +146,12 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 
 - **개체마다 배치 하나.** `CREATE SCHEMA`·`VIEW`·`PROCEDURE`·`FUNCTION`·`TRIGGER`는 배치의 첫 문이어야 하고, 루틴·트리거 본문은 배치 끝까지다.
   그래서 SSMS의 스크립트 생성처럼 개체마다 `GO` 줄로 배치를 나눈다. 구분자는 방언의 배치 구분자(`SQLDialect.getBatchDelimiters`)에서 읽는다.
-  테이블은 서로 외래 키로 묶여 있고 배치 첫 문일 필요가 없어 한 배치로 둔다.
+  테이블은 배치 첫 문일 필요가 없지만, 테이블 목록을 쓰는 공용 경로가 배치 구분자가 있는 방언에서 개체마다 배치를 나누므로 테이블도 하나씩이다.
 - **개체의 글에 구분자를 붙이지 않는다.** 루틴·트리거 본문은 배치 끝까지라, 뒤에 `;`를 붙이면 서버가 그 `;`까지 본문으로 저장한다. 시퀀스와
   시노님 문만 `;`로 끝낸다.
-- **글 끝에 `GO`가 없다.** Generate SQL ▸ DDL은 `;`로 끝나지 않는 글 뒤에 `;`를 붙이므로 `GO;`가 된다. 쿼리 창으로 여는 SQL Server DDL은
-  앞에 `USE`와 `GO`, 뒤에 `GO`가 붙는다([swing-query-commands.md](swing-query-commands.md)).
+- **글 끝에 `GO`가 없다.** Generate SQL ▸ DDL은 여러 개체(스키마 여럿)를 이을 때 그 사이에 `GO`를 쓰고, 글 뒤에 `;`를 붙이지 않는다
+  ([table-list-ddl.md](table-list-ddl.md) "배치 구분자"). 쿼리 창으로 여는 SQL Server DDL은 앞에 `USE`와 `GO`, 뒤에 `GO`가 붙는다
+  ([swing-query-commands.md](swing-query-commands.md)).
 - **뷰와 루틴을 한 목록으로 정렬.** 뷰가 함수를 부르고(`v_fn`), 함수가 뷰를 읽고, 프로시저가 프로시저를 부른다. 이 스키마의 뷰·루틴 사이 의존만
   읽어(다른 스키마 개체의 행, 형식을 쓰는 행 class 6은 뺌) 깊이 우선으로 쓰이는 쪽을 먼저 둔다. 의존을 읽지 못하면 탐색기 순서로 쓰고, 그
   순서로는 실행되지 않을 수 있으므로 뷰·루틴 앞에 읽기 오류 한 줄 주석(부분 이름 `Dependencies`)을 둔다. 순환(개체를 바꾼 뒤에만 생김)은 닫히는 곳에서 끊어 개체마다 한 번 쓴다. 프로시저가 부르는 프로시저는 서버가 이름 해석을 미루므로
@@ -177,7 +179,6 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 인덱싱된 뷰의 인덱스(`CREATE UNIQUE CLUSTERED INDEX … ON 뷰`)는 뷰 DDL에도 스키마 DDL에도 없다. 그래서 그 설명도 없다(결함 589에서 확인, 고치지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
-- 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
 
 ## upstream 대비 변경점
 
@@ -229,3 +230,5 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   설명이 없음. 회귀 테스트는 실행하지 않았다
 - 2026-12-20 "설명": 일반 SQL Server 모델도 트리거·시노님·시퀀스·루틴·매개 변수·인덱스·키·외래 키·기본값 제약 조건의 설명을 읽고 DDL에 씀,
   사용자가 이름을 붙인 기본값을 `CONSTRAINT 이름 DEFAULT …`로 씀(결함 588, [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 설명")
+- 2026-12-20 테이블마다 배치를 나눔("순서" 5): 테이블 목록의 공용 경로가 개체 사이에 `GO`를 씀. 스키마 여럿의 Generate SQL ▸ DDL도 스키마 사이에 `GO`,
+  글 뒤에 `;` 없음("글 끝에 `GO`가 없다", "이 순서로 풀리지 않는 것"에서 그 한계를 뺌)(작업 590, [table-list-ddl.md](table-list-ddl.md) "배치 구분자")

@@ -799,7 +799,8 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 전과 후의 SQL Server 글(스키마 DDL, 여러 개체, 뷰 DDL 탭 셋, Agent DDL 도구)은 뷰 앞의 이름 줄과 그 뒤 빈 줄만 다르다.
 - 전과 후가 바이트까지 같다(SHA-256): PostgreSQL 17의 뷰 DDL 탭·Agent DDL 도구 글, 여러 개체 Generate SQL, 스키마 DDL(기본, Full DDL), MariaDB 11의 뷰 DDL 탭·
   Agent DDL 도구 글·여러 개체 Generate SQL.
-- 여러 개체 글은 개체 사이에 `GO`가 없어 SQL Server에서 글 전체를 F5로 실행하면 111로 실패한다(전부터 있는 한계, [mssql-schema-ddl.md](mssql-schema-ddl.md)).
+- 여러 개체 글은 개체 사이에 `GO`가 없어 SQL Server에서 글 전체를 F5로 실행하면 111로 실패했다. 작업 590에서 개체마다 배치를 나눴다
+  ([table-list-ddl.md](table-list-ddl.md) "배치 구분자").
   Ctrl+Enter(커서의 문장)는 빈 줄 앞의 이름 줄을 보내지 않아 전에도 저장되지 않았다.
 - 확인하지 않은 것: Altibase 계열(시험 VM에 Altibase 컨테이너가 없음, 코드로 판단: 방언이 `true`라 같은 길), Sybase·Babelfish·Fabric(서버 없음).
 
@@ -1511,3 +1512,4 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
 - 2026-12-20 SQL Server·Altibase 계열에서 뷰 앞의 객체 이름 줄을 쓰지 않음(`SQLDialect.isCommentBeforeCreateStored`, 작업 586,
   `chromite/task-586-no-view-name-comment`), 위 "이름 줄을 쓰지 않는 서버". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Altibase·
   ShardSphere 뷰의 DDL 탭·View DDL·Script as ▸ CREATE·Generate SQL ▸ DDL, SQL Server 스키마 DDL, Agent DDL 도구.
+- 2026-12-20 "이름 줄을 쓰지 않는 서버"의 여러 개체 글 `GO` 한계가 고쳐졌음을 적음(작업 590, [table-list-ddl.md](table-list-ddl.md) "배치 구분자")
