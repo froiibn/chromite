@@ -39,6 +39,7 @@ import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,7 @@ import java.util.Map;
  * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
  * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 루틴의 설명(MS_Description)을 정의 뒤의 배치에 씀.
  *   전에는 쓰지 않았다. 수정이 고치는 글({@link #getBody})에는 넣지 않는다 (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 그 배치에 매개변수의 설명도 씀 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, SQLServerSchema> implements DBPRefreshableObject, DBSObjectWithScript, SQLServerObject {
     private static final Log log = Log.getLog(SQLServerProcedure.class);
@@ -162,12 +164,22 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
                 this.body = SQLServerUtils.extractSource(monitor, this);
             }
         }
-        if (persisted && !CommonUtils.isEmpty(getDescription()) && getDatabase() != null
-            && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
-            // The description follows the DDL only in the returned text: the kept text is the source that Modify edits
-            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), body, List.of(
-                SQLServerUtils.getCommentStatement(getDatabase(), getDescription(), false, getContainer().getName(),
-                    getProcedureType() == DBSProcedureType.FUNCTION ? "function" : "procedure", getName(), null)));
+        if (persisted && getDatabase() != null && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            // The descriptions follow the DDL only in the returned text: the kept text is the source that Modify edits
+            String objectType = getProcedureType() == DBSProcedureType.FUNCTION ? "function" : "procedure";
+            List<String> statements = new ArrayList<>();
+            if (!CommonUtils.isEmpty(getDescription())) {
+                statements.add(SQLServerUtils.getCommentStatement(getDatabase(), getDescription(), false, getContainer().getName(),
+                    objectType, getName(), null));
+            }
+            for (SQLServerProcedureParameter parameter : CommonUtils.safeCollection(getParameters(monitor))) {
+                // A function's return value (parameter 0) has no name and no description
+                if (!CommonUtils.isEmpty(parameter.getDescription()) && !CommonUtils.isEmpty(parameter.getName())) {
+                    statements.add(SQLServerUtils.getLevelCommentStatement(getDatabase(), parameter.getDescription(), false,
+                        "schema", getContainer().getName(), objectType, getName(), "parameter", parameter.getName()));
+                }
+            }
+            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), body, statements);
         }
         return body;
     }

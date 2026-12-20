@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.mssql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -28,6 +29,10 @@ import java.sql.ResultSet;
 
 /**
  * SQLServerTableTrigger
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명 문장({@link #getDescriptionStatement}): 수준 0의 트리거, 스키마 없음 (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerDatabaseTrigger extends SQLServerTriggerBase<SQLServerDatabase> {
 
@@ -76,6 +81,12 @@ public class SQLServerDatabaseTrigger extends SQLServerTriggerBase<SQLServerData
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         return getDatabase().getTriggerCache().refreshObject(monitor, getDatabase(), this);
+    }
+
+    @NotNull
+    @Override
+    protected String getDescriptionStatement() {
+        return SQLServerUtils.getLevelCommentStatement(database, getDescription(), false, "trigger", getName());
     }
 
 }

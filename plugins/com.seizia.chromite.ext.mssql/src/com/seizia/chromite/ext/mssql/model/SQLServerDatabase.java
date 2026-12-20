@@ -75,6 +75,8 @@ import java.util.TreeSet;
 *   (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
 * - 2026-12-20 Chromite: 목록에 없는 사용자 형식 번호({@link #getDataTypeByUserTypeId})는 그 형식만 읽어 목록에 더함. 목록을 읽은 뒤 만든 형식의
 *   열·매개변수가 새로 고쳐도 번호(259)로 보였다(결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
+* - 2026-12-20 사용자 정의 형식 목록과 데이터베이스 트리거 목록이 설명(확장 속성 MS_Description)을 함께 읽음 (결함 580,
+*   docs/chromite/mssql-schema-ddl.md "설명")
 */
 public class SQLServerDatabase
     implements
@@ -510,8 +512,9 @@ public class SQLServerDatabase
                 // sys.table_types is supported only for SQL Server and Azure SQL Database, not for Azure Synapse.
                 statement = "SELECT * FROM " + SQLServerUtils.getSystemTableName(database, "types") + " ss WHERE ss.is_user_defined = 1";
             } else {
-                // The schema name of each type (SQLServerDataType.getFullyQualifiedName), from this database's catalog
-                statement = "SELECT ss.*, tt.type_table_object_id,tto.schema_id as type_table_schema_id, sch.name as schema_name\n" +
+                // The schema name of each type (SQLServerDataType.getFullyQualifiedName), from this database's catalog, and its
+                // description (the MS_Description extended property of the type, as tables and routines read theirs)
+                statement = "SELECT ss.*, tt.type_table_object_id,tto.schema_id as type_table_schema_id, sch.name as schema_name, ep.value as description\n" +
                     "FROM " + SQLServerUtils.getSystemTableName(database, "types") + " ss\n" +
                     "LEFT JOIN " + SQLServerUtils.getSystemTableName(database, "table_types") + " tt ON " +
                         "ss.name = tt.name AND ss.user_type_id = tt.user_type_id\n" +
@@ -519,6 +522,9 @@ public class SQLServerDatabase
                         "tto.object_id = tt.type_table_object_id\n" +
                     "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "schemas") + " sch ON " +
                         "sch.schema_id = ss.schema_id\n" +
+                    "LEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(database) + " ep ON " +
+                        "ep.class = " + SQLServerObjectClass.TYPE.getClassId() + " AND ep.major_id = ss.user_type_id AND ep.minor_id = 0 AND " +
+                        "ep.name = '" + SQLServerConstants.PROP_MS_DESCRIPTION + "'\n" +
                     "WHERE ss.is_user_defined = 1";
             }
             return statement;
@@ -735,9 +741,13 @@ public class SQLServerDatabase
         @Override
         public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull SQLServerDatabase database, @Nullable SQLServerDatabaseTrigger object, @Nullable String objectName) throws SQLException {
             StringBuilder sql = new StringBuilder(500);
+            // The description (the MS_Description extended property, as tables and routines read theirs)
             sql.append(
-                "SELECT t.* FROM \n")
-                .append(SQLServerUtils.getSystemTableName(database, "triggers")).append(" t");
+                "SELECT t.*,ep.value as description FROM \n")
+                .append(SQLServerUtils.getSystemTableName(database, "triggers")).append(" t")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(database))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                .append(" AND ep.major_id=t.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
             sql.append("\nWHERE t.parent_id=0");
             if (object != null || objectName != null) {
                 sql.append(" AND t.name=?");

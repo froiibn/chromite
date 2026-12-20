@@ -60,6 +60,8 @@ import java.util.stream.Stream;
  * - 2026-12-20 Chromite: an index read from the database that can't be written is a comment, and its change stops before
  *   the drop; a definition read error was only logged and the index written from the model without its filter and options,
  *   a column the column list did not have failed with an internal error (defect 516, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: with comments asked for ({@code OPTION_INCLUDE_COMMENTS}) the server's definition of an index is
+ *   followed by the statement of its description (defect 580, docs/chromite/mssql-schema-ddl.md "설명").
  */
 public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, SQLServerTableBase> {
 
@@ -137,6 +139,9 @@ public class SQLServerIndexManager extends SQLIndexManager<SQLServerTableIndex, 
                 actions.add(
                     new SQLDatabasePersistAction(ModelMessages.model_jdbc_create_new_index, indexDDL)
                 );
+                if (!CommonUtils.isEmpty(index.getDescription()) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+                    actions.add(new SQLDatabasePersistAction("Set index comment", index.getDescriptionStatement()));
+                }
                 return;
             }
         }

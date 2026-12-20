@@ -73,6 +73,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 데이터 소스 없이 방언으로 CREATE를 ALTER로 바꾸는 {@link #changeCreateToAlterDDL(SQLDialect, String)}. 일반 공급자의
  *   SQL Server 연결(jTDS)의 뷰·트리거 Modify가 쓴다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
+ * - 2026-12-20 Chromite: 수준(level)을 마음대로 받는 설명 문장 {@link #getLevelCommentStatement}. 트리거·인덱스·제약 조건·매개 변수·형식·
+ *   시노님·DB 트리거의 설명도 같은 글로 쓴다. {@link #getCommentStatement}는 그것을 부른다(글은 같다) (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerUtils {
 
@@ -362,26 +365,46 @@ public class SQLServerUtils {
         @Nullable String objectName,
         @Nullable String columnName
     ) {
+        // The levels of getLevelCommentStatement: the text is the same
+        if (objectType == null || objectName == null) {
+            return getLevelCommentStatement(database, description, commentSet, "schema", schemaName);
+        }
+        if (columnName == null) {
+            return getLevelCommentStatement(database, description, commentSet, "schema", schemaName, objectType, objectName);
+        }
+        return getLevelCommentStatement(database, description, commentSet, "schema", schemaName, objectType, objectName, "column", columnName);
+    }
+
+    /**
+     * {@link #getCommentStatement} of the item the levels name: the level types and names of {@code sp_addextendedproperty}
+     * in pairs, from level 0. Most items start with {@code 'schema', name} (a type: {@code 'type'} at level 1; an index, a
+     * constraint, a DML trigger: {@code 'index'}, {@code 'constraint'}, {@code 'trigger'} at level 2 under their table or
+     * view; a routine's parameter: {@code 'parameter'} under the routine); a database trigger is {@code 'trigger', name}
+     * at level 0.
+     */
+    @NotNull
+    public static String getLevelCommentStatement(
+        @NotNull SQLServerDatabase database,
+        @Nullable String description,
+        boolean commentSet,
+        @NotNull String... levels
+    ) {
         SQLServerDataSource dataSource = database.getDataSource();
         StringBuilder sql = new StringBuilder("EXEC ")
             .append(getSystemTableName(database, getCommentProcedureName(description, commentSet)))
             .append(" '").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
-            .append(getCommentValueArgument(dataSource, description)).append(",")
-            .append(" 'schema', ").append(SQLUtils.quoteString(dataSource, schemaName));
-        if (objectType != null && objectName != null) {
-            sql.append(",").append(" '").append(objectType).append("', ").append(SQLUtils.quoteString(dataSource, objectName));
-            if (columnName != null) {
-                sql.append(",").append(" 'column', ").append(SQLUtils.quoteString(dataSource, columnName));
-            }
+            .append(getCommentValueArgument(dataSource, description));
+        for (int i = 0; i + 1 < levels.length; i += 2) {
+            sql.append(",").append(" '").append(levels[i]).append("', ").append(SQLUtils.quoteString(dataSource, levels[i + 1]));
         }
         return sql.toString();
     }
 
     /**
-     * A view's or routine's DDL with the statements of its descriptions after it, in a batch of their own: CREATE VIEW,
-     * PROCEDURE and FUNCTION must be the only statement of their batch, and a routine's body runs to the end of it. The text
-     * stays as it is without statements, without a batch delimiter in the dialect, and when it is only comments (a
-     * definition the server does not give: no object is created, so there is nothing to describe).
+     * A view's, routine's or trigger's DDL with the statements of its descriptions after it, in a batch of their own: CREATE
+     * VIEW, PROCEDURE, FUNCTION and TRIGGER must be the only statement of their batch, and a module's body runs to the end
+     * of it. The text stays as it is without statements, without a batch delimiter in the dialect, and when it is only
+     * comments (a definition the server does not give: no object is created, so there is nothing to describe).
      */
     @NotNull
     public static String appendCommentBatch(@NotNull SQLDialect dialect, @NotNull String ddl, @NotNull List<String> statements) {
@@ -393,6 +416,27 @@ public class SQLServerUtils {
         StringBuilder sql = new StringBuilder(ddl.stripTrailing()).append("\n").append(batchDelimiters[0]).append("\n");
         for (String statement : statements) {
             sql.append(statement).append(delimiter).append("\n");
+        }
+        return sql.toString();
+    }
+
+    /**
+     * A DDL whose statement need not stand alone in its batch (CREATE TYPE, SYNONYM, INDEX) with the statements of its
+     * descriptions after it in the same batch, each ended with a semicolon. The DDL is ended with a semicolon first when it
+     * has none (an alias type's or an index's definition), so that each statement is one of its own. The text stays as it
+     * is without statements.
+     */
+    @NotNull
+    public static String appendCommentStatements(@NotNull String ddl, @NotNull List<String> statements) {
+        if (statements.isEmpty()) {
+            return ddl;
+        }
+        StringBuilder sql = new StringBuilder(ddl.stripTrailing());
+        if (sql.length() > 0 && sql.charAt(sql.length() - 1) != ';') {
+            sql.append(';');
+        }
+        for (String statement : statements) {
+            sql.append("\n").append(statement).append(";");
         }
         return sql.toString();
     }

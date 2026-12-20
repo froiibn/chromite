@@ -91,6 +91,8 @@ import java.util.Set;
 * - 2026-12-20 시퀀스 목록이 설명(확장 속성 MS_Description)을 함께 읽음. 시퀀스의 설명이 늘 비어 있었다 (결함 569, docs/chromite/mssql-schema-ddl.md)
 * - 2026-12-20 스키마 DDL이 주석을 쓰라고 하면 스키마의 설명(MS_Description)을 CREATE SCHEMA 뒤의 배치에 씀. 개체의 설명은 각 개체의 DDL이 씀
 *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
+* - 2026-12-20 트리거·인덱스·키·외래 키·시노님·매개변수 목록과 테이블 형식의 열이 설명(MS_Description)을 함께 읽음. 주석을 쓰는 스키마 DDL은
+*   루틴의 매개변수를 한 번에 읽는다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -452,6 +454,15 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             } catch (DBException e) {
                 batches.add(makeReadErrorComment(PART_ROUTINES, e));
             }
+            if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+                // Each routine's DDL writes its parameters' descriptions: read the parameters of all routines at once. A
+                // routine whose parameters this can't read reads its own and its DDL says why it can't
+                try {
+                    procedureCache.loadChildren(monitor, this, null);
+                } catch (DBException e) {
+                    log.debug("Can't read the parameters of schema " + getName(), e);
+                }
+            }
             for (SQLServerObject object : getViewsAndRoutinesInCreateOrder(monitor, views, procedures, batches)) {
                 if (monitor.isCanceled()) {
                     break;
@@ -802,11 +813,20 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             if (owner.getDataSource().supportsColumnProperty()) {
                 sql.append(", COLUMNPROPERTY(c.object_id, c.name, 'charmaxlen') as char_max_length");
             }
-            sql.append(", dc.definition as default_definition,dc.name as default_constraint_name,ep.value as description\nFROM ")
+            // A table type's column keeps its description as a type column (the type's id), not as a column of the type's object.
+            // sys.table_types is not in Azure Synapse (SQLServerDatabase's type list leaves it out there too)
+            boolean readTypeColumns = !owner.getDataSource().isSynapseDatabase();
+            sql.append(", dc.definition as default_definition,dc.name as default_constraint_name,")
+                .append(readTypeColumns ? "COALESCE(ep.value, ept.value)" : "ep.value").append(" as description\nFROM ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_columns")).append(" c")
                 .append("\nJOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" t ON t.object_id=c.object_id")
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "default_constraints")).append(" dc ON dc.parent_object_id=t.object_id AND dc.parent_column_id=c.column_id")
-                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND ep.major_id=t.object_id AND ep.minor_id=c.column_id AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND ep.major_id=t.object_id AND ep.minor_id=c.column_id AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
+            if (readTypeColumns) {
+                sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "table_types")).append(" tt ON t.type='TT' AND tt.type_table_object_id=t.object_id")
+                    .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ept ON ept.class=").append(SQLServerObjectClass.TYPE_COLUMN.getClassId()).append(" AND ept.major_id=tt.user_type_id AND ept.minor_id=c.column_id AND ept.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
+            }
+            sql
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "computed_columns")).append(" cc ON cc.object_id=t.object_id AND cc.column_id=c.column_id")
                 .append("\nWHERE ");
             if (forTable != null) {
@@ -870,8 +890,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             throws SQLException
         {
             StringBuilder sql = new StringBuilder();
-            sql.append("SELECT i.*,ic.index_column_id,ic.column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,t.name as table_name\nFROM ")
-                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "indexes")).append(" i, ")
+            // The description of each index (the MS_Description extended property, as tables and routines read theirs)
+            sql.append("SELECT i.*,ic.index_column_id,ic.column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,t.name as table_name,ep.value as description\nFROM ")
+                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "indexes")).append(" i")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.INDEX.getClassId())
+                .append(" AND ep.major_id=i.object_id AND ep.minor_id=i.index_id AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("', ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "index_columns")).append(" ic, ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" t").append("\n");
             sql.append("WHERE t.object_id = i.object_id AND ic.object_id=i.object_id AND ic.index_id=i.index_id");
@@ -985,9 +1009,13 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         SQLServerTableBase forParent) throws SQLException {
 
             StringBuilder sql = new StringBuilder(500);
+            // The description of each key (the MS_Description extended property, as tables and routines read theirs)
             sql.append(
-                "SELECT kc.*,t.name as table_name FROM \n")
-                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "key_constraints")).append(" kc,")
+                "SELECT kc.*,t.name as table_name,ep.value as description FROM \n")
+                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "key_constraints")).append(" kc")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(schema.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                .append(" AND ep.major_id=kc.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("',")
                 .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "all_objects")).append(" t\n");
             sql.append("WHERE kc.parent_object_id=t.object_id AND kc.schema_id=?");
             if (forParent != null) {
@@ -1014,7 +1042,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             // Null when the table's index list was read before the key was created: kept without its index (no columns)
             SQLServerTableIndex index = table.getIndex(session.getProgressMonitor(), indexId);
             DBSEntityConstraintType cType = "PK".equals(type) ? DBSEntityConstraintType.PRIMARY_KEY : DBSEntityConstraintType.UNIQUE_KEY;
-            return new SQLServerTableUniqueKey(table, name, null, cType, index, true);
+            return new SQLServerTableUniqueKey(table, name, JDBCUtils.safeGetString(resultSet, "description"), cType, index, true);
         }
 
         @Override
@@ -1054,10 +1082,14 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             throws SQLException
         {
             StringBuilder sql = new StringBuilder(500);
+            // The description of each foreign key (the MS_Description extended property, as tables and routines read theirs)
             sql.append("SELECT t.name as table_name,fk.name,fk.key_index_id,fk.is_disabled,fk.delete_referential_action,fk.update_referential_action," +
-                "fkc.*,tr.schema_id referenced_schema_id\nFROM ")
+                "fkc.*,tr.schema_id referenced_schema_id,ep.value as description\nFROM ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" t,")
-                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_keys")).append(" fk,")
+                .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_keys")).append(" fk")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                .append(" AND ep.major_id=fk.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("',")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "foreign_key_columns")).append(" fkc, ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "tables")).append(" tr")
                 .append("\nWHERE t.object_id = fk.parent_object_id AND fk.object_id=fkc.constraint_object_id AND tr.object_id=fk.referenced_object_id");
@@ -1090,7 +1122,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             String fkName = JDBCUtils.safeGetString(dbResult, "name");
             DBSForeignKeyModifyRule deleteRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "delete_referential_action"));
             DBSForeignKeyModifyRule updateRule = SQLServerUtils.getForeignKeyModifyRule(JDBCUtils.safeGetInt(dbResult, "update_referential_action"));
-            return new SQLServerTableForeignKey(parent, fkName, null, refConstraint, deleteRule, updateRule, true);
+            return new SQLServerTableForeignKey(parent, fkName, JDBCUtils.safeGetString(dbResult, "description"), refConstraint, deleteRule, updateRule, true);
         }
 
         @Nullable
@@ -1236,8 +1268,12 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerSchema schema) throws SQLException {
             StringBuilder sql = new StringBuilder(500);
-            sql.append("SELECT s.* FROM \n")
-                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "synonyms")).append(" s\n");
+            // The description (the MS_Description extended property, as tables and routines read theirs)
+            sql.append("SELECT s.*, ep.value AS description FROM \n")
+                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "synonyms")).append(" s\n")
+                .append("LEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(schema.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                .append(" AND ep.major_id=s.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'\n");
             sql.append("WHERE s.schema_id=?");
             sql.append("\nORDER BY s.name");
 
@@ -1252,6 +1288,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 JDBCUtils.safeGetLong(resultSet, "object_id"),
                 JDBCUtils.safeGetString(resultSet, "name"),
                 JDBCUtils.safeGetString(resultSet, "base_object_name"),
+                JDBCUtils.safeGetString(resultSet, "description"),
                 true);
         }
 
@@ -1326,9 +1363,13 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         @Override
         protected JDBCStatement prepareChildrenStatement(@NotNull JDBCSession session, @NotNull SQLServerSchema schema, SQLServerProcedure forObject) throws SQLException {
             StringBuilder sql = new StringBuilder();
-            sql.append("SELECT p.name as proc_name,pp.* FROM \n")
+            // The description of each parameter (the MS_Description extended property, as tables and routines read theirs)
+            sql.append("SELECT p.name as proc_name,pp.*,ep.value as description FROM \n")
                 .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "all_objects")).append(" p, ")
                 .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "all_parameters")).append(" pp\n")
+                .append("LEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(schema.getDatabase()))
+                .append(" ep ON ep.class=").append(SQLServerObjectClass.PARAMETER.getClassId())
+                .append(" AND ep.major_id=pp.object_id AND ep.minor_id=pp.parameter_id AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'\n")
                 .append("\nWHERE p.type IN ('P','PC','X','TF','FN','IF','FS','FT') AND p.object_id = pp.object_id AND ");
             if (forObject == null) {
                 sql.append("p.schema_id = ?");
@@ -1380,9 +1421,13 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                     .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "trigger_events")).append(" te ")
                     .append("WHERE t.object_id = te.object_id FOR XML PATH ('')), 2, 1000)");
             }
-            sql.append(" as trigger_type FROM ")
+            // The description (the MS_Description extended property, as tables and routines read theirs)
+            sql.append(" as trigger_type, ep.value as description FROM ")
                     .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "triggers")).append(" t,")
                     .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "all_objects")).append(" o")
+                    .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(schema.getDatabase()))
+                    .append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId())
+                    .append(" AND ep.major_id=o.object_id AND ep.minor_id=0 AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
                     .append("\n");
             sql.append("WHERE o.object_id=t.object_id AND o.schema_id=?");
             if (object != null || objectName != null) {

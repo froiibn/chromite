@@ -32,6 +32,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -42,6 +43,7 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +72,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: CLR 형식의 DDL을 {@code CREATE TYPE … EXTERNAL NAME 어셈블리.[클래스]}로({@code sys.assembly_types}에서 읽음). 어셈블리를
  *   읽지 못하면 그렇다는 주석. 전에는 {@code CREATE TYPE … FROM 240}(102 오류)이었다. CLR·테이블 형식은 시스템 형식에 기대지 않는다
  *   ({@link #getSystemDataType}이 null) (결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
+ * - 2026-12-20 Chromite: 사용자 정의 형식의 설명(형식의 확장 속성 {@code MS_Description})을 형식 목록과 함께 읽어 보이고({@link #getDescription}이
+ *   늘 null이었다), 주석을 쓰라는 DDL에서 {@code CREATE TYPE} 뒤에 씀. 테이블 형식은 열의 설명(형식 열의 확장 속성)도 쓴다 (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -94,6 +99,7 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     private String collationName;
     private int tableTypeId = 0;
     private int tableTypeSchemaId = 0;
+    private String description;
 
     private boolean persisted;
 
@@ -117,6 +123,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         boolean isTableType = JDBCUtils.safeGetInt(dbResult, "is_table_type") != 0;
 
         this.collationName = JDBCUtils.safeGetString(dbResult, "collation_name");
+        // Read with the user types (SQLServerDatabase's type list); system types have none
+        this.description = userType ? JDBCUtils.safeGetString(dbResult, "description") : null;
 
         if (isTableType) {
             this.tableTypeId = JDBCUtils.safeGetInt(dbResult, "type_table_object_id");
@@ -252,7 +260,38 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
             sql.append(objectDefinitionText);
         }
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            return SQLServerUtils.appendCommentStatements(sql.toString(), getCommentStatements(monitor, sql.toString()));
+        }
         return sql.toString();
+    }
+
+    /**
+     * The statements of the descriptions of the type and, for a table type, of its columns, for its DDL: CREATE TYPE need not
+     * stand alone in its batch. None when the DDL creates nothing (a CLR type whose assembly can't be read is a comment).
+     */
+    @NotNull
+    private List<String> getCommentStatements(@NotNull DBRProgressMonitor monitor, @NotNull String ddl) throws DBException {
+        List<String> statements = new ArrayList<>();
+        if (!persisted || CommonUtils.isEmpty(schemaName) || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(getDataSource().getSQLDialect(), ddl))) {
+            return statements;
+        }
+        SQLServerDatabase database = getDatabase();
+        if (!CommonUtils.isEmpty(description)) {
+            statements.add(SQLServerUtils.getLevelCommentStatement(database, description, false, "schema", schemaName, "type", name));
+        }
+        if (tableTypeId != 0) {
+            SQLServerTableType tableType = getTableType(monitor);
+            if (tableType != null) {
+                for (SQLServerTableColumn column : CommonUtils.safeCollection(tableType.getAttributes(monitor))) {
+                    if (!CommonUtils.isEmpty(column.getDescription())) {
+                        statements.add(SQLServerUtils.getLevelCommentStatement(database, column.getDescription(), false,
+                            "schema", schemaName, "type", name, "column", column.getName()));
+                    }
+                }
+            }
+        }
+        return statements;
     }
 
     /**
@@ -380,8 +419,9 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     }
 
     @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
-        return null;
+        return description;
     }
 
     @Override

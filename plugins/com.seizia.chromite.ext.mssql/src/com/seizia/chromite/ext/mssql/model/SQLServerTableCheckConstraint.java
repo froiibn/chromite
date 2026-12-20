@@ -38,6 +38,10 @@ import java.util.Map;
 
 /**
  * SQLServerTableCheckConstraint
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 검사 제약 조건 목록과 함께 읽어 Properties에 보임. 테이블 DDL이 주석을 쓰라고 하면
+ *   {@code SQLServerCheckConstraintManager}가 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableCheckConstraint extends AbstractTableConstraint<SQLServerTable, DBSTableConstraintColumn>
     implements SQLServerObject, DBPScriptObject, DBSTableCheckConstraint
@@ -47,7 +51,7 @@ public class SQLServerTableCheckConstraint extends AbstractTableConstraint<SQLSe
     private long objectId;
 
     public SQLServerTableCheckConstraint(SQLServerTable table, JDBCResultSet dbResult) {
-        super(table, JDBCUtils.safeGetString(dbResult, "name"), null, DBSEntityConstraintType.CHECK);
+        super(table, JDBCUtils.safeGetString(dbResult, "name"), JDBCUtils.safeGetString(dbResult, "description"), DBSEntityConstraintType.CHECK);
         this.objectId = JDBCUtils.safeGetLong(dbResult, "object_id");
         this.disabled = JDBCUtils.safeGetInt(dbResult, "is_disabled") != 0;
         this.definition = JDBCUtils.safeGetString(dbResult, "definition");
@@ -86,6 +90,16 @@ public class SQLServerTableCheckConstraint extends AbstractTableConstraint<SQLSe
     @Override
     public void setCheckConstraintDefinition(String expression) {
         this.definition = expression;
+    }
+
+    /**
+     * The description (the MS_Description extended property), read with the list of check constraints.
+     */
+    @Nullable
+    @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
+    public String getDescription() {
+        return super.getDescription();
     }
 
     @NotNull

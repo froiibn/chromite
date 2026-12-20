@@ -22,9 +22,11 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerSequence.getObjectDefinitionText`, `getDataType`, `SQLServerSchema.SequenceCache` | 시퀀스의 DDL `CREATE SEQUENCE …;`: 형식(`getDataType`: 별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마, 설명(확장 속성 `MS_Description`)은 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`·`sys.extended_properties`에서 함께 읽는다. 글을 쓰는 정적 메서드(`getDataTypeText`, `getCreateStatement`)는 일반 SQL Server 모델의 시퀀스도 쓴다([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 시퀀스") |
 | `ext.mssql` | `SQLServerSynonym.getObjectDefinitionText` | 시노님의 DDL `CREATE SYNONYM 스키마.이름 FOR 대상;`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
 | `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
-| `ext.mssql` | `SQLServerUtils.getCommentStatement`, `getTableCommentStatements`, `appendCommentBatch` | 설명(`MS_Description`) 문장 `EXEC DB.sys.sp_addextendedproperty 'MS_Description', N'설명', 'schema', N's', '종류', N'이름'[, 'column', N'열']`. 테이블·뷰와 그 열의 문장 목록, 뷰·루틴 정의 뒤에 그 문장들을 한 배치로 붙이는 글. 테이블 관리자와 열 관리자의 설명 저장 문장도 같은 메서드로 쓴다(글은 같다) |
-| `ext.mssql` | `SQLServerBaseTableManager.addObjectExtraActions` | 테이블 DDL의 설명(아래 "설명") |
-| `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerSequence`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴·시퀀스·스키마 DDL의 설명 |
+| `ext.mssql` | `SQLServerUtils.getLevelCommentStatement`, `getCommentStatement`, `getTableCommentStatements`, `appendCommentBatch`, `appendCommentStatements` | 설명(`MS_Description`) 문장 `EXEC DB.sys.sp_addextendedproperty 'MS_Description', N'설명', 'schema', N's', '종류', N'이름'[, '종류', N'이름']`. 수준(종류와 이름의 쌍)은 개체마다 다르다(`getLevelCommentStatement`, 아래 "설명"). 테이블·뷰와 그 열의 문장 목록, 정의 뒤에 그 문장들을 한 배치로(`appendCommentBatch`) 또는 같은 배치에(`appendCommentStatements`) 붙이는 글. 테이블 관리자와 열 관리자의 설명 저장 문장도 같은 메서드로 쓴다(글은 같다) |
+| `ext.mssql` | `SQLServerBaseTableManager.addObjectExtraActions` | 테이블 DDL의 설명: 테이블·열, `CREATE TABLE` 안에 선언한 기본 키·고유 키·외래 키(아래 "설명") |
+| `ext.mssql` | `SQLServerIndexManager`·`SQLServerCheckConstraintManager`·`SQLServerForeignKeyManager` | 따로 선 `CREATE INDEX`·`ALTER TABLE … ADD CONSTRAINT … CHECK`·`ALTER TABLE … ADD … FOREIGN KEY` 뒤의 설명 |
+| `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerTriggerBase`·`SQLServerSequence`·`SQLServerSynonym`·`SQLServerDataType`·`SQLServerTableIndex`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴(과 매개 변수)·트리거·시퀀스·시노님·형식(과 테이블 형식의 열)·인덱스·스키마 DDL의 설명 |
+| `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
 모든 개체의 글은 그 개체의 DDL(`getObjectDefinitionText`, 그 개체 DDL 탭의 글)을 그대로 쓴다.
 
@@ -80,8 +82,16 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 | 개체 | 쓰는 곳 |
 |---|---|
 | 테이블과 열 | `CREATE TABLE` 바로 뒤(외래 키 앞), 같은 배치. 테이블 설명, 그다음 열 순서 |
-| 뷰와 열, 프로시저·함수 | 정의 뒤의 배치(`GO` 줄 다음). `CREATE VIEW`·`PROCEDURE`·`FUNCTION`은 배치의 유일한 문이어야 하고 본문이 배치 끝까지이기 때문이다 |
+| 기본 키·고유 키, 테이블 DDL 안의 외래 키 | 테이블·열의 설명 다음, 같은 배치. `CREATE TABLE` 안에 선언하므로 그 뒤에만 쓸 수 있다. 수준 `'table', N't', 'constraint', N'키'` |
+| 검사 제약 조건 | 그 `ALTER TABLE … WITH NOCHECK ADD CONSTRAINT … CHECK` 바로 뒤, 같은 배치 |
+| 따로 쓴 외래 키(스키마 DDL, 여러 테이블의 DDL) | 그 `ALTER TABLE … ADD … FOREIGN KEY` 바로 뒤, 같은 배치 |
+| 인덱스 | 그 `CREATE INDEX` 바로 뒤, 같은 배치. 수준 `'table'`(또는 `'view'`)`, N't', 'index', N'인덱스'`. 인덱스 DDL 탭도 같다 |
+| 뷰와 열, 프로시저·함수와 매개 변수 | 정의 뒤의 배치(`GO` 줄 다음). `CREATE VIEW`·`PROCEDURE`·`FUNCTION`은 배치의 유일한 문이어야 하고 본문이 배치 끝까지이기 때문이다. 매개 변수는 루틴 설명 다음, 매개 변수 순서. 수준 `'procedure'`(또는 `'function'`)`, N'p', 'parameter', N'@x'` |
+| 테이블·뷰의 트리거 | 정의 뒤의 배치. 수준 `'table'`(또는 `'view'`)`, N't', 'trigger', N'tr'` |
+| 데이터베이스 트리거 | 정의 뒤의 배치. 수준은 `'trigger', N'tr'` 하나(스키마가 없다) |
 | 시퀀스 | `CREATE SEQUENCE …;` 뒤, 같은 배치 |
+| 시노님 | `CREATE SYNONYM …;` 뒤, 같은 배치. 수준 `'synonym', N's'` |
+| 사용자 정의 형식(별칭·테이블 형식) | `CREATE TYPE` 뒤, 같은 배치. 수준 `'type', N't'`. 테이블 형식의 열은 그다음 `'type', N't', 'column', N'c'`(형식 열의 확장 속성, class 8) |
 | 스키마 | 스키마 DDL의 `CREATE SCHEMA` 배치 뒤의 배치. 모든 DB에 있는 스키마(`CREATE SCHEMA`를 쓰지 않음)도 설명이 있으면 쓴다 |
 
 - **문장은 개체의 DB에서 돈다.** 프로시저 이름에 개체의 DB를 붙인다(`chr.sys.sp_addextendedproperty`). 이름과 설명은 `N'…'`로 쓰고 `'`는 두 번
@@ -93,9 +103,15 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 - **뷰·루틴의 설명은 돌려주는 글에만 붙는다.** 수정(Modify)이 고치는 글(`SQLServerView.getDDL`, 루틴 본문)은 서버가 기록한 정의 그대로다.
   정의를 읽을 수 없는(암호화, CLR) 뷰·루틴은 주석 한 줄만 나오므로 설명도 쓰지 않는다(만들어지지 않는 개체에 붙일 수 없다).
 - **설명만 쓴다.** 그 밖의 확장 속성은 전처럼 Full DDL에서만 쓴다.
+- **트리거·인덱스·형식·시노님의 설명도 돌려주는 글에만 붙는다.** 수정(Modify)이 고치는 트리거 본문, 인덱스 관리자가 쓰는 인덱스 정의는
+  서버가 기록한 글 그대로다. Schema Compare가 읽는 정의(`SchemaComparer.readDefinition`)도 주석을 청하지 않으므로 전과 같다.
+- **설명은 목록과 함께 읽는다.** 개체 목록을 읽는 질의가 `sys.extended_properties`를 붙인다(트리거·키·검사 제약 조건·외래 키·시노님·DB 트리거는
+  class 1, 매개 변수 class 2, 형식 class 6, 인덱스 class 7, 테이블 형식의 열 class 8). Properties의 Description에 보인다. 주석을 쓰는 스키마
+  DDL은 모든 루틴의 매개 변수를 한 번에 읽는다(`ProcedureCache.loadChildren`). Babelfish의 확장 속성은 class 1만 있어 나머지는 비어 있다.
 
-설명을 읽지 않는 개체는 DDL에도 설명이 없다: 트리거(`SQLServerTriggerBase.getDescription`이 null), 루틴의 매개 변수, 사용자 정의 형식,
-일반 SQL Server 모델의 시퀀스. Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
+일반 SQL Server 모델(`model/generic`, 다른 드라이버 설정으로 연 SQL Server)은 트리거·시노님·인덱스·키·외래 키·형식·매개 변수의 설명을 읽지
+않는다(트리거·시노님은 `SQLServerMetaModel`이 설명을 null로 만든다). 그 모델의 DDL에도 그 설명이 없다. 기본 제약 조건(`DEFAULT`)의 설명은
+어느 모델도 읽지 않는다. Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
 
 ## 순서
 
@@ -150,7 +166,8 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
 형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
-upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다.
+upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다. 트리거·매개 변수·형식·인덱스·키·
+외래 키·검사 제약 조건·시노님의 설명은 읽지도 않았다.
 
 ## 변경 이력
 
@@ -176,3 +193,10 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   회귀 테스트는 실행하지 않았다
 - 2026-12-20 "시퀀스·시노님의 DDL"의 Agent DDL 도구 줄을 고치고 "이 순서로 풀리지 않는 것"에서 그 한계를 뺌: 결함 564부터 도구가 Object Explorer의
   폴더에서 시퀀스·시노님을 찾는다(결함 579, 문서만)
+- 2026-12-20 "설명": 트리거(테이블·뷰·데이터베이스), 루틴의 매개 변수, 사용자 정의 형식(별칭·테이블 형식과 그 열), 인덱스, 기본 키·고유 키,
+  외래 키, 검사 제약 조건, 시노님의 설명을 목록과 함께 읽어 Properties에 보이고, 주석을 쓰는 DDL에 씀(결함 580). 설명 문장의 수준을
+  `SQLServerUtils.getLevelCommentStatement`로 모음. 정의 뒤 같은 배치에 붙일 때 정의에 `;`가 없으면 붙임(별칭 형식·인덱스).
+  확인: SQL Server 2022, 연결 기본 DB `master`, 개체는 다른 DB. 한글·따옴표 설명과 따옴표 이름의 인덱스·외래 키, 설명 없는 개체. Properties와
+  목록 탭의 Description, DDL 탭, View DDL, Generate SQL ▸ DDL(Comments 켜고 끔 × Full DDL 켜고 끔), 여러 테이블, 스키마 DDL, Agent의 DDL 도구,
+  새로 고친 뒤·다시 연결한 뒤. 스키마 DDL 글(데이터베이스 트리거 DDL을 더한 글 포함)과 외래 키를 따로 쓰는 테이블 DDL 글을 빈 DB에서 실행해
+  오류 0, 설명이 원본과 같음. 주석을 끈 글에는 설명이 없음. 트리거·프로시저의 수정 글은 전과 같음. 회귀 테스트는 실행하지 않았다

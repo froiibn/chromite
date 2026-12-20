@@ -24,6 +24,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableConstraint;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
@@ -37,6 +38,10 @@ import java.util.List;
 
 /**
  * SQLServerTableUniqueKey
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 키 목록과 함께 읽어 Properties에 보임. 테이블 DDL이 주석을 쓰라고 하면
+ *   {@code SQLServerBaseTableManager}가 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
@@ -56,6 +61,16 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
     @Property(viewable = true, order = 10)
     public SQLServerTableIndex getIndex() {
         return index;
+    }
+
+    /**
+     * The description (the MS_Description extended property), read with the list of keys.
+     */
+    @Nullable
+    @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
+    public String getDescription() {
+        return super.getDescription();
     }
 
     @Nullable
