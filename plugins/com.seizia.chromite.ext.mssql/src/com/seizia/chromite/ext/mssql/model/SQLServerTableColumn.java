@@ -35,6 +35,7 @@ import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableColumn;
 import com.seizia.chromite.model.meta.*;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
@@ -44,6 +45,7 @@ import org.jkiss.utils.Pair;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -57,6 +59,10 @@ import java.util.List;
  *   docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  * - 2026-12-19 Chromite: 계산 열, rowversion, IDENTITY는 데이터베이스가 늘 값을 만드는 열({@link #isGeneratedAlways()}): 결과 그리드에서
  *   읽기 전용 (결함 460, docs/chromite/swing-grid-editing.md "데이터베이스가 만드는 열")
+ * - 2026-12-20 Chromite: 스키마가 붙은 형식 이름({@code sales.phone})은 표의 데이터베이스에서 사용자 정의 형식을 찾고({@link #setTypeName}),
+ *   datetime2·time·datetimeoffset의 괄호 값 하나는 소수 초 자릿수(scale)로 받음({@link #setFullTypeName}). 전에는 Schema Compare가
+ *   새 열의 {@code dbo.code}를 찾지 못해 다른 형식으로 썼고 {@code datetime2(3)}을 {@code datetime2(0)}으로 썼다 (결함 548,
+ *   docs/chromite/schema-compare.md "사용자 정의 형식")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -212,6 +218,61 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     @Override
     public String getTypeName() {
         return dataType == null ? String.valueOf(userTypeId) : dataType.getTypeName();
+    }
+
+    /**
+     * A name with a schema ({@code sales.phone}, quoted or not) is a user type of the table's database. The inherited
+     * lookup asks the data source, which knows the system types only, and left the column's type unchanged, so a new
+     * column given {@code dbo.code} kept the type it had before.
+     */
+    @Override
+    public void setTypeName(@NotNull String typeName) throws DBException {
+        SQLServerDataType userType = findUserType(typeName);
+        if (userType == null) {
+            super.setTypeName(typeName);
+            return;
+        }
+        setDataType(userType);
+        setValueType(userType.getTypeID());
+    }
+
+    @Nullable
+    private SQLServerDataType findUserType(@NotNull String typeName) throws DBException {
+        SQLDialect dialect = getDataSource().getSQLDialect();
+        String[] parts = SQLUtils.splitFullIdentifier(typeName, dialect.getStructSeparator(), dialect.getIdentifierQuoteStrings());
+        if (parts.length != 2) {
+            return null;
+        }
+        for (SQLServerDataType type : getTable().getDatabase().getDataTypes(new VoidProgressMonitor())) {
+            // The type's SQL name is schema.name (the type keeps no schema object), compared without quotes
+            if (type.isUserType() && Arrays.equals(parts, SQLUtils.splitFullIdentifier(
+                type.getFullyQualifiedName(DBPEvaluationContext.DDL), dialect.getStructSeparator(), dialect.getIdentifierQuoteStrings()))) {
+                return type;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * SQL Server writes the fractional seconds of datetime2, time and datetimeoffset from the scale
+     * ({@link SQLServerDialectBase#getColumnTypeModifiers}). The inherited parse puts a single modifier into the length and
+     * the precision only, so a new column given {@code datetime2(3)} was written {@code datetime2(0)}.
+     */
+    @Override
+    public void setFullTypeName(@NotNull String fullTypeName) throws DBException {
+        super.setFullTypeName(fullTypeName);
+        int start = fullTypeName.indexOf('(');
+        int end = start == -1 ? -1 : fullTypeName.indexOf(')', start);
+        if (end == -1) {
+            return;
+        }
+        String plainTypeName = fullTypeName.substring(0, start).trim();
+        String modifier = fullTypeName.substring(start + 1, end).trim();
+        if (modifier.indexOf(',') == -1 && (SQLServerConstants.TYPE_DATETIME2.equalsIgnoreCase(plainTypeName)
+            || SQLServerConstants.TYPE_TIME.equalsIgnoreCase(plainTypeName)
+            || SQLServerConstants.TYPE_DATETIMEOFFSET.equalsIgnoreCase(plainTypeName))) {
+            setScale(CommonUtils.toInt(modifier, -1));
+        }
     }
 
     @Override
