@@ -144,7 +144,10 @@ import java.util.regex.Pattern;
  *     <li>오류는 {@code DBWorkbench.getPlatformUI().showError}({@link SwingPlatformUI})로 보여 주고 노드를 접어 다시 펼치면 다시 읽게 한다.
  *     연결 취소({@link DBInterruptedException})는 연결 서비스가 이미 알렸으므로 다시 알리지 않는다.</li>
  *     <li>새로 고침(도구 막대 단추, 오른쪽 클릭 메뉴, 트리에 초점이 있을 때 F5)은 {@code DBNNode#refreshNode} 뒤에
- *     자식을 다시 읽는다. 자식을 읽지 않은 노드(잎, 펼친 적 없는 노드)는 객체만 다시 읽고 자식은 읽지 않는다({@link #refreshNodeObject}).
+ *     자식을 다시 읽는다. 보이던 자식은 읽는 동안 그대로 두고 읽은 결과와 합친다({@link #showChildren}): 아직 있는 자식의 트리 노드를 그대로 써서
+ *     펼친 하위 노드·선택·스크롤 위치가 남고, 펼친 하위 노드는 모델이 함께 다시 읽은 자식을 보인다. 모델이 조상을 새로 고치면(폴더는 그 스키마·테이블)
+ *     그 조상 아래를 같은 방식으로 합친다. 고른 개체가 없어졌으면(삭제, 이름 바꿈) 트리에 남은 가장 가까운 부모를 고른다({@link #getGoneSelectionParent}).
+ *     자식을 읽지 않은 노드(잎, 펼친 적 없는 노드)는 객체만 다시 읽고 자식은 읽지 않는다({@link #refreshNodeObject}).
  *     연결되지 않은 연결 노드는 연결을 새로 열지 않도록 다시 그리기만 한다. F5는 SSMS처럼 초점에 따라 나뉜다:
  *     트리의 키 바인딩(초점 컴포넌트)이 메인 창 Query 메뉴의 F5(Execute, 창 전체 단축키)보다 먼저 처리되므로, 트리에서는 새로 고침, 그 밖에서는 실행이다.</li>
  *     <li>두 번 클릭({@link #openDefault}): 트리 자체의 펼치기(toggle click count)는 끄고 여기서 정한다. SQL Server 에이전트·작업 스케줄러 노드는
@@ -356,6 +359,9 @@ import java.util.regex.Pattern;
  *   (결함 513, docs/chromite/swing-frontend.md "Object Explorer 잎 노드의 새로 고침")
  * - 2026-12-20 선택한 연결을 끊거나 연결하면 속성 창이 그 속성을 한 번 다시 읽음({@link #connectionUpdated}). 노드와 객체가 그대로라 다시 읽지 않아,
  *   끊은 뒤에도 연결 시각(Connect Time)이 남았다 (결함 585, docs/chromite/swing-object-properties.md "새로 고침")
+ * - 2026-12-20 자식을 읽은 노드의 새로 고침이 펼친 하위 노드·선택·스크롤 위치를 지킴({@link #loadChildren}, {@link #showChildren}). 전에는 자식을
+ *   "Loading…"으로 바꾸고 새 트리 노드를 만들어, 폴더의 F5(모델이 스키마를 새로 고침)는 폴더를 접고 선택을 지웠고 스키마·연결·테이블의 F5는
+ *   그 아래를 모두 접었다. 없어진 개체의 선택은 부모로 옮김 (결함 621, docs/chromite/swing-frontend.md "Object Explorer 새로 고침과 펼친 상태")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -2496,15 +2502,18 @@ final class ObjectExplorerPanel extends JPanel {
     }
 
     /**
-     * Reads the children of a node in a background job.
+     * Reads the children of a node in a background job. Children the tree already shows stay in it while they are read
+     * again (Refresh, Filter): the read is merged into them ({@link #showChildren}), so that the expanded nodes below, the
+     * selection and the scroll position stay. A node not read yet shows the "Loading…" placeholder meanwhile.
      *
      * @param refresh refresh the navigator node first ({@code DBNNode#refreshNode})
      */
     private void loadChildren(@NotNull ExplorerNode node, boolean refresh) {
         DBNNode navigatorNode = (DBNNode) node.getUserObject();
         int serial = ++node.loadSerial;
+        boolean shown = node.state != LoadState.NOT_LOADED && node.allChildren != null;
         node.state = LoadState.LOADING;
-        if (refresh || node.getChildCount() != 1 || node.getFirstChild() instanceof ExplorerNode child && child.getUserObject() instanceof DBNNode) {
+        if (!shown && (refresh || node.getChildCount() != 1 || node.getFirstChild() instanceof ExplorerNode child && child.getUserObject() instanceof DBNNode)) {
             // Replace the old children by the "Loading..." placeholder; an expanded node stays expanded
             node.removeAllChildren();
             node.add(new ExplorerNode(LOADING_TEXT));
@@ -2652,14 +2661,34 @@ final class ObjectExplorerPanel extends JPanel {
             target = node;
         }
         if (target != node) {
-            node.state = LoadState.NOT_LOADED;
+            // The ancestor's read below shows this node again, with the children it shows
+            node.state = node.allChildren != null ? LoadState.LOADED : LoadState.NOT_LOADED;
             target.loadSerial++;
         }
-        // Read again: new tree nodes, the first page
-        target.shownLimit = 0;
-        setTreeChildren(target, children, false);
-        target.state = LoadState.LOADED;
-        treeModel.nodeStructureChanged(target);
+        if (target.allChildren != null) {
+            // Read again: the tree nodes of the children still there stay, with what they show, the expansion and the selection
+            replaceChildrenPreserving(target, children);
+            if (refreshed) {
+                // The model read the loaded nodes below again with the refresh (DBNDatabaseNode#refreshNode): the expanded
+                // nodes show what it has now
+                for (int i = 0; i < target.getChildCount(); i++) {
+                    if (target.getChildAt(i) instanceof ExplorerNode child && child.getUserObject() instanceof DBNNode) {
+                        reloadLoadedSubtree(child);
+                    }
+                }
+            }
+            TreePath nodePath = new TreePath(node.getPath());
+            if (target != node && node.state == LoadState.NOT_LOADED && isAttached(nodePath) && tree.isExpanded(nodePath)) {
+                // Its first read gave way to the refresh of the ancestor: expanded, it reads its children now
+                loadChildren(node, false);
+            }
+        } else {
+            // First read: new tree nodes, the first page
+            target.shownLimit = 0;
+            setTreeChildren(target, children, false);
+            target.state = LoadState.LOADED;
+            treeModel.nodeStructureChanged(target);
+        }
         // Connecting may change the node icon (connected state)
         treeModel.nodeChanged(target);
         if (refreshed) {
@@ -2697,7 +2726,22 @@ final class ObjectExplorerPanel extends JPanel {
 
     private void removeNode(@NotNull ExplorerNode node, int serial) {
         if (node.loadSerial == serial && node.getParent() != null) {
-            treeModel.removeNodeFromParent(node);
+            removeFromTree(node);
+        }
+    }
+
+    /**
+     * Takes the node of an object that is gone out of the tree. When the selection was in it and nothing else stays
+     * selected, its parent is selected instead, so that the keyboard and the Properties view stay at that place.
+     */
+    private void removeFromTree(@NotNull ExplorerNode node) {
+        TreeNode parent = node.getParent();
+        TreePath path = new TreePath(node.getPath());
+        TreePath[] selection = tree.getSelectionPaths();
+        boolean selectedInside = selection != null && Arrays.stream(selection).anyMatch(path::isDescendant);
+        treeModel.removeNodeFromParent(node);
+        if (selectedInside && tree.isSelectionEmpty() && parent instanceof ExplorerNode parentNode && parentNode != rootNode) {
+            tree.setSelectionPath(new TreePath(parentNode.getPath()));
         }
     }
 
@@ -2788,7 +2832,7 @@ final class ObjectExplorerPanel extends JPanel {
         // Not among the read children of a shown parent (a parent being read again shows the new read when it ends)
         ExplorerNode explorerNode = findExplorerNode(node);
         if (explorerNode != null && explorerNode.getParent() != null) {
-            treeModel.removeNodeFromParent(explorerNode);
+            removeFromTree(explorerNode);
         }
     }
 
@@ -2939,7 +2983,9 @@ final class ObjectExplorerPanel extends JPanel {
 
     /**
      * Shows a node's children again, keeping the tree nodes that are still there with their children, expansion and
-     * selection (a reload from the model, the quick filter, "Load more…").
+     * selection (a reload from the model or a read again from the database, the quick filter, "Load more…"). When no
+     * selected node stays because the selected object is gone, its nearest row still in the tree is selected
+     * ({@link #getGoneSelectionParent}).
      */
     private void replaceChildrenPreserving(@NotNull ExplorerNode node, @Nullable DBNNode[] children) {
         TreePath nodePath = new TreePath(node.getPath());
@@ -2968,6 +3014,11 @@ final class ObjectExplorerPanel extends JPanel {
                 List<TreePath> kept = Arrays.stream(selection).filter(this::isAttached).toList();
                 if (!kept.isEmpty()) {
                     tree.setSelectionPaths(kept.toArray(new TreePath[0]));
+                } else {
+                    TreePath parent = getGoneSelectionParent(selection[0]);
+                    if (parent != null) {
+                        tree.setSelectionPath(parent);
+                    }
                 }
             }
         } finally {
@@ -3023,6 +3074,28 @@ final class ObjectExplorerPanel extends JPanel {
         if (shown < matched.size()) {
             node.add(new ExplorerNode(new MoreItem(shown, matched.size())));
         }
+    }
+
+    /**
+     * The row that takes the selection of a node a reload removed: its nearest ancestor still in the tree, when the node
+     * left because its object is gone (dropped, renamed: no longer among the children the ancestor read). Null when the
+     * quick filter or the page hides it (its object is still there), for a placeholder or "Load more…" row, and below the
+     * invisible root (a server taken out of this window).
+     */
+    @Nullable
+    private TreePath getGoneSelectionParent(@NotNull TreePath path) {
+        TreePath child = path;
+        TreePath parent = path.getParentPath();
+        while (parent != null && !isAttached(parent)) {
+            child = parent;
+            parent = parent.getParentPath();
+        }
+        if (parent == null || !(parent.getLastPathComponent() instanceof ExplorerNode parentNode) || parentNode == rootNode
+            || !(((ExplorerNode) child.getLastPathComponent()).getUserObject() instanceof DBNNode childNode)
+            || parentNode.allChildren != null && ArrayUtils.containsRef(parentNode.allChildren, childNode)) {
+            return null;
+        }
+        return parent;
     }
 
     /**
