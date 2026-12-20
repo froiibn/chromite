@@ -44,6 +44,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-17 {@link #refreshState}: 상위 클래스가 독립 프로시저의 SYS_PROCEDURES_를 서브프로그램 이름으로 읽어, 같은 스키마에 같은 이름의
  *   무효한 독립 프로시저가 있으면 새로 고침 뒤 서브프로그램이 무효로 보였다(앱 변경 #139, docs/chromite/altibase.md "상태 다시 읽기")
+ * - 2026-12-21 {@link #loadProcedureColumns}: 상위 클래스의 {@code getParameters}(컨테이너 잠금, 읽음 표시) 안에서만 불린다. 전에는 잠금도
+ *   표시도 없어 여러 작업이 처음 함께 읽으면 행이 겹쳤다 (결함 625, docs/chromite/model-fixes.md "Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기")
  */
 public class AltibaseProcedurePackaged extends AltibaseProcedureBase {
 
@@ -78,7 +80,8 @@ public class AltibaseProcedurePackaged extends AltibaseProcedureBase {
     }
 
     /**
-     * Add procedure columns
+     * Reads the parameters of this subprogram into the list. Called by {@link #getParameters} only, under the container's lock,
+     * once, on an empty list; it marks the parameters read when this ends.
      */
     public void loadProcedureColumns(DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load procedure columns")) {

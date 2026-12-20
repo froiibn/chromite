@@ -41,8 +41,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * A CUBRID stored procedure or function (a Java stored routine).
+ *
+ * 설계: 매개변수는 탐색기 트리가 쓰는 자기 목록({@link #getParams})에 둔다. 읽기는 컨테이너 잠금 안에서 한 번만 하고, 다 읽은 뒤에야
+ * 읽었다고 표시한다({@code paramsRead}). 잠금은 {@link GenericProcedure}가 매개변수를 읽을 때와 같은 컨테이너 잠금이라 상위 클래스의
+ * {@code getParameters}가 {@link #loadProcedureColumns}를 부를 때와 잠금 순서가 하나다. 표시는 읽기 안에서 보므로 그 경로로 불려도 목록에
+ * 행을 또 붙이지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 매개변수를 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음 함께 읽으면 행이 겹치거나 채우는 중인 목록이 보였고,
+ *   상위 클래스의 {@code getParameters}가 불리면 트리의 목록에 행이 한 번 더 붙었다 (결함 625, docs/chromite/model-fixes.md
+ *   "Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기")
+ */
 public class CubridProcedure extends GenericProcedure implements DBSObjectWithScript, DBPRefreshableObject {
     private List<CubridProcedureParameter> proColumns;
+    // The parameters have been read into proColumns; read without the lock
+    private volatile boolean paramsRead;
     private DBSProcedureType procedureType;
     private String returnType;
     private String source;
@@ -120,11 +135,8 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
 
     @Nullable
     public List<CubridProcedureParameter> getParams(@NotNull DBRProgressMonitor monitor) throws DBException {
-        if (proColumns == null) {
+        if (!paramsRead) {
             loadProcedureColumns(monitor);
-            if (proColumns == null) {
-                proColumns = new ArrayList<>();
-            }
         }
         return proColumns;
     }
@@ -167,8 +179,25 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
         return DBUtils.getFullQualifiedName(getDataSource(), this);
     }
 
+    /**
+     * Reads the parameters once, under the container's lock: a thread that waited for the lock gets the whole list, and a read
+     * that failed half way leaves nothing behind.
+     */
     @Override
     public void loadProcedureColumns(@NotNull DBRProgressMonitor monitor) throws DBException {
+        synchronized (getContainer()) {
+            if (!paramsRead) {
+                proColumns = null;
+                readParams(monitor);
+                if (proColumns == null) {
+                    proColumns = new ArrayList<>();
+                }
+                paramsRead = true;
+            }
+        }
+    }
+
+    private void readParams(@NotNull DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, getDataSource(), "Read procedure parameter")) {
             String stmt = "select * from db_stored_procedure_args where sp_name = ?";
             stmt = ((CubridDataSource) getDataSource()).wrapShardQuery(stmt);

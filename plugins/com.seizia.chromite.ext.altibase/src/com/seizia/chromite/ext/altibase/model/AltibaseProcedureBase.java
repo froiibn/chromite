@@ -40,11 +40,21 @@ import com.seizia.chromite.model.struct.DBSObjectWithScript;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
 import java.util.Map;
 
+/**
+ * A standalone or packaged routine of the Altibase family.
+ *
+ * 설계: 매개변수는 {@link GenericProcedure}의 목록에 둔다. 읽기는 {@link GenericProcedure#getParameters}가 컨테이너 잠금 안에서
+ * 한 번만 하고, 다 읽은 뒤에야 읽었다고 표시한다. 이 클래스가 자기 목록을 따로 두고 잠금 없이 채우면, 다른 작업이 채우는 중인 목록을 받거나
+ * (패키지 루틴은) 함께 읽어 행이 겹치고, 중간에 실패한 읽기의 행이 그대로 남는다. 행을 {@link AltibaseProcedureParameter}로 감싸는 것은
+ * {@link #addColumn}이 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 자기 매개변수 목록과 {@code getParameters} 재정의를 지우고 상위 클래스의 목록과 잠금을 씀. 여러 작업이 처음 함께
+ *   읽으면 채우는 중인 목록이 보였고 패키지 루틴은 행이 겹쳤다 (결함 625, docs/chromite/model-fixes.md
+ *   "Altibase 계열과 CUBRID의 루틴 매개변수 동시 읽기")
+ */
 public abstract class AltibaseProcedureBase extends GenericProcedure 
 implements DBSObjectWithScript, DBPStatefulObject, DBPRefreshableObject {
 
@@ -52,7 +62,6 @@ implements DBSObjectWithScript, DBPStatefulObject, DBPRefreshableObject {
     
     protected String schemaName = null;
     protected boolean valid = false;    
-    protected List<GenericProcedureParameter> columns;
     protected DBSProcedureType procedureType;
 
     /**
@@ -68,20 +77,7 @@ implements DBSObjectWithScript, DBPStatefulObject, DBPRefreshableObject {
 
     @Override
     public void addColumn(GenericProcedureParameter column) {
-        if (this.columns == null) {
-            this.columns = new ArrayList<>();
-        }
-        this.columns.add(new AltibaseProcedureParameter(column));
-    }
-
-    @Nullable
-    @Override
-    public Collection<GenericProcedureParameter> getParameters(@NotNull DBRProgressMonitor monitor)
-            throws DBException {
-        if (columns == null) {
-            loadProcedureColumns(monitor);
-        }
-        return columns;
+        super.addColumn(new AltibaseProcedureParameter(column));
     }
 
     @Nullable
