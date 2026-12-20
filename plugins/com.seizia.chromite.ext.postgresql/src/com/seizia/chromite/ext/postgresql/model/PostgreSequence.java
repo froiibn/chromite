@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.postgresql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.postgresql.PostgreConstants;
@@ -44,8 +45,10 @@ import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -61,12 +64,17 @@ import java.util.Map;
  * DDL은 pg_dump처럼 쓴다. PostgreSQL 10부터 시퀀스에는 형식(smallint·integer·bigint)이 있고 `AS`가 없으면 bigint가 되므로 bigint가 아닐 때
  * `AS`를 쓴다. 서버의 MINVALUE·MAXVALUE·START 기본값은 그 형식과 증분의 부호로 정해지므로, 증분과 START는 늘 쓰고 MINVALUE·MAXVALUE는
  * 그 기본값일 때만 NO MINVALUE·NO MAXVALUE로 쓴다. identity 열의 옵션은 형식 없이 같은 본문({@link #getSequenceBody})을 쓴다.
+ * 열이 만들지 않는데 열이 소유한 시퀀스({@code ALTER SEQUENCE … OWNED BY}, 위처럼 serial로 읽히지 않는 열)의 소유는 시퀀스 DDL이 아니라
+ * 그 테이블의 DDL이 쓴다({@link #getSequencesOwnedBy}). 시퀀스는 그것을 기본값으로 쓰는 테이블보다 먼저 있어야 하고, 소유는 테이블이 있어야
+ * 정할 수 있기 때문이다. pg_dump도 그 테이블을 함께 덤프할 때만, 테이블 뒤에 쓴다.
  *
  * 변경 이력:
  * - 2026-12-06 identity·serial 열이 만드는 시퀀스에 그 열을 적음({@link #getIdentityOf}) (docs/chromite/schema-compare.md
  *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
  * - 2026-12-20 DDL에 `AS 형식`을 쓰고 속성 Data Type으로 보임. 음수 증분·START와 형식의 기본값이 아닌 음수 MINVALUE·MAXVALUE를 씀
  *   (docs/chromite/postgresql-schema-ddl.md, 결함 561)
+ * - 2026-12-20 열이 소유하되 만들지 않는 시퀀스를 테이블 쪽에서 읽음({@link #getSequencesOwnedBy}). 테이블 DDL이 그 소유를
+ *   {@code ALTER SEQUENCE … OWNED BY}로 써서 스키마 DDL로 다시 만들어도 소유가 남는다(docs/chromite/postgresql-schema-ddl.md, 결함 563)
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
@@ -302,6 +310,50 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
             log.warn("Error reading the column of sequence " + getName(), e);
             return null;
         }
+    }
+
+    /**
+     * The sequences a column of the table owns ({@code ALTER SEQUENCE … OWNED BY}) without making them (their
+     * {@link #getIdentityOf} is null), each with its column, in the order of the columns. The server keeps an owned sequence in
+     * its table's schema.
+     */
+    @NotNull
+    public static Map<PostgreSequence, PostgreTableColumn> getSequencesOwnedBy(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull PostgreTableBase table
+    ) throws DBException {
+        Map<Long, String> columnNames = new LinkedHashMap<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, table, "Read the sequences owned by " + table.getName())) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT d.objid, a.attname FROM pg_catalog.pg_depend d\n" +
+                    "JOIN pg_catalog.pg_class c ON c.oid = d.objid AND c.relkind = 'S'\n" +
+                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\n" +
+                    "WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass\n" +
+                    "AND d.refobjid = ? AND d.deptype = '" + DEPENDENCY_AUTO + "'\n" +
+                    "ORDER BY a.attnum, c.relname")) {
+                dbStat.setLong(1, table.getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        columnNames.put(JDBCUtils.safeGetLong(dbResult, "objid"), JDBCUtils.safeGetString(dbResult, "attname"));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, table.getDataSource());
+        }
+        Map<PostgreSequence, PostgreTableColumn> owned = new LinkedHashMap<>();
+        for (Map.Entry<Long, String> entry : columnNames.entrySet()) {
+            // A serial column makes its sequence: its ownership is in the column's type
+            if (table.getSchema().getTable(monitor, entry.getKey()) instanceof PostgreSequence sequence
+                && sequence.getIdentityOf(monitor) == null
+            ) {
+                PostgreTableColumn column = table.getAttribute(monitor, entry.getValue());
+                if (column != null) {
+                    owned.put(sequence, column);
+                }
+            }
+        }
+        return owned;
     }
 
     @Override
