@@ -184,6 +184,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * - 2026-12-20 {@link #open}의 {@code database}와 {@link #applySchema}의 스키마를 모델에서 찾지 못하면 연결의 목록(스키마는 그 데이터베이스)을
  *   한 번 새로 고친 뒤 다시 찾음({@link AgentModelLookup}). 연결한 뒤 만든 데이터베이스는 "not found"였고, 새 스키마로의 setCurrentDatabase는
  *   성공으로 답하고 스키마를 바꾸지 않았다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
+ * - 2026-12-21 {@link Runner#queryPage}의 쪽 크기를 쪽 전체(offset, nextOffset, 서버 메시지, 도구의 멤버)로 잼({@link AgentJson.Rows#page}).
+ *   전에는 행만 세어 쪽이 1 MB를 넘었고, 실행기가 끝 행을 빼도 {@code nextOffset}이 그 행을 지나갔다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  */
 public final class AgentSql {
 
@@ -1451,6 +1453,24 @@ public final class AgentSql {
             @NotNull AgentLimits limits,
             boolean objects
         ) throws SQLException {
+            return queryPage(connection, sql, offset, limits, objects, new JsonObject());
+        }
+
+        /**
+         * Executes a query and returns one page of its rows: skips {@code offset} rows, reads up to the row limit and the size
+         * limit of the whole page as written ({@link AgentJson.Rows#page}).
+         *
+         * @param members the tool's own members of the page, after its messages; they count in its size
+         */
+        @NotNull
+        public JsonObject queryPage(
+            @NotNull Connection connection,
+            @NotNull String sql,
+            int offset,
+            @NotNull AgentLimits limits,
+            boolean objects,
+            @NotNull JsonObject members
+        ) throws SQLException {
             awaitConnection();
             try (Statement statement = connection.createStatement()) {
                 statement.setMaxRows(offset + limits.maxRows() + 1);
@@ -1460,20 +1480,18 @@ public final class AgentSql {
                     for (int i = 0; i < offset && rs.next(); i++) {
                         // skip
                     }
-                    JsonObject table = AgentJson.readResultSet(rs, limits, objects);
-                    table.addProperty("offset", offset);
-                    if (table.get("hasMore").getAsBoolean()) {
-                        table.addProperty("nextOffset", offset + table.get("rowCount").getAsInt());
-                    }
+                    AgentJson.Rows rows = AgentJson.readRows(rs, limits, objects);
+                    JsonObject more = new JsonObject();
                     List<String> messages = new ArrayList<>();
                     collectWarnings(statement.getWarnings(), messages);
                     if (!messages.isEmpty()) {
                         JsonArray json = new JsonArray();
                         messages.forEach(json::add);
-                        table.add("messages", json);
+                        more.add("messages", json);
                     }
+                    members.entrySet().forEach(e -> more.add(e.getKey(), e.getValue()));
                     reads++;
-                    return table;
+                    return rows.page(offset, more);
                 } catch (Throwable e) {
                     thrown = e;
                     throw e;

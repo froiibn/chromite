@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.model.ai.tools;
 
+import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import org.jkiss.code.NotNull;
 
 import java.util.Map;
@@ -28,10 +29,12 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-21 크기 한도는 결과 집합의 표(한 쪽이면 쪽 전체)를 쓰인 그대로 잰 글자 수이고, 기본값은 실행기가 자르지 않는 도구 결과의 크기
+ *   ({@link AIToolExecutor#MAX_TOOL_RESULT_CHARS})다. 전에는 1 MB였고 행만 셌다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  *
  * @param maxRows      rows per result set
  * @param maxCellChars characters per value
- * @param maxBytes     approximate characters of the whole result
+ * @param maxBytes     characters of a result set's table as written (of a whole page: {@link AgentJson.Rows#page})
  */
 public record AgentLimits(int maxRows, int maxCellChars, int maxBytes) {
 
@@ -39,7 +42,8 @@ public record AgentLimits(int maxRows, int maxCellChars, int maxBytes) {
     public static final int MAX_ROWS = 10_000;
     public static final int DEFAULT_CELL_CHARS = 4000;
     public static final int MAX_CELL_CHARS = 100_000;
-    public static final int DEFAULT_BYTES = 1024 * 1024;
+    // A table or page within it is never cut by the executor, so its row count and next offset stay true
+    public static final int DEFAULT_BYTES = AIToolExecutor.MAX_TOOL_RESULT_CHARS;
 
     public static final String PARAM_LIMIT = "limit"; //$NON-NLS-1$
     public static final String PARAM_MAX_CELL_CHARS = "maxCellChars"; //$NON-NLS-1$

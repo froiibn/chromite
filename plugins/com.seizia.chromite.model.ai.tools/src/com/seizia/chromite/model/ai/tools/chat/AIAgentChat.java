@@ -65,6 +65,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-12-04 그 바꾸기를 지움(26.2.0): 저장된 호출은 저장된 이름·인수 그대로 보내고, 찾은 도구의 옛 ID는 어느 도구도 아니라 보내지 않는다
  *   (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-21 줄인 도구 결과의 미리 보기({@link #previewEnd})가 수·{@code true}·{@code false}·{@code null}과 두 반쪽 문자를 가르지 않음. 전에는
+ *   300자째에서 잘라 {@code 1234567890}이 온전한 값처럼 보이는 {@code 1234}가 됐다 (결함 651, docs/chromite/ai-agent.md "기록 줄이기")
  */
 public final class AIAgentChat {
 
@@ -552,13 +554,54 @@ public final class AIAgentChat {
         JsonObject preview = new JsonObject();
         preview.addProperty("shortened", "This earlier tool result was shortened to keep the request small; call the tool again if you need it in full.");
         preview.addProperty("originalChars", result.length());
-        preview.addProperty("start", result.substring(0, PREVIEW_CHARS) + "...");
+        preview.addProperty("start", result.substring(0, previewEnd(result)) + "...");
         String text = AgentJson.toText(preview);
         if (text.length() >= result.length()) {
             return 0;
         }
         shortened.put(entry, text);
         return result.length() - text.length();
+    }
+
+    /**
+     * Where the preview of a result's JSON text ends: after {@link #PREVIEW_CHARS} characters, or before them when the cut
+     * would split a number, {@code true}, {@code false} or {@code null} outside a string, or a character of two halves. The
+     * start of a cut number reads as a whole value ({@code 1234} of {@code 1234567890}), and half a character is not text.
+     */
+    private static int previewEnd(@NotNull String result) {
+        int end = PREVIEW_CHARS;
+        boolean inString = false;
+        boolean escaped = false;
+        // Start of the literal (number, true, false, null) the scan is in, or -1
+        int literal = -1;
+        for (int i = 0; i < end; i++) {
+            char c = result.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+                literal = -1;
+            } else if (isLiteralChar(c)) {
+                literal = literal < 0 ? i : literal;
+            } else {
+                literal = -1;
+            }
+        }
+        if (literal >= 0 && isLiteralChar(result.charAt(end))) {
+            end = literal;
+        }
+        return end > 0 && Character.isHighSurrogate(result.charAt(end - 1)) ? end - 1 : end;
+    }
+
+    // A character of a JSON number or of true, false, null
+    private static boolean isLiteralChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '-' || c == '+' || c == '.';
     }
 
     // What the request carries for an entry: texts, the function name and arguments of a call, its result. AIMessage sends a
