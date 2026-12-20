@@ -83,6 +83,11 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 시퀀스를 {@link SQLServerGenericSequence}로 만들고 형식·시작 값·순환·캐시를 함께 읽음. 스키마는 시퀀스의 DB의
  *   {@code sys.schemas}에서 이름으로 찾음({@link #prepareSequencesLoadStatement}). {@code SCHEMA_NAME()}은 세션의 DB에서 찾아, 연결의 기본 DB가
  *   다른 DB면 시퀀스 폴더가 비었다 (결함 569, docs/chromite/model-fixes.md "일반 SQL Server 모델의 시퀀스")
+ * - 2026-12-20 Chromite: 시노님의 스키마를 시노님의 DB의 {@code sys.schemas}에서, 트리거 목록(스키마 id가 없는 스키마)과 Sybase·SQL Server 2000의
+ *   소스의 소유자를 그 DB의 {@code sysusers}에서 이름으로 찾음. {@code SCHEMA_NAME()}·{@code USER_NAME()}은 세션의 DB에서 찾아, 연결의 기본 DB가
+ *   다른 DB면 시노님 폴더가 비었다. 스키마의 "Table triggers" 폴더가 그 스키마의 테이블 트리거만 읽음({@link #prepareTableTriggersLoadStatement}).
+ *   전에는 DB의 모든 트리거를 읽어 다른 스키마의 같은 이름 테이블의 트리거가 섞였다 (결함 576, docs/chromite/model-fixes.md
+ *   "일반 SQL Server 모델의 다른 DB 개체")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -398,25 +403,33 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     public JDBCStatement prepareTableTriggersLoadStatement(@NotNull JDBCSession session, @NotNull GenericStructContainer container, @Nullable GenericTableBase table) throws SQLException {
         String schema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), container.getCatalog().getName(), getSystemSchema());
         StringBuilder query = new StringBuilder("SELECT triggers.name as TRIGGER_NAME, triggers.*, tables.name as OWNER FROM " + schema + ".sysobjects triggers");
-        GenericSchema tableSchema = table == null ? null : table.getSchema();
+        // The triggers of the table, or of all the tables of the schema (its Table triggers folder): the cache gives each one
+        // to the container's table of that name, so triggers of another schema's table of the same name do not belong here
+        GenericSchema tableSchema = table == null ? container.getSchema() : table.getSchema();
         long schemaId = tableSchema instanceof SQLServerGenericSchema ? ((SQLServerGenericSchema) tableSchema).getSchemaId() : 0;
         query.append(",").append(schema).append(".sysobjects tables").append("\nWHERE triggers.type = 'TR' AND triggers.deltrig = tables.id\n");
-        if (table != null) {
+        if (tableSchema != null) {
             if (schemaId == 0) {
-                query.append("AND user_name(tables.uid) = ?");
+                // The owner by name in the trigger's database (USER_NAME() would read the session's)
+                query.append("AND tables.uid IN (SELECT u.uid FROM ").append(schema).append(".sysusers u WHERE u.name = ?)");
             } else {
                 query.append("AND tables.uid = ?");
             }
+        }
+        if (table != null) {
             query.append(" AND tables.name = ?");
         }
         JDBCPreparedStatement dbStat = session.prepareStatement(query.toString());
-        if (table != null) {
+        int index = 1;
+        if (tableSchema != null) {
             if (schemaId == 0) {
-                dbStat.setString(1, tableSchema.getName());
+                dbStat.setString(index++, tableSchema.getName());
             } else {
-                dbStat.setLong(1, schemaId);
+                dbStat.setLong(index++, schemaId);
             }
-            dbStat.setString(2, table.getName());
+        }
+        if (table != null) {
+            dbStat.setString(index, table.getName());
         }
         return dbStat;
     }
@@ -493,7 +506,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             if (getServerType() == ServerType.SQL_SERVER
                 && dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)) {
                 // The module's text as the dedicated driver reads it (sys.sql_modules), found by schema and name: the objects of
-                // this model have no object id. syscomments finds the schema as a user (user_name(uid)), and a schema is not one
+                // this model have no object id. The syscomments query finds the schema as a user (sysusers), and a schema is not one
                 mdQuery = "SELECT m.definition\n" +
                     "FROM " + systemSchema + ".sql_modules m\n" +
                     "JOIN " + systemSchema + ".objects o ON o.object_id = m.object_id\n" +
@@ -507,9 +520,10 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                         "JOIN sys.syssource AS s ON s.object_id = so.id\n" +
                         "WHERE user_name(so.uid)=? AND so.name=?";
                 } else {
+                    // The owner by name in the object's database (USER_NAME() would read the session's)
                     mdQuery = "SELECT sc.text\n" +
-                        "FROM " + systemSchema + ".sysobjects so, " + systemSchema + ".syscomments sc\n" +
-                        "WHERE user_name(so.uid)=? AND so.name=? and sc.id = so.id\n" +
+                        "FROM " + systemSchema + ".sysobjects so, " + systemSchema + ".syscomments sc, " + systemSchema + ".sysusers su\n" +
+                        "WHERE su.name=? AND so.name=? AND su.uid = so.uid AND sc.id = so.id\n" +
                         "ORDER BY sc.colid";
                 }
             }
@@ -707,13 +721,21 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
         return isSqlServer();
     }
 
+    /**
+     * The synonyms of the schema. The schema is matched by name in the synonym's own database: SCHEMA_NAME() reads the
+     * session's current database, so a connection whose default database is another one found no synonyms (or those of a
+     * schema with the same id), as the sequences did ({@link #prepareSequencesLoadStatement}).
+     */
     @Override
     public JDBCStatement prepareSynonymsLoadStatement(
         @NotNull JDBCSession session,
         @NotNull GenericStructContainer container
     ) throws SQLException {
+        String systemSchema = SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), container.getCatalog().getName(), getSystemSchema());
         JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT * FROM " + SQLServerUtils.getSystemSchemaFQN(container.getDataSource(), container.getCatalog().getName(), getSystemSchema()) + ".synonyms WHERE schema_name(schema_id)=?");
+            "SELECT y.* FROM " + systemSchema + ".synonyms y\n" +
+                "JOIN " + systemSchema + ".schemas s ON s.schema_id = y.schema_id\n" +
+                "WHERE s.name=?");
         dbStat.setString(1, container.getSchema().getName());
         return dbStat;
     }
