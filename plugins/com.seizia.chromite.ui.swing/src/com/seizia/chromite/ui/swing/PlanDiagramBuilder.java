@@ -24,6 +24,7 @@ import com.seizia.chromite.ext.oracle.model.plan.OraclePlanNode;
 import com.seizia.chromite.ext.postgresql.model.plan.PostgrePlanNodeBase;
 import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -73,8 +74,10 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Altibase 계열 노드의 아이콘을 연산 이름만으로 골라 모든 SCAN이 Scan, 조인은 MERGE-JOIN 말고 모두 기본 아이콘이었고,
  *   개체 줄은 연산 이름을 되풀이했다. 옵션의 읽는 방법(RANGE SCAN, RID SCAN)과 조인 방법(METHOD), TABLE·INDEX를 읽음(결함 637,
  *   docs/chromite/swing-sql-editor-plus.md "Altibase 계열 계획의 연산자 아이콘")
- * - 2026-12-21 자식 노드는 트리와 같은 목록({@link ExecutionPlanView#getChildNodes}, null 건너뜀): null 자식에서 그림 만들기가 멈췄다
+ * - 2026-12-21 자식 노드는 트리와 같은 목록(null 건너뜀): null 자식에서 그림 만들기가 멈췄다
  *   (결함 645, docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 뿌리·자식 노드 목록은 모델의 {@link DBCPlanUtils}로: 계획 보기의 같은 사본을 지움(결함 647,
+ *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  */
 final class PlanDiagramBuilder {
 
@@ -99,7 +102,7 @@ final class PlanDiagramBuilder {
         List<Item> items = new ArrayList<>();
         double batchCost = 0;
         for (ExecutionPlanView.Entry entry : entries) {
-            List<? extends DBCPlanNode> roots = entry.plan() == null ? List.of() : ExecutionPlanView.getRootNodes(entry.plan());
+            List<? extends DBCPlanNode> roots = entry.plan() == null ? List.of() : DBCPlanUtils.getRootNodes(entry.plan(), ExecutionPlanView.NODE_OPTIONS);
             if (roots.isEmpty()) {
                 items.add(new Item(entry, null, null, true));
                 continue;
@@ -163,7 +166,7 @@ final class PlanDiagramBuilder {
                     NumberFormat.getNumberInstance().format(Math.round(index.impact() * 10) / 10.0), index.toCreateStatement()));
             }
             double statementCost = node.getSubtreeCost() != null ? node.getSubtreeCost() : 0;
-            for (DBCPlanNode child : ExecutionPlanView.getChildNodes(node)) {
+            for (DBCPlanNode child : DBCPlanUtils.getChildNodes(node)) {
                 op.children.add(createOp(child, statementCost));
             }
             return op;
@@ -197,7 +200,7 @@ final class PlanDiagramBuilder {
         } else {
             op = createGenericOp(node, statementCost);
         }
-        for (DBCPlanNode child : ExecutionPlanView.getChildNodes(node)) {
+        for (DBCPlanNode child : DBCPlanUtils.getChildNodes(node)) {
             op.children.add(createOp(child, statementCost));
         }
         if (op.actualRows != null && op.estimatedRows != null) {

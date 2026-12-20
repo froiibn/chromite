@@ -2380,8 +2380,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
     - 도구 결과는 이 글과 원인의 글을 ` | `로 잇는다.
     - 계획 보기는 다 쓴 뒤에 파일을 쓰므로(결함 645) 반쯤 쓴 파일은 없다.
   - null 노드 종류(`getNodeKind()`)와 NaN 비용은 전과 같다. 파일에는 빈 종류와 NaN을 쓰고, 도구 결과에는 NaN을 쓴다.
-- 쿼리 창 계획 보기(ui.swing `ExecutionPlanView.getRootNodes`·`getChildNodes`, 결함 645)는 같은 일을 자기 코드로 한다. 이 변경은 ui.swing을 바꾸지
-  않았다(아래 "남긴 것").
+- 쿼리 창 계획 보기(ui.swing `ExecutionPlanView`·`PlanDiagramBuilder`·`PlanRawView`, 결함 645)도 같은 `DBCPlanUtils`로 노드 목록을 읽는다(결함 647).
+  노드 목록의 null 규칙은 이 한 곳에 있다.
 - 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음):
   - 계획 파일 저장: 결함 645의 가짜 계획을 쿼리 창 예상 계획 흐름(`SqlPlanExplainer.explain`, `planView::addEntry`)에 넣고 원본 보기의 다른 이름으로
     저장을 계획 파일로 했다.
@@ -2486,8 +2486,6 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다, 결함 620).
 - 일반 SQL Server 모델의 Pages 속성(`SQLServerGenericTable.getPages`)은 통계를 스스로 읽지 않는다(진행 모니터를 받지 않는 getter). Table size나
   Row Count(속성 순서 3, 4, Pages는 5)가 먼저 읽힌 뒤에야 값이 있다(Sybase도 전부터 같다, 코드로 봄, 결함 623).
-- 쿼리 창 계획 보기(ui.swing)의 `ExecutionPlanView.getRootNodes`·`getChildNodes`는 모델의 `DBCPlanUtils`와 같은 일을 한다. 그 둘이 `DBCPlanUtils`를
-  부르면 노드 목록 규칙이 한 곳에 모인다. 결함 646의 범위(모델 묶음)에 ui.swing이 없어 바꾸지 않았다.
 
 ## 변경 이력
 
@@ -2737,3 +2735,5 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   (전: null 자식·뿌리가 있는 계획의 저장은 "Unexpected error", 도구 결과는 NPE의 JVM 글). PostgreSQL 17과 SQL Server 2022 계획으로 확인. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 계획 파일 저장(PostgreSQL, Oracle, MySQL·MariaDB, Altibase, Exasol, OceanBase, Ocient 계획기), Agent·MCP의
   `explainQuery`·`comparePlans`(드라이버 계획기를 쓰는 DB)
+- 2026-12-21 "계획 파일 쓰기와 Agent 실행 계획의 null 노드": 쿼리 창 계획 보기도 `DBCPlanUtils`를 써 "남긴 것"의 항목을 지움(결함 647, 문서만,
+  코드는 ui.swing, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "보이지 못하는 계획")

@@ -30,6 +30,7 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNodeKind;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerSerializable;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
@@ -54,7 +55,6 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -84,7 +84,8 @@ import java.util.Set;
  *
  * 보이지 못하는 계획: 세 보기는 EDT에서 계획기의 노드를 읽는다(노드 목록, 이름, 종류, 속성, 비용). 노드의 게터가 예외를 던지거나 모델이 약속한
  * 값이 null이면 {@link #addEntry}는 그 문장을 계획기가 실패한 문장과 같이 오류({@link ErrorText})로 보인다. 예외가 EDT로 나가면 보기가 반쯤 만들어진
- * 채 멈추고 탭이 비어 오류는 로그에만 남았다. 노드 목록의 null은 노드가 없는 것으로 보고 건너뛴다({@link #getRootNodes}, {@link #getChildNodes}).
+ * 채 멈추고 탭이 비어 오류는 로그에만 남았다. 노드 목록의 null은 노드가 없는 것으로 보고 건너뛴다(모델의 {@link DBCPlanUtils}: 계획 파일 쓰기, Agent의 실행 계획 도구와
+ * 같은 규칙).
  * 노드를 골랐을 때만 읽는 값(설명, 속성 목록)을 읽지 못하면 상세 표가 읽은 값 다음에 Error 행을 보인다.
  *
  * 트리 보기 설계: SWT 편집기의 계획 보기({@code ExplainPlanViewer}의 단순 보기 {@code PlanNodesTree}, {@code SQLPlanTreeViewer})를 옮겼다.
@@ -122,6 +123,8 @@ import java.util.Set;
  * - 2026-12-21 읽지 못하는 노드가 있는 계획은 문장 줄의 오류로, 노드 목록의 null은 건너뜀, 상세 표가 읽지 못한 노드 값에 Error 행, {@link #clear}가
  *   속성 열을 표에서도 지움(속성 열이 없는 계획이 앞 계획의 열을 읽다 멈췄다): 전에는 EDT 예외로 계획 탭이 비었다 (결함 645,
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 세 보기의 노드 목록은 모델의 {@link DBCPlanUtils}로({@link #NODE_OPTIONS}): 결함 646이 같은 null 건너뛰기를 모델에 두어 이 클래스의
+ *   사본을 지움(결함 647, docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  */
 final class ExecutionPlanView {
 
@@ -133,6 +136,12 @@ final class ExecutionPlanView {
     static final String PREF_VIEW = "plan.view"; //$NON-NLS-1$
     private static final String CARD_SPLIT = "split"; //$NON-NLS-1$
     private static final String CARD_RAW = "raw"; //$NON-NLS-1$
+
+    /**
+     * Options of the root nodes all three views show ({@link DBCPlanUtils#getRootNodes}): the server's own node
+     * structure, as the SWT plan tree has it.
+     */
+    static final Map<String, Object> NODE_OPTIONS = Collections.singletonMap(DBCPlan.OPTION_KEEP_ORIGINAL, true);
 
     /**
      * The views of the plan tab, in the order of the switch.
@@ -620,7 +629,7 @@ final class ExecutionPlanView {
         long statements = failed;
         for (Entry entry : entries) {
             if (entry.plan() != null) {
-                statements += Math.max(1, getRootNodes(entry.plan()).size());
+                statements += Math.max(1, DBCPlanUtils.getRootNodes(entry.plan(), NODE_OPTIONS).size());
             }
         }
         String text = NLS.bind(actual
@@ -639,7 +648,7 @@ final class ExecutionPlanView {
         Map<Class<?>, Boolean> classes = new LinkedHashMap<>();
         for (Entry entry : entries) {
             if (entry.plan() != null) {
-                for (DBCPlanNode node : getRootNodes(entry.plan())) {
+                for (DBCPlanNode node : DBCPlanUtils.getRootNodes(entry.plan(), NODE_OPTIONS)) {
                     collectClasses(node, classes);
                 }
             }
@@ -661,7 +670,7 @@ final class ExecutionPlanView {
 
     private static void collectClasses(@NotNull DBCPlanNode node, @NotNull Map<Class<?>, Boolean> classes) {
         classes.putIfAbsent(node.getClass(), Boolean.TRUE);
-        for (DBCPlanNode child : getChildNodes(node)) {
+        for (DBCPlanNode child : DBCPlanUtils.getChildNodes(node)) {
             collectClasses(child, classes);
         }
     }
@@ -693,35 +702,6 @@ final class ExecutionPlanView {
         }
     }
 
-    /**
-     * The root nodes of a plan, as all three views show them. A null in the list is no node: the model does not rule
-     * nulls out of its node lists, and one null must not hide the rest of the plan ({@link #getChildNodes} likewise).
-     */
-    @NotNull
-    static List<DBCPlanNode> getRootNodes(@NotNull DBCPlan plan) {
-        // Keep the server's own node structure, as the SWT plan tree does
-        return withoutNulls(plan.getPlanNodes(Collections.singletonMap(DBCPlan.OPTION_KEEP_ORIGINAL, true)));
-    }
-
-    /**
-     * The children of a plan node, as all three views show them: none when the node has no list, without nulls.
-     */
-    @NotNull
-    static List<DBCPlanNode> getChildNodes(@NotNull DBCPlanNode node) {
-        return withoutNulls(CommonUtils.safeCollection(node.getNested()));
-    }
-
-    @NotNull
-    private static List<DBCPlanNode> withoutNulls(@NotNull Collection<? extends DBCPlanNode> nodes) {
-        List<DBCPlanNode> result = new ArrayList<>(nodes.size());
-        for (DBCPlanNode node : nodes) {
-            if (node != null) {
-                result.add(node);
-            }
-        }
-        return result;
-    }
-
     //////////////////////////////////////////////////////////
     // Tree rows
 
@@ -746,7 +726,7 @@ final class ExecutionPlanView {
         rows.clear();
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
-            List<? extends DBCPlanNode> roots = entry.plan() == null ? List.of() : getRootNodes(entry.plan());
+            List<? extends DBCPlanNode> roots = entry.plan() == null ? List.of() : DBCPlanUtils.getRootNodes(entry.plan(), NODE_OPTIONS);
             rows.add(new Row(entry, 0, !roots.isEmpty(), i + 1));
             if (!collapsed.contains(entry)) {
                 for (DBCPlanNode root : roots) {
@@ -759,7 +739,7 @@ final class ExecutionPlanView {
     }
 
     private void addNodeRows(@NotNull DBCPlanNode node, int depth) {
-        List<DBCPlanNode> nested = getChildNodes(node);
+        List<DBCPlanNode> nested = DBCPlanUtils.getChildNodes(node);
         boolean expandable = !nested.isEmpty();
         rows.add(new Row(node, depth, expandable, 0));
         if (expandable && !collapsed.contains(node)) {
