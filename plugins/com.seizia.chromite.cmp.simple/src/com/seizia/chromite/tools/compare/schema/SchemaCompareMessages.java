@@ -37,6 +37,8 @@ import org.eclipse.osgi.util.NLS;
  *   (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
  * - 2026-12-20 {@code script_view_recreated_table}, {@code script_view_recreated_columns}: 바뀐 뷰를 그 자리에서 바꾸지 못해 지우고 다시
  *   만들 때 대상이 그 뷰에 둔 것을 잃는다는 주석 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-20 {@code script_view_indexes_recreated}, {@code script_view_index_needs_clustered}: 뷰의 클러스터형 인덱스를 지우면 다른 인덱스도
+ *   지워져 다시 만든다는 주석과, 클러스터형 인덱스가 없어 인덱스를 만들지 않는다는 주석 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -58,6 +60,8 @@ public class SchemaCompareMessages extends NLS {
     public static String script_type_not_found_object;
     public static String script_view_recreated_table;
     public static String script_view_recreated_columns;
+    public static String script_view_indexes_recreated;
+    public static String script_view_index_needs_clustered;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);

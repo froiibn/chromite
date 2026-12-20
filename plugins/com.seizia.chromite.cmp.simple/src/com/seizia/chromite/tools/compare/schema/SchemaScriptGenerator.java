@@ -50,6 +50,7 @@ import com.seizia.chromite.model.struct.DBSTypedObjectExt2;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt3;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
@@ -126,6 +127,10 @@ import java.util.regex.Pattern;
  *     DDL이 뒤에 인덱스를 쓰는 뷰({@link DBPScriptObject#OPTION_SKIP_INDEXES}를 받는 뷰: SQL Server 인덱스된 뷰)는 그 DDL 원본으로
  *     만든다. 뷰를 지우면 인덱스도 지워지므로 원본의 인덱스를 뷰 뒤에 다시 쓴다. DB마다의 코드 없이 드라이버가 알린다.
  *     다른 종류 DB로는 옮길 수 없다는 주석을 남긴다.</li>
+ *     <li>정의가 같고 인덱스만 다른 뷰({@code DBSView.getViewIndexes}, 비교의 INDEX 자식)는 뷰를 두고 바뀐 인덱스만 지우고 만든다
+ *     ({@link #changeViewIndexes}). 클러스터형 인덱스가 있는 뷰는 SQL Server 규칙을 따른다: 클러스터형 인덱스가 먼저 있어야 다른 인덱스를
+ *     만들고, 그것을 지우면 다른 인덱스도 지워지며, 뷰에 하나뿐이다. 그래서 대상의 클러스터형 인덱스를 지우면 남을 다른 인덱스를 먼저 지우고
+ *     새 클러스터형 인덱스 뒤에 다시 만든다(바뀌지 않는 것은 대상의 정의로).</li>
  *     <li>키의 {@code CONSTRAINT <이름>}은 같은 종류 DB에서, 원본 테이블의 DDL(View DDL과 같은 정의)이 그 이름으로 키를 선언할 때만 쓴다
  *     ({@code CONSTRAINT <이름>}, MySQL의 {@code UNIQUE KEY <이름>}).
  *     카탈로그가 알려 주는 이름이 늘 되돌려 줄 수 있는 이름은 아니다: MySQL 계열은 모든 기본 키를 {@code PRIMARY}라고 알려 주지만
@@ -175,6 +180,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 뷰 아래의 테이블을 바꿀 수 있는 방언({@code SQLDialect.isTableChangeUnderViewAllowed}, Oracle)에서는 스크립트가 읽는 테이블을
  *   바꾸는 뷰도 그 자리에서 바꿈. 전에는 Oracle에서도 지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다
  *   (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-20 정의가 같은 뷰의 바뀐 인덱스만 지우고 만듦({@link #changeViewIndexes}). 전에는 뷰의 인덱스를 비교하지 않아 인덱스만 다른
+ *   SQL Server 인덱스된 뷰가 스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  */
 public final class SchemaScriptGenerator {
 
@@ -405,6 +412,11 @@ public final class SchemaScriptGenerator {
                     addItem(child);
                 }
             }
+            return;
+        }
+        // A view with children has the same definition and only its indexes differ (SchemaComparer.compareView)
+        if (item.getKind() == SchemaCompareItem.Kind.VIEW && !item.getChildren().isEmpty()) {
+            changeViewIndexes(item);
             return;
         }
         DBSObject source = requireSource(item);
@@ -1204,6 +1216,87 @@ public final class SchemaScriptGenerator {
             + DBUtils.getQuotedIdentifier(targetDataSource, names.getTargetName(index.getName()))
             + " ON " + tableName + " (" + String.join(", ", parts) + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         return new SQLDatabasePersistAction("Create index", sql); //$NON-NLS-1$
+    }
+
+    /**
+     * The selected index children of a view whose definition is the same: the view stays, and only the changed indexes are
+     * dropped (the target's) and made (the source's, as {@link #createIndex} makes a table's). In a view with a clustered
+     * index (SQL Server) the clustered index carries the others: they are made only after it, dropping it drops them, and
+     * a view has one. So the source's clustered index replaces the target's, and when the target's is dropped the other
+     * indexes that stay are dropped first and made again after the new clustered index from the target's own definition
+     * (a comment says so). An index left without a clustered index to stand on gets a comment instead of its statement.
+     */
+    private void changeViewIndexes(@NotNull SchemaCompareItem item) throws DBException {
+        List<DBSTableIndex> targetIndexes = SchemaComparer.getViewIndexes(monitor, requireTarget(item));
+        boolean clusteredView = targetIndexes.stream().anyMatch(SchemaScriptGenerator::isClustered)
+            || SchemaComparer.getViewIndexes(monitor, requireSource(item)).stream().anyMatch(SchemaScriptGenerator::isClustered);
+        Map<DBSObject, SchemaCompareItem> childByTarget = new IdentityHashMap<>();
+        // The source's indexes to make, each with its child (the clustered one first)
+        List<SchemaCompareItem> created = new ArrayList<>();
+        for (SchemaCompareItem child : item.getChildren()) {
+            if (child.getTarget() != null) {
+                childByTarget.put(child.getTarget(), child);
+            }
+            if (child.isSelected() && child.getStatus() != SchemaCompareItem.Status.ONLY_IN_TARGET) {
+                created.add(child);
+            }
+        }
+        created.sort((a, b) -> Boolean.compare(!isClustered((DBSTableIndex) requireSource(a)), !isClustered((DBSTableIndex) requireSource(b))));
+        boolean clusteredCreated = !created.isEmpty() && isClustered((DBSTableIndex) requireSource(created.get(0)));
+        List<DBSTableIndex> dropped = new ArrayList<>();
+        List<DBSTableIndex> kept = new ArrayList<>();
+        for (DBSTableIndex index : targetIndexes) {
+            SchemaCompareItem child = childByTarget.get(index);
+            // A view has one clustered index: the source's replaces the target's
+            if (child != null && child.isSelected() || clusteredView && clusteredCreated && isClustered(index)) {
+                dropped.add(index);
+            } else {
+                kept.add(index);
+            }
+        }
+        DBSTableIndex droppedClustered = clusteredView ? dropped.stream().filter(SchemaScriptGenerator::isClustered).findFirst().orElse(null) : null;
+        boolean hasClustered = !clusteredView || clusteredCreated || droppedClustered == null && kept.stream().anyMatch(SchemaScriptGenerator::isClustered);
+        String viewName = getFullName(requireTarget(item));
+        // Dropping the clustered index drops the others: those that stay are dropped first and made again after it from
+        // their own definitions, read before the drops change the model
+        List<DBSTableIndex> recreated = droppedClustered == null ? List.of() : kept;
+        List<DBEPersistAction> recreateActions = new ArrayList<>();
+        for (DBSTableIndex index : recreated) {
+            String definition = hasClustered ? SchemaComparer.readDefinition(monitor, index) : null;
+            if (!hasClustered) {
+                recreateActions.add(comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
+            } else if (definition != null && definition.regionMatches(true, 0, "CREATE", 0, 6)) { //$NON-NLS-1$
+                // The target's own index: no source names to map
+                recreateActions.add(new SQLDatabasePersistAction("Create index", definition)); //$NON-NLS-1$
+            } else {
+                recreateActions.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(index))));
+            }
+        }
+        if (!recreated.isEmpty() && hasClustered) {
+            dropIndexes.add(comment(NLS.bind(SchemaCompareMessages.script_view_indexes_recreated, viewName, droppedClustered.getName())));
+        }
+        for (DBSTableIndex index : recreated) {
+            drop(SchemaCompareItem.Kind.INDEX, index);
+        }
+        for (DBSTableIndex index : dropped) {
+            if (index != droppedClustered) {
+                drop(SchemaCompareItem.Kind.INDEX, index);
+            }
+        }
+        if (droppedClustered != null) {
+            drop(SchemaCompareItem.Kind.INDEX, droppedClustered);
+        }
+        for (SchemaCompareItem child : created) {
+            DBSTableIndex index = (DBSTableIndex) requireSource(child);
+            addIndexes.add(hasClustered || isClustered(index)
+                ? createIndex(getTargetTableName(child), getSourceTable(child), index)
+                : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
+        }
+        addIndexes.addAll(recreateActions);
+    }
+
+    private static boolean isClustered(@NotNull DBSTableIndex index) {
+        return index.getIndexType() != null && DBSIndexType.CLUSTERED.getId().equals(index.getIndexType().getId());
     }
 
     //////////////////////////////////////////////////////////

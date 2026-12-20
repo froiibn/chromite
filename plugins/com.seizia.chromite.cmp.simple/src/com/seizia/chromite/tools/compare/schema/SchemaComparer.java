@@ -125,6 +125,10 @@ import java.util.regex.Pattern;
  *     양쪽 글에서 대상 스키마·DB 한정자를 걷어 낸 뒤 공백을 하나로 모아 비교한다. 정의를 읽는 세션의 현재 DB에 따라 한정자가 붙기도
  *     빠지기도 하기 때문이다(MySQL {@code SHOW CREATE VIEW}). 다른 종류 DB 사이에서는 문법이 달라 비교하지 않고 "비교 안 함" 개수로 센다.
  *     PostgreSQL 같은 서버는 정의를 정규화해 돌려주므로 서버 버전이 다르면 같은 뷰도 다르게 보일 수 있다.</li>
+ *     <li>뷰의 인덱스: 정의와 따로 만들고 지우는 인덱스를 알리는 뷰({@link DBSView#getViewIndexes}: SQL Server 인덱스된 뷰)는 정의가 같을 때
+ *     그 인덱스를 테이블의 인덱스처럼 자식 항목(INDEX)으로 비교한다. 짝은 이름으로만 짓고(뷰의 인덱스 이름은 사용자가 붙이고 쿼리의 인덱스
+ *     힌트가 이름을 쓴다), UNIQUE·열과 순서에 더해 인덱스 종류(클러스터형)도 비교한다. 정의가 다르면 스크립트가 뷰를 바꾸며 원본의 인덱스를
+ *     모두 다시 쓰므로 인덱스를 자식으로 더하지 않는다(뷰 항목의 선택이 자식에서 정해져 정의 차이가 빠질 수 있다).</li>
  *     <li>시퀀스(같은 종류 DB): 증가값·최솟값·최댓값은 {@link DBSSequence}로 값과 함께, 그 밖의 옵션(캐시, 순환, 순서, Oracle
  *     {@code KEEP}·{@code SCALE}·{@code SESSION} 등)은 드라이버가 저장된 시퀀스에서 바꿀 수 있게 한 속성({@code updatable},
  *     {@link #getChangedSequenceOptions})으로 비교해 "정의 다름" 하나로 알린다(어느 절인지는 아래 DDL 비교가 보인다). 정의 글을 비교하지 않는
@@ -163,6 +167,8 @@ import java.util.regex.Pattern;
  *   (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
  * - 2026-12-20 {@link #readDefinition(DBRProgressMonitor, DBSObject, Map)}: DDL 옵션을 받는 읽기. 스크립트가 인덱스를 뒤에 쓰는 뷰를
  *   그 DDL 원본으로 만든다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
+ * - 2026-12-20 정의가 같은 뷰의 인덱스({@link DBSView#getViewIndexes})를 비교함. 전에는 인덱스만 다른 SQL Server 인덱스된 뷰가 같다고 나와
+ *   스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  */
 public final class SchemaComparer {
 
@@ -501,6 +507,7 @@ public final class SchemaComparer {
                 compareTable(item, (DBSEntity) sourceObject, (DBSEntity) targetObject);
             }
             case SEQUENCE -> compareSequence(item, (DBSSequence) sourceObject, (DBSSequence) targetObject);
+            case VIEW -> compareView(item, sourceObject, targetObject);
             default -> compareDefinition(item, sourceObject, targetObject);
         }
         if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
@@ -513,20 +520,54 @@ public final class SchemaComparer {
      * Views, routines and triggers: their source text, between the same database type only.
      */
     private void compareDefinition(@NotNull SchemaCompareItem item, @NotNull DBSObject sourceObject, @NotNull DBSObject targetObject) throws DBException {
-        if (!sameDialect) {
+        Boolean same = isSameDefinition(sourceObject, targetObject);
+        if (same == null) {
             notCompared++;
-            return;
+        } else if (same) {
+            identical++;
+        } else {
+            item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
+        }
+    }
+
+    /**
+     * Whether the two objects have the same source text (the source's schema names mapped, the target's qualifiers aside);
+     * null when it is not compared: different database types, or a side without a definition.
+     */
+    @Nullable
+    private Boolean isSameDefinition(@NotNull DBSObject sourceObject, @NotNull DBSObject targetObject) throws DBException {
+        if (!sameDialect) {
+            return null;
         }
         String sourceText = readDefinition(monitor, sourceObject);
         String targetText = readDefinition(monitor, targetObject);
         if (sourceText == null || targetText == null) {
+            return null;
+        }
+        return normalizeDefinition(nameMapper.unqualify(nameMapper.remap(sourceText))).equals(normalizeDefinition(nameMapper.unqualify(targetText)));
+    }
+
+    /**
+     * A view: its definition, and when that is the same, the indexes it makes apart from it ({@link DBSView#getViewIndexes},
+     * SQL Server indexed views) as INDEX children, as a table's. A view whose definition differs gets no index children: the
+     * script replaces it and writes all the source's indexes after it (ALTER VIEW drops them), and its selection would follow
+     * its children.
+     */
+    private void compareView(@NotNull SchemaCompareItem item, @NotNull DBSObject sourceView, @NotNull DBSObject targetView) throws DBException {
+        Boolean same = isSameDefinition(sourceView, targetView);
+        if (same == null) {
             notCompared++;
             return;
         }
-        if (normalizeDefinition(nameMapper.unqualify(nameMapper.remap(sourceText))).equals(normalizeDefinition(nameMapper.unqualify(targetText)))) {
-            identical++;
-        } else {
+        if (!same) {
             item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
+            return;
+        }
+        // The names a user gave them, which index hints use: matched by name only, so a renamed index is a difference
+        compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView),
+            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)), true);
+        if (item.getChildren().isEmpty()) {
+            identical++;
         }
     }
 
@@ -1275,6 +1316,23 @@ public final class SchemaComparer {
     }
 
     /**
+     * The indexes a view makes apart from its definition ({@link DBSView#getViewIndexes}), without hidden ones; empty for
+     * other objects and views.
+     */
+    @NotNull
+    static List<DBSTableIndex> getViewIndexes(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject view) throws DBException {
+        List<DBSTableIndex> indexes = new ArrayList<>();
+        if (view instanceof DBSView dbsView) {
+            for (DBSTableIndex index : dbsView.getViewIndexes(monitor)) {
+                if (!DBUtils.isHiddenObject(index)) {
+                    indexes.add(index);
+                }
+            }
+        }
+        return indexes;
+    }
+
+    /**
      * Index columns in order, a descending one with " DESC".
      */
     @NotNull
@@ -1305,8 +1363,22 @@ public final class SchemaComparer {
         @NotNull DBSTable sourceRdb,
         @NotNull DBSTable targetRdb
     ) throws DBException {
-        List<Pair<DBSTableIndex>> pairs = match(getIndexes(monitor, sourceTable, sourceRdb), getIndexes(monitor, targetTable, targetRdb),
-            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), this::getIndexSignature));
+        compareIndexes(item, getIndexes(monitor, sourceTable, sourceRdb), getIndexes(monitor, targetTable, targetRdb),
+            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT), this::getIndexSignature), false);
+    }
+
+    /**
+     * Index children of a table or view: indexes paired by the keys, then their uniqueness, columns and order, and with
+     * {@code compareType} their kind (clustered or not: a view's indexes, where the clustered one carries the others).
+     */
+    private void compareIndexes(
+        @NotNull SchemaCompareItem item,
+        @NotNull List<DBSTableIndex> sourceIndexes,
+        @NotNull List<DBSTableIndex> targetIndexes,
+        @NotNull List<Function<DBSTableIndex, String>> keys,
+        boolean compareType
+    ) throws DBException {
+        List<Pair<DBSTableIndex>> pairs = match(sourceIndexes, targetIndexes, keys);
         for (Pair<DBSTableIndex> pair : pairs) {
             DBSTableIndex sourceIndex = pair.source();
             DBSTableIndex targetIndex = pair.target();
@@ -1325,6 +1397,9 @@ public final class SchemaComparer {
             if (sourceIndex.isUnique() != targetIndex.isUnique()) {
                 child.addDifference(SchemaCompareItem.Property.UNIQUE, String.valueOf(sourceIndex.isUnique()), String.valueOf(targetIndex.isUnique()));
             }
+            if (compareType && !Objects.equals(getIndexTypeId(sourceIndex), getIndexTypeId(targetIndex))) {
+                child.addDifference(SchemaCompareItem.Property.TYPE, getIndexTypeName(sourceIndex), getIndexTypeName(targetIndex));
+            }
             String sourceColumns = String.join(", ", getIndexColumns(monitor, sourceIndex)); //$NON-NLS-1$
             String targetColumns = String.join(", ", getIndexColumns(monitor, targetIndex)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
@@ -1334,6 +1409,16 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    @Nullable
+    private static String getIndexTypeId(@NotNull DBSTableIndex index) {
+        return index.getIndexType() == null ? null : index.getIndexType().getId();
+    }
+
+    @Nullable
+    private static String getIndexTypeName(@NotNull DBSTableIndex index) {
+        return index.getIndexType() == null ? null : index.getIndexType().getName();
     }
 
     private void compareTriggers(@NotNull SchemaCompareItem item, @NotNull DBSTable sourceTable, @NotNull DBSTable targetTable) throws DBException {

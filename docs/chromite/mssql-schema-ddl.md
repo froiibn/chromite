@@ -238,6 +238,7 @@ GO
 ```
 
 - **인덱스의 글은 뷰의 DDL과 같다.** `SQLServerView.getIndexActions`가 인덱스마다 한 동작을 만들고, 뷰의 DDL("인덱스된 뷰")과 수정 글이 함께 쓴다.
+  인덱스 목록은 `SQLServerView.getViewIndexes`(스키마의 인덱스 캐시)이고 Schema Compare도 그것으로 뷰의 인덱스를 비교한다([schema-compare.md](schema-compare.md) "뷰의 인덱스").
   클러스터형 인덱스가 먼저이고, 인덱스의 설명은 늘 쓴다(`ALTER VIEW`가 함께 지우므로). 읽지 못한 인덱스는 그 자리에 읽기 오류 한 줄 주석이다.
   쿼리 창 글에서는 인덱스마다 한 배치다.
 - **지금 서버의 인덱스.** 글을 만들 때 뷰의 인덱스를 서버에서 다시 읽는다. 목록을 읽은 뒤 다른 곳에서 더한 인덱스도 `ALTER VIEW`가 지우기 때문이다.
@@ -460,3 +461,5 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   고치기 전에는 수정 글에 아무 말이 없었고 실행하면 인덱스 3개가 사라졌다. 이제 Modify 창과 ALTER To 글에 경고가 있고(3개·1개), 목록을 읽은 뒤 다른
   연결에서 더한 인덱스도 세며, 다시 연결한 뒤·새로 고친 뒤에도 같다. 경고가 든 글은 오류 없이 실행된다. 인덱스가 없는 두 뷰의 Modify·ALTER To 글은
   고치기 전과 바이트 단위로 같다. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 작업 606: `SQLServerView.getViewIndexes`(모델 `DBSView.getViewIndexes`의 구현)가 뷰의 인덱스를 알려 Schema Compare가 인덱스된 뷰의 인덱스를
+  비교한다([schema-compare.md](schema-compare.md) "뷰의 인덱스"). `getIndexActions`도 그 목록을 써 DDL·수정 글은 같다. `getIndexes`는 그대로 `null`

@@ -31,7 +31,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `SchemaCompareMessages` | 스크립트 주석 문구(영어, `_ko` 한국어) |
 | `ext.mssql` | `SQLServerTableColumnManager` | 기본값 제약 조건이 있는 열 바꾸기 순서(아래 "SQL Server 기본값 제약 조건"), IDENTITY 시작값·증가값을 읽은 그대로 씀 |
 | | `SQLServerTableColumn` | IDENTITY 시작값·증가값을 숨은 속성(`seedValue`, `incrementValue`)으로 알려 주고 새 열에서 받음(아래 "SQL Server IDENTITY 시작값·증가값"). 스키마가 붙은 형식 이름을 표의 데이터베이스에서 찾고, datetime2·time·datetimeoffset의 괄호 값 하나를 소수 초 자릿수로 받음(아래 "사용자 정의 형식") |
-| | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기") |
+| | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기"). `getViewIndexes`로 뷰의 인덱스를 알려 비교가 그것을 비교함(아래 "뷰의 인덱스") |
 | `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
@@ -39,6 +39,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
 | `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | | `SQLDialect.isTableChangeUnderViewAllowed()` | 뷰를 둔 채 그 뷰가 읽는 테이블을 바꿀 수 있는지(기본 거짓) |
+| | `DBSView.getViewIndexes(monitor)` | 비교할 뷰의 인덱스(기본 빈 목록, SQL Server 인덱스된 뷰만 돌려줌, 아래 "뷰의 인덱스") |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
@@ -90,6 +91,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   항목 글: `열 id — 자동 생성: 원본 true, 대상 false`. 같은 종류 DB에서 드라이버가 IDENTITY의 시작값·증가값을 알려 주면(SQL Server, 아래 "SQL Server IDENTITY 시작값·증가값")
   괄호에 붙여 함께 비교한다: `열 id — 자동 생성: 원본 true (5, 2), 대상 true (1, 1)`.
 - 외래 키 규칙: `RESTRICT`와 `NO ACTION`(그리고 알 수 없음)은 같게 본다. DB마다 둘 중 하나로 보고한다.
+- 뷰의 인덱스: 뷰가 `DBSView.getViewIndexes`로 인덱스를 알려 주면(SQL Server 인덱스된 뷰) 정의가 같은 뷰에서 그 인덱스를 테이블의 인덱스처럼 비교한다(아래 "뷰의 인덱스").
 - 인덱스: 기본 키 인덱스(`isPrimary`)와 이름이 테이블 제약 조건과 같은 인덱스(PK·UNIQUE 제약이 만든 인덱스)는 뺀다. UNIQUE 제약은 2026-12-06부터 따로 비교한다
   (전에는 여기서 빠져 아무 곳에서도 비교되지 않았다. MySQL 계열의 고유 인덱스도 카탈로그가 UNIQUE 제약으로 알려 주므로 UNIQUE로 비교된다).
 - 정의(뷰·루틴·트리거)와 시퀀스는 **같은 종류 DB일 때만** 비교한다.
@@ -126,6 +128,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   뷰는 드라이버가 그 자리에서 바꾸는 글을 주면 그 글로 바꾸고(SQL Server `ALTER VIEW`, PostgreSQL·Oracle `CREATE OR REPLACE VIEW`), 그럴 수 없으면 지우고 다시
   만들며 까닭을 주석으로 남긴다(아래 "뷰 바꾸기"). 그 글을 주지 않는 드라이버(MySQL·MariaDB 등)의 뷰는 지우고 다시 만든다.
   DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
+  정의가 같고 인덱스만 다른 뷰는 뷰를 두고 고른 인덱스만 지우고 만든다(아래 "뷰의 인덱스").
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
   인덱스 → 외래 키 → 뷰·루틴·트리거).
   의존하는 것을 먼저 지우고 가리킬 것을 먼저 만든다.
@@ -633,8 +636,8 @@ GO
   "DDL 원본이 뒤에 인덱스를 쓴다(이 옵션이 뺀다)"고 알리면(`SQLServerView`), 스크립트(`SchemaScriptGenerator.readScriptDefinition`)가 그 뷰를 DDL 원본
   (`OPTION_DDL_SOURCE`)으로 만든다. 그렇게 알리는 다른 드라이버의 뷰는 없어서 다른 DB의 스크립트 글은 바이트 단위로 같다. PostgreSQL 구체화된 뷰는 정의 글에
   이미 인덱스가 들어 있다(`-- View indexes:`).
-- **비교는 그대로다.** 비교와 아래 DDL 나란히 보기는 전처럼 뷰의 정의(옵션 없음)만 본다. 뷰의 인덱스는 비교하지 않는다(아래 "알려진 한계"). 그래서
-  - 정의가 같고 인덱스만 다른 뷰는 차이로 나오지 않고 스크립트에 들어가지 않는다.
+- **정의 비교는 그대로다.** 뷰의 정의 비교와 아래 DDL 나란히 보기는 전처럼 뷰의 정의(옵션 없음)만 본다.
+  - 정의가 같은 뷰는 2026-12-20(작업 606)부터 인덱스를 따로 비교하고 고른 인덱스만 바꾼다(아래 "뷰의 인덱스").
   - 정의가 다른 뷰를 고르면 대상의 뷰는 원본의 인덱스를 갖게 된다. 대상에만 있던 인덱스는 뷰와 함께 지워지고 다시 만들어지지 않는다.
 - **설명은 쓰지 않는다.** 스키마 비교는 어떤 개체의 설명(`MS_Description`)도 비교하거나 옮기지 않는다. `ALTER VIEW`로 바꾼 대상 뷰에는 뷰와 이름이 남은
   열의 설명이 남지만, 인덱스는 다시 만들어지므로 인덱스의 설명은 없다. 지우고 다시 만든 뷰에는 설명이 없다. SQL Server의 설명 문장은 스키마 이름을
@@ -735,6 +738,59 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 | 다시 비교 | — | 테이블 같음, `V`·`V2`는 대상에만 있는 권한 때문에 다름(아래 "알려진 한계") |
 | SQL Server(`chr_604a` → `chr_604b`)·PostgreSQL(`chr_604`의 `s1` → `s2`) 스크립트 | 결함 601의 같은 객체 | 비교 글과 Generate Script 창 글 모두 바이트 단위로 같음 |
 
+### 뷰의 인덱스 (2026-12-20, 작업 606)
+
+SQL Server 인덱스된 뷰의 인덱스를 비교한다. 전에는 정의가 같고 인덱스만 다른 뷰가 같다고 나와 스크립트에 들어가지 않았다. 정의가 같은 뷰의 인덱스는
+테이블의 인덱스와 같은 항목(종류 "인덱스", 같은 속성)으로 뷰 아래에 나온다.
+
+- **무엇을 비교하나.** 이름(같은 이름, 남은 것끼리 대소문자 무시), UNIQUE, 열과 순서(ASC/DESC), 클러스터형 여부(유형: `유형: 원본 Clustered, 대상 Non clustered`).
+  테이블과 달리 정의(UNIQUE, 열)로는 짝짓지 않는다. 뷰의 인덱스는 늘 이름을 붙여 만든다(제약 조건이 만든 자동 이름이 없다). 이름이 바뀐 인덱스는
+  원본에만·대상에만 있는 둘로 나온다. 유형은 뷰에서만 비교한다(테이블 인덱스 비교는 그대로다).
+- **정의가 다른 뷰는 전과 같다.** "정의가 다름" 하나로 나오고 인덱스 항목은 없다. 스크립트는 전처럼 `ALTER VIEW`와 원본 인덱스 배치를 모두 쓴다(위 "인덱스된 뷰").
+  인덱스를 두 번 쓰지 않는다. 그 뷰에 인덱스 항목을 두면 뷰의 선택이 항목을 따라가(`SchemaCompareItem.isSelected`), 인덱스를 모두 끄면 정의 변경도 빠진다.
+- **모델 훅.** `DBSView.getViewIndexes(monitor)`(기본 빈 목록)를 `SQLServerView`가 스키마의 인덱스 캐시로 돌려준다. `cmp.simple`은 드라이버를 모른다.
+  `SQLServerView.getIndexes`는 그대로 `null`이다. Object Explorer와 결과 편집기의 키 찾기가 그것을 읽어서 바꾸지 않았다.
+  다른 드라이버의 뷰는 빈 목록이라 비교·스크립트가 바이트 단위로 같다. PostgreSQL 구체화된 뷰의 인덱스는 전처럼 정의 글(`-- View indexes:`)로 비교된다.
+- **스크립트는 고른 인덱스만 바꾼다.** 뷰는 두고, 지우기는 대상 드라이버의 `DROP INDEX … ON`(지우기의 인덱스 단계), 만들기는 원본 인덱스 정의를 대상 이름으로 바꾼
+  글(만들기의 인덱스 단계)이다. SQL Server 규칙을 따른다.
+  - 클러스터형 고유 인덱스가 먼저 있어야 다른 인덱스를 만들 수 있다(1940). 클러스터형 인덱스를 먼저 만든다.
+  - 클러스터형 인덱스를 지우면 뷰의 다른 인덱스도 지워진다. 대상의 클러스터형 인덱스를 지우거나 바꾸면 남을 인덱스를 먼저 지우고, 클러스터형 인덱스를
+    마지막에 지우고, 새 클러스터형 인덱스 다음에 대상 자신의 정의로 다시 만든다. 앞에 주석을 단다.
+  - 뷰의 클러스터형 인덱스는 하나다. 원본의 클러스터형 인덱스를 만들면 대상의 클러스터형 인덱스는 그 항목을 끄더라도 지운다.
+  - 스크립트 뒤에 클러스터형 인덱스가 없으면(대상에만 있는 클러스터형 인덱스만 골라 지울 때, 원본의 클러스터형 인덱스를 끄고 다른 인덱스만 고를 때)
+    다른 인덱스는 만들지 않고 주석을 남긴다.
+
+```
+-- chr_606b.dbo.v_clu: dropping the clustered index ucx_clu drops the view's other indexes too, so the script drops them first and creates them again after it.
+DROP INDEX ix_clu_b ON dbo.v_clu
+DROP INDEX ucx_clu ON dbo.v_clu
+CREATE UNIQUE CLUSTERED INDEX ucx_clu ON dbo.v_clu (  [id] ASC  , [a] DESC  ) WITH ( … ) ON [PRIMARY]
+CREATE NONCLUSTERED INDEX ix_clu_b ON dbo.v_clu (  [b] ASC  ) WITH ( … ) ON [PRIMARY]
+```
+
+```
+DROP INDEX ix_drop_a ON dbo.v_drop
+DROP INDEX ucx_drop ON dbo.v_drop
+-- chr_606b.dbo.v_drop: index ix_drop_a isn't created: the view has no clustered index after this script, and its other indexes need one.
+```
+
+- 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는
+  컨테이너 안의 별도 세션으로 읽음). `chr_606a.dbo` → `chr_606b.dbo`(연결 기본 DB `master`), 경우마다 그 뷰만 골라 실행하고 다시 비교했다.
+
+| 경우 | 비교 | 스크립트 | 실행 뒤 |
+|---|---|---|---|
+| 원본에만 비클러스터형 인덱스 하나(`v_extra`) | 인덱스 `ix_extra_b` 원본에만 | `CREATE NONCLUSTERED INDEX` 하나 | 실패 0, 다시 비교에서 빠짐 |
+| 클러스터형 인덱스의 열이 다름, 같은 비클러스터형 인덱스(`v_clu`) | `ucx_clu` 열: 원본 `id, a DESC`, 대상 `id` | 위 첫 예시 | 실패 0, `sys.indexes`가 원본과 같음, 다시 비교에서 빠짐 |
+| 대상에 인덱스가 없음(`v_missing`) | 인덱스 둘 원본에만 | 클러스터형 다음 비클러스터형 | 실패 0, 다시 비교에서 빠짐 |
+| 정의와 인덱스가 다름(`v_both`) | 정의가 다름만, 인덱스 항목 없음 | `ALTER VIEW` + 원본 인덱스 배치 둘(고치기 전 빌드와 바이트 단위로 같음) | 실패 0, 대상에만 있던 인덱스는 `ALTER VIEW`와 함께 지워짐, 다시 비교에서 빠짐 |
+| 클러스터형이 서로 바뀜(`v_kind`) | `ix_k2` UNIQUE·유형, `ux_k1` 유형 | 비클러스터형(대상) 다음 클러스터형 지우기, 클러스터형 먼저 만들기 | 실패 0, 다시 비교에서 빠짐 |
+| 대상에만 있는 클러스터형만 고름(`v_drop`) | 인덱스 둘 대상에만(처음에 꺼짐) | 위 둘째 예시 | 실패 0, 다시 비교에서 빠짐 |
+| 대상에만 있는 비클러스터형(`v_tonly`) | 인덱스 대상에만(처음에 꺼짐) | `DROP INDEX` 하나 | 실패 0, 다시 비교 차이 없음(같은 객체 9) |
+
+  고치기 전 빌드(1bc3626d3c)의 같은 비교는 정의가 다른 `v_both` 하나만 차이로 냈다(같은 객체 8). PostgreSQL `chr_606`의 `s1` → `s2`(테이블 인덱스,
+  같은 뷰, 다른 뷰, 원본에만 있는 뷰, 인덱스가 다른 구체화된 뷰)는 고치기 전과 고친 빌드에서 결과 항목과 스크립트 글, Generate Script 창 글이 바이트 단위로 같다.
+  한국어 화면에서는 주석이 한국어다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -747,13 +803,15 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 | 시퀀스 형식은 비교하되 그 자리에서 바꿀 수 있는 PostgreSQL에서만 바꾸고, 다른 DB는 주석(DROP + CREATE 안 함) | 다시 만들면 시퀀스가 처음부터 다시 시작해 이미 나간 값이 다시 나온다 |
 | 정의는 같은 종류 DB에서만 비교·복사 | 다른 종류 DB의 정의 변환(T-SQL ↔ PL/pgSQL)은 이 기능 범위 밖이다 |
 | DROP 항목은 처음에 꺼 둠, 스크립트는 실행하지 않음 | 사용자 요구(브리프 "Safety"). 데이터를 잃는 문장은 사용자가 일부러 골라야 한다 |
+| 뷰의 인덱스는 모델 훅(`DBSView.getViewIndexes`)으로 읽고 정의가 같은 뷰에서만 비교 | `getIndexes`를 바꾸면 Object Explorer와 결과 편집기의 키 찾기가 바뀐다. 정의가 다른 뷰는 `ALTER VIEW`가 인덱스를 모두 지우므로 인덱스를 따로 고를 수 없다 |
 | 뷰는 드라이버가 주는 글로 그 자리에서 바꾸고, 안 되면 주석과 DROP + CREATE(`CASCADE` 없음) | 지우면 대상 뷰의 권한·트리거·설명·주석·규칙이 사라지고 읽는 뷰가 있으면 실패한다. PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 이름·형식이 바뀌면 실패하고, `CASCADE`는 읽는 뷰를 말없이 지운다 |
 | 결과는 탭마다(명령마다 새 탭) | 여러 비교를 나란히 둔다. 같은 원본·대상을 다시 비교하려면 Compare를 다시 누른다 |
 
 ## 알려진 한계
 
 - 스키마 이름 바꾸기는 이름 뒤에 `.`이 오는 곳을 글자로 바꾼다. 문자열 안이나 스키마와 이름이 같은 별칭(`app_v1.col`)도 바뀔 수 있다. 스크립트는 검토용이다.
-- 뷰의 인덱스(SQL Server 인덱스된 뷰)는 비교하지 않는다. 바꾸거나 새로 만드는 뷰에는 원본의 인덱스를 쓰지만, 인덱스만 다른 뷰는 같다고 나온다(위 "인덱스된 뷰").
+- 뷰의 인덱스는 SQL Server에서만 비교한다(위 "뷰의 인덱스"). 정의가 다른 뷰는 인덱스 항목 없이 원본의 인덱스를 모두 쓰고, 대상에만 있던 인덱스는 알림 없이
+  사라진다. 인덱스 항목을 골라도 아래 DDL 나란히 보기는 뷰의 정의(인덱스 없음)를 보인다. SQL Server 테이블 인덱스는 클러스터형 여부를 비교하지 않는다.
 - 지우고 다시 만드는 뷰(위 "뷰 바꾸기": 열이 맞지 않는 PostgreSQL 뷰, 스크립트가 바꾸는 테이블을 읽는 뷰, 그 글을 주지 않는 드라이버의 뷰)는 대상의 권한·트리거·
   설명·주석·규칙을 잃고 다시 만들지 않는다. 일반 드라이버의 SQL Server 뷰도 아직 지우고 다시 만든다(주석 없음). Oracle은 정의에 원본의 트리거·권한·주석이
   들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
@@ -900,3 +958,8 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `OracleSQLDialect` 참). Oracle에서는 스크립트가 읽는 테이블을 지우거나 바꾸는 뷰도 지우지 않고 테이블 변경 뒤에 그 자리에서 바꿈. 전에는 지우고 다시 만들어
   대상에만 있던 권한을 알리지 않고 잃었다. SQL Server·PostgreSQL 스크립트 글은 바이트 단위로 같다. Oracle 23.26에서 고치기 전과 고친 빌드로 확인했다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 Oracle·YashanDB 비교 스크립트의 뷰 바꾸기
+- 2026-12-20 작업 606(`chromite/task-606-compare-mssql-view-indexes`, 위 "뷰의 인덱스"): SQL Server 인덱스된 뷰의 인덱스를 비교한다(이름, UNIQUE,
+  열과 순서, 클러스터형). 정의가 같은 뷰는 고른 인덱스만 지우고·만들고·다시 만든다(클러스터형 먼저, 클러스터형을 지우면 남는 인덱스를 다시 만듦).
+  모델 훅 `DBSView.getViewIndexes`(기본 빈 목록)와 `SQLServerView`의 구현, 스크립트 주석 둘(영어·한국어). 정의가 다른 뷰와 다른 DB의 결과·스크립트는 그대로다
+  (SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로 확인). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 같은 종류 비교의 뷰
+  결과와 스크립트, `SQLServerView`의 인덱스 배치(DDL 탭·수정 글)
