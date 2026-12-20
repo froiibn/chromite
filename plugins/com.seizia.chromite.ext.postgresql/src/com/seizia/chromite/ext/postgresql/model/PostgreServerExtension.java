@@ -34,6 +34,13 @@ import java.util.Map;
 
 /**
  * PostgreServerExtension
+ *
+ * 설계(Chromite): 열 질의에 넣는 카탈로그 질의가 모든 서버 형식에서 되는지 알 수 없으면 그 질의를 기능으로 가린다. 질의 하나가 실패하면 그 서버는
+ * 열을 하나도 읽지 못하기 때문이다. 기본값은 거짓이고, 카탈로그가 PostgreSQL과 같다고 알려진 서버 형식만 켠다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 {@link #supportsSerialSequenceCatalog}: 열을 serial로 읽는 판단을 카탈로그로 하는 서버 형식(PostgreSQL)만 켬
+ *   (결함 567, docs/chromite/postgresql-schema-ddl.md "serial로 읽는 열")
  */
 public interface PostgreServerExtension {
     @NotNull
@@ -249,6 +256,13 @@ public interface PostgreServerExtension {
 
     /** True if supports serials - serial types are auto-incrementing integer data types */
     boolean supportSerialTypes();
+
+    /**
+     * True if the column query may read the sequence a column makes as serial from the catalog (pg_depend, pg_get_expr,
+     * regclass text, pg_sequence from 10) and decide serial columns by it. False keeps the older rule (the default's text holds
+     * {@code <table>_<column>_seq}) for server types whose catalog is not known to give the same answers.
+     */
+    boolean supportsSerialSequenceCatalog();
 
     /** True if supports external types - types from another databases (like Athena). These types in this case will be turned into fake types */
     boolean supportsExternalTypes();

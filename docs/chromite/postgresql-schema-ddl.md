@@ -44,6 +44,11 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - 열이 소유하되 만들지 않는 시퀀스(`ALTER SEQUENCE … OWNED BY`로 이름이 다른 열에 묶은 것, 테이블 이름을 바꾼 serial 열의 시퀀스, 기본값으로 쓰지 않는
   열에 묶은 것)의 소유가 테이블 DDL, Generate SQL ▸ DDL, 스키마 DDL 어디에도 없어 다시 만들면 주인 없는 시퀀스가 되었다. 그 테이블을 지워도 시퀀스가
   남는다.
+- 열을 serial로 쓸지 기본값 글의 모양(`nextval(`로 시작하고 `<테이블>_<열>_seq`를 품음)만 보고 정했다. 주인 없는 시퀀스, 다른 열이 소유한 시퀀스,
+  이름만 비슷한 시퀀스(`…_seq2`)를 쓰는 열도 `serial4`로 써서, 스키마 DDL은 그 시퀀스를 따로 만들고 열은 둘째 시퀀스(`…_seq1`, `…_seq`)를 만들어
+  기본값이 그쪽으로 바뀌었다. NOT NULL을 뗀 serial 열은 `serial4 NULL`이 되어 "conflicting NULL/NOT NULL declarations"로 실패했다. serial 열이
+  소유한 다른 시퀀스는 그 열이 만드는 것으로 보아 어느 DDL에도 쓰지 않았다. 시퀀스의 옵션(형식, START, INCREMENT, MINVALUE·MAXVALUE, CACHE,
+  CYCLE)을 바꾼 serial 열은 `serial4`만 써서 옵션을 잃었다.
 
 ## 구조
 
@@ -66,7 +71,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreProcedure.appendBodyInSQL`, `getBodyQuote` | 앱이 쓰는 선언의 `AS` 절: C 함수의 `probin`을 문자열 리터럴로, 본문(`prosrc`)을 그대로 본문에 없는 달러 인용(`$function$`, 프로시저 `$procedure$`) 안에. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getObjectDefinitionText`, `getSequenceBody` | 시퀀스 DDL: bigint가 아니면 `AS 형식`, 그다음 증분, MINVALUE·MAXVALUE(형식과 방향의 기본값이면 `NO …`), START, CACHE, CYCLE. identity 열의 옵션은 `AS` 없이 `getSequenceBody`만 쓴다. 형식은 `pg_sequences.data_type`(10부터)에서 읽어 속성 Data Type(읽기 전용)으로 보인다 |
-| `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
+| `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스: identity 열의 시퀀스(`deptype = 'i'`)와, 소유한 열이 이 시퀀스로 serial로 읽히는(`getSerialSequenceId`) 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
+| `ext.postgresql` | `PostgreSchema.TableCache`(열 질의의 `serial_seq`), `PostgreAttribute.getSerialSequenceId` | 열을 serial(`serial4`, `bigserial`, `smallserial`)로 읽는 판단과 그 시퀀스. 아래 "serial로 읽는 열" |
+| `ext.postgresql` | `PostgreServerExtension.supportsSerialSequenceCatalog` | 위 판단을 카탈로그로 하는 서버 형식. 기본 거짓(`PostgreServerExtensionBase`), `PostgreServerPostgreSQL`만 참 |
 | `ext.postgresql` | `PostgreSequence.getSequencesOwnedBy`, `PostgreTableManagerBase.addObjectExtraActions` | 테이블의 열이 소유하되 만들지 않는 시퀀스(`pg_depend.deptype = 'a'`, `getIdentityOf`가 없음)와 그 열. 테이블 DDL이 열 저장 방식 뒤에 `ALTER SEQUENCE … OWNED BY 테이블.열`로 쓴다(이름 주석 `Owned sequences`, DDL 원본일 때만) |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL`. 읽지 못한 집계 함수의 주석과 뒤 구분자는 `PostgreProcedure.makeAggregateReadErrorComment`·`getDefinitionEnd` |
@@ -157,6 +164,32 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   - serial인지는 시퀀스의 판단(`getIdentityOf`)을 그대로 쓴다. 열이 serial로 읽히면 열의 형식이 소유를 만들므로 이 문을 쓰지 않는다.
   - `pg_depend`를 읽지 못하면 다른 부분처럼 그 자리에 읽기 오류 한 줄 주석(`Owned sequences`)을 쓴다. 시퀀스를 지원하지 않는 서버 형식
     (`supportsSequences`가 거짓)에서는 읽지 않는다.
+- **serial로 읽는 열.** pg_dump는 `serial`을 쓰지 않는다. 시퀀스(`CREATE SEQUENCE`), 열의 기본값(`DEFAULT nextval(…)`), 소유(`ALTER SEQUENCE …
+  OWNED BY`)를 따로 쓴다. 앱은 같은 결과를 짧게 쓰려고 `serial4`·`bigserial`·`smallserial`을 쓰되, 그렇게 다시 만들면 같은 열과 시퀀스가 될 때만
+  쓴다. 그 밖의 열은 pg_dump의 결과처럼 정수 형식과 기본값으로 쓰고, 시퀀스는 따로(스키마 DDL의 시퀀스 단계), 소유는 위 `OWNED BY`로 쓴다.
+  열이 serial이려면 모두 맞아야 한다(열 질의가 함께 읽는다):
+  - 열이 정수 형식(smallint, integer, bigint)이고 NOT NULL이다. serial은 NOT NULL을 붙인다.
+  - 열이 시퀀스를 소유한다(`pg_depend`에 시퀀스에서 열로 `deptype = 'a'`). serial은 시퀀스를 열에 소유시킨다. 이름 모양만 보면 주인 없는 시퀀스나
+    다른 열이 소유한 시퀀스를 쓰는 열도 serial이 되어, 따로 만든 시퀀스 옆에 열이 둘째 시퀀스를 만들었다.
+  - 기본값이 그 시퀀스의 `nextval` 그대로다. 서버가 그런 기본값에 주는 글(`nextval('<시퀀스>'::regclass)`, 시퀀스 이름은 `regclass` 글)과 같은지
+    같은 질의 안에서 비교하므로 `search_path`, 따옴표가 필요한 이름이 같은 규칙으로 쓰인다. `nextval(…) + 1000` 같은 식은 serial이 아니다.
+  - 시퀀스 이름이 serial이 짓는 `<테이블>_<열>_seq`다. 테이블·열 이름을 바꾼 뒤, 만들 때 이름이 이미 있어 `…_seq1`이 된 시퀀스, 63바이트를 넘어
+    잘린 이름은 맞지 않아 serial로 쓰지 않는다(따로 쓰는 쪽은 늘 같은 결과다).
+  - 시퀀스의 옵션이 serial이 주는 값이다: 형식이 열의 형식, START·INCREMENT·MINVALUE·CACHE 1, MAXVALUE는 형식의 최댓값, NO CYCLE.
+    옵션이 다르면 `serial4` 뒤에 `ALTER SEQUENCE`를 붙이는 방법도 있지만, pg_dump의 결과(시퀀스·기본값·소유)를 따랐다. 시퀀스 DDL이 이미 모든
+    옵션을 쓰고, `ALTER SEQUENCE … AS`는 형식의 기본 MINVALUE·MAXVALUE까지 바꾸므로 따로 맞춰야 하기 때문이다. 옵션은 `pg_sequence`(10부터)에서
+    읽는다. 10 전 서버는 옵션을 보지 않고 나머지 조건만 본다. 시퀀스를 지원하지 않는 서버 형식에서는 serial로 읽지 않는다.
+  같은 판단을 모든 곳이 쓴다: 열의 형식(Columns, Properties, 테이블 DDL의 형식과 기본값), 시퀀스가 열의 것인지(`getIdentityOf`: 스키마 DDL의 시퀀스
+  단계, 스키마 비교), 테이블 DDL의 `OWNED BY`(`getSequencesOwnedBy`). serial로 읽히는 열이 소유한 다른 시퀀스는 그 열이 만들지 않으므로 따로 쓰고
+  `OWNED BY`로 묶는다. serial이 아닌 열은 Columns에도 psql `\d`처럼 정수 형식과 `nextval` 기본값으로 보인다.
+  - **서버 형식으로 가림.** 위 판단은 열 질의 안의 하위 질의(`pg_depend`, `pg_get_expr`, `regclass`의 글, 10부터 `pg_sequence`)로 한다. 이 질의는
+    PostgreSQL 계열의 모든 서버 형식이 같이 쓰므로, 어느 서버가 그중 하나라도 없거나 다르게 답하면 열 질의 전체가 실패해 그 서버는 열을 하나도
+    읽지 못한다. 그래서 카탈로그가 같다고 알려진 서버 형식에서만 쓴다(`supportsSerialSequenceCatalog`, 기본 거짓). 켠 형식은 PostgreSQL
+    (`postgresql`)과 그 하위 형식인 TimescaleDB(`timescale`, PostgreSQL 확장), Google Cloud SQL(`gcloudpg`)이다. PostgreSQL 17에서 확인했다.
+    EnterpriseDB, YugabyteDB, CockroachDB, Greenplum·Cloudberry·Greengage, KingbaseES, GaussDB, Yellowbrick, Redshift, CrateDB, Materialize,
+    RisingWave는 서버가 없어 확인하지 못했으므로 끄고, 전의 규칙을 그대로 쓴다: 열 질의는 전과 같고, 기본값 글이 `nextval(`로 시작하고
+    `<테이블>_<열>_seq`를 품으면 serial, 소유한 열이 serial 형식이면 열의 시퀀스(`getIdentityOf`). 그 형식들에는 위 "목적"의 serial 문제가 남는다.
+    확인한 서버 형식은 그 클래스에서 이 기능을 켜면 된다.
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
   이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다. KingbaseES 집계 함수도
@@ -234,7 +267,7 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 `AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며(KingbaseES 선언도), 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
 읽지 못한 집계 함수는 PostgreSQL·KingbaseES 모두 두 줄 주석에 오류 글을 그대로 넣고 `;`를 붙였다.
 시퀀스 DDL은 `AS 형식`을 쓰지 않았고, 증분·START는 0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 썼다. 열이 만들지 않는 소유 시퀀스의
-`OWNED BY`는 어느 DDL에도 쓰지 않았다.
+`OWNED BY`는 어느 DDL에도 쓰지 않았다. 열은 기본값 글의 모양만 보고 serial로 읽었다.
 
 ## 변경 이력
 
@@ -260,3 +293,6 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 시퀀스 DDL에 `AS 형식`(bigint가 아닐 때)을 쓰고 속성 Data Type으로 보임. 증분·START를 늘 쓰고, MINVALUE·MAXVALUE는 형식과 방향의
   기본값일 때만 `NO …`로 씀(identity 열의 옵션도)(결함 561)
 - 2026-12-20 열이 소유하되 만들지 않는 시퀀스의 `ALTER SEQUENCE … OWNED BY`를 그 테이블 DDL에 씀(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)(결함 563)
+- 2026-12-20 열을 serial로 읽는 것은 serial로 다시 만들면 같은 열과 시퀀스가 될 때뿐: NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션.
+  그 밖에는 시퀀스·기본값·`OWNED BY`로 씀. serial 열이 소유한 다른 시퀀스도 따로 씀. 카탈로그로 판단하는 것은 PostgreSQL 서버 형식(TimescaleDB,
+  Google Cloud SQL 포함)만(`supportsSerialSequenceCatalog`), 다른 서버 형식은 열 질의와 판단이 전과 같음(결함 567)

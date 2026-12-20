@@ -52,6 +52,14 @@ import java.util.function.Function;
  * 설계(Chromite): identity는 PostgreSQL이 받는 형식(smallint, integer, bigint)의 열에서만 정할 수 있다({@link #isIdentityType()}).
  * 다른 형식에 정하면 CREATE가 "identity column type must be smallint, integer, or bigint"로 실패한다. 정할 수 없다고 알려 주면
  * 다른 DB의 자동 생성 열을 옮기는 스키마 비교가 실패할 문장 대신 주석을 남긴다(Oracle NUMBER IDENTITY → numeric).
+ * 정수 열은 serial로 다시 만들어도 같은 열과 시퀀스가 될 때만 serial(serial4, bigserial, smallserial)로 읽는다: NOT NULL이고, 열이 소유한
+ * (pg_depend 'a') {@code <테이블>_<열>_seq} 시퀀스의 {@code nextval}이 기본값 그대로이고, 시퀀스의 옵션이 serial이 주는 값(열의 형식,
+ * START·INCREMENT·MINVALUE·CACHE 1, 형식의 최댓값, NO CYCLE)일 때다(열 질의가 읽는다, PostgreSQL 10 전에는 옵션을 읽지 않는다).
+ * 그 밖의 열은 pg_dump처럼 정수 형식과 기본값으로 쓰고, 시퀀스는 따로, 소유는 {@code ALTER SEQUENCE … OWNED BY}로 쓴다
+ * ({@link PostgreSequence#getIdentityOf}, {@link PostgreSequence#getSequencesOwnedBy}).
+ * 이 판단은 카탈로그가 PostgreSQL과 같다고 알려진 서버 형식({@link PostgreServerExtension#supportsSerialSequenceCatalog})에서만 한다.
+ * 다른 서버 형식은 열 질의에 그 질의를 넣지 않고(실패하면 열을 하나도 읽지 못한다) 전의 규칙을 그대로 쓴다: 기본값이 {@code nextval(}로
+ * 시작하고 {@code <테이블>_<열>_seq}를 품으면 serial.
  *
  * 변경 이력:
  * - 2026-12-06 identity 속성은 정수 형식의 열에서만 편집할 수 있음 (docs/chromite/schema-compare.md
@@ -63,6 +71,10 @@ import java.util.function.Function;
  * - 2026-12-19 배열 열의 형식(varchar(8)[])을 받으면 형식 수정자를 요소 형식의 규칙으로 읽음({@link #setFullTypeName}). 일반 규칙은 괄호 앞
  *   이름만 남겨 배열 열을 요소 형식(varchar(5))으로 바꾸는 ALTER COLUMN … TYPE을 만들었다. [] 붙은 이름은 요소 형식을 먼저 찾아 그 배열
  *   형식으로 둠: interval day to second(1)[]처럼 요소 이름이 여러 낱말이면 배열 이름(_interval day to second)이 없다 (결함 475, 같은 문서)
+ * - 2026-12-20 열을 serial로 읽는 것은 serial로 다시 만들면 같은 열과 시퀀스가 될 때뿐({@link #getSerialSequenceId}). 기본값의 이름
+ *   모양만 보아 소유하지 않거나 다른 열이 소유한 시퀀스를 쓰는 열도 serial로 써서 둘째 시퀀스({@code …_seq1})가 생겼고, 옵션이 다른
+ *   시퀀스는 옵션을 잃었다. 카탈로그가 같다고 알려진 서버 형식에서만, 다른 서버 형식은 전의 규칙 그대로 (결함 567,
+ *   docs/chromite/postgresql-schema-ddl.md)
  */
 public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> extends JDBCTableColumn<OWNER>
     implements PostgreObject, DBSTypedObjectEx, DBPNamedObject2, DBPHiddenObject, DBPInheritedObject, DBSTypedObjectExt4<PostgreDataType>, DBSTypedObjectEx2, DBSDescriptionEditable,
@@ -92,6 +104,8 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
     @Nullable
     private String generatedColumnType;
     private long depObjectId;
+    // The sequence this column makes as a serial column, 0 when it is not read as serial
+    private long serialSequenceId;
     private PostgreAttributeStorage storage;
 
     protected PostgreAttribute(
@@ -158,10 +172,19 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
         setRequired(JDBCUtils.safeGetBoolean(dbResult, "attnotnull"));
         typeId = JDBCUtils.safeGetLong(dbResult, "atttypid");
         defaultValue = JDBCUtils.safeGetString(dbResult, "def_value");
-        String serialValuePattern = getParentObject().getName() + "_" + getName() + "_seq";
-        //set serial types manually
-        if ((typeId == PostgreOid.INT2 || typeId == PostgreOid.INT4 || typeId == PostgreOid.INT8) &&
-                (CommonUtils.isNotEmpty(defaultValue) && defaultValue.startsWith("nextval(") && defaultValue.contains(serialValuePattern))) {
+        boolean serial;
+        if (serverType.supportsSequences() && serverType.supportsSerialSequenceCatalog()) {
+            // Serial only where creating the column as serial again gives the same column and sequence (see the class comment)
+            if (supportsDependencies()) {
+                serialSequenceId = JDBCUtils.safeGetLong(dbResult, "serial_seq");
+            }
+            serial = serialSequenceId != 0 && isRequired();
+        } else {
+            // The older rule, for server types whose catalog the column query does not ask (see the class comment)
+            String serialValuePattern = getParentObject().getName() + "_" + getName() + "_seq";
+            serial = CommonUtils.isNotEmpty(defaultValue) && defaultValue.startsWith("nextval(") && defaultValue.contains(serialValuePattern);
+        }
+        if ((typeId == PostgreOid.INT2 || typeId == PostgreOid.INT4 || typeId == PostgreOid.INT8) && serial) {
             if (typeId == PostgreOid.INT4) {
                 typeId = PostgreOid.SERIAL;
             } else if (typeId == PostgreOid.INT2) {
@@ -169,6 +192,8 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
             } else if (typeId == PostgreOid.INT8) {
                 typeId = PostgreOid.BIGSERIAL;
             }
+        } else {
+            serialSequenceId = 0;
         }
         if (!CommonUtils.isEmpty(defaultValue) && serverType.supportsGeneratedColumns()) {
             String generatedColumn = JDBCUtils.safeGetString(dbResult, "attgenerated");
@@ -448,6 +473,13 @@ public abstract class PostgreAttribute<OWNER extends DBSEntity & PostgreObject> 
 
     public long getDepObjectId() {
         return depObjectId;
+    }
+
+    /**
+     * The OID of the sequence this column makes as a serial column (the column is read as serial), 0 otherwise.
+     */
+    public long getSerialSequenceId() {
+        return serialSequenceId;
     }
 
     @Property(viewable = true, editableExpr = "!object.table.view", order = 30, listProvider = CollationListProvider.class)
