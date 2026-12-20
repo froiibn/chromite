@@ -2358,6 +2358,47 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   NOTIFY 노드 하나였다. 고친 뒤: 모두 위 오류이고, NOTIFY 다음 DELETE는 두 형식 모두 ModifyTable과 Seq Scan이다. 계획이 있는 문장(SELECT,
   DELETE, `Result` 한 노드의 XML)의 나무와 저장 파일은 고치기 전과 같다.
 
+## 계획 파일 쓰기와 Agent 실행 계획의 null 노드 (2026-12-21, 결함 646)
+
+결함 644·645에서 찾은 것(`chromite/defect-646-plan-model-null-nodes`). 모델에서 계획의 모든 노드를 읽는 곳은 둘이다. 계획 파일 쓰기
+(`AbstractExecutionPlanSerializer`: PostgreSQL, Oracle, MySQL·MariaDB, Altibase, Exasol, OceanBase, Ocient 계획기가 물려받음)와 Agent 실행 계획 도구의
+드라이버 계획기 경로(`PlanTools.genericPlan`: SQL Server, PostgreSQL, MySQL, MariaDB, Oracle 밖의 DB, [ai-agent.md](ai-agent.md) "드라이버 계획기의 예상 계획")다.
+
+- 근본 원인: 모델은 `getNested()`가 null일 수 있다고만 하고 노드 목록(`getPlanNodes`, `getNested`) 안의 null은 막지 않는다. 두 곳 모두 목록의
+  원소를 모두 노드로 읽어 null에서 NPE로 멈췄다. 노드 게터가 던지는 런타임 예외(속성 맵이 null인 PostgreSQL 노드의 `getNodeCondition` NPE 등)도
+  그대로 나갔다.
+  - 계획 파일 저장: 쿼리 창 계획 보기는 결함 645부터 null을 건너뛰고 그 계획을 보인다. 그런데 원본 보기의 다른 이름으로 저장 ▸ Chromite 계획(*.dbplan)은
+    "The file could not be saved." 다음에 "Unexpected error (internal error)"만 보였다. 파일은 쓰지 않았다.
+  - Agent `explainQuery`(드라이버 계획기): 도구 결과의 `error`에 NPE의 JVM 글만 있었다. 예: ``Cannot invoke "…DBCPlanNode.getNodeType()" because "node"
+    is null``, ``Cannot invoke "java.util.Map.get(Object)" because "this.attributes" is null``. 게터의 예외는 그 글만 남았다.
+- 고친 것(model, model.ai.tools):
+  - 모델의 `DBCPlanUtils`(`getRootNodes`, `getChildNodes`): 노드 목록의 null을 노드가 없는 것으로 보고 건너뛴다. 두 곳이 같이 쓴다. 뿌리가 모두
+    null이면 노드 없는 계획이다(파일의 `root`와 도구의 `nodes`가 빈 배열).
+  - 노드를 읽다 난 런타임 예외는 그 계획의 오류다. 글은 "The execution plan has a node that can't be read"(`DBCPlanUtils.UNREADABLE_NODE`)이고,
+    원인은 노드의 예외다. 계획 파일 쓰기는 `IOException`, 도구는 `DBException`으로 알린다.
+    - 저장 오류 창은 "The file could not be saved." 다음에 이 글과 원인의 글을 보인다. NPE의 JVM 글은 오류 창이 감춘다(`ErrorText`).
+    - 도구 결과는 이 글과 원인의 글을 ` | `로 잇는다.
+    - 계획 보기는 다 쓴 뒤에 파일을 쓰므로(결함 645) 반쯤 쓴 파일은 없다.
+  - null 노드 종류(`getNodeKind()`)와 NaN 비용은 전과 같다. 파일에는 빈 종류와 NaN을 쓰고, 도구 결과에는 NaN을 쓴다.
+- 쿼리 창 계획 보기(ui.swing `ExecutionPlanView.getRootNodes`·`getChildNodes`, 결함 645)는 같은 일을 자기 코드로 한다. 이 변경은 ui.swing을 바꾸지
+  않았다(아래 "남긴 것").
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음):
+  - 계획 파일 저장: 결함 645의 가짜 계획을 쿼리 창 예상 계획 흐름(`SqlPlanExplainer.explain`, `planView::addEntry`)에 넣고 원본 보기의 다른 이름으로
+    저장을 계획 파일로 했다.
+    - 고치기 전: null 자식과 null 뿌리 모두 "Unexpected error (internal error)"였고, 설명 게터의 예외는 그 글만 나왔다.
+    - 고친 뒤: null 자식은 두 자식을, null 뿌리는 빈 `root`를 저장했고, 둘 다 다시 불러와졌다. 설명 게터의 예외는 위 오류 창이다.
+    - 계획 보기가 실패로 보이는 계획(형식 게터 예외, 속성 맵이 null인 PostgreSQL 노드)은 저장에 닿지 않는다. 그래서 PostgreSQL 계획기의 직렬화를
+      바로 불렀다. 고치기 전에는 노드의 예외만, 고친 뒤에는 위 `IOException`이었다.
+  - Agent `explainQuery`: 도구 실행기(`AIToolExecutor.execute`)로 SQLite 파일 연결에 보냈다. 그 데이터 소스의 계획기를 주어진 계획을 돌려주는
+    계획기로 바꾸었다(SQLite에는 계획기가 없다).
+    - 고치기 전: null 자식·뿌리는 NPE 글의 ERROR였다.
+    - 고친 뒤: null 자식은 두 자식, null 뿌리는 빈 `nodes`의 SUCCESS다. 게터 예외와 속성 맵이 null인 PostgreSQL 노드는
+      "The execution plan has a node that can't be read | …"의 ERROR다.
+  - 정상 계획: PostgreSQL 17(`pg_am`·`pg_opclass` 조인)과 SQL Server 2022(`sys.types`·`sys.schemas` 조인)의 카탈로그 질의 예상 계획을 각 연결의
+    계획기로 만들었다. 그 계획을 직렬화(SQL Server 노드는 PostgreSQL 계획기의 직렬화로)하고 위 도구 경로에 넣었다.
+    - PostgreSQL 계획은 쿼리 창의 Ctrl+L 계획도 계획 보기에서 저장했다.
+    - 도구 결과는 고치기 전과 뒤가 바이트까지 같았다. 계획 파일은 쓴 시각(`date`) 줄 말고 바이트까지 같았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2445,6 +2486,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다, 결함 620).
 - 일반 SQL Server 모델의 Pages 속성(`SQLServerGenericTable.getPages`)은 통계를 스스로 읽지 않는다(진행 모니터를 받지 않는 getter). Table size나
   Row Count(속성 순서 3, 4, Pages는 5)가 먼저 읽힌 뒤에야 값이 있다(Sybase도 전부터 같다, 코드로 봄, 결함 623).
+- 쿼리 창 계획 보기(ui.swing)의 `ExecutionPlanView.getRootNodes`·`getChildNodes`는 모델의 `DBCPlanUtils`와 같은 일을 한다. 그 둘이 `DBCPlanUtils`를
+  부르면 노드 목록 규칙이 한 곳에 모인다. 결함 646의 범위(모델 묶음)에 ui.swing이 없어 바꾸지 않았다.
 
 ## 변경 이력
 
@@ -2689,3 +2732,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   DDL이 인덱스 문장을 지님. 전용 모델의 Modify도 설명을 다시 씀(전: 일반 모델은 "already exists"로 실패, 전용 모델은 설명을 말없이 잃음).
   PostgreSQL 17에서 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반·전용 PostgreSQL 연결의 구체화된 뷰 Modify, 일반 PostgreSQL
   연결의 구체화된 뷰 DDL 탭, Generate SQL ▸ DDL, Agent가 읽는 DDL, 스키마 비교(구체화된 뷰의 인덱스 차이)
+- 2026-12-21 "계획 파일 쓰기와 Agent 실행 계획의 null 노드"(결함 646, `chromite/defect-646-plan-model-null-nodes`): 계획 파일 쓰기와 Agent의 드라이버
+  계획기 실행 계획이 노드 목록의 null을 건너뛰고(모델 `DBCPlanUtils`), 읽지 못하는 노드는 "The execution plan has a node that can't be read" 오류로 알림
+  (전: null 자식·뿌리가 있는 계획의 저장은 "Unexpected error", 도구 결과는 NPE의 JVM 글). PostgreSQL 17과 SQL Server 2022 계획으로 확인. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 계획 파일 저장(PostgreSQL, Oracle, MySQL·MariaDB, Altibase, Exasol, OceanBase, Ocient 계획기), Agent·MCP의
+  `explainQuery`·`comparePlans`(드라이버 계획기를 쓰는 DB)

@@ -291,7 +291,9 @@ would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 
   - 고른 노드의 상세 값을 읽다 예외가 나면 읽은 값 다음에 Error 행(줄을 바꾸는 행)이 보인다.
   - `clear`가 속성 열을 비울 때 표에도 알린다.
   - 계획 파일 저장(원본 보기의 다른 이름으로 저장, `.dbplan`)은 계획기가 다 쓴 뒤에 파일을 쓴다. 계획기의 직렬화(`AbstractExecutionPlanSerializer`,
-    모델)가 null 자식에서 실패하면 전과 같이 오류 창("The file could not be saved.")이 보이고, 전에 남던 0바이트 파일은 생기지 않는다.
+    모델)도 노드 목록의 null을 건너뛰므로 계획 보기가 보이는 null 자식·뿌리의 계획은 저장된다(결함 646). 직렬화가 노드를 읽지 못하면(게터의 예외)
+    오류 창이 "The file could not be saved."와 "The execution plan has a node that can't be read"를 보이고, 전에 남던 0바이트 파일은 생기지 않는다
+    ([model-fixes.md](model-fixes.md) "계획 파일 쓰기와 Agent 실행 계획의 null 노드").
 - NaN 비용·행 수는 예외가 아니다. 그래픽 상자에 "NaN rows"로 보이고 비용 %는 보이지 않는다(바꾸지 않음).
 - 확인(이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 영어·150 %): 쿼리 창의 예상 계획 흐름(`SqlPlanExplainer.explain`, 창의
   세션, `planView::addEntry`)에 위 노드를 가진 가짜 계획을 돌려주는 계획기를 넣었다. 고치기 전: 여덟 경우 모두 `addEntry`에서 EDT 예외, 탭이 비거나 반쯤
@@ -836,3 +838,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   (전: EDT 예외로 계획 탭이 비고 오류는 로그에만), 노드 목록의 null은 건너뜀, 상세 표가 읽지 못한 노드 값에 Error 행, `clear`가 속성 열을 표에서도
   지움, 계획 파일은 다 쓴 뒤에 저장(실패하면 빈 파일이 남았다). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창 계획 탭의 세 보기와
   상세 표(예상·실제·불러온 계획), 계획 파일 저장(PostgreSQL 17, SQL Server 2022의 예상 계획이 같음을 확인).
+- 2026-12-21 "보이지 못하는 계획"의 계획 파일 저장: 모델의 직렬화가 null 자식·뿌리를 건너뛰어 그 계획이 저장되고, 읽지 못하는 노드는
+  "The execution plan has a node that can't be read" 오류 창(결함 646, [model-fixes.md](model-fixes.md) "계획 파일 쓰기와 Agent 실행 계획의 null 노드",
+  문서만, 코드는 model).
