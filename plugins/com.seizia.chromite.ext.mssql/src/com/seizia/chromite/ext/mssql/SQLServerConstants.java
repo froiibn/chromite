@@ -34,6 +34,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   {@code CREATE SCHEMA}를 써서 늘 실패했다 (결함 536, docs/chromite/table-list-ddl.md "SQL Server 스키마 DDL")
  * - 2026-12-20 Chromite: {@link #DBO_USER_NAME}. 스키마 DDL이 dbo가 아닌 소유자만 {@code AUTHORIZATION}으로 쓴다
  *   (결함 552, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: {@link #SQL_SERVER_2022_VERSION_MAJOR}. 클러스터형 columnstore 인덱스의 정렬 열({@code ORDER})은 2022부터
+ *   카탈로그에 있다 (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
  */
 public class SQLServerConstants {
 
@@ -136,6 +138,7 @@ public class SQLServerConstants {
     public static final String AUTH_SCHEME_KERBEROS = "JavaKerberos";
 
     // https://support.microsoft.com/en-us/help/321185/how-to-determine-the-version--edition-and-update-level-of-sql-server-a
+    public static final int SQL_SERVER_2022_VERSION_MAJOR = 16;
     public static final int SQL_SERVER_2016_VERSION_MAJOR = 13;
     public static final int SQL_SERVER_2014_VERSION_MAJOR = 12;
     public static final int SQL_SERVER_2012_VERSION_MAJOR = 11;

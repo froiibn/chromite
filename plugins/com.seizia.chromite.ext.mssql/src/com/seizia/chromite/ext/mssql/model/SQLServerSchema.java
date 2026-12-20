@@ -100,6 +100,9 @@ import java.util.Set;
 *   (작업 590, docs/chromite/table-list-ddl.md "배치 구분자")
 * - 2026-12-20 인덱스 목록이 서버가 파티션된 인덱스에 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 인덱스의 열로 읽지 않음. 그 열이 첫 키 열로
 *   보였고, 파티션된 힙은 이름 없는 인덱스로 보였다 (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
+* - 2026-12-20 인덱스 목록이 보조 XML 인덱스의 기본 XML 인덱스 id({@code sys.xml_indexes.using_xml_index_id})를 함께 읽음. 테이블 DDL이 보조
+*   XML 인덱스를 기본 XML 인덱스 뒤에 쓴다. 인덱스 종류 번호를 인덱스 정의가 쓰도록 패키지에 보임
+*   (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -884,10 +887,11 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         private static final int INDEX_TYPE_HEAP = 0;
         private static final int INDEX_TYPE_CLUSTERED_ROWSTORE = 1;
         private static final int INDEX_TYPE_NONCLUSTERED_ROWSTORE = 2;
-        private static final int INDEX_TYPE_XML = 3;
-        private static final int INDEX_TYPE_SPATIAL = 4;
-        private static final int INDEX_TYPE_CLUSTERED_COLUMNSTORE = 5;
-        private static final int INDEX_TYPE_NONCLUSTERED_COLUMNSTORE = 6;
+        // The kinds whose CREATE statement has its own form (SQLServerTableIndex reads their definitions)
+        static final int INDEX_TYPE_XML = 3;
+        static final int INDEX_TYPE_SPATIAL = 4;
+        static final int INDEX_TYPE_CLUSTERED_COLUMNSTORE = 5;
+        static final int INDEX_TYPE_NONCLUSTERED_COLUMNSTORE = 6;
         private static final int INDEX_TYPE_NONCLUSTERED_HASH = 7;
 
         IndexCache(TableCache tableCache)
@@ -902,7 +906,16 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         {
             StringBuilder sql = new StringBuilder();
             // The description of each index (the MS_Description extended property, as tables and routines read theirs)
-            sql.append("SELECT i.*,ic.index_column_id,ic.column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,t.name as table_name,ep.value as description\nFROM ")
+            sql.append("SELECT i.*,ic.index_column_id,ic.column_id,ic.key_ordinal,ic.is_descending_key,ic.is_included_column,t.name as table_name,ep.value as description");
+            // The primary XML index of a secondary XML index, which the table DDL writes before it. Babelfish and Synapse have
+            // no XML indexes (and no sys.xml_indexes to read)
+            if (SQLServerUtils.isDriverBabelfish(owner.getDataSource().getContainer().getDriver()) || owner.getDataSource().isSynapseDatabase()) {
+                sql.append(",NULL AS using_xml_index_id");
+            } else {
+                sql.append(",(SELECT xi.using_xml_index_id FROM ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "xml_indexes"))
+                    .append(" xi WHERE xi.object_id=i.object_id AND xi.index_id=i.index_id) AS using_xml_index_id");
+            }
+            sql.append("\nFROM ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "indexes")).append(" i")
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase()))
                 .append(" ep ON ep.class=").append(SQLServerObjectClass.INDEX.getClassId())

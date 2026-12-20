@@ -49,7 +49,8 @@ import java.util.Map;
  * which reads them as one part and writes a comment when they can't be read. This manager adds no second reading of them.
  * A partitioned table is written on its partition scheme ({@code ON [ps]([column])}, its heap's or clustered index's data
  * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup. The separate
- * {@code CREATE INDEX} statements start with the clustered index, so that no nonclustered index is built on the heap first.
+ * {@code CREATE INDEX} statements start with the clustered index, so that no nonclustered index is built on the heap first,
+ * and end with the secondary XML indexes, which are made on a primary XML index.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: removed {@code addExtraDDLCommands}, which read the check constraints again and only logged a read
@@ -61,6 +62,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the clustered index is written before the other indexes ({@link #getNestedOrderedCommands}). They
  *   were in name order: a nonclustered index named before it was built on the heap and built again by the clustered index
  *   (defect 610, docs/chromite/mssql-schema-ddl.md "인덱스의 순서").
+ * - 2026-12-20 Chromite: the secondary XML indexes are written after the other indexes ({@link #getNestedOrderedCommands}).
+ *   In name order one named before its primary XML index came first and failed (defect 611,
+ *   docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -157,8 +161,10 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
     /**
      * The table's statements in the generic order, except that the clustered index comes before the other indexes (as SSMS
      * writes it): a nonclustered index made first is built on the heap and built again when the clustered index is made.
-     * The other indexes keep their order (by name). A key's clustered index is declared by the key inside
-     * {@code CREATE TABLE}, before every index, and is not among them ({@link #isIncludeIndexInDDL}).
+     * The other indexes keep their order (by name), except that the secondary XML indexes come last: each is made on a
+     * primary XML index, which must be there first. A key's clustered index is declared by the key inside
+     * {@code CREATE TABLE}, before every index, and is not among them ({@link #isIncludeIndexInDDL}); so is the clustered
+     * primary key that an XML or spatial index needs.
      */
     @NotNull
     @Override
@@ -180,6 +186,21 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         if (!clustered.isEmpty()) {
             commands.removeAll(clustered);
             commands.addAll(firstIndex, clustered);
+        }
+        // A secondary XML index is made on its primary XML index: the secondary ones move after the last index
+        int lastIndex = -1;
+        List<NestedObjectCommand> secondaryXml = new ArrayList<>();
+        for (int i = 0; i < commands.size(); i++) {
+            if (commands.get(i).getObject() instanceof SQLServerTableIndex index) {
+                lastIndex = i;
+                if (index.isSecondaryXmlIndex()) {
+                    secondaryXml.add(commands.get(i));
+                }
+            }
+        }
+        if (!secondaryXml.isEmpty()) {
+            commands.removeAll(secondaryXml);
+            commands.addAll(lastIndex + 1 - secondaryXml.size(), secondaryXml);
         }
         return commands;
     }
