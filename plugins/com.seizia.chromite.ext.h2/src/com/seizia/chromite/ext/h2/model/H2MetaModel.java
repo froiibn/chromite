@@ -35,6 +35,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlanner;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.ArrayUtils;
@@ -52,10 +53,15 @@ import java.util.Optional;
  * 설계: 사용자 스키마의 뷰 정의는 {@code INFORMATION_SCHEMA.VIEWS}에서 읽는다. 행이 없으면(목록을 읽은 뒤 다른 연결이 지운 뷰) 자리 글을
  * 정의로 돌려주지 않고 오류를 올린다. 자리 글은 DDL 탭·Generate SQL ▸ DDL에 뷰의 정의처럼 오류 없이 보였다. 시스템 스키마의 뷰는 이 보기에
  * 정의가 없어 전처럼 Generic의 글을 돌려준다.
+ * H2 1.x는 뷰의 {@code CREATE} 문 전체를 정의로 두지만 2.x는 질의만 둔다. 2.x에서는 H2 자신이 {@code SCRIPT}로 쓰는 꼴의
+ * {@code CREATE FORCE VIEW}를 만든다. 질의에는 뷰의 열 이름이 없어(열 이름을 준 뷰) 열 목록을 함께 읽는다.
+ * 루틴 목록과 루틴 하나의 정의 다시 읽기({@link H2RoutineAlias})는 같은 행을 읽는다({@link #prepareRoutinesStatement}).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 뷰 정의 행이 없으면 {@code -- H2 view definition not found} 대신 오류
  *   (결함 540, docs/chromite/table-ddl-read-errors.md "H2 뷰").
+ * - 2026-12-20 Chromite: H2 2.x 뷰의 정의가 질의만이 아니라 실행할 수 있는 {@code CREATE FORCE VIEW}, 루틴 하나의 행을 읽는 문을 목록과 함께 씀
+ *   (결함 541, docs/chromite/table-ddl-read-errors.md "H2 뷰").
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -110,24 +116,68 @@ public class H2MetaModel extends GenericMetaModel {
         // Maybe someday something will change, but until we will show anything for system views
         if (sourceObject.getSchema() != null && !sourceObject.getSchema().isSystem()) {
             GenericDataSource dataSource = sourceObject.getDataSource();
+            // H2 1.x keeps the whole CREATE statement as the definition, H2 2.x only the query
+            boolean queryOnly = dataSource.isServerVersionAtLeast(2, 0);
             try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read H2 view source")) {
+                String definition;
+                String remarks;
                 try (JDBCPreparedStatement dbStat = session.prepareStatement(
-                    "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS " +
+                    "SELECT VIEW_DEFINITION" + (queryOnly ? ", REMARKS" : "") + " FROM INFORMATION_SCHEMA.VIEWS " +
                         "WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")) {
                     dbStat.setString(1, sourceObject.getContainer().getName());
                     dbStat.setString(2, sourceObject.getName());
                     try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                        if (dbResult.nextRow()) {
-                            return dbResult.getString(1);
+                        if (!dbResult.nextRow() || (queryOnly && dbResult.getString(1) == null)) {
+                            throw new DBException("View " + sourceObject.getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
                         }
-                        throw new DBException("View " + sourceObject.getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
+                        definition = dbResult.getString(1);
+                        remarks = queryOnly ? dbResult.getString(2) : null;
                     }
                 }
+                if (!queryOnly) {
+                    return definition;
+                }
+                return makeViewDDL(session, sourceObject, definition, remarks);
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, dataSource);
             }
         }
         return super.getViewDDL(monitor, sourceObject, options);
+    }
+
+    /**
+     * The CREATE statement of an H2 2.x view, in the shape H2 itself scripts it ({@code SCRIPT}): {@code FORCE} (it runs
+     * before the tables it reads exist), the comment, and the view's column names, which the stored query does not keep
+     * ({@code CREATE VIEW V(X) AS SELECT ID ...} stores {@code SELECT ID ...}). A view H2 could not compile has no columns
+     * and gets no column list, as in {@code SCRIPT}.
+     */
+    @NotNull
+    private static String makeViewDDL(
+        @NotNull JDBCSession session,
+        @NotNull GenericView view,
+        @NotNull String query,
+        @Nullable String remarks
+    ) throws SQLException {
+        GenericDataSource dataSource = view.getDataSource();
+        List<String> columns = new ArrayList<>();
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION")) {
+            dbStat.setString(1, view.getContainer().getName());
+            dbStat.setString(2, view.getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    columns.add(DBUtils.getQuotedIdentifier(dataSource, dbResult.getString(1)));
+                }
+            }
+        }
+        StringBuilder ddl = new StringBuilder("CREATE FORCE VIEW ").append(view.getFullyQualifiedName(DBPEvaluationContext.DDL));
+        if (CommonUtils.isNotEmpty(remarks)) {
+            ddl.append(" COMMENT ").append(SQLUtils.quoteString(view, remarks));
+        }
+        if (!columns.isEmpty()) {
+            ddl.append('(').append(String.join(", ", columns)).append(')');
+        }
+        return ddl.append(" AS\n").append(query).toString();
     }
 
     @Override
@@ -288,16 +338,9 @@ public class H2MetaModel extends GenericMetaModel {
 
     @Override
     public void loadProcedures(@NotNull DBRProgressMonitor monitor, @NotNull GenericObjectContainer container) throws DBException {
-        String sql;
         boolean new2H2 = container.getDataSource().isServerVersionAtLeast(2, 0);
-        if (new2H2) {
-            sql = "SELECT * FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = ?";
-        } else {
-            sql = "SELECT * FROM INFORMATION_SCHEMA.FUNCTION_ALIASES WHERE ALIAS_SCHEMA = ?";
-        }
         try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Load functions aliases")) {
-            try (JDBCPreparedStatement dbStat = session.prepareStatement(sql)) {
-                dbStat.setString(1, container.getName());
+            try (JDBCPreparedStatement dbStat = prepareRoutinesStatement(session, container, null)) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     while (dbResult.nextRow()) {
                         String aliasName = JDBCUtils.safeGetString(dbResult, new2H2 ? "ROUTINE_NAME" : "ALIAS_NAME");
@@ -328,6 +371,30 @@ public class H2MetaModel extends GenericMetaModel {
                 throw new DBDatabaseException(e, container.getDataSource());
             }
         }
+    }
+
+    /**
+     * The routine rows of the schema ({@code INFORMATION_SCHEMA.ROUTINES} in H2 2.x, {@code FUNCTION_ALIASES} in 1.x), or of one
+     * routine: the list and a routine's re-read of its definition ({@link H2RoutineAlias}) read the same row.
+     */
+    @NotNull
+    static JDBCPreparedStatement prepareRoutinesStatement(
+        @NotNull JDBCSession session,
+        @NotNull GenericStructContainer container,
+        @Nullable String routineName
+    ) throws SQLException {
+        String sql;
+        if (container.getDataSource().isServerVersionAtLeast(2, 0)) {
+            sql = "SELECT * FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = ?" + (routineName != null ? " AND ROUTINE_NAME = ?" : "");
+        } else {
+            sql = "SELECT * FROM INFORMATION_SCHEMA.FUNCTION_ALIASES WHERE ALIAS_SCHEMA = ?" + (routineName != null ? " AND ALIAS_NAME = ?" : "");
+        }
+        JDBCPreparedStatement dbStat = session.prepareStatement(sql);
+        dbStat.setString(1, container.getName());
+        if (routineName != null) {
+            dbStat.setString(2, routineName);
+        }
+        return dbStat;
     }
 
     @Nullable

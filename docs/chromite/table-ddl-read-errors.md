@@ -10,11 +10,12 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
-MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰, SQL Server 테이블 형식처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
+MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰·루틴, SQL Server 테이블 형식, SQLite 표·뷰·트리거처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
 자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 원본이 정말 없는 개체는 카탈로그로 가려 그 답을 둔다.
 이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
-Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거도 같다.
+Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거와 H2 루틴(별칭)도 같다.
 MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
+H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CREATE FORCE VIEW` 문이라 그대로 실행할 수 있다.
 
 ## 구조
 
@@ -39,7 +40,9 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
 | `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
 | `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
 | `ext.generic` | `GenericView`, `GenericProcedure`, `GenericTrigger`의 `getObjectDefinitionText` | Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거 정의. 메타 모델(`getViewDDL`, `getProcedureDDL`, `getTriggerDDL`)이 읽은 글을 개체에 두고, 새로 읽기 옵션이면 버리고 다시 읽는다(아래 "Generic 모델의 정의") |
-| `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다(아래 "H2 뷰") |
+| `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다. H2 2.x는 질의와 열 이름으로 `CREATE FORCE VIEW` 문을 만든다(아래 "H2 뷰") |
+| `ext.h2` | `H2RoutineAlias.getObjectDefinitionText`, `H2MetaModel.prepareRoutinesStatement` | 새로 읽기 옵션이면 루틴 목록과 같은 보기에서 그 별칭의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "H2 루틴") |
+| `ext.sqlite` | `SQLiteUtils.readMasterDefinition` | 표·뷰·트리거·인덱스의 정의(`sqlite_master`의 글)를 읽지 못하면 오류를 올리고, 이름으로 찾은 개체의 행이 없으면 "definition not found" 오류다(아래 "SQLite 정의") |
 | `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
 
 ## 설계 결정
@@ -182,6 +185,27 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
   `-- H2 view definition not found`를 정의로 돌려주었다. DDL 탭은 두 번 다, Generate SQL ▸ DDL도 그 글을 뷰의 정의처럼 오류 없이 보였다. 이제
   `View PUBLIC.V_X definition not found` 오류를 올린다. 시스템 스키마(`INFORMATION_SCHEMA`)의 뷰는 그 보기에 정의가 없어 전처럼 Generic의
   `-- View definition not available`이다(원본이 정말 없음, 질의를 보내지 않음).
+  - H2 2.x(결함 541)의 `VIEW_DEFINITION`은 질의뿐이라(1.x는 `CREATE FORCE VIEW …` 문 전체) DDL 탭·Generate SQL ▸ DDL에 `CREATE VIEW`가 없어
+    실행해도 뷰가 생기지 않았다. 열 이름을 준 뷰(`CREATE VIEW V(X, Y) AS SELECT ID, A …`)는 질의에 열 이름이 남지 않는다. 그래서 H2의
+    `SCRIPT`가 쓰는 꼴로 `CREATE FORCE VIEW 스키마.이름 COMMENT '설명'(열, …) AS` 다음 줄에 질의를 쓴다. 열은 같은 세션에서
+    `INFORMATION_SCHEMA.COLUMNS`로 읽고(이름은 앱의 따옴표 규칙), 설명은 `VIEWS.REMARKS`다. `FORCE`는 읽는 표가 아직 없어도 뷰를 만든다(H2의
+    `SCRIPT`와 같음, 여러 개체의 DDL을 어떤 순서로 실행해도 됨). H2가 컴파일하지 못한 뷰(`STATUS = 'INVALID'`)는 열이 없어 열 목록을 쓰지 않는다
+    (`SCRIPT`와 같음). `VIEW_DEFINITION`이 NULL이면 행이 없는 것과 같은 오류다. 1.x는 서버의 글을 그대로 둔다(1.x jar가 없어 확인하지 못함).
+    Generic의 뷰 관리자는 이 정의 글을 그대로 실행하므로(`GenericViewManager`) 2.x의 Modify 글도 질의 대신 `CREATE` 문이 된다.
+- **H2 루틴(결함 541).** H2 별칭(`H2RoutineAlias`)의 정의(원본 글, Java 클래스·메서드)는 루틴 목록 행(2.x `INFORMATION_SCHEMA.ROUTINES`, 1.x
+  `FUNCTION_ALIASES`)에서 읽는다. 다른 연결이 별칭을 지우거나 다시 만든 뒤에도 목록을 새로 고칠 때까지 처음 읽은 글이 DDL 탭·Generate SQL ▸ DDL에
+  오류 없이 보였다. 글이 서버에서 온 것이므로 Generic 모델의 루틴(결함 540)과 같은 규칙을 따른다: 새로 읽기 옵션이면 같은 보기에서 그 별칭의 행을
+  다시 읽고(목록과 같은 문, `H2MetaModel.prepareRoutinesStatement`), 행이 없으면 `Alias PUBLIC.MY_X definition not found` 오류다. 매개변수 수가
+  다른 Java 메서드의 별칭은 행이 여럿이지만 모두 같은 정의라 첫 행을 쓴다.
+- **SQLite 정의(결함 541).** SQLite 표·뷰·트리거(와 표 DDL 뒤의 인덱스)의 정의는 `sqlite_master`·`sqlite_temp_master`의 `sql` 글이다
+  (`SQLiteUtils.readMasterDefinition`). 읽기 오류는 디버그 로그에만 남기고 `null`을, 행이 없으면(목록을 읽은 뒤 다른 연결이 지운 개체) 빈 글을
+  돌려주어 DDL 탭·Generate SQL ▸ DDL이 오류 없이 비었다. 이제 읽기 오류는 서버의 오류로 올리고(`DBDatabaseException`), 이름으로 찾은 개체의 행이
+  없으면 `Trigger trg_x definition not found`(`View …`, `Table …`) 오류다. 정의가 정말 없는 경우는 `sqlite_master`의 사실로 가린다.
+  - 행은 있는데 `sql`이 NULL인 것: `UNIQUE`·`PRIMARY KEY`로 SQLite가 만든 인덱스(`sqlite_autoindex_…`). 전처럼 건너뛴다.
+  - 행이 없는 것: SQLite 자신의 스키마 표(`sqlite_schema`, `sqlite_temp_schema`와 옛 이름 `sqlite_master`, `sqlite_temp_master`). 시스템 개체를
+    보이게 하면 목록에 있다. `sqlite_`로 시작하는 이름은 SQLite가 자기 개체에 남겨 두어(대소문자 무관) 사용자 개체는 그 이름을 가질 수 없으므로,
+    그 이름은 전처럼 빈 정의다. `sqlite_sequence`·`sqlite_stat1`처럼 행이 있는 내부 표는 그 글이다.
+  - 표의 인덱스는 이름 없이 그 표의 인덱스를 모두 읽으므로 행이 없는 것(인덱스 없음)이 정상이다.
 - **SQL Server 테이블 형식(결함 540).** 테이블 형식(`CREATE TYPE … AS TABLE`)의 정의는 형식 목록(DB의 `sys.types`)의 형식이 가리키는 개체를 그
   개체의 스키마(`sys`)의 개체 목록에서 찾아 쓴다. 형식 하나의 DDL을 보면 그 목록을 읽어 두므로, 그 뒤 다른 연결이 만든 형식은 Data Types 폴더를
   새로 고쳐 형식 목록에 보여도 개체 목록에 없다. 이때 `-- Error generating table DDL`과 `-- Table type 번호 not found in system catalog (4)`를 정의로
@@ -255,6 +279,8 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
   카탈로그로 가려 주석을 둔다.
 - upstream의 Generic 모델 루틴·트리거는 새로 읽기 옵션을 따르지 않았고, H2 뷰와 SQL Server 테이블 형식은 정의를 찾지 못하면 설명 주석을 정의로
   돌려주었다. Chromite는 다시 읽고 오류를 올린다.
+- upstream의 SQLite 정의 읽기는 오류를 디버그 로그에만 남기고 지운 개체에 빈 글을 돌려주었고, H2 2.x 뷰의 정의는 질의뿐이었으며, H2 별칭은 새로
+  읽기 옵션을 따르지 않았다. Chromite는 오류와 "definition not found"를 올리고, H2 2.x 뷰는 `CREATE FORCE VIEW` 문으로 쓰고, 별칭은 다시 읽는다.
 
 ## 남은 것
 
@@ -311,17 +337,20 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
     HANA 뷰·루틴·트리거(`HANAMetaModel`), HSQLDB 뷰·루틴(`HSQLMetaModel.getViewDDL`·`getProcedureDDL`), Netezza 뷰·루틴(`NetezzaMetaModel`), Trino
     뷰(`TrinoMetaModel`), Mimer(`MimerUtils`의 `SOURCE_NOT_AVAILABLE`, 뷰는 `CREATE VIEW … AS` 머리 뒤에 붙음), SQL Server의 Generic 모델(Sybase·
     SQL Anywhere 루틴, `SQLServerMetaModel`), GizmoSQL 뷰(`GizmoSQLMetaModel`, 오류 글에 `Catalog Error`가 있으면 "지원하지 않음" 글).
-  - 결함 540에서 더 찾은 것(고치지 않음):
-    - SQLite(`SQLiteUtils.readMasterDefinition`, 번들 드라이버): 표·뷰·트리거 정의를 읽다 오류가 나면 디버그 로그만 남기고 `null`, 행이 없으면(지운
-      개체) 빈 글을 돌려준다. 새로 읽기에서 지운 트리거의 DDL 탭은 오류 없이 빈 글이다.
+  - 결함 540에서 더 찾은 것(고치지 않음, SQLite 정의와 H2 2.x 뷰·별칭은 결함 541에서 고침):
     - SQL Server Generic 모델의 SQL Server 경로(`SQLServerMetaModel.extractSource`): 행이 없으면 빈 글. 지운 프로시저·트리거의 DDL 탭이 빈 글이다.
       CLR 모듈처럼 `sys.sql_modules`에 행이 없는 개체도 있어 "없음"과 가르려면 카탈로그를 더 읽어야 한다. 이 드라이버(SQL Server (Deprecated))는
       전용 드라이버로 바뀌어(`replace`) 새 연결에서 고를 수 없다.
     - HSQLDB 뷰의 정의는 `CREATE VIEW AS 질의`로 뷰 이름이 없다(정상 출력, 실행하면 구문 오류로 보임). `VIEW_DEFINITION`이 NULL이면
-      `CREATE VIEW AS null`이다. HSQLDB 루틴은 이름이 같은 루틴(오버로드)이 여럿이면 첫 행의 정의를 쓴다.
-    - H2 2.x 뷰의 정의는 `INFORMATION_SCHEMA.VIEWS.VIEW_DEFINITION`의 질의뿐이라 DDL 탭·Generate SQL ▸ DDL에 `CREATE VIEW`가 없다(정상 출력).
-      H2 루틴(`H2RoutineAlias`)은 목록 행의 글로 정의를 만들어 새로 읽기에서도 목록을 다시 읽기 전의 글이다(MySQL 이벤트와 같은 꼴).
+      `CREATE VIEW AS null`이다. HSQLDB 루틴은 이름이 같은 루틴(오버로드)이 여럿이면 첫 행의 정의를 쓴다. HSQLDB 트리거(`HSQLTrigger`)는
+      목록 행으로 정의를 만들어 새로 읽기에서도 목록을 다시 읽기 전의 글이다. HSQLDB 드라이버가 이 PC에 없어 결함 541에서도 고치지 않았다.
     - `GenericView`는 저장되지 않은 새 뷰라도 새로 읽기 옵션이면 편집기가 넣은 글을 버린다(MySQL은 저장된 개체만 다시 읽음).
+  - 결함 541에서 더 찾은 것(고치지 않음):
+    - H2 표의 DDL은 기본 키 제약 뒤에 그 키의 인덱스(`CREATE UNIQUE INDEX PRIMARY_KEY_5 …`)를 따로 써서, 빈 DB에서 실행하면 그 문이
+      "Index already exists"로 실패한다(H2 2.2.220, 고치기 전과 같음).
+    - Generic의 뷰 관리자(`GenericViewManager`)는 Modify에서 정의 글을 그대로 실행한다. H2 2.x 뷰의 Modify 글은 이제 `CREATE FORCE VIEW …`라 있는
+      뷰에서 실행하면 "already exists"로 실패한다(전에는 질의만 있어 실행해도 뷰를 바꾸지 않았다. 1.x는 정의가 전부터 `CREATE` 문이라 같은 꼴로
+      보이나 확인하지 못함). SQLite는 자기 관리자가 `DROP` 뒤에 `CREATE`를 쓴다.
   - 원본이 정말 없거나 지원하지 않음(같은 꼴이 아님): CUBRID Java 루틴·새 트리거, Altibase 패키지 안 루틴·본문 없는 패키지, Generic 메타 모델의
     기본값, YashanDB(`-- EMPTY DDL`, `-- ??? CUSTOM SOURCE`, 기본 제공 형식), DB2·Derby의 지원하지 않는 개체, PostgreSQL 새 이벤트 트리거.
   - PostgreSQL·KingbaseES 집계 함수의 읽기 오류 주석은 정의 필드에 둔다(결함 521의 설계, [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).
@@ -531,8 +560,8 @@ H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일�
   DDL 탭은 두 번 다 `Can't generate the script`와 `View PUBLIC.V_X definition not found`를, Generate SQL ▸ DDL은 같은 오류 창을 보인다. 다시
   만든 뒤에는 새로 고치지 않아도 새 정의다(고치기 전과 같음).
 - SQLite 트리거 `trg_x`, SQL Server Generic 모델의 프로시저 `p_x`·트리거 `trg_x`: 고치기 전에는 지운 뒤에도, 다른 본문으로 다시 만든 뒤에도
-  처음 읽은 정의(`'x2'`, `SELECT 2`)가 오류 없이 보였다. 고친 뒤 지운 뒤에는 서버가 돌려준 빈 글이고(위 "남은 것"의 SQLite·SQL Server Generic
-  모델), 다시 만든 뒤에는 새로 고치지 않아도 새 본문(`'x3'`, `SELECT 3`)이다.
+  처음 읽은 정의(`'x2'`, `SELECT 2`)가 오류 없이 보였다. 고친 뒤 지운 뒤에는 서버가 돌려준 빈 글이고(SQLite는 결함 541에서 오류로 고침, SQL Server Generic
+  모델은 위 "남은 것"), 다시 만든 뒤에는 새로 고치지 않아도 새 본문(`'x3'`, `SELECT 3`)이다.
 - SQL Server 테이블 형식: `tt_norm`의 DDL 탭을 연 뒤 두 번째 연결이 `tt_late`를 만들고 Data Types 폴더를 새로 고쳤다. 고치기 전에는 `tt_late`의
   DDL 탭 두 번과 Generate SQL ▸ DDL이 `-- Error generating table DDL`, `-- Table type 번호 not found in system catalog (4)`를 오류 없이 보였다.
   고친 뒤 DDL 탭은 두 번 다 `Table type dbo.tt_late definition not found (refresh the database)`를, Generate SQL ▸ DDL은 같은 오류 창을 보인다.
@@ -540,6 +569,31 @@ H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일�
 - 정상 개체의 출력은 고치기 전과 바이트가 같다: H2 `V_NORM`, SQLite `trg_norm`, Generic 모델의 `p_norm`·`trg_norm`·`v_norm`(각 DDL 탭과
   Generate SQL ▸ DDL), 지우기 전의 `p_x`·`trg_x`·SQLite `trg_x`, 테이블 형식 `tt_norm`(DDL 탭, Generate SQL ▸ DDL), DB를 새로 고친 뒤의
   `tt_late`, 다시 만든 H2 `V_X`. 연결을 끊고 다시 연 뒤와 스키마를 새로 고친 뒤에도 같은 글이다.
+
+## 확인 (2026-12-20, 결함 541)
+
+SQLite 3.54.1(번들 드라이버)과 H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2 드라이버 파일로 지정, 내려받지 않음)의 시험용 파일 DB에서
+확인했다. 같은 DB에 두 번째 연결을 두고, 고치기 전과 뒤에 같은 순서로 앱에서 DDL 탭을 두 번(문서를 닫고 다시 염), Generate SQL ▸ DDL을 열었다.
+
+- SQLite: 트리거 `trg_x`·뷰 `v_x`·표 `t_x`의 DDL 탭을 한 번 연 뒤 두 번째 연결이 지웠다. 고치기 전에는 트리거의 DDL 탭이 오류 없이 비었고, 뷰는
+  `-- Can't generate DDL: table editor not found for …SQLiteView`, 표는 `-- Constraints: SQL Error: Table not found: 't_x'`와 열 없는
+  `CREATE TABLE t_x ( );`였다(빈 정의를 받은 뒤 모델로 만든 글). 고친 뒤 DDL 탭은 두 번 다 `Trigger trg_x`·`View v_x`·`Table t_x definition not
+  found`, Generate SQL ▸ DDL은 같은 오류 창이다. 다른 글로 다시 만든 뒤에는 새로 고치지 않아도 새 정의다(고치기 전과 같음).
+- SQLite 읽기 오류: 두 번째 연결이 `BEGIN EXCLUSIVE`를 둔 동안 고치기 전에는 뷰가 위 주석 글, 트리거가 빈 글이었다(표만 다른 읽기에서 오류).
+  고친 뒤 셋 다 `SQL Error [5]: [SQLITE_BUSY] … (database is locked)`이고, `COMMIT` 뒤에는 전과 같은 정의다.
+- SQLite 내부 표: 시스템 개체를 보이게 한 연결에서 `sqlite_schema`(행 없음, 전처럼 모델로 만든 `CREATE TABLE sqlite_schema (…)`)와
+  `sqlite_sequence`(행의 글)는 고치기 전과 바이트가 같다. `sqlite_`로 시작하는 표·뷰·트리거·인덱스는 대소문자와 관계없이 "object name reserved for
+  internal use"로 만들어지지 않았고, `sqlite_master`에 스키마 표 이름의 행은 0개였다.
+- H2 뷰: 고치기 전 DDL 탭·Generate SQL ▸ DDL은 질의뿐이었고, `V_COLS(X, Y)`도 열 이름 없이 `SELECT "ID", "A" …`였다. 고친 뒤
+  `CREATE FORCE VIEW PUBLIC.V_COLS COMMENT 'two columns'(X, Y) AS` 다음 줄에 질의다. 빈 H2 DB에 `V_COLS`의 Generate SQL ▸ DDL을 실행하면 고치기 전에는
+  `Table "T" not found`, 고친 뒤 오류 0개로 뷰가 생긴다(`STATUS = INVALID`, 표가 없으므로). 표 `T`와 두 뷰의 Generate SQL ▸ DDL을 실행하면 두 뷰가
+  `VALID`, 열 `X, Y`와 설명이 그대로 생긴다(고치기 전에는 뷰가 생기지 않음). 표 DDL의 인덱스 문 하나는 전과 같이 실패한다(위 "남은 것").
+- H2 별칭 `MY_X`(`FOR "java.lang.Math.abs(long)"`): 두 번째 연결이 지운 뒤 고치기 전에는 DDL 탭 두 번과 Generate SQL ▸ DDL이 지운 별칭의 글을,
+  `negateExact(int)`로 다시 만든 뒤에도 옛 글을 보였다. 고친 뒤에는 `Alias PUBLIC.MY_X definition not found`, 다시 만든 뒤에는 새 글이다. 앱이
+  원본 글 별칭(`AS $$ … $$`)을 막아 두어(내장 H2의 허용 클래스 설정) Java 메서드 별칭만 시험했다.
+- 정상 개체의 출력은 고치기 전과 바이트가 같다: SQLite `t`·`v_norm`·`trg_norm`(DDL 탭, Generate SQL ▸ DDL), 지우기 전·다시 만든 뒤의 `trg_x`·
+  `v_x`·`t_x`, 내부 표 둘, SQLite 뷰의 Modify 글, H2 표 `T`, 별칭 `MY_ABS`(DDL 탭, Generate SQL ▸ DDL). 노드를 새로 고친 뒤와 연결을 끊고 다시 연
+  뒤에도 같다. H2 1.x는 jar가 없어 확인하지 못했다(그 경로는 바뀌지 않음).
 
 ## 변경 이력
 
@@ -585,3 +639,8 @@ H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일�
   않았다. 영향받을 수 있는 기능: Generic 모델을 쓰는 모든 드라이버(SQLite, H2, HSQLDB, DuckDB, Firebird, Altibase, CUBRID, Mimer 등)의 루틴·트리거
   DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 비교·Agent의 DDL 도구(새로 읽기마다 서버를 한 번 더 읽음), H2 뷰와 SQL Server 테이블 형식의
   DDL 탭·DDL 보기·Generate SQL ▸ DDL
+- 2026-12-20 SQLite 표·뷰·트리거의 정의를 읽지 못하면 오류, 지운 개체는 "definition not found"(내부 스키마 표는 전과 같음), H2 2.x 뷰의 정의를
+  H2의 `SCRIPT` 꼴 `CREATE FORCE VIEW` 문으로, H2 별칭이 새로 읽기 옵션이면 정의를 다시 읽고 행이 없으면 오류(결함 541,
+  `chromite/defect-541-sqlite-h2-definitions`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQLite(와 같은 메타 모델의 libSQL)의 표·뷰·
+  트리거 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 비교·Agent의 DDL 도구, H2 뷰의 같은 곳과 뷰 Modify 글, H2 별칭의 DDL 탭·Generate
+  SQL ▸ DDL(새로 읽기마다 서버를 한 번 더 읽음)과 루틴 목록 읽기
