@@ -49,6 +49,8 @@ import org.eclipse.osgi.util.NLS;
  *   docs/chromite/swing-data-transfer.md "대체 출력 폴더")
  * - 2026-12-19 Query Results의 결과 표 절({@code results_section_grid}, {@code results_odd_rows} 등) (앱 변경 452 P03,
  *   docs/chromite/swing-options.md "결과 표 표시")
+ * - 2026-12-20 Oracle 탭의 동의어 대상 Java 클래스 설정과 함께 {@code oracle_read_all_synonyms*}를 지움 (task 594,
+ *   docs/chromite/swing-options.md "Options &gt; Oracle")
  */
 public class SettingsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.SettingsMessages"; //$NON-NLS-1$
@@ -154,8 +156,6 @@ public class SettingsMessages extends NLS {
     public static String oracle_disable_escape_tip;
     public static String oracle_rowid;
     public static String oracle_rowid_tip;
-    public static String oracle_read_all_synonyms;
-    public static String oracle_read_all_synonyms_tip;
     public static String overrides_use_connection;
     public static String overrides_hint;
     public static String dataformat_tab;

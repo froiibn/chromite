@@ -39,6 +39,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  * - 2026-11-22 취소 오류 코드 {@link #EC_USER_REQUESTED_CANCEL} (앱 변경 #169, docs/chromite/swing-frontend.md "DB별 취소 오류의 분류")
  * - 2026-12-06 IDENTITY 열과 그 시스템 시퀀스를 읽는 열 이름·뷰 이름({@link #VIEW_TAB_IDENTITY_COLS} 등, 앱 변경 #285,
  *   docs/chromite/schema-compare.md "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-20 설정 키 {@code oracle.read.all.synonyms}의 상수를 지움. 설정을 없앴다 (task 594, docs/chromite/oracle-schema-ddl.md
+ *   "동의어 목록 질의")
  */
 public class OracleConstants {
 
@@ -221,7 +223,6 @@ public class OracleConstants {
     public static final String PREF_EXPLAIN_TABLE_NAME = "oracle.explain.table";
     public static final String PREF_SUPPORT_ROWID = "oracle.support.rowid";
     public static final String PREF_DBMS_OUTPUT = "oracle.dbms.output";
-    public static final String PREF_DBMS_READ_ALL_SYNONYMS = "oracle.read.all.synonyms";
     public static final String PREF_DISABLE_SCRIPT_ESCAPE_PROCESSING = "oracle.disable.script.escape";
 
     public static final String NLS_DEFAULT_VALUE = "Default";

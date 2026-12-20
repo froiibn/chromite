@@ -23,6 +23,13 @@ import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.PrefUtils;
 
+/**
+ * Oracle 설정의 기본값.
+ *
+ * 변경 이력:
+ * - 2026-12-20 설정 {@code oracle.read.all.synonyms}(동의어 대상에 Java 클래스 표시)의 기본값을 지움. 설정을 없앴다. 이미 저장된 값은
+ *   읽지 않고 남는다 (task 594, docs/chromite/oracle-schema-ddl.md "동의어 목록 질의")
+ */
 public class OraclePreferencesInitializer extends AbstractPreferenceInitializer {
 
     public OraclePreferencesInitializer()
@@ -38,7 +45,6 @@ public class OraclePreferencesInitializer extends AbstractPreferenceInitializer 
         // Common
         PrefUtils.setDefaultPreferenceValue(store, OracleConstants.PREF_SUPPORT_ROWID, true);
         PrefUtils.setDefaultPreferenceValue(store, OracleConstants.PREF_DBMS_OUTPUT, true);
-        PrefUtils.setDefaultPreferenceValue(store, OracleConstants.PREF_DBMS_READ_ALL_SYNONYMS, true);
         PrefUtils.setDefaultPreferenceValue(store, OracleConstants.PREF_DISABLE_SCRIPT_ESCAPE_PROCESSING, true);
 
         // Metadata optimization
