@@ -65,6 +65,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
     같은 코드로 100개가 넘는 드라이버를 다룬다. 탐색기 필터(연결의 객체 필터)도 Object Explorer와 같이 적용된다.
   - 테이블의 열·키·외래 키·인덱스·트리거는 모델 API(`getAttributes`, `getConstraints`, `getAssociations`, `getIndexes`, `getTriggers`)로 읽는다(테이블 디자이너와 같다).
 - 짝짓기: 같은 이름, 남은 것끼리 대소문자 무시. 오버로드된 루틴은 인자 형식을 붙인 이름(`DBPOverloadedObject`, PostgreSQL `fn_total(int4)`).
+  원본 루틴 이름의 인자 형식은 정의처럼 원본 스키마를 대상 이름으로 바꿔 짝짓고(`f(s1.dom)` ↔ `f(s2.dom)`), 남은 것은 따옴표를 빼고 다시 짝짓는다(아래 "사용자 정의 형식").
   외래 키와 UNIQUE 제약 조건은 정의(`열 → 참조 테이블(열)`, 열 목록)로 먼저, 이름으로 다음에, 인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다(자동 이름이 DB마다 다르다).
   기본 키는 열만 비교한다. UNIQUE는 이름으로 짝지어진 것만 "다름"(열 목록)이 된다. 제약 조건 목록에 인덱스 객체를 그대로 넣는 드라이버의 고유 인덱스는 인덱스 비교에 맡긴다.
 - 열: 형식은 "원본 열로 대상에 만들 형식"(데이터 옮기기와 같은 `DBStructUtils.mapTargetDataType`)과 대상 형식을 공백·대소문자 없이 비교한다.
@@ -103,6 +104,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   - 열 바꾸기: 대상 열의 속성을 `PropertySourceEditable`로 바꿔 관리자의 변경 명령을 만든다(테이블 디자이너와 같다). 형식 속성은 드라이버마다 달라
     `fullTypeName`(PostgreSQL), `dataType`+`maxLength`·`precision`·`scale`(SQL Server), `typeName` 순서로 편집할 수 있는 것을 쓴다. `required`, `defaultValue`.
   - 사용자 정의 형식: 스키마를 대상 이름으로 바꾼 `스키마.형식`을 대상에서 찾아 쓰고, 없으면 열(새 테이블이면 테이블)을 빼고 주석을 남긴다(아래 "사용자 정의 형식").
+    시퀀스의 형식과 루틴의 매개변수·반환 형식도 대상에서 찾아, 없으면 그 시퀀스·루틴을 빼고 주석을 남긴다.
 - 관리자가 없는 것은 표준 SQL로 만든다: `ALTER TABLE … ADD [CONSTRAINT n] PRIMARY KEY (…)`, `… UNIQUE (…)`, `… FOREIGN KEY (…) REFERENCES … (…) [ON DELETE …] [ON UPDATE …]`,
   `CREATE [UNIQUE] INDEX n ON t (…)`(같은 종류 DB에서 원본 인덱스 정의가 있으면 그 정의). 시퀀스 바꾸기는 관리자가 하고(아래 "시퀀스 옵션"), 관리자가 바꾸지 못하는
   드라이버에서만 `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`를 쓰고 다른 옵션은 "직접 바꾸세요" 주석을 남긴다.
@@ -491,6 +493,40 @@ VIEW DEFINITION 권한이 없을 때도 같다.
   - 따옴표: 스크립트를 돌린 연결은 형식 글이 `s1."phone"`, 새로 연 연결은 `s1.phone`이었고, 두 연결의 비교에서 이 열들은 같다고 나왔다(고친 빌드).
   - 사용자 정의 형식이 없는 객체(`plain`의 형식 바꾸기, `sys_only` 새 테이블)의 비교와 스크립트는 고치기 전과 바이트까지 같다.
 
+#### 시퀀스·루틴이 쓰는 형식 (2026-12-20, 결함 570)
+
+결함 560·565에서 찾은 것(`chromite/defect-570-schema-compare-type-schema`). SQL Server `s` → `t` 비교의 스크립트에 `CREATE SEQUENCE t.seq_c AS t.only_src`가 들어가
+대상에 없는 형식 때문에 243("Type t.only_src is not a defined system type")으로 멈췄다.
+
+- 근본 원인: 결함 548은 열(새 열, 새 테이블, 형식 바꾸기)의 형식만 대상에서 찾았다. 시퀀스·루틴은 원본 정의 글을 스키마 이름만 바꿔 그대로 썼으므로
+  (`createFromDefinition`, `replaceDefinition`) 정의가 가리키는 형식이 대상에 있는지 보지 않았다.
+- 스키마 바꾸기 규칙은 맞다: 바뀌는 것은 원본 스키마(와 원본 DB) 이름뿐이고, 다른 스키마의 형식은 이름 그대로다. 고치기 전 빌드에서도 `dbo.d_id`를 쓰는
+  시퀀스·열·매개변수는 `dbo.d_id`, PostgreSQL의 `shared.sdom`은 `shared.sdom`으로 쓰였다. 실패는 원본 스키마의 형식이 대상 스키마에 없을 때(`s.only_src` →
+  `t.only_src`)와 다른 스키마의 형식이 대상 DB에 없을 때(다른 DB의 `dbo.d_only`)였다.
+- 고침: 정의를 쓰기 전에 모델이 아는 형식을 모은다(`SchemaComparer.getDefinitionTypeNames`). 시퀀스는 드라이버의 형식 속성(`dataType`, 정의의 `AS <형식>`과
+  같은 글이며 스키마가 붙은 것만), 루틴은 매개변수 형식(SQL Server는 테이블 형식 매개변수와 함수의 반환 값도 매개변수다)과 반환 형식(`DBSProcedure.getReturnType`,
+  PostgreSQL)이다. 정의 글과 같은 바꾸기(`SchemaNameMapper.remap`)를 거친 이름을, 대상에 새로 만든 테이블 하나의 새 열에 넣어 대상에서 찾는다(열과 같은 방법,
+  다른 변경과 함께 되돌린다). 없으면 그 객체를 쓰지 않고 주석을 남긴다:
+  `-- seq_c: type t.only_src isn't in the target, so the script leaves this object out. Create the type there and compare again.`(`script_type_not_found_object`).
+  바꾸는 루틴(다름)은 대상의 것을 지우지 않는다. 전에는 `DROP PROCEDURE t.p_c`가 먼저 돌고 새 정의는 만들지 못해 대상의 프로시저가 없어졌다.
+  드라이버가 대상에 테이블·열을 만들 수 없으면 찾지 못하므로 전처럼 정의를 쓴다.
+- 짝짓기: PostgreSQL 루틴의 이름에는 인자 형식이 스키마까지 붙는다(`f_a(s1.dom)`). 스크립트가 `s2`에 만든 `f_a(s2.dom)`이 다시 비교하면 원본과 짝이 되지 않아
+  "원본에만"·"대상에만"으로 남았다. 원본 루틴의 이름은 정의처럼 원본 스키마를 대상 이름으로 바꿔 짝짓고(`SchemaComparer.getMatchKey`), 남은 것은 대상 방언의
+  따옴표를 뺀 이름으로 다시 짝짓는다. PostgreSQL 연결은 형식을 읽은 뒤 그 이름에 따옴표를 붙이므로(`s2."dom"`) 두 연결의 이름이 따옴표만 다를 수 있다.
+- 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교·스크립트를 만들고 Generate Script로 연 쿼리 창의 Execute로 실행,
+  카탈로그는 컨테이너 안의 별도 세션으로 읽음):
+  - SQL Server 원본 `s`: 시퀀스·새 테이블·더할 열·프로시저 매개변수가 (a) `s`의 형식(`s.big_id`, 대상에 `t.big_id`가 있음), (b) `dbo`의 형식(`dbo.d_id`는 두 DB에,
+    `dbo.d_only`는 원본 DB에만), (c) 대상에 없는 형식(`s.only_src`, 테이블 형식 `s.tt_only`)을 쓴다. 함수 `f_c`는 `s.only_src`를 돌려주고, 대상의 `p_c`는 원본과 다르다.
+  - 고치기 전, 같은 DB `s` → `t`: 스크립트가 `DROP PROCEDURE t.p_c`를 돌린 뒤 `CREATE SEQUENCE t.seq_c AS t.only_src`에서 243으로 멈춤(`t.p_c`가 없어짐).
+    스크립트에는 `CREATE PROCEDURE t.p_c @z t.only_src`, `t.p_tt_only @t t.tt_only`, `t.f_c … RETURNS t.only_src`도 있었다.
+    PostgreSQL `s1` → `s2` 스크립트에는 `s2.f_c(p s2.only_src)`·`s2.f_r(…) RETURNS s2.only_src`, 다른 DB로는 `s2.f_b(p shared.sdom)`이 있었다(대상에 없는 형식).
+  - 고친 뒤, 같은 DB: `seq_c`·`p_c`·`p_tt_only`·`f_c`는 주석, `seq_a AS t.big_id`, `seq_b AS dbo.d_id`, `p_tt @t t.tt`. 실행 실패 0, `t.p_c`는 그대로.
+    다시 비교하면 남는 것은 뺀 것뿐이다(`seq_c`, `tab_c`, `shared_t.c`, `p_c`, `p_tt_only`, `f_c`). 대상에 `t.only_src`·`t.tt_only`를 만들고 다시 비교하면
+    스크립트에 `seq_c`·`tab_c`·`p_c`·`p_tt_only`·`f_c`가 들어간다.
+  - 고친 뒤, 다른 DB `chr_570.s` → `chr_570b.t`: 위에 더해 `dbo.d_only`를 쓰는 `seq_b2`·`tab_b2`·`shared_t.b2`·`f_b2`도 주석. 실행 실패 0, 다시 비교하면 뺀 것뿐이다.
+  - PostgreSQL `s1` → `s2`(같은 DB)와 다른 DB의 `s2`: `f_c`·`f_r`(다른 DB는 `shared.sdom`의 `f_b`도)는 주석, 실행 실패 0, 다시 비교하면 뺀 것뿐이다
+    (`f_a`는 짝이 되어 같다).
+
 ### 시퀀스 옵션 (2026-12-20, 결함 559)
 
 결함 557에서 찾은 것. 같은 종류 DB의 시퀀스 비교가 증가값·최솟값·최댓값(`DBSSequence`)만 보아, 캐시·순환·순서와 Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION`만 다른 시퀀스가
@@ -544,7 +580,8 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 
 - 스키마 이름 바꾸기는 이름 뒤에 `.`이 오는 곳을 글자로 바꾼다. 문자열 안이나 스키마와 이름이 같은 별칭(`app_v1.col`)도 바뀔 수 있다. 스크립트는 검토용이다.
 - 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
-  (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블을 스크립트에서 빼고 주석을 남긴다.
+  (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
+  루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
   IDENTITY의 시작값·증가값은 같은 종류 SQL Server 사이에서만 비교·복사한다(다른 종류 DB 사이, PostgreSQL·Oracle identity의 START WITH·INCREMENT BY는 아님).
 - 다른 종류 DB 사이에는 뷰·루틴·트리거·시퀀스의 정의를 비교·복사하지 않는다(있고 없음만 본다).
 - 새 테이블의 NOT NULL 열을 데이터가 있는 기존 테이블에 더하면(기본값 없이) DB가 거부할 수 있다. 형식 바꾸기가 데이터를 자를 수 있는지는 검사하지 않는다.
@@ -651,3 +688,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   현재 값·시작값은 비교하지 않는다. Oracle 23.26, PostgreSQL 17, SQL Server 2022, MariaDB 11에서 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB
   비교의 시퀀스 결과(새로 "정의가 다름"이 나옴)와 스크립트의 시퀀스 바꾸기.
 - 2026-12-20 결함 567(`ext.postgresql`만, [postgresql-schema-ddl.md](postgresql-schema-ddl.md) "serial로 읽는 열"): PostgreSQL 서버 형식의 열은 serial로 다시 만들어 같은 열과 시퀀스가 될 때만(NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션) serial로 읽혀 그 시퀀스가 비교에서 빠진다. 옵션을 바꾼 serial의 시퀀스는 이제 보통 시퀀스로 비교된다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 결함 570(`chromite/defect-570-schema-compare-type-schema`, `cmp.simple`만, 위 "시퀀스·루틴이 쓰는 형식"): 시퀀스의 형식과 루틴의 매개변수·반환 형식이
+  대상에 없으면 그 시퀀스·루틴을 빼고 주석(바꾸는 루틴은 대상의 것을 지우지 않음), 루틴을 짝짓는 이름의 인자 형식 스키마를 대상 이름으로 바꾸고 따옴표 없이도 짝지음.
+  스키마 바꾸기 규칙(원본 스키마만 바뀜)은 맞았다. SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 같은 종류 DB 비교의 루틴 짝짓기(오버로드된 루틴), Schema Compare 스크립트의 시퀀스·루틴 만들기와 바꾸기.

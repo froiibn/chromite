@@ -31,6 +31,8 @@ import org.eclipse.osgi.util.NLS;
  *   IDENTITY)을 알리는 주석
  * - 2026-12-20 {@code script_type_not_found}, {@code script_type_not_found_table}: 원본의 사용자 정의 형식이 대상에 없어 열이나 테이블을
  *   스크립트에서 뺐다는 주석 (결함 548, docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 {@code script_type_not_found_object}: 시퀀스·루틴이 쓰는 사용자 정의 형식이 대상에 없어 그 객체를 스크립트에서 뺐다는 주석
+ *   (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -48,6 +50,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_auto_generated_not_set;
     public static String script_type_not_found;
     public static String script_type_not_found_table;
+    public static String script_type_not_found_object;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);
