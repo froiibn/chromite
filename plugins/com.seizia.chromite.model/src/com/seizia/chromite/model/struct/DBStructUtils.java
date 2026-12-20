@@ -91,6 +91,10 @@ import java.util.stream.Stream;
  *   keeps the comments before CREATE as the view's source ({@link SQLDialect#isCommentBeforeCreateStored}: SQL Server, the
  *   Altibase family). Running the script stored the line in the view; copies stored by earlier builds are still left out
  *   (task 586, docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
+ * - 2026-12-20 Chromite: {@link #generateTableListDDL} puts the dialect's batch delimiter line (SQL Server {@code GO}) between
+ *   its objects ({@link #addBatchDelimiter}). The objects of several tables and views were one batch, and on SQL Server the
+ *   first view failed with 111 ("'CREATE VIEW' must be the first statement in a query batch") (task 590,
+ *   docs/chromite/table-list-ddl.md "배치 구분자").
  */
 public final class DBStructUtils {
 
@@ -221,7 +225,8 @@ public final class DBStructUtils {
      * after the views of the list it reads, {@link #getViewsInCreateOrder}), then the objects attached to the tables and views
      * ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS}). The attached objects (PostgreSQL triggers, rules, policies)
      * may name any table or view of the list, so with more than one object they come after all of them; with one object the
-     * DDL is the object's whole DDL, as before.
+     * DDL is the object's whole DDL, as before. Where the dialect separates batches each object is a batch of its own
+     * ({@link #addBatchDelimiter}).
      */
     public static <T extends DBSEntity> void generateTableListDDL(
         @NotNull DBRProgressMonitor monitor,
@@ -230,6 +235,7 @@ public final class DBStructUtils {
         Map<String, Object> options,
         boolean addComments
     ) throws DBException {
+        final int listStart = sql.length();
         List<T> goodTableList = new ArrayList<>();
         List<T> cycleTableList = new ArrayList<>();
         List<T> goodCycleTableList = new ArrayList<>();
@@ -254,6 +260,7 @@ public final class DBStructUtils {
 
         // Good tables: generate full DDL
         for (T table : goodTableList) {
+            addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
             sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
             addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
                 SQLUtils.getDialectFromObject(table));
@@ -274,6 +281,7 @@ public final class DBStructUtils {
 
             if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS, true)) {
                 for (T table : goodCycleTableList) {
+                    addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
                     addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
                         SQLUtils.getDialectFromObject(table));
@@ -282,6 +290,7 @@ public final class DBStructUtils {
                 Map<String, Object> optionsNoFK = new HashMap<>(options);
                 optionsNoFK.put(DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS, true);
                 for (T table : goodCycleTableList) {
+                    addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
                     addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, optionsNoFK, attachedObjectsLater), addComments),
                         SQLUtils.getDialectFromObject(table));
@@ -289,6 +298,7 @@ public final class DBStructUtils {
                 Map<String, Object> optionsOnlyFK = new HashMap<>(options);
                 optionsOnlyFK.put(DBPScriptObject.OPTION_DDL_ONLY_FOREIGN_KEYS, true);
                 for (T table : goodCycleTableList) {
+                    addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_foreign_keys));
                     addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, optionsOnlyFK, addComments), SQLUtils.getDialectFromObject(table));
                 }
@@ -296,6 +306,7 @@ public final class DBStructUtils {
 
             // the rest - tables which can't split their DDL
             for (T table : cycleTableList) {
+                addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
                 sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_definition));
                 addDDLLine(sql, DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments),
                     SQLUtils.getDialectFromObject(table));
@@ -307,6 +318,7 @@ public final class DBStructUtils {
             String objectNameComment = getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_source);
             String tableDDL = DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments);
             SQLDialect dialect = SQLUtils.getDialectFromObject(table);
+            addBatchDelimiter(sql, listStart, dialect);
             // A server that keeps the comments before CREATE would store the line in the view's source when the script runs
             if (!dialect.isCommentBeforeCreateStored()) {
                 sql.append(objectNameComment);
@@ -328,6 +340,7 @@ public final class DBStructUtils {
                 // The object's own text: an empty one means it has none (getTableDDL would generate the whole DDL instead)
                 String attachedDDL = ((DBPScriptObject) table).getObjectDefinitionText(monitor, optionsOnlyAttached);
                 if (!CommonUtils.isEmptyTrimmed(attachedDDL)) {
+                    addBatchDelimiter(sql, listStart, SQLUtils.getDialectFromObject(table));
                     sql.append(getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_attached_objects));
                     addDDLLine(sql, attachedDDL, SQLUtils.getDialectFromObject(table));
                 }
@@ -480,6 +493,31 @@ public final class DBStructUtils {
             String lf = GeneralUtils.getDefaultLineSeparator();
             sql.append(ddl).append(SQLUtils.getStatementEnd(dialect, ddl, SQLConstants.DEFAULT_STATEMENT_DELIMITER, lf));
             sql.append(lf).append(lf).append(lf);
+        }
+    }
+
+    /**
+     * Ends the batch of what a list's script wrote so far with the dialect's batch delimiter line (SQL Server {@code GO}),
+     * before the list's next object. {@code CREATE VIEW}, {@code PROCEDURE}, {@code FUNCTION} and {@code TRIGGER} must start
+     * their batch, and a module's body runs to the end of it, so a script of several objects runs only with each object in a
+     * batch of its own, as the schema DDL of such a server is written. The line follows the last statement directly; the empty
+     * lines between the objects stay after it. Nothing for a dialect without batch delimiters, so its text is as before, and
+     * nothing before the list's first object or after its last one: a single object's text is its DDL tab's, and the callers
+     * end the whole text themselves (the schema DDL with its own batch delimiter).
+     *
+     * @param listStart the length of {@code sql} before the list's first object
+     */
+    private static void addBatchDelimiter(@NotNull StringBuilder sql, int listStart, @NotNull SQLDialect dialect) {
+        String[] batchDelimiters = dialect.getBatchDelimiters();
+        if (batchDelimiters.length == 0) {
+            return;
+        }
+        int end = sql.length();
+        while (end > listStart && Character.isWhitespace(sql.charAt(end - 1))) {
+            end--;
+        }
+        if (end > listStart) {
+            sql.insert(end, GeneralUtils.getDefaultLineSeparator() + batchDelimiters[0]);
         }
     }
 
