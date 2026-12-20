@@ -357,6 +357,7 @@ SQL Server에만 있던 토글을 Oracle과 Altibase로 넓혔다. 문장은 **�
   모델은 예상 계획과 같은 `AltibaseExecutionPlan`(계획 글자 → `AltibasePlanBuilder`)이고, 원본 보기는 그 글자다. 계획이 없는 문장은 항목을 만들지 않는다.
 - `setExplainPlan`은 세션 속성만 보내므로 트랜잭션을 끝내지 않는다(열린 트랜잭션에서 모드를 바꾼 뒤 다른 세션에서 미확정 값이 보이지 않고 롤백되는 것을 확인).
 - 예상 계획(Ctrl+L)은 그대로 `EXPLAIN PLAN = ONLY`(전역 설정 `altibase.explain.plan.type`의 기본값)이고, 그 설정은 Options에 두지 않는다.
+  예상 계획도 같은 메서드로 켜기 전 값을 읽어 두었다가 끝날 때(오류 포함) 되돌린다([model-fixes.md](model-fixes.md) "Altibase 계열 예상 계획의 오류와 계획 모드").
 
 #### 지원하지 않는 연결
 
@@ -770,3 +771,5 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   끝낸다(캐럿이 템플릿을 떠났으면 Esc는 부모 창의 것). 세션 밖 Shift+Tab과 끝 자리의
   Tab은 그대로. Options 템플릿 안내 문구에 Shift+Tab. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 편집기의 Shift+Tab(내어쓰기, 열 선택
   중 포함)과 Esc, 템플릿 변수의 이름 목록.
+- 2026-12-21 Altibase 계열 예상 계획이 계획 모드를 켜기 전 값으로 되돌리고 실패를 서버의 오류로 보임(결함 631,
+  [model-fixes.md](model-fixes.md) "Altibase 계열 예상 계획의 오류와 계획 모드").
