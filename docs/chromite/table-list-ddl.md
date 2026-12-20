@@ -89,7 +89,9 @@
 - MySQL·MariaDB(`SHOW CREATE TABLE`)와 SQL Server(테이블 관리자)의 테이블 DDL에는 트리거가 없다. 트리거는 Triggers 폴더의 개체로 따로 고른다.
   그 트리거를 함께 고른 Generate SQL은 테이블·뷰만 고른 경우가 아니어서 개체마다 정의를 쓴다(`SQLGeneratorDDL`).
 - Oracle 테이블 DDL(`DBMS_METADATA`)은 트리거를 함께 쓴다. Oracle은 본문의 이름을 만들 때 확인하지 않고 트리거를 "컴파일 오류와 함께" 만든 뒤 처음 쓸 때
-  다시 컴파일하므로, 뒤에 만드는 테이블을 쓰는 트리거도 스크립트를 멈추지 않는다. 그래서 옵션을 받게 하지 않았다(확인하지 않음, 코드로 판단).
+  다시 컴파일하므로, 뒤에 만드는 테이블을 쓰는 트리거도 스크립트를 멈추지 않는다. 그래서 옵션을 받게 하지 않았다. Oracle 스키마 DDL도 테이블 트리거를
+  테이블 DDL 안에 두고, 뒤에 만드는 패키지를 부르는 트리거가 컴파일 오류와 함께 만들어진 뒤 다시 컴파일하면 유효해지는 것을 Oracle 23에서 확인했다
+  ([oracle-schema-ddl.md](oracle-schema-ddl.md)).
 
 ## upstream 대비 변경점
 
@@ -109,3 +111,4 @@ Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모
   모델의 뷰 관리자도 그 뷰를 읽는 뷰를 알림(결함 536)
 - 2026-12-20 SQL Server 스키마 DDL의 별칭 형식 열이 `스키마.형식`, `COLLATE` 없음(결함 539)
 - 2026-12-20 SQL Server 스키마 DDL 단락을 [mssql-schema-ddl.md](mssql-schema-ddl.md)로 옮김: 스키마의 모든 개체를 씀(결함 552)
+- 2026-12-20 Oracle 테이블 트리거가 뒤에 만드는 패키지를 불러도 스키마 DDL이 실행되는 것을 확인(결함 553, [oracle-schema-ddl.md](oracle-schema-ddl.md))

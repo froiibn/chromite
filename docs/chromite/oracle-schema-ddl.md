@@ -1,0 +1,91 @@
+# Oracle 스키마 DDL의 개체와 실행 순서
+
+## 목적
+
+Oracle 스키마의 DDL(스키마의 DDL 탭, Generate SQL ▸ DDL, Agent의 DDL 도구)에 스키마의 모든 개체를 넣고, 사용자 이름만 바꿔 빈 스키마에서 그대로
+실행하면 같은 개체가 만들어지게 한다. PostgreSQL 스키마 DDL([postgresql-schema-ddl.md](postgresql-schema-ddl.md))과 같은 목표다.
+전에는 Oracle 23에서 다음 때문에 같은 스키마가 만들어지지 않았다.
+
+- 형식 본문, 패키지(명세·본문), 동의어를 쓰지 않았다.
+- 형식·테이블·뷰를 이름 순서로 써서, 다른 형식을 쓰는 형식이 그 형식보다, 외래 키가 가리키는 테이블이 외래 키보다 뒤에 올 수 있었다.
+- 시퀀스를 맨 뒤에 써서, 기본값에 시퀀스를 쓰는 테이블(`DEFAULT seq.NEXTVAL`)이 ORA-02289로 만들어지지 않았다.
+- IDENTITY 열의 시스템 시퀀스(`ISEQ$$_n`)를 따로 써서, 열이 만드는 것과 함께 시퀀스가 둘이 되었다.
+- 구체화된 뷰의 테이블(이름이 같은 컨테이너 테이블과 그 `I_SNAP$_` 인덱스)을 테이블로 먼저 써서, 구체화된 뷰가 ORA-00955나 (그 테이블이 읽는 테이블이
+  아직 없어) ORA-00942로 만들어지지 않았다.
+- 뷰를 독립 함수·패키지보다 앞에 써서, 함수를 쓰는 뷰가 무효로 만들어졌다(`FORCE`). 동의어로 읽는 뷰도 그랬다.
+
+## 구조
+
+| 번들 | 클래스 | 역할 |
+|---|---|---|
+| `ext.oracle` | `OracleSchema.getObjectDefinitionText` | 스키마 DDL. 아래 "순서"대로 쓴다 |
+| `ext.oracle` | `OracleSchema.readObjectDependencies` | `ALL_DEPENDENCIES`(연결 설정 "항상 DBA 뷰 사용"이면 `DBA_DEPENDENCIES`)에서 이 스키마 개체 사이의 의존을 이름으로 읽는다. 본문(`PACKAGE BODY`, `TYPE BODY`)의 의존은 뺀다. 읽지 못하면 사용자 머리 뒤에 읽기 오류 주석 한 줄(`-- Object dependencies (default order): …`)을 쓰고 기본 순서로 쓴다 |
+| `ext.oracle` | `OracleSchema.getDataTypesInCreateOrder` | 쓸 형식(미리 정의된 형식 제외)과 순서. 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤 |
+| `ext.oracle` | `OracleSchema.addTablesDDL` | 테이블: 외래 키 순서(`DBStructUtils.sortTableList`), 서로 가리키는 테이블은 외래 키 없이 쓴 뒤 외래 키만(`OPTION_DDL_SKIP_FOREIGN_KEYS`, `OPTION_DDL_ONLY_FOREIGN_KEYS`). 정렬하지 못하면 테이블 앞에 읽기 오류 주석 한 줄(`-- Table order (navigator order): …`)을 쓰고 탐색기 순서로 쓴다 |
+| `ext.oracle` | `OracleSchema.addInCreateOrder` | 의존하는 개체 뒤에 두는 깊이 우선 정렬. 순환은 닫히는 곳에서 끊는다(PostgreSQL 스키마 DDL과 같은 방법) |
+| `ext.oracle` | `OracleSchema.readSchemaDDLPart`, `addObjectDDL` | 개체 하나(또는 목록 하나)를 읽지 못하면 그 자리에 주석 한 줄(`-- View S.V: SQL Error …`, `OracleUtils.makeReadErrorComment`)을 쓰고 나머지를 쓴다. 취소(`DBInterruptedException`)는 올린다 |
+| `ext.oracle` | `OracleSynonym.getCreateStatement` | 동의어 문장 `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`. 동의어에는 DDL 탭이 없어 `ALL_SYNONYMS`에서 읽은 값으로 만든다 |
+
+각 개체의 글은 그 개체의 DDL 탭과 같은 글이다: 형식·패키지는 원본 보기의 명세와 본문(`CREATE OR REPLACE TYPE BODY`, `CREATE OR REPLACE PACKAGE
+BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 포함), 뷰·구체화된 뷰는 그 개체의 정의 읽기(`OracleView`, `OracleMaterializedView`),
+독립 루틴·스키마 트리거·시퀀스는 그 개체의 DDL.
+
+## 순서
+
+1. 사용자(`CREATE USER`, 비밀번호 자리 주석). 전과 같다.
+2. 동의어(이 스키마가 가진 비공개 동의어). PUBLIC 스키마는 쓰지 않는다.
+3. 형식 명세: 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤, 그 밖에는 탐색기 순서.
+4. 시퀀스: IDENTITY 열의 시스템 시퀀스는 빼고.
+5. 테이블: 외래 키 순서, 서로 가리키는 테이블은 외래 키를 나중에. 중첩 테이블과 구체화된 뷰의 컨테이너 테이블은 빼고.
+6. 패키지 명세, 독립 프로시저·함수, 뷰, 구체화된 뷰: 서버가 기록한 의존 순서. 의존이 없으면 패키지, 루틴, 뷰·구체화된 뷰 순서이고 각각 탐색기 순서다.
+7. 형식 본문, 그다음 패키지 본문.
+8. 스키마·데이터베이스 트리거.
+
+## 설계 결정과 이유
+
+- **동의어를 맨 앞에.** Oracle은 동의어를 만들 때 대상을 확인하지 않는다(대상이 없는 `CREATE SYNONYM`도 성공하고 `VALID`다). 뷰·구체화된 뷰·PL/SQL은
+  동의어로 개체를 읽을 수 있고, 동의어가 없으면 뷰는 무효로(`FORCE`), 구체화된 뷰는 오류로 끝난다. 그래서 무엇에도 기대지 않는 동의어를 먼저 쓴다.
+- **시퀀스를 테이블 앞에.** 열 기본값의 시퀀스(`DEFAULT seq.NEXTVAL`)는 테이블을 만들 때 있어야 한다(ORA-02289). 시퀀스는 다른 개체에 기대지 않는다.
+  IDENTITY 열의 시스템 시퀀스는 열이 만들므로 쓰지 않는다(쓰면 같은 이름의 시퀀스가 하나 더 생긴다).
+- **PL/SQL과 뷰를 한 목록으로.** 뷰는 함수와 패키지 명세를 부르고, 함수는 뷰를 읽는다. 따로 두면 어느 쪽을 앞에 두어도 한쪽이 무효가 된다. 그래서
+  `ALL_DEPENDENCIES`의 의존 순서로 함께 쓴다. 의존을 읽지 못하면(권한 등) 그 오류를 주석 한 줄로 남기고 PL/SQL을 먼저 쓴다: Oracle은 없는 개체를 쓰는 PL/SQL을
+  컴파일 오류와 함께 만들고(오류 없이 `CREATE`가 끝나고 개체는 `INVALID`) 쓰일 때 다시 컴파일하지만, 없는 개체 위의 구체화된 뷰는 거절한다.
+  이름 하나로 찾을 수 있는 것은 Oracle에서 테이블·뷰·시퀀스·동의어·프로시저·함수·패키지·형식이 한 이름 공간이기 때문이다. 구체화된 뷰를 읽는 뷰는
+  그 컨테이너 테이블(`REFERENCED_TYPE = 'TABLE'`, 구체화된 뷰와 같은 이름)을 가리키므로 구체화된 뷰 뒤에 온다.
+- **본문은 뒤에.** 형식 본문과 패키지 본문은 다른 개체가 기대지 않고, 본문은 테이블·뷰·다른 패키지를 모두 쓸 수 있다. 그래서 명세와 뷰를 모두 쓴 뒤에
+  쓴다. 명세와 본문을 나눠도 각 글은 그 개체의 DDL 탭 글과 같다.
+- **테이블 트리거는 테이블 DDL 안에.** 테이블 DDL(`DBMS_METADATA`)은 그 테이블의 트리거를 함께 쓴다([table-list-ddl.md](table-list-ddl.md)). 패키지를
+  부르는 트리거는 패키지보다 먼저 만들어져 컴파일 오류와 함께 생기고, 패키지가 생긴 뒤 쓰일 때나 다시 컴파일할 때 유효해진다. 그래서 트리거를 테이블
+  DDL에서 떼어 내는 옵션을 넣지 않았다(테이블의 DDL 탭과 같은 글을 쓴다).
+- **스키마 트리거는 맨 뒤에.** 스키마의 DDL에 걸리는 트리거(`AFTER CREATE ON 스키마.SCHEMA`)를 먼저 만들면 뒤의 `CREATE`마다 트리거가 실행된다.
+- **옵션.** 테이블 DDL 옵션(DDL 형식, 정규화된 이름, 외래 키를 따로 쓸지)은 그대로 각 개체에 넘긴다. 서로 가리키는 테이블은
+  `DBStructUtils.generateTableListDDL`처럼 외래 키를 따로 쓰는 옵션이 꺼져 있으면 나누지 않는다. Oracle 스키마 DDL은 전부터
+  `OPTION_INCLUDE_NESTED_OBJECTS`와 관계없이 안의 개체를 썼으므로 그대로 둔다(DDL 탭과 Agent의 DDL 도구 글이 바뀌지 않게).
+- **읽기 오류.** 한 개체를 읽지 못해도 나머지는 쓴다. 오류는 그 개체 자리에 한 줄 주석으로 둔다([table-ddl-read-errors.md](table-ddl-read-errors.md)의
+  주석 꼴). 테이블 DDL은 전처럼 `DBMS_METADATA`가 거절하면 딕셔너리 뷰로 만든 DDL을 쓴다.
+
+## 이 순서로 풀리지 않는 것
+
+- 이 스키마의 함수를 쓰는 식 인덱스·가상 열·검사 제약: 함수가 테이블 뒤에 오므로 실패한다.
+- `REF`로 서로 가리키는 형식: 불완전 형식(`CREATE TYPE 이름;`)이 먼저 있어야 한다. 스키마 DDL은 쓰지 않는다(순환은 끊는다).
+- `ON PREBUILT TABLE` 구체화된 뷰: 그 테이블은 구체화된 뷰와 이름이 같아 테이블로 쓰지 않는다.
+- 구체화된 뷰 로그(`MLOG$_…` 테이블)는 테이블로 쓰이고, 로그 자체(`CREATE MATERIALIZED VIEW LOG`)는 쓰지 않는다.
+- DB 링크, Java 원본·클래스, 큐, 작업·스케줄러, 다른 스키마의 테이블에 건 이 스키마의 트리거(그 테이블의 DDL에 나온다)는 쓰지 않는다.
+- 시퀀스 DDL은 `START WITH`를 쓰지 않아(시퀀스의 DDL 탭과 같음) 새 시퀀스는 처음 값에서 시작한다.
+- 사용자 머리(`CREATE USER` 뒤의 비밀번호 자리 주석)는 그대로는 실행되지 않는다(비밀번호를 쓰지 않는다). 개체 부분은 이미 있는 사용자에 실행한다.
+- 개체 부분은 그 스키마의 사용자로, 또는 현재 스키마를 그 스키마로 둔 세션(`ALTER SESSION SET CURRENT_SCHEMA`)에서 실행한다. 테이블 DDL의
+  트리거(`DBMS_METADATA`)는 `ON` 뒤의 테이블 이름을 만든 사람이 쓴 대로(스키마 없이) 두어, 다른 현재 스키마에서는 ORA-00942로 실패한다. 뷰 질의와
+  PL/SQL 안의 이름도 스키마 없이 쓴 대로다. 스키마 DDL은 세션 설정을 바꾸는 문을 넣지 않는다.
+- 데이터베이스 트리거(`ON DATABASE`)는 `ADMINISTER DATABASE TRIGGER` 권한이 있어야 만든다.
+
+## upstream 대비 변경점
+
+upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨테이너 테이블 포함), 독립 루틴, 스키마 트리거, 시퀀스(IDENTITY 열의 시스템 시퀀스 포함)
+순서로 썼고, 형식 본문·패키지·동의어는 쓰지 않았다. 뷰·구체화된 뷰는 개체의 정의 읽기가 아니라 `DBMS_METADATA`를 바로 불렀다. 한 개체를 읽지 못하면
+스키마 DDL 전체가 오류였다.
+
+## 변경 이력
+
+- 2026-12-20 스키마 DDL에 동의어, 형식 본문, 패키지 명세·본문, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀(`ALL_DEPENDENCIES` 의존 순서,
+  시퀀스를 테이블 앞에, 외래 키 순서). 구체화된 뷰의 컨테이너 테이블과 IDENTITY 열의 시스템 시퀀스를 쓰지 않음, 읽지 못한 개체와
+  읽지 못한 의존·테이블 순서는 주석 한 줄(결함 553)
