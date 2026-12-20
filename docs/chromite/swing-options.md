@@ -207,11 +207,15 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 메시지 탭에 DBMS_OUTPUT 표시 | `oracle.dbms.output` | `OracleOutputReader.isServerOutputEnabled`(쿼리 창은 문장마다 이 값을 보고 읽음. 서버의 `DBMS_OUTPUT.ENABLE`·`DISABLE`은 세션을 열 때와, 값이 바뀐 뒤 쿼리 창 세션의 다음 문장 전에 함(2026-11-08, [swing-server-output.md](swing-server-output.md))) |
 | 스크립트의 JDBC 이스케이프 처리 끄기 | `oracle.disable.script.escape` | `OracleSQLDialect.isDisableScriptEscapeProcessing` |
 | 테이블의 ROWID 열 표시 | `oracle.support.rowid` | `OracleTable.hasRowIdPseudoAttribute` |
-| 모든 동의어 읽기 | `oracle.read.all.synonyms` | `OracleSchema` 동의어 조회 |
+| 동의어 대상에 Java 클래스 표시 | `oracle.read.all.synonyms` | `OracleSchema.SynonymCache`의 대상 형식 부질의(아래) |
 
 - 기본값(앞의 넷 켬)은 Oracle 번들의 설정 초기화가 넣고, 초기화는 번들이 시작될 때 돈다. Oracle 연결을 아직 쓰지 않았으면 번들이 시작되지 않아 꺼짐으로 읽히므로,
   탭이 값을 읽기 전에 번들의 클래스를 불러 시작시킨다(지연 활성화).
 - SWT Oracle 페이지의 동의어·시퀀스 메타데이터 검색, DATE를 DATE로 보이기는 공급자 속성이라 연결 대화상자 Provider Properties에서 이미 바꿀 수 있다.
+- 동의어 대상에 Java 클래스 표시: 동의어는 켜든 끄든 모두 읽는다. 끄면 대상의 형식을 읽는 부질의가 `JAVA CLASS`·`PACKAGE BODY`를 빼서, Java 클래스의
+  동의어는 Object Type 열과 Object 링크에 클래스가 없다. 패키지의 동의어는 명세의 형식(`PACKAGE`)을 먼저 고르므로 켜든 끄든 같다
+  ([oracle-schema-ddl.md](oracle-schema-ddl.md) "동의어 목록 질의"). upstream의 이름 "Read all synonyms"(SWT `PrefPageOracle`, 설명 없음)와 Swing이 붙인 설명(Java
+  클래스와 패키지 본문의 동의어도 읽음, 느림)은 이 동작과 맞지 않아 실제 효과로 바꿨다. 키는 저장된 설정과 묶여 있어 그대로다.
 
 ### 연결 대화상자 > Connection Properties > 격리 수준
 
@@ -1452,6 +1456,8 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-19 이진 표시 형식의 글자 읽기: Base64 형식은 아닌 글자와 빠지거나 잘못된 `=`를 받지 않고, 텍스트 형식은 0xFF보다 큰 글자를 받지 않음
   (위 "Options > Query Results", 결함 510, `chromite/defect-510-base64-parse`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 페이지별 정리의 DataDam 줄에 DataDam 삭제를 적음(작업 505, [datadam-removal.md](datadam-removal.md)).
+- 2026-12-20 Options > Oracle의 "모든 동의어 읽기"를 "동의어 대상에 Java 클래스 표시"로, 도구 설명을 실제 효과(끄면 Java 클래스의 동의어에 형식과
+  링크 없음)로 고침. 동작은 그대로(결함 587, `chromite/defect-587-oracle-read-all-synonyms-text`, 위 "Options > Oracle"). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 

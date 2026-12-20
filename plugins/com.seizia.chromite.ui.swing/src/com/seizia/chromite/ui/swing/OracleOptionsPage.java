@@ -37,11 +37,13 @@ import java.util.List;
  *     <li>키는 Oracle 모델 상수({@link OracleConstants})다. 읽는 곳: 실행 계획 테이블 {@code OracleDataSource.getPlanTableName}
  *     (비우면 PLAN_TABLE, TOAD_PLAN_TABLE 순으로 찾음, 연결마다 처음 한 번 찾고 기억), ROWID 열 {@code OracleTable.hasRowIdPseudoAttribute},
  *     DBMS_OUTPUT {@code OracleOutputReader.isServerOutputEnabled}(쿼리 창은 문장마다 읽고, 서버의 켜기·끄기는 세션을 열 때와
- *     설정이 바뀐 뒤 그 세션의 다음 문장 전에 함), 모든 동의어 읽기
- *     {@code OracleSchema}의 동의어 조회, 스크립트 이스케이프 처리 끄기 {@code OracleSQLDialect.isDisableScriptEscapeProcessing}.</li>
+ *     설정이 바뀐 뒤 그 세션의 다음 문장 전에 함), 동의어 대상에 Java 클래스 표시(키 {@code oracle.read.all.synonyms})
+ *     {@code OracleSchema.SynonymCache}(끄면 대상 형식을 읽는 부질의가 {@code JAVA CLASS}·{@code PACKAGE BODY}를 뺀다. 동의어는 늘 모두
+ *     읽고, 패키지는 명세의 형식이 먼저라 바뀌는 것은 Java 클래스의 동의어뿐이다), 스크립트 이스케이프 처리 끄기
+ *     {@code OracleSQLDialect.isDisableScriptEscapeProcessing}.</li>
  *     <li>SWT의 같은 페이지에 있던 동의어·시퀀스 메타데이터 검색과 DATE를 DATE로 보이기는 연결의 공급자 속성이라 연결 대화상자의
  *     Provider Properties 탭에서 이미 바꿀 수 있다. 여기 두지 않는다.</li>
- *     <li>기본값(ROWID, DBMS_OUTPUT, 모든 동의어, 이스케이프 끄기 모두 켬)은 Oracle 번들의 설정 초기화가 넣는다. 초기화는 번들이 시작될 때
+ *     <li>기본값(ROWID, DBMS_OUTPUT, 동의어 대상의 Java 클래스, 이스케이프 끄기 모두 켬)은 Oracle 번들의 설정 초기화가 넣는다. 초기화는 번들이 시작될 때
  *     ({@code OracleActivator}가 자기 설정 노드를 읽음) 돈다. 아직 Oracle 연결을 쓰지 않아 번들이 시작되지 않았으면 기본값 대신 꺼짐이 읽히므로,
  *     값을 읽기 전에 번들의 클래스를 불러 시작시킨다(지연 활성화).</li>
  *     <li>Maximum rows처럼 플랫폼 설정 저장소에 쓴다. 연결별 값을 두지 않은 모든 Oracle 연결에 적용된다. 켜고 끄는 설정은 바로, 실행 계획 테이블은 페이지의 [저장]에서 저장한다.</li>
@@ -56,6 +58,8 @@ import java.util.List;
  * - 2026-11-08 DBMS_OUTPUT 도구 설명: 열린 쿼리 창에도 다음 문장부터 적용(다시 연결할 필요 없음)
  *   (docs/chromite/model-fixes.md "작은 모델·안전·라이선스 수정")
  * - 2026-11-12 Options 저장 표준(앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
+ * - 2026-12-20 "모든 동의어 읽기"의 이름과 도구 설명을 실제 효과(끄면 Java 클래스의 동의어에 형식과 링크 없음)로 고침. 동의어는 늘 모두
+ *   읽고 패키지의 동의어는 켜든 끄든 같다 (결함 587, docs/chromite/swing-options.md "Options &gt; Oracle")
  */
 final class OracleOptionsPage extends SettingsPage {
 
