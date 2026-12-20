@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPObjectWithLongId;
 import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
@@ -54,6 +55,10 @@ import java.util.List;
  *     문서가 따로 들으면 리스너 순서에 따라 버려진 노드로 목록·DDL을 다시 읽을 수 있다.</li>
  *     <li>이름을 바꾸면 노드 ID도 바뀌므로 노드나 그 위 노드의 갱신 사건마다 자리를 다시 읽는다. 연결된 채 노드가 버려지면(지운 뒤 폴더 새로 고침)
  *     같은 길로 다시 찾는다.</li>
+ *     <li>스크립트로 이름을 바꾸면 모델은 그 객체를 모르는 채 두었다가, 탐색기의 새로 고침에서 옛 노드를 버리고 새 이름의 노드를 새로 만든다. 노드 ID에
+ *     이름이 들어 있어 자리로는 찾지 못하므로, 그 단계에서 노드 ID가 같은 자식이 없으면 객체 번호가 같은 같은 종류의 자식을 고른다
+ *     ({@link #readNumbers}). 번호는 지우고 다시 만들면 바뀌므로 다시 만든 객체는 여전히 다른 객체다. 번호가 없는 드라이버의 객체는 이름이 바뀌면
+ *     찾지 못한다(지운 것과 구별할 수 없음).</li>
  *     <li>문서의 모든 콜백과 사건 처리는 EDT에서 한다(내비게이터 사건은 EDT로 온다). 문서를 닫으면 {@link #dispose}로 리스너를 뗀다.</li>
  * </ul>
  *
@@ -61,6 +66,8 @@ import java.util.List;
  * - 2026-12-20 최초 작성: 테이블 디자이너와 ER 다이어그램이 연결을 끊었다 다시 연결한 뒤 새 노드를 찾음. 개체 세부 정보 문서(결함 585)의 자리
  *   기억을 이리로 옮겨 세 문서가 같은 코드를 씀 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면",
  *   docs/chromite/swing-erd.md "연결을 끊었다 다시 연결하면", docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
+ * - 2026-12-20 노드 ID가 같은 자식이 없으면 객체 번호가 같은 자식을 고름: 스크립트로 이름을 바꾼 뒤 탐색기를 새로 고치면 문서가 "더 없음"을
+ *   보였다. 문서가 따르는 노드를 읽는 {@link #getNode} (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
  */
 final class DocumentNodeBinding {
 
@@ -105,6 +112,10 @@ final class DocumentNodeBinding {
     private final INavigatorListener navigatorListener = this::navigatorNodeChanged;
     private DBNDatabaseNode node;
     private List<String> nodePath;
+    /**
+     * The object numbers along {@link #nodePath} (null where an object has none).
+     */
+    private List<String> pathNumbers;
     private boolean bound = true;
     private boolean disposed;
     @Nullable
@@ -117,6 +128,7 @@ final class DocumentNodeBinding {
         registry = node.getDataSourceContainer().getRegistry();
         connectionId = node.getDataSourceContainer().getId();
         nodePath = readPath(node);
+        pathNumbers = readNumbers(node);
         DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
     }
 
@@ -140,6 +152,14 @@ final class DocumentNodeBinding {
     }
 
     /**
+     * The node the document follows: the model's while {@link #isBound}. A refresh may have put a new object in it.
+     */
+    @NotNull
+    DBNDatabaseNode getNode() {
+        return node;
+    }
+
+    /**
      * The connection's name for the document's messages ("Not connected to …").
      */
     @NotNull
@@ -160,6 +180,25 @@ final class DocumentNodeBinding {
             path.addFirst(item.getNodeId());
         }
         return path;
+    }
+
+    /**
+     * The object numbers along {@link #readPath}: the class and number of each node's object where the driver has one
+     * (PostgreSQL OID, SQL Server object_id), else null. A rename keeps the number.
+     */
+    @NotNull
+    private static List<String> readNumbers(@NotNull DBNNode node) {
+        List<String> numbers = new ArrayList<>();
+        for (DBNNode item = node; item != null && !(item instanceof DBNDataSource); item = item.getParentNode()) {
+            numbers.addFirst(getObjectNumber(item));
+        }
+        return numbers;
+    }
+
+    @Nullable
+    private static String getObjectNumber(@NotNull DBNNode node) {
+        return node instanceof DBNDatabaseNode databaseNode && databaseNode.getObject() instanceof DBPObjectWithLongId numbered
+            ? numbered.getClass().getName() + "#" + numbered.getObjectId() : null; //$NON-NLS-1$
     }
 
     /**
@@ -206,6 +245,7 @@ final class DocumentNodeBinding {
         }
         if (bound && event.getAction() == DBNEvent.Action.UPDATE && !node.isDisposed() && (changed == node || node.isChildOf(changed))) {
             nodePath = readPath(node);
+            pathNumbers = readNumbers(node);
         }
         listener.nodeChanged(event);
     }
@@ -229,6 +269,7 @@ final class DocumentNodeBinding {
         }
         int serial = ++findSerial;
         List<String> path = nodePath;
+        List<String> numbers = pathNumbers;
         listener.finding();
         findJob = new AbstractJob("Find " + String.join("/", path) + " again") { //$NON-NLS-1$ //$NON-NLS-2$
             @NotNull
@@ -237,7 +278,7 @@ final class DocumentNodeBinding {
                 DBNDatabaseNode result = null;
                 Throwable error = null;
                 try {
-                    result = findNode(monitor, path);
+                    result = findNode(monitor, path, numbers);
                 } catch (Throwable e) {
                     log.debug("Error finding " + String.join("/", path) + " again", e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     error = e;
@@ -252,17 +293,21 @@ final class DocumentNodeBinding {
     }
 
     /**
-     * The node at the path below the open connection's node, matched by navigator id at every level (never by name alone);
-     * null when the connection is not open or the path leads nowhere.
+     * The node at the path below the open connection's node, matched by navigator id at every level (never by name alone),
+     * else by the object's number at that level (renamed by a script; the refresh made a node with another id); null when
+     * the connection is not open or the path leads nowhere.
      */
     @Nullable
-    private DBNDatabaseNode findNode(@NotNull DBRProgressMonitor monitor, @NotNull List<String> path) throws DBException {
+    private DBNDatabaseNode findNode(@NotNull DBRProgressMonitor monitor, @NotNull List<String> path, @NotNull List<String> numbers)
+        throws DBException {
         DBPDataSourceContainer container = registry.getDataSource(connectionId);
         if (container == null || !container.isConnected()) {
             return null;
         }
         DBNNode current = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(container);
-        for (String id : path) {
+        for (int i = 0; i < path.size(); i++) {
+            String id = path.get(i);
+            String number = numbers.get(i);
             // Reading the children of a closed connection's node would open it: stop when it was closed meanwhile
             if (!(current instanceof DBNDatabaseNode parent) || monitor.isCanceled() || !container.isConnected()) {
                 return null;
@@ -274,6 +319,11 @@ final class DocumentNodeBinding {
                     if (id.equals(child.getNodeId())) {
                         next = child;
                         break;
+                    }
+                }
+                for (int c = 0; next == null && number != null && c < children.length; c++) {
+                    if (number.equals(getObjectNumber(children[c]))) {
+                        next = children[c];
                     }
                 }
             }
@@ -295,6 +345,7 @@ final class DocumentNodeBinding {
         if (found != null && connected && !isRemoved(found)) {
             node = found;
             nodePath = readPath(found);
+            pathNumbers = readNumbers(found);
             bound = true;
             listener.found(found);
         } else if (connected) {

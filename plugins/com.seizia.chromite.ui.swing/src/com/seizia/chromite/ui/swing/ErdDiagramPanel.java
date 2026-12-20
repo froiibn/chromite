@@ -28,11 +28,15 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPObjectWithLongId;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
+import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -61,8 +65,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -86,6 +93,12 @@ import java.util.function.Consumer;
  *     ({@link DocumentNodeBinding}, 개체 세부 정보 문서와 같은 코드) 연결이 닫히면 다이어그램 대신 "연결되어 있지 않음"을 보이고 모든 단추를 끈다:
  *     상자 메뉴(개체 탐색기에서 표시, 디자인, 상위 행 선택)와 새로 고침이 닫힌 연결의 객체를 쓰면 연결을 다시 열거나 옛 객체를 연다. 연결이 열리면
  *     그 자리의 새 루트로 다시 읽고(보인 상자의 위치와 저장하지 않은 배치는 둔다), 루트가 없으면(닫힌 사이에 지움) 그렇다고 보인다.</li>
+ *     <li>그리는 이름(상자 제목, 열, 관계)은 읽을 때 복사해 둔다(EDT가 메타데이터를 읽지 않게). 그래서 모델이 루트, 상자의 테이블, 그 안(열, 키)이나
+ *     위(스키마)의 객체를 바꾸면(이름 바꾸기, 탐색기의 새로 고침) 그 내비게이터 사건에 모델에서 다시 읽는다({@link #navigatorNodeChanged}, 새로 고침과
+ *     같고 상자 위치는 둔다). 이름을 바꾼 테이블도 자리를 지키도록 옛 상자는 같은 객체, 같은 객체 번호(새로 고침이 객체를 바꾼 경우), 같은 이름 순으로
+ *     찾는다({@link #keepPlaces}). 탭의 제목·설명도 루트와 그 위 노드의 갱신마다 다시 읽는다.</li>
+ *     <li>저장한 배치는 이름으로 테이블을 찾는다(SWT와 같은 형식). 열린 다이어그램에서 사용자가 놓은 상자의 이름이 바뀌면 "변경됨(저장 안 됨)"으로
+ *     두어 다시 저장할 수 있게 한다. 자동으로 저장하지는 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -99,6 +112,10 @@ import java.util.function.Consumer;
  * - 2026-12-20 연결을 끊었다 다시 연결하면 루트 노드의 자리로 새 루트를 찾아 다시 읽음({@link #bindingListener}), 끊긴 동안과 찾지 못한 루트는
  *   그렇다고 보이고 단추를 끔. 전에는 닫힌 연결의 객체를 계속 보여, 상자의 개체 탐색기에서 표시가 끊긴 연결을 다시 열고, 디자인은 옛 객체로
  *   "연결되어 있지 않음" 오류를 냈고, 새로 고침은 지운 테이블까지 옛 객체를 다시 보였다 (결함 592, docs/chromite/swing-erd.md "연결을 끊었다 다시 연결하면")
+ * - 2026-12-20 모델이 다이어그램의 객체나 그 위·아래 객체를 바꾸면 다시 읽음({@link #navigatorNodeChanged}), 탭 제목을 루트에서 다시 읽음, 다시 읽을 때
+ *   이름을 바꾼 테이블의 상자도 자리를 지킴({@link #keepPlaces}), 저장한 배치가 옛 이름이 되면 변경됨으로 둠, 앞선 읽기의 늦은 결과를 버림.
+ *   전에는 이름을 바꿔도 상자와 탭이 새로 고침 전까지 옛 이름이었고, 새로 고침은 이름을 바꾼 상자를 새 테이블처럼 오른쪽에 놓았다
+ *   (결함 595, docs/chromite/swing-erd.md "이름을 바꾸면")
  */
 final class ErdDiagramPanel extends JPanel implements ToolDocument {
 
@@ -123,7 +140,10 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
     private DBSObject root;
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final Consumer<DBNNode> revealer;
-    private final String title;
+    /**
+     * The tab's name of the root, read again when the model may have renamed it or its schema ({@link #getTitleOf}).
+     */
+    private String title;
     private final ErdRenderer renderer = new ErdRenderer();
     private final ErdCanvas canvas;
     private final CardLayout cards = new CardLayout();
@@ -162,6 +182,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
      * is not shown and nothing acts on them.
      */
     private boolean bound = true;
+    private boolean reloadPending;
     private final DocumentNodeBinding.Listener bindingListener = new DocumentNodeBinding.Listener() {
         @Override
         public void unbound() {
@@ -182,7 +203,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             }
             bound = true;
             root = object;
-            firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
+            showTitle();
             // The boxes shown keep their places (also a layout not saved yet)
             load(true);
         }
@@ -192,6 +213,11 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             bound = false;
             showUnbound(error == null ? NLS.bind(ObjectExplorerMessages.oe_details_gone, title, binding.getConnectionName())
                 : NLS.bind(ObjectExplorerMessages.oe_details_error, title, ErrorText.describe(error)));
+        }
+
+        @Override
+        public void nodeChanged(@NotNull DBNEvent event) {
+            navigatorNodeChanged(event);
         }
     };
 
@@ -205,9 +231,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         this.root = root;
         this.queryWindows = queryWindows;
         this.revealer = revealer;
-        DBSObject parent = root.getParentObject();
-        this.title = root instanceof DBSEntity && parent instanceof DBSObjectContainer && parent != root.getDataSource()
-            ? parent.getName() + "." + root.getName() : root.getName(); //$NON-NLS-1$
+        this.title = getTitleOf(root);
 
         DBPPreferenceStore preferences = getPreferences();
         renderer.columnMode = CommonUtils.valueOf(ErdRenderer.ColumnMode.class, preferences.getString(PREF_COLUMNS), ErdRenderer.ColumnMode.ALL);
@@ -342,6 +366,24 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
     //////////////////////////////////////////////////////////
     // ToolDocument
 
+    /**
+     * {@code schema.table} for a table (as its box), else the name.
+     */
+    @NotNull
+    private static String getTitleOf(@NotNull DBSObject root) {
+        DBSObject parent = root.getParentObject();
+        return root instanceof DBSEntity && parent instanceof DBSObjectContainer && parent != root.getDataSource()
+            ? parent.getName() + "." + root.getName() : root.getName(); //$NON-NLS-1$
+    }
+
+    /**
+     * Reads the root's name again and has the main window show the tab again (title and tool tip). EDT.
+     */
+    private void showTitle() {
+        title = getTitleOf(root);
+        firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
+    }
+
     @NotNull
     @Override
     public String getTitle() {
@@ -376,18 +418,20 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
     // Loading
 
     /**
-     * Reads the diagram in a job.
+     * Reads the diagram in a job. A read that is running is canceled and its result dropped.
      *
      * @param keepPositions keep the positions of the boxes shown now (Refresh)
      */
     private void load(boolean keepPositions) {
-        ErdDiagramModel current = canvas.getModel();
-        Map<String, Point2D> shown = keepPositions && current != null ? currentPositions(current) : null;
+        ErdDiagramModel previous = keepPositions ? canvas.getModel() : null;
         messageLabel.setText(ErdMessages.erd_loading);
         cards.show(center, CARD_MESSAGE);
         setActionsEnabled(false);
+        if (loadJob != null) {
+            loadJob.cancel();
+        }
         DBSObject diagramRoot = root;
-        loadJob = new AbstractJob("Load ER diagram " + root.getName()) { //$NON-NLS-1$
+        AbstractJob job = new AbstractJob("Load ER diagram " + root.getName()) { //$NON-NLS-1$
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
@@ -395,29 +439,34 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
                     ErdDiagramModel model = ErdDiagramModel.load(monitor, diagramRoot);
                     // The root's node, which the diagram follows across a reconnect
                     DBNDatabaseNode rootNode = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(monitor, diagramRoot, false);
-                    Map<String, Point2D> positions = shown;
-                    if (positions == null && model.savedState != null) {
+                    Map<String, Point2D> saved = null;
+                    if (previous == null && model.savedState != null) {
                         try {
-                            positions = ErdDiagramState.parsePositions(model.savedState);
+                            saved = ErdDiagramState.parsePositions(model.savedState);
                         } catch (DBException e) {
                             log.warn("Saved diagram of " + root.getName() + " is not readable, using the automatic layout", e);
                         }
                     }
-                    Map<String, Point2D> finalPositions = positions;
-                    SwingUtilities.invokeLater(() -> loaded(diagramRoot, rootNode, model, finalPositions, keepPositions));
+                    Map<String, Point2D> savedPositions = saved;
+                    SwingUtilities.invokeLater(() -> loaded(this, rootNode, model, previous, savedPositions));
                 } catch (Throwable e) {
-                    SwingUtilities.invokeLater(() -> loadFailed(diagramRoot, e));
+                    SwingUtilities.invokeLater(() -> loadFailed(this, e));
                 }
                 return Status.OK_STATUS;
             }
         };
-        loadJob.schedule();
+        loadJob = job;
+        job.schedule();
     }
 
-    private void loaded(@NotNull DBSObject loadedRoot, @Nullable DBNDatabaseNode rootNode, @NotNull ErdDiagramModel model,
-                        @Nullable Map<String, Point2D> positions, boolean refreshed) {
-        if (disposed || loadedRoot != root || !bound) {
-            // Read from a root the connection has closed since
+    /**
+     * @param previous the diagram shown before (Refresh, a read after a change in the model): its boxes keep their places
+     * @param saved    the positions of the saved layout (first read)
+     */
+    private void loaded(@NotNull AbstractJob job, @Nullable DBNDatabaseNode rootNode, @NotNull ErdDiagramModel model,
+                        @Nullable ErdDiagramModel previous, @Nullable Map<String, Point2D> saved) {
+        if (disposed || job != loadJob || !bound) {
+            // Replaced by a later read, or read from a root the connection has closed since
             return;
         }
         if (binding == null && rootNode != null) {
@@ -427,10 +476,15 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             log.warn("ER diagram of " + root.getName() + ": " + error);
         }
         renderer.measure(model.entities);
+        boolean refreshed = previous != null;
         boolean anyPlaced = false;
-        if (positions != null) {
+        boolean renamed = false;
+        if (refreshed) {
+            renamed = keepPlaces(previous, model);
+            anyPlaced = model.entities.stream().anyMatch(entity -> entity.placed);
+        } else if (saved != null) {
             for (ErdDiagramModel.Entity entity : model.entities) {
-                Point2D p = positions.get(entity.getLayoutKey());
+                Point2D p = saved.get(entity.getLayoutKey());
                 if (p != null) {
                     entity.x = p.getX();
                     entity.y = p.getY();
@@ -448,8 +502,13 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
             ErdLayout.layout(model.entities, model.links);
             autoLayout = true;
         }
+        if (renamed && !autoLayout) {
+            // The saved layout finds tables by name: the boxes the user placed keep their places only once saved again
+            dirty = true;
+        }
         canvas.setModel(model);
         setActionsEnabled(true);
+        showTitle();
         if (model.entities.isEmpty()) {
             messageLabel.setText(ErdMessages.erd_empty);
             return;
@@ -462,8 +521,8 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         }
     }
 
-    private void loadFailed(@NotNull DBSObject loadedRoot, @NotNull Throwable error) {
-        if (disposed || loadedRoot != root || !bound) {
+    private void loadFailed(@NotNull AbstractJob job, @NotNull Throwable error) {
+        if (disposed || job != loadJob || !bound) {
             return;
         }
         log.error("Error loading ER diagram of " + root.getName(), error);
@@ -490,13 +549,127 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         statusLabel.setText("");
     }
 
-    @NotNull
-    private static Map<String, Point2D> currentPositions(@NotNull ErdDiagramModel model) {
-        Map<String, Point2D> positions = new HashMap<>();
-        for (ErdDiagramModel.Entity entity : model.entities) {
-            positions.put(entity.getLayoutKey(), new Point2D.Double(entity.x, entity.y));
+    /**
+     * Puts each box of a diagram read again where the same table's box was. The same table is the same object (renamed in
+     * place by the model), else an object of the same kind with the same number (PostgreSQL OID, SQL Server object_id:
+     * a refresh replaced the object, also one renamed by a script), else the same names. EDT.
+     *
+     * @return whether a box that kept its place has another layout key now (a rename): a saved layout does not find it
+     */
+    private static boolean keepPlaces(@NotNull ErdDiagramModel previous, @NotNull ErdDiagramModel model) {
+        Map<DBSEntity, ErdDiagramModel.Entity> byObject = new IdentityHashMap<>();
+        Map<String, ErdDiagramModel.Entity> byNumber = new HashMap<>();
+        Map<String, ErdDiagramModel.Entity> byKey = new HashMap<>();
+        for (ErdDiagramModel.Entity entity : previous.entities) {
+            byObject.put(entity.object, entity);
+            String number = getObjectNumber(entity);
+            if (number != null) {
+                byNumber.put(number, entity);
+            }
+            byKey.put(entity.getLayoutKey(), entity);
         }
-        return positions;
+        boolean renamed = false;
+        for (ErdDiagramModel.Entity entity : model.entities) {
+            ErdDiagramModel.Entity shown = byObject.get(entity.object);
+            String number = shown == null ? getObjectNumber(entity) : null;
+            if (number != null) {
+                shown = byNumber.get(number);
+            }
+            if (shown == null) {
+                shown = byKey.get(entity.getLayoutKey());
+            }
+            if (shown != null) {
+                entity.x = shown.x;
+                entity.y = shown.y;
+                entity.placed = true;
+                renamed |= !shown.getLayoutKey().equals(entity.getLayoutKey());
+            }
+        }
+        return renamed;
+    }
+
+    @Nullable
+    private static String getObjectNumber(@NotNull ErdDiagramModel.Entity entity) {
+        return entity.object instanceof DBPObjectWithLongId numbered
+            ? entity.dataSourceId + "#" + numbered.getClass().getName() + "#" + numbered.getObjectId() : null; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    //////////////////////////////////////////////////////////
+    // Changes in the model
+
+    /**
+     * A navigator event, after the binding handled it. An update of the root's node or of a node above it (its schema, the
+     * connection's name) shows the tab again. An object of the diagram changed by the model reads the diagram again
+     * ({@link #reloadLater}): the root, the table of a box, an object below them (a column, a key, a folder of them) or
+     * above them below the connection (a schema). Renames (Object Explorer, Object Details, the properties) and refreshes
+     * (Object Explorer's, the one after DDL in a query window) send these events. Nothing is read while the diagram is
+     * not bound. EDT.
+     */
+    private void navigatorNodeChanged(@NotNull DBNEvent event) {
+        if (disposed || binding == null || !binding.isBound()) {
+            return;
+        }
+        DBNNode changed = event.getNode();
+        DBNDatabaseNode rootNode = binding.getNode();
+        if (event.getAction() == DBNEvent.Action.UPDATE && (changed == rootNode || rootNode.isChildOf(changed))) {
+            showTitle();
+        }
+        if (changed instanceof DBNDatabaseNode databaseNode && !(changed instanceof DBNDataSource)
+            && databaseNode.getDataSourceContainer() == rootNode.getDataSourceContainer()
+            && (event.getAction() != DBNEvent.Action.UPDATE || event.getNodeChange() == DBNEvent.NodeChange.REFRESH
+            || event.getNodeChange() == DBNEvent.NodeChange.STRUCT_REFRESH)
+            && isShownOrRelated(databaseNode.getObject())) {
+            reloadLater();
+        }
+    }
+
+    /**
+     * Whether a changed object is the root or the table of a box, or is below or above one of them below the connection.
+     */
+    private boolean isShownOrRelated(@Nullable DBSObject object) {
+        if (object == null || object instanceof DBPDataSource) {
+            return false;
+        }
+        Set<DBSObject> shown = Collections.newSetFromMap(new IdentityHashMap<>());
+        shown.add(root);
+        ErdDiagramModel model = canvas.getModel();
+        if (model != null) {
+            model.entities.forEach(entity -> shown.add(entity.object));
+        }
+        for (DBSObject item = object; item != null && !(item instanceof DBPDataSource); item = item.getParentObject()) {
+            if (shown.contains(item)) {
+                return true;
+            }
+        }
+        for (DBSObject item : shown) {
+            for (DBSObject parent = item.getParentObject(); parent != null && !(parent instanceof DBPDataSource); parent = parent.getParentObject()) {
+                if (parent == object) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reads the diagram again from the model once the current navigator events are handled (a refresh sends one per
+     * node), keeping the boxes' places. The root is read from its node: a refresh may have put a new object there.
+     */
+    private void reloadLater() {
+        if (reloadPending) {
+            return;
+        }
+        reloadPending = true;
+        SwingUtilities.invokeLater(() -> {
+            reloadPending = false;
+            if (disposed || binding == null || !binding.isBound()) {
+                return;
+            }
+            if (binding.getNode().getObject() instanceof DBSObject object) {
+                root = object;
+            }
+            load(true);
+        });
     }
 
     //////////////////////////////////////////////////////////
