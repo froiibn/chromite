@@ -17,6 +17,14 @@
  */
 package com.seizia.chromite.ext.mssql.model;
 
+/**
+ * Sybase dialect
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored} stays off. It was turned on for SQL Server only, where the
+ *   stored comments were checked; Sybase scripts keep their object name lines as before (task 586,
+ *   docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
+ */
 public class SQLServerDialectSybase extends SQLServerDialectMssql {
     public SQLServerDialectSybase() {
         super();
@@ -24,6 +32,11 @@ public class SQLServerDialectSybase extends SQLServerDialectMssql {
 
     // It is not supported in older version of Sybase
     public boolean supportsAsKeywordBeforeAliasInFromClause() {
+        return false;
+    }
+
+    @Override
+    public boolean isCommentBeforeCreateStored() {
         return false;
     }
 }

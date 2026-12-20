@@ -61,6 +61,9 @@ import java.util.Set;
  *   (docs/chromite/idle-transactions.md "SQL Server").
  * - 2026-11-28 Chromite: {@link #readServerSessionId}: the SPID for the query window tab
  *   (docs/chromite/swing-sql-editor-session-ui.md "탭의 세션 번호").
+ * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}: the server stores the comments before CREATE with a view, so
+ *   generated scripts put no object name line there (task 586, docs/chromite/swing-explorer-object-actions.md
+ *   "DDL 글의 객체 이름 줄").
  */
 public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCTransactionProbe, JDBCServerSessionIdReader {
 
@@ -168,6 +171,15 @@ public class SQLServerDialectMssql extends SQLServerDialectBase implements JDBCT
 
     @Override
     public boolean supportsMergeStatement() {
+        return true;
+    }
+
+    /**
+     * The server keeps a view's or module's batch from its first line ({@code sys.sql_modules.definition}), comments before
+     * {@code CREATE} included.
+     */
+    @Override
+    public boolean isCommentBeforeCreateStored() {
         return true;
     }
 

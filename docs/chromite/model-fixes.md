@@ -1240,12 +1240,6 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   다른 일반 드라이버의 `NCHAR` 열은 그대로다. 일반 SQL Server 모델의 `datetimeoffset`(-155)과 `sql_variant`(-150)도 UNKNOWN이다(DDL 글은 맞음).
 - `SQLServerDialectBase.getColumnTypeModifiers`는 `sql_variant`를 길이를 쓰는 문자열 형식에 넣고 있다. 지금은 두 모델 모두 그 열이 STRING이 아니라
   닿지 않지만, 닿으면 `sql_variant(8016)`처럼 실행되지 않는 글을 쓴다(결함 556에서 확인).
-- SQL Server 뷰의 DDL 탭·View DDL·Generate SQL(두 모델)은 `CREATE VIEW` 앞에 이름 주석(`-- s556.v1 source`)을 같은 배치에 쓴다. SQL Server는 배치
-  앞의 주석까지 모듈 정의로 저장하므로, 그 글을 실행하면 주석이 뷰 정의(`sys.sql_modules`)에 들어간다. 이름 주석은 model의
-  `DBStructUtils.generateTableListDDL`이 쓰므로 ext.mssql만으로는 저장되는 정의에서 뺄 수 없다. 방법은 (가) model과 ext.mssql: 앞 주석을 정의에
-  넣는 서버의 방언이 그렇다고 알리면 이름 줄 다음에 배치 경계(`GO`)를 쓴다(Altibase도 같은 성질), (나) model: 그런 방언에서는 뷰의 이름 줄을
-  쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
-  Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
 - 일반 SQL Server 모델의 함수 반환 값(`@RETURN_VALUE`)은 매개변수 종류가 RESULTSET이다. `sp_sproc_columns`의 `COLUMN_TYPE`(5)이 ODBC 값이라
   JDBC 함수 열 번호로 읽으면 결과 열이 되기 때문이다(ext.generic). 다중 문 테이블 반환 함수의 결과 표(`@TABLE_RETURN_VALUE`)와 CLR 함수(`FS`·`FT`)는
   목록에 없다(고치기 전에도 없음, 결함 558에서 확인).
@@ -1357,3 +1351,5 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   Sybase 루틴 목록·소스가 세션의 DB를 읽음. "남긴 것"의 뷰 Modify 항목을 이 절로 옮기고 뷰 설명 저장·Sybase 트리거 Modify·기본 카탈로그 항목을
   더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS)·Sybase 연결의 뷰·트리거 Modify와 Script as ▸ ALTER To,
   트리거·시노님 목록과 시노님 대상, Sybase 루틴 목록과 소스, 전용 드라이버의 `changeCreateToAlterDDL`(같은 판단을 나눈 메서드).
+- 2026-12-20 "남긴 것"에서 SQL Server 뷰의 이름 주석 항목을 뺌: 앞 주석을 정의에 두는 서버의 방언이 알리면 뷰 앞에 이름 줄을
+  쓰지 않게 고침(작업 586, [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버")

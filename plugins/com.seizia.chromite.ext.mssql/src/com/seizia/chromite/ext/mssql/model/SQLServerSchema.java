@@ -93,6 +93,7 @@ import java.util.Set;
 *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
 * - 2026-12-20 트리거·인덱스·키·외래 키·시노님·매개변수 목록과 테이블 형식의 열이 설명(MS_Description)을 함께 읽음. 주석을 쓰는 스키마 DDL은
 *   루틴의 매개변수를 한 번에 읽는다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+* - 2026-12-20 뷰 앞의 주석을 고침: 표 목록 길이 뷰 앞에 객체 이름 줄을 쓰지 않는다 (작업 586, docs/chromite/mssql-schema-ddl.md "순서")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -468,7 +469,8 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                     break;
                 }
                 if (object instanceof SQLServerView view) {
-                    // The table list path writes the view's name comment once, as the views of the table list
+                    // The table list path writes the view as the views of the table list: no object name line, which the
+                    // server would store in the view (SQLServerDialectMssql.isCommentBeforeCreateStored)
                     StringBuilder viewDDL = new StringBuilder();
                     DBStructUtils.generateTableListDDL(monitor, viewDDL, List.of(view), options, false);
                     batches.add(viewDDL.toString());

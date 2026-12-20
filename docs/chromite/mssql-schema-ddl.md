@@ -122,7 +122,8 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 4. 시노님. 서버는 시노님을 만들 때 대상을 확인하지 않으므로 대상보다 앞에 와도 된다. 뷰·루틴이 시노님을 읽을 수 있어 그 앞에 둔다.
 5. 테이블: 한 배치. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`, [table-list-ddl.md](table-list-ddl.md)).
 6. 뷰와 루틴(함수·프로시저): 서버가 기록한 의존 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다. 뷰는 전처럼
-   `generateTableListDDL`로 하나씩 쓴다(이름 주석 `-- s.v source`).
+   `generateTableListDDL`로 하나씩 쓴다. 뷰 앞에 이름 주석(`-- s.v source`)은 없다: 서버가 배치 앞의 주석까지 뷰 정의로 저장하기 때문이다
+   ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버"). 테이블 배치의 이름 주석(`… definition`)은 둔다.
 7. 테이블·뷰의 DML 트리거.
 
 ## 설계 결정과 이유
@@ -157,7 +158,6 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 - 이 스키마의 뷰·루틴을 가리키는 시노님을 읽는 뷰·함수: 서버는 의존을 시노님까지만 기록하므로(`sys.sql_expression_dependencies`), 그 뷰·함수가
   시노님의 대상보다 먼저 나올 수 있다(실행해 확인하지 않음).
 - 암호화한(`WITH ENCRYPTION`) 루틴·트리거와 CLR 루틴은 정의를 읽을 수 없어, 그 DDL 탭처럼 정의를 읽을 수 없다는 주석 한 줄만 나오고 만들어지지 않는다.
-- 뷰의 이름 주석(`-- s.v source`)은 뷰와 같은 배치에 있어, 실행하면 서버가 그 주석까지 뷰 정의로 저장한다. 뷰 DDL 탭의 글을 실행해도 같다.
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
@@ -200,3 +200,5 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   목록 탭의 Description, DDL 탭, View DDL, Generate SQL ▸ DDL(Comments 켜고 끔 × Full DDL 켜고 끔), 여러 테이블, 스키마 DDL, Agent의 DDL 도구,
   새로 고친 뒤·다시 연결한 뒤. 스키마 DDL 글(데이터베이스 트리거 DDL을 더한 글 포함)과 외래 키를 따로 쓰는 테이블 DDL 글을 빈 DB에서 실행해
   오류 0, 설명이 원본과 같음. 주석을 끈 글에는 설명이 없음. 트리거·프로시저의 수정 글은 전과 같음. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 뷰 앞의 이름 주석을 쓰지 않음: "순서" 6을 고치고 "이 순서로 풀리지 않는 것"에서 그 한계를 뺌(작업 586,
+  [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버")

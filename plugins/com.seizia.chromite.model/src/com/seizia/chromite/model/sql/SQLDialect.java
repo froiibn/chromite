@@ -61,6 +61,9 @@ import java.util.List;
  * - 2026-12-16 Chromite: {@link #supportsTypeConstructor}를 추가. 데이터로 만든 문장이 사용자 정의 객체·컬렉션 값을 형식 생성자
  *   {@code TYPE(…)}로 쓰는 데이터베이스(Oracle)를 방언이 알린다. 기본은 끔이라 다른 데이터베이스는 그대로다
  *   (결함 425, docs/chromite/swing-result-generate-sql.md "구조체 값")
+ * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}를 추가. {@code CREATE} 앞의 주석까지 개체 원본으로 두는 서버(SQL Server,
+ *   Altibase 계열)를 방언이 알려, 여러 개체 DDL이 뷰 앞에 객체 이름 줄을 쓰지 않게 한다. 기본은 끔이라 다른 데이터베이스는 그대로다
+ *   (작업 586, docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄")
  */
 public interface SQLDialect {
 
@@ -657,6 +660,16 @@ public interface SQLDialect {
      * written then.
      */
     default boolean supportsTypeConstructor() {
+        return false;
+    }
+
+    /**
+     * Whether the server keeps the comments sent before a {@code CREATE} as part of the stored source of the object it
+     * creates (SQL Server views and modules, the Altibase family). A script run there stores every comment line before the
+     * statement, so generated scripts write no comment line of their own before such an object. Off by default: the server
+     * drops those comments or the dialect does not know.
+     */
+    default boolean isCommentBeforeCreateStored() {
         return false;
     }
 

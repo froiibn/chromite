@@ -576,7 +576,8 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
 - **고치지 않은 것(이 변경 밖):** SQL Server 뷰의 DDL 보기 글 맨 앞 이름 주석(`-- dbo.chr_v 소스`)은 서버가 뷰 정의에 함께 저장해, 붙여 실행할 때마다
   다시 연 글에 한 줄씩 늘었다(세 번째 글에 세 줄). 이 변경 전에도 같다(주석이 같은 배치에 있었음). `DBStructUtils.generateTableListDDL`(255–259행)은 정의가 이미
   그 주석으로 시작하면 다시 붙이지 않으려 하지만, 주석 끝의 줄 바꿈이 운영체제 줄 바꿈(`\r\n`)이고 쿼리 창이 보낸 정의는 `\n`이라 비교가 맞지 않는다.
-  공용 모델 코드라 고치지 않았다. MariaDB·MySQL 뷰는 주석을 저장하지 않는다.
+  공용 모델 코드라 고치지 않았다. MariaDB·MySQL 뷰는 주석을 저장하지 않는다. 뒤에 고쳤다: 2026-11-25에 한 번만 보이게, 2026-12-20(작업 586)에 SQL Server
+  뷰 앞에는 이름 줄을 쓰지 않게([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "DDL 글의 객체 이름 줄").
 - 회귀 테스트는 실행하지 않았다.
 
 ### PostgreSQL 스크립트 나누기: BEGIN ATOMIC 본문과 달러 따옴표 본문 (2026-12-20)
@@ -732,3 +733,4 @@ Oracle `PACKAGE`·`TYPE`·`TRIGGER`는 문법에 그 종류가 없어 머리도 
   본문 끝)(결함 522, `chromite/defect-522-pg-parser-atomic-dollar`). "PostgreSQL 스크립트 나누기" 절 추가. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는
   기능: PostgreSQL 계열 연결의 모든 스크립트 나누기(쿼리 창 F5·Ctrl+Enter, 커서부터 실행, `@include`, 작업의 스크립트 실행, Agent 실행 도구, DDL 탭·Generate
   SQL 글의 실행), 달러 따옴표를 코드 블록으로 읽는 DuckDB·Snowflake·Vertica의 나누기, 매개변수 찾기(`DefaultSQLQueryParameterParser`)
+- 2026-12-20 "저장 루틴 DDL 글을 그대로 실행"의 SQL Server 뷰 이름 주석 항목에 뒤의 고침을 적음(작업 586, 문서만)

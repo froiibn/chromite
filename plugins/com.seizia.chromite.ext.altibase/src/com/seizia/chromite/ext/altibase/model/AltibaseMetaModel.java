@@ -98,6 +98,8 @@ import java.util.regex.Pattern;
  *   디버그 로그에 남김(docs/chromite/altibase.md "인덱스 DDL")
  * - 2026-12-20 테이블·인덱스 DDL 끝의 ';'를 {@code SQLUtils.getStatementEnd}로({@link #terminated}): 글이 주석으로 끝나면 ';'가 주석 안에
  *   들어가지 않게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-20 {@link #withoutGeneratedHeader}의 설명: 스크립트가 이 방언의 뷰 앞에 객체 이름 줄을 더 쓰지 않으므로, 그 항목은 전 빌드가 남긴
+ *   줄을 위한 것(작업 586, docs/chromite/altibase.md "뷰 DDL의 경고 줄")
  */
 public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlanSupport, DBCQueryTransformProvider {
 
@@ -1250,8 +1252,9 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
 
     /**
      * The stored source without the comment lines the app puts before a source it shows: the warning earlier builds put
-     * there ({@link #LEGACY_NO_DBMS_METADATA}), a package part's name, and the script's object name line
-     * ({@link DBStructUtils#getObjectNameComment}, before a view's source). The server keeps the text a client sent as the
+     * there ({@link #LEGACY_NO_DBMS_METADATA}), a package part's name, and the object name line the scripts of earlier
+     * builds put before a view's source ({@link DBStructUtils#getObjectNameComment}; scripts no longer write it for this
+     * dialect, {@code AltibaseSQLDialect.isCommentBeforeCreateStored}). The server keeps the text a client sent as the
      * unit's source, comments before CREATE included, so a source run from the DDL viewer's text holds those lines, and
      * they were shown once more after every such run. Lines are compared stripped: the viewer's text has the platform's
      * line ends, the stored source the query window's.
