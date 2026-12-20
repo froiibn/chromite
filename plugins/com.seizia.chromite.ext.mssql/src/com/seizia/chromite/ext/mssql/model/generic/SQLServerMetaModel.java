@@ -78,6 +78,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: SQL Server(2005 이상) 스키마의 루틴을 카탈로그의 종류로 읽음({@link #loadRoutines}). JDBC 루틴 메타데이터가 모든 루틴을
  *   SQL_PT_FUNCTION으로 주어 프로시저까지 테이블 반환 함수였다. 루틴 매개변수의 nchar·nvarchar 길이를 글자 수로, 사용자 정의 형식을
  *   {@code 스키마.형식}으로 고침({@link #completeParameters}) (결함 558, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 종류와 매개변수")
+ * - 2026-12-20 Chromite: 루틴의 종류가 카탈로그의 것인지 알림({@link #readsRoutineKinds}). 루틴 삭제가 그때만 함수를 {@code DROP FUNCTION}으로
+ *   쓴다 (결함 562, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 삭제")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -184,12 +186,21 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
             } catch (SQLException e) {
                 throw new DBDatabaseException(e, dataSource);
             }
-        } else if (container.getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
-            && container.getSchema() != null) {
+        } else if (readsRoutineKinds(container)) {
             loadRoutines(monitor, container);
         } else {
             super.loadProcedures(monitor, container);
         }
+    }
+
+    /**
+     * Whether the routines of the container have the kind the catalog gives them (procedure or function): Sybase and the
+     * schemas of SQL Server 2005 and later read them from the catalog ({@link #loadProcedures}). Elsewhere they come from
+     * the JDBC routine metadata, where every SQL Server routine is a function.
+     */
+    public boolean readsRoutineKinds(@NotNull GenericStructContainer container) {
+        return !isSqlServer()
+            || container.getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0) && container.getSchema() != null;
     }
 
     /**

@@ -985,6 +985,28 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
     `CALL db.s.p(…)`(102)로, 고치기 전에도 실패했다(아래 "남긴 것").
   - 매개변수 길이를 읽는 다른 곳(데이터 전송, Schema Compare)은 없다. 자동완성·Execute Procedure의 인수 표·탐색기는 `getFullTypeName`을 쓴다.
 
+## 일반 SQL Server 모델의 루틴 삭제 (2026-12-20, 결함 562)
+
+결함 558에서 찾은 것(`chromite/defect-562-generic-mssql-routine-drop-exec`). 시험 환경은 결함 558과 같다(SQL Server 2022, 일반 공급자의 예전 MS
+드라이버 항목과 전용 드라이버). 시험 DB에는 프로시저 셋(입력·OUTPUT 매개변수, 매개변수 없음), 스칼라 함수 둘(매개변수 있음·없음), 인라인·다중 문
+테이블 반환 함수 하나씩을 두었다.
+
+- 증상: 일반 모델의 Delete와 Script as ▸ DROP To가 모든 루틴을 `DROP PROCEDURE 스키마.이름`으로 써서, 함수를 지우면 3705(Use DROP FUNCTION)로
+  실패했다.
+- 원인: `SQLServerGenericProcedureManager.addObjectDeleteActions`가 늘 `DROP PROCEDURE`를 썼다. 결함 558 전에는 이 모델이 루틴의 종류를 몰랐다.
+- 고친 것: 함수는 `DROP FUNCTION`, 프로시저는 `DROP PROCEDURE`로 쓴다(전용 드라이버의 `SQLServerProcedureManager`와 같다). 이름은 전처럼
+  `스키마.이름`이다(SQL Server의 DROP은 데이터베이스 이름을 받지 않는다). 종류는 메타 모델이 카탈로그에서 읽은 경우만 믿는다
+  (`SQLServerMetaModel.readsRoutineKinds`: Sybase와 SQL Server 2005 이상의 스키마, 루틴을 읽는 `loadProcedures`와 같은 조건). 그 밖(SQL Server 2000,
+  스키마가 없는 컨테이너)은 JDBC 메타데이터가 모든 루틴을 함수로 주므로 전처럼 `DROP PROCEDURE`다. Script as ▸ DROP To는 Delete와 같은 명령의
+  글이라 함께 고쳐졌다. 이 모델의 루틴에는 이름 바꾸기가 없고, Modify는 원본 글을 쓰므로(`SourceScripts`) 이 관리자를 거치지 않는다.
+- 확인(앱 안 시험 코드, Object Explorer의 Delete 명령에서 확인 대화상자의 Delete와 스크립트 미리 보기의 Execute를 누름):
+  - Delete: 고치기 전 스칼라 함수가 3705로 실패, 프로시저는 성공. 고친 뒤 일곱 루틴(함수 넷, 프로시저 셋) 모두 성공하고, 다른 연결(sqlcmd)에서 본
+    카탈로그(`sys.objects`)에 루틴이 남지 않는다. 미리 보기 글은 `DROP FUNCTION sales.f_scalar;`·`DROP PROCEDURE dbo.p_out;` 모양이다.
+  - Script as ▸ DROP To: 고치기 전 일곱 루틴 모두 `DROP PROCEDURE`, 고친 뒤 함수 넷은 `DROP FUNCTION`, 프로시저 셋은 `DROP PROCEDURE`다. 스키마를
+    새로 고친 뒤, 연결을 끊었다 다시 이은 뒤에도 같다. 전용 드라이버의 글은 고치기 전과 같다.
+  - Execute Procedure…: 고치기 전과 같다(일반 모델의 프로시저 셋 102, 테이블 반환 함수 둘 4121, 스칼라 함수 둘 성공. 전용 드라이버는 일곱 모두 성공).
+    ext.mssql만으로는 고칠 수 없다(아래 "남긴 것").
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1023,10 +1045,15 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
   Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
 - 일반 공급자 SQL Server의 Execute Procedure…(model.admin `ProcedureCallScript.generic`)는 `db.s.p(…)` 세 부분 이름을 `CALL` 또는 `SELECT`로 쓴다.
-  프로시저(102 또는 4121)와 테이블 반환 함수(4121)는 실행되지 않고, 스칼라 함수만 된다. 고치려면 model.admin이 일반 공급자의 SQL Server에도
-  `EXEC`를 써야 한다(결함 558에서 확인, 고치기 전에도 같음).
-- 일반 SQL Server 모델의 루틴 삭제(`SQLServerGenericProcedureManager`)는 함수도 `DROP PROCEDURE`로 써서 3705로 실패한다. 이제 루틴 종류가 맞으므로
-  ext.mssql에서 `DROP FUNCTION`을 쓸 수 있다(결함 558에서 확인).
+  프로시저(102)와 테이블 반환 함수(4121)는 실행되지 않고, 스칼라 함수만 된다(결함 558에서 확인). ext.mssql의 방언 훅으로는 고칠 수 없다:
+  `generic`은 방언의 실행 키워드(`getExecuteKeywords`, SQL Server는 `CALL`이 처음)와 `isCallStatementTarget`만 묻고 이름 뒤에 늘 `(…)`를 붙이는데,
+  T-SQL은 괄호가 붙은 `EXEC db.s.p(…)`도 102로 거절하고, 테이블 반환 함수를 `SELECT * FROM`으로 쓰는 길이 없다. 전용 드라이버는 훅이 아니라
+  model.admin의 `dataSource instanceof SQLServerDataSource` 분기(`sqlServer`)로 SSMS 모양 글을 쓴다. 고치려면 model.admin에서 (1) `generate`와
+  `capturesOutputs`가 일반 공급자의 SQL Server(`SQLServerGenericDataSource`이고 메타 모델이 `SQLServerMetaModel.isSqlServer()`)도 `sqlServer`로
+  보내고, (2) `sqlServer`의 스칼라 함수 판단(`isCallStatementTarget`)에 일반 모델의 스칼라 함수(`SQLServerGenericProcedure`의
+  `getFunctionResultType() == NO_TABLE`)를 더한다. model.admin은 이미 ext.mssql과 ext.generic을 요구하므로 MANIFEST는 그대로다. 그렇게 고친
+  `sqlServer`가 쓸 글(`USE`, `EXEC @return_value = db.s.p @a = …, @y = @y OUTPUT`, `SELECT db.s.f(…) AS [Return Value]`, `SELECT * FROM db.s.f(…)`)을
+  일반 연결의 쿼리 창에서 실행하면 일곱 루틴 모두 성공하고 OUTPUT 값도 나온다(결함 562에서 확인).
 - 일반 SQL Server 모델의 함수 반환 값(`@RETURN_VALUE`)은 매개변수 종류가 RESULTSET이다. `sp_sproc_columns`의 `COLUMN_TYPE`(5)이 ODBC 값이라
   JDBC 함수 열 번호로 읽으면 결과 열이 되기 때문이다(ext.generic). 다중 문 테이블 반환 함수의 결과 표(`@TABLE_RETURN_VALUE`)와 CLR 함수(`FS`·`FT`)는
   목록에 없다(고치기 전에도 없음, 결함 558에서 확인).
@@ -1103,3 +1130,7 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   "남긴 것"에서 매개변수 길이와 루틴 종류를 지우고, Execute Procedure의 세 부분 이름, 함수 삭제, 반환 값 종류, 전용 드라이버 CALL 주석을 더함.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server의 루틴 목록·속성·매개변수 탭·탐색기·SQL 생성 ▸ CALL·Execute
   Procedure…·자동완성의 매개변수 형식·루틴 DDL과 스키마 DDL의 루틴, 두 SQL Server 모델의 SQL 생성 ▸ CALL.
+- 2026-12-20 "일반 SQL Server 모델의 루틴 삭제"(결함 562, `chromite/defect-562-generic-mssql-routine-drop-exec`): 일반 모델의 Delete와 Script as ▸
+  DROP To가 함수를 `DROP FUNCTION`으로 씀(종류를 카탈로그에서 읽은 경우). "남긴 것"에서 함수 삭제를 지우고, Execute Procedure 항목에 ext.mssql로
+  고칠 수 없는 까닭과 model.admin에 필요한 수정을 적음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server·Sybase의 루틴
+  Delete·Script as ▸ DROP To, 같은 관리자로 루틴을 지우는 Schema Compare 동기화 글, 일반 SQL Server 모델의 루틴 목록 읽기.
