@@ -35,6 +35,8 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
+import com.seizia.chromite.model.struct.DBSEntityAssociation;
+import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import org.jkiss.utils.CommonUtils;
 
@@ -52,6 +54,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 저장된 테이블의 DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 테이블과 열의 설명(MS_Description)을 씀.
  *   전에는 딸린 개체(전체 DDL)를 켤 때만 확장 속성으로 썼고, 그때는 설명을 한 번만 쓰도록 확장 속성에서 뺀다 (결함 574,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 그때 {@code CREATE TABLE} 안에 선언한 기본 키·고유 키·외래 키의 설명도 씀({@link #getConstraintCommentStatements}).
+ *   검사 제약 조건과 인덱스는 따로 선 문장이라 그 관리자가 문장 뒤에 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBase> extends SQLTableManager<OBJECT, SQLServerSchema> implements DBEObjectRenamer<OBJECT> {
 
@@ -89,6 +93,9 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
             for (String statement : SQLServerUtils.getTableCommentStatements(monitor, table)) {
                 actionList.add(new SQLDatabasePersistAction("Set comment", statement));
             }
+            for (String statement : getConstraintCommentStatements(monitor, table, options)) {
+                actionList.add(new SQLDatabasePersistAction("Set constraint comment", statement));
+            }
         }
 
         if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_NESTED_OBJECTS)) {
@@ -116,6 +123,47 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
                 }
             }
         }
+    }
+
+    /**
+     * The statements of the descriptions of the keys and foreign keys the table DDL declares inside {@code CREATE TABLE}
+     * (the same options leave them out): they can only follow it. A list the table DDL could not read is a read error comment
+     * there already, so its descriptions are left out here.
+     */
+    @NotNull
+    private List<String> getConstraintCommentStatements(@NotNull DBRProgressMonitor monitor, @NotNull OBJECT table, @NotNull Map<String, Object> options) {
+        List<DBSEntityConstraint> constraints = new ArrayList<>();
+        try {
+            if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_UNIQUE_KEYS)) {
+                for (DBSEntityConstraint constraint : CommonUtils.safeCollection(table.getConstraints(monitor))) {
+                    if (constraint instanceof SQLServerTableUniqueKey && isIncludeConstraintInDDL(monitor, constraint)) {
+                        constraints.add(constraint);
+                    }
+                }
+            }
+        } catch (DBException e) {
+            log.debug("Can't read the keys of " + table.getName() + " for their descriptions", e);
+        }
+        try {
+            if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS)) {
+                for (DBSEntityAssociation association : CommonUtils.safeCollection(table.getAssociations(monitor))) {
+                    if (association instanceof SQLServerTableForeignKey foreignKey && !DBUtils.isHiddenObject(foreignKey)
+                        && !DBUtils.isInheritedObject(foreignKey)) {
+                        constraints.add(foreignKey);
+                    }
+                }
+            }
+        } catch (DBException e) {
+            log.debug("Can't read the foreign keys of " + table.getName() + " for their descriptions", e);
+        }
+        List<String> statements = new ArrayList<>();
+        for (DBSEntityConstraint constraint : constraints) {
+            if (!CommonUtils.isEmpty(constraint.getDescription())) {
+                statements.add(SQLServerUtils.getLevelCommentStatement(table.getDatabase(), constraint.getDescription(), false,
+                    "schema", table.getSchema().getName(), "table", table.getName(), "constraint", constraint.getName()));
+            }
+        }
+        return statements;
     }
 
     @Override

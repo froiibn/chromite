@@ -22,6 +22,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPStatefulObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
@@ -30,19 +31,30 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectState;
 import com.seizia.chromite.model.struct.DBSObjectWithScript;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 /**
  * SQLServerTriggerBase
+ *
+ * 설계: 설명은 트리거의 확장 속성 {@code MS_Description}이다. 테이블·뷰 트리거는 스키마의, DB 트리거는 DB의 트리거 목록이 함께 읽는다
+ * (트리거마다 따로 묻지 않는다). 주석을 쓰라는 DDL에는 정의 뒤의 배치로 설명 문장이 붙는다(CREATE TRIGGER는 배치의 유일한 문장이고 본문이
+ * 배치 끝까지다). 수정(Modify)이 고치는 글은 서버가 기록한 정의 그대로다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명을 읽어 Properties에 보이고({@link #getDescription}이 늘 null이었다), 주석을 쓰라는 DDL에 씀 (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements DBSTrigger, DBSObjectWithScript, DBPQualifiedObject, DBPRefreshableObject, SQLServerObject, DBPStatefulObject
 {
@@ -59,6 +71,7 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     private volatile int disabled;
     private boolean isMsShipped;
     private boolean isNotForReplication;
+    private String description;
     private volatile boolean persisted;
 
     public SQLServerTriggerBase(
@@ -78,6 +91,7 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
         this.modifyDate = JDBCUtils.safeGetDate(dbResult, "modify_date");
         this.isMsShipped = JDBCUtils.safeGetInt(dbResult, "is_ms_shipped") != 0;
         this.isNotForReplication = JDBCUtils.safeGetInt(dbResult, "is_not_for_replication") != 0;
+        this.description = JDBCUtils.safeGetString(dbResult, "description");
         this.persisted = true;
     }
 
@@ -97,6 +111,7 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
         this.name = source.name;
         this.type = source.type;
         this.body = source.body;
+        this.description = source.description;
         this.persisted = source.persisted;
     }
 
@@ -177,9 +192,17 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     }
 
     @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
-        return null;
+        return description;
     }
+
+    /**
+     * The statement that adds the trigger's description ({@code SQLServerUtils.getLevelCommentStatement}): a DML trigger is
+     * under its table or view, a database trigger is at level 0.
+     */
+    @NotNull
+    protected abstract String getDescriptionStatement();
 
     @Override
     public boolean isPersisted() {
@@ -200,6 +223,10 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     {
         if (body == null && isPersisted()) {
             body = SQLServerUtils.extractSource(monitor, this);
+        }
+        if (isPersisted() && !CommonUtils.isEmpty(description) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            // The description follows the DDL only in the returned text: the kept text is the source that Modify edits
+            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), body, List.of(getDescriptionStatement()));
         }
         return body;
     }

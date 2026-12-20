@@ -23,6 +23,8 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableForeignKey;
+import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
@@ -34,6 +36,10 @@ import java.util.List;
 
 /**
  * GenericForeignKey
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 외래 키 목록과 함께 읽어 Properties에 보임. 테이블 DDL과 외래 키만 쓰는 DDL이
+ *   주석을 쓰라고 하면 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableForeignKey extends JDBCTableForeignKey<SQLServerTableBase, SQLServerTableForeignKeyColumn, DBSEntityConstraint> {
     private List<SQLServerTableForeignKeyColumn> columns;
@@ -77,6 +83,16 @@ public class SQLServerTableForeignKey extends JDBCTableForeignKey<SQLServerTable
     @Override
     public List<SQLServerTableForeignKeyColumn> getAttributeReferences(@Nullable DBRProgressMonitor monitor) {
         return columns;
+    }
+
+    /**
+     * The description (the MS_Description extended property), read with the list of foreign keys.
+     */
+    @Nullable
+    @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
+    public String getDescription() {
+        return super.getDescription();
     }
 
     public void addColumn(SQLServerTableForeignKeyColumn column) {

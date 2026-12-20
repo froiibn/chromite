@@ -21,6 +21,10 @@ import com.seizia.chromite.model.DBPObject;
 
 /**
  * Object class
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@link #TYPE_COLUMN}(테이블 형식의 열, 8). 테이블 형식 열의 설명을 읽는다 (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public enum SQLServerObjectClass implements DBPObject {
     DATABASE(0, "Database"),
@@ -31,6 +35,7 @@ public enum SQLServerObjectClass implements DBPObject {
     ASSEMBLY(5, "Assembly"),
     TYPE(6, "Type"),
     INDEX(7, "Index"),
+    TYPE_COLUMN(8, "Type column"),
     XML_SCHEMA_COLLECTION(10, "XML schema collection"),
     MESSAGE_TYPE(15, "Message type"),
     SERVICE_CONTRACT(16, "Service contract"),

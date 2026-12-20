@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
@@ -37,6 +38,7 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -53,6 +55,8 @@ import java.util.Map;
  * - 2026-11-12 Chromite: 인덱스 DDL의 키 열·포함 열·파일 그룹 이름을 {@code QUOTENAME}으로 감쌈(따옴표 없이 이어 붙여 {@code c'ol ASC}처럼 나왔다),
  *   열 목록은 {@code FOR XML PATH(''), TYPE}의 값으로 읽어 {@code &}·{@code <}가 XML 엔터티로 바뀌지 않게 함
  *   (docs/chromite/swing-table-designer.md "인덱스 DDL의 열 이름")
+ * - 2026-12-20 Chromite: 설명(인덱스의 확장 속성 MS_Description)을 인덱스 목록과 함께 읽음({@link #getDescription}이 늘 비어 있었다). 주석을
+ *   쓰라는 인덱스 DDL은 정의 뒤에 그 설명 문장({@link #getDescriptionStatement})을 씀 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -115,6 +119,7 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         this.objectId = JDBCUtils.safeGetLong(dbResult, "index_id");
         this.unique = JDBCUtils.safeGetInt(dbResult, "is_unique") != 0;
         this.primary = JDBCUtils.safeGetInt(dbResult, "is_primary_key") != 0;
+        this.indexComment = JDBCUtils.safeGetString(dbResult, "description");
     }
 
     @NotNull
@@ -208,7 +213,22 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         if (ddl == null) {
             ddl = readIndexDefinition(monitor);
         }
+        if (!CommonUtils.isEmpty(ddl) && !CommonUtils.isEmpty(indexComment)
+            && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            // The kept definition is the one the index manager writes; the description follows only in the returned text
+            return SQLServerUtils.appendCommentStatements(ddl, List.of(getDescriptionStatement()));
+        }
         return ddl;
+    }
+
+    /**
+     * The statement that adds the index's description: an index is at level 2 under its table or view.
+     */
+    @NotNull
+    public String getDescriptionStatement() {
+        SQLServerTableBase table = getTable();
+        return SQLServerUtils.getLevelCommentStatement(getDatabase(), indexComment, false,
+            "schema", table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), "index", getName());
     }
 
     // Index DDL gen script taken from MS technet

@@ -20,10 +20,12 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerTable;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableCheckConstraint;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
@@ -42,6 +44,10 @@ import java.util.Map;
 
 /**
  * SQL server unique constraint manager
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 주석을 쓰라는 DDL에서 저장된 검사 제약 조건의 {@code ALTER TABLE … ADD CONSTRAINT} 뒤에 그 설명을 씀 (결함 580,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerCheckConstraintManager extends SQLObjectEditor<SQLServerTableCheckConstraint, SQLServerTable> {
 
@@ -102,6 +108,13 @@ public class SQLServerCheckConstraintManager extends SQLObjectEditor<SQLServerTa
                     " ADD CONSTRAINT " + DBUtils.getQuotedIdentifier(constraint) +
                     " CHECK (" + constraint.getCheckConstraintDefinition() + ")"
             ));
+        if (constraint.isPersisted() && !CommonUtils.isEmpty(constraint.getDescription())
+            && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            SQLServerTable table = constraint.getParentObject();
+            actions.add(new SQLDatabasePersistAction("Set constraint comment",
+                SQLServerUtils.getLevelCommentStatement(table.getDatabase(), constraint.getDescription(), false,
+                    "schema", table.getSchema().getName(), "table", table.getName(), "constraint", constraint.getName())));
+        }
     }
 
     @Override

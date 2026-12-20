@@ -54,10 +54,9 @@ import java.util.Map;
  * {@code CACHE}({@code is_cached} 1, {@code cache_size} NULL), 그 밖의 수는 {@code CACHE n}.
  * ALTER가 성공하면 관리자가 같은 세션에서 이 시퀀스의 행을 다시 읽는다({@link #readValues}): 서버가 정한 값(비운 최소값·최대값의 형식 끝값,
  * RESTART 뒤의 현재 값)을 새로 고치지 않아도 보이고, 실패한 변경은 읽지 않으니 되돌리기가 이전 값을 되살린다.
- * DDL({@link #getObjectDefinitionText})은 읽어 둔 값으로 만든 {@code CREATE SEQUENCE} 한 문장이다. 스크립트 개체라 DDL 탭, Generate SQL ▸ DDL,
- * Schema Compare의 DDL 창과 스크립트가 이 글을 쓰고, 스키마 DDL도 같은 글을 쓴다(Agent의 DDL 도구는 시퀀스를 이름으로 찾지 못한다:
- * {@code SQLServerSchema.getChild}가 테이블·뷰만 돌려줌). 값을 서버에서 다시 읽지 않는 것은
- * Properties 창과 같은 값을 보이기 위해서다(스키마를 새로 고치면 다시 읽는다). 형식은 Properties에도 보인다.
+ * DDL({@link #getObjectDefinitionText})은 읽어 둔 값으로 만든 {@code CREATE SEQUENCE} 한 문장이다(주석을 쓰라고 하면 설명 문장이 뒤따른다).
+ * 스크립트 개체라 DDL 탭, Generate SQL ▸ DDL, Schema Compare의 DDL 창과 스크립트, Agent의 DDL 도구가 이 글을 쓰고, 스키마 DDL도 같은 글을 쓴다.
+ * 값을 서버에서 다시 읽지 않는 것은 Properties 창과 같은 값을 보이기 위해서다(스키마를 새로 고치면 다시 읽는다). 형식은 Properties에도 보인다.
  * DDL의 이름({@link #getFullyQualifiedName}의 DDL 문맥)은 스키마까지다. 시퀀스 문장(CREATE·ALTER·DROP SEQUENCE)은 DB 이름을 앞에 받지 않으므로
  * (Msg 166) 이 모델의 시노님·뷰·루틴·트리거·형식처럼 스키마까지 쓰고 시퀀스의 DB에서 실행한다(관리자의 {@code USE} 쌍, 쿼리 창의 {@code USE}).
  *
@@ -80,6 +79,8 @@ import java.util.Map;
  *   ({@link #getDataTypeText}, {@link #getCreateStatement}, 글은 같음) (결함 569, docs/chromite/mssql-schema-ddl.md)
  * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 읽어 둔 설명을 {@code CREATE SEQUENCE} 뒤에 씀
  *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 설계에서 "Agent의 DDL 도구는 시퀀스를 이름으로 찾지 못한다"를 지움. 그 도구는 froiibn/chromite#757부터
+ *   {@code SQLServerSchema.getChild}에 없는 개체를 Object Explorer 폴더의 개체에서 찾는다 (결함 580)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {

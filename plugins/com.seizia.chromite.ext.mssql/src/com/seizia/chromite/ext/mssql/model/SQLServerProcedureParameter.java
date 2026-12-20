@@ -27,6 +27,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAttributeBase;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -46,6 +47,8 @@ import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
  *   nvarchar(50)이 nvarchar(100)으로 보이고 실행 스크립트의 OUTPUT 변수 선언도 그 길이였다 (docs/chromite/model-fixes.md "후속 수정 3")
  * - 2026-12-20 Chromite: 형식을 찾지 못하면 오류로 멈춤(테이블 열과 같음). 형식 목록을 읽은 뒤 만든 사용자 형식은 데이터베이스가 그 형식을 따로
  *   읽는다. 전에는 번호를 이름으로 한 형식(259)이 보였다(결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
+ * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 매개변수 목록과 함께 읽어 보임({@code SQLServerSchema.ProcedureCache}). 늘 null이었다.
+ *   루틴의 DDL이 주석을 쓰라고 하면 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAttributeBase, DBSObject {
     private SQLServerProcedure procedure;
@@ -58,6 +61,7 @@ public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAt
     private DBSProcedureParameterKind parameterKind;
     private boolean nullable;
     private String defaultValue;
+    private String description;
 
     public SQLServerProcedureParameter(
         DBRProgressMonitor monitor,
@@ -96,6 +100,7 @@ public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAt
             defaultValue = JDBCUtils.safeGetString(dbResult, "default_value");
         }
         nullable = JDBCUtils.safeGetInt(dbResult, "is_nullable") != 0;
+        description = JDBCUtils.safeGetString(dbResult, "description");
     }
 
     @NotNull
@@ -106,8 +111,9 @@ public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAt
 
     @Nullable
     @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
-        return null;
+        return description;
     }
 
     @Override

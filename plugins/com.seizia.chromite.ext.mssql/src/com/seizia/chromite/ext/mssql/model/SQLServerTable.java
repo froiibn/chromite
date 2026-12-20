@@ -21,6 +21,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCException;
@@ -45,6 +46,9 @@ import java.util.Map;
 
 /**
  * SQLServerTable
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 검사 제약 조건 목록이 설명(확장 속성 MS_Description)을 함께 읽음 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
@@ -296,7 +300,13 @@ public class SQLServerTable extends SQLServerTableBase
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerTable table) throws SQLException {
-            JDBCPreparedStatement dbStat = session.prepareStatement("SELECT c.* FROM " + SQLServerUtils.getSystemTableName(table.getDatabase(), "check_constraints") + " c WHERE c.parent_object_id=?");
+            // The description of each constraint (the MS_Description extended property, as tables and routines read theirs)
+            JDBCPreparedStatement dbStat = session.prepareStatement("SELECT c.*,ep.value as description FROM " +
+                SQLServerUtils.getSystemTableName(table.getDatabase(), "check_constraints") + " c" +
+                "\nLEFT OUTER JOIN " + SQLServerUtils.getExtendedPropsTableName(table.getDatabase()) + " ep ON ep.class=" +
+                SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId() + " AND ep.major_id=c.object_id AND ep.minor_id=0 AND ep.name='" +
+                SQLServerConstants.PROP_MS_DESCRIPTION + "'" +
+                "\nWHERE c.parent_object_id=?");
             dbStat.setLong(1, table.getObjectId());
             return dbStat;
         }
