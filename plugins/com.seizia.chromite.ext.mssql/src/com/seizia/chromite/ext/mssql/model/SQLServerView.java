@@ -57,6 +57,8 @@ import java.util.*;
  * 인덱스마다의 글({@link #getIndexActions})은 수정의 {@code ALTER VIEW} 뒤에도 같은 순서로 쓰인다: {@code ALTER VIEW}가 뷰의 인덱스를 모두 지운다.
  * 뷰는 {@code OPTION_SKIP_INDEXES}를 받는다고 알린다({@link #supportsObjectDefinitionOption}). DB마다의 코드가 없는 스키마 비교는 그것으로
  * DDL 원본이 인덱스를 쓰는 뷰임을 알고, 바꾸거나 새로 만드는 뷰를 그 글로 쓴다(뷰를 지우면 인덱스도 지워진다).
+ * {@code OPTION_OBJECT_ALTER}를 주면 글의 {@code CREATE}가 수정과 같은 {@code ALTER}다({@code changeCreateToAlterDDL}). 스키마 비교가 바뀐 뷰를
+ * 지우지 않고 그 자리에서 바꾸는 글이다. {@code ALTER VIEW}는 뷰의 트리거·권한·설명을 두고 인덱스만 지우므로, DDL 원본이면 인덱스가 그 뒤에 온다.
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
@@ -71,6 +73,8 @@ import java.util.*;
  *   (결함 596, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
  * - 2026-12-20 Chromite: {@code OPTION_SKIP_INDEXES}를 받는다고 알림. 스키마 비교 스크립트가 바꾸는 뷰를 지우고 인덱스 없이 만들어 인덱스를
  *   알리지 않고 잃었다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
+ * - 2026-12-20 Chromite: {@code OPTION_OBJECT_ALTER}면 {@code ALTER VIEW} 글. 스키마 비교 스크립트가 바뀐 뷰를 지우고 다시 만들어 뷰의
+ *   {@code INSTEAD OF} 트리거와 권한을 알리지 않고 잃었다 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -186,6 +190,10 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
         }
         // The descriptions and indexes follow the DDL only in the returned text: the kept text is the source that Modify edits
         String text = ddl;
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_OBJECT_ALTER)) {
+            // In place, as Modify writes it: ALTER VIEW keeps the view's triggers, permissions and descriptions
+            text = SQLServerUtils.changeCreateToAlterDDL(getDataSource(), text);
+        }
         if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
             text = SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), text, SQLServerUtils.getTableCommentStatements(monitor, this));
         }
@@ -270,10 +278,11 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
 
     /**
      * {@code OPTION_SKIP_INDEXES}: the DDL source writes the view's indexes after it, and this option leaves them out.
+     * {@code OPTION_OBJECT_ALTER}: the view's {@code ALTER VIEW}, which changes it in place.
      */
     @Override
     public boolean supportsObjectDefinitionOption(@NotNull String option) {
-        return DBPScriptObject.OPTION_SKIP_INDEXES.equals(option);
+        return DBPScriptObject.OPTION_SKIP_INDEXES.equals(option) || DBPScriptObject.OPTION_OBJECT_ALTER.equals(option);
     }
 
     @Override

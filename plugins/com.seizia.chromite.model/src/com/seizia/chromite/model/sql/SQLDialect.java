@@ -64,6 +64,9 @@ import java.util.List;
  * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}를 추가. {@code CREATE} 앞의 주석까지 개체 원본으로 두는 서버(SQL Server,
  *   Altibase 계열)를 방언이 알려, 여러 개체 DDL이 뷰 앞에 객체 이름 줄을 쓰지 않게 한다. 기본은 끔이라 다른 데이터베이스는 그대로다
  *   (작업 586, docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄")
+ * - 2026-12-20 Chromite: {@link #isViewReplaceKeepingColumns}를 추가. 뷰를 그 자리에서 바꾸는 문장이 열을 그대로 두어야 하는 서버
+ *   (PostgreSQL)를 방언이 알려, 스키마 비교가 열이 맞을 때만 그 문장을 쓴다. 기본은 끔이라 다른 데이터베이스는 그대로다
+ *   (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public interface SQLDialect {
 
@@ -670,6 +673,16 @@ public interface SQLDialect {
      * drops those comments or the dialect does not know.
      */
     default boolean isCommentBeforeCreateStored() {
+        return false;
+    }
+
+    /**
+     * Whether a statement that replaces a view in place ({@code CREATE OR REPLACE VIEW}) must keep the view's columns: the new
+     * query gives the same column names with the same types in the same order and may only add columns after them
+     * (PostgreSQL: "cannot drop columns from view", "cannot change name/data type of view column"). Off by default: the
+     * dialect's in-place statement takes other columns (SQL Server {@code ALTER VIEW}) or the dialect does not know.
+     */
+    default boolean isViewReplaceKeepingColumns() {
         return false;
     }
 

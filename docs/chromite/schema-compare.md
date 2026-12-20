@@ -31,7 +31,10 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `SchemaCompareMessages` | 스크립트 주석 문구(영어, `_ko` 한국어) |
 | `ext.mssql` | `SQLServerTableColumnManager` | 기본값 제약 조건이 있는 열 바꾸기 순서(아래 "SQL Server 기본값 제약 조건"), IDENTITY 시작값·증가값을 읽은 그대로 씀 |
 | | `SQLServerTableColumn` | IDENTITY 시작값·증가값을 숨은 속성(`seedValue`, `incrementValue`)으로 알려 주고 새 열에서 받음(아래 "SQL Server IDENTITY 시작값·증가값"). 스키마가 붙은 형식 이름을 표의 데이터베이스에서 찾고, datetime2·time·datetimeoffset의 괄호 값 하나를 소수 초 자릿수로 받음(아래 "사용자 정의 형식") |
-| | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰") |
+| | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기") |
+| `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
+| | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
+| `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
@@ -116,7 +119,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
   "직접 만드세요" 주석을 남긴다. Oracle 시퀀스의 정의는 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로 새 시퀀스는 원본이 지금 있는 값에서 시작한다
   (`DBMS_METADATA`와 같음, [model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH"). 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
-  뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다, 뷰를 지워도 데이터는 잃지 않는다).
+  뷰는 드라이버가 그 자리에서 바꾸는 글을 주면 그 글로 바꾸고(SQL Server `ALTER VIEW`, PostgreSQL `CREATE OR REPLACE VIEW`), 그럴 수 없으면 지우고 다시
+  만들며 까닭을 주석으로 남긴다(아래 "뷰 바꾸기"). 그 글을 주지 않는 드라이버(MySQL·MariaDB, Oracle 등)의 뷰는 지우고 다시 만든다.
   DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
   인덱스 → 외래 키 → 뷰·루틴·트리거).
@@ -607,13 +611,10 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 ### 인덱스된 뷰 (2026-12-20, 결함 599)
 
 SQL Server의 인덱스된 뷰(`WITH SCHEMABINDING` 뷰와 그 고유 클러스터형·비클러스터형 인덱스)를 바꾸거나 새로 만드는 스크립트는 뷰 다음에 원본 뷰의
-인덱스를 인덱스마다 한 배치로 쓴다. 뷰를 지우면(`DROP VIEW`) 서버가 그 인덱스도 지우기 때문이다.
+인덱스를 인덱스마다 한 배치로 쓴다. 뷰를 바꾸거나(`ALTER VIEW`, 아래 "뷰 바꾸기") 지우면(`DROP VIEW`) 서버가 그 인덱스도 지우기 때문이다.
 
 ```
-DROP VIEW dbo.v_totals
-GO
-…
-CREATE VIEW dbo.v_totals WITH SCHEMABINDING AS …;
+ALTER VIEW dbo.v_totals WITH SCHEMABINDING AS …;
 GO
 CREATE UNIQUE CLUSTERED INDEX ucx_totals ON dbo.v_totals (  [customer] ASC  , [region] ASC  )  WITH ( … ) ON [PRIMARY];
 GO
@@ -631,9 +632,9 @@ GO
 - **비교는 그대로다.** 비교와 아래 DDL 나란히 보기는 전처럼 뷰의 정의(옵션 없음)만 본다. 뷰의 인덱스는 비교하지 않는다(아래 "알려진 한계"). 그래서
   - 정의가 같고 인덱스만 다른 뷰는 차이로 나오지 않고 스크립트에 들어가지 않는다.
   - 정의가 다른 뷰를 고르면 대상의 뷰는 원본의 인덱스를 갖게 된다. 대상에만 있던 인덱스는 뷰와 함께 지워지고 다시 만들어지지 않는다.
-- **설명은 쓰지 않는다.** 스키마 비교는 어떤 개체의 설명(`MS_Description`)도 비교하거나 옮기지 않는다. 뷰를 지우면 뷰·뷰 열·인덱스의 설명도 지워지므로,
-  바꾼 대상 뷰에는 설명이 없다. SQL Server의 설명 문장은 스키마 이름을 문자열(`'schema', N's1'`)로 받아 스키마 이름 바꾸기가 닿지 않는다(다른 스키마로
-  옮기면 원본 개체에 설명을 다는 문장이 된다).
+- **설명은 쓰지 않는다.** 스키마 비교는 어떤 개체의 설명(`MS_Description`)도 비교하거나 옮기지 않는다. `ALTER VIEW`로 바꾼 대상 뷰에는 뷰와 이름이 남은
+  열의 설명이 남지만, 인덱스는 다시 만들어지므로 인덱스의 설명은 없다. 지우고 다시 만든 뷰에는 설명이 없다. SQL Server의 설명 문장은 스키마 이름을
+  문자열(`'schema', N's1'`)로 받아 스키마 이름 바꾸기가 닿지 않는다(다른 스키마로 옮기면 원본 개체에 설명을 다는 문장이 된다).
 - 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는
   컨테이너 안의 별도 세션으로 읽음). `chr_599a.dbo` → `chr_599b.dbo`(연결 기본 DB `master`): 본문이 바뀐 인덱스된 뷰(양쪽에 같은 인덱스 둘·설명),
   그 뷰를 `NOEXPAND`로 읽는 뷰, 원본에만 인덱스가 있는 같은 뷰와 바뀐 뷰, 대상에만 인덱스가 있는 바뀐 뷰, 원본에만 있는 인덱스된 뷰(포함 열),
@@ -648,6 +649,53 @@ GO
 
   실행 실패 0. 연결을 끊고 다시 연결한 뒤의 스크립트 글도 같다. 원본에만 인덱스가 있고 정의가 같은 뷰(`v_same`)는 전후 모두 차이로 나오지 않는다.
 
+### 뷰 바꾸기 (2026-12-20, 결함 601)
+
+정의가 다른 뷰는 그 자리에서 바꾼다. 뷰를 지우면(`DROP VIEW`) 대상이 그 뷰에 둔 것(권한, 트리거, 설명·주석, 규칙)이 함께 지워지고 스키마 비교는 그것을
+다시 만들지 않는다. PostgreSQL에서는 그 뷰를 읽는 다른 뷰가 있으면 `DROP VIEW`가 실패한다(2BP01).
+
+```
+ALTER VIEW dbo.v_trig AS SELECT id, a, b FROM dbo.t;          -- SQL Server
+CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
+```
+
+- **드라이버가 글을 준다.** 뷰가 `supportsObjectDefinitionOption(OPTION_OBJECT_ALTER)`로 알리면 스크립트가 그 옵션으로 읽은 정의를 바꾸기 글로 쓴다
+  (`SchemaScriptGenerator.replaceViewInPlace`). `cmp.simple`에 DB 이름 분기는 없다.
+  - SQL Server(`SQLServerView`): 서버의 `CREATE VIEW`를 수정(Modify)과 같은 `changeCreateToAlterDDL`로 바꾼 글. 네이티브 드라이버는 `ALTER VIEW`, 그 밖의
+    드라이버는 서버 16 이상에서 `CREATE OR ALTER VIEW`. `ALTER VIEW`는 트리거·권한·뷰와 남은 열의 설명을 두고 인덱스를 지운다. 그래서 인덱스된 뷰는 DDL 원본으로
+    읽어 원본의 인덱스 배치가 뒤에 온다(위 "인덱스된 뷰").
+  - PostgreSQL(`PostgreView`): `CREATE OR REPLACE VIEW` 글에서 트리거를 뺀 것(`OPTION_DDL_SKIP_ATTACHED_OBJECTS`). 권한, 주석, 규칙, 트리거, 그 뷰를 읽는 뷰가
+    그대로 남는다. 트리거는 원본과 대상의 트리거 글(`OPTION_DDL_ONLY_ATTACHED_OBJECTS`, 스키마 이름 바꾸고 한정자 걷어 낸 뒤)이 다를 때만 대상의 뷰 트리거를
+    지우고 원본의 트리거를 뷰 다음에 만든다. 서버가 `CREATE OR REPLACE`가 아닌 글을 주는 뷰(Redshift late-binding, RisingWave)는 빈 글이라 지우고 다시 만든다.
+- **열이 맞지 않으면 지우고 다시 만들고 알린다.** PostgreSQL `CREATE OR REPLACE VIEW`는 열 이름·형식·순서가 같고 뒤에 열을 더할 때만 된다
+  (`SQLDialect.isViewReplaceKeepingColumns()`, `PostgreDialect`만 참). 대상 뷰의 열마다 원본의 같은 자리 열과 이름, 형식(스키마 이름 바꾼 뒤 정규화), 사용자 정의
+  형식이면 그 스키마까지 같아야 한다. 아니면 전처럼 `DROP VIEW` + `CREATE`를 쓰고 `DROP` 앞에 주석을 둔다: 대상이 그 뷰에 둔 것은 사라지고, 그 뷰를 읽는 뷰가
+  있으면 `DROP`이 실패할 수 있다. `CASCADE`는 붙이지 않는다(그 뷰를 읽는 뷰를 말없이 지운다). 그런 뷰가 있으면 스크립트는 `DROP`에서 2BP01로 멈추고 사용자가 고른다.
+- **스크립트가 뷰가 읽는 테이블을 바꾸면 지우고 다시 만들고 알린다.** 남아 있는 뷰는 그 테이블의 바꾸기를 막는다: PostgreSQL은 뷰가 읽는 열의
+  `ALTER COLUMN … TYPE`·`DROP COLUMN`, SQL Server는 `WITH SCHEMABINDING` 뷰가 읽는 열의 `ALTER COLUMN`·`DROP COLUMN`(5074). 그래서 스크립트가 지우는 테이블, 열을
+  지우거나 형식·NULL 허용을 바꾸는 테이블, 기본 키를 바꾸는 테이블의 이름이 대상 뷰의 정의에 낱말로 나오면(대소문자 무시) 그 뷰는 전처럼 먼저 지우고 테이블
+  다음에 만든다. `DROP` 앞 주석이 그 테이블을 적는다. 글로 찾으므로 그 테이블을 읽지 않는 뷰도(이름이 주석·문자열에 있거나 다른 스키마의 같은 이름) 지우고
+  다시 만들 수 있고, `SCHEMABINDING` 없는 SQL Server 뷰도 그렇게 한다.
+- **다른 DB.** MySQL·MariaDB 뷰의 정의는 이미 `CREATE OR REPLACE`이고 `DROP VIEW`가 권한을 지우지 않으며 뷰에 트리거·주석이 없다. 스크립트 글은 전과 바이트 단위로
+  같다. Oracle 뷰(`CREATE OR REPLACE VIEW`)와 jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
+- 확인(SQL Server 2022, PostgreSQL 17, MariaDB 11.8, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행,
+  카탈로그는 컨테이너 안의 별도 세션으로 읽음). SQL Server `chr_601a.dbo` → `chr_601b.dbo`: INSTEAD OF 트리거·`GRANT SELECT`·설명이 있는 바뀐 뷰, 인덱스 둘과
+  `GRANT`가 있는 바뀐 인덱스된 뷰, 열 형식이 바뀌는 테이블을 읽는 `SCHEMABINDING` 뷰. PostgreSQL `chr_601`의 `s1` → `s2`: 끝에 열이 더해지고 다른 뷰가 읽으며
+  `GRANT`·`COMMENT`·규칙·같은 INSTEAD OF 트리거가 있는 뷰, 트리거가 다른 뷰, 열 이름이 바뀌는 뷰, 열 형식이 바뀌는 테이블을 읽는 뷰. `s3` → `s4`: 다른 뷰가 읽고
+  열 이름이 바뀌는 뷰. MariaDB `chr_601a` → `chr_601b`: 바뀐 뷰.
+
+| 항목 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| SQL Server 스크립트 | 뷰 셋 모두 `DROP VIEW` + `CREATE VIEW` | 트리거 뷰·인덱스된 뷰는 `ALTER VIEW`(인덱스된 뷰 뒤에 인덱스 배치 둘), `SCHEMABINDING` 뷰는 테이블 주석과 `DROP` + `CREATE` |
+| SQL Server 실행 뒤(`chr_601b`) | 트리거 0, 권한 0, 설명 0, 인덱스 2 | 트리거 1, 권한 2(트리거 뷰·인덱스된 뷰), 설명 1, 인덱스 2. 주석을 단 `SCHEMABINDING` 뷰의 권한은 사라짐 |
+| PostgreSQL 스크립트(`s2`) | 뷰 넷 모두 `DROP VIEW`, 같은 트리거도 다시 만듦 | 열이 맞는 뷰는 `CREATE OR REPLACE`만, 트리거가 다른 뷰는 `DROP TRIGGER tr_old` + 원본 트리거, 열이 바뀌는 뷰와 테이블을 읽는 뷰는 주석과 `DROP` + `CREATE` |
+| PostgreSQL 실행 | 첫 `DROP VIEW`에서 2BP01로 멈춤(읽는 뷰). 읽는 뷰를 뺀 같은 시험에서는 돌지만 `s2`의 `GRANT`·`COMMENT`·규칙이 모두 사라짐 | 실패 0. `GRANT`·`COMMENT`·규칙·트리거·읽는 뷰가 남음, 주석을 단 두 뷰의 `GRANT`만 사라짐 |
+| PostgreSQL `s3` → `s4` | `DROP VIEW`가 2BP01로 실패(알림 없음) | 같은 실패, 그 앞에 주석. `CASCADE` 없음, 읽는 뷰 남음 |
+| 다시 비교 | — | SQL Server·PostgreSQL `s2` 차이 없음, `s4`는 뷰 다름(돌지 않았음) |
+| MariaDB 스크립트 | `DROP VIEW` + `CREATE OR REPLACE` | 바이트 단위로 같음 |
+
+  연결을 끊고 다시 연결한 뒤의 스크립트 글도 같다. 한국어 화면에서는 주석이 한국어다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -660,14 +708,15 @@ GO
 | 시퀀스 형식은 비교하되 그 자리에서 바꿀 수 있는 PostgreSQL에서만 바꾸고, 다른 DB는 주석(DROP + CREATE 안 함) | 다시 만들면 시퀀스가 처음부터 다시 시작해 이미 나간 값이 다시 나온다 |
 | 정의는 같은 종류 DB에서만 비교·복사 | 다른 종류 DB의 정의 변환(T-SQL ↔ PL/pgSQL)은 이 기능 범위 밖이다 |
 | DROP 항목은 처음에 꺼 둠, 스크립트는 실행하지 않음 | 사용자 요구(브리프 "Safety"). 데이터를 잃는 문장은 사용자가 일부러 골라야 한다 |
-| 뷰는 늘 DROP + CREATE | PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 형식이 바뀌면 실패한다 |
+| 뷰는 드라이버가 주는 글로 그 자리에서 바꾸고, 안 되면 주석과 DROP + CREATE(`CASCADE` 없음) | 지우면 대상 뷰의 권한·트리거·설명·주석·규칙이 사라지고 읽는 뷰가 있으면 실패한다. PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 이름·형식이 바뀌면 실패하고, `CASCADE`는 읽는 뷰를 말없이 지운다 |
 | 결과는 탭마다(명령마다 새 탭) | 여러 비교를 나란히 둔다. 같은 원본·대상을 다시 비교하려면 Compare를 다시 누른다 |
 
 ## 알려진 한계
 
 - 스키마 이름 바꾸기는 이름 뒤에 `.`이 오는 곳을 글자로 바꾼다. 문자열 안이나 스키마와 이름이 같은 별칭(`app_v1.col`)도 바뀔 수 있다. 스크립트는 검토용이다.
 - 뷰의 인덱스(SQL Server 인덱스된 뷰)는 비교하지 않는다. 바꾸거나 새로 만드는 뷰에는 원본의 인덱스를 쓰지만, 인덱스만 다른 뷰는 같다고 나온다(위 "인덱스된 뷰").
-  뷰를 지우고 다시 만들면 대상 뷰의 설명·트리거·권한도 지워지고 다시 만들어지지 않는다.
+- 지우고 다시 만드는 뷰(위 "뷰 바꾸기": 열이 맞지 않는 PostgreSQL 뷰, 스크립트가 바꾸는 테이블을 읽는 뷰, 그 글을 주지 않는 드라이버의 뷰)는 대상의 권한·트리거·
+  설명·주석·규칙을 잃고 다시 만들지 않는다. Oracle(`CREATE OR REPLACE VIEW`는 권한을 둔다)과 일반 드라이버의 SQL Server 뷰도 아직 지우고 다시 만든다(주석 없음).
 - 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
@@ -793,3 +842,9 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   전에는 바꾸는 뷰를 지우고 인덱스 없이 만들어 대상의 인덱스를 알리지 않고 잃었고, `NOEXPAND`로 읽는 뷰가 8171로 실패했다. 뷰가
   `supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`로 알린다(DB마다의 코드 없음). SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로
   확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 SQL Server 비교 스크립트의 뷰 만들기·바꾸기
+- 2026-12-20 결함 601(`chromite/defect-601-compare-view-replace`, 위 "뷰 바꾸기"): 정의가 다른 뷰를 그 자리에서 바꿈(SQL Server `ALTER VIEW`, PostgreSQL
+  열이 맞으면 `CREATE OR REPLACE VIEW`, 다른 트리거만 다시 만듦). 열이 맞지 않거나 스크립트가 뷰가 읽는 테이블을 바꾸면 전처럼 지우고 다시 만들되 `DROP` 앞에
+  주석. 전에는 늘 지우고 다시 만들어 대상의 트리거·권한·설명·주석·규칙을 알리지 않고 잃었고, PostgreSQL은 읽는 뷰가 있으면 `DROP`에서 멈췄다.
+  `OPTION_OBJECT_ALTER`(`SQLServerView`, `PostgreView`)와 `SQLDialect.isViewReplaceKeepingColumns()`(`PostgreDialect`). SQL Server 2022, PostgreSQL 17, MariaDB 11.8에서
+  고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 SQL Server·PostgreSQL 비교 스크립트의 뷰 바꾸기,
+  PostgreSQL 뷰 속성의 정의 글(`objectDefinitionText`)
