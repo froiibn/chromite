@@ -96,6 +96,8 @@ import java.util.stream.Stream;
  * - 2026-11-15 dumpDatabase·restoreDump를 backupDatabase·restoreDatabase에 합침(도구는 {@link AdminTools}가 DB 종류로 나눠 이 클래스를 부름,
  *   옛 ID는 별칭). 덤프 형식 인수 format → dumpFormat, 결과에 파일 위치 {@code fileLocation: thisComputer}
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-20 데이터베이스·스키마·표를 모델에서 찾지 못하면 가장 가까운 컨테이너를 한 번 새로 고친 뒤 다시 찾음({@link AgentModelLookup}).
+ *   연결한 뒤 만든 데이터베이스는 "is not on connection"이었다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  */
 final class NativeBackupTools {
 
@@ -188,9 +190,10 @@ final class NativeBackupTools {
         String databaseName = AgentArgs.require(args, "database").trim();
         // Argument mistakes first, so that they are reported as such (INVALID) before any setting of the connection
         Path file = absolutePath(AgentArgs.require(args, "file"));
-        DBSObject database = postgres
+        // A database created after the connection read its list is found after the list is read again
+        DBSObject database = AgentModelLookup.find(monitor, dataSource, databaseName, null, () -> postgres
             ? ((PostgreDataSource) dataSource).getDatabase(databaseName)
-            : ((MySQLDataSource) dataSource).getCatalog(databaseName);
+            : ((MySQLDataSource) dataSource).getCatalog(databaseName));
         if (database == null) {
             List<String> names = new ArrayList<>();
             for (DBSObject object : postgres ? ((PostgreDataSource) dataSource).getDatabases() : ((MySQLDataSource) dataSource).getCatalogs()) {
@@ -413,7 +416,8 @@ final class NativeBackupTools {
         }
         List<DBSObject> schemas = new ArrayList<>();
         for (String name : schemaNames) {
-            PostgreSchema schema = database.getSchema(monitor, name);
+            PostgreSchema schema = AgentModelLookup.find(monitor, database.getDataSource(), database.getName(), name,
+                () -> database.getSchema(monitor, name));
             if (schema == null) {
                 throw new AIToolArgumentException("Schema '" + name + "' is not in database " + database.getName());
             }
@@ -433,7 +437,8 @@ final class NativeBackupTools {
         }
         List<DBSObject> tables = new ArrayList<>();
         for (String name : tableNames) {
-            MySQLTable table = catalog.getTable(monitor, name);
+            MySQLTable table = AgentModelLookup.find(monitor, catalog.getDataSource(), catalog.getName(), null,
+                () -> catalog.getTable(monitor, name));
             if (table == null) {
                 throw new AIToolArgumentException("Table '" + name + "' is not in database " + catalog.getName());
             }

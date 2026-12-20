@@ -568,8 +568,10 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   개체도). 없으면 Object Explorer가 그 스키마(MySQL/MariaDB는 DB) 아래 폴더에 보이는 개체(시퀀스, 동의어, 루틴, 패키지, 형식, 인덱스, MySQL/MariaDB·Oracle의
   트리거, 이벤트)에서, 그래도 없으면 그 스키마 표들의 트리거(`DBSTable.getTriggers`, PostgreSQL·SQL Server는 트리거를 표 아래에 둔다)에서 찾는다. 드라이버별
   코드 없이 탐색기 모델(`DBNModel`)과 모델 인터페이스만 쓴다. `getChild`는 바꾸지 않는다: SQL 이름 풀이와 자동 완성(`SQLSearchUtils`)이 표를 기대하고 쓴다.
-  찾지 못하면 그 컨테이너를 Object Explorer의 새로 고침처럼(모델 캐시와 폴더, `DBNDatabaseNode.refreshNode`) 새로 고친 뒤 한 번 더 찾는다. 에이전트가 방금
-  만든 개체도 찾기 위해서다. 전에는 모델 캐시만 새로 고쳤고 PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다.
+  찾지 못하면 모델에 있는 가장 가까운 컨테이너(그 스키마, 없으면 DB, 그것도 없으면 연결)를 Object Explorer의 새로 고침처럼 새로 고친 뒤 한 번 더
+  찾는다(아래 "모델에서 이름 찾기"). 에이전트나 다른 연결이 방금 만든 개체, 스키마, DB의 개체도 찾기 위해서다. 전에는 모델 캐시만 새로 고쳤고
+  PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다(결함 564). 그 뒤에도 개체의 스키마만 새로 고쳐, 연결한 뒤 만든 스키마·DB의 개체는 스키마가 모델에
+  없어 아무것도 새로 고치지 못하고 "not found"였다(결함 575).
 - 이름이 같은 개체가 여럿이면(PostgreSQL 오버로드 함수, MySQL/MariaDB의 같은 이름 프로시저와 함수) 인수 오류로 그 이름들을 알린다. 오버로드된 루틴은 그 목록의
   이름(드라이버가 쓰는 인수 형식, PostgreSQL `g(int4)`)으로 고른다.
 - 글: DDL 탭이 있는 개체(`DBPScriptObject`, 표 포함)는 DDL 탭과 같은 생성기(`SQLGeneratorDDL`, 기본 옵션)로 만들어 DDL 탭과 같은 글이다. 에이전트가
@@ -587,6 +589,33 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   `DBMS_METADATA`의 글(저장소 절, 트리거, 주석)이 없었고, SQL Server는 열의 DEFAULT가 없었다(SQL Server 열 관리자는 DDL 원본 옵션이 있을 때만
   쓴다). MariaDB의 `DEFAULT NULL NULL`은 MariaDB가 기본값 없는 열의 기본값을 `NULL`이라는 글로 알려 주어 표 관리자가 `DEFAULT NULL` 뒤에 널 허용
   `NULL`을 붙인 것이다. 중복이지만 MariaDB에서 실행되고 같은 열이 된다(결함 571).
+
+#### 모델에서 이름 찾기
+
+목록·구조 도구(`listTables`, `describeTable`, `listRoutines`, `searchObjects`, `sampleRows` 등)는 이름을 드라이버 메타데이터로 매번 읽어 방금 만든
+것도 보인다. 아래 이름은 앱의 개체 모델(Object Explorer가 보이는 캐시)에서 찾는다. 모델은 목록을 처음 읽은 뒤 새로 고치기 전까지 그대로라, 연결한 뒤
+에이전트나 다른 연결이 만든 DB·스키마·개체가 없다.
+
+| 이름 | 쓰는 곳 |
+|---|---|
+| `getObjectDdl`의 `object` | `MetadataTools.objectDdl` |
+| 모든 도구의 `database` 인수(`setCurrentDatabase` 포함) | 에이전트 문맥을 그 DB에 여는 `AgentSql.open` |
+| `setCurrentDatabase`의 `schema` | 에이전트 문맥의 스키마를 바꾸는 `AgentSql.applySchema`(바꾸기는 모델에서 이름으로 찾고, 없으면 아무것도 하지 않는다) |
+| PostgreSQL·MySQL/MariaDB 백업·복원의 `database`, `schemas`, `tables` | `NativeBackupTools` |
+
+- 찾지 못하면 이름의 경로(DB, 스키마)에서 모델에 있는 가장 가까운 컨테이너를 한 번 새로 고친 뒤 다시 찾는다(`AgentModelLookup`): 그 스키마, 없으면 그
+  DB(DB를 주지 않은 스키마는 세션의 기본 DB), 그것도 없으면 연결(데이터 소스의 탐색기 노드). 더 좁은 컨테이너가 있으면 연결 전체를 새로 고치지 않는다.
+  새로 고침은 Object Explorer의 Refresh와 같은 탐색기 노드의 새로 고침이라(`DBNDatabaseNode.refreshNode`) 트리에도 새 DB·스키마가 보인다.
+- 새로 고침은 도구 호출 하나에 연결마다 한 번이다(`AgentTool.callFunction`이 호출의 시작과 끝을 알린다). `database` 인수로 연결을 새로 고친 호출은 그 안의
+  개체를 찾지 못해도 다시 새로 고치지 않는다: 그 호출의 모델은 이미 새것이다.
+- 모델에 DB 단계가 없는 연결(Oracle: 루트 아래가 스키마)은 `database` 인수로 연결을 새로 고치지 않는다. 새로 고쳐도 DB가 생기지 않는다.
+- 없는 이름은 새로 고친 뒤에도 전과 같이 "not found"다. 세션(쿼리 창, 메타데이터, 에이전트)의 현재 DB·스키마는 바꾸지 않는다. 새로 고침은 서버를 다시
+  읽기만 하고, PostgreSQL 연결 새로 고침도 세션을 닫지 않는다([connection-lifecycle.md](connection-lifecycle.md) "연결 새로 고침과 세션").
+- PostgreSQL에서 다른 DB를 보려면 연결의 "모든 데이터베이스 보기"(`show-non-default-db`)가 켜져 있어야 한다. 꺼져 있으면 연결의 DB 하나만 모델에 있어
+  새로 고쳐도 다른 DB는 "not found"다.
+- 전에는 `getObjectDdl`이 개체의 스키마만 새로 고쳐, 새 스키마·새 DB의 개체를 찾지 못했다. `database` 인수의 새 DB는 "Database … not found …
+  Call listDatabases."였고(`listDatabases`는 드라이버로 읽어 그 DB를 보여 주므로 다시 불러도 같았다), 새 스키마로의 `setCurrentDatabase`는 성공으로 답하고
+  스키마를 바꾸지 않았다. 사용자는 Object Explorer에서 DB 노드를 새로 고쳐야 했다(결함 575).
 
 ### 쿼리 (`agent.query`)
 
@@ -2891,6 +2920,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-20 모델에서 찾는 이름(`getObjectDdl`의 개체, 도구의 `database` 인수, `setCurrentDatabase`의 `schema`, 네이티브 백업·복원의 DB·스키마·표)을
+  찾지 못하면 모델에 있는 가장 가까운 컨테이너를 호출마다 한 번 새로 고침(결함 575, 위 "모델에서 이름 찾기"). 연결한 뒤 만든 스키마·DB의 이름은 DB 노드를
+  새로 고치기 전까지 찾지 못했다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트·MCP의 `getObjectDdl`, `database` 인수가 있는 모든 도구,
+  `setCurrentDatabase`, PostgreSQL·MySQL/MariaDB `backupDatabase`·`restoreDatabase`, 새로 고친 연결의 Object Explorer 트리)
 - 2026-12-20 SQL Server 개체의 `getObjectDdl` 글에 설명(`MS_Description`)이 DDL 탭처럼 들어감(결함 574, [mssql-schema-ddl.md](mssql-schema-ddl.md) "설명").
   에이전트 쪽 코드는 바꾸지 않았다
 - 2026-12-20 `getObjectDdl`이 표에도 DDL 탭의 글을 줌(결함 571, 위 "`getObjectDdl`"). 표 DDL 생성기의 글은 DDL 탭과 달랐다(머리 주석, PostgreSQL의 붙은
