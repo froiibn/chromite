@@ -202,7 +202,7 @@
             description="CREATE DDL of an existing table, view, routine or other object as Chromite generates it for the database. Use to show an object's definition. To build the DDL of a change use previewDdl; for routine code with line numbers use getRoutineSource.">
             <parameter name="connection" type="string" description="Connection id or name"/>
             <parameter name="database" type="string" description="Database; default: current"/>
-            <parameter name="object" type="string" required="true" description="Object name or schema.name"/>
+            <parameter name="object" type="string" required="true" description="Object name or schema.name; an overloaded routine by the name(argument types) the tool lists when the name is ambiguous"/>
         </function>
         <function id="getObjectDependencies" name="%tool.getObjectDependencies.name" type="INFORMATION" access="READ" purpose="ALL" enabledByDefault="true"
             categoryId="agent.metadata" class="com.seizia.chromite.model.ai.tools.DiagnosticSqlTool"

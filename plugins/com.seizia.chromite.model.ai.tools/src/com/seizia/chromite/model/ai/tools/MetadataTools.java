@@ -24,40 +24,65 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
+import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
+import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
+import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
+import com.seizia.chromite.model.navigator.DBNDatabaseNode;
+import com.seizia.chromite.model.navigator.DBNEvent;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.generator.SQLGeneratorDDL;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBStructUtils;
+import com.seizia.chromite.model.struct.rdb.DBSTable;
+import com.seizia.chromite.model.struct.rdb.DBSView;
+import com.seizia.chromite.runtime.DBInterruptedException;
+import com.seizia.chromite.runtime.DBWorkbench;
+import org.jkiss.utils.CommonUtils;
 
+import java.lang.reflect.InvocationTargetException;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Metadata tools on JDBC {@link DatabaseMetaData}: databases, schemas, tables, columns, keys, indexes, routines, search; DDL from the model.
  *
  * 설계: 목록·구조는 DBeaver 탐색기 캐시가 아니라 드라이버 메타데이터를 매번 읽는다. 에이전트가 방금 만든 테이블도 바로 보여야 하고
  * (탐색기 캐시는 새로 고침 전까지 모른다), JDBC 메타데이터는 모든 드라이버에 있다. 이름 패턴의 {@code _}, {@code %}는 이스케이프하고
- * 결과를 정확한 이름으로 다시 거른다. DDL은 드라이버별 DDL 생성기가 있는 모델 객체로 만든다({@link DBStructUtils}, {@link DBPScriptObject});
- * 찾지 못하면 상위 컨테이너를 새로 고친 뒤 한 번 더 찾는다.
+ * 결과를 정확한 이름으로 다시 거른다. DDL은 드라이버별 DDL 생성기가 있는 모델 객체로 만든다. 표(뷰가 아니고 표 관리자가 있는 것)는
+ * 표 DDL 생성기({@link DBStructUtils#generateTableDDL})로, 그 밖에 DDL 탭이 있는 객체({@link DBPScriptObject})는 DDL 탭과 같은
+ * 생성기({@link SQLGeneratorDDL}, 기본 옵션)로 만들어 DDL 탭과 같은 글을 준다. 객체 종류를 {@link DBSEntity}로 가르면 표가 아닌
+ * 엔터티(PostgreSQL 시퀀스, 뷰 등)도 표 DDL 생성기로 가서 "table editor not found"가 되었다.
+ * 객체는 SQL 이름 풀이처럼 컨테이너의 {@code getChild}(표·뷰)로 먼저 찾고, 없으면 Object Explorer가 컨테이너 아래 폴더에 보이는
+ * 객체(시퀀스, 동의어, 루틴, 트리거, 형식, 패키지)에서, 그래도 없으면 컨테이너 표들의 트리거에서 찾는다. {@code getChild}는 SQL 이름
+ * 풀이와 자동 완성이 표를 기대하고 쓰므로 바꾸지 않는다. 찾지 못하면 그 컨테이너를 Object Explorer의 새로 고침처럼(모델 캐시와 폴더)
+ * 새로 고친 뒤 한 번 더 찾는다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-15 listIndexes·listForeignKeys를 describeTable에 합침(옛 ID는 별칭. describeTable이 둘을 이미 담는다), 이름 거르기 인수
  *   pattern → contains
  *   (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-20 getObjectDdl: 표가 아닌 객체는 DDL 탭의 글, 표·뷰 밖의 객체도 이름으로 찾음(Object Explorer 폴더, 표의 트리거).
+ *   PostgreSQL 시퀀스가 "table editor not found"였고 루틴·트리거·SQL Server 시퀀스·동의어는 찾지 못했다. 다시 찾기 전의 새로 고침은 컨테이너의
+ *   탐색기 노드로 한다(PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다) (결함 564, docs/chromite/ai-agent.md "getObjectDdl")
  */
 public class MetadataTools extends AgentTool {
 
@@ -495,16 +520,19 @@ public class MetadataTools extends AgentTool {
         if (root == null || executionContext == null) {
             throw new DBException("The connection has no object model");
         }
-        DBSObject object = DBUtils.getObjectByPath(context.getMonitor(), executionContext, root, name.catalog(), name.schema(), name.name());
+        DBSObject object = findObject(context.getMonitor(), executionContext, root, name);
         if (object == null) {
-            // The navigator cache may predate the object (created by the agent or another client): refresh its container once
-            DBSObject parent = name.schema() != null
-                ? DBUtils.getObjectByPath(context.getMonitor(), executionContext, root, name.catalog(), null, name.schema())
-                : name.catalog() != null ? root.getChild(context.getMonitor(), name.catalog()) : null;
-            if (parent instanceof DBPRefreshableObject refreshable) {
+            // The model's and the navigator's caches may predate the object (created by the agent or another client): refresh
+            // its container once, as Object Explorer's Refresh does (the container's caches and its folders)
+            DBSObject parent = DBUtils.getObjectByPath(context.getMonitor(), executionContext, root, name.catalog(), name.schema(), null);
+            DBNDatabaseNode parentNode = parent == null || parent == root
+                ? null : DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(context.getMonitor(), parent, true);
+            if (parentNode != null) {
+                parentNode.refreshNode(context.getMonitor(), DBNEvent.FORCE_REFRESH);
+            } else if (parent != root && parent instanceof DBPRefreshableObject refreshable) {
                 refreshable.refreshObject(context.getMonitor());
             }
-            object = DBUtils.getObjectByPath(context.getMonitor(), executionContext, root, name.catalog(), name.schema(), name.name());
+            object = findObject(context.getMonitor(), executionContext, root, name);
         }
         if (object == null) {
             throw new AIToolArgumentException("Object '" + name.display() + "' not found");
@@ -513,10 +541,11 @@ public class MetadataTools extends AgentTool {
         options.put(DBPScriptObject.OPTION_INCLUDE_NESTED_OBJECTS, true);
         options.put(DBPScriptObject.OPTION_INCLUDE_COMMENTS, true);
         String ddl;
-        if (object instanceof DBSEntity entity) {
-            ddl = DBStructUtils.generateTableDDL(context.getMonitor(), entity, options, false);
+        if (isTable(object)) {
+            ddl = DBStructUtils.generateTableDDL(context.getMonitor(), (DBSEntity) object, options, false);
         } else if (object instanceof DBPScriptObject script) {
-            ddl = script.getObjectDefinitionText(context.getMonitor(), options);
+            // Everything else the app shows a DDL tab for gets that tab's text
+            ddl = generateDdlTabText(context.getMonitor(), script, name);
         } else {
             ddl = DBStructUtils.generateObjectDDL(context.getMonitor(), object, options, false);
         }
@@ -525,5 +554,143 @@ public class MetadataTools extends AgentTool {
         json.addProperty("type", object.getClass().getSimpleName());
         json.addProperty("ddl", ddl);
         return json;
+    }
+
+    /**
+     * The object of a name: the container's child as SQL name resolution finds it ({@link DBSObjectContainer#getChild}: tables
+     * and views, and what else the driver's container returns by name), else an object of the container's folders as Object
+     * Explorer lists them (sequences, synonyms, routines, triggers, types, packages), else a trigger of one of the container's
+     * tables (drivers that list triggers under their table). The container's {@code getChild} stays as it is: SQL name
+     * resolution and completion use it and expect tables there.
+     */
+    @Nullable
+    private static DBSObject findObject(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBCExecutionContext executionContext,
+        @NotNull DBSObjectContainer root,
+        @NotNull AgentNames.QName name
+    ) throws DBException {
+        DBSObject object = DBUtils.getObjectByPath(monitor, executionContext, root, name.catalog(), name.schema(), name.name());
+        if (object != null) {
+            return object;
+        }
+        DBSObject container = DBUtils.getObjectByPath(monitor, executionContext, root, name.catalog(), name.schema(), null);
+        if (!(container instanceof DBSObjectContainer objectContainer) || container == root) {
+            return null;
+        }
+        List<DBSObject> candidates = new ArrayList<>();
+        DBNDatabaseNode node = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(monitor, container, true);
+        if (node != null) {
+            collectFolderObjects(monitor, node, candidates);
+        }
+        object = pickObject(name, candidates);
+        if (object != null) {
+            return object;
+        }
+        candidates.clear();
+        for (DBSObject child : CommonUtils.safeCollection(objectContainer.getChildren(monitor))) {
+            if (child instanceof DBSTable table) {
+                candidates.addAll(CommonUtils.safeCollection(table.getTriggers(monitor)));
+            }
+        }
+        return pickObject(name, candidates);
+    }
+
+    /**
+     * Adds the objects of the node's folders, and of the folders in them, without going into the objects (a table's columns).
+     */
+    private static void collectFolderObjects(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBNDatabaseNode node,
+        @NotNull List<DBSObject> objects
+    ) throws DBException {
+        DBNDatabaseNode[] children = node.getChildren(monitor);
+        if (children == null) {
+            return;
+        }
+        for (DBNDatabaseNode child : children) {
+            if (monitor.isCanceled()) {
+                return;
+            }
+            if (child instanceof DBNDatabaseFolder) {
+                collectFolderObjects(monitor, child, objects);
+            } else if (child.getObject() != null) {
+                objects.add(child.getObject());
+            }
+        }
+    }
+
+    /**
+     * The candidate of the name: its name or, for an overloaded routine, its name with the argument types
+     * ({@link DBPOverloadedObject#getOverloadedName}, as the driver writes it: PostgreSQL {@code f(int4)}), in the stored case
+     * first, then in any case. Several objects of one name (overloads, a procedure and a function of one name) are an argument
+     * error that lists them by those names.
+     */
+    @Nullable
+    private static DBSObject pickObject(@NotNull AgentNames.QName name, @NotNull List<DBSObject> candidates) throws AIToolArgumentException {
+        Set<DBSObject> matches = new LinkedHashSet<>();
+        for (DBSObject candidate : candidates) {
+            if (name.name().equals(candidate.getName())
+                || candidate instanceof DBPOverloadedObject overloaded && name.name().equals(overloaded.getOverloadedName())) {
+                matches.add(candidate);
+            }
+        }
+        if (matches.isEmpty()) {
+            for (DBSObject candidate : candidates) {
+                if (name.name().equalsIgnoreCase(candidate.getName())
+                    || candidate instanceof DBPOverloadedObject overloaded && name.name().equalsIgnoreCase(overloaded.getOverloadedName())) {
+                    matches.add(candidate);
+                }
+            }
+        }
+        if (matches.size() > 1) {
+            List<String> names = new ArrayList<>();
+            for (DBSObject match : matches) {
+                names.add((match instanceof DBPOverloadedObject overloaded ? overloaded.getOverloadedName() : match.getName())
+                    + " (" + match.getClass().getSimpleName() + ")");
+            }
+            throw new AIToolArgumentException("Object '" + name.display() + "' names " + matches.size() + " objects: "
+                + String.join(", ", names) + "; give one of these names");
+        }
+        return matches.isEmpty() ? null : matches.iterator().next();
+    }
+
+    /**
+     * A table the table DDL generator writes: a table (not a view) whose object manager is a table manager. Views, sequences
+     * stored as relations (PostgreSQL) and other entities are not tables here; they get the text of their DDL tab.
+     */
+    private static boolean isTable(@NotNull DBSObject object) {
+        return object instanceof DBSTable table && !table.isView() && !(object instanceof DBSView)
+            && DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(object.getClass(), SQLObjectEditor.class) instanceof SQLTableManager;
+    }
+
+    /**
+     * The text of the object's DDL tab (View DDL, Script as CREATE): the same generator with its default options.
+     */
+    @NotNull
+    private static String generateDdlTabText(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBPScriptObject object,
+        @NotNull AgentNames.QName name
+    ) throws DBException {
+        SQLGeneratorDDL generator = new SQLGeneratorDDL();
+        generator.initGenerator(List.of(object));
+        try {
+            generator.run(monitor);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getTargetException();
+            throw cause instanceof DBException dbException ? dbException : new DBException("Can't generate the DDL of '" + name.display() + "'", cause);
+        } catch (InterruptedException e) {
+            throw new DBInterruptedException("DDL generation canceled");
+        }
+        // The generator stops at a canceled monitor and returns what it has
+        if (monitor.isCanceled()) {
+            throw new DBInterruptedException("DDL generation canceled");
+        }
+        String result = generator.getResult();
+        if (result == null) {
+            throw new DBException("No DDL was generated for '" + name.display() + "'");
+        }
+        return result;
     }
 }
