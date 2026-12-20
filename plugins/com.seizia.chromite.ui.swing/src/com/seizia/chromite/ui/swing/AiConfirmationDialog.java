@@ -21,6 +21,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
@@ -81,6 +82,8 @@ import java.util.function.Supplier;
  * - 2026-11-12 항상 허용·위험 도구 안내 옆에 Options의 Chromite Agent 페이지를 여는 링크(B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
  * - 2026-12-02 미리 보기 SQL의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-21 인수 값을 400자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}): 반쪽이 깨진 글자로 보였다
+ *   (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  */
 final class AiConfirmationDialog extends JDialog {
 
@@ -383,7 +386,7 @@ final class AiConfirmationDialog extends JDialog {
             Object value = e.getValue();
             String text = value instanceof String s ? s : GSON.toJson(value);
             if (text.length() > MAX_VALUE_CHARS) {
-                text = text.substring(0, MAX_VALUE_CHARS) + "..."; //$NON-NLS-1$
+                text = text.substring(0, AITextUtils.characterEnd(text, MAX_VALUE_CHARS)) + "..."; //$NON-NLS-1$
             }
             model.addRow(new Object[]{e.getKey(), text.replace('\n', ' ')});
         }
