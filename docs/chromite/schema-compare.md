@@ -34,6 +34,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기") |
 | `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
+| `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
+| | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
 | `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
@@ -119,8 +121,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
   "직접 만드세요" 주석을 남긴다. Oracle 시퀀스의 정의는 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로 새 시퀀스는 원본이 지금 있는 값에서 시작한다
   (`DBMS_METADATA`와 같음, [model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH"). 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
-  뷰는 드라이버가 그 자리에서 바꾸는 글을 주면 그 글로 바꾸고(SQL Server `ALTER VIEW`, PostgreSQL `CREATE OR REPLACE VIEW`), 그럴 수 없으면 지우고 다시
-  만들며 까닭을 주석으로 남긴다(아래 "뷰 바꾸기"). 그 글을 주지 않는 드라이버(MySQL·MariaDB, Oracle 등)의 뷰는 지우고 다시 만든다.
+  뷰는 드라이버가 그 자리에서 바꾸는 글을 주면 그 글로 바꾸고(SQL Server `ALTER VIEW`, PostgreSQL·Oracle `CREATE OR REPLACE VIEW`), 그럴 수 없으면 지우고 다시
+  만들며 까닭을 주석으로 남긴다(아래 "뷰 바꾸기"). 그 글을 주지 않는 드라이버(MySQL·MariaDB 등)의 뷰는 지우고 다시 만든다.
   DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
   인덱스 → 외래 키 → 뷰·루틴·트리거).
@@ -667,6 +669,14 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
   - PostgreSQL(`PostgreView`): `CREATE OR REPLACE VIEW` 글에서 트리거를 뺀 것(`OPTION_DDL_SKIP_ATTACHED_OBJECTS`). 권한, 주석, 규칙, 트리거, 그 뷰를 읽는 뷰가
     그대로 남는다. 트리거는 원본과 대상의 트리거 글(`OPTION_DDL_ONLY_ATTACHED_OBJECTS`, 스키마 이름 바꾸고 한정자 걷어 낸 뒤)이 다를 때만 대상의 뷰 트리거를
     지우고 원본의 트리거를 뷰 다음에 만든다. 서버가 `CREATE OR REPLACE`가 아닌 글을 주는 뷰(Redshift late-binding, RisingWave)는 빈 글이라 지우고 다시 만든다.
+  - Oracle(`OracleView`): 뷰의 DDL 글 그대로(`DBMS_METADATA`의 `CREATE OR REPLACE FORCE … VIEW`, 뒤에 뷰의 트리거, DDL 형식이 FULL이면 권한, COMPACT가
+    아니면 뷰·열 주석). Oracle의 `CREATE OR REPLACE VIEW`는 권한과 그 뷰를 읽는 뷰를 그대로 두지만(읽는 뷰는 VALID로 남음), 뷰의 `INSTEAD OF` 트리거와 뷰·열
+    주석을 지운다(Oracle 23.26에서 확인). 그래서 원본의 트리거와 주석은 글 안에서 한 번씩 다시 만들어지고, 대상의 트리거·주석이 따로 남아 겹치는 일은 없다.
+    Oracle은 열 이름·개수·형식이 바뀌어도 그 자리에서 바꾸므로 `isViewReplaceKeepingColumns()`는 기본(거짓) 그대로다(열 이름을 바꾸고 열을 더한 뷰로 확인).
+    편집기가 넣은 글처럼 `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글이라 지우고 다시 만든다.
+  - Oracle 뷰의 트리거: 스키마 전체의 테이블 트리거 읽기(Table triggers 폴더, 스키마 비교가 객체를 모을 때)는 테이블의 트리거만 읽고 모든 테이블·뷰에
+    목록을 주었다. 그 뒤 뷰의 트리거 목록이 비어 뷰의 DDL에 `INSTEAD OF` 트리거가 없었고, 비교는 트리거만 다른 뷰를 같다고 보았으며, 지우고 다시 만든 대상 뷰는
+    트리거를 알리지 않고 잃었다. 이제 그 읽기가 뷰의 트리거도 읽는다(`OracleSchema.TableTriggerCache`). Table triggers 폴더는 전처럼 테이블의 트리거만 보인다.
 - **열이 맞지 않으면 지우고 다시 만들고 알린다.** PostgreSQL `CREATE OR REPLACE VIEW`는 열 이름·형식·순서가 같고 뒤에 열을 더할 때만 된다
   (`SQLDialect.isViewReplaceKeepingColumns()`, `PostgreDialect`만 참). 대상 뷰의 열마다 원본의 같은 자리 열과 이름, 형식(스키마 이름 바꾼 뒤 정규화), 사용자 정의
   형식이면 그 스키마까지 같아야 한다. 아니면 전처럼 `DROP VIEW` + `CREATE`를 쓰고 `DROP` 앞에 주석을 둔다: 대상이 그 뷰에 둔 것은 사라지고, 그 뷰를 읽는 뷰가
@@ -677,7 +687,7 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
   다음에 만든다. `DROP` 앞 주석이 그 테이블을 적는다. 글로 찾으므로 그 테이블을 읽지 않는 뷰도(이름이 주석·문자열에 있거나 다른 스키마의 같은 이름) 지우고
   다시 만들 수 있고, `SCHEMABINDING` 없는 SQL Server 뷰도 그렇게 한다.
 - **다른 DB.** MySQL·MariaDB 뷰의 정의는 이미 `CREATE OR REPLACE`이고 `DROP VIEW`가 권한을 지우지 않으며 뷰에 트리거·주석이 없다. 스크립트 글은 전과 바이트 단위로
-  같다. Oracle 뷰(`CREATE OR REPLACE VIEW`)와 jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
+  같다. jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
 - 확인(SQL Server 2022, PostgreSQL 17, MariaDB 11.8, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행,
   카탈로그는 컨테이너 안의 별도 세션으로 읽음). SQL Server `chr_601a.dbo` → `chr_601b.dbo`: INSTEAD OF 트리거·`GRANT SELECT`·설명이 있는 바뀐 뷰, 인덱스 둘과
   `GRANT`가 있는 바뀐 인덱스된 뷰, 열 형식이 바뀌는 테이블을 읽는 `SCHEMABINDING` 뷰. PostgreSQL `chr_601`의 `s1` → `s2`: 끝에 열이 더해지고 다른 뷰가 읽으며
@@ -695,6 +705,19 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 | MariaDB 스크립트 | `DROP VIEW` + `CREATE OR REPLACE` | 바이트 단위로 같음 |
 
   연결을 끊고 다시 연결한 뒤의 스크립트 글도 같다. 한국어 화면에서는 주석이 한국어다.
+
+  Oracle(23.26, 결함 603, 같은 방법, 카탈로그는 컨테이너 안의 별도 세션으로 읽음): `CHR_603A` → `CHR_603B`(연결 하나). `V`는 열 이름이
+  바뀌고 열이 더해지며 양쪽에 같은 `GRANT SELECT`(`CHR_603G`), 뷰·열 주석, `INSTEAD OF` 트리거 `TR_V`, `V`를 읽는 뷰 `V_DEP`가 있다. `W`는 대상에만 `GRANT SELECT`
+  (`CHR_603A`)가 있다. 두 테이블에 같은 테이블 트리거가 있다.
+
+| 항목 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Oracle 스크립트 | `DROP VIEW` 둘 + 원본 정의(뷰, 권한, 주석). `TR_V`는 정의에 없음 | `DROP` 없음. `V`는 `CREATE OR REPLACE` + `TR_V`(`CREATE OR REPLACE TRIGGER`, `ALTER TRIGGER … ENABLE`) + 권한 + 주석, `W`는 `CREATE OR REPLACE` |
+| Oracle 실행 뒤(`CHR_603B`) | 실패 0. `TR_V` 없음, `W`의 권한 없음, 권한 1·주석 2 | 실패 0. `TR_V` 있음, 권한 2(`W`의 권한 남음), 주석 2(원본 글), `V_DEP` VALID |
+| 다시 비교 | 차이 없음(트리거를 보지 않음) | `V` 같음, `W`만 다름(대상에만 있는 권한, 아래 "알려진 한계") |
+| Table triggers 폴더 | 테이블 트리거만(질의 글로 확인) | 테이블 트리거만(`TR_T`). 뷰의 트리거는 그 읽기 뒤에도 뷰의 목록에 있음 |
+
+  연결을 끊고 다시 연결한 뒤의 스크립트 글도 바이트 단위로 같다. 다른 DB의 스크립트 글은 바뀌지 않는다(`cmp.simple`과 다른 드라이버의 코드를 바꾸지 않음).
 
 ## 설계 결정
 
@@ -716,7 +739,11 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 - 스키마 이름 바꾸기는 이름 뒤에 `.`이 오는 곳을 글자로 바꾼다. 문자열 안이나 스키마와 이름이 같은 별칭(`app_v1.col`)도 바뀔 수 있다. 스크립트는 검토용이다.
 - 뷰의 인덱스(SQL Server 인덱스된 뷰)는 비교하지 않는다. 바꾸거나 새로 만드는 뷰에는 원본의 인덱스를 쓰지만, 인덱스만 다른 뷰는 같다고 나온다(위 "인덱스된 뷰").
 - 지우고 다시 만드는 뷰(위 "뷰 바꾸기": 열이 맞지 않는 PostgreSQL 뷰, 스크립트가 바꾸는 테이블을 읽는 뷰, 그 글을 주지 않는 드라이버의 뷰)는 대상의 권한·트리거·
-  설명·주석·규칙을 잃고 다시 만들지 않는다. Oracle(`CREATE OR REPLACE VIEW`는 권한을 둔다)과 일반 드라이버의 SQL Server 뷰도 아직 지우고 다시 만든다(주석 없음).
+  설명·주석·규칙을 잃고 다시 만들지 않는다. 일반 드라이버의 SQL Server 뷰도 아직 지우고 다시 만든다(주석 없음). Oracle은 정의에 원본의 트리거·권한·주석이
+  들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰도 지우고 다시 만드는데, Oracle은 뷰가 있어도 그
+  테이블의 열 형식을 바꾸거나 열을 지울 수 있어(뷰는 INVALID가 되고 `CREATE OR REPLACE`가 다시 VALID로 만든다, 23.26에서 확인) 이 경우는 필요 없다.
+- Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
+  비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
 - 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
@@ -848,3 +875,9 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `OPTION_OBJECT_ALTER`(`SQLServerView`, `PostgreView`)와 `SQLDialect.isViewReplaceKeepingColumns()`(`PostgreDialect`). SQL Server 2022, PostgreSQL 17, MariaDB 11.8에서
   고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 SQL Server·PostgreSQL 비교 스크립트의 뷰 바꾸기,
   PostgreSQL 뷰 속성의 정의 글(`objectDefinitionText`)
+- 2026-12-20 결함 603(`chromite/defect-603-oracle-compare-view-replace`, 위 "뷰 바꾸기"): Oracle 뷰도 `OPTION_OBJECT_ALTER`를 받아 그 DDL 글
+  (`CREATE OR REPLACE VIEW`와 트리거·권한·주석)로 그 자리에서 바꿈. 전에는 지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다. 스키마 전체의 테이블 트리거
+  읽기가 뷰의 트리거도 읽음: 전에는 그 뒤 뷰의 DDL에 `INSTEAD OF` 트리거가 없어 비교가 트리거를 보지 않았고 스크립트를 돌리면 대상 뷰의 트리거가 사라졌다.
+  `isViewReplaceKeepingColumns()`는 Oracle에서 기본(거짓) 그대로(Oracle은 열이 바뀌어도 바꾼다). Oracle 23.26에서 고치기 전과 고친 빌드로 확인했다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 Oracle 비교의 뷰 비교와 스크립트, Oracle 뷰의 DDL 탭·SQL 생성(이제 뷰의 트리거가 늘 들어감),
+  Oracle 뷰의 트리거 목록, 스키마의 Table triggers 폴더

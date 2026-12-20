@@ -90,6 +90,9 @@ import java.util.stream.Collectors;
  *   "동의어 목록 질의")
  * - 2026-12-20 동의어 대상 형식 부질의에서 설정 {@code oracle.read.all.synonyms}로 Java 클래스와 패키지 본문을 빼던 조건을 지움. 대상이
  *   Java 클래스인 동의어도 늘 형식과 링크를 가진다 (task 594, docs/chromite/oracle-schema-ddl.md "동의어 목록 질의")
+ * - 2026-12-20 테이블 트리거 캐시가 스키마 전체를 읽을 때 뷰의 트리거도 읽음. 테이블 트리거만 읽고 모든 테이블·뷰에 목록을 주어, 그 뒤 뷰의
+ *   INSTEAD OF 트리거가 뷰의 트리거 목록과 DDL에서 빠졌다. 스키마의 Table triggers 폴더({@link #getTableTriggers})는 전처럼 테이블의
+ *   트리거만 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -472,7 +475,10 @@ public class OracleSchema extends OracleGlobalObject implements
     public Collection<OracleTableTrigger> getTableTriggers(DBRProgressMonitor monitor)
             throws DBException
     {
-        return getTableTriggerCache().getAllObjects(monitor, this);
+        // The cache also holds the views' triggers, which the Table triggers folder doesn't list
+        return getTableTriggerCache().getAllObjects(monitor, this).stream()
+            .filter(trigger -> !(trigger.getTable() instanceof OracleView))
+            .collect(Collectors.toList());
     }
 
     @Association
@@ -2064,7 +2070,10 @@ public class OracleSchema extends OracleGlobalObject implements
                 OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), schema.getDataSource(), "TRIGGERS") + " t, " +
                 OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), schema.getDataSource(), "TRIGGER_COLS") + " c" +
                 "\nWHERE t.TABLE_OWNER=?" + (table == null ? "" : " AND t.TABLE_NAME=?") +
-                " AND t.BASE_OBJECT_TYPE=" + (table instanceof OracleView ? "'VIEW'" : "'TABLE'") + " AND t.TABLE_OWNER=c.TABLE_OWNER(+) AND t.TABLE_NAME=c.TABLE_NAME(+)" +
+                // The read of the whole schema gives every table and view its list (empty without a row): with table
+                // triggers only, a view's INSTEAD OF triggers were gone from its list and DDL after it
+                " AND t.BASE_OBJECT_TYPE" + (table == null ? " IN ('TABLE','VIEW')" : table instanceof OracleView ? "='VIEW'" : "='TABLE'") +
+                " AND t.TABLE_OWNER=c.TABLE_OWNER(+) AND t.TABLE_NAME=c.TABLE_NAME(+)" +
                 " AND t.OWNER=c.TRIGGER_OWNER(+) AND t.TRIGGER_NAME=c.TRIGGER_NAME(+)" +
                 "\nORDER BY t.TRIGGER_NAME"
             );
