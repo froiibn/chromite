@@ -30,8 +30,16 @@ import javax.swing.*;
  * - 2026-11-06 최초 작성 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-07 닫기 전 확인 {@link #confirmClose}: 프로시저 디버거가 디버깅한 세션의 열린 트랜잭션을 묻는다
  *   (docs/chromite/procedure-debugger.md)
+ * - 2026-12-20 {@link #TAB_PROPERTY}: 탭 제목·도구 설명·아이콘이 바뀐 문서가 탭을 다시 읽게 한다. 탭은 열 때 한 번만 읽었다
+ *   (결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 interface ToolDocument {
+
+    /**
+     * Property a document fires ({@link JComponent#firePropertyChange(String, boolean, boolean)}) when its title, tool tip or
+     * icon changed (Object Details after its object was renamed): the main window reads them again for its tab.
+     */
+    String TAB_PROPERTY = "chromite.toolDocument.tab"; //$NON-NLS-1$
 
     @NotNull
     String getTitle();

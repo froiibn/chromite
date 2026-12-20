@@ -447,6 +447,8 @@ import java.util.stream.Collectors;
  *   (앱 변경 448, P44, docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
  * - 2026-12-19 주석만: {@link #confirmClose}가 연결의 기본 DB의 주 세션에서 도는 마지막 창의 트랜잭션도 물음(결함 449,
  *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
+ * - 2026-12-20 도구 문서가 {@link ToolDocument#TAB_PROPERTY}를 알리면 탭의 제목·도구 설명·아이콘을 다시 읽음({@link #updateToolDocumentTab},
+ *   결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1783,6 +1785,21 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         int index = documentTabs.indexOfComponent(component);
         documentTabs.setToolTipTextAt(index, document.getToolTip());
         documentTabs.setSelectedIndex(index);
+        component.addPropertyChangeListener(ToolDocument.TAB_PROPERTY, e -> updateToolDocumentTab(document));
+    }
+
+    /**
+     * Reads a tool document's title, tool tip and icon again (it changed them, {@link ToolDocument#TAB_PROPERTY}); a pinned
+     * tab keeps its pin.
+     */
+    private void updateToolDocumentTab(@NotNull ToolDocument document) {
+        Component component = (Component) document;
+        int index = documentTabs.indexOfComponent(component);
+        if (index >= 0) {
+            documentTabs.setTitleAt(index, document.getTitle());
+            documentTabs.setToolTipTextAt(index, document.getToolTip());
+            documentTabs.setIconAt(index, DocumentTabMenu.getTabIcon(component, document.getIcon()));
+        }
     }
 
     /**
