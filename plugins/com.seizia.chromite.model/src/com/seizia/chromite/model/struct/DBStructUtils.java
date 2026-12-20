@@ -95,6 +95,9 @@ import java.util.stream.Stream;
  *   its objects ({@link #addBatchDelimiter}). The objects of several tables and views were one batch, and on SQL Server the
  *   first view failed with 111 ("'CREATE VIEW' must be the first statement in a query batch") (task 590,
  *   docs/chromite/table-list-ddl.md "배치 구분자").
+ * - 2026-12-20 Chromite: {@link #addBatchDelimiter} is public for the DDL of other selections (Generate SQL's generator), and
+ *   {@link #addDDLLine} writes no statement delimiter in a dialect with batch delimiters: each object is a batch of its own,
+ *   and the delimiter after a module's body (a view without one) was stored in the module (task 590).
  */
 public final class DBStructUtils {
 
@@ -483,31 +486,52 @@ public final class DBStructUtils {
 
     /**
      * Appends the DDL and the statement delimiter after it, if it does not end with one yet, then empty lines. A DDL that
-     * ends with comments ends with the delimiter of its last statement, as {@link SQLUtils#getStatementEnd} decides.
+     * ends with comments ends with the delimiter of its last statement, as {@link SQLUtils#getStatementEnd} decides. A
+     * dialect with batch delimiters (SQL Server) gets no statement delimiter: each object of a list is a batch of its own
+     * ({@link #addBatchDelimiter}), and a module's body runs to the end of its batch, so the server would store the
+     * delimiter in a view, routine or trigger.
      *
-     * @param dialect the DDL's dialect, for its comments and quotes
+     * @param dialect the DDL's dialect, for its comments, quotes and batch delimiters
      */
     public static void addDDLLine(@NotNull StringBuilder sql, @NotNull String ddl, @NotNull SQLDialect dialect) {
         ddl = ddl.trim();
         if (!CommonUtils.isEmpty(ddl)) {
             String lf = GeneralUtils.getDefaultLineSeparator();
-            sql.append(ddl).append(SQLUtils.getStatementEnd(dialect, ddl, SQLConstants.DEFAULT_STATEMENT_DELIMITER, lf));
+            sql.append(ddl);
+            if (dialect.getBatchDelimiters().length == 0) {
+                sql.append(SQLUtils.getStatementEnd(dialect, ddl, SQLConstants.DEFAULT_STATEMENT_DELIMITER, lf));
+            }
             sql.append(lf).append(lf).append(lf);
         }
     }
 
     /**
-     * Ends the batch of what a list's script wrote so far with the dialect's batch delimiter line (SQL Server {@code GO}),
-     * before the list's next object. {@code CREATE VIEW}, {@code PROCEDURE}, {@code FUNCTION} and {@code TRIGGER} must start
-     * their batch, and a module's body runs to the end of it, so a script of several objects runs only with each object in a
-     * batch of its own, as the schema DDL of such a server is written. The line follows the last statement directly; the empty
-     * lines between the objects stay after it. Nothing for a dialect without batch delimiters, so its text is as before, and
-     * nothing before the list's first object or after its last one: a single object's text is its DDL tab's, and the callers
-     * end the whole text themselves (the schema DDL with its own batch delimiter).
-     *
-     * @param listStart the length of {@code sql} before the list's first object
+     * {@link #addBatchDelimiter(StringBuilder, int, SQLDialect, String)} with the platform's line separator, as
+     * {@link #addDDLLine} ends its lines.
      */
     private static void addBatchDelimiter(@NotNull StringBuilder sql, int listStart, @NotNull SQLDialect dialect) {
+        addBatchDelimiter(sql, listStart, dialect, GeneralUtils.getDefaultLineSeparator());
+    }
+
+    /**
+     * Ends the batch of what a script of several objects wrote so far with the dialect's batch delimiter line (SQL Server
+     * {@code GO}), before the script's next object. {@code CREATE SCHEMA}, {@code VIEW}, {@code PROCEDURE}, {@code FUNCTION}
+     * and {@code TRIGGER} must start their batch, and a module's body runs to the end of it, so a script of several objects
+     * runs only with each object in a batch of its own, as the schema DDL of such a server is written. The line follows the
+     * last statement directly; the empty lines between the objects stay after it. Nothing for a dialect without batch
+     * delimiters, so its text is as before, and nothing before the script's first object or after its last one: a single
+     * object's text is its DDL tab's, and the callers end the whole text themselves (the schema DDL with its own batch
+     * delimiter, the query window with the one it adds after a DDL).
+     *
+     * @param listStart the length of {@code sql} before the script's first object
+     * @param lineSeparator the line separator of the script's text
+     */
+    public static void addBatchDelimiter(
+        @NotNull StringBuilder sql,
+        int listStart,
+        @NotNull SQLDialect dialect,
+        @NotNull String lineSeparator
+    ) {
         String[] batchDelimiters = dialect.getBatchDelimiters();
         if (batchDelimiters.length == 0) {
             return;
@@ -517,7 +541,7 @@ public final class DBStructUtils {
             end--;
         }
         if (end > listStart) {
-            sql.insert(end, GeneralUtils.getDefaultLineSeparator() + batchDelimiters[0]);
+            sql.insert(end, lineSeparator + batchDelimiters[0]);
         }
     }
 

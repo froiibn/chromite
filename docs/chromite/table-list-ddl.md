@@ -21,7 +21,8 @@
 |---|---|---|
 | `model` | `DBPScriptObject.OPTION_DDL_SKIP_ATTACHED_OBJECTS`, `OPTION_DDL_ONLY_ATTACHED_OBJECTS` | 테이블·뷰의 DDL 옵션: 딸린 개체(다른 개체를 이름으로 쓸 수 있고 그 개체의 다른 DDL이 기대지 않는 것)를 빼거나 그것만 쓴다. 두 옵션을 받는 개체는 `DBPScriptObjectExt2.supportsObjectDefinitionOption`으로 알린다 |
 | `model` | `DBStructUtils.generateTableListDDL` | 여러 테이블·뷰의 DDL. 아래 "순서"대로 쓴다 |
-| `model` | `DBStructUtils.addBatchDelimiter` | 목록의 개체 사이의 배치 구분자 줄. 방언에 배치 구분자가 있을 때만 쓴다(아래 "배치 구분자") |
+| `model` | `DBStructUtils.addBatchDelimiter` | 여러 개체 글의 개체 사이의 배치 구분자 줄. 방언에 배치 구분자가 있을 때만 쓴다(아래 "배치 구분자") |
+| `model.sql` | `SQLGeneratorDDL.generateSQL` | 테이블·뷰가 아닌 개체가 섞인 Generate SQL ▸ DDL. 배치 구분자가 있는 방언에서 개체 사이에 구분자 줄, 정의 뒤에 `;` 없음(아래 "배치 구분자") |
 | `model` | `DBStructUtils.getViewsInCreateOrder` | 뷰의 순서. 뷰마다 그 뷰의 관리자가 `DBEObjectWithDependencies`이면 그 뷰에 기대는 개체를 묻고, 목록의 뷰가 읽는 목록의 뷰를 먼저 둔다(깊이 우선). 알려진 의존이 없으면 고른 순서 |
 | `model` | `ModelMessages.struct_utils_object_ddl_attached_objects` | 딸린 개체 단락의 이름 줄(`-- s.t attached objects`, 한국어 `딸린 개체`). "추가 DDL 정보" 연결 옵션이 켜져 있을 때만 쓴다(다른 이름 줄과 같음) |
 | `ext.postgresql` | `PostgreTableReal.supportsObjectDefinitionOption` | 테이블(파티션·외부 테이블 포함)·뷰·구체화된 뷰가 두 옵션을 받는다 |
@@ -50,32 +51,44 @@
 ## 배치 구분자
 
 배치 구분자가 있는 방언(`SQLDialect.getBatchDelimiters`가 비지 않음: SQL Server, Sybase, 같은 방언을 쓰는 일반 SQL Server 모델·Babelfish·Fabric)에서는
-목록의 개체마다 배치 하나다. 두 번째 개체부터 그 앞에, 앞 개체의 마지막 문장 바로 다음 줄에 구분자 줄(`GO`)을 쓴다(`DBStructUtils.addBatchDelimiter`).
-첫 개체 앞과 마지막 개체 뒤에는 쓰지 않는다. 그 뒤의 빈 줄과 이름 줄은 전과 같다. 배치 구분자가 없는 방언의 글은 바이트까지 전과 같다.
+여러 개체의 DDL 글에서 개체마다 배치 하나다. 두 번째 개체부터 그 앞에, 앞 개체의 마지막 문장 바로 다음 줄에 구분자 줄(`GO`)을 쓴다
+(`DBStructUtils.addBatchDelimiter`). 첫 개체 앞과 마지막 개체 뒤에는 쓰지 않는다. 개체의 글 뒤에는 문장 구분자(`;`)를 붙이지 않는다. 배치 구분자가
+없는 방언의 글은 바이트까지 전과 같다.
 
-- **까닭.** SQL Server에서 `CREATE VIEW`·`PROCEDURE`·`FUNCTION`·`TRIGGER`는 배치의 첫 문이어야 하고 모듈 본문은 배치 끝까지다. 전에는 목록 전체가 한
-  배치여서, 테이블과 뷰를 골라 만든 Generate SQL ▸ DDL 글을 쿼리 창에서 F5로 실행하면 첫 뷰에서 111("'CREATE VIEW' must be the first statement in a
-  query batch")로 실패하고 아무것도 만들어지지 않았다. 뷰 하나 뒤에 다른 뷰가 와도, 뷰 설명 배치(`EXEC … sp_addextendedproperty`) 뒤에 다음 개체가 와도 같다.
+| 선택 | 글을 잇는 곳 |
+|---|---|
+| 테이블·뷰만 | `DBStructUtils.generateTableListDDL`: 테이블, 순환 참조 테이블과 그 외래 키 단락, 뷰, 딸린 개체 단락마다 앞에 구분자 줄. `addDDLLine`은 이 방언에서 `;`를 붙이지 않는다 |
+| 그 밖(스키마 여럿, 루틴·트리거, 테이블과 루틴을 함께) | `SQLGeneratorDDL.generateSQL`: 개체마다 앞에 구분자 줄, 정의(와 확장 정의) 뒤에 `;`를 붙이지 않는다 |
+
+- **까닭.** SQL Server에서 `CREATE SCHEMA`·`VIEW`·`PROCEDURE`·`FUNCTION`·`TRIGGER`는 배치의 첫 문이어야 하고 모듈 본문은 배치 끝까지다. 전에는 여러
+  개체의 글 전체가 한 배치여서 쿼리 창에서 F5로 실행하면 실패했다: 테이블과 뷰는 첫 뷰에서 111("'CREATE VIEW' must be the first statement in a query
+  batch"), 테이블·함수·뷰·프로시저·트리거를 함께 고르면 첫 함수에서 111, 스키마 둘은 앞 스키마의 마지막 트리거 배치가 다음 `CREATE SCHEMA`를 삼켜 156.
+- **모듈 뒤의 `;`.** 생성기는 `;`로 끝나지 않는 정의 뒤에 `;`를 붙였다. 모듈 본문은 배치 끝까지라 서버가 그 `;`를 본문으로 저장했다(스키마 DDL의 마지막
+  트리거 `… END` → 실행 뒤 `… END;`). 쿼리 창은 배치 끝의 `;`를 보내지 않을 때도 있지만(본문이 블록이 아닌 모듈), 글을 다른 도구에서 실행하면 늘
+  저장된다. 배치마다 개체 하나이고 구분자 줄이 배치를 끝내므로 `;`는 필요 없다. 정의가 원래 `;`로 끝나면(서버가 저장한 본문의 `;`) 그대로 둔다.
 - **모든 개체 사이에.** 공용 경로는 개체의 종류가 배치 첫 문이어야 하는지 모르고, 방언은 배치 구분자만 알린다. SSMS의 스크립트 생성처럼 개체마다 배치를
-  나누면 테이블에도 해가 없다(외래 키는 앞 배치에서 만든 테이블을 가리킨다). 서로 참조하는 테이블의 외래 키 단락, 딸린 개체 단락도 개체마다 나뉜다.
+  나누면 테이블에도 해가 없다(외래 키는 앞 배치에서 만든 테이블을 가리킨다).
 - **방언의 능력으로.** 방언 id를 보지 않는다. 배치 구분자는 쿼리 창이 스크립트를 배치로 나누는 그 값이다([swing-query-commands.md](swing-query-commands.md)).
+  개체 하나의 글(DDL 탭, View DDL, Script as ▸ CREATE, Agent DDL 도구)에는 구분자 줄이 없고, 모듈 뒤의 `;`만 빠진다. 쿼리 창으로 여는 글은 앞에
+  `USE`와 `GO`, 뒤에 `GO`가 붙는다.
 - **SQL Server 스키마 DDL도 같은 경로.** 스키마 DDL은 테이블 목록을 이 경로로 쓰므로 테이블마다 배치가 나뉜다([mssql-schema-ddl.md](mssql-schema-ddl.md) "순서").
-  뷰는 하나씩 이 경로를 지나므로 그 글에는 구분자가 없고, 스키마 DDL이 개체 사이에 자기 구분자를 쓴다.
-- **고르지 않은 길: 테이블·뷰가 아닌 개체가 섞인 선택.** 스키마 여럿, 루틴, 트리거, 테이블과 루틴을 함께 고른 Generate SQL ▸ DDL은 이 경로가 아니라
-  생성기(`SQLGeneratorDDL.generateSQL`, `model.sql` 번들)가 개체마다 정의를 잇는다. 그 글에는 아직 개체 사이에 `GO`가 없어, SQL Server에서 글 전체를 F5로
-  실행하면 둘째 스키마의 `CREATE SCHEMA`에서 156, 루틴·뷰에서 111로 실패한다.
+  뷰는 하나씩 이 경로를 지나므로 그 글에는 구분자가 없고, 스키마 DDL이 개체 사이에 자기 구분자를 쓴다. 스키마 여럿을 고르면 생성기가 스키마 사이에 쓴다.
+- **Altibase 계열은 해당 없음.** 방언에 배치 구분자가 없고 뷰·루틴이 배치 첫 문일 필요가 없다. 스크립트는 문장 구분자와 블록 규칙으로 나뉜다
+  ([altibase.md](altibase.md) "저장 루틴의 문장 나누기").
 
-**확인 (2026-12-20, 작업 590, 이 경로의 앞뒤 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, SQL Server 2022):**
+**확인 (2026-12-20, 작업 590, 앞뒤 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 시험 에이전트, SQL Server 2022):** 글의 DB 이름만 바꿔 빈 DB에서 F5로 실행.
+원본의 모듈은 본문 끝에 `;`가 없게 만들었다(블록 본문의 트리거 하나, 본문이 `;`로 끝나는 프로시저 하나 포함).
 
 | 경우 | 고치기 전 | 고친 뒤 |
 |---|---|---|
-| 테이블 둘(외래 키)과 뷰 셋(설명이 있는 뷰, 뷰를 읽는 뷰, 함수를 부르는 뷰)의 Generate SQL ▸ DDL, DB 이름만 바꿔 빈 DB에서 F5 | 111, 테이블도 만들어지지 않음 | 오류 0, 개체·열·뷰 정의·설명이 원본과 같음 |
-| 같은 경우, 연결의 DB를 새로 고친 뒤 | — | 글이 같음 |
-| 스키마 DDL(두 스키마, 하나씩) | 실행됨 | 테이블 사이에 `GO`, 실행됨(개체 11개가 원본과 같음) |
-| 테이블·뷰의 DDL 탭, Agent DDL 도구(개체 하나) | — | 전과 바이트까지 같음 |
-| 스키마 둘, 테이블·뷰·프로시저를 함께 고른 Generate SQL ▸ DDL | 156 / `GO` 없음 | 같음(위 "고르지 않은 길") |
+| 테이블 둘(외래 키)과 뷰 셋(설명이 있는 뷰, 뷰를 읽는 뷰, 함수를 부르는 뷰) | 111, 아무것도 만들어지지 않음 | 오류 0 |
+| 스키마 둘(테이블·뷰·함수·프로시저·트리거, 다른 스키마를 읽는 뷰) | 156, 둘째 스키마와 첫 스키마의 트리거가 없음 | 오류 0, 개체 13개 |
+| 테이블 둘, 함수, 뷰 둘, 프로시저 둘, 트리거 | 111, 아무것도 만들어지지 않음 | 오류 0 |
+| 스키마 하나씩 둘 | 오류 0, 마지막 트리거 본문에 `;`가 붙어 저장됨 | 오류 0, 개체 13개 |
 
-PostgreSQL 17(여러 개체, Full DDL, 스키마 하나·둘, 섞인 선택, DDL 탭, Agent 글 10개)과 MariaDB 11(6개)의 글은 전과 SHA-256이 같다.
+- 고친 뒤 모든 경우에서 `sys.sql_modules`의 본문과 열, 뷰 설명이 원본과 같다(본문 끝에 `;`가 더 붙은 모듈 없음).
+- 개체 하나의 DDL 탭: 프로시저·트리거 글 끝의 `;`가 빠짐(본문이 `;`로 끝나는 프로시저는 그대로), 테이블·뷰 글은 같음.
+- PostgreSQL 17(여러 개체, Full DDL, 스키마 하나·둘, 섞인 선택, DDL 탭, Agent 글 10개)과 MariaDB 11(6개)의 글은 전과 SHA-256이 같다.
 
 ## 설계 결정과 이유
 
@@ -143,6 +156,6 @@ Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모
 - 2026-12-20 SQL Server 스키마 DDL의 별칭 형식 열이 `스키마.형식`, `COLLATE` 없음(결함 539)
 - 2026-12-20 SQL Server 스키마 DDL 단락을 [mssql-schema-ddl.md](mssql-schema-ddl.md)로 옮김: 스키마의 모든 개체를 씀(결함 552)
 - 2026-12-20 Oracle 테이블 트리거가 뒤에 만드는 패키지를 불러도 스키마 DDL이 실행되는 것을 확인(결함 553, [oracle-schema-ddl.md](oracle-schema-ddl.md))
-- 2026-12-20 배치 구분자가 있는 방언(SQL Server)에서 목록의 개체 사이에 `GO`: `DBStructUtils.addBatchDelimiter`(작업 590, 위 "배치 구분자").
-  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Sybase의 여러 테이블·뷰 Generate SQL ▸ DDL, SQL Server 스키마 DDL(DDL 탭, Generate SQL,
-  Agent DDL 도구)
+- 2026-12-20 배치 구분자가 있는 방언(SQL Server)에서 여러 개체 글의 개체 사이에 `GO`, 개체 글 뒤에 `;` 없음: `DBStructUtils.addBatchDelimiter`,
+  `generateTableListDDL`, `addDDLLine`, `SQLGeneratorDDL.generateSQL`(작업 590, 위 "배치 구분자"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  SQL Server·Sybase의 Generate SQL ▸ DDL(여러 개체, 스키마 여럿), SQL Server 스키마 DDL과 모듈·뷰의 DDL 탭·View DDL·Script as ▸ CREATE·Agent DDL 도구 글

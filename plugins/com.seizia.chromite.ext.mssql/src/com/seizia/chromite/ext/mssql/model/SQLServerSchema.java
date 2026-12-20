@@ -96,6 +96,8 @@ import java.util.Set;
 * - 2026-12-20 뷰 앞의 주석을 고침: 표 목록 길이 뷰 앞에 객체 이름 줄을 쓰지 않는다 (작업 586, docs/chromite/mssql-schema-ddl.md "순서")
 * - 2026-12-20 열 목록이 기본값 제약 조건의 설명(제약 조건의 MS_Description)과 시스템 이름 여부를 함께 읽음. 그 설명을 읽지 않아 DDL에도
 *   없었다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
+* - 2026-12-20 글 끝 구분자의 주석을 고침: Generate SQL이 이 방언의 글 뒤에 문장 구분자를 붙이지 않고 개체 사이에 GO를 쓴다
+*   (작업 590, docs/chromite/table-list-ddl.md "배치 구분자")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -494,8 +496,8 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         monitor.done();
 
         // No delimiter is added to an object's text: a routine's or trigger's body runs to the end of its batch, so the server
-        // would keep the delimiter in the body. The text does not end with the batch delimiter: Generate SQL adds a statement
-        // delimiter to a text that does not end with one, and the query window adds the batch delimiter after the DDL
+        // would keep the delimiter in the body. The text does not end with the batch delimiter: Generate SQL writes one between
+        // the objects it joins (DBStructUtils.addBatchDelimiter), and the query window adds one after the DDL
         String[] batchDelimiters = SQLUtils.getDialectFromObject(this).getBatchDelimiters();
         String batchEnd = ArrayUtils.isEmpty(batchDelimiters) ? "\n\n" : "\n" + batchDelimiters[0] + "\n\n";
         StringBuilder sql = new StringBuilder();
