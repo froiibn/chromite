@@ -47,6 +47,7 @@ import java.sql.SQLXML;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Postgre execution plan analyser
@@ -61,12 +62,20 @@ import java.util.Map;
  * JIT 들)을 왼쪽 끝에서 쓰는데, XML 계획을 읽을 때도 첫 Query의 Plan 요소만 노드가 되고 그 줄들은 원문({@link #getPlanSourceData})에만 남기
  * 때문이다.
  *
+ * 설계: 계획이 없는 EXPLAIN 결과(노드가 하나도 없음)는 빈 계획이 아니라 "The server returned no execution plan" 오류로 멈춘다. 규칙이 문장을
+ * 없애거나(INSTEAD NOTHING) NOTIFY로 바꾸면, 또는 문장이 아무것도 하지 않으면(이미 있는 테이블의 CREATE TABLE AS IF NOT EXISTS) 서버는
+ * 계획 대신 XML에는 Query 요소가 없는 결과를, TEXT에는 계획이 아닌 줄({@link #NO_PLAN_LINES})이나 빈 결과를 준다. SQL Server와 Altibase
+ * 계열의 계획기도 같은 글로 멈춘다. 서버가 대신 한 말(그 TEXT 줄, 문장의 알림)은 오류 글에 붙인다.
+ *
  * 변경 이력:
  * - 2026-12-07 수동 커밋 세션에서 사용자의 트랜잭션을 롤백하지 않음(앱 변경 298). 전에는 끝에서 늘 {@code Connection.rollback()}을 불러
  *   쿼리 창에서 저장하지 않은 변경이 실행 계획(Ctrl+L, 일반 EXPLAIN)만으로 묻지 않고 사라졌다
  * - 2026-12-21 TEXT 계획에서 나무 다음 왼쪽 끝 줄을 노드로 읽지 않음. 전에는 둘째 줄부터 새 뿌리가 되어 EXPLAIN ANALYZE의
  *   "Execution Time" 줄이 계획 전체를 바꿨고, "JIT:" 묶음의 줄은 마지막 노드의 속성이 되었다(결함 642, docs/chromite/model-fixes.md
  *   "PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름")
+ * - 2026-12-21 계획이 없는 결과를 오류로 알림. 전에는 TEXT 결과가 비면 뿌리가 null인 계획이 되어 계획 보기와 계획 파일 저장이 NPE였고,
+ *   계획이 아닌 TEXT 줄("NOTIFY")은 뿌리 노드가 되어 그 뒤 계획을 가렸고, XML 결과는 말 없이 빈 계획이 되었다(결함 644,
+ *   docs/chromite/model-fixes.md "PostgreSQL 계획이 없는 EXPLAIN 결과")
  */
 public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
@@ -74,6 +83,18 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
 
     private static final String NODE_PREFIX = "->  ";
     private static final String PROP_PREFIX = "  ";
+
+    private static final String NO_PLAN_MESSAGE = "The server returned no execution plan";
+
+    /**
+     * What explain.c writes in the TEXT format in place of a plan, at the left margin: a statement that rules rewrite into
+     * nothing, a NOTIFY that a rule makes, any other utility statement. The XML format writes no Query element for them
+     * (nothing, {@code <Notify />}, {@code <Utility-Statement />}).
+     */
+    private static final Set<String> NO_PLAN_LINES = Set.of(
+        "Query rewrites to nothing",
+        "NOTIFY",
+        "Utility statements have no plan structure");
 
     private boolean oldQuery;
     private boolean verbose;
@@ -204,9 +225,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                 }
             }
             try (JDBCStatement dbStat = connection.createStatement()) {
+                List<String> planLines = new ArrayList<>();
                 try (JDBCResultSet dbResult = dbStat.executeQuery(getPlanQueryString())) {
                     if (oldQuery) {
-                        List<String> planLines = new ArrayList<>();
                         while (dbResult.next()) {
                             String planLine = dbResult.getString(1);
                             if (!CommonUtils.isEmpty(planLine)) {
@@ -224,6 +245,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                     }
                 } catch (XMLException e) {
                     throw new DBCException("Can't parse plan XML", e);
+                }
+                if (CommonUtils.isEmpty(rootNodes)) {
+                    throw new DBCException(getNoPlanMessage(dbStat, planLines));
                 }
             }
         } catch (SQLException e) {
@@ -274,6 +298,30 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         }
     }
 
+    /**
+     * The error text of an EXPLAIN that gave no plan, with what the server said instead: the TEXT lines (explain.c's
+     * {@link #NO_PLAN_LINES}) and the statement's notices (for example that the table of a CREATE TABLE AS IF NOT EXISTS
+     * exists).
+     */
+    @NotNull
+    private static String getNoPlanMessage(@NotNull JDBCStatement dbStat, @NotNull List<String> planLines) throws DBCException {
+        List<String> said = new ArrayList<>();
+        for (String line : planLines) {
+            if (!line.isBlank()) {
+                said.add(line.strip());
+            }
+        }
+        Throwable[] warnings = dbStat.getStatementWarnings();
+        if (warnings != null) {
+            for (Throwable warning : warnings) {
+                if (!CommonUtils.isEmpty(warning.getMessage())) {
+                    said.add(warning.getMessage());
+                }
+            }
+        }
+        return said.isEmpty() ? NO_PLAN_MESSAGE : NO_PLAN_MESSAGE + ": " + String.join("; ", said);
+    }
+
     private void parsePlanXML(DBCSession session, SQLXML planXML) throws SQLException, XMLException {
         rootNodes = new ArrayList<>();
         Document planDocument = XMLUtils.parseDocument(planXML.getBinaryStream());
@@ -290,6 +338,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
      * Identifier, "Planning:", Planning Time, Trigger, "JIT:", Serialization, Execution Time; a block's own lines are
      * indented under it) and, for a statement that rules rewrite into several, the next plans. They are not nodes: the XML
      * reading takes the Plan elements of the first Query only, and the plan text keeps them.
+     * The tree starts at the first line at the left margin that is not one of {@link #NO_PLAN_LINES}: those stand for a
+     * rewritten statement without a plan, which the XML reading passes over as well (it is no Query element). Lines before
+     * the tree are not read; without a tree the plan has no nodes.
      */
     private void parsePlanText(DBCSession session, List<String> lines) {
         DBPDataSource dataSource = session.getDataSource();
@@ -297,6 +348,10 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
         PostgrePlanNodeText rootNode = null, curNode = null, curParentNode = null;
         int curIndent = 0;
         for (String line : lines) {
+            if (rootNode == null && (line.isBlank() || line.charAt(0) == ' ' || NO_PLAN_LINES.contains(line))) {
+                // Before the tree
+                continue;
+            }
             int lineIndent = 0;
             for (int i = lineIndent; i < line.length(); i++) {
                 if (line.charAt(i) != ' ') {
@@ -327,11 +382,7 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
                     curNode.addProp(line);
                     continue;
                 } else {
-                    if (curNode != null) {
-                        curNode.addProp(line);
-                    } else {
-                        log.debug("Unexpected node line: " + line);
-                    }
+                    curNode.addProp(line);
                     continue;
                 }
                 curIndent = lineIndent;
@@ -357,7 +408,9 @@ public class PostgreExecutionPlan extends AbstractExecutionPlan {
             }
         }
         rootNodes = new ArrayList<>();
-        rootNodes.add(rootNode);
+        if (rootNode != null) {
+            rootNodes.add(rootNode);
+        }
     }
 
 }

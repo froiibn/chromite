@@ -2282,6 +2282,41 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   첫 줄이 뿌리). Greenplum 12 전과 PostgreSQL 9.0 전의 끝 줄("Total runtime", "Optimizer: …", "Slice statistics:")도 왼쪽 끝에서 시작하므로 같은
   규칙으로 노드가 되지 않는다(서버에서 보지 못함).
 
+## PostgreSQL 계획이 없는 EXPLAIN 결과 (2026-12-21, 결함 644)
+
+결함 642에서 코드로 찾은 것(`chromite/defect-644-pg-empty-text-plan`). `PostgreExecutionPlan.explain`이 EXPLAIN 결과를 읽는다(XML 계획, XML 계획이
+없는 서버는 TEXT 계획; "PostgreSQL TEXT 계획의 노드 이름").
+
+- 서버가 계획 대신 주는 것(PostgreSQL 17에서 본 것): 규칙이 문장을 없애면(`DO INSTEAD NOTHING`) TEXT는 "Query rewrites to nothing" 한 줄, XML은
+  Query 요소가 없는 `<explain>`이다. 규칙이 NOTIFY로 바꾸면 TEXT는 "NOTIFY", XML은 `<Notify />`뿐이다. 그런 문장을 `PREPARE`한 뒤
+  `EXECUTE`를 설명하면 TEXT는 행이 하나도 없고 XML은 빈 `<explain>`이다. 이미 있는 테이블의 `CREATE TABLE IF NOT EXISTS … AS`는 알림
+  `relation "…" already exists, skipping`과 함께 TEXT는 행이 없고 XML은 `<CREATE-TABLE-AS />`뿐이다. `ON DELETE DO ALSO NOTIFY` 규칙이 있는
+  테이블의 DELETE는 TEXT에서 "NOTIFY", 빈 줄, DELETE 계획 순서이고 XML에서 `<Notify />` 다음 Query다.
+- 근본 원인: 두 읽기 모두 결과에 계획 나무가 있다고 보았다.
+  - TEXT: `parsePlanText`가 왼쪽 끝 줄을 만나지 못하면 뿌리 `null` 하나를 담은 목록을 만들었다. 계획 보기는 그 계획을 넣다가 NPE(EDT,
+    `ExecutionPlanView.collectClasses`)로 멈춰 아무것도 보이지 않았고 오류는 디버그 로그에만 남았다. 계획 파일 저장도 NPE
+    (`AbstractExecutionPlanSerializer.serializeNode`)였고, AI 도구의 실행 계획(`PlanTools`)도 같은 null 노드를 읽는다(코드로 본 것). 첫 줄이
+    들여 쓴 노드 줄이면 `parsePlanText` 안에서 NPE라 계획 보기에 그 NPE 글이 보였다. 계획이 아닌 왼쪽 끝 줄("Query rewrites to nothing",
+    "NOTIFY")은 뿌리 노드가 되었고, NOTIFY 다음 DELETE 계획은 나무 다음 줄이라 읽지 않아 XML 계획과 달랐다.
+  - XML: Query 요소가 없으면 노드 없는 계획이 되어 계획 보기에 문장 줄만 말 없이 보였다. 결과 행이 없으면 노드 목록이 `null`이라 계획 보기가
+    NPE였다(서버에서 보지 못함, 가짜 세션으로 봄).
+- 고친 것(ext.postgresql `PostgreExecutionPlan`):
+  - 노드가 하나도 없는 결과는 결함 632(Altibase 계열)와 SQL Server처럼 `DBCException`("The server returned no execution plan")으로 멈춘다.
+    서버가 대신 한 말이 있으면 뒤에 붙인다: 계획이 아닌 TEXT 줄과 그 문장의 알림(`getStatementWarnings`). 예: "The server returned no
+    execution plan: Query rewrites to nothing", "…: relation "chr_644_t" already exists, skipping". XML은 규칙이 없앤 문장에서 서버가 아무 말도
+    하지 않으므로 앞 글만 보인다. 계획 보기는 그 문장 줄에 오류를 보이고(다른 실패한 계획과 같은 꼴), 계획이 없으니 계획 파일 저장은 나오지 않는다.
+  - TEXT 나무는 왼쪽 끝 줄 가운데 explain.c가 계획 대신 쓰는 줄("Query rewrites to nothing", "NOTIFY", "Utility statements have no plan
+    structure")이 아닌 첫 줄에서 시작한다. 그 줄은 XML에서 Query 요소가 아니므로 XML 읽기도 건너뛴다. 그래서 NOTIFY 다음 DELETE 계획도 XML과 같이
+    읽는다. 나무 앞의 빈 줄과 들여 쓴 줄은 읽지 않는다(나무가 없으면 위 오류에 그 줄이 보인다). "Utility statements have no plan structure"는
+    PostgreSQL 17에서 닿는 문장을 찾지 못해 explain.c로만 정했다.
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, PostgreSQL 17의 시험 데이터베이스): 앱의 Ctrl+L(XML 계획)과, 같은 계획 흐름
+  (`SqlPlanExplainer.explain`, 창의 세션, 계획 보기의 `addEntry`)에 XML 없는 서버처럼 TEXT 계획을 만드는 계획기를 넣어 위 문장을 설명했다.
+  서버가 줄 수 없는 결과(행 없는 XML, 빈 줄만, 들여 쓴 첫 줄)는 EXPLAIN 행을 정해 주는 가짜 세션으로 같은 흐름에 넣었다. 고치기 전: TEXT의 빈
+  결과는 모두 계획 보기 NPE와 계획 파일 저장 NPE, 행 없는 XML은 계획 보기 NPE, 들여 쓴 첫 줄은 "Cannot invoke … because "curNode" is null",
+  Query 없는 XML은 노드 없는 계획(저장하면 빈 `root`), TEXT의 "Query rewrites to nothing"과 "NOTIFY"는 그 이름의 노드, NOTIFY 다음 DELETE는
+  NOTIFY 노드 하나였다. 고친 뒤: 모두 위 오류이고, NOTIFY 다음 DELETE는 두 형식 모두 ModifyTable과 Seq Scan이다. 계획이 있는 문장(SELECT,
+  DELETE, `Result` 한 노드의 XML)의 나무와 저장 파일은 고치기 전과 같다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2603,3 +2638,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   (전: EXPLAIN ANALYZE의 TEXT 계획이 "Execution Time" 한 줄이 되었고, JIT 줄이 마지막 노드의 속성이 되었으며, Condition 열에 Filter만 나왔다).
   PostgreSQL 17에서 같은 질의의 XML·TEXT 계획을 앱에서 견주어 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: XML 계획이 없는
   PostgreSQL 계열 연결의 예상 계획 표(노드 나무, Condition 열)와 계획 그림, 그 계획의 저장 파일과 불러오기
+- 2026-12-21 "PostgreSQL 계획이 없는 EXPLAIN 결과"(결함 644, `chromite/defect-644-pg-empty-text-plan`): 노드가 없는 EXPLAIN 결과(규칙이 없앤
+  문장, NOTIFY로 바뀐 문장, 이미 있는 테이블의 CREATE TABLE AS IF NOT EXISTS, 빈 TEXT 결과)를 "The server returned no execution plan" 오류로 알리고
+  서버가 대신 한 말(TEXT 줄, 알림)을 붙임. TEXT 나무는 explain.c가 계획 대신 쓰는 줄 다음에서 시작(전: 빈 TEXT 결과는 계획 보기와 계획 파일
+  저장의 NPE, Query 없는 XML은 말 없는 빈 계획, "NOTIFY" 줄은 노드가 되어 뒤 계획을 가림). PostgreSQL 17에서 앱의 계획 흐름으로 확인. 회귀
+  테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 연결의 예상 계획(계획 보기, 계획 그림, 계획 파일 저장), AI 도구의 실행 계획
