@@ -95,6 +95,9 @@ import java.util.Properties;
  * - 2026-12-06 {@link #discoverErrorType}: 트랜잭션 안에서 실행할 수 없는 문장의 거절(226, 574, 3021, 15002)을
  *   {@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED}로. 쿼리 창이 자동 커밋 안내를 붙인다(앱 변경 #268,
  *   docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
+ * - 2026-12-20 Chromite: {@link #getSystemDataType}가 모르는 번호에 형식을 지어내지 않고 null을 돌려줌. 번호를 이름으로 한 형식(240, 259)이
+ *   시스템 형식 목록에 남아 열·매개변수의 형식과 DDL({@code c 259}, {@code FROM 240})에 쓰였다(결함 556, docs/chromite/model-fixes.md
+ *   "SQL Server 형식 목록에 없는 형식")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -543,18 +546,19 @@ public class SQLServerDataSource
         return dataTypeCache.getCachedObjects();
     }
 
+    /**
+     * The server's own type of this id, or null: a user type (id above 256, the database's type list) or the base of a type
+     * that has no system type of its own (240 of CLR types, 243 of table types). No type is made up for an unknown id: a
+     * type named by the number was cached with the system types and written into DDL ({@code c 259}, {@code FROM 240}).
+     */
+    @Nullable
     SQLServerDataType getSystemDataType(int systemTypeId) {
         for (SQLServerDataType dt : dataTypeCache.getCachedObjects()) {
             if (dt.getObjectId() == systemTypeId) {
                 return dt;
             }
         }
-        if (systemTypeId != SQLServerConstants.TABLE_TYPE_SYSTEM_ID) { // 243 - ID of user defined table types
-            log.debug("System data type " + systemTypeId + " not found");
-        }
-        SQLServerDataType sdt = new SQLServerDataType(this, String.valueOf(systemTypeId), systemTypeId, DBPDataKind.OBJECT, java.sql.Types.OTHER);
-        dataTypeCache.cacheObject(sdt);
-        return sdt;
+        return null;
     }
 
     @Nullable

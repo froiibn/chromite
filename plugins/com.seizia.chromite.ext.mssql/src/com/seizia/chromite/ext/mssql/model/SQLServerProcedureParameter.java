@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
@@ -43,6 +44,8 @@ import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
  *   (docs/chromite/model-fixes.md)
  * - 2026-11-08 nchar·nvarchar 길이를 바이트가 아니라 글자 수로(테이블 열과 같은 {@code SQLServerUtils.getDisplayMaxLength}).
  *   nvarchar(50)이 nvarchar(100)으로 보이고 실행 스크립트의 OUTPUT 변수 선언도 그 길이였다 (docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-20 Chromite: 형식을 찾지 못하면 오류로 멈춤(테이블 열과 같음). 형식 목록을 읽은 뒤 만든 사용자 형식은 데이터베이스가 그 형식을 따로
+ *   읽는다. 전에는 번호를 이름으로 한 형식(259)이 보였다(결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
  */
 public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAttributeBase, DBSObject {
     private SQLServerProcedure procedure;
@@ -68,6 +71,9 @@ public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAt
 
         int typeID = JDBCUtils.safeGetInt(dbResult, "user_type_id");
         this.dataType = procedure.getContainer().getDatabase().getDataTypeByUserTypeId(monitor, typeID);
+        if (this.dataType == null) {
+            throw new DBCException("Data type '" + typeID + "' not found for parameter '" + paramName + "'");
+        }
 
         boolean isOutput = JDBCUtils.safeGetInt(dbResult, "is_output") != 0;
         boolean isCursor = JDBCUtils.safeGetInt(dbResult, "is_cursor_ref") != 0;
@@ -82,8 +88,7 @@ public class SQLServerProcedureParameter implements DBSProcedureParameter, DBSAt
 
         // sys.parameters.max_length is in bytes: nvarchar(50) is 100, as for table columns
         int rawMaxLength = JDBCUtils.safeGetInt(dbResult, "max_length");
-        this.maxLength = dataType == null ? rawMaxLength
-            : SQLServerUtils.getDisplayMaxLength(getDataSource(), dataType.getTypeName(), rawMaxLength);
+        this.maxLength = SQLServerUtils.getDisplayMaxLength(getDataSource(), dataType.getTypeName(), rawMaxLength);
         this.scale = JDBCUtils.safeGetInt(dbResult, "scale");
         this.precision = JDBCUtils.safeGetInt(dbResult, "precision");
 
