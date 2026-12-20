@@ -33,9 +33,11 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import org.jkiss.utils.CommonUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +48,8 @@ import java.util.Map;
  * 설계: the check constraints of the table DDL are written by the generic table DDL ({@code SQLTableManager.getTableDDL}),
  * which reads them as one part and writes a comment when they can't be read. This manager adds no second reading of them.
  * A partitioned table is written on its partition scheme ({@code ON [ps]([column])}, its heap's or clustered index's data
- * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup.
+ * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup. The separate
+ * {@code CREATE INDEX} statements start with the clustered index, so that no nonclustered index is built on the heap first.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: removed {@code addExtraDDLCommands}, which read the check constraints again and only logged a read
@@ -55,6 +58,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: the DDL of a partitioned table ends with {@code ON} its partition scheme and partitioning column; it
  *   was created as a table that is not partitioned. Removed the commented-out tablespace code of {@code appendTableModifiers}
  *   (task 597, docs/chromite/mssql-schema-ddl.md "파티션").
+ * - 2026-12-20 Chromite: the clustered index is written before the other indexes ({@link #getNestedOrderedCommands}). They
+ *   were in name order: a nonclustered index named before it was built on the heap and built again by the clustered index
+ *   (defect 610, docs/chromite/mssql-schema-ddl.md "인덱스의 순서").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
 
@@ -146,6 +152,36 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
     public void renameObject(@NotNull DBECommandContext commandContext, @NotNull SQLServerTableBase object, @NotNull Map<String, Object> options, @NotNull String newName) throws DBException
     {
         processObjectRename(commandContext, object, options, newName);
+    }
+
+    /**
+     * The table's statements in the generic order, except that the clustered index comes before the other indexes (as SSMS
+     * writes it): a nonclustered index made first is built on the heap and built again when the clustered index is made.
+     * The other indexes keep their order (by name). A key's clustered index is declared by the key inside
+     * {@code CREATE TABLE}, before every index, and is not among them ({@link #isIncludeIndexInDDL}).
+     */
+    @NotNull
+    @Override
+    protected Collection<NestedObjectCommand> getNestedOrderedCommands(@NotNull StructCreateCommand structCommand) {
+        List<NestedObjectCommand> commands = new ArrayList<>(super.getNestedOrderedCommands(structCommand));
+        // The generic order puts the indexes together: the clustered one moves to the place of the first
+        int firstIndex = -1;
+        List<NestedObjectCommand> clustered = new ArrayList<>();
+        for (int i = 0; i < commands.size(); i++) {
+            if (commands.get(i).getObject() instanceof SQLServerTableIndex index) {
+                if (firstIndex < 0) {
+                    firstIndex = i;
+                }
+                if (DBSIndexType.CLUSTERED.equals(index.getIndexType())) {
+                    clustered.add(commands.get(i));
+                }
+            }
+        }
+        if (!clustered.isEmpty()) {
+            commands.removeAll(clustered);
+            commands.addAll(firstIndex, clustered);
+        }
+        return commands;
     }
 
     @Override

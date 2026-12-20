@@ -33,6 +33,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
 | `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
 | `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered |
+| `ext.mssql` | `SQLServerTableManager.getNestedOrderedCommands` | 테이블 DDL의 따로 선 `CREATE INDEX` 순서: 클러스터형 인덱스 먼저, 나머지는 이름 순(아래 "인덱스의 순서") |
 | `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
@@ -143,7 +144,7 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 3. 시퀀스. 테이블의 열 기본값(`DEFAULT NEXT VALUE FOR`)이 쓴다.
 4. 시노님. 서버는 시노님을 만들 때 대상을 확인하지 않으므로 대상보다 앞에 와도 된다. 뷰·루틴이 시노님을 읽을 수 있어 그 앞에 둔다.
 5. 테이블: 테이블마다 한 배치. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`이 목록의 개체 사이에 `GO`를 씀,
-   [table-list-ddl.md](table-list-ddl.md) "배치 구분자").
+   [table-list-ddl.md](table-list-ddl.md) "배치 구분자"). 테이블의 인덱스는 클러스터형 인덱스가 먼저다(아래 "인덱스의 순서").
 6. 뷰와 루틴(함수·프로시저): 서버가 기록한 의존 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다. 뷰는 전처럼
    `generateTableListDDL`로 하나씩 쓴다. 뷰 앞에 이름 주석(`-- s.v source`)은 없다: 서버가 배치 앞의 주석까지 뷰 정의로 저장하기 때문이다
    ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버"). 테이블 배치의 이름 주석(`… definition`)은 둔다.
@@ -323,9 +324,32 @@ CREATE TABLE db.s.cuq (
 - **다시 만들어도 남지 않는 것.** 키 선언은 채우기 비율(`FILLFACTOR`) 같은 인덱스 옵션과, 파티션과 관계없는 파일 그룹(테이블과 다른 파일 그룹의 키)을
   쓰지 않는다(테이블 DDL과 같음). 그래서 다시 만든 키는 테이블의 파일 그룹에 서버의 기본 옵션으로 만들어진다.
 - **클러스터형 인덱스의 자리.** 키가 아닌 인덱스는 전처럼 `CREATE TABLE` 다음의 `CREATE INDEX`로 같은 배치에 나온다. 키가 비클러스터형으로 만들어지므로
-  클러스터형 인덱스가 그 뒤에 만들어진다.
+  클러스터형 인덱스가 그 뒤에, 다른 인덱스보다 먼저 만들어진다(아래 "인덱스의 순서").
 - **Properties.** 키의 Properties와 테이블의 Unique Keys 목록에 Clustered(클러스터형)를 보인다. 인덱스를 모르는 키는 비어 있다.
 - **메모리 최적화 테이블.** `NONCLUSTERED HASH` 키의 인덱스는 모델에서 클러스터형도 비클러스터형도 아니어서(`OTHER`) 아무것도 붙이지 않는다.
+
+## 인덱스의 순서
+
+테이블 DDL(DDL 탭, Generate SQL ▸ DDL, 여러 테이블, 스키마 DDL)은 키가 아닌 인덱스를 `CREATE TABLE` 다음에 `CREATE INDEX`로 하나씩 쓴다. 클러스터형
+인덱스가 먼저이고, 나머지는 전처럼 이름 순이다. SSMS의 스크립트 생성도 클러스터형 인덱스를 먼저 쓴다:
+
+```
+CREATE TABLE db.dbo.t_order ( … );
+ CREATE CLUSTERED INDEX zz_clustered ON db.dbo.t_order (  [b] DESC  , [id] ASC  ) WITH ( … ) ON [PRIMARY] ;
+EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', 'table', N't_order', 'index', N'zz_clustered';
+ CREATE NONCLUSTERED INDEX ix_a ON db.dbo.t_order (  [a] ASC  ) WITH ( … ) ON [PRIMARY] ;
+```
+
+- **왜.** 전에는 인덱스가 모두 이름 순(인덱스 캐시의 순서)이라 이름이 앞서는 비클러스터형 인덱스가 먼저 나왔다. 그 인덱스는 힙에 만들어지고, 뒤의
+  클러스터형 인덱스를 만들 때 서버가 다시 만든다(행 위치가 클러스터형 키로 바뀐다). 데이터가 있으면 느리다. 결과 개체는 순서와 관계없이 같다.
+- **어디서 정하나.** 테이블 관리자의 하위 명령 순서(`SQLServerTableManager.getNestedOrderedCommands`)다. 공용 순서(열, 키, 검사 제약 조건, 외래 키,
+  인덱스)를 그대로 두고 인덱스 가운데 클러스터형(`sys.indexes.type` 1, 5)만 첫 인덱스 자리로 옮긴다. 인덱스의 설명은 그 인덱스 바로 뒤에 그대로 따라간다.
+  SQL Server 테이블에만 있는 메서드라 다른 DB의 테이블 DDL은 바이트 단위로 같다. 같은 명령 순서를 쓰는 테이블 디자이너의 새 테이블 저장 글도 같은
+  순서를 따른다(코드로만 확인).
+- **키.** 기본 키와 고유 키는 `CREATE TABLE` 안에 선언되므로 어떤 인덱스보다 먼저다. 키의 인덱스는 따로 쓰지 않는다(`isIncludeIndexInDDL`). 그래서
+  클러스터형 키가 있는 테이블의 글은 전과 같고, 비클러스터형 기본 키와 다른 클러스터형 인덱스가 있는 테이블은 키, 클러스터형 인덱스, 나머지 순서다.
+- **인덱스된 뷰.** 뷰의 인덱스는 뷰의 DDL이 따로 쓰고 이미 클러스터형 인덱스가 먼저다(위 "인덱스된 뷰"). 바뀌지 않았다.
+- **Schema Compare.** 스크립트도 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만든다([schema-compare.md](schema-compare.md) "인덱스의 순서").
 
 ## 이 순서로 풀리지 않는 것
 
@@ -340,8 +364,6 @@ CREATE TABLE db.s.cuq (
 - Schema Compare의 키 스크립트(`ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY|UNIQUE (열)`)는 드라이버의 키 관리자가 아니라 표준 SQL로 써서
   `CLUSTERED`·`NONCLUSTERED`와 키 열의 `DESC`가 없다. 대상에서 지운 클러스터형 고유 키, 힙의 비클러스터형 기본 키는 다른 모양으로 다시 만들어진다.
   Schema Compare는 키의 클러스터형과 열 방향을 비교하지 않아, 그 뒤에도 같다고 본다.
-- 테이블 DDL의 인덱스는 이름 순이라, 이름이 앞서는 비클러스터형 인덱스가 클러스터형 인덱스보다 먼저 나올 수 있다. 실행은 되지만 클러스터형 인덱스를
-  만들 때 서버가 앞의 비클러스터형 인덱스를 다시 만든다.
 - 파티션별 데이터 압축(`DATA_COMPRESSION`)은 쓰지 않는다.
 
 ## CREATE를 ALTER로
@@ -476,3 +498,10 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   기본 키. 열을 더하고 빼고 저장한 뒤 `sys.indexes`·`sys.index_columns`에서 클러스터형·방향·놓인 곳이 옛 키와 같다. 고치기 전에는 힙의 키가 클러스터형이
   되고 `DESC`가 사라지고 파티션된 테이블은 1908로 실패해 키 없이 남았다. 기본 키가 없는 테이블에 더한 새 키는 전과 같이 서버의 기본(클러스터형).
   채우기 비율은 고치기 전후 모두 남지 않는다. 다시 연결한 뒤 같음. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "인덱스의 순서": SQL Server 테이블 DDL이 클러스터형 인덱스를 다른 `CREATE INDEX`보다 먼저 씀(`SQLServerTableManager.getNestedOrderedCommands`),
+  나머지는 이름 순. "이 순서로 풀리지 않는 것"에서 그 한계를 뺌. Schema Compare 스크립트도 같은 순서(결함 610). 확인: SQL Server 2022, 연결 기본 DB `master`.
+  이름이 앞서는 비클러스터형 인덱스와 클러스터형 인덱스(설명 있음), 비클러스터형 기본 키와 클러스터형 인덱스, 클러스터형 고유 인덱스, 클러스터형 고유 키,
+  클러스터형 기본 키만 있는 테이블. 고치기 전에는 DDL 탭, Generate SQL ▸ DDL(여러 테이블), 스키마 DDL에서 비클러스터형 인덱스가 먼저였다. 이제 클러스터형
+  인덱스가 먼저이고(설명은 그 뒤), 글은 줄의 순서만 다르다. 클러스터형 키·기본 키의 테이블 글과 PostgreSQL·MariaDB 테이블 DDL은 바이트 단위로 같다.
+  Generate SQL ▸ DDL과 스키마 DDL 글을 빈 DB에서 실행해 오류 0, `sys.indexes`(열·포함 열·필터·놓인 곳·설명)가 원본과 같다(차이 0). 다시 연결한 뒤·새로
+  고친 뒤 같음. 인덱스된 뷰의 DDL은 전처럼 클러스터형 인덱스가 먼저. 회귀 테스트는 실행하지 않았다
