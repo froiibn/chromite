@@ -45,6 +45,8 @@ import java.util.List;
  *   {@code SQLServerBaseTableManager}가 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 키의 인덱스가 클러스터형인지 Properties에 보임({@link #isClustered}). DDL은 기본과 다른 키에 그것을 쓴다
  *   (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
+ * - 2026-12-20 Chromite: 저장된 키를 바꾸는 새 키(그 키의 인덱스를 듦)에 더한 열이 인덱스에서의 방향을 가짐({@link #addAttributeReference}).
+ *   테이블 디자이너가 열을 바꾸며 다시 만든 키의 내림차순 열이 오름차순으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
@@ -68,7 +70,8 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
 
     /**
      * Whether the key's index is clustered, as the key's declaration says it ({@code CLUSTERED} or {@code NONCLUSTERED}).
-     * None for a key without its index: a new key is clustered or not as the server decides when it is created.
+     * None for a key without its index: a new key is clustered or not as the server decides when it is created. A key that
+     * replaces a saved key shows that key's clustering, which its declaration keeps.
      */
     @Nullable
     @Property(viewable = true, order = 11)
@@ -99,9 +102,24 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
         return indexAttrs == null ? null : new ArrayList<>(indexAttrs);
     }
 
+    /**
+     * Adds a column of a new key. A key that replaces a saved key (it holds that key's index) keeps the column's direction in
+     * the index, as the declaration writes it ({@code DESC}); a column that was not in it, and every column of a key without an
+     * index, is ascending.
+     */
     @Override
     public void addAttributeReference(DBSTableColumn column) throws DBException {
-        this.columns.add(new SQLServerTableUniqueKeyColumn(this, (SQLServerTableColumn) column, columns.size()));
+        boolean ascending = true;
+        List<SQLServerTableIndexColumn> indexColumns = index == null ? null : index.getAttributeReferences(null);
+        if (indexColumns != null) {
+            for (SQLServerTableIndexColumn indexColumn : indexColumns) {
+                if (indexColumn.getTableColumn() == column) {
+                    ascending = indexColumn.isAscending();
+                    break;
+                }
+            }
+        }
+        this.columns.add(new SQLServerTableUniqueKeyColumn(this, (SQLServerTableColumn) column, columns.size(), ascending));
     }
 
     public void setAttributeReferences(List<DBSTableConstraintColumn> columns) {
