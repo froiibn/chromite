@@ -58,9 +58,10 @@ import java.util.Map;
  * 설계: identity 열과 serial 열은 자기 시퀀스를 만든다({@code <테이블>_<열>_seq}, pg_depend의 'i'·'a' 의존). 그 시퀀스는 열 정의의
  * 일부라 열을 다시 만들면 따라 생긴다. 따로 만들면 열이 이름이 겹치지 않는 둘째 시퀀스({@code …_seq1})를 만든다.
  * {@link #getIdentityOf}가 그 열을 알려 주어 시퀀스를 따로 다루는 기능(스키마 비교)이 그것을 독립된 객체로 내놓지 않게 한다.
- * serial 열이 소유한 시퀀스는 열이 serial로 읽힐 때만(이름이 {@code <테이블>_<열>_seq}, {@link PostgreAttribute}) 열의 것으로 본다.
- * 테이블 이름을 바꾼 뒤처럼 이름이 다르면 열은 {@code int4 DEFAULT nextval('<시퀀스>')}로 읽히고 다시 만들어도 시퀀스를 만들지 않으므로
- * 시퀀스가 따로 있어야 한다. 탐색기에는 그대로 보인다.
+ * 열이 소유한 시퀀스는 열이 그 시퀀스로 serial로 읽힐 때만({@link PostgreAttribute#getSerialSequenceId}) 열의 것으로 본다. 열은 serial로
+ * 다시 만들어 같은 열과 시퀀스가 될 때만 serial로 읽힌다: 기본값이 그 시퀀스의 {@code nextval} 그대로, 이름이 {@code <테이블>_<열>_seq},
+ * 옵션이 serial의 것. 테이블 이름을 바꾼 뒤, 옵션을 바꾼 뒤처럼 그렇지 않으면 열은 {@code int4 DEFAULT nextval('<시퀀스>')}로 읽히고 다시
+ * 만들어도 시퀀스를 만들지 않으므로 시퀀스가 따로 있어야 한다. serial 열이 소유한 다른 시퀀스도 그렇다. 탐색기에는 그대로 보인다.
  * DDL은 pg_dump처럼 쓴다. PostgreSQL 10부터 시퀀스에는 형식(smallint·integer·bigint)이 있고 `AS`가 없으면 bigint가 되므로 bigint가 아닐 때
  * `AS`를 쓴다. 서버의 MINVALUE·MAXVALUE·START 기본값은 그 형식과 증분의 부호로 정해지므로, 증분과 START는 늘 쓰고 MINVALUE·MAXVALUE는
  * 그 기본값일 때만 NO MINVALUE·NO MAXVALUE로 쓴다. identity 열의 옵션은 형식 없이 같은 본문({@link #getSequenceBody})을 쓴다.
@@ -75,6 +76,8 @@ import java.util.Map;
  *   (docs/chromite/postgresql-schema-ddl.md, 결함 561)
  * - 2026-12-20 열이 소유하되 만들지 않는 시퀀스를 테이블 쪽에서 읽음({@link #getSequencesOwnedBy}). 테이블 DDL이 그 소유를
  *   {@code ALTER SEQUENCE … OWNED BY}로 써서 스키마 DDL로 다시 만들어도 소유가 남는다(docs/chromite/postgresql-schema-ddl.md, 결함 563)
+ * - 2026-12-20 소유한 열이 이 시퀀스로 serial로 읽힐 때만 열의 시퀀스로 봄. 열의 형식만 보아 serial 열이 소유한 다른 시퀀스를 스키마 DDL에서
+ *   뺐다(docs/chromite/postgresql-schema-ddl.md, 결함 567)
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
@@ -296,12 +299,9 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
                     if (column == null) {
                         return null;
                     }
-                    if (DEPENDENCY_AUTO.equals(dependency)) {
-                        // Owned only: a column read as int4 DEFAULT nextval(...) does not make the sequence again
-                        PostgreDataType dataType = column.getDataType();
-                        if (dataType == null || !PostgreConstants.SERIAL_TYPES.containsKey(dataType.getName())) {
-                            return null;
-                        }
+                    if (DEPENDENCY_AUTO.equals(dependency) && column.getSerialSequenceId() != getObjectId()) {
+                        // Owned only: the column makes the sequence again only when it is read as serial with this sequence
+                        return null;
                     }
                     return table.getName() + "." + column.getName();
                 }

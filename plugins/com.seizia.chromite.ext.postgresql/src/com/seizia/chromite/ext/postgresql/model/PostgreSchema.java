@@ -89,6 +89,9 @@ import java.util.stream.Collectors;
  *   {@code _RETURN} 규칙(뷰의 질의)만 보고 정한다(결함 525, docs/chromite/postgresql-schema-ddl.md)
  * - 2026-12-20 Chromite: 테이블의 정책을 규칙 뒤에 씀. 테이블 DDL 안에서 뒤에 오는 테이블, 뷰나 함수를 쓰는 정책이 실패했다(결함 526,
  *   docs/chromite/postgresql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 열 질의가 열이 serial로 다시 만들 시퀀스({@code serial_seq}: 소유, 기본값 그대로, 이름, serial의 옵션)를 읽음.
+ *   열을 serial로 읽는 판단({@link PostgreAttribute#getSerialSequenceId})이 기본값의 이름 모양만 보았다(결함 567,
+ *   docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreSchema implements
     DBSSchema,
@@ -1151,7 +1154,7 @@ public class PostgreSchema implements
             JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description" +
                     getTableColumnsQueryExtraParameters(container.getSchema(), forTable) +
-                    (supportsSequences ? ",dep.objid" : "") +
+                    (supportsSequences ? ",dep.objid," + getSerialSequenceQuery(container.getDataSource()) + " AS serial_seq" : "") +
                     "\nFROM pg_catalog.pg_attribute a" +
                     "\nINNER JOIN pg_catalog.pg_class c ON (a.attrelid=c.oid)" +
                     "\nLEFT OUTER JOIN pg_catalog.pg_attrdef ad ON (a.attrelid=ad.adrelid AND a.attnum = ad.adnum)" +
@@ -1167,6 +1170,33 @@ public class PostgreSchema implements
                 dbStat.setLong(1, PostgreSchema.this.getObjectId());
             }
             return dbStat;
+        }
+
+        /**
+         * The OID of the sequence the column would make again as a serial column, or NULL (columns {@code a}, {@code c} and
+         * {@code ad} of the column query). That is the sequence the column owns (pg_depend 'a') and named as serial names it,
+         * when the column's default is exactly {@code nextval} of it and, where pg_sequence exists (PostgreSQL 10+), the
+         * sequence has the options serial gives it: the column's type, START, INCREMENT, MINVALUE and CACHE 1, the type's
+         * maximum, NO CYCLE. The default is compared with the text the server gives for such a default, both read with the
+         * same search_path.
+         */
+        @NotNull
+        private String getSerialSequenceQuery(@NotNull PostgreDataSource dataSource) {
+            boolean readsOptions = dataSource.isServerVersionAtLeast(10, 0);
+            return "(SELECT sc.oid FROM pg_catalog.pg_depend sd" +
+                "\nJOIN pg_catalog.pg_class sc ON sc.oid = sd.objid AND sc.relkind = 'S'" +
+                (readsOptions ? "\nJOIN pg_catalog.pg_sequence sq ON sq.seqrelid = sc.oid" : "") +
+                "\nWHERE sd.classid = 'pg_catalog.pg_class'::regclass AND sd.refclassid = 'pg_catalog.pg_class'::regclass" +
+                "\nAND sd.refobjid = a.attrelid AND sd.refobjsubid = a.attnum AND sd.deptype = 'a'" +
+                "\nAND sc.relname = c.relname || '_' || a.attname || '_seq'" +
+                "\nAND pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) = " +
+                "'nextval(' || pg_catalog.quote_literal(sc.oid::pg_catalog.regclass::text) || '::regclass)'" +
+                (readsOptions ?
+                    "\nAND sq.seqtypid = a.atttypid AND sq.seqstart = 1 AND sq.seqincrement = 1 AND sq.seqmin = 1" +
+                    " AND sq.seqcache = 1 AND NOT sq.seqcycle" +
+                    "\nAND sq.seqmax = CASE a.atttypid WHEN " + PostgreOid.INT2 + " THEN " + Short.MAX_VALUE +
+                    " WHEN " + PostgreOid.INT4 + " THEN " + Integer.MAX_VALUE + " ELSE " + Long.MAX_VALUE + " END" : "") +
+                ")";
         }
 
         @Override
