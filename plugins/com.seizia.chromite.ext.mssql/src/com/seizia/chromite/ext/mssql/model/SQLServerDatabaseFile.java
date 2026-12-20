@@ -28,6 +28,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.code.NotNull;
@@ -50,6 +51,7 @@ import java.sql.SQLException;
  *
  * 변경 이력:
  * - 2026-11-15 최초 작성(앱 변경 #128, docs/chromite/mssql-storage.md)
+ * - 2026-12-20 설명(MS_Description, class 22)을 행과 함께 읽어 속성에 보임. 늘 비어 있었다 (작업 593, docs/chromite/mssql-storage.md)
  */
 public class SQLServerDatabaseFile implements DBSObject, DBPNamedObject2, DBPSaveableObject, DBPRefreshableObject {
 
@@ -80,6 +82,7 @@ public class SQLServerDatabaseFile implements DBSObject, DBPNamedObject2, DBPSav
     private long growth;
     private boolean percentGrowth;
     private boolean readOnly;
+    private String description;
 
     // The settings of a new file (ADD FILE only)
     @Nullable
@@ -125,6 +128,7 @@ public class SQLServerDatabaseFile implements DBSObject, DBPNamedObject2, DBPSav
         this.growth = JDBCUtils.safeGetLong(dbResult, "growth");
         this.percentGrowth = JDBCUtils.safeGetBoolean(dbResult, "is_percent_growth");
         this.readOnly = JDBCUtils.safeGetBoolean(dbResult, "is_read_only");
+        this.description = JDBCUtils.safeGetString(dbResult, "description");
     }
 
     @NotNull
@@ -271,10 +275,15 @@ public class SQLServerDatabaseFile implements DBSObject, DBPNamedObject2, DBPSav
         return supportsChanges() && fileId != PRIMARY_DATA_FILE_ID && fileId != PRIMARY_LOG_FILE_ID;
     }
 
+    /**
+     * The data file's {@code MS_Description}, read with its row (a log file can't have one); files have no DDL, so it is
+     * only shown.
+     */
     @Nullable
     @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
-        return null;
+        return description;
     }
 
     @NotNull
@@ -317,7 +326,7 @@ public class SQLServerDatabaseFile implements DBSObject, DBPNamedObject2, DBPSav
 
     private boolean readRow(@NotNull JDBCSession session, @NotNull String condition, @NotNull Object key) throws SQLException {
         try (JDBCPreparedStatement dbStat = session.prepareStatement(
-            "SELECT * FROM " + SQLServerUtils.getSystemTableName(database, "database_files") + " WHERE " + condition)) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            SQLServerDatabase.getDatabaseFileQuery(database) + " WHERE " + condition)) { //$NON-NLS-1$
             dbStat.setObject(1, key);
             try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                 if (!dbResult.next()) {

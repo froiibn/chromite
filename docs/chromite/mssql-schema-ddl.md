@@ -27,6 +27,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerTableColumnManager.isDefaultConstraintNamedInDDL` | 저장된 테이블 DDL의 열 선언에 기본값 제약 조건 이름(`CONSTRAINT 이름 DEFAULT …`)을 쓸지 |
 | `ext.mssql` | `SQLServerIndexManager`·`SQLServerCheckConstraintManager`·`SQLServerForeignKeyManager` | 따로 선 `CREATE INDEX`·`ALTER TABLE … ADD CONSTRAINT … CHECK`·`ALTER TABLE … ADD … FOREIGN KEY` 뒤의 설명 |
 | `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerTriggerBase`·`SQLServerSequence`·`SQLServerSynonym`·`SQLServerDataType`·`SQLServerTableIndex`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴(과 매개 변수)·트리거·시퀀스·시노님·형식(과 테이블 형식의 열)·인덱스·스키마 DDL의 설명 |
+| `ext.mssql` | `SQLServerView.getObjectDefinitionText`·`appendIndexBatches`, `SQLServerTableIndex.readIndexDefinition` | 인덱스된 뷰의 DDL: 뷰 다음에 그 인덱스를 인덱스마다 한 배치로 쓴다(아래 "인덱스된 뷰"). 인덱스 정의는 `sys.objects`와 이어 읽어 뷰의 인덱스도 정의가 있다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
 모든 개체의 글은 그 개체의 DDL(`getObjectDefinitionText`, 그 개체 DDL 탭의 글)을 그대로 쓴다.
@@ -140,6 +141,8 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 6. 뷰와 루틴(함수·프로시저): 서버가 기록한 의존 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다. 뷰는 전처럼
    `generateTableListDDL`로 하나씩 쓴다. 뷰 앞에 이름 주석(`-- s.v source`)은 없다: 서버가 배치 앞의 주석까지 뷰 정의로 저장하기 때문이다
    ([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버"). 테이블 배치의 이름 주석(`… definition`)은 둔다.
+   인덱스된 뷰는 뷰 바로 다음에 그 인덱스가 클러스터형 인덱스, 나머지 순서로 온다(아래 "인덱스된 뷰"). 그 뷰를 `WITH (NOEXPAND)`로 읽는 뷰는
+   의존 순서상 뒤에 오므로 인덱스가 먼저 만들어진다.
 7. 테이블·뷰의 DML 트리거.
 
 ## 설계 결정과 이유
@@ -169,6 +172,38 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
   `CREATE SCHEMA`가 실패한다(dbo 2760, guest·db_owner 2714). `sys.schemas`의 예약된 id(1~4, 16384~16393)로 가려 `CREATE SCHEMA`와
   `-- DROP SCHEMA`를 쓰지 않고 형식부터 시작한다. Babelfish는 스키마 id가 PostgreSQL 개체 id라 같은 범위에 들 수 있어 늘 쓴다.
 
+## 인덱스된 뷰
+
+SQL Server의 인덱스된 뷰는 `WITH SCHEMABINDING` 뷰에 고유 클러스터형 인덱스(와 그 뒤의 비클러스터형 인덱스)를 둔 것이다. 뷰의 DDL은 SSMS의
+스크립트 생성처럼 뷰 다음에 인덱스를 인덱스마다 한 배치로 쓴다:
+
+```
+CREATE VIEW s.v WITH SCHEMABINDING AS …
+GO
+EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N's', 'view', N'v';
+GO
+CREATE UNIQUE CLUSTERED INDEX ucx ON s.v (  [a] ASC  ) WITH ( … ) ON [PRIMARY];
+EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N's', 'view', N'v', 'index', N'ucx';
+GO
+CREATE NONCLUSTERED INDEX ix ON s.v (  [b] DESC  ) WITH ( … ) ON [fg];
+```
+
+- **어디에 쓰나.** DDL 원본(`OPTION_DDL_SOURCE`)인 글에만: 뷰의 DDL 탭, View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(뷰 하나, 여러 개체,
+  스키마), 스키마 DDL, Agent의 DDL 도구. 스키마 DDL과 여러 개체의 DDL은 뷰를 `generateTableListDDL`로 쓰므로 같은 글이 들어간다.
+  `OPTION_SKIP_INDEXES`(Agent가 대화에 넣는 개체 DDL)와 Schema Compare가 읽는 정의(옵션 없음)에는 붙지 않는다.
+- **수정(Modify)은 전과 같다.** 수정이 고치는 글(`SQLServerView.getDDL`)은 뷰 정의 그대로다. 인덱스·설명은 돌려주는 글에만 붙는다.
+- **순서.** 클러스터형 인덱스가 먼저다(`sys.indexes.type` 1). 비클러스터형 인덱스와 `NOEXPAND`로 읽는 뷰는 그것이 있어야 만들어진다. 나머지는 인덱스 id 순서다.
+- **인덱스의 글은 그 인덱스의 DDL이다.** 인덱스 DDL 탭과 같은 `CREATE … INDEX`(파일 그룹 포함)와, 주석을 쓰라고 하면 그 설명 문장(수준 `'view'`).
+  전에는 인덱스 정의가 `sys.tables`와 이어 읽어 뷰의 인덱스는 정의가 비어 있었다. 이제 `sys.objects`와 잇는다.
+- **SET 옵션은 쓰지 않는다.** 인덱스된 뷰는 `ANSI_NULLS`·`QUOTED_IDENTIFIER`가 켜진 채 만든 뷰여야 하고, 인덱스를 만드는 세션에는 `ANSI_PADDING`·
+  `ANSI_WARNINGS`·`CONCAT_NULL_YIELDS_NULL`·`ARITHABORT`가 켜지고 `NUMERIC_ROUNDABORT`가 꺼져 있어야 한다. JDBC 드라이버의 세션 기본값이 그렇다
+  (호환성 수준 90 이상에서 `ANSI_WARNINGS`가 켜지면 `ARITHABORT`도 켜진 것으로 본다). 그래서 Chromite 쿼리 창에서 그대로 실행된다. 다른 도구에서
+  실행하면 그 도구의 SET을 맞춰야 한다. 예: `sqlcmd`는 `-I` 없이 `QUOTED_IDENTIFIER`가 꺼져 있어 인덱스가 1934로 실패한다.
+- **읽지 못한 인덱스는 한 줄 주석.** 인덱스 정의를 읽지 못하면 그 배치에 읽기 오류 한 줄 주석(부분 이름 `Index 이름`)을 쓰고 다음 인덱스를 쓴다.
+  정의를 읽을 수 없는(암호화한) 뷰는 주석 한 줄만 나오므로 인덱스도 쓰지 않는다.
+- **새로 고침.** 뷰를 새로 고치면 그 뷰의 인덱스도 다시 읽는다(테이블과 같다). 탐색기의 뷰 노드에는 전처럼 Indexes 폴더가 없다
+  (`SQLServerView.getIndexes`는 비어 있다). 뷰의 인덱스는 스키마의 인덱스 캐시에서 읽는다.
+
 ## 이 순서로 풀리지 않는 것
 
 - 이 스키마의 함수를 쓰는 열 기본값·검사 제약·계산 열: 테이블이 함수보다 앞에 온다.
@@ -177,7 +212,6 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 - 암호화한(`WITH ENCRYPTION`) 루틴·트리거와 CLR 루틴은 정의를 읽을 수 없어, 그 DDL 탭처럼 정의를 읽을 수 없다는 주석 한 줄만 나오고 만들어지지 않는다.
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
-- 인덱싱된 뷰의 인덱스(`CREATE UNIQUE CLUSTERED INDEX … ON 뷰`)는 뷰 DDL에도 스키마 DDL에도 없다. 그래서 그 설명도 없다(결함 589에서 확인, 고치지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 
 ## upstream 대비 변경점
@@ -185,7 +219,8 @@ DEFAULT …`와 그 설명, 키가 만든 인덱스의 설명 포함). 그 모�
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
 형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
 upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다. 트리거·매개 변수·형식·인덱스·키·
-외래 키·검사 제약 조건·시노님·기본값 제약 조건의 설명은 읽지도 않았고, 테이블 DDL은 기본값 제약 조건의 이름을 쓰지 않았다.
+외래 키·검사 제약 조건·시노님·기본값 제약 조건의 설명은 읽지도 않았고, 테이블 DDL은 기본값 제약 조건의 이름을 쓰지 않았다. upstream의 뷰 DDL과 스키마
+DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.tables`와 이어 읽어 뷰의 인덱스 DDL이 비어 있었다.
 
 ## 변경 이력
 
@@ -232,3 +267,9 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   사용자가 이름을 붙인 기본값을 `CONSTRAINT 이름 DEFAULT …`로 씀(결함 588, [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 설명")
 - 2026-12-20 테이블마다 배치를 나눔("순서" 5): 테이블 목록의 공용 경로가 개체 사이에 `GO`를 씀. 스키마 여럿의 Generate SQL ▸ DDL도 스키마 사이에 `GO`,
   글 뒤에 `;` 없음("글 끝에 `GO`가 없다", "이 순서로 풀리지 않는 것"에서 그 한계를 뺌)(작업 590, [table-list-ddl.md](table-list-ddl.md) "배치 구분자")
+- 2026-12-20 "인덱스된 뷰": 뷰의 DDL 원본이 뷰 다음에 그 인덱스를 인덱스마다 한 배치로 씀(클러스터형 먼저, 주석을 쓰면 인덱스 설명 포함). 인덱스 정의를
+  `sys.objects`와 이어 읽음(뷰의 인덱스 정의가 비어 있었다). 뷰를 새로 고치면 그 인덱스도 다시 읽음. 수정(Modify)의 글은 그대로(작업 593).
+  확인: SQL Server 2022, 고유 클러스터형·비클러스터형(다른 파일 그룹, `'`·`]`가 든 이름) 인덱스와 설명이 있는 인덱스된 뷰, `NOEXPAND`로 읽는 뷰.
+  전에는 스키마 DDL을 빈 DB에서 실행하면 8171(`NOEXPAND` 힌트가 잘못됨)로 실패했고 인덱스 4개와 그 설명이 없었다. 이제 스키마 DDL(s593, dbo)과
+  여러 개체의 Generate SQL ▸ DDL을 빈 DB에서 실행하면 오류 0, `sys.indexes`·`sys.extended_properties`·`sys.sql_modules`가 원본과 같다(차이 0).
+  주석을 끈 Generate SQL은 인덱스만, Schema Compare가 읽는 정의와 `OPTION_SKIP_INDEXES`는 뷰만. 수정의 글은 고치기 전과 같다. 회귀 테스트는 실행하지 않았다

@@ -57,6 +57,8 @@ import java.util.Map;
  *   (docs/chromite/swing-table-designer.md "인덱스 DDL의 열 이름")
  * - 2026-12-20 Chromite: 설명(인덱스의 확장 속성 MS_Description)을 인덱스 목록과 함께 읽음({@link #getDescription}이 늘 비어 있었다). 주석을
  *   쓰라는 인덱스 DDL은 정의 뒤에 그 설명 문장({@link #getDescriptionStatement})을 씀 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 인덱스 정의를 {@code sys.tables}가 아니라 {@code sys.objects}와 이어 읽음. 뷰의 인덱스는 정의가 비어 있었다
+ *   (작업 593, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -265,7 +267,8 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 "\n\t ON ' + \n" +
                 "   QUOTENAME(DS.name) + ' '  [CreateIndexScript] \n" +
                 "FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "indexes") + " I   \n" +
-                " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "tables") + " T ON T.Object_id = I.Object_id    \n" +
+                // sys.objects, not sys.tables: an indexed view's indexes have a definition too
+                " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "objects") + " T ON T.Object_id = I.Object_id    \n" +
                 " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "sysindexes") + " SI ON I.Object_id = SI.id AND I.index_id = SI.indid   \n" +
                 " JOIN (SELECT * FROM (  \n" +
                 "    SELECT IC2.object_id , IC2.index_id ,  \n" +

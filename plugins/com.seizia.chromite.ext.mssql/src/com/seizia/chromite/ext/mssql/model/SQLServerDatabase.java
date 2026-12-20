@@ -77,6 +77,8 @@ import java.util.TreeSet;
 *   열·매개변수가 새로 고쳐도 번호(259)로 보였다(결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
 * - 2026-12-20 사용자 정의 형식 목록과 데이터베이스 트리거 목록이 설명(확장 속성 MS_Description)을 함께 읽음 (결함 580,
 *   docs/chromite/mssql-schema-ddl.md "설명")
+* - 2026-12-20 파일 그룹·파일 목록이 설명(MS_Description, class 20·22)을 함께 읽음({@link #getFilegroupQuery}, {@link #getDatabaseFileQuery})
+*   (작업 593, docs/chromite/mssql-storage.md)
 */
 public class SQLServerDatabase
     implements
@@ -824,14 +826,36 @@ public class SQLServerDatabase
 
     /**
      * The filegroup rows of the database with their file counts (a filegroup without files cannot become the default or
-     * read-only).
+     * read-only) and descriptions.
      */
     @NotNull
     static String getFilegroupQuery(@NotNull SQLServerDatabase database) {
         return "SELECT fg.name, fg.data_space_id, fg.type, fg.type_desc, fg.is_default, fg.is_read_only, " //$NON-NLS-1$
             + "(SELECT COUNT(*) FROM " + SQLServerUtils.getSystemTableName(database, "database_files") //$NON-NLS-1$ //$NON-NLS-2$
-            + " f WHERE f.data_space_id = fg.data_space_id) AS file_count FROM " //$NON-NLS-1$
+            + " f WHERE f.data_space_id = fg.data_space_id) AS file_count, " //$NON-NLS-1$
+            + getStorageDescriptionColumn(database, SQLServerObjectClass.DATASPACE, "fg.data_space_id") + " FROM " //$NON-NLS-1$ //$NON-NLS-2$
             + SQLServerUtils.getSystemTableName(database, "filegroups") + " fg"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The file rows of the database ({@code f.*}) with their descriptions; conditions are added with unqualified column names.
+     */
+    @NotNull
+    static String getDatabaseFileQuery(@NotNull SQLServerDatabase database) {
+        return "SELECT f.*, " + getStorageDescriptionColumn(database, SQLServerObjectClass.DATABASE_FILE, "f.file_id") //$NON-NLS-1$
+            + " FROM " + SQLServerUtils.getSystemTableName(database, "database_files") + " f"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * The {@code description} column of a filegroup or file query: the {@code MS_Description} extended property of the
+     * filegroup (class 20, the data space) or the data file (class 22; a log file can't have one). A subquery, so that the
+     * conditions added to the query keep their unqualified names.
+     */
+    @NotNull
+    private static String getStorageDescriptionColumn(@NotNull SQLServerDatabase database, @NotNull SQLServerObjectClass objectClass, @NotNull String majorId) {
+        return "(SELECT ep.value FROM " + SQLServerUtils.getExtendedPropsTableName(database) + " ep WHERE ep.class = " //$NON-NLS-1$ //$NON-NLS-2$
+            + objectClass.getClassId() + " AND ep.major_id = " + majorId + " AND ep.minor_id = 0 AND ep.name = '" //$NON-NLS-1$ //$NON-NLS-2$
+            + SQLServerConstants.PROP_MS_DESCRIPTION + "') AS description"; //$NON-NLS-1$
     }
 
     /**
@@ -881,8 +905,7 @@ public class SQLServerDatabase
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerDatabase database) throws SQLException {
-            JDBCPreparedStatement dbStat = session.prepareStatement("SELECT * FROM " //$NON-NLS-1$
-                + SQLServerUtils.getSystemTableName(database, "database_files") + " WHERE type = ? ORDER BY file_id"); //$NON-NLS-1$ //$NON-NLS-2$
+            JDBCPreparedStatement dbStat = session.prepareStatement(getDatabaseFileQuery(database) + " WHERE type = ? ORDER BY file_id"); //$NON-NLS-1$
             dbStat.setInt(1, SQLServerDatabaseFile.TYPE_LOG);
             return dbStat;
         }
