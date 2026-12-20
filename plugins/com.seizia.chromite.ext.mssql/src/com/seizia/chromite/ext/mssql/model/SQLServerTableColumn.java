@@ -63,6 +63,8 @@ import java.util.List;
  *   datetime2·time·datetimeoffset의 괄호 값 하나는 소수 초 자릿수(scale)로 받음({@link #setFullTypeName}). 전에는 Schema Compare가
  *   새 열의 {@code dbo.code}를 찾지 못해 다른 형식으로 썼고 {@code datetime2(3)}을 {@code datetime2(0)}으로 썼다 (결함 548,
  *   docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 Chromite: 기본값 제약 조건의 설명({@link #getDefaultConstraintDescription})과 시스템 이름 여부를 열 목록과 함께 읽음. 테이블 DDL이
+ *   제약 조건 이름과 그 설명을 쓴다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -79,6 +81,8 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     private boolean computedPersisted;
     private String computedDefinition;
     private String defaultConstraintName;
+    private boolean defaultConstraintSystemNamed;
+    private String defaultConstraintDescription;
     private IdentityInfo identityInfo = new IdentityInfo();
 
     private final SQLServerExtendedPropertyCache extendedPropertyCache = new SQLServerExtendedPropertyCache();
@@ -190,6 +194,8 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
             }
             this.setDefaultValue(dv);
             this.defaultConstraintName = JDBCUtils.safeGetString(dbResult, "default_constraint_name");
+            this.defaultConstraintSystemNamed = JDBCUtils.safeGetInt(dbResult, "default_constraint_system_named") != 0;
+            this.defaultConstraintDescription = JDBCUtils.safeGetString(dbResult, "default_constraint_description");
         }
         this.description = JDBCUtils.safeGetString(dbResult, "description");
         this.computedPersisted = JDBCUtils.safeGetInt(dbResult, "is_persisted") != 0;
@@ -351,6 +357,22 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
     @Nullable
     public String getDefaultConstraintName() {
         return defaultConstraintName;
+    }
+
+    /**
+     * Whether the server made up the default constraint's name ({@code DF__<table>__<column>__<hash>}): a DDL that runs elsewhere
+     * gets another such name, so it can't name the constraint.
+     */
+    public boolean isDefaultConstraintSystemNamed() {
+        return defaultConstraintSystemNamed;
+    }
+
+    /**
+     * The description of the default constraint (its own MS_Description, not the column's), read with the column list.
+     */
+    @Nullable
+    public String getDefaultConstraintDescription() {
+        return defaultConstraintDescription;
     }
 
     @NotNull
