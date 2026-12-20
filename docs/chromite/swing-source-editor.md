@@ -101,6 +101,12 @@ SWT 소스 탭은 고친 글을 속성 `objectDefinitionText`로 객체 편집�
   Oracle 규칙대로 알아본다(`OracleUtils.SOURCE_IDENTIFIER`). 2026-12-06 전에는 ASCII만 알아봐 이름이 한글로 시작하는 프로시저·함수·패키지의 Modify 글에
   `CREATE OR REPLACE`가 없어 F5가 ORA-00900이었고, 스크립트를 만들 때 본문 주석·중첩 루틴의 이름으로 탐색기의 개체 이름이 바뀌었다
   ([model-fixes.md](model-fixes.md) "Oracle 원본 글의 이름 (앱 변경 283)").
+- **Oracle 뷰의 Modify와 주석 (결함 604):** Oracle의 `CREATE OR REPLACE VIEW`는 권한을 두지만 뷰의 `INSTEAD OF` 트리거와 뷰·열 주석을 지운다(23.26에서 확인).
+  Modify 글은 뷰의 DDL 글을 문장으로 나눈 것이라 그것을 다시 쓴다: `CREATE OR REPLACE FORCE … VIEW` 다음에 뷰의 트리거(`CREATE OR REPLACE TRIGGER`,
+  `ALTER TRIGGER … ENABLE`), DDL 형식이 FULL이면 권한, COMPACT가 아니면 `COMMENT ON TABLE/COLUMN`. 글에 `COMMENT ON` 문장이 없으면(형식 COMPACT, 문장 하나뿐인
+  글) `OracleViewManager`가 모델의 뷰·열 주석을 글 뒤에 더하고, 있으면 더하지 않아 주석을 두 번 쓰지 않는다. 뷰 주석 값의 따옴표는 겹쳐 쓴다(`'mc''s'`).
+  `DBMS_METADATA`가 거절해 `ALL_VIEWS`로 만든 정의(다른 스키마의 뷰, `SELECT_CATALOG_ROLE` 없음)에는 트리거가 없어, 그런 뷰의 Modify 글은 트리거를 다시
+  만들지 않는다(그 계정은 트리거의 정의도 읽지 못한다).
 
 ### PostgreSQL 트리거·이벤트 트리거
 
@@ -283,6 +289,20 @@ PostgreSQL 17, 시험용 데이터베이스에 사용 안 함·설명이 있는 
 - `WHEN` 조건의 문자열에 `$chr$`가 있는 제약 트리거는 `$chr1$` 블록이 되었고, 고친 글이 적용된 뒤 문자열이 그대로였다.
 - 14 미만 서버는 시험 VM에 없어 보통 트리거의 지우고 만드는 길은 확인하지 못했다(같은 `makeAtomicAction`을 쓴다).
 
+## 확인 (2026-12-20, 결함 604)
+
+Oracle 23.26, 시험용 스키마에 `INSTEAD OF` 트리거·권한·뷰 주석·열 주석이 있고 다른 뷰가 읽는 뷰(`MV`)와, 트리거 없이 권한·주석이 있는 뷰(`MC`)를 두었다.
+개체 탐색기의 Modify로 연 쿼리 창을 F5로 실행하고, 컨테이너 안의 별도 세션으로 `DBA_TAB_PRIVS`·`ALL_TAB_COMMENTS`·`ALL_COL_COMMENTS`·`ALL_TRIGGERS`·
+`ALL_OBJECTS`(상태, `LAST_DDL_TIME`)를 읽었다. DDL 형식은 View DDL의 형식 고르기로 바꿨다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| FULL, `MV` | 글: 뷰 + 트리거 + 권한 + 주석 둘. 실행 뒤 모두 남음(`MV`·`TR_MV`의 `LAST_DDL_TIME`이 바뀜) | 글이 바이트 단위로 같음, 결과 같음 |
+| COMPACT, `MV` | 글: 뷰 + 트리거뿐. 실행 뒤 뷰·열 주석이 없어짐 | 글: 뷰 + 트리거 + 주석 둘. 실행 뒤 모두 남음 |
+| COMPACT, `MC`(주석에 따옴표) | 글 `IS 'mc's view 604'`: 실패 1, 뷰·열 주석이 없어짐 | 글 `IS 'mc''s view 604'`: 실패 0, 주석 남음 |
+
+연결을 끊고 다시 연결한 뒤의 FULL 글도 바이트 단위로 같다. 권한은 어느 경우에도 남았고 읽는 뷰는 VALID였다.
+
 ## 남긴 것
 
 - View Dependencies, Script as DROP / DROP And CREATE. Execute Stored Procedure…는 2026-11-08에 더했다([swing-routines.md](swing-routines.md)).
@@ -350,3 +370,6 @@ PostgreSQL 17, 시험용 데이터베이스에 사용 안 함·설명이 있는 
 - 2026-12-20 MySQL·MariaDB 트리거의 Modify·ALTER 대상 글에 `USE` 쌍이 없음(트리거 이름에 DB가 붙음): 클립보드 글을 다른 DB의 창에 붙여 실행해도 창의
   세션이 옮겨지지 않음(결함 554, `chromite/defect-554-mysql-sequence-use-time-zone`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB
   트리거의 Modify·ALTER 대상 ▸ 새 쿼리 창·클립보드 글.
+- 2026-12-20 Oracle 뷰의 Modify 글: 글에 `COMMENT ON` 문장이 없으면 모델의 뷰·열 주석을 더함. DDL 형식 COMPACT에서 트리거가 있는 뷰의 Modify가 뷰·열
+  주석을 알리지 않고 잃었다. 뷰 주석 값의 따옴표를 겹쳐 씀(위 "Oracle 뷰의 Modify와 주석", 결함 604, `chromite/defect-604-oracle-view-replace-followups`).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·YashanDB 뷰의 Modify·ALTER 대상 글, 속성 창에서 Oracle 뷰의 설명 바꾸기.
