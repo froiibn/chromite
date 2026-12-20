@@ -81,6 +81,9 @@ import java.util.stream.Collectors;
  *   docs/chromite/oracle-schema-ddl.md)
  * - 2026-12-20 스키마 DDL의 동의어 글을 그 동의어의 DDL({@link OracleSynonym#getObjectDefinitionText}, DDL 탭의 글)로 씀. 글은 같다
  *   (결함 572, docs/chromite/oracle-schema-ddl.md)
+ * - 2026-12-20 동의어 캐시가 대상의 개체 형식을 개체 뷰와의 조인 대신 동의어마다 스칼라 부질의로 읽음. 메타데이터 세션의 옵티마이저
+ *   값에서 조인은 동의어마다 대상 소유자의 개체를 모두 읽어 Public Synonyms가 몇 분 걸렸다. 읽는 행은 같다 (결함 577,
+ *   docs/chromite/oracle-schema-ddl.md "동의어 목록 질의")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1937,7 +1940,11 @@ public class OracleSchema extends OracleGlobalObject implements
     }
 
     /**
-     * Sequence cache implementation
+     * Synonym cache. The type of each synonym's target is read by a scalar subquery on the objects view, not by joining
+     * that view: the metadata session's optimizer values ({@link OracleDataSource#initializeContextState}: cost-based
+     * transformations off, an old optimizer version) leave the join's name predicate out of the view, so every synonym
+     * scanned all objects of its target owner (the PUBLIC schema's synonyms took many minutes). The subquery's predicates
+     * reach the view under any optimizer value, and its type is the largest one the join gave.
      */
     static class SynonymCache extends JDBCObjectLookupCache<OracleSchema, OracleSynonym> {
         @NotNull
@@ -1946,24 +1953,21 @@ public class OracleSchema extends OracleGlobalObject implements
         {
             String synonymTypeFilter = (session.getDataSource().getContainer().getPreferenceStore().getBoolean(OracleConstants.PREF_DBMS_READ_ALL_SYNONYMS) ?
                 "" :
-                "AND O.OBJECT_TYPE NOT IN ('JAVA CLASS','PACKAGE BODY')\n");
+                " AND O.OBJECT_TYPE NOT IN ('JAVA CLASS','PACKAGE BODY')");
 
             String synonymName = object != null ? object.getName() : objectName;
 
             StringBuilder sql = new StringBuilder();
             sql.append("SELECT OWNER, SYNONYM_NAME, MAX(TABLE_OWNER) as TABLE_OWNER, MAX(TABLE_NAME) as TABLE_NAME, MAX(DB_LINK) as DB_LINK, MAX(OBJECT_TYPE) as OBJECT_TYPE FROM (\n")
-                .append("SELECT S.*, NULL OBJECT_TYPE FROM ")
-                .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SYNONYMS"))
+                .append("SELECT S.OWNER, S.SYNONYM_NAME, S.TABLE_OWNER, S.TABLE_NAME, S.DB_LINK,\n")
+                .append("(SELECT MAX(O.OBJECT_TYPE) FROM ")
+                .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "OBJECTS"))
+                .append(" O WHERE O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL")
+                .append(synonymTypeFilter).append(") OBJECT_TYPE\n")
+                .append("FROM ").append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SYNONYMS"))
                 .append(" S WHERE S.OWNER = ?");
             if (synonymName != null) sql.append(" AND S.SYNONYM_NAME = ?");
-            sql
-                .append("\nUNION ALL\n")
-                .append("SELECT S.*,O.OBJECT_TYPE FROM ").append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SYNONYMS")).append(" S, ")
-                .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "OBJECTS")).append(" O\n")
-                .append("WHERE S.OWNER = ?\n");
-            if (synonymName != null) sql.append(" AND S.SYNONYM_NAME = ? ");
-            sql.append(synonymTypeFilter)
-                .append("AND O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL\n)\n");
+            sql.append("\n)\n");
             sql.append("GROUP BY OWNER, SYNONYM_NAME");
             if (synonymName == null) {
                 sql.append("\nORDER BY SYNONYM_NAME");
@@ -1971,8 +1975,6 @@ public class OracleSchema extends OracleGlobalObject implements
 
             JDBCPreparedStatement dbStat = session.prepareStatement(sql.toString());
             int paramNum = 1;
-            dbStat.setString(paramNum++, owner.getName());
-            if (synonymName != null) dbStat.setString(paramNum++, synonymName);
             dbStat.setString(paramNum++, owner.getName());
             if (synonymName != null) dbStat.setString(paramNum++, synonymName);
             return dbStat;
