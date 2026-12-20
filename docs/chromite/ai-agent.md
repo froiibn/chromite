@@ -453,9 +453,11 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   it, and what a rollback can't undo stays`. 결과의 `note`: `The statement was planned by the database's own planner in a transaction that was
   rolled back. A planner may execute the statement to plan it; what a rollback can't undo stays.`
 - 계획기 노드 읽기(결함 646): 노드 목록 안의 null은 노드가 없는 것으로 건너뛴다. 뿌리가 모두 null이면 `nodes`가 빈 배열이다. 게터가 예외를 던지는
-  노드가 있으면 호출은 ERROR이고 `error`는 `The execution plan has a node that can't be read | <노드의 오류>`다. 계획 파일 쓰기와 같은 모델의
+  노드가 있으면 호출은 ERROR이고 `error`는 `The execution plan has a node that can't be read | <노드의 오류>`다. 노드의 오류가 JVM이 만든
+  프로그래밍 오류의 글(NPE 등)이면 앞 글만 남는다(결함 648, 아래 "도구 결과의 JSON과 오류 글"). 계획 파일 쓰기와 같은 모델의
   `DBCPlanUtils`를 쓴다([model-fixes.md](model-fixes.md) "계획 파일 쓰기와 Agent 실행 계획의 null 노드"). 전에는 null에서 NPE의 JVM 글
   (``Cannot invoke "…DBCPlanNode.getNodeType()" because "node" is null``)만 `error`에 남았다.
+- 노드의 비용·행 수가 NaN이나 무한대면 `cost`·`estRows`는 문자열 `"NaN"`·`"Infinity"`·`"-Infinity"`다(결함 648, 같은 절).
 
 | 계획기 | 읽기 문장 | 읽기가 아닌 문장 | 단일 연결 |
 |---|---|---|---|
@@ -511,6 +513,55 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 접두어가 있는 SELECT는 읽기다: 노드에서 읽기만 하고, 읽기 도구는 그래도 읽기 전용 트랜잭션과 롤백으로 실행한다. 읽기 전용 연결에서 접두어가 있는 쓰기는 전처럼
 막힌다(WRITE). Altibase 등 다른 연결의 분류는 같다(분류 하네스 303문장 × 5방언, 차이 0).
 
+### 도구 결과의 JSON과 오류 글 (2026-12-21, 결함 648)
+
+결함 646에서 찾은 두 가지(`chromite/defect-648-agent-plan-nan`). 모든 도구 호출은 `AIToolExecutor.execute`를 지난다(채팅, MCP, `AIAssistantImpl`의
+Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에 둔다.
+
+- 결과의 JSON(`AIToolExecutor.toStrictJson`):
+  - 원인: 도구는 결과를 Gson 트리(`JsonObject`)로 만들어 글로 쓴다. Gson은 값 객체의 NaN은 거절하지만 트리는 느슨하게 써서, 유한하지 않은 수를
+    맨 `NaN`·`Infinity`·`-Infinity`로 쓴다. 이것은 JSON이 아니다. 그런 수가 나오는 길: 드라이버 계획기 노드의 비용·행 수(`explainQuery`·
+    `comparePlans`의 `cost`·`estRows`), SQL Server 실행 계획 XML의 수 속성(`PlanParser.addNumber`의 `Double.parseDouble`). DB 값은 `AgentJson`이
+    이미 문자열로 썼다.
+  - 제공자: 요청을 만드는 코드(Anthropic `tool_result.content`, Chat Completions `tool` 메시지의 `content`, OpenAI Responses
+    `function_call_output.output`, Ollama·Copilot의 `tool` 메시지)는 결과를 문자열 하나로 넣는다. 그래서 요청 본문은 JSON이었지만 모델이 받는 결과
+    글은 JSON이 아니었다. MCP는 `content[].text`에 그 글을 넣고, `structuredContent`에는 느슨하게 읽은 객체를 넣어 둘의 값이 달랐다.
+  - 규칙: 도구의 결과 글이 엄격한 JSON이면 바이트까지 그대로 둔다. 아니면 느슨하게 읽어 다시 쓴다. 느슨한 읽기는 맨 `NaN`·`Infinity`·
+    `-Infinity`를 문자열로 읽는다. 그래서 그 수는 DB 값과 같은 꼴인 `"NaN"`·`"Infinity"`·`"-Infinity"`가 되고, 다른 값은 바뀌지 않는다. 다시
+    쓸 때 도구와 같이 HTML 문자를 바꾸지 않고 null 멤버를 남긴다. JSON 객체·배열이 아닌 글은 그대로 둔다.
+  - 결정: null이 아니라 문자열로 쓴다. 도구 결과에는 스키마가 없고(도구 정의는 인수만 적는다) 도구들이 이미 DB의 NaN을 문자열로 쓴다. null은
+    "값 없음"과 섞이고(계획 도구는 비용이 없으면 `cost`를 빼고, `object`·`description`은 null로 쓴다) NaN과 무한대를 가르지 못한다.
+- 오류 글(`AIToolExecutor.describe`):
+  - 원인: 예외 사슬의 메시지를 모두 이었다. 계획 오류의 원인이 JVM이 만든 NPE면 ``The execution plan has a node that can't be read | Cannot invoke
+    "java.util.Map.get(Object)" because "this.attributes" is null``이었다. 원인을 감싼 예외(`new RuntimeException(e)`)는 메시지가 원인의
+    `toString()`이라 ``java.lang.NullPointerException: …``처럼 클래스 이름까지 나왔다.
+  - 규칙(앱 오류 창의 `ErrorText`와 같은 기준): NPE·`ClassCastException`·`IndexOutOfBoundsException`·`ArrayStoreException`의 글은 뺀다. 메시지가
+    원인의 `toString()`인 감싼 예외는 건너뛰고 원인의 글을 읽는다. 남는 글이 없으면 사슬에 그런 프로그래밍 오류가 있을 때 `Unexpected internal
+    error`, 아니면 전처럼 예외의 짧은 클래스 이름이다. 원인의 쓸모 있는 글(게터가 던진 예외의 글, SQL 오류)은 그대로 잇는다.
+  - 같은 글을 쓰는 곳: 도구 오류 JSON과 감사 기록의 `error`, 채팅의 오류 항목(`AIAgentChatRunner`), 원시 백업 도구의 실패 글(`NativeBackupTools`).
+
+#### 확인 (결함 648, 2026-12-21)
+
+빌드한 앱 안에서 도는 시험 코드로 `AIToolExecutor.execute`(클라이언트 CHAT)에 `explainQuery`를 보냈다(SQLite 파일 연결, 데이터 소스의 계획기를 주어진
+계획을 돌려주는 계획기로 바꿈). 사설 작업 공간·설정·데이터 폴더이고 AI 제공자는 설정하지 않았다. 제공자의 요청 본문은 공개 정적 빌더
+(`AnthropicClient.buildRequest`, `ChatCompletionsClient.buildRequest`, `OAIMessageFactory.fromFunctionCallOutput`)로 만들기만 했다.
+
+| 계획 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 비용·행 수 NaN | `"cost":NaN,"estRows":NaN`, 엄격한 JSON 아님 | `"cost":"NaN","estRows":"NaN"`, 엄격한 JSON |
+| 비용 +무한대, 행 수 -무한대 | `"cost":Infinity`, `"estRows":-Infinity` | `"cost":"Infinity"`, `"estRows":"-Infinity"` |
+| NaN 하나 + 유한한 수(`1.0E300`), 글 안의 `NaN`·`'Infinity'`, `'`, `<b>&amp;</b>`, null | 맨 `NaN` | 맨 `NaN`만 `"NaN"`, 나머지는 바이트까지 같음 |
+| 게터가 JVM의 NPE로 실패, 그 NPE를 감싼 예외, 속성 맵이 null인 PostgreSQL 노드 | `… can't be read \| Cannot invoke …`(감싼 것은 `java.lang.NullPointerException: Cannot invoke …`) | `The execution plan has a node that can't be read` |
+| 게터가 글 있는 예외로 실패 | `… can't be read \| Description of a broken plan node` | 같음 |
+
+- 제공자 요청: 고치기 전에도 세 본문 모두 JSON이었지만 그 안의 결과 글(성공 결과는 첫 줄 `db_explainQuery was completed.` 다음 줄)은 JSON이
+  아니었다. 고친 뒤에는 결과 글도 엄격한 JSON이다.
+- `describe`를 직접 부른 사슬: SQL 오류 `Can't read the plan | relation "…" does not exist`와 글 없는 예외 `IllegalStateException`은 같다. NPE만,
+  NPE를 감싼 예외만, 글 없는 `DBException`의 원인 NPE는 `Unexpected internal error`다. 글 있는 예외를 감싼 예외는 클래스 이름 없이 그 글이다.
+- 정상 계획: PostgreSQL 17(`pg_am`·`pg_opclass`, `pg_class`·`pg_namespace` 조인)과 SQL Server 2022(`sys.types`·`sys.schemas`, `sys.all_objects`·
+  `sys.all_columns` 조인) 카탈로그 질의의 예상 계획을 각 연결의 계획기로 만들어 넣었다. 결과 글은 고치기 전과 뒤가 바이트까지 같다(가짜 정상
+  계획과 글 있는 게터 예외의 오류 결과도 같다).
+
 ## 도구 카탈로그
 
 ### 공통 규칙
@@ -519,7 +570,9 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   엔진에는 `db_<ID>`(도구 상자 ID `db` + `_` + ID, `AIFunctionDescriptor.getFullId()`), MCP에는 `<ID>` 그대로 보인다.
 - 연결이 필요한 도구는 `connection` 인수(데이터 소스 ID 또는 이름, 대소문자 무시)를 받는다. 채팅에서는 생략하면 채팅의 현재 연결을 쓴다.
 - 매개변수 형식은 `string`, `integer`, `number`, `boolean`, `object`만 쓴다. 목록은 쉼표로 구분한 문자열이다(OpenAI가 `items` 없는 `array`를 거부한다).
-- 결과는 항상 JSON 텍스트다. 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
+- 결과는 항상 엄격한 JSON(RFC 8259) 텍스트다. NaN·무한대 수는 DB 값이든 계산한 값(계획 노드의 비용·행 수 등)이든 문자열 `"NaN"`·`"Infinity"`·
+  `"-Infinity"`다(위 "도구 결과의 JSON과 오류 글"). 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
+- 실패한 호출의 `error`는 예외 사슬의 메시지를 바깥부터 ` | `로 잇는다. JVM이 만든 프로그래밍 오류의 글과 예외 클래스 이름은 넣지 않는다(같은 절).
 - 결과 크기 한도(`AgentLimits`): 행 수 기본 100·최대 10,000(`limit`), 칸 하나 4,000자(`maxCellChars`), 결과 전체 1 MB. 넘으면 잘라 내고
   `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다.
 - 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
@@ -2927,6 +2980,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 도구 결과는 항상 엄격한 JSON(NaN·무한대 수는 문자열), 오류 글에서 JVM이 만든 프로그래밍 오류의 글과 감싼 예외의 클래스 이름을 뺌
+  (결함 648, `chromite/defect-648-agent-plan-nan`, 위 "도구 결과의 JSON과 오류 글"). 전에는 계획 노드의 NaN 비용이 맨 `NaN`으로 나가 결과가 JSON이
+  아니었고, 계획 오류 뒤에 NPE의 JVM 글이 붙었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모든 Agent 도구의 결과와 오류 글(채팅,
+  MCP), 채팅의 오류 항목, 원시 백업 도구의 실패 글)
 - 2026-12-21 드라이버 계획기의 예상 계획(`explainQuery`, `comparePlans`)이 노드 목록의 null을 건너뛰고, 읽지 못하는 노드는 계획의 오류로 알림(결함 646,
   `chromite/defect-646-plan-model-null-nodes`, 위 "드라이버 계획기의 예상 계획"). 전에는 도구 결과가 NPE의 JVM 글뿐이었다. 회귀 테스트는 실행하지
   않았다(영향받을 수 있는 기능: SQL Server·PostgreSQL·MySQL·MariaDB·Oracle 밖 DB의 `explainQuery`·`comparePlans`)

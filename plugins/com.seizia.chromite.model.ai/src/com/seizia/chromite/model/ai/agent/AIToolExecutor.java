@@ -17,11 +17,15 @@
 package com.seizia.chromite.model.ai.agent;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -36,6 +40,8 @@ import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -61,7 +67,7 @@ import java.util.function.Consumer;
  *     Commit / Roll back / Cancel을 묻고 답대로 처리한 뒤에만 실행한다. 처리한 내용은 결과 JSON의
  *     {@value #RESULT_TRANSACTIONS_BEFORE_CALL}로 덧붙인다. 도구는 답과 상관없이 실행되므로(1단계 계약) 이것이 없으면 모델과 채팅 카드가
  *     커밋인지 롤백인지 알 수 없다.</li>
- *     <li>실행, 결과 크기 한도, 감사 기록. 거부·막힘도 기록한다.</li>
+ *     <li>실행, 결과를 엄격한 JSON으로({@link #toStrictJson}), 결과 크기 한도, 감사 기록. 거부·막힘도 기록한다.</li>
  * </ol>
  * 실패는 예외가 아니라 {@link AIToolCallResult}의 오류 JSON으로 돌려준다. 모델이 오류를 읽고 다른 방법을 고를 수 있어야 하기 때문이다.
  * 도구가 예외를 담은 결과를 돌려주면(무언가 한 뒤의 실패, 예: 배치 중간의 SQL 오류) 그 예외가 오류이고 결과 값은 도구가 한 일이다.
@@ -89,11 +95,16 @@ import java.util.function.Consumer;
  * - 2026-12-15 정한 분류를 결과({@link AIToolCallResult#access})에 담고, 분류를 정하기 전에 거절된 호출(모르는 도구·연결, 빠진 인수,
  *   분류기의 거절, 연결한 뒤 다시 분류하다 거절된 호출 포함)은 결과와 감사 기록에 분류가 없다. 전에는 도구의 정적 분류(모르는 도구는
  *   READ)나 데이터 소스 없이 정한 분류를 기록했다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
+ * - 2026-12-21 도구 결과를 엄격한 JSON으로({@link #toStrictJson}): 계획 노드의 NaN 비용·행 수가 맨 {@code NaN}으로 나가 결과가 JSON이 아니었다.
+ *   {@link #describe}가 JVM이 만든 프로그래밍 오류의 글("Cannot invoke … because … is null")과 원인의 {@code toString()}뿐인 감싼 예외의 글을
+ *   뺌 (결함 648, docs/chromite/ai-agent.md "도구 결과의 JSON과 오류 글")
  */
 public final class AIToolExecutor {
 
     private static final Log log = Log.getLog(AIToolExecutor.class);
     private static final Gson GSON = new Gson();
+    // Writes a tool's result again as the tools write it (AgentJson): no HTML escaping, null members kept
+    private static final Gson RESULT_GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
 
     /**
      * Upper bound of a result text; tools cap their own output earlier and report what they cut.
@@ -227,7 +238,7 @@ public final class AIToolExecutor {
                     start, "Canceled", null, resolution);
             }
             AIFunctionResult result = instance.callFunction(context, args);
-            String text = String.valueOf(result.getValue());
+            String text = toStrictJson(String.valueOf(result.getValue()));
             if (result.getException() != null) {
                 // A failure after the tool had done something: the exception is the error, the value what the tool did
                 return finish(audit, access, connection, args, decision, AIToolOutcome.ERROR,
@@ -299,14 +310,66 @@ public final class AIToolExecutor {
     }
 
     /**
-     * Error text of an exception chain: the messages without class names (the model reads them).
+     * A tool's result text as strict JSON (RFC 8259), whatever the tool wrote. The tools build their results as Gson trees,
+     * and Gson writes a tree leniently: a number that is not finite (a plan node's NaN cost or row count, a NaN computed
+     * from the database's figures) comes out as a bare {@code NaN}, {@code Infinity} or {@code -Infinity}, which is not
+     * JSON, and the model, an MCP client or anything that parses the result reads a broken text. Such a text is read
+     * leniently, which reads those bare words as the strings {@code "NaN"}, {@code "Infinity"}, {@code "-Infinity"} (the
+     * form the tools already give a NaN or infinite database value, {@code AgentJson}), and written again; nothing else
+     * changes value. A text that is strict JSON already is returned as it is, byte for byte, and so is a text that is not
+     * a JSON object or array (plain text; the paths after the call treat it as text).
+     */
+    @NotNull
+    static String toStrictJson(@NotNull String text) {
+        if (isStrictJson(text)) {
+            return text;
+        }
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(text);
+        } catch (RuntimeException e) {
+            return text;
+        }
+        return parsed.isJsonObject() || parsed.isJsonArray() ? RESULT_GSON.toJson(parsed) : text;
+    }
+
+    private static boolean isStrictJson(@NotNull String text) {
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            reader.setStrictness(Strictness.STRICT);
+            reader.skipValue();
+            return reader.peek() == JsonToken.END_DOCUMENT;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Error text of an exception chain: the messages, outermost first, joined with {@code " | "}. The model reads it, and
+     * the chat card and the audit log show it, so it holds no JVM internals, as the app's error windows (ui.swing
+     * {@code ErrorText}):
+     * <ul>
+     *     <li>The message of a programming error ({@link #isInternalError}) is the JVM's description of code ("Cannot
+     *     invoke "java.util.Map.get(Object)" because "this.attributes" is null"), not of the problem: it is left out, and
+     *     the messages around it stay (a plan error says "The execution plan has a node that can't be read").</li>
+     *     <li>A wrapper whose message is its cause's {@code toString()} ({@code Throwable(Throwable)}) adds only the cause's
+     *     class name: it is left out, and the cause's own message is read.</li>
+     *     <li>Without any message left: "Unexpected internal error" when a programming error is in the chain, otherwise the
+     *     error's simple class name.</li>
+     * </ul>
      */
     @NotNull
     public static String describe(@NotNull Throwable error) {
         StringBuilder text = new StringBuilder();
+        boolean internal = false;
         for (Throwable e = error; e != null && text.length() < 4000; e = e.getCause() == e ? null : e.getCause()) {
+            if (isInternalError(e)) {
+                internal = true;
+                continue;
+            }
             String message = e.getMessage();
-            if (CommonUtils.isEmpty(message) || text.indexOf(message) >= 0) {
+            if (CommonUtils.isEmpty(message) || text.indexOf(message) >= 0 ||
+                e.getCause() != null && message.equals(e.getCause().toString())
+            ) {
                 continue;
             }
             if (!text.isEmpty()) {
@@ -314,7 +377,19 @@ public final class AIToolExecutor {
             }
             text.append(message);
         }
-        return text.isEmpty() ? error.getClass().getSimpleName() : text.toString();
+        if (!text.isEmpty()) {
+            return text.toString();
+        }
+        return internal ? "Unexpected internal error" : error.getClass().getSimpleName();
+    }
+
+    /**
+     * Programming errors whose JVM-made messages describe code, not the problem (the same kinds as ui.swing
+     * {@code ErrorText}).
+     */
+    private static boolean isInternalError(@NotNull Throwable error) {
+        return error instanceof NullPointerException || error instanceof ClassCastException
+            || error instanceof IndexOutOfBoundsException || error instanceof ArrayStoreException;
     }
 
     @Nullable
