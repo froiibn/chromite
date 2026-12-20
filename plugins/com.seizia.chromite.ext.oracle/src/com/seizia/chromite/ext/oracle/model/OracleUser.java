@@ -48,9 +48,15 @@ import java.util.Map;
 /**
  * OracleUser
  *
+ * 설계(Chromite): 사용자 DDL({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}의 {@code CREATE USER}와 종류별 권한이다.
+ * {@code CREATE USER}를 받지 못하면 그것 없이 권한만 쓰지 않고 오류를 올린다. 권한 한 종류를 읽지 못하면 그 자리에 한 줄 주석을 쓰고
+ * 나머지를 이어 쓴다(테이블 DDL의 읽지 못한 부분과 같은 규칙).
+ *
  * 변경 이력:
  * - 2026-12-20 Chromite: 사용자 DDL이 서버의 DDL을 이을 때 방언을 넘김({@link OracleUtils#addDDLLine}): 글 끝의 {@code ;}를 한 규칙으로
  *   (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-20 Chromite: {@code CREATE USER}가 없으면 오류, 읽지 못한 권한은 말없이 빠지지 않고 한 줄 주석 (결함 544,
+ *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  */
 public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<OracleDataSource>, DBPSaveableObject, DBPRefreshableObject,
     DBPScriptObject {
@@ -238,50 +244,18 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
             "Load definition for USER '" + this.name + "'"
         )) {
             String userDDL = OracleUtils.fetchDDL(session, "USER", this.getName());
+            if (CommonUtils.isEmpty(userDDL)) {
+                throw new DBException("User " + DBUtils.getQuotedIdentifier(this) + " definition not found");
+            }
             SQLDialect sqlDialect = getDataSource().getSQLDialect();
             OracleUtils.addDDLLine(sql, userDDL, sqlDialect);
 
             if (getDataSource().isAtLeastV10()) {
-                SQLUtils.addMultiStatementDDL(
-                    sqlDialect,
-                    sql,
-                    OracleUtils.invokeDBMSMetadataGetGrantedDDL(
-                        session,
-                        this,
-                        OracleUtils.DBMSMetaGrantedObjectType.SYSTEM_GRANT
-                    )
-                );
-
-                SQLUtils.addMultiStatementDDL(
-                    sqlDialect,
-                    sql,
-                    OracleUtils.invokeDBMSMetadataGetGrantedDDL(
-                        session,
-                        this,
-                        OracleUtils.DBMSMetaGrantedObjectType.ROLE_GRANT
-                    )
-                );
-
-                SQLUtils.addMultiStatementDDL(
-                    sqlDialect,
-                    sql,
-                    OracleUtils.invokeDBMSMetadataGetGrantedDDL(
-                        session,
-                        this,
-                        OracleUtils.DBMSMetaGrantedObjectType.OBJECT_GRANT
-                    )
-                );
-
+                addGrantedDDL(sql, session, sqlDialect, OracleUtils.DBMSMetaGrantedObjectType.SYSTEM_GRANT, true);
+                addGrantedDDL(sql, session, sqlDialect, OracleUtils.DBMSMetaGrantedObjectType.ROLE_GRANT, true);
+                addGrantedDDL(sql, session, sqlDialect, OracleUtils.DBMSMetaGrantedObjectType.OBJECT_GRANT, true);
                 // PL/SQL-block
-                OracleUtils.addDDLLine(
-                    sql,
-                    OracleUtils.invokeDBMSMetadataGetGrantedDDL(
-                        session,
-                        this,
-                        OracleUtils.DBMSMetaGrantedObjectType.TABLESPACE_QUOTA
-                    ),
-                    sqlDialect
-                );
+                addGrantedDDL(sql, session, sqlDialect, OracleUtils.DBMSMetaGrantedObjectType.TABLESPACE_QUOTA, false);
 
                 appendDefaultRolesDDL(monitor, sql);
             }
@@ -290,6 +264,33 @@ public class OracleUser extends OracleGrantee implements DBAUser, DBSObjectLazy<
         }
 
         return sql.toString();
+    }
+
+    /**
+     * Appends the user's grants of one type: one statement per line, or one block (the tablespace quotas). Grants that can't
+     * be read are a one-line comment in their place, added as a line of its own: the statement-per-line form would put the
+     * delimiter into the comment.
+     */
+    private void addGrantedDDL(
+        @NotNull StringBuilder sql,
+        @NotNull JDBCSession session,
+        @NotNull SQLDialect dialect,
+        @NotNull OracleUtils.DBMSMetaGrantedObjectType type,
+        boolean statementPerLine
+    ) {
+        String ddl;
+        try {
+            ddl = OracleUtils.invokeDBMSMetadataGetGrantedDDL(session, this, type);
+        } catch (DBException e) {
+            log.debug("Can't read " + type.getPart() + " of user " + getName(), e);
+            OracleUtils.addDDLLine(sql, OracleUtils.makeReadErrorComment(getDataSource(), type.getPart(), e), dialect);
+            return;
+        }
+        if (statementPerLine) {
+            SQLUtils.addMultiStatementDDL(dialect, sql, ddl);
+        } else {
+            OracleUtils.addDDLLine(sql, ddl, dialect);
+        }
     }
 
     public static class ProfileReferenceValidator implements IPropertyCacheValidator<OracleUser> {
