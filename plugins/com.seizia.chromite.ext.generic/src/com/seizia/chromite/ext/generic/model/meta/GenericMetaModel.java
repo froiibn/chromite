@@ -68,6 +68,9 @@ import java.util.*;
  *   PostgreSQL은 서버에서 OID로 읽는다 (결함 628, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기")
  * - 2026-12-21 Chromite: 루틴의 입력 인수 형식을 컨테이너 단위로 알려 줌({@link #getProcedureArgumentTypes}). Schema Compare가 같은 이름의
  *   루틴을 이름만으로 짝지어 다른 오버로드와 비교했다 (결함 634, docs/chromite/model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기")
+ * - 2026-12-21 Chromite: 뷰의 정의를 바꿀 때 지우고 다시 만드는지 메타 모델이 알림({@link #isViewRecreatedOnChange}, 기본은 아니다).
+ *   일반 PostgreSQL 연결에서 구체화된 뷰의 Modify가 "already exists"로 실패했다 (결함 643, docs/chromite/model-fixes.md
+ *   "일반 모델 구체화된 뷰의 Modify")
  */
 public class GenericMetaModel {
 
@@ -771,6 +774,15 @@ public class GenericMetaModel {
         @NotNull Map<String, Object> options
     ) throws DBException {
         return "-- View definition not available";
+    }
+
+    /**
+     * Whether a change of the view's definition is made by dropping the view and running its DDL ({@link #getViewDDL}) again,
+     * as for a materialized view, which the servers have no {@code CREATE OR REPLACE} for. A model answers true only when that
+     * DDL also makes again what dropping the view drops with it (its indexes). False (the default): the DDL is run alone.
+     */
+    public boolean isViewRecreatedOnChange(@NotNull GenericView view) {
+        return false;
     }
 
     /**

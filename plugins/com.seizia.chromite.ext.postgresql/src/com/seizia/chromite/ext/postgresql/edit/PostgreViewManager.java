@@ -64,6 +64,8 @@ import java.util.Map;
  *   {@code create trigger} after the view and the script failed (defect 527, docs/chromite/postgresql-schema-ddl.md).
  * - 2026-12-20 Chromite: names the views that read a view ({@link DBEObjectWithDependencies}); the DDL of several views came in
  *   the order they were selected and failed when a view came before a view it reads (defect 531, docs/chromite/table-list-ddl.md).
+ * - 2026-12-21 Chromite: the view's comment statement is one method ({@link #addCommentAction}); the materialized view's Modify
+ *   writes it again after dropping the view (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
  */
 public class PostgreViewManager extends PostgreTableManagerBase implements DBEObjectRenamer<PostgreTableBase>, DBEObjectWithDependencies {
 
@@ -262,13 +264,16 @@ public class PostgreViewManager extends PostgreTableManagerBase implements DBEOb
 
     @Override
     protected void addObjectExtraActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull NestedObjectCommand<PostgreTableBase, PropertyHandler> command, @NotNull Map<String, Object> options) {
-        PostgreViewBase viewBase = (PostgreViewBase) command.getObject();
         if (command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
-            actions.add(new SQLDatabasePersistAction(
-                "Comment view",
-                "COMMENT ON " + viewBase.getTableTypeName() + " " + viewBase.getFullyQualifiedName(DBPEvaluationContext.DDL) +
-                    " IS " + SQLUtils.quoteString(viewBase, CommonUtils.notEmpty(viewBase.getDescription()))));
+            addCommentAction(actions, (PostgreViewBase) command.getObject());
         }
+    }
+
+    protected void addCommentAction(@NotNull List<DBEPersistAction> actions, @NotNull PostgreViewBase view) {
+        actions.add(new SQLDatabasePersistAction(
+            "Comment view",
+            "COMMENT ON " + view.getTableTypeName() + " " + view.getFullyQualifiedName(DBPEvaluationContext.DDL) +
+                " IS " + SQLUtils.quoteString(view, CommonUtils.notEmpty(view.getDescription()))));
     }
 
 }

@@ -49,10 +49,16 @@ import java.util.Map;
  *
  * 설계: the statements that name a view (DROP, COMMENT ON) name its kind ({@link #getViewType}); a materialized view, which the
  * driver reports with the table type {@code MATERIALIZED VIEW} (PgJDBC), is one, as the servers that have them require.
+ * Modify runs the view's DDL; where the meta model says so ({@code GenericMetaModel.isViewRecreatedOnChange}: a materialized
+ * view, which has no {@code CREATE OR REPLACE}), it drops the view first and writes its comment again after the DDL, which
+ * makes its indexes again. Other views keep their DDL alone ({@code CREATE OR REPLACE VIEW}), and so do the materialized
+ * views of models whose DDL does not make the indexes again: dropping them would lose the indexes without a word.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: a materialized view is dropped and commented as one; {@code DROP VIEW} of it failed, and Schema
  *   Compare's script replaces a changed one by dropping it (defect 641, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 뷰 DDL").
+ * - 2026-12-21 Chromite: Modify of a materialized view drops it before its DDL and writes its comment again; its {@code CREATE
+ *   MATERIALIZED VIEW} failed with "already exists" (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
  */
 public class GenericViewManager extends SQLObjectEditor<GenericTableBase, GenericStructContainer> {
 
@@ -145,7 +151,16 @@ public class GenericViewManager extends SQLObjectEditor<GenericTableBase, Generi
         final GenericView view = (GenericView)command.getObject();
         boolean hasComment = command.hasProperty(DBConstants.PROP_ID_DESCRIPTION);
         if (!hasComment || command.getProperties().size() > 1) {
+            // A materialized view's DDL fails on the existing view: it is dropped first, and its DDL makes its indexes again
+            boolean recreate = view.isPersisted() && view.getDataSource().getMetaModel().isViewRecreatedOnChange(view);
+            if (recreate) {
+                addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(view, "Drop view"), options);
+            }
             actionList.add(new SQLDatabasePersistAction("Create view", view.getDDL()));
+            if (recreate && !hasComment && !CommonUtils.isEmpty(view.getDescription())) {
+                // Dropping the view dropped its comment (a changed comment is written by addObjectExtraActions)
+                addCommentAction(actionList, view);
+            }
         }
     }
 
@@ -158,11 +173,14 @@ public class GenericViewManager extends SQLObjectEditor<GenericTableBase, Generi
         @NotNull Map<String, Object> options
     ) {
         if (command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
-            GenericTableBase object = command.getObject();
-            actions.add(new SQLDatabasePersistAction(
-                "Comment view",
-                "COMMENT ON " + getViewType(object) + " " + object.getFullyQualifiedName(DBPEvaluationContext.DDL) +
-                    " IS " + SQLUtils.quoteString(object, CommonUtils.notEmpty(object.getDescription()))));
+            addCommentAction(actions, command.getObject());
         }
+    }
+
+    private void addCommentAction(@NotNull List<DBEPersistAction> actions, @NotNull GenericTableBase object) {
+        actions.add(new SQLDatabasePersistAction(
+            "Comment view",
+            "COMMENT ON " + getViewType(object) + " " + object.getFullyQualifiedName(DBPEvaluationContext.DDL) +
+                " IS " + SQLUtils.quoteString(object, CommonUtils.notEmpty(object.getDescription()))));
     }
 }

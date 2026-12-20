@@ -2225,7 +2225,7 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
     (서버에 구체화된 뷰의 OR REPLACE가 없고, 마지막 절이 행을 가졌는지를 지킨다). 이름은 전용 모델처럼 `DBUtils.getEntityScriptName`
     (Generate SQL의 "완전한 이름" 선택을 따름)이다. 정의가 이미 CREATE 문이면(Redshift의 스키마 바인딩 없는 뷰) 그대로 둔다. 열 이름은 서버의
     질의가 별칭으로 지닌다(`CREATE VIEW v(k, label) AS SELECT id, name` → `SELECT id AS k, name AS label`). 일반 모델의 DDL은 설명(COMMENT ON)을
-    쓰지 않으므로 열 설명도 넣지 않았다.
+    쓰지 않으므로 열 설명도 넣지 않았다. 구체화된 뷰의 인덱스 문장은 그 뒤에 붙는다(아래 "일반 모델 구체화된 뷰의 Modify").
   - `GenericViewManager.getViewType`(ext.generic): 테이블 형식이 `MATERIALIZED VIEW`인 뷰의 DROP과 COMMENT ON이 `MATERIALIZED VIEW`를 쓴다.
     정의가 생기자 스키마 비교가 다른 구체화된 뷰를 지우고 다시 만드는 글을 쓰는데, `DROP VIEW`는 PostgreSQL이 받지 않기 때문이다. 이 형식을
     알리는 다른 일반 드라이버에도 같이 적용된다(Altibase는 자기 관리자가 이미 `DROP MATERIALIZED VIEW`를 쓴다).
@@ -2235,8 +2235,49 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   뷰의 정의와 `ispopulated`가 원본과 같아졌다(psql로 카탈로그 확인). 연결을 새로 고친 뒤 다시 비교하면 남은 다름은 구체화된 뷰의 설명 하나다
   (일반 모델은 뷰 설명을 바꾸지 못한다는 주석, 전과 같음). 앱 기록에 오류가 없다. 전용 PostgreSQL 연결의 같은 뷰 DDL과 모양이 같다
   (전용 모델은 구체화된 뷰에 `TABLESPACE`를 더 쓴다).
-- 남은 것: 구체화된 뷰의 Modify는 `CREATE MATERIALIZED VIEW`라 "already exists"로 실패한다(전에는 SELECT만 돌았다). 일반 모델은 지우고 다시
-  만들지 않는다.
+- 구체화된 뷰의 Modify는 지우고 다시 만든다: 아래 "일반 모델 구체화된 뷰의 Modify"(결함 643).
+
+## 일반 모델 구체화된 뷰의 Modify (2026-12-21, 결함 643)
+
+결함 641에서 찾은 것(`chromite/defect-643-generic-matview-modify`). 시험 환경: PostgreSQL 17, 일반 PostgreSQL 항목(PostgreSQL (Old), PgJDBC)과
+전용 PostgreSQL 연결. 스크래치 스키마에 인덱스 둘(고유 인덱스, 식과 조건이 있는 인덱스)과 설명이 있는 구체화된 뷰(`WITH DATA`), 내림차순 인덱스와
+설명이 있는 `WITH NO DATA` 구체화된 뷰, 인덱스와 설명이 없는 구체화된 뷰, 뷰를 두었다.
+
+- 고치기 전에 본 것(앱): Modify 글이 `CREATE MATERIALIZED VIEW …`뿐이라 질의를 바꿔 실행하면 `42P07 relation "mv_data" already exists`로
+  실패했다(`WITH DATA`·`WITH NO DATA` 모두). 뷰의 Modify는 `CREATE OR REPLACE VIEW`로 맞았다.
+- 근본 원인(ext.generic `GenericViewManager.addObjectModifyActions`): 정의를 바꾸면 늘 정의 글 하나만 실행 동작으로 썼다. 뷰는 `CREATE OR REPLACE`가
+  되지만 구체화된 뷰는 서버에 OR REPLACE가 없어 지우고 다시 만들어야 한다. 전용 모델(`PostgreMViewManager`)은 `DROP MATERIALIZED VIEW` 뒤에
+  정의 글을 쓰고, 그 글(`PostgreMaterializedView.readExtraDefinition`)이 `-- View indexes:` 아래 인덱스 문장(`pg_get_indexdef`)을 지녀 인덱스를
+  다시 만든다. 일반 모델의 정의 글에는 인덱스가 없어, 지우기만 더하면 인덱스를 말없이 잃는다.
+- 같은 원인, 다른 곳: 전용 모델의 Modify도 지운 뒤 설명을 다시 쓰지 않아 구체화된 뷰의 설명을 말없이 잃었다(설명을 바꿀 때만 `COMMENT ON`을 썼다).
+- 고른 방법: 전용 모델처럼 다시 만든다(경고 주석이 아님). 인덱스는 정의 글이, 설명은 관리자가 다시 쓴다. 글은 Modify 창에 그대로 보이고,
+  `DROP`은 실행할 때 기존 "Confirm Dangerous Statements" 창이 묻는다. 트랜잭션은 건드리지 않는다(글은 쿼리 창이 다른 글처럼 실행한다).
+- 고친 것:
+  - `GenericMetaModel.isViewRecreatedOnChange`(ext.generic, 기본 false): 정의를 바꿀 때 뷰를 지우고 DDL을 다시 실행하는지 메타 모델이 알린다.
+    그 DDL이 지우면 함께 사라지는 인덱스도 다시 만드는 모델만 true다.
+  - `GenericViewManager.addObjectModifyActions`: 훅이 true면 지우기(관리자의 `addObjectDeleteActions`, `DROP MATERIALIZED VIEW`), 정의 글, 설명이
+    있으면 `COMMENT ON MATERIALIZED VIEW`(설명을 바꾸는 중이면 `addObjectExtraActions`가 새 설명을 쓴다). 아니면 전처럼 정의 글만이다
+    (뷰는 `CREATE OR REPLACE VIEW` 그대로).
+  - `PostgreMetaModel`(ext.postgresql): 구체화된 뷰의 DDL 끝에 전용 모델과 같은 모양으로 `-- View indexes:`와 `pg_indexes.indexdef` 문장(인덱스
+    이름 순)을 붙이고, 구체화된 뷰에 훅이 true다. 그 글을 쓰는 DDL 탭, Generate SQL ▸ DDL, Agent가 읽는 DDL, 스키마 비교도 인덱스를 지닌다
+    (전용 모델과 같다). 스키마 비교는 일반 연결에서도 구체화된 뷰의 인덱스 차이를 정의 차이로 보고, 동기화 글이 원본의 인덱스를 대상 이름으로 만든다.
+  - `PostgreMViewManager`(전용 모델): 지우고 다시 만든 뒤 설명이 있으면 `COMMENT ON MATERIALIZED VIEW`를 쓴다. 설명 문장은
+    `PostgreViewManager.addCommentAction` 한곳에서 만든다.
+- 다른 일반 드라이버: 코드에서 테이블 형식 `MATERIALIZED VIEW`를 내는 일반 메타 모델은 `PostgreMetaModel`(일반 PostgreSQL, EDB, Redshift 드라이버)과
+  `AltibaseMetaModel`이다. Altibase 계열의 관리자 `AltibaseMaterializedViewManager`는 `GenericViewManager`의 Modify를 물려받지만, 그 정의 글
+  (`DBMS_METADATA`)이 인덱스를 지니는지 확인할 서버가 없어(시험 VM에 Altibase 컨테이너가 없음) 훅을 켜지 않았다. Altibase 구체화된 뷰의 Modify는
+  전과 같다. ClickHouse는 엔진 이름(`MaterializedView`)과 자기 관리자를 쓰고, StarRocks는 구체화된 뷰도 `VIEW` 형식이라 바뀌지 않는다. Redshift는
+  `pg_matviews`가 없어 구체화된 뷰의 정의를 읽지 못하므로(결함 641과 같음) Modify 글이 만들어지지 않는다.
+- 확인(고친 빌드, 새 작업 공간의 앱, 카탈로그는 psql로 읽음):
+  - DDL 탭과 Generate SQL ▸ DDL: `CREATE MATERIALIZED VIEW … WITH [NO] DATA;` 뒤에 `-- View indexes:`와 서버의 인덱스 문장(식, 조건, 고유, 내림차순).
+  - Modify 글: 뷰는 전과 같은 `CREATE OR REPLACE VIEW`. 구체화된 뷰는 `DROP MATERIALIZED VIEW`, CREATE, 인덱스 문장, 설명이 있으면 `COMMENT ON`.
+    질의에 조건을 더해 실행하니(위험한 문장 확인 창에서 Execute) 오류 없이 끝났다. 카탈로그에서 새 질의, `ispopulated`(`WITH DATA` t,
+    `WITH NO DATA` f 그대로), 인덱스 정의, 설명이 그대로였다. 연결을 새로 고친 뒤 다시 Modify해 조건을 빼도 같았다. 앱 기록에 오류가 없다.
+  - 전용 연결: Modify 글 끝에 `COMMENT ON MATERIALIZED VIEW`가 더해지고(고치기 전에는 없음), 실행 뒤 설명과 인덱스가 남았다.
+  - 스키마 비교(일반 연결): 인덱스까지 같은 구체화된 뷰는 같다고 나오고, 원본에만 고유 인덱스가 있는 구체화된 뷰는 "Definition differs"다. 동기화 글
+    (`DROP MATERIALIZED VIEW`, 대상 이름의 CREATE와 인덱스)을 실행한 뒤 다시 비교하면 "No differences"다.
+- 남은 것: 열 설명, 권한(GRANT), 인덱스 설명은 두 모델 모두 다시 쓰지 않는다. 일반 모델의 DDL에는 `TABLESPACE`와 저장 옵션(`WITH (…)`)이 없어,
+  기본이 아닌 테이블스페이스에 둔 구체화된 뷰는 다시 만들면 기본 테이블스페이스에 생긴다. 다시 쓰는 설명은 모델이 읽어 둔 값이다.
 
 ## PostgreSQL TEXT 계획의 나무 다음 줄과 속성 이름 (2026-12-21, 결함 642)
 
@@ -2643,3 +2684,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   서버가 대신 한 말(TEXT 줄, 알림)을 붙임. TEXT 나무는 explain.c가 계획 대신 쓰는 줄 다음에서 시작(전: 빈 TEXT 결과는 계획 보기와 계획 파일
   저장의 NPE, Query 없는 XML은 말 없는 빈 계획, "NOTIFY" 줄은 노드가 되어 뒤 계획을 가림). PostgreSQL 17에서 앱의 계획 흐름으로 확인. 회귀
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 계열 연결의 예상 계획(계획 보기, 계획 그림, 계획 파일 저장), AI 도구의 실행 계획
+- 2026-12-21 "일반 모델 구체화된 뷰의 Modify"(결함 643, `chromite/defect-643-generic-matview-modify`): 일반 PostgreSQL 연결에서 구체화된 뷰의
+  Modify가 `DROP MATERIALIZED VIEW` 뒤에 DDL을 실행하고 설명을 다시 씀(메타 모델 훅 `isViewRecreatedOnChange`). 일반 PostgreSQL 모델의 구체화된 뷰
+  DDL이 인덱스 문장을 지님. 전용 모델의 Modify도 설명을 다시 씀(전: 일반 모델은 "already exists"로 실패, 전용 모델은 설명을 말없이 잃음).
+  PostgreSQL 17에서 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반·전용 PostgreSQL 연결의 구체화된 뷰 Modify, 일반 PostgreSQL
+  연결의 구체화된 뷰 DDL 탭, Generate SQL ▸ DDL, Agent가 읽는 DDL, 스키마 비교(구체화된 뷰의 인덱스 차이)
