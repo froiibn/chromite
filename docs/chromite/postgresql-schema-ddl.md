@@ -38,6 +38,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   깨졌고, 다른 본문은 앞뒤에 빈칸이 붙은 다른 본문이 되었다. KingbaseES 선언도 같은 꼴이었다.
 - 11 전 버전에서 프로시저를 지원한다고 하는 서버 형식(GaussDB, Redshift)에서 집계 함수와 윈도 함수의 종류가 Function이 되어, 집계 함수의
   `-- DROP`·`COMMENT ON`·`ALTER … OWNER TO`가 `FUNCTION`으로 나왔다.
+- 시퀀스 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)에 `AS 형식`이 없어 `AS integer`·`AS smallint` 시퀀스가 bigint로 만들어졌다. 증분과 START는
+  0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 써서, 내림차순 시퀀스가 오름차순으로, 음수 MINVALUE가 1로 만들어졌고 음수 MINVALUE에 START 0인
+  시퀀스는 "START value (0) cannot be less than MINVALUE (1)"로 실패했다. identity 열의 옵션(`GENERATED … AS IDENTITY(…)`)도 같았다.
 
 ## 구조
 
@@ -59,6 +62,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreProcedure.appendConfigurationInSQL` | 앱이 쓰는 선언(`generateFunctionDeclaration`)의 `SET` 절. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreProcedure.appendBodyInSQL`, `getBodyQuote` | 앱이 쓰는 선언의 `AS` 절: C 함수의 `probin`을 문자열 리터럴로, 본문(`prosrc`)을 그대로 본문에 없는 달러 인용(`$function$`, 프로시저 `$procedure$`) 안에. KingbaseES 선언(`KingbaseProcedure`)도 이 메서드를 쓴다 |
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
+| `ext.postgresql` | `PostgreSequence.getObjectDefinitionText`, `getSequenceBody` | 시퀀스 DDL: bigint가 아니면 `AS 형식`, 그다음 증분, MINVALUE·MAXVALUE(형식과 방향의 기본값이면 `NO …`), START, CACHE, CYCLE. identity 열의 옵션은 `AS` 없이 `getSequenceBody`만 쓴다. 형식은 `pg_sequences.data_type`(10부터)에서 읽어 속성 Data Type(읽기 전용)으로 보인다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL`. 읽지 못한 집계 함수의 주석과 뒤 구분자는 `PostgreProcedure.makeAggregateReadErrorComment`·`getDefinitionEnd` |
@@ -127,6 +131,13 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - **범위 형식 DDL.** pg_dump처럼 쓴다. 연산자 클래스와 콜레이션은 하위 형식의 기본과 다를 때만, 함수 이름과 콜레이션은 스키마를 붙여 쓴다(`pg_catalog."C"`,
   `pg_catalog.float8mi`). 다중 범위 형식은 범위가 만들 때 기본 이름을 정하지만 사용자가 바꿀 수 있으므로 늘 이름을 쓴다. 다중 범위 형식의 DDL 탭은
   전처럼 "DDL is not supported" 주석이다(범위가 만든다).
+- **시퀀스 DDL.** pg_dump처럼 쓴다. PostgreSQL 10부터 시퀀스에는 형식(`pg_sequence.seqtypid`: smallint, integer, bigint)이 있고 `AS`가 없으면
+  bigint가 된다. 그래서 bigint가 아니면 `AS 형식`을 쓴다(pg_dump도 bigint는 쓰지 않는다). 10 전 서버와 형식을 주지 않는 서버(CockroachDB)는 형식을
+  읽지 않으므로 쓰지 않는다. 서버는 MINVALUE·MAXVALUE·START를 주지 않으면 형식과 증분의 부호로 정한다(오름차순: 1과 형식의 최댓값, 내림차순:
+  형식의 최솟값과 -1, START는 오름차순이면 MINVALUE, 내림차순이면 MAXVALUE). 그래서 증분과 START는 늘 쓰고, MINVALUE·MAXVALUE는 그 기본값일 때만
+  `NO MINVALUE`·`NO MAXVALUE`로, 아니면 수로 쓴다. 기본값을 수로 쓰지 않는 까닭은 pg_dump와 같은 글이 되고 형식을 바꿔 써도(`AS`를 고쳐) 맞기
+  때문이다. identity 열의 옵션(`GENERATED … AS IDENTITY(…)`)은 같은 본문을 `AS` 없이 쓴다: identity 시퀀스의 형식은 열의 형식이다. 형식은 속성 Data
+  Type에 읽기 전용으로 보인다. `ALTER SEQUENCE … AS`는 형식의 기본값이던 MINVALUE·MAXVALUE를 함께 바꾸므로 Properties에서 고치게 하지 않았다.
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
   이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다. KingbaseES 집계 함수도
@@ -203,6 +214,7 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 형식은 `WINDOW`였다. PostgreSQL 11부터 윈도 함수 표시는 읽지 않았고(`proiswindow`만), 뷰의 Modify는 뷰의 트리거를 다시 만들었다. 선언의 본문은
 `AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며(KingbaseES 선언도), 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
 읽지 못한 집계 함수는 PostgreSQL·KingbaseES 모두 두 줄 주석에 오류 글을 그대로 넣고 `;`를 붙였다.
+시퀀스 DDL은 `AS 형식`을 쓰지 않았고, 증분·START는 0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 썼다.
 
 ## 변경 이력
 
@@ -225,3 +237,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   (결함 529, [table-list-ddl.md](table-list-ddl.md))
 - 2026-12-20 KingbaseES 선언의 본문도 PostgreSQL 선언의 `AS` 절(`appendBodyInSQL`)로 씀: `prosrc`를 그대로, C 함수는 `probin`을 먼저(결함 530)
 - 2026-12-20 KingbaseES 집계 함수 읽기 오류도 PostgreSQL의 한 줄 주석으로, 뒤 구분자 없이 씀(`makeAggregateReadErrorComment`, `getDefinitionEnd`)(결함 534)
+- 2026-12-20 시퀀스 DDL에 `AS 형식`(bigint가 아닐 때)을 쓰고 속성 Data Type으로 보임. 증분·START를 늘 쓰고, MINVALUE·MAXVALUE는 형식과 방향의
+  기본값일 때만 `NO …`로 씀(identity 열의 옵션도)(결함 561)

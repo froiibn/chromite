@@ -58,10 +58,15 @@ import java.util.Map;
  * serial 열이 소유한 시퀀스는 열이 serial로 읽힐 때만(이름이 {@code <테이블>_<열>_seq}, {@link PostgreAttribute}) 열의 것으로 본다.
  * 테이블 이름을 바꾼 뒤처럼 이름이 다르면 열은 {@code int4 DEFAULT nextval('<시퀀스>')}로 읽히고 다시 만들어도 시퀀스를 만들지 않으므로
  * 시퀀스가 따로 있어야 한다. 탐색기에는 그대로 보인다.
+ * DDL은 pg_dump처럼 쓴다. PostgreSQL 10부터 시퀀스에는 형식(smallint·integer·bigint)이 있고 `AS`가 없으면 bigint가 되므로 bigint가 아닐 때
+ * `AS`를 쓴다. 서버의 MINVALUE·MAXVALUE·START 기본값은 그 형식과 증분의 부호로 정해지므로, 증분과 START는 늘 쓰고 MINVALUE·MAXVALUE는
+ * 그 기본값일 때만 NO MINVALUE·NO MAXVALUE로 쓴다. identity 열의 옵션은 형식 없이 같은 본문({@link #getSequenceBody})을 쓴다.
  *
  * 변경 이력:
  * - 2026-12-06 identity·serial 열이 만드는 시퀀스에 그 열을 적음({@link #getIdentityOf}) (docs/chromite/schema-compare.md
  *   "Oracle IDENTITY와 PostgreSQL 소유 시퀀스")
+ * - 2026-12-20 DDL에 `AS 형식`을 쓰고 속성 Data Type으로 보임. 음수 증분·START와 형식의 기본값이 아닌 음수 MINVALUE·MAXVALUE를 씀
+ *   (docs/chromite/postgresql-schema-ddl.md, 결함 561)
  */
 public class PostgreSequence extends PostgreTableBase implements DBSSequence, DBPQualifiedObject
 {
@@ -73,6 +78,8 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
 
     public static class AdditionalInfo {
         private volatile boolean loaded = false;
+        @Nullable
+        private String dataType;
         private long startValue;
         private Long lastValue;
         private long minValue;
@@ -80,6 +87,15 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
         private long incrementBy;
         private long cacheValue;
         private boolean isCycled;
+
+        /**
+         * smallint, integer or bigint (pg_sequence.seqtypid, PostgreSQL 10+); null where the server does not give it.
+         */
+        @Nullable
+        @Property(viewable = true, order = 9)
+        public String getDataType() {
+            return dataType;
+        }
 
         @Property(viewable = true, editable = true, updatable = true, order = 10)
         public Long getLastValue() {
@@ -203,6 +219,7 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
                     dbSeqStat.setString(2, getName());
                     try (JDBCResultSet seqResults = dbSeqStat.executeQuery()) {
                         if (seqResults.next()) {
+                            additionalInfo.dataType = JDBCUtils.safeGetString(seqResults, "data_type");
                             additionalInfo.startValue = JDBCUtils.safeGetLong(seqResults, "start_value");
                             additionalInfo.lastValue = JDBCUtils.safeGetLongNullable(seqResults, "last_value");
                             additionalInfo.minValue = JDBCUtils.safeGetLong(seqResults, "min_value");
@@ -353,6 +370,12 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
             .append("-- DROP SEQUENCE ").append(DBUtils.getEntityScriptName(this, options)).append(";\n\n")
             .append("CREATE SEQUENCE ").append(DBUtils.getEntityScriptName(this, options));
 
+        // Without AS the sequence is made bigint; pg_dump also leaves out bigint
+        String dataType = getAdditionalInfo(monitor).getDataType();
+        if (dataType != null && !PostgreConstants.TYPE_BIGINT.equals(dataType)) {
+            addIndentation(sql, true);
+            sql.append("AS ").append(dataType);
+        }
         getSequenceBody(monitor, sql, true);
         sql.append(';');
 
@@ -372,7 +395,8 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     }
 
     /**
-     * Adds sequence body parts - only parameters - into the StringBuilder
+     * Adds sequence body parts - only parameters, without the data type - into the StringBuilder. The options of an
+     * identity column use it too; their sequence always has the column's type.
      *
      * @param monitor to read additional info about sequence
      * @param sql StringBuilder to append query parts
@@ -382,28 +406,33 @@ public class PostgreSequence extends PostgreTableBase implements DBSSequence, DB
     public void getSequenceBody(@NotNull DBRProgressMonitor monitor, @NotNull StringBuilder sql, boolean hasIndentation)
         throws DBCException {
         AdditionalInfo info = getAdditionalInfo(monitor);
-        if (info.getIncrementBy() > 0) {
+        // The server's defaults of MINVALUE, MAXVALUE and START follow the sign of the increment, so it is written
+        // whatever its sign; zero is only an unread value
+        if (info.getIncrementBy() != 0) {
             addIndentation(sql, hasIndentation);
             sql.append("INCREMENT BY ").append(info.getIncrementBy());
         }
-        if (info.getMinValue() >= 0) {
-            addIndentation(sql, hasIndentation);
-            sql.append("MINVALUE ").append(info.getMinValue());
-        } else {
-            addIndentation(sql, hasIndentation);
+        // Like pg_dump: NO MINVALUE / NO MAXVALUE only where the value is the default of the type and the direction
+        boolean ascending = info.getIncrementBy() >= 0;
+        String typeName = info.getDataType() == null ? null : PostgreConstants.DATA_TYPE_ALIASES.get(info.getDataType());
+        long typeMin = PostgreConstants.TYPE_INT2.equals(typeName) ? Short.MIN_VALUE
+            : PostgreConstants.TYPE_INT4.equals(typeName) ? Integer.MIN_VALUE : Long.MIN_VALUE;
+        long typeMax = PostgreConstants.TYPE_INT2.equals(typeName) ? Short.MAX_VALUE
+            : PostgreConstants.TYPE_INT4.equals(typeName) ? Integer.MAX_VALUE : Long.MAX_VALUE;
+        addIndentation(sql, hasIndentation);
+        if (info.getMinValue() == (ascending ? 1 : typeMin)) {
             sql.append("NO MINVALUE");
-        }
-        if (info.getMaxValue() > 0) {
-            addIndentation(sql, hasIndentation);
-            sql.append("MAXVALUE ").append(info.getMaxValue());
         } else {
-            addIndentation(sql, hasIndentation);
+            sql.append("MINVALUE ").append(info.getMinValue());
+        }
+        addIndentation(sql, hasIndentation);
+        if (info.getMaxValue() == (ascending ? typeMax : -1)) {
             sql.append("NO MAXVALUE");
+        } else {
+            sql.append("MAXVALUE ").append(info.getMaxValue());
         }
-        if (info.getStartValue() >= 0) {
-            addIndentation(sql, hasIndentation);
-            sql.append("START ").append(info.getStartValue());
-        }
+        addIndentation(sql, hasIndentation);
+        sql.append("START ").append(info.getStartValue());
         if (info.getCacheValue() > 0) {
             addIndentation(sql, hasIndentation);
             sql.append("CACHE ").append(info.getCacheValue());
