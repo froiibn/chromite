@@ -982,7 +982,7 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   - SQL 생성 ▸ CALL을 쿼리 창에서 값을 넣어 실행: 일반 모델의 일곱 루틴 모두 성공(고치기 전 다섯이 208). `p_out`의 OUTPUT 값과 반환 값이 전용
     드라이버의 CALL과 같다. 새로 고침 뒤, 연결을 끊었다 다시 이은 뒤에도 길이가 다시 나뉘지 않는다.
   - Execute Procedure…: 스칼라 함수는 고치기 전과 같이 `SELECT db.s.f(…)`로 실행된다. 프로시저는 고치기 전 `SELECT db.s.p(…)`(4121), 고친 뒤
-    `CALL db.s.p(…)`(102)로, 고치기 전에도 실패했다(아래 "남긴 것").
+    `CALL db.s.p(…)`(102)로, 고치기 전에도 실패했다(결함 566에서 고침, 아래 "일반 SQL Server 모델의 Execute Procedure").
   - 매개변수 길이를 읽는 다른 곳(데이터 전송, Schema Compare)은 없다. 자동완성·Execute Procedure의 인수 표·탐색기는 `getFullTypeName`을 쓴다.
 
 ## 일반 SQL Server 모델의 루틴 삭제 (2026-12-20, 결함 562)
@@ -1006,6 +1006,32 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
     새로 고친 뒤, 연결을 끊었다 다시 이은 뒤에도 같다. 전용 드라이버의 글은 고치기 전과 같다.
   - Execute Procedure…: 고치기 전과 같다(일반 모델의 프로시저 셋 102, 테이블 반환 함수 둘 4121, 스칼라 함수 둘 성공. 전용 드라이버는 일곱 모두 성공).
     ext.mssql만으로는 고칠 수 없다(아래 "남긴 것").
+
+## 일반 SQL Server 모델의 Execute Procedure (2026-12-20, 결함 566)
+
+결함 558·562에서 찾은 것(`chromite/defect-566-generic-mssql-execute-procedure`). 시험 환경은 결함 558과 같다(SQL Server 2022, 일반 공급자의 예전 MS
+드라이버 항목과 전용 드라이버, 프로시저 셋(OUTPUT 매개변수, 매개변수 없음 포함)·스칼라 함수 둘·인라인과 다중 문 테이블 반환 함수 하나씩).
+
+- 증상: 일반 공급자의 SQL Server 연결에서 Execute Procedure…가 프로시저를 `CALL db.s.p(…)`로 써서 102, 테이블 반환 함수를 `SELECT db.s.f(…)`로 써서
+  4121로 실패했다. 스칼라 함수만 실행됐다. 대화상자는 OUTPUT 값을 받을 수 없다고 알렸다.
+- 원인: model.admin `ProcedureCallScript`가 SQL Server 스크립트(`USE`, `EXEC @return_value = …`, OUTPUT 변수)를 전용 드라이버의
+  `SQLServerDataSource`에만 썼다. 일반 공급자의 연결(`SQLServerGenericDataSource`)은 "그 밖의 드라이버" 글(방언의 첫 실행 키워드 `CALL`, 호출문
+  대상이 아니면 `SELECT f(…)`)이 되었다. 그 방언은 모든 함수를 호출문 대상에서 빼므로(결함 558) 그 글은 스칼라 함수만 맞다.
+- 고친 것: `ProcedureCallScript.isSqlServer`가 전용 드라이버와, 메타 모델이 SQL Server인(`SQLServerMetaModel.isSqlServer`) 일반 공급자의 연결을
+  SQL Server 스크립트로 보낸다(`generate`, 대화상자의 OUTPUT 알림 `capturesOutputs`). 그 스크립트의 스칼라 함수 판단(`isScalarFunction`)은 일반 모델의
+  함수를 카탈로그에서 읽은 결과 종류(`NO_TABLE`)로 가리고, 전용 드라이버는 전과 같이 방언의 `isCallStatementTarget`이다. 이름은 루틴의
+  `getFullyQualifiedName`이라 일반 모델은 `db.s.p`, 전용 드라이버는 `s.p`다. 일반 공급자의 Sybase(같은 데이터 소스 클래스, SQL Server가 아닌 메타 모델)는
+  전과 같다: 스크립트의 `DECLARE @x int = 1`은 SQL Server(2008 이상)의 문법이고 Sybase 서버로 확인할 수 없었다. 다른 일반 드라이버(PostgreSQL 등)는
+  데이터 소스가 `SQLServerGenericDataSource`가 아니어서 닿지 않는다.
+- 확인(앱 안 시험 코드, Execute Procedure의 대화상자 뒤 경로 `ProcedureCallScript.generate` → `openCallScript` 실행):
+  - 일반 연결의 일곱 루틴이 고치기 전 다섯 실패(프로시저 셋 102, 테이블 반환 함수 둘 4121), 고친 뒤 모두 성공. `p_out`의 OUTPUT 값(`@y`, `@z`)이 결과
+    표로 보이고, 테이블 반환 함수는 행을, 스칼라 함수는 `Return Value`를 보인다. 대화상자의 OUTPUT 알림이 "보인다"로 바뀌었다.
+  - 일반 연결의 글은 루틴 이름의 DB 부분(`chr_566.`)만 빼면 전용 드라이버의 글과 같다. 전용 드라이버·전용 PostgreSQL·전용 MySQL·일반 공급자의
+    PostgreSQL 드라이버의 글은 고치기 전후 바이트까지 같고 모두 실행된다.
+  - 주 세션이 `master`인 일반 연결에서 다른 DB 루틴을 실행해도 주 세션은 `master`에 남는다(창이 자기 세션에서 돎). DB 노드를 새로 고친 뒤, 연결을
+    끊었다 다시 이은 뒤에도 같다.
+  - 일반 공급자의 예전 MS 드라이버 항목은 한 문장의 여러 결과를 읽지 않아(드라이버 설정 "Driver supports multiple results" 꺼짐) 첫 결과 표만 보인다
+    (`p_out`은 OUTPUT 값, `p_args`는 프로시저의 결과, `Return Value`는 보이지 않음). 그 설정을 켜면 전용 드라이버처럼 모든 결과가 보인다(아래 "남긴 것").
 
 ## 확인 (2026-11-07)
 
@@ -1044,16 +1070,9 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   넣는 서버의 방언이 그렇다고 알리면 이름 줄 다음에 배치 경계(`GO`)를 쓴다(Altibase도 같은 성질), (나) model: 그런 방언에서는 뷰의 이름 줄을
   쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
   Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
-- 일반 공급자 SQL Server의 Execute Procedure…(model.admin `ProcedureCallScript.generic`)는 `db.s.p(…)` 세 부분 이름을 `CALL` 또는 `SELECT`로 쓴다.
-  프로시저(102)와 테이블 반환 함수(4121)는 실행되지 않고, 스칼라 함수만 된다(결함 558에서 확인). ext.mssql의 방언 훅으로는 고칠 수 없다:
-  `generic`은 방언의 실행 키워드(`getExecuteKeywords`, SQL Server는 `CALL`이 처음)와 `isCallStatementTarget`만 묻고 이름 뒤에 늘 `(…)`를 붙이는데,
-  T-SQL은 괄호가 붙은 `EXEC db.s.p(…)`도 102로 거절하고, 테이블 반환 함수를 `SELECT * FROM`으로 쓰는 길이 없다. 전용 드라이버는 훅이 아니라
-  model.admin의 `dataSource instanceof SQLServerDataSource` 분기(`sqlServer`)로 SSMS 모양 글을 쓴다. 고치려면 model.admin에서 (1) `generate`와
-  `capturesOutputs`가 일반 공급자의 SQL Server(`SQLServerGenericDataSource`이고 메타 모델이 `SQLServerMetaModel.isSqlServer()`)도 `sqlServer`로
-  보내고, (2) `sqlServer`의 스칼라 함수 판단(`isCallStatementTarget`)에 일반 모델의 스칼라 함수(`SQLServerGenericProcedure`의
-  `getFunctionResultType() == NO_TABLE`)를 더한다. model.admin은 이미 ext.mssql과 ext.generic을 요구하므로 MANIFEST는 그대로다. 그렇게 고친
-  `sqlServer`가 쓸 글(`USE`, `EXEC @return_value = db.s.p @a = …, @y = @y OUTPUT`, `SELECT db.s.f(…) AS [Return Value]`, `SELECT * FROM db.s.f(…)`)을
-  일반 연결의 쿼리 창에서 실행하면 일곱 루틴 모두 성공하고 OUTPUT 값도 나온다(결함 562에서 확인).
+- 일반 공급자의 예전 MS 드라이버 항목(`mssql_jdbc_legacy`)에는 `supports-multiple-results` 드라이버 매개변수가 없다(jTDS 항목은 `true`). 그 연결의
+  쿼리 창은 한 배치의 첫 결과만 보여, Execute Procedure의 `Return Value`와 결과를 돌려주는 프로시저 뒤의 OUTPUT 값이 보이지 않는다. 드라이버 설정에서
+  켜면 모두 보인다(결함 566에서 확인). 기본값을 바꾸려면 ext.mssql `plugin.xml`의 그 항목에 매개변수를 더한다.
 - 일반 SQL Server 모델의 함수 반환 값(`@RETURN_VALUE`)은 매개변수 종류가 RESULTSET이다. `sp_sproc_columns`의 `COLUMN_TYPE`(5)이 ODBC 값이라
   JDBC 함수 열 번호로 읽으면 결과 열이 되기 때문이다(ext.generic). 다중 문 테이블 반환 함수의 결과 표(`@TABLE_RETURN_VALUE`)와 CLR 함수(`FS`·`FT`)는
   목록에 없다(고치기 전에도 없음, 결함 558에서 확인).
@@ -1134,3 +1153,7 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   DROP To가 함수를 `DROP FUNCTION`으로 씀(종류를 카탈로그에서 읽은 경우). "남긴 것"에서 함수 삭제를 지우고, Execute Procedure 항목에 ext.mssql로
   고칠 수 없는 까닭과 model.admin에 필요한 수정을 적음. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server·Sybase의 루틴
   Delete·Script as ▸ DROP To, 같은 관리자로 루틴을 지우는 Schema Compare 동기화 글, 일반 SQL Server 모델의 루틴 목록 읽기.
+- 2026-12-20 "일반 SQL Server 모델의 Execute Procedure"(결함 566, `chromite/defect-566-generic-mssql-execute-procedure`): 일반 공급자의 SQL Server도
+  SQL Server 스크립트(`EXEC`, OUTPUT 변수)로 부르고, 일반 모델의 스칼라 함수를 카탈로그의 결과 종류로 가림. "남긴 것"에서 Execute Procedure의 세 부분
+  이름을 지우고, 예전 MS 드라이버 항목의 여러 결과를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server의 Execute
+  Procedure…와 그 대화상자의 OUTPUT 알림, 전용 SQL Server 드라이버의 Execute Procedure…(글은 그대로임을 확인).
