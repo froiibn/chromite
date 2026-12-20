@@ -19,8 +19,10 @@ package com.seizia.chromite.ext.mssql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.ext.generic.model.GenericFunctionResultType;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
+import com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericProcedure;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
@@ -64,6 +66,9 @@ import java.util.*;
  * - 2026-12-20 Chromite: {@link #getColumnTypeModifiers}가 8000보다 긴 길이만 {@code (MAX)}로 쓰고, 일반 공급자의 SQL Server(2005 이상)도
  *   {@code (MAX)}를 씀. 일반 모델은 {@code nvarchar(max)}를 {@code nvarchar(8000)}으로 써 DDL이 2717로 실패했고, 두 모델 모두
  *   {@code varchar(8000)}·{@code varbinary(8000)}을 {@code (MAX)}로 썼다 (결함 551, docs/chromite/model-fixes.md "일반 SQL Server 모델의 열 길이와 정렬 규칙")
+ * - 2026-12-20 Chromite: {@link #generateStoredProcedureCall}이 일반 모델의 스칼라 함수를 {@code SELECT f(…)}로 부름(카탈로그의 종류). 일반 모델이
+ *   모든 루틴을 테이블 반환 함수로 읽어 {@code SELECT * FROM f(…)}(208 오류)였다 (결함 558, docs/chromite/model-fixes.md
+ *   "일반 SQL Server 모델의 루틴 종류와 매개변수")
  */
 public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPRuleProvider, SQLDialectDDLExtension, SQLDialectSchemaController {
 
@@ -355,7 +360,7 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
                 }
                 arguments.append(':').append(CommonUtils.escapeIdentifier(parameter.getName()));
             }
-            if (isCallStatementTarget(proc)) {
+            if (isScalarFunction(proc)) {
                 sql.append("SELECT\t").append(procName).append("(").append(arguments).append(") AS 'Return Value'\n");
             } else {
                 sql.append("SELECT\t* FROM ").append(procName).append("(").append(arguments).append(")\n");
@@ -400,6 +405,20 @@ public abstract class SQLServerDialectBase extends JDBCSQLDialect implements TPR
         // Each procedure's call is a batch of its own: the CALL of several procedures declares @return_value once per
         // procedure (error 134 when two declarations share a batch), and its USE starts the next batch as in SSMS
         sql.append("GO\n\n");
+    }
+
+    /**
+     * A scalar function is called in a SELECT list, a table-valued one in FROM. The generic model's function knows its kind
+     * from the catalog's object type ({@code SQLServerMetaModel}). Not {@link #isCallStatementTarget}: the generic
+     * model keeps scalar functions out of the call statements, which its Execute Procedure would write as {@code CALL}.
+     */
+    private static boolean isScalarFunction(@NotNull DBSProcedure procedure) {
+        if (procedure instanceof SQLServerProcedure serverProcedure) {
+            SQLServerObjectType type = serverProcedure.getObjectType();
+            return type == SQLServerObjectType.FN || type == SQLServerObjectType.FS;
+        }
+        return procedure instanceof SQLServerGenericProcedure genericProcedure
+            && genericProcedure.getFunctionResultType() == GenericFunctionResultType.NO_TABLE;
     }
 
     private static boolean isOutputVariable(@NotNull DBSProcedureParameter parameter) {

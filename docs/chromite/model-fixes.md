@@ -813,7 +813,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   멈춘다(`ColumnsReadException`, 전용 드라이버의 IDENTITY와 같은 방식). 뷰, Sybase, SQL Server 2000은 읽지 않는다.
 - 3번(루틴 매개변수의 사용자 정의 형식): 일반 모델의 루틴 DDL은 `sys.sql_modules`의 원본 글이라(결함 539) `@a sales.phone`처럼 쓴 그대로다.
   SQL 생성 ▸ CALL은 이 모델에서 형식을 쓰지 않는다(`SELECT * FROM [sales].[p_types](:_a, :_c)`). 매개변수에서 만드는 글이 없어 고치지 않았다.
-  매개변수 탭의 형식 이름은 `phone`처럼 이름만 보인다(아래 "남긴 것").
+  매개변수 탭의 형식 이름은 `phone`처럼 이름만 보였다(결함 558에서 고침, 아래 "일반 SQL Server 모델의 루틴 종류와 매개변수").
 - 확인(만든 글을 앱의 스크립트 파서로 빈 DB에 실행하고 카탈로그를 원본과 비교): 일반 모델의 DDL 탭 네 테이블·Generate SQL(테이블 여섯 개)·기본
   정렬 규칙이 다른 DB의 테이블이 고치기 전 실패 3·3·1(모두 2717), 고친 뒤 0·0·0이다. 고친 뒤 길이(`-1`, 8000)와 정렬 규칙은 원본과 같다.
   남은 차이는 `nchar(n)`이 `nchar`(길이 1)로 쓰이는 것 하나였다(결함 556에서 고침, 아래 "일반 SQL Server 모델의 nchar 길이"). 전용 드라이버의 DDL은 길이 8000인 열만 바뀌었고
@@ -889,8 +889,8 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 확인(앱 안 시험 코드, 만든 글을 앱의 스크립트 파서로 빈 DB에 실행하고 카탈로그를 원본과 비교): 고친 뒤 일반 모델의 nchar 열 세 개와 `nchar(5)`
   위의 별칭 형식 열이 STRING이고, DDL 탭과 Generate SQL이 `nchar(10)`·`nchar(1)`·`nchar(4000)`이다. 실행 오류 0, 카탈로그 차이 0(고치기 전에는
   nchar 열 두 개의 길이가 달랐다). 다른 줄과 전용 드라이버의 DDL은 고치기 전과 같다(제약 이름만 다시 만든 것이라 다름).
-- 일반 모델의 프로시저 매개변수 `nchar(8)`은 고치기 전 `nchar`, 고친 뒤 `nchar(16)`으로 보인다. `nvarchar(12)`가 `nvarchar(24)`로 보이는 것과
-  같은 원인이다(아래 "남긴 것").
+- 일반 모델의 프로시저 매개변수 `nchar(8)`은 고치기 전 `nchar`, 고친 뒤 `nchar(16)`으로 보였다. `nvarchar(12)`가 `nvarchar(24)`로 보이는 것과
+  같은 원인이다(결함 558에서 고침, 아래 "일반 SQL Server 모델의 루틴 종류와 매개변수").
 
 ## SQL Server 형식 목록에 없는 형식 (2026-12-20, 결함 556)
 
@@ -947,6 +947,44 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   속성이 서버 값과 같다. IDENTITY 열의 시스템 시퀀스 DDL 탭도 같은 절을 쓰고(테이블 DDL의 IDENTITY 절은 DBMS_METADATA 그대로), 스키마 DDL은 전처럼
   그 시퀀스를 따로 쓰지 않는다.
 
+## 일반 SQL Server 모델의 루틴 종류와 매개변수 (2026-12-20, 결함 558)
+
+결함 551·556에서 찾은 것(`chromite/defect-558-generic-mssql-param-lengths`). 시험 환경은 결함 547과 같다(SQL Server 2022, 일반 공급자의 예전 MS
+드라이버 항목과 전용 드라이버). 시험 DB에는 `nvarchar`·`nchar`·`varchar`·`varbinary`·`(max)`·별칭 형식(`sales.phone` varchar(20), `dbo.phone`
+char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 가진 프로시저 셋(OUTPUT 매개변수, 매개변수 없음 포함), 스칼라 함수 둘,
+인라인·다중 문 테이블 반환 함수 하나씩을 두었다.
+
+- 증상 1: 일반 모델이 모든 루틴을 함수(FUNCTION, 결과 TABLE)로 읽었다. 속성 탭의 종류가 FUNCTION이고, SQL 생성 ▸ CALL이 모든 루틴을
+  `SELECT * FROM [s].[x](…)`로 써서 프로시저와 스칼라 함수는 실행하면 208 오류였다.
+- 원인 1: 이 모델은 루틴을 JDBC `getFunctions` 다음 `getProcedures`로 읽는다(ext.generic `GenericMetaModel.loadProcedures`). SQL Server의
+  `sp_stored_procedures`는 두 메서드 모두의 원본이고, 모든 루틴의 `PROCEDURE_TYPE`이 2(SQL_PT_FUNCTION)다. mssql-jdbc는 `getFunctions`에서 이 값을
+  `functionReturnsTable`로 옮기므로 모든 루틴이 테이블 반환 함수가 되고, `getProcedures`는 이미 읽은 이름이라 건너뛴다. 이름 뒤 번호(`;1`, `;0`)도
+  CLR 프로시저(`PC`)가 `;0`이라 종류를 가를 수 없다.
+- 고친 것 1: SQL Server 2005 이상의 스키마는 루틴을 `sys.all_objects`·`sys.schemas`에서 종류와 함께 읽는다(`SQLServerMetaModel.loadRoutines`).
+  `P`·`PC`는 프로시저, `FN`은 스칼라 함수(NO_TABLE), `IF`·`TF`는 테이블 반환 함수다. 목록은 JDBC 목록과 같은 종류이고(`sys` 스키마의 시스템 루틴 포함),
+  고유 이름도 JDBC와 같게 `이름;1`(`P`)·`이름;0`으로 둔다. Sybase, SQL Server 2000, 스키마가 없는 컨테이너는 전과 같다.
+  SQL 생성 ▸ CALL(`SQLServerDialectBase.generateStoredProcedureCall`)은 프로시저를 `EXEC`로, 일반 모델의 스칼라 함수를 `SELECT f(…) AS 'Return Value'`로,
+  테이블 반환 함수를 `SELECT * FROM f(…)`로 쓴다. 스칼라 함수 판단에 `isCallStatementTarget`을 쓰지 않는다. 그 값을 일반 모델의 스칼라 함수에 참으로
+  하면 Execute Procedure…(model.admin `ProcedureCallScript`)가 지금 실행되는 `SELECT db.s.f(…)` 대신 102로 실패하는 `CALL db.s.f(…)`를 쓰기 때문이다.
+- 증상 2: 매개변수 탭·탐색기·CALL 글의 `nvarchar(12)`가 `nvarchar(24)`, `nchar(8)`이 `nchar(16)`, `nvarchar(4000)`이 `nvarchar(8000)`이었다.
+  사용자 정의 형식은 스키마 없이(`phone`) 보였고, CALL의 OUTPUT 변수 선언도 `DECLARE @z phone`이었다(`sales` 스키마의 형식이면 다른 형식 `dbo.phone`이 된다).
+- 원인 2: 매개변수는 JDBC `getProcedureColumns`(`sp_sproc_columns`)로 읽는다. 그 `LENGTH`는 바이트이고, `TYPE_NAME`은 형식 이름뿐이다.
+- 고친 것 2: `SQLServerGenericProcedure.getParameters`가 매개변수를 처음 돌려줄 때 한 번 메타 모델에 맡긴다(`SQLServerMetaModel.completeParameters`).
+  JDBC 형식이 `NCHAR`·`NVARCHAR`인 매개변수(그 위의 별칭 형식 포함)의 길이는 2로 나눈다. `(max)`(가장 큰 정수)는 그대로다. 시스템 형식이 아닌
+  매개변수가 있는 루틴만 `sys.parameters`에서 형식의 스키마를 읽어 형식 이름을 `스키마.형식`으로 둔다(테이블 열의 DDL과 같이 형식 이름은 읽은 그대로).
+  테이블 열(결함 547)은 형식 이름을 그대로 두고 DDL만 `스키마.형식`이지만, 매개변수는 화면(탭·탐색기)과 CALL의 변수 선언이 모두 그 이름을 쓰므로
+  이름 자체를 바꾼다. 전용 드라이버의 탐색기·CALL도 `sales.phone`이다.
+- 확인(앱 안 시험 코드):
+  - 종류: 일반 모델의 `sales`·`dbo` 루틴이 프로시저 셋·스칼라 함수 둘·테이블 반환 함수 둘로 전용 드라이버와 같고, 속성 탭의 종류가 PROCEDURE다.
+    `sys` 스키마는 고치기 전과 같은 1593개, 고유 이름까지 같다(프로시저 1457, 스칼라 함수 45, 테이블 반환 함수 91).
+  - 매개변수 탭: `nvarchar` 12, `nchar` 8, `nvarchar(4000)` 4000, `(max)` 2147483647, `sales.ncode`(nchar(5)) 5, 형식 `sales.phone`·`dbo.phone`·
+    `sales.ncode`·`sales.blob`. 고치기 전 24·16·8000·2147483647·10, `phone`·`phone`·`ncode`·`blob`.
+  - SQL 생성 ▸ CALL을 쿼리 창에서 값을 넣어 실행: 일반 모델의 일곱 루틴 모두 성공(고치기 전 다섯이 208). `p_out`의 OUTPUT 값과 반환 값이 전용
+    드라이버의 CALL과 같다. 새로 고침 뒤, 연결을 끊었다 다시 이은 뒤에도 길이가 다시 나뉘지 않는다.
+  - Execute Procedure…: 스칼라 함수는 고치기 전과 같이 `SELECT db.s.f(…)`로 실행된다. 프로시저는 고치기 전 `SELECT db.s.p(…)`(4121), 고친 뒤
+    `CALL db.s.p(…)`(102)로, 고치기 전에도 실패했다(아래 "남긴 것").
+  - 매개변수 길이를 읽는 다른 곳(데이터 전송, Schema Compare)은 없다. 자동완성·Execute Procedure의 인수 표·탐색기는 `getFullTypeName`을 쓴다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -978,16 +1016,23 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   다른 일반 드라이버의 `NCHAR` 열은 그대로다. 일반 SQL Server 모델의 `datetimeoffset`(-155)과 `sql_variant`(-150)도 UNKNOWN이다(DDL 글은 맞음).
 - `SQLServerDialectBase.getColumnTypeModifiers`는 `sql_variant`를 길이를 쓰는 문자열 형식에 넣고 있다. 지금은 두 모델 모두 그 열이 STRING이 아니라
   닿지 않지만, 닿으면 `sql_variant(8016)`처럼 실행되지 않는 글을 쓴다(결함 556에서 확인).
-- 일반 SQL Server 모델의 프로시저 매개변수 길이는 JDBC `getProcedureColumns`의 `LENGTH`(바이트)라 `nchar`·`nvarchar` 매개변수가 두 배 길이로
-  보인다(`nvarchar(12)` → `nvarchar(24)`). 전용 드라이버는 글자 수다(위 "후속 수정 3", 결함 556에서 확인).
 - SQL Server 뷰의 DDL 탭·View DDL·Generate SQL(두 모델)은 `CREATE VIEW` 앞에 이름 주석(`-- s556.v1 source`)을 같은 배치에 쓴다. SQL Server는 배치
   앞의 주석까지 모듈 정의로 저장하므로, 그 글을 실행하면 주석이 뷰 정의(`sys.sql_modules`)에 들어간다. 이름 주석은 model의
   `DBStructUtils.generateTableListDDL`이 쓰므로 ext.mssql만으로는 저장되는 정의에서 뺄 수 없다. 방법은 (가) model과 ext.mssql: 앞 주석을 정의에
   넣는 서버의 방언이 그렇다고 알리면 이름 줄 다음에 배치 경계(`GO`)를 쓴다(Altibase도 같은 성질), (나) model: 그런 방언에서는 뷰의 이름 줄을
   쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
   Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
-- 일반 SQL Server 모델은 프로시저도 함수(FUNCTION)로 읽는다. 매개변수 탭의 사용자 정의 형식은 스키마 없이(`phone`) 보이고, 전용 드라이버는
-  `sales.phone`으로 보인다(결함 551에서 확인).
+- 일반 공급자 SQL Server의 Execute Procedure…(model.admin `ProcedureCallScript.generic`)는 `db.s.p(…)` 세 부분 이름을 `CALL` 또는 `SELECT`로 쓴다.
+  프로시저(102 또는 4121)와 테이블 반환 함수(4121)는 실행되지 않고, 스칼라 함수만 된다. 고치려면 model.admin이 일반 공급자의 SQL Server에도
+  `EXEC`를 써야 한다(결함 558에서 확인, 고치기 전에도 같음).
+- 일반 SQL Server 모델의 루틴 삭제(`SQLServerGenericProcedureManager`)는 함수도 `DROP PROCEDURE`로 써서 3705로 실패한다. 이제 루틴 종류가 맞으므로
+  ext.mssql에서 `DROP FUNCTION`을 쓸 수 있다(결함 558에서 확인).
+- 일반 SQL Server 모델의 함수 반환 값(`@RETURN_VALUE`)은 매개변수 종류가 RESULTSET이다. `sp_sproc_columns`의 `COLUMN_TYPE`(5)이 ODBC 값이라
+  JDBC 함수 열 번호로 읽으면 결과 열이 되기 때문이다(ext.generic). 다중 문 테이블 반환 함수의 결과 표(`@TABLE_RETURN_VALUE`)와 CLR 함수(`FS`·`FT`)는
+  목록에 없다(고치기 전에도 없음, 결함 558에서 확인).
+- 전용 드라이버의 SQL 생성 ▸ CALL은 입력 매개변수 주석에 데이터 형식의 기본 길이를 쓴다(`nvarchar(12)` 매개변수가 `nvarchar(4000)`, `char(5)`가
+  `char(8000)`). 주석만 다르고 실행에는 영향이 없다. 전용 드라이버의 매개변수 길이는 형식 이름이 `nchar`·`nvarchar`일 때만 나누므로 `nchar` 위의
+  별칭 형식 매개변수는 바이트일 수 있다(코드만 확인, 결함 558).
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
 - Oracle 시퀀스 DDL은 `SHARD`를 쓰지 않는다(DBMS_METADATA 기본과 같음). 샤딩된 데이터베이스가 없어 확인하지 못했다(결함 557).
 - Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
@@ -1053,3 +1098,8 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   `SESSION`(서버에 열이 있을 때만), Properties에서 보고 바꿈(ALTER는 바뀐 절만). "남긴 것"에 `SHARD`와 Schema Compare. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Oracle 시퀀스의 DDL 탭·Generate SQL·스키마 DDL·Properties·Agent의 DDL 도구, Schema Compare의 새 Oracle 시퀀스, 옛 Oracle 서버의
   시퀀스 목록.
+- 2026-12-20 "일반 SQL Server 모델의 루틴 종류와 매개변수"(결함 558, `chromite/defect-558-generic-mssql-param-lengths`): 일반 모델이 루틴을 카탈로그의
+  종류로 읽고, 매개변수 길이를 글자 수로, 사용자 정의 형식을 `스키마.형식`으로 둠. SQL 생성 ▸ CALL이 일반 모델의 스칼라 함수를 `SELECT f(…)`로 씀.
+  "남긴 것"에서 매개변수 길이와 루틴 종류를 지우고, Execute Procedure의 세 부분 이름, 함수 삭제, 반환 값 종류, 전용 드라이버 CALL 주석을 더함.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server의 루틴 목록·속성·매개변수 탭·탐색기·SQL 생성 ▸ CALL·Execute
+  Procedure…·자동완성의 매개변수 형식·루틴 DDL과 스키마 DDL의 루틴, 두 SQL Server 모델의 SQL 생성 ▸ CALL.

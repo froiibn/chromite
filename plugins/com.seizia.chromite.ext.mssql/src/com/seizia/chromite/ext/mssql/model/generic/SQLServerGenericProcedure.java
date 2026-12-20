@@ -18,18 +18,36 @@
 package com.seizia.chromite.ext.mssql.model.generic;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericFunctionResultType;
 import com.seizia.chromite.ext.generic.model.GenericPackage;
 import com.seizia.chromite.ext.generic.model.GenericProcedure;
+import com.seizia.chromite.ext.generic.model.GenericProcedureParameter;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 
+import java.util.Collection;
+
 /**
-* SQL Server procedure
-*/
+ * SQL Server procedure of the generic model.
+ *
+ * 설계: JDBC 루틴 매개변수 메타데이터(sp_sproc_columns)는 nchar·nvarchar 길이를 바이트로, 사용자 정의 형식을 스키마 없이 준다. 매개변수를 처음
+ * 돌려줄 때 메타 모델이 한 번 고쳐 둔다({@link SQLServerMetaModel#completeParameters}): 길이는 전용 드라이버처럼 글자 수, 사용자 정의 형식은
+ * {@code 스키마.형식}이다. 고친 길이를 다시 고치지 않도록 한 번만 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 매개변수의 nchar·nvarchar 길이를 글자 수로, 사용자 정의 형식을 {@code 스키마.형식}으로 고침. 매개변수 탭과 탐색기가
+ *   {@code nvarchar(12)}를 {@code nvarchar(24)}로, {@code sales.phone}을 {@code phone}으로 보였고, SQL 생성 ▸ CALL의 OUTPUT 변수 선언도 그 형식이었다
+ *   (결함 558, docs/chromite/model-fixes.md "일반 SQL Server 모델의 루틴 종류와 매개변수")
+ */
 public class SQLServerGenericProcedure extends GenericProcedure {
+
+    // The parameters read through JDBC were completed with the catalog (completeParameters changes them in place)
+    private boolean parametersCompleted;
 
     public SQLServerGenericProcedure(GenericStructContainer container, String procedureName, String specificName, String description, DBSProcedureType procedureType, GenericFunctionResultType functionResultType) {
         super(container, procedureName, specificName, description, procedureType, functionResultType);
@@ -59,5 +77,17 @@ public class SQLServerGenericProcedure extends GenericProcedure {
     @Property(hidden = true)
     public GenericFunctionResultType getFunctionResultType() {
         return super.getFunctionResultType();
+    }
+
+    @Nullable
+    @Override
+    public synchronized Collection<GenericProcedureParameter> getParameters(@NotNull DBRProgressMonitor monitor) throws DBException {
+        Collection<GenericProcedureParameter> parameters = super.getParameters(monitor);
+        if (!parametersCompleted && parameters != null && getDataSource().getMetaModel() instanceof SQLServerMetaModel metaModel) {
+            // Once, also when the catalog read fails: a length already made a character count is not halved again
+            parametersCompleted = true;
+            metaModel.completeParameters(monitor, this, parameters);
+        }
+        return parameters;
     }
 }
