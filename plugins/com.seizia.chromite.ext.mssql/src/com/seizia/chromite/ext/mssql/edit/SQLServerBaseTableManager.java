@@ -56,6 +56,8 @@ import java.util.Map;
  *   docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 그때 {@code CREATE TABLE} 안에 선언한 기본 키·고유 키·외래 키의 설명도 씀({@link #getConstraintCommentStatements}).
  *   검사 제약 조건과 인덱스는 따로 선 문장이라 그 관리자가 문장 뒤에 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 열 선언이 이름을 붙인 기본값 제약 조건의 설명과, 키가 만드는 인덱스의 설명(인덱스의 것, 키 설명 다음)도 씀. 그 인덱스는
+ *   테이블 DDL에 {@code CREATE INDEX}가 없어 설명이 빠졌다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBase> extends SQLTableManager<OBJECT, SQLServerSchema> implements DBEObjectRenamer<OBJECT> {
 
@@ -126,12 +128,27 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
     }
 
     /**
-     * The statements of the descriptions of the keys and foreign keys the table DDL declares inside {@code CREATE TABLE}
-     * (the same options leave them out): they can only follow it. A list the table DDL could not read is a read error comment
-     * there already, so its descriptions are left out here.
+     * The statements of the descriptions of the constraints the table DDL declares inside {@code CREATE TABLE} (the same
+     * options leave them out): they can only follow it. The default constraints the column declarations name, then the keys
+     * and foreign keys. A key's index has a description of its own (class 7, apart from the key's class 1; the model shows
+     * them apart, the key's under keys and the index's under indexes): the table DDL writes no {@code CREATE INDEX} for it,
+     * so it follows the key's. A list the table DDL could not
+     * read is a read error comment there already, so its descriptions are left out here.
      */
     @NotNull
     private List<String> getConstraintCommentStatements(@NotNull DBRProgressMonitor monitor, @NotNull OBJECT table, @NotNull Map<String, Object> options) {
+        List<String> statements = new ArrayList<>();
+        try {
+            for (SQLServerTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+                // A default the DDL does not name gets another name where it runs: its description has nothing to name
+                if (!CommonUtils.isEmpty(column.getDefaultConstraintDescription()) && !DBUtils.isHiddenObject(column)
+                    && SQLServerTableColumnManager.isDefaultConstraintNamedInDDL(column, options)) {
+                    statements.add(getConstraintCommentStatement(table, column.getDefaultConstraintName(), column.getDefaultConstraintDescription()));
+                }
+            }
+        } catch (DBException e) {
+            log.debug("Can't read the columns of " + table.getName() + " for their default constraints' descriptions", e);
+        }
         List<DBSEntityConstraint> constraints = new ArrayList<>();
         try {
             if (!CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_UNIQUE_KEYS)) {
@@ -156,14 +173,36 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
         } catch (DBException e) {
             log.debug("Can't read the foreign keys of " + table.getName() + " for their descriptions", e);
         }
-        List<String> statements = new ArrayList<>();
         for (DBSEntityConstraint constraint : constraints) {
             if (!CommonUtils.isEmpty(constraint.getDescription())) {
-                statements.add(SQLServerUtils.getLevelCommentStatement(table.getDatabase(), constraint.getDescription(), false,
-                    "schema", table.getSchema().getName(), "table", table.getName(), "constraint", constraint.getName()));
+                statements.add(getConstraintCommentStatement(table, constraint.getName(), constraint.getDescription()));
+            }
+            if (constraint instanceof SQLServerTableUniqueKey key && key.getIndex() != null
+                && !CommonUtils.isEmpty(key.getIndex().getDescription()) && !isIndexInDDL(monitor, key.getIndex())) {
+                statements.add(key.getIndex().getDescriptionStatement());
             }
         }
         return statements;
+    }
+
+    /**
+     * Whether the table DDL writes the index itself, with its description after it (the index manager's): then it is not
+     * written again with its key.
+     */
+    private boolean isIndexInDDL(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableIndex index) {
+        try {
+            return isIncludeIndexInDDL(monitor, index);
+        } catch (DBException e) {
+            // The table DDL has a read error comment in that index's place and no CREATE INDEX
+            log.debug("Can't decide whether index " + index.getName() + " is in the table DDL", e);
+            return false;
+        }
+    }
+
+    @NotNull
+    private static String getConstraintCommentStatement(@NotNull SQLServerTableBase table, @NotNull String name, @NotNull String description) {
+        return SQLServerUtils.getLevelCommentStatement(table.getDatabase(), description, false,
+            "schema", table.getSchema().getName(), "table", table.getName(), "constraint", name);
     }
 
     @Override

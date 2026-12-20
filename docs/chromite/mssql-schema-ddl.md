@@ -23,7 +23,8 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerSynonym.getObjectDefinitionText` | 시노님의 DDL `CREATE SYNONYM 스키마.이름 FOR 대상;`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
 | `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
 | `ext.mssql` | `SQLServerUtils.getLevelCommentStatement`, `getCommentStatement`, `getTableCommentStatements`, `appendCommentBatch`, `appendCommentStatements` | 설명(`MS_Description`) 문장 `EXEC DB.sys.sp_addextendedproperty 'MS_Description', N'설명', 'schema', N's', '종류', N'이름'[, '종류', N'이름']`. 수준(종류와 이름의 쌍)은 개체마다 다르다(`getLevelCommentStatement`, 아래 "설명"). 테이블·뷰와 그 열의 문장 목록, 정의 뒤에 그 문장들을 한 배치로(`appendCommentBatch`) 또는 같은 배치에(`appendCommentStatements`) 붙이는 글. 테이블 관리자와 열 관리자의 설명 저장 문장도 같은 메서드로 쓴다(글은 같다) |
-| `ext.mssql` | `SQLServerBaseTableManager.addObjectExtraActions` | 테이블 DDL의 설명: 테이블·열, `CREATE TABLE` 안에 선언한 기본 키·고유 키·외래 키(아래 "설명") |
+| `ext.mssql` | `SQLServerBaseTableManager.addObjectExtraActions` | 테이블 DDL의 설명: 테이블·열, `CREATE TABLE` 안에 선언한 기본값 제약 조건·기본 키·고유 키(와 그 인덱스)·외래 키(아래 "설명") |
+| `ext.mssql` | `SQLServerTableColumnManager.isDefaultConstraintNamedInDDL` | 저장된 테이블 DDL의 열 선언에 기본값 제약 조건 이름(`CONSTRAINT 이름 DEFAULT …`)을 쓸지 |
 | `ext.mssql` | `SQLServerIndexManager`·`SQLServerCheckConstraintManager`·`SQLServerForeignKeyManager` | 따로 선 `CREATE INDEX`·`ALTER TABLE … ADD CONSTRAINT … CHECK`·`ALTER TABLE … ADD … FOREIGN KEY` 뒤의 설명 |
 | `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerTriggerBase`·`SQLServerSequence`·`SQLServerSynonym`·`SQLServerDataType`·`SQLServerTableIndex`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴(과 매개 변수)·트리거·시퀀스·시노님·형식(과 테이블 형식의 열)·인덱스·스키마 DDL의 설명 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
@@ -82,7 +83,8 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 | 개체 | 쓰는 곳 |
 |---|---|
 | 테이블과 열 | `CREATE TABLE` 바로 뒤(외래 키 앞), 같은 배치. 테이블 설명, 그다음 열 순서 |
-| 기본 키·고유 키, 테이블 DDL 안의 외래 키 | 테이블·열의 설명 다음, 같은 배치. `CREATE TABLE` 안에 선언하므로 그 뒤에만 쓸 수 있다. 수준 `'table', N't', 'constraint', N'키'` |
+| 기본값 제약 조건(`DEFAULT`) | 테이블·열의 설명 다음, 같은 배치. 수준 `'table', N't', 'constraint', N'DF'`. 열 선언이 이름을 붙인 제약 조건만(아래 "기본값 제약 조건의 이름") |
+| 기본 키·고유 키, 테이블 DDL 안의 외래 키 | 기본값 제약 조건의 설명 다음, 같은 배치. `CREATE TABLE` 안에 선언하므로 그 뒤에만 쓸 수 있다. 수준 `'table', N't', 'constraint', N'키'`. 키가 만든 인덱스의 설명은 그 키의 설명 바로 다음(아래 "키의 설명과 그 인덱스의 설명") |
 | 검사 제약 조건 | 그 `ALTER TABLE … WITH NOCHECK ADD CONSTRAINT … CHECK` 바로 뒤, 같은 배치 |
 | 따로 쓴 외래 키(스키마 DDL, 여러 테이블의 DDL) | 그 `ALTER TABLE … ADD … FOREIGN KEY` 바로 뒤, 같은 배치 |
 | 인덱스 | 그 `CREATE INDEX` 바로 뒤, 같은 배치. 수준 `'table'`(또는 `'view'`)`, N't', 'index', N'인덱스'`. 인덱스 DDL 탭도 같다 |
@@ -108,10 +110,22 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 - **설명은 목록과 함께 읽는다.** 개체 목록을 읽는 질의가 `sys.extended_properties`를 붙인다(트리거·키·검사 제약 조건·외래 키·시노님·DB 트리거는
   class 1, 매개 변수 class 2, 형식 class 6, 인덱스 class 7, 테이블 형식의 열 class 8). Properties의 Description에 보인다. 주석을 쓰는 스키마
   DDL은 모든 루틴의 매개 변수를 한 번에 읽는다(`ProcedureCache.loadChildren`). Babelfish의 확장 속성은 class 1만 있어 나머지는 비어 있다.
+  기본값 제약 조건의 설명(class 1, 제약 조건의 id)은 열 목록이 제약 조건 이름과 함께 읽는다(`SQLServerTableColumn.getDefaultConstraintDescription`).
+  기본값 제약 조건은 모델에 따로 된 개체가 없어 Properties에는 보이지 않고 DDL에만 쓴다.
+- **기본값 제약 조건의 이름.** 저장된 테이블의 DDL(`OPTION_DDL_SOURCE`)은 열 선언에 이름을 가진 기본값 제약 조건을 `qty int CONSTRAINT df_qty
+  DEFAULT 1 NOT NULL`처럼 쓴다(`SQLServerTableColumnManager.isDefaultConstraintNamedInDDL`). 전에는 이름 없이 `DEFAULT 1`만 써서 실행한 DB에서는
+  서버가 지은 이름(`DF__t__qty__…`)이 되었고, 설명을 붙일 이름이 없었다. 서버가 지은 이름(`sys.default_constraints.is_system_named`)은 쓰지 않는다:
+  실행한 DB에서 서버가 다른 이름을 짓는다. 그래서 그 제약 조건의 설명은 쓰지 않는다. `DDL_SOURCE`가 없는 글(Schema Compare가 읽는 정의 등)은 전처럼
+  기본값을 쓰지 않으므로 그 설명도 쓰지 않는다.
+- **키의 설명과 그 인덱스의 설명.** 기본 키·고유 키의 설명(제약 조건의 것, class 1)과 키가 만든 인덱스의 설명(인덱스의 것, class 7)은 서버에서
+  따로 둘 수 있는 두 확장 속성이고, 모델도 따로 보인다(키는 Unique Keys, 인덱스는 Indexes의 Description). 그래서 둘 다 쓴다. 그 인덱스는 테이블
+  DDL에 `CREATE INDEX`가 없으므로(`SQLServerTableManager.isIncludeIndexInDDL`) 인덱스 관리자가 쓰지 않고, 키의 설명 다음에 쓴다. 테이블 DDL이
+  인덱스를 따로 쓰는 경우(인덱스 관리자가 정의 뒤에 그 설명을 쓴다)에는 키와 함께 쓰지 않아 두 번 나오지 않는다. 키 설명이 없고 인덱스 설명만
+  있어도 쓴다.
 
 일반 SQL Server 모델(`model/generic`, 다른 드라이버 설정으로 연 SQL Server)은 트리거·시노님·인덱스·키·외래 키·형식·매개 변수의 설명을 읽지
-않는다(트리거·시노님은 `SQLServerMetaModel`이 설명을 null로 만든다). 그 모델의 DDL에도 그 설명이 없다. 기본 제약 조건(`DEFAULT`)의 설명은
-어느 모델도 읽지 않는다. Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
+않는다(트리거·시노님은 `SQLServerMetaModel`이 설명을 null로 만든다). 그 모델의 DDL에도 그 설명이 없다. 기본값 제약 조건(`DEFAULT`)의 설명도
+일반 모델은 읽지 않는다. Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
 
 ## 순서
 
@@ -160,6 +174,8 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 - 암호화한(`WITH ENCRYPTION`) 루틴·트리거와 CLR 루틴은 정의를 읽을 수 없어, 그 DDL 탭처럼 정의를 읽을 수 없다는 주석 한 줄만 나오고 만들어지지 않는다.
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
+- 인덱싱된 뷰의 인덱스(`CREATE UNIQUE CLUSTERED INDEX … ON 뷰`)는 뷰 DDL에도 스키마 DDL에도 없다. 그래서 그 설명도 없다(결함 589에서 확인, 고치지 않음).
+- 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 - 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
 
 ## upstream 대비 변경점
@@ -167,7 +183,7 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
 형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
 upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다. 트리거·매개 변수·형식·인덱스·키·
-외래 키·검사 제약 조건·시노님의 설명은 읽지도 않았다.
+외래 키·검사 제약 조건·시노님·기본값 제약 조건의 설명은 읽지도 않았고, 테이블 DDL은 기본값 제약 조건의 이름을 쓰지 않았다.
 
 ## 변경 이력
 
@@ -202,3 +218,11 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   오류 0, 설명이 원본과 같음. 주석을 끈 글에는 설명이 없음. 트리거·프로시저의 수정 글은 전과 같음. 회귀 테스트는 실행하지 않았다
 - 2026-12-20 뷰 앞의 이름 주석을 쓰지 않음: "순서" 6을 고치고 "이 순서로 풀리지 않는 것"에서 그 한계를 뺌(작업 586,
   [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버")
+- 2026-12-20 "설명": 기본값 제약 조건의 설명을 열 목록과 함께 읽고, 저장된 테이블의 DDL이 이름을 가진 기본값 제약 조건을 `CONSTRAINT 이름
+  DEFAULT …`로 써서 그 설명을 키 설명 앞에 씀. 키가 만든 인덱스의 설명(class 7)을 키의 설명 다음에 씀(그 인덱스는 테이블 DDL에 따로 없다).
+  `SQLServerDatabaseTrigger`의 클래스 Javadoc 이름을 고침(결함 589). 뷰의 열·계산 열의 설명은 이미 읽고 씀을 확인.
+  확인: SQL Server 2022, 연결 기본 DB `master`. 이름을 가진 기본값(설명 있음·없음, 따옴표 이름), 서버가 지은 이름의 기본값(설명 있음·없음),
+  키 설명과 인덱스 설명이 둘 다·하나만 있는 기본 키·고유 키, 필터가 있는 고유 인덱스, 계산 열, 인덱싱된 뷰. DDL 탭, View DDL,
+  Generate SQL ▸ DDL(Comments 켜고 끔 × Full DDL 켜고 끔), 여러 테이블, 스키마 DDL, 인덱스 DDL 탭, 새로 고친 뒤·다시 연결한 뒤. 스키마 DDL 글을
+  빈 DB에서 실행해 오류 0, 확장 속성이 원본과 같음(다른 것은 인덱싱된 뷰의 인덱스 설명과 서버가 지은 이름의 기본값 설명 둘). 주석을 끈 글에는
+  설명이 없음. 회귀 테스트는 실행하지 않았다

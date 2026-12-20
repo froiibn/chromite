@@ -94,6 +94,8 @@ import java.util.Set;
 * - 2026-12-20 트리거·인덱스·키·외래 키·시노님·매개변수 목록과 테이블 형식의 열이 설명(MS_Description)을 함께 읽음. 주석을 쓰는 스키마 DDL은
 *   루틴의 매개변수를 한 번에 읽는다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
 * - 2026-12-20 뷰 앞의 주석을 고침: 표 목록 길이 뷰 앞에 객체 이름 줄을 쓰지 않는다 (작업 586, docs/chromite/mssql-schema-ddl.md "순서")
+* - 2026-12-20 열 목록이 기본값 제약 조건의 설명(제약 조건의 MS_Description)과 시스템 이름 여부를 함께 읽음. 그 설명을 읽지 않아 DDL에도
+*   없었다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -818,11 +820,14 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             // A table type's column keeps its description as a type column (the type's id), not as a column of the type's object.
             // sys.table_types is not in Azure Synapse (SQLServerDatabase's type list leaves it out there too)
             boolean readTypeColumns = !owner.getDataSource().isSynapseDatabase();
-            sql.append(", dc.definition as default_definition,dc.name as default_constraint_name,")
+            // The default constraint's description is its own (the constraint's id), not the column's
+            sql.append(", dc.definition as default_definition,dc.name as default_constraint_name,dc.is_system_named as default_constraint_system_named,")
+                .append("epd.value as default_constraint_description,")
                 .append(readTypeColumns ? "COALESCE(ep.value, ept.value)" : "ep.value").append(" as description\nFROM ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_columns")).append(" c")
                 .append("\nJOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" t ON t.object_id=c.object_id")
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "default_constraints")).append(" dc ON dc.parent_object_id=t.object_id AND dc.parent_column_id=c.column_id")
+                .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" epd ON epd.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND epd.major_id=dc.object_id AND epd.minor_id=0 AND epd.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
                 .append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getExtendedPropsTableName(owner.getDatabase())).append(" ep ON ep.class=").append(SQLServerObjectClass.OBJECT_OR_COLUMN.getClassId()).append(" AND ep.major_id=t.object_id AND ep.minor_id=c.column_id AND ep.name='").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'");
             if (readTypeColumns) {
                 sql.append("\nLEFT OUTER JOIN ").append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "table_types")).append(" tt ON t.type='TT' AND tt.type_table_object_id=t.object_id")

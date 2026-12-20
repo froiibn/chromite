@@ -28,11 +28,12 @@ import com.seizia.chromite.model.struct.DBSObject;
 import java.sql.ResultSet;
 
 /**
- * SQLServerTableTrigger
+ * SQLServerDatabaseTrigger
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명 문장({@link #getDescriptionStatement}): 수준 0의 트리거, 스키마 없음 (결함 580,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 클래스 Javadoc이 이 클래스를 SQLServerTableTrigger라고 부르던 것을 고침 (결함 589)
  */
 public class SQLServerDatabaseTrigger extends SQLServerTriggerBase<SQLServerDatabase> {
 

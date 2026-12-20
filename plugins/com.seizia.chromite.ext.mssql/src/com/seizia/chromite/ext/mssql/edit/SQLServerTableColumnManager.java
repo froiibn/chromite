@@ -60,6 +60,9 @@ import java.util.Map;
  *   452로 실패했다 (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
  * - 2026-12-20 Chromite: 열 설명 문장을 {@code SQLServerUtils.getCommentStatement}로 만듦(글은 같음). 테이블 DDL의 설명도 그 문장을 쓴다
  *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 저장된 열의 DDL이 이름을 가진 기본값 제약 조건을 {@code CONSTRAINT 이름 DEFAULT …}로 씀({@link #isDefaultConstraintNamedInDDL}).
+ *   이름 없이 써서 실행한 DB에서는 서버가 지은 이름이 되었고, 제약 조건의 설명을 붙일 곳이 없었다 (결함 589,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -95,6 +98,9 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             }
         }
         if (!column.isPersisted() || ddlSource) {
+            if (ddlSource && isDefaultConstraintNamedInDDL(column, ((DBECommandWithOptions) command).getOptions())) {
+                sql.append(" CONSTRAINT ").append(DBUtils.getQuotedIdentifier(column.getDataSource(), column.getDefaultConstraintName())); //$NON-NLS-1$
+            }
             DefaultModifier.appendModifier(monitor, column, sql, command);
         }
     };
@@ -165,6 +171,17 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
             return true;
         }
         return !dataType.isUserType() && column.getTable().getDatabase().isCollatableType(dataType.getName());
+    }
+
+    /**
+     * Whether a saved column's DDL (a DDL source) names its default constraint, {@code CONSTRAINT name DEFAULT …}: the
+     * constraint keeps its name where the DDL runs, and its description can be added by that name. A name the server made up
+     * ({@code DF__…}) is left out: where the DDL runs, the server makes up another one.
+     */
+    static boolean isDefaultConstraintNamedInDDL(@NotNull SQLServerTableColumn column, @NotNull Map<String, Object> options) {
+        return column.isPersisted() && options.containsKey(DBPScriptObject.OPTION_DDL_SOURCE)
+            && column.getDefaultConstraintName() != null && !column.isDefaultConstraintSystemNamed()
+            && !CommonUtils.isEmpty(column.getDefaultValue());
     }
 
     private boolean isTableType(SQLServerTableColumn column) {
