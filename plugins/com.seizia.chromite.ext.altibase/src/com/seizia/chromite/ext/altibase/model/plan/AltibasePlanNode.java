@@ -35,6 +35,9 @@ import java.util.*;
  * 변경 이력:
  * - 2026-11-08 Chromite: 저장한 계획의 노드는 읽는 쪽이 넘긴 부모를 쓰고 스스로 자식으로 붙지 않음(자식이 두 번 들어갔다),
  *   parent_id를 담음 (evening #24의 같은 원인, docs/chromite/model-fixes.md "후속 수정 3")
+ * - 2026-12-21 계획 줄이 "("로 끝나면 연산 이름을 나누다 {@code ArrayIndexOutOfBoundsException}을 냄: 끝의 빈 조각도 남김. 위에 그 깊이의 노드가
+ *   없으면 {@code IllegalArgumentException} 대신 null을 돌려주어 계획 글을 읽는 쪽이 이유를 적은 오류를 냄
+ *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
  */
 public class AltibasePlanNode extends AbstractExecutionPlanNode  {
 
@@ -111,7 +114,8 @@ public class AltibasePlanNode extends AbstractExecutionPlanNode  {
     private void setOperation() {
         // e.g. SCAN ( PARTITION: " )
         if (plan.contains("(")) {
-            String[] splittedPlan = plan.trim().split("\\(");
+            // Keep the trailing empty part: a plan ending with "(" still has the options part
+            String[] splittedPlan = plan.trim().split("\\(", -1);
             operation = splittedPlan[0].trim();
             options = splittedPlan[1].replace(")", "").trim();
         } else {
@@ -244,15 +248,18 @@ public class AltibasePlanNode extends AbstractExecutionPlanNode  {
     }
 
     /**
-     * Return parent node
+     * Return the parent of the node at the depth among this node and its ancestors.
+     *
+     * @return null if no such node has the depth, or that node is a root node
      */
+    @Nullable
     public AltibasePlanNode getParentNodeAtDepth(int depth) {
         if (this.depth > depth) {
-            return this.parent.getParentNodeAtDepth(depth);
+            return this.parent == null ? null : this.parent.getParentNodeAtDepth(depth);
         } else if (this.depth == depth) {
             return this.parent;
         } else {
-            throw new IllegalArgumentException("Argument depth: " + depth + ", this.depth: " + this.depth);
+            return null;
         }
     }
 

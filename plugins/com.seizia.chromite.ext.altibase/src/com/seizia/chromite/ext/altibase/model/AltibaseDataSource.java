@@ -121,6 +121,9 @@ import java.util.WeakHashMap;
  *   docs/chromite/altibase.md "서버 확장")
  * - 2026-11-22 {@link #getSchemaExtensionChildren}: 감지된 확장이 스키마의 개체 목록에 더하는 객체, 스키마를 새로 고친 알림
  *   ({@link #schemaRefreshed})(앱 변경 #163, docs/chromite/altibase.md "서버 확장")
+ * - 2026-12-21 DBMS 출력 콜백을 등록하지 못한 오류를 메시지만이 아니라 예외와 함께 로그에 남김: 리플렉션 호출의 오류는 메시지가 없어
+ *   로그에 "null"만 남았다
+ *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
  */
 public class AltibaseDataSource extends GenericDataSource implements DBPObjectStatisticsCollector {
 
@@ -1081,7 +1084,7 @@ public class AltibaseDataSource extends GenericDataSource implements DBPObjectSt
                 callbackRegistered.put(context, enable);
 
             } catch (Exception e) {
-                log.error("Failed to register DBMS output message callback method: " + e.getMessage());
+                log.error("Failed to register DBMS output message callback method", e);
                 throw new DBCException(e, context);
             }
         }

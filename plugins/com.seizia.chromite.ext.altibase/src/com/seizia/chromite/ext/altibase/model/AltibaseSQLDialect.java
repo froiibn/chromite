@@ -97,6 +97,8 @@ import java.util.stream.Stream;
  *   (Oracle 방언과 같은 원인, docs/chromite/swing-query-commands.md "Oracle 스크립트 나누기 3")
  * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}를 켬. 서버가 {@code CREATE} 앞 주석까지 원본으로 두므로, 여러 개체 DDL이 뷰 앞에
  *   객체 이름 줄을 쓰지 않는다(작업 586, docs/chromite/altibase.md "뷰 DDL의 경고 줄")
+ * - 2026-12-21 {@code V$RESERVED_WORDS}를 읽지 못한 오류를 메시지만이 아니라 예외와 함께 디버그 로그에 남김
+ *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
  */
 public class AltibaseSQLDialect extends JDBCSQLDialect
             implements SQLDialectDDLExtension, SQLDialectSchemaController {
@@ -508,7 +510,7 @@ public class AltibaseSQLDialect extends JDBCSQLDialect
             }
             log.debug("No reserved words in V$RESERVED_WORDS, using the static Altibase keyword list");
         } catch (SQLException e) {
-            log.debug("Error reading V$RESERVED_WORDS, using the static Altibase keyword list: " + e.getMessage());
+            log.debug("Error reading V$RESERVED_WORDS, using the static Altibase keyword list", e);
         }
         return Arrays.asList(ALTIBASE_ONLY_KEYWORDS);
     }

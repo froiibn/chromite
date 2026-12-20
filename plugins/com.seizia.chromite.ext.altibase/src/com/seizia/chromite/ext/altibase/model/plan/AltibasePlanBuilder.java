@@ -20,10 +20,27 @@ package com.seizia.chromite.ext.altibase.model.plan;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.altibase.AltibaseConstants;
 import com.seizia.chromite.ext.altibase.model.AltibaseDataSource;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Plan nodes from the plan text the Altibase driver gives for a statement.
+ *
+ * 설계: 계획 글은 깊이 우선 순서이고 들여쓰기가 깊이다. 같은 깊이의 연속된 줄을 한 노드로 모으고, 깊이가 바뀔 때 모은 줄로 노드를 만든다.
+ * 계획 줄이 없는 글(빈 글, 구분선만 있는 글)과 들여쓰기로 나무를 만들 수 없는 글은 일부만 만든 나무 대신 이유를 적은 {@link DBException}으로
+ * 멈춘다. 계획 보기가 그 글을 보인다(다른 계획기처럼, 예: SQL Server의 "The server returned no execution plan").
+ *
+ * 변경 이력:
+ * - 2026-12-21 빈 글, null, 계획 줄이 없는 글, 첫 계획 줄이 들여쓰인 글이 NPE를, 위에 같은 깊이의 줄이 없는 곳으로 내어 쓴 글이
+ *   {@code IllegalArgumentException}을 내어 계획 보기에 "내부 오류"만 보였다. 줄을 모은 노드만 만들고, 계획이 없거나 나무를 만들 수 없으면
+ *   {@link DBException}을 던짐. 개발자용 {@code main}의 경고도 예외와 함께 남김(결함 632, docs/chromite/model-fixes.md
+ *   "Altibase 계열의 빈 계획 글과 들여쓰기")
+ */
 public class AltibasePlanBuilder {
 
     private static final Log log = Log.getLog(AltibasePlanBuilder.class);
@@ -32,12 +49,15 @@ public class AltibasePlanBuilder {
 
     /**
      * Return plans tree structure based on the result from Altibase.
+     *
+     * @throws DBException if the text has no plan line, or its indentation does not form a tree
      */
-    public static List<AltibasePlanNode> build(AltibaseDataSource dataSource, String planStr) throws IllegalStateException {
+    @NotNull
+    public static List<AltibasePlanNode> build(AltibaseDataSource dataSource, @Nullable String planStr) throws DBException {
         List<AltibasePlanNode> rootNodes = new ArrayList<>();
         AltibasePlanNode node = null;
 
-        String [] plans = planStr.split("\\n");
+        String [] plans = CommonUtils.notEmpty(planStr).split("\\n");
         int idIdx = 0;
         int lineIdx = 0;
         int depth;
@@ -81,8 +101,8 @@ public class AltibasePlanBuilder {
                 plan = plan.substring(1);
             }
 
-            // New node required
-            if (prevDepth != depth) {
+            // New node required, except before the first plan line: no lines were collected yet
+            if (prevDepth != depth && nodeStr != null) {
                 node = createNode(dataSource, rootNodes, prevDepth, node, idIdx++, nodeStr);
                 nodeStr = null;
             } 
@@ -97,14 +117,19 @@ public class AltibasePlanBuilder {
 
             prevDepth = depth;
         }
+        if (nodeStr == null) {
+            // Empty text, or only separator and blank lines: the driver gave no plan for the statement
+            throw new DBException("The server returned no execution plan");
+        }
         // last one
         node = createNode(dataSource, rootNodes, prevDepth, node, idIdx++, nodeStr);
 
         return rootNodes;
     }
 
+    @NotNull
     private static AltibasePlanNode createNode(AltibaseDataSource dataSource, List<AltibasePlanNode> rootNodes, 
-            int depth, AltibasePlanNode node, int idIdx, StringBuilder nodeStr) {
+            int depth, @Nullable AltibasePlanNode node, int idIdx, @NotNull StringBuilder nodeStr) throws DBException {
         AltibasePlanNode parentNode = null;
         AltibasePlanNode newNode = null;
 
@@ -123,8 +148,11 @@ public class AltibasePlanBuilder {
             } else {
                 parentNode = node.getParentNodeAtDepth(depth);
             }
-        } else { 
-            throw new IllegalStateException("Plan parsing error [depth: " + depth + "]: " + nodeStr );
+        }
+        // The first plan line is indented, or the lines go back to a depth that no line above them has
+        if (parentNode == null && depth != 0) {
+            throw new DBException("Can't read the execution plan: these lines are indented to depth " + depth
+                + ", but no plan line above them has that depth:\n" + nodeStr);
         }
 
         newNode = new AltibasePlanNode(dataSource, idIdx, depth, nodeStr.toString(), parentNode);
@@ -271,7 +299,7 @@ public class AltibasePlanBuilder {
                 log.debug(node.toString4Debug());
             }
         } catch (Exception e) {
-            log.warn(e.getMessage());
+            log.warn("Can't build the plan of the sample text", e);
         }
     }
 }
