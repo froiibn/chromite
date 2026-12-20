@@ -84,6 +84,10 @@ import java.util.stream.Collectors;
  * - 2026-12-20 동의어 캐시가 대상의 개체 형식을 개체 뷰와의 조인 대신 동의어마다 스칼라 부질의로 읽음. 메타데이터 세션의 옵티마이저
  *   값에서 조인은 동의어마다 대상 소유자의 개체를 모두 읽어 Public Synonyms가 몇 분 걸렸다. 읽는 행은 같다 (결함 577,
  *   docs/chromite/oracle-schema-ddl.md "동의어 목록 질의")
+ * - 2026-12-20 동의어 대상의 형식으로 동의어가 가리킬 수 있는 개체의 형식을 먼저 읽음. 가장 큰 형식은 패키지·형식의 본문(PACKAGE BODY,
+ *   TYPE BODY)이나 테이블과 이름이 같은 트리거여서, 형식 열이 본문을 보이고 대상 링크가 테이블 대신 트리거로 갔다.
+ *   {@link #getTypeBySynonym}은 TYPE만 받음. 시퀀스 캐시의 Javadoc을 그 클래스 위로 옮김 (결함 583, docs/chromite/oracle-schema-ddl.md
+ *   "동의어 목록 질의")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -383,7 +387,7 @@ public class OracleSchema extends OracleGlobalObject implements
     @Nullable
     private OracleDataType getTypeBySynonym(DBRProgressMonitor monitor, String name) throws DBException {
         final OracleSynonym synonym = synonymCache.getObject(monitor, this, name);
-        if (synonym != null && (synonym.getObjectType() == OracleObjectType.TYPE || synonym.getObjectType() == OracleObjectType.TYPE_BODY)) {
+        if (synonym != null && synonym.getObjectType() == OracleObjectType.TYPE) {
             Object object = synonym.getObject(monitor);
             if (object instanceof OracleDataType) {
                 return (OracleDataType)object;
@@ -1790,15 +1794,15 @@ public class OracleSchema extends OracleGlobalObject implements
     }
 
     /**
-     * Sequence cache implementation
-     */
-    /**
      * Whether the server has identity columns (ALL_TAB_IDENTITY_COLS, 12c and later).
      */
     private static boolean isIdentityViewAvailable(@NotNull DBRProgressMonitor monitor, @NotNull OracleDataSource dataSource) {
         return dataSource.isViewAvailable(monitor, OracleConstants.SCHEMA_SYS, "ALL_" + OracleConstants.VIEW_TAB_IDENTITY_COLS);
     }
 
+    /**
+     * Sequence cache implementation
+     */
     static class SequenceCache extends JDBCObjectCache<OracleSchema, OracleSequence> {
         @NotNull
         @Override
@@ -1944,9 +1948,20 @@ public class OracleSchema extends OracleGlobalObject implements
      * that view: the metadata session's optimizer values ({@link OracleDataSource#initializeContextState}: cost-based
      * transformations off, an old optimizer version) leave the join's name predicate out of the view, so every synonym
      * scanned all objects of its target owner (the PUBLIC schema's synonyms took many minutes). The subquery's predicates
-     * reach the view under any optimizer value, and its type is the largest one the join gave.
+     * reach the view under any optimizer value.
+     * <p>
+     * Objects of other namespaces may have the target's name: the body of a package or type, a trigger or an index named
+     * like its table. The subquery takes the type of an object a synonym can name ({@link #SYNONYM_TARGET_TYPES}) before
+     * those, so the target resolves to the package, type or table (the largest type would name the body or the trigger).
      */
     static class SynonymCache extends JDBCObjectLookupCache<OracleSchema, OracleSynonym> {
+        /**
+         * The object types {@code CREATE SYNONYM} names (Oracle SQL Language Reference). A materialized view's container
+         * table has its name and type {@code TABLE}, which is the larger of the two, as before.
+         */
+        private static final String SYNONYM_TARGET_TYPES = "'TABLE','VIEW','MATERIALIZED VIEW','SEQUENCE','PROCEDURE','FUNCTION','PACKAGE'," +
+            "'TYPE','OPERATOR','JAVA CLASS','SYNONYM'";
+
         @NotNull
         @Override
         public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner, @Nullable OracleSynonym object, @Nullable String objectName) throws SQLException
@@ -1960,7 +1975,9 @@ public class OracleSchema extends OracleGlobalObject implements
             StringBuilder sql = new StringBuilder();
             sql.append("SELECT OWNER, SYNONYM_NAME, MAX(TABLE_OWNER) as TABLE_OWNER, MAX(TABLE_NAME) as TABLE_NAME, MAX(DB_LINK) as DB_LINK, MAX(OBJECT_TYPE) as OBJECT_TYPE FROM (\n")
                 .append("SELECT S.OWNER, S.SYNONYM_NAME, S.TABLE_OWNER, S.TABLE_NAME, S.DB_LINK,\n")
-                .append("(SELECT MAX(O.OBJECT_TYPE) FROM ")
+                // The largest type among the objects a synonym can name, else among the others (KEEP ... LAST: the highest rank)
+                .append("(SELECT MAX(O.OBJECT_TYPE) KEEP (DENSE_RANK LAST ORDER BY CASE WHEN O.OBJECT_TYPE IN (")
+                .append(SYNONYM_TARGET_TYPES).append(") THEN 1 ELSE 0 END) FROM ")
                 .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "OBJECTS"))
                 .append(" O WHERE O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL")
                 .append(synonymTypeFilter).append(") OBJECT_TYPE\n")
