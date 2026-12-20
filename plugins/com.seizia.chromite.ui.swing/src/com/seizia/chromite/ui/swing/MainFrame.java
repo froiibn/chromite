@@ -449,6 +449,8 @@ import java.util.stream.Collectors;
  *   docs/chromite/swing-sql-editor-session-ui.md "함께 쓰는 주 세션의 마지막 창이 떠날 때")
  * - 2026-12-20 도구 문서가 {@link ToolDocument#TAB_PROPERTY}를 알리면 탭의 제목·도구 설명·아이콘을 다시 읽음({@link #updateToolDocumentTab},
  *   결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
+ * - 2026-12-20 테이블 디자이너 탭의 아이콘도 {@link #designerChanged}에서 다시 읽음(테이블 노드의 아이콘, 고정한 탭은 핀을 그대로): 디자이너가
+ *   노드의 갱신 사건마다 알림 (결함 584, docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
  */
 final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplorerPanel.QueryWindows, TableDesignerPanel.Host, QueryLibraryPanel.Host,
     QueryWindowRecovery.Host, DocumentTabMenu.Host, QueryWindowFrame.Host {
@@ -1868,7 +1870,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
             return;
         }
         designer.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
-        documentTabs.addTab(designer.getTitle(), UiIcons.get("table"), designer); //$NON-NLS-1$
+        documentTabs.addTab(designer.getTitle(), designer.getIcon(), designer);
         int index = documentTabs.indexOfComponent(designer);
         documentTabs.setToolTipTextAt(index, designer.getToolTip());
         documentTabs.setSelectedIndex(index);
@@ -1880,6 +1882,7 @@ final class MainFrame extends JFrame implements SqlEditorPanel.Host, ObjectExplo
         if (index >= 0) {
             documentTabs.setTitleAt(index, designer.getTitle());
             documentTabs.setToolTipTextAt(index, designer.getToolTip());
+            documentTabs.setIconAt(index, DocumentTabMenu.getTabIcon(designer, designer.getIcon()));
         }
         // Modified or saved: Save All
         saveAllAction.setEnabled(hasModifiedDocuments());

@@ -28,6 +28,9 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
+import com.seizia.chromite.model.navigator.DBNDatabaseNode;
+import com.seizia.chromite.model.navigator.DBNEvent;
+import com.seizia.chromite.model.navigator.INavigatorListener;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithReturn;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -70,6 +73,10 @@ import java.util.Set;
  *     편집 한 번마다 명령을 만든 뒤 모든 표의 값을 다시 읽는다: 한 편집이 다른 칸을 바꿀 수 있고(PK → NOT NULL),
  *     값은 모델 캐시에서 읽으므로 DB를 다시 읽지 않는다. 표의 선택은 객체로 기억해 다시 고른다.</li>
  *     <li>저장 뒤 세션이 탐색기 노드를 새로 읽고(모델 이벤트), Object Explorer가 그 이벤트로 트리를 갱신한다.</li>
+ *     <li>테이블 노드나 위 노드(스키마, 데이터베이스, 연결)의 갱신 사건마다 탭(제목·도구 설명·아이콘)을 다시 읽고 모델을 따른다({@link #followModel}).
+ *     다른 곳에서 이름을 바꾸면 모델의 같은 객체가 새 이름이 되므로 탭과 이름 칸이 그 이름을 보인다. 변경이 없으면 표를 다시 읽고, 노드가 새 객체를
+ *     가지면(폴더·스키마 새로 고침) 그 객체를 받는다. 변경이 있으면 그대로 두고, 저장이 테이블이 아직 모델의 객체인지 먼저 본다
+ *     ({@link TableDesignSession#checkSaveTarget}): 옛 객체의 옛 이름으로 다른 테이블을 바꾸지 않게.</li>
  *     <li>탭을 닫을 때 저장하지 않은 변경이 있으면 Save / Don't Save / Cancel을 묻고, Don't Save면 명령을 되돌린다
  *     (저장하지 않은 새 테이블은 모델에서 사라진다).</li>
  * </ul>
@@ -97,6 +104,10 @@ import java.util.Set;
  *   docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
  * - 2026-12-15 추가 단추를 표를 다시 읽을 때마다 다시 정함: 저장한 새 테이블은 저장된 테이블이 되어, ALTER TABLE이 없는 DB에서는 키·외래 키
  *   추가가 꺼지고 "새 테이블에서만"을 알림(앱 변경 395, P07, docs/chromite/swing-table-designer.md)
+ * - 2026-12-20 테이블 노드의 갱신 사건을 따름({@link #navigatorNodeChanged}, {@link #followModel}): 다른 곳에서(Object Explorer F2) 이름을
+ *   바꾸면 탭과 이름 칸이 옛 이름으로 남았고, 이름 칸의 옛 이름은 칸을 떠날 때 이름 바꾸기로 나갈 수 있었다. 탭 아이콘은 노드의 아이콘
+ *   ({@link #getIcon}). 저장 전에 테이블이 아직 모델의 객체인지 봄({@link #checkSaveTarget}) (결함 584,
+ *   docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -111,7 +122,7 @@ final class TableDesignerPanel extends JPanel {
      */
     interface Host {
         /**
-         * Title or dirty state changed.
+         * Title, tool tip, icon or dirty state changed (also after an update of the table's node).
          */
         void designerChanged(@NotNull TableDesignerPanel designer);
 
@@ -139,6 +150,19 @@ final class TableDesignerPanel extends JPanel {
     @Nullable
     private Snapshot snapshot;
     private boolean disposed;
+    private final INavigatorListener navigatorListener = this::navigatorNodeChanged;
+    /**
+     * The table's node in Object Explorer, looked up after each read of the grids (a saved new table gets one); null while
+     * the model has none (a table outside the tree's filter). It keeps the node when the node took a new object.
+     */
+    @Nullable
+    private DBNDatabaseNode node;
+    /**
+     * The table name the grids were read with ({@link #apply}).
+     */
+    @Nullable
+    private String shownName;
+    private boolean followPending;
 
     /**
      * Everything the grids show, read in a background task.
@@ -208,6 +232,7 @@ final class TableDesignerPanel extends JPanel {
         add(createHeader(), BorderLayout.NORTH);
         add(sectionTabs, BorderLayout.CENTER);
         apply(snapshot);
+        DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
     }
 
     /**
@@ -326,6 +351,15 @@ final class TableDesignerPanel extends JPanel {
         return session.isNewTable() ? NLS.bind(ToolsMessages.designer_tab_tooltip_new, name, connection) : name + " - " + connection; //$NON-NLS-1$
     }
 
+    /**
+     * Tab icon: the table node's icon, as Object Explorer draws it; the table icon while there is no node.
+     */
+    @NotNull
+    Icon getIcon() {
+        DBNDatabaseNode tableNode = node;
+        return tableNode != null && !tableNode.isDisposed() ? NodeIcons.getNodeIcon(tableNode, false) : UiIcons.get("table"); //$NON-NLS-1$
+    }
+
     //////////////////////////////////////////////////////////
     // Reading
 
@@ -396,6 +430,11 @@ final class TableDesignerPanel extends JPanel {
 
     private void apply(@NotNull Snapshot newSnapshot) {
         snapshot = newSnapshot;
+        DBNDatabaseNode tableNode = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(session.getTable());
+        if (tableNode != null) {
+            node = tableNode;
+        }
+        shownName = session.getTable().getName();
         for (Map.Entry<TableDesignSession.Section, SectionView> entry : views.entrySet()) {
             SectionData data = newSnapshot.sections().get(entry.getKey());
             entry.getValue().setContent(data, newSnapshot.editedObjects());
@@ -463,6 +502,62 @@ final class TableDesignerPanel extends JPanel {
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_title, NLS.bind(ToolsMessages.designer_error_read, session.getTable().getName()), e);
         }
+    }
+
+    /**
+     * A navigator event (EDT): an update of the table's node or of a node above it (a rename of the table, its schema,
+     * database or connection; a refresh; the connection's state) shows the tab again, and the designer follows the model
+     * after the event ({@link #followModel}).
+     */
+    private void navigatorNodeChanged(@NotNull DBNEvent event) {
+        DBNDatabaseNode tableNode = node;
+        if (disposed || tableNode == null || tableNode.isDisposed() || event.getAction() != DBNEvent.Action.UPDATE
+            || event.getNode() != tableNode && !tableNode.isChildOf(event.getNode())) {
+            return;
+        }
+        host.designerChanged(this);
+        if (!followPending) {
+            followPending = true;
+            // A read of the grids may open a progress dialog: not inside the model's event loop
+            SwingUtilities.invokeLater(this::followModel);
+        }
+    }
+
+    /**
+     * Follows the model after an update of the table's node. The name field shows the model's name unless the user is
+     * typing in it: a stale name there would go out as a rename when the field loses the focus. Without pending changes
+     * the grids are read again when the name changed or the node holds a new object (a refresh of the table's folder or
+     * schema read one), which the designer takes. Pending changes, and a cell being edited, stay as they are: a save first
+     * checks that the table is still the model's object ({@link TableDesignSession#checkSaveTarget}).
+     */
+    private void followModel() {
+        followPending = false;
+        DBNDatabaseNode tableNode = node;
+        if (disposed || tableNode == null || tableNode.isDisposed()) {
+            return;
+        }
+        if (!nameField.isFocusOwner()) {
+            nameField.setText(session.getTable().getName());
+        }
+        if (isDirty() || session.isDirty() || isEditingCell()) {
+            return;
+        }
+        boolean replaced = tableNode.getObject() instanceof DBSEntity object && object != session.getTable();
+        if (replaced) {
+            session.followObject((DBSEntity) tableNode.getObject());
+        }
+        if (replaced || !session.getTable().getName().equals(shownName)) {
+            reload();
+        }
+    }
+
+    /**
+     * True while a cell of the designer's grids is being edited (its value is not committed yet).
+     */
+    private boolean isEditingCell() {
+        Component focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+        JTable table = focused instanceof JTable focusedTable ? focusedTable : (JTable) SwingUtilities.getAncestorOfClass(JTable.class, focused);
+        return table != null && table.isEditing() && SwingUtilities.isDescendingFrom(table, this);
     }
 
     //////////////////////////////////////////////////////////
@@ -634,7 +729,7 @@ final class TableDesignerPanel extends JPanel {
         if (nameField.isFocusOwner()) {
             renameTable();
         }
-        if (!checkTtl(ToolsMessages.designer_save)) {
+        if (!checkTtl(ToolsMessages.designer_save) || !checkSaveTarget()) {
             return false;
         }
         String script = generateScript(ToolsMessages.designer_save);
@@ -691,6 +786,25 @@ final class TableDesignerPanel extends JPanel {
         return false;
     }
 
+    /**
+     * Refuses the save, before its script, when the table is no longer the model's object
+     * ({@link TableDesignSession#checkSaveTarget}). The pending changes stay.
+     */
+    private boolean checkSaveTarget() {
+        try {
+            ProgressDialog.runTask(ToolsMessages.designer_save, monitor -> {
+                session.checkSaveTarget(monitor);
+                return null;
+            });
+            return true;
+        } catch (DBInterruptedException e) {
+            return false;
+        } catch (DBException e) {
+            DBWorkbench.getPlatformUI().showError(ToolsMessages.designer_save, NLS.bind(ToolsMessages.designer_error_save, session.getTable().getName()), e);
+            return false;
+        }
+    }
+
     private void revert() {
         if (!isDirty() || JOptionPane.showConfirmDialog(this, NLS.bind(ToolsMessages.designer_confirm_revert, session.getTable().getName()),
             ToolsMessages.designer_revert, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
@@ -719,13 +833,15 @@ final class TableDesignerPanel extends JPanel {
     }
 
     /**
-     * The tab closed: pending changes are discarded so that the model does not keep them (a new table disappears).
+     * The tab closed: pending changes are discarded so that the model does not keep them (a new table disappears), and the
+     * navigator events are no longer followed.
      */
     void dispose() {
         if (disposed) {
             return;
         }
         disposed = true;
+        DBWorkbench.getPlatform().getNavigatorModel().removeListener(navigatorListener);
         if (session.isDirty()) {
             try {
                 ProgressDialog.runTask(ToolsMessages.designer_progress_discard, monitor -> {
