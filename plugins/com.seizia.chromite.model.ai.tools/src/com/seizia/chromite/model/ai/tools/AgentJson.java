@@ -56,6 +56,10 @@ import java.util.Map;
  *     <li>결과 크기는 쓰일 JSON 글 그대로 센다: 행, 행 사이의 쉼표, 표의 다른 멤버, 한 쪽이면 쪽의 멤버(offset, nextOffset, 서버 메시지,
  *     도구의 멤버)까지. 한도를 넘으면 그 행에서 멈추고 {@code truncated.bytes}를 켠다. 한 쪽은 넘으면 끝 행을 빼고 {@code rowCount}·
  *     {@code nextOffset}을 남긴 행에 맞춘다({@link Rows#page}). 그래서 한 쪽은 실행기의 자르기에 닿지 않는다.</li>
+ *     <li>첫 행은 혼자 한도를 넘어도 빼지 않는다. 글 값을 칸 한도처럼 앞부분 + {@code "..."}로 줄여 들어가는 가장 긴 길이를 찾고,
+ *     {@code truncated.cells}에 세고 {@code note}로 알린다({@link Rows#write}). 빼면 행 없는 쪽의 {@code nextOffset}이 제 {@code offset}이라
+ *     모델이 같은 쪽을 끝없이 다시 불렀다. 행을 통째로 건너뛰는 것보다 값의 앞부분을 주는 편이 모델이 다음에 할 일(열을 줄이기)을 알기 쉽다.
+ *     글이 아닌 값만으로 넘는 행(긴 수 배열)은 그대로 쓰고, 실행기가 자르고 {@code cut}에 적는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -65,6 +69,9 @@ import java.util.Map;
  * - 2026-12-21 크기 한도를 쓰일 글 그대로 잼(쉼표, 표와 쪽의 멤버), 한 쪽은 넘으면 끝 행을 빼고 {@code rowCount}·{@code nextOffset}을 맞춤,
  *   {@code truncated.cells}는 남긴 행만 셈. 전에는 행 길이만 더해 쪽이 1 MB를 넘었고, 실행기가 끝 행을 빼거나 마지막 값을 잘라도
  *   {@code nextOffset}이 그 행을 지나가서 다음 쪽이 그 행을 건너뛰었다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
+ * - 2026-12-21 혼자 크기 한도를 넘는 첫 행을 빼지 않고 글을 줄여 씀({@link Rows#write}). 전에는 그 행에서 쪽이 0행, {@code hasMore} true,
+ *   {@code nextOffset} = {@code offset}이 되어 쪽 넘기기가 멈췄고, 쪽 없는 표는 그 행을 돌려줄 길이 없었다
+ *   (결함 652, docs/chromite/ai-agent.md "한도보다 큰 행 하나")
  */
 public final class AgentJson {
 
@@ -84,7 +91,8 @@ public final class AgentJson {
 
     /**
      * Reads a result set into {@code {columns, rows, rowCount, hasMore, truncated}}: rows up to the row limit and while the
-     * table as it will be written stays within the size limit.
+     * table as it will be written stays within the size limit, and the first row always (its texts shortened when it alone is
+     * over the limit, {@code note} then says so).
      *
      * @param objects rows as objects (true) or arrays (false)
      */
@@ -125,7 +133,7 @@ public final class AgentJson {
                 columns.add(column);
             }
         }
-        Rows rows = new Rows(columns, limits.maxBytes());
+        Rows rows = new Rows(columns, limits.maxBytes(), limits.maxCellChars());
         while (rs.next()) {
             if (rows.size() >= limits.maxRows()) {
                 rows.hasMore = true;
@@ -133,11 +141,13 @@ public final class AgentJson {
             }
             JsonElement row;
             int cutCells = 0;
+            boolean[] cellCuts = new boolean[count];
             if (objects) {
                 JsonObject object = new JsonObject();
                 for (int i = 0; i < count; i++) {
                     Value value = readValue(rs, i + 1, types[i], limits.maxCellChars());
                     cutCells += value.cut ? 1 : 0;
+                    cellCuts[i] = value.cut;
                     // Duplicate labels (two "name" columns) would overwrite each other
                     String key = object.has(names[i]) ? names[i] + "_" + (i + 1) : names[i];
                     object.add(key, value.json);
@@ -148,17 +158,20 @@ public final class AgentJson {
                 for (int i = 0; i < count; i++) {
                     Value value = readValue(rs, i + 1, types[i], limits.maxCellChars());
                     cutCells += value.cut ? 1 : 0;
+                    cellCuts[i] = value.cut;
                     array.add(value.json);
                 }
                 row = array;
             }
             int length = GSON.toJson(row).length();
-            if (rows.boundWith(length, cutCells) > limits.maxBytes()) {
+            // The first row stays even alone over the limit: it is written with its texts shortened (Rows#write), so that a
+            // page always returns a row and the next page starts after it
+            if (rows.size() > 0 && rows.boundWith(length, cutCells) > limits.maxBytes()) {
                 rows.bytesCut = true;
                 rows.hasMore = true;
                 break;
             }
-            rows.add(row, length, cutCells);
+            rows.add(row, length, cutCells, cellCuts);
         }
         return rows;
     }
@@ -172,29 +185,40 @@ public final class AgentJson {
      * too. Counting the rows alone let a page over the size limit through, and the executor then cut it
      * ({@code AIToolExecutor.fit}): it left out the last rows (or cut the last value) while {@code rowCount} and
      * {@code nextOffset} still counted them, so the next page skipped them.
+     * <p>
+     * A table or page keeps its first row even when that row alone is over the size limit, with its texts shortened
+     * ({@link #write}). Left out, it made a page of no rows whose {@code nextOffset} was its own offset: a model following
+     * {@code nextOffset} asked for the same page again and again, and a table without paging never returned the row.
      */
     static final class Rows {
         private final JsonArray columns;
         private final int columnsLength;
         private final int maxBytes;
+        private final int maxCellChars;
         private final List<JsonElement> items = new ArrayList<>();
         // At index n: the characters of the first n rows' JSON, and the number of their values cut at the cell limit
         private final List<Long> lengths = new ArrayList<>(List.of(0L));
         private final List<Integer> cuts = new ArrayList<>(List.of(0));
+        // Which values of the first row were cut at the cell limit when read: shortened, each of them still counts once
+        private boolean[] firstCellCuts;
         private boolean hasMore;
         private boolean bytesCut;
 
-        private Rows(@NotNull JsonArray columns, int maxBytes) {
+        private Rows(@NotNull JsonArray columns, int maxBytes, int maxCellChars) {
             this.columns = columns;
             this.columnsLength = GSON.toJson(columns).length();
             this.maxBytes = maxBytes;
+            this.maxCellChars = maxCellChars;
         }
 
         private int size() {
             return items.size();
         }
 
-        private void add(@NotNull JsonElement row, int length, int cutCells) {
+        private void add(@NotNull JsonElement row, int length, int cutCells, @NotNull boolean[] cellCuts) {
+            if (items.isEmpty()) {
+                firstCellCuts = cellCuts;
+            }
             items.add(row);
             lengths.add(lengths.getLast() + length);
             cuts.add(cuts.getLast() + cutCells);
@@ -227,39 +251,112 @@ public final class AgentJson {
          */
         @NotNull
         JsonObject table() {
-            return build(size(), true, hasMore, bytesCut, null, null);
+            return write(size(), hasMore, bytesCut, null, null);
         }
 
         /**
          * The rows as one page: the table with {@code offset}, {@code nextOffset} when more rows follow, and the members of
          * {@code more} after them (a statement's messages, the tool's own members). Over the size limit as written, the page
-         * leaves out its last rows until it fits; {@code rowCount}, {@code hasMore}, {@code truncated} and {@code nextOffset}
-         * then describe the rows it keeps, so {@code nextOffset} is the first row not returned. Only members that alone are
-         * over the limit can keep the page over it.
+         * leaves out its last rows until it fits, but never its first ({@link #write}); {@code rowCount}, {@code hasMore},
+         * {@code truncated} and {@code nextOffset} then describe the rows it keeps, so {@code nextOffset} is the first row not
+         * returned and comes after {@code offset} whenever a row was read. Only members that alone are over the limit, or
+         * values other than texts in a row alone over it, can keep the page over it.
          */
         @NotNull
         JsonObject page(int offset, @NotNull JsonObject more) {
             int kept = size();
             boolean pageHasMore = hasMore;
             boolean pageBytesCut = bytesCut;
-            while (kept > 0) {
+            while (kept > 1) {
                 // The page without the rows' text, which is counted from the lengths kept
-                long excess = GSON.toJson(build(kept, false, pageHasMore, pageBytesCut, offset, more)).length() + rowsLength(kept) -
-                    maxBytes;
+                long excess = GSON.toJson(build(kept, false, pageHasMore, pageBytesCut, offset, more, null)).length() +
+                    rowsLength(kept) - maxBytes;
                 if (excess <= 0) {
                     break;
                 }
                 // Leave out the last rows that make up the excess, then measure again: hasMore, truncated and nextOffset can grow
-                while (kept > 0 && excess > 0) {
-                    excess -= lengths.get(kept) - lengths.get(kept - 1) + (kept > 1 ? 1 : 0);
+                while (kept > 1 && excess > 0) {
+                    excess -= lengths.get(kept) - lengths.get(kept - 1) + 1;
                     kept--;
                 }
                 pageHasMore = true;
                 pageBytesCut = true;
             }
-            return build(kept, true, pageHasMore, pageBytesCut, offset, more);
+            return write(kept, pageHasMore, pageBytesCut, offset, more);
         }
 
+        /**
+         * The table or page of the first {@code n} rows. One row over the size limit as written, alone or with the page's
+         * members, is written with its texts shortened ({@link #shortenFirst}); a row that does not fit even so is written as
+         * it is, and the executor then cuts the result and names what it cut ({@code AIToolExecutor.fit}).
+         */
+        @NotNull
+        private JsonObject write(
+            int n,
+            boolean tableHasMore,
+            boolean tableBytesCut,
+            @Nullable Integer offset,
+            @Nullable JsonObject more
+        ) {
+            Shortened first = null;
+            if (n == 1 &&
+                GSON.toJson(build(1, false, tableHasMore, tableBytesCut, offset, more, null)).length() + rowsLength(1) > maxBytes
+            ) {
+                first = shortenFirst(tableHasMore, tableBytesCut, offset, more);
+            }
+            return build(n, true, tableHasMore, tableBytesCut, offset, more, first);
+        }
+
+        /**
+         * The first row with every text longer than some number of characters cut to that many characters and
+         * {@code "..."}, as the cell limit cuts a value, for the most characters (below the cell limit, at least
+         * {@link AgentLimits#MIN_CELL_CHARS}) at which the table or page fits the size limit as written. Null when it does
+         * not fit even at the fewest: what is left is not text (numbers, a long array of them), or the members alone are over.
+         */
+        @Nullable
+        private Shortened shortenFirst(
+            boolean tableHasMore,
+            boolean tableBytesCut,
+            @Nullable Integer offset,
+            @Nullable JsonObject more
+        ) {
+            int low = AgentLimits.MIN_CELL_CHARS;
+            int high = maxCellChars - 1;
+            if (high < low) {
+                return null;
+            }
+            Shortened best = shorten(items.getFirst(), firstCellCuts, low);
+            if (written(best, tableHasMore, tableBytesCut, offset, more) > maxBytes) {
+                return null;
+            }
+            // The size mostly grows with the characters kept (not exactly: a text one or two characters longer than the cut is
+            // longer cut, with "..."), so the search returns a count that fits, not always the largest
+            while (low < high) {
+                int middle = (low + high + 1) >>> 1;
+                Shortened candidate = shorten(items.getFirst(), firstCellCuts, middle);
+                if (written(candidate, tableHasMore, tableBytesCut, offset, more) <= maxBytes) {
+                    low = middle;
+                    best = candidate;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            return best;
+        }
+
+        private long written(
+            @NotNull Shortened first,
+            boolean tableHasMore,
+            boolean tableBytesCut,
+            @Nullable Integer offset,
+            @Nullable JsonObject more
+        ) {
+            return GSON.toJson(build(1, false, tableHasMore, tableBytesCut, offset, more, first)).length() + first.length();
+        }
+
+        /**
+         * @param first the first row shortened in place of the row as read, or null
+         */
         @NotNull
         private JsonObject build(
             int n,
@@ -267,20 +364,29 @@ public final class AgentJson {
             boolean tableHasMore,
             boolean tableBytesCut,
             @Nullable Integer offset,
-            @Nullable JsonObject more
+            @Nullable JsonObject more,
+            @Nullable Shortened first
         ) {
             JsonArray rows = new JsonArray();
             if (withRows) {
                 items.subList(0, n).forEach(rows::add);
+                if (first != null) {
+                    rows.set(0, first.row());
+                }
             }
             JsonObject result = new JsonObject();
             result.add("columns", columns);
             result.add("rows", rows);
             result.addProperty("rowCount", n);
             result.addProperty("hasMore", tableHasMore);
-            int cutCells = cuts.get(n);
+            int cutCells = first != null ? first.cutCells() : cuts.get(n);
             if (tableHasMore || cutCells > 0) {
                 result.add("truncated", truncated(tableHasMore && !tableBytesCut, cutCells, tableBytesCut));
+            }
+            if (first != null) {
+                result.addProperty("note", "The row alone was over the size limit, so its texts longer than " + first.chars() +
+                    " characters were cut to at most their first " + first.chars() + " characters followed by \"...\" (counted in " +
+                    "truncated.cells). Select fewer columns to read more of them.");
             }
             if (offset != null) {
                 result.addProperty("offset", offset);
@@ -302,6 +408,76 @@ public final class AgentJson {
             truncated.addProperty("bytes", bytes);
             return truncated;
         }
+
+        /**
+         * A row with each text longer than {@code chars} characters cut to them, as {@link #shortenValue} cuts it.
+         *
+         * @param cellCuts which values were cut at the cell limit when read; with those cut here, {@code cutCells}
+         */
+        @NotNull
+        private static Shortened shorten(@NotNull JsonElement row, @NotNull boolean[] cellCuts, int chars) {
+            JsonElement shortened;
+            int cutCells = 0;
+            int i = 0;
+            if (row.isJsonObject()) {
+                JsonObject object = new JsonObject();
+                for (Map.Entry<String, JsonElement> e : row.getAsJsonObject().entrySet()) {
+                    Value value = shortenValue(e.getValue(), chars);
+                    cutCells += value.cut() || cellCuts[i] ? 1 : 0;
+                    object.add(e.getKey(), value.json());
+                    i++;
+                }
+                shortened = object;
+            } else {
+                JsonArray array = new JsonArray();
+                for (JsonElement item : row.getAsJsonArray()) {
+                    Value value = shortenValue(item, chars);
+                    cutCells += value.cut() || cellCuts[i] ? 1 : 0;
+                    array.add(value.json());
+                    i++;
+                }
+                shortened = array;
+            }
+            return new Shortened(shortened, GSON.toJson(shortened).length(), cutCells, chars);
+        }
+
+        /**
+         * A text longer than {@code chars} characters cut to its first {@code chars} and {@code "..."}, as the cell limit
+         * cuts a value (a text already cut there is the value's start too), but without splitting a character of two halves;
+         * the texts of an array value likewise. Other values stay as they are.
+         */
+        @NotNull
+        private static Value shortenValue(@NotNull JsonElement value, int chars) {
+            if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+                String text = value.getAsString();
+                if (text.length() <= chars) {
+                    return new Value(value, false);
+                }
+                int end = Character.isHighSurrogate(text.charAt(chars - 1)) ? chars - 1 : chars;
+                return new Value(new JsonPrimitive(text.substring(0, end) + "..."), true);
+            }
+            if (value.isJsonArray()) {
+                JsonArray array = new JsonArray();
+                boolean cut = false;
+                for (JsonElement item : value.getAsJsonArray()) {
+                    Value shortened = shortenValue(item, chars);
+                    cut |= shortened.cut();
+                    array.add(shortened.json());
+                }
+                return new Value(array, cut);
+            }
+            return new Value(value, false);
+        }
+    }
+
+    /**
+     * The first row of a table or page written with its texts shortened ({@link Rows#shortenFirst}).
+     *
+     * @param length   characters of the row as written
+     * @param cutCells its values cut, at the cell limit or when shortened
+     * @param chars    characters each text was cut to
+     */
+    private record Shortened(@NotNull JsonElement row, int length, int cutCells, int chars) {
     }
 
     /**

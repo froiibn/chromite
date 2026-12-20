@@ -55,12 +55,18 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성: listQueryWindows, getQueryWindowText, editQueryWindow (docs/chromite/ai-agent.md "편집기 도구")
+ * - 2026-12-21 getQueryWindowText의 글을 결과 전체가 쓰인 그대로(따옴표, 이스케이프 포함) 도구 결과 한도
+ *   ({@link AIToolExecutor#MAX_TOOL_RESULT_CHARS}) 안에 들도록 자르고, 두 반쪽 문자를 가르지 않음. 전에는 글자 수만 1 MB로 막아
+ *   실행기가 글을 다시 잘랐고 "Only the first N of M characters" 안내가 실행기의 {@code cut}과 달랐다
+ *   (결함 652, docs/chromite/ai-agent.md "편집기 도구")
  */
 public class EditorTools extends AgentTool implements AIToolPreviewProvider {
 
     static final String EDIT_TOOL = "editQueryWindow"; //$NON-NLS-1$
 
     private static final int DEFAULT_MAX_CHARS = 100_000;
+    // Why a start of the text is all that comes back when the text does not fit one result as written
+    private static final String SIZE_ADVICE = "the rest does not fit in one tool result";
     // Lines of unchanged text shown around each change in the preview
     private static final int CONTEXT_LINES = 2;
     // Above this many changed lines the preview lists removed and added lines without comparing them (Myers is O(ND))
@@ -104,26 +110,64 @@ public class EditorTools extends AgentTool implements AIToolPreviewProvider {
         return json;
     }
 
+    /**
+     * The text of a window, its first {@code maxChars} characters, and only as much of them as keeps the result within
+     * {@link AIToolExecutor#MAX_TOOL_RESULT_CHARS} as written (quotes and escapes counted): the executor never cuts the result,
+     * so the {@code note} on how much is returned stays true. A cut never splits a character of two halves.
+     */
     @NotNull
     private static JsonElement readText(@NotNull AIEditorBridge bridge, @NotNull Map<String, Object> args) throws DBException {
         AIEditorBridge.TextPart part = parsePart(AgentArgs.getString(args, "part"));
-        int maxChars = Math.min(Math.max(1, AgentArgs.getInt(args, "maxChars", DEFAULT_MAX_CHARS)), AIToolExecutor.MAX_RESULT_CHARS);
+        int maxChars = Math.max(1, AgentArgs.getInt(args, "maxChars", DEFAULT_MAX_CHARS));
         AIEditorBridge.QueryWindowText text = bridge.getQueryWindowText(AgentArgs.getString(args, "window"), part);
         JsonObject json = new JsonObject();
         json.add("window", describe(text.window()));
         json.addProperty("part", text.part().name().toLowerCase(Locale.ROOT));
         json.addProperty("start", text.start());
         json.addProperty("end", text.end());
-        boolean truncated = text.text().length() > maxChars;
-        json.addProperty("text", truncated ? text.text().substring(0, maxChars) : text.text());
+        String all = text.text();
+        int end = characterEnd(all, Math.min(all.length(), maxChars));
+        JsonObject result = withText(json, all, end, "raise maxChars to read more");
+        if (AgentJson.toText(result).length() > AIToolExecutor.MAX_TOOL_RESULT_CHARS) {
+            // The longest start that fits as written; a character takes one to six there (escapes), so each start is measured
+            int low = 0;
+            int high = end - 1;
+            while (low < high) {
+                int middle = (low + high + 1) >>> 1;
+                if (AgentJson.toText(withText(json, all, middle, SIZE_ADVICE)).length() <= AIToolExecutor.MAX_TOOL_RESULT_CHARS) {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            result = withText(json, all, characterEnd(all, low), SIZE_ADVICE);
+        }
+        if (text.part() == AIEditorBridge.TextPart.SELECTION && all.isEmpty()) {
+            result.addProperty("note", "Nothing is selected in this window");
+        }
+        return result;
+    }
+
+    /**
+     * The result with the first {@code end} characters of the text; when they are not all of it, also {@code truncated} and
+     * a note on how many are returned and what to do.
+     */
+    @NotNull
+    private static JsonObject withText(@NotNull JsonObject json, @NotNull String text, int end, @NotNull String advice) {
+        JsonObject result = json.deepCopy();
+        boolean truncated = end < text.length();
+        result.addProperty("text", truncated ? text.substring(0, end) : text);
         if (truncated) {
-            json.addProperty("truncated", true);
-            json.addProperty("note", "Only the first " + maxChars + " of " + text.text().length() + " characters are returned; raise maxChars to read more");
+            result.addProperty("truncated", true);
+            result.addProperty("note", "Only the first " + end + " of " + text.length() + " characters are returned; " + advice);
         }
-        if (text.part() == AIEditorBridge.TextPart.SELECTION && text.text().isEmpty()) {
-            json.addProperty("note", "Nothing is selected in this window");
-        }
-        return json;
+        return result;
+    }
+
+    // An end of a text's start that does not split a character of two halves
+    private static int characterEnd(@NotNull String text, int end) {
+        return end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1)) &&
+            Character.isLowSurrogate(text.charAt(end)) ? end - 1 : end;
     }
 
     @NotNull
