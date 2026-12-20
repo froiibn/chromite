@@ -17,6 +17,7 @@
 package com.seizia.chromite.tools.compare.schema;
 
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
 import com.seizia.chromite.model.DBPEvaluationContext;
@@ -59,11 +60,13 @@ import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
+import com.seizia.chromite.runtime.properties.PropertySourceEditable;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -114,10 +117,16 @@ import java.util.regex.Pattern;
  *     다른 종류 사이에서는 "DB가 값을 만드는가"만으로 비교한다. 대상이 쓰는 방법(IDENTITY, AUTO_INCREMENT, 시퀀스)이 DB마다 다르기 때문이다.</li>
  *     <li>UNIQUE 제약 조건은 외래 키처럼 정의(열 목록)로 먼저, 이름으로 다음에 짝짓는다. 이름 없이 만든 키는 DB가 이름을 붙인다.
  *     제약 조건 목록에 인덱스 객체를 그대로 넣는 드라이버의 고유 인덱스는 인덱스 비교에 맡긴다.</li>
- *     <li>정의 비교(뷰·루틴·트리거·시퀀스): 같은 종류 DB일 때만 한다. 원본 정의의 스키마 이름을 대상 이름으로 바꾸고({@link SchemaNameMapper})
+ *     <li>정의 비교(뷰·루틴·트리거): 같은 종류 DB일 때만 한다. 원본 정의의 스키마 이름을 대상 이름으로 바꾸고({@link SchemaNameMapper})
  *     양쪽 글에서 대상 스키마·DB 한정자를 걷어 낸 뒤 공백을 하나로 모아 비교한다. 정의를 읽는 세션의 현재 DB에 따라 한정자가 붙기도
  *     빠지기도 하기 때문이다(MySQL {@code SHOW CREATE VIEW}). 다른 종류 DB 사이에서는 문법이 달라 비교하지 않고 "비교 안 함" 개수로 센다.
  *     PostgreSQL 같은 서버는 정의를 정규화해 돌려주므로 서버 버전이 다르면 같은 뷰도 다르게 보일 수 있다.</li>
+ *     <li>시퀀스(같은 종류 DB): 증가값·최솟값·최댓값은 {@link DBSSequence}로 값과 함께, 그 밖의 옵션(캐시, 순환, 순서, Oracle
+ *     {@code KEEP}·{@code SCALE}·{@code SESSION} 등)은 드라이버가 저장된 시퀀스에서 바꿀 수 있게 한 속성({@code updatable},
+ *     {@link #getChangedSequenceOptions})으로 비교해 "정의 다름" 하나로 알린다(어느 절인지는 아래 DDL 비교가 보인다). 정의 글을 비교하지 않는
+ *     이유: 글에는 현재 값이 들어가고(Oracle {@code START WITH <LAST_NUMBER>}) 스크립트는 바뀐 절만 다시 써야 하는데(Oracle ORA-04007)
+ *     글에서 절을 골라내려면 DB마다 문법을 풀어야 한다. 속성은 드라이버 관리자가 Properties 화면과 같은 {@code ALTER SEQUENCE}로 쓴다.
+ *     현재 값과 시작값({@link #SEQUENCE_POSITION_PROPERTIES})은 데이터이고 바꾸면 시퀀스가 다시 시작하므로 비교하지 않는다.</li>
  * </ul>
  * 모든 메서드는 작업 스레드에서 부른다(DB를 읽는다).
  *
@@ -135,6 +144,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 같은 종류 DB에서 사용자 정의 형식을 스키마까지(원본 스키마는 대상 이름으로 바꿔) 비교함. 전에는 SQL Server의
  *   {@code sales.phone}과 {@code dbo.phone}이 같다고 나오고, 스키마를 옮기는 PostgreSQL 비교에서는 옮긴 스키마의 같은 도메인이
  *   다르다고 나왔다 (결함 548, docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 시퀀스의 증가값·최솟값·최댓값 밖의 옵션(드라이버가 바꿀 수 있는 속성)도 비교함. 전에는 캐시·순환·순서와 Oracle
+ *   {@code KEEP}·{@code SCALE}·{@code SESSION}만 다른 시퀀스가 같다고 나와 스크립트가 그대로 두었다 (결함 559,
+ *   docs/chromite/schema-compare.md "시퀀스 옵션")
  */
 public final class SchemaComparer {
 
@@ -165,6 +177,20 @@ public final class SchemaComparer {
      * Sequence property of the drivers that names the column whose definition makes the sequence (Oracle, PostgreSQL).
      */
     private static final List<String> SEQUENCE_COLUMN_PROPERTIES = List.of("identityOf"); //$NON-NLS-1$
+    /**
+     * Sequence properties of the drivers that say where the sequence's values are, not how it makes them: the current
+     * value (Oracle {@code LAST_NUMBER}, which its DDL writes as {@code START WITH}; PostgreSQL {@code last_value}) and the
+     * start value (SQL Server, PostgreSQL, MariaDB). They are data, and setting them restarts the sequence (PostgreSQL
+     * {@code RESTART}, SQL Server {@code RESTART WITH}), so they are neither compared nor copied.
+     */
+    private static final Set<String> SEQUENCE_POSITION_PROPERTIES = Set.of("lastValue", "startValue"); //$NON-NLS-1$ //$NON-NLS-2$
+    /**
+     * The driver property of each sequence value compared through {@link DBSSequence} with a label of its own.
+     */
+    static final Map<SchemaCompareItem.Property, String> SEQUENCE_VALUE_PROPERTIES = Map.of(
+        SchemaCompareItem.Property.INCREMENT, "incrementBy", //$NON-NLS-1$
+        SchemaCompareItem.Property.MIN_VALUE, "minValue", //$NON-NLS-1$
+        SchemaCompareItem.Property.MAX_VALUE, "maxValue"); //$NON-NLS-1$
 
     private record Pair<T>(@Nullable T source, @Nullable T target) {
     }
@@ -460,9 +486,65 @@ public final class SchemaComparer {
         compareValue(item, SchemaCompareItem.Property.INCREMENT, sourceSequence.getIncrementBy(), targetSequence.getIncrementBy());
         compareValue(item, SchemaCompareItem.Property.MIN_VALUE, sourceSequence.getMinValue(), targetSequence.getMinValue());
         compareValue(item, SchemaCompareItem.Property.MAX_VALUE, sourceSequence.getMaxValue(), targetSequence.getMaxValue());
+        // The driver's other options (cache, cycle, order, Oracle KEEP/SCALE/SESSION): one "definition" difference, the DDL
+        // of both sides shows which clause
+        for (ObjectPropertyDescriptor option : getChangedSequenceOptions(monitor, sourceSequence, targetSequence).keySet()) {
+            if (!SEQUENCE_VALUE_PROPERTIES.containsValue(option.getId())) {
+                item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
+                break;
+            }
+        }
         if (item.getDifferences().isEmpty()) {
             identical++;
         }
+    }
+
+    /**
+     * The options of the target sequence that differ from the source's, each with the source's value, in the driver's
+     * property order. Options are the properties the driver lets change on a saved sequence (updatable: what its manager
+     * writes ALTER SEQUENCE clauses for, as in the Properties view) except the name, the comment and the
+     * {@link #SEQUENCE_POSITION_PROPERTIES}; a property that shows on neither side (Oracle EXTEND without SCALE, an Oracle
+     * flag the server does not have) is none. Empty when the two sequences are of different classes.
+     */
+    @NotNull
+    static Map<ObjectPropertyDescriptor, Object> getChangedSequenceOptions(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull DBSObject source,
+        @NotNull DBSObject target
+    ) {
+        Map<ObjectPropertyDescriptor, Object> changed = new LinkedHashMap<>();
+        Class<?> sequenceClass = ObjectAttributeDescriptor.getObjectClass(target);
+        if (ObjectAttributeDescriptor.getObjectClass(source) != sequenceClass) {
+            return changed;
+        }
+        // Without a command context the source lets every property be edited: isEditable then says whether the driver
+        // allows it on a saved object. The class's annotations, not a property collector: the collector leaves out a property
+        // its visibility rule hides on that one object.
+        PropertySourceEditable probe = new PropertySourceEditable(target, target);
+        for (ObjectPropertyDescriptor property : ObjectAttributeDescriptor.extractAnnotations(probe, sequenceClass, null, null, false)) {
+            if (property.isHidden() || property.isNameProperty() || DBConstants.PROP_ID_DESCRIPTION.equals(property.getId())
+                || SEQUENCE_POSITION_PROPERTIES.contains(property.getId()) || !property.isEditable(target)
+                || !property.isPropertyVisible(source, source) && !property.isPropertyVisible(target, target)) {
+                continue;
+            }
+            try {
+                Object sourceValue = property.readValue(source, monitor, false);
+                if (!isSameValue(sourceValue, property.readValue(target, monitor, false))) {
+                    changed.put(property, sourceValue);
+                }
+            } catch (Exception e) {
+                log.debug("Can't read " + property.getId() + " of " + target.getName(), e); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return changed;
+    }
+
+    private static boolean isSameValue(@Nullable Object sourceValue, @Nullable Object targetValue) {
+        if (sourceValue instanceof Number sourceNumber && targetValue instanceof Number targetNumber) {
+            // A driver may give one value as Long here and BigDecimal there
+            return new BigDecimal(sourceNumber.toString()).compareTo(new BigDecimal(targetNumber.toString())) == 0;
+        }
+        return Objects.equals(sourceValue, targetValue);
     }
 
     private static void compareValue(@NotNull SchemaCompareItem item, @NotNull SchemaCompareItem.Property property, @Nullable Number sourceValue, @Nullable Number targetValue) {

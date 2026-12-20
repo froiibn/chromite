@@ -67,8 +67,10 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -88,6 +90,9 @@ import java.util.regex.Pattern;
  *         <li>열 바꾸기: 대상 열의 속성(형식, {@code required}, {@code defaultValue})을 {@link PropertySourceEditable}로 바꿔 관리자의 변경 명령을 만든다
  *         (테이블 디자이너와 같음). 형식 속성은 드라이버마다 이름이 달라 {@code fullTypeName}, {@code dataType}+길이·정밀도·소수 자릿수,
  *         {@code typeName} 순서로 편집할 수 있는 것을 쓴다.</li>
+ *         <li>시퀀스 바꾸기: 원본과 다른 옵션({@link SchemaComparer#getChangedSequenceOptions})을 같은 방법으로 대상 시퀀스에 넣는다(Properties 화면과 같음).
+ *         관리자가 바뀐 절만 쓰는 {@code ALTER SEQUENCE}를 만든다. 현재 값·시작값은 옵션이 아니어서 시퀀스가 다시 시작하지 않는다.
+ *         관리자가 바꾸지 못하면 증가값·최솟값·최댓값은 표준 절({@code INCREMENT BY/MINVALUE/MAXVALUE})로, 나머지는 주석으로 남긴다.</li>
  *         <li>스키마에 속한 사용자 정의 형식(같은 종류 DB, {@link SchemaComparer#getSchemaTypeName}): 원본 형식의 스키마를 대상 이름으로 바꾼
  *         {@code 스키마.형식}을 새 열에 넣고, 드라이버가 대상에서 그 형식을 찾았는지 열의 형식으로 확인한다. 이미 있는 열은 대상 테이블의
  *         새 열(이 문맥과 함께 되돌림)로 형식을 찾은 뒤 바꾼다. 데이터 원본 전체에서 이름으로 찾으면 SQL Server는 시스템 형식만 알아
@@ -100,8 +105,7 @@ import java.util.regex.Pattern;
  *     CREATE에 넣고, 이미 있는 열은 바꾸지 못한다는 주석을 남긴다. 같은 종류 DB에서는 드라이버가 알려 주는 시작값·증가값
  *     (SQL Server {@code IDENTITY(seed, increment)})도 새 열에 넣는다.</li>
  *     <li>관리자가 없는 것은 표준 SQL로 만든다: 기본 키·UNIQUE·외래 키 더하기({@code ALTER TABLE … ADD [CONSTRAINT] PRIMARY KEY/UNIQUE/FOREIGN KEY}),
- *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의), 시퀀스 바꾸기
- *     ({@code ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE}). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
+ *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
  *     대상 스키마 이름으로 바꿔 쓴다({@link SchemaNameMapper}). 바꾸기는 루틴·트리거의 정의가 {@code CREATE OR REPLACE/ALTER}면 그것만,
  *     아니면 대상 객체를 지우고 다시 만든다. 뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다).
  *     다른 종류 DB로는 옮길 수 없다는 주석을 남긴다.</li>
@@ -136,6 +140,9 @@ import java.util.regex.Pattern;
  *   전에는 SQL Server의 {@code dbo.code}(nvarchar(10)) 열이 {@code varchar(10)}으로, PostgreSQL {@code s1} → {@code s2}의 새 열이
  *   {@code s1}의 도메인으로 쓰였고, 대상에 없는 PostgreSQL 형식은 스크립트 만들기를 멈췄다 (결함 548, docs/chromite/schema-compare.md
  *   "사용자 정의 형식")
+ * - 2026-12-20 시퀀스 바꾸기를 대상 드라이버의 관리자로 만듦(증가값·최솟값·최댓값 밖의 옵션도). 전에는 표준 {@code ALTER SEQUENCE}에
+ *   증가값·최솟값·최댓값만 써서 캐시·순환·순서와 Oracle {@code KEEP}·{@code SCALE}·{@code SESSION}이 원본과 다르게 남았다 (결함 559,
+ *   docs/chromite/schema-compare.md "시퀀스 옵션")
  */
 public final class SchemaScriptGenerator {
 
@@ -313,7 +320,7 @@ public final class SchemaScriptGenerator {
         DBSObject target = requireTarget(item);
         switch (item.getKind()) {
             case VIEW, ROUTINE, TRIGGER -> replaceDefinition(item.getKind(), source, target);
-            case SEQUENCE -> sequences.add(alterSequence((DBSSequence) source, item));
+            case SEQUENCE -> alterSequence((DBSSequence) source, (DBSSequence) target, item);
             case COLUMN -> modifyColumn((DBSEntityAttribute) source, (DBSEntityAttribute) target, item);
             case PRIMARY_KEY -> {
                 drop(item.getKind(), target);
@@ -1143,21 +1150,46 @@ public final class SchemaScriptGenerator {
         createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), remapped, true)); //$NON-NLS-1$
     }
 
-    @NotNull
-    private DBEPersistAction alterSequence(@NotNull DBSSequence source, @NotNull SchemaCompareItem item) {
-        StringBuilder sql = new StringBuilder("ALTER SEQUENCE ").append(DBUtils.getObjectFullName(requireTarget(item), DBPEvaluationContext.DDL)); //$NON-NLS-1$
+    /**
+     * Sets the target sequence's options to the source's through the target driver's manager, as the Properties view does
+     * ({@link SchemaComparer#getChangedSequenceOptions}): the manager writes ALTER SEQUENCE with the clauses of the changed
+     * options only (Oracle checks every clause against the current value, ORA-04007), and the current and start values are
+     * no options, so nothing restarts the sequence. Where the manager can't (no editor, no such updatable property) the
+     * increment, minimum and maximum get the standard clauses and the other options a note.
+     */
+    private void alterSequence(@NotNull DBSSequence source, @NotNull DBSSequence target, @NotNull SchemaCompareItem item) throws DBException {
+        DBECommandContext context = newContext();
+        PropertySourceEditable properties = new PropertySourceEditable(context, target, target);
+        Set<String> changed = new HashSet<>();
+        if (properties.isEditable(target)) {
+            for (Map.Entry<ObjectPropertyDescriptor, Object> option : SchemaComparer.getChangedSequenceOptions(monitor, source, target).entrySet()) {
+                properties.setPropertyValue(monitor, target, option.getKey(), option.getValue());
+                changed.add(option.getKey().getId());
+            }
+            render(context, new HashMap<>(), sequences);
+        }
+        StringBuilder clauses = new StringBuilder();
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
+            if (difference.property() == SchemaCompareItem.Property.DEFINITION) {
+                if (SchemaComparer.SEQUENCE_VALUE_PROPERTIES.values().containsAll(changed)) {
+                    sequences.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_sequence, getFullName(target))));
+                }
+                continue;
+            }
             String keyword = switch (difference.property()) {
                 case INCREMENT -> " INCREMENT BY "; //$NON-NLS-1$
                 case MIN_VALUE -> " MINVALUE "; //$NON-NLS-1$
                 case MAX_VALUE -> " MAXVALUE "; //$NON-NLS-1$
                 default -> null;
             };
-            if (keyword != null && difference.sourceValue() != null) {
-                sql.append(keyword).append(difference.sourceValue());
+            if (keyword != null && difference.sourceValue() != null && !changed.contains(SchemaComparer.SEQUENCE_VALUE_PROPERTIES.get(difference.property()))) {
+                clauses.append(keyword).append(difference.sourceValue());
             }
         }
-        return new SQLDatabasePersistAction("Alter sequence " + source.getName(), sql.toString()); //$NON-NLS-1$
+        if (!clauses.isEmpty()) {
+            sequences.add(new SQLDatabasePersistAction("Alter sequence " + source.getName(), //$NON-NLS-1$
+                "ALTER SEQUENCE " + DBUtils.getObjectFullName(target, DBPEvaluationContext.DDL) + clauses)); //$NON-NLS-1$
+        }
     }
 
     @NotNull
