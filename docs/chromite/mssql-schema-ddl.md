@@ -36,8 +36,8 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
   대상 `DBPScriptObject`). 쿼리 창으로 여는 글은 다른 개체처럼 앞에 `USE`와 `GO`가 붙는다.
 - Schema Compare: 한쪽에만 있는 시퀀스의 DDL 창, 동기화 스크립트의 `CREATE SEQUENCE`(`SchemaComparer.readDefinition`). 전에는 DDL 창이
   "(not in this schema)"를, 스크립트가 "the source has no definition to copy" 주석을 썼다. 시노님은 Schema Compare가 비교하지 않는다.
-- Agent의 DDL 도구(`MetadataTools`)는 스크립트 개체의 글을 쓴다. 다만 이름으로 찾는 길(`DBUtils.getObjectByPath`)이 스키마의 테이블·뷰만
-  찾으므로(`SQLServerSchema.getChild`) 시퀀스·시노님 이름으로는 개체를 찾지 못한다(아래 "이 순서로 풀리지 않는 것").
+- Agent의 DDL 도구(`MetadataTools`)는 스크립트 개체의 글을 쓴다. 이름으로 찾는 길(`DBUtils.getObjectByPath`)은 스키마의 테이블·뷰만
+  찾으므로(`SQLServerSchema.getChild`) 시퀀스·시노님은 Object Explorer가 스키마 아래 폴더에 보이는 개체에서 찾는다([ai-agent.md](ai-agent.md) "`getObjectDdl`").
 
 - **글은 스키마 DDL과 같다.** 스키마 DDL이 시퀀스·시노님마다 그 DDL을 부르므로 두 글이 늘 같다. 문장은 `;`로 끝난다(본문이 배치 끝까지인
   루틴·트리거와 달리 끝에 `;`가 있어도 된다).
@@ -145,8 +145,6 @@ SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 �
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
-- Agent의 DDL 도구는 시퀀스·시노님을 이름으로 찾지 못한다: `SQLServerSchema.getChild`가 테이블·뷰만 돌려준다. 그 메서드는 SQL 편집기의 이름
-  해석도 쓰므로 바꾸지 않았다(결함 560에서 확인, 고치지 않음).
 
 ## upstream 대비 변경점
 
@@ -176,3 +174,5 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
   Generate SQL ▸ DDL(Comments 켜고 끔 × Full DDL 켜고 끔), 스키마 DDL, Agent의 DDL 도구, 새로 고친 뒤·다시 연결한 뒤. 스키마 DDL 글을 빈 DB에서
   실행해 오류 0, 설명이 원본과 같음(Full DDL을 켜면 다른 확장 속성까지 같음). 뷰·프로시저 수정 글과 테이블 디자이너의 설명 저장 글은 전과 같음.
   회귀 테스트는 실행하지 않았다
+- 2026-12-20 "시퀀스·시노님의 DDL"의 Agent DDL 도구 줄을 고치고 "이 순서로 풀리지 않는 것"에서 그 한계를 뺌: 결함 564부터 도구가 Object Explorer의
+  폴더에서 시퀀스·시노님을 찾는다(결함 579, 문서만)
