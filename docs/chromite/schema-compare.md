@@ -31,6 +31,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `SchemaCompareMessages` | 스크립트 주석 문구(영어, `_ko` 한국어) |
 | `ext.mssql` | `SQLServerTableColumnManager` | 기본값 제약 조건이 있는 열 바꾸기 순서(아래 "SQL Server 기본값 제약 조건"), IDENTITY 시작값·증가값을 읽은 그대로 씀 |
 | | `SQLServerTableColumn` | IDENTITY 시작값·증가값을 숨은 속성(`seedValue`, `incrementValue`)으로 알려 주고 새 열에서 받음(아래 "SQL Server IDENTITY 시작값·증가값"). 스키마가 붙은 형식 이름을 표의 데이터베이스에서 찾고, datetime2·time·datetimeoffset의 괄호 값 하나를 소수 초 자릿수로 받음(아래 "사용자 정의 형식") |
+| | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰") |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
@@ -116,6 +117,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   "직접 만드세요" 주석을 남긴다. Oracle 시퀀스의 정의는 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로 새 시퀀스는 원본이 지금 있는 값에서 시작한다
   (`DBMS_METADATA`와 같음, [model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH"). 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
   뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다, 뷰를 지워도 데이터는 잃지 않는다).
+  DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
   인덱스 → 외래 키 → 뷰·루틴·트리거).
   의존하는 것을 먼저 지우고 가리킬 것을 먼저 만든다.
@@ -602,6 +604,50 @@ VIEW DEFINITION 권한이 없을 때도 같다.
   - PostgreSQL에서 대상의 현재 값이 원본 형식·한계 밖이면(bigint 시퀀스가 30억까지 썼는데 원본이 integer) 서버가 `AS integer … MAXVALUE 2147483647`을 거부한다
     ("RESTART value … cannot be greater than MAXVALUE"). 스크립트는 값을 바꾸지 않으므로 그 문장은 실패한다(아래 "알려진 한계").
 
+### 인덱스된 뷰 (2026-12-20, 결함 599)
+
+SQL Server의 인덱스된 뷰(`WITH SCHEMABINDING` 뷰와 그 고유 클러스터형·비클러스터형 인덱스)를 바꾸거나 새로 만드는 스크립트는 뷰 다음에 원본 뷰의
+인덱스를 인덱스마다 한 배치로 쓴다. 뷰를 지우면(`DROP VIEW`) 서버가 그 인덱스도 지우기 때문이다.
+
+```
+DROP VIEW dbo.v_totals
+GO
+…
+CREATE VIEW dbo.v_totals WITH SCHEMABINDING AS …;
+GO
+CREATE UNIQUE CLUSTERED INDEX ucx_totals ON dbo.v_totals (  [customer] ASC  , [region] ASC  )  WITH ( … ) ON [PRIMARY];
+GO
+CREATE NONCLUSTERED INDEX ix_totals_total ON dbo.v_totals (  [total] DESC  )  WITH ( … ) ON [PRIMARY];
+GO
+```
+
+- **글은 뷰의 DDL 원본이다.** 뷰 DDL 탭의 글과 같다([mssql-schema-ddl.md](mssql-schema-ddl.md) "인덱스된 뷰"): 클러스터형 인덱스가 먼저이고,
+  인덱스 글은 인덱스 DDL(포함 열·파일 그룹·옵션)이다. 원본 스키마 이름은 다른 정의처럼 대상 이름으로 바뀐다(`ON s1.v_items` → `ON s2.v_items`).
+  그 뷰를 `WITH (NOEXPAND)`로 읽는 대상의 뷰는 스크립트를 돌린 뒤에도 읽힌다.
+- **DB마다의 코드 없이 드라이버가 알린다.** `cmp.simple`은 드라이버 번들을 모른다. 뷰가 `DBPScriptObjectExt2.supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`로
+  "DDL 원본이 뒤에 인덱스를 쓴다(이 옵션이 뺀다)"고 알리면(`SQLServerView`), 스크립트(`SchemaScriptGenerator.readScriptDefinition`)가 그 뷰를 DDL 원본
+  (`OPTION_DDL_SOURCE`)으로 만든다. 그렇게 알리는 다른 드라이버의 뷰는 없어서 다른 DB의 스크립트 글은 바이트 단위로 같다. PostgreSQL 구체화된 뷰는 정의 글에
+  이미 인덱스가 들어 있다(`-- View indexes:`).
+- **비교는 그대로다.** 비교와 아래 DDL 나란히 보기는 전처럼 뷰의 정의(옵션 없음)만 본다. 뷰의 인덱스는 비교하지 않는다(아래 "알려진 한계"). 그래서
+  - 정의가 같고 인덱스만 다른 뷰는 차이로 나오지 않고 스크립트에 들어가지 않는다.
+  - 정의가 다른 뷰를 고르면 대상의 뷰는 원본의 인덱스를 갖게 된다. 대상에만 있던 인덱스는 뷰와 함께 지워지고 다시 만들어지지 않는다.
+- **설명은 쓰지 않는다.** 스키마 비교는 어떤 개체의 설명(`MS_Description`)도 비교하거나 옮기지 않는다. 뷰를 지우면 뷰·뷰 열·인덱스의 설명도 지워지므로,
+  바꾼 대상 뷰에는 설명이 없다. SQL Server의 설명 문장은 스키마 이름을 문자열(`'schema', N's1'`)로 받아 스키마 이름 바꾸기가 닿지 않는다(다른 스키마로
+  옮기면 원본 개체에 설명을 다는 문장이 된다).
+- 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는
+  컨테이너 안의 별도 세션으로 읽음). `chr_599a.dbo` → `chr_599b.dbo`(연결 기본 DB `master`): 본문이 바뀐 인덱스된 뷰(양쪽에 같은 인덱스 둘·설명),
+  그 뷰를 `NOEXPAND`로 읽는 뷰, 원본에만 인덱스가 있는 같은 뷰와 바뀐 뷰, 대상에만 인덱스가 있는 바뀐 뷰, 원본에만 있는 인덱스된 뷰(포함 열),
+  인덱스 없는 바뀐 뷰. `chr_599a.s1` → `chr_599a.s2`: 바뀐 인덱스된 뷰.
+
+| 항목 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 스크립트 | 뷰만 다시 만듦 | 원본에 인덱스가 있는 뷰 셋(`dbo`)과 하나(`s2`) 뒤에 인덱스 배치. 인덱스 없는 뷰의 글과 PostgreSQL(`s1` → `s2`, 뷰·구체화된 뷰) 글은 바이트 단위로 같음 |
+| 실행 뒤 대상의 뷰 인덱스(`sys.indexes`) | 0개(`chr_599b`), `s2.v_items`도 0개 | 원본과 같음(`v_totals` 2, `v_new` 2, `v_srcidx` 1, `s2.v_items` 2), `v_tgtidx`는 원본처럼 0 |
+| `NOEXPAND`로 읽는 뷰 | 8171로 실패 | 읽힘 |
+| 다시 비교 | 차이 없음(인덱스를 비교하지 않음) | 차이 없음 |
+
+  실행 실패 0. 연결을 끊고 다시 연결한 뒤의 스크립트 글도 같다. 원본에만 인덱스가 있고 정의가 같은 뷰(`v_same`)는 전후 모두 차이로 나오지 않는다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -620,6 +666,8 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 ## 알려진 한계
 
 - 스키마 이름 바꾸기는 이름 뒤에 `.`이 오는 곳을 글자로 바꾼다. 문자열 안이나 스키마와 이름이 같은 별칭(`app_v1.col`)도 바뀔 수 있다. 스크립트는 검토용이다.
+- 뷰의 인덱스(SQL Server 인덱스된 뷰)는 비교하지 않는다. 바꾸거나 새로 만드는 뷰에는 원본의 인덱스를 쓰지만, 인덱스만 다른 뷰는 같다고 나온다(위 "인덱스된 뷰").
+  뷰를 지우고 다시 만들면 대상 뷰의 설명·트리거·권한도 지워지고 다시 만들어지지 않는다.
 - 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
@@ -741,3 +789,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   스크립트의 시퀀스 바꾸기(PostgreSQL에서 형식이 다르면 최솟값·최댓값이 형식 문장으로 옮겨 감).
 - 2026-12-20 결함 579(`chromite/defect-579-schema-compare-doc-stale`, 문서만): "시퀀스 옵션"의 SQL Server 시퀀스 DDL 칸 줄을 고침. 결함 560·569부터
   그 칸에 시퀀스의 `CREATE SEQUENCE`가 보인다.
+- 2026-12-20 결함 599: SQL Server 인덱스된 뷰를 바꾸거나 새로 만드는 스크립트가 뷰 다음에 원본의 인덱스를 씀(뷰의 DDL 원본, "인덱스된 뷰").
+  전에는 바꾸는 뷰를 지우고 인덱스 없이 만들어 대상의 인덱스를 알리지 않고 잃었고, `NOEXPAND`로 읽는 뷰가 8171로 실패했다. 뷰가
+  `supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`로 알린다(DB마다의 코드 없음). SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로
+  확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 SQL Server 비교 스크립트의 뷰 만들기·바꾸기

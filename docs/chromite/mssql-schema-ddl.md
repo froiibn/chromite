@@ -194,7 +194,9 @@ CREATE NONCLUSTERED INDEX ix ON s.v (  [b] DESC  ) WITH ( … ) ON [fg];
 
 - **어디에 쓰나.** DDL 원본(`OPTION_DDL_SOURCE`)인 글에만: 뷰의 DDL 탭, View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(뷰 하나, 여러 개체,
   스키마), 스키마 DDL, Agent의 DDL 도구. 스키마 DDL과 여러 개체의 DDL은 뷰를 `generateTableListDDL`로 쓰므로 같은 글이 들어간다.
-  `OPTION_SKIP_INDEXES`(Agent가 대화에 넣는 개체 DDL)와 Schema Compare가 읽는 정의(옵션 없음)에는 붙지 않는다.
+  `OPTION_SKIP_INDEXES`(Agent가 대화에 넣는 개체 DDL)와 Schema Compare가 비교하는 정의(옵션 없음)에는 붙지 않는다. Schema Compare 스크립트가
+  바꾸거나 새로 만드는 뷰는 이 글로 쓴다: 뷰가 `OPTION_SKIP_INDEXES`를 받는다고 알린다(`supportsObjectDefinitionOption`, [schema-compare.md](schema-compare.md)
+  "인덱스된 뷰").
 - **수정이 고치는 글은 뷰 정의 그대로다.** 수정이 고치는 글(`SQLServerView.getDDL`)에는 인덱스·설명이 붙지 않는다(돌려주는 글에만 붙는다).
   수정의 `ALTER VIEW`는 인덱스를 지우므로 수정 글이 그 뒤에 인덱스를 따로 쓴다(아래 "인덱스된 뷰의 수정").
 - **순서.** 클러스터형 인덱스가 먼저다(`sys.indexes.type` 1). 비클러스터형 인덱스와 `NOEXPAND`로 읽는 뷰는 그것이 있어야 만들어진다. 나머지는 인덱스 id 순서다.
@@ -374,3 +376,5 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   여러 테이블의 Generate SQL ▸ DDL을 실행하면 차이 0. 인덱스 DDL 탭이 채워지고, Schema Compare가 같은 스키마를 같다고 보고 지운 인덱스의
   스크립트가 `ON [구성표]([열])`을 씀. 새로 고친 뒤·다시 연결한 뒤 같음. 파티션되지 않은 테이블의 DDL 글은 바이트 단위로 전과 같다.
   회귀 테스트는 실행하지 않았다
+- 2026-12-20 "인덱스된 뷰": 뷰가 `OPTION_SKIP_INDEXES`를 받는다고 알림(`SQLServerView.supportsObjectDefinitionOption`). Schema Compare 스크립트가 바꾸거나
+  새로 만드는 인덱스된 뷰를 DDL 원본으로 써서 원본의 인덱스가 뷰 뒤에 온다(결함 599, [schema-compare.md](schema-compare.md) "인덱스된 뷰")

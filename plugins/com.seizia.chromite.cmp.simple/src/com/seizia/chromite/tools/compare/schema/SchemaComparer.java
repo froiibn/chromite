@@ -161,6 +161,8 @@ import java.util.regex.Pattern;
  *   "원본에만"·"대상에만"으로 남았다 (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
  * - 2026-12-20 시퀀스의 형식({@code AS <형식>})을 비교함. 바꿀 수 있는 옵션만 비교해 형식만 다른 두 시퀀스가 같다고 나왔다
  *   (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
+ * - 2026-12-20 {@link #readDefinition(DBRProgressMonitor, DBSObject, Map)}: DDL 옵션을 받는 읽기. 스크립트가 인덱스를 뒤에 쓰는 뷰를
+ *   그 DDL 원본으로 만든다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
  */
 public final class SchemaComparer {
 
@@ -639,10 +641,18 @@ public final class SchemaComparer {
      */
     @Nullable
     public static String readDefinition(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) throws DBException {
+        return readDefinition(monitor, object, new HashMap<>());
+    }
+
+    /**
+     * {@link #readDefinition(DBRProgressMonitor, DBSObject)} with the DDL options of the object.
+     */
+    @Nullable
+    static String readDefinition(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object, @NotNull Map<String, Object> options) throws DBException {
         if (!(object instanceof DBPScriptObject scriptObject)) {
             return null;
         }
-        String text = scriptObject.getObjectDefinitionText(monitor, new HashMap<>());
+        String text = scriptObject.getObjectDefinitionText(monitor, options);
         if (CommonUtils.isEmptyTrimmed(text)
             || (object.getDataSource() != null && CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(object.getDataSource().getSQLDialect(), text)))) {
             return null;
