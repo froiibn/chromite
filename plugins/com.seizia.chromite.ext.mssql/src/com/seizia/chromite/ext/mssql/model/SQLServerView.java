@@ -20,19 +20,26 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSView;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.*;
 
 /**
@@ -41,7 +48,10 @@ import java.util.*;
  * 설계: 정의 글({@link #getObjectDefinitionText})은 서버의 {@code CREATE VIEW}(sys.sql_modules) 그대로다. DDL 보기·CREATE 대상·
  * SQL 생성 ▸ DDL·스키마 비교가 이 글을 만들기 글로 쓰고, 바꾸기 글({@code ALTER VIEW})은 수정·ALTER 대상이 지나는 객체 관리자
  * ({@code SQLServerViewManager}, {@code changeCreateToAlterDDL})가 만든다. 프로시저·함수·트리거와 같은 나눔이다. 주석을 쓰라는 DDL에는
- * 뷰와 열의 설명이 정의 뒤의 배치로 붙는다(CREATE VIEW는 배치의 유일한 문장이어야 한다).
+ * 뷰와 열의 설명이 정의 뒤의 배치로 붙는다(CREATE VIEW는 배치의 유일한 문장이어야 한다). DDL 원본({@code OPTION_DDL_SOURCE}: DDL 탭,
+ * View DDL, SQL 생성 ▸ DDL, 스키마 DDL, Agent의 DDL 도구)에는 그 뒤에 뷰의 인덱스가 인덱스마다 한 배치로 붙는다. 클러스터형 인덱스가 먼저다
+ * (비클러스터형 인덱스와 {@code NOEXPAND}로 읽는 뷰가 그것을 요구한다). 스키마 비교가 읽는 글(옵션 없음)과 {@code OPTION_SKIP_INDEXES}에는
+ * 붙지 않는다. 뷰의 인덱스는 스키마의 인덱스 캐시에 있고, {@link #getIndexes}는 전처럼 비어 있다(탐색기와 결과 편집기의 키 찾기가 보던 것 그대로).
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
@@ -49,9 +59,16 @@ import java.util.*;
  *   "SQL Server 뷰의 CREATE 글")
  * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 뷰와 열의 설명(MS_Description)을 정의 뒤의 배치에 씀.
  *   전에는 쓰지 않았다. 수정이 고치는 글({@link #getDDL})에는 넣지 않는다 (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: DDL 원본이 뷰 뒤에 뷰의 인덱스(와 주석을 쓰라고 하면 그 설명)를 씀. 인덱스된 뷰의 인덱스가 뷰 DDL에도 스키마 DDL에도
+ *   없어, 실행한 DB에 인덱스가 없었고 {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다. 뷰를 새로 고치면 그 인덱스도 다시 읽음
+ *   (작업 593, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
+
+    // The comment of an index that can't be written names it as the index manager's comment does (SQLServerIndexManager)
+    private static final String PART_INDEX = "Index"; //$NON-NLS-1$
+    private static final String INDEX_DEFINITION_NOT_READ = "the server gave no definition"; //$NON-NLS-1$
 
     private String ddl;
 
@@ -155,11 +172,60 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
                 ddl = createOrAlter + " VIEW " + this.getFullyQualifiedName(DBPEvaluationContext.DDL) + " AS\n";
             }
         }
-        if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
-            // The descriptions follow the DDL only in the returned text: the kept text is the source that Modify edits
-            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), ddl, SQLServerUtils.getTableCommentStatements(monitor, this));
+        if (!isPersisted()) {
+            return ddl;
         }
-        return ddl;
+        // The descriptions and indexes follow the DDL only in the returned text: the kept text is the source that Modify edits
+        String text = ddl;
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            text = SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), text, SQLServerUtils.getTableCommentStatements(monitor, this));
+        }
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SOURCE) && !CommonUtils.getOption(options, DBPScriptObject.OPTION_SKIP_INDEXES)) {
+            text = appendIndexBatches(monitor, text, options);
+        }
+        return text;
+    }
+
+    /**
+     * The view's DDL with each index of the view after it in a batch of its own, the clustered index first (a nonclustered
+     * index needs it), as SSMS scripts an indexed view. Each index's text is its own DDL (the index's DDL tab, with its
+     * description when comments are asked for); an index whose DDL can't be read is the one-line comment of the error. A
+     * view whose source the server does not give (encrypted) gets no index: the view itself is not created.
+     */
+    @NotNull
+    private String appendIndexBatches(@NotNull DBRProgressMonitor monitor, @NotNull String text, @NotNull Map<String, Object> options) throws DBException {
+        SQLDialect dialect = getDataSource().getSQLDialect();
+        String[] batchDelimiters = dialect.getBatchDelimiters();
+        if (ArrayUtils.isEmpty(batchDelimiters) || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(dialect, text))) {
+            return text;
+        }
+        // The schema's index cache holds the views' indexes too (getIndexes stays empty for a view, as before)
+        Collection<SQLServerTableIndex> cachedIndexes = getContainer().getIndexCache().getObjects(monitor, getContainer(), this);
+        if (CommonUtils.isEmpty(cachedIndexes)) {
+            return text;
+        }
+        List<SQLServerTableIndex> indexes = new ArrayList<>(cachedIndexes);
+        indexes.sort(Comparator.comparing((SQLServerTableIndex index) -> index.getIndexType() != DBSIndexType.CLUSTERED)
+            .thenComparingLong(SQLServerTableIndex::getObjectId));
+        StringBuilder sql = new StringBuilder(text.stripTrailing());
+        for (SQLServerTableIndex index : indexes) {
+            String indexDDL;
+            try {
+                indexDDL = CommonUtils.notEmpty(index.getObjectDefinitionText(monitor, options)).strip();
+                if (indexDDL.isEmpty()) {
+                    throw new DBException(INDEX_DEFINITION_NOT_READ);
+                }
+                if (!indexDDL.endsWith(";")) {
+                    indexDDL += ";";
+                }
+            } catch (DBException e) {
+                // The definition's error names only what was read; the server's message and error number are its cause's
+                DBException reason = e.getCause() instanceof SQLException sqlError ? new DBDatabaseException(sqlError, getDataSource()) : e;
+                indexDDL = SQLDatabasePersistActionComment.makeReadErrorComment(getDataSource(), PART_INDEX + " " + index.getName(), reason).getScript();
+            }
+            sql.append("\n").append(batchDelimiters[0]).append("\n").append(indexDDL);
+        }
+        return sql.append("\n").toString();
     }
 
     @Override
@@ -170,6 +236,8 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         this.ddl = null;
+        // The view's DDL writes its indexes: read them again, as a table's refresh does
+        getContainer().getIndexCache().clearObjectCache(this);
 
         return super.refreshObject(monitor);
     }

@@ -46,8 +46,9 @@ chr_ts_app
   대화상자는 메인 창 가운데에 뜬다(2026-11-16 앱 변경 #132; 새 파일·파일 설정은 이미 폼 너비 480보다 넓어 크기는 그대로). 크기·증가·최대 크기 칸에는
   숫자만 들어간다(앱 변경 #133). 파일 설정의 지금 크기·증가에 소수가 있으면(예: 4.5) 그대로 보이고, 그대로 두면 문장이 되지 않는다
   ([swing-create-objects.md](swing-create-objects.md) "대화상자 크기와 위치", "숫자 칸").
-- 속성: 파일 그룹은 이름·종류·기본값·읽기 전용·파일 수, 파일은 논리 이름·파일 이름(실제 경로)·종류·크기(MB)·자동 증가("64 MB", "10%", "없음")·최대 크기("100 MB",
-  "제한 없음")·상태·읽기 전용.
+- 속성: 파일 그룹은 이름·종류·기본값·읽기 전용·파일 수·설명, 파일은 논리 이름·파일 이름(실제 경로)·종류·크기(MB)·자동 증가("64 MB", "10%", "없음")·최대 크기("100 MB",
+  "제한 없음")·상태·읽기 전용·설명. 설명은 확장 속성 `MS_Description`(파일 그룹 class 20, 데이터 파일 class 22)이고 보기만 한다(파일 그룹·파일에는
+  DDL이 없다). 로그 파일에는 서버가 확장 속성을 두지 못하게 한다(`sp_addextendedproperty`가 15600으로 실패).
 - 시스템 데이터베이스(master, tempdb, model, msdb)와 오프라인 데이터베이스에서는 노드는 보이지만 명령은 없다(아래 설계 결정).
 - 파일 축소(`DBCC SHRINKFILE`)는 넣지 않았다(아래 설계 결정).
 
@@ -56,8 +57,8 @@ chr_ts_app
 | 위치 | 내용 |
 |---|---|
 | `ext.mssql` `model/SQLServerStorageDDL`(새) | 확인한 문법으로 문장을 만드는 한 곳: 파일 그룹 추가·이름·삭제·기본값·읽기 전용, 파일 추가·변경·이름·삭제 |
-| `ext.mssql` `model/SQLServerFilegroup`(새) | `[db].sys.filegroups` 행 + 파일 수, 파일 목록 캐시, 지원 판단(행 데이터 파일 그룹, 주 파일 그룹), 새로 고침이 그 데이터베이스의 파일 그룹 행을 모두 다시 읽음 |
-| `ext.mssql` `model/SQLServerDatabaseFile`(새) | `[db].sys.database_files` 행, 페이지 → MB, 지원 판단(읽기 전용, 주 파일), 새로 고침이 자기 행만 다시 읽음 |
+| `ext.mssql` `model/SQLServerFilegroup`(새) | `[db].sys.filegroups` 행 + 파일 수 + 설명(`SQLServerDatabase.getFilegroupQuery`), 파일 목록 캐시, 지원 판단(행 데이터 파일 그룹, 주 파일 그룹), 새로 고침이 그 데이터베이스의 파일 그룹 행을 모두 다시 읽음 |
+| `ext.mssql` `model/SQLServerDatabaseFile`(새) | `[db].sys.database_files` 행 + 설명(`SQLServerDatabase.getDatabaseFileQuery`, 파일 그룹의 파일·로그 파일 목록과 행 하나 다시 읽기가 같은 질의를 씀), 페이지 → MB, 지원 판단(읽기 전용, 주 파일), 새로 고침이 자기 행만 다시 읽음 |
 | `ext.mssql` `SQLServerDatabase` | Storage 폴더의 두 목록(`getFilegroups`, `getLogFiles`, 폴더를 열 때만 읽음), `supportsStorageChanges`, 기본 폴더 읽기, 새로 고침에서 두 캐시 비우기 |
 | `ext.mssql` `SQLServerDataSource` | 연결할 때 이미 읽던 엔진 에디션을 기억하고 `supportsDatabaseFiles`(1–4, Babelfish 제외) |
 | `ext.mssql` `edit/SQLServerStorageObjectEditor`(새), `SQLServerFilegroupManager`(새), `SQLServerDatabaseFileManager`(새) | 객체 관리자: 만들기·삭제·이름 바꾸기 명령이 자동 커밋으로 저장되게 함(`OPTION_AVOID_TRANSACTIONS`), ADD 직후 새 행 읽기 |
@@ -208,3 +209,6 @@ chr_ts_app
   확인(임시 데이터베이스 `chr_sd_app`, 끝에 지움): New Filegroup… `ALTER DATABASE chr_sd_app ADD FILEGROUP chr_sd_fg`, New File…
   `… ADD FILE (NAME = N'chr_sd_d1', FILENAME = N'/var/opt/mssql/data/chr_sd_d1.ndf', SIZE = 4MB, FILEGROWTH = 1MB, MAXSIZE = 16MB) TO FILEGROUP chr_sd_fg`,
   파일 설정(4.5 MB 파일) `… MODIFY FILE (NAME = N'chr_sd_frac', SIZE = 5MB)` — 전과 같은 모양.
+- 2026-12-20 파일 그룹과 파일의 설명(`MS_Description`, class 20·22)을 행과 함께 읽어 Properties와 Files 목록에 보임. 전에는 늘 비어 있었다(작업 593).
+  확인: SQL Server 2022, 파일 그룹 두 개(PRIMARY 포함)와 데이터 파일 두 개의 설명, 다시 연결한 뒤에도 같음. 로그 파일은 설명이 비어 있다.
+  회귀 테스트는 실행하지 않았다

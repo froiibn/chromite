@@ -30,6 +30,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import org.jkiss.code.NotNull;
@@ -43,7 +44,7 @@ import java.util.Collection;
 /**
  * A filegroup of a SQL Server database ({@code sys.filegroups}) with its files.
  *
- * 설계: 값은 그 데이터베이스의 {@code [db].sys.filegroups} 행과 파일 수다. 무엇을 할 수 있는지는 카탈로그 값으로 정한다(시험 서버의 오류로
+ * 설계: 값은 그 데이터베이스의 {@code [db].sys.filegroups} 행과 파일 수, 설명(확장 속성)이다. 무엇을 할 수 있는지는 카탈로그 값으로 정한다(시험 서버의 오류로
  * 확인):
  * <ul>
  *     <li>명령은 행 데이터 파일 그룹({@code type = 'FG'})에만 있다. FILESTREAM·메모리 최적화 파일 그룹은 보이기만 한다(파일이 디렉터리이고
@@ -57,6 +58,7 @@ import java.util.Collection;
  *
  * 변경 이력:
  * - 2026-11-15 최초 작성(앱 변경 #128, docs/chromite/mssql-storage.md)
+ * - 2026-12-20 설명(MS_Description, class 20)을 행과 함께 읽어 속성에 보임. 늘 비어 있었다 (작업 593, docs/chromite/mssql-storage.md)
  */
 public class SQLServerFilegroup implements DBSObject, DBPNamedObject2, DBPSaveableObject, DBPRefreshableObject {
 
@@ -77,6 +79,7 @@ public class SQLServerFilegroup implements DBSObject, DBPNamedObject2, DBPSaveab
     private boolean isDefault;
     private boolean readOnly;
     private int fileCount;
+    private String description;
 
     SQLServerFilegroup(@NotNull SQLServerDatabase database, @NotNull ResultSet dbResult) {
         this.database = database;
@@ -101,6 +104,7 @@ public class SQLServerFilegroup implements DBSObject, DBPNamedObject2, DBPSaveab
         this.isDefault = JDBCUtils.safeGetBoolean(dbResult, "is_default");
         this.readOnly = JDBCUtils.safeGetBoolean(dbResult, "is_read_only");
         this.fileCount = JDBCUtils.safeGetInt(dbResult, "file_count");
+        this.description = JDBCUtils.safeGetString(dbResult, "description");
     }
 
     @NotNull
@@ -181,10 +185,14 @@ public class SQLServerFilegroup implements DBSObject, DBPNamedObject2, DBPSaveab
         return fileCache;
     }
 
+    /**
+     * The filegroup's {@code MS_Description}, read with its row; filegroups have no DDL, so it is only shown.
+     */
     @Nullable
     @Override
+    @Property(viewable = true, length = PropertyLength.MULTILINE, order = 100)
     public String getDescription() {
-        return null;
+        return description;
     }
 
     @NotNull
@@ -249,8 +257,7 @@ public class SQLServerFilegroup implements DBSObject, DBPNamedObject2, DBPSaveab
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerFilegroup filegroup) throws SQLException {
-            JDBCPreparedStatement dbStat = session.prepareStatement("SELECT * FROM "
-                + SQLServerUtils.getSystemTableName(filegroup.getDatabase(), "database_files") //$NON-NLS-1$
+            JDBCPreparedStatement dbStat = session.prepareStatement(SQLServerDatabase.getDatabaseFileQuery(filegroup.getDatabase())
                 + " WHERE data_space_id = ? ORDER BY file_id"); //$NON-NLS-1$
             dbStat.setInt(1, filegroup.getDataSpaceId());
             return dbStat;
