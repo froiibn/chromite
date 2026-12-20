@@ -95,6 +95,9 @@ import java.util.*;
  * - 2026-12-20 Chromite: {@link #makeRoutineBodyPredicates}: a function's or procedure's {@code BEGIN ATOMIC … END} body is
  *   one block of the statement; the script splitter ended the statement at the body's first ';' (defect 522,
  *   docs/chromite/swing-query-commands.md "PostgreSQL 스크립트 나누기").
+ * - 2026-12-20 Chromite: {@link #isViewReplaceKeepingColumns}: {@code CREATE OR REPLACE VIEW} can't drop, rename or retype a
+ *   column, so the schema compare script replaces a view in place only when its columns stay (defect 601,
+ *   docs/chromite/schema-compare.md "뷰 바꾸기").
  */
 public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQLDataTypeConverter,
     SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe, JDBCServerSessionIdReader {
@@ -1330,6 +1333,14 @@ public class PostgreDialect extends JDBCSQLDialect implements TPRuleProvider, SQ
 
     @Override
     public boolean supportsTableDropCascade() {
+        return true;
+    }
+
+    /**
+     * {@code CREATE OR REPLACE VIEW} keeps the view's columns and may only add columns after them.
+     */
+    @Override
+    public boolean isViewReplaceKeepingColumns() {
         return true;
     }
 

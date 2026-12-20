@@ -296,3 +296,6 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 열을 serial로 읽는 것은 serial로 다시 만들면 같은 열과 시퀀스가 될 때뿐: NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션.
   그 밖에는 시퀀스·기본값·`OWNED BY`로 씀. serial 열이 소유한 다른 시퀀스도 따로 씀. 카탈로그로 판단하는 것은 PostgreSQL 서버 형식(TimescaleDB,
   Google Cloud SQL 포함)만(`supportsSerialSequenceCatalog`), 다른 서버 형식은 열 질의와 판단이 전과 같음(결함 567)
+- 2026-12-20 뷰가 `OPTION_OBJECT_ALTER`를 받는다고 알리고 그 옵션이면 트리거 없는 `CREATE OR REPLACE VIEW` 글을 줌(서버가 그 글을 주지 않는 뷰는 빈 글).
+  방언이 `isViewReplaceKeepingColumns()` 참. Schema Compare가 열이 맞는 바뀐 뷰를 지우지 않고 그 글로 바꿔 권한·주석·규칙·트리거·읽는 뷰가 남는다
+  (결함 601, [schema-compare.md](schema-compare.md) "뷰 바꾸기")

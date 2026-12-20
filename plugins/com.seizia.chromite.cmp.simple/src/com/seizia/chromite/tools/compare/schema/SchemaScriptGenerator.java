@@ -67,8 +67,10 @@ import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -114,7 +116,11 @@ import java.util.regex.Pattern;
  *     <li>관리자가 없는 것은 표준 SQL로 만든다: 기본 키·UNIQUE·외래 키 더하기({@code ALTER TABLE … ADD [CONSTRAINT] PRIMARY KEY/UNIQUE/FOREIGN KEY}),
  *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
  *     대상 스키마 이름으로 바꿔 쓴다({@link SchemaNameMapper}). 바꾸기는 루틴·트리거의 정의가 {@code CREATE OR REPLACE/ALTER}면 그것만,
- *     아니면 대상 객체를 지우고 다시 만든다. 뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다).
+ *     아니면 대상 객체를 지우고 다시 만든다. 뷰는 드라이버가 그 자리에서 바꾸는 글({@link DBPScriptObject#OPTION_OBJECT_ALTER}: SQL Server
+ *     {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW})을 주면 그 글로 바꾼다. 뷰를 지우면 대상이 그 뷰에 둔 권한·트리거·주석·규칙을
+ *     잃고, 그 뷰를 읽는 뷰가 있으면 DROP이 실패하기 때문이다. 그 글을 쓰지 못하는 뷰(열을 그대로 두어야 하는 방언
+ *     ({@code SQLDialect.isViewReplaceKeepingColumns})에서 열이 바뀜, 스크립트가 그 뷰가 읽는 테이블의 열·기본 키를 지우거나 바꾸거나
+ *     테이블을 지움)는 전처럼 지우고 다시 만들고, 그 앞에 잃는 것을 알리는 주석을 쓴다. 그 글이 없는 드라이버의 뷰는 전처럼 지우고 다시 만든다.
  *     DDL이 뒤에 인덱스를 쓰는 뷰({@link DBPScriptObject#OPTION_SKIP_INDEXES}를 받는 뷰: SQL Server 인덱스된 뷰)는 그 DDL 원본으로
  *     만든다. 뷰를 지우면 인덱스도 지워지므로 원본의 인덱스를 뷰 뒤에 다시 쓴다. DB마다의 코드 없이 드라이버가 알린다.
  *     다른 종류 DB로는 옮길 수 없다는 주석을 남긴다.</li>
@@ -161,6 +167,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 인덱스를 뒤에 쓰는 뷰(SQL Server 인덱스된 뷰)를 그 DDL 원본으로 만듦. 전에는 바꾸는 뷰를 지우고 인덱스 없이 만들어
  *   대상의 인덱스를 알리지 않고 잃었고, 새 뷰도 인덱스 없이 만들어 {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다
  *   (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
+ * - 2026-12-20 바뀐 뷰를 드라이버의 그 자리에서 바꾸는 글로 바꿈(SQL Server {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW}).
+ *   전에는 늘 지우고 다시 만들어 SQL Server 뷰의 {@code INSTEAD OF} 트리거와 권한, PostgreSQL 뷰의 권한·주석·규칙을 알리지 않고 잃었고,
+ *   PostgreSQL에서는 그 뷰를 읽는 뷰가 있으면 DROP이 실패했다 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public final class SchemaScriptGenerator {
 
@@ -234,6 +243,11 @@ public final class SchemaScriptGenerator {
      */
     private final Map<String, Boolean> targetTypes = new HashMap<>();
     /**
+     * The target tables whose columns or primary key the selected items drop or change, or that they drop
+     * ({@link #getTablesChanged}): a view that reads one can't stay in place while the script changes it.
+     */
+    private final Set<DBSObject> tablesChanged;
+    /**
      * A new table of the target (undone with the other changes) whose new columns look user types up, made at the first
      * lookup; null when the driver can't make one there.
      */
@@ -252,6 +266,43 @@ public final class SchemaScriptGenerator {
         }
         this.names = result.getNameMapper();
         this.registry = DBWorkbench.getPlatform().getEditorsRegistry();
+        this.tablesChanged = getTablesChanged(result);
+    }
+
+    /**
+     * The target tables of the selected items that the script drops, or whose columns (a dropped column, a column whose type
+     * or nullability changes) or primary key it drops or changes. A view that reads such a table blocks the change while it
+     * is there: PostgreSQL views ("cannot alter type of a column used by a view or rule", a view that groups by the key
+     * depends on it), SQL Server views {@code WITH SCHEMABINDING} (5074).
+     */
+    @NotNull
+    private static Set<DBSObject> getTablesChanged(@NotNull SchemaCompareResult result) {
+        Set<DBSObject> tables = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE || item.getTarget() == null) {
+                continue;
+            }
+            if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+                tables.add(item.getTarget());
+                continue;
+            }
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.isSelected() && child.getStatus() != SchemaCompareItem.Status.ONLY_IN_SOURCE && changesTable(child)) {
+                    tables.add(item.getTarget());
+                    break;
+                }
+            }
+        }
+        return tables;
+    }
+
+    private static boolean changesTable(@NotNull SchemaCompareItem child) {
+        return switch (child.getKind()) {
+            case COLUMN -> child.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET || child.getDifferences().stream()
+                .anyMatch(d -> d.property() == SchemaCompareItem.Property.TYPE || d.property() == SchemaCompareItem.Property.NULLABLE);
+            case PRIMARY_KEY -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -1161,12 +1212,18 @@ public final class SchemaScriptGenerator {
      */
     @Nullable
     private String readScriptDefinition(@NotNull DBSObject source) throws DBException {
+        return readScriptDefinition(source, new HashMap<>());
+    }
+
+    /**
+     * {@link #readScriptDefinition(DBSObject)} with other options of the object too.
+     */
+    @Nullable
+    private String readScriptDefinition(@NotNull DBSObject source, @NotNull Map<String, Object> options) throws DBException {
         if (source instanceof DBPScriptObjectExt2 scriptObject && scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_SKIP_INDEXES)) {
-            Map<String, Object> options = new HashMap<>();
             options.put(DBPScriptObject.OPTION_DDL_SOURCE, true);
-            return SchemaComparer.readDefinition(monitor, source, options);
         }
-        return SchemaComparer.readDefinition(monitor, source);
+        return SchemaComparer.readDefinition(monitor, source, options);
     }
 
     /**
@@ -1203,13 +1260,129 @@ public final class SchemaScriptGenerator {
             createCode.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found_object, source.getName(), missingType)));
             return;
         }
+        if (kind == SchemaCompareItem.Kind.VIEW && replaceViewInPlace(source, target)) {
+            return;
+        }
         String remapped = names.remap(definition);
-        // A view is dropped first even with CREATE OR REPLACE: PostgreSQL can't replace a view whose columns change
-        // ("cannot drop columns from view"), and dropping a view loses no data
+        // A view without an in-place statement is dropped first even with CREATE OR REPLACE (see replaceViewInPlace)
         if (kind == SchemaCompareItem.Kind.VIEW || !REPLACING_CREATE.matcher(remapped).find()) {
             drop(kind, target);
         }
         createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), remapped, true)); //$NON-NLS-1$
+    }
+
+    /**
+     * Replaces a changed view with the statement its driver writes to change the view in place
+     * ({@link DBPScriptObject#OPTION_OBJECT_ALTER}: SQL Server {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW}),
+     * and says whether it did. Dropping the view loses what the target has on it (permissions, triggers, comments, rules) and
+     * fails while another view reads it. A view whose driver writes no such statement is dropped and made again, as before.
+     * A view that can't stay in place is too, after a comment that says why and what is lost: its columns change where the
+     * dialect replaces a view only with the same columns ({@code SQLDialect.isViewReplaceKeepingColumns}), or the script
+     * drops or changes a table it reads ({@link #tablesChanged}).
+     * A view whose definition writes objects attached to it ({@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS}:
+     * PostgreSQL triggers) keeps them when they are the source's; otherwise the target's are dropped and the source's follow.
+     */
+    private boolean replaceViewInPlace(@NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
+        if (!(source instanceof DBPScriptObjectExt2 scriptObject) || !scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_OBJECT_ALTER)) {
+            return false;
+        }
+        Map<String, Object> options = new HashMap<>();
+        options.put(DBPScriptObject.OPTION_OBJECT_ALTER, true);
+        String statement = readScriptDefinition(source, options);
+        if (statement == null) {
+            return false;
+        }
+        String changedTable = getChangedTableRead(target);
+        if (changedTable != null) {
+            dropCode.add(comment(NLS.bind(SchemaCompareMessages.script_view_recreated_table, getFullName(target), changedTable)));
+            return false;
+        }
+        if (targetDataSource.getSQLDialect().isViewReplaceKeepingColumns() && !keepsColumns(source, target)) {
+            dropCode.add(comment(NLS.bind(SchemaCompareMessages.script_view_recreated_columns, getFullName(target))));
+            return false;
+        }
+        DBEPersistAction attached = replaceAttachedObjects(source, target);
+        createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), names.remap(statement), true)); //$NON-NLS-1$
+        if (attached != null) {
+            createCode.add(attached);
+        }
+        return true;
+    }
+
+    /**
+     * The name of a table of {@link #tablesChanged} that the target view reads, or null. The view's definition names it:
+     * a word of the text, letter case aside. A word that only looks like it (a column, an alias, a comment) counts too,
+     * and then the view is made again as before.
+     */
+    @Nullable
+    private String getChangedTableRead(@NotNull DBSObject targetView) throws DBException {
+        if (tablesChanged.isEmpty()) {
+            return null;
+        }
+        String definition = SchemaComparer.readDefinition(monitor, targetView);
+        for (DBSObject table : tablesChanged) {
+            // A definition that can't be read may read any of them
+            if (definition == null || Pattern.compile("(?<![\\p{L}\\p{N}_$#@])" + Pattern.quote(table.getName()) + "(?![\\p{L}\\p{N}_$#@])", //$NON-NLS-1$ //$NON-NLS-2$
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(definition).find()) {
+                return getFullName(table);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the source view has the target view's columns, with the same names and types in the same order, and new
+     * columns only after them.
+     */
+    private boolean keepsColumns(@NotNull DBSObject sourceView, @NotNull DBSObject targetView) throws DBException {
+        if (!(sourceView instanceof DBSEntity sourceEntity) || !(targetView instanceof DBSEntity targetEntity)) {
+            return false;
+        }
+        List<DBSEntityAttribute> sourceColumns = SchemaComparer.getColumns(monitor, sourceEntity);
+        List<DBSEntityAttribute> targetColumns = SchemaComparer.getColumns(monitor, targetEntity);
+        if (targetColumns.size() > sourceColumns.size()) {
+            return false;
+        }
+        for (int i = 0; i < targetColumns.size(); i++) {
+            DBSEntityAttribute sourceColumn = sourceColumns.get(i);
+            DBSEntityAttribute targetColumn = targetColumns.get(i);
+            String sourceSchemaType = SchemaComparer.getSchemaTypeName(sourceColumn);
+            String targetSchemaType = SchemaComparer.getSchemaTypeName(targetColumn);
+            if (!sourceColumn.getName().equals(targetColumn.getName())
+                || !SchemaComparer.normalizeType(names.remap(sourceColumn.getFullTypeName())).equals(SchemaComparer.normalizeType(targetColumn.getFullTypeName()))
+                || (sourceSchemaType != null || targetSchemaType != null)
+                    && !SchemaComparer.isSameSchemaType(targetDataSource, sourceSchemaType == null ? null : names.remap(sourceSchemaType), targetSchemaType)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * For a view replaced in place whose definition writes objects attached to it (PostgreSQL triggers, which the
+     * in-place statement leaves on the view): null when the target's are the source's; otherwise the target view's triggers
+     * are dropped and the source's attached objects are returned, to follow the view.
+     */
+    @Nullable
+    private DBEPersistAction replaceAttachedObjects(@NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
+        if (!(source instanceof DBPScriptObjectExt2 scriptObject) || !scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS)
+            || !(target instanceof DBSTable targetTable)) {
+            return null;
+        }
+        Map<String, Object> options = new HashMap<>();
+        options.put(DBPScriptObject.OPTION_DDL_ONLY_ATTACHED_OBJECTS, true);
+        String sourceAttached = SchemaComparer.readDefinition(monitor, source, options);
+        String targetAttached = SchemaComparer.readDefinition(monitor, target, new HashMap<>(options));
+        String sourceText = sourceAttached == null ? "" : SchemaComparer.normalizeDefinition(names.unqualify(names.remap(sourceAttached))); //$NON-NLS-1$
+        String targetText = targetAttached == null ? "" : SchemaComparer.normalizeDefinition(names.unqualify(targetAttached)); //$NON-NLS-1$
+        if (sourceText.equals(targetText)) {
+            return null;
+        }
+        for (DBSTrigger trigger : SchemaComparer.getTriggers(monitor, targetTable)) {
+            drop(SchemaCompareItem.Kind.TRIGGER, trigger);
+        }
+        return sourceAttached == null ? null
+            : new SQLDatabasePersistAction("Create triggers of " + target.getName(), names.remap(sourceAttached), true); //$NON-NLS-1$
     }
 
     /**

@@ -422,3 +422,5 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   테이블의 DDL 글은 바이트 단위로 전과 같다. 다시 연결한 뒤·새로 고친 뒤 같음. 디자이너가 클러스터형 인덱스가 있는 테이블에 더한 기본 키는 서버가
   비클러스터형으로 만들고, 저장 뒤 DDL이 `NONCLUSTERED`를 씀. Schema Compare는 같은 스키마를 같다고 보지만, 키 스크립트는 고치지 않았다(위
   "이 순서로 풀리지 않는 것"). 회귀 테스트는 실행하지 않았다
+- 2026-12-20 뷰가 `OPTION_OBJECT_ALTER`를 받는다고 알리고 그 옵션이면 수정과 같은 `ALTER VIEW` 글(`changeCreateToAlterDDL`)을 줌. Schema Compare가 바뀐 뷰를
+  지우지 않고 그 글로 바꿔 트리거·권한·설명이 남는다(결함 601, [schema-compare.md](schema-compare.md) "뷰 바꾸기")
