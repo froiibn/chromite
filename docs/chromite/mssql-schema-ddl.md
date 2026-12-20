@@ -1,0 +1,87 @@
+# SQL Server 스키마 DDL
+
+## 목적
+
+SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모든 개체를 넣고, 빈 데이터베이스에서 쿼리 창의 스크립트 실행(F5)으로 그대로
+실행하면 같은 스키마가 만들어지게 한다. PostgreSQL 스키마 DDL([postgresql-schema-ddl.md](postgresql-schema-ddl.md))과 같은 목표다.
+전에는 `CREATE SCHEMA`와 테이블·뷰만 썼다.
+
+- 루틴, 트리거, 시퀀스, 시노님, 사용자 정의 형식(별칭 형식, 테이블 형식)과 스키마 소유자를 쓰지 않았다. 그래서 같은 스키마의 별칭 형식을 쓰는
+  테이블(2715 "Cannot find data type"), 시노님을 읽는 뷰, 함수를 부르는 뷰가 빈 DB에서 실패했다.
+- 개체 사이에 `GO`가 없어 DDL 전체가 한 배치였다. 쿼리 창의 스크립트 실행은 `GO` 사이를 한 배치로 보내므로, 뷰가 있는 스키마는
+  `CREATE VIEW`가 111("must be the first statement in a query batch")로, 다른 스키마는 `CREATE SCHEMA` 뒤의 `CREATE TABLE`이 156으로 실패해
+  아무것도 만들어지지 않았다.
+
+## 구조
+
+| 번들 | 클래스 | 역할 |
+|---|---|---|
+| `ext.mssql` | `SQLServerSchema.getObjectDefinitionText` | 스키마 DDL. 아래 "순서"대로 개체마다 한 배치를 쓰고, 배치 사이에 방언의 배치 구분자(`GO`) 줄을 둔다 |
+| `ext.mssql` | `SQLServerSchema.readOwnerName` | 스키마 소유자(`sys.schemas.principal_id`의 `sys.database_principals` 이름). DDL을 쓸 때마다 서버에서 읽는다 |
+| `ext.mssql` | `SQLServerSchema.getViewsAndRoutinesInCreateOrder` | 뷰와 루틴의 순서. `sys.sql_expression_dependencies`에서 이 스키마의 뷰·루틴 사이 의존(개체가 개체를 쓰는 행, class 1)을 읽어 쓰이는 쪽을 먼저 둔다 |
+| `ext.mssql` | `SQLServerSequence.getCreateDefinition`, `SQLServerSchema.SequenceCache` | `CREATE SEQUENCE`: 형식(별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마는 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`에서 함께 읽는다 |
+| `ext.mssql` | `SQLServerSynonym.getCreateDefinition` | `CREATE SYNONYM 스키마.이름 FOR 대상`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
+| `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
+
+형식·테이블·뷰·루틴·트리거의 글은 각 개체의 DDL(그 개체 DDL 탭의 글)을 그대로 쓴다. 시퀀스와 시노님은 스크립트 개체가 아니어서(DDL 탭 없음)
+위 메서드의 글은 스키마 DDL에만 나온다.
+
+## 순서
+
+1. 스키마: `-- DROP SCHEMA`, `CREATE SCHEMA 이름`, 소유자가 `dbo`가 아니면 ` AUTHORIZATION 소유자`. 모든 DB에 있는 스키마(dbo, guest,
+   INFORMATION_SCHEMA, sys, 고정 데이터베이스 역할의 스키마)에는 이 배치가 없다(아래).
+2. 사용자 정의 형식: 별칭 형식(과 CLR 형식) 먼저, 그다음 테이블 형식. 테이블 형식의 열이 별칭 형식을 쓸 수 있다.
+3. 시퀀스. 테이블의 열 기본값(`DEFAULT NEXT VALUE FOR`)이 쓴다.
+4. 시노님. 서버는 시노님을 만들 때 대상을 확인하지 않으므로 대상보다 앞에 와도 된다. 뷰·루틴이 시노님을 읽을 수 있어 그 앞에 둔다.
+5. 테이블: 한 배치. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`, [table-list-ddl.md](table-list-ddl.md)).
+6. 뷰와 루틴(함수·프로시저): 서버가 기록한 의존 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다. 뷰는 전처럼
+   `generateTableListDDL`로 하나씩 쓴다(이름 주석 `-- s.v source`).
+7. 테이블·뷰의 DML 트리거.
+
+## 설계 결정과 이유
+
+- **개체마다 배치 하나.** `CREATE SCHEMA`·`VIEW`·`PROCEDURE`·`FUNCTION`·`TRIGGER`는 배치의 첫 문이어야 하고, 루틴·트리거 본문은 배치 끝까지다.
+  그래서 SSMS의 스크립트 생성처럼 개체마다 `GO` 줄로 배치를 나눈다. 구분자는 방언의 배치 구분자(`SQLDialect.getBatchDelimiters`)에서 읽는다.
+  테이블은 서로 외래 키로 묶여 있고 배치 첫 문일 필요가 없어 한 배치로 둔다.
+- **개체의 글에 구분자를 붙이지 않는다.** 루틴·트리거 본문은 배치 끝까지라, 뒤에 `;`를 붙이면 서버가 그 `;`까지 본문으로 저장한다. 시퀀스와
+  시노님 문만 `;`로 끝낸다.
+- **글 끝에 `GO`가 없다.** Generate SQL ▸ DDL은 `;`로 끝나지 않는 글 뒤에 `;`를 붙이므로 `GO;`가 된다. 쿼리 창으로 여는 SQL Server DDL은
+  앞에 `USE`와 `GO`, 뒤에 `GO`가 붙는다([swing-query-commands.md](swing-query-commands.md)).
+- **뷰와 루틴을 한 목록으로 정렬.** 뷰가 함수를 부르고(`v_fn`), 함수가 뷰를 읽고, 프로시저가 프로시저를 부른다. 이 스키마의 뷰·루틴 사이 의존만
+  읽어(다른 스키마 개체의 행, 형식을 쓰는 행 class 6은 뺌) 깊이 우선으로 쓰이는 쪽을 먼저 둔다. 의존을 읽지 못하면 탐색기 순서로 쓰고 경고를
+  남긴다. 순환(개체를 바꾼 뒤에만 생김)은 닫히는 곳에서 끊어 개체마다 한 번 쓴다. 프로시저가 부르는 프로시저는 서버가 이름 해석을 미루므로
+  순서가 없어도 만들어지지만, 같은 순서로 쓴다.
+- **트리거는 맨 뒤.** 트리거는 다른 개체(프로시저 등)를 쓸 수 있고, 다른 개체는 트리거를 쓰지 않는다. SQL Server 테이블 DDL에는 트리거가 없으므로
+  딸린 개체 옵션(`OPTION_DDL_SKIP_ATTACHED_OBJECTS`·`_ONLY_`)을 쓸 일이 없다. 옵션은 받은 그대로 각 개체의 DDL에 넘긴다.
+- **소유자는 `dbo`가 아닐 때만.** db_owner가 `AUTHORIZATION` 없이 만든 스키마의 소유자가 `dbo`다. 소유자 사용자가 없는 DB에서는 `CREATE SCHEMA`가
+  15151로 실패하므로, 실행할 DB에 그 사용자가 있어야 한다.
+- **시퀀스의 형식은 시퀀스와 함께 읽는다.** DB의 형식 목록은 스키마·DB를 새로 고칠 때 다시 읽는다. 그 목록에서 형식을 찾으면, 목록보다 나중에
+  만든 별칭 형식의 시퀀스는 형식 id가 이름인 형식(`SQLServerDataSource.getSystemDataType`)이 되어 `AS 260`처럼 나왔다.
+- **읽지 못한 개체는 한 줄 주석.** 개체 하나(또는 시퀀스 목록 같은 한 갈래)를 읽지 못하면 그 자리에 읽기 오류 한 줄 주석
+  (`SQLDatabasePersistActionComment.makeReadErrorComment`)을 쓰고 나머지를 계속 쓴다([table-ddl-read-errors.md](table-ddl-read-errors.md)).
+  소유자를 읽지 못하면 `AUTHORIZATION` 없이 쓰고 그 아래에 주석을 둔다.
+- **모든 DB에 있는 스키마.** dbo, guest, INFORMATION_SCHEMA, sys와 고정 데이터베이스 역할의 스키마는 SQL Server가 DB마다 만드는 스키마라 빈 DB에서도
+  `CREATE SCHEMA`가 실패한다(dbo 2760, guest·db_owner 2714). `sys.schemas`의 예약된 id(1~4, 16384~16393)로 가려 `CREATE SCHEMA`와
+  `-- DROP SCHEMA`를 쓰지 않고 형식부터 시작한다. Babelfish는 스키마 id가 PostgreSQL 개체 id라 같은 범위에 들 수 있어 늘 쓴다.
+
+## 이 순서로 풀리지 않는 것
+
+- 이 스키마의 함수를 쓰는 열 기본값·검사 제약·계산 열: 테이블이 함수보다 앞에 온다.
+- 이 스키마의 뷰·루틴을 가리키는 시노님을 읽는 뷰·함수: 서버는 의존을 시노님까지만 기록하므로(`sys.sql_expression_dependencies`), 그 뷰·함수가
+  시노님의 대상보다 먼저 나올 수 있다(실행해 확인하지 않음).
+- 암호화한(`WITH ENCRYPTION`) 루틴·트리거와 CLR 루틴은 정의를 읽을 수 없어, 그 DDL 탭처럼 정의를 읽을 수 없다는 주석 한 줄만 나오고 만들어지지 않는다.
+- 뷰의 이름 주석(`-- s.v source`)은 뷰와 같은 배치에 있어, 실행하면 서버가 그 주석까지 뷰 정의로 저장한다. 뷰 DDL 탭의 글을 실행해도 같다.
+- CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
+- 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
+- 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
+
+## upstream 대비 변경점
+
+upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
+형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다.
+
+## 변경 이력
+
+- 2026-12-20 스키마 DDL이 스키마의 모든 개체를 씀: 소유자(`AUTHORIZATION`), 별칭·테이블 형식, 시퀀스(형식을 읽음), 시노님, 테이블, 뷰와 루틴
+  (`sys.sql_expression_dependencies` 의존 순서), 트리거. 개체마다 `GO`로 배치를 나눔, 읽지 못한 개체는 한 줄 주석(결함 552).
+  [table-list-ddl.md](table-list-ddl.md)의 "SQL Server 스키마 DDL" 단락(결함 527·533·536·539)을 이 문서로 옮김

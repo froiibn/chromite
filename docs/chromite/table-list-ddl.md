@@ -43,16 +43,8 @@
 
 ## SQL Server 스키마 DDL
 
-스키마의 DDL 탭과 Generate SQL ▸ DDL은 `CREATE SCHEMA`, 그다음 스키마의 테이블·뷰를 위 순서로 쓴다(`DBStructUtils.generateTableListDDL`).
-
-- **모든 DB에 있는 스키마에는 `CREATE SCHEMA`가 없다.** dbo, guest, INFORMATION_SCHEMA, sys와 고정 데이터베이스 역할의 스키마(db_owner부터
-  db_denydatawriter까지)는 SQL Server가 DB마다 만드는 스키마라 빈 DB에서도 `CREATE SCHEMA`가 실패한다(dbo 2760, guest·db_owner 2714). 이
-  스키마들은 `sys.schemas`의 예약된 id(1~4, 16384~16393)로 가린다. 이 스키마의 DDL은 테이블·뷰로 시작하고, 주석 `-- DROP SCHEMA`도 없다.
-  Babelfish는 스키마 id가 PostgreSQL 개체 id라 같은 범위에 들 수 있어 전처럼 늘 쓴다.
-- **쓰지 않는 것.** 스키마의 루틴, 트리거, 시퀀스, 시노님, 사용자 정의 형식(별칭 형식, 테이블 형식)과 스키마 소유자(`AUTHORIZATION`)는 쓰지 않는다.
-  그래서 테이블이 같은 스키마의 별칭 형식이나 시퀀스(`DEFAULT NEXT VALUE FOR`)를 쓰거나 뷰가 함수를 부르면 빈 DB에서 그 문장이 실패한다.
-  별칭 형식 열은 `스키마.형식`으로 쓰고 `COLLATE`를 붙이지 않으므로 형식이 있는 DB에서는 실행된다([model-fixes.md](model-fixes.md)
-  "SQL Server 사용자 정의 형식 열").
+스키마의 DDL 탭과 Generate SQL ▸ DDL은 스키마의 테이블을 위 순서로 쓰고(`DBStructUtils.generateTableListDDL`), 뷰는 하나씩 같은 경로로 쓴다.
+스키마의 다른 개체, 개체 순서와 배치 구분은 [mssql-schema-ddl.md](mssql-schema-ddl.md)에 있다.
 
 ## 설계 결정과 이유
 
@@ -116,3 +108,4 @@ Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모
 - 2026-12-20 SQL Server 스키마 DDL이 모든 DB에 있는 스키마(dbo, guest, 고정 역할의 스키마)에는 `CREATE SCHEMA`를 쓰지 않음. 일반 SQL Server
   모델의 뷰 관리자도 그 뷰를 읽는 뷰를 알림(결함 536)
 - 2026-12-20 SQL Server 스키마 DDL의 별칭 형식 열이 `스키마.형식`, `COLLATE` 없음(결함 539)
+- 2026-12-20 SQL Server 스키마 DDL 단락을 [mssql-schema-ddl.md](mssql-schema-ddl.md)로 옮김: 스키마의 모든 개체를 씀(결함 552)
