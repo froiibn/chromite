@@ -26,7 +26,6 @@ import com.seizia.chromite.ext.generic.model.*;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
-import com.seizia.chromite.ext.mssql.model.SQLServerObject;
 import com.seizia.chromite.ext.mssql.model.ServerType;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
@@ -41,7 +40,6 @@ import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.QueryTransformerTop;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
-import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
@@ -63,6 +61,10 @@ import java.util.Map;
  *   닿지 않는 코드였다. SQL Server에는 {@code CREATE OR REPLACE VIEW}도 없다 (앱 변경 265, docs/chromite/model-fixes.md)
  * - 2026-12-11 Chromite: 소스 읽기가 NULL 행(암호화된 모듈)을 글 "null"로 잇지 않음({@code SQLServerUtils.readDefinitionRows})
  *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
+ * - 2026-12-20 Chromite: SQL Server(2005 이상)의 뷰·루틴·트리거 소스를 {@code sys.sql_modules}에서 스키마·이름으로 읽음. 이 모델의 개체는
+ *   {@code SQLServerObject}가 아니라 그 분기(와 {@code getProcedureDDL}의 같은 분기)에 닿지 않았고, 대신 쓰인 {@code syscomments} 질의는 매개 변수를
+ *   Sybase에서만 넣어 모든 소스가 "The value is not set for the parameter number 1"로 실패했다. 닿지 않던 두 분기와 쓰지 않게 된 매개 변수를 지움
+ *   (결함 539, docs/chromite/model-fixes.md "일반 SQL Server 모델의 소스")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -107,7 +109,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     }
 
     public String getViewDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericView sourceObject, @NotNull Map<String, Object> options) throws DBException {
-        return extractSource(monitor, sourceObject.getDataSource(), sourceObject, sourceObject.getCatalog(), sourceObject.getSchema().getName(), sourceObject.getName());
+        return extractSource(monitor, sourceObject.getDataSource(), sourceObject.getCatalog(), sourceObject.getSchema().getName(), sourceObject.getName());
     }
 
     @Override
@@ -171,11 +173,6 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         String objectName = sourceObject.getName();
         GenericDataSource dataSource = sourceObject.getDataSource();
-        if (isSqlServer()
-            && dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)
-            && sourceObject instanceof SQLServerObject sqlServerObject) {
-            return SQLServerUtils.extractSource(monitor, sqlServerObject);
-        }
         if (getServerType() == ServerType.SYBASE) {
             try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read routine definition")) {
                 if (dataSource instanceof SQLServerGenericDataSource sqlDataSource &&
@@ -206,7 +203,6 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 }
                 return extractSource(monitor,
                     dataSource,
-                    sourceObject,
                     sourceObject.getCatalog(),
                     sourceObject.getSchema().getName(),
                     objectName);
@@ -214,7 +210,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 throw new DBDatabaseException(e, dataSource);
             }
         }
-        return extractSource(monitor, dataSource, sourceObject, sourceObject.getCatalog(), sourceObject.getSchema().getName(), objectName);
+        return extractSource(monitor, dataSource, sourceObject.getCatalog(), sourceObject.getSchema().getName(), objectName);
     }
 
     @Override
@@ -292,7 +288,7 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     public String getTriggerDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericTrigger trigger) throws DBException {
         GenericTableBase table = ((GenericTableTrigger) trigger).getTable();
         assert table != null;
-        return extractSource(monitor, table.getDataSource(), table, table.getCatalog(), table.getSchema().getName(), trigger.getName());
+        return extractSource(monitor, table.getDataSource(), table.getCatalog(), table.getSchema().getName(), trigger.getName());
     }
 
     @Override
@@ -312,17 +308,22 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     private String extractSource(
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericDataSource dataSource,
-        @NotNull DBSObject object,
         @Nullable GenericCatalog catalog,
         @NotNull String schema,
         @NotNull String name
     ) throws DBException {
-        ServerType serverType = getServerType();
         String systemSchema = SQLServerUtils.getSystemSchemaFQN(dataSource, catalog != null ? catalog.getName() : null, getSystemSchema());
         try (JDBCSession session = DBUtils.openMetaSession(monitor, dataSource, "Read source code")) {
             String mdQuery;
-            if (serverType == ServerType.SQL_SERVER && object instanceof SQLServerObject sqlServerObject) {
-                mdQuery = SQLServerUtils.selectObjectDefinitionDescriptionSQL(monitor, sqlServerObject, true);
+            if (getServerType() == ServerType.SQL_SERVER
+                && dataSource.isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2005_VERSION_MAJOR, 0)) {
+                // The module's text as the dedicated driver reads it (sys.sql_modules), found by schema and name: the objects of
+                // this model have no object id. syscomments finds the schema as a user (user_name(uid)), and a schema is not one
+                mdQuery = "SELECT m.definition\n" +
+                    "FROM " + systemSchema + ".sql_modules m\n" +
+                    "JOIN " + systemSchema + ".objects o ON o.object_id = m.object_id\n" +
+                    "JOIN " + systemSchema + ".schemas s ON s.schema_id = o.schema_id\n" +
+                    "WHERE s.name=? AND o.name=?";
             } else {
                 if (isSapIQ(dataSource)) {
                     mdQuery = "SELECT s.source\n" +
@@ -338,10 +339,9 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
                 }
             }
             try (JDBCPreparedStatement dbStat = session.prepareStatement(mdQuery)) {
-                if (serverType == ServerType.SYBASE) {
-                    dbStat.setString(1, schema);
-                    dbStat.setString(2, name);
-                }
+                // Every query takes the schema, then the name
+                dbStat.setString(1, schema);
+                dbStat.setString(2, name);
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     return SQLServerUtils.readDefinitionRows(dbResult);
                 }

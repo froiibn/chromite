@@ -29,7 +29,8 @@
   그대로 남는다(`setDataType` `:197`). 열 정의를 만드는 `SQLServerTableColumnManager.CollateModifier`(`:64-69`)는 형식을 보지 않고 정렬 규칙이 있으면
   늘 `COLLATE`를 붙였다. 열 추가(ADD)와 변경(ALTER COLUMN)이 같은 수정자를 쓰므로 둘 다 해당하고, SWT 속성 편집기에서 형식을 바꿔도 같다.
 - 고친 것: `CollateModifier`가 열 형식이 정렬 규칙을 받을 수 있을 때만 `COLLATE`를 붙인다(`isCollatableType`). 판단은 데이터 전송이 이미 쓰는
-  `SQLServerDatabase.isCollatableType`(char, nchar, varchar, nvarchar, text, ntext, sysname)이고, 별칭 형식은 기본 형식(`getSystemDataType`)으로 본다.
+  `SQLServerDatabase.isCollatableType`(char, nchar, varchar, nvarchar, text, ntext, sysname)이다. 사용자 정의 형식(별칭·CLR 형식)의 열에는 붙이지 않는다
+  (SQL Server가 452로 거절한다. [model-fixes.md](model-fixes.md) "SQL Server 사용자 정의 형식 열").
   형식을 모르면 예전처럼 붙인다. 정렬 규칙 값은 열에 남으므로 다시 문자형으로 돌리면 원래 정렬 규칙이 붙는다.
 - 다른 방언: MySQL/MariaDB는 이미 `getDataKind() == STRING`일 때만 `CHARACTER SET`·`COLLATE`를 붙인다(`MySQLTableColumnManager.java:76-86`).
   PostgreSQL은 열 변경(`ALTER COLUMN … TYPE`, `PostgreTableColumnManager.addObjectModifyActions`)에 정렬 규칙을 넣지 않는다. 새 열을 만들 때만
@@ -259,3 +260,4 @@ JBR 25(`-vm`), `CHROMITE_DATA`와 작업 공간은 비공개 폴더, 창 1280×8
 - 2026-11-08 "작은 화면 수정": 쿼리 상태 줄 폭(#25, #66), 잠금 나무 폭과 PropertiesPanel 주석(#25), 테마 전환 뒤 탭 넘침 단추 도구 설명(#58),
   연결 중 중지의 오류 창(#65), 감사 기록 열 폭(evening #7), AI 단추 줄임표(evening #15). #74는 다시 확인해 생기지 않아 고치지 않음.
 - 2026-12-15 "자동완성 프로시저" 설정이 Oracle PL/SQL 블록 안 문장 맨 앞에도 적용됨: [swing-sql-completion.md](swing-sql-completion.md) (앱 변경 387).
+- 2026-12-20 "SQL Server 열 정렬 규칙": 별칭 형식의 열에도 `COLLATE`를 붙이지 않음(결함 539, [model-fixes.md](model-fixes.md)).

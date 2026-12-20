@@ -51,6 +51,8 @@
   Babelfish는 스키마 id가 PostgreSQL 개체 id라 같은 범위에 들 수 있어 전처럼 늘 쓴다.
 - **쓰지 않는 것.** 스키마의 루틴, 트리거, 시퀀스, 시노님, 사용자 정의 형식(별칭 형식, 테이블 형식)과 스키마 소유자(`AUTHORIZATION`)는 쓰지 않는다.
   그래서 테이블이 같은 스키마의 별칭 형식이나 시퀀스(`DEFAULT NEXT VALUE FOR`)를 쓰거나 뷰가 함수를 부르면 빈 DB에서 그 문장이 실패한다.
+  별칭 형식 열은 `스키마.형식`으로 쓰고 `COLLATE`를 붙이지 않으므로 형식이 있는 DB에서는 실행된다([model-fixes.md](model-fixes.md)
+  "SQL Server 사용자 정의 형식 열").
 
 ## 설계 결정과 이유
 
@@ -113,3 +115,4 @@ Chromite에서 넣었다. upstream의 SQL Server 스키마 DDL은 dbo 같은 모
   SQL Server `sys.sql_expression_dependencies`. SQL Server 스키마 DDL도 뷰를 읽는 뷰 뒤에 씀(결함 533)
 - 2026-12-20 SQL Server 스키마 DDL이 모든 DB에 있는 스키마(dbo, guest, 고정 역할의 스키마)에는 `CREATE SCHEMA`를 쓰지 않음. 일반 SQL Server
   모델의 뷰 관리자도 그 뷰를 읽는 뷰를 알림(결함 536)
+- 2026-12-20 SQL Server 스키마 DDL의 별칭 형식 열이 `스키마.형식`, `COLLATE` 없음(결함 539)

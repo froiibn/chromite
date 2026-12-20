@@ -71,6 +71,8 @@ import java.util.TreeSet;
 *   탐색기의 Storage 폴더. 목록은 폴더를 열 때 그 데이터베이스의 카탈로그 뷰에서 읽는다 (앱 변경 #128, docs/chromite/mssql-storage.md)
 * - 2026-11-22 {@link #isSchemaListLoaded}: 실행 문맥이 기본 스키마를 읽지 않고 답할 수 있는지 안다(앱 변경 #164,
 *   docs/chromite/swing-explorer-productivity.md "기본값 굵게 표시")
+* - 2026-12-20 사용자 정의 형식 목록이 형식마다 스키마 이름({@code schema_name})을 함께 읽음. 형식의 SQL 이름이 {@code 스키마.형식}이 된다
+*   (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
 */
 public class SQLServerDatabase
     implements
@@ -488,12 +490,15 @@ public class SQLServerDatabase
                 // sys.table_types is supported only for SQL Server and Azure SQL Database, not for Azure Synapse.
                 statement = "SELECT * FROM " + SQLServerUtils.getSystemTableName(database, "types") + " WHERE is_user_defined = 1";
             } else {
-                statement = "SELECT ss.*, tt.type_table_object_id,tto.schema_id as type_table_schema_id\n" +
+                // The schema name of each type (SQLServerDataType.getFullyQualifiedName), from this database's catalog
+                statement = "SELECT ss.*, tt.type_table_object_id,tto.schema_id as type_table_schema_id, sch.name as schema_name\n" +
                     "FROM " + SQLServerUtils.getSystemTableName(database, "types") + " ss\n" +
                     "LEFT JOIN " + SQLServerUtils.getSystemTableName(database, "table_types") + " tt ON " +
                         "ss.name = tt.name AND ss.user_type_id = tt.user_type_id\n" +
                     "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "objects") + " tto ON " +
                         "tto.object_id = tt.type_table_object_id\n" +
+                    "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(database, "schemas") + " sch ON " +
+                        "sch.schema_id = ss.schema_id\n" +
                     "WHERE ss.is_user_defined = 1";
             }
             return session.prepareStatement(statement);

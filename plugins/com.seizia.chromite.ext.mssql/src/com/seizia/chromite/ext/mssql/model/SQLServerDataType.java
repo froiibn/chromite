@@ -57,6 +57,9 @@ import java.util.Map;
  *   조건이 따옴표 없는 글자({@code rv = 00000000000007D4})가 되어 102로 실패했다 (결함 481, docs/chromite/swing-grid-column-filters.md)
  * - 2026-12-20 Chromite: 테이블 형식의 정의를 읽지 못하면 DDL이 오류로 멈춤. 오류를 로그에만 남기고 {@code -- DROP TYPE} 주석만 있는
  *   DDL을 돌려주었다 (결함 516, docs/chromite/table-ddl-read-errors.md)
+ * - 2026-12-20 Chromite: 사용자 정의 형식의 SQL 이름({@link #getFullyQualifiedName}, UI 밖)을 {@code 스키마.형식}으로. 스키마 없이 쓴 열 형식이
+ *   빈 DB에서 2715로 실패하거나 같은 이름의 dbo 형식이 되었고, 형식 DDL(테이블 형식의 CREATE TYPE 포함)·DROP TYPE도 dbo의 형식을 가리켰다. 스키마 이름은 형식과 함께 읽는다
+ *   (탐색기의 스키마 목록에는 필터나 개체 없는 스키마로 빠질 수 있다) (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -70,6 +73,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     private final int systemTypeId;
     private final int userTypeId;
     private long schemaId;
+    // Schema of a user type: its name in SQL text is schema.name (getFullyQualifiedName)
+    private String schemaName;
     private int maxLength;
     private int scale;
     private int precision;
@@ -96,6 +101,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
 
         this.nullable = JDBCUtils.safeGetInt(dbResult, "is_nullable") != 0;
         this.userType = JDBCUtils.safeGetInt(dbResult, "is_user_defined") != 0;
+        // Read with the type (SQLServerDatabase's type list): the schema list may leave the schema out (filter, no objects)
+        this.schemaName = userType ? JDBCUtils.safeGetString(dbResult, "schema_name") : null;
         this.assemblyType = JDBCUtils.safeGetInt(dbResult, "is_assembly_type") != 0;
         boolean isTableType = JDBCUtils.safeGetInt(dbResult, "is_table_type") != 0;
 
@@ -223,7 +230,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             // A read error stops the DDL: only its DROP comment would be left, which looks like a type with no definition
             SQLServerTableType tableType = getTableType(monitor);
             if (tableType != null) {
-                options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, name);
+                // The CREATE TYPE name of the table type, with its schema like the DROP TYPE comment
+                options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, getFullyQualifiedName(DBPEvaluationContext.DDL));
                 String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
                 sql.append(objectDefinitionText);
             } else {
@@ -351,12 +359,19 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         return null;
     }
 
+    /**
+     * A user type (alias, table or CLR type) is named with its schema in SQL text: SQL Server looks an unqualified type
+     * name up in the default schema (dbo) only, so a column, a parameter, CREATE TYPE and DROP TYPE of a type in another
+     * schema would fail (2715) or use dbo's type of the same name. A type name takes one prefix at most, so the database is
+     * not part of it. The UI keeps the plain name. System types have no schema.
+     */
     @NotNull
     @Override
     public String getFullyQualifiedName(@NotNull DBPEvaluationContext context) {
-        return owner instanceof SQLServerSchema ?
-            DBUtils.getFullQualifiedName(getDataSource(), ((SQLServerSchema) owner).getDatabase(), owner, this) :
-            name;
+        if (userType && context != DBPEvaluationContext.UI && !CommonUtils.isEmpty(schemaName)) {
+            return DBUtils.getQuotedIdentifier(getDataSource(), schemaName) + "." + DBUtils.getQuotedIdentifier(this);
+        }
+        return name;
     }
 
     @Override
