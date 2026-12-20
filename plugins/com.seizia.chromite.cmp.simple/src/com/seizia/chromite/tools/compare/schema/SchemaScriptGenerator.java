@@ -43,7 +43,10 @@ import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAssociation;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
+import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
+import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
@@ -55,6 +58,7 @@ import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
+import com.seizia.chromite.model.struct.rdb.DBSTableForeignKeyColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
@@ -73,7 +77,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -146,6 +152,11 @@ import java.util.regex.Pattern;
  *     때문이다. 다른 인덱스 위에 만들어지는 인덱스({@code DBSTableIndex.getBaseIndex}: SQL Server 보조 XML 인덱스)는 그 인덱스가 먼저 있어야
  *     하고(6333), 그 인덱스를 지우면 함께 지워진다(뒤의 DROP이 3701로 실패). 비교 번들은 드라이버를 모르므로 모델이 그 의존을 알린다.
  *     다른 키·인덱스의 순서는 그대로다.</li>
+ *     <li>외래 키가 기대는 것({@link #addDependentForeignKeys}): 스크립트가 지우거나 다시 만드는 키·인덱스와 지우는 테이블을 참조하는 대상의 외래 키,
+ *     지우거나 형식을 바꾸는 열에 걸린 외래 키(양 끝)는 첫 단계에서 지우고 외래 키 단계에서 다시 만든다. 서버가 그 아래의 키·테이블·열을 지우거나
+ *     바꾸지 않고(SQL Server 3725·3723·3726·5074, PostgreSQL, MariaDB 1553·1451·1832·1833), 스크립트는 {@code CASCADE}를 쓰지 않기 때문이다.
+ *     외래 키 자신의 항목이 골라져 있으면 그 항목이 하고, 다시 만들 때는 원본에 있으면 원본의 정의, 없으면 대상 자신의 정의를 쓴다.
+ *     비교하는 스키마 밖 테이블의 외래 키도 같다(참조되는 테이블로 찾는다). 기대는 것이 아주 지워지면 주석을 남기고 다시 만들지 않는다.</li>
  *     <li>새 테이블이 놓이는 곳: 같은 종류 DB에서는 원본 테이블을 {@code SQLTableManager.OPTION_STORAGE_SOURCE}로 대상 관리자에 넘겨, 관리자가
  *     원본이 놓인 곳(SQL Server 파티션 구성표와 분할 열, 파일 그룹, {@code TEXTIMAGE_ON})에 만든다. 이름은 데이터베이스의 것이라 대상 DB에 같은
  *     이름이 있어야 한다. 파티션 함수·구성표·파일 그룹은 만들지 않는다(없으면 서버가 그 이름으로 거부한다, 1921).</li>
@@ -214,6 +225,9 @@ import java.util.regex.Pattern;
  *   만들어져 파티션 정렬된 클러스터형 columnstore 인덱스가 35316으로 실패하고, 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스가 6333으로,
  *   대상의 기본 XML 인덱스 뒤에 지운 보조 XML 인덱스가 3701로 실패했다 (결함 614, docs/chromite/schema-compare.md "새 테이블이 놓이는 곳",
  *   "인덱스의 순서")
+ * - 2026-12-20 스크립트가 지우거나 바꾸는 키·인덱스·테이블·열에 기대는 대상의 외래 키를 먼저 지우고 키 뒤에 다시 만듦
+ *   ({@link #addDependentForeignKeys}). 전에는 다른 테이블이 참조하는 기본 키·UNIQUE를 바꾸면 SQL Server가 3725, PostgreSQL이 "other objects
+ *   depend on it", MariaDB가 1553으로 키 지우기에서 멈췄다 (결함 616, docs/chromite/schema-compare.md "참조되는 키의 외래 키")
  */
 public final class SchemaScriptGenerator {
 
@@ -409,6 +423,8 @@ public final class SchemaScriptGenerator {
     public static List<DBEPersistAction> generate(@NotNull DBRProgressMonitor monitor, @NotNull SchemaCompareResult result) throws DBException {
         SchemaScriptGenerator generator = new SchemaScriptGenerator(monitor, result);
         try {
+            // First, while the model is the target as read: the items' drops change it
+            generator.addDependentForeignKeys();
             for (SchemaCompareItem item : result.getItems()) {
                 if (monitor.isCanceled()) {
                     break;
@@ -1402,15 +1418,245 @@ public final class SchemaScriptGenerator {
         }
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);
-        sql.append("FOREIGN KEY (").append(getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key))) //$NON-NLS-1$
-            .append(") REFERENCES ").append(getTargetTableName(referenced)) //$NON-NLS-1$
-            .append(" (").append(getTargetColumnList(referenced, SchemaComparer.getColumnNames(monitor, key.getReferencedConstraint()))) //$NON-NLS-1$
-            .append(")"); //$NON-NLS-1$
+        return addForeignKey(sql, getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key)), getTargetTableName(referenced),
+            getTargetColumnList(referenced, SchemaComparer.getColumnNames(monitor, key.getReferencedConstraint())), key);
+    }
+
+    /**
+     * A target foreign key as it is ({@code ALTER TABLE … ADD [CONSTRAINT <name>] FOREIGN KEY …}), to make it again after
+     * the script dropped it ({@link #addDependentForeignKeys}): the target's own names, and its name when its table's
+     * definition declares it ({@link #isDeclaredName}). Called before the drop, which takes it out of that definition.
+     */
+    @NotNull
+    private DBEPersistAction addOwnForeignKey(@NotNull DBSEntityAssociation key) throws DBException {
+        DBSEntity table = key.getParentObject();
+        DBSEntity referenced = key.getAssociatedEntity();
+        List<String> referencedColumns = getReferencedColumnNames(key);
+        if (table == null || referenced == null || referencedColumns.isEmpty()) {
+            return comment(NLS.bind(SchemaCompareMessages.script_cannot_create, getFullName(key)));
+        }
+        StringBuilder sql = new StringBuilder("ALTER TABLE ").append(DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL)).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!CommonUtils.isEmpty(key.getName()) && isDeclaredName(table, key.getName())) {
+            sql.append("CONSTRAINT ").append(DBUtils.getQuotedIdentifier(targetDataSource, key.getName())).append(' '); //$NON-NLS-1$
+        }
+        return addForeignKey(sql, quoteColumns(SchemaComparer.getColumnNames(monitor, key)),
+            DBUtils.getObjectFullName(referenced, DBPEvaluationContext.DDL), quoteColumns(referencedColumns), key);
+    }
+
+    @NotNull
+    private static DBEPersistAction addForeignKey(
+        @NotNull StringBuilder sql,
+        @NotNull String columns,
+        @NotNull String referencedTable,
+        @NotNull String referencedColumns,
+        @NotNull DBSEntityAssociation key
+    ) {
+        sql.append("FOREIGN KEY (").append(columns).append(") REFERENCES ").append(referencedTable) //$NON-NLS-1$ //$NON-NLS-2$
+            .append(" (").append(referencedColumns).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
         if (key instanceof DBSTableForeignKey foreignKey) {
             appendRule(sql, " ON DELETE ", foreignKey.getDeleteRule()); //$NON-NLS-1$
             appendRule(sql, " ON UPDATE ", foreignKey.getUpdateRule()); //$NON-NLS-1$
         }
         return new SQLDatabasePersistAction("Add foreign key", sql.toString()); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private String quoteColumns(@NotNull List<String> columnNames) {
+        List<String> quoted = new ArrayList<>();
+        for (String name : columnNames) {
+            quoted.add(DBUtils.getQuotedIdentifier(targetDataSource, name));
+        }
+        return String.join(", ", quoted); //$NON-NLS-1$
+    }
+
+    /**
+     * The columns a foreign key references, in its order: each column's referenced column, or the referenced key's columns
+     * when the driver doesn't say them per column.
+     */
+    @NotNull
+    private List<String> getReferencedColumnNames(@NotNull DBSEntityAssociation key) throws DBException {
+        List<String> names = new ArrayList<>();
+        if (key instanceof DBSEntityReferrer referrer) {
+            for (DBSEntityAttributeRef reference : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
+                if (!(reference instanceof DBSTableForeignKeyColumn column) || column.getReferencedColumn() == null) {
+                    return SchemaComparer.getColumnNames(monitor, key.getReferencedConstraint());
+                }
+                names.add(column.getReferencedColumn().getName());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The target foreign keys that reference the table, from any schema ({@link DBSEntity#getReferences}).
+     */
+    @NotNull
+    private List<DBSEntityAssociation> getReferencingKeys(@NotNull DBSEntity table) throws DBException {
+        List<DBSEntityAssociation> keys = new ArrayList<>();
+        for (DBSEntityAssociation association : CommonUtils.safeCollection(table.getReferences(monitor))) {
+            if (association.getConstraintType() == DBSEntityConstraintType.FOREIGN_KEY && association instanceof DBSEntityReferrer
+                && !DBUtils.isHiddenObject(association)) {
+                keys.add(association);
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * Drops the target foreign keys that depend on what the selected items drop or change, before those drops, and makes
+     * them again after the keys ({@link #addForeignKeys}). A foreign key depends on the key or index it references, on
+     * its referenced table, and on the type of the columns at both its ends: the servers refuse to drop or change those
+     * under it (SQL Server 3725, 3723, 3726, 5074; PostgreSQL "other objects depend on it"; MariaDB 1553, 1451, 1832,
+     * 1833), and the script never writes CASCADE. Read here, before the items' drops change the model.
+     * <ul>
+     *     <li>A foreign key whose own item is selected is left to it: the item drops it and, when it differs, makes the
+     *     source's. One whose table the script drops is dropped here (the tables go after the keys) and not made again; a
+     *     self-reference of a dropped table goes with it.</li>
+     *     <li>Made again from the source's definition when its item has one (the target's may not fit the new key), from
+     *     its own definition when the source has it the same (no item) or what it depends on is made again. Otherwise (it
+     *     depends on something dropped for good and is not in the source) a comment says it is not made again.</li>
+     *     <li>A foreign key of a table outside the compared schema (found through the referenced table) is handled alike:
+     *     left in place, it would stop the script at the change it blocks.</li>
+     * </ul>
+     */
+    private void addDependentForeignKeys() throws DBException {
+        Map<String, SchemaCompareItem> tableItems = new HashMap<>();
+        Map<String, SchemaCompareItem> foreignKeyItems = new HashMap<>();
+        for (SchemaCompareItem item : result.getItems()) {
+            if (item.getKind() != SchemaCompareItem.Kind.TABLE || item.getTarget() == null) {
+                continue;
+            }
+            tableItems.put(getTableId(item.getTarget()), item);
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (child.getKind() == SchemaCompareItem.Kind.FOREIGN_KEY && child.getTarget() instanceof DBSEntityAssociation key) {
+                    foreignKeyItems.put(getForeignKeyId(key), child);
+                }
+            }
+        }
+        // The foreign keys by id, and whether all they depend on is made again
+        Map<String, DBSEntityAssociation> dependent = new LinkedHashMap<>();
+        Map<String, Boolean> remade = new HashMap<>();
+        for (SchemaCompareItem item : result.getItems()) {
+            if (!item.isSelected() || item.getKind() != SchemaCompareItem.Kind.TABLE || !(item.getTarget() instanceof DBSEntity table)) {
+                continue;
+            }
+            if (item.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET) {
+                for (DBSEntityAssociation key : getReferencingKeys(table)) {
+                    if (key.getParentObject() != table) {
+                        addDependent(dependent, remade, key, false);
+                    }
+                }
+                continue;
+            }
+            List<DBSEntityAssociation> references = null;
+            for (SchemaCompareItem child : item.getChildren()) {
+                if (!child.isSelected() || child.getTarget() == null || child.getStatus() == SchemaCompareItem.Status.ONLY_IN_SOURCE) {
+                    continue;
+                }
+                boolean kept = child.getStatus() == SchemaCompareItem.Status.DIFFERENT;
+                switch (child.getKind()) {
+                    case PRIMARY_KEY, UNIQUE_KEY, INDEX -> {
+                        // A key or index whose description alone differs stays (changeDescription)
+                        if (kept && child.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION)) {
+                            continue;
+                        }
+                        DBSEntityConstraint dropped = (DBSEntityConstraint) child.getTarget();
+                        Set<String> columns = toLowerCase(SchemaComparer.getColumnNames(monitor, dropped));
+                        references = references != null ? references : getReferencingKeys(table);
+                        for (DBSEntityAssociation key : references) {
+                            if (key.getReferencedConstraint() == dropped || toLowerCase(getReferencedColumnNames(key)).equals(columns)) {
+                                addDependent(dependent, remade, key, kept);
+                            }
+                        }
+                    }
+                    case COLUMN -> {
+                        // A column the script drops, or whose type it changes; a nullability change passes under a foreign key
+                        if (kept && child.getDifferences().stream().noneMatch(d -> d.property() == SchemaCompareItem.Property.TYPE)) {
+                            continue;
+                        }
+                        String column = child.getTarget().getName().toLowerCase(Locale.ROOT);
+                        references = references != null ? references : getReferencingKeys(table);
+                        for (DBSEntityAssociation key : references) {
+                            if (toLowerCase(getReferencedColumnNames(key)).contains(column)) {
+                                addDependent(dependent, remade, key, kept);
+                            }
+                        }
+                        for (DBSEntityAssociation key : SchemaComparer.getForeignKeys(monitor, table)) {
+                            if (toLowerCase(SchemaComparer.getColumnNames(monitor, key)).contains(column)) {
+                                addDependent(dependent, remade, key, kept);
+                            }
+                        }
+                    }
+                    default -> {
+                    }
+                }
+            }
+        }
+        for (Map.Entry<String, DBSEntityAssociation> entry : dependent.entrySet()) {
+            DBSEntityAssociation key = entry.getValue();
+            SchemaCompareItem keyItem = foreignKeyItems.get(entry.getKey());
+            if (keyItem != null && keyItem.isSelected()) {
+                continue;
+            }
+            SchemaCompareItem tableItem = key.getParentObject() == null ? null : tableItems.get(getTableId(key.getParentObject()));
+            boolean onlyInTarget = tableItem != null && tableItem.getStatus() == SchemaCompareItem.Status.ONLY_IN_TARGET;
+            if (onlyInTarget && tableItem.isSelected()) {
+                drop(SchemaCompareItem.Kind.FOREIGN_KEY, key);
+                continue;
+            }
+            DBEPersistAction action = null;
+            if (keyItem != null && keyItem.getSource() instanceof DBSEntityAssociation sourceKey) {
+                action = addForeignKey(getTargetTableName(keyItem), getSourceTable(keyItem), sourceKey);
+            } else if (remade.get(entry.getKey()) || keyItem == null && !onlyInTarget && isInTarget(key.getParentObject())) {
+                action = addOwnForeignKey(key);
+            } else {
+                dropForeignKeys.add(comment(NLS.bind(SchemaCompareMessages.script_foreign_key_not_remade, getFullName(key))));
+            }
+            drop(SchemaCompareItem.Kind.FOREIGN_KEY, key);
+            if (action != null) {
+                addForeignKeys.add(action);
+            }
+        }
+    }
+
+    private static void addDependent(
+        @NotNull Map<String, DBSEntityAssociation> dependent,
+        @NotNull Map<String, Boolean> remade,
+        @NotNull DBSEntityAssociation key,
+        boolean kept
+    ) {
+        String id = getForeignKeyId(key);
+        dependent.putIfAbsent(id, key);
+        remade.merge(id, kept, Boolean::logicalAnd);
+    }
+
+    /**
+     * Whether a table is in the compared target schema (the foreign keys of others are found through the tables they
+     * reference).
+     */
+    private boolean isInTarget(@Nullable DBSEntity table) {
+        DBSObject container = table == null ? null : table.getParentObject();
+        return container != null && (container == result.getTarget() || getTableId(container).equals(getTableId(result.getTarget())));
+    }
+
+    @NotNull
+    private static String getTableId(@NotNull DBSObject table) {
+        return DBUtils.getObjectFullName(table, DBPEvaluationContext.DDL);
+    }
+
+    @NotNull
+    private static String getForeignKeyId(@NotNull DBSEntityAssociation key) {
+        DBSEntity table = key.getParentObject();
+        return (table == null ? "" : getTableId(table)) + ' ' + key.getName(); //$NON-NLS-1$
+    }
+
+    @NotNull
+    private static Set<String> toLowerCase(@NotNull List<String> names) {
+        Set<String> lower = new HashSet<>();
+        for (String name : names) {
+            lower.add(name.toLowerCase(Locale.ROOT));
+        }
+        return lower;
     }
 
     private static void appendRule(@NotNull StringBuilder sql, @NotNull String prefix, @Nullable DBSForeignKeyModifyRule rule) {
