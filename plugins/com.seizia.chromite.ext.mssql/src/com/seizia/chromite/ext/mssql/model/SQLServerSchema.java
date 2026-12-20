@@ -86,6 +86,8 @@ import java.util.Set;
 *   함께 읽음 (결함 552, docs/chromite/mssql-schema-ddl.md)
 * - 2026-12-20 뷰·루틴의 의존을 읽지 못하면 로그만 남기지 않고 뷰·루틴 앞에 읽기 오류 한 줄 주석("Dependencies")을 씀. 순서는 전처럼 탐색기 순서
 *   (결함 552 리뷰, docs/chromite/mssql-schema-ddl.md)
+* - 2026-12-20 스키마 DDL의 시퀀스·시노님 글을 그 개체의 DDL(getObjectDefinitionText, DDL 탭의 글)로 씀. 시퀀스·시노님이 스크립트 개체가 됨, 글은 같다
+*   (결함 560, docs/chromite/mssql-schema-ddl.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -408,7 +410,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         if (!monitor.isCanceled()) {
             try {
                 for (SQLServerSequence sequence : getSequences(monitor)) {
-                    addObjectDDL(batches, PART_SEQUENCE, sequence, () -> sequence.getCreateDefinition() + ";");
+                    addObjectDDL(batches, PART_SEQUENCE, sequence, () -> sequence.getObjectDefinitionText(monitor, options));
                 }
             } catch (DBException e) {
                 batches.add(makeReadErrorComment(PART_SEQUENCES, e));
@@ -417,7 +419,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         if (!monitor.isCanceled()) {
             try {
                 for (SQLServerSynonym synonym : getSynonyms(monitor)) {
-                    addObjectDDL(batches, PART_SYNONYM, synonym, () -> synonym.getCreateDefinition() + ";");
+                    addObjectDDL(batches, PART_SYNONYM, synonym, () -> synonym.getObjectDefinitionText(monitor, options));
                 }
             } catch (DBException e) {
                 batches.add(makeReadErrorComment(PART_SYNONYMS, e));
@@ -1165,7 +1167,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerSchema schema) throws SQLException {
             StringBuilder sql = new StringBuilder(500);
-            // The type's name and, for a user type, its schema: the sequence's DDL names the type (SQLServerSequence.getCreateDefinition)
+            // The type's name and, for a user type, its schema: the sequence's DDL names the type (SQLServerSequence.getDataType)
             sql.append(
                 "SELECT s.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name FROM \n")
                 .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences")).append(" s\n")

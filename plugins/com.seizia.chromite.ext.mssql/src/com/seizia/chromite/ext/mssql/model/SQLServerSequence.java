@@ -24,6 +24,7 @@ import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCSession;
@@ -33,12 +34,14 @@ import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
+import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import org.jkiss.utils.CommonUtils;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.util.Map;
 
 /**
  * SQLServerSequence
@@ -50,17 +53,24 @@ import java.sql.SQLException;
  * {@code CACHE}({@code is_cached} 1, {@code cache_size} NULL), 그 밖의 수는 {@code CACHE n}.
  * ALTER가 성공하면 관리자가 같은 세션에서 이 시퀀스의 행을 다시 읽는다({@link #readValues}): 서버가 정한 값(비운 최소값·최대값의 형식 끝값,
  * RESTART 뒤의 현재 값)을 새로 고치지 않아도 보이고, 실패한 변경은 읽지 않으니 되돌리기가 이전 값을 되살린다.
+ * DDL({@link #getObjectDefinitionText})은 읽어 둔 값으로 만든 {@code CREATE SEQUENCE} 한 문장이다. 스크립트 개체라 DDL 탭, Generate SQL ▸ DDL,
+ * Schema Compare의 DDL 창과 스크립트가 이 글을 쓰고, 스키마 DDL도 같은 글을 쓴다(Agent의 DDL 도구는 시퀀스를 이름으로 찾지 못한다:
+ * {@code SQLServerSchema.getChild}가 테이블·뷰만 돌려줌). 값을 서버에서 다시 읽지 않는 것은
+ * Properties 창과 같은 값을 보이기 위해서다(스키마를 새로 고치면 다시 읽는다). 형식은 Properties에도 보인다.
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 시작 값·순환·캐시를 읽고, 증분·최소값·최대값·시작 값·순환·캐시를 고칠 수 있게 함
  *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
  * - 2026-12-15 Chromite: 성공한 ALTER 뒤 서버 값을 다시 읽음({@link #readValues}). 생성자의 설명 자기 대입은 그대로(범위 밖, 보고만)
- * - 2026-12-20 Chromite: 시퀀스 목록과 함께 형식 이름(사용자 형식은 그 스키마)을 읽고 {@code CREATE SEQUENCE} 문을 씀({@link #getCreateDefinition}).
+ * - 2026-12-20 Chromite: 시퀀스 목록과 함께 형식 이름(사용자 형식은 그 스키마)을 읽고 {@code CREATE SEQUENCE} 문을 씀({@code getCreateDefinition}).
  *   스키마 DDL이 시퀀스를 쓰지 않아 그 시퀀스를 쓰는 열 기본값이 빈 DB에서 실패했다. 형식을 DB의 형식 목록에서 찾지 않는 것은, 그 목록이
  *   시퀀스보다 오래되면 형식 id가 이름처럼 나오기 때문이다. 시퀀스는 스크립트 개체가 아니라(DDL 탭 없음) 스키마 DDL만 이 글을 쓴다
  *   (결함 552, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 스크립트 개체({@link DBPScriptObject})로 함. 그 {@code CREATE SEQUENCE} 문이 {@link #getObjectDefinitionText}다.
+ *   DDL 탭이 없고 Generate SQL ▸ DDL이 메뉴에 없었으며, Schema Compare의 DDL 창은 "(not in this schema)"를, 스크립트는 정의가 없다는 주석을
+ *   썼다. 형식을 Properties에 보임({@link #getDataType}) (결함 560, docs/chromite/mssql-schema-ddl.md)
  */
-public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
+public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {
     private SQLServerSchema schema;
     private long objectId;
@@ -243,27 +253,40 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
     }
 
     /**
-     * The {@code CREATE SEQUENCE} statement of the sequence as it is: its type (an alias type with its schema), start value,
-     * increment, limits, cycling and cache. The name has no database (as {@code ALTER SEQUENCE}, Msg 166).
+     * The sequence's type as its {@code CREATE SEQUENCE} names it: an alias type with its schema, decimal and numeric with
+     * their precision.
+     */
+    @Nullable
+    @Property(viewable = true, order = 9)
+    public String getDataType() {
+        if (typeName == null) {
+            return null;
+        }
+        if (typeSchemaName != null) {
+            return DBUtils.getQuotedIdentifier(getDataSource(), typeSchemaName) + '.' + DBUtils.getQuotedIdentifier(getDataSource(), typeName);
+        }
+        if (precision > 0 && isDecimalType(typeName)) {
+            // The scale of a sequence's type is 0
+            return typeName + '(' + precision + ')';
+        }
+        return typeName;
+    }
+
+    /**
+     * The {@code CREATE SEQUENCE} statement of the sequence as it is: its type ({@link #getDataType}), start value,
+     * increment, limits, cycling and cache, ended with a semicolon. The name has no database (as {@code ALTER SEQUENCE},
+     * Msg 166). Options are not read: the statement has no parts to leave out.
      */
     @NotNull
-    public String getCreateDefinition() throws DBException {
-        if (typeName == null) {
+    @Override
+    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        String dataType = getDataType();
+        if (dataType == null) {
             throw new DBException("Data type of sequence " + getSchemaQualifiedName() + " not found (refresh the schema)");
         }
         StringBuilder sql = new StringBuilder();
         sql.append("CREATE SEQUENCE ").append(getSchemaQualifiedName());
-        sql.append("\n    AS ");
-        if (typeSchemaName != null) {
-            sql.append(DBUtils.getQuotedIdentifier(getDataSource(), typeSchemaName)).append('.')
-                .append(DBUtils.getQuotedIdentifier(getDataSource(), typeName));
-        } else {
-            sql.append(typeName);
-        }
-        if (typeSchemaName == null && precision > 0 && isDecimalType(typeName)) {
-            // The scale of a sequence's type is 0
-            sql.append('(').append(precision).append(')');
-        }
+        sql.append("\n    AS ").append(dataType);
         if (startValue != null) {
             sql.append("\n    START WITH ").append(toText(startValue));
         }
@@ -280,7 +303,7 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
         } else {
             sql.append("\n    CACHE ").append(toText(cacheSize));
         }
-        return sql.toString();
+        return sql.append(';').toString();
     }
 
     private static boolean isDecimalType(@NotNull String typeName) {

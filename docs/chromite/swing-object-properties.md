@@ -382,7 +382,8 @@ SWT 속성 보기의 하이퍼링크(`PropertyTreeViewer`·`ObjectViewerRenderer
   | Cycle | `CYCLE` / `NO CYCLE` |
   | Cache Size | `CACHE n`, 0이면 `NO CACHE`, 비우면 `CACHE`(서버 기본 크기) |
 
-  현재 값(Value)은 읽기 전용이다. 모델은 `sys.sequences`의 `start_value`·`is_cycling`·`is_cached`·`cache_size`를 더 읽는다.
+  현재 값(Value)과 형식(Data Type, `int`, `decimal(18)`, 별칭 형식은 `스키마.형식`)은 읽기 전용이다. 모델은 `sys.sequences`의 `start_value`·`is_cycling`·`is_cached`·`cache_size`와
+  형식 이름(`sys.types`)을 더 읽는다.
   ALTER가 성공하면 같은 세션에서 그 시퀀스의 `sys.sequences` 행을 다시 읽는다(`SQLServerSequence.readValues`, ALTER 문장의 실행 뒤 처리).
   그래서 비운 최소값·최대값은 서버가 넣은 형식의 끝값으로, RESTART 뒤의 Value는 새 현재 값으로 바로 보인다. 실패한 문장은 읽지 않아 되돌리기가 이전 값을 되살린다.
 - MariaDB: 증가값·최솟값·최댓값·캐시·시작값·순환을 `updatable`로 하고 setter를 두었다. `MySQLSequenceManager`는 정의 글을 바꾼 변경(소스 편집)이 아니면
@@ -527,3 +528,5 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   성공을 돌려줌)(결함 550, `chromite/defect-550-mysql-event-dialog`). 확인은 [table-ddl-read-errors.md](table-ddl-read-errors.md) "확인 (2026-12-20,
   결함 550)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 개체의 속성 변경(Properties 창, Object Details 속성 탭·목록 탭의 칸) 뒤
   탐색기 노드·Properties 보기·Object Details 탭 다시 그리기(DDL 탭은 서버를 한 번 더 읽을 수 있음)
+- 2026-12-20 SQL Server 시퀀스의 형식(Data Type)을 속성으로 보임(결함 560, [mssql-schema-ddl.md](mssql-schema-ddl.md) "시퀀스·시노님의 DDL").
+  회귀 테스트는 실행하지 않았다.

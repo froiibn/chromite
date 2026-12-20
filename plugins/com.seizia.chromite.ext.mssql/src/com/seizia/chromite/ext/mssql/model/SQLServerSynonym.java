@@ -24,23 +24,29 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSAlias;
 import com.seizia.chromite.model.struct.DBSObject;
 
+import java.util.Map;
+
 /**
  * SQL Server synonym.
  *
- * 설계: 시노님의 글({@link #getCreateDefinition})은 서버가 둔 대상 이름({@code sys.synonyms.base_object_name}, 서버가 대괄호로 묶어 둠)을 그대로 쓴다.
- * 시노님은 스크립트 개체가 아니라(DDL 탭 없음) 스키마 DDL만 이 글을 쓴다.
+ * 설계: 시노님의 글({@link #getObjectDefinitionText})은 서버가 둔 대상 이름({@code sys.synonyms.base_object_name}, 서버가 대괄호로 묶어 둠)을 그대로 쓴다.
+ * 스크립트 개체라 DDL 탭, Generate SQL ▸ DDL이 이 글을 쓰고, 스키마 DDL도 같은 글을 쓴다(Agent의 DDL 도구는 시노님을 이름으로 찾지 못한다:
+ * {@code SQLServerSchema.getChild}가 테이블·뷰만 돌려줌).
  *
  * 변경 이력:
- * - 2026-12-20 Chromite: {@code CREATE SYNONYM} 문({@link #getCreateDefinition}). 스키마 DDL이 시노님을 쓰지 않아 그것을 읽는 뷰가 빈 DB에서
+ * - 2026-12-20 Chromite: {@code CREATE SYNONYM} 문({@code getCreateDefinition}). 스키마 DDL이 시노님을 쓰지 않아 그것을 읽는 뷰가 빈 DB에서
  *   실패했다 (결함 552, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: 스크립트 개체({@link DBPScriptObject})로 함. 그 {@code CREATE SYNONYM} 문이 {@link #getObjectDefinitionText}다.
+ *   DDL 탭이 없고 Generate SQL ▸ DDL이 메뉴에 없었다 (결함 560, docs/chromite/mssql-schema-ddl.md)
  */
-public class SQLServerSynonym implements DBSAlias, DBSObject, DBPQualifiedObject, SQLServerObject
+public class SQLServerSynonym implements DBSAlias, DBSObject, DBPQualifiedObject, SQLServerObject, DBPScriptObject
 {
     private static final Log log = Log.getLog(SQLServerSynonym.class);
 
@@ -122,12 +128,14 @@ public class SQLServerSynonym implements DBSAlias, DBSObject, DBPQualifiedObject
     }
 
     /**
-     * The {@code CREATE SYNONYM} statement of the synonym: its name with its schema (a synonym's name takes no database) and
-     * the target's name as the server keeps it. The server does not check the target when the synonym is created.
+     * The {@code CREATE SYNONYM} statement of the synonym, ended with a semicolon: its name with its schema (a synonym's
+     * name takes no database) and the target's name as the server keeps it. The server does not check the target when the
+     * synonym is created. Options are not read: the statement has no parts to leave out.
      */
     @NotNull
-    public String getCreateDefinition() {
-        return "CREATE SYNONYM " + DBUtils.getFullQualifiedName(getDataSource(), schema, this) + " FOR " + targetObjectName;
+    @Override
+    public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) {
+        return "CREATE SYNONYM " + DBUtils.getFullQualifiedName(getDataSource(), schema, this) + " FOR " + targetObjectName + ";";
     }
 
     @Property(viewable = true, order = 20)

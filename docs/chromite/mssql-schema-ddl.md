@@ -19,12 +19,28 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerSchema.getObjectDefinitionText` | 스키마 DDL. 아래 "순서"대로 개체마다 한 배치를 쓰고, 배치 사이에 방언의 배치 구분자(`GO`) 줄을 둔다 |
 | `ext.mssql` | `SQLServerSchema.readOwnerName` | 스키마 소유자(`sys.schemas.principal_id`의 `sys.database_principals` 이름). DDL을 쓸 때마다 서버에서 읽는다 |
 | `ext.mssql` | `SQLServerSchema.getViewsAndRoutinesInCreateOrder` | 뷰와 루틴의 순서. `sys.sql_expression_dependencies`에서 이 스키마의 뷰·루틴 사이 의존(개체가 개체를 쓰는 행, class 1)을 읽어 쓰이는 쪽을 먼저 둔다 |
-| `ext.mssql` | `SQLServerSequence.getCreateDefinition`, `SQLServerSchema.SequenceCache` | `CREATE SEQUENCE`: 형식(별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마는 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`에서 함께 읽는다 |
-| `ext.mssql` | `SQLServerSynonym.getCreateDefinition` | `CREATE SYNONYM 스키마.이름 FOR 대상`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
+| `ext.mssql` | `SQLServerSequence.getObjectDefinitionText`, `getDataType`, `SQLServerSchema.SequenceCache` | 시퀀스의 DDL `CREATE SEQUENCE …;`: 형식(`getDataType`: 별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마는 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`에서 함께 읽는다 |
+| `ext.mssql` | `SQLServerSynonym.getObjectDefinitionText` | 시노님의 DDL `CREATE SYNONYM 스키마.이름 FOR 대상;`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
 | `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
 
-형식·테이블·뷰·루틴·트리거의 글은 각 개체의 DDL(그 개체 DDL 탭의 글)을 그대로 쓴다. 시퀀스와 시노님은 스크립트 개체가 아니어서(DDL 탭 없음)
-위 메서드의 글은 스키마 DDL에만 나온다.
+모든 개체의 글은 그 개체의 DDL(`getObjectDefinitionText`, 그 개체 DDL 탭의 글)을 그대로 쓴다.
+
+## 시퀀스·시노님의 DDL
+
+시퀀스와 시노님은 스크립트 개체(`DBPScriptObject`)다. 그래서 다른 개체처럼 아래가 그 DDL을 쓴다. 따로 고친 화면은 없다.
+
+- Object Details의 DDL 탭, 탐색기의 View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(`ObjectScripts.canScriptCreate`, 생성기 `tableDDL`의
+  대상 `DBPScriptObject`). 쿼리 창으로 여는 글은 다른 개체처럼 앞에 `USE`와 `GO`가 붙는다.
+- Schema Compare: 한쪽에만 있는 시퀀스의 DDL 창, 동기화 스크립트의 `CREATE SEQUENCE`(`SchemaComparer.readDefinition`). 전에는 DDL 창이
+  "(not in this schema)"를, 스크립트가 "the source has no definition to copy" 주석을 썼다. 시노님은 Schema Compare가 비교하지 않는다.
+- Agent의 DDL 도구(`MetadataTools`)는 스크립트 개체의 글을 쓴다. 다만 이름으로 찾는 길(`DBUtils.getObjectByPath`)이 스키마의 테이블·뷰만
+  찾으므로(`SQLServerSchema.getChild`) 시퀀스·시노님 이름으로는 개체를 찾지 못한다(아래 "이 순서로 풀리지 않는 것").
+
+- **글은 스키마 DDL과 같다.** 스키마 DDL이 시퀀스·시노님마다 그 DDL을 부르므로 두 글이 늘 같다. 문장은 `;`로 끝난다(본문이 배치 끝까지인
+  루틴·트리거와 달리 끝에 `;`가 있어도 된다).
+- **시퀀스의 값은 읽어 둔 값이다.** Properties 창과 같은 값을 쓰고, DDL 생성기가 새로 읽기를 청해도 서버에서 다시 읽지 않는다. 스키마를 새로
+  고치면 다시 읽는다. `START WITH`는 `sys.sequences.start_value`(처음 시작 값, `RESTART WITH`로 바뀐 값)이고 현재 값이 아니다.
+- **형식은 Properties에도 보인다**(Data Type, 읽기 전용). DDL의 `AS` 뒤 글과 같다.
 
 ## 순서
 
@@ -74,11 +90,13 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 여러 스키마를 골라 Generate SQL ▸ DDL을 하면 스키마 사이에 `GO`가 없다(여러 개체 DDL의 기존 한계, [swing-query-commands.md](swing-query-commands.md)).
+- Agent의 DDL 도구는 시퀀스·시노님을 이름으로 찾지 못한다: `SQLServerSchema.getChild`가 테이블·뷰만 돌려준다. 그 메서드는 SQL 편집기의 이름
+  해석도 쓰므로 바꾸지 않았다(결함 560에서 확인, 고치지 않음).
 
 ## upstream 대비 변경점
 
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
-형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다.
+형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
 
 ## 변경 이력
 
@@ -86,3 +104,5 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
   (`sys.sql_expression_dependencies` 의존 순서), 트리거. 개체마다 `GO`로 배치를 나눔, 읽지 못한 개체는 한 줄 주석(결함 552).
   [table-list-ddl.md](table-list-ddl.md)의 "SQL Server 스키마 DDL" 단락(결함 527·533·536·539)을 이 문서로 옮김
 - 2026-12-20 뷰·루틴의 의존을 읽지 못하면 뷰·루틴 앞에 읽기 오류 한 줄 주석(`Dependencies`)을 씀. 전에는 로그만 남겼다(결함 552 리뷰)
+- 2026-12-20 시퀀스·시노님을 스크립트 개체로 함: DDL 탭, Generate SQL ▸ DDL, Schema Compare의 DDL 창·스크립트가 그 DDL을 씀. 스키마 DDL은
+  그 DDL을 불러 같은 글을 씀. 시퀀스의 형식을 Properties에 보임(결함 560)
