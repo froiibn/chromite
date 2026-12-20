@@ -44,6 +44,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.DBSQLException;
+import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLUtils;
@@ -52,6 +53,7 @@ import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
+import org.jkiss.utils.Pair;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -79,10 +81,15 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: 데이터 소스와 DB 이름으로 쓰는 설명 문장 {@link #getLevelCommentStatement(JDBCDataSource, String, String, boolean, String...)}.
  *   일반 SQL Server 모델의 트리거·루틴·매개변수·시퀀스 DDL이 쓴다. 전용 모델의 메서드는 그것을 부른다(글은 같다) (결함 588,
  *   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+ * - 2026-12-20 Chromite: {@link #changeCreateToAlterDDL}와 {@link #changeCreateToCreateOrReplace}가 문장의 CREATE만 바꿈({@link #findCreateKeyword}).
+ *   글에서 처음 나오는 CREATE를 바꿔, 정의 앞 주석에 CREATE가 있으면 주석이 바뀌고 문장은 CREATE 그대로였다. 소문자 {@code create or alter}는
+ *   {@code ALTER or alter}가 되었다 (결함 602, docs/chromite/mssql-schema-ddl.md "CREATE를 ALTER로")
  */
 public class SQLServerUtils {
 
     private static final Log log = Log.getLog(SQLServerUtils.class);
+
+    private static final String KEYWORD_CREATE = "CREATE";
 
     private static final Pattern CROSS_DATABASE_QUERY_ERROR_PATTERN =
         Pattern.compile("Reference to database and/or server name in '([^']+)' is not supported in this version of SQL Server\\.");
@@ -558,7 +565,8 @@ public class SQLServerUtils {
      * the native SQL Server JDBC driver, the "CREATE" keyword is replaced with "CREATE OR ALTER".
      * Otherwise, it is replaced with "ALTER".
      * <p>
-     * If the DDL already contains "CREATE OR ALTER", no replacement is performed.
+     * If the statement already starts with "CREATE OR ALTER", no replacement is performed. Only the statement's own keyword is
+     * replaced ({@link #findCreateKeyword}): the comments before it are kept as they are.
      */
     @NotNull
     public static String changeCreateToAlterDDL(
@@ -567,59 +575,133 @@ public class SQLServerUtils {
     ) {
         var replacement = dataSource.isAtLeastV16() && !SQLServerUtils.isDriverSqlServer(dataSource.getContainer().getDriver())
             ? "CREATE OR ALTER" : "ALTER";
-        return changeCreateTo(dataSource.getSQLDialect(), ddl, replacement);
+        return changeCreateTo(dataSource.getSQLDialect(), ddl, replacement, "ALTER");
     }
 
     /**
      * Replaces the "CREATE" keyword of the given DDL statement with "ALTER", as {@link #changeCreateToAlterDDL(SQLServerDataSource, String)}
      * for a connection that is no {@link SQLServerDataSource} (the generic provider's SQL Server entries): ALTER runs on every
-     * SQL Server version. If the DDL already starts with "CREATE OR ALTER", no replacement is performed.
+     * SQL Server version. If the statement already starts with "CREATE OR ALTER", no replacement is performed. The comments
+     * before the statement are kept as they are.
      */
     @NotNull
     public static String changeCreateToAlterDDL(
         @NotNull SQLDialect sqlDialect,
         @NotNull String ddl
     ) {
-        return changeCreateTo(sqlDialect, ddl, "ALTER");
+        return changeCreateTo(sqlDialect, ddl, "ALTER", "ALTER");
     }
 
+    /**
+     * To change original database sql with the "create" word to the "create or replace" for altering (Sybase). Only the
+     * statement's own keyword is replaced ({@link #findCreateKeyword}): the comments before it are kept as they are.
+     *
+     * @param sql string query (can be nullable, will be checked)
+     * @return changed SQL or original SQL if it does not start with "create" or already starts with "create or replace"
+     */
+    @Nullable
+    public static String changeCreateToCreateOrReplace(@NotNull SQLDialect sqlDialect, @Nullable String sql) {
+        return CommonUtils.isEmpty(sql) ? sql : changeCreateTo(sqlDialect, sql, "create or replace", "REPLACE");
+    }
+
+    /**
+     * The DDL with its statement's CREATE keyword replaced, or the DDL as it is when the statement does not start with CREATE or
+     * already starts with {@code CREATE OR <orKeyword>}.
+     */
     @NotNull
     private static String changeCreateTo(
         @NotNull SQLDialect sqlDialect,
         @NotNull String ddl,
-        @NotNull String replacement
+        @NotNull String replacement,
+        @NotNull String orKeyword
     ) {
-        var firstKeyword = SQLUtils.getFirstKeyword(sqlDialect, ddl);
-        var strippedQuery = SQLUtils.stripComments(sqlDialect, ddl);
-        var fullDeclarationFirstKeyWord = getFullDeclarationFirstKeyWord(strippedQuery);
-        if ("CREATE".equalsIgnoreCase(firstKeyword) && !"CREATE OR ALTER".equalsIgnoreCase(fullDeclarationFirstKeyWord)) {
-            return ddl.replaceFirst(firstKeyword, replacement);
+        int createPos = findCreateKeyword(sqlDialect, ddl, orKeyword);
+        if (createPos < 0) {
+            return ddl;
         }
-        return ddl;
-    }
-
-    @NotNull
-    private static String getFullDeclarationFirstKeyWord(@NotNull String ddl) {
-        var pattern = Pattern.compile("(CREATE\\s+OR\\s+ALTER|\\w+)");
-        var matcher = pattern.matcher(ddl);
-        if (matcher.find()) {
-            return matcher.group(1).toUpperCase();
-        }
-        return "";
+        return ddl.substring(0, createPos) + replacement + ddl.substring(createPos + KEYWORD_CREATE.length());
     }
 
     /**
-     * To change original database sql with the "create" word to the "create and replace" for altering
-     *
-     * @param sql string query (can be nullable, will be checked)
-     * @return changed SQL or original SQL if the "create and replace" already exists
+     * The position of the statement's CREATE keyword in a module definition, or -1 when the statement does not start with
+     * CREATE or already starts with {@code CREATE OR <orKeyword>}.
+     * <p>
+     * The server keeps a module's definition from the start of its batch, so the comments before the statement are part of it
+     * and may hold the word CREATE (a header comment, a commented-out older version). The keyword is therefore the first word
+     * after the leading white space and comments, found by one pass over them with the dialect's comment markers; a text search
+     * would change a word of a comment, and a pattern over the whole text could backtrack on long comments.
      */
-    @Nullable
-    public static String changeCreateToCreateOrReplace(@Nullable String sql) {
-        if (CommonUtils.isNotEmpty(sql) && sql.contains("create") && !sql.contains("create or replace")) {
-            sql = sql.replaceFirst("create", "create or replace");
+    private static int findCreateKeyword(@NotNull SQLDialect dialect, @NotNull String ddl, @NotNull String orKeyword) {
+        int createPos = skipWhiteSpaceAndComments(dialect, ddl, 0);
+        if (!isKeywordAt(dialect, ddl, createPos, KEYWORD_CREATE)) {
+            return -1;
         }
-        return sql;
+        int orPos = skipWhiteSpaceAndComments(dialect, ddl, createPos + KEYWORD_CREATE.length());
+        if (isKeywordAt(dialect, ddl, orPos, SQLConstants.KEYWORD_OR) &&
+            isKeywordAt(dialect, ddl, skipWhiteSpaceAndComments(dialect, ddl, orPos + SQLConstants.KEYWORD_OR.length()), orKeyword)
+        ) {
+            return -1;
+        }
+        return createPos;
+    }
+
+    /**
+     * The position of the first character from {@code pos} on that is neither white space nor in a comment (the text's length if
+     * there is none).
+     */
+    private static int skipWhiteSpaceAndComments(@NotNull SQLDialect dialect, @NotNull String text, int pos) {
+        Pair<String, String> blockComment = dialect.getMultiLineComments();
+        List<String> lineComments = ArrayUtils.safeArray(dialect.getSingleLineComments());
+        while (pos < text.length()) {
+            if (Character.isWhitespace(text.charAt(pos))) {
+                pos++;
+            } else if (blockComment != null && text.startsWith(blockComment.getFirst(), pos)) {
+                pos = skipBlockComment(text, pos, blockComment.getFirst(), blockComment.getSecond());
+            } else if (startsWithLineComment(text, pos, lineComments)) {
+                int lineEnd = text.indexOf('\n', pos);
+                pos = lineEnd < 0 ? text.length() : lineEnd + 1;
+            } else {
+                break;
+            }
+        }
+        return pos;
+    }
+
+    /**
+     * The position after the block comment that starts at {@code pos}. T-SQL nests block comments, so the comment ends where its
+     * outermost end marker is (the text's length if it is not closed).
+     */
+    private static int skipBlockComment(@NotNull String text, int pos, @NotNull String start, @NotNull String end) {
+        int depth = 0;
+        while (pos < text.length()) {
+            if (text.startsWith(start, pos)) {
+                depth++;
+                pos += start.length();
+            } else if (text.startsWith(end, pos)) {
+                depth--;
+                pos += end.length();
+                if (depth == 0) {
+                    break;
+                }
+            } else {
+                pos++;
+            }
+        }
+        return pos;
+    }
+
+    private static boolean startsWithLineComment(@NotNull String text, int pos, @NotNull List<String> lineComments) {
+        for (String lineComment : lineComments) {
+            if (!CommonUtils.isEmpty(lineComment) && text.startsWith(lineComment, pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isKeywordAt(@NotNull SQLDialect dialect, @NotNull String text, int pos, @NotNull String keyword) {
+        int end = pos + keyword.length();
+        return text.regionMatches(true, pos, keyword, 0, keyword.length()) && (end == text.length() || !dialect.isWordPart(text.charAt(end)));
     }
 
     public static boolean isTableType(@Nullable SQLServerTableBase table) {

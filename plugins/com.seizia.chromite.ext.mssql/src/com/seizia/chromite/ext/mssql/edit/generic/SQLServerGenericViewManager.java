@@ -65,6 +65,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: SQL Server 뷰의 Modify를 뷰의 DB에서 도는 {@code ALTER VIEW}로 씀. 대문자 정의는 {@code CREATE VIEW} 그대로여서
  *   2714(이미 있음)로 실패했고, 소문자 정의는 {@code create or replace view}가 되어 102로 실패했으며, {@code USE}가 없어 다른 DB 창에 붙인
  *   글은 그 DB에 뷰를 만들 수 있었다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
+ * - 2026-12-20 Chromite: Sybase의 {@code create or replace}도 문장의 CREATE만 바꿈(방언을 넘김). 글에서 처음 나오는 소문자 create를
+ *   바꿔 정의 앞 주석의 낱말이 바뀌었다 (결함 602, docs/chromite/mssql-schema-ddl.md "CREATE를 ALTER로")
  */
 public class SQLServerGenericViewManager extends GenericViewManager implements DBEObjectWithDependencies {
 
@@ -81,7 +83,7 @@ public class SQLServerGenericViewManager extends GenericViewManager implements D
         boolean sqlServer = view.getDataSource().getMetaModel() instanceof SQLServerMetaModel metaModel && metaModel.isSqlServer();
         String ddl = sqlServer
             ? SQLServerUtils.changeCreateToAlterDDL(view.getDataSource().getSQLDialect(), view.getDDL())
-            : SQLServerUtils.changeCreateToCreateOrReplace(view.getDDL());
+            : SQLServerUtils.changeCreateToCreateOrReplace(view.getDataSource().getSQLDialect(), view.getDDL());
         SQLServerGenericDatabaseSwitch.addActionsInDatabaseUnchecked(executionContext, actionList, view, view.getCatalog(),
             sqlServer ? "ALTER VIEW" : "CREATE OR REPLACE VIEW", options,
             () -> actionList.add(new SQLDatabasePersistAction("Alter view", ddl)));
