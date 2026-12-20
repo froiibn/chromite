@@ -52,6 +52,8 @@ import java.util.Map;
  * ({@link #loadProcedureColumns})가 두 목록을 채운다. 트리의 행을 공통 목록의 형식으로 바꾸지 않은 것은 그 상위 클래스(JDBC 특성)의 길이,
  * 정밀도, NOT NULL 같은 속성이 트리의 매개변수 속성에 더해지기 때문이다. 읽기는 상위 클래스의 {@code getParameters}가 컨테이너 잠금 안에서
  * 한 번만 하고 다 읽은 뒤에 표시한다. {@link #getParams}도 그 메서드를 거치므로 두 목록의 잠금과 표시가 하나다.
+ * 매개변수 질의는 인수 차례({@code index_of})로 정렬하고, 11.4부터는 루틴 목록처럼 소유자로도 고른다. 11.4 전에는 루틴 이름이
+ * 데이터베이스 안에서 하나뿐이고(이름에 고유 인덱스) 뷰에 소유자 열이 없으며, 11.4부터는 스키마마다 같은 이름의 루틴이 있을 수 있다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 매개변수를 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음 함께 읽으면 행이 겹치거나 채우는 중인 목록이 보였고,
@@ -60,6 +62,9 @@ import java.util.Map;
  * - 2026-12-21 Chromite: 한 번의 읽기가 트리의 목록과 루틴 공통 목록을 함께 채움. 공통 목록이 늘 비어 개체 정보, Execute Procedure,
  *   SQL 생성, 완성에 매개변수가 없었다. 자기 표시({@code paramsRead}) 대신 상위 클래스의 잠금과 표시를 씀 (결함 627,
  *   docs/chromite/model-fixes.md "CUBRID 루틴의 공통 매개변수 목록")
+ * - 2026-12-21 Chromite: 매개변수 질의를 인수 차례로 정렬하고 11.4부터 소유자로도 고름. 이름으로만 골라 다른 스키마의 같은 이름 루틴의
+ *   매개변수가 섞일 수 있었고, 행 차례가 인수 차례와 다를 수 있었다 (결함 629, docs/chromite/model-fixes.md
+ *   "CUBRID 카탈로그 질의의 소유자와 순서")
  */
 public class CubridProcedure extends GenericProcedure implements DBSObjectWithScript, DBPRefreshableObject {
     private List<CubridProcedureParameter> proColumns;
@@ -202,10 +207,17 @@ public class CubridProcedure extends GenericProcedure implements DBSObjectWithSc
 
     private void readParams(@NotNull DBRProgressMonitor monitor) throws DBException {
         try (JDBCSession session = DBUtils.openMetaSession(monitor, getDataSource(), "Read procedure parameter")) {
-            String stmt = "select * from db_stored_procedure_args where sp_name = ?";
+            // The view has owner_name from 11.4, where each schema has its own routines; before that a routine name is unique
+            boolean byOwner = getDataSource().isServerVersionAtLeast(11, 4);
+            String stmt = "select * from db_stored_procedure_args where sp_name = ?"
+                + (byOwner ? " and owner_name = ?" : "")
+                + " order by index_of";
             stmt = ((CubridDataSource) getDataSource()).wrapShardQuery(stmt);
             try (JDBCPreparedStatement dbStat = session.prepareStatement(stmt)) {
                 dbStat.setString(1, getName());
+                if (byOwner) {
+                    dbStat.setString(2, getContainer().getName());
+                }
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     int position = 0;
                     while (dbResult.next()) {

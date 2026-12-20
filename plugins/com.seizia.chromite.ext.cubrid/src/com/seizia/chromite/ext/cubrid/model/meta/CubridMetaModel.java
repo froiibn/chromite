@@ -51,6 +51,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * The CUBRID metadata model: reads the schema objects from CUBRID's catalog views.
+ *
+ * 설계: 11.2부터(다중 스키마, {@link CubridDataSource#getSupportMultiSchema}) 클래스와 트리거 이름은 소유자 안에서만 하나다. 그래서 이름으로
+ * 다른 카탈로그 행을 잇는 질의는 그 버전부터 소유자도 함께 비교한다. 11.2 전에는 이름이 데이터베이스 안에서 하나이고 뷰에 소유자 열이 없는
+ * 곳이 있어 이름만 쓴다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 테이블 목록의 분할 클래스 제외와 테이블 트리거 질의가 11.2부터 소유자도 비교함. 다른 소유자의 분할 클래스와 이름이
+ *   같은 테이블이 목록에서 빠지고, 다른 소유자의 같은 이름 테이블에 걸린 트리거가 이 테이블의 트리거로 보일 수 있었다 (결함 629,
+ *   docs/chromite/model-fixes.md "CUBRID 카탈로그 질의의 소유자와 순서")
+ */
 public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(CubridMetaModel.class);
 
@@ -107,12 +119,15 @@ public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransfo
             @Nullable GenericTableBase object,
             @Nullable String objectName)
             throws SQLException {
+        // From 11.2 a class name is unique only within its owner: a partition of another owner must not hide a table
+        boolean multiSchema = ((CubridDataSource) owner.getDataSource()).getSupportMultiSchema();
         String sql = "select a.*,a.class_name as TABLE_NAME, case when class_type = 'CLASS' then 'TABLE'\r\n"
                 + " when class_type = 'VCLASS' then 'VIEW' end as TABLE_TYPE,\r\n"
                 + " a.comment as REMARKS, b.current_val from db_class a LEFT JOIN\r\n"
                 + " (select class_name, current_val from db_serial where owner.name = ?\r\n"
                 + " group by class_name) b on a.class_name = b.class_name\r\n"
                 + " left join db_partition p on a.class_name = p.partition_class_name\r\n"
+                + (multiSchema ? " and a.owner_name = p.owner_name\r\n" : "")
                 + " where a.owner_name = ? and p.partition_class_name is null";
         sql = ((CubridDataSource) owner.getDataSource()).wrapShardQuery(sql);
         final JDBCPreparedStatement dbStat = session.prepareStatement(sql);
@@ -326,13 +341,17 @@ public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransfo
             @Nullable GenericTableBase table)
             throws SQLException {
         boolean supportMultiSchema = ((CubridDataSource) table.getDataSource()).getSupportMultiSchema();
+        // From 11.2 another owner may have a table of the same name: its triggers are not this table's
         String sql = "select t1.*, t2.*, t1.owner.name from db_trigger as t1, db_trig as t2 \n"
                 + "where t1.name = t2.trigger_name and t1.owner.name = ? and t2.target_class_name = ? \n"
-                + (supportMultiSchema ? "and t1.owner.name = t2.owner_name" : "");
+                + (supportMultiSchema ? "and t1.owner.name = t2.owner_name and t2.target_owner_name = ?" : "");
         sql = ((CubridDataSource) container.getDataSource()).wrapShardQuery(sql);
         final JDBCPreparedStatement dbStat = session.prepareStatement(sql);
         dbStat.setString(1, container.getName());
         dbStat.setString(2, table.getName());
+        if (supportMultiSchema) {
+            dbStat.setString(3, table.getContainer().getName());
+        }
         return dbStat;
     }
 

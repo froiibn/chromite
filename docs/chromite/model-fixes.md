@@ -1716,6 +1716,43 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - ext.altibase에 남은 `System.out`은 `AltibaseSQLDialect.main`(개발자가 키워드 목록을 소스 글로 뽑는 도구, `AltibaseConstants.DEBUG`가 `false`라
   아무것도 하지 않음)뿐이다. 로그가 아니라 출력이 목적이라 두었다.
 
+## CUBRID 카탈로그 질의의 소유자와 순서 (2026-12-21, 결함 629)
+
+결함 627에서 코드로 찾은 것(`chromite/defect-629-cubrid-param-query-owner`). CUBRID 서버가 없어 공개 문서, CUBRID 소스, 시험 코드로 확인했다.
+
+- 카탈로그(문서: 9.3, 10.0, 10.1, 10.2, 11.0, 11.2, 11.3, 11.4의 System Catalog 장. 소스: CUBRID 저장소 `release/10.2`, `11.0`, `11.2`, `11.3`,
+  `11.4`의 카탈로그 뷰 정의):
+  - `db_stored_procedure_args`의 인수 차례 열은 모든 버전에서 `index_of`(0부터)다. 11.3까지 열은 `sp_name`, `index_of`, `arg_name`, `data_type`,
+    `mode`, `comment`(9.3에는 `comment`가 없다)이고 소유자 열이 없다. 루틴 이름(`_db_stored_procedure.sp_name`)에 고유 제약 조건이 있어 같은
+    이름의 루틴은 데이터베이스에 하나뿐이고, `CREATE PROCEDURE`도 스키마 이름을 받지 않는다.
+  - 11.4부터 루틴은 스키마마다 있다(`CREATE PROCEDURE [schema_name.]procedure_name`, 기본 키는 스키마 이름을 붙인 `unique_name`). 뷰에
+    `owner_name`과 `pkg_name`이 더해졌다. `owner_name`은 루틴 목록이 고르는 `db_stored_procedure.owner`와 같은 값(소유자 사용자의 이름)이다.
+  - 뷰 정의 안의 `ORDER BY sp_name, index_of`는 조건을 건 바깥 질의의 행 차례를 약속하지 않는다. 문서의 예도 `ORDER BY index_of`를 붙인다.
+  - 11.2부터(다중 스키마) 클래스와 트리거 이름은 소유자 안에서만 하나다. `db_partition`의 `owner_name`, `db_trig`의 `owner_name`과
+    `target_owner_name`은 11.2부터 있다(10.2, 11.0 소스에는 없다).
+- 고친 것(ext.cubrid):
+  - `CubridProcedure`의 매개변수 질의가 `order by index_of`로 정렬하고, 서버가 11.4 이상이면 `owner_name = ?`(루틴의 스키마 이름)도 건다.
+    11.4 전 서버에는 그 열이 없어 이름으로만 고른다(같은 이름의 루틴이 하나뿐이라 섞이지 않는다). 그래서 공통 목록의 위치(읽은 차례, 1부터)가
+    인수 차례다.
+  - 같은 원인(11.2부터 이름이 소유자 안에서만 하나인데 이름만 비교함)의 다른 질의 둘(`CubridMetaModel`). 11.2 전 서버에서는 그대로다.
+    - 테이블 목록: 분할 클래스를 빼는 `db_partition` 연결이 이름만 비교해, 다른 소유자의 분할 클래스(`<테이블>__p__<분할>`)와 이름이 같은
+      테이블이 목록에서 빠질 수 있었다. 연결에 `a.owner_name = p.owner_name`을 더한다.
+    - 테이블 트리거: 트리거 소유자와 대상 테이블 이름만 비교해, 이 스키마가 가진 트리거 중 다른 소유자의 같은 이름 테이블에 걸린 것이 이
+      테이블의 트리거로 보일 수 있었다. `t2.target_owner_name = ?`(테이블의 스키마)를 더한다.
+  - 같은 원인이 없는 것(코드로 봄): 열(11.2부터 소유자 비교, `ORDER BY def_order`), 고유 키(소유자 비교, 열 위치는 `key_order`), 시퀀스·시노님·
+    스키마 트리거·루틴 목록(소유자로 고름), 분할(소유자 비교), 인덱스·외래 키(드라이버 메타데이터에 소유자를 붙인 이름). 분할 목록에는 순서가
+    없지만 범위 분할의 DDL은 서버가 값으로 정렬한다(11.2 문서).
+- 확인(시험 코드, 서버 없음): 빌드한 번들의 진짜 `CubridProcedure`와 `CubridMetaModel`을 Mockito로 흉내 낸 JDBC 객체 위에서 불렀다.
+  `db_stored_procedure_args`는 버전마다 위 열을 가진 것처럼 답하고, 행을 인수 차례가 아닌 저장 차례로 돌려주며(`order by index_of`가 있을 때만
+  정렬), 11.4에는 다른 소유자 `U1`의 같은 이름 루틴 `p3`(인수 둘)를 둔다.
+  - 고치기 전(결함 627이 들어간 빌드): 모든 버전에서 `DBA.p3`의 인수가 `c, a, b` 차례였고(위치 1이 `c`), 11.4에서는 `DBA.p3`와 `U1.p3`가 같은
+    다섯 행을 가졌다.
+  - 고친 뒤: 10.2, 11.0, 11.2, 11.3에서 `a, b, c`(위치 1, 2, 3), 11.4에서 `DBA.p3`는 `a, b, c`, `U1.p3`는 `x, y`. 11.4 전에는 문장에
+    `owner_name`이 없다(그 열을 부르면 실패하게 둔 흉내 서버에서 실패 없음).
+  - 테이블 목록과 테이블 트리거 문장: 다중 스키마에서만 소유자 비교와 세 번째 값(테이블의 스키마)이 붙고, 그 밖에는 고치기 전과 같다.
+- 서버에서 실행하지 못한 것: CUBRID 서버(어느 버전이든)에서 질의를 실행해 보지 않았다. 11.4의 `owner_name` 값이 루틴 목록의 `owner`와 같다는 것,
+  두 뷰의 열 이름은 문서와 소스로만 확인했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1772,9 +1809,10 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
   `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
   포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
-- CUBRID 루틴의 매개변수 질의(`CubridProcedure`, `db_stored_procedure_args`)는 루틴 이름으로만 고르고 소유자를 보지 않으며 순서
-  (`ORDER BY`)를 주지 않는다. 루틴 목록은 소유자로 고른다(`CubridMetaModel.loadProcedures`). 소유자가 다른 같은 이름의 루틴이 있을 수 있는
-  버전이면 매개변수가 섞이고, 뷰가 정한 순서가 없으면 행 차례가 인수 차례와 다를 수 있다. 코드로 봄, 서버 없음(결함 627).
+- CUBRID 개체 찾기(`CubridStructureAssistant.findTablesByMask`)는 상위 스키마가 주어져도 `class_name LIKE ?`로만 골라 모든 소유자의 테이블을
+  돌려준다. 스키마 하나 안에서 찾으면 다른 스키마의 테이블도 나온다. 코드로 봄, 서버 없음(결함 629).
+- CUBRID 스키마의 모든 열을 한 번에 읽을 때(`prepareTableColumnLoadStatement`에 테이블 없음) 질의가 조건 없이 데이터베이스의 모든 열을 읽는다.
+  결과에 `TABLE_NAME` 열이 없어 행은 모두 버려지고 테이블마다 다시 읽는다(섞이지는 않는다). 코드로 봄, 서버 없음(결함 629).
 - 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
   모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
   늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
@@ -1962,3 +2000,8 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   `printStackTrace` 대신 앱 로그에 경고로 남기고, `GET_DEPENDENT_DDL` 호출을 닫지 못해도 `SQLTERMINATOR`를 되돌림. 시험 코드로 확인(서버 없음).
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 DBMS_METADATA DDL 보기(테이블·인덱스·뷰·시노님·트리거 등),
   테이블 DDL의 주석, 실행 계획
+- 2026-12-21 "CUBRID 카탈로그 질의의 소유자와 순서"(결함 629, `chromite/defect-629-cubrid-param-query-owner`): CUBRID 루틴의 매개변수 질의가
+  인수 차례로 정렬하고 11.4부터 소유자로도 고름. 테이블 목록의 분할 클래스 제외와 테이블 트리거 질의가 11.2부터 소유자도 비교함. 행이 인수 차례와
+  다르게 오면 위치가 틀렸고, 11.4에서 다른 스키마의 같은 이름 루틴의 매개변수가 섞였다(시험 코드, 서버 없음). "남긴 것"의 그 항목을 지우고
+  CUBRID 개체 찾기의 스키마와 스키마 전체 열 읽기를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 연결의 루틴 매개변수(위
+  결함 627의 기능들), 테이블 목록(탐색기의 테이블·뷰, 이름으로 찾기), 테이블의 트리거 목록
