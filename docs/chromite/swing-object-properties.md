@@ -261,6 +261,17 @@ MariaDB의 뷰에는 주석 속성이 없어 표와 루틴만 쟀다. 칸은 "�
 
 - Altibase·ShardSphere·Oracle에서는 재지 않았다(Oracle 1522는 쓰지 않음). 고친 곳은 DB와 상관없는 탐색기 코드다.
 
+### 연결 상태와 속성 (2026-12-20, 결함 585)
+
+연결의 Connect Time(`DataSourceDescriptor.getPropertyConnectTime`)은 연결을 끊으면 비고(끊을 때 연결 시각을 지움) 다시 연결하면 새 시각이다. 그런데 Properties 창은
+넘겨받은 때 한 번 읽고, Object Explorer는 연결 노드의 사건 중 REFRESH에서만 다시 넘겨서, 연결을 고른 채 끊어도 옛 연결 시각이 남았다(개체 세부 정보의 연결 문서도
+같았다, [swing-explorer-productivity.md](swing-explorer-productivity.md) "연결을 다시 열면 문서가 새 노드를 따른다").
+
+- 고른 행이 그 연결 하나이면 연결 노드의 UNLOAD(끊음)·LOAD·AFTER_LOAD(연결)에도 한 번 다시 읽는다(`ObjectExplorerPanel.connectionUpdated` → `selectionRefreshed`).
+  연결은 LOAD와 AFTER_LOAD를 둘 다 알릴 수 있는데, `selectionRefreshed`는 앞 다시 읽기가 아직 기다리는 중이면 더 부르지 않는다.
+- 확인(PostgreSQL 17·SQL Server 2022, scratch 작업 공간): 고치기 전에는 끊은 뒤에도 Properties 창과 연결 문서에 Connect Time이 남았고, 고친 뒤에는 끊으면 비고
+  다시 연결하면 새 시각이었다.
+
 ## 목록 탭의 칸 편집 (2026-12-09, 앱 변경 #310)
 
 ### 규칙
@@ -530,3 +541,5 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
   탐색기 노드·Properties 보기·Object Details 탭 다시 그리기(DDL 탭은 서버를 한 번 더 읽을 수 있음)
 - 2026-12-20 SQL Server 시퀀스의 형식(Data Type)을 속성으로 보임(결함 560, [mssql-schema-ddl.md](mssql-schema-ddl.md) "시퀀스·시노님의 DDL").
   회귀 테스트는 실행하지 않았다.
+- 2026-12-20 "연결 상태와 속성": 고른 연결을 끊거나 연결하면 Properties 창이 속성을 다시 읽음(Connect Time이 끊은 뒤에도 남던 것, 결함 585,
+  `chromite/defect-585-documents-after-reconnect`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 연결을 고른 채의 연결·끊기·다시 연결 뒤 Properties 창

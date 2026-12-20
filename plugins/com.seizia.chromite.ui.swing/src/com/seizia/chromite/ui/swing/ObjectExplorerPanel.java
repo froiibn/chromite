@@ -354,6 +354,8 @@ import java.util.regex.Pattern;
  * - 2026-12-19 자식을 읽지 않은 노드(잎: 시퀀스·인덱스·함수 등, 펼친 적 없는 노드)의 Refresh가 객체를 다시 읽음({@link #refreshNodeObject}).
  *   전에는 트리의 읽기 상태만 보고 다시 그리기만 해서, 서버에서 바뀐 속성·DDL이 옛 값으로 남았다. 연결되지 않은 연결 노드만 다시 그리기로 둠
  *   (결함 513, docs/chromite/swing-frontend.md "Object Explorer 잎 노드의 새로 고침")
+ * - 2026-12-20 선택한 연결을 끊거나 연결하면 속성 창이 그 속성을 한 번 다시 읽음({@link #connectionUpdated}). 노드와 객체가 그대로라 다시 읽지 않아,
+ *   끊은 뒤에도 연결 시각(Connect Time)이 남았다 (결함 585, docs/chromite/swing-object-properties.md "새로 고침")
  */
 final class ObjectExplorerPanel extends JPanel {
 
@@ -2845,6 +2847,13 @@ final class ObjectExplorerPanel extends JPanel {
             default -> {
                 // BEFORE_LOAD, AFTER_LOAD, LOAD, STRUCT_REFRESH: connection state icon
             }
+        }
+        if (explorerNode != null && tree.getSelectionCount() == 1 && tree.getSelectionPath().getLastPathComponent() == explorerNode
+            && (event.getNodeChange() == DBNEvent.NodeChange.UNLOAD || event.getNodeChange() == DBNEvent.NodeChange.LOAD
+            || event.getNodeChange() == DBNEvent.NodeChange.AFTER_LOAD)) {
+            // Disconnected or connected: the selected connection's properties that come from its state (Connect Time) changed,
+            // while the node and its object stay the same, so the Properties view reads them again once
+            selectionRefreshed(explorerNode);
         }
         if (explorerNode != null) {
             treeModel.nodeChanged(explorerNode);
