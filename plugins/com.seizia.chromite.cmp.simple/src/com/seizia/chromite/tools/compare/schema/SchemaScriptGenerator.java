@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.tools.compare.schema;
 
+import com.seizia.chromite.DBRuntimeException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataKind;
 import com.seizia.chromite.model.DBPDataSource;
@@ -50,7 +51,6 @@ import com.seizia.chromite.model.struct.DBSTypedObjectExt2;
 import com.seizia.chromite.model.struct.DBSTypedObjectExt3;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
-import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
@@ -115,6 +115,8 @@ import java.util.regex.Pattern;
  *     CREATE에 넣고, 이미 있는 열은 바꾸지 못한다는 주석을 남긴다. 같은 종류 DB에서는 드라이버가 알려 주는 시작값·증가값
  *     (SQL Server {@code IDENTITY(seed, increment)})도 새 열에 넣는다.</li>
  *     <li>관리자가 없는 것은 표준 SQL로 만든다: 기본 키·UNIQUE·외래 키 더하기({@code ALTER TABLE … ADD [CONSTRAINT] PRIMARY KEY/UNIQUE/FOREIGN KEY}),
+ *     같은 종류 DB에서 키가 서버의 인덱스이고 그 인덱스가 선언의 일부를 정하는 키({@code DBSTableConstraint.getKeyIndex}: SQL Server)는
+ *     원본 드라이버의 키 선언({@link #getKeyDeclaration}: 원본 테이블의 DDL과 같은 {@code CONSTRAINT … PRIMARY KEY NONCLUSTERED (… DESC) ON …}),
  *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
  *     대상 스키마 이름으로 바꿔 쓴다({@link SchemaNameMapper}). 바꾸기는 루틴·트리거의 정의가 {@code CREATE OR REPLACE/ALTER}면 그것만,
  *     아니면 대상 객체를 지우고 다시 만든다. 뷰는 드라이버가 그 자리에서 바꾸는 글({@link DBPScriptObject#OPTION_OBJECT_ALTER}: SQL Server
@@ -137,9 +139,9 @@ import java.util.regex.Pattern;
  *     그 이름을 받지 않고(MariaDB 1280), Oracle은 이름 없는 제약 조건에 {@code SYS_C…}를 붙인다. 두 DB의 DDL은 이 이름을 쓰지 않으므로
  *     대상 DB가 이름 없는 키처럼 이름을 붙인다. 이름 규칙을 DB마다 코드에 적지 않고 DB(드라이버)의 DDL에 맡긴다.</li>
  *     <li>순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 →
- *     기본 키·UNIQUE → 자동 생성 → 테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명). 의존하는 것을 먼저 지우고, 가리킬 것을
- *     먼저 만든다. 클러스터형 인덱스가 다른 인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형 인덱스에 맞춰 그 테이블의 비클러스터형
- *     인덱스를 다시 만들기 때문이다. 다른 인덱스의 순서는 그대로다.</li>
+ *     테이블의 클러스터형 인덱스·키 → 기본 키·UNIQUE → 자동 생성 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명). 의존하는 것을 먼저 지우고, 가리킬
+ *     것을 먼저 만든다. 클러스터형 인덱스(클러스터형 키({@link #getKeyPhase})도)가 다른 키·인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형
+ *     인덱스에 맞춰 그 테이블의 비클러스터형 인덱스(키의 인덱스도)를 다시 만들기 때문이다. 다른 키·인덱스의 순서는 그대로다.</li>
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
  *     <li>설명({@link #changeDescription}): 대상 객체의 설명 속성({@link SchemaComparer#DESCRIPTION_PROPERTIES})을 같은 방법으로 원본 값(없으면
  *     빈 값)으로 바꿔 관리자가 DB의 문장을 쓰게 한다(SQL Server {@code sp_add/update/dropextendedproperty}, PostgreSQL·Oracle
@@ -196,6 +198,10 @@ import java.util.regex.Pattern;
  *   인덱스가 힙에 만들어진 뒤 클러스터형 인덱스를 만들 때 다시 만들어졌다 (결함 610, docs/chromite/schema-compare.md "인덱스의 순서")
  * - 2026-12-20 설명(주석)의 차이를 대상 관리자로 설정·삭제함({@link #changeDescription}). 전에는 설명을 비교하지 않아 스크립트가 옮기지
  *   않았다 (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-20 같은 종류 DB에서 SQL Server 키를 원본 드라이버의 선언으로 쓰고({@link #getKeyDeclaration}), 클러스터형 키를 다른 키·인덱스보다
+ *   먼저 만듦({@link #getKeyPhase}). 전에는 표준 SQL로 써서 {@code CLUSTERED}·{@code NONCLUSTERED}, 열의 {@code DESC}, 키의 {@code ON}을
+ *   잃었다: 비클러스터형 기본 키와 다른 클러스터형 인덱스가 있는 테이블은 1902로 멈추고, 클러스터형 UNIQUE는 비클러스터형으로, 힙의 비클러스터형
+ *   기본 키는 클러스터형으로 만들어졌다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
  */
 public final class SchemaScriptGenerator {
 
@@ -265,8 +271,8 @@ public final class SchemaScriptGenerator {
      */
     private final List<DBEPersistAction> autoGeneration = new ArrayList<>();
     /**
-     * Tables' clustered indexes, made before the other indexes: SQL Server builds a table's nonclustered indexes again when
-     * its clustered index is made after them.
+     * Tables' clustered indexes, the clustered keys' among them, made before the other keys and indexes: SQL Server builds
+     * a table's nonclustered indexes (a key's too) again when its clustered index is made after them.
      */
     private final List<DBEPersistAction> addClusteredIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addIndexes = new ArrayList<>();
@@ -374,7 +380,7 @@ public final class SchemaScriptGenerator {
     private List<DBEPersistAction> collect() {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropIndexes, dropKeys, dropColumns, dropTables, dropSequences,
-            sequences, createTables, columns, addKeys, autoGeneration, addClusteredIndexes, addIndexes, addForeignKeys, createCode, descriptions)) {
+            sequences, createTables, columns, addClusteredIndexes, addKeys, autoGeneration, addIndexes, addForeignKeys, createCode, descriptions)) {
             actions.addAll(phase);
         }
         return actions;
@@ -428,8 +434,10 @@ public final class SchemaScriptGenerator {
             case SEQUENCE -> createFromDefinition(source, sequences);
             case TRIGGER -> createFromDefinition(source, createCode);
             case COLUMN -> addColumn(getTargetTable(item), (DBSEntityAttribute) source);
-            case PRIMARY_KEY -> addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
-            case UNIQUE_KEY -> addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
+            case PRIMARY_KEY -> getKeyPhase((DBSEntityConstraint) source)
+                .add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
+            case UNIQUE_KEY -> getKeyPhase((DBSEntityConstraint) source)
+                .add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
             case FOREIGN_KEY -> addForeignKeys.add(addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
             case INDEX -> addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
         }
@@ -465,12 +473,12 @@ public final class SchemaScriptGenerator {
             case COLUMN -> modifyColumn((DBSEntityAttribute) source, (DBSEntityAttribute) target, item);
             case PRIMARY_KEY -> {
                 drop(item.getKind(), target);
-                changeDescription(item, recreated(addKeys,
+                changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
                     addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY)));
             }
             case UNIQUE_KEY -> {
                 drop(item.getKind(), target);
-                changeDescription(item, recreated(addKeys,
+                changeDescription(item, recreated(getKeyPhase((DBSEntityConstraint) source),
                     addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE)));
             }
             case FOREIGN_KEY -> {
@@ -706,10 +714,10 @@ public final class SchemaScriptGenerator {
         String qualifiedName = names.qualify(tableName);
         DBSEntityConstraint primaryKey = SchemaComparer.getPrimaryKey(monitor, sourceTable);
         if (primaryKey != null) {
-            addKeys.add(addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
+            getKeyPhase(primaryKey).add(addKey(qualifiedName, sourceTable, primaryKey, CLAUSE_PRIMARY_KEY));
         }
         for (DBSEntityConstraint uniqueKey : SchemaComparer.getUniqueKeys(monitor, sourceTable)) {
-            addKeys.add(addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
+            getKeyPhase(uniqueKey).add(addKey(qualifiedName, sourceTable, uniqueKey, CLAUSE_UNIQUE));
         }
         setAutoGenerationLater(table, pending);
         if (sourceTable instanceof DBSTable sourceRdb) {
@@ -1223,7 +1231,18 @@ public final class SchemaScriptGenerator {
     }
 
     /**
-     * {@code ALTER TABLE … ADD [CONSTRAINT <name>] PRIMARY KEY|UNIQUE (…)}.
+     * The phase of a key's statement: a clustered key ({@link SchemaComparer#getKeyIndex}) is the table's clustered index,
+     * made before the other keys and indexes ({@link #addClusteredIndexes}).
+     */
+    @NotNull
+    private List<DBEPersistAction> getKeyPhase(@NotNull DBSEntityConstraint key) {
+        DBSTableIndex keyIndex = SchemaComparer.getKeyIndex(key);
+        return keyIndex != null && SchemaComparer.isClustered(keyIndex) ? addClusteredIndexes : addKeys;
+    }
+
+    /**
+     * {@code ALTER TABLE … ADD [CONSTRAINT <name>] PRIMARY KEY|UNIQUE (…)}; in the same database type a key with its own
+     * index ({@link SchemaComparer#getKeyIndex}: SQL Server) as the source driver declares it ({@link #getKeyDeclaration}).
      */
     @NotNull
     private DBEPersistAction addKey(
@@ -1232,10 +1251,47 @@ public final class SchemaScriptGenerator {
         @NotNull DBSEntityConstraint key,
         @NotNull String clause
     ) throws DBException {
+        String declaration = getKeyDeclaration(sourceTable, key);
+        if (declaration != null) {
+            return new SQLDatabasePersistAction("Add " + clause, "ALTER TABLE " + tableName + " ADD " + declaration); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
         StringBuilder sql = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD "); //$NON-NLS-1$ //$NON-NLS-2$
         appendConstraintName(sql, sourceTable, key);
         sql.append(clause).append(" (").append(getTargetColumnList(sourceTable, SchemaComparer.getColumnNames(monitor, key))).append(")"); //$NON-NLS-1$ //$NON-NLS-2$
         return new SQLDatabasePersistAction("Add " + clause, sql.toString()); //$NON-NLS-1$
+    }
+
+    /**
+     * The source key's declaration by its driver's manager, as the source table's DDL writes it: in the same database type,
+     * for a key whose index says part of it (SQL Server {@code PRIMARY KEY NONCLUSTERED}, {@code UNIQUE CLUSTERED}, a
+     * column's {@code DESC}, the key's {@code ON <data space>} apart from a partitioned table). The standard form loses
+     * those: the server then makes the key by its defaults (a primary key clustered, which fails with 1902 next to the
+     * table's own clustered index). The data space names the database's, which the same database type has by that name;
+     * the columns are the source's, which the target table's are in the same database type. Null for any other key, and
+     * when the driver has no declaration for it.
+     */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private String getKeyDeclaration(@NotNull DBSEntity sourceTable, @NotNull DBSEntityConstraint key) throws DBException {
+        if (!result.isSameDialect() || SchemaComparer.getKeyIndex(key) == null) {
+            return null;
+        }
+        SQLObjectEditor<DBSEntityConstraint, DBSEntity> keyManager = getManager(key.getClass(), SQLObjectEditor.class);
+        if (keyManager == null) {
+            return null;
+        }
+        Map<String, Object> options = new HashMap<>();
+        options.put(DBPScriptObject.OPTION_COMPOSITE_OBJECT, sourceTable);
+        try {
+            String declaration = keyManager.makeCreateCommand(key, options).getNestedDeclaration(monitor, sourceTable, options);
+            return CommonUtils.isEmpty(declaration) ? null : declaration;
+        } catch (DBRuntimeException e) {
+            // The declaration couldn't read the key's columns or data space (SQLObjectEditor.ColumnsReadException)
+            if (e.getCause() instanceof DBException cause) {
+                throw cause;
+            }
+            throw e;
+        }
     }
 
     /**
@@ -1317,7 +1373,7 @@ public final class SchemaScriptGenerator {
     @NotNull
     private DBEPersistAction addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
         DBEPersistAction action = createIndex(tableName, sourceTable, index);
-        (isClustered(index) ? addClusteredIndexes : addIndexes).add(action);
+        (SchemaComparer.isClustered(index) ? addClusteredIndexes : addIndexes).add(action);
         return action;
     }
 
@@ -1354,8 +1410,8 @@ public final class SchemaScriptGenerator {
      */
     private void changeViewIndexes(@NotNull SchemaCompareItem item) throws DBException {
         List<DBSTableIndex> targetIndexes = SchemaComparer.getViewIndexes(monitor, requireTarget(item));
-        boolean clusteredView = targetIndexes.stream().anyMatch(SchemaScriptGenerator::isClustered)
-            || SchemaComparer.getViewIndexes(monitor, requireSource(item)).stream().anyMatch(SchemaScriptGenerator::isClustered);
+        boolean clusteredView = targetIndexes.stream().anyMatch(SchemaComparer::isClustered)
+            || SchemaComparer.getViewIndexes(monitor, requireSource(item)).stream().anyMatch(SchemaComparer::isClustered);
         Map<DBSObject, SchemaCompareItem> childByTarget = new IdentityHashMap<>();
         // The source's indexes to make, each with its child (the clustered one first)
         List<SchemaCompareItem> created = new ArrayList<>();
@@ -1367,21 +1423,21 @@ public final class SchemaScriptGenerator {
                 created.add(child);
             }
         }
-        created.sort((a, b) -> Boolean.compare(!isClustered((DBSTableIndex) requireSource(a)), !isClustered((DBSTableIndex) requireSource(b))));
-        boolean clusteredCreated = !created.isEmpty() && isClustered((DBSTableIndex) requireSource(created.get(0)));
+        created.sort((a, b) -> Boolean.compare(!SchemaComparer.isClustered((DBSTableIndex) requireSource(a)), !SchemaComparer.isClustered((DBSTableIndex) requireSource(b))));
+        boolean clusteredCreated = !created.isEmpty() && SchemaComparer.isClustered((DBSTableIndex) requireSource(created.get(0)));
         List<DBSTableIndex> dropped = new ArrayList<>();
         List<DBSTableIndex> kept = new ArrayList<>();
         for (DBSTableIndex index : targetIndexes) {
             SchemaCompareItem child = childByTarget.get(index);
             // A view has one clustered index: the source's replaces the target's
-            if (child != null && child.isSelected() || clusteredView && clusteredCreated && isClustered(index)) {
+            if (child != null && child.isSelected() || clusteredView && clusteredCreated && SchemaComparer.isClustered(index)) {
                 dropped.add(index);
             } else {
                 kept.add(index);
             }
         }
-        DBSTableIndex droppedClustered = clusteredView ? dropped.stream().filter(SchemaScriptGenerator::isClustered).findFirst().orElse(null) : null;
-        boolean hasClustered = !clusteredView || clusteredCreated || droppedClustered == null && kept.stream().anyMatch(SchemaScriptGenerator::isClustered);
+        DBSTableIndex droppedClustered = clusteredView ? dropped.stream().filter(SchemaComparer::isClustered).findFirst().orElse(null) : null;
+        boolean hasClustered = !clusteredView || clusteredCreated || droppedClustered == null && kept.stream().anyMatch(SchemaComparer::isClustered);
         String viewName = getFullName(requireTarget(item));
         // Dropping the clustered index drops the others: those that stay are dropped first and made again after it from
         // their own definitions, read before the drops change the model
@@ -1414,15 +1470,11 @@ public final class SchemaScriptGenerator {
         }
         for (SchemaCompareItem child : created) {
             DBSTableIndex index = (DBSTableIndex) requireSource(child);
-            addIndexes.add(hasClustered || isClustered(index)
+            addIndexes.add(hasClustered || SchemaComparer.isClustered(index)
                 ? createIndex(getTargetTableName(child), getSourceTable(child), index)
                 : comment(NLS.bind(SchemaCompareMessages.script_view_index_needs_clustered, viewName, index.getName())));
         }
         addIndexes.addAll(recreateActions);
-    }
-
-    private static boolean isClustered(@NotNull DBSTableIndex index) {
-        return index.getIndexType() != null && DBSIndexType.CLUSTERED.getId().equals(index.getIndexType().getId());
     }
 
     //////////////////////////////////////////////////////////

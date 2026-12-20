@@ -32,7 +32,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerUtils.changeCreateToAlterDDL`·`changeCreateToCreateOrReplace`·`findCreateKeyword` | 수정(Modify, Script as ▸ ALTER To)과 Schema Compare의 뷰 바꾸기가 쓰는 `ALTER` 글: 서버가 기록한 정의에서 문장의 `CREATE`만 바꾼다(아래 "CREATE를 ALTER로") |
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
 | `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
-| `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered |
+| `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered`·`getKeyIndex` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered, Schema Compare가 읽는 키의 인덱스(모델 훅 `DBSTableConstraint.getKeyIndex`) |
 | `ext.mssql` | `SQLServerTableManager.getNestedOrderedCommands` | 테이블 DDL의 따로 선 `CREATE INDEX` 순서: 클러스터형 인덱스 먼저, 보조 XML 인덱스는 맨 뒤, 나머지는 이름 순(아래 "인덱스의 순서") |
 | `ext.mssql` | `SQLServerTableIndex.readXmlIndexDefinition`·`readSpatialIndexDefinition`·`readColumnstoreIndexDefinition`, `SQLServerSchema.IndexCache`(`using_xml_index_id`) | XML·공간·columnstore 인덱스의 정의를 그 종류의 문법으로 카탈로그에서 쓴다(아래 "XML·공간·columnstore 인덱스") |
 | `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
@@ -410,9 +410,6 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 - 파티션 함수와 파티션 구성표는 스키마가 아니라 데이터베이스의 개체라 스키마 DDL에 없다. 파티션된 테이블의 DDL은 그것들이 있는 DB에서만 실행된다.
-- Schema Compare의 키 스크립트(`ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY|UNIQUE (열)`)는 드라이버의 키 관리자가 아니라 표준 SQL로 써서
-  `CLUSTERED`·`NONCLUSTERED`와 키 열의 `DESC`가 없다. 대상에서 지운 클러스터형 고유 키, 힙의 비클러스터형 기본 키는 다른 모양으로 다시 만들어진다.
-  Schema Compare는 키의 클러스터형과 열 방향을 비교하지 않아, 그 뒤에도 같다고 본다.
 - 파티션별 데이터 압축(`DATA_COMPRESSION`, columnstore의 `COLUMNSTORE_ARCHIVE` 포함)은 쓰지 않는다.
 - Schema Compare 스크립트는 한 테이블의 인덱스를 클러스터형 다음 이름 순으로 만든다. 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스는 6333으로
   실패한다(테이블 DDL은 맨 뒤로 옮긴다, 위 "인덱스의 순서"). 비교 번들은 드라이버를 모르므로 모델에 인덱스 사이의 의존을 알리는 방법이 있어야 한다.
@@ -571,3 +568,5 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   6333·35316으로 실패한다. 다시 연결한 뒤·새로 고친 뒤 같음. 회귀 테스트는 실행하지 않았다
 - 2026-12-20 "인덱스의 순서": 일반 SQL Server 모델(jTDS)의 테이블 DDL도 클러스터형 인덱스를 먼저 쓰고 `CLUSTERED`·`NONCLUSTERED`를 씀(결함 612,
   [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 클러스터형 인덱스")
+- 2026-12-20 "이 순서로 풀리지 않는 것"에서 Schema Compare 키 스크립트의 한계를 뺌: Schema Compare가 같은 종류 DB에서 키를 이 드라이버의 키 선언
+  (`CLUSTERED`/`NONCLUSTERED`, `DESC`, `ON`)으로 쓰고 키의 클러스터형과 열 방향을 비교한다(결함 613, [schema-compare.md](schema-compare.md) "키의 클러스터형")
