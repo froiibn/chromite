@@ -19,6 +19,8 @@ package com.seizia.chromite.ext.mssql.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPQualifiedObject;
@@ -35,6 +37,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 
 /**
@@ -52,6 +55,10 @@ import java.sql.SQLException;
  * - 2026-12-15 Chromite: 시작 값·순환·캐시를 읽고, 증분·최소값·최대값·시작 값·순환·캐시를 고칠 수 있게 함
  *   (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
  * - 2026-12-15 Chromite: 성공한 ALTER 뒤 서버 값을 다시 읽음({@link #readValues}). 생성자의 설명 자기 대입은 그대로(범위 밖, 보고만)
+ * - 2026-12-20 Chromite: 시퀀스 목록과 함께 형식 이름(사용자 형식은 그 스키마)을 읽고 {@code CREATE SEQUENCE} 문을 씀({@link #getCreateDefinition}).
+ *   스키마 DDL이 시퀀스를 쓰지 않아 그 시퀀스를 쓰는 열 기본값이 빈 DB에서 실패했다. 형식을 DB의 형식 목록에서 찾지 않는 것은, 그 목록이
+ *   시퀀스보다 오래되면 형식 id가 이름처럼 나오기 때문이다. 시퀀스는 스크립트 개체가 아니라(DDL 탭 없음) 스키마 DDL만 이 글을 쓴다
+ *   (결함 552, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
 {
@@ -66,6 +73,13 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
     private Number startValue;
     private boolean cycle;
     private Number cacheSize;
+    // The sequence's type (sys.sequences.user_type_id): its name, its schema when it is a user (alias) type, and its precision
+    // (decimal, numeric). Read with the sequence, so its DDL doesn't depend on the database's type list being current
+    @Nullable
+    private final String typeName;
+    @Nullable
+    private final String typeSchemaName;
+    private final int precision;
     private boolean persisted;
 
     public SQLServerSequence(
@@ -80,6 +94,9 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
         boolean cycle,
         boolean cached,
         @Nullable Integer cacheSize,
+        @Nullable String typeName,
+        @Nullable String typeSchemaName,
+        int precision,
         boolean persisted
     ) {
         this.schema = schema;
@@ -94,6 +111,9 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
         this.cycle = cycle;
         // 0 stands for NO CACHE, no value for the server's default cache size
         this.cacheSize = cached ? cacheSize : Integer.valueOf(0);
+        this.typeName = typeName;
+        this.typeSchemaName = typeSchemaName;
+        this.precision = precision;
 
         this.persisted = persisted;
     }
@@ -220,6 +240,56 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject
 
     public SQLServerSchema getSchema() {
         return schema;
+    }
+
+    /**
+     * The {@code CREATE SEQUENCE} statement of the sequence as it is: its type (an alias type with its schema), start value,
+     * increment, limits, cycling and cache. The name has no database (as {@code ALTER SEQUENCE}, Msg 166).
+     */
+    @NotNull
+    public String getCreateDefinition() throws DBException {
+        if (typeName == null) {
+            throw new DBException("Data type of sequence " + getSchemaQualifiedName() + " not found (refresh the schema)");
+        }
+        StringBuilder sql = new StringBuilder();
+        sql.append("CREATE SEQUENCE ").append(getSchemaQualifiedName());
+        sql.append("\n    AS ");
+        if (typeSchemaName != null) {
+            sql.append(DBUtils.getQuotedIdentifier(getDataSource(), typeSchemaName)).append('.')
+                .append(DBUtils.getQuotedIdentifier(getDataSource(), typeName));
+        } else {
+            sql.append(typeName);
+        }
+        if (typeSchemaName == null && precision > 0 && isDecimalType(typeName)) {
+            // The scale of a sequence's type is 0
+            sql.append('(').append(precision).append(')');
+        }
+        if (startValue != null) {
+            sql.append("\n    START WITH ").append(toText(startValue));
+        }
+        if (incrementBy != null) {
+            sql.append("\n    INCREMENT BY ").append(toText(incrementBy));
+        }
+        sql.append(minValue != null ? "\n    MINVALUE " + toText(minValue) : "\n    NO MINVALUE");
+        sql.append(maxValue != null ? "\n    MAXVALUE " + toText(maxValue) : "\n    NO MAXVALUE");
+        sql.append(cycle ? "\n    CYCLE" : "\n    NO CYCLE");
+        if (cacheSize == null) {
+            sql.append("\n    CACHE");
+        } else if (cacheSize.longValue() == 0) {
+            sql.append("\n    NO CACHE");
+        } else {
+            sql.append("\n    CACHE ").append(toText(cacheSize));
+        }
+        return sql.toString();
+    }
+
+    private static boolean isDecimalType(@NotNull String typeName) {
+        return SQLServerConstants.TYPE_DECIMAL.equalsIgnoreCase(typeName) || SQLServerConstants.TYPE_NUMERIC.equalsIgnoreCase(typeName);
+    }
+
+    @NotNull
+    private static String toText(@NotNull Number value) {
+        return value instanceof BigDecimal decimal ? decimal.toPlainString() : value.toString();
     }
 
     /**

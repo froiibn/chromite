@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
@@ -29,6 +30,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCCompositeCache;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectCache;
@@ -45,14 +47,19 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureContainer;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.model.struct.rdb.DBSSchema;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
 * SQL Server schema
@@ -73,10 +80,31 @@ import java.util.Map;
 *   그 키·외래 키가 오류 없이 빠졌다 (결함 516, docs/chromite/table-ddl-read-errors.md)
 * - 2026-12-20 스키마 DDL이 모든 DB에 있는 스키마(dbo, guest, 고정 역할의 스키마)에는 CREATE SCHEMA를 쓰지 않음({@link #isCreatedWithDatabase}).
 *   빈 DB에서 그 문장이 늘 실패했다 (결함 536, docs/chromite/table-list-ddl.md "SQL Server 스키마 DDL")
+* - 2026-12-20 스키마 DDL({@link #getObjectDefinitionText})이 스키마의 모든 개체를 씀: 소유자(AUTHORIZATION), 사용자 정의 형식, 시퀀스, 시노님,
+*   테이블, 뷰와 루틴(서버가 기록한 의존 순서), 트리거. 개체마다 GO로 배치를 나눔. 전에는 테이블과 뷰만 GO 없이 한 배치로 써서 쿼리 창에서
+*   실행하면 CREATE VIEW가 111로 실패했고, 형식·시퀀스를 쓰는 테이블과 함수를 부르는 뷰도 빈 DB에서 실패했다. 시퀀스 목록이 형식 이름을
+*   함께 읽음 (결함 552, docs/chromite/mssql-schema-ddl.md)
+* - 2026-12-20 뷰·루틴의 의존을 읽지 못하면 로그만 남기지 않고 뷰·루틴 앞에 읽기 오류 한 줄 주석("Dependencies")을 씀. 순서는 전처럼 탐색기 순서
+*   (결함 552 리뷰, docs/chromite/mssql-schema-ddl.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
     private static final Log log = Log.getLog(SQLServerSchema.class);
+
+    // The names of the parts of the schema DDL in the comment of a part that can't be read
+    private static final String PART_OWNER = "Owner";
+    private static final String PART_TYPES = "Types";
+    private static final String PART_TYPE = "Type";
+    private static final String PART_SEQUENCES = "Sequences";
+    private static final String PART_SEQUENCE = "Sequence";
+    private static final String PART_SYNONYMS = "Synonyms";
+    private static final String PART_SYNONYM = "Synonym";
+    private static final String PART_ROUTINES = "Routines";
+    private static final String PART_DEPENDENCIES = "Dependencies";
+    private static final String PART_FUNCTION = "Function";
+    private static final String PART_PROCEDURE = "Procedure";
+    private static final String PART_TRIGGERS = "Triggers";
+    private static final String PART_TRIGGER = "Trigger";
 
     private final SQLServerDatabase database;
     private boolean persisted;
@@ -337,24 +365,280 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         }
     }
 
+    /**
+     * The schema and all its objects, in the order the script runs into an empty database, each object in a batch of its
+     * own: the schema with its owner, the user types (alias types, then table types, which may use them), the sequences and
+     * the synonyms (column defaults and the tables' DDL may name them; a synonym's target is not checked when it is
+     * created), the tables (foreign key order, {@link DBStructUtils#generateTableListDDL}), the views and routines (each
+     * after the views and routines of this schema it uses, {@link #getViewsAndRoutinesInCreateOrder}), then the DML
+     * triggers of the tables and views. Every object's text is its own DDL (the text of its DDL tab). An object whose DDL
+     * can't be read is a one-line comment in its place, and the rest is still written.
+     */
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        StringBuilder sql = new StringBuilder();
+        // CREATE SCHEMA, VIEW, PROCEDURE, FUNCTION and TRIGGER must each start a batch, and a routine's or trigger's body runs
+        // to the end of its batch, so every object gets a batch of its own (SSMS's Generate Scripts writes GO after each)
+        List<String> batches = new ArrayList<>();
         // A schema every database has (dbo, guest, a fixed role's) exists wherever the script runs and can't be dropped
         if (!isCreatedWithDatabase()) {
-            sql.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
-            sql.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
-            sql.append(";\n");
+            StringBuilder schemaDDL = new StringBuilder();
+            schemaDDL.append("-- DROP SCHEMA ").append(DBUtils.getQuotedIdentifier(this)).append(";\n\n");
+            schemaDDL.append("CREATE SCHEMA ").append(DBUtils.getQuotedIdentifier(this));
+            String ownerError = null;
+            try {
+                String owner = readOwnerName(monitor);
+                // dbo owns a schema created without AUTHORIZATION by a member of db_owner
+                if (owner != null && !SQLServerConstants.DBO_USER_NAME.equalsIgnoreCase(owner)) {
+                    schemaDDL.append(" AUTHORIZATION ").append(DBUtils.getQuotedIdentifier(getDataSource(), owner));
+                }
+            } catch (DBException e) {
+                ownerError = makeReadErrorComment(PART_OWNER, e);
+            }
+            schemaDDL.append(";");
+            if (ownerError != null) {
+                schemaDDL.append("\n").append(ownerError);
+            }
+            batches.add(schemaDDL.toString());
         }
 
         if (!monitor.isCanceled()) {
-            Collection<SQLServerTableBase> tablesOrViews = tableCache.getAllObjects(monitor, this);
-            DBStructUtils.generateTableListDDL(monitor, sql, tablesOrViews, options, false);
-            monitor.done();
+            addUserTypes(monitor, options, batches);
+        }
+        if (!monitor.isCanceled()) {
+            try {
+                for (SQLServerSequence sequence : getSequences(monitor)) {
+                    addObjectDDL(batches, PART_SEQUENCE, sequence, () -> sequence.getCreateDefinition() + ";");
+                }
+            } catch (DBException e) {
+                batches.add(makeReadErrorComment(PART_SEQUENCES, e));
+            }
+        }
+        if (!monitor.isCanceled()) {
+            try {
+                for (SQLServerSynonym synonym : getSynonyms(monitor)) {
+                    addObjectDDL(batches, PART_SYNONYM, synonym, () -> synonym.getCreateDefinition() + ";");
+                }
+            } catch (DBException e) {
+                batches.add(makeReadErrorComment(PART_SYNONYMS, e));
+            }
         }
 
-        return sql.toString();
+        List<SQLServerTableBase> tables = new ArrayList<>();
+        List<SQLServerTableBase> views = new ArrayList<>();
+        if (!monitor.isCanceled()) {
+            for (SQLServerTableBase tableOrView : tableCache.getAllObjects(monitor, this)) {
+                (tableOrView.isView() ? views : tables).add(tableOrView);
+            }
+            StringBuilder tablesDDL = new StringBuilder();
+            DBStructUtils.generateTableListDDL(monitor, tablesDDL, tables, options, false);
+            batches.add(tablesDDL.toString());
+        }
+        if (!monitor.isCanceled()) {
+            List<SQLServerObject> procedures = new ArrayList<>();
+            try {
+                procedures.addAll(getProcedures(monitor));
+            } catch (DBException e) {
+                batches.add(makeReadErrorComment(PART_ROUTINES, e));
+            }
+            for (SQLServerObject object : getViewsAndRoutinesInCreateOrder(monitor, views, procedures, batches)) {
+                if (monitor.isCanceled()) {
+                    break;
+                }
+                if (object instanceof SQLServerView view) {
+                    // The table list path writes the view's name comment once, as the views of the table list
+                    StringBuilder viewDDL = new StringBuilder();
+                    DBStructUtils.generateTableListDDL(monitor, viewDDL, List.of(view), options, false);
+                    batches.add(viewDDL.toString());
+                } else if (object instanceof SQLServerProcedure procedure) {
+                    addObjectDDL(batches, procedure.getProcedureType() == DBSProcedureType.FUNCTION ? PART_FUNCTION : PART_PROCEDURE,
+                        procedure, () -> procedure.getObjectDefinitionText(monitor, options));
+                }
+            }
+        }
+        if (!monitor.isCanceled()) {
+            try {
+                for (SQLServerTableTrigger trigger : getTriggers(monitor)) {
+                    addObjectDDL(batches, PART_TRIGGER, trigger, () -> trigger.getObjectDefinitionText(monitor, options));
+                }
+            } catch (DBException e) {
+                batches.add(makeReadErrorComment(PART_TRIGGERS, e));
+            }
+        }
+        monitor.done();
+
+        // No delimiter is added to an object's text: a routine's or trigger's body runs to the end of its batch, so the server
+        // would keep the delimiter in the body. The text does not end with the batch delimiter: Generate SQL adds a statement
+        // delimiter to a text that does not end with one, and the query window adds the batch delimiter after the DDL
+        String[] batchDelimiters = SQLUtils.getDialectFromObject(this).getBatchDelimiters();
+        String batchEnd = ArrayUtils.isEmpty(batchDelimiters) ? "\n\n" : "\n" + batchDelimiters[0] + "\n\n";
+        StringBuilder sql = new StringBuilder();
+        for (String batch : batches) {
+            String ddl = batch.strip();
+            if (ddl.isEmpty()) {
+                continue;
+            }
+            if (!sql.isEmpty()) {
+                sql.append(batchEnd);
+            }
+            sql.append(ddl);
+        }
+        return sql.isEmpty() ? "" : sql.append("\n").toString();
+    }
+
+    /**
+     * The schema's user types: alias types (and CLR types) first, then table types, whose columns may be of an alias type.
+     * Each type's DDL gets its own options: a table type's DDL puts its CREATE TYPE name into them.
+     */
+    private void addUserTypes(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options, @NotNull List<String> batches) {
+        List<SQLServerDataType> types = new ArrayList<>();
+        try {
+            for (SQLServerDataType dataType : getDataTypes(monitor)) {
+                if (dataType.isUserType()) {
+                    types.add(dataType);
+                }
+            }
+        } catch (DBException e) {
+            batches.add(makeReadErrorComment(PART_TYPES, e));
+            return;
+        }
+        types.sort(Comparator.comparing(SQLServerDataType::isTableType));
+        for (SQLServerDataType dataType : types) {
+            addObjectDDL(batches, PART_TYPE, dataType, () -> dataType.getObjectDefinitionText(monitor, new HashMap<>(options)));
+        }
+    }
+
+    /**
+     * Adds the object's DDL as a batch, or the one-line comment of the error that stopped it.
+     */
+    private void addObjectDDL(
+        @NotNull List<String> batches,
+        @NotNull String part,
+        @NotNull DBSObject object,
+        @NotNull DefinitionReader reader
+    ) {
+        try {
+            batches.add(CommonUtils.notEmpty(reader.read()));
+        } catch (DBException e) {
+            batches.add(makeReadErrorComment(part + " " + DBUtils.getObjectFullName(object, DBPEvaluationContext.DDL), e));
+        }
+    }
+
+    @FunctionalInterface
+    private interface DefinitionReader {
+        String read() throws DBException;
+    }
+
+    /**
+     * The one-line comment of a part of the schema DDL that can't be read. A server error is described by its message,
+     * number and state; the errors that only name what was being read carry it as their cause.
+     */
+    @NotNull
+    private String makeReadErrorComment(@NotNull String part, @NotNull DBException error) {
+        DBException reason = error.getCause() instanceof SQLException sqlError
+            ? new DBDatabaseException(sqlError, getDataSource())
+            : error;
+        return SQLDatabasePersistActionComment.makeReadErrorComment(getDataSource(), part, reason).getScript();
+    }
+
+    /**
+     * The name of the database user that owns the schema ({@code sys.schemas.principal_id}), read from the server: the
+     * owner can change after the schema list is read ({@code ALTER AUTHORIZATION}).
+     */
+    @Nullable
+    private String readOwnerName(@NotNull DBRProgressMonitor monitor) throws DBException {
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the owner of schema " + getName())) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT p.name FROM " + SQLServerUtils.getSystemTableName(database, "schemas") + " s\n" +
+                "JOIN " + SQLServerUtils.getSystemTableName(database, "database_principals") + " p ON p.principal_id = s.principal_id\n" +
+                "WHERE s.schema_id = ?")) {
+                dbStat.setLong(1, schemaId);
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    return dbResult.next() ? dbResult.getString(1) : null;
+                }
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, getDataSource());
+            }
+        }
+    }
+
+    /**
+     * The views and routines of the schema in the order the schema DDL writes them: each after the views and routines of this
+     * schema it uses, as the server records it ({@code sys.sql_expression_dependencies}: a view's query, a function's or
+     * procedure's body, also a procedure it calls), otherwise the views first, then the routines, each in the navigator's
+     * order. A view or an inline function can't be created before what it reads, nor a function before a function it calls.
+     * If the dependencies can't be read, that order is kept and the read error's one-line comment is added to
+     * {@code batches} (ahead of the views and routines); a cycle (only after an object was altered) is cut where it closes,
+     * so each object is written once.
+     */
+    @NotNull
+    private List<SQLServerObject> getViewsAndRoutinesInCreateOrder(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull List<SQLServerTableBase> views,
+        @NotNull List<SQLServerObject> routines,
+        @NotNull List<String> batches
+    ) {
+        Map<Long, SQLServerObject> objects = new LinkedHashMap<>();
+        for (SQLServerTableBase view : views) {
+            objects.put(view.getObjectId(), view);
+        }
+        for (SQLServerObject routine : routines) {
+            objects.put(routine.getObjectId(), routine);
+        }
+        Map<Long, List<Long>> dependencies = new HashMap<>();
+        if (objects.size() > 1) {
+            String sqlDependencies = SQLServerUtils.getSystemTableName(database, "sql_expression_dependencies");
+            String sqlObjects = SQLServerUtils.getSystemTableName(database, "objects");
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the dependencies of the views and routines of " + getName())) {
+                // Class 1: an object (or a column of it) uses an object; the rows of other schemas' objects are left out
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                    "SELECT DISTINCT d.referencing_id, d.referenced_id FROM " + sqlDependencies + " d\n" +
+                    "JOIN " + sqlObjects + " o ON o.object_id = d.referencing_id\n" +
+                    "JOIN " + sqlObjects + " r ON r.object_id = d.referenced_id\n" +
+                    "WHERE d.referencing_class = 1 AND d.referenced_class = 1 AND o.schema_id = ? AND r.schema_id = ?" +
+                    " AND d.referencing_id <> d.referenced_id")) {
+                    dbStat.setLong(1, schemaId);
+                    dbStat.setLong(2, schemaId);
+                    try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                        while (dbResult.next()) {
+                            dependencies.computeIfAbsent(dbResult.getLong(1), key -> new ArrayList<>()).add(dbResult.getLong(2));
+                        }
+                    }
+                }
+            } catch (SQLException | DBException e) {
+                log.warn("Can't read the dependencies of the views and routines of schema " + getName() + ": they are written in the navigator's order", e);
+                // The script may fail where a view or routine comes before one it uses: the comment says why
+                batches.add(makeReadErrorComment(PART_DEPENDENCIES,
+                    e instanceof DBException dbError ? dbError : new DBDatabaseException((SQLException) e, getDataSource())));
+                dependencies.clear();
+            }
+        }
+        List<SQLServerObject> ordered = new ArrayList<>(objects.size());
+        Set<Long> visited = new HashSet<>();
+        for (Long objectId : objects.keySet()) {
+            addInCreateOrder(objectId, objects, dependencies, visited, ordered);
+        }
+        return ordered;
+    }
+
+    /**
+     * Adds the object after the objects it uses (depth first). Objects not in {@code objects} are ignored.
+     */
+    private static void addInCreateOrder(
+        @NotNull Long objectId,
+        @NotNull Map<Long, SQLServerObject> objects,
+        @NotNull Map<Long, List<Long>> dependencies,
+        @NotNull Set<Long> visited,
+        @NotNull List<SQLServerObject> ordered
+    ) {
+        SQLServerObject object = objects.get(objectId);
+        if (object == null || !visited.add(objectId)) {
+            return;
+        }
+        for (Long usedId : dependencies.getOrDefault(objectId, List.of())) {
+            addInCreateOrder(usedId, objects, dependencies, visited, ordered);
+        }
+        ordered.add(object);
     }
 
     /**
@@ -881,9 +1165,14 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerSchema schema) throws SQLException {
             StringBuilder sql = new StringBuilder(500);
+            // The type's name and, for a user type, its schema: the sequence's DDL names the type (SQLServerSequence.getCreateDefinition)
             sql.append(
-                "SELECT s.* FROM \n")
-                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences")).append(" s\n");
+                "SELECT s.*, t.name AS type_name, CASE WHEN t.is_user_defined = 1 THEN ts.name END AS type_schema_name FROM \n")
+                .append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "sequences")).append(" s\n")
+                .append("LEFT JOIN ").append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "types"))
+                .append(" t ON t.user_type_id = s.user_type_id\n")
+                .append("LEFT JOIN ").append(SQLServerUtils.getSystemTableName(schema.getDatabase(), "schemas"))
+                .append(" ts ON ts.schema_id = t.schema_id\n");
             sql.append("WHERE s.schema_id=?");
             sql.append("\nORDER BY s.name");
 
@@ -905,6 +1194,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 JDBCUtils.safeGetBoolean(resultSet, "is_cycling"),
                 JDBCUtils.safeGetBoolean(resultSet, "is_cached"),
                 JDBCUtils.safeGetInteger(resultSet, "cache_size"),
+                JDBCUtils.safeGetString(resultSet, "type_name"),
+                JDBCUtils.safeGetString(resultSet, "type_schema_name"),
+                JDBCUtils.safeGetInt(resultSet, "precision"),
                 true);
         }
 

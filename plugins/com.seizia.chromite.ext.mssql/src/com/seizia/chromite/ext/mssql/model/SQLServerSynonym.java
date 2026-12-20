@@ -32,6 +32,13 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 /**
  * SQL Server synonym.
+ *
+ * 설계: 시노님의 글({@link #getCreateDefinition})은 서버가 둔 대상 이름({@code sys.synonyms.base_object_name}, 서버가 대괄호로 묶어 둠)을 그대로 쓴다.
+ * 시노님은 스크립트 개체가 아니라(DDL 탭 없음) 스키마 DDL만 이 글을 쓴다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@code CREATE SYNONYM} 문({@link #getCreateDefinition}). 스키마 DDL이 시노님을 쓰지 않아 그것을 읽는 뷰가 빈 DB에서
+ *   실패했다 (결함 552, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerSynonym implements DBSAlias, DBSObject, DBPQualifiedObject, SQLServerObject
 {
@@ -112,6 +119,15 @@ public class SQLServerSynonym implements DBSAlias, DBSObject, DBPQualifiedObject
             schema.getDatabase(),
             schema,
             this);
+    }
+
+    /**
+     * The {@code CREATE SYNONYM} statement of the synonym: its name with its schema (a synonym's name takes no database) and
+     * the target's name as the server keeps it. The server does not check the target when the synonym is created.
+     */
+    @NotNull
+    public String getCreateDefinition() {
+        return "CREATE SYNONYM " + DBUtils.getFullQualifiedName(getDataSource(), schema, this) + " FOR " + targetObjectName;
     }
 
     @Property(viewable = true, order = 20)

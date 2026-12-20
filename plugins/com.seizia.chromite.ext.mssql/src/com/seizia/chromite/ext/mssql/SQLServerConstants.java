@@ -32,6 +32,8 @@ import com.seizia.chromite.model.struct.rdb.DBSIndexType;
  *   상태 번호라 원인을 말하지 않는다(앱 변경 #268, docs/chromite/swing-sql-exec-safety.md "트랜잭션 안에서 실행할 수 없는 문장")
  * - 2026-12-20 Chromite: 모든 DB에 있는 스키마의 id({@link #LAST_BUILT_IN_SCHEMA_ID}, 고정 역할 스키마의 범위). 스키마 DDL이 그 스키마에
  *   {@code CREATE SCHEMA}를 써서 늘 실패했다 (결함 536, docs/chromite/table-list-ddl.md "SQL Server 스키마 DDL")
+ * - 2026-12-20 Chromite: {@link #DBO_USER_NAME}. 스키마 DDL이 dbo가 아닌 소유자만 {@code AUTHORIZATION}으로 쓴다
+ *   (결함 552, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerConstants {
 
@@ -70,6 +72,8 @@ public class SQLServerConstants {
     public static final boolean USE_GSS = false;
 
     public static final String DEFAULT_SCHEMA_NAME = "dbo";
+    /** The database user that owns the database's objects (sys.database_principals) */
+    public static final String DBO_USER_NAME = "dbo";
 
     public static final String TYPE_DATE = "date";
     public static final String TYPE_TIME = "time";
