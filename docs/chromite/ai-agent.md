@@ -539,6 +539,14 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
     원인의 `toString()`인 감싼 예외는 건너뛰고 원인의 글을 읽는다. 남는 글이 없으면 사슬에 그런 프로그래밍 오류가 있을 때 `Unexpected internal
     error`, 아니면 전처럼 예외의 짧은 클래스 이름이다. 원인의 쓸모 있는 글(게터가 던진 예외의 글, SQL 오류)은 그대로 잇는다.
   - 같은 글을 쓰는 곳: 도구 오류 JSON과 감사 기록의 `error`, 채팅의 오류 항목(`AIAgentChatRunner`), 원시 백업 도구의 실패 글(`NativeBackupTools`).
+- 실행기가 쓰는 결과 글(결함 649): 실행기가 만들거나 다시 쓰는 결과 글은 모두 도구와 같은 설정(`AgentJson.GSON`: HTML 문자를 바꾸지 않고 null
+  멤버를 남김)의 Gson 하나(`AIToolExecutor.RESULT_GSON`)로 쓴다. 엄격한 JSON으로 다시 쓴 글, 오류 결과(`finish`)와 거기 붙인 도구의 결과
+  (`addPartialResult`), Commit/Roll back 답을 붙인 결과(`withResolution`), 1 MB를 넘어 잘라 낸 결과, 자르기가 재는 길이가 그렇다.
+  - 원인: 이 자리들은 기본 `new Gson()`으로 썼다. 그래서 트랜잭션 질문에 답한 호출의 결과와 오류 결과에서 null 멤버가 빠졌고(행의 null 값이
+    빠져 행 객체의 키가 `columns`와 달랐다) `'`·`<`·`>`·`&`·`=`가 `'` 꼴의 이스케이프가 됐다. 값은 같아도 SQL 문장과 행 값의 글이 도구가 쓴
+    글과 달라졌다. 자르기는 실제로 내보내는 글과 다른 길이를 쟀다.
+  - 실행기를 지나지 않고 결과 글을 다시 쓰는 곳은 MCP 서버(`AIMcpServer`, model.ai.tools)뿐이고, 이미 `AgentJson.GSON`을 쓴다. 제공자 클라이언트와
+    대화 기록(`QMAIChatHistoryMapper`)은 결과 글을 문자열 값 하나로 넣으므로 글이 바뀌지 않는다.
 
 #### 확인 (결함 648, 2026-12-21)
 
@@ -562,6 +570,25 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
   `sys.all_columns` 조인) 카탈로그 질의의 예상 계획을 각 연결의 계획기로 만들어 넣었다. 결과 글은 고치기 전과 뒤가 바이트까지 같다(가짜 정상
   계획과 글 있는 게터 예외의 오류 결과도 같다).
 
+#### 확인 (결함 649, 2026-12-21)
+
+빌드한 앱 안에서 도는 시험 코드로 `AIToolExecutor.execute`(클라이언트 CHAT)에 도구를 보냈다. 사설 작업 공간·설정·데이터 폴더이고 AI 제공자는 설정하지
+않았다. 확인 처리기는 시험 동안만 열린 트랜잭션이 있으면 Roll back, 없으면 Allow로 답하는 것으로 바꿨다. 행은 `SELECT NULL AS object,
+'<a href="x">it''s & a=b</a>' AS html, NULL AS description`이다. 트랜잭션 답은 MariaDB 11(수동 커밋 연결)에서 에이전트가 시험 DB의 표에 넣은
+행이 열린 채로 DDL이 든 `runScript`를 보내 Roll back으로 답하게 했다.
+
+| 결과 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 트랜잭션 답을 붙인 성공 결과(`withResolution`) | 행이 `{"html":"<a href=…"}`: `object`·`description`이 빠지고 글이 이스케이프됨 | 행이 `{"object":null,"html":"<a href=\"x\">it's & a=b</a>","description":null}`(도구가 쓴 그대로) |
+| 실패한 스크립트의 오류 결과(`addPartialResult`, SQLite) | 같은 손실, `sql`과 오류 글도 이스케이프 | 도구가 쓴 그대로 |
+| 트랜잭션 답 + 실패한 스크립트(둘 다) | 같은 손실 | 도구가 쓴 그대로 |
+| 실행기의 오류 결과(모르는 도구, 빠진 인수) | `Unknown tool '…'` | `Unknown tool '…'`(값은 같음) |
+
+- 바뀐 결과는 모두 고치기 전 값에 null 멤버가 더해졌거나 이스케이프만 다르다(JSON 값 비교). 롤백한 행은 두 경우 모두 남지 않았다(행 수 0).
+- 이 길을 지나지 않는 결과(`runReadOnlySql`, `runSql`, `getTransactionStatus`, 질문 없는 MariaDB 호출, 이스케이프할 글이 없는 오류 결과)는
+  바이트까지 같다. `getConnectionInfo`의 `user`가 `""`와 null로 달랐던 것은 저장한 연결을 다시 읽은 차이다(새로 만든 연결은 고친 뒤에도 `""`).
+- 1 MB를 넘는 오류 결과(17문장 스크립트)는 1 MB 안의 엄격한 JSON이고 `cut`이 줄인 곳을 적으며, 남은 행의 null 멤버를 지킨다.
+
 ## 도구 카탈로그
 
 ### 공통 규칙
@@ -571,7 +598,8 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
 - 연결이 필요한 도구는 `connection` 인수(데이터 소스 ID 또는 이름, 대소문자 무시)를 받는다. 채팅에서는 생략하면 채팅의 현재 연결을 쓴다.
 - 매개변수 형식은 `string`, `integer`, `number`, `boolean`, `object`만 쓴다. 목록은 쉼표로 구분한 문자열이다(OpenAI가 `items` 없는 `array`를 거부한다).
 - 결과는 항상 엄격한 JSON(RFC 8259) 텍스트다. NaN·무한대 수는 DB 값이든 계산한 값(계획 노드의 비용·행 수 등)이든 문자열 `"NaN"`·`"Infinity"`·
-  `"-Infinity"`다(위 "도구 결과의 JSON과 오류 글"). 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
+  `"-Infinity"`다(위 "도구 결과의 JSON과 오류 글"). null 값은 `null` 멤버로 남고, `'`·`<`·`>`·`&`·`=`는 이스케이프하지 않는다(오류 결과와
+  트랜잭션 답을 붙인 결과도 같다, 같은 절). 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
 - 실패한 호출의 `error`는 예외 사슬의 메시지를 바깥부터 ` | `로 잇는다. JVM이 만든 프로그래밍 오류의 글과 예외 클래스 이름은 넣지 않는다(같은 절).
 - 결과 크기 한도(`AgentLimits`): 행 수 기본 100·최대 10,000(`limit`), 칸 하나 4,000자(`maxCellChars`), 결과 전체 1 MB. 넘으면 잘라 내고
   `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다.
@@ -2980,6 +3008,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 실행기가 만들거나 다시 쓰는 결과 글(오류 결과와 거기 붙인 도구의 결과, Commit/Roll back 답을 붙인 결과, 잘라 낸 결과)을 도구와
+  같은 설정의 Gson 하나로 씀(결함 649, `chromite/defect-649-agent-result-rewrite`, 위 "도구 결과의 JSON과 오류 글"). 전에는 그 결과에서 null
+  멤버(행의 null 값 포함)가 빠지고 `'`·`<`·`>`·`&`·`=`가 이스케이프됐다. 트랜잭션 처리(무엇을 커밋·롤백하는지)는 바뀌지 않았다. 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: Agent 도구의 오류 결과와 트랜잭션 답을 붙인 결과의 글(채팅, MCP), 1 MB를 넘는 결과의 자르기)
 - 2026-12-21 도구 결과는 항상 엄격한 JSON(NaN·무한대 수는 문자열), 오류 글에서 JVM이 만든 프로그래밍 오류의 글과 감싼 예외의 클래스 이름을 뺌
   (결함 648, `chromite/defect-648-agent-plan-nan`, 위 "도구 결과의 JSON과 오류 글"). 전에는 계획 노드의 NaN 비용이 맨 `NaN`으로 나가 결과가 JSON이
   아니었고, 계획 오류 뒤에 NPE의 JVM 글이 붙었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 모든 Agent 도구의 결과와 오류 글(채팅,
