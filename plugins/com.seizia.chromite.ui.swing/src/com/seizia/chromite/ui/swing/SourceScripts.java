@@ -117,7 +117,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *     스크립트를 받는 새 쿼리 창은 개체에서 연 다른 창과 같은 길로 개체의 DB/스키마에서 열린다(명령이 창에 개체를 넘김,
  *     {@code MainFrame.runWhereObjectIs}: 자기 세션은 그 DB/스키마로 열고, 주 세션을 함께 쓰는 PostgreSQL 창은 그 DB의 주 세션을 함께 씀).
  *     스크립트를 만드는 실행 문맥은 개체의 DB 인스턴스의 주 문맥을 그대로 쓴다({@link #getObjectContext}). 객체 관리자 일부는 그 문맥의
- *     기본 DB/스키마가 개체의 것과 다르면 개체의 곳으로 갔다가 돌아오는 문장을 더한다(SQL Server {@code USE} 쌍, MySQL 트리거 {@code USE} 쌍,
+ *     기본 DB/스키마가 개체의 것과 다르면 개체의 곳으로 갔다가 돌아오는 문장을 더한다(SQL Server {@code USE} 쌍,
  *     Oracle 끝의 {@code ALTER SESSION SET CURRENT_SCHEMA}): 그 문맥에서 실행해도 문맥이 제자리로 돌아오게 만든 글이다.
  *     쿼리 창의 실행은 늘 개체의 곳에서 돌고 그곳에 남아야 하므로 돌아오는 문장을 빼고({@link DBPScriptObject#OPTION_SKIP_DEFAULTS_RESTORE}),
  *     클립보드 글은 둔다(붙여 실행한 세션이 제자리로 돌아옴). 주 세션을 함께 쓰는 창도 개체의 곳이 다르면 그곳으로 연 자기 세션에서 돈다

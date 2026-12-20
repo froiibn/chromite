@@ -49,11 +49,16 @@ import java.util.Map;
  * 정의 글({@code objectDefinitionText})의 변경은 전처럼 CREATE OR REPLACE SEQUENCE다. 전에는 속성 변경도 이 길을 타서, 읽어 둔 정의로
  * 시퀀스를 다시 만들었다(바꾼 값이 빠지고 시퀀스가 처음부터 다시 시작). ALTER가 성공하면 같은 세션에서 시퀀스 값을 다시 읽어 화면이 서버 값을 보인다.
  * 실패하면 읽지 않아, 변경이 옛 값으로 되돌려진다.
+ * 정의 글의 변경은 그 글 하나만 실행한다. 시퀀스 이름에 DB가 붙어 있어({@link MySQLSequence#qualifySequenceName}, 서버의 SHOW CREATE SEQUENCE
+ * 글에는 DB가 없어 모델이 붙임) {@code USE}가 필요 없다. 전에는 실행 문맥의 기본 DB가 다르면 {@code USE <시퀀스 DB>} … {@code USE <기본 DB>}로
+ * 감쌌고, 가운데 문장이 실패하면 돌아오는 {@code USE}가 실행되지 않아 세션이 시퀀스의 DB에 남았다(기존 세션의 DB를 옮기지 않는 규칙).
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 속성 변경은 ALTER SEQUENCE (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
  * - 2026-12-15 Chromite: 절을 객체가 아닌 명령의 값으로 만듦. 미리 보기 뒤 실행 때 문장을 다시 만들므로, 그 사이 다시 읽힌 객체 값이 들어갈 수 있었다(앱 변경 400 검토).
  *   성공한 ALTER SEQUENCE 뒤 같은 세션에서 시퀀스 값을 다시 읽음(SQL Server 관리자와 같음)
+ * - 2026-12-20 Chromite: 정의 글 변경에서 {@code USE} 쌍을 빼고 시퀀스 이름에 DB를 붙임(결함 554, docs/chromite/table-ddl-read-errors.md
+ *   "MySQL·MariaDB 관리자의 USE 쌍")
  */
 public class MySQLSequenceManager extends SQLObjectEditor<MySQLSequence, MySQLCatalog> {
 
@@ -87,16 +92,9 @@ public class MySQLSequenceManager extends SQLObjectEditor<MySQLSequence, MySQLCa
             }
             return;
         }
-        MySQLCatalog curCatalog = ((MySQLExecutionContext)executionContext).getDefaultCatalog();
-        if (curCatalog != sequence.getCatalog()) {
-            actionList.add(new SQLDatabasePersistAction("Set current schema ", "USE " + DBUtils.getQuotedIdentifier(sequence.getCatalog()), false)); //$NON-NLS-2$
-        }
-
-        actionList.add(new SQLDatabasePersistAction("Create Sequence", sequence.getObjectDefinitionText(monitor, options), true)); //$NON-NLS-2$
-
-        if (curCatalog != null && curCatalog != sequence.getCatalog()) {
-            actionList.add(new SQLDatabasePersistAction("Set current schema ", "USE " + DBUtils.getQuotedIdentifier(curCatalog), false)); //$NON-NLS-2$
-        }
+        // The sequence name carries its database (no USE): an edited text without one gets it as the server's text does
+        actionList.add(new SQLDatabasePersistAction("Create Sequence",
+            sequence.qualifySequenceName(sequence.getObjectDefinitionText(monitor, options)), true)); //$NON-NLS-1$
     }
 
     /**

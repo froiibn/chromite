@@ -198,8 +198,9 @@ MariaDB의 패키지(`CREATE PACKAGE` / `CREATE PACKAGE BODY`)는 Oracle 모드(
   연결과 "단일 연결" 연결·내장 DB 드라이버의 창은 연결의 주 세션을 함께 쓴다. Modify·New 창은 개체에서 연 다른 창과 같은 길(`openSourceScript(연결, 개체, …)` →
   `MainFrame.runWhereObjectIs`)로 개체(New는 폴더의 개체)의 DB/스키마에서 열린다: 자기 세션은 그 DB/스키마로 열고, 주 세션을 함께 쓰는 PostgreSQL 창은 그 DB의
   주 세션을 함께 쓴다. 어느 세션의 기본값도 바꾸지 않는다(사용자 결정 2026-11-28). 스크립트는 개체의 DB 인스턴스 주 문맥을 그대로 써서 만든다. 그 문맥의 기본
-  DB/스키마가 개체의 것과 다르면 드라이버 관리자가 개체의 곳으로 갔다 돌아오는 문장을 더한다(SQL Server·MySQL 트리거 `USE` 쌍, Oracle 끝의 `ALTER SESSION SET
-  CURRENT_SCHEMA`). 쿼리 창의 실행은 늘 개체의 곳에서 돌고 그곳에 남아야 하므로 돌아오는 문장을 빼고(`DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`),
+  DB/스키마가 개체의 것과 다르면 드라이버 관리자가 개체의 곳으로 갔다 돌아오는 문장을 더한다(SQL Server `USE` 쌍, Oracle 끝의 `ALTER SESSION SET
+  CURRENT_SCHEMA`). MySQL·MariaDB 트리거는 이름에 DB가 붙어 이런 문장이 없다(결함 554, [table-ddl-read-errors.md](table-ddl-read-errors.md)
+  "MySQL·MariaDB 관리자의 USE 쌍"). 쿼리 창의 실행은 늘 개체의 곳에서 돌고 그곳에 남아야 하므로 돌아오는 문장을 빼고(`DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`),
   ALTER 대상 ▸ 클립보드 글은 둔다(붙여 실행한 세션이 제자리로 돌아옴). 주 세션을 함께 쓰는 SQL Server·MySQL/MariaDB·Oracle 창은 개체의 곳이 공유 세션의 곳과 다르면
   그곳으로 연 자기 세션에서 돈다(`MainFrame.runWhereScriptGoes` → `SqlEditorPanel.setScriptPlace`, 2026-11-30). 그 전에는 공유 창의 글이 돌아오는 문장을 두어 공유 세션을
   옮겼다 돌려놓았고, 가운데 문장이 실패해 스크립트가 멈추면 공유 세션이 개체의 곳에 남았다
@@ -346,3 +347,6 @@ PostgreSQL 17, 시험용 데이터베이스에 사용 안 함·설명이 있는 
 - 2026-12-20 스크립트 글의 문장 뒤 구분자를 `SQLUtils.getStatementEnd`로: 주석으로 끝나는 정의(Schema Compare의 정의 글 등)의 `;`·`$$`가 주석 안에
   들어가지 않음(위 "구분자", 결함 517, `chromite/defect-517-generate-sql-comment-delimiter`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   Modify·ALTER 대상·Schema Compare 스크립트·새 개체 틀의 쿼리 창 글(SQL Server 외 방언).
+- 2026-12-20 MySQL·MariaDB 트리거의 Modify·ALTER 대상 글에 `USE` 쌍이 없음(트리거 이름에 DB가 붙음): 클립보드 글을 다른 DB의 창에 붙여 실행해도 창의
+  세션이 옮겨지지 않음(결함 554, `chromite/defect-554-mysql-sequence-use-time-zone`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB
+  트리거의 Modify·ALTER 대상 ▸ 새 쿼리 창·클립보드 글.

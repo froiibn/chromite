@@ -892,7 +892,7 @@ DB/스키마로 옮겼다(`SourceScripts.bindDefaultContext` → `DBExecUtils.se
 2026-11-30부터는 쿼리 창의 글이면 늘 자기 세션 창의 모양이다(아래 절).
 UI에는 드라이버 판단이 없다: `SourceScripts.generateAlter(…, forQueryWindow)`가 쿼리 창의 글이면 명령 옵션 `DBPScriptObject.OPTION_SKIP_DEFAULTS_RESTORE`를 넣고,
 끝에 돌아가는 문장을 넣는 관리자가 그 옵션을 본다: `SQLServerObjectManager.addDatabaseSwitchAction2`(옵션을 받는 것, 프로시저 관리자가 씀), `SQLServerViewManager`,
-`SQLServerTableTriggerManager`, `MySQLTriggerManager`, `OracleUtils.addSchemaChangeActions`(옵션을 받는 것, Oracle 프로시저·패키지·테이블 트리거 관리자가 씀).
+`SQLServerTableTriggerManager`, `MySQLTriggerManager`(2026-12-20 결함 554부터 쌍이 없어 옵션을 보지 않음), `OracleUtils.addSchemaChangeActions`(옵션을 받는 것, Oracle 프로시저·패키지·테이블 트리거 관리자가 씀).
 트리거 관리자는 명령 옵션이 닿도록 `SQLTriggerManager`에 옵션을 받는 `createOrReplaceTriggerQuery`를 더했다(기본은 옵션 없는 것과 같음, 다른 드라이버의 트리거 관리자는 그대로).
 옵션이 없으면 전과 같은 글이므로 Modify 밖의 쓰임(SWT에서 온 저장 경로, Schema Compare 스크립트, 삭제 문장, Oracle 형식 관리자)은 바뀌지 않는다.
 
@@ -2017,3 +2017,6 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
   떠날 때"의 "묻지 않는 경우"를 고침. 연결의 기본 DB의 주 세션을 함께 쓰는 마지막 쿼리 창도 닫히거나 연결을 바꾸기 전에 그 세션의 열린 트랜잭션을 같은 질문으로
   묻는다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 주 세션을 함께 쓰는 쿼리 창(설정 "함께 씀", "단일 연결", SQLite·H2 등 내장 DB)의 닫기·모든 탭 닫기·
   다른 탭 닫기·별도 창과 오른쪽 칸 닫기·연결 변경의 질문.
+- 2026-12-20 `chromite/defect-554-mysql-sequence-use-time-zone`(결함 554): MySQL·MariaDB 트리거 관리자가 `USE` 쌍을 넣지 않음(트리거 이름에 DB가 붙음).
+  "주 세션을 옮기던 명령" 표의 MariaDB 트리거 줄은 이제 세 모양 모두 고치기 전 글과 같다(`DROP TRIGGER IF EXISTS b.t` / `CREATE … TRIGGER b.t …`). 회귀
+  테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 트리거의 Modify·ALTER 대상 글.

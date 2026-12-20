@@ -78,6 +78,8 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: 읽지 못한 DDL 글을 {@code -- 오류 글} 주석으로 두지 않고 오류만 올림, 정의가 없으면(행 없음) 주석 대신 오류
  *   (결함 535, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 개체의 정의")
  * - 2026-12-20 Chromite: 새로 읽기 옵션이면 DDL 글을 서버에서 다시 읽음(결함 538, 같은 문서 "새로 읽기")
+ * - 2026-12-20 Chromite: 이름에 DB를 붙이는 메서드를 관리자에 엶. 정의 글 변경이 {@code USE} 쌍 대신 이름의 DB로 시퀀스의 DB에 만든다
+ *   (결함 554, 같은 문서 "MySQL·MariaDB 관리자의 USE 쌍")
  */
 public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifiedObject {
 
@@ -370,8 +372,11 @@ public class MySQLSequence implements DBSSequence, MySQLSourceObject, DBPQualifi
 
     /**
      * The statement with the sequence's database before the sequence name, unless the statement names a database already.
+     * The definition-text change of {@code MySQLSequenceManager} runs its text through this too, so that the statement
+     * needs no {@code USE}.
      */
-    private String qualifySequenceName(String statement) {
+    @NotNull
+    public String qualifySequenceName(@NotNull String statement) {
         Matcher matcher = SEQUENCE_NAME.matcher(statement);
         if (!matcher.find() || matcher.group(3) != null) {
             return statement;

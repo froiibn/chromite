@@ -151,8 +151,9 @@ USE chr_204_a / GO / … / CREATE TRIGGER dbo.chr_204_tr ON dbo.chr_204_t … / 
   (`SQLServerTableTriggerManager`), 일반 드라이버의 SQL Server 트리거 지우기(`SQLServerGenericTriggerManager`)가 옵션을 따른다. 뷰 지우기는 이미 따랐다.
 - 옵션이 없는 길은 그대로 돌아간다: Object Explorer의 Delete와 그 미리 보기, 테이블 디자이너는 주 문맥에서 실행하므로 `USE [A]`가 남는다.
 - 같은 원인을 본 다른 길: SQL Server 이름 바꾸기(`sp_rename`, DB를 붙인 시스템 프로시저 이름)와 다른 지우기는 `USE`를 넣지 않는다. MySQL/MariaDB·Oracle의 지우기·이름 바꾸기는
-  DB/스키마를 옮기는 문장을 넣지 않는다(정규화한 이름). 같은 옵션을 보지 않는 만들기·고치기 길은 남아 있다: MySQL 이벤트(`MySQLEventManager.makeEventActions`),
-  MariaDB 시퀀스 고치기(`MySQLSequenceManager.addObjectModifyActions`), Oracle 형식(`OracleDataTypeManager.createOrReplaceProcedureQuery`). 이번 범위(지우기·이름 바꾸기) 밖이라 고치지 않았다.
+  DB/스키마를 옮기는 문장을 넣지 않는다(정규화한 이름). 같은 옵션을 보지 않는 만들기·고치기 길은 남아 있다: Oracle 형식(`OracleDataTypeManager.createOrReplaceProcedureQuery`). 이번 범위(지우기·이름 바꾸기) 밖이라
+  고치지 않았다. MySQL 이벤트(`MySQLEventManager`)와 MariaDB 시퀀스 고치기(`MySQLSequenceManager.addObjectModifyActions`)의 `USE` 쌍은 이름에 DB가 붙어
+  필요 없어 뺐다(결함 550, 결함 554).
 
 확인(2026-12-02, 시험 VM SQL Server 2022, 연결 기본 DB `chr_204_a`, 원본 `chr_204_src.dbo`, 대상 `chr_204_b.dbo`, 앱 사본과 프로세스 안 시험 에이전트):
 
