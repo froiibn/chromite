@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.DBDatabaseException;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.GenericTable;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
@@ -61,6 +62,9 @@ import java.util.Map;
 * - 2026-12-20 Chromite: 열의 기본값 제약 조건(이름, 서버가 지은 이름인지, 설명)을 DDL이 처음 물을 때 테이블마다 한 번 읽어 둠
 *   ({@link #getDefaultConstraint}). 테이블 DDL이 이름을 붙인 기본값 제약 조건의 이름과 설명을 쓴다 (결함 588, 결함 589의 전용 드라이버와 같게,
 *   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
+* - 2026-12-20 Chromite: 통계를 테이블의 DB·스키마·이름으로 읽음(전용 드라이버와 같은 문장, 카탈로그가 없으면 세션의 DB). 그 문장이 테이블을
+*   전용 모델의 {@code SQLServerTable}로 바꾸다 ClassCastException이 나(카탈로그가 없는 연결은 NullPointerException) Table size와 Row Count가
+*   비고 문장이 열린 채 남았다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의 테이블 통계")
 */
 public class SQLServerGenericTable extends GenericTable implements DBPObjectWithLazyDescription, DBPObjectStatistics {
 
@@ -272,13 +276,18 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
             tableSize = 0;
             return;
         }
+        // SQL Server finds the table by its database, schema and table names (no catalog: the session's database); the
+        // owner's uid is for the Sybase statement, and a schema read through JDBC metadata has none
+        GenericSchema schema = getSchema();
+        long schemaId = schema instanceof SQLServerGenericSchema serverSchema ? serverSchema.getSchemaId() : 0;
         try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Load table statistics")) {
             try (JDBCPreparedStatement dbStat = SQLServerUtils.prepareTableStatisticLoadStatement(
                 session,
                 getDataSource(),
                 getCatalog(),
-                ((SQLServerGenericSchema) getSchema()).getSchemaId(),
-                this,
+                schema.getName(),
+                schemaId,
+                getName(),
                 isSqlServer())) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {

@@ -1380,6 +1380,49 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   - 개체 탐색기에서 DB 노드를 새로 고친(F5) 뒤 스키마 노드가 캐시의 새 객체를 들고 열린 문서가 다시 붙었다. 일반 PostgreSQL 연결의 DB·Tables 폴더
     펼치기와 새로 고침도 같은 목록을 보였다.
 
+## 일반 SQL Server 모델의 테이블 통계 (2026-12-20, 결함 620)
+
+결함 617에서 찾은 것(`chromite/defect-620-generic-mssql-table-stats`). 시험 환경은 결함 615와 같다: SQL Server 2022, jTDS 항목을 흉내 낸 예전 MS
+드라이버 항목(jTDS 항목의 매개변수 `query-get-active-db`, `query-set-active-db`), 연결의 기본 DB는 `master`, 테이블은 다른 DB(`chr_620`)에 두었다:
+힙(비클러스터형 기본 키, LOB 열), 클러스터형 테이블(비클러스터형 인덱스와 필터 인덱스), 필터 인덱스 없는 클러스터형 테이블, 크기가 다른 네
+파티션으로 나눈 클러스터형 테이블, 빈 테이블, 다른 스키마(`dbo`)의 같은 이름 테이블. 같은 항목에 드라이버 매개변수 `omit-catalog`를 켠 "카탈로그
+없는 연결"(기본 DB `chr_620`)과 전용 드라이버(SQL Server 공급자) 연결도 같은 테이블로 확인했다.
+
+- 고치기 전에 본 것:
+  - 일반 공급자 연결의 Object Details(Properties)에서 Table size와 Row Count가 비었다. 앱 기록에 속성마다 ClassCastException
+    (`SQLServerGenericTable`을 `SQLServerTable`로)이 남고, 연결을 끊으면 통계 문장마다 "is not closed" 경고가 남았다(열 번 읽어 열 개).
+  - 카탈로그 없는 연결에서는 같은 두 값이 NullPointerException으로 비었다.
+  - 전용 드라이버도 값이 틀렸다: 필터 인덱스가 있는 테이블은 행 수 1250(필터 인덱스의 행)·크기 72 KB, 파티션된 테이블은 행 수 701(한
+    파티션)·크기 328 KB였다(실제 5000행 3672 KB, 3700행 1504 KB). 스키마 단위로 읽으면 파티션된 테이블이 1000행이었다. 힙과 필터 인덱스 없는
+    클러스터형 테이블은 맞았다.
+- 원인:
+  - 두 모델이 쓰는 통계 문장(`SQLServerUtils.prepareTableStatisticLoadStatement`)이 한 테이블을 읽을 때 테이블을 전용 모델의 `SQLServerTable`로
+    바꿔 개체 id를 넣었다. 일반 모델의 테이블은 그 형식이 아니고 개체 id도 없다. 예외가 문장을 돌려주기 전에 나서, 호출한 쪽의 try-with-resources가
+    닫을 문장이 없었다. 카탈로그가 없으면 시스템 테이블 이름을 만들며 카탈로그 이름을 읽었다.
+  - 문장이 `GROUP BY t.name, p.rows`로 모든 인덱스의 파티션을 행 수마다 나눠, 파티션된 테이블과 필터 인덱스가 있는 테이블은 한 테이블에 여러 행이
+    나왔다. 한 테이블을 읽으면 첫 행, 스키마를 읽으면 마지막 행이 남았다.
+- 고친 것(ext.mssql):
+  - 문장이 두 테이블 형식이 모두 가진 것으로 찾는다: 테이블의 DB(시스템 테이블 이름, 카탈로그가 없으면 세션의 DB), 스키마 이름, 테이블 이름. 일반
+    모델은 JDBC 메타데이터로 읽은 스키마에 스키마 id가 없고(0), 테이블에 개체 id가 없다. Sybase 문장은 전처럼 소유자 uid와 이름으로 읽는다(문장은
+    그대로, 메타 모델의 `isSqlServer`로 가른다).
+  - SQL Server 문장은 테이블마다 한 행이다: 행 수는 힙·클러스터형 인덱스(인덱스 0·1)의 모든 파티션 행의 합, 크기는 모든 인덱스·파티션·할당 단위
+    (행 안, 행 넘침, LOB)의 페이지 합(`sp_spaceused`의 reserved·used와 같다). 할당 단위를 파티션마다 먼저 더한 뒤 붙여 파티션의 행을 한 번만 센다.
+    전용 드라이버도 같은 문장을 쓴다(SQL을 두 벌 두지 않는다). 그래서 전용 드라이버의 파티션된 테이블·필터 인덱스가 있는 테이블의 값도 테이블
+    전체 값으로 바뀐다. 다른 테이블의 값은 그대로다.
+  - 매개변수를 넣다 실패하면 문장을 닫고 예외를 던진다.
+  - `SQLServerGeneric*` 클래스가 부르는 다른 `SQLServerUtils` 메서드(설명 문장, `CREATE`를 `ALTER`로, 시스템 스키마 이름, 정의 읽기 들)에는 같은
+    형 변환이 없다.
+- 확인(앱 안 시험 코드가 Object Details의 Properties 탭을 읽음, 다른 연결의 sqlcmd로 본 `sp_spaceused`와 `sys.dm_db_partition_stats`):
+  - 일반 공급자 연결: 힙 3500행 5.1M(5332992 바이트 = 5208 KB), 클러스터형 5000행 3672 KB, 필터 인덱스 없는 클러스터형 2500행 1360 KB, 파티션된
+    테이블 3700행 1504 KB, 빈 테이블 0, `dbo.t_heap` 3행 72 KB. 모두 `sp_spaceused`의 rows·reserved와 같다. 스키마 단위로 읽은 값도 같다.
+  - 전용 드라이버: 힙·필터 인덱스 없는 클러스터형·빈 테이블·`dbo.t_heap`의 Total row count·Total bytes·Used bytes는 고치기 전과 같다. 필터 인덱스가
+    있는 테이블과 파티션된 테이블은 위의 틀린 값에서 5000행 3672 KB(used 3400 KB), 3700행 1504 KB(used 1040 KB)로 바뀌어 `sys.dm_db_partition_stats`와
+    같다.
+  - 카탈로그 없는 연결: 같은 값(힙 3500행 5.1M, 파티션된 테이블 3700행 1.5M, `dbo.t_heap` 3행 72K).
+  - 테이블을 새로 고친 뒤, 다시 연결한 뒤에도 같은 값. 앱 기록에 ClassCastException·NullPointerException이 없고, 연결을 끊어도 "is not closed"
+    경고가 없다.
+  - Sybase 항목은 Sybase 서버가 없어 실행하지 못했다(문장은 그대로).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1446,6 +1489,10 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
 - 일반 SQL Server 모델의 메타데이터 연결에서 문장으로 도는 읽기 가운데 세션의 DB에 기대는 것(jTDS 항목의 매개변수를 Microsoft 드라이버에 둔 연결의
   `select db_name()`)은 드라이버가 메타데이터 호출 안에서 DB를 바꾼 사이에 끼면 개체의 DB를 읽을 수 있다. 드라이버의 메타데이터 호출과
   `getCatalog`만 잠근다(결함 615).
+- 일반 공급자 Sybase 항목의 한 테이블 통계 문장은 `AND 'name'=?`로 글자 `'name'`을 테이블 이름과 견주어 행이 없을 것이다(코드로만 봄, Sybase
+  서버가 없어 확인하지 못했다, 결함 620). 일반 SQL Server 모델의 Pages 속성은 Sybase만 채워 SQL Server에서는 늘 0이다. 두 SQL Server 모델의 테이블
+  크기에는 XML·전체 텍스트 인덱스가 쓰는 내부 테이블이 들지 않는다(`sp_spaceused`는 넣는다). 일반 모델의 스키마 단위 통계는 카탈로그 없는
+  연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다).
 
 ## 변경 이력
 
@@ -1566,3 +1613,10 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   남아 탐색기 노드가 캐시에 없는 스키마 객체를 가리켰다. "남긴 것"의 그 항목을 지우고 프로시저 매개변수 목록과 쿼리 관리자 경고를 더함. 회귀
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 연결(SQL Server·Sybase·PostgreSQL (Old)·ClickHouse·DuckDB 들 카탈로그를 쓰는 모든
   일반 모델)의 탐색기 펼치기와 새로 고침, Object Details·테이블 디자이너·ER 다이어그램의 다시 연결 뒤 다시 찾기, 이름으로 개체 찾기
+- 2026-12-20 "일반 SQL Server 모델의 테이블 통계"(결함 620, `chromite/defect-620-generic-mssql-table-stats`): 두 SQL Server 모델이 같은 통계 문장을
+  테이블의 DB·스키마 이름·테이블 이름으로 쓰고(카탈로그가 없으면 세션의 DB), 그 문장이 테이블마다 한 행(힙·클러스터형 인덱스의 모든 파티션 행,
+  모든 페이지)을 돌려주며, 매개변수를 넣다 실패하면 문장을 닫음. 일반 공급자 연결의 Table size·Row Count가 ClassCastException(카탈로그 없는 연결은
+  NullPointerException)으로 비고 문장이 열린 채 남던 것, 두 모델에서 파티션된 테이블·필터 인덱스가 있는 테이블의 값이 한 파티션·인덱스의 값이던
+  것. "남긴 것"에 Sybase 한 테이블 문장, Pages, 내부 테이블, 카탈로그 없는 스키마 통계를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  두 SQL Server 모델의 테이블 Properties의 통계(Row Count, Table size, Total bytes, Used bytes), 전용 드라이버 Object Details의 테이블 목록에 보이는
+  통계 열, 스키마 단위 통계(`collectObjectStatistics`, Swing에서 부르는 곳은 없음), 일반 공급자 Sybase 항목의 통계

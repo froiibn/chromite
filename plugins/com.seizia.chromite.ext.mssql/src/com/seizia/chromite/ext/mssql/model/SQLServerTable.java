@@ -54,6 +54,9 @@ import java.util.Map;
  *   파티션된 테이블의 DDL에 {@code ON}이 없어 파티션되지 않은 테이블이 만들어졌다 (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
  * - 2026-12-20 Chromite: 큰 값이 놓인 곳({@link #getLobDataSpace}, {@code TEXTIMAGE_ON})을 읽음. 스키마 비교가 이 테이블처럼 만드는 새 테이블이
  *   그곳에 큰 값을 둔다 (결함 614, docs/chromite/mssql-schema-ddl.md "파티션")
+ * - 2026-12-20 Chromite: 통계를 스키마·테이블 이름으로 읽음(일반 SQL Server 모델과 같은 문장). 문장이 테이블마다 한 행을 돌려주어 파티션된
+ *   테이블과 필터 인덱스가 있는 테이블의 행 수·크기가 한 파티션·인덱스의 값이 아니라 테이블 전체다 (결함 620, docs/chromite/model-fixes.md
+ *   "일반 SQL Server 모델의 테이블 통계")
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
@@ -339,8 +342,9 @@ public class SQLServerTable extends SQLServerTableBase
                 session,
                 getDataSource(),
                 getDatabase(),
+                getSchema().getName(),
                 getSchema().getObjectId(),
-                this,
+                getName(),
                 true)) {
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.next()) {
