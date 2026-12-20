@@ -286,7 +286,8 @@ would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 
   - `addEntry`가 세 보기를 만들다 예외가 나면 그 문장을 계획기가 실패한 문장과 같이 보인다(위 "계획을 만들지 못한 문장": 계획 없는 `Entry`와
     `ErrorText.describe` 글, 트리 문장 줄 끝, 그래픽 `No plan: 오류`, 원본 같은 글, 상세 표 Error 행, 머리 글 "1 without a plan"). 앞에 보인 계획은 그대로다.
     예외의 스택은 디버그 로그에 남는다. 예상 계획, 실제 계획, 불러온 계획 파일이 모두 `addEntry`를 지나므로 같다.
-  - 노드 목록의 null은 노드가 없는 것으로 보고 건너뛴다(`getRootNodes`, `getChildNodes`, 그래픽 보기도 같은 목록). 모델은 `getNested()`가 null일 수
+  - 노드 목록의 null은 노드가 없는 것으로 보고 건너뛴다. 세 보기가 모델의 `DBCPlanUtils`(`getRootNodes`, `getChildNodes`)로 같은 목록을 읽는다.
+    계획 파일 쓰기와 Agent 실행 계획도 같은 것을 쓴다(결함 646·647). 모델은 `getNested()`가 null일 수
     있다고만 하고 목록 안의 null은 막지 않는다. null 하나가 나머지 계획을 가리지 않게 했다. 뿌리가 모두 null이면 노드 없는 계획과 같이 문장 줄만 보인다.
   - 고른 노드의 상세 값을 읽다 예외가 나면 읽은 값 다음에 Error 행(줄을 바꾸는 행)이 보인다.
   - `clear`가 속성 열을 비울 때 표에도 알린다.
@@ -841,3 +842,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
 - 2026-12-21 "보이지 못하는 계획"의 계획 파일 저장: 모델의 직렬화가 null 자식·뿌리를 건너뛰어 그 계획이 저장되고, 읽지 못하는 노드는
   "The execution plan has a node that can't be read" 오류 창(결함 646, [model-fixes.md](model-fixes.md) "계획 파일 쓰기와 Agent 실행 계획의 null 노드",
   문서만, 코드는 model).
+- 2026-12-21 "보이지 못하는 계획": 세 보기의 노드 목록을 모델의 `DBCPlanUtils`로 읽고 `ExecutionPlanView`의 같은 사본을 지움(결함 647,
+  `chromite/defect-647-plan-view-shared-helper`). 보이는 것은 같다(null 자식·null 뿌리·세 문장 가짜 계획, PostgreSQL 17 카탈로그 질의 예상 계획).
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 쿼리 창 계획 탭의 세 보기(예상·실제·불러온 계획)

@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.exec.plan.DBCPlan;
 import com.seizia.chromite.model.exec.plan.DBCPlanSourceFormat;
+import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.model.exec.plan.DBCQueryPlannerSerializable;
 import com.seizia.chromite.model.impl.local.CachedResultSet;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -84,6 +85,8 @@ import java.util.Locale;
  * - 2026-12-15 예상 계획을 계획 파일(.dbplan)로도 저장: 원문 파일은 계획 불러오기가 읽지 못한다
  *   (앱 변경 410, P24, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
  * - 2026-12-21 계획 파일은 다 쓴 뒤에 파일로: 계획기가 계획을 쓰다 실패하면 빈 파일이 남았다(결함 645,
+ *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 문장 수의 뿌리 노드 목록은 모델의 {@link DBCPlanUtils}로: 계획 보기의 같은 사본을 지움(결함 647,
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  */
 final class PlanRawView {
@@ -173,7 +176,7 @@ final class PlanRawView {
         List<Source> sources = new ArrayList<>();
         int number = 1;
         for (ExecutionPlanView.Entry entry : entries) {
-            int statements = entry.plan() == null ? 1 : Math.max(1, ExecutionPlanView.getRootNodes(entry.plan()).size());
+            int statements = entry.plan() == null ? 1 : Math.max(1, DBCPlanUtils.getRootNodes(entry.plan(), ExecutionPlanView.NODE_OPTIONS).size());
             String label = statements == 1 ? NLS.bind(PlanMessages.plan_raw_query, number)
                 : NLS.bind(PlanMessages.plan_raw_queries, number, number + statements - 1);
             number += statements;
