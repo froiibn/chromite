@@ -87,6 +87,10 @@ import java.util.stream.Stream;
  * - 2026-12-20 Chromite: {@link #generateTableListDDL} writes each view after the views of the list it reads, as the view's
  *   manager names a view's dependents ({@link DBEObjectWithDependencies}); the views came in the given order and a view
  *   written before the view it reads made the script fail (defect 531, docs/chromite/table-list-ddl.md).
+ * - 2026-12-20 Chromite: {@link #generateTableListDDL} writes no object name line before a view when the dialect says the server
+ *   keeps the comments before CREATE as the view's source ({@link SQLDialect#isCommentBeforeCreateStored}: SQL Server, the
+ *   Altibase family). Running the script stored the line in the view; copies stored by earlier builds are still left out
+ *   (task 586, docs/chromite/swing-explorer-object-actions.md "DDL 글의 객체 이름 줄").
  */
 public final class DBStructUtils {
 
@@ -302,8 +306,12 @@ public final class DBStructUtils {
         for (T table : viewList) {
             String objectNameComment = getObjectNameComment(table, ModelMessages.struct_utils_object_ddl_source);
             String tableDDL = DBStructUtils.getTableDDL(monitor, table, getDefinitionOptions(table, options, attachedObjectsLater), addComments);
-            sql.append(objectNameComment);
-            addDDLLine(sql, withoutObjectNameComment(tableDDL, objectNameComment), SQLUtils.getDialectFromObject(table));
+            SQLDialect dialect = SQLUtils.getDialectFromObject(table);
+            // A server that keeps the comments before CREATE would store the line in the view's source when the script runs
+            if (!dialect.isCommentBeforeCreateStored()) {
+                sql.append(objectNameComment);
+            }
+            addDDLLine(sql, withoutObjectNameComment(tableDDL, objectNameComment), dialect);
         }
         // Attached objects: once every table and view they may name exists, in the order of their tables and views
         if (!attachedObjectsLater.isEmpty()) {
@@ -424,10 +432,12 @@ public final class DBStructUtils {
 
     /**
      * The definition without the copies of the object name line ({@link #getObjectNameComment}) at its start, so that the
-     * script shows the line once. Servers that keep the comments sent before CREATE as the object's source (SQL Server
-     * views, the Altibase family) store the line when a script with it is run, once more after every run. Lines are
-     * compared stripped: the line ends with the platform's line separator, a stored definition with the line ends its
-     * client sent. Only lines at the start count: the same text further down is the user's.
+     * script shows the line at most once. Servers that keep the comments sent before CREATE as the object's source
+     * ({@link SQLDialect#isCommentBeforeCreateStored}) get no such line from the script any more, but sources run from
+     * the scripts of earlier builds hold one copy or more; there the line is not shown at all. Lines are compared
+     * stripped: the line ends with the platform's line separator, a stored definition with the line ends its client sent.
+     * Only lines at the start that are the name line exactly count: the same text further down, and every other comment
+     * line, are the user's.
      */
     @NotNull
     private static String withoutObjectNameComment(@NotNull String definition, @NotNull String objectNameComment) {

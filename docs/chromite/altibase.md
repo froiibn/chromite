@@ -1624,6 +1624,10 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   7.3의 `GET_DDL` 글도 서버가 둔 앞 주석을 돌려주어 DDL 보기에서 실행할 때마다 한 줄씩 늘었고(1 → 4), 이 필터는 그 길을 지나지 않아 공용 고침이 막는다.
   이 필터의 이름 줄 항목은 지우지 않았다: 카탈로그 원본 길에서 Modify·속성의 글은 DDL 보기 생성기를 지나지 않고, 전 빌드로 실행한 원본은
   `이름 줄, 빈 줄, 경고 줄, CREATE …` 순이라 이름 줄을 알아봐야 그 뒤의 경고 줄·패키지 머리 줄에 닿는다. DDL 보기 길에서 두 곳이 같은 줄을 빼도 결과는 같다.
+- **이름 줄을 쓰지 않음(2026-12-20, 작업 586):** `AltibaseSQLDialect.isCommentBeforeCreateStored`가 `true`라 여러 개체 DDL(DDL 보기, Generate SQL ▸ DDL,
+  Agent DDL 도구)이 뷰·구체화된 뷰 앞에 이름 줄을 더 쓰지 않는다. 그 글을 실행해도 원본에 이름 줄이 들어가지 않는다. 이 필터의 이름 줄 항목은 전 빌드의 글로
+  저장된 원본을 위해 남긴다([swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버"). 패키지 DDL 보기 글의
+  머리·본문 줄(`-- Package specification`, `-- Package body`)은 그대로 쓴다(이 필터가 저장된 사본을 뺌). 시험 VM에 Altibase가 없어 코드로만 확인했다.
 
 ### 남은 것 (보고만)
 
@@ -1894,3 +1898,5 @@ ShardSphere 일반 서버(5.1.9)에서 재현했다(시험 개체 `CHR_VDW_*`만
   (결함 519, `chromite/defect-519-driver-ddl-delimiter`, [table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). `END; -- 메모`로 끝나는 머리는 `;`를 주석 안에
   받았고, `END` 다음 줄이 주석인 머리는 `;`가 없어 본문과 한 문장이 되었다. 시험 서버가 없어 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: Altibase 계열(Altibase, ShardSphere)의 패키지·테이블·인덱스 DDL 보기, Generate SQL ▸ DDL, 스키마 DDL.
+- 2026-12-20 여러 개체 DDL이 이 계열의 뷰 앞에 객체 이름 줄을 쓰지 않음(`AltibaseSQLDialect.isCommentBeforeCreateStored`, 작업 586), 위 "뷰 DDL의 경고 줄".
+  시험 서버가 없어 코드로만 확인했다. 회귀 테스트는 실행하지 않았다.

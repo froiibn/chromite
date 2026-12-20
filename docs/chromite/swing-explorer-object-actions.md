@@ -727,7 +727,8 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 
 ### 고친 것
 
-`DBStructUtils.generateTableListDDL`이 뷰마다 이름 줄을 한 번 쓰고, 정의 맨 앞의 이름 줄 사본을 모두 뺀다(`withoutObjectNameComment`). 줄은 앞뒤 공백·`\r`을
+`DBStructUtils.generateTableListDDL`이 뷰마다 이름 줄을 한 번 쓰고(`CREATE` 앞 주석을 원본으로 두는 서버에는 쓰지 않음, 아래 "이름 줄을 쓰지 않는 서버"),
+정의 맨 앞의 이름 줄 사본을 모두 뺀다(`withoutObjectNameComment`). 줄은 앞뒤 공백·`\r`을
 떼고 비교하고, 그 사이의 빈 줄은 건너뛴다. 맨 앞이 아닌 곳의 같은 글과 사용자 주석(`-- my own note`)은 그대로 둔다. 정의에 이름 줄이 없으면 글은 전과 같다.
 
 - **보내는 쪽에서 빼지 않은 이유:** 쿼리 창은 모든 방언에서 문장 앞 주석을 함께 보낸다(사용자 주석도 정의에 남아야 함). 앱이 쓰는 줄은 앱이 보일 때 알아본다.
@@ -736,7 +737,8 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - **Altibase 계열의 `AltibaseMetaModel.withoutGeneratedHeader`는 그대로 둔다:** 카탈로그 원본 길(ShardSphere)에서 Modify·속성의 글(DDL 보기 생성기를 지나지 않음)도
   거르고, 전 빌드의 경고 줄·패키지 머리 줄이 이름 줄 뒤에 있는 원본에서 이름 줄을 지나야 그 줄들에 닿는다([altibase.md](altibase.md) "뷰 DDL의 경고 줄").
   DDL 보기 길에서는 둘 다 같은 줄을 빼지만 결과는 같다(이미 빠진 글에서 공용 코드는 아무것도 빼지 않음).
-- **남은 것:** SQL Server·Altibase 7.3 뷰의 Modify 글은 서버 정의 그대로라 이미 저장된 이름 줄 사본을 보인다(Modify 글은 이름 줄을 더하지 않으므로 더 늘지 않음).
+- **남은 것:** SQL Server·Altibase 계열 뷰의 Modify 글은 서버 정의 그대로라 전 빌드의 글로 저장된 이름 줄 사본을 보인다(Modify 글은 이름 줄을 더하지 않으므로
+  더 늘지 않음, 아래 "이름 줄을 쓰지 않는 서버").
   앱 언어를 바꾸면(`소스` ↔ `Source`) 전 언어로 저장된 줄은 사용자 주석으로 보인다.
 
 ### 확인
@@ -755,6 +757,51 @@ SQL Server 프로시저·함수·트리거의 DDL 글에는 이름 줄이 없다
 - 실행한 적 없는 개체의 DDL 보기 글은 전과 후가 바이트까지 같다: SQL Server·PostgreSQL·Oracle 1521·MariaDB의 테이블 `chr_t`와 뷰 `chr_v0`, 8개 모두(SHA-256 일치).
 - CREATE 대상 창도 이름 줄 한 줄. Modify 글은 서버 정의 그대로(`USE` 배치 뒤 이름 줄 한 벌)다. SQL Server 프로시저의 DDL 글에는 전후 모두 이름 줄이 없다.
 - 확인하지 않은 것: ShardSphere(카탈로그 원본 길, 코드로 판단), MySQL 8.4(MariaDB와 같은 `SHOW CREATE VIEW` 길), 다른 언어로 저장된 이름 줄.
+
+### 이름 줄을 쓰지 않는 서버 (2026-12-20, 작업 586)
+
+사용자 결정(2026-12-20, "빼기로 한다"): `CREATE` 앞 주석까지 개체 원본으로 두는 서버에서는 뷰 앞의 이름 줄을 쓰지 않는다. 한 번만 보이게 한 뒤에도
+(위) 그 글을 실행하면 서버가 이름 줄 한 벌을 뷰 정의에 두었다(아래 "확인"의 전).
+
+| 위치 | 내용 |
+|---|---|
+| `SQLDialect.isCommentBeforeCreateStored` (model) | 서버가 `CREATE` 앞 주석을 개체 원본에 두는지. 기본 `false` |
+| `SQLServerDialectMssql` (ext.mssql) | `true`: SQL Server(같은 방언을 쓰는 Azure SQL·Babelfish·Fabric 연결 포함, 일반 공급자의 SQL Server 모델 포함) |
+| `SQLServerDialectSybase` (ext.mssql) | `false`로 둠: Sybase는 확인하지 않았다. 전과 같은 글 |
+| `AltibaseSQLDialect` (ext.altibase) | `true`: Altibase와 같은 방언을 쓰는 ShardSphere |
+| `DBStructUtils.generateTableListDDL` (model) | 방언이 `true`면 뷰 앞에 이름 줄을 쓰지 않는다. 정의 맨 앞의 사본은 전처럼 모든 방언에서 뺀다(`withoutObjectNameComment`) |
+
+- **방언의 성질로 나눈다.** 모델에는 방언 이름 검사가 없다. 다른 DB(PostgreSQL, MariaDB, MySQL, Oracle 등)의 글은 바이트까지 전과 같다.
+- **전 빌드의 사본도 보이지 않는다.** 이 서버들에서는 이름 줄을 쓰지 않고 정의 맨 앞의 사본을 빼므로, 전 빌드의 글로 만든 뷰도 DDL 보기에 이름 줄이 없다.
+  빼는 것은 맨 앞의, 이름 줄과 글자까지 같은 줄뿐이다. 사용자 주석(`-- my own note`)과 맨 앞이 아닌 곳의 같은 글은 남는다.
+- **이 길을 지나는 명령:** DDL 탭, View DDL, Script as ▸ CREATE, Generate SQL ▸ DDL(개체 하나, 여러 개체), SQL Server 스키마 DDL(뷰를 이 길로 하나씩 씀,
+  [mssql-schema-ddl.md](mssql-schema-ddl.md) "순서"), Agent의 DDL 도구(`MetadataTools`, 같은 생성기).
+- **다른 이름 줄은 그대로.** 테이블의 이름 줄(`… definition`, 순환 참조의 `… foreign keys`)은 두 서버 모두 테이블 글을 저장하지 않아 둔다. 딸린 개체의
+  이름 줄은 PostgreSQL만 쓴다. 프로시저·함수·트리거·시퀀스·시노님의 글과 Schema Compare 스크립트에는 전부터 이름 줄이 없다.
+- **Modify와 Schema Compare는 서버 정의 그대로.** Modify(ALTER) 글은 저장하면 정의가 그 글로 바뀌므로, 보이지 않게 빼면 사용자가 보지 못한 채 서버
+  정의가 바뀐다. 그래서 전 빌드가 저장한 사본을 그대로 보인다. Schema Compare도 개체의 정의(`getObjectDefinitionText`)를 그대로 비교하고 옮긴다.
+- Altibase 계열의 `AltibaseMetaModel.withoutGeneratedHeader`는 그대로다(전 빌드가 남긴 이름 줄·경고 줄·패키지 머리 줄, [altibase.md](altibase.md) "뷰 DDL의 경고 줄").
+
+#### 확인 (작업 586)
+
+2026-12-20, SQL Server 2022, 앱 언어 영어. "전" = `origin/command` eb447b8326 빌드, "후" = 이 브랜치 빌드, 같은 작업 공간. 시험 DB `chr_586`(스키마 `chr_586s`:
+테이블 `t1`, 뷰 `v1`, `v2`(v1을 읽음), `v_user`(사용자 주석 한 줄), `v_old`(이름 줄 두 벌과 사용자 주석이 저장된 정의), 함수·프로시저·트리거)와 빈 대상 DB
+`chr_586b`. 글은 앱의 명령으로 쿼리 창에 열고, DB 이름만 `chr_586b`로 바꿔 그 창에서 실행했다. 줄 수는 다른 연결(sqlcmd)로 읽은 `sys.sql_modules`.
+
+| 실행 | 전: 뷰 정의의 이름 줄 | 후 |
+|---|---|---|
+| 스키마 DDL(Generate SQL ▸ DDL, F5) | `v1`·`v2`·`v_user`·`v_old` 모두 1 | 모두 0 |
+| 여러 개체 Generate SQL ▸ DDL(`t1`과 뷰 넷, 개체마다 고른 글을 F5) | 모두 1 | 모두 0 |
+| 함수·프로시저·트리거(스키마 DDL) | 0 | 0 |
+
+- 사용자 주석은 남는다: `v_user`는 `-- my own note`, `v_old`는 `-- my note after`로 시작한다(전후 같음).
+- 후 빌드의 DDL 탭: 전 빌드의 글로 만든 `chr_586b`의 뷰(이름 줄 한 벌 저장)와 `v_old`(두 벌)에 이름 줄이 없고 사용자 주석은 있다. Modify 글은 저장된 한 벌을 그대로 보인다.
+- 전과 후의 SQL Server 글(스키마 DDL, 여러 개체, 뷰 DDL 탭 셋, Agent DDL 도구)은 뷰 앞의 이름 줄과 그 뒤 빈 줄만 다르다.
+- 전과 후가 바이트까지 같다(SHA-256): PostgreSQL 17의 뷰 DDL 탭·Agent DDL 도구 글, 여러 개체 Generate SQL, 스키마 DDL(기본, Full DDL), MariaDB 11의 뷰 DDL 탭·
+  Agent DDL 도구 글·여러 개체 Generate SQL.
+- 여러 개체 글은 개체 사이에 `GO`가 없어 SQL Server에서 글 전체를 F5로 실행하면 111로 실패한다(전부터 있는 한계, [mssql-schema-ddl.md](mssql-schema-ddl.md)).
+  Ctrl+Enter(커서의 문장)는 빈 줄 앞의 이름 줄을 보내지 않아 전에도 저장되지 않았다.
+- 확인하지 않은 것: Altibase 계열(시험 VM에 Altibase 컨테이너가 없음, 코드로 판단: 방언이 `true`라 같은 길), Sybase·Babelfish·Fabric(서버 없음).
 
 ## SQL 생성 ▸ CALL의 SQL Server 글 (2026-12-02, 앱 변경 #215)
 
@@ -1461,3 +1508,6 @@ PostgreSQL 15 이상·SQL Server·Oracle·DB2·H2·HSQLDB·Firebird·Altibase·S
   (영향받을 수 있는 기능: 삭제·이름 바꾸기 확인과 오류, Object Details 탭 설명, View DDL, Execute Procedure, 프로시저 디버거, Modify·Go to Source 오류, Find Objects 전체 이름).
 - 2026-12-19 MERGE가 없는 DB(MySQL·MariaDB·SQLite, TiDB 등 그 방언을 쓰는 드라이버)의 탐색기 "SQL 생성"에서 MERGE를 뺌: 방언 확장 속성 `mergeStatement=false`와 `tableMerge`의
   조건, 부모 방언 속성 물려받기(`chromite/defect-498-merge-menu`, 결함 498, 위 "MERGE가 없는 DB의 MERGE 메뉴"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 SQL Server·Altibase 계열에서 뷰 앞의 객체 이름 줄을 쓰지 않음(`SQLDialect.isCommentBeforeCreateStored`, 작업 586,
+  `chromite/task-586-no-view-name-comment`), 위 "이름 줄을 쓰지 않는 서버". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·Altibase·
+  ShardSphere 뷰의 DDL 탭·View DDL·Script as ▸ CREATE·Generate SQL ▸ DDL, SQL Server 스키마 DDL, Agent DDL 도구.

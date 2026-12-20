@@ -95,6 +95,8 @@ import java.util.stream.Stream;
  *   머리를 열고({@code NESTED_BLOCK_HEADER}) 외부 서브프로그램의 {@code AS LANGUAGE}는 그 머리만 닫는다. 전에는 문장 머리에서 연 블록이
  *   {@code BEGIN}/{@code END}의 짝을 세어, 초기화 부분({@code BEGIN … END;}, 자기 {@code END}가 없음)이 있는 본문이 뒤 문장을 모두 삼켰다
  *   (Oracle 방언과 같은 원인, docs/chromite/swing-query-commands.md "Oracle 스크립트 나누기 3")
+ * - 2026-12-20 Chromite: {@link #isCommentBeforeCreateStored}를 켬. 서버가 {@code CREATE} 앞 주석까지 원본으로 두므로, 여러 개체 DDL이 뷰 앞에
+ *   객체 이름 줄을 쓰지 않는다(작업 586, docs/chromite/altibase.md "뷰 DDL의 경고 줄")
  */
 public class AltibaseSQLDialect extends JDBCSQLDialect
             implements SQLDialectDDLExtension, SQLDialectSchemaController {
@@ -740,6 +742,15 @@ public class AltibaseSQLDialect extends JDBCSQLDialect
      */
     @Override
     public boolean isDelimiterAfterBlock() {
+        return true;
+    }
+
+    /**
+     * The server keeps the text it was sent as the unit's source (views, materialized views, routines, packages, triggers),
+     * comments before {@code CREATE} included.
+     */
+    @Override
+    public boolean isCommentBeforeCreateStored() {
         return true;
     }
     
