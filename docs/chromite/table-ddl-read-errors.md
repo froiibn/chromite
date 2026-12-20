@@ -10,9 +10,10 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
-MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
+MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰, SQL Server 테이블 형식처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
 자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 원본이 정말 없는 개체는 카탈로그로 가려 그 답을 둔다.
 이 정의들은 DDL 생성기와 Modify가 새로 읽기를 청하면 서버에서 다시 읽어, 다른 연결이 바꾸거나 지운 개체의 처음 읽은 정의가 남지 않는다.
+Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거도 같다.
 MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB 이름을 붙여 쓴다. 어느 DB의 쿼리 창에서 실행해도 같은 개체를 가리킨다.
 
 ## 구조
@@ -33,10 +34,12 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
 | `ext.mssql` | `SQLServerIndexManager.addObjectCreateActions` | SQL Server 인덱스 문은 이 관리자가 스스로 쓴다(DB에서 읽은 인덱스는 서버의 정의 글, 정의 글이 없으면 모델로). DB에서 읽은 인덱스의 정의 글을 읽지 못하거나, 모델로 쓸 때 키 열이 없거나 열 캐시에 없는 열이 있으면 `SQLIndexManager`와 같은 꼴의 주석(`-- Index 이름: 이유`)을 쓴다. 이유는 서버 오류면 `SQL Error [번호] [SQLSTATE]: 글`, 열이 없으면 `no columns to write (columns not read yet; refresh the table)`. 인덱스 바꾸기(지우고 다시 만듦)는 같은 경우 지우기 전에 오류로 멈춘다 |
 | `ext.mssql` | `SQLServerSchema.UniqueConstraintCache`, `ForeignKeyCache` | 키의 인덱스, 외래 키가 참조하는 스키마·테이블·키의 인덱스를 찾지 못해도 키·외래 키를 빼지 않는다. 키는 인덱스(열) 없이, 외래 키는 참조 키와 열 없이 두어 DDL이 `ColumnsReadException`으로 멈춘다 |
 | `ext.mssql` | `SQLServerTableColumnManager.IdentityModifier`, `SQLServerExternalTableManager.appendTableModifiers` | IDENTITY의 시작값·증가값, 외부 테이블의 `WITH (…)`을 읽지 못하면 `ColumnsReadException.carry`로 선언을 멈춘다(`Can't read the identity of 열 in 테이블`, `Can't read the external table options of 테이블 in 스키마`) |
-| `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하면 오류를 올린다(DDL 보기·Generate SQL ▸ DDL의 오류 창) |
+| `ext.mssql` | `SQLServerDataType.getObjectDefinitionText` | 테이블 형식의 정의를 읽지 못하거나 그 개체를 스키마의 개체 목록에서 찾지 못하면 오류를 올린다(DDL 탭의 오류 글, DDL 보기·Generate SQL ▸ DDL의 오류 창). 아래 "SQL Server 테이블 형식" |
 | `ext.mysql` | `MySQLTrigger`, `MySQLSequence`, `MySQLProcedure`, `MySQLView`, `MySQLCatalog`, `MySQLTableBase.getDDL` | MySQL·MariaDB 트리거·시퀀스·프로시저·함수·뷰·데이터베이스·표의 정의(`SHOW CREATE …`)를 읽지 못하거나 서버가 행을 주지 않으면 정의 필드를 비운 채(뷰는 읽기를 마친 표시 없이) 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다(아래 "MySQL·MariaDB 개체의 정의") |
 | `ext.mysql` | `MySQLTrigger`, `MySQLProcedure`, `MySQLView`, `MySQLSequence`, `MySQLPackage`의 `getObjectDefinitionText` | 새로 읽기 옵션(`DBPScriptObject.OPTION_REFRESH`)이면 읽어 둔 정의를 버리고 서버에서 다시 읽는다(아래 "새로 읽기") |
 | `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션은 `SHOW CREATE VIEW`의 글에서(아래 "MySQL·MariaDB 뷰의 이름") |
+| `ext.generic` | `GenericView`, `GenericProcedure`, `GenericTrigger`의 `getObjectDefinitionText` | Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거 정의. 메타 모델(`getViewDDL`, `getProcedureDDL`, `getTriggerDDL`)이 읽은 글을 개체에 두고, 새로 읽기 옵션이면 버리고 다시 읽는다(아래 "Generic 모델의 정의") |
+| `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다(아래 "H2 뷰") |
 | `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
 
 ## 설계 결정
@@ -164,6 +167,26 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
     메서드를 부르지 않는다(코드로만 확인).
   - 그대로 둔 것(원본이 정말 없음, 서버를 읽지 않은 답): 기본 제공 형식(`OracleDataType`, 카탈로그의 `PREDEFINED = 'YES'`)의
     `-- Source code not available`, `SOURCE`가 빈 Java 클래스의 `-- Source unavailable for …`.
+- **Generic 모델의 정의(결함 540).** Generic 모델의 뷰(`GenericView.ddl`), 루틴(`GenericProcedure.source`), 트리거(`GenericTrigger.source`)는
+  메타 모델이 돌려준 글을 개체에 두고 쓴다. 뷰는 새로 읽기 옵션이면 그 글을 버렸지만 루틴·트리거는 따르지 않아, 다른 연결이 루틴·트리거를 지우거나
+  다시 만든 뒤에도 노드를 새로 고칠 때까지 처음 읽은 정의가 DDL 탭·Generate SQL ▸ DDL에 오류 없이 보였다(SQLite 트리거, SQL Server Generic 모델의
+  프로시저·트리거에서 확인). 메타 모델이 자리 글을 돌려주는 드라이버는 그 글도 새로 고칠 때까지 남았다.
+  - 루틴·트리거도 메타 모델(`getProcedureDDL`, `getTriggerDDL`)로 읽은 글은 새로 읽기 옵션이면 버리고 다시 읽는다(MySQL의 결함 538과 같은 규칙).
+    드라이버가 목록 행에서 넣은 글이나 편집기가 넣은 글(`setSource`)은 메타 모델로 다시 읽을 수 있는 글이 아니어서 버리지 않는다(Generic 모델의
+    기본 `getProcedureDDL`은 `-- Source code not available`이라, 버리면 목록에서 글을 받는 드라이버의 정의가 그 글로 바뀐다). 그래서 정의 글은
+    서버의 개체가 그대로면 전과 같다.
+  - 메타 모델이 "개체가 없음"이나 읽기 오류를 자리 글로 돌려주는 것은 이 공통 클래스에서 가를 수 없다(자리 글과 정의를 가르는 표시가 없고, 기본
+    메타 모델의 글처럼 원본이 정말 없다는 답도 있다). 그래서 공통 클래스는 다시 읽기만 맡고, 자리 글은 드라이버의 메타 모델이 오류로 바꾼다(H2 뷰,
+    아래). 시험할 수 없는 드라이버의 메타 모델은 바꾸지 않았다(아래 "남은 것").
+- **H2 뷰(결함 540).** `H2MetaModel.getViewDDL`은 `INFORMATION_SCHEMA.VIEWS`에 행이 없으면(목록을 읽은 뒤 다른 연결이 지운 뷰)
+  `-- H2 view definition not found`를 정의로 돌려주었다. DDL 탭은 두 번 다, Generate SQL ▸ DDL도 그 글을 뷰의 정의처럼 오류 없이 보였다. 이제
+  `View PUBLIC.V_X definition not found` 오류를 올린다. 시스템 스키마(`INFORMATION_SCHEMA`)의 뷰는 그 보기에 정의가 없어 전처럼 Generic의
+  `-- View definition not available`이다(원본이 정말 없음, 질의를 보내지 않음).
+- **SQL Server 테이블 형식(결함 540).** 테이블 형식(`CREATE TYPE … AS TABLE`)의 정의는 형식 목록(DB의 `sys.types`)의 형식이 가리키는 개체를 그
+  개체의 스키마(`sys`)의 개체 목록에서 찾아 쓴다. 형식 하나의 DDL을 보면 그 목록을 읽어 두므로, 그 뒤 다른 연결이 만든 형식은 Data Types 폴더를
+  새로 고쳐 형식 목록에 보여도 개체 목록에 없다. 이때 `-- Error generating table DDL`과 `-- Table type 번호 not found in system catalog (4)`를 정의로
+  돌려주었다(DDL 탭, Generate SQL ▸ DDL, 오류 없음). 이제 `Table type dbo.tt_late definition not found (refresh the database)` 오류를 올린다.
+  DB를 새로 고치면 두 목록을 다시 읽어 정의가 보인다. 다른 목록을 다시 읽는 방법은 쓰지 않았다(결함 516의 오래된 다른 캐시와 같은 판단).
 - **DDL을 보이는 곳의 오류.** DDL 보기와 Generate SQL ▸ DDL은 앱의 오류 창(`showError`)이라 첫 줄 다음에 `SQL Error [1222] [S0051]: …`,
   `State 55P03`처럼 서버의 글과 번호가 줄마다 보인다. DDL 탭은 같은 글을 한 줄 라벨로 보여 보통 폭에서 뒤(서버의 글, SQLSTATE)가 잘렸다. 탭에
   오류 창을 띄우지 않고(탭을 볼 때마다 창이 뜸) 같은 줄을 탭 가운데에 줄을 바꿔 보인다. 스키마 비교의 DDL 보기는 오류를 스크롤되는 글 상자에
@@ -230,6 +253,8 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
 - upstream의 Oracle 구체화된 뷰·테이블스페이스는 읽지 못한 DDL 자리에 오류 글·`-- EMPTY DDL`을 두었고, 뷰·Java 클래스·패키지 안 루틴은 정의가
   없으면 설명 주석을 정의로 썼다(Java 클래스는 원본을 클래스 이름으로 찾았다). Chromite는 오류를 올리고, 원본이 정말 없는 Java 클래스만
   카탈로그로 가려 주석을 둔다.
+- upstream의 Generic 모델 루틴·트리거는 새로 읽기 옵션을 따르지 않았고, H2 뷰와 SQL Server 테이블 형식은 정의를 찾지 못하면 설명 주석을 정의로
+  돌려주었다. Chromite는 다시 읽고 오류를 올린다.
 
 ## 남은 것
 
@@ -274,17 +299,29 @@ MySQL·MariaDB 뷰의 정의는 뷰 이름과 질의가 읽는 표·뷰에 DB �
     (결함 511의 "말없이 빠짐" 꼴). 사용자 DDL(`OracleUser`)은 `DBMS_METADATA`가 행을 주지 않으면 `CREATE USER` 없이 쓴다.
   - 뷰의 `ALL_VIEWS` 대체 글은 뷰 행이 없어도 지우지 않는다. `DBMS_METADATA`가 거절하는 계정에서 대체 글을 한 번 읽은 뒤 뷰가 지워지면 새로
     고칠 때까지 그 글이 쓰인다.
-- 다른 드라이버의 같은 꼴(결함 537에서 찾음, 고치지 않음). 메타 모델이 돌려준 글은 Generic 개체가 정의 필드에 둔다(`GenericView.ddl`,
-  `GenericProcedure.source`, `GenericTrigger.source`). 그래서 "돌려줌"도 새로 고치기 전까지 남는다.
-  - 읽기 오류를 자리 글로 바꿈: CUBRID 뷰(`CubridMetaModel.getViewDDL`, 오류는 로그만), DuckDB 뷰(`DuckMetaModel`, 오류는 경고만),
+- 다른 드라이버의 같은 꼴(결함 537에서 찾음, 고치지 않음). 메타 모델이 돌려준 글은 Generic 개체가 정의 필드에 두지만 새로 읽기에서 다시 읽는다
+  (결함 540, 위 "Generic 모델의 정의"). 자리 글을 돌려주는 것은 드라이버마다 남았다. 결함 540은 이 PC와 시험 서버에서 확인할 수 있는 H2 뷰와 SQL
+  Server 테이블 형식만 고쳤다. HSQLDB(2.x)와 DuckDB 드라이버는 이 PC에 없어(내려받지 않음) 고치지 않았다.
+  - 읽기 오류를 자리 글로 바꿈: CUBRID 뷰(`CubridMetaModel.getViewDDL`, 오류는 로그만), DuckDB 뷰(`DuckMetaModel.getObjectDDL`, 오류는 경고만 남기고
+    `null`, 뷰는 그때도 `-- DuckDB view definition not found`, 테이블은 생성한 DDL로 대신함),
     Ocient 뷰(`OcientMetaModel.getViewDDL`, 오류면 Generic의 "not available"), Altibase(`AltibaseMetaModel`: `DBMS_METADATA` 오류를 삼키고 카탈로그로,
     글이 너무 길면 `-- DDL is too long to be fetched.`를 정의로 둠, 동의어의 대상을 읽지 못하면 대상 없는 `CREATE SYNONYM`), ShardSphere 스트림
     (`StreamTable`, `ContinuousObject`), IoTDB 표(`IoTDBTableMetaModel`, 열 정보를 읽지 못하면 `DROP TABLE`만 남은 DDL).
   - 행이 없으면 자리 글: DB2 i 뷰·루틴(`DB2IMetaModel`), DB2 z/OS 뷰(`DB2ZOSMetaModel`), Exasol 뷰(`ExasolView`, 행이 없으면 시스템 개체로 봄),
-    H2 뷰(`H2MetaModel`), HANA 뷰·루틴·트리거(`HANAMetaModel`), HSQLDB 뷰·루틴(`HSQLMetaModel`), Netezza 뷰·루틴(`NetezzaMetaModel`), Trino 뷰
-    (`TrinoMetaModel`), Mimer(`MimerUtils`의 `SOURCE_NOT_AVAILABLE`, 뷰는 `CREATE VIEW … AS` 머리 뒤에 붙음), SQL Server의 Generic 모델(Sybase·
-    SQL Anywhere 루틴, `SQLServerMetaModel`), SQL Server 테이블 형식이 카탈로그에 없을 때(`SQLServerDataType`, `-- Error generating table DDL`),
-    GizmoSQL 뷰(`GizmoSQLMetaModel`, 오류 글에 `Catalog Error`가 있으면 "지원하지 않음" 글).
+    HANA 뷰·루틴·트리거(`HANAMetaModel`), HSQLDB 뷰·루틴(`HSQLMetaModel.getViewDDL`·`getProcedureDDL`), Netezza 뷰·루틴(`NetezzaMetaModel`), Trino
+    뷰(`TrinoMetaModel`), Mimer(`MimerUtils`의 `SOURCE_NOT_AVAILABLE`, 뷰는 `CREATE VIEW … AS` 머리 뒤에 붙음), SQL Server의 Generic 모델(Sybase·
+    SQL Anywhere 루틴, `SQLServerMetaModel`), GizmoSQL 뷰(`GizmoSQLMetaModel`, 오류 글에 `Catalog Error`가 있으면 "지원하지 않음" 글).
+  - 결함 540에서 더 찾은 것(고치지 않음):
+    - SQLite(`SQLiteUtils.readMasterDefinition`, 번들 드라이버): 표·뷰·트리거 정의를 읽다 오류가 나면 디버그 로그만 남기고 `null`, 행이 없으면(지운
+      개체) 빈 글을 돌려준다. 새로 읽기에서 지운 트리거의 DDL 탭은 오류 없이 빈 글이다.
+    - SQL Server Generic 모델의 SQL Server 경로(`SQLServerMetaModel.extractSource`): 행이 없으면 빈 글. 지운 프로시저·트리거의 DDL 탭이 빈 글이다.
+      CLR 모듈처럼 `sys.sql_modules`에 행이 없는 개체도 있어 "없음"과 가르려면 카탈로그를 더 읽어야 한다. 이 드라이버(SQL Server (Deprecated))는
+      전용 드라이버로 바뀌어(`replace`) 새 연결에서 고를 수 없다.
+    - HSQLDB 뷰의 정의는 `CREATE VIEW AS 질의`로 뷰 이름이 없다(정상 출력, 실행하면 구문 오류로 보임). `VIEW_DEFINITION`이 NULL이면
+      `CREATE VIEW AS null`이다. HSQLDB 루틴은 이름이 같은 루틴(오버로드)이 여럿이면 첫 행의 정의를 쓴다.
+    - H2 2.x 뷰의 정의는 `INFORMATION_SCHEMA.VIEWS.VIEW_DEFINITION`의 질의뿐이라 DDL 탭·Generate SQL ▸ DDL에 `CREATE VIEW`가 없다(정상 출력).
+      H2 루틴(`H2RoutineAlias`)은 목록 행의 글로 정의를 만들어 새로 읽기에서도 목록을 다시 읽기 전의 글이다(MySQL 이벤트와 같은 꼴).
+    - `GenericView`는 저장되지 않은 새 뷰라도 새로 읽기 옵션이면 편집기가 넣은 글을 버린다(MySQL은 저장된 개체만 다시 읽음).
   - 원본이 정말 없거나 지원하지 않음(같은 꼴이 아님): CUBRID Java 루틴·새 트리거, Altibase 패키지 안 루틴·본문 없는 패키지, Generic 메타 모델의
     기본값, YashanDB(`-- EMPTY DDL`, `-- ??? CUSTOM SOURCE`, 기본 제공 형식), DB2·Derby의 지원하지 않는 개체, PostgreSQL 새 이벤트 트리거.
   - PostgreSQL·KingbaseES 집계 함수의 읽기 오류 주석은 정의 필드에 둔다(결함 521의 설계, [postgresql-schema-ddl.md](postgresql-schema-ddl.md)).
@@ -482,6 +519,28 @@ SQL ▸ DDL을 차례로 열고, 두 번째 세션이 다른 글로 다시 만�
 - `DBMS_METADATA`가 행을 주지 않는 경우, Java 원본이 있는데 줄을 읽지 못하는 경우, 다른 스키마의 뷰를 `SELECT_CATALOG_ROLE` 없이 읽는 경우는
   시험하지 않았다(코드로만 확인).
 
+## 확인 (2026-12-20, 결함 540)
+
+H2 2.2.220(이 PC에 이미 있던 jar를 H2 Embedded V.2.1 드라이버 파일로 지정, 내려받지 않음), SQLite(번들 드라이버), SQL Server 2022(시험용
+데이터베이스 `chr_540`, 전용 드라이버와 Generic 모델의 SQL Server (Deprecated) 드라이버를 번들 jar로)에서 확인했다. 같은 DB에 두 번째 연결을 두었다.
+앱을 새로 띄워 목록을 읽고(H2 뷰는 정의를 읽지 않음, SQLite·Generic 모델의 트리거·프로시저는 DDL 탭으로 정의를 한 번 읽음) 두 번째 연결이
+개체를 지운 뒤 DDL 탭을 두 번(문서를 닫고 다시 염), Generate SQL ▸ DDL을 열고, 두 번째 연결이 다른 본문으로 다시 만든 뒤 같은 모델 개체(새로
+고치지 않음)의 DDL 탭을 다시 열었다.
+
+- H2 뷰 `V_X`: 고치기 전에는 DDL 탭 두 번과 Generate SQL ▸ DDL이 오류 없이 `-- H2 view definition not found`를 정의로 보였다. 고친 뒤
+  DDL 탭은 두 번 다 `Can't generate the script`와 `View PUBLIC.V_X definition not found`를, Generate SQL ▸ DDL은 같은 오류 창을 보인다. 다시
+  만든 뒤에는 새로 고치지 않아도 새 정의다(고치기 전과 같음).
+- SQLite 트리거 `trg_x`, SQL Server Generic 모델의 프로시저 `p_x`·트리거 `trg_x`: 고치기 전에는 지운 뒤에도, 다른 본문으로 다시 만든 뒤에도
+  처음 읽은 정의(`'x2'`, `SELECT 2`)가 오류 없이 보였다. 고친 뒤 지운 뒤에는 서버가 돌려준 빈 글이고(위 "남은 것"의 SQLite·SQL Server Generic
+  모델), 다시 만든 뒤에는 새로 고치지 않아도 새 본문(`'x3'`, `SELECT 3`)이다.
+- SQL Server 테이블 형식: `tt_norm`의 DDL 탭을 연 뒤 두 번째 연결이 `tt_late`를 만들고 Data Types 폴더를 새로 고쳤다. 고치기 전에는 `tt_late`의
+  DDL 탭 두 번과 Generate SQL ▸ DDL이 `-- Error generating table DDL`, `-- Table type 번호 not found in system catalog (4)`를 오류 없이 보였다.
+  고친 뒤 DDL 탭은 두 번 다 `Table type dbo.tt_late definition not found (refresh the database)`를, Generate SQL ▸ DDL은 같은 오류 창을 보인다.
+  DB 노드를 새로 고치면 `CREATE TYPE dbo.tt_late AS TABLE` DDL이다.
+- 정상 개체의 출력은 고치기 전과 바이트가 같다: H2 `V_NORM`, SQLite `trg_norm`, Generic 모델의 `p_norm`·`trg_norm`·`v_norm`(각 DDL 탭과
+  Generate SQL ▸ DDL), 지우기 전의 `p_x`·`trg_x`·SQLite `trg_x`, 테이블 형식 `tt_norm`(DDL 탭, Generate SQL ▸ DDL), DB를 새로 고친 뒤의
+  `tt_late`, 다시 만든 H2 `V_X`. 연결을 끊고 다시 연 뒤와 스키마를 새로 고친 뒤에도 같은 글이다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -521,3 +580,8 @@ SQL ▸ DDL을 차례로 열고, 두 번째 세션이 다른 글로 다시 만�
   가림(결함 537, `chromite/defect-537-oracle-read-error-cache`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle(과 Oracle 모델을
   쓰는 YashanDB의 패키지 안 루틴)의 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마
   비교·Agent의 DDL 도구, Oracle 스키마 DDL의 뷰
+- 2026-12-20 Generic 모델의 루틴·트리거가 새로 읽기 옵션이면 메타 모델로 읽은 정의를 다시 읽음, H2 뷰의 정의 행이 없으면 자리 글 대신 오류, SQL
+  Server 테이블 형식의 개체를 찾지 못하면 자리 글 대신 오류(결함 540, `chromite/defect-540-placeholder-definitions`). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: Generic 모델을 쓰는 모든 드라이버(SQLite, H2, HSQLDB, DuckDB, Firebird, Altibase, CUBRID, Mimer 등)의 루틴·트리거
+  DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify·스키마 비교·Agent의 DDL 도구(새로 읽기마다 서버를 한 번 더 읽음), H2 뷰와 SQL Server 테이블 형식의
+  DDL 탭·DDL 보기·Generate SQL ▸ DDL

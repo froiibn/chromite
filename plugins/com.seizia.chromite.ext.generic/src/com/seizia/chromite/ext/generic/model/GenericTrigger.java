@@ -22,16 +22,27 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.Map;
 
 /**
  * GenericTrigger
+ *
+ * 설계: 정의는 메타 모델({@code getTriggerDDL})이 서버에서 읽은 글을 {@code source}에 둔다. DDL 생성기와 Modify가 새로 읽기
+ * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 그 글을 버리고 다시 읽는다. 그러지 않으면 다른 연결이 트리거를 바꾸거나 지운 뒤에도
+ * 노드를 새로 고칠 때까지 처음 읽은 글(메타 모델이 돌려준 자리 글 포함)이 보였다. 드라이버가 넣은 글과 편집기가 넣은 글({@link #setSource})은
+ * 버리지 않는다({@link GenericProcedure}와 같음).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 메타 모델이 읽은 정의는 새로 읽기 옵션이면 서버에서 다시 읽음
+ *   (결함 540, docs/chromite/table-ddl-read-errors.md "Generic 모델의 정의").
  */
 public abstract class GenericTrigger<OWNER extends DBSObject> implements
     DBSTrigger,
@@ -44,6 +55,8 @@ public abstract class GenericTrigger<OWNER extends DBSObject> implements
     private String name;
     private String description;
     protected String source;
+    // The source was read through the meta model (getTriggerDDL): a refresh reads it again
+    private boolean sourceRead;
 
     public GenericTrigger(@NotNull OWNER container, String name, String description) {
         this.container = container;
@@ -104,14 +117,21 @@ public abstract class GenericTrigger<OWNER extends DBSObject> implements
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: another session may
+        // have changed or dropped the trigger since it was read
+        if (sourceRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            source = null;
+        }
         if (source == null) {
             source = getDataSource().getMetaModel().getTriggerDDL(monitor, this);
+            sourceRead = true;
         }
         return source;
     }
 
     public void setSource(String sourceText) {
         source = sourceText;
+        sourceRead = false;
     }
 
 }

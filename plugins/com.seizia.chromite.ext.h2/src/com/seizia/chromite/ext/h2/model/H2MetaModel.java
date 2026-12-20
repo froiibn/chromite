@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
 import com.seizia.chromite.ext.h2.plan.H2QueryPlanner;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -47,6 +48,14 @@ import java.util.Optional;
 
 /**
  * H2MetaModel
+ *
+ * 설계: 사용자 스키마의 뷰 정의는 {@code INFORMATION_SCHEMA.VIEWS}에서 읽는다. 행이 없으면(목록을 읽은 뒤 다른 연결이 지운 뷰) 자리 글을
+ * 정의로 돌려주지 않고 오류를 올린다. 자리 글은 DDL 탭·Generate SQL ▸ DDL에 뷰의 정의처럼 오류 없이 보였다. 시스템 스키마의 뷰는 이 보기에
+ * 정의가 없어 전처럼 Generic의 글을 돌려준다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 뷰 정의 행이 없으면 {@code -- H2 view definition not found} 대신 오류
+ *   (결함 540, docs/chromite/table-ddl-read-errors.md "H2 뷰").
  */
 public class H2MetaModel extends GenericMetaModel {
     public H2MetaModel() {
@@ -111,7 +120,7 @@ public class H2MetaModel extends GenericMetaModel {
                         if (dbResult.nextRow()) {
                             return dbResult.getString(1);
                         }
-                        return "-- H2 view definition not found";
+                        throw new DBException("View " + sourceObject.getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
                     }
                 }
             } catch (SQLException e) {
