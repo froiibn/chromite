@@ -31,19 +31,15 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
-import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
-import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.generator.SQLGeneratorDDL;
-import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
-import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
@@ -66,10 +62,10 @@ import java.util.Set;
  *
  * 설계: 목록·구조는 DBeaver 탐색기 캐시가 아니라 드라이버 메타데이터를 매번 읽는다. 에이전트가 방금 만든 테이블도 바로 보여야 하고
  * (탐색기 캐시는 새로 고침 전까지 모른다), JDBC 메타데이터는 모든 드라이버에 있다. 이름 패턴의 {@code _}, {@code %}는 이스케이프하고
- * 결과를 정확한 이름으로 다시 거른다. DDL은 드라이버별 DDL 생성기가 있는 모델 객체로 만든다. 표(뷰가 아니고 표 관리자가 있는 것)는
- * 표 DDL 생성기({@link DBStructUtils#generateTableDDL})로, 그 밖에 DDL 탭이 있는 객체({@link DBPScriptObject})는 DDL 탭과 같은
- * 생성기({@link SQLGeneratorDDL}, 기본 옵션)로 만들어 DDL 탭과 같은 글을 준다. 객체 종류를 {@link DBSEntity}로 가르면 표가 아닌
- * 엔터티(PostgreSQL 시퀀스, 뷰 등)도 표 DDL 생성기로 가서 "table editor not found"가 되었다.
+ * 결과를 정확한 이름으로 다시 거른다. DDL은 DDL 탭이 있는 객체({@link DBPScriptObject}, 표 포함)면 DDL 탭과 같은 생성기
+ * ({@link SQLGeneratorDDL}, 기본 옵션)로 만들어 DDL 탭과 같은 글을 준다. 에이전트가 사용자가 보는 글, 붙여 실행하는 글을 보게 하기 위해서다.
+ * 표만 표 DDL 생성기({@link DBStructUtils#generateTableDDL})로 따로 만들면 머리 주석, PostgreSQL의 붙은 트리거, MySQL/MariaDB의
+ * {@code SHOW CREATE TABLE}(엔진, 문자 집합)이 빠진 다른 글이 되었다. DDL 탭이 없는 객체만 객체 관리자의 CREATE다.
  * 객체는 SQL 이름 풀이처럼 컨테이너의 {@code getChild}(표·뷰)로 먼저 찾고, 없으면 Object Explorer가 컨테이너 아래 폴더에 보이는
  * 객체(시퀀스, 동의어, 루틴, 트리거, 형식, 패키지)에서, 그래도 없으면 컨테이너 표들의 트리거에서 찾는다. {@code getChild}는 SQL 이름
  * 풀이와 자동 완성이 표를 기대하고 쓰므로 바꾸지 않는다. 찾지 못하면 그 컨테이너를 Object Explorer의 새로 고침처럼(모델 캐시와 폴더)
@@ -83,6 +79,8 @@ import java.util.Set;
  * - 2026-12-20 getObjectDdl: 표가 아닌 객체는 DDL 탭의 글, 표·뷰 밖의 객체도 이름으로 찾음(Object Explorer 폴더, 표의 트리거).
  *   PostgreSQL 시퀀스가 "table editor not found"였고 루틴·트리거·SQL Server 시퀀스·동의어는 찾지 못했다. 다시 찾기 전의 새로 고침은 컨테이너의
  *   탐색기 노드로 한다(PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다) (결함 564, docs/chromite/ai-agent.md "getObjectDdl")
+ * - 2026-12-20 getObjectDdl: 표도 DDL 탭의 글. 표 DDL 생성기의 글은 DDL 탭과 달랐다(머리 주석, PostgreSQL의 붙은 트리거, MariaDB의 엔진·문자 집합이
+ *   없음) (결함 571, docs/chromite/ai-agent.md "getObjectDdl")
  */
 public class MetadataTools extends AgentTool {
 
@@ -537,16 +535,14 @@ public class MetadataTools extends AgentTool {
         if (object == null) {
             throw new AIToolArgumentException("Object '" + name.display() + "' not found");
         }
-        Map<String, Object> options = new LinkedHashMap<>();
-        options.put(DBPScriptObject.OPTION_INCLUDE_NESTED_OBJECTS, true);
-        options.put(DBPScriptObject.OPTION_INCLUDE_COMMENTS, true);
         String ddl;
-        if (isTable(object)) {
-            ddl = DBStructUtils.generateTableDDL(context.getMonitor(), (DBSEntity) object, options, false);
-        } else if (object instanceof DBPScriptObject script) {
-            // Everything else the app shows a DDL tab for gets that tab's text
+        if (object instanceof DBPScriptObject script) {
+            // Everything the app shows a DDL tab for, tables included, gets that tab's text: what the user sees and runs
             ddl = generateDdlTabText(context.getMonitor(), script, name);
         } else {
+            Map<String, Object> options = new LinkedHashMap<>();
+            options.put(DBPScriptObject.OPTION_INCLUDE_NESTED_OBJECTS, true);
+            options.put(DBPScriptObject.OPTION_INCLUDE_COMMENTS, true);
             ddl = DBStructUtils.generateObjectDDL(context.getMonitor(), object, options, false);
         }
         JsonObject json = new JsonObject();
@@ -656,16 +652,11 @@ public class MetadataTools extends AgentTool {
     }
 
     /**
-     * A table the table DDL generator writes: a table (not a view) whose object manager is a table manager. Views, sequences
-     * stored as relations (PostgreSQL) and other entities are not tables here; they get the text of their DDL tab.
-     */
-    private static boolean isTable(@NotNull DBSObject object) {
-        return object instanceof DBSTable table && !table.isView() && !(object instanceof DBSView)
-            && DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(object.getClass(), SQLObjectEditor.class) instanceof SQLTableManager;
-    }
-
-    /**
-     * The text of the object's DDL tab (View DDL, Script as CREATE): the same generator with its default options.
+     * The text of the object's DDL tab (View DDL, Script as CREATE): the same generator with its default options. For a
+     * table that is the table's own definition text after a comment line naming it (MySQL/MariaDB {@code SHOW CREATE TABLE},
+     * PostgreSQL with its triggers, rules and policies); without the nested objects only the full DDL writes (SQL Server
+     * extended properties other than descriptions). Without the DDL tab's SQL Server {@code USE} batch, which only makes the
+     * pasted text run in the object's database.
      */
     @NotNull
     private static String generateDdlTabText(
