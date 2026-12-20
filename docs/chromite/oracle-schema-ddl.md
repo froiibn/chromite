@@ -24,11 +24,34 @@ Oracle 스키마의 DDL(스키마의 DDL 탭, Generate SQL ▸ DDL, Agent의 DDL
 | `ext.oracle` | `OracleSchema.addTablesDDL` | 테이블: 외래 키 순서(`DBStructUtils.sortTableList`), 서로 가리키는 테이블은 외래 키 없이 쓴 뒤 외래 키만(`OPTION_DDL_SKIP_FOREIGN_KEYS`, `OPTION_DDL_ONLY_FOREIGN_KEYS`). 정렬하지 못하면 테이블 앞에 읽기 오류 주석 한 줄(`-- Table order (navigator order): …`)을 쓰고 탐색기 순서로 쓴다 |
 | `ext.oracle` | `OracleSchema.addInCreateOrder` | 의존하는 개체 뒤에 두는 깊이 우선 정렬. 순환은 닫히는 곳에서 끊는다(PostgreSQL 스키마 DDL과 같은 방법) |
 | `ext.oracle` | `OracleSchema.readSchemaDDLPart`, `addObjectDDL` | 개체 하나(또는 목록 하나)를 읽지 못하면 그 자리에 주석 한 줄(`-- View S.V: SQL Error …`, `OracleUtils.makeReadErrorComment`)을 쓰고 나머지를 쓴다. 취소(`DBInterruptedException`)는 올린다 |
-| `ext.oracle` | `OracleSynonym.getCreateStatement` | 동의어 문장 `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`. 동의어에는 DDL 탭이 없어 `ALL_SYNONYMS`에서 읽은 값으로 만든다 |
+| `ext.oracle` | `OracleSynonym.getObjectDefinitionText` | 동의어의 DDL `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`. 동의어 목록이 `ALL_SYNONYMS`에서 읽은 값으로 만든다(아래 "동의어의 DDL") |
 
-각 개체의 글은 그 개체의 DDL 탭과 같은 글이다: 형식·패키지는 원본 보기의 명세와 본문(`CREATE OR REPLACE TYPE BODY`, `CREATE OR REPLACE PACKAGE
+각 개체의 글은 그 개체의 DDL 탭과 같은 글이다: 동의어는 그 동의어의 DDL, 형식·패키지는 원본 보기의 명세와 본문(`CREATE OR REPLACE TYPE BODY`, `CREATE OR REPLACE PACKAGE
 BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 포함), 뷰·구체화된 뷰는 그 개체의 정의 읽기(`OracleView`, `OracleMaterializedView`),
 독립 루틴·스키마 트리거·시퀀스는 그 개체의 DDL.
+
+## 동의어의 DDL
+
+동의어(`OracleSynonym`)는 스크립트 개체(`DBPScriptObject`)다. 그래서 다른 개체처럼 아래가 그 DDL을 쓴다. 따로 고친 화면은 없다.
+
+- Object Details의 DDL 탭, 탐색기의 View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(`ObjectScripts.canScriptCreate`, 생성기 `tableDDL`의 대상
+  `DBPScriptObject`). 전에는 DDL 탭이 없었고 이 메뉴들이 나오지 않았다.
+- Agent의 DDL 도구(`MetadataTools`)는 찾은 동의어에 이 글을 쓴다. 전에는 "Can't generate DDL: object editor not found"였다.
+- Schema Compare는 동의어를 비교하지 않는다(테이블·뷰·루틴·시퀀스만, [schema-compare.md](schema-compare.md)). 그래서 DDL 창에도 나오지 않는다.
+
+글은 이렇다.
+
+- 비공개 동의어(Schemas ▸ 스키마 ▸ Synonyms): `CREATE OR REPLACE SYNONYM 스키마.이름 FOR 소유자.대상[@DB링크]`.
+- PUBLIC 동의어(Global metadata ▸ Public Synonyms, PUBLIC 스키마의 동의어): `CREATE OR REPLACE PUBLIC SYNONYM 이름 FOR 소유자.대상[@DB링크]`. 실행에는
+  `CREATE PUBLIC SYNONYM` 권한이 있어야 한다.
+- 대상은 서버가 둔 소유자·이름·DB 링크(`TABLE_OWNER`, `TABLE_NAME`, `DB_LINK`)다. 이름은 필요하면 따옴표로 묶고, DB 링크 이름은 서버가 둔 대로 쓴다.
+  소유자 없이 만든 원격 동의어(`FOR 이름@링크`)는 서버에도 소유자가 없어 소유자를 쓰지 않는다. 대상이 없는 동의어도 같은 꼴이다(Oracle은 대상을
+  확인하지 않는다).
+
+- **글은 스키마 DDL과 같다.** 스키마 DDL이 동의어마다 그 DDL을 부르므로 두 글이 늘 같다. 끝의 `;`는 글을 잇는 쪽(DDL 생성기, 스키마 DDL)이 붙인다
+  (시퀀스 DDL과 같다).
+- **값은 읽어 둔 값이다.** `DBMS_METADATA`를 부르지 않는다: 다른 스키마의 동의어에는 `SELECT_CATALOG_ROLE`이 필요하고, 동의어 문장에는 위 값 밖의
+  것이 없다. DDL 생성기가 새로 읽기를 청해도 서버에서 다시 읽지 않는다.
 
 ## 순서
 
@@ -80,12 +103,15 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
   트리거(`DBMS_METADATA`)는 `ON` 뒤의 테이블 이름을 만든 사람이 쓴 대로(스키마 없이) 두어, 다른 현재 스키마에서는 ORA-00942로 실패한다. 뷰 질의와
   PL/SQL 안의 이름도 스키마 없이 쓴 대로다. 스키마 DDL은 세션 설정을 바꾸는 문을 넣지 않는다.
 - 데이터베이스 트리거(`ON DATABASE`)는 `ADMINISTER DATABASE TRIGGER` 권한이 있어야 만든다.
+- 다른 사용자로 연결하면 동의어 목록(`ALL_SYNONYMS`)에 그 스키마의 동의어 가운데 대상이 이 DB에 있고 연결 사용자가 쓸 수 있는 것만 나온다. DB 링크
+  너머의 동의어와 대상이 없는 동의어는 SYSTEM으로 연결해도 빠진다(서버의 `ALL_SYNONYMS` 정의). 그런 동의어는 Object Explorer에도 스키마 DDL에도
+  나오지 않는다. 스키마 주인으로 연결하거나 연결의 공급자 속성 "DBA_* 뷰 항상 사용"을 켜면(`DBA_SYNONYMS`) 나온다(결함 572에서 확인, 고치지 않음).
 
 ## upstream 대비 변경점
 
 upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨테이너 테이블 포함), 독립 루틴, 스키마 트리거, 시퀀스(IDENTITY 열의 시스템 시퀀스 포함)
 순서로 썼고, 형식 본문·패키지·동의어는 쓰지 않았다. 뷰·구체화된 뷰는 개체의 정의 읽기가 아니라 `DBMS_METADATA`를 바로 불렀다. 한 개체를 읽지 못하면
-스키마 DDL 전체가 오류였다.
+스키마 DDL 전체가 오류였다. 동의어는 스크립트 개체가 아니어서 DDL 탭이 없었다.
 
 ## 변경 이력
 
@@ -95,3 +121,5 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 - 2026-12-20 시퀀스 DDL이 `START WITH <LAST_NUMBER>`를 씀, 옵션 없는 테이블 DDL도 외래 키를 따로 씀(결함 555): "이 순서로 풀리지 않는 것"의 시퀀스 줄과
   "옵션"을 고침
 - 2026-12-20 시퀀스 DDL이 `KEEP`·`SCALE`(`EXTEND`)·`SESSION`을 씀(결함 557): "이 순서로 풀리지 않는 것"의 시퀀스 줄을 고침
+- 2026-12-20 동의어를 스크립트 개체로 함: DDL 탭, View DDL, Script as ▸ CREATE, Generate SQL ▸ DDL, Agent의 DDL 도구가 그 DDL을 씀. 스키마 DDL은
+  그 DDL을 불러 같은 글을 씀(결함 572)
