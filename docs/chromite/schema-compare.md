@@ -561,7 +561,7 @@ VIEW DEFINITION 권한이 없을 때도 같다.
     대상에만 있는 시퀀스는 `DROP`. 스크립트를 만든 뒤 대상 시퀀스의 모델 값은 그대로다(`SCALE`·`EXTEND` 참).
   - MariaDB는 `ALTER SEQUENCE`가 캐시해 둔 값을 버리고 다음 값이 `next_not_cached_value`(1001)가 된다. 그래서 `CACHE 1000`·`MAXVALUE 1000`이던 시퀀스에 `CYCLE`을 넣으면 다음 값이
     최솟값(1)으로 돈다. 스크립트에는 `RESTART`가 없고, Properties 화면에서 같은 옵션을 바꿀 때와 같은 문장이다.
-  - SQL Server 시퀀스는 아래 DDL 칸이 "(not in this schema)"다. 드라이버의 시퀀스가 `DBPScriptObject`가 아니어서 전부터 그렇다(범위 밖, 보고만 함). Oracle DDL은 한 줄이라
+  - SQL Server 시퀀스의 아래 DDL 칸은 이 확인 때 "(not in this schema)"였다. 결함 560·569부터 전용·일반 SQL Server 모델의 시퀀스가 `DBPScriptObject`라 그 `CREATE SEQUENCE`가 보인다([mssql-schema-ddl.md](mssql-schema-ddl.md) "시퀀스·시노님의 DDL"). Oracle DDL은 한 줄이라
     바뀐 절을 보려면 가로로 움직여야 한다.
 
 ### 시퀀스 형식 (2026-12-20, 결함 573)
@@ -739,3 +739,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   스키마는 대상 이름으로). 스크립트는 PostgreSQL에서 `ALTER SEQUENCE … AS <형식> MINVALUE … MAXVALUE …`(현재 값 그대로), SQL Server 등은 형식을 그 자리에서 바꿀 수 없다는 주석(DROP + CREATE 안 함).
   SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB 비교의 시퀀스 결과(새로 "형식" 차이가 나옴)와
   스크립트의 시퀀스 바꾸기(PostgreSQL에서 형식이 다르면 최솟값·최댓값이 형식 문장으로 옮겨 감).
+- 2026-12-20 결함 579(`chromite/defect-579-schema-compare-doc-stale`, 문서만): "시퀀스 옵션"의 SQL Server 시퀀스 DDL 칸 줄을 고침. 결함 560·569부터
+  그 칸에 시퀀스의 `CREATE SEQUENCE`가 보인다.

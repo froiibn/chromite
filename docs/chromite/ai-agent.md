@@ -578,7 +578,7 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   사용자가 보는 글, 붙여 실행하는 글을 보게 하기 위해서다. 표의 글은 머리 주석(`-- <이름> definition`, 연결의 추가 DDL 정보 설정)과 표의 정의 글(MySQL/MariaDB는
   `SHOW CREATE TABLE`, Oracle은 `DBMS_METADATA`, PostgreSQL은 붙은 트리거·규칙·정책까지)이다. 옵션도 DDL 탭의 기본값이다: 전체 DDL(중첩 개체)은 꺼져
   있어 SQL Server 표의 확장 속성은 DDL 탭처럼 글에 없다. 설명(`MS_Description`)은 주석 옵션(켜짐)으로 DDL 탭처럼 글에 있다
-  ([mssql-schema-ddl.md](mssql-schema-ddl.md) "설명"). DDL 탭이 없는 개체(Oracle 동의어 등)는
+  ([mssql-schema-ddl.md](mssql-schema-ddl.md) "설명"). DDL 탭이 없는 개체는
   객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`, 중첩 개체·주석 포함)다.
 - DDL 탭과 다른 점: SQL Server DDL 탭은 글 앞에 `USE <db>` 배치와 끝의 `GO`를 둔다. 붙여 실행할 때 개체의 DB에서 돌게 하는 화면 쪽 감싸기
   (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다.
@@ -2923,6 +2923,7 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-20 "`getObjectDdl`"의 DDL 탭이 없는 개체 예에서 Oracle 동의어를 뺌: 결함 572부터 동의어는 스크립트 개체라 DDL 탭의 글을 받는다(결함 579, 문서만)
 - 2026-12-20 "모델에서 이름 찾기": 스키마도 DB도 주지 않은 이름은 연결이 아니라 세션의 기본 스키마(없으면 기본 DB)를 새로 고침(결함 575 검토).
   없는 이름 하나가 연결 전체를 다시 읽을 수 있었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 위 결함 575 항목과 같음)
 - 2026-12-20 모델에서 찾는 이름(`getObjectDdl`의 개체, 도구의 `database` 인수, `setCurrentDatabase`의 `schema`, 네이티브 백업·복원의 DB·스키마·표)을
