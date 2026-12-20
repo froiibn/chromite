@@ -24,7 +24,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | 위치 | 클래스 | 역할 |
 |---|---|---|
 | `cmp.simple` (모델, UI 없음) | `SchemaComparer` | 두 컨테이너를 새로 읽고 객체를 짝지어 비교, `SchemaCompareResult`를 만든다 |
-| | `SchemaCompareItem` | 차이 하나: 종류(테이블·뷰·루틴·시퀀스, 테이블의 열·기본 키·UNIQUE·외래 키·인덱스·트리거), 상태(원본에만·대상에만·다름), 다른 속성, 선택 |
+| | `SchemaCompareItem` | 차이 하나: 종류(테이블·뷰·루틴·시퀀스, 테이블의 열·기본 키·UNIQUE·외래 키·인덱스·트리거), 상태(원본에만·대상에만·다름), 다른 속성(설명 포함), 선택(자기 차이의 선택 `isOwnSelected`) |
 | | `SchemaCompareResult` | 결과: 항목, 같은 객체 수, 비교하지 않은 객체 수, 원본→대상 테이블 짝, 이름 바꾸기 |
 | | `SchemaNameMapper` | 원본 정의의 스키마·DB 이름을 대상 이름으로, 비교용으로 대상 한정자 걷어 내기(`unqualify`), 다른 종류 DB에서 새 객체의 이름 대소문자, 대상 컨테이너의 정규화된 이름 |
 | | `SchemaScriptGenerator` | 고른 항목의 스크립트(실행 동작 목록)와 머리말 주석 |
@@ -34,6 +34,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기"). `getViewIndexes`로 뷰의 인덱스를 알려 비교가 그것을 비교함(아래 "뷰의 인덱스") |
 | `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
+| | `PostgreForeignKeyManager` | 설명만 바뀐 외래 키는 지우고 다시 만들지 않고 `COMMENT ON CONSTRAINT`만 쓴다(아래 "설명") |
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
 | | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
 | | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
@@ -91,6 +92,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   항목 글: `열 id — 자동 생성: 원본 true, 대상 false`. 같은 종류 DB에서 드라이버가 IDENTITY의 시작값·증가값을 알려 주면(SQL Server, 아래 "SQL Server IDENTITY 시작값·증가값")
   괄호에 붙여 함께 비교한다: `열 id — 자동 생성: 원본 true (5, 2), 대상 true (1, 1)`.
 - 외래 키 규칙: `RESTRICT`와 `NO ACTION`(그리고 알 수 없음)은 같게 본다. DB마다 둘 중 하나로 보고한다.
+- 설명(주석): 같은 종류 DB에서 테이블·열·뷰·루틴·키·인덱스·트리거의 설명을 비교한다(`설명: 원본 "새 글", 대상 "옛 글"`, 아래 "설명").
 - 뷰의 인덱스: 뷰가 `DBSView.getViewIndexes`로 인덱스를 알려 주면(SQL Server 인덱스된 뷰) 정의가 같은 뷰에서 그 인덱스를 테이블의 인덱스처럼 비교한다(아래 "뷰의 인덱스").
 - 인덱스: 기본 키 인덱스(`isPrimary`)와 이름이 테이블 제약 조건과 같은 인덱스(PK·UNIQUE 제약이 만든 인덱스)는 뺀다. UNIQUE 제약은 2026-12-06부터 따로 비교한다
   (전에는 여기서 빠져 아무 곳에서도 비교되지 않았다. MySQL 계열의 고유 인덱스도 카탈로그가 UNIQUE 제약으로 알려 주므로 UNIQUE로 비교된다).
@@ -130,7 +132,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
   정의가 같고 인덱스만 다른 뷰는 뷰를 두고 고른 인덱스만 지우고 만든다(아래 "뷰의 인덱스").
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
-  테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거, 아래 "인덱스의 순서").
+  테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명, 아래 "인덱스의 순서"·"설명").
   의존하는 것을 먼저 지우고 가리킬 것을 먼저 만든다.
 - 다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮기고, 식(`now()` 등)은 "복사하지 않음" 주석을 남긴다. 이때 대상 열의 기본값은 그대로 둔다.
 
@@ -639,9 +641,10 @@ GO
 - **정의 비교는 그대로다.** 뷰의 정의 비교와 아래 DDL 나란히 보기는 전처럼 뷰의 정의(옵션 없음)만 본다.
   - 정의가 같은 뷰는 2026-12-20(작업 606)부터 인덱스를 따로 비교하고 고른 인덱스만 바꾼다(아래 "뷰의 인덱스").
   - 정의가 다른 뷰를 고르면 대상의 뷰는 원본의 인덱스를 갖게 된다. 대상에만 있던 인덱스는 뷰와 함께 지워지고 다시 만들어지지 않는다.
-- **설명은 쓰지 않는다.** 스키마 비교는 어떤 개체의 설명(`MS_Description`)도 비교하거나 옮기지 않는다. `ALTER VIEW`로 바꾼 대상 뷰에는 뷰와 이름이 남은
-  열의 설명이 남지만, 인덱스는 다시 만들어지므로 인덱스의 설명은 없다. 지우고 다시 만든 뷰에는 설명이 없다. SQL Server의 설명 문장은 스키마 이름을
-  문자열(`'schema', N's1'`)로 받아 스키마 이름 바꾸기가 닿지 않는다(다른 스키마로 옮기면 원본 개체에 설명을 다는 문장이 된다).
+- **설명.** 2026-12-20(작업 607)부터 설명(`MS_Description`)을 비교한다(아래 "설명"). `ALTER VIEW`로 바꾼 대상 뷰에는 뷰와 이름이 남은 열의 설명이 남고,
+  뷰의 설명이 다르면 스크립트가 대상 관리자의 문장으로 따로 바꾼다. 다시 만들어진 인덱스에는 설명이 없다(SQL Server 인덱스의 설명은 스크립트가 바꾸지 못해
+  다시 비교하면 차이로 나온다). 설명은 원본 글에서 옮기지 않는다. SQL Server의 설명 문장은 스키마 이름을 문자열(`'schema', N's1'`)로 받아 스키마 이름 바꾸기가
+  닿지 않는다(다른 스키마로 옮기면 원본 개체에 설명을 다는 문장이 된다).
 - 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는
   컨테이너 안의 별도 세션으로 읽음). `chr_599a.dbo` → `chr_599b.dbo`(연결 기본 DB `master`): 본문이 바뀐 인덱스된 뷰(양쪽에 같은 인덱스 둘·설명),
   그 뷰를 `NOEXPAND`로 읽는 뷰, 원본에만 인덱스가 있는 같은 뷰와 바뀐 뷰, 대상에만 인덱스가 있는 바뀐 뷰, 원본에만 있는 인덱스된 뷰(포함 열),
@@ -811,6 +814,53 @@ DROP INDEX ucx_drop ON dbo.v_drop
   고치기 전에는 `ix_a`, `ux_c` 뒤에 `zz_clustered`, `ix_z` 뒤에 `ux_k`였다. 이제 `zz_clustered`, `ux_k` 다음에 나머지가 이름 순이다. 실행 실패 0,
   세 테이블의 `sys.indexes`가 원본과 같고, 다시 비교하면 고르지 않은 테이블 하나만 남는다(키의 클러스터형은 위 한계대로 다르다).
 
+### 설명 (2026-12-20, 작업 607)
+
+설명(SQL Server `MS_Description`, PostgreSQL·Oracle `COMMENT ON`, MySQL·MariaDB `COMMENT` 절)을 비교한다. 전에는 설명만 다른 개체가 같다고 나오고
+스크립트가 설명을 옮기지 않았다.
+
+- **무엇을 비교하나.** 같은 종류 DB에서만, 비교가 보이는 개체의 설명: 테이블, 열, 뷰, 루틴, 그리고 모델이 설명을 알려 주는 기본 키·UNIQUE·외래 키·인덱스·트리거.
+  시퀀스는 비교하지 않는다. 차이는 "설명" 속성 하나다: `테이블 t_chg — 설명: 원본 "New text", 대상 "Old text"`, 없으면 `(없음)`.
+  화면은 값을 따옴표 안에 한 줄로 보인다(줄바꿈은 공백, 80자 넘으면 잘라 `…`).
+- **어떻게 읽나.** 드라이버의 설명 속성을 `PropertyCollector`로 읽는다(`description`, 없으면 Oracle·MySQL 열의 `comment`, 둘 다 없으면 `getDescription()`).
+  지연 읽기 속성(Oracle 주석)도 모니터로 읽는다. 빈 글은 없음으로 본다. `cmp.simple`은 드라이버를 모른다.
+- **정의 비교와 따로.** 정의(뷰·루틴·트리거)는 전처럼 설명 없이 비교한다(PostgreSQL·SQL Server의 정의 글에는 설명이 없다). 정의와 설명이 함께 다르면 항목 하나에
+  둘 다 나온다(`정의가 다름; 설명: …`). 양쪽 정의 글에 각자의 설명이 들어 있으면(MySQL·MariaDB 루틴의 `COMMENT`, Oracle 트리거의 `getDescription`은 트리거 머리글)
+  설명 차이를 따로 내지 않는다. 정의 차이가 그것을 덮는다.
+- **스크립트는 설명만 바꾼다.** 설명이 유일한 차이면 개체를 다시 만들지 않고 대상 관리자에 설명 속성을 넣어 그 DB의 문장을 얻는다(Properties 패널에서 설명을
+  바꿀 때와 같은 길, 맨 마지막 단계 `descriptions`):
+  - SQL Server: `sp_addextendedproperty` / `sp_updateextendedproperty` / `sp_dropextendedproperty`(테이블, 열, 뷰, 프로시저).
+  - PostgreSQL: `COMMENT ON TABLE|COLUMN|VIEW|FUNCTION|CONSTRAINT … IS '…'`(지울 때는 `''`).
+  - MySQL·MariaDB: 테이블은 `ALTER TABLE … COMMENT='…'`. 열은 같은 열의 다른 변경과 한 문장 `ALTER TABLE … MODIFY COLUMN <열 전체 선언> COMMENT '…'`
+    (형식·기본값·NULL을 대상 그대로 다시 적는다).
+  - Oracle: `COMMENT ON TABLE|COLUMN … IS '…'`(관리자가 `comment` 속성으로 씀, 서버에서는 확인하지 않음).
+- **두 번 쓰지 않는다.** 그 자리에서 바꾸는 정의 글(뷰 `ALTER VIEW`/`CREATE OR REPLACE`, 루틴·트리거)에 원본의 설명이 이미 들어 있으면 따로 쓰지 않고, 없으면
+  정의 다음에 설명 문장을 쓴다.
+- **쓰지 못하는 곳은 주석.** 관리자가 설명을 바꾸지 못하는 개체(SQL Server 인덱스·트리거·키, PostgreSQL 인덱스)는
+  `-- <개체>: the driver can't change the description here. Change it by hand if needed.`.
+  스크립트가 지우고 다시 만드는 개체(키·인덱스의 다른 변경, 지우고 다시 만드는 뷰·루틴)는 원본의 설명이 있으면
+  `-- <개체>: it is made again without the source's description, which the script doesn't set here. Set it by hand if needed.`.
+- **선택.** 테이블의 설명은 테이블 자신의 차이다. 테이블의 확인란은 전처럼 자신과 아래 항목을 모두 켜고 끄며, 체크 표시는 자신이나 아래 항목 하나라도
+  골라져 있으면 켜진다(`SchemaCompareItem.isOwnSelected`, `isSelected`). 테이블을 끈 뒤 열만 켜면 열만 바뀌고 테이블의 설명은 바뀌지 않는다.
+- **PostgreSQL 외래 키.** `PostgreForeignKeyManager`는 속성이 하나라도 바뀌면 외래 키를 지우고 다시 만들었다. 설명만 바뀐 외래 키는 이제
+  `COMMENT ON CONSTRAINT`만 쓴다(Properties 패널에서 설명만 바꿀 때도 같다). 다른 속성이 함께 바뀌면 전처럼 지우고 다시 만든다.
+- **설명이 같으면 그대로다.** 설명이 같은 개체의 결과 항목과 스크립트 글은 고치기 전과 바이트 단위로 같다.
+- 확인(SQL Server 2022, PostgreSQL 17, MariaDB, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행,
+  카탈로그는 컨테이너 안의 별도 세션으로 읽음). 원본 → 대상(SQL Server `chr_607a.dbo` → `chr_607b.dbo`, PostgreSQL `chr_607`의 `s_a` → `s_b`,
+  MariaDB `chr_607a` → `chr_607b`): 설명이 생긴·바뀐·없어진 테이블·열·뷰, 따옴표가 든 설명(`It's a column`, `View's text`), 형식과 설명이 함께 다른 열,
+  정의와 설명이 함께 다른 뷰, 설명이 다른 루틴, PostgreSQL 설명이 다른 외래 키.
+
+| DB | 비교 | 스크립트 | 실행 뒤 |
+|---|---|---|---|
+| SQL Server | 차이 9(설명 차이 13개, 열 `x`는 형식+설명, 뷰 `v_mix`는 정의+설명), 같은 객체 2 | `sp_add/update/dropextendedproperty` 13개, `ALTER COLUMN`, `ALTER VIEW` 다음 뷰 설명 | 실패 0, `sys.extended_properties`가 원본과 같음, 다시 비교 차이 없음(같은 객체 11) |
+| PostgreSQL | 차이 10(외래 키 `fk_ref` 설명 포함), 같은 객체 2 | `COMMENT ON` 14개, `ALTER COLUMN … TYPE`, `CREATE OR REPLACE VIEW` 다음 뷰 주석, 외래 키는 `COMMENT ON CONSTRAINT`만 | 실패 0, `obj_description`·`col_description`이 원본과 같음, 외래 키는 그대로, 다시 비교 차이 없음(같은 객체 12) |
+| MariaDB | 차이 5, 같은 객체 1(뷰는 설명이 없음, 루틴 `COMMENT`는 정의 차이) | `MODIFY COLUMN … COMMENT` 5개(`c2 int(11) DEFAULT 5 NOT NULL` 그대로), `ALTER TABLE … COMMENT=` 3개, 루틴 다시 만들기 | 실패 0, `information_schema`가 원본과 같음, 다시 비교 차이 없음(같은 객체 6) |
+
+  설명만 다른 SQL Server 인덱스와 PostgreSQL 인덱스는 "바꿀 수 없다" 주석이, 스크립트가 바꾸는 테이블을 읽어 지우고 다시 만드는 SQL Server 뷰는
+  "원본의 설명 없이 다시 만들어진다" 주석이 나왔다. 설명이 같고 다른 것이 다른 비교(테이블 열 형식, 원본에만 있는 인덱스,
+  뷰 정의, 루틴 본문: SQL Server `chr_607c` → `chr_607d`, PostgreSQL `s_c` → `s_d`, MariaDB `chr_607c` → `chr_607d`)는 고치기 전 빌드(b3c58ca905)의 비교 코드와
+  고친 빌드에서 결과 항목과 스크립트 글이 바이트 단위로 같다(SHA-256 같음).
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -825,6 +875,7 @@ DROP INDEX ucx_drop ON dbo.v_drop
 | DROP 항목은 처음에 꺼 둠, 스크립트는 실행하지 않음 | 사용자 요구(브리프 "Safety"). 데이터를 잃는 문장은 사용자가 일부러 골라야 한다 |
 | 뷰의 인덱스는 모델 훅(`DBSView.getViewIndexes`)으로 읽고 정의가 같은 뷰에서만 비교 | `getIndexes`를 바꾸면 Object Explorer와 결과 편집기의 키 찾기가 바뀐다. 정의가 다른 뷰는 `ALTER VIEW`가 인덱스를 모두 지우므로 인덱스를 따로 고를 수 없다 |
 | 뷰는 드라이버가 주는 글로 그 자리에서 바꾸고, 안 되면 주석과 DROP + CREATE(`CASCADE` 없음) | 지우면 대상 뷰의 권한·트리거·설명·주석·규칙이 사라지고 읽는 뷰가 있으면 실패한다. PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 이름·형식이 바뀌면 실패하고, `CASCADE`는 읽는 뷰를 말없이 지운다 |
+| 설명은 같은 종류 DB에서 대상 관리자의 설명 속성으로 바꿈(개체를 다시 만들지 않음) | 설명 문장은 DB마다 다르고(확장 속성, `COMMENT ON`, `COMMENT` 절) 관리자가 이미 쓴다. 설명 하나 때문에 다시 만들면 대상의 다른 것(권한, 데이터)을 잃는다 |
 | 결과는 탭마다(명령마다 새 탭) | 여러 비교를 나란히 둔다. 같은 원본·대상을 다시 비교하려면 Compare를 다시 누른다 |
 
 ## 알려진 한계
@@ -837,11 +888,16 @@ DROP INDEX ucx_drop ON dbo.v_drop
   들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
 - Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
   비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
-- 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
+- 비교하지 않는 것: CHECK 제약 조건, 열 정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
   IDENTITY의 시작값·증가값은 같은 종류 SQL Server 사이에서만 비교·복사한다(다른 종류 DB 사이, PostgreSQL·Oracle identity의 START WITH·INCREMENT BY는 아님).
 - 다른 종류 DB 사이에는 뷰·루틴·트리거·시퀀스의 정의를 비교·복사하지 않는다(있고 없음만 본다).
+- 설명(위 "설명"): 다른 종류 DB 사이와 시퀀스는 비교하지 않는다. 새로 만드는 개체(원본에만 있는 테이블·열 등)의 설명은 쓰지 않는다(정의 글에 들어 있는 것만 들어간다).
+  다음 비교에 설명 차이로 나오고 그 스크립트가 넣는다. 지우고 다시 만드는 키·인덱스·뷰·루틴과 관리자가 설명을 바꾸지 못하는 개체(SQL Server 인덱스·트리거·키,
+  PostgreSQL 인덱스)는 주석만 남고 다시 비교해도 차이로 남는다. 설명이 같아도 다시 만들어진 개체는 대상의 설명을 잃는다(다시 비교하면 보인다).
+  양쪽 정의 글에 각자의 설명이 들어 있으면 설명 차이를 따로 내지 않으므로, 짧은 설명이 우연히 정의 글에 들어 있으면 설명 차이를 놓칠 수 있다.
+  MySQL·MariaDB 뷰는 설명이 없다. Oracle은 서버에서 확인하지 않았다.
 - 새 테이블의 NOT NULL 열을 데이터가 있는 기존 테이블에 더하면(기본값 없이) DB가 거부할 수 있다. 형식 바꾸기가 데이터를 자를 수 있는지는 검사하지 않는다.
 - PostgreSQL처럼 서버가 정의를 정규화해 돌려주는 DB는 서버 버전이 다르면 같은 뷰도 다르게 보일 수 있다.
 - 드라이버에 객체 관리자가 없거나 관리자가 그 종류를 만들거나 지우지 못하면 "직접 하세요" 주석을 남긴다.
@@ -891,7 +947,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 ## 남은 것
 
 - SWT Simple compare(여러 객체의 속성 비교 보고서, HTML 파일 출력)는 옮기지 않았다. 구조 비교와 스크립트는 이 기능이 덮는다.
-- CHECK 제약, 열 주석의 비교와 스크립트.
+- CHECK 제약의 비교와 스크립트.
 - 비교 결과 저장·다시 열기, 비교 설정(무시할 종류·이름 규칙).
 
 ## 변경 이력
@@ -987,3 +1043,8 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   먼저 만든다(새 테이블, 더하는 인덱스, 바꾸는 인덱스). 전에는 이름 순이라 이름이 앞서는 비클러스터형 인덱스가 먼저 만들어지고 클러스터형 인덱스를 만들 때
   다시 만들어졌다. 클러스터형 인덱스가 없는 DB의 스크립트는 그대로다. SQL Server 2022에서 고치기 전과 고친 빌드로 확인. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server(일반 드라이버 포함) 같은 종류 비교 스크립트의 인덱스 순서
+- 2026-12-20 작업 607(`chromite/task-607-compare-descriptions`, 위 "설명"): 같은 종류 DB에서 테이블·열·뷰·루틴·키·인덱스·트리거의 설명을 비교하고, 설명만 다르면
+  대상 관리자의 설명 문장만 씀(그 자리에서 바꾸는 정의 글에 이미 있으면 쓰지 않음, 바꾸지 못하거나 다시 만드는 개체는 주석 둘, 영어·한국어). 화면의 "설명" 속성과
+  테이블 자신의 차이 선택(`isOwnSelected`). `PostgreForeignKeyManager`가 설명만 바뀐 외래 키를 지우고 다시 만들던 것을 `COMMENT ON CONSTRAINT`만 쓰게 고침.
+  설명이 같은 비교의 결과·스크립트는 그대로다(SQL Server 2022, PostgreSQL 17, MariaDB에서 고치기 전과 고친 빌드로 확인). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 같은 종류 DB 비교의 결과와 스크립트, 결과 트리의 확인란, PostgreSQL 외래 키의 Properties 편집(설명만 바꿀 때)

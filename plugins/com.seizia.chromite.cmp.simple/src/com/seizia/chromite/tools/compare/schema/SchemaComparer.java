@@ -137,6 +137,12 @@ import java.util.regex.Pattern;
  *     현재 값과 시작값({@link #SEQUENCE_POSITION_PROPERTIES})은 데이터이고 바꾸면 시퀀스가 다시 시작하므로 비교하지 않는다.
  *     값의 형식({@code AS <형식>}, {@link #SEQUENCE_TYPE_PROPERTIES})은 드라이버가 바꿀 수 없게 해도(PostgreSQL, SQL Server) 값과 함께 "형식 다름"으로
  *     알린다. 원본 형식의 스키마는 정의처럼 대상 이름으로 바꿔 비교한다(원본 스키마의 별칭 형식은 대상 스키마의 같은 이름 형식).</li>
+ *     <li>설명(같은 종류 DB): 테이블·열·뷰·루틴과 모델에 설명이 있는 키·인덱스·트리거의 설명({@link #readDescription}: SQL Server
+ *     {@code MS_Description}, PostgreSQL·Oracle {@code COMMENT}, MySQL {@code COMMENT})을 그 항목의 차이(DESCRIPTION)로 비교한다. 비어 있는
+ *     설명은 없는 것이다. 정의 비교는 설명을 보지 않는다(정의는 주석 없이 읽는다). 드라이버의 설명 속성({@link #DESCRIPTION_PROPERTIES})을
+ *     모니터로 읽는다: Oracle 주석과 MySQL 테이블 주석은 늦게 읽힌다. 설명이 정의 글에 들어 있는 객체(Oracle 트리거의 설명은 머리글,
+ *     MySQL 루틴의 COMMENT 절)는 양쪽 설명이 모두 정의에 있으면 정의 비교에 맡긴다({@link #isInDefinition}). 시퀀스는 비교하지 않는다.
+ *     다른 종류 DB 사이에서는 정의처럼 비교하지 않는다.</li>
  * </ul>
  * 모든 메서드는 작업 스레드에서 부른다(DB를 읽는다).
  *
@@ -169,6 +175,8 @@ import java.util.regex.Pattern;
  *   그 DDL 원본으로 만든다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
  * - 2026-12-20 정의가 같은 뷰의 인덱스({@link DBSView#getViewIndexes})를 비교함. 전에는 인덱스만 다른 SQL Server 인덱스된 뷰가 같다고 나와
  *   스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
+ * - 2026-12-20 같은 종류 DB에서 설명(주석)을 비교함({@link #compareDescription}). 전에는 설명만 다른 객체가 같다고 나와 스크립트가
+ *   설명을 옮기지 않았다 (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public final class SchemaComparer {
 
@@ -218,6 +226,12 @@ public final class SchemaComparer {
         SchemaCompareItem.Property.INCREMENT, "incrementBy", //$NON-NLS-1$
         SchemaCompareItem.Property.MIN_VALUE, "minValue", //$NON-NLS-1$
         SchemaCompareItem.Property.MAX_VALUE, "maxValue"); //$NON-NLS-1$
+    /**
+     * Properties of the drivers that hold an object's description, the common one first: {@code description} (SQL Server
+     * MS_Description, PostgreSQL and MySQL comments), Oracle {@code comment} (its table and column comments are read
+     * lazily, and its managers write COMMENT ON for that property).
+     */
+    static final List<String> DESCRIPTION_PROPERTIES = List.of(DBConstants.PROP_ID_DESCRIPTION, "comment"); //$NON-NLS-1$
 
     private record Pair<T>(@Nullable T source, @Nullable T target) {
     }
@@ -523,11 +537,61 @@ public final class SchemaComparer {
         Boolean same = isSameDefinition(sourceObject, targetObject);
         if (same == null) {
             notCompared++;
-        } else if (same) {
-            identical++;
-        } else {
+        } else if (!same) {
             item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
         }
+        compareDescription(item, sourceObject, targetObject);
+        if (Boolean.TRUE.equals(same) && item.getDifferences().isEmpty()) {
+            identical++;
+        }
+    }
+
+    /**
+     * Adds a description difference when the two objects' descriptions ({@link #readDescription}) differ, in the same
+     * database type only: between types a description is not copied (as definitions are not). Not when both
+     * descriptions are part of their objects' own definitions ({@link #isInDefinition}): the definition compare has them.
+     */
+    private void compareDescription(@NotNull SchemaCompareItem item, @NotNull DBSObject sourceObject, @NotNull DBSObject targetObject) throws DBException {
+        if (!sameDialect) {
+            return;
+        }
+        String sourceDescription = readDescription(monitor, sourceObject);
+        String targetDescription = readDescription(monitor, targetObject);
+        if (Objects.equals(sourceDescription, targetDescription)
+            || isInDefinition(sourceObject, sourceDescription) && isInDefinition(targetObject, targetDescription)) {
+            return;
+        }
+        item.addDifference(SchemaCompareItem.Property.DESCRIPTION, sourceDescription, targetDescription);
+    }
+
+    /**
+     * Whether a view's, routine's or trigger's description is text of its definition: Oracle's trigger description is
+     * its header ({@code ALL_TRIGGERS.DESCRIPTION}, with the table as the CREATE named it, so the schema differs where the
+     * mapped definitions are the same), and MySQL's routine definition carries its COMMENT clause. Asked of both sides,
+     * so a description added or removed is still a difference.
+     */
+    private boolean isInDefinition(@NotNull DBSObject object, @Nullable String description) throws DBException {
+        if (description == null) {
+            return false;
+        }
+        if (!(object instanceof DBSView || object instanceof DBSTable table && table.isView() || object instanceof DBSProcedure
+            || object instanceof DBSTrigger)) {
+            return false;
+        }
+        String definition = readDefinition(monitor, object);
+        return definition != null && definition.contains(description);
+    }
+
+    /**
+     * The object's description, or null when it has none (an empty one is none): the driver's description property
+     * ({@link #DESCRIPTION_PROPERTIES}, read with the monitor, as some drivers load it lazily: Oracle comments, the MySQL
+     * table status), else the model's description.
+     */
+    @Nullable
+    static String readDescription(@NotNull DBRProgressMonitor monitor, @NotNull DBSObject object) {
+        Object value = readProperty(monitor, object, DESCRIPTION_PROPERTIES);
+        String text = value != null ? value.toString() : object.getDescription();
+        return CommonUtils.isEmpty(text) ? null : text;
     }
 
     /**
@@ -557,16 +621,15 @@ public final class SchemaComparer {
         Boolean same = isSameDefinition(sourceView, targetView);
         if (same == null) {
             notCompared++;
-            return;
-        }
-        if (!same) {
+        } else if (!same) {
             item.addDifference(SchemaCompareItem.Property.DEFINITION, null, null);
-            return;
+        } else {
+            // The names a user gave them, which index hints use: matched by name only, so a renamed index is a difference
+            compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView),
+                List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)), true);
         }
-        // The names a user gave them, which index hints use: matched by name only, so a renamed index is a difference
-        compareIndexes(item, getViewIndexes(monitor, sourceView), getViewIndexes(monitor, targetView),
-            List.of(DBSObject::getName, i -> i.getName().toLowerCase(Locale.ROOT)), true);
-        if (item.getChildren().isEmpty()) {
+        compareDescription(item, sourceView, targetView);
+        if (Boolean.TRUE.equals(same) && item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
             identical++;
         }
     }
@@ -714,6 +777,7 @@ public final class SchemaComparer {
     // Tables
 
     private void compareTable(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
+        compareDescription(item, sourceTable, targetTable);
         compareColumns(item, sourceTable, targetTable);
         comparePrimaryKeys(item, sourceTable, targetTable);
         compareUniqueKeys(item, sourceTable, targetTable);
@@ -722,7 +786,7 @@ public final class SchemaComparer {
             compareIndexes(item, sourceTable, targetTable, sourceRdb, targetRdb);
             compareTriggers(item, sourceRdb, targetRdb);
         }
-        if (item.getChildren().isEmpty()) {
+        if (item.getChildren().isEmpty() && item.getDifferences().isEmpty()) {
             identical++;
         }
     }
@@ -791,6 +855,7 @@ public final class SchemaComparer {
             if (!sourceGeneration.equals(targetGeneration)) {
                 child.addDifference(SchemaCompareItem.Property.AUTO_GENERATED, sourceGeneration, targetGeneration);
             }
+            compareDescription(child, sourceColumn, targetColumn);
             if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);
             }
@@ -1141,12 +1206,15 @@ public final class SchemaComparer {
         } else if (sourceKey == null) {
             item.addChild(new SchemaCompareItem(SchemaCompareItem.Kind.PRIMARY_KEY, targetKey.getName(), SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetKey));
         } else {
+            SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.PRIMARY_KEY, targetKey.getName(),
+                SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             String sourceColumns = String.join(", ", getColumnNames(monitor, sourceKey)); //$NON-NLS-1$
             String targetColumns = String.join(", ", getColumnNames(monitor, targetKey)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
-                SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.PRIMARY_KEY, targetKey.getName(),
-                    SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
+            }
+            compareDescription(child, sourceKey, targetKey);
+            if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);
             }
         }
@@ -1199,13 +1267,16 @@ public final class SchemaComparer {
                     SchemaCompareItem.Status.ONLY_IN_TARGET, null, targetKey));
                 continue;
             }
+            SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, targetKey.getName(),
+                SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
             // Matched by the name: the columns differ (keys with the same columns matched first)
             String sourceColumns = String.join(", ", getColumnNames(monitor, sourceKey)); //$NON-NLS-1$
             String targetColumns = String.join(", ", getColumnNames(monitor, targetKey)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
-                SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, targetKey.getName(),
-                    SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
+            }
+            compareDescription(child, sourceKey, targetKey);
+            if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);
             }
         }
@@ -1266,6 +1337,7 @@ public final class SchemaComparer {
                 compareRule(child, SchemaCompareItem.Property.DELETE_RULE, sourceFk.getDeleteRule(), targetFk.getDeleteRule());
                 compareRule(child, SchemaCompareItem.Property.UPDATE_RULE, sourceFk.getUpdateRule(), targetFk.getUpdateRule());
             }
+            compareDescription(child, sourceKey, targetKey);
             if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);
             }
@@ -1405,6 +1477,7 @@ public final class SchemaComparer {
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
             }
+            compareDescription(child, sourceIndex, targetIndex);
             if (!child.getDifferences().isEmpty()) {
                 item.addChild(child);
             }

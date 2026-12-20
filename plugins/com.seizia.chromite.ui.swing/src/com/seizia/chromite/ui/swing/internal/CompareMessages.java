@@ -29,6 +29,7 @@ import org.eclipse.osgi.util.NLS;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-06 스키마 비교의 고유 키 항목과 자동 생성 차이 이름 (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
+ * - 2026-12-20 설명 차이 이름 {@code compare_property_description} (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public class CompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.CompareMessages"; //$NON-NLS-1$
@@ -86,6 +87,7 @@ public class CompareMessages extends NLS {
     public static String compare_property_increment;
     public static String compare_property_min_value;
     public static String compare_property_max_value;
+    public static String compare_property_description;
     public static String compare_difference;
     public static String compare_empty_value;
     public static String compare_drop_tip;

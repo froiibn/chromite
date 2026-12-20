@@ -44,6 +44,13 @@ import java.util.Map;
 
 /**
  * Postgre foreign key manager
+ *
+ * 설계: 설명만 바뀐 외래 키는 지우고 다시 만들지 않고 {@code COMMENT ON CONSTRAINT}만 쓴다(테이블·루틴·트리거 관리자와 같음).
+ * 외래 키를 다시 만들면 테이블을 잠그고 모든 행을 다시 검사한다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 설명만 바뀌면 외래 키를 지우고 만들지 않음. 전에는 속성 화면과 스키마 비교 스크립트가 주석 하나를 바꾸려고
+ *   외래 키를 지우고 다시 만들었다 (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableForeignKey, PostgreTableBase> implements DBEObjectRenamer<PostgreTableForeignKey> {
 
@@ -124,8 +131,11 @@ public class PostgreForeignKeyManager extends SQLForeignKeyManager<PostgreTableF
     @Override
     protected void addObjectModifyActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actionList, @NotNull ObjectChangeCommand command, @NotNull Map<String, Object> options) throws DBException
     {
-        addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(command.getObject(), command.getTitle()), options);
-        addObjectCreateActions(monitor, executionContext, actionList, makeCreateCommand(command.getObject(), options), options);
+        // A description alone is written by the extra actions
+        if (command.getProperties().size() > 1 || !command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)) {
+            addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(command.getObject(), command.getTitle()), options);
+            addObjectCreateActions(monitor, executionContext, actionList, makeCreateCommand(command.getObject(), options), options);
+        }
     }
 
     @Override

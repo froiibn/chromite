@@ -30,11 +30,15 @@ import java.util.List;
  * 설계: 같은 객체는 항목으로 만들지 않는다(결과 트리와 스크립트에 쓸 것이 없음). 테이블은 열·키·외래 키·인덱스·트리거의 차이를
  * 자식 항목으로 갖고, 스크립트는 다른 테이블의 자식 선택만 따른다(테이블 전체를 다시 만들지 않는다).
  * 선택 기본값은 "대상에서 무언가 지워지는 항목"(대상에만 있음)만 꺼져 있다. 사용자가 일부러 골라야 DROP이 스크립트에 들어간다.
+ * 자식이 있는 항목(테이블, 인덱스만 다른 뷰)도 자기 차이(설명)를 가질 수 있다. 그 선택은 항목 자신의 것이라({@link #isOwnSelected})
+ * 자식을 모두 끄고 설명만, 또는 설명을 끄고 자식만 스크립트에 넣을 수 있다.
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/schema-compare.md)
  * - 2026-12-06 UNIQUE 제약(UNIQUE_KEY)과 열의 자동 생성(AUTO_GENERATED: AUTO_INCREMENT, IDENTITY) 차이를 추가했다.
  *   둘 다 전에는 비교하지 않아 스크립트로 만든 테이블에서 빠져도 다시 비교하면 같다고 나왔다.
+ * - 2026-12-20 설명(DESCRIPTION: SQL Server MS_Description, PostgreSQL·Oracle COMMENT, MySQL COMMENT) 차이와 자식이 있는 항목의 자기 선택
+ *   ({@link #isOwnSelected})을 추가했다. 전에는 설명만 다른 객체가 같다고 나왔다 (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public final class SchemaCompareItem {
 
@@ -73,7 +77,11 @@ public final class SchemaCompareItem {
         DEFINITION,
         INCREMENT,
         MIN_VALUE,
-        MAX_VALUE
+        MAX_VALUE,
+        /**
+         * The object's description (comment); its values are the descriptions, null for none.
+         */
+        DESCRIPTION
     }
 
     /**
@@ -146,17 +154,25 @@ public final class SchemaCompareItem {
     }
 
     /**
-     * True when the item goes into the script. A table with child differences is selected when one of its children is.
+     * True when the item goes into the script. A table with child differences is selected when one of its children is, or
+     * its own differences are ({@link #isOwnSelected}).
      */
     public boolean isSelected() {
         if (!children.isEmpty()) {
-            return children.stream().anyMatch(SchemaCompareItem::isSelected);
+            return isOwnSelected() || children.stream().anyMatch(SchemaCompareItem::isSelected);
         }
         return selected;
     }
 
     /**
-     * Selects the item, or all its children.
+     * True when the item's own differences (not its children's) go into the script; false when it has none.
+     */
+    public boolean isOwnSelected() {
+        return selected && !differences.isEmpty();
+    }
+
+    /**
+     * Selects the item and all its children.
      */
     public void setSelected(boolean selected) {
         this.selected = selected;
