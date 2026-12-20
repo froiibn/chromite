@@ -20,12 +20,15 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.struct.JDBCTableIndex;
@@ -40,14 +43,21 @@ import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
 import org.jkiss.utils.CommonUtils;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * SQLServerTableIndex
+ *
+ * 설계: 인덱스 정의({@link #readIndexDefinition})는 카탈로그에서 읽어 인덱스 종류마다 그 종류의 문장으로 쓴다. 행 저장 인덱스는 한 질의가 글을
+ * 만들고, XML·공간·columnstore 인덱스는 문장의 모양이 달라(열의 방향이 없고, XML 인덱스는 {@code ON}이 없고, 공간 인덱스는 공간 분할을,
+ * 보조 XML 인덱스는 기본 XML 인덱스를 쓴다) 그 종류의 카탈로그({@code sys.xml_indexes}, {@code sys.spatial_index_tessellations},
+ * {@code sys.index_columns})를 읽어 글을 짓는다. 테이블 DDL·인덱스 DDL 탭·Schema Compare가 모두 이 정의를 쓴다.
  *
  * 변경 이력:
  * - 2026-11-09 Chromite: 인덱스 정의를 읽는 질의에 넣는 인덱스 이름을 이스케이프한 {@code N'…'} 문자열로(표 이름과 같게).
@@ -62,6 +72,10 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 파티션 구성표에 둔 인덱스도 정의를 읽음({@code sys.filegroups}와의 내부 조인을 뺌, 정의가 비어 있었다). 그 인덱스의
  *   {@code ON}은 구성표와 분할 열({@code sys.index_columns.partition_ordinal})이고, 서버가 덧붙인 분할 열(키 순서 0)은 키 열에 쓰지 않음
  *   (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
+ * - 2026-12-20 Chromite: XML(기본·보조)·공간·columnstore 인덱스의 정의를 그 종류의 문장으로 씀. 행 저장 인덱스의 질의는 {@code sys.stats}와
+ *   {@code sysindexes}의 행과 키 열이 있어야 글을 만들어, XML·공간 인덱스는 정의가 없어 모델에서 {@code CREATE INDEX px ON t (doc)}로(1977로 실패),
+ *   columnstore 인덱스는 필터·놓인 곳 없이 쓰였고, Schema Compare는 columnstore 인덱스를 행 저장 인덱스로 만들었다. 인덱스 종류 번호와 보조 XML
+ *   인덱스의 기본 XML 인덱스 id를 목록과 함께 읽음({@link #isSecondaryXmlIndex}) (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -73,6 +87,10 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     private long objectId;
     private String ddl;
     private boolean isColumnStore;
+    // sys.indexes.type: the kind of index, whose definition has the form of its kind (readIndexDefinition)
+    private int serverIndexType;
+    // sys.xml_indexes.using_xml_index_id: the primary XML index a secondary XML index is made on, 0 for other indexes
+    private long usingXmlIndexId;
 
     public SQLServerTableIndex(
         SQLServerTableBase table,
@@ -122,6 +140,8 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
             true);
         this.isColumnStore = isColumnStore;
         this.objectId = JDBCUtils.safeGetLong(dbResult, "index_id");
+        this.serverIndexType = JDBCUtils.safeGetInt(dbResult, "type");
+        this.usingXmlIndexId = JDBCUtils.safeGetLong(dbResult, "using_xml_index_id");
         this.unique = JDBCUtils.safeGetInt(dbResult, "is_unique") != 0;
         this.primary = JDBCUtils.safeGetInt(dbResult, "is_primary_key") != 0;
         this.indexComment = JDBCUtils.safeGetString(dbResult, "description");
@@ -161,6 +181,13 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     @Property(viewable = true, order = 7)
     public boolean isColumnStore() {
         return isColumnStore;
+    }
+
+    /**
+     * Whether this is a secondary XML index: it is made on its table's primary XML index, which must be there first.
+     */
+    public boolean isSecondaryXmlIndex() {
+        return usingXmlIndexId != 0;
     }
 
     @Nullable
@@ -239,6 +266,18 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
     // Index DDL gen script taken from MS technet
     // https://gallery.technet.microsoft.com/scriptcenter/SQL-Server-Generate-Index-fa790441
     private String readIndexDefinition(DBRProgressMonitor monitor) throws DBCException {
+        // These kinds have statements of their own and no sys.stats row: the rowstore query below reads nothing for them
+        switch (serverIndexType) {
+            case SQLServerSchema.IndexCache.INDEX_TYPE_XML:
+                return readXmlIndexDefinition(monitor);
+            case SQLServerSchema.IndexCache.INDEX_TYPE_SPATIAL:
+                return readSpatialIndexDefinition(monitor);
+            case SQLServerSchema.IndexCache.INDEX_TYPE_CLUSTERED_COLUMNSTORE:
+            case SQLServerSchema.IndexCache.INDEX_TYPE_NONCLUSTERED_COLUMNSTORE:
+                return readColumnstoreIndexDefinition(monitor);
+            default:
+                break;
+        }
         String needToInsertUnique = unique ? "    'UNIQUE ' +\n" : "";
         String tableName = SQLUtils.escapeString(
             getDataSource(),
@@ -322,6 +361,211 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
         } catch (SQLException e) {
             throw new DBCException("Error reading index definition", e);
         }
+    }
+
+    /**
+     * {@code CREATE PRIMARY XML INDEX ix ON t ( [col] )}, or {@code CREATE XML INDEX ix ON t ( [col] ) USING XML INDEX primary
+     * FOR VALUE|PATH|PROPERTY}, with the options the catalog keeps. An XML index has no column direction and no {@code ON}: it
+     * is stored with its table. A selective XML index (its paths are another catalog) is not written: an error.
+     */
+    @Nullable
+    private String readXmlIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        String sql = "SELECT QUOTENAME(C.name) AS column_name, X.xml_index_type, X.secondary_type_desc, P.name AS primary_name, \n" +
+            "    X.is_padded, X.fill_factor, X.allow_row_locks, X.allow_page_locks \n" +
+            "FROM " + getSystemTableName("xml_indexes") + " X \n" +
+            " JOIN " + getSystemTableName("index_columns") + " IC ON IC.object_id = X.object_id AND IC.index_id = X.index_id \n" +
+            " JOIN " + getSystemTableName("columns") + " C ON C.object_id = IC.object_id AND C.column_id = IC.column_id \n" +
+            " LEFT JOIN " + getSystemTableName("indexes") + " P ON P.object_id = X.object_id AND P.index_id = X.using_xml_index_id \n" +
+            "WHERE X.object_id = ? AND X.index_id = ?";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read SQL Server XML index definition");
+             JDBCPreparedStatement dbStat = prepareIndexStatement(session, sql);
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            if (!dbResult.next()) {
+                return null;
+            }
+            // 0 primary, 1 secondary, 2 and 3 selective (primary and secondary)
+            int xmlIndexType = dbResult.getInt("xml_index_type");
+            if (xmlIndexType > 1) {
+                throw new DBCException("A selective XML index definition is not written");
+            }
+            StringBuilder ddl = new StringBuilder(" CREATE ");
+            if (xmlIndexType == 0) {
+                ddl.append("PRIMARY ");
+            }
+            ddl.append("XML INDEX ").append(DBUtils.getQuotedIdentifier(this)).append(" ON ")
+                .append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL))
+                .append(" ( ").append(dbResult.getString("column_name")).append(" ) ");
+            if (xmlIndexType == 1) {
+                ddl.append("\n\t USING XML INDEX ").append(DBUtils.getQuotedIdentifier(getDataSource(), dbResult.getString("primary_name")))
+                    .append(" FOR ").append(dbResult.getString("secondary_type_desc")).append(' ');
+            }
+            appendStoredOptions(ddl, dbResult, List.of());
+            return ddl.toString();
+        } catch (SQLException e) {
+            throw new DBCException("Error reading XML index definition", e);
+        }
+    }
+
+    /**
+     * {@code CREATE SPATIAL INDEX ix ON t ( [col] ) USING scheme WITH ( … ) ON [fg]}: the tessellation scheme with its bounding
+     * box, grid levels and cells per object as the scheme takes them, and the options the catalog keeps. The index is placed
+     * on its filegroup; on a partitioned table it is aligned with the table (a spatial index takes no partition scheme).
+     */
+    @Nullable
+    private String readSpatialIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        String sql = "SELECT QUOTENAME(C.name) AS column_name, T.tessellation_scheme, \n" +
+            "    T.bounding_box_xmin, T.bounding_box_ymin, T.bounding_box_xmax, T.bounding_box_ymax, \n" +
+            "    T.level_1_grid_desc, T.level_2_grid_desc, T.level_3_grid_desc, T.level_4_grid_desc, T.cells_per_object, \n" +
+            // A spatial index takes a filegroup only: on a partition scheme it is aligned with its table
+            "    S.is_padded, S.fill_factor, S.allow_row_locks, S.allow_page_locks, CASE WHEN DS.type = 'FG' THEN QUOTENAME(DS.name) END AS data_space \n" +
+            "FROM " + getSystemTableName("spatial_indexes") + " S \n" +
+            " JOIN " + getSystemTableName("spatial_index_tessellations") + " T ON T.object_id = S.object_id AND T.index_id = S.index_id \n" +
+            " JOIN " + getSystemTableName("index_columns") + " IC ON IC.object_id = S.object_id AND IC.index_id = S.index_id \n" +
+            " JOIN " + getSystemTableName("columns") + " C ON C.object_id = IC.object_id AND C.column_id = IC.column_id \n" +
+            " JOIN " + getSystemTableName("data_spaces") + " DS ON DS.data_space_id = S.data_space_id \n" +
+            "WHERE S.object_id = ? AND S.index_id = ?";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read SQL Server spatial index definition");
+             JDBCPreparedStatement dbStat = prepareIndexStatement(session, sql);
+             JDBCResultSet dbResult = dbStat.executeQuery()) {
+            if (!dbResult.next()) {
+                return null;
+            }
+            String scheme = dbResult.getString("tessellation_scheme");
+            StringBuilder ddl = new StringBuilder(" CREATE SPATIAL INDEX ").append(DBUtils.getQuotedIdentifier(this)).append(" ON ")
+                .append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL))
+                .append(" ( ").append(dbResult.getString("column_name")).append(" ) ")
+                .append("\n\t USING ").append(scheme).append(' ');
+            List<String> spatialOptions = new ArrayList<>();
+            // GEOMETRY_GRID and GEOMETRY_AUTO_GRID have a bounding box, the geography schemes none
+            if (dbResult.getObject("bounding_box_xmin") != null) {
+                spatialOptions.add("BOUNDING_BOX = ( " + formatNumber(dbResult.getDouble("bounding_box_xmin")) + ", "
+                    + formatNumber(dbResult.getDouble("bounding_box_ymin")) + ", " + formatNumber(dbResult.getDouble("bounding_box_xmax"))
+                    + ", " + formatNumber(dbResult.getDouble("bounding_box_ymax")) + " )");
+            }
+            // The AUTO_GRID schemes choose their own levels and take no GRIDS
+            if (dbResult.getString("level_1_grid_desc") != null && !scheme.endsWith("AUTO_GRID")) {
+                spatialOptions.add("GRIDS = ( LEVEL_1 = " + dbResult.getString("level_1_grid_desc") + ", LEVEL_2 = "
+                    + dbResult.getString("level_2_grid_desc") + ", LEVEL_3 = " + dbResult.getString("level_3_grid_desc") + ", LEVEL_4 = "
+                    + dbResult.getString("level_4_grid_desc") + " )");
+            }
+            spatialOptions.add("CELLS_PER_OBJECT = " + dbResult.getInt("cells_per_object"));
+            appendStoredOptions(ddl, dbResult, spatialOptions);
+            String dataSpace = dbResult.getString("data_space");
+            if (dataSpace != null) {
+                ddl.append("\n\t ON ").append(dataSpace).append(' ');
+            }
+            return ddl.toString();
+        } catch (SQLException e) {
+            throw new DBCException("Error reading spatial index definition", e);
+        }
+    }
+
+    /**
+     * {@code CREATE CLUSTERED COLUMNSTORE INDEX ix ON t [ORDER ( … )]} or {@code CREATE NONCLUSTERED COLUMNSTORE INDEX ix ON t
+     * ( [a] , [b] ) [WHERE …]}, with the compression delay and the filegroup or partition scheme. A columnstore index has no
+     * key columns and no column direction: its columns are the catalog's included columns, a clustered one has them all.
+     */
+    @Nullable
+    private String readColumnstoreIndexDefinition(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        boolean compressionDelay = getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2016_VERSION_MAJOR, 0);
+        boolean columnOrder = getDataSource().isServerVersionAtLeast(SQLServerConstants.SQL_SERVER_2022_VERSION_MAJOR, 0);
+        String sql = "SELECT I.type, I.filter_definition, " + (compressionDelay ? "I.compression_delay" : "NULL AS compression_delay") + ", \n" +
+            // A partition scheme is followed by the index's partitioning column, as CREATE INDEX takes it
+            "    QUOTENAME(DS.name) + ISNULL('(' + QUOTENAME(PC.name) + ')', '') AS data_space \n" +
+            "FROM " + getSystemTableName("indexes") + " I \n" +
+            " JOIN " + getSystemTableName("data_spaces") + " DS ON DS.data_space_id = I.data_space_id \n" +
+            " LEFT JOIN " + getSystemTableName("index_columns") + " PIC ON PIC.object_id = I.object_id AND PIC.index_id = I.index_id AND PIC.partition_ordinal = 1 \n" +
+            " LEFT JOIN " + getSystemTableName("columns") + " PC ON PC.object_id = PIC.object_id AND PC.column_id = PIC.column_id \n" +
+            "WHERE I.object_id = ? AND I.index_id = ?";
+        String columnsSql = "SELECT QUOTENAME(C.name) AS column_name, " + (columnOrder ? "IC.column_store_order_ordinal" : "0") + " AS order_ordinal \n" +
+            "FROM " + getSystemTableName("index_columns") + " IC \n" +
+            " JOIN " + getSystemTableName("columns") + " C ON C.object_id = IC.object_id AND C.column_id = IC.column_id \n" +
+            "WHERE IC.object_id = ? AND IC.index_id = ? AND IC.is_included_column = 1 \n" +
+            "ORDER BY IC.index_column_id";
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read SQL Server columnstore index definition")) {
+            List<String> columns = new ArrayList<>();
+            // The ORDER columns of an ordered columnstore index, by their position in the order
+            Map<Integer, String> orderColumns = new TreeMap<>();
+            try (JDBCPreparedStatement dbStat = prepareIndexStatement(session, columnsSql);
+                 JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    columns.add(dbResult.getString("column_name"));
+                    int ordinal = dbResult.getInt("order_ordinal");
+                    if (ordinal > 0) {
+                        orderColumns.put(ordinal, dbResult.getString("column_name"));
+                    }
+                }
+            }
+            try (JDBCPreparedStatement dbStat = prepareIndexStatement(session, sql);
+                 JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (!dbResult.next()) {
+                    return null;
+                }
+                boolean clustered = dbResult.getInt("type") == SQLServerSchema.IndexCache.INDEX_TYPE_CLUSTERED_COLUMNSTORE;
+                StringBuilder ddl = new StringBuilder(" CREATE ").append(clustered ? "CLUSTERED" : "NONCLUSTERED")
+                    .append(" COLUMNSTORE INDEX ").append(DBUtils.getQuotedIdentifier(this)).append(" ON ")
+                    .append(getTable().getFullyQualifiedName(DBPEvaluationContext.DDL)).append(' ');
+                // A clustered columnstore index has every column of its table and takes no column list
+                if (!clustered) {
+                    ddl.append("( ").append(String.join(" , ", columns)).append(" ) ");
+                }
+                if (!orderColumns.isEmpty()) {
+                    ddl.append("\n\t ORDER ( ").append(String.join(" , ", orderColumns.values())).append(" ) ");
+                }
+                String filter = dbResult.getString("filter_definition");
+                if (!CommonUtils.isEmpty(filter)) {
+                    ddl.append("\n\t WHERE  ").append(filter);
+                }
+                if (dbResult.getObject("compression_delay") != null) {
+                    ddl.append("\n\t WITH ( COMPRESSION_DELAY = ").append(dbResult.getInt("compression_delay")).append(" ) ");
+                }
+                ddl.append("\n\t ON ").append(dbResult.getString("data_space")).append(' ');
+                return ddl.toString();
+            }
+        } catch (SQLException e) {
+            throw new DBCException("Error reading columnstore index definition", e);
+        }
+    }
+
+    /**
+     * {@code WITH ( … )} of an XML or spatial index: the given options of its kind, then the options the catalog keeps for the
+     * index (padding, fill factor when set, row and page locks), so that the index made from it has the same catalog values.
+     */
+    private static void appendStoredOptions(@NotNull StringBuilder ddl, @NotNull ResultSet dbResult, @NotNull List<String> kindOptions)
+        throws SQLException {
+        List<String> options = new ArrayList<>(kindOptions);
+        options.add("PAD_INDEX = " + (dbResult.getBoolean("is_padded") ? "ON" : "OFF"));
+        int fillFactor = dbResult.getInt("fill_factor");
+        if (fillFactor != 0) {
+            options.add("FILLFACTOR = " + fillFactor);
+        }
+        options.add("ALLOW_ROW_LOCKS = " + (dbResult.getBoolean("allow_row_locks") ? "ON" : "OFF"));
+        options.add("ALLOW_PAGE_LOCKS = " + (dbResult.getBoolean("allow_page_locks") ? "ON" : "OFF"));
+        ddl.append("\n\t WITH ( ").append(String.join(" , ", options)).append(" ) ");
+    }
+
+    /**
+     * A number of the catalog as a literal of the statement: no exponent, no trailing zeros ({@code 500}, {@code -90.5}).
+     */
+    @NotNull
+    private static String formatNumber(double value) {
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * A statement of this index's catalog rows: its table's object id and its index id are the two parameters.
+     */
+    @NotNull
+    private JDBCPreparedStatement prepareIndexStatement(@NotNull JDBCSession session, @NotNull String sql) throws SQLException {
+        JDBCPreparedStatement dbStat = session.prepareStatement(sql);
+        dbStat.setLong(1, getTable().getObjectId());
+        dbStat.setLong(2, objectId);
+        return dbStat;
+    }
+
+    @NotNull
+    private String getSystemTableName(@NotNull String name) {
+        return SQLServerUtils.getSystemTableName(getDatabase(), name);
     }
 
     public SQLServerDatabase getDatabase() {

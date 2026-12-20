@@ -33,7 +33,8 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
 | `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
 | `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered |
-| `ext.mssql` | `SQLServerTableManager.getNestedOrderedCommands` | 테이블 DDL의 따로 선 `CREATE INDEX` 순서: 클러스터형 인덱스 먼저, 나머지는 이름 순(아래 "인덱스의 순서") |
+| `ext.mssql` | `SQLServerTableManager.getNestedOrderedCommands` | 테이블 DDL의 따로 선 `CREATE INDEX` 순서: 클러스터형 인덱스 먼저, 보조 XML 인덱스는 맨 뒤, 나머지는 이름 순(아래 "인덱스의 순서") |
+| `ext.mssql` | `SQLServerTableIndex.readXmlIndexDefinition`·`readSpatialIndexDefinition`·`readColumnstoreIndexDefinition`, `SQLServerSchema.IndexCache`(`using_xml_index_id`) | XML·공간·columnstore 인덱스의 정의를 그 종류의 문법으로 카탈로그에서 쓴다(아래 "XML·공간·columnstore 인덱스") |
 | `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
@@ -348,8 +349,54 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
   순서를 따른다(코드로만 확인).
 - **키.** 기본 키와 고유 키는 `CREATE TABLE` 안에 선언되므로 어떤 인덱스보다 먼저다. 키의 인덱스는 따로 쓰지 않는다(`isIncludeIndexInDDL`). 그래서
   클러스터형 키가 있는 테이블의 글은 전과 같고, 비클러스터형 기본 키와 다른 클러스터형 인덱스가 있는 테이블은 키, 클러스터형 인덱스, 나머지 순서다.
+- **보조 XML 인덱스.** 보조 XML 인덱스(`USING XML INDEX 기본 FOR …`)는 그 테이블의 다른 인덱스 뒤로 옮긴다. 기본 XML 인덱스 위에 만들어지므로 이름이
+  앞서도 기본 XML 인덱스보다 먼저 나오면 6333("Could not find PRIMARY XML index")으로 실패한다. 보조 인덱스끼리는 이름 순이다. 기본 XML 인덱스와 공간
+  인덱스가 필요로 하는 클러스터형 기본 키는 `CREATE TABLE` 안에 있어 늘 먼저다.
 - **인덱스된 뷰.** 뷰의 인덱스는 뷰의 DDL이 따로 쓰고 이미 클러스터형 인덱스가 먼저다(위 "인덱스된 뷰"). 바뀌지 않았다.
 - **Schema Compare.** 스크립트도 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만든다([schema-compare.md](schema-compare.md) "인덱스의 순서").
+
+## XML·공간·columnstore 인덱스
+
+인덱스 정의(`readIndexDefinition`, 인덱스 DDL 탭과 테이블·스키마 DDL, Schema Compare가 같은 DB 종류에서 쓰는 글)는 `sys.indexes.type`에 따라 그 종류의
+문법으로 쓴다. 일반 인덱스(rowstore, 1·2)의 질의와 글은 바뀌지 않았다(바이트 단위로 같음).
+
+```
+ CREATE PRIMARY XML INDEX px_doc ON db.dbo.t_doc ( [doc] ) 
+	 WITH ( PAD_INDEX = OFF , ALLOW_ROW_LOCKS = ON , ALLOW_PAGE_LOCKS = ON ) ;
+ CREATE XML INDEX sx_path ON db.dbo.t_doc ( [doc] ) 
+	 USING XML INDEX px_doc FOR PATH 
+	 WITH ( PAD_INDEX = OFF , ALLOW_ROW_LOCKS = ON , ALLOW_PAGE_LOCKS = ON ) ;
+ CREATE SPATIAL INDEX sp_shape ON db.dbo.t_doc ( [shape] ) 
+	 USING GEOMETRY_GRID 
+	 WITH ( BOUNDING_BOX = ( 0, 0, 500, 200 ) , GRIDS = ( LEVEL_1 = LOW, LEVEL_2 = MEDIUM, LEVEL_3 = HIGH, LEVEL_4 = MEDIUM ) , CELLS_PER_OBJECT = 32 , … ) 
+	 ON [PRIMARY] ;
+ CREATE NONCLUSTERED COLUMNSTORE INDEX ncci ON db.dbo.t ( [amount] , [flag] ) 
+	 WHERE  ([flag]=(1))
+	 WITH ( COMPRESSION_DELAY = 10 ) 
+	 ON [fg] ;
+ CREATE CLUSTERED COLUMNSTORE INDEX occi ON db.dbo.t_occi 
+	 ORDER ( [b] , [a] ) 
+	 WITH ( COMPRESSION_DELAY = 0 ) 
+	 ON [PRIMARY] ;
+```
+
+- **왜.** 일반 인덱스의 정의 질의는 `sys.stats`·`sysindexes`와 내부 조인하고 키 열을 읽는다. XML·공간 인덱스는 그 행이 없어 정의가 비었고, 인덱스
+  관리자가 모델로 `CREATE INDEX px_doc ON t (doc);`를 써서 실행하면 1977("Only XML Index can be created on XML column")로 실패했다. columnstore 인덱스는
+  키 열이 없어(열이 모두 포함 열) 정의가 비었고, 모델 글에는 필터·옵션·놓인 곳이 없었다. 세 종류 모두 인덱스 DDL 탭이 비어 있었다. Schema Compare는
+  정의가 없으면 표준 `CREATE INDEX 이름 ON 테이블 (열)`을 써서, columnstore 인덱스가 일반 비클러스터형 인덱스로 만들어지고 XML·공간 인덱스는 1977로 실패했다.
+- **XML(3).** `sys.xml_indexes`에서 기본(`xml_index_type` 0)과 보조(1)를 가린다. 보조는 `using_xml_index_id`의 기본 인덱스 이름과 `secondary_type_desc`
+  (VALUE·PATH·PROPERTY)로 `USING XML INDEX … FOR …`를 쓴다. XML 인덱스에는 열 방향과 `ON`이 없다(테이블의 클러스터형 인덱스를 따른다).
+  선택적 XML 인덱스(2·3)는 쓰지 않고 정의를 읽을 수 없다는 오류가 된다(인덱스 관리자는 그 주석 한 줄을 쓴다).
+- **공간(4).** `sys.spatial_index_tessellations`의 격자 방식(`USING GEOMETRY_GRID` 등), 경계 상자, 수준별 격자, 개체당 셀 수를 쓴다. 방식마다 받는 옵션이
+  다르다: `GEOMETRY_GRID`는 경계 상자·격자·셀, `GEOMETRY_AUTO_GRID`는 경계 상자·셀, `GEOGRAPHY_GRID`는 격자·셀, `GEOGRAPHY_AUTO_GRID`는 셀만.
+  `ON`은 파일 그룹일 때만 쓴다.
+- **columnstore(5·6).** 비클러스터형은 열 목록(포함 열 순서), 필터(`WHERE`), 압축 지연(`COMPRESSION_DELAY`, 2016부터), `ON`(파일 그룹 또는 구성표와 분할 열,
+  위 "파티션")을 쓴다. 클러스터형은 열 목록이 없고, 정렬 열(`ORDER`, `column_store_order_ordinal`, 2022부터)이 있으면 쓴다.
+- **저장된 옵션만.** XML·공간 인덱스의 `WITH`에는 `PAD_INDEX`, 0이 아닌 `FILLFACTOR`, `ALLOW_ROW_LOCKS`, `ALLOW_PAGE_LOCKS`를 서버에 기록된 값으로 쓴다.
+  만들 때만 쓰는 옵션(`SORT_IN_TEMPDB`, `ONLINE` 등)은 쓰지 않는다.
+- **인덱스 목록.** 목록 질의(`IndexCache`)가 `sys.xml_indexes.using_xml_index_id`를 함께 읽어 보조 XML 인덱스를 안다(위 "인덱스의 순서").
+  Babelfish·Synapse에서는 읽지 않는다.
+- **인덱스 수정.** 인덱스 관리자는 정의를 그대로 쓰므로 XML·공간·columnstore 인덱스를 지우고 다시 만드는 글도 이 문법이다.
 
 ## 이 순서로 풀리지 않는 것
 
@@ -364,7 +411,12 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
 - Schema Compare의 키 스크립트(`ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY|UNIQUE (열)`)는 드라이버의 키 관리자가 아니라 표준 SQL로 써서
   `CLUSTERED`·`NONCLUSTERED`와 키 열의 `DESC`가 없다. 대상에서 지운 클러스터형 고유 키, 힙의 비클러스터형 기본 키는 다른 모양으로 다시 만들어진다.
   Schema Compare는 키의 클러스터형과 열 방향을 비교하지 않아, 그 뒤에도 같다고 본다.
-- 파티션별 데이터 압축(`DATA_COMPRESSION`)은 쓰지 않는다.
+- 파티션별 데이터 압축(`DATA_COMPRESSION`, columnstore의 `COLUMNSTORE_ARCHIVE` 포함)은 쓰지 않는다.
+- Schema Compare 스크립트는 한 테이블의 인덱스를 클러스터형 다음 이름 순으로 만든다. 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스는 6333으로
+  실패한다(테이블 DDL은 맨 뒤로 옮긴다, 위 "인덱스의 순서"). 비교 번들은 드라이버를 모르므로 모델에 인덱스 사이의 의존을 알리는 방법이 있어야 한다.
+- Schema Compare의 `CREATE TABLE`은 표준 SQL이라 파티션 구성표(`ON [ps]([열])`)가 없다. 파티션된 테이블의 클러스터형 columnstore 인덱스(구성표에 놓임)는
+  파티션되지 않은 테이블에 만들 수 없어 35316으로 실패한다.
+- 선택적 XML 인덱스와 메모리 최적화 테이블의 해시 인덱스는 이 문법으로 쓰지 않는다(위 "XML·공간·columnstore 인덱스").
 
 ## CREATE를 ALTER로
 
@@ -393,6 +445,7 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
 써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다. upstream의 인덱스 정의는
 `sys.filegroups`와 내부 조인해 파티션 구성표에 둔 인덱스의 정의가 비어 있었고, 테이블 DDL은 `ON`을 쓰지 않아 파티션된 테이블이 파티션되지 않은 테이블로
 만들어졌다. 인덱스 목록은 서버가 덧붙인 분할 열을 인덱스의 열로 읽었다. upstream의 키 선언은 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않았다.
+upstream의 XML·공간·columnstore 인덱스는 정의가 비어, 모델의 `CREATE INDEX` 글로 나왔다.
 upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는 `CREATE`(대소문자 그대로)를 바꿔, 문장 앞 주석에 그 낱말이 있으면 주석이 바뀌고
 문장은 `CREATE` 그대로였다. 소문자 `create or alter`는 `ALTER or alter`가 되었다.
 
@@ -505,3 +558,12 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   인덱스가 먼저이고(설명은 그 뒤), 글은 줄의 순서만 다르다. 클러스터형 키·기본 키의 테이블 글과 PostgreSQL·MariaDB 테이블 DDL은 바이트 단위로 같다.
   Generate SQL ▸ DDL과 스키마 DDL 글을 빈 DB에서 실행해 오류 0, `sys.indexes`(열·포함 열·필터·놓인 곳·설명)가 원본과 같다(차이 0). 다시 연결한 뒤·새로
   고친 뒤 같음. 인덱스된 뷰의 DDL은 전처럼 클러스터형 인덱스가 먼저. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "XML·공간·columnstore 인덱스": XML·공간·columnstore 인덱스의 정의를 그 종류의 문법으로 카탈로그(`sys.xml_indexes`,
+  `sys.spatial_index_tessellations`, `sys.indexes`)에서 씀. 보조 XML 인덱스는 테이블 DDL의 맨 뒤(결함 611). 고치기 전에는 XML·공간 인덱스가
+  `CREATE INDEX px_doc ON … (doc);`로 나와 스키마 DDL 실행이 1977로 멈췄고, columnstore 인덱스는 필터·옵션·놓인 곳이 없었고, 세 종류의 인덱스 DDL 탭이
+  비어 있었다. Schema Compare는 columnstore 인덱스를 일반 비클러스터형 인덱스로 만들었다. 확인: SQL Server 2022. 기본 XML(채우기 비율 포함)과 그 앞 이름의
+  보조 VALUE·PATH·PROPERTY, 네 격자 방식의 공간 인덱스(파일 그룹 포함), 필터·압축 지연·파일 그룹의 비클러스터형 columnstore, 클러스터형 columnstore
+  (파일 그룹, 파티션 구성표, 정렬 열), 일반 인덱스. 일반 인덱스의 글은 바이트 단위로 같다. 스키마 DDL과 Generate SQL ▸ DDL 글을 빈 DB에서 실행해 오류 0,
+  카탈로그(종류, 열, 필터, 놓인 곳, XML·공간 설정, 옵션, 설명)가 원본과 같다. 다른 것은 일반 인덱스의 채우기 비율 0이 100으로 쓰이는 것뿐(전과 같음).
+  Schema Compare: 스크립트의 문법이 맞고, 보조 XML 인덱스의 테이블과 파티션된 테이블을 빼면 실행 오류 0, 카탈로그가 같다. 두 테이블은 위 한계대로
+  6333·35316으로 실패한다. 다시 연결한 뒤·새로 고친 뒤 같음. 회귀 테스트는 실행하지 않았다

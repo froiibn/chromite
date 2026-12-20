@@ -808,6 +808,9 @@ DROP INDEX ucx_drop ON dbo.v_drop
 - **키는 그대로.** 기본 키·UNIQUE는 인덱스보다 앞 단계이고 표준 SQL이라 클러스터형 여부를 쓰지 않는다([mssql-schema-ddl.md](mssql-schema-ddl.md)
   "이 순서로 풀리지 않는 것"). 비클러스터형 기본 키와 다른 클러스터형 인덱스가 있는 테이블은 기본 키가 클러스터형으로 만들어져 클러스터형 인덱스가
   1902로 실패한다(이 순서와 관계없는 한계).
+- **보조 XML 인덱스는 이름 순.** SQL Server의 XML·공간·columnstore 인덱스는 원본의 정의를 그대로 쓴다([mssql-schema-ddl.md](mssql-schema-ddl.md)
+  "XML·공간·columnstore 인덱스"). 보조 XML 인덱스는 기본 XML 인덱스 위에 만들어지지만 이 단계는 그것을 모른다. 이름이 기본 XML 인덱스보다 앞서는 보조
+  XML 인덱스는 6333으로 실패한다(테이블 DDL은 맨 뒤로 옮긴다). 고치려면 모델이 인덱스 사이의 의존을 알려야 한다.
 - 확인(SQL Server 2022, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는 컨테이너 안의
   별도 세션으로 읽음). `chr_610.dbo` → `chr_610_cmp.dbo`(연결 기본 DB `master`): 대상에 인덱스 없이 있는 테이블(원본에 `ix_a`, `ux_c`, `zz_clustered`),
   대상에 없는 테이블 셋(`ix_z`와 클러스터형 고유 인덱스 `ux_k`, 클러스터형 기본 키와 `ix_v`, 비클러스터형 기본 키·클러스터형 고유 키와 `a_n`).
@@ -1048,3 +1051,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   테이블 자신의 차이 선택(`isOwnSelected`). `PostgreForeignKeyManager`가 설명만 바뀐 외래 키를 지우고 다시 만들던 것을 `COMMENT ON CONSTRAINT`만 쓰게 고침.
   설명이 같은 비교의 결과·스크립트는 그대로다(SQL Server 2022, PostgreSQL 17, MariaDB에서 고치기 전과 고친 빌드로 확인). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 같은 종류 DB 비교의 결과와 스크립트, 결과 트리의 확인란, PostgreSQL 외래 키의 Properties 편집(설명만 바꿀 때)
+- 2026-12-20 SQL Server의 XML·공간·columnstore 인덱스가 원본 정의로 만들어짐(드라이버의 인덱스 정의가 비어 있지 않게 됨, 결함 611,
+  [mssql-schema-ddl.md](mssql-schema-ddl.md) "XML·공간·columnstore 인덱스"). 전에는 표준 `CREATE INDEX 이름 ON 테이블 (열)`이라 columnstore 인덱스가
+  일반 비클러스터형 인덱스로 만들어지고 XML·공간 인덱스는 1977로 실패했다. 비교 번들은 바꾸지 않았다. 보조 XML 인덱스의 순서는 위 "인덱스의 순서"의
+  한계. SQL Server 2022에서 확인. 회귀 테스트는 실행하지 않았다
