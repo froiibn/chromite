@@ -74,7 +74,8 @@ import java.util.regex.Pattern;
  * parameters are read with one driver call per routine name.
  * A view's DDL is its CREATE statement ({@link #getViewDDL}), as the dedicated PostgreSQL model writes it: the server keeps
  * only the query, and every caller shows or runs the text as a statement (the DDL tab, Generate SQL, Modify, Schema
- * Compare's script).
+ * Compare's script). A materialized view's DDL makes its indexes too, so that Modify replaces the view by dropping it and
+ * running the DDL ({@link #isViewRecreatedOnChange}), as the dedicated model does.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: a routine's definition is read by its OID; it was read by its schema and name, so a routine whose
@@ -90,6 +91,9 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: a view's DDL is its CREATE statement, and a materialized view has one; the DDL was the bare query,
  *   so Schema Compare's script dropped a changed view and ran a SELECT in place of making it (defect 641,
  *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 뷰 DDL").
+ * - 2026-12-21 Chromite: a materialized view's DDL makes its indexes, and a change of one drops it and runs the DDL; Modify's
+ *   {@code CREATE MATERIALIZED VIEW} failed with "already exists" (defect 643,
+ *   docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -113,16 +117,18 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
     /**
      * The view's CREATE statement, in the shape of the dedicated PostgreSQL model ({@code PostgreUtils.getViewDDL}): a view is
      * {@code CREATE OR REPLACE VIEW}, a materialized view {@code CREATE MATERIALIZED VIEW … WITH [NO] DATA} (the server has
-     * no OR REPLACE for a materialized view; the last clause keeps whether it holds rows). The server keeps only the query
-     * ({@code pg_views}, {@code pg_matviews}), and a materialized view is in {@code pg_matviews} only. A definition that is
-     * already a CREATE statement (Redshift views without schema binding) is kept as it is. A view no longer in the catalog
-     * has no definition (null).
+     * no OR REPLACE for a materialized view; the last clause keeps whether it holds rows), then the server's statements of its
+     * indexes ({@code pg_indexes}) after a {@code -- View indexes:} line, as the dedicated model writes them (dropping the view
+     * drops them). The server keeps only the query ({@code pg_views}, {@code pg_matviews}), and a materialized view is in
+     * {@code pg_matviews} only. A definition that is already a CREATE statement (Redshift views without schema binding) is kept
+     * as it is. A view no longer in the catalog has no definition (null).
      */
     @Override
     public String getViewDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericView sourceObject, @NotNull Map<String, Object> options) throws DBException {
         boolean materialized = GenericConstants.TABLE_TYPE_MATERIALIZED_VIEW.equalsIgnoreCase(sourceObject.getTableType());
         String definition;
         boolean populated = true;
+        List<String> indexes = new ArrayList<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read view definition")) {
             if (materialized) {
                 try (JDBCPreparedStatement dbStat = session.prepareStatement(
@@ -135,6 +141,16 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
                         }
                         definition = dbResult.getString(1);
                         populated = dbResult.getBoolean(2);
+                    }
+                }
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                    "SELECT indexdef FROM pg_catalog.pg_indexes WHERE schemaname=? AND tablename=? ORDER BY indexname")) {
+                    dbStat.setString(1, sourceObject.getContainer().getName());
+                    dbStat.setString(2, sourceObject.getName());
+                    try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                        while (dbResult.next()) {
+                            indexes.add(dbResult.getString(1));
+                        }
                     }
                 }
             } else {
@@ -157,7 +173,23 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
         if (materialized) {
             ddl.append(populated ? "\nWITH DATA" : "\nWITH NO DATA");
         }
-        return ddl.append(';').toString();
+        ddl.append(';');
+        if (!indexes.isEmpty()) {
+            ddl.append("\n\n-- View indexes:\n");
+            for (String index : indexes) {
+                ddl.append(index).append(";\n");
+            }
+        }
+        return ddl.toString();
+    }
+
+    /**
+     * A materialized view: the server has no {@code CREATE OR REPLACE} for one, and its DDL ({@link #getViewDDL}) makes its
+     * indexes again, as the dedicated PostgreSQL model's does.
+     */
+    @Override
+    public boolean isViewRecreatedOnChange(@NotNull GenericView view) {
+        return GenericConstants.TABLE_TYPE_MATERIALIZED_VIEW.equalsIgnoreCase(view.getTableType());
     }
 
     @Override

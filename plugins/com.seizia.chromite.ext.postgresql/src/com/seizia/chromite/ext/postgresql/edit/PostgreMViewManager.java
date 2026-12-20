@@ -34,12 +34,20 @@ import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.struct.SQLTableManager;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.ArrayUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
 
 /**
  * PostgreViewManager
+ *
+ * 설계: a materialized view has no {@code CREATE OR REPLACE}: Modify drops it and runs its definition, which makes its indexes
+ * again ({@code PostgreMaterializedView.readExtraDefinition}), then writes its comment again.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: Modify writes the view's comment again after making it; dropping the view dropped the comment without
+ *   a word (defect 643, docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
  */
 public class PostgreMViewManager extends PostgreViewManager {
 
@@ -101,6 +109,10 @@ public class PostgreMViewManager extends PostgreViewManager {
         if (!command.hasProperty(DBConstants.PROP_ID_DESCRIPTION) || command.getProperties().size() > 1) {
             super.addObjectDeleteActions(monitor, executionContext, actionList, new ObjectDeleteCommand(mView, "Drop view"), options);
             super.addObjectModifyActions(monitor, executionContext, actionList, command, options);
+            if (!command.hasProperty(DBConstants.PROP_ID_DESCRIPTION) && !CommonUtils.isEmpty(mView.getDescription())) {
+                // Dropping the view dropped its comment (a changed comment is written by addObjectExtraActions)
+                addCommentAction(actionList, mView);
+            }
         }
         if (command.hasProperty("tablespace")) {
             final String alterPrefix = "ALTER " + mView.getTableTypeName() + " " + command.getObject().getFullyQualifiedName(DBPEvaluationContext.DDL) + " ";
