@@ -137,10 +137,18 @@ import java.util.regex.Pattern;
  *     그 이름을 받지 않고(MariaDB 1280), Oracle은 이름 없는 제약 조건에 {@code SYS_C…}를 붙인다. 두 DB의 DDL은 이 이름을 쓰지 않으므로
  *     대상 DB가 이름 없는 키처럼 이름을 붙인다. 이름 규칙을 DB마다 코드에 적지 않고 DB(드라이버)의 DDL에 맡긴다.</li>
  *     <li>순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 →
- *     기본 키·UNIQUE → 자동 생성 → 테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거). 의존하는 것을 먼저 지우고, 가리킬 것을
+ *     기본 키·UNIQUE → 자동 생성 → 테이블의 클러스터형 인덱스 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명). 의존하는 것을 먼저 지우고, 가리킬 것을
  *     먼저 만든다. 클러스터형 인덱스가 다른 인덱스보다 앞인 것은 SQL Server가 뒤에 만든 클러스터형 인덱스에 맞춰 그 테이블의 비클러스터형
  *     인덱스를 다시 만들기 때문이다. 다른 인덱스의 순서는 그대로다.</li>
  *     <li>다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮긴다. 함수식({@code now()} 등)은 대상 DB에 없을 수 있어 주석을 남긴다.</li>
+ *     <li>설명({@link #changeDescription}): 대상 객체의 설명 속성({@link SchemaComparer#DESCRIPTION_PROPERTIES})을 같은 방법으로 원본 값(없으면
+ *     빈 값)으로 바꿔 관리자가 DB의 문장을 쓰게 한다(SQL Server {@code sp_add/update/dropextendedproperty}, PostgreSQL·Oracle
+ *     {@code COMMENT ON}, MySQL {@code ALTER TABLE … COMMENT}·{@code MODIFY COLUMN … COMMENT}). 설명만 다르면 객체를 그대로 두고 설명만 바꾼다
+ *     (키·인덱스도 지우고 만들지 않는다). 열은 다른 변경과 같은 명령에, 나머지는 모든 바꾸기 뒤의 마지막 단계에 쓴다. 그 자리에서 바뀐
+ *     뷰·루틴·트리거는 대상의 설명을 지니므로 바꾸기 뒤에 설명을 쓴다. 바꾸는 글이 원본 설명을 이미 쓰면(Oracle 뷰 DDL의 {@code COMMENT ON},
+ *     MySQL 루틴의 {@code COMMENT}) 다시 쓰지 않는다. 지우고 다시 만드는 객체는 그 관리자가 지운 객체의 상태(SQL Server는 설명이 있는지
+ *     물어 add·update를 고름)로 문장을 쓰므로 설명을 쓰지 않고 주석을 남긴다. 드라이버가 바꿀 수 없는 설명(SQL Server 인덱스·트리거·키,
+ *     PostgreSQL 인덱스)도 주석을 남긴다.</li>
  * </ul>
  * 스크립트는 실행하지 않는다. 화면은 쿼리 창에 열어 사용자가 검토하고 실행한다. 작업 스레드에서 부른다(DB를 읽는다).
  * 스크립트 전체가 대상 DB/스키마에서 돌고 그곳에 남으므로(글이 대상으로 옮겨 가는 문장으로 시작하고, 창도 그곳에서 돎) 관리자의 동작은
@@ -186,6 +194,8 @@ import java.util.regex.Pattern;
  *   SQL Server 인덱스된 뷰가 스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  * - 2026-12-20 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만듦({@link #addTableIndex}). 전에는 이름 순이라 이름이 앞서는 비클러스터형
  *   인덱스가 힙에 만들어진 뒤 클러스터형 인덱스를 만들 때 다시 만들어졌다 (결함 610, docs/chromite/schema-compare.md "인덱스의 순서")
+ * - 2026-12-20 설명(주석)의 차이를 대상 관리자로 설정·삭제함({@link #changeDescription}). 전에는 설명을 비교하지 않아 스크립트가 옮기지
+ *   않았다 (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public final class SchemaScriptGenerator {
 
@@ -219,6 +229,13 @@ public final class SchemaScriptGenerator {
      * An auto-generation value for a new column, set after the table's keys exist.
      */
     private record PendingGeneration(@NotNull DBSEntityAttribute column, @NotNull String propertyId, @NotNull Object value) {
+    }
+
+    /**
+     * The statement that replaces a changed object, and whether the target's object is dropped before it (its
+     * description goes with it).
+     */
+    private record Replacement(@NotNull String text, boolean dropped) {
     }
 
     private final DBRProgressMonitor monitor;
@@ -255,6 +272,10 @@ public final class SchemaScriptGenerator {
     private final List<DBEPersistAction> addIndexes = new ArrayList<>();
     private final List<DBEPersistAction> addForeignKeys = new ArrayList<>();
     private final List<DBEPersistAction> createCode = new ArrayList<>();
+    /**
+     * Descriptions set or cleared in place, after the objects they are on are replaced.
+     */
+    private final List<DBEPersistAction> descriptions = new ArrayList<>();
     /**
      * Source table definitions read for key names (null when a table has none), so a table is read once.
      */
@@ -353,7 +374,7 @@ public final class SchemaScriptGenerator {
     private List<DBEPersistAction> collect() {
         List<DBEPersistAction> actions = new ArrayList<>();
         for (List<DBEPersistAction> phase : List.of(dropForeignKeys, dropCode, dropIndexes, dropKeys, dropColumns, dropTables, dropSequences,
-            sequences, createTables, columns, addKeys, autoGeneration, addClusteredIndexes, addIndexes, addForeignKeys, createCode)) {
+            sequences, createTables, columns, addKeys, autoGeneration, addClusteredIndexes, addIndexes, addForeignKeys, createCode, descriptions)) {
             actions.addAll(phase);
         }
         return actions;
@@ -421,37 +442,116 @@ public final class SchemaScriptGenerator {
                     addItem(child);
                 }
             }
+            changeDescription(item, null);
             return;
         }
         // A view with children has the same definition and only its indexes differ (SchemaComparer.compareView)
         if (item.getKind() == SchemaCompareItem.Kind.VIEW && !item.getChildren().isEmpty()) {
             changeViewIndexes(item);
+            changeDescription(item, null);
             return;
         }
         DBSObject source = requireSource(item);
         DBSObject target = requireTarget(item);
+        // Only the description differs: it is set in place, the object stays
+        boolean descriptionOnly = item.getDifferences().stream().allMatch(d -> d.property() == SchemaCompareItem.Property.DESCRIPTION);
+        if (descriptionOnly && item.getKind() != SchemaCompareItem.Kind.COLUMN) {
+            changeDescription(item, null);
+            return;
+        }
         switch (item.getKind()) {
-            case VIEW, ROUTINE, TRIGGER -> replaceDefinition(item.getKind(), source, target);
+            case VIEW, ROUTINE, TRIGGER -> changeDescription(item, replaceDefinition(item.getKind(), source, target));
             case SEQUENCE -> alterSequence((DBSSequence) source, (DBSSequence) target, item);
             case COLUMN -> modifyColumn((DBSEntityAttribute) source, (DBSEntityAttribute) target, item);
             case PRIMARY_KEY -> {
                 drop(item.getKind(), target);
-                addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY));
+                changeDescription(item, recreated(addKeys,
+                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_PRIMARY_KEY)));
             }
             case UNIQUE_KEY -> {
                 drop(item.getKind(), target);
-                addKeys.add(addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE));
+                changeDescription(item, recreated(addKeys,
+                    addKey(getTargetTableName(item), getSourceTable(item), (DBSEntityConstraint) source, CLAUSE_UNIQUE)));
             }
             case FOREIGN_KEY -> {
                 drop(item.getKind(), target);
-                addForeignKeys.add(addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source));
+                changeDescription(item, recreated(addForeignKeys,
+                    addForeignKey(getTargetTableName(item), getSourceTable(item), (DBSEntityAssociation) source)));
             }
             case INDEX -> {
                 drop(item.getKind(), target);
-                addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
+                DBEPersistAction action = addTableIndex(getTargetTableName(item), getSourceTable(item), (DBSTableIndex) source);
+                changeDescription(item, new Replacement(action.getScript(), true));
             }
             default -> throw new IllegalStateException("Unexpected item " + item);
         }
+    }
+
+    /**
+     * Adds the statement that makes a dropped key again to its phase.
+     */
+    @NotNull
+    private static Replacement recreated(@NotNull List<DBEPersistAction> phase, @NotNull DBEPersistAction action) {
+        phase.add(action);
+        return new Replacement(action.getScript(), true);
+    }
+
+    /**
+     * Sets or clears the target object's description like the source's, when the item's own differences have it and are
+     * selected ({@link SchemaCompareItem#isOwnSelected}). Through the target driver's object manager, as the Properties
+     * screen does: it writes the database's own statement (SQL Server {@code sp_add/update/dropextendedproperty},
+     * PostgreSQL and Oracle {@code COMMENT ON}, MySQL {@code ALTER TABLE … COMMENT}, {@code MODIFY COLUMN … COMMENT}).
+     * Not when the statement that replaces the object writes the description already (Oracle view DDL, MySQL routine
+     * COMMENT); a note when the object is made again without it, or when the driver can't change it.
+     */
+    private void changeDescription(@NotNull SchemaCompareItem item, @Nullable Replacement replacement) throws DBException {
+        SchemaCompareItem.Difference difference = getDescriptionDifference(item);
+        if (difference == null || !item.isOwnSelected()) {
+            return;
+        }
+        DBSObject target = requireTarget(item);
+        String description = difference.sourceValue();
+        if (replacement != null) {
+            if (description != null && replacement.text().contains(SQLUtils.quoteString(target, description))) {
+                return;
+            }
+            if (replacement.dropped()) {
+                if (description != null) {
+                    descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_description_not_set, getFullName(target))));
+                }
+                return;
+            }
+        }
+        DBECommandContext context = newContext();
+        if (!setDescription(new PropertySourceEditable(context, target, target), target, description)) {
+            descriptions.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_description, getFullName(target))));
+            return;
+        }
+        render(context, new HashMap<>(), descriptions);
+    }
+
+    @Nullable
+    private static SchemaCompareItem.Difference getDescriptionDifference(@NotNull SchemaCompareItem item) {
+        for (SchemaCompareItem.Difference difference : item.getDifferences()) {
+            if (difference.property() == SchemaCompareItem.Property.DESCRIPTION) {
+                return difference;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Sets an object's description through the first editable description property of its driver
+     * ({@link SchemaComparer#DESCRIPTION_PROPERTIES}); none is an empty one, which the managers clear. False when the
+     * driver has none to change.
+     */
+    private boolean setDescription(@NotNull PropertySourceEditable properties, @NotNull Object object, @Nullable String description) {
+        for (String id : SchemaComparer.DESCRIPTION_PROPERTIES) {
+            if (setProperty(properties, object, id, CommonUtils.notEmpty(description))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @NotNull
@@ -914,6 +1014,12 @@ public final class SchemaScriptGenerator {
                     }
                 }
                 case AUTO_GENERATED -> autoGenerated = true;
+                case DESCRIPTION -> {
+                    // In the same command: MySQL writes the comment in the column's MODIFY COLUMN
+                    if (!setDescription(properties, targetColumn, difference.sourceValue())) {
+                        notes.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_description, getFullName(targetColumn))));
+                    }
+                }
                 default -> {
                 }
             }
@@ -1206,9 +1312,13 @@ public final class SchemaScriptGenerator {
 
     /**
      * Makes an index of a table: a clustered index goes before the other indexes of the script, whose order stays.
+     * Returns the statement (a changed index's description is checked against it).
      */
-    private void addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
-        (isClustered(index) ? addClusteredIndexes : addIndexes).add(createIndex(tableName, sourceTable, index));
+    @NotNull
+    private DBEPersistAction addTableIndex(@NotNull String tableName, @NotNull DBSEntity sourceTable, @NotNull DBSTableIndex index) throws DBException {
+        DBEPersistAction action = createIndex(tableName, sourceTable, index);
+        (isClustered(index) ? addClusteredIndexes : addIndexes).add(action);
+        return action;
     }
 
     @NotNull
@@ -1363,33 +1473,43 @@ public final class SchemaScriptGenerator {
         phase.add(new SQLDatabasePersistAction("Create " + source.getName(), names.remap(definition), !(source instanceof DBSSequence))); //$NON-NLS-1$
     }
 
-    private void replaceDefinition(@NotNull SchemaCompareItem.Kind kind, @NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
+    /**
+     * Replaces a changed view, routine or trigger with the source's definition; returns what replaces it, or null when
+     * nothing does (a note says why) and the target's object stays.
+     */
+    @Nullable
+    private Replacement replaceDefinition(@NotNull SchemaCompareItem.Kind kind, @NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
         String definition = readScriptDefinition(source);
         if (definition == null) {
             createCode.add(comment(NLS.bind(SchemaCompareMessages.script_no_definition, getFullName(source))));
-            return;
+            return null;
         }
         // Before the drop: the target's object stays when the source's can't be made there
         String missingType = getMissingType(source);
         if (missingType != null) {
             createCode.add(comment(NLS.bind(SchemaCompareMessages.script_type_not_found_object, source.getName(), missingType)));
-            return;
+            return null;
         }
-        if (kind == SchemaCompareItem.Kind.VIEW && replaceViewInPlace(source, target)) {
-            return;
+        if (kind == SchemaCompareItem.Kind.VIEW) {
+            String statement = replaceViewInPlace(source, target);
+            if (statement != null) {
+                return new Replacement(statement, false);
+            }
         }
         String remapped = names.remap(definition);
         // A view without an in-place statement is dropped first even with CREATE OR REPLACE (see replaceViewInPlace)
-        if (kind == SchemaCompareItem.Kind.VIEW || !REPLACING_CREATE.matcher(remapped).find()) {
+        boolean dropped = kind == SchemaCompareItem.Kind.VIEW || !REPLACING_CREATE.matcher(remapped).find();
+        if (dropped) {
             drop(kind, target);
         }
         createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), remapped, true)); //$NON-NLS-1$
+        return new Replacement(remapped, dropped);
     }
 
     /**
      * Replaces a changed view with the statement its driver writes to change the view in place
      * ({@link DBPScriptObject#OPTION_OBJECT_ALTER}: SQL Server {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW}),
-     * and says whether it did. Dropping the view loses what the target has on it (permissions, triggers, comments, rules) and
+     * and returns that statement, or null when it didn't. Dropping the view loses what the target has on it (permissions, triggers, comments, rules) and
      * fails while another view reads it. A view whose driver writes no such statement is dropped and made again, as before.
      * A view that can't stay in place is too, after a comment that says why and what is lost: its columns change where the
      * dialect replaces a view only with the same columns ({@code SQLDialect.isViewReplaceKeepingColumns}), or the script
@@ -1399,32 +1519,34 @@ public final class SchemaScriptGenerator {
      * A view whose definition writes objects attached to it ({@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS}:
      * PostgreSQL triggers) keeps them when they are the source's; otherwise the target's are dropped and the source's follow.
      */
-    private boolean replaceViewInPlace(@NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
+    @Nullable
+    private String replaceViewInPlace(@NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
         if (!(source instanceof DBPScriptObjectExt2 scriptObject) || !scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_OBJECT_ALTER)) {
-            return false;
+            return null;
         }
         Map<String, Object> options = new HashMap<>();
         options.put(DBPScriptObject.OPTION_OBJECT_ALTER, true);
         String statement = readScriptDefinition(source, options);
         if (statement == null) {
-            return false;
+            return null;
         }
         // A view the server keeps over the table change is replaced after it (Oracle): dropping it would lose the target's grants
         String changedTable = targetDataSource.getSQLDialect().isTableChangeUnderViewAllowed() ? null : getChangedTableRead(target);
         if (changedTable != null) {
             dropCode.add(comment(NLS.bind(SchemaCompareMessages.script_view_recreated_table, getFullName(target), changedTable)));
-            return false;
+            return null;
         }
         if (targetDataSource.getSQLDialect().isViewReplaceKeepingColumns() && !keepsColumns(source, target)) {
             dropCode.add(comment(NLS.bind(SchemaCompareMessages.script_view_recreated_columns, getFullName(target))));
-            return false;
+            return null;
         }
         DBEPersistAction attached = replaceAttachedObjects(source, target);
-        createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), names.remap(statement), true)); //$NON-NLS-1$
+        String remapped = names.remap(statement);
+        createCode.add(new SQLDatabasePersistAction("Replace " + target.getName(), remapped, true)); //$NON-NLS-1$
         if (attached != null) {
             createCode.add(attached);
         }
-        return true;
+        return remapped;
     }
 
     /**

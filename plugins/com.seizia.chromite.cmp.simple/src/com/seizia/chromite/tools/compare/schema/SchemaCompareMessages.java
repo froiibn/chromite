@@ -39,6 +39,8 @@ import org.eclipse.osgi.util.NLS;
  *   만들 때 대상이 그 뷰에 둔 것을 잃는다는 주석 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-20 {@code script_view_indexes_recreated}, {@code script_view_index_needs_clustered}: 뷰의 클러스터형 인덱스를 지우면 다른 인덱스도
  *   지워져 다시 만든다는 주석과, 클러스터형 인덱스가 없어 인덱스를 만들지 않는다는 주석 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
+ * - 2026-12-20 {@code script_cannot_change_description}, {@code script_description_not_set}: 드라이버가 설명을 바꾸지 못한다는 주석과, 다시 만드는
+ *   객체에 스크립트가 설명을 넣지 않는다는 주석 (작업 607, docs/chromite/schema-compare.md "설명")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -62,6 +64,8 @@ public class SchemaCompareMessages extends NLS {
     public static String script_view_recreated_columns;
     public static String script_view_indexes_recreated;
     public static String script_view_index_needs_clustered;
+    public static String script_cannot_change_description;
+    public static String script_description_not_set;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);

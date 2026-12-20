@@ -107,10 +107,16 @@ import java.util.Objects;
  * - 2026-11-30 스크립트 창을 {@code openPlacedScript}로 엶: 주 세션을 함께 쓰는 창에서 글의 {@code USE}가 그 세션을 대상 DB로 옮기던 것을
  *   그 창의 자기 세션에서 돌게 함(앱 변경 #197, docs/chromite/swing-sql-editor-session-ui.md "개체의 곳으로 옮겨 가는 글: 주 세션을 함께 쓰는 창")
  * - 2026-12-06 UNIQUE 제약 조건 항목과 자동 생성 차이의 이름·아이콘 (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
+ * - 2026-12-20 설명 차이: 값을 따옴표 안에 한 줄로(줄바꿈은 공백, 긴 설명은 잘라) 보임. 자식이 있는 항목의 자기 차이(테이블의 설명)도
+ *   확인란이 고르는 것에 넣음({@link #isFullySelected}) (작업 607, docs/chromite/schema-compare.md "설명")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
     private static final Log log = Log.getLog(SchemaComparePanel.class);
+    /**
+     * The characters of a free-text difference value (a description) the tree shows.
+     */
+    private static final int MAX_TEXT_VALUE = 80;
 
     private static int documentCounter;
 
@@ -604,8 +610,15 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         tree.repaint();
     }
 
+    /**
+     * Whether the item, its own differences (a table's description) and all its children are checked.
+     */
     private static boolean isFullySelected(@NotNull SchemaCompareItem item) {
-        return item.getChildren().isEmpty() ? item.isSelected() : item.getChildren().stream().allMatch(SchemaComparePanel::isFullySelected);
+        if (item.getChildren().isEmpty()) {
+            return item.isSelected();
+        }
+        return (item.getDifferences().isEmpty() || item.isOwnSelected())
+            && item.getChildren().stream().allMatch(SchemaComparePanel::isFullySelected);
     }
 
     //////////////////////////////////////////////////////////
@@ -852,6 +865,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             case INCREMENT -> CompareMessages.compare_property_increment;
             case MIN_VALUE -> CompareMessages.compare_property_min_value;
             case MAX_VALUE -> CompareMessages.compare_property_max_value;
+            case DESCRIPTION -> CompareMessages.compare_property_description;
         };
     }
 
@@ -871,8 +885,9 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
             if (difference.sourceValue() == null && difference.targetValue() == null) {
                 details.add(getPropertyLabel(difference.property()));
             } else {
+                boolean freeText = difference.property() == SchemaCompareItem.Property.DESCRIPTION;
                 details.add(NLS.bind(CompareMessages.compare_difference, new Object[]{getPropertyLabel(difference.property()),
-                    valueText(difference.sourceValue()), valueText(difference.targetValue())}));
+                    valueText(difference.sourceValue(), freeText), valueText(difference.targetValue(), freeText)}));
             }
         }
         if (!details.isEmpty()) {
@@ -881,8 +896,22 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         return text.toString();
     }
 
+    /**
+     * A value of a difference; free text (a description) in quotes on one line and cut to {@link #MAX_TEXT_VALUE}
+     * characters, so the tree row stays one line and an added space shows.
+     */
     @NotNull
-    private static String valueText(@Nullable String value) {
-        return CommonUtils.isEmpty(value) ? CompareMessages.compare_empty_value : value;
+    private static String valueText(@Nullable String value, boolean freeText) {
+        if (CommonUtils.isEmpty(value)) {
+            return CompareMessages.compare_empty_value;
+        }
+        if (!freeText) {
+            return value;
+        }
+        String line = value.replaceAll("\\R", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        if (line.length() > MAX_TEXT_VALUE) {
+            line = line.substring(0, MAX_TEXT_VALUE) + "\u2026"; //$NON-NLS-1$
+        }
+        return "\"" + line + "\""; //$NON-NLS-1$ //$NON-NLS-2$
     }
 }
