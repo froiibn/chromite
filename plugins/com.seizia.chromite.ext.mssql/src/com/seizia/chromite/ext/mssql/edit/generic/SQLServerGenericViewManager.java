@@ -18,12 +18,14 @@
 package com.seizia.chromite.ext.mssql.edit.generic;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.edit.GenericViewManager;
 import com.seizia.chromite.ext.generic.model.GenericCatalog;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
+import com.seizia.chromite.ext.generic.model.GenericTableIndex;
 import com.seizia.chromite.ext.generic.model.GenericView;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
@@ -37,12 +39,15 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.edit.SQLDatabasePersistActionComment;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -56,6 +61,11 @@ import java.util.Map;
  * ({@link SQLServerGenericDatabaseSwitch}: 세션의 DB를 모르면 지우지 않고 오류). 고치기(Modify)는 SQL Server에서 정의의 {@code CREATE}를
  * {@code ALTER}로 바꾼 {@code ALTER VIEW}(SQL Server에는 {@code CREATE OR REPLACE}가 없다), Sybase에서 전처럼 {@code create or replace}이고,
  * 이 문장도 DB 이름을 받지 않으므로 같은 {@code USE} 쌍 안에 쓴다.
+ * <p>
+ * SQL Server의 {@code ALTER VIEW}는 인덱스된 뷰의 인덱스를 모두 지운다. 이 모델은 인덱스를 JDBC 메타데이터({@code getIndexInfo},
+ * {@code sp_statistics})로 읽어 포함 열·필터·파일 그룹·옵션을 모르므로, 전용 드라이버처럼 다시 만들면 다른 인덱스가 된다. 그래서 다시 만들지 않고,
+ * 뷰에 인덱스가 있으면 {@code ALTER VIEW} 앞에 몇 개가 지워지고 다시 만들어야 한다는 경고 주석을 쓴다({@link #getIndexWarning}). 인덱스는 글을
+ * 만들 때 서버에서 다시 읽는다(그 사이 더한 인덱스도 지워지므로). 인덱스가 없는 뷰의 글은 그대로다.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 뷰를 읽는 뷰를 알림({@link DBEObjectWithDependencies}). 전용 드라이버만 알려 이 모델의 여러 뷰 DDL은 고른 순서였다
@@ -67,8 +77,13 @@ import java.util.Map;
  *   글은 그 DB에 뷰를 만들 수 있었다 (결함 582, docs/chromite/model-fixes.md "일반 SQL Server 모델의 Modify와 카탈로그 없는 연결")
  * - 2026-12-20 Chromite: Sybase의 {@code create or replace}도 문장의 CREATE만 바꿈(방언을 넘김). 글에서 처음 나오는 소문자 create를
  *   바꿔 정의 앞 주석의 낱말이 바뀌었다 (결함 602, docs/chromite/mssql-schema-ddl.md "CREATE를 ALTER로")
+ * - 2026-12-20 Chromite: SQL Server 뷰의 Modify가 뷰에 인덱스가 있으면 {@code ALTER VIEW} 앞에 경고 주석을 씀. 전에는 알리지 않고 인덱스를
+ *   모두 잃었다 (결함 605, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
  */
 public class SQLServerGenericViewManager extends GenericViewManager implements DBEObjectWithDependencies {
+
+    private static final String INDEXES_DROPPED =
+        "WARNING: the view's %d %s will be dropped: ALTER VIEW drops them, and they must be created again after it"; //$NON-NLS-1$
 
     @Override
     protected void addObjectModifyActions(
@@ -84,9 +99,39 @@ public class SQLServerGenericViewManager extends GenericViewManager implements D
         String ddl = sqlServer
             ? SQLServerUtils.changeCreateToAlterDDL(view.getDataSource().getSQLDialect(), view.getDDL())
             : SQLServerUtils.changeCreateToCreateOrReplace(view.getDataSource().getSQLDialect(), view.getDDL());
+        // Sybase (ASE) views have no indexes
+        DBEPersistAction indexWarning = sqlServer ? getIndexWarning(monitor, view) : null;
         SQLServerGenericDatabaseSwitch.addActionsInDatabaseUnchecked(executionContext, actionList, view, view.getCatalog(),
             sqlServer ? "ALTER VIEW" : "CREATE OR REPLACE VIEW", options,
-            () -> actionList.add(new SQLDatabasePersistAction("Alter view", ddl)));
+            () -> {
+                if (indexWarning != null) {
+                    actionList.add(indexWarning);
+                }
+                actionList.add(new SQLDatabasePersistAction("Alter view", ddl));
+            });
+    }
+
+    /**
+     * The comment written before {@code ALTER VIEW} when the view has indexes: the server drops every index of an indexed view,
+     * and this model does not write them again (the class comment says why). The indexes are the server's now, read through the
+     * JDBC metadata; when they can't be read, the comment is the read error. Null when the view has no index.
+     */
+    @Nullable
+    private static DBEPersistAction getIndexWarning(@NotNull DBRProgressMonitor monitor, @NotNull GenericTableBase view) {
+        // The server's indexes now: one made since the list was read would be dropped too
+        view.getContainer().getIndexCache().clearObjectCache(view);
+        Collection<? extends GenericTableIndex> indexes;
+        try {
+            indexes = view.getIndexes(monitor);
+        } catch (DBException e) {
+            return SQLDatabasePersistActionComment.makeReadErrorComment(view.getDataSource(), "Indexes", e); //$NON-NLS-1$
+        }
+        if (CommonUtils.isEmpty(indexes)) {
+            return null;
+        }
+        int count = indexes.size();
+        return new SQLDatabasePersistActionComment(view.getDataSource(),
+            String.format(INDEXES_DROPPED, count, count == 1 ? "index" : "indexes")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override
