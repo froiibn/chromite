@@ -65,6 +65,8 @@ import java.util.Map;
 * - 2026-12-20 Chromite: 통계를 테이블의 DB·스키마·이름으로 읽음(전용 드라이버와 같은 문장, 카탈로그가 없으면 세션의 DB). 그 문장이 테이블을
 *   전용 모델의 {@code SQLServerTable}로 바꾸다 ClassCastException이 나(카탈로그가 없는 연결은 NullPointerException) Table size와 Row Count가
 *   비고 문장이 열린 채 남았다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의 테이블 통계")
+* - 2026-12-21 Chromite: Pages를 SQL Server에서도 통계 문장의 {@code pages}(모든 페이지)로 채움. 전에는 Sybase만 채워 SQL Server에서 늘 0이었다
+*   (결함 623, docs/chromite/model-fixes.md "일반 SQL Server 모델의 테이블 통계")
 */
 public class SQLServerGenericTable extends GenericTable implements DBPObjectWithLazyDescription, DBPObjectStatistics {
 
@@ -252,9 +254,8 @@ public class SQLServerGenericTable extends GenericTable implements DBPObjectWith
         tableSize = JDBCUtils.safeGetLong(dbResult,"totalSize");
         if (isSqlServer()) {
             tableSize = tableSize * 1024;
-        } else {
-            pages = JDBCUtils.safeGetLong(dbResult,"pages");
         }
+        pages = JDBCUtils.safeGetLong(dbResult,"pages");
         rowCount = JDBCUtils.safeGetLong(dbResult,"rows");
     }
 

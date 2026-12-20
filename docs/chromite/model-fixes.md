@@ -1403,8 +1403,8 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
     나왔다. 한 테이블을 읽으면 첫 행, 스키마를 읽으면 마지막 행이 남았다.
 - 고친 것(ext.mssql):
   - 문장이 두 테이블 형식이 모두 가진 것으로 찾는다: 테이블의 DB(시스템 테이블 이름, 카탈로그가 없으면 세션의 DB), 스키마 이름, 테이블 이름. 일반
-    모델은 JDBC 메타데이터로 읽은 스키마에 스키마 id가 없고(0), 테이블에 개체 id가 없다. Sybase 문장은 전처럼 소유자 uid와 이름으로 읽는다(문장은
-    그대로, 메타 모델의 `isSqlServer`로 가른다).
+    모델은 JDBC 메타데이터로 읽은 스키마에 스키마 id가 없고(0), 테이블에 개체 id가 없다. Sybase 문장은 소유자 uid와 테이블 이름(`o.name`)으로
+    읽는다(메타 모델의 `isSqlServer`로 가른다, 테이블 이름은 아래 결함 623 절에서 고침).
   - SQL Server 문장은 테이블마다 한 행이다: 행 수는 힙·클러스터형 인덱스(인덱스 0·1)의 모든 파티션 행의 합, 크기는 모든 인덱스·파티션·할당 단위
     (행 안, 행 넘침, LOB)의 페이지 합(`sp_spaceused`의 reserved·used와 같다). 할당 단위를 파티션마다 먼저 더한 뒤 붙여 파티션의 행을 한 번만 센다.
     전용 드라이버도 같은 문장을 쓴다(SQL을 두 벌 두지 않는다). 그래서 전용 드라이버의 파티션된 테이블·필터 인덱스가 있는 테이블의 값도 테이블
@@ -1502,6 +1502,28 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   - 두 번째로 다시 시작한 뒤(`drivers.xml`에 예전 MS 항목의 ID로 다른 포트와 설명을 손으로 넣음): 바뀐 연결은 그대로 `sqlserver:microsoft`이고,
     그 설정은 예전 MS 항목에만 들어가 전용 드라이버의 포트와 설명은 그대로다.
 
+## 일반 공급자 Sybase 항목의 한 테이블 통계와 SQL Server의 Pages (2026-12-21, 결함 623)
+
+결함 620에서 코드로 본 것(`chromite/defect-623-sybase-table-stats-name`).
+
+- Sybase 한 테이블 통계: 같은 통계 문장(`SQLServerUtils.prepareTableStatisticLoadStatement`)의 Sybase 분기가 테이블을 `AND 'name'=?`로 찾고
+  `ORDER BY 'name'`으로 정렬했다. ASE에서 작은따옴표는 늘 글자를 감싼다. 식별자는 큰따옴표(`set quoted_identifier on`일 때)나 대괄호로만 감싼다
+  (SAP ASE 16.0 문서 "Delimited Identifiers", "Bracketed Identifiers"). 그래서 글자 "name"을 테이블 이름과 견주어 한 테이블을 읽으면 행이 없고
+  (Table size·Row Count·Pages가 채워지지 않음), 정렬은 상수로 했다. 이제 `AND o.name = ?`, `ORDER BY o.name`이다. 선택 목록의 별칭(`AS 'name'`처럼 따옴표로
+  감싼 열 제목)은 T-SQL의 열 제목 문법이라 그대로 둔다. ASE는 `ORDER BY o.name`의 `o.name`을 같은 이름의 별칭(`convert(varchar(100), o.name)`)으로
+  읽을 수 있는데, 어느 쪽이든 이름 순서다. 스키마 단위로 읽는 문장(`collectObjectStatistics`)은 이름을 견주지 않고, 정렬만 바뀐다.
+- 같은 실수: ext.mssql의 다른 Sybase 문장(루틴 목록, 루틴·뷰·트리거의 정의, 트리거 목록, 스키마 목록, 시스템 뷰 확인)에는 작은따옴표로 감싼 열
+  이름이 없다. 작은따옴표는 글자 값(`'P'`, `'SF'`, `'TR'`, `'U'`)에만 쓴다.
+- SQL Server의 Pages: 일반 SQL Server 모델의 Pages 속성은 Sybase만 채워 SQL Server에서는 늘 0이었다. SQL Server 문장이 이미 읽는 모든 페이지의 합을
+  `pages`로 함께 돌려주고, 두 서버 모두 그 값을 Pages에 넣는다. Sybase의 Table size가 `pages`(데이터 페이지) × 페이지 크기이듯, SQL Server의
+  Table size도 `pages` × 8 KB(`sp_spaceused`의 reserved)다. 전용 드라이버는 이 열을 읽지 않는다(Pages 속성이 없다).
+- 확인:
+  - SQL Server 2022(`chr_623`, 결함 620과 같은 테이블들, `master`에서 DB 이름을 붙여 실행): 바뀐 문장의 스키마 단위 결과는 힙 3500행 651쪽 5208 KB,
+    필터 인덱스가 있는 클러스터형 5000행 459쪽 3672 KB, 필터 인덱스 없는 클러스터형 2500행 170쪽 1360 KB, 파티션된 테이블 3700행 188쪽 1504 KB,
+    빈 테이블 0, 한 테이블(`dbo.t_heap`) 3행 9쪽 72 KB. 쪽 수는 `sys.dm_db_partition_stats`의 reserved 쪽 수와, 크기는 `sp_spaceused`의 reserved와
+    같다(행 수·크기는 결함 620의 값 그대로).
+  - Sybase: 서버가 없어 실행하지 못했다. 문장은 코드로만 확인했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1571,10 +1593,10 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
 - 일반 SQL Server 모델의 메타데이터 연결에서 문장으로 도는 읽기 가운데 세션의 DB에 기대는 것(jTDS 항목의 매개변수를 Microsoft 드라이버에 둔 연결의
   `select db_name()`)은 드라이버가 메타데이터 호출 안에서 DB를 바꾼 사이에 끼면 개체의 DB를 읽을 수 있다. 드라이버의 메타데이터 호출과
   `getCatalog`만 잠근다(결함 615).
-- 일반 공급자 Sybase 항목의 한 테이블 통계 문장은 `AND 'name'=?`로 글자 `'name'`을 테이블 이름과 견주어 행이 없을 것이다(코드로만 봄, Sybase
-  서버가 없어 확인하지 못했다, 결함 620). 일반 SQL Server 모델의 Pages 속성은 Sybase만 채워 SQL Server에서는 늘 0이다. 두 SQL Server 모델의 테이블
-  크기에는 XML·전체 텍스트 인덱스가 쓰는 내부 테이블이 들지 않는다(`sp_spaceused`는 넣는다). 일반 모델의 스키마 단위 통계는 카탈로그 없는
-  연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다).
+- 두 SQL Server 모델의 테이블 크기에는 XML·전체 텍스트 인덱스가 쓰는 내부 테이블이 들지 않는다(`sp_spaceused`는 넣는다). 일반 모델의 스키마 단위 통계는 카탈로그 없는
+  연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다, 결함 620).
+- 일반 SQL Server 모델의 Pages 속성(`SQLServerGenericTable.getPages`)은 통계를 스스로 읽지 않는다(진행 모니터를 받지 않는 getter). Table size나
+  Row Count(속성 순서 3, 4, Pages는 5)가 먼저 읽힌 뒤에야 값이 있다(Sybase도 전부터 같다, 코드로 봄, 결함 623).
 
 ## 변경 이력
 
@@ -1711,3 +1733,8 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
 - 2026-12-21 "일반 공급자 SQL Server 연결이 다시 열면 전용 드라이버가 되는 것"(결함 622, `chromite/defect-622-generic-connection-driver-switch`): 결함 620의
   관찰을 확인한 절. 예전 MS 드라이버 항목을 전용 드라이버가 대체하는 의도된 동작이고 연결 설정은 넘어감. 코드는 바꾸지 않았다. 회귀 테스트는
   실행하지 않았다
+- 2026-12-21 "일반 공급자 Sybase 항목의 한 테이블 통계와 SQL Server의 Pages"(결함 623, `chromite/defect-623-sybase-table-stats-name`): Sybase 통계
+  문장이 테이블을 `o.name`으로 찾고 그것으로 정렬함(작은따옴표의 `'name'`은 ASE에서 글자라 한 테이블을 읽으면 행이 없었다). SQL Server 통계 문장이 모든 페이지
+  수를 `pages`로 돌려주고 일반 SQL Server 모델의 Pages가 SQL Server에서도 그 값을 씀. "남긴 것"에서 그 두 항목을 지우고 Pages getter의 한계를 더함.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 Sybase 항목의 테이블 통계(Properties의 Table size·Row Count·Pages), 두 SQL
+  Server 모델의 테이블 통계(같은 문장에 열 하나가 더해짐), 일반 SQL Server 모델의 Pages
