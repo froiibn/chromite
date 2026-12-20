@@ -87,6 +87,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 정의(뷰·루틴·트리거)와 시퀀스는 **같은 종류 DB일 때만** 비교한다.
   시퀀스: 증가값·최솟값·최댓값은 `DBSSequence`로 값과 함께(`증가값: 원본 2, 대상 1`), 그 밖의 옵션(캐시, 순환, 순서, Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION` 등)은
   드라이버의 시퀀스 속성으로 비교해 "정의가 다름" 하나로 알린다(어느 절인지는 아래 DDL 비교가 보인다, 아래 "시퀀스 옵션"). 현재 값과 시작값은 데이터라 비교하지 않는다.
+  값의 형식(`AS <형식>`)은 값과 함께 "형식"으로 알린다(`형식: 원본 int, 대상 bigint`, 원본 별칭 형식의 스키마는 대상 이름으로 바꿔 비교, 아래 "시퀀스 형식").
   시퀀스 값은 정의를 먼저 읽어 불러온다. PostgreSQL은 값을 모니터를 받는 지연 읽기로만 채우고(`PostgreSequence.getAdditionalInfo`) `DBSSequence` 조회는 읽지 않은 0을 돌려준다.
   MariaDB도 같은 지연 읽기이고 2026-12-05부터 정의를 읽을 때 값도 읽는다(아래 "MariaDB 시퀀스"). 뷰·루틴·트리거는 원본 정의의 스키마 이름을 대상 이름으로 바꾸고
   양쪽 글에서 대상 스키마·DB 한정자를 걷어 낸 뒤(`SchemaNameMapper.unqualify`, 아래 "정의 비교의 한정자") 공백을 하나로 모아 비교한다. 다른 종류 DB 사이에는 문법이 달라 비교하지 않고 "비교하지 않은 객체" 수로 센다.
@@ -108,6 +109,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 관리자가 없는 것은 표준 SQL로 만든다: `ALTER TABLE … ADD [CONSTRAINT n] PRIMARY KEY (…)`, `… UNIQUE (…)`, `… FOREIGN KEY (…) REFERENCES … (…) [ON DELETE …] [ON UPDATE …]`,
   `CREATE [UNIQUE] INDEX n ON t (…)`(같은 종류 DB에서 원본 인덱스 정의가 있으면 그 정의). 시퀀스 바꾸기는 관리자가 하고(아래 "시퀀스 옵션"), 관리자가 바꾸지 못하는
   드라이버에서만 `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`를 쓰고 다른 옵션은 "직접 바꾸세요" 주석을 남긴다.
+  시퀀스의 형식은 PostgreSQL에서만 `ALTER SEQUENCE … AS <형식> MINVALUE … MAXVALUE …`로 바꾸고, 다른 DB는 "그 자리에서 바꿀 수 없다" 주석을 남긴다(아래 "시퀀스 형식").
   제약 조건 이름은 같은 종류 DB에서만 옮긴다(SQL Server `PK__…` 같은 자동 이름은 다른 DB에서 뜻이 없다). 그것도 원본 테이블의 DDL이 그 이름으로 키를
   선언할 때만이다(아래 "키 이름", 2026-12-05).
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
@@ -562,6 +564,44 @@ VIEW DEFINITION 권한이 없을 때도 같다.
   - SQL Server 시퀀스는 아래 DDL 칸이 "(not in this schema)"다. 드라이버의 시퀀스가 `DBPScriptObject`가 아니어서 전부터 그렇다(범위 밖, 보고만 함). Oracle DDL은 한 줄이라
     바뀐 절을 보려면 가로로 움직여야 한다.
 
+### 시퀀스 형식 (2026-12-20, 결함 573)
+
+결함 561·570에서 찾은 것. 같은 종류 DB의 시퀀스 비교가 값의 형식(`AS <형식>`)을 보지 않아, 형식만 다른 두 시퀀스가 "같은 객체"로 나왔다.
+
+- 근본 원인: 결함 559는 드라이버가 저장된 시퀀스에서 바꿀 수 있게 한 속성만 비교한다(`getChangedSequenceOptions`, `isEditable`). 형식 속성(`dataType`)은
+  PostgreSQL·SQL Server에서 읽기 전용이라 빠졌다. SQL Server는 `ALTER SEQUENCE`로 형식을 바꿀 수 없고, PostgreSQL 10+는 `ALTER SEQUENCE … AS <형식>`으로 바꿀 수 있지만
+  관리자(`PostgreSequenceManager`)는 그 절을 쓰지 않는다.
+  - 같은 원인의 다른 결과(PostgreSQL): 형식이 다르면 형식의 기본 최솟값·최댓값도 달라 그 차이만 보였고, 스크립트의 `ALTER SEQUENCE s2.seq_def_big MAXVALUE 9223372036854775807`이
+    대상의 smallint 범위를 넘어 실패해 스크립트가 멈췄다("MAXVALUE … is out of range for sequence data type smallint").
+- 비교(`SchemaComparer.compareSequence`): 드라이버의 형식 속성(`SEQUENCE_TYPE_PROPERTIES`, 결함 570과 같은 속성)을 양쪽에서 읽어, 원본 형식의 스키마를 정의처럼 대상 이름으로 바꾼 뒤
+  공백·대소문자 없이, 스키마에 속한 형식은 따옴표 없이(`isSameSchemaType`) 비교한다. 다르면 "형식" 차이를 값과 함께 더한다(`형식: 원본 s.big_id, 대상 int`).
+  `s` → `t` 비교에서 `s.big_id`와 `t.big_id`는 같고, `dbo.d_id` 같은 다른 스키마의 형식은 이름 그대로 비교한다. 한쪽이라도 형식을 알려 주지 않으면(PostgreSQL 10 미만) 비교하지 않는다.
+  형식을 바꿀 수 있게 한 드라이버가 있어도 그 속성은 "정의가 다름"이 아니라 "형식"으로만 알린다.
+- 스크립트(`SchemaScriptGenerator.alterSequence`): 드라이버의 관리자가 형식을 바꿀 수 있으면 다른 옵션처럼 관리자가 쓴다(지금 그런 드라이버는 없다). 아니면
+  - PostgreSQL(대상 방언 `postgresql`, 형식을 읽는 10 이상): `ALTER SEQUENCE s2.seq_def_big AS bigint MINVALUE 1 MAXVALUE 9223372036854775807`. 원본의 최솟값·최댓값을 같은 문장에 쓴다.
+    서버는 대상의 한계가 옛 형식의 기본값일 때만 새 형식의 기본값으로 바꾸고 아니면 그대로 두며, 새 형식에 들어가지 않는 한계는 거부한다(대상 bigint `MAXVALUE 5000000000`에
+    `AS integer`만 쓰면 실패). 같은 문장에 쓴 최솟값·최댓값은 관리자의 `ALTER SEQUENCE`에서 다시 쓰지 않는다. 이 문장은 관리자의 다른 옵션 문장보다 앞에 온다.
+    현재 값은 그대로다(서버에서 확인: `last_value` 7, 다음 값 8). 시작값·현재 값은 넣지 않으므로 `RESTART`가 없다.
+  - 그 밖의 DB(SQL Server 등): 주석만 남긴다(`script_cannot_change_sequence_type`):
+    `-- chr_573.t.seq_only_type: the type can't be changed in place here (source int, target bigint). Dropping and creating the sequence would restart it, so the script leaves the type. Change it by hand if needed.`
+    다른 옵션은 전처럼 관리자가 바꾼다.
+- DROP + CREATE를 쓰지 않은 이유: SQL Server에서 형식을 맞추는 유일한 길은 원본 정의로 시퀀스를 지우고 다시 만드는 것인데, 그러면 시퀀스가 시작값에서 다시 시작해
+  이미 나간 값이 다시 나온다(키 충돌). 결함 559가 현재 값·시작값을 비교하지도 쓰지도 않는 것과 같은 이유로, 형식 차이는 보이고 바꾸기는 사용자에게 맡긴다.
+  PostgreSQL에 문장을 직접 쓴 이유: 범위가 cmp.simple 번들이고, `AS`는 SQL 표준이 아닌 PostgreSQL 확장이라 다른 DB에 같은 문장을 쓸 수 없다.
+  관리자가 형식을 쓰게 바꾸는 것(`ext.postgresql`)은 Properties 화면에서도 형식을 바꿀 수 있게 하는 새 기능이라 하지 않았다.
+- PostgreSQL 시퀀스의 형식은 smallint·integer·bigint뿐이다(도메인으로 만들면 "sequence type must be smallint, integer, or bigint"). 그래서 별칭 형식은 SQL Server에서만 확인했다.
+- 확인(SQL Server 2022, PostgreSQL 17, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교·스크립트를 만들고 Schema Compare 화면을 찍음, Generate Script로 연 쿼리 창의 Execute로 실행,
+  카탈로그는 컨테이너 안의 별도 세션으로 읽음, 대상 시퀀스는 값을 7까지 씀):
+
+| DB | 원본·대상 | 고치기 전 | 고친 뒤 | 스크립트 실행 뒤 다시 비교 | 대상의 현재 값 |
+|---|---|---|---|---|---|
+| SQL Server 2022 (`s` → `t`) | 형식만 다름(int/bigint, `s.big_id`/int, `s.big_id`/`t.int_id`, `dbo.d_id`/bigint), 형식+기본 한계, 형식+옵션, 같음(int, `s.big_id`/`t.big_id`) | 형식만 다른 4개가 같은 객체(같은 객체 6), 차이 2 | 차이 6(모두 "형식" 차이가 있음), 같은 객체 2. 스크립트는 형식 주석 6개와 한계·옵션 `ALTER` 2개, 실행 실패 0 | "형식" 차이 6개만 남음 | 7 그대로(다음 값 8, 증가값 2는 9) |
+| PostgreSQL 17 (`s1` → `s2`) | 형식만 다름(integer/bigint), 기본 한계(integer/bigint, bigint/smallint), 내림차순, 대상 한계가 원본 형식 밖(bigint `MAXVALUE 5000000000`), 형식+옵션, 같음 | 형식만 다른 것이 같은 객체, 나머지는 한계 차이만. 스크립트가 `MAXVALUE 9223372036854775807`(smallint)에서 실패 | 차이 6(형식과 한계), 같은 객체 1. `AS … MINVALUE … MAXVALUE …` 6문장과 옵션 1문장, 실행 실패 0 | 차이 없음, 같은 객체 7 | 7 그대로(다음 값 8, 내림차순 -8) |
+
+  - 연결을 끊고 다시 연결한 뒤 비교해도 같다.
+  - PostgreSQL에서 대상의 현재 값이 원본 형식·한계 밖이면(bigint 시퀀스가 30억까지 썼는데 원본이 integer) 서버가 `AS integer … MAXVALUE 2147483647`을 거부한다
+    ("RESTART value … cannot be greater than MAXVALUE"). 스크립트는 값을 바꾸지 않으므로 그 문장은 실패한다(아래 "알려진 한계").
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -571,6 +611,7 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 | ALTER는 드라이버의 객체 관리자, 키·인덱스는 표준 SQL | 열 바꾸기 문법은 DB마다 크게 다르고 드라이버에 이미 있다. 키·인덱스 더하기는 SQL 표준이고 관리자로 만들려면 드라이버별 설정(구성 대화상자)이 필요하다 |
 | 모델 객체를 잠깐 바꾸고 되돌림(`resetChanges`) | Delete·Rename 미리 보기, 테이블 디자이너와 같은 기존 길. 관리자는 바뀐 객체에서 문장을 만든다 |
 | 시퀀스 옵션은 드라이버의 바꿀 수 있는 속성으로 비교하고 관리자의 ALTER로 맞춤 | 정의 글에는 현재 값이 들어가고, 바뀐 절만 써야 한다(Oracle ORA-04007). 현재 값·시작값은 데이터라 비교하지 않는다 |
+| 시퀀스 형식은 비교하되 그 자리에서 바꿀 수 있는 PostgreSQL에서만 바꾸고, 다른 DB는 주석(DROP + CREATE 안 함) | 다시 만들면 시퀀스가 처음부터 다시 시작해 이미 나간 값이 다시 나온다 |
 | 정의는 같은 종류 DB에서만 비교·복사 | 다른 종류 DB의 정의 변환(T-SQL ↔ PL/pgSQL)은 이 기능 범위 밖이다 |
 | DROP 항목은 처음에 꺼 둠, 스크립트는 실행하지 않음 | 사용자 요구(브리프 "Safety"). 데이터를 잃는 문장은 사용자가 일부러 골라야 한다 |
 | 뷰는 늘 DROP + CREATE | PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 형식이 바뀌면 실패한다 |
@@ -599,7 +640,9 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 - Oracle IDENTITY에 대해 돌려 보지 못한 것(위 "Oracle 화면 확인"): 데이터 옮기기는 코드로만 확인했고, ALWAYS 표의 MERGE는 만들기만 하고 실행하지 않았다.
   12c보다 오래된 Oracle은 서버가 없어 코드로만 확인했다.
 - 시퀀스에서 비교하지 않는 것: 현재 값과 시작값(데이터이고, 바꾸면 시퀀스가 다시 시작한다), 드라이버가 속성으로 알려 주지 않거나 저장된 시퀀스에서 바꾸지 못하게 한 것
-  (PostgreSQL·SQL Server 시퀀스의 값 형식 `AS …`, 주석). 관리자가 시퀀스를 바꾸지 못하는 드라이버에서는 증가값·최솟값·최댓값만 표준 절로 쓰고 다른 옵션은 주석을 남긴다.
+  (주석. 값의 형식은 예외로 비교한다). 관리자가 시퀀스를 바꾸지 못하는 드라이버에서는 증가값·최솟값·최댓값만 표준 절로 쓰고 다른 옵션은 주석을 남긴다.
+- 시퀀스의 형식은 PostgreSQL에서만 스크립트로 바꾼다. SQL Server와 다른 DB에서는 다시 비교해도 "형식" 차이가 남는다(주석, 위 "시퀀스 형식"). PostgreSQL에서도 대상의 현재 값이
+  원본의 형식·한계 밖이면 서버가 그 문장을 거부한다.
 
 ## 확인 (2026-11-08)
 
@@ -692,3 +735,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   대상에 없으면 그 시퀀스·루틴을 빼고 주석(바꾸는 루틴은 대상의 것을 지우지 않음), 루틴을 짝짓는 이름의 인자 형식 스키마를 대상 이름으로 바꾸고 따옴표 없이도 짝지음.
   스키마 바꾸기 규칙(원본 스키마만 바뀜)은 맞았다. SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 같은 종류 DB 비교의 루틴 짝짓기(오버로드된 루틴), Schema Compare 스크립트의 시퀀스·루틴 만들기와 바꾸기.
+- 2026-12-20 결함 573(`chromite/defect-573-schema-compare-sequence-type`, `cmp.simple`만, 위 "시퀀스 형식"): 같은 종류 DB 시퀀스의 값 형식(`AS <형식>`)을 비교해 "형식" 차이로 알림(원본 별칭 형식의
+  스키마는 대상 이름으로). 스크립트는 PostgreSQL에서 `ALTER SEQUENCE … AS <형식> MINVALUE … MAXVALUE …`(현재 값 그대로), SQL Server 등은 형식을 그 자리에서 바꿀 수 없다는 주석(DROP + CREATE 안 함).
+  SQL Server 2022, PostgreSQL 17에서 고치기 전과 고친 빌드로 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB 비교의 시퀀스 결과(새로 "형식" 차이가 나옴)와
+  스크립트의 시퀀스 바꾸기(PostgreSQL에서 형식이 다르면 최솟값·최댓값이 형식 문장으로 옮겨 감).

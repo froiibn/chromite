@@ -70,6 +70,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -92,7 +93,9 @@ import java.util.regex.Pattern;
  *         {@code typeName} 순서로 편집할 수 있는 것을 쓴다.</li>
  *         <li>시퀀스 바꾸기: 원본과 다른 옵션({@link SchemaComparer#getChangedSequenceOptions})을 같은 방법으로 대상 시퀀스에 넣는다(Properties 화면과 같음).
  *         관리자가 바뀐 절만 쓰는 {@code ALTER SEQUENCE}를 만든다. 현재 값·시작값은 옵션이 아니어서 시퀀스가 다시 시작하지 않는다.
- *         관리자가 바꾸지 못하면 증가값·최솟값·최댓값은 표준 절({@code INCREMENT BY/MINVALUE/MAXVALUE})로, 나머지는 주석으로 남긴다.</li>
+ *         관리자가 바꾸지 못하면 증가값·최솟값·최댓값은 표준 절({@code INCREMENT BY/MINVALUE/MAXVALUE})로, 나머지는 주석으로 남긴다.
+ *         값의 형식은 관리자가 바꾸지 못하면 PostgreSQL에서만 {@code ALTER SEQUENCE … AS <형식> MINVALUE … MAXVALUE …}로 바꾸고(현재 값은 그대로),
+ *         다른 DB(SQL Server는 형식을 바꿀 수 없다)는 주석을 남긴다. 지우고 다시 만들면 시퀀스가 처음부터 다시 시작하므로 그렇게 하지 않는다.</li>
  *         <li>스키마에 속한 사용자 정의 형식(같은 종류 DB, {@link SchemaComparer#getSchemaTypeName}): 원본 형식의 스키마를 대상 이름으로 바꾼
  *         {@code 스키마.형식}을 새 열에 넣고, 드라이버가 대상에서 그 형식을 찾았는지 열의 형식으로 확인한다. 이미 있는 열은 대상 테이블의
  *         새 열(이 문맥과 함께 되돌림)로 형식을 찾은 뒤 바꾼다. 데이터 원본 전체에서 이름으로 찾으면 SQL Server는 시스템 형식만 알아
@@ -149,6 +152,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 시퀀스·루틴이 쓰는 사용자 정의 형식이 대상에 없으면 그 객체를 빼고 주석을 남김. 전에는 정의를 그대로 써 SQL Server
  *   스크립트가 {@code CREATE SEQUENCE … AS t.only_src}에서 243으로 멈추고, 바꾸는 루틴은 대상의 것을 지운 뒤 만들지 못했다
  *   (결함 570, docs/chromite/schema-compare.md "사용자 정의 형식")
+ * - 2026-12-20 시퀀스의 형식을 맞춤: PostgreSQL은 {@code ALTER SEQUENCE … AS}(원본의 최솟값·최댓값을 같은 문장에), 다른 DB는 주석.
+ *   전에는 형식을 비교하지 않았고, PostgreSQL에서 형식 때문에 다른 최댓값을 따로 쓴 {@code ALTER SEQUENCE … MAXVALUE}가 대상 형식의 범위를
+ *   넘어 실패했다 (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
  */
 public final class SchemaScriptGenerator {
 
@@ -164,6 +170,11 @@ public final class SchemaScriptGenerator {
     private static final String PROP_DEFAULT_VALUE = "defaultValue"; //$NON-NLS-1$
     private static final String CLAUSE_PRIMARY_KEY = "PRIMARY KEY"; //$NON-NLS-1$
     private static final String CLAUSE_UNIQUE = "UNIQUE"; //$NON-NLS-1$
+    /**
+     * The dialect whose ALTER SEQUENCE changes a sequence's type in place and keeps its current value (PostgreSQL 10+
+     * {@code AS <type>}, an extension of the SQL standard). Its manager doesn't write it (the type isn't updatable there).
+     */
+    private static final String DIALECT_ALTER_SEQUENCE_TYPE = "postgresql"; //$NON-NLS-1$
 
     private static final Pattern REPLACING_CREATE = Pattern.compile("^(\\s*--[^\\n]*\\n)*\\s*CREATE\\s+OR\\s+(REPLACE|ALTER)\\b", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE);
@@ -1232,22 +1243,36 @@ public final class SchemaScriptGenerator {
      * options only (Oracle checks every clause against the current value, ORA-04007), and the current and start values are
      * no options, so nothing restarts the sequence. Where the manager can't (no editor, no such updatable property) the
      * increment, minimum and maximum get the standard clauses and the other options a note.
+     * The type ({@link SchemaCompareItem.Property#TYPE}) goes through the manager where the driver lets it change; else
+     * PostgreSQL gets {@code ALTER SEQUENCE … AS} ({@link #alterSequenceType}) and other databases a note: SQL Server can't
+     * change it, and dropping and creating the sequence would restart its values, which this script never does.
      */
     private void alterSequence(@NotNull DBSSequence source, @NotNull DBSSequence target, @NotNull SchemaCompareItem item) throws DBException {
         DBECommandContext context = newContext();
         PropertySourceEditable properties = new PropertySourceEditable(context, target, target);
         Set<String> changed = new HashSet<>();
+        Map<ObjectPropertyDescriptor, Object> options = properties.isEditable(target)
+            ? SchemaComparer.getChangedSequenceOptions(monitor, source, target) : Map.of();
+        for (SchemaCompareItem.Difference difference : item.getDifferences()) {
+            if (difference.property() == SchemaCompareItem.Property.TYPE && difference.sourceValue() != null
+                && options.keySet().stream().noneMatch(option -> SchemaComparer.SEQUENCE_TYPE_PROPERTIES.contains(option.getId()))) {
+                alterSequenceType(source, target, difference, changed);
+            }
+        }
         if (properties.isEditable(target)) {
-            for (Map.Entry<ObjectPropertyDescriptor, Object> option : SchemaComparer.getChangedSequenceOptions(monitor, source, target).entrySet()) {
-                properties.setPropertyValue(monitor, target, option.getKey(), option.getValue());
-                changed.add(option.getKey().getId());
+            for (Map.Entry<ObjectPropertyDescriptor, Object> option : options.entrySet()) {
+                // The limits are already set with the type
+                if (changed.add(option.getKey().getId())) {
+                    properties.setPropertyValue(monitor, target, option.getKey(), option.getValue());
+                }
             }
             render(context, new HashMap<>(), sequences);
         }
         StringBuilder clauses = new StringBuilder();
         for (SchemaCompareItem.Difference difference : item.getDifferences()) {
             if (difference.property() == SchemaCompareItem.Property.DEFINITION) {
-                if (SchemaComparer.SEQUENCE_VALUE_PROPERTIES.values().containsAll(changed)) {
+                if (changed.stream().allMatch(id -> SchemaComparer.SEQUENCE_VALUE_PROPERTIES.containsValue(id)
+                    || SchemaComparer.SEQUENCE_TYPE_PROPERTIES.contains(id))) {
                     sequences.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_sequence, getFullName(target))));
                 }
                 continue;
@@ -1266,6 +1291,37 @@ public final class SchemaScriptGenerator {
             sequences.add(new SQLDatabasePersistAction("Alter sequence " + source.getName(), //$NON-NLS-1$
                 "ALTER SEQUENCE " + DBUtils.getObjectFullName(target, DBPEvaluationContext.DDL) + clauses)); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * The type of a sequence the driver's manager can't change. PostgreSQL changes it with {@code ALTER SEQUENCE … AS} and
+     * keeps the current value; the source's limits go in the same statement (and are then {@code changed}): the server
+     * keeps the target's limits unless they are the old type's own, and refuses limits the new type can't hold
+     * ("MAXVALUE … is out of range for sequence data type smallint"). The type is read only from PostgreSQL 10 on, where
+     * the statement exists. Other databases get a note: SQL Server can't change it, and DROP + CREATE would restart it.
+     */
+    private void alterSequenceType(
+        @NotNull DBSSequence source,
+        @NotNull DBSSequence target,
+        @NotNull SchemaCompareItem.Difference type,
+        @NotNull Set<String> changed
+    ) {
+        if (!DIALECT_ALTER_SEQUENCE_TYPE.equals(targetDataSource.getSQLDialect().getDialectId())) {
+            sequences.add(comment(NLS.bind(SchemaCompareMessages.script_cannot_change_sequence_type, getFullName(target),
+                type.sourceValue(), type.targetValue())));
+            return;
+        }
+        StringBuilder sql = new StringBuilder("ALTER SEQUENCE ").append(DBUtils.getObjectFullName(target, DBPEvaluationContext.DDL)) //$NON-NLS-1$
+            .append(" AS ").append(names.remap(Objects.requireNonNull(type.sourceValue()))); //$NON-NLS-1$
+        if (source.getMinValue() != null) {
+            sql.append(" MINVALUE ").append(source.getMinValue()); //$NON-NLS-1$
+            changed.add(SchemaComparer.SEQUENCE_VALUE_PROPERTIES.get(SchemaCompareItem.Property.MIN_VALUE));
+        }
+        if (source.getMaxValue() != null) {
+            sql.append(" MAXVALUE ").append(source.getMaxValue()); //$NON-NLS-1$
+            changed.add(SchemaComparer.SEQUENCE_VALUE_PROPERTIES.get(SchemaCompareItem.Property.MAX_VALUE));
+        }
+        sequences.add(new SQLDatabasePersistAction("Alter sequence type " + source.getName(), sql.toString())); //$NON-NLS-1$
     }
 
     @NotNull
