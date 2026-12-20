@@ -575,7 +575,8 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 - 글: DDL 탭이 있는 개체(`DBPScriptObject`, 표 포함)는 DDL 탭과 같은 생성기(`SQLGeneratorDDL`, 기본 옵션)로 만들어 DDL 탭과 같은 글이다. 에이전트가
   사용자가 보는 글, 붙여 실행하는 글을 보게 하기 위해서다. 표의 글은 머리 주석(`-- <이름> definition`, 연결의 추가 DDL 정보 설정)과 표의 정의 글(MySQL/MariaDB는
   `SHOW CREATE TABLE`, Oracle은 `DBMS_METADATA`, PostgreSQL은 붙은 트리거·규칙·정책까지)이다. 옵션도 DDL 탭의 기본값이다: 전체 DDL(중첩 개체)은 꺼져
-  있어 SQL Server 표의 확장 속성(설명 `MS_Description` 포함)은 DDL 탭처럼 글에 없다. DDL 탭이 없는 개체(Oracle 동의어 등)는
+  있어 SQL Server 표의 확장 속성은 DDL 탭처럼 글에 없다. 설명(`MS_Description`)은 주석 옵션(켜짐)으로 DDL 탭처럼 글에 있다
+  ([mssql-schema-ddl.md](mssql-schema-ddl.md) "설명"). DDL 탭이 없는 개체(Oracle 동의어 등)는
   객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`, 중첩 개체·주석 포함)다.
 - DDL 탭과 다른 점: SQL Server DDL 탭은 글 앞에 `USE <db>` 배치와 끝의 `GO`를 둔다. 붙여 실행할 때 개체의 DB에서 돌게 하는 화면 쪽 감싸기
   (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다.
@@ -2890,6 +2891,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-20 SQL Server 개체의 `getObjectDdl` 글에 설명(`MS_Description`)이 DDL 탭처럼 들어감(결함 574, [mssql-schema-ddl.md](mssql-schema-ddl.md) "설명").
+  에이전트 쪽 코드는 바꾸지 않았다
 - 2026-12-20 `getObjectDdl`이 표에도 DDL 탭의 글을 줌(결함 571, 위 "`getObjectDdl`"). 표 DDL 생성기의 글은 DDL 탭과 달랐다(머리 주석, PostgreSQL의 붙은
   트리거, MariaDB의 엔진·문자 집합, SQL Server 열 DEFAULT가 없음). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트·MCP의 `getObjectDdl`)
 - 2026-12-20 `getObjectDdl`이 표가 아닌 개체에 DDL 탭의 글을 주고, 표·뷰 밖의 개체도 이름으로 찾음(결함 564, 위 "`getObjectDdl`"). PostgreSQL 시퀀스는

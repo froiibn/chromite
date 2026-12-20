@@ -44,15 +44,19 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.DBSQLException;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
+import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +68,9 @@ import java.util.regex.Pattern;
  * - 2026-12-11 Chromite: 정의 읽기({@link #extractSource})가 NULL 행(암호화된 모듈, VIEW DEFINITION 권한 없음)을 글 "null"로 잇지 않고,
  *   정의가 없으면 읽을 수 없다는 주석을 돌려줌. 전에는 DDL 보기·수정·스키마 비교가 "null"을 정의로 쓰고 비교 스크립트가 156 오류로 멈췄다
  *   (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
+ * - 2026-12-20 Chromite: 설명(MS_Description) 문장 {@link #getCommentStatement}, 테이블·뷰와 열의 설명 문장 {@link #getTableCommentStatements},
+ *   뷰·루틴 DDL 뒤의 설명 배치 {@link #appendCommentBatch}. DDL이 주석을 쓰라고 할 때 설명을 쓴다 (결함 574,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerUtils {
 
@@ -333,6 +340,80 @@ public class SQLServerUtils {
             return "";
         }
         return ", " + SQLUtils.quoteString(dataSource, description);
+    }
+
+    /**
+     * The statement that sets, changes or drops ({@link #getCommentProcedureName}) the description (MS_Description) of a
+     * schema, of an object of it or of a column of the object. The procedure is the one of the object's database
+     * ({@link #getSystemTableName}), so the statement works on that database from any other one.
+     *
+     * @param objectType the object's level-1 type (table, view, procedure, function), null for the schema itself
+     * @param columnName the column, null for the object itself
+     */
+    @NotNull
+    public static String getCommentStatement(
+        @NotNull SQLServerDatabase database,
+        @Nullable String description,
+        boolean commentSet,
+        @NotNull String schemaName,
+        @Nullable String objectType,
+        @Nullable String objectName,
+        @Nullable String columnName
+    ) {
+        SQLServerDataSource dataSource = database.getDataSource();
+        StringBuilder sql = new StringBuilder("EXEC ")
+            .append(getSystemTableName(database, getCommentProcedureName(description, commentSet)))
+            .append(" '").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
+            .append(getCommentValueArgument(dataSource, description)).append(",")
+            .append(" 'schema', ").append(SQLUtils.quoteString(dataSource, schemaName));
+        if (objectType != null && objectName != null) {
+            sql.append(",").append(" '").append(objectType).append("', ").append(SQLUtils.quoteString(dataSource, objectName));
+            if (columnName != null) {
+                sql.append(",").append(" 'column', ").append(SQLUtils.quoteString(dataSource, columnName));
+            }
+        }
+        return sql.toString();
+    }
+
+    /**
+     * A view's or routine's DDL with the statements of its descriptions after it, in a batch of their own: CREATE VIEW,
+     * PROCEDURE and FUNCTION must be the only statement of their batch, and a routine's body runs to the end of it. The text
+     * stays as it is without statements, without a batch delimiter in the dialect, and when it is only comments (a
+     * definition the server does not give: no object is created, so there is nothing to describe).
+     */
+    @NotNull
+    public static String appendCommentBatch(@NotNull SQLDialect dialect, @NotNull String ddl, @NotNull List<String> statements) {
+        String[] batchDelimiters = dialect.getBatchDelimiters();
+        if (statements.isEmpty() || ArrayUtils.isEmpty(batchDelimiters) || CommonUtils.isEmptyTrimmed(SQLUtils.stripComments(dialect, ddl))) {
+            return ddl;
+        }
+        String delimiter = SQLUtils.getDefaultScriptDelimiter(dialect);
+        StringBuilder sql = new StringBuilder(ddl.stripTrailing()).append("\n").append(batchDelimiters[0]).append("\n");
+        for (String statement : statements) {
+            sql.append(statement).append(delimiter).append("\n");
+        }
+        return sql.toString();
+    }
+
+    /**
+     * The statements of the descriptions of a table or view and its columns for its DDL, in that order: sp_addextendedproperty
+     * of each description that is set ({@link #getCommentStatement}).
+     */
+    @NotNull
+    public static List<String> getTableCommentStatements(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerTableBase table) throws DBException {
+        List<String> statements = new ArrayList<>();
+        String objectType = table.isView() ? "view" : "table";
+        if (!CommonUtils.isEmpty(table.getDescription())) {
+            statements.add(getCommentStatement(table.getDatabase(), table.getDescription(), false,
+                table.getSchema().getName(), objectType, table.getName(), null));
+        }
+        for (SQLServerTableColumn column : CommonUtils.safeCollection(table.getAttributes(monitor))) {
+            if (!CommonUtils.isEmpty(column.getDescription())) {
+                statements.add(getCommentStatement(table.getDatabase(), column.getDescription(), false,
+                    table.getSchema().getName(), objectType, table.getName(), column.getName()));
+            }
+        }
+        return statements;
     }
 
     public static boolean isCommentSet(DBRProgressMonitor monitor, SQLServerDatabase database, SQLServerObjectClass objectClass, long majorId, long minorId) {

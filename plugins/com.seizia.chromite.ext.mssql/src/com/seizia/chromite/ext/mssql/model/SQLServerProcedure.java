@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.struct.AbstractProcedure;
@@ -35,6 +36,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectWithScript;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import com.seizia.chromite.utils.GeneralUtils;
+import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
 import java.util.Collection;
@@ -46,6 +48,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
+ * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 루틴의 설명(MS_Description)을 정의 뒤의 배치에 씀.
+ *   전에는 쓰지 않았다. 수정이 고치는 글({@link #getBody})에는 넣지 않는다 (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, SQLServerSchema> implements DBPRefreshableObject, DBSObjectWithScript, SQLServerObject {
     private static final Log log = Log.getLog(SQLServerProcedure.class);
@@ -157,6 +161,13 @@ public class SQLServerProcedure extends AbstractProcedure<SQLServerDataSource, S
             } else {
                 this.body = SQLServerUtils.extractSource(monitor, this);
             }
+        }
+        if (persisted && !CommonUtils.isEmpty(getDescription()) && getDatabase() != null
+            && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            // The description follows the DDL only in the returned text: the kept text is the source that Modify edits
+            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), body, List.of(
+                SQLServerUtils.getCommentStatement(getDatabase(), getDescription(), false, getContainer().getName(),
+                    getProcedureType() == DBSProcedureType.FUNCTION ? "function" : "procedure", getName(), null)));
         }
         return body;
     }
