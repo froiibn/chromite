@@ -41,6 +41,9 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 - 시퀀스 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)에 `AS 형식`이 없어 `AS integer`·`AS smallint` 시퀀스가 bigint로 만들어졌다. 증분과 START는
   0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 써서, 내림차순 시퀀스가 오름차순으로, 음수 MINVALUE가 1로 만들어졌고 음수 MINVALUE에 START 0인
   시퀀스는 "START value (0) cannot be less than MINVALUE (1)"로 실패했다. identity 열의 옵션(`GENERATED … AS IDENTITY(…)`)도 같았다.
+- 열이 소유하되 만들지 않는 시퀀스(`ALTER SEQUENCE … OWNED BY`로 이름이 다른 열에 묶은 것, 테이블 이름을 바꾼 serial 열의 시퀀스, 기본값으로 쓰지 않는
+  열에 묶은 것)의 소유가 테이블 DDL, Generate SQL ▸ DDL, 스키마 DDL 어디에도 없어 다시 만들면 주인 없는 시퀀스가 되었다. 그 테이블을 지워도 시퀀스가
+  남는다.
 
 ## 구조
 
@@ -64,6 +67,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreDataType`(도메인·기본 형식) | `DEFAULT`는 `getDefaultValueInSQL`, 기본 형식의 `ALIGNMENT`·`STORAGE`·`CATEGORY`는 `CREATE TYPE`이 받는 낱말로 쓴다 |
 | `ext.postgresql` | `PostgreSequence.getObjectDefinitionText`, `getSequenceBody` | 시퀀스 DDL: bigint가 아니면 `AS 형식`, 그다음 증분, MINVALUE·MAXVALUE(형식과 방향의 기본값이면 `NO …`), START, CACHE, CYCLE. identity 열의 옵션은 `AS` 없이 `getSequenceBody`만 쓴다. 형식은 `pg_sequences.data_type`(10부터)에서 읽어 속성 Data Type(읽기 전용)으로 보인다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
+| `ext.postgresql` | `PostgreSequence.getSequencesOwnedBy`, `PostgreTableManagerBase.addObjectExtraActions` | 테이블의 열이 소유하되 만들지 않는 시퀀스(`pg_depend.deptype = 'a'`, `getIdentityOf`가 없음)와 그 열. 테이블 DDL이 열 저장 방식 뒤에 `ALTER SEQUENCE … OWNED BY 테이블.열`로 쓴다(이름 주석 `Owned sequences`, DDL 원본일 때만) |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL`. 읽지 못한 집계 함수의 주석과 뒤 구분자는 `PostgreProcedure.makeAggregateReadErrorComment`·`getDefinitionEnd` |
 | `ext.postgresql` | `PostgreMetaModel.getProcedureDDL` | 일반(Generic) 드라이버 "PostgreSQL (Old)" 연결의 루틴 정의. PostgreSQL JDBC 드라이버가 루틴의 specific name에 쓰는 OID(`이름_OID`)로 읽는다 |
@@ -77,7 +81,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 2. 형식: 도메인·열거·복합·범위·기본 형식. 형식마다 그 형식이 쓰는 이 스키마의 형식 뒤, 그 밖에는 탐색기 순서다.
 3. 시퀀스: identity·serial 열이 만드는 것은 빼고.
 4. 테이블: 트리거, 규칙, 정책을 뺀 테이블 DDL. 외래 키 순서와 순환 참조 처리는 전과 같다(`DBStructUtils.generateTableListDDL`). 그 경로의 딸린 개체
-   단락은 위 옵션으로 모두 빠져 비므로 쓰지 않는다([table-list-ddl.md](table-list-ddl.md)).
+   단락은 위 옵션으로 모두 빠져 비므로 쓰지 않는다([table-list-ddl.md](table-list-ddl.md)). 열이 소유하되 만들지 않는 시퀀스의 `ALTER SEQUENCE …
+   OWNED BY`는 그 테이블 DDL 안에 있다(시퀀스는 3에서 이미 만들었다).
 5. 뷰·구체화된 뷰와 루틴(함수·프로시저·집계): 서버가 기록한 의존 관계 순서. 의존이 없으면 뷰 먼저, 그다음 루틴이며 각각 탐색기 순서다.
 6. 테이블마다 트리거(이름 주석 `-- s.c triggers`). Generate SQL ▸ DDL처럼 DDL 원본을 만들 때만 쓴다. 테이블 DDL도 그때만 트리거를 쓰기 때문이다
    (Agent의 DDL 도구 글에는 전처럼 없다).
@@ -138,6 +143,20 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   `NO MINVALUE`·`NO MAXVALUE`로, 아니면 수로 쓴다. 기본값을 수로 쓰지 않는 까닭은 pg_dump와 같은 글이 되고 형식을 바꿔 써도(`AS`를 고쳐) 맞기
   때문이다. identity 열의 옵션(`GENERATED … AS IDENTITY(…)`)은 같은 본문을 `AS` 없이 쓴다: identity 시퀀스의 형식은 열의 형식이다. 형식은 속성 Data
   Type에 읽기 전용으로 보인다. `ALTER SEQUENCE … AS`는 형식의 기본값이던 MINVALUE·MAXVALUE를 함께 바꾸므로 Properties에서 고치게 하지 않았다.
+- **소유 시퀀스의 `OWNED BY`는 테이블 DDL에.** 시퀀스는 열에 소유될 수 있다(`pg_depend`에 시퀀스에서 열로 `deptype = 'a'`, 테이블을 지우면 시퀀스도
+  지워진다). 열이 만드는 시퀀스(identity, serial로 읽히는 열)는 열 정의가 다시 만들므로 전처럼 따로 쓰지 않는다. 그 밖의 소유 시퀀스(이름이 다른
+  열, 이름을 바꾼 테이블의 serial 열, 기본값으로 쓰지 않는 열)는 시퀀스를 따로 만들고 소유를 따로 정해야 한다. 그 문을 시퀀스가 아니라 소유하는
+  테이블의 DDL에 둔다:
+  - 시퀀스는 그것을 기본값(`DEFAULT nextval(…)`)으로 쓰는 테이블보다 먼저 있어야 하고, 소유는 테이블이 있어야 정할 수 있다. 그래서 둘 다 있는 곳은
+    테이블 DDL 뒤다. 스키마 DDL은 시퀀스를 테이블보다 먼저 쓰므로 따로 단계를 두지 않아도 순서가 맞고, 여러 테이블을 고른 Generate SQL ▸ DDL과
+    테이블의 DDL 탭에도 같은 문이 나온다. 딸린 개체(트리거·규칙·정책)가 아니라서 여러 테이블의 DDL에서도 그 테이블 DDL 안에 남는다.
+  - pg_dump도 이 문(`SEQUENCE OWNED BY`)을 소유하는 테이블을 함께 덤프할 때만, 테이블 뒤에 쓴다. 시퀀스의 DDL 탭에 쓰면 테이블이 아직 없는 곳에서
+    시퀀스 DDL이 실패하므로 시퀀스 DDL에는 쓰지 않는다.
+  - 서버는 시퀀스와 소유하는 테이블이 같은 스키마에 있을 때만 소유를 받는다("sequence must be in same schema as table it is linked to"). 그래서 이 문은
+    늘 그 테이블과 시퀀스의 스키마 DDL 안에서 닫힌다.
+  - serial인지는 시퀀스의 판단(`getIdentityOf`)을 그대로 쓴다. 열이 serial로 읽히면 열의 형식이 소유를 만들므로 이 문을 쓰지 않는다.
+  - `pg_depend`를 읽지 못하면 다른 부분처럼 그 자리에 읽기 오류 한 줄 주석(`Owned sequences`)을 쓴다. 시퀀스를 지원하지 않는 서버 형식
+    (`supportsSequences`가 거짓)에서는 읽지 않는다.
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
   이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다. KingbaseES 집계 함수도
@@ -214,7 +233,8 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 형식은 `WINDOW`였다. PostgreSQL 11부터 윈도 함수 표시는 읽지 않았고(`proiswindow`만), 뷰의 Modify는 뷰의 트리거를 다시 만들었다. 선언의 본문은
 `AS $$` 다음 줄에 탭을 붙여 쓰고 `probin`은 쓰지 않았으며(KingbaseES 선언도), 프로시저를 지원하는 11 전 서버 형식은 `prokind`만 보고 집계·윈도 함수를 함수로 두었다.
 읽지 못한 집계 함수는 PostgreSQL·KingbaseES 모두 두 줄 주석에 오류 글을 그대로 넣고 `;`를 붙였다.
-시퀀스 DDL은 `AS 형식`을 쓰지 않았고, 증분·START는 0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 썼다.
+시퀀스 DDL은 `AS 형식`을 쓰지 않았고, 증분·START는 0 이상일 때만, MINVALUE·MAXVALUE는 부호만 보고 썼다. 열이 만들지 않는 소유 시퀀스의
+`OWNED BY`는 어느 DDL에도 쓰지 않았다.
 
 ## 변경 이력
 
@@ -239,3 +259,4 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 KingbaseES 집계 함수 읽기 오류도 PostgreSQL의 한 줄 주석으로, 뒤 구분자 없이 씀(`makeAggregateReadErrorComment`, `getDefinitionEnd`)(결함 534)
 - 2026-12-20 시퀀스 DDL에 `AS 형식`(bigint가 아닐 때)을 쓰고 속성 Data Type으로 보임. 증분·START를 늘 쓰고, MINVALUE·MAXVALUE는 형식과 방향의
   기본값일 때만 `NO …`로 씀(identity 열의 옵션도)(결함 561)
+- 2026-12-20 열이 소유하되 만들지 않는 시퀀스의 `ALTER SEQUENCE … OWNED BY`를 그 테이블 DDL에 씀(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)(결함 563)

@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.postgresql.model.*;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
@@ -45,9 +46,10 @@ import java.util.Map;
 /**
  * Postgre table manager
  *
- * 설계: the extra parts of the table's DDL (comments, column storage, triggers, rules, policies, partitions, permissions) each
- * read their own metadata, so each is caught on its own. A part, or a trigger or partition, that can't be read is written as a
- * one-line comment with the reason, and the parts after it follow: the DDL shows what is missing instead of looking complete.
+ * 설계: the extra parts of the table's DDL (comments, column storage, owned sequences, triggers, rules, policies, partitions,
+ * permissions) each read their own metadata, so each is caught on its own. A part, or a trigger or partition, that can't be
+ * read is written as a one-line comment with the reason, and the parts after it follow: the DDL shows what is missing instead of
+ * looking complete.
  * The table's trigger list may be older than the server's triggers, so a trigger's definition can fail on its own.
  *
  * 변경 이력:
@@ -73,6 +75,9 @@ import java.util.Map;
  *   ({@link DBPScriptObject#OPTION_DDL_SKIP_ATTACHED_OBJECTS} leaves them out, {@link #getTableDDL} with
  *   {@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS} writes only them), so the DDL of several tables writes them after
  *   all tables and views (defect 529, docs/chromite/table-list-ddl.md).
+ * - 2026-12-20 Chromite: the DDL of a table writes {@code ALTER SEQUENCE … OWNED BY} for each sequence a column owns without making
+ *   it ({@link PostgreSequence#getSequencesOwnedBy}); the schema DDL lost that ownership (defect 563,
+ *   docs/chromite/postgresql-schema-ddl.md).
  */
 public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTableBase, PostgreSchema> {
 
@@ -80,6 +85,7 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
     private static final String PART_COLUMN_COMMENTS = "Column comments";
     private static final String PART_CONSTRAINT_COMMENTS = "Constraint comments";
     private static final String PART_COLUMN_STORAGE = "Column storage";
+    private static final String PART_OWNED_SEQUENCES = "Owned sequences";
     private static final String PART_TRIGGERS = "Table Triggers";
     private static final String PART_RULES = "Table Rules";
     private static final String PART_VIEW_RULES = "View Rules";
@@ -199,6 +205,27 @@ public abstract class PostgreTableManagerBase extends SQLTableManager<PostgreTab
                     }
                 } catch (DBException e) {
                     addReadError(actions, dataSource, PART_COLUMN_STORAGE, e);
+                }
+            }
+
+            // Sequences a column owns without making them (OWNED BY): the sequence exists before the table that may use it as
+            // a default, and the ownership needs the table, so the table's DDL writes it (pg_dump writes it after the table too)
+            if (table instanceof PostgreTable && table.isPersisted() && !monitor.isCanceled()
+                && dataSource.getServerType().supportsSequences()) {
+                try {
+                    Map<PostgreSequence, PostgreTableColumn> ownedSequences = PostgreSequence.getSequencesOwnedBy(monitor, table);
+                    if (!ownedSequences.isEmpty() && addExtraActionComment) {
+                        actions.add(new SQLDatabasePersistActionComment(dataSource, PART_OWNED_SEQUENCES));
+                    }
+                    for (Map.Entry<PostgreSequence, PostgreTableColumn> entry : ownedSequences.entrySet()) {
+                        actions.add(new SQLDatabasePersistAction(
+                            "Set sequence owner",
+                            "ALTER SEQUENCE " + entry.getKey().getFullyQualifiedName(DBPEvaluationContext.DDL) +
+                                " OWNED BY " + table.getFullyQualifiedName(DBPEvaluationContext.DDL) +
+                                "." + DBUtils.getQuotedIdentifier(entry.getValue())));
+                    }
+                } catch (DBException e) {
+                    addReadError(actions, dataSource, PART_OWNED_SEQUENCES, e);
                 }
             }
 
