@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBPScriptObjectExt2;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -36,6 +37,7 @@ import com.seizia.chromite.model.meta.LazyProperty;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyGroup;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSView;
 import org.jkiss.utils.CommonUtils;
@@ -43,7 +45,9 @@ import org.jkiss.utils.CommonUtils;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * OracleView
@@ -56,6 +60,10 @@ import java.util.Map;
  * 읽은 글은 DDL 생성기와 Modify가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 버리고 다시 읽는다(원본 개체와 같은 규칙). 새 뷰의
  * 틀과 편집기가 넣은 글은 버리지 않는다. {@code ALL_VIEWS} 대체 글의 열 목록은 열 캐시에서 오므로 노드를 새로 고칠 때까지 앞서 읽은 열이다
  * (오래된 열 캐시는 새로 고침으로 푼다는 결정, docs/chromite/table-ddl-read-errors.md "남은 것").
+ * {@link DBPScriptObject#OPTION_OBJECT_ALTER}의 글은 뷰를 그 자리에서 바꾸는 글이다: DDL 글 그대로, 곧 {@code CREATE OR REPLACE VIEW}와
+ * 그 뒤의 트리거·권한·주석. Oracle의 {@code CREATE OR REPLACE VIEW}는 권한과 그 뷰를 읽는 개체를 두지만 뷰의 {@code INSTEAD OF} 트리거와
+ * 뷰·열 주석을 지우므로, 글의 트리거와 주석이 그것을 다시 만든다(같은 글이 한 번씩만 쓴다). 열 이름·개수가 바뀌어도 된다. 스키마 비교가 바뀐
+ * 뷰를 지우지 않고 그 글로 바꾼다. {@code CREATE OR REPLACE}로 시작하지 않는 글(편집기가 넣은 글)은 그 자리에서 바꾸지 못해 빈 글이다.
  *
  * 변경 이력:
  * - 2026-12-20 정의를 읽지 못하면 {@code -- Oracle view definition is not available} 대신 오류 (결함 537,
@@ -66,9 +74,12 @@ import java.util.Map;
  *   다시 만든 뷰의 속성 탭이 앞서 읽은 형식·상위 뷰를 보였다 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  * - 2026-12-20 새로 읽기 옵션이면 {@code DBMS_METADATA}로 읽은 글을 다시 읽음. 다른 세션이 다시 만든 뷰의 DDL 탭·Generate SQL이 새로 고칠
  *   때까지 옛 질의와 옛 열이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
+ * - 2026-12-20 {@link DBPScriptObject#OPTION_OBJECT_ALTER}를 받음({@link #supportsObjectDefinitionOption}). 스키마 비교 스크립트가 바뀐 뷰를
+ *   지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다 (결함 603, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
-public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView {
+public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView, DBPScriptObjectExt2 {
     private static final Log log = Log.getLog(OracleView.class);
+    private static final Pattern REPLACING_CREATE = Pattern.compile("^\\s*CREATE\\s+OR\\s+REPLACE\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
 
     public class AdditionalInfo extends TableAdditionalInfo {
         private String typeText;
@@ -154,6 +165,13 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        if (CommonUtils.getOption(options, DBPScriptObject.OPTION_OBJECT_ALTER)) {
+            // In place: the DDL text itself (see the class comment)
+            Map<String, Object> viewOptions = new HashMap<>(options);
+            viewOptions.remove(DBPScriptObject.OPTION_OBJECT_ALTER);
+            String text = getObjectDefinitionText(monitor, viewOptions);
+            return REPLACING_CREATE.matcher(SQLUtils.stripComments(getDataSource().getSQLDialect(), text)).lookingAt() ? text : "";
+        }
         // A refresh (the DDL generator and Modify ask for one) reads the server's current text: another session may have
         // re-created the view (another query, other columns) or dropped it since it was read
         if (viewTextRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
@@ -309,6 +327,14 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
         this.viewText = null;
         this.viewSourceText = null;
         return super.refreshObject(monitor);
+    }
+
+    /**
+     * {@link DBPScriptObject#OPTION_OBJECT_ALTER}: the view's text that replaces it in place.
+     */
+    @Override
+    public boolean supportsObjectDefinitionOption(@NotNull String option) {
+        return DBPScriptObject.OPTION_OBJECT_ALTER.equals(option);
     }
 
     @Override
