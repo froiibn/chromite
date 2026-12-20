@@ -23,6 +23,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.AIUsage;
 import com.seizia.chromite.model.ai.registry.AISettingsEventListener;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
@@ -132,6 +133,8 @@ import java.util.Set;
  *   상자 아래에 제공자 콤보. 합친 모델 선택(제공자 제목, "설정 필요" 항목)과 직접 입력의 제공자 질문을 지움. 설정이 바뀌면 빈 대화를 하나뿐인
  *   또는 새로 설정된 제공자로 옮기고, 새 대화는 설정된 제공자로 시작함 (사용자 요청 "모델 선택 ux흐름을 개선", 앱 변경 #110,
  *   docs/chromite/ai-agent.md "채팅 도구 창")
+ * - 2026-12-21 대화 제목을 48자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}). 반쪽이 남은 제목은 화면에 깨진
+ *   글자로 보였고, 대화 파일을 UTF-8로 쓰지 못해 그 대화가 저장되지 않았다 (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1209,7 +1212,7 @@ final class AiAssistantPanel extends JPanel {
         }
         if (current.getTitle().isEmpty()) {
             String title = (label != null ? label : prompt).replaceAll("\\s+", " ").strip(); //$NON-NLS-1$ //$NON-NLS-2$
-            current.setTitle(title.length() > TITLE_CHARS ? title.substring(0, TITLE_CHARS) + "..." : title); //$NON-NLS-1$
+            current.setTitle(title.length() > TITLE_CHARS ? title.substring(0, AITextUtils.characterEnd(title, TITLE_CHARS)) + "..." : title); //$NON-NLS-1$
         }
         if (current.isEmpty()) {
             transcript.removeAll();

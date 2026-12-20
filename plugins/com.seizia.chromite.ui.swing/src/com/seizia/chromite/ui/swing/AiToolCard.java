@@ -24,6 +24,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChat;
@@ -57,6 +58,8 @@ import java.util.Map;
  *   흰 바탕에서 1.8:1) (docs/chromite/design-spec.md "적용 현황 — 글자 선명도와 대비")
  * - 2026-12-15 분류 배지는 실행기가 정한 분류만 보임: 실행 중인 호출과 분류를 정하기 전에 거절된 호출은 배지가 없고 빈 자리도 남기지 않음.
  *   전에는 도구의 정적 분류("읽기")를 대신 보였다 (앱 변경 345, docs/chromite/ai-agent.md "분류 배지")
+ * - 2026-12-21 인수·결과 글(6,000자)과 머리말의 오류 글(160자)을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}):
+ *   반쪽이 깨진 글자로 보였다 (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  */
 final class AiToolCard extends JPanel {
 
@@ -182,7 +185,7 @@ final class AiToolCard extends JPanel {
     @NotNull
     private static JTextArea createText(@NotNull String text) {
         JTextArea area = new JTextArea(text.length() > MAX_SHOWN_CHARS
-            ? text.substring(0, MAX_SHOWN_CHARS) + "\n" + AiMessages.ai_tool_result_cut : text); //$NON-NLS-1$
+            ? text.substring(0, AITextUtils.characterEnd(text, MAX_SHOWN_CHARS)) + "\n" + AiMessages.ai_tool_result_cut : text); //$NON-NLS-1$
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(false);
@@ -292,7 +295,7 @@ final class AiToolCard extends JPanel {
             JsonObject object = JsonParser.parseString(result).getAsJsonObject();
             if (object.has("error")) { //$NON-NLS-1$
                 String text = object.get("error").getAsString(); //$NON-NLS-1$
-                return text.length() > 160 ? text.substring(0, 160) + "..." : text; //$NON-NLS-1$
+                return text.length() > 160 ? text.substring(0, AITextUtils.characterEnd(text, 160)) + "..." : text; //$NON-NLS-1$
             }
         } catch (RuntimeException e) {
             // Not JSON
