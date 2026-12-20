@@ -35,12 +35,14 @@ import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
 import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.exec.DBCException;
+import com.seizia.chromite.model.exec.DBCExecutionPurpose;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.PropertyDescriptor;
 import com.seizia.chromite.model.impl.jdbc.JDBCExecutionContext;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
@@ -61,6 +63,9 @@ import java.util.Set;
  * - 2026-12-20 Chromite: JDBC 형식 번호 NCHAR(-15)의 데이터 종류를 문자열로 정함({@link #resolveDataKind}, 형식 목록과 같은
  *   {@link SQLServerGenericDataType#getDataKind(DBPDataKind, int)}). 알 수 없음(UNKNOWN)이라 열이 문자열 값으로 다뤄지지 않았다
  *   (결함 556, docs/chromite/model-fixes.md "일반 SQL Server 모델의 nchar 길이")
+ * - 2026-12-20 Chromite: 세션을 {@link SQLServerGenericConnectionImpl}로 만듦({@link #createConnection}). 드라이버의 메타데이터 호출이 연결의 DB를
+ *   바꾸고 되돌리는 사이에 다른 작업의 호출이 끼어 15250·586이 났다(결함 615, docs/chromite/model-fixes.md "일반 SQL Server 모델의 동시 메타데이터
+ *   읽기")
  */
 public class SQLServerGenericDataSource extends GenericDataSource {
 
@@ -120,6 +125,17 @@ public class SQLServerGenericDataSource extends GenericDataSource {
             }
         }
         return connectionsProps;
+    }
+
+    @NotNull
+    @Override
+    protected JDBCConnectionImpl createConnection(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull JDBCExecutionContext context,
+        @NotNull DBCExecutionPurpose purpose,
+        @NotNull String taskTitle
+    ) {
+        return new SQLServerGenericConnectionImpl(context, monitor, purpose, taskTitle);
     }
 
     @Override

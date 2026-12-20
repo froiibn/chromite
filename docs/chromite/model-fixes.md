@@ -1308,8 +1308,46 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
     0, 고치기 전 7개 다름). 남는 차이는 고유 제약 조건이 고유 인덱스가 되는 것과 필터 인덱스의 필터가 없는 것으로, 고치기 전과 같다(아래 "남긴 것").
   - 테이블·DB를 새로 고친 뒤 같은 글. 메타 모델을 Sybase로 둔(시험 코드가 `isSqlServer`를 거짓으로 바꿈) 같은 Generate SQL 글은 고치기 전 글과
     바이트 단위로 같다.
-  - 다시 연결한 뒤의 글은 확인하지 못했다: 이 시험 구성(jTDS 대신 Microsoft JDBC 드라이버)에서는 DDL을 읽고 실행한 뒤 끊었다 다시 이으면 키 목록을
-    읽지 못한다(아래 "남긴 것", 고치기 전 빌드에서도 같음).
+  - 다시 연결한 뒤에도 비클러스터형 기본 키가 `PRIMARY KEY NONCLUSTERED`로 나온다(결함 615에서 확인, 아래 "일반 SQL Server 모델의 동시 메타데이터
+    읽기").
+
+## 일반 SQL Server 모델의 동시 메타데이터 읽기 (2026-12-20, 결함 615)
+
+결함 612에서 찾은 것(`chromite/defect-615-mssql-generic-keys-after-reconnect`). 시험 환경은 결함 612와 같다: SQL Server 2022, jTDS 항목을 흉내 낸
+예전 MS 드라이버 항목(Microsoft JDBC 드라이버, jTDS 항목의 매개변수 `query-get-active-db`, `query-set-active-db`), 연결의 기본 DB는 `master`, 테이블은
+다른 DB(`chr_615`)에 두었다: 비클러스터형 기본 키와 인덱스가 있는 테이블, 그 테이블을 가리키는 외래 키가 있는 테이블, 기본 키만 있는 테이블.
+
+- 고치기 전에 본 것:
+  - 테이블의 Object Details(DDL 탭)를 연 채 끊었다 다시 이으면, 그 뒤 테이블을 찾거나 DDL을 읽는 일이 자주 실패했다(다시 연결 다섯 번 중 두 번,
+    세 번 중 한 번): 15250 "The database name component of the object qualifier must be the name of the current database", "The result set is
+    closed", 그 뒤로 그 연결이 닫힐 때까지 586 "The prepared statement handle … is not valid in this context". 어느 시스템 프로시저가 망가지느냐에
+    따라 테이블을 찾지 못하거나, 키 목록만 읽지 못해 DDL이 기본 키 대신 읽기 오류 주석과 같은 이름의 `CREATE UNIQUE INDEX`를 썼다(결함 612).
+  - 쿼리 창에서 SQL을 실행하는 것은 조건이 아니다. 실행하지 않고 다시 연결만 해도 났고, 문서를 모두 닫고 다시 연결하면 나지 않았다.
+  - 같은 순서에서 전용 드라이버(SQL Server 공급자, 같은 Microsoft 드라이버) 연결은 다시 연결 다섯 번 모두 맞았다(시스템 카탈로그를 DB 이름을 붙여
+    읽는다). 쿼리 창 세션의 DB(`SELECT DB_NAME()`)는 고치기 전에도 `master`로 남았다(쿼리 창은 제 세션을 쓴다).
+- 원인:
+  - Microsoft JDBC 드라이버의 메타데이터 메서드(`getTables`, `getColumns`, `getPrimaryKeys`, `getImportedKeys`, `getIndexInfo` 들)는 카탈로그를
+    받으면, 드라이버가 기억한 현재 DB와 다를 때 연결의 DB를 그 카탈로그로 바꾸고(`setCatalog`), 연결마다 카탈로그 이름으로 캐시하는 준비된 문장으로
+    시스템 프로시저(`sp_tables`, `sp_pkeys`, `sp_statistics`, `sp_fkeys` 들)를 부르고, DB를 되돌린다. 이 세 걸음은 원자적이지 않다.
+  - 일반 모델은 개체의 카탈로그를 넘겨 JDBC 메타데이터를 읽고(ext.generic `GenericMetaModel`), 한 메타데이터 연결에서 여러 작업이 동시에 읽는다.
+    다시 연결한 뒤에는 캐시가 비어, 열린 문서들이 노드를 다시 찾으며(`DocumentNodeBinding`) 같은 테이블 목록을 동시에 읽었다.
+  - 그러면 한 작업이 DB를 바꾼 사이 다른 작업은 바꿀 필요가 없다고 보고, 앞 작업이 되돌린 뒤 그 프로시저가 `master`에서 돌아 15250이나 빈 결과가
+    된다. `master`에서 준비된 문장이 개체 DB의 이름으로 캐시되어, 그 연결에서는 그 뒤 늘 586이다. 다시 연결하면 새 연결이라 사라지지만 또 일어날
+    수 있다.
+  - 드라이버만으로 재현된다: 한 연결에서 두 스레드가 같은 테이블의 `getTables`·`getPrimaryKeys`·`getIndexInfo`를 부르면 다섯 번 모두 15250·586·빈
+    결과가 났고, 각 호출을 한 잠금 안에서 부르면 0이었다.
+- 고친 것(ext.mssql): 일반 SQL Server 데이터 소스의 세션을 새 `SQLServerGenericConnectionImpl`로 만든다(`SQLServerGenericDataSource.createConnection`).
+  이 세션은 드라이버의 `DatabaseMetaData` 호출과 연결의 `getCatalog`·`setCatalog`를 그 JDBC 연결 하나의 잠금 안에서 부른다. 한 연결은 한 번에 한
+  명령만 보내므로 잃는 동시성은 없다. ext.generic의 읽기는 그대로다. 앱이 세션의 DB를 바꾸는 일은 더하지 않았다(드라이버가 메타데이터 연결에서
+  바꾸고 되돌리는 것은 전과 같다). jTDS처럼 카탈로그를 받아도 DB를 바꾸지 않는 드라이버는 결과가 같다.
+- 확인(앱 안 시험 코드가 Object Details의 DDL 탭을 읽음, 쿼리 창의 실행):
+  - DDL 탭을 연 채 쿼리 창에서 `SELECT DB_NAME()`을 실행하고 끊었다 다시 이은 뒤 두 테이블의 DDL이 기본 키(`PRIMARY KEY NONCLUSTERED`)·인덱스·
+    외래 키를 모두 쓴다.
+  - 세 테이블의 Object Details를 연 채 다시 연결 열 번, 매번 세 테이블의 DDL: 읽기 오류 0, 기본 키·외래 키가 모두 나온다. 앱 기록에 15250·586이
+    없다.
+  - 메타데이터 세션 네 스레드가 같은 테이블의 테이블·기본 키·인덱스를 열 번씩 동시에 읽고 한 스레드가 `getCatalog`를 읽음(두 차례): 120번 모두
+    행을 읽었고 오류 0, `getCatalog`는 늘 `master`.
+  - 쿼리 창의 `SELECT DB_NAME()`은 메타데이터를 읽는 동안과 뒤, 다시 연결한 뒤에도 `master`.
 
 ## 확인 (2026-11-07)
 
@@ -1367,10 +1405,12 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
 - 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
   `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
   포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
-- 일반 공급자의 SQL Server 항목을 Microsoft JDBC 드라이버로 연 연결에서 테이블 DDL을 읽고 쿼리를 실행한 뒤 끊었다 다시 이으면, 테이블의 키 목록을
-  읽지 못한다(15250 "The database name component of the object qualifier must be the name of the current database", 그 뒤로 586 "The prepared
-  statement handle … is not valid in this context"). 그 DDL은 기본 키 대신 읽기 오류 주석과 같은 이름의 `CREATE UNIQUE INDEX`를 쓴다. 고치기 전
-  빌드에서도 같다. 사용자가 닿는 jTDS 드라이버에서 일어나는지는 드라이버 파일이 없어 확인하지 못했다(결함 612에서 확인).
+- 일반 모델에서 다시 연결한 뒤 두 작업이 한 카탈로그의 스키마 목록을 동시에 처음 읽으면(ext.generic `GenericCatalog.getSchemas`는 읽기를 막지 않는다)
+  나중 목록이 앞 목록을 바꿔, 탐색기 노드가 지금 캐시에 없는 스키마 개체를 가리킨다. 개체로 노드를 찾는 길(열린 문서의 노드 다시 찾기 들)이 그
+  스키마의 개체를 찾지 못한다. 고치기 전 빌드에서도 났다(결함 615에서 확인).
+- 일반 SQL Server 모델의 메타데이터 연결에서 문장으로 도는 읽기 가운데 세션의 DB에 기대는 것(jTDS 항목의 매개변수를 Microsoft 드라이버에 둔 연결의
+  `select db_name()`)은 드라이버가 메타데이터 호출 안에서 DB를 바꾼 사이에 끼면 개체의 DB를 읽을 수 있다. 드라이버의 메타데이터 호출과
+  `getCatalog`만 잠근다(결함 615).
 
 ## 변경 이력
 
@@ -1481,3 +1521,8 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   인덱스를 다른 인덱스보다 먼저 씀. Sybase 항목은 그대로. "남긴 것"에 고유 제약 조건·필터, 다시 연결한 뒤 키 목록 읽기 실패를 더함. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS) 연결의 테이블 DDL 탭, Generate SQL ▸ DDL, 인덱스·기본 키를 쓰는 글(테이블
   디자이너의 저장, Schema Compare가 읽는 테이블 정의와 그 스크립트), 기본 키의 만들기·지우기(관리자가 바뀜)
+- 2026-12-20 "일반 SQL Server 모델의 동시 메타데이터 읽기"(결함 615, `chromite/defect-615-mssql-generic-keys-after-reconnect`): 일반 SQL Server 모델의
+  세션이 드라이버의 메타데이터 호출과 `getCatalog`·`setCatalog`를 연결마다 하나씩 부름. Microsoft 드라이버가 DB를 바꾸고 되돌리는 사이에 다른 작업의
+  호출이 끼어, 다시 연결한 뒤 테이블·키를 읽지 못했다(15250, 586). 결함 612 절의 다시 연결 확인을 채우고 "남긴 것"의 그 항목을 스키마 목록 경합과
+  문장 읽기의 한계로 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server·Sybase 연결의 모든 메타데이터 읽기(탐색기,
+  Object Details, DDL, 검색, Generate SQL, Schema Compare가 읽는 정의), 쿼리 창의 기본 DB 읽기와 고르기
