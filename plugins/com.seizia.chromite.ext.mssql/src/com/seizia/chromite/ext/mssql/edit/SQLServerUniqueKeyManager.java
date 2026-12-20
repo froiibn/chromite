@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.model.SQLServerTable;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableBase;
 import com.seizia.chromite.ext.mssql.model.SQLServerTableIndex;
@@ -35,6 +36,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 
 import java.util.Map;
 
@@ -50,12 +52,18 @@ import java.util.Map;
  * 키의 선언({@link #getNestedDeclaration})은 테이블이나 키의 인덱스가 파티션 구성표에 있고 키의 인덱스가 테이블과 다른 곳에 있을 때만 그 곳을
  * {@code ON}으로 쓴다. {@code ON}이 없는 키는 테이블이 놓인 곳에 만들어지므로, 파티션된 테이블의 정렬되지 않은 고유 키(분할 열이 키에 없음)는
  * 1908로 실패한다. 파일 그룹에만 있는 테이블과 키의 글은 전과 같다.
+ * 키의 형식({@link #getAddConstraintTypeClause})은 키의 인덱스가 SQL Server의 기본과 다를 때만 {@code CLUSTERED}·{@code NONCLUSTERED}를
+ * 붙인다: 기본 키는 클러스터형이 기본이라 {@code PRIMARY KEY NONCLUSTERED}, 고유 키는 비클러스터형이 기본이라 {@code UNIQUE CLUSTERED}.
+ * 붙이지 않으면 비클러스터형 기본 키가 클러스터형으로 만들어져, 뒤따르는 테이블의 클러스터형 인덱스가 1902로 실패한다. 기본과 같은 키는
+ * 쓰지 않아 대부분의 테이블 글은 전과 같다. 인덱스를 모르는 키(디자이너가 새로 만든 키)는 서버의 기본을 따른다.
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 키를 지운 뒤 같은 이름의 인덱스가 새로 고침 전까지 모델에 남던 것을 고침(앱 변경 374,
  *   docs/chromite/swing-explorer-object-actions.md "SQL Server 키를 지운 뒤 남던 인덱스")
  * - 2026-12-20 Chromite: 파티션이 걸린 테이블·키의 선언에 키의 인덱스가 놓인 곳({@code ON [fg]}, {@code ON [ps]([열])})을 씀
  *   (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
+ * - 2026-12-20 Chromite: 키의 인덱스가 기본과 다르면 {@code PRIMARY KEY NONCLUSTERED}, {@code UNIQUE CLUSTERED}로 씀. 비클러스터형 기본 키와
+ *   다른 클러스터형 인덱스가 있는 테이블의 DDL이 1902로 실패했다 (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  */
 public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTableUniqueKey, SQLServerTableBase> {
 
@@ -105,6 +113,30 @@ public class SQLServerUniqueKeyManager extends SQLConstraintManager<SQLServerTab
             throw SQLObjectEditor.ColumnsReadException.carry(PARTITION_SCHEME, key, e);
         }
         return decl;
+    }
+
+    /**
+     * The key type with the clustering of the key's index where it is not SQL Server's default for that key type: a primary
+     * key is clustered and a unique key nonclustered unless the declaration says otherwise. A key without an index (a new key
+     * of the designer) is left to the server's default.
+     */
+    @NotNull
+    @Override
+    protected String getAddConstraintTypeClause(SQLServerTableUniqueKey constraint) {
+        String clause = super.getAddConstraintTypeClause(constraint);
+        SQLServerTableIndex index = constraint.getIndex();
+        if (index == null) {
+            return clause;
+        }
+        DBSIndexType indexType = index.getIndexType();
+        if (constraint.getConstraintType() == DBSEntityConstraintType.PRIMARY_KEY
+            && SQLServerConstants.INDEX_TYPE_NON_CLUSTERED.equals(indexType)) {
+            return clause + " NONCLUSTERED"; //$NON-NLS-1$
+        }
+        if (constraint.getConstraintType() == DBSEntityConstraintType.UNIQUE_KEY && DBSIndexType.CLUSTERED.equals(indexType)) {
+            return clause + " CLUSTERED"; //$NON-NLS-1$
+        }
+        return clause;
     }
 
     @Override

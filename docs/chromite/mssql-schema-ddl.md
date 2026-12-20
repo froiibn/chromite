@@ -31,6 +31,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerTableIndex.readIndexDefinition` | 인덱스 정의의 `ON`: 파일 그룹 `[fg]`, 또는 파티션 구성표와 분할 열 `[ps]([열])`(아래 "파티션") |
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
 | `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
+| `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered |
 | `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
@@ -282,6 +283,38 @@ CREATE TABLE db.s.orders (
 - **Schema Compare.** 인덱스 정의를 비교하지 않고 열을 비교한다. 이제 분할 열이 빠져 같은 인덱스가 같게 보이고, 스크립트의 `CREATE INDEX`는 원본의
   정의(`ON [ps]([열])` 포함)를 쓴다. 놓인 곳의 차이는 비교하지 않는다.
 
+## 키의 클러스터형
+
+기본 키와 고유 키는 같은 이름의 인덱스로 서버에 있고, 그 인덱스가 클러스터형인지는 선언이 정한다. 선언이 말하지 않으면 기본 키는 클러스터형,
+고유 키는 비클러스터형이다(같은 `CREATE TABLE`에 `UNIQUE CLUSTERED`가 있으면 기본 키는 비클러스터형). 키 선언은 키의 인덱스가 이 기본과 다를 때만
+그것을 쓴다:
+
+```
+CREATE TABLE db.s.cuq (
+	id int NOT NULL,
+	code nvarchar(20) NOT NULL,
+	note nvarchar(40) NULL,
+	CONSTRAINT pk_cuq PRIMARY KEY NONCLUSTERED (id),
+	CONSTRAINT uq_cuq_code UNIQUE CLUSTERED (code DESC),
+	CONSTRAINT uq_cuq_note UNIQUE (note,id)
+);
+```
+
+- **왜.** 전에는 키 선언이 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않았다. 비클러스터형 기본 키는 클러스터형으로 만들어져, 같은 테이블의 클러스터형 인덱스가
+  1902("Cannot create more than one clustered index")로 실패했다(파티션과 관계없음). 클러스터형 고유 키는 비클러스터형으로, 클러스터형 인덱스가 없는
+  테이블(힙)의 비클러스터형 기본 키는 클러스터형으로 오류 없이 다르게 만들어졌다.
+- **기본과 같으면 쓰지 않는다.** 클러스터형 기본 키와 비클러스터형 고유 키만 있는 테이블의 글은 전과 바이트 단위로 같다. 늘 쓰면 모든 테이블의 글이
+  바뀌고, 기본과 같은 키에는 쓸 것이 없다.
+- **쓰는 곳.** 키의 형식 글(`getAddConstraintTypeClause`) 하나다. 그래서 `CREATE TABLE` 안의 선언(테이블·스키마 DDL, Generate SQL ▸ DDL, 여러 테이블),
+  키 관리자의 `ALTER TABLE … ADD CONSTRAINT`, 테이블 형식의 키(`PRIMARY KEY NONCLUSTERED (id)`)가 같은 글을 쓴다. 파티션된 테이블의 키 `ON`("파티션")은
+  그 뒤에 붙는다.
+- **인덱스를 모르는 키.** 디자이너나 New로 새로 만든 키는 인덱스가 없어 서버의 기본을 따른다. 클러스터형 인덱스가 이미 있는 테이블에 더한 기본 키는
+  서버가 비클러스터형으로 만든다. 저장한 뒤에는 읽은 인덱스대로 쓴다.
+- **클러스터형 인덱스의 자리.** 키가 아닌 인덱스는 전처럼 `CREATE TABLE` 다음의 `CREATE INDEX`로 같은 배치에 나온다. 키가 비클러스터형으로 만들어지므로
+  클러스터형 인덱스가 그 뒤에 만들어진다.
+- **Properties.** 키의 Properties와 테이블의 Unique Keys 목록에 Clustered(클러스터형)를 보인다. 인덱스를 모르는 키는 비어 있다.
+- **메모리 최적화 테이블.** `NONCLUSTERED HASH` 키의 인덱스는 모델에서 클러스터형도 비클러스터형도 아니어서(`OTHER`) 아무것도 붙이지 않는다.
+
 ## 이 순서로 풀리지 않는 것
 
 - 이 스키마의 함수를 쓰는 열 기본값·검사 제약·계산 열: 테이블이 함수보다 앞에 온다.
@@ -292,8 +325,11 @@ CREATE TABLE db.s.orders (
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 - 파티션 함수와 파티션 구성표는 스키마가 아니라 데이터베이스의 개체라 스키마 DDL에 없다. 파티션된 테이블의 DDL은 그것들이 있는 DB에서만 실행된다.
-- 키 선언은 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않는다. 비클러스터형 기본 키와 따로 만든 클러스터형 인덱스가 있는 테이블의 DDL은 실행되지 않는다
-  (파티션과 관계없음).
+- Schema Compare의 키 스크립트(`ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY|UNIQUE (열)`)는 드라이버의 키 관리자가 아니라 표준 SQL로 써서
+  `CLUSTERED`·`NONCLUSTERED`와 키 열의 `DESC`가 없다. 대상에서 지운 클러스터형 고유 키, 힙의 비클러스터형 기본 키는 다른 모양으로 다시 만들어진다.
+  Schema Compare는 키의 클러스터형과 열 방향을 비교하지 않아, 그 뒤에도 같다고 본다.
+- 테이블 DDL의 인덱스는 이름 순이라, 이름이 앞서는 비클러스터형 인덱스가 클러스터형 인덱스보다 먼저 나올 수 있다. 실행은 되지만 클러스터형 인덱스를
+  만들 때 서버가 앞의 비클러스터형 인덱스를 다시 만든다.
 - 파티션별 데이터 압축(`DATA_COMPRESSION`)은 쓰지 않는다.
 
 ## upstream 대비 변경점
@@ -305,7 +341,7 @@ upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰
 DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.tables`와 이어 읽어 뷰의 인덱스 DDL이 비어 있었다. upstream의 뷰 수정은 `ALTER VIEW`만
 써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다. upstream의 인덱스 정의는
 `sys.filegroups`와 내부 조인해 파티션 구성표에 둔 인덱스의 정의가 비어 있었고, 테이블 DDL은 `ON`을 쓰지 않아 파티션된 테이블이 파티션되지 않은 테이블로
-만들어졌다. 인덱스 목록은 서버가 덧붙인 분할 열을 인덱스의 열로 읽었다.
+만들어졌다. 인덱스 목록은 서버가 덧붙인 분할 열을 인덱스의 열로 읽었다. upstream의 키 선언은 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않았다.
 
 ## 변경 이력
 
@@ -378,3 +414,11 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   회귀 테스트는 실행하지 않았다
 - 2026-12-20 "인덱스된 뷰": 뷰가 `OPTION_SKIP_INDEXES`를 받는다고 알림(`SQLServerView.supportsObjectDefinitionOption`). Schema Compare 스크립트가 바꾸거나
   새로 만드는 인덱스된 뷰를 DDL 원본으로 써서 원본의 인덱스가 뷰 뒤에 온다(결함 599, [schema-compare.md](schema-compare.md) "인덱스된 뷰")
+- 2026-12-20 "키의 클러스터형": 키의 인덱스가 기본과 다르면 `PRIMARY KEY NONCLUSTERED`, `UNIQUE CLUSTERED`로 씀. 키 Properties에 Clustered를 보임
+  (결함 600). 확인: SQL Server 2022, 비클러스터형 기본 키와 다른 클러스터형 인덱스, 클러스터형 고유 키와 비클러스터형 기본 키, 힙의 비클러스터형 기본 키,
+  클러스터형 기본 키만 있는 테이블, 파티션된 테이블 둘(클러스터형 기본 키, 비클러스터형 기본 키와 구성표의 클러스터형 인덱스), 테이블 형식.
+  전에는 스키마 DDL과 여러 테이블의 Generate SQL ▸ DDL을 빈 DB에서 실행하면 1902로 멈췄다. 이제 둘 다 오류 0, `sys.indexes`·`sys.index_columns`·
+  `sys.key_constraints`·`sys.partitions`가 원본과 같다(차이 0, 여러 테이블은 고르지 않은 테이블 형식만 없음). 클러스터형 기본 키만 있는 테이블과 파티션된
+  테이블의 DDL 글은 바이트 단위로 전과 같다. 다시 연결한 뒤·새로 고친 뒤 같음. 디자이너가 클러스터형 인덱스가 있는 테이블에 더한 기본 키는 서버가
+  비클러스터형으로 만들고, 저장 뒤 DDL이 `NONCLUSTERED`를 씀. Schema Compare는 같은 스키마를 같다고 보지만, 키 스크립트는 고치지 않았다(위
+  "이 순서로 풀리지 않는 것"). 회귀 테스트는 실행하지 않았다
