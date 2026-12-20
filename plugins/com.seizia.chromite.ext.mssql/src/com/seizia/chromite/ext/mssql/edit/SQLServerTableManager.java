@@ -27,6 +27,7 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.messages.ModelMessages;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
@@ -44,13 +45,21 @@ import java.util.Map;
  *
  * 설계: the check constraints of the table DDL are written by the generic table DDL ({@code SQLTableManager.getTableDDL}),
  * which reads them as one part and writes a comment when they can't be read. This manager adds no second reading of them.
+ * A partitioned table is written on its partition scheme ({@code ON [ps]([column])}, its heap's or clustered index's data
+ * space); the text of a table on a filegroup has no {@code ON}, as before, and runs on the default filegroup.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: removed {@code addExtraDDLCommands}, which read the check constraints again and only logged a read
  *   error. It was never called: its raw {@code StructCreateCommand} parameter did not override the generic method, and the
  *   generic DDL already aggregates the same check constraints (defect 516, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: the DDL of a partitioned table ends with {@code ON} its partition scheme and partitioning column; it
+ *   was created as a table that is not partitioned. Removed the commented-out tablespace code of {@code appendTableModifiers}
+ *   (task 597, docs/chromite/mssql-schema-ddl.md "파티션").
  */
 public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTableBase> {
+
+    // What can't be read, in the error that stops the declaration
+    private static final String PARTITION_SCHEME = "partition scheme"; //$NON-NLS-1$
 
     private static final Class<? extends DBSObject>[] CHILD_TYPES = CommonUtils.array(
         SQLServerTableColumn.class,
@@ -98,19 +107,18 @@ public class SQLServerTableManager extends SQLServerBaseTableManager<SQLServerTa
         @NotNull StringBuilder ddl,
         boolean alter,
         @NotNull Map<String, Object> options) {
-        // ALTER
-/*
-        if (tableProps.getProperty("tablespace") != null) { //$NON-NLS-1$
-            Object tablespace = table.getTablespace();
-            if (tablespace instanceof SQLServerTablespace) {
-                if (table.isPersisted()) {
-                    ddl.append("\nMOVE TABLESPACE ").append(((SQLServerTablespace) tablespace).getName()); //$NON-NLS-1$
-                } else {
-                    ddl.append("\nTABLESPACE ").append(((SQLServerTablespace) tablespace).getName()); //$NON-NLS-1$
-                }
-            }
+        if (alter || !table.isPersisted() || !(table instanceof SQLServerTable sqlServerTable)) {
+            return;
         }
-*/
+        try {
+            SQLServerTable.DataSpace dataSpace = sqlServerTable.getTableDataSpace(monitor);
+            if (dataSpace != null && dataSpace.partitionScheme()) {
+                ddl.append(" ON ").append(dataSpace.clause()); //$NON-NLS-1$
+            }
+        } catch (DBException e) {
+            // Without it the table would look complete and be created without partitions: the declaration stops instead
+            throw SQLObjectEditor.ColumnsReadException.carry(PARTITION_SCHEME, table, e);
+        }
     }
 
     @Override

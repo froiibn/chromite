@@ -28,6 +28,10 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerIndexManager`·`SQLServerCheckConstraintManager`·`SQLServerForeignKeyManager` | 따로 선 `CREATE INDEX`·`ALTER TABLE … ADD CONSTRAINT … CHECK`·`ALTER TABLE … ADD … FOREIGN KEY` 뒤의 설명 |
 | `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerTriggerBase`·`SQLServerSequence`·`SQLServerSynonym`·`SQLServerDataType`·`SQLServerTableIndex`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴(과 매개 변수)·트리거·시퀀스·시노님·형식(과 테이블 형식의 열)·인덱스·스키마 DDL의 설명 |
 | `ext.mssql` | `SQLServerView.getObjectDefinitionText`·`appendIndexBatches`, `SQLServerTableIndex.readIndexDefinition` | 인덱스된 뷰의 DDL: 뷰 다음에 그 인덱스를 인덱스마다 한 배치로 쓴다(아래 "인덱스된 뷰"). 인덱스 정의는 `sys.objects`와 이어 읽어 뷰의 인덱스도 정의가 있다 |
+| `ext.mssql` | `SQLServerTableIndex.readIndexDefinition` | 인덱스 정의의 `ON`: 파일 그룹 `[fg]`, 또는 파티션 구성표와 분할 열 `[ps]([열])`(아래 "파티션") |
+| `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
+| `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
+| `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
 모든 개체의 글은 그 개체의 DDL(`getObjectDefinitionText`, 그 개체 DDL 탭의 글)을 그대로 쓴다.
@@ -244,6 +248,38 @@ GO
   JDBC 메타데이터(`sp_statistics`)로 읽어 포함 열·필터·파일 그룹·옵션이 없으므로, 같은 방법으로 다시 만들면 다른 인덱스가 된다. Sybase(ASE)의 뷰에는
   인덱스가 없다.
 
+## 파티션
+
+파티션된 테이블과 인덱스는 파일 그룹이 아니라 파티션 구성표(`sys.data_spaces.type` PS)에 놓인다. 그 DDL은 `CREATE TABLE`·`CREATE INDEX`처럼
+구성표와 분할 열을 `ON`에 쓴다:
+
+```
+CREATE TABLE db.s.orders (
+	id int NOT NULL,
+	order_date date NOT NULL,
+	customer int NOT NULL,
+	CONSTRAINT pk_orders PRIMARY KEY (id,order_date),
+	CONSTRAINT uq_orders_cust UNIQUE (customer,id) ON [PRIMARY]
+) ON [ps]([order_date]);
+ CREATE NONCLUSTERED INDEX ix_orders_customer ON db.s.orders (  [customer] ASC  ) … ON [ps]([order_date]) ;
+```
+
+- **분할 열.** `sys.index_columns.partition_ordinal` 1인 열이다. 테이블의 `ON`은 힙(인덱스 id 0)이나 클러스터형 인덱스(1)의 것을, 인덱스의
+  `ON`은 그 인덱스의 것을 쓴다. 이름은 구성표와 열 모두 `QUOTENAME`으로 쓴다(`]`가 든 이름).
+- **서버가 덧붙인 분할 열.** 분할 열이 키에 없는 파티션된 인덱스에는 서버가 그 열을 덧붙이고 `sys.index_columns`에 키 순서 0, 포함 열 아님으로 둔다.
+  파티션된 힙에도 그 열 한 행이 있다. 이 열은 인덱스의 열이 아니므로 인덱스 목록(`IndexCache`)과 인덱스 정의의 키 열에서 뺀다. 전에는 그 열이
+  첫 키 열로 보였고(Properties의 Column, Index columns 탭, 모델로 쓰는 `CREATE INDEX`), 파티션된 힙은 이름 없는 인덱스(`테이블_#DBOBJ`)로 보였다.
+  columnstore 인덱스의 열은 포함 열이므로 그대로다(클러스터형 columnstore는 분할 열도 포함 열이다).
+- **키.** `CREATE TABLE` 안의 키 선언은 `ON`이 없으면 테이블이 놓인 곳에 만들어진다. 그래서 테이블이나 키의 인덱스가 구성표에 있고 둘이 다른 곳에
+  있을 때만 키의 `ON`을 쓴다. 분할 열이 키에 없는 고유 키는 구성표에 둘 수 없어(1908) 파일 그룹에 있고, `ON`이 없으면 1908로 실패한다.
+  파일 그룹에만 있는 테이블과 키의 글은 전과 같다(`ON`을 쓰지 않는다).
+- **파일 그룹의 테이블.** 테이블의 `ON [fg]`는 전처럼 쓰지 않는다. 실행한 DB의 기본 파일 그룹에 만들어진다. 인덱스 정의의 `ON [fg]`는 전과 같다.
+- **읽지 못하면.** 놓인 곳을 읽지 못하면 테이블 DDL은 열을 읽지 못할 때처럼 오류로 멈춘다(`ColumnsReadException`). `ON`이 없는 글은 완전해
+  보이지만 파티션되지 않은 테이블을 만든다.
+- **Babelfish·Synapse.** 놓인 곳을 읽지 않고 쓰지 않는다.
+- **Schema Compare.** 인덱스 정의를 비교하지 않고 열을 비교한다. 이제 분할 열이 빠져 같은 인덱스가 같게 보이고, 스크립트의 `CREATE INDEX`는 원본의
+  정의(`ON [ps]([열])` 포함)를 쓴다. 놓인 곳의 차이는 비교하지 않는다.
+
 ## 이 순서로 풀리지 않는 것
 
 - 이 스키마의 함수를 쓰는 열 기본값·검사 제약·계산 열: 테이블이 함수보다 앞에 온다.
@@ -253,6 +289,10 @@ GO
 - CLR 형식은 별칭 형식처럼 `CREATE TYPE … FROM`으로 나온다(형식 DDL 자체의 한계).
 - 사용하지 않게 한(DISABLE) 트리거도 트리거 정의(`sys.sql_modules`)만 쓰므로 사용하는 상태로 만들어진다(실행해 확인하지 않음).
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
+- 파티션 함수와 파티션 구성표는 스키마가 아니라 데이터베이스의 개체라 스키마 DDL에 없다. 파티션된 테이블의 DDL은 그것들이 있는 DB에서만 실행된다.
+- 키 선언은 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않는다. 비클러스터형 기본 키와 따로 만든 클러스터형 인덱스가 있는 테이블의 DDL은 실행되지 않는다
+  (파티션과 관계없음).
+- 파티션별 데이터 압축(`DATA_COMPRESSION`)은 쓰지 않는다.
 
 ## upstream 대비 변경점
 
@@ -261,7 +301,9 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
 upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다. 트리거·매개 변수·형식·인덱스·키·
 외래 키·검사 제약 조건·시노님·기본값 제약 조건의 설명은 읽지도 않았고, 테이블 DDL은 기본값 제약 조건의 이름을 쓰지 않았다. upstream의 뷰 DDL과 스키마
 DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.tables`와 이어 읽어 뷰의 인덱스 DDL이 비어 있었다. upstream의 뷰 수정은 `ALTER VIEW`만
-써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다.
+써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다. upstream의 인덱스 정의는
+`sys.filegroups`와 내부 조인해 파티션 구성표에 둔 인덱스의 정의가 비어 있었고, 테이블 DDL은 `ON`을 쓰지 않아 파티션된 테이블이 파티션되지 않은 테이블로
+만들어졌다. 인덱스 목록은 서버가 덧붙인 분할 열을 인덱스의 열로 읽었다.
 
 ## 변경 이력
 
@@ -323,3 +365,12 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   `WITH SCHEMABINDING`을 빼면 경고 주석이 나오고 `CREATE INDEX`가 없다(실행 오류 0). 주석 안의 `WITH SCHEMABINDING`은 바인딩으로 보지 않고,
   `WITH VIEW_METADATA, SCHEMABINDING`은 바인딩으로 본다. 목록을 읽은 뒤 다른 연결에서 더한 인덱스도 글에 들어가고, 다시 연결한 뒤에도 같다.
   인덱스가 없는 뷰의 수정 글(창·클립보드)은 고치기 전과 바이트 단위로 같다. 회귀 테스트는 실행하지 않았다
+- 2026-12-20 "파티션": 파티션 구성표에 둔 인덱스의 정의를 읽음(`sys.filegroups`와의 내부 조인을 뺌), 그 `ON`은 구성표와 분할 열
+  (`sys.index_columns.partition_ordinal`). 파티션된 테이블의 DDL이 `ON [구성표]([열])`을, 테이블과 다른 곳의 키가 자기 `ON`을 씀. 서버가 덧붙인
+  분할 열을 인덱스의 열에서 뺌(작업 597). 확인: SQL Server 2022, 날짜·정수 파티션 함수와 구성표(`]`가 든 이름), 클러스터형 기본 키로 파티션된 테이블
+  (정렬된 비클러스터형·내림차순 인덱스, 파일 그룹의 고유 인덱스·고유 키), 파티션된 힙, 분할 열이 키에 없는 클러스터형 인덱스, columnstore(비클러스터형·
+  클러스터형), 구성표에 둔 인덱스된 뷰, 파티션되지 않은 테이블. 전에는 스키마 DDL을 빈 DB(함수·구성표만 있음)에서 실행하면 오류 0이지만 모든 테이블이
+  파일 그룹에 만들어지고 이름 없는 인덱스가 생기고 키 열이 달라 `sys.indexes`·`sys.index_columns`·`sys.partitions`가 86줄 달랐다. 이제 스키마 DDL과
+  여러 테이블의 Generate SQL ▸ DDL을 실행하면 차이 0. 인덱스 DDL 탭이 채워지고, Schema Compare가 같은 스키마를 같다고 보고 지운 인덱스의
+  스크립트가 `ON [구성표]([열])`을 씀. 새로 고친 뒤·다시 연결한 뒤 같음. 파티션되지 않은 테이블의 DDL 글은 바이트 단위로 전과 같다.
+  회귀 테스트는 실행하지 않았다
