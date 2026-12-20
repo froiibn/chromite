@@ -89,6 +89,8 @@ import java.util.Set;
 * - 2026-12-20 스키마 DDL의 시퀀스·시노님 글을 그 개체의 DDL(getObjectDefinitionText, DDL 탭의 글)로 씀. 시퀀스·시노님이 스크립트 개체가 됨, 글은 같다
 *   (결함 560, docs/chromite/mssql-schema-ddl.md)
 * - 2026-12-20 시퀀스 목록이 설명(확장 속성 MS_Description)을 함께 읽음. 시퀀스의 설명이 늘 비어 있었다 (결함 569, docs/chromite/mssql-schema-ddl.md)
+* - 2026-12-20 스키마 DDL이 주석을 쓰라고 하면 스키마의 설명(MS_Description)을 CREATE SCHEMA 뒤의 배치에 씀. 개체의 설명은 각 개체의 DDL이 씀
+*   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -375,7 +377,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
      * created), the tables (foreign key order, {@link DBStructUtils#generateTableListDDL}), the views and routines (each
      * after the views and routines of this schema it uses, {@link #getViewsAndRoutinesInCreateOrder}), then the DML
      * triggers of the tables and views. Every object's text is its own DDL (the text of its DDL tab). An object whose DDL
-     * can't be read is a one-line comment in its place, and the rest is still written.
+     * can't be read is a one-line comment in its place, and the rest is still written. With comments asked for
+     * ({@link DBPScriptObject#OPTION_INCLUDE_COMMENTS}) the schema's description follows it in a batch of its own, and each
+     * object's DDL carries its own descriptions.
      */
     @NotNull
     @Override
@@ -403,6 +407,10 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 schemaDDL.append("\n").append(ownerError);
             }
             batches.add(schemaDDL.toString());
+        }
+        // CREATE SCHEMA must be the only statement of its batch; a schema every database has may carry a description too
+        if (!CommonUtils.isEmpty(getDescription()) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            batches.add(SQLServerUtils.getCommentStatement(getDatabase(), getDescription(), false, getName(), null, null, null) + ";");
         }
 
         if (!monitor.isCanceled()) {

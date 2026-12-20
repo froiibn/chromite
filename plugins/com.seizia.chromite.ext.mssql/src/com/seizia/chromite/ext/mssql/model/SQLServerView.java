@@ -40,12 +40,15 @@ import java.util.*;
  *
  * 설계: 정의 글({@link #getObjectDefinitionText})은 서버의 {@code CREATE VIEW}(sys.sql_modules) 그대로다. DDL 보기·CREATE 대상·
  * SQL 생성 ▸ DDL·스키마 비교가 이 글을 만들기 글로 쓰고, 바꾸기 글({@code ALTER VIEW})은 수정·ALTER 대상이 지나는 객체 관리자
- * ({@code SQLServerViewManager}, {@code changeCreateToAlterDDL})가 만든다. 프로시저·함수·트리거와 같은 나눔이다.
+ * ({@code SQLServerViewManager}, {@code changeCreateToAlterDDL})가 만든다. 프로시저·함수·트리거와 같은 나눔이다. 주석을 쓰라는 DDL에는
+ * 뷰와 열의 설명이 정의 뒤의 배치로 붙는다(CREATE VIEW는 배치의 유일한 문장이어야 한다).
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
  *   (스키마 비교의 대상, 지운 뒤 다시 만들기) 208 오류였다 (앱 변경 #219, docs/chromite/swing-explorer-object-actions.md
  *   "SQL Server 뷰의 CREATE 글")
+ * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 뷰와 열의 설명(MS_Description)을 정의 뒤의 배치에 씀.
+ *   전에는 쓰지 않았다. 수정이 고치는 글({@link #getDDL})에는 넣지 않는다 (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -151,6 +154,10 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
                 String createOrAlter = getDataSource().isAtLeastV16() ? "CREATE OR ALTER" : "ALTER";
                 ddl = createOrAlter + " VIEW " + this.getFullyQualifiedName(DBPEvaluationContext.DDL) + " AS\n";
             }
+        }
+        if (isPersisted() && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            // The descriptions follow the DDL only in the returned text: the kept text is the source that Modify edits
+            return SQLServerUtils.appendCommentBatch(getDataSource().getSQLDialect(), ddl, SQLServerUtils.getTableCommentStatements(monitor, this));
         }
         return ddl;
     }

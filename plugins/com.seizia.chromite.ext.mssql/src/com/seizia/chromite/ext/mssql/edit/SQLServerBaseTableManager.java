@@ -49,6 +49,9 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-09 Chromite: {@code sp_rename}의 옛 이름(스키마까지 붙인 이름)을 문자열로 따옴표 처리. 전에는 {@code N'…'} 안에 그대로 넣어
  *   이름에 {@code '}가 있으면 문장이 깨졌다 (docs/chromite/swing-table-designer.md "sp_rename의 옛 이름")
+ * - 2026-12-20 Chromite: 저장된 테이블의 DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 테이블과 열의 설명(MS_Description)을 씀.
+ *   전에는 딸린 개체(전체 DDL)를 켤 때만 확장 속성으로 썼고, 그때는 설명을 한 번만 쓰도록 확장 속성에서 뺀다 (결함 574,
+ *   docs/chromite/mssql-schema-ddl.md "설명")
  */
 public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBase> extends SQLTableManager<OBJECT, SQLServerSchema> implements DBEObjectRenamer<OBJECT> {
 
@@ -72,13 +75,19 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
                 actionList.add(
                     new SQLDatabasePersistAction(
                         "Set table comment",
-                        "EXEC " + SQLServerUtils.getSystemTableName(
-                            table.getDatabase(),
-                            SQLServerUtils.getCommentProcedureName(description, commentSet)) +
-                            " '" + SQLServerConstants.PROP_MS_DESCRIPTION + "'" +
-                            SQLServerUtils.getCommentValueArgument(table.getDataSource(), description) + "," +
-                            " 'schema', " + SQLUtils.quoteString(table, table.getSchema().getName()) + "," +
-                            " '" + (table.isView() ? "view" : "table") + "', " + SQLUtils.quoteString(table, table.getName())));
+                        SQLServerUtils.getCommentStatement(table.getDatabase(), description, commentSet,
+                            table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), null)));
+            }
+        }
+
+        // The DDL of a saved table writes its description and its columns' when comments are asked for, as the table DDL of
+        // the other drivers writes its comments (not only with the nested objects). A table type's description is not read.
+        final boolean writeComments = table.isPersisted() && !SQLServerUtils.isTableType(table)
+            && !command.hasProperty(DBConstants.PROP_ID_DESCRIPTION)
+            && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS);
+        if (writeComments) {
+            for (String statement : SQLServerUtils.getTableCommentStatements(monitor, table)) {
+                actionList.add(new SQLDatabasePersistAction("Set comment", statement));
             }
         }
 
@@ -86,6 +95,10 @@ public abstract class SQLServerBaseTableManager<OBJECT extends SQLServerTableBas
             final Collection<SQLServerExtendedProperty> extendedProperties = new ArrayList<>(table.getExtendedProperties(monitor));
             for (SQLServerTableColumn attribute : CommonUtils.safeCollection(table.getAttributes(monitor))) {
                 extendedProperties.addAll(attribute.getExtendedProperties(monitor));
+            }
+            if (writeComments) {
+                // The descriptions are written above
+                extendedProperties.removeIf(property -> SQLServerConstants.PROP_MS_DESCRIPTION.equalsIgnoreCase(property.getName()));
             }
             if (!extendedProperties.isEmpty()) {
                 if (table.getDataSource().getContainer().getPreferenceStore().getBoolean(ModelPreferences.META_EXTRA_DDL_INFO)) {

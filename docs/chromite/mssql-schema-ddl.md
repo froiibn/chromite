@@ -22,6 +22,9 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerSequence.getObjectDefinitionText`, `getDataType`, `SQLServerSchema.SequenceCache` | 시퀀스의 DDL `CREATE SEQUENCE …;`: 형식(`getDataType`: 별칭 형식은 `스키마.형식`, decimal·numeric은 정밀도), 시작 값, 증가, 최솟값·최댓값, 순환, 캐시. 형식 이름과 그 스키마, 설명(확장 속성 `MS_Description`)은 시퀀스 목록을 읽을 때 `sys.types`·`sys.schemas`·`sys.extended_properties`에서 함께 읽는다. 글을 쓰는 정적 메서드(`getDataTypeText`, `getCreateStatement`)는 일반 SQL Server 모델의 시퀀스도 쓴다([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 시퀀스") |
 | `ext.mssql` | `SQLServerSynonym.getObjectDefinitionText` | 시노님의 DDL `CREATE SYNONYM 스키마.이름 FOR 대상;`. 대상은 서버가 둔 이름(`base_object_name`) 그대로다 |
 | `ext.mssql` | `SQLServerConstants.DBO_USER_NAME` | `AUTHORIZATION`을 쓰지 않는 소유자 `dbo` |
+| `ext.mssql` | `SQLServerUtils.getCommentStatement`, `getTableCommentStatements`, `appendCommentBatch` | 설명(`MS_Description`) 문장 `EXEC DB.sys.sp_addextendedproperty 'MS_Description', N'설명', 'schema', N's', '종류', N'이름'[, 'column', N'열']`. 테이블·뷰와 그 열의 문장 목록, 뷰·루틴 정의 뒤에 그 문장들을 한 배치로 붙이는 글. 테이블 관리자와 열 관리자의 설명 저장 문장도 같은 메서드로 쓴다(글은 같다) |
+| `ext.mssql` | `SQLServerBaseTableManager.addObjectExtraActions` | 테이블 DDL의 설명(아래 "설명") |
+| `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerSequence`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴·시퀀스·스키마 DDL의 설명 |
 
 모든 개체의 글은 그 개체의 DDL(`getObjectDefinitionText`, 그 개체 DDL 탭의 글)을 그대로 쓴다.
 
@@ -64,12 +67,40 @@ DB 이름은 UI와 DML 문맥에만 붙는다(`NEXT VALUE FOR`, `SELECT`는 다�
   다르면 `DROP TYPE`이 기본 DB에서 돌아 218("Could not find the type")로 실패했고, 기본 DB에 같은 이름의 형식이 있으면 그것을 지울 수 있었다.
   이제 다른 관리자처럼 `SQLServerObjectManager`를 이어받아 `USE` 쌍을 둔다.
 - 이름 바꾸기는 시퀀스·시노님·형식에 없다(관리자가 `DBEObjectRenamer`가 아니라 Object Explorer에 Rename이 나오지 않는다). 시퀀스에는 확장 속성(설명)을
-  쓰는 길이 없다(Description은 읽기 전용이다). 모델은 설명을 읽어 Properties에 보이지만 DDL에는 쓰지 않는다.
+  바꾸는 길이 없다(Description은 읽기 전용이다). 모델은 설명을 읽어 Properties에 보이고, 주석을 쓰는 DDL에 쓴다(아래 "설명").
+
+## 설명
+
+SQL Server의 설명은 확장 속성 `MS_Description`이다. DDL이 주석을 쓰라고 하면(`DBPScriptObject.OPTION_INCLUDE_COMMENTS`) 개체와 열의 설명을
+`sp_addextendedproperty` 문으로 쓴다. 다른 드라이버의 테이블 DDL이 주석(PostgreSQL `COMMENT ON`, MySQL 열의 `COMMENT`)을 이 옵션으로 쓰는 것과
+같다. 이 옵션은 DDL 탭, 탐색기의 View DDL·Script as ▸ CREATE, Generate SQL ▸ DDL(Comments 체크, 기본 켜짐), Agent의 DDL 도구에서 켜진다.
+전에는 테이블 설명을 딸린 개체 옵션(`OPTION_INCLUDE_NESTED_OBJECTS`, Generate SQL의 Full DDL, 기본 꺼짐)의 확장 속성 묶음에서만 썼고, 뷰·루틴·
+스키마·시퀀스의 설명은 쓰지 않았다. 그래서 기본 설정의 DDL을 실행한 DB에는 설명이 없었다.
+
+| 개체 | 쓰는 곳 |
+|---|---|
+| 테이블과 열 | `CREATE TABLE` 바로 뒤(외래 키 앞), 같은 배치. 테이블 설명, 그다음 열 순서 |
+| 뷰와 열, 프로시저·함수 | 정의 뒤의 배치(`GO` 줄 다음). `CREATE VIEW`·`PROCEDURE`·`FUNCTION`은 배치의 유일한 문이어야 하고 본문이 배치 끝까지이기 때문이다 |
+| 시퀀스 | `CREATE SEQUENCE …;` 뒤, 같은 배치 |
+| 스키마 | 스키마 DDL의 `CREATE SCHEMA` 배치 뒤의 배치. 모든 DB에 있는 스키마(`CREATE SCHEMA`를 쓰지 않음)도 설명이 있으면 쓴다 |
+
+- **문장은 개체의 DB에서 돈다.** 프로시저 이름에 개체의 DB를 붙인다(`chr.sys.sp_addextendedproperty`). 이름과 설명은 `N'…'`로 쓰고 `'`는 두 번
+  쓴다. 문장은 `;`로 끝난다(본문이 아니므로 붙여도 된다).
+- **Full DDL과 함께 켜면 두 번 쓰지 않는다.** 딸린 개체 옵션의 확장 속성 묶음(`-- Extended properties`)에서 `MS_Description`을 빼고 나머지
+  확장 속성만 쓴다. 주석을 끄고 Full DDL을 켜면 전처럼 그 묶음에 `MS_Description`까지 모두 쓴다.
+- **저장한 개체에만.** 테이블 디자이너·새 테이블 저장처럼 명령에 설명 속성이 있는 길(데이터 옮기기의 새 대상 테이블 포함)은 전처럼 그 속성에서
+  설명 문장을 쓰고, 이 길은 쓰지 않는다. 테이블 형식에는 쓰지 않는다(전과 같다).
+- **뷰·루틴의 설명은 돌려주는 글에만 붙는다.** 수정(Modify)이 고치는 글(`SQLServerView.getDDL`, 루틴 본문)은 서버가 기록한 정의 그대로다.
+  정의를 읽을 수 없는(암호화, CLR) 뷰·루틴은 주석 한 줄만 나오므로 설명도 쓰지 않는다(만들어지지 않는 개체에 붙일 수 없다).
+- **설명만 쓴다.** 그 밖의 확장 속성은 전처럼 Full DDL에서만 쓴다.
+
+설명을 읽지 않는 개체는 DDL에도 설명이 없다: 트리거(`SQLServerTriggerBase.getDescription`이 null), 루틴의 매개 변수, 사용자 정의 형식,
+일반 SQL Server 모델의 시퀀스. Schema Compare는 설명을 비교하지도 맞추지도 않는다(설명만 다른 개체는 같다고 나오고 스크립트에도 없다).
 
 ## 순서
 
 1. 스키마: `-- DROP SCHEMA`, `CREATE SCHEMA 이름`, 소유자가 `dbo`가 아니면 ` AUTHORIZATION 소유자`. 모든 DB에 있는 스키마(dbo, guest,
-   INFORMATION_SCHEMA, sys, 고정 데이터베이스 역할의 스키마)에는 이 배치가 없다(아래).
+   INFORMATION_SCHEMA, sys, 고정 데이터베이스 역할의 스키마)에는 이 배치가 없다(아래). 주석을 쓰면 스키마 설명이 다음 배치다("설명").
 2. 사용자 정의 형식: 별칭 형식(과 CLR 형식) 먼저, 그다음 테이블 형식. 테이블 형식의 열이 별칭 형식을 쓸 수 있다.
 3. 시퀀스. 테이블의 열 기본값(`DEFAULT NEXT VALUE FOR`)이 쓴다.
 4. 시노님. 서버는 시노님을 만들 때 대상을 확인하지 않으므로 대상보다 앞에 와도 된다. 뷰·루틴이 시노님을 읽을 수 있어 그 앞에 둔다.
@@ -121,6 +152,7 @@ DB 이름은 UI와 DML 문맥에만 붙는다(`NEXT VALUE FOR`, `SELECT`는 다�
 
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
 형식·시퀀스·시노님·루틴·트리거·소유자는 쓰지 않았다. 시퀀스는 형식을 읽지 않았다. 시퀀스와 시노님은 스크립트 개체가 아니어서 DDL이 없었다.
+upstream의 테이블 DDL은 설명을 딸린 개체 옵션에서만 썼고, 뷰·루틴·스키마 DDL은 설명을 쓰지 않았다.
 
 ## 변경 이력
 
@@ -137,4 +169,10 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
 - 2026-12-20 시퀀스의 설명을 확장 속성 `MS_Description`에서 읽음(`SequenceCache`). 생성자가 설명을 자기에게 대입해 Properties의 Description이
   늘 비어 있었다. 형식 글과 `CREATE SEQUENCE` 글을 정적 메서드로 옮겨 일반 SQL Server 모델의 시퀀스와 함께 씀(글은 같다)(결함 569).
   확인: SQL Server 2022, 설명이 있는 시퀀스는 Properties에 그 설명이 보이고 없는 시퀀스는 비어 있음, DDL 탭(`USE`·`GO`, 형식·시작 값·캐시)과 Delete 미리 보기(`USE` 쌍)의 모양은 결함 565 때와 같음.
+  회귀 테스트는 실행하지 않았다
+- 2026-12-20 "설명": 주석을 쓰는 DDL이 테이블·열·뷰·뷰 열·프로시저·함수·시퀀스·스키마의 설명(`MS_Description`)을 씀. 전에는 테이블 설명만 Full DDL에서
+  썼다. Full DDL과 함께 켜면 확장 속성 묶음에서 `MS_Description`을 빼 두 번 쓰지 않음. 설명 문장을 `SQLServerUtils`의 한 메서드로 모음(결함 574).
+  확인: SQL Server 2022, 연결 기본 DB `master`, 개체는 다른 DB. 따옴표·한글 설명과 따옴표 이름의 테이블, 설명 없는 개체. DDL 탭, View DDL,
+  Generate SQL ▸ DDL(Comments 켜고 끔 × Full DDL 켜고 끔), 스키마 DDL, Agent의 DDL 도구, 새로 고친 뒤·다시 연결한 뒤. 스키마 DDL 글을 빈 DB에서
+  실행해 오류 0, 설명이 원본과 같음(Full DDL을 켜면 다른 확장 속성까지 같음). 뷰·프로시저 수정 글과 테이블 디자이너의 설명 저장 글은 전과 같음.
   회귀 테스트는 실행하지 않았다

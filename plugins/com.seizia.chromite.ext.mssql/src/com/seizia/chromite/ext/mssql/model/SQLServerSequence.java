@@ -78,6 +78,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 설명을 시퀀스의 확장 속성 {@code MS_Description}에서 읽음(목록과 함께, {@code SQLServerSchema.SequenceCache}). 생성자가
  *   설명을 자기에게 대입해 늘 비어 있었다. 형식 글과 {@code CREATE SEQUENCE} 글을 일반 SQL Server 모델의 시퀀스와 함께 쓰는 정적 메서드로 옮김
  *   ({@link #getDataTypeText}, {@link #getCreateStatement}, 글은 같음) (결함 569, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 읽어 둔 설명을 {@code CREATE SEQUENCE} 뒤에 씀
+ *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {
@@ -291,13 +293,18 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
     /**
      * The {@code CREATE SEQUENCE} statement of the sequence as it is: its type ({@link #getDataType}), start value,
      * increment, limits, cycling and cache, ended with a semicolon. The name is the DDL name ({@link #getFullyQualifiedName}).
-     * Options are not read: the statement has no parts to leave out.
+     * With comments asked for ({@link DBPScriptObject#OPTION_INCLUDE_COMMENTS}) the description (the one read with the
+     * sequence) follows in the same batch, as tables write theirs.
      */
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        return getCreateStatement(getFullyQualifiedName(DBPEvaluationContext.DDL), getDataType(), startValue, incrementBy, minValue, maxValue,
-            cycle, cacheSize);
+        String ddl = getCreateStatement(getFullyQualifiedName(DBPEvaluationContext.DDL), getDataType(), startValue, incrementBy, minValue,
+            maxValue, cycle, cacheSize);
+        if (!CommonUtils.isEmpty(description) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
+            ddl += "\n" + SQLServerUtils.getCommentStatement(schema.getDatabase(), description, false, schema.getName(), "sequence", name, null) + ";";
+        }
+        return ddl;
     }
 
     /**

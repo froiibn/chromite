@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.mssql.edit;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.*;
 import com.seizia.chromite.model.*;
@@ -59,6 +58,8 @@ import java.util.Map;
  *   남기고 IDENTITY 없는 열을 써서 테이블 DDL이 빠진 것 없이 보였다 (결함 516, docs/chromite/table-ddl-read-errors.md)
  * - 2026-12-20 Chromite: 사용자 정의 형식(별칭·CLR 형식)의 열에는 COLLATE를 붙이지 않음. 문자형 별칭 형식의 열이 기본 형식대로 COLLATE를 받아
  *   452로 실패했다 (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
+ * - 2026-12-20 Chromite: 열 설명 문장을 {@code SQLServerUtils.getCommentStatement}로 만듦(글은 같음). 테이블 DDL의 설명도 그 문장을 쓴다
+ *   (결함 574, docs/chromite/mssql-schema-ddl.md "설명")
  */
 public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServerTableColumn, SQLServerTableBase> implements DBEStructEditor<SQLServerTableColumn>, DBEObjectRenamer<SQLServerTableColumn> {
 
@@ -276,14 +277,8 @@ public class SQLServerTableColumnManager extends SQLTableColumnManager<SQLServer
         actionList.add(
             new SQLDatabasePersistAction(
                 "Set column comment",
-                "EXEC " + SQLServerUtils.getSystemTableName(
-                    table.getDatabase(),
-                    SQLServerUtils.getCommentProcedureName(description, commentSet)) +
-                    " '" + SQLServerConstants.PROP_MS_DESCRIPTION + "'" +
-                    SQLServerUtils.getCommentValueArgument(column.getDataSource(), description) + "," +
-                    " 'schema', " + SQLUtils.quoteString(column, table.getSchema().getName()) + "," +
-                    " '" + (table.isView() ? "view" : "table") + "', " + SQLUtils.quoteString(column, table.getName()) + "," +
-                    " 'column', " + SQLUtils.quoteString(column, column.getName())));
+                SQLServerUtils.getCommentStatement(table.getDatabase(), description, commentSet,
+                    table.getSchema().getName(), table.isView() ? "view" : "table", table.getName(), column.getName())));
     }
 
     @Override
