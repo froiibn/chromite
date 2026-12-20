@@ -43,10 +43,12 @@ import java.util.*;
  * - 2026-12-21 노드 종류를 형식 이름에 든 낱말을 차례로 찾아 정해 Seq Scan과 Foreign Scan이 테이블 읽기가 아니었고("foregin" 오타),
  *   Hash Join은 HASH, Gather Merge는 MERGE였다. 형식 이름 전체로 정함(결함 636, docs/chromite/model-fixes.md
  *   "Oracle·PostgreSQL 계획 노드의 종류")
+ * - 2026-12-21 Join-Type, Operation, CTE-Name, Actual-Total-Time 이름을 패키지에 엶: TEXT 계획을 읽는 {@link PostgrePlanNodeText}가
+ *   XML 계획과 같은 속성 이름으로 둔다(결함 639, docs/chromite/model-fixes.md "PostgreSQL TEXT 계획의 노드 이름")
  */
 public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> extends AbstractExecutionPlanNode implements DBCPlanCostNode, DBPPropertySource {
 
-    private static final String ATTR_JOIN_TYPE = "Join-Type";
+    static final String ATTR_JOIN_TYPE = "Join-Type";
     private static final String ATTR_HASH_COND = "Hash-Cond";
     private static final String ATTR_INDEX_COND = "Index-Cond";
     static final String ATTR_NODE_TYPE = "Node-Type";
@@ -56,13 +58,13 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
     static final String ATTR_TOTAL_COST = "Total-Cost";
     static final String ATTR_STARTUP_COST = "Startup-Cost";
     static final String ATTR_INDEX_NAME = "Index-Name";
-    private static final String ATTR_CTE_NAME = "CTE-Name";
-    private static final String ATTR_ACTUAL_TOTAL_TIME = "Actual-Total-Time";
+    static final String ATTR_CTE_NAME = "CTE-Name";
+    static final String ATTR_ACTUAL_TOTAL_TIME = "Actual-Total-Time";
     static final String ATTR_ACTUAL_ROWS = "Actual-Rows";
     static final String ATTR_PLAN_ROWS = "Plan-Rows";
     private static final String ATTR_FILTER = "Filter";
     static final String ATTR_PARALLEL_AWARE = "Parallel-Aware";
-    private static final String ATTR_OPERATION = "Operation";
+    static final String ATTR_OPERATION = "Operation";
     // Put before the node type of a parallel-aware node, as PostgreSQL does in the TEXT format
     static final String PARALLEL_PREFIX = "Parallel ";
     
