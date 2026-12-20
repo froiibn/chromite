@@ -87,6 +87,9 @@ import java.util.regex.Pattern;
  *   테이블마다 한 행(힙·클러스터형 인덱스의 모든 파티션 행 수, 모든 페이지)을 돌려주며, 매개변수를 넣다 실패하면 문장을 닫음. 일반 공급자의
  *   SQL Server 테이블을 {@code SQLServerTable}로 바꾸다 ClassCastException이 나 통계가 비고 문장이 열린 채 남았다. 파티션·필터 인덱스가 있는
  *   테이블은 행 수별로 여러 행이 나와 한 파티션·인덱스의 값이 보였다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의 테이블 통계")
+ * - 2026-12-21 Chromite: Sybase 테이블 통계 문장이 테이블을 {@code o.name}으로 찾고 그것으로 정렬함. 작은따옴표의 {@code 'name'}은 ASE에서 글자라
+ *   한 테이블을 읽으면 행이 없었다. SQL Server 문장이 모든 페이지 수를 {@code pages}로 돌려줌 (결함 623, docs/chromite/model-fixes.md
+ *   "일반 SQL Server 모델의 테이블 통계")
  */
 public class SQLServerUtils {
 
@@ -749,7 +752,8 @@ public class SQLServerUtils {
 
     /**
      * The statement that reads the statistics of the tables of a schema, or of one table: per table its name, {@code rows},
-     * {@code totalSize} and (SQL Server) {@code usedSize} in KB. The SQL Server model and the generic model's SQL Server and
+     * {@code pages}, {@code totalSize} (SQL Server: KB; Sybase: bytes) and (SQL Server) {@code usedSize} in KB, so that the
+     * size is the pages times the page size on both. The SQL Server model and the generic model's SQL Server and
      * Sybase entries share it, so it takes only what both table types have: the database (null: the session's database, a
      * connection without catalogs), the schema and the table name. SQL Server finds the schema by name: the generic model
      * has no schema id for a schema read through JDBC metadata, and its tables have no object id.
@@ -758,6 +762,9 @@ public class SQLServerUtils {
      * sizes are all pages of all indexes, partitions and allocation units (in-row, row-overflow, LOB), as
      * {@code sp_spaceused} reserved and used. The allocation units are summed per partition before the join, so a
      * partition's rows are counted once.
+     * <p>
+     * Sybase: the table is found by owner uid and {@code o.name}. A name in single quotes is a character string in ASE, never
+     * a column, so {@code 'name'} compared the text "name" with the table name and ordered by a constant.
      *
      * @param schemaId the owner's uid, used by the Sybase statement only
      * @param tableName the table, or null for all tables of the schema
@@ -774,7 +781,7 @@ public class SQLServerUtils {
         String query;
         if (isSQLServer) {
             query = "SELECT t.name, SUM(CASE WHEN p.index_id < 2 THEN p.rows ELSE 0 END) AS [rows],\n" +
-                "SUM(a.total_pages) * 8 AS totalSize, SUM(a.used_pages) * 8 AS usedSize\n" +
+                "SUM(a.total_pages) AS pages, SUM(a.total_pages) * 8 AS totalSize, SUM(a.used_pages) * 8 AS usedSize\n" +
                 "FROM " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "tables", true) + " t\n" +
                 "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "schemas", true) + " s ON s.schema_id = t.schema_id\n" +
                 "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "partitions", true) + " p ON p.object_id = t.object_id\n" +
@@ -790,8 +797,8 @@ public class SQLServerUtils {
                 "FROM " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "sysobjects", false) +  " o\n" +
                 "WHERE type = 'U'\n" +
                 "AND o.uid = ?\n" +
-                (tableName != null ? " AND 'name'=?\n" : "") +
-                "ORDER BY 'name'";
+                (tableName != null ? "AND o.name = ?\n" : "") +
+                "ORDER BY o.name";
         }
         JDBCPreparedStatement dbStat = session.prepareStatement(query);
         try {
