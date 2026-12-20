@@ -23,6 +23,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.model.SQLServerSchema;
 import com.seizia.chromite.ext.mssql.model.SQLServerSequence;
 import com.seizia.chromite.model.DBPDataSource;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -41,7 +42,7 @@ import java.util.Map;
  *
  * 설계: 모델에 시퀀스 관리자가 없어 속성 편집(Properties 창, Object Details 속성 탭)과 탐색기의 삭제가 SQL Server 시퀀스에서 꺼져 있었다.
  * ALTER는 Oracle 관리자처럼 바뀐 속성의 절만 적는다: 바꾸지 않은 절을 다시 적으면 지금 값과 맞지 않아 실패할 수 있다(Msg 11704).
- * ALTER SEQUENCE와 DROP SEQUENCE는 DB 이름을 앞에 받지 않으므로(Msg 166) 스키마 이름까지만 쓰고, 다른 관리자처럼 시퀀스의 DB로
+ * ALTER SEQUENCE와 DROP SEQUENCE는 DB 이름을 앞에 받지 않으므로(Msg 166) 시퀀스의 DDL 이름(스키마까지)을 쓰고, 다른 관리자처럼 시퀀스의 DB로
  * 갔다가 돌아오는 {@code USE} 쌍을 둔다. 새 시퀀스는 폴더의 New Sequence…가 쿼리 창에 여는
  * CREATE 틀이 맡으므로 여기서는 만들지 않는다(동의어 관리자와 같음).
  * 절은 객체가 아니라 명령에 담긴 사용자가 넣은 값으로 만든다: 문장은 미리 보기 때와 실행 때 두 번 만들어지고, 그 사이에 객체 값이 다시 읽힐 수 있다.
@@ -50,6 +51,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-15 최초 작성 (앱 변경 400 P16, docs/chromite/swing-object-properties.md "SQL Server·MariaDB 시퀀스")
  * - 2026-12-15 절을 명령의 값으로 만듦, 성공한 ALTER 뒤 시퀀스 값을 다시 읽음(앱 변경 400 검토)
+ * - 2026-12-20 이름을 시퀀스의 DDL 이름({@code getFullyQualifiedName}의 DDL 문맥, 이제 스키마까지)으로 씀. 같은 이름을 돌려주던 따로 둔 메서드를 지움
+ *   (결함 565, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSequence, SQLServerSchema> {
 
@@ -133,7 +136,7 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
             return;
         }
         addDatabaseSwitchAction1(executionContext, actions, sequence.getSchema().getDatabase());
-        actions.add(new AlterSequenceAction(sequence, "ALTER SEQUENCE " + sequence.getSchemaQualifiedName() + clauses)); //$NON-NLS-1$
+        actions.add(new AlterSequenceAction(sequence, "ALTER SEQUENCE " + sequence.getFullyQualifiedName(DBPEvaluationContext.DDL) + clauses)); //$NON-NLS-1$
         addDatabaseSwitchAction2(executionContext, actions, sequence.getSchema().getDatabase(), options);
     }
 
@@ -147,7 +150,7 @@ public class SQLServerSequenceManager extends SQLServerObjectManager<SQLServerSe
     ) {
         SQLServerSequence sequence = command.getObject();
         addDatabaseSwitchAction1(executionContext, actions, sequence.getSchema().getDatabase());
-        actions.add(new SQLDatabasePersistAction("Drop sequence", "DROP SEQUENCE " + sequence.getSchemaQualifiedName())); //$NON-NLS-2$
+        actions.add(new SQLDatabasePersistAction("Drop sequence", "DROP SEQUENCE " + sequence.getFullyQualifiedName(DBPEvaluationContext.DDL))); //$NON-NLS-2$
         addDatabaseSwitchAction2(executionContext, actions, sequence.getSchema().getDatabase(), options);
     }
 

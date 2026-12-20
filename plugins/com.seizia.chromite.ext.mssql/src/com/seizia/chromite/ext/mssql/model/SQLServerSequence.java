@@ -57,6 +57,8 @@ import java.util.Map;
  * Schema Compare의 DDL 창과 스크립트가 이 글을 쓰고, 스키마 DDL도 같은 글을 쓴다(Agent의 DDL 도구는 시퀀스를 이름으로 찾지 못한다:
  * {@code SQLServerSchema.getChild}가 테이블·뷰만 돌려줌). 값을 서버에서 다시 읽지 않는 것은
  * Properties 창과 같은 값을 보이기 위해서다(스키마를 새로 고치면 다시 읽는다). 형식은 Properties에도 보인다.
+ * DDL의 이름({@link #getFullyQualifiedName}의 DDL 문맥)은 스키마까지다. 시퀀스 문장(CREATE·ALTER·DROP SEQUENCE)은 DB 이름을 앞에 받지 않으므로
+ * (Msg 166) 이 모델의 시노님·뷰·루틴·트리거·형식처럼 스키마까지 쓰고 시퀀스의 DB에서 실행한다(관리자의 {@code USE} 쌍, 쿼리 창의 {@code USE}).
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: 시작 값·순환·캐시를 읽고, 증분·최소값·최대값·시작 값·순환·캐시를 고칠 수 있게 함
@@ -69,6 +71,9 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 스크립트 개체({@link DBPScriptObject})로 함. 그 {@code CREATE SEQUENCE} 문이 {@link #getObjectDefinitionText}다.
  *   DDL 탭이 없고 Generate SQL ▸ DDL이 메뉴에 없었으며, Schema Compare의 DDL 창은 "(not in this schema)"를, 스크립트는 정의가 없다는 주석을
  *   썼다. 형식을 Properties에 보임({@link #getDataType}) (결함 560, docs/chromite/mssql-schema-ddl.md)
+ * - 2026-12-20 Chromite: DDL 문맥의 이름을 스키마까지로({@link #getFullyQualifiedName}). DB까지 붙인 이름은 어떤 시퀀스 문장도 받지 않아, 관리자와
+ *   CREATE 글은 따로 둔 스키마 이름 메서드({@code getSchemaQualifiedName}, 지움)를 썼고, DDL 이름을 쓰는 길(관리자가 바꾸지 못할 때 Schema Compare가
+ *   쓰는 표준 {@code ALTER SEQUENCE})은 Msg 166으로 실패했다 (결함 565, docs/chromite/mssql-schema-ddl.md)
  */
 public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPScriptObject
 {
@@ -159,10 +164,15 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
         return schema.getDataSource();
     }
 
+    /**
+     * The name with its database, except in DDL: no sequence statement takes a database prefix (CREATE, ALTER and DROP
+     * SEQUENCE fail with Msg 166), so DDL names it with its schema and runs in the sequence's database, as for the
+     * synonyms, views, routines, triggers and types of this model. Other text (NEXT VALUE FOR) may name another database.
+     */
     @NotNull
     @Override
     public String getFullyQualifiedName(@NotNull DBPEvaluationContext context) {
-        if (!SQLServerUtils.supportsCrossDatabaseQueries(getDataSource())) {
+        if (context == DBPEvaluationContext.DDL || !SQLServerUtils.supportsCrossDatabaseQueries(getDataSource())) {
             return DBUtils.getFullQualifiedName(getDataSource(), schema, this);
         }
         return DBUtils.getFullQualifiedName(getDataSource(),
@@ -239,15 +249,6 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
         this.cacheSize = cacheSize;
     }
 
-    /**
-     * The schema-qualified name: ALTER SEQUENCE takes no database name (Msg 166), so the statement runs in the
-     * sequence's database.
-     */
-    @NotNull
-    public String getSchemaQualifiedName() {
-        return DBUtils.getFullQualifiedName(getDataSource(), schema, this);
-    }
-
     public SQLServerSchema getSchema() {
         return schema;
     }
@@ -274,18 +275,18 @@ public class SQLServerSequence implements DBSSequence, DBPQualifiedObject, DBPSc
 
     /**
      * The {@code CREATE SEQUENCE} statement of the sequence as it is: its type ({@link #getDataType}), start value,
-     * increment, limits, cycling and cache, ended with a semicolon. The name has no database (as {@code ALTER SEQUENCE},
-     * Msg 166). Options are not read: the statement has no parts to leave out.
+     * increment, limits, cycling and cache, ended with a semicolon. The name is the DDL name ({@link #getFullyQualifiedName}).
+     * Options are not read: the statement has no parts to leave out.
      */
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         String dataType = getDataType();
         if (dataType == null) {
-            throw new DBException("Data type of sequence " + getSchemaQualifiedName() + " not found (refresh the schema)");
+            throw new DBException("Data type of sequence " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found (refresh the schema)");
         }
         StringBuilder sql = new StringBuilder();
-        sql.append("CREATE SEQUENCE ").append(getSchemaQualifiedName());
+        sql.append("CREATE SEQUENCE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL));
         sql.append("\n    AS ").append(dataType);
         if (startValue != null) {
             sql.append("\n    START WITH ").append(toText(startValue));
