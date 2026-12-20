@@ -58,6 +58,9 @@ import java.util.Set;
  * 변경 이력:
  * - 2026-12-20 Chromite: 서버의 시스템 형식 이름({@link #isSystemTypeName})을 한 번 읽어 둠. 열 형식이 그 밖의 이름이면 사용자 정의 형식이고,
  *   그 열만 형식의 스키마를 찾는다(결함 547, docs/chromite/model-fixes.md "일반 SQL Server 모델의 사용자 정의 형식 열")
+ * - 2026-12-20 Chromite: JDBC 형식 번호 NCHAR(-15)의 데이터 종류를 문자열로 정함({@link #resolveDataKind}, 형식 목록과 같은
+ *   {@link SQLServerGenericDataType#getDataKind(DBPDataKind, int)}). 알 수 없음(UNKNOWN)이라 열이 문자열 값으로 다뤄지지 않았다
+ *   (결함 556, docs/chromite/model-fixes.md "일반 SQL Server 모델의 nchar 길이")
  */
 public class SQLServerGenericDataSource extends GenericDataSource {
 
@@ -144,7 +147,8 @@ public class SQLServerGenericDataSource extends GenericDataSource {
                     return DBPDataKind.DATETIME;
             }
         }
-        return super.resolveDataKind(typeName, valueType);
+        // nchar and an alias type on it (not in the driver's type list) as the types of the list
+        return SQLServerGenericDataType.getDataKind(super.resolveDataKind(typeName, valueType), valueType);
     }
 
     //////////////////////////////////////////////////////////

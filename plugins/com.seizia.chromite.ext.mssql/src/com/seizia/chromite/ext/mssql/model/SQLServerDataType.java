@@ -20,11 +20,15 @@ package com.seizia.chromite.ext.mssql.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.exec.DBCLogicalOperator;
+import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
+import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
+import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
@@ -36,6 +40,7 @@ import com.seizia.chromite.model.struct.*;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Collection;
 import java.util.List;
@@ -62,6 +67,9 @@ import java.util.Map;
  *   (탐색기의 스키마 목록에는 필터나 개체 없는 스키마로 빠질 수 있다) (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
  * - 2026-12-20 Chromite: 테이블 형식의 개체를 스키마의 개체 목록에서 찾지 못하면 오류를 올림. {@code -- Error generating table DDL} 주석을
  *   정의로 돌려주었다(형식 목록만 새로 고친 뒤 만든 형식) (결함 540, docs/chromite/table-ddl-read-errors.md "SQL Server 테이블 형식")
+ * - 2026-12-20 Chromite: CLR 형식의 DDL을 {@code CREATE TYPE … EXTERNAL NAME 어셈블리.[클래스]}로({@code sys.assembly_types}에서 읽음). 어셈블리를
+ *   읽지 못하면 그렇다는 주석. 전에는 {@code CREATE TYPE … FROM 240}(102 오류)이었다. CLR·테이블 형식은 시스템 형식에 기대지 않는다
+ *   ({@link #getSystemDataType}이 null) (결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -116,7 +124,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         }
 
         if (userType) {
-            if (systemTypeId == SQLServerConstants.TABLE_TYPE_SYSTEM_ID) { // 243 - ID of user defined table types
+            // 243: the base of table types; a CLR type's base (240) is no system type either
+            if (systemTypeId == SQLServerConstants.TABLE_TYPE_SYSTEM_ID || assemblyType) {
                 this.dataKind = DBPDataKind.OBJECT;
                 this.valueType = Types.OTHER;
             } else {
@@ -130,14 +139,6 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         }
 
         this.persisted = true;
-    }
-
-    public SQLServerDataType(DBSObject owner, String name, int systemId, DBPDataKind dataKind, int valueType) {
-        this.owner = owner;
-        this.name = name;
-        this.systemTypeId = userTypeId = systemId;
-        this.dataKind = dataKind;
-        this.valueType = valueType;
     }
 
     @NotNull
@@ -178,6 +179,11 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         return null;
     }
 
+    /**
+     * The system type the type is based on (itself for a system type), or null for a table or CLR type, whose base is no
+     * system type.
+     */
+    @Nullable
     public SQLServerDataType getSystemDataType() {
         if (userType) {
             return getDataSource().getSystemDataType(systemTypeId);
@@ -214,9 +220,14 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         StringBuilder sql = new StringBuilder();
         sql.append("-- DROP TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append(";\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (tableTypeId == 0) {
-            sql.append("CREATE TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append("\n").append("FROM ");
+        if (assemblyType) {
+            sql.append(getAssemblyTypeDefinition(monitor));
+        } else if (tableTypeId == 0) {
             SQLServerDataType systemDataType = getSystemDataType();
+            if (systemDataType == null) {
+                throw new DBException("Base type of " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " not found");
+            }
+            sql.append("CREATE TYPE ").append(getFullyQualifiedName(DBPEvaluationContext.DDL)).append("\n").append("FROM ");
             String typeName = systemDataType.getName();
             sql.append(typeName.toUpperCase(Locale.ENGLISH));
             int displayMaxLength = SQLServerUtils.getDisplayMaxLength(getDataSource(), typeName, maxLength);
@@ -242,6 +253,40 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
             sql.append(objectDefinitionText);
         }
         return sql.toString();
+    }
+
+    /**
+     * {@code CREATE TYPE ... EXTERNAL NAME assembly.[class]} of a CLR type, from {@code sys.assembly_types}. The assembly's
+     * name is visible only with a permission on the assembly: without it a comment says so, since a CLR type has no
+     * {@code FROM} form.
+     */
+    @NotNull
+    private String getAssemblyTypeDefinition(@NotNull DBRProgressMonitor monitor) throws DBException {
+        SQLServerDatabase database = getDatabase();
+        String assemblyName = null;
+        String assemblyClass = null;
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read the assembly of CLR type " + getName());
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT a.name, t.assembly_class FROM " + SQLServerUtils.getSystemTableName(database, "assembly_types") + " t\n" +
+                 "LEFT JOIN " + SQLServerUtils.getSystemTableName(database, "assemblies") + " a ON a.assembly_id = t.assembly_id\n" +
+                 "WHERE t.user_type_id = ?")) {
+            dbStat.setInt(1, userTypeId);
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                if (dbResult.next()) {
+                    assemblyName = dbResult.getString(1);
+                    assemblyClass = dbResult.getString(2);
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, getDataSource());
+        }
+        String typeName = getFullyQualifiedName(DBPEvaluationContext.DDL);
+        if (CommonUtils.isEmpty(assemblyName) || CommonUtils.isEmpty(assemblyClass)) {
+            return "-- CREATE TYPE " + typeName + " EXTERNAL NAME: the assembly of this CLR type can't be read\n";
+        }
+        // The class name holds its namespace's dots: always bracketed
+        return "CREATE TYPE " + typeName + "\nEXTERNAL NAME " + DBUtils.getQuotedIdentifier(getDataSource(), assemblyName) + "." +
+            DBUtils.getQuotedIdentifier(getDataSource(), assemblyClass, true, true);
     }
 
     @NotNull
@@ -285,7 +330,8 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
     @Override
     @Property(order = 22)
     public long getMaxLength() {
-        return SQLServerUtils.getDisplayMaxLength(getDataSource(), getSystemDataType().getName(), maxLength);
+        SQLServerDataType systemDataType = getSystemDataType();
+        return systemDataType == null ? maxLength : SQLServerUtils.getDisplayMaxLength(getDataSource(), systemDataType.getName(), maxLength);
     }
 
     @Override

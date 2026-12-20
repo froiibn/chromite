@@ -37,6 +37,7 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
+import com.seizia.chromite.model.impl.jdbc.JDBCConstants;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.sql.QueryTransformerTop;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -69,6 +70,8 @@ import java.util.Map;
  *   메타데이터는 형식 이름만 주어 테이블 DDL이 형식을 스키마 없이 썼다(결함 547, docs/chromite/model-fixes.md "일반 SQL Server 모델의 사용자 정의 형식 열")
  * - 2026-12-20 Chromite: 테이블 열 중 정렬 규칙이 데이터베이스 기본값과 다른 열을 읽음({@link #readColumnCollations}). JDBC 열 메타데이터에는
  *   정렬 규칙이 없어 테이블 DDL이 {@code COLLATE}를 빠뜨렸다(결함 551, docs/chromite/model-fixes.md "일반 SQL Server 모델의 열 길이와 정렬 규칙")
+ * - 2026-12-20 Chromite: 드라이버 형식 목록을 {@link SQLServerGenericDataType}으로 만듦({@link #createDataTypeCache}). {@code nchar}가 문자열 형식이
+ *   되어 테이블 DDL이 길이를 쓴다(결함 556, docs/chromite/model-fixes.md "일반 SQL Server 모델의 nchar 길이")
  */
 public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -110,6 +113,27 @@ public class SQLServerMetaModel extends GenericMetaModel implements DBCQueryTran
     @Override
     public SQLServerGenericSchema createSchemaImpl(@NotNull GenericDataSource dataSource, GenericCatalog catalog, @NotNull String schemaName) throws DBException {
         return new SQLServerGenericSchema(dataSource, catalog, schemaName, 0);
+    }
+
+    @Override
+    public GenericDataTypeCache createDataTypeCache(@NotNull GenericStructContainer container) {
+        // The driver's types as SQLServerGenericDataType: nchar is a string type, so table DDL writes its length
+        return new GenericDataTypeCache(container) {
+            @NotNull
+            @Override
+            protected GenericDataType makeDataType(@NotNull JDBCResultSet dbResult, String name, int valueType) {
+                return new SQLServerGenericDataType(
+                    owner,
+                    valueType,
+                    name,
+                    JDBCUtils.safeGetString(dbResult, JDBCConstants.LOCAL_TYPE_NAME),
+                    JDBCUtils.safeGetBoolean(dbResult, JDBCConstants.UNSIGNED_ATTRIBUTE),
+                    JDBCUtils.safeGetInt(dbResult, JDBCConstants.SEARCHABLE) != 0,
+                    JDBCUtils.safeGetInt(dbResult, JDBCConstants.PRECISION),
+                    JDBCUtils.safeGetInt(dbResult, JDBCConstants.MINIMUM_SCALE),
+                    JDBCUtils.safeGetInt(dbResult, JDBCConstants.MAXIMUM_SCALE));
+            }
+        };
     }
 
     public String getViewDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericView sourceObject, @NotNull Map<String, Object> options) throws DBException {

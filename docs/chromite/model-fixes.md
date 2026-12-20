@@ -816,7 +816,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   매개변수 탭의 형식 이름은 `phone`처럼 이름만 보인다(아래 "남긴 것").
 - 확인(만든 글을 앱의 스크립트 파서로 빈 DB에 실행하고 카탈로그를 원본과 비교): 일반 모델의 DDL 탭 네 테이블·Generate SQL(테이블 여섯 개)·기본
   정렬 규칙이 다른 DB의 테이블이 고치기 전 실패 3·3·1(모두 2717), 고친 뒤 0·0·0이다. 고친 뒤 길이(`-1`, 8000)와 정렬 규칙은 원본과 같다.
-  남은 차이는 `nchar(n)`이 `nchar`(길이 1)로 쓰이는 것 하나다(아래 "남긴 것", 고치기 전과 같은 글). 전용 드라이버의 DDL은 길이 8000인 열만 바뀌었고
+  남은 차이는 `nchar(n)`이 `nchar`(길이 1)로 쓰이는 것 하나였다(결함 556에서 고침, 아래 "일반 SQL Server 모델의 nchar 길이"). 전용 드라이버의 DDL은 길이 8000인 열만 바뀌었고
   실행 결과가 원본과 같다(고치기 전에는 그 열이 `-1`). 기본 정렬 규칙만 있는 테이블의 DDL, 루틴 DDL, 일반 모델의 CALL 글은 고치기 전과 같다
   (제약 이름만 다시 만든 것이라 다름). 정렬 규칙을 바꾼 뒤 테이블을 새로 고치면 새 값을 쓰고, 연결을 끊었다 다시 이어도 같다.
 
@@ -873,6 +873,49 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   테이블의 외래 키 둘이 ORA-00942였다(고치기 전에는 외래 키가 없어 오류도 없었다). 테이블을 외래 키 순서로 쓰는 것은 스키마 DDL의 일이다(결함 553). 같은 테이블 글을
   부모 먼저 실행한 Generate SQL ▸ DDL은 오류 0이고 외래 키 셋이 모두 걸렸다(ORA-02291로 확인).
 
+## 일반 SQL Server 모델의 nchar 길이 (2026-12-20, 결함 556)
+
+결함 551에서 찾은 것(`chromite/defect-556-mssql-types-view-comment`). SQL Server 2022, 일반 공급자(드라이버 `mssql_jdbc_legacy`)와 전용 드라이버.
+
+- 증상: 일반 모델의 테이블 DDL과 Generate SQL이 `nchar(10)`·`nchar(4000)` 열을 `nchar`로 썼다. 실행하면 오류 없이 한 글자(2바이트) 열이 된다.
+- 원인: JDBC 형식 번호의 데이터 종류(`JDBCUtils.getDataKindByTypeID`, model.jdbc)에 `NCHAR`(-15)가 없어 UNKNOWN이다. 열 DDL의 길이는
+  `SQLServerDialectBase.getColumnTypeModifiers`가 STRING·BINARY 종류에만 쓰고, 그 종류는 열 관리자(`SQLTableColumnManager.DataTypeModifier`)가
+  데이터 소스 형식 목록의 형식(`GenericDataType.getDataKind`)에서 정한다. 열 자체의 종류(`resolveDataKind`)도 UNKNOWN이었다.
+- 고친 것: 일반 SQL Server 메타 모델이 드라이버 형식 목록을 `SQLServerGenericDataType`으로 만들고(`SQLServerMetaModel.createDataTypeCache`), 이 형식과
+  데이터 소스의 `resolveDataKind`가 같은 규칙으로 `NCHAR`를 STRING으로 본다. 형식 목록에 없는 `nchar` 위의 별칭 형식 열도 STRING이다. 전용
+  드라이버의 `nchar`도 STRING이다. model.jdbc는 모든 일반 드라이버가 쓰므로 고치지 않았다(아래 "남긴 것").
+- `datetimeoffset`(-155)과 `sql_variant`(-150)는 UNKNOWN으로 둔다. DDL 글은 이미 맞고(`datetimeoffset(3)`은 형식 이름으로 정함), `sql_variant`를
+  STRING으로 보면 `getColumnTypeModifiers`가 `sql_variant(8016)`을 쓴다. 값을 읽는 방식이 바뀌는 변경이기도 하다.
+- 확인(앱 안 시험 코드, 만든 글을 앱의 스크립트 파서로 빈 DB에 실행하고 카탈로그를 원본과 비교): 고친 뒤 일반 모델의 nchar 열 세 개와 `nchar(5)`
+  위의 별칭 형식 열이 STRING이고, DDL 탭과 Generate SQL이 `nchar(10)`·`nchar(1)`·`nchar(4000)`이다. 실행 오류 0, 카탈로그 차이 0(고치기 전에는
+  nchar 열 두 개의 길이가 달랐다). 다른 줄과 전용 드라이버의 DDL은 고치기 전과 같다(제약 이름만 다시 만든 것이라 다름).
+- 일반 모델의 프로시저 매개변수 `nchar(8)`은 고치기 전 `nchar`, 고친 뒤 `nchar(16)`으로 보인다. `nvarchar(12)`가 `nvarchar(24)`로 보이는 것과
+  같은 원인이다(아래 "남긴 것").
+
+## SQL Server 형식 목록에 없는 형식 (2026-12-20, 결함 556)
+
+전용 드라이버(`SQLServerDataSource`, `SQLServerDatabase`, `SQLServerDataType`, `SQLServerProcedureParameter`).
+
+- 증상 1: CLR 형식의 DDL이 `CREATE TYPE s.point FROM 240;`이었다. 실행하면 102 오류다.
+- 증상 2: 형식 목록을 읽은 뒤 만든 별칭 형식의 열과 루틴 매개변수가 새로 고쳐도 형식 이름 `259`로 보였고, 테이블 DDL이 `c_late 259 NULL`이었다.
+- 원인: `SQLServerDataSource.getSystemDataType`이 시스템 형식이 아닌 번호에 그 번호를 이름으로 한 형식을 만들어 시스템 형식 목록에 넣었다.
+  CLR 형식의 바탕 번호 240은 시스템 형식이 아니라 `FROM 240`이 되었고, 데이터베이스의 사용자 형식 목록에 없는 번호(259)도 이 형식을 받았다.
+  만든 형식은 데이터 소스를 다시 열 때까지 남아 `getLocalDataTypes`(확장 속성 값 형식 목록 등)에도 보였다.
+- 고친 것:
+  - `getSystemDataType`은 서버의 시스템 형식만 돌려주고, 없으면 null이다. 형식을 지어내지 않는다.
+  - `SQLServerDatabase.getDataTypeByUserTypeId`: 사용자 형식 목록, 시스템 형식 순서로 찾고, 없으면 그 번호의 형식 하나만 목록과 같은 쿼리(`user_type_id`
+    조건을 더함)로 읽어 목록에 더한다. 그래도 없으면 null이고, 테이블 열(전과 같음)과 루틴 매개변수(새로)는 `Data type 'n' not found`로 멈춘다.
+  - CLR 형식의 DDL은 `sys.assembly_types`·`sys.assemblies`에서 어셈블리와 클래스를 읽어 `CREATE TYPE 스키마.이름 EXTERNAL NAME 어셈블리.[클래스]`로
+    쓴다. 읽지 못하면 그렇다는 주석 한 줄이다. CLR 형식의 데이터 종류는 전과 같이 OBJECT다. 별칭 형식의 바탕 형식을 찾지 못하면 DDL이 오류로
+    멈춘다(전에는 `FROM 번호`).
+- 확인:
+  - CLR: 서버 설정(`clr enabled`)은 바꾸지 않았다. 시험 DB 하나에만 `TRUSTWORTHY ON`을 두고 SAFE 어셈블리와 CLR 형식을 만들었다(CLR 코드는 실행되지
+    않음). DDL 탭이 `CREATE TYPE s556.point EXTERNAL NAME chr556_asm.[Chr556.Types.Chr556Point];`이고, 어셈블리만 있는 빈 DB에 실행하면 오류 0,
+    카탈로그(어셈블리·클래스) 차이 0이다. 고치기 전 같은 실행은 102 오류였다.
+  - 나중에 만든 형식: 앱이 형식 목록·테이블·프로시저를 읽은 뒤 앱 밖에서 형식 `s556.late`(`varchar(12)`)와 그 형식의 열·매개변수를 만들고 테이블과
+    프로시저를 새로 고쳤다. 열 탭의 형식 `late`(길이 12), 매개변수 탭의 형식 `late`(`s556.late`, 길이 12), 테이블 DDL `c_late s556.late NULL`이고,
+    형식 목록에 `late`가 더해졌다. `getLocalDataTypes`에 번호 이름이 없다. 고치기 전에는 모두 `259`였다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -900,9 +943,18 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   비교(`sales` → `sales2`)에서는 형식의 스키마도 바꿔야 하므로 비교 모듈(`cmp.simple`)을 함께 고쳐야 한다(결함 547에서 확인).
 - 일반 공급자 SQL Server의 방언은 처음 SQL 글을 칠할 때(`JDBCSQLDialect.getDataTypes`) 드라이버의 형식 목록(현재 DB의 사용자 형식 포함)을 형식
   키워드로 넣는다. 그 뒤로 형식 이름과 같은 열 이름에 따옴표가 붙어(`[phone]`) 같은 테이블의 DDL이 앞서 연 글에 따라 달라진다(결함 547에서 확인).
-- 일반 SQL Server 모델의 `nchar(n)` 열은 DDL에 `nchar`(길이 1)로 쓰인다. JDBC 형식 번호 `NCHAR`(-15)를 `JDBCUtils.getDataKindByTypeID`(model.jdbc)가
-  STRING으로 보지 않아(UNKNOWN) 길이를 붙이지 않는다. `datetimeoffset`(-155)과 `sql_variant`(-150)도 UNKNOWN이다(DDL 글은 맞음). model.jdbc에서
-  고치거나 일반 SQL Server 데이터 소스가 그 형식의 종류를 정해야 한다(결함 551에서 확인).
+- `JDBCUtils.getDataKindByTypeID`(model.jdbc)는 `NCHAR`(-15)를 STRING으로 보지 않는다(UNKNOWN). 일반 SQL Server 모델은 ext.mssql에서 고쳤고(결함 556),
+  다른 일반 드라이버의 `NCHAR` 열은 그대로다. 일반 SQL Server 모델의 `datetimeoffset`(-155)과 `sql_variant`(-150)도 UNKNOWN이다(DDL 글은 맞음).
+- `SQLServerDialectBase.getColumnTypeModifiers`는 `sql_variant`를 길이를 쓰는 문자열 형식에 넣고 있다. 지금은 두 모델 모두 그 열이 STRING이 아니라
+  닿지 않지만, 닿으면 `sql_variant(8016)`처럼 실행되지 않는 글을 쓴다(결함 556에서 확인).
+- 일반 SQL Server 모델의 프로시저 매개변수 길이는 JDBC `getProcedureColumns`의 `LENGTH`(바이트)라 `nchar`·`nvarchar` 매개변수가 두 배 길이로
+  보인다(`nvarchar(12)` → `nvarchar(24)`). 전용 드라이버는 글자 수다(위 "후속 수정 3", 결함 556에서 확인).
+- SQL Server 뷰의 DDL 탭·View DDL·Generate SQL(두 모델)은 `CREATE VIEW` 앞에 이름 주석(`-- s556.v1 source`)을 같은 배치에 쓴다. SQL Server는 배치
+  앞의 주석까지 모듈 정의로 저장하므로, 그 글을 실행하면 주석이 뷰 정의(`sys.sql_modules`)에 들어간다. 이름 주석은 model의
+  `DBStructUtils.generateTableListDDL`이 쓰므로 ext.mssql만으로는 저장되는 정의에서 뺄 수 없다. 방법은 (가) model과 ext.mssql: 앞 주석을 정의에
+  넣는 서버의 방언이 그렇다고 알리면 이름 줄 다음에 배치 경계(`GO`)를 쓴다(Altibase도 같은 성질), (나) model: 그런 방언에서는 뷰의 이름 줄을
+  쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
+  Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
 - 일반 SQL Server 모델은 프로시저도 함수(FUNCTION)로 읽는다. 매개변수 탭의 사용자 정의 형식은 스키마 없이(`phone`) 보이고, 전용 드라이버는
   `sales.phone`으로 보인다(결함 551에서 확인).
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
@@ -962,3 +1014,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   시퀀스의 DDL에 `START WITH <LAST_NUMBER>`(정의를 만들 때 서버에서 다시 읽음), Oracle 테이블 DDL은 외래 키 옵션이 없으면 외래 키를 따로 씀. "남긴 것"에
   시퀀스의 `KEEP`·`SCALE`·`SESSION`. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle 시퀀스의 DDL 탭·Generate SQL·스키마 DDL·Value 속성,
   Schema Compare의 새 Oracle 시퀀스·외래 키 이름·DDL 창, Agent의 Oracle 스키마 DDL.
+- 2026-12-20 "일반 SQL Server 모델의 nchar 길이", "SQL Server 형식 목록에 없는 형식"(결함 556, `chromite/defect-556-mssql-types-view-comment`): 일반 모델이
+  `NCHAR`를 문자열로 봄, CLR 형식 DDL이 `EXTERNAL NAME`, 목록에 없는 사용자 형식을 그 형식만 읽고 번호 이름의 형식을 만들지 않음. "남긴 것"에 뷰
+  이름 주석이 저장되는 정의, model.jdbc의 `NCHAR`, `sql_variant` 길이, 일반 모델 매개변수 길이. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  일반 공급자 SQL Server·Sybase의 nchar 열 값 편집과 테이블 DDL·Generate SQL, 전용 드라이버의 열·매개변수 읽기, 형식 DDL, 확장 속성 값 형식 목록.

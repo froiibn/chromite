@@ -73,6 +73,8 @@ import java.util.TreeSet;
 *   docs/chromite/swing-explorer-productivity.md "기본값 굵게 표시")
 * - 2026-12-20 사용자 정의 형식 목록이 형식마다 스키마 이름({@code schema_name})을 함께 읽음. 형식의 SQL 이름이 {@code 스키마.형식}이 된다
 *   (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
+* - 2026-12-20 Chromite: 목록에 없는 사용자 형식 번호({@link #getDataTypeByUserTypeId})는 그 형식만 읽어 목록에 더함. 목록을 읽은 뒤 만든 형식의
+*   열·매개변수가 새로 고쳐도 번호(259)로 보였다(결함 556, docs/chromite/model-fixes.md "SQL Server 형식 목록에 없는 형식")
 */
 public class SQLServerDatabase
     implements
@@ -436,6 +438,12 @@ public class SQLServerDatabase
         return typesCache.getObject(monitor, this, typeName);
     }
 
+    /**
+     * The type of a column or parameter ({@code user_type_id}): a user type of this database or a system type. A user type
+     * created after the type list was read is read alone and added to the list, so that a refreshed column or parameter
+     * shows it. Null if the database has no such type.
+     */
+    @Nullable
     SQLServerDataType getDataTypeByUserTypeId(DBRProgressMonitor monitor, int typeID) throws DBException {
         try {
             typesCache.getAllObjects(monitor, this);
@@ -452,8 +460,11 @@ public class SQLServerDatabase
         if (dataType != null) {
             return dataType;
         }
-        log.debug("Data type '" + typeID + "' not found in database " + getName());
-        return null;
+        dataType = typesCache.readDataType(monitor, this, typeID);
+        if (dataType == null) {
+            log.debug("Data type '" + typeID + "' not found in database " + getName());
+        }
+        return dataType;
     }
 
     @Override
@@ -485,10 +496,19 @@ public class SQLServerDatabase
         @NotNull
         @Override
         protected JDBCStatement prepareObjectsStatement(@NotNull JDBCSession session, @NotNull SQLServerDatabase database) throws SQLException {
+            return session.prepareStatement(getTypesQuery(database));
+        }
+
+        /**
+         * The user types of the database. Both forms name the types view {@code ss}, so that {@link #readDataType} can add
+         * its condition.
+         */
+        @NotNull
+        private String getTypesQuery(@NotNull SQLServerDatabase database) {
             String statement;
             if (database.getDataSource().isSynapseDatabase()) {
                 // sys.table_types is supported only for SQL Server and Azure SQL Database, not for Azure Synapse.
-                statement = "SELECT * FROM " + SQLServerUtils.getSystemTableName(database, "types") + " WHERE is_user_defined = 1";
+                statement = "SELECT * FROM " + SQLServerUtils.getSystemTableName(database, "types") + " ss WHERE ss.is_user_defined = 1";
             } else {
                 // The schema name of each type (SQLServerDataType.getFullyQualifiedName), from this database's catalog
                 statement = "SELECT ss.*, tt.type_table_object_id,tto.schema_id as type_table_schema_id, sch.name as schema_name\n" +
@@ -501,7 +521,31 @@ public class SQLServerDatabase
                         "sch.schema_id = ss.schema_id\n" +
                     "WHERE ss.is_user_defined = 1";
             }
-            return session.prepareStatement(statement);
+            return statement;
+        }
+
+        /**
+         * Reads one user type, created after the list was read, and adds it to the list. Null if the database has none of
+         * this id.
+         */
+        @Nullable
+        SQLServerDataType readDataType(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerDatabase database, int userTypeId) throws DBException {
+            SQLServerDataType dataType = null;
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, database, "Read data type " + userTypeId);
+                 JDBCPreparedStatement dbStat = session.prepareStatement(getTypesQuery(database) + " AND ss.user_type_id = ?")) {
+                dbStat.setInt(1, userTypeId);
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    if (dbResult.next()) {
+                        dataType = new SQLServerDataType(database, dbResult);
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, database.getDataSource());
+            }
+            if (dataType != null) {
+                cacheObject(dataType);
+            }
+            return dataType;
         }
 
         @Override
