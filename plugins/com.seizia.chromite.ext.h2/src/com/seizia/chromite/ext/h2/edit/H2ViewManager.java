@@ -28,8 +28,6 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * H2 view manager.
@@ -40,20 +38,18 @@ import java.util.regex.Pattern;
  * {@code DROP} 뒤 {@code CREATE}(SQLite 관리자)와 달리 권한과 이 뷰를 읽는 뷰가 그대로 남고, 정의 글의 나머지(열 목록, 설명,
  * {@code FORCE}, 질의)는 사용자가 고친 그대로다. 글이 이미 {@code CREATE OR REPLACE}이거나 {@code CREATE}로 시작하지 않으면
  * 고치지 않는다(H2가 그 글의 오류를 알린다). 새 뷰(Create)와 설명만 바꾸기({@code COMMENT ON VIEW})는 Generic 관리자 그대로다.
+글 머리는 정규식이 아니라 한 번 훑는 코드로 읽는다: 공백·주석을 건너뛰는 반복 안의 주석 정규식은 같은 글을 여러 갈래로 맞춰
+{@code /*}로 시작하는 긴 글에서 시간이 지수로 늘 수 있었다.
  *
  * 변경 이력:
  * - 2026-12-20 최초 작성: Modify 글을 {@code CREATE OR REPLACE}로 (결함 542, docs/chromite/table-ddl-read-errors.md "H2 뷰")
+ * - 2026-12-20 글 머리를 정규식 대신 한 번 훑어 읽음: 주석 정규식의 지수 되추적(CodeQL, 결함 542)
  */
 public class H2ViewManager extends GenericViewManager {
 
-    /**
-     * {@code CREATE} at the start of the text, after blanks and comments, and not followed by {@code OR REPLACE}. Group 1
-     * ends after {@code CREATE}. The blanks after it are possessive: backing off one of two blanks must not let
-     * {@code CREATE  OR REPLACE} pass the look-ahead.
-     */
-    private static final Pattern CREATE_HEAD = Pattern.compile(
-        "^((?:\\s|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*CREATE)\\s++(?!OR\\s+REPLACE\\b)",
-        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final String CREATE = "CREATE"; //$NON-NLS-1$
+    private static final String OR = "OR"; //$NON-NLS-1$
+    private static final String REPLACE = "REPLACE"; //$NON-NLS-1$
 
     @Override
     protected void addObjectModifyActions(
@@ -78,10 +74,73 @@ public class H2ViewManager extends GenericViewManager {
         if (ddl == null) {
             return null;
         }
-        Matcher matcher = CREATE_HEAD.matcher(ddl);
-        if (!matcher.find()) {
+        int createEnd = getLeadingCreateEnd(ddl);
+        if (createEnd < 0) {
             return ddl;
         }
-        return ddl.substring(0, matcher.end(1)) + " OR REPLACE" + ddl.substring(matcher.end(1));
+        return ddl.substring(0, createEnd) + " OR REPLACE" + ddl.substring(createEnd);
+    }
+
+    /**
+     * The offset after {@code CREATE} when the text starts with it (after blanks, {@code --} line comments and block
+     * comments) followed by a blank and not by {@code OR REPLACE}; otherwise -1. One pass over the text: an unterminated
+     * block comment means no statement head.
+     */
+    private static int getLeadingCreateEnd(@NotNull String text) {
+        int length = text.length();
+        int pos = 0;
+        while (pos < length) {
+            char c = text.charAt(pos);
+            if (isBlank(c)) {
+                pos++;
+            } else if (text.startsWith("--", pos)) { //$NON-NLS-1$
+                int lineEnd = text.indexOf('\n', pos + 2);
+                pos = lineEnd < 0 ? length : lineEnd + 1;
+            } else if (text.startsWith("/*", pos)) { //$NON-NLS-1$
+                int commentEnd = text.indexOf("*/", pos + 2); //$NON-NLS-1$
+                if (commentEnd < 0) {
+                    return -1;
+                }
+                pos = commentEnd + 2;
+            } else {
+                break;
+            }
+        }
+        if (!text.regionMatches(true, pos, CREATE, 0, CREATE.length())) {
+            return -1;
+        }
+        int createEnd = pos + CREATE.length();
+        int next = skipBlanks(text, createEnd);
+        if (next == createEnd) {
+            // CREATED, CREATE( ... or the end of the text
+            return -1;
+        }
+        if (text.regionMatches(true, next, OR, 0, OR.length())) {
+            int afterOr = next + OR.length();
+            int replaceStart = skipBlanks(text, afterOr);
+            if (replaceStart > afterOr && text.regionMatches(true, replaceStart, REPLACE, 0, REPLACE.length())) {
+                int replaceEnd = replaceStart + REPLACE.length();
+                if (replaceEnd == length || !isWordChar(text.charAt(replaceEnd))) {
+                    return -1;
+                }
+            }
+        }
+        return createEnd;
+    }
+
+    private static int skipBlanks(@NotNull String text, int pos) {
+        while (pos < text.length() && isBlank(text.charAt(pos))) {
+            pos++;
+        }
+        return pos;
+    }
+
+    /** The blanks of a regular expression's {@code \s}: space, tab, line feed, vertical tab, form feed, carriage return. */
+    private static boolean isBlank(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\013' || c == '\f' || c == '\r';
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
     }
 }
