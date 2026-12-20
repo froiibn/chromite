@@ -23,6 +23,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourcePermission;
 import com.seizia.chromite.model.DBPNamedObject2;
@@ -130,6 +131,9 @@ import java.util.Set;
  *   SQLite처럼 ALTER TABLE이 없는 DB의 저장된 테이블에 실패하는 문장이나 테이블 다시 만들기를 내지 않게 (docs/chromite/swing-table-designer.md)
  * - 2026-12-16 키 대화상자의 CHECK도 고유 키와 같은 조건(관리자의 {@code canCreateObject}, 새 테이블 조건)으로 내줌: Generic 계열 CHECK
  *   (작업 427, P07)에서 저장된 테이블을 ALTER TABLE로 바꿀 수 없는 DB에 실패할 문장을 내지 않게 (docs/chromite/swing-table-designer.md)
+ * - 2026-12-20 저장 전에 테이블이 아직 모델의 객체인지 봄({@link #checkSaveTarget}), 변경이 없을 때 노드의 새 객체를 받음({@link #followObject}):
+ *   폴더·스키마를 새로 고쳐 모델이 새 객체를 읽은 뒤 다른 곳에서 이름을 바꾸면, 디자이너의 옛 객체는 옛 이름 그대로라 저장 문장이 그 이름의
+ *   다른 테이블을 바꿀 수 있었다 (결함 584, docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
  */
 final class TableDesignSession {
 
@@ -297,6 +301,33 @@ final class TableDesignSession {
     @NotNull
     DBSEntity getTable() {
         return table;
+    }
+
+    /**
+     * Takes the object the model now has for the table: a refresh of its folder or schema read a new one, which its node
+     * now holds. Only without pending changes, which are bound to the old objects.
+     */
+    void followObject(@NotNull DBSEntity object) {
+        if (!isDirty()) {
+            table = object;
+        }
+    }
+
+    /**
+     * Refuses a save of a saved table that is no longer the object the model has under its name: a refresh of its folder or
+     * schema, or a reconnect, read a new object while changes were pending, or the table was dropped. That old object keeps
+     * the name it was read with, which another object may have now (the table was renamed, another one created), and the
+     * statements name the table by it. A rename of the table itself (Object Explorer, this designer) renames this object.
+     */
+    void checkSaveTarget(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (newTable) {
+            return;
+        }
+        DBPDataSource dataSource = table.getDataSource();
+        if (dataSource == null || dataSource.getContainer().getDataSource() != dataSource
+            || !(table.getParentObject() instanceof DBSObjectContainer container) || container.getChild(monitor, table.getName()) != table) {
+            throw new DBException(NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName()));
+        }
     }
 
     boolean isNewTable() {
@@ -958,13 +989,15 @@ final class TableDesignSession {
     /**
      * Executes the pending changes ({@code EntityEditor.saveCommandContext}) and reads the table again from the database.
      * When the save fails after some statements were applied, the rest is discarded, the table is read again and
-     * {@link PartialSaveException} tells both parts.
+     * {@link PartialSaveException} tells both parts. A table that is no longer the model's object is refused first
+     * ({@link #checkSaveTarget}).
      */
     void save(@NotNull DBRProgressMonitor monitor) throws DBException {
         if (!table.getDataSource().getContainer().hasModifyPermission(DBPDataSourcePermission.PERMISSION_EDIT_METADATA)) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_metadata_restricted,
                 table.getDataSource().getContainer().getName()));
         }
+        checkSaveTarget(monitor);
         boolean isNewObject = newTable || !table.isPersisted();
         if (!isNewObject) {
             for (DBECommand<?> command : commandContext.getFinalCommands()) {

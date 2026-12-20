@@ -9,7 +9,8 @@ SWT 버전의 객체 편집기(`EntityEditor`)가 하는 일을 Swing 프런트�
 ## 화면
 
 - **문서 탭 제목:** `<테이블> [Design] - <연결>`(변경이 있으면 끝에 `*`). 쿼리 창(`<파일> - <연결>`)과 같은 형식이라 여러 연결에 같은 이름의
-  테이블이 있어도 구별된다. 연결 이름이 바뀌면 `MainFrame`이 연결 변경 이벤트로 제목을 다시 쓴다.
+  테이블이 있어도 구별된다. 연결 이름이 바뀌면 `MainFrame`이 연결 변경 이벤트로 제목을 다시 쓴다. 탭 아이콘은 Object Explorer의 테이블 노드
+  아이콘이다(노드가 없으면 테이블 아이콘). 다른 곳에서 테이블 이름을 바꾸면 탭과 이름 칸이 따른다(아래 "다른 곳에서 바꾼 이름").
 - **도구 막대:** Save(Ctrl+S), Generate Script, Revert, 테이블 이름 칸, 상태 글자(새 테이블·변경 있음·읽기 전용).
 - **탭:** Columns, Keys, Foreign Keys, Indexes, Table.
   - 앞의 네 탭은 위쪽 표와 아래쪽 속성 시트(SSMS "Column Properties")로 나뉜다. 표에서 행을 고르면 그 객체의 모든 속성이 시트에 보인다.
@@ -515,6 +516,55 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 - 외래 키 검사가 꺼진 연결에서 외래 키를 더하는 다시 만들기는 이미 어긋난 행을 막지 않는다(SQLite가 검사 없이 받아들이는 것과 같다).
 - 스키마 비교와 Cloudflare D1, LibSQL 경로는 앱에서 돌려 보지 않았다.
 
+## 다른 곳에서 바꾼 이름 (2026-12-20, 결함 584, `chromite/defect-584-table-designer-follows-rename`)
+
+**보고(결함 581에서 찾음):** 디자이너를 연 채 Object Explorer에서 그 테이블 이름을 바꾸면(F2) 탭 제목과 이름 칸이 옛 이름으로 남는다.
+
+**사실(고치기 전 빌드, PostgreSQL 17·SQL Server 2022):**
+- F2로 이름을 바꾸면 모델의 같은 테이블 객체가 새 이름이 된다(`SQLObjectEditor.RenameObjectReflector`). 디자이너는 그 객체를 들고 있지만 노드의
+  갱신 사건을 듣지 않아, 탭 제목·도구 설명·이름 칸·Table 탭의 이름이 다음 편집이나 저장 때까지 옛 이름이었다. 이름 칸의 옛 이름은 칸을 떠날 때
+  (`renameTable`) 모델 이름과 달라 이름 바꾸기 명령으로 나갈 수 있었다.
+- 변경이 있을 때 F2 뒤의 저장은 새 이름으로 나갔다(문장은 저장할 때 객체의 지금 이름으로 만든다).
+- 그런데 Tables 폴더·스키마를 새로 고치면 모델은 새 객체를 읽고 노드가 그것을 가진다(`DBNDatabaseNode.reloadObject`). 그 뒤 F2는 새 객체의
+  이름만 바꾸고 디자이너의 옛 객체는 옛 이름 그대로다. PostgreSQL에서 새로 고침 → F2(`t_a_r` → `t_a_q`) → 다른 테이블 `t_a_r` 만들기 →
+  디자이너에서 열 형식 바꾸기·열 추가 → 저장하면 `ALTER TABLE chr_584.t_a_r …`가 그 다른 테이블로 나갔다(그 테이블에 같은 열이 없어 실패했을 뿐).
+
+**근본 원인:** 디자이너가 열 때 받은 테이블 객체만 보고 모델(노드)의 변화를 따르지 않았다. 탭과 이름 칸은 편집·저장 때만 다시 읽고, 노드가 새 객체를
+가지게 되어도 옛 객체로 저장했다.
+
+**고친 것(`TableDesignerPanel`, `TableDesignSession`, `MainFrame`):**
+- 디자이너가 내비게이터 리스너로 테이블 노드나 위 노드(스키마, 데이터베이스, 연결)의 갱신 사건을 듣고, 사건마다 `Host.designerChanged`로 탭의 제목·도구
+  설명·아이콘을 다시 읽게 한다(개체 세부 정보의 `ToolDocument.TAB_PROPERTY`와 같은 일을 디자이너가 이미 가진 알림으로 한다. 고정한 탭은 핀을 그대로 둔다).
+  리스너는 탭을 닫을 때 뗀다.
+- 사건 뒤(`followModel`): 이름 칸은 사용자가 그 칸에 입력하는 중이 아니면 모델의 이름을 보인다. 이름 칸은 모델의 이름(디자이너 자신의 저장하지 않은
+  이름 바꾸기 포함)을 보이는 칸이라 사용자의 편집을 지우지 않는다.
+  - 변경이 없으면: 이름이 바뀌었거나 노드가 새 객체를 가지면 표를 다시 읽는다. 새 객체는 세션이 받는다(`TableDesignSession.followObject`, 저장 뒤
+    다시 읽기와 같은 방식).
+  - 변경이 있거나 칸을 편집하는 중이면: 그대로 둔다(대화상자도, 다시 읽기도 없음). 탭만 따른다. Table 탭의 이름 값은 다음에 표를 다시 읽을 때 바뀐다.
+- 저장 전 검사(`TableDesignSession.checkSaveTarget`, 스크립트 전과 저장 작업 안에서): 저장된 테이블이면 그 테이블의 데이터 소스가 연결의 지금
+  데이터 소스이고, 부모 컨테이너가 지금 이름으로 돌려주는 객체(`DBSObjectContainer.getChild`)가 디자이너의 객체여야 한다. 아니면(새로 고침이나 다시 연결로
+  새 객체를 읽은 뒤의 변경, 지운 테이블) 문장 없이 거절하고 변경은 남긴다: "'{0}' was read again or dropped elsewhere after these changes were made.
+  They are not saved, so that no other table is changed. Close the designer and open the table again."(한국어도). 같은 객체의 이름 바꾸기(F2, 디자이너)는
+  캐시의 이름도 바꾸므로 통과한다. 새 테이블(아직 DB에 없음)은 검사하지 않는다.
+
+**확인(이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, PostgreSQL 17·SQL Server 2022, scratch 객체 `chr_584`(끝에 지움)):**
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 변경 없이 F2(`t_a` → `t_a_r`) | 탭 `t_a [Design]`, 이름 칸·Table 탭 `t_a` | 탭 제목·도구 설명, 이름 칸, Table 탭이 `t_a_r`(PostgreSQL·SQL Server) |
+| 다시 F2로 되돌리기(`t_a`) | 같음 | 모두 `t_a`. 고정한 탭은 핀이 남음 |
+| 열 형식(PG)·설명(SQL Server) 변경과 새 열이 있을 때 F2, 옛 이름 `t_a`로 다른 테이블을 만든 뒤 저장 | 탭은 옛 이름, 저장은 새 이름으로 나감 | 탭 `t_a_r … *`, 변경 그대로(대화상자 없음). 저장 스크립트는 `ALTER TABLE chr_584.t_a_r …`, SQL Server는 `sp_addextendedproperty … N't_a_r'`·`ALTER TABLE chr_584.dbo.t_a_r ADD …`. 카탈로그에서 `t_a_r`에만 반영, 다른 `t_a`는 그대로 |
+| 디자이너 자신의 이름 바꾸기와 저장 | 트리·탭 따름 | 같음(`ALTER TABLE … RENAME TO t_a_own`, `sp_rename … N't_a_own'`) |
+| 변경 없이 Tables 폴더 새로 고침 뒤 F2 | 디자이너가 옛 객체를 들고 탭·이름 그대로 | 디자이너가 노드의 새 객체를 받고 F2 뒤 탭·이름이 따름 |
+| 변경이 있을 때 새로 고침 → F2 → 옛 이름의 다른 테이블 → 저장 | `ALTER TABLE chr_584.t_a_r …`가 다른 테이블로 나감 | 스크립트 전에 거절, 변경 남음, 다른 테이블 그대로 |
+| 변경이 있을 때 연결 끊기·연결 → 저장(SQL Server) | 확인하지 않음 | 거절, 변경 남음, DB 그대로 |
+| 새 테이블 만들기·저장·F2 | — | 저장 뒤 노드를 따르고 F2 뒤 탭이 바뀜 |
+| 디자이너를 닫은 뒤 F2 | — | 내비게이터 리스너가 하나 줄고(3 → 2), 닫은 뒤 F2 두 번에 로그 예외 없음 |
+
+**남긴 것:**
+- 변경이 있을 때 노드가 새 객체를 가지게 되면(새로 고침·다시 연결) 탭은 디자이너가 편집하는 옛 객체의 이름을 보인다(저장은 거절).
+- 이름 칸이나 표의 칸에 입력하는 중의 다른 곳 이름 바꾸기는 앱에서 돌려 보지 않았다(포커스가 필요해서). 코드로만 확인했다.
+
 ## 남긴 것
 
 - **New View…:** 뷰는 SQL 정의를 편집해야 해서 디자이너 표가 맞지 않는다. 다음에 "CREATE VIEW 틀을 쿼리 창으로 열기"로 만든다.
@@ -563,3 +613,5 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
   키 대화상자의 CHECK를 고유 키와 같은 조건으로 내줌. 위 "Generic 계열 CHECK 제약".
 - 2026-12-16 결함 430(`chromite/sqlite-rebuild-keeps-definition`): SQLite 열 삭제를 `ALTER TABLE … DROP COLUMN`으로, 외래 키 변경의 테이블 다시 만들기를
   저장된 CREATE TABLE 글로 하고 인덱스·트리거·AUTOINCREMENT 값을 다시 만듦, 외래 키 검사가 켜져 있고 참조되면 거절. 위 "SQLite 테이블 다시 만들기".
+- 2026-12-20 결함 584(`chromite/defect-584-table-designer-follows-rename`): 탭(제목·도구 설명·아이콘)과 이름 칸이 테이블 노드의 갱신 사건을 따르고,
+  변경이 없으면 표를 다시 읽고 노드의 새 객체를 받으며, 저장 전에 테이블이 아직 모델의 객체인지 본다. 위 "다른 곳에서 바꾼 이름". 회귀 테스트는 실행하지 않았다.
