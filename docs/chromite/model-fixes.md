@@ -2064,6 +2064,51 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   XMLTABLE EVALUATION, DOMAIN INDEX, RESULT CACHE(시험 서버에서 결과 캐시가 계획에 나오지 않음)와 PostgreSQL의 Incremental Sort, Merge
   Append, Memoize, Group, Table Function Scan, 외부 서버가 바꾸는 Foreign Scan(Insert·Update·Delete)은 문서와 소스의 이름으로만 정했다.
 
+## 일반 PostgreSQL 모델의 search_path (2026-12-21, 결함 638)
+
+`chromite/defect-638-generic-pg-search-path`. 일반 공급자의 PostgreSQL 연결(드라이버 `postgresql_generic`, "PostgreSQL (Old)")에서 스키마 비교의
+동기화 스크립트 창이 자기 세션에 `SET search_path = "postgres"`(데이터베이스 이름)를 실행했다. 그 뒤 세션의 `current_schema()`가 NULL이 되어
+이름만 쓴 개체를 찾지 못했다.
+
+- 드라이버 설정: 기본 개체 바꾸기 문장 `query-set-active-db`가 `SET search_path = "?"`이고 `active-entity-type`이 schema다. PgJDBC는 서버의
+  데이터베이스를 모두 카탈로그로 돌려주므로 연결은 카탈로그(데이터베이스) 아래에 스키마가 있는 모양이 된다.
+- 같은 원인으로 데이터베이스 이름을 search_path에 넣던 경로(고치기 전 빌드에서 서버 문장 로그와 쿼리 관리자로 확인):
+  - 스키마 비교 스크립트 창, 스키마 노드에서 연 쿼리 창: 창의 세션에 `SET search_path = "postgres"`. 연 스키마는 버려졌다.
+  - 쿼리 창의 데이터베이스 고르기 목록: 데이터베이스(카탈로그)만 나오고, 다른 데이터베이스 `other_db`를 고르면 `SET search_path = "other_db"`. 목록은 그 이름을
+    보여 주지만 세션은 원래 데이터베이스에 있고 스키마는 없다.
+  - "기본값으로 설정": 스키마에 쓰면 `SET search_path = "postgres"`, 데이터베이스에 쓰면 그 이름으로 search_path를 바꿨다.
+- 근본 원인(ext.generic `GenericExecutionContext`): 드라이버의 문장 하나를 카탈로그와 스키마 양쪽에 썼고 드라이버가 정한 종류를 보지 않았다.
+  카탈로그 아래에 스키마가 있으면 카탈로그 바꾸기만 지원한다고 했고(`supportsCatalogChange`가 스키마가 없다는 이유로 참, `supportsSchemaChange`는 거짓),
+  기본 카탈로그가 없었다. 그래서 창을 여는 코드와 고르기 목록이 데이터베이스 이름을 `setDefaultCatalog`에 넘겼고, 그 이름이 `?` 자리에 들어갔다.
+  스키마 인자는 버려졌고 연결 전체의 선택 종류가 카탈로그로 바뀌었다. 캐시된 기본값은 스키마 이름을 카탈로그 이름으로 돌려주었다.
+- 전용 PostgreSQL 모델(ext.postgresql `PostgreExecutionContext`)은 데이터베이스를 인스턴스로 다룬다. 데이터베이스를 바꾸면 다시 연결하고,
+  스키마를 바꿀 때만 search_path를 바꾼다.
+- 고친 것(ext.generic `GenericExecutionContext`만): 문장이 스키마를 받는다고 드라이버가 정했으면(`isSchemaStatement`: API 선택이 아니고
+  `query-set-active-db`가 있고 `active-entity-type`이 schema) 카탈로그 이름을 그 문장에 넣지 않는다.
+  - 기본 카탈로그는 세션이 연결된 카탈로그다(`getSessionCatalog`: 세션을 열 때 `Connection.getCatalog()`로 읽음, 카탈로그가 하나면 그것).
+  - 카탈로그 바꾸기는 지원하지 않는다고 답한다. 스키마 바꾸기는 세션의 카탈로그가 있으면 지원한다. 고르기 목록은 그 카탈로그의 스키마를 보여 준다.
+  - 다른 카탈로그를 기본값으로 하라는 요청(`setDefaultCatalog`)과 다른 카탈로그의 스키마(`setDefaultSchema`)는 문장을 보내지 않고 오류로 거절한다.
+    같은 카탈로그면 스키마만 바꾼다. PostgreSQL에서 다른 데이터베이스로 가려면 다른 연결이어야 한다.
+  - 이미 세션의 스키마인 것을 기본값으로 하라는 요청은 문장을 보내지 않는다. `SET search_path = "?"`는 스키마 하나로 경로 전체(`"$user", public`)를
+    바꾸기 때문이다.
+  - 새 세션(쿼리 창, 다시 연결)은 자기 스키마를 먼저 읽고, 원본 세션의 스키마가 그와 다를 때만(사용자가 고른 스키마) 그 스키마로 옮긴다.
+  - 세션 스키마는 사용자가 고를 때(고르기 목록, "기본값으로 설정")와, 앱이 원래 하는 대로 창을 개체 자리에 둘 때(스키마 노드에서 연 창,
+    스키마 비교 스크립트 창, 다시 연결 뒤 창의 자리)만 바뀐다. 이 자리 두기는 전용 모델과 같다.
+- 다른 일반 공급자 드라이버(plugin.xml 기준, 코드 읽기):
+  - `active-entity-type`이 schema이고 문장이 있는 것: HSQLDB(`SET SCHEMA ?`, 카탈로그 PUBLIC 하나: 고치기 전에는 목록에 카탈로그 PUBLIC이 나오고
+    고르면 `SET SCHEMA PUBLIC`), Vertica(`SET search_path = ?,...`). 이번 변경이 함께 적용된다. 서버가 없어 실행하지 못했다. H2는 카탈로그를
+    생략하므로 기본 카탈로그와 바꾸기 지원 여부는 전과 같고, 새 세션이 자기 스키마를 먼저 읽는 것만 같이 적용된다.
+  - 종류를 정하지 않고 스키마 문장을 쓰는 것(MaxDB `SET CURRENT_SCHEMA`, Derby `SET CURRENT SCHEMA`, Db2 LUW (Old)·Db2 for i·z/OS `SET SCHEMA`,
+    HANA `SET SCHEMA`, Mimer는 자체 실행 문맥): 이 변경 대상이 아니다. 드라이버가 카탈로그를 돌려줄 때만 같은 문제가 생길 수 있다.
+  - 카탈로그 문장(Informix·GBase 8s `DATABASE`, Teradata `DATABASE`, jTDS·Sybase `use`, Hive·Impala·Databend `USE`, DolphinDB `set catalog`):
+    문장이 받는 종류와 목록의 종류가 같다. 일반 SQL Server(Old) 연결에서 데이터베이스 고르기가 `use [tempdb]`로 바뀌는 것을 확인했다.
+- 확인(PostgreSQL 17, 고친 빌드, 새 작업 공간): 새 창의 목록은 연결한 데이터베이스의 스키마이고 문장 없이 `public`에 있다. 스키마 비교 스크립트
+  창은 `SET search_path = "chr_638t"`(대상 스키마)이고 스크립트가 실행되었다. 목록에서 고른 스키마로 이름만 쓴 테이블을 읽었다. 스키마 노드에서
+  연 창은 그 스키마, 다른 데이터베이스 노드에서 연 창은 문장 없이 `public`(로그에 거절 한 줄). 데이터베이스에 "기본값으로 설정"은 메뉴에 없고,
+  직접 부르면 오류 대화상자이며 문장을 보내지 않는다. 연결 새로 고침, 무효화 후 다시 연결, 연결 끊고 다시 연결 뒤에도 창마다 고른 스키마가 남았다.
+  서버 문장 로그의 `SET search_path`에는 스키마 이름만 있었다.
+- 남은 것: 다른 데이터베이스 노드에서 연 쿼리 창은 연결한 데이터베이스에서 열린다(일반 모델은 데이터베이스마다 연결을 열지 않음, 전용 모델을 쓰면 된다).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2359,3 +2404,9 @@ PostgreSQL 17). 원본 스키마(루틴 30개)와 대상 스키마(31개): 겹�
   테이블 전체 읽기가 아니었고 HASH JOIN·Hash Join이 HASH, Gather Merge가 MERGE). PostgreSQL 저장 계획의 병렬 노드가 "Parallel Parallel …"로
   읽히던 것을 고침. Oracle 23ai와 PostgreSQL 17에서 앱으로 확인. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Oracle·PostgreSQL 계열
   연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글), 저장한 계획 파일의 `kind`, PostgreSQL 저장 계획 불러오기
+- 2026-12-21 "일반 PostgreSQL 모델의 search_path"(결함 638, `chromite/defect-638-generic-pg-search-path`): 드라이버가 스키마를 받는 문장이라고
+  정한 일반 연결(PostgreSQL (Old), HSQLDB, Vertica)에서 데이터베이스(카탈로그) 이름을 그 문장에 넣지 않음. 기본 카탈로그는 세션이 연결된 카탈로그,
+  바꿀 수 있는 것은 그 카탈로그의 스키마, 다른 카탈로그는 오류로 거절, 이미 세션의 스키마면 문장 없음, 새 세션은 원본 스키마가 다를 때만 따라감
+  (전: 스키마 비교 스크립트 창과 스키마에서 연 창이 `SET search_path = "postgres"`, 목록이 데이터베이스만 보여 줌). PostgreSQL 17에서 확인.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 PostgreSQL·HSQLDB·Vertica·H2 연결의 쿼리 창 데이터베이스 고르기 목록, "기본값으로 설정",
+  개체에서 연 쿼리 창, 스키마 비교 스크립트 창, 새 쿼리 창과 다시 연결 뒤의 세션 스키마
