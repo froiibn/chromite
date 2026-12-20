@@ -1423,6 +1423,52 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
     경고가 없다.
   - Sybase 항목은 Sybase 서버가 없어 실행하지 못했다(문장은 그대로).
 
+## 일반 모델의 루틴 매개변수 동시 읽기 (2026-12-20, 결함 619)
+
+결함 617에서 찾은 것(`chromite/defect-619-generic-procedure-params-race`). 시험 환경: 일반 PostgreSQL 항목(PostgreSQL (Old), 드라이버 PgJDBC
+42.7.14, PostgreSQL 17, 카탈로그 `postgres`)의 scratch 스키마에 매개변수 셋인 함수, 같은 이름의 함수 넷(매개변수 0~3개), 테이블 반환 함수,
+INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매개변수 1·2개). 일반 SQL Server 항목(결함 615와 같은 구성)의 scratch DB에
+`nvarchar` OUTPUT·`nchar` 매개변수가 있는 프로시저, 매개변수 없는 프로시저, 스칼라 함수.
+
+- 고치기 전에 본 것:
+  - 시험 코드로 새 스키마 객체에서 여덟 스레드가 한순간에 같은 루틴의 매개변수를 읽으면 10번 모두 겹쳤다: 매개변수 4개(반환 값 포함)인 함수가
+    32개, INOUT 프로시저가 2개에서 16개, 같은 이름의 프로시저 둘이 16·24개. 같은 이름의 프로시저 둘을 스레드마다 나누어 읽어도 10번 모두 겹쳤다.
+  - 루틴 다섯(같은 이름의 프로시저 둘 포함)의 Object Details를 연 채 다시 연결 10번(매번 다섯 문서의 Procedure parameters 탭을 한꺼번에 보임):
+    10번 모두 같은 이름의 프로시저 둘의 탭과 모델 목록이 겹쳤다(2·3행이 4~6·6~9행). 몇 번은 탭이 "Could not read Procedure parameters:
+    Unexpected error (internal error)"였다. 채우는 중인 목록을 탐색기 노드가 읽다 난 `ConcurrentModificationException`이다(앱 기록 8건). 겹친
+    목록은 루틴 노드를 새로 고쳐도 그대로였고, 스키마 노드를 새로 고쳐야 없어졌다.
+  - 일반 SQL Server 모델은 고치기 전에도 맞았다. 같은 이름의 루틴이 없고 `SQLServerGenericProcedure`가 프로시저마다 잠근다.
+- 원인: `GenericProcedure.getParameters`가 목록이 null인지를 잠금 없이 보고 읽었다. 읽기(`loadProcedureColumns`)는 컨테이너의 같은 이름 루틴
+  모두에 결과 행을 덧붙이므로(위치가 줄면 다음 루틴), 함께 읽은 작업 수만큼 같은 이름의 루틴 모두에 행이 또 붙었고, 다른 작업은 채우는 중인
+  목록을 받았다. 루틴마다 잠그면 같은 이름의 루틴들을 서로 다른 작업이 읽을 때 막지 못한다. 또 행이 하나도 없는 루틴은 읽은 뒤에도 목록이 null로
+  남아, 그 루틴을 물을 때마다 다시 읽어 같은 이름의 다른 루틴에 행을 또 붙였다(코드로 확인. 이 시험의 PostgreSQL 루틴은 모두 행이 있다).
+- 고친 것(ext.generic `GenericProcedure`):
+  - 매개변수를 컨테이너 잠금 안에서 한 번만 읽는다. 컨테이너 잠금은 루틴 목록을 읽고 새로 고칠 때의 잠금(`GenericObjectContainer`의
+    `loadProcedures`·`refreshObject`, 앱 변경 361)이라 읽는 사이에 목록이 바뀌지 않고, 읽기 안에서 목록을 읽을 때 잡는 잠금과 같아 잠금 순서가
+    하나다. 이름마다 잠그려면 컨테이너에 잠금 표가 들고 그 잠금 안에서 컨테이너 잠금을 또 잡는다. 매개변수는 메타데이터 연결 하나로 읽으므로
+    잃는 동시성은 적다.
+  - 읽었는지는 목록이 아니라 표시(`parametersRead`)로 안다. 한 읽기가 같은 이름의 루틴 모두를 읽은 것으로 표시하므로(행이 없는 루틴은 빈 목록)
+    다시 읽지 않는다. 잠금을 기다린 작업은 다 읽은 목록을 받는다. 읽기를 시작할 때 아직 읽지 않은 루틴의 목록을 비워 중간에 실패한 읽기가 남긴
+    행이 섞이지 않고, 이미 읽은 루틴의 목록에는 행을 붙이지 않는다.
+  - `loadProcedureColumns`를 바로 부르는 하위 클래스(Altibase 계열)도 같은 잠금과 표시를 거친다. `loadProcedureColumns`를 재정의한 드라이버
+    (Firebird, HANA, Mimer, Altibase 패키지 루틴)는 `getParameters`의 잠금 안에서 자기 읽기를 한다.
+  - 행을 루틴에 나누는 방식(위치가 줄면 다음 루틴)과 루틴 노드의 새로 고침(정의만 다시 읽음)은 그대로다.
+  - 일반 SQL Server 모델(ext.mssql `SQLServerGenericProcedure`)은 바꾸지 않았다. 그 프로시저 잠금은 읽은 매개변수를 한 번만 고치는 일
+    (`completeParameters`, 결함 558)을 지켜 여전히 필요하다. 잠금 순서는 프로시저 다음 컨테이너 하나이고, 컨테이너 잠금 안에서 프로시저 잠금을
+    잡는 곳은 없다.
+- 확인(고친 빌드, 같은 시험 구성):
+  - 여덟 스레드 시험: 함수, INOUT 프로시저, 같은 이름의 프로시저(한 루틴을 함께, 나누어), 같은 이름의 함수 모두 10번씩 목록 하나로 맞다.
+  - 루틴 다섯의 Object Details를 연 채 다시 연결 10번: 10번 모두 탭과 모델 목록이 맞다(같은 이름의 프로시저 2·3행). 앱 기록에
+    `ConcurrentModificationException`과 목록 읽기 오류가 없다.
+  - 루틴 노드, 스키마 노드, DB 노드를 새로 고친 뒤 루틴의 매개변수와 매개변수 노드가 맞다(겹침·빠짐 없음). 스키마를 새로 고친 뒤 연 탭도 맞다.
+  - 스키마 새로 고침과 매개변수 읽기를 한순간에(여섯 스레드와 새로 고침, 10번): 새로 고친 스키마가 가진 루틴은 모두 맞다. 새로 고침 전 객체
+    (스키마가 더는 갖지 않음)는 새로 고침보다 먼저 읽었으면 맞는 목록이고, 나중이면 고치기 전과 같은 "Internal error - cannot read columns …
+    not found in container"다(고치기 전에는 여기에 겹침도 있었다). 탐색기는 새로 고칠 때 노드의 객체를 새 객체로 바꾼다.
+  - 일반 SQL Server: 매개변수(`nvarchar(10)`, `nchar(4)`, 매개변수 없는 프로시저 0개), 여덟 스레드 시험, 루틴·스키마 새로 고침, Object
+    Details를 연 채 다시 연결 5번이 고치기 전과 같다.
+- ext.generic의 다른 지연 읽기: 테이블·뷰 DDL, 루틴·트리거 정의, 행 수는 값 하나를 읽어 두는 것이라 동시에 읽어도 겹치지 않는다(같은 글을 두 번
+  읽을 뿐). 인덱스·키·외래 키의 열은 객체 캐시가 캐시 잠금 안에서 채운다. 바꾸지 않았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1479,10 +1525,13 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
 - 일반 SQL Server 모델은 고유 제약 조건을 키로 읽지 않는다(`getPrimaryKeys`뿐, ext.generic). 그 테이블 DDL은 고유 제약 조건을 같은 이름의
   `CREATE UNIQUE INDEX`로 쓰므로 실행하면 제약 조건이 아닌 고유 인덱스가 된다. 필터 인덱스의 필터(`sp_statistics`의 `FILTER_CONDITION`)와
   포함 열도 읽지 않아 글에 없다(결함 612에서 확인).
-- 일반 모델의 프로시저 매개변수 목록(ext.generic `GenericProcedure.getParameters`)은 처음 읽기를 막지 않는다. 여러 작업이 같은 프로시저의
-  매개변수를 동시에 처음 읽으면 매개변수가 겹쳐 들어간다(일반 PostgreSQL 항목, 시험 코드 여덟 스레드: 매개변수 3개인 함수가 24개). 한 읽기가 같은
-  이름의 루틴(겹쳐 쓴 루틴) 모두에 매개변수를 넣으므로 잠글 범위를 정해야 한다. 일반 SQL Server 모델은 프로시저마다 잠근다
-  (`SQLServerGenericProcedure`). 결함 617에서 확인.
+- 일반 PostgreSQL 항목에서 같은 이름의 함수는 첫 하나만 목록에 든다. `GenericMetaModel.loadProcedures`(ext.generic)가 `getFunctions`의 같은
+  이름을 중복으로 보고 건너뛴다. 그 하나의 매개변수 탭에 같은 이름 함수 모두의 매개변수가 나온다(함수 넷이면 한 루틴에 10행). 매개변수 행을
+  루틴에 나눌 때 위치만 보고 `SPECIFIC_NAME`을 보지 않아서이기도 하다. 같은 이름의 프로시저는 `getProcedures`로 따로 읽혀 맞다. 고치기 전후
+  같다(결함 619에서 확인).
+- 다른 드라이버의 루틴 매개변수 읽기 가운데 자기 목록을 따로 두는 것은 잠그지 않는다: Altibase 계열(`AltibaseProcedureBase.getParameters`는
+  자기 목록을 잠금 없이 채우며 보이고, 패키지 루틴 `AltibaseProcedurePackaged.loadProcedureColumns`는 같은 표시도 거치지 않는다), Cubrid
+  (`CubridProcedure.getParams`). 여러 작업이 처음 함께 읽으면 같은 겹침이 날 수 있다(코드로만 봄, 시험 서버가 없다, 결함 619).
 - 여러 스키마의 테이블 목록을 한 연결에서 동시에 읽으면(다시 연결한 뒤 열린 문서들이 노드를 함께 다시 찾을 때) 앱 기록에 쿼리 관리자 경고
   ("… meta info not found", "Can't properly handle statement close")가 남는다. 쿼리 관리자가 한 연결의 문장 기록을 잠그지 않아서이고(model
   `QMMConnectionInfo`), 읽기 결과와는 상관없다(결함 617에서 확인).
@@ -1620,3 +1669,9 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   것. "남긴 것"에 Sybase 한 테이블 문장, Pages, 내부 테이블, 카탈로그 없는 스키마 통계를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   두 SQL Server 모델의 테이블 Properties의 통계(Row Count, Table size, Total bytes, Used bytes), 전용 드라이버 Object Details의 테이블 목록에 보이는
   통계 열, 스키마 단위 통계(`collectObjectStatistics`, Swing에서 부르는 곳은 없음), 일반 공급자 Sybase 항목의 통계
+- 2026-12-20 "일반 모델의 루틴 매개변수 동시 읽기"(결함 619, `chromite/defect-619-generic-procedure-params-race`): 일반 모델의 루틴이 매개변수를
+  컨테이너 잠금 안에서 한 번만 읽고, 한 읽기가 같은 이름의 루틴 모두를 읽은 것으로 표시함. 여러 작업이 처음 함께 읽으면 매개변수가 겹쳤고
+  (함수 매개변수 4개가 32개), 채우는 중인 목록을 읽은 탭은 읽기 오류였다. "남긴 것"의 그 항목을 지우고 같은 이름 함수의 목록과 다른 드라이버의
+  매개변수 읽기를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 모델을 쓰는 모든 연결(일반 공급자 항목, H2, HSQLDB, Firebird,
+  HANA, Mimer, Altibase 계열, CUBRID 들)의 루틴 매개변수(탐색기의 매개변수 노드, Object Details의 매개변수 탭, Execute Procedure, SQL 생성 ▸ CALL,
+  루틴 서명, SQL 완성의 루틴 인수), 같은 스키마의 루틴 목록 읽기와 새로 고침(같은 잠금)
