@@ -19,8 +19,10 @@ package com.seizia.chromite.tools.compare.schema;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataTypeProvider;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject;
 import com.seizia.chromite.model.DBPOverloadedObject;
+import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPSystemObject;
 import com.seizia.chromite.model.DBUtils;
@@ -30,6 +32,7 @@ import com.seizia.chromite.model.navigator.DBNModel;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.preferences.DBPPropertySource;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSDataType;
 import com.seizia.chromite.model.struct.DBSEntity;
@@ -41,6 +44,7 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import com.seizia.chromite.model.struct.DBSEntityReferrer;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
+import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
@@ -62,6 +66,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -97,7 +102,11 @@ import java.util.regex.Pattern;
  *     인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다. 이름은 DB가 자동으로 붙이는 경우가 많기 때문이다(SQL Server {@code PK__…}).
  *     기본 키는 테이블에 하나라 이름을 보지 않고 열만 비교한다.</li>
  *     <li>열 비교: 형식은 대상 DB의 형식으로 바꾼 원본 형식(데이터 옮기기와 같은 {@link DBStructUtils#mapTargetDataType})과 대상 형식을
- *     비교한다. 그래서 같은 종류 DB에서는 원본 형식 그대로, 다른 종류에서는 "원본 열로 대상에 만들 형식"과 비교된다. NULL 허용, 기본값도
+ *     비교한다. 그래서 같은 종류 DB에서는 원본 형식 그대로, 다른 종류에서는 "원본 열로 대상에 만들 형식"과 비교된다.
+ *     같은 종류 DB에서 스키마에 속한 사용자 정의 형식({@link #getSchemaTypeName})은 스키마까지 비교하고, 원본 형식의 스키마는 정의처럼
+ *     대상 이름으로 바꾼다({@link SchemaNameMapper#remap}). SQL Server는 열의 별칭 형식을 스키마 없이({@code phone}) 내놓아
+ *     {@code sales.phone}과 {@code dbo.phone}이 같다고 나왔고, PostgreSQL은 {@code s1} → {@code s2} 비교에서 각 스키마의 같은 도메인이
+ *     다르다고 나왔다. 시스템 형식은 전처럼 글만 비교한다. NULL 허용, 기본값도
  *     비교한다. 기본값은 바깥 괄호(SQL Server {@code ((0))}), PostgreSQL 형 변환({@code ::text}), 공백을 걷어 비교하고, 다른 종류 DB에서는
  *     식별 열·자동 생성 열의 기본값을 비교하지 않는다(시퀀스 기본값과 IDENTITY는 같은 뜻이다).
  *     자동 생성(AUTO_INCREMENT, IDENTITY)도 비교한다. 같은 종류 DB에서는 드라이버의 속성 값(PostgreSQL identity의 Always/By Default)과,
@@ -123,6 +132,9 @@ import java.util.regex.Pattern;
  *   같다고 나왔다 (앱 변경 #281, docs/chromite/schema-compare.md "SQL Server IDENTITY 시작값·증가값")
  * - 2026-12-11 {@link #readDefinition}: 주석뿐인 글(드라이버가 읽을 수 없는 정의 자리에 두는 주석)은 정의가 아님. 전에는 SQL Server의
  *   암호화된 모듈이 글 "null"로 같다고 나오고 스크립트에 문장으로 들어갔다 (앱 변경 322, docs/chromite/schema-compare.md "읽을 수 없는 정의")
+ * - 2026-12-20 같은 종류 DB에서 사용자 정의 형식을 스키마까지(원본 스키마는 대상 이름으로 바꿔) 비교함. 전에는 SQL Server의
+ *   {@code sales.phone}과 {@code dbo.phone}이 같다고 나오고, 스키마를 옮기는 PostgreSQL 비교에서는 옮긴 스키마의 같은 도메인이
+ *   다르다고 나왔다 (결함 548, docs/chromite/schema-compare.md "사용자 정의 형식")
  */
 public final class SchemaComparer {
 
@@ -536,9 +548,20 @@ public final class SchemaComparer {
                 SchemaCompareItem.Status.DIFFERENT, sourceColumn, targetColumn);
             String sourceType = getTargetType(sourceColumn);
             String targetType = targetColumn.getFullTypeName();
-            if (!isSameType(sourceType, targetType)) {
-                child.addDifference(SchemaCompareItem.Property.TYPE,
-                    sameDialect ? sourceType : sourceColumn.getFullTypeName() + " → " + sourceType, targetType); //$NON-NLS-1$
+            String sourceSchemaType = sameDialect ? getSchemaTypeName(sourceColumn) : null;
+            String targetSchemaType = sameDialect ? getSchemaTypeName(targetColumn) : null;
+            if (sourceSchemaType == null && targetSchemaType == null) {
+                if (!isSameType(sourceType, targetType)) {
+                    child.addDifference(SchemaCompareItem.Property.TYPE,
+                        sameDialect ? sourceType : sourceColumn.getFullTypeName() + " → " + sourceType, targetType); //$NON-NLS-1$
+                }
+            } else if (sourceSchemaType == null || targetSchemaType == null
+                || !isSameSchemaType(target.getDataSource(), nameMapper.remap(sourceSchemaType), targetSchemaType)
+                || !getModifiers(sourceType).equals(getModifiers(targetType))) {
+                // The same text can name types of different schemas: SQL Server names a column's alias type without its schema
+                boolean sameText = normalizeType(sourceType).equals(normalizeType(targetType));
+                child.addDifference(SchemaCompareItem.Property.TYPE, sameText && sourceSchemaType != null ? sourceSchemaType : sourceType,
+                    sameText && targetSchemaType != null ? targetSchemaType : targetType);
             }
             if (sourceColumn.isRequired() != targetColumn.isRequired()) {
                 child.addDifference(SchemaCompareItem.Property.NULLABLE, nullability(sourceColumn), nullability(targetColumn));
@@ -571,6 +594,36 @@ public final class SchemaComparer {
     @NotNull
     private String getTargetType(@NotNull DBSEntityAttribute sourceColumn) {
         return sameDialect ? sourceColumn.getFullTypeName() : DBStructUtils.mapTargetDataType(target, sourceColumn, true);
+    }
+
+    /**
+     * The SQL name of a column's type when the type belongs to a schema ({@code sales.phone}, quoted as SQL needs), or null
+     * (system types, and types the driver names without a schema). It names the type apart from a type of the same name in
+     * another schema, which the column's type text may not do (SQL Server gives an alias type's bare name).
+     */
+    @Nullable
+    static String getSchemaTypeName(@NotNull DBSEntityAttribute column) {
+        DBPDataSource dataSource = column.getDataSource();
+        if (dataSource == null || !(column instanceof DBSTypedObjectEx typed)
+            || !(typed.getDataType() instanceof DBPQualifiedObject qualified)) {
+            return null;
+        }
+        String name = qualified.getFullyQualifiedName(DBPEvaluationContext.DDL);
+        return name.endsWith(dataSource.getSQLDialect().getStructSeparator() + DBUtils.getQuotedIdentifier(typed.getDataType())) ? name : null;
+    }
+
+    /**
+     * Whether two schema type names ({@link #getSchemaTypeName}) name the same type, their quotes aside: a dialect quotes
+     * a name that is a keyword it knows, and PostgreSQL adds the names of the types it has read to its keywords, so one
+     * connection may write {@code s1."only_src"} where another writes {@code s1.only_src}.
+     */
+    static boolean isSameSchemaType(@NotNull DBPDataSource dataSource, @Nullable String first, @Nullable String second) {
+        if (first == null || second == null) {
+            return false;
+        }
+        SQLDialect dialect = dataSource.getSQLDialect();
+        return Arrays.equals(SQLUtils.splitFullIdentifier(first, dialect.getStructSeparator(), dialect.getIdentifierQuoteStrings()),
+            SQLUtils.splitFullIdentifier(second, dialect.getStructSeparator(), dialect.getIdentifierQuoteStrings()));
     }
 
     /**
