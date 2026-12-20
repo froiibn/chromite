@@ -650,4 +650,4 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION` 등 드라이버가 바꿀 수 있는 속성)을 비교해 "정의가 다름"으로 알리고, 스크립트는 대상 드라이버의 관리자가 바뀐 절만 쓰는 `ALTER SEQUENCE`로 맞춘다.
   현재 값·시작값은 비교하지 않는다. Oracle 23.26, PostgreSQL 17, SQL Server 2022, MariaDB 11에서 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB
   비교의 시퀀스 결과(새로 "정의가 다름"이 나옴)와 스크립트의 시퀀스 바꾸기.
-- 2026-12-20 결함 567(`ext.postgresql`만, [postgresql-schema-ddl.md](postgresql-schema-ddl.md) "serial로 읽는 열"): PostgreSQL 열은 serial로 다시 만들어 같은 열과 시퀀스가 될 때만(NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션) serial로 읽혀 그 시퀀스가 비교에서 빠진다. 옵션을 바꾼 serial의 시퀀스는 이제 보통 시퀀스로 비교된다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 결함 567(`ext.postgresql`만, [postgresql-schema-ddl.md](postgresql-schema-ddl.md) "serial로 읽는 열"): PostgreSQL 서버 형식의 열은 serial로 다시 만들어 같은 열과 시퀀스가 될 때만(NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션) serial로 읽혀 그 시퀀스가 비교에서 빠진다. 옵션을 바꾼 serial의 시퀀스는 이제 보통 시퀀스로 비교된다. 회귀 테스트는 실행하지 않았다.

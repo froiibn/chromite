@@ -41,6 +41,10 @@ import java.util.Map;
 
 /**
  * PostgreServerExtensionBase
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@link #supportsSerialSequenceCatalog}는 기본 거짓. 카탈로그가 같다고 알려진 서버 형식만 켠다(결함 567,
+ *   docs/chromite/postgresql-schema-ddl.md)
  */
 public abstract class PostgreServerExtensionBase implements PostgreServerExtension {
 
@@ -552,6 +556,11 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
     @Override
     public boolean supportSerialTypes() {
         return true;
+    }
+
+    @Override
+    public boolean supportsSerialSequenceCatalog() {
+        return false;
     }
 
     @Override

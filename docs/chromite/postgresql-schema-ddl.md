@@ -73,6 +73,7 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
 | `ext.postgresql` | `PostgreSequence.getObjectDefinitionText`, `getSequenceBody` | 시퀀스 DDL: bigint가 아니면 `AS 형식`, 그다음 증분, MINVALUE·MAXVALUE(형식과 방향의 기본값이면 `NO …`), START, CACHE, CYCLE. identity 열의 옵션은 `AS` 없이 `getSequenceBody`만 쓴다. 형식은 `pg_sequences.data_type`(10부터)에서 읽어 속성 Data Type(읽기 전용)으로 보인다 |
 | `ext.postgresql` | `PostgreSequence.getIdentityOf` | identity·serial 열이 만드는 시퀀스: identity 열의 시퀀스(`deptype = 'i'`)와, 소유한 열이 이 시퀀스로 serial로 읽히는(`getSerialSequenceId`) 시퀀스. 스키마 DDL은 이 시퀀스를 따로 쓰지 않는다 |
 | `ext.postgresql` | `PostgreSchema.TableCache`(열 질의의 `serial_seq`), `PostgreAttribute.getSerialSequenceId` | 열을 serial(`serial4`, `bigserial`, `smallserial`)로 읽는 판단과 그 시퀀스. 아래 "serial로 읽는 열" |
+| `ext.postgresql` | `PostgreServerExtension.supportsSerialSequenceCatalog` | 위 판단을 카탈로그로 하는 서버 형식. 기본 거짓(`PostgreServerExtensionBase`), `PostgreServerPostgreSQL`만 참 |
 | `ext.postgresql` | `PostgreSequence.getSequencesOwnedBy`, `PostgreTableManagerBase.addObjectExtraActions` | 테이블의 열이 소유하되 만들지 않는 시퀀스(`pg_depend.deptype = 'a'`, `getIdentityOf`가 없음)와 그 열. 테이블 DDL이 열 저장 방식 뒤에 `ALTER SEQUENCE … OWNED BY 테이블.열`로 쓴다(이름 주석 `Owned sequences`, DDL 원본일 때만) |
 | `ext.postgresql` | `PostgreProcedure` | 집계 함수의 정의: `pg_aggregate`를 집계 함수의 OID로 읽는다. 행이 없으면 다른 루틴처럼 새로 고치라는 오류(`PostgreUtils.makeDefinitionNotFoundError`). 읽지 못한 집계 함수: 읽기 오류 한 줄 주석(`SQLDatabasePersistActionComment.makeReadErrorComment`), 뒤 구분자는 `SQLUtils.getStatementEnd`. 초기값 `INITCOND`·`MINITCOND`는 `getInitialConditionInSQL` |
 | `ext.kingbase` | `KingbaseProcedure` | KingbaseES 집계 함수의 정의: `sys_aggregate`를 OID로 읽고, 행이 없으면 같은 오류. `INITCOND`는 `PostgreProcedure.getInitialConditionInSQL`. 읽지 못한 집계 함수의 주석과 뒤 구분자는 `PostgreProcedure.makeAggregateReadErrorComment`·`getDefinitionEnd` |
@@ -181,6 +182,14 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   같은 판단을 모든 곳이 쓴다: 열의 형식(Columns, Properties, 테이블 DDL의 형식과 기본값), 시퀀스가 열의 것인지(`getIdentityOf`: 스키마 DDL의 시퀀스
   단계, 스키마 비교), 테이블 DDL의 `OWNED BY`(`getSequencesOwnedBy`). serial로 읽히는 열이 소유한 다른 시퀀스는 그 열이 만들지 않으므로 따로 쓰고
   `OWNED BY`로 묶는다. serial이 아닌 열은 Columns에도 psql `\d`처럼 정수 형식과 `nextval` 기본값으로 보인다.
+  - **서버 형식으로 가림.** 위 판단은 열 질의 안의 하위 질의(`pg_depend`, `pg_get_expr`, `regclass`의 글, 10부터 `pg_sequence`)로 한다. 이 질의는
+    PostgreSQL 계열의 모든 서버 형식이 같이 쓰므로, 어느 서버가 그중 하나라도 없거나 다르게 답하면 열 질의 전체가 실패해 그 서버는 열을 하나도
+    읽지 못한다. 그래서 카탈로그가 같다고 알려진 서버 형식에서만 쓴다(`supportsSerialSequenceCatalog`, 기본 거짓). 켠 형식은 PostgreSQL
+    (`postgresql`)과 그 하위 형식인 TimescaleDB(`timescale`, PostgreSQL 확장), Google Cloud SQL(`gcloudpg`)이다. PostgreSQL 17에서 확인했다.
+    EnterpriseDB, YugabyteDB, CockroachDB, Greenplum·Cloudberry·Greengage, KingbaseES, GaussDB, Yellowbrick, Redshift, CrateDB, Materialize,
+    RisingWave는 서버가 없어 확인하지 못했으므로 끄고, 전의 규칙을 그대로 쓴다: 열 질의는 전과 같고, 기본값 글이 `nextval(`로 시작하고
+    `<테이블>_<열>_seq`를 품으면 serial, 소유한 열이 serial 형식이면 열의 시퀀스(`getIdentityOf`). 그 형식들에는 위 "목적"의 serial 문제가 남는다.
+    확인한 서버 형식은 그 클래스에서 이 기능을 켜면 된다.
 - **집계 함수의 읽기 오류.** 다른 DDL 부분처럼 한 줄 주석(`-- Aggregate function 이름: SQL Error [번호] [SQLSTATE]: 글`)이고, 뒤 구분자는
   `SQLUtils.getStatementEnd`로 정해 주석 안에 `;`가 들어가지 않는다([table-ddl-read-errors.md](table-ddl-read-errors.md) "끝의 구분자"). 함수 본문에는
   이 규칙을 쓰지 않는다: 규칙이 `$$` 본문을 코드로 읽어 `$$ SELECT 1; -- 메모 $$`로 끝나는 본문을 끝난 문으로 보기 때문이다. KingbaseES 집계 함수도
@@ -285,4 +294,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
   기본값일 때만 `NO …`로 씀(identity 열의 옵션도)(결함 561)
 - 2026-12-20 열이 소유하되 만들지 않는 시퀀스의 `ALTER SEQUENCE … OWNED BY`를 그 테이블 DDL에 씀(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL)(결함 563)
 - 2026-12-20 열을 serial로 읽는 것은 serial로 다시 만들면 같은 열과 시퀀스가 될 때뿐: NOT NULL, 소유, 기본값 그대로, 이름, serial의 옵션.
-  그 밖에는 시퀀스·기본값·`OWNED BY`로 씀. serial 열이 소유한 다른 시퀀스도 따로 씀(결함 567)
+  그 밖에는 시퀀스·기본값·`OWNED BY`로 씀. serial 열이 소유한 다른 시퀀스도 따로 씀. 카탈로그로 판단하는 것은 PostgreSQL 서버 형식(TimescaleDB,
+  Google Cloud SQL 포함)만(`supportsSerialSequenceCatalog`), 다른 서버 형식은 열 질의와 판단이 전과 같음(결함 567)

@@ -24,6 +24,10 @@ import com.seizia.chromite.ext.postgresql.model.PostgreSetting;
 
 /**
  * PostgreServerPostgreSQL
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: {@link #supportsSerialSequenceCatalog} 켬. PostgreSQL 카탈로그에서 확인했다(TimescaleDB, Google Cloud SQL도 이
+ *   형식이다)(결함 567, docs/chromite/postgresql-schema-ddl.md)
  */
 public class PostgreServerPostgreSQL extends PostgreServerExtensionBase {
     public static final String TYPE_ID = "postgresql";
@@ -34,6 +38,11 @@ public class PostgreServerPostgreSQL extends PostgreServerExtensionBase {
 
     @Override
     public boolean supportsEntityMetadataInResults() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsSerialSequenceCatalog() {
         return true;
     }
 
