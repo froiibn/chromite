@@ -120,7 +120,9 @@ import java.util.regex.Pattern;
  *     {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW})을 주면 그 글로 바꾼다. 뷰를 지우면 대상이 그 뷰에 둔 권한·트리거·주석·규칙을
  *     잃고, 그 뷰를 읽는 뷰가 있으면 DROP이 실패하기 때문이다. 그 글을 쓰지 못하는 뷰(열을 그대로 두어야 하는 방언
  *     ({@code SQLDialect.isViewReplaceKeepingColumns})에서 열이 바뀜, 스크립트가 그 뷰가 읽는 테이블의 열·기본 키를 지우거나 바꾸거나
- *     테이블을 지움)는 전처럼 지우고 다시 만들고, 그 앞에 잃는 것을 알리는 주석을 쓴다. 그 글이 없는 드라이버의 뷰는 전처럼 지우고 다시 만든다.
+ *     테이블을 지움)는 전처럼 지우고 다시 만들고, 그 앞에 잃는 것을 알리는 주석을 쓴다. 뷰 아래의 테이블을 바꿀 수 있는 방언
+ *     ({@code SQLDialect.isTableChangeUnderViewAllowed}, Oracle: 뷰는 INVALID가 되고 바꾸는 글이 다시 VALID로 만든다)에서는 테이블 때문에
+ *     지우지 않는다. 바꾸는 글은 테이블 변경 뒤에 온다. 그 글이 없는 드라이버의 뷰는 전처럼 지우고 다시 만든다.
  *     DDL이 뒤에 인덱스를 쓰는 뷰({@link DBPScriptObject#OPTION_SKIP_INDEXES}를 받는 뷰: SQL Server 인덱스된 뷰)는 그 DDL 원본으로
  *     만든다. 뷰를 지우면 인덱스도 지워지므로 원본의 인덱스를 뷰 뒤에 다시 쓴다. DB마다의 코드 없이 드라이버가 알린다.
  *     다른 종류 DB로는 옮길 수 없다는 주석을 남긴다.</li>
@@ -170,6 +172,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 바뀐 뷰를 드라이버의 그 자리에서 바꾸는 글로 바꿈(SQL Server {@code ALTER VIEW}, PostgreSQL {@code CREATE OR REPLACE VIEW}).
  *   전에는 늘 지우고 다시 만들어 SQL Server 뷰의 {@code INSTEAD OF} 트리거와 권한, PostgreSQL 뷰의 권한·주석·규칙을 알리지 않고 잃었고,
  *   PostgreSQL에서는 그 뷰를 읽는 뷰가 있으면 DROP이 실패했다 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-20 뷰 아래의 테이블을 바꿀 수 있는 방언({@code SQLDialect.isTableChangeUnderViewAllowed}, Oracle)에서는 스크립트가 읽는 테이블을
+ *   바꾸는 뷰도 그 자리에서 바꿈. 전에는 Oracle에서도 지우고 다시 만들어 대상에만 있던 권한을 알리지 않고 잃었다
+ *   (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public final class SchemaScriptGenerator {
 
@@ -273,7 +278,8 @@ public final class SchemaScriptGenerator {
      * The target tables of the selected items that the script drops, or whose columns (a dropped column, a column whose type
      * or nullability changes) or primary key it drops or changes. A view that reads such a table blocks the change while it
      * is there: PostgreSQL views ("cannot alter type of a column used by a view or rule", a view that groups by the key
-     * depends on it), SQL Server views {@code WITH SCHEMABINDING} (5074).
+     * depends on it), SQL Server views {@code WITH SCHEMABINDING} (5074). Not where the dialect allows the change under a
+     * view ({@code SQLDialect.isTableChangeUnderViewAllowed}, Oracle).
      */
     @NotNull
     private static Set<DBSObject> getTablesChanged(@NotNull SchemaCompareResult result) {
@@ -1278,7 +1284,9 @@ public final class SchemaScriptGenerator {
      * fails while another view reads it. A view whose driver writes no such statement is dropped and made again, as before.
      * A view that can't stay in place is too, after a comment that says why and what is lost: its columns change where the
      * dialect replaces a view only with the same columns ({@code SQLDialect.isViewReplaceKeepingColumns}), or the script
-     * drops or changes a table it reads ({@link #tablesChanged}).
+     * drops or changes a table it reads ({@link #tablesChanged}) where the view would block that change
+     * ({@code SQLDialect.isTableChangeUnderViewAllowed} off; Oracle keeps the view and the statement, which follows the
+     * table changes, makes it valid again).
      * A view whose definition writes objects attached to it ({@link DBPScriptObject#OPTION_DDL_ONLY_ATTACHED_OBJECTS}:
      * PostgreSQL triggers) keeps them when they are the source's; otherwise the target's are dropped and the source's follow.
      */
@@ -1292,7 +1300,8 @@ public final class SchemaScriptGenerator {
         if (statement == null) {
             return false;
         }
-        String changedTable = getChangedTableRead(target);
+        // A view the server keeps over the table change is replaced after it (Oracle): dropping it would lose the target's grants
+        String changedTable = targetDataSource.getSQLDialect().isTableChangeUnderViewAllowed() ? null : getChangedTableRead(target);
         if (changedTable != null) {
             dropCode.add(comment(NLS.bind(SchemaCompareMessages.script_view_recreated_table, getFullName(target), changedTable)));
             return false;

@@ -36,7 +36,9 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
 | `ext.oracle` | `OracleView` | `OPTION_OBJECT_ALTER`면 DDL 글 그대로(`CREATE OR REPLACE VIEW`와 뷰의 트리거·권한·주석). `CREATE OR REPLACE`로 시작하지 않는 글은 빈 글(아래 "뷰 바꾸기") |
 | | `OracleSchema.TableTriggerCache` | 스키마 전체를 읽을 때 뷰의 트리거도 읽어, 뷰의 DDL에 그 `INSTEAD OF` 트리거가 빠지지 않는다(아래 "뷰 바꾸기") |
+| | `OracleSQLDialect` | `isTableChangeUnderViewAllowed()` 참: 스크립트가 읽는 테이블을 바꾸는 뷰도 지우지 않고 그 자리에서 바꾼다(아래 "뷰 바꾸기") |
 | `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
+| | `SQLDialect.isTableChangeUnderViewAllowed()` | 뷰를 둔 채 그 뷰가 읽는 테이블을 바꿀 수 있는지(기본 거짓) |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
@@ -686,6 +688,9 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
   지우거나 형식·NULL 허용을 바꾸는 테이블, 기본 키를 바꾸는 테이블의 이름이 대상 뷰의 정의에 낱말로 나오면(대소문자 무시) 그 뷰는 전처럼 먼저 지우고 테이블
   다음에 만든다. `DROP` 앞 주석이 그 테이블을 적는다. 글로 찾으므로 그 테이블을 읽지 않는 뷰도(이름이 주석·문자열에 있거나 다른 스키마의 같은 이름) 지우고
   다시 만들 수 있고, `SCHEMABINDING` 없는 SQL Server 뷰도 그렇게 한다.
+  Oracle은 예외다(`SQLDialect.isTableChangeUnderViewAllowed()`, `OracleSQLDialect`만 참): 뷰가 있어도 그 테이블을 지우거나 열을 지우거나 형식을 바꿀 수 있고,
+  뷰는 INVALID가 되며 테이블 변경 뒤에 오는 `CREATE OR REPLACE VIEW`가 다시 VALID로 만든다(23.26에서 확인). 그래서 Oracle 뷰는 테이블 때문에 지우지 않고
+  주석도 쓰지 않으며, 대상에만 있던 권한이 남는다. `OracleSQLDialect`를 물려받는 YashanDB 방언도 참이다(YashanDB 서버에서는 확인하지 않음).
 - **다른 DB.** MySQL·MariaDB 뷰의 정의는 이미 `CREATE OR REPLACE`이고 `DROP VIEW`가 권한을 지우지 않으며 뷰에 트리거·주석이 없다. 스크립트 글은 전과 바이트 단위로
   같다. jTDS·일반 드라이버의 SQL Server 뷰(`SQLServerGenericView`)는 이 옵션을 알리지 않아 지우고 다시 만든다(아래 "알려진 한계").
 - 확인(SQL Server 2022, PostgreSQL 17, MariaDB 11.8, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행,
@@ -719,6 +724,17 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 
   연결을 끊고 다시 연결한 뒤의 스크립트 글도 바이트 단위로 같다. 다른 DB의 스크립트 글은 바뀌지 않는다(`cmp.simple`과 다른 드라이버의 코드를 바꾸지 않음).
 
+  Oracle의 테이블을 바꾸는 뷰(23.26, 결함 604, 같은 방법): `CHR_604A` → `CHR_604B`. 대상 `T`는 열 `B`의 형식이 바뀌고 열 `C`가 지워진다. `V`는 `T`를 읽고
+  정의가 바뀌며 양쪽에 같은 `GRANT SELECT`(`CHR_604G`), 뷰·열 주석, `INSTEAD OF` 트리거 `TR_V`, `V`를 읽는 뷰 `V_DEP`가 있고, 대상에만 `GRANT SELECT`(`CHR_604H`)가
+  있다. 대상 `V2`는 대상에만 있는 테이블 `T_OLD`(스크립트가 지움)를 읽고 대상에만 `GRANT SELECT`(`CHR_604H`)가 있다.
+
+| 항목 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Oracle 스크립트 | `V`·`V2` 앞에 테이블 주석과 `DROP VIEW`, 테이블 변경, 원본 정의 | `DROP VIEW`·주석 없음. 테이블 변경(`DROP COLUMN`, `DROP TABLE`, `MODIFY`) 다음 `V`(`CREATE OR REPLACE` + `TR_V` + 권한 + 주석)·`V2` |
+| Oracle 실행 뒤(`CHR_604B`) | 실패 0. 권한 1(`V`의 `CHR_604G`), `CHR_604H` 권한 둘 없음 | 실패 0. 권한 3(`CHR_604H` 둘 남음), 주석 2, `TR_V` 있음, `V`·`V2`·`V_DEP` VALID |
+| 다시 비교 | — | 테이블 같음, `V`·`V2`는 대상에만 있는 권한 때문에 다름(아래 "알려진 한계") |
+| SQL Server(`chr_604a` → `chr_604b`)·PostgreSQL(`chr_604`의 `s1` → `s2`) 스크립트 | 결함 601의 같은 객체 | 비교 글과 Generate Script 창 글 모두 바이트 단위로 같음 |
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -740,8 +756,7 @@ CREATE OR REPLACE VIEW s2.v_base AS SELECT id, a, b FROM s2.t; -- PostgreSQL
 - 뷰의 인덱스(SQL Server 인덱스된 뷰)는 비교하지 않는다. 바꾸거나 새로 만드는 뷰에는 원본의 인덱스를 쓰지만, 인덱스만 다른 뷰는 같다고 나온다(위 "인덱스된 뷰").
 - 지우고 다시 만드는 뷰(위 "뷰 바꾸기": 열이 맞지 않는 PostgreSQL 뷰, 스크립트가 바꾸는 테이블을 읽는 뷰, 그 글을 주지 않는 드라이버의 뷰)는 대상의 권한·트리거·
   설명·주석·규칙을 잃고 다시 만들지 않는다. 일반 드라이버의 SQL Server 뷰도 아직 지우고 다시 만든다(주석 없음). Oracle은 정의에 원본의 트리거·권한·주석이
-  들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰도 지우고 다시 만드는데, Oracle은 뷰가 있어도 그
-  테이블의 열 형식을 바꾸거나 열을 지울 수 있어(뷰는 INVALID가 되고 `CREATE OR REPLACE`가 다시 VALID로 만든다, 23.26에서 확인) 이 경우는 필요 없다.
+  들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
 - Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
   비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
 - 비교하지 않는 것: CHECK 제약 조건, 열 주석·정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
@@ -881,3 +896,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `isViewReplaceKeepingColumns()`는 Oracle에서 기본(거짓) 그대로(Oracle은 열이 바뀌어도 바꾼다). Oracle 23.26에서 고치기 전과 고친 빌드로 확인했다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 Oracle 비교의 뷰 비교와 스크립트, Oracle 뷰의 DDL 탭·SQL 생성(이제 뷰의 트리거가 늘 들어감),
   Oracle 뷰의 트리거 목록, 스키마의 Table triggers 폴더
+- 2026-12-20 결함 604(`chromite/defect-604-oracle-view-replace-followups`, 위 "뷰 바꾸기"): 방언 훅 `SQLDialect.isTableChangeUnderViewAllowed()`(기본 거짓,
+  `OracleSQLDialect` 참). Oracle에서는 스크립트가 읽는 테이블을 지우거나 바꾸는 뷰도 지우지 않고 테이블 변경 뒤에 그 자리에서 바꿈. 전에는 지우고 다시 만들어
+  대상에만 있던 권한을 알리지 않고 잃었다. SQL Server·PostgreSQL 스크립트 글은 바이트 단위로 같다. Oracle 23.26에서 고치기 전과 고친 빌드로 확인했다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 Oracle·YashanDB 비교 스크립트의 뷰 바꾸기
