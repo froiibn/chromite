@@ -584,7 +584,7 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 닫힘·열림을 듣지 않았다. 결함 585가 개체 세부 정보 문서에 넣은 "노드의 자리로 다시 찾기"가 디자이너에는 없었다.
 
 **고친 것(`DocumentNodeBinding`, `TableDesignerPanel`, `TableDesignSession`):**
-- 디자이너가 테이블 노드의 자리(연결 ID와 연결 노드 아래의 노드 ID 경로)를 들고 있다(`DocumentNodeBinding`, 개체 세부 정보와 같은 규칙). 연결이 닫히면
+- 디자이너가 테이블 노드의 자리(연결 ID와 연결 노드 아래의 노드 ID 경로)를 들고 있다(`DocumentNodeBinding`, 개체 세부 정보·ER 다이어그램과 같은 코드). 연결이 닫히면
   알림을 받고, 연결이 열리면 작업 스레드에서 그 자리를 따라 새 노드를 찾는다. 연결이 닫혀 있으면 찾지 않는다(연결 노드의 자식을 읽으면 연결하므로).
 - 세션의 객체가 연결의 지금 데이터 소스의 것인지(`TableDesignSession.isCurrent`)를 편집 조건에 더했다: 아니면 칸·이름 칸 편집, 추가, 삭제, PK 확인란,
   키 종류가 모두 꺼진다. 스크립트 생성과 되돌리기도 꺼진다(옛 객체를 읽으면 연결이 다시 열린다). 저장 단추는 변경이 있으면 그대로 켜 두고, 누르면 문장
@@ -598,8 +598,8 @@ Generic 메타 모델은 CHECK, COLLATE, 생성 식, ON CONFLICT, DEFERRABLE, WI
 - 저장 전 검사(`checkSaveTarget`)는 새 테이블을 포함한 모든 테이블에서 먼저 연결의 데이터 소스를 보고, 다르면 위 문구로 거절한다. 그 뒤 저장된 테이블만
   584의 이름 검사를 한다.
 - 디자이너를 닫으면 자리 기억의 리스너도 뗀다.
-- 개체 세부 정보(`ObjectDetailsPanel`)의 같은 코드는 고치지 않았다(같은 때 모델 쪽 작업이 그 잠금을 다룸). `DocumentNodeBinding`은 그 코드를 따라 쓴
-  것이라 두 곳이 같은 규칙을 따로 가진다. 고칠 때 함께 고친다.
+- 개체 세부 정보(`ObjectDetailsPanel`, 결함 585)에 있던 같은 규칙을 `DocumentNodeBinding`으로 옮겨, 세 문서가 한 코드를 쓴다
+  ([swing-explorer-productivity.md](swing-explorer-productivity.md) "연결을 다시 열면 문서가 새 노드를 따른다").
 
 **확인(이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, PostgreSQL 17·SQL Server 2022, scratch 객체 `chr_592`(끝에 지움)):**
 

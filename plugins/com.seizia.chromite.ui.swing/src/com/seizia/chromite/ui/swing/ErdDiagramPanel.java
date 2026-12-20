@@ -83,7 +83,7 @@ import java.util.function.Consumer;
  *     SSMS처럼 탐색기로 보낸다), 오른쪽 클릭 메뉴는 Object Explorer와 같은 Design·Select Top 1000 Rows다.</li>
  *     <li>PNG는 화면 배율과 관계없이 선명하도록 두 배로 그린다(아주 큰 다이어그램은 한 배). 색은 지금 테마를 따른다.</li>
  *     <li>연결을 닫으면 모델은 그 아래 노드와 객체를 버리고, 다시 연결하면 새로 만든다. 다이어그램은 루트(스키마·테이블) 노드의 자리를 들고 있다가
- *     ({@link DocumentNodeBinding}, 개체 세부 정보 문서와 같은 규칙) 연결이 닫히면 다이어그램 대신 "연결되어 있지 않음"을 보이고 모든 단추를 끈다:
+ *     ({@link DocumentNodeBinding}, 개체 세부 정보 문서와 같은 코드) 연결이 닫히면 다이어그램 대신 "연결되어 있지 않음"을 보이고 모든 단추를 끈다:
  *     상자 메뉴(개체 탐색기에서 표시, 디자인, 상위 행 선택)와 새로 고침이 닫힌 연결의 객체를 쓰면 연결을 다시 열거나 옛 객체를 연다. 연결이 열리면
  *     그 자리의 새 루트로 다시 읽고(보인 상자의 위치와 저장하지 않은 배치는 둔다), 루트가 없으면(닫힌 사이에 지움) 그렇다고 보인다.</li>
  * </ul>
@@ -166,10 +166,12 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         @Override
         public void unbound() {
             bound = false;
-            // Closed, or the root's node was removed while connected (it is looked for again)
-            DBPDataSourceContainer container = root.getDataSource().getContainer();
-            showUnbound(container.isConnected() ? ErdMessages.erd_loading
-                : NLS.bind(ObjectExplorerMessages.oe_details_not_connected, container.getName()));
+            showUnbound(NLS.bind(ObjectExplorerMessages.oe_details_not_connected, binding.getConnectionName()));
+        }
+
+        @Override
+        public void finding() {
+            showUnbound(ErdMessages.erd_loading);
         }
 
         @Override
@@ -188,7 +190,7 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         @Override
         public void notFound(@Nullable Throwable error) {
             bound = false;
-            showUnbound(error == null ? NLS.bind(ObjectExplorerMessages.oe_details_gone, title, root.getDataSource().getContainer().getName())
+            showUnbound(error == null ? NLS.bind(ObjectExplorerMessages.oe_details_gone, title, binding.getConnectionName())
                 : NLS.bind(ObjectExplorerMessages.oe_details_error, title, ErrorText.describe(error)));
         }
     };
