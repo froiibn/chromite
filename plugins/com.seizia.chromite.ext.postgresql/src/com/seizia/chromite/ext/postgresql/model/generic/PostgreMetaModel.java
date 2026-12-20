@@ -48,6 +48,9 @@ import org.osgi.framework.Version;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +66,9 @@ import java.util.regex.Pattern;
  * The server tells routines of one name apart by their input argument types, so this model reports overloaded names
  * ({@link #supportsOverloadedProcedureNames}): the generic routine manager then writes a routine's input argument types
  * where it names one routine (DROP). They are read by the OID too ({@link #getProcedureSignature}): the parameters the
- * model read are those of whatever routine has the name and arguments now.
+ * model read are those of whatever routine has the name and arguments now. Schema Compare pairs routines by their names and
+ * input argument types, which are read for a whole schema in one query by the OIDs ({@link #getProcedureArgumentTypes}): the
+ * parameters are read with one driver call per routine name.
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: a routine's definition is read by its OID; it was read by its schema and name, so a routine whose
@@ -73,6 +78,9 @@ import java.util.regex.Pattern;
  *   wrote its bare name, which the server refused while the name was overloaded and which dropped another routine of the
  *   name when only that one was left (defect 628,
  *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기").
+ * - 2026-12-21 Chromite: reads the input argument types of a schema's routines in one query; Schema Compare paired the
+ *   routines of an overloaded name by the name alone (defect 634,
+ *   docs/chromite/model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기").
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -167,6 +175,54 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
         } catch (SQLException e) {
             throw new DBDatabaseException(e, procedure.getDataSource());
         }
+    }
+
+    /**
+     * The input argument types of the schema's routines as the server identifies them ({@code oidvectortypes} of
+     * {@code proargtypes}, which holds the input arguments of functions and procedures alike), in one query by their OIDs. A
+     * routine without an OID in its specific name or no longer in the schema uses the parameters.
+     */
+    @NotNull
+    @Override
+    public Map<GenericProcedure, String> getProcedureArgumentTypes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericStructContainer container,
+        @NotNull Collection<? extends GenericProcedure> procedures
+    ) throws DBException {
+        Map<Long, GenericProcedure> byOid = new HashMap<>();
+        List<GenericProcedure> others = new ArrayList<>();
+        for (GenericProcedure procedure : procedures) {
+            long oid = getRoutineOid(procedure);
+            if (oid == 0) {
+                others.add(procedure);
+            } else {
+                byOid.put(oid, procedure);
+            }
+        }
+        Map<GenericProcedure, String> result = new IdentityHashMap<>();
+        if (!byOid.isEmpty()) {
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Read routine argument types");
+                 JDBCPreparedStatement dbStat = session.prepareStatement(
+                     "SELECT p.oid, pg_catalog.oidvectortypes(p.proargtypes) FROM pg_catalog.pg_proc p, pg_catalog.pg_namespace ns\n" +
+                     "WHERE ns.oid=p.pronamespace AND ns.nspname=?")) {
+                dbStat.setString(1, container.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        GenericProcedure procedure = byOid.remove(dbResult.getLong(1));
+                        if (procedure != null) {
+                            result.put(procedure, CommonUtils.notEmpty(dbResult.getString(2)));
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBDatabaseException(e, container.getDataSource());
+            }
+        }
+        others.addAll(byOid.values());
+        if (!others.isEmpty()) {
+            result.putAll(super.getProcedureArgumentTypes(monitor, container, others));
+        }
+        return result;
     }
 
     @Override

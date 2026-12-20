@@ -43,6 +43,7 @@ import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyDeferability;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
 import com.seizia.chromite.model.struct.rdb.DBSIndexType;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureParameterKind;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.CommonUtils;
 
@@ -65,6 +66,8 @@ import java.util.*;
  *   보였다 (결함 624, docs/chromite/model-fixes.md "일반 모델의 겹쳐 쓴 함수")
  * - 2026-12-21 Chromite: DROP이 쓰는 루틴 서명을 메타 모델이 정함({@link #getProcedureSignature}). 기본은 전처럼 읽은 매개변수로 쓰고,
  *   PostgreSQL은 서버에서 OID로 읽는다 (결함 628, docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴의 입력 인수 형식을 컨테이너 단위로 알려 줌({@link #getProcedureArgumentTypes}). Schema Compare가 같은 이름의
+ *   루틴을 이름만으로 짝지어 다른 오버로드와 비교했다 (결함 634, docs/chromite/model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기")
  */
 public class GenericMetaModel {
 
@@ -574,6 +577,34 @@ public class GenericMetaModel {
     @NotNull
     public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
         return procedure.getProcedureSignature(monitor, showProcedureParamNames());
+    }
+
+    /**
+     * The input argument types of routines of one container ({@code type, type}): where {@link #supportsOverloadedProcedureNames},
+     * the part of a routine's identity that tells it from the other routines of its name. Schema Compare pairs routines by
+     * their names and these types. By default the type names of the IN and INOUT parameters the model reads, one read per
+     * routine name; a model that can read them for the whole container at once does so.
+     *
+     * @param procedures routines of the container
+     */
+    @NotNull
+    public Map<GenericProcedure, String> getProcedureArgumentTypes(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericStructContainer container,
+        @NotNull Collection<? extends GenericProcedure> procedures
+    ) throws DBException {
+        Map<GenericProcedure, String> result = new IdentityHashMap<>();
+        for (GenericProcedure procedure : procedures) {
+            StringJoiner types = new StringJoiner(", ");
+            for (GenericProcedureParameter parameter : CommonUtils.safeCollection(procedure.getParameters(monitor))) {
+                DBSProcedureParameterKind kind = parameter.getParameterKind();
+                if (kind == DBSProcedureParameterKind.IN || kind == DBSProcedureParameterKind.INOUT) {
+                    types.add(parameter.getTypeName());
+                }
+            }
+            result.put(procedure, types.toString());
+        }
+        return result;
     }
 
     //////////////////////////////////////////////////////
