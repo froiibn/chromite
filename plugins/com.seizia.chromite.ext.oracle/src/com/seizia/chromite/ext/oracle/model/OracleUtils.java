@@ -82,7 +82,8 @@ import java.util.regex.Pattern;
  *
  * 테이블 DDL의 의존 부분(인덱스·제약·외래 키·트리거·권한·열 설명)과 사용자 DDL의 권한은 읽지 못하면 그 자리에 한 줄 주석
  * ({@link #makeReadErrorComment})을 쓰고 나머지를 이어 쓴다(공통 테이블 DDL의 규칙). {@code ORA-31608}은 {@code DBMS_METADATA}가 그 종류의
- * 의존 개체·권한이 없다고 하는 답이라 빈 글이다.
+ * 의존 개체·권한이 없다고 하는 답이라 빈 글이다. 트리거는 표 주인 스키마의 것({@code GET_DEPENDENT_DDL}) 다음에 다른 스키마가 그 표에 만든
+ * 것을 트리거마다 {@code GET_DDL}로 쓴다: {@code GET_DEPENDENT_DDL}은 표 주인 스키마의 트리거만 준다.
  *
  * 변경 이력:
  * - 2026-11-08 {@link #quotePassword} 추가: 암호 바꾸기·새 스키마의 암호 따옴표 처리 (docs/chromite/password-handling.md)
@@ -108,6 +109,8 @@ import java.util.regex.Pattern;
  *   ({@code invokeDBMSMetadataGetDependentDDL}, 인덱스, 열 설명)가 오류를 디버그 로그에만 남기고 빈 글을 돌려주던 것을 한 줄 주석으로,
  *   {@link #invokeDBMSMetadataGetGrantedDDL}은 오류를 올림({@code ORA-31608}은 전처럼 빈 글) (결함 544,
  *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
+ * - 2026-12-20 {@link #getDDL}: 다른 스키마가 표에 만든 트리거를 표 주인의 트리거 다음에 씀(읽지 못하면 {@code -- Triggers:} 주석). 그
+ *   트리거는 표의 DDL에 없었다 (결함 549, docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  */
 public class OracleUtils {
 
@@ -221,6 +224,7 @@ public class OracleUtils {
 
             if (!CommonUtils.isEmpty(object.getTriggers(monitor))) {
                 ddl += invokeDBMSMetadataGetDependentDDL(session, schema, object, DBMSMetaDependentObjectType.TRIGGER);
+                ddl += invokeDBMSMetadataGetOtherSchemaTriggerDDL(session, schema, object);
             }
 
             if (monitor.isCanceled()) return ddl;
@@ -354,6 +358,36 @@ public class OracleUtils {
             return "\n\n" + makeDependentReadError(object, dependentObjectType.part, e);
         }
         return ddl;
+    }
+
+    /**
+     * The triggers other schemas created on the table ({@code CREATE TRIGGER other.trg ON owner.table}), after the table
+     * owner's ones. {@code GET_DEPENDENT_DDL('TRIGGER')} writes only the triggers of the table owner's schema (ORA-31608 when
+     * there are none of those, for a DBA too), so these were missing from the table's DDL. Each one's {@code GET_DDL} names
+     * its own schema (as the rest of the DDL: {@code EMIT_SCHEMA} follows the fully qualified names option). One trigger
+     * this account may not read (ORA-31603) ends the query, as for the indexes: the part becomes the one-line comment.
+     */
+    private static String invokeDBMSMetadataGetOtherSchemaTriggerDDL(JDBCSession session, OracleSchema schema, OracleTableBase object) {
+        try (JDBCPreparedStatement dbStat = session.prepareStatement(
+            "SELECT DBMS_METADATA.GET_DDL('TRIGGER', t.TRIGGER_NAME, t.OWNER) TXT\n" +
+            "FROM " + getAdminAllViewPrefix(session.getProgressMonitor(), object.getDataSource(), "TRIGGERS") + " t\n" +
+            "WHERE t.TABLE_OWNER = ? AND t.TABLE_NAME = ? AND t.OWNER <> t.TABLE_OWNER\n" +
+            "ORDER BY t.OWNER, t.TRIGGER_NAME")) {
+            dbStat.setString(1, schema.getName());
+            dbStat.setString(2, object.getName());
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                StringBuilder ddl = new StringBuilder();
+                while (dbResult.next()) {
+                    String triggerDDL = dbResult.getString(1);
+                    if (triggerDDL != null) {
+                        ddl.append("\n\n").append(triggerDDL.trim());
+                    }
+                }
+                return ddl.toString();
+            }
+        } catch (SQLException e) {
+            return "\n\n" + makeDependentReadError(object, DBMSMetaDependentObjectType.TRIGGER.part, e);
+        }
     }
 
     /**

@@ -56,7 +56,9 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
 | `ext.oracle` | `OracleUtils.getSource`·`checkSourceObjectExists` | 원본 보기에 줄이 없으면 카탈로그(`ALL_OBJECTS`)로 가른다. 개체(패키지·형식은 명세)가 없으면 "… not found" 오류, 있으면 전처럼 null(본문 없는 패키지·형식)이다(아래 "Oracle 원본과 의존 DDL") |
 | `ext.oracle` | `OracleUtils.getDDL`의 의존 DDL 읽기, `OracleUtils.makeReadErrorComment`, `OracleUser.addGrantedDDL`, `OracleView.loadAdditionalInfo` | 테이블의 인덱스·제약·외래 키·트리거·권한·열 설명과 사용자의 권한을 읽지 못하면 한 줄 주석(`ORA-31608`은 "없음"이라 빈 글), 사용자 DDL의 `CREATE USER`가 없으면 오류, 뷰의 `ALL_VIEWS` 대체 글과 추가 정보(형식·OID·상위 뷰)는 행이 없으면 비움(아래 "Oracle 원본과 의존 DDL"). 할당량 블록 끝의 `/` 줄은 뺌(아래 "Oracle 사용자 DDL의 끝") |
+| `ext.oracle` | `OracleUtils.invokeDBMSMetadataGetOtherSchemaTriggerDDL` | 다른 스키마가 표에 만든 트리거를 표 주인의 트리거 다음에 트리거마다 `GET_DDL`로 쓴다. 읽지 못하면 `-- Triggers:` 한 줄 주석(아래 "Oracle 원본과 의존 DDL") |
 | `ext.oracle` | `OracleProcedureStandalone`, `OracleTrigger`, `OracleDataType`, `OraclePackage`, `OracleProcedurePackaged`의 `getObjectDefinitionText` | 새로 읽기 옵션이면 원본 보기에서 읽은 정의(패키지·형식은 본문도, 패키지 안 루틴은 패키지 본문도)를 버리고 다시 읽는다. 편집기가 넣은 글은 둔다(아래 "새로 읽기") |
+| `ext.oracle` | `OracleView`, `OracleMaterializedView`의 `getObjectDefinitionText` | 새로 읽기 옵션이면 `DBMS_METADATA`로 읽은 글을 버리고 다시 읽는다. 새 개체의 틀과 편집기가 넣은 글은 둔다(아래 "새로 읽기") |
 | `ext.oracle` | `OracleDataType.getExtendedDefinitionText`, `OracleDataTypeManager.createOrReplaceProcedureQuery` | 형식 본문을 `CREATE OR REPLACE TYPE BODY 스키마.이름`으로 읽고, 관리자는 이미 `CREATE`로 시작하는 본문에 또 붙이지 않는다(아래 "Oracle 형식 본문") |
 
 ## 설계 결정
@@ -158,6 +160,16 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
       편집기가 넣은 글은 둠)을 버리고 지금 본문에서 다시 자른다.
     - 새로 읽기마다 원본 보기를 한 번 더 읽는다(DDL 탭을 열 때마다, Generate SQL, Modify, 스키마 DDL의 루틴·트리거·형식).
     - 형식에는 Modify가 없다(`SourceScripts.appliesModify`는 루틴·뷰·트리거·패키지만). 형식 관리자의 저장 글은 편집기가 넣었거나 앞서 읽은 글이다.
+  - Oracle 뷰(`OracleView`)와 구체화된 뷰(`OracleMaterializedView`)도 `DBMS_METADATA`로 읽은 DDL 글을 개체에 두고 이 옵션을 따르지 않았다(결함
+    549). DDL 형식이 바뀔 때만 다시 읽었다. 그래서 다른 세션이 다시 만든 뷰의 DDL 탭·Generate SQL ▸ DDL이 노드를 새로 고칠 때까지 옛 질의와 옛 열
+    목록이었고(`DBMS_METADATA` 글은 열 목록을 함께 쓴다), 이 글을 쓰는 뷰의 Modify 글도 옛 글이라 실행하면 다시 만든 뷰를 되돌렸다. 이제
+    서버에서 읽은 글은 이 옵션이면 버리고 다시 읽는다(읽은 표시 `viewTextRead`·`queryRead`). 지운 뷰는 `DBMS_METADATA`의 오류(ORA-31603)다. 새
+    개체의 틀(`setViewText`, 관리자의 `setObjectDefinitionText`)과 편집기가 넣은 글은 버리지 않는다. 바뀌지 않은 뷰는 같은 형식으로 다시 읽으므로
+    글이 전과 같다.
+  - 뷰의 열 목록(Columns 탭)과 `ALL_VIEWS` 대체 글(`DBMS_METADATA`가 거절하는 계정)의 열 목록은 열 캐시에서 오므로 다시 읽지 않는다. 대체 글의
+    질의(`ALL_VIEWS.TEXT`)는 읽을 때마다 새로 읽어, 다른 세션이 열을 바꿔 다시 만든 뷰의 대체 글은 새로 고칠 때까지 새 질의에 옛 열 목록이다
+    (`(ID,NAME)` 다음에 세 열의 질의, 실행하면 ORA-01730). 오래된 열 캐시는 노드 새로 고침으로 푼다는 결정(결함 514·516: 다른 캐시를 읽을 때마다
+    비우면 이미 보이는 개체가 바뀜)을 따라 새로 읽기에서 열 캐시를 비우지 않았다. 아래 "남은 것".
   - 이벤트(`MySQLEvent`, 결함 543)는 서버의 글(`SHOW CREATE EVENT`)이 아니라 이벤트 목록 행(`information_schema.EVENTS`)의 값으로 글을 만든다.
     새로 읽기 옵션이면 목록과 같은 보기에서 그 이벤트의 행을 다시 읽어 값을 바꾼 뒤 글을 만든다(H2 별칭과 같은 방법). 행이 없으면(지운 이벤트)
     `Event … definition not found` 오류를 올리고 읽어 둔 값은 그대로 둔다. 글의 꼴은 전과 같다: 서버의 글로 바꾸면 바뀌지 않은 이벤트의 DDL도
@@ -262,6 +274,14 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     `System privileges`, `Role grants`, `Object privileges`, `Tablespace quotas`다. 이 문들은 `CREATE TABLE`·`CREATE USER` 뒤에 따로 서는
     문이라 주석을 둘 자리가 있고, 인덱스 하나만 실패해도 질의가 끝나 묶음 이름으로 쓴다. 이유는 서버 글의 첫 줄만 쓴다: Oracle 글은 뒤에
     `DBMS_METADATA`의 호출 줄(`ORA-06512`)과 도움말 주소가 이어진다(테이블 DDL을 대신 만들 때의 머리 주석과 같음).
+  - 다른 스키마가 표에 만든 트리거(`CREATE TRIGGER 다른스키마.트리거 ON 주인.표`, 결함 549)는 표의 DDL에 없었다.
+    `GET_DEPENDENT_DDL('TRIGGER', 표, 주인)`은 표 주인 스키마의 트리거만 주고 그런 트리거가 없으면 `ORA-31608`이다(DBA 계정에서도 같음). 표의
+    트리거 목록(`TABLE_OWNER`로 읽음)에는 보여, 표에 트리거가 있으면 표 주인의 트리거 다음에 `ALL_TRIGGERS`(연결 설정이 DBA 보기면
+    `DBA_TRIGGERS`)에서 `TABLE_OWNER`·`TABLE_NAME`이 같고 `OWNER`가 다른 트리거를 주인·이름 순으로 읽어 트리거마다 `GET_DDL('TRIGGER', 이름,
+    주인)`으로 쓴다. 인덱스와 같은 방법이다. 글은 트리거의 스키마를 붙인 `CREATE OR REPLACE EDITIONABLE TRIGGER "주인"."이름" …`과 `ALTER TRIGGER
+    … ENABLE|DISABLE;`이다(`EMIT_SCHEMA`는 나머지 DDL처럼 정규화된 이름 옵션을 따른다: 그 옵션을 끄면 스키마 없이 쓰여 실행한 스키마에 만들어진다).
+    이 계정이 그 트리거를 읽지 못하면(`SELECT_CATALOG_ROLE` 없는 표 주인, ORA-31603) 질의가 끝나므로 그 자리에 `-- Triggers: SQL Error [31603] …`
+    한 줄 주석을 쓴다. 다른 스키마의 트리거가 없는 표는 질의가 행을 주지 않아 DDL 글이 전과 같다(질의 하나가 더 간다).
   - `ORA-31608`(그 종류의 개체를 찾지 못함)은 빈 글로 둔다. `DBMS_METADATA`가 그 종류의 의존 개체·권한이 없을 때 주는 답이고, 권한은 표마다,
     외래 키는 제약이 있는 표마다 묻는다(권한 없는 표, 외래 키 없는 표가 보통이다). 이것을 주석으로 바꾸면 보통 표의 DDL이 바뀐다.
   - 사용자 권한의 주석은 `SQLUtils.addMultiStatementDDL`(줄마다 `;`를 붙임)을 지나지 않고 줄 하나로 붙인다(`OracleUser.addGrantedDDL`):
@@ -426,6 +446,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 - upstream의 Oracle 독립 루틴·트리거·형식·패키지와 패키지 안 루틴은 새로 읽기 옵션을 따르지 않았고, 형식 본문은 `TYPE BODY 이름`(원본 보기의
   글)으로, 사용자 DDL은 세션 상태에 따라 `/;`로 끝났으며, 뷰의 추가 정보는 행이 없어도 남았다. Chromite는 다시 읽고, 본문을 `CREATE OR REPLACE
   TYPE BODY 스키마.이름`으로 쓰고, 할당량 블록 끝의 `/` 줄을 빼고, 추가 정보를 비운다.
+- upstream의 Oracle 테이블 DDL은 다른 스키마가 그 표에 만든 트리거를 쓰지 않았고, 뷰·구체화된 뷰는 `DBMS_METADATA`로 읽은 글을 새로 고칠 때까지
+  썼다. Chromite는 그 트리거를 표 주인의 트리거 다음에 쓰고, 새로 읽기 옵션이면 뷰·구체화된 뷰의 글을 다시 읽는다.
 
 ## 남은 것
 
@@ -466,19 +488,23 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     않음, 고치지 않음). 같은 대화상자는 겹친 단위의 간격 값(`'1:30'`, 서버가 따옴표를 붙여 줌)에 따옴표를 또 붙여 쓴다(`literal`, 코드로 봄).
   - 이벤트의 Object Details(DDL 탭)가 열린 채 속성을 바꾸면 DDL 탭은 실행 전에 다시 읽은 글(바꾸기 전 값)을 그대로 보인다. 저장 뒤에는 탐색기
     알림이 없어 다시 읽지 않는다. 속성 창과 카탈로그는 바뀐 값이고, Refresh하면 DDL 탭도 맞다(Swing `ObjectDetailsPanel`, 결함 545에서 봄, 고치지 않음).
-- Oracle(결함 537·544·546에서 본 것, 고치지 않음):
-  - 다른 스키마가 표에 만든 트리거는 표의 DDL에 없다. `GET_DEPENDENT_DDL('TRIGGER', 표, 주인)`은 표 주인 스키마의 트리거만 주고 다른 스키마의
-    트리거만 있으면 `ORA-31608`이다(DBA 계정에서도 같음). 인덱스는 `ALL_INDEXES`로 따로 읽어 다른 스키마의 것도 쓴다.
+- Oracle(결함 537·544·546·549에서 본 것, 고치지 않음):
   - 원본 줄이 없는데 개체가 있는 경우(이 계정이 원본을 읽지 못함)는 전처럼 빈 정의다. 패키지의 Modify는 본문 자리에 `DROP PACKAGE BODY`를
     둔다(선택 동작). 본문이 정말 없는지 읽지 못하는지 가르려면 권한을 따로 읽어야 한다.
   - YashanDB의 형식·패키지·독립 루틴·표 트리거(`YashanDBDataType`, `YashanDBPackage`, `YashanDBProcedureStandalone`, `YashanDBTableTrigger`)는
     정의 읽기를 재정의해 결함 546의 새로 읽기를 따르지 않는다(Oracle에서 고치기 전과 같은 꼴). 형식 본문도 원본 보기의 글(`TYPE BODY …`)이다.
     YashanDB 시험 서버가 없어 고치지 않았다(`ext.yashandb`).
   - 스키마 DDL(`OracleSchema`)은 형식의 명세만 쓰고 형식 본문과 패키지를 쓰지 않는다(결함 546에서 코드로 봄).
-  - 뷰의 열 목록은 새로 고치기 전까지 앞서 읽은 열이다. `ALL_VIEWS` 대체 글은 열 목록으로 `CREATE OR REPLACE VIEW 이름 (열, …)`을 만들어, 다른
-    세션이 열을 바꿔 다시 만든 뷰의 글에 옛 열(예: 개체 뷰였을 때의 `SYS_NC_OID$`)이 남는다(결함 546에서 봄, 캐시가 오래된 것).
+  - 뷰의 열 목록(Columns 탭)은 노드를 새로 고치기 전까지 앞서 읽은 열이다. `ALL_VIEWS` 대체 글은 그 열 목록으로 `CREATE OR REPLACE VIEW 이름
+    (열, …)`을 만들어, 다른 세션이 열을 바꿔 다시 만든 뷰의 글은 새 질의에 옛 열(예: 개체 뷰였을 때의 `SYS_NC_OID$`)이 남는다(결함 546에서 봄,
+    결함 549에서 앱으로 확인: 실행하면 ORA-01730). 오래된 열 캐시라 결함 514·516의 결정대로 새로 고침에 맡겼다. 대체 글만 맞추려면 그 글의 열
+    이름을 `ALL_VIEWS`를 읽을 때 카탈로그(`ALL_TAB_COLS`)에서 함께 읽는 방법이 있다(열 캐시는 그대로, H2 2.x 뷰의 글과 같은 방법). 따로 정한다.
+  - YashanDB 뷰·구체화된 뷰(`YashanDBView`, `YashanDBMaterializedView`)는 정의 읽기를 재정의해 결함 549의 새로 읽기를 따르지 않는다(Oracle에서
+    고치기 전과 같은 꼴). YashanDB 시험 서버가 없어 고치지 않았다(`ext.yashandb`).
   - YashanDB 표(`YashanDBTable`)는 Oracle의 `getDDL`을 쓰므로 의존 부분 주석도 함께 바뀐다. YashanDB가 "의존 개체 없음"에 `ORA-31608`과 같은
-    번호를 주는지 확인하지 못했다(시험 서버 없음). 다른 번호면 보통 표의 DDL에도 주석이 생긴다.
+    번호를 주는지 확인하지 못했다(시험 서버 없음). 다른 번호면 보통 표의 DDL에도 주석이 생긴다. 트리거가 있는 표는 다른 스키마의 트리거 질의
+    (결함 549, `ALL_TRIGGERS`와 `DBMS_METADATA.GET_DDL`)도 간다. 트리거 목록이 같은 보기와 열을 읽으므로 그 질의가 실패하리라 보지 않지만
+    확인하지 못했다(실패하면 `-- Triggers:` 주석이 생긴다).
 - 다른 드라이버의 같은 꼴(결함 537에서 찾음, 고치지 않음). 메타 모델이 돌려준 글은 Generic 개체가 정의 필드에 두지만 새로 읽기에서 다시 읽는다
   (결함 540, 위 "Generic 모델의 정의"). 자리 글을 돌려주는 것은 드라이버마다 남았다. 결함 540은 이 PC와 시험 서버에서 확인할 수 있는 H2 뷰와 SQL
   Server 테이블 형식만 고쳤다. HSQLDB(2.x)와 DuckDB 드라이버는 이 PC에 없어(내려받지 않음) 고치지 않았다.
@@ -846,7 +872,7 @@ Modify와 사용자 `CHR_546`의 DDL 탭·Generate SQL ▸ DDL을 연 뒤 `_x` �
 - 정상 개체의 DDL 탭 글(`T`·`T2`·`V_NORM`·`P_NORM`·`F_NORM`·`TRG_NORM`·`TY_NB`·`PKG_NORM`·`PKG_NB`·`PKG_NORM.P1`, `CHR_546` 연결의 `V_B`·
   `V_BSUB`), 정상 루틴·트리거·패키지의 Modify 글, 연결을 다시 연 뒤의 `PKG_NORM`과 사용자 DDL은 고치기 전후 바이트까지 같다. 다른 것은 의도한
   두 곳뿐이다: 본문 있는 형식(`TY_NORM`·`TY_X`)의 본문 첫 줄, 테이블 DDL을 읽은 뒤의 사용자 DDL 끝(`/;` 줄이 빠짐).
-- 다른 스키마가 만든 `TRG_B`는 고친 뒤에도 `T2`의 DDL에 없다(보고만 함, 위 "남은 것").
+- 다른 스키마가 만든 `TRG_B`는 고친 뒤에도 `T2`의 DDL에 없다(결함 549에서 고침, 아래 "확인 (2026-12-20, 결함 549)").
 - 편집기가 넣은 글(저장하지 않은 원본 편집)이 새로 읽기에서 버려지지 않는 것은 앱에서 확인하지 않았다(코드로만 확인: 세터가 읽은 표시를 끔).
 
 ## 확인 (2026-12-20, 결함 545)
@@ -879,6 +905,34 @@ MySQL 8.4.13과 MariaDB 11.8.10의 시험용 DB에 표 `t`, 뷰 `v_casc`·`v_loc
   `NullPointerException: Name is null`, 고친 뒤 값 없음(null)이고, `CASCADED`·`NONE`은 같은 값이다.
 - 그 밖의 출력은 고치기 전과 바이트가 같다: 이벤트 `ev_norm`·`ev_at`·`ev_cpd`·`ev_open`과 바뀌기 전 `ev_stale`의 DDL 탭, 이벤트 여러 개의
   Generate SQL ▸ DDL.
+
+## 확인 (2026-12-20, 결함 549)
+
+Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `SELECT_CATALOG_ROLE` 없음)와 `CHR_549B`·`CHR_549C`(로그인 없음)를 두었다.
+`CHR_549`에 표 `T_N`(기본 키, 인덱스, 열 설명, 자기 트리거), `T_NT`(트리거 없음), `T_F`(`CHR_549B.TRG_F`만), `T_M`(자기 `TRG_M_OWN`,
+`CHR_549B.TRG_M_B`(사용 안 함), `CHR_549C.TRG_M_C`), 뷰 `V_C`, 구체화된 뷰 `MV_C`, `CHR_549B`에 뷰 `V_B`(`CHR_549`에 `SELECT` 권한)를 두었다.
+`SYS`로도 `GET_DEPENDENT_DDL('TRIGGER', 'T_F', 'CHR_549')`는 ORA-31608이고 `T_M`은 `TRG_M_OWN`만 주었다. 앱에 DBA 계정 연결과 `CHR_549` 연결을
+두고 표의 DDL 탭과 Generate SQL ▸ DDL, 뷰·구체화된 뷰의 DDL 탭·Generate SQL ▸ DDL·Columns 탭과 뷰의 Modify 글을 연 뒤, 두 번째 세션이 `V_C`·`V_B`를
+열을 바꿔 다시 만들고(`SELECT ID, A AS A2, 7 AS X …`, `SELECT 2 AS ID2, 'b' AS NAME2, 3 AS Z …`) `MV_C`를 지우고 그렇게 다시 만들었다. 새로 고치지
+않고 같은 것을 다시 연 뒤, 노드를 새로 고치고 다시 열었다.
+
+- 고치기 전: 표의 트리거 목록에는 `T_M`의 세 트리거, `T_F`의 `TRG_F`가 있는데 DDL 탭과 Generate SQL ▸ DDL(두 연결 모두)의 `T_F`에는 트리거가
+  없고 `T_M`에는 `TRG_M_OWN`만 있었다. DBA 연결의 `V_C`는 다시 만든 뒤에도 DDL 탭·Generate SQL ▸ DDL·Modify 글이 옛 글(`("ID", "A")`, `SELECT ID,
+  A`)이었고 `MV_C`도 옛 글이었다. 노드를 새로 고쳐야 새 글이었다. `CHR_549` 연결의 `V_B`(`ALL_VIEWS` 대체 글)는 새 질의에 옛 열 목록 `(ID,NAME)`
+  이었다. Columns 탭은 두 연결 모두 새로 고치기 전까지 옛 열이었다.
+- 고친 뒤: DBA 연결의 `T_F`는 `CREATE TABLE` 다음에 `CREATE OR REPLACE EDITIONABLE TRIGGER "CHR_549B"."TRG_F" …`와 `ALTER TRIGGER
+  "CHR_549B"."TRG_F" ENABLE;`, `T_M`은 `TRG_M_OWN` 다음에 `"CHR_549B"."TRG_M_B"`(`DISABLE`)와 `"CHR_549C"."TRG_M_C"`를 쓴다(DDL 탭과
+  Generate SQL ▸ DDL). `CHR_549` 연결은 그 자리에 `-- Triggers: SQL Error [31603] [99999]: ORA-31603: object "TRG_F" of type TRIGGER not found
+  in schema "CHR_549B"`(`T_M`은 `TRG_M_OWN` 다음에 같은 꼴의 한 줄)를 쓴다. DBA 연결의 `T_M` DDL 탭 글을 표 이름과 트리거 이름만 바꿔 DBA
+  연결로 실행하면 7문이 오류 없이 실행되고, 카탈로그에서 복사본의 트리거 셋이 원본과 같은 주인·상태·사건(`CHR_549` `ENABLED` `INSERT`,
+  `CHR_549B` `DISABLED` `DELETE`, `CHR_549C` `ENABLED` `UPDATE`)이다. DBA 연결의 `V_C`·`MV_C`는 새로 고치지 않아도 DDL 탭·Generate SQL ▸ DDL·`V_C`의
+  Modify 글이 새 글(`("ID", "A2", "X")`)이다. 목록을 읽은 뒤 지운 뷰 `V_D`는 DDL 탭이 ORA-31603 오류, Generate SQL ▸ DDL이 같은 글의 오류 창이다.
+  `V_B`의 대체 글과 Columns 탭은 고치기 전과 같다(새로 고치기 전까지 옛 열, 위 "남은 것").
+- 정상 개체의 글(DBA 연결의 `T_N`·`T_NT`, `CHR_549` 연결의 `T_N`, 처음 읽은 `V_C`·`MV_C`·`V_B`와 `V_C`의 Modify 글, 새로 고친 뒤의 `V_C`·`V_B`)은
+  고치기 전후 바이트까지 같다. 바뀐 `T_F`·`T_M`의 글은 고치기 전 글 뒤에 트리거(또는 주석)만 더해졌다. 연결을 끊고 다시 연 뒤의 `T_M`·`V_C` 글도
+  같다.
+- 정규화된 이름 옵션을 끈 Generate SQL(트리거가 스키마 없이 쓰임)과 편집기가 넣은 뷰 글이 새로 읽기에서 버려지지 않는 것은 앱에서 확인하지
+  않았다(코드로만 확인).
 
 ## 변경 이력
 
@@ -954,3 +1008,8 @@ MySQL 8.4.13과 MariaDB 11.8.10의 시험용 DB에 표 `t`, 뷰 `v_casc`·`v_loc
   `chromite/defect-545-mysql-event-edit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의
   이벤트 속성 변경(속성 창, Object Details)과 그 미리 보기 글, 이벤트의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 비교(같은 글 만들기를 함께 씀),
   이벤트 정의 글의 변경, 뷰의 Check Option 읽기
+- 2026-12-20 Oracle 테이블 DDL이 다른 스키마가 그 표에 만든 트리거를 표 주인의 트리거 다음에 씀(읽지 못하면 `-- Triggers:` 주석), 뷰·구체화된
+  뷰가 새로 읽기 옵션이면 `DBMS_METADATA`로 읽은 글을 다시 읽음. 뷰의 열 캐시와 `ALL_VIEWS` 대체 글의 열 목록은 결함 514·516의 결정대로 새로
+  고침에 맡김(결함 549, `chromite/defect-549-oracle-foreign-triggers-view-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  Oracle·YashanDB 테이블·뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교·Agent의 DDL 도구(트리거가 있는 표마다 질의 하나 더),
+  Oracle 뷰·구체화된 뷰의 DDL 탭·Generate SQL ▸ DDL·뷰의 Modify(새로 읽기마다 `DBMS_METADATA`를 한 번 더 읽음), 뷰 편집기의 저장

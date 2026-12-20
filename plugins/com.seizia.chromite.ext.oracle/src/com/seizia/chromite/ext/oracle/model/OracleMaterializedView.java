@@ -22,6 +22,7 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -50,11 +51,14 @@ import java.util.Map;
  *
  * 설계(Chromite): DDL 글({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}로 읽어 {@code query}에 둔다. 읽지 못하면 {@code query}를
  * 그대로 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시 읽는다. 오류 글을 정의로 두면 새로 고치기 전까지 DDL 탭·Generate SQL이 그 글을
- * 구체화된 뷰의 정의처럼 썼고, 다른 연결이 다시 만든 뒤에도 남았다.
+ * 구체화된 뷰의 정의처럼 썼고, 다른 연결이 다시 만든 뒤에도 남았다. 서버에서 읽은 글은 DDL 생성기가 새로 읽기
+ * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 버리고 다시 읽는다(뷰와 같음). 새 구체화된 뷰의 틀과 편집기가 넣은 글은 버리지 않는다.
  *
  * 변경 이력:
  * - 2026-12-20 읽지 못한 DDL 자리에 오류 글을 담은 블록 주석({@code Error generating materialized view DDL: …})을 두지 않고 오류만 올림
  *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
+ * - 2026-12-20 새로 읽기 옵션이면 서버에서 읽은 글을 다시 읽음. 다른 세션이 다시 만든 구체화된 뷰의 DDL 탭·Generate SQL이 새로 고칠 때까지
+ *   옛 글이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class OracleMaterializedView extends OracleTableBase implements OracleSourceObject, DBSObjectLazy<OracleDataSource>
 {
@@ -139,6 +143,8 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
 
     private final AdditionalInfo additionalInfo = new AdditionalInfo();
     protected String query;
+    // The text was read from the server (DBMS_METADATA): a refresh reads it again
+    private boolean queryRead;
     private OracleDDLFormat currentDDLFormat;
 
     public OracleMaterializedView(OracleSchema schema, String name)
@@ -182,6 +188,12 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        // A refresh (the DDL generator asks for one) reads the server's current text: another session may have re-created
+        // or dropped the materialized view since it was read
+        if (queryRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            query = null;
+            queryRead = false;
+        }
         if (query == null) {
             currentDDLFormat = OracleDDLFormat.getCurrentFormat(getDataSource());
         }
@@ -197,6 +209,7 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
                 query = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
                 currentDDLFormat = newFormat;
             }
+            queryRead = true;
         }
         return query;
     }
@@ -204,6 +217,7 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
     public void setObjectDefinitionText(String source)
     {
         this.query = source;
+        this.queryRead = false;
     }
 
     public String getMViewText() {
