@@ -589,6 +589,46 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
   바이트까지 같다. `getConnectionInfo`의 `user`가 `""`와 null로 달랐던 것은 저장한 연결을 다시 읽은 차이다(새로 만든 연결은 고친 뒤에도 `""`).
 - 1 MB를 넘는 오류 결과(17문장 스크립트)는 1 MB 안의 엄격한 JSON이고 `cut`이 줄인 곳을 적으며, 남은 행의 null 멤버를 지킨다.
 
+### 결과 자르기 (2026-12-21, 결함 650)
+
+실행기 한도(`AIToolExecutor.MAX_RESULT_CHARS`, 1 MB = 1,048,576자)를 넘는 결과는 성공이든 오류든, Commit/Roll back 답을 붙였든 실행기가 마지막에 한
+곳(`fit`)에서 줄인다. 도구의 한도(`AgentLimits`: 결과 집합 하나에 1 MB)는 결과 집합마다라서 여러 문장(`runScript`)이나 표 바깥 멤버를 더하면 넘을 수 있다.
+
+- 규칙(`fit`, `shorten`): 결과 JSON을 읽어(JSON 객체가 아닌 글은 객체의 `result` 멤버가 된다) 가장 큰 멤버부터 줄인다. 남는 값은 하나도 바뀌지 않는다.
+  - 수·불·null은 바꾸지 않는다. 남거나 통째로 빠진다.
+  - 글은 문자 경계(서로게이트 쌍을 가르지 않음)에서 앞부분을 남긴다. 이스케이프까지 센 JSON 길이로 잰다.
+  - 객체는 멤버를 빼지 않는다(행은 열을 모두 가진다). 표(`columns`와 `rows`가 있는 객체)의 `columns`는 줄이지 않고 `rows`를 줄인다.
+  - 목록은 앞 항목을 통째로 남기고 나머지를 통째로 뺀다. 들어가지 않는 첫 항목은 객체(문장의 항목, 결과 집합, 열 이름이 붙은 행)일 때만
+    줄여서 남긴다. 값의 배열인 행(`rowFormat=arrays`)은 줄이지 않는다(값의 자리가 열의 자리다).
+  - 그래도 들어가지 않는 것(줄일 수 없는 값만 남은 멤버)은 맨 위 멤버째 뺀다.
+- `cut`: 줄이거나 뺀 곳을 모두 적는다. "results: first 13 of 15 items kept", "results[12].results[0].rows: first 17 of 20 items kept",
+  "results[12].results[0].rows[16].c: text cut to 166 of 4000 characters", "columns: left out" 꼴이고, 그 밖의 값은 온전하다고 적는다. 이름이 많으면
+  메모 자리(2,000자)에 들어가는 만큼 적고 나머지는 수를 센다. 결과(메모 포함)는 1 MB 안의 엄격한 JSON이다.
+- 원인: 전에는 줄여야 할 값이 수·null·글이면 그 값의 JSON 글 앞부분을 담은 문자열이 됐다. null은 `"n"`, 수는 `""`, 잘린 글은 여는 따옴표(`"\"<<<…"`)를
+  담았다. 줄인 문자열이 이스케이프로 예산을 넘어서 뒤 멤버까지 줄였고, 표의 `columns`가 행보다 짧아졌다(행에는 있는 `last`가 `columns`에 없음). 성공
+  결과(트랜잭션 답을 붙인 것 포함)는 JSON 글을 1 MB에서 자른 조각 하나(`truncatedText`)였고, 조각을 문자열로 다시 써서 결과가 1 MB를 넘었다.
+- 1 MB 이하의 결과는 바이트까지 그대로다.
+
+#### 확인 (결함 650, 2026-12-21)
+
+결함 649와 같은 방법(빌드한 앱 안의 시험 코드가 `AIToolExecutor.execute`(클라이언트 CHAT)를 부름, 사설 작업 공간·설정·데이터 폴더, AI 제공자 없음)으로
+고치기 전(`origin/command` 4a50a5fd33)과 고친 뒤 빌드에서 같은 호출을 보냈다. SQLite 파일과 MariaDB 11(수동 커밋, 시험 DB `chr_650`, 끝에 지움)이고,
+행은 `REPEAT('<', 4000)`·정수·실수·NULL·`it's "q" <&> n` 글이다. 남은 값마다 DB 값과 비교했다.
+
+| 결과(1 MB 넘음) | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 결함 649의 17문장 스크립트(오류) | 마지막 행의 null이 `"n"`, 글이 `"\"<<<…"`, `columns`가 `["c"]`(2개 중 1개)인데 행 20개는 `c`·`n`을 가짐 | 문장 13/17개, 마지막 행의 `c`만 2,139/4,000자로 자르고 `cut`에 적음, `n`은 null |
+| 섞인 값 15문장 스크립트(오류) | 마지막 행의 `i`·`num`·`n`·`last`가 `""`, `s`가 `"\"it's \\\"q\\\" <&> "`, `columns` 5/6개 | 행 17/20개, 마지막 행의 `c`만 166자, 다른 값은 DB 값 그대로 |
+| 같은 14문장(성공), MariaDB에서 DROP TABLE을 앞에 두어 Roll back 답을 붙인 것 | `truncatedText` 조각 하나(JSON 아님), 결과 1,054,216·1,054,446자 | 표 그대로 줄이고 `transactionOpen`·`transactionsBeforeCall`이 남음, 1,046,994자 |
+| Roll back 답 + 실패한 스크립트 | `columns` 5/6개, 마지막 행의 값이 `""` | 행 16/20개, 잘린 값 없음 |
+| `runReadOnlySql` 한 쪽(`offset`, 256행, 행 배열/행 객체) | `truncatedText`, 1,049,212·1,050,726자 | 행 배열은 255/256행(행을 통째로 뺌), 행 객체는 256행에 마지막 `c`만 잘림 |
+
+- 고친 뒤 7개 모두 1 MB 안의 엄격한 JSON이고, 남은 값 가운데 DB 값과 다른 것은 `cut`에 적힌 잘린 글뿐이다(고치기 전 17곳).
+- 1 MB 이하 결과 19개(성공, 오류, 실행기의 오류, 899,354자 오류 결과, 819,619자 행 배열 쪽, Roll back 답을 붙인 결과, MariaDB 준비·정리 호출)는
+  고치기 전과 바이트까지 같다.
+- 앱이 만들지 않는 모양은 빌드한 번들의 `fit`을 직접 불러 확인했다: 1.1 MB 일반 글(앞부분 그대로, 서로게이트 쌍을 가르지 않음), 맨 위 배열(`result`가 됨),
+  수 20만 개의 목록(앞 130,819개), 1 MB가 넘는 열 목록(`columns: left out`, 그 전에 줄인 행과 작은 글 멤버는 비어 있음), 줄인 곳 1,774개(메모 1,955자, 결과 1,048,540자).
+
 ## 도구 카탈로그
 
 ### 공통 규칙
@@ -602,7 +642,8 @@ Chromite 도구). 그래서 두 규칙을 도구마다가 아니라 실행기에
   트랜잭션 답을 붙인 결과도 같다, 같은 절). 표 형태 결과는 기본으로 행마다 객체(`{"열": 값}`)이고 `rowFormat="arrays"`면 `columns` + 배열 행이다.
 - 실패한 호출의 `error`는 예외 사슬의 메시지를 바깥부터 ` | `로 잇는다. JVM이 만든 프로그래밍 오류의 글과 예외 클래스 이름은 넣지 않는다(같은 절).
 - 결과 크기 한도(`AgentLimits`): 행 수 기본 100·최대 10,000(`limit`), 칸 하나 4,000자(`maxCellChars`), 결과 전체 1 MB. 넘으면 잘라 내고
-  `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다.
+  `truncated: {rows, cells, bytes}`와 `hasMore`, `nextOffset`을 돌려준다. 그래도 실행기 한도(1 MB)를 넘는 결과는 값을 바꾸지 않고 줄이고 `cut`에 적는다
+  (위 "결과 자르기").
 - 이진 값은 16진수 앞부분만, LOB는 4,000자까지 읽는다. 비밀번호·토큰·키는 결과에 넣지 않는다(연결 정보는 `getConnectionInfo` 참고).
 - 모든 도구는 `DBRProgressMonitor`로 실행되고 취소된다. MCP의 `notifications/cancelled`, 채팅의 중지 단추가 모니터를 취소한다.
 - 쓰기 도구는 연결의 "읽기 전용" 설정(`DBPDataSourceContainer.isConnectionReadOnly()`)이면 실행하지 않는다(`writes="database"`인 도구만. 파일로 내보내기는 허용).
@@ -2228,9 +2269,8 @@ SQL 도구(`runSql` 등)는 JDBC를 직접 읽는다(`AgentSql.Runner.execute`, 
     `otherOpenTransactions: ["Main"]`이다. 끝내는 것은 사용자가 쿼리 창(상태 줄, Query 메뉴)에서 한다. DB에 물을 수 없는 연결(SQLite)에서는 호출이
     실행한 문장을 기록에 알려 그것으로 정한다(아래 "공유 세션의 작업과 기록").
 - **자르기**: 오류 결과가 실행기 한도(`AIToolExecutor.MAX_RESULT_CHARS`, 1 MB)를 넘으면 글 전체를 자르지 않고(전에는 `truncatedText` 하나만 남아 뒤쪽의
-  `ranAfterError`·`transactionOpen`·`transactionNote`·`steps`가 잘렸다) JSON을 먼저 읽어 가장 큰 멤버부터 줄인다(`fitResult`): 객체는 큰 멤버를, 배열은 앞
-  항목을 남기고 넘치는 첫 항목을 다시 줄인다(표는 앞 행을 남김). 작은 멤버는 그대로이고, 무엇을 줄였는지 `cut`에 적는다
-  (예: "results[0].rows: 3384 of 3404 items kept; results: 1 of 2 items kept").
+  `ranAfterError`·`transactionOpen`·`transactionNote`·`steps`가 잘렸다) JSON을 먼저 읽어 가장 큰 멤버부터 줄인다(`fit`, 위 "결과 자르기"). 표는 앞 행을
+  남기고, 작은 멤버는 그대로이며, 무엇을 줄였는지 `cut`에 적는다(예: "results: first 1 of 2 items kept; results[0].rows: first 3384 of 3404 items kept").
 - **트랜잭션은 건드리지 않는다**: 오류 때문에 커밋·롤백하지 않는다(사용자 규칙). 바뀐 것은 결과 읽기와 보고뿐이다. 원래 있던 롤백만 그대로다: 읽기 전용
   보호와 측정 호출의 매번 롤백, 자동 커밋 연결에서 `insertRows`·`importCsv`·`copyTable`이 자기 호출을 묶은 트랜잭션을 오류 때 롤백(`runAtomic`, 위
   "쓰기 도구의 커밋"). 앞의 둘은 쓰기가 없거나 되돌리는 것이 목적이고, 셋째는 이 호출이 시작한 자기 트랜잭션만 되돌린다(열린 에이전트 트랜잭션이 있으면
@@ -3008,6 +3048,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 1 MB를 넘는 Agent 도구 결과의 자르기가 값을 바꾸지 않음(결함 650, `chromite/defect-650-agent-result-cut`, 위 "결과 자르기"). 전에는 잘린
+  값이 JSON 글 앞부분을 담은 문자열이 되어 null이 `"n"`, 수가 `""`가 됐고 표의 `columns`가 행보다 짧아졌으며, 성공 결과는 1 MB를 넘는 `truncatedText`
+  조각이었다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 1 MB를 넘는 Agent 도구 결과(채팅, MCP)와 그 채팅 카드)
 - 2026-12-21 실행기가 만들거나 다시 쓰는 결과 글(오류 결과와 거기 붙인 도구의 결과, Commit/Roll back 답을 붙인 결과, 잘라 낸 결과)을 도구와
   같은 설정의 Gson 하나로 씀(결함 649, `chromite/defect-649-agent-result-rewrite`, 위 "도구 결과의 JSON과 오류 글"). 전에는 그 결과에서 null
   멤버(행의 null 값 포함)가 빠지고 `'`·`<`·`>`·`&`·`=`가 이스케이프됐다. 트랜잭션 처리(무엇을 커밋·롤백하는지)는 바뀌지 않았다. 회귀 테스트는
