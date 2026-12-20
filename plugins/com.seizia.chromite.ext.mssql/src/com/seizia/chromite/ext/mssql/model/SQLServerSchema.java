@@ -98,6 +98,8 @@ import java.util.Set;
 *   없었다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
 * - 2026-12-20 글 끝 구분자의 주석을 고침: Generate SQL이 이 방언의 글 뒤에 문장 구분자를 붙이지 않고 개체 사이에 GO를 쓴다
 *   (작업 590, docs/chromite/table-list-ddl.md "배치 구분자")
+* - 2026-12-20 인덱스 목록이 서버가 파티션된 인덱스에 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 인덱스의 열로 읽지 않음. 그 열이 첫 키 열로
+*   보였고, 파티션된 힙은 이름 없는 인덱스로 보였다 (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -908,6 +910,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "index_columns")).append(" ic, ")
                 .append(SQLServerUtils.getSystemTableName(owner.getDatabase(), "all_objects")).append(" t").append("\n");
             sql.append("WHERE t.object_id = i.object_id AND ic.object_id=i.object_id AND ic.index_id=i.index_id");
+            // The partitioning column the server adds to a partitioned index (and the only row of a partitioned heap) is
+            // listed with key ordinal 0 and is not included: not a column of the index
+            sql.append(" AND (ic.key_ordinal > 0 OR ic.partition_ordinal = 0 OR ic.is_included_column = 1)");
             if (forTable != null) {
                 sql.append(" AND t.object_id = ?");
             } else {

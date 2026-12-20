@@ -59,6 +59,9 @@ import java.util.Map;
  *   쓰라는 인덱스 DDL은 정의 뒤에 그 설명 문장({@link #getDescriptionStatement})을 씀 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 인덱스 정의를 {@code sys.tables}가 아니라 {@code sys.objects}와 이어 읽음. 뷰의 인덱스는 정의가 비어 있었다
  *   (작업 593, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰")
+ * - 2026-12-20 Chromite: 파티션 구성표에 둔 인덱스도 정의를 읽음({@code sys.filegroups}와의 내부 조인을 뺌, 정의가 비어 있었다). 그 인덱스의
+ *   {@code ON}은 구성표와 분할 열({@code sys.index_columns.partition_ordinal})이고, 서버가 덧붙인 분할 열(키 순서 0)은 키 열에 쓰지 않음
+ *   (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
  */
 public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServerTableBase>
     implements SQLServerObject, DBSTableConstraint, DBPNamedObject2, DBSObjectWithScript
@@ -265,7 +268,8 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 "   CASE WHEN I.allow_row_locks = 1 THEN ' ALLOW_ROW_LOCKS = ON ' ELSE ' ALLOW_ROW_LOCKS = OFF ' END + ','  + \n" +
                 "   CASE WHEN I.allow_page_locks = 1 THEN ' ALLOW_PAGE_LOCKS = ON ' ELSE ' ALLOW_PAGE_LOCKS = OFF ' END  + ' )" +
                 "\n\t ON ' + \n" +
-                "   QUOTENAME(DS.name) + ' '  [CreateIndexScript] \n" +
+                // A partition scheme is followed by the index's partitioning column, as CREATE INDEX takes it
+                "   QUOTENAME(DS.name) + ISNULL('(' + QUOTENAME(PC.name) + ')', '') + ' '  [CreateIndexScript] \n" +
                 "FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "indexes") + " I   \n" +
                 // sys.objects, not sys.tables: an indexed view's indexes have a definition too
                 " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "objects") + " T ON T.Object_id = I.Object_id    \n" +
@@ -278,6 +282,8 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 "       ON C.object_id = IC1.object_id   \n" +
                 "       AND C.column_id = IC1.column_id   \n" +
                 "       AND IC1.is_included_column = 0  \n" +
+                // The partitioning column the server adds to a partitioned index is listed with key ordinal 0: not a key column
+                "       AND (IC1.key_ordinal > 0 OR IC1.partition_ordinal = 0)  \n" +
                 "    WHERE IC1.object_id = IC2.object_id   \n" +
                 "       AND IC1.index_id = IC2.index_id   \n" +
                 "    GROUP BY IC1.object_id,C.name,index_id  \n" +
@@ -289,7 +295,9 @@ public class SQLServerTableIndex extends JDBCTableIndex<SQLServerSchema, SQLServ
                 "  ON I.object_id = tmp4.object_id AND I.Index_id = tmp4.index_id  \n" +
                 " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "stats") + " ST ON ST.object_id = I.object_id AND ST.stats_id = I.index_id   \n" +
                 " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "data_spaces") + " DS ON I.data_space_id=DS.data_space_id   \n" +
-                " JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "filegroups") + " FG ON I.data_space_id=FG.data_space_id   \n" +
+                // The data space is a filegroup or a partition scheme (no sys.filegroups row): a scheme's partitioning column
+                " LEFT JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "index_columns") + " PIC ON PIC.object_id = I.object_id AND PIC.index_id = I.index_id AND PIC.partition_ordinal = 1   \n" +
+                " LEFT JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "columns") + " PC ON PC.object_id = PIC.object_id AND PC.column_id = PIC.column_id   \n" +
                 " LEFT JOIN (SELECT * FROM (   \n" +
                 "    SELECT IC2.object_id , IC2.index_id ,   \n" +
                 "        STUFF((SELECT ' , ' + QUOTENAME(C.name)  \n" +

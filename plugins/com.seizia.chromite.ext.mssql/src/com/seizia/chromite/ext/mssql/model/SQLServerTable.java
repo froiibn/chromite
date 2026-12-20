@@ -41,6 +41,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -49,6 +50,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 검사 제약 조건 목록이 설명(확장 속성 MS_Description)을 함께 읽음 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 테이블과 그 인덱스가 놓인 곳({@link #getDataSpaces}: 파일 그룹, 또는 파티션 구성표와 분할 열)을 테이블 DDL을 위해 읽음.
+ *   파티션된 테이블의 DDL에 {@code ON}이 없어 파티션되지 않은 테이블이 만들어졌다 (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
@@ -56,6 +59,8 @@ public class SQLServerTable extends SQLServerTableBase
 
     private static final String DISABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? NOCHECK CONSTRAINT ALL";
     private static final String ENABLE_REFERENTIAL_INTEGRITY_STATEMENT = "ALTER TABLE ? WITH CHECK CHECK CONSTRAINT ALL";
+    // sys.data_spaces.type of a partition scheme
+    private static final String DATA_SPACE_PARTITION_SCHEME = "PS"; //$NON-NLS-1$
 
     private final CheckConstraintCache checkConstraintCache = new CheckConstraintCache();
 
@@ -63,6 +68,7 @@ public class SQLServerTable extends SQLServerTableBase
 
     private transient volatile long totalBytes = -1;
     private transient volatile long usedBytes = -1;
+    private transient volatile Map<Long, DataSpace> dataSpaces;
 
     public SQLServerTable(SQLServerSchema schema) {
         super(schema);
@@ -183,9 +189,70 @@ public class SQLServerTable extends SQLServerTableBase
             || OPTION_INCLUDE_NESTED_OBJECTS.equals(option);
     }
 
+    /**
+     * Where an index (or the table's heap) is stored, as {@code CREATE TABLE} and {@code CREATE INDEX} write it after
+     * {@code ON}: a filegroup {@code [fg]}, or a partition scheme with its partitioning column {@code [ps]([column])}.
+     */
+    public record DataSpace(@NotNull String clause, boolean partitionScheme) {
+    }
+
+    /**
+     * The data spaces of the table's heap or clustered index and of its other indexes, by index id. Read once for the table
+     * DDL; a refresh reads them again. None on Babelfish and Synapse, whose DDL places no table or key with {@code ON}.
+     */
+    @NotNull
+    public Map<Long, DataSpace> getDataSpaces(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        Map<Long, DataSpace> result = dataSpaces;
+        if (result != null) {
+            return result;
+        }
+        if (SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver()) || getDataSource().isSynapseDatabase()) {
+            result = Map.of();
+            dataSpaces = result;
+            return result;
+        }
+        result = new HashMap<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read table data spaces")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                "SELECT i.index_id, ds.type, QUOTENAME(ds.name) + ISNULL('(' + QUOTENAME(c.name) + ')', '') AS clause\n" +
+                    "FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "indexes") + " i\n" +
+                    "JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "data_spaces") + " ds ON ds.data_space_id = i.data_space_id\n" +
+                    // A partition scheme's partitioning column; a filegroup has none
+                    "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "index_columns") +
+                    " ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.partition_ordinal = 1\n" +
+                    "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "columns") +
+                    " c ON c.object_id = ic.object_id AND c.column_id = ic.column_id\n" +
+                    "WHERE i.object_id = ?")) {
+                dbStat.setLong(1, getObjectId());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        result.put(JDBCUtils.safeGetLong(dbResult, "index_id"), new DataSpace(
+                            JDBCUtils.safeGetString(dbResult, "clause"),
+                            DATA_SPACE_PARTITION_SCHEME.equals(JDBCUtils.safeGetStringTrimmed(dbResult, "type"))));
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBCException("Error reading table data spaces", e);
+        }
+        dataSpaces = result;
+        return result;
+    }
+
+    /**
+     * Where the table's rows are: the data space of its heap or of its clustered index (index id 0 or 1).
+     */
+    @Nullable
+    public DataSpace getTableDataSpace(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        Map<Long, DataSpace> spaces = getDataSpaces(monitor);
+        DataSpace heap = spaces.get(0L);
+        return heap != null ? heap : spaces.get(1L);
+    }
+
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         references = null;
+        dataSpaces = null;
         totalBytes = -1;
         usedBytes = -1;
         getSchema().resetTableStatistics();
