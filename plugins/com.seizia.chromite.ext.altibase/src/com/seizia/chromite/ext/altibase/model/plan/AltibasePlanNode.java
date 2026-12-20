@@ -40,26 +40,13 @@ import java.util.*;
  *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
  * - 2026-12-21 INSERT 노드의 종류가 오타("INERT")로 MODIFY가 아니었음. 노드 글이 연산 줄과 그 자세한 줄이 되어 연산 이름과 옵션을 첫 줄에서만
  *   읽음. 저장한 계획 파일에 plan이 없으면 NPE 대신 빈 글(결함 633, docs/chromite/model-fixes.md "Altibase 계열 계획 나무의 형제 노드")
+ * - 2026-12-21 노드 종류를 연산 이름에 든 낱말을 차례로 찾아 정해 VIEW-SCAN과 PARALLEL-SCAN-COORDINATOR가 인덱스 읽기, 인덱스 전체 읽기
+ *   ("INDEX: …, FULL SCAN")가 테이블 전체 읽기가 됐다. 연산 이름 전체로 정하고 SCAN은 옵션의 INDEX 항목으로 나눔(결함 635,
+ *   docs/chromite/model-fixes.md "Altibase 계열 계획 노드의 종류")
  */
 public class AltibasePlanNode extends AbstractExecutionPlanNode  {
 
     private final AltibaseDataSource dataSource;
-
-    private static final List<String> allowedKind = new ArrayList<>(
-            Arrays.asList("SCAN", 
-                    "VIEW", 
-                    "PROJECT", 
-                    "FILTER", 
-                    "SORT", 
-                    "HASH", 
-                    "AGGREGATION", 
-                    "JOIN", 
-                    "MERGE", 
-                    "UNION", 
-                    "CONCATENATION", 
-                    "GROUP", 
-                    "INSERT", "UPDATE", "DELETE"
-                    ));
 
     private int id;
     private int parentId;
@@ -273,63 +260,53 @@ public class AltibasePlanNode extends AbstractExecutionPlanNode  {
         return operation;
     }
 
+    /**
+     * The kind of the operator, by its whole name: the names share words ("SCAN" in VIEW-SCAN and
+     * PARALLEL-SCAN-COORDINATOR, "MERGE" in MERGE-JOIN, "GROUP" in GROUP-AGGREGATION), so a word found in the name gives
+     * another operator's kind. The names are those of {@code AltibasePlanBuilder.OPERATOR_NAMES}; others (the trace log
+     * graphs, the subquery lines) are DEFAULT.
+     */
     @NotNull
     @Override
     public DBCPlanNodeKind getNodeKind() {
-        for (String kind : allowedKind) {
-            if (operation.contains(kind)) {
+        return switch (operation) {
+            case "SCAN" -> getScanKind();
+            // The rows of a view (VIEW-SCAN reads them as its MATERIALIZATION child stored them) and the select list
+            case "VIEW", "VIEW-SCAN", "PROJECT" -> DBCPlanNodeKind.SELECT;
+            case "FILTER" -> DBCPlanNodeKind.FILTER;
+            case "SORT", "LIMIT-SORT", "WINDOW SORT" -> DBCPlanNodeKind.SORT;
+            case "HASH" -> DBCPlanNodeKind.HASH;
+            // COUNT is a COUNT(*) without GROUP BY, counted by the node itself from the table or an index
+            case "AGGREGATION", "GROUP-AGGREGATION", "GROUP-CUBE", "GROUP-ROLLUP", "COUNT" -> DBCPlanNodeKind.AGGREGATE;
+            case "GROUPING" -> DBCPlanNodeKind.GROUP;
+            case "JOIN", "SEMI-JOIN", "ANTI-JOIN", "LEFT-OUTER-JOIN", "FULL-OUTER-JOIN", "ANTI-OUTER-JOIN", "MERGE-JOIN",
+                "SEMI-MERGE-JOIN", "ANTI-MERGE-JOIN" -> DBCPlanNodeKind.JOIN;
+            case "BAG-UNION", "CONCATENATION", "RECURSIVE UNION ALL" -> DBCPlanNodeKind.UNION;
+            // Duplicate removal by hashing, MINUS and INTERSECT
+            case "DISTINCT", "SET-DIFFERENCE", "SET-INTERSECT" -> DBCPlanNodeKind.SET;
+            case "MATERIALIZATION", "STORE" -> DBCPlanNodeKind.MATERIALIZE;
+            // MERGE and MOVE are the statements, not the merge join
+            case "INSERT", "MULTIPLE-INSERT", "SHARD-INSERT", "UPDATE", "DELETE", "MERGE", "MOVE", "SHARD-DML-EXECUTOR" ->
+                DBCPlanNodeKind.MODIFY;
+            default -> DBCPlanNodeKind.DEFAULT;
+        };
+    }
 
-                switch (kind) {
-
-                    case "SCAN":
-                        if (options.contains("FULL SCAN")) {
-                            return DBCPlanNodeKind.TABLE_SCAN;
-                        } else {
-                            return DBCPlanNodeKind.INDEX_SCAN;
-                        }
-
-                    case "VIEW":
-                        return DBCPlanNodeKind.SELECT;
-
-                    case "PROJECT":
-                        return DBCPlanNodeKind.SET;
-
-                    case "FILTER":
-                        return DBCPlanNodeKind.FILTER;
-
-                    case "SORT":
-                        return DBCPlanNodeKind.SORT;
-
-                    case "HASH":
-                        return DBCPlanNodeKind.HASH;  
-
-                    case "GROUP":
-                        return DBCPlanNodeKind.GROUP;
-
-                    case "AGGREGATION":
-                        return DBCPlanNodeKind.AGGREGATE;
-
-                    case "MERGE":
-                        return DBCPlanNodeKind.MERGE;
-
-                    case "JOIN":
-                        return DBCPlanNodeKind.JOIN;
-
-                    case "UNION":
-                        return DBCPlanNodeKind.UNION;
-
-                    case "INSERT":
-                    case "UPDATE":
-                    case "DELETE":
-                        return DBCPlanNodeKind.MODIFY;
-
-                    default:
-                        return DBCPlanNodeKind.DEFAULT;
-
-                }
+    /**
+     * The kind of a SCAN node by its access method: an index scan names the index ("INDEX: name, RANGE SCAN" or
+     * "INDEX: name, FULL SCAN"), a full table scan has only "FULL SCAN", and a RID SCAN reads records by their row ids
+     * (neither a table nor an index scan).
+     */
+    @NotNull
+    private DBCPlanNodeKind getScanKind() {
+        boolean ridScan = false;
+        for (String item : options.split(",")) {
+            String name = item.trim();
+            if (name.startsWith("INDEX:")) {
+                return DBCPlanNodeKind.INDEX_SCAN;
             }
+            ridScan |= name.equals("RID SCAN");
         }
-
-        return DBCPlanNodeKind.DEFAULT;
+        return ridScan ? DBCPlanNodeKind.DEFAULT : DBCPlanNodeKind.TABLE_SCAN;
     }
 }

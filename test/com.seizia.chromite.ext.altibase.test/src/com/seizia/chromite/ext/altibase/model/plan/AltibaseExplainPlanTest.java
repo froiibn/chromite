@@ -43,7 +43,7 @@ public class AltibaseExplainPlanTest extends ChromiteUnitTest {
                         + "||TOTAL_DISK_COST    : 0" + "\n"
                         + "||TOTAL_ALL_COST     : 11210.6750981" + "\n"
                         + "|  |-------------------------------------------------" + "\n"
-                        + "|  |[[ SORTING GRAPH ]]"
+                        + "|  |[[ SORTING GRAPH ]]" + "\n"
                         + "|  |-------------------------------------------------" + "\n"
                         + "|  |== Cost Information ==" + "\n"
                         + "|  |INPUT_RECORD_COUNT : 1137.77777778" + "\n"

@@ -1926,6 +1926,43 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
 - 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 드라이버가 주는 계획 글에 추적 설정의 자세한 줄과 DML 계획이 실제로 위 형식대로 오는지는
   보지 못했다. 새 판의 서버가 목록에 없는 연산 이름을 자세한 줄 바로 뒤에 쓰면 그 줄은 앞 노드의 자세한 줄이 된다.
 
+## Altibase 계열 계획 노드의 종류 (2026-12-21, 결함 635)
+
+결함 633에서 찾은 것(`chromite/defect-635-altibase-plan-node-kinds`). 계획 노드의 종류(`DBCPlanNodeKind`)는 계획 표의 행 바탕색(테이블 전체 읽기는
+오류 색, 인덱스 읽기는 경고 색, `ExecutionPlanView`)과 저장한 계획 파일의 `kind`에 쓰인다. 그래픽 계획의 연산자 아이콘은 종류가 아니라 연산 이름의
+낱말로 고른다(`PlanDiagramBuilder.classify`).
+
+- 근본 원인: `AltibasePlanNode.getNodeKind`가 낱말 목록(SCAN, VIEW, PROJECT, …)을 차례로 보며 연산 이름에 그 낱말이 들었는지로 종류를 정했다.
+  연산 이름은 낱말을 함께 쓰므로 먼저 본 낱말이 다른 연산의 종류를 주었다. 또 SCAN은 옵션에 `FULL SCAN`이 있는지만 보았다.
+  - `VIEW-SCAN`과 `PARALLEL-SCAN-COORDINATOR`가 SCAN이 먼저 맞아 인덱스 읽기(INDEX_SCAN)였다.
+  - 인덱스 전체 읽기(`SCAN ( TABLE: T1, INDEX: T1_IDX, FULL SCAN, … )`)가 테이블 전체 읽기(TABLE_SCAN), `RID SCAN`이 인덱스 읽기였다.
+  - 목록에 없거나 분기가 없는 연산은 DEFAULT였다(CONCATENATION, COUNT, DISTINCT, MATERIALIZATION, STORE, SET-DIFFERENCE, SET-INTERSECT, MOVE 들).
+    MERGE 문은 MERGE 종류, GROUP-CUBE·GROUP-ROLLUP은 GROUP, PROJECT는 집합 연산의 SET이었다. 추적 로그 그래프도 이름의 낱말로 종류를 받았다
+    (`[[ PROJECTION GRAPH ]]`는 SET, `[[ SORTING GRAPH ]]`는 SORT).
+- 고친 것(ext.altibase `AltibasePlanNode`): 연산 이름 전체로 종류를 정한다(`AltibasePlanBuilder.OPERATOR_NAMES`의 모든 이름). 근거는 Altibase 7.3
+  Performance Tuning Guide "Plan Nodes"의 각 노드 설명이고, 다른 계획기의 같은 연산(SQL Server, Mimer, Hive, Oracle)과 맞췄다.
+  - SCAN: 옵션 항목에 `INDEX:`가 있으면 INDEX_SCAN(범위 읽기와 인덱스 전체 읽기), `RID SCAN`이면 DEFAULT(행 번호로 바로 읽음, SQL Server의 RID Lookup과
+    같다), 나머지(`FULL SCAN`, 파티션 읽기)는 TABLE_SCAN.
+  - SELECT: VIEW, VIEW-SCAN(MATERIALIZATION 자식이 저장한 뷰의 행을 읽는다), PROJECT(선택 목록, Hive의 project와 같다).
+  - JOIN: JOIN, SEMI-JOIN, ANTI-JOIN, LEFT-OUTER-JOIN, FULL-OUTER-JOIN, ANTI-OUTER-JOIN, MERGE-JOIN, SEMI-MERGE-JOIN, ANTI-MERGE-JOIN.
+  - SORT: SORT, LIMIT-SORT, WINDOW SORT. HASH: HASH. FILTER: FILTER. GROUP: GROUPING(정렬 순서로 묶음).
+  - AGGREGATE: AGGREGATION, GROUP-AGGREGATION, GROUP-CUBE, GROUP-ROLLUP, COUNT(GROUP BY 없는 COUNT(*)를 노드가 직접 센다. 안내서 예시처럼
+    `FULL SCAN`이어도 ACCESS가 1일 수 있어 테이블 전체 읽기로 칠하지 않는다).
+  - UNION: BAG-UNION, CONCATENATION, RECURSIVE UNION ALL. SET: DISTINCT(해시로 중복 제거, Mimer의 TempTableDistinct와 같다), SET-DIFFERENCE,
+    SET-INTERSECT.
+  - MATERIALIZE: MATERIALIZATION, STORE(중간 결과를 임시 테이블에 저장).
+  - MODIFY: INSERT, MULTIPLE-INSERT, SHARD-INSERT, UPDATE, DELETE, MERGE, MOVE, SHARD-DML-EXECUTOR.
+  - DEFAULT: CONNECT BY, COUNTER, DELAY, PARALLEL-QUEUE, PARALLEL-SCAN-COORDINATOR, PARTITION-COORDINATOR, SHARD-COORDINATOR, 추적 로그 그래프,
+    `::SUB-QUERY` 줄.
+- 표본 글: 개발자용 `AltibasePlanBuilder.main`의 예시와 시험 플러그인 `AltibaseExplainPlanTest`의 예시에서 `"|  |[[ SORTING GRAPH ]]"` 뒤에
+  줄바꿈이 빠져 다음 구분선이 그 줄에 붙었다. 두 곳 모두 줄바꿈을 더했다. 시험은 노드가 하나 이상인지만 보므로 결과는 같다.
+- 확인(시험 코드, 서버 없음): 빌드한 번들 위에서 결함 633의 표본 열두 개, 연산 이름마다 한 줄인 표본(안내서 형식, 안내서에 형식이 없는 연산은
+  이름만), 두 예시의 고치기 전과 뒤 글로 `build`의 나무를 만들어 노드마다 연산, 옵션, 종류를 고치기 전(이 결함 전의 두 클래스를 앞에 둠)과 뒤에 찍었다.
+  나무 모양은 같고 종류만 위 목록대로 바뀌었다. 예시 글은 고치기 전에 `[[ SORTING GRAPH ]]|  |----…`가 한 노드 이름이었고 고친 뒤에는
+  `[[ SORTING GRAPH ]]`다.
+- 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 안내서에 없는 연산(COUNTER, DELAY, GROUP-CUBE, GROUP-ROLLUP, MERGE, MOVE, MULTIPLE-INSERT,
+  SHARD-*, WINDOW SORT, RECURSIVE UNION ALL, SEMI-JOIN 들)이 실제로 하는 일과 `RID SCAN` 줄의 모양은 이름과 안내서의 표로만 판단했다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2205,3 +2242,7 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
   CRLF 글을 나누고, 계획 뒤의 알림 줄을 노드로 만들지 않음. INSERT 노드가 MODIFY 종류가 되고, `plan`이 없는 저장 계획 노드가 NPE 대신 빈 글이 됨.
   시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 예상 계획(Ctrl+L, 에이전트의 계획 도구),
   실제 계획 토글, 그래픽 계획의 연산자 아이콘(노드 종류), 계획 저장·불러오기
+- 2026-12-21 "Altibase 계열 계획 노드의 종류"(결함 635, `chromite/defect-635-altibase-plan-node-kinds`): 계획 노드의 종류를 연산 이름 전체로
+  정함(전: 이름에 든 낱말을 차례로 보아 VIEW-SCAN·PARALLEL-SCAN-COORDINATOR가 인덱스 읽기, 인덱스 전체 읽기가 테이블 전체 읽기). SCAN은 옵션의
+  `INDEX:` 항목으로 나눔. 개발자용 예시와 시험 플러그인 예시의 빠진 줄바꿈을 더함. 시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Altibase 계열 연결의 계획 표 행 바탕색(예상 계획 Ctrl+L, 실제 계획 토글), 저장한 계획 파일의 `kind`
