@@ -106,7 +106,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   제약 조건 이름은 같은 종류 DB에서만 옮긴다(SQL Server `PK__…` 같은 자동 이름은 다른 DB에서 뜻이 없다). 그것도 원본 테이블의 DDL이 그 이름으로 키를
   선언할 때만이다(아래 "키 이름", 2026-12-05).
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
-  "직접 만드세요" 주석을 남긴다. 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
+  "직접 만드세요" 주석을 남긴다. Oracle 시퀀스의 정의는 원본의 `LAST_NUMBER`를 `START WITH`로 쓰므로 새 시퀀스는 원본이 지금 있는 값에서 시작한다
+  (`DBMS_METADATA`와 같음, [model-fixes.md](model-fixes.md) "Oracle 시퀀스 DDL의 START WITH"). 바꾸기: 루틴·트리거는 정의가 `CREATE OR REPLACE`/`CREATE OR ALTER`면 그것만, 아니면 지우고 다시 만든다.
   뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다, 뷰를 지워도 데이터는 잃지 않는다).
 - 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 기본 키·UNIQUE → 자동 생성 →
   인덱스 → 외래 키 → 뷰·루틴·트리거).
@@ -241,6 +242,8 @@ DDL을 읽지 못하거나 없는 드라이버는 전처럼 이름을 옮긴다.
 
 - MariaDB·MySQL에서 다시 비교하면 뷰 `chr_254_v`가 "다름"으로 남는다(전후 같음, 서버의 `SHOW CREATE VIEW`는 DB 이름 말고 같음). 이 고침과 다른 원인이고 살펴보지 않았다(2026-12-06 고침, 아래 "정의 비교의 한정자").
 - Oracle은 앱에서 확인하지 않았다(시험 VM의 Oracle 1521에서 `DBMS_METADATA` 글만 읽어 확인). 고친 뒤에는 자동 이름 키를 이름 없이, 사용자 이름 키를 이름과 함께 만든다.
+  외래 키는 2026-12-20(결함 555)부터 그렇다: 그 전에는 옵션 없이 읽은 Oracle 테이블 DDL에 외래 키가 없어 사용자 이름 외래 키도 이름 없이 만들어졌다
+  ([model-fixes.md](model-fixes.md) "Oracle 테이블 DDL의 외래 키 옵션 기본값").
 - 영향받을 수 있는 기능: Schema Compare 스크립트의 기본 키·외래 키 이름(같은 종류 DB). 키를 만드는 원본 표마다 DDL을 한 번 더 읽는다.
 
 ### 자동 생성과 UNIQUE (2026-12-06, 앱 변경 #259·#260)
@@ -600,3 +603,5 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   `cmp.simple`·`ext.mssql`. 고치기 전과 고친 빌드에서 SQL Server·PostgreSQL로 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB 비교에서
   사용자 정의 형식을 쓰는 열의 형식 차이, Schema Compare 스크립트의 새 열·새 테이블·형식 바꾸기, 데이터 옮기기가 SQL Server에 만드는 새 테이블(datetime2·time·datetimeoffset 열,
   스키마가 붙은 형식 이름, `DatabaseTransferUtils`).
+- 2026-12-20 결함 555(`chromite/defect-555-oracle-sequence-start-fk-option`, `ext.oracle`만): Oracle 새 시퀀스가 원본의 `LAST_NUMBER`에서 시작(`START WITH`),
+  Oracle 외래 키를 원본 이름으로 만들고 DDL 창의 Oracle 테이블 DDL에 외래 키가 나옴. 비교 모듈은 바꾸지 않았다. 회귀 테스트는 실행하지 않았다.

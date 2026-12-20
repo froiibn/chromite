@@ -85,6 +85,10 @@ import java.util.regex.Pattern;
  * 의존 개체·권한이 없다고 하는 답이라 빈 글이다. 트리거는 표 주인 스키마의 것({@code GET_DEPENDENT_DDL}) 다음에 다른 스키마가 그 표에 만든
  * 것을 트리거마다 {@code GET_DDL}로 쓴다: {@code GET_DEPENDENT_DDL}은 표 주인 스키마의 트리거만 준다.
  *
+ * 테이블 DDL의 외래 키는 {@link DBPScriptObject#OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS}가 없으면 따로 쓴다(SQL 생성기와
+ * {@code DBStructUtils.generateTableListDDL}의 기본값과 같음). {@code CREATE TABLE} 안에 넣을지({@code REF_CONSTRAINTS})와 뒤에 따로 쓸지는
+ * 같은 기본값으로 읽어야 한다: 다르면 옵션이 없는 호출(스키마 비교, Agent의 스키마 DDL)의 DDL에 외래 키가 어디에도 없다.
+ *
  * 변경 이력:
  * - 2026-11-08 {@link #quotePassword} 추가: 암호 바꾸기·새 스키마의 암호 따옴표 처리 (docs/chromite/password-handling.md)
  * - 2026-11-22 {@link #getDDL}: 취소면 {@link DBInterruptedException}(대신 만들지 않음), 대신 만든 테이블 DDL에 서버 오류와
@@ -111,6 +115,9 @@ import java.util.regex.Pattern;
  *   docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  * - 2026-12-20 {@link #getDDL}: 다른 스키마가 표에 만든 트리거를 표 주인의 트리거 다음에 씀(읽지 못하면 {@code -- Triggers:} 주석). 그
  *   트리거는 표의 DDL에 없었다 (결함 549, docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
+ * - 2026-12-20 {@link #getDDL}: {@link DBPScriptObject#OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS}가 없으면 외래 키를 따로 씀. 그 옵션을
+ *   {@code REF_CONSTRAINTS}는 기본 true로, 따로 쓰는 곳은 기본 false로 읽어 옵션 없는 호출의 테이블 DDL에 외래 키가 없었다
+ *   (결함 555, docs/chromite/model-fixes.md "Oracle 테이블 DDL의 외래 키 옵션 기본값")
  */
 public class OracleUtils {
 
@@ -214,9 +221,10 @@ public class OracleUtils {
 
             if (monitor.isCanceled()) return ddl;
 
+            // Same default as REF_CONSTRAINTS above: without the option the foreign keys are separate statements here
             if (!CommonUtils.isEmpty(object.getConstraints(monitor)) &&
                 !CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SKIP_FOREIGN_KEYS) &&
-                CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS)) {
+                CommonUtils.getOption(options, DBPScriptObject.OPTION_DDL_SEPARATE_FOREIGN_KEYS_STATEMENTS, true)) {
                 ddl += invokeDBMSMetadataGetDependentDDL(session, schema, object, DBMSMetaDependentObjectType.REF_CONSTRAINT);
             }
 
