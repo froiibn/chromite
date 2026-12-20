@@ -53,8 +53,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -67,6 +69,11 @@ import java.util.regex.Pattern;
  *     개체를 찾고({@link SQLObjectOperationRecognizer#recognizeAll}) 그 개체를 담는 가장 좁은 그릇(스키마, DB, 연결 전체)을
  *     {@link SQLMetadataRefreshTargetResolver}로 정한다. 이름을 생략한 개체는 실행한 세션의 기본 DB/스키마에 있다.</li>
  *     <li>CREATE, ALTER, DROP, RENAME 낱말이 없는 문장은 파서를 부르지 않는다. 긴 스크립트의 SELECT·DML마다 파서를 돌리지 않기 위해서다.</li>
+ *     <li>DDL 문법이 아닌 이름 바꾸기는 글에서 읽는다({@link #recognizeRenameProcedure}, {@link #recognizeRenameWithoutKind}).
+ *     SQL Server·Sybase는 시스템 프로시저 호출({@code EXEC sp_rename 'dbo.t', 't2'})로 이름을 바꾸어 위 낱말도 LSM 문법의 문장도 없고,
+ *     Oracle·Altibase의 {@code RENAME old TO new}는 개체 종류가 없어 인식기({@link SQLObjectOperationRecognizer})가 개체를 찾지 않는다.
+ *     다시 읽을 그릇만 알면 되므로 여기서 이름만 읽어 같은 그릇 해석({@link SQLMetadataRefreshTargetResolver})에 넘긴다.
+ *     종류는 그릇을 고르는 데만 쓰므로 표로 둔다(이름이 가리키는 스키마를 다시 읽음).</li>
  *     <li>다시 읽기는 실행이 끝나고 세션에 열린 트랜잭션이 없을 때 한다. 수동 커밋 세션의 DDL은 탐색기의 메타데이터 연결에서
  *     커밋 전에 보이지 않으므로(PostgreSQL, SQL Server는 DDL도 트랜잭션 안), 지금 다시 읽으면 바뀌지 않은 목록을 읽는다.
  *     그래서 커밋하거나 롤백해 트랜잭션이 끝난 뒤(어디서 끝내든: Query 메뉴, 상태 줄, 유휴 트랜잭션 알림, 스크립트의 COMMIT) 읽는다.
@@ -79,13 +86,35 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-query-commands.md "DDL 뒤 탐색기 갱신")
+ * - 2026-12-20 SQL Server {@code sp_rename}·{@code sp_renamedb}와 종류 없는 {@code RENAME old TO new} 뒤에도 그 그릇을 다시 읽음
+ *   (결함 598, docs/chromite/swing-query-commands.md "이름 바꾸기 문장 뒤 (결함 598)")
  */
 final class SqlMetadataRefresh {
 
     private static final Log log = Log.getLog(SqlMetadataRefresh.class);
 
-    // Statements without these words do not change metadata; the others are parsed to find the objects
+    // Statements without these words or a rename procedure call (RENAME_PROCEDURE) do not change metadata; the others are parsed
+    // to find the objects
     private static final Pattern DDL_WORD = Pattern.compile("\\b(CREATE|ALTER|DROP|RENAME)\\b", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+
+    // A plain or [quoted] T-SQL name
+    private static final String TSQL_NAME = "(?:\\[[^\\]]+]|[\\p{L}_][\\p{L}\\p{N}_$#@]*)"; //$NON-NLS-1$
+    // A call of the rename procedure of SQL Server and Sybase, optionally in another database: [EXEC] [db.[schema].|schema.]sp_rename
+    private static final Pattern RENAME_PROCEDURE = Pattern.compile(
+        "(?<![\\w@#$.\\]\"])(?:(?<db>" + TSQL_NAME + ")\\s*\\.\\s*" + TSQL_NAME + "?\\s*\\.\\s*|" + TSQL_NAME + "\\s*\\.\\s*)?" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "\\[?(?<procedure>sp_renamedb|sp_rename)]?(?![\\w$#@])", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE);
+    // One argument of the rename procedure: a string literal, positional or named (@objname = N'dbo.t')
+    private static final Pattern RENAME_PROCEDURE_ARGUMENT = Pattern.compile(
+        "\\s*(?:@(?<parameter>\\w+)\\s*=\\s*)?N?'(?<value>(?:[^']|'')*)'\\s*", Pattern.CASE_INSENSITIVE); //$NON-NLS-1$
+    // The parameters of sp_rename in their order; sp_renamedb has @dbname, @newname
+    private static final String[] RENAME_PROCEDURE_PARAMETERS = {"objname", "newname", "objtype"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    // One part of the object name a rename procedure gets: [quoted], "quoted" or plain
+    private static final Pattern RENAME_NAME_PART = Pattern.compile("\\[(?:[^\\]]|]])+]|\"[^\"]+\"|[^.\\s]+"); //$NON-NLS-1$
+    // RENAME without an object kind (Oracle, Altibase): a table, view, sequence or synonym of the session's schema
+    private static final Pattern RENAME_WITHOUT_KIND = Pattern.compile(
+        "(?:\\s+|--[^\\n]*(?:\\n|$)|/\\*.*?\\*/)*RENAME\\s+(?<name>\"[^\"]+\"|[\\p{L}_][\\p{L}\\p{N}_$#]*)\\s+TO\\s", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     // Guarded by this: the containers to read again, per session, until the run and the session's transaction end
     private final Map<DBCExecutionContext, Set<RefreshTarget>> pending = new LinkedHashMap<>();
@@ -94,16 +123,22 @@ final class SqlMetadataRefresh {
      * A statement succeeded (job thread): remembers the containers of the objects it changed.
      */
     void collect(@NotNull DBCSession session, @NotNull SQLQuery query) {
-        if (!DDL_WORD.matcher(query.getText()).find()) {
+        String text = query.getText();
+        boolean ddl = DDL_WORD.matcher(text).find();
+        if (!ddl && !RENAME_PROCEDURE.matcher(text).find()) {
             return;
         }
         DBCExecutionContext context = session.getExecutionContext();
         try {
-            DBPDataSource dataSource = context.getDataSource();
-            SQLDialect dialect = dataSource.getSQLDialect();
-            SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
-            syntaxManager.init(dialect, dataSource.getContainer().getPreferenceStore());
-            List<SQLObjectOperation> operations = SQLObjectOperationRecognizer.recognizeAll(dataSource, dialect, syntaxManager, query);
+            List<SQLObjectOperation> operations = new ArrayList<>(recognizeRenameProcedure(text));
+            if (ddl) {
+                DBPDataSource dataSource = context.getDataSource();
+                SQLDialect dialect = dataSource.getSQLDialect();
+                SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
+                syntaxManager.init(dialect, dataSource.getContainer().getPreferenceStore());
+                List<SQLObjectOperation> recognized = SQLObjectOperationRecognizer.recognizeAll(dataSource, dialect, syntaxManager, query);
+                operations.addAll(recognized.isEmpty() ? recognizeRenameWithoutKind(dialect, text) : recognized);
+            }
             if (operations.isEmpty()) {
                 return;
             }
@@ -245,6 +280,84 @@ final class SqlMetadataRefresh {
         DBSObjectContainer schemaContainer = catalog instanceof DBSObjectContainer objectContainer ? objectContainer : root;
         DBSObject schema = schemaContainer == null ? null : schemaContainer.getChild(monitor, schemaName);
         return schema != null ? schema : catalog != null ? catalog : root;
+    }
+
+    /**
+     * The objects the calls of {@code sp_rename} and {@code sp_renamedb} in the statement rename (SQL Server, Sybase). A
+     * column, index or statistics ({@code @objtype}) is renamed in its table, so the table's name is taken; a database
+     * ({@code sp_renamedb}, or {@code @objtype = 'DATABASE'}) reads the connection again, as other database renames do. A
+     * call in another database ({@code db.sys.sp_rename}) names that database: the object's schema in it when the name
+     * has one, else the database. Arguments that are not string literals (variables) are not read.
+     */
+    @NotNull
+    private static List<SQLObjectOperation> recognizeRenameProcedure(@NotNull String text) {
+        List<SQLObjectOperation> operations = new ArrayList<>();
+        Matcher call = RENAME_PROCEDURE.matcher(text);
+        while (call.find()) {
+            boolean database = call.group("procedure").equalsIgnoreCase("sp_renamedb"); //$NON-NLS-1$
+            String objectName = null;
+            String objectType = null;
+            Matcher argument = RENAME_PROCEDURE_ARGUMENT.matcher(text);
+            argument.region(call.end(), text.length());
+            for (int index = 0; index < RENAME_PROCEDURE_PARAMETERS.length && argument.lookingAt(); index++) {
+                String parameter = argument.group("parameter"); //$NON-NLS-1$
+                String name = parameter == null ? RENAME_PROCEDURE_PARAMETERS[index] : parameter.toLowerCase(Locale.ENGLISH);
+                String value = argument.group("value").replace("''", "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                if (name.equals("objname") || name.equals("dbname")) { //$NON-NLS-1$ //$NON-NLS-2$
+                    objectName = value;
+                } else if (name.equals("objtype")) { //$NON-NLS-1$
+                    objectType = value.strip().toUpperCase(Locale.ENGLISH);
+                }
+                int next = argument.end();
+                if (next >= text.length() || text.charAt(next) != ',') {
+                    break;
+                }
+                argument.region(next + 1, text.length());
+            }
+            if (objectName == null) {
+                continue;
+            }
+            List<String> nameParts = new ArrayList<>();
+            Matcher part = RENAME_NAME_PART.matcher(objectName);
+            while (part.find()) {
+                nameParts.add(part.group());
+            }
+            if (database || "DATABASE".equals(objectType)) { //$NON-NLS-1$
+                operations.add(new SQLObjectOperation(SQLObjectOperation.Operation.RENAME, SQLObjectOperation.ObjectKind.DATABASE, nameParts));
+                continue;
+            }
+            if (!nameParts.isEmpty() && ("COLUMN".equals(objectType) || "INDEX".equals(objectType) || "STATISTICS".equals(objectType))) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                // schema.table.column: the table
+                nameParts.removeLast();
+            }
+            if (nameParts.isEmpty()) {
+                continue;
+            }
+            String databaseName = call.group("db"); //$NON-NLS-1$
+            if (databaseName != null && nameParts.size() < 2) {
+                // The schema of the object in the other database is the default schema there, which is not known here
+                operations.add(new SQLObjectOperation(SQLObjectOperation.Operation.ALTER, SQLObjectOperation.ObjectKind.CATALOG, List.of(databaseName)));
+                continue;
+            }
+            if (databaseName != null && nameParts.size() == 2) {
+                nameParts.addFirst(databaseName);
+            }
+            operations.add(new SQLObjectOperation(SQLObjectOperation.Operation.RENAME, SQLObjectOperation.ObjectKind.TABLE, nameParts));
+        }
+        return operations;
+    }
+
+    /**
+     * The object of {@code RENAME old TO new} (Oracle, Altibase), which has no object kind and renames an object of the
+     * session's schema. The LSM grammar reads RENAME only with a kind ({@code RENAME TABLE}).
+     */
+    @NotNull
+    private static List<SQLObjectOperation> recognizeRenameWithoutKind(@NotNull SQLDialect dialect, @NotNull String text) {
+        Matcher matcher = RENAME_WITHOUT_KIND.matcher(text);
+        matcher.region(dialect.getStatementPrefixLength(text), text.length());
+        return matcher.lookingAt()
+            ? List.of(new SQLObjectOperation(SQLObjectOperation.Operation.RENAME, SQLObjectOperation.ObjectKind.TABLE, List.of(matcher.group("name")))) //$NON-NLS-1$
+            : List.of();
     }
 
     private static int getDepth(@NotNull DBNNode node) {
