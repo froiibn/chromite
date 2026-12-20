@@ -54,6 +54,9 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-12-20 {@link #refreshPartition}: 파티션·하위 파티션의 새로 고침 (결함 518, docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 키가 아닌 인덱스를 가리키는 외래 키의 대신 만든 참조 키를 외래 키마다 따로 두고 그 외래 키가 참조하는 열을 모두 넣음.
+ *   전에는 첫 열만 넣어 {@code c3(x, y) → p3(x, y)}의 참조 키가 {@code (x)}였고, MySQL Connector/J(키 이름을 알려 주지 않음)에서는 같은 테이블을
+ *   가리키는 외래 키들이 한 키를 나눠 가졌다 (결함 618, docs/chromite/schema-compare.md "외래 키의 참조 열")
  */
 public class MySQLTable extends MySQLTableBase
     implements DBPObjectStatistics, DBPReferentialIntegrityController, DBSPartitionContainer, DBSEntityConstrainable, DBSDescriptionEditable
@@ -683,13 +686,17 @@ public class MySQLTable extends MySQLTableBase
         }
         if (pk == null && pkTable != null) {
             log.warn("Can't find primary key for table " + pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL));
-            // Too bad. But we have to create new fake PK for this FK
-            String pkFullName = pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + "." + pkName;
+            // Too bad. But we have to create new fake PK for this FK: one for each FK, with every column it references
+            // (an FK on the first columns of an index that is no key has no key to point at; MySQL names no key for it)
+            String pkFullName = pkTable.getFullyQualifiedName(DBPEvaluationContext.DDL) + "." + pkName
+                + " " + fkTableCatalog + "." + fkTableName + "." + fkName;
             pk = pkMap.get(pkFullName);
             if (pk == null) {
                 pk = new MySQLTableConstraint(pkTable, pkName, null, DBSEntityConstraintType.PRIMARY_KEY, true);
                 pk.addColumn(new MySQLTableConstraintColumn(pk, pkColumn, keySeq));
                 pkMap.put(pkFullName, pk);
+            } else if (pkColumn != null && DBUtils.getConstraintAttribute(monitor, pk, pkColumn) == null) {
+                pk.addColumn(new MySQLTableConstraintColumn(pk, pkColumn, keySeq));
             }
         }
 
