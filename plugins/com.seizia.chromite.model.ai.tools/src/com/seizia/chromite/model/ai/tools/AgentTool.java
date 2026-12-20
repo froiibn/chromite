@@ -49,6 +49,8 @@ import java.util.Map;
  * - 2026-11-08 {@link #supports}: 도구가 쓸 수 있는 DB 종류(요청 크기를 줄이는 도구 고르기)
  * - 2026-11-12 부분 실패의 결과를 오류 결과로 넘김 (docs/chromite/ai-agent.md "배치의 부분 실패")
  * - 2026-11-15 {@link #writes}: DB 종류에 따라 쓰는 대상이 다른 합친 도구(backupDatabase) (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-20 호출의 시작과 끝을 {@link AgentModelLookup}에 알림: 모델에 없는 이름을 찾을 때의 새로 고침은 호출 하나에 연결마다 한 번
+ *   (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  */
 public abstract class AgentTool implements AIFunction {
 
@@ -63,6 +65,8 @@ public abstract class AgentTool implements AIFunction {
         }
         AIFunctionType type = toolContext.getTool().getType() == null ? AIFunctionType.INFORMATION : toolContext.getTool().getType();
         JsonElement result;
+        // The model is read again at most once per call and connection when a name is not in it
+        AgentModelLookup.beginCall();
         try {
             result = call(toolContext, toolContext.getTool().getId(), parameters);
         } catch (DBException e) {
@@ -72,6 +76,8 @@ public abstract class AgentTool implements AIFunction {
                 throw e;
             }
             return new AIFunctionResult(type, AgentJson.toText(partial), null, e);
+        } finally {
+            AgentModelLookup.endCall();
         }
         return new AIFunctionResult(type, AgentJson.toText(result));
     }

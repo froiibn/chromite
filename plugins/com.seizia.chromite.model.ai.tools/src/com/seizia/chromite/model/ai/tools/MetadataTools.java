@@ -25,7 +25,6 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPOverloadedObject;
-import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -33,7 +32,6 @@ import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
-import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.generator.SQLGeneratorDDL;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -68,8 +66,8 @@ import java.util.Set;
  * {@code SHOW CREATE TABLE}(엔진, 문자 집합)이 빠진 다른 글이 되었다. DDL 탭이 없는 객체만 객체 관리자의 CREATE다.
  * 객체는 SQL 이름 풀이처럼 컨테이너의 {@code getChild}(표·뷰)로 먼저 찾고, 없으면 Object Explorer가 컨테이너 아래 폴더에 보이는
  * 객체(시퀀스, 동의어, 루틴, 트리거, 형식, 패키지)에서, 그래도 없으면 컨테이너 표들의 트리거에서 찾는다. {@code getChild}는 SQL 이름
- * 풀이와 자동 완성이 표를 기대하고 쓰므로 바꾸지 않는다. 찾지 못하면 그 컨테이너를 Object Explorer의 새로 고침처럼(모델 캐시와 폴더)
- * 새로 고친 뒤 한 번 더 찾는다.
+ * 풀이와 자동 완성이 표를 기대하고 쓰므로 바꾸지 않는다. 찾지 못하면 모델에 있는 가장 가까운 컨테이너(그 스키마, 없으면 데이터베이스,
+ * 그것도 없으면 연결)를 Object Explorer의 새로 고침처럼(모델 캐시와 폴더) 새로 고친 뒤 한 번 더 찾는다({@link AgentModelLookup}).
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
@@ -81,6 +79,9 @@ import java.util.Set;
  *   탐색기 노드로 한다(PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다) (결함 564, docs/chromite/ai-agent.md "getObjectDdl")
  * - 2026-12-20 getObjectDdl: 표도 DDL 탭의 글. 표 DDL 생성기의 글은 DDL 탭과 달랐다(머리 주석, PostgreSQL의 붙은 트리거, MariaDB의 엔진·문자 집합이
  *   없음) (결함 571, docs/chromite/ai-agent.md "getObjectDdl")
+ * - 2026-12-20 getObjectDdl: 다시 찾기 전의 새로 고침은 모델에 있는 가장 가까운 컨테이너({@link AgentModelLookup}). 연결한 뒤 만든 스키마·
+ *   데이터베이스의 개체를 찾지 못했다: 새로 고칠 스키마가 모델에 없어 아무것도 새로 고치지 않았다 (결함 575, docs/chromite/ai-agent.md
+ *   "모델에서 이름 찾기")
  */
 public class MetadataTools extends AgentTool {
 
@@ -518,20 +519,10 @@ public class MetadataTools extends AgentTool {
         if (root == null || executionContext == null) {
             throw new DBException("The connection has no object model");
         }
-        DBSObject object = findObject(context.getMonitor(), executionContext, root, name);
-        if (object == null) {
-            // The model's and the navigator's caches may predate the object (created by the agent or another client): refresh
-            // its container once, as Object Explorer's Refresh does (the container's caches and its folders)
-            DBSObject parent = DBUtils.getObjectByPath(context.getMonitor(), executionContext, root, name.catalog(), name.schema(), null);
-            DBNDatabaseNode parentNode = parent == null || parent == root
-                ? null : DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(context.getMonitor(), parent, true);
-            if (parentNode != null) {
-                parentNode.refreshNode(context.getMonitor(), DBNEvent.FORCE_REFRESH);
-            } else if (parent != root && parent instanceof DBPRefreshableObject refreshable) {
-                refreshable.refreshObject(context.getMonitor());
-            }
-            object = findObject(context.getMonitor(), executionContext, root, name);
-        }
+        // The model's and the navigator's caches may predate the object, its schema or its database (created by the agent or
+        // another client): the nearest of them the model has is read again once, as Object Explorer's Refresh does
+        DBSObject object = AgentModelLookup.find(context.getMonitor(), dataSource, name.catalog(), name.schema(),
+            () -> findObject(context.getMonitor(), executionContext, root, name));
         if (object == null) {
             throw new AIToolArgumentException("Object '" + name.display() + "' not found");
         }

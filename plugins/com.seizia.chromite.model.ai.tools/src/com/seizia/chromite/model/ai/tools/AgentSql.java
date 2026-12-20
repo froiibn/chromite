@@ -48,6 +48,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
+import com.seizia.chromite.model.struct.rdb.DBSSchema;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.Connection;
@@ -180,6 +181,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   연결의 기본 문맥에서 보호 없이 계획했다. {@link Mode#ROLLBACK} 호출 동안 자동 커밋 문맥의 기록도 수동 커밋으로 둠({@link #recordManualCommit}):
  *   드라이버에서만 자동 커밋을 끄면 기록은 자동 커밋으로 남아, 기록을 보고 수동 커밋 세션을 거절하는 계획기(SAP HANA, Exasol)가 자동 커밋
  *   연결에서 거절한다 (docs/chromite/ai-agent.md "드라이버 계획기의 예상 계획")
+ * - 2026-12-20 {@link #open}의 {@code database}와 {@link #applySchema}의 스키마를 모델에서 찾지 못하면 연결의 목록(스키마는 그 데이터베이스)을
+ *   한 번 새로 고친 뒤 다시 찾음({@link AgentModelLookup}). 연결한 뒤 만든 데이터베이스는 "not found"였고, 새 스키마로의 setCurrentDatabase는
+ *   성공으로 답하고 스키마를 바꾸지 않았다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  */
 public final class AgentSql {
 
@@ -1010,8 +1014,14 @@ public final class AgentSql {
         DBSCatalog catalog = null;
         if (database != null) {
             DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
-            DBSObject child = root == null ? null : root.getChild(monitor, database);
-            if (!(child instanceof DBSCatalog found)) {
+            AgentModelLookup.Lookup<DBSCatalog> lookup = () ->
+                root != null && root.getChild(monitor, database) instanceof DBSCatalog child ? child : null;
+            // A database created after the model read the list is found after the connection's list is read again; a
+            // connection whose model has no databases (Oracle: schemas) has nothing to read again for a database name
+            DBSCatalog found = root != null && DBSCatalog.class.isAssignableFrom(root.getPrimaryChildType(monitor))
+                ? AgentModelLookup.find(monitor, dataSource, database, null, lookup)
+                : lookup.find();
+            if (found == null) {
                 throw new AIToolArgumentException("Database '" + database + "' not found on connection '" +
                     container.getName() + "'. Call listDatabases.");
             }
@@ -1064,6 +1074,16 @@ public final class AgentSql {
             return;
         }
         String catalog = contextDefaults.getDefaultCatalog() == null ? null : contextDefaults.getDefaultCatalog().getName();
+        // The switch finds the schema by name in the model (DBExecUtils.changeDefaultObject) and does nothing without it: a
+        // schema created after the model read the list is found after the list is read again
+        DBSObjectContainer root = DBUtils.getAdapter(DBSObjectContainer.class, dataSource);
+        if (root != null) {
+            AgentModelLookup.find(monitor, dataSource, catalog, schema, () -> {
+                DBSObject parent = catalog == null ? root : root.getChild(monitor, catalog);
+                return parent instanceof DBSObjectContainer schemas && schemas.getChild(monitor, schema) instanceof DBSSchema found
+                    ? found : null;
+            });
+        }
         DBExecUtils.setExecutionContextDefaults(monitor, dataSource, context, catalog, catalog, schema);
     }
 
