@@ -52,9 +52,11 @@ import java.util.*;
  * ({@code SQLServerViewManager}, {@code changeCreateToAlterDDL})가 만든다. 프로시저·함수·트리거와 같은 나눔이다. 주석을 쓰라는 DDL에는
  * 뷰와 열의 설명이 정의 뒤의 배치로 붙는다(CREATE VIEW는 배치의 유일한 문장이어야 한다). DDL 원본({@code OPTION_DDL_SOURCE}: DDL 탭,
  * View DDL, SQL 생성 ▸ DDL, 스키마 DDL, Agent의 DDL 도구)에는 그 뒤에 뷰의 인덱스가 인덱스마다 한 배치로 붙는다. 클러스터형 인덱스가 먼저다
- * (비클러스터형 인덱스와 {@code NOEXPAND}로 읽는 뷰가 그것을 요구한다). 스키마 비교가 읽는 글(옵션 없음)과 {@code OPTION_SKIP_INDEXES}에는
+ * (비클러스터형 인덱스와 {@code NOEXPAND}로 읽는 뷰가 그것을 요구한다). 스키마 비교가 비교하는 글(옵션 없음)과 {@code OPTION_SKIP_INDEXES}에는
  * 붙지 않는다. 뷰의 인덱스는 스키마의 인덱스 캐시에 있고, {@link #getIndexes}는 전처럼 비어 있다(탐색기와 결과 편집기의 키 찾기가 보던 것 그대로).
  * 인덱스마다의 글({@link #getIndexActions})은 수정의 {@code ALTER VIEW} 뒤에도 같은 순서로 쓰인다: {@code ALTER VIEW}가 뷰의 인덱스를 모두 지운다.
+ * 뷰는 {@code OPTION_SKIP_INDEXES}를 받는다고 알린다({@link #supportsObjectDefinitionOption}). DB마다의 코드가 없는 스키마 비교는 그것으로
+ * DDL 원본이 인덱스를 쓰는 뷰임을 알고, 바꾸거나 새로 만드는 뷰를 그 글로 쓴다(뷰를 지우면 인덱스도 지워진다).
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
@@ -67,6 +69,8 @@ import java.util.*;
  *   (작업 593, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰")
  * - 2026-12-20 Chromite: 인덱스마다의 글을 {@link #getIndexActions}로 냄. 수정의 {@code ALTER VIEW}가 지운 인덱스를 DDL과 같은 글로 다시 만든다
  *   (결함 596, docs/chromite/mssql-schema-ddl.md "인덱스된 뷰의 수정")
+ * - 2026-12-20 Chromite: {@code OPTION_SKIP_INDEXES}를 받는다고 알림. 스키마 비교 스크립트가 바꾸는 뷰를 지우고 인덱스 없이 만들어 인덱스를
+ *   알리지 않고 잃었다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -264,9 +268,12 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
         return super.refreshObject(monitor);
     }
 
+    /**
+     * {@code OPTION_SKIP_INDEXES}: the DDL source writes the view's indexes after it, and this option leaves them out.
+     */
     @Override
     public boolean supportsObjectDefinitionOption(@NotNull String option) {
-        return false;
+        return DBPScriptObject.OPTION_SKIP_INDEXES.equals(option);
     }
 
     @Override

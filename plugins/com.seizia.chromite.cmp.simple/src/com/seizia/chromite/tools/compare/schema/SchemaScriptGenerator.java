@@ -23,6 +23,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBPScriptObject;
+import com.seizia.chromite.model.DBPScriptObjectExt2;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommand;
 import com.seizia.chromite.model.edit.DBECommandContext;
@@ -114,6 +115,8 @@ import java.util.regex.Pattern;
  *     인덱스 만들기({@code CREATE [UNIQUE] INDEX … ON … (…)}, 같은 종류 DB에서 원본 정의가 있으면 그 정의). 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의를
  *     대상 스키마 이름으로 바꿔 쓴다({@link SchemaNameMapper}). 바꾸기는 루틴·트리거의 정의가 {@code CREATE OR REPLACE/ALTER}면 그것만,
  *     아니면 대상 객체를 지우고 다시 만든다. 뷰는 늘 지우고 다시 만든다(PostgreSQL은 열이 바뀐 뷰를 REPLACE하지 못한다).
+ *     DDL이 뒤에 인덱스를 쓰는 뷰({@link DBPScriptObject#OPTION_SKIP_INDEXES}를 받는 뷰: SQL Server 인덱스된 뷰)는 그 DDL 원본으로
+ *     만든다. 뷰를 지우면 인덱스도 지워지므로 원본의 인덱스를 뷰 뒤에 다시 쓴다. DB마다의 코드 없이 드라이버가 알린다.
  *     다른 종류 DB로는 옮길 수 없다는 주석을 남긴다.</li>
  *     <li>키의 {@code CONSTRAINT <이름>}은 같은 종류 DB에서, 원본 테이블의 DDL(View DDL과 같은 정의)이 그 이름으로 키를 선언할 때만 쓴다
  *     ({@code CONSTRAINT <이름>}, MySQL의 {@code UNIQUE KEY <이름>}).
@@ -155,6 +158,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 시퀀스의 형식을 맞춤: PostgreSQL은 {@code ALTER SEQUENCE … AS}(원본의 최솟값·최댓값을 같은 문장에), 다른 DB는 주석.
  *   전에는 형식을 비교하지 않았고, PostgreSQL에서 형식 때문에 다른 최댓값을 따로 쓴 {@code ALTER SEQUENCE … MAXVALUE}가 대상 형식의 범위를
  *   넘어 실패했다 (결함 573, docs/chromite/schema-compare.md "시퀀스 형식")
+ * - 2026-12-20 인덱스를 뒤에 쓰는 뷰(SQL Server 인덱스된 뷰)를 그 DDL 원본으로 만듦. 전에는 바꾸는 뷰를 지우고 인덱스 없이 만들어
+ *   대상의 인덱스를 알리지 않고 잃었고, 새 뷰도 인덱스 없이 만들어 {@code NOEXPAND}로 읽는 뷰가 8171로 실패했다
+ *   (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
  */
 public final class SchemaScriptGenerator {
 
@@ -1147,6 +1153,23 @@ public final class SchemaScriptGenerator {
     // Definitions
 
     /**
+     * The source text the script makes an object with: its definition ({@link SchemaComparer#readDefinition}), or for a
+     * view whose DDL writes its indexes after it (it takes {@link DBPScriptObject#OPTION_SKIP_INDEXES}: SQL Server indexed
+     * views) that DDL ({@link DBPScriptObject#OPTION_DDL_SOURCE}). Dropping or altering the view drops its indexes, and a
+     * view made without them is not the source's: a view that reads it {@code WITH (NOEXPAND)} fails (SQL Server 8171).
+     * The compare reads the definition alone, so only the script changes.
+     */
+    @Nullable
+    private String readScriptDefinition(@NotNull DBSObject source) throws DBException {
+        if (source instanceof DBPScriptObjectExt2 scriptObject && scriptObject.supportsObjectDefinitionOption(DBPScriptObject.OPTION_SKIP_INDEXES)) {
+            Map<String, Object> options = new HashMap<>();
+            options.put(DBPScriptObject.OPTION_DDL_SOURCE, true);
+            return SchemaComparer.readDefinition(monitor, source, options);
+        }
+        return SchemaComparer.readDefinition(monitor, source);
+    }
+
+    /**
      * A view, routine, trigger or sequence from its source definition (same database type only; a note otherwise).
      */
     private void createFromDefinition(@NotNull DBSObject source, @NotNull List<DBEPersistAction> phase) throws DBException {
@@ -1154,7 +1177,7 @@ public final class SchemaScriptGenerator {
             phase.add(comment(NLS.bind(SchemaCompareMessages.script_other_database, getFullName(source))));
             return;
         }
-        String definition = SchemaComparer.readDefinition(monitor, source);
+        String definition = readScriptDefinition(source);
         if (definition == null) {
             phase.add(comment(NLS.bind(SchemaCompareMessages.script_no_definition, getFullName(source))));
             return;
@@ -1169,7 +1192,7 @@ public final class SchemaScriptGenerator {
     }
 
     private void replaceDefinition(@NotNull SchemaCompareItem.Kind kind, @NotNull DBSObject source, @NotNull DBSObject target) throws DBException {
-        String definition = SchemaComparer.readDefinition(monitor, source);
+        String definition = readScriptDefinition(source);
         if (definition == null) {
             createCode.add(comment(NLS.bind(SchemaCompareMessages.script_no_definition, getFullName(source))));
             return;
