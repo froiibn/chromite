@@ -98,6 +98,8 @@ ChatGPT 계정 방식은 목록 API가 있으므로 내장 정적 모델 목록�
 
 ## 변경 이력
 
+- 2026-12-21 엔진의 오류 글(ChatGPT 계정 로그인의 오류 본문, Chat Completions의 JSON이 아닌 도구 호출 인수, JSON이 아닌 HTTP 오류 본문)을 자를 때
+  두 반쪽 문자를 가르지 않음(결함 654, [ai-agent.md](ai-agent.md) "모델에 가지 않는 글의 자르기").
 - 2026-12-21 대화 기록을 토큰 예산에 맞춰 줄일 때(`ChatTruncator`) 메시지를 두 반쪽 문자 사이에서 자르지 않음(결함 653,
   [ai-agent.md](ai-agent.md) "두 반쪽 문자를 가르지 않는 자르기").
 - 2026-12-19 DataDam AI 엔진 문단을 삭제 사실로 고침(작업 505, [datadam-removal.md](datadam-removal.md)).

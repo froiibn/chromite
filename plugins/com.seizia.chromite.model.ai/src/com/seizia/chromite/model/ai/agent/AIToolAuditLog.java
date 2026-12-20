@@ -24,6 +24,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.AITextUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -60,6 +61,8 @@ import java.util.Map;
  * - 2026-12-04 {@code calledAs}를 더 쓰지 않음: 26.2.0에서 옛 ID로 부를 수 없다. 그 필드가 있는 예전 기록은 그대로 읽힌다
  * - 2026-12-15 분류를 정하기 전에 거절된 호출의 기록에는 {@code access}가 없다. 전에는 도구의 정적 분류(모르는 도구는 READ)를 적었다
  *   (앱 변경 345, docs/chromite/ai-agent.md "감사 기록")
+ * - 2026-12-21 2,000자를 넘는 인수를 두 반쪽 문자 사이에서 자르지 않음({@link AITextUtils#characterEnd}). 반쪽이 남으면 기록 줄을 UTF-8로
+ *   쓰지 못해 그 호출의 기록이 통째로 빠졌다 (결함 654, docs/chromite/ai-agent.md "감사 기록")
  */
 public final class AIToolAuditLog {
 
@@ -248,7 +251,7 @@ public final class AIToolAuditLog {
             if (isSecretName(e.getKey())) {
                 value = MASK;
             } else if (value instanceof String text && text.length() > MAX_ARGUMENT_CHARS) {
-                value = text.substring(0, MAX_ARGUMENT_CHARS) + "... (" + text.length() + " chars)"; //$NON-NLS-1$ //$NON-NLS-2$
+                value = text.substring(0, AITextUtils.characterEnd(text, MAX_ARGUMENT_CHARS)) + "... (" + text.length() + " chars)"; //$NON-NLS-1$ //$NON-NLS-2$
             } else if (value instanceof Map<?, ?> map) {
                 Map<String, Object> nested = new LinkedHashMap<>();
                 map.forEach((k, v) -> nested.put(String.valueOf(k), v));

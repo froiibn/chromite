@@ -55,6 +55,7 @@ import java.util.Set;
  * - 2026-11-07 최초 작성
  * - 2026-12-21 열 형식에 맞지 않는 값을 오류 글에 넣을 때 앞 100자를 두 반쪽 문자를 가르지 않고 자름({@link AITextUtils#characterEnd})
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-21 날짜 값을 앞 10자로 읽을 때도 두 반쪽 문자를 가르지 않음. 그 부분이 해석 오류 글에 들어가 모델에 간다 (결함 654, 같은 절)
  */
 final class AgentValues {
 
@@ -115,7 +116,10 @@ final class AgentValues {
                 case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, new BigDecimal(text.trim()));
                 case Types.REAL, Types.FLOAT, Types.DOUBLE -> statement.setDouble(index, Double.parseDouble(text.trim()));
                 case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, parseBoolean(text));
-                case Types.DATE -> statement.setObject(index, LocalDate.parse(text.trim().substring(0, Math.min(10, text.trim().length()))));
+                case Types.DATE -> {
+                    String date = text.trim();
+                    statement.setObject(index, LocalDate.parse(date.substring(0, AITextUtils.characterEnd(date, Math.min(10, date.length())))));
+                }
                 case Types.TIME -> statement.setObject(index, LocalTime.parse(text.trim()));
                 case Types.TIMESTAMP -> statement.setObject(index, parseTimestamp(text.trim()));
                 case Types.TIMESTAMP_WITH_TIMEZONE -> statement.setObject(index, OffsetDateTime.parse(text.trim()));

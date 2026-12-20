@@ -29,6 +29,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
@@ -72,6 +73,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-07 최초 작성
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): exportData의 format → fileFormat, 행 수 인수 maxRows → limit
+ * - 2026-12-21 XLSX 칸 한도(32,767자)에서 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}). 전에는 남은 반쪽이 파일에 {@code ?}로
+ *   쓰였다 (결함 654, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public class TransferTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -231,8 +234,9 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
                         cell.setCellValue(b);
                     } else {
                         String text = text(value);
-                        // Excel cells hold at most 32767 characters
-                        cell.setCellValue(text.length() > 32767 ? text.substring(0, 32767) : text);
+                        // Excel cells hold at most 32767 characters (UTF-16 units: POI refuses a longer text). A cut between the two
+                        // halves of a character would leave a lone half, which the file's UTF-8 writes as '?'
+                        cell.setCellValue(text.length() > 32767 ? text.substring(0, AITextUtils.characterEnd(text, 32767)) : text);
                     }
                 }
             }
