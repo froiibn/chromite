@@ -29,6 +29,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntityAttributeRef;
 import com.seizia.chromite.model.struct.DBSEntityConstraint;
 import com.seizia.chromite.model.struct.DBSEntityConstraintType;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSTableColumn;
 import com.seizia.chromite.model.struct.rdb.DBSTableConstraintColumn;
 import org.jkiss.utils.CommonUtils;
@@ -42,6 +43,8 @@ import java.util.List;
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명(확장 속성 MS_Description)을 키 목록과 함께 읽어 Properties에 보임. 테이블 DDL이 주석을 쓰라고 하면
  *   {@code SQLServerBaseTableManager}가 그 설명을 쓴다 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 키의 인덱스가 클러스터형인지 Properties에 보임({@link #isClustered}). DDL은 기본과 다른 키에 그것을 쓴다
+ *   (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
@@ -61,6 +64,16 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
     @Property(viewable = true, order = 10)
     public SQLServerTableIndex getIndex() {
         return index;
+    }
+
+    /**
+     * Whether the key's index is clustered, as the key's declaration says it ({@code CLUSTERED} or {@code NONCLUSTERED}).
+     * None for a key without its index: a new key is clustered or not as the server decides when it is created.
+     */
+    @Nullable
+    @Property(viewable = true, order = 11)
+    public Boolean isClustered() {
+        return index == null ? null : DBSIndexType.CLUSTERED.equals(index.getIndexType());
     }
 
     /**
