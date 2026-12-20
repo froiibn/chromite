@@ -38,6 +38,8 @@ import java.util.*;
  * - 2026-12-21 계획 줄이 "("로 끝나면 연산 이름을 나누다 {@code ArrayIndexOutOfBoundsException}을 냄: 끝의 빈 조각도 남김. 위에 그 깊이의 노드가
  *   없으면 {@code IllegalArgumentException} 대신 null을 돌려주어 계획 글을 읽는 쪽이 이유를 적은 오류를 냄
  *   (결함 632, docs/chromite/model-fixes.md "Altibase 계열의 빈 계획 글과 들여쓰기")
+ * - 2026-12-21 INSERT 노드의 종류가 오타("INERT")로 MODIFY가 아니었음. 노드 글이 연산 줄과 그 자세한 줄이 되어 연산 이름과 옵션을 첫 줄에서만
+ *   읽음. 저장한 계획 파일에 plan이 없으면 NPE 대신 빈 글(결함 633, docs/chromite/model-fixes.md "Altibase 계열 계획 나무의 형제 노드")
  */
 public class AltibasePlanNode extends AbstractExecutionPlanNode  {
 
@@ -100,26 +102,28 @@ public class AltibasePlanNode extends AbstractExecutionPlanNode  {
 
         this.id = JSONUtils.getInteger(attributes, "id");
         this.depth = JSONUtils.getInteger(attributes, "depth");
-        this.plan = JSONUtils.getString(attributes, "plan");
+        // A hand-edited file may have no plan: an empty one, as the other planners load missing attributes
+        this.plan = JSONUtils.getString(attributes, "plan", "");
         this.parentId = JSONUtils.getInteger(attributes, "parent_id", 0);
 
         setOperation();
     }
 
     /**
-     * Set operation type
+     * Set operation type from the operator line, the first line of the plan (the detail lines follow it)
      * 1. SCAN (PARTITON:...) -> operation: SCAN, options: PARTITION...
      * 2. Otherwise -> set operation only.
      */
     private void setOperation() {
+        String operatorLine = plan.split("\n", 2)[0];
         // e.g. SCAN ( PARTITION: " )
-        if (plan.contains("(")) {
+        if (operatorLine.contains("(")) {
             // Keep the trailing empty part: a plan ending with "(" still has the options part
-            String[] splittedPlan = plan.trim().split("\\(", -1);
+            String[] splittedPlan = operatorLine.trim().split("\\(", -1);
             operation = splittedPlan[0].trim();
             options = splittedPlan[1].replace(")", "").trim();
         } else {
-            operation = plan.trim();
+            operation = operatorLine.trim();
             options = "";
         }
     }
@@ -314,7 +318,7 @@ public class AltibasePlanNode extends AbstractExecutionPlanNode  {
                     case "UNION":
                         return DBCPlanNodeKind.UNION;
 
-                    case "INERT":
+                    case "INSERT":
                     case "UPDATE":
                     case "DELETE":
                         return DBCPlanNodeKind.MODIFY;
