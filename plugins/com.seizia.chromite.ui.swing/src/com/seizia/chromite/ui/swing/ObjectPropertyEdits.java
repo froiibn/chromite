@@ -77,6 +77,9 @@ import java.util.function.Function;
  *     {@link AbstractCommandContext}(atomic=false)다. 원자적 묶음은 되돌릴 때 반영기({@code undoCommand})를 부르지 않아 객체에 새 값이 남는다.
  *     미리 보기에서 취소, 트랜잭션 질문에서 취소, 실행 오류, 문장이 없는 변경이면 {@code runChange}가 {@code resetChanges(true)}로 명령을 되돌려
  *     객체가 원래 값으로 돌아간다(더러운 상태로 남지 않음).</li>
+ *     <li>저장 뒤 다른 보기: 값을 객체에 쓸 때 모델이 개체의 변경 알림을 내므로, 그때 보이던 다른 보기(Object Details의 DDL 탭 등)는 실행 전에
+ *     다시 읽는다. 저장이 성공한 뒤에는 모델이 알림을 내지 않으므로({@code ObjectChangeCommand#updateModel}은 새 개체만) 여기서 한 번 더 낸다:
+ *     그러지 않으면 DDL을 서버에서 다시 읽는 개체(MySQL 이벤트)의 DDL 탭이 저장 전 글을 Refresh까지 보인다. 취소·실패면 되돌리기가 알림을 낸다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -85,6 +88,8 @@ import java.util.function.Function;
  *   지수(1e3)는 받지 않는다: 같은 값을 소수로 쓸 수 있다. 지금 값은 지수 모양이어도 그대로 보인다
  * - 2026-12-09 Object Details 목록 탭의 칸 편집이 같은 길을 쓰도록 속성 창에 있던 여러 줄 대화상자 열기({@link #editInDialog})와
  *   값 읽기·변경 확인·저장 순서({@link #commit})를 이리로 옮김 (앱 변경 #310, docs/chromite/swing-object-properties.md "목록 탭의 칸 편집")
+ * - 2026-12-20 저장이 성공하면 개체의 변경 알림을 냄({@link #apply}): 열린 Object Details의 DDL 탭이 실행 전에 읽은 글을 Refresh까지
+ *   보였다 (결함 550, docs/chromite/swing-object-properties.md "저장 뒤 다른 보기")
  */
 final class ObjectPropertyEdits {
 
@@ -427,7 +432,8 @@ final class ObjectPropertyEdits {
     /**
      * Changes the property and saves it the way the Object Explorer commands do: the script first (Cancel is the default
      * button), the open transaction question, the DDL on the connection's default context. A canceled or failed change
-     * is undone in the model. EDT.
+     * is undone in the model. A saved change is announced as a change of the object, so that the other views of it read
+     * it again (see the class comment). EDT.
      */
     static void apply(
         @NotNull ExplorerObjectCommands commands,
@@ -440,7 +446,7 @@ final class ObjectPropertyEdits {
         if (dataSource == null) {
             return;
         }
-        commands.runChange(NLS.bind(CoreMessages.properties_change_title, edit.name()), dataSource.getContainer(),
+        boolean saved = commands.runChange(NLS.bind(CoreMessages.properties_change_title, edit.name()), dataSource.getContainer(),
             CoreMessages.properties_change_error, (monitor, changes) -> {
                 DBCExecutionContext executionContext = DBUtils.getDefaultContext(object, false);
                 if (executionContext == null) {
@@ -461,6 +467,9 @@ final class ObjectPropertyEdits {
                     throw new DBException(CommonUtils.notEmpty(e.getMessage()), e);
                 }
             });
+        if (saved) {
+            DBUtils.fireObjectUpdate(object);
+        }
     }
 
     /**

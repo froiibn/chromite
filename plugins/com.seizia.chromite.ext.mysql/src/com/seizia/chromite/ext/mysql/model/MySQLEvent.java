@@ -39,6 +39,7 @@ import java.sql.SQLException;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -52,7 +53,8 @@ import java.util.Map;
  * 오류다.
  * 일정 절({@link #appendSchedule})과 상태 절({@link #getStatusClause})은 DDL 글과 관리자({@code MySQLEventManager})의 {@code ALTER EVENT}가
  * 함께 쓴다. 관리자가 일정의 한 조각만 바꿀 때 나머지 조각은 서버의 지금 값({@link #readCurrent})이다. 관리자의 ALTER EVENT가 성공하면 같은
- * 세션에서 값을 다시 읽는다({@link #readValues}).
+ * 세션에서 값을 다시 읽는다({@link #readValues}). 이벤트 속성 대화상자({@code MySQLEventDefinition})도 상태 절과 간격 값 쓰기
+ * ({@link #toIntervalValue})를 같은 규칙으로 쓴다.
  * Body 속성({@code EVENT_BODY})은 본문의 언어(늘 {@code SQL})이고 바꾸는 절이 없어 고칠 수 없다.
  *
  * 변경 이력:
@@ -62,10 +64,17 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 일정·상태 절을 관리자와 함께 쓰고, 서버의 지금 행을 읽는 {@link #readCurrent}, 변경 뒤 같은 세션에서 다시 읽는
  *   {@link #readValues}를 둠. Body 속성을 고칠 수 없게 함
  *   (결함 545, 같은 문서 "MySQL·MariaDB 이벤트의 속성 변경").
+ * - 2026-12-20 Chromite: 상태 목록({@link #STATUSES})과 간격 값 쓰기({@link #toIntervalValue})를 관리자에서 옮겨 이벤트 속성
+ *   대화상자({@code MySQLEventDefinition})와 함께 씀(결함 550, 같은 문서 "MySQL·MariaDB 이벤트 속성 대화상자").
  */
 public class MySQLEvent implements MySQLSourceObject, DBPSaveableObject, DBPQualifiedObject {
 
     private static final String CAT_DETAILS = "Details";
+
+    /**
+     * The statuses {@code information_schema.EVENTS} gives (MariaDB SLAVESIDE_DISABLED, MySQL REPLICA_SIDE_DISABLED).
+     */
+    public static final List<String> STATUSES = List.of("ENABLED", "DISABLED", "SLAVESIDE_DISABLED", "REPLICA_SIDE_DISABLED"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     private MySQLCatalog catalog;
     private boolean persisted;
@@ -327,8 +336,22 @@ public class MySQLEvent implements MySQLSourceObject, DBPSaveableObject, DBPQual
     }
 
     /**
+     * An interval value as EVERY takes it: a number as it is, a compound value ('1:30' for HOUR_MINUTE) quoted. The server
+     * gives a compound value quoted already, and the grid and the event dialog show it so; it is written as it is (quoting
+     * it again sent '''1:30''', which the servers read leniently). A value typed without the quotes is quoted here.
+     */
+    @NotNull
+    public static String toIntervalValue(@NotNull DBSObject object, @NotNull String value) {
+        if (value.isEmpty() || value.matches("\\d+") || (value.length() > 1 && value.startsWith("'") && value.endsWith("'"))) {
+            return value;
+        }
+        return SQLUtils.quoteString(object, value);
+    }
+
+    /**
      * The ENABLE / DISABLE clause of a status as {@code information_schema.EVENTS} gives it. Any status other than ENABLED
      * and DISABLED (SLAVESIDE_DISABLED, MySQL's REPLICA_SIDE_DISABLED) is DISABLE ON SLAVE, which MySQL 8.4 still takes.
+     * A changed status is checked against {@link #STATUSES} before it is written (the manager, the event dialog).
      */
     @NotNull
     public static String getStatusClause(@Nullable String status) {

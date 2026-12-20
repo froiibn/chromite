@@ -216,6 +216,8 @@ import java.util.function.Supplier;
  *   docs/chromite/swing-grid-column-filters.md "열 이름을 편집기로 끌기")
  * - 2026-12-19 삭제 확인(질문·목록), 변경 실패 오류, 이름 바꾸기 질문의 이름에 오버로드된 루틴의 인자 목록을 붙임: 전에는 PostgreSQL
  *   {@code s.f}의 오버로드가 모두 같은 이름이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
+ * - 2026-12-20 {@link #runChange}가 변경이 오류 없이 실행됐는지 돌려줌: 속성 변경이 성공하면 개체의 변경 알림을 낸다
+ *   ({@link ObjectPropertyEdits#apply}, 결함 550, docs/chromite/swing-object-properties.md "저장 뒤 다른 보기")
  */
 final class ExplorerObjectCommands {
 
@@ -1255,8 +1257,10 @@ final class ExplorerObjectCommands {
      * the open transaction question). Canceled or failed changes are discarded; nothing is left in the model.
      *
      * @param errorMessage the error of a failed object, {@code {0}} = the object
+     * @return true if the change ran without an error; false if it had no statement, was canceled or opened in a query
+     *         window, or failed
      */
-    void runChange(
+    boolean runChange(
         @NotNull String title,
         @NotNull DBPDataSourceContainer container,
         @NotNull String errorMessage,
@@ -1266,17 +1270,17 @@ final class ExplorerObjectCommands {
         try {
             prepared = ProgressDialog.runTask(NavigatorMessages.navigator_change_progress, monitor -> prepare(monitor, builder));
         } catch (DBInterruptedException e) {
-            return;
+            return false;
         } catch (DBException e) {
             DBWorkbench.getPlatformUI().showError(title, null, e);
-            return;
+            return false;
         }
         if (prepared.script().isBlank()) {
             // The object manager makes no statement for the change (e.g. a property the database cannot alter): nothing to run
             discard(prepared.changes());
             JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(owner), NavigatorMessages.navigator_change_no_script, title,
                 JOptionPane.INFORMATION_MESSAGE);
-            return;
+            return false;
         }
         String header = NLS.bind(prepared.ddlCommits()
             ? NavigatorMessages.navigator_change_preview_header_ddl_commit
@@ -1288,7 +1292,7 @@ final class ExplorerObjectCommands {
             if (result == ScriptPreviewDialog.Result.OPEN_IN_EDITOR) {
                 openScript(container, prepared);
             }
-            return;
+            return false;
         }
         DBSObject[] current = new DBSObject[1];
         try {
@@ -1317,7 +1321,9 @@ final class ExplorerObjectCommands {
             discard(prepared.changes());
             String objectName = current[0] == null ? "" : ObjectExplorerPanel.getObjectFullName(current[0]); //$NON-NLS-1$
             DBWorkbench.getPlatformUI().showError(title, NLS.bind(errorMessage, objectName), e);
+            return false;
         }
+        return true;
     }
 
     /**
