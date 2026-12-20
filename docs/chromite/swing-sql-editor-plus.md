@@ -230,6 +230,8 @@ Swing 프런트엔드([swing-frontend.md](swing-frontend.md))의 SQL 편집기(�
   `plan-filter`, `plan-compute`(=), `plan-top`, `plan-parallelism`, `plan-insert`, `plan-update`, `plan-delete`, `plan-operator`(그 밖).
   연산 이름의 낱말로 고른다(`PlanDiagramBuilder.classify`): DB마다 같은 연산의 이름이 달라(`Clustered Index Seek` / `Index Scan`+`Index-Cond` / `INDEX RANGE SCAN` /
   MySQL `access_type` ref) 공통 종류(`DBCPlanNodeKind`)로는 Seek·Scan·Lookup을 나누지 못한다. 순서가 중요하다: 해시로 하는 집계는 집계, 병렬 스캔은 스캔.
+  이름에 읽는 방법이 없는 DB는 모델이 따로 둔 값을 낱말로 바꿔 넘긴다(PostgreSQL `Index-Cond`, MySQL `access_type`, Altibase 계열 노드의 옵션, 아래
+  "Altibase 계열 계획의 연산자 아이콘").
 
 #### 원본 보기
 
@@ -276,7 +278,7 @@ would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 
 | PostgreSQL | 전체: 비용 %(Total-Cost에서 자식 비용을 뺀 값), 예상·실제 행(× Actual-Loops), 어긋남 표시, 넘침 경고, 문장 상자(SQL 첫 단어) | EXPLAIN XML |
 | MySQL / MariaDB | 공통 모델: JSON 노드 이름(`query_block`, `nested_loop`, `table`…), 개체 `테이블 (access_type)`, `access_type`으로 Seek/Scan 아이콘, 예상 행(`rows`/`rows_examined_per_scan`), 비용 %(공통 방식. 자기 비용이 없는 중간 노드는 0%, 하위 트리 비용은 자식 비용의 합 — 2026-11-07 모델 수정, [model-fixes.md](model-fixes.md)). 뿌리 `select`/`query_block`이 문장 상자. 실제 계획 없음(아래 "미룬 일") | JSON |
 | Oracle | 공통 모델: 연산(옵션)(`TABLE ACCESS (FULL)`, `INDEX (RANGE SCAN)`…, 뿌리 `SELECT STATEMENT`가 문장 상자), 개체 `소유자.이름`, 비용 %(하위 트리 COST에서 자식 COST를 뺀 값), 예상 행(CARDINALITY). 적응 계획은 쓰는 행만(아래 "Oracle 적응 계획"). 실제 계획(2026-11-08): 실제 행(A-Rows), 예상 행 × Starts, 어긋남 표시, 실행 횟수, 시간 | 예상 DBMS_XPLAN.DISPLAY, 실제 DISPLAY_CURSOR(ALLSTATS LAST) 글자 |
-| Altibase | 공통 모델: 계획 줄 이름(`PROJECT`, `SCAN`…). 실제 계획(2026-11-08)은 같은 모양이고 계획 글자의 ACCESS가 그 실행의 실제 접근 수(예상은 `??`) | 드라이버가 준 계획 글자 |
+| Altibase | 공통 모델: 계획 줄 이름(`PROJECT`, `SCAN`…), 아이콘과 개체는 노드의 옵션에서(읽는 방법, 조인 방법, `TABLE`·`INDEX`, 아래 "Altibase 계열 계획의 연산자 아이콘"). 실제 계획(2026-11-08)은 같은 모양이고 계획 글자의 ACCESS가 그 실행의 실제 접근 수(예상은 `??`) | 드라이버가 준 계획 글자 |
 | 그 밖의 DB | 공통 모델(`DBCPlanNode` 이름·개체·조건, `DBCPlanCostNode` 비용·행). 아이콘은 연산 이름의 낱말로 | 모델이 남긴 원문 |
 
 #### 모델 변경
@@ -286,6 +288,8 @@ would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 
   (번들 지역화 `meta.*` 키, 영어·한국어). 키 조회는 XML에서 `PhysicalOp="Clustered Index Seek"`이고 `IndexScan Lookup="1"`로만 구별되므로
   연산 이름을 SQL Server 도구처럼 `Key Lookup`으로 바꿨다(트리 보기에도 같은 이름이 보인다).
 - `ext.mssql` MANIFEST: Swing 번들이 SQL Server 계획 노드를 읽도록 `com.seizia.chromite.ext.mssql.model.plan`을 내보낸다(다른 DB의 계획 패키지는 원래 내보냄).
+- `ext.altibase` MANIFEST(2026-12-21, 결함 637): 같은 까닭으로 `com.seizia.chromite.ext.altibase.model.plan`을 내보낸다. Swing 번들이 필요로 하는 DB의
+  계획 패키지 가운데 이것만 내보내지 않았다.
 - `OracleExecutionPlan`(DBeaver 파일, Chromite 수정 표시와 Javadoc): 계획 행을 읽은 뒤 같은 세션·같은 STATEMENT_ID로 `DBMS_XPLAN.DISPLAY` 글자를 읽어 원문으로 둔다.
   `getPlanSourceDataFormat`은 그 글자가 있으면 TEXT, 없으면 예전처럼 RESULT_SET이다. 이 값을 읽는 다른 코드는 없다(검색으로 확인: `getPlanSourceData` 호출은 원본 보기뿐).
 
@@ -306,6 +310,29 @@ would end the open transaction.")은 `ExecutionPlanView.Entry`에 계획 없이 
 - 확인(2026-11-08, Oracle 23ai, 시험 스키마 `CHR_RESULTS_PLAN`의 t1 10,000행·t2 50,000행): 트리 `SELECT STATEMENT`(77) → `HASH JOIN`(77) → `TABLE ACCESS (FULL) T1`(9),
   `TABLE ACCESS (FULL) T2`(68). 그림은 `HASH JOIN` 0%·`T1` 12%·`T2` 88%. 적응 계획이 아닌 `WHERE id = 7`은 `TABLE ACCESS (BY INDEX ROWID)` → `INDEX (UNIQUE SCAN)` 그대로.
   같은 계획의 PLAN_TABLE 9행과 display_map은 `sqlplus`로 읽어 맞춰 보았다.
+
+#### Altibase 계열 계획의 연산자 아이콘 (2026-12-21, 결함 637)
+
+- 증상: Altibase 계열 연결의 그래픽 계획에서 모든 `SCAN`이 Scan 아이콘이었다(인덱스 범위 읽기도 Seek가 아님). 조인은 `MERGE-JOIN` 계열 말고는
+  모두 기본 아이콘(`plan-operator`)이었고, 상자의 개체 줄은 연산 이름을 한 번 더 썼다.
+- 원인: 그래픽 계획은 아이콘을 연산 이름의 낱말로 고르고(`classify`), Altibase 계열 노드의 연산 이름(`getNodeType`)과 노드 이름(`getNodeName`)은 모두
+  `SCAN`, `JOIN` 같은 이름뿐이다. 읽는 방법과 조인 방법, 테이블과 인덱스는 노드의 옵션(`SCAN ( TABLE: T1, INDEX: T1_IDX, RANGE SCAN, … )`,
+  `JOIN ( METHOD: HASH, … )`)에 있다. Swing 번들은 이 옵션을 읽을 수 없었다: `ext.altibase`가 계획 패키지를 내보내지 않았다.
+  노드 종류(`DBCPlanNodeKind`, 결함 635)로는 고칠 수 없다. 인덱스 범위 읽기와 인덱스 전체 읽기가 모두 `INDEX_SCAN`이고, `RID SCAN`은 종류가 없다.
+- 고친 것: `ext.altibase`가 계획 패키지를 내보내고(위 "모델 변경"), `PlanDiagramBuilder`가 MySQL `access_type`처럼 Altibase 계열 노드의 옵션을 읽는다.
+  옵션은 쉼표로 나눈 항목이고 `이름: 값` 항목은 이름으로, 나머지(읽는 방법)는 그 글자로 본다.
+  - `SCAN`: `RANGE SCAN`과 `RANGE SCAN DESC`는 Seek, `RID SCAN`은 Lookup, `FULL SCAN`(테이블 전체, 인덱스 전체, 파티션)은 Scan. 안내서(Altibase 7.3
+    Performance Tuning Guide)의 SCAN 노드 항목이 적은 읽는 방법이 이 셋이다. 다른 연산의 옵션에 있는 `FULL SCAN`(예: `COUNT`)은 보지 않는다.
+  - 조인(`METHOD`): `INDEX_NL`과 `ANTI`(완전 외부 조인의 anti outer nested loop)는 Nested Loops, `HASH`는 Hash Match, `MERGE`는 Merge Join.
+    안내서의 계획 예시에 나오는 방법은 이 넷뿐이라 그 밖의 방법은 연산 이름의 낱말로 고른다(`MERGE-JOIN`은 그대로 Merge Join).
+  - 개체 줄: `TABLE` 값(별칭 포함)과 `INDEX` 값, 둘 다 있으면 `EMPLOYEES E (EMP_IDX1)`. 둘 다 없으면 비운다(연산 이름을 되풀이하지 않음).
+    도구 설명과 속성 표의 개체도 같은 값이다.
+- 트리 보기, 계획 표의 행 바탕색(노드 종류), 저장한 계획 파일은 바뀌지 않는다.
+- 확인(이 브랜치 빌드, 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트): Altibase 계열 서버가 없어, 안내서 형식의 계획 글 넷(인덱스 조인과 부질의,
+  완전 외부 해시 조인, 왼쪽 외부 조인과 anti outer 조인, 병합 조인과 `RANGE SCAN DESC`·`RID SCAN`)을 `AltibasePlanBuilder`로 노드로 만들어 쿼리 창의
+  계획 탭에 넣었다. 고치기 전: `SCAN` 10개가 모두 Scan, `JOIN`·`FULL-OUTER-JOIN`·`LEFT-OUTER-JOIN`·`ANTI-OUTER-JOIN`이 기본 아이콘, 개체 줄은 연산 이름.
+  고친 뒤: 범위 읽기 4개 Seek, `RID SCAN` Lookup, 전체 읽기 5개 Scan, 조인은 Nested Loops 셋·Hash Match 하나, 개체 줄은 테이블과 인덱스.
+  PostgreSQL 17과 SQL Server 2022의 예상 계획(시스템 카탈로그 조인과 정렬)은 고치기 전과 뒤의 상자 목록과 그림이 같았다(그림 파일이 바이트까지 같음).
 
 ### 실제 계획 토글을 Altibase·Oracle로 (2026-11-08)
 
@@ -773,3 +800,6 @@ SQL Server는 통계를 다시 계산하지 않는 `chr_plan_stale`)이다.
   중 포함)과 Esc, 템플릿 변수의 이름 목록.
 - 2026-12-21 Altibase 계열 예상 계획이 계획 모드를 켜기 전 값으로 되돌리고 실패를 서버의 오류로 보임(결함 631,
   [model-fixes.md](model-fixes.md) "Altibase 계열 예상 계획의 오류와 계획 모드").
+- 2026-12-21 "Altibase 계열 계획의 연산자 아이콘"(결함 637): 그래픽 계획이 Altibase 계열 노드의 옵션에서 읽는 방법(`RANGE SCAN` Seek, `RID SCAN` Lookup,
+  `FULL SCAN` Scan), 조인 방법(`METHOD`), 개체(`TABLE`·`INDEX`)를 읽음. `ext.altibase`가 계획 패키지를 내보냄. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Altibase 계열 연결의 그래픽 계획(예상·실제), 그 밖의 DB 그래픽 계획(PostgreSQL 17, SQL Server 2022에서 같음을 확인).

@@ -16,5 +16,6 @@ Export-Package: com.seizia.chromite.ext.altibase,
  com.seizia.chromite.ext.altibase.extension,
  com.seizia.chromite.ext.altibase.model,
  com.seizia.chromite.ext.altibase.model.lock,
+ com.seizia.chromite.ext.altibase.model.plan,
  com.seizia.chromite.ext.altibase.model.session,
  com.seizia.chromite.ext.altibase.tasks

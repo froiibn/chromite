@@ -16,6 +16,7 @@
  */
 package com.seizia.chromite.ui.swing;
 
+import com.seizia.chromite.ext.altibase.model.plan.AltibasePlanNode;
 import com.seizia.chromite.ext.mssql.model.plan.SQLServerPlanNode;
 import com.seizia.chromite.ext.mysql.model.plan.MySQLPlanNodeJSON;
 import com.seizia.chromite.ext.oracle.model.plan.OracleActualPlanNode;
@@ -31,8 +32,10 @@ import org.jkiss.utils.CommonUtils;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,15 +57,22 @@ import java.util.regex.Pattern;
  *     비용은 하위 트리 비용으로 보고 PostgreSQL과 같이 자식 비용을 빼 연산자 비용 %를 만든다(Oracle COST가 이 정의다).
  *     실제 행이 없으므로 예상만 보인다. 다만 Oracle 실제 계획({@link OracleActualPlanNode})은 실제 행(A-Rows, 모든 시작의 합)과
  *     예상 행(E-Rows는 시작 1회 값이라 × Starts로 모든 실행), 실행 횟수, 시간을 더한다.</li>
+ *     <li>Altibase 계열({@link AltibasePlanNode}): 연산 이름(SCAN, JOIN…)에는 읽는 방법이 없고 노드의 옵션에 있다
+ *     ({@code TABLE: T1, INDEX: T1_IDX, RANGE SCAN, …}, {@code METHOD: HASH}). 그래서 MySQL의 access_type처럼 옵션에서 아이콘 낱말과
+ *     개체(TABLE, INDEX)를 읽는다({@link #altibaseIconText}).</li>
  *     <li>예상이 크게 어긋남: 실제와 예상 중 큰 값이 작은 값(1 이상)의 {@value #MISESTIMATE_FACTOR}배 이상이고 차이가
  *     {@value #MISESTIMATE_ROWS}행 이상이면 표시한다(몇 행 차이로 표시가 넘치지 않게).</li>
  *     <li>아이콘은 연산 이름의 낱말로 고른다({@link #classify}). 같은 연산이라도 DB마다 이름이 달라 종류(DBCPlanNodeKind)만으로는
- *     Seek/Scan/Lookup을 나누지 못한다.</li>
+ *     Seek/Scan/Lookup을 나누지 못한다(Altibase 계열은 인덱스 범위 읽기와 인덱스 전체 읽기가 모두 INDEX_SCAN이다). 이름에 읽는
+ *     방법이 없는 DB는 모델이 따로 둔 값(PostgreSQL Index-Cond, MySQL access_type, Altibase 계열 옵션)을 낱말로 바꿔 넘긴다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실행 계획 세 보기")
  * - 2026-11-08 Oracle 실제 계획의 실제 행·실행 횟수·시간 (docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
+ * - 2026-12-21 Altibase 계열 노드의 아이콘을 연산 이름만으로 골라 모든 SCAN이 Scan, 조인은 MERGE-JOIN 말고 모두 기본 아이콘이었고,
+ *   개체 줄은 연산 이름을 되풀이했다. 옵션의 읽는 방법(RANGE SCAN, RID SCAN)과 조인 방법(METHOD), TABLE·INDEX를 읽음(결함 637,
+ *   docs/chromite/swing-sql-editor-plus.md "Altibase 계열 계획의 연산자 아이콘")
  */
 final class PlanDiagramBuilder {
 
@@ -366,6 +376,13 @@ final class PlanDiagramBuilder {
             detail = CommonUtils.isEmpty(oracle.getObjectOwner()) ? oracle.getObjectName() : oracle.getObjectOwner() + "." + oracle.getObjectName(); //$NON-NLS-1$
         } else if (node instanceof MySQLPlanNodeJSON mysql && mysql.getProperty("access_type") != null) { //$NON-NLS-1$
             iconText = MYSQL_KEY_ACCESS.contains(String.valueOf(mysql.getProperty("access_type"))) ? "seek" : "scan"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        } else if (node instanceof AltibasePlanNode altibase) {
+            Map<String, String> options = altibaseOptions(CommonUtils.notEmpty(altibase.getOptions()));
+            String table = options.get("TABLE"); //$NON-NLS-1$
+            String index = options.get("INDEX"); //$NON-NLS-1$
+            // The operation name is the node name too: the object line shows the table and index, or nothing
+            detail = index == null ? table : table == null ? index : table + " (" + index + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+            iconText = altibaseIconText(CommonUtils.notEmpty(altibase.getOperation()), options);
         }
         PlanDiagram.Op op = new PlanDiagram.Op(title, detail, classify(iconText), node);
         if (node instanceof DBCPlanCostNode costNode) {
@@ -405,6 +422,50 @@ final class PlanDiagramBuilder {
         }
         addProperty(op, PlanMessages.plan_tip_condition, node.getNodeCondition());
         return op;
+    }
+
+    /**
+     * The options of an Altibase family node ({@code TABLE: EMPLOYEES E, INDEX: EMP_IDX1, RANGE SCAN, ACCESS: 19}) by item:
+     * {@code NAME: value} items by their name, the others (the access method) with an empty value.
+     */
+    @NotNull
+    private static Map<String, String> altibaseOptions(@NotNull String options) {
+        Map<String, String> items = new LinkedHashMap<>();
+        for (String item : options.split(",")) { //$NON-NLS-1$
+            int colon = item.indexOf(':');
+            if (colon < 0) {
+                items.putIfAbsent(item.strip().toUpperCase(Locale.ENGLISH), ""); //$NON-NLS-1$
+            } else {
+                items.putIfAbsent(item.substring(0, colon).strip().toUpperCase(Locale.ENGLISH), item.substring(colon + 1).strip());
+            }
+        }
+        return items;
+    }
+
+    /**
+     * The words {@link #classify} reads for an Altibase family node. A SCAN reads by an index key range
+     * ({@code RANGE SCAN [DESC]}), by row ids ({@code RID SCAN}) or the whole table or index ({@code FULL SCAN}). A join
+     * names its method: the Altibase 7.3 Performance Tuning Guide's plans show {@code INDEX_NL} and {@code ANTI} (the anti
+     * outer nested loop join of a full outer join), {@code HASH} and {@code MERGE}; another method keeps the operation name.
+     */
+    @NotNull
+    private static String altibaseIconText(@NotNull String operation, @NotNull Map<String, String> options) {
+        if (operation.equals("SCAN")) { //$NON-NLS-1$
+            for (String item : options.keySet()) {
+                if (item.startsWith("RANGE SCAN")) { //$NON-NLS-1$
+                    return "seek"; //$NON-NLS-1$
+                } else if (item.equals("RID SCAN")) { //$NON-NLS-1$
+                    return "lookup"; //$NON-NLS-1$
+                }
+            }
+            return operation;
+        }
+        return switch (CommonUtils.notEmpty(options.get("METHOD")).toUpperCase(Locale.ENGLISH)) { //$NON-NLS-1$
+            case "INDEX_NL", "ANTI" -> "nested loop"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "HASH" -> "hash join"; //$NON-NLS-1$ //$NON-NLS-2$
+            case "MERGE" -> "merge join"; //$NON-NLS-1$ //$NON-NLS-2$
+            default -> operation;
+        };
     }
 
     /**
