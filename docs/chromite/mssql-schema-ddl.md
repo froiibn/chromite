@@ -29,6 +29,7 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerView`·`SQLServerProcedure`·`SQLServerTriggerBase`·`SQLServerSequence`·`SQLServerSynonym`·`SQLServerDataType`·`SQLServerTableIndex`·`SQLServerSchema.getObjectDefinitionText` | 뷰·루틴(과 매개 변수)·트리거·시퀀스·시노님·형식(과 테이블 형식의 열)·인덱스·스키마 DDL의 설명 |
 | `ext.mssql` | `SQLServerView.getObjectDefinitionText`·`appendIndexBatches`, `SQLServerTableIndex.readIndexDefinition` | 인덱스된 뷰의 DDL: 뷰 다음에 그 인덱스를 인덱스마다 한 배치로 쓴다(아래 "인덱스된 뷰"). 인덱스 정의는 `sys.objects`와 이어 읽어 뷰의 인덱스도 정의가 있다 |
 | `ext.mssql` | `SQLServerTableIndex.readIndexDefinition` | 인덱스 정의의 `ON`: 파일 그룹 `[fg]`, 또는 파티션 구성표와 분할 열 `[ps]([열])`(아래 "파티션") |
+| `ext.mssql` | `SQLServerUtils.changeCreateToAlterDDL`·`changeCreateToCreateOrReplace`·`findCreateKeyword` | 수정(Modify, Script as ▸ ALTER To)과 Schema Compare의 뷰 바꾸기가 쓰는 `ALTER` 글: 서버가 기록한 정의에서 문장의 `CREATE`만 바꾼다(아래 "CREATE를 ALTER로") |
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
 | `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
 | `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered |
@@ -332,6 +333,23 @@ CREATE TABLE db.s.cuq (
   만들 때 서버가 앞의 비클러스터형 인덱스를 다시 만든다.
 - 파티션별 데이터 압축(`DATA_COMPRESSION`)은 쓰지 않는다.
 
+## CREATE를 ALTER로
+
+SQL Server는 뷰·프로시저·함수·트리거의 정의(`sys.sql_modules.definition`)를 배치의 처음부터 기록하므로, 문장 앞의 주석도 정의의 일부다.
+수정(Modify, Script as ▸ ALTER To: 전용 모델의 `SQLServerViewManager`·`SQLServerProcedureManager`·`SQLServerTableTriggerManager`, 일반 SQL Server
+모델의 `SQLServerGenericViewManager`·`SQLServerGenericTriggerManager`)과 Schema Compare의 뷰 바꾸기(`SQLServerView`의 `OPTION_OBJECT_ALTER`)는 그 정의의
+`CREATE`를 `ALTER`(또는 `CREATE OR ALTER`)로 바꾼 글을 쓴다.
+
+- **문장의 낱말만 바꾼다.** `findCreateKeyword`가 글의 처음부터 공백과 주석(방언의 주석 표시: `/* */`, `--`, Sybase는 `//`도)을 한 번 지나 처음 나오는
+  낱말을 찾고, 그것이 `CREATE`(대소문자 무관)일 때만 그 자리를 바꾼다. 앞의 주석은 바이트 그대로 남는다. 주석 안의 `CREATE`, `created` 같은 낱말은 바꾸지
+  않는다. 문장의 첫 낱말만 보므로 문자열과 따옴표 이름은 지날 일이 없다.
+- **블록 주석은 겹칠 수 있다.** T-SQL은 `/* … /* … */ … */`를 한 주석으로 본다(SQL Server 2022에서 확인). 바깥 주석이 닫힐 때까지 지난다.
+- **정규식을 쓰지 않는다.** 긴 주석에서 되돌아가며 찾지 않도록 한 번 지나는 스캐너로 찾는다.
+- **이미 `CREATE OR ALTER`면 그대로 둔다.** `CREATE`와 `OR`, `ALTER` 사이에 주석이 있어도 같다. SQL Server 2022는 `CREATE OR ALTER`로 만든 모듈을
+  `CREATE   VIEW`처럼 `OR ALTER` 자리를 공백으로 바꿔 기록하므로, 서버에서 읽은 정의는 보통 `CREATE`로 시작한다.
+- **Sybase.** 일반 모델의 Sybase 뷰 수정은 같은 방법으로 `create`를 `create or replace`로 바꾸고, 이미 `create or replace`면 그대로 둔다.
+- 문장이 `CREATE`로 시작하지 않는 정의(예: 앞에 `SET` 문장이 있는 글)는 전처럼 바꾸지 않는다.
+
 ## upstream 대비 변경점
 
 upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스키마에도)와 테이블·뷰를 배치 구분 없이 썼고, 뷰는 고른 순서였다.
@@ -342,6 +360,8 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
 써서, 인덱스된 뷰의 인덱스와 그 설명을 알리지 않고 잃었다. upstream의 인덱스 정의는
 `sys.filegroups`와 내부 조인해 파티션 구성표에 둔 인덱스의 정의가 비어 있었고, 테이블 DDL은 `ON`을 쓰지 않아 파티션된 테이블이 파티션되지 않은 테이블로
 만들어졌다. 인덱스 목록은 서버가 덧붙인 분할 열을 인덱스의 열로 읽었다. upstream의 키 선언은 `CLUSTERED`·`NONCLUSTERED`를 쓰지 않았다.
+upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는 `CREATE`(대소문자 그대로)를 바꿔, 문장 앞 주석에 그 낱말이 있으면 주석이 바뀌고
+문장은 `CREATE` 그대로였다. 소문자 `create or alter`는 `ALTER or alter`가 되었다.
 
 ## 변경 이력
 
@@ -424,3 +444,9 @@ DDL에는 인덱스된 뷰의 인덱스가 없었고, 인덱스 정의는 `sys.t
   "이 순서로 풀리지 않는 것"). 회귀 테스트는 실행하지 않았다
 - 2026-12-20 뷰가 `OPTION_OBJECT_ALTER`를 받는다고 알리고 그 옵션이면 수정과 같은 `ALTER VIEW` 글(`changeCreateToAlterDDL`)을 줌. Schema Compare가 바뀐 뷰를
   지우지 않고 그 글로 바꿔 트리거·권한·설명이 남는다(결함 601, [schema-compare.md](schema-compare.md) "뷰 바꾸기")
+- 2026-12-20 "CREATE를 ALTER로": 수정(Modify)·Script as ▸ ALTER To·Schema Compare의 뷰 바꾸기가 정의 앞 주석이 아니라 문장의 `CREATE`를
+  바꿈(`findCreateKeyword`, 결함 602). 전에는 주석에 `CREATE`가 있는 뷰·프로시저·함수·트리거의 글이 주석만 바뀌거나(`/* ALTER helper …`,
+  `-- ALTERd by …`) 아무것도 바뀌지 않아(주석의 `CREATED`를 첫 낱말로 읽음) 2714(이미 있음)로 실패했다. Sybase 뷰의 `create or replace`도 같은 방법.
+  확인: SQL Server 2022, 전용 모델(뷰·프로시저·함수·트리거)과 일반 모델(뷰·트리거), 앞에 블록 주석(겹친 주석 포함)과 `--` 주석이 있는 개체와 주석 없는
+  개체. 수정 글을 F5로 실행해 오류 0, `sys.sql_modules`의 주석은 바이트 그대로 남음. 주석 없는 개체의 수정 글은 전과 바이트 단위로 같다. Schema Compare
+  스크립트도 오류 0. 다시 연결한 뒤·새로 고친 뒤 같음. Sybase는 서버가 없어 확인하지 않았다. 회귀 테스트는 실행하지 않았다
