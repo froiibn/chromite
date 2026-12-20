@@ -28,7 +28,6 @@ import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
-import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
@@ -36,7 +35,17 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.List;
 import java.util.Map;
 
-public class SQLServerDataTypeManager extends SQLObjectEditor<SQLServerDataType, SQLServerSchema> {
+/**
+ * SQL Server user type manager: DROP TYPE of an alias, table or CLR type.
+ *
+ * 설계: DROP TYPE은 DB 이름을 앞에 받지 않으므로(형식 이름은 접두사를 하나만 받는다) 형식의 DDL 이름({@code 스키마.형식})을 쓰고, 다른 관리자처럼
+ * 형식의 DB로 갔다가 돌아오는 {@code USE} 쌍을 둔다({@link SQLServerObjectManager}).
+ *
+ * 변경 이력:
+ * - 2026-12-20 Chromite: 지우기에 형식의 DB로 가는 {@code USE} 쌍을 둠. 연결의 기본 DB가 형식의 DB와 다르면 DROP TYPE이 기본 DB에서 돌아
+ *   218("Could not find the type")로 실패하거나 기본 DB의 같은 이름 형식을 지울 수 있었다 (결함 565, docs/chromite/mssql-schema-ddl.md)
+ */
+public class SQLServerDataTypeManager extends SQLServerObjectManager<SQLServerDataType, SQLServerSchema> {
 
     @Override
     public boolean canEditObject(@NotNull SQLServerDataType object) {
@@ -71,9 +80,12 @@ public class SQLServerDataTypeManager extends SQLObjectEditor<SQLServerDataType,
 
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) {
+        SQLServerDataType type = command.getObject();
+        addDatabaseSwitchAction1(executionContext, actions, type.getDatabase());
         actions.add(
-                new SQLDatabasePersistAction("Drop type", "DROP TYPE " + command.getObject().getFullyQualifiedName(DBPEvaluationContext.DDL)) //$NON-NLS-2$
+                new SQLDatabasePersistAction("Drop type", "DROP TYPE " + type.getFullyQualifiedName(DBPEvaluationContext.DDL)) //$NON-NLS-2$
         );
+        addDatabaseSwitchAction2(executionContext, actions, type.getDatabase(), options);
     }
 
     @Override

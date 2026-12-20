@@ -42,6 +42,30 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
   고치면 다시 읽는다. `START WITH`는 `sys.sequences.start_value`(처음 시작 값, `RESTART WITH`로 바뀐 값)이고 현재 값이 아니다.
 - **형식은 Properties에도 보인다**(Data Type, 읽기 전용). DDL의 `AS` 뒤 글과 같다.
 
+## DDL의 이름과 실행하는 DB
+
+DB 이름을 앞에 받지 않는 문장이 있다. `CREATE`·`ALTER`·`DROP SEQUENCE`(Msg 166), `CREATE`·`DROP TYPE`(117, 형식 이름은 접두사 하나만),
+`CREATE`·`DROP SYNONYM`, `CREATE`·`ALTER`·`DROP VIEW`·`PROCEDURE`·`FUNCTION`·`TRIGGER`. 이 개체들은 DDL 문맥의 이름
+(`getFullyQualifiedName(DBPEvaluationContext.DDL)`)이 `스키마.이름`이고, 문장은 개체의 DB에서 실행한다.
+
+| 길 | 개체의 DB에서 실행하는 방법 |
+|---|---|
+| 관리자의 문장(Properties 창의 ALTER, Object Explorer의 Delete, Schema Compare의 지우기·시퀀스 바꾸기) | 연결의 기본 DB가 개체의 DB와 다르면 앞에 `USE <개체 DB>`, 뒤에 `USE <기본 DB>`(`SQLServerObjectManager.addDatabaseSwitchAction1`·`2`). Schema Compare 글은 뒤의 `USE`를 쓰지 않는다([schema-compare.md](schema-compare.md) "SQL Server: 지우기 뒤의 USE") |
+| 쿼리 창으로 여는 글(DDL 탭, Generate SQL ▸ DDL, New Sequence 틀, Schema Compare 스크립트) | 글이 `USE <개체 DB>`로 시작하고 창도 그 DB에서 열린다 |
+
+DB 이름은 UI와 DML 문맥에만 붙는다(`NEXT VALUE FOR`, `SELECT`는 다른 DB의 개체를 DB 이름으로 가리킬 수 있다). 테이블은 DDL에도 DB 이름이
+붙는다(`CREATE`·`ALTER`·`DROP TABLE`, `CREATE INDEX … ON`은 받는다).
+
+- **시퀀스의 DDL 이름.** `SQLServerSequence.getFullyQualifiedName`은 DDL 문맥에서도 DB 이름을 붙였다. 그래서 관리자와 `CREATE SEQUENCE` 글은
+  따로 둔 스키마 이름 메서드를 썼고, DDL 이름을 쓰는 길은 Msg 166으로 실패했다. Schema Compare가 시퀀스 옵션을 관리자로 맞추기 전(결함 559 전)의
+  `ALTER SEQUENCE chr_560.t560.seq_big INCREMENT BY 1`이 그것이다. 지금 그 길(`SchemaScriptGenerator.alterSequence`의 표준 절)은 관리자가 바꾸지 못하는
+  드라이버에만 쓰이고, 전용 SQL Server 시퀀스는 관리자가 늘 바꾸므로 닿지 않는다. 이제 DDL 이름이 `스키마.이름`이고 관리자와 `CREATE` 글도 그 이름을 쓴다.
+- **형식 지우기의 `USE`.** `SQLServerDataTypeManager`(별칭·테이블·CLR 형식의 `DROP TYPE`)에만 `USE` 쌍이 없었다. 연결의 기본 DB가 형식의 DB와
+  다르면 `DROP TYPE`이 기본 DB에서 돌아 218("Could not find the type")로 실패했고, 기본 DB에 같은 이름의 형식이 있으면 그것을 지울 수 있었다.
+  이제 다른 관리자처럼 `SQLServerObjectManager`를 이어받아 `USE` 쌍을 둔다.
+- 이름 바꾸기는 시퀀스·시노님·형식에 없다(관리자가 `DBEObjectRenamer`가 아니라 Object Explorer에 Rename이 나오지 않는다). 시퀀스에는 확장 속성(설명)을
+  쓰는 길이 없다(Description은 읽기 전용이고 모델이 읽지도 않는다).
+
 ## 순서
 
 1. 스키마: `-- DROP SCHEMA`, `CREATE SCHEMA 이름`, 소유자가 `dbo`가 아니면 ` AUTHORIZATION 소유자`. 모든 DB에 있는 스키마(dbo, guest,
@@ -106,3 +130,7 @@ upstream의 SQL Server 스키마 DDL은 `CREATE SCHEMA`(모든 DB에 있는 스�
 - 2026-12-20 뷰·루틴의 의존을 읽지 못하면 뷰·루틴 앞에 읽기 오류 한 줄 주석(`Dependencies`)을 씀. 전에는 로그만 남겼다(결함 552 리뷰)
 - 2026-12-20 시퀀스·시노님을 스크립트 개체로 함: DDL 탭, Generate SQL ▸ DDL, Schema Compare의 DDL 창·스크립트가 그 DDL을 씀. 스키마 DDL은
   그 DDL을 불러 같은 글을 씀. 시퀀스의 형식을 Properties에 보임(결함 560)
+- 2026-12-20 "DDL의 이름과 실행하는 DB": 시퀀스의 DDL 이름을 `스키마.이름`으로(따로 둔 `getSchemaQualifiedName`을 지움), 형식 지우기에 `USE` 쌍(결함 565).
+  확인: SQL Server 2022, 연결 기본 DB `master`, 개체는 다른 DB. 시퀀스 Properties(증가·캐시·순환·최솟값·최댓값·시작 값), 시퀀스·시노님·별칭 형식·
+  테이블 형식 지우기, New Sequence 틀 실행, 같은 DB·다른 DB 대상의 Schema Compare 스크립트 실행 뒤 다시 비교 "No differences", 다시 연결한 뒤
+  형식 지우기·Properties. 고치기 전 형식 지우기는 218로 실패했다. 회귀 테스트는 실행하지 않았다
