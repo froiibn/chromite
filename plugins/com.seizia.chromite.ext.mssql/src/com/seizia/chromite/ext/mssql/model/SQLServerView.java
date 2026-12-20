@@ -59,6 +59,7 @@ import java.util.*;
  * DDL 원본이 인덱스를 쓰는 뷰임을 알고, 바꾸거나 새로 만드는 뷰를 그 글로 쓴다(뷰를 지우면 인덱스도 지워진다).
  * {@code OPTION_OBJECT_ALTER}를 주면 글의 {@code CREATE}가 수정과 같은 {@code ALTER}다({@code changeCreateToAlterDDL}). 스키마 비교가 바뀐 뷰를
  * 지우지 않고 그 자리에서 바꾸는 글이다. {@code ALTER VIEW}는 뷰의 트리거·권한·설명을 두고 인덱스만 지우므로, DDL 원본이면 인덱스가 그 뒤에 온다.
+ * 뷰의 인덱스는 {@link #getViewIndexes}로도 알린다. 스키마 비교가 정의가 같은 뷰의 인덱스를 테이블의 인덱스처럼 비교하고 바뀐 인덱스만 바꾼다.
  *
  * 변경 이력:
  * - 2026-12-02 Chromite: 정의 글을 {@code ALTER VIEW}로 바꾸지 않음. CREATE 대상·DDL 보기가 {@code ALTER VIEW}를 보였고, 뷰가 없는 곳에서
@@ -75,6 +76,8 @@ import java.util.*;
  *   알리지 않고 잃었다 (결함 599, docs/chromite/schema-compare.md "인덱스된 뷰")
  * - 2026-12-20 Chromite: {@code OPTION_OBJECT_ALTER}면 {@code ALTER VIEW} 글. 스키마 비교 스크립트가 바뀐 뷰를 지우고 다시 만들어 뷰의
  *   {@code INSTEAD OF} 트리거와 권한을 알리지 않고 잃었다 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-20 Chromite: {@link #getViewIndexes}로 뷰의 인덱스를 알림. 스키마 비교가 뷰의 인덱스를 비교하지 않아 인덱스만 다른 뷰가 같다고
+ *   나오고 스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -138,6 +141,16 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
         throws DBException
     {
         return null;
+    }
+
+    /**
+     * The view's indexes, from the schema's index cache (as {@link #getIndexActions} reads them); {@link #getIndexes} stays
+     * null for Object Explorer and the result editor's key lookup.
+     */
+    @NotNull
+    @Override
+    public Collection<SQLServerTableIndex> getViewIndexes(@NotNull DBRProgressMonitor monitor) throws DBException {
+        return CommonUtils.safeCollection(getContainer().getIndexCache().getObjects(monitor, getContainer(), this));
     }
 
     @Nullable
@@ -235,7 +248,7 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
     @NotNull
     public List<DBEPersistAction> getIndexActions(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         // The schema's index cache holds the views' indexes too (getIndexes stays empty for a view, as before)
-        Collection<SQLServerTableIndex> cachedIndexes = getContainer().getIndexCache().getObjects(monitor, getContainer(), this);
+        Collection<SQLServerTableIndex> cachedIndexes = getViewIndexes(monitor);
         if (CommonUtils.isEmpty(cachedIndexes)) {
             return List.of();
         }
