@@ -641,6 +641,7 @@
         <manager class="com.seizia.chromite.ext.mssql.edit.generic.SQLServerGenericSequenceManager" objectType="com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericSequence"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.generic.SQLServerGenericIndexManager" objectType="com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericIndex"/>
         <manager class="com.seizia.chromite.ext.mssql.edit.generic.SQLServerGenericForeignKeyManager" objectType="com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericForeignKey"/>
+        <manager class="com.seizia.chromite.ext.mssql.edit.generic.SQLServerGenericUniqueKeyManager" objectType="com.seizia.chromite.ext.mssql.model.generic.SQLServerGenericUniqueKey"/>
     </extension>
 
     <extension point="com.seizia.chromite.dataTypeProvider">
