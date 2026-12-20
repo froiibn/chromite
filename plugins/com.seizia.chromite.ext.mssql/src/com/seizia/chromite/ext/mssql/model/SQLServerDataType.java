@@ -60,6 +60,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 사용자 정의 형식의 SQL 이름({@link #getFullyQualifiedName}, UI 밖)을 {@code 스키마.형식}으로. 스키마 없이 쓴 열 형식이
  *   빈 DB에서 2715로 실패하거나 같은 이름의 dbo 형식이 되었고, 형식 DDL(테이블 형식의 CREATE TYPE 포함)·DROP TYPE도 dbo의 형식을 가리켰다. 스키마 이름은 형식과 함께 읽는다
  *   (탐색기의 스키마 목록에는 필터나 개체 없는 스키마로 빠질 수 있다) (결함 539, docs/chromite/model-fixes.md "SQL Server 사용자 정의 형식 열")
+ * - 2026-12-20 Chromite: 테이블 형식의 개체를 스키마의 개체 목록에서 찾지 못하면 오류를 올림. {@code -- Error generating table DDL} 주석을
+ *   정의로 돌려주었다(형식 목록만 새로 고친 뒤 만든 형식) (결함 540, docs/chromite/table-ddl-read-errors.md "SQL Server 테이블 형식")
  */
 public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQualifiedObject, DBPScriptObject, DBSObjectWithScript, DBSEntity,
     SQLGeneratorKindLiteral {
@@ -229,16 +231,15 @@ public class SQLServerDataType implements DBSDataType, SQLServerObject, DBPQuali
         } else {
             // A read error stops the DDL: only its DROP comment would be left, which looks like a type with no definition
             SQLServerTableType tableType = getTableType(monitor);
-            if (tableType != null) {
-                // The CREATE TYPE name of the table type, with its schema like the DROP TYPE comment
-                options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, getFullyQualifiedName(DBPEvaluationContext.DDL));
-                String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
-                sql.append(objectDefinitionText);
-            } else {
-                return
-                    "-- Error generating table DDL\n" +
-                    "-- Table type " + tableTypeId + " not found in system catalog (" + tableTypeSchemaId + ")";
+            if (tableType == null) {
+                // The table type's object is looked up in its schema's object list, which may have been read before the
+                // type was created: the database's refresh reads both lists again
+                throw new DBException("Table type " + getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found (refresh the database)");
             }
+            // The CREATE TYPE name of the table type, with its schema like the DROP TYPE comment
+            options.put(DBPScriptObject.OPTION_USE_SPECIAL_NAME, getFullyQualifiedName(DBPEvaluationContext.DDL));
+            String objectDefinitionText = tableType.getObjectDefinitionText(monitor, options);
+            sql.append(objectDefinitionText);
         }
         return sql.toString();
     }

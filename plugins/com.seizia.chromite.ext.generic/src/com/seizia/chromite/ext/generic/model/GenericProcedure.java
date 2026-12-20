@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.generic.GenericConstants;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPUniqueObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -53,11 +54,17 @@ import java.util.regex.Pattern;
  * 설계: 함수 매개변수는 JDBC 4의 {@code getFunctionColumns}로 읽는다. 그 메서드가 없는 드라이버(JDBC 3.0)만 같은 catch에서
  * {@code getProcedureColumns}로 읽고, 행의 종류 값은 그 메서드의 상수(procedureColumn*)로 해석한다. 메서드가 있는 드라이버는 catch에
  * 들어가지 않으므로 전과 같다.
+ * 정의는 메타 모델({@code getProcedureDDL})이 서버에서 읽은 글을 {@code source}에 둔다. DDL 생성기와 Modify가 새로 읽기
+ * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 그 글을 버리고 다시 읽는다. 그러지 않으면 다른 연결이 루틴을 바꾸거나 지운 뒤에도
+ * 노드를 새로 고칠 때까지 처음 읽은 글(메타 모델이 돌려준 자리 글 포함)이 보였다. 드라이버가 목록 행에서 넣은 글과 편집기가 넣은 글
+ * ({@link #setSource})은 서버에서 다시 읽을 수 있는 글이 아니어서 버리지 않는다(드라이버마다 전과 같음).
  *
  * 변경 이력:
  * - 2026-11-14 Chromite: {@code getFunctionColumns}가 없는 드라이버(ShardSphere 5.1.9, JDBC 3.0)에서 함수 매개변수를 읽을 때
  *   {@code AbstractMethodError}가 사용자에게 보였다. {@code AbstractMethodError}·{@code SQLFeatureNotSupportedException}이면
  *   {@code getProcedureColumns}로 읽는다(앱 변경 #113, docs/chromite/drivers.md "ShardSphere")
+ * - 2026-12-20 Chromite: 메타 모델이 읽은 정의는 새로 읽기 옵션이면 서버에서 다시 읽음
+ *   (결함 540, docs/chromite/table-ddl-read-errors.md "Generic 모델의 정의").
  */
 public class GenericProcedure extends AbstractProcedure<GenericDataSource, GenericStructContainer>
     implements GenericScriptObject, DBPUniqueObject, DBPRefreshableObject
@@ -69,6 +76,8 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
     private final DBSProcedureType procedureType;
     private List<GenericProcedureParameter> columns;
     private String source;
+    // The source was read through the meta model (getProcedureDDL): a refresh reads it again
+    private boolean sourceRead;
     private GenericFunctionResultType functionResultType;
 
     public GenericProcedure(
@@ -292,13 +301,20 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
 
     public void setSource(String source) {
         this.source = source;
+        this.sourceRead = false;
     }
 
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current definition: another session may
+        // have changed or dropped the routine since it was read
+        if (sourceRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            source = null;
+        }
         if (source == null) {
             source = getDataSource().getMetaModel().getProcedureDDL(monitor, this);
+            sourceRead = true;
         }
         return source;
     }
