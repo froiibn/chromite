@@ -36,6 +36,7 @@ import com.seizia.chromite.model.ai.AIFunctionContext;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionParameter;
 import com.seizia.chromite.model.ai.AIFunctionResult;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import org.jkiss.utils.CommonUtils;
@@ -107,6 +108,8 @@ import java.util.function.Consumer;
  *   행보다 짧아졌으며, 성공 결과는 1 MB를 넘는 {@code truncatedText} 조각이었다 (결함 650, docs/chromite/ai-agent.md "결과 자르기")
  * - 2026-12-21 도구 자신의 결과 한도({@link #MAX_TOOL_RESULT_CHARS}): 실행기가 덧붙이는 트랜잭션 답의 자리를 뺀 크기다. 행을 크기로 나누는
  *   도구의 한 쪽이 이 안에 들어가 실행기의 자르기에 닿지 않는다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
+ * - 2026-12-21 글을 자르는 곳을 {@link AITextUtils#characterEnd}로 정함(같은 규칙을 모든 도구가 씀) (결함 653,
+ *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public final class AIToolExecutor {
 
@@ -776,9 +779,7 @@ public final class AIToolExecutor {
                 high = middle - 1;
             }
         }
-        if (low > 0 && Character.isHighSurrogate(text.charAt(low - 1))) {
-            low--;
-        }
+        low = AITextUtils.characterEnd(text, low);
         cut.add(path + ": text cut to " + low + " of " + text.length() + " characters");
         return new JsonPrimitive(text.substring(0, low));
     }

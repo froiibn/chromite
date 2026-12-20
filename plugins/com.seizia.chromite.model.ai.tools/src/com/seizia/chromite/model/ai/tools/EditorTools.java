@@ -20,6 +20,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.ai.agent.AIEditorBridge;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -59,6 +60,8 @@ import java.util.Map;
  *   ({@link AIToolExecutor#MAX_TOOL_RESULT_CHARS}) 안에 들도록 자르고, 두 반쪽 문자를 가르지 않음. 전에는 글자 수만 1 MB로 막아
  *   실행기가 글을 다시 잘랐고 "Only the first N of M characters" 안내가 실행기의 {@code cut}과 달랐다
  *   (결함 652, docs/chromite/ai-agent.md "편집기 도구")
+ * - 2026-12-21 두 반쪽 문자를 가르지 않는 자르기를 모든 도구가 쓰는 {@link AITextUtils#characterEnd}로 옮김
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public class EditorTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -126,7 +129,7 @@ public class EditorTools extends AgentTool implements AIToolPreviewProvider {
         json.addProperty("start", text.start());
         json.addProperty("end", text.end());
         String all = text.text();
-        int end = characterEnd(all, Math.min(all.length(), maxChars));
+        int end = AITextUtils.characterEnd(all, Math.min(all.length(), maxChars));
         JsonObject result = withText(json, all, end, "raise maxChars to read more");
         if (AgentJson.toText(result).length() > AIToolExecutor.MAX_TOOL_RESULT_CHARS) {
             // The longest start that fits as written; a character takes one to six there (escapes), so each start is measured
@@ -140,7 +143,7 @@ public class EditorTools extends AgentTool implements AIToolPreviewProvider {
                     high = middle - 1;
                 }
             }
-            result = withText(json, all, characterEnd(all, low), SIZE_ADVICE);
+            result = withText(json, all, AITextUtils.characterEnd(all, low), SIZE_ADVICE);
         }
         if (text.part() == AIEditorBridge.TextPart.SELECTION && all.isEmpty()) {
             result.addProperty("note", "Nothing is selected in this window");
@@ -162,12 +165,6 @@ public class EditorTools extends AgentTool implements AIToolPreviewProvider {
             result.addProperty("note", "Only the first " + end + " of " + text.length() + " characters are returned; " + advice);
         }
         return result;
-    }
-
-    // An end of a text's start that does not split a character of two halves
-    private static int characterEnd(@NotNull String text, int end) {
-        return end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1)) &&
-            Character.isLowSurrogate(text.charAt(end)) ? end - 1 : end;
     }
 
     @NotNull

@@ -23,6 +23,7 @@ import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -56,6 +57,9 @@ import java.util.Set;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): probePermissions → checkDiagnosticAccess. 후처리는 도구 ID가 아니라 호출이 쓴 SQL
  *   자원 이름으로 고른다(getTopQueries source=queryStore는 getQueryStoreTopQueries)
  *   (docs/chromite/ai-agent.md "1b단계 도구")
+ * - 2026-12-21 모델에 가는 글(막는 세션의 마지막 문장, 기다리는 세션의 문장, 교착 상태 XML·프레임·입력 버퍼·Oracle 그래프, InnoDB 교착
+ *   상태 절)을 자를 때 두 반쪽 문자를 가르지 않음: 모두 {@link #truncate}나 {@link AITextUtils#characterEnd}로 자름
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 final class DiagnosticPostProcessor {
 
@@ -296,7 +300,7 @@ final class DiagnosticPostProcessor {
         }
         text.append("; it blocks ").append(head.get("totalBlocked").getAsInt()).append(" session(s)");
         if (sql != null) {
-            text.append(". Last statement: ").append(sql.length() > 300 ? sql.substring(0, 300) + "..." : sql);
+            text.append(". Last statement: ").append(truncate(sql, 300));
         }
         findings.add(text.toString());
         String isolation = lower(str(head, "isolation", "trx_isolation_level"));
@@ -397,7 +401,8 @@ final class DiagnosticPostProcessor {
                 return;
             }
             int end = status.indexOf("------------\nTRANSACTIONS", start);
-            result.addProperty("latestDeadlock", status.substring(start, end > start ? end : Math.min(status.length(), start + 20000)));
+            int cut = end > start ? end : AITextUtils.characterEnd(status, Math.min(status.length(), start + 20000));
+            result.addProperty("latestDeadlock", status.substring(start, cut));
         }
     }
 
@@ -479,7 +484,7 @@ final class DiagnosticPostProcessor {
         JsonObject result = new JsonObject();
         List<Element> deadlocks = PlanParser.descendants(document.getDocumentElement(), "deadlock");
         if (deadlocks.isEmpty()) {
-            result.addProperty("raw", xml.length() > 4000 ? xml.substring(0, 4000) + "..." : xml);
+            result.addProperty("raw", truncate(xml, 4000));
             return result;
         }
         Element deadlock = deadlocks.getFirst();
@@ -801,6 +806,6 @@ final class DiagnosticPostProcessor {
         if (text == null) {
             return "";
         }
-        return text.length() > max ? text.substring(0, max) + "..." : text;
+        return text.length() > max ? text.substring(0, AITextUtils.characterEnd(text, max)) + "..." : text;
     }
 }

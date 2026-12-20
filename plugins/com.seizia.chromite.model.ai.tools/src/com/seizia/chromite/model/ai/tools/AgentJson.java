@@ -23,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.seizia.chromite.model.ai.AITextUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -51,7 +52,8 @@ import java.util.Map;
  * <ul>
  *     <li>표는 기본으로 행마다 객체({@code {"열": 값}})다. 모델이 열 이름과 값을 바로 짝지어 읽어 실수가 적다. 많은 행을 보낼 때는
  *     {@code format="arrays"}(열 목록 + 배열 행)로 크기를 줄인다.</li>
- *     <li>값: 수·참거짓은 JSON 수·참거짓, 날짜·시각은 ISO 문자열, 이진 값은 앞부분 16진수, LOB·긴 문자열은 칸 한도에서 자른다.
+ *     <li>값: 수·참거짓은 JSON 수·참거짓, 날짜·시각은 ISO 문자열, 이진 값은 앞부분 16진수, LOB·긴 문자열은 칸 한도에서 자른다(두 반쪽
+ *     문자 사이면 한 자 앞에서: {@link AITextUtils#characterEnd}).
  *     정밀도를 잃지 않게 {@link BigDecimal}은 그대로 JSON 수로 쓴다.</li>
  *     <li>결과 크기는 쓰일 JSON 글 그대로 센다: 행, 행 사이의 쉼표, 표의 다른 멤버, 한 쪽이면 쪽의 멤버(offset, nextOffset, 서버 메시지,
  *     도구의 멤버)까지. 한도를 넘으면 그 행에서 멈추고 {@code truncated.bytes}를 켠다. 한 쪽은 넘으면 끝 행을 빼고 {@code rowCount}·
@@ -72,6 +74,9 @@ import java.util.Map;
  * - 2026-12-21 혼자 크기 한도를 넘는 첫 행을 빼지 않고 글을 줄여 씀({@link Rows#write}). 전에는 그 행에서 쪽이 0행, {@code hasMore} true,
  *   {@code nextOffset} = {@code offset}이 되어 쪽 넘기기가 멈췄고, 쪽 없는 표는 그 행을 돌려줄 길이 없었다
  *   (결함 652, docs/chromite/ai-agent.md "한도보다 큰 행 하나")
+ * - 2026-12-21 칸 한도에서 글을 자르는 세 길(글, 문자 스트림, {@link Clob})이 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}).
+ *   전에는 한도가 쌍 사이면 반쪽이 남았다. 스트림과 {@link Clob}은 한도 뒤 한 자까지 읽어 글과 같은 규칙으로 자른다
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public final class AgentJson {
 
@@ -453,8 +458,7 @@ public final class AgentJson {
                 if (text.length() <= chars) {
                     return new Value(value, false);
                 }
-                int end = Character.isHighSurrogate(text.charAt(chars - 1)) ? chars - 1 : chars;
-                return new Value(new JsonPrimitive(text.substring(0, end) + "..."), true);
+                return new Value(new JsonPrimitive(text.substring(0, AITextUtils.characterEnd(text, chars)) + "..."), true);
             }
             if (value.isJsonArray()) {
                 JsonArray array = new JsonArray();
@@ -502,8 +506,8 @@ public final class AgentJson {
                     while (read < buffer.length && (n = reader.read(buffer, read, buffer.length - read)) > 0) {
                         read += n;
                     }
-                    boolean cut = read > maxChars;
-                    return new Value(new JsonPrimitive(new String(buffer, 0, Math.min(read, maxChars)) + (cut ? "..." : "")), cut);
+                    // The character after the limit is read too, so the cut can tell a character of two halves
+                    return text(new String(buffer, 0, read), maxChars);
                 } catch (java.io.IOException e) {
                     throw new SQLException("Can't read a text value", e);
                 }
@@ -546,9 +550,8 @@ public final class AgentJson {
             return binary(bytes);
         }
         if (value instanceof Clob clob) {
-            long length = clob.length();
-            String text = clob.getSubString(1, (int) Math.min(length, maxChars));
-            return new Value(new JsonPrimitive(length > maxChars ? text + "..." : text), length > maxChars);
+            // One character past the limit, as for a stream
+            return text(clob.getSubString(1, (int) Math.min(clob.length(), maxChars + 1L)), maxChars);
         }
         if (value instanceof Blob blob) {
             return binary(blob.getBytes(1, (int) Math.min(blob.length(), BINARY_PREVIEW_BYTES + 1)));
@@ -579,7 +582,7 @@ public final class AgentJson {
             return new Value(JsonNull.INSTANCE, false);
         }
         if (text.length() > maxChars) {
-            return new Value(new JsonPrimitive(text.substring(0, maxChars) + "..."), true);
+            return new Value(new JsonPrimitive(text.substring(0, AITextUtils.characterEnd(text, maxChars)) + "..."), true);
         }
         return new Value(new JsonPrimitive(text), false);
     }

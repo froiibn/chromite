@@ -30,6 +30,7 @@ import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolPreviewProvider;
@@ -70,6 +71,8 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (1b단계: SQL Server 에이전트 작업 도구)
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): 이름 거르기 인수 filter → contains
+ * - 2026-12-21 단계의 명령, 기록의 메시지, 작업 설명을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd})
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -397,6 +400,6 @@ public class AgentJobTools extends AgentTool implements AIToolPreviewProvider {
 
     @Nullable
     private static String truncate(@Nullable String text, int max) {
-        return text == null || text.length() <= max ? text : text.substring(0, max) + "...";
+        return text == null || text.length() <= max ? text : text.substring(0, AITextUtils.characterEnd(text, max)) + "...";
     }
 }

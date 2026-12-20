@@ -20,6 +20,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 
 import java.math.BigDecimal;
@@ -52,6 +53,8 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성
+ * - 2026-12-21 열 형식에 맞지 않는 값을 오류 글에 넣을 때 앞 100자를 두 반쪽 문자를 가르지 않고 자름({@link AITextUtils#characterEnd})
+ *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  */
 final class AgentValues {
 
@@ -120,7 +123,7 @@ final class AgentValues {
                 default -> statement.setString(index, text);
             }
         } catch (NumberFormatException | ArithmeticException | java.time.format.DateTimeParseException e) {
-            throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, 100) : text) + "' does not fit column type " +
+            throw new SQLException("Value '" + (text.length() > 100 ? text.substring(0, AITextUtils.characterEnd(text, 100)) : text) + "' does not fit column type " +
                 sqlType + ": " + e.getMessage(), e);
         }
     }
