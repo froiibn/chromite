@@ -32,6 +32,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `ext.mssql` | `SQLServerTableColumnManager` | 기본값 제약 조건이 있는 열 바꾸기 순서(아래 "SQL Server 기본값 제약 조건"), IDENTITY 시작값·증가값을 읽은 그대로 씀 |
 | | `SQLServerTableColumn` | IDENTITY 시작값·증가값을 숨은 속성(`seedValue`, `incrementValue`)으로 알려 주고 새 열에서 받음(아래 "SQL Server IDENTITY 시작값·증가값"). 스키마가 붙은 형식 이름을 표의 데이터베이스에서 찾고, datetime2·time·datetimeoffset의 괄호 값 하나를 소수 초 자릿수로 받음(아래 "사용자 정의 형식") |
 | | `SQLServerView` | DDL 원본이 뒤에 인덱스를 쓴다고 알림(`supportsObjectDefinitionOption(OPTION_SKIP_INDEXES)`). 스크립트가 바꾸거나 새로 만드는 인덱스된 뷰를 그 글로 씀(아래 "인덱스된 뷰"). `OPTION_OBJECT_ALTER`면 수정과 같은 `ALTER VIEW` 글(아래 "뷰 바꾸기"). `getViewIndexes`로 뷰의 인덱스를 알려 비교가 그것을 비교함(아래 "뷰의 인덱스") |
+| | `SQLServerTableManager.appendTableModifiers`, `SQLServerTable.getLobDataSpace` | 같은 종류 DB의 새 테이블을 원본이 놓인 곳(`ON [ps]([열])`, `ON [fg]`, `TEXTIMAGE_ON`)에 씀(아래 "새 테이블이 놓이는 곳") |
+| | `SQLServerTableIndex.getBaseIndex` | 보조 XML 인덱스가 그 기본 XML 인덱스를 알림(아래 "인덱스의 순서") |
 | `ext.postgresql` | `PostgreView` | `OPTION_OBJECT_ALTER`면 트리거 없는 `CREATE OR REPLACE VIEW` 글, 서버가 그 글을 주지 않는 뷰(Redshift late-binding, RisingWave)는 빈 글(아래 "뷰 바꾸기") |
 | | `PostgreDialect` | `isViewReplaceKeepingColumns()` 참: 그 자리에서 바꾸는 뷰는 열이 같아야 한다 |
 | | `PostgreForeignKeyManager` | 설명만 바뀐 외래 키는 지우고 다시 만들지 않고 `COMMENT ON CONSTRAINT`만 쓴다(아래 "설명") |
@@ -41,6 +43,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 | `model` | `SQLDialect.isViewReplaceKeepingColumns()` | 방언의 뷰 바꾸기 문장이 열을 유지해야 하는지(기본 거짓) |
 | | `SQLDialect.isTableChangeUnderViewAllowed()` | 뷰를 둔 채 그 뷰가 읽는 테이블을 바꿀 수 있는지(기본 거짓) |
 | | `DBSView.getViewIndexes(monitor)` | 비교할 뷰의 인덱스(기본 빈 목록, SQL Server 인덱스된 뷰만 돌려줌, 아래 "뷰의 인덱스") |
+| | `DBSTableIndex.getBaseIndex(monitor)` | 인덱스가 그 위에 만들어지는 같은 테이블의 인덱스(기본 null, SQL Server 보조 XML 인덱스만 돌려줌, 아래 "인덱스의 순서") |
+| | `SQLTableManager.OPTION_STORAGE_SOURCE` | 새 테이블 만들기의 옵션: 새 테이블이 그곳에 놓일 저장된 테이블(아래 "새 테이블이 놓이는 곳") |
 | `ui.swing` | `SchemaComparePanel` | 문서 탭(`ToolDocument`): 원본·대상 고르기, 비교, 결과 트리(확인란), 두 DDL 나란히 보기(`TextDiffView`, [text-compare.md](text-compare.md)), Generate Script |
 | | `SourceScripts.generateContainerScript` | 스크립트 글: Modify와 같은 구분자(SQL Server `GO`, MySQL `DELIMITER`)와 대상 DB 맞추기(`USE`, 기본 문맥), SQL Server에서 주석 줄을 따로 배치로(아래 "SQL Server: 주석과 모듈의 배치") |
 | | `internal/CompareMessages` | 화면 문구(영어, `_ko` 한국어) |
@@ -114,6 +118,7 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   SQL Server `DROP INDEX … ON`).
   - 지우기(모든 종류): 관리자의 `deleteObject`.
   - 새 테이블·열 더하기: 관리자의 `createNewObject`로 대상에 만들고 원본 열의 이름·형식·NOT NULL·기본값·자동 생성(같은 종류 DB에서는 IDENTITY 시작값·증가값도)을 넣는다(데이터 옮기기의 새 테이블과 같은 방법).
+    같은 종류 DB의 새 테이블은 원본이 놓인 곳에 만든다(SQL Server 파티션 구성표·파일 그룹, 아래 "새 테이블이 놓이는 곳").
     새 테이블의 UNIQUE 제약 조건은 기본 키 다음에 만든다(아래 "자동 생성과 UNIQUE").
   - 열 바꾸기: 대상 열의 속성을 `PropertySourceEditable`로 바꿔 관리자의 변경 명령을 만든다(테이블 디자이너와 같다). 형식 속성은 드라이버마다 달라
     `fullTypeName`(PostgreSQL), `dataType`+`maxLength`·`precision`·`scale`(SQL Server), `typeName` 순서로 편집할 수 있는 것을 쓴다. `required`, `defaultValue`.
@@ -133,8 +138,9 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   만들며 까닭을 주석으로 남긴다(아래 "뷰 바꾸기"). 그 글을 주지 않는 드라이버(MySQL·MariaDB 등)의 뷰는 지우고 다시 만든다.
   DDL이 뒤에 인덱스를 쓰는 뷰(SQL Server 인덱스된 뷰)는 그 DDL 원본으로 만들어 원본의 인덱스가 뷰 뒤에 온다(아래 "인덱스된 뷰").
   정의가 같고 인덱스만 다른 뷰는 뷰를 두고 고른 인덱스만 지우고 만든다(아래 "뷰의 인덱스").
-- 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 → 테이블의 클러스터형 인덱스·키 →
-  기본 키·UNIQUE → 자동 생성 → 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명, 아래 "인덱스의 순서"·"키의 클러스터형"·"설명").
+- 순서: 지우기(외래 키 → 뷰·루틴·트리거 → 다른 인덱스 위의 인덱스 → 인덱스 → 기본 키·UNIQUE → 열 → 테이블 → 시퀀스) 다음 만들기(시퀀스 → 테이블 → 열 →
+  테이블의 클러스터형 인덱스·키 → 기본 키·UNIQUE → 자동 생성 → 인덱스 → 다른 인덱스 위의 인덱스 → 외래 키 → 뷰·루틴·트리거 → 설명, 아래 "인덱스의 순서"·
+  "키의 클러스터형"·"설명").
   의존하는 것을 먼저 지우고 가리킬 것을 먼저 만든다.
 - 다른 종류 DB의 기본값은 리터럴(숫자, 문자열)만 옮기고, 식(`now()` 등)은 "복사하지 않음" 주석을 남긴다. 이때 대상 열의 기본값은 그대로 둔다.
 
@@ -808,9 +814,21 @@ DROP INDEX ucx_drop ON dbo.v_drop
   MariaDB·Oracle의 인덱스는 클러스터형으로 알려지지 않아 스크립트가 바이트 단위로 같다.
 - **뷰의 인덱스는 그대로.** 정의가 같은 인덱스된 뷰의 인덱스 바꾸기(위 "뷰의 인덱스")는 이미 클러스터형 먼저이고 이 단계를 쓰지 않는다.
 - **키도 같은 규칙.** 클러스터형 키는 이 단계에 쓰고, 비클러스터형 키는 그 뒤 키 단계에 쓴다(아래 "키의 클러스터형").
-- **보조 XML 인덱스는 이름 순.** SQL Server의 XML·공간·columnstore 인덱스는 원본의 정의를 그대로 쓴다([mssql-schema-ddl.md](mssql-schema-ddl.md)
-  "XML·공간·columnstore 인덱스"). 보조 XML 인덱스는 기본 XML 인덱스 위에 만들어지지만 이 단계는 그것을 모른다. 이름이 기본 XML 인덱스보다 앞서는 보조
-  XML 인덱스는 6333으로 실패한다(테이블 DDL은 맨 뒤로 옮긴다). 고치려면 모델이 인덱스 사이의 의존을 알려야 한다.
+- **다른 인덱스 위의 인덱스는 맨 뒤에 만들고 맨 앞에 지운다 (2026-12-20, 결함 614).** SQL Server의 XML·공간·columnstore 인덱스는 원본의 정의를
+  그대로 쓴다([mssql-schema-ddl.md](mssql-schema-ddl.md) "XML·공간·columnstore 인덱스"). 보조 XML 인덱스는 기본 XML 인덱스 위에 만들어진다.
+  전에는 이 단계가 그것을 몰라 이름 순이었고, 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스가 6333("Could not find PRIMARY XML index")으로 실패했다.
+  대상에만 있는 기본·보조 XML 인덱스를 함께 지울 때도 이름 순이라, 기본 XML 인덱스를 지우면 서버가 보조 XML 인덱스를 함께 지워 뒤의 `DROP INDEX`가
+  3701("does not exist")로 실패했다.
+  - **모델 훅.** `DBSTableIndex.getBaseIndex(monitor)`(기본 null)가 인덱스가 그 위에 만들어지는 같은 테이블의 인덱스를 알린다. `SQLServerTableIndex`는
+    보조 XML 인덱스의 기본 XML 인덱스(`sys.xml_indexes.using_xml_index_id`, 결함 611이 목록과 함께 읽음)를 돌려준다. 비교 번들은 드라이버를 모른다.
+  - **스크립트.** 그런 인덱스는 다른 인덱스 단계 뒤의 단계에 만들고, 지우기의 인덱스 단계 앞의 단계에 지운다. 새 테이블, 있는 테이블에 더하는 인덱스,
+    바꾸는 인덱스가 모두 같다. 클러스터형 인덱스·키가 먼저인 규칙(위, 아래 "키의 클러스터형")은 그대로다. 기본 XML 인덱스가 필요로 하는 클러스터형
+    기본 키는 그 앞 단계다. 그런 인덱스가 없는 DB(PostgreSQL·MySQL·MariaDB·Oracle)는 두 단계가 비어 스크립트가 바이트 단위로 같다.
+    지울 인덱스 중 어느 것이 다른 인덱스 위에 있는지는 무엇을 지우기 전에 한 번에 찾는다: 지운 인덱스는 끝날 때까지 모델의 테이블 인덱스 목록에서
+    빠져, 기본을 먼저 처리하면 그 뒤의 보조 인덱스가 기본을 찾지 못한다(처음 빌드에서 확인된 일).
+  - **기본만 지울 때.** 대상에만 있는 기본 XML 인덱스만 골라 지우면 서버가 그 보조 XML 인덱스도 지운다(스크립트는 따로 쓰지 않는다). 지운 기본 위에
+    있던 것이라 남길 수 없다. 다시 비교하면 그 보조 인덱스는 나오지 않는다.
+  - 확인은 아래 "새 테이블이 놓이는 곳"의 표(`t_xml`, `t_xml2`, `t_xml3`).
 - 확인(SQL Server 2022, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그는 컨테이너 안의
   별도 세션으로 읽음). `chr_610.dbo` → `chr_610_cmp.dbo`(연결 기본 DB `master`): 대상에 인덱스 없이 있는 테이블(원본에 `ix_a`, `ux_c`, `zz_clustered`),
   대상에 없는 테이블 셋(`ix_z`와 클러스터형 고유 인덱스 `ux_k`, 클러스터형 기본 키와 `ix_v`, 비클러스터형 기본 키·클러스터형 고유 키와 `a_n`).
@@ -905,6 +923,50 @@ SQL Server 키의 클러스터형 여부(`CLUSTERED`/`NONCLUSTERED`), 열 방향
   (`chr_613a` → `chr_613b`)의 새 테이블, 열이 다른 기본 키·UNIQUE, `DESC` 인덱스 비교는 고치기 전 비교 코드와 고친 빌드에서 결과 항목과 스크립트 글이 바이트
   단위로 같다(SHA-256 같음).
 
+### 새 테이블이 놓이는 곳 (2026-12-20, 결함 614)
+
+같은 종류 DB에서 원본에만 있는 테이블을 원본 테이블이 놓인 곳에 만든다. SQL Server에서는 파티션 구성표와 분할 열, 또는 파일 그룹과 큰 값의 파일 그룹이다.
+전에는 새 테이블의 `CREATE TABLE`에 `ON`이 없어 대상 DB의 기본 파일 그룹에 파티션 없이 만들어졌다. 그래서 파티션 정렬된 클러스터형 columnstore
+인덱스가 35316("must be partition-aligned")으로 실패하고, `ON` 없이 쓰는 키·인덱스(파티션 정렬된 기본 키와 UNIQUE)가 파티션 없이 `[PRIMARY]`에 놓였다.
+파일 그룹에 둔 테이블과 그 클러스터형 키도 `[PRIMARY]`로 갔다. 원본 정의를 쓰는 인덱스(`ON [ps]([열])`, `ON [fg]`)만 원본과 같은 곳이었다.
+
+- **원인.** 새 테이블은 대상 드라이버의 테이블 관리자가 쓴다(위 "스크립트"). SQL Server 테이블 관리자는 저장된 테이블의 놓인 곳만 읽어 썼고
+  (`SQLServerTableManager.appendTableModifiers`, [mssql-schema-ddl.md](mssql-schema-ddl.md) "파티션"), 비교가 만드는 새 테이블은 저장되지 않은 빈 테이블이라
+  읽을 곳이 없었다.
+- **훅.** 비교가 원본 테이블을 관리자 옵션 `SQLTableManager.OPTION_STORAGE_SOURCE`(모델)로 넘긴다. 같은 종류 DB에서만 넘긴다(데이터 공간 이름은 그
+  DB의 것이다). SQL Server 테이블 관리자는 그 테이블이 놓인 곳을 `ON`에 쓴다: 구성표면 `ON [ps]([열])`, 파일 그룹이면 `[PRIMARY]`라도 `ON [fg]`(대상 DB의
+  기본 파일 그룹이 다를 수 있다). 파일 그룹의 테이블은 큰 값(max 형식, xml)이 다른 파일 그룹에 있으면 `TEXTIMAGE_ON [fg]`도 쓴다(`SQLServerTable.getLobDataSpace`).
+  다른 드라이버는 옵션을 읽지 않아 글이 그대로다. 저장된 테이블의 DDL(DDL 탭, 스키마 DDL)도 그대로다.
+- **키와 인덱스는 따라온다.** 테이블이 원본이 놓인 곳에 있으면 `ON` 없이 쓰는 키(결함 613의 키 선언은 테이블과 같은 곳의 키에 `ON`을 쓰지 않는다)가
+  원본처럼 테이블을 따라 구성표나 파일 그룹에 놓인다. 다른 곳에 둔 키(`UNIQUE … ON [PRIMARY]`)와 원본 정의의 인덱스는 전처럼 그 `ON`을 쓴다.
+- **만들지 않는 것.** 파티션 함수·구성표·파일 그룹은 스키마의 개체가 아니라 비교하지 않고 만들지 않는다. 대상 DB에 없으면 그 테이블의 `CREATE TABLE`이
+  1921("Invalid partition scheme 'ps' specified", 파일 그룹은 "Invalid filegroup")로 실패한다. 주석을 미리 달지 않는다: 서버의 오류가 없는 이름을 말하고,
+  쿼리 창의 실행은 그 문장에서 멈춰 그 뒤를 실행하지 않는다(아래 확인). 대상에 무엇이 있는지 보려면 비교 번들이 드라이버의 카탈로그를 알아야 한다.
+- **쓰지 않는 것.** `FILESTREAM_ON`, 데이터 압축(`DATA_COMPRESSION`), 테이블과 다른 파일 그룹에 둔 키(파티션과 관계없을 때, 결함 613과 같다: 테이블의
+  파일 그룹에 만들어진다). 메모리 최적화 테이블은 카탈로그에 놓인 곳이 없어(`data_space_id` 0) `ON`을 쓰지 않는다. 있는 테이블(다름)의 놓인 곳은 비교하지
+  않는다(아래 "알려진 한계").
+- 확인(SQL Server 2022, 사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교하고 Generate Script로 연 쿼리 창의 Execute로 실행, 카탈로그 `sys.indexes`·
+  `sys.index_columns`·`sys.tables.lob_data_space_id`·`sys.xml_indexes`는 컨테이너 안의 별도 세션으로 읽음, 연결 기본 DB `master`). `chr_614a.dbo` →
+  `chr_614b.dbo`. 두 DB에 같은 파티션 함수·구성표(`date`, 세 파티션, 파일 그룹 둘에 나눔)와 파일 그룹 둘. 원본: 구성표에 둔 테이블과 정렬된 클러스터형
+  columnstore·비클러스터형 인덱스(`t_cci`), 정렬된 클러스터형 기본 키·`[PRIMARY]`의 UNIQUE·정렬된 인덱스·파일 그룹의 인덱스(`t_part`), 구성표의 힙과 정렬된
+  UNIQUE·인덱스(`t_heap_part`), 파일 그룹의 테이블과 다른 파일 그룹의 큰 값(`t_fg`, `TEXTIMAGE_ON`), 파일 그룹의 힙(`t_fg_heap`), 기본 파일 그룹의 테이블
+  (`t_plain`), 기본 XML 인덱스와 이름이 앞서는 보조 XML 인덱스 VALUE·PATH·PROPERTY(새 테이블 `t_xml`, 대상에 인덱스 없이 있는 `t_xml2`), 대상에만 기본 XML
+  인덱스(이름이 앞섬)와 보조 XML 인덱스 둘(`t_xml3`).
+
+| 경우 | 고치기 전(비교 코드 origin/command, 같은 스크립트를 `sqlcmd`로 문장마다 실행) | 고친 빌드 |
+|---|---|---|
+| 구성표의 클러스터형 columnstore(`t_cci`) | 35316, 테이블은 `[PRIMARY]`의 힙(파티션 1) | `) ON [ps_614]([d])`, 원본처럼 파티션 3 |
+| 구성표의 기본 키·힙·UNIQUE(`t_part`, `t_heap_part`) | 테이블·기본 키·정렬된 UNIQUE가 `[PRIMARY]`(파티션 1) | 구성표에(파티션 3), `[PRIMARY]`의 UNIQUE는 그대로 `[PRIMARY]` |
+| 파일 그룹의 테이블·힙(`t_fg`, `t_fg_heap`) | 기본 키·힙·큰 값이 `[PRIMARY]` | `) ON [fg_614] TEXTIMAGE_ON [fg_614lob]`, `) ON [fg_614]` |
+| 보조 XML 인덱스(`t_xml`, `t_xml2`) | 6333 다섯 | 기본 XML 인덱스 다음 보조 셋·둘 |
+| 대상에만 있는 XML 인덱스(`t_xml3`) | 기본을 먼저 지워 3701 둘 | 보조 둘 다음 기본 |
+
+  고친 빌드의 스크립트는 쿼리 창에서 실행 실패 0("Query executed successfully"). 대상 카탈로그(인덱스 종류, 키 표시, 놓인 곳과 분할 열, 큰 값의 파일 그룹,
+  파티션 수, 보조 XML 인덱스의 종류와 기본)가 원본과 한 줄도 다르지 않다. 연결 노드를 새로 고친 뒤 다시 비교하면 차이 없음(같은 객체 9), 다시 연결한 뒤에도
+  같다. 구성표·파일 그룹이 없는 빈 대상(`chr_614c`)으로 만든 스크립트는 첫 `CREATE TABLE … ON [ps_614]([d])`에서 1921 "Invalid partition scheme 'ps_614'
+  specified."로 멈추고 아무 테이블도 만들어지지 않는다. PostgreSQL 17(`s1` → `s2`)과 MariaDB(`chr_614a` → `chr_614b`)의 새 테이블·키·인덱스 비교는 고치기 전
+  비교 코드와 고친 빌드에서 결과 항목이 같고 스크립트 글이 바이트 단위로 같다(SHA-256 같음).
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -913,6 +975,8 @@ SQL Server 키의 클러스터형 여부(`CLUSTERED`/`NONCLUSTERED`), 열 방향
 | 객체 모으기는 탐색기 노드, 테이블 부품은 모델 API | 시퀀스·루틴에 공통 API가 없다. 탐색기 구조는 모든 드라이버에 있다 |
 | ALTER는 드라이버의 객체 관리자, 키·인덱스는 표준 SQL | 열 바꾸기 문법은 DB마다 크게 다르고 드라이버에 이미 있다. 키·인덱스 더하기는 SQL 표준이고 관리자로 만들려면 드라이버별 설정(구성 대화상자)이 필요하다 |
 | 같은 종류 DB에서 인덱스가 있는 키는 원본 드라이버의 키 선언(모델 훅 `DBSTableConstraint.getKeyIndex`) | 표준 SQL은 SQL Server 키의 클러스터형·방향·놓인 곳을 잃는다. 원본 키의 선언은 원본 테이블 DDL과 같은 글이고 새 객체를 만들지 않는다. 대상 관리자로 새 키를 만들면 원본 키가 다른 테이블의 것이라 놓인 곳과 열 방향을 읽지 못한다 |
+| 같은 종류 DB의 새 테이블은 원본 테이블을 관리자 옵션(`SQLTableManager.OPTION_STORAGE_SOURCE`)으로 넘겨 원본이 놓인 곳에 만듦. 파티션 함수·구성표·파일 그룹은 만들지 않고, 없으면 서버 오류(1921)로 멈춤 | 놓인 곳의 문법(`ON`, `TEXTIMAGE_ON`)은 드라이버의 테이블 DDL이 이미 쓴다. 구성표는 스키마의 개체가 아니라 비교 범위 밖이고, 서버의 오류가 없는 이름을 말한다 |
+| 다른 인덱스 위의 인덱스는 모델 훅(`DBSTableIndex.getBaseIndex`)으로 알고 뒤에 만들고 앞에 지움 | 비교 번들은 드라이버를 모른다. 기본 XML 인덱스가 먼저 있어야 하고, 그것을 지우면 보조 인덱스도 지워진다 |
 | 모델 객체를 잠깐 바꾸고 되돌림(`resetChanges`) | Delete·Rename 미리 보기, 테이블 디자이너와 같은 기존 길. 관리자는 바뀐 객체에서 문장을 만든다 |
 | 시퀀스 옵션은 드라이버의 바꿀 수 있는 속성으로 비교하고 관리자의 ALTER로 맞춤 | 정의 글에는 현재 값이 들어가고, 바뀐 절만 써야 한다(Oracle ORA-04007). 현재 값·시작값은 데이터라 비교하지 않는다 |
 | 시퀀스 형식은 비교하되 그 자리에서 바꿀 수 있는 PostgreSQL에서만 바꾸고, 다른 DB는 주석(DROP + CREATE 안 함) | 다시 만들면 시퀀스가 처음부터 다시 시작해 이미 나간 값이 다시 나온다 |
@@ -933,7 +997,8 @@ SQL Server 키의 클러스터형 여부(`CLUSTERED`/`NONCLUSTERED`), 열 방향
   들어 있어 그것은 다시 만들지만 대상에만 있던 권한은 잃는다. 스크립트가 읽는 테이블을 바꾸는 Oracle 뷰는 지우지 않는다(위 "뷰 바꾸기").
 - Oracle 뷰를 그 자리에서 바꾸면 대상에만 있는 권한이 남는다. 스크립트는 권한을 거두지 않는다. Oracle 뷰의 정의 글(DDL 형식 FULL)에는 권한이 들어 있어 다시
   비교하면 그 뷰가 다르다고 나온다. DDL 형식이 COMPACT면 정의에 주석이 없어, 바꾼 뷰의 주석은 다시 만들어지지 않는다(Oracle이 지운다).
-- 비교하지 않는 것: CHECK 제약 조건, 열 정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
+- 비교하지 않는 것: CHECK 제약 조건, 열 정렬 규칙(collation), 테이블 저장 옵션(테이블스페이스, 파티션. 같은 종류 SQL Server의 새 테이블은 원본이 놓인 곳에
+  만든다, 위 "새 테이블이 놓이는 곳"), 권한, 열 순서, 동의어·패키지·사용자 정의 형식 객체
   (열이 쓰는 형식은 스키마까지 비교한다). 대상에 없는 사용자 정의 형식은 만들지 않고, 그 형식을 쓰는 열·새 테이블·시퀀스·루틴을 스크립트에서 빼고 주석을 남긴다.
   루틴은 매개변수·반환 형식만 본다. 본문에서만 쓰는 형식(변수, 형 변환)과 Oracle 인자의 형식(드라이버가 형식 객체로 알려 주지 않는다)은 찾지 않아 실행할 때 실패할 수 있다.
   IDENTITY의 시작값·증가값은 같은 종류 SQL Server 사이에서만 비교·복사한다(다른 종류 DB 사이, PostgreSQL·Oracle identity의 START WITH·INCREMENT BY는 아님).
@@ -1102,3 +1167,9 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   다른 키보다 먼저 만듦. 모델 훅 `DBSTableConstraint.getKeyIndex`(`SQLServerTableUniqueKey`가 키의 인덱스를 돌려줌). PostgreSQL·MariaDB의 결과와 스크립트는
   그대로다(SQL Server 2022, PostgreSQL 17, MariaDB에서 고치기 전과 고친 빌드로 확인). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: SQL Server(일반 드라이버 포함) 같은 종류 비교의 키·인덱스 결과와 스크립트의 키 문장·순서
+- 2026-12-20 결함 614(`chromite/defect-614-compare-mssql-partition-xml-order`, 위 "새 테이블이 놓이는 곳", "인덱스의 순서"): 같은 종류 DB의 새 테이블을 원본이
+  놓인 곳(SQL Server 파티션 구성표와 분할 열, 파일 그룹, `TEXTIMAGE_ON`)에 만들고(모델 옵션 `SQLTableManager.OPTION_STORAGE_SOURCE`), 다른 인덱스 위의 인덱스
+  (SQL Server 보조 XML 인덱스, 모델 훅 `DBSTableIndex.getBaseIndex`)를 그 인덱스 뒤에 만들고 앞에 지움. 두 한계를 "인덱스의 순서"와
+  [mssql-schema-ddl.md](mssql-schema-ddl.md)에서 뺌. PostgreSQL·MariaDB의 결과와 스크립트는 그대로다(SQL Server 2022, PostgreSQL 17, MariaDB에서 고치기 전과
+  고친 빌드로 확인). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server 같은 종류 비교의 새 테이블 문장(`ON`, `TEXTIMAGE_ON`)과 인덱스
+  지우기·만들기 순서

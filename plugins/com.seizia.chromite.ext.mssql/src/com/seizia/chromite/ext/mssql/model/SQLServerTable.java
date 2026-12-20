@@ -52,6 +52,8 @@ import java.util.Map;
  * - 2026-12-20 Chromite: 검사 제약 조건 목록이 설명(확장 속성 MS_Description)을 함께 읽음 (결함 580, docs/chromite/mssql-schema-ddl.md "설명")
  * - 2026-12-20 Chromite: 테이블과 그 인덱스가 놓인 곳({@link #getDataSpaces}: 파일 그룹, 또는 파티션 구성표와 분할 열)을 테이블 DDL을 위해 읽음.
  *   파티션된 테이블의 DDL에 {@code ON}이 없어 파티션되지 않은 테이블이 만들어졌다 (작업 597, docs/chromite/mssql-schema-ddl.md "파티션")
+ * - 2026-12-20 Chromite: 큰 값이 놓인 곳({@link #getLobDataSpace}, {@code TEXTIMAGE_ON})을 읽음. 스키마 비교가 이 테이블처럼 만드는 새 테이블이
+ *   그곳에 큰 값을 둔다 (결함 614, docs/chromite/mssql-schema-ddl.md "파티션")
  */
 public class SQLServerTable extends SQLServerTableBase
         implements DBPObjectStatistics, DBSCheckConstraintContainer, DBPReferentialIntegrityController, DBSEntityConstrainable {
@@ -69,6 +71,8 @@ public class SQLServerTable extends SQLServerTableBase
     private transient volatile long totalBytes = -1;
     private transient volatile long usedBytes = -1;
     private transient volatile Map<Long, DataSpace> dataSpaces;
+    private transient volatile DataSpace lobDataSpace;
+    private transient volatile boolean lobDataSpaceRead;
 
     public SQLServerTable(SQLServerSchema schema) {
         super(schema);
@@ -249,10 +253,48 @@ public class SQLServerTable extends SQLServerTableBase
         return heap != null ? heap : spaces.get(1L);
     }
 
+    /**
+     * Where the table's large values (max types, xml) are, as {@code TEXTIMAGE_ON} writes it: the data space of
+     * {@code sys.tables.lob_data_space_id}. Null when the table has none, and on Babelfish and Synapse. Read once; a refresh
+     * reads it again.
+     */
+    @Nullable
+    public DataSpace getLobDataSpace(@NotNull DBRProgressMonitor monitor) throws DBCException {
+        if (lobDataSpaceRead) {
+            return lobDataSpace;
+        }
+        DataSpace result = null;
+        if (!SQLServerUtils.isDriverBabelfish(getDataSource().getContainer().getDriver()) && !getDataSource().isSynapseDatabase()) {
+            try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read table LOB data space")) {
+                try (JDBCPreparedStatement dbStat = session.prepareStatement(
+                    "SELECT ds.type, QUOTENAME(ds.name) AS clause\n" +
+                        "FROM " + SQLServerUtils.getSystemTableName(getDatabase(), "tables") + " t\n" +
+                        "JOIN " + SQLServerUtils.getSystemTableName(getDatabase(), "data_spaces") + " ds ON ds.data_space_id = t.lob_data_space_id\n" +
+                        "WHERE t.object_id = ?")) {
+                    dbStat.setLong(1, getObjectId());
+                    try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                        if (dbResult.next()) {
+                            result = new DataSpace(
+                                JDBCUtils.safeGetString(dbResult, "clause"),
+                                DATA_SPACE_PARTITION_SCHEME.equals(JDBCUtils.safeGetStringTrimmed(dbResult, "type")));
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                throw new DBCException("Error reading table LOB data space", e);
+            }
+        }
+        lobDataSpace = result;
+        lobDataSpaceRead = true;
+        return result;
+    }
+
     @Override
     public DBSObject refreshObject(@NotNull DBRProgressMonitor monitor) throws DBException {
         references = null;
         dataSpaces = null;
+        lobDataSpace = null;
+        lobDataSpaceRead = false;
         totalBytes = -1;
         usedBytes = -1;
         getSchema().resetTableStatistics();

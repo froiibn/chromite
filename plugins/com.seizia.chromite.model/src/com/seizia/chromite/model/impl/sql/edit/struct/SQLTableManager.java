@@ -56,6 +56,9 @@ import java.util.*;
  *   group, or the objects after the failing one, were left out (defect 511, docs/chromite/table-ddl-read-errors.md).
  * - 2026-12-20 Chromite: the column read error of a foreign key written on its own stops the DDL instead of becoming its
  *   comment; the index manager writes its comment with the same part name (defect 514, docs/chromite/table-ddl-read-errors.md).
+ * - 2026-12-20 Chromite: {@link #OPTION_STORAGE_SOURCE}, the saved table whose storage a new table takes. Schema Compare made a
+ *   SQL Server table of a partitioned table without its partition scheme (defect 614, docs/chromite/schema-compare.md
+ *   "새 테이블이 놓이는 곳").
  */
 public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_TYPE extends DBSObjectContainer>
     extends SQLStructEditor<OBJECT_TYPE, CONTAINER_TYPE>
@@ -64,6 +67,12 @@ public abstract class SQLTableManager<OBJECT_TYPE extends DBSEntity, CONTAINER_T
     public static final String BASE_TABLE_NAME = "NewTable"; //$NON-NLS-1$
     public static final String BASE_VIEW_NAME = "NewView"; //$NON-NLS-1$
     public static final String BASE_MATERIALIZED_VIEW_NAME = "NewMView"; //$NON-NLS-1$
+    /**
+     * Option of a new table's create statement: a saved table of the same database type whose storage the new table takes
+     * (SQL Server: its filegroup or partition scheme). Set by tools that make a table like another (Schema Compare); a driver
+     * that has no storage clause ignores it.
+     */
+    public static final String OPTION_STORAGE_SOURCE = "table.storageSource"; //$NON-NLS-1$
 
     // Names of the parts of the table DDL in the comment written when a part can't be read
     private static final String PART_CONSTRAINTS = "Constraints"; //$NON-NLS-1$

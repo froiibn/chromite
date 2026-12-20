@@ -31,10 +31,10 @@ SQL Server 스키마의 DDL(DDL 탭, Generate SQL ▸ DDL)에 스키마의 모�
 | `ext.mssql` | `SQLServerTableIndex.readIndexDefinition` | 인덱스 정의의 `ON`: 파일 그룹 `[fg]`, 또는 파티션 구성표와 분할 열 `[ps]([열])`(아래 "파티션") |
 | `ext.mssql` | `SQLServerUtils.changeCreateToAlterDDL`·`changeCreateToCreateOrReplace`·`findCreateKeyword` | 수정(Modify, Script as ▸ ALTER To)과 Schema Compare의 뷰 바꾸기가 쓰는 `ALTER` 글: 서버가 기록한 정의에서 문장의 `CREATE`만 바꾼다(아래 "CREATE를 ALTER로") |
 | `ext.mssql` | `SQLServerTable.getDataSpaces`·`getTableDataSpace` | 테이블의 힙·인덱스가 놓인 곳(`sys.indexes.data_space_id`의 `sys.data_spaces`, 구성표면 분할 열)을 인덱스 id별로 한 번 읽는다. 새로 고치면 다시 읽는다 |
-| `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …` |
+| `ext.mssql` | `SQLServerTableManager.appendTableModifiers`, `SQLServerUniqueKeyManager.getNestedDeclaration` | 파티션된 테이블의 `CREATE TABLE … ) ON [ps]([열])`과, 테이블과 다른 곳에 둔 키의 `CONSTRAINT … ON …`. Schema Compare가 다른 테이블처럼 만드는 새 테이블은 그 테이블이 놓인 곳(파일 그룹도)과 `TEXTIMAGE_ON`(`SQLServerTable.getLobDataSpace`, 아래 "파티션") |
 | `ext.mssql` | `SQLServerUniqueKeyManager.getAddConstraintTypeClause`, `SQLServerTableUniqueKey.isClustered`·`getKeyIndex` | 키의 인덱스가 기본과 다른 키의 `PRIMARY KEY NONCLUSTERED`·`UNIQUE CLUSTERED`(아래 "키의 클러스터형"), 키 Properties의 Clustered, Schema Compare가 읽는 키의 인덱스(모델 훅 `DBSTableConstraint.getKeyIndex`) |
 | `ext.mssql` | `SQLServerTableManager.getNestedOrderedCommands` | 테이블 DDL의 따로 선 `CREATE INDEX` 순서: 클러스터형 인덱스 먼저, 보조 XML 인덱스는 맨 뒤, 나머지는 이름 순(아래 "인덱스의 순서") |
-| `ext.mssql` | `SQLServerTableIndex.readXmlIndexDefinition`·`readSpatialIndexDefinition`·`readColumnstoreIndexDefinition`, `SQLServerSchema.IndexCache`(`using_xml_index_id`) | XML·공간·columnstore 인덱스의 정의를 그 종류의 문법으로 카탈로그에서 쓴다(아래 "XML·공간·columnstore 인덱스") |
+| `ext.mssql` | `SQLServerTableIndex.readXmlIndexDefinition`·`readSpatialIndexDefinition`·`readColumnstoreIndexDefinition`, `SQLServerSchema.IndexCache`(`using_xml_index_id`) | XML·공간·columnstore 인덱스의 정의를 그 종류의 문법으로 카탈로그에서 쓴다(아래 "XML·공간·columnstore 인덱스"). 보조 XML 인덱스는 모델 훅 `DBSTableIndex.getBaseIndex`로 기본 XML 인덱스를 알린다(`SQLServerTableIndex.getBaseIndex`) |
 | `ext.mssql` | `SQLServerSchema.IndexCache` | 인덱스의 열 목록에서 서버가 덧붙인 분할 열(키 순서 0, 포함 열 아님)을 뺀다 |
 | `ext.mssql` | `SQLServerSchema`의 `TriggerCache`·`ProcedureCache`(매개 변수)·`SynonymCache`·`IndexCache`·`UniqueConstraintCache`·`ForeignKeyCache`·`TableCache`(테이블 형식의 열), `SQLServerTable.CheckConstraintCache`, `SQLServerDatabase`의 `TriggerCache`·`DataTypeCache` | 목록을 읽는 질의에 `sys.extended_properties`를 붙여(`LEFT OUTER JOIN`) 설명을 함께 읽는다. 개체마다 따로 묻지 않는다 |
 
@@ -289,6 +289,14 @@ CREATE TABLE db.s.orders (
 - **Babelfish·Synapse.** 놓인 곳을 읽지 않고 쓰지 않는다.
 - **Schema Compare.** 인덱스 정의를 비교하지 않고 열을 비교한다. 이제 분할 열이 빠져 같은 인덱스가 같게 보이고, 스크립트의 `CREATE INDEX`는 원본의
   정의(`ON [ps]([열])` 포함)를 쓴다. 놓인 곳의 차이는 비교하지 않는다.
+- **Schema Compare의 새 테이블 (2026-12-20, 결함 614).** 같은 종류 DB에서 원본에만 있는 테이블은 대상 테이블 관리자가 새 테이블로 쓰고, 비교가 원본
+  테이블을 관리자 옵션(`SQLTableManager.OPTION_STORAGE_SOURCE`)으로 넘긴다. 테이블 관리자는 그 원본이 놓인 곳을 `ON`에 쓴다: 파티션 구성표와 분할 열,
+  또는 파일 그룹(기본 파일 그룹 `[PRIMARY]`도. 대상 DB의 기본 파일 그룹은 다를 수 있다). 파일 그룹의 테이블은 큰 값(max 형식, xml)이 다른 파일 그룹에
+  있으면 `TEXTIMAGE_ON`도 쓴다(`SQLServerTable.getLobDataSpace`, `sys.tables.lob_data_space_id`). 파티션된 테이블의 큰 값은 구성표를 따르므로 쓰지 않는다.
+  전에는 `ON`이 없어 파티션되지 않은 테이블이 기본 파일 그룹에 만들어지고, 파티션 정렬된 클러스터형 columnstore 인덱스가 35316("must be
+  partition-aligned")으로 실패했으며, `ON` 없는 키·인덱스가 `[PRIMARY]`에 놓였다. 저장된 테이블의 DDL(DDL 탭, 스키마 DDL)은 그대로다(위 "파일 그룹의
+  테이블"). 파티션 함수·구성표·파일 그룹은 만들지 않는다. 대상 DB에 없으면 서버가 그 이름으로 거부한다(1921,
+  [schema-compare.md](schema-compare.md) "새 테이블이 놓이는 곳").
 
 ## 키의 클러스터형
 
@@ -353,7 +361,8 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
   앞서도 기본 XML 인덱스보다 먼저 나오면 6333("Could not find PRIMARY XML index")으로 실패한다. 보조 인덱스끼리는 이름 순이다. 기본 XML 인덱스와 공간
   인덱스가 필요로 하는 클러스터형 기본 키는 `CREATE TABLE` 안에 있어 늘 먼저다.
 - **인덱스된 뷰.** 뷰의 인덱스는 뷰의 DDL이 따로 쓰고 이미 클러스터형 인덱스가 먼저다(위 "인덱스된 뷰"). 바뀌지 않았다.
-- **Schema Compare.** 스크립트도 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저 만든다([schema-compare.md](schema-compare.md) "인덱스의 순서").
+- **Schema Compare.** 스크립트도 테이블의 클러스터형 인덱스를 다른 인덱스보다 먼저, 보조 XML 인덱스를 다른 인덱스 뒤에 만들고, 보조 XML 인덱스를
+  기본 XML 인덱스보다 먼저 지운다(모델 훅 `DBSTableIndex.getBaseIndex`, [schema-compare.md](schema-compare.md) "인덱스의 순서").
 - **일반 SQL Server 모델.** 다른 드라이버 설정으로 연 SQL Server(jTDS)의 테이블 DDL도 클러스터형 인덱스를 먼저 쓰고, 클러스터형 인덱스에 `CLUSTERED`,
   비클러스터형 기본 키에 `NONCLUSTERED`를 쓴다([model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 클러스터형 인덱스").
 
@@ -397,6 +406,7 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
 - **저장된 옵션만.** XML·공간 인덱스의 `WITH`에는 `PAD_INDEX`, 0이 아닌 `FILLFACTOR`, `ALLOW_ROW_LOCKS`, `ALLOW_PAGE_LOCKS`를 서버에 기록된 값으로 쓴다.
   만들 때만 쓰는 옵션(`SORT_IN_TEMPDB`, `ONLINE` 등)은 쓰지 않는다.
 - **인덱스 목록.** 목록 질의(`IndexCache`)가 `sys.xml_indexes.using_xml_index_id`를 함께 읽어 보조 XML 인덱스를 안다(위 "인덱스의 순서").
+  보조 XML 인덱스의 `getBaseIndex`(모델 훅)는 그 id의 기본 XML 인덱스를 돌려준다.
   Babelfish·Synapse에서는 읽지 않는다.
 - **인덱스 수정.** 인덱스 관리자는 정의를 그대로 쓰므로 XML·공간·columnstore 인덱스를 지우고 다시 만드는 글도 이 문법이다.
 
@@ -411,10 +421,6 @@ EXEC db.sys.sp_addextendedproperty 'MS_Description', N'…', 'schema', N'dbo', '
 - 서버가 이름을 지은 기본값 제약 조건의 설명은 쓰지 않는다(위 "기본값 제약 조건의 이름").
 - 파티션 함수와 파티션 구성표는 스키마가 아니라 데이터베이스의 개체라 스키마 DDL에 없다. 파티션된 테이블의 DDL은 그것들이 있는 DB에서만 실행된다.
 - 파티션별 데이터 압축(`DATA_COMPRESSION`, columnstore의 `COLUMNSTORE_ARCHIVE` 포함)은 쓰지 않는다.
-- Schema Compare 스크립트는 한 테이블의 인덱스를 클러스터형 다음 이름 순으로 만든다. 이름이 기본 XML 인덱스보다 앞서는 보조 XML 인덱스는 6333으로
-  실패한다(테이블 DDL은 맨 뒤로 옮긴다, 위 "인덱스의 순서"). 비교 번들은 드라이버를 모르므로 모델에 인덱스 사이의 의존을 알리는 방법이 있어야 한다.
-- Schema Compare의 `CREATE TABLE`은 표준 SQL이라 파티션 구성표(`ON [ps]([열])`)가 없다. 파티션된 테이블의 클러스터형 columnstore 인덱스(구성표에 놓임)는
-  파티션되지 않은 테이블에 만들 수 없어 35316으로 실패한다.
 - 선택적 XML 인덱스와 메모리 최적화 테이블의 해시 인덱스는 이 문법으로 쓰지 않는다(위 "XML·공간·columnstore 인덱스").
 
 ## CREATE를 ALTER로
@@ -570,3 +576,7 @@ upstream의 `CREATE`→`ALTER` 바꾸기는 정의 전체에서 처음 나오는
   [model-fixes.md](model-fixes.md) "일반 SQL Server 모델의 클러스터형 인덱스")
 - 2026-12-20 "이 순서로 풀리지 않는 것"에서 Schema Compare 키 스크립트의 한계를 뺌: Schema Compare가 같은 종류 DB에서 키를 이 드라이버의 키 선언
   (`CLUSTERED`/`NONCLUSTERED`, `DESC`, `ON`)으로 쓰고 키의 클러스터형과 열 방향을 비교한다(결함 613, [schema-compare.md](schema-compare.md) "키의 클러스터형")
+- 2026-12-20 "이 순서로 풀리지 않는 것"에서 Schema Compare의 두 한계를 뺌: 같은 종류 DB의 새 테이블을 원본이 놓인 곳(파티션 구성표와 분할 열, 파일 그룹,
+  `TEXTIMAGE_ON`)에 쓰고(`SQLServerTableManager.appendTableModifiers`, `SQLServerTable.getLobDataSpace`, 위 "파티션"), 보조 XML 인덱스가 기본 XML
+  인덱스를 알려 비교 스크립트가 그 뒤에 만들고 그 앞에 지운다(`SQLServerTableIndex.getBaseIndex`) (결함 614, [schema-compare.md](schema-compare.md)
+  "새 테이블이 놓이는 곳", "인덱스의 순서")
