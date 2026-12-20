@@ -67,6 +67,9 @@ import java.util.List;
  * - 2026-12-20 Chromite: {@link #isViewReplaceKeepingColumns}를 추가. 뷰를 그 자리에서 바꾸는 문장이 열을 그대로 두어야 하는 서버
  *   (PostgreSQL)를 방언이 알려, 스키마 비교가 열이 맞을 때만 그 문장을 쓴다. 기본은 끔이라 다른 데이터베이스는 그대로다
  *   (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
+ * - 2026-12-20 Chromite: {@link #isTableChangeUnderViewAllowed}를 추가. 뷰가 읽는 테이블을 바꿔도 뷰가 남고 그 뒤 그 자리에서 바꿀 수 있는
+ *   서버(Oracle: 뷰는 INVALID가 되고 {@code CREATE OR REPLACE VIEW}가 다시 VALID로 만든다)를 방언이 알려, 스키마 비교가 그런 뷰를 지우지 않게
+ *   한다. 기본은 끔이라 다른 데이터베이스는 그대로다 (결함 604, docs/chromite/schema-compare.md "뷰 바꾸기")
  */
 public interface SQLDialect {
 
@@ -683,6 +686,17 @@ public interface SQLDialect {
      * dialect's in-place statement takes other columns (SQL Server {@code ALTER VIEW}) or the dialect does not know.
      */
     default boolean isViewReplaceKeepingColumns() {
+        return false;
+    }
+
+    /**
+     * Whether a table can be dropped, or have a column or its primary key dropped or changed, while a view reads it, so that
+     * the view can stay and be replaced in place after the change: the server lets the change through and marks the view
+     * invalid, and replacing the view ({@code CREATE OR REPLACE VIEW}) makes it valid again (Oracle). Off by default: a view
+     * blocks the change (PostgreSQL "cannot alter type of a column used by a view or rule", SQL Server {@code SCHEMABINDING}
+     * 5074) or the dialect does not know.
+     */
+    default boolean isTableChangeUnderViewAllowed() {
         return false;
     }
 

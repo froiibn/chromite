@@ -118,6 +118,10 @@ import java.util.Set;
  * - 2026-12-16 Chromite: {@link #supportsTypeConstructor}: object and collection values in statements made from data are
  *   constructor calls {@code SCHEMA.TYPE(…)}; they were the grid text ({@code [Seoul, 04524]}, {@code {'a','b'}}), which
  *   Oracle can't run (defect 425, docs/chromite/swing-result-generate-sql.md "구조체 값").
+ * - 2026-12-20 Chromite: {@link #isTableChangeUnderViewAllowed}: Oracle drops a table, or drops or changes a column or the
+ *   primary key, under a view and marks the view INVALID; {@code CREATE OR REPLACE VIEW} makes it VALID again (checked on
+ *   23.26). Schema Compare dropped such a view before the table change and lost the target's grants on it
+ *   (defect 604, docs/chromite/schema-compare.md "뷰 바꾸기").
  */
 public class OracleSQLDialect extends JDBCSQLDialect
     implements SQLDataTypeConverter, SQLDialectDDLExtension, SQLDialectSchemaController, JDBCTransactionProbe,
@@ -623,6 +627,11 @@ public class OracleSQLDialect extends JDBCSQLDialect
 
     @Override
     public boolean supportsTypeConstructor() {
+        return true;
+    }
+
+    @Override
+    public boolean isTableChangeUnderViewAllowed() {
         return true;
     }
 
