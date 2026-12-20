@@ -101,6 +101,10 @@ import java.util.function.Consumer;
  * - 2026-12-21 실행기가 만들거나 다시 쓰는 결과 글(오류 결과와 그에 붙인 도구의 결과, Commit/Roll back 답을 붙인 결과, 잘라 낸 결과)을 도구와
  *   같은 설정의 Gson 하나({@code RESULT_GSON})로 씀. 기본 Gson이 null 멤버(행의 null 값 포함)를 빼고 {@code ' < > & =}를 유니코드
  *   이스케이프로 바꿨다 (결함 649, docs/chromite/ai-agent.md "도구 결과의 JSON과 오류 글")
+ * - 2026-12-21 1 MB를 넘는 결과의 자르기({@link #fit})가 값을 바꾸지 않음: 남는 값은 그대로이고 글은 문자 경계에서 잘라 몇 자를 남겼는지
+ *   적고, 목록은 앞 항목을 남기고 나머지를 통째로 빼고, 표의 {@code columns}는 줄이지 않는다. 성공 결과와 Commit/Roll back 답을 붙인 결과도
+ *   같은 규칙으로 자른다. 전에는 잘린 값이 JSON 글의 앞부분을 담은 문자열이 되어 null이 {@code "n"}, 수가 {@code ""}가 됐고 {@code columns}가
+ *   행보다 짧아졌으며, 성공 결과는 1 MB를 넘는 {@code truncatedText} 조각이었다 (결함 650, docs/chromite/ai-agent.md "결과 자르기")
  */
 public final class AIToolExecutor {
 
@@ -114,8 +118,16 @@ public final class AIToolExecutor {
      * Upper bound of a result text; tools cap their own output earlier and report what they cut.
      */
     public static final int MAX_RESULT_CHARS = 1024 * 1024;
-    // Smallest room in which a part of a cut result (a table, its rows) is still worth keeping
+    // Smallest room in which the first item of a list that does not fit (a statement's entry, a result set, a row) is still
+    // worth keeping shortened
     private static final int MIN_SHORTENED_PART = 200;
+    // Room of a cut result kept for its note about the cut
+    private static final int CUT_NOTE_ROOM = 2000;
+    // Member of a cut result that names every part shortened or left out
+    private static final String RESULT_CUT = "cut"; //$NON-NLS-1$
+    // A table's members (AgentJson): the column list stays whole while rows are shortened
+    private static final String TABLE_COLUMNS = "columns"; //$NON-NLS-1$
+    private static final String TABLE_ROWS = "rows"; //$NON-NLS-1$
 
     /**
      * Result member describing a Commit / Roll back answer carried out before the tool ran:
@@ -296,9 +308,17 @@ public final class AIToolExecutor {
         note.addProperty("note", "Before this call the user chose " + (commit ? "Commit" : "Roll back") + ": " +
             resolution.count() + " uncommitted transaction(s) were " + (commit ? "committed" : "rolled back") +
             ". The rest of this result is what the tool did afterwards.");
+        JsonObject json = asObject(result.text());
+        json.add(RESULT_TRANSACTIONS_BEFORE_CALL, note);
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
+    }
+
+    // A result text as a JSON object to add members to: a text that is not a JSON object becomes its member "result"
+    @NotNull
+    private static JsonObject asObject(@NotNull String text) {
         JsonObject json;
         try {
-            JsonElement parsed = JsonParser.parseString(result.text());
+            JsonElement parsed = JsonParser.parseString(text);
             if (parsed.isJsonObject()) {
                 json = parsed.getAsJsonObject();
             } else {
@@ -307,10 +327,9 @@ public final class AIToolExecutor {
             }
         } catch (RuntimeException e) {
             json = new JsonObject();
-            json.addProperty("result", result.text());
+            json.addProperty("result", text);
         }
-        json.add(RESULT_TRANSACTIONS_BEFORE_CALL, note);
-        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
+        return json;
     }
 
     /**
@@ -564,13 +583,7 @@ public final class AIToolExecutor {
             audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, error,
             resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count()));
         if (outcome == AIToolOutcome.SUCCESS && text != null) {
-            if (text.length() > MAX_RESULT_CHARS) {
-                JsonObject cut = new JsonObject();
-                cut.addProperty("truncatedText", text.substring(0, MAX_RESULT_CHARS));
-                cut.addProperty("note", "Result was cut at " + MAX_RESULT_CHARS + " characters; ask for fewer rows or columns");
-                return withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(cut)), resolution);
-            }
-            return withResolution(new AIToolCallResult(outcome, access, text), resolution);
+            return fit(withResolution(new AIToolCallResult(outcome, access, text), resolution));
         }
         JsonObject json = new JsonObject();
         json.addProperty("error", error == null ? outcome.name() : error);
@@ -583,7 +596,7 @@ public final class AIToolExecutor {
         if (text != null) {
             addPartialResult(json, text);
         }
-        return withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json)), resolution);
+        return fit(withResolution(new AIToolCallResult(outcome, access, RESULT_GSON.toJson(json)), resolution));
     }
 
     /**
@@ -595,7 +608,7 @@ public final class AIToolExecutor {
         try {
             parsed = JsonParser.parseString(text);
         } catch (RuntimeException e) {
-            json.addProperty("result", text.length() > MAX_RESULT_CHARS ? text.substring(0, MAX_RESULT_CHARS) : text);
+            json.addProperty("result", text);
             return;
         }
         if (parsed.isJsonObject()) {
@@ -607,33 +620,76 @@ public final class AIToolExecutor {
         } else {
             json.add("result", parsed);
         }
-        fitResult(json);
     }
 
     /**
-     * Keeps an error result within {@link #MAX_RESULT_CHARS} by shortening its biggest members only (the row data), so that
-     * the small members the model needs most (the error, the order of steps, what ran after the error, the transaction state)
-     * stay whole. Cutting the text instead lost them: they come after the rows. A list of what was cut goes into the result.
+     * Keeps a result within {@link #MAX_RESULT_CHARS}, a success or an error, with or without the transaction answer. A longer
+     * result is read as JSON (a text that is not a JSON object becomes its member {@code result}) and its biggest members are
+     * shortened ({@link #shorten}), so that the small members the model needs most (the error, the order of steps, what ran
+     * after the error, the transaction state and answer) stay whole; {@code cut} names every part that was shortened
+     * or left out. Cutting the text itself lost those members and turned the last values into others: a null became
+     * {@code "n"}, a number a string, and a table's {@code columns} lost names its rows still had.
      */
-    private static void fitResult(@NotNull JsonObject json) {
-        if (length(json) <= MAX_RESULT_CHARS) {
-            return;
+    @NotNull
+    private static AIToolCallResult fit(@NotNull AIToolCallResult result) {
+        if (result.text().length() <= MAX_RESULT_CHARS) {
+            return result;
         }
+        JsonObject json = asObject(result.text());
         List<String> cut = new ArrayList<>();
-        // Room left for the note about the cut
-        shortenMembers(json, MAX_RESULT_CHARS - 2000, cut, "");
-        json.addProperty("cut", "The result was longer than " + MAX_RESULT_CHARS + " characters, so these were shortened: " +
-            String.join("; ", cut) + ". Everything else is whole. Ask for fewer rows or columns to see the rest.");
+        int budget = MAX_RESULT_CHARS - CUT_NOTE_ROOM;
+        shortenMembers(json, budget, cut, "");
+        // What can't be shortened (numbers, a table's columns) and still does not fit is left out whole, the biggest first
+        while (length(json) > budget && !json.entrySet().isEmpty()) {
+            String biggest = json.entrySet().stream()
+                .max(Comparator.comparingInt((Map.Entry<String, JsonElement> e) -> length(e.getValue())))
+                .orElseThrow().getKey();
+            json.remove(biggest);
+            cut.add(biggest + ": left out");
+        }
+        json.addProperty(RESULT_CUT, cutNote(cut));
+        return new AIToolCallResult(result.outcome(), result.access(), RESULT_GSON.toJson(json));
     }
 
-    // Shortens the biggest members first until the object fits
+    /**
+     * The note about a cut, within {@link #CUT_NOTE_ROOM}: the parts are named until the room is used, then counted.
+     */
+    @NotNull
+    private static String cutNote(@NotNull List<String> cut) {
+        String head = "The result was longer than " + MAX_RESULT_CHARS + " characters, so it was shortened: ";
+        String tail = ". A list keeps its first items and leaves out the rest whole; a cut text keeps its first characters. " +
+            "Everything not named here is whole. Ask for fewer rows or columns to see the rest.";
+        StringBuilder parts = new StringBuilder();
+        int named = 0;
+        for (String part : cut) {
+            String next = (named == 0 ? "" : "; ") + part;
+            String rest = named + 1 < cut.size() ? "; " + (cut.size() - named - 1) + " more parts shortened or left out" : "";
+            // The member's name, quotes and separator are inside the room too
+            if (length(new JsonPrimitive(head + parts + next + rest + tail)) > CUT_NOTE_ROOM - RESULT_CUT.length() - 4) {
+                break;
+            }
+            parts.append(next);
+            named++;
+        }
+        if (named < cut.size()) {
+            parts.append(named == 0 ? "" : "; ").append(cut.size() - named).append(" more parts shortened or left out");
+        }
+        return head + parts + tail;
+    }
+
+    // Shortens the biggest members first until the object fits. Every member stays (a row keeps each of its columns), and the
+    // column list of a table stays whole: its rows are shortened instead, and the table is left out whole if they can't be.
     private static void shortenMembers(@NotNull JsonObject object, int budget, @NotNull List<String> cut, @NotNull String path) {
+        boolean table = object.has(TABLE_COLUMNS) && object.has(TABLE_ROWS);
         List<Map.Entry<String, JsonElement>> members = new ArrayList<>(object.entrySet());
         members.sort(Comparator.comparingInt((Map.Entry<String, JsonElement> e) -> length(e.getValue())).reversed());
         for (Map.Entry<String, JsonElement> member : members) {
             int size = length(object);
             if (size <= budget) {
                 return;
+            }
+            if (table && member.getKey().equals(TABLE_COLUMNS)) {
+                continue;
             }
             JsonElement value = member.getValue();
             int room = budget - (size - length(value));
@@ -642,8 +698,16 @@ public final class AIToolExecutor {
     }
 
     /**
-     * An object keeps its members and shortens the biggest ones; an array keeps its leading items, and the first one that
-     * does not fit is shortened in turn (a table keeps its first rows); anything else becomes the start of its JSON text.
+     * A value shortened to {@code budget} characters of JSON, without changing any value that stays:
+     * <ul>
+     *     <li>A text keeps its first characters (a character is not split) and {@code cut} says how many of how many.</li>
+     *     <li>A number, a boolean and null never change.</li>
+     *     <li>An object keeps every member and shortens the biggest ones ({@link #shortenMembers}).</li>
+     *     <li>An array keeps its first items whole and leaves out the rest whole; the first item that does not fit is kept
+     *     shortened only if it is an object (a statement's entry, a result set, a row of named values). A row of values
+     *     ({@code rowFormat=arrays}) is never shortened: its values must stay in the places of their columns.</li>
+     * </ul>
+     * The value can stay over the budget when what it holds can't be shortened; the caller then leaves it out whole.
      */
     @NotNull
     private static JsonElement shorten(@NotNull JsonElement value, int budget, @NotNull List<String> cut, @NotNull String path) {
@@ -658,6 +722,8 @@ public final class AIToolExecutor {
         if (value.isJsonArray()) {
             JsonArray source = value.getAsJsonArray();
             JsonArray kept = new JsonArray();
+            // The list's own line comes before the lines of its shortened item
+            int line = cut.size();
             int used = 2;
             for (JsonElement item : source) {
                 int itemLength = length(item) + 1;
@@ -667,17 +733,46 @@ public final class AIToolExecutor {
                     continue;
                 }
                 int rest = budget - used - 1;
-                if (rest >= MIN_SHORTENED_PART && (item.isJsonObject() || item.isJsonArray())) {
-                    kept.add(shorten(item, rest, cut, path + "[" + kept.size() + "]"));
+                if (rest >= MIN_SHORTENED_PART && item.isJsonObject()) {
+                    int mark = cut.size();
+                    JsonElement shortened = shorten(item, rest, cut, path + "[" + kept.size() + "]");
+                    if (length(shortened) <= rest) {
+                        kept.add(shortened);
+                    } else {
+                        cut.subList(mark, cut.size()).clear();
+                    }
                 }
                 break;
             }
-            cut.add(path + ": " + kept.size() + " of " + source.size() + " items kept");
+            if (kept.size() < source.size()) {
+                cut.add(line, path + ": first " + kept.size() + " of " + source.size() + " items kept");
+            }
             return kept;
         }
-        String text = RESULT_GSON.toJson(value);
-        cut.add(path + ": text cut");
-        return new JsonPrimitive(text.substring(0, Math.max(0, Math.min(text.length(), budget))));
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            return cutText(value.getAsString(), budget, cut, path);
+        }
+        return value;
+    }
+
+    // The longest start of a text whose JSON (quotes and escapes included) fits the budget
+    @NotNull
+    private static JsonPrimitive cutText(@NotNull String text, int budget, @NotNull List<String> cut, @NotNull String path) {
+        int low = 0;
+        int high = text.length();
+        while (low < high) {
+            int middle = (low + high + 1) >>> 1;
+            if (length(new JsonPrimitive(text.substring(0, middle))) <= budget) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        if (low > 0 && Character.isHighSurrogate(text.charAt(low - 1))) {
+            low--;
+        }
+        cut.add(path + ": text cut to " + low + " of " + text.length() + " characters");
+        return new JsonPrimitive(text.substring(0, low));
     }
 
     private static int length(@NotNull JsonElement value) {
