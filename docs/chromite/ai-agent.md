@@ -558,7 +558,7 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 | `listSequences` | 시퀀스(현재 값, 증가, 최대) | R | `connection`, `schema` | `sequences[]` | MS PG MY(MariaDB) OR | 1 |
 | `listPrincipals` | 로그인·사용자·역할과 역할 소속 | R | `connection` | `principals[]` | MS PG MY OR | 1 |
 | `listGrants` | 개체 또는 주체의 권한(GRANT/DENY)(26.1.0 전 `listPermissions`) | R | `connection`, `object` 또는 `principal` | `permissions[]` | MS PG MY OR | 1 |
-| `getObjectDdl` | 개체 DDL. 표는 표 DDL 생성기, 그 밖에 DDL 탭이 있는 개체(뷰, 시퀀스, 루틴, 트리거, 형식, 동의어, 패키지 등)는 DDL 탭과 같은 글(아래 "`getObjectDdl`") | R | `connection`, `object` | `ddl` | G | 1 |
+| `getObjectDdl` | 개체 DDL. DDL 탭이 있는 개체(표, 뷰, 시퀀스, 루틴, 트리거, 형식, 동의어, 패키지 등)는 DDL 탭과 같은 글(아래 "`getObjectDdl`") | R | `connection`, `object` | `ddl` | G | 1 |
 | `getObjectDependencies` | 의존 관계 그래프(이 개체가 쓰는 것, 이 개체를 쓰는 것), 깊이 1~3 | R | `connection`, `object`, `depth` | `nodes[]`, `edges[]`, `notes[]` | MS PG MY(뷰) OR | 1 |
 | `searchObjects` | 이름으로 개체 찾기(테이블, 뷰, 프로시저, 열 등) | R | `connection`, `contains`, `types` | `objects[]` | G | 1 |
 
@@ -572,15 +572,20 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
   만든 개체도 찾기 위해서다. 전에는 모델 캐시만 새로 고쳤고 PostgreSQL에서는 새로 고칠 컨테이너를 찾지 못했다.
 - 이름이 같은 개체가 여럿이면(PostgreSQL 오버로드 함수, MySQL/MariaDB의 같은 이름 프로시저와 함수) 인수 오류로 그 이름들을 알린다. 오버로드된 루틴은 그 목록의
   이름(드라이버가 쓰는 인수 형식, PostgreSQL `g(int4)`)으로 고른다.
-- 글: 표(뷰가 아니고 객체 관리자가 표 관리자인 것)는 표 DDL 생성기(`DBStructUtils.generateTableDDL`, 중첩 개체·주석 포함)로 만든다. 그 밖에 DDL 탭이 있는
-  개체(`DBPScriptObject`)는 DDL 탭과 같은 생성기(`SQLGeneratorDDL`, 기본 옵션)로 만들어 DDL 탭과 같은 글이다. DDL 탭이 없는 개체(Oracle 동의어 등)는
-  객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`)다.
+- 글: DDL 탭이 있는 개체(`DBPScriptObject`, 표 포함)는 DDL 탭과 같은 생성기(`SQLGeneratorDDL`, 기본 옵션)로 만들어 DDL 탭과 같은 글이다. 에이전트가
+  사용자가 보는 글, 붙여 실행하는 글을 보게 하기 위해서다. 표의 글은 머리 주석(`-- <이름> definition`, 연결의 추가 DDL 정보 설정)과 표의 정의 글(MySQL/MariaDB는
+  `SHOW CREATE TABLE`, Oracle은 `DBMS_METADATA`, PostgreSQL은 붙은 트리거·규칙·정책까지)이다. 옵션도 DDL 탭의 기본값이다: 전체 DDL(중첩 개체)은 꺼져
+  있어 SQL Server 표의 확장 속성(설명 `MS_Description` 포함)은 DDL 탭처럼 글에 없다. DDL 탭이 없는 개체(Oracle 동의어 등)는
+  객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`, 중첩 개체·주석 포함)다.
 - DDL 탭과 다른 점: SQL Server DDL 탭은 글 앞에 `USE <db>` 배치와 끝의 `GO`를 둔다. 붙여 실행할 때 개체의 DB에서 돌게 하는 화면 쪽 감싸기
-  (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다. 표의 글은 DDL 탭과 다르다:
-  DDL 탭은 개체의 정의 글(MySQL/MariaDB `SHOW CREATE TABLE`, PostgreSQL은 붙은 트리거까지)과 머리 주석을 쓴다.
+  (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다.
 - 전에는 개체 종류를 `DBSEntity`로 갈라 표 DDL 생성기로 보냈다. 모델의 엔터티에는 표가 아닌 것도 있어 PostgreSQL 시퀀스는
   "Can't generate DDL: table editor not found"였고 뷰·구체화된 뷰는 DDL 탭과 다른 글이었다. 이름은 `getChild`로만 찾아 루틴, 트리거, 형식, 인덱스,
-  SQL Server·MariaDB·Oracle의 시퀀스, 동의어, 이벤트를 찾지 못했다(결함 564).
+  SQL Server·MariaDB·Oracle의 시퀀스, 동의어, 이벤트를 찾지 못했다(결함 564). 표는 표 DDL 생성기(`DBStructUtils.generateTableDDL`, 중첩 개체·주석
+  옵션)로 따로 만들어 DDL 탭과 달랐다: 머리 주석이 없고, PostgreSQL은 붙은 트리거와 `COMMENT ON COLUMN`, MariaDB는 엔진·문자 집합·표 주석, Oracle은
+  `DBMS_METADATA`의 글(저장소 절, 트리거, 주석)이 없었고, SQL Server는 열의 DEFAULT가 없었다(SQL Server 열 관리자는 DDL 원본 옵션이 있을 때만
+  쓴다). MariaDB의 `DEFAULT NULL NULL`은 MariaDB가 기본값 없는 열의 기본값을 `NULL`이라는 글로 알려 주어 표 관리자가 `DEFAULT NULL` 뒤에 널 허용
+  `NULL`을 붙인 것이다. 중복이지만 MariaDB에서 실행되고 같은 열이 된다(결함 571).
 
 ### 쿼리 (`agent.query`)
 
@@ -2885,6 +2890,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-20 `getObjectDdl`이 표에도 DDL 탭의 글을 줌(결함 571, 위 "`getObjectDdl`"). 표 DDL 생성기의 글은 DDL 탭과 달랐다(머리 주석, PostgreSQL의 붙은
+  트리거, MariaDB의 엔진·문자 집합, SQL Server 열 DEFAULT가 없음). 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 에이전트·MCP의 `getObjectDdl`)
 - 2026-12-20 `getObjectDdl`이 표가 아닌 개체에 DDL 탭의 글을 주고, 표·뷰 밖의 개체도 이름으로 찾음(결함 564, 위 "`getObjectDdl`"). PostgreSQL 시퀀스는
   "table editor not found"였고 루틴·트리거·형식·SQL Server 시퀀스·동의어 등은 찾지 못했다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   에이전트·MCP의 `getObjectDdl`, `PermissionProbe`의 `getObjectDdl` 항목)
