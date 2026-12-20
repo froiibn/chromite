@@ -1031,7 +1031,37 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   - 주 세션이 `master`인 일반 연결에서 다른 DB 루틴을 실행해도 주 세션은 `master`에 남는다(창이 자기 세션에서 돎). DB 노드를 새로 고친 뒤, 연결을
     끊었다 다시 이은 뒤에도 같다.
   - 일반 공급자의 예전 MS 드라이버 항목은 한 문장의 여러 결과를 읽지 않아(드라이버 설정 "Driver supports multiple results" 꺼짐) 첫 결과 표만 보인다
-    (`p_out`은 OUTPUT 값, `p_args`는 프로시저의 결과, `Return Value`는 보이지 않음). 그 설정을 켜면 전용 드라이버처럼 모든 결과가 보인다(아래 "남긴 것").
+    (`p_out`은 OUTPUT 값, `p_args`는 프로시저의 결과, `Return Value`는 보이지 않음). 그 설정을 켜면 전용 드라이버처럼 모든 결과가 보인다(사용자가 닿는 경로가 아님: 아래 "일반 공급자 SQL Server 항목의 여러 결과").
+
+## 일반 공급자 SQL Server 항목의 여러 결과 (2026-12-20, 결함 568)
+
+결함 566에서 찾은 것(`chromite/defect-568-mssql-legacy-multiple-results`). 코드는 바꾸지 않았다. 사용자가 닿는 경로에서는 일어나지 않는다.
+
+- 보고: 일반 공급자의 예전 MS 드라이버 항목(`mssql_jdbc_legacy`)에는 `supports-multiple-results` 드라이버 매개변수가 없어(공급자 속성의 기본값
+  `false`) 그 연결의 쿼리 창이 배치의 첫 결과만 보인다.
+- 사실: 그 항목은 전용 공급자의 `microsoft` 항목이 대체한다(ext.mssql `plugin.xml`의 `<replace provider="mssql" driver="mssql_jdbc_legacy"/>`).
+  대체된 항목은 새 연결의 드라이버 목록에 없고(`getEnabledDrivers`), 저장된 연결은 읽을 때 대체한 드라이버로 열린다(`DataSourceSerializerModern`의
+  `getReplacementDriver`. 연결 가져오기도 같은 직렬화기를 쓴다). 그 연결은 전용 드라이버의 `SQLServerDataSource`이고 늘 여러 결과를 읽는다
+  (`SQLServerDataSourceInfo`). 대체된 항목의 드라이버 설정은 저장되지 않으므로(`DriverDescriptorSerializerLegacy`가 뺀다) 이 항목에 사용자가 저장한
+  값(`drivers.xml`)은 있을 수 없고, 항목에는 라이브러리도 없다. 결함 566의 시험 연결은 시험 코드가 대체를 건너뛰고 이 항목으로 직접 만든 것이었다(그
+  실행 안에서만 산다).
+- 같은 공급자의 다른 SQL Server 항목: 매개변수가 없는 `mssql_jdbc_ms`·`mssql_jdbc_ms_new`·`mssql_jdbc_azure`·`mssql_jdbc_jtds`도 모두 대체된다
+  (각각 결국 `microsoft`·`microsoft`·`azure`·`mssql_jtds_legacy`). 새 연결 목록에 있는 일반 공급자의 항목(`mssql_jtds_legacy`, Sybase 셋)은 `true`이고,
+  전용 공급자의 `microsoft`·`azure`·`babelfish`는 데이터 소스가 늘 여러 결과를 읽는다.
+- 매개변수를 읽는 법: `GenericDataSourceInfo`가 연결할 때 `DriverDescriptor.getDriverParameter`로 읽는다. 사용자가 저장한 값(`drivers.xml`. plugin.xml
+  기본값과 다를 때만 저장)이 먼저이고, 없으면 plugin.xml의 `parameter`, 그것도 없으면 공급자 속성의 기본값이다. 드라이버 설정 대화상자의 확인은
+  바꾸지 않은 매개변수도 모두 저장하므로(`PropertySourceCustom.getPropertiesWithDefaults`), 대체되지 않은 항목의 plugin.xml 기본값을 바꿔도 그
+  대화상자를 한 번 저장한 사용자에게는 닿지 않는다.
+- 확인(SQL Server 2022, `chr_568`, 앱 안 시험 코드):
+  - 새 작업 공간에서 시험 코드가 이 항목으로 직접 만든 연결은 `SQLServerGenericDataSource`, 여러 결과 `false`다. `SELECT 1 AS a SELECT 2 AS b`와
+    `;`로 나눈 두 SELECT가 결과 하나, Execute Procedure의 결과를 돌려주는 프로시저(OUTPUT 매개변수)가 프로시저의 결과 하나, 결과 없는 프로시저가
+    OUTPUT 값만(`Return Value` 없음), INSERT·UPDATE·DELETE 배치의 메시지가 첫 영향 행 수만이고, `SELECT 1 AS a SELECT 1/0 AS x`는 첫 결과와 함께
+    성공으로 끝나 오류(8134)가 보이지 않는다. 전용 드라이버는 모두 보인다. 한 결과 질의, 스칼라 함수의 `Return Value`, 한 문장의 오류(8134)는 두
+    연결이 같다. 연결을 끊었다 다시 이은 뒤, DB 노드를 새로 고친 뒤에도 같다.
+  - 그 작업 공간을 다시 열면 같은 연결이 `sqlserver:microsoft`(원래 `mssql:mssql_jdbc_legacy`), `SQLServerDataSource`, 여러 결과 `true`이고 위 경우가
+    모두 보인다. 드라이버 설정 대화상자의 저장을 흉내 낸 뒤에도 `drivers.xml`은 비어 있다.
+  - 새 연결 목록(`DriverSelectionPanel.getConnectableDrivers`)의 SQL Server 계열은 일반 공급자의 `mssql_jtds_legacy`·Sybase 셋과 전용 공급자의
+    `microsoft`·`azure`·`babelfish`다.
 
 ## 확인 (2026-11-07)
 
@@ -1070,9 +1100,6 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   넣는 서버의 방언이 그렇다고 알리면 이름 줄 다음에 배치 경계(`GO`)를 쓴다(Altibase도 같은 성질), (나) model: 그런 방언에서는 뷰의 이름 줄을
   쓰지 않는다, (다) ext.mssql만: 정의를 읽을 때 앞의 이름 줄을 지운다(Altibase처럼). (다)는 저장되는 정의가 그대로라 (가)나 (나)가 맞다. 뷰
   Modify(`ALTER VIEW`)에는 이름 주석이 없다(결함 556에서 확인).
-- 일반 공급자의 예전 MS 드라이버 항목(`mssql_jdbc_legacy`)에는 `supports-multiple-results` 드라이버 매개변수가 없다(jTDS 항목은 `true`). 그 연결의
-  쿼리 창은 한 배치의 첫 결과만 보여, Execute Procedure의 `Return Value`와 결과를 돌려주는 프로시저 뒤의 OUTPUT 값이 보이지 않는다. 드라이버 설정에서
-  켜면 모두 보인다(결함 566에서 확인). 기본값을 바꾸려면 ext.mssql `plugin.xml`의 그 항목에 매개변수를 더한다.
 - 일반 SQL Server 모델의 함수 반환 값(`@RETURN_VALUE`)은 매개변수 종류가 RESULTSET이다. `sp_sproc_columns`의 `COLUMN_TYPE`(5)이 ODBC 값이라
   JDBC 함수 열 번호로 읽으면 결과 열이 되기 때문이다(ext.generic). 다중 문 테이블 반환 함수의 결과 표(`@TABLE_RETURN_VALUE`)와 CLR 함수(`FS`·`FT`)는
   목록에 없다(고치기 전에도 없음, 결함 558에서 확인).
@@ -1157,3 +1184,6 @@ char(8), `sales.ncode` nchar(5), `sales.blob` varbinary(max)) 매개변수를 �
   SQL Server 스크립트(`EXEC`, OUTPUT 변수)로 부르고, 일반 모델의 스칼라 함수를 카탈로그의 결과 종류로 가림. "남긴 것"에서 Execute Procedure의 세 부분
   이름을 지우고, 예전 MS 드라이버 항목의 여러 결과를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server의 Execute
   Procedure…와 그 대화상자의 OUTPUT 알림, 전용 SQL Server 드라이버의 Execute Procedure…(글은 그대로임을 확인).
+- 2026-12-20 "일반 공급자 SQL Server 항목의 여러 결과"(결함 568, `chromite/defect-568-mssql-legacy-multiple-results`): 예전 MS 드라이버 항목은 전용
+  드라이버가 대체해 사용자가 닿지 않으므로 코드는 그대로 두고, "남긴 것"의 그 항목을 확인한 사실과 함께 이 절로 옮김. 회귀 테스트는 실행하지 않았다
+  (코드 변경 없음).
