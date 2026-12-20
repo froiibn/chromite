@@ -46,7 +46,7 @@ import java.sql.SQLException;
  *     드라이버가 모드를 따로 기억하고, 그 값이 꺼짐이면 {@code getExplainPlan()}이 오류(334404)를 낸다(드라이버 7.3 바이트코드로 확인).
  *     드라이버 API는 공개 인터페이스가 아니어서 예상 계획({@link AltibaseExecutionPlan})과 같이 리플렉션으로 부른다.</li>
  *     <li>켜기 전 모드는 드라이버의 {@code explainPlanMode()}(패키지 전용)로 읽어 두었다가 끝날 때(오류·취소 포함) 되돌린다.
- *     읽지 못하면 되돌릴 값을 모르므로 켜지 않는다.</li>
+ *     읽지 못하면 되돌릴 값을 모르므로 켜지 않는다. 예상 계획({@link AltibaseExecutionPlan})도 같은 메서드로 읽고 바꾸고 되돌린다.</li>
  *     <li>계획은 문장이 열려 있을 때만 받을 수 있다({@code getExplainPlan()}은 준비된 문장의 id로 서버에 묻는다). 그래서
  *     {@link Run#readOpenStatementPlan}에서 읽는다. 결과를 다 읽은 뒤라 ACCESS는 그 실행의 실제 접근 수다.</li>
  *     <li>모드 바꾸기는 세션 속성만 보내므로 트랜잭션을 끝내지 않는다(열린 트랜잭션에서 바꾼 뒤 다른 세션에서 미확정 값이 안 보이고 롤백되는 것을 확인).</li>
@@ -56,6 +56,8 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-sql-editor-plus.md "실제 계획 토글을 Altibase·Oracle로")
  * - 2026-11-17 오류 문장에서 제품 이름을 뺌: 이 공급자의 ShardSphere 연결에도 보인다(앱 변경 #149, docs/chromite/drivers.md "ShardSphere 화면의 Altibase 이름")
+ * - 2026-12-21 모드 읽기·바꾸기를 패키지 안에 엶: 예상 계획이 모드를 켠 채 두었다(결함 631, docs/chromite/model-fixes.md
+ *   "Altibase 계열 예상 계획의 오류와 계획 모드")
  */
 public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
 
@@ -63,7 +65,7 @@ public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
 
     private static final String SET_EXPLAIN_PLAN = "setExplainPlan"; //$NON-NLS-1$
     private static final String EXPLAIN_PLAN_MODE = "explainPlanMode"; //$NON-NLS-1$
-    private static final String GET_EXPLAIN_PLAN = "getExplainPlan"; //$NON-NLS-1$
+    static final String GET_EXPLAIN_PLAN = "getExplainPlan"; //$NON-NLS-1$
 
     private final AltibaseDataSource dataSource;
 
@@ -113,7 +115,7 @@ public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
     }
 
     @NotNull
-    private static Connection getConnection(@NotNull DBCSession session) throws DBException {
+    static Connection getConnection(@NotNull DBCSession session) throws DBException {
         try {
             return ((JDBCSession) session).getOriginal();
         } catch (SQLException e) {
@@ -124,7 +126,7 @@ public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
     /**
      * The driver's explain plan mode of the connection (OFF, ON or ONLY), kept by the driver since it was set last.
      */
-    private static byte readExplainPlanMode(@NotNull Connection connection) throws DBException {
+    static byte readExplainPlanMode(@NotNull Connection connection) throws DBException {
         for (Class<?> type = connection.getClass(); type != null; type = type.getSuperclass()) {
             try {
                 Method method = type.getDeclaredMethod(EXPLAIN_PLAN_MODE);
@@ -139,7 +141,7 @@ public class AltibaseActualPlanProvider implements SQLActualPlanProvider {
         throw new DBException("The driver does not report the explain plan mode of the session (explainPlanMode)");
     }
 
-    private static void setExplainPlanMode(@NotNull DBCSession session, @NotNull Connection connection, byte mode) throws DBException {
+    static void setExplainPlanMode(@NotNull DBCSession session, @NotNull Connection connection, byte mode) throws DBException {
         try {
             connection.getClass().getMethod(SET_EXPLAIN_PLAN, byte.class).invoke(connection, mode);
         } catch (InvocationTargetException e) {
