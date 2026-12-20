@@ -58,6 +58,11 @@ import java.util.regex.Pattern;
  * ({@link DBPScriptObject#OPTION_REFRESH})를 청하면 그 글을 버리고 다시 읽는다. 그러지 않으면 다른 연결이 루틴을 바꾸거나 지운 뒤에도
  * 노드를 새로 고칠 때까지 처음 읽은 글(메타 모델이 돌려준 자리 글 포함)이 보였다. 드라이버가 목록 행에서 넣은 글과 편집기가 넣은 글
  * ({@link #setSource})은 서버에서 다시 읽을 수 있는 글이 아니어서 버리지 않는다(드라이버마다 전과 같음).
+ * 매개변수는 컨테이너 잠금 안에서 한 번만 읽는다({@link #getParameters}). 한 읽기가 같은 이름의 루틴(겹쳐 쓴 루틴) 모두에 행을 나누어
+ * 주므로 루틴마다 잠그면 겹쳐 쓴 루틴들을 동시에 읽는 작업들이 서로의 목록에 행을 또 붙인다. 컨테이너 잠금은 루틴 목록을 읽고 새로
+ * 고칠 때의 잠금이기도 해서({@link GenericObjectContainer}), 읽는 사이에 목록이 바뀌지 않고 잠금 순서도 하나다. 같은 메타데이터
+ * 연결로 읽으므로 잃는 동시성은 적다. 읽었는지는 목록이 아니라 표시({@code parametersRead})로 알아, 행이 없는 루틴도 다시 읽지 않고
+ * 다른 작업이 채우는 중인 목록을 받지 않는다.
  *
  * 변경 이력:
  * - 2026-11-14 Chromite: {@code getFunctionColumns}가 없는 드라이버(ShardSphere 5.1.9, JDBC 3.0)에서 함수 매개변수를 읽을 때
@@ -65,6 +70,9 @@ import java.util.regex.Pattern;
  *   {@code getProcedureColumns}로 읽는다(앱 변경 #113, docs/chromite/drivers.md "ShardSphere")
  * - 2026-12-20 Chromite: 메타 모델이 읽은 정의는 새로 읽기 옵션이면 서버에서 다시 읽음
  *   (결함 540, docs/chromite/table-ddl-read-errors.md "Generic 모델의 정의").
+ * - 2026-12-20 Chromite: 매개변수를 컨테이너 잠금 안에서 한 번만 읽음. 여러 작업이 처음 함께 읽으면 매개변수가 겹쳐 들어갔고(매개변수 3개인
+ *   함수가 24개), 채우는 중인 목록을 읽던 작업은 {@code ConcurrentModificationException}을 냈다 (결함 619, docs/chromite/model-fixes.md
+ *   "일반 모델의 루틴 매개변수 동시 읽기")
  */
 public class GenericProcedure extends AbstractProcedure<GenericDataSource, GenericStructContainer>
     implements GenericScriptObject, DBPUniqueObject, DBPRefreshableObject
@@ -75,6 +83,8 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
     private String specificName;
     private final DBSProcedureType procedureType;
     private List<GenericProcedureParameter> columns;
+    // The parameters have been read (also by the read of another routine of the name); read without the lock
+    private volatile boolean parametersRead;
     private String source;
     // The source was read through the meta model (getProcedureDDL): a refresh reads it again
     private boolean sourceRead;
@@ -143,20 +153,47 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
     public Collection<GenericProcedureParameter> getParameters(@NotNull DBRProgressMonitor monitor)
         throws DBException
     {
-        if (columns == null) {
-            loadProcedureColumns(monitor);
-            if (columns == null) {
-                columns = new ArrayList<>();
+        if (!parametersRead) {
+            // The container's lock: a read fills every routine of the name (see loadProcedureColumns)
+            synchronized (getContainer()) {
+                if (!parametersRead) {
+                    // Nothing of a read that failed half way stays in the list
+                    columns = null;
+                    loadProcedureColumns(monitor);
+                    if (columns == null) {
+                        columns = new ArrayList<>();
+                    }
+                    parametersRead = true;
+                }
             }
         }
         return columns;
     }
 
+    /**
+     * Reads the parameters of every routine of this name in the container (overloads) in one query and gives each routine its
+     * rows. Runs under the container's lock, which its routine list is read and refreshed under too. A routine whose
+     * parameters were read already keeps them; the others start empty and are read when this read ends.
+     */
     public void loadProcedureColumns(DBRProgressMonitor monitor) throws DBException
+    {
+        synchronized (getContainer()) {
+            if (!parametersRead) {
+                readProcedureColumns(monitor);
+            }
+        }
+    }
+
+    private void readProcedureColumns(DBRProgressMonitor monitor) throws DBException
     {
         Collection<? extends GenericProcedure> procedures = getContainer().getProcedures(monitor, getName());
         if (procedures == null || !procedures.contains(this)) {
             throw new DBException("Internal error - cannot read columns for procedure '" + getName() + "' because its not found in container");
+        }
+        for (GenericProcedure overload : procedures) {
+            if (!overload.parametersRead) {
+                overload.columns = null;
+            }
         }
         Iterator<? extends GenericProcedure> procIter = procedures.iterator();
         GenericProcedure procedure = null;
@@ -232,7 +269,9 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
                         remarks,
                         parameterType);
 
-                    procedure.addColumn(column);
+                    if (!procedure.parametersRead) {
+                        procedure.addColumn(column);
+                    }
 
                     previousPosition = position;
                 }
@@ -242,7 +281,15 @@ public class GenericProcedure extends AbstractProcedure<GenericDataSource, Gener
         } catch (SQLException e) {
             throw new DBDatabaseException(e, getDataSource());
         }
-
+        // Read for every routine of the name: none reads them again (and adds them twice) when its parameters are asked for
+        for (GenericProcedure overload : procedures) {
+            if (!overload.parametersRead) {
+                if (overload.columns == null) {
+                    overload.columns = new ArrayList<>();
+                }
+                overload.parametersRead = true;
+            }
+        }
     }
 
     @NotNull
