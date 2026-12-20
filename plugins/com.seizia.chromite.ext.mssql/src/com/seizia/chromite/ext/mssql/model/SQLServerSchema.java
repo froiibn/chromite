@@ -84,6 +84,8 @@ import java.util.Set;
 *   테이블, 뷰와 루틴(서버가 기록한 의존 순서), 트리거. 개체마다 GO로 배치를 나눔. 전에는 테이블과 뷰만 GO 없이 한 배치로 써서 쿼리 창에서
 *   실행하면 CREATE VIEW가 111로 실패했고, 형식·시퀀스를 쓰는 테이블과 함수를 부르는 뷰도 빈 DB에서 실패했다. 시퀀스 목록이 형식 이름을
 *   함께 읽음 (결함 552, docs/chromite/mssql-schema-ddl.md)
+* - 2026-12-20 뷰·루틴의 의존을 읽지 못하면 로그만 남기지 않고 뷰·루틴 앞에 읽기 오류 한 줄 주석("Dependencies")을 씀. 순서는 전처럼 탐색기 순서
+*   (결함 552 리뷰, docs/chromite/mssql-schema-ddl.md)
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -98,6 +100,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
     private static final String PART_SYNONYMS = "Synonyms";
     private static final String PART_SYNONYM = "Synonym";
     private static final String PART_ROUTINES = "Routines";
+    private static final String PART_DEPENDENCIES = "Dependencies";
     private static final String PART_FUNCTION = "Function";
     private static final String PART_PROCEDURE = "Procedure";
     private static final String PART_TRIGGERS = "Triggers";
@@ -438,7 +441,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
             } catch (DBException e) {
                 batches.add(makeReadErrorComment(PART_ROUTINES, e));
             }
-            for (SQLServerObject object : getViewsAndRoutinesInCreateOrder(monitor, views, procedures)) {
+            for (SQLServerObject object : getViewsAndRoutinesInCreateOrder(monitor, views, procedures, batches)) {
                 if (monitor.isCanceled()) {
                     break;
                 }
@@ -564,14 +567,16 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
      * schema it uses, as the server records it ({@code sys.sql_expression_dependencies}: a view's query, a function's or
      * procedure's body, also a procedure it calls), otherwise the views first, then the routines, each in the navigator's
      * order. A view or an inline function can't be created before what it reads, nor a function before a function it calls.
-     * If the dependencies can't be read, that order is kept; a cycle (only after an object was altered) is cut where it
-     * closes, so each object is written once.
+     * If the dependencies can't be read, that order is kept and the read error's one-line comment is added to
+     * {@code batches} (ahead of the views and routines); a cycle (only after an object was altered) is cut where it closes,
+     * so each object is written once.
      */
     @NotNull
     private List<SQLServerObject> getViewsAndRoutinesInCreateOrder(
         @NotNull DBRProgressMonitor monitor,
         @NotNull List<SQLServerTableBase> views,
-        @NotNull List<SQLServerObject> routines
+        @NotNull List<SQLServerObject> routines,
+        @NotNull List<String> batches
     ) {
         Map<Long, SQLServerObject> objects = new LinkedHashMap<>();
         for (SQLServerTableBase view : views) {
@@ -602,6 +607,9 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 }
             } catch (SQLException | DBException e) {
                 log.warn("Can't read the dependencies of the views and routines of schema " + getName() + ": they are written in the navigator's order", e);
+                // The script may fail where a view or routine comes before one it uses: the comment says why
+                batches.add(makeReadErrorComment(PART_DEPENDENCIES,
+                    e instanceof DBException dbError ? dbError : new DBDatabaseException((SQLException) e, getDataSource())));
                 dependencies.clear();
             }
         }
