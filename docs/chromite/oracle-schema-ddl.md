@@ -59,9 +59,8 @@ BODY`), 테이블은 `DBMS_METADATA`(테이블의 인덱스·트리거·주석 �
 동의어 캐시(`OracleSchema.SynonymCache`)는 동의어 뷰(`ALL_SYNONYMS`, 연결 설정 "항상 DBA 뷰 사용"이면 `DBA_SYNONYMS`)에서 스키마의 동의어를 읽고,
 대상의 개체 형식(`OBJECT_TYPE`)은 동의어마다 개체 뷰(`ALL_OBJECTS`/`DBA_OBJECTS`)의 스칼라 부질의 `(SELECT MAX(O.OBJECT_TYPE) KEEP (DENSE_RANK LAST
 ORDER BY CASE WHEN O.OBJECT_TYPE IN (동의어가 가리킬 수 있는 형식) THEN 1 ELSE 0 END) … WHERE O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME
-AND O.SUBOBJECT_NAME IS NULL)`로 읽는다. 대상이 없거나 보이지 않으면 형식은 비어 있다. Options ▸ Oracle의 "동의어 대상에 Java 클래스 표시"(키 `oracle.read.all.synonyms`)를 끄면
-부질의가 `JAVA CLASS`·`PACKAGE BODY`를 뺀다. 동의어는 그대로 모두 읽고, Java 클래스의 동의어만 형식으로 클래스를 읽지 않는다(패키지는 명세의 형식이
-먼저라 같다). 목록은 이름 순서다. 이름 하나를 찾을 때(`SYNONYM_NAME = ?`)도 같은 질의다. 동의어의 Object Type 열과 Object
+AND O.SUBOBJECT_NAME IS NULL)`로 읽는다. 대상이 없거나 보이지 않으면 형식은 비어 있다. 대상이 Java 클래스인 동의어도 형식(`JAVA CLASS`)과 Object 링크를
+가진다. 형식을 빼는 설정은 없다(아래 "Java 클래스를 빼는 설정을 없앰"). 목록은 이름 순서다. 이름 하나를 찾을 때(`SYNONYM_NAME = ?`)도 같은 질의다. 동의어의 Object Type 열과 Object
 링크(`OracleSynonym.getObject`, 형식으로 개체를 찾는다), 동의어로 형식 찾기(`OracleSchema.getTypeBySynonym`, `TYPE`만)가 이 형식을 쓴다.
 
 - **조인이 아니라 부질의.** 이 질의는 메타데이터 세션에서 돈다. 그 세션은 사전 질의를 빠르게 하려고 옵티마이저 값을 바꾼다(`OPTIMIZER_FEATURES_ENABLE`
@@ -74,15 +73,22 @@ AND O.SUBOBJECT_NAME IS NULL)`로 읽는다. 대상이 없거나 보이지 않�
   트리거로 간다. 그래서 `CREATE SYNONYM`이 가리킬 수 있는 형식(`TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `PROCEDURE`, `FUNCTION`, `PACKAGE`,
   `TYPE`, `OPERATOR`, `JAVA CLASS`, `SYNONYM`, `SynonymCache.SYNONYM_TARGET_TYPES`)의 개체가 있으면 그 가운데 가장 큰 형식, 없으면 나머지 가운데
   가장 큰 형식이다. 구체화된 뷰는 이름이 같은 컨테이너 테이블이 있어 `TABLE`이다. 고르는 기준은 형식 이름이다(`NAMESPACE` 열의 번호는 문서에 뜻이 없다).
+- **Java 클래스를 빼는 설정을 없앰.** upstream의 설정 "Read all synonyms"(키 `oracle.read.all.synonyms`, 기본 켬)를 끄면 부질의가 `JAVA CLASS`·
+  `PACKAGE BODY`를 뺐다. 동의어는 그대로 모두 읽었고 패키지는 명세의 형식이 먼저라 같아서, 바뀌는 것은 Java 클래스의 동의어에 형식과 링크가 없는 것뿐이었다.
+  끄는 이유였던 속도는 부질의로 바꾼 뒤(결함 577) 남지 않았다. 그래서 설정을 지우고 늘 켠 것처럼 읽는다. 이미 저장된 값(전역 설정과 연결별 설정)은
+  옮기거나 지우지 않는다: 키는 저장소에 남지만 읽는 곳이 없다.
+- 확인(설정을 없앤 뒤, 시험 서버 26ai Free, SYSTEM): PUBLIC 동의어 가운데 대상이 Java 클래스인 것은 4,860개다. 전역 설정과 연결별 설정에 예전 키를 끔으로
+  둔 채 `HTTPClient/AuthenticationScheme`의 Object Type이 `JAVA CLASS`이고 Object 링크가 Java 클래스였다(없애기 전에는 둘 다 비었다).
+  이름 하나 찾기와 Public Synonyms 목록 질의 모두 부질의에 형식을 빼는 조건이 없고, 목록은 13,607개를 1초 안에 읽었다.
 - **읽는 행은 같다.** 동의어 뷰의 행마다 한 행이고(`GROUP BY OWNER, SYNONYM_NAME`), 대상 소유자·이름·DB 링크와 순서는 upstream의 조인 질의와 같다.
   형식만 위처럼 고른다.
 - 확인(시험 서버 26ai Free 23.26.4, SYSTEM, PUBLIC 동의어 13,607개, 메타데이터 세션과 같은 옵티마이저 값): 예전 질의는 동의어 279개에 `DBA_` 11초,
   `ALL_` 43초였고(전체는 몇 분), Object Explorer에서 Public Synonyms를 열면 60초 안에 끝나지 않았다. 바꾼 질의는 전체가 `DBA_` 0.7초, `ALL_` 1.0초이고,
-  결과(6열, 순서 포함)는 서버 기본 옵티마이저 값에서 돈 예전 질의와 같았다(PUBLIC, SYS, SYSTEM, "동의어 대상에 Java 클래스 표시" 끔, 이름 하나 찾기).
+  결과(6열, 순서 포함)는 서버 기본 옵티마이저 값에서 돈 예전 질의와 같았다(PUBLIC, SYS, SYSTEM, 이름 하나 찾기).
 - 확인(형식 고르기, 같은 서버): Object Explorer에서 Public Synonyms가 `ALL_`·`DBA_` 뷰 모두 1.0초에 13,607개를 읽었다(질의 0.9초, 0.7초, 형식 고르기
   전과 같다). 형식을 뺀 행(이름·대상 소유자·이름·DB 링크)은 SQL*Plus의 `DBA_SYNONYMS`와 개수·MD5가 같았고, `DBA_` 뷰의 형식은 다른 꼴(`COUNT`/`CASE`)로
   쓴 SQL*Plus 질의와 같았다. 본문이 있는 패키지·형식, 이름이 같은 트리거가 있는 테이블의 동의어는 형식 열이 `PACKAGE`·`TYPE`·`TABLE`이고, Object
-  링크가 패키지·형식(DDL 탭에 명세와 본문)과 테이블(트리거가 아니라)을 열었다. "동의어 대상에 Java 클래스 표시"를 꺼도 같다.
+  링크가 패키지·형식(DDL 탭에 명세와 본문)과 테이블(트리거가 아니라)을 열었다.
 - 같은 모양의 다른 질의(개체 뷰와 이름으로 잇는 것)는 이 값에서 느려지지 않았다: 개체 찾기의 동의어 검색(`OracleStructureAssistant`), 권한 대상의
   개체 권한(`OracleGrantee`, PUBLIC 39,306행), 패키지 목록(`PackageCache`, SYS). 그래서 고치지 않았다.
 
@@ -146,6 +152,7 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 순서로 썼고, 형식 본문·패키지·동의어는 쓰지 않았다. 뷰·구체화된 뷰는 개체의 정의 읽기가 아니라 `DBMS_METADATA`를 바로 불렀다. 한 개체를 읽지 못하면
 스키마 DDL 전체가 오류였다. 동의어는 스크립트 개체가 아니어서 DDL 탭이 없었다.
 동의어 목록은 동의어 뷰와 개체 뷰를 조인해 대상의 형식을 읽었다(메타데이터 세션에서 PUBLIC 동의어가 몇 분).
+설정 "Read all synonyms"를 끄면 Java 클래스의 동의어에 형식과 링크가 없었다. Chromite에는 이 설정이 없다.
 
 ## 변경 이력
 
@@ -162,3 +169,5 @@ upstream은 형식 명세, 테이블·뷰(이름 순서, 구체화된 뷰의 컨
 - 2026-12-20 동의어 대상의 형식으로 동의어가 가리킬 수 있는 개체의 형식을 먼저 고름: 본문이 있는 패키지·형식의 동의어가 형식 열에 본문을 보이고,
   이름이 같은 트리거가 있는 테이블의 동의어가 트리거로 링크되던 것을 고침(결함 583, "동의어 목록 질의")
 - 2026-12-20 "모든 동의어 읽기" 설정의 새 이름("동의어 대상에 Java 클래스 표시")과 실제 효과를 적음(결함 587, "동의어 목록 질의")
+- 2026-12-20 설정 "동의어 대상에 Java 클래스 표시"(`oracle.read.all.synonyms`)를 지움: 대상 형식 부질의가 Java 클래스와 패키지 본문을 빼지 않아,
+  Java 클래스의 동의어도 늘 형식과 링크를 가짐. 저장된 값은 남지만 읽지 않음(작업 594, "동의어 목록 질의")

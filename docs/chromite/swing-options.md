@@ -23,12 +23,12 @@ SWT 제품은 설정 페이지 62개(Window > Preferences, 연결별 속성 페�
 
 | 상태 | 키 수 | 뜻 |
 |---|---|---|
-| 추가함 | 112 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키) |
+| 추가함 | 111 | Swing 화면을 만듦(2026-11-07 23키, 2026-11-08 Errors and Timeouts 5·Metadata 5·Client Identification 4·전역 라이브러리 1(Driver Manager), 오후 47키 중 46키. 2026-12-15 중첩 값 펼치기를 지움, SSL/TLS 디버그와 선호 IP 주소 2키, 알림 3키, 확인 질문 1키(접두어), 서식기 세부 설정 5키(들여쓰기 2키는 Swing 키), `@ai` 확인 규칙 4키, 문장 시간 제한과 커밋·롤백 뒤 알림 2키, 코드 편집 4키(따옴표·괄호 닫기, 접기), 대체 출력 폴더 1키를 더함. 2026-12-19 결과 표 표시 6키. 2026-12-20 모든 동의어 읽기를 지움) |
 | 이미 있음 | 7 | 전에 만든 Swing 화면이 같은 키를 씀 |
 | 연결별 공급자 속성 | 7 | 연결 대화상자 Provider Properties 탭에서 이미 바꿀 수 있음 |
 | 규칙상 두지 않음 | 5 | 스크립트 커밋 방식 2키, 오류 때 롤백, 취소가 안 될 때 세션 단위 취소: 트랜잭션 안전 규칙에 어긋남. Altibase 실행 계획 방식: 계획 보기가 문장을 실행함 |
 | 다음 작업 | 4 | Swing이 읽지만 화면이 없는 키: 스마트 커밋 2키와 절전 때 닫기(아래 "다음 작업" 15), 참조 값 고르기가 읽는 `dictionary.max.rows`. 그 밖에는 정할 일만 남음(아래 "다음 작업": 파일 원본 기본값, Altibase 실행 계획 방식 확인 절차, `postgresql.dd.*` 전역 기본값) |
-| 효과 없음 | 184 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
+| 효과 없음 | 185 | Swing에서 읽는 곳이 없거나 경로가 돌지 않거나 결과가 화면에 나오지 않음. 화면을 만들지 않음 |
 
 키가 아닌 설정(연결 유형, 연결별 격리 수준, 템플릿, AI, 데이터 형식 프로필의 `dataformat.*` 키 등)은 아래 페이지별 표에 적었다.
 2026-11-08부터 Query Execution, Query Results, Data Formats, Errors and Timeouts, Metadata, Client Identification, Oracle 페이지는 연결마다 다른 값을
@@ -207,15 +207,14 @@ SWT `PrefPageConnectionTypes`의 Swing판이다. 지금까지 연결 유형은 �
 | 메시지 탭에 DBMS_OUTPUT 표시 | `oracle.dbms.output` | `OracleOutputReader.isServerOutputEnabled`(쿼리 창은 문장마다 이 값을 보고 읽음. 서버의 `DBMS_OUTPUT.ENABLE`·`DISABLE`은 세션을 열 때와, 값이 바뀐 뒤 쿼리 창 세션의 다음 문장 전에 함(2026-11-08, [swing-server-output.md](swing-server-output.md))) |
 | 스크립트의 JDBC 이스케이프 처리 끄기 | `oracle.disable.script.escape` | `OracleSQLDialect.isDisableScriptEscapeProcessing` |
 | 테이블의 ROWID 열 표시 | `oracle.support.rowid` | `OracleTable.hasRowIdPseudoAttribute` |
-| 동의어 대상에 Java 클래스 표시 | `oracle.read.all.synonyms` | `OracleSchema.SynonymCache`의 대상 형식 부질의(아래) |
 
-- 기본값(앞의 넷 켬)은 Oracle 번들의 설정 초기화가 넣고, 초기화는 번들이 시작될 때 돈다. Oracle 연결을 아직 쓰지 않았으면 번들이 시작되지 않아 꺼짐으로 읽히므로,
+- 기본값(켜고 끄는 셋 모두 켬)은 Oracle 번들의 설정 초기화가 넣고, 초기화는 번들이 시작될 때 돈다. Oracle 연결을 아직 쓰지 않았으면 번들이 시작되지 않아 꺼짐으로 읽히므로,
   탭이 값을 읽기 전에 번들의 클래스를 불러 시작시킨다(지연 활성화).
 - SWT Oracle 페이지의 동의어·시퀀스 메타데이터 검색, DATE를 DATE로 보이기는 공급자 속성이라 연결 대화상자 Provider Properties에서 이미 바꿀 수 있다.
-- 동의어 대상에 Java 클래스 표시: 동의어는 켜든 끄든 모두 읽는다. 끄면 대상의 형식을 읽는 부질의가 `JAVA CLASS`·`PACKAGE BODY`를 빼서, Java 클래스의
-  동의어는 Object Type 열과 Object 링크에 클래스가 없다. 패키지의 동의어는 명세의 형식(`PACKAGE`)을 먼저 고르므로 켜든 끄든 같다
-  ([oracle-schema-ddl.md](oracle-schema-ddl.md) "동의어 목록 질의"). upstream의 이름 "Read all synonyms"(SWT `PrefPageOracle`, 설명 없음)와 Swing이 붙인 설명(Java
-  클래스와 패키지 본문의 동의어도 읽음, 느림)은 이 동작과 맞지 않아 실제 효과로 바꿨다. 키는 저장된 설정과 묶여 있어 그대로다.
+- SWT Oracle 페이지의 "Read all synonyms"(`oracle.read.all.synonyms`)는 두지 않는다(사용자 결정 2026-12-20). 끄면 Java 클래스의 동의어에 형식과
+  링크가 없을 뿐이었고(동의어는 늘 모두 읽음), 끄는 이유였던 속도는 동의어 목록 질의를 고친 뒤 남지 않았다. 동의어는 늘 켠 것처럼 읽는다
+  ([oracle-schema-ddl.md](oracle-schema-ddl.md) "동의어 목록 질의"). 이미 저장된 값(전역 설정, 연결별 설정)은 옮기거나 지우지 않는다. 읽는 곳이 없고,
+  연결 대화상자 Settings의 Oracle 페이지가 연결별 값을 가졌는지 볼 때도 세지 않는다.
 
 ### 연결 대화상자 > Connection Properties > 격리 수준
 
@@ -1224,7 +1223,7 @@ design-spec "적용 현황 — 글자 선명도와 대비".
 | SQL Processing | **추가함**(Options > Query Execution, 연결별 값 2026-11-08): 구분 기호 4, 매개 변수 7, 오류 처리, 문장 시간 제한(2026-12-15). 커밋 방식 2키는 규칙상 두지 않음, 나머지 11키는 효과 없음 |
 | Data Editor, Binary Editor | **추가함**(Options > Query Results, 연결별 값 2026-11-08): 가져오기 크기, 이진 값 2, 읽기와 정렬 5(오후), 결과 표 표시 6(2026-12-19, Grid·Appearance 페이지). LOB 5키는 Options > Binary and LOB. 정렬 정책과 중첩 값 펼치기(2026-12-15 지움)는 효과 없음 |
 | Data Formats | **추가함**: 숫자 형식 2(Query Results), 형식 프로필(로캘, 형식별 패턴: Options > Data Formats, 2026-11-08). 연결별 값 있음. 이름 있는 프로필은 두지 않음 |
-| Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 5키, 공급자 속성 3키 |
+| Oracle | **추가함**(Options > Oracle, Oracle 연결의 연결별 값 2026-11-08) 4키, 공급자 속성 3키. 모든 동의어 읽기(2026-12-20 지움)는 효과 없음 |
 | PostgreSQL | **추가함**(2026-12-15, Options > PostgreSQL): 새 연결이 처음 갖는 공급자 속성 7키. `$$` 처리 2키는 사용자 결정 5로 두지 않음. `show-database-statistics`는 효과 없음(통계 수집을 부르는 곳 없음) |
 | H2 | **추가함**(2026-12-15, Options > H2): 허용 클래스, 다시 시작한 뒤 적용 |
 | Errors and Timeouts | **추가함**(2026-11-08, 연결별 값 있음) 5키. 오류 때 롤백·세션 단위 취소 2키는 규칙상 두지 않음 |
@@ -1458,6 +1457,9 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 - 2026-12-19 페이지별 정리의 DataDam 줄에 DataDam 삭제를 적음(작업 505, [datadam-removal.md](datadam-removal.md)).
 - 2026-12-20 Options > Oracle의 "모든 동의어 읽기"를 "동의어 대상에 Java 클래스 표시"로, 도구 설명을 실제 효과(끄면 Java 클래스의 동의어에 형식과
   링크 없음)로 고침. 동작은 그대로(결함 587, `chromite/defect-587-oracle-read-all-synonyms-text`, 위 "Options > Oracle"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 Options > Oracle과 Oracle 연결의 Settings에서 "동의어 대상에 Java 클래스 표시"(`oracle.read.all.synonyms`)를 지움(사용자 결정 "권장대로").
+  동의어는 늘 켠 것처럼 읽고, 저장된 값은 남지만 읽지 않음. 요약 수(추가함 111, 효과 없음 185), 페이지별 정리와 부록 갱신(작업 594,
+  `chromite/task-594-remove-oracle-synonym-option`, 위 "Options > Oracle"). 회귀 테스트는 실행하지 않았다.
 
 ## 부록: 키별 상태
 
@@ -1588,7 +1590,7 @@ Windows 인증서 저장소(다시 시작 뒤 적용, 키 저장만 확인), 끝
 | Oracle | `oracle.explain.table` | **추가함**: Options > Oracle |
 | Oracle | `oracle.meta-search-in-sequences` | 연결별 공급자 속성: 연결 대화상자 Provider Properties |
 | Oracle | `oracle.meta-search-in-synonyms` | 연결별 공급자 속성: 연결 대화상자 Provider Properties |
-| Oracle | `oracle.read.all.synonyms` | **추가함**: Options > Oracle |
+| Oracle | `oracle.read.all.synonyms` | 효과 없음: 2026-12-20 지움, 동의어는 늘 켠 것처럼 읽음(읽는 곳 없음) |
 | Oracle | `oracle.show-date-as-date` | 연결별 공급자 속성: 연결 대화상자 Provider Properties |
 | Oracle | `oracle.support.rowid` | **추가함**: Options > Oracle |
 | PostgreSQL | `postgresql.dd.plain.string` | 연결별 공급자 속성: 연결 대화상자 Provider Properties |

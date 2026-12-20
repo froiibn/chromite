@@ -88,6 +88,8 @@ import java.util.stream.Collectors;
  *   TYPE BODY)이나 테이블과 이름이 같은 트리거여서, 형식 열이 본문을 보이고 대상 링크가 테이블 대신 트리거로 갔다.
  *   {@link #getTypeBySynonym}은 TYPE만 받음. 시퀀스 캐시의 Javadoc을 그 클래스 위로 옮김 (결함 583, docs/chromite/oracle-schema-ddl.md
  *   "동의어 목록 질의")
+ * - 2026-12-20 동의어 대상 형식 부질의에서 설정 {@code oracle.read.all.synonyms}로 Java 클래스와 패키지 본문을 빼던 조건을 지움. 대상이
+ *   Java 클래스인 동의어도 늘 형식과 링크를 가진다 (task 594, docs/chromite/oracle-schema-ddl.md "동의어 목록 질의")
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -1966,10 +1968,6 @@ public class OracleSchema extends OracleGlobalObject implements
         @Override
         public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull OracleSchema owner, @Nullable OracleSynonym object, @Nullable String objectName) throws SQLException
         {
-            String synonymTypeFilter = (session.getDataSource().getContainer().getPreferenceStore().getBoolean(OracleConstants.PREF_DBMS_READ_ALL_SYNONYMS) ?
-                "" :
-                " AND O.OBJECT_TYPE NOT IN ('JAVA CLASS','PACKAGE BODY')");
-
             String synonymName = object != null ? object.getName() : objectName;
 
             StringBuilder sql = new StringBuilder();
@@ -1979,8 +1977,7 @@ public class OracleSchema extends OracleGlobalObject implements
                 .append("(SELECT MAX(O.OBJECT_TYPE) KEEP (DENSE_RANK LAST ORDER BY CASE WHEN O.OBJECT_TYPE IN (")
                 .append(SYNONYM_TARGET_TYPES).append(") THEN 1 ELSE 0 END) FROM ")
                 .append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "OBJECTS"))
-                .append(" O WHERE O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL")
-                .append(synonymTypeFilter).append(") OBJECT_TYPE\n")
+                .append(" O WHERE O.OWNER=S.TABLE_OWNER AND O.OBJECT_NAME=S.TABLE_NAME AND O.SUBOBJECT_NAME IS NULL) OBJECT_TYPE\n")
                 .append("FROM ").append(OracleUtils.getAdminAllViewPrefix(session.getProgressMonitor(), owner.getDataSource(), "SYNONYMS"))
                 .append(" S WHERE S.OWNER = ?");
             if (synonymName != null) sql.append(" AND S.SYNONYM_NAME = ?");
