@@ -41,6 +41,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_cannot_drop;
     public static String script_cannot_create;
     public static String script_cannot_change_type;
+    public static String script_cannot_change_sequence;
     public static String script_other_database;
     public static String script_no_definition;
     public static String script_default_not_copied;

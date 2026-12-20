@@ -83,9 +83,11 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
 - 외래 키 규칙: `RESTRICT`와 `NO ACTION`(그리고 알 수 없음)은 같게 본다. DB마다 둘 중 하나로 보고한다.
 - 인덱스: 기본 키 인덱스(`isPrimary`)와 이름이 테이블 제약 조건과 같은 인덱스(PK·UNIQUE 제약이 만든 인덱스)는 뺀다. UNIQUE 제약은 2026-12-06부터 따로 비교한다
   (전에는 여기서 빠져 아무 곳에서도 비교되지 않았다. MySQL 계열의 고유 인덱스도 카탈로그가 UNIQUE 제약으로 알려 주므로 UNIQUE로 비교된다).
-- 정의(뷰·루틴·트리거)와 시퀀스(증가값·최솟값·최댓값, 현재 값은 데이터라 뺌)는 **같은 종류 DB일 때만** 비교한다.
+- 정의(뷰·루틴·트리거)와 시퀀스는 **같은 종류 DB일 때만** 비교한다.
+  시퀀스: 증가값·최솟값·최댓값은 `DBSSequence`로 값과 함께(`증가값: 원본 2, 대상 1`), 그 밖의 옵션(캐시, 순환, 순서, Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION` 등)은
+  드라이버의 시퀀스 속성으로 비교해 "정의가 다름" 하나로 알린다(어느 절인지는 아래 DDL 비교가 보인다, 아래 "시퀀스 옵션"). 현재 값과 시작값은 데이터라 비교하지 않는다.
   시퀀스 값은 정의를 먼저 읽어 불러온다. PostgreSQL은 값을 모니터를 받는 지연 읽기로만 채우고(`PostgreSequence.getAdditionalInfo`) `DBSSequence` 조회는 읽지 않은 0을 돌려준다.
-  MariaDB도 같은 지연 읽기이고 2026-12-05부터 정의를 읽을 때 값도 읽는다(아래 "MariaDB 시퀀스"). 시작값·캐시·순환은 `DBSSequence`에 없어 비교하지 않는다. 원본 정의의 스키마 이름을 대상 이름으로 바꾸고
+  MariaDB도 같은 지연 읽기이고 2026-12-05부터 정의를 읽을 때 값도 읽는다(아래 "MariaDB 시퀀스"). 뷰·루틴·트리거는 원본 정의의 스키마 이름을 대상 이름으로 바꾸고
   양쪽 글에서 대상 스키마·DB 한정자를 걷어 낸 뒤(`SchemaNameMapper.unqualify`, 아래 "정의 비교의 한정자") 공백을 하나로 모아 비교한다. 다른 종류 DB 사이에는 문법이 달라 비교하지 않고 "비교하지 않은 객체" 수로 센다.
 - "같은 종류"는 데이터 소스 클래스가 같은 것이다(`mapTargetDataType`과 같은 기준).
 
@@ -102,7 +104,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
     `fullTypeName`(PostgreSQL), `dataType`+`maxLength`·`precision`·`scale`(SQL Server), `typeName` 순서로 편집할 수 있는 것을 쓴다. `required`, `defaultValue`.
   - 사용자 정의 형식: 스키마를 대상 이름으로 바꾼 `스키마.형식`을 대상에서 찾아 쓰고, 없으면 열(새 테이블이면 테이블)을 빼고 주석을 남긴다(아래 "사용자 정의 형식").
 - 관리자가 없는 것은 표준 SQL로 만든다: `ALTER TABLE … ADD [CONSTRAINT n] PRIMARY KEY (…)`, `… UNIQUE (…)`, `… FOREIGN KEY (…) REFERENCES … (…) [ON DELETE …] [ON UPDATE …]`,
-  `CREATE [UNIQUE] INDEX n ON t (…)`(같은 종류 DB에서 원본 인덱스 정의가 있으면 그 정의), `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`.
+  `CREATE [UNIQUE] INDEX n ON t (…)`(같은 종류 DB에서 원본 인덱스 정의가 있으면 그 정의). 시퀀스 바꾸기는 관리자가 하고(아래 "시퀀스 옵션"), 관리자가 바꾸지 못하는
+  드라이버에서만 `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`를 쓰고 다른 옵션은 "직접 바꾸세요" 주석을 남긴다.
   제약 조건 이름은 같은 종류 DB에서만 옮긴다(SQL Server `PK__…` 같은 자동 이름은 다른 DB에서 뜻이 없다). 그것도 원본 테이블의 DDL이 그 이름으로 키를
   선언할 때만이다(아래 "키 이름", 2026-12-05).
 - 뷰·루틴·트리거·시퀀스 만들기는 같은 종류 DB에서만 원본 정의(View DDL과 같은 `getObjectDefinitionText`)를 대상 이름으로 바꿔 쓴다. 다른 종류 DB로는
@@ -487,6 +490,41 @@ VIEW DEFINITION 권한이 없을 때도 같다.
   - 따옴표: 스크립트를 돌린 연결은 형식 글이 `s1."phone"`, 새로 연 연결은 `s1.phone`이었고, 두 연결의 비교에서 이 열들은 같다고 나왔다(고친 빌드).
   - 사용자 정의 형식이 없는 객체(`plain`의 형식 바꾸기, `sys_only` 새 테이블)의 비교와 스크립트는 고치기 전과 바이트까지 같다.
 
+### 시퀀스 옵션 (2026-12-20, 결함 559)
+
+결함 557에서 찾은 것. 같은 종류 DB의 시퀀스 비교가 증가값·최솟값·최댓값(`DBSSequence`)만 보아, 캐시·순환·순서와 Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION`만 다른 시퀀스가
+"같은 객체"로 나왔고 스크립트(표준 `ALTER SEQUENCE … INCREMENT BY/MINVALUE/MAXVALUE`)도 그 옵션을 그대로 두었다.
+
+- 근본 원인: `SchemaComparer.compareSequence`가 `DBSSequence`의 세 값만 비교했다. 시퀀스의 다른 옵션에는 공통 인터페이스가 없고 드라이버 속성(`@Property`)에만 있다.
+  스크립트의 `alterSequence`도 같은 세 값의 절만 썼다.
+- 비교: 증가값·최솟값·최댓값은 전처럼 값과 함께 보인다. 그 밖의 옵션은 드라이버가 저장된 시퀀스에서 바꿀 수 있게 한 속성(`updatable`, Properties 화면에서 바꿀 수 있는 것)을
+  원본·대상에서 읽어 비교하고(`SchemaComparer.getChangedSequenceOptions`), 하나라도 다르면 "정의가 다름"을 더한다. 아래 DDL 비교가 어느 절인지 보인다.
+  - 빼는 속성: 이름, 주석, 숨은 속성(MariaDB의 정의 글), 현재 값과 시작값(`lastValue`·`startValue`). 현재 값·시작값은 데이터이고, Oracle DDL의 `START WITH`는 `LAST_NUMBER`이며,
+    바꾸면 시퀀스가 다시 시작한다(PostgreSQL 관리자는 `RESTART`, SQL Server는 `RESTART WITH`를 쓴다). 양쪽 모두에서 보이지 않는 속성(Oracle `SCALE` 없는 `EXTEND`,
+    서버에 없는 Oracle 플래그)도 뺀다.
+  - 정의 글을 비교하지 않은 이유: 글에는 현재 값이 들어가고(Oracle), 스크립트는 바뀐 절만 다시 써야 하는데(Oracle ORA-04007) 글에서 절을 골라내려면 DB마다 문법을 풀어야 한다.
+    속성은 드라이버가 이미 갖고 있고, 그 관리자가 바뀐 절만 쓰는 `ALTER SEQUENCE`를 만든다. 열의 IDENTITY 시작값·증가값도 같은 방법(드라이버 속성)으로 비교한다.
+- 스크립트: 대상 시퀀스에 다른 옵션을 `PropertySourceEditable`로 넣어 대상 드라이버의 관리자가 `ALTER SEQUENCE`를 만든다(열 바꾸기, Properties 화면과 같은 길, 모델은 되돌린다).
+  Oracle `ALTER SEQUENCE CHR_559_B.S_SCALE SCALE EXTEND`, PostgreSQL `ALTER SEQUENCE tgt.s_cache CACHE 10`, SQL Server `ALTER SEQUENCE tgt.s_nocache NO CACHE`,
+  MariaDB `ALTER SEQUENCE chr_559_b.s_cycle CYCLE`. 현재 값·시작값은 넣지 않으므로 `RESTART`가 나오지 않는다. 관리자가 바꾸지 못하는 드라이버는 세 값만 표준 절로 쓰고
+  다른 옵션은 `script_cannot_change_sequence` 주석을 남긴다. 전에는 원본 값이 null이면 절 없는 `ALTER SEQUENCE …`가 나왔지만, 이제 절이 없으면 문장을 쓰지 않는다.
+- 화면 글은 그대로다(`정의가 다름`, `증가값: 원본 2, 대상 1`). 새 화면 요소는 없다. UI 번들은 바꾸지 않았다.
+- 확인(사설 작업 공간의 앱 사본, 앱 안 시험 에이전트가 비교·스크립트를 만들고 Schema Compare 화면을 찍음, 스크립트는 같은 앱의 연결에서 실행, 상태는 컨테이너 안의 별도 세션으로 읽음):
+
+| DB | 원본·대상(옵션 하나씩만 다름, 대상은 값을 7까지 씀) | 고치기 전 | 고친 뒤 | 스크립트 실행 뒤 다시 비교 | 대상의 다음 값 |
+|---|---|---|---|---|---|
+| Oracle 23.26 | 캐시 50/20, NOCACHE, CYCLE, ORDER, KEEP, SCALE EXTEND/NOSCALE, SCALE NOEXTEND/SCALE EXTEND, SESSION/GLOBAL, 증가값 2/1, 같음, 시작값만 다름 | 증가값만 다름, 같은 객체 10 | 9개 다름(옵션 8개 "정의가 다름"), 같음 2(같은 것, 시작값만 다른 것). 스크립트는 바뀐 절만 9문장 | 차이 없음, 같은 객체 11 | 8(증가값 2는 9), `SCALE`은 접두사 뒤 …8 |
+| PostgreSQL 17 | 캐시 10/1, CYCLE, 증가값, 최댓값, 같음, 시작값만 다름 | 증가값·최댓값만 다름 | 4개 다름, 같음 2 | 차이 없음, 같은 객체 6 | 8(증가값 2는 9), `last_value` 7 그대로 |
+| SQL Server 2022 | 캐시 50/10, NO CACHE, CYCLE, 증가값, 같음, 시작값만 다름 | 증가값만 다름 | 4개 다름, 같음 2 | 차이 없음, 같은 객체 6 | 8(증가값 2는 9), `current_value` 7 그대로 |
+| MariaDB 11 | 캐시 50/1000, CYCLE, 증가값, 같음, 시작값만 다름 | (확인하지 않음, 코드로는 증가값만) | 3개 다름, 같음 2 | 차이 없음, 같은 객체 5 | 아래 참고 |
+
+  - 반대 방향 Oracle `NOSCALE`(대상 `SCALE EXTEND`)은 `ALTER SEQUENCE … NOSCALE`, 원본에만 있는 시퀀스는 전처럼 원본 정의로 `CREATE`(Oracle은 `KEEP NOSCALE GLOBAL`까지),
+    대상에만 있는 시퀀스는 `DROP`. 스크립트를 만든 뒤 대상 시퀀스의 모델 값은 그대로다(`SCALE`·`EXTEND` 참).
+  - MariaDB는 `ALTER SEQUENCE`가 캐시해 둔 값을 버리고 다음 값이 `next_not_cached_value`(1001)가 된다. 그래서 `CACHE 1000`·`MAXVALUE 1000`이던 시퀀스에 `CYCLE`을 넣으면 다음 값이
+    최솟값(1)으로 돈다. 스크립트에는 `RESTART`가 없고, Properties 화면에서 같은 옵션을 바꿀 때와 같은 문장이다.
+  - SQL Server 시퀀스는 아래 DDL 칸이 "(not in this schema)"다. 드라이버의 시퀀스가 `DBPScriptObject`가 아니어서 전부터 그렇다(범위 밖, 보고만 함). Oracle DDL은 한 줄이라
+    바뀐 절을 보려면 가로로 움직여야 한다.
+
 ## 설계 결정
 
 | 결정 | 이유 |
@@ -495,6 +533,7 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 | 객체 모으기는 탐색기 노드, 테이블 부품은 모델 API | 시퀀스·루틴에 공통 API가 없다. 탐색기 구조는 모든 드라이버에 있다 |
 | ALTER는 드라이버의 객체 관리자, 키·인덱스는 표준 SQL | 열 바꾸기 문법은 DB마다 크게 다르고 드라이버에 이미 있다. 키·인덱스 더하기는 SQL 표준이고 관리자로 만들려면 드라이버별 설정(구성 대화상자)이 필요하다 |
 | 모델 객체를 잠깐 바꾸고 되돌림(`resetChanges`) | Delete·Rename 미리 보기, 테이블 디자이너와 같은 기존 길. 관리자는 바뀐 객체에서 문장을 만든다 |
+| 시퀀스 옵션은 드라이버의 바꿀 수 있는 속성으로 비교하고 관리자의 ALTER로 맞춤 | 정의 글에는 현재 값이 들어가고, 바뀐 절만 써야 한다(Oracle ORA-04007). 현재 값·시작값은 데이터라 비교하지 않는다 |
 | 정의는 같은 종류 DB에서만 비교·복사 | 다른 종류 DB의 정의 변환(T-SQL ↔ PL/pgSQL)은 이 기능 범위 밖이다 |
 | DROP 항목은 처음에 꺼 둠, 스크립트는 실행하지 않음 | 사용자 요구(브리프 "Safety"). 데이터를 잃는 문장은 사용자가 일부러 골라야 한다 |
 | 뷰는 늘 DROP + CREATE | PostgreSQL `CREATE OR REPLACE VIEW`는 열이 줄거나 형식이 바뀌면 실패한다 |
@@ -521,7 +560,8 @@ VIEW DEFINITION 권한이 없을 때도 같다.
 - 열이 만드는 시퀀스의 옵션(시작값, 증가값, 캐시)은 비교하지 않는다. 그 시퀀스는 열과 함께 기본 옵션으로 만들어진다.
 - Oracle IDENTITY에 대해 돌려 보지 못한 것(위 "Oracle 화면 확인"): 데이터 옮기기는 코드로만 확인했고, ALWAYS 표의 MERGE는 만들기만 하고 실행하지 않았다.
   12c보다 오래된 Oracle은 서버가 없어 코드로만 확인했다.
-- 시퀀스의 차이 값이 원본 쪽에서 null이면 절 없는 `ALTER SEQUENCE …`가 나온다(`SchemaScriptGenerator.alterSequence`). 지금 아는 경우는 위 MariaDB 결함뿐이었다.
+- 시퀀스에서 비교하지 않는 것: 현재 값과 시작값(데이터이고, 바꾸면 시퀀스가 다시 시작한다), 드라이버가 속성으로 알려 주지 않거나 저장된 시퀀스에서 바꾸지 못하게 한 것
+  (PostgreSQL·SQL Server 시퀀스의 값 형식 `AS …`, 주석). 관리자가 시퀀스를 바꾸지 못하는 드라이버에서는 증가값·최솟값·최댓값만 표준 절로 쓰고 다른 옵션은 주석을 남긴다.
 
 ## 확인 (2026-11-08)
 
@@ -605,3 +645,7 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   스키마가 붙은 형식 이름, `DatabaseTransferUtils`).
 - 2026-12-20 결함 555(`chromite/defect-555-oracle-sequence-start-fk-option`, `ext.oracle`만): Oracle 새 시퀀스가 원본의 `LAST_NUMBER`에서 시작(`START WITH`),
   Oracle 외래 키를 원본 이름으로 만들고 DDL 창의 Oracle 테이블 DDL에 외래 키가 나옴. 비교 모듈은 바꾸지 않았다. 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 결함 559(`chromite/defect-559-schema-compare-sequence-options`, `cmp.simple`만, 위 "시퀀스 옵션"): 시퀀스의 증가값·최솟값·최댓값 밖의 옵션(캐시, 순환, 순서,
+  Oracle `KEEP`·`SCALE`·`EXTEND`·`SESSION` 등 드라이버가 바꿀 수 있는 속성)을 비교해 "정의가 다름"으로 알리고, 스크립트는 대상 드라이버의 관리자가 바뀐 절만 쓰는 `ALTER SEQUENCE`로 맞춘다.
+  현재 값·시작값은 비교하지 않는다. Oracle 23.26, PostgreSQL 17, SQL Server 2022, MariaDB 11에서 확인했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 같은 종류 DB
+  비교의 시퀀스 결과(새로 "정의가 다름"이 나옴)와 스크립트의 시퀀스 바꾸기.
