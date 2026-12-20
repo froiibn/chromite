@@ -41,6 +41,8 @@ import org.eclipse.osgi.util.NLS;
  *   지워져 다시 만든다는 주석과, 클러스터형 인덱스가 없어 인덱스를 만들지 않는다는 주석 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  * - 2026-12-20 {@code script_cannot_change_description}, {@code script_description_not_set}: 드라이버가 설명을 바꾸지 못한다는 주석과, 다시 만드는
  *   객체에 스크립트가 설명을 넣지 않는다는 주석 (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-20 {@code script_foreign_key_not_remade}: 스크립트가 외래 키가 기대는 키·테이블·열을 아주 지워 그 외래 키도 지우고 다시
+ *   만들지 않는다는 주석 (결함 616, docs/chromite/schema-compare.md "참조되는 키의 외래 키")
  */
 public class SchemaCompareMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.tools.compare.schema.SchemaCompareMessages"; //$NON-NLS-1$
@@ -66,6 +68,7 @@ public class SchemaCompareMessages extends NLS {
     public static String script_view_index_needs_clustered;
     public static String script_cannot_change_description;
     public static String script_description_not_set;
+    public static String script_foreign_key_not_remade;
 
     static {
         NLS.initializeMessages(BUNDLE_NAME, SchemaCompareMessages.class);
