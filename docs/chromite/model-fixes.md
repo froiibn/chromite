@@ -916,6 +916,37 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
     프로시저를 새로 고쳤다. 열 탭의 형식 `late`(길이 12), 매개변수 탭의 형식 `late`(`s556.late`, 길이 12), 테이블 DDL `c_late s556.late NULL`이고,
     형식 목록에 `late`가 더해졌다. `getLocalDataTypes`에 번호 이름이 없다. 고치기 전에는 모두 `259`였다.
 
+## Oracle 시퀀스 DDL의 KEEP·SCALE·SESSION (2026-12-20, 결함 557)
+
+결함 555에서 찾은 것(`chromite/defect-557-oracle-sequence-18c-clauses`, `ext.oracle`만). 시험 서버는 Oracle 26ai Free 23.26, 시험용 스키마
+`CHR_557`(절 조합마다 시퀀스 하나, IDENTITY 열 테이블 하나)과 빈 스키마 `CHR_557B`다.
+
+- 증상: 시퀀스의 DDL(DDL 탭, Generate SQL ▸ DDL, 스키마 DDL, Agent의 DDL 도구, Schema Compare가 만드는 새 시퀀스)에 `KEEP`, `SCALE`(`EXTEND`),
+  `SESSION`이 없었다. 그 DDL로 다시 만든 시퀀스는 모두 `NOKEEP`·`NOSCALE`·`GLOBAL`이 되어, `SCALE` 시퀀스는 인스턴스·세션 번호가 붙지 않은 작은 값을,
+  `SESSION` 시퀀스는 세션 사이에 이어지는 값을 냈다(고치기 전 스키마 DDL을 `CHR_557B`에서 실행: `SEQ_SCALE_EXT`의 `NEXTVAL`이 원본
+  `101228000…0008`(34자리)에 `27`, 두 번째 세션의 `SEQ_SESS`가 원본 30에 31).
+- 원인: `OracleSequence`가 `ALL_SEQUENCES`의 `KEEP_VALUE`·`SCALE_FLAG`·`EXTEND_FLAG`·`SESSION_FLAG`를 읽지 않았고 `buildStatement`가 그 절을 쓰지
+  않았다(upstream도 같음). 목록 쿼리(`OracleSchema.SequenceCache`)는 `s.*`라 열은 이미 읽혀 있었다.
+- Oracle의 답: `DBMS_METADATA.GET_DDL('SEQUENCE')`의 스타일시트(`kuseq`)는 `ORDER`·`CYCLE` 다음에 `KEEP`/`NOKEEP`(12.1 이상),
+  `SCALE EXTEND`/`SCALE NOEXTEND`/`NOSCALE`(12.2 이상), `SESSION`/`GLOBAL`(12.1 이상)을 늘 쓴다. `EXTEND`는 `SCALE` 다음에만 온다
+  (`NOSCALE EXTEND`는 ORA-64600). `SHARD`는 `INCLUDE_SHARDING_CLAUSES`를 켤 때만 쓰고, 샤딩 DDL이 꺼진 데이터베이스는 `SHARD`·`NOSHARD`를 모두
+  ORA-02511로 거절한다. 23.26의 `ALL_SEQUENCES`에 새 열은 없다(`SHARDED_FLAG`까지 14열).
+- 고친 것:
+  - 목록 행에 열이 있을 때만 네 값을 읽는다(결과 집합의 메타데이터로 확인). 열이 없는 서버에서는 값이 없고 절도 쓰지 않으므로 옛 서버의 DDL은 전과 같다
+    (11g의 열만 읽은 행은 전과 같은 글, 12.1의 열만 읽은 행은 `KEEP`·`SESSION`만 더해짐을 앱 안에서 확인).
+  - CREATE 글은 `ORDER` 다음에 `KEEP`/`NOKEEP`, `SCALE EXTEND`/`SCALE NOEXTEND`/`NOSCALE`, `SESSION`/`GLOBAL`을 쓴다(DBMS_METADATA처럼 꺼진 값도).
+    `SHARD`는 쓰지 않는다(DBMS_METADATA 기본과 같음). 새 시퀀스(만들기)는 값이 없어 만드는 글이 전과 같다.
+  - Properties에 Keep(값 유지)·Scale(확장 가능)·Extend(자릿수 확장)·Session(세션별)을 보이고 저장된 시퀀스에서 바꿀 수 있다(목록 열은 아님).
+    서버에 열이 없으면 보이지 않고, Extend는 Scale이 켜진 시퀀스에만 보인다. ALTER는 바뀐 절만 쓴다(`KEEP`, `SCALE NOEXTEND`, `SCALE EXTEND`,
+    `SESSION`, `NOSCALE`). Extend를 바꿔도 `SCALE`과 함께 쓴다(Oracle이 `EXTEND`를 받는 곳은 거기뿐).
+- 확인(23.26): 시퀀스 열 개(기본, `KEEP`, `SESSION`, `KEEP SESSION`, `SCALE EXTEND`, `SCALE NOEXTEND`, 작은 MAXVALUE의 `SCALE NOEXTEND`,
+  `SCALE EXTEND SESSION`, 모든 절, 편집용)의 앱 DDL 절이 고친 뒤 DBMS_METADATA와 모두 같다(고치기 전에는 열 개 모두 세 절이 빠짐; 순서만 다름).
+  고친 뒤 스키마 DDL과 Generate SQL ▸ DDL을 `CHR_557B`에서 실행하면 오류 0이고, 원본과 사본의 `DBA_SEQUENCES` 열이 모두 같으며(마지막 값 포함),
+  `NEXTVAL`의 자릿수와 앞자리가 원본과 같고 `SESSION` 시퀀스는 새 세션에서 다시 처음 값이다. Properties에서 Keep·Scale·Extend·Session·Scale 끄기를
+  차례로 저장하면 미리 보기가 위의 ALTER였고 카탈로그가 매번 그대로 바뀌었다. 기존 Cycle 저장(`CYCLE`)도 같다. 새로 고침, 끊고 다시 연결한 뒤에도 DDL 탭과
+  속성이 서버 값과 같다. IDENTITY 열의 시스템 시퀀스 DDL 탭도 같은 절을 쓰고(테이블 DDL의 IDENTITY 절은 DBMS_METADATA 그대로), 스키마 DDL은 전처럼
+  그 시퀀스를 따로 쓰지 않는다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -958,8 +989,8 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
 - 일반 SQL Server 모델은 프로시저도 함수(FUNCTION)로 읽는다. 매개변수 탭의 사용자 정의 형식은 스키마 없이(`phone`) 보이고, 전용 드라이버는
   `sales.phone`으로 보인다(결함 551에서 확인).
 - 전용 드라이버의 테이블 DDL은 정렬 규칙이 데이터베이스 기본값인 열에도 `COLLATE`를 쓴다. 일반 모델은 기본값과 다른 열만 쓴다(결함 551).
-- Oracle 시퀀스 DDL은 `KEEP`, `SCALE`/`EXTEND`, `SESSION`(18c 이상의 절)을 쓰지 않는다. 모델이 `KEEP_VALUE`·`SCALE_FLAG`·`EXTEND_FLAG`·`SESSION_FLAG`를
-  읽지 않는다. 그 DDL로 다시 만든 시퀀스는 `NOKEEP`·`NOSCALE`·`GLOBAL`이 되어, `SCALE` 시퀀스는 다른 모양의 값을 낸다(23.26에서 확인, 결함 555).
+- Oracle 시퀀스 DDL은 `SHARD`를 쓰지 않는다(DBMS_METADATA 기본과 같음). 샤딩된 데이터베이스가 없어 확인하지 못했다(결함 557).
+- Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
 
 ## 변경 이력
 
@@ -1018,3 +1049,7 @@ MariaDB `Column1`)을 확인하고 그 이름의 개체를 만든 뒤 아래를 
   `NCHAR`를 문자열로 봄, CLR 형식 DDL이 `EXTERNAL NAME`, 목록에 없는 사용자 형식을 그 형식만 읽고 번호 이름의 형식을 만들지 않음. "남긴 것"에 뷰
   이름 주석이 저장되는 정의, model.jdbc의 `NCHAR`, `sql_variant` 길이, 일반 모델 매개변수 길이. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   일반 공급자 SQL Server·Sybase의 nchar 열 값 편집과 테이블 DDL·Generate SQL, 전용 드라이버의 열·매개변수 읽기, 형식 DDL, 확장 속성 값 형식 목록.
+- 2026-12-20 "Oracle 시퀀스 DDL의 KEEP·SCALE·SESSION"(결함 557, `chromite/defect-557-oracle-sequence-18c-clauses`): 시퀀스 DDL에 `KEEP`·`SCALE`(`EXTEND`)·
+  `SESSION`(서버에 열이 있을 때만), Properties에서 보고 바꿈(ALTER는 바뀐 절만). "남긴 것"에 `SHARD`와 Schema Compare. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: Oracle 시퀀스의 DDL 탭·Generate SQL·스키마 DDL·Properties·Agent의 DDL 도구, Schema Compare의 새 Oracle 시퀀스, 옛 Oracle 서버의
+  시퀀스 목록.
