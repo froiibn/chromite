@@ -47,6 +47,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.mysql` | `MySQLEvent.getObjectDefinitionText`, `readInfo` | 이벤트의 글은 목록 행(`information_schema.EVENTS`)의 값으로 만든다. 새로 읽기 옵션이면 그 이벤트의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "새로 읽기") |
 | `ext.mysql` | `MySQLView.loadAdditionalInfo` | 뷰의 정의는 서버가 저장한 질의(`information_schema.VIEWS.VIEW_DEFINITION`)와 DB 이름을 붙인 뷰 이름으로 쓴다. 알고리즘과 확인 옵션 절은 `SHOW CREATE VIEW`의 글에서, 확인 옵션 속성(`MySQLView.CheckOption`)은 `VIEWS.CHECK_OPTION`에서(아래 "MySQL·MariaDB 뷰의 이름", "MySQL·MariaDB 뷰의 확인 옵션") |
 | `ext.mysql` | `MySQLViewManager.createOrReplaceViewQuery` | 뷰의 `CREATE`·Modify·속성 변경 문. 정의 글 끝의 확인 옵션 절이 속성과 다를 때만 그 절을 속성의 절로 바꾼다(아래 "MySQL·MariaDB 뷰의 확인 옵션") |
+| `ext.mysql` | `MySQLEventManager`, `MySQLEvent.STATUSES`·`getStatusClause`·`toIntervalValue`, `scheduler.MySQLEventDefinition` | 이벤트의 속성 변경·만들기·정의 글 변경 문(`USE` 없음)과 이벤트 속성 대화상자의 문. 상태 절과 간격 값은 한 규칙으로 쓴다(아래 "MySQL·MariaDB 이벤트의 속성 변경", "MySQL·MariaDB 이벤트 속성 대화상자") |
+| `ui.swing` | `MySQLEventDialog`, `ObjectPropertyEdits.apply`, `ExplorerObjectCommands.runChange` | 이벤트 창의 상태 칸, 속성 저장이 성공한 뒤의 개체 변경 알림(열린 DDL 탭이 다시 읽음)(아래 "MySQL·MariaDB 이벤트 속성 대화상자") |
 | `ext.generic` | `GenericView`, `GenericProcedure`, `GenericTrigger`의 `getObjectDefinitionText` | Generic 모델을 쓰는 드라이버의 뷰·루틴·트리거 정의. 메타 모델(`getViewDDL`, `getProcedureDDL`, `getTriggerDDL`)이 읽은 글을 개체에 두고, 새로 읽기 옵션이면 버리고 다시 읽는다(아래 "Generic 모델의 정의") |
 | `ext.h2` | `H2MetaModel.getViewDDL` | 사용자 스키마 뷰의 정의 행이 없으면 오류를 올린다. H2 2.x는 질의와 열 이름으로 `CREATE FORCE VIEW` 문을 만든다(아래 "H2 뷰") |
 | `ext.h2` | `H2View`, `H2ViewManager` | H2 뷰(`H2MetaModel.createTableOrViewImpl`가 만듦)의 객체 관리자. Modify 글은 정의 글 머리의 `CREATE`에 `OR REPLACE`를 붙인다(아래 "H2 뷰") |
@@ -226,9 +228,29 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     고치면 모든 절을 다시 쓰는 글이 나왔다). 이름은 전처럼 고칠 수 없어(이름 바꾸기 명령 없음) `RENAME TO`는 나오지 않는다. 본문(`DO`)은 속성이 없다.
   - 일정 절과 상태 절은 DDL 글(`MySQLEvent.getObjectDefinitionText`)과 함께 쓴다(`appendSchedule`, `getStatusClause`). DDL 글은 바이트가 같다.
   - 정의 글(`objectDefinitionText`)의 변경은 전처럼 그 글을 `ALTER EVENT`로 바꿔 쓴다. 속성 변경의 글에는 `USE` 줄을 붙이지 않는다: 이벤트 이름에 DB가
-    붙어 있고 다른 이름이 없다.
+    붙어 있고 다른 이름이 없다. 만들기와 정의 글 변경도 `USE` 없이 쓴다(아래 결함 550).
   - `ALTER EVENT`가 성공하면 같은 세션에서 이벤트의 행을 다시 읽는다(`MySQLEvent.readValues`, 시퀀스 관리자와 같음). 속성 창은 서버의 값(바꾼 값과
     다른 연결이 바꾼 값)을 보인다. 실패하면 읽지 않고, 변경은 전처럼 되돌려진다.
+- **MySQL·MariaDB 이벤트 속성 대화상자(결함 550).** 이벤트 폴더의 새 이벤트와 이벤트 속성 창(`MySQLEventDialog`, 문은 `MySQLEventDefinition`)과
+  이벤트 관리자의 만들기·정의 글 변경에 결함 545에서 본 것이 있었다.
+  - 상태: 창의 상태 칸은 `ENABLED`·`DISABLED`·`SLAVESIDE_DISABLED`만 알았다. MySQL 8.4는 복제본에서 사용 안 한 이벤트를 `REPLICA_SIDE_DISABLED`로
+    주므로 칸이 첫 항목(Enabled)에 머물렀고, 상태 절(`statusClause`)은 모르는 값을 `ENABLE`로 썼다. 그래서 그 이벤트의 설명만 바꿔도(바꾸지 않고
+    확인만 눌러도) `ALTER EVENT … ENABLE`이 실행돼 이벤트가 켜졌다. 이제 "Disabled on replica" 항목은 서버가 준 이름(MySQL `REPLICA_SIDE_DISABLED`,
+    MariaDB `SLAVESIDE_DISABLED`)을 갖고, 그 밖의 상태는 서버의 글 그대로 항목이 되어 골라진다(그대로 두면 상태 절이 없다). 상태 절은 Properties 창의
+    변경과 같은 `MySQLEvent.getStatusClause`이고, 알려진 상태(`MySQLEvent.STATUSES`)가 아니면 절을 만들지 않고 멈춘다(`IllegalStateException`, 창이
+    그런 값을 새로 고르게 하지 않아 나오지 않는다).
+  - 간격 값: 서버는 겹친 단위의 값을 따옴표와 함께 주는데(`'1:30'`, `'2 3'`) 창은 숫자가 아니면 따옴표를 또 붙여 `EVERY '''1:30''' HOUR_MINUTE`를
+    썼다. MySQL 8.4·MariaDB 11.8은 이 글을 너그럽게 읽어 저장된 값은 같았지만, 미리 보기와 쿼리 창으로 연 글이 틀린 꼴이었다. 이제 Properties
+    창의 변경과 같은 `MySQLEvent.toIntervalValue`(관리자에서 옮김)로 쓴다: 숫자와 이미 따옴표가 있는 값은 그대로, 따옴표 없는 값(`3:45`)은 붙인다.
+  - `USE` 쌍: 관리자의 만들기와 정의 글 변경(`makeEventActions`)은 실행 문맥의 기본 DB가 이벤트의 DB와 다르면 `USE <이벤트 DB>` … `USE <기본 DB>`로
+    감쌌다. 가운데 문장이 실패하면 명령 묶음은 다음 동작을 실행하지 않아(`AbstractCommandContext.saveChanges`) 세션이 이벤트의 DB에 남았고, 모델의
+    기본 DB(`MySQLExecutionContext.getDefaultCatalog`)는 옛 DB라 둘이 어긋났다("기존 세션은 건들지 않게 한다"에 어긋남). 문장은 `USE`가 필요 없다:
+    글의 이벤트 이름에 DB가 붙어 있고(`MySQLEvent.getObjectDefinitionText`), 서버는 본문을 이벤트의 DB에서 실행한다(MySQL 8.4에서 다른 DB의
+    세션으로 만든 이벤트의 본문 `UPDATE t …`가 이벤트 DB의 `t`를 바꿈). 이제 그 글 하나만 실행한다. Swing에는 이 길에 닿는 화면이 없다(새 이벤트는
+    이벤트 창이, 정의 글은 Modify가 이벤트를 다루지 않음).
+  - 저장 뒤 DDL 탭: 이벤트의 Object Details가 DDL 탭을 보인 채 속성 창에서 값을 바꾸면, DDL 탭은 값을 객체에 쓸 때의 알림으로 실행 전에 서버의
+    행을 다시 읽어(바꾸기 전 값) 그 글을 Refresh까지 보였다. 저장이 성공한 뒤에는 알림이 없었다. 이제 속성 저장이 성공하면 개체의 변경 알림을 한 번
+    더 내어(`ObjectPropertyEdits.apply`) 모든 개체의 열린 보기가 다시 읽는다([swing-object-properties.md](swing-object-properties.md) "저장 뒤 다른 보기").
 - **Oracle 개체의 정의(결함 537).** 같은 꼴이 `ext.oracle`에도 있었다. 모두 정의 필드를 그대로 둔 채(또는 아무것도 돌려주지 않고) 오류를
   올린다. 서버가 글을 주지 않은 경우는 MySQL과 같은 꼴의 "… definition not found"(또는 "… not found") 오류다.
   - 구체화된 뷰(`OracleMaterializedView`)는 `DBMS_METADATA`로 DDL을 읽다 오류가 나면 서버 글을 담은 블록 주석(`Error generating materialized
@@ -443,6 +465,8 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
   오류를 디버그 로그에만 남겼으며, 사용자 DDL은 `CREATE USER` 없이도 썼고, 뷰의 `ALL_VIEWS` 대체 글은 행이 없어도 남았다. Chromite는 카탈로그에
   개체가 없으면 "… not found" 오류를 올리고, 읽지 못한 부분은 한 줄 주석으로 쓰고(`ORA-31608`은 빈 글), `CREATE USER`가 없으면 오류를 올리고,
   행이 없으면 대체 글을 비운다.
+- upstream의 MySQL·MariaDB 이벤트 관리자는 만들기·정의 글 변경을 `USE` 쌍으로 감쌌다(실패하면 세션이 이벤트의 DB에 남음). Chromite는 `USE` 없이
+  DB를 붙인 이름의 글 하나를 실행한다. 이벤트 창(`MySQLEventDefinition`·`MySQLEventDialog`)과 속성 저장 뒤의 알림은 Chromite Swing의 것이다.
 - upstream의 Oracle 독립 루틴·트리거·형식·패키지와 패키지 안 루틴은 새로 읽기 옵션을 따르지 않았고, 형식 본문은 `TYPE BODY 이름`(원본 보기의
   글)으로, 사용자 DDL은 세션 상태에 따라 `/;`로 끝났으며, 뷰의 추가 정보는 행이 없어도 남았다. Chromite는 다시 읽고, 본문을 `CREATE OR REPLACE
   TYPE BODY 스키마.이름`으로 쓰고, 할당량 블록 끝의 `/` 줄을 빼고, 추가 정보를 비운다.
@@ -483,11 +507,12 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     없으면(실행 권한만 있음) `Create Procedure`·`Create Function`을 NULL로 준다. 오류 글이 아니라 빈 글이고, 저장(관리자의 검사
     "Procedure body cannot be empty")과 Modify(앱 변경 322의 "정의를 읽을 수 없음")는 이미 멈춘다. DDL 탭이 빈 글을 보이는 것을 오류로 바꿀지는
     따로 정한다(앱에서 보이는 것: 아래 "확인 (2026-12-20, 결함 538)").
-  - 이벤트 속성 대화상자(`MySQLEventDefinition`)의 상태 값은 `SLAVESIDE_DISABLED`만 안다. MySQL 8.4는 `REPLICA_SIDE_DISABLED`를 주므로 그런
-    이벤트는 상태 칸이 맞는 값을 고르지 못하고, 상태 절(`statusClause`)은 모르는 값을 `ENABLE`로 쓴다(결함 545에서 코드로 봄, 앱에서 확인하지
-    않음, 고치지 않음). 같은 대화상자는 겹친 단위의 간격 값(`'1:30'`, 서버가 따옴표를 붙여 줌)에 따옴표를 또 붙여 쓴다(`literal`, 코드로 봄).
-  - 이벤트의 Object Details(DDL 탭)가 열린 채 속성을 바꾸면 DDL 탭은 실행 전에 다시 읽은 글(바꾸기 전 값)을 그대로 보인다. 저장 뒤에는 탐색기
-    알림이 없어 다시 읽지 않는다. 속성 창과 카탈로그는 바뀐 값이고, Refresh하면 DDL 탭도 맞다(Swing `ObjectDetailsPanel`, 결함 545에서 봄, 고치지 않음).
+  - MariaDB 시퀀스 관리자(`MySQLSequenceManager`)의 정의 글 변경(`CREATE OR REPLACE SEQUENCE`)도 실행 문맥의 기본 DB가 다르면 `USE` 쌍으로
+    감싸, 가운데 문장이 실패하면 세션이 시퀀스의 DB에 남는다(결함 550의 이벤트와 같은 꼴). Swing에는 이 길에 닿는 화면이 없다(속성 변경은
+    `ALTER SEQUENCE`, Modify는 시퀀스를 다루지 않음). `SHOW CREATE SEQUENCE`의 글에 DB가 붙는지 확인하지 않아 고치지 않았다. 트리거 관리자
+    (`MySQLTriggerManager`)의 `USE` 쌍은 Modify가 쿼리 창 글로만 쓴다(창은 트리거의 DB에서 열리고 돌아오는 `USE`는 빠짐).
+  - 이벤트 창의 "Open in Query Window"는 일정이 바뀐 문장 앞의 `SET time_zone = '<이벤트 시간대>'`도 창 글에 넣는다. 그 글을 실행하면 새 창의
+    세션 시간대가 그대로 남는다(창의 자기 세션, 결함 550에서 봄, 고치지 않음).
 - Oracle(결함 537·544·546·549에서 본 것, 고치지 않음):
   - 원본 줄이 없는데 개체가 있는 경우(이 계정이 원본을 읽지 못함)는 전처럼 빈 정의다. 패키지의 Modify는 본문 자리에 `DROP PACKAGE BODY`를
     둔다(선택 동작). 본문이 정말 없는지 읽지 못하는지 가르려면 권한을 따로 읽어야 한다.
@@ -934,6 +959,25 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
 - 정규화된 이름 옵션을 끈 Generate SQL(트리거가 스키마 없이 쓰임)과 편집기가 넣은 뷰 글이 새로 읽기에서 버려지지 않는 것은 앱에서 확인하지
   않았다(코드로만 확인).
 
+## 확인 (2026-12-20, 결함 550)
+
+이 브랜치 빌드(`BUILD SUCCESS`, 단위 테스트 191개 통과), 스크래치 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 시험 서버 MySQL 8.4.13·MariaDB
+11.8.10의 임시 DB `chr_550`·`chr_550_other`(연결의 기본 DB는 `chr_550_other`, 끝난 뒤 지움). 고치기 전 빌드로 같은 순서를 먼저 실행했다.
+
+| 확인 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| MySQL, 복제본에서 사용 안 한 이벤트(`REPLICA_SIDE_DISABLED`)의 속성 창 | 상태 칸 Enabled. 바꾸지 않아도 `ALTER EVENT … ENABLE`, 설명만 바꾸면 `… ENABLE COMMENT 'r1'`이 실행돼 카탈로그 `ENABLED` | 상태 칸 "Disabled on replica". 바꾸지 않으면 문장 없음, 설명만 바꾸면 `ALTER EVENT chr_550.ev_rep COMMENT 'r1'`, 카탈로그 `REPLICA_SIDE_DISABLED` 그대로 |
+| MariaDB, 같은 이벤트(`SLAVESIDE_DISABLED`) | 상태 칸 맞음, 설명 절만 | 같음 |
+| 겹친 단위의 간격(`'1:30'` HOUR_MINUTE, `'2 3'` DAY_HOUR)에서 STARTS·ENDS 바꿈 | `EVERY '''1:30''' HOUR_MINUTE …`(두 서버가 너그럽게 읽어 값은 같음) | `EVERY '1:30' HOUR_MINUTE …`, `EVERY '2 3' DAY_HOUR …`, 카탈로그 값 같음. 칸에 `3:45`를 넣으면 `EVERY '3:45' HOUR_MINUTE` |
+| 보통 이벤트의 설명 바꿈 | `ALTER EVENT chr_550.ev_norm COMMENT 'n1'` | 같음(글이 바이트까지 같음) |
+| DDL 탭을 연 채 속성 창에서 설명 바꿈 | 저장 뒤에도 DDL 탭 `COMMENT 'o0'`(Refresh까지) | 저장 뒤 DDL 탭 `COMMENT 'o1'`. 저장 전 DDL 글은 같음 |
+| 관리자의 정의 글 변경(화면에 길이 없어 에이전트가 관리자 명령을 불러 흉내 냄), 실패하는 STARTS | `USE chr_550` · `ALTER …` · `USE chr_550_other`, 오류 1525 뒤 세션 `DATABASE()` = `chr_550`(모델은 `chr_550_other`) | `ALTER EVENT` 하나, 오류 1525 뒤 세션 `chr_550_other` |
+| 같은 흉내, 성공하는 글 | (위와 같은 `USE` 쌍) | `ALTER EVENT` 하나가 실행되고 세션 `chr_550_other` |
+
+`USE` 없이 본문이 이벤트의 DB에서 도는지는 MySQL(event_scheduler ON)에서 다른 DB의 세션으로 `CREATE EVENT chr_550.… DO UPDATE t …`를 만들어
+확인했다(`chr_550.t`가 바뀜, `chr_550_other.t`는 그대로). MariaDB는 event_scheduler가 OFF라 본문 실행은 확인하지 못했다(서버 설정은 바꾸지 않음).
+모르는 상태 값이 절이 되지 않는 것(`statusClause`의 `IllegalStateException`)은 그런 값을 고를 화면이 없어 코드로만 확인했다.
+
 ## 변경 이력
 
 - 2026-12-19 최초 작성: 테이블 DDL의 묶음·개체를 따로 읽고 읽지 못한 것은 이유를 주석으로 씀, 주석 함수를 `model`로 옮겨 PostgreSQL과 함께 씀,
@@ -1013,3 +1057,9 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
   고침에 맡김(결함 549, `chromite/defect-549-oracle-foreign-triggers-view-columns`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   Oracle·YashanDB 테이블·뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·스키마 DDL·스키마 비교·Agent의 DDL 도구(트리거가 있는 표마다 질의 하나 더),
   Oracle 뷰·구체화된 뷰의 DDL 탭·Generate SQL ▸ DDL·뷰의 Modify(새로 읽기마다 `DBMS_METADATA`를 한 번 더 읽음), 뷰 편집기의 저장
+- 2026-12-20 MySQL·MariaDB 이벤트 속성 창이 서버의 상태를 그대로 고르고 모르는 상태를 `ENABLE`로 쓰지 않음, 간격 값에 따옴표를 한 번만 붙임,
+  이벤트 관리자의 만들기·정의 글 변경에서 `USE` 쌍을 뺌, 속성 저장이 성공하면 개체의 변경 알림을 내어 열린 DDL 탭이 다시 읽음(`MySQLEvent`,
+  `MySQLEventManager`, `MySQLEventDefinition`, `MySQLEventDialog`, `ObjectPropertyEdits`, `ExplorerObjectCommands`)(결함 550,
+  `chromite/defect-550-mysql-event-dialog`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버)의
+  새 이벤트·이벤트 속성 창의 상태 칸과 문장, 이벤트 속성 변경의 간격 값, 이벤트 관리자로 만드는 글, 모든 개체의 속성 변경 뒤 탐색기·Properties·
+  Object Details 다시 그리기

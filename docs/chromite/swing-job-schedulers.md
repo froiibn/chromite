@@ -133,6 +133,13 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   "다음 실행 날짜"는 `DBMS_SCHEDULER.EVALUATE_CALENDAR_STRING`(아무것도 바꾸지 않음)으로 서버가 계산한 날짜다.
 - **MySQL 이벤트 시간대.** CREATE/ALTER EVENT는 날짜를 세션 시간대로 읽고 일정을 바꾸면 이벤트의 시간대도 세션 시간대가 된다. 기존 이벤트의 일정을 바꿀 때는
   먼저 `SET time_zone = '<이벤트 시간대>'`를 실행한다(격리된 연결이라 다른 세션에 영향 없음, 미리 보기에도 보인다).
+- **MySQL 이벤트 상태와 간격 값.** 상태 칸은 이벤트의 상태를 그대로 고른다. "복제본에서 사용 안 함"은 서버가 준 이름을 갖는다(MySQL 8.4
+  `REPLICA_SIDE_DISABLED`, MariaDB `SLAVESIDE_DISABLED`, 새로 고르면 `SLAVESIDE_DISABLED`). 그 밖의 상태는 서버의 글 그대로 항목이 되고, 그대로 두면
+  상태 절을 쓰지 않는다. 바뀐 상태의 절과 간격 값은 Properties 창의 변경과 같은 규칙으로 쓴다(`MySQLEvent.getStatusClause`·`toIntervalValue`):
+  알려진 상태만 절이 되고(`ENABLE`·`DISABLE`·`DISABLE ON SLAVE`), 서버가 따옴표를 붙여 준 겹친 단위의 값(`'1:30'`)은 그대로, 따옴표 없이 넣은 값은
+  따옴표를 붙여 쓴다. 전에는 MySQL 8.4의 복제본에서 사용 안 한 이벤트가 Enabled로 보여 다른 값만 바꿔도 `ENABLE`이 실행됐고, 겹친 단위의 값에
+  따옴표를 또 붙였다(`'''1:30'''`, 두 서버가 너그럽게 읽어 값은 같았다)(결함 550, [table-ddl-read-errors.md](table-ddl-read-errors.md)
+  "MySQL·MariaDB 이벤트 속성 대화상자").
 - **event_scheduler는 바꾸지 않는다.** 서버 설정(SUPER/SYSTEM_VARIABLES_ADMIN, DISABLED면 설정 파일과 재시작)이라 상태 창과 이벤트 창에 명령을 보여 주고
   쿼리 창으로 열거나 복사만 한다. MySQL·MariaDB는 이벤트 실행 기록을 남기지 않아(마지막 실행 시각만) 기록 탭이 없고 그렇다고 적는다.
 - **공통 Swing 부품은 세 DB 사이에서만 나눴다.** 스크립트 미리 보기 창(`SchedulerScriptDialog`), 기록·실행 중 작업 탭(`SchedulerTablePanel`), 일정 도우미
@@ -209,3 +216,6 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
   읽기 오류는 모델의 대화상자 대신 탐색기가 알림(앱 변경 264, "설계 결정과 이유"의 "pgAgent 작업 이름 조회").
 - 2026-12-06 `PostgreJob`이 `DBPNamedObject2`를 선언: "새 작업"이 이름을 넣지 못해 늘 실패하던 것, 이름 바꾸기 뒤 탐색기에 옛 이름이 남던 것
   (앱 변경 264, 같은 항목의 "작업 이름 넣기").
+- 2026-12-20 MySQL 이벤트 창의 상태 칸이 서버의 상태를 그대로 고르고 모르는 상태를 절로 바꾸지 않음, 간격 값에 따옴표를 한 번만 붙임
+  (결함 550, `chromite/defect-550-mysql-event-dialog`, "설계 결정과 이유"의 "MySQL 이벤트 상태와 간격 값"). 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: MySQL·MariaDB 새 이벤트·이벤트 속성 창의 상태 칸과 만든 문장(일정 절, 상태 절).

@@ -77,6 +77,15 @@ Enter를 습관처럼 눌러도 아무것도 실행되지 않는다. 시퀀스 �
 실행 오류, 문장이 없는 변경이면 `runChange`가 `resetChanges(true)`로 명령을 되돌려 객체가 원래 값으로 돌아간다(더러운 상태로 남지 않음).
 실패한 저장은 모델의 `saveChanges`가 그 명령의 트랜잭션을 롤백한다.
 
+### 저장 뒤 다른 보기
+
+값을 객체에 쓸 때(`setPropertyValue`) 모델이 개체의 변경 알림(`DBUtils.fireObjectUpdate`)을 낸다. 그래서 그때 보이던 다른 보기(Object Details의
+DDL 탭, 탐색기 노드, 다른 Properties 보기)는 실행 전에 다시 읽는다. 저장이 성공한 뒤에는 모델이 알림을 내지 않는다(`ObjectChangeCommand.updateModel`은
+새 개체만 알린다). 그래서 `ObjectPropertyEdits.apply`는 `runChange`가 변경을 오류 없이 실행했다고 돌려주면 그 개체의 변경 알림을 한 번 더 낸다.
+DDL을 서버에서 다시 읽는 개체(MySQL·MariaDB 이벤트는 목록 행을 다시 읽는다)의 DDL 탭이 이 알림이 없으면 실행 전에 읽은 글(바꾸기 전 값)을
+Refresh까지 보였다(결함 550). 취소·실패·문장 없는 변경은 되돌리기가 이미 알림을 내므로 더 내지 않는다. 알림은 값을 쓸 때의 것과 같은 꼴이라
+보기마다 하는 일도 같다(탐색기는 모델에서 다시 그리고, Object Details는 탭을 모델에서 다시 만든다).
+
 ## PostgreSQL 테이블스페이스 (앱 변경 #129)
 
 ### 목적
@@ -514,3 +523,7 @@ DB 상태는 매번 `docker exec`로 카탈로그를 읽어 확인했다.
 - 2026-12-15 "SQL Server·MariaDB 시퀀스" 검토: 두 관리자가 절을 명령의 값으로 만들고, 성공한 ALTER 뒤 같은 세션에서 시퀀스 값을 다시 읽는다.
   SQL Server의 "알려진 점"(비운 Min·Max, RESTART 뒤 Value가 새로 고칠 때까지 옛 값)을 지움. 다시 확인한 표를 더함. 회귀 테스트는 실행하지 않았다.
 - 2026-12-19 "새로 고침 뒤의 값"의 (a)가 결함 513에서 고쳐졌다고 적음(`chromite/defect-513-explorer-refresh-leaf`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-20 "저장 뒤 다른 보기": 저장이 성공하면 개체의 변경 알림을 한 번 더 냄(`ObjectPropertyEdits.apply`, `ExplorerObjectCommands.runChange`가
+  성공을 돌려줌)(결함 550, `chromite/defect-550-mysql-event-dialog`). 확인은 [table-ddl-read-errors.md](table-ddl-read-errors.md) "확인 (2026-12-20,
+  결함 550)". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 개체의 속성 변경(Properties 창, Object Details 속성 탭·목록 탭의 칸) 뒤
+  탐색기 노드·Properties 보기·Object Details 탭 다시 그리기(DDL 탭은 서버를 한 번 더 읽을 수 있음)

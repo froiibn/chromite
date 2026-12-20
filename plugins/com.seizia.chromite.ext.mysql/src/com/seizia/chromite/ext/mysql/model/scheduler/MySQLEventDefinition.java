@@ -44,16 +44,25 @@ import java.util.Objects;
  * 일정을 바꾸면 이벤트의 시간대도 세션 시간대가 되므로, 기존 이벤트의 일정을 바꿀 때는 먼저 세션 시간대를 이벤트의 시간대로 맞춘다
  * ({@code SET time_zone}, 격리된 연결이라 다른 세션에는 영향이 없다). 새 이벤트는 그 연결의 시간대(서버 기본값)를 따른다.
  * 본문은 {@code information_schema.EVENTS.EVENT_DEFINITION}이고(DBeaver {@link MySQLEvent}에는 본문 게터가 없다) 창을 열 때 새로 읽는다.
+ * 상태 절과 간격 값은 Properties 창의 변경({@code MySQLEventManager})과 같은 규칙으로 쓴다({@link MySQLEvent#getStatusClause},
+ * {@link MySQLEvent#toIntervalValue}): 상태는 서버가 주는 값(MySQL 8.4 {@code REPLICA_SIDE_DISABLED}, MariaDB {@code SLAVESIDE_DISABLED})을
+ * 그대로 두고 바뀐 때만 쓰며, 모르는 상태는 절로 바꾸지 않는다. 서버가 따옴표를 붙여 준 간격 값({@code '1:30'})은 그대로 쓴다.
  *
  * 변경 이력:
  * - 2026-11-07 최초 작성 (docs/chromite/swing-job-schedulers.md)
+ * - 2026-12-20 상태 절은 {@link MySQLEvent#getStatusClause}, 간격 값은 {@link MySQLEvent#toIntervalValue}로 씀. 전에는 모르는 상태
+ *   (MySQL 8.4의 {@code REPLICA_SIDE_DISABLED})를 {@code ENABLE}로 썼고, 대화상자는 그 이벤트의 상태 칸을 Enabled로 보여 다른 값만 바꿔도
+ *   이벤트를 켰다. 겹친 단위의 간격 값에는 따옴표를 또 붙였다({@code '''1:30'''}) (결함 550, docs/chromite/table-ddl-read-errors.md
+ *   "MySQL·MariaDB 이벤트 속성 대화상자")
  */
 public class MySQLEventDefinition {
 
     public static final String STATUS_ENABLED = "ENABLED"; //$NON-NLS-1$
     public static final String STATUS_DISABLED = "DISABLED"; //$NON-NLS-1$
-    /** Disabled on a replica (MySQL SLAVESIDE_DISABLED) */
+    /** Disabled on a replica, as MariaDB names it (the status a new choice of "disabled on replica" is set to) */
     public static final String STATUS_REPLICA_DISABLED = "SLAVESIDE_DISABLED"; //$NON-NLS-1$
+    /** Disabled on a replica, as MySQL 8.4 names it */
+    public static final String STATUS_REPLICA_SIDE_DISABLED = "REPLICA_SIDE_DISABLED"; //$NON-NLS-1$
 
     /**
      * Interval units of {@code EVERY n unit}.
@@ -241,6 +250,13 @@ public class MySQLEventDefinition {
         this.status = status;
     }
 
+    /**
+     * True for a status of an event disabled on a replica, in either server's name.
+     */
+    public static boolean isReplicaDisabled(@NotNull String status) {
+        return STATUS_REPLICA_DISABLED.equals(status) || STATUS_REPLICA_SIDE_DISABLED.equals(status);
+    }
+
     @Nullable
     public String getComment() {
         return comment;
@@ -342,8 +358,7 @@ public class MySQLEventDefinition {
             return "AT " + (executeAt == null ? "CURRENT_TIMESTAMP" : literal(executeAt)); //$NON-NLS-1$ //$NON-NLS-2$
         }
         StringBuilder clause = new StringBuilder("EVERY "); //$NON-NLS-1$
-        // A compound value ('1:30' for HOUR_MINUTE) must be quoted; a plain number may be
-        clause.append(intervalValue.matches("\\d+") ? intervalValue : literal(intervalValue)).append(' ').append(intervalField); //$NON-NLS-1$
+        clause.append(MySQLEvent.toIntervalValue(catalog, intervalValue)).append(' ').append(intervalField);
         if (starts != null) {
             clause.append(" STARTS ").append(literal(starts)); //$NON-NLS-1$
         }
@@ -353,13 +368,16 @@ public class MySQLEventDefinition {
         return clause.toString();
     }
 
+    /**
+     * The ENABLE / DISABLE clause of the status. The dialog offers the known statuses and, for an event the server gives
+     * another one, that status unchanged (no clause): an unknown status is never written.
+     */
     @NotNull
     private String statusClause() {
-        return switch (status) {
-            case STATUS_DISABLED -> "DISABLE"; //$NON-NLS-1$
-            case STATUS_REPLICA_DISABLED -> "DISABLE ON SLAVE"; //$NON-NLS-1$
-            default -> "ENABLE"; //$NON-NLS-1$
-        };
+        if (!MySQLEvent.STATUSES.contains(status)) {
+            throw new IllegalStateException("Unknown event status '" + status + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return MySQLEvent.getStatusClause(status);
     }
 
     @NotNull

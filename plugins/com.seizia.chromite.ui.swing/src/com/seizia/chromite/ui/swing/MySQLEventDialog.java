@@ -49,6 +49,9 @@ import java.util.List;
  * - 2026-12-02 글 상자에 넣을 때 줄바꿈을 {@code \n}으로 바꾸고({@link SqlFileContent#toEditorText}), 서버로 보낼 때 원래 글의
  *   줄바꿈으로 되돌림({@link SqlFileContent#fromEditorText}, 앱 변경 #223): CRLF로 저장된 이벤트 본문의 CR이 문서에 남아 End가 CR 뒤에 섰고,
  *   입력한 줄만 LF가 되어 CRLF·LF가 섞여 저장됐다. 고치지 않으면 서버에 보내는 글이 그대로다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-20 상태 칸이 이벤트의 상태를 그대로 고름: "Disabled on replica"는 서버의 이름(MySQL 8.4 {@code REPLICA_SIDE_DISABLED}, MariaDB
+ *   {@code SLAVESIDE_DISABLED})을 갖고, 그 밖의 상태는 서버의 글 그대로 항목이 된다. 전에는 MySQL 8.4의 그 이벤트에서 첫 항목(Enabled)이
+ *   골라져 다른 값만 바꿔도 {@code ENABLE}이 실행됐다 (결함 550, docs/chromite/table-ddl-read-errors.md "MySQL·MariaDB 이벤트 속성 대화상자")
  */
 final class MySQLEventDialog extends SchedulerScriptDialog {
 
@@ -91,14 +94,24 @@ final class MySQLEventDialog extends SchedulerScriptDialog {
 
         // General
         nameField.setText(definition.getName());
+        // The event's own status stays its choice: MySQL 8.4 names "disabled on replica" REPLICA_SIDE_DISABLED, MariaDB
+        // SLAVESIDE_DISABLED; another status the server gives is shown as it is (no clause while it stays chosen)
+        String loadedStatus = definition.getStatus();
         statusCombo.addItem(new StatusChoice(MySQLEventDefinition.STATUS_ENABLED, SchedulerMessages.mysql_status_enabled));
         statusCombo.addItem(new StatusChoice(MySQLEventDefinition.STATUS_DISABLED, SchedulerMessages.mysql_status_disabled));
-        statusCombo.addItem(new StatusChoice(MySQLEventDefinition.STATUS_REPLICA_DISABLED, SchedulerMessages.mysql_status_replica_disabled));
+        statusCombo.addItem(new StatusChoice(MySQLEventDefinition.isReplicaDisabled(loadedStatus)
+            ? loadedStatus : MySQLEventDefinition.STATUS_REPLICA_DISABLED, SchedulerMessages.mysql_status_replica_disabled));
+        int selected = -1;
         for (int i = 0; i < statusCombo.getItemCount(); i++) {
-            if (statusCombo.getItemAt(i).status().equals(definition.getStatus())) {
-                statusCombo.setSelectedIndex(i);
+            if (statusCombo.getItemAt(i).status().equals(loadedStatus)) {
+                selected = i;
             }
         }
+        if (selected < 0) {
+            statusCombo.addItem(new StatusChoice(loadedStatus, loadedStatus));
+            selected = statusCombo.getItemCount() - 1;
+        }
+        statusCombo.setSelectedIndex(selected);
         preserveCheck.setSelected(definition.isPreserve());
         commentField.setText(CommonUtils.notEmpty(definition.getComment()));
         // A body created with CRLF line breaks: the document holds "\n" only, the body keeps its line breaks (buildStatements)

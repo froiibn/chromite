@@ -22,12 +22,10 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.mysql.model.MySQLCatalog;
 import com.seizia.chromite.ext.mysql.model.MySQLEvent;
-import com.seizia.chromite.ext.mysql.model.MySQLExecutionContext;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
-import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -56,10 +54,15 @@ import java.util.Map;
  * 실행된 글이 바꾼 값이 아닌 서버 값이라 아무것도 바뀌지 않았다(오류 없음). ALTER가 성공하면 같은 세션에서 값을 다시 읽는다({@code AlterEventAction}).
  * 절의 순서는 서버의 문법 순서다(ON SCHEDULE, ON COMPLETION, ENABLE/DISABLE, COMMENT). 이름과 Body는 고칠 수 없는 속성이라 RENAME·DO 절은
  * 속성 변경에서 나오지 않는다. 정의 글({@code objectDefinitionText})의 변경은 전처럼 그 글을 {@code ALTER EVENT}로 바꿔 쓴다.
+ * 만들기와 정의 글의 변경은 그 글 하나만 실행한다: 글의 이벤트 이름에 DB가 붙어 있고({@link MySQLEvent#getObjectDefinitionText}), 서버는 본문을
+ * 이벤트의 DB에서 실행하므로 {@code USE}가 필요 없다. 전에는 실행 문맥의 기본 DB가 다르면 {@code USE <이벤트 DB>} … {@code USE <기본 DB>}로
+ * 감쌌고, 가운데 문장이 실패하면 돌아오는 {@code USE}가 실행되지 않아 세션이 이벤트의 DB에 남았다(기존 세션의 DB를 옮기지 않는 규칙).
  *
  * 변경 이력:
  * - 2026-12-20 Chromite: 속성 변경은 바뀐 속성의 절만 적은 ALTER EVENT(결함 545, docs/chromite/table-ddl-read-errors.md
  *   "MySQL·MariaDB 이벤트의 속성 변경")
+ * - 2026-12-20 Chromite: 만들기·정의 글 변경에서 {@code USE} 쌍을 뺌. 상태 목록과 간격 값 쓰기는 {@link MySQLEvent}로 옮겨 이벤트 속성 대화상자와
+ *   함께 씀(결함 550, 같은 문서 "MySQL·MariaDB 이벤트 속성 대화상자")
  */
 public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog> {
 
@@ -68,11 +71,6 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
     private static final String PROP_ON_COMPLETION = "onCompletion"; //$NON-NLS-1$
     private static final String PROP_STATUS = "status"; //$NON-NLS-1$
     private static final String PROP_DESCRIPTION = "description"; //$NON-NLS-1$
-
-    /**
-     * The statuses {@code information_schema.EVENTS} gives (MariaDB SLAVESIDE_DISABLED, MySQL REPLICA_SIDE_DISABLED).
-     */
-    private static final List<String> STATUSES = List.of("ENABLED", "DISABLED", "SLAVESIDE_DISABLED", "REPLICA_SIDE_DISABLED"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
     public DBSObjectCache<MySQLCatalog, MySQLEvent> getObjectsCache(MySQLEvent object) {
         return object.getCatalog().getEventCache();
@@ -105,7 +103,7 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
             log.error(e);
         }
 
-        makeEventActions(actions, executionContext, event, false, script.toString());
+        actions.add(new SQLDatabasePersistAction("Create event", script.toString())); //$NON-NLS-1$
     }
 
     @Override
@@ -132,7 +130,7 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
             ddlText = "ALTER " + ddlText.substring(7);
         }
 
-        makeEventActions(actionList, executionContext, event, true, ddlText);
+        actionList.add(new SQLDatabasePersistAction("Alter event", ddlText)); //$NON-NLS-1$
     }
 
     /**
@@ -150,7 +148,7 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
             // ON SCHEDULE replaces the whole schedule: the pieces not changed are the server's current ones
             MySQLEvent current = event.readCurrent(monitor);
             String intervalValue = command.hasProperty(PROP_INTERVAL_VALUE)
-                ? toIntervalValue(event, getText(command, PROP_INTERVAL_VALUE)) : current.getIntervalValue();
+                ? MySQLEvent.toIntervalValue(event, getText(command, PROP_INTERVAL_VALUE)) : current.getIntervalValue();
             String intervalField = command.hasProperty(PROP_INTERVAL_FIELD) ? getText(command, PROP_INTERVAL_FIELD) : current.getIntervalField();
             if (CommonUtils.isEmpty(intervalValue) || CommonUtils.isEmpty(intervalField)) {
                 throw new DBException("ON SCHEDULE EVERY of event " + event.getFullyQualifiedName(DBPEvaluationContext.DDL)
@@ -168,8 +166,8 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
         }
         if (command.hasProperty(PROP_STATUS)) {
             String status = getText(command, PROP_STATUS).toUpperCase(Locale.ENGLISH);
-            if (!STATUSES.contains(status)) {
-                throw new DBException("Unknown event status '" + getText(command, PROP_STATUS) + "': " + String.join(", ", STATUSES)); //$NON-NLS-1$
+            if (!MySQLEvent.STATUSES.contains(status)) {
+                throw new DBException("Unknown event status '" + getText(command, PROP_STATUS) + "': " + String.join(", ", MySQLEvent.STATUSES)); //$NON-NLS-1$
             }
             clauses.append(MySQLEvent.getStatusClause(status)).append("\n");
         }
@@ -190,29 +188,6 @@ public class MySQLEventManager extends SQLObjectEditor<MySQLEvent, MySQLCatalog>
     @NotNull
     private static String getText(@NotNull ObjectChangeCommand command, @NotNull String id) {
         return CommonUtils.toString(command.getProperty(id)).trim();
-    }
-
-    /**
-     * An interval value as EVERY takes it: a number as it is, a compound value ('1:30' for HOUR_MINUTE) quoted. The server
-     * gives a compound value quoted already, and the grid shows it so; a value typed without the quotes is quoted here.
-     */
-    @NotNull
-    private static String toIntervalValue(@NotNull MySQLEvent event, @NotNull String value) {
-        if (value.isEmpty() || value.matches("\\d+") || (value.length() > 1 && value.startsWith("'") && value.endsWith("'"))) {
-            return value;
-        }
-        return SQLUtils.quoteString(event, value);
-    }
-
-    private void makeEventActions(List<DBEPersistAction> actionList, DBCExecutionContext executionContext, MySQLEvent event, boolean alter, String ddlText) {
-        MySQLCatalog curCatalog = ((MySQLExecutionContext)executionContext).getDefaultCatalog();
-        if (curCatalog != event.getCatalog()) {
-            actionList.add(new SQLDatabasePersistAction("Set current schema ", "USE " + DBUtils.getQuotedIdentifier(event.getCatalog()), false)); //$NON-NLS-2$
-        }
-        actionList.add(new SQLDatabasePersistAction(alter ? "Alter event" : "Create event", ddlText)); // $NON-NLS-2$
-        if (curCatalog != null && curCatalog != event.getCatalog()) {
-            actionList.add(new SQLDatabasePersistAction("Set current schema ", "USE " + DBUtils.getQuotedIdentifier(curCatalog), false)); //$NON-NLS-2$
-        }
     }
 
     /**
