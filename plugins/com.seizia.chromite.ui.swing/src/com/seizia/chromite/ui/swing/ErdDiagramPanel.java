@@ -20,6 +20,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.ErdMessages;
+import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -31,6 +32,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.app.DBPProject;
+import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
 import com.seizia.chromite.model.preferences.DBPPreferenceStore;
@@ -80,6 +82,10 @@ import java.util.function.Consumer;
  *     <li>상자 두 번 클릭은 Object Explorer에서 그 테이블을 고르고(SWT의 두 번 클릭은 테이블 편집기를 연다. Swing에는 그 편집기가 없으므로
  *     SSMS처럼 탐색기로 보낸다), 오른쪽 클릭 메뉴는 Object Explorer와 같은 Design·Select Top 1000 Rows다.</li>
  *     <li>PNG는 화면 배율과 관계없이 선명하도록 두 배로 그린다(아주 큰 다이어그램은 한 배). 색은 지금 테마를 따른다.</li>
+ *     <li>연결을 닫으면 모델은 그 아래 노드와 객체를 버리고, 다시 연결하면 새로 만든다. 다이어그램은 루트(스키마·테이블) 노드의 자리를 들고 있다가
+ *     ({@link DocumentNodeBinding}, 개체 세부 정보 문서와 같은 코드) 연결이 닫히면 다이어그램 대신 "연결되어 있지 않음"을 보이고 모든 단추를 끈다:
+ *     상자 메뉴(개체 탐색기에서 표시, 디자인, 상위 행 선택)와 새로 고침이 닫힌 연결의 객체를 쓰면 연결을 다시 열거나 옛 객체를 연다. 연결이 열리면
+ *     그 자리의 새 루트로 다시 읽고(보인 상자의 위치와 저장하지 않은 배치는 둔다), 루트가 없으면(닫힌 사이에 지움) 그렇다고 보인다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -90,6 +96,9 @@ import java.util.function.Consumer;
  * - 2026-11-12 아이콘 단추의 도구 설명을 설명문 대신 기능 이름(동작·메뉴의 이름)과 단축키로 (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-11-16 개체 메뉴의 Design·Select Top은 해당하는 개체에서만 보임(전에는 꺼짐, 앱 변경 #137, docs/chromite/context-menus.md)
  * - 2026-11-28 Select Top의 창이 표의 DB/스키마에서 돈다(전에는 연결의 기본 DB, docs/chromite/swing-sql-editor-session-ui.md "개체에서 연 창의 DB")
+ * - 2026-12-20 연결을 끊었다 다시 연결하면 루트 노드의 자리로 새 루트를 찾아 다시 읽음({@link #bindingListener}), 끊긴 동안과 찾지 못한 루트는
+ *   그렇다고 보이고 단추를 끔. 전에는 닫힌 연결의 객체를 계속 보여, 상자의 개체 탐색기에서 표시가 끊긴 연결을 다시 열고, 디자인은 옛 객체로
+ *   "연결되어 있지 않음" 오류를 냈고, 새로 고침은 지운 테이블까지 옛 객체를 다시 보였다 (결함 592, docs/chromite/swing-erd.md "연결을 끊었다 다시 연결하면")
  */
 final class ErdDiagramPanel extends JPanel implements ToolDocument {
 
@@ -108,7 +117,10 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
     @Nullable
     private static File lastDirectory;
 
-    private final DBSObject root;
+    /**
+     * The schema or table of the diagram; after its connection was closed and opened again, the model's new object of it.
+     */
+    private DBSObject root;
     private final ObjectExplorerPanel.QueryWindows queryWindows;
     private final Consumer<DBNNode> revealer;
     private final String title;
@@ -140,6 +152,48 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
     private boolean disposed;
     @Nullable
     private AbstractJob loadJob;
+    /**
+     * Follows the root's node across a reconnect; made once the node is known.
+     */
+    @Nullable
+    private DocumentNodeBinding binding;
+    /**
+     * False while the diagram's objects are no longer the model's (the connection was closed, the root is gone): the diagram
+     * is not shown and nothing acts on them.
+     */
+    private boolean bound = true;
+    private final DocumentNodeBinding.Listener bindingListener = new DocumentNodeBinding.Listener() {
+        @Override
+        public void unbound() {
+            bound = false;
+            showUnbound(NLS.bind(ObjectExplorerMessages.oe_details_not_connected, binding.getConnectionName()));
+        }
+
+        @Override
+        public void finding() {
+            showUnbound(ErdMessages.erd_loading);
+        }
+
+        @Override
+        public void found(@NotNull DBNDatabaseNode node) {
+            if (!(node.getObject() instanceof DBSObject object)) {
+                notFound(null);
+                return;
+            }
+            bound = true;
+            root = object;
+            firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
+            // The boxes shown keep their places (also a layout not saved yet)
+            load(true);
+        }
+
+        @Override
+        public void notFound(@Nullable Throwable error) {
+            bound = false;
+            showUnbound(error == null ? NLS.bind(ObjectExplorerMessages.oe_details_gone, title, binding.getConnectionName())
+                : NLS.bind(ObjectExplorerMessages.oe_details_error, title, ErrorText.describe(error)));
+        }
+    };
 
     /**
      * @param root         schema (all its tables) or table (with related tables)
@@ -269,6 +323,11 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         bindKey(UiKeys.command(KeyEvent.VK_0), "zoomActual", zoomActualAction); //$NON-NLS-1$
 
         updateZoomLabel();
+        // The root's node, which the diagram follows across a reconnect (Object Explorer has read it; else found by the load)
+        DBNDatabaseNode rootNode = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(root);
+        if (rootNode != null) {
+            binding = new DocumentNodeBinding(rootNode, bindingListener);
+        }
         load(false);
     }
 
@@ -308,6 +367,9 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         if (loadJob != null) {
             loadJob.cancel();
         }
+        if (binding != null) {
+            binding.dispose();
+        }
     }
 
     //////////////////////////////////////////////////////////
@@ -324,12 +386,15 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         messageLabel.setText(ErdMessages.erd_loading);
         cards.show(center, CARD_MESSAGE);
         setActionsEnabled(false);
+        DBSObject diagramRoot = root;
         loadJob = new AbstractJob("Load ER diagram " + root.getName()) { //$NON-NLS-1$
             @NotNull
             @Override
             protected IStatus run(@NotNull DBRProgressMonitor monitor) {
                 try {
-                    ErdDiagramModel model = ErdDiagramModel.load(monitor, root);
+                    ErdDiagramModel model = ErdDiagramModel.load(monitor, diagramRoot);
+                    // The root's node, which the diagram follows across a reconnect
+                    DBNDatabaseNode rootNode = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(monitor, diagramRoot, false);
                     Map<String, Point2D> positions = shown;
                     if (positions == null && model.savedState != null) {
                         try {
@@ -339,9 +404,9 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
                         }
                     }
                     Map<String, Point2D> finalPositions = positions;
-                    SwingUtilities.invokeLater(() -> loaded(model, finalPositions, keepPositions));
+                    SwingUtilities.invokeLater(() -> loaded(diagramRoot, rootNode, model, finalPositions, keepPositions));
                 } catch (Throwable e) {
-                    SwingUtilities.invokeLater(() -> loadFailed(e));
+                    SwingUtilities.invokeLater(() -> loadFailed(diagramRoot, e));
                 }
                 return Status.OK_STATUS;
             }
@@ -349,9 +414,14 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         loadJob.schedule();
     }
 
-    private void loaded(@NotNull ErdDiagramModel model, @Nullable Map<String, Point2D> positions, boolean refreshed) {
-        if (disposed) {
+    private void loaded(@NotNull DBSObject loadedRoot, @Nullable DBNDatabaseNode rootNode, @NotNull ErdDiagramModel model,
+                        @Nullable Map<String, Point2D> positions, boolean refreshed) {
+        if (disposed || loadedRoot != root || !bound) {
+            // Read from a root the connection has closed since
             return;
+        }
+        if (binding == null && rootNode != null) {
+            binding = new DocumentNodeBinding(rootNode, bindingListener);
         }
         for (String error : model.errors) {
             log.warn("ER diagram of " + root.getName() + ": " + error);
@@ -392,8 +462,8 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         }
     }
 
-    private void loadFailed(@NotNull Throwable error) {
-        if (disposed) {
+    private void loadFailed(@NotNull DBSObject loadedRoot, @NotNull Throwable error) {
+        if (disposed || loadedRoot != root || !bound) {
             return;
         }
         log.error("Error loading ER diagram of " + root.getName(), error);
@@ -401,6 +471,23 @@ final class ErdDiagramPanel extends JPanel implements ToolDocument {
         setActionsEnabled(false);
         refreshAction.setEnabled(true);
         DBWorkbench.getPlatformUI().showError(ErdMessages.erd_title, ErdMessages.erd_load_failed, error);
+    }
+
+    /**
+     * Shows why there is no diagram in its place (the connection is closed, the root is gone) and turns every action off:
+     * the boxes' menu and Refresh would act on objects of the closed connection. EDT.
+     */
+    private void showUnbound(@NotNull String message) {
+        if (disposed) {
+            return;
+        }
+        if (loadJob != null) {
+            loadJob.cancel();
+        }
+        messageLabel.setText(message);
+        cards.show(center, CARD_MESSAGE);
+        setActionsEnabled(false);
+        statusLabel.setText("");
     }
 
     @NotNull

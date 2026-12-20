@@ -32,6 +32,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-11-06 최초 작성: 도구 화면 문구를 이 묶음으로 옮김(OS 언어를 따름)
  * - 2026-11-12 아이콘 단추의 도구 설명에만 쓰던 설명문 키를 지움(도구 설명이 메뉴의 이름이 됨) (앱 변경 #103, docs/chromite/swing-frontend.md "아이콘 단추의 도구 설명")
  * - 2026-12-15 내보내기 출력 페이지의 끝나면 명령 실행 문구(앱 변경 #371, docs/chromite/swing-data-transfer.md "끝나면 명령 실행")
+ * - 2026-12-20 연결이 닫힌 뒤의 테이블 디자이너 변경 안내·저장 거절 {@code designer_changes_connection_closed}
+ *   (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  */
 public class ToolsMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ToolsMessages"; //$NON-NLS-1$
@@ -235,6 +237,7 @@ public class ToolsMessages extends NLS {
     public static String designer_error_save;
     public static String designer_error_save_partial;
     public static String designer_error_table_replaced;
+    public static String designer_changes_connection_closed;
     public static String designer_confirm_revert;
     public static String designer_confirm_close;
     public static String designer_progress_discard;

@@ -134,6 +134,9 @@ import java.util.Set;
  * - 2026-12-20 저장 전에 테이블이 아직 모델의 객체인지 봄({@link #checkSaveTarget}), 변경이 없을 때 노드의 새 객체를 받음({@link #followObject}):
  *   폴더·스키마를 새로 고쳐 모델이 새 객체를 읽은 뒤 다른 곳에서 이름을 바꾸면, 디자이너의 옛 객체는 옛 이름 그대로라 저장 문장이 그 이름의
  *   다른 테이블을 바꿀 수 있었다 (결함 584, docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
+ * - 2026-12-20 연결을 닫은 뒤에는 편집·추가·삭제를 끄고({@link #isCurrent}), 다시 연결한 뒤 변경이 없으면 새 연결의 테이블 객체로 다시 엶
+ *   ({@link #reopen}). 저장 전 검사가 새 테이블도 연결의 데이터 소스를 봄: 전에는 닫힌 연결의 옛 객체를 끊긴 뒤에도 편집할 수 있었고, 다시 연결한
+ *   뒤의 저장하지 않은 새 테이블은 닫힌 연결의 실행 문맥으로 저장하려 했다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  */
 final class TableDesignSession {
 
@@ -172,16 +175,20 @@ final class TableDesignSession {
                    @Nullable String expression) {
     }
 
-    private final DBCExecutionContext executionContext;
-    private final DBECommandContext commandContext;
+    /**
+     * The connection's context and the commands on it; replaced, with the property source, filter and driver part below,
+     * when the table is opened again on the connection opened again ({@link #reopen}).
+     */
+    private DBCExecutionContext executionContext;
+    private DBECommandContext commandContext;
     /**
      * One editable property source for all rows, like the SWT list ({@code NodeListPropertySource}): it merges consecutive
      * edits of the same property into one command.
      */
-    private final PropertySourceEditable propertySource;
-    private final DataSourcePropertyFilter propertyFilter;
+    private PropertySourceEditable propertySource;
+    private DataSourcePropertyFilter propertyFilter;
     @Nullable
-    private final TableDesignerDriver driver;
+    private TableDesignerDriver driver;
     private final Class<? extends DBSObject>[] childTypes;
     private DBSEntity table;
     /**
@@ -191,18 +198,22 @@ final class TableDesignSession {
 
     private TableDesignSession(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, boolean newTable,
                                @NotNull DBECommandContext commandContext) throws DBException {
-        this.executionContext = executionContext;
-        this.commandContext = commandContext;
-        this.table = table;
         this.newTable = newTable;
-        this.propertySource = new PropertySourceEditable(commandContext, table, table);
-        this.propertyFilter = new DataSourcePropertyFilter(table.getDataSource());
-        this.driver = GeneralUtils.adapt(table, TableDesignerDriver.class);
+        bind(executionContext, table, commandContext);
         DBEStructEditor<?> tableManager = DBWorkbench.getPlatform().getEditorsRegistry().getObjectManager(table.getClass(), DBEStructEditor.class);
         if (tableManager == null) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_edit_not_supported, getDriverName(table)));
         }
         this.childTypes = tableManager.getChildTypes();
+    }
+
+    private void bind(@NotNull DBCExecutionContext executionContext, @NotNull DBSEntity table, @NotNull DBECommandContext commandContext) {
+        this.executionContext = executionContext;
+        this.commandContext = commandContext;
+        this.table = table;
+        this.propertySource = new PropertySourceEditable(commandContext, table, table);
+        this.propertyFilter = new DataSourcePropertyFilter(table.getDataSource());
+        this.driver = GeneralUtils.adapt(table, TableDesignerDriver.class);
     }
 
     /**
@@ -314,18 +325,44 @@ final class TableDesignSession {
     }
 
     /**
-     * Refuses a save of a saved table that is no longer the object the model has under its name: a refresh of its folder or
-     * schema, or a reconnect, read a new object while changes were pending, or the table was dropped. That old object keeps
+     * Takes the table's object of its connection opened again (closed, then opened: the model read new objects) with a new
+     * context and command context, as {@link #open} makes them. Only without pending changes, which belong to the objects
+     * of the closed connection.
+     */
+    void reopen(@NotNull DBSEntity object) throws DBException {
+        if (isDirty()) {
+            return;
+        }
+        DBCExecutionContext context = getExecutionContext(object);
+        bind(context, object, createCommandContext(context));
+    }
+
+    /**
+     * Whether the table's objects belong to the connection as it is now: false once the connection was closed (and still
+     * after it was opened again, which reads new objects) until {@link #reopen}. Nothing is edited, scripted or saved on
+     * objects of a closed connection: their context is closed, and a lazy read on it would open the connection again.
+     */
+    boolean isCurrent() {
+        DBPDataSource dataSource = table.getDataSource();
+        return dataSource != null && dataSource.getContainer().getDataSource() == dataSource;
+    }
+
+    /**
+     * Refuses a save when the table is no longer the object the model has: its connection was closed after the changes were
+     * made (also a new table, whose changes would run on the closed connection's context), or for a saved table a refresh
+     * of its folder or schema read a new object while changes were pending, or the table was dropped. That old object keeps
      * the name it was read with, which another object may have now (the table was renamed, another one created), and the
      * statements name the table by it. A rename of the table itself (Object Explorer, this designer) renames this object.
      */
     void checkSaveTarget(@NotNull DBRProgressMonitor monitor) throws DBException {
+        if (!isCurrent()) {
+            throw new DBException(NLS.bind(ToolsMessages.designer_changes_connection_closed, table.getName(),
+                table.getDataSource().getContainer().getName()));
+        }
         if (newTable) {
             return;
         }
-        DBPDataSource dataSource = table.getDataSource();
-        if (dataSource == null || dataSource.getContainer().getDataSource() != dataSource
-            || !(table.getParentObject() instanceof DBSObjectContainer container) || container.getChild(monitor, table.getName()) != table) {
+        if (!(table.getParentObject() instanceof DBSObjectContainer container) || container.getChild(monitor, table.getName()) != table) {
             throw new DBException(NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName()));
         }
     }
@@ -340,6 +377,13 @@ final class TableDesignSession {
 
     boolean isReadOnly() {
         return DBUtils.isReadOnly(table);
+    }
+
+    /**
+     * Whether the table can be changed now: not read-only, and its objects are the connection's ({@link #isCurrent}).
+     */
+    private boolean canEdit() {
+        return !isReadOnly() && isCurrent();
     }
 
     /**
@@ -465,7 +509,7 @@ final class TableDesignSession {
      * objects or updatable for saved ones ({@link ObjectPropertyDescriptor#isEditable}).
      */
     boolean isEditable(@NotNull DBSObject object, @NotNull ObjectPropertyDescriptor property) {
-        return !isReadOnly() && property.getDeclaringClass().isInstance(object)
+        return canEdit() && property.getDeclaringClass().isInstance(object)
             && (property.isEditable(object) || getRenamer(object, property) != null);
     }
 
@@ -520,7 +564,7 @@ final class TableDesignSession {
      * ({@link #isNewTableOnly}). Indexes and foreign keys also need the driver part ({@link TableDesignerDriver}).
      */
     boolean canCreate(@NotNull Section section) {
-        if (isReadOnly()) {
+        if (!canEdit()) {
             return false;
         }
         return switch (section) {
@@ -555,7 +599,7 @@ final class TableDesignSession {
 
     boolean canDelete(@NotNull DBSObject object) {
         DBEObjectMaker<DBSObject, Object> maker = getObjectMaker(object.getClass());
-        return !isReadOnly() && maker != null && maker.canDeleteObject(object)
+        return canEdit() && maker != null && maker.canDeleteObject(object)
             && !(object.isPersisted() && isNewTableOnly(object.getClass()));
     }
 
@@ -609,7 +653,7 @@ final class TableDesignSession {
     @NotNull
     List<DBSEntityConstraintType> getKeyTypes() {
         List<DBSEntityConstraintType> types = new ArrayList<>();
-        if (isReadOnly()) {
+        if (!canEdit()) {
             return types;
         }
         for (DBSEntityConstraintInfo info : getUniqueKeyInfos()) {

@@ -20,17 +20,14 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBConstants;
-import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPHiddenObject;
 import com.seizia.chromite.model.DBPNamedObject;
-import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.navigator.DBNDataSource;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.DBNDatabaseNode;
 import com.seizia.chromite.model.navigator.DBNEvent;
 import com.seizia.chromite.model.navigator.DBNNode;
 import com.seizia.chromite.model.navigator.DBNUtils;
-import com.seizia.chromite.model.navigator.INavigatorListener;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.navigator.meta.DBXTreeNode;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
@@ -134,14 +131,12 @@ import java.util.stream.Stream;
  *     ({@link #showHeader}, 탭은 {@link ToolDocument#TAB_PROPERTY}로 메인 창이 다시 읽음). Object Explorer는 행을 그릴 때마다 같은 값을 읽으므로,
  *     한 번만 읽으면 이름 바꾸기·연결 상태 뒤에 탐색기와 어긋난다. 연결이 닫혀 모델이 버린 노드는 이름이 없으므로 마지막에 보인 것을 둔다.</li>
  *     <li>연결을 닫으면 모델은 그 아래 노드를 모두 버리고, 다시 연결하면 같은 객체에 새 노드를 만든다(Object Explorer는 다시 펼칠 때 새 노드를 읽음).
- *     그래서 문서는 노드가 있는 자리(연결 ID와 연결 노드부터 그 노드까지의 노드 ID, {@link DBNNode#getNodeId})를 들고 있다가, 연결이 닫히거나 노드가
- *     버려지면 목록·속성·DDL 탭을 내리고 "연결되어 있지 않음"을 보이며(버려진 노드로는 아무것도 하지 않음: 새로 고침 단추도 끔), 연결이 열리면
- *     그 자리를 처음부터 다시 따라가 찾은 새 노드로 문서를 다시 만든다({@link #rebind}). 이름만 같은 다른 곳의 객체를 고르지 않도록 이름이 아니라
- *     자리 전체로 찾고, 노드 ID에는 객체 번호(PostgreSQL OID, SQL Server object_id)가 들어 있어 지우고 같은 이름으로 다시 만든 객체도 다른 객체다.
- *     한 연결의 문서들은 연결이 열리면 한꺼번에 찾는다. 같은 노드의 자식을 동시에 읽어도 모델은 목록 하나를 모두에게 주므로
- *     ({@code DBNDatabaseNode#getChildren}) 문서마다 탐색기와 같은 노드를 받는다.
- *     그 자리에 노드가 없으면(연결이 닫힌 사이에 지운 객체) 문서는 열린 채 그 객체가 더 없다고 보인다. 연결 노드 자신의 문서도 그 아래 목록과
- *     속성(연결 시각 등)이 연결 상태에 따라 바뀌므로 같은 길을 탄다.</li>
+ *     그래서 문서는 노드가 있는 자리(연결 ID와 연결 노드부터 그 노드까지의 노드 ID)를 들고 있다가({@link DocumentNodeBinding}, 테이블 디자이너·ER
+ *     다이어그램과 같은 코드), 연결이 닫히거나 노드가 버려지면 목록·속성·DDL 탭을 내리고 "연결되어 있지 않음"을 보이며(버려진 노드로는 아무것도
+ *     하지 않음: 새로 고침 단추도 끔), 연결이 열리면 그 자리를 처음부터 다시 따라가 찾은 새 노드로 문서를 다시 만든다({@link #bindingListener}).
+ *     이름만 같은 다른 곳의 객체를 고르지 않도록 이름이 아니라 자리 전체로 찾고, 노드 ID에는 객체 번호(PostgreSQL OID, SQL Server object_id)가 들어
+ *     있어 지우고 같은 이름으로 다시 만든 객체도 다른 객체다. 그 자리에 노드가 없으면(연결이 닫힌 사이에 지운 객체) 문서는 열린 채 그 객체가 더
+ *     없다고 보인다. 연결 노드 자신의 문서도 그 아래 목록과 속성(연결 시각 등)이 연결 상태에 따라 바뀌므로 같은 길을 탄다.</li>
  *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음). DDL 탭도 다시 읽는다.</li>
  * </ul>
  *
@@ -166,11 +161,14 @@ import java.util.stream.Stream;
  *   오류의 뒤(서버의 글, SQLSTATE)가 잘렸다 (결함 514, docs/chromite/table-ddl-read-errors.md "DDL을 보이는 곳의 오류")
  * - 2026-12-20 머리글과 문서 탭이 노드의 갱신 사건을 따름({@link #showHeader}). 전에는 열 때 한 번만 읽어 이름 바꾸기·연결 상태 뒤에도 옛 이름과
  *   아이콘이 남았다 (결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
- * - 2026-12-20 연결을 끊었다 다시 연결하면 노드의 자리(연결 ID + 노드 ID 경로)로 새 노드를 찾아 문서를 다시 만듦({@link #rebind}), 끊긴 동안과
+ * - 2026-12-20 연결을 끊었다 다시 연결하면 노드의 자리(연결 ID + 노드 ID 경로)로 새 노드를 찾아 문서를 다시 만듦({@code rebind}), 끊긴 동안과
  *   찾지 못한 객체는 그렇다고 보임. 전에는 모델이 버린 노드를 계속 들고 있어 F2가 아무것도 하지 않고, 새로 고침은 연결의 목록을 보였다
  *   (결함 585, docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
  * - 2026-12-20 다시 찾기를 한 번에 하나씩 하던 잠금(REBIND_LOCK)을 지움: 모델이 같은 노드의 자식을 동시에 읽어도 목록 하나를 모두에게 준다
  *   (결함 591, docs/chromite/navigator-children-read.md)
+ * - 2026-12-20 자리 기억·풀기·다시 찾기·없어진 객체 판단을 {@link DocumentNodeBinding}으로 옮김: 테이블 디자이너와 ER 다이어그램도 같은 규칙을
+ *   쓰므로 한 곳에 둠. 내비게이터 사건은 그 바인딩이 먼저 처리하고 넘겨 줌({@link #navigatorNodeChanged}) (결함 592,
+ *   docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -193,25 +191,15 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     /**
      * The node shown; after its connection was closed and opened again, the model's new node of the same object
-     * ({@link #rebind}).
+     * ({@link #bindingListener}).
      */
     private DBNDatabaseNode node;
     /**
-     * Where the node is, to find it again after a reconnect: its connection (by id in the registry) and the navigator ids
-     * of the nodes from below the connection's node down to it ({@link #readPath}). Read again on every update of the node
-     * or of a node above it, as a rename changes an id.
+     * Where the node is, to find it again after a reconnect. While it is not bound (the connection was closed, or the node
+     * was removed) the document shows that, and nothing acts on the node until it is found again. It gets the navigator
+     * events first and hands them to this document ({@link #navigatorNodeChanged}).
      */
-    private final DBPDataSourceRegistry registry;
-    private final String connectionId;
-    private List<String> nodePath;
-    /**
-     * False while the node and what was read from it are no longer the model's (the connection was closed, or the node
-     * was removed): the document shows that, and nothing acts on the node until {@link #rebind} found it again.
-     */
-    private boolean bound = true;
-    @Nullable
-    private AbstractJob rebindJob;
-    private int rebindSerial;
+    private final DocumentNodeBinding binding;
     private final Consumer<DBNNode> reveal;
     /**
      * Gives the rows and the lists their Object Explorer context menu and keys.
@@ -221,7 +209,6 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * Saves a value edited in a list (script preview, transaction question, execution), as the Properties tab does.
      */
     private final ExplorerObjectCommands objectCommands;
-    private final INavigatorListener navigatorListener = this::navigatorNodeChanged;
     /**
      * The Properties tab of an object (not of a folder), first as in the SWT object editor.
      */
@@ -267,9 +254,6 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                        @NotNull ObjectExplorerPanel explorer) {
         super(new BorderLayout());
         this.node = node;
-        registry = node.getDataSourceContainer().getRegistry();
-        connectionId = node.getDataSourceContainer().getId();
-        nodePath = readPath(node);
         this.reveal = reveal;
         this.explorer = explorer;
         objectCommands = new ExplorerObjectCommands(this, List::of, queryWindows);
@@ -344,8 +328,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         add(body, BorderLayout.CENTER);
         add(statusLabel, BorderLayout.SOUTH);
         build();
-        // Objects created, changed or dropped elsewhere (a command of a row's menu, Object Explorer, a query window)
-        DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
+        // Objects created, changed or dropped elsewhere (a command of a row's menu, Object Explorer, a query window), and the
+        // connection closed and opened again
+        binding = new DocumentNodeBinding(node, bindingListener);
     }
 
     /**
@@ -356,21 +341,6 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         titleLabel.setText(ObjectExplorerPanel.getNodeText(node));
         titleLabel.setIcon(NodeIcons.getNodeIcon(node, false));
         typeLabel.setText(CommonUtils.notEmpty(node.getNodeTypeLabel()) + "  ·  " + node.getDataSourceContainer().getName()); //$NON-NLS-1$
-    }
-
-    /**
-     * The navigator ids of the nodes from below the connection's node down to the node (empty for the connection's own
-     * node): the node's URI below its connection ({@link DBNNode#getNodeUri}). An id holds the object's number where the
-     * driver has one (PostgreSQL OID, SQL Server object_id), so an object dropped and created again under the same name has
-     * another path.
-     */
-    @NotNull
-    private static List<String> readPath(@NotNull DBNNode node) {
-        List<String> path = new ArrayList<>();
-        for (DBNNode item = node; item != null && !(item instanceof DBNDataSource); item = item.getParentNode()) {
-            path.addFirst(item.getNodeId());
-        }
-        return path;
     }
 
     /**
@@ -404,11 +374,8 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
     @Override
     public void dispose() {
-        if (!disposed) {
-            DBWorkbench.getPlatform().getNavigatorModel().removeListener(navigatorListener);
-        }
         disposed = true;
-        cancelRebind();
+        binding.dispose();
         cancelGroups();
         views.forEach(ListView::cancel);
         cancelDdl();
@@ -441,7 +408,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     }
 
     private void refresh() {
-        if (!bound) {
+        if (!binding.isBound()) {
             // The button is off; a node the model discarded is never refreshed (it would read its connection's children)
             return;
         }
@@ -575,42 +542,24 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * the model; a change of this node itself or of its direct children reads the tabs again; a change of a node above or
      * below it (a renamed schema, table, constraint or index) reads the DDL tab again. Events of this document's own refresh
      * are left out of these reads (that refresh shows its result), as are a connection's unload and lock events. Any update
-     * of this node or of a node above it shows the header and the tab again ({@link #showHeader}). The connection's unload
-     * (closed) or a removed node unbinds the document ({@link #unbind}); while it is unbound, any other update of its open
-     * connection looks for the node again ({@link #rebind}). EDT.
+     * of this node or of a node above it shows the header and the tab again ({@link #showHeader}). The binding has handled
+     * the event before: the connection's unload (closed) or a removed node unbound the document, and while it is unbound
+     * nothing is read here. EDT.
      */
     private void navigatorNodeChanged(@NotNull DBNEvent event) {
         if (disposed) {
             return;
         }
         DBNNode changed = event.getNode();
-        if (event.getAction() == DBNEvent.Action.UPDATE && changed instanceof DBNDataSource dataSourceNode
-            && connectionId.equals(dataSourceNode.getDataSourceContainer().getId())) {
-            if (event.getNodeChange() == DBNEvent.NodeChange.UNLOAD) {
-                // Closed: the model disposed every node below the connection (Object Explorer collapses it)
-                unbind();
-            } else if (!bound && dataSourceNode.getDataSourceContainer().isConnected()) {
-                // Opened again (or its children were read): the model makes new nodes, as Object Explorer reads them on expanding
-                rebind();
-            }
-        }
-        if (bound && isRemoved(node)) {
-            // Removed by the model (dropped, or replaced by a refresh of a node above it): found again at its path while the
-            // connection is open, else shown as gone
-            unbind();
-            rebind();
-        }
+        boolean bound = binding.isBound();
         if (event.getAction() == DBNEvent.Action.UPDATE && (bound || node instanceof DBNDataSource) && !node.isDisposed()
             && (changed == node || node.isChildOf(changed))) {
             // The node's name, icon or connection may have changed (a rename, a state the icon shows, the connection connected,
-            // disconnected or renamed), also by this document's own Refresh: the header and the tab show them again, and the
-            // path follows a rename. A node the model discarded (its connection was closed) keeps what it showed last; the
-            // connection's own node stays and shows its state
+            // disconnected or renamed), also by this document's own Refresh: the header and the tab show them again (the
+            // binding follows a rename in its path). A node the model discarded (its connection was closed) keeps what it
+            // showed last; the connection's own node stays and shows its state
             showHeader();
             firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
-            if (bound) {
-                nodePath = readPath(node);
-            }
         }
         if (!bound || event.getSource() == this || event.getAction() == DBNEvent.Action.UPDATE
             && event.getNodeChange() != DBNEvent.NodeChange.REFRESH && event.getNodeChange() != DBNEvent.NodeChange.STRUCT_REFRESH) {
@@ -643,7 +592,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         groupsReloadPending = true;
         SwingUtilities.invokeLater(() -> {
             groupsReloadPending = false;
-            if (!disposed && bound) {
+            if (!disposed && binding.isBound()) {
                 views.forEach(ListView::cancel);
                 cancelDdl();
                 loadGroups(false);
@@ -652,121 +601,39 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     }
 
     /**
-     * Whether the model removed the node: it, or a node above it below its connection, was disposed. (A folder disposed
-     * with its connection's children does not say so itself; the connection's unload event tells that case.)
+     * What the document does when its node is no longer the model's, or was found again ({@link DocumentNodeBinding}). EDT.
      */
-    private static boolean isRemoved(@NotNull DBNNode node) {
-        for (DBNNode item = node; item != null; item = item.getParentNode()) {
-            if (item.isDisposed()) {
-                return true;
+    private final DocumentNodeBinding.Listener bindingListener = new DocumentNodeBinding.Listener() {
+        /**
+         * The node and everything read from it are no longer the model's: stops the reading, takes the lists, the Properties
+         * tab and the DDL tab down and turns Refresh and Design off, so that nothing acts on a node the model discarded. The
+         * header and the tab keep what they showed last.
+         */
+        @Override
+        public void unbound() {
+            refreshAction.setEnabled(false);
+            if (designAction != null) {
+                designAction.setEnabled(false);
             }
-            if (item instanceof DBNDataSource) {
-                break;
+            cancelGroups();
+            if (propertiesPanel != null) {
+                // Cancels its reading
+                propertiesPanel.showNode(null);
             }
+            showMessage(NLS.bind(ObjectExplorerMessages.oe_details_not_connected, binding.getConnectionName()));
         }
-        return false;
-    }
 
-    /**
-     * The node and everything read from it are no longer the model's: stops the reading, takes the lists, the Properties
-     * tab and the DDL tab down and turns Refresh and Design off, so that nothing acts on a node the model discarded. The
-     * header and the tab keep what they showed last.
-     */
-    private void unbind() {
-        cancelRebind();
-        bound = false;
-        refreshAction.setEnabled(false);
-        if (designAction != null) {
-            designAction.setEnabled(false);
+        @Override
+        public void finding() {
+            showMessage(CoreMessages.common_loading);
         }
-        cancelGroups();
-        if (propertiesPanel != null) {
-            // Cancels its reading
-            propertiesPanel.showNode(null);
-        }
-        showMessage(NLS.bind(ObjectExplorerMessages.oe_details_not_connected, getConnectionName()));
-    }
 
-    /**
-     * Finds the node again at its path ({@link #nodePath}) below its connection's node, reading the children on the way as
-     * Object Explorer does on expanding them, and shows it: the document is built again for the found node. A connection
-     * that is not open is never opened for this (the next connect event looks again); a path that leads nowhere (the
-     * object was dropped) leaves the document showing that. A search that is running ends with what it finds.
-     */
-    private void rebind() {
-        if (rebindJob != null) {
-            return;
-        }
-        int serial = ++rebindSerial;
-        List<String> path = nodePath;
-        showMessage(CoreMessages.common_loading);
-        rebindJob = new AbstractJob("Find " + String.join("/", path) + " again") {
-            @NotNull
-            @Override
-            protected IStatus run(@NotNull DBRProgressMonitor monitor) {
-                DBNDatabaseNode found = null;
-                Throwable error = null;
-                try {
-                    found = findNode(monitor, path);
-                } catch (Throwable e) {
-                    log.debug("Error finding " + String.join("/", path) + " again", e);
-                    error = e;
-                }
-                DBNDatabaseNode result = found;
-                Throwable resultError = error;
-                SwingUtilities.invokeLater(() -> rebound(serial, result, resultError));
-                return Status.OK_STATUS;
-            }
-        };
-        rebindJob.schedule();
-    }
-
-    /**
-     * The node at the path below the open connection's node, matched by navigator id at every level (never by name alone,
-     * which another schema or database may have too); null when the connection is not open or the path leads nowhere.
-     */
-    @Nullable
-    private DBNDatabaseNode findNode(@NotNull DBRProgressMonitor monitor, @NotNull List<String> path) throws DBException {
-        DBPDataSourceContainer container = registry.getDataSource(connectionId);
-        if (container == null || !container.isConnected()) {
-            return null;
-        }
-        DBNNode current = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(container);
-        for (String id : path) {
-            // Reading the children of a closed connection's node would open it: stop when it was closed meanwhile
-            if (!(current instanceof DBNDatabaseNode parent) || monitor.isCanceled() || !container.isConnected()) {
-                return null;
-            }
-            DBNNode next = null;
-            DBNNode[] children = parent.getChildren(monitor);
-            if (children != null) {
-                for (DBNNode child : children) {
-                    if (id.equals(child.getNodeId())) {
-                        next = child;
-                        break;
-                    }
-                }
-            }
-            current = next;
-        }
-        return current instanceof DBNDatabaseNode found && !isRemoved(found) ? found : null;
-    }
-
-    /**
-     * Shows the result of {@link #rebind}: the found node's document, else why there is none (the connection is not open,
-     * the object is not there any more, an error). EDT.
-     */
-    private void rebound(int serial, @Nullable DBNDatabaseNode found, @Nullable Throwable error) {
-        if (serial != rebindSerial || disposed) {
-            return;
-        }
-        rebindJob = null;
-        DBPDataSourceContainer container = registry.getDataSource(connectionId);
-        boolean connected = container != null && container.isConnected();
-        if (found != null && connected && !isRemoved(found)) {
+        /**
+         * The document is built again for the found node.
+         */
+        @Override
+        public void found(@NotNull DBNDatabaseNode found) {
             node = found;
-            nodePath = readPath(found);
-            bound = true;
             refreshAction.setEnabled(true);
             if (designAction != null) {
                 designAction.setEnabled(true);
@@ -774,28 +641,22 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
             showHeader();
             firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
             build();
-        } else if (!connected) {
-            showMessage(NLS.bind(ObjectExplorerMessages.oe_details_not_connected, getConnectionName()));
-        } else if (error != null) {
-            showMessage(NLS.bind(ObjectExplorerMessages.oe_details_error, titleLabel.getText(), ErrorText.describe(error)));
-        } else {
-            showMessage(NLS.bind(ObjectExplorerMessages.oe_details_gone, titleLabel.getText(), getConnectionName()));
         }
-    }
 
-    private void cancelRebind() {
-        rebindSerial++;
-        if (rebindJob != null) {
-            rebindJob.cancel();
-            rebindJob = null;
+        /**
+         * The object is not there any more, or the search failed: the document stays open and says so.
+         */
+        @Override
+        public void notFound(@Nullable Throwable error) {
+            showMessage(error != null ? NLS.bind(ObjectExplorerMessages.oe_details_error, titleLabel.getText(), ErrorText.describe(error))
+                : NLS.bind(ObjectExplorerMessages.oe_details_gone, titleLabel.getText(), binding.getConnectionName()));
         }
-    }
 
-    @NotNull
-    private String getConnectionName() {
-        DBPDataSourceContainer container = registry.getDataSource(connectionId);
-        return container != null ? container.getName() : connectionId;
-    }
+        @Override
+        public void nodeChanged(@NotNull DBNEvent event) {
+            navigatorNodeChanged(event);
+        }
+    };
 
     /**
      * Shows a message in place of the lists (the document is not bound to a node).

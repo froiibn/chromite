@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
+import com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages;
 import com.seizia.chromite.ui.swing.internal.ToolsMessages;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -77,6 +78,11 @@ import java.util.Set;
  *     다른 곳에서 이름을 바꾸면 모델의 같은 객체가 새 이름이 되므로 탭과 이름 칸이 그 이름을 보인다. 변경이 없으면 표를 다시 읽고, 노드가 새 객체를
  *     가지면(폴더·스키마 새로 고침) 그 객체를 받는다. 변경이 있으면 그대로 두고, 저장이 테이블이 아직 모델의 객체인지 먼저 본다
  *     ({@link TableDesignSession#checkSaveTarget}): 옛 객체의 옛 이름으로 다른 테이블을 바꾸지 않게.</li>
+ *     <li>연결을 닫으면 모델은 그 아래 노드와 객체를 버리고, 다시 연결하면 새로 만든다. 디자이너는 테이블 노드의 자리를 들고 있다가
+ *     ({@link DocumentNodeBinding}, 개체 세부 정보 문서와 같은 코드) 연결이 닫히면 도구 막대 아래 안내 줄에 그렇다고 보이고, 표·이름 칸 편집과
+ *     추가·삭제·스크립트·되돌리기를 끈다(닫힌 연결의 객체를 읽으면 연결이 다시 열린다, {@link TableDesignSession#isCurrent}). 연결이 열리면 변경이
+ *     없을 때 그 자리의 새 테이블로 세션을 다시 열고 표를 다시 읽는다({@link TableDesignSession#reopen}). 변경이 있으면 변경을 그대로 두고 테이블을
+ *     다시 열어야 한다고 보이며, 저장은 문장 없이 거절한다. 그 자리에 테이블이 없으면(닫힌 사이에 지움) 그렇다고 보인다.</li>
  *     <li>탭을 닫을 때 저장하지 않은 변경이 있으면 Save / Don't Save / Cancel을 묻고, Don't Save면 명령을 되돌린다
  *     (저장하지 않은 새 테이블은 모델에서 사라진다).</li>
  * </ul>
@@ -108,6 +114,9 @@ import java.util.Set;
  *   바꾸면 탭과 이름 칸이 옛 이름으로 남았고, 이름 칸의 옛 이름은 칸을 떠날 때 이름 바꾸기로 나갈 수 있었다. 탭 아이콘은 노드의 아이콘
  *   ({@link #getIcon}). 저장 전에 테이블이 아직 모델의 객체인지 봄({@link #checkSaveTarget}) (결함 584,
  *   docs/chromite/swing-table-designer.md "다른 곳에서 바꾼 이름")
+ * - 2026-12-20 연결을 끊었다 다시 연결하면 테이블 노드의 자리로 새 테이블을 찾아 따름({@link #bindingListener}), 끊긴 동안·변경이 있는 채 다시
+ *   연결한 뒤·찾지 못한 테이블은 안내 줄({@link #getNotice})로 보이고 편집과 DB를 읽는 단추를 끔. 전에는 닫힌 연결의 옛 객체를 계속 보이고 편집하게
+ *   두어, 변경 없이 다시 연결한 디자이너도 저장이 늘 거절되었다 (결함 592, docs/chromite/swing-table-designer.md "연결을 끊었다 다시 연결하면")
  */
 final class TableDesignerPanel extends JPanel {
 
@@ -141,6 +150,10 @@ final class TableDesignerPanel extends JPanel {
     private final DesignerTable.SheetModel tableSheetModel;
     private final JTextField nameField = new JTextField(24);
     private final JLabel stateLabel = new JLabel(" ");
+    /**
+     * Why the designer does not act on the table now (its connection closed, the table gone), below the tool bar.
+     */
+    private final AccessNoticeBar noticeBar = new AccessNoticeBar();
     private final Action saveAction;
     private final Action scriptAction;
     private final Action revertAction;
@@ -163,6 +176,51 @@ final class TableDesignerPanel extends JPanel {
     @Nullable
     private String shownName;
     private boolean followPending;
+    /**
+     * Follows the table's node across a reconnect; made once the node is known ({@link #apply}).
+     */
+    @Nullable
+    private DocumentNodeBinding binding;
+    /**
+     * After a reconnect the table was not found again at its node's path (dropped meanwhile), or the search failed.
+     */
+    private boolean gone;
+    @Nullable
+    private Throwable findError;
+    private final DocumentNodeBinding.Listener bindingListener = new DocumentNodeBinding.Listener() {
+        @Override
+        public void unbound() {
+            gone = false;
+            findError = null;
+            connectionStateChanged();
+        }
+
+        @Override
+        public void found(@NotNull DBNDatabaseNode tableNode) {
+            gone = false;
+            findError = null;
+            // The tab (title, icon) and the rename following (584) go by the model's node from now on
+            node = tableNode;
+            if (!disposed && !session.isDirty() && tableNode.getObject() instanceof DBSEntity object && object != session.getTable()) {
+                // The connection was opened again: the session takes its new table and context, the grids read it. Pending
+                // changes belong to the closed connection's objects and stay (they cannot be saved)
+                try {
+                    session.reopen(object);
+                    reload();
+                } catch (DBException e) {
+                    findError = e;
+                }
+            }
+            connectionStateChanged();
+        }
+
+        @Override
+        public void notFound(@Nullable Throwable error) {
+            gone = error == null;
+            findError = error;
+            connectionStateChanged();
+        }
+    };
 
     /**
      * Everything the grids show, read in a background task.
@@ -229,7 +287,10 @@ final class TableDesignerPanel extends JPanel {
             }
         });
 
-        add(createHeader(), BorderLayout.NORTH);
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(createHeader(), BorderLayout.NORTH);
+        north.add(noticeBar, BorderLayout.SOUTH);
+        add(north, BorderLayout.NORTH);
         add(sectionTabs, BorderLayout.CENTER);
         apply(snapshot);
         DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
@@ -257,6 +318,9 @@ final class TableDesignerPanel extends JPanel {
         try {
             Object[] result = ProgressDialog.runTask(title, monitor -> {
                 TableDesignSession session = opener.runTask(monitor);
+                // The table's node, which the designer follows across a reconnect: loaded if the tree has not read it yet
+                // (a table opened from a diagram)
+                DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(monitor, session.getTable(), false);
                 return new Object[]{session, readSnapshot(monitor, session)};
             });
             return new TableDesignerPanel((TableDesignSession) result[0], host, (Snapshot) result[1]);
@@ -433,6 +497,9 @@ final class TableDesignerPanel extends JPanel {
         DBNDatabaseNode tableNode = DBWorkbench.getPlatform().getNavigatorModel().getNodeByObject(session.getTable());
         if (tableNode != null) {
             node = tableNode;
+            if (binding == null && !disposed) {
+                binding = new DocumentNodeBinding(tableNode, bindingListener);
+            }
         }
         shownName = session.getTable().getName();
         for (Map.Entry<TableDesignSession.Section, SectionView> entry : views.entrySet()) {
@@ -452,13 +519,63 @@ final class TableDesignerPanel extends JPanel {
 
     private void updateState() {
         boolean dirty = isDirty();
+        // Save stays on with pending changes: on objects of a closed connection it refuses before any statement and says why
+        // (TableDesignSession#checkSaveTarget). The script and Revert read those objects, which would open the connection again
         saveAction.setEnabled(dirty && !session.isReadOnly());
-        scriptAction.setEnabled(dirty);
-        revertAction.setEnabled(dirty && !session.isNewTable());
+        scriptAction.setEnabled(dirty && session.isCurrent());
+        revertAction.setEnabled(dirty && !session.isNewTable() && session.isCurrent());
         stateLabel.setText(session.isReadOnly() ? ToolsMessages.designer_state_read_only
             : session.isNewTable() ? ToolsMessages.designer_state_new
             : dirty ? ToolsMessages.designer_state_dirty : " ");
+        noticeBar.setNotice(getNotice());
         host.designerChanged(this);
+    }
+
+    /**
+     * Why the designer does not act on the table now, or null: the table is gone, its connection is closed, pending changes
+     * were made on the objects of a connection closed since, or on an object the model has replaced (584). A new table is
+     * never found again (it is not in the database): its pending changes are what the notice is about.
+     */
+    @Nullable
+    private String getNotice() {
+        DBSEntity table = session.getTable();
+        DBPDataSourceContainer container = table.getDataSource().getContainer();
+        if (gone && !session.isNewTable()) {
+            return NLS.bind(ObjectExplorerMessages.oe_details_gone, table.getName(), container.getName());
+        }
+        if (session.isDirty() && !session.isCurrent()) {
+            return NLS.bind(ToolsMessages.designer_changes_connection_closed, table.getName(), container.getName());
+        }
+        if (findError != null) {
+            return NLS.bind(ObjectExplorerMessages.oe_details_error, table.getName(), ErrorText.describe(findError));
+        }
+        if (!container.isConnected()) {
+            return NLS.bind(ObjectExplorerMessages.oe_details_not_connected, container.getName());
+        }
+        DBNDatabaseNode tableNode = node;
+        if (session.isDirty() && tableNode != null && !tableNode.isDisposed() && tableNode.getObject() != table) {
+            return NLS.bind(ToolsMessages.designer_error_table_replaced, table.getName());
+        }
+        return null;
+    }
+
+    /**
+     * The connection was closed or opened, or the table was looked for again: a cell being edited is dropped, and what can
+     * be edited and pressed is decided again ({@link TableDesignSession#isCurrent}).
+     */
+    private void connectionStateChanged() {
+        if (disposed) {
+            return;
+        }
+        JTable editing = getEditingTable();
+        if (editing != null && !session.isCurrent()) {
+            editing.getCellEditor().cancelCellEditing();
+        }
+        Snapshot current = snapshot;
+        nameField.setEditable(current != null && current.nameProperty() != null && session.isEditable(session.getTable(), current.nameProperty()));
+        views.values().forEach(SectionView::updateActions);
+        updateState();
+        repaint();
     }
 
     /**
@@ -540,6 +657,8 @@ final class TableDesignerPanel extends JPanel {
             nameField.setText(session.getTable().getName());
         }
         if (isDirty() || session.isDirty() || isEditingCell()) {
+            // The node may hold another object now: the notice says the table must be opened again
+            noticeBar.setNotice(getNotice());
             return;
         }
         boolean replaced = tableNode.getObject() instanceof DBSEntity object && object != session.getTable();
@@ -555,9 +674,17 @@ final class TableDesignerPanel extends JPanel {
      * True while a cell of the designer's grids is being edited (its value is not committed yet).
      */
     private boolean isEditingCell() {
+        return getEditingTable() != null;
+    }
+
+    /**
+     * The designer's grid or sheet whose cell is being edited, or null.
+     */
+    @Nullable
+    private JTable getEditingTable() {
         Component focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
         JTable table = focused instanceof JTable focusedTable ? focusedTable : (JTable) SwingUtilities.getAncestorOfClass(JTable.class, focused);
-        return table != null && table.isEditing() && SwingUtilities.isDescendingFrom(table, this);
+        return table != null && table.isEditing() && SwingUtilities.isDescendingFrom(table, this) ? table : null;
     }
 
     //////////////////////////////////////////////////////////
@@ -572,6 +699,10 @@ final class TableDesignerPanel extends JPanel {
     }
 
     private void applyEdit(@NotNull DBSObject object, @Nullable ObjectPropertyDescriptor property, @Nullable Object value) {
+        if (!session.isCurrent()) {
+            // An edit committed as the connection closed: the objects are no longer the connection's
+            return;
+        }
         if (property == null) {
             if (object instanceof DBSEntityAttribute column) {
                 run(ToolsMessages.designer_progress_set_primary_key, monitor -> session.setPrimaryKeyColumn(monitor, column, Boolean.TRUE.equals(value)));
@@ -842,6 +973,9 @@ final class TableDesignerPanel extends JPanel {
         }
         disposed = true;
         DBWorkbench.getPlatform().getNavigatorModel().removeListener(navigatorListener);
+        if (binding != null) {
+            binding.dispose();
+        }
         if (session.isDirty()) {
             try {
                 ProgressDialog.runTask(ToolsMessages.designer_progress_discard, monitor -> {
@@ -954,8 +1088,20 @@ final class TableDesignerPanel extends JPanel {
             addAction.setEnabled(enabled);
             addAction.putValue(Action.SHORT_DESCRIPTION, enabled ? ToolsMessages.designer_action_add_tip
                 : session.isReadOnly() ? ToolsMessages.designer_action_read_only
+                : !session.isCurrent() ? getNotice()
                 : session.isNewTableOnly(section) ? ToolsMessages.designer_action_new_table_only
                 : ToolsMessages.designer_action_not_supported);
+        }
+
+        /**
+         * Decides again what can be added and deleted, and repaints the grid (whose cells ask the session whether they can be
+         * edited), after the connection was closed or opened.
+         */
+        void updateActions() {
+            updateAddAction();
+            DBSObject object = getSelectedObject();
+            deleteAction.setEnabled(object != null && session.canDelete(object));
+            grid.repaint();
         }
 
         /**
