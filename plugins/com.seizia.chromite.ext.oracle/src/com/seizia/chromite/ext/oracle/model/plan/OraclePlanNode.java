@@ -50,33 +50,14 @@ import java.util.*;
  * - 2026-12-15 저장한 계획을 읽을 때 operation에서 붙은 options를 뗌: 쓰는 쪽은 표시용 {@link #getOperation}(연산과 옵션)을 쓰므로
  *   불러온 계획의 연산 열이 "TABLE ACCESS (FULL) (FULL)"이 되었다. 이미 저장된 파일도 그 형식이라 읽는 쪽에서 고친다
  *   (앱 변경 410, docs/chromite/swing-sql-editor-plus.md "계획 파일 저장과 불러오기")
+ * - 2026-12-21 노드 종류를 OPERATION에 든 낱말을 차례로 찾아 정해 "TABLE ACCESS (FULL)"이 테이블 읽기가 아니었고(규칙 없음)
+ *   HASH JOIN은 HASH, INSERT 문은 DEFAULT("inset" 오타)였다. OPERATION과 OPTIONS 값 전체로 정함(결함 636,
+ *   docs/chromite/model-fixes.md "Oracle·PostgreSQL 계획 노드의 종류")
  */
 public class OraclePlanNode extends AbstractExecutionPlanNode implements DBCPlanCostNode {
 
     public final static String CAT_DETAILS = "Details";
     
-    private final static List<String> allowedKind = new ArrayList<>( 
-              Arrays.asList("result",
-                            "project",
-                            "filter",
-                            "collector",
-                            "index",
-                            "hash",
-                            "foregin",
-                            "aggregate",
-                            "modify",
-                            "inset",
-                            "update",
-                            "delete",
-                            "loop",
-                            "join",
-                            "merge",
-                            "sort",
-                            "merge",
-                            "group",
-                            "materialize",
-                            "function"));
-
     private final OracleDataSource dataSource;
     private String statementId;
     private long plan_id;
@@ -118,83 +99,56 @@ public class OraclePlanNode extends AbstractExecutionPlanNode implements DBCPlan
     private OraclePlanNode parent;
     protected final List<OraclePlanNode> nested = new ArrayList<>();
     
-     @NotNull
-     @Override
+    /**
+     * The kind of the row source, by the whole OPERATION and OPTIONS values Oracle writes in the plan table. The names
+     * share words ("HASH" in HASH JOIN and HASH GROUP BY, "MERGE" in MERGE JOIN and the MERGE statement), so a word
+     * found in a name gives another operation's kind. The options decide the kind where one operation does different
+     * work: TABLE ACCESS FULL reads every block of the table, TABLE ACCESS BY INDEX ROWID only the rows an index found.
+     * Options not listed keep the operation's own kind.
+     */
+    @NotNull
+    @Override
     public DBCPlanNodeKind getNodeKind() {
-
-        String op = operation.toLowerCase();
-
-        for (String kind : allowedKind) {
-            if (op.contains(kind)) {
-
-                switch (kind) {
-
-                case "result":
-                    return DBCPlanNodeKind.RESULT;
-
-                case "project":
-                    return DBCPlanNodeKind.SET;
-
-                case "filter":
-                    return DBCPlanNodeKind.FILTER;
-
-                case "collector":
-                    return DBCPlanNodeKind.AGGREGATE;
-
-                case "index":
-                    return DBCPlanNodeKind.INDEX_SCAN;
-
-                case "hash":
-                    return DBCPlanNodeKind.HASH;
-
-                case "foregin":
-                    return DBCPlanNodeKind.TABLE_SCAN;
-
-                case "aggregate":
-                    return DBCPlanNodeKind.AGGREGATE;
-
-                case "modify":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "insert":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "update":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "delete":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "loop":
-                    return DBCPlanNodeKind.JOIN;
-
-                case "join":
-                    return DBCPlanNodeKind.JOIN;
-
-                case "merge":
-                    return DBCPlanNodeKind.MERGE;
-
-                case "sort":
-                    return DBCPlanNodeKind.SORT;
-
-                case "group":
-                    return DBCPlanNodeKind.GROUP;
-
-                case "materialize":
-                    return DBCPlanNodeKind.MATERIALIZE;
-
-                case "function":
-                    return DBCPlanNodeKind.FUNCTION;
-
-                default:
-                    return DBCPlanNodeKind.DEFAULT;
-
-                }
-
-            }
-        }
-
-        return DBCPlanNodeKind.DEFAULT;
+        String opt = CommonUtils.notEmpty(options);
+        return switch (CommonUtils.notEmpty(operation)) {
+            case "TABLE ACCESS", "MAT_VIEW ACCESS", "MAT_VIEW REWRITE ACCESS" -> switch (opt) {
+                // All blocks (INMEMORY and STORAGE say where they are read) or a sample of them; the others read by
+                // rowid, a rowid range or a cluster key
+                case "FULL", "SAMPLE", "INMEMORY FULL", "STORAGE FULL" -> DBCPlanNodeKind.TABLE_SCAN;
+                default -> DBCPlanNodeKind.DEFAULT;
+            };
+            case "INDEX", "BITMAP INDEX", "DOMAIN INDEX" -> DBCPlanNodeKind.INDEX_SCAN;
+            case "NESTED LOOPS", "HASH JOIN", "MERGE JOIN", "CUBE JOIN" -> DBCPlanNodeKind.JOIN;
+            case "HASH" -> switch (opt) {
+                case "GROUP BY", "GROUP BY PIVOT", "GROUP BY ROLLUP" -> DBCPlanNodeKind.AGGREGATE;
+                case "UNIQUE" -> DBCPlanNodeKind.SET;
+                default -> DBCPlanNodeKind.HASH;
+            };
+            case "SORT" -> switch (opt) {
+                // SORT AGGREGATE applies a group function to all rows and sorts nothing
+                case "AGGREGATE", "GROUP BY", "GROUP BY NOSORT", "GROUP BY PIVOT", "GROUP BY ROLLUP" -> DBCPlanNodeKind.AGGREGATE;
+                case "UNIQUE", "UNIQUE NOSORT" -> DBCPlanNodeKind.SET;
+                default -> DBCPlanNodeKind.SORT;
+            };
+            case "WINDOW" -> switch (opt) {
+                case "SORT", "SORT PUSHED RANK" -> DBCPlanNodeKind.SORT;
+                default -> DBCPlanNodeKind.DEFAULT;
+            };
+            // BUFFER SORT keeps its child's rows to read them again, it does not sort them
+            case "BUFFER", "RESULT CACHE" -> DBCPlanNodeKind.MATERIALIZE;
+            case "FILTER", "JOIN FILTER", "PART JOIN FILTER" -> DBCPlanNodeKind.FILTER;
+            case "UNION-ALL", "UNION ALL PUSHED PREDICATE", "UNION ALL (RECURSIVE WITH)", "CONCATENATION", "UNION" -> DBCPlanNodeKind.UNION;
+            case "MINUS", "INTERSECTION" -> DBCPlanNodeKind.SET;
+            case "SELECT STATEMENT", "VIEW", "VIEW PUSHED PREDICATE" -> DBCPlanNodeKind.SELECT;
+            // Table functions: TABLE(collection), polymorphic table functions, XMLTABLE and JSON_TABLE
+            case "COLLECTION ITERATOR", "POLYMORPHIC TABLE FUNCTION", "XMLTABLE EVALUATION", "JSONTABLE EVALUATION" -> DBCPlanNodeKind.FUNCTION;
+            // A WITH query materialized into a temporary table is also a LOAD AS SELECT
+            case "LOAD AS SELECT" -> "(CURSOR DURATION MEMORY)".equals(opt) ? DBCPlanNodeKind.MATERIALIZE : DBCPlanNodeKind.MODIFY;
+            // INTO is a table of a MULTI-TABLE INSERT
+            case "INSERT STATEMENT", "UPDATE STATEMENT", "DELETE STATEMENT", "MERGE STATEMENT", "LOAD TABLE CONVENTIONAL",
+                "MULTI-TABLE INSERT", "INTO", "UPDATE", "DELETE", "MERGE" -> DBCPlanNodeKind.MODIFY;
+            default -> DBCPlanNodeKind.DEFAULT;
+        };
     }
 
     /**

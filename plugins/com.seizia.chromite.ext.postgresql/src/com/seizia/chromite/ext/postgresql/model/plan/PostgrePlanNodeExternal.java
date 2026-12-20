@@ -31,6 +31,11 @@ import java.util.Map.Entry;
 
 /**
  * Plan node loaded from external JSON file
+ *
+ * 변경 이력:
+ * - 2026-12-21 병렬 노드의 형식에서 저장할 때 붙은 "Parallel "을 뗌: 파일에는 표시용 형식("Parallel Seq Scan")과 Parallel-Aware가 함께
+ *   있어 불러온 계획이 "Parallel Parallel Seq Scan"이 되었고 노드 종류를 정하지 못했다(결함 636, docs/chromite/model-fixes.md
+ *   "Oracle·PostgreSQL 계획 노드의 종류")
  */
 public class PostgrePlanNodeExternal extends PostgrePlanNodeBase<PostgrePlanNodeExternal> {
 
@@ -44,7 +49,7 @@ public class PostgrePlanNodeExternal extends PostgrePlanNodeBase<PostgrePlanNode
         Map<String, String> attributes = new HashMap<String, String>(); 
         JsonArray attrs =  data.getAsJsonArray(AbstractExecutionPlanSerializer.PROP_ATTRIBUTES);
 
-        attributes.put(PostgrePlanNodeBase.ATTR_NODE_TYPE, data.get(AbstractExecutionPlanSerializer.PROP_TYPE).getAsString());
+        String type = data.get(AbstractExecutionPlanSerializer.PROP_TYPE).getAsString();
 
         for(JsonElement attr : attrs) {
             Object[] props =   attr.getAsJsonObject().entrySet().toArray();
@@ -54,6 +59,12 @@ public class PostgrePlanNodeExternal extends PostgrePlanNodeBase<PostgrePlanNode
             }
 
         }
+
+        // The file has the displayed type of a parallel-aware node; setAttributes puts "Parallel " before the server's type
+        if ("true".equals(attributes.get(PostgrePlanNodeBase.ATTR_PARALLEL_AWARE)) && type.startsWith(PostgrePlanNodeBase.PARALLEL_PREFIX)) {
+            type = type.substring(PostgrePlanNodeBase.PARALLEL_PREFIX.length());
+        }
+        attributes.put(PostgrePlanNodeBase.ATTR_NODE_TYPE, type);
 
         setAttributes(attributes);
     }

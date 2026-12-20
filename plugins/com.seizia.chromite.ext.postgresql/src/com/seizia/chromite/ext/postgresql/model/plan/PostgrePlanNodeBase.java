@@ -35,6 +35,14 @@ import java.util.*;
 
 /**
  * Postgre execution plan node
+ *
+ * 설계: 노드 종류는 서버가 쓴 노드 형식 이름 전체("Node Type", 병렬 노드에 표시용으로 붙이는 "Parallel " 앞의 이름)와 외부 테이블
+ * 읽기의 "Operation"으로 정한다. 형식 이름은 낱말을 함께 쓰므로 이름에 든 낱말로는 다른 노드의 종류가 나온다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 노드 종류를 형식 이름에 든 낱말을 차례로 찾아 정해 Seq Scan과 Foreign Scan이 테이블 읽기가 아니었고("foregin" 오타),
+ *   Hash Join은 HASH, Gather Merge는 MERGE였다. 형식 이름 전체로 정함(결함 636, docs/chromite/model-fixes.md
+ *   "Oracle·PostgreSQL 계획 노드의 종류")
  */
 public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> extends AbstractExecutionPlanNode implements DBCPlanCostNode, DBPPropertySource {
 
@@ -53,35 +61,20 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
     static final String ATTR_ACTUAL_ROWS = "Actual-Rows";
     static final String ATTR_PLAN_ROWS = "Plan-Rows";
     private static final String ATTR_FILTER = "Filter";
-    private static final String ATTR_PARALLEL_AWARE = "Parallel-Aware";
+    static final String ATTR_PARALLEL_AWARE = "Parallel-Aware";
+    private static final String ATTR_OPERATION = "Operation";
+    // Put before the node type of a parallel-aware node, as PostgreSQL does in the TEXT format
+    static final String PARALLEL_PREFIX = "Parallel ";
     
     static final String ATTR_OBJECT_NAME = "Object name";
-
-    private final static List<String> allowedKind = new ArrayList<>( 
-            Arrays.asList("result",
-                          "project",
-                          "index",
-                          "hash",
-                          "foregin",
-                          "aggregate",
-                          "modify",
-                          "inset",
-                          "update",
-                          "delete",
-                          "loop",
-                          "join",
-                          "merge",
-                          "sort",
-                          "merge",
-                          "group",
-                          "materialize",
-                          "function"));
 
     private final DBPDataSource dataSource;
     protected NODE parent;
     protected final List<NODE> nested = new ArrayList<>();
 
     protected String nodeType;
+    // The node type as the server wrote it, without the "Parallel " of the displayed type
+    private String serverNodeType;
     private String entity;
     private String cost;
     protected Map<String, String> attributes = Collections.emptyMap();
@@ -95,6 +88,7 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
     protected void setAttributes(Map<String, String> attributes) {
         this.attributes = attributes;
         nodeType = attributes.remove(ATTR_NODE_TYPE);
+        serverNodeType = nodeType;
         entity = attributes.get(ATTR_RELATION_NAME);
         if (entity == null) {
             entity = attributes.get(ATTR_FUNCTION_NAME);
@@ -116,7 +110,7 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
         String parallelAware = attributes.get(ATTR_PARALLEL_AWARE);
         if ("true".equals(parallelAware)) {
             // PG adds the "Parallel" word to the scan type in the TEXT format but not in XML format. In XML format, there is a special Parallel-Aware tag.
-            nodeType = "Parallel " + nodeType;
+            nodeType = PARALLEL_PREFIX + nodeType;
         }
     }
 
@@ -245,84 +239,38 @@ public abstract class PostgrePlanNodeBase<NODE extends PostgrePlanNodeBase<?>> e
         return title.toString();
     }
     
+    /**
+     * The kind of the node, by its whole node type as PostgreSQL writes it ("Node Type" of an XML plan, {@code ExplainNode}
+     * of explain.c) and, for a foreign scan, its "Operation". The type names share words ("Hash" in Hash Join, "Merge"
+     * in Merge Join and Gather Merge, "Index" in Bitmap Index Scan), so a word found in a name gives another node's kind.
+     */
     @NotNull
     @Override
     public DBCPlanNodeKind getNodeKind() {
-       
-        String op = nodeType.toLowerCase();
-
-        for (String kind : allowedKind) {
-            if (op.contains(kind)) {
-
-                switch (kind) {
-
-                case "result":
-                    return DBCPlanNodeKind.RESULT;
-
-                case "project":
-                    return DBCPlanNodeKind.SET;
-
-                case "filter":
-                    return DBCPlanNodeKind.FILTER;
-
-                case "collector":
-                    return DBCPlanNodeKind.AGGREGATE;
-
-                case "index":
-                    return DBCPlanNodeKind.INDEX_SCAN;
-
-                case "hash":
-                    return DBCPlanNodeKind.HASH;
-
-                case "foregin":
-                    return DBCPlanNodeKind.TABLE_SCAN;
-
-                case "aggregate":
-                    return DBCPlanNodeKind.AGGREGATE;
-
-                case "modify":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "insert":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "update":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "delete":
-                    return DBCPlanNodeKind.MODIFY;
-
-                case "loop":
-                    return DBCPlanNodeKind.JOIN;
-
-                case "join":
-                    return DBCPlanNodeKind.JOIN;
-
-                case "merge":
-                    return DBCPlanNodeKind.MERGE;
-
-                case "sort":
-                    return DBCPlanNodeKind.SORT;
-
-                case "group":
-                    return DBCPlanNodeKind.GROUP;
-
-                case "materialize":
-                    return DBCPlanNodeKind.MATERIALIZE;
-
-                case "function":
-                    return DBCPlanNodeKind.FUNCTION;
-
-                default:
-                    return DBCPlanNodeKind.DEFAULT;
-
-                }
-
+        return switch (CommonUtils.notEmpty(serverNodeType)) {
+            case "Seq Scan", "Sample Scan" -> DBCPlanNodeKind.TABLE_SCAN;
+            // A read of the foreign table (Operation "Select"), or an INSERT, UPDATE or DELETE done by the foreign server
+            case "Foreign Scan" -> {
+                String operation = attributes.get(ATTR_OPERATION);
+                yield CommonUtils.isEmpty(operation) || "Select".equals(operation) ? DBCPlanNodeKind.TABLE_SCAN : DBCPlanNodeKind.MODIFY;
             }
-        }
-
-        
-        return DBCPlanNodeKind.DEFAULT;
+            // Bitmap Heap Scan reads the table pages its Bitmap Index Scan found, as Index Scan does
+            case "Index Scan", "Index Only Scan", "Bitmap Index Scan" -> DBCPlanNodeKind.INDEX_SCAN;
+            case "Nested Loop", "Hash Join", "Merge Join" -> DBCPlanNodeKind.JOIN;
+            case "Hash" -> DBCPlanNodeKind.HASH;
+            case "Sort", "Incremental Sort" -> DBCPlanNodeKind.SORT;
+            case "Aggregate" -> DBCPlanNodeKind.AGGREGATE;
+            case "Group" -> DBCPlanNodeKind.GROUP;
+            case "Append", "Merge Append", "Recursive Union" -> DBCPlanNodeKind.UNION;
+            // INTERSECT and EXCEPT, and duplicate removal
+            case "SetOp", "Unique" -> DBCPlanNodeKind.SET;
+            case "Materialize", "Memoize" -> DBCPlanNodeKind.MATERIALIZE;
+            case "Result" -> DBCPlanNodeKind.RESULT;
+            // Set-returning functions in the select list, in FROM, and XMLTABLE or JSON_TABLE
+            case "ProjectSet", "Function Scan", "Table Function Scan" -> DBCPlanNodeKind.FUNCTION;
+            case "ModifyTable" -> DBCPlanNodeKind.MODIFY;
+            default -> DBCPlanNodeKind.DEFAULT;
+        };
     }
 
     //////////////////////////////////////////////////////////
