@@ -79,6 +79,8 @@ import java.util.stream.Collectors;
  * - 2026-12-20 스키마 DDL에 형식 본문, 패키지, 동의어, 구체화된 뷰를 넣고 빈 스키마에서 실행되는 순서로 씀. 구체화된 뷰의 테이블과
  *   IDENTITY 열의 시스템 시퀀스는 쓰지 않음. 읽지 못한 개체와 읽지 못한 의존·테이블 순서는 주석 한 줄 (결함 553,
  *   docs/chromite/oracle-schema-ddl.md)
+ * - 2026-12-20 스키마 DDL의 동의어 글을 그 동의어의 DDL({@link OracleSynonym#getObjectDefinitionText}, DDL 탭의 글)로 씀. 글은 같다
+ *   (결함 572, docs/chromite/oracle-schema-ddl.md)
  */
 public class OracleSchema extends OracleGlobalObject implements
     DBSSchema,
@@ -724,7 +726,7 @@ public class OracleSchema extends OracleGlobalObject implements
             if (synonyms != null) {
                 monitor.beginTask("Load synonyms", synonyms.size());
                 for (OracleSynonym synonym : synonyms) {
-                    OracleUtils.addDDLLine(sql, synonym.getCreateStatement(), dialect);
+                    OracleUtils.addDDLLine(sql, synonym.getObjectDefinitionText(monitor, options), dialect);
                     monitor.worked(1);
                     if (monitor.isCanceled()) {
                         break;
