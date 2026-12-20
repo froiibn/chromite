@@ -1658,6 +1658,45 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   `data_type`의 실제 값(예: CUBRID의 `STRING`)이 드라이버의 형식 목록에 있는지도 확인하지 못했다. 없으면 그 매개변수의 JDBC 형식은
   `Types.OTHER`(데이터 종류 OBJECT)다.
 
+## Altibase 패키지의 같은 이름 서브프로그램과 닫지 않은 문장 (2026-12-21, 결함 626)
+
+결함 625에서 코드로 찾은 것(`chromite/defect-626-altibase-packaged-params`). Altibase 계열 서버가 없어 시험 코드로 확인했다: 빌드한 번들의 진짜
+메타 모델(`AltibaseMetaModel`)과 패키지 루틴 클래스(`AltibaseProcedurePackaged`)를 가짜 JDBC 세션 위에서 부른다. 가짜는 메모리에 둔
+`SYS_PACKAGE_PARAS_` 행에서 문장 글이 가진 조건(사용자, 패키지, 이름, 글에 있으면 `SUB_ID`)으로 행을 골라 `PARA_ORDER` 순으로 돌려주고, 행에 없는
+열은 드라이버처럼 거절하며, 내준 문장을 열고 닫은 수를 센다. 패키지 하나에 서브프로그램 일곱: `P_OVL(a, b)`, `P_OVL(x)`, 함수 `F_OVL(n)`,
+`F_OVL(s, t)`, 매개변수 없는 `P_NOARG`, `P_NOARG(z)`, `SINGLE(q)`(적힌 차례).
+
+- 카탈로그: `SYS_PACKAGE_PARAS_.SUB_ID`는 패키지 안 서브프로그램의 번호로, 1부터 적힌 차례대로 매긴다(Altibase 7.1·7.3 General Reference,
+  Data Dictionary). 같은 이름의 서브프로그램(겹쳐 쓴 것)은 패키지·이름이 같고 이 번호만 다르다.
+- 고치기 전에 본 것:
+  - 서브프로그램 목록은 일곱이지만 유일한 이름(트리가 노드를 알아보는 이름, `DBNDatabaseNode.getNodeId`)이 넷뿐이었다. 같은 이름 둘은 한
+    노드로 알려져, 노드 경로로 다시 찾는 곳(다시 연결한 뒤 열린 문서를 노드에 다시 묶기)에서 둘째가 첫째로 바뀔 수 있다.
+  - 매개변수: 일곱 가운데 둘(`P_NOARG`, `SINGLE`)만 맞았다. `P_OVL` 둘 다 `[a, x, b]`, `F_OVL` 둘 다 `[n, s, t]`(질의가 `PARA_ORDER`로만
+    정렬해 겹쳐 쓴 것들의 행이 섞인다). `P_NOARG(z)`는 빈 목록: 같은 이름의 매개변수 없는 서브프로그램의 `PARA_ORDER` 0 행이 먼저 오면 읽기가
+    거기서 끝난다.
+  - 매개변수를 읽은 문장 일곱이 하나도 닫히지 않았다(결과 집합만 닫음). 읽기가 중간에 실패해도 닫히지 않았다.
+- 원인: 서브프로그램 목록이 `SUB_ID`를 읽지 않아 같은 이름의 서브프로그램을 가를 값이 없었고, 매개변수 질의
+  (`AltibaseMetaModel.prepareProcedurePackagedColumnLoadStatement`)가 패키지와 이름으로만 골랐다. `AltibaseProcedurePackaged.loadProcedureColumns`는
+  문장을 받아 쓰고 닫지 않았다.
+- 고친 것(ext.altibase):
+  - 목록 질의가 `PP.SUB_ID`를 함께 읽어 서브프로그램이 그 번호를 가진다. 이름이 같은 서브프로그램이 둘 이상이면 `SUB_ID` 차례로 1, 2, …를
+    매기고, 유일한 이름은 Oracle 패키지 루틴처럼 둘째부터 `이름#번호`다(`getUniqueName`). 첫째와 겹쳐 쓰지 않은 서브프로그램의 이름은 전과 같다.
+    트리에 보이는 이름은 전처럼 이름이다(Oracle과 같음). 목록 순서는 바꾸지 않았다.
+  - 매개변수 질의가 `PP.SUB_ID = ?`로 그 서브프로그램의 행만 고른다. 서브프로그램마다 따로 읽으므로 일반 모델(결함 619)처럼 한 읽기가 같은 이름
+    모두에 행을 나누어 주지 않는다. 읽기는 결함 625의 `getParameters`(컨테이너 잠금, 읽음 표시) 안에서 그대로 한 번이다.
+  - 매개변수 질의의 문장을 try-with-resources로 열어 모든 길에서 닫는다.
+  - 같은 번들의 다른 문장(모든 `prepareStatement`·`prepareCall`)을 살펴 같은 모양 둘을 고쳤다. 카탈로그 원본 읽기(`geDDLFromCatalog`, 뷰·루틴·
+    타입세트·패키지·트리거의 DDL 대체 글)는 `finally`에서 닫았는데 준비나 실행이 실패하면 null 결과 집합에서 NPE를 내고 문장을 두었다(이 NPE는
+    메서드의 `catch` 밖이라 DDL을 묻는 곳으로 나간다). `setTransformParam`(테이블 DDL의 주석을 읽을 때 앞뒤로 두 번)은 실패할 때만 닫고 성공하면 닫지 않았다.
+    둘 다 try-with-resources로 바꿨다. 나머지는 캐시가 닫는 목록 문장, try-with-resources, `finally`에서 닫는 문장이었다.
+- 확인(고친 빌드, 같은 시험 코드): 유일한 이름 일곱이 모두 다르다(`P_OVL`, `P_OVL#2`, `F_OVL`, `F_OVL#2`, `P_NOARG`, `P_NOARG#2`, `SINGLE`).
+  가짜가 목록을 적힌 차례의 거꾸로 돌려줘도 번호는 적힌 차례다. 일곱 모두 자기 매개변수(`P_NOARG`는 빈 목록, `P_NOARG#2`는 `[z]`), 여덟
+  스레드가 한순간에 일곱을 물어도 같다. 열린 문장 수와 닫힌 수가 같다(목록 3, 매개변수 7, 여러 스레드 10, 중간에 실패한 읽기 1과 그 뒤 다시
+  읽기 1). 카탈로그 원본 읽기는 질의가 실패하면 빈 글과 경고 기록을 남기고 문장을 닫는다(전: NPE, 문장 열림). `setTransformParam` 두 번 성공에
+  둘 다 닫힘(전: 둘 다 열림).
+- 서버에서 실행하지 못한 것: Altibase 계열 서버에서 탐색기·Object Details로 본 확인은 하지 않았다(서버 없음). `SUB_ID` 열과 질의 문장은 문서와
+  코드로만 맞춰 봤다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1717,9 +1756,6 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 - CUBRID 루틴의 매개변수 질의(`CubridProcedure`, `db_stored_procedure_args`)는 루틴 이름으로만 고르고 소유자를 보지 않으며 순서
   (`ORDER BY`)를 주지 않는다. 루틴 목록은 소유자로 고른다(`CubridMetaModel.loadProcedures`). 소유자가 다른 같은 이름의 루틴이 있을 수 있는
   버전이면 매개변수가 섞이고, 뷰가 정한 순서가 없으면 행 차례가 인수 차례와 다를 수 있다. 코드로 봄, 서버 없음(결함 627).
-- Altibase 패키지 안의 같은 이름 서브프로그램(겹쳐 쓴 것)은 매개변수 질의가 패키지와 이름으로만 골라(`prepareProcedurePackagedColumnLoadStatement`),
-  서브프로그램마다 같은 이름 모두의 매개변수가 붙는다. 그 질의의 문장은 닫지 않는다(`AltibaseProcedurePackaged.loadProcedureColumns`, 결과 집합만
-  닫음). 코드로 봄, 서버 없음(결함 625).
 - 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
   모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
   늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
@@ -1897,3 +1933,9 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
   ▸ CALL, 완성에 매개변수가 없었고, 트리의 행에 형식을 물으면 `ClassCastException`이었다(시험 코드, 서버 없음). "남긴 것"의 그 항목을 매개변수
   질의의 소유자·순서 항목으로 바꿈. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 연결의 루틴 매개변수(탐색기의 매개변수 노드와
   그 옆 형식, 개체 정보, Execute Procedure, SQL 생성 ▸ CALL, SQL 완성, 호출 문장의 OUT 매개변수, Schema Compare)
+- 2026-12-21 "Altibase 패키지의 같은 이름 서브프로그램과 닫지 않은 문장"(결함 626, `chromite/defect-626-altibase-packaged-params`): Altibase 계열
+  패키지의 서브프로그램이 `SUB_ID`를 가져 겹쳐 쓴 것마다 자기 매개변수만 읽고, 둘째부터 유일한 이름에 번호가 붙음. 매개변수 질의, 카탈로그 원본
+  읽기, `SET_TRANSFORM_PARAM` 호출의 문장을 모든 길에서 닫음. "남긴 것"의 그 항목을 지움. 시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지
+  않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 패키지 서브프로그램 목록과 매개변수(탐색기의 매개변수 노드, 매개변수 탭, Execute Procedure,
+  SQL 생성 ▸ CALL, 루틴 서명, SQL 완성의 루틴 인수), 서브프로그램 노드를 경로로 다시 찾는 곳(다시 연결한 뒤의 문서), 뷰·루틴·타입세트·패키지·
+  트리거의 DDL 보기(카탈로그 대체 글), 테이블 DDL의 주석

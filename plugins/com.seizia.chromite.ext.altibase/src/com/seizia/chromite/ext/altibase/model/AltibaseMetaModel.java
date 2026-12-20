@@ -57,6 +57,7 @@ import org.jkiss.utils.CommonUtils;
 
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -100,6 +101,11 @@ import java.util.regex.Pattern;
  *   들어가지 않게 (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
  * - 2026-12-20 {@link #withoutGeneratedHeader}의 설명: 스크립트가 이 방언의 뷰 앞에 객체 이름 줄을 더 쓰지 않으므로, 그 항목은 전 빌드가 남긴
  *   줄을 위한 것(작업 586, docs/chromite/altibase.md "뷰 DDL의 경고 줄")
+ * - 2026-12-21 패키지 서브프로그램: 목록이 SUB_ID를 읽어 같은 이름의 서브프로그램(겹쳐 쓴 것)에 적힌 차례대로 번호를 매기고
+ *   ({@link AltibaseProcedurePackaged#getUniqueName}), 매개변수 질의가 SUB_ID로 그 서브프로그램만 고름. 전에는 패키지와 이름으로만 골라
+ *   서브프로그램마다 같은 이름 모두의 매개변수가 붙었다. 카탈로그 원본 읽기({@link #geDDLFromCatalog})와 {@link #setTransformParam}이
+ *   문장을 모든 길에서 닫음: 앞의 것은 준비·실행이 실패하면 문장을 두고 null 결과 집합에서 NPE를 냈고, 뒤의 것은 성공하면 닫지 않았다
+ *   (결함 626, docs/chromite/model-fixes.md "Altibase 패키지의 같은 이름 서브프로그램과 닫지 않은 문장")
  */
 public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlanSupport, DBCQueryTransformProvider {
 
@@ -959,6 +965,8 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
             JDBCSession session, Map<String, AltibasePackage> packageMap) throws SQLException, DBException {
 
         String pkgSchema = container.getName();
+        // The subprograms of each name in a package: more than one are overloads, told apart by their SUB_ID
+        Map<String, List<AltibaseProcedurePackaged>> subprogramsByName = new HashMap<>();
 
         // Load packages
         try (JDBCStatement dbStat = prepareProcedurePackagedLoadStatement(session, container)) {
@@ -975,6 +983,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                         String pkgName = JDBCUtils.safeGetString(dbResult, "PACKAGE_NAME");
                         String procName = JDBCUtils.safeGetString(dbResult, "SUB_PROC_NAME");
                         int subType = JDBCUtils.safeGetInt(dbResult, "SUB_TYPE");
+                        int subId = JDBCUtils.safeGetInt(dbResult, "SUB_ID");
 
                         if (CommonUtils.isEmpty(procName)) {
                             continue;
@@ -989,18 +998,29 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                                     pkgSchema,
                                     pkgName,
                                     procName,
+                                    subId,
                                     true, // No way to determine package-dependant procedure status from Altibase metadata
                                     (subType == 0) ? DBSProcedureType.PROCEDURE : DBSProcedureType.FUNCTION, 
                                     null);
                             
                             if (procedure != null) {
                                 pkg.addProcedure(procedure);
+                                subprogramsByName.computeIfAbsent(key + "." + procName, k -> new ArrayList<>()).add(procedure);
                             }
                         }
 
                     }
                 } finally {
                     dbResult.close();
+                }
+            }
+        }
+        // Overloads are numbered in the order they are written in the package (SUB_ID), as Oracle numbers its overloads
+        for (List<AltibaseProcedurePackaged> subprograms : subprogramsByName.values()) {
+            if (subprograms.size() > 1) {
+                subprograms.sort(Comparator.comparingInt(AltibaseProcedurePackaged::getSubId));
+                for (int i = 0; i < subprograms.size(); i++) {
+                    subprograms.get(i).setOverload(i + 1);
                 }
             }
         }
@@ -1158,6 +1178,7 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                         + " PP.PACKAGE_NAME"
                         + ", PP.OBJECT_NAME AS SUB_PROC_NAME"
                         + ", PP.SUB_TYPE" /* SUB_TYPE 0: procedure, 1: function */
+                        + ", PP.SUB_ID" /* the subprogram in its package: overloads share the name */
                         + " FROM SYSTEM_.SYS_PACKAGES_ P, SYSTEM_.SYS_USERS_ U, SYSTEM_.SYS_PACKAGE_PARAS_ PP"
                         + " WHERE"
                         + " U.USER_NAME = ?"
@@ -1169,10 +1190,11 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
     }
 
     /**
-     * Statement to load package dependent procedure/function columns
+     * Statement to load the columns of one package dependent procedure/function. The subprogram id picks the subprogram: the
+     * overloads of a name in a package have the same name and differ only in it.
      */
     public JDBCPreparedStatement prepareProcedurePackagedColumnLoadStatement(JDBCSession session, 
-            String pkgSchema, String pkgName, String procName) throws SQLException {
+            String pkgSchema, String pkgName, String procName, int subId) throws SQLException {
         final JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT"
                         + " PP.*, D.TYPE_NAME"
@@ -1181,12 +1203,14 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
                         + " U.USER_NAME = ?"
                         + " AND PP.PACKAGE_NAME = ?"
                         + " AND PP.OBJECT_NAME = ?"
+                        + " AND PP.SUB_ID = ?"
                         + " AND U.USER_ID = PP.USER_ID"
                         + " AND PP.DATA_TYPE = D.DATA_TYPE"
                         + " ORDER BY PARA_ORDER ASC");
         dbStat.setString(1, pkgSchema);
         dbStat.setString(2, pkgName);
         dbStat.setString(3, procName);
+        dbStat.setInt(4, subId);
         return dbStat;
     }
 
@@ -1220,31 +1244,27 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
             String colname) {
         StringBuilder source = new StringBuilder();
         String content = null;
-        JDBCPreparedStatement jpstmt = null;
-        JDBCResultSet jrs = null;
         GenericMetaObject metaObject = getMetaObject(GenericConstants.OBJECT_TABLE);
 
-        try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Get DDL from DB")) {
-            jpstmt = session.prepareStatement(sql);
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Get DDL from DB");
+             JDBCPreparedStatement jpstmt = session.prepareStatement(sql)) {
             jpstmt.setString(1, schemaName);
             jpstmt.setString(2, sourceObject.getName());
 
-            jrs = jpstmt.executeQuery();
-            while (jrs.next()) {
-                if (monitor.isCanceled()) {
-                    break;
-                }
+            try (JDBCResultSet jrs = jpstmt.executeQuery()) {
+                while (jrs.next()) {
+                    if (monitor.isCanceled()) {
+                        break;
+                    }
 
-                content = GenericUtils.safeGetString(metaObject, jrs, colname);
-                if (content != null) {
-                    source.append(content);
+                    content = GenericUtils.safeGetString(metaObject, jrs, colname);
+                    if (content != null) {
+                        source.append(content);
+                    }
                 }
             }
         } catch (Exception e) {
             log.warn("Can't read DDL", e);
-        } finally {
-            jrs.close();
-            jpstmt.close();
         }
 
         return withoutGeneratedHeader(source.toString(), sourceObject);
@@ -1635,19 +1655,13 @@ public class AltibaseMetaModel extends GenericMetaModel implements SQLActualPlan
      */
     private boolean setTransformParam(Connection conn, String key, String value) throws SQLException {
         boolean result = false;
-        CallableStatement cstmt = null;
 
-        try {
-            cstmt = conn.prepareCall("exec dbms_metadata.set_transform_param(?, ?)");
+        try (CallableStatement cstmt = conn.prepareCall("exec dbms_metadata.set_transform_param(?, ?)")) {
             cstmt.setString(1, key);
             cstmt.setString(2, value);
             result = cstmt.execute();
         } catch (SQLException e) {
             log.warn("Failed to execute dbms_metadata.set_transform_param [KEY]" + key + ", [VALUE]" + value, e); 
-            
-            if (cstmt != null) {
-                cstmt.close();
-            }
         }
         
         return result;
