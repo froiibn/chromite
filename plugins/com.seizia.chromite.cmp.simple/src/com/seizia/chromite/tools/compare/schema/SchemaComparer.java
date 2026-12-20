@@ -48,13 +48,16 @@ import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBSTypedObjectEx;
 import com.seizia.chromite.model.struct.DBStructUtils;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
+import com.seizia.chromite.model.struct.rdb.DBSIndexType;
 import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureParameter;
 import com.seizia.chromite.model.struct.rdb.DBSSequence;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
+import com.seizia.chromite.model.struct.rdb.DBSTableConstraint;
 import com.seizia.chromite.model.struct.rdb.DBSTableForeignKey;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndex;
 import com.seizia.chromite.model.struct.rdb.DBSTableIndexColumn;
+import com.seizia.chromite.model.struct.rdb.DBSTableIndexOrdering;
 import com.seizia.chromite.model.struct.rdb.DBSTrigger;
 import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.runtime.DBWorkbench;
@@ -107,7 +110,11 @@ import java.util.regex.Pattern;
  *     바꾸고({@link #getMatchKey}), 남은 것은 따옴표를 빼고 다시 짝짓는다(PostgreSQL은 형식 이름에 따옴표를 붙이기도 안 붙이기도 한다).
  *     외래 키는 이름보다 정의(열 → 참조 테이블(열))로,
  *     인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다. 이름은 DB가 자동으로 붙이는 경우가 많기 때문이다(SQL Server {@code PK__…}).
- *     기본 키는 테이블에 하나라 이름을 보지 않고 열만 비교한다.</li>
+ *     기본 키는 테이블에 하나라 이름을 보지 않고 열을 비교한다.</li>
+ *     <li>키의 열은 모델이 방향을 알 때({@code DBSTableIndexOrdering}: SQL Server 키의 열은 그 인덱스의 열) 내림차순 열에 " DESC"를 붙여 비교하고,
+ *     키가 서버의 인덱스인 DB({@link DBSTableConstraint#getKeyIndex}: SQL Server)는 그 인덱스의 클러스터형 여부를 형식(TYPE)으로 비교한다.
+ *     테이블의 인덱스도 클러스터형 여부를 비교한다(뷰의 인덱스는 인덱스 종류 전체). 테이블 인덱스의 다른 종류(XML, 공간, columnstore)는
+ *     스크립트가 원본에서 쓰는 인덱스 정의에 들어 있다.</li>
  *     <li>열 비교: 형식은 대상 DB의 형식으로 바꾼 원본 형식(데이터 옮기기와 같은 {@link DBStructUtils#mapTargetDataType})과 대상 형식을
  *     비교한다. 그래서 같은 종류 DB에서는 원본 형식 그대로, 다른 종류에서는 "원본 열로 대상에 만들 형식"과 비교된다.
  *     같은 종류 DB에서 스키마에 속한 사용자 정의 형식({@link #getSchemaTypeName})은 스키마까지 비교하고, 원본 형식의 스키마는 정의처럼
@@ -177,6 +184,8 @@ import java.util.regex.Pattern;
  *   스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
  * - 2026-12-20 같은 종류 DB에서 설명(주석)을 비교함({@link #compareDescription}). 전에는 설명만 다른 객체가 같다고 나와 스크립트가
  *   설명을 옮기지 않았다 (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-20 키의 클러스터형 여부와 열 방향, 테이블 인덱스의 클러스터형 여부를 비교함({@link #getKeyColumns}, {@link #compareKeyClustering}).
+ *   전에는 그것만 다른 키·인덱스가 같다고 나왔다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
  */
 public final class SchemaComparer {
 
@@ -1195,6 +1204,47 @@ public final class SchemaComparer {
         return names;
     }
 
+    /**
+     * A key's columns in key order as the compare shows them: a descending one with " DESC" where the model knows the
+     * direction (the column reference says it, {@link DBSTableIndexOrdering}: a SQL Server key's columns are its index's).
+     */
+    @NotNull
+    private List<String> getKeyColumns(@NotNull DBSEntityConstraint key) throws DBException {
+        List<String> columns = new ArrayList<>();
+        if (key instanceof DBSEntityReferrer referrer) {
+            for (DBSEntityAttributeRef reference : CommonUtils.safeCollection(referrer.getAttributeReferences(monitor))) {
+                DBSEntityAttribute attribute = reference.getAttribute();
+                String name = attribute != null ? attribute.getName() : reference instanceof DBSObject object ? object.getName() : "?"; //$NON-NLS-1$
+                columns.add(reference instanceof DBSTableIndexOrdering ordering && !ordering.isAscending() ? name + " DESC" : name); //$NON-NLS-1$
+            }
+        }
+        return columns;
+    }
+
+    /**
+     * The index the database keeps for a key ({@link DBSTableConstraint#getKeyIndex}: SQL Server), or null.
+     */
+    @Nullable
+    static DBSTableIndex getKeyIndex(@Nullable DBSEntityConstraint key) {
+        return key instanceof DBSTableConstraint constraint ? constraint.getKeyIndex() : null;
+    }
+
+    /**
+     * Whether the two keys' indexes differ in clustering, where the model knows both ({@link #getKeyIndex}): a key differs
+     * when one is clustered and the other isn't, as a table index does.
+     */
+    private static void compareKeyClustering(
+        @NotNull SchemaCompareItem child,
+        @NotNull DBSEntityConstraint sourceKey,
+        @NotNull DBSEntityConstraint targetKey
+    ) {
+        DBSTableIndex sourceIndex = getKeyIndex(sourceKey);
+        DBSTableIndex targetIndex = getKeyIndex(targetKey);
+        if (sourceIndex != null && targetIndex != null && isClustered(sourceIndex) != isClustered(targetIndex)) {
+            child.addDifference(SchemaCompareItem.Property.TYPE, getIndexTypeName(sourceIndex), getIndexTypeName(targetIndex));
+        }
+    }
+
     private void comparePrimaryKeys(@NotNull SchemaCompareItem item, @NotNull DBSEntity sourceTable, @NotNull DBSEntity targetTable) throws DBException {
         DBSEntityConstraint sourceKey = getPrimaryKey(monitor, sourceTable);
         DBSEntityConstraint targetKey = getPrimaryKey(monitor, targetTable);
@@ -1208,8 +1258,9 @@ public final class SchemaComparer {
         } else {
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.PRIMARY_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
-            String sourceColumns = String.join(", ", getColumnNames(monitor, sourceKey)); //$NON-NLS-1$
-            String targetColumns = String.join(", ", getColumnNames(monitor, targetKey)); //$NON-NLS-1$
+            compareKeyClustering(child, sourceKey, targetKey);
+            String sourceColumns = String.join(", ", getKeyColumns(sourceKey)); //$NON-NLS-1$
+            String targetColumns = String.join(", ", getKeyColumns(targetKey)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
             }
@@ -1269,9 +1320,10 @@ public final class SchemaComparer {
             }
             SchemaCompareItem child = new SchemaCompareItem(SchemaCompareItem.Kind.UNIQUE_KEY, targetKey.getName(),
                 SchemaCompareItem.Status.DIFFERENT, sourceKey, targetKey);
-            // Matched by the name: the columns differ (keys with the same columns matched first)
-            String sourceColumns = String.join(", ", getColumnNames(monitor, sourceKey)); //$NON-NLS-1$
-            String targetColumns = String.join(", ", getColumnNames(monitor, targetKey)); //$NON-NLS-1$
+            compareKeyClustering(child, sourceKey, targetKey);
+            // Matched by the columns, the directions may differ; matched by the name, the columns differ
+            String sourceColumns = String.join(", ", getKeyColumns(sourceKey)); //$NON-NLS-1$
+            String targetColumns = String.join(", ", getKeyColumns(targetKey)); //$NON-NLS-1$
             if (!sourceColumns.equalsIgnoreCase(targetColumns)) {
                 child.addDifference(SchemaCompareItem.Property.COLUMNS, sourceColumns, targetColumns);
             }
@@ -1440,8 +1492,10 @@ public final class SchemaComparer {
     }
 
     /**
-     * Index children of a table or view: indexes paired by the keys, then their uniqueness, columns and order, and with
-     * {@code compareType} their kind (clustered or not: a view's indexes, where the clustered one carries the others).
+     * Index children of a table or view: indexes paired by the keys, then their uniqueness, clustering, columns and order, and
+     * with {@code compareType} their whole kind (a view's indexes, where the clustered one carries the others). A table's
+     * indexes compare the clustering only: the other kinds a driver reports (SQL Server XML, spatial, columnstore) are in the
+     * index definition, which the script writes from the source.
      */
     private void compareIndexes(
         @NotNull SchemaCompareItem item,
@@ -1469,7 +1523,8 @@ public final class SchemaComparer {
             if (sourceIndex.isUnique() != targetIndex.isUnique()) {
                 child.addDifference(SchemaCompareItem.Property.UNIQUE, String.valueOf(sourceIndex.isUnique()), String.valueOf(targetIndex.isUnique()));
             }
-            if (compareType && !Objects.equals(getIndexTypeId(sourceIndex), getIndexTypeId(targetIndex))) {
+            if (compareType ? !Objects.equals(getIndexTypeId(sourceIndex), getIndexTypeId(targetIndex))
+                : isClustered(sourceIndex) != isClustered(targetIndex)) {
                 child.addDifference(SchemaCompareItem.Property.TYPE, getIndexTypeName(sourceIndex), getIndexTypeName(targetIndex));
             }
             String sourceColumns = String.join(", ", getIndexColumns(monitor, sourceIndex)); //$NON-NLS-1$
@@ -1482,6 +1537,13 @@ public final class SchemaComparer {
                 item.addChild(child);
             }
         }
+    }
+
+    /**
+     * Whether the index is the table's or view's clustered index (SQL Server; others report no clustering).
+     */
+    static boolean isClustered(@NotNull DBSTableIndex index) {
+        return index.getIndexType() != null && DBSIndexType.CLUSTERED.getId().equals(index.getIndexType().getId());
     }
 
     @Nullable

@@ -47,6 +47,8 @@ import java.util.List;
  *   (결함 600, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
  * - 2026-12-20 Chromite: 저장된 키를 바꾸는 새 키(그 키의 인덱스를 듦)에 더한 열이 인덱스에서의 방향을 가짐({@link #addAttributeReference}).
  *   테이블 디자이너가 열을 바꾸며 다시 만든 키의 내림차순 열이 오름차순으로 만들어졌다 (결함 609, docs/chromite/mssql-schema-ddl.md "키의 클러스터형")
+ * - 2026-12-20 Chromite: 키의 인덱스를 모델 훅 {@link #getKeyIndex}로도 알림. 스키마 비교가 키의 클러스터형을 비교하고 키를 이 드라이버의 선언으로
+ *   쓴다 (결함 613, docs/chromite/schema-compare.md "키의 클러스터형")
  */
 public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableBase, DBSTableConstraintColumn> {
     private final SQLServerTableIndex index;
@@ -65,6 +67,15 @@ public class SQLServerTableUniqueKey extends JDBCTableConstraint<SQLServerTableB
 
     @Property(viewable = true, order = 10)
     public SQLServerTableIndex getIndex() {
+        return index;
+    }
+
+    /**
+     * The key's index: its clustering, column directions and data space are what the key's declaration writes.
+     */
+    @Nullable
+    @Override
+    public SQLServerTableIndex getKeyIndex() {
         return index;
     }
 
