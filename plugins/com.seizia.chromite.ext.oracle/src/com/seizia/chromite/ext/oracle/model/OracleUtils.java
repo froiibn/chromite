@@ -92,6 +92,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 {@link #addDDLLine}: 끝의 {@code ;}를 {@link SQLUtils#getStatementEnd}로(방언을 받음). 스키마·사용자 DDL에서 주석으로 끝나는
  *   루틴(서버는 END 뒤의 주석을 원본 글에 둠)은 {@code ;}가 주석 안에 들어가, END 뒤에 {@code ;}가 없는 루틴은 다음 개체와 한 문장이 되었다
  *   (결함 519, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-20 {@link #getDDL}: {@code DBMS_METADATA}가 글을 주지 않으면 {@code -- EMPTY DDL} 대신 "definition not found" 오류. 그 글을 받은
+ *   뷰·구체화된 뷰는 정의로 두어 새로 고치기 전까지 DDL로 남았다. {@link #getSource}: 원본 글이 없는 종류(뷰·구체화된 뷰)는 자리 글 대신 오류
+ *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  */
 public class OracleUtils {
 
@@ -173,7 +176,9 @@ public class OracleUtils {
             }
 
             String ddl = fetchDDL(session, objectType, object.getName(), schema);
-            if (ddl == null) return "-- EMPTY DDL";
+            if (ddl == null) {
+                throw new DBException(objectType + " " + objectFullName + " definition not found");
+            }
 
             if (monitor.isCanceled()) return ddl;
 
@@ -579,8 +584,8 @@ public class OracleUtils {
     public static String getSource(DBRProgressMonitor monitor, OracleSourceObject sourceObject, boolean body, boolean insertCreateReplace) throws DBCException
     {
         if (sourceObject.getSourceType().isCustom()) {
-            log.warn("Can't read source for custom source objects");
-            return "-- ???? CUSTOM SOURCE";
+            // Views and materialized views: their DDL comes from DBMS_METADATA (getDDL), ALL_SOURCE has no lines of them
+            throw new DBCException("Can't read the source of " + sourceObject.getSourceType() + " '" + sourceObject.getName() + "' from the source views");
         }
         final String sourceType = sourceObject.getSourceType().name().replace("_", " ");
         final OracleSchema sourceOwner = sourceObject.getSchema();

@@ -20,7 +20,6 @@ package com.seizia.chromite.ext.oracle.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
@@ -48,11 +47,17 @@ import java.util.Map;
 
 /**
  * Oracle materialized view
+ *
+ * 설계(Chromite): DDL 글({@link #getObjectDefinitionText})은 {@code DBMS_METADATA}로 읽어 {@code query}에 둔다. 읽지 못하면 {@code query}를
+ * 그대로 둔 채 오류를 올리고, 다음 읽기가 서버에서 다시 읽는다. 오류 글을 정의로 두면 새로 고치기 전까지 DDL 탭·Generate SQL이 그 글을
+ * 구체화된 뷰의 정의처럼 썼고, 다른 연결이 다시 만든 뒤에도 남았다.
+ *
+ * 변경 이력:
+ * - 2026-12-20 읽지 못한 DDL 자리에 오류 글을 담은 블록 주석({@code Error generating materialized view DDL: …})을 두지 않고 오류만 올림
+ *   (결함 537, docs/chromite/table-ddl-read-errors.md "Oracle 개체의 정의")
  */
 public class OracleMaterializedView extends OracleTableBase implements OracleSourceObject, DBSObjectLazy<OracleDataSource>
 {
-    private static final Log log = Log.getLog(OracleMaterializedView.class);
-
     public static class AdditionalInfo extends TableAdditionalInfo {
         private volatile boolean loaded = false;
 
@@ -186,20 +191,11 @@ public class OracleMaterializedView extends OracleTableBase implements OracleSou
             newFormat = (OracleDDLFormat) options.get(OracleConstants.PREF_KEY_DDL_FORMAT);
         }
         if (query == null || currentDDLFormat != newFormat && isPersisted()) {
-            try {
-                if (query == null || !isFormatInOptions) {
-                    query = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
-                } else {
-                    query = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
-                    currentDDLFormat = newFormat;
-                }
-            } catch (DBException e) {
-                String message = e.getMessage();
-                if (message != null) {
-                    message = message.replace("*/", "* /");
-                }
-                query = "/*\nError generating materialized view DDL:\n" + message + "\n*/";
-                log.warn("Error getting view definition from system package", e);
+            if (query == null || !isFormatInOptions) {
+                query = OracleUtils.getDDL(monitor, getTableTypeName(), this, currentDDLFormat, options);
+            } else {
+                query = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
+                currentDDLFormat = newFormat;
             }
         }
         return query;
