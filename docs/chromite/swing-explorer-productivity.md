@@ -26,14 +26,14 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
 | `ObjectExplorerPanel` | 트리 밖 노드의 메뉴·키(`createContextMenu`, `runKey`, `runFor`: 개체 세부 정보 목록이 씀), 메뉴 항목·키(F7, Ctrl+F, Enter), 도구 막대(편집기와 연결 토글), 빠른 거르기 입력란, 두 번 클릭(`openDefault`), 자식 나누기·거르기(`setTreeChildren`, `replaceChildrenPreserving`, `ExplorerNode.allChildren`), "더 읽기" 행(`MoreItem`), `activeDocumentChanged`, 기본 데이터베이스·스키마 굵게, 필터가 걸린 폴더의 "필터됨", 선택한 개체로 거르기(`filterBySelection`), 연결 두 번 클릭의 최근 스크립트(`openRecentScript`) |
 | `ObjectFilterDialog`(새 파일) | 필터 대화상자. 모델 `DBSObjectFilter`를 폴더(`DBNDatabaseNode#setNodeFilter`) 또는 연결 전체(`DBPDataSourceContainer#setObjectFilter`의 부모 null)에 저장. 저장한 필터 목록·저장·지우기(`DBPDataSourceRegistry#getSavedFilters`·`updateSavedFilter`·`removeSavedFilter`) |
 | `ExplorerPreferences`(새 파일) | 두 번 클릭·긴 폴더·편집기와 연결 설정(SWT와 같은 키 이름) |
-| `ObjectDetailsPanel`(새 파일) | 개체 세부 정보 문서 탭(`ToolDocument`): 폴더면 목록 하나, 객체면 속성 탭, 자식 폴더·항목 묶음마다 탭, DDL 탭(`DdlView`). 목록의 메뉴·키(`ListView.showMenu`), 내비게이터 사건으로 목록 다시 읽기 |
+| `ObjectDetailsPanel`(새 파일) | 개체 세부 정보 문서 탭(`ToolDocument`): 폴더면 목록 하나, 객체면 속성 탭, 자식 폴더·항목 묶음마다 탭, DDL 탭(`DdlView`). 목록의 메뉴·키(`ListView.showMenu`), 내비게이터 사건으로 목록 다시 읽기, 노드의 갱신 사건마다 머리글·탭 다시 읽기(`showHeader`, `ToolDocument.TAB_PROPERTY`) |
 | `CopySpecialDialog`(새 파일) | 선택하여 복사 |
 | `DefaultObjectCommands`(새 파일) | 기본값으로 설정(연결 주 세션) |
 | `DBNUtils.isDefaultElement`, `DBCExecutionContextDefaults.isDefaultSchemaLoaded`(Oracle·SQL Server·Snowflake 구현) | 기본값 굵게 표시: DB를 읽지 않고 답함("기본값 굵게 표시") |
 | `ObjectChooserDialog`(새 파일) | Ctrl+9 / Ctrl+0의 걸러 고르는 목록 |
 | `ConnectionCommands.duplicate` | 연결 복제 |
 | `ExitTransactionCheck.confirmDefaultChange` | 기본값을 다른 데이터베이스 인스턴스로 옮기기 전 트랜잭션 질문 |
-| `MainFrame` | 개체 세부 정보 탭 열기(같은 노드면 열린 탭, 탐색기를 넘김), 활성 문서를 탐색기에 알림, 쿼리 > 연결 선택(Ctrl+9)·데이터베이스/스키마 선택(Ctrl+0), 기본값 변경 뒤 쿼리 창 DB 콤보 다시 읽기 |
+| `MainFrame` | 개체 세부 정보 탭 열기(같은 노드면 열린 탭, 탐색기를 넘김), 활성 문서를 탐색기에 알림, 쿼리 > 연결 선택(Ctrl+9)·데이터베이스/스키마 선택(Ctrl+0), 기본값 변경 뒤 쿼리 창 DB 콤보 다시 읽기, 도구 문서가 알리면 탭의 제목·도구 설명·아이콘 다시 읽기(`updateToolDocumentTab`) |
 | `OptionsDialog` | 일반 탭의 개체 탐색기 절 |
 | `internal/ObjectExplorerMessages`(+`_ko`, 새 파일) | 화면 문구(`oe_*`). 같은 파일을 고치는 다른 작업과 메시지 파일에서 부딪히지 않게 따로 둠 |
 | `icons/ui/*/*/link.svg`, `tools/branding/gen_ui_icons.py` | 편집기와 연결 아이콘(Tabler "link"를 16px 격자에, 생성기로 만듦) |
@@ -98,6 +98,11 @@ SWT 전수 조사([swt-parity-audit.md](swt-parity-audit.md)) 4순위 B8 묶음�
   인라인 자식(`inline="true"`: 인덱스·키 열, Oracle 종속성 묶음의 개체)은 그 항목 아래 들여 쓴 행으로 넣는다(SWT 목록도 항목 아래에 보였다). 그런 목록은 정렬하지 않는다.
   값은 작업 스레드에서 읽고, 게으른 속성(값마다 DB 조회)은 두 번째로 읽어 행이 먼저 보인다.
   행을 두 번 누르거나 Enter를 누르면 트리에서 그 노드를 고른다(고칠 수 있는 값의 칸을 두 번 누르면 그 값을 고친다, 아래). 연결 노드의 세부 정보는 연결된 연결에서만 켠다(데이터베이스 목록을 읽으면 연결되므로).
+- **머리글과 탭은 노드를 따른다(결함 581).** 머리글(이름·아이콘, 종류·연결)과 문서 탭(제목·도구 설명·아이콘)은 이 노드나 위 노드(스키마, 데이터베이스, 연결)의
+  갱신 사건(`DBNEvent` UPDATE)마다 모델에서 다시 읽는다. 개체 탐색기는 행을 그릴 때마다 같은 값을 읽으므로, 열 때 한 번만 읽으면 이름 바꾸기(F2)·연결 끊기와 연결
+  (아이콘의 상태 점)·연결 이름 바꾸기 뒤에 탐색기와 어긋난다. 문서 자신의 새로 고침 뒤에도 다시 읽는다. 탭은 문서가 `ToolDocument.TAB_PROPERTY`를 알리면 메인 창이
+  다시 읽고, 고정한 탭은 핀을 그대로 둔다. 연결이 닫히면 모델은 그 아래 노드를 버리고 이름도 지우므로, 그런 노드의 문서는 마지막에 보인 머리글과 탭을 둔다.
+  사건 리스너는 문서를 닫을 때 뗀다.
 - **목록 칸 편집과 디자인 단추(2026-12-09, 앱 변경 #310).** 사용자 결정(2026-12-09, "B+A"): 12-04의 "목록 안 편집 없음"을 바꿔 목록 탭의 칸을 그 자리에서 고치고,
   테이블 문서의 도구 막대에 개체 탐색기의 "디자인"을 둔다. 규칙은 "칸은 그 행 객체의 속성 탭에서 같은 속성을 고칠 수 있을 때만 고칠 수 있고, 고치면 속성 탭에서
   고친 것과 똑같다"이다. 자세한 설계는 [swing-object-properties.md](swing-object-properties.md) "목록 탭의 칸 편집", 디자인 단추는
@@ -251,9 +256,21 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
 고유 이름(검토 뒤): 프로시저가 `chr_400_missing`, `dbo.chr_400_t`와 `chr_400_t`, `chr_400.dbo.chr_400_t`, 다른 DB의 `chr_400b.dbo.chr_400_t`를 쓰면
 카탈로그 5행이 Depends On 4행이 되고, 노드 ID는 `chr_400_missing`, `dbo.chr_400_t`, `chr_400.dbo.chr_400_t`, `chr_400b.dbo.chr_400_t`다(전에는 `null.null.chr_400_missing` 꼴). 연결 새로 고침 뒤에도 4행이다.
 
+## 확인 (2026-12-20, 결함 581)
+
+이 브랜치 빌드, scratch 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, PostgreSQL 17·SQL Server 2022, scratch 객체 `chr_581`(끝에 지움).
+
+- 고치기 전: 테이블·뷰의 개체 세부 정보를 연 채 F2로 이름을 바꾸면 탐색기 행은 새 이름인데 머리글·탭 제목·도구 설명은 옛 이름이었다. 연결 노드의 문서는 연결을 끊어도
+  머리글·탭 아이콘에 연결됨 점이 남았다.
+- 고친 뒤: PostgreSQL·SQL Server의 테이블과 뷰를 F2로 바꾸고 되돌리면 머리글·탭 제목·도구 설명이 그때마다 탐색기 행과 같다. F5(새로 고침) 뒤에도 같다.
+  고정한 탭은 핀이 남는다. 연결 노드의 문서는 끊기·연결 때마다 아이콘이 탐색기 행과 같고, 연결 이름을 바꾸면 뷰 문서의 종류·연결 줄과 도구 설명, 연결 문서의 제목이 따른다.
+  연결을 다시 연 뒤 버려진 노드의 문서는 마지막 머리글을 둔다(`[NULL]`로 바뀌지 않음). 문서를 닫으면 내비게이터 리스너가 하나 줄고, 닫은 뒤 다시 이름을 바꿔도 로그에 예외가 없다.
+
 ## 남긴 것
 
 - 개체 세부 정보의 데이터 탭·ER 탭과 여러 값을 모아 두는 저장 흐름(사용자 결정 2026-12-04 "DDL 탭과 메뉴만"; 목록 안 편집은 2026-12-09 앱 변경 #310에서 값마다 바로 저장으로 더함). 지운 객체의 세부 정보 문서는 열린 채 남는다.
+- 연결을 끊었다 다시 연결하면 그 연결 아래 개체의 세부 정보 문서는 모델이 버린 노드를 계속 보인다(머리글·탭은 마지막 이름).
+- 테이블 디자이너 탭은 다른 곳에서 그 테이블 이름을 바꿔도 탭 제목과 이름 칸이 그대로다. 편집 중인 변경과 어떻게 맞출지 정해야 해서 결함 581에서 고치지 않았다.
 - 필터: "연결된 것만"·객체 종류 거르기.
 - 긴 폴더: 통계 렌더러(테이블 크기 막대).
 - 붙여넣기로 DB 객체 복제(C-12의 나머지).
@@ -282,3 +299,5 @@ SQL Server 2022 시험 서버의 scratch DB `chr_400`에 테이블 `chr_400_t`, 
   `chromite/defect-514-ddl-column-read-error`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-20 DDL 탭이 없는 객체의 예에서 SQL Server 시퀀스를 빼고, 확인 기록에 결함 560 뒤의 상태를 적음: 그 시퀀스는 스크립트 개체라 DDL 보기와
   DDL 탭이 있다(결함 579, 문서만).
+- 2026-12-20 개체 세부 정보의 머리글과 문서 탭이 노드의 갱신 사건(이름 바꾸기, 연결 상태, 연결 이름)을 따름(결함 581,
+  `chromite/defect-581-object-details-header-refresh`). "머리글과 탭은 노드를 따른다", "확인 (2026-12-20, 결함 581)", "남긴 것". 회귀 테스트는 실행하지 않았다.

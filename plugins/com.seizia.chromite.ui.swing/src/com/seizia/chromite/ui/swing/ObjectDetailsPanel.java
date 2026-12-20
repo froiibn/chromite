@@ -127,6 +127,9 @@ import java.util.stream.Stream;
  *     자식의 사건이면 탭을 다시 만든다. 메뉴의 명령으로 지우거나 이름을 바꾼 행이 이렇게 사라지거나 바뀐다. 위·아래 노드의 사건이면 DDL 탭만
  *     다시 읽는다: DDL은 그 이름을 쓰므로(트리거·인덱스의 {@code ON 테이블}, 루틴의 스키마, 테이블 DDL 안의 제약·인덱스·트리거) 이름을 바꾸면
  *     글이 바뀐다.</li>
+ *     <li>머리글(이름·아이콘, 종류·연결)과 문서 탭(제목·도구 설명·아이콘)은 이 노드나 위 노드(스키마, 연결)의 갱신 사건마다 모델에서 다시 읽는다
+ *     ({@link #showHeader}, 탭은 {@link ToolDocument#TAB_PROPERTY}로 메인 창이 다시 읽음). Object Explorer는 행을 그릴 때마다 같은 값을 읽으므로,
+ *     한 번만 읽으면 이름 바꾸기·연결 상태 뒤에 탐색기와 어긋난다. 연결이 닫혀 모델이 버린 노드는 이름이 없으므로 마지막에 보인 것을 둔다.</li>
  *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음). DDL 탭도 다시 읽는다.</li>
  * </ul>
  *
@@ -149,6 +152,8 @@ import java.util.stream.Stream;
  *   PostgreSQL {@code s.f}의 오버로드 문서가 모두 같은 설명이었다 (결함 494, docs/chromite/swing-explorer-object-actions.md "오버로드된 루틴의 이름")
  * - 2026-12-20 탭 자리의 안내를 줄을 바꾸는 {@link WrappingNote}로, DDL 탭의 오류를 View DDL 오류 창처럼 여러 줄로. 한 줄 라벨이라 보통 폭에서
  *   오류의 뒤(서버의 글, SQLSTATE)가 잘렸다 (결함 514, docs/chromite/table-ddl-read-errors.md "DDL을 보이는 곳의 오류")
+ * - 2026-12-20 머리글과 문서 탭이 노드의 갱신 사건을 따름({@link #showHeader}). 전에는 열 때 한 번만 읽어 이름 바꾸기·연결 상태 뒤에도 옛 이름과
+ *   아이콘이 남았다 (결함 581, docs/chromite/swing-explorer-productivity.md "Object Details")
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -188,6 +193,11 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
     private final JPanel body = new JPanel(new BorderLayout());
     private final JTextField searchField = new JTextField(18);
     private final JLabel statusLabel = new JLabel(" ");
+    /**
+     * The node's name and icon, and its kind and connection under it ({@link #showHeader}).
+     */
+    private final JLabel titleLabel = new JLabel();
+    private final JLabel typeLabel = new JLabel();
     private final List<ListView> views = new ArrayList<>();
     @Nullable
     private JTabbedPane tabs;
@@ -219,10 +229,9 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         objectCommands = new ExplorerObjectCommands(this, List::of, queryWindows);
         propertiesPanel = node instanceof DBNDatabaseFolder ? null : new PropertiesPanel(queryWindows, false);
 
-        JLabel titleLabel = new JLabel(ObjectExplorerPanel.getNodeText(node), NodeIcons.getNodeIcon(node, false), SwingConstants.LEADING);
         titleLabel.putClientProperty(FlatClientProperties.STYLE_CLASS, "h4"); //$NON-NLS-1$
-        JLabel typeLabel = new JLabel(CommonUtils.notEmpty(node.getNodeTypeLabel()) + "  ·  " + node.getDataSourceContainer().getName()); //$NON-NLS-1$
         typeLabel.putClientProperty(FlatClientProperties.STYLE, "foreground: $Chromite.secondaryForeground"); //$NON-NLS-1$
+        showHeader();
         JPanel header = new JPanel(new GridLayout(0, 1, 0, 2));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 4, 10));
         header.add(titleLabel);
@@ -289,6 +298,16 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
         build();
         // Objects created, changed or dropped elsewhere (a command of a row's menu, Object Explorer, a query window)
         DBWorkbench.getPlatform().getNavigatorModel().addListener(navigatorListener);
+    }
+
+    /**
+     * Shows the node's name, icon, kind and connection as the model has them now; Object Explorer draws its row from the
+     * same values.
+     */
+    private void showHeader() {
+        titleLabel.setText(ObjectExplorerPanel.getNodeText(node));
+        titleLabel.setIcon(NodeIcons.getNodeIcon(node, false));
+        typeLabel.setText(CommonUtils.notEmpty(node.getNodeTypeLabel()) + "  ·  " + node.getDataSourceContainer().getName()); //$NON-NLS-1$
     }
 
     /**
@@ -486,14 +505,25 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * a column, Object Explorer refreshed a folder): a list that shows the node, its folder or its parent is read again from
      * the model; a change of this node itself or of its direct children reads the tabs again; a change of a node above or
      * below it (a renamed schema, table, constraint or index) reads the DDL tab again. Events of this document's own refresh
-     * are left out (that refresh shows its result), as are a connection's unload and lock events. EDT.
+     * are left out of these reads (that refresh shows its result), as are a connection's unload and lock events. Any update
+     * of this node or of a node above it shows the header and the tab again ({@link #showHeader}). EDT.
      */
     private void navigatorNodeChanged(@NotNull DBNEvent event) {
-        if (disposed || event.getSource() == this || event.getAction() == DBNEvent.Action.UPDATE
-            && event.getNodeChange() != DBNEvent.NodeChange.REFRESH && event.getNodeChange() != DBNEvent.NodeChange.STRUCT_REFRESH) {
+        if (disposed) {
             return;
         }
         DBNNode changed = event.getNode();
+        if (event.getAction() == DBNEvent.Action.UPDATE && !node.isDisposed() && (changed == node || node.isChildOf(changed))) {
+            // The node's name, icon or connection may have changed (a rename, a state the icon shows, the connection connected,
+            // disconnected or renamed), also by this document's own Refresh: the header and the tab show them again. A node
+            // the model disposed (its connection was closed) has no name any more and keeps what it showed last
+            showHeader();
+            firePropertyChange(ToolDocument.TAB_PROPERTY, false, true);
+        }
+        if (event.getSource() == this || event.getAction() == DBNEvent.Action.UPDATE
+            && event.getNodeChange() != DBNEvent.NodeChange.REFRESH && event.getNodeChange() != DBNEvent.NodeChange.STRUCT_REFRESH) {
+            return;
+        }
         boolean shown = false;
         for (ListView view : views) {
             if (view.shows(changed)) {
