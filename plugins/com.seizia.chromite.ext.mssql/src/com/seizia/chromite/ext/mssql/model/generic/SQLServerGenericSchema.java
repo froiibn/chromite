@@ -38,6 +38,11 @@ import java.sql.SQLException;
 
 /**
 * SQL Server schemas
+*
+* 변경 이력:
+* - 2026-12-20 Chromite: 테이블 통계를 스키마 이름으로 읽음(SQL Server, 전용 드라이버와 같은 문장). 테이블마다 한 행이라 파티션된 테이블과 필터
+*   인덱스가 있는 테이블도 전체 값이다. Sybase는 전처럼 소유자 uid로 읽는다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의
+*   테이블 통계")
 */
 public class SQLServerGenericSchema extends GenericSchema implements DBPObjectStatisticsCollector {
 
@@ -81,6 +86,7 @@ public class SQLServerGenericSchema extends GenericSchema implements DBPObjectSt
                 session,
                 getDataSource(),
                 catalog,
+                getName(),
                 getSchemaId(),
                 null,
                 isSQLServer)) {

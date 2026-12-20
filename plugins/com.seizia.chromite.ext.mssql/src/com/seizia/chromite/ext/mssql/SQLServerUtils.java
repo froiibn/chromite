@@ -50,7 +50,6 @@ import com.seizia.chromite.model.sql.SQLQuery;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.rdb.DBSCatalog;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
-import com.seizia.chromite.model.struct.rdb.DBSTable;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.Pair;
@@ -84,6 +83,10 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: {@link #changeCreateToAlterDDL}와 {@link #changeCreateToCreateOrReplace}가 문장의 CREATE만 바꿈({@link #findCreateKeyword}).
  *   글에서 처음 나오는 CREATE를 바꿔, 정의 앞 주석에 CREATE가 있으면 주석이 바뀌고 문장은 CREATE 그대로였다. 소문자 {@code create or alter}는
  *   {@code ALTER or alter}가 되었다 (결함 602, docs/chromite/mssql-schema-ddl.md "CREATE를 ALTER로")
+ * - 2026-12-20 Chromite: 테이블 통계 문장({@link #prepareTableStatisticLoadStatement})이 스키마·테이블을 이름으로 찾고(DB가 없으면 세션의 DB),
+ *   테이블마다 한 행(힙·클러스터형 인덱스의 모든 파티션 행 수, 모든 페이지)을 돌려주며, 매개변수를 넣다 실패하면 문장을 닫음. 일반 공급자의
+ *   SQL Server 테이블을 {@code SQLServerTable}로 바꾸다 ClassCastException이 나 통계가 비고 문장이 열린 채 남았다. 파티션·필터 인덱스가 있는
+ *   테이블은 행 수별로 여러 행이 나와 한 파티션·인덱스의 값이 보였다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의 테이블 통계")
  */
 public class SQLServerUtils {
 
@@ -263,10 +266,14 @@ public class SQLServerUtils {
         return SQLServerUtils.getSystemSchemaFQN(dataSource, database.getName(), SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA) + "." + tableName;
     }
 
-    public static String getSystemTableFQN(@NotNull JDBCDataSource dataSource, @NotNull DBSCatalog database, @NotNull String tableName, boolean isSQLServer) {
+    /**
+     * The system table of the database, or of the session's database when there is no database object (a generic
+     * connection without catalogs, driver parameter {@code omit-catalog}).
+     */
+    public static String getSystemTableFQN(@NotNull JDBCDataSource dataSource, @Nullable DBSCatalog database, @NotNull String tableName, boolean isSQLServer) {
         return SQLServerUtils.getSystemSchemaFQN(
             dataSource,
-            database.getName(),
+            database == null ? null : database.getName(),
             isSQLServer? SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA : SQLServerConstants.SYBASE_SYSTEM_SCHEMA)
             + "." + tableName;
     }
@@ -740,17 +747,41 @@ public class SQLServerUtils {
         return null;
     }
 
-    public static JDBCPreparedStatement prepareTableStatisticLoadStatement(@NotNull JDBCSession session, @NotNull JDBCDataSource dataSource, @NotNull DBSCatalog catalog, long schemaId, @Nullable DBSTable table, boolean isSQLServer) throws SQLException {
+    /**
+     * The statement that reads the statistics of the tables of a schema, or of one table: per table its name, {@code rows},
+     * {@code totalSize} and (SQL Server) {@code usedSize} in KB. The SQL Server model and the generic model's SQL Server and
+     * Sybase entries share it, so it takes only what both table types have: the database (null: the session's database, a
+     * connection without catalogs), the schema and the table name. SQL Server finds the schema by name: the generic model
+     * has no schema id for a schema read through JDBC metadata, and its tables have no object id.
+     * <p>
+     * SQL Server: one row per table. Rows are those of the heap or clustered index (index 0 or 1) over all partitions;
+     * sizes are all pages of all indexes, partitions and allocation units (in-row, row-overflow, LOB), as
+     * {@code sp_spaceused} reserved and used. The allocation units are summed per partition before the join, so a
+     * partition's rows are counted once.
+     *
+     * @param schemaId the owner's uid, used by the Sybase statement only
+     * @param tableName the table, or null for all tables of the schema
+     */
+    public static JDBCPreparedStatement prepareTableStatisticLoadStatement(
+        @NotNull JDBCSession session,
+        @NotNull JDBCDataSource dataSource,
+        @Nullable DBSCatalog catalog,
+        @NotNull String schemaName,
+        long schemaId,
+        @Nullable String tableName,
+        boolean isSQLServer
+    ) throws SQLException {
         String query;
         if (isSQLServer) {
-            query = "SELECT t.name, p.rows, SUM(a.total_pages) * 8 AS totalSize, SUM(a.used_pages) * 8 AS usedSize\n" +
+            query = "SELECT t.name, SUM(CASE WHEN p.index_id < 2 THEN p.rows ELSE 0 END) AS [rows],\n" +
+                "SUM(a.total_pages) * 8 AS totalSize, SUM(a.used_pages) * 8 AS usedSize\n" +
                 "FROM " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "tables", true) + " t\n" +
-                "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "indexes", true) + " i ON t.OBJECT_ID = i.object_id\n" +
-                "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "partitions", true) + " p ON i.object_id = p.OBJECT_ID AND i.index_id = p.index_id\n" +
-                "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "allocation_units", true) + " a ON p.partition_id = a.container_id\n" +
-                "LEFT OUTER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "schemas", true) + " s ON t.schema_id = s.schema_id\n" +
-                "WHERE t.schema_id = ?\n" + (table != null ? "AND t.object_id=?\n" : "") +
-                "GROUP BY t.name, p.rows";
+                "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "schemas", true) + " s ON s.schema_id = t.schema_id\n" +
+                "INNER JOIN " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "partitions", true) + " p ON p.object_id = t.object_id\n" +
+                "LEFT OUTER JOIN (SELECT container_id, SUM(total_pages) AS total_pages, SUM(used_pages) AS used_pages\n" +
+                "FROM " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "allocation_units", true) + " GROUP BY container_id) a ON a.container_id = p.partition_id\n" +
+                "WHERE s.name = ?\n" + (tableName != null ? "AND t.name = ?\n" : "") +
+                "GROUP BY t.name";
         } else {
             query = "SELECT convert(varchar(100),o.name) AS 'name',\n" +
                 "row_count(db_id(), o.id) AS 'rows',\n" +
@@ -759,18 +790,23 @@ public class SQLServerUtils {
                 "FROM " + SQLServerUtils.getSystemTableFQN(dataSource, catalog, "sysobjects", false) +  " o\n" +
                 "WHERE type = 'U'\n" +
                 "AND o.uid = ?\n" +
-                (table != null ? " AND 'name'=?\n" : "") +
+                (tableName != null ? " AND 'name'=?\n" : "") +
                 "ORDER BY 'name'";
         }
         JDBCPreparedStatement dbStat = session.prepareStatement(query);
-        dbStat.setLong(1, schemaId);
-        if (table != null) {
+        try {
             if (isSQLServer) {
-                SQLServerTable sqlServerTable = (SQLServerTable) table;
-                dbStat.setLong(2, sqlServerTable.getObjectId());
+                dbStat.setString(1, schemaName);
             } else {
-                dbStat.setString(2, table.getName());
+                dbStat.setLong(1, schemaId);
             }
+            if (tableName != null) {
+                dbStat.setString(2, tableName);
+            }
+        } catch (SQLException | RuntimeException e) {
+            // The caller's try-with-resources gets no statement to close
+            dbStat.close();
+            throw e;
         }
         return dbStat;
     }

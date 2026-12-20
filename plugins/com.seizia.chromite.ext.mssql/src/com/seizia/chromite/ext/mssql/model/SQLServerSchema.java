@@ -103,6 +103,9 @@ import java.util.Set;
 * - 2026-12-20 인덱스 목록이 보조 XML 인덱스의 기본 XML 인덱스 id({@code sys.xml_indexes.using_xml_index_id})를 함께 읽음. 테이블 DDL이 보조
 *   XML 인덱스를 기본 XML 인덱스 뒤에 쓴다. 인덱스 종류 번호를 인덱스 정의가 쓰도록 패키지에 보임
 *   (결함 611, docs/chromite/mssql-schema-ddl.md "XML·공간·columnstore 인덱스")
+* - 2026-12-20 테이블 통계를 스키마 이름으로 읽음(일반 SQL Server 모델과 같은 문장). 문장이 테이블마다 한 행을 돌려주어 파티션된 테이블과
+*   필터 인덱스가 있는 테이블이 마지막 행(한 파티션·인덱스)의 값을 받지 않는다 (결함 620, docs/chromite/model-fixes.md "일반 SQL Server 모델의
+*   테이블 통계")
 */
 public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifiedObject, DBPRefreshableObject, DBPSystemObject, SQLServerObject, DBSProcedureContainer, DBSObjectWithScript, DBPObjectStatisticsCollector {
 
@@ -715,6 +718,7 @@ public class SQLServerSchema implements DBSSchema, DBPSaveableObject, DBPQualifi
                 session,
                 getDataSource(),
                 getDatabase(),
+                getName(),
                 getObjectId(),
                 null,
                 true
