@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.oracle.model.source.OracleSourceObject;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -51,7 +52,10 @@ import java.util.Map;
  * {@code SELECT_CATALOG_ROLE} 없음) {@code ALL_VIEWS}의 글로 {@code CREATE OR REPLACE VIEW}를 만든다. 둘 다 글을 주지 않으면 설명 주석을
  * 정의로 돌려주지 않고 {@code DBMS_METADATA}의 오류(오류 없이 글이 없었으면 "definition not found" 오류)를 올린다. 지워진 뷰의 DDL 탭·
  * Generate SQL이 오류 없이 주석 한 줄을 뷰의 정의처럼 보였다. {@code ALL_VIEWS}의 글과 추가 정보(형식 글, OID 글, 형식, 상위 뷰)는 읽을 때마다
- * 그 행으로 다시 채우고, 행이 없거나 값이 없으면 비운다: 앞서 읽은 값이 지워지거나 다시 만든 뷰의 것으로 남지 않게.
+ * 그 행으로 다시 채우고, 행이 없거나 값이 없으면 비운다: 앞서 읽은 값이 지워지거나 다시 만든 뷰의 것으로 남지 않게. {@code DBMS_METADATA}로
+ * 읽은 글은 DDL 생성기와 Modify가 새로 읽기({@link DBPScriptObject#OPTION_REFRESH})를 청하면 버리고 다시 읽는다(원본 개체와 같은 규칙). 새 뷰의
+ * 틀과 편집기가 넣은 글은 버리지 않는다. {@code ALL_VIEWS} 대체 글의 열 목록은 열 캐시에서 오므로 노드를 새로 고칠 때까지 앞서 읽은 열이다
+ * (오래된 열 캐시는 새로 고침으로 푼다는 결정, docs/chromite/table-ddl-read-errors.md "남은 것").
  *
  * 변경 이력:
  * - 2026-12-20 정의를 읽지 못하면 {@code -- Oracle view definition is not available} 대신 오류 (결함 537,
@@ -60,6 +64,8 @@ import java.util.Map;
  *   (결함 544, docs/chromite/table-ddl-read-errors.md "Oracle 원본과 의존 DDL")
  * - 2026-12-20 {@code ALL_VIEWS}에 행이 없으면 추가 정보도 비우고, {@code SUPERVIEW_NAME}이 비면 상위 뷰를 비움. 지워진 뷰와 {@code UNDER} 없이
  *   다시 만든 뷰의 속성 탭이 앞서 읽은 형식·상위 뷰를 보였다 (결함 546, docs/chromite/table-ddl-read-errors.md "새로 읽기")
+ * - 2026-12-20 새로 읽기 옵션이면 {@code DBMS_METADATA}로 읽은 글을 다시 읽음. 다른 세션이 다시 만든 뷰의 DDL 탭·Generate SQL이 새로 고칠
+ *   때까지 옛 질의와 옛 열이었다 (결함 549, docs/chromite/table-ddl-read-errors.md "새로 읽기")
  */
 public class OracleView extends OracleTableBase implements OracleSourceObject, DBSView {
     private static final Log log = Log.getLog(OracleView.class);
@@ -110,6 +116,8 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
 
     private final AdditionalInfo additionalInfo = new AdditionalInfo();
     protected String viewText;
+    // The text was read from the server (DBMS_METADATA): a refresh reads it again
+    private boolean viewTextRead;
     // Generated from ALL_VIEWS
     private String viewSourceText;
     private OracleDDLFormat currentDDLFormat;
@@ -146,6 +154,12 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
     @Override
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
+        // A refresh (the DDL generator and Modify ask for one) reads the server's current text: another session may have
+        // re-created the view (another query, other columns) or dropped it since it was read
+        if (viewTextRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            viewText = null;
+            viewTextRead = false;
+        }
         if (viewText == null) {
             currentDDLFormat = OracleDDLFormat.getCurrentFormat(getDataSource());
         }
@@ -164,6 +178,7 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
                     viewText = OracleUtils.getDDL(monitor, getTableTypeName(), this, newFormat, options);
                     currentDDLFormat = newFormat;
                 }
+                viewTextRead = true;
             } catch (DBException e) {
                 // The text of ALL_VIEWS stands in below: DBMS_METADATA refuses another schema's view to an account
                 // without SELECT_CATALOG_ROLE (ORA-31603)
@@ -186,6 +201,7 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
 
     public void setObjectDefinitionText(String source) {
         this.viewText = source;
+        this.viewTextRead = false;
     }
 
     @Nullable
@@ -217,6 +233,7 @@ public class OracleView extends OracleTableBase implements OracleSourceObject, D
 
     public void setViewText(String viewText) {
         this.viewText = viewText;
+        this.viewTextRead = false;
     }
 
     private void loadAdditionalInfo(DBRProgressMonitor monitor) throws DBException {
