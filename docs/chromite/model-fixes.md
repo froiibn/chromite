@@ -1469,6 +1469,39 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
 - ext.generic의 다른 지연 읽기: 테이블·뷰 DDL, 루틴·트리거 정의, 행 수는 값 하나를 읽어 두는 것이라 동시에 읽어도 겹치지 않는다(같은 글을 두 번
   읽을 뿐). 인덱스·키·외래 키의 열은 객체 캐시가 캐시 잠금 안에서 채운다. 바꾸지 않았다.
 
+## 일반 공급자 SQL Server 연결이 다시 열면 전용 드라이버가 되는 것 (2026-12-21, 결함 622)
+
+결함 620에서 본 것(`chromite/defect-622-generic-connection-driver-switch`). 코드는 바꾸지 않았다. 의도된 드라이버 대체이고 사용자가 만드는 연결에는
+일어나지 않는다.
+
+- 보고: 일반 공급자 SQL Server 항목으로 만든 연결이 앱을 다시 시작하면 알림 없이 전용 SQL Server 드라이버의 연결이 되었다. 그 연결은 결함 569~620의
+  시험 구성(예전 MS 드라이버 항목 `mssql:mssql_jdbc_legacy`에 jTDS 항목의 매개변수 `query-get-active-db`, `query-set-active-db`)으로 만든 것이다.
+- 사실: 결함 568 절의 대체다. ext.mssql `plugin.xml`에서 전용 공급자의 `microsoft` 항목이 `<replace provider="mssql" driver="mssql_jdbc_legacy"/>`로
+  그 항목을 대체한다(upstream이 2023-02에 예전 드라이버를 없애며 넣은 것, dbeaver/dbeaver#19164). 레지스트리가 시작할 때 대체 관계를 잇고
+  (`DataSourceProviderRegistry`의 `setReplacedBy`), 대체된 항목은 새 연결과 연결 편집의 드라이버 목록에 없다(`DataSourceProviderDescriptor.getEnabledDrivers`,
+  `DriverSelectionPanel.getConnectableDrivers`). 저장된 연결은 읽을 때 대체한 드라이버로 열린다(`DataSourceSerializerModern`의 연결 읽기와
+  `getReplacementDriver`). 그래서 이 연결은 앱 안 시험 코드가 대체를 건너뛰고(`getOriginalDriver`) 만들 때만 생기고, 그 실행 안에서만 일반 모델이다.
+- 저장: 처음 저장은 `provider: mssql`, `driver: mssql_jdbc_legacy`다. 다시 읽은 뒤 저장하면 `provider: sqlserver`, `driver: microsoft`,
+  `original-provider: mssql`, `original-driver: mssql_jdbc_legacy`가 되고, 그 뒤로 읽어도 같은 드라이버다. 연결의 설정(호스트, 포트, 기본 DB, 연결 속성,
+  처음 카탈로그, 저장한 비밀번호)은 그대로 넘어가고 연결은 같은 기본 DB에서 열린다. 넘어가지 않는 것은 대체된 항목의 드라이버 매개변수다. 그 값은
+  저장되지 않으므로(`DriverDescriptorSerializerLegacy`가 대체된 항목을 뺀다) 사용자가 둔 값일 수 없고, 전용 드라이버에는 필요 없다. 알림이나 기록
+  줄은 없다(upstream과 같다).
+- 같은 공급자의 다른 항목: 사용자가 드라이버 관리자에서 만든 드라이버(복사 포함)는 새 ID를 받고 대체 정보를 물려받지 않아, 그 드라이버의 연결은
+  다시 시작한 뒤에도 그 드라이버의 일반 모델이다. 예전 jTDS 항목(`mssql_jtds_legacy`)은 대체되지 않고 그 연결도 그대로다. `drivers.xml`에 대체된
+  항목의 ID로 적힌 설정은 그 항목에만 들어가고 대체한 전용 드라이버를 바꾸지 않는다.
+- 시험 코드에서 다시 시작해도 남는 일반 SQL Server 연결이 필요하면 일반 공급자에 드라이버를 만들어 쓴다(예: "SQL Server (Old driver, jTDS)"의 복사본에
+  Microsoft 드라이버 클래스, URL 틀, 라이브러리).
+- 확인(SQL Server 2022, `chr_622`, 앱 안 시험 코드, 같은 scratch 작업 공간·설정·데이터 폴더로 다시 시작 두 번):
+  - 첫 실행: 매개변수 없는 예전 MS 항목의 연결, 결함 620처럼 매개변수를 넣은 그 항목의 연결, 예전 jTDS 항목의 연결, 일반 공급자의 사용자 드라이버
+    (jTDS 항목의 복사본, Microsoft 드라이버)의 연결, 전용 드라이버의 연결. 예전 MS 항목과 사용자 드라이버의 연결은 `SQLServerGenericDataSource`,
+    전용 드라이버는 `SQLServerDataSource`이고 셋 다 `SELECT DB_NAME()`이 `chr_622`다.
+  - 다시 시작한 뒤: 예전 MS 항목의 두 연결은 `sqlserver:microsoft`(원래 `mssql:mssql_jdbc_legacy`), `SQLServerDataSource`, 매개변수 없음, 기본 DB
+    `chr_622`, 연결 속성·처음 카탈로그·저장한 비밀번호가 그대로이고 `SELECT DB_NAME()`이 `chr_622`다. 사용자 드라이버의 연결은 그 드라이버와
+    매개변수 그대로 `SQLServerGenericDataSource`, jTDS 항목의 연결은 `mssql:mssql_jtds_legacy` 그대로다(jTDS 라이브러리가 없어 잇지는 않았다).
+    Registered Servers의 연결 아이콘은 전과 같다.
+  - 두 번째로 다시 시작한 뒤(`drivers.xml`에 예전 MS 항목의 ID로 다른 포트와 설명을 손으로 넣음): 바뀐 연결은 그대로 `sqlserver:microsoft`이고,
+    그 설정은 예전 MS 항목에만 들어가 전용 드라이버의 포트와 설명은 그대로다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1675,3 +1708,6 @@ INOUT 매개변수가 있는 프로시저, 같은 이름의 프로시저 둘(매
   매개변수 읽기를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 모델을 쓰는 모든 연결(일반 공급자 항목, H2, HSQLDB, Firebird,
   HANA, Mimer, Altibase 계열, CUBRID 들)의 루틴 매개변수(탐색기의 매개변수 노드, Object Details의 매개변수 탭, Execute Procedure, SQL 생성 ▸ CALL,
   루틴 서명, SQL 완성의 루틴 인수), 같은 스키마의 루틴 목록 읽기와 새로 고침(같은 잠금)
+- 2026-12-21 "일반 공급자 SQL Server 연결이 다시 열면 전용 드라이버가 되는 것"(결함 622, `chromite/defect-622-generic-connection-driver-switch`): 결함 620의
+  관찰을 확인한 절. 예전 MS 드라이버 항목을 전용 드라이버가 대체하는 의도된 동작이고 연결 설정은 넘어감. 코드는 바꾸지 않았다. 회귀 테스트는
+  실행하지 않았다
