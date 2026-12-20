@@ -1787,8 +1787,8 @@ INOUT, `c` INTEGER OUT)을 돌려준다.
 ## Altibase 계열의 빈 계획 글과 들여쓰기 (2026-12-21, 결함 632)
 
 결함 631에서 코드로 찾은 것(`chromite/defect-632-altibase-empty-plan`). 예상 계획과 실제 계획은 드라이버가 준 계획 글을
-`AltibasePlanBuilder.build`로 노드 나무로 만든다. 글은 깊이 우선 순서이고 들여쓰기가 깊이다. 같은 깊이의 연속된 줄을 모아 두었다가 깊이가
-바뀔 때 모은 줄로 노드를 만든다.
+`AltibasePlanBuilder.build`로 노드 나무로 만든다. 글은 깊이 우선 순서이고 들여쓰기가 깊이다. 이 결함 때는 같은 깊이의 연속된 줄을 모아 두었다가
+깊이가 바뀔 때 모은 줄로 노드를 만들었다(지금은 연산 줄마다 노드를 만든다, 아래 "Altibase 계열 계획 나무의 형제 노드").
 
 - 근본 원인: 깊이가 바뀔 때와 글이 끝날 때 모은 줄이 있다고 보고 노드를 만들었다. 모은 줄이 없으면 NPE였다. 그래서 다음 글이 모두 계획 보기에
   "예기치 않은 오류가 발생했습니다(내부 오류)."만 보였다.
@@ -1882,6 +1882,49 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
     `…f_ov(a integer, b text)`, `DROP PROCEDURE …p_ov(IN a integer, IN b integer)`다.
   - 목록에서 뺀 루틴(시험 코드가 지우기 명령을 만들고 되돌림): 매개변수가 자기 행만(`f_ov(int4)`, `p_ov(int4)`)이다.
   - DDL 탭, Execute Procedure(`f_ov(7, 'abc')`는 `abc`, `CALL p_ov(7, 8)`)가 고치기 전과 같다. 앱 기록에 오류가 없다.
+
+## Altibase 계열 계획 나무의 형제 노드 (2026-12-21, 결함 633)
+
+결함 632에서 코드와 시험 코드로 찾은 것(`chromite/defect-633-altibase-plan-tree`). 예상 계획과 실제 계획의 나무는 `AltibasePlanBuilder.build`가
+드라이버의 계획 글로 만든다.
+
+- 계획 글의 형식(Altibase 7.3 Performance Tuning Guide "The Explain Plan", 서버의 계획 출력 코드): 노드 하나가 연산 줄 한 줄이고, 자식은 부모보다
+  한 칸 더 들여 쓰며, 같은 깊이의 노드는 먼저 나온 것이 왼쪽 자식이다. 추적 설정이 켜지면 연산 줄 뒤에 자세한 줄이 붙는다.
+  `TRCLOG_DETAIL_MTRNODE`·`TRCLOG_RESULT_DESC`는 노드의 깊이에 `[ TARGET INFO ]`·`[ myNode NODE INFO, … ]`·`[ RESULT ]` 같은 머리 줄과 그 아래 줄을,
+  `TRCLOG_DETAIL_PREDICATE`는 한 칸 더 깊이 `[ FIXED KEY ]`·`[ VARIABLE KEY ]`·`[ FILTER ]` 머리 줄과 AND/OR/NOT 나무로 들여 쓴 조건 줄을 쓴다.
+  부질의는 `::SUB-QUERY BEGIN`과 `::SUB-QUERY END` 사이에 한 칸 더 깊이 쓴다. 자식은 자세한 줄 다음에 온다. 그래서 노드 하나는 여러 줄일 수 있지만
+  연산은 늘 한 줄이고, 같은 깊이의 연속된 연산 줄은 형제다.
+- 근본 원인: 줄의 종류를 보지 않고 깊이만 보아, 같은 깊이의 연속된 줄을 한 노드로 모으고 깊이가 바뀌면 새 노드를 만들었다
+  (`AltibasePlanBuilder.java:104-118`, 고치기 전). 그래서
+  - 형제 연산이 한 노드가 됐다. 예: 내장 예시의 JOIN 밑 `SCAN ( TABLE: CUSTOMERS … )`와 `VIEW ( ORDERS_T … )`가 한 노드가 되고, VIEW의 하위 나무가
+    SCAN의 자식으로 붙었다. 자세한 줄 바로 뒤의 자식 연산도 자세한 줄과 합쳐졌다(예: `FILTER` 밑의 `[ FILTER ]` 조건과 `GROUP-AGGREGATION`).
+  - 한 칸 더 깊은 조건 줄(`[ VARIABLE KEY ]`, `OR`, `AND`, 조건식)이 SCAN의 자식 노드가 되고, `[ FILTER ]` 노드는 이름 때문에 FILTER 종류가 됐다.
+  - 노드의 연산 이름과 옵션을 여러 줄 글 전체에서 나눠 옵션에 다음 줄들이 섞였다.
+- 고친 것(ext.altibase):
+  - 연산 줄마다 노드를 만들고, 자세한 줄은 앞 노드의 글에 붙인다. 노드보다 깊은 자세한 줄은 그 차이만큼 들여 써 조건 나무가 보이게 한다.
+    `[`로 시작하는 줄은 자세한 줄이고, 그 뒤로는 노드보다 한 칸 이하로 들여 쓰고 서버의 연산 이름(Performance Tuning Guide의 계획 노드와 서버의
+    DML 등 연산, `AltibasePlanBuilder.OPERATOR_NAMES`)으로 시작하는 줄만 새 노드다. 조건 줄도 한 칸 깊이에 오기 때문이다. 이름 뒤에는 줄 끝,
+    빈칸, `( `만 온다(조건과 결과 목록의 함수는 `COUNT(`처럼 빈칸 없이 쓴다). 자세한 줄이 없는 노드 뒤의 줄과 `::SUB-QUERY` 줄은 늘 새 노드다.
+    추적 로그(`|` 줄)의 그래프는 `[[ … ]]` 줄마다 노드다.
+  - 빈 줄에서 깊이를 되돌린다는 주석의 블록은 쓰지 않는 지역 변수만 바꿨다. 빈 줄에서 읽던 노드를 끝내고 다음 줄부터 새 나무를 시작한다(추적
+    로그와 계획 사이, 두 계획 사이). 구분선은 추적 로그 그래프 안에도 있어 건너뛰기만 한다.
+  - 줄을 `\r?\n`으로 나눠 CRLF 글의 구분선(끝에 `\r`)도 건너뛴다.
+  - 계획 뒤의 알림 줄(`* AUTO STATISTICS USED: 2`)은 노드로 만들지 않는다. `* SIMPLE`에서 멈추는 것은 그대로다.
+  - `AltibasePlanNode`: INSERT 노드의 종류 분기가 `"INERT"` 오타라 MODIFY가 아니라 DEFAULT였다. 연산 이름과 옵션은 노드 글의 첫 줄(연산 줄)에서만
+    읽는다. 저장한 계획 파일에 `plan`이 없으면 NPE였다. 다른 계획기(Oracle, Exasol 등)처럼 없는 속성은 기본값(빈 글)으로 읽는다.
+- 시험 플러그인: `AltibaseExplainPlanTest`는 노드가 하나 이상인지만 본다. 옛 모양을 기대하지 않아 고치지 않았다.
+- 확인(시험 코드, 서버 없음): 빌드한 번들 위에서 `build`로 표본 글 열두 개의 나무를 고치기 전(이 결함 전의 두 클래스를 앞에 둠)과 뒤에 찍었다.
+  표본: 내장 예시(시험 플러그인의 예시와 같은 글)와 그 CRLF 판, 문서의 예시 넷(Example 1, `TRCLOG_DETAIL_PREDICATE`, 부질의, `TRCLOG_DETAIL_MTRNODE`와
+  결과 캐시), 서버의 출력 형식대로 만든 INSERT VALUES·INSERT SELECT·SET 부질의가 있는 UPDATE·DELETE, 빈 줄을 사이에 둔 두 계획, HAVING 조건의
+  FILTER. 문서에는 DML 계획 예시가 없다(계획 나무는 SELECT 문만 다룬다고 적혀 있다).
+  - 고치기 전: 내장 예시 30노드 중 SCAN과 VIEW가 한 노드, 조건 줄이 노드 12개(CRLF 판은 구분선이 노드가 되어 31노드). 문서의 조건 예시는 조건이 노드 3개,
+    부질의 예시는 `::SUB-QUERY BEGIN`과 부질의의 PROJECT가 한 노드, 결과 캐시 예시는 알림 줄이 뿌리 노드. INSERT는 DEFAULT 종류. 빈 줄을 사이에 둔
+    두 PROJECT가 한 노드. HAVING 예시는 GROUP-AGGREGATION이 조건과 한 노드. `plan`이 없는 저장 노드는 NPE.
+  - 고친 뒤: 내장 예시는 추적 로그 그래프 3개와 계획 둘(PROJECT 뿌리), 19노드이고 SCAN과 VIEW가 JOIN의 두 자식이다. CRLF 판도 같은 나무다. 문서 예시는
+    문서의 들여쓰기대로 연산마다 한 노드이고 조건·자세한 줄은 그 노드의 글에 있다. INSERT·UPDATE·DELETE는 MODIFY. 빈 줄 뒤의 PROJECT는 새 뿌리.
+    `plan`이 없는 저장 노드는 빈 글로 읽힌다.
+- 서버에서 실행하지 못한 것: Altibase 계열 서버가 없어, 드라이버가 주는 계획 글에 추적 설정의 자세한 줄과 DML 계획이 실제로 위 형식대로 오는지는
+  보지 못했다. 새 판의 서버가 목록에 없는 연산 이름을 자세한 줄 바로 뒤에 쓰면 그 줄은 앞 노드의 자세한 줄이 된다.
 
 ## 확인 (2026-11-07)
 
@@ -2157,3 +2200,8 @@ VARIADIC 함수와 같은 이름의 함수, 같은 이름의 프로시저 둘, O
   고르지 않은 루틴이 지워졌다. "남긴 것"의 그 항목을 지우고 다른 메타 모델의 겹쳐 쓴 이름과 Schema Compare의 짝짓기를 더함. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 일반 PostgreSQL·EDB·Redshift 항목의 루틴 지우기(탐색기 Delete, Script as ▸ DROP To, Schema Compare의
   지우기 글), Snowflake·Vertica의 루틴 지우기(서명을 읽지 못하면 오류), 일반 모델 루틴의 매개변수 읽기(목록에서 빠진 루틴)
+- 2026-12-21 "Altibase 계열 계획 나무의 형제 노드"(결함 633, `chromite/defect-633-altibase-plan-tree`): 계획 나무가 연산 줄마다 노드를 만들고
+  추적 설정의 자세한 줄(조건, 열 목록)을 그 노드에 붙임(전: 같은 깊이의 형제 연산이 한 노드, 조건 줄이 자식 노드). 빈 줄에서 새 나무를 시작하고,
+  CRLF 글을 나누고, 계획 뒤의 알림 줄을 노드로 만들지 않음. INSERT 노드가 MODIFY 종류가 되고, `plan`이 없는 저장 계획 노드가 NPE 대신 빈 글이 됨.
+  시험 코드로 확인(서버 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Altibase 계열 연결의 예상 계획(Ctrl+L, 에이전트의 계획 도구),
+  실제 계획 토글, 그래픽 계획의 연산자 아이콘(노드 종류), 계획 저장·불러오기
