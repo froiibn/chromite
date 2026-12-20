@@ -138,8 +138,8 @@ import java.util.stream.Stream;
  *     버려지면 목록·속성·DDL 탭을 내리고 "연결되어 있지 않음"을 보이며(버려진 노드로는 아무것도 하지 않음: 새로 고침 단추도 끔), 연결이 열리면
  *     그 자리를 처음부터 다시 따라가 찾은 새 노드로 문서를 다시 만든다({@link #rebind}). 이름만 같은 다른 곳의 객체를 고르지 않도록 이름이 아니라
  *     자리 전체로 찾고, 노드 ID에는 객체 번호(PostgreSQL OID, SQL Server object_id)가 들어 있어 지우고 같은 이름으로 다시 만든 객체도 다른 객체다.
- *     한 연결의 문서들은 연결이 열리면 한꺼번에 찾는데, 모델은 같은 노드의 자식을 동시에 두 번 읽으면 따로 만든 노드 중 마지막 목록만 두므로
- *     문서가 모델이 들지 않은 노드를 받을 수 있다. 그래서 찾기는 한 번에 하나씩 한다({@code REBIND_LOCK}).
+ *     한 연결의 문서들은 연결이 열리면 한꺼번에 찾는다. 같은 노드의 자식을 동시에 읽어도 모델은 목록 하나를 모두에게 주므로
+ *     ({@code DBNDatabaseNode#getChildren}) 문서마다 탐색기와 같은 노드를 받는다.
  *     그 자리에 노드가 없으면(연결이 닫힌 사이에 지운 객체) 문서는 열린 채 그 객체가 더 없다고 보인다. 연결 노드 자신의 문서도 그 아래 목록과
  *     속성(연결 시각 등)이 연결 상태에 따라 바뀌므로 같은 길을 탄다.</li>
  *     <li>Refresh는 노드를 DB에서 다시 읽는다({@code DBNNode#refreshNode}, Object Explorer의 새로 고침과 같음). DDL 탭도 다시 읽는다.</li>
@@ -169,6 +169,8 @@ import java.util.stream.Stream;
  * - 2026-12-20 연결을 끊었다 다시 연결하면 노드의 자리(연결 ID + 노드 ID 경로)로 새 노드를 찾아 문서를 다시 만듦({@link #rebind}), 끊긴 동안과
  *   찾지 못한 객체는 그렇다고 보임. 전에는 모델이 버린 노드를 계속 들고 있어 F2가 아무것도 하지 않고, 새로 고침은 연결의 목록을 보였다
  *   (결함 585, docs/chromite/swing-explorer-productivity.md "연결을 다시 열면 문서가 새 노드를 따른다")
+ * - 2026-12-20 다시 찾기를 한 번에 하나씩 하던 잠금(REBIND_LOCK)을 지움: 모델이 같은 노드의 자식을 동시에 읽어도 목록 하나를 모두에게 준다
+ *   (결함 591, docs/chromite/navigator-children-read.md)
  */
 final class ObjectDetailsPanel extends JPanel implements ToolDocument {
 
@@ -188,10 +190,6 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
      * only these keys.
      */
     private static final List<KeyStroke> EXPLORER_KEYS = List.of(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
-    /**
-     * Held while a document looks for its node again after a reconnect ({@link #rebind}).
-     */
-    private static final Object REBIND_LOCK = new Object();
 
     /**
      * The node shown; after its connection was closed and opened again, the model's new node of the same object
@@ -709,12 +707,7 @@ final class ObjectDetailsPanel extends JPanel implements ToolDocument {
                 DBNDatabaseNode found = null;
                 Throwable error = null;
                 try {
-                    // One search at a time: every document of a connection looks when it opens, and two reads of the same
-                    // node's children at once each make their own child nodes (DBNDatabaseNode#getChildren reads outside its
-                    // lock and keeps the last list), so a document could get a node the model's tree does not hold
-                    synchronized (REBIND_LOCK) {
-                        found = findNode(monitor, path);
-                    }
+                    found = findNode(monitor, path);
                 } catch (Throwable e) {
                     log.debug("Error finding " + String.join("/", path) + " again", e);
                     error = e;

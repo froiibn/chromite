@@ -55,6 +55,10 @@ import java.util.function.Function;
 /**
  * DBNDatabaseNode
  *
+ * 설계: 자식 읽기(getChildren, reloadChildren)는 노드 잠금 밖에서 DB를 읽고, 다 읽은 뒤 잠금 안에서 목록이 그 사이 바뀌지 않았을 때만
+ * 자기 목록을 둔다(keepChildren). 잠금을 읽는 동안 쥐면 다른 읽기(UI 포함)가 모두 기다리고, 읽기 자신이 기다리는 것(연결, 대화상자)과
+ * 교착할 수 있다(upstream이 2021년에 메서드 잠금을 뺀 이유). 두지 못한 읽기는 만든 노드를 버리고(discardNodes) 둔 목록을 준다.
+ *
  * 변경 이력:
  * - 2026-11-07 isCachedChildObject: 같은 객체 클래스를 받는 형제 폴더 중 객체를 담는 폴더를 캐시만 읽어 가린다
  *   (DBNModel#getParentNode, docs/chromite/swing-frontend.md "새 객체의 부모 폴더")
@@ -63,6 +67,9 @@ import java.util.function.Function;
  * - 2026-12-19 refreshNode: 새로 고친 객체가 서버에 없으면(refreshObject가 null) 부모 폴더의 첫 자식 하나가 아니라 그 객체와 딸린
  *   객체의 노드를 모두 뺀다(DBNModel#removeObjectNodes). 첫 자식 하나만 빼서 스키마의 가상 Indexes·Triggers 폴더에 그 객체나
  *   딸린 인덱스·트리거가 남았다. 쓰지 않게 된 removeChildItem을 지움 (결함 512, docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-20 같은 노드의 자식을 동시에 처음 읽으면 먼저 끝난 읽기의 목록 하나만 두고 모든 호출자가 그 목록을 받음. 전에는 읽기마다 만든
+ *   노드 중 마지막 목록이 남아, 다른 호출자는 모델 트리에 없는 노드(사건을 받지 못하고 모델에 등록된 채 남음)를 받았다. 취소되거나 실패하거나
+ *   그 사이 자식이 지워진(연결 닫힘) 읽기와 새로 고침도 목록을 두지 않고 만든 노드를 버림 (결함 591, docs/chromite/navigator-children-read.md)
  */
 public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DBSWrapper, DBPContextProvider, DBPDataSourceContainerProvider {
 
@@ -70,6 +77,11 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
 
     private volatile boolean locked;
     protected volatile DBNDatabaseNode[] childNodes;
+    /**
+     * Counts the replacements of the whole child list (a read kept, the children cleared), under the node's lock. A read
+     * keeps its list only while the count is the one it started from ({@link #keepChildren}).
+     */
+    private int childrenVersion;
     private boolean filtered;
 
     protected DBNDatabaseNode(DBNNode parentNode) {
@@ -227,26 +239,36 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         return false;
     }
 
+    /**
+     * Reads the children on the first call and keeps them. The read runs outside the node's lock: it connects and queries
+     * the database, and a lock held across that would block every other reader of the node (the UI's included) and could
+     * deadlock with what the read itself waits for. So first reads of one node can run at once, each making its own
+     * child nodes. Only the read that finishes first keeps its list ({@link #keepChildren}); every other read discards
+     * the nodes it made and returns the kept list, so every caller gets the nodes of the model's tree.
+     */
     @Nullable
     @Override
     public DBNDatabaseNode[] getChildren(@NotNull DBRProgressMonitor monitor) throws DBException {
         boolean needsLoad;
+        int version;
         synchronized (this) {
             needsLoad = childNodes == null && hasChildren(false);
+            version = childrenVersion;
         }
         if (needsLoad && !monitor.isForceCacheUsage()) {
             if (this.initializeNode(monitor, null)) {
                 final List<DBNDatabaseNode> tmpList = new ArrayList<>();
-                this.filtered = false;
-                loadChildren(monitor, getMeta(), null, tmpList, this, true);
-                if (!monitor.isCanceled()) {
-                    synchronized (this) {
-                        if (tmpList.isEmpty()) {
-                            this.childNodes = EMPTY_NODES;
-                        } else {
-                            this.childNodes = tmpList.toArray(new DBNDatabaseNode[0]);
-                        }
+                boolean kept = false;
+                try {
+                    this.filtered = false;
+                    loadChildren(monitor, getMeta(), null, tmpList, this, true);
+                    kept = keepChildren(monitor, version, tmpList);
+                } finally {
+                    if (!kept) {
+                        discardNodes(tmpList, null);
                     }
+                }
+                if (kept) {
                     this.afterChildRead();
                 }
             } else {
@@ -258,6 +280,45 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
 
     protected void afterChildRead() {
         // Do nothing
+    }
+
+    /**
+     * Makes a finished read of the children the node's child list, unless the read was cancelled (a cancelled read may
+     * have stopped half way) or the list was replaced since the read started: another read of the same children finished
+     * first (two first reads, or a read that the read itself caused on the same thread), or the children were cleared
+     * (connection closed, node disposed). The node's lock is held only for this check and the assignment.
+     *
+     * @return true if the list was kept; otherwise the caller discards the nodes it made ({@link #discardNodes})
+     */
+    private boolean keepChildren(@NotNull DBRProgressMonitor monitor, int version, @NotNull List<DBNDatabaseNode> children) {
+        if (monitor.isCanceled()) {
+            return false;
+        }
+        synchronized (this) {
+            if (version != childrenVersion) {
+                return false;
+            }
+            childNodes = children.isEmpty() ? EMPTY_NODES : children.toArray(new DBNDatabaseNode[0]);
+            childrenVersion++;
+            return true;
+        }
+    }
+
+    /**
+     * Disposes the child nodes a read made but did not keep, except the nodes of the old list it reused. No events:
+     * the nodes were never in the child list, so no listener knows them. A node registers itself in the model when it is
+     * made, so a node that is not disposed would stay registered as a node of its object.
+     */
+    private static void discardNodes(@NotNull List<DBNDatabaseNode> nodes, @Nullable DBNDatabaseNode[] oldList) {
+        Set<DBNDatabaseNode> reused = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (oldList != null) {
+            Collections.addAll(reused, oldList);
+        }
+        for (DBNDatabaseNode node : nodes) {
+            if (!reused.contains(node)) {
+                DBNUtils.disposeNode(node, false);
+            }
+        }
     }
 
     @Nullable
@@ -423,6 +484,8 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         synchronized (this) {
             childrenCopy = childNodes == null ? null : Arrays.copyOf(childNodes, childNodes.length);
             childNodes = null;
+            // A read still running started before this: it must not bring the cleared children back
+            childrenVersion++;
         }
         if (childrenCopy != null) {
             for (DBNNode child : childrenCopy) {
@@ -901,21 +964,39 @@ public abstract class DBNDatabaseNode extends DBNNode implements DBNLazyNode, DB
         return nodeId;
     }
 
+    /**
+     * Reads the children again, reusing the nodes of objects still there. Like the first read ({@link #getChildren}) it
+     * keeps its list only if it was not cancelled and the list was not replaced meanwhile ({@link #keepChildren}). A read
+     * that keeps nothing discards the nodes it made; the old list stays, without the nodes the read already removed
+     * (objects no longer on the server, disposed with their remove events).
+     */
     private void reloadChildren(DBRProgressMonitor monitor, Object source, boolean reflect)
     throws DBException {
         DBNDatabaseNode[] oldChildren;
+        int version;
         synchronized (this) {
             if (childNodes == null) {
                 // Nothing to reload
                 return;
             }
             oldChildren = Arrays.copyOf(childNodes, childNodes.length);
+            version = childrenVersion;
         }
         List<DBNDatabaseNode> newChildren = new ArrayList<>();
-        this.filtered = false;
-        loadChildren(monitor, getMeta(), oldChildren, newChildren, source, reflect);
-        synchronized (this) {
-            childNodes = newChildren.toArray(new DBNDatabaseNode[0]);
+        boolean kept = false;
+        try {
+            this.filtered = false;
+            loadChildren(monitor, getMeta(), oldChildren, newChildren, source, reflect);
+            kept = keepChildren(monitor, version, newChildren);
+        } finally {
+            if (!kept) {
+                discardNodes(newChildren, oldChildren);
+                synchronized (this) {
+                    if (version == childrenVersion && childNodes != null) {
+                        childNodes = Arrays.stream(childNodes).filter(child -> !child.isDisposed()).toArray(DBNDatabaseNode[]::new);
+                    }
+                }
+            }
         }
     }
 
