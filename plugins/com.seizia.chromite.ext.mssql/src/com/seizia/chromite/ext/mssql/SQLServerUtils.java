@@ -76,6 +76,9 @@ import java.util.regex.Pattern;
  * - 2026-12-20 Chromite: 수준(level)을 마음대로 받는 설명 문장 {@link #getLevelCommentStatement}. 트리거·인덱스·제약 조건·매개 변수·형식·
  *   시노님·DB 트리거의 설명도 같은 글로 쓴다. {@link #getCommentStatement}는 그것을 부른다(글은 같다) (결함 580,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-20 Chromite: 데이터 소스와 DB 이름으로 쓰는 설명 문장 {@link #getLevelCommentStatement(JDBCDataSource, String, String, boolean, String...)}.
+ *   일반 SQL Server 모델의 트리거·루틴·매개변수·시퀀스 DDL이 쓴다. 전용 모델의 메서드는 그것을 부른다(글은 같다) (결함 588,
+ *   docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
  */
 public class SQLServerUtils {
 
@@ -389,9 +392,25 @@ public class SQLServerUtils {
         boolean commentSet,
         @NotNull String... levels
     ) {
-        SQLServerDataSource dataSource = database.getDataSource();
+        return getLevelCommentStatement(database.getDataSource(), database.getName(), description, commentSet, levels);
+    }
+
+    /**
+     * {@link #getLevelCommentStatement(SQLServerDatabase, String, boolean, String...)} for a connection that is no
+     * {@link SQLServerDataSource} (the generic provider's SQL Server entries): the procedure of the database named
+     * {@code databaseName}, or with none (a connection without catalogs) the one of the database the session is in.
+     */
+    @NotNull
+    public static String getLevelCommentStatement(
+        @NotNull JDBCDataSource dataSource,
+        @Nullable String databaseName,
+        @Nullable String description,
+        boolean commentSet,
+        @NotNull String... levels
+    ) {
         StringBuilder sql = new StringBuilder("EXEC ")
-            .append(getSystemTableName(database, getCommentProcedureName(description, commentSet)))
+            .append(getSystemSchemaFQN(dataSource, databaseName, SQLServerConstants.SQL_SERVER_SYSTEM_SCHEMA))
+            .append(".").append(getCommentProcedureName(description, commentSet))
             .append(" '").append(SQLServerConstants.PROP_MS_DESCRIPTION).append("'")
             .append(getCommentValueArgument(dataSource, description));
         for (int i = 0; i + 1 < levels.length; i += 2) {

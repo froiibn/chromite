@@ -21,11 +21,13 @@ import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericSequence;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
+import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.ext.mssql.model.SQLServerSequence;
 import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.Map;
 
@@ -45,6 +47,8 @@ import java.util.Map;
  * - 2026-12-20 최초 작성. 일반 모델의 시퀀스({@code GenericSequence})는 DDL 이름에 DB를 붙여 지우기({@code DROP SEQUENCE db.s.n})와 Schema
  *   Compare의 표준 {@code ALTER SEQUENCE}가 Msg 166으로 실패했고, 스크립트 개체가 아니어서 DDL 탭이 없고 Schema Compare 스크립트가 새 시퀀스를
  *   만들지 못했다 (결함 569, docs/chromite/model-fixes.md "일반 SQL Server 모델의 시퀀스")
+ * - 2026-12-20 Chromite: 목록과 함께 읽은 설명을 가짐. DDL이 주석을 쓰라고 하면({@code OPTION_INCLUDE_COMMENTS}) 전용 드라이버처럼
+ *   {@code CREATE SEQUENCE} 뒤에 씀. 늘 비어 있었다 (결함 588, docs/chromite/model-fixes.md "일반 SQL Server 모델의 설명")
  */
 public class SQLServerGenericSequence extends GenericSequence implements DBPScriptObject {
 
@@ -64,6 +68,7 @@ public class SQLServerGenericSequence extends GenericSequence implements DBPScri
     public SQLServerGenericSequence(
         @NotNull GenericStructContainer container,
         @NotNull String name,
+        @Nullable String description,
         @Nullable Number lastValue,
         @Nullable Number minValue,
         @Nullable Number maxValue,
@@ -76,7 +81,7 @@ public class SQLServerGenericSequence extends GenericSequence implements DBPScri
         @Nullable String typeSchemaName,
         int precision
     ) {
-        super(container, name, null, lastValue, minValue, maxValue, incrementBy);
+        super(container, name, description, lastValue, minValue, maxValue, incrementBy);
         this.startValue = startValue;
         this.cycle = cycle;
         this.cacheSize = cached ? cacheSize : Integer.valueOf(0);
@@ -100,12 +105,14 @@ public class SQLServerGenericSequence extends GenericSequence implements DBPScri
 
     /**
      * The {@code CREATE SEQUENCE} statement of the sequence as it is, as the dedicated driver writes it
-     * ({@link SQLServerSequence#getCreateStatement}). Options are not read: the statement has no parts to leave out.
+     * ({@link SQLServerSequence#getCreateStatement}). With comments asked for ({@link DBPScriptObject#OPTION_INCLUDE_COMMENTS})
+     * the description (the one read with the sequence) follows in the same batch, as the dedicated driver writes it; it is
+     * set in the sequence's database (with no catalog, the session's).
      */
     @NotNull
     @Override
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
-        return SQLServerSequence.getCreateStatement(
+        String ddl = SQLServerSequence.getCreateStatement(
             getFullyQualifiedName(DBPEvaluationContext.DDL),
             SQLServerSequence.getDataTypeText(getDataSource(), typeName, typeSchemaName, precision),
             startValue,
@@ -114,5 +121,16 @@ public class SQLServerGenericSequence extends GenericSequence implements DBPScri
             getMaxValue(),
             cycle,
             cacheSize);
+        String description = getDescription();
+        if (!CommonUtils.isEmpty(description) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)
+            && getParentObject() instanceof GenericStructContainer container && container.getSchema() != null) {
+            ddl += "\n" + SQLServerUtils.getLevelCommentStatement(
+                getDataSource(),
+                container.getCatalog() == null ? null : container.getCatalog().getName(),
+                description,
+                false,
+                "schema", container.getSchema().getName(), "sequence", getName()) + ";";
+        }
+        return ddl;
     }
 }

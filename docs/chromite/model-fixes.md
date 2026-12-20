@@ -1209,6 +1209,69 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
     뷰 지우기 글은 `USE` 없이 문장만이다.
   - 결함 576의 지우기 글(`USE chr_582a;` / `DROP …;` / `USE master;`)은 그대로다.
 
+## 일반 SQL Server 모델의 설명 (2026-12-20, 결함 588)
+
+결함 580·582에서 남긴 것(`chromite/defect-588-generic-mssql-descriptions`). 시험 환경은 결함 582와 같다: SQL Server 2022, jTDS 항목을 흉내 낸
+예전 MS 드라이버 항목, 연결의 기본 DB는 `master`(하나는 `chr_588b`). 개체는 두 DB(`chr_588a`, `chr_588b`)에 같은 스키마·이름으로 두었다(테이블 두
+개와 기본 키·외래 키·인덱스, 뷰, OUTPUT 매개변수가 있는 프로시저, 함수, 테이블 트리거, 시노님, 시퀀스, 별칭 형식). 설명은 한글이고 DB마다 다르다
+(`chr_588b`에는 몇 개만).
+
+- 고치기 전에 본 것:
+  - 트리거·시노님·시퀀스·프로시저·함수·매개변수·인덱스·기본 키·외래 키의 Description이 모두 비었다(Properties, 모델 값). 주석을 쓰는 DDL(DDL
+    탭)에도 그 설명이 없었다.
+  - 테이블의 설명은 읽었지만 한글이 `?`로 보였다(`varchar(8000)`으로 바꿔 읽었다).
+  - 이 모델의 형식 목록은 드라이버의 시스템 형식뿐이다(사용자 정의 형식이 없다). 그래서 형식의 설명은 보일 곳이 없다.
+  - 뷰·테이블·열의 Description은 Properties에서 고칠 수 없다(메타 모델의 `tableCommentEditable`·`tableColumnCommentEditable`이 false, 앱 안에서
+    Properties 표의 셀을 고치려 하면 고칠 수 없다고 나온다). 그래서 결함 582가 적은 "뷰의 설명만 고치는 저장이 `COMMENT ON VIEW`를 쓴다"
+    (`GenericViewManager`, ext.generic)는 화면에서 닿지 않는다. Schema Compare는 설명을 맞추지 않고, 데이터 옮기기는 고칠 수 있는 속성만
+    쓴다. 닿지 않는 길이라 ext.mssql에서 덮어쓰지 않았다.
+- 원인: 트리거·시노님·시퀀스 목록은 SQL Server 카탈로그에서 읽지만 설명을 붙이지 않았다(`SQLServerMetaModel`이 null로 만들었다). 인덱스·키·
+  외래 키·매개변수는 JDBC 메타데이터(`sp_statistics`, `sp_pkeys`, `sp_fkeys`, `sp_sproc_columns`)로 읽는데, 거기에는 SQL Server의 설명(확장
+  속성 `MS_Description`)이 없다. 루틴 목록(결함 558)도 설명을 읽지 않았다.
+- 고친 것(ext.mssql):
+  - 트리거·시노님·시퀀스·루틴 목록 질의가 개체의 DB의 `sys.extended_properties`를 `LEFT OUTER JOIN`으로 붙여 설명을 함께 읽는다(class 1,
+    `SQLServerMetaModel.appendDescriptionJoin`). 설명은 `nvarchar(4000)`으로 읽는다. 루틴 매개변수는 형식 스키마를 읽던 질의에 붙여 루틴마다 한
+    번 읽고(class 2), 매개변수를 설명이 있는 `SQLServerGenericProcedureParameter`로 바꾼다. 그래서 그 질의는 이제 사용자 정의 형식이 없는
+    루틴에도 한 번 돈다.
+  - 인덱스·기본 키·고유 키·외래 키는 JDBC 목록을 그대로 두고, 설명을 처음 물을 때 테이블마다 한 번 읽어 둔다(인덱스 class 7, 키·외래 키 class
+    1, `readTableChildDescriptions`, `SQLServerGenericTable.getChildDescription`). 목록을 읽을 때마다 질의를 하나 더 하지 않으려는 것이다.
+    테이블을 새로 고치면 다시 읽는다. 키와 외래 키는 그 설명을 가진 새 클래스(`SQLServerGenericUniqueKey`, `SQLServerGenericForeignKey`)다.
+  - 카탈로그가 없는 연결(`omit-catalog`)은 세션의 DB의 카탈로그를 읽는다(결함 582와 같은 `getSystemSchemaFQN`).
+  - 주석을 쓰는 DDL(DDL 탭, Generate SQL ▸ DDL의 Comments): 트리거는 정의 뒤의 배치에 트리거 설명, 프로시저·함수는 루틴과 매개변수의 설명(반환
+    값 제외), 시퀀스는 `CREATE SEQUENCE` 뒤 같은 배치에 설명을 쓴다. 저장된 테이블은 테이블 문장들 뒤에 테이블, 이름을 붙인 기본값 제약 조건,
+    `CREATE TABLE` 안의 기본 키·고유 키(키마다 바로 뒤에 키가 만든 인덱스의 설명), 외래 키, `CREATE INDEX`로 쓰는 인덱스의 설명을 이 순서로
+    쓴다(`SQLServerGenericTableManager.addObjectExtraActions`). 외래 키를 테이블 밖에서 따로 쓰는 글(DDL 탭의 "foreign keys" 부분, 여러 테이블·
+    스키마 DDL)은 `ALTER TABLE … ADD CONSTRAINT` 바로 뒤에 그 외래 키의 설명을 쓴다(새 `SQLServerGenericForeignKeyManager`, 테이블 관리자의
+    외래 키 자식 형식을 `SQLServerGenericForeignKey`로 바꿔 그 관리자를 찾는다). 전용 드라이버(결함 574·580·589)와 같은 글이다. 문장은
+    `<개체 DB>.sys.sp_addextendedproperty`라(카탈로그가 없으면 `sys.sp_addextendedproperty`) 세션의 DB와 관계없이 개체의 DB에 쓴다
+    (`SQLServerUtils.getLevelCommentStatement(JDBCDataSource, …)`, 전용 드라이버의 메서드도 그것을 부르고 글은 같다). 설명은 돌려주는 글에만
+    붙어 Modify 글(`ALTER TRIGGER`)에는 없다.
+  - 테이블의 설명을 `nvarchar(4000)`으로 읽는다.
+  - 기본값 제약 조건(결함 589의 전용 드라이버와 맞춤): 테이블마다 처음 물을 때 한 번 `sys.default_constraints`에서 열마다 이름, 서버가 지은
+    이름인지(`is_system_named`), 설명(class 1)을 읽어 둔다(`readDefaultConstraints`, `SQLServerGenericTable.getDefaultConstraint`, 새로 고치면
+    다시 읽음). 저장된 테이블의 DDL 원본 글(`OPTION_DDL_SOURCE`)만 사용자가 이름을 붙인 기본값을 `CONSTRAINT [이름] DEFAULT …`로 쓰고 그
+    설명을 쓴다. 서버가 지은 이름(`DF__…`)은 전처럼 이름 없이 쓰고 설명도 쓰지 않는다(실행하면 이름이 달라진다). 새 열·열 수정 글은 전과 같다.
+  - Sybase(그리고 SQL Server 2005 전)는 전과 같다: 목록 질의에 설명을 붙이지 않는다(`readsDescriptions`). 시퀀스·시노님·카탈로그 루틴 목록은
+    원래 SQL Server에서만 읽는다.
+- 확인(앱 안 시험 코드가 모델 값, Object Details의 Properties·DDL 탭, Generate SQL ▸ DDL을 읽음, 다른 연결의 sqlcmd로 본 카탈로그):
+  - 기본 DB가 `master`인 연결과 `chr_588b`인 연결 모두에서 `chr_588a`·`chr_588b` 개체의 트리거·시노님·시퀀스·프로시저·함수·매개변수·인덱스·
+    기본 키·외래 키의 설명이 그 DB의 값이다(한글 그대로). 설명이 없는 개체(`t2`의 키, `chr_588b`의 루틴, 출력 매개변수, 기본 키 인덱스)는 비어
+    있다. Properties에 Description으로 보인다. 테이블·스키마를 새로 고친 뒤, 다시 연결한 뒤에도 같다.
+  - 주석을 켠 DDL 탭과 Generate SQL은 트리거·프로시저(매개변수 포함)·함수·시퀀스의 설명 문장을 `chr_588a.sys.sp_addextendedproperty`로 쓰고,
+    Comments를 끄면 쓰지 않는다. 트리거 Modify 글에는 설명이 없다.
+  - 쓰는 DB: `chr_588a`에서 트리거·프로시저·매개변수·함수·시퀀스의 설명을 지운 뒤, 그 DDL 글을 `master` 세션과 `chr_588b` 세션에서 실행했다
+    (`CREATE …` 배치는 이미 있어 실패). 설명은 `chr_588a`에만 다시 생기고 `chr_588b`·`master`의 확장 속성은 그대로다(카탈로그가 만들 때와 같다).
+    시퀀스는 설명이 `CREATE SEQUENCE`와 같은 배치라 그 배치가 함께 실패했고(전용 드라이버도 같다), 설명 문장만 `master` 세션에서 실행해 확인했다.
+    주 세션은 끝까지 `master`·`chr_588b`에 있다.
+  - 카탈로그 없는 연결(기본 DB `chr_588a`): 같은 설명을 읽고, DDL 글은 `sys.sp_addextendedproperty`(세션의 DB)다.
+  - 테이블 DDL(`chr_588a.s588.t1`에 사용자가 이름을 붙인 기본값 `df_t1_qty`와 서버가 지은 이름의 기본값을 더하고 둘 다, 그리고 기본 키 인덱스에
+    설명을 붙임): DDL 탭·Generate SQL(두 테이블)·DDL 원본이 `qty int CONSTRAINT df_t1_qty DEFAULT ((1)) NOT NULL`과 `flag int DEFAULT ((0)) NULL`을
+    쓰고, 설명 문장은 테이블 → `df_t1_qty` → `pk_t1`(키) → `pk_t1`(인덱스) → `fk_t1_t2` → `ix_t1_v` 순서로 `chr_588a.sys.…`다. DDL 탭에서는
+    외래 키 설명이 따로 쓴 `ALTER TABLE … ADD CONSTRAINT fk_t1_t2` 바로 뒤에 한 번만 있고, `CREATE TABLE` 안에 외래 키를 쓰는 글에서는 테이블
+    문장들 뒤에 한 번만 있다. 서버가 지은 이름의 기본값 설명은 쓰지 않는다. `chr_588b` 세션과 카탈로그 없는 연결에서도 같다. Comments를 끄면
+    설명 문장이 하나도 없다. 그 여섯 문장을 지운 뒤 DDL 탭의 문장을 `master` 세션에서 실행해 `chr_588a`에만 다시 생김(카탈로그가 고치기 전과
+    같다). 외래 키의 Delete 글은 전과 같다(`ALTER TABLE chr_588a.s588.t1 DROP CONSTRAINT fk_t1_t2`).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -1251,12 +1314,17 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
 - Schema Compare는 시퀀스의 `KEEP`·`SCALE`·`EXTEND`·`SESSION` 차이를 비교하지 않고 동기화 스크립트도 바꾸지 않는다(`cmp.simple`, 결함 557에서 확인).
 - 일반 SQL Server 모델의 시노님에는 DDL 탭과 지우기가 없다(`GenericSynonym`이 스크립트 개체가 아니고 관리자가 없다, 고치기 전과 같다. 결함 576에서 확인).
 - Schema Compare 글의 일반 SQL Server 지우기는 개체마다 같은 `USE <대상 DB>`를 다시 쓴다(겹칠 뿐 결과는 같다, 결함 576).
-- 일반 SQL Server 뷰의 설명(Description)만 고치는 저장은 SQL Server 구문이 아닌 `COMMENT ON VIEW`를 쓴다(`GenericViewManager`의 추가 문장, ext.generic,
-  결함 582에서 코드로 확인). Sybase 트리거의 Modify는 여전히 "Not implemented"다(Sybase 서버가 없어 문장을 확인하지 못했다, 결함 582).
+- 일반 SQL Server 모델의 뷰·테이블·열의 설명(Description)은 Properties에서 고칠 수 없다(메타 모델의 `tableCommentEditable`·
+  `tableColumnCommentEditable`이 false, ext.generic). 그래서 뷰의 설명만 고치는 저장이 쓰는 `COMMENT ON VIEW`(`GenericViewManager`, ext.generic,
+  결함 582에서 코드로 확인)는 화면에서 닿지 않는다(결함 588에서 확인). 고칠 수 있게 하려면 ext.mssql에서 그 값을 true로 하고 뷰·테이블·열
+  관리자의 설명 문장을 개체의 DB에서 도는 `sp_addextendedproperty`·`sp_updateextendedproperty`로 바꿔야 한다(새 기능). Sybase 트리거의 Modify는 여전히 "Not implemented"다(Sybase 서버가 없어 문장을 확인하지 못했다, 결함 582).
 - 일반 실행 문맥의 기본 카탈로그(문맥의 "model default")는 처음에 비어 있다가, 같은 연결의 다른 창이 카탈로그를 고른 뒤 연결의 기본 DB로 채워진다
   (고른 개체 종류를 데이터 소스가 함께 쓴다, ext.generic). 세션의 DB 판단은 기본 개체를 먼저 보므로 결과는 같다(결함 582에서 확인).
 - 일반 공급자의 SQL Server 연결로 여는 쿼리 창 글(DDL 탭의 Open in Query Window, Generate SQL)에는 `USE <개체 DB>`가 붙지 않고, New Sequence 틀이
-  없다(`SourceScripts`가 전용 드라이버만 안다, ui.swing). 일반 모델의 시퀀스는 설명(`MS_Description`)을 읽지 않는다(결함 569에서 확인).
+  없다(`SourceScripts`가 전용 드라이버만 안다, ui.swing).
+- 일반 SQL Server 모델은 뷰와 열의 설명을 읽지 않는다(뷰는 비고, 열은 JDBC `REMARKS`가 비어 있다). 그래서 테이블 DDL에 열의 설명이 없고, 뷰의
+  DDL에도 설명이 없다. 서버가 지은 이름의 기본값 설명은 DDL에 없다(전용 드라이버도 같다, 결함 589). 이 모델의 인덱스·시노님에는 DDL 탭이 없고,
+  형식 목록에는 사용자 정의 형식이 없다(결함 588에서 확인).
 
 ## 변경 이력
 
@@ -1353,3 +1421,12 @@ jTDS 항목은 결함 569·576처럼 예전 MS 드라이버 항목에 jTDS 항�
   트리거·시노님 목록과 시노님 대상, Sybase 루틴 목록과 소스, 전용 드라이버의 `changeCreateToAlterDDL`(같은 판단을 나눈 메서드).
 - 2026-12-20 "남긴 것"에서 SQL Server 뷰의 이름 주석 항목을 뺌: 앞 주석을 정의에 두는 서버의 방언이 알리면 뷰 앞에 이름 줄을
   쓰지 않게 고침(작업 586, [swing-explorer-object-actions.md](swing-explorer-object-actions.md) "이름 줄을 쓰지 않는 서버")
+- 2026-12-20 "일반 SQL Server 모델의 설명"(결함 588, `chromite/defect-588-generic-mssql-descriptions`): 일반 SQL Server 모델이 트리거·시노님·시퀀스·
+  루틴·매개변수·인덱스·기본 키·고유 키·외래 키·기본값 제약 조건의 설명(`MS_Description`)을 개체의 DB에서 읽어 Properties에 보이고, 주석을 쓰는
+  DDL에 트리거·루틴·매개변수·시퀀스·테이블·기본값 제약 조건·키·외래 키·인덱스의 설명을 개체의 DB의 `sp_addextendedproperty`로 씀. 테이블 DDL
+  원본이 사용자가 이름을 붙인 기본값을 `CONSTRAINT [이름] DEFAULT …`로 씀(결함 589와 맞춤). 테이블 설명을 nvarchar로 읽음.
+  `SQLServerGenericTriggerManager`의 클래스 Javadoc 이름을 고침. "남긴 것"의 뷰 설명 저장 항목을 닿지 않는 길로 고치고, 시퀀스 설명 항목을
+  빼고, 뷰·열 설명 항목을 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 공급자 SQL Server(jTDS) 연결의 트리거·시노님·
+  시퀀스·루틴 목록과 루틴 매개변수(탐색기, Execute Procedure, SQL 생성 ▸ CALL), 인덱스·키·외래 키의 Properties, 테이블 Properties의
+  Description, 트리거·루틴·시퀀스·테이블의 DDL 탭과 Generate SQL ▸ DDL, 스키마 DDL, 외래 키의 만들기·지우기 글(관리자가 바뀜), Schema
+  Compare의 정의 비교와 스크립트, 전용 드라이버의 설명 문장(`getLevelCommentStatement`, 같은 글을 쓰는 메서드).
