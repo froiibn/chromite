@@ -32,6 +32,8 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-06 SQL 스크립트 작업의 실행 결과에 붙는 무시한 오류 수(sql_script_task_errors_ignored) 추가 (docs/chromite/swing-database-tasks.md)
  * - 2026-12-11 sql_script_task_errors_ignored 영어 문구를 수가 먼저 오는 "{0} error(s) ignored"로 바꿈: 결과 글 맨 앞에 와도 기본 너비의
  *   마지막 결과 칸에서 수가 잘리지 않게(앱 변경 318, docs/chromite/swing-database-tasks.md "건너뛴 오류")
+ * - 2026-12-21 XLSX 내보내기가 32,767자로 자른 칸을 알리는 문구(data_exporter_xlsx_cells_cut*) 추가(결함 659,
+ *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -137,6 +139,9 @@ public class DTMessages extends NLS {
     public static String database_transfer_consumer_in_doubt_truncate;
     public static String database_transfer_consumer_txn_ended;
     public static String database_transfer_producer_read_failed;
+
+    public static String data_exporter_xlsx_cells_cut_title;
+    public static String data_exporter_xlsx_cells_cut;
 
     static {
         // initialize resource bundle

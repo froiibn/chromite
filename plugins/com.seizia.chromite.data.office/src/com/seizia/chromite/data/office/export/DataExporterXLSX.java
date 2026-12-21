@@ -22,6 +22,7 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.streaming.SXSSFSheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.apache.poi.xssf.usermodel.*;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -34,7 +35,9 @@ import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSEntity;
+import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.tools.transfer.DTUtils;
+import com.seizia.chromite.tools.transfer.internal.DTMessages;
 import com.seizia.chromite.tools.transfer.stream.IAppendableDataExporter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferConsumer;
@@ -54,6 +57,20 @@ import java.util.*;
 
 /**
  * Export XLSX with Apache POI
+ *
+ * 설계:
+ * <ul>
+ *     <li>엑셀 칸 하나는 32,767자(UTF-16 단위)까지다. POI는 더 긴 글을 거절하므로 그보다 긴 글은 잘라 쓴다. 자를 때 두 반쪽 문자를
+ *     가르지 않는다({@link GeneralUtils#truncateText}): 남은 반쪽은 파일의 UTF-8에서 {@code ?}가 된다.</li>
+ *     <li>자른 칸은 말없이 넘기지 않는다. 자른 칸 수와 첫 칸(데이터 행 번호, 열 이름)을 세어 두었다가 행을 다 쓴 뒤({@link #exportFooter})
+ *     한 번 경고 알림으로 알린다({@code DBPPlatformUI.showWarningNotification}, 넣기 롤백 알림과 같은 길). 그래서 내보내기 마법사, 저장된 작업,
+ *     결과 표의 Excel 내보내기·Excel에서 열기가 모두 같은 알림을 낸다. 실패·취소한 내보내기는 footer를 쓰지 않으므로 알리지 않는다.
+ *     알림은 로그에도 한 줄로 남으므로 칸마다 쓰던 로그는 두지 않는다.</li>
+ * </ul>
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 32,767자를 넘는 칸을 두 반쪽 문자 사이에서 자르지 않고, 자른 칸 수와 첫 칸을 알림으로 알림(결함 659,
+ *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
 
@@ -122,6 +139,10 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private int splitByCol = 0;
     private int rowCount = 0;
     private int sheetIndex = 0;
+    // Cells cut to EXCEL_MAX_CELL_CHARACTERS, told to the user after the rows (exportFooter)
+    private int cutCells = 0;
+    private int firstCutRow;
+    private String firstCutColumn;
 
     private XSSFCellStyle style;
     private XSSFCellStyle styleDate;
@@ -227,6 +248,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
         this.rowCount = 0;
         this.sheetIndex = 0;
+        this.cutCells = 0;
 
         this.dateFormatString = CommonUtils.toString(properties.get(PROP_DATE_FORMAT), DEFAULT_DATE_FORMAT);
         styleDate.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat(dateFormatString));
@@ -378,7 +400,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         }
     }
 
-    private void writeCellValue(Cell cell, Reader reader) throws IOException {
+    private void writeCellValue(Cell cell, Reader reader, DBDAttributeBinding column) throws IOException {
         try {
             StringBuilder sb = new StringBuilder();
             char buffer[] = new char[2000];
@@ -389,7 +411,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 }
                 sb.append(buffer, 0, count);
             }
-            cell.setCellValue(getPreparedString(sb.toString()));
+            cell.setCellValue(getPreparedString(sb.toString(), column));
         } finally {
             ContentUtils.close(reader);
         }
@@ -480,7 +502,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                     if (cs == null) {
                         cell.setCellValue(DBConstants.NULL_VALUE_LABEL);
                     } else if (ContentUtils.isTextContent(content)) {
-                        writeCellValue(cell, cs.getContentReader());
+                        writeCellValue(cell, cs.getContentReader(), column);
                     } else {
                         cell.setCellValue(BINARY_FIXED);
                     }
@@ -511,7 +533,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
             } else {
                 String stringValue = super.getValueDisplayString(column, row[i]);
-                cell.setCellValue(getPreparedString(stringValue));
+                cell.setCellValue(getPreparedString(stringValue, column));
             }
 
         }
@@ -557,6 +579,12 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         if (rowCount == 0) {
             exportRow(null, null, new Object[columns.length]);
         }
+        if (cutCells > 0) {
+            Path file = getSite().getOutputFile();
+            DBWorkbench.getPlatformUI().showWarningNotification(DTMessages.data_exporter_xlsx_cells_cut_title,
+                NLS.bind(DTMessages.data_exporter_xlsx_cells_cut, new Object[]{
+                    file != null ? file.getFileName() : exportTableName, cutCells, firstCutRow, firstCutColumn}));
+        }
     }
 
     @Override
@@ -583,11 +611,14 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         return wb.getXSSFWorkbook().getSheetAt(wb.getSheetIndex(sheet)).getPhysicalNumberOfRows();
     }
 
-    private String getPreparedString(@Nullable String cellValue) {
+    private String getPreparedString(@Nullable String cellValue, @NotNull DBDAttributeBinding column) {
         if (CommonUtils.isNotEmpty(cellValue) && cellValue.length() > EXCEL_MAX_CELL_CHARACTERS) {
             // We must truncate long strings from our side, otherwise we get the error of the insertion from the apache.poi library
-            log.warn("The string value of the row " + (rowCount + 1) + " was more maximum length, so it was cropped.");
-            cellValue = CommonUtils.truncateString(cellValue, EXCEL_MAX_CELL_CHARACTERS);
+            cellValue = GeneralUtils.truncateText(cellValue, EXCEL_MAX_CELL_CHARACTERS);
+            if (cutCells++ == 0) {
+                firstCutRow = rowCount + 1;
+                firstCutColumn = CommonUtils.isEmpty(column.getLabel()) ? column.getName() : column.getLabel();
+            }
         }
         if (trimStrings && CommonUtils.isNotEmpty(cellValue)) {
             cellValue = cellValue.trim();
