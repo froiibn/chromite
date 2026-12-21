@@ -3432,6 +3432,40 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   있을 때만 OID 값 처리기가 쓰인다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify의
   정의 글, OID 열의 결과 표와 내보내기, CUBRID 실행 계획, 분할 테이블의 Partitions 폴더와 테이블 DDL.
 
+## CUBRID 실행 계획의 닫지 않은 문장 (2026-12-22, 결함 691)
+
+결함 689의 "남긴 것"에서 고친 것(`chromite/defect-691-cubrid-plan-statement`). 고치기 전 기준 `origin/command` 80420e3735.
+
+- 증상: CUBRID의 Explain(쿼리 창의 실행 계획 `SqlPlanExplainer`, Agent의 계획 도구 `PlanTools`)이 계획마다 드라이버 문장을 하나 만들고 닫지 않았다.
+  계획은 쿼리 창의 실행 문맥에서 연 세션으로 읽으므로 그 문장들이 사용자의 연결에 쌓인다.
+- 근본 원인: `CubridPlanAnalyser` 생성자(고치기 전 `CubridPlanAnalyser.java:44`)가 `session.getOriginal().createStatement()`를
+  `CubridStatementProxy.getQueryplan`에 바로 넘겼다. `getQueryplan`은 JDBC 밖의 드라이버 메서드라 세션이 감싼 문장(`JDBCStatement`)이 아닌 드라이버의
+  문장을 쓴다. 세션을 닫아도 그 문장은 닫히지 않고, 받은 쪽(`getQueryplan`)도 닫지 않는다.
+- 고친 것(ext.cubrid의 plan 꾸러미만): 문장을 만든 뒤 계획 읽기를 `try`/`finally`로 감싸 `DBUtils.closeSafely`로 닫는다. 성공해도, 드라이버가
+  `SQLException`을 던져도, 그 밖의 실패에도 닫는다. 닫기가 실패하면 앱 로그에 기록만 하고 읽은 계획이나 읽기 오류를 그대로 둔다(Altibase 계획
+  문장과 같은 규칙, 위 "Altibase 계열의 표준 오류 스택 추적"). 문장 만들기가 실패하면 닫을 것이 없고 전처럼 `DBCException`이다. 계획 글, 노드,
+  비용, 오류는 바뀌지 않는다.
+- ext.cubrid의 나머지 문장·결과 집합(코드로 봄): 모두 try-with-resources로 닫거나(`CubridDataSource`의 문자 집합·콜레이션·그룹 읽기, 추적 켜기,
+  DBMS_OUTPUT 호출, `CubridMetaModel`의 스키마 목록·루틴 목록·뷰 DDL, `CubridPrivilage`의 그룹, `CubridProcedure`의 인자, `CubridUser`의 열 정보,
+  `CubridStructureAssistant`) 캐시의 `prepare…Statement`가 돌려주어 공용 캐시가 닫는다. 그 가운데 준비한 뒤 매개변수를 넣는 곳(`CubridMetaModel`의
+  테이블·열·고유 제약·시퀀스·동의어·테이블 트리거·스키마 트리거 목록, `CubridTable.PartitionCache`)은 매개변수 넣기가 실패하면 문장이 닫히지
+  않는다. 드라이버 번들 전체의 같은 꼴로 "남긴 것"에 이미 있고 plan 꾸러미 밖이라 고치지 않았다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 연결 없는 `CubridDataSource`와 가짜 드라이버 연결 위에서 진짜 `CubridPlanAnalyser`를 만들고,
+  연결이 내준 문장 수와 `close()`가 불린 수를 센다. 고치기 전 클래스는 기준 커밋의 소스를 따로 컴파일해 클래스 경로 앞에 두었다.
+
+| 경우 | 결과(전후 같음) | 만든 문장 / 닫은 문장 전 → 후 |
+|---|---|---|
+| 성공 | 드라이버의 계획 글 그대로, 노드 1, 비용 1 | 1/0 → 1/1 |
+| 드라이버 실패(`42000`, -493) | `DBCException` "SQL 오류 [-493] [42000]: …" | 1/0 → 1/1 |
+| 드라이버의 확인하지 않은 예외 | `DBCException` "SQL 오류: Cannot read the query plan" | 1/0 → 1/1 |
+| 드라이버에 `getQueryplan` 없음 | 같은 `DBCException` | 1/0 → 1/1 |
+| 문장 만들기 실패(`08S01`, -21003) | `DBCException` "SQL 오류 [-21003] [08S01]: …" | 0/0 → 0/0 |
+| 성공 뒤 닫기 실패 | 계획 글 그대로(고친 뒤 앱 로그에 닫기 오류) | 1/0 → 1/1 |
+| 드라이버 실패 뒤 닫기 실패 | 드라이버의 `DBCException`(고친 뒤 앱 로그에 닫기 오류) | 1/0 → 1/1 |
+
+- 확인하지 못한 것: CUBRID 시험 서버와 드라이버가 없어 실제 드라이버의 문장 수(서버 쪽 핸들)와 앱의 계획 화면을 보지 못했다. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: CUBRID 실행 계획(쿼리 창의 Explain, Agent의 계획 도구).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3540,8 +3574,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
   `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
-- CUBRID 실행 계획(`CubridPlanAnalyser`)은 계획을 읽을 때마다 `session.getOriginal().createStatement()`로 만든 문장을 닫지 않는다(결함 689에서 봄,
-  코드로 봄, 고치지 않음).
 - 모든 JDBC 드라이버의 연결 초기화(model.jdbc, 결함 690에서 코드로 봄): `JDBCDataSource.initialize`는 방언의 `initDriverSettings`가 던진 것을 기록만
   하고(`JDBCDataSource.java:669-674`), `readDatabaseServerVersion`은 버전을 읽지 못하면 0.0으로 둔다(`:696-708`). CUBRID는 연결의 첫 세션에서 그 값으로
   DBMS_OUTPUT 지원(11.4 이상, `CubridDataSource.checkSupportDbmsOutput`)을 정한다. 버전 읽기가 그때만 실패하고 초기화에서 성공하면 서버 출력이 꺼진
@@ -3906,4 +3938,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-22 "CUBRID 읽기 실패의 나머지 넷"(결함 689, `chromite/defect-689-cubrid-read-failures`): 뷰 DDL(`CubridMetaModel.getViewDDL`), OID 값
   (`CubridValueHandlerProvider`), 실행 계획(`CubridStatementProxy.getQueryplan`), 분할 열(`CubridPartition.isNumericColumn`)의 읽기 실패를 자리 글·NULL·
   빈 계획·글 값 대신 오류로 올림. 정말 NULL인 OID 값은 읽지 않고 NULL. "남긴 것"의 그 네 항목을 빼고 계획 문장을 닫지 않는 것을 더함. 회귀 테스트는
+  실행하지 않았다.
+- 2026-12-22 "CUBRID 실행 계획의 닫지 않은 문장"(결함 691, `chromite/defect-691-cubrid-plan-statement`): `CubridPlanAnalyser`가 계획마다 만든
+  드라이버 문장을 읽은 뒤 성공해도 실패해도 닫음(닫지 않아 사용자의 연결에 쌓였음). 계획 글과 오류는 같음. "남긴 것"의 그 항목을 지움. 회귀 테스트는
   실행하지 않았다.
