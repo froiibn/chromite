@@ -44,6 +44,8 @@ import java.util.*;
  * 변경 이력:
  * - 2026-12-12 Chromite: 소유자 전체를 읽은 결과가 비어도 전체 목록으로 기억함({@link JDBCCompositeCache}와 같은 조건, 앱 변경 323,
  *   docs/chromite/model-fixes.md "성공한 빈 읽기")
+ * - 2026-12-21 Chromite: 목록 문장을 try-with-resources로 열어 가져오기 크기 설정이 실패해도 닫음(다른 JDBC 캐시와 같은 모양, 결함 676,
+ *   docs/chromite/model-fixes.md "JDBC 캐시의 닫지 않은 문장")
  */
 
 public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT extends DBSObject, OBJECT extends DBSObject> extends AbstractObjectCache<OWNER, OBJECT>
@@ -209,9 +211,8 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
         monitor.beginTask("Load parent and object cache", 1);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, owner, "Load parent and object objects")) {
 
-            JDBCStatement dbStat = prepareObjectsStatement(session, owner, forParent);
-            dbStat.setFetchSize(DBConstants.METADATA_FETCH_SIZE);
-            try {
+            try (JDBCStatement dbStat = prepareObjectsStatement(session, owner, forParent)) {
+                dbStat.setFetchSize(DBConstants.METADATA_FETCH_SIZE);
                 dbStat.executeStatement();
                 JDBCResultSet dbResult = dbStat.getResultSet();
                 if (dbResult != null) try {
@@ -266,8 +267,6 @@ public abstract class JDBCObjectWithParentCache<OWNER extends DBSObject, PARENT 
                 } finally {
                     dbResult.close();
                 }
-            } finally {
-                dbStat.close();
             }
         } catch (SQLException ex) {
             if (JDBCUtils.isFeatureNotSupportedError(owner.getDataSource(), ex)) {
