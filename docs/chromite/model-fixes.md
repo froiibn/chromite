@@ -2822,6 +2822,55 @@ Procedures/Functions ▸ 루틴, `MimerModuleRoutine`)에 Delete가 나오고 �
   실행해 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Mimer 모듈 루틴의 개체 탐색기 메뉴(Delete가 없어짐, 이름 바꾸기·속성
   편집은 전에도 없었다), Schema Compare가 모듈 루틴을 지우는 경우(관리자가 없으면 "지울 수 없음" 주석을 쓴다).
 
+## 일반 모델 루틴 지우기의 종류 (2026-12-21, 결함 671)
+
+결함 665에서 코드로 본 것(`chromite/defect-671-generic-drop-routine-kind`). 일반 메타 모델의 지우기 글은 목록이 준 루틴 종류의 이름을 그대로
+DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProcedureDropTarget`·`getSpecificProcedureDropTarget`의
+`getProcedureType().name()`).
+
+- 목록의 종류(`GenericMetaModel.loadProcedures`): getProcedures 행의 `PROCEDURE_TYPE`이 1(`procedureNoResult`)·0(`procedureResultUnknown`)이면
+  PROCEDURE, 2(`procedureReturnsResult`)이면 getFunctions를 읽은 드라이버에서 PROCEDURE, 읽지 못한 드라이버(메타 모델의 `hasFunctionSupport`가
+  거짓이거나 호출이 실패함, 예외는 모두 잡힘)에서 FUNCTION, JDBC 값(0~2) 밖이면 UNKNOWN이다.
+  - UNKNOWN: 지우기 글이 `DROP UNKNOWN …`이었다. 이 종류는 일반 목록의 그 값 말고도 자기 목록이 카탈로그 값을 모를 때 둔다(GBase 8s
+    `sysprocedures.isproc`이 `t`·`f`·`u` 밖, CUBRID `sp_type`이 PROCEDURE·FUNCTION 밖). 두 모델 모두 지우기는 일반 관리자의 길이다.
+  - 결과를 내는 프로시저: getFunctions가 없는 드라이버에서는 함수 목록이 없어 getProcedures가 함수도 내고, 결과 값을 내는 루틴은 SQL에서
+    함수다(ODBC `SQL_PT_FUNCTION`). 프로시저가 결과를 내는 서버(SQL Server·Sybase의 상태 값, Netezza의 RETURNS, Informix의 `CREATE PROCEDURE …
+    RETURNING`)에서는 프로시저가 함수 종류가 되어 `DROP FUNCTION …`이 된다.
+- 이 길을 쓰는 데이터베이스(종류가 일반 목록에서 오고 지우기가 위 세 메서드를 거치는 것):
+  - 일반 목록 + 기본 지우기: 기본 메타 모델(`GenericMetaModel`)을 쓰는 ext.generic 드라이버 항목, `indexed`, Db2 LUW (Old 8.x)
+    (`Db2LuwLegacyMetaModel`), Db2 for i, Db2 for z/OS, Teradata, Informix. getFunctions가 없는 쪽은 Informix(`hasFunctionSupport`가 거짓)와,
+    getFunctions가 실패하는 드라이버(JDBC 3 드라이버는 `AbstractMethodError`)다. 저장소의 드라이버 항목 가운데 어느 것이 그런 드라이버인지는
+    드라이버가 없어 보지 못했다(추정: 예전 JDBC 3 드라이버를 쓰는 ext.generic 항목).
+  - 자기 목록 + 기본 지우기: GBase 8s, CUBRID(UNKNOWN만 해당).
+  - 해당 없음: Netezza(결함 665에서 카탈로그 뷰로 종류를 정함), HSQLDB(`INFORMATION_SCHEMA.ROUTINES.ROUTINE_TYPE`, 모르는 값은 PROCEDURE),
+    Mimer(자기 관리자, 목록은 PROCEDURE·FUNCTION만), 일반 SQL Server·Sybase(자기 관리자와 카탈로그 종류, 결함 558·562), Altibase 계열(자기 관리자,
+    UNKNOWN은 TYPESET), 루틴 목록을 읽지 않는 모델(Doris, StarRocks, Databend, Greptime, Manticore, TiDB Lake, SQLite).
+- 고친 것(ext.generic `GenericMetaModel`): DROP의 종류 낱말을 한 곳(`getProcedureDropKind`)에서 정하고 세 메서드가 모두 쓴다. UNKNOWN이면
+  "Cannot tell whether routine 's.x' is a procedure or a function: the routine list gives it no kind" 오류로 지우기가 멈춘다(글이 미리 보기에
+  나오지 않는다). Teradata 루틴 원본은 `SHOW` 뒤에 지우기 대상을 쓰므로 같은 오류다(전에는 `SHOW UNKNOWN …`).
+  - `DROP PROCEDURE`로 쓰지 않은 까닭: 종류를 모르는 루틴에 어느 낱말을 쓰든 짐작이고, 프로시저와 함수가 같은 이름을 가질 수 있는 서버에서는
+    고르지 않은 다른 루틴을 지울 수 있다(결함 665의 Netezza `X_BOTH`). 전의 `DROP UNKNOWN`은 서버가 늘 거절하는 글이라, 멈추게 해도 전에 되던
+    지우기는 없다.
+- 결과를 내는 프로시저의 종류는 일반 층에서 바꾸지 않았다.
+  - 목록 규칙(결과 값이 있으면 함수)은 getFunctions가 없는 드라이버가 함수를 알려 주는 유일한 값이다. 이 규칙을 PROCEDURE로 바꾸면 그 드라이버의
+    진짜 함수가 프로시저가 된다. 나뉜 폴더(`split-procedures-and-functions`)에서 함수 폴더를 떠나고, Execute Procedure(model.admin
+    `ProcedureCallScript`)가 `SELECT f(…)` 대신 `CALL`을 쓰며, 지우기는 `DROP PROCEDURE`로 그 함수에서 실패한다. 틀리는 쪽이 옮겨갈 뿐이다.
+  - 짐작한 종류의 지우기를 막으면 그 드라이버의 진짜 함수 지우기(지금 되는 것)가 모두 멈춘다.
+  - 종류를 정할 수 있는 것은 서버 카탈로그다. 그래서 서버마다 자기 메타 모델에서 고친다(SQL Server는 결함 558·562, Netezza는 결함 665).
+    남은 것은 아래 "남긴 것"의 Informix다.
+- 확인(시험 코드가 빌드한 제품 번들의 `GenericMetaModel.loadProcedures`와 `GenericProcedureManager` 지우기 명령, Teradata `getProcedureDDL`을 부름.
+  세션은 가짜이고, 가짜 카탈로그가 `sysprocedures`·`_V_PROCEDURE` 행을 돌려준다. 고치기 전은 `f9fd2718d9`의 `GenericMetaModel`을 같은 시험 코드에 씀):
+  - 목록(전후 같음): getFunctions가 `AbstractMethodError`인 드라이버에서 `PROCEDURE_TYPE` 2는 FUNCTION, 1·0은 PROCEDURE, 7은 UNKNOWN.
+    getFunctions가 있는 드라이버에서는 2도 PROCEDURE.
+  - UNKNOWN 루틴 `S1.X`: 고치기 전 기본 모델·Db2 for z/OS·Teradata `DROP UNKNOWN S1.X`, Db2 LUW (Old 8.x)·Db2 for i·HSQLDB는 겹쳐 쓴 루틴이면
+    `DROP SPECIFIC UNKNOWN S1.X_00002`, Informix·GBase 8s `DROP UNKNOWN S1.X(integer)`, Teradata 원본 `SHOW UNKNOWN S1.X`. 고친 뒤 모두 위 오류이고,
+    Informix·GBase 8s는 카탈로그를 읽기 전에 멈춘다.
+  - PROCEDURE·FUNCTION 루틴의 글(이름, `SPECIFIC`, 인수 목록, Teradata `SHOW`)과 Netezza의 글(어느 종류로 두어도 `_V_PROCEDURE` 행의
+    `DROP PROCEDURE DB1.S1.X(INTEGER)`)은 전후 같다.
+- 확인하지 못한 것: 서버와 드라이버가 없다. 어느 드라이버가 `PROCEDURE_TYPE`에 0~2 밖의 값을 주는지, Informix 드라이버가 어떤 값을 주는지는
+  보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 데이터베이스의 루틴 지우기(Delete와 그 미리 보기 글, Script as ▸ DROP
+  To, Schema Compare의 지우기 글)와 Teradata 루틴 DDL 탭. 종류를 아는 루틴의 글은 바뀌지 않는다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2893,10 +2942,13 @@ Procedures/Functions ▸ 루틴, `MimerModuleRoutine`)에 Delete가 나오고 �
   한다(결함 661, 코드로 봄). 같은 모델의 테이블 읽기도 소유자로 거르지 않는다.
 - GBase 8s Oracle 모드의 루틴 지우기 글은 데이터베이스 이름으로 한정한다(`mydb.f(integer)`). ANSI 데이터베이스에서 같은 서명의 루틴이 소유자마다
   있으면 이 글은 소유자를 가리지 못한다(결함 666, Informix 문서로 봄, 서버 없음).
-- 다른 일반 메타 모델의 지우기 글은 목록의 종류 이름을 그대로 쓴다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProcedureDropTarget`).
-  getProcedures의 `PROCEDURE_TYPE`이 0~2 밖이면 `DROP UNKNOWN …`이 되고, getFunctions가 없는 드라이버에서는 결과를 내는 프로시저가 함수 종류다.
-  Netezza만 카탈로그 뷰로 정했다(결함 665에서 코드로 봄). Netezza 사용자 정의 집계(`_V_AGGREGATE`, `DROP AGGREGATE`)는 두 뷰 어디에도 없어 지우기가
-  "no longer exists"다. 드라이버가 집계를 목록에 내는지는 보지 못했다.
+- Informix 메타 모델은 getFunctions를 읽지 않아(`hasFunctionSupport`가 거짓) 드라이버가 `PROCEDURE_TYPE` 2를 준 루틴이 함수 종류다. 드라이버가
+  결과를 내는 프로시저(`CREATE PROCEDURE … RETURNING`)에 2를 주면 그 지우기 글은 `DROP FUNCTION …`이 된다(위 "일반 모델 루틴 지우기의 종류").
+  서버가 둔 종류는 `sysprocedures.isproc`(t 프로시저, f 함수)이므로, 지우기가 이미 읽는 그 행(`readCatalogProcedureRows`)에서 종류를 정하는 것이
+  맞다고 본다(ext.informix, Netezza 결함 665와 같은 꼴). Informix에는 종류 없이 지우는 `DROP ROUTINE`도 있다. 드라이버가 주는 `PROCEDURE_TYPE`과
+  결과를 내는 프로시저의 `isproc` 값은 서버로 보지 못했다(결함 671에서 코드로 봄).
+- Netezza 사용자 정의 집계(`_V_AGGREGATE`, `DROP AGGREGATE`)는 `_V_PROCEDURE`·`_V_FUNCTION` 어디에도 없어 지우기가 "no longer exists"다. 드라이버가
+  집계를 목록에 내는지는 보지 못했다(결함 665에서 코드로 봄).
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
@@ -3207,3 +3259,7 @@ Procedures/Functions ▸ 루틴, `MimerModuleRoutine`)에 Delete가 나오고 �
   않는 관리자 `MimerModuleRoutineManager`를 등록해 상위 클래스의 `GenericProcedureManager`가 주던 Delete를 없앰. 모듈 지우기와 따로 만든 루틴은
   그대로. `MimerModule`·`MimerProcedure` 클래스 주석의 지운 SWT 소스 탭 설명을 Swing 동작으로 고침. "남긴 것"의 Mimer 모듈 루틴 항목을 지움.
   회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "일반 모델 루틴 지우기의 종류"(결함 671, `chromite/defect-671-generic-drop-routine-kind`): 일반 지우기 글의 종류 낱말을 한 곳
+  (`GenericMetaModel.getProcedureDropKind`)에서 정하고, 목록이 종류를 모르는 루틴(UNKNOWN)은 오류로 멈춤. 전에는 `DROP UNKNOWN …`(Teradata 원본은
+  `SHOW UNKNOWN …`)이었다. 결과를 내는 프로시저의 종류는 일반 층에서 바꾸지 않음(까닭은 본문). 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의
+  다른 일반 메타 모델 지우기 종류 항목을 Informix 항목으로 바꾸고 Netezza 집계 항목을 따로 둠. 회귀 테스트는 실행하지 않았다.

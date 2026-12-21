@@ -82,6 +82,8 @@ import java.util.*;
  *   (결함 661, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  * - 2026-12-21 Chromite: 카탈로그 행 고르기({@link #getCatalogProcedureRow})의 설명을 Netezza·일반 PostgreSQL 루틴 원본이 쓰는 값(서명,
  *   정의)에 맞춤 (결함 664, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
+ * - 2026-12-21 Chromite: DROP이 쓰는 루틴 종류를 한 곳({@link #getProcedureDropKind})에서 정하고, 목록이 종류를 모르는 루틴(UNKNOWN)은
+ *   오류로 멈춤. 전에는 {@code DROP UNKNOWN …}을 썼다 (결함 671, docs/chromite/model-fixes.md "일반 모델 루틴 지우기의 종류")
  */
 public class GenericMetaModel {
 
@@ -441,6 +443,10 @@ public class GenericMetaModel {
                             String specificName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, JDBCConstants.SPECIFIC_NAME);
                             int procTypeNum = GenericUtils.safeGetInt(procObject, dbResult, JDBCConstants.PROCEDURE_TYPE);
                             String remarks = GenericUtils.safeGetString(procObject, dbResult, JDBCConstants.REMARKS);
+                            // Without a function list getProcedures lists the functions too, and a routine that returns a value
+                            // is a function in SQL terms (ODBC SQL_PT_FUNCTION). Models of servers whose procedures return a value
+                            // take the kind from their catalog (SQL Server's routine list, Netezza's DROP). A type outside the JDBC
+                            // values gives no kind (UNKNOWN), which DROP refuses (getProcedureDropKind).
                             DBSProcedureType procedureType = switch (procTypeNum) {
                                 case DatabaseMetaData.procedureNoResult -> DBSProcedureType.PROCEDURE;
                                 case DatabaseMetaData.procedureReturnsResult ->
@@ -598,22 +604,39 @@ public class GenericMetaModel {
      * its signature ({@link #getProcedureSignature}): a bare name is refused while the name is overloaded and drops whichever
      * routine has the name when only one is left, so a signature that cannot be read is an error, never the bare name. A
      * server that names one routine by its specific name writes {@link #getSpecificProcedureDropTarget}; a kind of routine
-     * the server does not overload keeps {@link #getNamedProcedureDropTarget}.
+     * the server does not overload keeps {@link #getNamedProcedureDropTarget}. The kind is {@link #getProcedureDropKind}.
      */
     @NotNull
     public String getProcedureDropTarget(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
         if (!supportsOverloadedProcedureNames()) {
             return getNamedProcedureDropTarget(procedure);
         }
-        return procedure.getProcedureType().name() + " " + getProcedureSignature(monitor, procedure);
+        return getProcedureDropKind(procedure) + " " + getProcedureSignature(monitor, procedure);
     }
 
     /**
-     * The routine kind and its name ({@code FUNCTION s.f}): exact where the server has one routine of a name of that kind.
+     * The routine kind as DROP writes it ({@code PROCEDURE}, {@code FUNCTION}). A routine the routine list has no kind for
+     * ({@link DBSProcedureType#UNKNOWN}: a getProcedures {@code PROCEDURE_TYPE} outside the JDBC values, a catalog kind a
+     * model does not know) is an error: {@code DROP UNKNOWN} is no statement, and either keyword would be a guess that, on a
+     * server where a procedure and a function may have one name, drops the other routine.
      */
     @NotNull
-    protected static String getNamedProcedureDropTarget(@NotNull GenericProcedure procedure) {
-        return procedure.getProcedureType().name() + " " + procedure.getFullyQualifiedName(DBPEvaluationContext.DDL);
+    protected static String getProcedureDropKind(@NotNull GenericProcedure procedure) throws DBException {
+        DBSProcedureType procedureType = procedure.getProcedureType();
+        if (procedureType == DBSProcedureType.UNKNOWN) {
+            throw new DBException("Cannot tell whether routine '" + procedure.getFullyQualifiedName(DBPEvaluationContext.UI) +
+                "' is a procedure or a function: the routine list gives it no kind");
+        }
+        return procedureType.name();
+    }
+
+    /**
+     * The routine kind ({@link #getProcedureDropKind}) and its name ({@code FUNCTION s.f}): exact where the server has one
+     * routine of a name of that kind.
+     */
+    @NotNull
+    protected static String getNamedProcedureDropTarget(@NotNull GenericProcedure procedure) throws DBException {
+        return getProcedureDropKind(procedure) + " " + procedure.getFullyQualifiedName(DBPEvaluationContext.DDL);
     }
 
     /**
@@ -628,12 +651,13 @@ public class GenericMetaModel {
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericProcedure procedure
     ) throws DBException {
+        String kind = getProcedureDropKind(procedure);
         String specificName = getOwnSpecificName(monitor, procedure);
         if (specificName == null) {
             return getNamedProcedureDropTarget(procedure);
         }
         DBPNamedObject specificObject = () -> specificName;
-        return "SPECIFIC " + procedure.getProcedureType().name() + " " +
+        return "SPECIFIC " + kind + " " +
             DBUtils.getFullQualifiedName(procedure.getDataSource(), procedure.getCatalog(), procedure.getSchema(), specificObject);
     }
 
