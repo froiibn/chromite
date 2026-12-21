@@ -2838,10 +2838,12 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     되어 `DROP FUNCTION …`이 된다. Informix의 `CREATE PROCEDURE … RETURNING`은 서버가 함수로 등록한다(아래 "Informix 루틴의 종류").
 - 이 길을 쓰는 데이터베이스(종류가 일반 목록에서 오고 지우기가 위 세 메서드를 거치는 것):
   - 일반 목록 + 기본 지우기: 기본 메타 모델(`GenericMetaModel`)을 쓰는 ext.generic 드라이버 항목, `indexed`, Db2 LUW (Old 8.x)
-    (`Db2LuwLegacyMetaModel`), Db2 for i, Db2 for z/OS, Teradata, Informix. getFunctions가 없는 쪽은 Informix(`hasFunctionSupport`가 거짓)와,
-    getFunctions가 실패하는 드라이버(JDBC 3 드라이버는 `AbstractMethodError`)다. 저장소의 드라이버 항목 가운데 어느 것이 그런 드라이버인지는
-    드라이버가 없어 보지 못했다(추정: 예전 JDBC 3 드라이버를 쓰는 ext.generic 항목).
-  - 자기 목록 + 기본 지우기: GBase 8s, CUBRID(UNKNOWN만 해당).
+    (`Db2LuwLegacyMetaModel`), Db2 for i, Db2 for z/OS, Teradata. getFunctions가 없는 쪽은 getFunctions가 실패하는 드라이버(JDBC 3 드라이버는
+    `AbstractMethodError`)다. 저장소의 드라이버 항목 가운데 어느 것이 그런 드라이버인지는 드라이버가 없어 보지 못했다(추정: 예전 JDBC 3 드라이버를
+    쓰는 ext.generic 항목).
+  - 자기 목록 + 기본 지우기: GBase 8s(목록이 `sysprocedures.isproc`을 읽음), CUBRID(UNKNOWN만 해당).
+  - 일반 목록 + 자기 지우기: Informix(목록은 `hasFunctionSupport`가 거짓이라 getProcedures만 읽고, 지우기는 결함 675에서 `sysprocedures.isproc`으로
+    종류를 정함).
   - 해당 없음: Netezza(결함 665에서 카탈로그 뷰로 종류를 정함), HSQLDB(`INFORMATION_SCHEMA.ROUTINES.ROUTINE_TYPE`, 모르는 값은 PROCEDURE),
     Mimer(자기 관리자, 목록은 PROCEDURE·FUNCTION만), 일반 SQL Server·Sybase(자기 관리자와 카탈로그 종류, 결함 558·562), Altibase 계열(자기 관리자,
     UNKNOWN은 TYPESET), 루틴 목록을 읽지 않는 모델(Doris, StarRocks, Databend, Greptime, Manticore, TiDB Lake, SQLite).
@@ -2856,8 +2858,9 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     진짜 함수가 프로시저가 된다. 나뉜 폴더(`split-procedures-and-functions`)에서 함수 폴더를 떠나고, Execute Procedure(model.admin
     `ProcedureCallScript`)가 `SELECT f(…)` 대신 `CALL`을 쓰며, 지우기는 `DROP PROCEDURE`로 그 함수에서 실패한다. 틀리는 쪽이 옮겨갈 뿐이다.
   - 짐작한 종류의 지우기를 막으면 그 드라이버의 진짜 함수 지우기(지금 되는 것)가 모두 멈춘다.
-  - 종류를 정할 수 있는 것은 서버 카탈로그다. 그래서 서버마다 자기 메타 모델에서 고친다(SQL Server는 결함 558·562, Netezza는 결함 665).
-    Informix는 결함 675에서 `sysprocedures.isproc`으로 정했다(아래 "Informix 루틴의 종류").
+  - 종류를 정할 수 있는 것은 서버 카탈로그다. 그래서 서버마다 자기 메타 모델이 카탈로그에서 읽는다. 자기 목록에서 읽거나(SQL Server 결함 558·562,
+    GBase 8s `sysprocedures.isproc`), 목록은 일반 목록으로 두고 지우기(`getProcedureDropTarget` 재정의)에서만 읽는다(Netezza 결함 665, Informix
+    결함 675, 아래 "Informix 루틴의 종류"). `getProcedureDropKind`는 목록의 종류를 쓰는 지우기에만 쓰인다.
 - 확인(시험 코드가 빌드한 제품 번들의 `GenericMetaModel.loadProcedures`와 `GenericProcedureManager` 지우기 명령, Teradata `getProcedureDDL`을 부름.
   세션은 가짜이고, 가짜 카탈로그가 `sysprocedures`·`_V_PROCEDURE` 행을 돌려준다. 고치기 전은 `f9fd2718d9`의 `GenericMetaModel`을 같은 시험 코드에 씀):
   - 목록(전후 같음): getFunctions가 `AbstractMethodError`인 드라이버에서 `PROCEDURE_TYPE` 2는 FUNCTION, 1·0은 PROCEDURE, 7은 UNKNOWN.
@@ -3496,3 +3499,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-21 "JDBC 캐시의 닫지 않은 문장"(결함 676, `chromite/defect-676-jdbc-cache-statement-close`): `JDBCObjectWithParentCache`가 목록 문장을
   try-with-resources로 열어 가져오기 크기 설정이 실패해도 닫음, `JDBCObjectSimpleCache`가 매개변수 넣기가 실패하면 준비한 문장을 닫고 같은
   예외를 던짐. 질의와 예외 처리는 그대로. "남긴 것"에 드라이버 번들의 같은 모양을 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "일반 모델 루틴 지우기의 종류"(결함 677, `chromite/defect-677-generic-routine-kind-comment`): 카탈로그로 루틴 종류를 정하는
+  모델을 고쳐 씀. Informix를 "일반 목록 + 기본 지우기"에서 빼 "일반 목록 + 자기 지우기"로 두고, 카탈로그에서 읽는 두 길(자기 목록, 지우기)과
+  GBase 8s를 적음. `GenericMetaModel.loadProcedures`의 주석과 `getProcedureDropKind` 설명도 같은 뜻으로 고침(동작은 같다). 회귀 테스트는
+  실행하지 않았다.

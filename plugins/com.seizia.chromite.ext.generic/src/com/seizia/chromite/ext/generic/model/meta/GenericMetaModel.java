@@ -84,6 +84,9 @@ import java.util.*;
  *   정의)에 맞춤 (결함 664, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  * - 2026-12-21 Chromite: DROP이 쓰는 루틴 종류를 한 곳({@link #getProcedureDropKind})에서 정하고, 목록이 종류를 모르는 루틴(UNKNOWN)은
  *   오류로 멈춤. 전에는 {@code DROP UNKNOWN …}을 썼다 (결함 671, docs/chromite/model-fixes.md "일반 모델 루틴 지우기의 종류")
+ * - 2026-12-21 Chromite: 루틴 종류 주석과 {@link #getProcedureDropKind} 설명을 고침. 카탈로그로 종류를 정하는 모델을 SQL Server·Netezza로만
+ *   들었는데, Informix도 DROP의 종류를 카탈로그에서 정한다. 모델 이름 대신 두 길(자기 목록, DROP)로 씀 (결함 677,
+ *   docs/chromite/model-fixes.md "일반 모델 루틴 지우기의 종류")
  */
 public class GenericMetaModel {
 
@@ -444,9 +447,10 @@ public class GenericMetaModel {
                             int procTypeNum = GenericUtils.safeGetInt(procObject, dbResult, JDBCConstants.PROCEDURE_TYPE);
                             String remarks = GenericUtils.safeGetString(procObject, dbResult, JDBCConstants.REMARKS);
                             // Without a function list getProcedures lists the functions too, and a routine that returns a value
-                            // is a function in SQL terms (ODBC SQL_PT_FUNCTION). Models of servers whose procedures return a value
-                            // take the kind from their catalog (SQL Server's routine list, Netezza's DROP). A type outside the JDBC
-                            // values gives no kind (UNKNOWN), which DROP refuses (getProcedureDropKind).
+                            // is a function in SQL terms (ODBC SQL_PT_FUNCTION): a procedure that returns a value lands here as a
+                            // function. Only the server's catalog tells them apart, so a model whose catalog keeps the kind reads it
+                            // there: in its own routine list (loadProcedures) or for DROP only (getProcedureDropTarget). A type
+                            // outside the JDBC values gives no kind (UNKNOWN), which the default DROP refuses (getProcedureDropKind).
                             DBSProcedureType procedureType = switch (procTypeNum) {
                                 case DatabaseMetaData.procedureNoResult -> DBSProcedureType.PROCEDURE;
                                 case DatabaseMetaData.procedureReturnsResult ->
@@ -615,7 +619,9 @@ public class GenericMetaModel {
     }
 
     /**
-     * The routine kind as DROP writes it ({@code PROCEDURE}, {@code FUNCTION}). A routine the routine list has no kind for
+     * The routine kind as DROP writes it ({@code PROCEDURE}, {@code FUNCTION}), from the routine list. A model whose list cannot
+     * tell a procedure that returns a value from a function takes the kind from its catalog in its own
+     * {@link #getProcedureDropTarget} and does not call this. A routine the routine list has no kind for
      * ({@link DBSProcedureType#UNKNOWN}: a getProcedures {@code PROCEDURE_TYPE} outside the JDBC values, a catalog kind a
      * model does not know) is an error: {@code DROP UNKNOWN} is no statement, and either keyword would be a guess that, on a
      * server where a procedure and a function may have one name, drops the other routine.
