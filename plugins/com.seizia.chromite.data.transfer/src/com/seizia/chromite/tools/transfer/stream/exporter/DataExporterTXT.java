@@ -46,9 +46,15 @@ import java.util.Map;
 /**
  * TXT Exporter
  *
+ * 설계: 최대 열 길이는 머리글, 값, LOB 글의 모든 글 칸에 같은 한 규칙(cutToMaxColumnSize)으로 적용한다. LOB 글은 따옴표로 감싸고, 길면
+ * 끝을 넘침 표시와 닫는 따옴표로 바꿔 칸이 최대 열 길이와 같게 한다. 표시가 들어가지 않을 만큼 짧은 최대 길이에서는 다른 칸처럼 자른다.
+ *
  * 변경 이력:
- * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음.
- *   LOB 글은 읽은 조각의 끝에서 멈추므로 끝의 앞 반쪽을 뺀다(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음
+ *   (결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-21 Chromite: LOB 글이 최대 열 길이를 넘지 않음. 전에는 첫 2000자 조각을 모두 남기고, 최대 길이가 짧으면 20자를 남겼다. 늘 참인
+ *   QUOTE_BLOBS와 그 분기, 쓰지 않게 된 BLOB_CONTENT_MIN_LENGTH와 blobContentMaxLength를 지움
+ *   (결함 668, docs/chromite/model-fixes.md "TXT 내보내기의 LOB 글과 최대 열 길이")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -186,18 +192,15 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     private Deque<CellValue[]> batchQueue;
 
     // The followings may be a setting some time
-    private static final boolean QUOTE_BLOBS = true;
     private static final char QUOTE_BLOB_CHAR = '"';
     private static final String QUOTE_BLOB_REPLACEMENT = "\\\"";
     private static final String BLOB_OVERFLOW_MARK = " [BLOB is too large]";
-    private static final int BLOB_CONTENT_MIN_LENGTH = 20;
     private static final String RAW_BLOB_OPEN = "[BLOB[";
     private static final String RAW_BLOB_CLOSE = "]]";
     
     private final StringBuilder blobContentBuffer = new StringBuilder();
     private DBDAttributeBinding[] columns;
     private int[] colWidths;
-    private int blobContentMaxLength = 0;
 
     @Override
     public void init(IStreamDataExporterSite site) throws DBException {
@@ -222,14 +225,6 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         if (this.maxColumnSize > 0) {
             this.maxColumnSize = Math.max(this.maxColumnSize, this.minColumnSize);
         }
-        if (this.maxColumnSize == 0) {
-            this.blobContentMaxLength = Integer.MAX_VALUE - BLOB_OVERFLOW_MARK.length();
-        } else {
-            this.blobContentMaxLength = Math.min(this.maxColumnSize, Integer.MAX_VALUE) - BLOB_OVERFLOW_MARK.length();
-            if (this.blobContentMaxLength < 0) {
-                this.blobContentMaxLength = this.BLOB_CONTENT_MIN_LENGTH;
-            }
-        }
     }
 
     @Override
@@ -242,11 +237,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             final CellValue[] header = new CellValue[columns.length];
 
             for (int index = 0; index < columns.length; index++) {
-                String cell = getAttributeName(columns[index]);
-                if (maxColumnSize > 0) {
-                    cell = GeneralUtils.truncateText(cell, maxColumnSize);
-                }
-                header[index] = new CellTextValue(cell);
+                header[index] = new CellTextValue(cutToMaxColumnSize(getAttributeName(columns[index])));
             }
 
             appendRow(header, session.getProgressMonitor());
@@ -263,11 +254,8 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                 if (ContentUtils.isTextContent(content)) {
                     try {
                         DBDContentStorage cs = content.getContents(session.getProgressMonitor());
-                        if (cs == null) {
-                            values[index] = new CellTextValue(DBConstants.NULL_VALUE_LABEL);
-                        } else {
-                            values[index] = new CellTextValue(stringifyContent(cs.getContentReader()));
-                        }
+                        String cell = cs == null ? DBConstants.NULL_VALUE_LABEL : stringifyContent(cs.getContentReader());
+                        values[index] = new CellTextValue(cutToMaxColumnSize(cell));
                     } finally {
                         content.release();
                     }
@@ -275,75 +263,56 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                     values[index] = new CellContentValue(content);
                 }
             } else {
-                String cell = getCellString(columns[index], row[index]);
-                if (maxColumnSize > 0) {
-                    cell = GeneralUtils.truncateText(cell, maxColumnSize);
-                }
-                values[index] = new CellTextValue(cell);
+                values[index] = new CellTextValue(cutToMaxColumnSize(getCellString(columns[index], row[index])));
             }
         }
 
         appendRow(values, session.getProgressMonitor());
     }
 
+    /**
+     * Every text cell (header, value, LOB text) obeys the same maximum column length.
+     */
+    private String cutToMaxColumnSize(String cell) {
+        return maxColumnSize > 0 ? GeneralUtils.truncateText(cell, maxColumnSize) : cell;
+    }
+
+    /**
+     * The LOB text in quotes. When the quoted text is longer than the maximum column length, the end is replaced by the
+     * overflow mark and the closing quote, so the cell is exactly that long. When the mark does not fit, the caller cuts
+     * the text like any other cell.
+     */
     private String stringifyContent(Reader reader) throws IOException {
         try {
             blobContentBuffer.setLength(0);
-            
-            int rest = blobContentMaxLength;
-            if (QUOTE_BLOBS) {
-                blobContentBuffer.append(QUOTE_BLOB_CHAR);
-                rest -= 2;
-            }
-            // Copy reader
+            blobContentBuffer.append(QUOTE_BLOB_CHAR);
             char[] buffer = new char[2000];
-            for (;;) {
+            // Read past the maximum, so that the character after every cut is known and a cut never splits a pair
+            while (maxColumnSize <= 0 || blobContentBuffer.length() <= maxColumnSize) {
                 int count = reader.read(buffer, 0, buffer.length);
                 if (count <= 0) {
                     break;
                 }
-                if (QUOTE_BLOBS && QUOTE_BLOB_REPLACEMENT != null) {
-                    if (QUOTE_BLOB_REPLACEMENT.length() > 1) {
-                        for (int i = 0; i < count; i++) {
-                            if (buffer[i] == QUOTE_BLOB_CHAR) {
-                                if (blobContentBuffer.length() + QUOTE_BLOB_REPLACEMENT.length() > blobContentMaxLength) {
-                                    break;
-                                } else {
-                                    blobContentBuffer.append(QUOTE_BLOB_REPLACEMENT);
-                                    rest -= (QUOTE_BLOB_REPLACEMENT.length() - 1);
-                                }
-                            } else {
-                                blobContentBuffer.append(buffer[i]);
-                            }
-                        }
+                for (int i = 0; i < count; i++) {
+                    if (buffer[i] == QUOTE_BLOB_CHAR) {
+                        blobContentBuffer.append(QUOTE_BLOB_REPLACEMENT);
                     } else {
-                        int limit = Math.min(count, rest);
-                        for (int i = 0; i < limit; i++) {
-                            if (buffer[i] == QUOTE_BLOB_CHAR) {
-                                blobContentBuffer.append(QUOTE_BLOB_REPLACEMENT);
-                            } else {
-                                blobContentBuffer.append(buffer[i]);
-                            }
-                        }               
+                        blobContentBuffer.append(buffer[i]);
                     }
-                } else {
-                    blobContentBuffer.append(buffer, 0, Math.min(count, rest));
-                }
-                if (rest < count) {
-                    // The rest of the text is not read: a first half at the end would lose its second half
-                    int end = blobContentBuffer.length();
-                    if (end > 0 && Character.isHighSurrogate(blobContentBuffer.charAt(end - 1))) {
-                        blobContentBuffer.setLength(end - 1);
-                    }
-                    blobContentBuffer.append(BLOB_OVERFLOW_MARK);
-                    break;
-                } else {
-                    rest -= count;
                 }
             }
-            if (QUOTE_BLOBS) {
-                blobContentBuffer.append(QUOTE_BLOB_CHAR);
+            // When the closing quote does not fit, the opening quote, the text, the mark and the closing quote fill the maximum
+            int textEnd = maxColumnSize - BLOB_OVERFLOW_MARK.length() - 1;
+            if (maxColumnSize > 0 && blobContentBuffer.length() >= maxColumnSize && textEnd > 0) {
+                int end = GeneralUtils.characterEnd(blobContentBuffer, textEnd);
+                // Every quote after the opening one is escaped: keep its backslash with it
+                if (blobContentBuffer.charAt(end) == QUOTE_BLOB_CHAR) {
+                    end--;
+                }
+                blobContentBuffer.setLength(end);
+                blobContentBuffer.append(BLOB_OVERFLOW_MARK);
             }
+            blobContentBuffer.append(QUOTE_BLOB_CHAR);
             return blobContentBuffer.toString();
         } finally {
             ContentUtils.close(reader);
