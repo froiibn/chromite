@@ -31,13 +31,16 @@ import com.seizia.chromite.model.runtime.ProxyProgressMonitor;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.tools.transfer.internal.DTMessages;
-import org.jkiss.utils.CommonUtils;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import java.io.IOException;
 import java.io.PrintStream;
 
 /**
  * Data transfer job
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 진행 글의 원본·대상 이름(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class DataTransferJob extends AbstractJob {
 
@@ -165,8 +168,8 @@ public class DataTransferJob extends AbstractJob {
                 outputName = consumer.getObjectFullName(monitor);
                 monitor.beginTask(
                     NLS.bind(DTMessages.data_transfer_wizard_job_container_name,
-                        CommonUtils.truncateString(inputName, 200),
-                        CommonUtils.truncateString(outputName, 200)), 1);
+                        GeneralUtils.truncateText(inputName, 200),
+                        GeneralUtils.truncateText(outputName, 200)), 1);
 
                 IDataTransferSettings nodeSettings = settings.getNodeSettings(producer);
 

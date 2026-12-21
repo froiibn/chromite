@@ -63,6 +63,7 @@ import java.util.regex.Pattern;
  *   {@code ''}로. 전에는 글자 그대로 들어가 문장이 실행되지 않았다 (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
  * - 2026-12-20 Chromite: 문장 끝 구분자는 {@link #getStatementEnd} 한 규칙으로({@link #generateScript}와 DDL을 잇는 곳들). 글이 주석으로
  *   끝나면 구분자가 주석 안에 들어가 문장이 끝나지 않았다(결함 517, docs/chromite/table-ddl-read-errors.md "끝의 구분자")
+ * - 2026-12-21 Chromite: {@link #getScriptDescription}의 설명(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public final class SQLUtils {
 
@@ -1135,7 +1136,7 @@ public final class SQLUtils {
         }
         sql = sql.replaceAll(" +", " ");
         if (sql.length() > MAX_SQL_DESCRIPTION_LENGTH) {
-            sql = sql.substring(0, MAX_SQL_DESCRIPTION_LENGTH) + " ...";
+            sql = GeneralUtils.truncateText(sql, MAX_SQL_DESCRIPTION_LENGTH) + " ...";
         }
         return sql;
     }

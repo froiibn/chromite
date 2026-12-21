@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.altibase.model.session;
 import com.seizia.chromite.model.admin.sessions.AbstractServerSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
@@ -27,6 +28,9 @@ import java.util.Objects;
 
 /**
  * Session
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 세션 SQL의 짧은 글(7자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class AltibaseServerSession extends AbstractServerSession {
 
@@ -122,7 +126,7 @@ public class AltibaseServerSession extends AbstractServerSession {
         if (CommonUtils.isNotEmpty(qry)) {
 
             if (qry.length() > effectiveLength) {
-                qry = sql.trim().substring(0, 7);
+                qry = qry.substring(0, GeneralUtils.characterEnd(qry, 7));
             }
 
             qry = qry.replaceAll("[\\n\\t]", " ");

@@ -57,6 +57,7 @@ import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.parser.SQLSemanticProcessor;
 import com.seizia.chromite.model.struct.*;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -98,6 +99,7 @@ import java.util.Properties;
  * - 2026-12-20 Chromite: {@link #getSystemDataType}가 모르는 번호에 형식을 지어내지 않고 null을 돌려줌. 번호를 이름으로 한 형식(240, 259)이
  *   시스템 형식 목록에 남아 열·매개변수의 형식과 DDL({@code c 259}, {@code FROM 240})에 쓰였다(결함 556, docs/chromite/model-fixes.md
  *   "SQL Server 형식 목록에 없는 형식")
+ * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class SQLServerDataSource
     extends JDBCDataSource
@@ -309,7 +311,7 @@ public class SQLServerDataSource
             properties.put(
                 SQLServerUtils.isDriverJtds(getContainer().getDriver())
                     ? SQLServerConstants.APPNAME_CLIENT_PROPERTY : SQLServerConstants.APPLICATION_NAME_CLIENT_PROPERTY,
-                CommonUtils.truncateString(DBUtils.getClientApplicationName(getContainer(), context, purpose), 64));
+                GeneralUtils.truncateText(DBUtils.getClientApplicationName(getContainer(), context, purpose), 64));
         }
 
         if (SQLServerUtils.isDriverSqlServer(getContainer().getDriver())) {

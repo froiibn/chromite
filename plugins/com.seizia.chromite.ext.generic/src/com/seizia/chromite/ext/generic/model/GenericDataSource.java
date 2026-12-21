@@ -50,6 +50,7 @@ import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.DBSStructureAssistant;
 import com.seizia.chromite.model.struct.cache.SimpleObjectCache;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.time.ExtendedDateFormat;
 
@@ -62,6 +63,10 @@ import java.util.Properties;
 
 /**
  * GenericDataSource
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(드라이버가 알린 길이, 없으면 48자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서
+ *   자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class GenericDataSource extends JDBCDataSource implements DBPTermProvider, GenericStructContainer {
     private static final Log log = Log.getLog(GenericDataSource.class);
@@ -181,7 +186,7 @@ public class GenericDataSource extends JDBCDataSource implements DBPTermProvider
                             if (maxLength <= 0) {
                                 maxLength = 48;
                             }
-                            jdbcConnection.setClientInfo(name, CommonUtils.truncateString(appName, maxLength));
+                            jdbcConnection.setClientInfo(name, GeneralUtils.truncateText(appName, maxLength));
                             wasPopulated = true;
                             break;
                         }

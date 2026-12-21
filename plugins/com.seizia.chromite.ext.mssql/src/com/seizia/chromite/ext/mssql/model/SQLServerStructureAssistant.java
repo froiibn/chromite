@@ -39,6 +39,7 @@ import com.seizia.chromite.model.struct.DBSObjectReference;
 import com.seizia.chromite.model.struct.DBSObjectType;
 import com.seizia.chromite.model.struct.DBSStructureAssistant;
 import com.seizia.chromite.registry.DataSourceDescriptor;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -49,6 +50,9 @@ import java.util.List;
 
 /**
  * SQLServerStructureAssistant
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 임시 테이블 이름의 앞 116자를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class SQLServerStructureAssistant implements DBSStructureAssistant<SQLServerExecutionContext> {
     private static final Log log = Log.getLog(SQLServerStructureAssistant.class);
@@ -391,7 +395,7 @@ public class SQLServerStructureAssistant implements DBSStructureAssistant<SQLSer
             // Global temporary tables does not contain padding in their names. Use as-is
             return originalName;
         }
-        final String name = originalName.substring(0, 116);
+        final String name = originalName.substring(0, GeneralUtils.characterEnd(originalName, 116));
         for (int i = name.length() - 1; i >= 0; i--) {
             if (name.charAt(i) != '_') {
                 return name.substring(0, i + 1);

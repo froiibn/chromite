@@ -79,6 +79,7 @@ import java.util.*;
  * - 2026-11-25 {@link #initializeContextState}: 다시 열거나 새로 여는 세션의 현재 스키마를 원본 세션이 가진 이름으로 정함
  *   ({@link DB2ExecutionContext#setCurrentSchemaFrom}). 목록을 읽지 않았으면 개체가 null이라 아무것도 하지 않아, Invalidate/Reconnect로 다시 연
  *   세션이 옛 이름을 가진 채 로그인 기본 스키마에 있었다(코드 읽기, docs/chromite/swing-sql-editor-session-ui.md "다시 연결 뒤의 DB")
+ * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(255자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class DB2DataSource extends JDBCDataSource implements DBCQueryPlanner, DBPAdaptable, DBPObjectStatisticsCollector {
 
@@ -326,7 +327,7 @@ public class DB2DataSource extends JDBCDataSource implements DBCQueryPlanner, DB
             try {
                 db2Connection.setClientInfo(
                     JDBCConstants.APPLICATION_NAME_CLIENT_PROPERTY,
-                    CommonUtils.truncateString(
+                    GeneralUtils.truncateText(
                         DBUtils.getClientApplicationName(getContainer(), context, purpose),
                         255));
             } catch (Throwable e) {
