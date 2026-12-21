@@ -71,6 +71,9 @@ import java.util.regex.Pattern;
  * - 2026-12-19 DataDam 요청에만 쓰던 {@code getProductUserAgent()}를 지움(작업 507, docs/chromite/datadam-removal.md)
  * - 2026-12-19 Chromite: {@link #convertToBytes}가 0xFF보다 큰 글자를 {@link IllegalArgumentException}으로 거부함. 전에는 아래 바이트만
  *   남겨 {@code 가}(U+AC00)가 0x00이 되었다(결함 510, docs/chromite/swing-grid-column-filters.md "이진 값")
+ * - 2026-12-21 Chromite: 글을 글자 수로 자르는 곳이 두 반쪽 문자(UTF-16 서로게이트 쌍)를 가르지 않게 하는 한 규칙 {@link #characterEnd}와
+ *   그 규칙으로 자르는 {@link #truncateText}. AI 번들의 {@code AITextUtils.characterEnd}도 이것을 부른다(결함 656,
+ *   docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 public class GeneralUtils {
     private static final Log log = Log.getLog(GeneralUtils.class);
@@ -522,6 +525,31 @@ public class GeneralUtils {
 
     public static boolean isWhitespaceExt(char c) {
         return c <= ' ' || c == 0x160;
+    }
+
+    /**
+     * Where a cut of a text after its first {@code end} characters ends without splitting a character of two halves (a
+     * UTF-16 surrogate pair): {@code end}, or {@code end - 1} when the characters at {@code end - 1} and {@code end} are
+     * such a pair. A cut there keeps one character less.
+     * <p>
+     * Every cut of a text at a fixed count uses this one rule: a half left alone is not Unicode, so it shows as a broken
+     * glyph and becomes {@code ?} or fails when it is written as UTF-8 (a saved name, a file name, a request body).
+     */
+    public static int characterEnd(@NotNull CharSequence text, int end) {
+        return end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1)) &&
+            Character.isLowSurrogate(text.charAt(end)) ? end - 1 : end;
+    }
+
+    /**
+     * The text cut to at most {@code maxLength} characters, as {@link CommonUtils#truncateString} cuts it, but at
+     * {@link #characterEnd} so that the cut never splits a character of two halves.
+     */
+    @Nullable
+    public static String truncateText(@Nullable String text, int maxLength) {
+        if (text != null && text.length() > maxLength) {
+            return text.substring(0, characterEnd(text, maxLength));
+        }
+        return text;
     }
 
     public static boolean isValidEmail(@NotNull String email) {

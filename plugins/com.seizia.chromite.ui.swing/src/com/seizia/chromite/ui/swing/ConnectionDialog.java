@@ -46,6 +46,7 @@ import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.ConnectionTestJob;
 import com.seizia.chromite.utils.DataSourceUtils;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -140,6 +141,7 @@ import java.util.StringTokenizer;
  *   (앱 변경 399, docs/chromite/swing-frontend.md "JDBC URL로 새 연결", docs/chromite/swing-conn-advanced.md "개체 탐색기 보기")
  * - 2026-12-15 Remember password를 끄고 입력한 비밀번호를 새 연결의 Connect와 편집 뒤 받아들인 다시 연결이 묻지 않고 씀(저장은 하지 않음).
  *   전에는 폼이 그 비밀번호를 버려 연결이 다시 물었다(앱 변경 404, docs/chromite/swing-frontend.md "저장하지 않은 비밀번호로 연결")
+ * - 2026-12-21 기본 연결 이름(50자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 남아 저장된 이름이 깨졌다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ConnectionDialog extends JDialog {
 
@@ -898,6 +900,6 @@ final class ConnectionDialog extends JDialog {
                 name = part;
             }
         }
-        return CommonUtils.trim(CommonUtils.truncateString(name, 50));
+        return CommonUtils.trim(GeneralUtils.truncateText(name, 50));
     }
 }

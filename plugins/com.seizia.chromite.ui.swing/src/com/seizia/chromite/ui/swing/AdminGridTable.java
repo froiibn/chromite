@@ -20,6 +20,7 @@ import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.model.admin.space.SpaceColumn;
 import com.seizia.chromite.model.admin.space.SpaceFormat;
 import com.seizia.chromite.ui.swing.internal.AdminViewMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -57,6 +58,7 @@ import java.util.List;
  * 변경 이력:
  * - 2026-11-07 최초 작성: 공간 사용량·서버 로그 (docs/chromite/swing-admin-tools.md)
  * - 2026-11-09 단축키를 플랫폼 명령 키로({@link UiKeys}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
+ * - 2026-12-21 칸의 긴 글 도구 설명을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class AdminGridTable extends JTable {
 
@@ -372,7 +374,7 @@ final class AdminGridTable extends JTable {
                 // The exact size behind the rounded unit
                 toolTip = NLS.bind(AdminViewMessages.admin_bytes_tip, SpaceFormat.exact(number.longValue()));
             } else if (text.length() > 40) {
-                toolTip = text.length() > MAX_TOOL_TIP ? text.substring(0, MAX_TOOL_TIP) + "…" : text; //$NON-NLS-1$
+                toolTip = text.length() > MAX_TOOL_TIP ? text.substring(0, GeneralUtils.characterEnd(text, MAX_TOOL_TIP)) + "…" : text; //$NON-NLS-1$
             }
             setToolTipText(toolTip);
             return this;

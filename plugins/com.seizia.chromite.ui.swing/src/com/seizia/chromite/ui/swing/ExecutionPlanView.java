@@ -39,6 +39,7 @@ import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.runtime.properties.ObjectAttributeDescriptor;
 import com.seizia.chromite.runtime.properties.ObjectPropertyDescriptor;
 import com.seizia.chromite.runtime.properties.PropertyCollector;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -125,6 +126,7 @@ import java.util.Set;
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 세 보기의 노드 목록은 모델의 {@link DBCPlanUtils}로({@link #NODE_OPTIONS}): 결함 646이 같은 null 건너뛰기를 모델에 두어 이 클래스의
  *   사본을 지움(결함 647, docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 계획 나무의 쿼리 첫 줄(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ExecutionPlanView {
 
@@ -761,7 +763,7 @@ final class ExecutionPlanView {
     private String getTreeText(@NotNull Row row) {
         if (row.item instanceof Entry entry) {
             String firstLine = entry.query().strip().lines().findFirst().orElse("");
-            String text = NLS.bind(EditorMessages.editor_plan_query, row.number, CommonUtils.truncateString(firstLine, 200));
+            String text = NLS.bind(EditorMessages.editor_plan_query, row.number, GeneralUtils.truncateText(firstLine, 200));
             return entry.error() != null ? text + " - " + entry.error() : text;
         }
         DBCPlanNode node = (DBCPlanNode) row.item;

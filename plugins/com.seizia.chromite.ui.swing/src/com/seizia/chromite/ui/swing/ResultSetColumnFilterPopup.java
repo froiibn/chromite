@@ -44,8 +44,8 @@ import com.seizia.chromite.model.sql.SQLQueryContainer;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.sql.data.SQLQueryColumnValues;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.ArrayUtils;
-import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -110,6 +110,7 @@ import java.util.Objects;
  * - 2026-12-19 연산자 조건으로 채운 칸은 치기 전까지 그 조건의 값({@link #parseValue}): 채운 글자를 지금의 이진 표시 형식으로 다시 읽어
  *   다른 바이트가 되었다. 16진수로 건 {@code b8 = 0x00000000000007D1}을 텍스트 형식에서 ≠로 바꾸면 {@code b8 <> 0x3030…374431}로 걸렀다
  *   (결함 490, docs/chromite/swing-grid-column-filters.md)
+ * - 2026-12-21 값 읽기 오류 글(80자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetColumnFilterPopup {
 
@@ -890,7 +891,7 @@ final class ResultSetColumnFilterPopup {
         }
         valuesJob = null;
         String message = ErrorText.describe(error);
-        valuesStatus.setText(NLS.bind(GridFilterMessages.gridfilter_values_failed, CommonUtils.truncateString(message.replace('\n', ' '), 80)));
+        valuesStatus.setText(NLS.bind(GridFilterMessages.gridfilter_values_failed, GeneralUtils.truncateText(message.replace('\n', ' '), 80)));
         valuesStatus.setToolTipText(message);
         loadMoreButton.setVisible(false);
     }

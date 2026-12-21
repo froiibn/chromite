@@ -26,6 +26,7 @@ import com.seizia.chromite.model.exec.plan.DBCPlanCostNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
 import com.seizia.chromite.model.exec.plan.DBCPlanUtils;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -78,6 +79,7 @@ import java.util.regex.Pattern;
  *   (결함 645, docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 뿌리·자식 노드 목록은 모델의 {@link DBCPlanUtils}로: 계획 보기의 같은 사본을 지움(결함 647,
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 노드 글의 첫 줄(300자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class PlanDiagramBuilder {
 
@@ -149,7 +151,7 @@ final class PlanDiagramBuilder {
         while (line.startsWith(";")) { //$NON-NLS-1$
             line = line.substring(1).strip();
         }
-        return CommonUtils.truncateString(line, 300);
+        return GeneralUtils.truncateText(line, 300);
     }
 
     /**

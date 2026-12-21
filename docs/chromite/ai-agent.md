@@ -737,7 +737,8 @@ MariaDB 11과 PostgreSQL 17(읽기 전용 SELECT만, 개체 없음)이다. 쪽 �
 
 ### 두 반쪽 문자를 가르지 않는 자르기 (2026-12-21, 결함 653)
 
-모델에 가는 글을 글자 수로 자르는 곳은 모두 `AITextUtils.characterEnd`(model.ai, model.ai.tools도 씀)로 자르는 곳을 정한다. 자르는 곳의 앞 글자와 뒤
+모델에 가는 글을 글자 수로 자르는 곳은 모두 `AITextUtils.characterEnd`(model.ai, model.ai.tools도 씀)로 자르는 곳을 정한다. 이 함수는 model 번들의
+`GeneralUtils.characterEnd`를 불러, 다른 화면과 같은 규칙을 쓴다([swing-frontend.md](swing-frontend.md) "화면 글을 자르는 곳의 두 반쪽 문자"). 자르는 곳의 앞 글자와 뒤
 글자가 두 반쪽 문자(UTF-16 서로게이트 쌍, 예: 이모지)면 한 자 앞에서 자른다. 그래서 한 자 덜 남는다(`"..."`를 붙이는 곳은 그대로 붙인다).
 
 - 쓰는 곳:
@@ -3288,6 +3289,8 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 `AITextUtils.characterEnd`의 규칙을 model `GeneralUtils.characterEnd`로 옮기고 그것을 부름(동작은 같다). ui.swing의 다른 화면도
+  같은 규칙으로 자른다(결함 656, `chromite/defect-656-ui-text-cuts`, [swing-frontend.md](swing-frontend.md) "화면 글을 자르는 곳의 두 반쪽 문자").
 - 2026-12-21 Agent 화면에서 자르는 글(대화 제목 48자, 확인 대화상자의 인수 값 400자, 도구 카드의 인수·결과 글 6,000자와 오류 글 160자)도 두 반쪽
   문자를 가르지 않음(결함 655, `chromite/defect-655-ai-ui-text-cuts`, 위 "화면에서 자르는 글"). 전에는 반쪽이 깨진 글자로 보였고, 제목에 반쪽이
   남은 대화는 저장되지 않았다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 대화 제목과 대화 기록·저장, 도구 실행 확인 대화상자, 도구 호출 카드)

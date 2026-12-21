@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.IOException;
@@ -69,6 +70,7 @@ import java.util.Locale;
  * - 2026-11-08 {@code @updated}를 쓰지 않음(읽고 버림): 동시에 고친 쿼리가 Git에서 그 줄로 늘 충돌하던 문제
  *   (docs/chromite/swing-query-library.md "저장 형식")
  * - 2026-11-12 예약 시각 키 이름을 {@link ScheduleTiming#getWhenKey}에서 얻음(작업 예약과 같은 키, docs/chromite/task-scheduling.md)
+ * - 2026-12-21 쿼리·폴더 파일 이름(120자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음. 전에는 반쪽이 파일 이름에 남았다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class QueryLibraryFile {
 
@@ -340,7 +342,7 @@ final class QueryLibraryFile {
     static String toFileName(@NotNull String name) {
         String result = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").strip(); //$NON-NLS-1$ //$NON-NLS-2$
         if (result.length() > 120) {
-            result = result.substring(0, 120).strip();
+            result = result.substring(0, GeneralUtils.characterEnd(result, 120)).strip();
         }
         while (result.endsWith(".") || result.endsWith(" ")) { //$NON-NLS-1$ //$NON-NLS-2$
             result = result.substring(0, result.length() - 1);

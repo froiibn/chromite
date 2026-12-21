@@ -77,6 +77,7 @@ import com.seizia.chromite.model.virtual.DBVEntityForeignKey;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.jobs.DataSourceJob;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -258,6 +259,7 @@ import java.util.function.Consumer;
  *   없었다(SQL Server는 빈 하위 메뉴) (결함 490, docs/chromite/swing-grid-column-filters.md "이진 값")
  * - 2026-12-19 "이진 표시 형식" 메뉴의 표시가 값이 보이는 형식(연결 저장소의 값)을 따르고, 드라이버 기본값이 있는 연결(SQL Server)에서 고른 형식은
  *   그 연결에 씀: 전역 저장소는 텍스트를 담지 못해 "텍스트"를 골라도 바뀌지 않았다 (결함 500, docs/chromite/swing-options.md "이진 값 표시 형식의 기본값")
+ * - 2026-12-21 필터 메뉴의 값(60자)과 읽기 오류 상태 글(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetViewerPanel extends JPanel {
 
@@ -1414,7 +1416,7 @@ final class ResultSetViewerPanel extends JPanel {
         // Value; they are not offered as filter values
         if (value != null && !(value instanceof ResultSetCellContent) && !(value instanceof DBGeometry) && !ResultSetGridReceiver.isComplexValue(value)
             && !(value instanceof ResultSetCursorView.Snapshot)) {
-            String shown = CommonUtils.truncateString(String.valueOf(getDisplayValue(row, modelColumn)).replaceAll("\\s+", " "), 60); //$NON-NLS-1$ //$NON-NLS-2$
+            String shown = GeneralUtils.truncateText(String.valueOf(getDisplayValue(row, modelColumn)).replaceAll("\\s+", " "), 60); //$NON-NLS-1$ //$NON-NLS-2$
             for (DBCLogicalOperator operator : new DBCLogicalOperator[]{
                 DBCLogicalOperator.EQUALS, DBCLogicalOperator.NOT_EQUALS, DBCLogicalOperator.GREATER, DBCLogicalOperator.LESS}) {
                 if (supportsOperator(binding, operator)) {
@@ -2771,7 +2773,7 @@ final class ResultSetViewerPanel extends JPanel {
         }
         if (error != null) {
             String message = ErrorText.describe(error);
-            statusMessage = NLS.bind(EditorMessages.editor_viewer_read_failed, CommonUtils.truncateString(message.replace('\n', ' '), 200));
+            statusMessage = NLS.bind(EditorMessages.editor_viewer_read_failed, GeneralUtils.truncateText(message.replace('\n', ' '), 200));
             host.appendError(NLS.bind(EditorMessages.editor_viewer_cant_read_again, message));
             log.debug("Result read failed", error);
             // The data filter stays what the grid shows: the failed filter was only a copy

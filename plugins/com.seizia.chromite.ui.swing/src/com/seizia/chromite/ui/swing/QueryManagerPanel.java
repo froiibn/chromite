@@ -50,6 +50,7 @@ import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
 import com.seizia.chromite.ui.swing.internal.QueryManagerMessages;
 import com.seizia.chromite.ui.swing.internal.SettingsMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.PrefUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.eclipse.osgi.util.NLS;
@@ -140,6 +141,7 @@ import java.util.function.ToLongFunction;
  *   docs/chromite/swing-query-manager.md "정렬과 목록에서 빼기")
  * - 2026-12-20 열기·복사의 문장 끝 {@code ;}를 {@link SQLUtils#getStatementEnd}로: 주석으로 끝나는 문장은 {@code ;}가 주석 안에 들어가
  *   다음 문장과 한 문장이 되었다 (결함 519, docs/chromite/swing-query-manager.md "열기와 복사의 문장 끝")
+ * - 2026-12-21 문장 열의 글과 문장·결과 도구 설명을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -1075,7 +1077,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
         @NotNull
         String getStatementCell() {
             if (statementCellEvent != event) {
-                statementCell = CommonUtils.truncateString(getStatementText().replaceAll("\\s+", " ").trim(), //$NON-NLS-1$ //$NON-NLS-2$
+                statementCell = GeneralUtils.truncateText(getStatementText().replaceAll("\\s+", " ").trim(), //$NON-NLS-1$ //$NON-NLS-2$
                     MAX_STATEMENT_COLUMN_TEXT);
                 statementCellEvent = event;
             }
@@ -1292,7 +1294,7 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
                 case COL_TIME -> formatTime(FULL_TIME_FORMAT, entry.getTime());
                 case COL_STATEMENT, COL_RESULT -> {
                     String text = column == COL_STATEMENT ? entry.getStatementText() : entry.getResult();
-                    yield text.isEmpty() ? null : CommonUtils.truncateString(text, MAX_TOOLTIP_TEXT);
+                    yield text.isEmpty() ? null : GeneralUtils.truncateText(text, MAX_TOOLTIP_TEXT);
                 }
                 default -> null;
             });

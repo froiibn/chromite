@@ -167,6 +167,7 @@ import java.util.Set;
  *   그 값 (앱 변경 411, docs/chromite/swing-data-transfer.md "가져온 행 내보내기", "동시에 읽는 테이블 수")
  * - 2026-12-16 출력 페이지의 스크롤 내용이 보기 폭을 따름({@link OptionsDialog.PageView}): 한 줄 폭으로 놓여 작은 마법사에서 옆으로
  *   스크롤되고 글이 줄을 바꾸지 않았다 (결함 419, docs/chromite/swing-data-transfer.md "좁은 마법사의 체크 상자 글")
+ * - 2026-12-21 원본 이름(200자)과 요약의 원본 이름(300자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class DataExportWizard extends DataTransferWizard {
 
@@ -977,7 +978,7 @@ final class DataExportWizard extends DataTransferWizard {
     @NotNull
     @Override
     protected String describeSource(@NotNull DataTransferPipe pipe) {
-        return pipe.getProducer() == null ? "?" : CommonUtils.truncateString(pipe.getProducer().getObjectName(), 200);
+        return pipe.getProducer() == null ? "?" : GeneralUtils.truncateText(pipe.getProducer().getObjectName(), 200);
     }
 
     @NotNull
@@ -1844,7 +1845,7 @@ final class DataExportWizard extends DataTransferWizard {
             summary.append(ToolsMessages.export_summary_source).append('\n');
             for (SourceItem item : sources) {
                 if (item.selected()[0]) {
-                    summary.append("    ").append(CommonUtils.truncateString(DBUtils.getObjectFullName(item.container(), DBPEvaluationContext.UI), 300)).append('\n');
+                    summary.append("    ").append(GeneralUtils.truncateText(DBUtils.getObjectFullName(item.container(), DBPEvaluationContext.UI), 300)).append('\n');
                 }
             }
             if (query != null && !extractPage.isFetchedRows()) {

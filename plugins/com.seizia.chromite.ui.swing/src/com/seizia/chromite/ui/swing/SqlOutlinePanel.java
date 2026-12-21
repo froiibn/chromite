@@ -24,6 +24,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.AbstractJob;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.jkiss.code.NotNull;
@@ -78,6 +79,7 @@ import java.util.function.Supplier;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-sql-editor-ergonomics.md)
  * - 2026-12-15 문장 목록을 나무로 바꾸고 문장 안 구조를 보임(SWT Outline의 문장 안 나무, 앱 변경 410, P24,
  *   docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
+ * - 2026-12-21 문장 요약을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class SqlOutlinePanel extends JPanel {
 
@@ -475,7 +477,7 @@ final class SqlOutlinePanel extends JPanel {
             String stripped = line.strip();
             if (!stripped.isEmpty() && !stripped.startsWith("--") && !stripped.startsWith("/*") && !stripped.startsWith("*")) { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 String summary = stripped.replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-                return summary.length() > MAX_SUMMARY_LENGTH ? summary.substring(0, MAX_SUMMARY_LENGTH) + "…" : summary; //$NON-NLS-1$
+                return summary.length() > MAX_SUMMARY_LENGTH ? summary.substring(0, GeneralUtils.characterEnd(summary, MAX_SUMMARY_LENGTH)) + "…" : summary; //$NON-NLS-1$
             }
         }
         return statement.strip().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$

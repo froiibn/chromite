@@ -34,6 +34,7 @@ import com.seizia.chromite.model.impl.jdbc.data.JDBCContentChars;
 import com.seizia.chromite.model.impl.jdbc.data.JDBCContentLOB;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.io.ByteArrayOutputStream;
@@ -75,6 +76,7 @@ import java.nio.file.Path;
  *   (앱 변경 411 검토, docs/chromite/swing-data-transfer.md "가져온 행 내보내기")
  * - 2026-12-17 복사한 문장의 값({@link #toCopyValue}): Copy As SQL이 LOB·이진 칸을 SQL 만들기와 같은 리터럴로 쓰되 DB를 읽지 않음.
  *   DB만 가진 LOB는 null (결함 431, docs/chromite/swing-result-generate-sql.md "결과 칸의 SQL 값")
+ * - 2026-12-21 값 패널이 읽는 LOB 글({@link #MAX_LOAD_SIZE}자)과 칸의 앞부분({@link #readPreview})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음: 자른 곳 뒤 한 자를 더 읽어 정함(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetCellContent {
 
@@ -193,7 +195,14 @@ final class ResultSetCellContent {
                     while (text.length() < limit && (count = in.read(buffer, 0, Math.min(buffer.length, limit - text.length()))) > 0) {
                         text.append(buffer, 0, count);
                     }
-                    return in.read() >= 0 ? text + PREVIEW_MORE : text.toString();
+                    int next = in.read();
+                    if (next < 0) {
+                        return text.toString();
+                    }
+                    // The character after the cut tells whether the cut splits a character of two halves
+                    int end = text.length();
+                    text.append((char) next);
+                    return text.substring(0, GeneralUtils.characterEnd(text, end)) + PREVIEW_MORE;
                 }
             }
             // One byte more than the display format shows, so that it marks the rest
@@ -296,8 +305,15 @@ final class ResultSetCellContent {
             while (out.length() < MAX_LOAD_SIZE && (count = in.read(buffer, 0, Math.min(buffer.length, MAX_LOAD_SIZE - out.length()))) > 0) {
                 out.append(buffer, 0, count);
             }
-            boolean truncated = out.length() >= MAX_LOAD_SIZE && (length > out.length() || in.read() >= 0);
-            return new Loaded(null, out.toString(), Math.max(length, out.length()), truncated);
+            int read = out.length();
+            int next = read >= MAX_LOAD_SIZE ? in.read() : -1;
+            boolean truncated = read >= MAX_LOAD_SIZE && (length > read || next >= 0);
+            if (next >= 0) {
+                // The character after the cut tells whether the cut splits a character of two halves
+                out.append((char) next);
+                out.setLength(GeneralUtils.characterEnd(out, read));
+            }
+            return new Loaded(null, out.toString(), Math.max(length, read), truncated);
         }
     }
 

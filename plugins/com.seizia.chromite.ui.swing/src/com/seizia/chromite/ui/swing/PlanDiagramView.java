@@ -18,6 +18,7 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -68,6 +69,7 @@ import java.util.List;
  * - 2026-11-09 Ctrl+휠 확대를 플랫폼 명령 키로({@link UiKeys#isCommandDown}: macOS Command, 앱 변경 #24) (docs/chromite/shortcuts.md)
  * - 2026-12-15 접근성 역할(캔버스)과 이름(보기 이름 "그래픽"): 없던 접근성 정보(앱 변경 415, P27, docs/chromite/swing-frontend.md
  *   "아이콘 단추의 접근성 이름")
+ * - 2026-12-21 도구 설명의 긴 값(600자)과 너비에 맞춘 노드 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class PlanDiagramView extends JComponent implements Scrollable, Accessible {
 
@@ -565,7 +567,7 @@ final class PlanDiagramView extends JComponent implements Scrollable, Accessible
     @NotNull
     private static String abbreviate(@NotNull String text) {
         // Tool tips do not wrap: break long values into lines
-        String cut = text.length() > 600 ? text.substring(0, 600) + "…" : text; //$NON-NLS-1$
+        String cut = text.length() > 600 ? text.substring(0, GeneralUtils.characterEnd(text, 600)) + "…" : text; //$NON-NLS-1$
         StringBuilder wrapped = new StringBuilder();
         int lineLength = 0;
         for (int i = 0; i < cut.length(); i++) {
@@ -913,13 +915,13 @@ final class PlanDiagramView extends JComponent implements Scrollable, Accessible
         int high = text.length();
         while (low < high) {
             int middle = (low + high + 1) / 2;
-            if (font.getStringBounds(text.substring(0, middle) + ellipsis, context).getWidth() <= maxWidth) {
+            if (font.getStringBounds(text.substring(0, GeneralUtils.characterEnd(text, middle)) + ellipsis, context).getWidth() <= maxWidth) {
                 low = middle;
             } else {
                 high = middle - 1;
             }
         }
-        return text.substring(0, low) + ellipsis;
+        return text.substring(0, GeneralUtils.characterEnd(text, low)) + ellipsis;
     }
 
     @NotNull

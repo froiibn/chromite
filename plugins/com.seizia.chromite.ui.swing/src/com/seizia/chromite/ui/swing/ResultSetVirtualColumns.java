@@ -81,6 +81,7 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-saved-filters-virtual-columns.md "가상 열")
+ * - 2026-12-21 식 미리 보기 값(200자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetVirtualColumns {
 
@@ -436,7 +437,7 @@ final class ResultSetVirtualColumns {
         } catch (StackOverflowError e) {
             return NLS.bind(GridVirtualMessages.gridvirt_column_expression_invalid, "recursion"); //$NON-NLS-1$
         }
-        return value == null ? "NULL" : CommonUtils.truncateString(String.valueOf(value), 200); //$NON-NLS-1$
+        return value == null ? "NULL" : GeneralUtils.truncateText(String.valueOf(value), 200); //$NON-NLS-1$
     }
 
     /**
