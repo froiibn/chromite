@@ -29,6 +29,10 @@ import org.jkiss.utils.Pair;
  *
  * @see <a href="https://docs.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-addextendedproperty-transact-sql">sp_addextendedproperty</a>
  * @see <a href="https://docs.microsoft.com/en-us/sql/relational-databases/system-catalog-views/extended-properties-catalog-views-sys-extended-properties">sys.extended_properties</a>
+ * <p>
+ * 변경 이력:
+ * - 2026-12-22 Chromite: {@link #getExtendedPropertyObject}의 설명에 뷰의 수준 1 종류({@code View})를 적음 (결함 685,
+ *   docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
  */
 public interface SQLServerExtendedPropertyOwner extends SQLServerObject {
 
@@ -49,7 +53,7 @@ public interface SQLServerExtendedPropertyOwner extends SQLServerObject {
      * the minor id is {@code > 0}, then following objects may be returned for given {@code level}:
      * <ul>
      * <li>{@code level 0 - Schema}</li>
-     * <li>{@code level 1 - Table}</li>
+     * <li>{@code level 1 - Table} (a view: {@code View})</li>
      * <li>{@code level 2 - Column}</li>
      * </ul>
      */

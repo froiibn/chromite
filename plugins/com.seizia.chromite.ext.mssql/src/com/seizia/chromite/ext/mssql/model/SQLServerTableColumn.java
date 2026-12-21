@@ -65,6 +65,8 @@ import java.util.List;
  *   docs/chromite/schema-compare.md "사용자 정의 형식")
  * - 2026-12-20 Chromite: 기본값 제약 조건의 설명({@link #getDefaultConstraintDescription})과 시스템 이름 여부를 열 목록과 함께 읽음. 테이블 DDL이
  *   제약 조건 이름과 그 설명을 쓴다 (결함 589, docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-22 Chromite: 확장 속성 문장의 수준 1 종류가 열의 테이블·뷰의 것. 전에는 늘 {@code 'Table'}이라 뷰 열의 확장 속성이 15135
+ *   오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
  */
 public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> implements
     DBSTableColumn, DBSTypedObjectEx, DBPNamedObject2, DBPOrderedObject, DBPHiddenObject,
@@ -483,7 +485,7 @@ public class SQLServerTableColumn extends JDBCTableColumn<SQLServerTableBase> im
             case 0:
                 return new Pair<>("Schema", getTable().getSchema());
             case 1:
-                return new Pair<>("Table", getTable());
+                return new Pair<>(getTable().getExtendedPropertyLevelType(), getTable());
             case 2:
                 return new Pair<>("Column", this);
             default:
