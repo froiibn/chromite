@@ -31,10 +31,14 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.HierarchyListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 메인 창 오른쪽 아래에 잠깐 떠 있는 알림(토스트).
@@ -43,6 +47,12 @@ import java.util.List;
  * (SWT 버전도 비모달 알림 팝업을 쓴다). 별도 창 대신 메인 창의 레이어 창({@link JLayeredPane#POPUP_LAYER})에 올려
  * 포커스를 빼앗지 않고 창과 함께 움직이게 했다. 여러 알림은 위로 쌓이고, 일정 시간 뒤 사라진다(오류는 더 오래).
  * 알림을 누르면 {@code feedback} 동작(있으면)을 실행하고 닫는다. 모든 메서드는 EDT에서 호출한다.
+ * 알림을 띄울 때 앱의 대화상자가 열려 있으면 레이어 창에 올리지 않는다: 대화상자는 메인 창 위의 별도 창이라 레이어 창을 덮는다
+ * (내보내기 마법사가 알림의 아이콘과 제목을 가렸다). 그때는 그 대화상자가 소유한 포커스를 받지 않는 창({@link JWindow})에 담아
+ * 대화상자의 오른쪽 위(제목 표시줄 바로 아래)에서 아래로 쌓는다. 대화상자의 동작 단추(다음, 마침, 취소)는 아래쪽에 있어 오른쪽
+ * 아래에 두면 단추를 가리기 때문이다. 대화상자가 작아 알림이 아래로 넘쳐도 자르거나 옮기지 않고 그 자리에 둔다. 대화상자를 옮기거나
+ * 크기를 바꾸면 따라간다. 소유한 창은 운영체제가 늘 소유자 위에 두고, 모달 대화상자의 자식이라 막히지 않으며, 다른 앱 위로는
+ * 뜨지 않는다(항상 위 창과 달리). 대화상자가 닫히면 소유한 창도 닫히므로 남은 알림은 다음 대화상자나 레이어 창으로 옮긴다.
  *
  * 변경 이력:
  * - 2026-11-06 B단계: 최초 작성 (docs/chromite/swing-frontend.md "구현 현황 — B단계")
@@ -59,6 +69,9 @@ import java.util.List;
  *   작업 완료 소리({@link #playCompletionSound}). 키는 SWT와 같은 모델 키이고, 기본값은 이 제품의 전 동작(정보 6초, 소리 없음)을
  *   지키도록 {@link #getPreferences}가 모델 기본값(10초, 소리 켬)을 바꿔 둔다 (docs/chromite/swing-notifications.md)
  * - 2026-12-15 × 단추의 화면 낭독기용 이름 "닫기"(앱 변경 415, P27, docs/chromite/swing-frontend.md "아이콘 단추의 접근성 이름")
+ * - 2026-12-21 대화상자가 열려 있을 때 띄운 알림이 대화상자에 가려지던 문제: 그 대화상자가 소유한 포커스를 받지 않는 창에 담아
+ *   대화상자의 오른쪽 위(제목 표시줄 아래, 아래쪽 동작 단추를 가리지 않게)에 띄우고, 대화상자가 닫히면 남은 알림을 옮김
+ *   (작업 662, docs/chromite/swing-notifications.md "알림의 자리")
  */
 final class NotificationToast extends JPanel {
 
@@ -92,6 +105,11 @@ final class NotificationToast extends JPanel {
     private final JRootPane rootPane;
     private final Timer closeTimer;
     private final boolean persistent;
+    // The window holding the toast above a dialog, and the listener on that dialog; null while the toast is in the layered pane
+    @Nullable
+    private JWindow window;
+    @Nullable
+    private DialogListener dialogListener;
 
     /**
      * @param actions   answer buttons below the message; each closes the toast, then runs
@@ -231,12 +249,114 @@ final class NotificationToast extends JPanel {
         JRootPane rootPane = frame.getRootPane();
         List<NotificationToast> toasts = getToasts(rootPane);
         toasts.add(toast);
-        rootPane.getLayeredPane().add(toast, JLayeredPane.POPUP_LAYER);
+        toast.attach(findDialog());
         layoutToasts(rootPane);
         if (!toast.persistent) {
             toast.closeTimer.start();
         }
         return toast;
+    }
+
+    /**
+     * The dialog a new toast must stay above: the active window if it is a dialog, else (the app is not active) the last
+     * created dialog that is still open. Null when no dialog is open.
+     */
+    @Nullable
+    private static Window findDialog() {
+        Window active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+        if (active instanceof Dialog && active.isShowing()) {
+            return active;
+        }
+        Window dialog = null;
+        for (Window window : Window.getWindows()) {
+            if (window instanceof Dialog && window.isShowing()) {
+                dialog = window;
+            }
+        }
+        return dialog;
+    }
+
+    /**
+     * Puts the toast in the frame's layered pane, or with a dialog open, in a window of its own owned by the dialog
+     * (placed by {@link #layoutToasts}).
+     */
+    private void attach(@Nullable Window dialog) {
+        if (dialog == null) {
+            rootPane.getLayeredPane().add(this, JLayeredPane.POPUP_LAYER);
+            return;
+        }
+        window = new JWindow(dialog);
+        // Never takes the focus from the dialog: typing goes on in the dialog
+        window.setFocusableWindowState(false);
+        window.setType(Window.Type.POPUP);
+        if (dialog.getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(
+            GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)) {
+            // Clear outside the rounded border, as over the frame
+            window.setBackground(new Color(0, 0, 0, 0));
+            window.getRootPane().setOpaque(false);
+            ((JComponent) window.getContentPane()).setOpaque(false);
+        }
+        window.getContentPane().add(this);
+        dialogListener = new DialogListener(dialog);
+        dialog.addHierarchyListener(dialogListener);
+        dialog.addComponentListener(dialogListener);
+    }
+
+    /**
+     * Keeps the toast window at the dialog's top right when the dialog moves or is resized, and moves the toast off the dialog
+     * when the dialog closes.
+     */
+    private final class DialogListener extends ComponentAdapter implements HierarchyListener {
+        private final Window dialog;
+
+        DialogListener(@NotNull Window dialog) {
+            this.dialog = dialog;
+        }
+
+        @Override
+        public void componentMoved(ComponentEvent e) {
+            layoutToasts(rootPane);
+        }
+
+        @Override
+        public void componentResized(ComponentEvent e) {
+            layoutToasts(rootPane);
+        }
+
+        @Override
+        public void hierarchyChanged(HierarchyEvent e) {
+            // Called inside the dialog's hide (dispose or setVisible(false)), which takes its owned windows along. A component
+            // listener would miss dispose: it drops the queued "hidden" event of the window
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !dialog.isShowing()) {
+                SwingUtilities.invokeLater(() -> leave(dialog));
+            }
+        }
+    }
+
+    /**
+     * The dialog closed: the toast stays for the rest of its time, above the next dialog or in the frame.
+     */
+    private void leave(@NotNull Window dialog) {
+        if (window != null && window.getOwner() == dialog && !dialog.isShowing()) {
+            detach();
+            attach(findDialog());
+            layoutToasts(rootPane);
+        }
+    }
+
+    private void detach() {
+        if (window == null) {
+            JLayeredPane layeredPane = rootPane.getLayeredPane();
+            layeredPane.remove(this);
+            layeredPane.repaint(getBounds());
+            return;
+        }
+        window.getOwner().removeHierarchyListener(dialogListener);
+        window.getOwner().removeComponentListener(dialogListener);
+        window.getContentPane().remove(this);
+        window.dispose();
+        window = null;
+        dialogListener = null;
     }
 
     /**
@@ -318,9 +438,7 @@ final class NotificationToast extends JPanel {
     private void close() {
         closeTimer.stop();
         if (getToasts(rootPane).remove(this)) {
-            JLayeredPane layeredPane = rootPane.getLayeredPane();
-            layeredPane.remove(this);
-            layeredPane.repaint(getBounds());
+            detach();
             layoutToasts(rootPane);
         }
     }
@@ -347,12 +465,16 @@ final class NotificationToast extends JPanel {
     }
 
     /**
-     * Stacks the toasts upwards from the lower right corner (newest at the bottom).
+     * Stacks the toasts of the layered pane upwards from the lower right corner of the frame (newest at the bottom), and the
+     * toasts in windows of their own downwards from the upper right corner of their dialog, under its title bar (newest at the
+     * top): the dialog's action buttons are at its bottom. A small dialog does not cut or move them.
      */
     private static void layoutToasts(@NotNull JRootPane rootPane) {
         JLayeredPane layeredPane = rootPane.getLayeredPane();
         List<NotificationToast> toasts = getToasts(rootPane);
         int bottom = layeredPane.getHeight() - MARGIN - getStatusBarHeight(rootPane);
+        // The top of the next toast over each dialog, on the screen
+        Map<Window, Integer> dialogTops = new HashMap<>();
         for (int i = toasts.size() - 1; i >= 0; i--) {
             NotificationToast toast = toasts.get(i);
             // The wrapped message's preferred height follows its current width: lay the toast out at its width first.
@@ -361,11 +483,44 @@ final class NotificationToast extends JPanel {
             toast.setSize(WIDTH, Short.MAX_VALUE);
             toast.validate();
             Dimension size = toast.getPreferredSize();
-            toast.setBounds(layeredPane.getWidth() - WIDTH - MARGIN, bottom - size.height, WIDTH, size.height);
-            toast.validate();
-            bottom -= size.height + GAP;
+            if (toast.window == null) {
+                toast.setBounds(layeredPane.getWidth() - WIDTH - MARGIN, bottom - size.height, WIDTH, size.height);
+                toast.validate();
+                bottom -= size.height + GAP;
+                continue;
+            }
+            Window dialog = toast.window.getOwner();
+            if (!dialog.isShowing()) {
+                // The dialog closed: the toast is about to move (leave), and its window must not come back on its own
+                continue;
+            }
+            Rectangle area = getContentBounds(dialog);
+            int top = dialogTops.getOrDefault(dialog, area.y + MARGIN);
+            toast.window.setBounds(area.x + area.width - WIDTH - MARGIN, top, WIDTH, size.height);
+            toast.window.validate();
+            if (!toast.window.isVisible()) {
+                // Only once: showing an already visible window would bring it to the front again
+                toast.window.setVisible(true);
+            }
+            dialogTops.put(dialog, top + size.height + GAP);
         }
         layeredPane.repaint();
+    }
+
+    /**
+     * The dialog's area under its title bar, on the screen: its content pane, which is also below a title bar the look and feel
+     * paints in the root pane.
+     */
+    @NotNull
+    private static Rectangle getContentBounds(@NotNull Window dialog) {
+        if (dialog instanceof RootPaneContainer container && container.getContentPane().isShowing()) {
+            Container content = container.getContentPane();
+            return new Rectangle(content.getLocationOnScreen(), content.getSize());
+        }
+        Insets insets = dialog.getInsets();
+        Point location = dialog.getLocationOnScreen();
+        return new Rectangle(location.x + insets.left, location.y + insets.top,
+            dialog.getWidth() - insets.left - insets.right, dialog.getHeight() - insets.top - insets.bottom);
     }
 
     private static int getStatusBarHeight(@NotNull JRootPane rootPane) {
