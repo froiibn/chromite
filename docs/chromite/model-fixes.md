@@ -3382,6 +3382,56 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   영향받을 수 있는 기능: CUBRID 연결 열기와 새로 고침(서버 정보를 읽지 못하면 이제 실패함), 샤드 연결의 힌트와 막히는 명령, DBA 그룹에 따른 명령과
   폴더, 테이블의 콜레이션 고르기, 11.2 이상의 다중 스키마 질의.
 
+## CUBRID 읽기 실패의 나머지 넷 (2026-12-22, 결함 689)
+
+결함 686의 "남긴 것"에서 고친 것(`chromite/defect-689-cubrid-read-failures`). 고치기 전 기준 `origin/command` f754e17784. 프로젝트 규칙(2026-12-19)대로
+틀린 값을 보이지 않고 서버의 글과 오류 번호를 가진 오류로 멈춘다. 연결 초기화(`CubridDataSource.initialize`)와 방언 초기화(`CubridSQLDialect`)는
+사용자 결정을 기다려 바꾸지 않았다(아래 "남긴 것").
+
+- 뷰 DDL `CubridMetaModel.getViewDDL`: 읽기 오류(`SQLException`)는 기록만 남기고, 행이 없으면 아무것도 남기지 않고
+  `-- View definition not available`을 정의로 돌려주었다. Generic 뷰는 그 글을 정의 필드에 두어(`GenericView.getObjectDefinitionText`) DDL 탭·
+  DDL 보기·Generate SQL ▸ DDL이 오류 없이 보였다. 이제 읽기 오류는 `DBDatabaseException(e, 데이터 소스)`, 행이 없으면 `View <이름> definition not
+  found`(`DBException`)다. 다른 드라이버의 같은 고침과 같은 모양이다([table-ddl-read-errors.md](table-ddl-read-errors.md) "CUBRID 뷰"). 쓰지 않게 된
+  기록기(`log`)와 그 가져오기를 지웠다.
+- OID 값 `CubridValueHandlerProvider.CubridOIDValueHandler.fetchValueObject`: OID 탐색 설정(`oid_navigator`)이 켜져 있으면 행의 개체를 담은 열(형식
+  `CLASS`, 열 이름이 테이블 이름)을 드라이버 OID 개체의 `getOidString()` 글로 보인다. 실패하면 `printStackTrace` 뒤 NULL을 값으로 돌려주었다. 값이
+  정말 NULL일 때도 이 길이었다: `BeanUtils.invokeObjectMethod(null, …)`가 `NullPointerException`을 던져 같은 `catch`로 갔다(고치기 전 실행에서 그
+  스택이 찍힘). 이제 값이 NULL이면 읽지 않고 NULL, 읽기가 실패하면 `DBCException("Cannot read the OID value", 원인, 실행 문맥)`을 던진다. 결과 표는
+  값 처리기의 오류를 칸마다 잡아 그 칸에 오류 글을 보이고(`ResultSetGridReceiver.fetchRow`, 열마다 한 번 경고 기록) 나머지 칸과 행은 읽는다.
+  내보내기 같은 다른 호출자는 오류로 멈춘다.
+- 실행 계획 `CubridStatementProxy.getQueryplan`: 드라이버 호출(`getQueryplan(String)`, JDBC 밖의 CUBRID 메서드)이 실패하면 디버그 기록 뒤 빈 글을
+  돌려주어, 계획 화면이 노드 하나(비용 0)뿐인 빈 계획을 보였다. 이제 드라이버의 `SQLException`은 그대로, 다른 실패(드라이버에 메서드가 없음 등)는
+  원인을 담은 `SQLException("Cannot read the query plan")`으로 던진다. `CubridPlanAnalyser`가 이미 `SQLException`을 `DBCException(e, 실행 문맥)`으로
+  바꾸고, 계획 화면(`SqlPlanExplainer.explain`)은 그 오류를 계획 자리에 보인다. 쓰지 않게 된 기록기를 지웠다.
+- 분할 값 `CubridPartition.isNumericColumn`: 분할 열을 읽지 못하면(`DBException`) 숫자가 아닌 열로 보아, 테이블 DDL의 `VALUES LESS THAN (100)`이
+  `('100')`이 되었다. 이제 그 오류를 던진다. 생성자가 `DBException`을 선언하고, 파티션 캐시의 `fetchObject`가 이미 선언하며
+  `JDBCObjectCache.loadObjects`가 다시 던지므로 파티션 목록 읽기(Partitions 폴더, 테이블 DDL의 `PARTITION BY`)가 오류로 멈춘다. 분할 식이 열 이름이
+  아니어서 열이 없는 경우(`getAttribute`가 null)는 전처럼 숫자가 아닌 열로 본다.
+- 같은 모양 찾기(ext.cubrid의 모든 `catch`): 기록만 하고 계속하는 곳은 이제 `CubridDataSource.initialize`와 `CubridSQLDialect`뿐이다(사용자 결정 대기).
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 연결 없는 `CubridDataSource`와 가짜 JDBC 개체로 네 곳을 부른다. 앱 밖이라 플랫폼은 설정 저장소만
+  주는 가짜이고, SQL 서식기는 없어 글을 그대로 돌려준다. 고치기 전 클래스는 기준 커밋의 소스를 따로 컴파일해 클래스 경로 앞에 두었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 뷰 DDL, 행 하나 | `create or replace view … as select …` | 같음 |
+| 뷰 DDL, 행 없음 | `-- View definition not available` | `DBException` "View … definition not found" |
+| 뷰 DDL, 준비 실패(`08S01`, -21003) | `-- View definition not available`, 기록만 | `DBDatabaseException` "SQL 오류 [-21003] [08S01]: …", 데이터 소스를 가짐 |
+| 뷰 DDL, 실행 실패(`42000`, -494) | `-- View definition not available`, 기록만 | `DBDatabaseException` "SQL 오류 [-494] [42000]: …" |
+| OID 값, OID 개체 | `@1024\|1\|0` | 같음 |
+| OID 값, NULL | NULL(`NullPointerException` 스택이 찍힘) | NULL, 읽지 않음 |
+| OID 값, `getOidString` 실패(`HY000`, -1) | NULL, 스택만 | `DBCException` "Cannot read the OID value", 실행 문맥과 원인 |
+| OID 값, OID 개체가 아님 | NULL, 스택만 | `DBCException`, 원인 `NoSuchMethodException` |
+| 실행 계획, 성공 | 계획 글, 노드 1 | 같음 |
+| 실행 계획, 드라이버 실패(`42000`, -493) | 빈 글, 노드 1 | `DBCException` "SQL 오류 [-493] [42000]: …" |
+| 실행 계획, 드라이버에 메서드 없음 | 빈 글, 노드 1 | `DBCException` "SQL 오류: Cannot read the query plan", 원인 `NoSuchMethodException` |
+| 분할 열 숫자 / 글자 / 없음(식) | `(100)` / `('100')` / `('100')` | 같음 |
+| 분할 열 읽기 실패(`08S01`, -21003) | `('100')`, 오류 없음 | `fetchObject`가 `DBDatabaseException` "SQL 오류 [-21003] [08S01]: …" |
+
+- 확인하지 못한 것: CUBRID 시험 서버와 드라이버가 없어 실제 서버의 실패, 앱의 DDL 탭·결과 칸·계획 화면·Partitions 폴더의 오류 표시를 보지 못했다.
+  그 화면들이 오류를 보이는 길은 코드로 보았다(위). Swing 제품에는 `oid_navigator`를 켜는 화면이 없어(옛 SWT CUBRID UI의 설정) 설정 저장소에 그 값이
+  있을 때만 OID 값 처리기가 쓰인다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 뷰의 DDL 탭·DDL 보기·Generate SQL ▸ DDL·Modify의
+  정의 글, OID 열의 결과 표와 내보내기, CUBRID 실행 계획, 분할 테이블의 Partitions 폴더와 테이블 DDL.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3490,13 +3540,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
   `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
-- CUBRID에서 읽기 실패를 기록만 하고 틀린 값으로 계속하는 곳(결함 686에서 찾음, 코드로 봄, 고치지 않음):
-  - 뷰 DDL `CubridMetaModel.getViewDDL`(`CubridMetaModel.java:486-489`): 오류면 `-- View definition not available`을 정의로 돌려준다.
-    [table-ddl-read-errors.md](table-ddl-read-errors.md) "남은 것"에 적힌 항목이라 그 문서와 함께 고친다.
-  - OID 값 `CubridValueHandlerProvider.CubridOIDValueHandler.fetchValueObject`(`CubridValueHandlerProvider.java:60-65`): OID 글을 읽지 못하면
-    `printStackTrace` 뒤 NULL을 값으로 돌려준다. 값이 정말 NULL일 때도 같은 길로 가는지 먼저 봐야 한다.
-  - 실행 계획 `CubridStatementProxy.getQueryplan`(`CubridStatementProxy.java:43-45`): 드라이버 호출이 실패하면 디버그 기록 뒤 빈 계획 글을 돌려준다.
-  - 분할 값 `CubridPartition.isNumericColumn`(`CubridPartition.java:191-198`): 분할 열을 읽지 못하면 숫자가 아닌 열로 보고 값을 글로 쓴다.
+- CUBRID 실행 계획(`CubridPlanAnalyser`)은 계획을 읽을 때마다 `session.getOriginal().createStatement()`로 만든 문장을 닫지 않는다(결함 689에서 봄,
+  코드로 봄, 고치지 않음).
 - 모든 JDBC 드라이버의 연결 초기화(model.jdbc, 결함 690에서 코드로 봄): `JDBCDataSource.initialize`는 방언의 `initDriverSettings`가 던진 것을 기록만
   하고(`JDBCDataSource.java:669-674`), `readDatabaseServerVersion`은 버전을 읽지 못하면 0.0으로 둔다(`:696-708`). CUBRID는 연결의 첫 세션에서 그 값으로
   DBMS_OUTPUT 지원(11.4 이상, `CubridDataSource.checkSupportDbmsOutput`)을 정한다. 버전 읽기가 그때만 실패하고 초기화에서 성공하면 서버 출력이 꺼진
@@ -3858,3 +3903,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   콜레이션, 현재 사용자의 그룹을 읽지 못하면 서버의 오류로 실패함(경고나 디버그 기록만 남기고 짐작한 값과 빈 목록으로 열었음). 버전과 샤드 여부는
   `CubridSQLDialect.readServerSettings`가 상위 초기화 앞에서 읽음(`initDriverSettings`의 오류는 `JDBCDataSource.initialize`가 기록만 함). "남긴 것"의
   그 두 항목을 지우고 model.jdbc의 버전·방언 초기화 항목을 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-22 "CUBRID 읽기 실패의 나머지 넷"(결함 689, `chromite/defect-689-cubrid-read-failures`): 뷰 DDL(`CubridMetaModel.getViewDDL`), OID 값
+  (`CubridValueHandlerProvider`), 실행 계획(`CubridStatementProxy.getQueryplan`), 분할 열(`CubridPartition.isNumericColumn`)의 읽기 실패를 자리 글·NULL·
+  빈 계획·글 값 대신 오류로 올림. 정말 NULL인 OID 값은 읽지 않고 NULL. "남긴 것"의 그 네 항목을 빼고 계획 문장을 닫지 않는 것을 더함. 회귀 테스트는
+  실행하지 않았다.

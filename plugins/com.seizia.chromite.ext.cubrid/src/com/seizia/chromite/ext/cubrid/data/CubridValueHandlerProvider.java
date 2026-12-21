@@ -32,6 +32,17 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.BeanUtils;
 
+/**
+ * Value handlers of CUBRID result columns: with the OID navigator option on, the column that holds a row's object (the
+ * class type column named after its table) shows the OID text of the driver's OID object.
+ *
+ * 설계: OID 글을 읽지 못하면 값 처리기의 보통 오류 길({@link DBCException})로 올려, 결과 칸에 그 오류가 보이게 한다. NULL로 돌려주면
+ * 읽지 못한 값이 NULL 값과 같아 보인다. 값이 정말 NULL이면 드라이버 객체가 없으므로 읽지 않고 NULL이다.
+ *
+ * 변경 이력:
+ * - 2026-12-22 Chromite: OID 글 읽기 실패를 {@code printStackTrace} 뒤 NULL로 돌려주던 것을 {@link DBCException}으로 올림. NULL 값은
+ *   읽지 않고 NULL (결함 689, docs/chromite/model-fixes.md "CUBRID 읽기 실패의 나머지 넷")
+ */
 public class CubridValueHandlerProvider implements DBDValueHandlerProvider {
 
     @Override
@@ -55,14 +66,15 @@ public class CubridValueHandlerProvider implements DBDValueHandlerProvider {
     class CubridOIDValueHandler extends DefaultValueHandler {
         @Override
         public Object fetchValueObject(@NotNull DBCSession session, @NotNull DBCResultSet resultSet, @NotNull DBSTypedObject type, int index) throws DBCException {
-            String oidValue = null;
             Object originalValue = resultSet.getAttributeValue(index);
-            try {
-                oidValue = (String) BeanUtils.invokeObjectMethod(originalValue, "getOidString");
-            } catch (Throwable e) {
-                e.printStackTrace();
+            if (originalValue == null) {
+                return null;
             }
-            return oidValue;
+            try {
+                return (String) BeanUtils.invokeObjectMethod(originalValue, "getOidString");
+            } catch (Throwable e) {
+                throw new DBCException("Cannot read the OID value", e, session.getExecutionContext());
+            }
         }
     }
 }
