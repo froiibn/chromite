@@ -3246,10 +3246,10 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     클래스 주석에 적혀 있다. Swing의 Rename은 `DBEObjectRenamer`를 본다). Owned Schemas 폴더에서는 관리자의 `CREATE SCHEMA "이름"`이 그 사용자의
     스키마를 만들지 않으므로(설명서의 ident 이름 절이 필요) 그 폴더는 따로 봐야 한다.
   - 시스템 권한의 New는 이름 칸에 권한 종류(BACKUP 등 6개)를 받아 따옴표 없이 `GRANT` 문장에 넣는다. 다른 글은 서버가 거절할 때까지 막지 않는다.
-  - 모델이 `DBPNamedObject2`가 아닌 다른 드라이버의 종류(DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자, GaussDB 패키지)는 이름만
-    길이 New를 내지 않는다(ui.swing, [swing-create-objects.md](swing-create-objects.md) "이름을 받지 못하는 종류", 결함 679). 모델이 이름을
-    받게 하면 New로 만들 수 있다. 그 목록의 SQL Server·MySQL·Oracle 종류는 보안·틀 길로 가고, ShardSphere 스트림 폴더는 형식이 없어 이 길에
-    들지 않는다.
+  - 모델이 `DBPNamedObject2`가 아닌 다른 드라이버의 종류는 이름만 길이 New를 내지 않는다(ui.swing, [swing-create-objects.md](swing-create-objects.md)
+    "이름을 받지 못하는 종류", 결함 679). DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자는 모델이 이름을 받게 해 New를 되살렸고
+    (작업 681, 같은 문서 "되살린 이름만 New"), GaussDB 패키지는 자리표시 본문을 만들지 않으려고 숨긴 채 둔다. 그 목록의
+    SQL Server·MySQL·Oracle 종류는 보안·틀 길로 가고, ShardSphere 스트림 폴더는 형식이 없어 이 길에 들지 않는다.
   - 끈 관리자에 남은 만들기 전용 코드(모델의 CREATE 문장, 쓰는 곳이 없는 setter)와 다른 Mimer 파일의 지운 SWT를 적은 주석.
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
@@ -3583,3 +3583,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   이름을 받지 못하는 종류는 이름만 길이 New를 내지 않는다([swing-create-objects.md](swing-create-objects.md) "이름을 받지 못하는 종류").
 - 2026-12-21 "남긴 것"의 Mimer 이름 대소문자 항목을 지움: 데이터뱅크 파일과 OS 사용자 인가의 이름은 입력한 그대로 둔다(결함 680,
   `chromite/defect-680-new-name-case`, [swing-create-objects.md](swing-create-objects.md) "식별자가 아닌 이름"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "남긴 것"의 다른 드라이버 종류 항목: DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자의 이름만 New를 되살림(작업 681,
+  `chromite/task-681-restore-name-only-new`, [swing-create-objects.md](swing-create-objects.md) "되살린 이름만 New"). 회귀 테스트는 실행하지 않았다.

@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.db2.model.dict.DB2OwnerType;
 import com.seizia.chromite.ext.db2.model.dict.DB2SequencePrecision;
 import com.seizia.chromite.ext.db2.model.dict.DB2SequenceType;
 import com.seizia.chromite.ext.db2.model.dict.DB2YesNo;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPRefreshableObject;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
@@ -41,9 +42,17 @@ import java.sql.Timestamp;
 /**
  * DB2 sequence
  * 
+ * 설계: 새 시퀀스의 이름은 탐색기의 New Sequence… 이름 대화상자가 넣는다({@link DBPNamedObject2}, 이름은 {@link DB2Object}의
+ * 필드). 나머지 값은 생성자가 DB2 기본값으로 두어 관리자가 이름만으로 CREATE SEQUENCE를 쓴다. 이름 바꾸기 명령은 없다(관리자가
+ * 이름 바꾸기를 하지 않음).
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPNamedObject2}: 이름만 받는 New Sequence…를 되살림(작업 681,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ *
  * @author Denis Forveille
  */
-public class DB2Sequence extends DB2SchemaObject implements DBSSequence, DBPRefreshableObject {
+public class DB2Sequence extends DB2SchemaObject implements DBSSequence, DBPNamedObject2, DBPRefreshableObject {
 
     private String owner;
     private DB2OwnerType ownerType;

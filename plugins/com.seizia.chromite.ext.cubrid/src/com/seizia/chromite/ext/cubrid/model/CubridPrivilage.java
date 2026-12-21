@@ -20,17 +20,33 @@ package com.seizia.chromite.ext.cubrid.model;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
+import com.seizia.chromite.model.meta.IPropertyValueTransformer;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.struct.DBSObject;
 
-public class CubridPrivilage implements DBSObject
+/**
+ * CUBRID user (db_user).
+ *
+ * 설계: 새 사용자의 이름은 탐색기의 New User… 이름 대화상자가 넣는다({@link DBPNamedObject2}). CUBRID 서버는 사용자 이름을 늘
+ * 대문자로 저장한다(따옴표가 있어도, 엔진의 au_make_user). 그래서 이름 속성이 {@link UserNameTransformer}를 선언해 입력한 이름을
+ * 대문자로 넣고, 새 객체의 이름이 서버가 만든 사용자와 같다(지운 SWT 사용자 편집기도 관리자의 {@code NAME} 값을 대문자로 썼다).
+ * 따옴표 없는 이름의 대소문자 규칙(CUBRID JDBC 드라이버는 소문자라고 알림)은 사용자 이름에 맞지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPNamedObject2}, 이름 속성의 {@link UserNameTransformer}: 이름만 받는 New User…를 되살림(작업 681,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ */
+public class CubridPrivilage implements DBSObject, DBPNamedObject2
 {
     private String name;
     private String description;
@@ -62,12 +78,13 @@ public class CubridPrivilage implements DBSObject
 
     @NotNull
     @Override
-    @Property(viewable = true, order = 1)
+    @Property(viewable = true, order = 1, valueTransformer = UserNameTransformer.class)
     public String getName() {
         return name;
     }
 
-    public void setName(String name) {
+    @Override
+    public void setName(@NotNull String name) {
         this.name = name;
     }
 
@@ -108,6 +125,24 @@ public class CubridPrivilage implements DBSObject
     @Override
     public CubridDataSource getDataSource() {
         return this.container;
+    }
+
+    /**
+     * The value transformer of a user name: CUBRID stores user names in upper case, quoted or not, so a typed name is
+     * stored in upper case (without the quotes it may have been typed with).
+     */
+    public static class UserNameTransformer implements IPropertyValueTransformer<DBSObject, String> {
+        @Nullable
+        @Override
+        public String transform(@NotNull DBSObject object, @Nullable String value) {
+            if (value == null) {
+                return null;
+            }
+            String name = DBUtils.isQuotedIdentifier(object.getDataSource(), value)
+                ? DBUtils.getUnQuotedIdentifier(object.getDataSource(), value)
+                : value;
+            return name.toUpperCase(Locale.ENGLISH);
+        }
     }
 
 }
