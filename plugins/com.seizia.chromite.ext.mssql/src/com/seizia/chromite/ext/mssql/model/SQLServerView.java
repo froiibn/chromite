@@ -78,6 +78,8 @@ import java.util.*;
  *   {@code INSTEAD OF} 트리거와 권한을 알리지 않고 잃었다 (결함 601, docs/chromite/schema-compare.md "뷰 바꾸기")
  * - 2026-12-20 Chromite: {@link #getViewIndexes}로 뷰의 인덱스를 알림. 스키마 비교가 뷰의 인덱스를 비교하지 않아 인덱스만 다른 뷰가 같다고
  *   나오고 스크립트에 들어가지 않았다 (작업 606, docs/chromite/schema-compare.md "뷰의 인덱스")
+ * - 2026-12-22 Chromite: 확장 속성 문장의 수준 1 종류가 {@code 'View'}({@link #getExtendedPropertyLevelType}). 전에는 {@code 'Table'}이라
+ *   뷰와 뷰 열의 확장 속성 추가·변경·삭제가 15135 오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
  */
 public class SQLServerView extends SQLServerTableBase implements DBSView {
     private static final Log log = Log.getLog(SQLServerView.class);
@@ -101,6 +103,12 @@ public class SQLServerView extends SQLServerTableBase implements DBSView {
     public boolean isView()
     {
         return true;
+    }
+
+    @NotNull
+    @Override
+    String getExtendedPropertyLevelType() {
+        return "View";
     }
 
     @Override

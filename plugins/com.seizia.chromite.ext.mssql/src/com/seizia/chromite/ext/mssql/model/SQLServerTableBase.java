@@ -51,6 +51,8 @@ import java.util.*;
  *
  * 변경 이력:
  * - 2026-12-15 Chromite: {@link #getDependencies}: "종속성" 폴더의 두 묶음 (앱 변경 400 P16, {@link SQLServerDependency})
+ * - 2026-12-22 Chromite: 확장 속성 문장의 수준 1 종류를 개체가 알림({@link #getExtendedPropertyLevelType}). 전에는 뷰와 뷰의 열도
+ *   {@code 'Table'}이라 뷰의 확장 속성 추가·변경·삭제가 15135 오류였다 (결함 685, docs/chromite/model-fixes.md "SQL Server 뷰의 확장 속성")
  */
 public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, SQLServerSchema>
     implements SQLServerObject, SQLServerExtendedPropertyOwner, DBPNamedObject2, DBPRefreshableObject, DBSObjectWithScript, DBPScriptObjectExt2, DBPSystemObject, DBSDataManipulatorExt, DBSDescriptionEditable
@@ -369,10 +371,20 @@ public abstract class SQLServerTableBase extends JDBCTable<SQLServerDataSource, 
             case 0:
                 return new Pair<>("Schema", getSchema());
             case 1:
-                return new Pair<>("Table", this);
+                return new Pair<>(getExtendedPropertyLevelType(), this);
             default:
                 return null;
         }
+    }
+
+    /**
+     * The object's type at level 1 of {@code sp_addextendedproperty}, {@code sp_updateextendedproperty} and
+     * {@code sp_dropextendedproperty}, for itself and for its columns at level 2: the server refuses an object named with
+     * another kind's type (Msg 15135), so each kind answers its own.
+     */
+    @NotNull
+    String getExtendedPropertyLevelType() {
+        return "Table";
     }
 
     @NotNull

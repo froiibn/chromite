@@ -3178,6 +3178,46 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 연결의 Users 폴더(Object Explorer, Object Details), New User…, 사용자 지우기 뒤의
   새로 고침.
 
+## SQL Server 뷰의 확장 속성 (2026-12-22, 결함 685)
+
+결함 683(#874)의 검토에서 찾은 것(`chromite/defect-685-mssql-view-extended-property`). 고치기 전 기준 `origin/command` a92d29d7b9.
+
+- 증상: 뷰의 Extended Properties 폴더에서 확장 속성을 추가·변경·삭제하면 서버가 거절했다(Msg 15135 "Object is invalid. Extended properties
+  are not permitted on 'dbo.뷰', or the object does not exist."). 뷰 열의 확장 속성도 같다(`'dbo.뷰.열'`). 테이블 관리자가 DDL에 중첩 개체로
+  쓰는 "Extended properties" 문장도 뷰와 뷰 열의 것은 실행하면 같은 오류였다.
+- 근본 원인: 확장 속성 문장(`SQLServerExtendedProperty.getObjectDefinitionText`, 관리자의 만들기·고치기·지우기와 테이블 DDL의 중첩 개체가 쓴다)의
+  수준 종류는 소유자가 `getExtendedPropertyObject`로 준다. `SQLServerTableBase`(고치기 전 `SQLServerTableBase.java:372`)는 하위 클래스와 관계없이
+  수준 1을 `'Table'`로, `SQLServerTableColumn`(고치기 전 `:486`)은 열의 테이블·뷰와 관계없이 `'Table'`로 주었다. 서버는 수준 1 종류와 개체의
+  종류가 다르면 거절한다: 시험 서버(SQL Server 2022)에서 뷰를 `TABLE`로 부르면 추가·변경·삭제가 모두 15135, `VIEW`로 부르면 된다. 뷰 열은
+  `VIEW` 아래 수준 2 `COLUMN`이다. 거꾸로 테이블을 `VIEW`로 불러도 15135다.
+- 고친 것(ext.mssql): `SQLServerTableBase.getExtendedPropertyLevelType`이 개체의 수준 1 종류를 알린다(기본 `Table`, `SQLServerView`는 `View`).
+  `SQLServerTableBase`와 `SQLServerTableColumn`의 `getExtendedPropertyObject`가 그것을 쓴다. 확장 속성을 읽는 쪽(`class` 1, 뷰의 `object_id`)은
+  전에도 맞았다.
+- 같은 원인을 본 다른 곳:
+  - 설명(MS_Description): 테이블·뷰와 열의 설명 바꾸기(`SQLServerBaseTableManager`, `SQLServerTableColumnManager.addColumnCommentAction`),
+    DDL의 설명(`SQLServerUtils.getTableCommentStatements`), 뷰의 인덱스·트리거 설명은 이미 `isView()`로 `view`·`table`을 골랐다. 고치지 않음.
+  - 확장 속성 소유자(`SQLServerExtendedPropertyOwner`)는 `SQLServerTableBase`의 하위 클래스(테이블, 임시 테이블, 뷰, 외부 테이블, 테이블
+    형식)와 `SQLServerTableColumn`뿐이다. 프로시저·함수·시퀀스·시노님 등은 이 길이 없고 설명만 자기 종류(`procedure`·`function`·`sequence`·
+    `synonym`·`type`)로 쓴다.
+  - 테이블 형식: 서버의 확장 속성은 `TYPE`(`class` 6, `user_type_id`)과 `TYPE_COLUMN`(8)에 있고 `TABLE`로 부르면 15135다. 이 모델은 테이블
+    형식의 확장 속성을 `class` 1로 읽어 늘 비어 있고 탐색 트리에 그 폴더가 없으며 열 편집도 막혀 있어 문장이 만들어지지 않는다. 그대로 둠
+    ("남긴 것").
+  - 외부 테이블은 `Table`로 둠. 시험 서버에서 외부 테이블을 만들려면 서버 설정(PolyBase)을 바꿔야 해 확인하지 못했다.
+- 확인(빌드한 번들, 앱 실행 없음): 시험 코드가 테이블·뷰·테이블 형식과 그 열을 모의 객체로 두고 실제 `getExtendedPropertyObject`,
+  `SQLServerExtendedProperty.getObjectDefinitionText`(추가·변경·삭제), `addColumnCommentAction`, `getTableCommentStatements`를 불러 문장을 찍었다.
+  고치기 전은 같은 빌드에 기준 커밋의 `SQLServerTableBase`·`SQLServerView`·`SQLServerTableColumn`을 앞에 두었다. 찍은 문장을 시험 서버의
+  `CHR_685_` 개체(테이블, 뷰, 테이블 형식)에 `master`에서 실행했다(문장은 개체의 DB 이름을 붙인 `DB.sys.sp_…`).
+
+| 문장 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 테이블·테이블 열 확장 속성 추가·변경·삭제 | `'Table'`, 성공 | 같음 |
+| 뷰 확장 속성 추가·변경·삭제 | `'Table'`, 셋 다 15135 | `'View'`, 성공(카탈로그에 값이 바뀌고 지워짐) |
+| 뷰 열 확장 속성 추가·변경·삭제 | `'Table'`, `'Column'`, 셋 다 15135 | `'View'`, `'Column'`, 성공 |
+| 테이블·뷰와 열의 설명, DDL의 설명 | `'table'`·`'view'`, 성공 | 같음 |
+
+- 확인하지 못한 것: 앱에서 폴더 메뉴로 해 보지 않았다(문장은 관리자가 쓰는 메서드 그대로). 외부 테이블. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 테이블·뷰와 그 열의 Extended Properties 폴더(New, 값 바꾸기, Delete), 테이블·뷰 DDL의 "Extended properties" 문장.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3290,6 +3330,8 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   읽은 목록(보통 빈 목록)을 돌려준다. 결함 684와 같은 결과(오류 대신 틀린 목록)지만 모양이 달라 고치지 않았다(코드로 봄).
 - `DBDatabaseException`의 메시지(`DBDatabaseException.java:81`, `:90`, com.seizia.chromite.model)는 양수 오류 코드만 붙인다. CUBRID처럼 음수
   코드를 쓰는 드라이버의 오류는 메시지 줄에 코드가 없고 원인 예외에만 있다(결함 684의 시험에서 봄).
+- SQL Server 테이블 형식의 확장 속성: 모델이 `class` 1과 테이블의 `object_id`로 읽어 늘 비고, 문장의 수준 1이 `Table`이다(서버는 `TYPE`,
+  `class` 6·8). 탐색 트리에 폴더가 없어 닿지 않는다(결함 685, "SQL Server 뷰의 확장 속성").
 
 ## 변경 이력
 
@@ -3625,3 +3667,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   `SQLException`을 `DBDatabaseException`으로 던짐(만들기만 하고 던지지 않아 그룹이 없는 사용자로 보였음). `CubridUserManager.createDatabaseObject`가
   `DBException`을 선언. 같은 모양은 저장소에 이곳뿐. "남긴 것"에 `CubridMetaModel.loadSchemas`의 삼킨 오류와 음수 오류 코드를 더함. 회귀 테스트는
   실행하지 않았다.
+- 2026-12-22 "SQL Server 뷰의 확장 속성"(결함 685, `chromite/defect-685-mssql-view-extended-property`): 확장 속성 문장의 수준 1 종류를 개체가
+  알림(뷰와 뷰 열은 `View`). 전에는 늘 `Table`이라 뷰와 뷰 열의 확장 속성 추가·변경·삭제가 15135 오류였다. 시험 서버에서 전후 문장을 실행해
+  확인. "남긴 것"에 테이블 형식의 확장 속성을 더함. 회귀 테스트는 실행하지 않았다.
