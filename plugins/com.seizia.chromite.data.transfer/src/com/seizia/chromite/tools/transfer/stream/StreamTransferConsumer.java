@@ -81,6 +81,8 @@ import java.util.zip.ZipOutputStream;
  *   (앱 변경 #104, docs/chromite/task-scheduling.md "확인")
  * - 2026-12-21 LOB 인코딩 BINARY로 내보내는 이진 LOB을 한 디코더로 읽음: 1000바이트씩 따로 글로 바꿔 두 읽기에 걸친 여러 바이트 글자가
  *   U+FFFD 두 개가 되었다(결함 660, docs/chromite/model-fixes.md "이진 LOB 내보내기의 글자 경계")
+ * - 2026-12-21 이진 데이터를 LOB 인코딩의 글로 바꾸는 부분을 writeBinaryText로 나눔: TXT 내보내기가 같은 글을 길이만 세는 Writer에 써서
+ *   열 너비를 잼(결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -1114,55 +1116,60 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                     IOUtils.copyStream(stream, exportSite.getOutputStream());
                 }
             } else {
-                try (final InputStream stream = cs.getContentStream()) {
-                    exportSite.flush();
-                    final DBPDataSource dataSource = dataContainer.getDataSource();
-                    switch (settings.getLobEncoding()) {
-                        case BASE64: {
-                            Base64.encode(stream, cs.getContentLength(), writer);
-                            break;
-                        }
-                        case HEX: {
-                            writer.write("0x"); //$NON-NLS-1$
-                            byte[] buffer = new byte[5000];
-                            for (; ; ) {
-                                int count = stream.read(buffer);
-                                if (count <= 0) {
-                                    break;
-                                }
-                                GeneralUtils.writeBytesAsHex(writer, buffer, 0, count);
-                            }
-                            break;
-                        }
-                        case NATIVE: {
-                            if (dataSource != null) {
-                                ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) cs.getContentLength());
-                                IOUtils.copyStream(stream, buffer);
+                exportSite.flush();
+                writeBinaryText(cs, writer);
+            }
+        }
 
-                                final byte[] bytes = buffer.toByteArray();
-                                final String binaryString = dataSource.getSQLDialect().getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
-                                writer.write(binaryString);
+        @Override
+        public void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer textWriter) throws IOException {
+            try (final InputStream stream = cs.getContentStream()) {
+                final DBPDataSource dataSource = dataContainer.getDataSource();
+                switch (settings.getLobEncoding()) {
+                    case BASE64: {
+                        Base64.encode(stream, cs.getContentLength(), textWriter);
+                        break;
+                    }
+                    case HEX: {
+                        textWriter.write("0x"); //$NON-NLS-1$
+                        byte[] buffer = new byte[5000];
+                        for (; ; ) {
+                            int count = stream.read(buffer);
+                            if (count <= 0) {
+                                break;
                             }
-                            break;
-                        }
-                        case BINARY:
-                        default: {
-                            // One decoder over the whole stream: a character can straddle two reads, and decoding
-                            // each read on its own turned both parts into U+FFFD
-                            final Reader reader = new InputStreamReader(stream, cs.getCharset());
-                            char[] readBuffer = new char[1000];
-                            for (; ; ) {
-                                int count = reader.read(readBuffer);
-                                if (count <= 0) {
-                                    break;
-                                }
-                                String content = new String(readBuffer, 0, count);
-                                String contentAfterEscaping = JSONUtils.escapeJsonString(content);
-                                writer.write(contentAfterEscaping);
-                            }
+                            GeneralUtils.writeBytesAsHex(textWriter, buffer, 0, count);
                         }
                         break;
                     }
+                    case NATIVE: {
+                        if (dataSource != null) {
+                            ByteArrayOutputStream buffer = new ByteArrayOutputStream((int) cs.getContentLength());
+                            IOUtils.copyStream(stream, buffer);
+
+                            final byte[] bytes = buffer.toByteArray();
+                            final String binaryString = dataSource.getSQLDialect().getNativeBinaryFormatter().toString(bytes, 0, bytes.length);
+                            textWriter.write(binaryString);
+                        }
+                        break;
+                    }
+                    case BINARY:
+                    default: {
+                        // One decoder over the whole stream: a character can straddle two reads, and decoding
+                        // each read on its own turned both parts into U+FFFD
+                        final Reader reader = new InputStreamReader(stream, cs.getCharset());
+                        char[] readBuffer = new char[1000];
+                        for (; ; ) {
+                            int count = reader.read(readBuffer);
+                            if (count <= 0) {
+                                break;
+                            }
+                            String content = new String(readBuffer, 0, count);
+                            String contentAfterEscaping = JSONUtils.escapeJsonString(content);
+                            textWriter.write(contentAfterEscaping);
+                        }
+                    }
+                    break;
                 }
             }
         }

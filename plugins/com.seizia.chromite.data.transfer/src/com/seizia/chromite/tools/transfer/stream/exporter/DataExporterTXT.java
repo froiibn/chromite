@@ -18,6 +18,7 @@
 package com.seizia.chromite.tools.transfer.stream.exporter;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBConstants;
 import com.seizia.chromite.model.DBUtils;
@@ -38,6 +39,7 @@ import org.jkiss.utils.CommonUtils;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Reader;
+import java.io.Writer;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
@@ -50,7 +52,12 @@ import java.util.Map;
  * 끝을 넘침 표시와 닫는 따옴표로 바꿔 칸이 최대 열 길이와 같게 한다. 표시가 들어가지 않을 만큼 짧은 최대 길이에서는 다른 칸처럼 자른다.
  * LOB 글도 다른 글 칸처럼 한 줄로 바꾸고(getSingleLineString), 값이 없는 LOB도 다른 null 칸처럼 "Show NULLs" 설정을 따른다(getNullString):
  * TXT 표의 한 칸은 값의 종류와 관계없이 같은 규칙으로 쓴다. 한 줄로 바꾸기는 한 글자를 한 글자로 바꾸거나 지우므로, 자르는 곳이 바꾼 글을
- * 가르는 것은 따옴표를 쓴 \" 하나뿐이고 자르는 두 곳 모두 이를 가르지 않는다(cutEnd).
+ * 가르는 것은 이스케이프(\\, \")뿐이고 자르는 두 곳 모두 이를 가르지 않는다(cutEnd). 역슬래시도 따옴표처럼 이스케이프해서, 역슬래시로
+ * 끝나는 글이 닫는 따옴표와 붙어 \"로 읽히지 않는다.
+ * 열 너비는 한 묶음(batchSize)의 모든 칸을 쓸 글 그대로 잰 뒤 정하므로, 한 묶음의 행은 모두 같은 너비로 쓴다. 이진 LOB의 글은 LOB
+ * 인코딩(Binary, Base64, Hex, Native)이 정하고 길이가 바이트 수와 다르므로, 사이트가 같은 글을 길이만 세는 Writer에 한 번 써서 잰다
+ * (writeBinaryText). 내용은 값이 메모리나 임시 파일에 갖고 있어 실제로 쓸 때 다시 읽는다. 앞 묶음은 이미 쓰였으므로 뒤 묶음의 더 긴 값은
+ * 뒤 묶음의 너비만 늘린다: 내보내기 전체를 메모리에 두지 않기 위한 묶음 설계다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음
@@ -62,6 +69,10 @@ import java.util.Map;
  *   최대 길이에서도 \"를 가르지 않음. 값이 없는 LOB이 "Show NULLs" 설정과 최대 열 길이를 다른 null 칸처럼 따름(전에는 늘 [NULL], 빈
  *   따옴표 또는 빈 [BLOB[]]이었고 이진 LOB의 [NULL]은 자르지 않았다)
  *   (결함 669, docs/chromite/model-fixes.md "TXT 내보내기의 LOB 칸")
+ * - 2026-12-21 Chromite: 이진 LOB 칸의 길이를 바이트 수가 아니라 LOB 인코딩으로 쓴 글의 길이로 잼. 전에는 Hex, Base64, Native, Binary의
+ *   글이 바이트 수와 달라 열이 어긋났고, 묶음 중간에 늘어난 너비가 앞서 쓴 행에 닿지 않았다. 쓰는 중에 너비를 늘리던 writeRow의 분기는 닿을
+ *   일이 없어 지움. LOB 글의 역슬래시를 \\로 씀
+ *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -112,12 +123,12 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             } else {
                 try {
                     this.append(RAW_BLOB_OPEN);
-                    // flush all the buffered data to the underlying output stream before writing raw data
+                    // flush the buffered row to the writer before the binary text, which goes to the writer directly
                     this.flush();
-                    writer.flush();
-                    getSite().writeBinaryData(cs);
+                    TextLengthWriter binaryText = new TextLengthWriter(writer);
+                    getSite().writeBinaryText(cs, binaryText);
                     this.append(RAW_BLOB_CLOSE);
-                    return (int) Math.min(Integer.MAX_VALUE, RAW_BLOB_OPEN.length() + cs.getContentLength() + RAW_BLOB_CLOSE.length());
+                    return getRawBlobLength(binaryText.length);
                 } finally {
                     cs.release();
                 }
@@ -127,7 +138,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     
     private interface CellValue {
 
-        int getTextLength();
+        int getTextLength(DBRProgressMonitor monitor) throws DBCException, IOException;
 
         int exportTo(ExportTextTarget target) throws DBCException, IOException;
     }
@@ -140,7 +151,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         } 
         
         @Override
-        public int getTextLength() {
+        public int getTextLength(DBRProgressMonitor monitor) {
             return text.length();
         }
 
@@ -157,14 +168,20 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             this.content = content;
         }
         
+        /**
+         * The length of the text written for the binary content: its LOB encoding (Binary, Base64, Hex, Native) writes a text
+         * whose length is not the byte count, so the site writes the same text once here and only its length is kept. The
+         * contents stay with the value (memory or a temporary file) until exportTo writes them.
+         */
         @Override
-        public int getTextLength() {
-            try {
-                long length = content.getContentLength() + RAW_BLOB_OPEN.length() + RAW_BLOB_CLOSE.length();
-                return (int) Math.min(Integer.MAX_VALUE, length);
-            } catch (DBCException ex) {
-                return 0;
+        public int getTextLength(DBRProgressMonitor monitor) throws DBCException, IOException {
+            DBDContentStorage cs = content.getContents(monitor);
+            if (cs == null) {
+                return cutToMaxColumnSize(getNullString()).length();
             }
+            TextLengthWriter binaryText = new TextLengthWriter(null);
+            getSite().writeBinaryText(cs, binaryText);
+            return getRawBlobLength(binaryText.length);
         }
 
         @Override
@@ -175,6 +192,51 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                 content.release();
             }
         }
+    }
+
+    /**
+     * Counts the characters written to it and passes them on to the target, when there is one.
+     */
+    private static final class TextLengthWriter extends Writer {
+        @Nullable
+        private final Writer target;
+        private long length;
+
+        TextLengthWriter(@Nullable Writer target) {
+            this.target = target;
+        }
+
+        @Override
+        public void write(@NotNull char[] buffer, int offset, int count) throws IOException {
+            length += count;
+            if (target != null) {
+                target.write(buffer, offset, count);
+            }
+        }
+
+        @Override
+        public void write(@NotNull String text, int offset, int count) throws IOException {
+            length += count;
+            if (target != null) {
+                target.write(text, offset, count);
+            }
+        }
+
+        @Override
+        public void flush() throws IOException {
+            if (target != null) {
+                target.flush();
+            }
+        }
+
+        @Override
+        public void close() {
+            // The target is the export's writer: it stays open
+        }
+    }
+
+    private static int getRawBlobLength(long binaryTextLength) {
+        return (int) Math.min(Integer.MAX_VALUE, RAW_BLOB_OPEN.length() + binaryTextLength + RAW_BLOB_CLOSE.length());
     }
 
     private static final String PROP_BATCH_SIZE = "batchSize";
@@ -200,7 +262,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
 
     // The followings may be a setting some time
     private static final char QUOTE_BLOB_CHAR = '"';
-    private static final String QUOTE_BLOB_REPLACEMENT = "\\\"";
+    private static final char ESCAPE_BLOB_CHAR = '\\';
     private static final String BLOB_OVERFLOW_MARK = " [BLOB is too large]";
     private static final String RAW_BLOB_OPEN = "[BLOB[";
     private static final String RAW_BLOB_CLOSE = "]]";
@@ -309,11 +371,11 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                 String chunk = CommonUtils.getSingleLineString(new String(buffer, 0, count));
                 for (int i = 0; i < chunk.length(); i++) {
                     char ch = chunk.charAt(i);
-                    if (ch == QUOTE_BLOB_CHAR) {
-                        blobContentBuffer.append(QUOTE_BLOB_REPLACEMENT);
-                    } else {
-                        blobContentBuffer.append(ch);
+                    // A backslash is escaped like a quote, so a text ending in one does not escape the closing quote
+                    if (ch == QUOTE_BLOB_CHAR || ch == ESCAPE_BLOB_CHAR) {
+                        blobContentBuffer.append(ESCAPE_BLOB_CHAR);
                     }
+                    blobContentBuffer.append(ch);
                 }
             }
             if (maxColumnSize > 0 && blobContentBuffer.length() >= maxColumnSize) {
@@ -337,12 +399,17 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
 
     /**
      * Where the LOB text in the buffer is cut after its first {@code end} characters (fewer than the buffer holds): never
-     * between the two halves of a character, and never between the backslash and the quote of an escaped quote. Every
-     * quote after the opening one is escaped, so a quote right after the cut means its backslash goes too.
+     * between the two halves of a character, and never inside an escape ({@code \\} or {@code \"}). Every backslash after
+     * the opening quote starts an escape or ends one, so the run of backslashes right before the cut pairs up from its
+     * start: when the run is odd, its last backslash starts an escape that the cut would split, and it goes too.
      */
     private int cutEnd(int end) {
         int cut = GeneralUtils.characterEnd(blobContentBuffer, end);
-        return blobContentBuffer.charAt(cut) == QUOTE_BLOB_CHAR ? cut - 1 : cut;
+        int backslashes = 0;
+        while (blobContentBuffer.charAt(cut - backslashes - 1) == ESCAPE_BLOB_CHAR) {
+            backslashes++;
+        }
+        return backslashes % 2 == 0 ? cut : cut - 1;
     }
     
     @Override
@@ -375,10 +442,12 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         
         ExportTextTarget target = new ExportTextTarget(getWriter(), monitor);
 
+        // Every cell of the batch is measured as it will be written before the first row is written, so all rows of the
+        // batch share the final widths. Rows of earlier batches are already written: a later batch can only widen its own.
         for (CellValue[] row : batchQueue) {
             for (int index = 0; index < columns.length; index++) {
                 final CellValue value = row[index];
-                int valueLength = value.getTextLength();
+                int valueLength = value.getTextLength(monitor);
                 if (maxColumnSize > 0 && valueLength > maxColumnSize) {
                     colWidths[index] = maxColumnSize;
                 } else if (valueLength > colWidths[index]) {
@@ -412,10 +481,6 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
 
         for (int index = 0, length = columns.length; index < length; index++) {
             int actualLength = ArrayUtils.isEmpty(values) ? 0 : values[index].exportTo(target);
-            if (actualLength > colWidths[index]) {
-                // A binary LOB can be longer than its length told before it was written; 0 means no maximum, as in writeQueue
-                colWidths[index] = maxColumnSize > 0 ? Math.min(actualLength, maxColumnSize) : actualLength;
-            }
 
             if (index < length - 1 || delimTrailing || fill != ' ') {
                 for (int width = actualLength; width < colWidths[index]; width++) {
