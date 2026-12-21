@@ -22,32 +22,37 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.mimer.model.MimerDatabank;
 import com.seizia.chromite.ext.mimer.model.MimerDatabankPrivilege;
 import com.seizia.chromite.model.edit.DBECommandContext;
-import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
-import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL databank privileges, so a databank's "Privileges"
- * folder can grant/revoke the right to create tables / sequences in it: {@code GRANT
+ * DROP (revoke) support for Mimer SQL databank privileges in a databank's "Privileges" folder
+ * (the right to create tables / sequences in it); the manager still holds the {@code GRANT
  * TABLE|SEQUENCE ON DATABANK "n" TO "ident" [WITH GRANT OPTION]} / {@code REVOKE TABLE|SEQUENCE
  * ON DATABANK "n" FROM "ident"}. No {@code [RESTRICT|CASCADE]} clause, same convention as {@link
  * MimerObjectPrivilegeManager}/{@link MimerSequencePrivilegeManager}.
+ * <p>
+ * 설계: 이 관리자로 새 데이터뱅크 권한을 주지 않는다({@link #canCreateObject}가 거짓). 앱에서 주는 길은 Swing의 이름만 받는 New …뿐인데,
+ * {@link MimerDatabankPrivilege}는 {@code DBPNamedObject2}가 아니어서 그 길이 이름(받을 대상)을 넣지 못하고 늘 실패했다. 이름이 들어가더라도
+ * 권한 종류(TABLE·SEQUENCE)를 묻지 않아 늘 첫 종류({@code TABLE})가 된다. 그래서 시스템 데이터뱅크를 따로 거절하던 검사도 지웠다.
+ * 데이터뱅크 권한은 쿼리 창에서 {@code GRANT}로 준다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 데이터뱅크 권한 주기를 끔. 늘 실패하던 데이터뱅크 Privileges 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
 public class MimerDatabankPrivilegeManager extends AbstractMimerPrivilegeManager<MimerDatabankPrivilege, MimerDatabank> {
 
+    /**
+     * Never: see the class Javadoc.
+     */
     @Override
     public boolean canCreateObject(@NotNull Object container) {
-        // Mimer SQL's built-in system databanks (SQLDB/TRANSDB/LOGDB/SYSDB) can't be granted on - the
-        // "Privileges" folder is hidden for them (plugin.xml visibleIf), this is the backstop.
-        if (container instanceof MimerDatabank databank && databank.isSystemDatabank()) {
-            return false;
-        }
-        return DBWorkbench.getPlatform().getWorkspace().hasRealmPermission(RMConstants.PERMISSION_METADATA_EDITOR);
+        return false;
     }
 
     @Nullable

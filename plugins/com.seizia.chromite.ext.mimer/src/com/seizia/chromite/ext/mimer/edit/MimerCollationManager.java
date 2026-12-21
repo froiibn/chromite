@@ -29,21 +29,27 @@ import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
-import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
-import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL collations, so "Create New Collation" is available on
- * each schema's Collations tree node - see {@link MimerCollation#buildCreateDDL()} for the DDL
- * itself. No ALTER support beyond Comment: a collation is always based on an existing one and has
+ * DROP support for Mimer SQL collations; {@link MimerCollation#buildCreateDDL()} still holds the
+ * CREATE DDL the manager would emit, but nothing creates collations through it (see below). No
+ * ALTER support beyond Comment: a collation is always based on an existing one and has
  * no further alterable state (a new definition means dropping and recreating it) - same reasoning
  * as {@link MimerDomainManager}, whose Comment-only / cascade-drop shape this mirrors exactly.
+ * <p>
+ * 설계: 이 관리자로 새 정렬을 만들지 않는다({@link #canCreateObject}가 거짓). 앱에서 만드는 길은 Swing의 이름만 받는 New …뿐인데,
+ * {@link MimerCollation}은 {@code DBPNamedObject2}가 아니어서 그 길이 이름을 넣지 못하고 늘 실패했다. 이름이 들어가더라도 정렬은 바탕 정렬
+ * ({@code FROM})이 있어야 하는데 이름만 길은 그것을 묻지 않는다. 정렬은 쿼리 창에서 {@code CREATE COLLATION}으로 만든다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 정렬 만들기를 끔. 늘 실패하던 New Collation…이 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
@@ -54,9 +60,12 @@ public class MimerCollationManager extends SQLObjectEditor<MimerCollation, Mimer
         return FEATURE_SAVE_IMMEDIATELY | FEATURE_DELETE_CASCADE;
     }
 
+    /**
+     * Never: see the class Javadoc.
+     */
     @Override
     public boolean canCreateObject(@NotNull Object container) {
-        return DBWorkbench.getPlatform().getWorkspace().hasRealmPermission(RMConstants.PERMISSION_METADATA_EDITOR);
+        return false;
     }
 
     @Override

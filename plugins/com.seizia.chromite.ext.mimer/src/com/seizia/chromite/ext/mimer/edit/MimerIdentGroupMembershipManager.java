@@ -31,15 +31,31 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.Map;
 
 /**
- * CREATE / DROP support for the reverse-direction "Group Memberships" folder under {@link
- * MimerUser}/{@link MimerGroup}/{@link MimerProgram} - the same {@code GRANT MEMBER}/{@code
- * REVOKE MEMBER} DDL as {@link MimerGroupMemberManager}, just issued with the ident implicit
- * (whichever folder this is) and the group picked in the create dialog instead - a convenience
- * alongside the group's own "Members" folder; both ultimately manage the identical grant.
+ * DROP support for the reverse-direction "Group Memberships" folder under {@link
+ * MimerUser}/{@link MimerGroup}/{@link MimerProgram} - the same {@code REVOKE MEMBER} DDL as
+ * {@link MimerGroupMemberManager}, just issued with the ident implicit (whichever folder this
+ * is); both manage the identical grant. The manager still holds the {@code GRANT MEMBER} it would
+ * emit, but nothing creates memberships through it (see below).
+ * <p>
+ * 설계: 이 관리자로 새 그룹 소속을 만들지 않는다({@link #canCreateObject}가 거짓). 앱에서 만드는 길은 Swing의 이름만 받는 New …뿐인데,
+ * 그 이름(그룹)을 넣을 {@link MimerIdentGroupMembership}이 {@code DBPNamedObject2}가 아니어서 늘 실패했다. 그룹에 구성원을 넣는 것은
+ * 그룹의 Members 폴더(New …, {@link MimerGroupMemberManager})나 쿼리 창의 {@code GRANT MEMBER}로 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 그룹 소속 만들기를 끔. 늘 실패하던 사용자·그룹·프로그램 Group Memberships 폴더의 New …가 없어짐. 클래스 주석의 지운 SWT 만들기 대화상자 설명을 지움
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
 public class MimerIdentGroupMembershipManager extends AbstractMimerPrivilegeManager<MimerIdentGroupMembership, DBSObject> {
+
+    /**
+     * Never: see the class Javadoc.
+     */
+    @Override
+    public boolean canCreateObject(@NotNull Object container) {
+        return false;
+    }
 
     @Nullable
     @Override

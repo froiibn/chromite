@@ -28,14 +28,30 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL domain privileges, so a domain's "Privileges" folder
- * can grant/revoke {@code USAGE}: {@code GRANT USAGE ON DOMAIN "s"."n" TO "ident" [WITH GRANT
+ * DROP (revoke) support for Mimer SQL domain {@code USAGE} privileges in a domain's "Privileges"
+ * folder; the manager still holds the {@code GRANT USAGE ON DOMAIN "s"."n" TO "ident" [WITH GRANT
  * OPTION]} / {@code REVOKE USAGE ON DOMAIN "s"."n" FROM "ident"}. No {@code [RESTRICT|CASCADE]}
  * clause, same convention as every other privilege manager in this plugin.
+ * <p>
+ * 설계: 이 관리자로 새 도메인 권한을 주지 않는다({@link #canCreateObject}가 거짓). 앱에서 주는 길은 Swing의 이름만 받는 New …뿐인데,
+ * 그 이름(받을 대상)을 넣을 {@link MimerDomainPrivilege}가 {@code DBPNamedObject2}가 아니어서 늘 실패했다. 도메인 권한은 쿼리 창에서
+ * {@code GRANT}로 준다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 도메인 권한 주기를 끔. 늘 실패하던 도메인 Privileges 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
 public class MimerDomainPrivilegeManager extends AbstractMimerPrivilegeManager<MimerDomainPrivilege, MimerDomain> {
+
+    /**
+     * Never: see the class Javadoc.
+     */
+    @Override
+    public boolean canCreateObject(@NotNull Object container) {
+        return false;
+    }
 
     @Nullable
     @Override
