@@ -1372,3 +1372,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-16 26.2.6 릴리스 기록(하네스 `record`): 26.2.5 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-18 26.2.7 준비(`chromite/release-26-2-7`): 버전을 올리고 변경 내역을 적음(SSH 터널 열기 실패 · 무응답 서버 · 비밀번호 묻기 수정, SQL 형식 복사가 SQL 생성과 같은 값, SQL 생성 리터럴 수정, Oracle 컬렉션 편집, 결과 표 행 번호 여러 행 선택, 열 머리글 여러 열 선택 수정, 열 이름을 편집기로 끌기)
 - 2026-12-18 26.2.7 릴리스 기록(하네스 `record`): 26.2.6 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-22 26.3.0 준비(`chromite/release-26-3-0`): CUBRID connections fail on unreadable server info, Agent refuses SQL reads on one-session connections, result grid freeze/replace/own window, overloaded routine drops, Object Explorer refresh, DDL and Schema Compare fixes
