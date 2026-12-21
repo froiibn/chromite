@@ -21,13 +21,24 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.ext.cubrid.CubridConstants;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
 import com.seizia.chromite.model.meta.PropertyLength;
 import com.seizia.chromite.model.struct.DBSObject;
 
-public class CubridServer implements DBSObject, DBPNamedObject2 {
+/**
+ * CUBRID server (db_server, CREATE SERVER).
+ *
+ * 설계: {@link DBPSaveableObject}라서 만들기 명령이 문장을 실행한 뒤 새 서버를 저장됨으로 바꾸고, 탐색기가 Delete와 Rename을 준다.
+ * 실패한 만들기는 명령이 반영하지 않아 저장되지 않은 채로 남는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPSaveableObject}: 만든 서버가 폴더를 새로 고칠 때까지 저장되지 않은 객체로 남아 Delete·Rename이 없던 것을 고침
+ *   (결함 682, docs/chromite/swing-create-objects.md "만든 뒤의 저장 상태")
+ */
+public class CubridServer implements DBSObject, DBPNamedObject2, DBPSaveableObject {
     private String name;
     private String host;
     private String port;
@@ -153,6 +164,11 @@ public class CubridServer implements DBSObject, DBPNamedObject2 {
     @Override
     public boolean isPersisted() {
         return persisted;
+    }
+
+    @Override
+    public void setPersisted(boolean persisted) {
+        this.persisted = persisted;
     }
 
     @Override
