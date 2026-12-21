@@ -2871,6 +2871,26 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 데이터베이스의 루틴 지우기(Delete와 그 미리 보기 글, Script as ▸ DROP
   To, Schema Compare의 지우기 글)와 Teradata 루틴 DDL 탭. 종류를 아는 루틴의 글은 바뀌지 않는다.
 
+## GBase 8s 루틴 목록의 닫지 않은 문장 (2026-12-21, 결함 672)
+
+결함 666의 검토에서 찾은 것(`chromite/defect-672-gbase-load-procedures-close`).
+
+- 원인(`GBase8sMetaModel.loadProcedures`, `492ecfb277` 기준 `:369-382`): `sysprocedures`를 읽는 문장과 결과 집합을 지역 변수로 열고 어디서도
+  닫지 않았다. 메타 세션을 닫아도 그 문장은 닫히지 않는다(`JDBCConnectionImpl.close`는 경고 확인과 종료 표시만 한다). 그래서 목록을 읽을 때마다
+  문장 하나가 메타 연결에 열린 채 남았고, 실행이나 읽기가 실패해도 같았다.
+- 고친 것(ext.gbase8s): 같은 문장과 결과 집합을 try-with-resources로 연다(같은 파일의 `loadTriggers`, `hasReadDefaultStr`, Dameng 메타 모델의
+  `loadProcedures`와 같은 모양). 질의와 목록에 두는 루틴은 그대로다.
+- 같은 번들의 다른 곳: 문장을 여는 곳을 모두 보았다. `loadTriggers`, `hasReadDefaultStr`, `sysprocedures` 행 읽기(`readSysProcedureRows`, 원본과 DROP),
+  `GBase8sUtils.getSource`(루틴·트리거·뷰 원본)는 try-with-resources로 닫는다. `prepare…LoadStatement` 다섯(테이블, 열, 제약 조건, 트리거,
+  시노님)은 문장을 돌려주고, 부르는 캐시(`JDBCObjectCache`, `JDBCCompositeCache`, `JDBCStructCache`, `JDBCObjectLookupCache`,
+  `JDBCObjectWithParentCache`)가 try-with-resources나 `finally`에서 닫는다. 고친 곳은 이 하나다.
+- 확인(빌드한 번들의 `GBase8sMetaModel`과 `492ecfb277`의 클래스, 같은 시험 코드, 서버·앱 실행 없음): 가짜 메타 세션이 `sysprocedures` 세 행을
+  돌려주고 세션·문장·결과 집합을 열고 닫은 수를 센다. 고치기 전은 네 경우(끝까지 읽기, 첫 행 뒤 취소, 실행 실패, 둘째 행 읽기 실패) 모두 세션만
+  닫히고 문장과 결과 집합은 열려 있었다. 고친 뒤는 네 경우 모두 결과 집합, 문장, 세션 차례로 닫힌다. 목록에 둔 루틴 수(3, 1, 0, 1)와 오류는
+  전후 같다.
+- 확인하지 못한 것: GBase 8s 시험 서버와 드라이버가 없어 실제 연결에서 열린 문장 수를 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: GBase 8s 연결의 루틴 목록(탐색기, 루틴을 찾는 곳).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3263,3 +3283,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   (`GenericMetaModel.getProcedureDropKind`)에서 정하고, 목록이 종류를 모르는 루틴(UNKNOWN)은 오류로 멈춤. 전에는 `DROP UNKNOWN …`(Teradata 원본은
   `SHOW UNKNOWN …`)이었다. 결과를 내는 프로시저의 종류는 일반 층에서 바꾸지 않음(까닭은 본문). 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의
   다른 일반 메타 모델 지우기 종류 항목을 Informix 항목으로 바꾸고 Netezza 집계 항목을 따로 둠. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "GBase 8s 루틴 목록의 닫지 않은 문장"(결함 672, `chromite/defect-672-gbase-load-procedures-close`): GBase 8s 루틴 목록이
+  `sysprocedures`를 읽은 문장과 결과 집합을 try-with-resources로 닫음. 전에는 끝까지 읽어도, 취소하거나 실패해도 닫지 않았다. 서버와 드라이버가
+  없어 시험 코드로 확인. 회귀 테스트는 실행하지 않았다.

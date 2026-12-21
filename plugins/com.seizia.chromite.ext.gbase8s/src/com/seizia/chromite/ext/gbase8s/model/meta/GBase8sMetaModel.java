@@ -70,6 +70,8 @@ import java.util.*;
  * - 2026-12-21 Chromite: Oracle 모드에서 원본과 DROP이 읽는 {@code sysprocedures} 행에 소유자 조건({@code owner=스키마})을 두지 않음. 그
  *   모드에서 스키마는 데이터베이스 이름이라 목록의 루틴을 지우는 글이 "no longer exists"로 멈췄다. 목록에서 쓰이지 않던 {@code funcMap}을 지움 (결함 666,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
+ * - 2026-12-21 Chromite: 루틴 목록의 문장과 결과 집합을 try-with-resources로 닫음. 전에는 어느 길에서도 닫지 않아 메타 연결에 남았다
+ *   (결함 672, docs/chromite/model-fixes.md "GBase 8s 루틴 목록의 닫지 않은 문장")
  */
 public class GBase8sMetaModel extends GenericMetaModel {
 
@@ -366,9 +368,6 @@ public class GBase8sMetaModel extends GenericMetaModel {
     public void loadProcedures(@NotNull DBRProgressMonitor monitor, @NotNull GenericObjectContainer container)
             throws DBException {
 
-        JDBCPreparedStatement dbState = null;
-        JDBCResultSet dbResult = null;
-
         GenericDataSource dataSource = container.getDataSource();
         GenericMetaObject procObject = dataSource.getMetaObject(GenericConstants.OBJECT_PROCEDURE);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Load procedures")) {
@@ -378,39 +377,39 @@ public class GBase8sMetaModel extends GenericMetaModel {
                         SELECT procid, procname, isproc, specificname, type, procflags, paramtypes::LVARCHAR AS columntypenames, mode
                         FROM sysprocedures
                         """;
-                dbState = session.prepareStatement(sql);
-                dbResult = dbState.executeQuery();
+                try (JDBCPreparedStatement dbState = session.prepareStatement(sql);
+                     JDBCResultSet dbResult = dbState.executeQuery()) {
+                    while (dbResult.next()) {
+                        if (monitor.isCanceled()) {
+                            break;
+                        }
+                        String procedureName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, "procname");
+                        String specificName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, "specificname");
+                        String isProc = GenericUtils.safeGetString(procObject, dbResult, "isproc");
+                        String procType = GenericUtils.safeGetString(procObject, dbResult, "type");
+                        // procedureType ( 0:Procedure/Function 1:Package Specification, 2:Package Body,
+                        // 3:Stored Procedure, 4:Stored Function )
+                        if (!"0".equalsIgnoreCase(procType)) {
+                            continue;
+                        }
+                        // Every row is a routine of its own: routines of one name differ by their argument types
+                        long procId = GenericUtils.safeGetLong(procObject, dbResult, "procid");
+                        DBSProcedureType procedureType = switch (isProc) {
+                        case "t" -> DBSProcedureType.PROCEDURE;
+                        case "f" -> hasFunctionSupport() ? DBSProcedureType.FUNCTION : DBSProcedureType.UNKNOWN;
+                        case "u" -> DBSProcedureType.PROCEDURE;
+                        default -> DBSProcedureType.UNKNOWN;
+                        };
+                        if (CommonUtils.isEmpty(specificName)) {
+                            specificName = procedureName;
+                        }
 
-                while (dbResult.next()) {
-                    if (monitor.isCanceled()) {
-                        break;
+                        final GenericProcedure procedure = new GBase8sProcedure(container, procedureName, specificName, null,
+                                procedureType,
+                                DBSProcedureType.FUNCTION.equals(procedureType) ? GenericFunctionResultType.TABLE : null,
+                                procId);
+                        container.addProcedure(procedure);
                     }
-                    String procedureName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, "procname");
-                    String specificName = GenericUtils.safeGetStringTrimmed(procObject, dbResult, "specificname");
-                    String isProc = GenericUtils.safeGetString(procObject, dbResult, "isproc");
-                    String procType = GenericUtils.safeGetString(procObject, dbResult, "type");
-                    // procedureType ( 0:Procedure/Function 1:Package Specification, 2:Package Body,
-                    // 3:Stored Procedure, 4:Stored Function )
-                    if (!"0".equalsIgnoreCase(procType)) {
-                        continue;
-                    }
-                    // Every row is a routine of its own: routines of one name differ by their argument types
-                    long procId = GenericUtils.safeGetLong(procObject, dbResult, "procid");
-                    DBSProcedureType procedureType = switch (isProc) {
-                    case "t" -> DBSProcedureType.PROCEDURE;
-                    case "f" -> hasFunctionSupport() ? DBSProcedureType.FUNCTION : DBSProcedureType.UNKNOWN;
-                    case "u" -> DBSProcedureType.PROCEDURE;
-                    default -> DBSProcedureType.UNKNOWN;
-                    };
-                    if (CommonUtils.isEmpty(specificName)) {
-                        specificName = procedureName;
-                    }
-
-                    final GenericProcedure procedure = new GBase8sProcedure(container, procedureName, specificName, null,
-                            procedureType,
-                            DBSProcedureType.FUNCTION.equals(procedureType) ? GenericFunctionResultType.TABLE : null,
-                            procId);
-                    container.addProcedure(procedure);
                 }
             }
 
