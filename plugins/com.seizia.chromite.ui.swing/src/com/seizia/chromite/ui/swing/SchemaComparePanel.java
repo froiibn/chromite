@@ -46,6 +46,7 @@ import com.seizia.chromite.tools.compare.schema.SchemaCompareResult;
 import com.seizia.chromite.tools.compare.schema.SchemaComparer;
 import com.seizia.chromite.tools.compare.schema.SchemaScriptGenerator;
 import com.seizia.chromite.ui.swing.internal.CompareMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
@@ -109,6 +110,7 @@ import java.util.Objects;
  * - 2026-12-06 UNIQUE 제약 조건 항목과 자동 생성 차이의 이름·아이콘 (docs/chromite/schema-compare.md "자동 생성과 UNIQUE")
  * - 2026-12-20 설명 차이: 값을 따옴표 안에 한 줄로(줄바꿈은 공백, 긴 설명은 잘라) 보임. 자식이 있는 항목의 자기 차이(테이블의 설명)도
  *   확인란이 고르는 것에 넣음({@link #isFullySelected}) (작업 607, docs/chromite/schema-compare.md "설명")
+ * - 2026-12-21 차이 값의 긴 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class SchemaComparePanel extends JPanel implements ToolDocument {
 
@@ -910,7 +912,7 @@ final class SchemaComparePanel extends JPanel implements ToolDocument {
         }
         String line = value.replaceAll("\\R", " "); //$NON-NLS-1$ //$NON-NLS-2$
         if (line.length() > MAX_TEXT_VALUE) {
-            line = line.substring(0, MAX_TEXT_VALUE) + "\u2026"; //$NON-NLS-1$
+            line = line.substring(0, GeneralUtils.characterEnd(line, MAX_TEXT_VALUE)) + "\u2026"; //$NON-NLS-1$
         }
         return "\"" + line + "\""; //$NON-NLS-1$ //$NON-NLS-2$
     }

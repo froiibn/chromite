@@ -90,6 +90,7 @@ import com.seizia.chromite.model.stm.STMTreeNode;
 import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.antlr.v4.runtime.tree.ErrorNode;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
@@ -133,6 +134,7 @@ import java.util.stream.Stream;
  * 변경 이력:
  * - 2026-12-15 최초 작성: Outline의 문장 안 구조(앱 변경 410, P24, docs/chromite/swing-sql-editor-ergonomics.md "Outline (S28)")
  * - 2026-12-15 FROM 없는 쿼리(SELECT 1, WAITFOR 뒤 SELECT 42)에 모델이 쿼리 전체에 만드는 빈 행 원본을 FROM으로 보이지 않음
+ * - 2026-12-21 노드 미리 보기 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class SqlOutlineBuilder {
 
@@ -318,7 +320,7 @@ final class SqlOutlineBuilder {
             }
         }
         String preview = result.toString().replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
-        return preview.length() > PREVIEW_LENGTH ? preview.substring(0, PREVIEW_LENGTH) + "…" : preview; //$NON-NLS-1$
+        return preview.length() > PREVIEW_LENGTH ? preview.substring(0, GeneralUtils.characterEnd(preview, PREVIEW_LENGTH)) + "…" : preview; //$NON-NLS-1$
     }
 
     @Nullable

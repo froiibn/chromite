@@ -130,6 +130,7 @@ import java.util.function.IntConsumer;
  * - 2026-12-19 결과 탭을 따로 창으로({@link ResultWindowFrame}): 결과 탭 메뉴의 새 창으로 이동과 탭 줄 밖으로 끌기, 결과 창의 주 창으로 이동과
  *   결과 영역으로 끌어 놓기, 닫기 질문을 고정 탭과 함께 씀 (앱 변경 448, P44, 결정 D31, SWT 대조 B-S3,
  *   docs/chromite/swing-sql-editor-ergonomics.md "결과 탭을 따로 창으로")
+ * - 2026-12-21 도구 설명의 SQL 첫 줄을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class QueryResultsView {
 
@@ -503,7 +504,7 @@ final class QueryResultsView {
         for (String line : sql.strip().split("\\R")) { //$NON-NLS-1$
             if (!line.isBlank()) {
                 String text = line.strip();
-                return text.length() > TOOL_TIP_SQL_LENGTH ? text.substring(0, TOOL_TIP_SQL_LENGTH) + "…" : text; //$NON-NLS-1$
+                return text.length() > TOOL_TIP_SQL_LENGTH ? text.substring(0, GeneralUtils.characterEnd(text, TOOL_TIP_SQL_LENGTH)) + "…" : text; //$NON-NLS-1$
             }
         }
         return ""; //$NON-NLS-1$

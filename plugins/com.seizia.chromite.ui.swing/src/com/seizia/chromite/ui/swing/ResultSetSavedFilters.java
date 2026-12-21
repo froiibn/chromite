@@ -40,6 +40,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.virtual.DBVEntity;
 import com.seizia.chromite.model.virtual.DBVUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -78,6 +79,7 @@ import java.util.Objects;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-saved-filters-virtual-columns.md "저장한 필터와 최근 필터")
+ * - 2026-12-21 메뉴·꼬리표의 필터 글({@link #shorten})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetSavedFilters {
 
@@ -600,7 +602,7 @@ final class ResultSetSavedFilters {
     @NotNull
     static String shorten(@NotNull String text, int max) {
         String line = text.replaceAll("\\s+", " ").strip(); //$NON-NLS-1$ //$NON-NLS-2$
-        return line.length() <= max ? line : line.substring(0, max - 1) + "…"; //$NON-NLS-1$
+        return line.length() <= max ? line : line.substring(0, GeneralUtils.characterEnd(line, max - 1)) + "…"; //$NON-NLS-1$
     }
 
     @NotNull

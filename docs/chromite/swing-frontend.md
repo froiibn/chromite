@@ -4467,6 +4467,53 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 
 앱 로그에 오류·경고가 없었다. 회귀 테스트는 실행하지 않았다.
 
+## 화면 글을 자르는 곳의 두 반쪽 문자 (2026-12-21, 결함 656)
+
+화면(ui.swing)에서 사용자·DB 글을 글자 수로 자르는 곳은 모두 model 번들의 `GeneralUtils.characterEnd`로 자르는 곳을 정한다.
+`GeneralUtils.truncateText`는 `CommonUtils.truncateString`(deps)처럼 자르되 이 규칙을 따른다. 자르는 곳의 앞 글자와 뒤 글자가 두 반쪽 문자
+(UTF-16 서로게이트 쌍, 예: 이모지, 확장 한자)면 한 자 앞에서 자른다. 그래서 한 자 덜 남는다(`…`를 붙이는 곳은 그대로 붙인다). AI 번들의
+`AITextUtils.characterEnd`([ai-agent.md](ai-agent.md) "두 반쪽 문자를 가르지 않는 자르기")도 이 함수를 불러, 규칙은 한 곳에만 있다.
+
+- **원인:** 이 자리들은 `substring(0, n)`이나 `CommonUtils.truncateString`으로 n자째에서 잘랐다. n자째가 쌍의 앞 반쪽이면 뒤 반쪽 없이 남았다.
+  반쪽은 유니코드가 아니라 화면에서 깨진 글자로 보이고, UTF-8로 쓰면 `?`로 바뀌거나 쓰기가 실패한다. `CommonUtils`는 deps에 있어 고치지 않고
+  ui.swing의 호출을 `GeneralUtils.truncateText`로 바꿨다.
+- **저장되는 값:**
+  - 새 연결의 기본 이름(50자, `ConnectionDialog.generateName`): 이름을 비워 둔 새 연결, 데이터베이스 파일 열기(File ▸ Open, 끌어 놓기).
+  - Query Library의 쿼리·폴더 파일 이름(120자, `QueryLibraryFile.toFileName`): 새 쿼리·폴더, 이름 바꾸기, 보관 파일 가져오기, 내보낼 파일 이름.
+- **보이기만 하는 값:** 관리 표 칸의 도구 설명(`AdminGridTable`), 내보내기 마법사의 원본 이름 200자와 요약 300자(`DataExportWizard`), 계획 나무의
+  쿼리 첫 줄 200자(`ExecutionPlanView`), 계획 그림 노드의 첫 줄 300자(`PlanDiagramBuilder`)와 도구 설명 600자·너비 맞춤(`PlanDiagramView`),
+  계획 원문의 결과 집합 칸(`PlanRawView`), 쿼리 기록의 도구 설명 500자(`QueryHistoryDialog`), Query Manager의 문장 열과 도구 설명
+  (`QueryManagerPanel`), 결과 탭의 도구 설명(`QueryResultsView`), 차트 글의 너비 맞춤(`ResultSetChart.fit`), 열 필터의 값 읽기 오류 80자
+  (`ResultSetColumnFilterPopup`), 저장한 필터의 메뉴 글(`ResultSetSavedFilters.shorten`), 필터 메뉴의 값 60자와 읽기 오류 상태 200자
+  (`ResultSetViewerPanel`), 가상 열 미리 보기 200자(`ResultSetVirtualColumns`), 스키마 비교의 값 글(`SchemaComparePanel`), Outline의 미리 보기와
+  요약(`SqlOutlineBuilder`, `SqlOutlinePanel`), 트랜잭션 기록의 SQL 열(`TransactionLogDialog`), 작업 실행 기록의 뒤쪽(`DatabaseTasksPanel`:
+  앞을 잘라 뒤를 남기므로 쌍을 가를 때는 한 자 더 남는다).
+- **LOB 글:** 값 패널이 읽는 앞 1,000,000자(`ResultSetCellContent.readText`)와 칸의 앞부분(`readPreview`)은 자른 곳 뒤 한 자를 더 읽어 같은
+  규칙으로 정한다(앞 글자만으로는 쌍이 갈렸는지 알 수 없다). 값 패널의 글자 수 표시는 읽은 수 그대로다.
+- **그대로 둔 곳:** 구분 문자(줄바꿈, `.`, `:`, ` - ` 같은 ASCII)를 찾아 자르는 곳, 접미사(`.sql`, `*`)를 떼는 곳, 문장·토큰의 위치로 자르는 곳,
+  단어와 코드 포인트 단위로 줄을 나누는 `WrappingNote`, ISO 시각의 앞 19자(`AiOptionsPage`)는 쌍을 가를 수 없다.
+- **남은 것:** ui.swing 밖의 번들에도 같은 자르기가 있다(이 변경 밖). 저장되는 것은 임시 파일 연결의 이름(model `DBFUtils`, 64자), 보이거나
+  내보내는 것은 TXT·XLSX 내보내기의 칸, 작업 이름, Oracle·SQL Server·DB2·일반 드라이버가 서버에 알리는 앱 이름, PostgreSQL 세션의 쿼리, 데이터 찾기의
+  표본, `SQLUtils.getScriptDescription`, `JDBCUtils`, SQL Server 구조 찾기의 이름 등이다.
+
+### 확인 (2026-12-21)
+
+이 변경의 빌드, 빈 작업 공간, 앱 안 시험 에이전트(OS 입력 없음). "옛 규칙"은 같은 앱에서 이 변경 전의 자르기(`CommonUtils.truncateString`,
+`substring(0, 120)`)로 만든 값이다. 연결 이름은 앱의 저장(`persistConfiguration`)으로, Query Library 파일은 그 이름으로 직접 썼다.
+
+| 경우 | 옛 규칙 | 이 변경 |
+|---|---|---|
+| 데이터베이스 파일 열기(`addFileConnection`), 파일 이름 `a`×49 + 이모지 + `tail.db` | 이름 50자, 끝이 반쪽. 화면에 깨진 글자, 저장 파일과 다시 시작한 뒤 이름 끝이 `?` | 이름 49자(`a`×49), 저장 파일과 다시 시작한 뒤 같음 |
+| 이모지가 자르는 곳 앞에 있는 파일 이름(대조) | - | 이름 그대로(이모지 포함) |
+| Query Library 새 쿼리(`createQuery`), 이름 `q`×119 + 이모지 + `tail` | 파일 이름 120자 + `.sql`, 끝 앞이 반쪽(엄격한 UTF-8로 쓸 수 없음) | 파일 이름 `q`×119 + `.sql` |
+| 이모지가 자르는 곳 앞에 있는 쿼리 이름(대조) | - | 파일 이름 그대로(이모지 포함) |
+| 값 패널 LOB 글 1,000,005자, 쌍이 999,999~1,000,000자째 | 1,000,000자, 끝이 반쪽(코드로 본 것) | 999,999자, 글자 수 표시 1,000,000(길이 모름)·1,000,005(길이 앎) |
+| 같은 글, 쌍이 999,998~999,999자째(자르는 곳 앞) | - | 1,000,000자, 쌍 그대로 |
+| 저장한 필터 글, Outline 요약, 계획 그림 첫 줄, 차트 글 너비 맞춤(자르는 곳에 쌍) | 반쪽이 남음(Outline·계획 그림은 같은 글의 옛 자르기로 확인, 나머지는 코드로 본 것) | 반쪽 없음 |
+
+`GeneralUtils.characterEnd`의 경계(끝 0, 끝 = 길이, 쌍 앞·안·뒤, 맨 앞·맨 끝의 쌍, 짝 없는 앞·뒤 반쪽, 빈 글)와 `truncateText`(null, 짧은 글, 같은 길이,
+쌍을 가르는 자르기)도 앱 안에서 확인했고, `AITextUtils.characterEnd`가 같은 값을 돌려준다. 회귀 테스트는 실행하지 않았다.
+
 ## 변경 이력
 
 - 2026-11-06 최초 작성. Swing 전환 결정, 구조, 재사용 분석, MVP 범위, F5 실행 사양을 정리.
@@ -4733,3 +4780,6 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 - 2026-12-20 "Object Explorer 새로 고침과 펼친 상태": 자식을 읽은 노드의 Refresh가 펼친 하위 노드·선택·스크롤 위치를 지키고, 없어진 개체의 선택은 부모로 옮김.
   "Object Explorer 데이터 흐름과 스레드"의 새로 고침 항목(트리의 F5 포함)과 "잎 노드의 새로 고침" 표의 첫 줄을 고침
   (결함 621, `chromite/defect-621-explorer-refresh-keeps-expansion`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": 화면에서 사용자·DB 글을 글자 수로 자르는 곳(새 연결의 기본 이름, Query Library 파일 이름,
+  계획·결과·기록·Outline 등의 표시 글, LOB 글)이 두 반쪽 문자를 가르지 않음. 규칙은 model `GeneralUtils.characterEnd` 하나이고
+  `AITextUtils.characterEnd`도 그것을 부름(결함 656, `chromite/defect-656-ui-text-cuts`). 회귀 테스트는 실행하지 않았다.

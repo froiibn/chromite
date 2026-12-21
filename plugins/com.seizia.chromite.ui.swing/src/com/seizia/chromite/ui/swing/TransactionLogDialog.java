@@ -25,6 +25,7 @@ import com.seizia.chromite.model.qm.meta.QMMTransactionInfo;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
 import com.seizia.chromite.ui.swing.internal.LifecycleMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
@@ -70,6 +71,7 @@ import java.util.Map;
  *   (docs/chromite/swing-query-manager.md "앱이 취소한 읽기")
  * - 2026-12-02 문장(모델이 만든 문장은 플랫폼 줄바꿈)의 줄바꿈을 {@code \n}으로 바꿔 넣음({@link SqlFileContent#toEditorText}, 앱 변경 #223): CRLF가 문서에
  *   CR로 남아 End가 CR 뒤에 섰다 (docs/chromite/swing-sql-editor-plus.md "대화상자와 패널의 줄바꿈")
+ * - 2026-12-21 SQL 열의 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class TransactionLogDialog extends JDialog {
 
@@ -270,7 +272,7 @@ final class TransactionLogDialog extends JDialog {
             return switch (columnIndex) {
                 case 0 -> TIME_FORMAT.format(Instant.ofEpochMilli(exec.getOpenTime()).atZone(ZoneId.systemDefault()));
                 case 1 -> SQLUtils.getFirstKeyword(context.getDataSource().getSQLDialect(), query).toUpperCase(Locale.ROOT);
-                case 2 -> CommonUtils.truncateString(query.replaceAll("\\s+", " ").trim(), MAX_SQL_COLUMN_TEXT); //$NON-NLS-1$ //$NON-NLS-2$
+                case 2 -> GeneralUtils.truncateText(query.replaceAll("\\s+", " ").trim(), MAX_SQL_COLUMN_TEXT); //$NON-NLS-1$ //$NON-NLS-2$
                 case 3 -> exec.isClosed() ? RuntimeUtils.formatExecutionTime(exec.getDuration()) : ""; //$NON-NLS-1$
                 case 4 -> describeRows(exec);
                 case 6 -> describeTransaction(exec);

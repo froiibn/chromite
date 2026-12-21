@@ -26,6 +26,7 @@ import com.seizia.chromite.model.impl.local.CachedResultSet;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.ui.swing.internal.CoreMessages;
 import com.seizia.chromite.ui.swing.internal.PlanMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.Style;
@@ -88,6 +89,7 @@ import java.util.Locale;
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
  * - 2026-12-21 문장 수의 뿌리 노드 목록은 모델의 {@link DBCPlanUtils}로: 계획 보기의 같은 사본을 지움(결함 647,
  *   docs/chromite/swing-sql-editor-plus.md "보이지 못하는 계획")
+ * - 2026-12-21 결과 집합 글의 칸(열 너비)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class PlanRawView {
 
@@ -240,7 +242,7 @@ final class PlanRawView {
             String[] cells = new String[names.length];
             for (int i = 0; i < names.length; i++) {
                 Object value = i < row.length ? row[i] : null;
-                cells[i] = CommonUtils.truncateString(value == null ? "" : value.toString().replace('\n', ' '), MAX_COLUMN_WIDTH); //$NON-NLS-1$
+                cells[i] = GeneralUtils.truncateText(value == null ? "" : value.toString().replace('\n', ' '), MAX_COLUMN_WIDTH); //$NON-NLS-1$
                 widths[i] = Math.max(widths[i], cells[i].length());
             }
             rows.add(cells);
@@ -258,7 +260,7 @@ final class PlanRawView {
 
     private static void appendRow(@NotNull StringBuilder text, @NotNull String[] cells, int[] widths) {
         for (int i = 0; i < cells.length; i++) {
-            String cell = CommonUtils.truncateString(cells[i], widths[i]);
+            String cell = GeneralUtils.truncateText(cells[i], widths[i]);
             text.append(cell);
             if (i < cells.length - 1) {
                 text.append(" ".repeat(widths[i] - cell.length() + 2)); //$NON-NLS-1$

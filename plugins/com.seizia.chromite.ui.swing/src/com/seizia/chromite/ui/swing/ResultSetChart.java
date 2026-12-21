@@ -18,10 +18,10 @@ package com.seizia.chromite.ui.swing;
 
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.ui.swing.internal.EditorMessages;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
-import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
 import java.awt.*;
@@ -56,6 +56,7 @@ import java.util.List;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-result-charts-spatial.md)
+ * - 2026-12-21 너비에 맞춘 글({@link #fit})을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class ResultSetChart extends JComponent {
 
@@ -787,13 +788,13 @@ final class ResultSetChart extends JComponent {
     @NotNull
     static String fit(@NotNull String text, @NotNull FontMetrics fm, int width) {
         // No label is wider than a few hundred characters: long values are cut first, so the loop below stays short
-        String single = CommonUtils.truncateString(text, 300).replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
+        String single = GeneralUtils.truncateText(text, 300).replaceAll("\\s+", " "); //$NON-NLS-1$ //$NON-NLS-2$
         if (fm.stringWidth(single) <= width) {
             return single;
         }
         int end = single.length();
         while (end > 0 && fm.stringWidth(single.substring(0, end) + "…") > width) { //$NON-NLS-1$
-            end--;
+            end = GeneralUtils.characterEnd(single, end - 1);
         }
         return single.substring(0, end) + "…"; //$NON-NLS-1$
     }

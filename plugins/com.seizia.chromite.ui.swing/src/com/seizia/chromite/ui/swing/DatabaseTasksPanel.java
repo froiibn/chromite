@@ -44,6 +44,7 @@ import com.seizia.chromite.tools.sql.SQLScriptExecuteSettings;
 import com.seizia.chromite.tools.transfer.DataTransferSettings;
 import com.seizia.chromite.tools.transfer.stream.StreamTransferProducer;
 import com.seizia.chromite.tools.transfer.task.DTSavedTasks;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.BeanUtils;
 import org.jkiss.utils.CommonUtils;
@@ -118,6 +119,7 @@ import java.util.Set;
  * - 2026-12-15 실행이 끝나면(성공·실패) 작업 완료 소리(켰을 때만, SWT의 작업 완료 알림 소리). 앱 변경 379, docs/chromite/swing-notifications.md
  * - 2026-12-15 실행 로그에 저장된 값으로 쓴 작업 변수의 이름, 도구 > 최근 작업 메뉴(실행은 이 창과 같은 {@link #runTask}). 앱 변경 385,
  *   docs/chromite/swing-database-tasks.md "작업 변수", "최근 작업"
+ * - 2026-12-21 실행 기록 글의 뒤쪽만 남길 때 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
 
@@ -747,7 +749,7 @@ final class DatabaseTasksPanel extends JPanel implements DBTTaskListener {
             text = DatabaseTasksMessages.tasks_log_none;
         }
         if (text.length() > MAX_LOG_CHARS) {
-            text = text.substring(text.length() - MAX_LOG_CHARS);
+            text = text.substring(GeneralUtils.characterEnd(text, text.length() - MAX_LOG_CHARS));
         }
         JTextArea area = new JTextArea(text, 24, 100);
         area.setEditable(false);

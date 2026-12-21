@@ -25,6 +25,7 @@ import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import javax.swing.*;
@@ -60,6 +61,7 @@ import java.util.TreeSet;
  * - 2026-11-08 바인딩한 실행의 값: 미리 보기에 보이고 Open·Execute에 기록 전체를 넘김 (docs/chromite/swing-query-library.md "매개변수 대화상자와 바인딩 하나로")
  * - 2026-11-12 개수 글의 "(Tools &gt; Options)" 대신 General 페이지를 여는 링크, 닫으면 보관 일수를 다시 읽음
  *   (B12, docs/chromite/swing-options.md "특정 페이지로 여는 곳")
+ * - 2026-12-21 문장 도구 설명(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 final class QueryHistoryDialog extends JDialog {
 
@@ -449,7 +451,7 @@ final class QueryHistoryDialog extends JDialog {
                     case CANCELED -> "warning"; //$NON-NLS-1$
                 }));
             }
-            setToolTipText(column == 6 && value != null ? CommonUtils.truncateString(value.toString(), 500) : null);
+            setToolTipText(column == 6 && value != null ? GeneralUtils.truncateText(value.toString(), 500) : null);
             return this;
         }
     }

@@ -35,6 +35,7 @@ import com.seizia.chromite.model.sql.SQLDialect;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.runtime.DBWorkbench;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.ArrayUtils;
 
 import java.util.ArrayList;
@@ -57,6 +58,8 @@ import java.util.regex.Pattern;
  * - 2026-12-21 {@link #characterEnd}: 모델에 가는 글을 자르는 곳이 두 반쪽 문자를 가르지 않게 하는 한 규칙(결함 653,
  *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
  * - 2026-12-21 모델에 가지 않는 글(감사 기록의 인수, XLSX 칸, 오류 글, 날짜 값의 앞 10자)도 이 규칙으로 자름 (결함 654, 같은 절)
+ * - 2026-12-21 {@link #characterEnd}의 규칙을 model 번들의 {@code GeneralUtils.characterEnd}로 옮기고 그것을 부름: 다른 번들의 화면도 같은
+ *   규칙으로 자른다(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
  */
 public class AITextUtils {
     private static final Log log = Log.getLog(AITextUtils.class);
@@ -347,9 +350,11 @@ public class AITextUtils {
      * Where a cut of a text after its first {@code end} characters ends without splitting a character of two halves (a
      * UTF-16 surrogate pair): {@code end}, or {@code end - 1} when the characters at {@code end - 1} and {@code end} are
      * such a pair. A cut there keeps one character less.
+     * <p>
+     * The rule itself is {@link GeneralUtils#characterEnd}: the AI bundles and the screens of the other bundles cut by
+     * the same rule, kept in one place.
      */
     public static int characterEnd(@NotNull CharSequence text, int end) {
-        return end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1)) &&
-            Character.isLowSurrogate(text.charAt(end)) ? end - 1 : end;
+        return GeneralUtils.characterEnd(text, end);
     }
 }
