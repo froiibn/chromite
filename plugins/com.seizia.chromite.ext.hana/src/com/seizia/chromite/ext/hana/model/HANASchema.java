@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.ext.generic.model.GenericTableBase;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPObjectStatisticsCollector;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBUtils;
@@ -40,7 +41,17 @@ import com.seizia.chromite.model.struct.DBSObject;
 
 import java.sql.SQLException;
 
-public class HANASchema extends GenericSchema implements DBPQualifiedObject, DBPObjectStatisticsCollector {
+/**
+ * 설계: 이름은 이 클래스의 필드이고 {@link GenericSchema}의 이름 필드는 쓰지 않는다({@link #getName}이 이 필드를 돌려줌).
+ * {@link DBPNamedObject2}라서 탐색기의 New Schema… 이름 대화상자가 새 스키마의 이름을 넣고, 이름 바꾸기(관리자의
+ * {@code RENAME SCHEMA})의 반영기가 이 객체의 이름과 스키마 캐시를 새 이름으로 바꾼다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPNamedObject2}: 이름만 받는 New Schema…를 되살림. 이름 바꾸기가 서버에서는 성공해도 모델의 이름과
+ *   캐시를 바꾸지 않던 것도 함께 고쳐짐(반영기가 {@link DBPNamedObject2}만 바꿈). 작업 681,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류"
+ */
+public class HANASchema extends GenericSchema implements DBPNamedObject2, DBPQualifiedObject, DBPObjectStatisticsCollector {
 
     @NotNull
     private String schemaName;
@@ -58,6 +69,7 @@ public class HANASchema extends GenericSchema implements DBPQualifiedObject, DBP
         return schemaName;
     }
 
+    @Override
     public void setName(@NotNull String schemaName) {
         this.schemaName = schemaName;
     }

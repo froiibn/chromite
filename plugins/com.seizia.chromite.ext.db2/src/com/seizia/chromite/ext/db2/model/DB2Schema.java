@@ -55,9 +55,18 @@ import java.util.List;
 /**
  * DB2Schema
  * 
+ * 설계: 새 스키마의 이름은 탐색기의 New Schema… 이름 대화상자가 넣는다({@link DBPNamedObject2}). 시퀀스·패키지·XML 스키마·모듈·
+ * 사용자 정의 형식 캐시는 만들 때 스키마 이름을 쿼리 매개변수로 묶으므로, 이름이 바뀌면 {@link #setName}이 그 캐시를 다시 만든다.
+ * 그러지 않으면 새 스키마의 그 폴더가 관리자가 처음 붙인 이름(NEW_SCHEMA)의 객체를 읽는다. 이름 바꾸기 명령은 없다(관리자가
+ * 이름 바꾸기를 하지 않음).
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPNamedObject2}, 이름에 묶인 캐시를 다시 만드는 {@link #setName}: 이름만 받는 New Schema…를 되살림(작업 681,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ *
  * @author Denis Forveille
  */
-public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPRefreshableObject, DBPSystemObject, DBSProcedureContainer, DBPObjectStatisticsCollector, DBPObjectStatistics {
+public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPNamedObject2, DBPRefreshableObject, DBPSystemObject, DBSProcedureContainer, DBPObjectStatisticsCollector, DBPObjectStatistics {
 
     private static final List<String> SYSTEM_SCHEMA = Arrays.asList(
         "SYS",
@@ -88,17 +97,17 @@ public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPRefresha
     private final DB2MaterializedQueryTableCache mqtCache = new DB2MaterializedQueryTableCache();
     private final DB2NicknameCache nicknameCache = new DB2NicknameCache();
 
-    private final DBSObjectCache<DB2Schema, DB2Sequence> sequenceCache;
+    private DBSObjectCache<DB2Schema, DB2Sequence> sequenceCache;
     private final DB2IndexCache indexCache = new DB2IndexCache();
     private final DB2TriggerCache triggerCache = new DB2TriggerCache();
     private final DB2AliasCache aliasCache = new DB2AliasCache();
-    private final DBSObjectCache<DB2Schema, DB2Package> packageCache;
+    private DBSObjectCache<DB2Schema, DB2Package> packageCache;
     private DBSObjectCache<DB2Schema, DB2XMLSchema> xmlSchemaCache;
 
     private final DB2RoutineCache udfCache = new DB2RoutineCache(DB2RoutineType.F);
     private final DB2RoutineCache methodCache = new DB2RoutineCache(DB2RoutineType.M);
     private final DB2RoutineCache procedureCache = new DB2RoutineCache(DB2RoutineType.P);
-    private final DBSObjectCache<DB2Schema, DB2DataType> udtCache;
+    private DBSObjectCache<DB2Schema, DB2DataType> udtCache;
     private DBSObjectCache<DB2Schema, DB2Module> moduleCache;
 
     // DB2Table's children
@@ -145,6 +154,17 @@ public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPRefresha
         super(db2DataSource, true);
         this.name = name;
 
+        createNameBoundCaches();
+
+    }
+
+    /**
+     * Makes the caches whose query takes the schema name as a parameter. The name is bound when a cache is made, so
+     * {@link #setName} makes them again.
+     */
+    private void createNameBoundCaches()
+    {
+        DB2DataSource db2DataSource = getDataSource();
         this.sequenceCache = new JDBCObjectSimpleCache<>(DB2Sequence.class, C_SEQ, name);
         this.packageCache = new JDBCObjectSimpleCache<>(DB2Package.class, C_PKG, name);
         this.xmlSchemaCache = new JDBCObjectSimpleCache<>(DB2XMLSchema.class, C_XSR, name);
@@ -160,7 +180,6 @@ public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPRefresha
             datatypeSQL = C_DTT;
         }
         this.udtCache = new JDBCObjectSimpleCache<>(DB2DataType.class, datatypeSQL, name);
-
     }
 
     // -----------------
@@ -486,9 +505,13 @@ public class DB2Schema extends DB2GlobalObject implements DBSSchema, DBPRefresha
         return name;
     }
 
-    public void setName(String name)
+    @Override
+    public void setName(@NotNull String name)
     {
-        this.name = name;
+        if (!name.equals(this.name)) {
+            this.name = name;
+            createNameBoundCaches();
+        }
     }
 
     @Property(viewable = false, editable = false, category = DB2Constants.CAT_OWNER)

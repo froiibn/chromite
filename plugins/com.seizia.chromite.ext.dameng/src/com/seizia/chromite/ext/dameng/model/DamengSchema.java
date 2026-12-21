@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.generic.model.GenericDataSource;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
 import com.seizia.chromite.model.DBPEvaluationContext;
+import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPObjectStatisticsCollector;
 import com.seizia.chromite.model.DBPQualifiedObject;
 import com.seizia.chromite.model.DBUtils;
@@ -36,9 +37,16 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import java.sql.SQLException;
 
 /**
+ * 설계: 새 스키마의 이름은 탐색기의 New Schema… 이름 대화상자가 넣는다({@link DBPNamedObject2}). 이름은 이 클래스의 필드이고
+ * {@link GenericSchema}의 이름 필드는 쓰지 않는다({@link #getName}이 이 필드를 돌려줌). 관리자는 이름 바꾸기를 하지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPNamedObject2}: 이름만 받는 New Schema…를 되살림(작업 681,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ *
  * @author Shengkai Bai
  */
-public class DamengSchema extends GenericSchema implements DBPQualifiedObject, DBPObjectStatisticsCollector {
+public class DamengSchema extends GenericSchema implements DBPNamedObject2, DBPQualifiedObject, DBPObjectStatisticsCollector {
 
     @NotNull
     private String schemaName;
@@ -60,6 +68,7 @@ public class DamengSchema extends GenericSchema implements DBPQualifiedObject, D
         return schemaName;
     }
 
+    @Override
     public void setName(@NotNull String schemaName) {
         this.schemaName = schemaName;
     }

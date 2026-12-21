@@ -162,6 +162,8 @@ Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세�
   `ExasolUser.getPassword`는 `password = true, required = true`(아래 "새 사용자의 암호").
 - 모델 `MimerProgram`: 암호를 필수로 선언, 빈 암호의 `CREATE IDENT … AS PROGRAM`은 거절. `MimerProgramManager`: CREATE의 기록 끄기.
 - 모델 `AltibaseSequenceManager`: `canCreateObject`가 Altibase 계열 스키마에서 참(upstream은 `GenericSequenceManager`의 거절을 이어받음).
+- 모델 `DB2Schema`·`DB2Sequence`·`DamengSchema`·`HANASchema`·`CubridPrivilage`: `DBPNamedObject2`. `DB2Schema.setName`은 이름에 묶인 캐시를
+  다시 만듦. `CubridPrivilage`의 이름 속성은 대문자 값 변환기(`UserNameTransformer`). 위 "되살린 이름만 New".
 
 ## 확인 (2026-11-08)
 
@@ -413,9 +415,10 @@ CREATE USER MAPPING FOR CURRENT_USER
 - 고친 것(ui.swing): `NewObjectDialogs.canSetName`(폴더 항목 클래스가 `DBPNamedObject2`인지)을 이름만 길의 조건에 더했다. 드라이버마다
   나누지 않고 모델 클래스로 정한다. 표 설계기 길, 틀 길, 자기 대화상자가 있는 종류(`hasDialog`), 이름을 받는 종류(필수 암호를 묻는 종류,
   `DBPNamedObject2`인 Mimer 프로그램·문장·형식·시스템 권한 포함)는 그대로다. `setName`의 검사는 다른 길(Altibase 큐 대화상자)을 위해 남는다.
-- New가 없어진 폴더(관리자의 `canCreateObject`가 참인 것, 모두 전에는 `setName`에서 실패): DB2 Schemas·스키마의 Sequences, Dameng Schemas,
-  HANA Schemas, CUBRID Users(사용자, 클래스 `CubridPrivilage`), GaussDB 스키마의 Package. 이 종류는 쿼리 창에서 SQL로 만든다.
-  관리자가 이미 만들기를 거절해 New가 나오지 않던 종류(DB2 버퍼 풀·테이블스페이스 등의 지우기 전용 관리자, Exasol 파티션 열·보안 정책,
+- 이 조건에 걸린 폴더(관리자의 `canCreateObject`가 참인 것, 모두 전에는 `setName`에서 실패): DB2 Schemas·스키마의 Sequences, Dameng Schemas,
+  HANA Schemas, CUBRID Users(사용자, 클래스 `CubridPrivilage`), GaussDB 스키마의 Package. GaussDB 패키지 말고는 모델이 이름을 받게 해
+  New를 되살렸다(아래 "되살린 이름만 New"). GaussDB 패키지는 쿼리 창에서 SQL로 만든다(SWT 구성기는 사용자가 쓰지 않은 자리표시 본문을
+  만들었고, 이 제품은 자리표시 객체를 만들지 않는다). 관리자가 이미 만들기를 거절해 New가 나오지 않던 종류(DB2 버퍼 풀·테이블스페이스 등의 지우기 전용 관리자, Exasol 파티션 열·보안 정책,
   CUBRID 샤드, 결함 678로 끈 Mimer 종류)도 이 조건에 걸린다(관리자가 바뀌어도 New가 나오지 않음).
 - 확인(빌드한 제품의 번들, 서버·앱 실행 없음): 모든 번들의 `plugin.xml`에서 관리자 등록 257개로 실제 `ObjectManagerRegistry`를 만들고,
   데이터 소스 제공자 52개의 탐색 트리를 `DataSourceProviderDescriptor`처럼 지었다(부모 트리 복사, `treeInjection`과 `datasourcePatch`).
@@ -428,6 +431,52 @@ CREATE USER MAPPING FOR CURRENT_USER
     실패했다(`setName` 31곳, 관리자가 객체를 만들지 않음 11곳, `createDatabaseObject`가 실패 3곳).
 - 확인하지 못한 것: 위 드라이버의 서버가 없어 앱에서 폴더 메뉴를 열어 보지 못했다. 폴더가 보이는지(`visibleIf`)는 따지지 않았다. 일반
   드라이버를 잇는 제공자의 카탈로그·스키마는 일반 모델 클래스의 모의 객체로 두었다.
+
+### 되살린 이름만 New (2026-12-21, 작업 681)
+
+SWT 제품은 이 종류들을 이름만 묻는 드라이버 구성기로 만들었다(DB2 스키마·시퀀스, Dameng·HANA 스키마. CUBRID 사용자는 사용자 편집기).
+Swing에서는 모델 클래스가 `DBPNamedObject2`라서 이름 대화상자(`NewObjectDialogs.setName`)가 이름을 넣는다. ui.swing은 바꾸지 않았다.
+
+| 폴더 | 모델 | 이름만으로 쓰는 문장 | 설명서 |
+|---|---|---|---|
+| DB2 Schemas | `DB2Schema` | `CREATE SCHEMA <이름>` | Db2 11.5 CREATE SCHEMA: `AUTHORIZATION`이 없으면 실행한 ID가 소유자 |
+| DB2 스키마의 Sequences | `DB2Sequence` | `CREATE SEQUENCE <스키마>.<이름> AS INTEGER INCREMENT BY 1 NO CYCLE CACHE 20 NO ORDER` | Db2 11.5 CREATE SEQUENCE: 모두 기본값과 같고 `START WITH`는 생략 가능(오름차순은 MINVALUE부터) |
+| Dameng Schemas | `DamengSchema` | `CREATE SCHEMA <이름>` | DM8 SQL 언어 매뉴얼 3.3.1 스키마 정의 문(模式定义语句): `AUTHORIZATION`과 DDL 절은 생략 가능 |
+| HANA Schemas | `HANASchema` | `CREATE SCHEMA <이름>` | HANA `CREATE SCHEMA <schema_name> [OWNED BY <user_name>]` |
+| CUBRID Users | `CubridPrivilage` | `CREATE USER "<이름>"` | CUBRID 11.4 사용자 관리: `PASSWORD`·`GROUPS`·`COMMENT`는 생략 가능 |
+
+- 이름의 대소문자: 식별자 이름은 그 DB가 따옴표 없는 이름을 저장하는 대소문자로 넣는다(DB2·Dameng·HANA는 대문자). CUBRID 사용자는 예외로,
+  서버가 따옴표가 있어도 사용자 이름을 늘 대문자로 저장한다(엔진의 `au_make_user`). CUBRID JDBC 드라이버는 따옴표 없는 이름을 소문자로
+  저장한다고 알리므로, 그 규칙대로면 새 객체의 이름이 서버의 사용자와 달라진다. 그래서 `CubridPrivilage`의 이름 속성이 값 변환기
+  `UserNameTransformer`(따옴표를 벗기고 대문자)를 선언한다("식별자가 아닌 이름"의 길). SWT 사용자 편집기도 관리자가 이름을 대문자로 썼다.
+  암호 없이 만든 사용자의 암호·그룹은 쿼리 창의 `ALTER USER`로 정한다.
+- DB2 스키마: 시퀀스·패키지·XML 스키마·모듈·사용자 정의 형식 캐시는 만들 때 스키마 이름을 쿼리 매개변수로 묶는다. 관리자는 새 스키마를
+  `NEW_SCHEMA`로 만들고 대화상자가 나중에 이름을 넣으므로, `DB2Schema.setName`이 그 캐시를 새 이름으로 다시 만든다. 그러지 않으면 새
+  스키마의 그 폴더가 `NEW_SCHEMA`의 객체를 읽었다(SWT 구성기도 같은 결함이 있었다).
+- HANA 스키마의 이름 바꾸기: 관리자(`HANASchemaManager`)는 전부터 `RENAME SCHEMA`를 쓰는 이름 바꾸기를 했지만, 명령의 반영기는
+  `DBPNamedObject2`인 객체의 이름과 캐시만 바꾸므로 서버에서 바뀐 뒤에도 탐색기의 객체는 옛 이름이었다. 이제 반영기가 새 이름과 캐시를
+  바꾼다. 다른 세 종류의 관리자는 이름 바꾸기를 하지 않으므로 Rename이 생기지 않는다(Swing의 Rename은 관리자의 `DBEObjectRenamer`를 본다).
+  속성의 이름 칸은 네 종류 모두 편집할 수 없다.
+- `DamengSchemaManager`·`HANASchemaManager`의 `createDatabaseObject`는 이제 `setNewObjectName`으로 겹치지 않는 처음 이름(`NEW_SCHEMA`,
+  `NEW_SCHEMA_1` …)을 찾는다. 연결의 스키마 목록을 보므로 목록이 아직 없으면 New의 작업(진행 대화상자) 안에서 읽는다. 그 이름은 대화상자의
+  이름으로 바로 바뀐다.
+- 확인(빌드한 제품의 번들, 서버·앱 실행 없음): 위 결함 679의 하네스(모든 제공자의 탐색 트리, 실제 `ObjectManagerRegistry`,
+  `NewObjectCommands.getTarget`, `NewObjectDialogs.setName`, 관리자의 `createDatabaseObject`·`addObjectCreateActions`). 이 네 드라이버는
+  드라이버의 방언 클래스를 쓰고 따옴표 없는 이름의 대소문자를 드라이버가 알리는 값으로 두었다(CUBRID는 드라이버 소스의 소문자, 나머지는
+  대문자로 가정). 고치기 전은 같은 빌드에 `origin/command`의 모델 클래스 다섯을 앞에 두었다.
+  - 이름만 길: 관리자의 `canCreateObject`대로 45곳 → 50곳, 늘 참으로 두면 83곳 → 88곳. 바뀐 폴더는 두 경우 모두 위 표의 다섯이고
+    (없음 → 이름만), GaussDB 패키지와 다른 폴더의 길은 같다. 문장이 달라진 다른 폴더도 없다(pgAgent 일정의 현재 시각만 다름).
+  - 입력 `chr_681_new`의 문장: `CREATE SCHEMA CHR_681_NEW`(DB2·Dameng·HANA), `CREATE SEQUENCE <스키마>.CHR_681_NEW AS INTEGER …`,
+    `CREATE USER "CHR_681_NEW"`. `Chr681Mixed`는 대문자로, `"Chr681Quoted"`와 `chr 681 space`는 따옴표 붙은 그대로
+    (CUBRID는 대문자 `"CHR681QUOTED"`, `"CHR 681 SPACE"`).
+  - DB2 새 스키마를 `chr_681_s`로 이름 지은 뒤 다섯 캐시의 매개변수: 고치기 전 `NEW_SCHEMA`, 고친 뒤 `CHR_681_S`.
+  - HANA 스키마 `CHR_681_A`를 `CHR_681_B`로 이름 바꾸기(관리자의 명령과 반영기): 문장은 둘 다 `RENAME SCHEMA CHR_681_A TO CHR_681_B`,
+    모델의 이름은 고치기 전 `CHR_681_A`, 고친 뒤 `CHR_681_B`.
+- 확인하지 못한 것: 네 드라이버의 서버와 드라이버가 없어 문장을 서버에서 실행하지 못했고 앱에서 폴더 메뉴를 열어 보지 못했다. DB2·Dameng·HANA
+  드라이버가 알리는 대소문자 값은 가정이다(대문자로 저장하는 DB).
+- 남은 것: Dameng 스키마와 CUBRID 사용자는 저장 상태를 바꿀 수 없는 클래스라(`DBPSaveableObject`가 아님) 만든 뒤에도 저장되지 않은 객체로
+  남는다. 탐색기는 저장된 객체에만 Delete·Rename을 주므로 폴더를 새로 고치기 전에는 새 객체를 지울 수 없다(SWT도 같은 모델). 이름을
+  따옴표로 싸서 입력하면(`"Chr681Quoted"`) DB2·Dameng·HANA의 새 객체 이름에 따옴표가 남는다(모든 드라이버의 공통 이름 변환 규칙).
 
 ## 식별자가 아닌 이름 (2026-12-21, 결함 680)
 
@@ -509,3 +558,7 @@ CREATE USER MAPPING FOR CURRENT_USER
 - 2026-12-21 "식별자가 아닌 이름"(결함 680, `chromite/defect-680-new-name-case`): 이름 대화상자가 이름 속성의 값 변환기를 따른다. Mimer 데이터뱅크
   파일·OS 사용자 인가와 pgAgent 작업·단계·일정의 이름을 입력한 그대로 둔다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든
   드라이버 폴더의 이름만 받는 New 항목, Altibase 계열 New Queue…의 이름, 위 다섯 종류의 표 설계기·속성 편집(변환기는 값을 바꾸지 않음).
+- 2026-12-21 "되살린 이름만 New"(작업 681, `chromite/task-681-restore-name-only-new`): DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자의
+  모델이 이름을 받아 New Schema…·New Sequence…·New User…가 다시 나옴. DB2 새 스키마의 이름에 묶인 캐시, CUBRID 사용자 이름의 대문자,
+  HANA 스키마 이름 바꾸기의 모델 반영. GaussDB 패키지는 그대로 숨김. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 다섯 폴더의
+  New, HANA 스키마의 Rename, DB2 스키마의 시퀀스·패키지·XML 스키마·모듈·형식 목록, CUBRID 사용자 목록.
