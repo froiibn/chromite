@@ -763,9 +763,11 @@ AI 번들(model.ai, model.ai.tools)에서 모델에 가지 않는 글을 글자 
 
 - 쓰는 곳:
   - `exportData`의 XLSX 칸(`TransferTools.writeXlsx`): 32,767자. Excel의 칸 글 한도이고, Apache POI가 UTF-16 단위로 세어 더 긴 글을 거절한다.
-    결과의 `cutCells`는 자른 칸 수다(늘 쓰고, CSV·JSON과 자른 칸이 없는 XLSX는 0). 자른 칸이 있으면 첫 칸의 데이터 행 번호(`firstCutRow`, 머리글 다음 행이
-    1)와 열 이름(`firstCutColumn`), 모델이 사용자에게 전할 `note`(CSV·JSON은 글 전체를 쓴다)를 더한다(결함 659). `truncated`는 행 수 한도만 뜻한다.
-    CSV·JSON은 값을 자르지 않는다. 내보내기 마법사의 XLSX도 같은 한도로 자르고 알림으로 알린다([swing-data-transfer.md](swing-data-transfer.md) "엑셀 칸 한도").
+    데이터 칸과 머리글 칸(열 이름)이 이 한도를 거친다(결함 663: 전에는 머리글 칸이 거치지 않아 32,767자를 넘는 열 이름이 내보내기를 실패시켰다).
+    결과의 `cutCells`는 자른 데이터 칸 수다(늘 쓰고, CSV·JSON과 자른 칸이 없는 XLSX는 0). 자른 데이터 칸이 있으면 첫 칸의 데이터 행 번호(`firstCutRow`,
+    머리글 다음 행이 1)와 열 이름(`firstCutColumn`, 100자까지 쓰고 더 길면 잘라 "…"를 붙임)을, 자른 머리글 칸이 있으면 그 수(`cutHeaderCells`)를 더한다. 어느 쪽이든 자른 칸이 있으면 모델이
+    사용자에게 전할 `note`("... cut to that length: 1 data cell(s) (first: row 2, column txt), 1 header cell(s). Tell the user; CSV or JSON keeps the whole
+    text.")를 더한다(결함 659·663). `truncated`는 행 수 한도만 뜻한다. CSV·JSON은 값을 자르지 않는다. 내보내기 마법사의 XLSX도 같은 한도로 자르고 알림으로 알린다([swing-data-transfer.md](swing-data-transfer.md) "엑셀 칸 한도").
   - 감사 기록의 인수(`AIToolAuditLog.maskSecrets`): 2,000자 + `... (N chars)`. 확인 요청의 인수도 같은 함수를 거친다.
   - 오류 글: ChatGPT 계정 로그인 요청의 오류 본문 1,000자(`OpenAIAccountAuthenticator`), JSON이 아닌 도구 호출 인수 200자
     (`ChatCompletionsClient`), JSON이 아닌 HTTP 오류 본문 300자(`AIHttpUtils`). 뒤 둘은 `deps/`의 `CommonUtils.truncateString` 대신 부르는 곳에서
@@ -808,6 +810,16 @@ AI 번들(model.ai, model.ai.tools)에서 모델에 가지 않는 글을 글자 
 | XLSX, `txt`·`memo`에 32,767자를 넘는 칸 3개(1행 `txt`는 `a` 32,766자 + 쌍 + `z` 100자) | `"cutCells":3,"firstCutRow":1,"firstCutColumn":"txt"`와 `note`. 파일을 POI로 다시 읽으면 칸 32,766자·32,767자·32,767자, 반쪽 없음 |
 | XLSX, 10자로 줄인 같은 표 | `"cutCells":0`, `note` 없음 |
 | CSV, 같은 표 | `"cutCells":0`. 파일의 칸은 UTF-16 32,868자·32,768자·40,000자(원래 값 그대로) |
+
+#### 확인 (결함 663, 2026-12-21)
+
+같은 방법으로 고치기 전(`origin/command` b4c5f89b26)과 고친 뒤 빌드에서 SQLite 파일의 시험 표 `chr_663_t`(끝에 지움)를 XLSX로 내보냈다. 열 별칭은
+`h` 32,766자 + U+1F600 + `h` 100자, 2행 `txt`는 `a` 32,766자 + U+1F600 + `z` 100자.
+
+| 호출 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 긴 별칭의 열과 `txt` | `"outcome":"ERROR"`, "The maximum length of cell contents (text) is 32767 characters", 파일 없음 | `"cutCells":1,"firstCutRow":2,"firstCutColumn":"txt","cutHeaderCells":1`와 `note`. POI로 다시 읽으면 머리글 A1 32,766자, B3 32,766자, 반쪽 없음 |
+| 짧은 별칭, `txt`를 10자로 줄임 | (해당 없음) | `"cutCells":0`, `cutHeaderCells`·`note` 없음 |
 
 ### 화면에서 자르는 글 (2026-12-21, 결함 655)
 
@@ -1046,7 +1058,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
-| `exportData` | 쿼리 또는 테이블을 CSV·XLSX·JSON 파일로 | W (`writes="file"`) | `connection`, `sql` 또는 `table`, `fileFormat`, `file`, `limit` | 파일 경로, 행 수, 크기, 32,767자로 자른 XLSX 칸 수와 첫 칸 | G | 1 |
+| `exportData` | 쿼리 또는 테이블을 CSV·XLSX·JSON 파일로 | W (`writes="file"`) | `connection`, `sql` 또는 `table`, `fileFormat`, `file`, `limit` | 파일 경로, 행 수, 크기, 32,767자로 자른 XLSX 데이터 칸 수와 첫 칸, 자른 머리글 칸 수 | G | 1 |
 | `importCsv` | CSV를 기존 테이블에 넣기(머리글 = 열 이름, 한 트랜잭션) | W | `connection`, `file`, `table`, `delimiter`, `encoding` | 넣은 행 수 | G | 1 |
 | `copyTable` | 테이블을 다른 연결(또는 같은 연결)의 테이블로 복사. 대상이 없으면 만들 수 있음(같은 DB 종류일 때 형식 그대로) | W | `connection`, `table`, `targetConnection`, `targetTable`, `createTarget`, `limit` | 복사한 행 수 | G | 1 |
 
@@ -3302,6 +3314,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 `exportData`의 XLSX 머리글 칸(열 이름)도 32,767자 한도로 자르고, 자른 머리글 칸 수(`cutHeaderCells`)를 결과와 `note`에 더함(결함 663,
+  `chromite/defect-663-xlsx-other-cells-limit`, 위 "모델에 가지 않는 글의 자르기"). 전에는 32,767자를 넘는 열 이름이 내보내기를 실패시켰다. 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: `exportData`의 XLSX 결과)
 - 2026-12-21 `exportData` 결과에 자른 XLSX 칸 수(`cutCells`)와, 자른 칸이 있으면 첫 칸(`firstCutRow`, `firstCutColumn`)과 `note`를 더함(결함 659,
   `chromite/defect-659-excel-cell-cut-notice`, 위 "모델에 가지 않는 글의 자르기"). 전에는 32,767자를 넘는 칸을 잘라도 결과가 말하지 않았다. 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 결과)

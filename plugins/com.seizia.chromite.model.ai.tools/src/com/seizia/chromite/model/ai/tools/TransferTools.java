@@ -78,6 +78,9 @@ import java.util.Map;
  * - 2026-12-21 결과에 자른 XLSX 칸 수({@code cutCells})를 늘 쓰고, 자른 칸이 있으면 첫 칸({@code firstCutRow}, {@code firstCutColumn})과
  *   모델이 사용자에게 전할 {@code note}를 더함. 전에는 잘린 것을 결과가 말하지 않았다 (결함 659, docs/chromite/ai-agent.md
  *   "모델에 가지 않는 글의 자르기")
+ * - 2026-12-21 XLSX 머리글 칸(열 이름)도 같은 한도로 자르고, 자른 머리글 칸 수({@code cutHeaderCells})를 결과와 {@code note}에 더함. 전에는 긴 열
+ *   이름이 내보내기를 실패시켰다. {@code firstCutColumn}의 열 이름은 100자로 줄여 긴 이름이 결과를 키우지 않게 함 (결함 663, docs/chromite/ai-agent.md
+ *   "모델에 가지 않는 글의 자르기")
  */
 public class TransferTools extends AgentTool implements AIToolPreviewProvider {
 
@@ -85,6 +88,8 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
     private static final int MAX_ROWS = 1_000_000;
     // Excel cells hold at most 32767 characters (UTF-16 units: POI refuses a longer text)
     private static final int XLSX_MAX_CELL_CHARACTERS = 32767;
+    // firstCutColumn and the note: a label can be as long as a cell text (a SQLite expression column is named by its text)
+    private static final int RESULT_MAX_COLUMN_NAME = 100;
 
     @NotNull
     @Override
@@ -151,8 +156,20 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
         if (cuts.count > 0) {
             json.addProperty("firstCutRow", cuts.firstRow);
             json.addProperty("firstCutColumn", cuts.firstColumn);
-            json.addProperty("note", "An Excel cell holds at most 32,767 characters, so " + cuts.count + " cell(s) with longer texts were cut to " +
-                "that length (first: row " + cuts.firstRow + ", column " + cuts.firstColumn + "). Tell the user; CSV or JSON keeps the whole text.");
+        }
+        if (cuts.headerCount > 0) {
+            json.addProperty("cutHeaderCells", cuts.headerCount);
+        }
+        if (cuts.count > 0 || cuts.headerCount > 0) {
+            List<String> kinds = new ArrayList<>(2);
+            if (cuts.count > 0) {
+                kinds.add(cuts.count + " data cell(s) (first: row " + cuts.firstRow + ", column " + cuts.firstColumn + ")");
+            }
+            if (cuts.headerCount > 0) {
+                kinds.add(cuts.headerCount + " header cell(s)");
+            }
+            json.addProperty("note", "An Excel cell holds at most 32,767 characters, so cells with longer texts were cut to that length: " +
+                String.join(", ", kinds) + ". Tell the user; CSV or JSON keeps the whole text.");
         }
         try {
             json.addProperty("bytes", Files.size(file));
@@ -233,7 +250,12 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
             Sheet sheet = workbook.createSheet("Data");
             Row header = sheet.createRow(0);
             for (int i = 1; i <= count; i++) {
-                header.createCell(i - 1).setCellValue(meta.getColumnLabel(i));
+                String label = meta.getColumnLabel(i);
+                if (label != null && label.length() > XLSX_MAX_CELL_CHARACTERS) {
+                    label = cutCellText(label);
+                    cuts.headerCount++;
+                }
+                header.createCell(i - 1).setCellValue(label);
             }
             while (rs.next()) {
                 if (++rows > maxRows || runner.getMonitor().isCanceled()) {
@@ -253,11 +275,12 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
                     } else {
                         String text = text(value);
                         if (text.length() > XLSX_MAX_CELL_CHARACTERS) {
-                            // A cut between the two halves of a character would leave a lone half, which the file's UTF-8 writes as '?'
-                            text = text.substring(0, AITextUtils.characterEnd(text, XLSX_MAX_CELL_CHARACTERS));
+                            text = cutCellText(text);
                             if (cuts.count++ == 0) {
                                 cuts.firstRow = rows;
-                                cuts.firstColumn = meta.getColumnLabel(i);
+                                String label = meta.getColumnLabel(i);
+                                cuts.firstColumn = label != null && label.length() > RESULT_MAX_COLUMN_NAME ?
+                                    label.substring(0, AITextUtils.characterEnd(label, RESULT_MAX_COLUMN_NAME)) + "…" : label;
                             }
                         }
                         cell.setCellValue(text);
@@ -273,12 +296,23 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
     }
 
     /**
-     * The XLSX cells cut to {@link #XLSX_MAX_CELL_CHARACTERS}: how many, and the first one (data row number, column label).
+     * The text cut to {@link #XLSX_MAX_CELL_CHARACTERS}. A cut between the two halves of a character would leave a lone half,
+     * which the file's UTF-8 writes as '?'.
+     */
+    @NotNull
+    private static String cutCellText(@NotNull String text) {
+        return text.substring(0, AITextUtils.characterEnd(text, XLSX_MAX_CELL_CHARACTERS));
+    }
+
+    /**
+     * The XLSX cells cut to {@link #XLSX_MAX_CELL_CHARACTERS}: how many data cells, and the first one (data row number, column
+     * label); how many header cells.
      */
     private static final class CellCuts {
         private int count;
         private long firstRow;
         private String firstColumn;
+        private int headerCount;
     }
 
     @NotNull

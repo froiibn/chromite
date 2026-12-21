@@ -61,15 +61,21 @@ import java.util.*;
  * 설계:
  * <ul>
  *     <li>엑셀 칸 하나는 32,767자(UTF-16 단위)까지다. POI는 더 긴 글을 거절하므로 그보다 긴 글은 잘라 쓴다. 자를 때 두 반쪽 문자를
- *     가르지 않는다({@link GeneralUtils#truncateText}): 남은 반쪽은 파일의 UTF-8에서 {@code ?}가 된다.</li>
- *     <li>자른 칸은 말없이 넘기지 않는다. 자른 칸 수와 첫 칸(데이터 행 번호, 열 이름)을 세어 두었다가 행을 다 쓴 뒤({@link #exportFooter})
- *     한 번 경고 알림으로 알린다({@code DBPPlatformUI.showWarningNotification}, 넣기 롤백 알림과 같은 길). 그래서 내보내기 마법사, 저장된 작업,
- *     결과 표의 Excel 내보내기·Excel에서 열기가 모두 같은 알림을 낸다. 실패·취소한 내보내기는 footer를 쓰지 않으므로 알리지 않는다.
+ *     가르지 않는다({@link GeneralUtils#truncateText}): 남은 반쪽은 파일의 UTF-8에서 {@code ?}가 된다. 데이터 칸만이 아니라 이 클래스가
+ *     쓰는 모든 글 칸(머리글의 열 이름·설명, SQL 시트, 사용자가 정한 NULL·참·거짓 글, 1900년 전 날짜 글)이 같은 한도를 거친다. 한도를 거치지
+ *     않은 칸 하나가 내보내기를 실패시키거나(머리글) SQL 시트를 말없이 비웠기 때문이다.</li>
+ *     <li>자른 칸은 말없이 넘기지 않는다. 데이터 칸(수와 첫 칸의 데이터 행 번호·열 이름), 머리글 칸, SQL 시트 칸을 종류별로 세어 두었다가 행을
+ *     다 쓴 뒤({@link #exportFooter}) 한 번 경고 알림으로 알린다({@code DBPPlatformUI.showWarningNotification}, 넣기 롤백 알림과 같은 길).
+ *     그래서 내보내기 마법사, 저장된 작업, 결과 표의 Excel 내보내기·Excel에서 열기가 모두 같은 알림을 낸다. 실패·취소한 내보내기는 footer를
+ *     쓰지 않으므로 알리지 않는다. SQL 시트는 알림 뒤({@link #dispose})에 쓰므로 footer에서 같은 글({@link #getSqlSheetTexts})로 미리 센다.
  *     알림은 로그에도 한 줄로 남으므로 칸마다 쓰던 로그는 두지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 32,767자를 넘는 칸을 두 반쪽 문자 사이에서 자르지 않고, 자른 칸 수와 첫 칸을 알림으로 알림(결함 659,
+ *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
+ * - 2026-12-21 Chromite: 머리글 칸, SQL 시트 칸, 사용자가 정한 글의 칸도 같은 한도로 자르고 알림에 종류별로 셈. 전에는 긴 열 설명·이름이
+ *   내보내기를 실패시켰고 긴 SQL은 SQL 시트를 말없이 비웠다. 알림의 첫 칸 열 이름은 100자로 줄여 긴 이름이 알림을 키우지 않게 함(결함 663,
  *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  */
 public class DataExporterXLSX extends StreamExporterAbstract implements IAppendableDataExporter {
@@ -107,6 +113,8 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
     private static final int EXCEL2007MAXROWS = 1048575;
     private static final int EXCEL_MAX_CELL_CHARACTERS = 32767; // Total number of characters that a cell can contain - 32,767 characters
+    // Column name in the cut-cells notice: a label can be as long as a cell text (a SQLite expression column is named by its text)
+    private static final int NOTICE_MAX_COLUMN_NAME = 100;
     private static final int MINIMUM_LENGTH = 256 * 10;
 
     enum FontStyleProp {NONE, BOLD, ITALIC, STRIKEOUT, UNDERLINE}
@@ -139,10 +147,12 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     private int splitByCol = 0;
     private int rowCount = 0;
     private int sheetIndex = 0;
-    // Cells cut to EXCEL_MAX_CELL_CHARACTERS, told to the user after the rows (exportFooter)
+    // Cells cut to EXCEL_MAX_CELL_CHARACTERS, told to the user after the rows (exportFooter): data cells with the first
+    // one, and header cells (labels and descriptions)
     private int cutCells = 0;
     private int firstCutRow;
     private String firstCutColumn;
+    private int cutHeaderCells = 0;
 
     private XSSFCellStyle style;
     private XSSFCellStyle styleDate;
@@ -249,6 +259,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         this.rowCount = 0;
         this.sheetIndex = 0;
         this.cutCells = 0;
+        this.cutHeaderCells = 0;
 
         this.dateFormatString = CommonUtils.toString(properties.get(PROP_DATE_FORMAT), DEFAULT_DATE_FORMAT);
         styleDate.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat(dateFormatString));
@@ -262,23 +273,12 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             try {
 
                 Sheet sh = wb.createSheet();
-                if (splitSqlText) {
-                    String[] sqlText = getSite().getSource().getName().split("\n",
-                            wb.getSpreadsheetVersion().getMaxRows());
-
-                    int sqlRownum = 0;
-
-                    for (String s : sqlText) {
-                        Row row = sh.createRow(sqlRownum);
-                        Cell newcell = row.createCell(0);
-                        newcell.setCellValue(s);
-                        sqlRownum++;
-                    }
-
-                } else {
-                    Row row = sh.createRow(0);
+                String[] sqlText = getSqlSheetTexts();
+                for (int sqlRownum = 0; sqlRownum < sqlText.length; sqlRownum++) {
+                    Row row = sh.createRow(sqlRownum);
                     Cell newcell = row.createCell(0);
-                    newcell.setCellValue(getSite().getSource().getName());
+                    // Cut as exportFooter counted it for the notice
+                    newcell.setCellValue(GeneralUtils.truncateText(sqlText[sqlRownum], EXCEL_MAX_CELL_CHARACTERS));
                 }
             } catch (Exception e) {
                 log.error("Dispose error", e);
@@ -368,7 +368,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                     colName = column.getName();
                 }
                 Cell cell = row.createCell(i + startCol, CellType.STRING);
-                cell.setCellValue(colName);
+                cell.setCellValue(cutHeaderText(colName));
                 cell.setCellStyle(styleHeader);
             }
             wsh.incRow();
@@ -379,7 +379,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             for (int i = 0, columnsSize = columns.length; i < columnsSize; i++) {
                 Cell descCell = descRow.createCell(i + startCol, CellType.STRING);
                 String description = columns[i].getDescription();
-                descCell.setCellValue(CommonUtils.notEmpty(description));
+                descCell.setCellValue(cutHeaderText(CommonUtils.notEmpty(description)));
                 descCell.setCellStyle(styleHeader);
 
                 if (CommonUtils.isNotEmpty(description) && !HEADLESS_MODE) {
@@ -491,7 +491,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
 
             if (DBUtils.isNullValue(row[i])) {
                 if (!CommonUtils.isEmpty(nullString)) {
-                    cell.setCellValue(nullString);
+                    cell.setCellValue(cutDataText(nullString, column));
                 } else {
                     cell.setCellValue("");
                 }
@@ -512,7 +512,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
             } else if (row[i] instanceof Boolean) {
 
                 if (booleRedefined) {
-                    cell.setCellValue((Boolean) row[i] ? boolTrue : boolFalse);
+                    cell.setCellValue(cutDataText((Boolean) row[i] ? boolTrue : boolFalse, column));
                 } else {
                     cell.setCellValue((Boolean) row[i]);
                 }
@@ -525,7 +525,7 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
                 if (dateVal.before(EXCEL_MIN_DATE)) {
                     SimpleDateFormat fmt = new SimpleDateFormat(dateFormatString);
                     String text = fmt.format(dateVal);
-                    cell.setCellValue(text);
+                    cell.setCellValue(cutDataText(text, column));
                 } else {
                     cell.setCellValue(dateVal);
                     cell.setCellStyle(styleDate);
@@ -579,12 +579,40 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
         if (rowCount == 0) {
             exportRow(null, null, new Object[columns.length]);
         }
-        if (cutCells > 0) {
+        int cutSqlCells = 0;
+        if (exportSql && wb != null) {
+            // The SQL text sheet is written by dispose(), after this notice
+            for (String text : getSqlSheetTexts()) {
+                if (text.length() > EXCEL_MAX_CELL_CHARACTERS) {
+                    cutSqlCells++;
+                }
+            }
+        }
+        if (cutCells > 0 || cutHeaderCells > 0 || cutSqlCells > 0) {
+            StringJoiner kinds = new StringJoiner(", ");
+            if (cutCells > 0) {
+                kinds.add(NLS.bind(DTMessages.data_exporter_xlsx_cells_cut_data, new Object[]{cutCells, firstCutRow, firstCutColumn}));
+            }
+            if (cutHeaderCells > 0) {
+                kinds.add(NLS.bind(DTMessages.data_exporter_xlsx_cells_cut_header, cutHeaderCells));
+            }
+            if (cutSqlCells > 0) {
+                kinds.add(NLS.bind(DTMessages.data_exporter_xlsx_cells_cut_sql, cutSqlCells));
+            }
             Path file = getSite().getOutputFile();
             DBWorkbench.getPlatformUI().showWarningNotification(DTMessages.data_exporter_xlsx_cells_cut_title,
-                NLS.bind(DTMessages.data_exporter_xlsx_cells_cut, new Object[]{
-                    file != null ? file.getFileName() : exportTableName, cutCells, firstCutRow, firstCutColumn}));
+                NLS.bind(DTMessages.data_exporter_xlsx_cells_cut, file != null ? file.getFileName() : exportTableName, kinds.toString()));
         }
+    }
+
+    /**
+     * The texts of the SQL text sheet ({@link #dispose}), one per row: the source's SQL, split into its lines with
+     * Split SQL Text.
+     */
+    @NotNull
+    private String[] getSqlSheetTexts() {
+        String sql = getSite().getSource().getName();
+        return splitSqlText ? sql.split("\n", wb.getSpreadsheetVersion().getMaxRows()) : new String[]{sql};
     }
 
     @Override
@@ -612,18 +640,41 @@ public class DataExporterXLSX extends StreamExporterAbstract implements IAppenda
     }
 
     private String getPreparedString(@Nullable String cellValue, @NotNull DBDAttributeBinding column) {
-        if (CommonUtils.isNotEmpty(cellValue) && cellValue.length() > EXCEL_MAX_CELL_CHARACTERS) {
-            // We must truncate long strings from our side, otherwise we get the error of the insertion from the apache.poi library
-            cellValue = GeneralUtils.truncateText(cellValue, EXCEL_MAX_CELL_CHARACTERS);
-            if (cutCells++ == 0) {
-                firstCutRow = rowCount + 1;
-                firstCutColumn = CommonUtils.isEmpty(column.getLabel()) ? column.getName() : column.getLabel();
-            }
-        }
+        cellValue = cutDataText(cellValue, column);
         if (trimStrings && CommonUtils.isNotEmpty(cellValue)) {
             cellValue = cellValue.trim();
         }
         return cellValue;
+    }
+
+    /**
+     * A data cell's text cut to {@link #EXCEL_MAX_CELL_CHARACTERS}, counted with the first cut cell for the notice.
+     */
+    @Nullable
+    private String cutDataText(@Nullable String text, @NotNull DBDAttributeBinding column) {
+        if (text != null && text.length() > EXCEL_MAX_CELL_CHARACTERS) {
+            // We must truncate long strings from our side, otherwise we get the error of the insertion from the apache.poi library
+            if (cutCells++ == 0) {
+                firstCutRow = rowCount + 1;
+                String name = CommonUtils.isEmpty(column.getLabel()) ? column.getName() : column.getLabel();
+                firstCutColumn = name != null && name.length() > NOTICE_MAX_COLUMN_NAME ?
+                    GeneralUtils.truncateText(name, NOTICE_MAX_COLUMN_NAME) + "…" : name;
+            }
+            return GeneralUtils.truncateText(text, EXCEL_MAX_CELL_CHARACTERS);
+        }
+        return text;
+    }
+
+    /**
+     * A header cell's text (column label or description) cut to {@link #EXCEL_MAX_CELL_CHARACTERS}, counted for the notice.
+     */
+    @Nullable
+    private String cutHeaderText(@Nullable String text) {
+        if (text != null && text.length() > EXCEL_MAX_CELL_CHARACTERS) {
+            cutHeaderCells++;
+            return GeneralUtils.truncateText(text, EXCEL_MAX_CELL_CHARACTERS);
+        }
+        return text;
     }
 
     @NotNull

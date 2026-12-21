@@ -34,6 +34,8 @@ import org.eclipse.osgi.util.NLS;
  *   마지막 결과 칸에서 수가 잘리지 않게(앱 변경 318, docs/chromite/swing-database-tasks.md "건너뛴 오류")
  * - 2026-12-21 XLSX 내보내기가 32,767자로 자른 칸을 알리는 문구(data_exporter_xlsx_cells_cut*) 추가(결함 659,
  *   docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
+ * - 2026-12-21 알림의 자른 칸을 종류별로 적는 문구(data_exporter_xlsx_cells_cut_data, _header, _sql) 추가. 머리글 칸과 SQL 시트 칸도
+ *   자르게 되었기 때문(결함 663, docs/chromite/swing-data-transfer.md "엑셀 칸 한도")
  */
 public class DTMessages extends NLS {
     static final String BUNDLE_NAME = "com.seizia.chromite.tools.transfer.internal.DTMessages"; //$NON-NLS-1$
@@ -142,6 +144,9 @@ public class DTMessages extends NLS {
 
     public static String data_exporter_xlsx_cells_cut_title;
     public static String data_exporter_xlsx_cells_cut;
+    public static String data_exporter_xlsx_cells_cut_data;
+    public static String data_exporter_xlsx_cells_cut_header;
+    public static String data_exporter_xlsx_cells_cut_sql;
 
     static {
         // initialize resource bundle
