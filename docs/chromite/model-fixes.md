@@ -3265,6 +3265,41 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: `DBDatabaseException` 메시지를 보이는 모든 곳(오류 대화상자, 쿼리 메시지의
   예외 글, 상태 줄, 목록 읽기 오류, DDL 글의 읽기 오류 주석). 바뀌는 것은 음수 코드(-1 제외)의 오류뿐이다.
 
+## CUBRID 스키마 목록 읽기 실패 (2026-12-22, 결함 686)
+
+결함 684의 "남긴 것"에서 고친 것(`chromite/defect-686-cubrid-schemas-error`). 고치기 전 기준 `origin/command` 0cc35e9276.
+
+- 증상: CUBRID의 스키마는 사용자이고(`select * from db_user`), 연결할 때 `GenericDataSource.initialize`가 `CubridMetaModel.loadSchemas`로 한 번
+  읽는다. 이 읽기가 실패해도 연결은 오류 없이 열리고 스키마 목록이 비거나(아무 사용자도, 개체도 없는 데이터베이스로 보임) 실패 앞까지 읽은 사용자만
+  남았다(코드로 봄).
+- 근본 원인 두 가지:
+  - `loadSchemas`(고치기 전 `CubridMetaModel.java:108-110`)가 `SQLException`을 잡아 기록만 남기고 그때까지 읽은 목록을 돌려주었다. 문장 준비
+    (`session.prepareStatement`), 결과 받기, 행 가져오기(`next`)의 실패가 이 길이다. 실행(`executeStatement`)의 실패는 JDBC 문장 구현이 이미
+    `DBSQLException`(`DBException`)으로 바꾸어(`JDBCPreparedStatementImpl.java:198-207`) 이 `catch`를 지나 올라갔다.
+  - `CubridMetaModel`이 `isSchemasOptional`을 Generic의 기본값 `true`로 두었다. 그래서 `GenericDataSource.initialize`(`GenericDataSource.java:539-548`)가
+    `loadSchemas`에서 올라온 오류를 경고로 기록만 하고 스키마 없이 계속했다. 실행 실패도 결국 오류 없이 빈 목록이 되었다.
+- 고친 것(ext.cubrid만): `loadSchemas`는 `SQLException`을 `DBDatabaseException(e, 데이터 소스)`로 던진다(결함 684와 같은 모양). `CubridMetaModel`은
+  `isSchemasOptional`을 `false`로 돌려준다(HANA·Athena·Databend·TiDB Lake 모델과 같음). 이제 `GenericDataSource.initialize`는 그 오류를 그대로 던지고
+  `DataSourceDescriptor`(`DataSourceDescriptor.java:1516-1522`)가 연결을 실패로 끝내 서버의 글과 SQLState가 연결 오류로 보인다. 연결의 새로 고침
+  (`GenericDataSource.refreshObject`가 `initialize`를 다시 부름)도 같다. 스키마 목록은 CUBRID의 모든 개체를 담으므로 목록 없이 연결을 여는 길은 두지
+  않았다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 연결 없는 `CubridDataSource`(메타 모델만 넣음)와 가짜 JDBC 세션으로 `loadSchemas`를 부른다.
+  가짜 세션은 세 행을 돌려주거나, 준비에서 `SQLException`(SQLState `42000`, 코드 -493)을, 실행에서 그 예외를 담은 `DBSQLException`을, 첫 행 뒤
+  `next`에서 `SQLException`(SQLState `08S01`, 코드 -21003)을 던진다. 고치기 전 클래스는 기준 커밋의 소스를 따로 컴파일해 클래스 경로 앞에 두었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `isSchemasOptional()` | `true`(초기화가 오류를 기록만 함) | `false`(초기화가 오류를 던짐) |
+| 질의 성공 | 사용자 3명(DBA, PUBLIC, ALICE)과 설명 | 같음 |
+| 준비 실패 | 빈 목록, 기록만 | `DBDatabaseException` "SQL 오류 [42000]: …", 데이터 소스와 원인 `SQLException`(-493)을 가짐 |
+| 실행 실패 | `DBSQLException`이 올라가지만 초기화가 기록만 함 | `DBSQLException` 그대로, 초기화가 던짐 |
+| 첫 행 뒤 가져오기 실패 | 사용자 1명(DBA)만, 기록만 | `DBDatabaseException` "SQL 오류 [08S01]: …", 원인 `SQLException`(-21003) |
+
+- 같은 모양 찾기(ext.cubrid의 모든 `catch`): 읽기 실패를 기록만 하고 틀린 값으로 계속하는 곳이 더 있으나 이 작업에서 고치지 않았다(아래 "남긴 것").
+- 확인하지 못한 것: CUBRID 시험 서버가 없어 실제 서버에서 `db_user` 읽기가 실패하는 경우와 앱의 연결 오류 대화상자를 보지 못했다. 초기화가 오류를
+  던지고 연결이 실패하는 것은 코드로 보았다(`GenericDataSource.initialize`를 연결 없이 부를 수 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: CUBRID 연결 열기와 연결 새로 고침(사용자 목록을 읽지 못하면 이제 연결이 실패함), 스키마(사용자) 폴더.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3373,8 +3408,18 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
   `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
-- CUBRID 스키마(사용자) 목록 `CubridMetaModel.loadSchemas`(`CubridMetaModel.java:108-110`)는 `db_user` 질의가 실패하면 기록만 남기고 그때까지
-  읽은 목록(보통 빈 목록)을 돌려준다. 결함 684와 같은 결과(오류 대신 틀린 목록)지만 모양이 달라 고치지 않았다(코드로 봄).
+- CUBRID에서 읽기 실패를 기록만 하고 틀린 값으로 계속하는 곳(결함 686에서 찾음, 코드로 봄, 고치지 않음):
+  - 뷰 DDL `CubridMetaModel.getViewDDL`(`CubridMetaModel.java:486-489`): 오류면 `-- View definition not available`을 정의로 돌려준다.
+    [table-ddl-read-errors.md](table-ddl-read-errors.md) "남은 것"에 적힌 항목이라 그 문서와 함께 고친다.
+  - 연결 초기화 `CubridDataSource.initialize`(`CubridDataSource.java:291-317`): 문자 집합, 콜레이션, 현재 사용자의 그룹을 읽지 못하면 경고만 남기고
+    빈 목록으로 연결을 연다. 그룹이 비면 DBA 그룹 사용자가 DBA가 아닌 것으로 보여(`isDBAGroup`) 시스템 테이블 폴더, 다른 사용자 아래의 테이블·뷰 만들기와 소유자 편집이
+    달라지고, 콜레이션이 비면 테이블의 콜레이션 고르기가 빈다. 연결을 실패로 끝낼지, 열고 쓰는 곳에서 오류를 낼지 정해야 한다.
+  - 방언 초기화 `CubridSQLDialect`(`CubridSQLDialect.java:108-110`, `:121-123`, `:158-162`): 서버 버전을 읽지 못하면 11.2 전(소유자를 비교하지 않는
+    질의)이자 EOL이 아닌 것으로, 샤드 여부를 읽지 못하면 샤드가 아닌 것으로 본다(디버그 기록만).
+  - OID 값 `CubridValueHandlerProvider.CubridOIDValueHandler.fetchValueObject`(`CubridValueHandlerProvider.java:60-65`): OID 글을 읽지 못하면
+    `printStackTrace` 뒤 NULL을 값으로 돌려준다. 값이 정말 NULL일 때도 같은 길로 가는지 먼저 봐야 한다.
+  - 실행 계획 `CubridStatementProxy.getQueryplan`(`CubridStatementProxy.java:43-45`): 드라이버 호출이 실패하면 디버그 기록 뒤 빈 계획 글을 돌려준다.
+  - 분할 값 `CubridPartition.isNumericColumn`(`CubridPartition.java:191-198`): 분할 열을 읽지 못하면 숫자가 아닌 열로 보고 값을 글로 쓴다.
 - 오류 문구가 메시지에 코드가 없을 때 붙이는 `메시지 코드`(`ErrorText.describeSqlCode`, ui.swing)는 양수 오류 코드만 붙인다.
   `DBDatabaseException`으로 감싸지 않은 `SQLException`의 음수 코드는 오류 대화상자에 보이지 않는다(결함 687에서 코드로 봄, 위 "오류 메시지의
   음수 오류 코드").
@@ -3721,3 +3766,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-21 "오류 메시지의 음수 오류 코드"(결함 687, `chromite/defect-687-negative-error-code`): `DBDatabaseException`이 음수 오류
   코드도 메시지에 넣음(0과 -1만 코드 없음). "남긴 것"의 같은 항목을 ui.swing 오류 문구에 남은 같은 조건으로 바꿈. 회귀 테스트는 실행하지
   않았다.
+- 2026-12-22 "CUBRID 스키마 목록 읽기 실패"(결함 686, `chromite/defect-686-cubrid-schemas-error`): `CubridMetaModel.loadSchemas`가 사용자 목록 읽기의
+  `SQLException`을 `DBDatabaseException`으로 던지고 `isSchemasOptional`이 `false`라 연결이 서버의 오류로 실패함(기록만 남기고 빈 목록이나 일부 목록을
+  돌려주었고, 실행 실패도 초기화가 기록만 했음). "남긴 것"의 그 항목을 ext.cubrid에 남은 같은 모양 여섯 곳으로 바꿈. 회귀 테스트는 실행하지 않았다.
