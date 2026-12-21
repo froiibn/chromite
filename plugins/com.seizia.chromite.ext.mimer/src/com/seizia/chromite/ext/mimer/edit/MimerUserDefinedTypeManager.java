@@ -33,11 +33,9 @@ import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
 import com.seizia.chromite.model.navigator.DBNDatabaseFolder;
 import com.seizia.chromite.model.navigator.meta.DBXTreeItem;
 import com.seizia.chromite.model.navigator.meta.DBXTreeNode;
-import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
-import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.List;
 import java.util.Map;
@@ -45,13 +43,21 @@ import java.util.Map;
 /**
  * CREATE/DROP support for Mimer SQL user-defined types. The "Distinct Types" and "Structured
  * Types" tree folders both bind to {@link MimerUserDefinedType} (distinguished only by {@link
- * MimerUserDefinedType#getCategory}); {@link #detectCategory} pre-seeds a new type's category
- * from whichever folder was actually clicked, same "one class, folder detection" pattern as
+ * MimerUserDefinedType#getCategory}); {@link #detectCategory} would pre-seed a new type's category
+ * from the folder it is created in, same "one class, folder detection" pattern as
  * {@link MimerProcedureManager#detectProcedureType}. No ALTER beyond Comment - Mimer SQL has no
  * {@code ALTER TYPE} clause for changing a distinct type's base type or a structured type's
  * attribute list wholesale (only {@code ADD}/{@code DROP ATTRIBUTE}, not modeled here). {@code
  * DROP TYPE} supports an optional {@code CASCADE} (default {@code RESTRICT}) via the stock
  * delete-confirmation checkbox, same {@code FEATURE_DELETE_CASCADE} mechanism used elsewhere.
+ * <p>
+ * 설계: 이 관리자로 새 형식을 만들지 않는다({@link #canCreateObject}가 거짓). 앱에서 만드는 길은 Swing의 이름만 받는 New …뿐인데,
+ * {@link MimerUserDefinedType}은 {@code DBPNamedObject2}가 아니어서 그 길이 이름을 넣지 못하고 늘 실패했다. 이름이 들어가더라도 형식은 바탕
+ * 형식(distinct)이나 속성 목록(structured)이 있어야 하는데 이름만 길은 그것을 묻지 않는다. 형식은 쿼리 창에서 {@code CREATE TYPE}으로 만든다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 사용자 정의 형식 만들기를 끔. 늘 실패하던 Distinct·Structured Types 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
@@ -62,9 +68,12 @@ public class MimerUserDefinedTypeManager extends SQLObjectEditor<MimerUserDefine
         return FEATURE_SAVE_IMMEDIATELY | FEATURE_DELETE_CASCADE;
     }
 
+    /**
+     * Never: see the class Javadoc.
+     */
     @Override
     public boolean canCreateObject(@NotNull Object container) {
-        return DBWorkbench.getPlatform().getWorkspace().hasRealmPermission(RMConstants.PERMISSION_METADATA_EDITOR);
+        return false;
     }
 
     @Override

@@ -28,15 +28,31 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL procedure/function privileges, so a routine's
- * "Privileges" folder can grant/revoke EXECUTE: {@code GRANT EXECUTE ON PROCEDURE|FUNCTION
+ * DROP (revoke) support for Mimer SQL procedure/function EXECUTE privileges in a routine's
+ * "Privileges" folder; the manager still holds the {@code GRANT EXECUTE ON PROCEDURE|FUNCTION
  * "s"."r" TO "ident" [WITH GRANT OPTION]} / {@code REVOKE EXECUTE ON PROCEDURE|FUNCTION "s"."r"
  * FROM "ident"} - see {@link MimerRoutinePrivilege} for the keyword choice. No {@code
  * [RESTRICT|CASCADE]} clause, same convention as {@link MimerObjectPrivilegeManager}.
+ * <p>
+ * 설계: 이 관리자로 새 루틴 권한을 주지 않는다({@link #canCreateObject}가 거짓). 앱에서 주는 길은 Swing의 이름만 받는 New …뿐인데,
+ * 그 이름(받을 대상)을 넣을 {@link MimerRoutinePrivilege}가 {@code DBPNamedObject2}가 아니어서 늘 실패했다. 루틴 권한은 쿼리 창에서
+ * {@code GRANT}로 준다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 루틴 권한 주기를 끔. 늘 실패하던 프로시저·함수 Privileges 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
 public class MimerRoutinePrivilegeManager extends AbstractMimerPrivilegeManager<MimerRoutinePrivilege, MimerProcedure> {
+
+    /**
+     * Never: see the class Javadoc.
+     */
+    @Override
+    public boolean canCreateObject(@NotNull Object container) {
+        return false;
+    }
 
     @Nullable
     @Override

@@ -3080,6 +3080,72 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 확인하지 못한 것: 가져오기 크기나 매개변수를 실제로 거절하는 드라이버로는 해 보지 않았다.
   회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 드라이버의 테이블 트리거 목록, Db2 연결의 카탈로그 목록.
 
+## Mimer의 이름만 받는 New … (2026-12-21, 결함 678)
+
+결함 674의 검토에서 찾은 것(`chromite/defect-678-mimer-new-objects`). 지운 SWT 구성기에 기대던 다른 Mimer 종류도 Swing의 이름만 받는 New …
+길(`NewObjectCommands.getTarget`, `NewObjectDialogs`)에 들어 있었다.
+
+- 실제 동작(빌드한 번들로 확인, 아래 "확인"): 개체 탐색기가 보이는 Mimer 폴더 가운데 41곳에 이름만 받는 New …가 나왔다(그 밖에 표의 열·제약
+  조건·외래 키·인덱스 4곳은 표 설계기 길). 26곳은 만들기가 늘 실패했다.
+  - 이름을 넣지 못함(`NewObjectDialogs.setName`이 `The name of a new … cannot be set`, 모델 클래스가 `DBPNamedObject2`가 아님): Schemas, 도메인,
+    정렬, 라이브러리, 데이터뱅크 Shadows, Distinct·Structured Types, 형식의 Constructor·Instance·Static Methods(5곳), 사용자·그룹·프로그램의
+    Group Memberships(3곳), 표·뷰 Privileges(2곳), 표·뷰 열 Privileges(2곳), 프로시저·함수 Privileges(2곳), 시퀀스·도메인·데이터뱅크 Privileges.
+  - 사용자·프로그램의 Owned Schemas(2곳): 이름을 묻기도 전에 `MimerSchemaManager.createDatabaseObject`가 사용자·프로그램을 `MimerDataSource`로
+    바꾸다 `ClassCastException`.
+  - 나머지 15곳은 이름만으로 관리자 기본값의 문장을 만든다(아래 표).
+- 근본 원인: 결함 674와 같다. SWT에서는 Mimer UI 번들의 만들기 페이지(약 80개, [swt-parity/D-db-specific.md](swt-parity/D-db-specific.md)의
+  `ext.mimer.ui`, 2026-12-15 의도적 제외 X12)가 이름 말고 필요한 값(형식, 파일, 권한 종류 등)을 받았다. 그 UI를 지운 뒤 관리자의
+  `canCreateObject`는 권한 검사만 하므로 이름만 길이 이 종류들을 그대로 받았다. 이름만 길은 본문이 필요한 종류를 인터페이스
+  (`needsMoreThanName`)나 필수 속성 선언(`hasUnaskedRequiredValue`)으로 빼는데, 이 종류들은 어느 쪽에도 들지 않았다.
+- 종류마다 Mimer SQL 설명서(CREATE·GRANT 문장의 문법 그림과 설명)로 이름과 기본값만의 문장이 맞고 쓸 만한지 보았다.
+
+| 종류(폴더) | 이름만 길의 문장 | 설명서 | 처리 |
+|---|---|---|---|
+| 데이터뱅크(Databanks) | `CREATE DATABANK "이름" SET OPTION TRANSACTION` | FILE을 빼면 데이터뱅크 이름의 파일, 크기 2000 kB, TRANSACTION이 기본 | 둠 |
+| 데이터뱅크 파일(Files, 11.0 이상) | `ALTER DATABANK "데이터뱅크" ADD FILE '이름'` | ADD FILE은 파일 이름만 필수 | 둠 |
+| 그룹(Groups) | `CREATE IDENT "이름" AS GROUP` | 그룹은 다른 값이 없음 | 둠 |
+| 그룹 구성원(Members, PUBLIC 빼고) | `GRANT MEMBER ON GROUP "그룹" TO "이름"` | GRANT MEMBER | 둠 |
+| 사용자(Users) | `CREATE IDENT "이름" AS USER` | 사용자의 암호는 선택(OS_USER 로그인은 ALTER IDENT), 같은 이름의 스키마를 기본으로 만듦 | 둠 |
+| 사용자 인가(Authorizations) | `ALTER IDENT "사용자" ADD OS_USER '이름'` | ADD OS_USER, 이름은 대문자로 다룸 | 둠 |
+| 프로그램(Programs) | `CREATE IDENT "이름" AS PROGRAM USING '…'`(암호를 물음) | 프로그램은 암호가 필수 | 둠 |
+| 시퀀스(Sequences) | `CREATE SEQUENCE 스키마.이름 AS INTEGER START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE NO CYCLE` | 모든 절이 선택, INTEGER·증가 1·NO CYCLE이 기본 | 둠 |
+| 시스템 권한(System Privileges) | `GRANT 이름 TO "사용자·그룹·프로그램"` | 이름 자리에 BACKUP·DATABANK·IDENT·SCHEMA·SHADOW·STATISTICS 가운데 하나 | 둠(남긴 것) |
+| 프로그램·문장·형식 권한(Privileges) | `GRANT EXECUTE ON PROGRAM "프로그램"`·`GRANT EXECUTE ON STATEMENT "s"."문장"`·`GRANT USAGE ON TYPE "s"."형식"` + ` TO "이름"` | 받을 대상만 있으면 됨 | 둠 |
+| 스키마(Schemas, Owned Schemas) | 이름을 넣지 못함 / `ClassCastException` | `CREATE SCHEMA 이름`(이름만으로 맞음) | 끔 |
+| 도메인 | 이름을 넣지 못함, 형식이 빈 `CREATE DOMAIN … AS` | 데이터 형식이 필수 | 끔 |
+| 정렬 | 이름을 넣지 못함, 바탕 정렬이 없음 | `FROM` 바탕 정렬이 필수 | 끔 |
+| 라이브러리 | 이름을 넣지 못함, `FILE ''` | 파일이 필수 | 끔 |
+| 데이터뱅크 섀도(Shadows) | 이름을 넣지 못함, 파일이 없음 | `IN '파일'`이 필수 | 끔 |
+| 사용자 정의 형식(Distinct·Structured Types) | 이름을 넣지 못함 | 바탕 형식이나 속성 목록이 필수 | 끔 |
+| 형식 메서드 명세(Methods) | 이름을 넣지 못함, 본문은 `-- TODO` 자리 표시 | 매개변수·반환 형식·본문 | 끔 |
+| 그룹 소속(Group Memberships) | 이름(그룹)을 넣지 못함 | `GRANT MEMBER`(그룹만 있으면 됨) | 끔 |
+| 표·뷰·열·데이터뱅크 권한 | 이름(받을 대상)을 넣지 못함, 권한 종류는 늘 첫 종류(SELECT·INSERT·TABLE) | 권한 종류를 골라야 함 | 끔 |
+| 시퀀스·도메인·루틴 권한 | 이름(받을 대상)을 넣지 못함 | `GRANT USAGE`·`EXECUTE`(받을 대상만 있으면 됨) | 끔 |
+
+- 고친 것(ext.mimer, 관리자 14개): 끈 종류의 관리자 `canCreateObject`가 늘 거짓을 돌려준다. 이름만 길은 이 값을 보고 New 항목을 내지 않는다.
+  사용자는 이 종류를 쿼리 창에서 SQL로 만든다(그룹 구성원은 그룹의 Members 폴더 New …로도 넣는다).
+  - 결함 674의 방법(필수 속성 선언)을 쓰지 않은 까닭: 그 방법은 이름만 길이 묻지 않는 값이 속성으로 있을 때만 맞는다. 정렬의 바탕 정렬은 속성이
+    없고, 사용자 정의 형식은 범주마다 필요한 값이 다르며, 권한의 받을 대상은 이름 자체이고, 스키마와 단일 종류 권한은 묻지 않는 값이 없다. 관리자의
+    `canCreateObject`는 이 플러그인이 이미 New를 막는 데 쓰는 곳이다(PUBLIC 그룹 구성원, 10.1의 데이터뱅크 파일 등).
+  - 이름만으로 맞는 문장이 되는 스키마·그룹 소속·시퀀스·도메인·루틴 권한도 껐다: 지금은 이름을 넣지 못해 늘 실패하므로 남겨 둘 수 없고, 모델을
+    `DBPNamedObject2`로 바꿔 살리는 것은 새 만들기 길을 여는 일이라 이 수정의 범위가 아니다("남긴 것").
+  - 끔으로 할 일이 없어진 검사를 지웠다: `MimerDatabankShadowManager`의 SQLDB 거절, `MimerDatabankPrivilegeManager`의 시스템 데이터뱅크 거절
+    (폴더는 plugin.xml `visibleIf`로 계속 숨김). 관리자의 `createDatabaseObject`·`addObjectCreateActions`는 상위 클래스의 추상 메서드라 남는다.
+  - 둔 종류는 바꾸지 않았다. 지우기, 이름 바꾸기, 주석 편집도 바꾸지 않았다(`canDeleteObject`·`DBEObjectRenamer`·`canEditObject`는 그대로).
+- 주석: 고친 관리자의 클래스 주석에서 New 항목이 있다는 설명과 지운 SWT 만들기 대화상자·소스 탭 설명(`MimerSchemaManager`,
+  `MimerUdtMethodSpecManager`, `MimerIdentGroupMembershipManager`)을 지금 동작으로 고쳤다. 다른 파일의 오래된 SWT 주석은 "남긴 것".
+- 확인(빌드한 번들, 서버·앱 실행 없음): 빌드한 제품의 모든 번들 `plugin.xml`에서 관리자 등록 257개를 읽어 실제 `ObjectManagerRegistry`를 만들고,
+  ext.mimer `plugin.xml`의 탐색 트리에서 형식이 있는 폴더 119곳을 읽었다. 폴더마다 탐색기가 주는 값 객체(스키마, 표, 사용자, 데이터뱅크 등의 모의
+  객체)로 실제 `NewObjectCommands.getTarget`을 부르고, 이름만 길이면 관리자의 `createDatabaseObject`, `NewObjectDialogs.setName`(필수 암호는
+  구성기처럼 가린 값), 관리자의 `addObjectCreateActions`를 실제 클래스로 실행했다. 고치기 전은 같은 빌드에 `dd9cf33349`의 관리자 14개를 앞에 두었다.
+  - 고치기 전: New 항목 45곳(표 설계기 4, 이름만 41). 이름만 41곳 가운데 24곳은 `setName`이 실패, 2곳(Owned Schemas)은 `ClassCastException`.
+  - 고친 뒤: New 항목 19곳(표 설계기 4, 이름만 15). 이름만 15곳은 모두 이름이 들어가고 위 표의 문장 하나를 만든다. 끈 26곳은 New 항목이 없다.
+  - 시험의 방언은 연결로 초기화하지 않아 이름을 대문자로 바꾸지 않았다(`DBObjectNameCaseTransformer`). 앱에서는 따옴표 없이 쓸 수 있는 이름이
+    대문자가 된다.
+- 확인하지 못한 것: Mimer 서버와 드라이버가 없어 앱에서 폴더 메뉴를 열어 보지 못했고, 둔 15곳의 문장을 서버에서 실행해 보지 못했다. 회귀
+  테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 표에서 끈 종류의 개체 탐색기 메뉴(New 항목이 없어짐). 지우기·이름 바꾸기·주석 편집과 둔
+  종류의 New는 그대로다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3174,11 +3240,17 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다, 결함 620).
 - 일반 SQL Server 모델의 Pages 속성(`SQLServerGenericTable.getPages`)은 통계를 스스로 읽지 않는다(진행 모니터를 받지 않는 getter). Table size나
   Row Count(속성 순서 3, 4, Pages는 5)가 먼저 읽힌 뒤에야 값이 있다(Sybase도 전부터 같다, 코드로 봄, 결함 623).
-- Mimer의 다른 종류도 지운 SWT 구성기에 기대던 만들기가 Swing의 이름만 받는 New … 길에 든다(결함 674에서 빌드한 번들로 찾음, 폴더가 보이는지와
-  컨테이너마다 다른 `canCreateObject`는 따지지 않은 목록). `DBPNamedObject2`가 아니어서 이름을 넣지 못해 멈추는 것: 스키마, 도메인, 정렬, 라이브러리,
-  데이터뱅크 섀도, 사용자 정의 형식, UDT 메서드 명세, 그룹 소속, 객체·열·도메인·시퀀스·루틴·데이터뱅크 권한. 이름만으로 관리자 기본값의 문장을
-  만드는 것: 데이터뱅크, 데이터뱅크 파일, 그룹, 그룹 구성원, 프로그램(필수 암호는 물음), 사용자, 사용자 인가, 시퀀스, 시스템·프로그램·문장·사용자
-  정의 형식 권한. 종류마다 필요한 값(권한을 받을 대상, 파일 이름, 형식 정의 등)이 달라 따로 본다.
+- Mimer 이름만 받는 New …(결함 678에서 정리, 위 "Mimer의 이름만 받는 New …")에서 남긴 것:
+  - 스키마, 그룹 소속, 시퀀스·도메인·루틴 권한은 이름만으로 맞는 문장이 되지만 모델이 `DBPNamedObject2`가 아니어서 껐다. 같은 모양의 프로그램·
+    문장·형식 권한처럼 `setName`을 받게 하면 New로 다시 만들 수 있다(`MimerSchema`는 탐색기의 바로 이름 바꾸기가 나오지 않게 일부러 받지 않는다고
+    클래스 주석에 적혀 있다. Swing의 Rename은 `DBEObjectRenamer`를 본다). Owned Schemas 폴더에서는 관리자의 `CREATE SCHEMA "이름"`이 그 사용자의
+    스키마를 만들지 않으므로(설명서의 ident 이름 절이 필요) 그 폴더는 따로 봐야 한다.
+  - 시스템 권한의 New는 이름 칸에 권한 종류(BACKUP 등 6개)를 받아 따옴표 없이 `GRANT` 문장에 넣는다. 다른 글은 서버가 거절할 때까지 막지 않는다.
+  - 이름 대화상자는 따옴표 없이 쓸 수 있는 이름을 대문자로 바꾼다(ui.swing `NewObjectDialogs.setName`). 데이터뱅크 파일 이름처럼 식별자가 아닌
+    값도 대문자가 된다(대소문자를 가리는 파일 시스템이면 다른 파일).
+  - 같은 이름만 길에 드는 다른 드라이버의 종류(모델이 `DBPNamedObject2`가 아님): DB2, Dameng, HANA, CUBRID, Exasol, GaussDB, SQL Server,
+    MySQL, Oracle, ShardSphere의 일부 종류. 폴더가 보이는지와 `canCreateObject`는 따지지 않은 목록이라 드라이버마다 따로 본다.
+  - 끈 관리자에 남은 만들기 전용 코드(모델의 CREATE 문장, 쓰는 곳이 없는 setter)와 다른 Mimer 파일의 지운 SWT를 적은 주석.
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
   `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
@@ -3503,3 +3575,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   모델을 고쳐 씀. Informix를 "일반 목록 + 기본 지우기"에서 빼 "일반 목록 + 자기 지우기"로 두고, 카탈로그에서 읽는 두 길(자기 목록, 지우기)과
   GBase 8s를 적음. `GenericMetaModel.loadProcedures`의 주석과 `getProcedureDropKind` 설명도 같은 뜻으로 고침(동작은 같다). 회귀 테스트는
   실행하지 않았다.
+- 2026-12-21 "Mimer의 이름만 받는 New …"(결함 678, `chromite/defect-678-mimer-new-objects`): 이름을 넣지 못하거나 이름만으로 맞는 문장이
+  되지 않는 Mimer 종류 14개(스키마, 도메인, 정렬, 라이브러리, 섀도, 사용자 정의 형식, 메서드 명세, 그룹 소속, 권한 6종)의 관리자가 만들기를
+  거절해 New 항목 26곳을 없앰. 이름만으로 맞는 문장을 만드는 15곳은 설명서와 맞춰 보고 둠. "남긴 것"의 Mimer 항목을 남은 일로 바꿈. 회귀
+  테스트는 실행하지 않았다.

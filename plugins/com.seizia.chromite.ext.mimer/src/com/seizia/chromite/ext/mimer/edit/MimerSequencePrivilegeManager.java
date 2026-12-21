@@ -28,15 +28,31 @@ import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL sequence privileges, so a sequence's "Privileges"
- * folder can grant/revoke {@code USAGE}: {@code GRANT USAGE ON SEQUENCE "s"."n" TO "ident" [WITH
+ * DROP (revoke) support for Mimer SQL sequence {@code USAGE} privileges in a sequence's
+ * "Privileges" folder; the manager still holds the {@code GRANT USAGE ON SEQUENCE "s"."n" TO "ident" [WITH
  * GRANT OPTION]} / {@code REVOKE USAGE ON SEQUENCE "s"."n" FROM "ident"}. No {@code
  * [RESTRICT|CASCADE]} clause, same convention as {@link MimerObjectPrivilegeManager}/{@link
  * MimerRoutinePrivilegeManager}.
+ * <p>
+ * 설계: 이 관리자로 새 시퀀스 권한을 주지 않는다({@link #canCreateObject}가 거짓). 앱에서 주는 길은 Swing의 이름만 받는 New …뿐인데,
+ * 그 이름(받을 대상)을 넣을 {@link MimerSequencePrivilege}가 {@code DBPNamedObject2}가 아니어서 늘 실패했다. 시퀀스 권한은 쿼리 창에서
+ * {@code GRANT}로 준다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 시퀀스 권한 주기를 끔. 늘 실패하던 시퀀스 Privileges 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
 public class MimerSequencePrivilegeManager extends AbstractMimerPrivilegeManager<MimerSequencePrivilege, MimerSequence> {
+
+    /**
+     * Never: see the class Javadoc.
+     */
+    @Override
+    public boolean canCreateObject(@NotNull Object container) {
+        return false;
+    }
 
     @Nullable
     @Override

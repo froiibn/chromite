@@ -29,28 +29,33 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCSession;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
 import com.seizia.chromite.model.impl.sql.edit.SQLObjectEditor;
-import com.seizia.chromite.model.rm.RMConstants;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
-import com.seizia.chromite.runtime.DBWorkbench;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Adds CREATE / DROP support for Mimer SQL databank shadows ({@code CREATE SHADOW ... FOR ...
- * IN '...'} / {@code DROP SHADOW ...}), plus modify support for the two grid-editable properties:
+ * DROP support for Mimer SQL databank shadows ({@code DROP SHADOW ...}; the manager still holds
+ * the {@code CREATE SHADOW ... FOR ... IN '...'} it would emit, but nothing creates shadows through
+ * it, see below), plus modify support for the two grid-editable properties:
  * the online/offline transition ({@code SET SHADOW ...}, see
  * {@link MimerDatabankShadow#buildSetOnlineDDL}) via the "Change state" dropdown, and the file
  * name ({@code ALTER SHADOW ... INTO '...'}, see {@link MimerDatabankShadow#buildAlterFileNameDDL}).
  * The third {@code ALTER SHADOW} form, {@code ADD ... PAGES}, is a navigator action instead
  * ({@code MimerShadowAddPagesHandler}), and {@code TO MASTER} another.
  * <p>
- * {@code SQLDB} cannot be shadowed (it is a temporary databank) - refused up front rather than
- * left to a server-side error.
- * <p>
  * See "CREATE SHADOW", "DROP" (Shadow), "SET SHADOW", and "ALTER SHADOW" in the
  * <a href="https://docs.mimer.com/MimerSqlManual/latest">Mimer SQL Manual</a>.
+ * <p>
+ * 설계: 이 관리자로 새 섀도를 만들지 않는다({@link #canCreateObject}가 거짓). 앱에서 만드는 길은 Swing의 이름만 받는 New …뿐인데,
+ * {@link MimerDatabankShadow}는 {@code DBPNamedObject2}가 아니어서 그 길이 이름을 넣지 못하고 늘 실패했다. 이름이 들어가더라도 섀도는 새 파일
+ * 이름({@code IN '…'}, 설명서상 필수)이 있어야 하는데 이름만 길은 그것을 묻지 않는다. 섀도는 쿼리 창에서 {@code CREATE SHADOW}로 만든다.
+ * 그래서 {@code SQLDB}(섀도를 둘 수 없는 임시 데이터뱅크)를 따로 거절하던 검사도 지웠다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 새 섀도 만들기를 끔. 늘 실패하던 데이터뱅크 Shadows 폴더의 New …가 없어짐
+ *   (결함 678, docs/chromite/model-fixes.md "Mimer의 이름만 받는 New …")
  *
  * @author Mimer Information Technology
  */
@@ -61,12 +66,12 @@ public class MimerDatabankShadowManager extends SQLObjectEditor<MimerDatabankSha
         return FEATURE_SAVE_IMMEDIATELY;
     }
 
+    /**
+     * Never: see the class Javadoc.
+     */
     @Override
     public boolean canCreateObject(@NotNull Object container) {
-        if (container instanceof MimerDatabank databank && "SQLDB".equalsIgnoreCase(databank.getName())) {
-            return false;
-        }
-        return DBWorkbench.getPlatform().getWorkspace().hasRealmPermission(RMConstants.PERMISSION_METADATA_EDITOR);
+        return false;
     }
 
     @Override
