@@ -33,6 +33,16 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
 
+/**
+ * A pgAgent job schedule ({@code pgagent.pga_schedule}).
+ *
+ * 설계(Chromite): 이름은 {@code pga_schedule}의 글 값이고 식별자가 아니므로 이름 속성이 {@link PostgreJobNameTransformer}를 선언해, 새 일정의
+ * 이름 대화상자가 입력한 그대로 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 이름 속성에 {@link PostgreJobNameTransformer}를 선언함: 새 일정의 이름을 소문자로 바꾸던 것 (결함 680,
+ *   docs/chromite/swing-create-objects.md "식별자가 아닌 이름")
+ */
 public class PostgreJobSchedule implements PostgreObject, DBPNamedObject2, DBPRefreshableObject, DBPSaveableObject {
     private final PostgreJob job;
     private final long id;
@@ -87,7 +97,7 @@ public class PostgreJobSchedule implements PostgreObject, DBPNamedObject2, DBPRe
 
     @NotNull
     @Override
-    @Property(viewable = true, editable = true, updatable = true, order = 1)
+    @Property(viewable = true, editable = true, updatable = true, order = 1, valueTransformer = PostgreJobNameTransformer.class)
     public String getName() {
         return name;
     }

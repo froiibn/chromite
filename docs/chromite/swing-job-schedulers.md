@@ -227,3 +227,6 @@ DB 관리 기능 공통 축 1번(작업 스케줄러)을 SQL Server 에이전트
 - 2026-12-20 이벤트 속성 창의 일정 변경 글이 세션의 시간대를 사용자 변수에 담고 `ALTER EVENT` 뒤에 되돌림(결함 554,
   `chromite/defect-554-mysql-sequence-use-time-zone`, "설계 결정과 이유"의 "MySQL 이벤트 시간대"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   MySQL·MariaDB 이벤트 속성 창에서 일정을 바꾼 미리 보기·실행·쿼리 창으로 열기·스크립트의 글(문장 둘이 더해짐).
+- 2026-12-21 pgAgent 작업·단계·일정의 이름 속성이 `PostgreJobNameTransformer`를 선언: "새 작업" 등의 이름 대화상자가 이름(`pga_job` 등의 글 값)을
+  소문자로 바꾸던 것(결함 680, [swing-create-objects.md](swing-create-objects.md) "식별자가 아닌 이름"). 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: pgAgent 작업·단계·일정의 New와 속성 편집.

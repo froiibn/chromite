@@ -36,6 +36,13 @@ import java.util.Set;
  * row in {@code INFORMATION_SCHEMA.EXT_DATABANKS}); a multi-file databank has one row
  * per extra file added with {@code ALTER DATABANK ... ADD FILE} (those extra rows carry
  * {@code DATABANK_TYPE = 'PART'}).
+ * <p>
+ * 설계: 이름은 파일 이름이고 문장이 문자열 리터럴로 쓴다({@code ADD FILE '<이름>'}). 대소문자를 구분하는 파일 시스템에서는 대소문자가
+ * 다르면 다른 파일이므로 이름 속성이 {@link MimerLiteralNameTransformer}를 선언해, 새 파일의 이름 대화상자가 입력한 그대로 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 이름 속성에 {@link MimerLiteralNameTransformer}를 선언함. New File…이 파일 이름을 대문자로 바꾸던 것
+ *   (결함 680, docs/chromite/swing-create-objects.md "식별자가 아닌 이름")
  *
  * @author Mimer Information Technology
  */
@@ -97,10 +104,14 @@ public class MimerDatabankFile implements DBSObject, DBPNamedObject2, DBPSaveabl
      * when the manager is a {@code DBEObjectRenamer}, ignoring {@code updatableExpr} - which would
      * leave a system databank's file name editable in the file's own properties editor. As a plain
      * {@code "fileName"} property it's read-only there exactly as in the list grid.
+     * <p>
+     * The name is a file name, written as a string literal: {@link MimerLiteralNameTransformer} keeps a typed name as
+     * it is (no identifier case).
      */
     @NotNull
     @Override
-    @Property(id = "fileName", viewable = true, editable = true, updatableExpr = "object.fileNameEditable", order = 1)
+    @Property(id = "fileName", viewable = true, editable = true, updatableExpr = "object.fileNameEditable", order = 1,
+        valueTransformer = MimerLiteralNameTransformer.class)
     public String getName() {
         return fileName;
     }
