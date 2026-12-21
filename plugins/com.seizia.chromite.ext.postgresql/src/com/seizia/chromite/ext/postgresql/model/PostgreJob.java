@@ -54,6 +54,8 @@ import java.util.List;
  *   새 이름이 늘 쓰인 것으로 보여 이름 고르기가 끝나지 않았다 (앱 변경 264, docs/chromite/swing-job-schedulers.md "pgAgent 작업 이름 조회")
  * - 2026-12-06 {@link DBPNamedObject2}: 단계·일정처럼 이름을 바꿀 수 있는 개체로 둠. "새 작업" 이름 대화상자가 이름을 넣지 못해 늘 실패했고,
  *   이름 바꾸기는 서버의 행만 바꾸고 탐색기·캐시의 이름은 그대로 두었다 (앱 변경 264, swing-job-schedulers.md "pgAgent 작업 이름 조회")
+ * - 2026-12-21 이름 속성에 {@link PostgreJobNameTransformer}를 선언함: 작업 이름은 {@code pga_job}의 글 값인데 "새 작업" 이름 대화상자가
+ *   식별자처럼 소문자로 바꾸었다 (결함 680, docs/chromite/swing-create-objects.md "식별자가 아닌 이름")
  */
 public class PostgreJob implements PostgreObject, DBPNamedObject2, DBPStatefulObject, DBPRefreshableObject, DBPSaveableObject, DBPSystemInfoObject {
     private static final Log log = Log.getLog(PostgreJob.class);
@@ -103,7 +105,7 @@ public class PostgreJob implements PostgreObject, DBPNamedObject2, DBPStatefulOb
 
     @NotNull
     @Override
-    @Property(viewable = true, editable = true, updatable = true, order = 1)
+    @Property(viewable = true, editable = true, updatable = true, order = 1, valueTransformer = PostgreJobNameTransformer.class)
     public String getName() {
         return name;
     }

@@ -429,6 +429,37 @@ CREATE USER MAPPING FOR CURRENT_USER
 - 확인하지 못한 것: 위 드라이버의 서버가 없어 앱에서 폴더 메뉴를 열어 보지 못했다. 폴더가 보이는지(`visibleIf`)는 따지지 않았다. 일반
   드라이버를 잇는 제공자의 카탈로그·스키마는 일반 모델 클래스의 모의 객체로 두었다.
 
+## 식별자가 아닌 이름 (2026-12-21, 결함 680)
+
+결함 678(Mimer)의 검토(#869)에서 찾은 것(`chromite/defect-680-new-name-case`).
+
+- 증상: 이름만 받는 New … 대화상자가 입력한 이름을 늘 데이터베이스가 따옴표 없는 이름을 저장하는 대소문자로 바꿨다. 이름이 식별자가 아니라
+  문장의 문자열 리터럴인 종류에서는 값이 바뀐다. Mimer 데이터뱅크의 New File…은 `datafile2`를 `ALTER DATABANK "DB1" ADD FILE 'DATAFILE2'`로,
+  사용자의 New Authorization…은 `jsmith`를 `ADD OS_USER 'JSMITH'`로(다른 파일, 다른 OS 사용자), pgAgent 작업·단계·일정은 `NightlyBackup`을
+  `pga_job`의 `'nightlybackup'`으로 만들었다. 따옴표가 있어야 하는 글(`/data/Db1_2.dbf`, `Nightly Backup`)은 그대로 두는 규칙이라 걸리지 않았다.
+- 근본 원인: `NewObjectDialogs.setName`이 종류를 보지 않고 `DBObjectNameCaseTransformer`를 불렀다. 그 규칙은 식별자에만 맞다. 탐색기의
+  이름 바꾸기와 표 설계기는 입력한 그대로(표 설계기는 이름 속성의 값 변환기가 있으면 그것)를 넣어, 같은 개체의 새로 만들기와 이름 바꾸기가
+  달랐다.
+- 고친 것: 모델의 이름 속성이 값 변환기(`@Property(valueTransformer = ...)`, 이미 있는 속성 정의)를 선언하면 `setName`이 그것을 따르고, 없으면
+  전처럼 식별자의 대소문자로 바꾼다. 이름이 문자열 리터럴인 종류는 입력한 그대로 두는 변환기를 선언한다: Mimer `MimerDatabankFile`·
+  `MimerUserAuthorization`(`MimerLiteralNameTransformer`), PostgreSQL `PostgreJob`·`PostgreJobStep`·`PostgreJobSchedule`
+  (`PostgreJobNameTransformer`). 종류 목록을 ui.swing에 두지 않아 ui.swing이 드라이버에 의존하지 않는다. 지금 이름 속성에 선언된 값 변환기는
+  모두 `DBObjectNameCaseTransformer`이므로 다른 종류의 결과는 같다. 변환기는 번들마다 하나다(공통 모델 번들에 두면 이 작업의 범위를 넘음).
+- 같은 원인을 찾은 범위: 이름만 길이 닿는 모든 드라이버의 종류(관리자 등록 257개에서 32종류)의 CREATE 문장을 읽었다. 이름을 문자열 리터럴로
+  쓰는 것은 위 다섯과 SQL Server 확장 속성(`sp_addextendedproperty @name = N'...'`)이다. SQL Server는 드라이버가 대소문자를 섞어 저장한다고
+  알려(`storesMixedCaseIdentifiers`) 바꾸지 않으므로 그대로 두었다. 그 밖(시퀀스, 그룹, 역할, 스키마, 권한의 받는 이, CUBRID 서버 등)은 식별자다.
+  자기 대화상자가 있는 데이터 파일(Oracle·Altibase 계열 데이터 파일, SQL Server 데이터·로그 파일, PostgreSQL 테이블스페이스 위치)은 파일 경로를
+  입력한 그대로 넣는다(Oracle·Altibase 계열 대화상자가 대소문자를 바꾸는 것은 테이블스페이스 이름뿐).
+- 확인(빌드한 제품의 번들, 서버·앱 실행 없음): 관리자 등록으로 실제 `ObjectManagerRegistry`를 만들고, 실제 방언(PostgreSQL 소문자, Mimer는
+  드라이버가 대문자라고 알릴 때처럼 대문자)을 쓰는 모의 데이터 소스 위에서 관리자가 만든 새 개체에 실제 `setName`을 부르고 만들기 명령의
+  문장을 뽑았다. 고치기 전은 같은 빌드에 `origin/command`의 바뀐 클래스를 앞에 두었다.
+  - 고치기 전: `datafile2`→`'DATAFILE2'`, `Extra`→`'EXTRA'`, `jsmith`→`'JSMITH'`, `NightlyBackup`→`'nightlybackup'`, `VacuumAll`→`'vacuumall'`,
+    `EveryMonday`→`'everymonday'`.
+  - 고친 뒤: 모두 입력한 그대로. 식별자인 Mimer 데이터뱅크·그룹·시퀀스는 전후가 같다(`chr_680_db`→`"CHR_680_DB"`, 따옴표로 쓴
+    `"chr_680_Q"`→`"CHR_680_Q"`, 따옴표가 필요한 `chr 680`은 그대로).
+- 확인하지 못한 것: Mimer 서버·드라이버가 없고 시험 PostgreSQL에 pgAgent가 없어 앱에서 만들어 보지 못했다. Mimer 방언이 대문자인 것은
+  드라이버의 메타데이터에서 정해지는데(Mimer 방언은 덮어쓰지 않음) 드라이버가 없어 확인하지 못했다.
+
 ## 남긴 것
 
 - **사전(B-E9 "사전", SWT `EditDictionaryPage`):** 가상 모델의 "설명 열"을 고르는 페이지다. Swing 결과 표에는 이를 쓰는 곳(외래 키 값
@@ -475,3 +506,6 @@ CREATE USER MAPPING FOR CURRENT_USER
 - 2026-12-21 "이름을 받지 못하는 종류"(결함 679, `chromite/defect-679-name-only-new-unnamed-kinds`): 이름만 길이 `DBPNamedObject2`가 아닌
   종류를 뺀다(`NewObjectDialogs.canSetName`). DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자, GaussDB 패키지의 늘 실패하던 New가
   없어짐. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버 폴더의 이름만 받는 New 항목.
+- 2026-12-21 "식별자가 아닌 이름"(결함 680, `chromite/defect-680-new-name-case`): 이름 대화상자가 이름 속성의 값 변환기를 따른다. Mimer 데이터뱅크
+  파일·OS 사용자 인가와 pgAgent 작업·단계·일정의 이름을 입력한 그대로 둔다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든
+  드라이버 폴더의 이름만 받는 New 항목, Altibase 계열 New Queue…의 이름, 위 다섯 종류의 표 설계기·속성 편집(변환기는 값을 바꾸지 않음).

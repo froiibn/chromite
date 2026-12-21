@@ -3246,8 +3246,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     클래스 주석에 적혀 있다. Swing의 Rename은 `DBEObjectRenamer`를 본다). Owned Schemas 폴더에서는 관리자의 `CREATE SCHEMA "이름"`이 그 사용자의
     스키마를 만들지 않으므로(설명서의 ident 이름 절이 필요) 그 폴더는 따로 봐야 한다.
   - 시스템 권한의 New는 이름 칸에 권한 종류(BACKUP 등 6개)를 받아 따옴표 없이 `GRANT` 문장에 넣는다. 다른 글은 서버가 거절할 때까지 막지 않는다.
-  - 이름 대화상자는 따옴표 없이 쓸 수 있는 이름을 대문자로 바꾼다(ui.swing `NewObjectDialogs.setName`). 데이터뱅크 파일 이름처럼 식별자가 아닌
-    값도 대문자가 된다(대소문자를 가리는 파일 시스템이면 다른 파일).
   - 모델이 `DBPNamedObject2`가 아닌 다른 드라이버의 종류(DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자, GaussDB 패키지)는 이름만
     길이 New를 내지 않는다(ui.swing, [swing-create-objects.md](swing-create-objects.md) "이름을 받지 못하는 종류", 결함 679). 모델이 이름을
     받게 하면 New로 만들 수 있다. 그 목록의 SQL Server·MySQL·Oracle 종류는 보안·틀 길로 가고, ShardSphere 스트림 폴더는 형식이 없어 이 길에
@@ -3583,3 +3581,5 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   테스트는 실행하지 않았다.
 - 2026-12-21 "남긴 것"의 다른 드라이버 종류 항목을 결함 679(`chromite/defect-679-name-only-new-unnamed-kinds`, ui.swing)의 결과로 고침:
   이름을 받지 못하는 종류는 이름만 길이 New를 내지 않는다([swing-create-objects.md](swing-create-objects.md) "이름을 받지 못하는 종류").
+- 2026-12-21 "남긴 것"의 Mimer 이름 대소문자 항목을 지움: 데이터뱅크 파일과 OS 사용자 인가의 이름은 입력한 그대로 둔다(결함 680,
+  `chromite/defect-680-new-name-case`, [swing-create-objects.md](swing-create-objects.md) "식별자가 아닌 이름"). 회귀 테스트는 실행하지 않았다.

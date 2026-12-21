@@ -53,6 +53,7 @@ import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.impl.DBObjectNameCaseTransformer;
 import com.seizia.chromite.model.impl.edit.DBECommandAbstract;
 import com.seizia.chromite.model.impl.edit.SQLDatabasePersistAction;
+import com.seizia.chromite.model.meta.IPropertyValueTransformer;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableWithReturn;
 import com.seizia.chromite.model.struct.DBSObject;
@@ -71,6 +72,7 @@ import org.jkiss.utils.CommonUtils;
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
 import java.awt.*;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -102,6 +104,10 @@ import java.util.function.Function;
  *     Mimer 프로그램)는 암호와 확인을 가려서 받는다. 드라이버마다 대화상자를 두지 않고 모델의 선언을 보므로 ui.swing이 그 드라이버에
  *     의존하지 않는다. 미리 보기에는 가린 값({@link #MASKED_PASSWORD})이 나가고 실제 암호는 저장하는 동안에만 객체에 들어간다
  *     ({@link NameAndPassword}, {@link ExplorerObjectCommands.Secrets}). 선택 사항인 암호는 묻지 않는다(관리자가 문장에서 뺌).</li>
+ *     <li>이름의 대소문자({@link #setName}): 식별자인 이름은 따옴표 없는 이름을 저장하는 데이터베이스의 대소문자로 바꾼다. 문장이 문자열
+ *     리터럴로 쓰는 이름(Mimer 데이터뱅크 파일과 OS 사용자, pgAgent 작업·단계·일정)은 대소문자가 다르면 다른 값이므로, 모델이 이름 속성에
+ *     입력한 그대로 두는 값 변환기({@code @Property(valueTransformer = ...)})를 선언하고 대화상자는 그것을 따른다. 종류 목록을 여기 두지 않고
+ *     모델의 선언을 보므로 ui.swing이 그 드라이버에 의존하지 않는다. 표 설계기의 이름 바꾸기도 같은 변환기를 따른다.</li>
  * </ul>
  * 목록을 읽거나 대화상자를 띄우는 메서드는 EDT에서 부르고, {@link Configurer}는 작업 스레드에서 부른다.
  *
@@ -118,6 +124,8 @@ import java.util.function.Function;
  *   (앱 변경 #154, docs/chromite/altibase.md "작업 만들기·바꾸기·삭제", "큐")
  * - 2026-12-21 {@link #canSetName}: 이름 대화상자가 이름을 넣지 못하는 종류를 이름만 길에서 빼도록 알림 (결함 679,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ * - 2026-12-21 {@link #setName}: 이름 속성이 선언한 값 변환기를 따름. 파일 이름, OS 사용자 이름, pgAgent 작업 이름을 대문자나 소문자로
+ *   바꾸던 것(결함 680, docs/chromite/swing-create-objects.md "식별자가 아닌 이름")
  */
 final class NewObjectDialogs {
 
@@ -155,6 +163,11 @@ final class NewObjectDialogs {
      * The password a new object holds while its script is shown (as the security editor's preview).
      */
     private static final String MASKED_PASSWORD = "********"; //$NON-NLS-1$
+
+    /**
+     * The getter of a model object's name ({@link DBSObject#getName}), by which its name property is found.
+     */
+    private static final String NAME_GETTER = "getName"; //$NON-NLS-1$
 
     /**
      * The largest message size of an Altibase-family queue (bytes; 32001 is refused by both servers, 201454).
@@ -360,14 +373,37 @@ final class NewObjectDialogs {
     }
 
     /**
-     * Sets the name of the new object in the database's case for unquoted names, as the table designer names new keys
-     * ({@link DBObjectNameCaseTransformer}).
+     * Sets the typed name of the new object. A name that is an identifier gets the database's case for unquoted names,
+     * as the table designer names new keys ({@link DBObjectNameCaseTransformer}). A name property that declares a value
+     * transformer says itself how a typed name is stored ({@link #getNameTransformer}): a name the statement writes as a
+     * string literal (a file or OS user name, a pgAgent job name) declares one that keeps the text as typed, because
+     * another case would be another value.
      */
     private static void setName(@NotNull DBSObject object, @NotNull String name) throws DBException {
         if (!(object instanceof DBPNamedObject2 named) || object.getDataSource() == null) {
             throw new DBException("The name of a new " + object.getClass().getSimpleName() + " cannot be set");
         }
-        named.setName(DBObjectNameCaseTransformer.transformName(object.getDataSource(), name));
+        IPropertyValueTransformer<DBSObject, String> transformer = getNameTransformer(object.getClass());
+        String value = transformer == null
+            ? DBObjectNameCaseTransformer.transformName(object.getDataSource(), name)
+            : transformer.transform(object, name);
+        named.setName(value == null ? name : value);
+    }
+
+    /**
+     * The value transformer the type's name property ({@link DBSObject#getName}) declares, or null. Its property id
+     * is not always {@code name} (a Mimer databank file's is {@code fileName}), so the property is found by its getter.
+     */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    private static IPropertyValueTransformer<DBSObject, String> getNameTransformer(@NotNull Class<?> type) {
+        for (ObjectPropertyDescriptor property : ObjectAttributeDescriptor.extractAnnotations(null, type, null, null, false)) {
+            Method getter = property.getGetter();
+            if (getter != null && getter.getParameterCount() == 0 && NAME_GETTER.equals(getter.getName())) {
+                return property.getValueTransformer();
+            }
+        }
+        return null;
     }
 
     //////////////////////////////////////////////////////////

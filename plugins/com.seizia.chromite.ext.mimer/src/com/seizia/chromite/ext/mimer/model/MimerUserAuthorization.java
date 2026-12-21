@@ -39,6 +39,13 @@ import com.seizia.chromite.model.struct.DBSObject;
  * once per OS-user authorization. {@link MimerDataSource.UserCache}'s own listing query accounts
  * for this to avoid showing a user with multiple authorizations as duplicate rows in the Users
  * folder.
+ * <p>
+ * 설계: 이름은 OS 사용자 이름이고 문장이 문자열 리터럴로 쓴다({@code ADD OS_USER '<이름>'}). 대소문자가 다르면 다른 OS 사용자일 수 있으므로
+ * 이름 속성이 {@link MimerLiteralNameTransformer}를 선언해, 새 인증의 이름 대화상자가 입력한 그대로 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 이름 속성에 {@link MimerLiteralNameTransformer}를 선언함. New Authorization…이 OS 사용자 이름을 대문자로
+ *   바꾸던 것(결함 680, docs/chromite/swing-create-objects.md "식별자가 아닌 이름")
  *
  * @author Mimer Information Technology
  */
@@ -67,7 +74,7 @@ public class MimerUserAuthorization implements DBSObject, DBPNamedObject2, DBPSa
 
     @NotNull
     @Override
-    @Property(viewable = true, order = 1)
+    @Property(viewable = true, order = 1, valueTransformer = MimerLiteralNameTransformer.class)
     public String getName() {
         return osUser;
     }
