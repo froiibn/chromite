@@ -43,6 +43,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.sql.SQLConstants;
 import com.seizia.chromite.model.sql.SQLDialect;
+import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.runtime.qm.DefaultEventFilter;
@@ -142,6 +143,8 @@ import java.util.function.ToLongFunction;
  * - 2026-12-20 열기·복사의 문장 끝 {@code ;}를 {@link SQLUtils#getStatementEnd}로: 주석으로 끝나는 문장은 {@code ;}가 주석 안에 들어가
  *   다음 문장과 한 문장이 되었다 (결함 519, docs/chromite/swing-query-manager.md "열기와 복사의 문장 끝")
  * - 2026-12-21 문장 열의 글과 문장·결과 도구 설명을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 656, docs/chromite/swing-frontend.md "화면 글을 자르는 곳의 두 반쪽 문자")
+ * - 2026-12-22 결과 열의 오류 코드를 {@link SQLState#isVendorCode}로: 0이 아니면 붙여 MariaDB 드라이버 오류에 {@code [-1]}이 붙었다
+ *   (결함 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
  */
 final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPreferenceListener {
 
@@ -1104,7 +1107,8 @@ final class QueryManagerPanel extends JPanel implements QMMetaListener, DBPPrefe
                 return EditorMessages.editor_txn_log_ok;
             }
             String message = CommonUtils.notEmpty(exec.getErrorMessage());
-            return exec.getErrorCode() == 0 ? message : "[" + exec.getErrorCode() + "] " + message; //$NON-NLS-1$ //$NON-NLS-2$
+            // The same rule as the error message (SQLState.isVendorCode): MariaDB's client-side errors carry -1, no code
+            return SQLState.isVendorCode(exec.getErrorCode()) ? "[" + exec.getErrorCode() + "] " + message : message; //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         @NotNull

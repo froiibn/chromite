@@ -37,6 +37,7 @@ import java.sql.SQLException;
  * 변경 이력:
  * - 2026-12-21 Chromite: negative vendor codes (CUBRID, Db2 SQLCODE, Informix) are in the message too; only 0 and -1 mean
  *   "no code" (defect 687, docs/chromite/model-fixes.md "오류 메시지의 음수 오류 코드")
+ * - 2026-12-22 Chromite: the rule moved to {@link SQLState#isVendorCode}, so that the UI's error texts use the same one (defect 688)
  */
 public class DBDatabaseException extends DBException {
 
@@ -87,7 +88,7 @@ public class DBDatabaseException extends DBException {
     private static String makeMessage(SQLException ex) {
         StringBuilder msg = new StringBuilder(ModelMessages.common_error_sql);
         int errorCode = ex.getErrorCode();
-        boolean hasErrorCode = isVendorCode(errorCode);
+        boolean hasErrorCode = SQLState.isVendorCode(errorCode);
         if (hasErrorCode) {
             msg.append(" [").append(errorCode).append("]"); //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -101,15 +102,6 @@ public class DBDatabaseException extends DBException {
             msg.append(": Error ").append(errorCode); //$NON-NLS-1$
         }
         return msg.toString();
-    }
-
-    /**
-     * 0 is the JDBC default of an exception made without a vendor code (PostgreSQL, most client-side errors), and
-     * {@link SQLState#ERROR_CODE_NONE} (-1) is what MariaDB Connector/J gives its client-side errors. Any other value is the
-     * server's code, negative ones included (CUBRID, Db2 SQLCODE, Informix).
-     */
-    private static boolean isVendorCode(int errorCode) {
-        return errorCode != 0 && errorCode != SQLState.ERROR_CODE_NONE;
     }
 
 }
