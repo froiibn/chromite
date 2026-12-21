@@ -128,6 +128,7 @@ Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세�
   남겼다(관리자가 만들 수 있다고 할 때만, `canCreateObject`. Generic 시퀀스 관리자는 아니라고 해서 항목이 없다).
   모델이 이름 대화상자가 묻지 않는 필수 값(`@Property(required = true)`, 이름과 필수 암호 말고)을 선언한 종류도 뺀다
   (`NewObjectDialogs.hasUnaskedRequiredValue`, 2026-11-08: Exasol CONNECTION의 연결 문자열, [password-handling.md](password-handling.md)).
+  모델 클래스가 이름을 받지 못하는 종류(`DBPNamedObject2`가 아닌 것)도 뺀다(`NewObjectDialogs.canSetName`, 아래 "이름을 받지 못하는 종류").
 - **PostgreSQL 스키마 소유자.** `PostgreSchemaManager`가 현재 연결 사용자와 같은 소유자는 `AUTHORIZATION`을 빼는데,
   연결 대화상자에서 입력한 사용자 이름은 연결 설정에 저장되지 않아(비밀번호를 저장하지 않는 연결) 같은 사용자여도 `AUTHORIZATION`이 붙는다.
   결과는 같다.
@@ -400,6 +401,34 @@ CREATE USER MAPPING FOR CURRENT_USER
 - **확인 (2026-12-15, 이 브랜치 빌드, 사설 작업 공간, 앱 안 테스트 에이전트, PostgreSQL 17, 시험용 데이터베이스 `chr_380`):** 폴더를 고르면 메뉴에
   New Foreign data wrapper…(한국어 "새 외부 데이터 래퍼")가 보이고, 고르면 위 글이 `chr_380`의 새 쿼리 창에 열린다. 실행하지 않았다.
 
+## 이름을 받지 못하는 종류 (2026-12-21, 결함 679)
+
+결함 678(Mimer, [model-fixes.md](model-fixes.md) "Mimer의 이름만 받는 New …")의 검토에서 찾은 것(`chromite/defect-679-name-only-new-unnamed-kinds`).
+
+- 증상: 이름만 길의 New …를 고르고 이름을 넣으면 늘 "The name of a new … cannot be set"으로 실패하는 종류가 있었다.
+- 근본 원인: `NewObjectCommands.getTarget`은 이름만 길을 정할 때 본문이 필요한 인터페이스(`needsMoreThanName`), 묻지 않는 필수 값
+  (`hasUnaskedRequiredValue`), 관리자의 `canCreateObject`만 보았다. 이름 대화상자의 구성기(`NewObjectDialogs.setName`)는 새 객체가
+  `DBPNamedObject2`여야 이름을 넣는데, 그것은 보지 않았다. `canCreateObject`는 권한과 컨테이너만 보므로 이름을 받지 못하는 종류도 통과했다.
+  SWT에서는 드라이버 UI 번들의 구성기가 이 종류들의 값을 받았다(지운 SWT UI).
+- 고친 것(ui.swing): `NewObjectDialogs.canSetName`(폴더 항목 클래스가 `DBPNamedObject2`인지)을 이름만 길의 조건에 더했다. 드라이버마다
+  나누지 않고 모델 클래스로 정한다. 표 설계기 길, 틀 길, 자기 대화상자가 있는 종류(`hasDialog`), 이름을 받는 종류(필수 암호를 묻는 종류,
+  `DBPNamedObject2`인 Mimer 프로그램·문장·형식·시스템 권한 포함)는 그대로다. `setName`의 검사는 다른 길(Altibase 큐 대화상자)을 위해 남는다.
+- New가 없어진 폴더(관리자의 `canCreateObject`가 참인 것, 모두 전에는 `setName`에서 실패): DB2 Schemas·스키마의 Sequences, Dameng Schemas,
+  HANA Schemas, CUBRID Users(사용자, 클래스 `CubridPrivilage`), GaussDB 스키마의 Package. 이 종류는 쿼리 창에서 SQL로 만든다.
+  관리자가 이미 만들기를 거절해 New가 나오지 않던 종류(DB2 버퍼 풀·테이블스페이스 등의 지우기 전용 관리자, Exasol 파티션 열·보안 정책,
+  CUBRID 샤드, 결함 678로 끈 Mimer 종류)도 이 조건에 걸린다(관리자가 바뀌어도 New가 나오지 않음).
+- 확인(빌드한 제품의 번들, 서버·앱 실행 없음): 모든 번들의 `plugin.xml`에서 관리자 등록 257개로 실제 `ObjectManagerRegistry`를 만들고,
+  데이터 소스 제공자 52개의 탐색 트리를 `DataSourceProviderDescriptor`처럼 지었다(부모 트리 복사, `treeInjection`과 `datasourcePatch`).
+  형식이 있는 폴더 1375곳마다 탐색기가 주는 값 객체의 모의 객체로 실제 `getTarget`을 부르고, 이름만 길이면 관리자의 `createDatabaseObject`,
+  `setName`, `addObjectCreateActions`를 실행했다. 고치기 전은 같은 빌드에 `origin/command`의 `NewObjectCommands`·`NewObjectDialogs`를 앞에 두었다.
+  - 관리자의 `canCreateObject`대로: 이름만 길 51곳 → 45곳. 없어진 6곳은 위 목록이고 모두 전에는 `setName`에서 실패했다. 남은 45곳은 모두
+    이름을 받는 클래스이고, 만들어진 객체의 클래스와 폴더 항목 클래스가 `DBPNamedObject2`인지가 어긋난 곳은 없다. 틀·표 설계기·자기 대화상자
+    길(66·249·33곳)은 같다.
+  - `canCreateObject`를 늘 참으로 두고(모의 컨테이너가 관리자의 검사에 맞게 답하는지와 상관없이): 128곳 → 83곳. 없어진 45곳은 전에 모두
+    실패했다(`setName` 31곳, 관리자가 객체를 만들지 않음 11곳, `createDatabaseObject`가 실패 3곳).
+- 확인하지 못한 것: 위 드라이버의 서버가 없어 앱에서 폴더 메뉴를 열어 보지 못했다. 폴더가 보이는지(`visibleIf`)는 따지지 않았다. 일반
+  드라이버를 잇는 제공자의 카탈로그·스키마는 일반 모델 클래스의 모의 객체로 두었다.
+
 ## 남긴 것
 
 - **사전(B-E9 "사전", SWT `EditDictionaryPage`):** 가상 모델의 "설명 열"을 고르는 페이지다. Swing 결과 표에는 이를 쓰는 곳(외래 키 값
@@ -443,3 +472,6 @@ CREATE USER MAPPING FOR CURRENT_USER
   `chromite/port-altibase-new-objects`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 방언의 폴더 New 항목(`getNewKinds`·`getTemplateKind`가 고쳐짐), Altibase 계열 시퀀스 만들기를 묻는 다른 화면.
 - 2026-12-15 "PostgreSQL 외부 데이터 래퍼 틀": New Foreign data wrapper…(`SourceScripts`의 `FOREIGN_DATA_WRAPPER`, 앱 변경 380,
   `chromite/port-postgresql-command-options`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: PostgreSQL 폴더의 New 항목.
+- 2026-12-21 "이름을 받지 못하는 종류"(결함 679, `chromite/defect-679-name-only-new-unnamed-kinds`): 이름만 길이 `DBPNamedObject2`가 아닌
+  종류를 뺀다(`NewObjectDialogs.canSetName`). DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자, GaussDB 패키지의 늘 실패하던 New가
+  없어짐. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 모든 드라이버 폴더의 이름만 받는 New 항목.

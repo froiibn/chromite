@@ -116,6 +116,8 @@ import java.util.function.Function;
  * - 2026-11-15 SQL Server 데이터·로그 파일은 {@link SQLServerStorageDialogs}가 묻는다 (앱 변경 #128, docs/chromite/mssql-storage.md)
  * - 2026-11-21 Altibase 계열 작업은 {@link AltibaseJobDialogs}가, 큐는 이름과 메시지 크기 대화상자({@link #askAltibaseQueue})가 묻는다
  *   (앱 변경 #154, docs/chromite/altibase.md "작업 만들기·바꾸기·삭제", "큐")
+ * - 2026-12-21 {@link #canSetName}: 이름 대화상자가 이름을 넣지 못하는 종류를 이름만 길에서 빼도록 알림 (결함 679,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
  */
 final class NewObjectDialogs {
 
@@ -296,6 +298,15 @@ final class NewObjectDialogs {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the name dialog can name a new object of the type ({@link #setName} needs {@link DBPNamedObject2}). The
+     * name-only route leaves the other types out instead of offering a New that always fails. The type is the folder's
+     * item class, which is the class the type's manager creates. EDT, no database access.
+     */
+    static boolean canSetName(@NotNull Class<?> childClass) {
+        return DBPNamedObject2.class.isAssignableFrom(childClass);
     }
 
     /**
