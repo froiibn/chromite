@@ -48,6 +48,9 @@ import java.util.Map;
  *
  * 설계: 최대 열 길이는 머리글, 값, LOB 글의 모든 글 칸에 같은 한 규칙(cutToMaxColumnSize)으로 적용한다. LOB 글은 따옴표로 감싸고, 길면
  * 끝을 넘침 표시와 닫는 따옴표로 바꿔 칸이 최대 열 길이와 같게 한다. 표시가 들어가지 않을 만큼 짧은 최대 길이에서는 다른 칸처럼 자른다.
+ * LOB 글도 다른 글 칸처럼 한 줄로 바꾸고(getSingleLineString), 값이 없는 LOB도 다른 null 칸처럼 "Show NULLs" 설정을 따른다(getNullString):
+ * TXT 표의 한 칸은 값의 종류와 관계없이 같은 규칙으로 쓴다. 한 줄로 바꾸기는 한 글자를 한 글자로 바꾸거나 지우므로, 자르는 곳이 바꾼 글을
+ * 가르는 것은 따옴표를 쓴 \" 하나뿐이고 자르는 두 곳 모두 이를 가르지 않는다(cutEnd).
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음
@@ -55,6 +58,10 @@ import java.util.Map;
  * - 2026-12-21 Chromite: LOB 글이 최대 열 길이를 넘지 않음. 전에는 첫 2000자 조각을 모두 남기고, 최대 길이가 짧으면 20자를 남겼다. 늘 참인
  *   QUOTE_BLOBS와 그 분기, 쓰지 않게 된 BLOB_CONTENT_MIN_LENGTH와 blobContentMaxLength를 지움
  *   (결함 668, docs/chromite/model-fixes.md "TXT 내보내기의 LOB 글과 최대 열 길이")
+ * - 2026-12-21 Chromite: 최대 열 길이가 0(제한 없음)일 때 실제 길이가 더 긴 칸이 열 너비를 0으로 만들지 않음. LOB 글을 한 줄로 바꾸고, 짧은
+ *   최대 길이에서도 \"를 가르지 않음. 값이 없는 LOB이 "Show NULLs" 설정과 최대 열 길이를 다른 null 칸처럼 따름(전에는 늘 [NULL], 빈
+ *   따옴표 또는 빈 [BLOB[]]이었고 이진 LOB의 [NULL]은 자르지 않았다)
+ *   (결함 669, docs/chromite/model-fixes.md "TXT 내보내기의 LOB 칸")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -101,7 +108,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         public int append(DBDContent content) throws IOException, DBCException {
             DBDContentStorage cs = content.getContents(monitor);
             if (cs == null) {
-                return this.append(DBConstants.NULL_VALUE_LABEL);
+                return this.append(cutToMaxColumnSize(getNullString()));
             } else {
                 try {
                     this.append(RAW_BLOB_OPEN);
@@ -251,10 +258,14 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         for (int index = 0; index < columns.length; index++) {
             if (row[index] instanceof DBDContent) {
                 DBDContent content = (DBDContent) row[index];
-                if (ContentUtils.isTextContent(content)) {
+                if (DBUtils.isNullValue(content)) {
+                    // Checked before the contents are read: a null LOB may still give empty contents
+                    content.release();
+                    values[index] = new CellTextValue(cutToMaxColumnSize(getNullString()));
+                } else if (ContentUtils.isTextContent(content)) {
                     try {
                         DBDContentStorage cs = content.getContents(session.getProgressMonitor());
-                        String cell = cs == null ? DBConstants.NULL_VALUE_LABEL : stringifyContent(cs.getContentReader());
+                        String cell = cs == null ? getNullString() : stringifyContent(cs.getContentReader());
                         values[index] = new CellTextValue(cutToMaxColumnSize(cell));
                     } finally {
                         content.release();
@@ -271,16 +282,16 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
     }
 
     /**
-     * Every text cell (header, value, LOB text) obeys the same maximum column length.
+     * Every text cell (header, value, LOB text, null of any kind) obeys the same maximum column length.
      */
     private String cutToMaxColumnSize(String cell) {
         return maxColumnSize > 0 ? GeneralUtils.truncateText(cell, maxColumnSize) : cell;
     }
 
     /**
-     * The LOB text in quotes. When the quoted text is longer than the maximum column length, the end is replaced by the
-     * overflow mark and the closing quote, so the cell is exactly that long. When the mark does not fit, the caller cuts
-     * the text like any other cell.
+     * The LOB text in quotes, made single-line like every other text cell. When the quoted text is longer than the maximum
+     * column length, the end is replaced by the overflow mark and the closing quote, so the cell is exactly that long.
+     * When the mark does not fit, the text is cut at the maximum like any other cell, without the closing quote.
      */
     private String stringifyContent(Reader reader) throws IOException {
         try {
@@ -293,23 +304,28 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                 if (count <= 0) {
                     break;
                 }
-                for (int i = 0; i < count; i++) {
-                    if (buffer[i] == QUOTE_BLOB_CHAR) {
+                // Each replacement is one character or none, so a chunk is replaced on its own and the maximum is
+                // measured on the replaced text
+                String chunk = CommonUtils.getSingleLineString(new String(buffer, 0, count));
+                for (int i = 0; i < chunk.length(); i++) {
+                    char ch = chunk.charAt(i);
+                    if (ch == QUOTE_BLOB_CHAR) {
                         blobContentBuffer.append(QUOTE_BLOB_REPLACEMENT);
                     } else {
-                        blobContentBuffer.append(buffer[i]);
+                        blobContentBuffer.append(ch);
                     }
                 }
             }
-            // When the closing quote does not fit, the opening quote, the text, the mark and the closing quote fill the maximum
-            int textEnd = maxColumnSize - BLOB_OVERFLOW_MARK.length() - 1;
-            if (maxColumnSize > 0 && blobContentBuffer.length() >= maxColumnSize && textEnd > 0) {
-                int end = GeneralUtils.characterEnd(blobContentBuffer, textEnd);
-                // Every quote after the opening one is escaped: keep its backslash with it
-                if (blobContentBuffer.charAt(end) == QUOTE_BLOB_CHAR) {
-                    end--;
+            if (maxColumnSize > 0 && blobContentBuffer.length() >= maxColumnSize) {
+                // When the closing quote does not fit, the opening quote, the text, the mark and the closing quote fill the maximum
+                int textEnd = maxColumnSize - BLOB_OVERFLOW_MARK.length() - 1;
+                if (textEnd <= 0) {
+                    if (blobContentBuffer.length() > maxColumnSize) {
+                        blobContentBuffer.setLength(cutEnd(maxColumnSize));
+                    }
+                    return blobContentBuffer.toString();
                 }
-                blobContentBuffer.setLength(end);
+                blobContentBuffer.setLength(cutEnd(textEnd));
                 blobContentBuffer.append(BLOB_OVERFLOW_MARK);
             }
             blobContentBuffer.append(QUOTE_BLOB_CHAR);
@@ -317,6 +333,16 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         } finally {
             ContentUtils.close(reader);
         }
+    }
+
+    /**
+     * Where the LOB text in the buffer is cut after its first {@code end} characters (fewer than the buffer holds): never
+     * between the two halves of a character, and never between the backslash and the quote of an escaped quote. Every
+     * quote after the opening one is escaped, so a quote right after the cut means its backslash goes too.
+     */
+    private int cutEnd(int end) {
+        int cut = GeneralUtils.characterEnd(blobContentBuffer, end);
+        return blobContentBuffer.charAt(cut) == QUOTE_BLOB_CHAR ? cut - 1 : cut;
     }
     
     @Override
@@ -387,7 +413,8 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         for (int index = 0, length = columns.length; index < length; index++) {
             int actualLength = ArrayUtils.isEmpty(values) ? 0 : values[index].exportTo(target);
             if (actualLength > colWidths[index]) {
-                colWidths[index] = Math.min(actualLength, maxColumnSize);
+                // A binary LOB can be longer than its length told before it was written; 0 means no maximum, as in writeQueue
+                colWidths[index] = maxColumnSize > 0 ? Math.min(actualLength, maxColumnSize) : actualLength;
             }
 
             if (index < length - 1 || delimTrailing || fill != ' ') {
@@ -413,9 +440,16 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
         final String displayString = attr.getValueHandler().getValueDisplayString(attr, value, getValueExportFormat(attr));
 
         if (DBUtils.isNullValue(value)) {
-            return showNulls ? DBConstants.NULL_VALUE_LABEL : "";
+            return getNullString();
         }
         return CommonUtils.getSingleLineString(displayString);
+    }
+
+    /**
+     * Every null cell, a LOB without content included, follows the "Show NULLs" setting.
+     */
+    private String getNullString() {
+        return showNulls ? DBConstants.NULL_VALUE_LABEL : "";
     }
 
     private static String getAttributeName(DBDAttributeBinding attr) {
