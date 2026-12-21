@@ -79,6 +79,8 @@ import java.util.zip.ZipOutputStream;
  * - 2026-11-12 "파일이 이미 있음" 질문을 취소하거나(손 실행) 예약 실행이 물을 수 없을 때, 있던 파일을 이 내보내기의 출력 목록에서 뺌:
  *   출력 목록에 먼저 넣고 질문해서, 실패한 내보내기 정리(FailedExportFileCleanerProcessor)가 쓰지도 않은 기존 파일을 지웠다
  *   (앱 변경 #104, docs/chromite/task-scheduling.md "확인")
+ * - 2026-12-21 LOB 인코딩 BINARY로 내보내는 이진 LOB을 한 디코더로 읽음: 1000바이트씩 따로 글로 바꿔 두 읽기에 걸친 여러 바이트 글자가
+ *   U+FFFD 두 개가 되었다(결함 660, docs/chromite/model-fixes.md "이진 LOB 내보내기의 글자 경계")
  */
 @DBSerializable(StreamTransferConsumer.NODE_ID)
 public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsumerSettings, IStreamDataExporter> {
@@ -1145,13 +1147,16 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
                         }
                         case BINARY:
                         default: {
-                            byte[] readBuffer = new byte[1000];
+                            // One decoder over the whole stream: a character can straddle two reads, and decoding
+                            // each read on its own turned both parts into U+FFFD
+                            final Reader reader = new InputStreamReader(stream, cs.getCharset());
+                            char[] readBuffer = new char[1000];
                             for (; ; ) {
-                                int count = stream.read(readBuffer);
+                                int count = reader.read(readBuffer);
                                 if (count <= 0) {
                                     break;
                                 }
-                                String content = new String(readBuffer, 0, count, cs.getCharset());
+                                String content = new String(readBuffer, 0, count);
                                 String contentAfterEscaping = JSONUtils.escapeJsonString(content);
                                 writer.write(contentAfterEscaping);
                             }
