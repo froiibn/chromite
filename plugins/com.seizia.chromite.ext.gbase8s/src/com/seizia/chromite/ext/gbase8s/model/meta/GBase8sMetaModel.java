@@ -57,6 +57,9 @@ import java.util.*;
  * 루틴 목록은 {@code sysprocedures}의 행마다 루틴 하나를 두고 그 {@code procid}를 함께 둔다({@link GBase8sProcedure#getProcId}). 원본
  * ({@link #getProcedureDDL})과 DROP은 그 procid의 행을 읽는다. 같은 이름의 루틴은 특정 이름이 없으면 procid로만 가를 수 있다. 목록에서
  * 읽지 않은 루틴(procid 없음)은 같은 이름의 행 가운데 특정 이름으로 고르고, 특정 이름이 없으면 행이 하나일 때만 쓴다.
+ * 원본과 DROP이 읽는 행은 스키마가 소유자일 때만 소유자로 거른다. 드라이버 기본값인 Oracle 모드({@code SQLMODE=oracle})에서 이 모델의
+ * 스키마는 루틴의 소유자가 아니라 데이터베이스다(테이블 읽기의 {@code 스키마.systables}, 시스템 스키마 {@code sysmaster} 등). 다른 모드에서는
+ * 거른다: ANSI 데이터베이스에서는 소유자가 서명의 일부라, 다른 소유자의 루틴을 이 스키마 이름의 DROP 글로 쓰면 다른 루틴을 가리킬 수 있다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 루틴을 서버의 인수 형식으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
@@ -64,6 +67,9 @@ import java.util.*;
  * - 2026-12-21 Chromite: 루틴 목록이 같은 이름의 루틴을 하나로 합치지 않고 procid를 둠. 원본과 DROP이 그 procid로 루틴의 행을 읽음.
  *   겹쳐 쓴 루틴은 목록에 첫 하나만 보이고 원본은 같은 이름의 모든 루틴을 이어 붙였다 (결함 661, docs/chromite/model-fixes.md
  *   "다른 서버의 일반 모델 루틴 읽기")
+ * - 2026-12-21 Chromite: Oracle 모드에서 원본과 DROP이 읽는 {@code sysprocedures} 행에 소유자 조건({@code owner=스키마})을 두지 않음. 그
+ *   모드에서 스키마는 데이터베이스 이름이라 목록의 루틴을 지우는 글이 "no longer exists"로 멈췄다. 목록에서 쓰이지 않던 {@code funcMap}을 지움 (결함 666,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class GBase8sMetaModel extends GenericMetaModel {
 
@@ -203,8 +209,9 @@ public class GBase8sMetaModel extends GenericMetaModel {
     }
 
     /**
-     * The {@code sysprocedures} rows of the routine's owner and name ({@link #readCatalogProcedureRows}): {specific name, the
-     * column}. Only the row of the routine's {@code procid} where the routine list read one.
+     * The {@code sysprocedures} rows of the routine's owner and name for {@link #getCatalogProcedureRow}: {specific name (null
+     * where empty), the column}. Only the row of the routine's {@code procid} where the routine list read one. In Oracle mode
+     * (the driver's default) the schema of this model is a database, not an owner: no owner condition there.
      */
     @NotNull
     private static List<String[]> readSysProcedureRows(
@@ -213,9 +220,27 @@ public class GBase8sMetaModel extends GenericMetaModel {
         @NotNull String column
     ) throws DBException {
         long procId = getProcId(procedure);
-        return readCatalogProcedureRows(monitor, procedure,
-            "SELECT specificname, " + column + " FROM sysprocedures WHERE procname=?" +
-                (procedure.getSchema() == null ? "" : " AND owner=?") + (procId == 0 ? "" : " AND procid=" + procId));
+        GenericSchema schema = procedure.getSchema();
+        String owner = schema == null || GBase8sUtils.isOracleSqlMode(procedure.getDataSource().getContainer()) ? null : schema.getName();
+        List<String[]> rows = new ArrayList<>();
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, procedure, "Read routine arguments");
+             JDBCPreparedStatement dbStat = session.prepareStatement(
+                 "SELECT specificname, " + column + " FROM sysprocedures WHERE procname=?" + (owner == null ? "" : " AND owner=?") +
+                     (procId == 0 ? "" : " AND procid=" + procId))) {
+            dbStat.setString(1, procedure.getName());
+            if (owner != null) {
+                dbStat.setString(2, owner);
+            }
+            try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                while (dbResult.next()) {
+                    // Not the safe getters: an argument list that fails to read must not name the routine without arguments
+                    rows.add(new String[]{CommonUtils.nullIfEmpty(CommonUtils.trim(dbResult.getString(1))), dbResult.getString(2)});
+                }
+            }
+        } catch (SQLException e) {
+            throw new DBDatabaseException(e, procedure.getDataSource());
+        }
+        return rows;
     }
 
     private static long getProcId(@NotNull GenericProcedure procedure) {
@@ -341,8 +366,6 @@ public class GBase8sMetaModel extends GenericMetaModel {
     public void loadProcedures(@NotNull DBRProgressMonitor monitor, @NotNull GenericObjectContainer container)
             throws DBException {
 
-        Map<String, GenericProcedure> funcMap = new LinkedHashMap<>();
-
         JDBCPreparedStatement dbState = null;
         JDBCResultSet dbResult = null;
 
@@ -381,13 +404,6 @@ public class GBase8sMetaModel extends GenericMetaModel {
                     };
                     if (CommonUtils.isEmpty(specificName)) {
                         specificName = procedureName;
-                    }
-                    GenericProcedure function = funcMap.get(procedureName);
-                    if (function != null && !supportsEqualFunctionsAndProceduresNames()) {
-                        // Broken driver
-                        log.debug("Broken driver [" + session.getDataSource().getContainer().getDriver().getName()
-                                + "] - returns the same list for getProcedures and getFunctons");
-                        break;
                     }
 
                     final GenericProcedure procedure = new GBase8sProcedure(container, procedureName, specificName, null,

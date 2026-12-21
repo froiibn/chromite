@@ -2500,7 +2500,7 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
     만든 자기 특정 이름이 있으면 `DROP SPECIFIC FUNCTION S1.SQL261221140000123`.
   - Db2 for z/OS·Teradata: 함수는 위와 같고, 프로시저는 전과 같이 `DROP PROCEDURE S1.P_OV`.
   - Informix·GBase 8s(카탈로그 행 `sp_f_int`·`integer`와 `sp_f_chr`·`char(10)`): 질의는 `SELECT specificname, paramtypes::LVARCHAR FROM
-    sysprocedures WHERE procname=? AND owner=?`. 특정 이름 `sp_f_chr`인 루틴은 `DROP FUNCTION S1.f(char(10))`(프로시저는 `DROP PROCEDURE`).
+    sysprocedures WHERE procname=? AND owner=?`(GBase 8s는 결함 666부터 `owner=?` 없음, 아래 "다른 서버의 일반 모델 루틴 읽기"). 특정 이름 `sp_f_chr`인 루틴은 `DROP FUNCTION S1.f(char(10))`(프로시저는 `DROP PROCEDURE`).
     그 행이 없어지면 "no longer exists". 특정 이름이 없는 행 둘이면 "Cannot tell routine 'S1.f' from the other 1 routine(s) of its name", 하나면
     `DROP FUNCTION S1.f(integer,char(10))`, 없으면 "no longer exists".
   - Netezza(`_V_PROCEDURE` 행 `P_OV(INTEGER, CHARACTER VARYING(ANY))`): `DROP PROCEDURE DB1.S1.P_OV(INTEGER, CHARACTER VARYING(ANY))`. 같은 이름의
@@ -2537,7 +2537,7 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   없음). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 위 글 형식 내보내기의 이진 LOB 값(LOB 인코딩 Binary).
 
-## 다른 서버의 일반 모델 루틴 읽기 (2026-12-21, 결함 661·664)
+## 다른 서버의 일반 모델 루틴 읽기 (2026-12-21, 결함 661·664·666)
 
 결함 657에서 코드로 본 것(`chromite/defect-661-generic-routine-overload-reads`). 결함 657은 루틴 하나를 지우는 글을 루틴의 정체(특정 이름, 카탈로그의
 인수 목록)로 썼지만, 같은 서버들의 루틴 원본(DDL 탭) 읽기, GBase 8s 루틴 목록, Db2 for z/OS 프로시저 목록의 열, 그리고 Db2 LUW (Old 8.x)·Mimer의
@@ -2559,7 +2559,8 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
     이름만으로 모든 소유자의 같은 이름 루틴 원본을 이어 붙였다. 특정 이름이 없는 겹쳐 쓴 루틴은 오류다(결함 657의 지우기와 같다).
   - GBase 8s: 목록이 `sysprocedures` 행마다 루틴 하나를 만들고(같은 이름 건너뛰기를 없앰) 행의 `procid`를 루틴에 둔다(`GBase8sProcedure.getProcId`).
     원본은 그 `procid`로 읽고, 지우기 글의 인수 목록 읽기도 `procid`로 행을 좁힌다. 그래서 특정 이름이 없는 겹쳐 쓴 루틴도 루틴마다 원본과 지우기
-    글이 맞다. `procid`가 없는 루틴(목록이 아닌 곳에서 만든 것)은 Informix와 같은 길이다. 목록의 소유자는 아래 "남긴 것".
+    글이 맞다. `procid`가 없는 루틴(목록이 아닌 곳에서 만든 것)은 같은 이름의 행에서 Informix와 같은 행 고르기를 쓴다. 원본과 지우기가 읽는 행은
+    Oracle 모드에서 소유자로 거르지 않는다(아래 결함 666). 목록이 읽는 데이터베이스와 소유자는 아래 "남긴 것".
   - Db2 for z/OS(`plugin.xml`)와 ext.generic의 `indexed` 메타 모델: 루틴 메타 개체가 `REMARKS`·`PROCEDURE_TYPE`·`SPECIFIC_NAME`을 4·5·6번 열로
     읽었다. 이 메타 개체는 getProcedures와 getFunctions 목록이 함께 쓰는데, 그 번호는 getFunctions의 배치다. getProcedures의 4~6번은 입력·출력
     매개변수 수와 결과 집합 수이고 세 열은 7·8·9번이라, 프로시저의 특정 이름(루틴 노드의 고유 이름)이 매개변수 수가 되고 종류와 설명이 어긋났다.
@@ -2630,6 +2631,34 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   이름을 주는지는 서버로 보지 못했다. 일반 PostgreSQL의 OID 없는 길은 EDB·Redshift 드라이버가 그 꼴의 특정 이름을 줄 때만 타며, 그 드라이버로 보지
   못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Netezza·Vertica 루틴의 DDL 탭과 그 글을 쓰는 곳(Generate SQL, Schema Compare의 루틴
   비교), 일반 PostgreSQL·EDB·Redshift 항목에서 특정 이름에 OID가 없는 루틴의 DDL.
+
+결함 666(`chromite/defect-666-gbase-routine-owner`, 결함 661 검토에서 본 것): GBase 8s 루틴의 지우기 글과 목록 밖 루틴의 원본이 `sysprocedures`를
+`owner=스키마 이름`으로 거른 것.
+
+- 근본 원인: 이 모델의 스키마는 모드에 따라 다르다. 드라이버 기본값인 Oracle 모드(`plugin.xml`의 `SQLMODE=oracle`)에서 스키마는 데이터베이스다.
+  테이블·열·제약 조건 읽기가 Oracle 모드에서는 `스키마.systables`, 다른 모드에서는 `카탈로그:systables`로 데이터베이스를 가리키고, 시스템 스키마가
+  데이터베이스 이름(`sysmaster`, `sysadmin`, `sysuser`, `sysutils`, `GBase8sSchema.isSystem`)이며, 현재 데이터베이스 읽기도 `sysmaster.sysopendb`를
+  쓴다. 그런데 결함 657·661의 행 읽기(`readSysProcedureRows`)는 모드와 상관없이 스키마 이름을 소유자(`sysprocedures.owner`, 사용자 이름)와 비교했다.
+  그래서 Oracle 모드에서는 목록의 어느 루틴을 지워도 "Routine '…' no longer exists"로 멈췄고, 목록 밖 루틴(`procid` 없음)의 원본도 같았다. 목록의
+  루틴 원본은 `procid`만으로 읽어 영향이 없었다.
+- 검토가 짐작한 원인(공백 채움, 대소문자)은 아니었다. `sysprocedures.owner`는 VARCHAR(32)이고(Informix 12.10·15 카탈로그 문서, 스키마 이름의 원천인
+  `systables.owner`는 CHAR(32)), 이 계열 서버의 `=`는 끝 공백을 보지 않는다. 대소문자는 두 값 모두 카탈로그에서 온 값이라 같다.
+- 고친 것(ext.gbase8s `GBase8sMetaModel.readSysProcedureRows`): Oracle 모드에서는 소유자 조건을 두지 않는다(목록과 같은 행). 다른 모드에서는 전처럼
+  `owner=스키마`로 거른다. ANSI 데이터베이스는 소유자가 서명의 일부라 같은 서명의 루틴이 소유자마다 있을 수 있고, 지우기 글은 스키마 이름으로
+  루틴을 가리키므로 다른 소유자의 루틴을 이 스키마 이름으로 쓰면 다른 루틴을 가리킬 수 있다. 그 경우는 전처럼 "no longer exists"로 멈춘다.
+  목록에서 채워지지 않아 늘 비어 있던 `funcMap`과 그것을 보는 "Broken driver" 분기도 지웠다.
+- 확인(시험 코드가 빌드한 제품 번들의 메타 모델을 부름, 고치기 전은 `a0e3b67fad`의 클래스. 가짜 카탈로그는 서버처럼 끝 공백을 보지 않고
+  대소문자를 본다):
+  - Oracle 모드, 스키마 `mydb`, 소유자 `gbasedbt`의 `f` 둘·`p`: 고치기 전 세 루틴의 지우기 모두 "Routine 'mydb.f' no longer exists". 고친 뒤
+    `DROP FUNCTION mydb.f(integer)`, `DROP FUNCTION mydb.f(char(10))`, `DROP PROCEDURE mydb.p()`. 원본은 전후 같다(`procid`).
+  - Oracle 모드, 목록 밖 루틴 `q`: 고치기 전 원본·지우기 모두 "no longer exists". 고친 뒤 행이 하나면 원본과 `DROP FUNCTION mydb.q(integer)`, 다른
+    소유자의 `q`가 있으면 "Cannot tell routine 'mydb.q' …" 오류, 없으면 "no longer exists".
+  - 다른 모드(`SQLMODE=gbase`), 스키마 `s1`: `s1`의 루틴은 전후 같은 `DROP FUNCTION s1.g(integer)`, 목록에 함께 보이는 `s2`의 루틴은 전후 같은
+    "no longer exists". 끝 공백이 채워진 소유자도 전후 같은 글. 목록은 전후 같다.
+- 확인하지 못한 것: GBase 8s 서버와 드라이버가 없다(로컬 저장소에도 없다). Oracle 모드에서 드라이버의 getSchemas가 데이터베이스를 주는지, 다른
+  모드에서 소유자를 주는지, Oracle 모드의 `DROP FUNCTION 데이터베이스.이름(형식)` 글을 서버가 받는지, GBase 8s `sysprocedures.owner`의 형식은 서버로
+  보지 못했다(위는 코드와 Informix 문서로 판단). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: GBase 8s 연결의 루틴 지우기(탐색기 Delete,
+  Script as ▸ DROP To, Schema Compare의 지우기 글)와 목록 밖 루틴의 DDL 탭.
 
 ## TXT 내보내기의 LOB 글과 최대 열 길이 (2026-12-21, 결함 668)
 
@@ -2788,8 +2817,11 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
 - H2 별칭의 자바 메서드 겹쳐 쓰기와 DuckDB 매크로 겹쳐 쓰기는 하나만 지우는 문장이 없어 지우기가 모두를 지운다(결함 657, 문서로 봄).
 - GBase 8s 루틴 목록은 컨테이너마다 현재 데이터베이스의 `sysprocedures`를 소유자 조건 없이 읽는다(고치기 전부터). 드라이버 기본값인 Oracle 모드
   (`SQLMODE=oracle`)에서 이 모델의 스키마는 데이터베이스라(테이블 읽기의 `schema.` 접두어, 데이터베이스 이름의 시스템 스키마 목록), 소유자 조건
-  `owner=스키마`를 넣으면 목록이 빌 수 있다. 같은 까닭으로 결함 657의 지우기 글 인수 읽기(`owner=?`)도 Oracle 모드에서 "no longer exists"가 될 수
-  있다. 소유자 조건이나 다른 데이터베이스의 `db:sysprocedures` 접두어 중 무엇이 맞는지는 서버로 정해야 한다(결함 661, 코드로 봄).
+  `owner=스키마`를 넣으면 목록이 빌 수 있다. 다른 모드에서 스키마가 소유자이면 각 스키마에 모든 소유자의 루틴이 보이고, 다른 소유자의 루틴은 지우기가
+  "no longer exists"로 멈춘다(결함 666이 남긴 거름). 소유자 조건이나 다른 데이터베이스의 `db:sysprocedures` 접두어 중 무엇이 맞는지는 서버로 정해야
+  한다(결함 661, 코드로 봄). 같은 모델의 테이블 읽기도 소유자로 거르지 않는다.
+- GBase 8s Oracle 모드의 루틴 지우기 글은 데이터베이스 이름으로 한정한다(`mydb.f(integer)`). ANSI 데이터베이스에서 같은 서명의 루틴이 소유자마다
+  있으면 이 글은 소유자를 가리지 못한다(결함 666, Informix 문서로 봄, 서버 없음).
 - Mimer 모듈 안의 루틴(`MimerModuleRoutine`)에도 개체 탐색기의 Delete가 보인다. 이 클래스에 등록된 관리자가 없어 상위 클래스의
   `GenericProcedureManager`가 적용되고(`canDeleteObject`가 참), 지우기 글은 그 루틴 하나의 `DROP FUNCTION|PROCEDURE 스키마.이름(인수 형식)`이다.
   Mimer SQL은 모듈의 루틴을 모듈과 따로 지우지 않으므로(클래스 주석) 서버가 거절할 것으로 보지만 서버가 없어 확인하지 못했다. 지우기를 막을지는
@@ -3097,3 +3129,7 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   루틴 원본을 `_V_PROCEDURE`·`_V_FUNCTION` 두 뷰에서 고른 행이 있는 뷰로 정함. 전에는 목록의 종류로 뷰와 DROP 낱말을 골라, 함수로 둔 프로시저의
   지우기가 "no longer exists"였고 같은 이름의 UDF가 있으면 그 UDF를 지우는 글이었다. 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의
   Netezza 루틴 종류 항목을 지우고 다른 일반 메타 모델의 지우기 종류와 Netezza 집계 항목을 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "다른 서버의 일반 모델 루틴 읽기"(결함 666, `chromite/defect-666-gbase-routine-owner`): GBase 8s Oracle 모드(드라이버 기본값)에서 루틴
+  지우기 글과 목록 밖 루틴 원본이 읽는 `sysprocedures` 행에 소유자 조건을 두지 않음. 그 모드에서 스키마는 데이터베이스라 목록의 어느 루틴을
+  지워도 "no longer exists"였다. 다른 모드는 전처럼 소유자로 거름. 쓰이지 않던 `funcMap`을 지움. 서버와 드라이버가 없어 시험 코드로 확인. "남긴
+  것"의 GBase 8s 목록 항목을 고치고 Oracle 모드 지우기 글의 소유자 항목을 더함. 회귀 테스트는 실행하지 않았다.
