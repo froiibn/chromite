@@ -2681,6 +2681,46 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   그대로다("남긴 것").
 - 확인: 전체 빌드와 그 단위 시험만 돌렸다. 지운 코드는 부르는 곳이 없어 앱에서 달라지는 동작이 없다. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 없음(지운 코드는 불리지 않았다). 같은 번들을 Require-Bundle로 쓰는 번들은 빌드가 함께 컴파일했다.
+## Netezza 루틴의 종류 (2026-12-21, 결함 665)
+
+결함 664 검토에서 코드로 본 것(`chromite/defect-665-netezza-routine-kind`). Netezza 루틴 행은 `_V_PROCEDURE`(NZPLSQL 저장 프로시저)나
+`_V_FUNCTION`(UDF)에 있고, 지우기 글은 `DROP PROCEDURE`·`DROP FUNCTION`으로 갈린다. 결함 657의 지우기는 읽을 뷰와 DROP 낱말을 목록이 준 루틴
+종류(`GenericProcedure.getProcedureType`)로 골랐고, 결함 664의 루틴 원본은 종류와 상관없이 `_V_PROCEDURE`만 읽었다.
+
+- 근본 원인: 목록의 종류는 카탈로그 뷰가 아니라 드라이버의 값에서 온다. Netezza 메타 모델은 목록을 따로 읽지 않아 일반 목록
+  (`GenericMetaModel.loadProcedures`)을 쓰고, 그 목록은 getProcedures 행의 `PROCEDURE_TYPE`이 `procedureReturnsResult`이면 getFunctions가 없는
+  드라이버에서 함수로 둔다(getFunctions 호출이 실패하면 `supportsFunctions`가 거짓). Netezza 저장 프로시저는 늘 `RETURNS`로 결과를 낸다(CREATE
+  PROCEDURE 문법에서 RETURNS는 고를 수 없는 절). `PROCEDURE_TYPE`이 0~2 밖이면 종류가 `UNKNOWN`이라 지우기 글이 `DROP UNKNOWN …`이 된다.
+  종류가 뷰와 어긋나면 지우기는 다른 뷰에서 행을 찾지 못해 "no longer exists"로 멈추거나, 같은 이름의 다른 종류 루틴이 있으면 그 루틴을 지우는
+  글이 된다.
+- 고친 것(ext.netezza `NetezzaMetaModel`):
+  - `readCatalogRoutineRows`: 루틴의 스키마·이름 행을 `_V_PROCEDURE`(`PROCEDURESIGNATURE`)와 `_V_FUNCTION`(`FUNCTIONSIGNATURE`) 두 뷰에서 읽고
+    행마다 그 뷰의 종류를 붙인다. 목록의 종류는 쓰지 않는다.
+  - `getProcedureDropTarget`: 두 뷰의 행에서 결함 657의 행 고르기(`getCatalogProcedureRow`)로 행 하나를 정하고, 그 행의 종류와 서명의 인수로
+    `DROP PROCEDURE·FUNCTION 카탈로그.스키마.이름(형식, …)`을 쓴다. 전의 `getProcedureSignature` 재정의(목록의 종류로 뷰를 고름)는 지웠다.
+  - `getProcedureDDL`: 같은 행 고르기로 정한 행이 `_V_PROCEDURE` 행이면 전과 같이 그 서명으로 원본을 읽고, `_V_FUNCTION` 행(UDF)이면 기본 글
+    "-- Source code not available"이다(카탈로그에 UDF 원본이 없다). 두 뷰 모두 행이 없으면 전과 같은 "-- Netezza procedure source not found"다.
+  - 이 카탈로그에는 특정 이름이 없어, 한 스키마에 같은 이름의 행이 두 뷰를 합쳐 둘 이상이면(겹쳐 쓴 루틴, 같은 이름의 프로시저와 UDF) 지우기와
+    원본 모두 "Cannot tell routine …" 오류다. 고르지 못한 루틴을 다른 루틴의 글로 대신하지 않는다.
+- 확인(시험 코드가 빌드한 제품 번들의 `GenericMetaModel`·`NetezzaMetaModel`·`GenericProcedureManager`를 부름. 세션은 가짜이고, 가짜 카탈로그가
+  SQL의 조건대로 두 뷰의 행을 돌려준다. 고치기 전은 `a0e3b67fad`의 `NetezzaMetaModel`을 같은 시험 코드에 씀):
+  - 목록: getFunctions가 `AbstractMethodError`인 드라이버에서 `PROCEDURE_TYPE` 2(`procedureReturnsResult`)인 행은 `FUNCTION`, 1·0은 `PROCEDURE`,
+    7은 `UNKNOWN`. getFunctions가 있는 드라이버에서는 2도 `PROCEDURE`.
+  - `_V_PROCEDURE` 행 `P_RET(INTEGER)`를 `FUNCTION`으로 둔 루틴: 고치기 전 지우기 "Routine 'DB1.S1.P_RET' no longer exists", 고친 뒤
+    `DROP PROCEDURE DB1.S1.P_RET(INTEGER)`. `UNKNOWN`으로 둔 루틴: 고치기 전 `DROP UNKNOWN DB1.S1.P_RET(INTEGER)`, 고친 뒤 `DROP PROCEDURE …`.
+    `PROCEDURE`로 둔 루틴과 세 경우의 원본은 전후 같다.
+  - `_V_FUNCTION` 행 `F_UDF(INTEGER, CHARACTER VARYING(ANY))`를 `PROCEDURE`로 둔 루틴: 고치기 전 지우기 "no longer exists", 고친 뒤
+    `DROP FUNCTION DB1.S1.F_UDF(INTEGER, CHARACTER VARYING(ANY))`. `FUNCTION`으로 둔 루틴의 지우기는 전후 같다. 원본은 고치기 전
+    "-- Netezza procedure source not found", 고친 뒤 "-- Source code not available".
+  - 같은 이름의 `_V_PROCEDURE` 행 `X_BOTH(INTEGER)`와 `_V_FUNCTION` 행 `X_BOTH(DATE)`, 목록에 하나: 고치기 전 `FUNCTION`이면
+    `DROP FUNCTION DB1.S1.X_BOTH(DATE)`이고 원본은 프로시저의 것, `PROCEDURE`이면 `DROP PROCEDURE DB1.S1.X_BOTH(INTEGER)`. 고친 뒤 둘 다 지우기와
+    원본이 "Cannot tell routine …" 오류.
+  - 겹쳐 쓴 `P_OV` 두 행, 행이 없는 루틴, 인수 목록이 없는 서명은 전후 같다(오류, "no longer exists"와 "not found" 주석, 인수 읽기 오류).
+- 확인하지 못한 것: Netezza 시험 서버와 드라이버가 없다. 드라이버(`org.netezza.Driver`)의 getProcedures가 어느 뷰의 루틴을 내는지(UDF도 내는지),
+  `PROCEDURE_TYPE`이 무엇인지, getFunctions가 있는지는 서버로 보지 못했다(IBM의 드라이버 기능 목록 예시는 JDBC 3.0을 말한다). 그래서 실제
+  연결에서 종류가 어긋나는지는 확인하지 못했고, 고친 길은 목록의 종류와 상관없이 같은 글을 낸다. `_V_FUNCTION`의 `FUNCTION`·`SCHEMA`·
+  `FUNCTIONSIGNATURE` 열 이름(결함 657에서 정함)도 서버로 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Netezza 루틴의 지우기
+  (Delete와 그 미리 보기 글), 루틴 DDL 탭과 그 글을 쓰는 곳(Generate SQL, Schema Compare의 루틴 비교).
 
 ## 확인 (2026-11-07)
 
@@ -2750,13 +2790,14 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   (`SQLMODE=oracle`)에서 이 모델의 스키마는 데이터베이스라(테이블 읽기의 `schema.` 접두어, 데이터베이스 이름의 시스템 스키마 목록), 소유자 조건
   `owner=스키마`를 넣으면 목록이 빌 수 있다. 같은 까닭으로 결함 657의 지우기 글 인수 읽기(`owner=?`)도 Oracle 모드에서 "no longer exists"가 될 수
   있다. 소유자 조건이나 다른 데이터베이스의 `db:sysprocedures` 접두어 중 무엇이 맞는지는 서버로 정해야 한다(결함 661, 코드로 봄).
-- Netezza의 루틴 원본은 루틴 종류와 상관없이 `_V_PROCEDURE`를 읽고, 결함 657의 지우기 글은 함수 종류이면 `_V_FUNCTION`을 읽는다. 드라이버의
-  getFunctions가 없어 목록이 결과를 내는 프로시저를 함수 종류로 두면 그 루틴의 지우기는 "no longer exists"가 될 수 있다(결함 664에서 코드로 봄,
-  드라이버가 없어 확인하지 못함).
 - Mimer 모듈 안의 루틴(`MimerModuleRoutine`)에도 개체 탐색기의 Delete가 보인다. 이 클래스에 등록된 관리자가 없어 상위 클래스의
   `GenericProcedureManager`가 적용되고(`canDeleteObject`가 참), 지우기 글은 그 루틴 하나의 `DROP FUNCTION|PROCEDURE 스키마.이름(인수 형식)`이다.
   Mimer SQL은 모듈의 루틴을 모듈과 따로 지우지 않으므로(클래스 주석) 서버가 거절할 것으로 보지만 서버가 없어 확인하지 못했다. 지우기를 막을지는
   동작을 바꾸는 일이라 작업 667(주석만)에서 하지 않았다(코드로 봄).
+- 다른 일반 메타 모델의 지우기 글은 목록의 종류 이름을 그대로 쓴다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProcedureDropTarget`).
+  getProcedures의 `PROCEDURE_TYPE`이 0~2 밖이면 `DROP UNKNOWN …`이 되고, getFunctions가 없는 드라이버에서는 결과를 내는 프로시저가 함수 종류다.
+  Netezza만 카탈로그 뷰로 정했다(결함 665에서 코드로 봄). Netezza 사용자 정의 집계(`_V_AGGREGATE`, `DROP AGGREGATE`)는 두 뷰 어디에도 없어 지우기가
+  "no longer exists"다. 드라이버가 집계를 목록에 내는지는 보지 못했다.
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
@@ -3052,3 +3093,7 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   `VerticaUDF`·`UDFCache`, `TokenCounter.truncateToTokenLimit`, `DBFUtils.createTemporaryDataSourceContainer`, `SQLUtils.getScriptDescription`,
   `JDBCUtils.limitQueryLength`와 그것들만 쓰던 상수·주석 속 호출을 지움. `MimerModuleRoutine` 주석을 지금 코드에 맞춤. 결함 658 항목의 "부르는
   곳이 없다"를 지웠다로 고치고 "남긴 것"의 Vertica `UDFCache` 항목을 지우고 Mimer 모듈 루틴의 Delete를 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "Netezza 루틴의 종류"(결함 665, `chromite/defect-665-netezza-routine-kind`): Netezza 지우기 글의 종류(PROCEDURE·FUNCTION)와 서명,
+  루틴 원본을 `_V_PROCEDURE`·`_V_FUNCTION` 두 뷰에서 고른 행이 있는 뷰로 정함. 전에는 목록의 종류로 뷰와 DROP 낱말을 골라, 함수로 둔 프로시저의
+  지우기가 "no longer exists"였고 같은 이름의 UDF가 있으면 그 UDF를 지우는 글이었다. 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의
+  Netezza 루틴 종류 항목을 지우고 다른 일반 메타 모델의 지우기 종류와 Netezza 집계 항목을 더함. 회귀 테스트는 실행하지 않았다.
