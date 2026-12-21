@@ -2536,7 +2536,7 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   없음). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 위 글 형식 내보내기의 이진 LOB 값(LOB 인코딩 Binary).
 
-## 다른 서버의 일반 모델 루틴 읽기 (2026-12-21, 결함 661)
+## 다른 서버의 일반 모델 루틴 읽기 (2026-12-21, 결함 661·664)
 
 결함 657에서 코드로 본 것(`chromite/defect-661-generic-routine-overload-reads`). 결함 657은 루틴 하나를 지우는 글을 루틴의 정체(특정 이름, 카탈로그의
 인수 목록)로 썼지만, 같은 서버들의 루틴 원본(DDL 탭) 읽기, GBase 8s 루틴 목록, Db2 for z/OS 프로시저 목록의 열, 그리고 Db2 LUW (Old 8.x)·Mimer의
@@ -2588,6 +2588,47 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   Teradata `SHOW SPECIFIC FUNCTION`의 글, z/OS 드라이버의 getProcedures 열 배치, GBase 8s 목록 질의의 `procid` 값은 서버로 보지 못했다. 회귀 테스트는
   실행하지 않았다. 영향받을 수 있는 기능: 이 서버들의 루틴 DDL 탭, GBase 8s 루틴 목록(같은 이름의 루틴이 모두 보임), Db2 for z/OS 프로시저의 특정
   이름·종류·설명, Db2 LUW (Old 8.x) 항목의 루틴 지우기와 Schema Compare 짝짓기, Mimer의 Schema Compare 루틴 짝짓기.
+
+결함 664(`chromite/defect-664-netezza-vertica-routine-ddl`, 결함 661에서 코드로 본 것): Netezza·Vertica와 일반 PostgreSQL 모델의 루틴 원본도 같은
+원인이었다. Netezza는 `_V_PROCEDURE`를 이름으로 읽어 첫 행을 썼고, Vertica는 `v_catalog.user_functions`의 그 이름 행을 모두 이어 붙였고, 일반
+PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으로 읽어 한 행을 썼다. 루틴 원본은 그 서버의 지우기 글이 루틴을 가리키는 정체로 고른다.
+
+- Netezza(`NetezzaMetaModel.getProcedureDDL`): `_V_PROCEDURE`의 그 이름·스키마 행에서 결함 657의 지우기와 같은 행 고르기(`readCatalogProcedureRows`,
+  `getCatalogProcedureRow`)로 행 하나의 `PROCEDURESIGNATURE`를 정하고, 원본을 그 서명으로 읽는다(`AND p.proceduresignature=?`). 이 카탈로그에는 특정
+  이름이 없어 그 이름의 행이 하나일 때만 정해진다. 여럿이면 지우기처럼 "Cannot tell routine …" 오류다. 행이 없으면 전과 같은 "-- Netezza procedure
+  source not found" 주석이다.
+- Vertica(`VerticaMetaModel.getProcedureDDL`): 지우기는 모델이 읽은 매개변수로 루틴을 가리킨다(결함 628). 원본도 같은 매개변수로 고른다. 그 이름의
+  행이 하나면 그 행의 정의, 여럿이면 `function_argument_type`이 루틴의 입력 인수 형식(`getProcedureArgumentTypes`, Schema Compare가 쓰는 읽기)과 같은
+  행 하나의 정의다. 대소문자와 공백은 보지 않는다. 같은 행이 없거나 여럿이면(드라이버가 쓰는 형식 이름이 카탈로그와 다르거나, 특정 이름이 없어
+  목록에 하나만 보이는 루틴이 모든 겹쳐 쓴 루틴의 매개변수를 가질 때) "Cannot tell routine … by its argument types (…)" 오류다.
+- 일반 PostgreSQL(`ext.postgresql` `PostgreMetaModel.getProcedureDDL`, EDB·Redshift 항목도 이 모델): 특정 이름에 OID가 있으면 전과 같이 OID로 읽는다.
+  없으면 이름으로 읽은 행에 같은 행 고르기를 써서, 그 이름의 루틴이 하나일 때만 그 정의이고 여럿이면 오류다. 행이 없으면 전과 같이 정의가 없다.
+- 다른 일반 메타 모델의 루틴 원본(겹쳐 쓰기가 있는 서버):
+
+| 메타 모델 | 루틴 원본을 찾는 것 | 상태 |
+|---|---|---|
+| Db2 for i, HSQLDB, Teradata, Informix, GBase 8s | 특정 이름, `SHOW` 지우기 대상, `procid` | 결함 661에서 고침 |
+| Netezza, Vertica, 일반 PostgreSQL(OID 없는 특정 이름) | 위 | 결함 664에서 고침 |
+| 일반 PostgreSQL(OID 있는 특정 이름) | OID | 전부터 루틴 하나 |
+| Snowflake | `GET_DDL`에 매개변수로 쓴 서명(`getProcedureSignature`) | 지우기와 같은 정체, 바꾸지 않음 |
+| Mimer | 특정 이름(`SPECIFIC_NAME`) | 바꾸지 않음 |
+| Db2 for z/OS, Db2 for LUW (Old 8.x) | 원본을 읽지 않는다(기본 "Source code not available") | 바꾸지 않음 |
+
+  겹쳐 쓰기가 없는 서버(HANA, Denodo, Dameng, Derby, Firebird, Altibase 계열, CUBRID, 일반 SQL Server)의 이름으로 읽는 원본은 그대로다.
+- 확인(시험 코드가 빌드한 제품 번들의 메타 모델을 부름. 세션은 가짜이고, 가짜 카탈로그가 SQL의 조건대로 행을 돌려준다. 고치기 전은 `97e3005445`의
+  세 클래스를 같은 시험 코드에 씀):
+  - Netezza(`P_OV(INTEGER)`·`P_OV(CHARACTER VARYING(ANY))`): 고치기 전 두 루틴 모두 첫 루틴의 원본. 고친 뒤 둘 다 오류이고 같은 루틴의 지우기 글도
+    같은 오류다. 목록에 하나이고 카탈로그에 둘이면 고치기 전 첫 원본, 고친 뒤 오류. 하나뿐인 루틴과 행이 없는 루틴은 전후 같은 글이다.
+  - Vertica(`f_ov`의 `Integer`·`Varchar`): 고치기 전 두 루틴 모두 `RETURN (x + 1);RETURN LENGTH(x);`. 고친 뒤 각자의 정의, 매개변수 형식 ` VARCHAR `도
+    `Varchar` 행. 형식이 `varchar(80)`이거나 한 루틴이 두 루틴의 매개변수를 가지면 오류. 하나뿐인 루틴(형식 이름이 카탈로그와 달라도)과 행이 없는
+    루틴은 전후 같다.
+  - 일반 PostgreSQL: OID가 있는 특정 이름은 전후 같다. OID가 없는 겹쳐 쓴 두 루틴은 고치기 전 둘 다 첫 행의 정의, 고친 뒤 오류. 하나뿐인 루틴과
+    행이 없는 루틴은 전후 같다.
+- 확인하지 못한 것: Netezza·Vertica 시험 서버와 드라이버가 없다(로컬 저장소에도 없다). Netezza 드라이버가 주는 루틴 종류, Vertica
+  `function_argument_type`의 글 모양과 Vertica 드라이버의 매개변수 형식 이름(`TYPE_NAME`)이 같은지, Vertica 드라이버가 겹쳐 쓴 함수마다 다른 특정
+  이름을 주는지는 서버로 보지 못했다. 일반 PostgreSQL의 OID 없는 길은 EDB·Redshift 드라이버가 그 꼴의 특정 이름을 줄 때만 타며, 그 드라이버로 보지
+  못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Netezza·Vertica 루틴의 DDL 탭과 그 글을 쓰는 곳(Generate SQL, Schema Compare의 루틴
+  비교), 일반 PostgreSQL·EDB·Redshift 항목에서 특정 이름에 OID가 없는 루틴의 DDL.
 
 ## 확인 (2026-11-07)
 
@@ -2657,8 +2698,11 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   (`SQLMODE=oracle`)에서 이 모델의 스키마는 데이터베이스라(테이블 읽기의 `schema.` 접두어, 데이터베이스 이름의 시스템 스키마 목록), 소유자 조건
   `owner=스키마`를 넣으면 목록이 빌 수 있다. 같은 까닭으로 결함 657의 지우기 글 인수 읽기(`owner=?`)도 Oracle 모드에서 "no longer exists"가 될 수
   있다. 소유자 조건이나 다른 데이터베이스의 `db:sysprocedures` 접두어 중 무엇이 맞는지는 서버로 정해야 한다(결함 661, 코드로 봄).
-- Netezza의 루틴 DDL(`NetezzaMetaModel.getProcedureDDL`)은 이름으로 읽어 첫 행을 쓰고, Vertica의 루틴 DDL은 그 이름의 모든 루틴 원본을 이어
-  붙인다(결함 661에서 코드로 봄, 그 번들은 바꾸지 않았다).
+- Netezza의 루틴 원본은 루틴 종류와 상관없이 `_V_PROCEDURE`를 읽고, 결함 657의 지우기 글은 함수 종류이면 `_V_FUNCTION`을 읽는다. 드라이버의
+  getFunctions가 없어 목록이 결과를 내는 프로시저를 함수 종류로 두면 그 루틴의 지우기는 "no longer exists"가 될 수 있다(결함 664에서 코드로 봄,
+  드라이버가 없어 확인하지 못함).
+- ext.vertica의 `VerticaUDF`와 `VerticaSchema.UDFCache`(`getUserDefinedFunctions`)는 탐색기 나무와 다른 코드가 쓰지 않는다. 그 질의의 조건 열
+  `schema_schema`는 `v_catalog.user_functions`에 없는 이름이다(결함 664에서 코드로 봄).
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
@@ -2943,3 +2987,7 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   지님. Db2 for z/OS와 `indexed`의 프로시저 열을 이름으로 읽음. "Db2 for LUW (Old 8.x)"에 메타 모델을 붙이고 Mimer가 겹쳐 쓴 이름을 말함. 전에는
   겹쳐 쓴 루틴이 같은 정의나 이어 붙인 정의를 보였다. 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의 Db2 LUW (Old 8.x), Mimer 짝짓기, 루틴
   DDL·목록, z/OS 열 번호, Mimer 주석 항목을 지우고 GBase 8s 목록의 소유자, Netezza·Vertica DDL을 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "다른 서버의 일반 모델 루틴 읽기"(결함 664, `chromite/defect-664-netezza-vertica-routine-ddl`): Netezza 루틴 원본을 지우기와 같이
+  고른 행의 서명으로, Vertica는 인수 형식이 같은 행에서, 일반 PostgreSQL의 OID 없는 루틴은 그 이름의 루틴이 하나일 때만 이름으로 읽음. 고르지
+  못하면 오류. 전에는 겹쳐 쓴 루틴이 첫 루틴이나 이어 붙인 원본을 보였다. 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의 Netezza·Vertica
+  DDL 항목을 지우고 Netezza 루틴 종류와 Vertica `UDFCache` 항목을 더함. 회귀 테스트는 실행하지 않았다.

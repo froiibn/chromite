@@ -43,10 +43,13 @@ import java.util.Map;
  * 그래서 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames}) DROP은 서버가 그 루틴에 둔 서명의 인수 목록을 쓴다
  * ({@code _V_PROCEDURE.PROCEDURESIGNATURE}·{@code _V_FUNCTION.FUNCTIONSIGNATURE}, {@link #getProcedureSignature}). 루틴에 특정 이름이
  * 없어 같은 이름의 루틴이 여럿이면 어느 것인지 알 수 없어 오류다.
+ * 루틴 원본({@link #getProcedureDDL})도 DROP과 같은 규칙으로 고른 {@code _V_PROCEDURE} 행 하나를 그 서명으로 읽는다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 루틴을 서버의 서명으로 지움. 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴 원본을 DROP과 같이 고른 행의 서명으로 읽음. 이름으로 읽어 첫 행을 써서 겹쳐 쓴 루틴이 모두 첫 루틴의
+ *   원본을 보였다 (결함 664, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class NetezzaMetaModel extends GenericMetaModel
 {
@@ -110,20 +113,31 @@ public class NetezzaMetaModel extends GenericMetaModel
         }
     }
 
+    /**
+     * The source of the routine's own {@code _V_PROCEDURE} row, by its signature: the routine name alone has a row for each
+     * routine of an overloaded name. The row is chosen as DROP chooses it ({@link #getCatalogProcedureRow}): the catalog has
+     * no specific names, so an overloaded name is an error. Without a row of the name the text is a "not found" comment.
+     */
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         GenericDataSource dataSource = sourceObject.getDataSource();
         GenericSchema schema = sourceObject.getSchema();
+        String from = "FROM " + DBUtils.getQuotedIdentifier(sourceObject.getCatalog()) + ".DEFINITION_SCHEMA._V_PROCEDURE p " +
+            "WHERE p.procedure=?" + (schema != null ? " AND p.SCHEMA=?" : "");
+        List<String[]> rows = readCatalogProcedureRows(monitor, sourceObject, "SELECT '', p.proceduresignature " + from);
+        if (rows.isEmpty()) {
+            return "-- Netezza procedure source not found";
+        }
+        String signature = getCatalogProcedureRow(monitor, sourceObject, rows)[1];
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read Netezza procedure source")) {
-            String sql = "SELECT p.proceduresignature,p.returns,p.proceduresource " +
-                    "FROM " + DBUtils.getQuotedIdentifier(sourceObject.getCatalog()) + ".DEFINITION_SCHEMA._V_PROCEDURE p " +
-                    "WHERE p.procedure=?" + (schema != null ? " AND p.SCHEMA=?" : "");
+            String sql = "SELECT p.proceduresignature,p.returns,p.proceduresource " + from + " AND p.proceduresignature=?";
             try (JDBCPreparedStatement dbStat = session.prepareStatement(sql))
             {
                 dbStat.setString(1, sourceObject.getName());
                 if (schema != null) {
                     dbStat.setString(2, schema.getName());
                 }
+                dbStat.setString(schema != null ? 3 : 2, signature);
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.nextRow()) {
                         return

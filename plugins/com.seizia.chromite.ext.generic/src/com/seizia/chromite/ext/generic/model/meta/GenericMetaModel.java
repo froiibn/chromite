@@ -80,6 +80,8 @@ import java.util.*;
  * - 2026-12-21 Chromite: 루틴을 가르는 특정 이름({@link #getOwnSpecificName})과 카탈로그 행({@link #getCatalogProcedureRow})을 DROP
  *   밖에서도 쓰게 나눔. Db2 for i·HSQLDB·Teradata·Informix·GBase 8s의 루틴 원본이 이름으로 읽혀 겹쳐 쓴 루틴이 같은 정의를 보였다
  *   (결함 661, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
+ * - 2026-12-21 Chromite: 카탈로그 행 고르기({@link #getCatalogProcedureRow})의 설명을 Netezza·일반 PostgreSQL 루틴 원본이 쓰는 값(서명,
+ *   정의)에 맞춤 (결함 664, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class GenericMetaModel {
 
@@ -677,8 +679,8 @@ public class GenericMetaModel {
 
     /**
      * The routine's own row among the catalog's routines of its schema and name, for a server whose catalog keeps a specific
-     * name only where the routine was given one: its argument list for DROP ({@link #getCatalogProcedureSignature}), its id
-     * for the source readers. Each row is a specific name (null where the catalog has none) and a value. The row of the
+     * name only where the routine was given one: its argument list for DROP ({@link #getCatalogProcedureSignature}), the
+     * value a source reader needs. Each row is a specific name (null where the catalog has none) and a value. The row of the
      * routine's own specific name is the routine's. A routine without one has the only row (the routine of the name the
      * server has now); several rows cannot tell it apart, an error. No row, or rows that all have other specific names, mean
      * the routine no longer exists, an error too. A specific name equal to the routine name is not taken as the routine's
@@ -719,7 +721,7 @@ public class GenericMetaModel {
      * empty), value}.
      *
      * @param query its first parameter is the routine name and its second, where the routine has a schema, the schema name;
-     *              its columns are the specific name and the value (an argument list, a routine id)
+     *              its columns are the specific name and the value (an argument list, a routine id, a signature)
      */
     @NotNull
     protected static List<String[]> readCatalogProcedureRows(

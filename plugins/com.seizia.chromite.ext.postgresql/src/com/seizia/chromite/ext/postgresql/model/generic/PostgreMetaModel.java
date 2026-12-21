@@ -65,7 +65,8 @@ import java.util.regex.Pattern;
  *
  * 설계: a routine's definition is read by its OID, which the PostgreSQL JDBC driver puts in the routine's specific name
  * ({@link #getRoutineOid}): the schema and the name alone find any one of the routines of an overloaded name. A driver that
- * writes another specific name is read by name as before.
+ * writes another specific name is read by name, which tells the routine apart only where the name has one routine: an
+ * overloaded name is then an error, never another routine's definition.
  * The server tells routines of one name apart by their input argument types, so this model reports overloaded names
  * ({@link #supportsOverloadedProcedureNames}): the generic routine manager then writes a routine's input argument types
  * where it names one routine (DROP). They are read by the OID too ({@link #getProcedureSignature}): the parameters the
@@ -94,6 +95,9 @@ import java.util.regex.Pattern;
  * - 2026-12-21 Chromite: a materialized view's DDL makes its indexes, and a change of one drops it and runs the DDL; Modify's
  *   {@code CREATE MATERIALIZED VIEW} failed with "already exists" (defect 643,
  *   docs/chromite/model-fixes.md "일반 모델 구체화된 뷰의 Modify").
+ * - 2026-12-21 Chromite: a routine whose specific name holds no OID is read by name only where the name has one routine;
+ *   one routine's definition was shown for every routine of an overloaded name (defect 664,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기").
  */
 public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransformProvider
 {
@@ -200,10 +204,21 @@ public class PostgreMetaModel extends GenericMetaModel implements DBCQueryTransf
             if (oid != 0) {
                 return JDBCUtils.queryString(session, "SELECT " + definition + " FROM pg_catalog.pg_proc p WHERE p.oid=?", oid);
             }
-            // A driver that gives another specific name: by name, which finds one of the routines of an overloaded name
-            return JDBCUtils.queryString(session, "SELECT " + definition +
+            // A driver that gives another specific name: by name, which tells the routine apart only where the name has one
+            // routine (an overloaded name is an error, never another routine's definition)
+            List<String[]> rows = new ArrayList<>();
+            try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT " + definition +
                 " FROM pg_catalog.pg_proc P, pg_catalog.pg_namespace NS\n" +
-                "WHERE ns.oid=p.pronamespace AND ns.nspname=? AND p.proname=?", sourceObject.getContainer().getName(), sourceObject.getName());
+                "WHERE ns.oid=p.pronamespace AND ns.nspname=? AND p.proname=?")) {
+                dbStat.setString(1, sourceObject.getContainer().getName());
+                dbStat.setString(2, sourceObject.getName());
+                try (JDBCResultSet dbResult = dbStat.executeQuery()) {
+                    while (dbResult.next()) {
+                        rows.add(new String[]{null, dbResult.getString(1)});
+                    }
+                }
+            }
+            return rows.isEmpty() ? null : getCatalogProcedureRow(monitor, sourceObject, rows)[1];
         } catch (SQLException e) {
             throw new DBDatabaseException(e, sourceObject.getDataSource());
         }
