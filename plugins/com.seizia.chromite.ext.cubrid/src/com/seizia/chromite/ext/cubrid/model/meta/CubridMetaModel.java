@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.DBDatabaseException;
-import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.cubrid.CubridConstants;
 import com.seizia.chromite.ext.cubrid.model.*;
 import com.seizia.chromite.ext.cubrid.model.plan.CubridQueryPlanner;
@@ -60,6 +59,7 @@ import java.util.Map;
  * 곳이 있어 이름만 쓴다.
  * 스키마는 CUBRID 사용자라서 사용자 목록({@code db_user})을 읽지 못하면 {@link DBDatabaseException}으로 멈추고, 스키마를 선택 사항으로 두지
  * 않아({@link #isSchemasOptional}) 연결이 서버의 오류로 실패한다. 빈 목록을 돌려주면 사용자도 개체도 없는 데이터베이스로 보여서다.
+ * 뷰 정의({@link #getViewDDL})도 읽지 못하면 자리 글을 정의로 돌려주지 않고 오류로 멈춘다. 자리 글은 뷰의 정의 필드에 남아 정의처럼 보인다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 테이블 목록의 분할 클래스 제외와 테이블 트리거 질의가 11.2부터 소유자도 비교함. 다른 소유자의 분할 클래스와 이름이
@@ -67,9 +67,10 @@ import java.util.Map;
  *   docs/chromite/model-fixes.md "CUBRID 카탈로그 질의의 소유자와 순서")
  * - 2026-12-22 Chromite: 사용자 목록 읽기 실패를 던지고 스키마를 선택 사항에서 뺌. 기록만 남기고 빈 목록을 돌려주어 사용자가 없는 것으로
  *   보이던 것을 고침 (결함 686, docs/chromite/model-fixes.md "CUBRID 스키마 목록 읽기 실패")
+ * - 2026-12-22 Chromite: 뷰 정의 읽기 오류를 던지고 행이 없으면 "definition not found" 오류. 오류를 기록만 하고
+ *   {@code -- View definition not available}을 정의로 돌려주던 것을 고침 (결함 689, docs/chromite/model-fixes.md "CUBRID 읽기 실패의 나머지 넷")
  */
 public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
-    private static final Log log = Log.getLog(CubridMetaModel.class);
 
     @NotNull
     @Override
@@ -461,7 +462,6 @@ public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransfo
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericView object,
         @NotNull Map<String, Object> options) throws DBException {
-        String fallbackDDL = "-- View definition not available";
         try (JDBCSession session = DBUtils.openMetaSession(monitor, object, "Load view ddl")) {
             String sql = String.format("show create view %s", object.getFullyQualifiedName(DBPEvaluationContext.DDL));
             sql = ((CubridDataSource) object.getDataSource()).wrapShardQuery(sql);
@@ -477,16 +477,15 @@ public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransfo
                         }
                     }
                     if (CommonUtils.isEmpty(viewName) || CommonUtils.isEmpty(ddlFragments)) {
-                        return fallbackDDL;
+                        throw new DBException("View " + object.getFullyQualifiedName(DBPEvaluationContext.DDL) + " definition not found");
                     }
                     String ddl = "create or replace view " + object.getFullyQualifiedName(DBPEvaluationContext.DDL) + " as " + String.join(" union all ", ddlFragments);
                     return SQLFormatUtils.formatSQL(object.getDataSource(), ddl);
                 }
             }
         } catch (SQLException e) {
-            log.error("Cannot load view ddl", e);
+            throw new DBDatabaseException(e, object.getDataSource());
         }
-        return fallbackDDL;
     }
 
     @Nullable

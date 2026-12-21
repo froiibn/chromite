@@ -38,10 +38,14 @@ import java.util.Map;
  *
  * 설계: 파티션은 테이블 클래스를 물려받지만 스키마의 테이블 캐시에는 없다(파티션 클래스를 빼고 읽음). 새로 고침은 테이블의 파티션 목록을
  * 다시 읽는다({@link CubridTable#refreshPartition}). 서버에 없는 파티션은 null이 되어 노드가 빠진다.
+ * 분할 값은 분할 열이 숫자면 그대로, 아니면 따옴표를 붙여 쓴다(테이블 DDL의 {@code VALUES}). 그래서 열을 읽지 못하면 파티션을 만들지 않고
+ * 오류로 멈춘다. 숫자가 아닌 열로 보면 숫자 값을 글로 쓴 틀린 DDL이 나온다. 분할 식이 열 이름이 아니면(함수 식 등) 숫자 열이 아닌 것으로 본다.
  *
  * 변경 이력:
  * - 2026-12-20 {@link #refreshObject}: 테이블 캐시 대신 테이블의 파티션 목록으로 새로 고침(있는 파티션의 노드도 빠지던 것, 결함 518,
  *   docs/chromite/navigator-refresh-dropped-object.md)
+ * - 2026-12-22 분할 열을 읽지 못하면 숫자가 아닌 열로 보던 것을 오류로 올림. 생성자가 {@link DBException}을 던져 파티션 목록 읽기가
+ *   멈춘다 (결함 689, docs/chromite/model-fixes.md "CUBRID 읽기 실패의 나머지 넷")
  */
 public class CubridPartition extends CubridTable implements DBSTablePartition {
 
@@ -57,7 +61,7 @@ public class CubridPartition extends CubridTable implements DBSTablePartition {
             @NotNull CubridTable table,
             @NotNull String className,
             @NotNull String type,
-            @NotNull JDBCResultSet dbResult) {
+            @NotNull JDBCResultSet dbResult) throws DBException {
         super(table.getContainer(), className, type, dbResult);
         this.parentTable = table;
         this.partitionName = JDBCUtils.safeGetString(dbResult, "partition_name");
@@ -188,13 +192,9 @@ public class CubridPartition extends CubridTable implements DBSTablePartition {
         return getDataSource().getMetaModel().getTableDDL(monitor, getParentTable(), options);
     }
 
-    private boolean isNumericColumn(@NotNull DBRProgressMonitor monitor) {
-        try {
-            CubridTableColumn column = (CubridTableColumn) getParentTable().getAttribute(monitor, getExpression());
-            return column != null && column.getDataKind() == DBPDataKind.NUMERIC;
-        } catch (DBException e) {
-            return false;
-        }
+    private boolean isNumericColumn(@NotNull DBRProgressMonitor monitor) throws DBException {
+        CubridTableColumn column = (CubridTableColumn) getParentTable().getAttribute(monitor, getExpression());
+        return column != null && column.getDataKind() == DBPDataKind.NUMERIC;
     }
 
     private Object[] getExpressionValues(JDBCResultSet dbResult, String type) {

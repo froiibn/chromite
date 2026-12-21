@@ -10,7 +10,7 @@
 `-- Index 이름: 이유` 한 줄 주석을 쓰고 나머지 DDL을 이어 쓴다. DDL을 보이는 곳(DDL 탭, DDL 보기, Generate SQL ▸ DDL)의 오류는 첫 줄과 서버의
 글·오류 번호·SQLSTATE까지 잘리지 않고 보인다.
 
-MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰·루틴, SQL Server 테이블 형식, SQLite 표·뷰·트리거처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
+MySQL·MariaDB 트리거·시퀀스·루틴, Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴, H2 뷰·루틴, SQL Server 테이블 형식, SQLite 표·뷰·트리거, CUBRID 뷰처럼 개체 하나의 정의를 읽지 못하면 오류 글이나
 자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 다음 읽기는 서버에서 다시 읽는다. 원본이 정말 없는 개체는 카탈로그로 가려 그 답을 둔다.
 Oracle 독립 루틴·트리거·형식·패키지도 목록을 읽은 뒤 지워졌으면 빈 정의 대신 "… not found" 오류다. Oracle 테이블 DDL의 의존 부분(인덱스·제약·외래 키·
 트리거·권한·열 설명)과 사용자 DDL의 권한은 읽지 못하면 위와 같은 한 줄 주석이다.
@@ -55,6 +55,7 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 | `ext.h2` | `H2TableManager.isIncludeIndexInDDL`, `H2MetaModel.isConstraintIndex` | 테이블 DDL에서 제약(기본 키·고유·외래 키)이 만든 인덱스를 뺀다(아래 "H2 표의 제약 인덱스") |
 | `ext.h2` | `H2RoutineAlias.getObjectDefinitionText`, `H2MetaModel.prepareRoutinesStatement` | 새로 읽기 옵션이면 루틴 목록과 같은 보기에서 그 별칭의 행을 다시 읽고, 행이 없으면 오류를 올린다(아래 "H2 루틴") |
 | `ext.sqlite` | `SQLiteUtils.readMasterDefinition` | 표·뷰·트리거·인덱스의 정의(`sqlite_master`의 글)를 읽지 못하면 오류를 올리고, 이름으로 찾은 개체의 행이 없으면 "definition not found" 오류다(아래 "SQLite 정의") |
+| `ext.cubrid` | `CubridMetaModel.getViewDDL` | 뷰의 정의(`show create view`)를 읽지 못하면 오류를 올리고, 행이 없으면 "definition not found" 오류다(아래 "CUBRID 뷰") |
 | `ext.oracle` | `OracleMaterializedView`, `OracleView`, `OracleJavaClass`, `OracleTablespace`, `OracleProcedurePackaged`, `OracleUtils.getDDL`·`getSource` | Oracle 구체화된 뷰·뷰·Java 클래스·테이블스페이스·패키지 안 루틴의 정의를 읽지 못하거나 서버가 글을 주지 않으면 오류 글·자리 글을 정의로 두거나 돌려주지 않고 오류를 올린다. 원본이 정말 없는 Java 클래스(클래스 파일에서 올린 것)는 카탈로그로 가려 그 답을 둔다(아래 "Oracle 개체의 정의") |
 | `ext.oracle` | `OracleUtils.getSource`·`checkSourceObjectExists` | 원본 보기에 줄이 없으면 카탈로그(`ALL_OBJECTS`)로 가른다. 개체(패키지·형식은 명세)가 없으면 "… not found" 오류, 있으면 전처럼 null(본문 없는 패키지·형식)이다(아래 "Oracle 원본과 의존 DDL") |
 | `ext.oracle` | `OracleUtils.getDDL`의 의존 DDL 읽기, `OracleUtils.makeReadErrorComment`, `OracleUser.addGrantedDDL`, `OracleView.loadAdditionalInfo` | 테이블의 인덱스·제약·외래 키·트리거·권한·열 설명과 사용자의 권한을 읽지 못하면 한 줄 주석(`ORA-31608`은 "없음"이라 빈 글), 사용자 DDL의 `CREATE USER`가 없으면 오류, 뷰의 `ALL_VIEWS` 대체 글과 추가 정보(형식·OID·상위 뷰)는 행이 없으면 비움(아래 "Oracle 원본과 의존 DDL"). 할당량 블록 끝의 `/` 줄은 뺌(아래 "Oracle 사용자 DDL의 끝") |
@@ -400,6 +401,11 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
     보이게 하면 목록에 있다. `sqlite_`로 시작하는 이름은 SQLite가 자기 개체에 남겨 두어(대소문자 무관) 사용자 개체는 그 이름을 가질 수 없으므로,
     그 이름은 전처럼 빈 정의다. `sqlite_sequence`·`sqlite_stat1`처럼 행이 있는 내부 표는 그 글이다.
   - 표의 인덱스는 이름 없이 그 표의 인덱스를 모두 읽으므로 행이 없는 것(인덱스 없음)이 정상이다.
+- **CUBRID 뷰(결함 689).** CUBRID 뷰의 정의는 `show create view 이름`의 행들(`Create View`, 여러 질의를 `union all`로 이음)로 만든
+  `create or replace view` 문이다(`CubridMetaModel.getViewDDL`). 읽기 오류는 오류 기록만 남기고, 행이 없으면 아무것도 남기지 않고
+  `-- View definition not available`을 정의로 돌려주어, DDL 탭·DDL 보기·Generate SQL ▸ DDL이 오류 없이 그 글을 보이고 뷰의 정의 필드에 남았다.
+  이제 읽기 오류는 서버의 오류로 올리고(`DBDatabaseException`), 행이 없으면 `View <뷰 이름> definition not found` 오류다. 저장되지 않은 새 뷰는
+  전처럼 서버를 읽지 않는다(`GenericView`). 서버로는 확인하지 못했다([model-fixes.md](model-fixes.md) "CUBRID 읽기 실패의 나머지 넷").
 - **SQL Server 테이블 형식(결함 540).** 테이블 형식(`CREATE TYPE … AS TABLE`)의 정의는 형식 목록(DB의 `sys.types`)의 형식이 가리키는 개체를 그
   개체의 스키마(`sys`)의 개체 목록에서 찾아 쓴다. 형식 하나의 DDL을 보면 그 목록을 읽어 두므로, 그 뒤 다른 연결이 만든 형식은 Data Types 폴더를
   새로 고쳐 형식 목록에 보여도 개체 목록에 없다. 이때 `-- Error generating table DDL`과 `-- Table type 번호 not found in system catalog (4)`를 정의로
@@ -544,7 +550,7 @@ H2 2.x 뷰의 정의는 질의만이 아니라 H2가 스스로 쓰는 꼴의 `CR
 - 다른 드라이버의 같은 꼴(결함 537에서 찾음, 고치지 않음). 메타 모델이 돌려준 글은 Generic 개체가 정의 필드에 두지만 새로 읽기에서 다시 읽는다
   (결함 540, 위 "Generic 모델의 정의"). 자리 글을 돌려주는 것은 드라이버마다 남았다. 결함 540은 이 PC와 시험 서버에서 확인할 수 있는 H2 뷰와 SQL
   Server 테이블 형식만 고쳤다. HSQLDB(2.x)와 DuckDB 드라이버는 이 PC에 없어(내려받지 않음) 고치지 않았다.
-  - 읽기 오류를 자리 글로 바꿈: CUBRID 뷰(`CubridMetaModel.getViewDDL`, 오류는 로그만), DuckDB 뷰(`DuckMetaModel.getObjectDDL`, 오류는 경고만 남기고
+  - 읽기 오류를 자리 글로 바꿈: DuckDB 뷰(`DuckMetaModel.getObjectDDL`, 오류는 경고만 남기고
     `null`, 뷰는 그때도 `-- DuckDB view definition not found`, 테이블은 생성한 DDL로 대신함),
     Ocient 뷰(`OcientMetaModel.getViewDDL`, 오류면 Generic의 "not available"), Altibase(`AltibaseMetaModel`: `DBMS_METADATA` 오류를 삼키고 카탈로그로,
     글이 너무 길면 `-- DDL is too long to be fetched.`를 정의로 둠, 동의어의 대상을 읽지 못하면 대상 없는 `CREATE SYNONYM`), ShardSphere 스트림
@@ -1100,3 +1106,6 @@ Oracle AI Database 26ai Free(23.26), 시험용 사용자 `CHR_549`(로그인, `S
   붙임), 이벤트 창의 일정 변경 글이 세션의 시간대를 되돌림(`MySQLSequenceManager`, `MySQLSequence`, `MySQLTriggerManager`, `MySQLEventDefinition`)
   (결함 554, `chromite/defect-554-mysql-sequence-use-time-zone`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: MariaDB 시퀀스의 정의 글 저장
   (화면 없음), MySQL·MariaDB(와 MySQL 모델을 쓰는 드라이버) 트리거의 Modify·ALTER 대상 글과 관리자로 만드는 트리거, 이벤트 속성 창의 일정 변경 글
+- 2026-12-22 CUBRID 뷰의 정의 읽기 오류를 올리고 행이 없으면 "definition not found" 오류(`CubridMetaModel.getViewDDL`, 결함 689,
+  `chromite/defect-689-cubrid-read-failures`). "남은 것"에서 그 항목을 뺌. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 뷰의 DDL 탭·
+  DDL 보기·Generate SQL ▸ DDL·Modify의 정의 글
