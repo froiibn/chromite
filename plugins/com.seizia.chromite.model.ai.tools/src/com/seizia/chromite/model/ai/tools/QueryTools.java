@@ -62,7 +62,8 @@ import java.util.Map;
  * 설계:
  * <ul>
  *     <li>{@code runReadOnlySql}은 READ다(26.1.0에서 {@code runSelect}를 합침: {@code offset}을 주면 한 페이지). {@link AgentSqlClassifier}가 읽기라고 증명하지 못한 문장은 거부하고 {@code runSql}을 쓰라고
- *     알린다. 실행은 읽기 전용 보호 안에서 한다({@link AgentSql.Mode#READ_ONLY}).</li>
+ *     알린다. 실행은 읽기 전용 보호 안에서 한다({@link AgentSql.Mode#READ_ONLY}). "단일 연결" 연결에서는 그 보호가 없어 실행하지 않고
+ *     거절한다({@link AgentSql#sharedSessionReadRefusal}). {@code validateSql}은 그 연결에서 서버 검사를 하지 않고 파서의 답만 준다.</li>
  *     <li>{@code runSql}·{@code runScript}는 WRITE다. 문장에 따라 DANGEROUS로 올린다({@link AIToolAccessClassifier}). 확인 요청에 문장 전체를 보인다
  *     ({@link AIToolPreviewProvider}). 연결의 커밋 방식 그대로 실행하고({@link AgentSql.Mode#NATIVE}), 수동 커밋 연결이면 트랜잭션이 열려 있다고 알린다.
  *     MySQL/MariaDB·Oracle의 DDL은 열린 트랜잭션을 암묵적으로 커밋하므로, 에이전트 트랜잭션이 열려 있으면 실행기가 Commit / Roll back / Cancel을 묻는다.</li>
@@ -105,6 +106,9 @@ import java.util.Map;
  *   (결함 653, docs/chromite/ai-agent.md "쿼리 창 기록의 크기")
  * - 2026-12-21 {@code runReadOnlySql}이 {@code offset} 없이도 {@code rowFormat=arrays}를 따름. 전에는 쪽일 때만 따르고 표 전체는 늘 행 객체였다
  *   (결함 653, docs/chromite/ai-agent.md "runReadOnlySql의 행 모양")
+ * - 2026-12-22 "단일 연결" 연결에서 {@code runReadOnlySql}을 거절하고 {@code validateSql}의 서버 검사를 하지 않음(작업 692, 사용자 결정).
+ *   {@code SELECT f()}가 읽기로 실행되어 쓰는 함수가 사용자 세션에서 썼다. 공유 세션의 여러 문장을 막던 서버 검사 조건과 안내 글의 공유 세션
+ *   부분을 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -337,21 +341,26 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                 type == SQLQueryType.UPDATE || type == SQLQueryType.DELETE ? "EXPLAIN" : null;
             default -> null;
         };
-        // PostgreSQL and MySQL EXPLAIN covers the first statement only, and the ones after it run: on an isolated context the
-        // read-only transaction stops them, in a shared session they would really run (SQL Server's NOEXEC is not relied on
-        // for a text with several statements either)
-        boolean unsafe = check != null && AgentSql.isSharedSession(container) && splitScript(dataSource, sql).size() > 1;
-        // SQL Server applies SET NOEXEC OFF while it parses the batch, so the statements after it would run, and a
-        // COMMIT would keep them even in the read-only call's transaction (app change #93)
-        unsafe = unsafe || check != null && AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null;
+        // PostgreSQL and MySQL EXPLAIN covers the first statement only, and the ones after it run: the read-only transaction
+        // stops them, and the check never runs in a shared session (below). SQL Server applies SET NOEXEC OFF while it parses
+        // the batch, so the statements after it would run, and a COMMIT would keep them even in the read-only call's
+        // transaction (app change #93)
+        boolean unsafe = check != null && AgentSqlClassifier.foreignStatementWord(dataSource, sql) != null;
         if (unsafe) {
-            json.addProperty("serverNote", "Not checked on the server: the text holds more than one statement, or a word " +
-                "(COMMIT, ROLLBACK, BEGIN, SAVE, EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements " +
-                "(on a single shared session, the user's query windows' session, nothing is undone). Validate one plain statement at a time.");
+            json.addProperty("serverNote", "Not checked on the server: the text holds a word (COMMIT, ROLLBACK, BEGIN, SAVE, " +
+                "EXEC, NOEXEC, PARSEONLY) with which the check itself could run or keep statements. Validate one plain statement " +
+                "at a time.");
         }
         // The check runs only in the read-only transaction, where these servers refuse to plan the statement: its refusal
         // would say nothing about the statement, and planning it elsewhere is explainQuery's call, which the user confirms
         boolean server = check != null && !unsafe && AgentArgs.getBoolean(args, "server", true);
+        if (server && AgentSql.isSharedSession(container)) {
+            // The check is a read of the agent's (AgentSql.sharedSessionReadRefusal): the parser's answer stays
+            server = false;
+            json.addProperty("serverNote", "Not checked on the server: this connection uses one shared session (its \"single " +
+                "connection\" setting) that the user's query windows also use, and the agent's read tools send no SQL there. " +
+                "The fields above come from Chromite's own parser.");
+        }
         if (server && PlanTools.plannedRolledBack(family, dataSource, sql)) {
             server = false;
             json.addProperty("serverNote", "Not checked on the server: " + family.getDisplayName() + " plans this statement only " +
@@ -483,6 +492,11 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
     @Override
     public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
         String toolId = context.getTool().getId();
+        DBPDataSourceContainer container = context.getConnection();
+        if (toolId.equals("runReadOnlySql") && container != null) {
+            // Refused before a question that a policy rule may ask, as AgentSql.run would refuse it after the answer
+            AgentSql.refuseSharedSessionRead(context, container);
+        }
         if (!toolId.equals("runSql") && !toolId.equals("runScript")) {
             return context.getTool().getAccess();
         }

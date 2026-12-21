@@ -68,6 +68,8 @@ import java.util.Map;
  *   분류함({@link #classify}), 열 형식 인수 type → columnType. dropIndex는 WRITE에서 DANGEROUS로(runSql이 모든 DROP을 DANGEROUS로 보는 것과 같게),
  *   MCP 힌트용 가장 높은 분류
  * - 2026-12-04 설계 주석: 옛 ID 별칭은 26.2.0에서 지웠다 (docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-22 DDL 만들기(previewDdl·changeSchema의 이름 찾기)가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 드라이버 메타데이터만
+ *   읽으므로 "단일 연결" 연결에서도 그대로 동작한다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -116,7 +118,7 @@ public class DdlTools extends AgentTool implements AIToolAccessClassifier, AIToo
     ) throws DBException {
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DbFamily family = DbFamily.of(container);
-        return AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY,
+        return AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.METADATA,
             (connection, runner) -> switch (operation) {
                 case "createTable" -> List.of(createTable(connection, dataSource, family, args));
                 case "alterTable" -> List.of(alterTable(connection, dataSource, family, args));

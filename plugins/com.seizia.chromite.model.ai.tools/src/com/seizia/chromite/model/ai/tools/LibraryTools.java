@@ -49,7 +49,9 @@ import java.util.Map;
  *     {@code QueryParameterBinder}와 같은 원칙). 형식은 머리말 {@code @param}의 {@code type}(number, date, datetime, 그 밖은 문자열).</li>
  *     <li>실행 대상: {@code connection} 인수, 없으면 머리말의 {@code @target-id}, 그다음 {@code @target-name}. DB는 머리말 {@code @database}.</li>
  *     <li>읽기라고 증명된 쿼리는 READ로 읽기 전용 보호 안에서, 아니면 WRITE로 올려 연결의 커밋 방식 그대로 실행한다.
- *     {@code runMonitoringChecks}는 읽기 쿼리만 실행하고 나머지는 건너뛴 이유를 적는다.</li>
+ *     {@code runMonitoringChecks}는 읽기 쿼리만 실행하고 나머지는 건너뛴 이유를 적는다. "단일 연결" 연결에는 읽기 보호가 없어 읽기 쿼리를
+ *     실행하지 않는다: {@code runLibraryQuery}는 거절하고({@link AgentSql#sharedSessionReadRefusal}), 점검은 그 쿼리를 건너뛴 이유로 적는다.
+ *     쓰는 쿼리는 사용자가 확인하고 그대로 실행한다.</li>
  *     <li>기준값 판정은 {@link ThresholdEvaluator}(docs/chromite/ai-agent.md "Query Library 기준값").</li>
  * </ul>
  *
@@ -60,6 +62,8 @@ import java.util.Map;
  * - 2026-11-15 MCP 힌트용 가장 높은 분류(runLibraryQuery는 DANGEROUS까지) (도구 정리, docs/chromite/ai-agent.md "로컬 MCP 서버")
  * - 2026-12-14 분류가 데이터 소스를 {@link AIToolCallContext#getDataSource}로 받음(앱 변경 339): 연결하지 않은 연결에서 READ로 정한 쿼리를
  *   실행기가 연결한 뒤 다시 정한다. 전에는 시퀀스를 진행하는 쿼리가 묻지 않고 실행됐다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
+ * - 2026-12-22 "단일 연결" 연결에서 읽기 쿼리를 실행하지 않음(작업 692, 사용자 결정). 쓰는 함수를 부르는 읽기 쿼리가 사용자 세션에서 썼다
+ *   (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -193,6 +197,12 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         if (monitoringOnly && !readOnly) {
             json.addProperty("status", "SKIPPED");
             json.addProperty("reason", "the query is not provably read-only; run it with runLibraryQuery (asks the user)");
+            return json;
+        }
+        if (monitoringOnly && AgentSql.isSharedSession(container)) {
+            // Not run, like the query above: the check's target is the user's session, where the agent sends no reads
+            json.addProperty("status", "SKIPPED");
+            json.addProperty("reason", AgentSql.sharedSessionReadRefusal().getMessage());
             return json;
         }
         if (!readOnly && context.getConnection() == null) {
@@ -397,7 +407,15 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
         LibraryReader.Item item = LibraryReader.find(AgentArgs.require(arguments, "id"));
         DBPDataSource dataSource = context.getDataSource();
         String sql = AgentSqlClassifier.stripTrailingDelimiter(bind(item, AgentArgs.getJson(arguments, "parameters")).sql());
-        return AgentSqlClassifier.classify(dataSource, sql).readOnly() ? AIToolAccess.READ : AgentSqlClassifier.access(dataSource, sql);
+        if (!AgentSqlClassifier.classify(dataSource, sql).readOnly()) {
+            return AgentSqlClassifier.access(dataSource, sql);
+        }
+        DBPDataSourceContainer container = context.getConnection();
+        if (container != null) {
+            // A read is refused before a question that a policy rule may ask, as AgentSql.run would refuse it after the answer
+            AgentSql.refuseSharedSessionRead(context, container);
+        }
+        return AIToolAccess.READ;
     }
 
     @Nullable

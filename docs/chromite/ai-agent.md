@@ -100,6 +100,8 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
   ([transactions.md](transactions.md) "기다리는 문장의 취소").
   PostgreSQL·MariaDB의 문장 취소는 연결이 지금 실행하는 것을 멈추므로, 전에는 에이전트 취소가 사용자의 문장을, 쿼리 창 중지가 에이전트 문장을 멈췄다
   ([transactions.md](transactions.md) "늦은 취소"의 "공유 세션의 에이전트 문장"). 기다리던 문장은 취소되지 않은 채 앞 문장이 끝나면 실행된다.
+  이 문맥에서 에이전트는 메타데이터 읽기와 사용자가 확인한 쓰기만 실행하고, SQL을 보내는 읽기·계획·내보내기 도구는 거절한다(아래 "단일 연결 연결의
+  읽기 도구").
 - 에이전트의 열린 트랜잭션 안에서 실행하는 호출은(PostgreSQL) 먼저 `pg_stat_clear_snapshot()`을 부른다(`AgentSql.clearStatisticsSnapshot`, 2026-11-08).
   PostgreSQL은 트랜잭션에서 처음 읽은 `pg_stat_activity`·통계 뷰를 트랜잭션이 끝날 때까지 그대로 돌려주므로, 수동 커밋 연결에 쓰고 트랜잭션을 열어 둔 동안
   `getBlockingChain`·`listSessions` 같은 진단이 그 뒤에 생긴 세션과 대기를 보지 못했다(Activity Monitor 잠금 탭과 같은 원인,
@@ -125,7 +127,8 @@ Chromite 안에서 AI 모델이 DBA처럼 일하게 한다. 사용자가 "이 �
 
 롤백으로도 되돌릴 수 없는 명령(SQL Server `BACKUP`, `RECONFIGURE`, `xp_cmdshell`, `KILL` 등)은 1번 분류기가 쓰기로 본다.
 
-"단일 연결" 연결(공유 세션)에서는 2·3번이 없어 1번 분류기만 보호하고, 롤백에 기대어 쓰는 호출은 거절한다(아래 "공유 세션에서 롤백에 기대는 호출", 2026-11-12).
+"단일 연결" 연결(공유 세션)에는 2·3번이 없어 1번 분류기만 남는다. 분류기는 글만 보므로 쓰는 함수를 부르는 `SELECT`를 읽기로 본다. 그래서 그 연결에서는
+읽기 도구를 실행하지 않고 거절한다(아래 "단일 연결 연결의 읽기 도구", 2026-12-22).
 
 ### 읽기 도구의 읽기·쓰기 전환 (2026-12-12, 앱 변경 332)
 
@@ -141,10 +144,10 @@ Query Library 예약 실행, 스크립트 작업, 쿼리 원본 내보내기, �
   문장이라 전부터 분류기가 쓰기로 봤다. 새로 거절되는 것은 PostgreSQL `SELECT set_config('<읽기 전용 설정>', <on이 아닌 값>, …)`(`pg_catalog.`을 붙여도,
   대소문자가 달라도)과 그것을 `WHERE`나 CTE 안에 둔 문장이다. `EXPLAIN`(ANALYZE 없이)은 실행하지 않으므로 그대로 읽기다.
 - **바뀌는 다른 답.** 같은 문장을 `validateSql`은 `readOnly=false`, `access=WRITE`로 답하고, `runSql`·`runScript`는 READ가 아니라 WRITE로 확인 규칙을 따른다.
-  `getActualPlan`·`runLibraryQuery`는 읽기가 아닌 문장으로 보아 읽기 전용 연결에서 READ_ONLY로 거절되고, "단일 연결"의 `getActualPlan`은 롤백에 기대는
-  호출로 거절된다(아래 "공유 세션에서 롤백에 기대는 호출").
-- **남은 것.** 판단은 읽기 전용을 푸는 쪽만 본다. `set_config(…, 'on', …)`처럼 읽기 전용으로 바꾸는 전환은 읽기로 남아, "단일 연결"의 쓰기 가능한 연결에서
-  공유 세션을 읽기 전용으로 바꾼다(뒤의 쿼리 창 쓰기가 실패할 뿐 데이터는 바뀌지 않음). `search_path`·`statement_timeout` 같은 다른 설정도 읽기로 남는다.
+  `getActualPlan`·`runLibraryQuery`는 읽기가 아닌 문장으로 보아 읽기 전용 연결에서 READ_ONLY로 거절된다. "단일 연결"에서는 읽기 도구가 문장과 상관없이
+  거절된다(아래 "단일 연결 연결의 읽기 도구").
+- **남은 것.** 판단은 읽기 전용을 푸는 쪽만 본다. `set_config(…, 'on', …)`처럼 읽기 전용으로 바꾸는 전환은 읽기로 남는다("단일 연결" 연결에서는 읽기
+  도구가 실행되지 않아 공유 세션에 닿지 않는다). `search_path`·`statement_timeout` 같은 다른 설정도 읽기로 남는다.
   이름을 문자열 리터럴로 쓰지 않은 `set_config`(`set_config(n, 'off', false)`), 안에서 설정을 바꾸는 사용자 함수는 판단이 알아보지 못한다.
 
 #### 확인 (앱 변경 332, 2026-12-12)
@@ -192,12 +195,12 @@ value or the catalog reads it"이다.
 - **읽기로 남는 것.** 시퀀스의 지금 값을 읽는 형식(`currval`, `lastval()`, `이름.CURRVAL`, 카탈로그 `sys.sequences`·`pg_sequences`·`user_sequences`, MariaDB
   시퀀스 표 읽기), `nextval`이라는 이름의 열(`SELECT c.nextval FROM t c`), 문자열·주석 안의 글, 다른 스키마의 사용자 함수(`other.nextval('s')`).
 - **알려진 한계.** 글에 보이지 않는 진행(안에서 시퀀스를 진행하는 사용자 함수나 뷰)은 그 판단처럼 읽기로 남는다. PostgreSQL·MariaDB의 읽기 전용
-  트랜잭션은 그런 함수도 거절하지만, SQL Server·Oracle과 "단일 연결"의 공유 세션에서는 진행된다. 데이터 소스가 없을 때(연결하기 전의 정책 판정)는
+  트랜잭션은 그런 함수도 거절하지만, SQL Server·Oracle에서는 진행된다("단일 연결" 연결에서는 읽기 도구가 실행되지 않는다). 데이터 소스가 없을 때(연결하기 전의 정책 판정)는
   판단을 묻지 못하므로, 실행기가 연결한 뒤 그 호출을 다시 분류하고 올라간 분류를 정책에 다시 보낸다(아래 "권한 분류를 정하는 때"). MySQL에서 사용자 함수 `nextval(…)`은 MariaDB와 같은 방언이라 그 판단처럼 읽기가 아니다. MariaDB `SELECT PREVIOUS VALUE FOR s`는
   읽는 형식이지만 해석하지 못해 전부터 읽기가 아니다.
 - **바뀌는 다른 답.** 진행하는 문장을 `runReadOnlySql`, `sampleRows`·`countRows`(`where`), `compareQueryResults`, `exportData`, `comparePlans`(`actual=true`),
   `createView`(`previewDdl`)는 INVALID로 거절한다. `getActualPlan`·`runLibraryQuery`는 WRITE로 확인을 받고, 읽기 전용 연결에서는 실행기가 READ_ONLY로,
-  "단일 연결"의 `getActualPlan`은 롤백에 기대는 호출로 거절한다. `runMonitoringChecks`는 그 쿼리를 건너뛴다. `validateSql`은 `readOnly=false`,
+  "단일 연결"에서는 묻기 전에 `getActualPlan`을 거절한다(아래 "단일 연결 연결의 읽기 도구"). `runMonitoringChecks`는 그 쿼리를 건너뛴다. `validateSql`은 `readOnly=false`,
   `access=WRITE`. `runSql`·`runScript`는 전부터 WRITE라 확인을 받고, 허락하면 시퀀스가 진행된다.
 
 #### 확인 (앱 변경 337, 2026-12-13)
@@ -294,7 +297,7 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
 | SQL Server(`SET STATISTICS XML ON`, 어떤 문장이든 실행) | 쿼리를 실행하는 문장: `SELECT`·DML·`MERGE`·`SELECT … INTO`·`CREATE INDEX`, 쿼리가 든 프로시저 호출·`IF`·`DECLARE … = (SELECT …)` | 쿼리를 실행하지 않아 계획이 없는 문장(실행해 봄): `CREATE TABLE`·`VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`·`SEQUENCE`·`SCHEMA`(`CREATE OR ALTER` 포함), `ALTER VIEW`·`PROC(EDURE)`·`FUNCTION`·`TRIGGER`(정의만 저장, 본문에 DML이 있어도), `GRANT`·`REVOKE`·`DENY`(개체·스키마·데이터베이스 권한), `DROP`, `TRUNCATE`, 변수가 아닌 `SET`, `BEGIN TRAN(SACTION)`·`COMMIT`·`ROLLBACK`·`SAVE` | `EXEC`(프로시저에 쿼리가 있어야 계획이 있음, `sp_getapplock`은 없음), `IF`·`BEGIN … END`, `DECLARE`, `SET @변수`, `ALTER TABLE`·`ALTER INDEX` 등 그 밖의 `ALTER`(실행해 본 `ADD` 열·`ADD CONSTRAINT CHECK`는 없었으나 `REBUILD` 등은 확인 못 함), `CREATE STATISTICS`(계획 없었으나 옵션마다 확인 못 함) |
 | 그 밖의 DB(드라이버 계획기) | 없음(실제 계획 없음) | 전부 | 없음 |
 
-- **어디서 정하나.** `classify`가 `requireOneStatement` 다음, 읽기 판정과 "단일 연결" 거절 앞에서 `requireMeasured`를 부른다. 읽기로 판정될 문장(예:
+- **어디서 정하나.** `classify`가 "단일 연결" 거절(모든 계획 도구)과 `requireOneStatement` 다음, 읽기 판정 앞에서 `requireMeasured`를 부른다. 읽기로 판정될 문장(예:
   MariaDB `TABLE t`, PostgreSQL `SHOW`)도 측정하지 못하면 같은 글로 거절한다(전에는 묻지 않고 실행해 서버의 문법 오류). 실행 경로(`plan`, 실제 계획)도
   같은 판단을 불러 `comparePlans`(actual=true)도 같은 글로 거절한다. 연결하지 않은 MySQL 드라이버 연결은 MariaDB 서버일 수 있어, 데이터 소스가 생기기
   전에는 두 서버 모두 측정하지 않는 문장만 거절한다(연결한 뒤 실행기가 다시 분류한다, 위 "권한 분류를 정하는 때").
@@ -382,8 +385,8 @@ SQL Server, PostgreSQL, MariaDB, Oracle에 시퀀스를 하나씩 두고, 연결
   `-- Planned, not executed, in a transaction that is rolled back.` / `-- Functions it reaches (also through views and subqueries) can run while it is planned;` /
   `-- what a rollback can't undo stays: non-transactional tables, sequences, user variables`를 붙인다(대화상자의 다른 글은 WRITE 도구의 기존 글).
   결과의 `note`는 `The statement was not executed: it was planned in a transaction that was rolled back. Functions it reaches (also through views and subqueries) may have run while it was planned; what a rollback can't undo stays: non-transactional tables, sequences, user variables.`
-- **불변식 4: "단일 연결" 연결은 묻기 전에 거절한다.** 공유 세션에는 롤백할 자기 트랜잭션이 없다. 글: `Refused, nothing ran: MariaDB plans this statement only outside a read-only transaction, so Chromite plans it in a transaction of its own that it rolls back, and functions the statement reaches can run while it is planned. This connection uses one shared session … For its plan ask the user to run EXPLAIN of it in a query window, where it runs in their own transaction.`
-  (공유 세션에서 읽기 도구가 읽기 전용 트랜잭션 없이 도는 것은 별도의 열린 결정이라 바꾸지 않았다.)
+- **불변식 4: "단일 연결" 연결은 묻기 전에 거절한다.** 공유 세션에는 롤백할 자기 트랜잭션도 읽기 전용 트랜잭션도 없다. 문장과 상관없이 모든 계획 도구를
+  같은 글로 거절한다(아래 "단일 연결 연결의 읽기 도구").
 - **불변식 5: 데이터 소스 없이 정한 분류는 연결한 뒤 올라가면 다시 묻는다**(위 "권한 분류를 정하는 때"). MariaDB 드라이버 연결은 연결하기 전에도
   MariaDB라 같은 판단을 하고, MySQL 드라이버의 `WITH … UPDATE`처럼 데이터 소스가 있어야 종류를 아는 글은 연결한 뒤 WRITE로 올라가 묻는다.
 - **불변식 6: 자동 커밋과 세션의 읽기 전용 상태는 호출 뒤에 같다**(거부·오류 뒤에도). `ROLLBACK` 방식이 원래 상태를 되돌린다.
@@ -443,10 +446,8 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 - 판단은 한 곳(`PlanTools.plannedByDriver`, `plannerMayExecute`)이다. 계획기가 있는 연결에서 분류기(`AgentSqlClassifier.classify`)가 읽기라고 하지 않는
   한 문장은 WRITE로 묻는다. 모델은 계획기가 문장을 실행하는지 알리지 않으므로 DB 이름으로 가르지 않는다. 분류(`classifyEstimate`), 결과의 `note`,
   확인 대화상자의 미리 보기가 같은 판단을 부른다. 읽기라고 증명된 문장은 전처럼 READ이고 같은 롤백되는 트랜잭션에서 계획한다.
-- "단일 연결" 연결에서는 계획기의 모든 문장을 묻기 전에 거절한다(공유 세션에는 롤백할 자기 트랜잭션이 없다): `Refused, nothing ran: the plan of
-  this database comes from its own planner, which may write plan tables, end the transaction or execute the statement, so Chromite plans it in a
-  transaction of its own that it rolls back. This connection uses one shared session … For its plan ask the user to show the execution plan in a
-  query window, where it runs in their own session.`
+- "단일 연결" 연결에서는 계획기의 모든 문장을 묻기 전에 거절한다(공유 세션에는 롤백할 자기 트랜잭션이 없다). 모든 계획 도구의 같은 거절이다(아래
+  "단일 연결 연결의 읽기 도구").
 - 연결하기 전에는 계획기가 있는지 알 수 없어 READ로 정하고, 실행기가 연결한 뒤 다시 분류한다(위 "권한 분류를 정하는 때"): WRITE로 오르면 묻고,
   "단일 연결"이면 거절한다.
 - 미리 보기: `-- Planned by the database's own planner in a transaction that is rolled back;` / `-- a planner may execute the statement to plan
@@ -464,7 +465,7 @@ Altibase `ON`) 그것을 끝냈다(HANA·Exasol의 거절이 막는 경우 말�
 | 실행하지 않는 계획기(H2, HSQLDB, Hive, Ocient, Firebird, Mimer, CUBRID, DB2, PostgreSQL 일반, OceanBase, TiDB) | READ, 롤백되는 트랜잭션 | WRITE로 물음, 롤백되는 트랜잭션 | 묻기 전 거절 |
 | 실행하는 계획기(Exasol, `ON`인 Altibase) | 같음 | 같음: 실행한 문장은 롤백으로 되돌림(롤백이 되돌리지 못하는 것은 남음) | 묻기 전 거절 |
 | HANA·Exasol | 계획기 자신의 판단이 에이전트 세션의 기록을 본다(아래 "계획기가 보는 기록") | 같음 | 묻기 전 거절 |
-| 계획기 없음(SQLite 등) | 전처럼 "no query planner" 오류, 세션을 열지 않음 | 같음(묻지 않음) | 같음(전처럼 오류) |
+| 계획기 없음(SQLite 등) | 전처럼 "no query planner" 오류, 세션을 열지 않음 | 같음(묻지 않음) | 묻기 전 거절 |
 
 **계획기가 보는 기록**: SAP HANA와 Exasol의 계획기는 수동 커밋 세션에서 앱의 기록이 "잃을 것 없음"일 때만 진행한다(앱 변경 312). 에이전트
 세션의 `ROLLBACK` 호출은 드라이버에서 자동 커밋을 끈다. 자동 커밋 문맥이면 그동안 그 문맥의 기록도 수동 커밋으로 두고(`AgentSql.recordManualCommit`),
@@ -1156,8 +1157,8 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 - **어디서 지키나.** 실행기(`AIToolExecutor`) 한 곳이다. 분류기(`AIToolAccessClassifier`)는 데이터 소스를 `AIToolCallContext.getDataSource()`로
   받고, 문맥은 연결이 열리지 않아 데이터 소스가 없었던 것을 기억한다(`isDecidedWithoutDataSource`). 실행기는 그런 호출을 정책이 실행을 허락한 뒤
   연결하고(도구가 처음 하는 일과 같음) 같은 분류기로 다시 분류한다. 분류가 올라갔으면 실행하지 않고 읽기 전용 연결 검사, 정책, 확인을 새 분류로
-  다시 지난다: 묻거나, 읽기 전용 연결이면 `READ_ONLY`, 운영 연결이면 `BLOCKED`, "단일 연결"에서 롤백에 기대는 `getActualPlan`이면 분류기의 거절
-  (`INVALID`)이다. 같거나 낮으면 처음 판정대로 실행한다. 도구 제공자는 데이터 소스를 문맥에서 받기만 하면 되고, 도구마다 다시 판정하지 않는다.
+  다시 지난다: 묻거나, 읽기 전용 연결이면 `READ_ONLY`, 운영 연결이면 `BLOCKED`, 연결할 때 "단일 연결"이 된 연결(SQL Server MFA)의 읽기 도구면
+  분류기의 거절(`INVALID`, 아래 "단일 연결 연결의 읽기 도구")이다. 같거나 낮으면 처음 판정대로 실행한다. 도구 제공자는 데이터 소스를 문맥에서 받기만 하면 되고, 도구마다 다시 판정하지 않는다.
 - **연결하지 않은 연결이 하는 일.** 진짜 읽기(일반 `SELECT`, 읽는 라이브러리 쿼리)는 전처럼 묻지 않고 실행된다: 실행기가 연결하고, 다시 정한 분류도
   READ다. 읽기가 아닌 글은 연결된 연결에서와 같은 분류로 묻거나 거절된다. 질문이 이미 있었던 호출(WRITE로 물은 `runScript`)이 연결 뒤 DANGEROUS로
   올라가면 DANGEROUS로 한 번 더 묻는다. 거부·막힘·거절이면 아무것도 실행하지 않고, 연결은 열린 채 남는다(도구가 실행됐어도 열렸을 연결).
@@ -2655,15 +2656,18 @@ SQL Server는 읽기 전용 트랜잭션이 없어 격리 문맥에서도 `runRe
 - `AgentSql.sharedSessionRefusal(why, instead)`: 거절 글. "Refused, nothing ran: <무엇을 하려 했나>. This connection uses one shared session (its "single
   connection" setting) that the user's query windows also use, so Chromite cannot run this call in a transaction of its own and roll it back: it would really
   run in the user's session. <대신 할 일>". `AIToolArgumentException`이라 실행기 결과는 `INVALID`(읽기 도구가 쓰기를 거절할 때와 같음)다.
+  2026-12-22에 지웠다: 롤백에 기대는 호출은 읽기 호출과 함께 아래 "단일 연결 연결의 읽기 도구"의 거절 하나로 거절한다.
 - `AgentSql.run`: 격리되지 않은 문맥에서 `Mode.ROLLBACK`이면 작업 전에 거절한다(대신: 쿼리 창에서 사용자가 하기, 또는 `runSql`). `ROLLBACK`은 쓰고 되돌리는 호출만
   쓰는 방식이라 문장을 볼 필요가 없다. Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN이 PLAN_TABLE을 씀)와 읽기가 아닌 문장의 실제 계획이 여기에 걸린다.
   MariaDB·MySQL 데이터 변경의 예상 계획은 분류에서 먼저 거절한다(위 "MariaDB·MySQL 데이터 변경의 예상 계획").
 - `PlanTools.classify`(`getActualPlan`): 공유 세션에서 문장이 읽기라고 증명되지 않으면(분류기, 판정 못 하면 거절) 확인 요청 전에 거절한다
   (대신: `explainQuery`로 예상 계획, 실제로 실행하려면 `runSql`). 확인 대화상자에 사실이 아닌 "실행 후 롤백"을 보이지 않기 위해서다.
 - `QueryTools.validate`: 공유 세션에서 문장이 둘 이상인 글은 서버에서 검사하지 않고 `serverNote`로 알린다(문장 하나는 그대로 EXPLAIN·NOEXEC).
+  2026-12-22부터는 공유 세션에서 서버 검사를 하지 않는다(아래 "단일 연결 연결의 읽기 도구").
 - `AgentSqlClassifier.classify`: 연결 방언의 스크립트 파서(`QueryTools.splitScript`)로 나눈 문장이 둘 이상이면 읽기가 아니다("the text holds more than one
   statement"). `runSelect`·`runReadOnlySql`·`compareQueryResults`·`exportData`·`runLibraryQuery`·`getActualPlan`의 분류가 모두 이것을 쓴다.
-- 읽기는 그대로다: 분류기가 읽기라고 증명한 문장은 공유 세션에서도 실행한다(`getActualPlan`의 SELECT 측정 포함).
+- 읽기는 그대로다: 분류기가 읽기라고 증명한 문장은 공유 세션에서도 실행한다(`getActualPlan`의 SELECT 측정 포함). 2026-12-22부터는 공유 세션에서
+  읽기 도구를 실행하지 않는다(아래 "단일 연결 연결의 읽기 도구", 사용자 결정).
 - 도구 설명은 바꾸지 않았다(토큰 변화 0). 거절 결과가 이유와 대신 할 일을 말한다.
 
 ### "단일 연결" 연결 (2026-11-12 코드 기준)
@@ -2688,10 +2692,13 @@ DB 종류)와 위 DB들의 읽기 도구(분류기만 보호)다. 위 DB들은 `
 
 ### 도구별 실행 방식 (`AgentSql.Mode`)
 
-| 방식 | 격리 문맥에서 | 공유 세션에서(고친 뒤) | 도구 |
+2026-12-22 코드 기준(아래 "단일 연결 연결의 읽기 도구").
+
+| 방식 | 격리 문맥에서 | 공유 세션에서 | 도구 |
 |---|---|---|---|
-| `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | 그대로 실행(모드 없음). 사용자가 쓴 SQL은 분류기가 읽기라고 증명한 것만 | `runSelect`, `runReadOnlySql`, `explainQuery`(Oracle과 아래 `ROLLBACK`의 MariaDB·MySQL 문장 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(같은 것 제외), `whatIfIndex`, `validateSql`(서버 검사), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), `generateDdl`, 메타데이터 도구, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인, 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
-| `ROLLBACK` | 자동 커밋 끔(자동 커밋 문맥이면 그동안 앱의 기록도 수동 커밋, 위 "계획기가 보는 기록"), 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN), MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장의 `explainQuery`·`comparePlans`(분류에서 먼저 거절), 그 밖의 DB의 계획기로 만드는 `explainQuery`·`comparePlans`(모든 문장, 분류에서 먼저 거절) |
+| `READ_ONLY` | 열린 에이전트 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션, 끝에 롤백 | **거절**(`sharedSessionReadRefusal`) | `runReadOnlySql`, `explainQuery`(Oracle과 아래 `ROLLBACK`의 MariaDB·MySQL 문장 제외), `getActualPlan`(읽기 문장, Oracle 포함), `comparePlans`(같은 것 제외), `whatIfIndex`, `validateSql`(서버 검사, 공유 세션에서는 하지 않음), `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, `exportData`(읽기), `copyTable`(원본 읽기), 진단 SQL 도구(`DiagnosticSqlTool`), `runLibraryQuery`·`runMonitoringChecks`(읽기 쿼리) |
+| `METADATA` | `READ_ONLY`와 같음 | 그대로 실행. 드라이버 메타데이터·연결 값·값을 묶은 시스템 뷰 고정 질의만 읽음 | 메타데이터 도구(`listDatabases`, `listSchemas`, `listTables`, `describeTable`, `listRoutines`, `searchObjects`), `getObjectDdl`의 이름 찾기, `previewDdl`·`changeSchema`의 DDL 만들기, `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`, `killSession`의 트랜잭션 확인 |
+| `ROLLBACK` | 자동 커밋 끔(자동 커밋 문맥이면 그동안 앱의 기록도 수동 커밋, 위 "계획기가 보는 기록"), 실행, 늘 롤백(롤백이 되돌리지 못하는 것은 남음, 위 "실제 계획 측정의 롤백이 되돌리지 못하는 것"). 에이전트 트랜잭션이 열려 있으면 거절 | **거절**(`sharedSessionReadRefusal`) | `getActualPlan`(읽기가 아닌 문장, 분류에서 먼저 거절), Oracle `explainQuery`·`comparePlans`(EXPLAIN PLAN), MariaDB·MySQL이 읽기 전용 트랜잭션에서 계획하지 않는 문장의 `explainQuery`·`comparePlans`(분류에서 먼저 거절), 그 밖의 DB의 계획기로 만드는 `explainQuery`·`comparePlans`(모든 문장, 분류에서 먼저 거절) |
 | `NATIVE` | 연결의 커밋 방식 그대로, 열린 트랜잭션 기록 | 그대로 실행, 세션의 트랜잭션을 DB에 물어 알림 | `runSql`, `runScript`, DDL 도구, `killSession`, `runLibraryQuery`(쓰기 쿼리) |
 | `ATOMIC` | 자동 커밋이면 호출을 한 트랜잭션으로 묶고 오류면 롤백, 수동 커밋이면 그대로 | 그대로 실행(묶지 않음) | `insertRows`, `updateRows`, `deleteRows`, `importCsv`, `copyTable`(대상 쓰기) |
 
@@ -2725,8 +2732,6 @@ GCP VM 공용 서버의 `chr_agent_tools_r2` 데이터베이스·스키마, 두 
 
 ### 남은 것
 
-- 분류기가 읽기라고 판정한 문장이 함수 안에서 쓰면 공유 세션에서 실제로 쓴다: PostgreSQL `runReadOnlySql` `SELECT f_write()`(INSERT하는 SQL 함수)가
-  공유 세션에서 행을 넣었다(격리 문맥은 "cannot execute INSERT in a read-only transaction"). 브리프의 규칙("읽기는 그대로")에 따라 막지 않았다.
 - ~~SQL Server는 `;` 없이 문장을 이어 쓸 수 있는데 JSQLParser는 `SELECT 1\nDELETE FROM dbo.t\nCOMMIT`을 별칭 붙은 SELECT 하나로 읽는다(`DELETE`가 열 별칭,
   `COMMIT`이 테이블 별칭). 그래서 격리 문맥에서도 `runReadOnlySql`이 이것을 읽기로 실행해 행을 지우고 커밋했다(2026-11-12 확인).~~
   2026-11-12 고침(앱 변경 #93): 아래 "읽기 판정의 토큰 검사".
@@ -3143,8 +3148,7 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - `setCurrentDatabase`는 공유 세션에서 아무것도 저장하지 않는다(남은 값도 지움). 같은 규칙으로 값을 검사하고(`"setCurrentDatabase's arguments"`), 통과하면 `getCurrentDatabase`를
   돌려준다. 저장해 두고 뒤 호출에서 거절하는 방식은 쓰지 않았다: 사용자가 쿼리 창에서 DB를 바꾸면 이후 모든 호출이 거절되고, 설정한 것으로 보인 값이 실제로는 쓰이지 않는 것과 같다.
 - `getCurrentDatabase`는 공유 세션이면 `sharedSession: true`와 `note`를 붙인다.
-- 2인수 `sharedSessionRefusal`(#91의 롤백 거절)은 같은 글 그대로다.
-- 격리 문맥의 동작은 바꾸지 않았다. #95(공유 세션의 SELECT가 부르는 쓰는 함수)는 사용자 결정 전이라 그대로다.
+- 격리 문맥의 동작은 바꾸지 않았다. 공유 세션의 읽기 도구는 아래 "단일 연결 연결의 읽기 도구"에서 거절한다.
 - 도구 설명은 바꾸지 않았다(토큰 변화 0). `setCurrentDatabase`의 "Changes the database and/or schema that the agent's later calls … use (the user's query windows do not change)"는
   격리 문맥에서 사실이고, 공유 세션에서는 거절 결과가 이유를 말한다.
 
@@ -3191,8 +3195,8 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
   `QMUtils.handleUnloggedWork`로 알린다. 이벤트, 쿼리 관리자 행, 트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙, #494와 같음). 그 뒤
   `refreshTransactionState`가 상태를 다시 읽으므로 `sharedOpen`, 결과의 `transactionOpen`·`transactionNote`도 같은 상태를 따른다.
 - **세는 법**: 쿼리 창의 사용자 문장과 같은 기준이다. `Runner`의 문장 중 결과 집합만 돌려준 읽기는 읽기(사용자 SELECT처럼 "확인할 수 없는
-  트랜잭션"), 변경 문장·행 수·오류는 변경("열린 트랜잭션 (변경)"). 도구가 스스로 실행한 문장(`Runner.track`)은 변경으로 세되, `READ_ONLY` 호출은
-  분류기가 읽기만 통과시키므로 실패한 문장만 변경으로 센다. 쓰기 호출이 추적하지 않는 문장만 실행했으면 변경 하나로 센다. 읽기 호출의 메타데이터
+  트랜잭션"), 변경 문장·행 수·오류는 변경("열린 트랜잭션 (변경)"). 도구가 스스로 실행한 문장(`Runner.track`)은 변경으로 센다. 쓰기 호출이 추적하지
+  않는 문장만 실행했으면 변경 하나로 센다. 공유 세션에서 실행되는 읽기는 `METADATA` 호출뿐이고(아래 "단일 연결 연결의 읽기 도구") 그 메타데이터
   읽기는 세지 않는다(쿼리 창의 메타데이터 읽기와 같음). 공유 세션의 시작 대기에서 취소되면 아무것도 실행하지 않았으므로 알리지 않는다.
 - **끝**: 기록되는 커밋·롤백(쿼리 창의 Commit/Roll Back, 닫기·끊기·종료 질문의 답), 기록을 끈 세션의 커밋·전체 롤백, 커밋 방식 변경, DB의 현재
   "없음" 답, 연결 다시 열기가 지운다. DB에 물을 수 있는
@@ -3208,6 +3212,112 @@ PROCEDURE`: NOEXEC, 만들어지지 않음). 읽기 판정(`classify`의 토큰 
 - **남는 것**: DB에 물을 수 없는 SQLite 밖의 연결에서 `COMMIT WORK`, 안에서 커밋하는 프로시저 호출, 여러 문장을 한 글로 보낸 것은 끝났는지 글로 알 수
   없어 기록이 열린 채다(숨기지 않고 한 번 더 묻는 쪽). 자동 커밋 세션에서 에이전트가 직접 연 트랜잭션(`BEGIN`)은 DB에 물을 수 없으면 보이지 않는다.
   측정과 대조는 [transactions.md](transactions.md) "에이전트의 공유 세션 작업과 기록".
+
+## 단일 연결 연결의 읽기 도구 (작업 692, 2026-12-22)
+
+### 목적
+
+"단일 연결 사용"(`isForceUseSingleConnection`) 연결에서는 에이전트가 격리 문맥을 열 수 없어 쿼리 창과 같은 세션(공유 세션)에서 실행한다(위 "실행 문맥").
+그 세션에는 에이전트의 읽기 전용 트랜잭션도, 끝에 롤백할 자기 트랜잭션도 없다(세션의 커밋 방식을 바꾸지 않는다: 사용자의 것이다). 그래서 읽기 도구의
+보호는 글만 보는 분류기(`AgentSqlClassifier`) 하나였고, 쓰는 함수를 부르는 `SELECT`는 읽기로 통과해 사용자 세션에서 실제로 썼다. PostgreSQL
+`runReadOnlySql` `SELECT chr_692.f_write()`(INSERT하는 SQL 함수)가 묻지 않고 실행되어 행을 넣었다. 보통 연결은 읽기 전용 트랜잭션이 막는다("cannot execute
+INSERT in a read-only transaction").
+
+### 결정 (사용자 결정 2026-12-22, 결정 항목 #95)
+
+한계를 문서로만 알리지 않고, "단일 연결" 연결에서는 SQL을 보내는 에이전트의 읽기 도구를 모두 실행하지 않는다. 분류기를 더 엄격하게 하는 길(함수 호출이
+든 `SELECT`를 거절)은 쓰지 않았다: 함수가 쓰는지는 글로 알 수 없고, 내장 함수와 사용자 함수를 가르는 목록은 늘 모자란다.
+
+### 구조
+
+- **한 곳의 규칙**: `AgentSql.run`이 격리되지 않은 문맥(공유 세션)에서 `Mode.READ_ONLY`와 `Mode.ROLLBACK` 호출을 아무것도 보내기 전에 거절한다
+  (`AgentSql.sharedSessionReadRefusal`, `AIToolArgumentException`, 실행기 결과 `INVALID`). 모든 도구가 이 길을 지나므로 도구를 더해도 빠지지 않는다.
+  전의 `ROLLBACK`만의 거절(롤백에 기대는 호출, 위 "공유 세션에서 롤백에 기대는 호출")은 이 거절에 들어갔다.
+- **`Mode.METADATA`**: 드라이버 메타데이터 API와 연결 값(카탈로그, 스키마, 제품 이름)만 읽거나, 값을 묶은 시스템 뷰 고정 질의만 보내는 호출이다. 모델이나
+  사용자의 글이 서버에 가지 않고 사용자 개체를 읽지 않으므로 사용자 함수가 돌 수 없다. 격리 문맥에서는 `READ_ONLY`와 같고, 공유 세션에서도 실행한다
+  (앱의 메타데이터 읽기도 그 세션에서 한다). 공유 세션 기록(위 "공유 세션의 작업과 기록")은 이 호출의 읽기를 세지 않는다.
+- **확인 요청 전의 거절**: 확인을 묻는 도구가 허락받은 뒤 거절되지 않도록 분류기(`AIToolAccessClassifier.classify`)에서 먼저 거절한다
+  (`AgentSql.refuseSharedSessionRead`). 계획 도구 모두(`PlanTools.classify`의 처음), `runReadOnlySql`(`QueryTools.classify`), 읽기 쿼리의 `runLibraryQuery`
+  (`LibraryTools.classify`), `exportData`와 그 연결에서 읽는 `copyTable`(`TransferTools`가 이 일로 분류기가 됨, 분류는 도구의 분류 그대로이고
+  `getHighestAccess`도 도구의 분류). 거절 전에 데이터 소스를 물어, 연결할 때 단일 연결이 되는 연결(SQL Server MFA)은 실행기가 연결한 뒤 다시 분류할 때
+  거절된다(위 "권한 분류를 정하는 때"). 분류기가 없는 읽기 도구(`sampleRows` 등, READ의 기본 정책은 묻지 않음)는 `AgentSql.run`이 거절한다. 사용자가
+  그 도구에 "묻기" 규칙을 두었으면 확인한 뒤 같은 글로 거절된다.
+- **거절 글**(`AgentSql.sharedSessionRefusal`의 형식, 다른 공유 세션 거절과 같음): `Refused, nothing ran: the agent's read, plan and export tools send
+  no SQL on this connection. This connection uses one shared session (its "single connection" setting) that the user's query windows also use, so
+  Chromite has no read-only transaction of its own there that it rolls back, and a statement that only looks like a read (a SELECT calling a function
+  that writes) would change data in the user's session. Ask the user to run it in a query window, or run it with runSql (the user sees and confirms
+  it). The metadata tools (listTables, describeTable, getObjectDdl and the like) still work.` 모델이 읽고 사용자는 도구 카드와 감사 기록에서 본다
+  (화면 글이 아니라 다른 도구 오류처럼 영어, NLS 없음).
+- **`validateSql`**: 서버 검사(EXPLAIN·NOEXEC)를 하지 않고 파서의 답(`type`, `parsed`, `readOnly`, `access`)만 준다. `serverNote`: `Not checked on
+  the server: this connection uses one shared session (its "single connection" setting) that the user's query windows also use, and the agent's read
+  tools send no SQL there. The fields above come from Chromite's own parser.` 공유 세션의 여러 문장 글을 막던 조건과 다른 `serverNote`의 공유 세션
+  괄호는 지웠다(그 세션에서는 검사를 보내지 않으므로).
+- **`runMonitoringChecks`**: 점검 대상이 단일 연결이면 그 쿼리를 실행하지 않고 `SKIPPED`, `reason`은 위 거절 글이다(읽기가 아닌 쿼리를 건너뛸 때와 같은 꼴).
+
+### 도구별 결정
+
+| 도구 | 공유 세션에서 | 이유 |
+|---|---|---|
+| `runReadOnlySql`, `sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`(어느 쪽이든) | 거절 | 모델이 쓴 글이나 `where`·표 이름이 든 SQL을 보낸다 |
+| `explainQuery`, `getActualPlan`, `comparePlans`, `whatIfIndex` | 묻기 전 거절 | 실제 계획은 문장을 실행하고, 예상 계획도 서버나 계획기가 닿는 함수를 평가할 수 있다(위 "MariaDB·MySQL 데이터 변경의 예상 계획", "드라이버 계획기의 예상 계획") |
+| `runLibraryQuery`(읽기 쿼리), `runMonitoringChecks` | 거절 / 건너뜀 | 저장된 쿼리의 SQL을 보낸다 |
+| `runLibraryQuery`(쓰기 쿼리) | 그대로(확인) | `runSql`과 같은 쓰기: 사용자가 보고 확인한다 |
+| `exportData`, `copyTable`(공유 세션에서 읽는 원본) | 묻기 전 거절 | 모델이 쓴 SQL이나 표를 읽는다 |
+| 진단 SQL 도구(`getServerInfo`, `listSessions`, `getBlockingChain`, `getTopQueries` 등 `DiagnosticSqlTool` 전부) | 거절 | 고정 SQL이지만 사용자 개체 이름·`database` 인수가 들어가고 도구마다 보내는 것이 달라 하나씩 증명하지 않았다 |
+| `validateSql` | 서버 검사 없이 실행 | 파서의 답은 SQL을 보내지 않는다 |
+| `listDatabases`, `listSchemas`, `listTables`, `describeTable`, `listRoutines`, `searchObjects`, `getObjectDdl`, `previewDdl` | 그대로(`METADATA`) | 드라이버 메타데이터와 앱의 개체 모델만 읽는다 |
+| `testConnection`, `getCurrentDatabase`, `setCurrentDatabase` | 그대로(`METADATA`) | 제품 이름·버전, 카탈로그·스키마 같은 연결 값만 읽는다 |
+| `killSession`의 열린 트랜잭션 확인 | 그대로(`METADATA`) | 세션 번호를 묶은 시스템 뷰 고정 질의(`sys.dm_exec_sessions`, `pg_stat_activity`, `INNODB_TRX`, `v$session`) |
+| SQL Server 에이전트 작업 읽기(`listAgentJobs` 등) | 그대로 | `AgentSql.run`을 지나지 않고 앱의 모델이 메타 세션에서 고정 질의로 읽는다(에이전트 작업 창과 같음) |
+| `runSql`, `runScript`, `insertRows`·`updateRows`·`deleteRows`, `importCsv`, `copyTable`(대상), `changeSchema`, `killSession`, 백업·복원 | 그대로(확인) | 쓰기는 사용자가 확인한다(공유 세션에서 쓰는 것이 목적) |
+| `listConnections`, `getConnectionInfo`, `getTransactionStatus`, `cancelQuery`, `disconnect`, `commitTransaction`·`rollbackTransaction`, 편집기·라이브러리 목록·기록 도구 | 그대로 | SQL을 보내지 않거나 전부터의 공유 세션 규칙을 따른다 |
+
+도구 설명은 바꾸지 않았다(토큰 변화 0). 거절 결과가 이유와 대신 할 일을 말한다.
+
+### 확인 (작업 692, 2026-12-22)
+
+origin/command 빌드(전)와 이 변경의 빌드(후)를 각각 빈 작업 공간·설정·데이터로 띄우고, 앱 안 시험 에이전트가 도구 실행기(`AIToolExecutor`, 채팅과 같은
+길)로 도구를 불렀다. AI 제공자에는 연결하지 않았다. PostgreSQL 17 시험 서버에 연결 셋을 두었다: 보통 연결(PGN), "단일 연결" 연결(PGS, 연결 설정의
+단일 연결을 켬), 쓰기를 읽는 증인 연결. 시험 개체는 `chr_692` 스키마의 표 `t`(2행), 표 `log`, `log`에 한 행을 넣고 1을 돌려주는 SQL 함수
+`chr_692.f_write()`, Query Library 쿼리 둘(`SELECT chr_692.f_write() AS w`, `SELECT count(*) …`)이다. 호출마다 뒤에 증인이 `log`의 행 수를 읽었다.
+확인을 묻는 호출은 표에 적은 대로 답했다. 끝에 스키마를 지우고 카탈로그에 없음을 확인했다.
+
+| 도구(PGS, 단일 연결) | 전: 결과 / `log`에 쓴 행 | 후: 결과 / 쓴 행 |
+|---|---|---|
+| `runReadOnlySql` `SELECT chr_692.f_write()` | SUCCESS(`f_write` 1), 묻지 않음 / 1 | INVALID(위 거절 글), 묻지 않음 / 0 |
+| `sampleRows`, `countRows`(`where chr_692.f_write() = 1`) | SUCCESS / 2, 2 | INVALID / 0 |
+| `profileColumns` | SUCCESS / 0 | INVALID / 0 |
+| `compareQueryResults`(`sqlA`가 함수 호출) | SUCCESS / 1 | INVALID / 0 |
+| `explainQuery` 함수 호출 | SUCCESS(예상 계획) / 0 | INVALID / 0 |
+| `getActualPlan` 함수 호출 | SUCCESS(실제 계획) / 1 | INVALID / 0 |
+| `getActualPlan` `UPDATE` | INVALID(전의 롤백 거절 글) / 0 | INVALID(위 거절 글) / 0 |
+| `comparePlans`(`actual=true`) | SUCCESS / 1 | INVALID / 0 |
+| `whatIfIndex` | SUCCESS(hypopg 없음 안내) / 0 | INVALID / 0 |
+| `validateSql` 함수 호출 | `serverChecked: EXPLAIN`, `serverValid: true` / 0 | 파서의 답과 `serverNote`(서버 검사 없음) / 0 |
+| `runLibraryQuery`(함수 호출 쿼리) | SUCCESS / 1 | INVALID / 0 |
+| `runMonitoringChecks`(두 쿼리) | 둘 다 실행 / 1 | 둘 다 `SKIPPED`(이유는 거절 글) / 0 |
+| `exportData` 함수 호출 | 확인을 물음, 허용 → 파일 1행 / 1 | 묻지 않고 INVALID, 파일 없음 / 0 |
+| `copyTable`(원본 PGS, 대상 PGN) | 확인을 물음(거부로 답함) / 0 | 묻지 않고 INVALID / 0 |
+| `getServerInfo`, `listSessions` | SUCCESS / 0 | INVALID / 0 |
+
+- 전: 읽기 호출 9개가 묻지 않거나(8개) 파일 쓰기로만 묻고(`exportData`) 사용자 세션에서 `f_write`를 불러 `log`에 11행을 썼다. 후: 0행.
+- 그대로인 것(PGS, 전·후 같음): `testConnection`, `getCurrentDatabase`, `setCurrentDatabase`(같은 DB), `listTables`, `describeTable`, `getObjectDdl`,
+  `previewDdl`, `getTransactionStatus`는 SUCCESS. `killSession`은 열린 트랜잭션 확인을 거쳐 확인을 물었다(거부로 답함). `runSql` `INSERT`는 확인을
+  묻고 허용하면 행이 들어갔다(증인이 읽고 지움).
+- 보통 연결(PGN, 전·후 같음): 함수를 부르는 `runReadOnlySql`·`sampleRows`·`getActualPlan`·`runMonitoringChecks`의 그 쿼리는 서버의
+  "cannot execute INSERT in a read-only transaction"으로 끝나고 0행. 일반 읽기, `explainQuery`, `validateSql`(서버 검사), `runLibraryQuery`,
+  `getServerInfo`, `listTables`는 SUCCESS, `exportData`는 확인 뒤 파일 2행, `getActualPlan` `UPDATE`와 `copyTable`은 확인을 물음.
+- 빌드 전체 단위 시험 191개는 통과했다. 회귀 테스트는 요청되지 않아 추가하거나 실행하지 않았다.
+- 확인하지 않은 것: 연결할 때 단일 연결이 되는 SQL Server MFA(시험 계정 없음, 코드 읽기: 분류기가 데이터 소스를 물어 실행기가 연결 뒤 다시 분류),
+  PostgreSQL 밖의 DB(규칙은 `AgentSql.run` 한 곳이라 DB 종류와 상관없음), 수동 커밋 단일 연결.
+
+### 남은 것
+
+- 분류기가 없는 읽기 도구(`sampleRows`, `countRows`, `profileColumns`, `compareQueryResults`, 진단 SQL 도구)에 사용자가 "묻기" 규칙을 두면, 단일 연결에서
+  확인한 뒤 거절된다(READ의 기본 정책은 묻지 않으므로 기본 설정에서는 생기지 않음). 분류기를 더하면 MCP 힌트·옵션 화면의 가장 높은 분류도 함께 다뤄야 해
+  이번에는 하지 않았다.
+- 단일 연결에서 읽기는 쿼리 창에서 하거나 `runSql`(확인)로 해야 한다. 진단 도구도 쓸 수 없다. 단일 연결을 강제하는 드라이버(위 "공유 세션에서 롤백에 기대는 호출"의 드라이버 목록)의
+  에이전트 진단은 사용자가 쿼리 창에서 해야 한다.
 
 ## 설계 결정과 이유
 
@@ -3314,6 +3424,12 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-22 "단일 연결 사용" 연결에서 SQL을 보내는 에이전트의 읽기·계획·내보내기 도구를 모두 거절함(작업 692, 사용자 결정 #95,
+  `chromite/task-692-agent-single-connection`, 위 "단일 연결 연결의 읽기 도구"). 메타데이터만 읽는 호출은 `AgentSql.Mode.METADATA`로 그대로 실행하고,
+  `validateSql`은 서버 검사 없이 답한다. 롤백에 기대는 호출만의 거절(#91)과 계획 도구의 공유 세션 거절 셋은 이 거절에 들어가 지웠다. 전에는 쓰는 함수를
+  부르는 `SELECT`가 읽기로 실행되어 사용자 세션에서 썼다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 단일 연결 연결의 모든 에이전트 도구,
+  보통 연결의 메타데이터 도구·`testConnection`·`getCurrentDatabase`·`setCurrentDatabase`·`previewDdl`·`killSession` 확인, 계획 도구·`runReadOnlySql`·
+  `runLibraryQuery`·`exportData`·`copyTable`의 분류, MCP 도구 목록의 `exportData`·`copyTable` 힌트)
 - 2026-12-21 `exportData`의 XLSX 머리글 칸(열 이름)도 32,767자 한도로 자르고, 자른 머리글 칸 수(`cutHeaderCells`)를 결과와 `note`에 더함(결함 663,
   `chromite/defect-663-xlsx-other-cells-limit`, 위 "모델에 가지 않는 글의 자르기"). 전에는 32,767자를 넘는 열 이름이 내보내기를 실패시켰다. 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: `exportData`의 XLSX 결과)
