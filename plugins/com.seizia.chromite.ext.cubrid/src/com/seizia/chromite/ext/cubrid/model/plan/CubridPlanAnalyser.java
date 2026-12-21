@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.cubrid.model.plan;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.plan.DBCPlanNode;
@@ -27,10 +28,21 @@ import com.seizia.chromite.model.impl.plan.AbstractExecutionPlan;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * CUBRID execution plan read through the driver's {@code getQueryplan} ({@link CubridStatementProxy}).
+ *
+ * 설계: 계획을 읽는 문장은 세션의 감싼 문장이 아니라 드라이버의 문장이다(JDBC 밖의 {@code getQueryplan}을 부르기 위해). 감싼 문장이 아니어서
+ * 세션이 닫아 주지 않으므로 계획을 읽은 뒤 성공해도 실패해도 여기서 닫는다. 닫기의 실패는 기록만 하고 읽은 계획이나 읽기 오류를 그대로 둔다.
+ *
+ * 변경 이력:
+ * - 2026-12-22 Chromite: 계획마다 만든 드라이버 문장을 닫지 않던 것을 읽은 뒤 늘 닫음(결함 691, docs/chromite/model-fixes.md
+ *   "CUBRID 실행 계획의 닫지 않은 문장")
+ */
 public class CubridPlanAnalyser extends AbstractExecutionPlan {
 
     private final List<CubridPlanNode> rootNodes = new ArrayList<>();
@@ -41,7 +53,12 @@ public class CubridPlanAnalyser extends AbstractExecutionPlan {
             throws DBCException {
         this.query = query;
         try {
-            planText = CubridStatementProxy.getQueryplan(session.getOriginal().createStatement(), query);
+            Statement statement = session.getOriginal().createStatement();
+            try {
+                planText = CubridStatementProxy.getQueryplan(statement, query);
+            } finally {
+                DBUtils.closeSafely(statement);
+            }
             List<CubridPlanNode> tempNode = new ArrayList<>();
             CubridPlanNode parent = new CubridPlanNode();
             long totalCost = 0;
