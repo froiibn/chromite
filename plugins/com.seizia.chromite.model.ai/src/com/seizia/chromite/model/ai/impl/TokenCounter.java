@@ -17,11 +17,16 @@
  */
 package com.seizia.chromite.model.ai.impl;
 
+/**
+ * Token count of a chat message, by which {@link ChatTruncator} keeps the history within the model's context window.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 부르는 곳이 없던 {@code truncateToTokenLimit}를 지움. 글 자르기는 {@link ChatTruncator}가 한다 (작업 667,
+ *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
+ */
 public interface TokenCounter {
     /**
      * Count tokens for the WHOLE message as the model sees it (role + content if applicable).
      */
     int count(String message);
-
-    String truncateToTokenLimit(String message, int tokenLimit);
 }

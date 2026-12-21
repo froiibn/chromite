@@ -84,6 +84,8 @@ import java.util.List;
  * - 2026-12-12 드라이버 문장을 연 때부터 닫을 때(추적하는 닫기 호출 안)까지 세션에 열린 문장으로 알린다. 결과를 읽는 동안의 중지는 세션의
  *   취소로 가는데, 연결 취소가 없는 드라이버(SQL Server, MariaDB/MySQL)에서는 세션이 이 문장들의 취소를 보낸다. 행·값을 읽는 호출을
  *   추적하지 않아 읽기 속도는 그대로다 (앱 변경 328, docs/chromite/transactions.md "결과를 읽는 중의 중지")
+ * - 2026-12-21 Chromite: 블록 시작의 주석 속 {@code JDBCUtils.limitQueryLength} 호출을 지움. 그 메서드를 지웠다 (작업 667,
+ *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
  */
 public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStatement<JDBCSession> implements JDBCStatement {
 
@@ -165,7 +167,7 @@ public class JDBCStatementImpl<STATEMENT extends Statement> extends AbstractStat
 
     protected void startBlock() {
         this.connection.getProgressMonitor().startBlock(
-            this, null/*this.query == null ? "?" : JDBCUtils.limitQueryLength(query, 200)*/);
+            this, null);
     }
 
     protected void endBlock() {

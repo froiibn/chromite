@@ -17,6 +17,13 @@
  */
 package com.seizia.chromite.model.ai.impl;
 
+/**
+ * Estimates tokens from the text length ({@link #TOKEN_TO_CHAR_RATIO} characters a token) instead of a model's tokenizer.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 부르는 곳이 없던 {@code truncateToTokenLimit}를 지움 (작업 667, docs/chromite/model-fixes.md
+ *   "작업 중 찾은 죽은 코드와 틀린 주석")
+ */
 public class DummyTokenCounter implements TokenCounter {
     public static final int TOKEN_TO_CHAR_RATIO = 2;
 
@@ -27,14 +34,5 @@ public class DummyTokenCounter implements TokenCounter {
         }
 
         return message.length() / TOKEN_TO_CHAR_RATIO;
-    }
-
-    @Override
-    public String truncateToTokenLimit(String message, int tokenLimit) {
-        if (count(message) <= tokenLimit) {
-            return message;
-        }
-        int charLimit = tokenLimit * TOKEN_TO_CHAR_RATIO;
-        return message.substring(0, Math.min(charLimit, message.length()));
     }
 }

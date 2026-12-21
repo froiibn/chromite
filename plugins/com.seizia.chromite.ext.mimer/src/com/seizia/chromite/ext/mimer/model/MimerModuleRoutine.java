@@ -39,12 +39,23 @@ import java.util.Collection;
  * {@code CREATE MODULE} text, so this must be genuinely read-only.
  * <p>
  * Deliberately a separate class from {@link MimerProcedure} rather than that class plus a
- * "belongs to a module" flag: the Source tab's editability is gated by {@code
- * GenericSourceViewEditor#isReadOnly()} checking {@code instanceof DBSObjectWithScript}, a
- * class-level check that can't be conditional per instance, and {@code MimerProcedure} already
- * implements that interface for its own standalone editing. Not implementing it here renders the
- * tab read-only for free via the existing {@code ext.generic.ui} registration, and no manager is
- * registered for this class, so no create/edit/drop actions appear either.
+ * "belongs to a module" flag: what the app offers for a routine is decided per class, not per
+ * instance. {@code MimerProcedure} declares an editable {@code objectDefinitionText} property and
+ * has its own manager ({@code MimerProcedureManager}) for its standalone editing. This class
+ * declares neither, so Object Explorer's Modify and Script as &gt; ALTER To do not apply to it
+ * (they need that property, {@code SourceScripts#appliesModify} in ui.swing).
+ * <p>
+ * The manager registered for the superclass, {@code GenericProcedureManager} (ext.generic), does
+ * apply: it creates nothing, but it allows Delete, whose statement is
+ * {@code DROP PROCEDURE|FUNCTION schema.name(argument types)} because
+ * {@link MimerMetaModel#supportsOverloadedProcedureNames} is true. That statement names a single
+ * routine of the module, which Mimer SQL does not drop apart from its module (see above).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 주석을 지금 코드에 맞춤. 지운 SWT 소스 탭({@code GenericSourceViewEditor})과 열기 처리기
+ *   ({@code NavigatorHandlerObjectOpen}) 대신 Swing의 Modify 조건과 속성 그리드의 링크를 적고, 이 클래스에도 상위 클래스의
+ *   관리자가 적용되어 Delete가 보인다고 고침(전에는 관리자가 없어 지우기가 보이지 않는다고 적었다) (작업 667,
+ *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
  *
  * @author Mimer Information Technology
  */
@@ -86,9 +97,9 @@ public class MimerModuleRoutine extends GenericProcedure {
      * and land one level too high, where no schema-level folder is typed for a {@link
      * MimerModuleRoutine} (the schema's own Procedures/Functions folders are typed {@link
      * MimerProcedure}, a sibling class, not this one). The walk would then dead-end silently -
-     * {@code NavigatorHandlerObjectOpen#openEntityEditor} just returns {@code null} on failure,
-     * with no error shown anywhere - so the row would look correct but clicking it would do
-     * nothing.
+     * the row's Object link in the property grid of the Properties window and Object Details
+     * ({@code PropertiesPanel#openLink} in ui.swing) does nothing when no node is found, with only a
+     * debug log line - so the row would look correct but clicking it would do nothing.
      */
     @NotNull
     @Override
