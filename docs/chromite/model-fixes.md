@@ -2708,7 +2708,7 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   링크(`PropertiesPanel.openLink`)를 적었다. 주석은 관리자가 없어 지우기가 보이지 않는다고 적었지만, 상위 클래스에 등록된
   `GenericProcedureManager`(ext.generic)가 이 클래스에도 적용되어(`ObjectManagerRegistry`의 상위 형식 찾기) Delete가 보이고, 결함 661 뒤로는
   `MimerMetaModel.supportsOverloadedProcedureNames`가 참이라 지우기 글이 `DROP FUNCTION 스키마.이름(인수 형식)`이다. 주석만 고쳤고 동작은
-  그대로다("남긴 것").
+  그대로였다(결함 670에서 고침, "Mimer 모듈 안의 루틴 지우기").
 - 확인: 전체 빌드와 그 단위 시험만 돌렸다. 지운 코드는 부르는 곳이 없어 앱에서 달라지는 동작이 없다. 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: 없음(지운 코드는 불리지 않았다). 같은 번들을 Require-Bundle로 쓰는 번들은 빌드가 함께 컴파일했다.
 ## Netezza 루틴의 종류 (2026-12-21, 결함 665)
@@ -2787,6 +2787,41 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   드라이버로 확인하지 않았다. 일반 값의 null 칸은 열 정보 객체가 필요해 시험 코드로 내보내지 않았고 코드(`getCellString`)로만 확인했다. 회귀
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기(LOB 열, null 칸, 최대 열 길이 0의 열 너비).
 
+## Mimer 모듈 안의 루틴 지우기 (2026-12-21, 결함 670)
+
+작업 667의 검토에서 찾은 것(`chromite/defect-670-mimer-module-routine-delete`). 개체 탐색기에서 Mimer 모듈 안의 루틴(Schema ▸ Modules ▸ 모듈 ▸
+Procedures/Functions ▸ 루틴, `MimerModuleRoutine`)에 Delete가 나오고 쓸 수 있었다.
+
+- 근본 원인: `MimerModuleRoutine`은 `GenericProcedure`를 이어받는데, 이 클래스에 등록된 객체 관리자가 없었다. 관리자 등록
+  (`ObjectManagerRegistry.getEntityManager`)은 클래스에 정확히 맞는 관리자를 먼저 찾고, 없으면 상위 클래스·인터페이스에 등록된 관리자를 쓴다.
+  그래서 ext.generic의 `GenericProcedureManager`(`GenericProcedure`에 등록)가 적용되어 `canDeleteObject`가 참이었고, 개체 탐색기의 Delete
+  (`ExplorerObjectCommands.appliesDelete`·`canDelete`)가 보이고 켜졌다. 지우기 글은 `"DROP " + getProcedureDropTarget`이고, Mimer 메타 모델은
+  `supportsOverloadedProcedureNames`가 참이라 `DROP FUNCTION|PROCEDURE "스키마"."이름"(인수 형식)`으로 모듈의 루틴 하나를 가리킨다. 지운 뒤
+  캐시 정리(`GenericProcedureManager.getObjectsCache`)도 모듈의 루틴 캐시가 아니라 스키마의 루틴 캐시를 고친다(루틴의 컨테이너가 스키마).
+- Mimer SQL 문서: 저장 프로시저 장 "Modules"에 모듈의 루틴은 모듈을 만들 때 선언하고, 모듈을 만든 뒤에는 루틴을 모듈에 더하거나 뺄 수 없으며,
+  모듈을 지우면 그 루틴이 모두 지워진다고 적혀 있다. `DROP` 문 설명도 모듈을 지우면 모듈의 루틴이 함께 지워진다고 한다. 루틴 하나의 DROP에
+  서버가 내는 오류는 서버가 없어 보지 못했다.
+- 고친 것(ext.mimer): `MimerModuleRoutine`에 정확히 맞는 관리자 `MimerModuleRoutineManager`를 등록했다(`plugin.xml`). 만들기·편집·이름 바꾸기를
+  하지 않는 관리자(`AbstractObjectManager`)라 Delete가 해당하지 않아 메뉴에 나오지 않는다. 같은 방식이 Altibase 큐의 내부 시퀀스
+  (`AltibaseQueueSequenceManager`)에 있다. 모듈 지우기(`MimerModuleManager`, `DROP MODULE`)와 따로 만든 루틴(`MimerProcedure`,
+  `MimerProcedureManager`의 `DROP SPECIFIC …`)은 그대로다. ext.generic은 고치지 않았다.
+- 같은 원인의 다른 곳: 빌드한 번들의 관리자 등록 257개로 Mimer 모델 클래스를 모두 찾아보니, 다른 번들의 관리자를 상위 클래스로 받는 것은 이
+  루틴 말고 `MimerTableConstraint`(ext.generic `GenericPrimaryKeyManager`)뿐이다. 이것은 테이블 제약 조건의 `ALTER TABLE … ADD/DROP CONSTRAINT`라
+  이 결함과 다르다(고치지 않음).
+- 주석: `MimerModuleRoutine`의 클래스 주석을 새 관리자에 맞췄다. `MimerModule`과 `MimerProcedure`의 클래스 주석이 지운 SWT 소스 탭
+  (`GenericSourceViewEditor`, `MimerModuleSourceViewEditor`)이 `DBSObjectWithScript`를 보고 편집 가능하게 연다고 적은 것을 지금의 Swing 동작으로
+  고쳤다. Swing에서 `DBSObjectWithScript`를 읽는 곳은 없다. Modify와 Script as ▸ ALTER To는 프로시저·함수·뷰·트리거·패키지에만 해당하고
+  편집 가능한 `objectDefinitionText` 속성과 객체 편집기가 있어야 한다(`SourceScripts.appliesModify`). 그래서 따로 만든 루틴에는 해당하고
+  모듈에는 해당하지 않는다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 빌드한 제품의 모든 번들 `plugin.xml`에서 관리자 등록을 읽어 실제 `ObjectManagerRegistry`를 만들고
+  (OSGi 대신 같은 클래스 경로에서 클래스를 읽음), 실제 `ExplorerObjectCommands.appliesDelete`·`canDelete`를 불렀다. 고치기 전(`60511f8a98`의 Mimer
+  `plugin.xml`)은 모듈 루틴의 관리자가 `GenericProcedureManager`이고 Delete가 보이고 켜졌다. 고친 뒤는 관리자가 `MimerModuleRoutineManager`, 만들기
+  관리자가 없고 Delete가 보이지 않는다. 따로 만든 루틴(`MimerProcedureManager`)과 모듈(`MimerModuleManager`)은 전후 모두 Delete가 보이고 켜진다.
+  고치기 전 지우기 글의 형태(`DROP FUNCTION "S1"."F"(INTEGER)`)는 Mimer 메타 모델의 `getProcedureDropTarget`에 서명을 넣어 보았다.
+- 확인하지 못한 것: Mimer 서버와 드라이버가 없어 앱에서 모듈 루틴의 메뉴를 열어 보지 못했고, 루틴 하나의 DROP에 서버가 내는 오류와 모듈 지우기를
+  실행해 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Mimer 모듈 루틴의 개체 탐색기 메뉴(Delete가 없어짐, 이름 바꾸기·속성
+  편집은 전에도 없었다), Schema Compare가 모듈 루틴을 지우는 경우(관리자가 없으면 "지울 수 없음" 주석을 쓴다).
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2858,10 +2893,6 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
   한다(결함 661, 코드로 봄). 같은 모델의 테이블 읽기도 소유자로 거르지 않는다.
 - GBase 8s Oracle 모드의 루틴 지우기 글은 데이터베이스 이름으로 한정한다(`mydb.f(integer)`). ANSI 데이터베이스에서 같은 서명의 루틴이 소유자마다
   있으면 이 글은 소유자를 가리지 못한다(결함 666, Informix 문서로 봄, 서버 없음).
-- Mimer 모듈 안의 루틴(`MimerModuleRoutine`)에도 개체 탐색기의 Delete가 보인다. 이 클래스에 등록된 관리자가 없어 상위 클래스의
-  `GenericProcedureManager`가 적용되고(`canDeleteObject`가 참), 지우기 글은 그 루틴 하나의 `DROP FUNCTION|PROCEDURE 스키마.이름(인수 형식)`이다.
-  Mimer SQL은 모듈의 루틴을 모듈과 따로 지우지 않으므로(클래스 주석) 서버가 거절할 것으로 보지만 서버가 없어 확인하지 못했다. 지우기를 막을지는
-  동작을 바꾸는 일이라 작업 667(주석만)에서 하지 않았다(코드로 봄).
 - 다른 일반 메타 모델의 지우기 글은 목록의 종류 이름을 그대로 쓴다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProcedureDropTarget`).
   getProcedures의 `PROCEDURE_TYPE`이 0~2 밖이면 `DROP UNKNOWN …`이 되고, getFunctions가 없는 드라이버에서는 결과를 내는 프로시저가 함수 종류다.
   Netezza만 카탈로그 뷰로 정했다(결함 665에서 코드로 봄). Netezza 사용자 정의 집계(`_V_AGGREGATE`, `DROP AGGREGATE`)는 두 뷰 어디에도 없어 지우기가
@@ -3172,3 +3203,7 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
 - 2026-12-21 "TXT 내보내기의 LOB 칸"(결함 669, `chromite/defect-669-txt-lob-cells`): 최대 열 길이 0에서 실제로 더 긴 칸이 열 너비를 0으로
   만들지 않음, LOB 글을 다른 글 칸처럼 한 줄로 바꿈(짧은 최대 길이에서도 `\"`를 가르지 않음), 값이 없는 LOB이 "Show NULLs" 설정과 최대 열
   길이를 다른 null 칸처럼 따름. "TXT 내보내기의 LOB 글과 최대 열 길이"의 자르기 설명을 고침. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "Mimer 모듈 안의 루틴 지우기"(결함 670, `chromite/defect-670-mimer-module-routine-delete`): 모듈 안의 루틴에 만들기·편집을 하지
+  않는 관리자 `MimerModuleRoutineManager`를 등록해 상위 클래스의 `GenericProcedureManager`가 주던 Delete를 없앰. 모듈 지우기와 따로 만든 루틴은
+  그대로. `MimerModule`·`MimerProcedure` 클래스 주석의 지운 SWT 소스 탭 설명을 Swing 동작으로 고침. "남긴 것"의 Mimer 모듈 루틴 항목을 지움.
+  회귀 테스트는 실행하지 않았다.

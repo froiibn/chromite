@@ -49,10 +49,16 @@ import java.util.Map;
  * a second constructor for a not-yet-persisted module. No ALTER - Mimer SQL has no {@code ALTER
  * MODULE}, only drop-and-recreate.
  * <p>
- * Implements {@link DBSObjectWithScript} so the Source tab's editor - registered against {@code
- * com.seizia.chromite.ext.mimer.ui.editors.MimerModuleSourceViewEditor}, a small local copy of
- * {@code ext.generic.ui}'s {@code GenericSourceViewEditor} (kept local to avoid a cross-plugin
- * {@code class=} reference; see that class's Javadoc) - opens editable rather than read-only.
+ * Implements {@link DBSObjectWithScript} for {@link #setObjectDefinitionText}, and declares
+ * {@code objectDefinitionText} as an editable property, for the drop-and-recreate edit of {@code
+ * MimerModuleManager#addObjectModifyActions}. The Swing app does not offer that edit for a module:
+ * Object Explorer's Modify and Script as &gt; ALTER To apply to procedures, functions, views,
+ * triggers and packages only ({@code SourceScripts#appliesModify} in ui.swing). The module's text
+ * is shown by Script as &gt; CREATE To and View DDL, read through {@link #getObjectDefinitionText}.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 클래스 주석의 지운 SWT 소스 탭({@code MimerModuleSourceViewEditor}, {@code GenericSourceViewEditor}) 설명을 지금의
+ *   Swing 동작(Modify가 모듈에는 해당하지 않음)으로 고침 (결함 670, docs/chromite/model-fixes.md "Mimer 모듈 안의 루틴 지우기")
  *
  * @author Mimer Information Technology
  */

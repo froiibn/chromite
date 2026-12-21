@@ -56,9 +56,11 @@ import java.util.Map;
  * {@link PrivilegeCache} for its "Privileges" folder ({@code EXECUTE} grants, see
  * {@link MimerRoutinePrivilege}).
  * <p>
- * Implements {@link DBSObjectWithScript} so the Source tab's {@code GenericSourceViewEditor}
- * opens editable - its {@code isReadOnly()} checks {@code instanceof DBSObjectWithScript}
- * directly, independent of the manager's {@code canEditObject()}.
+ * Implements {@link DBSObjectWithScript} for {@link #setObjectDefinitionText}. What makes the
+ * routine editable in the Swing app is the editable {@code objectDefinitionText} property
+ * re-declared below and {@code MimerProcedureManager}: with both, Object Explorer's Modify and
+ * Script as &gt; ALTER To apply ({@code SourceScripts#appliesModify} in ui.swing) and open the
+ * DROP and CREATE script the manager makes from the routine's text, in a query window.
  * <p>
  * {@link #getProcedureType()}/{@link #setProcedureType} and {@link #setSpecificName} let the
  * create dialog mutate a not-yet-persisted stub in place (Type combo, specific name) instead of
@@ -89,6 +91,10 @@ import java.util.Map;
  * ever return one fixed name regardless of which folder was actually clicked. {@link
  * #getObjectType()} instead reflects the real, per-instance {@link #getProcedureType()} - the
  * same distinction the Type combo itself already tracks.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 클래스 주석의 지운 SWT 소스 탭({@code GenericSourceViewEditor}) 설명을 지금의 Swing 동작(Modify와 Script as &gt;
+ *   ALTER To의 조건)으로 고침 (결함 670, docs/chromite/model-fixes.md "Mimer 모듈 안의 루틴 지우기")
  *
  * @author Mimer Information Technology
  */
