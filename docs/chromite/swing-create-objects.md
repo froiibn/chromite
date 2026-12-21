@@ -164,7 +164,7 @@ Altibase 계열([altibase.md](altibase.md))은 프로시저·함수·타입세�
 - 모델 `AltibaseSequenceManager`: `canCreateObject`가 Altibase 계열 스키마에서 참(upstream은 `GenericSequenceManager`의 거절을 이어받음).
 - 모델 `DB2Schema`·`DB2Sequence`·`DamengSchema`·`HANASchema`·`CubridPrivilage`: `DBPNamedObject2`. `DB2Schema.setName`은 이름에 묶인 캐시를
   다시 만듦. `CubridPrivilage`의 이름 속성은 대문자 값 변환기(`UserNameTransformer`). 위 "되살린 이름만 New".
-- 모델 `DamengSchema`·`CubridPrivilage`·`CubridServer`: `DBPSaveableObject`. 위 "만든 뒤의 저장 상태".
+- 모델 `DamengSchema`·`CubridPrivilage`·`CubridServer`·`SQLServerExtendedProperty`: `DBPSaveableObject`. 위 "만든 뒤의 저장 상태".
 
 ## 확인 (2026-11-08)
 
@@ -509,41 +509,52 @@ Swing에서는 모델 클래스가 `DBPNamedObject2`라서 이름 대화상자(`
 - 확인하지 못한 것: Mimer 서버·드라이버가 없고 시험 PostgreSQL에 pgAgent가 없어 앱에서 만들어 보지 못했다. Mimer 방언이 대문자인 것은
   드라이버의 메타데이터에서 정해지는데(Mimer 방언은 덮어쓰지 않음) 드라이버가 없어 확인하지 못했다.
 
-## 만든 뒤의 저장 상태 (2026-12-21, 결함 682)
+## 만든 뒤의 저장 상태 (2026-12-21, 결함 682·683)
 
-작업 681의 검토(#872)에서 찾은 것(`chromite/defect-682-new-object-persisted`).
+작업 681의 검토(#872)에서 찾은 것(`chromite/defect-682-new-object-persisted`). SQL Server 확장 속성은 결함 683
+(`chromite/defect-683-mssql-extended-property-persisted`).
 
-- 증상: New로 만든 Dameng 스키마, CUBRID 사용자, CUBRID 서버가 만든 뒤에도 저장되지 않은 객체로 남았다. 탐색기는 저장된 객체에만
-  Delete·Rename을 주므로(`ExplorerObjectCommands.getEditableObject`가 `isPersisted`를 봄) 폴더를 새로 고치기 전에는 새 객체를 지울 수 없었다.
+- 증상: New로 만든 Dameng 스키마, CUBRID 사용자, CUBRID 서버, SQL Server 확장 속성(테이블·열·뷰의 Extended Properties 폴더)이 만든 뒤에도
+  저장되지 않은 객체로 남았다. 탐색기는 저장된 객체에만 Delete·Rename을 주므로(`ExplorerObjectCommands.getEditableObject`가 `isPersisted`를
+  봄) 폴더를 새로 고치기 전에는 새 객체를 지울 수 없었다.
 - 저장 상태의 길: New는 관리자의 `createNewObject`가 만든 만들기 명령(`SQLObjectEditor.ObjectCreateCommand`)을 명령 문맥의 `saveChanges`로
   실행한다. 문맥은 문장을 실행한 명령에만 `updateModel`을 부르고(`AbstractCommandContext.executeCommands`, 실패한 명령은 그 목록에 들지 않음),
   만들기 명령의 `updateModel`은 새 객체가 `DBPSaveableObject`일 때만 `setPersisted(true)`를 부른다.
-- 근본 원인: 세 클래스는 저장 상태를 자기 필드로 두고(새 객체는 `false`) `isPersisted`로 돌려주지만 `DBPSaveableObject`가 아니어서 명령이
+- 근본 원인: 네 클래스는 저장 상태를 자기 필드로 두고(새 객체는 `false`) `isPersisted`로 돌려주지만 `DBPSaveableObject`가 아니어서 명령이
   바꿀 수 없었다. 되는 종류(DB2 시퀀스, 일반 시퀀스, PostgreSQL·Mimer 스키마 등)는 같은 필드를 `DBPSaveableObject`로 연다.
-- 고친 것(ext.dameng, ext.cubrid): `DamengSchema`·`CubridPrivilage`·`CubridServer`가 `DBPSaveableObject`다. 공용 번들은 바꾸지 않았다.
-  성공한 만들기만 저장됨이 되고, 실패한 만들기는 명령이 반영하지 않아 저장되지 않은 채다. CUBRID 서버는 관리자가 이름 바꾸기를 하므로 Rename도
-  생긴다. Dameng 스키마와 CUBRID 사용자의 관리자는 이름 바꾸기를 하지 않아 Rename이 없다.
+- 고친 것(ext.dameng, ext.cubrid, ext.mssql): `DamengSchema`·`CubridPrivilage`·`CubridServer`·`SQLServerExtendedProperty`가
+  `DBPSaveableObject`다. 공용 번들은 바꾸지 않았다. 성공한 만들기만 저장됨이 되고, 실패한 만들기는 명령이 반영하지 않아 저장되지 않은 채다.
+  CUBRID 서버는 관리자가 이름 바꾸기를 하므로 Rename도 생긴다. Dameng 스키마, CUBRID 사용자, SQL Server 확장 속성의 관리자는 이름 바꾸기를
+  하지 않아 Rename이 없다.
 - 같은 원인을 찾은 범위: 관리자로 만드는 모든 폴더(이름만, 자기 대화상자, 표 설계기 길)에서 실제 `createNewObject`와 만들기 명령의
   `updateModel` 뒤의 `isPersisted`를 보았다(아래 확인). 하네스가 만들지 못한 종류는 클래스로 보았다(모두 `DBPSaveableObject`이고
   `isPersisted`·`setPersisted`가 같은 클래스, PostgreSQL 데이터베이스만 늘 저장됨).
-  - 같은 결함, 이 작업의 범위 밖이라 고치지 않음: SQL Server 확장 속성(`SQLServerExtendedProperty`, 테이블·열·뷰의 Extended Properties 폴더).
   - 거꾸로 새 객체가 만들기 전부터 저장됨인 종류: DB2 스키마(관리자가 쓰는 생성자가 저장됨으로 둠), HANA 스키마(`GenericSchema`가 늘 저장됨),
     PostgreSQL 계열 데이터베이스(`PostgreDatabase`가 늘 저장됨). 만들기가 실패하면 탐색기가 명령을 되돌려 객체가 목록에서 빠진다.
   - CUBRID 트리거(`CubridTrigger`)도 같은 필드가 있지만 탐색기의 New가 없다.
+  - SQL Server(ext.mssql)에서 같은 필드가 있고 `DBPSaveableObject`가 아닌 나머지 클래스는 New의 만들기 명령에 닿지 않는다. 시노님·형식·시퀀스는
+    관리자의 `canCreateObject`가 거짓이고, 테이블·데이터베이스 트리거(`SQLServerTriggerBase`)의 New는 스크립트 틀을 연다. CHECK 제약 조건은
+    거꾸로 늘 저장됨이다(`AbstractTableConstraint`, 표 설계기 길).
 - 확인(빌드한 제품의 번들, 서버·앱 실행 없음): 결함 679의 하네스(모든 제공자의 탐색 트리, 실제 `ObjectManagerRegistry`)에 더해, 실제
   `createNewObject`가 명령 문맥에 넣은 만들기 명령의 `updateModel`을 불렀다. 그리고 위 종류와 비교할 종류(DB2 스키마·시퀀스, HANA 스키마)는
   `NewObjectCommands.create`의 순서대로 `createNewObject`(구성기 없이), 이름 대화상자의 `setName`(`chr_682_new`), `AbstractCommandContext`의
   `saveChanges`를 실행했다. 실행 문맥은 모의 객체로, 문장을 받기만 하거나(성공) 서버 오류를 던진다(실패). 그 뒤 새 객체의 탐색기 항목에
   `ExplorerObjectCommands`의 `canDelete`·`appliesRename`·`canRename`을 불렀다. 고치기 전은 같은 빌드에 `origin/command`의 세 클래스를 앞에 둔
   것과 고치기 전 빌드 둘 다(결과 같음).
-  - 만들기 명령의 `updateModel` 뒤에 저장되지 않은 폴더: 고치기 전 5곳(Dameng Schemas, CUBRID Users, SQL Server 확장 속성 3곳), 고친 뒤
-    SQL Server 확장 속성 3곳. CUBRID Servers는 하네스의 모의 컨테이너가 만들지 못해 아래 실행으로 보았다.
+  - 만들기 명령의 `updateModel` 뒤에 저장되지 않은 폴더: 고치기 전 5곳(Dameng Schemas, CUBRID Users, SQL Server 확장 속성 3곳), 결함 682를
+    고친 뒤 SQL Server 확장 속성 3곳(아래 결함 683에서 고침). CUBRID Servers는 하네스의 모의 컨테이너가 만들지 못해 아래 실행으로 보았다.
   - 성공한 만들기 뒤(`isPersisted`/`canDelete`/`canRename`): Dameng 스키마 `CREATE SCHEMA CHR_682_NEW`, CUBRID 사용자 `CREATE USER "CHR_682_NEW"`는
     고치기 전 false/false/false, 고친 뒤 true/true/false. CUBRID 서버 `CREATE SERVER "OWNER".chr_682_new (…)`는 고치기 전 false/false/false, 고친 뒤
     true/true/true.
   - 실패한 만들기 뒤: 세 종류 모두 전후 false/false/false. 비교한 DB2 시퀀스는 `isPersisted`·`canDelete`가 성공 뒤 true, 실패 뒤 false로 전후 같다. DB2·HANA 스키마는
     만들기 전과 실패 뒤에도 true(위 "거꾸로"), 전후 같다.
-- 확인하지 못한 것: Dameng·CUBRID 서버와 드라이버가 없어 서버에서 만들어 보지 못했고, 앱의 탐색기에서 메뉴를 열어 보지 못했다.
+- SQL Server 확장 속성의 확인(결함 683, 같은 하네스, 같은 방법): 고치기 전은 같은 빌드에 `origin/command`의 `SQLServerExtendedProperty`를 앞에 두었다.
+  끝에서 끝까지의 실행은 세 Extended Properties 폴더에서 소유 개체의 실제 수준(스키마·테이블·열)으로 문장을 만든다.
+  - 만들기 명령의 `updateModel` 뒤에 저장되지 않은 폴더: 고치기 전 SQL Server 확장 속성 3곳, 고친 뒤 없음(모든 제공자).
+  - 성공한 만들기 뒤(`isPersisted`/`canDelete`/`canRename`): 테이블·열·뷰의 `EXEC … sp_addextendedproperty @name='chr_683_new', …`가 고치기 전
+    false/false/false, 고친 뒤 true/true/false. 실패한 만들기 뒤는 전후 false/false/false. 비교한 DB2 시퀀스와 CUBRID 서버는 전후 같다.
+- 확인하지 못한 것: Dameng·CUBRID 서버와 드라이버가 없어 서버에서 만들어 보지 못했고, 앱의 탐색기에서 메뉴를 열어 보지 못했다. SQL Server 확장
+  속성도 서버에서 만들어 보거나 앱의 메뉴를 열어 보지 않았다(하네스만).
 
 ## 남긴 것
 
@@ -602,3 +613,7 @@ Swing에서는 모델 클래스가 `DBPNamedObject2`라서 이름 대화상자(`
   `DBPSaveableObject`라 New로 만든 Dameng 스키마, CUBRID 사용자·서버가 만든 뒤 저장됨이 되어 탐색기에 Delete(서버는 Rename도)가 나온다.
   "되살린 이름만 New"의 남은 것에서 이 항목을 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 이 세 폴더의 New와 만든 뒤의
   Delete·Rename·속성, 스키마 비교의 새 객체 표시(`SchemaScriptGenerator`가 `DBPSaveableObject`를 잠시 저장됨으로 둠).
+- 2026-12-21 "만든 뒤의 저장 상태"(결함 683, `chromite/defect-683-mssql-extended-property-persisted`): `SQLServerExtendedProperty`가
+  `DBPSaveableObject`라 테이블·열·뷰의 Extended Properties 폴더에서 New로 만든 확장 속성이 만든 뒤 저장됨이 되어 탐색기에 Delete가 나온다.
+  결함 682의 "범위 밖이라 고치지 않음" 항목을 지움. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 세 폴더의 New와 만든 뒤의 Delete·속성
+  편집(값·형식 바꾸기가 `sp_updateextendedproperty`로 감), 스키마 비교의 새 객체 표시.

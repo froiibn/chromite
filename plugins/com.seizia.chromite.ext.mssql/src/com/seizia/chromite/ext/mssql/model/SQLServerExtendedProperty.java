@@ -25,6 +25,7 @@ import com.seizia.chromite.ext.mssql.SQLServerConstants;
 import com.seizia.chromite.ext.mssql.SQLServerUtils;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPRefreshableObject;
+import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBPUniqueObject;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
@@ -42,7 +43,18 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-public class SQLServerExtendedProperty implements SQLServerObject, DBPUniqueObject, DBPRefreshableObject, DBPScriptObject, DBPNamedObject2 {
+/**
+ * SQL Server extended property (sys.extended_properties) of a table, view or column.
+ *
+ * 설계: 저장 상태는 이 클래스의 필드다(New로 만든 속성은 저장되지 않음). {@link DBPSaveableObject}라서 만들기 명령이
+ * 문장을 실행한 뒤 새 속성을 저장됨으로 바꾸고, 탐색기가 Delete를 준다. 실패한 만들기는 명령이 반영하지 않아 저장되지 않은 채로 남는다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 {@link DBPSaveableObject}: 만든 속성이 폴더를 새로 고칠 때까지 저장되지 않은 객체로 남아 Delete가 없던 것을 고침
+ *   (결함 683, docs/chromite/swing-create-objects.md "만든 뒤의 저장 상태")
+ */
+public class SQLServerExtendedProperty implements SQLServerObject, DBPUniqueObject, DBPRefreshableObject, DBPScriptObject, DBPNamedObject2,
+    DBPSaveableObject {
 
     private static final Log log = Log.getLog(SQLServerExtendedProperty.class);
 
@@ -50,7 +62,7 @@ public class SQLServerExtendedProperty implements SQLServerObject, DBPUniqueObje
     private String name;
     private String value;
     private SQLServerDataType type;
-    private final boolean persisted;
+    private boolean persisted;
 
     public SQLServerExtendedProperty(@NotNull DBRProgressMonitor monitor, @NotNull SQLServerExtendedPropertyOwner owner, @NotNull ResultSet dbResult) throws DBException {
         final SQLServerObjectClass objectClass = CommonUtils.valueOf(SQLServerObjectClass.class, JDBCUtils.safeGetStringTrimmed(dbResult, "class_desc"));
@@ -145,6 +157,11 @@ public class SQLServerExtendedProperty implements SQLServerObject, DBPUniqueObje
     @Override
     public boolean isPersisted() {
         return persisted;
+    }
+
+    @Override
+    public void setPersisted(boolean persisted) {
+        this.persisted = persisted;
     }
 
     @NotNull
