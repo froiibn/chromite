@@ -23,6 +23,10 @@ import java.sql.SQLException;
 
 /**
  * Standard SQL states
+ *
+ * 변경 이력:
+ * - 2026-12-22 Chromite: {@link #isVendorCode}, the one rule for whether an error code is the server's code, shared by the
+ *   model's error message and the UI's error texts (defect 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
  */
 public enum SQLState {
 
@@ -181,6 +185,16 @@ public enum SQLState {
             }
         }
         return ERROR_CODE_NONE;
+    }
+
+    /**
+     * Whether an exception's error code is the server's code, worth showing. 0 is the JDBC default of an exception made
+     * without a vendor code (PostgreSQL, most client-side errors), and {@link #ERROR_CODE_NONE} (-1) is what MariaDB
+     * Connector/J gives its client-side errors. Any other value is the server's code, negative ones included (CUBRID,
+     * Db2 SQLCODE, Informix).
+     */
+    public static boolean isVendorCode(int errorCode) {
+        return errorCode != 0 && errorCode != ERROR_CODE_NONE;
     }
 
 }

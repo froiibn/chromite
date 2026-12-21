@@ -23,6 +23,7 @@ import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBExecUtils;
 import com.seizia.chromite.model.qm.QMUtils;
+import com.seizia.chromite.model.sql.SQLState;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.ui.swing.internal.ErrorMessages;
 import org.eclipse.core.runtime.IStatus;
@@ -94,6 +95,8 @@ import java.util.regex.Pattern;
  * - 2026-12-06 {@link #needsAutoCommit}: SQLSTATE 25001 대신 데이터 원본의 분류({@link DBPErrorAssistant.ErrorType#TRANSACTION_NOT_ALLOWED})로.
  *   25001인 SET TRANSACTION(PostgreSQL, MySQL·MariaDB 1568)에 맞지 않는 안내가 붙었고 SQL Server(226 등)에는 붙지 않았다
  *   (앱 변경 #268, 같은 문서 절)
+ * - 2026-12-22 {@link #describeSqlCode}: 오류 코드를 {@link SQLState#isVendorCode}로 판단. 전에는 양수만 붙여, 감싸지 않은
+ *   {@link SQLException}의 음수 코드(CUBRID -493, Db2 -204)가 빠졌다(결함 688, docs/chromite/model-fixes.md "감싸지 않은 SQLException의 오류 코드")
  */
 final class ErrorText {
 
@@ -497,7 +500,8 @@ final class ErrorText {
 
     /**
      * {@code Msg 208, State S0002} of the first SQL exception, unless the messages already show its code or state
-     * ({@code DBDatabaseException} puts both into its message).
+     * ({@code DBDatabaseException} puts both into its message). The code is shown by the same rule as in that message
+     * ({@link SQLState#isVendorCode}): negative server codes (CUBRID, Db2) too, 0 and -1 are no code.
      */
     @Nullable
     private static String describeSqlCode(@NotNull Throwable error, @NotNull List<String> lines) {
@@ -514,7 +518,7 @@ final class ErrorText {
         String state = sqlException.getSQLState();
         int code = sqlException.getErrorCode();
         boolean hasState = !CommonUtils.isEmpty(state);
-        boolean hasCode = code > 0;
+        boolean hasCode = SQLState.isVendorCode(code);
         if (!hasState && !hasCode) {
             return null;
         }

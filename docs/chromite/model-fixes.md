@@ -3232,17 +3232,16 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - "코드 없음"의 값: 0은 JDBC에서 코드 없이 만든 예외의 기본값이다(PostgreSQL은 늘 0, 드라이버 자체 오류 대부분). -1은 MariaDB
   Connector/J(3.5.10)가 서버 코드가 없는 자기 오류(연결 실패, 닫힌 연결 등)에 넣는 값이다(`ExceptionFactory.create(String)`,
   `create(String, String)`, `create(String, String, Exception)`이 -1을 넘김, 바이트코드로 확인). 모델의 `SQLState.ERROR_CODE_NONE`도 -1이다.
-- 고친 것(`com.seizia.chromite.model`의 `DBDatabaseException`만): 코드가 0도 -1(`SQLState.ERROR_CODE_NONE`)도 아니면 메시지에 넣는다
-  (`isVendorCode`). 서버 글이 없을 때의 `Error 코드`도 같은 조건이다. 메시지 꼴은 그대로다.
+- 고친 것(`com.seizia.chromite.model`의 `DBDatabaseException`): 코드가 0도 -1(`SQLState.ERROR_CODE_NONE`)도 아니면 메시지에 넣는다.
+  서버 글이 없을 때의 `Error 코드`도 같은 조건이다. 메시지 꼴은 그대로다. 이 규칙은 `SQLState.isVendorCode` 하나에 있고, ui.swing의 오류
+  문구와 쿼리 관리자 결과 칸도 같은 것을 쓴다(결함 688, 아래 "감싸지 않은 SQLException의 오류 코드").
 - 고르지 않은 것: 0이 아닌 모든 값을 넣기. MariaDB 연결의 드라이버 오류마다 `[-1]`이 붙는다. -1이 서버의 실제 코드인 DB(CUBRID의 일반 실패
   코드 -1 등)는 메시지에 코드가 빠지지만 SQLSTATE와 서버 글은 그대로이고 코드는 원인 예외에 있다.
 - 같은 가정을 쓰는 다른 곳(오류 코드로 글을 만드는 곳):
   - 모델(고칠 것 없음): 쿼리 관리자 모델(`QMMStatementExecuteInfo.java:129`, `:172`)과 쿼리 로그 파일(`QMLogFileWriter.java:203`)은 코드를
     그대로 담는다. 경고 처리(`JDBCUtils.java:544`, `JDBCStatementImpl.java:793`)는 0만 본다. `SQLState.getCodeFromException`은 분류에 쓴다.
-  - ui.swing(고치지 않음, 범위 밖): 오류 문구(`ErrorText.describeSqlCode`, `ErrorText.java:517`)가 메시지에 코드가 없을 때 붙이는 `메시지 코드`도
-    `code > 0`이다. `DBDatabaseException`으로 감싼 오류는 이제 메시지에 코드가 있으므로 빠지는 것은 감싸지 않은 `SQLException`뿐이다. 쿼리 메시지
-    머리말(`SqlEditorPanel.java:3118`)은 코드를 늘 쓰고(0, -1 포함), 쿼리 관리자의 결과 칸(`QueryManagerPanel.java:1107`)은 0이 아니면 쓴다
-    (음수는 보이고, MariaDB 드라이버 오류는 `[-1]`).
+  - ui.swing: 오류 문구의 `메시지 코드`(`ErrorText.describeSqlCode`)와 쿼리 관리자의 결과 칸(`QueryManagerPanel.Row.getResult`)은 결함 688에서
+    같은 규칙으로 맞췄다. 쿼리 메시지 머리말(`SqlEditorPanel.describeError`)은 코드를 늘 쓴다(0, -1 포함, 아래 "남긴 것").
   - Agent(고치지 않음, 범위 밖): 배치 오류의 `code`(`AgentSql.java:1402`)는 0이 아니면 넣는다(음수는 들어가고, MariaDB 드라이버 오류는 -1).
 - 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 `SQLException`을 만들어 `new DBDatabaseException(e, null).getMessage()`를 찍는다. 고치기 전
   클래스는 기준 커밋의 소스를 따로 컴파일해 클래스 경로 앞에 두었다. 한국어 메시지(영어는 `SQL Error`로 같은 꼴).
@@ -3299,6 +3298,41 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 확인하지 못한 것: CUBRID 시험 서버가 없어 실제 서버에서 `db_user` 읽기가 실패하는 경우와 앱의 연결 오류 대화상자를 보지 못했다. 초기화가 오류를
   던지고 연결이 실패하는 것은 코드로 보았다(`GenericDataSource.initialize`를 연결 없이 부를 수 없음). 회귀 테스트는 실행하지 않았다. 영향받을 수
   있는 기능: CUBRID 연결 열기와 연결 새로 고침(사용자 목록을 읽지 못하면 이제 연결이 실패함), 스키마(사용자) 폴더.
+
+## 감싸지 않은 SQLException의 오류 코드 (2026-12-22, 결함 688)
+
+결함 687의 검토에서 찾은 것(`chromite/defect-688-error-text-negative-code`). 고치기 전 기준 `origin/command` eee5d5b6fc(#877 병합 뒤).
+
+- 증상: 오류 대화상자와 상태 줄의 오류 문구(`ErrorText.describe`)는 `DBDatabaseException`으로 감싸지 않은 `SQLException`(오류 자신이거나
+  다른 예외의 원인)이면 마지막 줄에 `메시지 코드, 상태 SQLSTATE`를 붙인다. 음수 코드(CUBRID -493, Db2 -204)는 이 줄에서 빠져 `상태 42000`만
+  나오거나, SQLSTATE도 없으면 줄이 없었다. 쿼리 관리자의 결과 칸은 거꾸로 0이 아니면 코드를 붙여 MariaDB 드라이버 오류에 `[-1]`이 붙었다.
+- 근본 원인: "서버의 오류 코드인가"를 곳마다 따로 정했다. `ErrorText.describeSqlCode`는 `code > 0`, `QueryManagerPanel`의 결과 칸은 `code != 0`,
+  모델 메시지(결함 687)는 0과 -1이 아닐 것.
+- 고친 것: 규칙을 `SQLState.isVendorCode`(model, `ERROR_CODE_NONE` 옆) 하나에 두었다. 0과 -1(`ERROR_CODE_NONE`)은 코드 없음, 그 밖의 값은 음수도
+  서버 코드다. `DBDatabaseException.makeMessage`(결함 687의 private 메서드를 지우고), `ErrorText.describeSqlCode`, `QueryManagerPanel.Row.getResult`가
+  이것을 부른다. 문구 꼴은 그대로다.
+- 고치지 않은 것: 쿼리 메시지의 오류 머리말(`SqlEditorPanel.describeError`)은 코드를 늘 쓴다("남긴 것"). 음수 서버 코드는 거기서 이미 보인다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 `ErrorText.describe`와 쿼리 관리자 결과 칸(`QueryManagerPanel.Row.getResult`, 리플렉션)을
+  부른다. 고치기 전 클래스는 기준 커밋의 두 소스를 따로 컴파일해 클래스 경로 앞에 두었다. 한국어(영어는 `Msg`·`State`로 같은 꼴), `|`는 줄바꿈.
+
+| 오류 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `SQLException` -493, null (CUBRID) | `Syntax: …` | `Syntax: … \| 메시지 -493` |
+| `SQLException` -493, 42000 | `Syntax: … \| 상태 42000` | `Syntax: … \| 메시지 -493, 상태 42000` |
+| `SQLException` -204, 42704 (Db2) | `… \| 상태 42704` | `… \| 메시지 -204, 상태 42704` |
+| `DBException`의 원인인 `SQLException` -493, null | `Can't read users \| Syntax error` | `Can't read users \| Syntax error \| 메시지 -493` |
+| `SQLException` -1, 08000 (MariaDB 드라이버 오류) | `Socket error \| 상태 08000` | 같음 |
+| `SQLException` -1, null | `Connection closed` | 같음 |
+| `SQLException` 0, 42P01 (PostgreSQL) | `ERROR: … \| 상태 42P01` | 같음 |
+| `SQLException` 1146, 42S02 (MySQL) | `… \| 메시지 1146, 상태 42S02` | 같음 |
+| `DBDatabaseException`(-493) | `SQL 오류 [-493]: Syntax error` | 같음(메시지에 코드가 있어 줄을 붙이지 않음) |
+| 쿼리 관리자 결과 칸, -493 | `[-493] Syntax error` | 같음 |
+| 쿼리 관리자 결과 칸, -1 | `[-1] Socket error` | `Socket error` |
+| 쿼리 관리자 결과 칸, 0 / 1146 | `ERROR: …` / `[1146] …` | 같음 |
+
+- 확인하지 못한 것: 실제 CUBRID·Db2 드라이버의 예외와 앱의 오류 대화상자·쿼리 관리자 화면은 보지 않았다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: 오류 대화상자·상태 줄·표 칸의 오류 문구(감싸지 않은 `SQLException`이 있는 오류), 쿼리 관리자의 결과 칸과 그 찾기·복사 글.
+  -1 코드에 서버 글이 없는 실행은 쿼리 관리자 결과 칸이 비고(전에는 `[-1] `) 오류 색은 그대로다.
 
 ## 확인 (2026-11-07)
 
@@ -3420,9 +3454,10 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
     `printStackTrace` 뒤 NULL을 값으로 돌려준다. 값이 정말 NULL일 때도 같은 길로 가는지 먼저 봐야 한다.
   - 실행 계획 `CubridStatementProxy.getQueryplan`(`CubridStatementProxy.java:43-45`): 드라이버 호출이 실패하면 디버그 기록 뒤 빈 계획 글을 돌려준다.
   - 분할 값 `CubridPartition.isNumericColumn`(`CubridPartition.java:191-198`): 분할 열을 읽지 못하면 숫자가 아닌 열로 보고 값을 글로 쓴다.
-- 오류 문구가 메시지에 코드가 없을 때 붙이는 `메시지 코드`(`ErrorText.describeSqlCode`, ui.swing)는 양수 오류 코드만 붙인다.
-  `DBDatabaseException`으로 감싸지 않은 `SQLException`의 음수 코드는 오류 대화상자에 보이지 않는다(결함 687에서 코드로 봄, 위 "오류 메시지의
-  음수 오류 코드").
+- 쿼리 메시지의 오류 머리말(`SqlEditorPanel.describeError`, ui.swing)은 오류 코드를 늘 쓴다: PostgreSQL은 `Msg 0, State 42P01, …`, MariaDB
+  드라이버 오류는 `Msg -1, …`. `SQLState.isVendorCode`를 따르게 하려면 코드가 없을 때의 머리말 꼴(`Msg` 없이 `State …`부터, 또는 `Error, State …`)을
+  정해야 하고 새 문구가 필요하며 PostgreSQL 오류 머리말이 모두 바뀐다. 문서에 적힌 꼴(swing-query-commands.md, swing-sql-terminal.md)이라 결정으로
+  남겼다(결함 688, 아래 "감싸지 않은 SQLException의 오류 코드"). 음수 서버 코드는 지금도 보인다.
 - SQL Server 테이블 형식의 확장 속성: 모델이 `class` 1과 테이블의 `object_id`로 읽어 늘 비고, 문장의 수준 1이 `Table`이다(서버는 `TYPE`,
   `class` 6·8). 탐색 트리에 폴더가 없어 닿지 않는다(결함 685, "SQL Server 뷰의 확장 속성").
 
@@ -3769,3 +3804,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-22 "CUBRID 스키마 목록 읽기 실패"(결함 686, `chromite/defect-686-cubrid-schemas-error`): `CubridMetaModel.loadSchemas`가 사용자 목록 읽기의
   `SQLException`을 `DBDatabaseException`으로 던지고 `isSchemasOptional`이 `false`라 연결이 서버의 오류로 실패함(기록만 남기고 빈 목록이나 일부 목록을
   돌려주었고, 실행 실패도 초기화가 기록만 했음). "남긴 것"의 그 항목을 ext.cubrid에 남은 같은 모양 여섯 곳으로 바꿈. 회귀 테스트는 실행하지 않았다.
+- 2026-12-22 "감싸지 않은 SQLException의 오류 코드"(결함 688, `chromite/defect-688-error-text-negative-code`): 오류 코드 규칙을
+  `SQLState.isVendorCode`로 옮기고 오류 문구의 `메시지 코드`와 쿼리 관리자 결과 칸이 같이 씀. "남긴 것"의 오류 문구 항목을 쿼리 메시지 머리말
+  항목으로 바꿈. 회귀 테스트는 실행하지 않았다.
