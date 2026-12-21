@@ -1252,6 +1252,20 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
   - GitHub Release v26.2.7은 배포 확인 뒤 공개했다(2026-12-18 01:07 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
   - 확인하지 않은 것: 합친 빌드로 주요 경로를 돌려 보지 않음(각 변경은 병합 전 빌드에서 따로 확인). 설치본의 자동 업데이트 설치와 실제 Mac은 확인하지 않음. #628~#630의 JSch 쪽 실행과 점프 서버 여러 단, #632의 SDO_GEOMETRY와 객체를 원소로 가진 중첩 컬렉션, #633·#517·#518의 실제 OS 마우스 입력과 #517·#518을 최신 기준으로 다시 맞춘 뒤의 PostgreSQL 확인은 하지 못함. 회귀 테스트는 실행하지 않았다. 회귀 테스트는 실행하지 않았다.
   - 시험 실행(trial)은 필요 없었다(v26.2.6 뒤로 서명 과정 경로가 바뀌지 않음). 태그 실행의 마지막 작업(초안 Release 만들기)이 GitHub API의 HTTP 500으로 실패해 build 단계가 멈췄다: 서명과 검증 작업은 모두 성공했고 초안 Release는 파일 0개로 만들어져 있었다. 사용자의 말에 따라 실패한 작업 하나만 다시 실행(gh run rerun --failed)했고, 두 번째 시도에서 성공해 build 단계를 다시 돌려 통과했다. 시험용 DB VM이 12-17에 정지되어 다시 만들어졌으므로, 리허설은 새로 만든 VM에서 Docker가 준비되고 DB 컨테이너 작업이 끝난 뒤에 돌렸다(앞뒤 컨테이너 목록 같음). 모든 단계를 PowerShell에서 실행했다.
+- 26.3.0 릴리스(2026-12-22, 태그 `v26.3.0` = `882cb71538`, CUBRID connection and read errors, Agent refusal on one-session connections, result grid freeze/replace/own window/child-row delete, overloaded routine drops, Object Explorer refresh, DDL, Schema Compare, plans and export fixes (#636-#885)).
+  사용자 승인(이 대화에서 사용자가 한 말 그대로): 태그 "26.3.0으로 배포한다", 운영 배포 "26.3.0으로 배포한다", 공개 "26.3.0으로 배포한다".
+  - 태그 전 `release.yml` 수동 실행(50846995156, `882cb71538`): 성공(약 15분). 바뀐 서명 과정 경로: .github/codeql/codeql-config.yml, product/aggregate/pom.xml.
+  - 태그 실행(50850193852): 모든 작업이 첫 시도에 성공(약 28분, 다시 실행 없음). 초안 Release에 파일 4개와 `SHA256SUMS`, 내려받아 `sha256sum -c` 4개 OK.
+  - 리허설(하네스 `rehearse`, 다른 Linux 호스트의 리허설 서버): 운영 피드에 있는 26.2.6, 26.2.7 릴리스를 각 태그의 스크립트로 차례로 넣어 운영과 같은 상태로 만들고(`releases.json`이 `generated_at`만 빼고 운영과 같음), 태그 `v26.3.0`의 스크립트와 파일로 실행: `ALL CHECKS OK: 26.3.0 is live`(OK 35건, 실패 없음, "REHEARSAL, NOT CHECKED" 없음).
+    `setups listed: 26.3.0, 26.2.7`. 끝난 뒤 컨테이너·볼륨·이미지·복사한 폴더, 리허설 키 삭제(호스트의 컨테이너 목록이 리허설 전과 같음).
+  - 운영 배포(Chromite 세션이 하네스 `deploy`로 같은 태그의 스크립트와 같은 파일로 실행, `-DataGeneration 2`): `ALL CHECKS OK: 26.3.0 is live at https://chromite.seizia.com`(OK 35건, 실패 없음),
+    옮겨 둔 이전 파일 `/srv/chromite/old/20261221T172010Z`. `setups listed: 26.3.0, 26.2.7`. 같은 서버의 다른 서비스: 상태 주소 200, 내려받기 피드 목록이 배포 전과 같음.
+  - 배포 뒤 확인(하네스 `verify`): 운영 `releases.json`의 26.3.0 세 파일의 크기·SHA-256이 `SHA256SUMS`와 같음(세대 2, `notes_url`은 `#v26.3.0`), 설치 파일·dmg·zip 200과 같은 크기,
+    `/`, `/ko/`, `/en/`, 변경 내역·지원 범위·개인정보 두 쪽씩 200, `#v26.3.0` 있음. 26.2.6 설치 파일은 운영에서 내려감(404), 26.2.7 설치 파일은 되돌리기용으로 남음(200).
+  - 26.2.7에서 보이는지(하네스 `update-notice`): v26.2.7 릴리스의 포터블 zip을 풀어 임시 `-data`, `-configuration`, `CHROMITE_DATA`로 실행하니 약 23초 안에 제목 줄에 "새 버전 26.3.0" 표시가 떴다
+    (알림 모드. 내려받기·설치는 실행하지 않음).
+  - GitHub Release v26.3.0은 배포 확인 뒤 공개했다(2026-12-22 02:21 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
+  - 확인하지 않은 것: CUBRID 변경을 실제 CUBRID 서버에서 확인하지 못함(서버 없음), macOS 손 설치. 회귀 테스트는 실행하지 않았다.
 
 ## 변경 이력
 
@@ -1373,3 +1387,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-18 26.2.7 준비(`chromite/release-26-2-7`): 버전을 올리고 변경 내역을 적음(SSH 터널 열기 실패 · 무응답 서버 · 비밀번호 묻기 수정, SQL 형식 복사가 SQL 생성과 같은 값, SQL 생성 리터럴 수정, Oracle 컬렉션 편집, 결과 표 행 번호 여러 행 선택, 열 머리글 여러 열 선택 수정, 열 이름을 편집기로 끌기)
 - 2026-12-18 26.2.7 릴리스 기록(하네스 `record`): 26.2.6 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-22 26.3.0 준비(`chromite/release-26-3-0`): CUBRID connections fail on unreadable server info, Agent refuses SQL reads on one-session connections, result grid freeze/replace/own window, overloaded routine drops, Object Explorer refresh, DDL and Schema Compare fixes
+- 2026-12-22 26.3.0 릴리스 기록(하네스 `record`): 26.2.7 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
