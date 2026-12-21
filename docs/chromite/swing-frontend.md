@@ -4494,7 +4494,8 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   단어와 코드 포인트 단위로 줄을 나누는 `WrappingNote`, ISO 시각의 앞 19자(`AiOptionsPage`)는 쌍을 가를 수 없다.
 - **다른 번들:** ui.swing 밖의 같은 자르기(서버에 알리는 앱 이름, 임시 파일 연결의 이름, TXT 칸과 LOB 글, XLSX 시트 이름, 작업·진행 글, 세션·찾기·추적의
   표시 값)도 이 규칙으로 자른다([model-fixes.md](model-fixes.md) "다른 번들의 글 자르기와 두 반쪽 문자", 결함 658).
-- **남은 것:** XLSX 내보내기의 칸 글 자르기(`DataExporterXLSX`)는 사용자에게 알리는 것과 함께 따로 고친다(작업 659).
+- **XLSX 칸:** XLSX 내보내기(`DataExporterXLSX`)는 32,767자를 넘는 칸을 같은 규칙으로 자르고, 자른 칸 수와 첫 칸을 경고 알림으로 알린다
+  ([swing-data-transfer.md](swing-data-transfer.md) "엑셀 칸 한도", 결함 659).
 
 ### 확인 (2026-12-21)
 
@@ -4785,3 +4786,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   `AITextUtils.characterEnd`도 그것을 부름(결함 656, `chromite/defect-656-ui-text-cuts`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": "남은 것"의 다른 번들 자르기를 같은 규칙으로 고쳐 "다른 번들" 항목으로 옮김. 남은 것은 XLSX
   칸(작업 659)(결함 658, `chromite/defect-658-text-cuts-other-bundles`, [model-fixes.md](model-fixes.md)). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": "남은 것"의 XLSX 칸 자르기를 고쳐 "XLSX 칸" 항목으로 옮김(자른 칸은 알림으로 알림, 결함 659,
+  `chromite/defect-659-excel-cell-cut-notice`). 회귀 테스트는 실행하지 않았다.

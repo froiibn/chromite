@@ -763,7 +763,9 @@ AI 번들(model.ai, model.ai.tools)에서 모델에 가지 않는 글을 글자 
 
 - 쓰는 곳:
   - `exportData`의 XLSX 칸(`TransferTools.writeXlsx`): 32,767자. Excel의 칸 글 한도이고, Apache POI가 UTF-16 단위로 세어 더 긴 글을 거절한다.
-    칸을 잘랐다는 것은 결과에 나오지 않는다(`truncated`는 행 수 한도만 뜻한다). CSV·JSON은 값을 자르지 않는다.
+    결과의 `cutCells`는 자른 칸 수다(늘 쓰고, CSV·JSON과 자른 칸이 없는 XLSX는 0). 자른 칸이 있으면 첫 칸의 데이터 행 번호(`firstCutRow`, 머리글 다음 행이
+    1)와 열 이름(`firstCutColumn`), 모델이 사용자에게 전할 `note`(CSV·JSON은 글 전체를 쓴다)를 더한다(결함 659). `truncated`는 행 수 한도만 뜻한다.
+    CSV·JSON은 값을 자르지 않는다. 내보내기 마법사의 XLSX도 같은 한도로 자르고 알림으로 알린다([swing-data-transfer.md](swing-data-transfer.md) "엑셀 칸 한도").
   - 감사 기록의 인수(`AIToolAuditLog.maskSecrets`): 2,000자 + `... (N chars)`. 확인 요청의 인수도 같은 함수를 거친다.
   - 오류 글: ChatGPT 계정 로그인 요청의 오류 본문 1,000자(`OpenAIAccountAuthenticator`), JSON이 아닌 도구 호출 인수 200자
     (`ChatCompletionsClient`), JSON이 아닌 HTTP 오류 본문 300자(`AIHttpUtils`). 뒤 둘은 `deps/`의 `CommonUtils.truncateString` 대신 부르는 곳에서
@@ -795,6 +797,17 @@ AI 번들(model.ai, model.ai.tools)에서 모델에 가지 않는 글을 글자 
 
 - 감사 기록: 고치기 전 8번 호출에 기록 6줄, 고친 뒤 8줄이다. 그 밖의 결과(시험 표 준비·정리, 올바른 날짜 값 `insertRows`, 읽기 전용 확인)는 바이트까지
   같다.
+
+#### 확인 (결함 659, 2026-12-21)
+
+빌드한 앱 안의 시험 코드가 `AIToolExecutor.execute`(클라이언트 CHAT, 확인 대화상자는 허용)로 SQLite 파일의 시험 표 `chr_659_cut`(끝에 지움)을
+내보냈다. AI 제공자는 부르지 않았다.
+
+| 호출 | 결과 |
+|---|---|
+| XLSX, `txt`·`memo`에 32,767자를 넘는 칸 3개(1행 `txt`는 `a` 32,766자 + 쌍 + `z` 100자) | `"cutCells":3,"firstCutRow":1,"firstCutColumn":"txt"`와 `note`. 파일을 POI로 다시 읽으면 칸 32,766자·32,767자·32,767자, 반쪽 없음 |
+| XLSX, 10자로 줄인 같은 표 | `"cutCells":0`, `note` 없음 |
+| CSV, 같은 표 | `"cutCells":0`. 파일의 칸은 UTF-16 32,868자·32,768자·40,000자(원래 값 그대로) |
 
 ### 화면에서 자르는 글 (2026-12-21, 결함 655)
 
@@ -1033,7 +1046,7 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
 
 | ID | 목적 | 분류 | 주요 매개변수 | 결과 | DB | 단계 |
 |---|---|---|---|---|---|---|
-| `exportData` | 쿼리 또는 테이블을 CSV·XLSX·JSON 파일로 | W (`writes="file"`) | `connection`, `sql` 또는 `table`, `fileFormat`, `file`, `limit` | 파일 경로, 행 수, 크기 | G | 1 |
+| `exportData` | 쿼리 또는 테이블을 CSV·XLSX·JSON 파일로 | W (`writes="file"`) | `connection`, `sql` 또는 `table`, `fileFormat`, `file`, `limit` | 파일 경로, 행 수, 크기, 32,767자로 자른 XLSX 칸 수와 첫 칸 | G | 1 |
 | `importCsv` | CSV를 기존 테이블에 넣기(머리글 = 열 이름, 한 트랜잭션) | W | `connection`, `file`, `table`, `delimiter`, `encoding` | 넣은 행 수 | G | 1 |
 | `copyTable` | 테이블을 다른 연결(또는 같은 연결)의 테이블로 복사. 대상이 없으면 만들 수 있음(같은 DB 종류일 때 형식 그대로) | W | `connection`, `table`, `targetConnection`, `targetTable`, `createTarget`, `limit` | 복사한 행 수 | G | 1 |
 
@@ -3289,6 +3302,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-21 `exportData` 결과에 자른 XLSX 칸 수(`cutCells`)와, 자른 칸이 있으면 첫 칸(`firstCutRow`, `firstCutColumn`)과 `note`를 더함(결함 659,
+  `chromite/defect-659-excel-cell-cut-notice`, 위 "모델에 가지 않는 글의 자르기"). 전에는 32,767자를 넘는 칸을 잘라도 결과가 말하지 않았다. 회귀 테스트는
+  실행하지 않았다(영향받을 수 있는 기능: `exportData`의 CSV·JSON·XLSX 결과)
 - 2026-12-21 `AITextUtils.characterEnd`의 규칙을 model `GeneralUtils.characterEnd`로 옮기고 그것을 부름(동작은 같다). ui.swing의 다른 화면도
   같은 규칙으로 자른다(결함 656, `chromite/defect-656-ui-text-cuts`, [swing-frontend.md](swing-frontend.md) "화면 글을 자르는 곳의 두 반쪽 문자").
 - 2026-12-21 Agent 화면에서 자르는 글(대화 제목 48자, 확인 대화상자의 인수 값 400자, 도구 카드의 인수·결과 글 6,000자와 오류 글 160자)도 두 반쪽

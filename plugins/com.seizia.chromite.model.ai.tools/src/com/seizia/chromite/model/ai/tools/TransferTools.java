@@ -75,11 +75,16 @@ import java.util.Map;
  * - 2026-11-15 도구 정리(docs/chromite/ai-agent.md "별칭"): exportData의 format → fileFormat, 행 수 인수 maxRows → limit
  * - 2026-12-21 XLSX 칸 한도(32,767자)에서 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}). 전에는 남은 반쪽이 파일에 {@code ?}로
  *   쓰였다 (결함 654, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-21 결과에 자른 XLSX 칸 수({@code cutCells})를 늘 쓰고, 자른 칸이 있으면 첫 칸({@code firstCutRow}, {@code firstCutColumn})과
+ *   모델이 사용자에게 전할 {@code note}를 더함. 전에는 잘린 것을 결과가 말하지 않았다 (결함 659, docs/chromite/ai-agent.md
+ *   "모델에 가지 않는 글의 자르기")
  */
 public class TransferTools extends AgentTool implements AIToolPreviewProvider {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
+    // Excel cells hold at most 32767 characters (UTF-16 units: POI refuses a longer text)
+    private static final int XLSX_MAX_CELL_CHARACTERS = 32767;
 
     @NotNull
     @Override
@@ -116,6 +121,7 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
             throw new AIToolArgumentException("Pass either 'sql' or 'table'");
         }
         long[] written = new long[1];
+        CellCuts cuts = new CellCuts();
         AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"), AgentSql.Mode.READ_ONLY, (connection, runner) -> {
             String sql = sqlArg != null ? AgentSqlClassifier.stripTrailingDelimiter(sqlArg)
                 : "SELECT * FROM " + AgentNames.resolve(connection, family, table).quoted(dataSource);
@@ -127,7 +133,7 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
                 try (ResultSet rs = statement.executeQuery(sql)) {
                     written[0] = switch (format) {
                         case "json" -> writeJson(rs, file, maxRows, runner);
-                        case "xlsx" -> writeXlsx(rs, file, maxRows, runner);
+                        case "xlsx" -> writeXlsx(rs, file, maxRows, runner, cuts);
                         default -> writeCsv(rs, file, maxRows, delimiter, runner);
                     };
                 } finally {
@@ -141,6 +147,13 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
         json.addProperty("format", format);
         json.addProperty("rows", Math.min(written[0], maxRows));
         json.addProperty("truncated", written[0] > maxRows);
+        json.addProperty("cutCells", cuts.count);
+        if (cuts.count > 0) {
+            json.addProperty("firstCutRow", cuts.firstRow);
+            json.addProperty("firstCutColumn", cuts.firstColumn);
+            json.addProperty("note", "An Excel cell holds at most 32,767 characters, so " + cuts.count + " cell(s) with longer texts were cut to " +
+                "that length (first: row " + cuts.firstRow + ", column " + cuts.firstColumn + "). Tell the user; CSV or JSON keeps the whole text.");
+        }
         try {
             json.addProperty("bytes", Files.size(file));
         } catch (IOException e) {
@@ -206,8 +219,13 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
         return rows;
     }
 
-    private static long writeXlsx(@NotNull ResultSet rs, @NotNull Path file, int maxRows, @NotNull AgentSql.Runner runner)
-        throws SQLException, IOException {
+    private static long writeXlsx(
+        @NotNull ResultSet rs,
+        @NotNull Path file,
+        int maxRows,
+        @NotNull AgentSql.Runner runner,
+        @NotNull CellCuts cuts
+    ) throws SQLException, IOException {
         ResultSetMetaData meta = rs.getMetaData();
         int count = meta.getColumnCount();
         long rows = 0;
@@ -234,9 +252,15 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
                         cell.setCellValue(b);
                     } else {
                         String text = text(value);
-                        // Excel cells hold at most 32767 characters (UTF-16 units: POI refuses a longer text). A cut between the two
-                        // halves of a character would leave a lone half, which the file's UTF-8 writes as '?'
-                        cell.setCellValue(text.length() > 32767 ? text.substring(0, AITextUtils.characterEnd(text, 32767)) : text);
+                        if (text.length() > XLSX_MAX_CELL_CHARACTERS) {
+                            // A cut between the two halves of a character would leave a lone half, which the file's UTF-8 writes as '?'
+                            text = text.substring(0, AITextUtils.characterEnd(text, XLSX_MAX_CELL_CHARACTERS));
+                            if (cuts.count++ == 0) {
+                                cuts.firstRow = rows;
+                                cuts.firstColumn = meta.getColumnLabel(i);
+                            }
+                        }
+                        cell.setCellValue(text);
                     }
                 }
             }
@@ -246,6 +270,15 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
             workbook.dispose();
         }
         return rows;
+    }
+
+    /**
+     * The XLSX cells cut to {@link #XLSX_MAX_CELL_CHARACTERS}: how many, and the first one (data row number, column label).
+     */
+    private static final class CellCuts {
+        private int count;
+        private long firstRow;
+        private String firstColumn;
     }
 
     @NotNull
