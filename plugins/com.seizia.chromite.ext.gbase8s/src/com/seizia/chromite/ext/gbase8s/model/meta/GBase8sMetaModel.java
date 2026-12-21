@@ -50,6 +50,15 @@ import java.util.*;
 
 /**
  * @author Chao Tian
+ *
+ * 설계: GBase 8s는 한 데이터베이스에 같은 이름의 루틴을 인수 형식으로 갈라 둘 수 있다. 특정 이름은 루틴을 만들 때 준 것만 있다. 그래서
+ * 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames}) DROP은 서버가 그 루틴에 둔 인수 형식으로 루틴 하나를 가리킨다
+ * ({@code sysprocedures.paramtypes}, {@link #getProcedureSignature}). 같은 이름의 행 가운데 그 루틴의 것은 특정 이름으로 고르고, 특정
+ * 이름이 없으면 행이 하나일 때만 쓴다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 루틴을 서버의 인수 형식으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
  */
 public class GBase8sMetaModel extends GenericMetaModel {
 
@@ -159,6 +168,27 @@ public class GBase8sMetaModel extends GenericMetaModel {
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         return GBase8sUtils.getProcedureSource(monitor, sourceObject);
+    }
+
+    /**
+     * Routines of one name differ by their argument types: a bare name is refused while the name is overloaded.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
+     * The routine with the argument types the server keeps for it ({@code paramtypes} of its {@code sysprocedures} row), the
+     * row chosen by the routine's specific name ({@link #getCatalogProcedureSignature}).
+     */
+    @NotNull
+    @Override
+    public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        List<String[]> rows = readCatalogProcedureRows(monitor, procedure,
+            "SELECT specificname, paramtypes::LVARCHAR FROM sysprocedures WHERE procname=?" +
+                (procedure.getSchema() == null ? "" : " AND owner=?"));
+        return getCatalogProcedureSignature(monitor, procedure, rows);
     }
 
     @Override

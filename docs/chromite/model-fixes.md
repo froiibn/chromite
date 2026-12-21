@@ -2444,6 +2444,76 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
     앞의 반쪽 없음, 쌍이 조각 안이면 그대로).
   - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·DB2·일반 드라이버의 연결(앱 이름), TXT·XLSX 내보내기, 데이터 옮기기와 쿼리
     실행의 진행 글, 세션 관리자(PostgreSQL, Altibase), 데이터 찾기, SQL Server 백업·복원과 실행 추적, SQL Server 개체 찾기의 임시 테이블.
+## 다른 서버의 일반 모델 루틴 지우기 (2026-12-21, 결함 657)
+
+결함 628에서 찾은 것(`chromite/defect-657-overloaded-drop-other-servers`). 일반 모델을 쓰는 다른 서버도 같은 이름의 루틴(겹쳐 쓴 루틴)을 두지만,
+메타 모델이 `supportsOverloadedProcedureNames`를 말하지 않아 루틴 하나를 지우는 글이 이름뿐이었다(`DROP FUNCTION S1.F_OV`). 이름이 겹쳐 있으면
+서버가 거절하고, 하나만 남았으면 고르지 않은 루틴이라도 그 이름의 루틴을 지운다. 서버마다 루틴 하나를 가리키는 방법이 달라 결함 628의 구조(메타
+모델의 값과 서명)를 넓혔다.
+
+- 구조(ext.generic):
+  - `GenericMetaModel.getProcedureDropTarget`: DROP 뒤의 글 전체(종류, 이름이나 서명)를 메타 모델이 쓴다. `GenericProcedureManager`는 그 글을
+    `DROP ` 뒤에 붙일 뿐이다. 기본은 전과 같다. 값이 거짓이면 `FUNCTION s.f`(`getNamedProcedureDropTarget`), 참이면 종류와
+    `getProcedureSignature`(결함 628. 일반 PostgreSQL·EDB·Redshift·Snowflake·Vertica의 글은 바뀌지 않았다).
+  - `getSpecificProcedureDropTarget`: 루틴의 특정 이름으로 `SPECIFIC FUNCTION s.specific`을 쓴다. 특정 이름은 서버가 루틴 하나에 둔 이름이라
+    인수 형식을 읽거나 쓰지 않는다. 드라이버가 특정 이름을 주지 않으면 일반 목록은 그 자리에 루틴 이름을 둔다. 그래서 목록의 같은 이름 루틴이
+    같은 특정 이름을 가지면 루틴을 가를 수 없어 오류다("Cannot tell routine … from another routine of its name").
+    - 특정 이름이 루틴 이름과 같고 그 이름의 다른 루틴이 목록에 없으면 `FUNCTION s.f`(이름)를 쓴다. 드라이버가 특정 이름을 주지 않았을 수
+      있고, 서버가 정한 특정 이름은 루틴 이름과 다를 수 있다(Db2는 SPECIFIC을 주지 않으면 `SQL…` 이름을 만들고, Db2 for i는 루틴 이름이 시스템
+      이름이 될 수 없으면 만든다). 그 이름의 루틴이 서버에 하나면 이름이 정확하고, 목록에 보이지 않는 같은 이름의 루틴이 있으면 서버가 거절한다.
+      겹쳐 쓴 이름에서 다른 루틴들의 특정 이름이 다르면 루틴 이름과 같은 특정 이름도 서버의 것이라 `SPECIFIC`을 쓴다.
+  - `getCatalogProcedureSignature`·`readCatalogProcedureRows`: 서버 카탈로그가 루틴에 둔 인수 목록으로 `s.f(integer,char(10))`을 쓴다. 같은
+    스키마·이름의 카탈로그 행 가운데 루틴의 특정 이름인 행을 쓰고, 특정 이름이 없으면 행이 하나일 때만 쓴다. 행이 여럿이면 "Cannot tell routine …"
+    오류다. 행이 없거나 모두 다른 특정 이름이면 "no longer exists" 오류다. 루틴 이름과 같은 특정 이름은 위 목록의 대신 값일 수 있어 루틴의 것으로
+    보지 않는다. 인수 목록을 읽다 난 오류는 그대로 오류다(인수 없는 루틴을 가리키지 않게 안전한 읽기 함수를 쓰지 않음). 행이 하나일 때도
+    특정 이름을 글에 쓰지 않고 그 행의 인수 목록을 쓰므로, 목록의 특정 이름이 서버의 것과 다를 수 있다는 위 문제는 이 길에 없다.
+  - 어느 길이든 서명이나 특정 이름을 정하지 못하면 인수 없는 이름으로 대신하지 않고 지우기가 오류로 멈춘다(글이 미리 보기에 나오지 않는다).
+- 번들마다 본 것과 바꾼 것(서버의 규칙은 각 서버의 SQL 참조 문서에 따름, 이 환경에서 서버로 확인하지 못함):
+
+| 번들 | 겹쳐 쓰기 | 루틴 하나를 가리키는 DROP | 바꾼 것 |
+|---|---|---|---|
+| ext.db2.i (`DB2IMetaModel`) | 함수는 인수 형식, 프로시저는 인수 수로 | `DROP SPECIFIC FUNCTION·PROCEDURE`. 특정 이름은 늘 있다(주지 않으면 서버가 정함) | 값 참, 두 종류 모두 특정 이름 |
+| ext.db2.zos (`DB2ZOSMetaModel`) | 함수만. 프로시저 이름은 스키마에 하나 | 함수는 `DROP SPECIFIC FUNCTION`, 프로시저는 `DROP PROCEDURE 이름`(특정 이름 형식 없음) | 값 참, 함수는 특정 이름, 프로시저는 이름 |
+| ext.hsqldb (`HSQLMetaModel`) | 함수는 인수 형식, 프로시저는 인수 수로 | `DROP SPECIFIC FUNCTION·PROCEDURE`. 목록이 `INFORMATION_SCHEMA.ROUTINES.SPECIFIC_NAME`을 읽는다 | 값 참, 두 종류 모두 특정 이름 |
+| ext.teradata (`TeradataMetaModel`) | 함수(UDF)만. 특정 이름은 데이터베이스에 하나 | 함수는 `DROP SPECIFIC FUNCTION`, 저장 프로시저는 `DROP PROCEDURE 이름` | 값 참, 함수는 특정 이름, 프로시저는 이름 |
+| ext.informix (`InformixMetaModel`) | 함수·프로시저 모두 인수 형식으로. 특정 이름은 만들 때 준 것만 | `DROP FUNCTION·PROCEDURE 이름(형식, …)` | 값 참, `sysprocedures`의 `paramtypes` |
+| ext.gbase8s (`GBase8sMetaModel`) | Informix와 같다(같은 `sysprocedures`, 목록이 이미 그 열을 읽음) | Informix와 같다 | 값 참, `sysprocedures`의 `paramtypes` |
+| ext.netezza (`NetezzaMetaModel`) | 함수·프로시저 모두 인수 형식으로 | `DROP FUNCTION·PROCEDURE 이름(형식, …)`. 인수 목록이 늘 있어야 한다 | 값 참, `_V_PROCEDURE.PROCEDURESIGNATURE`·`_V_FUNCTION.FUNCTIONSIGNATURE`의 인수 |
+| ext.mimer | 있음 | 자기 관리자(`MimerProcedureManager`)가 이미 `DROP SPECIFIC PROCEDURE·FUNCTION "s"."특정 이름"`을 쓴다 | 없음 |
+
+- 바꾸지 않은 다른 일반 모델 번들:
+  - 겹쳐 쓰기가 없거나 루틴 하나를 가리킬 글이 없는 서버: Derby(같은 이름의 루틴을 거절, `DROP FUNCTION`은 이름만), Firebird·CUBRID·Altibase의
+    독립 루틴(자기 관리자, 이름이 하나), 일반 SQL Server·Sybase(겹쳐 쓰기 없음, 번호 프로시저는 묶음으로 지움), SAP HANA, BigQuery, Databricks·Hive.
+  - 루틴 목록을 읽지 않는 메타 모델(`hasProcedureSupport`·`hasFunctionSupport`가 거짓): Doris, StarRocks, Databend, Greptime, Manticore, TiDB Lake,
+    SQLite(프로시저).
+  - 하나만 지울 글이 없는 서버: H2(별칭 하나에 인수 수가 다른 자바 메서드 여럿, `DROP ALIAS`는 별칭째 지움), DuckDB(매크로 겹쳐 쓰기는 한 개체,
+    `DROP MACRO`는 모두 지움). 아래 "남긴 것".
+  - 기본 메타 모델(`GenericMetaModel`)을 쓰는 ext.generic의 드라이버 항목은 값이 거짓이다. 그중 "Db2 for LUW (Old 8.x)"는 함수를 겹쳐 쓰는
+    서버다. 아래 "남긴 것".
+- 고치기 전과 뒤의 글(시험 코드가 빌드한 제품의 `GenericProcedureManager` 지우기 명령을 부름. 컨테이너·데이터 소스·카탈로그 행은 가짜, 스키마
+  `S1`. 고치기 전은 고치기 전 빌드의 같은 시험 코드):
+  - 고치기 전: 일곱 메타 모델 모두 어느 루틴을 골라도 `DROP FUNCTION S1.F_OV`·`DROP PROCEDURE S1.P_OV`(Netezza는 `DB1.S1.P_OV`)였다.
+  - Db2 for i·HSQLDB: 둘째 함수(특정 이름 `F_OV_00001`)는 `DROP SPECIFIC FUNCTION S1.F_OV_00001`, 첫째는 `DROP SPECIFIC FUNCTION S1.F_OV`, 프로시저도
+    `DROP SPECIFIC PROCEDURE S1.P_OV_00001`. 지우기 명령이 루틴을 목록에서 뺀 뒤와 Script as처럼 목록에 있을 때가 같다. 특정 이름이 없는(목록이
+    루틴 이름을 둔) 두 루틴은 오류다. 그 이름의 루틴이 하나뿐이고 특정 이름이 루틴 이름이면 고치기 전과 같은 `DROP FUNCTION S1.F_OV`, 서버가
+    만든 자기 특정 이름이 있으면 `DROP SPECIFIC FUNCTION S1.SQL261221140000123`.
+  - Db2 for z/OS·Teradata: 함수는 위와 같고, 프로시저는 전과 같이 `DROP PROCEDURE S1.P_OV`.
+  - Informix·GBase 8s(카탈로그 행 `sp_f_int`·`integer`와 `sp_f_chr`·`char(10)`): 질의는 `SELECT specificname, paramtypes::LVARCHAR FROM
+    sysprocedures WHERE procname=? AND owner=?`. 특정 이름 `sp_f_chr`인 루틴은 `DROP FUNCTION S1.f(char(10))`(프로시저는 `DROP PROCEDURE`).
+    그 행이 없어지면 "no longer exists". 특정 이름이 없는 행 둘이면 "Cannot tell routine 'S1.f' from the other 1 routine(s) of its name", 하나면
+    `DROP FUNCTION S1.f(integer,char(10))`, 없으면 "no longer exists".
+  - Netezza(`_V_PROCEDURE` 행 `P_OV(INTEGER, CHARACTER VARYING(ANY))`): `DROP PROCEDURE DB1.S1.P_OV(INTEGER, CHARACTER VARYING(ANY))`. 같은 이름의
+    행이 둘이면 오류, 없으면 "no longer exists". 함수는 `_V_FUNCTION`으로 같다.
+  - 기본 메타 모델(값이 거짓): 고치기 전과 같은 `DROP FUNCTION S1.F_OV`.
+- 같은 길을 쓰는 다른 곳:
+  - Script as ▸ DROP To와 Schema Compare의 지우기 글은 같은 관리자의 글이라 함께 바뀐다. 특정 이름 길은 매개변수를 읽지 않아, 지우기 명령이 루틴을
+    목록에서 뺀 뒤(결함 628)에도 같다. 카탈로그 길은 이름으로 카탈로그를 읽어 목록과 상관이 없다.
+  - Schema Compare의 짝짓기(결함 634): 이제 이 일곱 서버의 루틴도 `이름(입력 인수 형식)`으로 짝짓는다. 형식은 기본 읽기(매개변수, 루틴 이름마다
+    드라이버 호출 하나)다. 매개변수를 읽다 난 오류는 비교를 멈춘다(전에는 이 서버들의 매개변수를 읽지 않았다).
+  - 이 값을 읽는 곳은 루틴 DROP(`getProcedureDropTarget`)과 Schema Compare의 짝짓기뿐이다. DDL 탭, Execute Procedure, 매개변수 목록은 바뀌지 않았다.
+- 확인하지 못한 것: 일곱 서버 모두 시험 서버와 드라이버가 없다(로컬 Maven·Tycho 저장소에도 없다). 글이 서버에서 실행되는지, 드라이버가 루틴마다
+  다른 특정 이름을 주는지(jt400, IBM JCC, Teradata, Informix·GBase 8s 드라이버), `paramtypes::LVARCHAR`의 글 모양, Netezza `_V_FUNCTION`의
+  `FUNCTIONSIGNATURE` 열은 보지 못했다. 시험 코드의 이름 따옴표와 한정은 일반 방언(`GenericSQLDialect`)의 것이다.
 
 ## 이진 LOB 내보내기의 글자 경계 (2026-12-21, 결함 660)
 
@@ -2529,12 +2599,15 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
 - 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
   모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
   늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
-- 같은 이름의 루틴을 인수 형식으로 가르는 다른 서버의 일반 메타 모델도 `supportsOverloadedProcedureNames`를 말하지 않아 지우기 글에 인수가
-  없다. 문서로 확인한 것: DB2 for i(같은 이름이 둘 이상이면 이름만으로는 오류), Db2 for z/OS(함수), HSQLDB(SPECIFIC 이름, 프로시저는 매개변수
-  수로 겹침), Informix(인수 형식이나 SPECIFIC), Netezza(인수 형식이 꼭 필요), Teradata(인수 형식이나 SPECIFIC). 문서로 확인하지 못한 것:
-  GBase 8s(Informix 계열), Mimer(자기 코드 주석이 겹쳐 쓰기를 말함). 모두 다른 번들(ext.db2.i·ext.db2.zos·ext.hsqldb·ext.informix·
-  ext.gbase8s·ext.netezza·ext.teradata·ext.mimer)이라 고치지 않았다. 드라이버가 루틴마다 다른 특정 이름을 주는지는 서버가 없어 보지 못했다
-  (결함 628).
+- ext.generic의 "Db2 for LUW (Old 8.x)" 항목(`db2_luw_old`)은 기본 메타 모델이라 겹쳐 쓴 함수를 지우는 글이 이름뿐이다(Db2 LUW는 함수를 겹쳐
+  쓴다). Db2 LUW 전용 번들이 없어 그 항목에 메타 모델을 새로 붙여야 한다(`plugin.xml`의 메타 모델 등록, 결함 657).
+- Mimer의 루틴 지우기는 특정 이름이지만 메타 모델이 `supportsOverloadedProcedureNames`를 말하지 않아 Schema Compare가 겹쳐 쓴 루틴을 이름으로
+  짝짓는다(결함 657, 코드로 봄).
+- H2 별칭의 자바 메서드 겹쳐 쓰기와 DuckDB 매크로 겹쳐 쓰기는 하나만 지우는 문장이 없어 지우기가 모두를 지운다(결함 657, 문서로 봄).
+- Db2 for i·HSQLDB·Teradata의 루틴 DDL은 이름으로 읽어 겹쳐 쓴 루틴이 같은 정의를 보일 수 있다. GBase 8s 루틴 목록은 같은 이름의 루틴을 하나로
+  모으고 소유자를 보지 않으며, Informix 루틴 원본도 이름으로 읽는다(결함 657, 코드로 봄).
+- Db2 for z/OS의 `plugin.xml`은 프로시저 목록의 열 번호에 함수 목록의 배치(`SPECIFIC_NAME` 6번)를 쓴다. 드라이버가 프로시저 목록에 다른 배치를
+  쓰면 프로시저의 특정 이름과 종류가 어긋날 수 있다(서버 없음, 결함 657, 코드로 봄).
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
@@ -2809,3 +2882,11 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   `chromite/defect-658-text-cuts-other-bundles`). 회귀 테스트는 실행하지 않았다.
 - 2026-12-21 "이진 LOB 내보내기의 글자 경계": 글 형식 내보내기가 LOB 인코딩 Binary로 쓰는 이진 LOB을 한 디코더로 읽어 1000바이트 조각에 걸친
   여러 바이트 글자가 U+FFFD가 되지 않음(결함 660, `chromite/defect-660-binary-lob-decode`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "다른 서버의 일반 모델 루틴 지우기"(결함 657, `chromite/defect-657-overloaded-drop-other-servers`): DROP 뒤의 글 전체를 일반 메타
+  모델이 쓰고(`getProcedureDropTarget`), Db2 for i·Db2 for z/OS·HSQLDB·Teradata의 메타 모델이 겹쳐 쓴 이름을 말하며 루틴을 특정 이름(`DROP SPECIFIC
+  FUNCTION`, z/OS·Teradata 프로시저는 이름)으로, Informix·GBase 8s는 `sysprocedures`의 인수 형식으로, Netezza는 카탈로그 서명의 인수로 지움. 루틴을
+  가를 수 없으면 이름만 쓰지 않고 오류. 특정 이름이 루틴 이름인 겹쳐 쓰지 않은 루틴은 전처럼 이름으로 지움(서버가 만든 특정 이름이 다를 수
+  있다). 전에는 어느 루틴을 골라도 이름뿐이라 겹친 이름은 서버가 거절하거나 고르지 않은 루틴을 지울 수 있었다. 서버와
+  드라이버가 없어 시험 코드로 글만 확인. "남긴 것"의 결함 628 항목을 지우고 Db2 LUW (Old 8.x), Mimer 짝짓기, H2·DuckDB, 루틴 DDL·목록, z/OS 열
+  번호를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 모델 연결의 루틴 지우기(탐색기 Delete, Script as ▸ DROP To, Schema
+  Compare의 지우기 글. 값이 거짓인 메타 모델과 일반 PostgreSQL·Snowflake·Vertica는 글이 같다), 일곱 서버의 Schema Compare 루틴 짝짓기

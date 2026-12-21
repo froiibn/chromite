@@ -25,7 +25,6 @@ import com.seizia.chromite.ext.generic.model.GenericProcedure;
 import com.seizia.chromite.ext.generic.model.GenericStructContainer;
 import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.model.DBPDataSource;
-import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.edit.DBECommandContext;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.exec.DBCException;
@@ -45,13 +44,16 @@ import java.util.Map;
 /**
  * Generic procedure manager
  *
- * 설계: 같은 이름의 루틴을 인수 형식으로 가르는 서버(메타 모델의 {@code supportsOverloadedProcedureNames})에서는 DROP에 루틴의 입력 인수
- * 형식을 쓴다(메타 모델의 {@code getProcedureSignature}). 서명을 읽지 못하면 인수 없는 이름으로 대신하지 않고 오류를 낸다. 인수 없는 이름은
- * 같은 이름이 여럿이면 서버가 거절하고, 하나만 남았으면 고르지 않은 루틴이라도 그 이름의 루틴을 지운다.
+ * 설계: DROP이 루틴을 가리키는 글은 메타 모델이 쓴다({@code getProcedureDropTarget}). 같은 이름의 루틴을 가르는 서버(메타 모델의
+ * {@code supportsOverloadedProcedureNames})에서는 루틴의 입력 인수 형식({@code getProcedureSignature})이나 특정 이름(Db2·HSQLDB의
+ * {@code DROP SPECIFIC FUNCTION})으로 그 루틴 하나를 가리킨다. 그것을 읽지 못하면 인수 없는 이름으로 대신하지 않고 오류를 낸다. 인수 없는
+ * 이름은 같은 이름이 여럿이면 서버가 거절하고, 하나만 남았으면 고르지 않은 루틴이라도 그 이름의 루틴을 지운다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 서명을 메타 모델에서 받고, 읽지 못하면 인수 없는 이름을 쓰던 것을 오류로 바꿈 (결함 628,
  *   docs/chromite/model-fixes.md "일반 PostgreSQL 모델의 루틴 지우기")
+ * - 2026-12-21 Chromite: DROP 뒤의 글 전체(종류, SPECIFIC, 이름이나 서명)를 메타 모델에서 받음. 특정 이름으로 가리키는 서버는 종류 앞에
+ *   SPECIFIC을 쓴다 (결함 657, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
  */
 public class GenericProcedureManager extends SQLObjectEditor<GenericProcedure, GenericStructContainer> {
 
@@ -83,19 +85,11 @@ public class GenericProcedureManager extends SQLObjectEditor<GenericProcedure, G
     @Override
     protected void addObjectDeleteActions(@NotNull DBRProgressMonitor monitor, @NotNull DBCExecutionContext executionContext, @NotNull List<DBEPersistAction> actions, @NotNull ObjectDeleteCommand command, @NotNull Map<String, Object> options) throws DBException {
         GenericProcedure object = command.getObject();
-        String procedureName;
         GenericMetaModel metaModel = object.getDataSource().getMetaModel();
-        if (metaModel.supportsOverloadedProcedureNames()) {
-            // No bare name in place of the signature: it drops whichever routine has the name when only one is left
-            procedureName = metaModel.getProcedureSignature(monitor, object);
-        } else {
-            procedureName = object.getFullyQualifiedName(DBPEvaluationContext.DDL);
-        }
         actions.add(
             new SQLDatabasePersistAction(
                 ModelMessages.model_jdbc_drop_table,
-                "DROP " + object.getProcedureType().name() +  //$NON-NLS-2$
-                    " " + procedureName)
+                "DROP " + metaModel.getProcedureDropTarget(monitor, object))
         );
     }
 

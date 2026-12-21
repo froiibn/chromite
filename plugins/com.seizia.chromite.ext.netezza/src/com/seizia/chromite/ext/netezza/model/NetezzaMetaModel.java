@@ -29,13 +29,24 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 
 /**
  * NetezzaMetaModel
+ *
+ * 설계: Netezza는 한 스키마에 같은 이름의 루틴을 인수 형식으로 갈라 둘 수 있고, DROP FUNCTION·DROP PROCEDURE는 늘 인수 목록을 받는다.
+ * 그래서 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames}) DROP은 서버가 그 루틴에 둔 서명의 인수 목록을 쓴다
+ * ({@code _V_PROCEDURE.PROCEDURESIGNATURE}·{@code _V_FUNCTION.FUNCTIONSIGNATURE}, {@link #getProcedureSignature}). 루틴에 특정 이름이
+ * 없어 같은 이름의 루틴이 여럿이면 어느 것인지 알 수 없어 오류다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 루틴을 서버의 서명으로 지움. 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
  */
 public class NetezzaMetaModel extends GenericMetaModel
 {
@@ -125,6 +136,37 @@ public class NetezzaMetaModel extends GenericMetaModel
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * Routines of one name differ by their argument types, and DROP FUNCTION and DROP PROCEDURE take the argument list always.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
+     * The routine with the argument list of the signature the server keeps for it ({@code NAME(INTEGER, CHARACTER
+     * VARYING(ANY))} in {@code _V_PROCEDURE} or {@code _V_FUNCTION}), the row chosen by {@link #getCatalogProcedureSignature}.
+     */
+    @NotNull
+    @Override
+    public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        String kind = procedure.getProcedureType() == DBSProcedureType.FUNCTION ? "FUNCTION" : "PROCEDURE";
+        List<String[]> rows = readCatalogProcedureRows(monitor, procedure,
+            "SELECT '', r." + kind + "SIGNATURE FROM " + DBUtils.getQuotedIdentifier(procedure.getCatalog()) +
+                ".DEFINITION_SCHEMA._V_" + kind + " r WHERE r." + kind + "=?" + (procedure.getSchema() != null ? " AND r.SCHEMA=?" : ""));
+        for (String[] row : rows) {
+            String signature = CommonUtils.notEmpty(row[1]);
+            String name = procedure.getName();
+            int start = signature.regionMatches(true, 0, name, 0, name.length()) ? signature.indexOf('(', name.length()) : -1;
+            if (start < 0 || !signature.endsWith(")")) {
+                throw new DBException("Cannot read the arguments of routine '" + procedure.getName() + "' from its signature '" + signature + "'");
+            }
+            row[1] = signature.substring(start + 1, signature.length() - 1);
+        }
+        return getCatalogProcedureSignature(monitor, procedure, rows);
     }
 
 }

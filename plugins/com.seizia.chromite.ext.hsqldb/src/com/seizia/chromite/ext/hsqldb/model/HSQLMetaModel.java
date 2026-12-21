@@ -48,6 +48,17 @@ import java.util.regex.Pattern;
 
 /**
  * HSQLMetaModel
+ *
+ * 설계: HSQLDB는 한 스키마에 같은 이름의 함수(인수 형식이 다른)와 프로시저(인수 수가 다른)를 둘 수 있고, 루틴마다 특정 이름이 있다(주지
+ * 않으면 서버가 만든다). 루틴 목록은 그 특정 이름을 {@code INFORMATION_SCHEMA.ROUTINES}에서 읽는다. 그래서 겹쳐 쓴 이름을 알리고
+ * ({@link #supportsOverloadedProcedureNames}) DROP은 특정 이름으로 루틴 하나를 가리킨다({@code DROP SPECIFIC FUNCTION s.specific},
+ * {@link #getProcedureDropTarget}).
+ * 다만 특정 이름이 루틴 이름과 같고 그 이름의 다른 루틴이 목록에 없으면 이름으로 가리킨다. 드라이버가 특정 이름을 주지 않았으면 목록이
+ * 그 자리에 루틴 이름을 두고, 서버가 정한 특정 이름은 다를 수 있다({@code getSpecificProcedureDropTarget}).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 루틴을 특정 이름으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
  */
 public class HSQLMetaModel extends GenericMetaModel
 {
@@ -152,6 +163,25 @@ public class HSQLMetaModel extends GenericMetaModel
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * Functions of one name differ by their argument types and procedures by their number of arguments: a bare name is
+     * refused while the name is overloaded.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
+     * Functions and procedures by their specific names ({@code DROP SPECIFIC PROCEDURE}), which the routine list reads from
+     * the catalog.
+     */
+    @NotNull
+    @Override
+    public String getProcedureDropTarget(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        return getSpecificProcedureDropTarget(monitor, procedure);
     }
 
     @Override

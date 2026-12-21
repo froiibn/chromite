@@ -40,6 +40,7 @@ import com.seizia.chromite.model.impl.sql.QueryTransformerTop;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSTypedObject;
+import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -50,6 +51,16 @@ import java.util.Map;
 
 /**
  * TeradataMetaModel
+ *
+ * 설계: Teradata는 한 데이터베이스에 같은 이름의 함수를 인수 형식으로 갈라 둘 수 있고, 함수마다 데이터베이스 안에서 하나뿐인 특정 이름이
+ * 있다. 프로시저 이름은 하나뿐이고 DROP PROCEDURE는 이름만 받는다. 그래서 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames})
+ * DROP은 함수를 특정 이름으로({@code DROP SPECIFIC FUNCTION db.specific}), 프로시저를 이름으로 가리킨다({@link #getProcedureDropTarget}).
+ * 다만 특정 이름이 루틴 이름과 같고 그 이름의 다른 루틴이 목록에 없으면 이름으로 가리킨다. 드라이버가 특정 이름을 주지 않았으면 목록이
+ * 그 자리에 루틴 이름을 두고, 서버가 정한 특정 이름은 다를 수 있다({@code getSpecificProcedureDropTarget}).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 함수를 특정 이름으로 지움. 겹쳐 쓴 함수 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
  */
 public class TeradataMetaModel extends GenericMetaModel implements DBDValueHandlerProvider, DBCQueryTransformProvider
 {
@@ -138,6 +149,27 @@ public class TeradataMetaModel extends GenericMetaModel implements DBDValueHandl
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+    }
+
+    /**
+     * Functions of one name differ by their argument types: a bare name is refused while the name is overloaded.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
+     * Functions by their specific names ({@code DROP SPECIFIC FUNCTION}); procedures by their names, which are unique in a
+     * database (DROP PROCEDURE takes no specific name).
+     */
+    @NotNull
+    @Override
+    public String getProcedureDropTarget(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
+        if (procedure.getProcedureType() == DBSProcedureType.FUNCTION) {
+            return getSpecificProcedureDropTarget(monitor, procedure);
+        }
+        return getNamedProcedureDropTarget(procedure);
     }
 
     @Override

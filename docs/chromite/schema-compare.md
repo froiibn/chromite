@@ -81,7 +81,8 @@ SSMS·Visual Studio의 Schema Compare, DataGrip의 "Compare Content / Migrate"�
   - 테이블의 열·키·외래 키·인덱스·트리거는 모델 API(`getAttributes`, `getConstraints`, `getAssociations`, `getIndexes`, `getTriggers`)로 읽는다(테이블 디자이너와 같다).
 - 짝짓기: 같은 이름, 남은 것끼리 대소문자 무시. 오버로드된 루틴은 인자 형식을 붙인 이름(`DBPOverloadedObject`, PostgreSQL `fn_total(int4)`).
   일반 모델의 루틴은 메타 모델이 겹쳐 쓴 이름을 말할 때(`supportsOverloadedProcedureNames`) 입력 인자 형식을 붙인 이름이다(`fn_total(integer)`,
-  `SchemaComparer.readRoutineKeys`, 형식은 컨테이너마다 한 번 읽음, 일반 PostgreSQL은 질의 하나). 다른 서버의 일반 루틴은 이름이다.
+  `SchemaComparer.readRoutineKeys`, 형식은 컨테이너마다 한 번 읽음, 일반 PostgreSQL은 질의 하나). 그 값을 말하는 메타 모델은 일반 PostgreSQL·
+  Snowflake·Vertica·Db2 for i·Db2 for z/OS·HSQLDB·Teradata·Informix·GBase 8s·Netezza다. 다른 서버의 일반 루틴은 이름이다.
   원본 루틴 이름의 인자 형식은 정의처럼 원본 스키마를 대상 이름으로 바꿔 짝짓고(`f(s1.dom)` ↔ `f(s2.dom)`), 남은 것은 따옴표를 빼고 다시 짝짓는다(아래 "사용자 정의 형식").
   외래 키와 UNIQUE 제약 조건은 정의(`열 → 참조 테이블(열)`, 열 목록)로 먼저, 이름으로 다음에, 인덱스는 이름 다음에 정의(UNIQUE, 열)로 짝짓는다(자동 이름이 DB마다 다르다).
   외래 키의 참조 열은 외래 키 자신의 열마다의 참조 열이다(아래 "외래 키의 참조 열").
@@ -1293,3 +1294,6 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
   이름과 입력 인자 형식으로 짝지음. 전에는 이름으로만 짝지어 일반 PostgreSQL에서 다른 오버로드끼리 비교하고 동기화 글이 원본에도 있는 오버로드를
   지웠다. 자세한 것은 model-fixes.md "일반 모델 루틴의 Schema Compare 짝짓기". 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반
   PostgreSQL·EDB·Redshift·Snowflake·Vertica 항목의 루틴 비교와 동기화 글
+- 2026-12-21 짝짓기: Db2 for i·Db2 for z/OS·HSQLDB·Teradata·Informix·GBase 8s·Netezza의 일반 메타 모델도 겹쳐 쓴 이름을 말해 그 루틴을 이름과 입력 인자
+  형식(읽은 매개변수)으로 짝지음(결함 657, model-fixes.md "다른 서버의 일반 모델 루틴 지우기"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  그 서버들의 루틴 비교(매개변수 읽기 오류가 비교를 멈춤)와 동기화 글의 루틴 지우기
