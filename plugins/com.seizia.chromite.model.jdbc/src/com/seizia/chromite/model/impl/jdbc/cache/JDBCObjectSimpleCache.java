@@ -32,6 +32,10 @@ import java.sql.SQLException;
 
 /**
  * Simple objects cache.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 매개변수 설정이 실패하면 준비한 문장을 닫고 예외를 그대로 던짐(결함 676,
+ *   docs/chromite/model-fixes.md "JDBC 캐시의 닫지 않은 문장")
  */
 public final class JDBCObjectSimpleCache<OWNER extends DBSObject, OBJECT extends DBSObject>
     extends JDBCObjectCache<OWNER, OBJECT>
@@ -53,10 +57,16 @@ public final class JDBCObjectSimpleCache<OWNER extends DBSObject, OBJECT extends
         throws SQLException
     {
         JDBCPreparedStatement dbStat = session.prepareStatement(query);
-        if (queryParameters != null) {
-            for (int i = 0; i < queryParameters.length; i++) {
-                dbStat.setObject(i + 1, queryParameters[i]);
+        try {
+            if (queryParameters != null) {
+                for (int i = 0; i < queryParameters.length; i++) {
+                    dbStat.setObject(i + 1, queryParameters[i]);
+                }
             }
+        } catch (SQLException | RuntimeException e) {
+            // The caller closes only a statement it gets back
+            dbStat.close();
+            throw e;
         }
         return dbStat;
     }

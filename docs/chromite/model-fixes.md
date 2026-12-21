@@ -3032,6 +3032,51 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   서버에서 실행해 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Mimer Modules·Statements 폴더의 개체 탐색기 메뉴(New 항목이
   없어짐), 모듈·문장의 속성 표(글 속성은 숨김이라 보이지 않음). 모듈·문장의 지우기와 주석 편집은 바꾸지 않았다.
 
+## JDBC 캐시의 닫지 않은 문장 (2026-12-21, 결함 676)
+
+작업 672의 검토에서 찾은 것(`chromite/defect-676-jdbc-cache-statement-close`). 고치기 전 기준 `origin/command` 08cf791498.
+
+- 증상: 목록 문장을 연 뒤 문장을 닫는 블록에 들어가기 전에 예외가 나면 그 문장이 닫히지 않았다. 드라이버 쪽 커서와 쿼리 관리자의 열린 문장
+  기록이 남는다. 예외는 전처럼 묻는 곳으로 나간다.
+- 근본 원인과 고친 것(`com.seizia.chromite.model.jdbc`의 `impl.jdbc.cache`만):
+  1. `JDBCObjectWithParentCache.loadObjects`(고치기 전 `JDBCObjectWithParentCache.java:212-213`): `prepareObjectsStatement`로 문장을 받은 뒤
+     `setFetchSize`를 `try`/`finally`(`:214`, 닫기는 `:270`) 밖에서 불렀다. 드라이버가 가져오기 크기를 거절하면(`SQLException`,
+     `SQLFeatureNotSupportedException`, 확인하지 않은 예외) 문장이 남았다. 다른 캐시처럼 try-with-resources로 문장을 열고 `setFetchSize`를 그 안에서
+     부른다. 이 캐시를 쓰는 곳은 일반 드라이버의 테이블 트리거(ext.generic `TableTriggerCache`)다.
+  2. `JDBCObjectSimpleCache.prepareObjectsStatement`(고치기 전 `JDBCObjectSimpleCache.java:55-61`): 문장을 준비한 뒤 생성자로 받은 매개변수를
+     `setObject`로 넣는다. 여기서 예외가 나면 문장을 돌려주지 못해 부른 쪽(`JDBCObjectCache.loadObjects`의 try-with-resources)이 닫을 수 없었다.
+     매개변수 넣기가 실패하면(`SQLException`, 확인하지 않은 예외) 문장을 닫고 같은 예외를 다시 던진다. 이 캐시를 쓰는 곳은 Db2 모델(ext.db2)의
+     카탈로그 목록이다(스키마별 시퀀스·패키지·XML 스키마·모듈·사용자 정의 형식, 테이블 파티션·기간, 패키지·XML 스키마 의존 등).
+- 그대로인 것: 질의, 가져오기 크기, 예외 처리. 가져오기 크기 거절은 전처럼 다른 `SQLException`과 같이 처리된다(지원하지 않음이면 디버그 기록을
+  남기고 읽지 않은 것으로 둠, 그 밖에는 `DBDatabaseException`, 확인하지 않은 예외는 그대로). 다른 캐시는 가져오기 크기 거절을 따로 기록하고 넘어가지
+  않으므로 같게 두었다.
+- 같은 꾸러미의 나머지(고치지 않음, 이미 닫음): `JDBCObjectCache`·`JDBCCompositeCache`·`JDBCStructCache`·`JDBCObjectLookupCache`·
+  `JDBCStructLookupCache`는 문장을 try-with-resources로 열고 그 안에서 `setFetchSize`를 부른다. 결과 집합은 `getResultSet` 바로 다음의 `try`/`finally`나
+  try-with-resources가 닫는다. `JDBCBasicDataTypeCache`는 `getTypeInfo` 결과 집합의 가짜 문장을 돌려줄 뿐 사이에 부르는 것이 없다.
+  `JDBCLazyDataTypeCache`는 문장을 열지 않는다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 진짜 캐시 클래스를 가짜 JDBC 세션 위에서 부르고, 세션이 내준 문장을 연 수와 닫은 수를 센다.
+  가짜 문장은 `setFetchSize`나 `setObject`에서 지정한 예외를 던지고 결과 집합은 비어 있다. 고치기 전 두 클래스는 기준 커밋의 소스를 따로 컴파일해
+  클래스 경로 앞에 두었다.
+
+| 경우 | 결과(전후 같음) | 열림 / 닫힘 전 → 후 |
+|---|---|---|
+| WithParentCache, 가져오기 크기 받아들임 | 빈 목록 | 1/1 → 1/1 |
+| WithParentCache 전체, `setFetchSize`가 `SQLException` | `DBDatabaseException` | 1/0 → 1/1 |
+| WithParentCache 전체, `SQLFeatureNotSupportedException` | 빈 목록(지원하지 않음 기록) | 1/0 → 1/1 |
+| WithParentCache 전체, `UnsupportedOperationException` | 그 예외 | 1/0 → 1/1 |
+| WithParentCache 부모 하나, `SQLException` | `DBDatabaseException` | 1/0 → 1/1 |
+| SimpleCache 매개변수 둘, 받아들임 | 빈 목록 | 1/1 → 1/1 |
+| SimpleCache, `setObject`가 `SQLException` | `DBDatabaseException` | 1/0 → 1/1 |
+| SimpleCache, `setObject`가 `ClassCastException` | `DBException` "Internal driver error" | 1/0 → 1/1 |
+| SimpleCache, `setFetchSize`가 `SQLException` | `DBDatabaseException` | 1/1 → 1/1 |
+| ObjectCache, `SQLException` / `UnsupportedOperationException` | `DBDatabaseException` / `DBException` | 1/1 → 1/1 |
+| CompositeCache, `SQLException` / `SQLFeatureNotSupportedException` | `DBDatabaseException` / 빈 목록 | 1/1 → 1/1 |
+| StructCache 자식, `SQLException` | `DBDatabaseException` | 2/2 → 2/2 |
+| ObjectLookupCache·StructLookupCache 이름 찾기, `SQLException` | `DBDatabaseException` | 1/1 → 1/1 |
+
+- 확인하지 못한 것: 가져오기 크기나 매개변수를 실제로 거절하는 드라이버로는 해 보지 않았다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 드라이버의 테이블 트리거 목록, Db2 연결의 카탈로그 목록.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3131,6 +3176,9 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   데이터뱅크 섀도, 사용자 정의 형식, UDT 메서드 명세, 그룹 소속, 객체·열·도메인·시퀀스·루틴·데이터뱅크 권한. 이름만으로 관리자 기본값의 문장을
   만드는 것: 데이터뱅크, 데이터뱅크 파일, 그룹, 그룹 구성원, 프로그램(필수 암호는 물음), 사용자, 사용자 인가, 시퀀스, 시스템·프로그램·문장·사용자
   정의 형식 권한. 종류마다 필요한 값(권한을 받을 대상, 파일 이름, 형식 정의 등)이 달라 따로 본다.
+- 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
+  매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
+  `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
 
 ## 변경 이력
 
@@ -3445,3 +3493,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-21 "Mimer 모듈 만들기"(결함 674, `chromite/defect-674-mimer-module-create`): 모듈과 문장의 글을 필수 속성으로 선언해 이름을
   넣지 못해 늘 실패하던 New Module…·New Statement…를 없앰. 두 관리자가 빈 글의 CREATE·다시 만들기를 거절. 테이블 제약 조건의 문장은 맞는 Mimer
   SQL로 보고 그대로 둠. 지운 SWT UI를 적은 Mimer 주석을 고침. "남긴 것"에 이름만 길에 드는 다른 Mimer 종류를 더함. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "JDBC 캐시의 닫지 않은 문장"(결함 676, `chromite/defect-676-jdbc-cache-statement-close`): `JDBCObjectWithParentCache`가 목록 문장을
+  try-with-resources로 열어 가져오기 크기 설정이 실패해도 닫음, `JDBCObjectSimpleCache`가 매개변수 넣기가 실패하면 준비한 문장을 닫고 같은
+  예외를 던짐. 질의와 예외 처리는 그대로. "남긴 것"에 드라이버 번들의 같은 모양을 더함. 회귀 테스트는 실행하지 않았다.
