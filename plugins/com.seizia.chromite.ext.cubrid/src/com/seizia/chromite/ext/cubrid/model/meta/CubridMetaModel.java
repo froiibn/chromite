@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.cubrid.model.meta;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.cubrid.CubridConstants;
 import com.seizia.chromite.ext.cubrid.model.*;
@@ -57,11 +58,15 @@ import java.util.Map;
  * 설계: 11.2부터(다중 스키마, {@link CubridDataSource#getSupportMultiSchema}) 클래스와 트리거 이름은 소유자 안에서만 하나다. 그래서 이름으로
  * 다른 카탈로그 행을 잇는 질의는 그 버전부터 소유자도 함께 비교한다. 11.2 전에는 이름이 데이터베이스 안에서 하나이고 뷰에 소유자 열이 없는
  * 곳이 있어 이름만 쓴다.
+ * 스키마는 CUBRID 사용자라서 사용자 목록({@code db_user})을 읽지 못하면 {@link DBDatabaseException}으로 멈추고, 스키마를 선택 사항으로 두지
+ * 않아({@link #isSchemasOptional}) 연결이 서버의 오류로 실패한다. 빈 목록을 돌려주면 사용자도 개체도 없는 데이터베이스로 보여서다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 테이블 목록의 분할 클래스 제외와 테이블 트리거 질의가 11.2부터 소유자도 비교함. 다른 소유자의 분할 클래스와 이름이
  *   같은 테이블이 목록에서 빠지고, 다른 소유자의 같은 이름 테이블에 걸린 트리거가 이 테이블의 트리거로 보일 수 있었다 (결함 629,
  *   docs/chromite/model-fixes.md "CUBRID 카탈로그 질의의 소유자와 순서")
+ * - 2026-12-22 Chromite: 사용자 목록 읽기 실패를 던지고 스키마를 선택 사항에서 뺌. 기록만 남기고 빈 목록을 돌려주어 사용자가 없는 것으로
+ *   보이던 것을 고침 (결함 686, docs/chromite/model-fixes.md "CUBRID 스키마 목록 읽기 실패")
  */
 public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
     private static final Log log = Log.getLog(CubridMetaModel.class);
@@ -106,9 +111,19 @@ public class CubridMetaModel extends GenericMetaModel implements DBCQueryTransfo
 	            }
             }
         } catch (SQLException e) {
-            log.error("Cannot load user", e);
+            throw new DBDatabaseException(e, dataSource);
         }
         return users;
+    }
+
+    /**
+     * CUBRID's schemas are its users and hold every object, so a failed read of {@code db_user} must stop the connection
+     * with the server's error. Optional schemas would let {@code GenericDataSource.initialize} log the error and go on
+     * with no schema list, which shows an empty tree as if the database had no users.
+     */
+    @Override
+    public boolean isSchemasOptional() {
+        return false;
     }
 
     @NotNull
