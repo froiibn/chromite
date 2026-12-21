@@ -149,7 +149,7 @@
 | `CubridPartition.refreshObject` → `CubridTable.refreshPartition` | `ext.cubrid` | 테이블의 파티션 캐시(목록을 다시 읽음) | 맞음(**고침**, 전에는 빠짐) | `CubridPartition.java:81`, `CubridTable.java:134`. 전에는 `CubridTable.java:233`의 테이블 캐시 조회(`CubridMetaModel.java:104`)가 파티션 클래스를 빼 null. 코드로만(서버 없음) |
 | `CubridTable.refreshObject` | `ext.cubrid` | 일반 테이블 캐시 | 맞음 | 조회가 이름을 거르지 않지만 `JDBCStructLookupCache`가 행 가운데 같은 이름을 고름 |
 | Doris·StarRocks 테이블 | `ext.doris`, `ext.starrocks` | 일반 테이블 캐시 | 맞음 | 조회 `DorisMetaModel.java:131`, `StarRocksMetaModel.java:133`이 이름을 거르지 않지만 방언이 대소문자 구분(`DorisDialect.java:39`, `StarRocksDialect.java:59`)이라 같은 이름 행만 고름 |
-| `GenericProcedure`, `GenericObjectContainer`(`GenericPackage`, `GenericCatalog`, `ClickhouseCatalog`, `ClickhouseSchema`, `DatabricksSchema`, `HANASchema`, `VerticaSchema`, `MimerSchema`), `MimerProcedure`, `MimerModuleRoutine`, `MimerUdtMethod`, `VerticaUDF`, `VerticaSequence` | 여러 번들 | 없음(`return this`) | 남음 | `GenericProcedure.java:337`, `GenericObjectContainer.java:431`, `VerticaUDF.java:259`, `VerticaSequence.java:181` |
+| `GenericProcedure`, `GenericObjectContainer`(`GenericPackage`, `GenericCatalog`, `ClickhouseCatalog`, `ClickhouseSchema`, `DatabricksSchema`, `HANASchema`, `VerticaSchema`, `MimerSchema`), `MimerProcedure`, `MimerModuleRoutine`, `MimerUdtMethod`, `VerticaSequence` | 여러 번들 | 없음(`return this`) | 남음 | `GenericProcedure.java:337`, `GenericObjectContainer.java:431`, `VerticaSequence.java:181` |
 | `GenericDataSource`, `CubridDataSource`, `DenodoDataSource`, `CloudflareD1Catalog`, `IoTDBDataSource`, `MimerDataSource`, `DamengDataSource`, `DB2DataSource`, `ExasolDataSource`, `AltibaseDataSource`, `JDBCDataSource`, `DataSourceDescriptor` | 여러 번들 | — | 연결 | 각 `refreshObject`가 하위 캐시를 비우고 자기 자신 |
 | `AltibaseTable` | `ext.altibase` | `super` → 일반 테이블 캐시 | 맞음 | `AltibaseTable.java:208`, 조회 `AltibaseMetaModel.java:181`(이름) |
 | `AltibaseDbLink`, `AltibaseDirectory`, `AltibaseJob`, `AltibaseLibrary`, `AltibaseReplication` | `ext.altibase` | 각자의 한 개체 캐시 | 맞음 | `AltibaseDbLink.java:134`, `AltibaseDirectory.java:90`, `AltibaseJob.java:313`, `AltibaseLibrary.java:97`, `AltibaseReplication.java:248`(조회가 이름으로 거름) |
@@ -301,3 +301,5 @@ MariaDB 11.8, MySQL 8.4(개발 빌드에 MySQL 드라이버 파일이 없어 Mar
   대안이 대소문자만 다른 행만 받음 (결함 518, `chromite/defect-518-refresh-null-audit`). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
   MySQL·MariaDB·HANA·CUBRID 파티션 노드와 세부 정보의 새로 고침, MariaDB 패키지 새로 고침, Kingbase·GaussDB 루틴 새로 고침, SQL Server 확장 속성
   새로 고침과 이름으로 한 속성 찾기, MySQL·MariaDB(`lower_case_table_names`≠0)와 데이터 전송 스트림 모델의 이름으로 한 개체 읽기
+- 2026-12-21 감사 표에서 지운 `VerticaUDF`를 뺌(쓰는 곳이 없어 지움, 작업 667, `chromite/cleanup-667-dead-code-found-in-passing`,
+  [model-fixes.md](model-fixes.md) "작업 중 찾은 죽은 코드와 틀린 주석")

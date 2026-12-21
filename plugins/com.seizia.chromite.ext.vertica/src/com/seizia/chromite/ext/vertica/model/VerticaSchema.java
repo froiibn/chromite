@@ -34,7 +34,6 @@ import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
 import com.seizia.chromite.model.exec.jdbc.JDBCSession;
 import com.seizia.chromite.model.exec.jdbc.JDBCStatement;
-import com.seizia.chromite.model.impl.jdbc.cache.JDBCObjectLookupCache;
 import com.seizia.chromite.model.impl.jdbc.cache.JDBCStructLookupCache;
 import com.seizia.chromite.model.meta.Association;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
@@ -49,6 +48,11 @@ import java.util.List;
 
 /**
  * VerticaSchema
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 탐색기 나무와 다른 코드가 쓰지 않던 사용자 함수 읽기({@code getUserDefinedFunctions}, {@code UDFCache},
+ *   {@code VerticaUDF})를 지움. 그 질의는 {@code v_catalog.user_functions}에 없는 열 {@code schema_schema}로 걸렀다 (작업 667,
+ *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
  */
 public class VerticaSchema extends GenericSchema implements DBPSystemObject, DBPObjectStatisticsCollector
 {
@@ -64,7 +68,6 @@ public class VerticaSchema extends GenericSchema implements DBPSystemObject, DBP
     };
 
     final ProjectionCache projectionCache = new ProjectionCache();
-    final UDFCache udfCache = new UDFCache();
 
     public VerticaSchema(GenericDataSource dataSource, GenericCatalog catalog, String schemaName) {
         super(dataSource, catalog, schemaName);
@@ -152,11 +155,6 @@ public class VerticaSchema extends GenericSchema implements DBPSystemObject, DBP
     @Association
     public VerticaProjection getProjection(DBRProgressMonitor monitor, String name) throws DBException {
         return projectionCache.getObject(monitor, this, name);
-    }
-
-    @Association
-    public Collection<VerticaUDF> getUserDefinedFunctions(DBRProgressMonitor monitor) throws DBException {
-        return udfCache.getAllObjects(monitor, this);
     }
 
     @Override
@@ -265,35 +263,6 @@ public class VerticaSchema extends GenericSchema implements DBPSystemObject, DBP
             throws SQLException, DBException
         {
             return new VerticaProjectionColumn(table, dbResult);
-        }
-
-    }
-
-    public class UDFCache extends JDBCObjectLookupCache<VerticaSchema, VerticaUDF> {
-
-        UDFCache()
-        {
-            super();
-            setListOrderComparator(DBUtils.nameComparatorIgnoreCase());
-        }
-
-        @NotNull
-        @Override
-        public JDBCStatement prepareLookupStatement(@NotNull JDBCSession session, @NotNull VerticaSchema schema, @Nullable VerticaUDF object, @Nullable String objectName) throws SQLException {
-            final JDBCPreparedStatement dbStat = session.prepareStatement(
-                "SELECT * FROM v_catalog.user_functions WHERE schema_schema=?" +
-                    (object == null && objectName == null ? "" : " AND function_name=?")
-            );
-            dbStat.setString(1, schema.getName());
-            if (object != null || objectName != null) dbStat.setString(2, object != null ? object.getName() : objectName);
-            return dbStat;
-        }
-
-        @Override
-        protected VerticaUDF fetchObject(@NotNull JDBCSession session, @NotNull VerticaSchema owner, @NotNull JDBCResultSet dbResult)
-            throws SQLException, DBException
-        {
-            return new VerticaUDF(VerticaSchema.this, dbResult);
         }
 
     }

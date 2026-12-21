@@ -22,21 +22,13 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
-import com.seizia.chromite.model.DBConstants;
-import com.seizia.chromite.model.DBPDataSourceContainer;
-import com.seizia.chromite.model.DBPDataSourceFolder;
-import com.seizia.chromite.model.app.DBPDataSourceRegistry;
 import com.seizia.chromite.model.app.DBPProject;
 import com.seizia.chromite.model.app.DBPWorkspace;
 import com.seizia.chromite.model.auth.SMSessionContext;
-import com.seizia.chromite.model.connection.DBPConnectionConfiguration;
-import com.seizia.chromite.model.connection.DBPDriver;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.registry.fs.FileSystemProviderRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
-import com.seizia.chromite.utils.DataSourceUtils;
-import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
@@ -54,6 +46,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 변경 이력:
  * - 2026-12-21 Chromite: 임시 파일 연결의 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음.
  *   전에는 반쪽이 남아 저장된 이름이 깨졌다(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
+ * - 2026-12-21 Chromite: 부르는 곳이 없던 임시 파일 연결 만들기({@code createTemporaryDataSourceContainer})를 지움. 파일을 열면
+ *   새 연결 대화상자의 Connect와 같이 저장되는 연결을 만든다(ui.swing {@code DatabaseFileHandler}) (작업 667, docs/chromite/model-fixes.md
+ *   "작업 중 찾은 죽은 코드와 틀린 주석")
  */
 public class DBFUtils {
 
@@ -61,7 +56,6 @@ public class DBFUtils {
 
     public static final String DBVFS_NODE_TYPE = "dbvfs";
     public static final String PRODUCT_FEATURE_MULTI_FS = "multi-fs";
-    private static final String FILE_DATABASES_FOLDER = "File databases";
 
     private static volatile Boolean SUPPORT_MULTI_FS = null;
 
@@ -182,47 +176,6 @@ public class DBFUtils {
         } else {
             fileSystemIdCache.put(fs, id);
         }
-    }
-
-    /**
-     * Create temporary connection. Useful in case of flat files.
-     */
-    @Nullable
-    public static DBPDataSourceContainer createTemporaryDataSourceContainer(
-        @NotNull String connectionName,
-        @NotNull DBPProject project,
-        @NotNull DBPDriver driver,
-        @NotNull DBPConnectionConfiguration configuration
-    ) {
-        DBPDataSourceRegistry registry = project.getDataSourceRegistry();
-        String connectionId = "file_database_" + CommonUtils.truncateString(CommonUtils.escapeIdentifier(configuration.getDatabaseName()),
-            48) + "_" + UUID.randomUUID();
-        Optional<? extends DBPDataSourceContainer> dataSourceContainerBox = registry.getDataSources().stream()
-            .filter(dbpDataSourceContainer -> Objects.equals(
-                configuration.getDatabaseName(),
-                dbpDataSourceContainer.getExtension(DBConstants.PROP_ORIGINAL_FILE_PATH)
-            ))
-            .findAny();
-        if (dataSourceContainerBox.isPresent()) {
-            log.debug("Datasource to :" + configuration.getDatabaseName() + " already exists");
-            return dataSourceContainerBox.get();
-        }
-        DBPDataSourceContainer dsContainer = registry.createDataSource(connectionId, driver, configuration);
-        dsContainer.setExtension(DBConstants.PROP_ORIGINAL_FILE_PATH, configuration.getDatabaseName());
-        connectionName = "File - " + GeneralUtils.truncateText(connectionName, 64);
-        dsContainer.setName(DataSourceUtils.generateUniqueDataSourceName(registry, connectionName, 1));
-        dsContainer.setTemporary(true);
-        DBPDataSourceFolder folder = registry.getFolder(FILE_DATABASES_FOLDER);
-        dsContainer.setFolder(folder);
-        dsContainer.setDescription("Temporary file datasource for " + configuration.getDatabaseName());
-
-        try {
-            registry.addDataSource(dsContainer);
-        } catch (DBException e) {
-            log.error(e);
-            return null;
-        }
-        return dsContainer;
     }
 
     public static void move(@NotNull Path from, @NotNull Path to) throws IOException {

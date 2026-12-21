@@ -2412,8 +2412,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
 - 서버에 알리는 앱 이름: 사용자가 Options에서 앱 이름을 바꾸면(변수 포함) 그 글이 그대로 들어간다.
   - SQL Server 전용 드라이버(`SQLServerDataSource.getAllConnectionProperties`, 64자), 일반 공급자 SQL Server(`SQLServerGenericDataSource`, 64자).
   - 일반 드라이버(`GenericDataSource.populateClientAppName`, 드라이버가 알린 `MAX_LEN`, 없으면 48자), DB2(`DB2DataSource.openConnection`, 255자).
-- 임시 파일 연결의 이름(`DBFUtils.createTemporaryDataSourceContainer`, 64자): 임시 연결은 연결 파일에 쓰지 않는다(`isDetached`). Chromite 안에는
-  이 메서드를 부르는 곳이 없다.
+- 임시 파일 연결의 이름(`DBFUtils.createTemporaryDataSourceContainer`, 64자): 임시 연결은 연결 파일에 쓰지 않는다(`isDetached`). 부르는 곳이
+  없어 작업 667에서 지웠다(아래 "작업 중 찾은 죽은 코드와 틀린 주석").
 - 내보내기: TXT의 칸(머리글과 값, 최대 열 길이), TXT의 LOB 글(넘침 표시 앞), XLSX의 시트 이름(`WorksheetUtils`, 31자, 같은 이름이 있어 번호를
   붙일 때도). TXT의 LOB 글은 최대 열 길이보다 한 자 이상 더 읽은 뒤 자르므로 자르는 곳의 뒤 글자가 늘 있다(결함 668, 아래 "TXT 내보내기의 LOB 글과
   최대 열 길이").
@@ -2422,8 +2422,8 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
 - 보이는 값: PostgreSQL 세션의 Brief Query(`PostgreSession`, 500자), Altibase 세션의 SQL(`AltibaseServerSession`, 7자), DB2 패키지 문장의 미리 보기
   (`DB2PackageStatement`, 132자), SQL Server 실행 추적의 첫 행 값(`SQLServerExecutionTrace`, 4000자), 데이터 찾기의 표본(`DataSearch`, 200자)과 읽는
   CLOB(65536자, 한 자 더 읽어 정함), SQL Server 구조 찾기의 임시 테이블 이름 앞 116자(`SQLServerStructureAssistant`),
-  `SQLUtils.getScriptDescription`(500자)과 `JDBCUtils.limitQueryLength`. 마지막 둘은 Chromite 안에 부르는 곳이 없다(`limitQueryLength`는 주석 속
-  호출뿐).
+  `SQLUtils.getScriptDescription`(500자)과 `JDBCUtils.limitQueryLength`. 마지막 둘은 부르는 곳이 없어(`limitQueryLength`는 주석 속 호출뿐) 작업
+  667에서 지웠다.
 - 그대로 둔 곳(쌍을 가를 수 없음):
   - Oracle의 `v$session.program`(48자): 자르기 전에 인쇄 가능한 ASCII 밖의 글자를 코드 포인트마다 `?` 하나로 바꾼다(`PROGRAM_NAME_UNSAFE_CHARS`).
   - `DBFUtils`의 연결 ID(48자): `CommonUtils.escapeIdentifier`가 반쪽을 `_`로 바꾼 뒤 자른다. `DBTTaskRunRecord.normalizeResultSummary`는 이미 같은
@@ -2660,6 +2660,27 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
 - 확인하지 못한 것: 앱의 데이터 옮기기 마법사로 내보내지 않았다(같은 클래스를 시험 코드가 불렀다). 실제 DB 드라이버의 CLOB 값 객체 대신 그 글을
   돌려주는 가짜 내용 객체를 썼다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: TXT 내보내기(최대 열 길이를 둔 글 LOB 열, 머리글과 값의
   자르기).
+## 작업 중 찾은 죽은 코드와 틀린 주석 (2026-12-21, 작업 667)
+
+결함 653·654·658·661·664에서 보고만 한 것(`chromite/cleanup-667-dead-code-found-in-passing`). 지우기 전에 저장소 전체(Java, `plugin.xml`,
+`MANIFEST.MF`, 속성 파일, 시험 번들, 이 문서들)에서 이름을 찾아 부르는 곳이 없음을 확인했다. 이름으로 부르는 리플렉션·확장 등록도 없었다.
+
+- ext.vertica: `VerticaUDF`와 `VerticaSchema.UDFCache`·`getUserDefinedFunctions`를 지웠다. `plugin.xml`의 탐색기 나무는 이 연관을 쓰지 않았고, 그
+  질의는 `v_catalog.user_functions`에 없는 열 `schema_schema`로 걸렀다. Vertica 루틴은 일반 모델의 프로시저 목록으로 읽는다.
+- model.ai: `TokenCounter.truncateToTokenLimit`(구현은 `DummyTokenCounter`와 시험의 단어 세기)를 지웠다. 부르는 곳이 없었고, 대화를 모델의 토큰 한도에
+  맞추는 것은 `ChatTruncator`가 한다(오래된 메시지를 빼고, 다 들어가지 않는 메시지의 내용을 자른다).
+- model: `DBFUtils.createTemporaryDataSourceContainer`와 그것만 쓰던 `DBConstants.PROP_ORIGINAL_FILE_PATH`를 지웠다. 데이터베이스 파일 열기는
+  저장되는 연결을 만든다(ui.swing `DatabaseFileHandler`).
+- model: `SQLUtils.getScriptDescription`과 그것만 쓰던 `CREATE_PREFIX_PATTERN`·`MAX_SQL_DESCRIPTION_LENGTH`를 지웠다.
+- model.jdbc: `JDBCUtils.limitQueryLength`와 `JDBCStatementImpl.startBlock`의 주석 속 호출을 지웠다.
+- ext.mimer: `MimerModuleRoutine`의 클래스 주석을 지금 코드에 맞췄다. 지운 SWT 소스 탭(`GenericSourceViewEditor`)과 열기 처리기
+  (`NavigatorHandlerObjectOpen`) 대신 Swing의 Modify 조건(편집 가능한 `objectDefinitionText` 속성, `SourceScripts.appliesModify`)과 속성 그리드의
+  링크(`PropertiesPanel.openLink`)를 적었다. 주석은 관리자가 없어 지우기가 보이지 않는다고 적었지만, 상위 클래스에 등록된
+  `GenericProcedureManager`(ext.generic)가 이 클래스에도 적용되어(`ObjectManagerRegistry`의 상위 형식 찾기) Delete가 보이고, 결함 661 뒤로는
+  `MimerMetaModel.supportsOverloadedProcedureNames`가 참이라 지우기 글이 `DROP FUNCTION 스키마.이름(인수 형식)`이다. 주석만 고쳤고 동작은
+  그대로다("남긴 것").
+- 확인: 전체 빌드와 그 단위 시험만 돌렸다. 지운 코드는 부르는 곳이 없어 앱에서 달라지는 동작이 없다. 회귀 테스트는 실행하지 않았다. 영향받을 수
+  있는 기능: 없음(지운 코드는 불리지 않았다). 같은 번들을 Require-Bundle로 쓰는 번들은 빌드가 함께 컴파일했다.
 
 ## 확인 (2026-11-07)
 
@@ -2732,8 +2753,10 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
 - Netezza의 루틴 원본은 루틴 종류와 상관없이 `_V_PROCEDURE`를 읽고, 결함 657의 지우기 글은 함수 종류이면 `_V_FUNCTION`을 읽는다. 드라이버의
   getFunctions가 없어 목록이 결과를 내는 프로시저를 함수 종류로 두면 그 루틴의 지우기는 "no longer exists"가 될 수 있다(결함 664에서 코드로 봄,
   드라이버가 없어 확인하지 못함).
-- ext.vertica의 `VerticaUDF`와 `VerticaSchema.UDFCache`(`getUserDefinedFunctions`)는 탐색기 나무와 다른 코드가 쓰지 않는다. 그 질의의 조건 열
-  `schema_schema`는 `v_catalog.user_functions`에 없는 이름이다(결함 664에서 코드로 봄).
+- Mimer 모듈 안의 루틴(`MimerModuleRoutine`)에도 개체 탐색기의 Delete가 보인다. 이 클래스에 등록된 관리자가 없어 상위 클래스의
+  `GenericProcedureManager`가 적용되고(`canDeleteObject`가 참), 지우기 글은 그 루틴 하나의 `DROP FUNCTION|PROCEDURE 스키마.이름(인수 형식)`이다.
+  Mimer SQL은 모듈의 루틴을 모듈과 따로 지우지 않으므로(클래스 주석) 서버가 거절할 것으로 보지만 서버가 없어 확인하지 못했다. 지우기를 막을지는
+  동작을 바꾸는 일이라 작업 667(주석만)에서 하지 않았다(코드로 봄).
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
@@ -3025,3 +3048,7 @@ PostgreSQL은 특정 이름에 OID가 없는 드라이버의 루틴을 이름으
 - 2026-12-21 "TXT 내보내기의 LOB 글과 최대 열 길이"(결함 668, `chromite/defect-668-txt-lob-max-length`): 글 LOB이 최대 열 길이를 넘지 않음(넘침
   표시와 닫는 따옴표까지 최대 길이 안, 짧은 최대 길이는 다른 칸처럼 자름). 전에는 첫 2000자 조각 전체와 표시가 남았다. 늘 참인 `QUOTE_BLOBS`의
   분기와 쓰지 않게 된 값을 지움. "다른 번들의 글 자르기와 두 반쪽 문자"의 TXT LOB 글 설명을 고침. 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "작업 중 찾은 죽은 코드와 틀린 주석"(작업 667, `chromite/cleanup-667-dead-code-found-in-passing`): 부르는 곳이 없던 Vertica
+  `VerticaUDF`·`UDFCache`, `TokenCounter.truncateToTokenLimit`, `DBFUtils.createTemporaryDataSourceContainer`, `SQLUtils.getScriptDescription`,
+  `JDBCUtils.limitQueryLength`와 그것들만 쓰던 상수·주석 속 호출을 지움. `MimerModuleRoutine` 주석을 지금 코드에 맞춤. 결함 658 항목의 "부르는
+  곳이 없다"를 지웠다로 고치고 "남긴 것"의 Vertica `UDFCache` 항목을 지우고 Mimer 모듈 루틴의 Delete를 더함. 회귀 테스트는 실행하지 않았다.

@@ -41,18 +41,6 @@ public class ChatTruncatorTest {
             }
             return message.trim().split("\\s+").length;
         }
-
-        @Override
-        public String truncateToTokenLimit(String message, int tokenLimit) {
-            if (message == null || message.isBlank()) {
-                return message;
-            }
-            String[] words = message.trim().split("\\s+");
-            if (words.length <= tokenLimit) {
-                return message;
-            }
-            return String.join(" ", List.of(words).subList(0, tokenLimit));
-        }
     };
 
     private ChatTruncator truncator;

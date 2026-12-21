@@ -29,6 +29,8 @@ import java.util.Locale;
  *
  * 변경 이력:
  * - 2026-11-07 Microsoft Store 제품 삭제: 그 번들만 설정하던 IS_WINDOWS_STORE_APP를 지웠다.
+ * - 2026-12-21 Chromite: 지운 {@code DBFUtils.createTemporaryDataSourceContainer}만 쓰던 PROP_ORIGINAL_FILE_PATH를 지웠다 (작업 667,
+ *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
  */
 public class DBConstants {
 
@@ -169,7 +171,6 @@ public class DBConstants {
     public static final String PROP_FILE = "file"; //$NON-NLS-1$
     public static final String PROP_USER = "user"; //$NON-NLS-1$
     public static final String PROP_PASSWORD = "password"; //$NON-NLS-1$
-    public static final String PROP_ORIGINAL_FILE_PATH = "originalFilePath";
 
     // Driver property used by proxy wrappers like DPI.
     // Stores the original JDBC URL.
