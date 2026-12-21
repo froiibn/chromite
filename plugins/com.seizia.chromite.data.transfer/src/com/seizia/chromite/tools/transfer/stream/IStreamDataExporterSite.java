@@ -27,11 +27,19 @@ import com.seizia.chromite.model.data.DBDDisplayFormat;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.io.Writer;
 import java.nio.file.Path;
 import java.util.Map;
 
 /**
  * IStreamDataExporter
+ *
+ * 설계: 이진 데이터를 글로 쓰는 방법(LOB 인코딩)은 내보내기 설정을 가진 사이트만 안다. 열을 맞춰 쓰는 글 형식(TXT)이 쓰기 전에 그 글의
+ * 길이를 잴 수 있도록, 사이트는 같은 글을 주어진 Writer에도 쓴다(writeBinaryText).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: writeBinaryText 추가. TXT 내보내기가 이진 LOB 열의 너비를 바이트 수가 아니라 LOB 인코딩으로 쓴 글의 길이로 잼
+ *   (결함 673, docs/chromite/model-fixes.md "TXT 내보내기의 이진 LOB 열 너비와 LOB 글의 역슬래시")
  */
 public interface IStreamDataExporterSite {
 
@@ -53,6 +61,15 @@ public interface IStreamDataExporterSite {
     void flush() throws IOException;
 
     void writeBinaryData(@NotNull DBDContentStorage cs) throws IOException;
+
+    /**
+     * Writes the binary data as the text a text format writes for it (the LOB encoding of the export) to the given writer
+     * instead of the export's writer, so that a format which lines up columns can measure the text before it writes it.
+     * A site that writes no binary data as text does not support it.
+     */
+    default void writeBinaryText(@NotNull DBDContentStorage cs, @NotNull Writer writer) throws IOException {
+        throw new UnsupportedOperationException("The export site writes no binary data as text"); //$NON-NLS-1$
+    }
 
     @NotNull
     String getOutputEncoding();
