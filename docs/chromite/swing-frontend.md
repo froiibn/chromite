@@ -539,7 +539,7 @@ B단계는 `JSplitPane`만 쓴다. (2026-11-06 사용자가 끌어서 옮기기�
 |---|---|
 | `runWithProgress`, `runWithMonitor` | EDT에서 부르면 작업을 `AbstractJob`으로 돌리고 모달 진행 대화상자(`ProgressDialog`, 도넛 스피너와 작업 이름(2026-11-12까지는 길이를 모르는 막대, 앱 변경 #60), Cancel)에서 기다린다. 다른 스레드면 그 스레드에서 실행 |
 | `executeWithProgressBlocking` | SWT `DesktopUI`와 같은 Job. EDT에서는 진행 대화상자에서 기다리고(취소 시 `runnable.cancel()`), 다른 스레드는 `join` |
-| `showNotification`, `showWarningNotification` | 로그 + 메인 창 오른쪽 아래의 비모달 알림(`NotificationToast`, 레이어 창에 올림, 몇 초 뒤 사라짐, 누르면 `feedback` 실행). 2026-12-15부터 정보 알림 끄기·닫힘 시간·작업 완료 소리 설정([swing-notifications.md](swing-notifications.md)) |
+| `showNotification`, `showWarningNotification` | 로그 + 메인 창 오른쪽 아래의 비모달 알림(`NotificationToast`, 레이어 창에 올림(대화상자가 열려 있으면 그 대화상자가 소유한 창에 담아 대화상자의 오른쪽 위, 아래쪽 동작 단추를 가리지 않게), 몇 초 뒤 사라짐, 누르면 `feedback` 실행). 2026-12-15부터 정보 알림 끄기·닫힘 시간·작업 완료 소리 설정([swing-notifications.md](swing-notifications.md)) |
 
 - 진행 대화상자는 짧은 작업에서 깜빡이지 않도록 처음 300ms는 대화상자 없이 기다린다(SWT의 짧은 대기와 같은 방식).
   기다리는 동안 EDT는 모달 대화상자의 이벤트 루프에 있으므로, 작업이 `invokeAndWait`로 띄우는 대화상자(비밀번호 입력 등)도 정상으로 뜬다.
@@ -4788,3 +4788,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   칸(작업 659)(결함 658, `chromite/defect-658-text-cuts-other-bundles`, [model-fixes.md](model-fixes.md)). 회귀 테스트는 실행하지 않았다.
 - 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": "남은 것"의 XLSX 칸 자르기를 고쳐 "XLSX 칸" 항목으로 옮김(자른 칸은 알림으로 알림, 결함 659,
   `chromite/defect-659-excel-cell-cut-notice`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "DBPPlatformUI B단계 구현": 대화상자가 열려 있을 때 띄운 알림은 그 대화상자의 오른쪽 위에 뜸(동작 단추가 아래쪽에 있어서)(작업 662, `chromite/defect-662-notification-over-dialog`,
+  [swing-notifications.md](swing-notifications.md) "알림의 자리"). 회귀 테스트는 실행하지 않았다.
