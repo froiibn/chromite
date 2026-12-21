@@ -203,7 +203,8 @@ PostgreSQL 계열 스키마의 DDL(안의 개체 포함: Generate SQL ▸ DDL의
   - 정의 안의 `SFUNC`·`FINALFUNC` 같은 지원 함수는 전처럼 이름만 쓴다(`regproc` 출력, 이름이 겹치면 스키마를 붙임). `CREATE AGGREGATE`는 이 함수를
     이름과 집계 함수의 인자 형식으로 찾으므로 지원 함수가 오버로드여도 된다.
   - 일반 드라이버 연결의 루틴은 모델에 OID가 없다. PostgreSQL JDBC 드라이버는 `getFunctions`·`getProcedures`의 specific name을 `이름_OID`로 쓰므로 거기서
-    OID를 꺼낸다. 다른 꼴의 specific name을 주는 드라이버는 전처럼 이름으로 읽는다.
+    OID를 꺼낸다. 다른 꼴의 specific name을 주는 드라이버는 스키마와 이름으로 읽되, 그 이름의 루틴이 하나일 때만 그 정의를 쓴다. 여럿이면 어느 것인지
+    알 수 없어 오류다(`GenericMetaModel.getCatalogProcedureRow`, 결함 664, [model-fixes.md](model-fixes.md) "다른 서버의 일반 모델 루틴 읽기").
   - Dependencies 폴더의 Target Object는 루틴 항목(형식 `p`)을 그 OID로 찾는다. 전에는 규칙 형식(`R`)에서 규칙 이름을 루틴 사이에서 찾아(캐시의 키는
     인자 형식을 붙인 이름이라 늘 없음) 루틴의 대상이 비어 있었다.
   - 같은 까닭으로 루틴 항목의 이름(Name 열, 탐색기 노드)은 질의가 주는 `proname`이 아니라 탐색기의 루틴 이름(`agg_o(int4)`)이다. 목록을 읽을 때
@@ -299,3 +300,5 @@ upstream은 표 형식·배열을 빼면서 독립 복합 형식까지 뺐고, �
 - 2026-12-20 뷰가 `OPTION_OBJECT_ALTER`를 받는다고 알리고 그 옵션이면 트리거 없는 `CREATE OR REPLACE VIEW` 글을 줌(서버가 그 글을 주지 않는 뷰는 빈 글).
   방언이 `isViewReplaceKeepingColumns()` 참. Schema Compare가 열이 맞는 바뀐 뷰를 지우지 않고 그 글로 바꿔 권한·주석·규칙·트리거·읽는 뷰가 남는다
   (결함 601, [schema-compare.md](schema-compare.md) "뷰 바꾸기")
+- 2026-12-21 일반 드라이버 연결에서 specific name에 OID가 없는 루틴은 그 이름의 루틴이 하나일 때만 이름으로 읽은 정의를 씀. 여럿이면 오류다.
+  전에는 겹쳐 쓴 루틴마다 그 이름의 루틴 하나의 정의를 보였다(결함 664)

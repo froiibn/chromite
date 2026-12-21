@@ -26,6 +26,7 @@ import com.seizia.chromite.ext.generic.model.meta.GenericMetaModel;
 import com.seizia.chromite.ext.vertica.VerticaConstants;
 import com.seizia.chromite.ext.vertica.VerticaUtils;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCQueryTransformProvider;
 import com.seizia.chromite.model.exec.DBCQueryTransformType;
@@ -40,10 +41,22 @@ import com.seizia.chromite.model.struct.DBSEntityConstraintType;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * VerticaMetaModel
+ *
+ * 설계: Vertica는 한 스키마에 같은 이름의 함수를 인수 형식으로 갈라 둘 수 있다({@link #supportsOverloadedProcedureNames}). DROP은 모델이 읽은
+ * 매개변수로 루틴 하나를 가리킨다. 루틴 원본({@link #getProcedureDDL})도 같은 매개변수로 고른다. {@code v_catalog.user_functions}의 행에는
+ * 특정 이름이 없어, 그 이름의 행이 여럿이면 인수 형식({@code function_argument_type})이 루틴의 것과 같은 행 하나를 읽고, 하나로 정하지
+ * 못하면 다른 루틴의 원본 대신 오류를 낸다. 그 이름의 행이 하나면 그 행이다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 루틴 원본을 인수 형식이 같은 행 하나에서 읽음. 이름으로 읽어 겹쳐 쓴 루틴마다 그 이름의 모든 원본을 이어 붙여
+ *   보였다 (결함 664, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class VerticaMetaModel extends GenericMetaModel implements DBCQueryTransformProvider {
 
@@ -204,24 +217,52 @@ public class VerticaMetaModel extends GenericMetaModel implements DBCQueryTransf
         return getTableDDL(monitor, sourceObject, options);
     }
 
+    /**
+     * The definition of the routine's own {@code v_catalog.user_functions} row: the routine name alone has a row for each
+     * routine of an overloaded name. The only row of the name is the routine's. Of several, the row whose argument types
+     * ({@code function_argument_type}) are the routine's ({@link #getProcedureArgumentTypes}, the parameters DROP names the
+     * routine by), compared without case and spaces; no such row, or more than one, cannot tell the routine apart, an error.
+     */
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         GenericDataSource dataSource = sourceObject.getDataSource();
+        List<String[]> rows = new ArrayList<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read Vertica procedure source")) {
-            try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT function_definition FROM v_catalog.user_functions WHERE schema_name=? AND function_name=?")) {
+            try (JDBCPreparedStatement dbStat = session.prepareStatement("SELECT function_argument_type, function_definition FROM v_catalog.user_functions WHERE schema_name=? AND function_name=?")) {
                 dbStat.setString(1, sourceObject.getSchema().getName());
                 dbStat.setString(2, sourceObject.getName());
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
-                    StringBuilder sql = new StringBuilder();
                     while (dbResult.nextRow()) {
-                        sql.append(dbResult.getString(1));
+                        rows.add(new String[]{dbResult.getString(1), dbResult.getString(2)});
                     }
-                    return sql.toString();
                 }
             }
         } catch (SQLException e) {
             throw new DBDatabaseException(e, dataSource);
         }
+        if (rows.size() > 1) {
+            String types = getProcedureArgumentTypes(monitor, sourceObject.getContainer(), List.of(sourceObject)).get(sourceObject);
+            List<String[]> own = new ArrayList<>();
+            for (String[] row : rows) {
+                if (getTypesKey(row[0]).equals(getTypesKey(types))) {
+                    own.add(row);
+                }
+            }
+            if (own.size() != 1) {
+                throw new DBException("Cannot tell routine '" + sourceObject.getFullyQualifiedName(DBPEvaluationContext.UI) +
+                    "' from the other " + (rows.size() - 1) + " routine(s) of its name by its argument types (" + types + ")");
+            }
+            rows = own;
+        }
+        return rows.isEmpty() ? "" : CommonUtils.notEmpty(rows.get(0)[1]);
+    }
+
+    /**
+     * Argument types as compared: the catalog and the driver may write their spaces and case differently.
+     */
+    @NotNull
+    private static String getTypesKey(@Nullable String types) {
+        return CommonUtils.notEmpty(types).replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
     @Override
