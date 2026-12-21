@@ -621,6 +621,9 @@
                  objectType="com.seizia.chromite.ext.mimer.model.MimerProcedure"/>
         <manager class="com.seizia.chromite.ext.mimer.edit.MimerModuleManager"
                  objectType="com.seizia.chromite.ext.mimer.model.MimerModule"/>
+        <!-- A routine declared in a module: a manager without maker, editor or renamer, so no Delete (only DROP MODULE drops it, MimerModuleRoutine) -->
+        <manager class="com.seizia.chromite.ext.mimer.edit.MimerModuleRoutineManager"
+                 objectType="com.seizia.chromite.ext.mimer.model.MimerModuleRoutine"/>
         <manager class="com.seizia.chromite.ext.mimer.edit.MimerTableTriggerManager"
                  objectType="com.seizia.chromite.ext.mimer.model.MimerTableTrigger"/>
         <manager class="com.seizia.chromite.ext.mimer.edit.MimerIndexManager"

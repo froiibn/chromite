@@ -42,20 +42,24 @@ import java.util.Collection;
  * "belongs to a module" flag: what the app offers for a routine is decided per class, not per
  * instance. {@code MimerProcedure} declares an editable {@code objectDefinitionText} property and
  * has its own manager ({@code MimerProcedureManager}) for its standalone editing. This class
- * declares neither, so Object Explorer's Modify and Script as &gt; ALTER To do not apply to it
- * (they need that property, {@code SourceScripts#appliesModify} in ui.swing).
+ * declares no such property, so Object Explorer's Modify and Script as &gt; ALTER To do not apply
+ * to it (they need that property, {@code SourceScripts#appliesModify} in ui.swing).
  * <p>
- * The manager registered for the superclass, {@code GenericProcedureManager} (ext.generic), does
- * apply: it creates nothing, but it allows Delete, whose statement is
- * {@code DROP PROCEDURE|FUNCTION schema.name(argument types)} because
- * {@link MimerMetaModel#supportsOverloadedProcedureNames} is true. That statement names a single
- * routine of the module, which Mimer SQL does not drop apart from its module (see above).
+ * Its own manager, {@code MimerModuleRoutineManager}, is no maker, editor or renamer, so Object
+ * Explorer offers no Delete, Rename or property edits for it. The object manager registry picks a
+ * manager registered for the class itself before one registered for a superclass; without it,
+ * {@code GenericProcedureManager} (ext.generic, registered for {@link GenericProcedure}) would
+ * apply and allow Delete with {@code DROP PROCEDURE|FUNCTION schema.name(argument types)}, which
+ * names a single routine of the module. The whole module is deleted with {@code DROP MODULE}
+ * ({@code MimerModuleManager}).
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 주석을 지금 코드에 맞춤. 지운 SWT 소스 탭({@code GenericSourceViewEditor})과 열기 처리기
  *   ({@code NavigatorHandlerObjectOpen}) 대신 Swing의 Modify 조건과 속성 그리드의 링크를 적고, 이 클래스에도 상위 클래스의
  *   관리자가 적용되어 Delete가 보인다고 고침(전에는 관리자가 없어 지우기가 보이지 않는다고 적었다) (작업 667,
  *   docs/chromite/model-fixes.md "작업 중 찾은 죽은 코드와 틀린 주석")
+ * - 2026-12-21 Chromite: 이 클래스의 관리자({@code MimerModuleRoutineManager})를 등록해 상위 클래스의 {@code GenericProcedureManager}가
+ *   주던 Delete를 없앰. 모듈의 루틴은 모듈과 따로 지워지지 않는다 (결함 670, docs/chromite/model-fixes.md "Mimer 모듈 안의 루틴 지우기")
  *
  * @author Mimer Information Technology
  */
