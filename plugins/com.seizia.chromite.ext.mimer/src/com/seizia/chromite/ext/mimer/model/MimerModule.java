@@ -55,10 +55,16 @@ import java.util.Map;
  * Object Explorer's Modify and Script as &gt; ALTER To apply to procedures, functions, views,
  * triggers and packages only ({@code SourceScripts#appliesModify} in ui.swing). The module's text
  * is shown by Script as &gt; CREATE To and View DDL, read through {@link #getObjectDefinitionText}.
+ * <p>
+ * 설계: 모듈은 이름만으로 만들 수 없다. {@code CREATE MODULE}의 글 전체(선언한 루틴들)가 모듈이다. 그래서 {@code objectDefinitionText}를
+ * 필수 속성({@code required = true})으로 선언한다. 이름만 받는 Swing의 New … 길({@code NewObjectDialogs.hasUnaskedRequiredValue})이 이 선언을
+ * 보고 이 종류를 빼므로, Modules 폴더에는 New Module…이 없다. 따로 만드는 루틴(New Procedure·Function이 없음)과 같다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 클래스 주석의 지운 SWT 소스 탭({@code MimerModuleSourceViewEditor}, {@code GenericSourceViewEditor}) 설명을 지금의
  *   Swing 동작(Modify가 모듈에는 해당하지 않음)으로 고침 (결함 670, docs/chromite/model-fixes.md "Mimer 모듈 안의 루틴 지우기")
+ * - 2026-12-21 Chromite: {@code objectDefinitionText}를 필수로 선언해 이름만 받는 New Module…을 없앰. 그 길은 이름을 넣지 못해 실패했고, 넣었어도
+ *   빈 문장이었다. 지운 SWT UI를 적은 메서드 주석을 고침 (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -130,9 +136,11 @@ public class MimerModule implements DBSObject, DBPScriptObject, DBPSaveableObjec
     }
 
     /**
-     * The {@code @Property} annotation is required - without it the Source tab's Save silently
-     * discards edits instead of calling {@link #setObjectDefinitionText} (see {@code
-     * MimerProcedure}'s identical getter).
+     * The whole {@code CREATE MODULE} statement. The property is editable for the manager's
+     * drop-and-recreate edit (see the class Javadoc) and required because a module is made of
+     * this text: the name-only New … route of the Swing app leaves a type with a required value
+     * it does not ask for out, so there is no New Module… on a Modules folder. A new module has
+     * no text until one is set, and the manager refuses to run an empty one.
      * <p>
      * {@code source} must be cached on first read regardless of {@code persisted} (same pattern
      * as {@code GenericProcedure}/{@code GenericTrigger}): re-querying {@code
@@ -142,7 +150,7 @@ public class MimerModule implements DBSObject, DBPScriptObject, DBPSaveableObjec
      */
     @NotNull
     @Override
-    @Property(hidden = true, editable = true, updatable = true, order = -1)
+    @Property(hidden = true, editable = true, updatable = true, required = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         if (source == null) {
             source = persisted
@@ -212,7 +220,7 @@ public class MimerModule implements DBSObject, DBPScriptObject, DBPSaveableObjec
      * MimerMetaModel#loadProcedures} filters them out there) since a module routine isn't
      * independently creatable, alterable, or droppable; only the module's own {@code CREATE
      * MODULE} text changes one. Uses {@link MimerModuleRoutine}, not {@code MimerProcedure}, so
-     * the Source tab renders genuinely read-only - see that class's Javadoc.
+     * Object Explorer offers no Modify or Delete for it - see that class's Javadoc.
      */
     static class RoutineCache extends JDBCObjectCache<MimerModule, MimerModuleRoutine> {
         @NotNull

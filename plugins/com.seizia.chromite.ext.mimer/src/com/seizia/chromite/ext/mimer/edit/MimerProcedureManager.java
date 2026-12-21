@@ -49,12 +49,18 @@ import java.util.Map;
 /**
  * CREATE/DROP/edit for Mimer SQL procedures and functions. The "Procedures" and "Functions" tree
  * folders both bind to {@link MimerProcedure} (distinguished only by {@link DBSProcedureType});
- * {@link #detectProcedureType} pre-seeds the create dialog's Type combo from whichever folder
- * was actually clicked, since Mimer SQL (unlike Oracle/PostgreSQL) has a separate Functions folder.
+ * {@link #detectProcedureType} takes the type of a new routine from the folder it is created in,
+ * since Mimer SQL (unlike Oracle/PostgreSQL) has a separate Functions folder. The Swing app creates
+ * no routine through this manager (see {@link MimerProcedure}'s Javadoc).
  * <p>
  * Mimer SQL has no {@code ALTER FUNCTION}/{@code ALTER PROCEDURE}, so editing an existing routine's
- * body drops and recreates it - see {@link #addObjectModifyActions}. Not used for a module's own
+ * body drops and recreates it - see {@link #addObjectModifyActions}; Object Explorer's Modify and
+ * Script as &gt; ALTER To open that script in a query window. Not used for a module's own
  * routines - see {@link MimerModuleRoutine}, a separate, non-editable class for those.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 지운 SWT 만들기 대화상자(Type 콤보, 구성기)를 적은 주석을 지금 동작으로 고침
+ *   (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -96,8 +102,6 @@ public class MimerProcedureManager extends SQLObjectEditor<MimerProcedure, Gener
         GenericStructContainer structContainer = (GenericStructContainer) container;
         MimerProcedure stub = new MimerProcedure(
             structContainer, "NEW_PROCEDURE", null, null, detectProcedureType(options), null);
-        // The configurator dialog edits this same stub in place and the CREATE command
-        // executes it - see MimerProcedure's Javadoc for why it must stay one instance.
         stub.setPersisted(false);
         return stub;
     }
@@ -105,8 +109,8 @@ public class MimerProcedureManager extends SQLObjectEditor<MimerProcedure, Gener
     /**
      * Reads the actually-clicked {@code DBNDatabaseFolder} from {@link
      * DBEObjectManager#OPTION_CONTAINER} and its {@code <items property="...">} binding
-     * ({@code proceduresOnly} vs {@code functionsOnly}) so "Create New Function" pre-selects
-     * Function even though the two folders share one Java class. Falls back to {@code PROCEDURE}
+     * ({@code proceduresOnly} vs {@code functionsOnly}) so a routine created in a Functions folder
+     * is a function even though the two folders share one Java class. Falls back to {@code PROCEDURE}
      * if the folder can't be identified.
      */
     @NotNull

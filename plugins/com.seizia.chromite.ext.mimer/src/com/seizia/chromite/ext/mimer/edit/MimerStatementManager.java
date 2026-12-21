@@ -34,6 +34,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.runtime.DBWorkbench;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -44,8 +45,15 @@ import java.util.Map;
  * existing statement's body drops and recreates it - same pattern as {@link MimerModuleManager}.
  * {@code DROP STATEMENT} takes no {@code CASCADE} clause at all, unlike Domain/Schema/Trigger/
  * Module here, so no {@code FEATURE_DELETE_CASCADE}. {@link #addObjectCreateActions} executes {@link
- * MimerStatement#getObjectDefinitionText} verbatim - the configurator dialog seeds it with a
- * header + placeholder body, finished via the Source tab.
+ * MimerStatement#getObjectDefinitionText} verbatim.
+ * <p>
+ * 설계: {@link MimerModuleManager}와 같다. CREATE는 사용자가 쓴 {@code CREATE STATEMENT} 글 그대로이고, 새 문장의 글은 비어 있으므로 Swing에는
+ * 이 관리자로 만드는 명령이 없다(이름만 받는 New … 길은 필수 속성인 글을 보고 이 종류를 뺀다, {@link MimerStatement#getObjectDefinitionText}).
+ * 글이 비면 CREATE와 다시 만들기를 거절한다({@link #getDefinitionText}).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 빈 글의 CREATE·다시 만들기를 거절함. 클래스 주석의 지운 SWT 구성기 대화상자와 소스 탭 설명을 지금 동작으로 고침
+ *   (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -98,7 +106,7 @@ public class MimerStatementManager extends SQLObjectEditor<MimerStatement, Mimer
         @NotNull ObjectCreateCommand command,
         @NotNull Map<String, Object> options
     ) throws DBException {
-        actions.add(new SQLDatabasePersistAction("Create statement", command.getObject().getObjectDefinitionText(monitor, options)));
+        actions.add(new SQLDatabasePersistAction("Create statement", getDefinitionText(monitor, command.getObject(), options)));
     }
 
     @Override
@@ -127,14 +135,32 @@ public class MimerStatementManager extends SQLObjectEditor<MimerStatement, Mimer
     ) throws DBException {
         MimerStatement statement = command.getObject();
         if (command.hasProperty("objectDefinitionText")) {
+            String definition = getDefinitionText(monitor, statement, options);
             actionList.add(new SQLDatabasePersistAction("Drop statement", buildDropStatement(statement)));
-            actionList.add(new SQLDatabasePersistAction("Create statement", statement.getObjectDefinitionText(monitor, options)));
+            actionList.add(new SQLDatabasePersistAction("Create statement", definition));
         }
         if (command.hasProperty("comment")) {
             String name = "\"" + statement.getSchema().getName().replace("\"", "\"\"")
                 + "\".\"" + statement.getName().replace("\"", "\"\"") + "\"";
             MimerUtils.addCommentModifyAction(actionList, statement, "STATEMENT", name, "Comment statement", monitor);
         }
+    }
+
+    /**
+     * The statement's {@code CREATE STATEMENT} text; an empty one (a new statement whose text was
+     * never set) is refused rather than sent - see the class Javadoc.
+     */
+    @NotNull
+    private static String getDefinitionText(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull MimerStatement statement,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        String definition = statement.getObjectDefinitionText(monitor, options);
+        if (CommonUtils.isEmptyTrimmed(definition)) {
+            throw new DBException("The CREATE STATEMENT text of the statement " + statement.getName() + " is empty");
+        }
+        return definition;
     }
 
     @NotNull

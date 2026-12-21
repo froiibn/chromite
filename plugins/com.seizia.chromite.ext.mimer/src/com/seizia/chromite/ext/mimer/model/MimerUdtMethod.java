@@ -43,10 +43,15 @@ import java.util.Map;
  * {@link MimerUtils#loadProcedureColumns(GenericProcedure, DBRProgressMonitor, String)}). Always
  * reports {@link DBSProcedureType#FUNCTION} to the base class since every method has a return
  * value, same as a function - and always {@link GenericFunctionResultType#NO_TABLE}, since a
- * method (per the SQL standard) always returns exactly one scalar value, never a table. Read-only
- * for now, same reasoning as {@link MimerModuleRoutine} -
- * no manager registered, not implementing {@code DBSObjectWithScript} (so the Source tab renders
- * non-editable, matching the "no create/alter/drop yet" scope of this whole feature).
+ * method (per the SQL standard) always returns exactly one scalar value, never a table. Not
+ * created or edited here: its manager ({@code MimerUdtMethodManager}) only drops it ({@code DROP
+ * SPECIFIC METHOD}), and a new method starts as a {@link MimerUdtMethodSpec}. It declares no
+ * editable {@code objectDefinitionText}, so Object Explorer's Modify and Script as &gt; ALTER To
+ * do not apply to it ({@code SourceScripts#appliesModify} in ui.swing).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 지운 SWT 소스 탭과 없어진 "관리자 없음"을 적은 클래스 주석을 지금 동작(관리자는 지우기만)으로 고침
+ *   (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */

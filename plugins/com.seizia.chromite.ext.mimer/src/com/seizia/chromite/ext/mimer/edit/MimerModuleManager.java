@@ -34,6 +34,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.cache.DBSObjectCache;
 import com.seizia.chromite.runtime.DBWorkbench;
+import org.jkiss.utils.CommonUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -42,8 +43,16 @@ import java.util.Map;
  * CREATE/DROP support for Mimer SQL modules. Mimer SQL has no {@code ALTER MODULE}, so editing an
  * existing module's body drops and recreates it (the drop half never carries {@code CASCADE},
  * unlike a plain delete via the stock delete-confirmation checkbox). {@link
- * #addObjectCreateActions} executes {@link MimerModule#getObjectDefinitionText} verbatim - the
- * configurator dialog seeds it with a one-routine template, finished via the Source tab.
+ * #addObjectCreateActions} executes {@link MimerModule#getObjectDefinitionText} verbatim.
+ * <p>
+ * 설계: 모듈의 CREATE는 사용자가 쓴 {@code CREATE MODULE} 글 그대로다. 관리자가 지어낸 틀(자리 표시 루틴)을 실행하지 않는다. 새 모듈의 글은
+ * 비어 있으므로 Swing에는 이 관리자로 모듈을 만드는 명령이 없다(이름만 받는 New … 길은 필수 속성인 글을 보고 이 종류를 뺀다,
+ * {@link MimerModule#getObjectDefinitionText}). 모듈은 쿼리 창에서 {@code CREATE MODULE}로 만든다. 글이 비면 CREATE와 다시 만들기를 거절한다
+ * ({@link #getDefinitionText}): 빈 문장을 보내지 않고, 다시 만들기에서는 DROP만 실행되어 모듈을 잃지 않게 한다.
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 빈 글의 CREATE·다시 만들기를 거절함. 클래스 주석의 지운 SWT 구성기 대화상자와 소스 탭 설명을 지금 동작으로 고침
+ *   (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -96,7 +105,7 @@ public class MimerModuleManager extends SQLObjectEditor<MimerModule, MimerSchema
         @NotNull ObjectCreateCommand command,
         @NotNull Map<String, Object> options
     ) throws DBException {
-        actions.add(new SQLDatabasePersistAction("Create module", command.getObject().getObjectDefinitionText(monitor, options)));
+        actions.add(new SQLDatabasePersistAction("Create module", getDefinitionText(monitor, command.getObject(), options)));
     }
 
     @Override
@@ -126,14 +135,32 @@ public class MimerModuleManager extends SQLObjectEditor<MimerModule, MimerSchema
     ) throws DBException {
         MimerModule module = command.getObject();
         if (command.hasProperty("objectDefinitionText")) {
+            String definition = getDefinitionText(monitor, module, options);
             actionList.add(new SQLDatabasePersistAction("Drop module", buildDropStatement(module)));
-            actionList.add(new SQLDatabasePersistAction("Create module", module.getObjectDefinitionText(monitor, options)));
+            actionList.add(new SQLDatabasePersistAction("Create module", definition));
         }
         if (command.hasProperty("comment")) {
             String name = "\"" + module.getSchema().getName().replace("\"", "\"\"")
                 + "\".\"" + module.getName().replace("\"", "\"\"") + "\"";
             MimerUtils.addCommentModifyAction(actionList, module, "MODULE", name, "Comment module", monitor);
         }
+    }
+
+    /**
+     * The module's {@code CREATE MODULE} text; an empty one (a new module whose text was never set)
+     * is refused rather than sent - see the class Javadoc.
+     */
+    @NotNull
+    private static String getDefinitionText(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull MimerModule module,
+        @NotNull Map<String, Object> options
+    ) throws DBException {
+        String definition = module.getObjectDefinitionText(monitor, options);
+        if (CommonUtils.isEmptyTrimmed(definition)) {
+            throw new DBException("The CREATE MODULE text of the module " + module.getName() + " is empty");
+        }
+        return definition;
     }
 
     @NotNull

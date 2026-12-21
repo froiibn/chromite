@@ -57,6 +57,14 @@ import java.util.Map;
  * statement's source drops and recreates it, same as {@link MimerModule}/{@link
  * MimerProcedure}/{@link MimerTableTrigger}. See {@link
  * com.seizia.chromite.ext.mimer.edit.MimerStatementManager}.
+ * <p>
+ * 설계: 문장은 이름만으로 만들 수 없다. {@code CREATE STATEMENT}의 글 전체가 문장이다. 그래서 {@code objectDefinitionText}를 필수 속성
+ * ({@code required = true})으로 선언해 이름만 받는 Swing의 New … 길({@code NewObjectDialogs.hasUnaskedRequiredValue})이 이 종류를 빼게 한다
+ * ({@link MimerModule}과 같음).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: {@code objectDefinitionText}를 필수로 선언해 이름만 받는 New Statement…을 없앰. 그 길은 이름을 넣지 못해 실패했고,
+ *   넣었어도 빈 문장이었다. 지운 SWT UI를 적은 주석을 고침 (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -81,10 +89,10 @@ public class MimerStatement implements DBSObject, DBPSaveableObject, DBPRefresha
 
     /**
      * For a brand-new, not-yet-created statement - see {@link
-     * com.seizia.chromite.ext.mimer.edit.MimerStatementManager}. The create dialog seeds {@link
-     * #source} (header + placeholder body) directly via {@link #setObjectDefinitionText} rather
-     * than through {@link #scrollable}/{@link #forwardOnly}, which are unused until the object
-     * is actually loaded back from the catalog.
+     * com.seizia.chromite.ext.mimer.edit.MimerStatementManager}. Its whole {@code CREATE
+     * STATEMENT} text, header included, is set with {@link #setObjectDefinitionText};
+     * {@link #scrollable}/{@link #forwardOnly} are unused until the object is actually loaded
+     * back from the catalog.
      */
     public MimerStatement(@NotNull MimerSchema schema, @NotNull String name) {
         this.schema = schema;
@@ -125,17 +133,20 @@ public class MimerStatement implements DBSObject, DBPSaveableObject, DBPRefresha
     }
 
     /**
-     * The {@code @Property} annotation is required - without it the Source tab's Save silently
-     * discards edits (see {@code MimerModule}'s identical getter for the full explanation).
+     * The whole {@code CREATE STATEMENT} statement: editable for the manager's drop-and-recreate
+     * edit and required because a statement is made of this text (see {@code MimerModule}'s
+     * identical getter for the full explanation). The Swing app does not offer that edit:
+     * Object Explorer's Modify applies to procedures, functions, views, triggers and packages
+     * only ({@code SourceScripts#appliesModify} in ui.swing).
      * {@code source} is cached on first read regardless of {@code persisted}, same reason as
      * {@code MimerModule}: {@code MimerStatementManager.addObjectModifyActions} reads this same
      * getter to build its {@code CREATE STATEMENT} action while the object is still {@code
      * persisted == true} (the DROP hasn't run yet), so a re-query here would silently return the
-     * old, pre-edit body instead of what the Source tab's Save just set.
+     * old, pre-edit body instead of the text just set.
      */
     @NotNull
     @Override
-    @Property(hidden = true, editable = true, updatable = true, order = -1)
+    @Property(hidden = true, editable = true, updatable = true, required = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException {
         if (source == null) {
             source = persisted ? buildFullSource(monitor) : "";
