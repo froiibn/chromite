@@ -1173,22 +1173,33 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 한 행씩(여러 행 INSERT 끔, 7행, 커밋 3): PostgreSQL·MySQL 모두 7행, JDBC 일괄 실행 3번(3, 3, 1행).
 - 연결 세 개를 끊고 다시 연결한 뒤 PostgreSQL 21, 10과 MySQL 5, 2를 다시 넣어도 10, 10, 1 / 2, 2, 1과 같은 행. 끝난 뒤 시험용 데이터베이스를 지우고 카탈로그로 확인했다.
 
-## 엑셀 칸 한도 (2026-12-21, 결함 659)
+## 엑셀 칸 한도 (2026-12-21, 결함 659·663)
 
 - **한도:** 엑셀 칸 하나는 32,767자(UTF-16 단위)까지다. Apache POI는 더 긴 글을 거절한다("The maximum length of cell contents (text) is 32767
-  characters"). 그래서 XLSX 내보내기(`DataExporterXLSX`, `data.office`)는 더 긴 칸 글(문자열 값과 글 LOB)을 32,767자로 잘라 쓴다. 이것은 피할 수 없다.
+  characters"). 그래서 XLSX 내보내기(`DataExporterXLSX`, `data.office`)는 더 긴 칸 글을 32,767자로 잘라 쓴다. 이것은 피할 수 없다.
+- **거치는 칸:** 이 내보내기가 쓰는 모든 글 칸이 같은 한도를 거친다(결함 663).
+  - 데이터 칸: 문자열 값, 글 LOB, 형식 설정의 NULL 글·참/거짓 글, 1900년 전 날짜를 날짜 형식으로 쓴 글.
+  - 머리글 칸: 열 이름(Header format이 label·both), 열 설명(description·both). 열 설명은 테이블 열의 주석이다.
+  - SQL 시트 칸: Export SQL을 켜면 다음 시트에 쓰는 원본 SQL(Split SQL Text를 켜면 줄마다 한 칸).
+  - 한도를 넘을 수 없는 칸(행 번호, NULL·BINARY 표시, 숫자, 날짜)은 그대로 쓴다. 시트 이름은 따로 31자로 줄인다(`WorksheetUtils`).
+- **증상(결함 663, 고치기 전):** 데이터 칸만 한도를 거쳤다. 열 설명이나 열 이름이 32,767자를 넘으면 POI가 첫 행을 쓸 때 거절해 내보내기가 실패했다
+  ("Error while exporting table row The maximum length of cell contents (text) is 32767 characters"). SQL이 32,767자를 넘으면(Split SQL Text면 한 줄이)
+  `dispose`가 예외를 잡아 로그에 "Dispose error"만 남기고, 파일의 SQL 시트는 그 칸부터 비어 있었다(내보내기는 성공으로 보임).
 - **증상(고치기 전):** 잘린 것을 사용자에게 알리지 않았다(로그에 칸마다 경고 한 줄만). 그리고 `CommonUtils.truncateString`으로 32,767자째에서 잘라
   그 자리가 두 반쪽 문자(이모지 등)의 앞 반쪽이면 반쪽만 남았고, 파일의 UTF-8은 그것을 `?`로 썼다.
 - **고친 것(사용자 결정 2026-12-21: 글자 단위로 자르고 알린다):**
   - 자르기는 `GeneralUtils.truncateText`로 두 반쪽 문자를 가르지 않는다(쌍 사이면 32,766자).
-  - 자른 칸 수와 첫 칸(데이터 행 번호, 열 이름)을 세어, 행을 다 쓴 뒤(`exportFooter`) 경고 알림 하나로 알린다: 제목 "Excel Cells Cut"(한국어
-    "Excel 칸 잘림"), 글 "파일 이름: cells cut to 32,767 characters, the most an Excel cell holds: 수 (first: row 행, column 열). CSV or TXT keeps the whole
-    text."(문구 `DTMessages.data_exporter_xlsx_cells_cut*`). 알리는 길은 넣기 롤백 알림과 같은 `DBPPlatformUI.showWarningNotification`(메인 창 오른쪽 아래의
+  - 자른 칸을 종류별로 세어, 행을 다 쓴 뒤(`exportFooter`) 경고 알림 하나로 알린다: 제목 "Excel Cells Cut"(한국어 "Excel 칸 잘림"), 글 "파일 이름:
+    cells cut to 32,767 characters, the most an Excel cell holds: 종류들. CSV or TXT keeps the whole text."(문구 `DTMessages.data_exporter_xlsx_cells_cut*`).
+    종류는 자른 칸이 있는 것만 쉼표로 잇는다: "data 수 (first: row 행, column 열)"(데이터 칸, 첫 칸의 데이터 행 번호와 열 이름), "header 수", "SQL text 수".
+    한국어는 "데이터 1개(첫 칸: 2행, txt 열), 머리글 1개, SQL 글 1개". 첫 칸의 열 이름은 100자까지 쓰고 더 길면 잘라 "…"를 붙인다(열 이름도 칸 글만큼
+    길 수 있다: SQLite에서 별칭 없는 식 열의 이름은 식의 글이다). SQL 시트는 알림 뒤의 `dispose`에서 쓰므로, `exportFooter`가 같은 글
+    (`getSqlSheetTexts`)로 자를 칸을 미리 센다. 알리는 길은 넣기 롤백 알림과 같은 `DBPPlatformUI.showWarningNotification`(메인 창 오른쪽 아래의
     경고 알림, 로그에도 한 줄)이다. 내보내기 쪽에서 마법사로 결과를 넘기는 길은 없고 모델 코드가 사용자에게 알리는 길은 이것이라, 내보내기 마법사, 저장된
     작업, 결과 표의 Export to Excel (XLSX)…·Open in Excel이 모두 같은 알림을 낸다. 실패·취소한 내보내기는 `exportFooter`를 부르지 않으므로 알리지 않는다.
   - 칸마다 쓰던 로그 경고는 지웠다(알림이 같은 내용을 한 줄로 로그에 남긴다).
-- **같은 원인의 다른 곳:** Agent의 `exportData` XLSX도 같은 한도로 자르고 결과 JSON으로 알린다([ai-agent.md](ai-agent.md) "모델에 가지 않는 글의 자르기").
-  CSV·TXT(최대 열 길이 기본 0 = 제한 없음)·JSON은 자르지 않는다.
+- **같은 원인의 다른 곳:** Agent의 `exportData` XLSX도 데이터 칸과 머리글 칸(열 이름)을 같은 한도로 자르고 결과 JSON으로 알린다([ai-agent.md](ai-agent.md)
+  "모델에 가지 않는 글의 자르기"). CSV·TXT(최대 열 길이 기본 0 = 제한 없음)·JSON은 자르지 않는다.
 
 ### 확인 (2026-12-21, `chromite/defect-659-excel-cell-cut-notice`)
 
@@ -1203,6 +1214,24 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
 - 같은 표를 CSV로 내보내면 알림이 없고, 칸은 UTF-16 32,868자·32,768자·40,000자로 원래 값 그대로다.
 - 마법사는 끝난 뒤에도 열려 있고 알림은 메인 창에 뜬다. 새 작업 공간의 기본 메인 창(1280×800)에서는 가운데의 마법사(860×600)가 알림의 왼쪽 위 일부를
   가린다(메인 창이 넓으면 가리지 않는다).
+
+### 확인 (2026-12-21, `chromite/defect-663-xlsx-other-cells-limit`)
+
+고치기 전(`origin/command` b4c5f89b26)과 고친 뒤 빌드에서 같은 내보내기를 했다. 사설 작업 공간·설정·데이터 폴더, 앱 안 테스트 에이전트, 한국어(마지막 경우는
+영어로도). 쿼리는 `@export` 명령과 같은 길(`DataExportWizard.openForExportCommand`, 형식 XLSX)로 마법사를 열어 마침. 시험용 SQLite 파일의 표 `chr_663_t`
+(2행 `txt` = `a` 32,766자 + U+1F600 + `z` 100자)와 PostgreSQL 17의 시험 스키마 `chr_663`(표 `chr_663_desc`, `txt` 열 주석 = `d` 32,766자 + U+1F600 +
+`e` 100자). 둘 다 끝에 지웠고 PostgreSQL은 카탈로그로 0개를 확인했다. 32,767자째는 모두 쌍의 앞 반쪽이다. 파일은 POI로 다시 읽었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| Export SQL, 32,869자 SQL 한 줄 | 성공으로 끝남. SQL 시트 A1이 빈 칸, 로그에 "Dispose error", 알림 없음 | SQL 시트 A1 32,766자(반쪽 없음), 알림 "SQL 글 1개" |
+| Export SQL + Split SQL Text, 셋째 줄이 32,869자 | SQL 시트 A1·A2는 쓰고 A3이 빈 칸, 로그에 "Dispose error" | A3 32,766자, 알림 "SQL 글 1개" |
+| 열 이름(별칭)이 32,866자, Header format label | 실패: "Error while exporting table row The maximum length of cell contents (text) is 32767 characters" | 성공, 머리글 A1 32,766자, 알림 "머리글 1개" |
+| PostgreSQL 열 주석 32,868자, Header format both | 같은 오류로 실패 | 성공, 설명 행 B2 32,766자, 데이터 2행 그대로, 알림 "머리글 1개" |
+| 위 셋을 한 번에(긴 별칭, 2행 `txt` 잘림, 72,931자 SQL) | (해당 없음) | 알림 "c5.xlsx: Excel 칸 한도인 32,767자로 자른 칸: 데이터 1개(첫 칸: 2행, txt 열), 머리글 1개, SQL 글 1개. CSV나 TXT는 글 전체를 씁니다." 영어는 "... holds: data 1 (first: row 2, column txt), header 1, SQL text 1. ..." |
+| 짧은 SQL, Export SQL | 알림 없음, SQL 시트 42자 | 같음 |
+
+- 고친 뒤 작업 공간 로그에는 알림 줄(경고)만 있고 "Dispose error"나 칸 길이 오류는 없다.
 
 ## upstream 대비 변경점
 
@@ -1227,8 +1256,9 @@ seq_no·rid가 있고 A·C의 nx NULL, `srcn`은 A·C의 seq_no·rid·nx NULL. `
   기본 메서드 3개, 2026-11-12, 위 "연결이 끊긴 넣기"). 업스트림과 SWT도 같은 결함이 있다.
 - 여러 행 INSERT의 문장당 행 수를 문장의 첫 행부터 셈(`ExecuteBatchWithMultipleInsert`, 2026-12-19, 위 "여러 행 INSERT의 문장당 행 수"). 업스트림과 SWT도
   같은 결함이 있다(마지막 문장이 한 행 더 실음).
-- XLSX 내보내기가 32,767자를 넘는 칸을 두 반쪽 문자 사이에서 자르지 않고, 자른 칸 수와 첫 칸을 경고 알림으로 알린다(`DataExporterXLSX`, 2026-12-21,
-  위 "엑셀 칸 한도"). 업스트림과 SWT는 반쪽을 남길 수 있고 로그에만 적는다.
+- XLSX 내보내기가 32,767자를 넘는 칸을 두 반쪽 문자 사이에서 자르지 않고, 자른 칸을 종류별로 경고 알림으로 알린다(`DataExporterXLSX`, 2026-12-21,
+  위 "엑셀 칸 한도"). 머리글 칸과 SQL 시트 칸도 한도를 거친다. 업스트림과 SWT는 반쪽을 남길 수 있고 로그에만 적으며, 긴 열 설명·이름에는 내보내기가
+  실패하고 긴 SQL에는 SQL 시트가 빈다.
 - 원본 테이블 자신을 대상으로 한 매핑을 막고, 건너뛴 테이블의 파이프는 실행하지 않는다.
 - 가져오기 자동 매핑에서 맞는 열이 없는 원본 열은 새 열 만들기가 아니라 건너뛰기.
 - 데이터베이스 노드의 원본 목록은 스키마별로 묶어 보이고(SWT는 데이터베이스에서 내보내기를 열 수 없음), 가져오기는 첫 단계에서 대상 테이블(기존 또는 새 테이블)을 고른다.
@@ -1503,3 +1533,6 @@ MariaDB `items`·`tags`, SQL Server `dbo.customers`에 지울 행 2개). 한국�
 - 2026-12-21 결함 659(`chromite/defect-659-excel-cell-cut-notice`): XLSX 내보내기가 32,767자를 넘는 칸을 두 반쪽 문자 사이에서 자르지 않고, 자른 칸 수와
   첫 칸을 경고 알림으로 알림(전에는 로그에만 적고 반쪽이 `?`로 남을 수 있었음). 위 "엑셀 칸 한도". 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능:
   내보내기 마법사·저장된 작업·결과 표의 XLSX 내보내기와 Open in Excel).
+- 2026-12-21 결함 663(`chromite/defect-663-xlsx-other-cells-limit`): XLSX 내보내기의 머리글 칸(열 이름·설명), SQL 시트 칸, 형식 설정의 글로 쓰는 데이터
+  칸도 32,767자 한도로 자르고 알림에 종류별로 셈(전에는 긴 열 설명·이름이 내보내기를 실패시켰고 긴 SQL은 SQL 시트를 말없이 비웠음). 위 "엑셀 칸 한도".
+  회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: XLSX 내보내기의 머리글과 Export SQL 시트, 자른 칸 알림).
