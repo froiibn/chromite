@@ -53,12 +53,17 @@ import java.util.*;
  *
  * 설계: GBase 8s는 한 데이터베이스에 같은 이름의 루틴을 인수 형식으로 갈라 둘 수 있다. 특정 이름은 루틴을 만들 때 준 것만 있다. 그래서
  * 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames}) DROP은 서버가 그 루틴에 둔 인수 형식으로 루틴 하나를 가리킨다
- * ({@code sysprocedures.paramtypes}, {@link #getProcedureSignature}). 같은 이름의 행 가운데 그 루틴의 것은 특정 이름으로 고르고, 특정
- * 이름이 없으면 행이 하나일 때만 쓴다.
+ * ({@code sysprocedures.paramtypes}, {@link #getProcedureSignature}).
+ * 루틴 목록은 {@code sysprocedures}의 행마다 루틴 하나를 두고 그 {@code procid}를 함께 둔다({@link GBase8sProcedure#getProcId}). 원본
+ * ({@link #getProcedureDDL})과 DROP은 그 procid의 행을 읽는다. 같은 이름의 루틴은 특정 이름이 없으면 procid로만 가를 수 있다. 목록에서
+ * 읽지 않은 루틴(procid 없음)은 같은 이름의 행 가운데 특정 이름으로 고르고, 특정 이름이 없으면 행이 하나일 때만 쓴다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 루틴을 서버의 인수 형식으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴 목록이 같은 이름의 루틴을 하나로 합치지 않고 procid를 둠. 원본과 DROP이 그 procid로 루틴의 행을 읽음.
+ *   겹쳐 쓴 루틴은 목록에 첫 하나만 보이고 원본은 같은 이름의 모든 루틴을 이어 붙였다 (결함 661, docs/chromite/model-fixes.md
+ *   "다른 서버의 일반 모델 루틴 읽기")
  */
 public class GBase8sMetaModel extends GenericMetaModel {
 
@@ -165,9 +170,18 @@ public class GBase8sMetaModel extends GenericMetaModel {
         return new GBase8sTableTrigger(genericTableBase, triggerName, resultSet);
     }
 
+    /**
+     * The body of the routine's {@code sysprocedures} row, by the {@code procid} the routine list read: the routine name alone
+     * has a row for each routine of an overloaded name. A routine not read from the catalog takes the row chosen by its
+     * specific name ({@link #getCatalogProcedureRow}).
+     */
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
-        return GBase8sUtils.getProcedureSource(monitor, sourceObject);
+        long procId = getProcId(sourceObject);
+        if (procId == 0) {
+            procId = Long.parseLong(getCatalogProcedureRow(monitor, sourceObject, readSysProcedureRows(monitor, sourceObject, "procid"))[1].trim());
+        }
+        return GBase8sUtils.getProcedureSource(monitor, sourceObject, procId);
     }
 
     /**
@@ -180,15 +194,32 @@ public class GBase8sMetaModel extends GenericMetaModel {
 
     /**
      * The routine with the argument types the server keeps for it ({@code paramtypes} of its {@code sysprocedures} row), the
-     * row chosen by the routine's specific name ({@link #getCatalogProcedureSignature}).
+     * row of the routine's {@code procid}, or chosen by its specific name ({@link #getCatalogProcedureSignature}).
      */
     @NotNull
     @Override
     public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
-        List<String[]> rows = readCatalogProcedureRows(monitor, procedure,
-            "SELECT specificname, paramtypes::LVARCHAR FROM sysprocedures WHERE procname=?" +
-                (procedure.getSchema() == null ? "" : " AND owner=?"));
-        return getCatalogProcedureSignature(monitor, procedure, rows);
+        return getCatalogProcedureSignature(monitor, procedure, readSysProcedureRows(monitor, procedure, "paramtypes::LVARCHAR"));
+    }
+
+    /**
+     * The {@code sysprocedures} rows of the routine's owner and name ({@link #readCatalogProcedureRows}): {specific name, the
+     * column}. Only the row of the routine's {@code procid} where the routine list read one.
+     */
+    @NotNull
+    private static List<String[]> readSysProcedureRows(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericProcedure procedure,
+        @NotNull String column
+    ) throws DBException {
+        long procId = getProcId(procedure);
+        return readCatalogProcedureRows(monitor, procedure,
+            "SELECT specificname, " + column + " FROM sysprocedures WHERE procname=?" +
+                (procedure.getSchema() == null ? "" : " AND owner=?") + (procId == 0 ? "" : " AND procid=" + procId));
+    }
+
+    private static long getProcId(@NotNull GenericProcedure procedure) {
+        return procedure instanceof GBase8sProcedure gbaseProcedure ? gbaseProcedure.getProcId() : 0;
     }
 
     @Override
@@ -340,10 +371,8 @@ public class GBase8sMetaModel extends GenericMetaModel {
                     if (!"0".equalsIgnoreCase(procType)) {
                         continue;
                     }
-                    if (container.hasProcedure(procedureName)) {
-                        // Seems to be a duplicate
-                        continue;
-                    }
+                    // Every row is a routine of its own: routines of one name differ by their argument types
+                    long procId = GenericUtils.safeGetLong(procObject, dbResult, "procid");
                     DBSProcedureType procedureType = switch (isProc) {
                     case "t" -> DBSProcedureType.PROCEDURE;
                     case "f" -> hasFunctionSupport() ? DBSProcedureType.FUNCTION : DBSProcedureType.UNKNOWN;
@@ -361,9 +390,10 @@ public class GBase8sMetaModel extends GenericMetaModel {
                         break;
                     }
 
-                    final GenericProcedure procedure = createProcedureImpl(container, procedureName, specificName, null,
+                    final GenericProcedure procedure = new GBase8sProcedure(container, procedureName, specificName, null,
                             procedureType,
-                            DBSProcedureType.FUNCTION.equals(procedureType) ? GenericFunctionResultType.TABLE : null);
+                            DBSProcedureType.FUNCTION.equals(procedureType) ? GenericFunctionResultType.TABLE : null,
+                            procId);
                     container.addProcedure(procedure);
                 }
             }

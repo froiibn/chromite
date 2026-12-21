@@ -2489,7 +2489,7 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   - 하나만 지울 글이 없는 서버: H2(별칭 하나에 인수 수가 다른 자바 메서드 여럿, `DROP ALIAS`는 별칭째 지움), DuckDB(매크로 겹쳐 쓰기는 한 개체,
     `DROP MACRO`는 모두 지움). 아래 "남긴 것".
   - 기본 메타 모델(`GenericMetaModel`)을 쓰는 ext.generic의 드라이버 항목은 값이 거짓이다. 그중 "Db2 for LUW (Old 8.x)"는 함수를 겹쳐 쓰는
-    서버다. 아래 "남긴 것".
+    서버라 결함 661에서 자기 메타 모델을 붙였다(아래 "다른 서버의 일반 모델 루틴 읽기").
 - 고치기 전과 뒤의 글(시험 코드가 빌드한 제품의 `GenericProcedureManager` 지우기 명령을 부름. 컨테이너·데이터 소스·카탈로그 행은 가짜, 스키마
   `S1`. 고치기 전은 고치기 전 빌드의 같은 시험 코드):
   - 고치기 전: 일곱 메타 모델 모두 어느 루틴을 골라도 `DROP FUNCTION S1.F_OV`·`DROP PROCEDURE S1.P_OV`(Netezza는 `DB1.S1.P_OV`)였다.
@@ -2535,6 +2535,59 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   22경우 모두 U+FFFD가 있어 원문과 달랐다(ASCII와 빈 값만 같음). 고친 뒤는 24경우 모두 원문을 한 번에 바꿔 이스케이프한 글과 같았다(U+FFFD
   없음). 회귀 테스트는 실행하지 않았다.
   영향받을 수 있는 기능: 위 글 형식 내보내기의 이진 LOB 값(LOB 인코딩 Binary).
+
+## 다른 서버의 일반 모델 루틴 읽기 (2026-12-21, 결함 661)
+
+결함 657에서 코드로 본 것(`chromite/defect-661-generic-routine-overload-reads`). 결함 657은 루틴 하나를 지우는 글을 루틴의 정체(특정 이름, 카탈로그의
+인수 목록)로 썼지만, 같은 서버들의 루틴 원본(DDL 탭) 읽기, GBase 8s 루틴 목록, Db2 for z/OS 프로시저 목록의 열, 그리고 Db2 LUW (Old 8.x)·Mimer의
+메타 모델 값은 여전히 루틴을 이름으로 다뤘다.
+
+- 근본 원인: 루틴 하나를 찾는 곳이 루틴의 정체가 아니라 스키마와 이름을 썼다. 같은 이름의 루틴(겹쳐 쓴 루틴)은 어느 것을 골라도 첫 루틴의
+  원본이나 그 이름의 모든 루틴 원본을 이어 붙인 글을 보였고, GBase 8s 목록은 같은 이름의 둘째 루틴부터 버렸다.
+- 구조(ext.generic `GenericMetaModel`, 결함 657의 규칙을 읽기에도 쓰게 나눔. 지우기 글은 전과 같다):
+  - `getOwnSpecificName`: 결함 657의 특정 이름 규칙. 특정 이름이 루틴 이름과 같고 목록에 같은 이름의 다른 루틴이 없으면 null(이름으로 찾음),
+    목록의 같은 이름 루틴이 같은 특정 이름을 가지면 "Cannot tell routine …" 오류, 그 밖에는 특정 이름. `getSpecificProcedureDropTarget`도 이것을 쓴다.
+  - `getCatalogProcedureRow`: 결함 657의 카탈로그 행 고르기(루틴의 특정 이름인 행, 특정 이름이 없으면 하나뿐인 행, 여럿이면 오류, 없으면
+    "no longer exists")가 고른 행을 돌려준다. `getCatalogProcedureSignature`는 그 행의 인수 목록을 쓰고, Informix·GBase 8s 원본은 그 행의 `procid`를 쓴다.
+- 번들마다 바꾼 것:
+  - Db2 for i·HSQLDB(`getProcedureDDL`): `ROUTINE_DEFINITION`을 `ROUTINE_SCHEMA`와 특정 이름(`SPECIFIC_NAME=?`)으로 읽는다. 특정 이름을 쓰지 않는
+    경우(위 null)는 이름으로 읽되, 그 이름의 행이 둘 이상이면 목록에 보이지 않는 같은 이름의 루틴이 있으므로 오류("… that the routine list does not show")다.
+  - Teradata: `SHOW` 뒤에 지우기 대상(`getProcedureDropTarget`)을 쓴다. 함수는 `SHOW SPECIFIC FUNCTION s.특정이름`(하나뿐이고 특정 이름이 루틴 이름이면
+    `SHOW FUNCTION s.f`), 저장 프로시저는 전과 같이 `SHOW PROCEDURE s.p`(이름이 데이터베이스에 하나).
+  - Informix: 원본을 `sysprocbody`에서 루틴의 `procid` 하나로 읽는다. `procid`는 `sysprocedures`의 이름·소유자 행에서 위 행 고르기로 정한다. 전에는
+    이름만으로 모든 소유자의 같은 이름 루틴 원본을 이어 붙였다. 특정 이름이 없는 겹쳐 쓴 루틴은 오류다(결함 657의 지우기와 같다).
+  - GBase 8s: 목록이 `sysprocedures` 행마다 루틴 하나를 만들고(같은 이름 건너뛰기를 없앰) 행의 `procid`를 루틴에 둔다(`GBase8sProcedure.getProcId`).
+    원본은 그 `procid`로 읽고, 지우기 글의 인수 목록 읽기도 `procid`로 행을 좁힌다. 그래서 특정 이름이 없는 겹쳐 쓴 루틴도 루틴마다 원본과 지우기
+    글이 맞다. `procid`가 없는 루틴(목록이 아닌 곳에서 만든 것)은 Informix와 같은 길이다. 목록의 소유자는 아래 "남긴 것".
+  - Db2 for z/OS(`plugin.xml`)와 ext.generic의 `indexed` 메타 모델: 루틴 메타 개체가 `REMARKS`·`PROCEDURE_TYPE`·`SPECIFIC_NAME`을 4·5·6번 열로
+    읽었다. 이 메타 개체는 getProcedures와 getFunctions 목록이 함께 쓰는데, 그 번호는 getFunctions의 배치다. getProcedures의 4~6번은 입력·출력
+    매개변수 수와 결과 집합 수이고 세 열은 7·8·9번이라, 프로시저의 특정 이름(루틴 노드의 고유 이름)이 매개변수 수가 되고 종류와 설명이 어긋났다.
+    세 열의 번호를 빼 열 이름으로 읽는다(함수 목록의 `FUNCTION_NAME`·`FUNCTION_TYPE`은 전부터 이름으로 읽었다). `indexed`는 이 저장소의 드라이버
+    항목이 쓰지 않지만 같은 원인이라 함께 고쳤다.
+  - ext.generic "Db2 for LUW (Old 8.x)"(`db2_luw_old`): 새 메타 모델 `Db2LuwLegacyMetaModel`(`plugin.xml` 메타 `db2_luw_old`, 드라이버 매개변수
+    `meta-model`). `supportsOverloadedProcedureNames`가 참이고 지우기는 특정 이름(`DROP SPECIFIC FUNCTION·PROCEDURE`, Db2 for i와 같은 규칙)이다. Db2 LUW
+    번들(ext.db2)은 ext.generic에 기대지 않아 ext.generic에 둔다. 메타 개체는 전과 같이 없다(표준 메타 모델과 같은 읽기).
+  - Mimer: `supportsOverloadedProcedureNames`가 참이다. 지우기는 전부터 자기 관리자가 특정 이름으로 쓰고, 이제 Schema Compare가 겹쳐 쓴 루틴을 이름과
+    입력 인수 형식으로 짝짓는다. `loadProcedures`의 옛 주석을 지금의 기본 읽기(특정 이름이 있는 행은 아직 없는 특정 이름이면 남기고, 없는 행은
+    이름으로 맞춤, `isFunctionListed`)에 맞게 고쳤다.
+- 확인(시험 코드가 빌드한 제품 번들의 메타 모델을 부름. 세션은 가짜이고, 가짜 카탈로그가 SQL의 조건대로 행을 돌려준다. 고치기 전은 `a44ffc72a0`의
+  바뀐 클래스와 `plugin.xml`을 같은 시험 코드에 씀):
+  - Db2 for i·HSQLDB(특정 이름 `F_OV`·`F_OV_00001`): 고치기 전 두 함수 모두 첫 함수의 정의. 고친 뒤 각자의 정의. 특정 이름이 없는(목록이 루틴
+    이름을 둔) 두 루틴은 오류, 하나뿐이면 이름으로 읽은 정의, 서버가 만든 특정 이름이면 그 이름으로 읽은 정의, 목록에 하나이고 카탈로그에 둘이면
+    오류. 프로시저도 같다.
+  - Teradata: 고치기 전 `SHOW FUNCTION S1.F_OV`. 고친 뒤 `SHOW SPECIFIC FUNCTION S1.F_OV_00001`. 프로시저는 같다.
+  - Informix·GBase 8s(소유자 `s1`의 `f` 둘, `s2`의 `f` 하나): 고치기 전 어느 루틴이든 세 루틴의 원본을 이어 붙인 글. 고친 뒤 각자의 원본(`procid`
+    101·102). 특정 이름이 없는 둘은 Informix와 목록 밖의 GBase 8s 루틴은 오류, GBase 8s 목록의 루틴은 각자의 원본과 `DROP FUNCTION s1.f(char(10))`.
+  - GBase 8s 목록(`s1`의 `f` 둘·`p`, `s2`의 `f`): 고치기 전 `f`·`p` 두 개, 고친 뒤 `procid`가 다른 네 개.
+  - Db2 for z/OS·`indexed`(getProcedures 행 `P1_SPEC`, 설명 `procedure remark`): 고치기 전 특정 이름 `0`, 종류 2(출력 매개변수 수), 설명 `2`. 고친 뒤
+    `P1_SPEC`, 1, `procedure remark`. getFunctions 행은 전후 같다.
+  - Db2 LUW (Old 8.x): 고치기 전 `DROP FUNCTION S1.F_OV`. 고친 뒤 `DROP SPECIFIC FUNCTION S1.SQL261221140000124`, 특정 이름이 없는 둘은 오류, 하나뿐이면
+    `DROP FUNCTION S1.F_OV`. 프로시저도 같다.
+  - Mimer: `supportsOverloadedProcedureNames` 고치기 전 false, 고친 뒤 true.
+- 확인하지 못한 것: 일곱 서버 모두 시험 서버와 드라이버가 없다(HSQLDB 드라이버도 로컬 저장소에 없다). 드라이버가 루틴마다 다른 특정 이름을 주는지,
+  Teradata `SHOW SPECIFIC FUNCTION`의 글, z/OS 드라이버의 getProcedures 열 배치, GBase 8s 목록 질의의 `procid` 값은 서버로 보지 못했다. 회귀 테스트는
+  실행하지 않았다. 영향받을 수 있는 기능: 이 서버들의 루틴 DDL 탭, GBase 8s 루틴 목록(같은 이름의 루틴이 모두 보임), Db2 for z/OS 프로시저의 특정
+  이름·종류·설명, Db2 LUW (Old 8.x) 항목의 루틴 지우기와 Schema Compare 짝짓기, Mimer의 Schema Compare 루틴 짝짓기.
 
 ## 확인 (2026-11-07)
 
@@ -2599,23 +2652,18 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
 - 일반 모델의 겹쳐 쓴 루틴은 탐색기와 Object Details 제목에 같은 이름으로 여럿 보인다(노드 id는 특정 이름이라 다르다). 전용 PostgreSQL
   모델처럼 인수 형식을 붙이려면(`DBPOverloadedObject`) 목록을 읽을 때 겹친 이름마다 매개변수를 미리 읽어야 한다(목록 읽기에 메타데이터 호출이
   늘고, 매개변수 읽기를 재정의한 드라이버마다 그 읽기가 목록 읽기 안에서 돈다). 새 표시라 두지 않았다(결함 624).
-- ext.generic의 "Db2 for LUW (Old 8.x)" 항목(`db2_luw_old`)은 기본 메타 모델이라 겹쳐 쓴 함수를 지우는 글이 이름뿐이다(Db2 LUW는 함수를 겹쳐
-  쓴다). Db2 LUW 전용 번들이 없어 그 항목에 메타 모델을 새로 붙여야 한다(`plugin.xml`의 메타 모델 등록, 결함 657).
-- Mimer의 루틴 지우기는 특정 이름이지만 메타 모델이 `supportsOverloadedProcedureNames`를 말하지 않아 Schema Compare가 겹쳐 쓴 루틴을 이름으로
-  짝짓는다(결함 657, 코드로 봄).
 - H2 별칭의 자바 메서드 겹쳐 쓰기와 DuckDB 매크로 겹쳐 쓰기는 하나만 지우는 문장이 없어 지우기가 모두를 지운다(결함 657, 문서로 봄).
-- Db2 for i·HSQLDB·Teradata의 루틴 DDL은 이름으로 읽어 겹쳐 쓴 루틴이 같은 정의를 보일 수 있다. GBase 8s 루틴 목록은 같은 이름의 루틴을 하나로
-  모으고 소유자를 보지 않으며, Informix 루틴 원본도 이름으로 읽는다(결함 657, 코드로 봄).
-- Db2 for z/OS의 `plugin.xml`은 프로시저 목록의 열 번호에 함수 목록의 배치(`SPECIFIC_NAME` 6번)를 쓴다. 드라이버가 프로시저 목록에 다른 배치를
-  쓰면 프로시저의 특정 이름과 종류가 어긋날 수 있다(서버 없음, 결함 657, 코드로 봄).
+- GBase 8s 루틴 목록은 컨테이너마다 현재 데이터베이스의 `sysprocedures`를 소유자 조건 없이 읽는다(고치기 전부터). 드라이버 기본값인 Oracle 모드
+  (`SQLMODE=oracle`)에서 이 모델의 스키마는 데이터베이스라(테이블 읽기의 `schema.` 접두어, 데이터베이스 이름의 시스템 스키마 목록), 소유자 조건
+  `owner=스키마`를 넣으면 목록이 빌 수 있다. 같은 까닭으로 결함 657의 지우기 글 인수 읽기(`owner=?`)도 Oracle 모드에서 "no longer exists"가 될 수
+  있다. 소유자 조건이나 다른 데이터베이스의 `db:sysprocedures` 접두어 중 무엇이 맞는지는 서버로 정해야 한다(결함 661, 코드로 봄).
+- Netezza의 루틴 DDL(`NetezzaMetaModel.getProcedureDDL`)은 이름으로 읽어 첫 행을 쓰고, Vertica의 루틴 DDL은 그 이름의 모든 루틴 원본을 이어
+  붙인다(결함 661에서 코드로 봄, 그 번들은 바꾸지 않았다).
 - Schema Compare의 루틴 키는 모델마다 형식 이름이 다르다(전용 PostgreSQL `f_ov(int4)`, 일반 PostgreSQL `f_ov(integer)`). 한쪽은 전용, 다른 쪽은
   일반 연결인 비교에서는 루틴이 짝지어지지 않는다(고치기 전에는 일반 쪽이 이름뿐이라 역시 짝이 없었다, 결함 634).
 - Snowflake·Vertica(값이 참인 다른 일반 메타 모델)의 Schema Compare 루틴 키는 기본 읽기(매개변수)다. 서버가 없어 확인하지 못했다(결함 634).
 - Schema Compare의 "다름" 루틴은 CREATE OR REPLACE로 쓴다. PostgreSQL은 입력 매개변수 이름이 바뀌는 CREATE OR REPLACE를 거절한다(42P13
   "cannot change name of input parameter"). 매개변수 이름만 다른 루틴의 동기화 글은 실행에서 멈춘다(두 모델 같다, cmp.simple, 결함 634에서 확인).
-- `MimerMetaModel.loadProcedures`(ext.mimer)의 주석은 기본 읽기가 같은 이름의 겹쳐 쓴 루틴을 이름으로 건너뛴다고 적고 있다. 이제 기본 읽기는
-  드라이버가 특정 이름을 주면 겹쳐 쓴 함수를 건너뛰지 않고, Mimer의 보충은 이미 읽힌 특정 이름을 건너뛰므로 결과는 같다. 주석만 옛
-  설명이다(코드로만 봄, 시험 서버가 없다, 결함 624).
 - 여러 스키마의 테이블 목록을 한 연결에서 동시에 읽으면(다시 연결한 뒤 열린 문서들이 노드를 함께 다시 찾을 때) 앱 기록에 쿼리 관리자 경고
   ("… meta info not found", "Can't properly handle statement close")가 남는다. 쿼리 관리자가 한 연결의 문장 기록을 잠그지 않아서이고(model
   `QMMConnectionInfo`), 읽기 결과와는 상관없다(결함 617에서 확인).
@@ -2890,3 +2938,8 @@ LOB의 바이트를 그 내용의 문자 집합(`DBDContentStorage.getCharset`)�
   드라이버가 없어 시험 코드로 글만 확인. "남긴 것"의 결함 628 항목을 지우고 Db2 LUW (Old 8.x), Mimer 짝짓기, H2·DuckDB, 루틴 DDL·목록, z/OS 열
   번호를 더함. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 일반 모델 연결의 루틴 지우기(탐색기 Delete, Script as ▸ DROP To, Schema
   Compare의 지우기 글. 값이 거짓인 메타 모델과 일반 PostgreSQL·Snowflake·Vertica는 글이 같다), 일곱 서버의 Schema Compare 루틴 짝짓기
+- 2026-12-21 "다른 서버의 일반 모델 루틴 읽기"(결함 661, `chromite/defect-661-generic-routine-overload-reads`): Db2 for i·HSQLDB 루틴 DDL을 특정
+  이름으로, Teradata는 `SHOW SPECIFIC FUNCTION`으로, Informix·GBase 8s는 `procid`로 읽음. GBase 8s 목록이 같은 이름의 루틴을 모두 두고 `procid`를
+  지님. Db2 for z/OS와 `indexed`의 프로시저 열을 이름으로 읽음. "Db2 for LUW (Old 8.x)"에 메타 모델을 붙이고 Mimer가 겹쳐 쓴 이름을 말함. 전에는
+  겹쳐 쓴 루틴이 같은 정의나 이어 붙인 정의를 보였다. 서버와 드라이버가 없어 시험 코드로 확인. "남긴 것"의 Db2 LUW (Old 8.x), Mimer 짝짓기, 루틴
+  DDL·목록, z/OS 열 번호, Mimer 주석 항목을 지우고 GBase 8s 목록의 소유자, Netezza·Vertica DDL을 더함. 회귀 테스트는 실행하지 않았다.

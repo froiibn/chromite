@@ -49,10 +49,13 @@ import java.util.Map;
  * 해서 쓰지 않는다.
  * 다만 특정 이름이 루틴 이름과 같고 그 이름의 다른 루틴이 목록에 없으면 이름으로 가리킨다. 드라이버가 특정 이름을 주지 않았으면 목록이
  * 그 자리에 루틴 이름을 두고, 서버가 정한 특정 이름은 다를 수 있다({@code getSpecificProcedureDropTarget}).
+ * 루틴 원본({@link #getProcedureDDL})도 같은 특정 이름으로 {@code QSYS2.SYSROUTINES}의 행 하나를 읽는다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 루틴을 특정 이름으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴 원본을 특정 이름으로 읽음. 이름으로 읽어 겹쳐 쓴 루틴이 모두 첫 행의 정의를 보였다 (결함 661,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class DB2IMetaModel extends GenericMetaModel
 {
@@ -172,16 +175,22 @@ public class DB2IMetaModel extends GenericMetaModel
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
         GenericDataSource dataSource = sourceObject.getDataSource();
+        // The routine's own row: an overloaded name has a row for each of its routines
+        String specificName = getOwnSpecificName(monitor, sourceObject);
         try (JDBCSession session = DBUtils.openMetaSession(monitor, sourceObject, "Read DB2 for i procedure source")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(
                 "SELECT ROUTINE_DEFINITION FROM QSYS2.SYSROUTINES " +
-                    "WHERE ROUTINE_SCHEMA=? AND ROUTINE_NAME=?"))
+                    "WHERE ROUTINE_SCHEMA=? AND " + (specificName == null ? "ROUTINE_NAME" : "SPECIFIC_NAME") + "=?"))
             {
                 dbStat.setString(1, sourceObject.getContainer().getName());
-                dbStat.setString(2, sourceObject.getName());
+                dbStat.setString(2, specificName == null ? sourceObject.getName() : specificName);
                 try (JDBCResultSet dbResult = dbStat.executeQuery()) {
                     if (dbResult.nextRow()) {
                         String definition = dbResult.getString(1);
+                        if (specificName == null && dbResult.nextRow()) {
+                            throw new DBException("Cannot tell routine '" + sourceObject.getFullyQualifiedName(DBPEvaluationContext.UI) +
+                                "' from another routine of its name that the routine list does not show");
+                        }
                         if (definition != null) {
                             definition = SQLFormatUtils.formatSQL(dataSource, definition);
                         }

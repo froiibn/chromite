@@ -35,6 +35,13 @@ import java.util.List;
 
 /**
  * Informix utils
+ *
+ * 설계: 루틴 원본은 루틴 하나의 {@code procid}로 읽는다. 어느 행이 그 루틴의 것인지는 메타 모델이 정한다
+ * ({@code InformixMetaModel.getProcedureDDL}).
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 루틴 원본을 이름 대신 {@code procid}로 읽음. 겹쳐 쓴 루틴과 다른 소유자의 같은 이름 루틴의 원본이 이어 붙어
+ *   보였다 (결함 661, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class InformixUtils {
 
@@ -75,12 +82,15 @@ public class InformixUtils {
         return sbResult.toString();
     }
 
-    public static String getProcedureSource(DBRProgressMonitor monitor, GenericProcedure procedure) throws DBException {
-        String sqlProcedure = String.format("select b.data "
-            + "from sysprocbody b "
-            + "join sysprocedures p on b.procid=p.procid "
-            + "where datakey='T' and p.procname = '%s'"
-            + "order by b.procid, b.seqno", procedure.getName());
+    /**
+     * The text of one routine, by its {@code procid}: the routine name alone has the bodies of every routine of an
+     * overloaded name and of every owner.
+     */
+    public static String getProcedureSource(DBRProgressMonitor monitor, GenericProcedure procedure, long procId) throws DBException {
+        String sqlProcedure = String.format("select data "
+            + "from sysprocbody "
+            + "where datakey='T' and procid = %d "
+            + "order by seqno", procId);
         return listToString(
             getSource(monitor, sqlProcedure, procedure.getName(),
                 procedure.getDataSource()), null);

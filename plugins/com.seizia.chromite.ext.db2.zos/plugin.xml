@@ -133,13 +133,13 @@
                 <column id="PK_NAME" index="13"/>
                 <column id="DEFERRABILITY" index="14"/>
             </object>
+            <!-- Only the columns at the same place in getProcedures and getFunctions: both lists read this object, and REMARKS,
+                 the routine type and SPECIFIC_NAME are columns 7, 8 and 9 of getProcedures but 4, 5 and 6 of getFunctions.
+                 Read by name, as FUNCTION_NAME already is. -->
             <object type="procedure">
                 <column id="PROCEDURE_CAT" index="1"/>
                 <column id="PROCEDURE_SCHEM" index="2"/>
                 <column id="PROCEDURE_NAME" index="3"/>
-                <column id="REMARKS" index="4"/>
-                <column id="PROCEDURE_TYPE" index="5"/>
-                <column id="SPECIFIC_NAME" index="6"/>
             </object>
             <object type="procedure-column">
                 <column id="PROCEDURE_CAT" index="1"/>

@@ -47,11 +47,13 @@ import java.util.Map;
  * 겹쳐 쓴 이름을 알리고({@link #supportsOverloadedProcedureNames}) DROP은 서버가 그 루틴에 둔 인수 형식으로 루틴 하나를 가리킨다
  * ({@code sysprocedures.paramtypes}, {@link #getProcedureSignature}). 같은 이름의 행 가운데 그 루틴의 것은 특정 이름으로 고르고, 특정
  * 이름이 없으면 행이 하나일 때만 쓴다. 드라이버가 알려 주는 매개변수는 특정 이름이 없으면 같은 이름의 다른 루틴 것과 가를 수 없어 쓰지
- * 않는다.
+ * 않는다. 루틴 원본({@link #getProcedureDDL})도 같은 방법으로 고른 행의 {@code procid}로 {@code sysprocbody}를 읽는다.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 루틴을 서버의 인수 형식으로 지움. 겹쳐 쓴 루틴 하나를 지우는 글이 이름뿐이라 서버가 거절했다 (결함 657,
  *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴 원본을 그 루틴의 {@code procid}로 읽음. 이름으로 읽어 겹쳐 쓴 루틴(다른 소유자의 같은 이름 루틴도)의 원본이
+ *   모두 이어 붙어 보였다 (결함 661, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class InformixMetaModel extends GenericMetaModel
 {
@@ -68,9 +70,14 @@ public class InformixMetaModel extends GenericMetaModel
         return InformixUtils.getViewSource(monitor, sourceObject);
     }
 
+    /**
+     * The body of the routine's own {@code sysprocedures} row, the row chosen by the routine's specific name
+     * ({@link #getCatalogProcedureRow}): the routine name alone has a row for each routine of an overloaded name.
+     */
     @Override
     public String getProcedureDDL(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure sourceObject) throws DBException {
-        return InformixUtils.getProcedureSource(monitor, sourceObject);
+        String[] row = getCatalogProcedureRow(monitor, sourceObject, readSysProcedureRows(monitor, sourceObject, "procid"));
+        return InformixUtils.getProcedureSource(monitor, sourceObject, Long.parseLong(row[1].trim()));
     }
 
     /**
@@ -88,10 +95,22 @@ public class InformixMetaModel extends GenericMetaModel
     @NotNull
     @Override
     public String getProcedureSignature(@NotNull DBRProgressMonitor monitor, @NotNull GenericProcedure procedure) throws DBException {
-        List<String[]> rows = readCatalogProcedureRows(monitor, procedure,
-            "SELECT specificname, paramtypes::LVARCHAR FROM sysprocedures WHERE procname=?" +
+        return getCatalogProcedureSignature(monitor, procedure, readSysProcedureRows(monitor, procedure, "paramtypes::LVARCHAR"));
+    }
+
+    /**
+     * The {@code sysprocedures} rows of the routine's owner and name ({@link #readCatalogProcedureRows}): {specific name, the
+     * column}.
+     */
+    @NotNull
+    private static List<String[]> readSysProcedureRows(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericProcedure procedure,
+        @NotNull String column
+    ) throws DBException {
+        return readCatalogProcedureRows(monitor, procedure,
+            "SELECT specificname, " + column + " FROM sysprocedures WHERE procname=?" +
                 (procedure.getSchema() == null ? "" : " AND owner=?"));
-        return getCatalogProcedureSignature(monitor, procedure, rows);
     }
     
     @Override
