@@ -3146,6 +3146,38 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: 위 표에서 끈 종류의 개체 탐색기 메뉴(New 항목이 없어짐). 지우기·이름 바꾸기·주석 편집과 둔
   종류의 New는 그대로다.
 
+## CUBRID 사용자 그룹 읽기 실패 (2026-12-21, 결함 684)
+
+결함 682의 검토에서 찾은 것(`chromite/defect-684-cubrid-user-groups-error`). 고치기 전 기준 `origin/command` f610e3429e.
+
+- 증상: 사용자 목록(`db_user`)을 읽을 때 사용자마다 그룹을 따로 읽는다. 그 질의가 실패하면 오류 없이 지나가 사용자가 그룹이 없는 것으로 보였다
+  (Object Explorer와 Object Details의 Groups 칸이 비고, Properties도 같다).
+- 근본 원인: `CubridPrivilage` 생성자(고치기 전 `CubridPrivilage.java:79`)가 `SQLException`을 잡아 `new DBException("Load group name failed", e)`를
+  만들기만 하고 던지지 않았다.
+- 고친 것(ext.cubrid만): 생성자가 `DBException`을 선언하고 `DBDatabaseException(e, 데이터 소스)`를 던진다. 사용자 목록 질의 자체가 실패할 때
+  `JDBCObjectCache.loadObjects`가 만드는 예외와 같은 모양이다. 캐시의 `fetchObject`는 이미 `DBException`을 선언하고, `loadObjects`는 그대로 다시
+  던지므로(`JDBCObjectCache.java:205-206`) 목록 읽기 전체가 오류로 멈추고 그룹이 빈 목록은 남지 않는다. 행 없이 새 사용자를 만드는
+  `CubridUserManager.createDatabaseObject`는 그룹을 읽지 않지만 생성자의 선언 때문에 `throws DBException`을 단다(상위 `SQLObjectEditor`가 이미
+  선언한다).
+- 화면: Object Explorer가 Users 폴더를 읽다 실패하면 폴더를 접고 "Can't read" 오류 대화상자를 띄운다(`ObjectExplorerPanel.showLoadError`). 다시
+  펼치면 다시 읽는다. 다른 목록 읽기 오류와 같은 길이다.
+- 같은 모양 찾기(만들기만 하고 던지지도 돌려주지도 않는 예외): `plugins/`·`test/`·`deps/`의 모든 Java 파일에서 이곳 하나뿐이다. 문장 처음의
+  `new …Exception(`, 같은 줄 `{`·`;` 뒤의 `new …Exception(`, 예외 지역 변수를 찾았고, 나머지는 모두 인수로 넘기거나 던지거나 돌려준다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 연결 없는 `CubridDataSource`와 가짜 JDBC 세션으로 생성자와 캐시의 `fetchObject`를 부른다. 가짜
+  세션의 그룹 질의는 두 행을 돌려주거나 `SQLException`(SQLState `42000`, 코드 -493)을 던진다. 고치기 전 클래스는 기준 커밋의 소스를 따로 컴파일해
+  클래스 경로 앞에 두었다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 그룹 질의 성공(생성자, `fetchObject`) | 사용자, 그룹 `DBA, PUBLIC` | 같음 |
+| 그룹 질의 실패(생성자, `fetchObject`) | 사용자, 그룹 빈 값, 오류 없음 | `DBDatabaseException` "SQL 오류 [42000]: …", 데이터 소스와 원인 `SQLException`(-493)을 가짐 |
+| 행 없는 새 사용자 | 저장 안 됨, 그룹 빈 값 | 같음 |
+
+- 확인하지 못한 것: CUBRID 시험 서버가 없어 실제 서버에서 그룹 질의가 실패하는 경우를 만들어 보지 못했고, 앱에서 Users 폴더의 오류 대화상자를
+  보지 못했다. 사용자 목록 질의와 같은 `db_user`를 읽으므로 목록은 읽고 그룹만 못 읽는 권한은 없을 것으로 보지만 서버로 확인하지 않았다.
+  회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: CUBRID 연결의 Users 폴더(Object Explorer, Object Details), New User…, 사용자 지우기 뒤의
+  새로 고침.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3254,6 +3286,10 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 드라이버 번들의 목록 문장 메서드(`prepareObjectsStatement`·`prepareLookupStatement`·`prepareChildrenStatement`)는 대부분 문장을 준비한 뒤
   매개변수를 넣고 돌려준다. 매개변수 넣기가 실패하면 그 문장은 닫히지 않는다(공용 캐시는 받지 못한 문장을 닫을 수 없다). 결함 676에서
   `JDBCObjectSimpleCache`만 고쳤다(코드로 봄).
+- CUBRID 스키마(사용자) 목록 `CubridMetaModel.loadSchemas`(`CubridMetaModel.java:108-110`)는 `db_user` 질의가 실패하면 기록만 남기고 그때까지
+  읽은 목록(보통 빈 목록)을 돌려준다. 결함 684와 같은 결과(오류 대신 틀린 목록)지만 모양이 달라 고치지 않았다(코드로 봄).
+- `DBDatabaseException`의 메시지(`DBDatabaseException.java:81`, `:90`, com.seizia.chromite.model)는 양수 오류 코드만 붙인다. CUBRID처럼 음수
+  코드를 쓰는 드라이버의 오류는 메시지 줄에 코드가 없고 원인 예외에만 있다(결함 684의 시험에서 봄).
 
 ## 변경 이력
 
@@ -3585,3 +3621,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   `chromite/defect-680-new-name-case`, [swing-create-objects.md](swing-create-objects.md) "식별자가 아닌 이름"). 회귀 테스트는 실행하지 않았다.
 - 2026-12-21 "남긴 것"의 다른 드라이버 종류 항목: DB2 스키마·시퀀스, Dameng·HANA 스키마, CUBRID 사용자의 이름만 New를 되살림(작업 681,
   `chromite/task-681-restore-name-only-new`, [swing-create-objects.md](swing-create-objects.md) "되살린 이름만 New"). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "CUBRID 사용자 그룹 읽기 실패"(결함 684, `chromite/defect-684-cubrid-user-groups-error`): `CubridPrivilage` 생성자가 그룹 질의의
+  `SQLException`을 `DBDatabaseException`으로 던짐(만들기만 하고 던지지 않아 그룹이 없는 사용자로 보였음). `CubridUserManager.createDatabaseObject`가
+  `DBException`을 선언. 같은 모양은 저장소에 이곳뿐. "남긴 것"에 `CubridMetaModel.loadSchemas`의 삼킨 오류와 음수 오류 코드를 더함. 회귀 테스트는
+  실행하지 않았다.

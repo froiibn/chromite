@@ -25,6 +25,7 @@ import java.util.Locale;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBUtils;
@@ -44,12 +45,16 @@ import com.seizia.chromite.model.struct.DBSObject;
  * 따옴표 없는 이름의 대소문자 규칙(CUBRID JDBC 드라이버는 소문자라고 알림)은 사용자 이름에 맞지 않는다.
  * {@link DBPSaveableObject}라서 만들기 명령이 문장을 실행한 뒤 새 사용자를 저장됨으로 바꾸고, 탐색기가 Delete를 준다. 실패한
  * 만들기는 명령이 반영하지 않아 저장되지 않은 채로 남는다.
+ * 읽은 사용자의 그룹을 읽지 못하면 생성자가 {@link DBDatabaseException}으로 멈춘다. 그룹이 빈 사용자를 보이면 틀린 정보라서, 사용자
+ * 목록 질의가 실패할 때와 같은 예외를 캐시가 넘기고 탐색기가 오류 대화상자로 서버의 오류를 보인다.
  *
  * 변경 이력:
  * - 2026-12-21 {@link DBPNamedObject2}, 이름 속성의 {@link UserNameTransformer}: 이름만 받는 New User…를 되살림(작업 681,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
  * - 2026-12-21 {@link DBPSaveableObject}: 만든 사용자가 폴더를 새로 고칠 때까지 저장되지 않은 객체로 남아 Delete가 없던 것을 고침
  *   (결함 682, docs/chromite/swing-create-objects.md "만든 뒤의 저장 상태")
+ * - 2026-12-21 그룹 읽기 실패를 던짐: 만들기만 하고 던지지 않아 그룹이 없는 사용자로 보이던 것을 고침(결함 684,
+ *   docs/chromite/model-fixes.md "CUBRID 사용자 그룹 읽기 실패")
  */
 public class CubridPrivilage implements DBSObject, DBPNamedObject2, DBPSaveableObject
 {
@@ -59,7 +64,8 @@ public class CubridPrivilage implements DBSObject, DBPNamedObject2, DBPSaveableO
     private CubridDataSource container;
     private List<String> groups = new ArrayList<>();
 
-    public CubridPrivilage(@NotNull CubridDataSource container, @NotNull String name, @Nullable JDBCResultSet dbResult) {
+    public CubridPrivilage(@NotNull CubridDataSource container, @NotNull String name, @Nullable JDBCResultSet dbResult)
+        throws DBException {
         this.container = container;
         this.name = name;
         if (dbResult != null) {
@@ -76,7 +82,7 @@ public class CubridPrivilage implements DBSObject, DBPNamedObject2, DBPSaveableO
 
                 }
             } catch (SQLException e) {
-                new DBException("Load group name failed", e);
+                throw new DBDatabaseException(e, container);
             }
         }
     }

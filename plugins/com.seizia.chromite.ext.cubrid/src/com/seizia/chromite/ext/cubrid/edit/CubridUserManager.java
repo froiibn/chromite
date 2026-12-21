@@ -19,6 +19,7 @@ package com.seizia.chromite.ext.cubrid.edit;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.ext.cubrid.model.CubridDataSource;
 import com.seizia.chromite.ext.cubrid.model.CubridPrivilage;
 import com.seizia.chromite.ext.generic.model.GenericSchema;
@@ -50,6 +51,8 @@ import java.util.Map;
  *
  * 변경 이력:
  * - 2026-11-08 암호가 든 CREATE의 기록 끄기 (docs/chromite/password-handling.md)
+ * - 2026-12-21 {@code createDatabaseObject}가 {@link DBException}을 선언: 사용자 생성자가 그룹 읽기 실패를 던지게 되어서(결함 684,
+ *   docs/chromite/model-fixes.md "CUBRID 사용자 그룹 읽기 실패"). 새 사용자는 행이 없어 그룹을 읽지 않으므로 여기서는 던지지 않는다.
  */
 public class CubridUserManager
     extends SQLObjectEditor<CubridPrivilage, GenericStructContainer> /*implements DBEObjectRenamer<OracleSchema>*/ {
@@ -78,7 +81,7 @@ public class CubridUserManager
         @NotNull Object container,
         @Nullable Object copyFrom,
         @NotNull Map<String, Object> options
-    ) {
+    ) throws DBException {
         String newName = this.getNewName((CubridDataSource) container, "NEW_USER");
         return new CubridPrivilage((CubridDataSource) container, newName, null);
     }
