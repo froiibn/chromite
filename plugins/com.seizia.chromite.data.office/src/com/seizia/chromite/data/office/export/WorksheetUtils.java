@@ -21,12 +21,16 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import java.util.Set;
 
 /**
  * Xlsx sheet name validator.
  * Follow the rules https://support.microsoft.com/en-us/office/rename-a-worksheet-3f1f7148-ee83-404d-8ef0-9ff99fbad1f9
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 시트 이름(31자, 번호를 붙이면 그만큼 짧게)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class WorksheetUtils {
 
@@ -50,7 +54,7 @@ public class WorksheetUtils {
                 result = name;
             } else {
                 String suffix = String.valueOf(i);
-                result = name.substring(0, Math.min(name.length(), MAX_NAME_LENGTH - suffix.length())) + suffix;
+                result = GeneralUtils.truncateText(name, MAX_NAME_LENGTH - suffix.length()) + suffix;
             }
             if (workbook.getSheet(result) == null) {
                 return result;
@@ -69,7 +73,7 @@ public class WorksheetUtils {
         result = result.replaceAll("[\\\\/*\\[\\]:?]", "_"); // remove special characters
         result = result.strip(); // remove redundant spaces
         result = result.replaceAll("^'+|'+$", ""); // remove enclosing single quotes
-        result = result.substring(0, Math.min(result.length(), MAX_NAME_LENGTH)); // trim to max length
+        result = GeneralUtils.truncateText(result, MAX_NAME_LENGTH); // trim to max length
         if (RESERVED_WORDS.contains(result) || result.isBlank()) {
             result = DEFAULT_SHEET_NAME;
         }

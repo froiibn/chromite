@@ -30,6 +30,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.model.runtime.VoidProgressMonitor;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.rdb.DBSProcedureType;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -90,6 +91,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/sqlserver-execution-trace.md)
+ * - 2026-12-21 Chromite: 첫 행 값(4000자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public final class SQLServerExecutionTrace {
 
@@ -972,7 +974,7 @@ public final class SQLServerExecutionTrace {
             while (resultSet.next()) {
                 if (rows == 0) {
                     for (int i = 1; i <= columns.size(); i++) {
-                        firstRow.add(CommonUtils.truncateString(resultSet.getString(i), MAX_OUTPUT_LENGTH));
+                        firstRow.add(GeneralUtils.truncateText(resultSet.getString(i), MAX_OUTPUT_LENGTH));
                     }
                 }
                 rows++;

@@ -25,10 +25,13 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPDataSourceTask;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.runtime.AbstractJob;
-import org.jkiss.utils.CommonUtils;
+import com.seizia.chromite.utils.GeneralUtils;
 
 /**
  * DataSourceJob
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 작업 이름(1000자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public abstract class DataSourceJob extends AbstractJob implements DBPDataSourceTask
 {
@@ -36,7 +39,7 @@ public abstract class DataSourceJob extends AbstractJob implements DBPDataSource
 
     protected DataSourceJob(String name, @NotNull DBCExecutionContext executionContext)
     {
-        super(CommonUtils.truncateString(name, 1000)); // Truncate just in case
+        super(GeneralUtils.truncateText(name, 1000)); // Truncate just in case
         this.executionContext = executionContext;
         final DBPDataSourceContainer dataSourceContainer = executionContext.getDataSource().getContainer();
 

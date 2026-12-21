@@ -45,6 +45,7 @@ import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.impl.jdbc.exec.JDBCConnectionImpl;
 import com.seizia.chromite.model.preferences.DBPPropertyDescriptor;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.SQLException;
@@ -66,6 +67,7 @@ import java.util.Set;
  * - 2026-12-20 Chromite: 세션을 {@link SQLServerGenericConnectionImpl}로 만듦({@link #createConnection}). 드라이버의 메타데이터 호출이 연결의 DB를
  *   바꾸고 되돌리는 사이에 다른 작업의 호출이 끼어 15250·586이 났다(결함 615, docs/chromite/model-fixes.md "일반 SQL Server 모델의 동시 메타데이터
  *   읽기")
+ * - 2026-12-21 Chromite: 서버에 알리는 앱 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class SQLServerGenericDataSource extends GenericDataSource {
 
@@ -107,7 +109,7 @@ public class SQLServerGenericDataSource extends GenericDataSource {
             // App name
             connectionsProps.put(
                 SQLServerUtils.isDriverJtds(driver) ? SQLServerConstants.APPNAME_CLIENT_PROPERTY : SQLServerConstants.APPLICATION_NAME_CLIENT_PROPERTY,
-                CommonUtils.truncateString(DBUtils.getClientApplicationName(getContainer(), context, purpose), 64));
+                GeneralUtils.truncateText(DBUtils.getClientApplicationName(getContainer(), context, purpose), 64));
         }
         if (CommonUtils.toBoolean(connectionInfo.getProviderProperty(SQLServerConstants.PROP_ENCRYPT_PASSWORD))) {
             try {

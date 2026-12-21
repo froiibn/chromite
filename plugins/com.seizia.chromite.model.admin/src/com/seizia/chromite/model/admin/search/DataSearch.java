@@ -41,6 +41,7 @@ import com.seizia.chromite.model.struct.DBSEntity;
 import com.seizia.chromite.model.struct.DBSEntityAttribute;
 import com.seizia.chromite.model.struct.DBSInstance;
 import com.seizia.chromite.model.struct.DBSObject;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -84,6 +85,7 @@ import java.util.regex.Pattern;
  *
  * 변경 이력:
  * - 2026-11-08 최초 작성 (docs/chromite/swing-data-search.md)
+ * - 2026-12-21 Chromite: 표본(200자)과 CLOB 값(65536자, 한 자 더 읽어 정함)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public final class DataSearch implements AutoCloseable {
 
@@ -433,14 +435,15 @@ public final class DataSearch implements AutoCloseable {
     }
 
     /**
-     * A fetched value as text or number; a CLOB is read up to {@value #MAX_TEXT_CHECK} characters.
+     * A fetched value as text or number; a CLOB is read up to {@value #MAX_TEXT_CHECK} characters (one less when the
+     * cut would split a character of two halves: one more is read to see that).
      */
     @Nullable
     private static Object readValue(@Nullable Object value) throws DBCException {
         if (value instanceof Clob clob) {
             try {
                 long length = clob.length();
-                return clob.getSubString(1, (int) Math.min(length, MAX_TEXT_CHECK));
+                return GeneralUtils.truncateText(clob.getSubString(1, (int) Math.min(length, MAX_TEXT_CHECK + 1)), MAX_TEXT_CHECK);
             } catch (SQLException e) {
                 throw new DBCException("Can't read a text value", e);
             }
@@ -506,7 +509,7 @@ public final class DataSearch implements AutoCloseable {
     @NotNull
     private static String shorten(@NotNull String value) {
         String line = value.replaceAll("\\s+", " ").trim(); //$NON-NLS-1$ //$NON-NLS-2$
-        return line.length() > MAX_SAMPLE ? line.substring(0, MAX_SAMPLE) + "…" : line; //$NON-NLS-1$
+        return line.length() > MAX_SAMPLE ? GeneralUtils.truncateText(line, MAX_SAMPLE) + "…" : line; //$NON-NLS-1$
     }
 
     /**

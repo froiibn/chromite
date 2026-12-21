@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.postgresql.model.session;
 import com.seizia.chromite.model.admin.sessions.AbstractServerSession;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 
 import java.sql.ResultSet;
@@ -28,6 +29,9 @@ import java.util.Objects;
 
 /**
  * PostgreSQL session
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 세션 쿼리의 짧은 글(500자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class PostgreSession extends AbstractServerSession {
     private static final String CAT_CLIENT = "Client";
@@ -129,7 +133,7 @@ public class PostgreSession extends AbstractServerSession {
     @Property(viewable = true, order = 100)
     public String getBriefQuery() {
         if (query != null && query.length() > 500) {
-            return CommonUtils.truncateString(query, 500) + " ...";
+            return GeneralUtils.truncateText(query, 500) + " ...";
         } else {
             return query;
         }

@@ -4492,9 +4492,9 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
   규칙으로 정한다(앞 글자만으로는 쌍이 갈렸는지 알 수 없다). 값 패널의 글자 수 표시는 읽은 수 그대로다.
 - **그대로 둔 곳:** 구분 문자(줄바꿈, `.`, `:`, ` - ` 같은 ASCII)를 찾아 자르는 곳, 접미사(`.sql`, `*`)를 떼는 곳, 문장·토큰의 위치로 자르는 곳,
   단어와 코드 포인트 단위로 줄을 나누는 `WrappingNote`, ISO 시각의 앞 19자(`AiOptionsPage`)는 쌍을 가를 수 없다.
-- **남은 것:** ui.swing 밖의 번들에도 같은 자르기가 있다(이 변경 밖). 저장되는 것은 임시 파일 연결의 이름(model `DBFUtils`, 64자), 보이거나
-  내보내는 것은 TXT·XLSX 내보내기의 칸, 작업 이름, Oracle·SQL Server·DB2·일반 드라이버가 서버에 알리는 앱 이름, PostgreSQL 세션의 쿼리, 데이터 찾기의
-  표본, `SQLUtils.getScriptDescription`, `JDBCUtils`, SQL Server 구조 찾기의 이름 등이다.
+- **다른 번들:** ui.swing 밖의 같은 자르기(서버에 알리는 앱 이름, 임시 파일 연결의 이름, TXT 칸과 LOB 글, XLSX 시트 이름, 작업·진행 글, 세션·찾기·추적의
+  표시 값)도 이 규칙으로 자른다([model-fixes.md](model-fixes.md) "다른 번들의 글 자르기와 두 반쪽 문자", 결함 658).
+- **남은 것:** XLSX 내보내기의 칸 글 자르기(`DataExporterXLSX`)는 사용자에게 알리는 것과 함께 따로 고친다(작업 659).
 
 ### 확인 (2026-12-21)
 
@@ -4783,3 +4783,5 @@ DB를 적지 않은 줄은 두 DB에서 같았다.
 - 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": 화면에서 사용자·DB 글을 글자 수로 자르는 곳(새 연결의 기본 이름, Query Library 파일 이름,
   계획·결과·기록·Outline 등의 표시 글, LOB 글)이 두 반쪽 문자를 가르지 않음. 규칙은 model `GeneralUtils.characterEnd` 하나이고
   `AITextUtils.characterEnd`도 그것을 부름(결함 656, `chromite/defect-656-ui-text-cuts`). 회귀 테스트는 실행하지 않았다.
+- 2026-12-21 "화면 글을 자르는 곳의 두 반쪽 문자": "남은 것"의 다른 번들 자르기를 같은 규칙으로 고쳐 "다른 번들" 항목으로 옮김. 남은 것은 XLSX
+  칸(작업 659)(결함 658, `chromite/defect-658-text-cuts-other-bundles`, [model-fixes.md](model-fixes.md)). 회귀 테스트는 실행하지 않았다.

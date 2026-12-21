@@ -2400,6 +2400,51 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
     - PostgreSQL 계획은 쿼리 창의 Ctrl+L 계획도 계획 보기에서 저장했다.
     - 도구 결과는 고치기 전과 뒤가 바이트까지 같았다. 계획 파일은 쓴 시각(`date`) 줄 말고 바이트까지 같았다.
 
+## 다른 번들의 글 자르기와 두 반쪽 문자 (2026-12-21, 결함 658)
+
+화면(ui.swing)과 AI 번들 밖에서 사용자·DB 글을 글자 수로 자르는 곳도 model `GeneralUtils.characterEnd`·`GeneralUtils.truncateText`로 자른다
+([swing-frontend.md](swing-frontend.md) "화면 글을 자르는 곳의 두 반쪽 문자"와 같은 한 규칙). 자르는 곳의 앞 글자와 뒤 글자가 두 반쪽 문자(UTF-16
+서로게이트 쌍, 예: 이모지, 확장 한자)면 한 자 앞에서 잘라 한 자 덜 남는다(`...`·`…`를 붙이는 곳은 그대로 붙인다).
+
+- 근본 원인: 이 자리들은 `substring(0, n)`, `CommonUtils.truncateString`(deps, 고치지 않음), `Math.min(길이, n)`으로 n자째에서 잘랐다. n자째가 쌍의
+  앞 반쪽이면 뒤 반쪽 없이 남았다. 반쪽은 유니코드가 아니라 화면에서 깨진 글자로 보이고, UTF-8로 쓰면(서버에 보내는 앱 이름, 내보낸 파일) `?`로
+  바뀌거나 쓰기가 실패한다.
+- 서버에 알리는 앱 이름: 사용자가 Options에서 앱 이름을 바꾸면(변수 포함) 그 글이 그대로 들어간다.
+  - SQL Server 전용 드라이버(`SQLServerDataSource.getAllConnectionProperties`, 64자), 일반 공급자 SQL Server(`SQLServerGenericDataSource`, 64자).
+  - 일반 드라이버(`GenericDataSource.populateClientAppName`, 드라이버가 알린 `MAX_LEN`, 없으면 48자), DB2(`DB2DataSource.openConnection`, 255자).
+- 임시 파일 연결의 이름(`DBFUtils.createTemporaryDataSourceContainer`, 64자): 임시 연결은 연결 파일에 쓰지 않는다(`isDetached`). Chromite 안에는
+  이 메서드를 부르는 곳이 없다.
+- 내보내기: TXT의 칸(머리글과 값, 최대 열 길이), TXT의 LOB 글(넘침 표시 앞), XLSX의 시트 이름(`WorksheetUtils`, 31자, 같은 이름이 있어 번호를
+  붙일 때도). TXT의 LOB 글은 2000자씩 읽은 조각의 끝에서 멈추므로, 남긴 글의 끝이 앞 반쪽이면 그 반쪽을 뺀다(뒤 반쪽은 읽지 않은 조각에 있다).
+- 진행·작업 글: `DataSourceJob`의 이름(1000자), `DataTransferJob`의 원본·대상 이름(200자), `SQLQueryExecuteJob`이 보이는 쿼리(512자),
+  SQL Server 백업·복원의 배치(`SQLServerBackupRestore`, 200자).
+- 보이는 값: PostgreSQL 세션의 Brief Query(`PostgreSession`, 500자), Altibase 세션의 SQL(`AltibaseServerSession`, 7자), DB2 패키지 문장의 미리 보기
+  (`DB2PackageStatement`, 132자), SQL Server 실행 추적의 첫 행 값(`SQLServerExecutionTrace`, 4000자), 데이터 찾기의 표본(`DataSearch`, 200자)과 읽는
+  CLOB(65536자, 한 자 더 읽어 정함), SQL Server 구조 찾기의 임시 테이블 이름 앞 116자(`SQLServerStructureAssistant`),
+  `SQLUtils.getScriptDescription`(500자)과 `JDBCUtils.limitQueryLength`. 마지막 둘은 Chromite 안에 부르는 곳이 없다(`limitQueryLength`는 주석 속
+  호출뿐).
+- 그대로 둔 곳(쌍을 가를 수 없음):
+  - Oracle의 `v$session.program`(48자): 자르기 전에 인쇄 가능한 ASCII 밖의 글자를 코드 포인트마다 `?` 하나로 바꾼다(`PROGRAM_NAME_UNSAFE_CHARS`).
+  - `DBFUtils`의 연결 ID(48자): `CommonUtils.escapeIdentifier`가 반쪽을 `_`로 바꾼 뒤 자른다. `DBTTaskRunRecord.normalizeResultSummary`는 이미 같은
+    규칙을 쓴다.
+  - 구분 문자를 찾아 자르는 곳, 접미사를 떼는 곳(`length() - n`), 문장·토큰·커서 위치로 자르는 곳, ASCII 값(UUID 끝 12자, 16진 글, PEM 머리,
+    매개변수 접두사 비교), 바이트 수 한도(업데이트 피드, 연결 파일 머리).
+  - LOB를 조각으로 읽어 그대로 잇는 내보내기(JSON, SQL, 소스 코드): 반쪽이 다음 조각과 이어져 쓰인다.
+  - XLSX 칸의 글 자르기(`DataExporterXLSX`)는 사용자에게 알리는 것과 함께 따로 고친다(작업 659).
+- 확인(빌드한 앱, 같은 프로세스 안의 시험 코드, 사설 작업 공간·설정·데이터 폴더, 서버·AI 제공자 없음): 자르는 곳에 이모지(U+1F600)를 걸친 입력으로
+  고친 코드를 부르고, 같은 입력의 옛 자르기와 비교했다. 고친 코드의 결과에는 모두 반쪽이 없었고 엄격한 UTF-8로 쓸 수 있었다. 옛 자르기는 모두 끝에
+  앞 반쪽이 남았다.
+  - 앱 이름: SQL Server 두 모델과 일반 드라이버(`MAX_LEN` 48, 0, 30)는 그 메서드를 연결하지 않은 데이터 소스에서 불렀다(일반 드라이버는 가짜 JDBC
+    연결에 쓰인 값). DB2는 연결 뒤에만 도는 메서드라 같은 식을 같은 입력으로 계산했다. 결과는 63·47·29·254자(옛 자르기 64·48·30·255자, 끝이 반쪽).
+    앱 이름을 바꾸지 않은 기본값(`Chromite <버전> - Main`)은 자르지 않는다. Oracle은 같은 입력에서 이모지가 `?` 하나가 되어 48자 ASCII였다.
+  - 임시 파일 연결: 이름의 63~64자째에 쌍이 있으면 `File - ` 뒤 63자(옛 자르기는 64자, 끝이 반쪽), 쌍이 앞에 있으면 그대로다. 연결 파일에는 세 연결
+    모두 쓰이지 않았다(`"connections": {}`).
+  - 보이는 값·진행 글: `getScriptDescription`, `limitQueryLength`, 데이터 찾기 표본과 CLOB(쌍이 65535~65536자째면 65535자, 그 앞이면 65536자 그대로),
+    임시 테이블 이름, DB2 미리 보기, PostgreSQL Brief Query, Altibase SQL, 시트 이름(첫 이름과 번호를 붙인 이름), 작업 이름, TXT의 LOB 글(넘침 표시
+    앞의 반쪽 없음, 쌍이 조각 안이면 그대로).
+  - 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: SQL Server·DB2·일반 드라이버의 연결(앱 이름), TXT·XLSX 내보내기, 데이터 옮기기와 쿼리
+    실행의 진행 글, 세션 관리자(PostgreSQL, Altibase), 데이터 찾기, SQL Server 백업·복원과 실행 추적, SQL Server 개체 찾기의 임시 테이블.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -2738,3 +2783,6 @@ PostgreSQL 17), 원본 스키마와 대상 스키마의 뷰(원본에만 있음,
   `explainQuery`·`comparePlans`(드라이버 계획기를 쓰는 DB)
 - 2026-12-21 "계획 파일 쓰기와 Agent 실행 계획의 null 노드": 쿼리 창 계획 보기도 `DBCPlanUtils`를 써 "남긴 것"의 항목을 지움(결함 647, 문서만,
   코드는 ui.swing, [swing-sql-editor-plus.md](swing-sql-editor-plus.md) "보이지 못하는 계획")
+- 2026-12-21 "다른 번들의 글 자르기와 두 반쪽 문자": 화면과 AI 번들 밖에서 사용자·DB 글을 글자 수로 자르는 곳(서버에 알리는 앱 이름, 임시 파일 연결의
+  이름, TXT 칸과 LOB 글, XLSX 시트 이름, 작업·진행 글, 세션·찾기·추적의 표시 값)이 두 반쪽 문자를 가르지 않음(결함 658,
+  `chromite/defect-658-text-cuts-other-bundles`). 회귀 테스트는 실행하지 않았다.

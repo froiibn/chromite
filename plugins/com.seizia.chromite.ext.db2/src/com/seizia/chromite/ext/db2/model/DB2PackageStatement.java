@@ -22,6 +22,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.impl.jdbc.JDBCUtils;
 import com.seizia.chromite.model.meta.Property;
+import com.seizia.chromite.utils.GeneralUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
@@ -30,6 +31,9 @@ import java.sql.ResultSet;
  * DB2 Package Statement
  * 
  * @author Denis Forveille
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 문장 미리 보기(132자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class DB2PackageStatement extends DB2Object<DB2Package> {
 
@@ -86,7 +90,7 @@ public class DB2PackageStatement extends DB2Object<DB2Package> {
     @Property(viewable = true, order = 5)
     public String getTextPreview()
     {
-        return text.substring(0, Math.min(MAX_LENGTH_TEXT, text.length()));
+        return GeneralUtils.truncateText(text, MAX_LENGTH_TEXT);
     }
 
     @Property(viewable = false, order = 6)

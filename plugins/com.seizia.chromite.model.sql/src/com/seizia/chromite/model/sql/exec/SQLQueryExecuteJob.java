@@ -102,6 +102,7 @@ import java.util.Map;
  *   ({@link #getReadOnlyRefusal}). 프런트엔드는 실행 전에 요소를 판단하는데 그때 명령은 문장이 아니어서, 읽기 전용 Oracle 연결에서 {@code EXEC INSERT …}가
  *   쿼리 창과 Query Library 예약 실행으로 보내져 썼고, 예약 실행은 포함한 파일의 쓰는 문장도 보냈다. 거절은 명령의 오류로 실행을 멈추고(앞 문장은
  *   보낸 뒤) 거절한 문장은 보내지 않는다 (앱 변경 346, docs/chromite/swing-sql-exec-safety.md "명령이 만든 문장")
+ * - 2026-12-21 Chromite: 진행 글의 쿼리(512자)를 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class SQLQueryExecuteJob extends DataSourceJob {
     private static final String PLUGIN_ID = "com.seizia.chromite.model.sql";
@@ -1200,7 +1201,7 @@ public class SQLQueryExecuteJob extends DataSourceJob {
         statistics = new DBCStatistics();
         resultSetNumber = resultNumber;
         //session.getProgressMonitor().beginTask(CommonUtils.truncateString(query.getText(), 512), 1);
-        session.getProgressMonitor().subTask(CommonUtils.truncateString(query.getText(), 512));
+        session.getProgressMonitor().subTask(GeneralUtils.truncateText(query.getText(), 512));
 
         boolean result = executeSingleQuery(session, query, fireEvents);
 

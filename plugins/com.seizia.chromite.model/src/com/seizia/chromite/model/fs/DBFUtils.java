@@ -36,6 +36,7 @@ import com.seizia.chromite.model.runtime.DBRRunnableContext;
 import com.seizia.chromite.registry.fs.FileSystemProviderRegistry;
 import com.seizia.chromite.runtime.DBWorkbench;
 import com.seizia.chromite.utils.DataSourceUtils;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 
@@ -49,6 +50,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Virtual file system utils
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 임시 파일 연결의 이름(64자)을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음.
+ *   전에는 반쪽이 남아 저장된 이름이 깨졌다(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class DBFUtils {
 
@@ -204,7 +209,7 @@ public class DBFUtils {
         }
         DBPDataSourceContainer dsContainer = registry.createDataSource(connectionId, driver, configuration);
         dsContainer.setExtension(DBConstants.PROP_ORIGINAL_FILE_PATH, configuration.getDatabaseName());
-        connectionName = "File - " + CommonUtils.truncateString(connectionName, 64);
+        connectionName = "File - " + GeneralUtils.truncateText(connectionName, 64);
         dsContainer.setName(DataSourceUtils.generateUniqueDataSourceName(registry, connectionName, 1));
         dsContainer.setTemporary(true);
         DBPDataSourceFolder folder = registry.getFolder(FILE_DATABASES_FOLDER);

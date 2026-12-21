@@ -36,6 +36,7 @@ import com.seizia.chromite.model.sql.SQLUtils;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectFilter;
 import com.seizia.chromite.model.struct.rdb.DBSForeignKeyModifyRule;
+import com.seizia.chromite.utils.GeneralUtils;
 import com.seizia.chromite.utils.RuntimeUtils;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
@@ -52,6 +53,9 @@ import java.util.function.Predicate;
 
 /**
  * JDBCUtils
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: {@link #limitQueryLength}가 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class JDBCUtils {
     public static boolean LOG_JDBC_WARNINGS = CommonUtils.toBoolean(System.getProperty("chromite.jdbc.log.warnings"));
@@ -547,7 +551,7 @@ public class JDBCUtils {
 
     @NotNull
     public static String limitQueryLength(@NotNull String query, int maxLength) {
-        return query.length() <= maxLength ? query : query.substring(0, maxLength);
+        return query.length() <= maxLength ? query : query.substring(0, GeneralUtils.characterEnd(query, maxLength));
     }
 
     public static DBSForeignKeyModifyRule getCascadeFromNum(int num) {

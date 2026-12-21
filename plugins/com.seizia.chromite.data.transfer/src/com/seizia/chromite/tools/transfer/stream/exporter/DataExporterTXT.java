@@ -31,6 +31,7 @@ import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 import com.seizia.chromite.tools.transfer.stream.IAppendableDataExporter;
 import com.seizia.chromite.tools.transfer.stream.IStreamDataExporterSite;
 import com.seizia.chromite.utils.ContentUtils;
+import com.seizia.chromite.utils.GeneralUtils;
 import org.jkiss.utils.ArrayUtils;
 import org.jkiss.utils.CommonUtils;
 
@@ -44,6 +45,10 @@ import java.util.Map;
 
 /**
  * TXT Exporter
+ *
+ * 변경 이력:
+ * - 2026-12-21 Chromite: 칸 글(최대 열 길이)과 넘침 표시 앞의 LOB 글을 두 반쪽 문자(UTF-16 서로게이트 쌍) 사이에서 자르지 않음.
+ *   LOB 글은 읽은 조각의 끝에서 멈추므로 끝의 앞 반쪽을 뺀다(결함 658, docs/chromite/model-fixes.md "다른 번들의 글 자르기와 두 반쪽 문자")
  */
 public class DataExporterTXT extends StreamExporterAbstract implements IAppendableDataExporter {
     
@@ -239,7 +244,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             for (int index = 0; index < columns.length; index++) {
                 String cell = getAttributeName(columns[index]);
                 if (maxColumnSize > 0) {
-                    cell = CommonUtils.truncateString(cell, maxColumnSize);
+                    cell = GeneralUtils.truncateText(cell, maxColumnSize);
                 }
                 header[index] = new CellTextValue(cell);
             }
@@ -272,7 +277,7 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
             } else {
                 String cell = getCellString(columns[index], row[index]);
                 if (maxColumnSize > 0) {
-                    cell = CommonUtils.truncateString(cell, maxColumnSize);
+                    cell = GeneralUtils.truncateText(cell, maxColumnSize);
                 }
                 values[index] = new CellTextValue(cell);
             }
@@ -325,6 +330,11 @@ public class DataExporterTXT extends StreamExporterAbstract implements IAppendab
                     blobContentBuffer.append(buffer, 0, Math.min(count, rest));
                 }
                 if (rest < count) {
+                    // The rest of the text is not read: a first half at the end would lose its second half
+                    int end = blobContentBuffer.length();
+                    if (end > 0 && Character.isHighSurrogate(blobContentBuffer.charAt(end - 1))) {
+                        blobContentBuffer.setLength(end - 1);
+                    }
                     blobContentBuffer.append(BLOB_OVERFLOW_MARK);
                     break;
                 } else {
