@@ -26,6 +26,7 @@ import com.seizia.chromite.model.DBPEvaluationContext;
 import com.seizia.chromite.model.DBPNamedObject2;
 import com.seizia.chromite.model.DBPObjectStatisticsCollector;
 import com.seizia.chromite.model.DBPQualifiedObject;
+import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.DBCException;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
@@ -39,14 +40,18 @@ import java.sql.SQLException;
 /**
  * 설계: 새 스키마의 이름은 탐색기의 New Schema… 이름 대화상자가 넣는다({@link DBPNamedObject2}). 이름은 이 클래스의 필드이고
  * {@link GenericSchema}의 이름 필드는 쓰지 않는다({@link #getName}이 이 필드를 돌려줌). 관리자는 이름 바꾸기를 하지 않는다.
+ * 저장 상태도 이 클래스의 필드다({@link GenericSchema}는 늘 저장됨으로 답함). {@link DBPSaveableObject}라서 만들기 명령이
+ * 문장을 실행한 뒤 저장됨으로 바꾸고, 탐색기가 새 스키마에 Delete를 준다. 실패한 만들기는 명령이 반영하지 않아 그대로다.
  *
  * 변경 이력:
  * - 2026-12-21 {@link DBPNamedObject2}: 이름만 받는 New Schema…를 되살림(작업 681,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ * - 2026-12-21 {@link DBPSaveableObject}: 만든 스키마가 폴더를 새로 고칠 때까지 저장되지 않은 객체로 남아 Delete가 없던 것을 고침
+ *   (결함 682, docs/chromite/swing-create-objects.md "만든 뒤의 저장 상태")
  *
  * @author Shengkai Bai
  */
-public class DamengSchema extends GenericSchema implements DBPNamedObject2, DBPQualifiedObject, DBPObjectStatisticsCollector {
+public class DamengSchema extends GenericSchema implements DBPNamedObject2, DBPQualifiedObject, DBPObjectStatisticsCollector, DBPSaveableObject {
 
     @NotNull
     private String schemaName;
@@ -115,5 +120,10 @@ public class DamengSchema extends GenericSchema implements DBPNamedObject2, DBPQ
     @Override
     public boolean isPersisted() {
         return persisted;
+    }
+
+    @Override
+    public void setPersisted(boolean persisted) {
+        this.persisted = persisted;
     }
 }

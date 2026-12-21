@@ -26,6 +26,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPNamedObject2;
+import com.seizia.chromite.model.DBPSaveableObject;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.exec.jdbc.JDBCPreparedStatement;
 import com.seizia.chromite.model.exec.jdbc.JDBCResultSet;
@@ -41,12 +42,16 @@ import com.seizia.chromite.model.struct.DBSObject;
  * 대문자로 저장한다(따옴표가 있어도, 엔진의 au_make_user). 그래서 이름 속성이 {@link UserNameTransformer}를 선언해 입력한 이름을
  * 대문자로 넣고, 새 객체의 이름이 서버가 만든 사용자와 같다(지운 SWT 사용자 편집기도 관리자의 {@code NAME} 값을 대문자로 썼다).
  * 따옴표 없는 이름의 대소문자 규칙(CUBRID JDBC 드라이버는 소문자라고 알림)은 사용자 이름에 맞지 않는다.
+ * {@link DBPSaveableObject}라서 만들기 명령이 문장을 실행한 뒤 새 사용자를 저장됨으로 바꾸고, 탐색기가 Delete를 준다. 실패한
+ * 만들기는 명령이 반영하지 않아 저장되지 않은 채로 남는다.
  *
  * 변경 이력:
  * - 2026-12-21 {@link DBPNamedObject2}, 이름 속성의 {@link UserNameTransformer}: 이름만 받는 New User…를 되살림(작업 681,
  *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
+ * - 2026-12-21 {@link DBPSaveableObject}: 만든 사용자가 폴더를 새로 고칠 때까지 저장되지 않은 객체로 남아 Delete가 없던 것을 고침
+ *   (결함 682, docs/chromite/swing-create-objects.md "만든 뒤의 저장 상태")
  */
-public class CubridPrivilage implements DBSObject, DBPNamedObject2
+public class CubridPrivilage implements DBSObject, DBPNamedObject2, DBPSaveableObject
 {
     private String name;
     private String description;
@@ -92,6 +97,11 @@ public class CubridPrivilage implements DBSObject, DBPNamedObject2
     @Override
     public boolean isPersisted() {
         return persisted;
+    }
+
+    @Override
+    public void setPersisted(boolean persisted) {
+        this.persisted = persisted;
     }
 
     @Nullable
