@@ -18,6 +18,8 @@
 package com.seizia.chromite.ext.cubrid.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.generic.model.GenericSQLDialect;
 import com.seizia.chromite.model.DBPDataKind;
@@ -34,6 +36,18 @@ import com.seizia.chromite.model.struct.DBSTypedObject;
 import java.sql.SQLException;
 import java.util.Arrays;
 
+/**
+ * CUBRID SQL dialect.
+ *
+ * 설계: 샤드 여부와 서버 버전(11.2부터 다중 스키마, 9 이하는 EOL)은 {@link #readServerSettings}가 읽고, 연결 초기화
+ * ({@link CubridDataSource#initialize})가 스키마 목록을 읽기 전에 부른다. 읽지 못하면 {@link DBDatabaseException}으로 연결이 서버의 오류로
+ * 실패한다. {@code initDriverSettings}에서 읽지 않는 것은 그것을 부르는 {@code JDBCDataSource.initialize}가 던진 오류를 기록만 하기 때문이다.
+ * 드라이버에 {@code isShard()}가 없으면 그 드라이버는 샤드 연결을 모르므로 샤드가 아닌 연결이다.
+ *
+ * 변경 이력:
+ * - 2026-12-22 서버 버전과 샤드 여부를 읽지 못하면 연결이 실패함. 11.2 전, EOL 아님, 샤드 아님으로 짐작해 연결을 열던 것을 고침
+ *   (결함 690, docs/chromite/model-fixes.md "CUBRID 연결 정보 읽기 실패")
+ */
 public class CubridSQLDialect extends GenericSQLDialect
 {
     public static final String CUBRID_DIALECT_ID = "cubrid";
@@ -87,18 +101,24 @@ public class CubridSQLDialect extends GenericSQLDialect
             @NotNull JDBCDataSource dataSource,
             @NotNull JDBCDatabaseMetaData metaData) {
         super.initDriverSettings(session, dataSource, metaData);
-        CubridDataSource source = (CubridDataSource) dataSource;
-        detectAndApplyShardSettings(session, source);
-        source.setSupportMultiSchema(isSupportMultiSchema(session));
-        source.setEOLVersion(isEOLVersion(session));
         for (String removeKeyWord : REMOVE_KEYWORD) {
             this.removeSQLKeyword(removeKeyWord);
         }
         this.addSQLKeywords(Arrays.asList(CUBRID_KEYWORD));
     }
 
+    /**
+     * Reads the shard flag and the server version into the data source. Called by {@link CubridDataSource#initialize}
+     * before the schema list is read, because that read depends on both and a failure here must stop the connection.
+     */
+    public void readServerSettings(@NotNull JDBCSession session, @NotNull CubridDataSource source) throws DBException {
+        detectAndApplyShardSettings(session, source);
+        source.setSupportMultiSchema(isSupportMultiSchema(session));
+        source.setEOLVersion(isEOLVersion(session));
+    }
+
     @NotNull
-    public boolean isSupportMultiSchema(@NotNull JDBCSession session) {
+    public boolean isSupportMultiSchema(@NotNull JDBCSession session) throws DBException {
         try {
             int major = session.getMetaData().getDatabaseMajorVersion();
             int minor = session.getMetaData().getDatabaseMinorVersion();
@@ -106,20 +126,20 @@ public class CubridSQLDialect extends GenericSQLDialect
                 return true;
             }
         } catch (SQLException e) {
-            log.error("Can't get database version", e);
+            throw new DBDatabaseException(e, session.getDataSource());
         }
         return false;
     }
 
     @NotNull
-    public boolean isEOLVersion(@NotNull JDBCSession session) {
+    public boolean isEOLVersion(@NotNull JDBCSession session) throws DBException {
         try {
             int major = session.getMetaData().getDatabaseMajorVersion();
             if (major <= 9) {
                 return true;
             }
         } catch (SQLException e) {
-            log.error("Can't get database version", e);
+            throw new DBDatabaseException(e, session.getDataSource());
         }
         return false;
     }
@@ -135,7 +155,7 @@ public class CubridSQLDialect extends GenericSQLDialect
         return !isShard;
     }
 
-    private void detectAndApplyShardSettings(JDBCSession session, CubridDataSource source) {
+    private void detectAndApplyShardSettings(JDBCSession session, CubridDataSource source) throws DBException {
         try {
             Object conn = session.getExecutionContext().getConnection(session.getProgressMonitor());
             isShard = (boolean) BeanUtils.invokeObjectMethod(conn, PROP_IS_SHARD);
@@ -155,10 +175,10 @@ public class CubridSQLDialect extends GenericSQLDialect
                     source.setShardVal(shardValue);
                 }
             }
-        } catch (SQLException e) {
-            log.debug("Failed to get connection:", e);
+        } catch (NoSuchMethodException e) {
+            log.debug("The driver's connection has no isShard method: not a shard connection");
         } catch (Throwable e) {
-            log.debug("Failed to invoke isShard method:", e);
+            throw new DBDatabaseException(e, source);
         }
     }
 

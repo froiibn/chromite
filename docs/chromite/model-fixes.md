@@ -3334,6 +3334,54 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   영향받을 수 있는 기능: 오류 대화상자·상태 줄·표 칸의 오류 문구(감싸지 않은 `SQLException`이 있는 오류), 쿼리 관리자의 결과 칸과 그 찾기·복사 글.
   -1 코드에 서버 글이 없는 실행은 쿼리 관리자 결과 칸이 비고(전에는 `[-1] `) 오류 색은 그대로다.
 
+## CUBRID 연결 정보 읽기 실패 (2026-12-22, 결함 690)
+
+결함 686의 "남긴 것"에서 고친 것(`chromite/defect-690-cubrid-connect-info`). 사용자 결정(2026-12-22): "연결 실패시키기". 고치기 전 기준
+`origin/command` f754e17784.
+
+- 증상: CUBRID 연결이 서버 정보를 읽지 못해도 짐작한 값으로 열렸다.
+  - `CubridDataSource.initialize`(고치기 전 `CubridDataSource.java:291-317`): 문자 집합(`db_charset`), 콜레이션(`show collation`), 현재 사용자의
+    그룹을 읽지 못하면 경고만 남겼다. 그룹이 비면 DBA 그룹 사용자가 DBA가 아닌 것으로 보이고(`isDBAGroup`), 콜레이션 목록이 비고, 문자 집합은
+    콜레이션 읽기가 만든 대체 값만 남았다.
+  - `CubridSQLDialect`(고치기 전 `CubridSQLDialect.java:108-110`, `:121-123`, `:158-162`): 서버 버전을 읽지 못하면 11.2 전(다중 스키마 아님)이자
+    EOL이 아닌 서버로, 샤드 여부를 읽지 못하면 샤드가 아닌 서버로 보았다. 새로 고침에서도 같아, 이미 읽은 11.2 이상을 11.2 전으로 덮었다.
+- 방언의 읽기가 도는 때: 늦게 읽지 않는다. `JDBCDataSource.initialize`가 연결 초기화 중에 `initDriverSettings`를 부른다
+  (`JDBCDataSource.java:669-674`). 그러나 그 호출이 던진 것은 모두(`Throwable`) 기록만 하고 계속하므로 방언에서 던져도 연결은 실패하지 않는다.
+  model.jdbc는 이 작업의 범위 밖이라 그 `catch`는 두고 읽기를 옮겼다.
+- 고친 것(ext.cubrid만):
+  - 샤드 여부와 버전 읽기를 `initDriverSettings`에서 새 `CubridSQLDialect.readServerSettings`로 옮겼다. `CubridDataSource.initialize`가 상위 초기화
+    (`super.initialize`) 앞에서 메타 세션으로 부른다. 상위 초기화가 읽는 스키마 목록(`CubridMetaModel.loadSchemas`)이 샤드 힌트(`wrapShardQuery`)를
+    쓰므로 그보다 먼저 읽는다(전에도 `initDriverSettings`가 스키마 목록보다 먼저 읽었다). 버전 읽기의 `SQLException`과 `isShard()` 호출의 실패는
+    `DBDatabaseException(오류, 데이터 소스)`가 된다. `initDriverSettings`에는 키워드 고치기만 남았다.
+  - 드라이버의 연결에 `isShard()` 메서드가 없으면(`NoSuchMethodException`) 전처럼 샤드가 아닌 연결로 둔다. 서버에서 읽다 실패한 것이 아니라 그
+    드라이버가 샤드 연결을 모르는 것이고, 그 드라이버로 여는 연결을 모두 막지 않기 위해서다.
+  - `initialize`가 문자 집합·콜레이션·그룹 읽기를 감싸던 `try`/`catch`를 지웠다. 세 읽기(`loadCharsets`, `loadCollations`, `loadPrivilege`)는
+    `SQLException`을 `DBDatabaseException(e, 데이터 소스)`로 던진다(전에는 "Load … failed" 글의 `DBException`). 결함 684·686과 같은 모양이다.
+  - 오류는 `GenericDataSource.initialize`를 지나 `DataSourceDescriptor`(`DataSourceDescriptor.java:1516-1522`)까지 올라가 연결이 서버의 글과
+    SQLState로 실패한다. 연결의 새로 고침(`GenericDataSource.refreshObject`가 `initialize`를 다시 부름)도 같은 읽기를 다시 하고, 실패하면 오류로 끝난다.
+- 바꾸지 않은 것: 추적 켜기(`setTracking`, 설정이 켜졌을 때 `SET TRACE ON`)는 읽기가 아니라 세션 설정이라 그대로 경고만 남긴다.
+- 확인(빌드한 번들, 서버·앱 실행 없음): 시험 코드가 연결 없는 `CubridDataSource`(생성자가 두는 필드, 진짜 `CubridSQLDialect`·`CubridMetaModel`)에
+  가짜 컨텍스트·세션·JDBC 연결을 달고 진짜 `initialize`(Generic·JDBC 상위 초기화 포함)와 `refreshObject`를 부른다. 가짜 서버는 11.2 비샤드,
+  11.4 샤드, `isShard()`가 없는 드라이버, 9.3(EOL)이고, 읽기를 하나씩 실패시킨다(버전·`isShard()`는 SQLState `08S01` 코드 -21003, 질의는
+  `42000` 코드 -493). 고치기 전 클래스는 기준 커밋의 두 소스를 따로 컴파일해 클래스 경로 앞에 두었다. 시험 코드에는 플랫폼이 없어 EOL의 안내
+  상자(`DBWorkbench.getPlatformUI`)에서 예외가 나므로 그 경우는 예외 뒤의 상태를 비교했다.
+
+| 경우 | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| 성공(11.2, 11.4 샤드, `isShard()` 없는 드라이버, 9.3 EOL)과 성공한 새로 고침 | 읽은 값과 보낸 문장 | 같음(출력이 글자까지 같음) |
+| 버전 읽기 실패 | 열림, 다중 스키마 아님, EOL 아님 | `DBDatabaseException` "SQL 오류 [-21003] [08S01]: …", 질의를 보내기 전 |
+| `isShard()` 실패 | 열림, 샤드 아님 | `DBDatabaseException` "SQL 오류 [-21003] [08S01]: …" |
+| 문자 집합 읽기 실패 | 열림, 문자 집합은 대체 값만 | `DBDatabaseException` "SQL 오류 [-493] [42000]: …" |
+| 콜레이션 읽기 실패 | 열림, 콜레이션 없음 | 같은 모양의 `DBDatabaseException` |
+| 그룹 읽기 실패 | 열림, 그룹 없음, `isDBAGroup` 거짓 | 같은 모양의 `DBDatabaseException` |
+| 새로 고침에서 각 읽기 실패 | 성공, 위와 같은 짐작 값 | 같은 예외로 실패 |
+
+- 확인하지 못한 것: CUBRID 시험 서버와 드라이버가 없어 실제 서버의 실패와 앱의 연결 오류 대화상자를 보지 못했고, 어느 CUBRID JDBC 드라이버부터
+  `isShard()`가 있는지도 확인하지 못했다. 처음 연결할 때 버전과 샤드 여부는 메타 컨텍스트가 열리기 전이라 기본 컨텍스트로 읽는다(전에는 별도 메타
+  연결을 쓰는 설정에서 그 연결로 읽었다). 같은 서버, 같은 URL이라 값은 같다고 보지만 서버로 확인하지 않았다. 회귀 테스트는 실행하지 않았다.
+  영향받을 수 있는 기능: CUBRID 연결 열기와 새로 고침(서버 정보를 읽지 못하면 이제 실패함), 샤드 연결의 힌트와 막히는 명령, DBA 그룹에 따른 명령과
+  폴더, 테이블의 콜레이션 고르기, 11.2 이상의 다중 스키마 질의.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3445,15 +3493,14 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - CUBRID에서 읽기 실패를 기록만 하고 틀린 값으로 계속하는 곳(결함 686에서 찾음, 코드로 봄, 고치지 않음):
   - 뷰 DDL `CubridMetaModel.getViewDDL`(`CubridMetaModel.java:486-489`): 오류면 `-- View definition not available`을 정의로 돌려준다.
     [table-ddl-read-errors.md](table-ddl-read-errors.md) "남은 것"에 적힌 항목이라 그 문서와 함께 고친다.
-  - 연결 초기화 `CubridDataSource.initialize`(`CubridDataSource.java:291-317`): 문자 집합, 콜레이션, 현재 사용자의 그룹을 읽지 못하면 경고만 남기고
-    빈 목록으로 연결을 연다. 그룹이 비면 DBA 그룹 사용자가 DBA가 아닌 것으로 보여(`isDBAGroup`) 시스템 테이블 폴더, 다른 사용자 아래의 테이블·뷰 만들기와 소유자 편집이
-    달라지고, 콜레이션이 비면 테이블의 콜레이션 고르기가 빈다. 연결을 실패로 끝낼지, 열고 쓰는 곳에서 오류를 낼지 정해야 한다.
-  - 방언 초기화 `CubridSQLDialect`(`CubridSQLDialect.java:108-110`, `:121-123`, `:158-162`): 서버 버전을 읽지 못하면 11.2 전(소유자를 비교하지 않는
-    질의)이자 EOL이 아닌 것으로, 샤드 여부를 읽지 못하면 샤드가 아닌 것으로 본다(디버그 기록만).
   - OID 값 `CubridValueHandlerProvider.CubridOIDValueHandler.fetchValueObject`(`CubridValueHandlerProvider.java:60-65`): OID 글을 읽지 못하면
     `printStackTrace` 뒤 NULL을 값으로 돌려준다. 값이 정말 NULL일 때도 같은 길로 가는지 먼저 봐야 한다.
   - 실행 계획 `CubridStatementProxy.getQueryplan`(`CubridStatementProxy.java:43-45`): 드라이버 호출이 실패하면 디버그 기록 뒤 빈 계획 글을 돌려준다.
   - 분할 값 `CubridPartition.isNumericColumn`(`CubridPartition.java:191-198`): 분할 열을 읽지 못하면 숫자가 아닌 열로 보고 값을 글로 쓴다.
+- 모든 JDBC 드라이버의 연결 초기화(model.jdbc, 결함 690에서 코드로 봄): `JDBCDataSource.initialize`는 방언의 `initDriverSettings`가 던진 것을 기록만
+  하고(`JDBCDataSource.java:669-674`), `readDatabaseServerVersion`은 버전을 읽지 못하면 0.0으로 둔다(`:696-708`). CUBRID는 연결의 첫 세션에서 그 값으로
+  DBMS_OUTPUT 지원(11.4 이상, `CubridDataSource.checkSupportDbmsOutput`)을 정한다. 버전 읽기가 그때만 실패하고 초기화에서 성공하면 서버 출력이 꺼진
+  채로 남는다.
 - 쿼리 메시지의 오류 머리말(`SqlEditorPanel.describeError`, ui.swing)은 오류 코드를 늘 쓴다: PostgreSQL은 `Msg 0, State 42P01, …`, MariaDB
   드라이버 오류는 `Msg -1, …`. `SQLState.isVendorCode`를 따르게 하려면 코드가 없을 때의 머리말 꼴(`Msg` 없이 `State …`부터, 또는 `Error, State …`)을
   정해야 하고 새 문구가 필요하며 PostgreSQL 오류 머리말이 모두 바뀐다. 문서에 적힌 꼴(swing-query-commands.md, swing-sql-terminal.md)이라 결정으로
@@ -3807,3 +3854,7 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
 - 2026-12-22 "감싸지 않은 SQLException의 오류 코드"(결함 688, `chromite/defect-688-error-text-negative-code`): 오류 코드 규칙을
   `SQLState.isVendorCode`로 옮기고 오류 문구의 `메시지 코드`와 쿼리 관리자 결과 칸이 같이 씀. "남긴 것"의 오류 문구 항목을 쿼리 메시지 머리말
   항목으로 바꿈. 회귀 테스트는 실행하지 않았다.
+- 2026-12-22 "CUBRID 연결 정보 읽기 실패"(결함 690, `chromite/defect-690-cubrid-connect-info`): CUBRID 연결이 서버 버전, 샤드 여부, 문자 집합,
+  콜레이션, 현재 사용자의 그룹을 읽지 못하면 서버의 오류로 실패함(경고나 디버그 기록만 남기고 짐작한 값과 빈 목록으로 열었음). 버전과 샤드 여부는
+  `CubridSQLDialect.readServerSettings`가 상위 초기화 앞에서 읽음(`initDriverSettings`의 오류는 `JDBCDataSource.initialize`가 기록만 함). "남긴 것"의
+  그 두 항목을 지우고 model.jdbc의 버전·방언 초기화 항목을 더함. 회귀 테스트는 실행하지 않았다.

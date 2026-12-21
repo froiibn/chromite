@@ -20,6 +20,7 @@ package com.seizia.chromite.ext.cubrid.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import com.seizia.chromite.DBDatabaseException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.ext.cubrid.CubridConstants;
 import com.seizia.chromite.ext.cubrid.model.meta.CubridMetaModel;
@@ -56,9 +57,14 @@ import java.util.regex.Pattern;
  *
  * 설계: 서버 출력(DBMS_OUTPUT, 11.4 이상)의 켜짐과 버퍼 크기는 세션마다 서버에 있다. 세션을 열 때 설정에 맞추고, 세션을 연 뒤 설정이
  * 바뀌면 쿼리 창이 다음 문장 전에 부르는 {@code syncServerOutput}이 그 세션에 {@code ENABLE(크기)}/{@code DISABLE}을 보낸다(Oracle과 같은 방식).
+ * 연결 초기화({@link #initialize})는 서버 정보(샤드 여부, 서버 버전, 문자 집합, 콜레이션, 현재 사용자의 그룹)를 읽지 못하면
+ * {@link DBDatabaseException}으로 멈추고 연결이 서버의 오류로 실패한다. 짐작한 값으로 열면 DBA 그룹, 다중 스키마, 샤드 힌트에 따라 고르는
+ * 질의와 명령이 틀린 서버를 가정해서다. 샤드 여부와 버전은 스키마 목록 질의가 쓰므로 상위 초기화보다 먼저 읽는다.
  *
  * 변경 이력:
  * - 2026-11-08 설정을 바꾸면 열린 세션에도 다음 문장부터 적용({@code syncServerOutput}, docs/chromite/swing-server-output.md)
+ * - 2026-12-22 서버 정보를 읽지 못하면 연결이 실패함. 경고만 남기고 빈 목록과 짐작한 값으로 열던 것을 고침(결함 690,
+ *   docs/chromite/model-fixes.md "CUBRID 연결 정보 읽기 실패")
  */
 public class CubridDataSource extends GenericDataSource
 {
@@ -241,7 +247,7 @@ public class CubridDataSource extends GenericDataSource
                 }
             }
         } catch (SQLException e) {
-            throw new DBException("Load privilege failed", e);
+            throw new DBDatabaseException(e, this);
         }
     }
 
@@ -257,7 +263,7 @@ public class CubridDataSource extends GenericDataSource
                 }
             }
         } catch (SQLException e) {
-            throw new DBException("Load charsets failed", e);
+            throw new DBDatabaseException(e, this);
         }
         charsets.sort(DBUtils.<CubridCharset>nameComparator());
     }
@@ -281,29 +287,22 @@ public class CubridDataSource extends GenericDataSource
                 }
             }
         } catch (SQLException e) {
-            throw new DBException("Load collations failed", e);
+            throw new DBDatabaseException(e, this);
         }
     }
 
     @Override
     public void initialize(@NotNull DBRProgressMonitor monitor) throws DBException {
+        // Read before super.initialize: the schema list it reads needs the shard flag and the version, and
+        // JDBCDataSource.initialize only logs what CubridSQLDialect.initDriverSettings throws
+        try (JDBCSession session = DBUtils.openMetaSession(monitor, this, "Read CUBRID server settings")) {
+            ((CubridSQLDialect) getSQLDialect()).readServerSettings(session, this);
+        }
         super.initialize(monitor);
         if (!isEOLVersion()) {
-            try {
-                loadCharsets(monitor);
-            } catch (Exception e) {
-                log.warn("Can't load charsets", e);
-            }
-            try {
-                loadCollations(monitor);
-            } catch (Exception e) {
-                log.warn("Can't load collations", e);
-            }
-            try {
-                loadPrivilege(monitor);
-            } catch (Exception e) {
-                log.warn("Can't load privilege groups", e);
-            }
+            loadCharsets(monitor);
+            loadCollations(monitor);
+            loadPrivilege(monitor);
         } else {
             DBWorkbench.getPlatformUI().showMessageBox(
                 "Connected CUBRID Info",
