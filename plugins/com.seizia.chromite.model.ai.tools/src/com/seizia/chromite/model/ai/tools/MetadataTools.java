@@ -82,6 +82,8 @@ import java.util.Set;
  * - 2026-12-20 getObjectDdl: 다시 찾기 전의 새로 고침은 모델에 있는 가장 가까운 컨테이너({@link AgentModelLookup}). 연결한 뒤 만든 스키마·
  *   데이터베이스의 개체를 찾지 못했다: 새로 고칠 스키마가 모델에 없어 아무것도 새로 고치지 않았다 (결함 575, docs/chromite/ai-agent.md
  *   "모델에서 이름 찾기")
+ * - 2026-12-22 메타데이터 도구와 getObjectDdl의 이름 찾기가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 드라이버 메타데이터만
+ *   읽으므로 "단일 연결" 연결에서도 그대로 동작한다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class MetadataTools extends AgentTool {
 
@@ -103,7 +105,7 @@ public class MetadataTools extends AgentTool {
         AgentSql.connect(context.getMonitor(), container);
         family = DbFamily.of(container);
         String database = AgentArgs.getString(args, "database");
-        return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.READ_ONLY, (connection, runner) -> switch (toolId) {
+        return AgentSql.run(context.getMonitor(), container, database, AgentSql.Mode.METADATA, (connection, runner) -> switch (toolId) {
             case "listDatabases" -> listDatabases(connection);
             case "listSchemas" -> listSchemas(connection, args);
             case "listTables" -> listTables(connection, family, args);
@@ -507,7 +509,7 @@ public class MetadataTools extends AgentTool {
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         DbFamily family = DbFamily.of(container);
         AgentNames.QName name = AgentSql.run(context.getMonitor(), container, AgentArgs.getString(args, "database"),
-            AgentSql.Mode.READ_ONLY, (connection, runner) -> {
+            AgentSql.Mode.METADATA, (connection, runner) -> {
                 AgentNames.QName q = AgentNames.resolve(connection, family, objectName);
                 // DBeaver's model names databases as catalogs; fill the current one so that the path is complete
                 return q.catalog() == null && family != DbFamily.ORACLE && family != DbFamily.POSTGRESQL

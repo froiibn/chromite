@@ -29,6 +29,7 @@ import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
+import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCExecutionContextDefaults;
@@ -91,6 +92,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *     (확인을 거친 commitTransaction/rollbackTransaction, 또는 실행기의 Commit/Roll back 답).</li>
  *     <li>{@link Mode#READ_ONLY}: 열린 트랜잭션이 없으면 자동 커밋 끔, 읽기 전용 트랜잭션(PostgreSQL {@code setReadOnly}, MySQL/MariaDB·Oracle
  *     {@code SET TRANSACTION READ ONLY}), 끝나면 롤백(쓴 것이 없어 잃는 것이 없음). 열린 트랜잭션이 있으면 그 안에서 그대로 읽고 롤백하지 않는다.
+ *     {@link Mode#METADATA}: 에이전트 문맥에서는 READ_ONLY와 같고, 모델·사용자의 글을 보내지 않으므로 공유 세션에서도 실행한다(아래).
  *     {@link Mode#NATIVE}: 문맥의 커밋 방식 그대로(runSql, runScript, BACKUP 같은 트랜잭션 밖 명령). {@link Mode#ATOMIC}: 자동 커밋 문맥이면
  *     호출 전체를 한 트랜잭션으로 묶어 끝에 커밋, 수동 커밋 문맥이면 그대로 실행하고 열어 둔다(행 편집, 가져오기, 복사).</li>
  *     <li>에이전트의 열린 트랜잭션 안에서 실행하는 호출은(PostgreSQL) 먼저 통계 스냅숏을 비운다({@link #clearStatisticsSnapshot}).
@@ -106,19 +108,21 @@ import java.util.concurrent.locks.ReentrantLock;
  *     "단일 연결 사용" 연결의 호출은 첫 드라이버 호출 전에도 기다린다({@link Runner#awaitConnection}, Oracle은 문장을 열 때 연결 잠금을 기다림).
  *     기다리는 동안의 취소는 기다림을 끝내고 문장·호출을 실행하지 않는다. 드라이버의 취소는 구간 안의 문장, 곧 연결이 실행하는 문장에만 가서
  *     에이전트 취소가 사용자 쿼리 창의 문장을, 쿼리 창 중지가 에이전트 문장을 멈추지 않는다(앱 변경 308, 309).</li>
- *     <li>"단일 연결 사용" 연결은 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이때는 사용자 트랜잭션을 건드리지 않도록 자동 커밋을 바꾸지 않고,
- *     읽기 보호는 분류기만 한다. 호출 뒤에는 그 세션의 트랜잭션을 쿼리 창과 같은 규칙으로 DB에 물어 기록하고(상태 줄·Query 메뉴·
- *     getTransactionStatus가 보게), 결과에 열림을 알린다. 에이전트 세션은 기록을 끄므로, 수동 커밋이면 먼저 호출이 실행한 문장을
- *     기록에 알린다({@link #recordSharedWork}, {@code QMUtils.handleUnloggedWork}): DB에 물을 수 없는 연결(방언의 질의가 없는 SQLite)은
+ *     <li>"단일 연결 사용" 연결은 격리 문맥을 열 수 없어 기본 문맥을 쓴다. 이때는 사용자 트랜잭션을 건드리지 않도록 자동 커밋을 바꾸지 않는다.
+ *     그 세션에는 읽기 전용 트랜잭션도 롤백할 자기 트랜잭션도 없어 읽기 보호가 분류기 하나뿐인데, 분류기는 글만 보므로 쓰는 함수를 부르는
+ *     SELECT를 읽기로 본다. 그래서 그 세션에서는 SQL을 보내는 읽기·측정 호출({@link Mode#READ_ONLY}, {@link Mode#ROLLBACK})을 실행하지 않고
+ *     거절한다({@link #sharedSessionReadRefusal}, 사용자 결정 2026-12-22). 드라이버 메타데이터·연결 값과 시스템 뷰의 고정 질의만 읽는 호출
+ *     ({@link Mode#METADATA}), 사용자가 확인하는 쓰기({@link Mode#NATIVE}, {@link Mode#ATOMIC})는 그대로 실행한다. 전에는 읽기를 실행해
+ *     쓰는 함수를 부르는 SELECT가 사용자 세션에서 썼고, 롤백에 기대어 쓰는 호출만 거절했다. 호출 뒤에는 그 세션의 트랜잭션을 쿼리 창과 같은
+ *     규칙으로 DB에 물어 기록하고(상태 줄·Query 메뉴·getTransactionStatus가 보게), 결과에 열림을 알린다. 에이전트 세션은 기록을 끄므로,
+ *     수동 커밋이면 먼저 호출이 실행한 문장을 기록에 알린다({@link #recordSharedWork}, {@code QMUtils.handleUnloggedWork}): DB에 물을 수 없는 연결(방언의 질의가 없는 SQLite)은
  *     상태를 문장으로 정하는데, 알리지 않으면 남긴 변경이 "트랜잭션 없음"으로 보이고 끊기·종료가 묻지 않았다. 쿼리 관리자 행이나
  *     트랜잭션 로그 줄은 만들지 않는다(기록을 끈 세션의 규칙). 문장은 쿼리 창과 같은 기준으로 센다: 읽기는 읽기(사용자 SELECT처럼
  *     "확인할 수 없는 트랜잭션"), 변경·행 수·오류는 변경. 문장의 끝에는 문장의 글과 오류를 문맥에 넘긴다. 그 문장이 트랜잭션을
  *     끝냈으면 문맥이 끝을 글대로 커밋·롤백으로 기록하며(SQLite는 드라이버가 다음 트랜잭션을 스스로 시작하므로 엔진이 자동 커밋이 되어 문맥이
  *     먼저 다시 시작한다, 다른 DB는 COMMIT·ROLLBACK 하나뿐인 글이 성공했을 때만), 알림은 마지막 끝 뒤의 문장만 센다(끝난 트랜잭션의
  *     문장을 새 트랜잭션에 세지 않도록). 그 트랜잭션은 사용자 쿼리 창의 것이기도 하므로 에이전트의 커밋·롤백 도구는 끝내지
- *     않고 사용자에게 맡긴다. 롤백에 기대어 쓰는 호출({@link Mode#ROLLBACK})은 그 세션에서 자기 트랜잭션을 열고 되돌릴 수 없으므로
- *     실행하지 않고 거절한다({@link #sharedSessionRefusal}). 모드를 무시하고 실행하면 측정한 DML이 사용자 세션에서 그대로 실행됐다.
- *     세션의 커밋 방식을 바꾸거나 트랜잭션을 열어 롤백하는 방법은 쓰지 않는다: 그 세션은 사용자의 것이다.
+ *     않고 사용자에게 맡긴다. 세션의 커밋 방식을 바꾸거나 트랜잭션을 열어 롤백하는 방법은 쓰지 않는다: 그 세션은 사용자의 것이다.
  *     같은 이유로 그 세션의 DB·스키마도 바꾸지 않는다. 호출의 {@code database} 인수나 setCurrentDatabase의 값이 세션의 지금 DB·스키마와
  *     다르면(바꿔야 하면) 실행하지 않고 거절한다. 같으면 바꿀 것이 없어 그대로 실행한다. 규칙은 모든 도구가 지나는 {@link #run} 한 곳에
  *     있다. 전에는 DB가 조용히 무시되고(지금 DB에서 실행) 스키마는 쿼리 창들의 기본 스키마를 바꿨다(PostgreSQL, SQL Server·MySQL은 무시).</li>
@@ -186,6 +190,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *   성공으로 답하고 스키마를 바꾸지 않았다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  * - 2026-12-21 {@link Runner#queryPage}의 쪽 크기를 쪽 전체(offset, nextOffset, 서버 메시지, 도구의 멤버)로 잼({@link AgentJson.Rows#page}).
  *   전에는 행만 세어 쪽이 1 MB를 넘었고, 실행기가 끝 행을 빼도 {@code nextOffset}이 그 행을 지나갔다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
+ * - 2026-12-22 "단일 연결" 연결의 공유 세션에서 {@link Mode#READ_ONLY}·{@link Mode#ROLLBACK} 호출을 모두 거절함({@link #sharedSessionReadRefusal},
+ *   작업 692, 사용자 결정). 쓰는 함수를 부르는 SELECT({@code SELECT f()})가 읽기로 실행되어 사용자 세션에서 썼다. 메타데이터만 읽는 호출은
+ *   {@link Mode#METADATA}로 남김. 롤백에 기대는 호출만의 거절 글과 그 오버로드를 지우고, 공유 세션에서 읽기 호출이 없어진
+ *   {@link #recordSharedWork}의 실패 인수를 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public final class AgentSql {
 
@@ -193,7 +201,20 @@ public final class AgentSql {
     private static final String CONTEXT_NAME = "Chromite Agent"; //$NON-NLS-1$
 
     public enum Mode {
+        /**
+         * Run in a read-only transaction that is rolled back (a statement of the agent's tools, the model's or a saved query).
+         * Refused on a "single connection" connection: its shared session has no transaction of the agent's own, so only the
+         * classifier would keep a statement that looks like a read (a SELECT calling a function that writes) from writing.
+         */
         READ_ONLY,
+        /**
+         * Read only through the driver's metadata API and the connection's own values (catalog, schema, product), or with a
+         * fixed query of a system view whose values are bound (killSession's transaction check): no text of the model or a
+         * user reaches the server and no user object is read, so no user function can run. Run as {@link #READ_ONLY} in an
+         * agent context; the only reading mode allowed in a "single connection" connection's shared session, where the app's
+         * own metadata reads also run.
+         */
+        METADATA,
         NATIVE,
         ATOMIC,
         /**
@@ -252,22 +273,9 @@ public final class AgentSql {
     }
 
     /**
-     * The refusal of a call that would write and relies on rolling its own transaction back, on a connection whose agent
-     * calls run in the shared session ({@link #isSharedSession}): Chromite can't give the call a transaction of its own
-     * there, and never changes that session's commit mode or ends its transaction (it is the user's).
-     *
-     * @param why     what the call would do there (a sentence fragment that follows "Refused, nothing ran: ")
-     * @param instead what the model can do instead
-     */
-    @NotNull
-    public static AIToolArgumentException sharedSessionRefusal(@NotNull String why, @NotNull String instead) {
-        return sharedSessionRefusal(why, "cannot run this call in a transaction of its own and roll it back: it would really " + //$NON-NLS-1$
-            "run in the user's session", instead); //$NON-NLS-1$
-    }
-
-    /**
-     * The refusal of a call that the shared session ({@link #isSharedSession}) can't run as asked, in the same words as
-     * {@link #sharedSessionRefusal(String, String)} with another reason.
+     * The refusal of a call that the shared session ({@link #isSharedSession}) can't run as asked: "Refused, nothing ran",
+     * what the call would do, that the session is the user's query windows' too, why Chromite does not do it there, and what
+     * the model can do instead.
      *
      * @param why     what the call would do there (a sentence fragment that follows "Refused, nothing ran: ")
      * @param cannot  what Chromite does not do in that session and why (a sentence fragment that follows "so Chromite ")
@@ -277,6 +285,37 @@ public final class AgentSql {
     public static AIToolArgumentException sharedSessionRefusal(@NotNull String why, @NotNull String cannot, @NotNull String instead) {
         return new AIToolArgumentException("Refused, nothing ran: " + why + ". This connection uses one shared session " + //$NON-NLS-1$
             "(its \"single connection\" setting) that the user's query windows also use, so Chromite " + cannot + ". " + instead); //$NON-NLS-1$
+    }
+
+    /**
+     * The refusal of a reading or measuring call ({@link Mode#READ_ONLY}, {@link Mode#ROLLBACK}) on a connection whose agent
+     * calls run in the shared session ({@link #isSharedSession}): the agent sends no SQL of its read, plan and export tools
+     * there, because without a read-only transaction of its own that it rolls back a statement that looks like a read can
+     * write in the user's session. Writes the user confirms (runSql) and the metadata tools ({@link Mode#METADATA}) still run.
+     */
+    @NotNull
+    public static AIToolArgumentException sharedSessionReadRefusal() {
+        return sharedSessionRefusal("the agent's read, plan and export tools send no SQL on this connection", //$NON-NLS-1$
+            "has no read-only transaction of its own there that it rolls back, and a statement that only looks like a read " + //$NON-NLS-1$
+                "(a SELECT calling a function that writes) would change data in the user's session", //$NON-NLS-1$
+            "Ask the user to run it in a query window, or run it with runSql (the user sees and confirms it). The metadata " + //$NON-NLS-1$
+                "tools (listTables, describeTable, getObjectDdl and the like) still work."); //$NON-NLS-1$
+    }
+
+    /**
+     * Refuses, before the user is asked to confirm it, a call that would read or measure with SQL on a connection whose
+     * agent calls run in the shared session ({@link #sharedSessionReadRefusal}). For a tool whose call is asked about (a
+     * write, or a class raised by its statement) the classifier calls this, so that the user never confirms a call that is
+     * then refused; {@link #run} refuses the same calls in any case. The authentication may set the single connection only
+     * when it connects (SQL Server MFA): the data source is asked for, so that the executor decides an unconnected call
+     * again after connecting ({@link AIToolCallContext#getDataSource}).
+     */
+    public static void refuseSharedSessionRead(@NotNull AIToolCallContext context, @NotNull DBPDataSourceContainer container)
+        throws AIToolArgumentException {
+        context.getDataSource();
+        if (isSharedSession(container)) {
+            throw sharedSessionReadRefusal();
+        }
     }
 
     /**
@@ -393,14 +432,9 @@ public final class AgentSql {
         // The connection's own commit mode, before a read-only or measuring call changes it
         boolean autoCommit = true;
         try {
-            if (!agentContext.isolated && mode == Mode.ROLLBACK) {
-                // The call writes and relies on its rollback (EXPLAIN PLAN into PLAN_TABLE, a measured DML statement, functions a
-                // MariaDB or MySQL plan of a data change reaches)
-                throw sharedSessionRefusal("this call writes (Oracle EXPLAIN PLAN fills PLAN_TABLE, a measured statement " +
-                    "changes data, functions a MariaDB or MySQL plan of a data change reaches can write) and relies on rolling " +
-                    "its own transaction back",
-                    "Ask the user to do it in a query window, where it runs in their own transaction, or run the statement " +
-                        "as a write with runSql (the user sees and confirms it).");
+            if (!agentContext.isolated && (mode == Mode.READ_ONLY || mode == Mode.ROLLBACK)) {
+                // The user's session: no read-only transaction to rely on, and no transaction of the call's own to roll back
+                throw sharedSessionReadRefusal();
             }
             try (JDBCSession session = (JDBCSession) agentContext.context.openSession(
                 monitor, DBCExecutionPurpose.UTIL, CONTEXT_NAME)
@@ -419,14 +453,11 @@ public final class AgentSql {
                     // The user's own context: never touch its transaction mode, its database or its schema
                     refuseSharedSessionSwitch(monitor, connection, agentContext.context, database, schema, source);
                     long start = System.currentTimeMillis();
-                    boolean failed = true;
                     try {
-                        T result = work.run(connection, runner);
-                        failed = false;
-                        return result;
+                        return work.run(connection, runner);
                     } finally {
                         if (!autoCommit) {
-                            recordSharedWork(agentContext.context, runner, mode, failed, start);
+                            recordSharedWork(agentContext.context, runner, mode, start);
                         }
                         // Asked from the database with the query windows' rule and recorded for them, so that their status
                         // line, Query menu and getTransactionStatus show what the agent left in the shared session
@@ -438,7 +469,7 @@ public final class AgentSql {
                 }
                 try {
                     return switch (mode) {
-                        case READ_ONLY -> agentContext.pending
+                        case READ_ONLY, METADATA -> agentContext.pending
                             ? work.run(connection, runner)
                             : runReadOnly(connection, family, runner, work);
                         case NATIVE -> work.run(connection, runner);
@@ -475,24 +506,20 @@ public final class AgentSql {
      * database that can't be asked about the transaction (SQLite) showed none. The statements of the {@link Runner} count
      * as the record counts a user's: a read stays a read (a SELECT shows as an unverified transaction, not as changes),
      * and a statement that changed data, returned an update count or failed counts as a change. A statement the tool ran
-     * itself ({@link Runner#track}) counts as a change, except in a {@link Mode#READ_ONLY} call, which the classifier let
-     * through only as reads: there only a failed statement is a change. A writing call that ran its statements on the
-     * connection directly, untracked, counts as one change (also when it failed before any, which may over-report but
-     * never hides); a reading one that did (metadata reads) counts as nothing, like the app's own metadata reads in the
-     * query windows.
+     * itself ({@link Runner#track}) counts as a change. A writing call that ran its statements on the connection directly,
+     * untracked, counts as one change (also when it failed before any, which may over-report but never hides); a
+     * {@link Mode#METADATA} call, the only reading call the shared session runs ({@link #sharedSessionReadRefusal}), counts
+     * as nothing, like the app's own metadata reads in the query windows.
      * <p>
      * When a statement of the call ended the transaction and its context recorded the end (a COMMIT or ROLLBACK statement
      * on a database that can't be asked; on SQLite the context began a transaction again, {@link JDBCTransactionRestore}),
      * only the statements after the last such end count: the ones before it are in the ended transaction. Nothing after it
      * leaves nothing to tell.
-     *
-     * @param failed whether the work threw (a failed statement, a cancel, a lost connection)
      */
     private static void recordSharedWork(
         @NotNull DBCExecutionContext context,
         @NotNull Runner runner,
         @NotNull Mode mode,
-        boolean failed,
         long start
     ) {
         int statements = runner.started - runner.endedStarted;
@@ -501,8 +528,8 @@ public final class AgentSql {
         if (ended && statements == 0) {
             return;
         }
-        if (mode == Mode.READ_ONLY) {
-            changes = failed && statements > 0 ? Math.max(1, changes) : 0;
+        if (mode == Mode.METADATA) {
+            changes = 0;
         } else if (statements == 0) {
             statements = 1;
             changes = 1;
@@ -965,7 +992,7 @@ public final class AgentSql {
                 // Writes continue the open transaction
                 chosen = pending;
             } else {
-                if (pending != null && mode == Mode.READ_ONLY && pending.lock.tryLock()) {
+                if (pending != null && (mode == Mode.READ_ONLY || mode == Mode.METADATA) && pending.lock.tryLock()) {
                     chosen = pending;
                     locked = true;
                 }

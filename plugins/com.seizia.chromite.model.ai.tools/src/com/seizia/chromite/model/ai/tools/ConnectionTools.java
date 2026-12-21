@@ -88,6 +88,8 @@ import java.util.Map;
  * - 2026-11-15 getToolPolicy → getAgentToolPolicy, connect를 testConnection에 합침(옛 ID는 별칭), listConnections의 filter → contains (도구 정리, docs/chromite/ai-agent.md "별칭")
  * - 2026-11-16 getConnectionInfo의 host·port를 address 하나로: 공급자의 getConnectionAddress(화면과 같은 글). Oracle TNS 연결은 네트워크
  *   별칭이고, 저장된 호스트는 예전 연결 대화상자가 넣은 자리 값 localhost일 수 있다(앱 변경 #135, docs/chromite/swing-conn-advanced.md "Oracle TNS 연결")
+ * - 2026-12-22 testConnection·getCurrentDatabase·공유 세션의 setCurrentDatabase가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692).
+ *   "단일 연결" 연결의 공유 세션에서 거절되는 읽기({@link AgentSql.Mode#READ_ONLY})가 아니라 연결 값만 읽기 때문이다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -197,7 +199,7 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
     private static JsonElement testConnection(@NotNull AIToolCallContext context) throws DBException {
         DBPDataSourceContainer container = requireConnection(context);
         long start = System.currentTimeMillis();
-        String version = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
+        String version = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.METADATA, (connection, runner) -> {
             DatabaseMetaData meta = connection.getMetaData();
             return meta.getDatabaseProductName() + " " + meta.getDatabaseProductVersion();
         });
@@ -213,7 +215,7 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
         DBPDataSourceContainer container = requireConnection(context);
         DBPDataSource dataSource = AgentSql.connect(context.getMonitor(), container);
         JsonObject json = new JsonObject();
-        String[] agent = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.READ_ONLY, (connection, runner) ->
+        String[] agent = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.METADATA, (connection, runner) ->
             new String[] {connection.getCatalog(), safeSchema(connection)});
         json.addProperty("agentDatabase", agent[0]);
         json.addProperty("agentSchema", agent[1]);
@@ -250,7 +252,7 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
             // others are refused by the rule every call goes through (AgentSql.run), not stored to be refused later
             AgentSql.setAgentDefaults(container, null, null);
             AgentSql.run(context.getMonitor(), container, database, schema, "setCurrentDatabase's arguments", //$NON-NLS-1$
-                AgentSql.Mode.READ_ONLY, (connection, runner) -> null);
+                AgentSql.Mode.METADATA, (connection, runner) -> null);
             return currentDatabase(context);
         }
         AgentSql.setAgentDefaults(container, database, schema);

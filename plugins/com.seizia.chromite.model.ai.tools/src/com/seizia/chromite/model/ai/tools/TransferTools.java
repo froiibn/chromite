@@ -29,7 +29,10 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AIToolAccess;
+import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolConnections;
@@ -68,6 +71,9 @@ import java.util.Map;
  *     하기 위해서다. 읽는 쪽은 {@code sourceConnection}.</li>
  *     <li>파일은 절대 경로만 받고, 있는 파일은 {@code overwrite=true}일 때만 덮어쓴다.</li>
  *     <li>대상에 넣기는 {@link AgentSql.Mode#ATOMIC}: 자동 커밋 연결이면 한 호출이 한 트랜잭션이라 중간 실패 시 반만 들어가지 않는다.</li>
+ *     <li>읽는 쪽은 읽기 전용 보호 안에서 읽는다({@link AgentSql.Mode#READ_ONLY}). "단일 연결" 연결에는 그 보호가 없어 {@code exportData}와 그
+ *     연결에서 읽는 {@code copyTable}을 거절한다({@link AgentSql#sharedSessionReadRefusal}). 두 도구는 늘 확인을 받으므로, 사용자가 허용한 뒤
+ *     거절되지 않게 호출별 분류({@link #classify})에서 묻기 전에 거절한다. 분류는 도구의 분류를 바꾸지 않는다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -81,8 +87,10 @@ import java.util.Map;
  * - 2026-12-21 XLSX 머리글 칸(열 이름)도 같은 한도로 자르고, 자른 머리글 칸 수({@code cutHeaderCells})를 결과와 {@code note}에 더함. 전에는 긴 열
  *   이름이 내보내기를 실패시켰다. {@code firstCutColumn}의 열 이름은 100자로 줄여 긴 이름이 결과를 키우지 않게 함 (결함 663, docs/chromite/ai-agent.md
  *   "모델에 가지 않는 글의 자르기")
+ * - 2026-12-22 "단일 연결" 연결에서 읽는 {@code exportData}·{@code copyTable}을 확인 요청 전에 거절함({@link #classify}, 작업 692, 사용자 결정).
+ *   내보내는 쿼리의 쓰는 함수가 사용자 세션에서 썼다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
-public class TransferTools extends AgentTool implements AIToolPreviewProvider {
+public class TransferTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
     private static final int DEFAULT_MAX_ROWS = 100_000;
     private static final int MAX_ROWS = 1_000_000;
@@ -567,6 +575,31 @@ public class TransferTools extends AgentTool implements AIToolPreviewProvider {
 
     private static int maxRows(@NotNull Map<String, Object> args) {
         return Math.max(1, Math.min(MAX_ROWS, AgentArgs.getInt(args, AgentLimits.PARAM_LIMIT, DEFAULT_MAX_ROWS)));
+    }
+
+    // The class is the tool's: the classifier only refuses a read on a shared session before the question (classify)
+    @NotNull
+    @Override
+    public AIToolAccess getHighestAccess(@NotNull AIFunctionDescriptor tool) {
+        return tool.getAccess();
+    }
+
+    @NotNull
+    @Override
+    public AIToolAccess classify(@NotNull AIToolCallContext context, @NotNull Map<String, Object> arguments) throws DBException {
+        String toolId = context.getTool().getId();
+        DBPDataSourceContainer source = null;
+        if (toolId.equals("exportData")) {
+            source = context.getConnection();
+        } else if (toolId.equals("copyTable")) {
+            String sourceName = AgentArgs.getString(arguments, "sourceConnection");
+            source = sourceName == null ? context.getConnection() : AIToolConnections.find(sourceName);
+        }
+        if (source != null) {
+            // The user would allow a call that AgentSql.run then refuses: the read side is refused before the question
+            AgentSql.refuseSharedSessionRead(context, source);
+        }
+        return context.getTool().getAccess();
     }
 
     @Nullable

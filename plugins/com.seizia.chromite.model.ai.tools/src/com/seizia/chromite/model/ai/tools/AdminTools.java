@@ -77,6 +77,8 @@ import java.util.regex.Pattern;
  *   (evening #27, docs/chromite/ai-agent.md)
  * - 2026-11-15 dumpDatabase·restoreDump를 합쳐 backupDatabase·restoreDatabase가 DB 종류로 나눔, 백업 종류 인수 type → backupType, 결과의
  *   {@code fileLocation}, 호출마다 쓰는 대상({@link #classifyWrites}) (도구 정리, docs/chromite/ai-agent.md "별칭")
+ * - 2026-12-22 killSession의 열린 트랜잭션 확인이 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 값을 묶은 시스템 뷰 고정 질의라
+ *   "단일 연결" 연결에서도 확인 요청 전에 그대로 묻는다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIToolPreviewProvider, AIToolWritesClassifier {
 
@@ -355,7 +357,7 @@ public class AdminTools extends AgentTool implements AIToolTransactionGuard, AIT
         if (!NUMBER.matcher(id).matches()) {
             return result;
         }
-        boolean open = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.READ_ONLY, (connection, runner) -> {
+        boolean open = AgentSql.run(context.getMonitor(), container, null, AgentSql.Mode.METADATA, (connection, runner) -> {
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 statement.setLong(1, Long.parseLong(id));
                 try (ResultSet rs = statement.executeQuery()) {

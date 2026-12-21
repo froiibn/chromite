@@ -54,7 +54,7 @@ import java.util.regex.Pattern;
  *     <li>해석기가 모르는 진단 명령 중 읽기 전용으로 알려진 것({@code SHOW}, {@code DESCRIBE}, ANALYZE 없는 {@code EXPLAIN}, 읽기 DBCC,
  *     인수 없는 읽기 시스템 프로시저)은 이름으로 허용한다. 정규식은 문장 전체에 맞아야 해서 뒤에 다른 문장을 붙이면 맞지 않는다.</li>
  *     <li>읽기 도구는 이 분류에 더해 읽기 전용 트랜잭션과 롤백으로 실행한다({@link AgentSql.Mode#READ_ONLY}). 분류기가 틀려도 두 번째 겹이 막는다.
- *     단 "단일 연결" 연결(공유 세션)에서는 두 번째·세 번째 겹이 없어 이 분류가 유일한 보호다.</li>
+ *     "단일 연결" 연결(공유 세션)에는 두 번째·세 번째 겹이 없어, 읽기 도구는 그 연결에서 실행하지 않는다({@link AgentSql#sharedSessionReadRefusal}).</li>
  *     <li>글에 문장이 둘 이상이면(연결 방언의 스크립트 파서로 나눈 수) 읽기가 아니다. JSQLParser는 첫 문장만 읽고 구분자에서 멈추므로
  *     {@code SELECT 1; INSERT …}를 SELECT로 보았다. SQL Server는 읽기 전용 트랜잭션이 없어 격리 문맥에서도 {@code …; COMMIT}으로
  *     쓴 것이 남았다.</li>
@@ -63,8 +63,8 @@ import java.util.regex.Pattern;
  *     JSQLParser는 {@code DELETE}·{@code COMMIT}을 별칭으로 읽기 때문이다. 그런 이름의 열은 따옴표로 감싸야 통과한다(잘못된 거절은 받아들임).</li>
  *     <li>세션이나 그 트랜잭션을 읽기·쓰기로 바꾸는 문장은 읽기가 아니다. 판단은 사용자가 쓴 SQL을 보내는 다른 길과 같은
  *     {@link SQLReadOnlyCheck#hasReadWriteSwitch}이다(형식을 이 번들에 옮기지 않음). SELECT로 해석되는 것은 PostgreSQL
- *     {@code set_config('default_transaction_read_only', 'off', false)}이다. "단일 연결" 연결에서는 읽기 도구가 사용자의 공유 세션에서
- *     읽기 전용 트랜잭션 없이 돌아 이 분류기만 막으므로, 연결이 읽기 전용이 아니어도 읽기로 보지 않는다.
+ *     {@code set_config('default_transaction_read_only', 'off', false)}이다. 연결이 읽기 전용이 아니어도 읽기로 보지 않는다(그 판단이 처음
+ *     막은 것은 "단일 연결" 연결의 공유 세션에서 돌던 읽기 도구였고, 지금 그 연결에서는 읽기 도구가 실행되지 않는다).
  *     읽기 전용으로 바꾸는 쪽({@code 'on'})은 그 판단에 없어 그대로 통과한다.</li>
  *     <li>그 판단이 바꾸는 문장이라고 하는 문장({@link SQLReadOnlyCheck#hasWritingStatement})도 읽기가 아니다. {@link #classify}가 이 클래스의
  *     증명({@link #proveRead}: 파서, 토큰 검사, 이름으로 허용하는 읽기 명령) 뒤에 그 판단을 한 번 묻고, 읽기를 빼기만 한다. 그래서 모든 도구가
@@ -116,6 +116,8 @@ import java.util.regex.Pattern;
  *   단어 몇 가지로만 허용해 MariaDB {@code REPLACE INTO}, {@code SELECT ... INTO}(SQL Server·PostgreSQL·MariaDB), SQL Server
  *   {@code CREATE OR ALTER PROCEDURE}, {@code WITH ... UPDATE}, 외래 키 {@code ON DELETE CASCADE}, {@code ALTER TABLE ... DROP}(SQL Server
  *   밖), 트리거 사건, GRANT 권한 등을 "may start another statement"로 거절했다 (docs/chromite/ai-agent.md "한 문장 판정")
+ * - 2026-12-22 주석만: "단일 연결" 연결에서는 읽기 도구가 실행되지 않으므로(작업 692) 이 분류가 그 연결의 유일한 보호라는 말을 고침
+   (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
  */
 public final class AgentSqlClassifier {
 
