@@ -1544,6 +1544,7 @@
 
                     <parameter name="query-get-active-db" value="SELECT CURRENT_SCHEMA FROM SYSIBM.SYSDUMMY1"/>
                     <parameter name="query-set-active-db" value="SET SCHEMA ?"/>
+                    <parameter name="meta-model" value="db2_luw_old"/>
 
                     <file type="jar" path="maven:/com.ibm.db2:jcc:RELEASE[11.5.9.0]" bundle="!drivers.db2"/>
                     <file type="license" path="drivers/db2/LICENSE.txt" bundle="drivers.db2"/>
@@ -1864,6 +1865,7 @@
     <extension point="com.seizia.chromite.generic.meta">
         <meta id="apache_arrow_flight_sql" class="com.seizia.chromite.ext.generic.model.meta.GenericMetaModel"/>
         <meta id="gizmosql" class="com.seizia.chromite.ext.generic.model.meta.gizmosql.GizmoSQLMetaModel" driverClass="org.apache.arrow.driver.jdbc.ArrowFlightJdbcDriver"/>
+        <meta id="db2_luw_old" class="com.seizia.chromite.ext.generic.model.meta.db2.Db2LuwLegacyMetaModel"/>
         <meta id="indexed" class="com.seizia.chromite.ext.generic.model.meta.GenericMetaModel">
             <object type="catalog">
                 <column id="TABLE_CAT" index="1"/>
@@ -1937,13 +1939,13 @@
                 <column id="PK_NAME" index="13"/>
                 <column id="DEFERRABILITY" index="14"/>
             </object>
+            <!-- Only the columns at the same place in getProcedures and getFunctions: both lists read this object, and REMARKS,
+                 the routine type and SPECIFIC_NAME are columns 7, 8 and 9 of getProcedures but 4, 5 and 6 of getFunctions.
+                 Read by name, as FUNCTION_NAME already is. -->
             <object type="procedure">
                 <column id="PROCEDURE_CAT" index="1"/>
                 <column id="PROCEDURE_SCHEM" index="2"/>
                 <column id="PROCEDURE_NAME" index="3"/>
-                <column id="REMARKS" index="4"/>
-                <column id="PROCEDURE_TYPE" index="5"/>
-                <column id="SPECIFIC_NAME" index="6"/>
             </object>
             <object type="procedure-column">
                 <column id="PROCEDURE_CAT" index="1"/>

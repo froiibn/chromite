@@ -88,6 +88,9 @@ import java.util.Set;
  *
  * 변경 이력:
  * - 2026-11-07 SWT UI 플러그인 삭제에 맞춰 세 번째 클래스(생성 대화상자 페이지) 설명을 고침(docs/chromite/swt-removal.md)
+ * - 2026-12-21 겹쳐 쓴 루틴 이름을 알림({@link #supportsOverloadedProcedureNames}). Schema Compare가 겹쳐 쓴 루틴을 이름으로만
+ *   짝지었다. {@link #loadProcedures}의 주석을 지금 일반 목록(특정 이름이 없는 함수 행만 이름으로 건너뜀)에 맞춤 (결함 661,
+ *   docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  *
  * @author Mimer Information Technology
  */
@@ -691,6 +694,15 @@ public class MimerMetaModel extends GenericMetaModel implements GenericMetaModel
     }
 
     /**
+     * Routines of one name differ by their parameter lists (see {@link #loadProcedures}), so Schema Compare pairs routines by
+     * name and argument types. DROP goes by the specific name in {@code MimerProcedureManager}.
+     */
+    @Override
+    public boolean supportsOverloadedProcedureNames() {
+        return true;
+    }
+
+    /**
      * Two cleanup passes over the driver's raw routine results, both cross-checked against
      * {@code INFORMATION_SCHEMA.ROUTINES}.
      * <p>
@@ -727,12 +739,13 @@ public class MimerMetaModel extends GenericMetaModel implements GenericMetaModel
         // plain name whenever no specific name was ever assigned.
         Map<String, MimerExternalRoutineInfo> externalInfoByName = new HashMap<>();
         // Two overloads sharing a plain name (e.g. "dummy(bigint)"/"dummy(nvarchar)") - a case
-        // Mimer SQL genuinely allows - silently loses everything but the first: the base loader's
-        // own GenericObjectContainer#hasProcedure(name) dedup check (in ext.generic, not
-        // overridable) matches by plain name only, with no specific-name awareness, so it treats
-        // the second overload's row as "already seen" and skips it before this class ever gets a
-        // chance to see it. Collected here (from the same ROUTINES scan this method already runs)
-        // and backfilled afterward for any specific name the base loader ended up dropping.
+        // Mimer SQL genuinely allows - can lose everything but the first in the base loader: it
+        // keeps every getFunctions row of a specific name not listed yet, but a row the driver
+        // gives no specific name is matched by plain name only (GenericMetaModel#isFunctionListed,
+        // in ext.generic, not overridable), so the second overload's row counts as "already seen"
+        // and is skipped before this class ever gets a chance to see it. Collected here (from the
+        // same ROUTINES scan this method already runs) and backfilled afterward for any specific
+        // name the base loader ended up dropping.
         List<String[]> nonModuleRoutines = new ArrayList<>();
         try (JDBCSession session = DBUtils.openMetaSession(monitor, container, "Read Mimer SQL routine types")) {
             try (JDBCPreparedStatement dbStat = session.prepareStatement(

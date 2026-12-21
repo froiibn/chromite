@@ -77,6 +77,9 @@ import java.util.*;
  *   목록으로 가리키는 서버의 공통 부분({@link #getCatalogProcedureSignature})도 둠. 특정 이름이 루틴 이름과 같은 겹쳐 쓰지 않은 루틴은
  *   이름으로 가리킨다(드라이버가 특정 이름을 주지 않았으면 서버의 특정 이름이 다를 수 있다). Db2·HSQLDB·Teradata·Informix·GBase 8s·Netezza의
  *   DROP이 겹쳐 쓴 루틴을 이름만으로 가리켰다 (결함 657, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 지우기")
+ * - 2026-12-21 Chromite: 루틴을 가르는 특정 이름({@link #getOwnSpecificName})과 카탈로그 행({@link #getCatalogProcedureRow})을 DROP
+ *   밖에서도 쓰게 나눔. Db2 for i·HSQLDB·Teradata·Informix·GBase 8s의 루틴 원본이 이름으로 읽혀 겹쳐 쓴 루틴이 같은 정의를 보였다
+ *   (결함 661, docs/chromite/model-fixes.md "다른 서버의 일반 모델 루틴 읽기")
  */
 public class GenericMetaModel {
 
@@ -614,43 +617,77 @@ public class GenericMetaModel {
     /**
      * The routine by its specific name ({@code SPECIFIC FUNCTION s.specific}), for a server whose catalog gives every routine a
      * specific name of its own and whose DROP takes it: the server's own identity of the routine, so no argument types are
-     * read or written. A specific name equal to the routine name may be the routine name the generic routine list puts there
-     * when the driver gives no specific name, and the server's own may differ (a generated one): a routine that no other
-     * listed routine shares the name with is named by its name instead ({@link #getNamedProcedureDropTarget}), which the
-     * server refuses if a routine the list does not show has the name too. A specific name that another listed routine of
-     * the name has does not tell this routine apart and is an error ({@link #isSpecificNameShared}).
+     * read or written. A routine without a specific name that tells it apart ({@link #getOwnSpecificName}) is named by its
+     * name ({@link #getNamedProcedureDropTarget}), which the server refuses if a routine the list does not show has the name
+     * too.
      */
     @NotNull
     protected static String getSpecificProcedureDropTarget(
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericProcedure procedure
     ) throws DBException {
-        if (procedure.getUniqueName().equals(procedure.getName()) && !isNameShared(monitor, procedure)) {
+        String specificName = getOwnSpecificName(monitor, procedure);
+        if (specificName == null) {
             return getNamedProcedureDropTarget(procedure);
         }
-        if (isSpecificNameShared(monitor, procedure)) {
-            throw new DBException("Cannot tell routine '" + procedure.getFullyQualifiedName(DBPEvaluationContext.UI) +
-                "' from another routine of its name: the driver gives them no specific names of their own");
-        }
-        String specificName = procedure.getUniqueName();
         DBPNamedObject specificObject = () -> specificName;
         return "SPECIFIC " + procedure.getProcedureType().name() + " " +
             DBUtils.getFullQualifiedName(procedure.getDataSource(), procedure.getCatalog(), procedure.getSchema(), specificObject);
     }
 
     /**
+     * The routine's specific name where it tells the routine from the other routines of its name, for a server whose catalog
+     * gives every routine a specific name of its own: what DROP ({@link #getSpecificProcedureDropTarget}) and the routine
+     * source readers look the routine up by. Null where no other listed routine has the routine's name and the specific name
+     * is the routine name: that may be the routine name the generic routine list puts there when the driver gives no specific
+     * name, and the server's own may differ (a generated one), so the caller names the routine by its name. A specific name
+     * that another listed routine of the name has does not tell this routine apart and is an error
+     * ({@link #isSpecificNameShared}).
+     */
+    @Nullable
+    protected static String getOwnSpecificName(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericProcedure procedure
+    ) throws DBException {
+        if (procedure.getUniqueName().equals(procedure.getName()) && !isNameShared(monitor, procedure)) {
+            return null;
+        }
+        if (isSpecificNameShared(monitor, procedure)) {
+            throw new DBException("Cannot tell routine '" + procedure.getFullyQualifiedName(DBPEvaluationContext.UI) +
+                "' from another routine of its name: the driver gives them no specific names of their own");
+        }
+        return procedure.getUniqueName();
+    }
+
+    /**
      * The routine with the input argument list its catalog keeps for it ({@code s.f(integer, char(10))}), for a server whose
-     * DROP takes that list. The rows are the catalog's routines of the schema and name, each a specific name (null where the
-     * catalog has none) and an argument list. The row of the routine's own specific name names it. A routine without one is
-     * named by the only row (the routine of the name the server has now); several rows cannot tell it apart, an error. No
-     * row, or rows that all have other specific names, mean the routine no longer exists, an error too. A specific name
-     * equal to the routine name is not taken as the routine's own: the generic routine list puts the routine name there when
-     * the driver gives no specific name.
+     * DROP takes that list: the row of the routine ({@link #getCatalogProcedureRow}) gives the list.
      *
      * @param rows {specific name, argument list} of the catalog's routines of the schema and name
      */
     @NotNull
     protected static String getCatalogProcedureSignature(
+        @NotNull DBRProgressMonitor monitor,
+        @NotNull GenericProcedure procedure,
+        @NotNull List<String[]> rows
+    ) throws DBException {
+        String[] row = getCatalogProcedureRow(monitor, procedure, rows);
+        return procedure.getFullyQualifiedName(DBPEvaluationContext.DML) + "(" + CommonUtils.notEmpty(row[1]) + ")";
+    }
+
+    /**
+     * The routine's own row among the catalog's routines of its schema and name, for a server whose catalog keeps a specific
+     * name only where the routine was given one: its argument list for DROP ({@link #getCatalogProcedureSignature}), its id
+     * for the source readers. Each row is a specific name (null where the catalog has none) and a value. The row of the
+     * routine's own specific name is the routine's. A routine without one has the only row (the routine of the name the
+     * server has now); several rows cannot tell it apart, an error. No row, or rows that all have other specific names, mean
+     * the routine no longer exists, an error too. A specific name equal to the routine name is not taken as the routine's
+     * own: the generic routine list puts the routine name there when the driver gives no specific name.
+     *
+     * @param rows {specific name, value} of the catalog's routines of the schema and name
+     */
+    @NotNull
+    protected static String[] getCatalogProcedureRow(
         @NotNull DBRProgressMonitor monitor,
         @NotNull GenericProcedure procedure,
         @NotNull List<String[]> rows
@@ -661,7 +698,7 @@ public class GenericMetaModel {
         int otherNamed = 0;
         for (String[] row : rows) {
             if (ownSpecificName && specificName.equals(row[0])) {
-                return procedure.getFullyQualifiedName(DBPEvaluationContext.DML) + "(" + CommonUtils.notEmpty(row[1]) + ")";
+                return row;
             }
             if (row[0] != null) {
                 otherNamed++;
@@ -674,15 +711,15 @@ public class GenericMetaModel {
             throw new DBException("Cannot tell routine '" + procedure.getFullyQualifiedName(DBPEvaluationContext.UI) +
                 "' from the other " + (rows.size() - 1) + " routine(s) of its name: the catalog has no specific name of it");
         }
-        return procedure.getFullyQualifiedName(DBPEvaluationContext.DML) + "(" + CommonUtils.notEmpty(rows.get(0)[1]) + ")";
+        return rows.get(0);
     }
 
     /**
-     * The catalog's routines of the routine's schema and name for {@link #getCatalogProcedureSignature}: {specific name (null
-     * where empty), argument list}.
+     * The catalog's routines of the routine's schema and name for {@link #getCatalogProcedureRow}: {specific name (null where
+     * empty), value}.
      *
      * @param query its first parameter is the routine name and its second, where the routine has a schema, the schema name;
-     *              its columns are the specific name and the argument list
+     *              its columns are the specific name and the value (an argument list, a routine id)
      */
     @NotNull
     protected static List<String[]> readCatalogProcedureRows(
