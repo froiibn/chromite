@@ -62,10 +62,11 @@ import java.util.Map;
  * Script as &gt; ALTER To apply ({@code SourceScripts#appliesModify} in ui.swing) and open the
  * DROP and CREATE script the manager makes from the routine's text, in a query window.
  * <p>
- * {@link #getProcedureType()}/{@link #setProcedureType} and {@link #setSpecificName} let the
- * create dialog mutate a not-yet-persisted stub in place (Type combo, specific name) instead of
- * replacing it - the pending {@code ObjectCreateCommand} must stay bound to the same instance
- * the Source editor's Save writes into.
+ * {@link #setProcedureType} and {@link #setSpecificName} override the type and specific name of
+ * a routine; nothing in the Swing app calls them. The app creates no Mimer routine through
+ * {@code MimerProcedureManager}: there is no New Procedure/Function on a Mimer schema (the
+ * name-only New … route leaves routines out and the query-window templates do not cover Mimer
+ * SQL), so a routine is created with {@code CREATE PROCEDURE/FUNCTION} in a query window.
  * <p>
  * Implements {@link DBPStatefulObject} purely for the tree-icon overlay it gives an external
  * (Mimer SQL 11.1+ CLR) routine for free - {@link DBIcon#OVER_EXTERNAL}, the same overlay
@@ -79,22 +80,18 @@ import java.util.Map;
  * overlay renders correctly the first time the tree is expanded, not only after something else
  * separately triggers {@link #loadExternalInfo}.
  * <p>
- * Implements {@link DBSObjectWithType} purely so the "Create New Procedure"/"Create New
- * Function" dialog's window title reflects which one is actually being created, instead of
- * always saying "Procedure" even when creating a function.
- * <p>
- * Root cause: {@code EditObjectDialog} derives that title from {@code
- * DBUtils.getObjectTypeName(object)}, which - absent a {@link DBSObjectWithType} override -
- * falls back to a static, class-based lookup over {@code getSupportedObjectTypes()}. That's
- * fine for most object types (one class, one name), but Procedures and Functions share this one
- * {@code MimerProcedure} class (see the class Javadoc above), so the static lookup can only
- * ever return one fixed name regardless of which folder was actually clicked. {@link
- * #getObjectType()} instead reflects the real, per-instance {@link #getProcedureType()} - the
- * same distinction the Type combo itself already tracks.
+ * Implements {@link DBSObjectWithType} so {@code DBUtils.getObjectTypeName(object)} names a
+ * function "Function", not always "Procedure", wherever the type name of the object is shown.
+ * Without the override it falls back to a static, class-based lookup over
+ * {@code getSupportedObjectTypes()}, which can only return one fixed name for a class, and
+ * Procedures and Functions share this one {@code MimerProcedure} class. {@link
+ * #getObjectType()} instead reflects the real, per-instance {@link #getProcedureType()}.
  *
  * 변경 이력:
  * - 2026-12-21 Chromite: 클래스 주석의 지운 SWT 소스 탭({@code GenericSourceViewEditor}) 설명을 지금의 Swing 동작(Modify와 Script as &gt;
  *   ALTER To의 조건)으로 고침 (결함 670, docs/chromite/model-fixes.md "Mimer 모듈 안의 루틴 지우기")
+ * - 2026-12-21 Chromite: 지운 SWT 만들기 대화상자({@code EditObjectDialog}, Type 콤보)와 소스 탭의 Save를 적은 주석을 지금 동작으로 고침
+ *   (결함 674, docs/chromite/model-fixes.md "Mimer 모듈 만들기")
  *
  * @author Mimer Information Technology
  */
@@ -140,8 +137,7 @@ public class MimerProcedure extends GenericProcedure
     }
 
     /**
-     * See the class Javadoc - only actually consumed today via {@link
-     * com.seizia.chromite.model.DBUtils#getObjectTypeName}, for the create dialog's window title.
+     * See the class Javadoc - read through {@link com.seizia.chromite.model.DBUtils#getObjectTypeName}.
      */
     @NotNull
     @Override
@@ -156,10 +152,12 @@ public class MimerProcedure extends GenericProcedure
     }
 
     /**
-     * Re-declares {@code @Property} so this is a real, settable property - {@code
-     * GenericProcedure}'s own {@code getObjectDefinitionText} has none, so the Source tab's Save
-     * would otherwise discard edits instead of calling {@link #setObjectDefinitionText}. Oracle's
-     * {@code OracleProcedureStandalone} and PostgreSQL's {@code PostgreProcedure} do the same.
+     * Re-declares {@code @Property} so this is a real, editable property - {@code
+     * GenericProcedure}'s own {@code getObjectDefinitionText} has none. Object Explorer's Modify
+     * and Script as &gt; ALTER To look for exactly this property ({@code SourceScripts} in
+     * ui.swing) and give the text to {@code MimerProcedureManager}, whose drop-and-recreate makes
+     * the script. Oracle's {@code OracleProcedureStandalone} and PostgreSQL's {@code
+     * PostgreProcedure} do the same.
      */
     @NotNull
     @Override

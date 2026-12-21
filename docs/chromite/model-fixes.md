@@ -2983,6 +2983,55 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: Informix 루틴의 지우기(Delete와 그 미리 보기 글, Script as ▸ DROP To, Schema Compare의 지우기 글).
   DDL 탭은 같은 질의를 같은 열로 보낸다.
 
+## Mimer 모듈 만들기 (2026-12-21, 결함 674)
+
+결함 670의 검토에서 찾은 것(`chromite/defect-674-mimer-module-create`). 검토는 코드를 읽고 Swing의 New Module…이 이름만 받고 빈 문장을
+실행할 수 있다고 보았다.
+
+- 실제 동작(빌드한 번들로 확인, 아래 "확인"): Mimer 스키마의 Modules 폴더에 개체 탐색기의 New Module…이 나온다(`NewObjectCommands.getTarget`이
+  이름만 받는 대화상자 길). 이름을 넣으면 `NewObjectDialogs.setName`이 `The name of a new MimerModule cannot be set`으로 멈춘다(`MimerModule`이
+  `DBPNamedObject2`가 아니다). 이름이 들어갔더라도 관리자의 CREATE 동작은 빈 글이었다(`MimerModule.getObjectDefinitionText`가 저장 안 된 모듈에
+  `""`). 빈 글은 스크립트에서 빠지므로(`SQLUtils.generateScript`) 미리 보기 대신 "실행할 문장 없음" 알림이 된다. 빈 문장이 서버로 가지는 않았고,
+  만들기가 늘 실패했다.
+- 근본 원인: SWT에서는 Mimer UI 번들의 구성기(`263b8ddb45`의 `MimerModuleConfigurator`·`MimerCreateModulePage`)가 이름을 받고 루틴 하나짜리
+  틀을 글로 넣은 뒤 소스 편집기를 열었다. 그 UI를 지운 뒤 Swing의 New …는 본문이 필요한 종류를 인터페이스(뷰·루틴·패키지 등,
+  `NewObjectCommands.needsMoreThanName`)나 모델의 필수 속성 선언(`NewObjectDialogs.hasUnaskedRequiredValue`)으로 이름만 길에서 빼는데, 모듈은
+  어느 쪽에도 들지 않았다(`DBSObject`만 구현하고 글 속성이 필수가 아님).
+- 같은 원인의 다른 곳: Mimer `STATEMENT`(`MimerStatement`·`MimerStatementManager`)가 같은 모양이다(글 전체가 개체이고, 구성기가 머리말과 자리
+  표시 본문을 넣었다). 빌드한 번들에서 Statements 폴더도 New Statement…가 나오고 같은 오류로 멈췄다. 함께 고쳤다. 다른 Mimer 종류는 "남긴 것".
+- Swing에서 글로 정의되는 다른 개체: 루틴·뷰·트리거·패키지는 틀이 있는 방언(SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Altibase 계열)에서
+  쿼리 창에 CREATE 틀을 열고(`SourceScripts.getNewKinds`·`getTemplateKind`), 그 밖의 방언(Mimer 포함)에는 New 항목이 없다. 모듈과 문장도 이와
+  같게 했다. 관리자가 자리 표시 루틴이 든 틀을 바로 실행하는 길은 고르지 않았다: 사용자가 쓰지 않은 루틴이 서버에 생긴다. Mimer 틀을 쿼리 창에
+  여는 길은 ui.swing을 고쳐야 한다(이 작업 범위 밖).
+- 고친 것(ext.mimer):
+  - `MimerModule.getObjectDefinitionText`·`MimerStatement.getObjectDefinitionText`를 `@Property(required = true)`로 선언했다. 이름만 길이 이
+    선언을 보고 두 종류를 빼므로 Modules·Statements 폴더에 New 항목이 없다(Exasol CONNECTION의 연결 문자열과 같은 방법,
+    [swing-create-objects.md](swing-create-objects.md)). 모듈과 문장은 쿼리 창에서 `CREATE MODULE`·`CREATE STATEMENT`로 만든다.
+  - `MimerModuleManager`·`MimerStatementManager`는 글이 비면 CREATE와 다시 만들기(DROP + CREATE)를 `DBException`으로 거절한다. 빈 문장을 보내지
+    않고, 다시 만들기에서 DROP만 실행되어 개체를 잃지 않게 한다. 지금 Swing에는 두 관리자로 만들거나 다시 만드는 명령이 없다(Modify는 모듈·문장에
+    해당하지 않음, `SourceScripts.appliesModify`).
+- 테이블 제약 조건: `MimerTableConstraint`는 ext.generic의 `GenericPrimaryKeyManager`를 상위 클래스로 받는다. 그 글은
+  `ALTER TABLE 테이블 ADD CONSTRAINT "이름" PRIMARY KEY|UNIQUE (열, …)`, CHECK는 `ALTER TABLE 테이블 ADD CONSTRAINT "이름" CHECK (식)`, 지우기는
+  `ALTER TABLE 테이블 DROP CONSTRAINT "이름"`이다(Mimer 방언에 옛 문법 매개변수가 없어 `CONSTRAINT 이름`이 앞에 온다). Mimer SQL 설명서의
+  ALTER TABLE은 새 표 제약 조건을 CREATE TABLE의 표 제약 조건과 같이 쓰고, DROP CONSTRAINT의 CASCADE·RESTRICT는 생략하면 RESTRICT라고 적는다.
+  CREATE TABLE은 표 제약 조건에 `CONSTRAINT 이름`을 붙일 수 있다고 적는다. 그래서 맞는 Mimer SQL로 보고 고치지 않았다. 설명서의 문법 그림과
+  서버 실행으로는 확인하지 못했다(문법은 그림이고, 서버가 없다).
+- 주석: 지운 SWT UI(구성기 대화상자, 소스 탭의 Save, `EditObjectDialog`의 창 제목, Type 콤보)를 적은 주석을 지금 동작으로 고치거나 지웠다.
+  `MimerModule`(글 속성, 모듈 루틴 캐시), `MimerModuleManager`·`MimerStatementManager`(클래스), `MimerStatement`(생성자, 글 속성),
+  `MimerProcedure`(만들기 대화상자, `DBSObjectWithType`, 글 속성), `MimerProcedureManager`(Type 콤보, 구성기), `MimerUdtMethod`(소스 탭, 그리고
+  "등록된 관리자 없음": 지금은 `MimerUdtMethodManager`가 지우기를 맡는다).
+- 확인(빌드한 번들, 서버·앱 실행 없음): 결함 670처럼 빌드한 제품의 모든 번들 `plugin.xml`에서 관리자 등록 257개를 읽어 실제
+  `ObjectManagerRegistry`를 만들고, Mimer 스키마의 Modules·Statements 폴더(모의 객체)에 실제 `NewObjectCommands.getTarget`을 부른 뒤, 이름만 길의
+  단계(관리자의 `createDatabaseObject`, `NewObjectDialogs.setName`, 관리자의 `addObjectCreateActions`)를 실제 클래스로 실행했다.
+  - 고치기 전(`08cf791498` 빌드): 두 폴더 모두 이름만 길(DIALOG). `setName`이 `The name of a new MimerModule|MimerStatement cannot be set`.
+    CREATE 동작은 길이 0의 빈 글.
+  - 고친 뒤: 두 폴더 모두 New 항목이 없다(`hasUnaskedRequiredValue`가 참). 빈 글의 CREATE는 `The CREATE MODULE text of the module NEW_MODULE is
+    empty`(문장은 `CREATE STATEMENT … statement NEW_STATEMENT …`)로 거절. 글을 넣으면 전후 모두 그 글 그대로 한 동작이다.
+  - 다시 만들기의 거절은 코드로만 보았다(같은 도우미를 DROP보다 먼저 부름).
+- 확인하지 못한 것: Mimer 서버와 드라이버가 없어 앱에서 폴더 메뉴를 열어 보지 못했고, `CREATE MODULE`·`CREATE STATEMENT`와 제약 조건 문장을
+  서버에서 실행해 보지 못했다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: Mimer Modules·Statements 폴더의 개체 탐색기 메뉴(New 항목이
+  없어짐), 모듈·문장의 속성 표(글 속성은 숨김이라 보이지 않음). 모듈·문장의 지우기와 주석 편집은 바꾸지 않았다.
+
 ## 확인 (2026-11-07)
 
 빌드한 Swing 제품(`-vm …\bin\server\jvm.dll`, 시험 작업 공간 사본)에 같은 프로세스 안에서 도는 시험 코드를 붙여 모델을 불렀다(OS 입력 없음).
@@ -3077,6 +3126,11 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   연결에서 읽지 않는다(Swing에서 부르는 곳이 없고 테이블마다 읽는 값은 맞다, 결함 620).
 - 일반 SQL Server 모델의 Pages 속성(`SQLServerGenericTable.getPages`)은 통계를 스스로 읽지 않는다(진행 모니터를 받지 않는 getter). Table size나
   Row Count(속성 순서 3, 4, Pages는 5)가 먼저 읽힌 뒤에야 값이 있다(Sybase도 전부터 같다, 코드로 봄, 결함 623).
+- Mimer의 다른 종류도 지운 SWT 구성기에 기대던 만들기가 Swing의 이름만 받는 New … 길에 든다(결함 674에서 빌드한 번들로 찾음, 폴더가 보이는지와
+  컨테이너마다 다른 `canCreateObject`는 따지지 않은 목록). `DBPNamedObject2`가 아니어서 이름을 넣지 못해 멈추는 것: 스키마, 도메인, 정렬, 라이브러리,
+  데이터뱅크 섀도, 사용자 정의 형식, UDT 메서드 명세, 그룹 소속, 객체·열·도메인·시퀀스·루틴·데이터뱅크 권한. 이름만으로 관리자 기본값의 문장을
+  만드는 것: 데이터뱅크, 데이터뱅크 파일, 그룹, 그룹 구성원, 프로그램(필수 암호는 물음), 사용자, 사용자 인가, 시퀀스, 시스템·프로그램·문장·사용자
+  정의 형식 권한. 종류마다 필요한 값(권한을 받을 대상, 파일 이름, 형식 정의 등)이 달라 따로 본다.
 
 ## 변경 이력
 
@@ -3388,3 +3442,6 @@ DROP 낱말로 썼다(`GenericMetaModel.getProcedureDropTarget`·`getNamedProced
   GBase 8s는 이미 맞음. "일반 모델 루틴 지우기의 종류"의 Informix `CREATE PROCEDURE … RETURNING` 설명을 고침(서버가 함수로 등록). "남긴 것"의
   Informix 지우기 종류 항목을 목록 종류 항목으로 바꾸고 GBase 8s `isproc` `u` 항목을 더함. 서버와 드라이버가 없어 시험 코드로 확인. 회귀 테스트는
   실행하지 않았다.
+- 2026-12-21 "Mimer 모듈 만들기"(결함 674, `chromite/defect-674-mimer-module-create`): 모듈과 문장의 글을 필수 속성으로 선언해 이름을
+  넣지 못해 늘 실패하던 New Module…·New Statement…를 없앰. 두 관리자가 빈 글의 CREATE·다시 만들기를 거절. 테이블 제약 조건의 문장은 맞는 Mimer
+  SQL로 보고 그대로 둠. 지운 SWT UI를 적은 Mimer 주석을 고침. "남긴 것"에 이름만 길에 드는 다른 Mimer 종류를 더함. 회귀 테스트는 실행하지 않았다.
