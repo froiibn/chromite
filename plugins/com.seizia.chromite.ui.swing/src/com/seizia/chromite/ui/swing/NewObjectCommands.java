@@ -80,7 +80,9 @@ import java.util.function.Supplier;
  *     되는 것). 본문이나 대상이 필요한 종류(뷰, 루틴, 테이블, 트리거, 패키지, 형식, 별칭)와 다른 명령이 맡는 종류(New Table·New View·
  *     보안 주체·MySQL 이벤트, Oracle 스키마 = 사용자)는 여기서 빼서, 이름만으로 틀린 문장이 나오지 않게 한다. 모델이 필수 암호를
  *     선언한 종류(Exasol 로컬 사용자 등)는 이 대화상자가 암호도 가려서 받는다({@link NewObjectDialogs}). 모델이 그 밖의 필수 값을
- *     선언한 종류(Exasol CONNECTION의 연결 문자열)도 이름만으로 만들 수 없으므로 뺀다({@link NewObjectDialogs#hasUnaskedRequiredValue}).</li>
+ *     선언한 종류(Exasol CONNECTION의 연결 문자열)도 이름만으로 만들 수 없으므로 뺀다({@link NewObjectDialogs#hasUnaskedRequiredValue}).
+ *     모델 클래스가 이름을 받지 못하는 종류({@code DBPNamedObject2}가 아닌 것)도 뺀다({@link NewObjectDialogs#canSetName}): 이름 대화상자는
+ *     이름을 넣을 수 없어 늘 실패한다. 관리자의 {@code canCreateObject}는 권한과 컨테이너만 보므로 이것을 걸러 주지 않는다.</li>
  * </ol>
  * 대화상자와 이름만 길은 모델의 객체 관리자로 새 객체를 만들고({@link DBEObjectMaker#createNewObject}, 구성기 없이
  * {@link SQLObjectEditor#OPTION_SKIP_CONFIGURATION}), 삭제·이름 바꾸기와 같은 길({@link ExplorerObjectCommands#runChange})로 실행한다:
@@ -102,6 +104,8 @@ import java.util.function.Supplier;
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 다른 DB로 옮기기 전 트랜잭션 질문")
  * - 2026-11-29 위 질문을 지움: 틀이 주 세션을 옮기지 않고, 창이 폴더의 개체의 DB/스키마에서 열린다. 서버 확장의 틀은 전처럼 연결의 기본값에서
  *   (docs/chromite/swing-sql-editor-session-ui.md "주 세션을 옮기던 명령: 개체의 DB/스키마에서 여는 창")
+ * - 2026-12-21 이름을 받지 못하는 모델 클래스를 이름만 길에서 뺌: 그 종류의 New는 늘 "cannot be set"으로 실패했다(결함 679,
+ *   docs/chromite/swing-create-objects.md "이름을 받지 못하는 종류")
  */
 final class NewObjectCommands {
 
@@ -232,7 +236,8 @@ final class NewObjectCommands {
                 ? new Target(Route.DESIGNER, folder, container, childClass, typeLabel, null) : null;
         }
         if (!NewObjectDialogs.hasDialog(childClass)
-            && (needsMoreThanName(childClass) || NewObjectDialogs.hasUnaskedRequiredValue(childClass))) {
+            && (needsMoreThanName(childClass) || NewObjectDialogs.hasUnaskedRequiredValue(childClass)
+                || !NewObjectDialogs.canSetName(childClass))) {
             return null;
         }
         DBEObjectMaker<DBSObject, Object> maker = getMaker(childClass);
