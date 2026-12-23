@@ -24,6 +24,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.seizia.chromite.model.ai.AITextUtils;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -77,6 +78,7 @@ import java.util.Map;
  * - 2026-12-21 칸 한도에서 글을 자르는 세 길(글, 문자 스트림, {@link Clob})이 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}).
  *   전에는 한도가 쌍 사이면 반쪽이 남았다. 스트림과 {@link Clob}은 한도 뒤 한 자까지 읽어 글과 같은 규칙으로 자른다
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-24 {@link #error}가 연결 URL의 비밀번호를 가림({@link AISecretMask}) (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public final class AgentJson {
 
@@ -625,12 +627,12 @@ public final class AgentJson {
     }
 
     /**
-     * {@code {"error": message}} plus optional hint.
+     * {@code {"error": message}} plus optional hint; a password of a connection URL in the message is masked.
      */
     @NotNull
     public static JsonObject error(@NotNull String message, @Nullable String hint) {
         JsonObject json = new JsonObject();
-        json.addProperty("error", message);
+        json.addProperty("error", AISecretMask.maskConnectionText(message));
         if (hint != null) {
             json.addProperty("hint", hint);
         }

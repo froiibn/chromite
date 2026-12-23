@@ -110,6 +110,8 @@ import java.util.function.Consumer;
  *   도구의 한 쪽이 이 안에 들어가 실행기의 자르기에 닿지 않는다 (결함 651, docs/chromite/ai-agent.md "결과 자르기")
  * - 2026-12-21 글을 자르는 곳을 {@link AITextUtils#characterEnd}로 정함(같은 규칙을 모든 도구가 씀) (결함 653,
  *   docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-24 오류 글의 비밀번호를 가림({@link AISecretMask}): 연결 실패의 글이 연결 URL을 그대로 담아, URL에 적은 비밀번호가 AI 제공자와 감사
+ *   기록으로 갔다 (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public final class AIToolExecutor {
 
@@ -590,14 +592,16 @@ public final class AIToolExecutor {
     ) {
         long duration = System.currentTimeMillis() - start;
         String toolId = audit.tool();
+        // A failed connect names the connection URL, which may hold a password the user typed into it
+        String message = AISecretMask.maskNullable(error);
         AIToolAuditLog.getInstance().append(AIToolAuditLog.newEntry(
-            audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, error,
+            audit.client(), toolId, audit.operation(), access, connection, args, decision, outcome, duration, message,
             resolution == null ? null : resolution.action(), resolution == null ? 0 : resolution.count()));
         if (outcome == AIToolOutcome.SUCCESS && text != null) {
             return fit(withResolution(new AIToolCallResult(outcome, access, text), resolution));
         }
         JsonObject json = new JsonObject();
-        json.addProperty("error", error == null ? outcome.name() : error);
+        json.addProperty("error", message == null ? outcome.name() : message);
         json.addProperty("outcome", outcome.name());
         json.addProperty("tool", toolId);
         if (decision != null) {

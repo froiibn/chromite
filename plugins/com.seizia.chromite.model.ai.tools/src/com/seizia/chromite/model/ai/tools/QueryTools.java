@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -109,6 +110,8 @@ import java.util.Map;
  * - 2026-12-22 "단일 연결" 연결에서 {@code runReadOnlySql}을 거절하고 {@code validateSql}의 서버 검사를 하지 않음(작업 692, 사용자 결정).
  *   {@code SELECT f()}가 읽기로 실행되어 쓰는 함수가 사용자 세션에서 썼다. 공유 세션의 여러 문장을 막던 서버 검사 조건과 안내 글의 공유 세션
  *   부분을 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-24 {@code runScript} 항목의 오류 글에서도 연결 문자열의 비밀번호를 가림({@link AISecretMask})
+ *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider, AIToolTransactionGuard {
 
@@ -225,7 +228,7 @@ public class QueryTools extends AgentTool implements AIToolAccessClassifier, AIT
                             firstError = e;
                             firstFailed = i + 1;
                         }
-                        item.addProperty("error", e.getMessage());
+                        item.addProperty("error", AISecretMask.maskNullable(e.getMessage()));
                         // A statement (a GO batch) that failed after it had returned something, or went on after its error
                         if (e instanceof AgentSql.PartialResultException partial) {
                             partial.getResult().entrySet().forEach(x -> item.add(x.getKey(), x.getValue()));

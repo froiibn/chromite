@@ -27,6 +27,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPOverloadedObject;
 import com.seizia.chromite.model.DBPScriptObject;
 import com.seizia.chromite.model.DBUtils;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -37,7 +38,11 @@ import com.seizia.chromite.model.sql.generator.SQLGeneratorDDL;
 import com.seizia.chromite.model.struct.DBSObject;
 import com.seizia.chromite.model.struct.DBSObjectContainer;
 import com.seizia.chromite.model.struct.DBStructUtils;
+import com.seizia.chromite.model.struct.rdb.DBSPackage;
+import com.seizia.chromite.model.struct.rdb.DBSProcedure;
 import com.seizia.chromite.model.struct.rdb.DBSTable;
+import com.seizia.chromite.model.struct.rdb.DBSTrigger;
+import com.seizia.chromite.model.struct.rdb.DBSView;
 import com.seizia.chromite.runtime.DBInterruptedException;
 import com.seizia.chromite.runtime.DBWorkbench;
 import org.jkiss.utils.CommonUtils;
@@ -84,6 +89,9 @@ import java.util.Set;
  *   "모델에서 이름 찾기")
  * - 2026-12-22 메타데이터 도구와 getObjectDdl의 이름 찾기가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692). 드라이버 메타데이터만
  *   읽으므로 "단일 연결" 연결에서도 그대로 동작한다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-24 getObjectDdl의 정의와 표·열·루틴의 주석에서 다른 서버의 비밀번호를 가림({@link AISecretMask}): 외부 서버·외부 표의 OPTIONS, MariaDB
+ *   Spider의 표 주석이 비밀번호를 담은 채 AI 제공자로 갔다. DDL 탭의 글은 그대로다
+ *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public class MetadataTools extends AgentTool {
 
@@ -178,7 +186,7 @@ public class MetadataTools extends AgentTool {
                 table.addProperty("type", rs.getString("TABLE_TYPE"));
                 String remarks = rs.getString("REMARKS");
                 if (remarks != null && !remarks.isBlank()) {
-                    table.addProperty("comment", remarks);
+                    table.addProperty("comment", AISecretMask.maskComment(remarks));
                 }
                 list.add(table);
             }
@@ -237,7 +245,7 @@ public class MetadataTools extends AgentTool {
                 }
                 String remarks = rs.getString("REMARKS");
                 if (remarks != null && !remarks.isBlank()) {
-                    column.addProperty("comment", remarks);
+                    column.addProperty("comment", AISecretMask.maskComment(remarks));
                 }
                 columns.add(column);
             }
@@ -400,7 +408,7 @@ public class MetadataTools extends AgentTool {
                 routine.addProperty("type", rs.getShort("PROCEDURE_TYPE") == DatabaseMetaData.procedureReturnsResult ? "FUNCTION" : "PROCEDURE");
                 String remarks = rs.getString("REMARKS");
                 if (remarks != null && !remarks.isBlank()) {
-                    routine.addProperty("comment", remarks);
+                    routine.addProperty("comment", AISecretMask.maskComment(remarks));
                 }
                 routines.putIfAbsent(owner + "." + name, routine);
             }
@@ -541,8 +549,16 @@ public class MetadataTools extends AgentTool {
         JsonObject json = new JsonObject();
         json.addProperty("object", DBUtils.getObjectFullName(object, com.seizia.chromite.model.DBPEvaluationContext.DDL));
         json.addProperty("type", object.getClass().getSimpleName());
-        json.addProperty("ddl", ddl);
+        json.addProperty("ddl", isUserSql(object) ? ddl : AISecretMask.maskDefinition(ddl));
         return json;
+    }
+
+    /**
+     * Whether the object's definition is SQL the user wrote (a body). It goes out as it is: masking it would give the agent a
+     * body that no longer works when it runs it again.
+     */
+    private static boolean isUserSql(@NotNull DBSObject object) {
+        return object instanceof DBSView || object instanceof DBSProcedure || object instanceof DBSTrigger || object instanceof DBSPackage;
     }
 
     /**
