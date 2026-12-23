@@ -56,6 +56,18 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.3.1">
+    <h2>26.3.1</h2>
+    <div class="body">
+      <p>A fix release for what is sent to AI providers. <code>@ai</code> in a query window now uses the provider chosen in Chromite Agent, and passwords of other servers are masked in tool results.</p>
+      <ul>
+        <li>Safety · <code>@ai</code> command: requests went to the provider you set up first, not to the one chosen in Chromite Agent. If you had set up OpenAI first, they went to OpenAI even with Ollama chosen. The command now uses the provider and model you chose last, and if that provider is no longer set up, it stops instead of going to another one. After updating, check the provider in Chromite Agent once: earlier versions remembered the provider of an old conversation as soon as you opened it.</li>
+        <li>Safety · Chromite Agent and MCP: passwords in the options of foreign servers and foreign tables, in the connection strings and comments of MySQL and MariaDB tables, and in the addresses of connection errors could go to the AI provider in tool results. They are now replaced with <code>***</code>. The DDL tab still shows the original text. Query text, the bodies of views, routines and triggers, and your data are not masked. If you opened such an object through Chromite Agent or MCP, it is safer to change that password.</li>
+        <li>Site: the <a href="/en/privacy.html">privacy page</a> now lists everything Chromite Agent sends.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.3.0">
     <h2>26.3.0</h2>
     <div class="body">
