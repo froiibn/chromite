@@ -592,7 +592,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   - 바꾸는 일은 SQL을 보여 주고 확인 뒤, 운영 연결의 쓰기는 막음: "권한 정책" 판정 순서 4·7번(WRITE·DANGEROUS 기본 CONFIRM, 운영 연결 WRITE/DANGEROUS → BLOCKED),
     "확인"의 미리 보기(실행할 SQL·DDL 전체). 사용자가 연결별로 AUTO로 바꿀 수 있어서 "(기본 설정)"을 붙였다.
   - 모든 도구 호출은 감사 기록: "감사 기록"(거부·막힘 포함 `audit.jsonl`).
-  - 제공자 Claude, OpenAI, Ollama와 로컬 MCP 서버(기본 꺼짐, 루프백만): "사용자 결정", "로컬 MCP 서버".
+  - 제공자 Claude, OpenAI, Gemini, Ollama, vLLM(`AIAgentProviders.PROVIDERS`)과 로컬 MCP 서버(기본 꺼짐, 루프백만): "사용자 결정", "로컬 MCP 서버".
 - Agent 장면의 반복 재생: 화면 사진(질문 → 차단 체인·열린 트랜잭션 도구 → 원인과 할 일 답)이 새 1번 문장(묻고, 읽고, 원인과 할 일을 알려 줌)과 맞아서
   두 단계 모두 1번을 밝게 둔다(예전 2번 "블로킹과 교착 상태"). 확대 키프레임과 시간표는 그대로다. 목록의 `tasks` 클래스와 굵은 소제목 CSS(`.lines.tasks`)는 지웠다.
 - 머리글 워드마크는 높이 16px, 첫 화면 로고는 폭 `clamp(260px, 40vw, 560px)`, 언어 선택 페이지 로고는 320px이다. 다운로드 블록 뒤의 서명 절을 지워
@@ -744,13 +744,13 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - **다른 도구가 나은 경우와 한계**를 Chromite의 장점과 같은 크기로 적는다.
 - **화면 사진**: 홈의 `shots/<언어>-dark.webp`를 다시 쓴다. Windows에서 PostgreSQL에 연결해 찍은 것이라고 설명 글에 적는다. 이 사진은 양쪽 끝에 바탕 화면 몇 픽셀이 들어 있어 `.shot`이 잘라 보여 준다.
 - **구조화 데이터**: FAQ 데이터는 넣지 않는다. 화면이 질문과 답 형식이 아니다.
-- **링크**: 홈 다운로드 블록 "들어 있는 것" 목록의 마지막 행 "안내" / "Guides"에서만 간다. 주제별 안내 쪽으로 가는 링크를 모으는 행이고, 비교 페이지를 더하면 그 링크도 이 행에 넣는다.
+- **링크**: 홈 다운로드 블록 "들어 있는 것" 목록의 마지막 행 "안내" / "Guides"에서 간다. 비교 페이지끼리는 읽는 사람에게 필요한 곳에서만 본문 안에서 잇는다. 주제별 안내 쪽으로 가는 링크를 모으는 행이고, 비교 페이지를 더하면 그 링크도 이 행에 넣는다.
   제품의 구성이나 지원 환경을 적는 다른 행에는 넣지 않는다. 링크 글에는 경쟁 제품 이름을 쓰지 않는다. 검색으로 들어오는 쪽이라 머리글 메뉴에는 넣지 않는다.
 - **`offline-database-client.html`(폐쇄망)**: "dbeaver 폐쇄망 설치", "오라클 드라이버 오프라인 설치", "ssms 오프라인 설치"를 찾는 사람용이다. 다른 도구를 계속 쓸 사람에게도 쓸모가 있도록
   DBeaver에 드라이버를 직접 넣는 순서와 SSMS 오프라인 설치를 Chromite보다 먼저 둔다. 메뉴와 단추 이름은 두 제품 모두 화면의 글자 그대로 적는다(Chromite는 `DriverManagerMessages`, `UpdateMessages`).
   드라이버 파일의 버전 번호는 곧 낡으므로 적지 않는다. macOS는 앱과 디스크 이미지에 공증 티켓이 붙어 있다는 것([signing.md](signing.md))과 Apple 문서의 설명만 적었다. 인터넷이 없는 Mac에서 처음 실행해 보지는 않았다.
 - **`ai-database-client.html`(AI와 MCP)**: "dbeaver mcp", "datagrip mcp", "sql ai"를 찾는 사람용이다. 도구 안의 AI와 MCP로 연결한 외부 AI 도구를 나눠 설명한다.
-  제공자 목록은 `AIAgentProviders.PROVIDERS`, 권한 규칙은 `AIToolPolicy`, 보내는 내용은 `AIAgentChatRunner`와 `ConnectionTools`에 맞춘다. 이 코드가 바뀌면 쪽도 고친다.
+  제공자 목록은 `AIAgentProviders.PROVIDERS`, 권한 규칙은 `AIToolPolicy`, 보내는 내용은 `AIAgentChatRunner`와 `ConnectionTools`에 맞춘다. 이 코드가 바뀌면 쪽도 고친다. 보내는 내용의 자세한 목록은 `privacy.html`에 두고 여기서는 줄여 적은 뒤 그 쪽으로 보낸다.
   읽기는 운영 연결에서도 묻지 않고 실행된다는 것과 저장된 연결이 모두 MCP에 보인다는 것은 Chromite에 불리해도 적는다: 사용자가 켜기 전에 알아야 하는 내용이다.
   AI가 만든 답의 품질이나 정확도는 재지 않았으므로 쓰지 않는다. DBeaver Community의 제공자는 공식 문서와 README가 서로 달라(Ollama) 둘 다 적은 OpenAI만 적었다.
 - **`free-database-tool.html`(회사에서 무료로 쓰는 도구)**: 질문은 "회사에서 돈을 내지 않고 써도 되는가, 무료판에서 무엇이 빠지는가"다.
@@ -760,7 +760,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   - 조건을 제조사 페이지에서 확인하지 못한 제품과 내용은 넣지 않는다. 법률 자문이 아니라는 것과 라이선스 원문, 회사 정책을 확인하라는 안내를 둔다.
 - **`database-tool-alternatives.html`(쓰던 도구 바꾸기)**: 질문은 "왜 바꾸려는가, 그 이유에는 어떤 도구가 맞는가"다.
   - 제품이 아니라 이유(유료 라이선스, Mac, Oracle, 여러 데이터베이스, 폐쇄망)로 나누고, 이유마다 맞는 다른 도구도 적는다. 바꾸지 않는 편이 나은 경우도 적는다.
-  - 업무용 사용 조건은 되풀이하지 않고 `free-database-tool.html`로, Mac의 SQL Server는 `ssms-for-mac.html`로 보낸다.
+  - 업무용 사용 조건은 되풀이하지 않고 `free-database-tool.html`로, Mac의 SQL Server는 `ssms-for-mac.html`로, 폐쇄망의 자세한 순서는 `offline-database-client.html`로 보낸다.
   - DBeaver와의 비교는 Chromite가 DBeaver Community에서 출발했고 둘 다 무료라는 것부터 적는다. "DBeaver에 없다"는 말은 DBeaver의 공식 페이지에서 확인한 것만 쓰고(유료판의 작업 예약, NoSQL),
     나머지는 Chromite가 하는 방식만 적은 뒤 DBeaver에 없다는 뜻이 아니라고 밝힌다. DBeaver가 나은 경우를 먼저 적는다.
 
@@ -1465,3 +1465,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
   `@ai`가 보내는 것과 보내는 곳(`SQLCommandAI`, `AISettings.getDefaultConfiguration`), 기본 권한(`AIToolPolicy.resolve`), 대화·감사 기록·MCP 토큰의 저장(`AIAgentChatStore`, `AIToolAuditLog`, `AIMcpSettings`). 이 코드가 바뀌면 쪽도 고친다. 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/offline-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, Chromite의 오프라인 묶음과 설정("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/ai-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 도구 안의 AI와 MCP, DBeaver·DataGrip 비교, 권한 규칙과 보내는 데이터("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지끼리 맞춤(`chromite/task-697-offline-and-ai-pages`): `database-tool-alternatives.html`의 폐쇄망 절에서 `offline-database-client.html`로 가는 링크와 들어 있는 드라이버의 ShardSphere, `ai-database-client.html`의 감사 기록·보내는 정보 설명과 개인정보 링크, 홈의 Chromite Agent 제공자 목록에 Gemini와 vLLM("사이트" > "비교 페이지"). 다음 배포 때 나간다.
