@@ -386,6 +386,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
 | `/ko|en/offline-database-client.html` | 비교 페이지: 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, 오프라인 묶음(아래 "비교 페이지") |
+| `/ko|en/ai-database-client.html` | 비교 페이지: 앱 안의 AI와 MCP로 데이터베이스 쓰기(아래 "비교 페이지") |
 | `/ko|en/free-database-tool.html` | 안내: 회사에서 무료로 쓸 수 있는 데이터베이스 도구와 무료판에서 빠지는 것(아래 "비교 페이지") |
 | `/ko|en/database-tool-alternatives.html` | 비교 페이지: 쓰던 데이터베이스 도구를 바꾸려는 이유별 대안, DBeaver와 Chromite의 차이(아래 "비교 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 대화·도구 결과·`@ai` 명령이 무엇을 어느 제공자로 보내는지, 가리지 않는 것, API 키·대화 기록·감사 기록·MCP 토큰의 저장, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
@@ -748,6 +749,10 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - **`offline-database-client.html`(폐쇄망)**: "dbeaver 폐쇄망 설치", "오라클 드라이버 오프라인 설치", "ssms 오프라인 설치"를 찾는 사람용이다. 다른 도구를 계속 쓸 사람에게도 쓸모가 있도록
   DBeaver에 드라이버를 직접 넣는 순서와 SSMS 오프라인 설치를 Chromite보다 먼저 둔다. 메뉴와 단추 이름은 두 제품 모두 화면의 글자 그대로 적는다(Chromite는 `DriverManagerMessages`, `UpdateMessages`).
   드라이버 파일의 버전 번호는 곧 낡으므로 적지 않는다. macOS는 앱과 디스크 이미지에 공증 티켓이 붙어 있다는 것([signing.md](signing.md))과 Apple 문서의 설명만 적었다. 인터넷이 없는 Mac에서 처음 실행해 보지는 않았다.
+- **`ai-database-client.html`(AI와 MCP)**: "dbeaver mcp", "datagrip mcp", "sql ai"를 찾는 사람용이다. 도구 안의 AI와 MCP로 연결한 외부 AI 도구를 나눠 설명한다.
+  제공자 목록은 `AIAgentProviders.PROVIDERS`, 권한 규칙은 `AIToolPolicy`, 보내는 내용은 `AIAgentChatRunner`와 `ConnectionTools`에 맞춘다. 이 코드가 바뀌면 쪽도 고친다.
+  읽기는 운영 연결에서도 묻지 않고 실행된다는 것과 저장된 연결이 모두 MCP에 보인다는 것은 Chromite에 불리해도 적는다: 사용자가 켜기 전에 알아야 하는 내용이다.
+  AI가 만든 답의 품질이나 정확도는 재지 않았으므로 쓰지 않는다. DBeaver Community의 제공자는 공식 문서와 README가 서로 달라(Ollama) 둘 다 적은 OpenAI만 적었다.
 - **`free-database-tool.html`(회사에서 무료로 쓰는 도구)**: 질문은 "회사에서 돈을 내지 않고 써도 되는가, 무료판에서 무엇이 빠지는가"다.
   - 표는 도구가 행이다(8가지라 열로 두면 본문 너비를 넘는다). Chromite가 첫 행이고, 375px에서도 업무용 조건이 보이게 그 열을 도구 이름 바로 옆에 둔다.
   - 가격은 적지 않고 가격 페이지로 보낸다. 자주 바뀌고, 틀리면 다른 제품을 잘못 알리게 된다.
@@ -1459,3 +1464,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
   대화가 보내는 것(`AIAgentChatRunner.buildSystemPrompt`, `AIAgentChat.toModelMessages`의 줄이기), 도구 결과에 들어가는 연결 정보·쿼리 창·실행 기록·라이브러리(`ConnectionTools.describe`, `EditorTools`, `QueryTools`, `LibraryTools`), 값을 가리지 않음,
   `@ai`가 보내는 것과 보내는 곳(`SQLCommandAI`, `AISettings.getDefaultConfiguration`), 기본 권한(`AIToolPolicy.resolve`), 대화·감사 기록·MCP 토큰의 저장(`AIAgentChatStore`, `AIToolAuditLog`, `AIMcpSettings`). 이 코드가 바뀌면 쪽도 고친다. 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/offline-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, Chromite의 오프라인 묶음과 설정("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지 `/ko|en/ai-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 도구 안의 AI와 MCP, DBeaver·DataGrip 비교, 권한 규칙과 보내는 데이터("사이트" > "비교 페이지"). 다음 배포 때 나간다.

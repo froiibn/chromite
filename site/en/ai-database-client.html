@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SQL AI and MCP database servers: DBeaver, DataGrip, Chromite</title>
+<meta name="description" content="Use AI inside a database client, or connect Claude and other AI tools to your database through MCP. How DBeaver, DataGrip and Chromite compare on MCP servers and SQL AI.">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/assets/chromite-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/assets/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="canonical" href="https://chromite.seizia.com/en/ai-database-client.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chromite">
+<meta property="og:title" content="SQL AI and MCP database servers: DBeaver, DataGrip, Chromite">
+<meta property="og:description" content="Use AI inside a database client, or connect Claude and other AI tools to your database through MCP. How DBeaver, DataGrip and Chromite compare on MCP servers and SQL AI.">
+<meta property="og:url" content="https://chromite.seizia.com/en/ai-database-client.html">
+<meta property="og:image" content="https://chromite.seizia.com/assets/og/og-en-3.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Chromite logo, the line &#x27;A database tool anyone can use easily and safely&#x27; and the Chromite window with Object Explorer, a query and its results">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SQL AI and MCP database servers: DBeaver, DataGrip, Chromite">
+<meta name="twitter:description" content="Use AI inside a database client, or connect Claude and other AI tools to your database through MCP. How DBeaver, DataGrip and Chromite compare on MCP servers and SQL AI.">
+<meta name="twitter:image" content="https://chromite.seizia.com/assets/og/og-en-3.png">
+<meta name="twitter:image:alt" content="The Chromite logo, the line &#x27;A database tool anyone can use easily and safely&#x27; and the Chromite window with Object Explorer, a query and its results">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/ai-database-client.html">
+<link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/ai-database-client.html">
+<link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ai-database-client.html">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/en/"><picture><source srcset="/assets/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/brand/wordmark-light.svg" width="139" height="16" alt="Chromite"></picture></a>
+    <nav class="nav" aria-label="Site">
+      <a href="/en/">Download</a>
+      <a href="/en/support.html">Database support</a>
+      <a href="/en/changelog.html">Changelog</a>
+      <a href="/en/privacy.html">Privacy</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="https://github.com/froiibn/chromite"><span class="mark-github" aria-hidden="true"></span><span class="label">GitHub</span></a>
+      <a href="/ko/ai-database-client.html" lang="ko">한국어</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap page">
+  <div class="page-head">
+    <h1>Using a database with AI and MCP</h1>
+    <p>There are two ways to work with a database through AI. You can ask the AI inside a database client, or connect the AI tool you already use to the database through MCP. Chromite does both. The app is free, and you pay providers such as Anthropic or OpenAI directly for their AI.</p>
+    <p>This page is written by the people who make Chromite. Statements about other products come from their vendors' official pages, and statements about Chromite from the code of version 26.3.0, both checked on December 24, 2026.</p>
+  </div>
+
+  <section class="sect" id="ways">
+    <h2>Two ways to do it</h2>
+    <div class="body">
+      <h3>AI inside the client</h3>
+      <p>You ask next to the query you are writing. This suits writing SQL and finding out why a query is slow.</p>
+      <h3>An AI tool connected through MCP</h3>
+      <p>MCP (Model Context Protocol) is an open standard for connecting AI applications to outside systems such as databases. With an MCP server running, an AI tool such as Claude Code can read table structures and run queries. This suits changing code while checking it against the real schema.</p>
+      <p>You can also install an MCP database server on its own, without a database client. Google's open source <a href="https://github.com/googleapis/mcp-toolbox">MCP Toolbox for Databases</a> is one. It fits if you need no user interface, or are connecting an AI application you build yourself.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="compare">
+    <h2>Three clients compared</h2>
+    <div class="body">
+      <div class="matrix" tabindex="0">
+        <table>
+          <caption>AI features and MCP in Chromite, DBeaver and DataGrip</caption>
+          <thead><tr><th scope="col" class="db">Feature</th><th scope="col">Chromite 26.3.0</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">AI chat in the app</th><td class="y">Yes</td><td class="y">Yes<small>Including the free Community edition</small></td><td class="y">Yes<small>Install the AI Assistant plugin</small></td></tr>
+            <tr><th scope="row">Local MCP server</th><td class="y">Yes</td><td class="p">Partly<small>Paid Lite, Enterprise and Ultimate only</small></td><td class="y">Yes<small>Since 2025.2</small></td></tr>
+            <tr><th scope="row">Choose which connections MCP exposes</th><td class="n">No<small>All saved connections are visible</small></td><td class="y">Yes<small>Turned on per connection</small></td><td class="p">By project<small>The project's connections are visible</small></td></tr>
+            <tr><th scope="row">Changing data through MCP</th><td class="y">Asks first<small>Blocked on production connections</small></td><td class="p">Follows the connection's settings<small>Changes allowed by default, read-only mode prevents them</small></td><td class="p">Tools can be turned off<small>A read-only database user is advised for strictly read-only access</small></td></tr>
+            <tr><th scope="row">Connect other MCP servers to the built-in AI</th><td class="n">No</td><td class="p">Partly<small>Paid Lite, Enterprise and Ultimate only</small></td><td class="y">Yes</td></tr>
+            <tr><th scope="row">AI providers</th><td class="y">Claude, OpenAI, Gemini, Ollama, vLLM</td><td class="p">Depends on the edition<small>OpenAI in Community too, Claude and Gemini in paid editions</small></td><td class="y">JetBrains AI or your own<small>Claude, OpenAI or Gemini API key, Ollama, LM Studio</small></td></tr>
+            <tr><th scope="row">Price of the app at work</th><td class="y">Free</td><td class="p">Community is free<small>Other editions are paid</small></td><td class="n">Paid subscription<small>Free for non-commercial use</small></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="sect" id="agent">
+    <h2>AI inside Chromite</h2>
+    <div class="body">
+      <p>The AI feature is called Chromite Agent. Until you set it up, nothing is sent to an AI provider.</p>
+      <ol>
+        <li>Open Tools &gt; Options &gt; Chromite Agent &gt; Providers. On a Mac, Options is in the app menu.</li>
+        <li>Enter the API key of the provider you want. For Ollama and vLLM, enter the server address.</li>
+        <li>Check the connection with “Test” and save.</li>
+        <li>Ask in View &gt; Chromite Agent.</li>
+      </ol>
+      <p>The agent does more than write text. It uses tools to look at table structures, query results, execution plans, sessions and locks. API keys are kept in the operating system's secure storage, not in a settings file.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="mcp">
+    <h2>Connect Claude and other AI tools through MCP</h2>
+    <div class="body">
+      <p>You can connect any AI tool that supports MCP over HTTP with an authorization header.</p>
+      <ol>
+        <li>Turn on “Enable the local MCP server” in Tools &gt; Options &gt; Chromite Agent &gt; MCP Server. It is off by default.</li>
+        <li>For Claude Code, copy the command under “Connect an agent”. Replace <code>&lt;CHROMITE_MCP_TOKEN&gt;</code> with the access token shown there and run it in a terminal.</li>
+        <li>For other AI tools, enter the address <code>http://127.0.0.1:47821/mcp</code> and the access token.</li>
+      </ol>
+      <p>The server runs only while Chromite is open and accepts requests from the same computer only. A connected AI tool can use the list of saved connections, schemas and DDL, queries, execution plans, export and import, sessions and locks, and backups. You do not need to give Chromite an API key for this.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="safety">
+    <h2>What the AI is allowed to do</h2>
+    <div class="body">
+      <p>The same rules apply to Chromite Agent and to tools connected through MCP.</p>
+      <dl class="spec">
+        <dt>Reads</dt><dd>Run without asking, on production connections too.</dd>
+        <dt>Writes</dt><dd>Chromite shows the SQL and asks whether to allow it. You can change this to run automatically in the options.</dd>
+        <dt>DROP and other dangerous calls</dt><dd>Chromite asks even if writes run automatically. The only exception is a rule you set for one connection and one tool.</dd>
+        <dt>Production connections</dt><dd>Writes are blocked when the connection type is Production, unless you add a rule for that connection.</dd>
+        <dt>Read-only connections</dt><dd>Nothing that changes the database runs. No rule can change this.</dd>
+        <dt>Audit log</dt><dd>Every call the AI makes is recorded on your computer, including denied and blocked ones. Passwords and similar values are masked.</dd>
+      </dl>
+      <p>Change the rules per connection in Tools &gt; Options &gt; Chromite Agent &gt; Tool Policy. With any client, the surest way to allow reads only is to connect with a database user that has only read permissions.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="data">
+    <h2>What the AI provider receives</h2>
+    <div class="body">
+      <p>Chromite Agent sends its requests straight from your computer to the provider you chose. They contain:</p>
+      <ul>
+        <li>what you write in the chat</li>
+        <li>the connection name, the kind of database, and the current database and schema</li>
+        <li>table structures and query results the AI reads, by default up to 100 rows per result</li>
+        <li>the server address and database user name, if the AI looks up the connection details</li>
+      </ul>
+      <p>Saved passwords are not sent. With MCP, what is read goes to the connected AI tool, and that tool's settings and terms decide what happens next. If data may not leave your network, connect Chromite Agent to an Ollama or vLLM server inside it. See also <a href="/en/offline-database-client.html">using Chromite without internet access</a>.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="limits">
+    <h2>Limits of Chromite</h2>
+    <div class="body">
+      <ul>
+        <li>No AI model or subscription is included. You bring an API key and pay the provider. For Ollama and vLLM, you provide the server.</li>
+        <li>You cannot pick which connections MCP shows. If one must stay private, block reads for it in the tool policy. Its name still appears in the list.</li>
+        <li>You cannot connect other MCP servers to Chromite Agent.</li>
+        <li>Where Chromite opens only one session, the AI cannot read data with SQL. This includes Snowflake, BigQuery, ClickHouse and SQL Server with an MFA sign-in. It can still read table structures and run SQL you confirm.</li>
+        <li>SQL written by AI can be wrong. Read it before you run it.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sect" id="which">
+    <h2>Which one fits</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>DBeaver</dt><dd>Fits if you want to expose single connections through MCP or add other MCP servers to the built-in AI, and a paid edition is an option.</dd>
+        <dt>DataGrip</dt><dd>Fits if you know JetBrains tools, or want to choose an agent such as Claude or Codex and use it inside the app.</dd>
+        <dt>MCP Toolbox</dt><dd>Fits if you need only an MCP server and no user interface.</dd>
+        <dt>Chromite</dt><dd>Fits if you want chat and an MCP server without paying for the app, and a confirmation before data changes. It is based on DBeaver Community.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="get">
+    <h2>Get Chromite</h2>
+    <div class="body">
+      <p>There are builds for Windows 10 and 11 (x64) and Apple silicon Macs. Every feature is free, at work too.</p>
+      <p><a class="btn" href="/en/#download">Go to the download</a></p>
+    </div>
+  </section>
+
+  <section class="sect" id="sources">
+    <h2>Sources and trademarks</h2>
+    <div class="body">
+      <p>These pages were checked on December 24, 2026.</p>
+      <ul>
+        <li><a href="https://modelcontextprotocol.io/docs/getting-started/intro">Introduction to MCP</a>: what MCP is</li>
+        <li>DBeaver, <a href="https://dbeaver.com/docs/dbeaver/Model-Context-Protocol-Server/">MCP server</a> and <a href="https://dbeaver.com/docs/dbeaver/AI-Tools-and-MCP/">AI tools and MCP</a>: editions, access per connection, changes allowed by default, other MCP servers</li>
+        <li>DBeaver, <a href="https://dbeaver.com/docs/dbeaver/AI-Smart-Assistance/">AI Assistant</a> and the <a href="https://github.com/dbeaver/dbeaver">GitHub repository</a>: chat, AI providers by edition</li>
+        <li><a href="https://dbeaver.com/edition/">DBeaver editions</a>: price</li>
+        <li><a href="https://www.jetbrains.com/help/datagrip/mcp-server.html">MCP server in DataGrip</a>: first version, tools, advice on a read-only user</li>
+        <li>JetBrains AI Assistant, <a href="https://www.jetbrains.com/help/ai-assistant/installation-guide-ai-assistant.html">installation</a>, <a href="https://www.jetbrains.com/help/ai-assistant/use-custom-models.html">custom models</a> and <a href="https://www.jetbrains.com/help/ai-assistant/mcp.html">MCP</a>: plugin, AI providers, other MCP servers</li>
+        <li><a href="https://www.jetbrains.com/datagrip/">DataGrip overview</a>: price, choice of agents</li>
+        <li><a href="https://github.com/googleapis/mcp-toolbox">MCP Toolbox for Databases</a>: features, license</li>
+        <li><a href="https://code.claude.com/docs/en/mcp">MCP in Claude Code</a>: the connection command</li>
+      </ul>
+      <p>DBeaver is a trademark of DBeaver Corp. DataGrip and JetBrains are trademarks of JetBrains s.r.o. Claude is a trademark of Anthropic, OpenAI and Codex are trademarks of OpenAI, and Google, Gemini and BigQuery are trademarks of Google LLC. Microsoft, Windows and SQL Server are trademarks of the Microsoft group of companies. Mac is a trademark of Apple Inc. Other product names are trademarks of their owners. Chromite is not affiliated with, endorsed by or sponsored by these companies.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2026 Chromite contributors</span>
+    <span class="right">
+      <a href="/en/support.html">Database support</a>
+      <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">Apache License 2.0</a>
+      <a href="https://github.com/froiibn/chromite">GitHub</a>
+    </span>
+    <p class="attribution">Chromite is based on DBeaver Community (Apache License 2.0). DBeaver is a trademark of DBeaver Corp; Chromite is not affiliated with DBeaver Corp. <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></p>
+  </div>
+</footer>
+</body>
+</html>

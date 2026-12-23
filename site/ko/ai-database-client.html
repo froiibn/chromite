@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SQL AI와 데이터베이스 MCP: DBeaver, DataGrip, Chromite</title>
+<meta name="description" content="DB 툴 안에서 AI로 SQL을 쓰는 방법과 Claude 같은 AI 도구를 MCP로 데이터베이스에 연결하는 방법을 설명합니다. DBeaver, DataGrip, Chromite의 MCP 서버와 AI 기능을 비교했습니다.">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/assets/chromite-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/assets/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="canonical" href="https://chromite.seizia.com/ko/ai-database-client.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chromite">
+<meta property="og:title" content="SQL AI와 데이터베이스 MCP: DBeaver, DataGrip, Chromite">
+<meta property="og:description" content="DB 툴 안에서 AI로 SQL을 쓰는 방법과 Claude 같은 AI 도구를 MCP로 데이터베이스에 연결하는 방법을 설명합니다. DBeaver, DataGrip, Chromite의 MCP 서버와 AI 기능을 비교했습니다.">
+<meta property="og:url" content="https://chromite.seizia.com/ko/ai-database-client.html">
+<meta property="og:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SQL AI와 데이터베이스 MCP: DBeaver, DataGrip, Chromite">
+<meta name="twitter:description" content="DB 툴 안에서 AI로 SQL을 쓰는 방법과 Claude 같은 AI 도구를 MCP로 데이터베이스에 연결하는 방법을 설명합니다. DBeaver, DataGrip, Chromite의 MCP 서버와 AI 기능을 비교했습니다.">
+<meta name="twitter:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta name="twitter:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/ai-database-client.html">
+<link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/ai-database-client.html">
+<link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ai-database-client.html">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/ko/"><picture><source srcset="/assets/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/brand/wordmark-light.svg" width="139" height="16" alt="Chromite"></picture></a>
+    <nav class="nav" aria-label="사이트">
+      <a href="/ko/">다운로드</a>
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="/ko/changelog.html">변경 내역</a>
+      <a href="/ko/privacy.html">개인정보</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="https://github.com/froiibn/chromite"><span class="mark-github" aria-hidden="true"></span><span class="label">GitHub</span></a>
+      <a href="/en/ai-database-client.html" lang="en">English</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap page">
+  <div class="page-head">
+    <h1>AI와 MCP로 데이터베이스 쓰기</h1>
+    <p>AI로 데이터베이스를 다루는 방법은 둘입니다. 데이터베이스 도구 안의 AI에게 묻거나, 평소 쓰는 AI 도구를 MCP로 데이터베이스에 연결합니다. Chromite에서는 두 방법을 모두 쓸 수 있습니다. 앱은 무료이고, Claude나 OpenAI 같은 AI의 사용료는 그 회사에 직접 냅니다.</p>
+    <p>이 글은 Chromite를 만드는 쪽에서 썼습니다. 다른 제품에 관한 내용은 각 회사의 공식 페이지에서, Chromite에 관한 내용은 26.3.0의 코드에서 2026년 12월 24일에 확인했습니다.</p>
+  </div>
+
+  <section class="sect" id="ways">
+    <h2>두 가지 방법</h2>
+    <div class="body">
+      <h3>도구 안의 AI</h3>
+      <p>쿼리를 쓰던 창 옆에서 바로 묻습니다. SQL을 만들거나 느린 쿼리의 원인을 찾을 때 편합니다.</p>
+      <h3>MCP로 연결한 AI 도구</h3>
+      <p>MCP(Model Context Protocol)는 AI 프로그램을 데이터베이스 같은 외부 시스템에 연결하는 공개 표준입니다. MCP 서버를 켜면 Claude Code 같은 AI 도구가 테이블 구조를 읽고 쿼리를 실행할 수 있습니다. 코드를 고치면서 실제 스키마를 확인할 때 편합니다.</p>
+      <p>데이터베이스 도구 없이 MCP 서버만 따로 설치할 수도 있습니다. Google이 공개한 오픈 소스 <a href="https://github.com/googleapis/mcp-toolbox">MCP Toolbox for Databases</a>가 그런 서버입니다. 화면이 필요 없거나 직접 만드는 AI 프로그램에 연결할 때 맞습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="compare">
+    <h2>세 도구 비교</h2>
+    <div class="body">
+      <div class="matrix" tabindex="0">
+        <table>
+          <caption>Chromite, DBeaver, DataGrip의 AI 기능과 MCP 비교</caption>
+          <thead><tr><th scope="col" class="db">항목</th><th scope="col">Chromite 26.3.0</th><th scope="col">DBeaver 26.3</th><th scope="col">DataGrip</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">앱 안의 AI 채팅</th><td class="y">있음</td><td class="y">있음<small>무료 Community 포함</small></td><td class="y">있음<small>AI Assistant 플러그인 설치</small></td></tr>
+            <tr><th scope="row">로컬 MCP 서버</th><td class="y">있음</td><td class="p">일부<small>유료 Lite, Enterprise, Ultimate만</small></td><td class="y">있음<small>2025.2부터</small></td></tr>
+            <tr><th scope="row">MCP에 열 연결 고르기</th><td class="n">없음<small>저장된 연결이 모두 보임</small></td><td class="y">있음<small>연결마다 켬</small></td><td class="p">프로젝트 단위<small>프로젝트에 있는 연결이 보임</small></td></tr>
+            <tr><th scope="row">MCP로 데이터를 바꿀 때</th><td class="y">실행 전 확인<small>운영 연결은 막음</small></td><td class="p">연결 설정을 따름<small>기본은 변경 허용, 읽기 전용으로 막음</small></td><td class="p">기능별로 켜고 끔<small>확실히 읽기만 시키려면 읽기 전용 계정을 쓰라고 안내</small></td></tr>
+            <tr><th scope="row">앱 안의 AI에 다른 MCP 서버 연결</th><td class="n">없음</td><td class="p">일부<small>유료 Lite, Enterprise, Ultimate만</small></td><td class="y">있음</td></tr>
+            <tr><th scope="row">AI 제공자</th><td class="y">Claude, OpenAI, Gemini, Ollama, vLLM</td><td class="p">에디션마다 다름<small>OpenAI는 Community에서도, Claude와 Gemini는 유료판에서</small></td><td class="y">JetBrains AI 또는 직접 연결<small>Claude, OpenAI, Gemini API 키나 Ollama, LM Studio</small></td></tr>
+            <tr><th scope="row">앱의 업무용 요금</th><td class="y">무료</td><td class="p">Community는 무료<small>그 밖의 에디션은 유료</small></td><td class="n">유료 구독<small>비상업 용도는 무료</small></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="sect" id="agent">
+    <h2>Chromite 안에서 AI 쓰기</h2>
+    <div class="body">
+      <p>Chromite의 AI 기능 이름은 Chromite Agent입니다. 설정하기 전에는 AI 회사로 아무것도 보내지 않습니다.</p>
+      <ol>
+        <li>도구 &gt; 옵션 &gt; Chromite Agent &gt; 제공자를 엽니다. Mac에서는 앱 메뉴의 옵션입니다.</li>
+        <li>쓸 제공자의 API 키를 넣습니다. Ollama와 vLLM은 서버 주소를 넣습니다.</li>
+        <li>‘테스트’로 연결을 확인하고 저장합니다.</li>
+        <li>보기 &gt; Chromite Agent에서 묻습니다.</li>
+      </ol>
+      <p>Agent는 답을 글로만 쓰지 않고 도구를 써서 테이블 구조, 쿼리 결과, 실행 계획, 세션과 잠금을 직접 확인합니다. API 키는 설정 파일이 아니라 운영체제의 보안 저장소에 저장됩니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="mcp">
+    <h2>Claude 같은 AI 도구를 MCP로 연결하기</h2>
+    <div class="body">
+      <p>HTTP 방식의 MCP와 인증 헤더를 지원하는 AI 도구를 연결할 수 있습니다.</p>
+      <ol>
+        <li>도구 &gt; 옵션 &gt; Chromite Agent &gt; MCP 서버에서 ‘로컬 MCP 서버 사용’을 켭니다. 처음에는 꺼져 있습니다.</li>
+        <li>Claude Code를 쓴다면 ‘에이전트 연결’의 명령을 복사합니다. <code>&lt;CHROMITE_MCP_TOKEN&gt;</code>을 화면의 액세스 토큰으로 바꿔 터미널에서 실행합니다.</li>
+        <li>다른 AI 도구에는 주소 <code>http://127.0.0.1:47821/mcp</code>와 액세스 토큰을 넣습니다.</li>
+      </ol>
+      <p>Chromite가 켜져 있는 동안에만 연결되고, 같은 컴퓨터에서 온 요청만 받습니다. 연결한 AI 도구는 저장된 연결 목록, 스키마와 DDL, 쿼리, 실행 계획, 내보내기와 가져오기, 세션과 잠금, 백업 같은 기능을 쓸 수 있습니다. API 키를 Chromite에 따로 넣지 않아도 됩니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="safety">
+    <h2>AI가 할 수 있는 일의 범위</h2>
+    <div class="body">
+      <p>Chromite Agent와 MCP로 연결한 도구에 같은 규칙을 적용합니다.</p>
+      <dl class="spec">
+        <dt>읽기</dt><dd>묻지 않고 실행합니다. 운영 연결도 같습니다.</dd>
+        <dt>쓰기</dt><dd>실행할 SQL을 보여 주고 허용할지 묻습니다. 옵션에서 자동 실행으로 바꿀 수 있습니다.</dd>
+        <dt>DROP 같은 위험한 작업</dt><dd>쓰기를 자동 실행으로 바꿔도 묻습니다. 연결 하나와 도구 하나를 정해 따로 허용한 때만 예외입니다.</dd>
+        <dt>운영 연결</dt><dd>연결 유형이 운영이면 쓰기를 막습니다. 그 연결에 따로 규칙을 두면 허용할 수 있습니다.</dd>
+        <dt>읽기 전용 연결</dt><dd>데이터베이스를 바꾸는 작업은 실행하지 않습니다. 규칙으로도 바꿀 수 없습니다.</dd>
+        <dt>감사 기록</dt><dd>AI가 부른 작업을 거부하거나 막은 것까지 내 컴퓨터에 남깁니다. 비밀번호 같은 값은 가립니다.</dd>
+      </dl>
+      <p>규칙은 도구 &gt; 옵션 &gt; Chromite Agent &gt; 권한 정책에서 연결별로 바꿉니다. 어떤 도구를 쓰든 읽기만 시키려면 읽기 권한만 있는 데이터베이스 계정으로 연결하는 것이 가장 확실합니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="data">
+    <h2>AI 회사로 가는 데이터</h2>
+    <div class="body">
+      <p>Chromite Agent는 고른 제공자에게 내 컴퓨터에서 바로 요청을 보냅니다. 다음 내용이 갑니다.</p>
+      <ul>
+        <li>대화에 쓴 내용</li>
+        <li>연결 이름, 데이터베이스 종류, 현재 데이터베이스와 스키마</li>
+        <li>AI가 읽은 테이블 구조와 쿼리 결과. 결과는 한 번에 기본 100행까지입니다.</li>
+        <li>AI가 연결 정보를 확인하면 서버 주소와 데이터베이스 계정 이름</li>
+      </ul>
+      <p>저장된 비밀번호는 보내지 않습니다. MCP로 연결하면 읽은 내용이 그 AI 도구로 가고, 그 뒤의 처리는 그 도구의 설정과 약관을 따릅니다. 데이터를 밖으로 보낼 수 없다면 내부에 둔 Ollama나 vLLM을 Chromite Agent에 연결하세요. <a href="/ko/offline-database-client.html">폐쇄망에서 쓰는 방법</a>도 정리해 두었습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="limits">
+    <h2>Chromite의 한계</h2>
+    <div class="body">
+      <ul>
+        <li>AI 모델이나 구독은 들어 있지 않습니다. API 키를 직접 준비하고 사용료를 제공자에게 냅니다. Ollama와 vLLM은 서버를 직접 마련합니다.</li>
+        <li>MCP로 보여 줄 연결을 하나씩 고를 수 없습니다. 보이면 안 되는 연결이 있다면 권한 정책에서 그 연결의 읽기까지 막으세요. 연결 이름은 그래도 목록에 나옵니다.</li>
+        <li>Chromite Agent에 다른 MCP 서버를 연결할 수 없습니다.</li>
+        <li>Chromite가 연결을 하나만 여는 경우에는 AI가 SQL로 데이터를 읽지 못합니다. Snowflake, BigQuery, ClickHouse, MFA로 로그인한 SQL Server 등이 그렇습니다. 테이블 구조는 읽을 수 있고, 사용자가 확인한 SQL은 실행합니다.</li>
+        <li>AI가 만든 SQL은 틀릴 수 있습니다. 실행하기 전에 읽어 보세요.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sect" id="which">
+    <h2>어떤 도구가 맞을까</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>DBeaver</dt><dd>MCP로 연결 하나만 골라 열고 싶거나 앱 안의 AI에 다른 MCP 서버를 붙이고 싶고, 유료판을 쓸 수 있을 때 맞습니다.</dd>
+        <dt>DataGrip</dt><dd>JetBrains 도구에 익숙하거나, Claude나 Codex 같은 에이전트를 골라 앱 안에서 쓰고 싶을 때 맞습니다.</dd>
+        <dt>MCP Toolbox</dt><dd>화면 없이 MCP 서버만 필요할 때 맞습니다.</dd>
+        <dt>Chromite</dt><dd>앱 비용 없이 채팅과 MCP 서버를 함께 쓰고, 데이터를 바꾸기 전에 확인을 거치고 싶을 때 맞습니다. DBeaver Community를 바탕으로 만들었습니다.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="get">
+    <h2>Chromite 받기</h2>
+    <div class="body">
+      <p>Windows 10·11(x64)용과 Apple Silicon Mac용이 있습니다. 회사에서 써도 모든 기능이 무료입니다.</p>
+      <p><a class="btn" href="/ko/#download">다운로드로 가기</a></p>
+    </div>
+  </section>
+
+  <section class="sect" id="sources">
+    <h2>출처와 상표</h2>
+    <div class="body">
+      <p>아래 페이지를 2026년 12월 24일에 확인했습니다. 모두 영문입니다.</p>
+      <ul>
+        <li><a href="https://modelcontextprotocol.io/docs/getting-started/intro">MCP 소개</a>: MCP의 뜻</li>
+        <li>DBeaver의 <a href="https://dbeaver.com/docs/dbeaver/Model-Context-Protocol-Server/">MCP 서버</a>와 <a href="https://dbeaver.com/docs/dbeaver/AI-Tools-and-MCP/">AI 도구와 MCP</a> 문서: 쓸 수 있는 에디션, 연결마다 켜기, 변경 허용, 다른 MCP 서버 연결</li>
+        <li>DBeaver의 <a href="https://dbeaver.com/docs/dbeaver/AI-Smart-Assistance/">AI Assistant</a> 문서와 <a href="https://github.com/dbeaver/dbeaver">GitHub 저장소</a>: 채팅, 에디션별 AI 제공자</li>
+        <li><a href="https://dbeaver.com/edition/">DBeaver 에디션 비교</a>: 요금</li>
+        <li><a href="https://www.jetbrains.com/help/datagrip/mcp-server.html">DataGrip의 MCP 서버</a>: 시작 버전, 기능, 읽기 전용 계정 권고</li>
+        <li>JetBrains AI Assistant의 <a href="https://www.jetbrains.com/help/ai-assistant/installation-guide-ai-assistant.html">설치</a>, <a href="https://www.jetbrains.com/help/ai-assistant/use-custom-models.html">모델 연결</a>, <a href="https://www.jetbrains.com/help/ai-assistant/mcp.html">MCP</a> 문서: 플러그인, AI 제공자, 다른 MCP 서버 연결</li>
+        <li><a href="https://www.jetbrains.com/datagrip/">DataGrip 소개</a>: 요금, 고를 수 있는 에이전트</li>
+        <li><a href="https://github.com/googleapis/mcp-toolbox">MCP Toolbox for Databases</a>: 기능, 라이선스</li>
+        <li><a href="https://code.claude.com/docs/en/mcp">Claude Code의 MCP 문서</a>: 연결 명령</li>
+      </ul>
+      <p>DBeaver는 DBeaver Corp의 상표입니다. DataGrip과 JetBrains는 JetBrains s.r.o.의 상표입니다. Claude는 Anthropic의 상표, OpenAI와 Codex는 OpenAI의 상표, Google, Gemini, BigQuery는 Google LLC의 상표입니다. Microsoft, Windows, SQL Server는 Microsoft 그룹 회사의 상표입니다. Mac은 Apple Inc.의 상표입니다. 그 밖의 제품 이름은 각 소유자의 상표입니다. Chromite는 이 회사들과 관계가 없으며, 이 회사들의 보증이나 후원을 받지 않습니다.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2026 Chromite contributors</span>
+    <span class="right">
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">Apache License 2.0</a>
+      <a href="https://github.com/froiibn/chromite">GitHub</a>
+    </span>
+    <p class="attribution">Chromite는 DBeaver Community(Apache License 2.0)를 바탕으로 만들었습니다. DBeaver는 DBeaver Corp의 상표이며, Chromite는 DBeaver Corp과 관계가 없습니다. <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></p>
+  </div>
+</footer>
+</body>
+</html>
