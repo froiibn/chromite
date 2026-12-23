@@ -385,6 +385,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/changelog.html` | 변경 내역. 버전마다 `<section id="v<버전>">` (`notes_url`의 앵커) |
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
+| `/ko|en/offline-database-client.html` | 비교 페이지: 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, 오프라인 묶음(아래 "비교 페이지") |
 | `/ko|en/free-database-tool.html` | 안내: 회사에서 무료로 쓸 수 있는 데이터베이스 도구와 무료판에서 빠지는 것(아래 "비교 페이지") |
 | `/ko|en/database-tool-alternatives.html` | 비교 페이지: 쓰던 데이터베이스 도구를 바꾸려는 이유별 대안, DBeaver와 Chromite의 차이(아래 "비교 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 대화·도구 결과·`@ai` 명령이 무엇을 어느 제공자로 보내는지, 가리지 않는 것, API 키·대화 기록·감사 기록·MCP 토큰의 저장, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
@@ -729,10 +730,10 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 ### 비교 페이지 (2026-12-24)
 
-목적: "ssms for mac", "ssms 맥북", "azure data studio replacement for mac"처럼 다른 제품 이름으로 찾는 사람에게 답을 준다. 쪽마다 다루는 질문이 다르다. 아래 결정은 `/ko|en/ssms-for-mac.html`에서 정했고, 뒤에 더한 쪽에도 적용한다(쪽마다 다른 점은 이 절 끝).
+목적: "ssms for mac", "ssms 맥북", "azure data studio replacement for mac"처럼 다른 제품 이름으로 찾는 사람에게 답을 준다. 쪽마다 다루는 질문이 다르다. 아래 규칙은 모든 비교 페이지에 적용하고, 쪽 이름이 붙은 항목은 그 쪽에만 해당한다(쪽마다 다른 점은 이 절 끝).
 
 - **다른 제품 이름**: 비교 페이지의 제목과 본문에만 글자로 쓴다(CLAUDE.md "브랜딩"의 예외). 로고는 쓰지 않고, 쪽 끝에 상표 고지를 둔다. 다른 쪽에서 비교 페이지로 가는 링크 글에는 다른 제품 이름을 쓰지 않는다.
-- **답을 먼저**: 첫 문단이 "SSMS는 Mac에서 쓸 수 없다"와 쓸 수 있는 도구를 말한다. Chromite를 만드는 쪽이 쓴 글이라는 것도 첫머리에 밝힌다.
+- **답을 먼저**: 첫 문단이 찾는 말에 바로 답한다. `ssms-for-mac.html`은 "SSMS는 Mac에서 쓸 수 없다"와 쓸 수 있는 도구를 말한다. Chromite를 만드는 쪽이 쓴 글이라는 것도 첫머리에 밝힌다.
 - **근거**: Microsoft 제품에 관한 내용은 Microsoft 공식 페이지에서 확인한 것만 쓰고, 쪽 끝에 출처 링크와 확인 날짜를 적는다. 표에는 세 칸 모두 근거가 있는 행만 둔다.
   표의 첫 도구 열은 Chromite다: 375px에서 표를 옆으로 밀지 않아도 이 쪽이 소개하는 제품의 "일부"·"없음"까지 보이게 한다.
   Chromite에 관한 내용은 코드로 확인하고 확인한 버전을 적는다. 어느 쪽이든 내용을 고칠 때는 다시 확인하고 날짜와 버전을 함께 바꾼다.
@@ -744,6 +745,9 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - **구조화 데이터**: FAQ 데이터는 넣지 않는다. 화면이 질문과 답 형식이 아니다.
 - **링크**: 홈 다운로드 블록 "들어 있는 것" 목록의 마지막 행 "안내" / "Guides"에서만 간다. 주제별 안내 쪽으로 가는 링크를 모으는 행이고, 비교 페이지를 더하면 그 링크도 이 행에 넣는다.
   제품의 구성이나 지원 환경을 적는 다른 행에는 넣지 않는다. 링크 글에는 경쟁 제품 이름을 쓰지 않는다. 검색으로 들어오는 쪽이라 머리글 메뉴에는 넣지 않는다.
+- **`offline-database-client.html`(폐쇄망)**: "dbeaver 폐쇄망 설치", "오라클 드라이버 오프라인 설치", "ssms 오프라인 설치"를 찾는 사람용이다. 다른 도구를 계속 쓸 사람에게도 쓸모가 있도록
+  DBeaver에 드라이버를 직접 넣는 순서와 SSMS 오프라인 설치를 Chromite보다 먼저 둔다. 메뉴와 단추 이름은 두 제품 모두 화면의 글자 그대로 적는다(Chromite는 `DriverManagerMessages`, `UpdateMessages`).
+  드라이버 파일의 버전 번호는 곧 낡으므로 적지 않는다. macOS는 앱과 디스크 이미지에 공증 티켓이 붙어 있다는 것([signing.md](signing.md))과 Apple 문서의 설명만 적었다. 인터넷이 없는 Mac에서 처음 실행해 보지는 않았다.
 - **`free-database-tool.html`(회사에서 무료로 쓰는 도구)**: 질문은 "회사에서 돈을 내지 않고 써도 되는가, 무료판에서 무엇이 빠지는가"다.
   - 표는 도구가 행이다(8가지라 열로 두면 본문 너비를 넘는다). Chromite가 첫 행이고, 375px에서도 업무용 조건이 보이게 그 열을 도구 이름 바로 옆에 둔다.
   - 가격은 적지 않고 가격 페이지로 보낸다. 자주 바뀌고, 틀리면 다른 제품을 잘못 알리게 된다.
@@ -1454,3 +1458,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 개인정보 페이지의 "Chromite Agent" 절을 26.3.0 코드에 맞춤(작업 700, `chromite/task-700-privacy-agent-data`). 문장마다 코드로 확인했다: 제공자 다섯(`AIAgentProviders.PROVIDERS`), 요청하는 때(채팅 실행, `@ai`, 설정의 테스트),
   대화가 보내는 것(`AIAgentChatRunner.buildSystemPrompt`, `AIAgentChat.toModelMessages`의 줄이기), 도구 결과에 들어가는 연결 정보·쿼리 창·실행 기록·라이브러리(`ConnectionTools.describe`, `EditorTools`, `QueryTools`, `LibraryTools`), 값을 가리지 않음,
   `@ai`가 보내는 것과 보내는 곳(`SQLCommandAI`, `AISettings.getDefaultConfiguration`), 기본 권한(`AIToolPolicy.resolve`), 대화·감사 기록·MCP 토큰의 저장(`AIAgentChatStore`, `AIToolAuditLog`, `AIMcpSettings`). 이 코드가 바뀌면 쪽도 고친다. 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지 `/ko|en/offline-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, Chromite의 오프라인 묶음과 설정("사이트" > "비교 페이지"). 다음 배포 때 나간다.
