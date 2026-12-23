@@ -75,6 +75,7 @@
  * - 2026-12-24 Comparison page (ssms-for-mac.html): .shot (app window with a caption in a text section) and the space
  *   between a paragraph and a .spec grid below it.
  * - 2026-12-24 .matrix cells without a state class hold plain text (free-database-tool.html): no gap for a state dot.
+ *   .matrix in a text section is as wide as its table (the two tool columns of database-tool-alternatives.html).
  */
 @font-face {
   font-family: "Pretendard";
@@ -284,7 +285,8 @@ li + li { margin-top: 6px; }
 .spec dt:first-of-type, .spec dt:first-of-type + dd { border-top: 0; padding-top: 0; }
 .spec dt { font-weight: 600; padding-right: 16px; }
 .spec dd { color: var(--ink-2); }
-.sect > .body > p + .spec { margin-top: 20px; }
+.sect > .body > p + .spec, .sect > .body > p + .matrix { margin-top: 20px; }
+.sect .matrix { width: fit-content; max-width: 100%; }
 
 /* an app window in a text section (comparison page). The capture has a few pixels of the desktop at its left and
    right edges; the clip hides them */

@@ -386,6 +386,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
 | `/ko|en/free-database-tool.html` | 안내: 회사에서 무료로 쓸 수 있는 데이터베이스 도구와 무료판에서 빠지는 것(아래 "비교 페이지") |
+| `/ko|en/database-tool-alternatives.html` | 비교 페이지: 쓰던 데이터베이스 도구를 바꾸려는 이유별 대안, DBeaver와 Chromite의 차이(아래 "비교 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 무엇을 어느 제공자로 보내는지, API 키 저장 위치, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
 | `/favicon.ico` | 16·32·48px 아이콘(아래 "파비콘과 공유 이미지") |
 | `/robots.txt`, `/sitemap.xml` | 검색 엔진용(아래 "검색 엔진용 정보") |
@@ -748,6 +749,11 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   - 가격은 적지 않고 가격 페이지로 보낸다. 자주 바뀌고, 틀리면 다른 제품을 잘못 알리게 된다.
   - DBeaver Community는 회사에서도 무료라고 분명히 적는다. DBeaver 사이트의 "개인 프로젝트용" 소개와 유료판 권유는 라이선스 조건이 아니라는 것도 함께 적는다.
   - 조건을 제조사 페이지에서 확인하지 못한 제품과 내용은 넣지 않는다. 법률 자문이 아니라는 것과 라이선스 원문, 회사 정책을 확인하라는 안내를 둔다.
+- **`database-tool-alternatives.html`(쓰던 도구 바꾸기)**: 질문은 "왜 바꾸려는가, 그 이유에는 어떤 도구가 맞는가"다.
+  - 제품이 아니라 이유(유료 라이선스, Mac, Oracle, 여러 데이터베이스, 폐쇄망)로 나누고, 이유마다 맞는 다른 도구도 적는다. 바꾸지 않는 편이 나은 경우도 적는다.
+  - 업무용 사용 조건은 되풀이하지 않고 `free-database-tool.html`로, Mac의 SQL Server는 `ssms-for-mac.html`로 보낸다.
+  - DBeaver와의 비교는 Chromite가 DBeaver Community에서 출발했고 둘 다 무료라는 것부터 적는다. "DBeaver에 없다"는 말은 DBeaver의 공식 페이지에서 확인한 것만 쓰고(유료판의 작업 예약, NoSQL),
+    나머지는 Chromite가 하는 방식만 적은 뒤 DBeaver에 없다는 뜻이 아니라고 밝힌다. DBeaver가 나은 경우를 먼저 적는다.
 
 ### CSP와 `releases.js`
 
@@ -1444,3 +1450,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
   화면 글과 디자인은 그대로다. 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/ssms-for-mac.html`(`chromite/task-697-ssms-for-mac`): Mac에서 SSMS 대신 쓰는 도구, 홈의 링크, 사이트맵 항목, `.shot` 스타일("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 안내 쪽 `/ko|en/free-database-tool.html`(`chromite/task-697-free-and-alternatives-pages`): 회사에서 무료로 쓰는 도구, 홈의 링크, 사이트맵 항목, 표에서 상태가 없는 칸의 점 자리 없앰("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지 `/ko|en/database-tool-alternatives.html`(`chromite/task-697-free-and-alternatives-pages`): 바꾸려는 이유별 대안과 DBeaver와의 차이, 홈의 링크, 사이트맵 항목, 본문 안 표의 너비와 위 간격("사이트" > "비교 페이지"). 다음 배포 때 나간다.
