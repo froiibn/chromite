@@ -61,4 +61,16 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/ssms-for-mac.html"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ssms-for-mac.html"/>
   </url>
+  <url>
+    <loc>https://chromite.seizia.com/ko/free-database-tool.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/free-database-tool.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/free-database-tool.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/free-database-tool.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/free-database-tool.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/free-database-tool.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/free-database-tool.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/free-database-tool.html"/>
+  </url>
 </urlset>

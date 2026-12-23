@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>회사에서 써도 되는 무료 DB 툴: DBeaver, DataGrip, 토드, 오렌지 - Chromite</title>
+<meta name="description" content="업무용으로 무료인 DB 접속 툴과 비상업용만 무료인 툴을 공식 라이선스로 정리했습니다. DBeaver 무료판과 유료판의 차이, DataGrip·토드·오렌지의 조건, 회사에서 쓰기 전에 확인할 것을 담았습니다.">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/assets/chromite-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/assets/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="canonical" href="https://chromite.seizia.com/ko/free-database-tool.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chromite">
+<meta property="og:title" content="회사에서 써도 되는 무료 DB 툴: DBeaver, DataGrip, 토드, 오렌지 - Chromite">
+<meta property="og:description" content="업무용으로 무료인 DB 접속 툴과 비상업용만 무료인 툴을 공식 라이선스로 정리했습니다. DBeaver 무료판과 유료판의 차이, DataGrip·토드·오렌지의 조건, 회사에서 쓰기 전에 확인할 것을 담았습니다.">
+<meta property="og:url" content="https://chromite.seizia.com/ko/free-database-tool.html">
+<meta property="og:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="회사에서 써도 되는 무료 DB 툴: DBeaver, DataGrip, 토드, 오렌지 - Chromite">
+<meta name="twitter:description" content="업무용으로 무료인 DB 접속 툴과 비상업용만 무료인 툴을 공식 라이선스로 정리했습니다. DBeaver 무료판과 유료판의 차이, DataGrip·토드·오렌지의 조건, 회사에서 쓰기 전에 확인할 것을 담았습니다.">
+<meta name="twitter:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta name="twitter:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/free-database-tool.html">
+<link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/free-database-tool.html">
+<link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/free-database-tool.html">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/ko/"><picture><source srcset="/assets/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/brand/wordmark-light.svg" width="139" height="16" alt="Chromite"></picture></a>
+    <nav class="nav" aria-label="사이트">
+      <a href="/ko/">다운로드</a>
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="/ko/changelog.html">변경 내역</a>
+      <a href="/ko/privacy.html">개인정보</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="https://github.com/froiibn/chromite"><span class="mark-github" aria-hidden="true"></span><span class="label">GitHub</span></a>
+      <a href="/en/free-database-tool.html" lang="en">English</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap page">
+  <div class="page-head">
+    <h1>회사에서 무료로 쓸 수 있는 데이터베이스 도구</h1>
+    <p>Chromite, DBeaver Community, HeidiSQL, SQL Server Management Studio(SSMS), Oracle SQL Developer는 회사 업무에도 무료로 쓸 수 있습니다. DataGrip은 업무가 아닌 용도에만 무료이고, Toad for Oracle(토드)과 Orange(오렌지)는 체험 기간이 끝나면 라이선스를 사야 합니다.</p>
+    <p>이 글은 Chromite를 만드는 쪽에서 썼습니다. 다른 제품에 관한 내용은 각 제품의 공식 페이지에서, Chromite에 관한 내용은 26.3.0의 코드에서 2026년 12월 24일에 확인했습니다.</p>
+  </div>
+
+  <section class="sect" id="compare">
+    <h2>한눈에 보기</h2>
+    <div class="body">
+      <div class="matrix" tabindex="0">
+        <table>
+          <caption>데이터베이스 도구 여덟 가지의 업무용 사용 조건</caption>
+          <thead><tr><th scope="col" class="db">도구</th><th scope="col">업무용 사용</th><th scope="col">운영체제</th><th scope="col">데이터베이스</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Chromite 26.3.0</th><td class="y">무료<small>Apache License 2.0, 오픈 소스</small></td><td>Windows, Mac<small>Windows는 x64, Mac은 Apple Silicon만</small></td><td>JDBC 드라이버가 있는 데이터베이스</td></tr>
+            <tr><th scope="row">DBeaver Community</th><td class="y">무료<small>Apache License 2.0, 오픈 소스</small></td><td>Windows, Mac, Linux</td><td>JDBC 드라이버가 있는 데이터베이스</td></tr>
+            <tr><th scope="row">HeidiSQL</th><td class="y">무료<small>GPL 2, 오픈 소스</small></td><td>Windows, Mac, Linux<small>Mac은 Apple Silicon만</small></td><td>MySQL, MariaDB, SQL Server, PostgreSQL, SQLite 등</td></tr>
+            <tr><th scope="row">SSMS</th><td class="y">무료<small>Microsoft 사용권 계약, 오픈 소스 아님</small></td><td>Windows</td><td>SQL Server, Azure SQL 계열</td></tr>
+            <tr><th scope="row">Oracle SQL Developer</th><td class="y">무료<small>Oracle Free Use Terms, 오픈 소스 아님</small></td><td>Windows, Mac, Linux</td><td>Oracle</td></tr>
+            <tr><th scope="row">DataGrip</th><td class="n">유료<small>비상업 용도만 무료, 30일 체험</small></td><td>Windows, Mac, Linux</td><td>관계형과 NoSQL 50가지 이상</td></tr>
+            <tr><th scope="row">Toad for Oracle</th><td class="n">유료<small>30일 체험</small></td><td>Windows, Mac</td><td>Oracle</td></tr>
+            <tr><th scope="row">Orange</th><td class="n">유료<small>28일 체험</small></td><td>Windows</td><td>Oracle, Tibero, Altibase, SQL Server 등<small>데이터베이스별 제품이 있고, Orange Ade는 여러 가지를 함께 지원</small></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="sect" id="terms">
+    <h2>무료의 범위와 빠지는 것</h2>
+    <div class="body">
+      <h3>DBeaver Community와 유료판</h3>
+      <p>Community는 오픈 소스이고 회사에서 써도 무료입니다. DBeaver 사이트는 Community를 개인 프로젝트용으로 소개하고 회사에는 유료판을 권하지만, 라이선스는 회사 사용을 막지 않습니다. 개발팀도 GitHub에서 제한이 없다고 답했습니다.</p>
+      <p>유료판에는 MongoDB·Redis·Cassandra 같은 NoSQL 연결, 시각적 쿼리 작성기, 작업 예약, Git 연동, 우선 기술 지원 등이 더 있습니다. 기능은 판마다 다르니 <a href="https://dbeaver.com/edition/">판별 비교</a>와 <a href="https://dbeaver.com/buy/">가격 페이지</a>를 보세요.</p>
+      <h3>DataGrip</h3>
+      <p>공부, 취미, 대가를 받지 않는 오픈 소스 개발에는 무료입니다. 보수를 받고 하는 일이면 비영리 단체에서 써도 상용 라이선스가 필요합니다. 무료 라이선스도 기능은 모두 쓸 수 있지만, 익명 사용 통계 전송을 끌 수 없습니다. 비용은 <a href="https://www.jetbrains.com/datagrip/buy/">가격 페이지</a>에 있습니다.</p>
+      <h3>HeidiSQL</h3>
+      <p>GPL 2는 프로그램을 실행하는 데 제한을 두지 않습니다. Oracle과 Snowflake 연결은 아직 시험 단계입니다.</p>
+      <h3>SSMS와 Oracle SQL Developer</h3>
+      <p>Microsoft는 SSMS를 개인과 기업 모두 무료로 쓸 수 있다고 안내합니다. SQL Developer의 약관은 회사 내부 업무에 쓰는 것을 허용합니다. 도구가 무료여도 SQL Server나 Oracle 서버의 라이선스는 따로입니다.</p>
+      <h3>Toad for Oracle과 Orange</h3>
+      <p>Toad for Oracle은 30일, Orange는 28일 동안 무료로 써 볼 수 있고, 그 뒤에는 라이선스를 사야 합니다. 저희가 확인한 두 회사의 문서에는 계속 무료로 쓰는 판이 나오지 않았습니다. 구입 조건은 제조사에 물어보세요.</p>
+      <h3>Chromite</h3>
+      <p>판이 하나뿐이고, 돈을 내야 열리는 기능이 없습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="check">
+    <h2>회사에서 쓰기 전에 확인할 것</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>라이선스 원문</dt><dd>조건은 바뀔 수 있습니다. 설치할 버전에 들어 있는 라이선스를 읽어 보세요.</dd>
+        <dt>회사 정책</dt><dd>무료 프로그램도 보안 검토나 승인을 거쳐야 하는 회사가 있습니다. 담당 부서에 먼저 물어보세요.</dd>
+        <dt>드라이버</dt><dd>JDBC 드라이버에는 도구와 다른 라이선스가 붙습니다. Chromite에 들어 있는 Oracle 드라이버도 Oracle의 약관을 따릅니다.</dd>
+        <dt>체험판</dt><dd>체험 기간이 끝난 프로그램이 업무용 PC에 남아 있지 않은지 살펴보세요.</dd>
+      </dl>
+      <p>이 글은 공개된 조건을 정리한 것이며 법률 자문이 아닙니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="which">
+    <h2>어떤 도구가 맞을까</h2>
+    <div class="body">
+      <ul>
+        <li>Windows에서 SQL Server만 관리한다: SSMS</li>
+        <li>Oracle만 쓰고 PL/SQL을 많이 다룬다: Oracle SQL Developer</li>
+        <li>MySQL이나 MariaDB를 주로 쓴다: HeidiSQL</li>
+        <li>Linux나 Intel Mac에서 여러 데이터베이스를 쓴다: DBeaver Community</li>
+        <li>SSMS 같은 화면에서 여러 데이터베이스를 다룬다: Chromite</li>
+        <li>업무가 아닌 공부나 취미로 쓴다: DataGrip도 무료</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sect" id="limits">
+    <h2>Chromite의 한계</h2>
+    <div class="body">
+      <ul>
+        <li>Windows(x64)와 Apple Silicon Mac만 지원합니다. Linux, Intel Mac, Arm용 Windows에 맞춘 설치 파일은 없습니다.</li>
+        <li>2026년 11월에 처음 배포했습니다. 위의 다른 도구보다 쓰인 기간이 짧습니다.</li>
+        <li>MongoDB나 Redis 같은 NoSQL 데이터베이스에는 연결할 수 없습니다.</li>
+        <li>예약한 작업은 Chromite가 켜져 있을 때만 실행됩니다.</li>
+      </ul>
+      <p>데이터베이스마다 되는 기능은 <a href="/ko/support.html">지원 범위</a>에 있습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="get">
+    <h2>Chromite 받기</h2>
+    <div class="body">
+      <p>Windows 10·11(x64)용과 Apple Silicon Mac용이 있습니다. 가입이나 라이선스 키는 필요 없습니다.</p>
+      <p><a class="btn" href="/ko/#download">다운로드로 가기</a></p>
+    </div>
+  </section>
+
+  <section class="sect" id="sources">
+    <h2>출처와 상표</h2>
+    <div class="body">
+      <p>아래 페이지를 2026년 12월 24일에 확인했습니다. Orange 페이지만 한국어이고 나머지는 영문입니다.</p>
+      <ul>
+        <li>DBeaver: <a href="https://dbeaver.io/about/">소개</a>와 <a href="https://dbeaver.io/download/">다운로드</a>(라이선스, 용도, 운영체제), GitHub 답변 <a href="https://github.com/orgs/dbeaver/discussions/10656">2020년</a>과 <a href="https://github.com/orgs/dbeaver/discussions/13520">2021년</a>(회사 사용), <a href="https://github.com/dbeaver/dbeaver/wiki/Community-Edition">Community 안내</a>와 <a href="https://dbeaver.com/switch-to-dbeaver-pro/">유료판 비교</a>(유료판에만 있는 기능), <a href="https://github.com/dbeaver/dbeaver">GitHub 저장소</a>(NoSQL)</li>
+        <li>DataGrip: <a href="https://www.jetbrains.com/datagrip/">제품 페이지</a>(운영체제, 데이터베이스, 체험 기간), <a href="https://blog.jetbrains.com/datagrip/2025/10/01/datagrip-is-now-free-for-non-commercial-use/">비상업용 무료 안내</a>와 <a href="https://www.jetbrains.com/legal/docs/toolbox/license_non-commercial/">약관</a></li>
+        <li>HeidiSQL: <a href="https://www.heidisql.com/">제품 페이지</a>와 <a href="https://www.heidisql.com/help.php">도움말</a>(운영체제, 데이터베이스), <a href="https://github.com/HeidiSQL/HeidiSQL/blob/master/LICENSE">라이선스</a></li>
+        <li>SSMS: <a href="https://learn.microsoft.com/en-us/ssms/faq">자주 묻는 질문</a></li>
+        <li>Oracle SQL Developer: <a href="https://www.oracle.com/database/sqldeveloper/">제품 페이지</a>, <a href="https://www.oracle.com/database/sqldeveloper/technologies/download/">다운로드</a>, <a href="https://www.oracle.com/downloads/licenses/oracle-free-license.html">Oracle Free Use Terms</a></li>
+        <li>Toad for Oracle: <a href="https://support-public.cfm.quest.com/82280_ToadForOracle_2026_R1_ReleaseNotes.pdf">2026 R1 릴리스 노트(PDF)</a></li>
+        <li>Orange: <a href="https://www.warevalley.com/ko/product/orange">제품 페이지</a>, <a href="https://www.warevalley.com/ko/support/faq">자주 묻는 질문</a>, <a href="https://www.warevalley.com/ko/support/download-list">다운로드</a></li>
+        <li>Chromite: <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">라이선스</a>, <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></li>
+      </ul>
+      <p>DBeaver는 DBeaver Corp의 상표입니다. DataGrip과 JetBrains는 JetBrains s.r.o.의 상표입니다. Microsoft, Windows, SQL Server, SQL Server Management Studio, Azure는 Microsoft 그룹 회사의 상표입니다. Oracle과 MySQL은 Oracle과 그 계열사의 상표입니다. Toad는 Quest Software의 상표이고, Orange는 웨어밸리의 제품입니다. Mac과 macOS는 Apple Inc.의 상표입니다. 그 밖의 제품 이름은 각 소유자의 상표입니다. Chromite는 이 회사들과 관계가 없으며, 이 회사들의 보증이나 후원을 받지 않습니다.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2026 Chromite contributors</span>
+    <span class="right">
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">Apache License 2.0</a>
+      <a href="https://github.com/froiibn/chromite">GitHub</a>
+    </span>
+    <p class="attribution">Chromite는 DBeaver Community(Apache License 2.0)를 바탕으로 만들었습니다. DBeaver는 DBeaver Corp의 상표이며, Chromite는 DBeaver Corp과 관계가 없습니다. <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></p>
+  </div>
+</footer>
+</body>
+</html>
