@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DBeaver·DataGrip·토드·Navicat 대안: 이유별로 고르기 - Chromite</title>
+<meta name="description" content="DBeaver, DataGrip, 토드(Toad), Navicat, HeidiSQL 대신 쓸 데이터베이스 도구를 유료 라이선스, Mac, Oracle, 폐쇄망처럼 바꾸려는 이유별로 정리하고 DBeaver와 Chromite의 차이를 설명합니다.">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/assets/chromite-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/assets/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="canonical" href="https://chromite.seizia.com/ko/database-tool-alternatives.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chromite">
+<meta property="og:title" content="DBeaver·DataGrip·토드·Navicat 대안: 이유별로 고르기 - Chromite">
+<meta property="og:description" content="DBeaver, DataGrip, 토드(Toad), Navicat, HeidiSQL 대신 쓸 데이터베이스 도구를 유료 라이선스, Mac, Oracle, 폐쇄망처럼 바꾸려는 이유별로 정리하고 DBeaver와 Chromite의 차이를 설명합니다.">
+<meta property="og:url" content="https://chromite.seizia.com/ko/database-tool-alternatives.html">
+<meta property="og:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="DBeaver·DataGrip·토드·Navicat 대안: 이유별로 고르기 - Chromite">
+<meta name="twitter:description" content="DBeaver, DataGrip, 토드(Toad), Navicat, HeidiSQL 대신 쓸 데이터베이스 도구를 유료 라이선스, Mac, Oracle, 폐쇄망처럼 바꾸려는 이유별로 정리하고 DBeaver와 Chromite의 차이를 설명합니다.">
+<meta name="twitter:image" content="https://chromite.seizia.com/assets/og/og-ko-3.png">
+<meta name="twitter:image:alt" content="Chromite 로고와 &#x27;누구나 편하고 안전하게 다루는 데이터베이스 도구&#x27; 문구, 그 옆의 Chromite 창 화면(개체 탐색기, 쿼리와 결과)">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/database-tool-alternatives.html">
+<link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/database-tool-alternatives.html">
+<link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/database-tool-alternatives.html">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/ko/"><picture><source srcset="/assets/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/brand/wordmark-light.svg" width="139" height="16" alt="Chromite"></picture></a>
+    <nav class="nav" aria-label="사이트">
+      <a href="/ko/">다운로드</a>
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="/ko/changelog.html">변경 내역</a>
+      <a href="/ko/privacy.html">개인정보</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="https://github.com/froiibn/chromite"><span class="mark-github" aria-hidden="true"></span><span class="label">GitHub</span></a>
+      <a href="/en/database-tool-alternatives.html" lang="en">English</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap page">
+  <div class="page-head">
+    <h1>DBeaver, DataGrip, Toad, Navicat 대신 쓸 도구 고르기</h1>
+    <p>맞는 도구는 바꾸려는 이유에 따라 다릅니다. 유료 라이선스가 부담이면 DBeaver Community나 Chromite, Linux나 Intel Mac을 쓰면 DBeaver Community, Oracle 작업이 대부분이면 Oracle SQL Developer부터 살펴보세요.</p>
+    <p>이 글은 Chromite를 만드는 쪽에서 썼습니다. 다른 제품에 관한 내용은 각 제품의 공식 페이지에서, Chromite에 관한 내용은 26.3.0의 코드에서 2026년 12월 24일에 확인했습니다.</p>
+  </div>
+
+  <section class="sect" id="paid">
+    <h2>유료 라이선스가 부담될 때</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>DataGrip에서</dt><dd>여러 데이터베이스를 한 도구로 쓰려면 DBeaver Community나 Chromite가 있습니다. 업무가 아니라면 DataGrip을 무료로 계속 쓸 수 있습니다.</dd>
+        <dt>Navicat에서</dt><dd>Navicat Premium Lite는 업무에도 무료이며, 한 조직에서 다섯 명까지 쓸 수 있습니다. 인원이 더 많으면 DBeaver Community나 Chromite를, MySQL이나 MariaDB가 중심이면 HeidiSQL도 살펴보세요.</dd>
+        <dt>Toad에서</dt><dd>Oracle SQL Developer가 무료입니다. 아래 <a href="#oracle">Oracle 작업</a>을 보세요.</dd>
+      </dl>
+      <p>도구마다 회사에서 써도 되는 조건은 <a href="/ko/free-database-tool.html">회사에서 무료로 쓸 수 있는 데이터베이스 도구</a>에 정리했습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="mac">
+    <h2>Mac에서 쓸 때</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>Apple Silicon Mac</dt><dd>HeidiSQL도 이제 Mac용이 있어 그대로 쓸 수 있습니다. DBeaver, DataGrip, Navicat, Oracle SQL Developer, Chromite도 Apple Silicon Mac에서 실행됩니다.</dd>
+        <dt>Intel Mac</dt><dd>HeidiSQL과 Chromite는 실행되지 않습니다. DBeaver, DataGrip, Navicat에서 고르세요. PostgreSQL만 쓴다면 무료인 pgAdmin도 있습니다.</dd>
+      </dl>
+      <p>SSMS를 쓰다가 Mac으로 옮겼다면 <a href="/ko/ssms-for-mac.html">Mac에서 SSMS 대신 SQL Server 쓰기</a>를 보세요.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="oracle">
+    <h2>Oracle 작업이 많을 때</h2>
+    <div class="body">
+      <h3>Oracle SQL Developer</h3>
+      <p>Oracle이 만든 무료 도구입니다. PL/SQL 작성·컴파일·디버깅, DBA 화면, 데이터 모델링이 있고 Windows, Mac, Linux에서 실행됩니다. Oracle만 쓴다면 먼저 써 볼 만합니다.</p>
+      <h3>Chromite</h3>
+      <p>Oracle 드라이버가 들어 있고, 프로시저·함수·패키지를 한 단계씩 실행하며 디버깅합니다. 디버깅하려면 대상을 디버그 정보와 함께 컴파일하고 <code>DEBUG CONNECT SESSION</code> 권한을 받아야 합니다. 세션, 잠금, 테이블스페이스 사용량은 작업 모니터에서 봅니다. Oracle과 다른 데이터베이스를 함께 쓰는 경우에 맞습니다.</p>
+      <h3>계속 Toad나 Orange를 쓰는 편이 나은 경우</h3>
+      <p>팀의 업무 절차나 스크립트가 그 도구의 기능에 묶여 있다면 옮기는 비용이 더 클 수 있습니다. Toad for Oracle은 Mac에서도 실행되지만 작업 예약 등 일부 기능이 빠집니다. Orange는 Tibero와 Altibase용 제품도 있습니다. HeidiSQL의 Oracle 연결은 아직 시험 단계입니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="several">
+    <h2>여러 데이터베이스를 한 도구로 쓸 때</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>관계형 데이터베이스</dt><dd>DBeaver Community와 Chromite는 JDBC 드라이버가 있는 데이터베이스에 연결합니다. DataGrip과 Navicat Premium도 여러 데이터베이스를 지원합니다. HeidiSQL은 MySQL, MariaDB, SQL Server, PostgreSQL, SQLite 등에 연결합니다.</dd>
+        <dt>MongoDB, Redis</dt><dd>DataGrip, Navicat Premium, DBeaver 유료판이 지원합니다. DBeaver Community와 Chromite는 지원하지 않습니다.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="closed-network">
+    <h2>인터넷이 안 되는 폐쇄망에서 쓸 때</h2>
+    <div class="body">
+      <p>설치 파일과 함께 드라이버를 어떻게 들여올지 확인하세요. 처음 연결할 때 드라이버를 내려받는 도구도 있습니다.</p>
+      <dl class="spec">
+        <dt>Chromite</dt><dd>SQL Server, PostgreSQL, Oracle, MariaDB, SQLite 드라이버가 들어 있습니다. 다른 드라이버는 인터넷이 되는 PC의 드라이버 관리자에서 오프라인 묶음 파일로 만들어 옮깁니다.</dd>
+        <dt>DBeaver, DataGrip</dt><dd>드라이버 파일을 따로 받아 직접 등록할 수 있습니다.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="dbeaver">
+    <h2>DBeaver와 Chromite의 차이</h2>
+    <div class="body">
+      <p>Chromite는 2026년 11월에 DBeaver Community의 소스 코드에서 출발했고, 그 뒤로 따로 개발합니다. 둘 다 오픈 소스이고 회사에서도 무료이므로 비용은 바꿀 이유가 되지 않습니다. 쓰는 환경과 손에 맞는 화면을 보고 고르세요.</p>
+      <div class="matrix" tabindex="0">
+        <table>
+          <caption>Chromite와 DBeaver Community 비교</caption>
+          <thead><tr><th scope="col" class="db">항목</th><th scope="col">Chromite 26.3.0</th><th scope="col">DBeaver Community 26.3.1</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">라이선스</th><td class="y">Apache License 2.0</td><td class="y">Apache License 2.0</td></tr>
+            <tr><th scope="row">Windows</th><td class="p">일부<small>x64만</small></td><td class="y">됨<small>x86, Arm</small></td></tr>
+            <tr><th scope="row">Mac</th><td class="p">일부<small>Apple Silicon만</small></td><td class="y">됨<small>Intel, Apple Silicon</small></td></tr>
+            <tr><th scope="row">Linux</th><td class="n">안 됨</td><td class="y">됨<small>x86, Arm</small></td></tr>
+            <tr><th scope="row">첫 공개</th><td>2026년 11월</td><td>2010년<small>2013년부터 오픈 소스</small></td></tr>
+            <tr><th scope="row">플러그인으로 기능 추가</th><td class="n">없음</td><td class="y">있음</td></tr>
+            <tr><th scope="row">작업 예약</th><td class="p">일부<small>Chromite가 켜져 있을 때만 실행</small></td><td class="n">유료판에 있음</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>DBeaver가 나은 경우</h3>
+      <ul>
+        <li>Linux, Intel Mac, Arm용 Windows에서 쓴다.</li>
+        <li>플러그인을 쓰거나 직접 만든다.</li>
+        <li>오래 쓰여 온 도구가 필요하다.</li>
+        <li>나중에 유료판의 NoSQL 연결이나 기술 지원이 필요할 수 있다.</li>
+        <li>지금 화면에 익숙하고 불편이 없다.</li>
+      </ul>
+      <h3>Chromite가 맞는 경우</h3>
+      <p>Chromite에서 일하는 방식을 적은 것이며, DBeaver에 없다는 뜻은 아닙니다.</p>
+      <ul>
+        <li>SSMS에 익숙하다. 개체 탐색기, 등록된 서버, 쿼리 창의 배치가 비슷하고, F5로 실행하며 <code>GO</code>로 배치를 나눈다.</li>
+        <li>커밋을 잊는 실수를 줄이고 싶다. 커밋하지 않은 변경이 있을 때 쿼리 창을 닫거나 연결을 끊거나 앱을 끝내면 커밋, 롤백, 취소 중에서 고르게 한다. 오래 열려 있는 트랜잭션도 알려 준다.</li>
+        <li>Oracle이나 PostgreSQL의 프로시저를 디버깅한다. PostgreSQL은 서버에 <code>pldbgapi</code> 확장이 있어야 한다.</li>
+        <li>서버도 관리한다. SQL Server, PostgreSQL, MySQL·MariaDB, Oracle의 세션, 잠금, 공간, 서버 로그, 유지 관리를 작업 모니터 한곳에서 본다.</li>
+      </ul>
+      <p>DBeaver에도 수동 커밋 모드와 열린 트랜잭션 표시가 있고, PostgreSQL 디버거를 설명하는 공식 문서가 있습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="move">
+    <h2>쓰던 연결 옮기기</h2>
+    <div class="body">
+      <p>Chromite의 파일 &gt; 연결 가져오기 &gt; 다른 도구에서 메뉴는 Oracle SQL Developer, Toad, DataGrip, DbVisualizer, pgAdmin 4, Navicat, SQuirreL SQL, MySQL Workbench의 연결 파일을 읽습니다. 암호는 대부분 옮겨지지 않아 처음 연결할 때 다시 넣어야 합니다.</p>
+      <p>DBeaver와 HeidiSQL의 연결 파일은 바로 읽지 못합니다. 이름, 드라이버, 호스트, 포트, 데이터베이스, 사용자를 CSV 파일로 정리해 가져오세요.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="limits">
+    <h2>Chromite로 바꾸기 전에 알아 둘 한계</h2>
+    <div class="body">
+      <ul>
+        <li>프로시저 디버거는 Oracle과 PostgreSQL에서만 됩니다. SQL Server와 MySQL·MariaDB에서는 쓸 수 없습니다.</li>
+        <li>백업과 복원 화면은 SQL Server, PostgreSQL, MySQL·MariaDB용입니다. Oracle용은 없습니다.</li>
+        <li>MySQL 드라이버는 들어 있지 않아 처음 연결할 때 받습니다. 들어 있는 MariaDB 드라이버로 MySQL 서버에 연결할 수도 있습니다.</li>
+        <li>Tibero 드라이버는 목록에 없습니다.</li>
+      </ul>
+      <p>데이터베이스마다 되는 기능은 <a href="/ko/support.html">지원 범위</a>에 있습니다.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="get">
+    <h2>Chromite 받기</h2>
+    <div class="body">
+      <p>Windows 10·11(x64)용과 Apple Silicon Mac용이 있습니다. 쓰던 도구를 지우지 않고 함께 설치해 비교해 보세요.</p>
+      <p><a class="btn" href="/ko/#download">다운로드로 가기</a></p>
+    </div>
+  </section>
+
+  <section class="sect" id="sources">
+    <h2>출처와 상표</h2>
+    <div class="body">
+      <p>아래 페이지를 2026년 12월 24일에 확인했습니다. Orange 페이지만 한국어이고 나머지는 영문입니다.</p>
+      <ul>
+        <li>DBeaver: <a href="https://dbeaver.io/about/">소개</a>(라이선스, 플러그인), <a href="https://dbeaver.io/download/">다운로드</a>(버전, 운영체제), <a href="https://dbeaver.com/company/">회사 연혁</a>, <a href="https://dbeaver.com/switch-to-dbeaver-pro/">유료판 비교</a>(작업 예약, 기술 지원), <a href="https://github.com/dbeaver/dbeaver">GitHub 저장소</a>(NoSQL), <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">드라이버 관리자</a>, <a href="https://dbeaver.com/docs/dbeaver/Auto-and-Manual-Commit-Modes/">트랜잭션 모드</a>, <a href="https://dbeaver.com/docs/dbeaver/PGDebugger/">PostgreSQL 디버거</a></li>
+        <li>DataGrip: <a href="https://www.jetbrains.com/datagrip/">제품 페이지</a>(데이터베이스, 비상업용 무료), <a href="https://www.jetbrains.com/datagrip/download/">다운로드</a>(Mac), <a href="https://www.jetbrains.com/help/datagrip/jdbc-drivers.html">JDBC 드라이버</a></li>
+        <li>Navicat: Premium Lite의 <a href="https://help.navicat.com/hc/en-us/articles/34528864643609-Is-Navicat-Premium-Lite-can-be-used-in-commercial">업무용 사용 조건</a>과 <a href="https://www.navicat.com/en/download/navicat-premium-lite">다운로드</a>(인원, 운영체제), <a href="https://www.navicat.com/en/products/navicat-premium">Navicat Premium</a>(데이터베이스)</li>
+        <li>HeidiSQL: <a href="https://www.heidisql.com/">제품 페이지</a>, <a href="https://www.heidisql.com/help.php">도움말</a>(Mac, Oracle)</li>
+        <li>Oracle SQL Developer: <a href="https://www.oracle.com/database/sqldeveloper/">제품 페이지</a>, <a href="https://www.oracle.com/database/sqldeveloper/technologies/download/">다운로드</a></li>
+        <li>Toad for Oracle: <a href="https://support-public.cfm.quest.com/82280_ToadForOracle_2026_R1_ReleaseNotes.pdf">2026 R1 릴리스 노트(PDF)</a>(Mac에서 빠지는 기능)</li>
+        <li>Orange: <a href="https://www.warevalley.com/ko/product/orange">제품 페이지</a></li>
+        <li>pgAdmin: <a href="https://www.pgadmin.org/">제품 페이지</a></li>
+      </ul>
+      <p>DBeaver는 DBeaver Corp의 상표입니다. DataGrip은 JetBrains s.r.o.의 상표입니다. Navicat은 PremiumSoft CyberTech의 상표입니다. Oracle과 MySQL은 Oracle과 그 계열사의 상표입니다. Toad는 Quest Software의 상표이고, Orange는 웨어밸리의 제품입니다. Windows, SQL Server, SQL Server Management Studio는 Microsoft 그룹 회사의 상표입니다. Mac과 macOS는 Apple Inc.의 상표입니다. 그 밖의 제품 이름은 각 소유자의 상표입니다. Chromite는 이 회사들과 관계가 없으며, 이 회사들의 보증이나 후원을 받지 않습니다.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2026 Chromite contributors</span>
+    <span class="right">
+      <a href="/ko/support.html">지원 범위</a>
+      <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">Apache License 2.0</a>
+      <a href="https://github.com/froiibn/chromite">GitHub</a>
+    </span>
+    <p class="attribution">Chromite는 DBeaver Community(Apache License 2.0)를 바탕으로 만들었습니다. DBeaver는 DBeaver Corp의 상표이며, Chromite는 DBeaver Corp과 관계가 없습니다. <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></p>
+  </div>
+</footer>
+</body>
+</html>

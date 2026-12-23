@@ -385,6 +385,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/changelog.html` | 변경 내역. 버전마다 `<section id="v<버전>">` (`notes_url`의 앵커) |
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
+| `/ko|en/free-database-tool.html` | 안내: 회사에서 무료로 쓸 수 있는 데이터베이스 도구와 무료판에서 빠지는 것(아래 "비교 페이지") |
+| `/ko|en/database-tool-alternatives.html` | 비교 페이지: 쓰던 데이터베이스 도구를 바꾸려는 이유별 대안, DBeaver와 Chromite의 차이(아래 "비교 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 무엇을 어느 제공자로 보내는지, API 키 저장 위치, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
 | `/favicon.ico` | 16·32·48px 아이콘(아래 "파비콘과 공유 이미지") |
 | `/robots.txt`, `/sitemap.xml` | 검색 엔진용(아래 "검색 엔진용 정보") |
@@ -553,7 +555,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
     직접 켠 유휴 트랜잭션 자동 롤백(알림이 뒤따름)뿐이다. 2차 수정부터 이 줄은 "묻지 않고 커밋하지 않음, 자동 롤백은 켠 경우에만"이다(아래).
 - 2026-11-08 2차 수정(아래 "2차 수정 요청" 11·13번): 홈에는 데이터베이스 이름과 데이터베이스·드라이버 수를 쓰지 않는다. 위에 적은 서버 관리 장면의 DB 나열, Agent 장면의 네 DB 문장,
   미리 설치된 드라이버 이름은 모두 홈에서 빠지고, 데이터베이스별 세부 사항은 지원 범위 페이지(`support.html`)에만 둔다. 변경 내역의 지난 기록은 그대로다.
-  예외는 화면에 보이지 않는 `<head>`의 제목·설명과 JSON-LD(2026-12-24, 아래 "검색 엔진용 정보"), 다운로드 블록의 "안내" / "Guides" 행에 있는 비교 페이지 링크 글이다(지금은 "Mac에서 SQL Server 쓰기" / "SQL Server on a Mac",
+  예외는 화면에 보이지 않는 `<head>`의 제목·설명과 JSON-LD(2026-12-24, 아래 "검색 엔진용 정보"), 다운로드 블록의 "안내" / "Guides" 행에 있는 비교 페이지 링크 글이다(예: "Mac에서 SQL Server 쓰기" / "SQL Server on a Mac",
   아래 "비교 페이지"). 그 쪽의 주제를 알리는 글이지 지원하는 데이터베이스를 나열하는 것이 아니다.
 
 ### 1차 수정 요청 (2026-11-08)
@@ -706,13 +708,13 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 목적: 제품 이름을 모르는 사람이 "무료 DB 툴", "free sql client" 같은 말로 찾을 때 사이트가 나오게 한다. 화면의 디자인과 글은 바꾸지 않고 `<head>`와 루트 파일만 다룬다.
 
-- **제목·설명**: 한국어·영어 10쪽의 `<title>`·`description`은 쪽마다 다르고, `og:`·`twitter:`의 제목·설명은 그것과 같은 글자다(고칠 때 한 쪽에서 여섯 곳을 같이 고친다).
+- **제목·설명**: 한국어·영어 모든 쪽의 `<title>`·`description`은 쪽마다 다르고, `og:`·`twitter:`의 제목·설명은 그것과 같은 글자다(고칠 때 한 쪽에서 여섯 곳을 같이 고친다).
   홈과 지원 범위 제목에는 사람들이 검색하는 데이터베이스 이름(Oracle, PostgreSQL, MySQL, SQL Server)을 쓴다. 홈 화면에 이름을 쓰지 않는 까닭(네 DB만 된다는 오해,
   위 "데이터베이스 지원 문구")은 그대로이므로, 홈 설명에는 "JDBC 드라이버가 있는 데이터베이스"를 함께 적는다. MySQL 드라이버는 미리 설치되지 않으므로 이 네 이름에 "미리 설치"를 붙이지 않는다.
   다른 제품 이름은 비교 페이지의 제목·설명에만 쓴다(아래 "비교 페이지").
 - **hreflang**: 모든 쪽이 `ko`, `en`, `x-default`를 절대 주소로 적는다. 검색 엔진은 서로 가리키는 링크만 믿으므로 자기 언어도 넣고, 한 쌍의 두 쪽은 같은 세 줄을 갖는다.
   홈의 `x-default`는 언어 선택 `/`이고 `/`도 같은 세 줄을 갖는다. 나머지 쪽은 언어 선택 쪽이 없어 영어 쪽이 `x-default`다.
-- **`/sitemap.xml`**: 한국어·영어 10쪽과 쪽마다 같은 hreflang 세 줄. `/`는 스크립트로 다른 쪽에 보내는 쪽이라 목록에는 넣지 않고 `x-default`로만 적는다.
+- **`/sitemap.xml`**: 한국어·영어 모든 쪽과 쪽마다 같은 hreflang 세 줄. `/`는 스크립트로 다른 쪽에 보내는 쪽이라 목록에는 넣지 않고 `x-default`로만 적는다.
   `lastmod`는 적지 않는다: 손으로 관리해야 하고 틀리면 검색 엔진이 무시한다.
 - **`/robots.txt`**: 모두 허용하고 사이트맵 주소를 적는다. `/downloads/`를 막지 않는다: 홈이 `/downloads/releases.js`를 읽어 다운로드 블록을 채우고, 막으면 서버가 붙이는
   `X-Robots-Tag: noindex`도 검색 엔진이 읽지 못한다.
@@ -727,7 +729,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 ### 비교 페이지 (2026-12-24)
 
-목적: "ssms for mac", "ssms 맥북", "azure data studio replacement for mac"처럼 다른 제품 이름으로 찾는 사람에게 답을 준다. 지금은 `/ko|en/ssms-for-mac.html` 한 쌍이다.
+목적: "ssms for mac", "ssms 맥북", "azure data studio replacement for mac"처럼 다른 제품 이름으로 찾는 사람에게 답을 준다. 쪽마다 다루는 질문이 다르다. 아래 결정은 `/ko|en/ssms-for-mac.html`에서 정했고, 뒤에 더한 쪽에도 적용한다(쪽마다 다른 점은 이 절 끝).
 
 - **다른 제품 이름**: 비교 페이지의 제목과 본문에만 글자로 쓴다(CLAUDE.md "브랜딩"의 예외). 로고는 쓰지 않고, 쪽 끝에 상표 고지를 둔다. 다른 쪽에서 비교 페이지로 가는 링크 글에는 다른 제품 이름을 쓰지 않는다.
 - **답을 먼저**: 첫 문단이 "SSMS는 Mac에서 쓸 수 없다"와 쓸 수 있는 도구를 말한다. Chromite를 만드는 쪽이 쓴 글이라는 것도 첫머리에 밝힌다.
@@ -742,6 +744,16 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - **구조화 데이터**: FAQ 데이터는 넣지 않는다. 화면이 질문과 답 형식이 아니다.
 - **링크**: 홈 다운로드 블록 "들어 있는 것" 목록의 마지막 행 "안내" / "Guides"에서만 간다. 주제별 안내 쪽으로 가는 링크를 모으는 행이고, 비교 페이지를 더하면 그 링크도 이 행에 넣는다.
   제품의 구성이나 지원 환경을 적는 다른 행에는 넣지 않는다. 링크 글에는 경쟁 제품 이름을 쓰지 않는다. 검색으로 들어오는 쪽이라 머리글 메뉴에는 넣지 않는다.
+- **`free-database-tool.html`(회사에서 무료로 쓰는 도구)**: 질문은 "회사에서 돈을 내지 않고 써도 되는가, 무료판에서 무엇이 빠지는가"다.
+  - 표는 도구가 행이다(8가지라 열로 두면 본문 너비를 넘는다). Chromite가 첫 행이고, 375px에서도 업무용 조건이 보이게 그 열을 도구 이름 바로 옆에 둔다.
+  - 가격은 적지 않고 가격 페이지로 보낸다. 자주 바뀌고, 틀리면 다른 제품을 잘못 알리게 된다.
+  - DBeaver Community는 회사에서도 무료라고 분명히 적는다. DBeaver 사이트의 "개인 프로젝트용" 소개와 유료판 권유는 라이선스 조건이 아니라는 것도 함께 적는다.
+  - 조건을 제조사 페이지에서 확인하지 못한 제품과 내용은 넣지 않는다. 법률 자문이 아니라는 것과 라이선스 원문, 회사 정책을 확인하라는 안내를 둔다.
+- **`database-tool-alternatives.html`(쓰던 도구 바꾸기)**: 질문은 "왜 바꾸려는가, 그 이유에는 어떤 도구가 맞는가"다.
+  - 제품이 아니라 이유(유료 라이선스, Mac, Oracle, 여러 데이터베이스, 폐쇄망)로 나누고, 이유마다 맞는 다른 도구도 적는다. 바꾸지 않는 편이 나은 경우도 적는다.
+  - 업무용 사용 조건은 되풀이하지 않고 `free-database-tool.html`로, Mac의 SQL Server는 `ssms-for-mac.html`로 보낸다.
+  - DBeaver와의 비교는 Chromite가 DBeaver Community에서 출발했고 둘 다 무료라는 것부터 적는다. "DBeaver에 없다"는 말은 DBeaver의 공식 페이지에서 확인한 것만 쓰고(유료판의 작업 예약, NoSQL),
+    나머지는 Chromite가 하는 방식만 적은 뒤 DBeaver에 없다는 뜻이 아니라고 밝힌다. DBeaver가 나은 경우를 먼저 적는다.
 
 ### CSP와 `releases.js`
 
@@ -1437,3 +1449,5 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 사이트의 검색 엔진용 정보(`chromite/task-695-site-seo-base`): `robots.txt`, `sitemap.xml`, 8쪽의 제목·설명, 절대 주소 hreflang과 `x-default`, 홈의 JSON-LD("사이트" > "검색 엔진용 정보").
   화면 글과 디자인은 그대로다. 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/ssms-for-mac.html`(`chromite/task-697-ssms-for-mac`): Mac에서 SSMS 대신 쓰는 도구, 홈의 링크, 사이트맵 항목, `.shot` 스타일("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 안내 쪽 `/ko|en/free-database-tool.html`(`chromite/task-697-free-and-alternatives-pages`): 회사에서 무료로 쓰는 도구, 홈의 링크, 사이트맵 항목, 표에서 상태가 없는 칸의 점 자리 없앰("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지 `/ko|en/database-tool-alternatives.html`(`chromite/task-697-free-and-alternatives-pages`): 바꾸려는 이유별 대안과 DBeaver와의 차이, 홈의 링크, 사이트맵 항목, 본문 안 표의 너비와 위 간격("사이트" > "비교 페이지"). 다음 배포 때 나간다.
