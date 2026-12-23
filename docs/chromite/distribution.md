@@ -384,6 +384,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko/`, `/en/` | 홈: 어두운 무대(첫 화면: 가로 로고·제목·부제·근거 두 묶음과 앱 창, 특장점 8장면, 마지막이 "모든 기능 무료": GitHub 저장소, Apache License 2.0, `LICENSE.md`·`NOTICE` 링크, 아래 "홈 무대"), 다운로드 블록(`#download`: 제품 소개, 들어 있는 것, Windows 설치 파일, macOS 디스크 이미지: 버전, 크기, 게시일, 방문자 운영체제 것이 먼저이고 다른 것은 단추로 펼침) |
 | `/ko|en/changelog.html` | 변경 내역. 버전마다 `<section id="v<버전>">` (`notes_url`의 앵커) |
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
+| `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 무엇을 어느 제공자로 보내는지, API 키 저장 위치, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
 | `/favicon.ico` | 16·32·48px 아이콘(아래 "파비콘과 공유 이미지") |
 | `/robots.txt`, `/sitemap.xml` | 검색 엔진용(아래 "검색 엔진용 정보") |
@@ -552,7 +553,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
     직접 켠 유휴 트랜잭션 자동 롤백(알림이 뒤따름)뿐이다. 2차 수정부터 이 줄은 "묻지 않고 커밋하지 않음, 자동 롤백은 켠 경우에만"이다(아래).
 - 2026-11-08 2차 수정(아래 "2차 수정 요청" 11·13번): 홈에는 데이터베이스 이름과 데이터베이스·드라이버 수를 쓰지 않는다. 위에 적은 서버 관리 장면의 DB 나열, Agent 장면의 네 DB 문장,
   미리 설치된 드라이버 이름은 모두 홈에서 빠지고, 데이터베이스별 세부 사항은 지원 범위 페이지(`support.html`)에만 둔다. 변경 내역의 지난 기록은 그대로다.
-  예외는 화면에 보이지 않는 `<head>`의 제목·설명과 JSON-LD다(2026-12-24, 아래 "검색 엔진용 정보").
+  예외는 화면에 보이지 않는 `<head>`의 제목·설명과 JSON-LD(2026-12-24, 아래 "검색 엔진용 정보"), 다운로드 블록의 "안내" / "Guides" 행에 있는 비교 페이지 링크 글이다(지금은 "Mac에서 SQL Server 쓰기" / "SQL Server on a Mac",
+  아래 "비교 페이지"). 그 쪽의 주제를 알리는 글이지 지원하는 데이터베이스를 나열하는 것이 아니다.
 
 ### 1차 수정 요청 (2026-11-08)
 
@@ -704,13 +706,13 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 목적: 제품 이름을 모르는 사람이 "무료 DB 툴", "free sql client" 같은 말로 찾을 때 사이트가 나오게 한다. 화면의 디자인과 글은 바꾸지 않고 `<head>`와 루트 파일만 다룬다.
 
-- **제목·설명**: 한국어·영어 8쪽의 `<title>`·`description`은 쪽마다 다르고, `og:`·`twitter:`의 제목·설명은 그것과 같은 글자다(고칠 때 한 쪽에서 여섯 곳을 같이 고친다).
+- **제목·설명**: 한국어·영어 10쪽의 `<title>`·`description`은 쪽마다 다르고, `og:`·`twitter:`의 제목·설명은 그것과 같은 글자다(고칠 때 한 쪽에서 여섯 곳을 같이 고친다).
   홈과 지원 범위 제목에는 사람들이 검색하는 데이터베이스 이름(Oracle, PostgreSQL, MySQL, SQL Server)을 쓴다. 홈 화면에 이름을 쓰지 않는 까닭(네 DB만 된다는 오해,
   위 "데이터베이스 지원 문구")은 그대로이므로, 홈 설명에는 "JDBC 드라이버가 있는 데이터베이스"를 함께 적는다. MySQL 드라이버는 미리 설치되지 않으므로 이 네 이름에 "미리 설치"를 붙이지 않는다.
-  다른 제품 이름은 쓰지 않는다.
+  다른 제품 이름은 비교 페이지의 제목·설명에만 쓴다(아래 "비교 페이지").
 - **hreflang**: 모든 쪽이 `ko`, `en`, `x-default`를 절대 주소로 적는다. 검색 엔진은 서로 가리키는 링크만 믿으므로 자기 언어도 넣고, 한 쌍의 두 쪽은 같은 세 줄을 갖는다.
   홈의 `x-default`는 언어 선택 `/`이고 `/`도 같은 세 줄을 갖는다. 나머지 쪽은 언어 선택 쪽이 없어 영어 쪽이 `x-default`다.
-- **`/sitemap.xml`**: 한국어·영어 8쪽과 쪽마다 같은 hreflang 세 줄. `/`는 스크립트로 다른 쪽에 보내는 쪽이라 목록에는 넣지 않고 `x-default`로만 적는다.
+- **`/sitemap.xml`**: 한국어·영어 10쪽과 쪽마다 같은 hreflang 세 줄. `/`는 스크립트로 다른 쪽에 보내는 쪽이라 목록에는 넣지 않고 `x-default`로만 적는다.
   `lastmod`는 적지 않는다: 손으로 관리해야 하고 틀리면 검색 엔진이 무시한다.
 - **`/robots.txt`**: 모두 허용하고 사이트맵 주소를 적는다. `/downloads/`를 막지 않는다: 홈이 `/downloads/releases.js`를 읽어 다운로드 블록을 채우고, 막으면 서버가 붙이는
   `X-Robots-Tag: noindex`도 검색 엔진이 읽지 못한다.
@@ -722,6 +724,24 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   3. 사이트맵이 XML로 읽히는지, 모든 주소가 `site/`의 파일과 맞는지, 두 쪽이 서로 가리키는지 확인한다.
 - **배포**: 따로 바꿀 것이 없다. `deploy-chromite-site.ps1`이 `site/` 전체를 복사하고 `deploy-remote.sh`가 `site/*`의 모든 항목을 옮기며, Caddy `file_server`가 루트 파일도 그대로 내보낸다.
   하네스는 릴리스 태그의 `site/`를 올리므로 다음 릴리스 배포 때 나간다. 배포 뒤 확인 목록에는 두 파일이 없으므로 처음 나갈 때 `/robots.txt`와 `/sitemap.xml`이 200인지와 형식(`text/plain`, XML)을 따로 본다.
+
+### 비교 페이지 (2026-12-24)
+
+목적: "ssms for mac", "ssms 맥북", "azure data studio replacement for mac"처럼 다른 제품 이름으로 찾는 사람에게 답을 준다. 지금은 `/ko|en/ssms-for-mac.html` 한 쌍이다.
+
+- **다른 제품 이름**: 비교 페이지의 제목과 본문에만 글자로 쓴다(CLAUDE.md "브랜딩"의 예외). 로고는 쓰지 않고, 쪽 끝에 상표 고지를 둔다. 다른 쪽에서 비교 페이지로 가는 링크 글에는 다른 제품 이름을 쓰지 않는다.
+- **답을 먼저**: 첫 문단이 "SSMS는 Mac에서 쓸 수 없다"와 쓸 수 있는 도구를 말한다. Chromite를 만드는 쪽이 쓴 글이라는 것도 첫머리에 밝힌다.
+- **근거**: Microsoft 제품에 관한 내용은 Microsoft 공식 페이지에서 확인한 것만 쓰고, 쪽 끝에 출처 링크와 확인 날짜를 적는다. 표에는 세 칸 모두 근거가 있는 행만 둔다.
+  표의 첫 도구 열은 Chromite다: 375px에서 표를 옆으로 밀지 않아도 이 쪽이 소개하는 제품의 "일부"·"없음"까지 보이게 한다.
+  Chromite에 관한 내용은 코드로 확인하고 확인한 버전을 적는다. 어느 쪽이든 내용을 고칠 때는 다시 확인하고 날짜와 버전을 함께 바꾼다.
+- **Mac 로그인**: Mac 사용자가 처음 막히는 곳이라 따로 절을 둔다. `ext.mssql`의 인증 방식은 운영체제로 거르지 않아 Mac에서도 모두 보인다.
+  "Windows 인증"(`SQLServerAuthModelWindows`)은 `integratedSecurity=true`만 넣어 드라이버가 Windows 전용 `mssql-jdbc_auth` DLL을 찾으므로 Mac에서 연결되지 않는다.
+  SQL Server 인증, NTLM, Entra ID MFA는 Windows 전용 파일을 쓰지 않는다. Mac에서 방식마다 연결해 보지는 않았고, 쪽에도 그렇게 적었다. Kerberos는 확인하지 못했다고 적었다.
+- **다른 도구가 나은 경우와 한계**를 Chromite의 장점과 같은 크기로 적는다.
+- **화면 사진**: 홈의 `shots/<언어>-dark.webp`를 다시 쓴다. Windows에서 PostgreSQL에 연결해 찍은 것이라고 설명 글에 적는다. 이 사진은 양쪽 끝에 바탕 화면 몇 픽셀이 들어 있어 `.shot`이 잘라 보여 준다.
+- **구조화 데이터**: FAQ 데이터는 넣지 않는다. 화면이 질문과 답 형식이 아니다.
+- **링크**: 홈 다운로드 블록 "들어 있는 것" 목록의 마지막 행 "안내" / "Guides"에서만 간다. 주제별 안내 쪽으로 가는 링크를 모으는 행이고, 비교 페이지를 더하면 그 링크도 이 행에 넣는다.
+  제품의 구성이나 지원 환경을 적는 다른 행에는 넣지 않는다. 링크 글에는 경쟁 제품 이름을 쓰지 않는다. 검색으로 들어오는 쪽이라 머리글 메뉴에는 넣지 않는다.
 
 ### CSP와 `releases.js`
 
@@ -735,7 +755,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   나중에 `connect-src 'self'`를 더하면 `releases.js` 없이 `releases.json`을 바로 읽게 바꿀 수 있다.
 - 피드에 파일별 날짜가 없어서 게시일은 `releases.js`의 `chromiteReleaseDates`(서버에 올라간 시각)로 보여 준다.
 - 밝은·어두운 테마는 OS 설정(`prefers-color-scheme`)을 따른다. 색은 앱의 디자인 토큰([design-spec.md](design-spec.md))과 같다.
-- 화면 글에 다른 제품 이름을 쓰지 않는다. 소스 링크는 `https://github.com/froiibn/chromite`(공개 저장소, `NOTICE` 포함).
+- 화면 글에 다른 제품 이름을 쓰지 않는다(비교 페이지는 예외, 위 "비교 페이지"). 소스 링크는 `https://github.com/froiibn/chromite`(공개 저장소, `NOTICE` 포함).
 
 ## 릴리스 순서
 
@@ -1416,3 +1436,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-22 26.3.0 릴리스 기록(하네스 `record`): 26.2.7 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-24 사이트의 검색 엔진용 정보(`chromite/task-695-site-seo-base`): `robots.txt`, `sitemap.xml`, 8쪽의 제목·설명, 절대 주소 hreflang과 `x-default`, 홈의 JSON-LD("사이트" > "검색 엔진용 정보").
   화면 글과 디자인은 그대로다. 다음 배포 때 나간다.
+- 2026-12-24 비교 페이지 `/ko|en/ssms-for-mac.html`(`chromite/task-697-ssms-for-mac`): Mac에서 SSMS 대신 쓰는 도구, 홈의 링크, 사이트맵 항목, `.shot` 스타일("사이트" > "비교 페이지"). 다음 배포 때 나간다.
