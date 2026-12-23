@@ -23,12 +23,12 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.*;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
 import com.seizia.chromite.model.ai.impl.MessageChunk;
 import com.seizia.chromite.model.ai.internal.AIMessages;
 import com.seizia.chromite.model.ai.prompt.AIPromptGenerateSql;
 import com.seizia.chromite.model.ai.registry.AIAssistantRegistry;
-import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import com.seizia.chromite.model.ai.utils.AIUtils;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
 import com.seizia.chromite.model.exec.DBCMessageException;
@@ -45,6 +45,10 @@ import java.util.Set;
 
 /**
  * Control command handler
+ *
+ * 변경 이력:
+ * - 2026-12-24 요청을 맨 먼저 설정한 제공자 대신 Chromite Agent에서 고른 제공자로 보내고, 처음 쓸 때의 질문에 그 제공자를 적음
+ *   (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  */
 public class SQLCommandAI implements SQLControlCommandHandler {
     private static final DBCOutputSeverity AI_OUTPUT_SEVERITY = new DBCOutputSeverity() {
@@ -75,6 +79,9 @@ public class SQLCommandAI implements SQLControlCommandHandler {
 
         AIBaseFeatures.SQL_AI_COMMAND.use();
 
+        // Before the question below: it names the provider, and without one there is nothing to confirm
+        AIConfigurationProfile profile = AIAgentProviders.getRequestProfile();
+
         final DBSLogicalDataSource lDataSource = new DBSLogicalDataSource(
             command.getDataSourceContainer(), "AI logical wrapper", null);
 
@@ -83,7 +90,8 @@ public class SQLCommandAI implements SQLControlCommandHandler {
         if (!completionSettings.isMetaTransferConfirmed()) {
             if (DBWorkbench.getPlatformUI().confirmAction(
                 AIMessages.ai_command_confirm_usage_title,
-                NLS.bind(AIMessages.ai_command_confirm_usage_message, dataSourceContainer.getName())
+                NLS.bind(AIMessages.ai_command_confirm_usage_message,
+                    dataSourceContainer.getName(), AIAgentProviders.getLabel(profile.getEngineId()))
             )) {
                 completionSettings.setMetaTransferConfirmed(true);
                 completionSettings.saveSettings();
@@ -123,7 +131,7 @@ public class SQLCommandAI implements SQLControlCommandHandler {
 
         AIAssistantResponse result = assistant.generateText(
             monitor,
-            AISettingsManager.getStaticSettings().getDefaultConfiguration(),
+            profile,
             fc,
             List.of(AIMessage.userMessage(prompt))
         );

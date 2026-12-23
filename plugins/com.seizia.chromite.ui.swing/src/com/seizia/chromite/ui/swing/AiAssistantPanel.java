@@ -25,12 +25,12 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.AITextUtils;
 import com.seizia.chromite.model.ai.AIUsage;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.registry.AISettingsEventListener;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChat;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChatRunner;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentChatStore;
-import com.seizia.chromite.model.ai.tools.chat.AIAgentProviders;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIAgentPlaybooks;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -135,13 +135,13 @@ import java.util.Set;
  *   docs/chromite/ai-agent.md "채팅 도구 창")
  * - 2026-12-21 대화 제목을 48자에서 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd}). 반쪽이 남은 제목은 화면에 깨진
  *   글자로 보였고, 대화 파일을 UTF-8로 쓰지 못해 그 대화가 저장되지 않았다 (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
+ * - 2026-12-24 고른 제공자·모델은 콤보·모델 목록에서 고르거나 보낼 때만 기억함({@link AIAgentProviders#saveChoice}). {@code @ai}도 이 값을 쓰는데,
+ *   전에는 옛 대화를 열거나 연결이 채워지기만 해도 그 대화의 제공자로 바뀌었다 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  */
 final class AiAssistantPanel extends JPanel {
 
     private static final Log log = Log.getLog(AiAssistantPanel.class);
 
-    private static final String PREF_ENGINE = "ai.chat.engine"; //$NON-NLS-1$
-    private static final String PREF_MODEL_PREFIX = "ai.chat.model."; //$NON-NLS-1$
     private static final String PREF_MODELS_PREFIX = "ai.chat.models."; //$NON-NLS-1$
     private static final int RENDER_DELAY_MS = 80;
     private static final int TITLE_CHARS = 48;
@@ -621,17 +621,16 @@ final class AiAssistantPanel extends JPanel {
         if (empty == null) {
             chats.addFirst(created);
         }
-        DBPPreferenceStore preferences = getPreferences();
-        String engineId = CommonUtils.toString(preferences.getString(PREF_ENGINE), AIAgentProviders.ANTHROPIC);
-        if (!AIAgentProviders.PROVIDERS.contains(engineId)) {
+        String engineId = AIAgentProviders.getChosenEngine();
+        if (engineId == null || !AIAgentProviders.PROVIDERS.contains(engineId)) {
             engineId = AIAgentProviders.ANTHROPIC;
         }
-        // The last used provider while it is set up, else the first one that is (app change #110), else the last used one
+        // The last chosen provider while it is set up, else the first one that is (app change #110), else the last chosen one
         if (!readyProviders.contains(engineId)) {
             engineId = AIAgentProviders.PROVIDERS.stream().filter(readyProviders::contains).findFirst().orElse(engineId);
         }
         created.setEngineId(engineId);
-        created.setModel(CommonUtils.nullIfEmpty(preferences.getString(PREF_MODEL_PREFIX + engineId)));
+        created.setModel(AIAgentProviders.getChosenModel(engineId));
         showChat(created);
         applyActiveEditorContext();
         input.requestFocusInWindow();
@@ -740,7 +739,7 @@ final class AiAssistantPanel extends JPanel {
             }
         }
         // A model name entered by hand stays in the list
-        String last = CommonUtils.nullIfEmpty(getPreferences().getString(PREF_MODEL_PREFIX + engineId));
+        String last = AIAgentProviders.getChosenModel(engineId);
         if (last != null && !models.contains(last)) {
             models.add(last);
         }
@@ -782,16 +781,22 @@ final class AiAssistantPanel extends JPanel {
 
     /**
      * The provider combo's choice: the conversation goes to that provider with its last used model, else its default model.
+     * Choosing the provider the combo already shows is a choice too: a conversation can show one nobody chose.
      */
     private void providerChosen(@NotNull String engineId) {
         AIAgentChat current = chat;
-        if (current == null || runningJob != null || engineId.equals(getEngineId(current))) {
+        if (current == null || runningJob != null) {
+            return;
+        }
+        if (engineId.equals(getEngineId(current))) {
+            AIAgentProviders.saveChoice(engineId, getModel(current));
             return;
         }
         current.setEngineId(engineId);
-        String last = CommonUtils.nullIfEmpty(getPreferences().getString(PREF_MODEL_PREFIX + engineId));
+        String last = AIAgentProviders.getChosenModel(engineId);
         current.setModel(last != null ? last : AIAgentProviders.getDefaultModel(engineId));
         contextChanged();
+        AIAgentProviders.saveChoice(engineId, current.getModel());
         updateComposer();
         updateSetupNotice();
     }
@@ -925,6 +930,7 @@ final class AiAssistantPanel extends JPanel {
         }
         current.setModel(name);
         contextChanged();
+        AIAgentProviders.saveChoice(getEngineId(current), name);
         updateComposer();
         updateSetupNotice();
     }
@@ -959,7 +965,8 @@ final class AiAssistantPanel extends JPanel {
      * A provider was set up or removed, or Test loaded its models. An empty conversation on a provider that is not set up
      * goes to the provider that has just been set up, or to the only one that is: setting up a provider is then enough to
      * start (before, the conversation stayed on the first provider and the setup notice stayed). A conversation with
-     * messages keeps its provider.
+     * messages keeps its provider. The move counts as the user's choice only when it replaces none: a provider that was
+     * chosen and then removed stays the choice, so {@code @ai} stops instead of going to another one.
      */
     private void settingsChanged() {
         Set<String> before = new HashSet<>(readyProviders);
@@ -973,6 +980,10 @@ final class AiAssistantPanel extends JPanel {
                 current.setEngineId(target);
                 current.setModel(AIAgentProviders.getDefaultModel(target));
                 contextChanged();
+                String chosen = AIAgentProviders.getChosenEngine();
+                if (chosen == null || AIAgentProviders.getProfile(chosen) == null) {
+                    AIAgentProviders.saveChoice(target, current.getModel());
+                }
             }
         }
         updateComposer();
@@ -1147,9 +1158,9 @@ final class AiAssistantPanel extends JPanel {
     }
 
     /**
-     * Copies the connection pickers into the conversation, fixes its provider and model (the default model when it has
-     * none yet) and remembers them for new conversations. The provider combo and the model list set the conversation's
-     * provider and model before.
+     * Copies the connection pickers into the conversation and fixes its provider and model (the default model when it has
+     * none yet). It also runs when the panel fills the pickers by itself, so it does not remember the provider as the user's
+     * choice: showing an old conversation must not change where new requests go.
      */
     private void contextChanged() {
         AIAgentChat current = chat;
@@ -1162,12 +1173,6 @@ final class AiAssistantPanel extends JPanel {
         current.setModel(model == null ? null : model.trim());
         current.setConnectionId(connectionCombo.getSelectedItem() instanceof DBPDataSourceContainer c ? c.getId() : null);
         current.setDatabase(CommonUtils.nullIfEmpty(CommonUtils.toString(databaseCombo.getEditor().getItem(), "").trim())); //$NON-NLS-1$
-        DBPPreferenceStore preferences = getPreferences();
-        preferences.setValue(PREF_ENGINE, engineId);
-        if (model != null) {
-            preferences.setValue(PREF_MODEL_PREFIX + engineId, model.trim());
-        }
-        PrefUtils.savePreferenceStore(preferences);
     }
 
     private void updateSetupNotice() {
@@ -1210,6 +1215,7 @@ final class AiAssistantPanel extends JPanel {
             JOptionPane.showMessageDialog(this, AiMessages.ai_setup_notice, AiMessages.ai_title, JOptionPane.INFORMATION_MESSAGE);
             return false;
         }
+        AIAgentProviders.saveChoice(engineId, current.getModel());
         if (current.getTitle().isEmpty()) {
             String title = (label != null ? label : prompt).replaceAll("\\s+", " ").strip(); //$NON-NLS-1$ //$NON-NLS-2$
             current.setTitle(title.length() > TITLE_CHARS ? title.substring(0, AITextUtils.characterEnd(title, TITLE_CHARS)) + "..." : title); //$NON-NLS-1$

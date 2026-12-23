@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.prompt.AIPromptGenerateSql;
-import com.seizia.chromite.model.ai.registry.AISettingsManager;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.StringUtils;
 import org.jkiss.utils.UUIDv7;
@@ -37,6 +36,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * AI chat conversation.
+ *
+ * 변경 이력:
+ * - 2026-12-24 프로필 없이 만든 대화에 맨 먼저 설정한 제공자를 넣지 않음. 제공자는 요청할 때 고른 제공자로 정한다 (작업 702)
  */
 public class AIChatConversation {
 
@@ -100,7 +102,7 @@ public class AIChatConversation {
             messages,
             container,
             0,
-            AISettingsManager.getInstance().getSettings().getDefaultConfigurationOrNull()
+            null
         );
     }
 

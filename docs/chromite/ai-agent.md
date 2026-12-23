@@ -1544,7 +1544,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 | | `AIAgentChatRunner` | 한 차례 실행: 스트림 요청 → 도구 호출을 `AIToolExecutor.execute(…, AIToolClient.CHAT, …, null)`로 실행 → 결과를 보내고 반복(최대 40번). `connection` 인수가 없으면 대화의 연결을 넣는다. 시스템 프롬프트 = MCP의 `AIAgentPlaybooks.INSTRUCTIONS` + 현재 연결(운영·읽기 전용 표시)·데이터베이스 |
 | | `AIAgentChatStore` | 대화 저장: 작업 공간 `.metadata/chromite-ai/chats/<id>.json`(임시 파일 + 이동) |
 | | `AIAgentToolSelection` | 요청에 보낼 도구 고르기와 "도구를 모두 보냄" 설정(아래 "요청 크기", 2026-11-08) |
-| | `AIAgentProviders` | 제공자 3개(`anthropic`, `openai`, `ollama`)의 설정 프로필(프로필 ID = 엔진 ID), 설정 사본·저장(비밀은 보안 저장소), 엔진 만들기(대화의 모델로 사본을 만들어 기본 모델은 그대로), 모델 목록 |
+| `model.ai` 패키지 `...model.ai.agent` | `AIAgentProviders` | 제공자 5개(`anthropic`, `openai`, `gemini`, `ollama`, `vllm`)의 설정 프로필(프로필 ID = 엔진 ID), 설정 사본·저장(비밀은 보안 저장소), 엔진 만들기(대화의 모델로 사본을 만들어 기본 모델은 그대로), 모델 목록, 마지막으로 고른 제공자·모델과 `@ai`의 제공자(아래 "`@ai`의 제공자") |
 | `model.ai` `AIToolPolicy` | `resolve(Settings, …)`, `setSettings` | 설정 화면이 저장 전 규칙으로 실행기와 같은 판정을 보이고, OK에서 한 번에 저장한다 |
 | Swing `com.seizia.chromite.ui.swing` | `AiAssistantPanel` | 도구 창 "Chromite Agent" |
 | | `AiMarkdownView` | 모델 글의 Markdown(제목, 굵게·기울임, 인라인 코드, 목록, 인용, 표, 가로줄)과 코드 블록(복사, 쿼리 창에서 열기) |
@@ -1592,7 +1592,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
     설정된 제공자가 하나뿐이면 그 제공자와 기본 모델로 스스로 넘어가고 안내가 사라진다. 메시지가 있는 대화는 스스로 넘어가지 않는다(제공자를 지워도 그대로 남고 안내가
     보이며 보내기는 전처럼 거절). 새 대화는 마지막에 쓴 제공자가 설정되어 있으면 그것, 아니면 설정된 첫 제공자, 아무것도 없으면 전처럼 마지막에 쓴 제공자로 시작한다.
     설정된 제공자는 설정이 바뀔 때만 다시 읽는다(프로필을 읽으면 보안 저장소의 비밀을 읽으므로 목록을 그릴 때마다 읽지 않음).
-  - 저장은 그대로다: 대화마다 제공자·모델, 마지막 사용은 `ai.chat.engine`, `ai.chat.model.<엔진>`, Test로 받은 목록은 `ai.chat.models.<엔진>`.
+  - 저장은 그대로다: 대화마다 제공자·모델, 마지막으로 고른 것은 `ai.chat.engine`, `ai.chat.model.<엔진>`(고르거나 보낼 때만 저장, 아래 "`@ai`의 제공자"), Test로 받은 목록은 `ai.chat.models.<엔진>`.
   - 지운 것: 합친 모델 선택(제공자 제목, 모델 아래 "설정 필요" 항목과 그 렌더러, 목록이 닫힐 때 처리하던 취소 표시), 직접 입력 대화상자의 제공자 질문,
     문구 키 `ai_model_setup`, `ai_model_provider`. 새 문구 키: `ai_model_none`, `ai_model_choose`, `ai_model_filter`, `ai_provider`, `ai_provider_setup`.
   - 확인(2026-11-13, `chromite/agent-composer`): 빌드한 제품을 빈 작업 공간·`-configuration`·`CHROMITE_DATA`·`-eclipse.keyring`을 모두 개인 폴더로 두고
@@ -1616,7 +1616,7 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
   사용량(`AIEngineResponseConsumer.usage`, 요청마다 마지막 값)을 `AIAgentChatRunner`가 더해 `Listener.usage`로 알린다. 요청마다 대화를 다시 보내므로 입력은 요청들의
   합이다. 중지하면 "중지했습니다."가 우선하고, 다른 대화로 옮기면 지운다. 대화에 저장하지는 않는다.
 - 새 대화는 활성 쿼리 창의 연결과 현재 데이터베이스(그 쿼리 창의 실행 문맥, 곧 창의 자기 세션 또는 함께 쓰는 주 문맥의 기본 카탈로그·스키마)로 시작한다.
-  "이 쿼리에 대해 묻기"도 그 창의 문맥이다. 대화에서 연결만 바꾸면 그 연결의 주 문맥 값이다([transactions.md](transactions.md) "쿼리 창마다 별도 연결"). 마지막에 쓴 제공자·모델은
+  "이 쿼리에 대해 묻기"도 그 창의 문맥이다. 대화에서 연결만 바꾸면 그 연결의 주 문맥 값이다([transactions.md](transactions.md) "쿼리 창마다 별도 연결"). 마지막으로 고른 제공자·모델은
   이 번들 설정(`ai.chat.engine`, `ai.chat.model.<엔진>`)에 남는다. 빈 대화는 새로 만들지 않고 다시 쓴다.
 - 모델 호출과 도구 실행은 작업(`AbstractJob`)에서 하고, 글 조각은 80 ms 타이머로 모아 다시 그린다. 바뀌지 않은 앞 블록은 다시 만들지 않는다
   (아래 "글 조각 그리기").
@@ -1637,6 +1637,36 @@ Test 전에 가짜 서버로 바꿨고, 첫 요청부터 모든 요청이 가짜
 - 쿼리 창 편집기의 오른쪽 클릭 메뉴 "Ask Chromite Agent About This Query"/"이 쿼리에 대해 Chromite Agent에게 묻기": 선택한 글, 없으면 커서의 문장(자동완성과 같은
   `SQLScriptParser.extractQueryAtPos`, 연결이 없으면 전체 글)을 쿼리 창의 연결로 보낸다. 지금 대화가 비어 있지 않으면 새 대화로 시작한다.
 - 대화 기록에는 도구 결과(DB 값)가 들어 있어 작업 공간 밖에 두지 않는다. 로그에는 대화 내용·인수·키를 쓰지 않는다.
+
+### `@ai`의 제공자 (2026-12-24, 작업 702)
+
+쿼리 창의 `@ai` 명령(`SQLCommandAI`)은 대화가 없는 요청이다. 어느 제공자로 보낼지는 `AIAgentProviders.getRequestProfile`이 정한다.
+
+| 경우 | 보내는 곳 |
+|---|---|
+| Chromite Agent에서 제공자를 고른 적이 있고 설정되어 있음 | 그 제공자와 그 제공자에서 마지막으로 고른 모델(모델을 고른 적이 없으면 설정의 기본 모델) |
+| 고른 제공자가 더는 설정되어 있지 않음(키나 주소를 지움, 이 버전이 모르는 제공자) | 보내지 않는다. 메시지 탭의 오류 `ai_command_provider_not_set_up` |
+| 고른 적이 없음 | `PROVIDERS` 순서로 설정된 첫 제공자(새 대화와 같은 규칙) |
+| 설정된 제공자가 없음 | 보내지 않는다. 오류 `ai_command_no_provider` |
+
+- **원인.** 전에는 `AISettings.getDefaultConfiguration`(기본 프로필)을 썼다. 기본 프로필을 정하는 화면이 없어 그 값은 늘 설정 파일의 첫 프로필, 곧 맨 먼저
+  설정한 제공자였다. 대화 창에서 고른 제공자는 대화 창만 읽는 값이었다. 그래서 사내 Ollama를 고른 사용자의 `@ai` 요청이 먼저 설정한 외부 제공자로 갔다.
+- **고른 값의 자리.** 대화 창이 써 온 `com.seizia.chromite.ui.swing` 번들 설정의 `ai.chat.engine`, `ai.chat.model.<엔진>` 그대로다. 전 버전에서 고른 값이
+  업데이트 뒤 바로 쓰이고, 26.3.0으로 돌아가도 읽힌다. 모델 번들은 Swing 번들에 의존하지 않고 이름으로 설정만 읽는다(`LibraryReader`와 같은 방법).
+- **한 곳의 규칙.** `AIAgentProviders`를 `model.ai.tools`에서 `model.ai`로 옮겼다. `SQLCommandAI`가 `model.ai`에 있고 `model.ai.tools`가 `model.ai`에
+  의존하므로, 대화와 `@ai`가 같은 클래스를 쓰려면 아래 번들에 있어야 한다.
+- **고른 값은 고를 때만 바뀐다.** 전에는 옛 대화를 보이거나 연결 목록이 채워질 때도 보이는 대화의 제공자를 저장했다. 이제 제공자 콤보와 모델 단추에서 고를 때,
+  메시지를 보낼 때만 저장한다. 빈 대화가 새로 설정한 제공자로 옮겨 갈 때(`settingsChanged`)는 고른 값이 없거나 그 제공자를 설정한 적이 없을 때만
+  저장한다. 고른 제공자의 설정을 지워 대화가 다른 제공자로 옮겨 가도 `@ai`는 따라가지 않고 멈춘다. 콤보가 이미 보이는 제공자를 다시 골라도 고른 것이다.
+- **보이는 곳.** 연결마다 처음 묻는 "AI 사용 확인"이 제공자 이름을 보인다. 답은 전처럼 연결마다 한 번이라, 나중에 제공자를 바꿔도 다시 묻지 않는다.
+- **같은 원인의 다른 호출부.** `AIChatSession`, `AIAssistantImpl.generateTextStream`, `AIChatConversation`(upstream의 대화 엔진, 이 제품의 화면은 쓰지 않음)도
+  같은 메서드로 바꿨다. 디버그 로그 여부(`isLoggingEnabled`)는 요청을 받는 프로필의 설정을 읽는다. 남은 `getDefaultConfigurationOrNull` 호출(`AIBaseFeatures`의 기능 사용
+  기록, `AISettingsManager.saveSettings`의 비밀 저장, `AIUtils.hasValidConfiguration`)은 요청을 보내지 않는다.
+
+확인(2026-12-24, Windows 11, 한국어 화면, SQLite 파일, 127.0.0.1의 가짜 OpenAI 호환 서버와 가짜 Ollama 서버의 요청 기록): OpenAI를 먼저, Ollama를 다음에
+설정하고 Ollama와 모델을 고르면 `@ai`가 Ollama 서버에만 그 모델로 요청했다. Ollama의 주소를 지우면(재시작 뒤에도) 두 서버 모두 요청이 없고 오류가 보였다.
+다시 설정하면 Ollama로 갔다. 고른 값이 없으면 Ollama를 먼저 설정했어도 OpenAI로 갔다(`PROVIDERS` 순서). OpenAI로 한 옛 대화를 보이기만 하면 Ollama 그대로이고, 거기서 메시지를 보내면
+OpenAI가 되었다.
 
 ### 분류 배지 (2026-12-15, 앱 변경 345)
 
@@ -3424,6 +3454,9 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
 - **진단 SQL은 버전에 따라 다르다**: 시험은 PG 17, SQL Server 2022, MariaDB 11, Oracle 23ai에서만 했다. MySQL 8 블록(`performance_schema.data_lock_waits`, `error_log`)은 MySQL 서버가 없어 실행해 보지 못했다.
 
 ## 변경 이력
+- 2026-12-24 쿼리 창의 `@ai`가 Chromite Agent에서 마지막으로 고른 제공자와 모델을 씀(작업 702, `chromite/task-702-ai-command-provider`, 위 "`@ai`의 제공자"). 전에는 맨 먼저
+  설정한 제공자로 보냈다. 고른 제공자가 설정되어 있지 않으면 멈춘다. `AIAgentProviders`를 `model.ai`로 옮기고, 고른 값은 고르거나 보낼 때만 저장한다. 구성 표의 제공자
+  수를 5개로 고침. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 쿼리 창의 `@ai`, 새 대화의 제공자·모델, Options의 Providers 탭)
 - 2026-12-22 "단일 연결 사용" 연결에서 SQL을 보내는 에이전트의 읽기·계획·내보내기 도구를 모두 거절함(작업 692, 사용자 결정 #95,
   `chromite/task-692-agent-single-connection`, 위 "단일 연결 연결의 읽기 도구"). 메타데이터만 읽는 호출은 `AgentSql.Mode.METADATA`로 그대로 실행하고,
   `validateSql`은 서버 검사 없이 답한다. 롤백에 기대는 호출만의 거절(#91)과 계획 도구의 공유 세션 거절 셋은 이 거절에 들어가 지웠다. 전에는 쓰는 함수를
