@@ -114,6 +114,11 @@
 
 - 사용자에게 보이는 곳(제품명, 메뉴, 대화상자, About, 설치 파일, 스플래시, 아이콘)에는 "DBeaver" 이름이나 로고를 쓰지 않는다.
   제품명은 `Chromite`, 부제는 `Database Workbench`다. DBeaver는 DBeaver Corp의 상표다.
+- 예외(2026-12-24 사용자 결정): 사이트(`site/`)의 비교 페이지에서만 DBeaver를 포함한 경쟁 제품 이름을 제목과 본문에 글자로 쓸 수 있다.
+  - 경쟁 제품의 로고는 쓰지 않는다.
+  - 사실만 쓴다. 경쟁 제품에 관한 내용은 그 회사의 공식 페이지에서 확인한 것만 쓴다.
+  - 경쟁 제품 이름을 쓴 페이지마다 상표 고지를 넣는다.
+  - 그 밖의 곳(앱 화면, 설치 파일, 아이콘, 사이트의 다른 페이지)에는 위 규칙을 그대로 적용한다.
 - 로고와 아이콘 원본은 `chromite_logo_pack/`에 있다. 새 아이콘은 이 폴더의 이미지로 만든다.
 - 제품 정보는 `product/swing/chromite-swing.product`, `product/swing/icons/`,
   `plugins/com.seizia.chromite.ui.swing/plugin.xml`(제품 확장)에 있다.
