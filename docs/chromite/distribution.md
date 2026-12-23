@@ -387,7 +387,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/ssms-for-mac.html` | 비교 페이지: Mac에서 SSMS 대신 쓰는 SQL Server 도구(아래 "비교 페이지") |
 | `/ko|en/free-database-tool.html` | 안내: 회사에서 무료로 쓸 수 있는 데이터베이스 도구와 무료판에서 빠지는 것(아래 "비교 페이지") |
 | `/ko|en/database-tool-alternatives.html` | 비교 페이지: 쓰던 데이터베이스 도구를 바꾸려는 이유별 대안, DBeaver와 Chromite의 차이(아래 "비교 페이지") |
-| `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 무엇을 어느 제공자로 보내는지, API 키 저장 위치, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
+| `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 대화·도구 결과·`@ai` 명령이 무엇을 어느 제공자로 보내는지, 가리지 않는 것, API 키·대화 기록·감사 기록·MCP 토큰의 저장, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
 | `/favicon.ico` | 16·32·48px 아이콘(아래 "파비콘과 공유 이미지") |
 | `/robots.txt`, `/sitemap.xml` | 검색 엔진용(아래 "검색 엔진용 정보") |
 | `/assets/` | `site.css`, `site.js`, `reveal.js`(무대의 한 번 등장과 반복 재생 켜고 끄기), `support.js`(지원 범위 표의 찾기 칸), `lang.js`, `chromite-icon.svg`(`chromite_logo_pack/chromite_icon_64.svg`), `fonts/`(Pretendard 1.3.9 웹 부분 집합 Regular·SemiBold, `OFL.txt`), `shots/`(앱 화면 WebP 4장: 첫 화면은 `-dark`, `-light`는 공유 이미지 생성기 입력, `shots/tour/` 기능 장면 화면 14장 `-dark`), `icons/`(Octicons 19.33.0 GitHub 마크 16·24, `LICENSE-octicons.txt`, 사이트 아이콘 PNG 3장), `og/`(공유 이미지 2장, `og-<언어>-3.png`), `brand/`(워드마크·가로 로고 SVG, 밝은·어두운 글자 각 2장, [branding.md](branding.md) "사이트의 로고") |
@@ -1451,3 +1451,6 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 비교 페이지 `/ko|en/ssms-for-mac.html`(`chromite/task-697-ssms-for-mac`): Mac에서 SSMS 대신 쓰는 도구, 홈의 링크, 사이트맵 항목, `.shot` 스타일("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 안내 쪽 `/ko|en/free-database-tool.html`(`chromite/task-697-free-and-alternatives-pages`): 회사에서 무료로 쓰는 도구, 홈의 링크, 사이트맵 항목, 표에서 상태가 없는 칸의 점 자리 없앰("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/database-tool-alternatives.html`(`chromite/task-697-free-and-alternatives-pages`): 바꾸려는 이유별 대안과 DBeaver와의 차이, 홈의 링크, 사이트맵 항목, 본문 안 표의 너비와 위 간격("사이트" > "비교 페이지"). 다음 배포 때 나간다.
+- 2026-12-24 개인정보 페이지의 "Chromite Agent" 절을 26.3.0 코드에 맞춤(작업 700, `chromite/task-700-privacy-agent-data`). 문장마다 코드로 확인했다: 제공자 다섯(`AIAgentProviders.PROVIDERS`), 요청하는 때(채팅 실행, `@ai`, 설정의 테스트),
+  대화가 보내는 것(`AIAgentChatRunner.buildSystemPrompt`, `AIAgentChat.toModelMessages`의 줄이기), 도구 결과에 들어가는 연결 정보·쿼리 창·실행 기록·라이브러리(`ConnectionTools.describe`, `EditorTools`, `QueryTools`, `LibraryTools`), 값을 가리지 않음,
+  `@ai`가 보내는 것과 보내는 곳(`SQLCommandAI`, `AISettings.getDefaultConfiguration`), 기본 권한(`AIToolPolicy.resolve`), 대화·감사 기록·MCP 토큰의 저장(`AIAgentChatStore`, `AIToolAuditLog`, `AIMcpSettings`). 이 코드가 바뀌면 쪽도 고친다. 다음 배포 때 나간다.
