@@ -1,0 +1,5 @@
+# /downloads/ stays open to crawlers: the home pages load /downloads/releases.js, and the server marks it noindex.
+User-agent: *
+Allow: /
+
+Sitemap: https://chromite.seizia.com/sitemap.xml
