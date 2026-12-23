@@ -1333,6 +1333,21 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
     (알림 모드. 내려받기·설치는 실행하지 않음).
   - GitHub Release v26.3.0은 배포 확인 뒤 공개했다(2026-12-22 02:21 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
   - 확인하지 않은 것: CUBRID 변경을 실제 CUBRID 서버에서 확인하지 못함(서버 없음), macOS 손 설치. 회귀 테스트는 실행하지 않았다.
+- 26.3.1 릴리스(2026-12-24, 태그 `v26.3.1` = `0daa24d551`, `@ai`가 고른 제공자를 씀, 도구 결과의 비밀번호 가림, 사이트의 안내 쪽 다섯 개와 검색 엔진용 정보(#887-#894)).
+  사용자 승인(이 대화에서 사용자가 한 말 그대로): 태그 "지금 다 하라", 운영 배포 "지금 다 하라", 공개 "지금 다 하라".
+  - 태그 전 수동 실행은 하지 않았다: `v26.3.0` 뒤로 서명 과정 경로(`.github`, `tools/release`, `tools/installer`, `tools/jre`, `product`)에 변경이 없음(버전과, `release.yml`이 쓰지 않는 하네스 자신의 파일 `tools/release/release.ps1`·`tools/release/harness/` 제외).
+  - 태그 실행(51402655027): 러너를 배정받지 못한 작업을 2번 다시 실행해 모든 작업 성공(약 58분). 초안 Release에 파일 4개와 `SHA256SUMS`, 내려받아 `sha256sum -c` 4개 OK.
+  - 리허설(하네스 `rehearse`, 다른 Linux 호스트의 리허설 서버): 운영 피드에 있는 26.2.7, 26.3.0 릴리스를 각 태그의 스크립트로 차례로 넣어 운영과 같은 상태로 만들고(`releases.json`이 `generated_at`만 빼고 운영과 같음), 태그 `v26.3.1`의 스크립트와 파일로 실행: `ALL CHECKS OK: 26.3.1 is live`(OK 35건, 실패 없음, "REHEARSAL, NOT CHECKED" 없음).
+    `setups listed: 26.3.1, 26.3.0`. 끝난 뒤 컨테이너·볼륨·이미지·복사한 폴더, 리허설 키 삭제(호스트의 컨테이너 목록이 리허설 전과 같음).
+  - 운영 배포(Chromite 세션이 하네스 `deploy`로 같은 태그의 스크립트와 같은 파일로 실행, `-DataGeneration 2`): `ALL CHECKS OK: 26.3.1 is live at https://chromite.seizia.com`(OK 35건, 실패 없음),
+    옮겨 둔 이전 파일 `/srv/chromite/old/20261223T190911Z`. `setups listed: 26.3.1, 26.3.0`. 같은 서버의 다른 서비스: 상태 주소 200, 내려받기 피드 목록이 배포 전과 같음.
+  - 배포 뒤 확인(하네스 `verify`): 운영 `releases.json`의 26.3.1 세 파일의 크기·SHA-256이 `SHA256SUMS`와 같음(세대 2, `notes_url`은 `#v26.3.1`), 설치 파일·dmg·zip 200과 같은 크기,
+    `/`, `/ko/`, `/en/`, 변경 내역·지원 범위·개인정보 두 쪽씩 200, `#v26.3.1` 있음. 26.2.7 설치 파일은 운영에서 내려감(404), 26.3.0 설치 파일은 되돌리기용으로 남음(200).
+  - 26.3.0에서 보이는지(하네스 `update-notice`): v26.3.0 릴리스의 포터블 zip을 풀어 임시 `-data`, `-configuration`, `CHROMITE_DATA`로 실행하니 약 23초 안에 제목 줄에 "새 버전 26.3.1" 표시가 떴다
+    (알림 모드. 내려받기·설치는 실행하지 않음).
+  - GitHub Release v26.3.1은 배포 확인 뒤 공개했다(2026-12-24 04:10 KST, 최신 릴리스로 표시, 파일 4개와 `SHA256SUMS`).
+  - 확인하지 않은 것: 실제 AI 제공자로 보내는 `@ai` 요청, 실제 FEDERATED·CONNECT·Spider 엔진 테이블의 비밀번호 가림, macOS에서 업데이트 알림. 회귀 테스트는 실행하지 않았다.
+  - 새 안내 쪽 열 개, `robots.txt`, `sitemap.xml`이 운영에서 200이고 형식이 맞음(사이트맵의 주소 18개 모두 200)
 
 ## 변경 이력
 
@@ -1469,3 +1484,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 비교 페이지끼리 맞춤(`chromite/task-697-offline-and-ai-pages`): `database-tool-alternatives.html`의 폐쇄망 절에서 `offline-database-client.html`로 가는 링크와 들어 있는 드라이버의 ShardSphere, `ai-database-client.html`의 감사 기록·보내는 정보 설명과 개인정보 링크, 홈의 Chromite Agent 제공자 목록에 Gemini와 vLLM("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 개인정보 페이지의 `@ai` 문장을 바뀐 동작에 맞춤(작업 702, `chromite/task-702-ai-command-provider`): 요청은 Chromite Agent에서 마지막으로 고른 제공자로 가고, 그 제공자가 설정되어 있지 않으면 멈춘다(`AIAgentProviders.getRequestProfile`, [ai-agent.md](ai-agent.md) "`@ai`의 제공자"). 작업 700 항목의 `AISettings.getDefaultConfiguration`은 26.3.0까지의 동작이다. 이 동작이 든 버전과 함께 나가야 한다.
 - 2026-12-24 26.3.1 준비(`chromite/release-26-3-1`): `@ai`가 Chromite Agent에서 고른 제공자를 씀, 도구 결과의 저장된 비밀번호 가림, 사이트의 안내 쪽 다섯 개와 검색 엔진용 정보, 개인정보 페이지(#887-#894)
+- 2026-12-24 26.3.1 릴리스 기록(하네스 `record`): 26.3.0 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
