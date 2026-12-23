@@ -28,6 +28,7 @@ import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBPErrorAssistant;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.tools.internal.AIToolsMessages;
@@ -194,6 +195,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   작업 692, 사용자 결정). 쓰는 함수를 부르는 SELECT({@code SELECT f()})가 읽기로 실행되어 사용자 세션에서 썼다. 메타데이터만 읽는 호출은
  *   {@link Mode#METADATA}로 남김. 롤백에 기대는 호출만의 거절 글과 그 오버로드를 지우고, 공유 세션에서 읽기 호출이 없어진
  *   {@link #recordSharedWork}의 실패 인수를 지움 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-24 배치 단계의 오류 글에서도 연결 문자열의 비밀번호를 가림({@link AISecretMask}): 서버의 오류가 원격 서버의 연결 문자열을 담을 수 있다
+ *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public final class AgentSql {
 
@@ -1734,7 +1737,7 @@ public final class AgentSql {
         void error(@NotNull SQLException error) {
             errors.add(error);
             JsonObject step = new JsonObject();
-            step.addProperty("error", CommonUtils.notEmpty(error.getMessage()));
+            step.addProperty("error", AISecretMask.maskConnectionText(CommonUtils.notEmpty(error.getMessage())));
             steps.add(step);
             errorSteps.add(step);
         }

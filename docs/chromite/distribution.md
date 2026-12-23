@@ -1463,6 +1463,7 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 개인정보 페이지의 "Chromite Agent" 절을 26.3.0 코드에 맞춤(작업 700, `chromite/task-700-privacy-agent-data`). 문장마다 코드로 확인했다: 제공자 다섯(`AIAgentProviders.PROVIDERS`), 요청하는 때(채팅 실행, `@ai`, 설정의 테스트),
   대화가 보내는 것(`AIAgentChatRunner.buildSystemPrompt`, `AIAgentChat.toModelMessages`의 줄이기), 도구 결과에 들어가는 연결 정보·쿼리 창·실행 기록·라이브러리(`ConnectionTools.describe`, `EditorTools`, `QueryTools`, `LibraryTools`), 값을 가리지 않음,
   `@ai`가 보내는 것과 보내는 곳(`SQLCommandAI`, `AISettings.getDefaultConfiguration`), 기본 권한(`AIToolPolicy.resolve`), 대화·감사 기록·MCP 토큰의 저장(`AIAgentChatStore`, `AIToolAuditLog`, `AIMcpSettings`). 이 코드가 바뀌면 쪽도 고친다. 다음 배포 때 나간다.
+- 2026-12-24 개인정보 페이지: 개체 정의·주석의 연결 정보와 연결 오류에 든 비밀번호를 가린다는 문장(작업 703, `chromite/task-703-ai-secret-leaks`, `AISecretMask`). 가림이 들어 있는 앱 버전과 함께 배포한다.
 - 2026-12-24 비교 페이지 `/ko|en/offline-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 폐쇄망에서 드라이버 넣기, SSMS 오프라인 설치, Chromite의 오프라인 묶음과 설정("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지 `/ko|en/ai-database-client.html`(`chromite/task-697-offline-and-ai-pages`): 도구 안의 AI와 MCP, DBeaver·DataGrip 비교, 권한 규칙과 보내는 데이터("사이트" > "비교 페이지"). 다음 배포 때 나간다.
 - 2026-12-24 비교 페이지끼리 맞춤(`chromite/task-697-offline-and-ai-pages`): `database-tool-alternatives.html`의 폐쇄망 절에서 `offline-database-client.html`로 가는 링크와 들어 있는 드라이버의 ShardSphere, `ai-database-client.html`의 감사 기록·보내는 정보 설명과 개인정보 링크, 홈의 Chromite Agent 제공자 목록에 Gemini와 vLLM("사이트" > "비교 페이지"). 다음 배포 때 나간다.

@@ -32,6 +32,7 @@ import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.ai.agent.AIAgentServices;
 import com.seizia.chromite.model.ai.agent.AIEditorBridge;
 import com.seizia.chromite.model.ai.agent.AIPendingTransaction;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolCallContext;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
 import com.seizia.chromite.model.ai.agent.AIToolConfirmationAnswer;
@@ -90,6 +91,8 @@ import java.util.Map;
  *   별칭이고, 저장된 호스트는 예전 연결 대화상자가 넣은 자리 값 localhost일 수 있다(앱 변경 #135, docs/chromite/swing-conn-advanced.md "Oracle TNS 연결")
  * - 2026-12-22 testConnection·getCurrentDatabase·공유 세션의 setCurrentDatabase가 {@link AgentSql.Mode#METADATA}로 실행됨(작업 692).
  *   "단일 연결" 연결의 공유 세션에서 거절되는 읽기({@link AgentSql.Mode#READ_ONLY})가 아니라 연결 값만 읽기 때문이다 (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-24 getConnectionInfo의 database·server에 적힌 URL 속성의 비밀번호를 가림({@link AISecretMask})
+ *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public class ConnectionTools extends AgentTool implements AIToolTransactionGuard {
 
@@ -161,8 +164,9 @@ public class ConnectionTools extends AgentTool implements AIToolTransactionGuard
         // The server as the UI shows it (host:port, or the network alias of an Oracle TNS connection, whose stored host may be
         // the old connection dialog's placeholder "localhost"): the raw host and port would name another server there
         json.addProperty("address", container.getDriver().getDataSourceProvider().getConnectionAddress(cfg));
-        json.addProperty("database", cfg.getDatabaseName());
-        json.addProperty("server", cfg.getServerName());
+        // Some drivers put the field into the URL as it is, so it may hold URL properties too (H2: path;USER=sa;PASSWORD=x)
+        json.addProperty("database", AISecretMask.maskNullable(cfg.getDatabaseName()));
+        json.addProperty("server", AISecretMask.maskNullable(cfg.getServerName()));
         json.addProperty("user", cfg.getUserName());
         json.addProperty("authModel", cfg.getAuthModelId());
         json.addProperty("defaultAutoCommit", container.isDefaultAutoCommit());

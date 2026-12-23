@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.*;
 import com.seizia.chromite.model.ai.AISchemaGenerationOptions;
 import com.seizia.chromite.model.ai.AISchemaGenerator;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.edit.DBEPersistAction;
 import com.seizia.chromite.model.edit.DBERegistry;
 import com.seizia.chromite.model.exec.DBCExecutionContext;
@@ -43,6 +44,15 @@ import org.jkiss.utils.CommonUtils;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Describes tables and views to an AI provider as DDL.
+ *
+ * 설계: 이 글은 AI 제공자로만 간다({@code @ai}의 스냅샷, {@code getTableDetails}). 그래서 표 정의와 주석에 저장된 다른 서버의 비밀번호를 여기서
+ * 가린다(docs/chromite/ai-agent.md "저장된 비밀번호 가리기").
+ *
+ * 변경 이력:
+ * - 2026-12-24 표 정의와 주석의 비밀번호를 가림({@link AISecretMask}) (작업 703)
+ */
 public class AISchemaGeneratorImpl implements AISchemaGenerator {
     private static final Log log = Log.getLog(AISchemaGeneratorImpl.class);
 
@@ -62,7 +72,8 @@ public class AISchemaGeneratorImpl implements AISchemaGenerator {
                 Map.of(DBPScriptObject.OPTION_SKIP_DROPS, true),
                 false
             );
-            DBStructUtils.addDDLLine(ddl, tableDDL);
+            // A view's definition is SQL the user wrote; a table's may hold a remote server's password
+            DBStructUtils.addDDLLine(ddl, DBUtils.isView(entity) ? tableDDL : AISecretMask.maskDefinition(tableDDL));
         } else {
             generateCustomDDL(monitor, executionContext, options, entity, ddl);
             ddl.append(SQLConstants.DEFAULT_STATEMENT_DELIMITER).append(GeneralUtils.getDefaultLineSeparator());
@@ -297,7 +308,7 @@ public class AISchemaGeneratorImpl implements AISchemaGenerator {
         if (description == null || description.isBlank()) {
             return "";
         } else {
-            return "-- " + description + "\n";
+            return "-- " + AISecretMask.maskComment(description) + "\n";
         }
     }
 }

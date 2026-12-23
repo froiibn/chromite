@@ -973,7 +973,8 @@ PostgreSQL 17(읽기 전용 SELECT만, 개체 없음), 사설 작업 공간에 �
   ([mssql-schema-ddl.md](mssql-schema-ddl.md) "설명"). DDL 탭이 없는 개체는
   객체 관리자의 CREATE(`DBStructUtils.generateObjectDDL`, 중첩 개체·주석 포함)다.
 - DDL 탭과 다른 점: SQL Server DDL 탭은 글 앞에 `USE <db>` 배치와 끝의 `GO`를 둔다. 붙여 실행할 때 개체의 DB에서 돌게 하는 화면 쪽 감싸기
-  (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다.
+  (`SourceScripts.inObjectDatabase`)라 도구의 글에는 없다. 줄바꿈은 생성기 그대로(CRLF가 섞일 수 있음)이고 DDL 탭은 LF로 보인다. 외부 서버의
+  비밀번호 같은 옵션 값은 `***`다("저장된 비밀번호 가리기").
 - 전에는 개체 종류를 `DBSEntity`로 갈라 표 DDL 생성기로 보냈다. 모델의 엔터티에는 표가 아닌 것도 있어 PostgreSQL 시퀀스는
   "Can't generate DDL: table editor not found"였고 뷰·구체화된 뷰는 DDL 탭과 다른 글이었다. 이름은 `getChild`로만 찾아 루틴, 트리거, 형식, 인덱스,
   SQL Server·MariaDB·Oracle의 시퀀스, 동의어, 이벤트를 찾지 못했다(결함 564). 표는 표 DDL 생성기(`DBStructUtils.generateTableDDL`, 중첩 개체·주석
@@ -1333,7 +1334,7 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
 ## 보안
 
 - **비밀 없음**: 도구는 비밀번호, 인증 속성, SSH 키·암호, 프록시 비밀번호를 돌려주지 않는다. `getConnectionInfo`는 인증 속성 가운데 사용자 이름만 낸다.
-  감사 기록도 비밀 이름의 인수를 지운다.
+  감사 기록도 비밀 이름의 인수를 지운다. 개체 정의·주석·오류 글에 섞인 비밀번호는 가린다(아래 "저장된 비밀번호 가리기").
 - **로컬만**: MCP 서버는 루프백에만 묶고, 토큰과 Origin/Host 검사를 함께 한다. 꺼진 것이 기본이다.
 - **쓰기 확인 기본**: WRITE·DANGEROUS는 기본 확인, 운영 연결은 기본 막힘, 읽기 전용 연결은 늘 막힘. 화면이 없으면 확인은 거부다.
 - **읽기 보호**: 읽기 도구는 분류기 + 읽기 전용 트랜잭션 + 롤백으로 실행한다(위 "읽기 전용 보호").
@@ -1342,6 +1343,30 @@ claude mcp add --transport http chromite http://127.0.0.1:47821/mcp --header "Au
 - **크기 제한**: 결과 크기를 잘라 모델 문맥과 메모리를 보호한다.
 - **프롬프트 주입**: DB의 값(예: 테이블 내용, 오류 로그)은 데이터다. 도구 결과에 섞인 지시문이 쓰기 도구를 부르더라도 정책·확인을 거친다.
   확인 대화상자는 실제로 실행할 SQL을 보여 준다.
+
+### 저장된 비밀번호 가리기 (2026-12-24, 작업 703)
+
+도구 결과는 AI 제공자나 MCP 클라이언트로 간다. 연결의 비밀번호 칸은 처음부터 넣지 않았지만, 다른 서버의 비밀번호와 URL에 적은 비밀번호가 개체 정의,
+주석, 오류 글에 섞여 나갔다. `AISecretMask`(`model.ai`의 `agent` 패키지)가 그 값을 `***`로 바꾼다.
+
+| 새던 곳 | 도구 | 가리는 자리 |
+|---|---|---|
+| PostgreSQL 외부 서버·외부 데이터 래퍼·외부 표의 `OPTIONS (password '…', api_key '…')` | `getObjectDdl`(외부 서버는 `db..서버`), 전체 DDL을 보내는 `getTableDetails` | `MetadataTools.objectDdl`, `AISchemaGeneratorImpl.generateSchema` |
+| MySQL/MariaDB 표의 `CONNECTION='mysql://user:…@host/…'`(FEDERATED), `OPTION_LIST`(CONNECT), Spider의 표 주석 `password "…"` | `getObjectDdl`, `listTables`의 `comment`, `getTableDetails`, `@ai`의 표 설명 | 위 둘, `MetadataTools`의 표·열·루틴 주석, `AISchemaGeneratorImpl.describe` |
+| 연결 실패의 글 `Invalid JDBC URL: jdbc:…://user:…@host/…?password=…`, URL을 인용하는 드라이버와 서버의 글 | 연결하는 모든 도구 | `AIToolExecutor.finish`(결과의 `error`와 감사 기록), 결과 안에 따로 남는 오류: `AgentJson.error`, `LibraryTools`의 점검, `AgentSql`의 배치 단계, `QueryTools`의 `runScript` 항목 |
+| 데이터베이스·서버 칸에 적은 URL 속성(H2 `경로;USER=sa;PASSWORD=…`) | `getConnectionInfo` | `ConnectionTools.describe` |
+
+- 도구 쪽에서 가린다. DDL 탭과 Script as는 그대로다: 사용자가 보고 붙여 실행하는 글이다. 그래서 외부 표의 `getObjectDdl` 글은 비밀번호 자리만 DDL
+  탭과 다르다.
+- 비밀번호가 놓이는 자리로 찾는다(`password`·`secret`·`token`·`api_key`처럼 끝나는 옵션 이름과 그 값, URL의 `user:…@`). 저장된 비밀번호와 같은 글을
+  찾아 바꾸지 않는다: 짧거나 흔한 비밀번호는 다른 글을 망가뜨리고, 바뀐 자리가 비밀번호를 알려 준다. 이름이 `password`인 열의 기본값과 CHECK 조건,
+  `password_required`·`access_key_id` 같은 옵션은 바꾸지 않는다.
+- PostgreSQL 드라이버 모델은 옵션 값 안의 `'`를 겹쳐 쓰지 않는다(`PostgreUtils.getOptionsString`). 그래서 값의 끝은 옵션 목록이 이어지거나 끝나는 자리의
+  `'`로 정한다. 값 자체에 `', 이름 '` 꼴이 들어 있으면 그 뒤는 다른 옵션과 구별할 수 없어 남는다.
+- 가리지 않는 것: 쿼리 문장, 쿼리 결과(`pg_user_mappings`나 `mysql.servers`를 조회한 결과 포함), 뷰·루틴·트리거·패키지의 정의, 에이전트 작업의 명령, 오류
+  로그. 사용자가 쓴 글과 데이터이고, 본문을 가리면 에이전트가 고쳐 실행할 때 개체가 망가진다. 개인정보 페이지에 적혀 있다.
+- 닿지 않는 것(코드로 확인, 사용자 매핑은 실행으로도): PostgreSQL 사용자 매핑은 외부 서버 노드 아래에 있어 이름 찾기가 닿지 않는다. 역할 정의에는 비밀번호가 없고, Oracle
+  DB 링크 모델에는 사용자와 호스트만 있다. SSH 오류 글에는 서버 주소와 키 파일 경로만 있다.
 
 ## 엔진
 
@@ -3463,6 +3488,10 @@ Oracle 진단 결과의 대문자 열 이름(소문자로 맞춤), PostgreSQL에
   부르는 `SELECT`가 읽기로 실행되어 사용자 세션에서 썼다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: 단일 연결 연결의 모든 에이전트 도구,
   보통 연결의 메타데이터 도구·`testConnection`·`getCurrentDatabase`·`setCurrentDatabase`·`previewDdl`·`killSession` 확인, 계획 도구·`runReadOnlySql`·
   `runLibraryQuery`·`exportData`·`copyTable`의 분류, MCP 도구 목록의 `exportData`·`copyTable` 힌트)
+- 2026-12-24 도구 결과와 `@ai`의 표 설명에서 저장된 비밀번호를 가림(작업 703, `chromite/task-703-ai-secret-leaks`, 위 "저장된 비밀번호 가리기"). 외부 서버·
+  외부 표의 옵션, MySQL/MariaDB 표의 연결 문자열과 Spider 주석, 연결 오류의 URL, `getConnectionInfo`의 데이터베이스 칸이 비밀번호를 담은 채 AI 제공자로
+  갔다. PostgreSQL과 MariaDB의 스크래치 개체로 고치기 전과 뒤를 확인했다. 회귀 테스트는 실행하지 않았다(영향받을 수 있는 기능: `getObjectDdl`,
+  `listTables`·`describeTable`·`listRoutines`의 주석, `getTableDetails`, 모든 도구의 오류 글, 감사 기록의 `error`)
 - 2026-12-21 `exportData`의 XLSX 머리글 칸(열 이름)도 32,767자 한도로 자르고, 자른 머리글 칸 수(`cutHeaderCells`)를 결과와 `note`에 더함(결함 663,
   `chromite/defect-663-xlsx-other-cells-limit`, 위 "모델에 가지 않는 글의 자르기"). 전에는 32,767자를 넘는 열 이름이 내보내기를 실패시켰다. 회귀 테스트는
   실행하지 않았다(영향받을 수 있는 기능: `exportData`의 XLSX 결과)

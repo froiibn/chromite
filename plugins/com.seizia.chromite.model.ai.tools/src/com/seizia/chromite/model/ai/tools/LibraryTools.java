@@ -25,6 +25,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
+import com.seizia.chromite.model.ai.agent.AISecretMask;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
@@ -64,6 +65,8 @@ import java.util.Map;
  *   실행기가 연결한 뒤 다시 정한다. 전에는 시퀀스를 진행하는 쿼리가 묻지 않고 실행됐다 (docs/chromite/ai-agent.md "권한 분류를 정하는 때")
  * - 2026-12-22 "단일 연결" 연결에서 읽기 쿼리를 실행하지 않음(작업 692, 사용자 결정). 쓰는 함수를 부르는 읽기 쿼리가 사용자 세션에서 썼다
  *   (docs/chromite/ai-agent.md "단일 연결 연결의 읽기 도구")
+ * - 2026-12-24 점검마다 남기는 오류 글의 비밀번호를 가림({@link AISecretMask}): 연결하지 못하면 항목마다 연결 URL이 들어간다
+ *   (작업 703, docs/chromite/ai-agent.md "저장된 비밀번호 가리기")
  */
 public class LibraryTools extends AgentTool implements AIToolAccessClassifier, AIToolPreviewProvider {
 
@@ -257,7 +260,7 @@ public class LibraryTools extends AgentTool implements AIToolAccessClassifier, A
                     check = new JsonObject();
                     check.addProperty("query", item.name());
                     check.addProperty("status", "ERROR");
-                    check.addProperty("error", e.getMessage());
+                    check.addProperty("error", AISecretMask.maskNullable(e.getMessage()));
                 }
             }
             switch (check.get("status").getAsString()) {
