@@ -24,6 +24,7 @@ import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.DBUtils;
 import com.seizia.chromite.model.ai.*;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.agent.AIToolCallResult;
 import com.seizia.chromite.model.ai.agent.AIToolClient;
 import com.seizia.chromite.model.ai.agent.AIToolExecutor;
@@ -57,6 +58,8 @@ import java.util.stream.Collectors;
  * 변경 이력:
  * - 2026-11-07 내부 도구 상자의 함수 호출이 {@link AIToolExecutor}(연결·도구별 권한 정책, 확인, 감사 기록)를 거친다
  *   (docs/chromite/ai-agent.md "2단계(채팅 화면) 인터페이스")
+ * - 2026-12-24 제공자가 없는 대화의 요청을 맨 먼저 설정한 제공자 대신 고른 제공자로 보내고, 요청을 로그에 남길지를 요청을 받는 제공자의 설정으로
+ *   정함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  */
 public class AIAssistantImpl implements AIAssistant {
     private static final Log log = Log.getLog(AIAssistantImpl.class);
@@ -138,6 +141,7 @@ public class AIAssistantImpl implements AIAssistant {
                 if (completionResponse.getType() == AIMessageType.FUNCTION) {
                     AIFunctionCall functionCall = completionResponse.getFunctionCall();
                     if (functionCall != null) {
+                        logFunctionCall(profile, functionCall);
                         AIFunctionResult result = callFunction(functionContext, functionCall);
                         String stringValue = CommonUtils.toString(result.getValue());
                         if (result.getType() == AIFunctionType.ACTION) {
@@ -189,7 +193,7 @@ public class AIAssistantImpl implements AIAssistant {
         checkAiEnablement();
         AIConfigurationProfile configurationProfile = conversation.getProfile();
         if (configurationProfile == null) {
-            configurationProfile = AISettingsManager.getStaticSettings().getDefaultConfiguration();
+            configurationProfile = AIAgentProviders.getRequestProfile();
         }
         CompletableFuture<AIChatConversation> future = conversation.startConversation();
 
@@ -211,7 +215,7 @@ public class AIAssistantImpl implements AIAssistant {
                 engineDescriptor,
                 new AIFunctionCallConsumer(chatSession, chatListener, conversation, monitor)
             );
-            engineResponseConsumer.setLogResponses(isLoggingEnabled());
+            engineResponseConsumer.setLogResponses(isLoggingEnabled(configurationProfile));
 
             if (request.confirmation() != null) {
                 if (request.confirmation() instanceof AIFunctionCallConfirmation fcc) {
@@ -267,7 +271,7 @@ public class AIAssistantImpl implements AIAssistant {
             messages
         );
 
-        if (isLoggingEnabled()) {
+        if (isLoggingEnabled(profile)) {
             log.debug("AI chat request (" + getEngineInfo(profile, engine) + "):\n"
                 + CommonUtils.addTextIndent(request.getMessages().toString(), LOG_INDENT));
             log.debug("AI chat request functions: " + request.getFunctions().stream().map(AIFunctionDescriptor::getId).toList());
@@ -356,6 +360,7 @@ public class AIAssistantImpl implements AIAssistant {
                     if (function.getType() == AIFunctionType.ACTION && DBWorkbench.getPlatform().getApplication().isHeadlessMode()) {
                         result = new AIFunctionResult(AIFunctionType.ACTION, fc.getArguments());
                     } else {
+                        logFunctionCall(conversation.getProfile(), fc);
                         result = this.callFunction(functionContext, fc);
                     }
                     // Create meta info
@@ -448,6 +453,16 @@ public class AIAssistantImpl implements AIAssistant {
         );
     }
 
+    private static void logFunctionCall(@Nullable AIConfigurationProfile profile, @NotNull AIFunctionCall functionCall) {
+        if (isLoggingEnabled(profile)) {
+            log.debug("Call AI function " + functionCall.getFunctionName() + "(" +
+                functionCall.getArguments().entrySet().stream()
+                    .map(e -> e.getKey() + "=" + e.getValue())
+                    .collect(Collectors.joining(",")) +
+                ")");
+        }
+    }
+
     @NotNull
     protected AIFunctionResult callFunction(
         @NotNull AIFunctionContext context,
@@ -469,13 +484,6 @@ public class AIAssistantImpl implements AIAssistant {
         }
         Map<String, Object> arguments = functionCall.getArguments();
 
-        if (isLoggingEnabled()) {
-            log.debug("Call AI function " + function.getId() + "(" +
-                arguments.entrySet().stream()
-                    .map(e -> e.getKey() + "=" + e.getValue())
-                    .collect(Collectors.joining(",")) +
-                ")");
-        }
         DBPDataSourceContainer container = context.getContext() != null
             ? context.getContext().getExecutionContext().getDataSource().getContainer() : null;
         AIBaseFeatures.AI_CHAT_FUNCTION_CALL.use(AIBaseFeatures.buildFeatureParameters(
@@ -529,7 +537,7 @@ public class AIAssistantImpl implements AIAssistant {
         @NotNull AIEngineRequest request
     ) throws DBException {
         try {
-            boolean loggingEnabled = isLoggingEnabled();
+            boolean loggingEnabled = isLoggingEnabled(profile);
             if (loggingEnabled) {
                 log.debug("AI request (" + getEngineInfo(profile, engine) + "):\n"
                     + CommonUtils.addTextIndent(request.getMessages().toString(), LOG_INDENT));
@@ -558,30 +566,13 @@ public class AIAssistantImpl implements AIAssistant {
             + ", model: " + engine.getProperties().getModelDisplayName();
     }
 
-    protected boolean isLoggingEnabled() {
+    private static boolean isLoggingEnabled(@Nullable AIConfigurationProfile profile) {
         try {
-            AIEngineProperties activeEngineConfiguration = getActiveEngineConfiguration();
-            if (activeEngineConfiguration == null) {
-                log.warn("No active AI engine configuration found");
-                return false;
-            }
-
-            return activeEngineConfiguration.isLoggingEnabled();
+            return profile != null && profile.getConfiguration().isLoggingEnabled();
         } catch (DBException e) {
             log.debug("Error getting AI configuration: " + e.getMessage());
             return false;
         }
-    }
-
-    @Nullable
-    private AIEngineProperties getActiveEngineConfiguration() throws DBException {
-        AISettingsManager settingsManager = AISettingsManager.getInstance();
-        AIConfigurationProfile profile = settingsManager.getSettings().getDefaultConfigurationOrNull();
-        if (profile == null) {
-            log.warn("No active AI engine configured");
-            return null;
-        }
-        return profile.getConfiguration();
     }
 
     protected static <T> T callWithRetry(ThrowableSupplier<T, DBException> supplier) throws DBException {

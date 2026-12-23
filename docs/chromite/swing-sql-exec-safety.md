@@ -1954,7 +1954,9 @@ AI가 만든 스크립트에 트랜잭션을 끝내거나 바꾸는 문장이 �
 | `ai_execute_command_confirm_other_message` | 그 밖의 문장 규칙의 질문 | 이 명령이 만든 스크립트는 종류를 알 수 없는 문장입니다(NoSQL일 수 있음). … |
 | `ai_execute_confirm_transaction_message` | 트랜잭션 문장의 질문 | AI가 만든 스크립트가 현재 트랜잭션을 커밋하거나 롤백합니다. … |
 | `ai_execute_query_auto_commit_disabled_title`, `…_message` | "수동 커밋으로 바꾸고 실행"의 알림(`showWarningNotification` → 주 창의 알림) | 자동 커밋 꺼짐 / AI가 만든 데이터 변경 문장을 실행하므로 자동 커밋을 껐습니다. |
-| `ai_command_confirm_usage_title`, `…_message` | 연결에서 처음 `@ai`를 쓸 때의 질문(`confirmAction`) | AI 사용 확인 / '{0}'에 AI를 사용하시겠습니까? |
+| `ai_command_confirm_usage_title`, `…_message` | 연결에서 처음 `@ai`를 쓸 때의 질문(`confirmAction`) | AI 사용 확인 / '{0}'에 AI({1})를 사용하시겠습니까?({1}은 요청을 받을 제공자) |
+| `ai_command_provider_not_set_up` | Chromite Agent에서 고른 제공자가 설정되어 있지 않을 때 메시지 탭의 오류 | Chromite Agent에서 고른 제공자({0})가 설정되어 있지 않습니다. … |
+| `ai_command_no_provider` | 설정된 제공자가 없을 때 메시지 탭의 오류 | 설정한 AI 제공자가 없습니다. … |
 | `ai_command_services_restricted` | 그 질문에 아니오를 고른 뒤 메시지 탭의 오류 | '{0}'에서 AI 사용이 제한되었습니다 |
 | `ai_command_empty_prompt` | `@ai` 뒤가 공백뿐일 때 메시지 탭의 오류 | AI 프롬프트가 비어 있습니다 |
 | `ai_command_empty_response` | AI가 빈 답을 보냈을 때 메시지 탭의 오류 | '{0}'에 대한 AI 응답이 비어 있습니다 |
@@ -2036,9 +2038,6 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   앱 변경 320부터 이런 글의 다음 문장 머리도 본다(위 "구분자 없이 이어 쓴 T-SQL 문장"). 위험한 문 확인은 그대로다.
 - **`@ai` 확인을 취소하면** 엔진이 명령 실패(`SQLControlResult.failure()`, `SQLQueryExecuteJob.java:467`)를 오류 없이 멈춤으로 처리해 상태 줄이
   "쿼리를 실행했습니다."로 끝나고 취소 메시지가 없다. 데이터는 바뀌지 않는다.
-- **`@ai`가 쓰는 AI 설정.** `@ai`는 모델 AI 설정(`ai-configuration.json`)의 기본 프로필을 쓴다. Chromite Agent 제공자 설정의 저장
-  (`AIAgentProviders.saveProperties`)이 같은 설정에 프로필을 저장하므로, 제공자 하나(Ollama)만 저장한 작업 공간에서는 그 프로필로 동작했다
-  (2026-12-15 확인, 위 "@ai 명령의 확인 규칙"). 제공자를 여럿 저장했을 때 어느 프로필이 기본이 되는지는 확인하지 않았다.
 - **`@ai`의 트랜잭션 문장 중 첫 낱말로도 잡지 못하는 것.** COMMIT·END·ROLLBACK으로 시작하는 문장은 늘 묻는다(위 "트랜잭션 문장", 앱 변경 397).
   PostgreSQL `ABORT`(ROLLBACK과 같음), MariaDB·MySQL `SET autocommit = 1`(열린 트랜잭션을 커밋), `XA COMMIT`은 파서가 `UNKNOWN`으로 두고 첫 낱말도
   다르므로 "그 밖의 문장" 규칙을 따른다(기본값은 물음, "자동 실행"으로 바꾸면 묻지 않음). 파서(`SQLQuery`)의 분류를 넓히면 쿼리 창의 트랜잭션 끝 처리와
@@ -2209,3 +2208,5 @@ AI는 실제 키를 쓰지 않았다. 작업 공간 복사본의 `.metadata/.con
   영향받을 수 있는 기능: 한국어 화면의 쿼리 창 `@ai` 명령 문구
 - 2026-12-19 작업 507(`chromite/remove-507-sync-framework`): "@ai 명령의 한국어 문구"의 옮기지 않은 문구 목록에서 지운 문구 `ai_sync_unit_name`을 뺌
   ([datadam-removal.md](datadam-removal.md))
+- 2026-12-24 작업 702(`chromite/task-702-ai-command-provider`): `@ai`가 Chromite Agent에서 마지막으로 고른 제공자를 씀([ai-agent.md](ai-agent.md) "`@ai`의 제공자").
+  처음 쓸 때의 질문에 제공자 이름, 새 오류 문구 둘. "남은 것"의 "`@ai`가 쓰는 AI 설정" 항목을 뺌. 회귀 테스트는 실행하지 않았다

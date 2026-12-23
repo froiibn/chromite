@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.seizia.chromite.model.ai.tools.chat;
+package com.seizia.chromite.model.ai.agent;
 
 import com.seizia.chromite.model.ai.AIConfigurationProfile;
 import com.seizia.chromite.model.ai.AISettings;
@@ -22,10 +22,15 @@ import com.seizia.chromite.model.ai.engine.AIEngine;
 import com.seizia.chromite.model.ai.engine.AIEngineProperties;
 import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.chatcompletions.ChatCompletionsEngine;
+import com.seizia.chromite.model.ai.internal.AIMessages;
 import com.seizia.chromite.model.ai.registry.AIEngineDescriptor;
 import com.seizia.chromite.model.ai.registry.AIEngineRegistry;
 import com.seizia.chromite.model.ai.registry.AISettingsManager;
+import com.seizia.chromite.model.impl.preferences.BundlePreferenceStore;
+import com.seizia.chromite.model.preferences.DBPPreferenceStore;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
+import com.seizia.chromite.utils.PrefUtils;
+import org.eclipse.osgi.util.NLS;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
@@ -36,7 +41,7 @@ import java.util.List;
 
 /**
  * The AI providers of the assistant (Anthropic Claude, OpenAI, Google Gemini, Ollama, vLLM): their settings profiles, engines and
- * model lists.
+ * model lists, and the provider the user chose for requests.
  *
  * 설계:
  * <ul>
@@ -46,6 +51,9 @@ import java.util.List;
  *     <li>{@code AISettingsManager.saveSettings}는 기본 프로필의 비밀만 보안 저장소에 쓴다. 채팅은 대화마다 제공자를 고르므로 어느 프로필도 기본이 아닐 수 있어
  *     {@link #save}가 각 프로필의 비밀을 직접 쓴다. 비밀을 먼저 쓰므로 보안 저장소를 쓸 수 없으면 설정도 저장하지 않고 오류를 호출자(설정 화면)에 돌려준다.</li>
  *     <li>대화의 모델은 프로필 설정의 사본에 넣어 엔진을 만든다({@link #createEngine}). 대화에서 모델을 바꿔도 설정 화면의 기본 모델은 바뀌지 않는다.</li>
+ *     <li>대화 밖의 요청({@code @ai})은 사용자가 Chromite Agent에서 마지막으로 고른 제공자로만 간다({@link #getRequestProfile}). 설정의 기본 프로필은
+ *     아무도 정하지 않아 맨 먼저 저장된 프로필일 뿐이라 쓰지 않는다. 고른 제공자를 쓸 수 없으면 다른 제공자로 넘어가지 않고 오류를 낸다: 사내 서버를
+ *     고른 사람의 요청이 말없이 외부로 나가면 안 된다. 이 규칙을 대화와 {@code @ai}가 함께 쓰므로 이 클래스를 {@code model.ai}에 둔다.</li>
  * </ul>
  *
  * 변경 이력:
@@ -56,6 +64,8 @@ import java.util.List;
  *   (docs/chromite/ai-agent.md "명칭")
  * - 2026-11-11 Google Gemini·vLLM 제공자(Chat Completions 엔진)와 Test의 도구 호출 확인({@link #checkToolCalls}) (app round 2 #34, #35)
  * - 2026-11-12 모델의 컨텍스트 크기({@link #getContextTokens}), Test가 모델 목록의 컨텍스트 크기도 받음 (앱 변경 #64, "도구 묶음")
+ * - 2026-12-24 {@code model.ai.tools}에서 {@code model.ai}로 옮기고, 고른 제공자·모델의 저장({@link #saveChoice})을 대화 창에서 가져옴.
+ *   {@code @ai}가 고른 제공자가 아니라 맨 먼저 설정한 제공자로 요청을 보내던 결함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
  */
 public final class AIAgentProviders {
 
@@ -79,6 +89,12 @@ public final class AIAgentProviders {
      * or on what is installed).
      */
     private static final List<String> ANTHROPIC_MODELS = List.of("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    // The choice stays in the preferences of the Swing bundle, where the chat has always kept it: a choice made before
+    // this class read it counts, and an earlier version still finds it
+    private static final String CHOICE_BUNDLE = "com.seizia.chromite.ui.swing"; //$NON-NLS-1$
+    private static final String PREF_ENGINE = "ai.chat.engine"; //$NON-NLS-1$
+    private static final String PREF_MODEL_PREFIX = "ai.chat.model."; //$NON-NLS-1$
 
     private AIAgentProviders() {
     }
@@ -210,14 +226,64 @@ public final class AIAgentProviders {
     }
 
     /**
-     * A new engine of the provider with the given model (a copy of the settings, so the saved default model stays).
-     * The caller closes it.
+     * The provider last chosen in Chromite Agent, or null if none was ever chosen. It may not be set up any more, and a
+     * later version may have saved one that is not in {@link #PROVIDERS}.
+     */
+    @Nullable
+    public static String getChosenEngine() {
+        return CommonUtils.nullIfEmpty(new BundlePreferenceStore(CHOICE_BUNDLE).getString(PREF_ENGINE));
+    }
+
+    /**
+     * The provider's model last chosen in Chromite Agent, or null.
+     */
+    @Nullable
+    public static String getChosenModel(@NotNull String engineId) {
+        return CommonUtils.nullIfEmpty(new BundlePreferenceStore(CHOICE_BUNDLE).getString(PREF_MODEL_PREFIX + engineId));
+    }
+
+    /**
+     * Remembers the provider and the model the user chose, for new conversations and {@link #getRequestProfile}.
+     */
+    public static void saveChoice(@NotNull String engineId, @Nullable String model) {
+        DBPPreferenceStore preferences = new BundlePreferenceStore(CHOICE_BUNDLE);
+        preferences.setValue(PREF_ENGINE, engineId);
+        if (!CommonUtils.isEmptyTrimmed(model)) {
+            preferences.setValue(PREF_MODEL_PREFIX + engineId, model.trim());
+        }
+        PrefUtils.savePreferenceStore(preferences);
+    }
+
+    /**
+     * The profile for a request that belongs to no conversation with a provider of its own ({@code @ai}): the provider and
+     * the model last chosen in Chromite Agent. A chosen provider that is not set up is an error, never a reason to use another
+     * one. Only when none was ever chosen, the first one that is set up answers, as in a new conversation.
      */
     @NotNull
-    public static AIEngine<?> createEngine(@NotNull String engineId, @Nullable String model) throws DBException {
+    public static AIConfigurationProfile getRequestProfile() throws DBException {
+        String engineId = getChosenEngine();
+        if (engineId == null) {
+            engineId = PROVIDERS.stream().filter(AIAgentProviders::isConfigured).findFirst().orElse(null);
+            if (engineId == null) {
+                throw new DBException(AIMessages.ai_command_no_provider);
+            }
+        }
+        AIConfigurationProfile profile = createProfile(engineId, getChosenModel(engineId));
+        if (profile == null) {
+            throw new DBException(NLS.bind(AIMessages.ai_command_provider_not_set_up, getLabel(engineId)));
+        }
+        return profile;
+    }
+
+    /**
+     * A copy of the provider's profile with the given model and the secrets resolved (not part of the settings, so the saved
+     * default model stays), or null if the provider is not set up.
+     */
+    @Nullable
+    private static AIConfigurationProfile createProfile(@NotNull String engineId, @Nullable String model) throws DBException {
         AIConfigurationProfile profile = getProfile(engineId);
         if (profile == null) {
-            throw new DBException(getLabel(engineId) + " is not configured (Options > Chromite Agent > Providers)");
+            return null;
         }
         profile.resolveSecrets();
         AIEngineProperties source = profile.getConfiguration();
@@ -227,9 +293,27 @@ public final class AIAgentProviders {
             copy.setModel(model.trim());
         }
         if (!copy.isValidConfiguration()) {
+            return null;
+        }
+        AIConfigurationProfile result = new AIConfigurationProfile();
+        result.setProfileId(profile.getProfileId());
+        result.setProfileName(profile.getProfileName());
+        result.setEngineId(profile.getEngineId());
+        result.setConfiguration(copy);
+        return result;
+    }
+
+    /**
+     * A new engine of the provider with the given model (a copy of the settings, so the saved default model stays).
+     * The caller closes it.
+     */
+    @NotNull
+    public static AIEngine<?> createEngine(@NotNull String engineId, @Nullable String model) throws DBException {
+        AIConfigurationProfile profile = createProfile(engineId, model);
+        if (profile == null) {
             throw new DBException(getLabel(engineId) + " is not configured (Options > Chromite Agent > Providers)");
         }
-        return profile.getEngineDescriptor().createEngineInstance(copy);
+        return profile.getEngineDescriptor().createEngineInstance(profile);
     }
 
     /**

@@ -28,6 +28,7 @@ import com.seizia.chromite.model.ai.AIFunctionParameterTransformer;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.ai.AIFunctionType;
 import com.seizia.chromite.model.ai.AIToolbox;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolWrites;
 import com.seizia.chromite.model.ai.engine.anthropic.AnthropicClient;

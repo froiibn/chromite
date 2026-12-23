@@ -23,6 +23,7 @@ import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.Log;
 import com.seizia.chromite.model.DBPDataSource;
 import com.seizia.chromite.model.DBPDataSourceContainer;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.engine.AIDatabaseContext;
 import com.seizia.chromite.model.ai.qm.*;
 import com.seizia.chromite.model.ai.quota.QuotaStatus;
@@ -50,6 +51,9 @@ import java.util.zip.CRC32;
 
 /**
  * Chat supports conversation and ability to submit new messages into conversations.
+ *
+ * 변경 이력:
+ * - 2026-12-24 제공자가 없는 대화의 요청을 맨 먼저 설정한 제공자 대신 고른 제공자로 보냄 (작업 702)
  */
 public class AIChatSession {
     private static final Log log = Log.getLog(AIChatSession.class);
@@ -456,7 +460,7 @@ public class AIChatSession {
         String sessionId = sessionIdProvider.getSessionId(monitor);
         AIConfigurationProfile configurationProfile = conversation.getProfile();
         if (configurationProfile == null) {
-            configurationProfile = AISettingsManager.getStaticSettings().getDefaultConfiguration();
+            configurationProfile = AIAgentProviders.getRequestProfile();
         }
         String engineId = configurationProfile.getEngineId();
         QuotaStatus quotaStatus = quotaService.getUserQuotaStatus(

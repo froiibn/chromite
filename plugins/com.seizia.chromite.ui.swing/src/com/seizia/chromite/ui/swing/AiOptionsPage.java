@@ -27,6 +27,7 @@ import com.seizia.chromite.model.ai.AIConstants;
 import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.ai.AIQueryConfirmationRule;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.agent.AIToolAccess;
 import com.seizia.chromite.model.ai.agent.AIToolAccessClassifier;
 import com.seizia.chromite.model.ai.agent.AIToolAuditLog;
@@ -43,7 +44,6 @@ import com.seizia.chromite.model.ai.engine.chatcompletions.ChatCompletionsProper
 import com.seizia.chromite.model.ai.engine.chatcompletions.VllmProperties;
 import com.seizia.chromite.model.ai.engine.ollama.OllamaProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
-import com.seizia.chromite.model.ai.tools.chat.AIAgentProviders;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpServer;
 import com.seizia.chromite.model.ai.tools.mcp.AIMcpSettings;

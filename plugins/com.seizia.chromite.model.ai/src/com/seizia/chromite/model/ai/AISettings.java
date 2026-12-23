@@ -69,6 +69,10 @@ public class AISettings implements DBPAdaptable {
         return configurations.values().toArray(new AIConfigurationProfile[0]);
     }
 
+    /**
+     * The default profile of the settings file: the first one saved unless one was set. It is not the provider the user chose, so
+     * a request must not use it ({@code AIAgentProviders.getRequestProfile}).
+     */
     @NotNull
     public AIConfigurationProfile getDefaultConfiguration() throws DBException {
         AIConfigurationProfile profile = getDefaultConfigurationOrNull();

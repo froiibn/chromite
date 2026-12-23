@@ -23,6 +23,7 @@ import com.seizia.chromite.model.ai.AIFunctionDescriptor;
 import com.seizia.chromite.model.ai.AIFunctionPurpose;
 import com.seizia.chromite.model.ai.AIMessage;
 import com.seizia.chromite.model.ai.AIUsage;
+import com.seizia.chromite.model.ai.agent.AIAgentProviders;
 import com.seizia.chromite.model.ai.agent.AIToolArgumentException;
 import com.seizia.chromite.model.ai.agent.AIToolCallResult;
 import com.seizia.chromite.model.ai.agent.AIToolCatalog;
