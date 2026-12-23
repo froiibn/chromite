@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Offline database client and DBeaver offline driver install - Chromite</title>
+<meta name="description" content="How to install DBeaver drivers for Oracle, PostgreSQL, MySQL and SQL Server on a PC without internet, how to install SSMS offline, and how Chromite moves drivers in one file.">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/assets/chromite-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/assets/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="canonical" href="https://chromite.seizia.com/en/offline-database-client.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chromite">
+<meta property="og:title" content="Offline database client and DBeaver offline driver install - Chromite">
+<meta property="og:description" content="How to install DBeaver drivers for Oracle, PostgreSQL, MySQL and SQL Server on a PC without internet, how to install SSMS offline, and how Chromite moves drivers in one file.">
+<meta property="og:url" content="https://chromite.seizia.com/en/offline-database-client.html">
+<meta property="og:image" content="https://chromite.seizia.com/assets/og/og-en-3.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Chromite logo, the line &#x27;A database tool anyone can use easily and safely&#x27; and the Chromite window with Object Explorer, a query and its results">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Offline database client and DBeaver offline driver install - Chromite">
+<meta name="twitter:description" content="How to install DBeaver drivers for Oracle, PostgreSQL, MySQL and SQL Server on a PC without internet, how to install SSMS offline, and how Chromite moves drivers in one file.">
+<meta name="twitter:image" content="https://chromite.seizia.com/assets/og/og-en-3.png">
+<meta name="twitter:image:alt" content="The Chromite logo, the line &#x27;A database tool anyone can use easily and safely&#x27; and the Chromite window with Object Explorer, a query and its results">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/offline-database-client.html">
+<link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/offline-database-client.html">
+<link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/offline-database-client.html">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/en/"><picture><source srcset="/assets/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/assets/brand/wordmark-light.svg" width="139" height="16" alt="Chromite"></picture></a>
+    <nav class="nav" aria-label="Site">
+      <a href="/en/">Download</a>
+      <a href="/en/support.html">Database support</a>
+      <a href="/en/changelog.html">Changelog</a>
+      <a href="/en/privacy.html">Privacy</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="https://github.com/froiibn/chromite"><span class="mark-github" aria-hidden="true"></span><span class="label">GitHub</span></a>
+      <a href="/ko/offline-database-client.html" lang="ko">한국어</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap page">
+  <div class="page-head">
+    <h1>Using a database client without internet access</h1>
+    <p>On a PC without internet access, installing the client is the easy part. Connections fail because the driver cannot be downloaded. The way around it is to download the driver files on a connected PC and carry them over. In DBeaver you add those files to the driver settings yourself. Chromite packs several drivers into one bundle file.</p>
+    <p>This page is written by the people who make Chromite. Statements about other products come from their vendors' official pages, and statements about Chromite from the code of version 26.3.0, both checked on December 24, 2026.</p>
+  </div>
+
+  <section class="sect" id="dbeaver">
+    <h2>Add a driver to DBeaver by hand</h2>
+    <div class="body">
+      <p>DBeaver's drivers either come with the app or are downloaded when first needed. Where the download is not possible, add them like this:</p>
+      <ol>
+        <li>On a connected PC, download the driver's jar file. The files are listed <a href="#files">below</a>.</li>
+        <li>Copy it to the offline PC, into a folder you will keep.</li>
+        <li>In DBeaver, open Database &gt; Driver Manager, select the driver and click Edit.</li>
+        <li>On the Libraries tab, click Add File and choose the jar.</li>
+        <li>Click Find Class, then OK.</li>
+        <li>Check it with Test Connection in the connection settings.</li>
+      </ol>
+      <h3>If DBeaver says jar files are missing</h3>
+      <p>“Required jar files are missing” means the driver needs another jar that is not in the list. Add it on the same tab. If every file is there and the error stays, check whether the driver needs a newer Java version.</p>
+      <h3>For many PCs</h3>
+      <p>Put the driver settings in an XML file and add <code>-Ddbeaver.drivers.configuration-file=path</code> to <code>dbeaver.ini</code>. DBeaver's page on managing drivers describes the file format.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="files">
+    <h2>Driver files by database</h2>
+    <div class="body">
+      <p>These are the files to download when you add a driver to DBeaver by hand. Chromite comes with the Oracle, PostgreSQL and SQL Server drivers, so it does not need them.</p>
+      <dl class="spec">
+        <dt>Oracle</dt><dd><code>ojdbc11.jar</code> from <a href="https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html">Oracle</a>. To get its companion jars as well, download <code>ojdbc11-full.tar.gz</code>.</dd>
+        <dt>PostgreSQL</dt><dd>The Java 8 jar from <a href="https://jdbc.postgresql.org/download/">pgJDBC</a>. It works on Java 8 and newer.</dd>
+        <dt>SQL Server</dt><dd>The jar with jre11 in its name from <a href="https://learn.microsoft.com/en-us/sql/connect/jdbc/download-microsoft-jdbc-driver-for-sql-server">Microsoft's JDBC driver</a>. It works on Java 11 and newer.</dd>
+        <dt>MySQL</dt><dd>The <code>mysql-connector-j</code> jar from <a href="https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/">Maven Central</a>. Chromite does not include it either; use a <a href="#chromite">bundle</a>.</dd>
+      </dl>
+      <p>For Oracle, text inside object and collection types also needs <code>orai18n.jar</code>, unless the database character set is one the basic driver covers, such as UTF8 or US7ASCII. Chromite includes that file.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="ssms">
+    <h2>Install SSMS offline</h2>
+    <div class="body">
+      <p>If you only use SQL Server and the PC runs Windows, SSMS can be installed offline too.</p>
+      <ol>
+        <li>On a connected PC, download the SSMS installer, <code>vs_SSMS.exe</code>.</li>
+        <li>In a command prompt with administrator rights, run <code>vs_SSMS.exe --layout C:\SSMS_Layout --all</code> to download everything the installation needs.</li>
+        <li>Copy the <code>SSMS_Layout</code> folder to the offline PC. Later updates look for it at the same path, so leave it there.</li>
+        <li>On the offline PC, run <code>vs_SSMS.exe</code> from that folder with <code>--noWeb</code>.</li>
+      </ol>
+      <p>The offline PC must already have the Microsoft certificates and the Visual C++ v14 Redistributable (x86 and x64). Without the certificates the installer fails without a message.</p>
+    </div>
+  </section>
+
+  <section class="sect" id="chromite">
+    <h2>Chromite on a closed network</h2>
+    <div class="body">
+      <p>The app includes a Java runtime and the drivers for Oracle, PostgreSQL, SQL Server, MariaDB, SQLite and ShardSphere. If those are all you use, the installer is the only file to carry over.</p>
+      <h3>Install without administrator rights</h3>
+      <p>Choose “Only for me” in the Windows installer and it needs no administrator rights. The Mac app and disk image carry Apple's notarization ticket, so macOS can check the notarization without a connection.</p>
+      <h3>Other drivers in one bundle file</h3>
+      <p>Databases whose driver is not in the app, such as MySQL, Db2, CUBRID, ClickHouse and DuckDB, need an offline bundle.</p>
+      <ol>
+        <li>Install Chromite on a connected PC as well and open Tools &gt; Driver Manager.</li>
+        <li>Click “Create Offline Bundle…”, select every driver you need and click “Create…”. The drivers and the files they depend on go into one <code>.chromite-drivers</code> file.</li>
+        <li>Copy the file to the offline PC.</li>
+        <li>In the Driver Manager there, click “Install Offline Bundle…”, choose the file, review the list and click “Install”.</li>
+      </ol>
+      <p>Every file's checksum is checked first. If one does not match, nothing is installed.</p>
+      <h3>Keep it off the internet</h3>
+      <dl class="spec">
+        <dt>Driver downloads</dt><dd>Turn on “Offline mode (never download driver files)” in the Driver Manager.</dd>
+        <dt>Update check</dt><dd>Turn off “Check for updates automatically” in Tools &gt; Options &gt; Updates. On a Mac, Options is in the app menu. If you leave it on, a failed check shows no message.</dd>
+        <dt>Usage statistics</dt><dd>None are sent, so there is nothing to turn off.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="limits">
+    <h2>Limits of Chromite</h2>
+    <div class="body">
+      <ul>
+        <li>Create the bundle on the same operating system as the offline PC. Some drivers, such as DuckDB's, have different files for each system. The install window tells you when a bundle was made on another one.</li>
+        <li>Drivers that are not in a public repository cannot go into a bundle. Add their files by hand in the Driver Manager under Edit &gt; Libraries.</li>
+        <li>Extra files for some cloud sign-in methods, and separate programs such as <code>pg_dump</code>, are not part of a bundle.</li>
+        <li>To update, you carry over and run the new installer.</li>
+        <li>Chromite Agent, the AI feature, needs an AI server it can reach. On a closed network that can be an Ollama or vLLM server inside it: enter its address. The models have to be brought in beforehand.</li>
+        <li>There are builds only for Windows 10 and 11 (x64) and Apple silicon Macs.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sect" id="which">
+    <h2>Which one fits</h2>
+    <div class="body">
+      <dl class="spec">
+        <dt>DBeaver</dt><dd>If you already use it and need only a few drivers, there is no reason to switch. It also runs on Linux. DBeaver Community is free and open source too, and you can use it at work.</dd>
+        <dt>SSMS</dt><dd>The right choice if you manage only SQL Server, on Windows.</dd>
+        <dt>Chromite</dt><dd>Fits if you would rather not collect drivers one by one, or if you work with several databases on a PC where you have no administrator rights. It is based on DBeaver Community.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sect" id="get">
+    <h2>Get Chromite</h2>
+    <div class="body">
+      <p>Download the installer on a connected PC and carry it over. Every feature is free, at work too. What works with each database is on the <a href="/en/support.html">Database support</a> page.</p>
+      <p><a class="btn" href="/en/#download">Go to the download</a></p>
+    </div>
+  </section>
+
+  <section class="sect" id="sources">
+    <h2>Sources and trademarks</h2>
+    <div class="body">
+      <p>These pages were checked on December 24, 2026.</p>
+      <ul>
+        <li>DBeaver, <a href="https://dbeaver.com/docs/dbeaver/Driver-Manager/">Driver Manager</a> and <a href="https://dbeaver.com/docs/dbeaver/Database-drivers/">Database drivers</a>: how drivers are obtained, adding files by hand, the cause of the error</li>
+        <li>DBeaver, <a href="https://dbeaver.com/docs/dbeaver/Admin-Manage-Drivers/">managing drivers as an administrator</a>: distributing a configuration file</li>
+        <li>DBeaver, <a href="https://dbeaver.com/docs/dbeaver/Installation/">Installation</a> and the <a href="https://github.com/dbeaver/dbeaver">GitHub repository</a>: supported operating systems, license</li>
+        <li><a href="https://learn.microsoft.com/en-us/ssms/install/create-offline">Create an offline installation of SSMS</a>: commands and prerequisites</li>
+        <li><a href="https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html">Oracle JDBC downloads</a> and <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/globalization-support.html">character set support</a>, <a href="https://jdbc.postgresql.org/download/">pgJDBC downloads</a>, <a href="https://learn.microsoft.com/en-us/sql/connect/jdbc/download-microsoft-jdbc-driver-for-sql-server">JDBC driver for SQL Server</a>: driver files</li>
+        <li>Apple, <a href="https://developer.apple.com/documentation/security/customizing-the-notarization-workflow">notarization documentation</a>: checking the ticket without a connection</li>
+        <li><a href="https://docs.ollama.com/faq">Ollama FAQ</a>: server address, model downloads</li>
+      </ul>
+      <p>DBeaver is a trademark of DBeaver Corp. Microsoft, Windows, SQL Server and SQL Server Management Studio are trademarks of the Microsoft group of companies. Oracle, Java and MySQL are trademarks of Oracle and its affiliates. Mac and macOS are trademarks of Apple Inc. Other product names are trademarks of their owners. Chromite is not affiliated with, endorsed by or sponsored by these companies.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>© 2026 Chromite contributors</span>
+    <span class="right">
+      <a href="/en/support.html">Database support</a>
+      <a href="https://github.com/froiibn/chromite/blob/HEAD/LICENSE.md">Apache License 2.0</a>
+      <a href="https://github.com/froiibn/chromite">GitHub</a>
+    </span>
+    <p class="attribution">Chromite is based on DBeaver Community (Apache License 2.0). DBeaver is a trademark of DBeaver Corp; Chromite is not affiliated with DBeaver Corp. <a href="https://github.com/froiibn/chromite/blob/HEAD/NOTICE">NOTICE</a></p>
+  </div>
+</footer>
+</body>
+</html>

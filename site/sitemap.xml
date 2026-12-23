@@ -62,6 +62,30 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ssms-for-mac.html"/>
   </url>
   <url>
+    <loc>https://chromite.seizia.com/ko/offline-database-client.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/offline-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/offline-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/offline-database-client.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/offline-database-client.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/offline-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/offline-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/offline-database-client.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/ko/ai-database-client.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/ai-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/ai-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ai-database-client.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/ai-database-client.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/ai-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/ai-database-client.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/ai-database-client.html"/>
+  </url>
+  <url>
     <loc>https://chromite.seizia.com/ko/free-database-tool.html</loc>
     <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/free-database-tool.html"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/free-database-tool.html"/>
