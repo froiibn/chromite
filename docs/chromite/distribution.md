@@ -386,6 +386,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 | `/ko|en/support.html` | 기능과 지원 범위: 데이터베이스(행 111개) × 기능(열 17개) 표, 찾기 칸, 열 설명, 데이터베이스별 기능, 라이선스와 출처(아래 "기능과 지원 범위 페이지") |
 | `/ko|en/privacy.html` | 개인정보: 업데이트 확인은 고정 User-Agent만 보낸다, Chromite Agent(설정 전에는 보내지 않음, 무엇을 어느 제공자로 보내는지, API 키 저장 위치, 로컬 MCP 서버), 사이트에 쿠키·분석 없음, 접속 기록 30일 |
 | `/favicon.ico` | 16·32·48px 아이콘(아래 "파비콘과 공유 이미지") |
+| `/robots.txt`, `/sitemap.xml` | 검색 엔진용(아래 "검색 엔진용 정보") |
 | `/assets/` | `site.css`, `site.js`, `reveal.js`(무대의 한 번 등장과 반복 재생 켜고 끄기), `support.js`(지원 범위 표의 찾기 칸), `lang.js`, `chromite-icon.svg`(`chromite_logo_pack/chromite_icon_64.svg`), `fonts/`(Pretendard 1.3.9 웹 부분 집합 Regular·SemiBold, `OFL.txt`), `shots/`(앱 화면 WebP 4장: 첫 화면은 `-dark`, `-light`는 공유 이미지 생성기 입력, `shots/tour/` 기능 장면 화면 14장 `-dark`), `icons/`(Octicons 19.33.0 GitHub 마크 16·24, `LICENSE-octicons.txt`, 사이트 아이콘 PNG 3장), `og/`(공유 이미지 2장, `og-<언어>-3.png`), `brand/`(워드마크·가로 로고 SVG, 밝은·어두운 글자 각 2장, [branding.md](branding.md) "사이트의 로고") |
 
 모든 페이지 머리글 왼쪽에 워드마크(`CHROMITE` 글자만, 홈으로 가는 링크), 오른쪽에 메뉴(다운로드, 지원 범위, 변경 내역, 개인정보)와 GitHub 마크와 저장소 링크(`https://github.com/froiibn/chromite`)가 있고,
@@ -538,8 +539,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 - 제목과 부제(사용자 결정, 2026-11-08. 처음 고른 "누구나 안전하게 다루는"에 "편하게"를 더함: 쿼리 라이브러리가 편한 쪽, 트랜잭션 기능이 안전한 쪽):
   - 한국어: "누구나 편하고 안전하게 다루는 데이터베이스 도구" / "시스템·애플리케이션 운영자도 조회부터 데이터 수정까지 쉽고 실수 없이"
   - 영어: "A database tool anyone can use easily and safely" / "Even system and application operators can query and fix data with ease and without slip-ups"
-  - 쓰는 곳: 첫 화면(`.hero-sub`·`.hero-lead`), 홈의 `description`·`og:description`·`twitter:description`("Chromite - 제목. 부제. Windows와 macOS용 설치 파일을 받습니다."),
-    공유 이미지(생성기 `OG_COPY`), 7쪽의 `og:image:alt`·`twitter:image:alt`. 문구를 바꾸면 이 네 곳을 같이 고치고 생성기를 다시 실행한다.
+  - 쓰는 곳: 첫 화면(`.hero-sub`·`.hero-lead`), 공유 이미지(생성기 `OG_COPY`), 모든 쪽의 `og:image:alt`·`twitter:image:alt`. 문구를 바꾸면 이 세 곳을 같이 고치고 생성기를 다시 실행한다.
+    홈의 설명 태그 3개는 2026-12-24부터 검색용 문구를 쓴다(아래 "검색 엔진용 정보").
 - 첫 화면 근거 두 묶음(`.hero-proof`). 문장마다 지금 앱에서 참인지 코드로 확인했다:
   - 편하게: 자주 쓰는 쿼리를 쿼리 라이브러리에 저장하고 값만 넣어 실행(#137, 실행할 때 매개 변수 대화상자. 공유 이미지 촬영 중에도 "Parameters - …" 창이 뜸),
     팀과 공유 폴더나 Git으로 함께 씀(#112, 라이브러리 루트, `library_git_pull`·`library_git_commit_push`).
@@ -551,6 +552,7 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
     직접 켠 유휴 트랜잭션 자동 롤백(알림이 뒤따름)뿐이다. 2차 수정부터 이 줄은 "묻지 않고 커밋하지 않음, 자동 롤백은 켠 경우에만"이다(아래).
 - 2026-11-08 2차 수정(아래 "2차 수정 요청" 11·13번): 홈에는 데이터베이스 이름과 데이터베이스·드라이버 수를 쓰지 않는다. 위에 적은 서버 관리 장면의 DB 나열, Agent 장면의 네 DB 문장,
   미리 설치된 드라이버 이름은 모두 홈에서 빠지고, 데이터베이스별 세부 사항은 지원 범위 페이지(`support.html`)에만 둔다. 변경 내역의 지난 기록은 그대로다.
+  예외는 화면에 보이지 않는 `<head>`의 제목·설명과 JSON-LD다(2026-12-24, 아래 "검색 엔진용 정보").
 
 ### 1차 수정 요청 (2026-11-08)
 
@@ -694,9 +696,32 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   색은 디자인 토큰(바탕 `#F7F8FA`, 글 `#1E1F22`·`#6C707E`, 테두리 `#DFE1E5`)이고 그라데이션 바탕은 없다.
 - 모든 페이지(`/`, `/ko|en/`, 변경 내역, 개인정보)의 `<head>`: 아이콘 링크 5개, `<link rel="canonical">`(https://chromite.seizia.com/… ), `og:type`·`og:site_name`·`og:title`·
   `og:description`·`og:url`·`og:image`(절대 https 주소)·`og:image:type`·`og:image:width`·`og:image:height`·`og:image:alt`·`og:locale`(`ko_KR`/`en_US`)·
-  `og:locale:alternate`, `twitter:card=summary_large_image`와 같은 제목·설명·이미지. 제목·설명은 그 페이지의 `<title>`·`description`(홈은 "Chromite - 데이터베이스 워크벤치").
+  `og:locale:alternate`, `twitter:card=summary_large_image`와 같은 제목·설명·이미지. 제목·설명은 그 페이지의 `<title>`·`description`과 같다(`/`만 "Chromite - Database Workbench").
   언어 선택 페이지 `/`는 영어 이미지를 쓴다.
 - `site.webmanifest`는 만들지 않았다: CSP에 `manifest-src`가 없어 `default-src 'none'`이 매니페스트를 막는다. CSP를 바꾸지 않기로 했으므로 넣어도 쓰이지 않는다.
+
+### 검색 엔진용 정보 (2026-12-24)
+
+목적: 제품 이름을 모르는 사람이 "무료 DB 툴", "free sql client" 같은 말로 찾을 때 사이트가 나오게 한다. 화면의 디자인과 글은 바꾸지 않고 `<head>`와 루트 파일만 다룬다.
+
+- **제목·설명**: 한국어·영어 8쪽의 `<title>`·`description`은 쪽마다 다르고, `og:`·`twitter:`의 제목·설명은 그것과 같은 글자다(고칠 때 한 쪽에서 여섯 곳을 같이 고친다).
+  홈과 지원 범위 제목에는 사람들이 검색하는 데이터베이스 이름(Oracle, PostgreSQL, MySQL, SQL Server)을 쓴다. 홈 화면에 이름을 쓰지 않는 까닭(네 DB만 된다는 오해,
+  위 "데이터베이스 지원 문구")은 그대로이므로, 홈 설명에는 "JDBC 드라이버가 있는 데이터베이스"를 함께 적는다. MySQL 드라이버는 미리 설치되지 않으므로 이 네 이름에 "미리 설치"를 붙이지 않는다.
+  다른 제품 이름은 쓰지 않는다.
+- **hreflang**: 모든 쪽이 `ko`, `en`, `x-default`를 절대 주소로 적는다. 검색 엔진은 서로 가리키는 링크만 믿으므로 자기 언어도 넣고, 한 쌍의 두 쪽은 같은 세 줄을 갖는다.
+  홈의 `x-default`는 언어 선택 `/`이고 `/`도 같은 세 줄을 갖는다. 나머지 쪽은 언어 선택 쪽이 없어 영어 쪽이 `x-default`다.
+- **`/sitemap.xml`**: 한국어·영어 8쪽과 쪽마다 같은 hreflang 세 줄. `/`는 스크립트로 다른 쪽에 보내는 쪽이라 목록에는 넣지 않고 `x-default`로만 적는다.
+  `lastmod`는 적지 않는다: 손으로 관리해야 하고 틀리면 검색 엔진이 무시한다.
+- **`/robots.txt`**: 모두 허용하고 사이트맵 주소를 적는다. `/downloads/`를 막지 않는다: 홈이 `/downloads/releases.js`를 읽어 다운로드 블록을 채우고, 막으면 서버가 붙이는
+  `X-Robots-Tag: noindex`도 검색 엔진이 읽지 못한다.
+- **JSON-LD `SoftwareApplication`**: 홈 두 쪽에만. 쪽에 적힌 사실(무료, 지원 환경, 언어, 라이선스, 다운로드·변경 내역 주소)만 적고 평점·후기는 넣지 않는다.
+  버전(`softwareVersion`)과 설치 파일 주소는 릴리스마다 낡으므로 넣지 않고, `downloadUrl`은 다운로드 블록(`#download`), `releaseNotes`는 변경 내역을 가리킨다. `description`은 그 쪽의 `description`과 같다.
+- **쪽을 더하거나 지울 때**: 같은 PR에서 두 언어를 함께 한다.
+  1. 새 쪽의 `<head>`에 `canonical`, 고유한 제목·설명(여섯 곳), hreflang 세 줄(두 언어 쪽이 같게)을 넣는다.
+  2. `sitemap.xml`에 `<url>` 두 개(ko, en)를 더하고 hreflang 세 줄을 쪽과 같게 적는다. 지운 쪽은 `<url>`과 다른 쪽의 링크를 함께 뺀다.
+  3. 사이트맵이 XML로 읽히는지, 모든 주소가 `site/`의 파일과 맞는지, 두 쪽이 서로 가리키는지 확인한다.
+- **배포**: 따로 바꿀 것이 없다. `deploy-chromite-site.ps1`이 `site/` 전체를 복사하고 `deploy-remote.sh`가 `site/*`의 모든 항목을 옮기며, Caddy `file_server`가 루트 파일도 그대로 내보낸다.
+  하네스는 릴리스 태그의 `site/`를 올리므로 다음 릴리스 배포 때 나간다. 배포 뒤 확인 목록에는 두 파일이 없으므로 처음 나갈 때 `/robots.txt`와 `/sitemap.xml`이 200인지와 형식(`text/plain`, XML)을 따로 본다.
 
 ### CSP와 `releases.js`
 
@@ -705,7 +730,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
 
 - `connect-src`가 없어 페이지가 `fetch('/downloads/releases.json')`을 할 수 없다. CSP를 바꾸지 않고 `releases.sh`가 같은 JSON을 스크립트 `releases.js`로도 쓰고,
   페이지가 `<script src="/downloads/releases.js">`로 읽는다. `/downloads/`의 JSON이 아닌 파일에 붙는 `Content-Disposition: attachment`는 스크립트 실행에 영향이 없다(리허설에서 확인).
-- 사이트에 필요한 CSP: 지금 것 그대로. 인라인 스크립트·스타일 없음(외부 `site.css`), 외부 출처 없음(글꼴도 같은 출처).
+- 사이트에 필요한 CSP: 지금 것 그대로. 실행되는 인라인 스크립트·인라인 스타일 없음(외부 `site.css`), 외부 출처 없음(글꼴도 같은 출처).
+  홈의 `<script type="application/ld+json">`은 브라우저가 실행하지 않는 데이터라 `script-src 'self'`에 걸리지 않는다(같은 CSP를 붙인 로컬 서버와 헤드리스 Edge로 확인, 콘솔 오류 없음).
   나중에 `connect-src 'self'`를 더하면 `releases.js` 없이 `releases.json`을 바로 읽게 바꿀 수 있다.
 - 피드에 파일별 날짜가 없어서 게시일은 `releases.js`의 `chromiteReleaseDates`(서버에 올라간 시각)로 보여 준다.
 - 밝은·어두운 테마는 OS 설정(`prefers-color-scheme`)을 따른다. 색은 앱의 디자인 토큰([design-spec.md](design-spec.md))과 같다.
@@ -1388,3 +1414,5 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-18 26.2.7 릴리스 기록(하네스 `record`): 26.2.6 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-22 26.3.0 준비(`chromite/release-26-3-0`): CUBRID connections fail on unreadable server info, Agent refuses SQL reads on one-session connections, result grid freeze/replace/own window, overloaded routine drops, Object Explorer refresh, DDL and Schema Compare fixes
 - 2026-12-22 26.3.0 릴리스 기록(하네스 `record`): 26.2.7 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
+- 2026-12-24 사이트의 검색 엔진용 정보(`chromite/task-695-site-seo-base`): `robots.txt`, `sitemap.xml`, 8쪽의 제목·설명, 절대 주소 hreflang과 `x-default`, 홈의 JSON-LD("사이트" > "검색 엔진용 정보").
+  화면 글과 디자인은 그대로다. 다음 배포 때 나간다.

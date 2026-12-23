@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Every ko/en page with its language alternates, the same as the hreflang links in the page. Add both languages when a page is added. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://chromite.seizia.com/ko/</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/ko/support.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/support.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/support.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/support.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/support.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/support.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/support.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/support.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/ko/changelog.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/changelog.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/changelog.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/changelog.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/changelog.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/changelog.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/changelog.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/changelog.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/ko/privacy.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/privacy.html"/>
+  </url>
+  <url>
+    <loc>https://chromite.seizia.com/en/privacy.html</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://chromite.seizia.com/ko/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://chromite.seizia.com/en/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://chromite.seizia.com/en/privacy.html"/>
+  </url>
+</urlset>
