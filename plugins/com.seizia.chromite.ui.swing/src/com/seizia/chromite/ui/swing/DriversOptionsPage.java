@@ -48,7 +48,7 @@ import java.util.Objects;
  * 설계:
  * <ul>
  *     <li>드라이버 폴더({@code ui.drivers.home}): {@code DriverDescriptor.getCustomDriversHome}이 드라이버 파일을 찾고 내려받을 때마다 읽는다.
- *     파일 원본({@code ui.drivers.sources}, {@code |}로 나눔): Maven이 아닌 드라이버 파일과 네이티브 클라이언트를 받을 주소
+ *     파일 원본({@code ui.drivers.sources}, {@code |}로 나눔): {@code repo:/} 파일을 받을 주소. 전에 복사한 드라이버의 저장된 설정에만 그런 파일이 있다
  *     ({@code DriverLibraryRepository}, 첫 줄이 주 원본). 업데이트 뒤 라이브러리 버전({@code ui.drivers.version.update}): 드라이버 설정을 읽을 때
  *     ({@code DriverDescriptorSerializerLegacy}) 저장된 버전이 제품의 버전보다 낮으면 지운다. 이 페이지는 기본값을 바꾸지 않는다(파일 원본의 기본값은
  *     모델에 있다).</li>
@@ -66,6 +66,8 @@ import java.util.Objects;
  * - 2026-11-08 최초 작성 (docs/chromite/swing-options.md "남은 키 (2026-11-08 오후)")
  * - 2026-11-12 Options 저장 표준: 프록시 인증 정보·저장소 목록의 바뀐 수와 되돌리기, 저장 실패는 대화상자 대신 페이지 아래 줄에,
  *   저장소의 스냅숏 체크 상자는 값(앱 변경 #59, docs/chromite/swing-options.md "옵션 화면 모양과 저장 (#59)")
+ * - 2026-12-25 파일 원본이 받는 것을 주석에 바로 적음: 제품의 드라이버와 네이티브 클라이언트는 여기서 받지 않는다(작업 714,
+ *   docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 final class DriversOptionsPage extends SettingsPage {
 

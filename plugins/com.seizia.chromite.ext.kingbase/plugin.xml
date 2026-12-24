@@ -23,8 +23,7 @@
                 parent="postgresql"
                 label="Kingbase"
                 icon="icons/kingbase_icon.png"
-                dialect="kingbase"
-                inheritClients="false">
+                dialect="kingbase">
                      
             <treeInjection path="postgresql/database/schema/procedure" remove="true"/>
             <treeInjection path="postgresql/database/schema" after="index">

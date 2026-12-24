@@ -69,6 +69,8 @@ import java.util.*;
  * - 2026-12-02 Chromite: 작업의 연결을 저장된 설정에서 알려 줌({@link DBTTaskInfoCollector}). 작업 실행기가 데이터베이스를 바꾸는 형식의
  *   작업(복원, 스크립트 실행)을 읽기 전용 연결에서 도구를 시작하기 전에 거절한다(앱 변경 226,
  *   docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
+ * - 2026-12-25 Chromite: 도구를 시작하기 전에 클라이언트 파일을 내려받던 단계를 지움(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeToolSettings<BASE_OBJECT>, BASE_OBJECT extends DBSObject, PROCESS_ARG> implements DBTTaskHandler, DBTTaskImportTransformer, DBTTaskInfoCollector {
 
@@ -150,7 +152,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
         return true;
     }
 
-    private void validateClientHome(DBRProgressMonitor monitor, SETTINGS settings) throws DBCException {
+    private void validateClientHome(SETTINGS settings) throws DBCException {
         DBPDataSourceContainer dataSourceContainer = settings.getDataSourceContainer();
         if (isNativeClientHomeRequired()) {
             String clientHomeId = dataSourceContainer.getConnectionConfiguration().getClientHomeId();
@@ -179,19 +181,6 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
             if (settings.getClientHome() == null) {
                 throw new DBCException("Local client home '" + clientHomeId + "' not found");
             }
-        }
-
-        DBPNativeClientLocation clientHome = settings.getClientHome();
-        if (!isNativeClientHomeRequired() || clientHome == null) {
-            return;
-        }
-        try {
-            clientHome.validateFilesPresence(monitor);
-        } catch (DBException e) {
-            throw new DBCException("Error downloading client file(s)", e);
-        } catch (InterruptedException e) {
-            // ignore
-            throw new DBCException("Client file download interrupted", e);
         }
     }
 
@@ -350,7 +339,7 @@ public abstract class AbstractNativeToolHandler<SETTINGS extends AbstractNativeT
     }
 
     protected boolean doExecute(DBRProgressMonitor monitor, DBTTask task, SETTINGS settings, Log log) throws DBException, InterruptedException {
-        validateClientHome(monitor, settings);
+        validateClientHome(settings);
 
         long startTime = System.currentTimeMillis();
 

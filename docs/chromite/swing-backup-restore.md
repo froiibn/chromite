@@ -21,14 +21,13 @@ Object Explorer의 데이터베이스 노드에서 SSMS처럼 **Tasks ▸ Back U
 | `SqlServerBackupDialog` (새) | 같은 곳 | 일반 / 미디어 옵션 / 백업 옵션 |
 | `SqlServerRestoreDialog` (새) | 같은 곳 | 일반(백업 파일·대상·백업 세트) / 파일(WITH MOVE) / 옵션 |
 | `NativeBackupRestoreDialog` (새) | 같은 곳 | PostgreSQL·MySQL 백업·복원: 일반(PostgreSQL 백업 범위) / 개체(백업, 2026-11-08) / 옵션 / 로컬 클라이언트(도구 계정, 추가 인수, 명령줄 미리 보기) |
-| `NativeBackupRestore` (새, 2026-11-08) | `com.seizia.chromite.model.admin` (`.nativetool`) | PostgreSQL·MySQL 네이티브 도구 작업의 화면과 상관없는 부분: 메뉴 조건(`isSupported`), 로컬 클라이언트 목록(`findLocalClients`, 내려받는 클라이언트 제외), 작업 형식, 명령줄(`getCommandLine`), 처리기 실행(`execute`, pg_restore 종료 코드 1). 대화상자와 Chromite Agent 도구(`dumpDatabase`, `restoreDump`, [ai-agent.md](ai-agent.md))가 함께 쓴다 |
+| `NativeBackupRestore` (새, 2026-11-08) | `com.seizia.chromite.model.admin` (`.nativetool`) | PostgreSQL·MySQL 네이티브 도구 작업의 화면과 상관없는 부분: 메뉴 조건(`isSupported`), 로컬 클라이언트 목록(`findLocalClients`), 작업 형식, 명령줄(`getCommandLine`), 처리기 실행(`execute`, pg_restore 종료 코드 1). 대화상자와 Chromite Agent 도구(`dumpDatabase`, `restoreDump`, [ai-agent.md](ai-agent.md))가 함께 쓴다 |
 | `BackupRestoreCommands` (새) | 같은 곳 | 메뉴를 켤 조건, DB 종류별 대화상자 열기 |
 | `internal/BackupRestoreMessages` (새) | 같은 곳 | 화면 문구(영어 기본 + `_ko`) |
 | `ObjectExplorerPanel` (변경) | 같은 곳 | Tasks 메뉴에 Back Up… / Restore… 두 항목과 켜기 조건(작은 훅) |
 
 모델 클래스는 SWT·Swing에 기대지 않는다. `com.seizia.chromite.model.admin`은 이미 `ext.mssql`과 `model.jdbc`를 쓰고 `.mssql` 패키지를 내보내므로
-MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패키지를 더하면서 `model.admin`이 `registry`(`TaskPreferenceStore`,
-`RemoteNativeClientLocation`)와 `tasks.native`를 `Require-Bundle`에 더하고 `.nativetool`을 내보낸다. Swing 번들도 새 `Require-Bundle`이 없다. `com.seizia.chromite.tasks.native`는 `ext.postgresql`이
+MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패키지를 더하면서 `model.admin`이 `registry`(`TaskPreferenceStore`)와 `tasks.native`를 `Require-Bundle`에 더하고 `.nativetool`을 내보낸다. Swing 번들도 새 `Require-Bundle`이 없다. `com.seizia.chromite.tasks.native`는 `ext.postgresql`이
 `visibility:=reexport`로 다시 내보내고, `registry`(`TaskPreferenceStore`, `DriverDescriptor`)·`ext.postgresql`·`ext.mysql`은 이미 쓰고 있었다.
 `tasks.native`는 SWT에 기대지 않는다(`Require-Bundle: model, model.sql, registry`). 그래서 SWT에서 떼어 낼 모델 부분이 없었다.
 
@@ -116,9 +115,10 @@ MANIFEST·feature·pom은 바꾸지 않았다. 2026-11-08에 `.nativetool` 패�
 - 2026-11-08 같은 대화상자에 세 번째 방식 "네이티브 클라이언트로 스크립트 실행"(psql, mysql, sqlplus)을 더하고, 설정을 작업으로 저장해 Database Tasks 보기에서
   다시 실행·편집하게 했다. 로컬 클라이언트는 연결 편집기(연결 속성)에서도 고른다. 자세한 것은 [swing-database-tasks.md](swing-database-tasks.md).
 - 파일은 **이 컴퓨터의 파일**이다(도구가 로컬에서 읽고 쓴다). 파일 이름 기본값은 SWT와 같은 `dump-${database}-${timestamp}` + 형식의 확장자.
-- **로컬 클라이언트**: 목록은 드라이버의 사용자 위치와 클라이언트 관리자가 찾은 설치(Windows 레지스트리 등)다. **내려받는 클라이언트**
-  (`RemoteNativeClientLocation`, 처음 쓸 때 원격 저장소에서 받음)는 넣지 않는다 — 클라이언트 도구를 묻지 않고 내려받지 않으려는 것이다.
-  처리기는 연결의 `clientHomeId`가 비어 있으면 목록 첫 항목(내려받는 클라이언트일 수 있음)을 고르므로, 실행 전에 늘 고른 로컬 위치를 연결에 저장한다.
+- **로컬 클라이언트**: 목록은 드라이버의 사용자 위치와 클라이언트 관리자가 찾은 설치(Windows 레지스트리 등)다. Chromite는 클라이언트를 내려받지 않는다.
+  DBeaver 서버에서 받던 클라이언트의 정의(`plugin.xml`의 `nativeClients`)와 그 코드는 2026-12-25에 지웠다(작업 714). 그런 클라이언트의 ID(`postgresql_client` 등)를 가진 연결
+  (DBeaver에서 가져온 것)은 클라이언트가 없는 연결로 다룬다. 전에도 화면·저장된 작업·예약 실행·Agent가 모두 그 ID를 받지 않았으므로 달라지는 것은 없다.
+  처리기는 연결의 `clientHomeId`가 비어 있으면 찾은 첫 클라이언트를 고르므로, 실행 전에 늘 고른 로컬 위치를 연결에 저장한다.
   찾아보기로 더한 폴더는 드라이버를 "수정됨"(`setModified(true)`)으로 표시한 뒤 저장한다. `drivers.xml`에는 수정된 드라이버만 쓰이므로
   표시하지 않으면 다시 시작한 뒤 폴더가 사라진다(확인 중에 발견). SWT `ClientHomesPanel`(:300-318)도 표시하지 않아 같은 문제가 있을 수 있다(SWT라 고치지 않음).
   로컬 클라이언트가 없으면 "로컬 클라이언트가 설치되어 있지 않습니다… 찾아보기…로 폴더를 선택하십시오."를 보이고 실행하지 않는다.
@@ -215,7 +215,7 @@ ext.postgresql.ui `PostgreBackupWizardPageObjects`·`PostgreBackupWizardPageSett
   예외: 2026-11-07에 빈 출력 파일을 지우도록 tasks.native `AbstractNativeToolHandler`와 ext.mysql `MySQLDatabaseExportHandler`를 고쳤다(SWT에도 적용, 위 "실패한 백업과 psql 오류").
   2026-11-08에 도구 계정에 암호가 없을 때 연결의 암호를 넘기지 않도록 ext.postgresql `PostgreNativeToolHandler`와 ext.mysql `MySQLNativeToolHandler`를 고쳤다(위 "고급 백업·복원").
 - DBeaver CE에 없는 SQL Server 백업·복원을 더했다.
-- PostgreSQL·MySQL은 DBeaver와 같은 처리기를 쓰되, 내려받는 클라이언트를 목록에서 뺐다(위 "로컬 클라이언트").
+- PostgreSQL·MySQL은 DBeaver와 같은 처리기를 쓰되, 클라이언트를 내려받는 기능은 없다(위 "로컬 클라이언트").
 
 ## 확인 (2026-11-06)
 
@@ -366,3 +366,5 @@ MariaDB는 공용 컨테이너의 `chr_native_backup_adv`(테이블 a·b·c, 뷰
   `chromite/backup-restore-open-transaction`, [transactions.md](transactions.md) "SQL Server 백업·복원의 트랜잭션"). 회귀 테스트는 실행하지 않았다
 - 2026-12-15 MySQL/MariaDB 백업에서 여러 데이터베이스를 한 번에 고름(앱 변경 363, P15, `chromite/port-mysql-dump-several-databases`): 개체 페이지의 데이터베이스 목록,
   데이터베이스마다 mysqldump 한 번, 겹치는 파일 이름 거절, 저장된 작업에 여러 데이터베이스. "고급 백업·복원"·"확인 (2026-12-15, MySQL 여러 데이터베이스)" 절. 회귀 테스트는 실행하지 않았다
+- 2026-12-25 내려받는 네이티브 클라이언트의 정의와 코드를 지움(작업 714): `nativeClients`·`inheritClients`, `NativeClientDescriptor`·`NativeClientDistributionDescriptor`·`NativeClientFileDescriptor`·
+  `RemoteNativeClientLocation`, `DBPNativeClientLocation.validateFilesPresence`. "로컬 클라이언트" 설명을 고침. 회귀 테스트는 실행하지 않았다

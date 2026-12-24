@@ -484,12 +484,10 @@
 
                     <file type="jar" path="maven:/net.sourceforge.jtds:jtds:RELEASE" bundle="!drivers.jtds"/>
                     <file type="license" path="licenses/external/lgpl-2.1.txt"/>
-                    <file type="lib" os="win32" arch="x86" path="repo:/drivers/jtds/SSO/x86/ntlmauth.dll" bundle="!drivers.jtds"/>
-                    <file type="lib" os="win32" arch="x86_64" path="repo:/drivers/jtds/SSO/x64/ntlmauth.dll" bundle="!drivers.jtds"/>
 
                     <file type="license" path="drivers/jtds/LICENSE.txt" bundle="drivers.jtds"/>
                     <file type="jar" path="drivers/jtds" bundle="drivers.jtds"/>
-                    <file type="lib" os="win32" arch="x86_64" path="drivers/jtds/SSO/x64/ntlmauth.dll" bundle="drivers.jtds"/>
+                    <file type="lib" os="win32" arch="x86_64" path="drivers/jtds/SSO/x64/ntlmauth.dll" optional="true"/>
                 </driver>
 
                 <!-- Sybase -->
@@ -556,11 +554,10 @@
                     <parameter name="native-format-timestamp" value="'{ts '''yyyy-MM-dd HH:mm:ss.ffffff'''}'"/>
                     <parameter name="native-format-time" value="''HH:mm:ss.SSS''"/>
 
-                    <file type="jar" path="repo:/drivers/sybase/jconnect/jconn4.jar" bundle="!drivers.sybase.jconnect"/>
-                    <file type="license" path="repo:/drivers/sybase/jconnect/LICENSE.txt" bundle="!drivers.sybase.jconnect"/>
+                    <file type="jar" path="drivers/sybase/jconnect/jconn4.jar" bundle="!drivers.sybase.jconnect"/>
 
                     <file type="jar" path="drivers/sybase/jconnect" bundle="drivers.sybase.jconnect"/>
-                    <file type="license" path="drivers/sybase/jconnect/LICENSE.txt" bundle="drivers.sybase.jconnect"/>
+                    <file type="license" path="drivers/sybase/jconnect/LICENSE.txt" optional="true"/>
                 </driver>
                 <driver
                         id="sypase_jconn"
@@ -587,11 +584,10 @@
                     <parameter name="native-format-timestamp" value="'{ts '''yyyy-MM-dd HH:mm:ss.ffffff'''}'"/>
                     <parameter name="native-format-time" value="''HH:mm:ss.SSS''"/>
 
-                    <file type="jar" path="repo:/drivers/sybase/jconnect/jconn4.jar" bundle="!drivers.sybase.jconnect"/>
-                    <file type="license" path="repo:/drivers/sybase/jconnect/LICENSE.txt" bundle="!drivers.sybase.jconnect"/>
+                    <file type="jar" path="drivers/sybase/jconnect/jconn4.jar" bundle="!drivers.sybase.jconnect"/>
 
                     <file type="jar" path="drivers/sybase/jconnect" bundle="drivers.sybase.jconnect"/>
-                    <file type="license" path="drivers/sybase/jconnect/LICENSE.txt" bundle="drivers.sybase.jconnect"/>
+                    <file type="license" path="drivers/sybase/jconnect/LICENSE.txt" optional="true"/>
                 </driver>
 
                 <provider-properties drivers="*">

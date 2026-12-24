@@ -79,7 +79,7 @@ import java.util.stream.Stream;
  *     도구 인수로 채운다. 암호는 명령줄에 없다(처리기가 PGPASSWORD·MYSQL_PWD 환경 변수로 넘김). 확인 요청에 실제로 실행할 명령줄을 보인다.</li>
  *     <li>로컬 클라이언트는 <b>연결의 로컬 클라이언트 설정</b>({@code clientHomeId}, 연결 편집기의 로컬 클라이언트 칸이나 백업·복원 대화상자의
  *     로컬 클라이언트 페이지가 저장)만 쓴다.
- *     설정이 없거나, 내려받는 클라이언트를 가리키거나, 도구가 그 폴더에 없으면 무엇을 하면 되는지 알리고 실행하지 않는다. 모델이 실행 파일
+ *     설정이 없거나, 이 컴퓨터에 없는 클라이언트를 가리키거나, 도구가 그 폴더에 없으면 무엇을 하면 되는지 알리고 실행하지 않는다. 모델이 실행 파일
  *     폴더를 인수로 고르게 하지 않은 것은 모델이 고른 실행 파일을 돌리는 길을 만들지 않으려는 것이다. 클라이언트를 내려받지 않는다.</li>
  *     <li>파일은 Chromite가 도는 이 컴퓨터의 파일이다. 경로는 절대 경로여야 하고, 백업은 있는 파일을 덮어쓰지 않는다(새 경로만).
  *     {@code ${…}} 변수는 받지 않는다(확인한 명령과 실행하는 명령이 같도록).</li>
@@ -101,6 +101,8 @@ import java.util.stream.Stream;
  *   연결한 뒤 만든 데이터베이스는 "is not on connection"이었다 (결함 575, docs/chromite/ai-agent.md "모델에서 이름 찾기")
  * - 2026-12-21 도구 출력의 긴 줄을 자를 때 두 반쪽 문자를 가르지 않음({@link AITextUtils#characterEnd})
  *   (결함 653, docs/chromite/ai-agent.md "두 반쪽 문자를 가르지 않는 자르기")
+ * - 2026-12-25 내려받는 클라이언트를 거절하던 분기를 지움: 그런 클라이언트의 정의가 없어져, 그것을 가리키던 연결은 "이 컴퓨터에 없음"으로
+ *   거절한다(작업 714, docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 final class NativeBackupTools {
 
@@ -310,7 +312,7 @@ final class NativeBackupTools {
     }
 
     /**
-     * The local client of the connection's Local Client setting; never one that would be downloaded.
+     * The local client of the connection's Local Client setting.
      */
     @NotNull
     private static DBPNativeClientLocation findClient(
@@ -337,15 +339,8 @@ final class NativeBackupTools {
                 return location;
             }
         }
-        for (DBPNativeClientLocation location : container.getDriver().getNativeClientLocations()) {
-            if (location.getName().equals(id) && !NativeBackupRestore.isLocal(location)) {
-                throw new DBException("The Local Client setting of connection '" + container.getName() + "' is a client that " +
-                    "would be downloaded on first use; Chromite Agent does not download client tools. Choose a local folder " +
-                    "instead. " + howTo + "." + foundText);
-            }
-        }
         throw new DBException("The Local Client '" + id + "' of connection '" + container.getName() + "' is not on this " +
-            "computer any more. " + howTo + "." + foundText);
+            "computer. " + howTo + "." + foundText);
     }
 
     @NotNull

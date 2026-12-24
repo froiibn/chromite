@@ -29,8 +29,8 @@
   특히 `load-optional-dependencies="true"`인 ClickHouse, Databend, JDBCX, Redshift, TiDBLake는 선택 의존성까지 받으므로 실제 크기가 더 클 수 있다.
 - **크기:** 저장소에 HTTP HEAD 요청을 보내 받은 `Content-Length`의 합(의존성 포함, 1MB = 10⁶ bytes).
   jar는 이미 압축돼 있어 설치 파일 크기도 이와 비슷하다.
-- **`repo:/` 파일:** `repo:/`는 `ui.drivers.sources` 기본값인 `https://dbeaver.io/files/jdbc/`(DBeaver 소유 서버)에서 받는다
-  ([ModelPreferences.java:411](../../plugins/com.seizia.chromite.model/src/com/seizia/chromite/ModelPreferences.java:411)).
+- **`repo:/` 파일:** 조사 때는 `ui.drivers.sources` 기본값인 DBeaver 소유 서버(`https://dbeaver.io/files/jdbc/`)에서 받았다. 2026-12-25부터 받지 않고
+  사용자가 추가한다([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일"). 아래 표의 출처는 조사한 곳이다.
 
 ## 분류 기준
 
@@ -164,7 +164,7 @@
 | Google Cloud SQL - PostgreSQL | `postgresql` 42.7.14<br>`postgres-socket-factory` 1.30.2 (RELEASE) | Apache-2.0 | [repo1.maven.org](https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.14/postgresql-42.7.14.pom) | 61.5 | A | Google Cloud SDK 의존성 78개 |
 | Yellowbrick | `yellowbrick-jdbc` 0.9.3 | MIT | [repo1.maven.org](https://repo1.maven.org/maven2/io/yellowbrick/yellowbrick-jdbc/0.9.3/yellowbrick-jdbc-0.9.3.pom) | 2.5 | A |  |
 | OceanBase | `oceanbase-client` 2.4.18 | LGPL-2.1 | [repo1.maven.org](https://repo1.maven.org/maven2/com/oceanbase/oceanbase-client/2.4.18/oceanbase-client-2.4.18.pom) | 1.2 | A |  |
-| jTDS (SQL Server Old, Sybase jTDS) | `jtds` 1.3.1 (RELEASE) | LGPL-2.1 | [repo1.maven.org](https://repo1.maven.org/maven2/net/sourceforge/jtds/jtds/1.3.1/jtds-1.3.1.pom) | 0.4 | A | `ntlmauth.dll`(x86·x64)은 DBeaver 서버(`repo:/`)에서 받는다. jTDS 배포본 구성 요소 |
+| jTDS (SQL Server Old, Sybase jTDS) | `jtds` 1.3.1 (RELEASE) | LGPL-2.1 | [repo1.maven.org](https://repo1.maven.org/maven2/net/sourceforge/jtds/jtds/1.3.1/jtds-1.3.1.pom) | 0.4 | A | `ntlmauth.dll`은 내려받지 않는다(2026-12-25, 사용자가 추가). jTDS 배포본 구성 요소 |
 | Snowflake | `snowflake-jdbc` 4.3.4 | Apache-2.0 | [repo1.maven.org](https://repo1.maven.org/maven2/net/snowflake/snowflake-jdbc/4.3.4/snowflake-jdbc-4.3.4.pom) | 106.9 | A | 의존성을 모두 포함한 단일 jar |
 | Databricks | `databricks-jdbc` 3.4.4 | Apache-2.0 | [repo1.maven.org](https://repo1.maven.org/maven2/com/databricks/databricks-jdbc/3.4.4/databricks-jdbc-3.4.4.pom) | 43.0 | A | 오픈소스 드라이버(3.x). 단일 jar |
 | Google BigQuery | `google-cloud-bigquery-jdbc` 1.2.0 | Apache-2.0 (의존성 Apache·BSD·MIT·Go License·Public Domain) | [repo1.maven.org](https://repo1.maven.org/maven2/com/google/cloud/google-cloud-bigquery-jdbc/1.2.0/google-cloud-bigquery-jdbc-1.2.0.pom) | 63.0 | A | Google 자체 드라이버. 의존 jar 107개. 최신 1.8.0 |
@@ -245,7 +245,7 @@ Oracle은 위 주요 DB 표에 있다.
 | Altibase | `altibase-jdbc` 7.1.0.9.0 | Commercial License (POM) | [repo1.maven.org](https://repo1.maven.org/maven2/com/altibase/altibase-jdbc/7.1.0.9.0/altibase-jdbc-7.1.0.9.0.pom) | 0.7 | B | 약관 원문 없음(POM은 회사 홈페이지만 가리킴) |
 | Ingres (Actian) | `iijdbc` 12.0-4.4.4 | Actian Commercial | [communities.actian.com](https://communities.actian.com/s/supportservices/policy/policy-license-terms) | 0.6 | B | 약관 페이지가 스크립트로 렌더링돼 직접 확인하지 못함 |
 | InterSystems IRIS | `intersystems-jdbc` 3.10.5 | InterSystems 약관(IERTU) | [www.intersystems.com](https://www.intersystems.com/IERTU/) | 0.6 | B | 약관 페이지 접근 거부(403). plugin.xml은 MIT로 표기 |
-| InterSystems Caché | `CacheDB.jar` (버전 미표기) | InterSystems 독점 (확인 못함) | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/cache/CacheDB.jar) | 2.2 | B | DBeaver 서버(`repo:/`)에서 받는 jar. plugin.xml은 Apache-2.0으로 표기 |
+| InterSystems Caché | `CacheDB.jar` (버전 미표기) | InterSystems 독점 (확인 못함) | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/cache/CacheDB.jar) | 2.2 | B | 내려받지 않는다(2026-12-25, 사용자가 추가). plugin.xml은 Apache-2.0으로 표기 |
 | Machbase | `machjdbc` 8.7.0 (RELEASE) | Machbase EULA | [repo1.maven.org](https://repo1.maven.org/maven2/com/machbase/machjdbc/8.7.0/machjdbc-8.7.0.pom) | 0.3 | B | POM이 가리키는 약관 URL이 404 |
 | Amazon Athena | 3.7.0 (zip) | AWS Customer Agreement (AWS Content) | [downloads.athena.us-east-1.amazonaws.com](https://downloads.athena.us-east-1.amazonaws.com/drivers/JDBC/3.7.0/LICENSE.txt) | 34.2 | B | 라이선스 파일은 "AWS Content, Customer Agreement 적용" 한 줄. 고객 약관은 AWS 서비스와 함께 쓰는 사용·복사만 허용하고 재배포 권한이 없음 |
 | Amazon Athena (Legacy, Simba) | 2.0.34.1000 | Simba 드라이버 (확인 못함) | [s3.amazonaws.com](https://s3.amazonaws.com/athena-downloads/drivers/JDBC/SimbaAthenaJDBC-2.0.34.1000/docs/LICENSE.txt) | 14.5 | B | 연결된 LICENSE.txt에는 AWS SDK의 Apache-2.0 문구만 있음 |
@@ -253,16 +253,16 @@ Oracle은 위 주요 DB 표에 있다.
 | Dremio | LATEST | 확인 못함 (plugin.xml은 Apache-2.0 표기) | [download.dremio.com](https://download.dremio.com/jdbc-driver/dremio-jdbc-driver-LATEST.jar) | 48.6 | B | `LATEST` URL이라 버전 고정 불가. Arrow Flight SQL 드라이버로 대체 가능 |
 | GaussDB | `gsjdbc4` 1.1 | 확인 못함 | [repo.huaweicloud.com](https://repo.huaweicloud.com/repository/maven/huaweicloudsdk/gsjdbc4/gsjdbc4/1.1/gsjdbc4-1.1.jar) | 1.1 | B | Huawei 저장소 POM에 라이선스 정보 없음 |
 | SnappyData | 1.3.0 | 확인 못함 | [github.com](https://github.com/TIBCOSoftware/snappydata/releases/download/v1.3.0/snappydata-jdbc_2.11-1.3.0.jar) | 7.5 | B | GitHub 저장소 라이선스 판별 불가(NOASSERTION) |
-| DBF (`dans-dbf-lib`) | 1.0.0-beta-10 | 확인 못함 | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/dbf/dans-dbf-lib-1.0.0-beta-10.jar) | 0.1 | B | DBeaver 서버(`repo:/`)에서 받는 jar |
+| DBF (`dans-dbf-lib`) | 1.0.0-beta-10 | 확인 못함 | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/dbf/dans-dbf-lib-1.0.0-beta-10.jar) | 0.1 | B | 내려받지 않는다(2026-12-25, 사용자가 추가) |
 | Apache Spark (Hive) | `hive-jdbc` 1.2.1.spark2 (RELEASE)<br>`hadoop-core` 1.2.1 (RELEASE) | Apache-2.0, 단 의존성에 JSON License(`org.json:json:20090211`) | [repo1.maven.org](https://repo1.maven.org/maven2/org/spark-project/hive/hive-jdbc/1.2.1.spark2/hive-jdbc-1.2.1.spark2.pom) | 64.7 | B | JSON License("Good, not Evil" 조항)는 OSI·FSF 기준 자유 라이선스가 아님. 의존 jar 128개 |
 
 ### C: 내장하지 않음
 
 | 드라이버 | 버전 | 라이선스 | 출처 | 크기(MB) | 분류 | 비고 |
 |---|---|---|---|---|---|---|
-| Teradata | `terajdbc` 20.00.00.62 (RELEASE) | Teradata Generic Download License | [repo1.maven.org](https://repo1.maven.org/maven2/com/teradata/jdbc/terajdbc/20.00.00.62/terajdbc-20.00.00.62.pom) | 1.3 | C | Teradata 서면 동의 없이 복사·임베드·재배포 금지(조항은 plugin.xml이 가리키는 `repo:/drivers/teradata/LICENSE.txt` 16.20 판 기준) |
+| Teradata | `terajdbc` 20.00.00.62 (RELEASE) | Teradata Generic Download License | [repo1.maven.org](https://repo1.maven.org/maven2/com/teradata/jdbc/terajdbc/20.00.00.62/terajdbc-20.00.00.62.pom) | 1.3 | C | Teradata 서면 동의 없이 복사·임베드·재배포 금지(조항은 조사 때 plugin.xml이 가리키던 `LICENSE.txt` 16.20 판 기준) |
 | SAP HANA | `ngdbc` 2.30.11 (RELEASE) | SAP Developer License Agreement 3.2 | [tools.hana.ondemand.com](https://tools.hana.ondemand.com/developer-license-3_2.txt) | 1.6 | C | 클릭 동의 방식의 개발자 라이선스. 사용자가 소유·관리하는 기기에서 쓰는 권한만 부여. plugin.xml은 Apache-2.0으로 잘못 표기 |
-| SAP ASE (Sybase jConnect) | `jconn4.jar` (버전 미표기) | Sybase jConnect License Agreement | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/sybase/jconnect/LICENSE.txt) | 1.9 | C | 클릭 동의 방식. 조직 내부 개발 용도로만 사용, Sybase 서면 동의 없이 양도·재라이선스 금지 |
+| SAP ASE (Sybase jConnect) | `jconn4.jar` (버전 미표기) | Sybase jConnect License Agreement | [dbeaver.io](https://dbeaver.io/files/jdbc/drivers/sybase/jconnect/LICENSE.txt) | 1.9 | C | 내려받지 않는다(2026-12-25, 사용자가 추가). 클릭 동의 방식. 조직 내부 개발 용도로만 사용, Sybase 서면 동의 없이 양도·재라이선스 금지 |
 | GBase 8s | `jdbc` 3.5.1 | GBase License Agreement | [www.gbasedbt.com](https://www.gbasedbt.com/licenses/LA.txt) | 3.0 | C | "internal use only" 사용권. plugin.xml은 Apache-2.0으로 표기 |
 | BigQuery (Legacy, Simba) | 1.6.5.1002 (zip) | insightsoftware(Simba) 라이선스 | [docs.cloud.google.com](https://docs.cloud.google.com/bigquery/partners/simba-drivers) | 40.8 | C | Google 문서: 재라이선스·OEM 재배포는 insightsoftware와 별도 계약 필요. plugin.xml은 LGPL-3.0으로 잘못 표기 |
 
@@ -350,3 +350,4 @@ Oracle은 위 주요 DB 표에 있다.
 - 2026-11-08 MySQL (Old)(`mysql3`)에 라이선스 항목 추가(evening #20).
 - 2026-11-14 "ShardSphere" 절 추가(앱 변경 #113): 라이선스 원문 없는 jar를 프로젝트 소유자의 권한 확인을 근거로 내장, 분류 밖으로 기록. ShardSphere 아이콘(CISPHERE Inc. 상표) 기록.
 - 2026-11-15 "ShardSphere 아이콘": 어두운 테마의 밝은 판(Chromite가 그림, 이미지 파일은 고치지 않음)과 지울 때의 `lightPlate` 두 줄(앱 변경 #114).
+- 2026-12-25 DBeaver 서버에서 받던 파일(jConnect, Caché, `dans-dbf-lib`, `ntlmauth.dll`, Teradata 라이선스)을 더 받지 않는 것을 반영(작업 714).

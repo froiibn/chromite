@@ -24,7 +24,14 @@ import com.seizia.chromite.model.connection.DBPDriverLibrary;
 import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 /**
- * DriverLibraryDescriptor
+ * A driver file of the file sources ({@code ui.drivers.sources}), {@code repo:/} and its path.
+ *
+ * 설계: Chromite의 드라이버 정의에는 {@code repo:/} 항목이 없다. 전에 복사한 드라이버의 저장된 설정에만 남아 있다. 파일 원본이 비어 있으면(기본값)
+ * 내려받을 곳이 없으므로 로컬 파일로 다룬다: 전에 받아 둔 파일은 같은 폴더에서 찾고, 없으면 내려받을지 묻지 않는다.
+ *
+ * 변경 이력:
+ * - 2026-12-25 파일 원본이 있을 때만 내려받는 파일로 본다({@link #isDownloadable()}, 작업 714,
+ *   docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 public class DriverLibraryRepository extends DriverLibraryLocal
 {
@@ -51,7 +58,7 @@ public class DriverLibraryRepository extends DriverLibraryLocal
     @Override
     public boolean isDownloadable()
     {
-        return true;
+        return !DriverDescriptor.getDriversPrimarySource().isEmpty();
     }
 
     @Override

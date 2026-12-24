@@ -61,7 +61,6 @@
                 label="Greenplum"
                 icon="icons/greenplum_icon.png"
                 dialect="greenplum"
-                inheritClients="true"
                 inheritProviderProperties="true">
 
             <treeInjection path="postgresql/database/schema/table"
@@ -123,7 +122,6 @@
                 label="Cloudberry"
                 icon="icons/cloudberry_icon.png"
                 dialect="greenplum"
-                inheritClients="true"
                 inheritProviderProperties="true">
 
             <drivers managable="true">
@@ -167,7 +165,6 @@
                 label="Greengage"
                 icon="icons/greengage_icon.svg"
                 dialect="greenplum"
-                inheritClients="true"
                 inheritProviderProperties="true">
 
             <drivers managable="true">

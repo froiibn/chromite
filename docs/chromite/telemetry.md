@@ -115,11 +115,13 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
 - 2026-12-19 사용자 결정으로 `model.datadam`, 그 테스트 플러그인, `deps/datadam-api`를 지웠다([datadam-removal.md](datadam-removal.md)).
   datadam.cloud로 요청하는 코드는 이 저장소에 없다.
 
-### 4. 드라이버·네이티브 클라이언트 파일 저장소 (사용자가 확인한 뒤)
+### 4. 드라이버·네이티브 클라이언트 파일 저장소 (2026-12-25 제거)
 
-- 설정 `ui.drivers.sources`의 기본값이 `https://dbeaver.io/files/jdbc/`다(`ModelPreferences.java` 411행).
-- `repo:/` 경로를 쓰는 드라이버 파일(ext.generic 3개, ext.mssql 6개)과 MySQL, MariaDB, PostgreSQL 원격 네이티브 클라이언트를
-  받을 때 쓴다. 드라이버 다운로드 대화상자에서 사용자가 확인해야 받는다. User-Agent만 보낸다.
+- 제거 전: 설정 `ui.drivers.sources`의 기본값이 `https://dbeaver.io/files/jdbc/`였다. `repo:/` 경로를 쓰는 드라이버 파일(ext.generic 3개, ext.mssql 6개)은
+  사용자가 다운로드를 확인한 뒤 여기서 받았다. User-Agent만 보냈다.
+  MySQL·MariaDB·PostgreSQL 네이티브 클라이언트도 여기서 받게 정의되어 있었지만, Chromite의 화면은 내려받는 클라이언트를 쓰지 않았다.
+- 2026-12-25 사용자 결정(작업 714)으로 기본값을 비우고 `repo:/` 항목과 네이티브 클라이언트의 정의·코드를 지웠다([drivers.md](drivers.md) "사용자가 추가하는 드라이버 파일").
+  사용자가 파일 원본에 주소를 저장했고 `repo:/` 항목이 든 복사한 드라이버가 있을 때만 그 주소로 요청한다.
 
 ### 5. p2 업데이트 사이트 (2026-11-06 제거)
 
@@ -154,3 +156,4 @@ DBeaver 소유 서버로 나가는 다른 요청은 이번 작업에서 조사�
 - 2026-11-07 SWT 프런트엔드 삭제([swt-removal.md](swt-removal.md)): p2 업데이트 사이트 절에 `Chromite.p2.inf` 삭제를 적음. 외부 전송 현황의 SWT 번들 경로(업데이트 확인, `ui.datadam`)는 조사 당시 기록이며 그 번들은 삭제됐다.
 - 2026-12-19 외부 전송 3번(DataDam) 제거(작업 505, [datadam-removal.md](datadam-removal.md)). 공통 헤더의 DataDam REST 클라이언트 줄을 3번으로 옮김.
 - 2026-12-25 `HelpUtils`에서 부르는 곳이 없던 dbeaver.com Team Edition·GitHub 위키 주소를 지움(작업 701). 남은 `https://dbeaver.com/docs/dbeaver/`는 다중 사용자 앱의 오류 글에만 쓰이고, Chromite는 다중 사용자가 아니어서 보이지 않는다.
+- 2026-12-25 외부 전송 4번(DBeaver 서버의 드라이버·네이티브 클라이언트 파일) 제거(작업 714).

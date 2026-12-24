@@ -53,6 +53,10 @@ import java.util.stream.Collectors;
 
 /**
  * DataSourceProviderDescriptor
+ *
+ * 변경 이력:
+ * - 2026-12-25 내려받는 네이티브 클라이언트의 정의({@code nativeClients}, {@code inheritClients})를 지움(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public class DataSourceProviderDescriptor extends AbstractDescriptor implements DBPDataSourceProviderDescriptor {
     private static final String ATTRIBUTE_CHANGE_FOLDER_LABEL = "changeFolderLabel"; //$NON-NLS-1$
@@ -92,7 +96,6 @@ public class DataSourceProviderDescriptor extends AbstractDescriptor implements 
     private final String migrationCompletedProperty;
     private final List<DBPPropertyDescriptor> driverProperties = new ArrayList<>();
     private final List<DBPDriver> drivers = new ArrayList<>();
-    private final List<NativeClientDescriptor> nativeClients = new ArrayList<>();
     private final List<DBPDataSourceProviderDescriptor> childrenProviders = new ArrayList<>();
     private final List<ProviderPropertiesInto> providerProperties = new ArrayList<>();
 
@@ -100,7 +103,6 @@ public class DataSourceProviderDescriptor extends AbstractDescriptor implements 
     private SQLDialectMetadata scriptDialect;
     private boolean driverProvider;
     private boolean driversLoaded;
-    private boolean inheritClients;
     private boolean inheritAuthModels = true;
     private boolean inheritProviderProperties;
 
@@ -227,17 +229,6 @@ public class DataSourceProviderDescriptor extends AbstractDescriptor implements 
             }
         }
 
-        // Load native clients
-        {
-            inheritClients = CommonUtils.getBoolean(config.getAttribute("inheritClients"),
-                false); // Will be "true" if we can use native clients list from the parent
-
-            for (IConfigurationElement nativeClientsElement : config.getChildren("nativeClients")) {
-                for (IConfigurationElement clientElement : nativeClientsElement.getChildren("client")) {
-                    this.nativeClients.add(new NativeClientDescriptor(clientElement));
-                }
-            }
-        }
         extraConfigLoaded = true;
     }
 
@@ -554,19 +545,6 @@ public class DataSourceProviderDescriptor extends AbstractDescriptor implements 
 
     private void addChildrenProvider(@NotNull DataSourceProviderDescriptor descriptor) {
         childrenProviders.add(descriptor);
-    }
-
-    //////////////////////////////////////
-    // Native clients
-
-    @NotNull
-    public List<NativeClientDescriptor> getNativeClients() {
-        if (inheritClients && parentProvider != null) {
-            List<NativeClientDescriptor> clients = new ArrayList<>(nativeClients);
-            clients.addAll(parentProvider.getNativeClients());
-            return clients;
-        }
-        return nativeClients;
     }
 
     @NotNull

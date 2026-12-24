@@ -286,30 +286,6 @@
                     </propertyGroup>
                 </provider-properties>
             </drivers>
-
-            <nativeClients>
-                <client id="mariadb_client" label="MariaDB Binaries">
-                    <dist os="win32" targetPath="clients/mariadb/win" remotePath="repo:/drivers/mariadb/client/win" resourcePath="clients/mariadb/win">
-                        <driver id="mariaDB" dataSourceType="mariadb"/>
-                        <file type="exec" name="mariadb.exe"/>
-                        <file type="exec" name="mariadb-dump.exe"/>
-                    </dist>
-                </client>
-                <client id="mysql_client" label="MySQL Binaries">
-                    <dist os="win32" targetPath="clients/mysql_8/win" remotePath="repo:/drivers/mysql/client_8/win" resourcePath="clients/mysql_8/win">
-                        <file type="exec" name="mysql.exe"/>
-                        <file type="exec" name="mysqldump.exe"/>
-                        <file type="lib" name="libssl-1_1-x64.dll"/>
-                        <file type="lib" name="libcrypto-1_1-x64.dll"/>
-                    </dist>
-                </client>
-                <client id="mysql5_client" label="MySQL 5 Binaries">
-                    <dist os="win32" targetPath="clients/mysql/win" remotePath="repo:/drivers/mysql/client/win" resourcePath="clients/mysql/win">
-                        <file type="exec" name="mysql.exe"/>
-                        <file type="exec" name="mysqldump.exe"/>
-                    </dist>
-                </client>
-            </nativeClients>
         </datasource>
     </extension>
 

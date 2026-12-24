@@ -19,6 +19,7 @@ package com.seizia.chromite.ui.swing;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import com.seizia.chromite.Log;
+import com.seizia.chromite.model.DBPDataSourceContainer;
 import com.seizia.chromite.model.admin.nativetool.NativeBackupRestore;
 import com.seizia.chromite.model.task.DBTTask;
 import com.seizia.chromite.runtime.DBInterruptedException;
@@ -56,6 +57,8 @@ import java.util.List;
  * - 2026-11-12 최초 작성(앱 변경 #104, docs/chromite/task-scheduling.md "화면")
  * - 2026-11-13 안내를 {@link WrappingNote.MessageArea}로: Swing 단어 줄 바꿈이 한국어 낱말 가운데서 끊었다. 폭과 높이를 정하는 것은 그대로
  *   (앱 변경 #90, docs/chromite/swing-options.md "HTML 라벨 안내")
+ * - 2026-12-25 연결에 로컬 클라이언트가 없으면 명령줄을 읽지 않고 경고만 보임. 전에는 명령줄 자리에 처리기의 영어 예외 글이 보였다
+ *   (작업 714, docs/chromite/task-scheduling.md "사용법")
  */
 final class TaskScheduleDialog extends JDialog {
 
@@ -143,7 +146,11 @@ final class TaskScheduleDialog extends JDialog {
      */
     static void open(@NotNull Component parent, @NotNull DBTTask task) {
         String command = null;
-        if (NativeBackupRestore.isNativeToolTask(task.getType())) {
+        DBPDataSourceContainer container = NativeBackupRestore.getTaskConnection(task);
+        // Without a local client there is no command line to show; the dialog's warnings say that the client is missing
+        if (NativeBackupRestore.isNativeToolTask(task.getType())
+            && (container == null || NativeBackupRestore.findConnectionClient(container) != null)
+        ) {
             try {
                 command = ProgressDialog.runTask(NLS.bind(DatabaseTasksMessages.tasks_schedule_reading, task.getName()), monitor -> {
                     AbstractNativeToolSettings<?> settings = NativeBackupRestore.loadTaskSettings(monitor, task);

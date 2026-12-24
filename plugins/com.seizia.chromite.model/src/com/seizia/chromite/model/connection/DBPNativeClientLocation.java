@@ -19,14 +19,16 @@
 package com.seizia.chromite.model.connection;
 
 import org.jkiss.code.NotNull;
-import org.jkiss.dbeaver.DBException;
 import com.seizia.chromite.model.DBPNamedObject;
-import com.seizia.chromite.model.runtime.DBRProgressMonitor;
 
 import java.io.File;
 
 /**
  * Native client home descriptor
+ *
+ * 변경 이력:
+ * - 2026-12-25 처음 쓸 때 파일을 내려받던 {@code validateFilesPresence}를 지움: 클라이언트는 모두 이 컴퓨터의 폴더다(작업 714,
+ *   docs/chromite/swing-backup-restore.md "로컬 클라이언트")
  */
 public interface DBPNativeClientLocation extends DBPNamedObject {
 
@@ -35,7 +37,5 @@ public interface DBPNativeClientLocation extends DBPNamedObject {
 
     @NotNull
     String getDisplayName();
-
-    boolean validateFilesPresence(@NotNull DBRProgressMonitor progressMonitor) throws DBException, InterruptedException;
 
 }

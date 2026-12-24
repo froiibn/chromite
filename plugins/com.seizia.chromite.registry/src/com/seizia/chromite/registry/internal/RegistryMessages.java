@@ -27,6 +27,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-02 읽기 전용 연결에서 데이터베이스를 바꾸는 작업을 거절하는 문구(task_read_only_refused) 추가
  *   (docs/chromite/swing-sql-exec-safety.md "읽기 전용 연결의 작업 거절")
  * - 2026-12-19 동기화 틀과 함께 지운 DataSourceSyncUnit의 이름 문구(data_source_sync_unit_name) 삭제(작업 507, docs/chromite/datadam-removal.md)
+ * - 2026-12-25 사용자가 추가해야 하는 드라이버 파일이 없을 때의 문구(driver_file_missing, driver_file_to_add) 추가(작업 714, docs/chromite/drivers.md)
  */
 public class RegistryMessages extends NLS {
     public static final String BUNDLE_NAME = "com.seizia.chromite.registry.internal.RegistryMessages"; //$NON-NLS-1$
@@ -63,6 +64,8 @@ public class RegistryMessages extends NLS {
     public static String driver_offline_files_missing;
     public static String driver_offline_download_blocked;
     public static String driver_files_not_downloaded;
+    public static String driver_file_missing;
+    public static String driver_file_to_add;
 
     public static String driver_bundle_invalid;
     public static String driver_bundle_invalid_zip;

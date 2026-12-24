@@ -91,7 +91,7 @@ SWT `DriverEditHelpers.exportDriverLibraries`를 옮겼다. 드라이버 jar를 
 - **Add Folder…** 로 폴더를 더하고 **Remove** 로 추가한 폴더를 뺀다(확인, 기본 단추 취소, 폴더는 지우지 않음). OK를 누르면 추가한 폴더가 드라이버의
   `nativeClientHomes`로 `drivers.xml`에 저장된다(백업 대화상자의 찾아보기…로 더한 폴더와 같은 목록).
 - 고른 위치의 ID, 경로, 이름, 제품, 버전을 보인다. 제품·버전은 클라이언트 관리자가 도구를 실행해 읽을 수 있어 백그라운드에서 읽는다.
-- 원격 저장소에서 받는 위치(`RemoteNativeClientLocation`)는 넣지 않는다(고르면 내려받음, 백업 대화상자와 같은 이유). 연결마다 어느 설치를 쓸지는 백업 대화상자에서 고른다.
+- 연결마다 어느 설치를 쓸지는 백업 대화상자에서 고른다.
 
 ### 전역 라이브러리 (Global Libraries…)
 

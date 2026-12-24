@@ -66,6 +66,8 @@ import java.util.zip.ZipFile;
  *   다운로드를 묻고, 취소하면 로컬 jar가 있어도 "Class not found"로 끝나던 문제(Altibase 등, docs/chromite/drivers.md "로컬 파일 우선").
  * - 2026-11-12 {@link #checkFilesPresence}: 연결 시도의 처음에 파일을 내려받지 않았으면(질문·다운로드 취소, 실패) 그 시도를 끝냄. 취소해도
  *   드라이버 클래스를 읽는 단계마다 다시 물어 한 번의 연결에 질문이 세 번 떴다(앱 변경 #85, docs/chromite/drivers.md "내려받기를 취소하면")
+ * - 2026-12-25 {@link #findFileToAdd}: 제품에 없고 내려받지도 않는 드라이버 파일이 없으면 그 파일을 추가하라는 안내로 끝냄
+ *   (작업 714, docs/chromite/drivers.md "사용자가 추가하는 드라이버 파일")
  */
 public class DriverLoaderDescriptor implements DBPDriverLoader {
 
@@ -188,6 +190,10 @@ public class DriverLoaderDescriptor implements DBPDriverLoader {
                     // Load driver classes into core module using plugin class loader
                     driverClass = Class.forName(driver.getDriverClassName(), true, classLoader);
                 } catch (Throwable ex) {
+                    DBPDriverLibrary fileToAdd = findFileToAdd();
+                    if (fileToAdd != null) {
+                        throw createFileToAddException(fileToAdd);
+                    }
                     if (DriverUtils.isOfflineMode() && needsExternalDependencies()) {
                         // Required files could not be resolved locally and offline mode forbids downloading them.
                         // The cause is logged, not chained: error dialogs show the root cause message, which
@@ -289,13 +295,63 @@ public class DriverLoaderDescriptor implements DBPDriverLoader {
      * Otherwise each later step that loads the driver class (connection properties, the driver instance) asked again,
      * and one attempt showed the question several times. In offline mode nothing is asked, and the class loading gives
      * its own explanation, so this does not fail there.
+     * <p>
+     * A file that only the user can add is checked first: without it the driver cannot work, so there is no point in
+     * asking to download the others. It may also be one of the global libraries; then only the class loading can tell.
      *
-     * @throws DBException the driver files were not downloaded
+     * @throws DBException the driver files were not downloaded, or the user has to add one
      */
     public void checkFilesPresence(@NotNull DBRProgressMonitor monitor) throws DBException {
+        DBPDriverLibrary fileToAdd = DriverDescriptor.getGlobalLibraries().length == 0 ? findFileToAdd() : null;
+        if (fileToAdd != null) {
+            throw createFileToAddException(fileToAdd);
+        }
         if (validateFilesPresence(monitor, false, false) == null && !DriverUtils.isOfflineMode()) {
             throw new DBException(NLS.bind(RegistryMessages.driver_files_not_downloaded, driver.getFullName()));
         }
+    }
+
+    /**
+     * A predefined JAR file of the driver that neither comes with the product nor is downloaded (a local path in the
+     * plugin.xml) and is not on this computer. Once the user has added a JAR file or an artifact to the driver, that is
+     * taken as the missing file: its name and version need not be the predefined ones.
+     *
+     * @return the missing library, or null when the user has nothing to add
+     */
+    @Nullable
+    private DBPDriverLibrary findFileToAdd() {
+        DBPDriverLibrary missing = null;
+        for (DBPDriverLibrary library : driver.getDriverLibraries()) {
+            if (library.isDisabled() || !library.matchesCurrentPlatform() || library.getType() != DBPDriverLibrary.FileType.jar) {
+                continue;
+            }
+            Path localFile = library.isDownloadable() ? null : library.getLocalFile();
+            boolean present = localFile != null && Files.exists(localFile);
+            if (library.isCustom()) {
+                if (library.isDownloadable() || present) {
+                    return null;
+                }
+            } else if (missing == null && !present && !library.isOptional() && library instanceof DriverLibraryLocal
+                && !library.isDownloadable()) {
+                missing = library;
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * The class not found cause is what makes the connect error dialog offer to edit the driver, where the file is added.
+     * That dialog shows only the causes of the connect error (the connect status drops the outermost message), so what
+     * to do is said in a cause of its own.
+     */
+    @NotNull
+    private DBException createFileToAddException(@NotNull DBPDriverLibrary library) {
+        Path fileName = Path.of(library.getPath()).getFileName();
+        return new DBException(
+            NLS.bind(RegistryMessages.driver_file_missing, driver.getFullName(), fileName),
+            new DBException(
+                NLS.bind(RegistryMessages.driver_file_to_add, fileName),
+                new ClassNotFoundException(driver.getDriverClassName())));
     }
 
     @Override

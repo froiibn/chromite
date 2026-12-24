@@ -87,7 +87,7 @@ DBeaver Community에는 DBeaver Corp의 상용판(PRO, Lite, Enterprise, Ultimat
 - zh의 `project_open_cannot_read_credentials_message`는 줄바꿈이 `\\n`으로 이중 이스케이프돼 있다(기존 문제, 화면에 `\n`이 그대로 보일 수 있음).
   이번 작업 범위가 아니라 고치지 않았다.
 - `pref_page_drivers_repo_info`의 원래 뜻은 "dbeaver.io 기본 저장소는 DBeaver로만 접근할 수 있다"였다. 기본 저장소 주소
-  (`ModelPreferences.UI_DRIVERS_SOURCES` 기본값 `https://dbeaver.io/files/jdbc/`)는 바꾸지 않았고, 문구만 원격 서버라서
+  (`ModelPreferences.UI_DRIVERS_SOURCES` 기본값, 2026-12-25에 비움)는 그때 바꾸지 않았고, 문구만 원격 서버라서
   닫힌 네트워크에서는 닿지 않을 수 있다는 중립적인 안내로 바꿨다.
 
 ## CData 드라이버 라이선스 문구
@@ -103,3 +103,4 @@ CData 사용권 동의 문구가 CData 제품을 "authorized DBeaver software"�
 - 2026-11-06 Generic 플러그인의 상용판 홍보용 드라이버 스텁 8개와 그 데이터 소스 유형, 아이콘, 메시지 키를 제거.
 - 2026-11-06 암호화 프로젝트 안내, 누락 드라이버 오류, 드라이버 저장소 안내 문구에서 DBeaver 상용판 언급을 일반화.
 - 2026-11-06 CData 연동을 제거([cdata-removal.md](cdata-removal.md))하면서 CData 관련 메모를 정리.
+- 2026-12-25 드라이버 파일 원본의 기본값을 비운 것을 반영(작업 714, [drivers.md](drivers.md)).
