@@ -55,6 +55,9 @@ import java.util.Map;
  * 변경 이력:
  * - 2026-12-20 Chromite: 설명을 읽어 Properties에 보이고({@link #getDescription}이 늘 null이었다), 주석을 쓰라는 DDL에 씀 (결함 580,
  *   docs/chromite/mssql-schema-ddl.md "설명")
+ * - 2026-12-25 Chromite: 새로 읽기 옵션({@code OPTION_REFRESH}, DDL 생성기와 수정이 줌)이면 서버에서 읽은 정의를 다시 읽음(뷰와 같음, 편집기가 넣은
+ *   글은 그대로). 한 번 읽은 트리거는 다른 세션이 지우거나 바꾼 뒤에도 옛 글이 DDL로 보였다 (결함 707, docs/chromite/schema-compare.md
+ *   "읽을 수 없는 정의")
  */
 public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements DBSTrigger, DBSObjectWithScript, DBPQualifiedObject, DBPRefreshableObject, SQLServerObject, DBPStatefulObject
 {
@@ -62,6 +65,8 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     private String name;
     private String type;
     private String body;
+    // The body is the server's text, not one the editor put
+    private boolean bodyRead;
     private long objectId;
     private String typeDescription;
     private String triggerTypeDescription;
@@ -183,6 +188,7 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
 
     public void setBody(String body) {
         this.body = body;
+        this.bodyRead = false;
     }
 
     @Override
@@ -221,8 +227,13 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     @Property(hidden = true, editable = true, updatable = true, order = -1)
     public String getObjectDefinitionText(@NotNull DBRProgressMonitor monitor, @NotNull Map<String, Object> options) throws DBException
     {
+        if (bodyRead && CommonUtils.getOption(options, DBPScriptObject.OPTION_REFRESH)) {
+            body = null;
+            bodyRead = false;
+        }
         if (body == null && isPersisted()) {
             body = SQLServerUtils.extractSource(monitor, this);
+            bodyRead = true;
         }
         if (isPersisted() && !CommonUtils.isEmpty(description) && CommonUtils.getOption(options, DBPScriptObject.OPTION_INCLUDE_COMMENTS)) {
             // The description follows the DDL only in the returned text: the kept text is the source that Modify edits
@@ -260,6 +271,7 @@ public abstract class SQLServerTriggerBase<OWNER extends DBSObject> implements D
     @Override
     public void setObjectDefinitionText(String sourceText) {
         this.body = sourceText;
+        this.bodyRead = false;
     }
 
     @Override

@@ -474,11 +474,24 @@ SQL Server는 뷰·프로시저·함수·트리거의 글(`sys.sql_modules.defin
 ### 읽을 수 없는 정의 (2026-12-11, 앱 변경 322)
 
 SQL Server는 `WITH ENCRYPTION`으로 만든 뷰·프로시저·함수·트리거의 정의를 주지 않는다(`sys.sql_modules.definition`, `OBJECT_DEFINITION`이 NULL).
-VIEW DEFINITION 권한이 없을 때도 같다.
+VIEW DEFINITION 권한이 없을 때도 같다. 지운 개체는 행이 없다.
 
-- 드라이버(`SQLServerUtils.extractSource`)는 NULL 행을 잇지 않고, 정의가 비면 정의 자리에 주석 한 줄을 돌려준다:
-  `-- <개체>의 원본을 읽을 수 없습니다(암호화되었거나 VIEW DEFINITION 권한이 없습니다).` 문구는 실행 추적의 같은 경우 문구와 같다.
-  다른 드라이버가 정의 자리에 두는 `-- View definition not available` 같은 주석과 같은 길이다. DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다.
+- 드라이버(`SQLServerUtils.extractSource`)는 NULL 행을 잇지 않고, 정의가 비면 카탈로그로 까닭을 가린다(2026-12-25, 결함 707,
+  `explainMissingDefinition`). 객체 ID로 `sys.all_objects`(DB 트리거는 `sys.triggers`)와 `sys.all_sql_modules`, `HAS_PERMS_BY_NAME(…, 'VIEW DEFINITION')`을 한 번에 읽는다.
+
+  | 카탈로그의 답 | DDL |
+  |---|---|
+  | 그 ID의 개체가 없음 | 오류 `<개체> not found: it was dropped or created again, or this login has no permission to see it. Refresh the object list.` |
+  | 정의가 NULL, VIEW DEFINITION 권한 있음 | `-- <개체>의 원본을 읽을 수 없습니다(암호화되었습니다).` |
+  | 정의가 NULL, 권한 없음 | `-- <개체>의 원본을 읽을 수 없습니다(VIEW DEFINITION 권한이 없습니다).` |
+  | CLR 모듈, 확장 프로시저 | `-- <개체>에는 Transact-SQL 원본이 없습니다(<종류>).` |
+  | 시스템 모듈(`sys.sp_help`, `sys.objects`) | 그 정의(`sys.sql_modules`에는 없고 `sys.all_sql_modules`에 있음) |
+  | 카탈로그가 답하지 못함 | 예전 문구 `…(암호화되었거나 VIEW DEFINITION 권한이 없습니다).`(실행 추적의 문구와 같음) |
+
+  서버는 아무 권한이 없는 개체를 카탈로그에서 숨기므로 행이 없다는 것만으로 "지워졌다"고 하지 않는다. 지운 뒤 다시 만든 개체는 ID가 달라 목록을
+  새로 고쳐야 찾는다. `OBJECTPROPERTY(…, 'IsEncrypted')`는 세션의 현재 DB만 보아(다른 DB의 개체는 NULL) 쓰지 않는다.
+  프로시저·함수·트리거도 뷰처럼 새로 읽기 옵션(`OPTION_REFRESH`)이면 서버에서 다시 읽는다(편집기가 넣은 글은 그대로). 한 번 읽은 뒤 지워진 것도 오류가 된다.
+  정의 자리의 주석은 다른 드라이버가 정의 자리에 두는 `-- View definition not available` 같은 주석과 같은 길이다. DDL 보기와 SQL 생성 ▸ DDL은 이 주석을 보여 준다.
   전에는 JDBC의 NULL이 글 `null`로 이어져 DDL 보기에 `null;`, 스크립트에 `null` 문장이 들어갔다.
 - 비교(`SchemaComparer.readDefinition`)는 주석뿐인 글을 정의가 없는 것으로 본다(그 객체 DB의 방언으로 주석을 걷어 내고 남는 글이 없으면).
   - 정의 비교: 양쪽 중 하나라도 정의가 없으면 같다고도 다르다고도 하지 않고 "비교하지 않은 객체"로 센다. 전에는 암호화된 두 모듈이 본문이 달라도 `null` = `null`로 같게 나왔다.
@@ -1300,3 +1313,9 @@ SQL Server 2022(`chr_schema_compare` DB의 `cmp_ms` 스키마). 화면 문구는
 - 2026-12-21 짝짓기: ext.generic "Db2 for LUW (Old 8.x)" 항목의 새 메타 모델과 Mimer 메타 모델도 겹쳐 쓴 이름을 말해 그 루틴을 이름과 입력
   인자 형식으로 짝지음(결함 661, model-fixes.md "다른 서버의 일반 모델 루틴 읽기"). 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능: 그 두
   서버의 루틴 비교(매개변수 읽기 오류가 비교를 멈춤)와 동기화 글의 루틴 지우기
+- 2026-12-25 SQL Server 모듈의 정의가 없는 까닭을 가림(결함 707, `chromite/defect-707-mssql-dropped-module-ddl`, 위 "읽을 수 없는 정의"): 지운 뷰·프로시저·
+  함수·트리거의 DDL이 "암호화되었거나 VIEW DEFINITION 권한이 없습니다" 주석이었다. 이제 오류이고, 암호화·권한 없음·T-SQL 원본 없음은 저마다의 주석,
+  시스템 모듈은 그 정의다. SQL Server 2022에서 고치기 전과 고친 빌드로 확인했다(뷰·프로시저·함수·테이블 트리거·DB 트리거마다 보통·암호화·지움, 지우고 다시
+  만든 프로시저, 한 번 읽은 뒤 지운 프로시저·트리거, 권한 없는 `guest` 세션, 데이터 정렬이 다른 DB의 `]`·따옴표·한글 이름). 보통 모듈의 DDL은 고치기 전과
+  같다. CLR 모듈은 시험하지 않았다. 일반 SQL Server 모델(`SQLServerMetaModel`)은 전처럼 빈 글이다. 회귀 테스트는 실행하지 않았다. 영향받을 수 있는 기능:
+  SQL Server 뷰·루틴·트리거의 DDL 탭·DDL 보기·SQL 생성·Modify, 스키마 DDL, Schema Compare
