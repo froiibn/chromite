@@ -746,7 +746,8 @@ pwsh tools/release/rehearsal/rehearse.ps1 -Down
   표의 첫 도구 열은 Chromite다: 375px에서 표를 옆으로 밀지 않아도 이 쪽이 소개하는 제품의 "일부"·"없음"까지 보이게 한다.
   Chromite에 관한 내용은 코드로 확인하고 확인한 버전을 적는다. 어느 쪽이든 내용을 고칠 때는 다시 확인하고 날짜와 버전을 함께 바꾼다.
 - **Mac 로그인**: Mac 사용자가 처음 막히는 곳이라 따로 절을 둔다. "Windows 인증"은 26.3.1까지 Mac의 목록에도 보이고, 그 뒤 버전은 새로 고르는 목록에서 뺀다
-  ([swing-conn-advanced.md](swing-conn-advanced.md) "운영체제에서 쓸 수 없는 인증 방식"). 쪽의 문장("목록에는 보이지만")은 그 버전을 낼 때 함께 고친다.
+  ([swing-conn-advanced.md](swing-conn-advanced.md) "운영체제에서 쓸 수 없는 인증 방식"). 쪽의 문장은 그 뒤 버전에 맞춘 것이라 그 버전과 함께 나가야 하고,
+  쪽에 적은 확인 버전과 날짜는 그 버전을 준비할 때 고친다.
   "Windows 인증"(`SQLServerAuthModelWindows`)은 `integratedSecurity=true`만 넣어 드라이버가 Windows 전용 `mssql-jdbc_auth` DLL을 찾으므로 Mac에서 연결되지 않는다.
   SQL Server 인증, NTLM, Entra ID MFA는 Windows 전용 파일을 쓰지 않는다. Mac에서 방식마다 연결해 보지는 않았고, 쪽에도 그렇게 적었다. Kerberos는 확인하지 못했다고 적었다.
 - **다른 도구가 나은 경우와 한계**를 Chromite의 장점과 같은 크기로 적는다.
@@ -1495,3 +1496,4 @@ DBeaver는 이 저장소에 설치 프로그램·배포 설정이 없다(별도 
 - 2026-12-24 26.3.1 릴리스 기록(하네스 `record`): 26.3.0 기록 아래에 태그, 리허설, 운영 배포, 배포 뒤 확인, GitHub Release 공개.
 - 2026-12-25 지원 범위 페이지를 26.3.1 코드에 맞춤(작업 699, `chromite/task-699-support-page`): 고친 칸 20개(SQL Server 서버 역할 구성원, ShardSphere·Altibase 작업, ShardSphere 유지 관리, MaxDB 드라이버, 세션이 하나뿐인 드라이버 14개의 Agent 공통 도구), 저장소 관리 열, 스키마 비교 설명("사이트" > "기능과 지원 범위 페이지"). 다음 배포 때 나간다.
 - 2026-12-25 홈(ko·en) Chromite Agent 장면의 "어느 데이터베이스에서나 … 진단합니다"에 "세션을 둘 이상 열 수 있는 연결이면"을 붙임(작업 710, `chromite/task-710-home-agent-sentence`): 세션이 하나뿐인 연결(드라이버 14개, MFA로 로그인한 SQL Server 등)에서는 읽기·계획·내보내기 도구가 거절되고 스키마 도구와 사용자가 확인한 SQL만 된다(`AgentSql.isSharedSession`). 한국어 페이지를 모두 읽었고 같은 말이 있는 다른 곳(지원 범위 페이지의 "Chromite Agent 공통 도구")은 이미 그 제한을 함께 적고 있다. 새 글자는 모두 글꼴 부분 집합에 있다. 다음 배포 때 나간다.
+- 2026-12-25 비교 페이지 `/ko|en/ssms-for-mac.html`의 "Windows 인증" 문장을 바뀐 동작에 맞춤(작업 712, `chromite/task-712-ssms-for-mac-windows-auth`): Mac에서는 새 연결에서 고르는 목록에 나오지 않는다(결함 698, `ConnectionAuthModels.getChoices`, "사이트" > "비교 페이지"의 "Mac 로그인"). 두 언어의 다른 쪽에는 같은 말이 없다. 새 글자는 모두 글꼴 부분 집합에 있고, 밝은·어두운 화면과 1280px·375px에서 넘치는 곳이 없다. 이 동작이 든 버전과 함께 나가야 한다.
