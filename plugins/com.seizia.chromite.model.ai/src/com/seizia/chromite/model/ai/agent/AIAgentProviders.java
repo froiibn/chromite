@@ -40,7 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The AI providers of the assistant (Anthropic Claude, OpenAI, Google Gemini, Ollama, vLLM): their settings profiles, engines and
+ * The AI providers of the assistant (Anthropic Claude, OpenAI, Google Gemini, GitHub Copilot, Ollama, vLLM): their settings profiles, engines and
  * model lists, and the provider the user chose for requests.
  *
  * 설계:
@@ -66,6 +66,7 @@ import java.util.List;
  * - 2026-11-12 모델의 컨텍스트 크기({@link #getContextTokens}), Test가 모델 목록의 컨텍스트 크기도 받음 (앱 변경 #64, "도구 묶음")
  * - 2026-12-24 {@code model.ai.tools}에서 {@code model.ai}로 옮기고, 고른 제공자·모델의 저장({@link #saveChoice})을 대화 창에서 가져옴.
  *   {@code @ai}가 고른 제공자가 아니라 맨 먼저 설정한 제공자로 요청을 보내던 결함 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
+ * - 2026-12-25 GitHub Copilot 제공자 (작업 36, docs/chromite/copilot-provider.md)
  */
 public final class AIAgentProviders {
 
@@ -74,11 +75,12 @@ public final class AIAgentProviders {
     public static final String OLLAMA = "ollama"; //$NON-NLS-1$
     public static final String GEMINI = "gemini"; //$NON-NLS-1$
     public static final String VLLM = "vllm"; //$NON-NLS-1$
+    public static final String COPILOT = "copilot"; //$NON-NLS-1$
 
     /**
      * Providers of the assistant, in picker order: hosted services, then servers of one's own.
      */
-    public static final List<String> PROVIDERS = List.of(ANTHROPIC, OPENAI, GEMINI, OLLAMA, VLLM);
+    public static final List<String> PROVIDERS = List.of(ANTHROPIC, OPENAI, GEMINI, COPILOT, OLLAMA, VLLM);
 
     // Context windows assumed when the provider's settings have none (getContextTokens)
     private static final int ASSUMED_VLLM_CONTEXT_TOKENS = 8192;
@@ -110,6 +112,7 @@ public final class AIAgentProviders {
             case OLLAMA -> "Ollama"; //$NON-NLS-1$
             case GEMINI -> "Google Gemini"; //$NON-NLS-1$
             case VLLM -> "vLLM"; //$NON-NLS-1$
+            case COPILOT -> "GitHub Copilot"; //$NON-NLS-1$
             default -> engineId;
         };
     }

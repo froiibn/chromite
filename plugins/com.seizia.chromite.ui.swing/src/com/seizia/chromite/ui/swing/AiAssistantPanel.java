@@ -137,6 +137,7 @@ import java.util.Set;
  *   글자로 보였고, 대화 파일을 UTF-8로 쓰지 못해 그 대화가 저장되지 않았다 (결함 655, docs/chromite/ai-agent.md "화면에서 자르는 글")
  * - 2026-12-24 고른 제공자·모델은 콤보·모델 목록에서 고르거나 보낼 때만 기억함({@link AIAgentProviders#saveChoice}). {@code @ai}도 이 값을 쓰는데,
  *   전에는 옛 대화를 열거나 연결이 채워지기만 해도 그 대화의 제공자로 바뀌었다 (작업 702, docs/chromite/ai-agent.md "{@code @ai}의 제공자")
+ * - 2026-12-25 GitHub Copilot은 보내기 전에 실행 파일이 있는지 봄({@link CopilotSetup}) (작업 36, docs/chromite/copilot-provider.md)
  */
 final class AiAssistantPanel extends JPanel {
 
@@ -1213,6 +1214,9 @@ final class AiAssistantPanel extends JPanel {
         if (engineId == null || !AIAgentProviders.isConfigured(engineId)) {
             updateSetupNotice();
             JOptionPane.showMessageDialog(this, AiMessages.ai_setup_notice, AiMessages.ai_title, JOptionPane.INFORMATION_MESSAGE);
+            return false;
+        }
+        if (engineId.equals(AIAgentProviders.COPILOT) && !CopilotSetup.ensureRuntime(this)) {
             return false;
         }
         AIAgentProviders.saveChoice(engineId, current.getModel());

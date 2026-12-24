@@ -19,6 +19,14 @@
             default="true"
             supportsFunctions="true"
             fallbacks="openai-pro"/>
+        <!-- GitHub Copilot over the official SDK; "copilot" is also the ID that old settings have (docs/chromite/copilot-provider.md) -->
+        <completionEngine
+            id="copilot"
+            label="GitHub Copilot"
+            icon="icons/engine_copilot.svg"
+            class="com.seizia.chromite.model.ai.engine.copilot.CopilotEngine"
+            properties="com.seizia.chromite.model.ai.engine.copilot.CopilotProperties"
+            supportsFunctions="true"/>
         <completionEngine
             id="ollama"
             label="Ollama"

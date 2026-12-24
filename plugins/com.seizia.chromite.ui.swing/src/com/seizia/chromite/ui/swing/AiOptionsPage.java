@@ -42,6 +42,8 @@ import com.seizia.chromite.model.ai.engine.AIModel;
 import com.seizia.chromite.model.ai.engine.anthropic.AnthropicProperties;
 import com.seizia.chromite.model.ai.engine.chatcompletions.ChatCompletionsProperties;
 import com.seizia.chromite.model.ai.engine.chatcompletions.VllmProperties;
+import com.seizia.chromite.model.ai.engine.copilot.CopilotAccountAuthenticator;
+import com.seizia.chromite.model.ai.engine.copilot.CopilotProperties;
 import com.seizia.chromite.model.ai.engine.ollama.OllamaProperties;
 import com.seizia.chromite.model.ai.engine.openai.OpenAIProperties;
 import com.seizia.chromite.model.ai.tools.chat.AIAgentToolSets;
@@ -140,6 +142,7 @@ import java.util.Set;
  *   (docs/chromite/ai-agent.md "감사 기록")
  * - 2026-12-15 @ai 명령 탭: 조회·데이터 변경·구조 변경·기타 문장의 실행 확인 규칙, 기본값은 그대로(앱 변경 393, P48·D50,
  *   docs/chromite/swing-sql-exec-safety.md "@ai 명령의 확인 규칙")
+ * - 2026-12-25 GitHub Copilot 양식: 토큰 칸과 로그인 단추, 주소 칸 없음 (작업 36, docs/chromite/copilot-provider.md "화면")
  */
 final class AiOptionsPage extends JPanel {
 
@@ -217,7 +220,8 @@ final class AiOptionsPage extends JPanel {
     }
 
     /**
-     * The settings of one provider: key (not for Ollama; optional for vLLM), address, default model, Test.
+     * The settings of one provider: key (not for Ollama; optional for vLLM; a GitHub token for Copilot), address (not for
+     * Copilot), default model, Test.
      */
     private static final class ProviderForm extends JPanel implements OptionsSaving.Part {
         private final String engineId;
@@ -264,10 +268,23 @@ final class AiOptionsPage extends JPanel {
                 keyRow.add(keyField, BorderLayout.CENTER);
                 keyRow.add(removeKeyButton, BorderLayout.EAST);
                 row = addRow(row, engineId.equals(AIAgentProviders.VLLM) ? AiMessages.ai_options_api_key_optional
-                    : AiMessages.ai_options_api_key, keyRow);
+                    : engineId.equals(AIAgentProviders.COPILOT) ? AiMessages.ai_copilot_token : AiMessages.ai_options_api_key, keyRow);
             }
-            row = addRow(row, engineId.equals(AIAgentProviders.OLLAMA) ? AiMessages.ai_options_host
-                : engineId.equals(AIAgentProviders.OPENAI) ? AiMessages.ai_options_base_url_openai : AiMessages.ai_options_base_url, urlField);
+            if (!engineId.equals(AIAgentProviders.COPILOT)) {
+                row = addRow(row, engineId.equals(AIAgentProviders.OLLAMA) ? AiMessages.ai_options_host
+                    : engineId.equals(AIAgentProviders.OPENAI) ? AiMessages.ai_options_base_url_openai : AiMessages.ai_options_base_url, urlField);
+            } else if (CopilotAccountAuthenticator.isAvailable()) {
+                JButton signInButton = new JButton(AiMessages.ai_copilot_sign_in);
+                signInButton.addActionListener(e -> {
+                    String token = CopilotSetup.signIn(this);
+                    if (token != null) {
+                        keyField.setText(token);
+                    }
+                });
+                JPanel signInRow = new JPanel(new BorderLayout());
+                signInRow.add(signInButton, BorderLayout.WEST);
+                row = addRow(row, null, signInRow);
+            }
             row = addRow(row, AiMessages.ai_options_model, modelCombo);
             if (hasContextSize()) {
                 JPanel contextRow = new JPanel(new BorderLayout());
@@ -388,6 +405,7 @@ final class AiOptionsPage extends JPanel {
                         urlField.setText(openAI.getBaseUrl());
                     }
                     case OllamaProperties ollama -> urlField.setText(CommonUtils.notEmpty(ollama.getHostname()));
+                    case CopilotProperties copilot -> hasKey = !CommonUtils.isEmpty(copilot.getGitHubToken());
                     case ChatCompletionsProperties chat -> {
                         hasKey = !CommonUtils.isEmpty(chat.getApiKey());
                         urlField.setText(CommonUtils.notEmpty(chat.getEffectiveBaseUrl()));
@@ -423,7 +441,8 @@ final class AiOptionsPage extends JPanel {
 
         private void updateKeyPlaceholder() {
             keyField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
-                hasKey ? AiMessages.ai_options_key_saved : AiMessages.ai_options_key_none);
+                hasKey ? AiMessages.ai_options_key_saved
+                    : engineId.equals(AIAgentProviders.COPILOT) ? AiMessages.ai_copilot_token_kind : AiMessages.ai_options_key_none);
             removeKeyButton.setEnabled(hasKey);
             keyField.repaint();
         }
@@ -467,6 +486,11 @@ final class AiOptionsPage extends JPanel {
                         chat.setContextWindowSize(parseContextSize());
                     }
                 }
+                case CopilotProperties copilot -> {
+                    if (!key.isEmpty() || removeKey) {
+                        copilot.setGitHubToken(key);
+                    }
+                }
                 default -> {
                 }
             }
@@ -497,6 +521,9 @@ final class AiOptionsPage extends JPanel {
                 properties = createProperties();
             } catch (Exception e) {
                 statusLabel.setText(NLS.bind(AiMessages.ai_options_test_failed, e.getMessage()));
+                return;
+            }
+            if (properties instanceof CopilotProperties copilot && copilot.getGitHubToken() != null && !CopilotSetup.ensureRuntime(this)) {
                 return;
             }
             testButton.setEnabled(false);
