@@ -56,6 +56,23 @@
     <p>Versions are numbered <code>year.sequence.fix</code> (<code>major.minor.dev</code> up to 0.1.4). The app's update notice links to each version's anchor (for example <code>#v26.0.5</code>).</p>
   </div>
 
+  <section class="sect release" id="v26.3.2">
+    <h2>26.3.2</h2>
+    <div class="body">
+      <p>A fix release for password masking and DDL. When a password of another server that 26.3.1 masks had a quote in it, the part after the quote stayed readable.</p>
+      <ul>
+        <li>Safety · Chromite Agent and MCP: when a password written in quotes, as in the options of a foreign server or a statement that creates a user, had a quote in it, the rest of it was not masked and could go to the AI provider. The whole password is now replaced with <code>***</code>. In very rare statements, where names or values mix words such as password with quotes, a part can still remain. If you opened an object that uses a password with a quote through Chromite Agent or MCP, it is safer to change that password.</li>
+        <li>The DDL tab has a new button, Open in Query Window. It opens the DDL you see in a new query window connected to the same database.</li>
+        <li>PostgreSQL: the DDL of foreign data wrappers, foreign servers and user mappings now runs as it is. Without options it had a syntax error, values and names with quotes were written wrongly, and a server's type and version were missing. Users with few rights can now list user mappings too.</li>
+        <li>PostgreSQL: DDL made after opening a query window put quotes around names such as <code>name</code>. That is fixed, and names that need quotes, such as <code>current_date</code>, now always get them.</li>
+        <li>SQL Server: the DDL tab of a procedure or view that was already dropped said it was encrypted or not permitted. It now tells dropped, encrypted and not permitted apart.</li>
+        <li>Oracle: the DDL tab of a table that was already dropped showed a <code>CREATE TABLE</code> without columns. It now says that the object does not exist.</li>
+        <li>Mac: new SQL Server connections no longer list Windows Authentication, which does not work on a Mac. Saved connections stay as they are, and connecting tells you which methods you can use.</li>
+        <li>Site: the <a href="/en/support.html">support page</a> was corrected to match what the app does and now covers storage management.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="sect release" id="v26.3.1">
     <h2>26.3.1</h2>
     <div class="body">
