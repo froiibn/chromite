@@ -1100,7 +1100,7 @@ B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이
 
 **고친 것(#197과 같은 길):**
 - `SourceScripts.switchesToObjectDatabase`(새): `inObjectDatabase`가 `USE`를 붙이는 개체인지(SQL Server, DB 안의 개체, DB 자신은 아님). `inObjectDatabase`도 이것으로 판단한다(판단 한 곳).
-- 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창: 그런 개체면 `QueryWindows.openPlacedScript(연결, 개체, 글)`로 연다(`ObjectExplorerPanel.scriptSelected`). SELECT 대상과 다른 DB 종류는 전처럼 `openScript`.
+- 스크립팅 ▸ CREATE 대상 ▸ 새 쿼리 편집기 창: 그런 개체면 `QueryWindows.openPlacedScript(연결, 개체, 글)`로 연다(`ObjectExplorerPanel.openCreateScript`, 개체 세부 정보 DDL 탭의 "쿼리 창에서 열기"도 씀). SELECT 대상과 다른 DB 종류는 전처럼 `openScript`.
 - SQL 생성: `ObjectScripts.generate`가 글과 함께 글이 옮겨 가는 개체를 돌려준다(`ObjectScripts.GeneratedScript.place`: DDL 생성기, 적용되는 개체 하나, `switchesToObjectDatabase`).
   있으면 `openPlacedScript`, 없으면 전처럼 첫 개체로 `openScript`(`ExplorerObjectCommands.generateSql`).
 - 그 창은 수정·Schema Compare 창과 같다: 공유 창의 DB가 개체의 DB와 다르면 첫 실행에서 그 DB로 연 자기 세션(`QueryWindowContext.openOwn`)을 그때부터 쓴다. 같으면 공유 세션에서 돈다.
@@ -1121,7 +1121,7 @@ B(`chr_199_b`)의 뷰 `chr_199_v`·프로시저 `chr_199_p`).** W1(세션 63)이
 |---|---|
 | `SourceScripts` | `switchesToObjectDatabase`(새), `inObjectDatabase`가 그것을 씀 |
 | `ObjectScripts` | `GeneratedScript`(새 레코드), `generate`가 그것을 돌려줌 |
-| `ObjectExplorerPanel` | `scriptSelected`: CREATE 대상 창을 `openPlacedScript`로, `QueryWindows.openPlacedScript` 설명 |
+| `ObjectExplorerPanel` | `openCreateScript`: CREATE 대상 창을 `openPlacedScript`로, `QueryWindows.openPlacedScript` 설명 |
 | `ExplorerObjectCommands` | `generateSql`: `place`가 있으면 `openPlacedScript` |
 | `MainFrame`, `SqlEditorPanel` | 주석만(`runWhereScriptGoes`, `scriptPlace`의 창 목록) |
 
@@ -2020,3 +2020,5 @@ PGO(같은 서버, 수동 커밋, 창마다 자기 세션), SQ(SQLite 파일, �
 - 2026-12-20 `chromite/defect-554-mysql-sequence-use-time-zone`(결함 554): MySQL·MariaDB 트리거 관리자가 `USE` 쌍을 넣지 않음(트리거 이름에 DB가 붙음).
   "주 세션을 옮기던 명령" 표의 MariaDB 트리거 줄은 이제 세 모양 모두 고치기 전 글과 같다(`DROP TRIGGER IF EXISTS b.t` / `CREATE … TRIGGER b.t …`). 회귀
   테스트는 실행하지 않았다. 영향받을 수 있는 기능: MySQL·MariaDB 트리거의 Modify·ALTER 대상 글.
+- 2026-12-25 `chromite/task-705-ddl-open-in-query-window`(작업 705): 개체 세부 정보 DDL 탭의 "쿼리 창에서 열기"가 CREATE 대상 창과 같은 길(`ObjectExplorerPanel.openCreateScript`)을 씀
+  ([swing-explorer-productivity.md](swing-explorer-productivity.md) "DDL 탭의 쿼리 창에서 열기"). 회귀 테스트는 실행하지 않았다.

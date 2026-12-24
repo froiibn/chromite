@@ -34,6 +34,7 @@ import org.eclipse.osgi.util.NLS;
  * - 2026-12-15 저장한 필터, Hide / Show Only 메뉴, 연결 두 번 클릭 "최근 스크립트" (앱 변경 369, 같은 문서)
  * - 2026-12-20 연결이 닫힌 Object Details 문서와 다시 연결한 뒤 찾지 못한 객체의 안내 {@code oe_details_not_connected},
  *   {@code oe_details_gone} (결함 585, 같은 문서 "연결을 다시 열면 문서가 새 노드를 따른다")
+ * - 2026-12-25 DDL 탭의 단추 {@code oe_details_ddl_open} (작업 705, 같은 문서 "DDL 탭의 쿼리 창에서 열기")
  */
 public class ObjectExplorerMessages extends NLS {
     private static final String BUNDLE_NAME = "com.seizia.chromite.ui.swing.internal.ObjectExplorerMessages"; //$NON-NLS-1$
@@ -118,6 +119,8 @@ public class ObjectExplorerMessages extends NLS {
     public static String oe_details_reading_values;
     public static String oe_details_error;
     public static String oe_details_ddl;
+    public static String oe_details_ddl_open;
+    public static String oe_details_ddl_open_tip;
     public static String oe_details_not_connected;
     public static String oe_details_gone;
 
