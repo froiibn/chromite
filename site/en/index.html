@@ -161,7 +161,7 @@
         <div class="frame"><img src="/assets/shots/tour/agent-en-dark.webp" srcset="/assets/shots/tour/agent-en-dark.webp 1.25x" width="414" height="797" loading="lazy" decoding="async" alt="The Chromite Agent window. Under the question 'The UPDATE on order 42 never finishes. Why is it waiting?' the read tools Get blocking chain and List open transactions are marked Done, followed by an answer with the cause and what to do."></div>
       </figure>
       <ul class="lines">
-        <li>Ask about a slow query, an UPDATE that never finishes or the server's health, and it reads the plans, locks and blocking chain, sessions, waits and space itself, then tells you the cause and what to do. With any database it works with schemas, data and queries, and diagnoses locks, plans and server health by querying the system information directly.</li>
+        <li>Ask about a slow query, an UPDATE that never finishes or the server's health, and it reads the plans, locks and blocking chain, sessions, waits and space itself, then tells you the cause and what to do. With any database, on a connection that can open more than one session, it works with schemas, data and queries, and diagnoses locks, plans and server health by querying the system information directly.</li>
         <li>Anything that changes the database, such as creating an index or ending a session, shows its SQL and runs only after you confirm, and writes on production connections are blocked (default settings).</li>
         <li>Every tool call is written to the audit log.</li>
         <li>Providers are Claude, OpenAI, Gemini (with your own API key), Ollama and vLLM. Turn on the local MCP server, and other AI tools on this PC can use the same tools.</li>
