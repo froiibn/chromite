@@ -119,7 +119,7 @@
         <dt>SQL Server Authentication</dt><dd>Works. Enter a login name and password created on the server.</dd>
         <dt>Microsoft Entra ID</dt><dd>Choose “Active Directory - MFA” and sign in through your browser. With this method Object Explorer and the query windows share one connection.</dd>
         <dt>NTLM</dt><dd>Enter a Windows domain account as <code>name@domain</code> with its password. Microsoft recommends Kerberos over NTLM, so check your company's policy first.</dd>
-        <dt>Windows Authentication</dt><dd>Does not work on a Mac. It is in the list, but it needs a Windows-only file and the connection fails.</dd>
+        <dt>Windows Authentication</dt><dd>Does not work on a Mac. It needs a Windows-only file, so it is not in the list for new connections.</dd>
         <dt>Kerberos</dt><dd>There is no separate choice for it, and we have not confirmed that it works on a Mac. If your server accepts only Kerberos, test the connection before you rely on Chromite.</dd>
       </dl>
     </div>
