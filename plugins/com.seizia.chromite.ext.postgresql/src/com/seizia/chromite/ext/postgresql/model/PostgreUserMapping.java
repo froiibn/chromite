@@ -89,7 +89,7 @@ public class PostgreUserMapping extends PostgreInformation implements PostgreScr
                 "CREATE USER MAPPING" + "\n\t" + 
                    "FOR " + getName() + "\n\t" +
                    "SERVER " + foreignServer.getName() + "\n\t" +
-                   "OPTIONS " + PostgreUtils.getOptionsString(this.userMappingOptions);
+                   "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.userMappingOptions);
     }
 
     @Override

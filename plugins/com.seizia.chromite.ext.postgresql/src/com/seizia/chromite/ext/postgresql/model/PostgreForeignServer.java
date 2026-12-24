@@ -156,7 +156,7 @@ public class PostgreForeignServer extends PostgreInformation implements PostgreS
                 "-- DROP SERVER " + getName() + ";\n\n" +
                 "CREATE SERVER " + getName() + "\n\t" +
                 "FOREIGN DATA WRAPPER " + getForeignDataWrapper(monitor).getName() + "\n\t" +
-                "OPTIONS " + PostgreUtils.getOptionsString(this.options);
+                "OPTIONS " + PostgreUtils.getOptionsString(getDataSource(), this.options);
     }
 
     @Override

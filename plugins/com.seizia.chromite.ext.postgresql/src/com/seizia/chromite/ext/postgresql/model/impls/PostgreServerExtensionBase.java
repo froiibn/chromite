@@ -361,7 +361,7 @@ public abstract class PostgreServerExtensionBase implements PostgreServerExtensi
                 }
                 String[] foreignOptions = table.getForeignOptions(monitor);
                 if (!ArrayUtils.isEmpty(foreignOptions)) {
-                    ddl.append(delimiter).append("OPTIONS ").append(PostgreUtils.getOptionsString(foreignOptions));
+                    ddl.append(delimiter).append("OPTIONS ").append(PostgreUtils.getOptionsString(table.getDataSource(), foreignOptions));
                 }
             } catch (DBException e) {
                 log.error(e);
